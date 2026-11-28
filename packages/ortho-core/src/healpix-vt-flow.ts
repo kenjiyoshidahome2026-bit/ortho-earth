@@ -17,7 +17,7 @@ import { HPX_OSM_TRIAL_STYLE } from "./healpix-vt-scene.ts";
 import type { Style } from "./build.ts";
 import type { DecodedTile } from "./tileformat.ts";
 export { createHpxVtSource } from "./healpix-vt-src.ts";
-export { hpxSceneBuffers } from "./healpix-vt-scene.ts";
+export { hpxSceneBuffers, hpxOsmTrialStyle, baseWaterColor } from "./healpix-vt-scene.ts";
 
 export interface HpxVtFlowOptions {
 	source: HpxVtSource;

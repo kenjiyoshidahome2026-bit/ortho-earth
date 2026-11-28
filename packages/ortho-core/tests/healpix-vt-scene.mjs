@@ -68,4 +68,12 @@ ok(["hpx-water", "hpx-waterway", "hpx-buildings", "hpx-roads-minor", "hpx-roads-
 	ok(wOf("hpx-roads-major", 6) <= 0.6 && wOf("hpx-roads-highway", 6) <= 1.3 && wOf("hpx-roads-major", 12) >= 2.5 && wOf("hpx-roads-highway", 12) >= 3.5, `線の太さ：Norder 6 は細く（主要道 ${wOf("hpx-roads-major", 6)}・幹線 ${wOf("hpx-roads-highway", 6)}）・Norder 12 は今までに近い（${wOf("hpx-roads-major", 12)}・${wOf("hpx-roads-highway", 12)}）`);
 	ok([6, 9, 12].every(o => wOf("hpx-roads-highway", o) > wOf("hpx-roads-major", o)), "線の太さ：どの段でも幹線の方が太い");
 }
+{	// 水の色を基図の海の色に合わせる
+	const { hpxOsmTrialStyle, baseWaterColor } = await import("../src/healpix-vt-scene.ts");
+	const base = { layers: [{ id: "bg", type: "background", paint: { "background-color": "#fff" } }, { id: "road", type: "line", "source-layer": "WA", paint: { "line-color": "#000" } }, { id: "water", type: "fill", "source-layer": "WA", paint: { "fill-color": "#e2e6ea" } }, { id: "water-hi", type: "fill", "source-layer": "WA", paint: { "fill-color": "#aecbe6" } }] };
+	ok(baseWaterColor(base) === "#e2e6ea" && baseWaterColor({ layers: [{ id: "w", type: "fill", "source-layer": "water", paint: { "fill-color": ["interpolate", ["linear"], ["zoom"], 0, "#fff", 9, "#000"] } }] }) === null && baseWaterColor(null) === null, "基図の海の色：最初の水面の塗り（色が式なら拾わない・無ければ null）");
+	const st = hpxOsmTrialStyle({ water: "#e2e6ea" }), by = id => st.layers.find(l => l.id === id).paint;
+	ok(by("hpx-water")["fill-color"] === "#e2e6ea" && by("hpx-waterway")["line-color"] === "#e2e6ea" && by("hpx-roads-major")["line-color"] === "#ffd24d" && Array.isArray(by("hpx-waterway")["line-width"]), "水面と水路だけ色が替わる（道・太さはそのまま）");
+	ok(hpxOsmTrialStyle() === HPX_OSM_TRIAL_STYLE && HPX_OSM_TRIAL_STYLE.layers[0].paint["fill-color"] === "#7fb2e5", "色を渡さなければ元の style（元は書き換えない）");
+}
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);

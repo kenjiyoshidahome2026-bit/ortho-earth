@@ -23,6 +23,23 @@ export const HPX_OSM_TRIAL_STYLE: Style = { layers: [
 	{ id: "hpx-rail", type: "line", "source-layer": "roads", filter: ["==", ["get", "kind"], "rail"], paint: { "line-color": "#555555", "line-width": zw([9, 0.5], [12, 1.0], [15, 1.6]) } },
 ] };
 
+/** 試しの style の水（水面の塗り・水路の線）の色だけを替えた写し。基図の海の色に合わせるのに使う（2026-11-29・本人「川と海の色を同じにしましょう」）。
+ *  OSM の川の多角形は河口の先の海の上まで直線で閉じてある事がある（荒川＝若洲の南端まで）＝海と違う色だと、その閉じ線が三角に見える */
+export function hpxOsmTrialStyle(opts: { water?: string | null } = {}): Style {
+	const w = opts.water;
+	if (!w) return HPX_OSM_TRIAL_STYLE;
+	return { ...HPX_OSM_TRIAL_STYLE, layers: HPX_OSM_TRIAL_STYLE.layers.map(L => L.id === "hpx-water" ? { ...L, paint: { ...L.paint, "fill-color": w } } : L.id === "hpx-waterway" ? { ...L, paint: { ...L.paint, "line-color": w } } : L) };
+}
+/** 基図の style から「海・水面の塗り」の色を拾う（最初に見つかった、色が文字列の fill 層）。GSI＝source-layer "WA"・Protomaps／OpenMapTiles＝"water"／"ocean"。無ければ null */
+export function baseWaterColor(style: Style | null | undefined): string | null {
+	for (const L of style?.layers ?? []) {
+		if (L.type !== "fill" || !["WA", "water", "ocean"].includes(L["source-layer"] as string)) continue;
+		const c = L.paint?.["fill-color"];
+		if (typeof c === "string") return c;
+	}
+	return null;
+}
+
 export interface HpxVtSceneOptions {
 	apiUrl?: string; source?: HpxVtSource;
 	/** 段（Norder）。範囲の外は目録の最小・最大に寄せる */
