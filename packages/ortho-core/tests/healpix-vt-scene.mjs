@@ -73,7 +73,7 @@ ok(["hpx-water", "hpx-waterway", "hpx-buildings", "hpx-roads-minor", "hpx-roads-
 	const base = { layers: [{ id: "bg", type: "background", paint: { "background-color": "#fff" } }, { id: "road", type: "line", "source-layer": "WA", paint: { "line-color": "#000" } }, { id: "water", type: "fill", "source-layer": "WA", paint: { "fill-color": "#e2e6ea" } }, { id: "water-hi", type: "fill", "source-layer": "WA", paint: { "fill-color": "#aecbe6" } }] };
 	ok(baseWaterColor(base) === "#e2e6ea" && baseWaterColor({ layers: [{ id: "w", type: "fill", "source-layer": "water", paint: { "fill-color": ["interpolate", ["linear"], ["zoom"], 0, "#fff", 9, "#000"] } }] }) === null && baseWaterColor(null) === null, "基図の海の色：最初の水面の塗り（色が式なら拾わない・無ければ null）");
 	const st = hpxOsmTrialStyle({ water: "#e2e6ea" }), by = id => st.layers.find(l => l.id === id).paint;
-	ok(by("hpx-water")["fill-color"] === "#e2e6ea" && by("hpx-waterway")["line-color"] === "#a7bfd9" && by("hpx-roads-major")["line-color"] === "#ffd24d" && Array.isArray(by("hpx-waterway")["line-width"]), "水面＝海の色・水路の線＝それを青へ寄せた濃い色（道・太さはそのまま）");
+	ok(by("hpx-water")["fill-color"] === "#d2dce5" && by("hpx-waterway")["line-color"] === "#a7bfd9" && by("hpx-roads-major")["line-color"] === "#ffd24d" && Array.isArray(by("hpx-waterway")["line-width"]), "水面＝海の色を少しだけ青へ・水路の線＝もっと寄せた濃い色（道・太さはそのまま）");
 	{ const { hpxWaterLineColor } = await import("../src/healpix-vt-scene.ts"); ok(hpxWaterLineColor("#0a0d12") !== "#0a0d12" && hpxWaterLineColor("rgb(1,2,3)") === "rgb(1,2,3)" && hpxWaterLineColor("#e2e6ea", 0) === "#e2e6ea", "水路の線の色：暗い配色でも海と違う色・#rrggbb でなければそのまま"); }
 	ok(hpxOsmTrialStyle() === HPX_OSM_TRIAL_STYLE && HPX_OSM_TRIAL_STYLE.layers[0].paint["fill-color"] === "#7fb2e5", "色を渡さなければ元の style（元は書き換えない）");
 }
