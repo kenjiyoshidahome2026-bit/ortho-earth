@@ -9,15 +9,18 @@ import { mergeTiles, type MergedScene } from "./scene.ts";
 import type { Style } from "./build.ts";
 import type { DecodedTile } from "./tileformat.ts";
 
+// 線の太さは段で変える（2026-11-29）：どの段も同じ太さだと、粗い段（Norder 6＝style の z9）で都心が主要道の線で塗りつぶされる（本番の実測）。
+//   style の z＝Norder＋3。粗い段は細く・細かい段で今までの太さに近づく（普通の基図と同じ考え方）。
+const zw = (...stops: [number, number][]): unknown => ["interpolate", ["linear"], ["zoom"], ...stops.flat()];
 /** 焼いた層（bake-healpix-osm.mjs：water・roads・buildings）に合わせた、確かめ用の地味な style。色は下地（地形の色）の上で見分けが付く程度 */
 export const HPX_OSM_TRIAL_STYLE: Style = { layers: [
 	{ id: "hpx-water", type: "fill", "source-layer": "water", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#7fb2e5" } },
-	{ id: "hpx-waterway", type: "line", "source-layer": "water", filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": "#7fb2e5", "line-width": 1.5 } },
+	{ id: "hpx-waterway", type: "line", "source-layer": "water", filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": "#7fb2e5", "line-width": zw([10, 0.7], [12, 1.1], [15, 1.8]) } },
 	{ id: "hpx-buildings", type: "fill", "source-layer": "buildings", paint: { "fill-color": "#c9b8a6" } },
-	{ id: "hpx-roads-minor", type: "line", "source-layer": "roads", filter: ["!", ["in", ["get", "kind"], ["literal", ["highway", "major_road", "rail"]]]], paint: { "line-color": "#ffffff", "line-width": 1.2 } },
-	{ id: "hpx-roads-major", type: "line", "source-layer": "roads", filter: ["==", ["get", "kind"], "major_road"], paint: { "line-color": "#ffd24d", "line-width": 2.5 } },
-	{ id: "hpx-roads-highway", type: "line", "source-layer": "roads", filter: ["==", ["get", "kind"], "highway"], paint: { "line-color": "#e8743b", "line-width": 3.5 } },
-	{ id: "hpx-rail", type: "line", "source-layer": "roads", filter: ["==", ["get", "kind"], "rail"], paint: { "line-color": "#555555", "line-width": 1.5 } },
+	{ id: "hpx-roads-minor", type: "line", "source-layer": "roads", filter: ["!", ["in", ["get", "kind"], ["literal", ["highway", "major_road", "rail"]]]], paint: { "line-color": "#ffffff", "line-width": zw([13, 0.7], [14, 1.0], [15, 1.5]) } },
+	{ id: "hpx-roads-major", type: "line", "source-layer": "roads", filter: ["==", ["get", "kind"], "major_road"], paint: { "line-color": "#ffd24d", "line-width": zw([9, 0.5], [11, 1.0], [13, 1.8], [15, 3.0]) } },
+	{ id: "hpx-roads-highway", type: "line", "source-layer": "roads", filter: ["==", ["get", "kind"], "highway"], paint: { "line-color": "#e8743b", "line-width": zw([7, 0.8], [10, 1.4], [13, 2.6], [15, 4.0]) } },
+	{ id: "hpx-rail", type: "line", "source-layer": "roads", filter: ["==", ["get", "kind"], "rail"], paint: { "line-color": "#555555", "line-width": zw([9, 0.5], [12, 1.0], [15, 1.6]) } },
 ] };
 
 export interface HpxVtSceneOptions {

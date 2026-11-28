@@ -60,4 +60,12 @@ ok(["hpx-water", "hpx-waterway", "hpx-buildings", "hpx-roads-minor", "hpx-roads-
 	const none = await loadHpxVtScene({ apiUrl: "https://api.test", order: ORDER, lon: 131, lat: 33 });
 	ok(none.found === 0 && none.scene.layers.length === 0, "何も無い所＝空の scene（落ちない）");
 }
+{	// 線の太さは段で変わる（粗い段ほど細い）・どの段でも 幹線 > 主要道 の順（style の z＝Norder＋3）
+	const { evalExpr } = await import("../src/expr.ts");
+	const wOf = (id, order) => evalExpr(HPX_OSM_TRIAL_STYLE.layers.find(l => l.id === id).paint["line-width"], { zoom: order + 3, props: {} });
+	const mono = id => [4, 6, 8, 10, 12].every((o, i, a) => i === 0 || wOf(id, o) >= wOf(id, a[i - 1]));
+	ok(["hpx-roads-highway", "hpx-roads-major", "hpx-rail", "hpx-waterway", "hpx-roads-minor"].every(mono), "線の太さ：段が細かくなるほど太い（逆転しない）");
+	ok(wOf("hpx-roads-major", 6) <= 0.6 && wOf("hpx-roads-highway", 6) <= 1.3 && wOf("hpx-roads-major", 12) >= 2.5 && wOf("hpx-roads-highway", 12) >= 3.5, `線の太さ：Norder 6 は細く（主要道 ${wOf("hpx-roads-major", 6)}・幹線 ${wOf("hpx-roads-highway", 6)}）・Norder 12 は今までに近い（${wOf("hpx-roads-major", 12)}・${wOf("hpx-roads-highway", 12)}）`);
+	ok([6, 9, 12].every(o => wOf("hpx-roads-highway", o) > wOf("hpx-roads-major", o)), "線の太さ：どの段でも幹線の方が太い");
+}
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);
