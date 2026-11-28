@@ -28,7 +28,18 @@ export const HPX_OSM_TRIAL_STYLE: Style = { layers: [
 export function hpxOsmTrialStyle(opts: { water?: string | null } = {}): Style {
 	const w = opts.water;
 	if (!w) return HPX_OSM_TRIAL_STYLE;
-	return { ...HPX_OSM_TRIAL_STYLE, layers: HPX_OSM_TRIAL_STYLE.layers.map(L => L.id === "hpx-water" ? { ...L, paint: { ...L.paint, "fill-color": w } } : L.id === "hpx-waterway" ? { ...L, paint: { ...L.paint, "line-color": w } } : L) };
+	return { ...HPX_OSM_TRIAL_STYLE, layers: HPX_OSM_TRIAL_STYLE.layers.map(L => L.id === "hpx-water" ? { ...L, paint: { ...L.paint, "fill-color": hpxWaterLineColor(w, HPX_WATER_FILL_T) } } : L.id === "hpx-waterway" ? { ...L, paint: { ...L.paint, "line-color": hpxWaterLineColor(w) } } : L) };
+}
+/** 水面の塗りを海の色から青へ寄せる割合（2026-11-29・本人がカードで「線も面も少し濃くする」）。海と全く同じ色（0）だと濠・湖・川が陸に溶ける（陸 #f6f6f5 に対して #e2e6ea）。
+ *  寄せるほど内陸の水は読みやすいが、河口の閉じ線（荒川）がその分だけ見えてくる＝ごく薄く出る程度に留める */
+export const HPX_WATER_FILL_T = 0.12;
+/** 水路の線の色＝水面（＝海）の色を元の水の青へ 45% 寄せた色（2026-11-29）。面を海と同じ色にすると、陸の上の川筋の線まで淡くて追えなくなる（本番の z9〜z13）。
+ *  線は河口の閉じ線と関係が無い＝濃くしても三角は出ない。#rrggbb でない色（式・名前）はそのまま返す */
+export function hpxWaterLineColor(water: string, t = 0.45): string {
+	const m = /^#([0-9a-f]{6})$/i.exec(water);
+	if (!m) return water;
+	const a = parseInt(m[1], 16), b = 0x5f8fc4, ch = (sh: number) => Math.round(((a >> sh) & 255) * (1 - t) + ((b >> sh) & 255) * t);
+	return "#" + ((ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).padStart(6, "0");
 }
 /** 基図の style から「海・水面の塗り」の色を拾う（最初に見つかった、色が文字列の fill 層）。GSI＝source-layer "WA"・Protomaps／OpenMapTiles＝"water"／"ocean"。無ければ null */
 export function baseWaterColor(style: Style | null | undefined): string | null {
