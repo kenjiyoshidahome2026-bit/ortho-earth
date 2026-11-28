@@ -4096,6 +4096,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 		Promise.all([import("@ortho-earth/core/healpix-vt-flow"), import("./vtops.ts")]).then(([f, v]) => {
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({
 				source: f.createHpxVtSource({ apiUrl: "https://api.ortho-earth.com" }), li0: v.USER_LI0,
+				style: f.hpxOsmTrialStyle({ water: f.baseWaterColor(style as never) }),   // 川・水面の色＝基図の海の色（作った時の基図。テーマを替えても追わない＝試しの間の割り切り）
 				onScene: scene => { wPost({ type: "set", cmd: "scene", data: scene ?? { origin: [0, 0], layers: [], buildings: null }, prop: "user" }, scene ? f.hpxSceneBuffers(scene) : []); requestDraw(); },
 				onError: (e, t) => console.warn("[hpxvt] failed", t.order, t.npix, (e as Error)?.message ?? e),
 			});
@@ -4108,7 +4109,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 	} else if (m) {
 		const at = /[?&]hpxat=(-?[\d.]+),(-?[\d.]+)/.exec(location.search), lon = at ? +at[1] : 139.767, lat = at ? +at[2] : 35.681;
 		Promise.all([import("@ortho-earth/core/healpix-vt"), import("./vtops.ts")]).then(async ([h, v]) => {
-			const r = await h.loadHpxVtScene({ apiUrl: "https://api.ortho-earth.com", order: +m[1], lon, lat, li0: v.USER_LI0 });
+			const r = await h.loadHpxVtScene({ apiUrl: "https://api.ortho-earth.com", order: +m[1], lon, lat, li0: v.USER_LI0, style: h.hpxOsmTrialStyle({ water: h.baseWaterColor(style as never) }) });
 			console.log(`[hpxvt] Norder ${r.order}・${r.found}/${r.tiles.length} tiles・${r.scene.layers.length} layers @ ${lon},${lat}`);
 			if (!r.found) return;
 			wPost({ type: "set", cmd: "scene", data: r.scene, prop: "user" }, h.hpxSceneBuffers(r.scene)); requestDraw();
