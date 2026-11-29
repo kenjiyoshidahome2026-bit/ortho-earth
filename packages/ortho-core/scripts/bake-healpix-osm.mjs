@@ -7,6 +7,7 @@
 //   node packages/ortho-core/scripts/bake-healpix-osm.mjs --pbf=<file.osm.pbf>  # 手元の PBF（県・地方の PBF＝試し焼き）
 //   node packages/ortho-core/scripts/bake-healpix-osm.mjs --box=139.5,35.5,140,35.9   # 範囲だけ
 //   … --order=12 --min-order=4 --extent=4096 --out=bake-out/hpx/osm --jobs=<働き手の数> --readers=2 --pack-only（残っている仮の束から詰め直す） --keep-tmp（仮の束を消さない）
+//   … --face=<0..11>   # その面のタイルだけ出す。全球＝1 度切って（--keep-tmp）、--pack-only --keep-tmp --face=N --out=… で 1 面ずつ詰める（仮の束の場所は --tmp=）
 //   … --lines=<a.geojsonl> --polys=<b.geojsonl>   # ogr2ogr の代わりにファイルを直に読む（検定用・GeoJSONSeq か、ogr2ogr と同じ CSV＝1 行目が WKT,…）
 // 層（Protomaps の層名と kind に寄せる＝今の style が効きやすい）と、出し始める段（Norder k ≒ メルカトルの z k+2.6）:
 //   roads     … 道（kind＝highway／major_road／minor_road／path・kind_detail＝highway の値）と鉄道（kind＝rail）
@@ -33,11 +34,15 @@ import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt } 
 const SELF = fileURLToPath(import.meta.url), ROOT = path.join(path.dirname(SELF), "../../..");
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const MAX = +opt("order", 12), MIN = +opt("min-order", 4), EXT = +opt("extent", 4096);
-const OUT = path.resolve(ROOT, opt("out", "bake-out/hpx/osm")), TMP = OUT + "-tmp", OSM = path.join(ROOT, "bake-out/osm");
-const BOX = opt("box")?.split(",").map(Number), LINES = opt("lines"), POLYS = opt("polys");
+const OUT = path.resolve(ROOT, opt("out", "bake-out/hpx/osm")), TMP = opt("tmp") ? path.resolve(ROOT, opt("tmp")) : OUT + "-tmp", OSM = path.join(ROOT, "bake-out/osm");
+const BOX = opt("box")?.split(",").map(Number), LINES = opt("lines"), POLYS = opt("polys"), MIXED = opt("mixed");   // --mixed＝線と面が混ざった GeoJSONSeq（osmium export の出力・FIFO でもよい）＝形で線か面かを決める
+const FACE = opt("face") === undefined ? -1 : +opt("face");   // --face=<0..11>：その面のタイルだけ出す（全球＝面の窓で切り出した PBF を 1 面ずつ焼く。窓は隣の面にはみ出すので、はみ出した分は捨てる）
 const JOBS = Math.max(1, +opt("jobs", Math.max(1, Math.min(12, os.availableParallelism() - 1))));
 const GEOFABRIK = "https://download.geofabrik.de/asia/japan-latest.osm.pbf";
-const LAYERS = ["water", "roads", "buildings"];
+const LAYERS = ["earth", "water", "roads", "buildings"];
+// 陸（--land=<陸の多角形の .shp＝osmdata.openstreetmap.de の land-polygons-split-4326>）：層 earth・kind＝earth。Norder --land-max（既定 9）まで＝それより細かい段は持たない
+//   （陸だけの真四角のタイルが全球で数千万枚になるのを避ける。読む側は祖先の earth を引き伸ばす。Norder 9 の 1 刻み ≒ 5 m）
+const LAND = opt("land"), LAND_MAX = Math.min(MAX, +opt("land-max", 9));
 if (!(MAX >= MIN && MIN >= 0 && MAX <= 14)) { console.error("--order ≥ --min-order ≥ 0・--order ≤ 14"); process.exit(1); }
 
 // ── 層分け：タグ → { layer, type, min（出し始める段）, props }。null＝採らない ──
@@ -72,10 +77,10 @@ function worker() {
 	}
 	function emit(geom, cls) {
 		const faces = hpxSplitFaces(geom, 1 / (2 ** MAX * EXT * 4));
-		for (let k = Math.max(MIN, cls.min); k <= MAX; k++) {
+		for (let k = Math.max(MIN, cls.min), top = cls.max ?? MAX; k <= top; k++) {
 			let props = cls.props;
 			if (k < cls.nameFrom && (props.name || props.ref)) { props = { ...props }; delete props.name; delete props.ref; }   // 粗い段は名前を持たない（大きさの節約）
-			for (const f of faces) for (const t0 of hpxSliceFace(f, k, EXT)) {
+			for (const f of faces) if (FACE < 0 || f.face === FACE) for (const t0 of hpxSliceFace(f, k, EXT)) {
 				const t = k < MAX ? hpxSimplify(t0, 1.5, 8, EXT) : t0;
 				if (t) { put(t, cls.layer, props); pieces++; }
 			}
@@ -96,7 +101,7 @@ function worker() {
 		if (ty === "MULTIPOLYGON") return { type: "MultiPolygon", coordinates: w.slice(i + 3, j - 2).split(/\)\)\s*,\s*\(\(/).map(q => q.split(/\)\s*,\s*\(/).map(ringOf)) };
 		return null;
 	}
-	function cut(kind, rows, cols) {   // kind＝"lines"｜"multipolygons"・cols＝CSV の列名（無ければ GeoJSONSeq）。返り＝採った件数
+	function cut(kind, rows, cols) {   // kind＝"lines"｜"multipolygons"｜"land"・cols＝CSV の列名（無ければ GeoJSONSeq）。返り＝採った件数
 		let used = 0;
 		for (const s of rows) {
 			let t, g;
@@ -109,12 +114,12 @@ function worker() {
 				for (const [k, v] of Object.entries(p)) if (v !== null && k !== "other_tags" && k !== "osm_id") t[k] = String(v);
 			}
 			if (!g) continue;
-			if (kind === "lines") {
+			if (kind === "mixed" ? g.type === "LineString" || g.type === "MultiLineString" : kind === "lines") {
 				const cls = classifyLine(t); if (!cls) continue;
 				const coords = g.type === "LineString" ? [g.coordinates] : g.type === "MultiLineString" ? g.coordinates : null; if (!coords) continue;
 				used++; emit({ type: "line", coords }, cls);
 			} else {
-				const cls = classifyPoly(t); if (!cls) continue;
+				const cls = kind === "land" ? { layer: "earth", min: MIN, max: LAND_MAX, props: { kind: "earth" }, nameFrom: 99 } : classifyPoly(t); if (!cls) continue;
 				const polys = g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : null; if (!polys) continue;
 				used++; emit({ type: "polygon", coords: polys.flatMap(rings => rings.map((r, j) => orient(r, j === 0))) }, cls);   // 外周＝反時計回り（正の面積）・穴＝時計回りにそろえる（y が上向きの約束）
 			}
@@ -127,6 +132,7 @@ function worker() {
 		for (const file of files) for await (const l of readline.createInterface({ input: fs.createReadStream(path.join(TMP, file)), crlfDelay: Infinity })) {
 			if (!l) continue;
 			const i = l.indexOf("\t"), key = l.slice(0, i);
+			if (FACE >= 0) { const j = key.indexOf("/"); if (Math.floor(+key.slice(j + 1) / 4 ** +key.slice(0, j)) !== FACE) continue; }   // 面を選んで詰める（top の束は全部の面が混ざっている）
 			(by.get(key) ?? by.set(key, []).get(key)).push(l.slice(i + 1));
 		}
 		const ord = (a, b) => { const n = Math.min(a.length, b.length); for (let i = 0; i < n; i++) { const d = a[i][0] - b[i][0] || a[i][1] - b[i][1]; if (d) return d; } return a.length - b.length; };   // 部品の並びを決める（働き手の数・届く順によらず同じタイルになるように）＝座標の辞書順（近い物が隣に来る＝差分が小さい）
@@ -154,6 +160,7 @@ function worker() {
 		return made;
 	}
 	parentPort.on("message", m => {
+		if (m.raw) m.rows = Buffer.from(m.raw.buffer, m.raw.byteOffset, m.raw.byteLength).toString("utf8").split("\n");   // 生の塊（行の切れ目で終わる）＝行に割るのは働き手
 		if (m.rows) { const p0 = pieces, used = cut(m.kind, m.rows, m.cols); parentPort.postMessage({ cut: 1, seen: m.rows.length, used, pieces: pieces - p0 }); }
 		else if (m.flush) { flush(); parentPort.postMessage({ flushed: 1 }); }
 		else if (m.files) pack(m.files).then(packed => parentPort.postMessage({ packed }));
@@ -164,7 +171,7 @@ function worker() {
 async function main() {
 	const t0 = Date.now(); let pbf = opt("pbf"), source = "OpenStreetMap";
 	const PACK_ONLY = process.argv.includes("--pack-only");   // 読む・切るを飛ばして、残っている仮の束（<out>-tmp）から詰め直す（詰める段で落ちた時のやり直し）
-	if (!LINES && !POLYS && !PACK_ONLY) {
+	if (!LINES && !POLYS && !MIXED && !PACK_ONLY) {
 		if (!pbf) {
 			pbf = path.join(OSM, "japan-latest.osm.pbf");
 			if (!fs.existsSync(pbf)) { fs.mkdirSync(OSM, { recursive: true }); console.log(`PBF を取る：${GEOFABRIK}`); execFileSync("curl", ["-fL", "--retry", "5", "-o", pbf + ".part", GEOFABRIK], { stdio: "inherit" }); fs.renameSync(pbf + ".part", pbf); }
@@ -189,12 +196,15 @@ async function main() {
 	const room = () => queue.length < JOBS * 2 ? null : new Promise(r => waiters.push(r));   // 配りすぎない（読む口を待たせる）
 
 	// ── 読む：ogr2ogr の CSV（形は WKT）か、検定用のファイル（GeoJSONSeq か同じ CSV）を 2,000 行ずつ配る。線と面は同時 ──
-	const st = { lines: { seen: 0, used: 0 }, multipolygons: { seen: 0, used: 0 } }; let pieces = 0, lastTick = 0;
-	const tick = force => { const now = Date.now(); if (!force && now - lastTick < 2000) return; lastTick = now; process.stdout.write(`\r線 ${st.lines.seen} 件（採った ${st.lines.used}）・面 ${st.multipolygons.seen} 件（採った ${st.multipolygons.used}）・タイルの切れ ${pieces}・${((now - t0) / 1000).toFixed(0)} 秒   `); };
+	const st = { lines: { seen: 0, used: 0 }, multipolygons: { seen: 0, used: 0 }, land: { seen: 0, used: 0 }, mixed: { seen: 0, used: 0 } }; let pieces = 0, lastTick = 0;
+	const tick = force => { const now = Date.now(); if (!force && now - lastTick < 2000) return; lastTick = now; process.stdout.write(`\r線 ${st.lines.seen} 件（採った ${st.lines.used}）・面 ${st.multipolygons.seen} 件（採った ${st.multipolygons.used}）・混ざり ${st.mixed.seen} 件（採った ${st.mixed.used}）・陸 ${st.land.seen} 件・タイルの切れ ${pieces}・${((now - t0) / 1000).toFixed(0)} 秒   `); };
 	async function feed(layer, file, want) {
 		let input, ogr = null;
 		if (file) input = fs.createReadStream(file);
-		else {
+		else if (layer === "land") {   // 陸の多角形（shp）→ CSV（形は WKT）
+			const args = ["-f", "CSV", "/vsistdout/", LAND, "-lco", "GEOMETRY=AS_WKT"]; if (BOX) args.push("-spat", ...BOX.map(String));
+			ogr = spawn("ogr2ogr", args, { stdio: ["ignore", "pipe", "inherit"] }); input = ogr.stdout;
+		} else {
 			// GDAL の版で列が違う（railway が列か other_tags か）＝先に列を見て、在る列だけで条件と選択を組む
 			const info = execFileSync("ogrinfo", ["-so", pbf, layer], { encoding: "utf8" }), cols = new Set([...info.matchAll(/^(\w+): \w+/gm)].map(m => m[1]));
 			const has = want.filter(c => cols.has(c)), where = [...has.map(c => `${c} IS NOT NULL`), ...want.filter(c => !cols.has(c)).map(c => `other_tags LIKE '%"${c}"=>%'`)].join(" OR ");
@@ -205,6 +215,21 @@ async function main() {
 			input = ogr.stdout;
 		}
 		const jobs = []; let rows = [], cols, first = true, pend = null;
+		if (layer === "mixed") {   // 行に割らずに塊のまま配る（親の readline が詰まりになった＝ヨーロッパの試し焼き・2026-11-29）。塊は改行で終わる所で切る
+			let parts = [], size = 0, tail = null;
+			const sendRaw = () => { const raw = Buffer.concat(parts, size); parts = []; size = 0; jobs.push(run({ kind: layer, raw }).then(r => { st[layer].seen += r.seen; st[layer].used += r.used; pieces += r.pieces; tick(); })); };
+			for await (const chunk of file ? fs.createReadStream(file, { highWaterMark: 1 << 20 }) : input) {
+				const i = chunk.lastIndexOf(10);
+				if (i < 0) { tail = tail ? Buffer.concat([tail, chunk]) : chunk; continue; }
+				if (tail) { parts.push(tail); size += tail.length; tail = null; }
+				parts.push(chunk.subarray(0, i + 1)); size += i + 1;
+				if (i + 1 < chunk.length) tail = chunk.subarray(i + 1);
+				if (size >= 4 << 20) { sendRaw(); const r = room(); if (r) await r; }
+			}
+			if (tail) { parts.push(tail); size += tail.length; }
+			if (size) sendRaw();
+			await Promise.all(jobs); return;
+		}
 		const send = () => { const n = rows; rows = []; jobs.push(run({ kind: layer, rows: n, cols }).then(r => { st[layer].seen += r.seen; st[layer].used += r.used; pieces += r.pieces; tick(); })); };
 		for await (let s of readline.createInterface({ input, crlfDelay: Infinity })) {
 			if (first) { first = false; if (/^"?WKT"?,/.test(s)) { cols = s.split(",").map(c => c.replace(/^"|"$/g, "")); continue; } }   // 1 行目が列名なら CSV（そうでなければ GeoJSONSeq）
@@ -223,15 +248,17 @@ async function main() {
 	// 線と面を同時に読むのは --readers=2 の時だけ：面を読む ogr2ogr は日本全体で 100 GB 超の記憶を使った（Mac で実測・2026-11-27）＝既定は 1 本ずつ
 	const fl = () => LINES || pbf ? feed("lines", LINES, ["highway", "railway", "waterway"]) : null, fp = () => POLYS || pbf ? feed("multipolygons", POLYS, ["building", "natural", "landuse", "waterway"]) : null;
 	if (PACK_ONLY) console.log("読む・切るは飛ばす（--pack-only）"); else if (+opt("readers", 1) >= 2) await Promise.all([fl(), fp()]); else { await fl(); await fp(); }
+	if (MIXED && !PACK_ONLY) await feed("mixed", MIXED, []);
+	if (LAND && !PACK_ONLY) await feed("land", null, []);
 	if (!PACK_ONLY) { idle.length = 0; await Promise.all(ws.map(w => new Promise(done => { w.job = { done }; w.postMessage({ flush: 1 }); })));   // 全員の残りを書き出す（1 人ずつ名指しで＝返事で空きに戻る）
 	}
 	tick(true);
-	const seen = st.lines.seen + st.multipolygons.seen, used = st.lines.used + st.multipolygons.used, tRead = (Date.now() - t0) / 1000;
+	const seen = st.lines.seen + st.multipolygons.seen + st.land.seen + st.mixed.seen, used = st.lines.used + st.multipolygons.used + st.land.used + st.mixed.used, tRead = (Date.now() - t0) / 1000;
 	console.log(`\n読み終わり：${seen} 件を見た・採った ${used} 件・タイルの切れ ${pieces}・${tRead.toFixed(0)} 秒`);
 
 	// ── 束ごとにタイルへ詰める（束＝働き手ごとのファイルの組・大きい束から配る）──
 	fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
-	const groups = new Map(); for (const f of fs.readdirSync(TMP)) { const k = f.slice(0, f.indexOf(".w")), g = groups.get(k) ?? groups.set(k, { files: [], size: 0 }).get(k); g.files.push(f); g.size += fs.statSync(path.join(TMP, f)).size; }
+	const groups = new Map(); for (const f of fs.readdirSync(TMP)) { const k = f.slice(0, f.indexOf(".w")); if (FACE >= 0 && k !== "top" && Math.floor(+k.slice(1) / 4 ** (k[0] === "a" ? 6 : 8)) !== FACE) continue; const g = groups.get(k) ?? groups.set(k, { files: [], size: 0 }).get(k); g.files.push(f); g.size += fs.statSync(path.join(TMP, f)).size; }
 	const written = [], perBytes = {}, perMax = {}, perOrder = {}; let bytes = 0, big = 0;
 	await Promise.all([...groups.values()].sort((a, b) => b.size - a.size).map(g => run({ files: g.files }).then(r => {
 		for (const [rel, n] of r.packed) { const k = +/^Norder(\d+)/.exec(rel)[1]; written.push(rel); bytes += n; if (n > 500e3) big++; perOrder[k] = (perOrder[k] || 0) + 1; perBytes[k] = (perBytes[k] || 0) + n; perMax[k] = Math.max(perMax[k] || 0, n); }

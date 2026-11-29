@@ -4,7 +4,7 @@
 //   z ＝ Norder・x ＝ 面の中の ix（北東向き）・y ＝ 面の中の iy（北西向き）
 // と読み替えるだけで、PMTiles v3 の仕様（Hilbert の番号・索引・Range 読み）をそのまま借りられる。y はメルカトルの「上から下」に直さない（iy のまま）。
 // ＝既製のビューア（pmtiles.io 等）で開くと位置はでたらめになる。メタデータの healpix 節にこの約束を書く。全国 20 万枚（小さいファイルの山）を 1 回の PUT と Range 読みに変える。
-// 書き手は geopbf の writePMTiles（同じ中身のタイルは 1 回だけ格納・タイルと索引は gzip）。全部を記憶に載せて組む＝面 1 つが数 GB までの大きさ向け（日本＝約 1.1 GB）。
+// 形は geopbf の writePMTiles と同じ（同じ中身のタイルは 1 回だけ格納・タイルと索引は gzip）。書き方は流し書き＝面 1 つが十数 GB でも記憶に載せない（2026-11-29・全球）。
 //
 // 使い方（repo の根から）:
 //   node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs                       # bake-out/hpx/osm → bake-out/hpx/osm-pm/face{f}.pmtiles
@@ -15,8 +15,16 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cellOf } from "../src/healpix.ts";
 import { hpxFaceWindow } from "../src/healpixvt.ts";
-import { writePMTiles, readPMTiles } from "../../geopbf/src/convert/pmtiles.ts";
+import zlib from "node:zlib";
+import crypto from "node:crypto";
+import { serializeDirectory, deserializeDirectory, zxyToTileId } from "../../geopbf/src/convert/pmtiles.ts";
 
+// 記憶の上限：面 1 つが 900 万枚を超えると、タイルの一覧と中身の索引だけで Node の既定の上限（約 4 GB）を超えた（全球の面 0・630 万枚で落ちた・2026-11-29）＝上限を上げて自分を起こし直す
+if (!process.execArgv.some(a => a.startsWith("--max-old-space-size"))) {
+	const { spawnSync } = await import("node:child_process");
+	const r = spawnSync(process.execPath, ["--max-old-space-size=24000", ...process.execArgv, ...process.argv.slice(1)], { stdio: "inherit" });
+	process.exit(r.status ?? 1);
+}
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const IN = path.resolve(ROOT, opt("in", "bake-out/hpx/osm")), OUT = path.resolve(ROOT, opt("out", "bake-out/hpx/osm-pm")), VERIFY = +opt("verify", 200);
@@ -33,9 +41,41 @@ for (const rel of idx.tiles) {
 console.log(`[hpx-pm] ${path.relative(ROOT, IN)}（${idx.tiles.length} 枚）→ ${path.relative(ROOT, OUT)}・面 ${[...faces.keys()].sort((a, b) => a - b).join(",")}`);
 fs.mkdirSync(OUT, { recursive: true });
 const made = []; let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+// 流し書き（2026-11-29・全球）：面 1 つが十数 GB になると、全部を記憶に載せる書き手（geopbf の writePMTiles）は 40 GB を使い、Node の writeFileSync は 2 GB を超える塊を書けない。
+//   → タイルを番号（Hilbert）の順に 1 束ずつ読んで gzip し、仮のファイルへ足していく。索引は最後に組み、頭（ヘッダ・索引・メタ）＋仮のファイルの中身、の順に書き出す。形は writePMTiles と同じ PMTiles v3。
+const gz = u8 => new Promise((ok, ng) => zlib.gzip(u8, (e, b) => e ? ng(e) : ok(b)));
+const u64 = (dv, o, v) => dv.setBigUint64(o, BigInt(v), true);
+async function dirs(entries) {   // → { root, leaves }（root は 16 KB − 頭 に収める・収まらなければ葉に分ける）
+	const ROOT_MAX = 16384 - 127, rootOnly = await gz(serializeDirectory(entries));
+	if (rootOnly.length <= ROOT_MAX) return { root: rootOnly, leaves: Buffer.alloc(0) };
+	for (let leafSize = 4096; ; leafSize *= 2) {
+		const rootEntries = [], parts = []; let off = 0;
+		for (let i = 0; i < entries.length; i += leafSize) { const b = await gz(serializeDirectory(entries.slice(i, i + leafSize))); rootEntries.push({ tileId: entries[i].tileId, offset: off, length: b.length, runLength: 0 }); parts.push(b); off += b.length; }
+		const rb = await gz(serializeDirectory(rootEntries));
+		if (rb.length <= ROOT_MAX) return { root: rb, leaves: Buffer.concat(parts) };
+	}
+}
+function readAt(fd, off, len) { const b = Buffer.alloc(len); let got = 0; while (got < len) { const n = fs.readSync(fd, b, got, len - got, off + got); if (!n) throw new Error("短い読み"); got += n; } return b; }
+function openPm(file) {   // 読み戻し用の小さな読み手（ファイルを丸ごと読まない）
+	const fd = fs.openSync(file, "r"), h = readAt(fd, 0, 127), dv = new DataView(h.buffer, h.byteOffset, 127), n = o => Number(dv.getBigUint64(o, true));
+	const rootOff = n(8), rootLen = n(16), metaOff = n(24), metaLen = n(32), leafOff = n(40), dataOff = n(56);
+	const root = deserializeDirectory(zlib.gunzipSync(readAt(fd, rootOff, rootLen))), metadata = JSON.parse(zlib.gunzipSync(readAt(fd, metaOff, metaLen)).toString("utf8")), leafCache = new Map();
+	const find = (es, id) => { let lo = 0, hi = es.length - 1; while (lo <= hi) { const m = (lo + hi) >> 1; if (es[m].tileId > id) hi = m - 1; else lo = m + 1; } return hi >= 0 ? es[hi] : null; };
+	const getTile = (z, x, y) => {
+		const id = zxyToTileId(z, x, y); let es = root;
+		for (let depth = 0; depth < 4; depth++) {
+			const e = find(es, id); if (!e) return null;
+			if (e.runLength === 0) { let l = leafCache.get(e.offset); if (!l) { l = deserializeDirectory(zlib.gunzipSync(readAt(fd, leafOff + e.offset, e.length))); if (leafCache.size > 64) leafCache.clear(); leafCache.set(e.offset, l); } es = l; continue; }
+			return id < e.tileId + e.runLength ? zlib.gunzipSync(readAt(fd, dataOff + e.offset, e.length)) : null;
+		}
+		return null;
+	};
+	return { metadata, getTile, close: () => fs.closeSync(fd) };
+}
 for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 	const list = faces.get(face); let raw = 0, zmin = 99, zmax = 0;
-	const tiles = list.map(t => { const data = fs.readFileSync(path.join(IN, t.rel)); raw += data.length; if (t.z < zmin) zmin = t.z; if (t.z > zmax) zmax = t.z; return { z: t.z, x: t.x, y: t.y, data }; });
+	for (const t of list) { t.id = zxyToTileId(t.z, t.x, t.y); if (t.z < zmin) zmin = t.z; if (t.z > zmax) zmax = t.z; }
+	list.sort((a, b) => a.id - b.id);
 	const w = hpxFaceWindow(face), bounds = [w[0] > 180 ? w[0] - 360 : w[0], w[1], w[2] > 180 ? w[2] - 360 : w[2], w[3]];   // 面を含む経緯度の窓（目安・メルカトルの範囲ではない）
 	const meta = {
 		name: opt("name", `${path.basename(IN)} face ${face}`), format: "pbf", type: "overlay", attribution: idx.source ?? "", minzoom: zmin, maxzoom: zmax,
@@ -43,17 +83,48 @@ for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 		// ★メルカトルではない：z＝Norder・x＝面の中の ix・y＝面の中の iy（北西向きに増える＝y を反転しない）。タイルの中の座標は面の (x, y)・y が上向き（docs/design/healpix.md §1・§5）
 		healpix: { scheme: "healpix-face", face, z: "Norder", x: "ix", y: "iy", extent: idx.extent ?? 4096, tileY: "up" },
 	};
-	const buf = await writePMTiles(tiles, meta, { tileCompression: "gzip", internalCompression: "gzip", tileType: 1, minZoom: zmin, maxZoom: zmax, bounds, center: [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2, zmin] });
-	const file = `face${face}.pmtiles`; fs.writeFileSync(path.join(OUT, file), buf);
-	made.push({ face, file, tiles: list.length, bytes: buf.length });
-	console.log(`  面 ${face}：${list.length} 枚・元 ${(raw / 1e6).toFixed(1)} MB → ${file} ${(buf.length / 1e6).toFixed(1)} MB（${(buf.length / raw * 100).toFixed(0)}%）・Norder ${zmin}..${zmax}・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
+	const file = `face${face}.pmtiles`, dataTmp = path.join(OUT, file + ".data"), dfd = fs.openSync(dataTmp, "w");
+	const place = new Map(), entries = []; let dataLen = 0, contents = 0;
+	for (let i = 0; i < list.length; i += 512) {
+		const batch = list.slice(i, i + 512), datas = batch.map(t => fs.readFileSync(path.join(IN, t.rel)));
+		const keys = datas.map(d => crypto.createHash("sha1").update(d).digest("base64") + d.length);
+		const comps = await Promise.all(datas.map((d, j) => place.has(keys[j]) || keys.indexOf(keys[j]) < j ? null : gz(d)));
+		for (let j = 0; j < batch.length; j++) {
+			raw += datas[j].length;
+			let rec = place.get(keys[j]);
+			if (!rec) { const b = comps[j]; rec = { offset: dataLen, length: b.length }; place.set(keys[j], rec); fs.writeSync(dfd, b); dataLen += b.length; contents++; }
+			const prev = entries[entries.length - 1];
+			if (prev && prev.offset === rec.offset && prev.length === rec.length && prev.tileId + prev.runLength === batch[j].id) prev.runLength++;
+			else entries.push({ tileId: batch[j].id, offset: rec.offset, length: rec.length, runLength: 1 });
+		}
+		if (i % 51200 === 0) process.stdout.write(`\r  面 ${face}：${i}/${list.length} 枚・${(dataLen / 1e6).toFixed(0)} MB   `);
+	}
+	fs.closeSync(dfd);
+	const { root, leaves } = await dirs(entries), metaBytes = await gz(Buffer.from(JSON.stringify(meta)));
+	const rootOff = 127, metaOff = rootOff + root.length, leafOff = metaOff + metaBytes.length, dataOff = leafOff + leaves.length;
+	const header = Buffer.alloc(127), dv = new DataView(header.buffer, header.byteOffset, 127);
+	header.set([0x50, 0x4d, 0x54, 0x69, 0x6c, 0x65, 0x73], 0); header[7] = 3;
+	u64(dv, 8, rootOff); u64(dv, 16, root.length); u64(dv, 24, metaOff); u64(dv, 32, metaBytes.length); u64(dv, 40, leafOff); u64(dv, 48, leaves.length); u64(dv, 56, dataOff); u64(dv, 64, dataLen);
+	u64(dv, 72, list.length); u64(dv, 80, entries.length); u64(dv, 88, contents);
+	header[96] = 1; header[97] = 2; header[98] = 2; header[99] = 1; header[100] = zmin; header[101] = zmax;
+	const e7 = v => Math.round(v * 1e7);
+	dv.setInt32(102, e7(bounds[0]), true); dv.setInt32(106, e7(bounds[1]), true); dv.setInt32(110, e7(bounds[2]), true); dv.setInt32(114, e7(bounds[3]), true);
+	header[118] = zmin; dv.setInt32(119, e7((bounds[0] + bounds[2]) / 2), true); dv.setInt32(123, e7((bounds[1] + bounds[3]) / 2), true);
+	const outFile = path.join(OUT, file), ofd = fs.openSync(outFile, "w");
+	for (const b of [header, root, metaBytes, leaves]) fs.writeSync(ofd, b);
+	{ const ifd = fs.openSync(dataTmp, "r"), buf = Buffer.alloc(64 << 20); for (;;) { const n = fs.readSync(ifd, buf, 0, buf.length, null); if (!n) break; fs.writeSync(ofd, buf, 0, n); } fs.closeSync(ifd); }
+	fs.closeSync(ofd); fs.rmSync(dataTmp);
+	const size = dataOff + dataLen;
+	made.push({ face, file, tiles: list.length, bytes: size });
+	console.log(`\r  面 ${face}：${list.length} 枚（中身 ${contents} 種）・元 ${(raw / 1e6).toFixed(1)} MB → ${file} ${(size / 1e6).toFixed(1)} MB（${(size / raw * 100).toFixed(0)}%）・Norder ${zmin}..${zmax}・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
 	if (VERIFY > 0) {   // 読み戻し：無作為の VERIFY 枚＋各段の 1 枚目が、元のファイルと同じバイト列か。無いはずのタイルが null か
-		const r = await readPMTiles(buf), pick = new Set(); for (let i = 0; i < Math.min(VERIFY, list.length); i++) pick.add(Math.floor(rnd() * list.length));
+		const r = openPm(outFile), pick = new Set(); for (let i = 0; i < Math.min(VERIFY, list.length); i++) pick.add(Math.floor(rnd() * list.length));
 		const seenZ = new Set(); list.forEach((t, i) => { if (!seenZ.has(t.z)) { seenZ.add(t.z); pick.add(i); } });
-		let bad = 0; for (const i of pick) { const t = list[i], got = await r.getTile(t.z, t.x, t.y); if (!got || !Buffer.from(got).equals(tiles[i].data)) { bad++; if (bad < 4) console.error(`    ✗ 読み戻しが違う：${t.rel}`); } }
-		const have = new Set(list.map(t => `${t.z}/${t.x}/${t.y}`)); let ghosts = 0, tried = 0;
-		for (let i = 0; i < 200; i++) { const t = list[Math.floor(rnd() * list.length)], x = t.x ^ 1, y = (t.y + 3) % (1 << t.z); if (have.has(`${t.z}/${x}/${y}`)) continue; tried++; if (await r.getTile(t.z, x, y)) ghosts++; }
+		let bad = 0; for (const i of pick) { const t = list[i], got = r.getTile(t.z, t.x, t.y); if (!got || !got.equals(fs.readFileSync(path.join(IN, t.rel)))) { bad++; if (bad < 4) console.error(`    ✗ 読み戻しが違う：${t.rel}`); } }
+		const have = new Set(list.map(t => t.id)); let ghosts = 0, tried = 0;
+		for (let i = 0; i < 200; i++) { const t = list[Math.floor(rnd() * list.length)], x = t.x ^ 1, y = (t.y + 3) % (1 << t.z); if (have.has(zxyToTileId(t.z, x, y))) continue; tried++; if (r.getTile(t.z, x, y)) ghosts++; }
 		console.log(`    読み戻し：${pick.size} 枚中 違い ${bad}・無いはずのタイル ${tried} 個中 出てきた ${ghosts}・メタ healpix.face=${r.metadata.healpix?.face}`);
+		r.close();
 		if (bad || ghosts) { console.error("読み戻しが合わない＝止める"); process.exit(1); }
 	}
 }
