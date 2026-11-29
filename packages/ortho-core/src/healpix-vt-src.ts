@@ -37,7 +37,7 @@ export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn 
 	const base = baseUrl ? baseUrl.replace(/\/?$/, "/") : `${apiUrl!.replace(/\/$/, "")}/bucket/${dir}/`;
 	let idx: Promise<{ index: HpxVtIndex; files: Map<number, string> }> | null = null;
 	const load = () => idx ??= (async () => {
-		const res = await fetchFn(base + "index.json");
+		const res = await fetchFn(base + "index.json", { cache: "no-cache" });
 		if (!res.ok) throw new Error(`hpx-vt index HTTP ${res.status}`);
 		// 置き場の JSON は gzip で置かれる（Bucket.put）＝ブラウザーが Content-Encoding を解いた後も中身がまだ gzip（頭 1f 8b）で届く。Bucket.get と同じく自分で解く
 		let b = new Uint8Array(await res.arrayBuffer());
@@ -68,6 +68,37 @@ export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn 
 			const { index } = await load();
 			if (order < index.minOrder) return null;
 			let up = 0; for (; order > index.maxOrder; order--, up++) npix = hpxParent(npix);
+			const data = await tile(order, npix, signal, need);
+			return (data as { __empty?: true }).__empty ? null : { order, npix, up, data };
+		},
+	};
+}
+
+/** 2 つの束を 1 つの読み口に重ねる（2026-11-30・全球の EqualTiles＝本体 osm-world＋足し osm-world-plus（緑と点の名前））。
+ *  目録・面・段の範囲は本体のもの。タイルは両方を取って層を並べる（同じ名前の層は本体を残す）。足しの範囲の外の段・束の無い面・読めない時は本体だけ（足しの失敗で地図を止めない） */
+export function combineHpxVtSources(main: HpxVtSource, extra: HpxVtSource, onExtraError: (e: unknown) => void = () => {}): HpxVtSource {
+	let xi: Promise<{ minOrder: number; maxOrder: number; faces: Set<number> } | null> | null = null;
+	const xIndex = () => xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)) }), e => { onExtraError(e); return null; });
+	const cell = { face: 0, ix: 0, iy: 0 };
+	const extraTile = async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<TileData | null> => {
+		const x = await xIndex();
+		if (!x || order < x.minOrder || order > x.maxOrder || !x.faces.has(cellOf(order, npix, cell).face)) return null;
+		try { const d = await extra.tile(order, npix, signal, need); return (d as { __empty?: true }).__empty ? null : d; }
+		catch (e) { if (signal?.aborted) throw e; onExtraError(e); return null; }
+	};
+	const tile = async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<TileData> => {
+		const [a, b] = await Promise.all([main.tile(order, npix, signal, need), extraTile(order, npix, signal, need)]);
+		if (!b) return a;
+		if ((a as { __empty?: true }).__empty) return b;
+		const out = { ...b, ...a } as TileData;
+		return out;
+	};
+	return {
+		index: () => main.index(), raw: (o, n, s) => main.raw(o, n, s), tile,
+		async nearest(order, npix, signal, need) {
+			const { minOrder, maxOrder } = await main.index();
+			if (order < minOrder) return null;
+			let up = 0; for (; order > maxOrder; order--, up++) npix = hpxParent(npix);
 			const data = await tile(order, npix, signal, need);
 			return (data as { __empty?: true }).__empty ? null : { order, npix, up, data };
 		},

@@ -1,0 +1,8 @@
+{
+    "attributes": { "type": false, "id": false, "version": false, "changeset": false, "timestamp": false, "uid": false, "user": false, "way_nodes": false },
+    "format_options": { "print_record_separator": false },
+    "linear_tags": false,
+    "area_tags": ["landuse", "leisure", "natural"],
+    "exclude_tags": [],
+    "include_tags": ["landuse", "leisure", "natural", "place", "railway", "population", "name", "name:en"]
+}

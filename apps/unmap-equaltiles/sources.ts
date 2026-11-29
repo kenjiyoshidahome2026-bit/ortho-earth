@@ -35,13 +35,18 @@ export async function probeGel(url: string, fetchFn: typeof fetch = fetch): Prom
 export const DEFAULT_TILES = "https://api.ortho-earth.com/bucket/GIS/hpx/osm-world/";
 /** 陸（earth）を持つ最も細かい段。それより細かいタイルの下には、この段の祖先の陸を敷く（焼きの --land-max） */
 export const LAND_MAX_ORDER = 9;
+/** 追加の束（土地利用 landuse＝Norder 10 まで・地名と駅の点 places）の置き場。主の束（45 GB）を焼き直さずに層を足す。?plus=<URL> で差し替え、?plus=0 で読まない */
+export const DEFAULT_PLUS = "https://api.ortho-earth.com/bucket/GIS/hpx/osm-world-plus/";
+/** 土地利用（landuse）を持つ最も細かい段（焼きの --landuse-max）。それより細かいタイルの下には、この段の祖先の緑を敷く */
+export const LANDUSE_MAX_ORDER = 10;
 export const TILES_ATTRIBUTION = '<a href="https://www.openstreetmap.org/copyright" target="_blank">© OpenStreetMap</a> · EqualTiles';
 
-export interface Sources { tiles: string; gel: string }
-/** 頁の URL（?tiles=・?gel=）から読む源を決める。置き場は必ず / で終える */
+export interface Sources { tiles: string; plus: string | null; gel: string }
+/** 頁の URL（?tiles=・?plus=・?gel=）から読む源を決める。置き場は必ず / で終える */
 export function sourcesFrom(href: string): Sources {
-	const q = new URL(href).searchParams;
-	return { tiles: (safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES).replace(/\/?$/, "/"), gel: safeUrl(q.get("gel"), href) ?? DEFAULT_GEL };
+	const q = new URL(href).searchParams, slash = (u: string) => u.replace(/\/?$/, "/");
+	const plus = q.get("plus") === "0" ? null : slash(safeUrl(q.get("plus"), href) ?? DEFAULT_PLUS);
+	return { tiles: slash(safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES), plus, gel: safeUrl(q.get("gel"), href) ?? DEFAULT_GEL };
 }
 
 export interface TilesProbe { ok: boolean; reason?: string; minOrder?: number; maxOrder?: number; faces?: number; bytes?: number; made?: string; ms: number }

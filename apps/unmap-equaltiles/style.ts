@@ -1,10 +1,11 @@
 // EqualTiles（OSM）の style。層と kind は焼き手（packages/ortho-core/scripts/bake-healpix-osm.mjs）の物：
-//   earth（陸・Norder 9 まで）／water（水面の面・水路の線）／roads（kind＝highway・major_road・minor_road・path・rail）／buildings（Norder 12 だけ・属性なし）。
+//   earth（陸・Norder 9 まで）／landuse（緑・kind＝park・forest・grass・cemetery・golf_course・Norder 10 まで）／places（地名と駅の点・kind＝city・town・village・suburb・quarter・neighbourhood・hamlet・station）／water（水面の面・水路の線）／roads（kind＝highway・major_road・minor_road・path・rail）／buildings（Norder 12 だけ・属性なし）。
 // zoom は Norder＋3 で評価される（Norder 12＝z15）。色は unmap（Protomaps v4 の style）と同じ静かな色域。破線を使わない。
-// 地名・行政界・土地利用の層は焼きに無い＝低倍率の国名と都市名はエンジンの標準の地球（worldContent）が出す。
+// landuse と places は追加の束（osm-world-plus）にある。無ければその層が描かれないだけ。行政界は焼きに無い＝低倍率の国名と都市名はエンジンの標準の地球（worldContent）が出す。
 // unmap（apps/unmap/style.ts）と同じ値。アプリは他のアプリの src を読まない＝写してある
 export const COLORS = {
 	earth: "#f2efe8", water: "#b2cad9", building: "#dcd6cd",
+	forest: "#d9e6cf", grass: "#e6ecd6", park: "#d6e6c8",
 	highway: "#e0a66f", major: "#d4c4a6", minor: "#d8d0c3", path: "#ddd6cb", rail: "#a9a2ae",
 	label: "#3b3a40", halo: "#ffffff",
 };
@@ -31,9 +32,19 @@ function nameLayer(id: string, layer: string, minzoom: number, filter: unknown[]
 		paint: { "text-color": color, "text-halo-color": C.halo, "text-halo-width": 1.4 } };
 }
 
+/** 点の名前（地名・駅）。名前の出る段は焼きが決める（市 Norder 5・町 7・村と区 9・駅 9…＝z8・10・12） */
+function placeLayer(id: string, kinds: string[], size: unknown, color: string, minzoom = 0): Layer {
+	return { id, type: "symbol", "source-layer": "places", ...(minzoom ? { minzoom } : {}), filter: ["all", kindIs(...kinds), ["has", "name"]],
+		layout: { "text-field": ["get", "name"], "text-size": size, "symbol-sort-key": ["-", 0, ["coalesce", ["get", "population"], 0]] },
+		paint: { "text-color": color, "text-halo-color": C.halo, "text-halo-width": 1.4 } };
+}
+
 export function equalTilesStyle(): { layers: Layer[]; schema: Record<string, unknown> } {
 	const layers: Layer[] = [
 		{ id: "earth", type: "fill", "source-layer": "earth", paint: { "fill-color": C.earth } },
+		{ id: "landuse-grass", type: "fill", "source-layer": "landuse", filter: kindIs("grass", "golf_course", "cemetery"), paint: { "fill-color": C.grass } },
+		{ id: "landuse-forest", type: "fill", "source-layer": "landuse", filter: kindIs("forest"), paint: { "fill-color": C.forest } },
+		{ id: "landuse-park", type: "fill", "source-layer": "landuse", filter: kindIs("park"), paint: { "fill-color": C.park } },
 		{ id: "water", type: "fill", "source-layer": "water", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": C.water } },
 		{ id: "waterway", type: "line", "source-layer": "water", filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": "#9dbbd0", "line-width": W([9, 0.5], [12, 1.0], [15, 1.8]) } },
 		{ id: "buildings", type: "fill", "source-layer": "buildings", paint: { "fill-color": C.building } },
@@ -46,6 +57,11 @@ export function equalTilesStyle(): { layers: Layer[]; schema: Record<string, unk
 		nameLayer("rail-name", "roads", 14, kindIs("rail"), "#5d5a63", 11),
 		nameLayer("road-name", "roads", 13, kindIs("highway", "major_road"), C.label),
 		nameLayer("minor-name", "roads", 15, kindIs("minor_road"), "#5d5a63", 11),
+		placeLayer("place-neighbourhood", ["quarter", "neighbourhood", "hamlet"], 11, "#5d5a63"),
+		placeLayer("station-name", ["station"], 11, "#5d5a63", 13),
+		placeLayer("place-village", ["village", "suburb"], W([12, 11], [15, 13]), "#4a4850"),
+		placeLayer("place-town", ["town"], W([10, 12], [14, 15]), C.label),
+		placeLayer("place-city", ["city"], W([7, 13], [12, 17]), C.label),
 	];
 	// 建物の押し出し（傾けた時に立つ）。焼いた建物は高さを持たない＝一律
 	return { layers, schema: { buildings: { layer: "buildings", defaultHeight: 10 } } };
