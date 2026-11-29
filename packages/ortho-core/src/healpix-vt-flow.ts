@@ -9,7 +9,8 @@
 // 注記と建物（2026-11-29・?hpxvt=only）：buildings＝true で建物も結合する・注記は onScene の 3 つ目（出しているタイルの分を並べただけ＝同じ注記は同じ物＝送り側の差分が効く）。
 import type { CameraPose } from "./camera.ts";
 import { hpxId, type HpxTile } from "./healpix.ts";
-import { selectHpxLOD, type SelectHpxOptions } from "./healpix-cover.ts";
+import { selectHpxLOD, hpxTileScreenPx, type SelectHpxOptions } from "./healpix-cover.ts";
+import { cameraState } from "./camera.ts";
 import type { HpxVtSource, HpxVtIndex } from "./healpix-vt-src.ts";
 import { hpxToTileFrame } from "./tilegrid.ts";
 import { buildHpxTilePayload, type TilePayload } from "./tilepayload.ts";
@@ -30,6 +31,9 @@ export interface HpxVtFlowOptions {
 	onScene: (scene: MergedScene | null, info: HpxVtFlowInfo, labels: Label[]) => void;
 	/** 建物も結合する（既定 false＝捨てる。style.schema.buildings が無ければどのみち作られない） */
 	buildings?: boolean;
+	/** 建物は最も細かい段にしか焼いていない＝その 1 段粗いタイルが画面上でこの割合（tilePx 比）以上に大きく映る時は、子（最も細かい段）を建物だけのために取り足す（既定 0.65・0＝しない）。60° の z15 の東京で Norder 11 の 17 枚のうち手前寄りの 7 枚＝子 28 枚（0.5 なら 12 枚＝子 48 枚・都心の子は 1 枚数百 KB）
+	 *  傾けると画面の中央〜手前が 1 段粗く選ばれ、都心の建物が菱形に抜けた（2026-11-29 本番・本人がカードで「細かい段を取り足す」） */
+	bldFillRatio?: number;
 	/** 同時に取る本数（既定 16。束の Range は no-store で引く＝HTTP/2・3 の 1 接続に同時に乗る。本番の実測で 16 本は 1 本分とほぼ同じ時間） */
 	concurrency?: number;
 	/** 持っておく組み立て済みタイルの上限（出している分は数えずに残す） */
@@ -52,7 +56,7 @@ export interface HpxVtFlowInfo { shown: number; wanted: number; pending: number;
 export interface HpxVtFlow {
 	/** 視点が変わったら呼ぶ（間引きは呼び手） */
 	update(cam: CameraPose, W: number, H: number): void;
-	stats(): HpxVtFlowInfo & { cached: number; fetching: number; fetched: number; aborted: number; merges: number; tiles: HpxTile[] };
+	stats(): HpxVtFlowInfo & { bldFill: number; cached: number; fetching: number; fetched: number; aborted: number; merges: number; tiles: HpxTile[] };
 	destroy(): void;
 }
 
@@ -64,12 +68,16 @@ export function hpxOverlap(a: HpxTile, b: HpxTile): boolean {
 
 interface Entry { t: HpxTile; p: TilePayload | null }   // p＝null は「空のタイル」（取りに行った結果、無かった）
 
-export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {} }: HpxVtFlowOptions): HpxVtFlow {
+export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {} }: HpxVtFlowOptions): HpxVtFlow {
 	let index: HpxVtIndex | null = null, faces: Set<number> | null = null, dead = false;
 	let pose: { cam: CameraPose; W: number; H: number } | null = null;
 	let want: HpxTile[] = [], shown: HpxTile[] = [], sticky = new Set<number>(), center: [number, number] = [0, 0];
 	const cache = new Map<number, Entry>();                 // hpxId → 組み立て済み（挿入順＝古い順）
+	const bcache = new Map<number, Entry>();                // 建物だけの子（取り足し）＝線・塗り・注記は組まない（同じ番地でも cache とは別に持つ）
+	const bstyle: Style = { layers: [], schema: style.schema };
+	let extra: HpxTile[] = [];                              // 取り足す建物だけの子（最も細かい段）
 	const inflight = new Map<number, AbortController>();
+	let bshown: HpxTile[] = [];
 	// 下敷き（underlay）：祖先の hpxId → 組み立て済み。普通のタイルとは中身が違う（層を絞ってある）＝別に持つ
 	const ucache = new Map<number, Entry>(), uinflight = new Map<number, AbortController>(), uneed = underlay ? new Set(underlay.layers) : null;
 	let under: HpxTile[] = [];
@@ -98,8 +106,14 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));   // 束の無い面は取りに行かない
 			sticky = split;
 		}
+		// 建物の取り足し：最も細かい段の 1 つ粗い段で、画面に大きく映るタイルの子
+		extra = [];
+		if (buildings && bldFillRatio > 0 && style.schema?.buildings && want.length) {
+			const st = cameraState(cam, W, H), px = (select.tilePx ?? 560) * bldFillRatio, top = index.maxOrder;
+			for (const t of want) if (t.order === top - 1 && hpxTileScreenPx(st, t, W, H) >= px) for (let k = 0; k < 4; k++) extra.push({ order: top, npix: t.npix * 4 + k });
+		}
 		// 要らなくなった取得は止める
-		const wantIds = new Set(want.map(t => hpxId(t.order, t.npix)));
+		const wantIds = new Set([...want.map(t => hpxId(t.order, t.npix)), ...extra.map(t => -1 - hpxId(t.order, t.npix))]);   // 取り足しは負の鍵（同じ番地の普通の取得と別）
 		for (const [id, ac] of inflight) if (!wantIds.has(id)) { ac.abort(); inflight.delete(id); aborted++; }
 		under = underOf(want);
 		const underIds = new Set(under.map(t => hpxId(t.order, t.npix)));
@@ -124,20 +138,21 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			}, e => { if (!ac.signal.aborted) { onError(e, t); ucache.set(id, { t, p: null }); } })
 				.finally(() => { if (uinflight.get(id) === ac) uinflight.delete(id); if (!dead) settle(); });
 		}
-		for (const t of want) {
+		const jobs = [...want.map(t => ({ t, b: false })), ...extra.map(t => ({ t, b: true }))];   // 普通の取得が先・取り足しは後
+		for (const { t, b } of jobs) {
 			if (inflight.size >= concurrency) break;
-			const id = hpxId(t.order, t.npix);
-			if (cache.has(id) || inflight.has(id)) continue;
+			const id = b ? -1 - hpxId(t.order, t.npix) : hpxId(t.order, t.npix), store = b ? bcache : cache;
+			if (store.has(id) || inflight.has(id)) continue;
 			const ac = new AbortController(); inflight.set(id, ac);
 			source.tile(t.order, t.npix, ac.signal).then(data => {
 				if (dead || ac.signal.aborted) return;
 				let p: TilePayload | null = null;
 				if (!(data as { __empty?: true }).__empty) {
-					p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, style);
+					p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, b ? bstyle : style);
 					if (li0) { for (const op of p.dl.ops) op.li += li0; for (const L of p.labels) L.li += li0; }   // 注記の li も同じ帯へ（層の位置に描く字の判定が塗り・線の li と比べる）
 				}
-				cache.set(id, { t, p }); fetched++;
-			}, e => { if (!ac.signal.aborted) { onError(e, t); cache.set(id, { t, p: null }); } })   // 失敗は空として持つ（同じ視点で取り直し続けない。捨てられたら次に取り直す）
+				store.set(id, { t, p }); fetched++;
+			}, e => { if (!ac.signal.aborted) { onError(e, t); store.set(id, { t, p: null }); } })   // 失敗は空として持つ（同じ視点で取り直し続けない。捨てられたら次に取り直す）
 				.finally(() => { if (inflight.get(id) === ac) inflight.delete(id); if (!dead) { pump(); settle(); } });
 		}
 	}
@@ -154,8 +169,12 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			const hold = new Set([...shown, ...want].map(t => hpxId(t.order, t.npix)));
 			for (const id of cache.keys()) { if (cache.size <= cacheMax) break; if (!hold.has(id)) cache.delete(id); }
 		}
+		// 取り足しの建物：親が出ている物だけ（親が細かい段に替わったら、その段の建物が出る）
+		const shownIds = new Set(shown.map(t => hpxId(t.order, t.npix)));
+		bshown = extra.filter(t => bcache.has(-1 - hpxId(t.order, t.npix)) && shownIds.has(hpxId(t.order - 1, t.npix >> 2)));
+		if (bcache.size > cacheMax) { const hold = new Set(extra.map(t => -1 - hpxId(t.order, t.npix))); for (const id of bcache.keys()) { if (bcache.size <= cacheMax) break; if (!hold.has(id)) bcache.delete(id); } }
 		if (ucache.size > 48) { const hold = new Set([...under, ...underOf(shown)].map(t => hpxId(t.order, t.npix))); for (const id of ucache.keys()) { if (ucache.size <= 48) break; if (!hold.has(id)) ucache.delete(id); } }
-		const key = shown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|" + underOf(shown).map(t => hpxId(t.order, t.npix)).filter(id => ucache.has(id)).sort((a, b) => a - b).join(",");
+		const key = shown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|b" + bshown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|" + underOf(shown).map(t => hpxId(t.order, t.npix)).filter(id => ucache.has(id)).sort((a, b) => a - b).join(",");
 		if (key === lastKey) return;
 		lastKey = key;
 		if (!mergeT) mergeT = setTimeout(() => { mergeT = 0; if (!dead) merge(); }, mergeWait);
@@ -168,7 +187,9 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		const list = [...underOf(shown).map(t => ucache.get(hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p), ...top];   // 下敷きを先に（層の順は li が決める＝並びは念のため）
 		if (!list.length) { if (hadScene) { hadScene = false; onScene(null, info(), []); } return; }
 		// 結合の鍵は "z/x/y" で読まれる（子孫に覆われるタイルの線を伏せる判定）＝全部同じ z・別々の x にして「覆われない」にする（重なりは上で除いてある）
-		const order = list.map((e, i) => ({ key: `0/${i}/0`, origin: e.p!.origin, ...(buildings ? {} : { bld: "no" as const }) })), byKey = new Map(list.map((e, i) => [`0/${i}/0`, e.p!]));
+		const blist = bshown.map(t => bcache.get(-1 - hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p?.buildings);
+		const order = [...list.map((e, i) => ({ key: `0/${i}/0`, origin: e.p!.origin, ...(buildings ? {} : { bld: "no" as const }) })), ...blist.map((e, i) => ({ key: `0/${list.length + i}/0`, origin: e.p!.origin, bld: "only" as const }))];
+		const byKey = new Map([...list, ...blist].map((e, i) => [`0/${i}/0`, e.p!]));
 		const scene = mergeTiles(order, k => { const p = byKey.get(k); return p ? { ops: p.dl.ops, buildings: buildings ? p.buildings : null } : null; }, { origin: center });
 		merges++; hadScene = true;
 		onScene(scene, info(), top.flatMap(e => e.p!.labels));
@@ -176,8 +197,8 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 
 	return {
 		update,
-		stats: () => ({ ...info(), cached: cache.size, fetching: inflight.size, fetched, aborted, merges, tiles: shown.slice() }),
-		destroy() { dead = true; for (const ac of inflight.values()) ac.abort(); inflight.clear(); cache.clear(); for (const ac of uinflight.values()) ac.abort(); uinflight.clear(); ucache.clear(); if (mergeT) clearTimeout(mergeT); mergeT = 0; },
+		stats: () => ({ ...info(), bldFill: bshown.length, cached: cache.size, fetching: inflight.size, fetched, aborted, merges, tiles: shown.slice() }),
+		destroy() { dead = true; for (const ac of inflight.values()) ac.abort(); inflight.clear(); cache.clear(); bcache.clear(); for (const ac of uinflight.values()) ac.abort(); uinflight.clear(); ucache.clear(); if (mergeT) clearTimeout(mergeT); mergeT = 0; },
 	};
 }
 
