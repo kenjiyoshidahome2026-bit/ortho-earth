@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+	<meta name="color-scheme" content="only light">
+	<!-- unmap の EqualTiles 版（実験）＝検索に載せない。#status＝確認の札（EqualTiles の目録・GEL・描き手）・#data-btn＝閉じた札を開き直す。CSS は unmap の頁から要る分だけ -->
+	<meta name="robots" content="noindex, nofollow">
+	<style>
+		/* ortho の標準（Quiet Mono・白い硝子のカード・灰の枠・インク #2b3b57）に揃える＝packages/globe の --qm-* と同じ値（変数は #map の中だけなので写す）。本人 2026-11-16「ダウンロードを押した際の CSS を ortho の標準（白ベース）に」 */
+		:root{--u-ink:#2b3b57;--u-text:#4a5058;--u-dim:#7a8090;--u-panel:rgba(255,255,255,.85);--u-panel-solid:rgba(255,255,255,.96);--u-on:rgba(235,240,248,.92);--u-border:rgba(120,130,150,.45);--u-border-strong:rgba(90,100,120,.7);--u-shadow:0 4px 14px rgba(20,30,50,.12);--u-shadow-btn:0 1px 1px rgba(20,30,50,.1),0 5px 14px rgba(20,30,50,.22)}
+		html,body{margin:0;height:100%;overflow:hidden;touch-action:pan-x pan-y;overscroll-behavior:none}
+		html{background:#0b1021}
+		#map{width:100%;height:100dvh}
+		#map #sky-clock{top:calc(56px + env(safe-area-inset-top));font-size:15px}   /* 夜空の時計（低倍率）は検索窓の下へ（2026-11-14 タブレットで重なった） */
+		body:has(#status:not([hidden])) #sky-clock{display:none}   /* データの札を開いている間は時計を隠す（札と重なる） */
+		#status{position:fixed;top:calc(56px + env(safe-area-inset-top));left:56px;right:8px;max-width:420px;margin-left:auto;z-index:10;
+			background:var(--u-panel);color:var(--u-text);border:1px solid var(--u-border);border-radius:10px;padding:8px 32px 8px 10px;font:12px/1.5 system-ui,sans-serif;box-shadow:var(--u-shadow);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+		#status ul{margin:0;padding:0;list-style:none}
+		#status{max-height:calc(100dvh - 140px);overflow:auto}
+		#status .close{position:absolute;top:4px;right:4px;border:0;background:none;font-size:16px;line-height:1;padding:4px 6px;cursor:pointer;color:#9aa0ac}
+		#status{font-size:13px}
+		#status .ok{color:#1b7a3a}
+		#status .ng{color:#b3261e}
+		#data-btn:not(.qm-panel-btn){position:fixed;left:10px;top:calc(10px + env(safe-area-inset-top));z-index:10;width:34px;height:34px;display:flex;align-items:center;justify-content:center;padding:0;border-radius:8px;border:1px solid #bbb;background:rgba(255,255,255,.92);color:#3f4757;box-sizing:border-box}
+		#data-btn[hidden]{display:none}
+		#status .title{font-weight:600;color:var(--u-ink)}
+	</style>
+	<link rel="icon" href="favicon.svg" type="image/svg+xml">
+	<meta name="apple-mobile-web-app-capable" content="yes">
+	<meta name="theme-color" content="#0b1021">
+	<title>UNMAP on EqualTiles (prototype)</title>
+</head>
+<body>
+	<!-- ortho:boot -->
+	<div id="map"></div>
+	<div id="status" hidden><div class="title">UNMAP on EqualTiles (prototype)</div><ul class="rows"></ul><button type="button" class="close" aria-label="Close">×</button></div>
+	<button type="button" id="data-btn" aria-label="Data details" title="Data details" aria-expanded="false" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#3f4757" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button>
+	<script type="module" src="./main.ts"></script>
+</body>
+</html>

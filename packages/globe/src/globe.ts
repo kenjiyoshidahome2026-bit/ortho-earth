@@ -423,6 +423,8 @@ const dbgHost: GlobeScope["dbgHost"] = DEBUG_GLOBALS ? window as unknown as Glob
 const WORLD_VT: GlobeScope["WORLD_VT"] = !/[&?]world=0/.test(location.search);
 // 外来 style の地図でも低ズームは標準の地球（opts.worldBelow＝MapLibre の z・2026-11-14 UNMAP「低倍率では globe の ortho のデフォルトで」）：
 // その z より下＝世界ハイプソ・NE の国境と湖・罫線（地域の基図と同じ世界帯）・上＝style。エンジンの z は MapLibre の z＋1。0／未指定＝従来（style が全ズーム）
+// opts.equalTiles（2026-11-29・unmap の EqualTiles 版）＝HEALPix の面ごとの PMTiles を基図として描く（?hpxvt=only と同じ経路）：置き場（url）・style・陸の下敷き・出典を呼び手が決める
+const EQT = opts.equalTiles?.url ? opts.equalTiles : null;
 const EXT_WORLD_Z = WORLD_VT && (opts.worldBelow ?? 0) > 0 ? Math.min(20, opts.worldBelow! + 1) : 0;
 // 気候場テクスチャ（全球ハイプソ cross-blend・Köppen-Geiger/Beck et al. CC-BY 720x360 焼き縮め・public 資産）。
 // boot と switchTheme の両方が worldHypso.clim に積む（再送は両レンダラとも取得済みキャッシュで no-op）
@@ -493,7 +495,7 @@ const extSourceFields: GlobeScope["extSourceFields"] = ext => {   // BASE_SOURCE
 	return { kind: s?.pmtiles ? "pmtiles" : "style", url: s?.pmtiles || s?.tiles?.[0] || ext.url || null, tileUrl: s ? tileUrlOf(s) : () => null,
 		encoding: s?.encoding || "mvt",   // タイルの形式（style の vector source の "encoding"＝mvt｜mlt・#88）。PMTiles はアーカイブのヘッダが決める
 		coverage: null, tileMinZoom: EXT_WORLD_Z ? null : 0, lodFloor: null, minZ: Math.max(0, s?.minzoom ?? 0), info: s && !s.pmtiles ? { maxZoom: s.maxzoom ?? 14, minZoom: s.minzoom ?? 0 } : null,
-		attrHTML: s?.attribution ? sanitizeHTML(String(s.attribution)) : null };   // tileMinZoom null＝worldBelow の時は世界帯の上から（BASEMAP_MINZOOM）
+		attrHTML: s?.attribution ? sanitizeHTML(String(s.attribution)) : EQT?.attribution ? sanitizeHTML(EQT.attribution) : null };   // tileMinZoom null＝worldBelow の時は世界帯の上から（BASEMAP_MINZOOM）
 };
 // ── 基図ソースの記述子 ───────────────────────────────────────────────────────
 // 「どこから引くか・どこを持つか・どのズームから出すか・LOD の床・出典」を **一つの物** に束ねる。
@@ -1404,7 +1406,7 @@ function attrHTMLOf(zone: string | null) {
 	// 「日本のデータを出していない画面に地理院を並べない」と同じ筋）。宣言が無いアーカイブは
 	// 出所（ホスト名）だけでも出す＝無出典で他人の絵を出さない。門が 0 まで開く＝world/sky 圏でも
 	// アーカイブは描かれている＝そちらにも併記する（球のハイプソの出典と両方が要る）。
-	const pmSrc = BASE_SOURCE.url ? (BASE_SOURCE.attrHTML || new URL(BASE_SOURCE.url.replace("pmtiles://", "")).host) : null;
+	const pmSrc = BASE_SOURCE.url ? (BASE_SOURCE.attrHTML || new URL(BASE_SOURCE.url.replace("pmtiles://", "")).host) : EQT ? (BASE_SOURCE.attrHTML || new URL(EQT.url, location.href).host) : null;   // EqualTiles＝基図の source が無い style でも、その出典を同じ欄に出す
 	// 画像タイル層（ラスタ基図/重ね）の出典＝各層の自己申告（消毒済み）を 1 行足す。基図の線・注記は従来どおり（地理院）＝その出典も残す
 	const rasterSrc = rasterAttrHTML();
 	const rasTail = (rasterSrc ? `<br>${t("Imagery: $1", rasterSrc)}` : "") + vtxAttrTail(pmSrc);   // ＋利用者の vector source の出典（段 8①）＝MapLibre は source の出典を自動で出す・OSM 等は表示が利用の条件
@@ -1435,7 +1437,8 @@ const BASEMAP_MINZOOM: GlobeScope["BASEMAP_MINZOOM"] = EXT ? EXT_WORLD_Z : REGIO
 const TILE_MINZOOM: GlobeScope["TILE_MINZOOM"] = BASE_SOURCE.tileMinZoom ?? BASEMAP_MINZOOM;
 // ?hpxvt=only（2026-11-29 本人裁定「基図を隠して HEALPix だけ」）：HEALPix の OSM を基図と同じ "main" の枠へ流し、基図の主層（細かいタイルの結合と注記）は出さない。
 //   基図の粗い下地（base）は塗りだけ残す（陸と海の色＝日本域の焼きに陸の多角形が無いため）。建物は main の枠の押し出しで立ち、注記は基図と同じ受け口（labels）へ。旗が無ければ何も変わらない
-const HPX_ONLY = /[?&]hpxvt=only(?:&|$)/.test(location.search);
+//   opts.equalTiles（EQT・上で読む）＝同じ経路をアプリの申告で点ける。URL の旗より優先
+const HPX_ONLY = !!EQT || /[?&]hpxvt=only(?:&|$)/.test(location.search);
 let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN;   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
 const STARSKY_Z = 5;                       // 星空劇場（星・星座クリック・惑星）の圏＝renderer の worldFade(z<5) と同期
 // 静止時の詳細化＝主層の分割閾を下げる（既定560→この値）。近景ほど画面上のタイルが大きい＝真っ先に
@@ -4108,13 +4111,14 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 //   &hpxat=経度,緯度（既定＝東京駅）を含むタイルと隣の計 9 枚を一度だけ取り、利用者の層と同じ "user" の枠へ流す（基図の上・基図の配管は触らない）。
 //   数字の時はタイル選びは無い＝視点を動かしても取り直さない。?hpxvt=auto は視点に合わせて出し入れする（下）。旗が無ければ何も読まない。⚠ "user" の枠を使う＝vector source の描く層（vtdraw）と同時には使えない（後から来た方が上書き）
 {
-	const m = /[?&]hpxvt=(\d+|auto|only)/.exec(location.search);
+	const m = EQT ? ["", "only"] : /[?&]hpxvt=(\d+|auto|only)/.exec(location.search);
 	if (m && (m[1] === "auto" || m[1] === "only")) {
 		// ?hpxvt=auto ＝視点に合わせて出し入れする（4 段目・core の healpix-vt-flow）。move は 150ms に 1 回へ間引く。組み立ては今は main で 1 枚ずつ
 		Promise.all([import("@ortho-earth/core/healpix-vt-flow"), import("./vtops.ts")]).then(([f, v]) => {
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({
-				source: f.createHpxVtSource({ apiUrl: "https://api.ortho-earth.com" }), li0: v.USER_LI0,
-				style: f.hpxOsmTrialStyle({ water: f.baseWaterColor(style as never), only: HPX_ONLY }),   // 川・水面の色＝基図の海の色（作った時の基図。テーマを替えても追わない＝試しの間の割り切り）・only＝建物の申告と線に沿う名前を足す
+				source: EQT ? f.createHpxVtSource({ baseUrl: new URL(EQT.url, location.href).href }) : f.createHpxVtSource({ apiUrl: "https://api.ortho-earth.com" }), li0: v.USER_LI0,
+				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}),
+				style: (EQT?.style as never) ?? f.hpxOsmTrialStyle({ water: f.baseWaterColor(style as never), only: HPX_ONLY }),   // 川・水面の色＝基図の海の色（作った時の基図。テーマを替えても追わない＝試しの間の割り切り）・only＝建物の申告と線に沿う名前を足す
 				buildings: HPX_ONLY,
 				onScene: (scene, _i, labels) => {
 					wPost({ type: "set", cmd: "scene", data: scene ?? { origin: [cam.center[0], cam.center[1]], layers: [], buildings: null }, prop: HPX_ONLY ? "main" : "user" }, scene ? f.hpxSceneBuffers(scene) : []);   // only＝基図の主層の枠（建物の押し出しはこの枠だけが描かれる）
