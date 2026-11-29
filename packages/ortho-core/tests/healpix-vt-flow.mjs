@@ -177,5 +177,26 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(b.got.at(-1)?.s && !b.got.at(-1).s.buildings, "buildings なし（既定）＝建物は捨てる");
 	b.flow.destroy();
 }
+
+// ── 8. 建物の取り足し（2026-11-29）：建物は最も細かい段にしか無い。傾けると中央が 1 段粗く選ばれる → その段の大きく映るタイルの子を、建物だけのために取る ──
+{
+	const { hpxOsmTrialStyle } = await import("../src/healpix-vt-scene.ts");
+	const sq = [[1000, 1000], [1400, 1000], [1400, 1400], [1000, 1400], [1000, 1000]];
+	const roadsOnly = decodeTile(encodeHpxVt([{ name: "roads", features: [{ type: "line", parts: [[[100, 2048], [3996, 2048]]], props: { kind: "major_road" } }] }]), null, "mvt");
+	const withBld = decodeTile(encodeHpxVt([{ name: "roads", features: [{ type: "line", parts: [[[100, 2048], [3996, 2048]]], props: { kind: "major_road" } }] }, { name: "buildings", features: [{ type: "polygon", parts: [sq], props: {} }] }]), null, "mvt");
+	const tilt = { center: TOKYO, zoom: 15, pitch: 60 * Math.PI / 180, bearing: 0 };
+	const run = async ratio => {
+		const src = fakeSource(); src.tile = async order => structuredClone(order === 12 ? withBld : roadsOnly);
+		const got = [];
+		const flow = createHpxVtFlow({ source: src, style: hpxOsmTrialStyle({ only: true }), buildings: true, bldFillRatio: ratio, li0: 1 << 20, mergeWait: 1, onScene: (s, i, labels) => got.push({ s, labels }) });
+		flow.update(tilt, W, H); await sleep(5); flow.update(tilt, W, H); await sleep(80);
+		const st = flow.stats(), last = got.at(-1); flow.destroy();
+		return { st, nb: last?.s?.buildings ? last.s.buildings.pos.length : 0, labels: last?.labels.length ?? 0, ops: last?.s?.layers.reduce((a, L) => a + (L.P1 ? L.P1.length : 0), 0) ?? 0 };
+	};
+	const off = await run(0), on = await run(0.5);
+	ok(off.st.orders.includes(11) && off.st.bldFill === 0, `60° の z15：中央が Norder 11 で選ばれる（段 ${off.st.orders}）・取り足し 0 の時は子を取らない`);
+	ok(on.st.bldFill > 0 && on.nb > off.nb, `取り足し：子 ${on.st.bldFill} 枚の建物が加わる（頂点 ${off.nb / 3} → ${on.nb / 3}）`);
+	ok(on.ops === off.ops && on.labels === off.labels, "取り足した子は建物だけ＝線・塗り・注記は増えない");
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");

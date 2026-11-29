@@ -21,7 +21,7 @@ export interface SelectHpxOptions {
 	maxTiles?: number;
 }
 interface Node { order: number; npix: number; s: number[] | null }
-const P = new Float64Array(3);
+const Q: number[] = [];   // projectInto の受け（配列＝カメラの後ろの点は 6 要素で返る＝見分けに使う）
 
 /** 視野を覆う HEALPix のタイル（重なりなし・近い所ほど細かい段）。地球が画面に無ければ [] */
 export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400 }: SelectHpxOptions = {}): HpxTile[] {
@@ -52,18 +52,24 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	return out;
 }
 
+/** タイルの画面上の 1 辺（px）。画面に掛からなければ -1・目の足元を跨げば Infinity（selectHpxLOD の割る判定と同じ物差し） */
+export function hpxTileScreenPx(st: CameraState, t: HpxTile, W: number, H: number): number { return sizeOf(st, t.order, t.npix, W, H); }
+
 // 画面上の大きさ（1 辺の px）。縁をなぞり、表側で続いている点の間の長さを辺ごとに足して、最大の辺を返す。
 // 画面の枠に掛からない＝-1（呼び手は標本の有無で残すか決める）。粗い段は縁を細かくなぞる（球の縁で隅が裏に回る）
 function sizeOf(st: CameraState, order: number, npix: number, W: number, H: number): number {
 	const K = order <= 4 ? 8 : order <= 7 ? 2 : 1, b = hpxBoundary(order, npix, K), n = b.length;
-	let minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9, nf = 0, best = 0;
+	let minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9, nf = 0, best = 0, behind = false;
 	const xs = new Float64Array(n), ys = new Float64Array(n), fr = new Uint8Array(n);
 	for (let i = 0; i < n; i++) {
-		projectInto(st, b[i][0], b[i][1], 1, P);
-		xs[i] = P[0]; ys[i] = P[1]; fr[i] = P[2] >= 0 ? 1 : 0;
-		if (fr[i]) { nf++; if (P[0] < minx) minx = P[0]; if (P[0] > maxx) maxx = P[0]; if (P[1] < miny) miny = P[1]; if (P[1] > maxy) maxy = P[1]; }
+		Q.length = 0; projectInto(st, b[i][0], b[i][1], 1, Q);
+		if (Q.length > 3) behind = true;   // 手前半球だがカメラの後ろ（同次座標つきで返る）＝地平線の向こうとは別
+		xs[i] = Q[0]; ys[i] = Q[1]; fr[i] = Q[2] >= 0 ? 1 : 0;
+		if (fr[i]) { nf++; if (Q[0] < minx) minx = Q[0]; if (Q[0] > maxx) maxx = Q[0]; if (Q[1] < miny) miny = Q[1]; if (Q[1] > maxy) maxy = Q[1]; }
 	}
 	if (!nf || maxx < 0 || minx > W || maxy < 0 || miny > H) return -1;
+	// 隅の一部がカメラの後ろ＝タイルが目の足元を跨いでいる（傾けた時の手前）＝表の辺だけ測ると短く出て割られず、手前と中央が粗い段のまま残った（2026-11-29 本番：60° の z15 で東京駅が Norder 11・手前が Norder 9）→ 画面より大きい扱い＝割る
+	if (behind) return Infinity;
 	for (let side = 0; side < 4; side++) {
 		let len = 0;
 		for (let j = 0; j < K; j++) { const a = side * K + j, c = (a + 1) % n; if (fr[a] && fr[c]) len += Math.hypot(xs[c] - xs[a], ys[c] - ys[a]); }
