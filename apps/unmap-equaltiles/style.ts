@@ -25,10 +25,11 @@ export const SEA = C.water;
 /** エンジンへ基図として渡す style＝下地（海の色）だけ。地図の中身は equalTiles の流れが描く */
 export const backdropStyle = (): Record<string, unknown> => ({ version: 8, name: "UNMAP on EqualTiles (backdrop)", sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": SEA } }] });
 
-/** 線に沿う名前（道・鉄道・川）。名前は焼きで Norder 9〜10（z12〜13）から持つ */
+/** 線に沿う名前（道・鉄道・川）。名前は焼きで Norder 9〜10（z12〜13）から持つ。
+ *  text-pitch-alignment viewport＝傾けても字は画面に立てる（地面に寝かせると、奥へ向かう線の字が線の向きに潰れて逆さ・鏡写しのように崩れた・2026-11-30） */
 function nameLayer(id: string, layer: string, minzoom: number, filter: unknown[], color: string, size = 12): Layer {
 	return { id, type: "symbol", "source-layer": layer, minzoom, filter: ["all", filter, ["has", "name"]],
-		layout: { "text-field": ["get", "name"], "symbol-placement": "line", "text-size": size, "symbol-spacing": 300 },
+		layout: { "text-field": ["get", "name"], "symbol-placement": "line", "text-size": size, "symbol-spacing": 300, "text-pitch-alignment": "viewport" },
 		paint: { "text-color": color, "text-halo-color": C.halo, "text-halo-width": 1.4 } };
 }
 
