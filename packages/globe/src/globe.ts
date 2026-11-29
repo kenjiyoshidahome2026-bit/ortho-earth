@@ -1433,6 +1433,10 @@ const BASEMAP_MINZOOM: GlobeScope["BASEMAP_MINZOOM"] = EXT ? EXT_WORLD_Z : REGIO
 // 出典圏の判定にも使われている。?pm= の基図は日本固有ではない＝タイルを出す下限はアーカイブの持ち分に従う
 // （実際の下限は minZoom で、それ未満はエンジンの門が空タイルを返す）。旧・世界タイルの !WORLD_VT 例外と同じ役割。
 const TILE_MINZOOM: GlobeScope["TILE_MINZOOM"] = BASE_SOURCE.tileMinZoom ?? BASEMAP_MINZOOM;
+// ?hpxvt=only（2026-11-29 本人裁定「基図を隠して HEALPix だけ」）：HEALPix の OSM を基図と同じ "main" の枠へ流し、基図の主層（細かいタイルの結合と注記）は出さない。
+//   基図の粗い下地（base）は塗りだけ残す（陸と海の色＝日本域の焼きに陸の多角形が無いため）。建物は main の枠の押し出しで立ち、注記は基図と同じ受け口（labels）へ。旗が無ければ何も変わらない
+const HPX_ONLY = /[?&]hpxvt=only(?:&|$)/.test(location.search);
+let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN;   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
 const STARSKY_Z = 5;                       // 星空劇場（星・星座クリック・惑星）の圏＝renderer の worldFade(z<5) と同期
 // 静止時の詳細化＝主層の分割閾を下げる（既定560→この値）。近景ほど画面上のタイルが大きい＝真っ先に
 // 閾を越えて割れる＝チルトで「手前だけズームが上がる」（遠景は小さく閾に届かず据置＝奥のPLATEAUと詳細が拮抗）。
@@ -2508,7 +2512,20 @@ function swapBase(coarseOrder: TileOrder) {
 	const sig = coarseOrder.map(o => o.key).join("|") + "#" + styleSig;
 	if (sig === baseSig || !coarseOrder.length) return;
 	requestWithAck("base", sig, () =>
-		requestMerge("base", coarseOrder, [cam.center[0], cam.center[1]], hiddenAll(), sig));   // 下地も scene worker で結合。baseSig は ack で確定
+		requestMerge("base", coarseOrder, [cam.center[0], cam.center[1]], HPX_ONLY ? hpxOnlyBaseHidden() : hiddenAll(), sig));   // 下地も scene worker で結合。baseSig は ack で確定
+}
+// ?hpxvt=only の下地＝基図の塗りだけ（線・建物の足形は伏せる＝道や鉄道が HEALPix と二重にならない）
+function hpxOnlyBaseHidden(): Set<number> {
+	const h = hiddenAll();
+	style.layers.forEach((L, i) => { if (L.type !== "fill" || /build|bld|BldA/i.test(`${L.id} ${L["source-layer"] ?? ""}`)) h.add(i); });
+	return h;
+}
+// ?hpxvt=only の注記を送る＝層の出しズーム（minZ/maxZ）でこの整数 z に出る物だけ（rebuildLabels の inZ と同じ）
+function sendHpxLabels() {
+	hpxLabelZ = Math.floor(cam.zoom);
+	const zf = hpxLabelZ;
+	lastLabels = hpxLabels.filter(L => (L.minZ == null || L.minZ < zf + 1) && (L.maxZ == null || L.maxZ >= zf)) as HostLabel[];
+	renderer.set("labels", labelSender(lastLabels));
 }
 
 // 地形チップの GL 側副作用：等高線(真俯瞰の茶線)の表示切替と、OFF時の地形読込インジケータ消灯。
@@ -2673,12 +2690,12 @@ function render() {
 	if (!basemap) { lastTileOrder = []; lastSkipBase = false; coverOk = true; }
 	if (basemap) {
 		sampleGroundElev();   // 中心の地面標高を追随（非同期・~100m格子メモ）＝groundR の材料
-		tu = tiles.update(cam, size.w, size.h, { coarseDz: COARSE_DZ, tilePx: (TILE_PX_FIX || ((moving || !gpuFast || !idleCalm) ? 560 : IDLE_TILE_PX)) * TILE_BIAS, zOf: mlZoomOf(), groundR: groundRNow(), keepFine: ML_COVER ? 0 : keepFineNow(), bldRange: BLD_RANGE, maxZ: BASE_SOURCE.info ? BASE_SOURCE.info.maxZoom : undefined });   // maxZ＝PMTiles 基図のときアーカイブの maxZoom で分割を止める（それ以上は最細段を引き伸ばす＝空タイル要求を作らない）   // tilePx＝「本当の静止」（settle+550ms）だけ主層を一段細かく（手前の詳細化・GPU格付け fast 限定・undefined=既定560）。groundR＝地形リフト球（チルト×高標高地の手前くさび欠け根治）。keepFine＝ズームアウトの子孫代打（3D限定）。calm が needsDraw を立て、細タイルの ready は requestDraw で連鎖再描画
+		tu = tiles.update(cam, size.w, size.h, { coarseDz: COARSE_DZ, tilePx: HPX_ONLY ? 4096 : (TILE_PX_FIX || ((moving || !gpuFast || !idleCalm) ? 560 : IDLE_TILE_PX)) * TILE_BIAS, zOf: mlZoomOf(), groundR: groundRNow(), keepFine: ML_COVER ? 0 : keepFineNow(), bldRange: BLD_RANGE, maxZ: BASE_SOURCE.info ? BASE_SOURCE.info.maxZoom : undefined });   // maxZ＝PMTiles 基図のときアーカイブの maxZoom で分割を止める（それ以上は最細段を引き伸ばす＝空タイル要求を作らない）   // tilePx＝「本当の静止」（settle+550ms）だけ主層を一段細かく（手前の詳細化・GPU格付け fast 限定・undefined=既定560）。groundR＝地形リフト球（チルト×高標高地の手前くさび欠け根治）。keepFine＝ズームアウトの子孫代打（3D限定）。calm が needsDraw を立て、細タイルの ready は requestDraw で連鎖再描画
 		lastTileOrder = tu.order;   // 描いている基図タイル＝map.queryRenderedFeatures の問い合わせ先
 		const o = tu.order, tailNow = "#" + styleSig + "#z" + (cam.zoom >= RAILTR_MINZOOM ? 1 : 0);   // tailNow＝swapScene の署名末尾と同式
 		const merged = !!readySig && readyKeys !== null && readyTail === tailNow && readyKeys.size === o.length && o.every(t => readyKeys!.has(t.key));
-		skipBase = tu.covered && merged;
-		lastSkipBase = skipBase; coverOk = skipBase;   // onMove（入力直結の draw）が同じ値を送る＝worker へ届く opts がフレームごとに交互にならない（#58）
+		skipBase = !HPX_ONLY && tu.covered && merged;   // ?hpxvt=only＝下地（塗りだけ）が陸と海の色の唯一の持ち主＝落とさない
+		lastSkipBase = skipBase; coverOk = HPX_ONLY ? tu.covered : skipBase;   // onMove（入力直結の draw）が同じ値を送る＝worker へ届く opts がフレームごとに交互にならない（#58）
 		dbgHost.__cover = { covered: tu.covered, merged, ready: o.length, sel: tu.sel, moving };   // 検証/切り分け用：なぜ base が落ちた/落ちないか
 	}
 	// terrainGate: 標高アトラスの再構築（窓選定108unproject＋staging＋セルfetch）は重い＝移動中は一切行わず、
@@ -2712,9 +2729,9 @@ function render() {
 	if (cam.zoom < TILE_MINZOOM) {   // 基図の門の下＝タイルなし（全球ハイプソ＋gint線＋湖スロットの領分。世界タイル撤去 2026-09-03。?pm= のときだけ 0 まで開く）
 		if (!basemapHidden) {
 			const o = [cam.center[0], cam.center[1]];
-			renderer.set("scene", { origin: o, layers: [] }, "main");
+			if (!HPX_ONLY) renderer.set("scene", { origin: o, layers: [] }, "main");   // ?hpxvt=only の main は HEALPix の流れが持つ（粗すぎれば流れが自分で空にする）
 			renderer.set("scene", { origin: o, layers: [] }, "base");
-			renderer.set("labels", labelSender([]));
+			if (!HPX_ONLY) renderer.set("labels", labelSender([]));
 			readySig = ""; baseSig = ""; mergeReq.main.sig = ""; mergeReq.base.sig = ""; lastLabels = []; mainSceneZoom = -1; basemapHidden = true;   // 復帰時に再結合させる
 		}
 		runFrameHooks();
@@ -2731,7 +2748,8 @@ function render() {
 	dbgHost.__tileStats = () => { const s = tiles.stats(); console.log(`[tiles] resident ${s.tiles} tiles / ${(s.bytes/1048576).toFixed(1)}MB (budget ${(s.budgetBytes/1048576).toFixed(0)}MB, deviceMemory≈${s.deviceMemoryGB}GB, cacheEntries ${s.cacheEntries})`); return s; };   // コンソールから常駐メモリ確認
 	dbgHost.__tileCache = tiles.cache;   // デバッグ：タイル台帳の生参照（status/tries/seen を界隈キーで覗く＝矩形再描画の切り分け用）
 	swapBase(coarseOrder);                          // 粗い下地は常に敷く（移動中も）＝先端の空白を無くす
-	if (!moving) swapScene(order);   // 静止フレームは毎回＝mainDesired 更新と settle 後の穴埋め merge を最速で
+	if (HPX_ONLY) { if (Math.floor(cam.zoom) !== hpxLabelZ) sendHpxLabels(); }   // 基図の主層は出さない＝注記は整数 z を跨いだ時だけ選び直す（rebuildLabels の "Z" と同じ）
+	else if (!moving) swapScene(order);   // 静止フレームは毎回＝mainDesired 更新と settle 後の穴埋め merge を最速で
 	// ズーム中も merge を出す（旧＝zoomStable の間だけ＝ホイールでズームを続けている間は新しい段のタイルが届いても止まるまで載らず、止まってから +200ms で「ポン」＝MapLibre は届いた順に描く）。
 	// 間隔は 250ms・sig が同じなら要求しない（swapScene）＝MapLibre の目盛りでは段が変わる時だけ。LOW_MEM は従来（止まってから）
 	else if (performance.now() - lastMoveSwapT >= (zoomStable ? MOVE_SWAP_MS : MOVE_SWAP_ZOOM_MS) && (zoomStable || !LOW_MEM)) { lastMoveSwapT = performance.now(); swapScene(order); }
@@ -4090,14 +4108,19 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 //   &hpxat=経度,緯度（既定＝東京駅）を含むタイルと隣の計 9 枚を一度だけ取り、利用者の層と同じ "user" の枠へ流す（基図の上・基図の配管は触らない）。
 //   数字の時はタイル選びは無い＝視点を動かしても取り直さない。?hpxvt=auto は視点に合わせて出し入れする（下）。旗が無ければ何も読まない。⚠ "user" の枠を使う＝vector source の描く層（vtdraw）と同時には使えない（後から来た方が上書き）
 {
-	const m = /[?&]hpxvt=(\d+|auto)/.exec(location.search);
-	if (m && m[1] === "auto") {
+	const m = /[?&]hpxvt=(\d+|auto|only)/.exec(location.search);
+	if (m && (m[1] === "auto" || m[1] === "only")) {
 		// ?hpxvt=auto ＝視点に合わせて出し入れする（4 段目・core の healpix-vt-flow）。move は 150ms に 1 回へ間引く。組み立ては今は main で 1 枚ずつ
 		Promise.all([import("@ortho-earth/core/healpix-vt-flow"), import("./vtops.ts")]).then(([f, v]) => {
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({
 				source: f.createHpxVtSource({ apiUrl: "https://api.ortho-earth.com" }), li0: v.USER_LI0,
-				style: f.hpxOsmTrialStyle({ water: f.baseWaterColor(style as never) }),   // 川・水面の色＝基図の海の色（作った時の基図。テーマを替えても追わない＝試しの間の割り切り）
-				onScene: scene => { wPost({ type: "set", cmd: "scene", data: scene ?? { origin: [0, 0], layers: [], buildings: null }, prop: "user" }, scene ? f.hpxSceneBuffers(scene) : []); requestDraw(); },
+				style: f.hpxOsmTrialStyle({ water: f.baseWaterColor(style as never), only: HPX_ONLY }),   // 川・水面の色＝基図の海の色（作った時の基図。テーマを替えても追わない＝試しの間の割り切り）・only＝建物の申告と線に沿う名前を足す
+				buildings: HPX_ONLY,
+				onScene: (scene, _i, labels) => {
+					wPost({ type: "set", cmd: "scene", data: scene ?? { origin: [cam.center[0], cam.center[1]], layers: [], buildings: null }, prop: HPX_ONLY ? "main" : "user" }, scene ? f.hpxSceneBuffers(scene) : []);   // only＝基図の主層の枠（建物の押し出しはこの枠だけが描かれる）
+					if (HPX_ONLY) { hpxLabels = labels; sendHpxLabels(); }
+					requestDraw();
+				},
 				onError: (e, t) => console.warn("[hpxvt] failed", t.order, t.npix, (e as Error)?.message ?? e),
 			});
 			let t = 0, last = 0;

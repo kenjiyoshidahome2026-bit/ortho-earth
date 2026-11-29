@@ -141,5 +141,37 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(s2.cached <= Math.max(40, s2.shown + s2.wanted) && s2.fetched > 80 && s2.pending === 0, `動き回っても持つのは上限まで（取った ${s2.fetched} 枚・持っている ${s2.cached} 枚）`);
 	flow2.destroy();
 }
+
+// ── 7. ?hpxvt=only の形（2026-11-29）：建物を結合し、線に沿う名前を注記として渡す。既定（buildings なし）は建物を捨て、注記は渡すだけ ──
+{
+	const { hpxOsmTrialStyle, hpxSceneBuffers } = await import("../src/healpix-vt-scene.ts");
+	const sq = [[1000, 1000], [1400, 1000], [1400, 1400], [1000, 1400], [1000, 1000]];
+	const rich = decodeTile(encodeHpxVt([
+		{ name: "roads", features: [{ type: "line", parts: [[[100, 2048], [3996, 2048]]], props: { kind: "major_road", name: "晴海通り" } }] },
+		{ name: "buildings", features: [{ type: "polygon", parts: [sq], props: {} }] },
+	]), null, "mvt");
+	const mk = (buildings, style) => {
+		const src = fakeSource(); src.tile = async () => structuredClone(rich);
+		const got = [];
+		const flow = createHpxVtFlow({ source: src, style, buildings, li0: 1 << 20, mergeWait: 1, onScene: (s, i, labels) => got.push({ s, labels }) });
+		return { flow, got };
+	};
+	const only = hpxOsmTrialStyle({ water: "#e2e6ea", only: true });
+	ok(only.schema?.buildings?.layer === "buildings" && only.layers.some(L => L.type === "symbol" && L.layout?.["symbol-placement"] === "line") && !hpxOsmTrialStyle({ water: "#e2e6ea" }).schema, "only の style：建物の申告と線に沿う名前の層（無印には無い）");
+	const a = mk(true, only);
+	a.flow.update(camAt(15), W, H); await sleep(5); a.flow.update(camAt(15), W, H); await sleep(60);
+	const la = a.got.at(-1);
+	ok(la?.s?.buildings && la.s.buildings.pos.length > 0 && la.s.buildings.pos.some((v, i) => i % 3 === 2 && v > 0), `建物を結合する（頂点 ${la?.s?.buildings?.pos.length / 3 | 0}・高さあり）`);
+	ok(hpxSceneBuffers(la.s).includes(la.s.buildings.pos.buffer), "渡す buffer に建物も入る");
+	ok(la.labels.length > 0 && la.labels.every(L => L.text === "晴海通り" && L.li >= 1 << 20 && L.path), `線に沿う注記を渡す（${la.labels.length} 件・li は帯の中・折れ線つき）`);
+	const before = a.got.length; a.flow.update(camAt(15, [TOKYO[0] + 0.001, TOKYO[1]]), W, H); await sleep(30);
+	const lb = a.got.at(-1);
+	ok(a.got.length === before || lb.labels.filter(L => la.labels.includes(L)).length > 0, "同じタイルの注記は同じ物（送り側の差分が効く）");
+	a.flow.destroy();
+	const b = mk(false, only);
+	b.flow.update(camAt(15), W, H); await sleep(5); b.flow.update(camAt(15), W, H); await sleep(60);
+	ok(b.got.at(-1)?.s && !b.got.at(-1).s.buildings, "buildings なし（既定）＝建物は捨てる");
+	b.flow.destroy();
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");

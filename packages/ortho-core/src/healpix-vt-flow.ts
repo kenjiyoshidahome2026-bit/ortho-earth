@@ -5,7 +5,8 @@
 //     ・欲しいタイルのうち、まだ届いていない物に重なる「前に出していたタイル」は、そのまま出し続ける（親 → 子・子 → 親のどちらの切り替えでも穴を作らない）
 //     ・届いた欲しいタイルは、出し続けているタイルと重ならない物だけ出す（二重に描かない）。重なる物は、相手が要らなくなった時に入れ替わる
 //   重なり＝番地で見る（粗い方の番号が、細かい方の祖先）。
-// まだ無い物：組み立ては呼んだスレッドで 1 枚ずつ（worker へ逃がしていない）・線に沿う注記・建物の押し出し。
+// まだ無い物：組み立ては呼んだスレッドで 1 枚ずつ（worker へ逃がしていない）。
+// 注記と建物（2026-11-29・?hpxvt=only）：buildings＝true で建物も結合する・注記は onScene の 3 つ目（出しているタイルの分を並べただけ＝同じ注記は同じ物＝送り側の差分が効く）。
 import type { CameraPose } from "./camera.ts";
 import { hpxId, type HpxTile } from "./healpix.ts";
 import { selectHpxLOD, type SelectHpxOptions } from "./healpix-cover.ts";
@@ -16,6 +17,7 @@ import { mergeTiles, type MergedScene } from "./scene.ts";
 import { HPX_OSM_TRIAL_STYLE } from "./healpix-vt-scene.ts";
 import type { Style } from "./build.ts";
 import type { DecodedTile } from "./tileformat.ts";
+import type { Label } from "./labels.ts";
 export { createHpxVtSource } from "./healpix-vt-src.ts";
 export { hpxSceneBuffers, hpxOsmTrialStyle, baseWaterColor } from "./healpix-vt-scene.ts";
 
@@ -25,7 +27,9 @@ export interface HpxVtFlowOptions {
 	/** op の li に足す値（globe の利用者の層の帯） */
 	li0?: number;
 	/** 出す集合が変わるたびに呼ぶ。null＝何も出さない（遠すぎる・範囲の外） */
-	onScene: (scene: MergedScene | null, info: HpxVtFlowInfo) => void;
+	onScene: (scene: MergedScene | null, info: HpxVtFlowInfo, labels: Label[]) => void;
+	/** 建物も結合する（既定 false＝捨てる。style.schema.buildings が無ければどのみち作られない） */
+	buildings?: boolean;
 	/** 同時に取る本数（既定 16。束の Range は no-store で引く＝HTTP/2・3 の 1 接続に同時に乗る。本番の実測で 16 本は 1 本分とほぼ同じ時間） */
 	concurrency?: number;
 	/** 持っておく組み立て済みタイルの上限（出している分は数えずに残す） */
@@ -55,7 +59,7 @@ export function hpxOverlap(a: HpxTile, b: HpxTile): boolean {
 
 interface Entry { t: HpxTile; p: TilePayload | null }   // p＝null は「空のタイル」（取りに行った結果、無かった）
 
-export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, concurrency = 16, cacheMax = 256, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {} }: HpxVtFlowOptions): HpxVtFlow {
+export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, concurrency = 16, cacheMax = 256, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {} }: HpxVtFlowOptions): HpxVtFlow {
 	let index: HpxVtIndex | null = null, faces: Set<number> | null = null, dead = false;
 	let pose: { cam: CameraPose; W: number; H: number } | null = null;
 	let want: HpxTile[] = [], shown: HpxTile[] = [], sticky = new Set<number>(), center: [number, number] = [0, 0];
@@ -97,7 +101,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 				let p: TilePayload | null = null;
 				if (!(data as { __empty?: true }).__empty) {
 					p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, style);
-					if (li0) for (const op of p.dl.ops) op.li += li0;
+					if (li0) { for (const op of p.dl.ops) op.li += li0; for (const L of p.labels) L.li += li0; }   // 注記の li も同じ帯へ（層の位置に描く字の判定が塗り・線の li と比べる）
 				}
 				cache.set(id, { t, p }); fetched++;
 			}, e => { if (!ac.signal.aborted) { onError(e, t); cache.set(id, { t, p: null }); } })   // 失敗は空として持つ（同じ視点で取り直し続けない。捨てられたら次に取り直す）
@@ -127,12 +131,12 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 
 	function merge(): void {
 		const list = shown.map(t => cache.get(hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p);
-		if (!list.length) { if (hadScene) { hadScene = false; onScene(null, info()); } return; }
+		if (!list.length) { if (hadScene) { hadScene = false; onScene(null, info(), []); } return; }
 		// 結合の鍵は "z/x/y" で読まれる（子孫に覆われるタイルの線を伏せる判定）＝全部同じ z・別々の x にして「覆われない」にする（重なりは上で除いてある）
-		const order = list.map((e, i) => ({ key: `0/${i}/0`, origin: e.p!.origin, bld: "no" as const })), byKey = new Map(list.map((e, i) => [`0/${i}/0`, e.p!]));
-		const scene = mergeTiles(order, k => { const p = byKey.get(k); return p ? { ops: p.dl.ops, buildings: null } : null; }, { origin: center });
+		const order = list.map((e, i) => ({ key: `0/${i}/0`, origin: e.p!.origin, ...(buildings ? {} : { bld: "no" as const }) })), byKey = new Map(list.map((e, i) => [`0/${i}/0`, e.p!]));
+		const scene = mergeTiles(order, k => { const p = byKey.get(k); return p ? { ops: p.dl.ops, buildings: buildings ? p.buildings : null } : null; }, { origin: center });
 		merges++; hadScene = true;
-		onScene(scene, info());
+		onScene(scene, info(), list.flatMap(e => e.p!.labels));
 	}
 
 	return {
