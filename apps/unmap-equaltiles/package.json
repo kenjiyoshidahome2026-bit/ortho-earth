@@ -1,0 +1,20 @@
+{
+	"name": "unmap-equaltiles",
+	"version": "0.0.1",
+	"private": true,
+	"description": "UNMAP viewer on EqualTiles (experimental; served unlisted and noindex at /unmap-equaltiles/). The OSM basemap is read from EqualTiles (HEALPix NESTED equal-area tiles, one PMTiles per base face) instead of the Mercator planet archive; Smart Maps GEL terrain as in unmap.",
+	"license": "GPL-3.0-or-later",
+	"type": "module",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build",
+		"preview": "vite preview",
+		"deploy": "vite build && find dist/site -name .DS_Store -delete && wrangler deploy",
+		"preview:prod": "vite build && wrangler dev",
+		"test": "node tests/t-sources.mjs && node tests/t-style.mjs"
+	},
+	"dependencies": {
+		"@ortho-earth/core": "*",
+		"@ortho-earth/globe": "*"
+	}
+}
