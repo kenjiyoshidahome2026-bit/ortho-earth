@@ -1466,7 +1466,7 @@ let moving = false, settleT: number | null = null;
 // 建物メッシュが常駐メモリの最大の持ち主（GPU 固定常駐行＝数百 MB）＝2 枚ぶん持つと jetsam の危険。opts.mesh:true で入れられる
 const SECOND_LOWMEM = LOW_MEM && LIVE_CONTAINERS.size > 1;
 const MESH_ASKED = opts.mesh;   // 明示の指定＝無ければ undefined
-const meshOn: GlobeScope["meshOn"] = (MESH_ASKED ?? !SECOND_LOWMEM) !== false && !/[?&]nopl=1/.test(location.search);   // ?nopl=1＝建物3D層別切り（iOS診断）
+const meshOn: GlobeScope["meshOn"] = (MESH_ASKED ?? !SECOND_LOWMEM) !== false && !/[?&]nopl=1/.test(location.search) && !HPX_ONLY;   // ?nopl=1＝建物3D層別切り（iOS診断）・?hpxvt=only＝PLATEAU の立体も出さない（HEALPix の建物だけを見る・2026-11-29 本番で PLATEAU に隠れて見分けられなかった）
 const REGION_BLD_LABELS: GlobeScope["REGION_BLD_LABELS"] = REGIONS.map(r => r.buildings?.labels).find(Boolean) ?? {};   // 建物 UI の文言（i18n キー）＝出所の名を出す地域の申告（日本＝PLATEAU）・無ければ汎用
 const REGION_BLD_ICON: GlobeScope["REGION_BLD_ICON"] = REGIONS.map(r => r.buildings?.icon).find(Boolean) ?? null;   // 建物データ管理ボタンの顔（日本＝PLATEAU 公式ロゴ・無ければ汎用）
 // 登録簿の取得＝地域宣言の合成（catalog の JSON＋地域が直書きする set）。到着後の裁き（合図・自動ロード・失敗の扱い）は mesh/manager.js（env.catalog）。

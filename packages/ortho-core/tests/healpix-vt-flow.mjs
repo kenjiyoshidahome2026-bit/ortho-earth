@@ -158,12 +158,16 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	};
 	const only = hpxOsmTrialStyle({ water: "#e2e6ea", only: true });
 	ok(only.schema?.buildings?.layer === "buildings" && only.layers.some(L => L.type === "symbol" && L.layout?.["symbol-placement"] === "line") && !hpxOsmTrialStyle({ water: "#e2e6ea" }).schema, "only の style：建物の申告と線に沿う名前の層（無印には無い）");
+	ok(only.layers.find(L => L.id === "hpx-roads-minor").paint["line-color"] === "#cfcfcf" && hpxOsmTrialStyle({ water: "#e2e6ea" }).layers.find(L => L.id === "hpx-roads-minor").paint["line-color"] === "#ffffff", "only の細道は薄い灰（白い下地に溶けない）・無印は白のまま");
 	const a = mk(true, only);
 	a.flow.update(camAt(15), W, H); await sleep(5); a.flow.update(camAt(15), W, H); await sleep(60);
 	const la = a.got.at(-1);
 	ok(la?.s?.buildings && la.s.buildings.pos.length > 0 && la.s.buildings.pos.some((v, i) => i % 3 === 2 && v > 0), `建物を結合する（頂点 ${la?.s?.buildings?.pos.length / 3 | 0}・高さあり）`);
 	ok(hpxSceneBuffers(la.s).includes(la.s.buildings.pos.buffer), "渡す buffer に建物も入る");
 	ok(la.labels.length > 0 && la.labels.every(L => L.text === "晴海通り" && L.li >= 1 << 20 && L.path), `線に沿う注記を渡す（${la.labels.length} 件・li は帯の中・折れ線つき）`);
+	// 線に沿う注記の錨の置き方（本番で名前が全部消えた不具合・2026-11-29）：HEALPix のタイルは菱形＝角 (0,0) と (E,E) は西と東の頂点で緯度が同じ＝その 2 点の枠は高さ 0 で、錨が 1 つも入らなかった
+	const tzWant = 12 + Math.log2(40075016.686 / (6371008.8 * Math.sqrt(Math.PI / 3))) + Math.log2(Math.cos(35.68 * Math.PI / 180));
+	ok(la.labels.every(L => L.lp === 2 && !L.tbx && Math.abs(L.tz - tzWant) < 0.05), `HEALPix の線の注記はタイルの枠で裁かない・物差しは等積の辺（tz ${la.labels[0]?.tz?.toFixed(2)}・期待 ${tzWant.toFixed(2)}）`);
 	const before = a.got.length; a.flow.update(camAt(15, [TOKYO[0] + 0.001, TOKYO[1]]), W, H); await sleep(30);
 	const lb = a.got.at(-1);
 	ok(a.got.length === before || lb.labels.filter(L => la.labels.includes(L)).length > 0, "同じタイルの注記は同じ物（送り側の差分が効く）");
