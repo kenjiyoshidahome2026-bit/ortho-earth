@@ -3,7 +3,7 @@
 // 守るもの：(Norder, npix) で引いた中身が焼いた物と同じ／メルカトルの範囲の門に落とされない／無い所は空／鯖が落ちても次に取り直す
 import { encodeHpxVt, hpxTileGeoms, hpxFaceWindow } from "../src/healpixvt.ts";
 import { cellOf, lonLatToNest, hpxParent } from "../src/healpix.ts";
-import { createHpxVtSource, checkHpxVtIndex } from "../src/healpix-vt-src.ts";
+import { createHpxVtSource, checkHpxVtIndex, combineHpxVtSources } from "../src/healpix-vt-src.ts";
 import { writePMTiles } from "../../geopbf/src/convert/pmtiles.ts";
 
 let fails = 0;
@@ -107,5 +107,20 @@ ok(ranges > 2 && cached === 0 && probes === 0, `Range は全部 cache: "no-store
 	const t0 = tiles[0], got = await fetchPMTilesAt(`pmtiles://${API}/plain.pmtiles`, t0.z, t0.x, t0.y);
 	const reads = plain.filter(p => !p.probe);
 	ok(got?.byteLength > 0 && plain.filter(p => p.probe).length === 0 && reads.length >= 2 && reads.every(p => p.cache === "no-store"), `印の無いアーカイブ（基図の PMTiles の道）：探りなし・Range ${reads.length} 本は全部 no-store`);
+}
+// ── 2 つの束を重ねる（combineHpxVtSources）：主の束に追加の束の層を足す。追加の束の範囲外・落ちた時は主だけ ──
+{
+	const fake = (min, max, faces, layers, fail = false) => { const log = []; return { log,
+		index: async () => { if (fail) throw new Error("down"); return { minOrder: min, maxOrder: max, extent: 4096, layers, faces: faces.map(face => ({ face, file: `face${face}.pmtiles`, tiles: 1, bytes: 1 })) }; },
+		raw: async () => null, nearest: async () => null,
+		tile: async (order, npix) => { log.push(`${order}/${npix}`); if (fail) throw new Error("down"); return Object.fromEntries(layers.map(l => [l, { name: l, order }])); } }; };
+	const tokyo10 = lonLatToNest(139.767, 35.681, 10), tokyo12 = lonLatToNest(139.767, 35.681, 12);
+	const main = fake(4, 12, [1], ["roads", "water"]), plus = fake(5, 10, [1], ["landuse", "places"]);
+	const errs = [], c = combineHpxVtSources(main, plus, e => errs.push(e));
+	const t10 = await c.tile(10, tokyo10), t12 = await c.tile(12, tokyo12);
+	ok(Object.keys(t10).sort().join() === "landuse,places,roads,water" && Object.keys(t12).sort().join() === "roads,water" && !plus.log.includes(`12/${tokyo12}`), "段 10 は両方の層・追加の束の段の外（12）は主だけで、追加の束には取りに行かない");
+	ok((await c.index()).maxOrder === 12, "目録は主の束のもの");
+	const bad = combineHpxVtSources(fake(4, 12, [1], ["roads"]), fake(5, 10, [1], ["landuse"], true), e => errs.push(e));
+	ok(Object.keys(await bad.tile(10, tokyo10)).join() === "roads" && errs.length === 1, "追加の束が落ちていても主の束だけで描く（失敗は 1 度だけ知らせる）");
 }
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);

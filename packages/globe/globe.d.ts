@@ -307,7 +307,7 @@ export interface OrthoJapanOptions {
 	 *  url＝index.json と face{f}.pmtiles の置き場。style＝焼いた層（earth・water・roads・buildings）に合わせた style（layers と schema。zoom は Norder＋3 で評価）。
 	 *  underlay＝粗い段にしか無い層（陸 earth＝Norder 9 まで）を細かいタイルの下に敷く。基図の主層と注記は出さず、style の background が下地（海の色）になる。
 	 *  低倍率を標準の地球に任せるなら、background だけの style と worldBelow を一緒に渡す */
-	equalTiles?: { url: string; style?: Record<string, unknown>; underlay?: { layers: string[]; maxOrder: number }; /** 出典（HTML・消毒して出す）。基図の style の source が出典を持たない時に使う */ attribution?: string };
+	equalTiles?: { url: string; /** 追加の束（同じ形の index.json＋face{f}.pmtiles）。層を主の束に足す（土地利用・地名の点など）。届かなければ主だけ */ extraUrl?: string; style?: Record<string, unknown>; underlay?: { layers: string[]; maxOrder: number } | Array<{ layers: string[]; maxOrder: number }>; /** 出典（HTML・消毒して出す）。基図の style の source が出典を持たない時に使う */ attribution?: string };
 	/** 世界ビュー（z<5.5）のホバー国名 tip。false=出さない（自前の tip と重ねないページ向け。既定true） */
 	countryTip?: boolean | "shift";   // "shift"＝Shift を押している間だけ（地物の tip を持つ頁が国名を出し分ける・1.7.x〜）
 	/** 世界帯（低ズーム・地域の基図より手前）に Equal Earth と同じ中身を描く（1.2.1〜）：州境（z≥4）・係争地の線・湖の岸線・

@@ -223,5 +223,28 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(flow.stats().wanted === 0 && got.at(-1) === null, "minZoom より引いたら何も出さない");
 	flow.destroy();
 }
+// ── 下敷きを 2 つ（陸＝段 9・緑＝段 10）：それぞれの段の祖先を、それぞれの層だけで取る ──
+{
+	const sq = [[0, 0], [4096, 0], [4096, 4096], [0, 4096]];
+	const poly = name => ({ name, features: [{ type: "polygon", parts: [sq], props: { kind: name } }] });
+	const log = [];
+	const src = { index: async () => ({ minOrder: 6, maxOrder: 12, extent: 4096, layers: ["earth", "landuse", "roads"], faces: [{ face: 1, file: "face1.pmtiles", tiles: 1, bytes: 1 }] }), raw: async () => null, nearest: async () => null,
+		tile: async (order, npix, _s, need) => {
+			log.push({ order, npix, need: need ? [...need].join() : null });
+			const ls = [{ name: "roads", features: [{ type: "line", parts: [[[100, 2048], [3996, 2048]]], props: { kind: "major_road" } }] }];
+			if (order <= 9) ls.push(poly("earth")); if (order <= 10) ls.push(poly("landuse"));
+			const t = decodeTile(encodeHpxVt(ls), null, "mvt"); if (need) for (const k of Object.keys(t)) if (!need.has(k)) delete t[k]; return t;
+		} };
+	const style = { layers: [{ id: "earth", type: "fill", "source-layer": "earth", paint: { "fill-color": "#eeeeee" } }, { id: "green", type: "fill", "source-layer": "landuse", paint: { "fill-color": "#00aa00" } }, { id: "road", type: "line", "source-layer": "roads", paint: { "line-color": "#000000", "line-width": 1 } }] };
+	const got = [];
+	const flow = createHpxVtFlow({ source: src, style, mergeWait: 5, underlay: [{ layers: ["earth"], maxOrder: 9 }, { layers: ["landuse"], maxOrder: 10 }], onScene: s => got.push(s) });
+	flow.update(camAt(15), W, H); await sleep(5); flow.update(camAt(15), W, H); await sleep(80);
+	const st = flow.stats(), e = log.filter(l => l.need === "earth"), g = log.filter(l => l.need === "landuse");
+	const a9 = new Set(st.tiles.map(t => Math.floor(t.npix / 4 ** (t.order - 9)))), a10 = new Set(st.tiles.map(t => Math.floor(t.npix / 4 ** (t.order - 10))));
+	ok(st.orders.join() === "12" && e.length === a9.size && e.every(l => l.order === 9 && a9.has(l.npix)) && g.length === a10.size && g.every(l => l.order === 10 && a10.has(l.npix)), `陸は段 9（${e.length} 枚）・緑は段 10（${g.length} 枚）の祖先から、それぞれの層だけ`);
+	const last = got.at(-1);
+	ok(last && last.layers.map(l => l.li).join() === "0,1,2", "結合した scene：陸・緑・道の順");
+	flow.destroy();
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");

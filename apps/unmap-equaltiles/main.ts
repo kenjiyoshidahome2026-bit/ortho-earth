@@ -4,7 +4,7 @@
 // まだ無い＝端末への保存（範囲の切り出し）・地名の検索・アプリのオフライン化（unmap の M2〜M5。EqualTiles の番地で切り出す仕組みが要る）。
 // ?tiles=<置き場の URL>・?gel=<pmtiles の URL>＝データの置き場の差し替え（sources.ts）。?status=0＝札を出さない。?dpr=<数>＝描く解像度。?shade=0..1＝陰影。
 import { dismissBoot } from "@ortho-earth/globe/boot/screen.js";
-import { LAND_MAX_ORDER, TILES_ATTRIBUTION, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
+import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
 import { OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href);
@@ -12,7 +12,7 @@ const Q = new URLSearchParams(location.search);
 
 // 確認の札：EqualTiles の目録・GEL の Range・描き手
 const card = document.getElementById("status");
-const rows: Record<string, string> = { tiles: "EqualTiles: …", gel: "GEL terrain: …", gpu: "Renderer: …" };
+const rows: Record<string, string> = { tiles: "EqualTiles: …", ...(SRC.plus ? { plus: "Green & places: …" } : {}), gel: "GEL terrain: …", gpu: "Renderer: …" };
 const paint = () => { if (card) card.querySelector(".rows")!.innerHTML = Object.values(rows).map(t => `<li>${t}</li>`).join(""); };
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const dataBtn = document.getElementById("data-btn") as HTMLButtonElement | null;
@@ -25,6 +25,10 @@ if (card) {
 	paint();
 	void probeTiles(SRC.tiles).then(r => {
 		rows.tiles = r.ok ? `EqualTiles: <b class="ok">OK</b> · ${r.faces} faces · Norder ${r.minOrder}–${r.maxOrder} · ${(r.bytes! / 1e9).toFixed(1)} GB · ${r.ms} ms` : `EqualTiles: <b class="ng">NG</b> · ${esc(r.reason || "")}`;
+		paint();
+	});
+	if (SRC.plus) void probeTiles(SRC.plus).then(r => {   // 追加の束（緑・地名）。無くても主の束だけで描く
+		rows.plus = r.ok ? `Green &amp; places: <b class="ok">OK</b> · Norder ${r.minOrder}–${r.maxOrder} · ${(r.bytes! / 1e9).toFixed(2)} GB · ${r.ms} ms` : `Green &amp; places: <b class="ng">not yet</b> · ${esc(r.reason || "")}`;
 		paint();
 	});
 	void probeGel(SRC.gel).then(r => {
@@ -44,7 +48,7 @@ if (card) {
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
-			equalTiles: { url: SRC.tiles, style: equalTilesStyle(), underlay: { layers: ["earth"], maxOrder: LAND_MAX_ORDER }, attribution: TILES_ATTRIBUTION },
+			equalTiles: { url: SRC.tiles, ...(SRC.plus ? { extraUrl: SRC.plus } : {}), style: equalTilesStyle(), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], attribution: TILES_ATTRIBUTION },
 			terrain: gelTerrain(SRC.gel),
 			zoomMax: 18, chips: false, mesh: false,
 			worldContent: { lang: getLang() },

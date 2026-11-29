@@ -4114,9 +4114,14 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 	const m = EQT ? ["", "only"] : /[?&]hpxvt=(\d+|auto|only)/.exec(location.search);
 	if (m && (m[1] === "auto" || m[1] === "only")) {
 		// ?hpxvt=auto ＝視点に合わせて出し入れする（4 段目・core の healpix-vt-flow）。move は 150ms に 1 回へ間引く。組み立ては今は main で 1 枚ずつ
+		// EqualTiles の追加の束（extraUrl・土地利用と地名の点など）＝主の束と同じタイルに層を足す。届かなければ主の束だけで描く
+		const eqtSource = (f: typeof import("@ortho-earth/core/healpix-vt-flow")) => {
+			const main = f.createHpxVtSource({ baseUrl: new URL(EQT!.url, location.href).href });
+			return EQT!.extraUrl ? f.combineHpxVtSources(main, f.createHpxVtSource({ baseUrl: new URL(EQT!.extraUrl, location.href).href }), e => console.warn("[equalTiles] extra failed", (e as Error)?.message ?? e)) : main;
+		};
 		Promise.all([import("@ortho-earth/core/healpix-vt-flow"), import("./vtops.ts")]).then(([f, v]) => {
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({
-				source: EQT ? f.createHpxVtSource({ baseUrl: new URL(EQT.url, location.href).href }) : f.createHpxVtSource({ apiUrl: "https://api.ortho-earth.com" }), li0: v.USER_LI0,
+				source: EQT ? eqtSource(f) : f.createHpxVtSource({ apiUrl: "https://api.ortho-earth.com" }), li0: v.USER_LI0,
 				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}),
 				style: (EQT?.style as never) ?? f.hpxOsmTrialStyle({ water: f.baseWaterColor(style as never), only: HPX_ONLY }),   // 川・水面の色＝基図の海の色（作った時の基図。テーマを替えても追わない＝試しの間の割り切り）・only＝建物の申告と線に沿う名前を足す
 				buildings: HPX_ONLY,

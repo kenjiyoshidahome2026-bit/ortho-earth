@@ -19,7 +19,7 @@ import { HPX_OSM_TRIAL_STYLE } from "./healpix-vt-scene.ts";
 import type { Style } from "./build.ts";
 import type { DecodedTile } from "./tileformat.ts";
 import type { Label } from "./labels.ts";
-export { createHpxVtSource } from "./healpix-vt-src.ts";
+export { createHpxVtSource, combineHpxVtSources } from "./healpix-vt-src.ts";
 export { hpxSceneBuffers, hpxOsmTrialStyle, baseWaterColor } from "./healpix-vt-scene.ts";
 
 export interface HpxVtFlowOptions {
@@ -46,12 +46,14 @@ export interface HpxVtFlowOptions {
 	select?: Pick<SelectHpxOptions, "tilePx" | "grid" | "maxTiles" | "stickyRatio">;
 	/** 粗い段にしか無い層（全球の焼きの陸 earth＝Norder 9 まで）を、それより細かいタイルの下に敷く。
 	 *  出しているタイルの段が maxOrder より細かい時、その maxOrder の祖先を取り、layers の層だけを組んで一緒に結合する（切り抜かない＝祖先 1 枚ぶん丸ごと・重なりは作らない） */
-	underlay?: { layers: string[]; maxOrder: number };
+	underlay?: HpxUnderlay | HpxUnderlay[];
 	/** この zoom より引いた視点では何も出さない（アプリが低倍率を別の絵＝標準の地球に任せる時） */
 	minZoom?: number;
 	/** 失敗の記録（既定は黙る） */
 	onError?: (e: unknown, t: HpxTile) => void;
 }
+/** 下敷き：layers を maxOrder の段までしか持たない（陸 earth＝9・緑 landuse＝10）。複数を並べてよい（最大 8） */
+export interface HpxUnderlay { layers: string[]; maxOrder: number }
 export interface HpxVtFlowInfo { shown: number; wanted: number; pending: number; orders: number[] }
 export interface HpxVtFlow {
 	/** 視点が変わったら呼ぶ（間引きは呼び手） */
@@ -78,13 +80,15 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	let extra: HpxTile[] = [];                              // 取り足す建物だけの子（最も細かい段）
 	const inflight = new Map<number, AbortController>();
 	let bshown: HpxTile[] = [];
-	// 下敷き（underlay）：祖先の hpxId → 組み立て済み。普通のタイルとは中身が違う（層を絞ってある）＝別に持つ
-	const ucache = new Map<number, Entry>(), uinflight = new Map<number, AbortController>(), uneed = underlay ? new Set(underlay.layers) : null;
-	let under: HpxTile[] = [];
-	const underOf = (ts: HpxTile[]): HpxTile[] => {
-		if (!underlay) return [];
-		const m = new Map<number, HpxTile>();
-		for (const t of ts) if (t.order > underlay.maxOrder) { const a = { order: underlay.maxOrder, npix: Math.floor(t.npix / 4 ** (t.order - underlay.maxOrder)) }; m.set(hpxId(a.order, a.npix), a); }
+	// 下敷き（underlay）：祖先 → 組み立て済み。普通のタイルとは中身が違う（層を絞ってある）＝別に持つ。鍵＝hpxId×8＋下敷きの番号
+	const specs = underlay ? ([] as HpxUnderlay[]).concat(underlay).slice(0, 8) : [], uneeds = specs.map(u => new Set(u.layers));
+	const ucache = new Map<number, Entry>(), uinflight = new Map<number, AbortController>();
+	interface UT { t: HpxTile; s: number }
+	const uid = (u: UT): number => hpxId(u.t.order, u.t.npix) * 8 + u.s;
+	let under: UT[] = [];
+	const underOf = (ts: HpxTile[]): UT[] => {
+		const m = new Map<number, UT>();
+		specs.forEach((sp, s) => { for (const t of ts) if (t.order > sp.maxOrder) { const u = { t: { order: sp.maxOrder, npix: Math.floor(t.npix / 4 ** (t.order - sp.maxOrder)) }, s }; m.set(uid(u), u); } });
 		return [...m.values()];
 	};
 	let mergeT: ReturnType<typeof setTimeout> | 0 = 0, lastKey = "", fetched = 0, aborted = 0, merges = 0, hadScene = false;
@@ -116,17 +120,17 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		const wantIds = new Set([...want.map(t => hpxId(t.order, t.npix)), ...extra.map(t => -1 - hpxId(t.order, t.npix))]);   // 取り足しは負の鍵（同じ番地の普通の取得と別）
 		for (const [id, ac] of inflight) if (!wantIds.has(id)) { ac.abort(); inflight.delete(id); aborted++; }
 		under = underOf(want);
-		const underIds = new Set(under.map(t => hpxId(t.order, t.npix)));
+		const underIds = new Set(under.map(uid));
 		for (const [id, ac] of uinflight) if (!underIds.has(id)) { ac.abort(); uinflight.delete(id); }
 		pump(); settle();
 	}
 
 	function pump(): void {
-		for (const t of under) {   // 下敷きを先に（枚数が少ない・陸の色が無いと道だけが海の色の上に出る）
-			const id = hpxId(t.order, t.npix);
+		for (const u of under) {   // 下敷きを先に（枚数が少ない・陸の色が無いと道だけが海の色の上に出る）
+			const id = uid(u), t = u.t;
 			if (ucache.has(id) || uinflight.has(id)) continue;
 			const ac = new AbortController(); uinflight.set(id, ac);
-			source.tile(t.order, t.npix, ac.signal, uneed).then(data => {
+			source.tile(t.order, t.npix, ac.signal, uneeds[u.s]).then(data => {
 				if (dead || ac.signal.aborted) return;
 				let p: TilePayload | null = null;
 				if (!(data as { __empty?: true }).__empty) {
@@ -173,8 +177,8 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		const shownIds = new Set(shown.map(t => hpxId(t.order, t.npix)));
 		bshown = extra.filter(t => bcache.has(-1 - hpxId(t.order, t.npix)) && shownIds.has(hpxId(t.order - 1, t.npix >> 2)));
 		if (bcache.size > cacheMax) { const hold = new Set(extra.map(t => -1 - hpxId(t.order, t.npix))); for (const id of bcache.keys()) { if (bcache.size <= cacheMax) break; if (!hold.has(id)) bcache.delete(id); } }
-		if (ucache.size > 48) { const hold = new Set([...under, ...underOf(shown)].map(t => hpxId(t.order, t.npix))); for (const id of ucache.keys()) { if (ucache.size <= 48) break; if (!hold.has(id)) ucache.delete(id); } }
-		const key = shown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|b" + bshown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|" + underOf(shown).map(t => hpxId(t.order, t.npix)).filter(id => ucache.has(id)).sort((a, b) => a - b).join(",");
+		if (ucache.size > 96) { const hold = new Set([...under, ...underOf(shown)].map(uid)); for (const id of ucache.keys()) { if (ucache.size <= 96) break; if (!hold.has(id)) ucache.delete(id); } }
+		const key = shown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|b" + bshown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|" + underOf(shown).map(uid).filter(id => ucache.has(id)).sort((a, b) => a - b).join(",");
 		if (key === lastKey) return;
 		lastKey = key;
 		if (!mergeT) mergeT = setTimeout(() => { mergeT = 0; if (!dead) merge(); }, mergeWait);
@@ -184,7 +188,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 
 	function merge(): void {
 		const top = shown.map(t => cache.get(hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p);
-		const list = [...underOf(shown).map(t => ucache.get(hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p), ...top];   // 下敷きを先に（層の順は li が決める＝並びは念のため）
+		const list = [...underOf(shown).map(u => ucache.get(uid(u))).filter((e): e is Entry => !!e && !!e.p), ...top];   // 下敷きを先に（層の順は li が決める＝並びは念のため）
 		if (!list.length) { if (hadScene) { hadScene = false; onScene(null, info(), []); } return; }
 		// 結合の鍵は "z/x/y" で読まれる（子孫に覆われるタイルの線を伏せる判定）＝全部同じ z・別々の x にして「覆われない」にする（重なりは上で除いてある）
 		const blist = bshown.map(t => bcache.get(-1 - hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p?.buildings);

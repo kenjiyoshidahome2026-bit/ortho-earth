@@ -1,0 +1,8 @@
+{
+    "attributes": { "type": false, "id": false, "version": false, "changeset": false, "timestamp": false, "uid": false, "user": false, "way_nodes": false },
+    "format_options": { "print_record_separator": false },
+    "linear_tags": ["highway", "railway", "waterway"],
+    "area_tags": ["building", "natural=water", "landuse=reservoir", "landuse=basin", "waterway=riverbank"],
+    "exclude_tags": [],
+    "include_tags": ["highway", "railway", "waterway", "building", "natural", "landuse", "water", "name", "ref", "tunnel", "bridge", "service"]
+}

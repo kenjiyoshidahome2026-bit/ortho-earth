@@ -1,11 +1,12 @@
 // 置き場の決め方（?tiles=・?gel=）と目録の確かめ
-import { sourcesFrom, probeTiles, DEFAULT_TILES } from "../sources.ts";
+import { sourcesFrom, probeTiles, DEFAULT_TILES, DEFAULT_PLUS } from "../sources.ts";
 let fail = 0;
 const ok = (name, cond, note = "") => { if (!cond) fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${note ? "  " + note : ""}`); };
 const P = "https://www.ortho-earth.com/unmap-equaltiles/";
 ok("既定＝アプリのバケット", sourcesFrom(P).tiles === DEFAULT_TILES && DEFAULT_TILES.endsWith("/"));
 ok("?tiles=＝https の置き場（末尾の / を補う）", sourcesFrom(P + "?tiles=https://example.org/a/b").tiles === "https://example.org/a/b/");
 ok("?tiles=＝http は既定へ戻す", sourcesFrom(P + "?tiles=http://example.org/a/").tiles === DEFAULT_TILES);
+ok("追加の束：既定はアプリのバケット・?plus=0 で読まない・?plus= で差し替え", sourcesFrom(P).plus === DEFAULT_PLUS && sourcesFrom(P + "?plus=0").plus === null && sourcesFrom(P + "?plus=https://example.org/p").plus === "https://example.org/p/");
 ok("localhost の http は可", sourcesFrom("http://localhost:5231/unmap-equaltiles/?tiles=http://localhost:8080/t/").tiles === "http://localhost:8080/t/");
 const idx = { minOrder: 4, maxOrder: 12, extent: 4096, layers: ["earth", "water", "roads", "buildings"], made: "2026-11-29", faces: [{ face: 0, file: "face0.pmtiles", tiles: 1, bytes: 1e9 }, { face: 1, file: "face1.pmtiles", tiles: 1, bytes: 2e9 }] };
 const r1 = await probeTiles("https://x/", async u => new Response(JSON.stringify(idx)));
