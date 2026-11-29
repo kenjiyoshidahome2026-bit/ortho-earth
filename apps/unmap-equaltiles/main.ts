@@ -1,0 +1,69 @@
+// unmap の EqualTiles 版（実験・2026-11-29）。unmap（apps/unmap）はそのまま＝これは別の頁。
+// 違い＝地図（OSM）をメルカトルの planet PMTiles ではなく EqualTiles（HEALPix NESTED の等面積タイル・基底 12 面ごとの PMTiles）から読み、HEALPix のまま描く（globe の equalTiles）。
+// 同じ＝低倍率はエンジンの標準の地球（worldBelow）・地形は GEL・標高の陰影・現在地と方位・確認の札。
+// まだ無い＝端末への保存（範囲の切り出し）・地名の検索・アプリのオフライン化（unmap の M2〜M5。EqualTiles の番地で切り出す仕組みが要る）。
+// ?tiles=<置き場の URL>・?gel=<pmtiles の URL>＝データの置き場の差し替え（sources.ts）。?status=0＝札を出さない。?dpr=<数>＝描く解像度。?shade=0..1＝陰影。
+import { dismissBoot } from "@ortho-earth/globe/boot/screen.js";
+import { LAND_MAX_ORDER, TILES_ATTRIBUTION, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
+import { OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
+
+const SRC = sourcesFrom(location.href);
+const Q = new URLSearchParams(location.search);
+
+// 確認の札：EqualTiles の目録・GEL の Range・描き手
+const card = document.getElementById("status");
+const rows: Record<string, string> = { tiles: "EqualTiles: …", gel: "GEL terrain: …", gpu: "Renderer: …" };
+const paint = () => { if (card) card.querySelector(".rows")!.innerHTML = Object.values(rows).map(t => `<li>${t}</li>`).join(""); };
+const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+const dataBtn = document.getElementById("data-btn") as HTMLButtonElement | null;
+const showCard = (on: boolean) => { if (!card) return; card.hidden = !on; dataBtn?.classList.toggle("on", on); dataBtn?.setAttribute("aria-expanded", String(on)); };
+if (card) {
+	card.querySelector(".close")!.addEventListener("click", () => showCard(false));
+	dataBtn?.addEventListener("click", () => showCard(!!card.hidden));
+	if (dataBtn) dataBtn.hidden = false;
+	showCard(Q.get("status") !== "0");
+	paint();
+	void probeTiles(SRC.tiles).then(r => {
+		rows.tiles = r.ok ? `EqualTiles: <b class="ok">OK</b> · ${r.faces} faces · Norder ${r.minOrder}–${r.maxOrder} · ${(r.bytes! / 1e9).toFixed(1)} GB · ${r.ms} ms` : `EqualTiles: <b class="ng">NG</b> · ${esc(r.reason || "")}`;
+		paint();
+	});
+	void probeGel(SRC.gel).then(r => {
+		rows.gel = r.ok ? `GEL terrain: <b class="ok">OK</b> · Range 206 · z${r.minZoom}–${r.maxZoom} · ${r.ms} ms` : `GEL terrain: <b class="ng">NG</b> · ${esc(r.reason || "")}`;
+		paint();
+	});
+}
+
+(async () => {
+	const { setLang, getLang, isRTL } = await import("@ortho-earth/globe/i18n.js");
+	await setLang();
+	document.documentElement.lang = getLang(); document.documentElement.dir = isRTL() ? "rtl" : "ltr";
+	const dpr = +(Q.get("dpr") ?? "");
+	try {
+		const { createGlobe } = await import("@ortho-earth/globe");
+		const map = await createGlobe({
+			target: "#map", view: location.hash || "#2/10/20",
+			region: null,
+			style: backdropStyle(),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
+			equalTiles: { url: SRC.tiles, style: equalTilesStyle(), underlay: { layers: ["earth"], maxOrder: LAND_MAX_ORDER }, attribution: TILES_ATTRIBUTION },
+			terrain: gelTerrain(SRC.gel),
+			zoomMax: 18, chips: false, mesh: false,
+			worldContent: { lang: getLang() },
+			worldBelow: OSM_MINZOOM,                 // z5.5 より下＝エンジンの標準の地球・上＝EqualTiles（unmap と同じ境）
+			...(dpr > 0 ? { pixelRatio: dpr } : {}),
+			instruments: ["pos", "attr", "scale"], urlHash: true, persistView: false,
+			debugGlobals: Q.get("debug") === "1",
+		});
+		dismissBoot();
+		const shade = +(Q.get("shade") ?? SHADE);
+		if (shade > 0) void Promise.resolve().then(() => { map.addSource("relief-dem", gelTerrain(SRC.gel).source); return map.addLayer({ id: "relief-shade", type: "hillshade", source: "relief-dem", minzoom: OSM_MINZOOM + 1,
+			paint: { "hillshade-exaggeration": Math.min(1, shade), "hillshade-shadow-color": SHADE_COLORS.shadow, "hillshade-highlight-color": SHADE_COLORS.highlight, "hillshade-accent-color": SHADE_COLORS.accent } }); })
+			.catch(e => console.warn("[unmap-equaltiles] relief shading failed", e));
+		map.gadget.cpos();
+		map.gadget.compass();
+		const stack = (map.mapEl as HTMLElement).querySelector("#gadgets"), b = document.getElementById("data-btn");
+		if (stack && b) { b.classList.add("qm-panel-btn"); stack.append(b); }
+		window.__map = map;
+		const showGpu = () => { rows.gpu = `Renderer: <b>${map.backend ?? "…"}</b>`; paint(); };
+		showGpu(); setTimeout(showGpu, 3000);
+	} catch (e) { console.error("[unmap-equaltiles] startup failed", e); dismissBoot(); rows.gpu = `Renderer: <b class="ng">startup failed</b>`; paint(); }
+})();

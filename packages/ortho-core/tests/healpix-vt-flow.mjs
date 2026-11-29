@@ -177,5 +177,30 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(b.got.at(-1)?.s && !b.got.at(-1).s.buildings, "buildings なし（既定）＝建物は捨てる");
 	b.flow.destroy();
 }
+
+// ── 下敷き（underlay）：粗い段にしか無い層（陸）を、細かいタイルの下に敷く・minZoom ──
+{
+	const sq = [[0, 0], [4096, 0], [4096, 4096], [0, 4096]];
+	const full = () => decodeTile(encodeHpxVt([{ name: "earth", features: [{ type: "polygon", parts: [sq], props: { kind: "earth" } }] }, { name: "roads", features: [{ type: "line", parts: [[[100, 2048], [3996, 2048]]], props: { kind: "major_road" } }] }]), null, "mvt");
+	const log = [];
+	const src = { index: async () => ({ minOrder: 6, maxOrder: 12, extent: 4096, layers: ["earth", "roads"], faces: [{ face: 1, file: "face1.pmtiles", tiles: 1, bytes: 1 }] }), raw: async () => null, nearest: async () => null,
+		tile: async (order, npix, _s, need) => { log.push({ order, npix, need: need ? [...need] : null }); const t = full(); if (need) for (const k of Object.keys(t)) if (!need.has(k)) delete t[k]; if (order > 9) delete t.earth; return t; } };
+	const style = { layers: [{ id: "earth", type: "fill", "source-layer": "earth", paint: { "fill-color": "#eeeeee" } }, { id: "road", type: "line", "source-layer": "roads", paint: { "line-color": "#000000", "line-width": 1 } }] };
+	const got = [];
+	const flow = createHpxVtFlow({ source: src, style, mergeWait: 5, underlay: { layers: ["earth"], maxOrder: 9 }, minZoom: 6.5, onScene: s => got.push(s) });
+	flow.update(camAt(15), W, H); await sleep(5); flow.update(camAt(15), W, H); await sleep(80);
+	const st = flow.stats(), un = log.filter(l => l.need), anc = new Set(st.tiles.map(t => Math.floor(t.npix / 4 ** (t.order - 9))));
+	ok(st.orders.join() === "12" && un.length === anc.size && un.every(l => l.order === 9 && l.need.join() === "earth" && anc.has(l.npix)), `段 12 のタイルの下に、段 9 の祖先（${un.length} 枚）を陸の層だけで取る`);
+	const last = got.at(-1);
+	ok(last && last.layers.length === 2 && last.layers[0].li === 0 && last.layers[1].li === 1, "結合した scene：陸の塗り（下）と道の線（上）");
+	const n0 = log.length; flow.update(camAt(15), W, H); await sleep(20);
+	ok(log.length === n0, "同じ視点では下敷きも取り直さない");
+	flow.update(camAt(11), W, H); await sleep(80);
+	const st2 = flow.stats();
+	ok(st2.orders.every(o => o <= 9) && log.slice(n0).every(l => !l.need), `陸を自分で持つ段（${st2.orders.join()}）では下敷きを取らない`);
+	flow.update(camAt(6.4), W, H); await sleep(40);
+	ok(flow.stats().wanted === 0 && got.at(-1) === null, "minZoom より引いたら何も出さない");
+	flow.destroy();
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");

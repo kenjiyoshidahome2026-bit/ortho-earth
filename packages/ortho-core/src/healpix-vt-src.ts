@@ -31,8 +31,10 @@ export function checkHpxVtIndex(j: unknown): HpxVtIndex {
 	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source };
 }
 
-export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, fetchFn = (u: string, init?: RequestInit) => fetch(u, init) }: { apiUrl: string; dir?: string; fetchFn?: (url: string, init?: RequestInit) => Promise<Response> }): HpxVtSource {
-	const base = `${apiUrl.replace(/\/$/, "")}/bucket/${dir}/`;
+/** baseUrl＝目録と束の置き場を直に指す（末尾の / は有っても無くてもよい。例：別のバケットの道・Hugging Face の resolve/main）。渡せば apiUrl・dir は見ない */
+export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn = (u: string, init?: RequestInit) => fetch(u, init) }: { apiUrl?: string; dir?: string; baseUrl?: string; fetchFn?: (url: string, init?: RequestInit) => Promise<Response> }): HpxVtSource {
+	if (!baseUrl && !apiUrl) throw new Error("hpx-vt: apiUrl or baseUrl is required");
+	const base = baseUrl ? baseUrl.replace(/\/?$/, "/") : `${apiUrl!.replace(/\/$/, "")}/bucket/${dir}/`;
 	let idx: Promise<{ index: HpxVtIndex; files: Map<number, string> }> | null = null;
 	const load = () => idx ??= (async () => {
 		const res = await fetchFn(base + "index.json");

@@ -1,0 +1,52 @@
+// EqualTiles（OSM）の style。層と kind は焼き手（packages/ortho-core/scripts/bake-healpix-osm.mjs）の物：
+//   earth（陸・Norder 9 まで）／water（水面の面・水路の線）／roads（kind＝highway・major_road・minor_road・path・rail）／buildings（Norder 12 だけ・属性なし）。
+// zoom は Norder＋3 で評価される（Norder 12＝z15）。色は unmap（Protomaps v4 の style）と同じ静かな色域。破線を使わない。
+// 地名・行政界・土地利用の層は焼きに無い＝低倍率の国名と都市名はエンジンの標準の地球（worldContent）が出す。
+// unmap（apps/unmap/style.ts）と同じ値。アプリは他のアプリの src を読まない＝写してある
+export const COLORS = {
+	earth: "#f2efe8", water: "#b2cad9", building: "#dcd6cd",
+	highway: "#e0a66f", major: "#d4c4a6", minor: "#d8d0c3", path: "#ddd6cb", rail: "#a9a2ae",
+	label: "#3b3a40", halo: "#ffffff",
+};
+/** 標高の陰影（hillshade 層）の強さと色 */
+export const SHADE = 0.3;
+export const SHADE_COLORS = { shadow: "rgba(74,66,56,0.7)", highlight: "rgba(255,255,255,0.4)", accent: "rgba(58,52,44,0.7)" };
+/** この z（MapLibre の z）より下はエンジンの標準の地球＝エンジンの世界帯の上限と揃える */
+export const OSM_MINZOOM = 5.5;
+
+type Layer = Record<string, unknown> & { id: string; type: string };
+const W = (...stops: [number, number][]): unknown[] => ["interpolate", ["linear"], ["zoom"], ...stops.flat()];
+const kindIs = (...k: string[]): unknown[] => k.length === 1 ? ["==", ["get", "kind"], k[0]] : ["in", ["get", "kind"], ["literal", k]];
+const C = COLORS;
+/** 海＝下地の色。EqualTiles は海を面で持たない（陸 earth の外が海） */
+export const SEA = C.water;
+
+/** エンジンへ基図として渡す style＝下地（海の色）だけ。地図の中身は equalTiles の流れが描く */
+export const backdropStyle = (): Record<string, unknown> => ({ version: 8, name: "UNMAP on EqualTiles (backdrop)", sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": SEA } }] });
+
+/** 線に沿う名前（道・鉄道・川）。名前は焼きで Norder 9〜10（z12〜13）から持つ */
+function nameLayer(id: string, layer: string, minzoom: number, filter: unknown[], color: string, size = 12): Layer {
+	return { id, type: "symbol", "source-layer": layer, minzoom, filter: ["all", filter, ["has", "name"]],
+		layout: { "text-field": ["get", "name"], "symbol-placement": "line", "text-size": size, "symbol-spacing": 300 },
+		paint: { "text-color": color, "text-halo-color": C.halo, "text-halo-width": 1.4 } };
+}
+
+export function equalTilesStyle(): { layers: Layer[]; schema: Record<string, unknown> } {
+	const layers: Layer[] = [
+		{ id: "earth", type: "fill", "source-layer": "earth", paint: { "fill-color": C.earth } },
+		{ id: "water", type: "fill", "source-layer": "water", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": C.water } },
+		{ id: "waterway", type: "line", "source-layer": "water", filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": "#9dbbd0", "line-width": W([9, 0.5], [12, 1.0], [15, 1.8]) } },
+		{ id: "buildings", type: "fill", "source-layer": "buildings", paint: { "fill-color": C.building } },
+		{ id: "road-path", type: "line", "source-layer": "roads", filter: kindIs("path"), paint: { "line-color": C.path, "line-width": W([14, 0.5], [15, 0.9]) } },
+		{ id: "road-minor", type: "line", "source-layer": "roads", filter: kindIs("minor_road"), paint: { "line-color": C.minor, "line-width": W([12, 0.5], [14, 1.0], [15, 1.8]) } },
+		{ id: "rail", type: "line", "source-layer": "roads", filter: kindIs("rail"), paint: { "line-color": C.rail, "line-width": W([8, 0.4], [12, 0.9], [15, 1.4]) } },
+		{ id: "road-major", type: "line", "source-layer": "roads", filter: kindIs("major_road"), paint: { "line-color": C.major, "line-width": W([7, 0.4], [11, 1.0], [13, 1.8], [15, 3.2]) } },
+		{ id: "road-highway", type: "line", "source-layer": "roads", filter: kindIs("highway"), paint: { "line-color": C.highway, "line-width": W([7, 0.7], [10, 1.4], [13, 2.6], [15, 4.2]) } },
+		nameLayer("waterway-name", "water", 13, ["==", ["geometry-type"], "LineString"], "#5f7f99"),
+		nameLayer("rail-name", "roads", 14, kindIs("rail"), "#5d5a63", 11),
+		nameLayer("road-name", "roads", 13, kindIs("highway", "major_road"), C.label),
+		nameLayer("minor-name", "roads", 15, kindIs("minor_road"), "#5d5a63", 11),
+	];
+	// 建物の押し出し（傾けた時に立つ）。焼いた建物は高さを持たない＝一律
+	return { layers, schema: { buildings: { layer: "buildings", defaultHeight: 10 } } };
+}

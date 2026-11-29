@@ -1,0 +1,31 @@
+# unmap-equaltiles
+
+The EqualTiles version of the UNMAP viewer — **experimental**. A separate page from `apps/unmap` (which is unchanged). Served at `www.ortho-earth.com/unmap-equaltiles/` by its own Worker (`ortho-unmap-equaltiles`, `wrangler.toml`), unlisted and `noindex`, like unmap.
+
+The difference from unmap: the OSM basemap is not read from the Mercator planet PMTiles. It is read from **EqualTiles** — HEALPix NESTED equal-area tiles, one PMTiles archive per base face (N0–N3, E0–E3, S0–S3 = `face0`…`face11`; PMTiles z = Norder, x = ix, y = iy; `docs/design/healpix.md` §5) — and drawn in HEALPix as is, through the globe option `equalTiles` (the same path as `?hpxvt=only`).
+
+| Data | Default URL | Notes |
+|---|---|---|
+| EqualTiles (OSM) | `https://api.ortho-earth.com/bucket/GIS/hpx/osm-world/` | A directory with `index.json` and `face{f}.pmtiles`. Layers `earth` (land, Norder 4–9), `water`, `roads`, `buildings` (Norder 12 only); Norder 4–12. ODbL. |
+| GEL terrain | `https://data.source.coop/smartmaps/gel/gel.pmtiles` | Same as unmap (Mercator raster DEM). |
+
+URL parameters:
+
+- `?tiles=<url>` points at another EqualTiles directory (https, or http on localhost / the same origin). It must hold `index.json` next to the face archives.
+- `?gel=<url>`, `?shade=<0..1>`, `?dpr=<n>`, `?status=0`, `?gl2=1`, `?debug=1` work as in unmap.
+
+How it draws:
+
+- Below MapLibre z5.5 the engine's standard earth (as in unmap, `worldBelow`). Above it, EqualTiles.
+- The sea is the background colour; EqualTiles has no sea polygons. Land is the `earth` layer. Tiles finer than Norder 9 carry no `earth`, so the land of their Norder 9 ancestor is drawn beneath them (`underlay` in `@ortho-earth/core/healpix-vt-flow`).
+- Buildings stand up when the view is tilted (one height, the tiles carry none). Names along roads, railways and rivers come from the tiles. There is no place-name layer in the tiles; country and city names at low zoom come from the engine (`worldContent`).
+
+Not here yet (unmap's M2–M5): saving areas to the device, place search, and the offline app pack. They need an extractor that cuts EqualTiles by HEALPix cell instead of Mercator z8 boxes.
+
+```
+npm run dev -w unmap-equaltiles     # http://localhost:5231/unmap-equaltiles/
+npm run build -w unmap-equaltiles   # dist/site/unmap-equaltiles/
+npm test -w unmap-equaltiles
+```
+
+Checked in headless Chromium (dev server, WebGL2, local Range server, synthetic EqualTiles around Tokyo): land and bay, roads, river, pond at Norder 9; buildings and line names at Norder 12 with the land underlay; tilted view with extruded buildings; nothing drawn by EqualTiles below the world band.
