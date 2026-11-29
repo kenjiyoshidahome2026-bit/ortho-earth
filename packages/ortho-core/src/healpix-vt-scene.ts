@@ -25,10 +25,25 @@ export const HPX_OSM_TRIAL_STYLE: Style = { layers: [
 
 /** 試しの style の水（水面の塗り・水路の線）の色だけを替えた写し。基図の海の色に合わせるのに使う（2026-11-29・本人「川と海の色を同じにしましょう」）。
  *  OSM の川の多角形は河口の先の海の上まで直線で閉じてある事がある（荒川＝若洲の南端まで）＝海と違う色だと、その閉じ線が三角に見える */
-export function hpxOsmTrialStyle(opts: { water?: string | null } = {}): Style {
+export function hpxOsmTrialStyle(opts: { water?: string | null; only?: boolean } = {}): Style {
 	const w = opts.water;
-	if (!w) return HPX_OSM_TRIAL_STYLE;
-	return { ...HPX_OSM_TRIAL_STYLE, layers: HPX_OSM_TRIAL_STYLE.layers.map(L => L.id === "hpx-water" ? { ...L, paint: { ...L.paint, "fill-color": hpxWaterLineColor(w, HPX_WATER_FILL_T) } } : L.id === "hpx-waterway" ? { ...L, paint: { ...L.paint, "line-color": hpxWaterLineColor(w) } } : L) };
+	let st: Style = HPX_OSM_TRIAL_STYLE;
+	if (w) st = { ...st, layers: st.layers.map(L => L.id === "hpx-water" ? { ...L, paint: { ...L.paint, "fill-color": hpxWaterLineColor(w, HPX_WATER_FILL_T) } } : L.id === "hpx-waterway" ? { ...L, paint: { ...L.paint, "line-color": hpxWaterLineColor(w) } } : L) };
+	if (opts.only) st = { ...st, layers: [...st.layers, ...hpxNameLayers(w ? hpxWaterLineColor(w, 0.8) : "#3f6fa8")], schema: HPX_ONLY_SCHEMA };
+	return st;
+}
+/** ?hpxvt=only（基図を隠して HEALPix だけで描く・2026-11-29 本人裁定）で足す物：建物の押し出しの申告と、線に沿う名前。
+ *  焼いた建物は属性を持たない（bake-healpix-osm.mjs）＝高さは一律（基図の GSI も実の高さは使っていない＝既定 10 m で立つ）。建物は最も細かい段（Norder 12＝style の z15）にだけある */
+export const HPX_ONLY_SCHEMA = { buildings: { layer: "buildings", defaultHeight: 10 } };
+/** 線に沿う名前（道・鉄道・川）。名前は焼きで Norder 9〜10（style の z12〜13）から持つ。字の大きさ・縁取りは基図の注記に近い地味な物 */
+function hpxNameLayers(waterText: string): Style["layers"] {
+	const halo = { "text-halo-color": "#ffffff", "text-halo-width": 1.5 };
+	return [
+		{ id: "hpx-waterway-name", type: "symbol", "source-layer": "water", minzoom: 13, filter: ["all", ["==", ["geometry-type"], "LineString"], ["has", "name"]], layout: { "text-field": ["get", "name"], "symbol-placement": "line", "text-size": 12, "symbol-spacing": 300 }, paint: { "text-color": waterText, ...halo } },
+		{ id: "hpx-rail-name", type: "symbol", "source-layer": "roads", minzoom: 14, filter: ["all", ["==", ["get", "kind"], "rail"], ["has", "name"]], layout: { "text-field": ["get", "name"], "symbol-placement": "line", "text-size": 11, "symbol-spacing": 350 }, paint: { "text-color": "#444444", ...halo } },
+		{ id: "hpx-road-name", type: "symbol", "source-layer": "roads", minzoom: 13, filter: ["all", ["in", ["get", "kind"], ["literal", ["highway", "major_road"]]], ["has", "name"]], layout: { "text-field": ["get", "name"], "symbol-placement": "line", "text-size": 12, "symbol-spacing": 300 }, paint: { "text-color": "#333333", ...halo } },
+		{ id: "hpx-minor-name", type: "symbol", "source-layer": "roads", minzoom: 15, filter: ["all", ["==", ["get", "kind"], "minor_road"], ["has", "name"]], layout: { "text-field": ["get", "name"], "symbol-placement": "line", "text-size": 11, "symbol-spacing": 300 }, paint: { "text-color": "#555555", ...halo } },
+	] as Style["layers"];
 }
 /** 水面の塗りを海の色から青へ寄せる割合（2026-11-29・本人がカードで「線も面も少し濃くする」）。海と全く同じ色（0）だと濠・湖・川が陸に溶ける（陸 #f6f6f5 に対して #e2e6ea）。
  *  寄せるほど内陸の水は読みやすいが、河口の閉じ線（荒川）がその分だけ見えてくる＝ごく薄く出る程度に留める */
@@ -90,5 +105,6 @@ export async function loadHpxVtScene({ apiUrl, source, order, lon, lat, neighbor
 export function hpxSceneBuffers(s: MergedScene): ArrayBuffer[] {
 	const b = new Set<ArrayBuffer>();
 	for (const L of s.layers) for (const v of Object.values(L)) if (ArrayBuffer.isView(v)) b.add(v.buffer as ArrayBuffer);
+	if (s.buildings) for (const v of [s.buildings.pos, s.buildings.shade, s.buildings.anchor]) b.add(v.buffer as ArrayBuffer);   // 建物（?hpxvt=only）
 	return [...b];
 }
