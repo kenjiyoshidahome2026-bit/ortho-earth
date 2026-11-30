@@ -30,6 +30,9 @@ export interface TerrainOptions {
 	tileLoader?: TileLoader | null;
 	/** R10 のセル（近窓・遠景層）を HEALPix の標高タイル（GIS/hpx/elev）から埋める（既定は従来の R10 の生タイル）。true＝HEALPix の方が取り寄せが軽い密度だけ（Norder 3・4＝?hpx=1）・2＝R10 のセル全部（Norder 5 まで＝?hpx=2・継ぎ目の目視用）。源を直に渡すのは検定用 */
 	hpx?: boolean | 2 | HpxElevSource | null;
+	/** 全球の床（R90 の固定窓 4×2＝全球ハイプソと z<8 の遠景の床）を HEALPix の標高タイル（Norder 0〜2）から埋める（既定は全球アトラス WORLD_ATLAS）。
+	 *  取れない時は従来の全球アトラスへ落ちる。源を直に渡すのは検定用（EqualTiles の頁＝opts.equalTiles.elevation・?hpxfloor=1） */
+	hpxFloor?: boolean | HpxElevSource | null;
 }
 /** 視野を覆うセル窓（range 刻みの原点セルと枚数・cellRes＝1 セルの texel） */
 export interface CellWindow { range: number; originCX: number; originCY: number; cellsX: number; cellsY: number; cellRes: number; wanted?: Set<string> | null }
@@ -61,10 +64,13 @@ export function clipToDTM(box: number[] | null | undefined, dtm: number[] | null
 // 未申告＝保証なし＝接地リフトをしない（建物は海面高に置く）。地域の知識はアプリが持つ（2026-09-17）。
 // dem＝外来の標高タイル（raster-dem の spec・#36）。R01・R10 のセルを上書きする（DEM が有効な画素だけ・無い所は altpbf の標高のまま）。
 //   dem.dtm＝true（裸地の申告）なら、地域の申告が無い所ではその範囲で接地リフトしてよい。setDem(spec|null) で生き替え。
-export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onPending, lowMem = false, noMixed = false, noFar = false, noNear = false, r01Zoom = 13, dtm = null, dem = null, gMax = null, tileLoader = null, hpx = null }: TerrainOptions): Terrain {   // gMax＝地形メッシュ格子の天井（?gmax=・perf plan §1 計器 c・null＝既定 1536/lowMem 1024）
+export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onPending, lowMem = false, noMixed = false, noFar = false, noNear = false, r01Zoom = 13, dtm = null, dem = null, gMax = null, tileLoader = null, hpx = null, hpxFloor = null }: TerrainOptions): Terrain {   // gMax＝地形メッシュ格子の天井（?gmax=・perf plan §1 計器 c・null＝既定 1536/lowMem 1024）
 	const dtmDecl = dtm || null;
 	const hpxSrc: HpxElevSource | null = hpx === true || hpx === 2 ? createHpxElevSource({ apiUrl, lowMem, skipAbove: hpx === 2 ? null : 4 }) : hpx || null;
 	if (hpxSrc) console.log(`[terrain] hpx=${hpx === 2 ? 2 : 1} (R10 cells from HEALPix elevation tiles)`);
+	// 全球の床の源＝粗い段だけ（90° のセル 1024 texel＝Norder 1・512 texel＝Norder 0）。R10 の源（hpxSrc＝Norder 3〜5）とは別の器＝セルの控えを食い合わない
+	const floorSrc: HpxElevSource | null = hpxFloor === true ? createHpxElevSource({ apiUrl, lowMem, minOrder: 0, maxOrder: 2 }) : hpxFloor || null;
+	if (floorSrc) console.log("[terrain] hpxFloor=1 (world floor from HEALPix elevation tiles)");
 	const S = self as unknown as PerfSelf;
 	// 計器 a（perf plan §1・?perf=1）：セル 1 枚の再標本化（resample）と GPU への上げ（upload＝f16 変換＋writeTexture 発行）の時間。
 	// どちらも描画スレッド＝4ms 超は 1 フレーム落ちの引っ掛かり＝即 console・累計は self.__perfHitch.elev（mem テレメトリで main へ）。
@@ -344,6 +350,10 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 	}
 	// R90 セル（cx 0..3 西から・cy 0..1 南から）を N² Float32（row0=南）で。アトラス優先・無ければ生 R90＋downsampleFlipped（従来経路）
 	async function cell90(cx: number, cy: number, N: number): Promise<CellPayload | null> {
+		if (floorSrc) {   // 全球アトラスと同じ規約＝負値（海底・海面下の陸）は 0。取れない＝下の従来の経路
+			const c = await floorSrc.cell(-180 + cx * 90, -90 + cy * 90, 90, N, false);
+			if (c) return c.grid;
+		}
 		const a = await getWorldAtlas();
 		if (a && WORLD_ATLAS_CELL % N === 0) return gpuRs ? { atlas: a, mode: "world", cx, cy } : worldAtlasCell(a, cx, cy, N);   // GPU＝箱平均をシェーダで（P1 step 1）
 		const tile = await getCell(-180 + cx * 90, -90 + cy * 90, 90);
@@ -361,7 +371,7 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 		return t ? { payload: rsDown(t, N), max: gridMax(t) } : null;
 	}
 	// 全球の先読み＝アトラス 1 本（16MB）。無ければ従来の R90 8 枚（lowMem は 117MB＝従来どおり見送り＝オンデマンド）
-	const prefetchWorld = (): Promise<void> => getWorldAtlas().then(a => { if (!a && !lowMem) for (const lng of [-180, -90, 0, 90]) for (const lat of [-90, 0]) getCell(lng, lat, 90); });
+	const prefetchWorld = (): Promise<void> => floorSrc ? Promise.resolve() : getWorldAtlas().then(a => { if (!a && !lowMem) for (const lng of [-180, -90, 0, 90]) for (const lat of [-90, 0]) getCell(lng, lat, 90); });
 	// ラベル位置の標高(m)。キャッシュ済みの最も細かいセルから（R01→R10→R90 フォールバック→全球アトラス）
 	// downsampleFlipped と同じ南上げ規約でバイリニア。R10(約900m格子)だけだと谷の街に隣の山の標高が
 	// 滲み、チルト時にラベルが浮く。
@@ -373,7 +383,7 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 			if (tile) break;
 		}
 		if (hpxSrc && (!tile || tile.range === 90)) { const v = hpxSrc.sample(lon, lat); if (v !== null) return v; }   // ?hpx=1＝R10 の生タイルは手元に無い＝HEALPix から埋めたセルで引く
-		if (!tile) return worldAtlas ? sampleWorldAtlas(worldAtlas, lon, lat) : 0;   // R90 生タイルはアトラス運用では LRU に来ない＝床はアトラス
+		if (!tile) return floorSrc?.sample(lon, lat) ?? (worldAtlas ? sampleWorldAtlas(worldAtlas, lon, lat) : 0);   // R90 生タイルはアトラス運用では LRU に来ない＝床はアトラス
 		const cx = tile.lng, cy = tile.lat, range = tile.range;
 		const { data, width: w, height: h } = tile;
 		const gx = Math.min(w - 1, Math.max(0, (lon - cx) / range * w - 0.5));   // 画素中心（elevation.js と同じ規約・旧 (w-1) は境界で 1 画素の段差）
@@ -753,7 +763,7 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 		loaded: loadedCells.size, written: writtenCells.size, fails: [...cellFails.entries()],
 		farKey, farLoaded: farLoaded.size, farWritten: farWritten.size, farFails: [...farFails.entries()],
 		nearKey, nearFails: [...nearFails.entries()], fineKey,
-		lru: r10Tiles.size, bytes: tileBytes, world: worldAtlas ? "atlas" : worldP ? "loading" : "none",
+		lru: r10Tiles.size, bytes: tileBytes, world: floorSrc && !worldP ? "hpx" : worldAtlas ? "atlas" : worldP ? "loading" : "none",
 		lastCam: lastEnsureCam ? { z: +lastEnsureCam.zoom.toFixed(2), c: [+lastEnsureCam.center[0].toFixed(2), +lastEnsureCam.center[1].toFixed(2)], p: +(lastEnsureCam.pitch || 0).toFixed(2) } : null,
 		lastSize: lastEnsureSize });
 	return { ensure, sampleElev, elevSampler, liftBounds: () => lastLiftBounds, prefetch: getCell, prefetchWorld, bytes: () => tileBytes, debug, setDem, demHeight, farMaxElev: () => farMax };   // bytes: 標高LRU の常駐実バイト（?mem=1 HUD が render worker 経由で吸い上げる）
