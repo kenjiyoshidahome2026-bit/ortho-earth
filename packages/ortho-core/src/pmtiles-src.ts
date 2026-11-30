@@ -221,19 +221,39 @@ export function probingSource(src: string, inner: Source, slurp: (src: string) =
 	};
 }
 
+/** pmtiles.js の索引の置き場（SharedPromiseCache）を、失敗を覚えっぱなしにしない物にする（2026-11-30）。
+ *  元の getDirectory は、読みに失敗した索引の枝の Promise を消さずに持ち続ける＝その枝の下のタイルは、回線が戻っても頁を読み直すまで全部同じ失敗を返した
+ *  （落とした要求 28 件に対して失敗 185 件・緑が大きな区画ごと戻らなかった）。失敗した枝は捨てる＝次の要求で読み直す */
+export function forgetfulDirCache(m: typeof import("pmtiles")): InstanceType<typeof import("pmtiles").SharedPromiseCache> {
+	class Cache extends m.SharedPromiseCache {
+		override async getDirectory(source: Source, offset: number, length: number, header: Parameters<InstanceType<typeof m.SharedPromiseCache>["getDirectory"]>[3], signal?: AbortSignal) {
+			const k = `${source.getKey()}|${header.etag || ""}|${offset}|${length}`, pr = super.getDirectory(source, offset, length, header, signal), v = this.cache.get(k);
+			try { return await pr; }
+			catch (e) { if (v && this.cache.get(k) === v) { this.cache.delete(k); (this as unknown as { pendingFetches?: Map<string, unknown> }).pendingFetches?.delete(k); } throw e; }
+		}
+		// ヘッダも同じ（タイルだけ読む道＝fetchPMTilesAt は pmtilesInfo の作り直しを通らない＝開いた直後の失敗がその束ごと残った）
+		override async getHeader(source: Source) {
+			const k = source.getKey(), pr = super.getHeader(source), v = this.cache.get(k);
+			try { return await pr; }
+			catch (e) { if (v && this.cache.get(k) === v) this.cache.delete(k); throw e; }
+		}
+	}
+	return new Cache();
+}
 async function openArchive(src: string): Promise<PMTiles> {
 	const m = await import("pmtiles");
-	if (src.startsWith(OPFS)) return new m.PMTiles(opfsSource(src.slice(OPFS.length)));
+	const dirs = forgetfulDirCache(m);
+	if (src.startsWith(OPFS)) return new m.PMTiles(opfsSource(src.slice(OPFS.length)), dirs);
 	if (parallel.has(src)) {
 		const fs = noStoreSource(m, src);
 		const st = rangeCacheFlag.on ? await openRangeStore() : null;
-		return new m.PMTiles(st ? cachingSource(src, fs, async () => st, () => new m.EtagMismatch("archive changed")) : fs);
+		return new m.PMTiles(st ? cachingSource(src, fs, async () => st, () => new m.EtagMismatch("archive changed")) : fs, dirs);
 	}
 	const store = rangeCacheFlag.on ? await openRangeStore() : null;
 	const sched = getScheduler(), key = `${originKey(src)}|pmtiles`;
 	sched.setConcurrency(pmConc, key);
 	const net = scheduledSource(noStoreSource(m, src), src, sched, key);   // 回線＝共通の取り順を通す。Range は no-store で引く（基図の PMTiles も・2026-11-28）＝取り順の枠が本当に同時に出る
-	return new m.PMTiles(probingSource(src, store ? cachingSource(src, net, async () => store, () => new m.EtagMismatch("archive changed")) : net));
+	return new m.PMTiles(probingSource(src, store ? cachingSource(src, net, async () => store, () => new m.EtagMismatch("archive changed")) : net), dirs);
 }
 
 // アーカイブの自己申告（ヘッダの bbox とズーム域・metadata の層名/出典）。**範囲制御の正本はここ**＝
