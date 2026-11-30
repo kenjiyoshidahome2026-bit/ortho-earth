@@ -285,5 +285,21 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	const per = a.cachedMB / a.cached, small = mk(per * a.shown * 1.5), b = await walk(small); small.destroy();
 	ok(a.cached > a.shown * 3 && b.cached < a.cached && b.cached >= b.shown && b.cachedMB <= per * a.shown * 1.5 + per * b.shown, `6 画面ぶん動かす：上限が大きいと ${a.cached} 枚（${a.cachedMB} MB）持つ・絞ると ${b.cached} 枚（${b.cachedMB} MB・出している ${b.shown} 枚は残す）`);
 }
+// ── sink：幾何は預け先へ 1 回だけ渡し、結合は並びを伝えるだけ・捨てたら手放させる ──
+{
+	const src = fakeSource(); src.openAll();
+	const put = new Map(), evicted = [], merges = []; let scenes = 0, dup = 0;
+	const sink = { put: (k, ops) => { if (put.has(k)) dup++; put.set(k, ops.length); }, evict: ks => { for (const k of ks) { evicted.push(k); put.delete(k); } }, merge: (order, origin) => merges.push({ order, origin }) };
+	const flow = createHpxVtFlow({ source: src, mergeWait: 5, cacheMB: 0.001, sink, onScene: s => { if (s) scenes++; } });
+	flow.update(camAt(15), W, H); await sleep(5); flow.update(camAt(15), W, H); await sleep(60);
+	const a = flow.stats(), last = merges.at(-1);
+	ok(scenes === 0 && merges.length > 0 && last.order.length === a.shown && last.order.every(o => put.has(o.key) && /^0\/e\d+\/0$/.test(o.key) && o.origin.length === 2), `sink：onScene に scene は来ない・結合は鍵の並び（${last.order.length} 枚）で頼む`);
+	ok(a.cachedMB > 0, `預けた後もバイト数は数える（${a.cachedMB} MB）`);
+	const c2 = camAt(15, [TOKYO[0] + 0.5, TOKYO[1]]); flow.update(c2, W, H); await sleep(5); flow.update(c2, W, H); await sleep(60);
+	const now = merges.at(-1);
+	ok(evicted.length > 0 && dup === 0 && now.order.every(o => put.has(o.key)), `離れた所へ動く：出していない分を手放させる（${evicted.length} 枚）・今の並びの鍵は全部預けてある`);
+	const held = put.size; flow.destroy();
+	ok(held > 0 && put.size === 0, `destroy：預けた分を全部手放させる（${held} 枚）`);
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");

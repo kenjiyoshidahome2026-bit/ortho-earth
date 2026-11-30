@@ -6,6 +6,7 @@ import { createTileManager } from "./tilemanager.ts";
 import { spawnWorker, setWorkerFactory } from "./workerFactory.ts";
 import { builtinWorker } from "./builtinWorkers.ts";
 import { opBuffers } from "./scene.ts";
+import type { DrawOp, BuildingsGeom } from "./scene.ts";
 import { createTileQueue } from "./tilequeue.ts";
 import type { Style } from "./build.ts";
 import type { RequestFn } from "./query.ts";
@@ -36,6 +37,9 @@ export interface Pipeline {
 	relayCtl: (msg: unknown, transfer?: Transferable[] | null) => void;
 	tiles: TileManager;
 	requestMerge: ((slot: unknown, order: readonly OrderItem[], origin: unknown, hidden: Set<number> | null | undefined, sig: unknown) => void) & { debugFail: () => void; stats: () => void };
+	/** 外で組んだタイルの幾何を scene worker に預ける／手放させる（配列は transfer＝渡した後は使えない） */
+	scenePut: (key: string, ops: DrawOp[], buildings: BuildingsGeom | null) => void;
+	sceneEvict: (keys: string[]) => void;
 	setStyle: (newStyle: Style, keep?: boolean) => void;
 	/** 地形の有無が替わった（setTerrain）＝drape を読み直し、変わっていれば全タイルを再ビルド（setStyle と同じ道・稀） */
 	setDrape: () => void;
@@ -168,5 +172,8 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 		sceneWorker.terminate();
 		tileWorkers.forEach(w => w.terminate());
 	}
-	return { relayCtl, tiles, requestMerge, setStyle, setDrape, destroy };
+	// 外から組んだタイル（EqualTiles の流れ）の幾何を scene worker に預ける口：鍵は呼び手が基図の "z/x/y" と重ならないものを付ける
+	const scenePut = (key: string, ops: DrawOp[], buildings: BuildingsGeom | null): void => sceneWorker.postMessage({ type: "tile", key, ops, buildings } satisfies SceneRequest, opBuffers(ops, buildings) as ArrayBuffer[]);
+	const sceneEvict = (keys: string[]): void => sceneWorker.postMessage({ type: "evict", keys } satisfies SceneRequest);
+	return { relayCtl, tiles, requestMerge, scenePut, sceneEvict, setStyle, setDrape, destroy };
 }
