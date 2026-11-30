@@ -59,6 +59,19 @@ for (const F of [base, { ...base, fine: false }, { ...base, near: false, fine: f
 }
 assert.ok(fast / total > 0.5, `most points take one sample (${fast}/${total})`);
 assert.ok(newN < oldN * 0.7, `fewer samples overall (${newN} vs ${oldN})`);
+// elevQ：4 隅を引く従来の式と、三角形の 3 頂点だけ引く式は同じ値（点が乗る側の三角形に無い 1 隅は式に出ない）
+{
+	const h = (x, y) => 50 + 9 * Math.sin(x * 1.7) + 4 * Math.cos(y * 2.3) + x * y;
+	for (let i = 0; i < 5000; i++) {
+		const gx = r(), gy = r(), h00 = h(0, 0), h10 = h(1, 0), h01 = h(0, 1), h11 = h(1, 1);
+		const old = gx + gy < 1 ? h00 + gx * (h10 - h00) + gy * (h01 - h00) : h11 + (1 - gx) * (h01 - h11) + (1 - gy) * (h10 - h11);
+		const lo = gx + gy < 1, hc = lo ? h00 : h11;
+		const now = lo ? hc + gx * (h10 - hc) + gy * (h01 - hc) : hc + (1 - gx) * (h01 - hc) + (1 - gy) * (h10 - hc);
+		assert.equal(old, now);
+	}
+}
+assert.match(FILL_WGSL, /let pc = b0 \+ select\(st, vec2f\(0\.0\), lo\);/);
+assert.match(FILL_WGSL, /fn elevQr\(/);
 // WGSL の側：速い道（elevIn）と、縁の帯で落ちる従来の式の両方がある
 assert.match(FILL_WGSL, /fn elevIn\(/);
 assert.match(FILL_WGSL, /if \(!inNear && elevFadeAt\(uv\) >= 1\.0\) \{ return textureSampleLevel\(elevTex/);

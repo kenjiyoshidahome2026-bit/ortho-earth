@@ -17,7 +17,7 @@ for (const [name, code] of [["LINE_WGSL", LINE_WGSL], ["LINE_X", lineXWgsl(LINE_
 	ok(`${name}: 印 ${n} 個 → 残り 0・F.ellP.z の分岐が消える`, n >= 1 && elevCheapWgslN(out) === 0 && !out.includes("F.ellP.z > 0.5") && out.length < code.length);
 }
 const lineOut = elevCheapWgsl(LINE_WGSL);
-ok("線：elevQ は ha/hb の 2 回だけ残る（余白の 3 回は elev1）", (lineOut.match(/elevQ\(/g) || []).length === (LINE_WGSL.match(/elevQ\(/g) || []).length - 3 && (lineOut.match(/elev1\(/g) || []).length === (LINE_WGSL.match(/elev1\(/g) || []).length);
+ok("線：elevQ は ha/hb の 2 回だけ残る（余白の 3 回は elev1）", (lineOut.match(/elevQr?\(/g) || []).length === (LINE_WGSL.match(/elevQr?\(/g) || []).length - 3 && (lineOut.match(/elev1\(/g) || []).length === (LINE_WGSL.match(/elev1\(/g) || []).length);
 ok("建物：elevQ の呼び出しが消える", !/elevQ\(F\.origin/.test(elevCheapWgsl(BUILDING_WGSL)));
 // 書式の見張り：原本の if は必ず「1 行・入れ子無し」で書く（この正規表現が拾える形）＝ellP.z を見る if は全部拾える
 for (const [name, code] of [["LINE_WGSL", LINE_WGSL], ["BUILDING_WGSL", BUILDING_WGSL], ["MESH_WGSL", MESH_WGSL]]) ok(`${name}: ellP.z を見る if の数 ＝ 置き換えた数`, (code.match(/if \(F\.ellP\.z/g) || []).length === elevCheapWgslN(code));
