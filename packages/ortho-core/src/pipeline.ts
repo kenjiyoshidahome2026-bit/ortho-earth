@@ -10,7 +10,7 @@ import type { DrawOp, BuildingsGeom } from "./scene.ts";
 import type { HpxBuildInit, HpxBuildKind } from "./hpxbuild.ts";
 import type { Label } from "./labels.ts";
 /** hpxBuild の答え（幾何は scene worker にある） */
-export interface HpxBuilt { origin: number[]; labels: Label[]; bytes: number; hasB: boolean }
+export interface HpxBuilt { origin: number[]; labels: Label[]; bytes: number; hasB: boolean; partial?: boolean }
 import { createTileQueue } from "./tilequeue.ts";
 import type { Style } from "./build.ts";
 import type { RequestFn } from "./query.ts";
@@ -99,7 +99,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 				if (e.data.empty) { (p.resolve as (r: unknown) => void)(null); return; }
 				if (!e.data.dl) sceneWorker.postMessage({ type: "commit", id: e.data.id, key: p.key } satisfies SceneRequest);
 				else sceneWorker.postMessage({ type: "tile", key: p.key, ops: e.data.dl.ops, buildings: e.data.buildings ?? null } satisfies SceneRequest, opBuffers(e.data.dl.ops, e.data.buildings ?? null) as ArrayBuffer[]);
-				(p.resolve as (r: unknown) => void)({ origin: e.data.origin, labels: e.data.labels, bytes: e.data.bytes, hasB: !!e.data.hasB });
+				(p.resolve as (r: unknown) => void)({ origin: e.data.origin, labels: e.data.labels, bytes: e.data.bytes, hasB: !!e.data.hasB, partial: !!e.data.partial });
 				return;
 			}
 			queue?.done(p.slot);   // この worker の 1 本が空いた＝次を発送

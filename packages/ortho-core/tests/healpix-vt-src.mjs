@@ -122,5 +122,16 @@ ok(ranges > 2 && cached === 0 && probes === 0, `Range は全部 cache: "no-store
 	ok((await c.index()).maxOrder === 12, "目録は主の束のもの");
 	const bad = combineHpxVtSources(fake(4, 12, [1], ["roads"]), fake(5, 10, [1], ["landuse"], true), e => errs.push(e));
 	ok(Object.keys(await bad.tile(10, tokyo10)).join() === "roads" && errs.length === 1, "追加の束が落ちていても主の束だけで描く（失敗は 1 度だけ知らせる）");
+	// 足しが読めなかったタイルには印が付く（層の並びには出ない）・読めたタイルには付かない
+	const badT = await bad.tile(10, tokyo10);
+	ok(badT.__partial === true && !Object.keys(badT).includes("__partial") && t10.__partial === undefined && t12.__partial === undefined, "追加の束が読めなかったタイルは __partial（数えない鍵）・読めた／範囲の外のタイルには付かない");
+	// 足しの目録は、読めなかった結果を持ち続けない（10 秒あけて読み直す）
+	let up = false, idx = 0; const now = Date.now;
+	const flaky = fake(5, 10, [1], ["landuse"]); const fi = flaky.index, ft = flaky.tile;
+	flaky.index = async () => { idx++; if (!up) throw new Error("down"); return fi(); }; flaky.tile = async (o, n) => { if (!up) throw new Error("down"); return ft(o, n); };
+	const heal = combineHpxVtSources(fake(4, 12, [1], ["roads"]), flaky, () => {});
+	const h0 = await heal.tile(10, tokyo10); up = true; const h1 = await heal.tile(10, tokyo10);
+	Date.now = () => now() + 11000; const h2 = await heal.tile(10, tokyo10); Date.now = now;
+	ok(h0.__partial && h1.__partial && idx === 2 && !h2.__partial && Object.keys(h2).sort().join() === "landuse,roads", "目録の失敗：すぐには読み直さない・10 秒あけて読み直すと足しの層が戻る");
 }
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);

@@ -73,7 +73,7 @@ export interface HpxVtFlowOptions {
 	sink?: HpxVtSink;
 	/** タイルの「取る→解く→組む」を外（globe＝core の tile worker）に任せる。sink と組で使う：組み役が幾何を key の名で預け先に置き、ここへは原点・注記・バイト数だけ返す（空のタイルは null）。
 	 *  旧＝main で 1 枚ずつ組んだ＝傾けた東京のパンで CPU を 4 倍絞ると 10 秒のうち約 3 秒が MVT の読み取りと建物の押し出し（#1262 の後の実測） */
-	builder?: (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string }, signal: AbortSignal) => Promise<{ origin: number[]; labels: Label[]; bytes: number; hasB: boolean } | null>;
+	builder?: (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string }, signal: AbortSignal) => Promise<{ origin: number[]; labels: Label[]; bytes: number; hasB: boolean; partial?: boolean } | null>;
 }
 /** 幾何の預け先。key は "0/…/0"（core の結合が z/x/y として読む＝z 0 は「覆われない」）。put の配列は渡した後は使えない（transfer） */
 export interface HpxVtSink {
@@ -122,6 +122,21 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		const tm = setTimeout(() => { retryT.delete(tm); if (dead) return; if (store.get(id)?.failed) { store.delete(id); pump(); settle(); } }, retryMs[n]);
 		retryT.add(tm);
 	}
+	// 足しの束（緑・地名）だけ読めなかったタイル：本体の層はそのまま出し続け、同じ待ちの後に取り直して差し替える（穴にしない）
+	const redo = new Set<string>();
+	function partialLoad(store: Map<number, Entry>, id: number, tag: string): void {
+		const k = tag + id, n = failN.get(k) ?? 0;
+		if (n >= retryMs.length) return;
+		failN.set(k, n + 1);
+		const tm = setTimeout(() => { retryT.delete(tm); if (dead) return; if (store.get(id)?.p) { redo.add(k); pump(); } }, retryMs[n]);
+		retryT.add(tm);
+	}
+	/** 取得の後始末：届いた（r）か、失敗した（r＝null）か */
+	function landed(store: Map<number, Entry>, id: number, t: HpxTile, tag: HpxBuildKind, r: { p: TilePayload | null; hasB: boolean; key?: string; partial?: boolean } | null): void {
+		if (r) { if (store.get(id)?.p) lastKey = "";   /* 差し替え＝同じ並びでも結合し直す */ stash(store, id, t, r, tag); if (r.partial) partialLoad(store, id, tag); else failN.delete(tag + id); }
+		else if (store.get(id)?.p) partialLoad(store, id, tag);   // 取り直しの失敗：出している分は残す
+		else failedLoad(store, id, t, tag);
+	}
 	let far: (t: HpxTile) => boolean = () => false;        // 建物を出す範囲（bldRange）の外か
 	let extra: HpxTile[] = [];                              // 取り足す建物だけの子（最も細かい段）
 	const inflight = new Map<number, AbortController>();
@@ -134,10 +149,10 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	const keyOf = (kind: HpxBuildKind, id: number, t: HpxTile): string => `0/${kind}${kind === "u" ? id : hpxId(t.order, t.npix)}/0`;
 	const local = hpxTileBuilder(source, style, li0, specs.map(u => u.layers));
 	/** 1 枚を用意する：builder があれば外で組む（幾何は key の名でもう預け先にある）・無ければここで組む */
-	const load = (t: HpxTile, kind: HpxBuildKind, s: number, id: number, signal: AbortSignal): Promise<{ p: TilePayload | null; hasB: boolean; key?: string }> => {
-		if (!(sink && builder)) return local(t.order, t.npix, kind, s, signal).then(p => ({ p, hasB: !!p?.buildings }));
+	const load = (t: HpxTile, kind: HpxBuildKind, s: number, id: number, signal: AbortSignal): Promise<{ p: TilePayload | null; hasB: boolean; key?: string; partial?: boolean }> => {
+		if (!(sink && builder)) return local(t.order, t.npix, kind, s, signal).then(p => ({ p, hasB: !!p?.buildings, partial: !!p?.partial }));
 		const key = keyOf(kind, id, t);
-		return builder({ order: t.order, npix: t.npix, kind, s, key }, signal).then(r => r ? { p: { origin: r.origin, dl: { ops: [] }, labels: r.labels, buildings: null, z: t.order + 3, bytes: r.bytes }, hasB: r.hasB, key } : { p: null, hasB: false });
+		return builder({ order: t.order, npix: t.npix, kind, s, key }, signal).then(r => r ? { p: { origin: r.origin, dl: { ops: [] }, labels: r.labels, buildings: null, z: t.order + 3, bytes: r.bytes }, hasB: r.hasB, key, partial: !!r.partial } : { p: null, hasB: false });
 	};
 	/** 用意できたタイルを持つ：sink があれば幾何を預けて手元は空にする（原点・注記・バイト数は残す）。r.key＝もう預けてある */
 	const stash = (store: Map<number, Entry>, id: number, t: HpxTile, r: { p: TilePayload | null; hasB: boolean; key?: string }, kind: HpxBuildKind): void => {
@@ -221,24 +236,27 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	function pump(): void {
 		for (const u of under) {   // 下敷きを先に（枚数が少ない・陸の色が無いと道だけが海の色の上に出る）
 			const id = uid(u), t = u.t;
-			if (ucache.has(id) || uinflight.has(id)) continue;
+			if ((ucache.has(id) && !redo.has("u" + id)) || uinflight.has(id)) continue;
+			redo.delete("u" + id);
 			const ac = new AbortController(); uinflight.set(id, ac);
 			load(t, "u", u.s, id, ac.signal).then(r => {
 				if (dead || ac.signal.aborted) { if (r.key) sink!.evict([r.key]); return; }
-				stash(ucache, id, t, r, "u");
-			}, e => { if (!ac.signal.aborted) { onError(e, t); failedLoad(ucache, id, t, "u"); } })
+				landed(ucache, id, t, "u", r);
+			}, e => { if (!ac.signal.aborted) { onError(e, t); landed(ucache, id, t, "u", null); } })
 				.finally(() => { if (uinflight.get(id) === ac) uinflight.delete(id); if (!dead) settle(); });
 		}
 		const jobs = [...want.map(t => ({ t, b: false })), ...extra.map(t => ({ t, b: true }))];   // 普通の取得が先・取り足しは後
 		for (const { t, b } of jobs) {
 			if (inflight.size >= concurrency) break;
 			const id = b ? -1 - hpxId(t.order, t.npix) : hpxId(t.order, t.npix), store = b ? bcache : cache;
-			if (store.has(id) || inflight.has(id)) continue;
+			const k = (b ? "b" : "e") + id;
+			if ((store.has(id) && !redo.has(k)) || inflight.has(id)) continue;
+			redo.delete(k);
 			const ac = new AbortController(); inflight.set(id, ac);
 			load(t, b ? "b" : "e", 0, id, ac.signal).then(r => {
 				if (dead || ac.signal.aborted) { if (r.key) sink!.evict([r.key]); return; }
-				stash(store, id, t, r, b ? "b" : "e"); fetched++; failN.delete((b ? "b" : "e") + id);
-			}, e => { if (!ac.signal.aborted) { onError(e, t); failedLoad(store, id, t, b ? "b" : "e"); } })   // 失敗はその場は空として持ち、少し後に取り直す（failedLoad）
+				landed(store, id, t, b ? "b" : "e", r); fetched++;
+			}, e => { if (!ac.signal.aborted) { onError(e, t); landed(store, id, t, b ? "b" : "e", null); } })   // 失敗はその場は空として持ち、少し後に取り直す（failedLoad）
 				.finally(() => { if (inflight.get(id) === ac) inflight.delete(id); if (!dead) { pump(); settle(); } });
 		}
 	}
