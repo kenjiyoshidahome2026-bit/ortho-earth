@@ -330,5 +330,15 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	const a = await orders(13.4), b = await orders(13.6);
 	ok(a.at(-1) === 10 && b.at(-1) >= 11, `傾けた z13.4 は段 10 まで（${a.join()}）・z13.6 は段 11 から先も選ぶ（${b.join()}）`);
 }
+// ── bldRange：近い兄弟がいて最も細かい段のまま残った遠いタイルは、並びで建物を外す ──
+{
+	const src = fakeSource(); src.openAll();
+	const merges = [];
+	const sink = { put() {}, evict() {}, merge: order => merges.push(order) };
+	const builder = async job => ({ origin: [139, 35], labels: [], bytes: 1000, hasB: job.order === 12 });
+	const run = async r => { merges.length = 0; const flow = createHpxVtFlow({ source: src, buildings: true, concurrency: 1e6, mergeWait: 5, bldRange: r, sink, builder, style: { layers: [], schema: { buildings: { layer: "buildings" } } }, onScene: () => {} }); const cam = { center: TOKYO, zoom: 15.5, pitch: 55 * Math.PI / 180, bearing: 0 }; flow.update(cam, 1440, 900); await sleep(5); flow.update(cam, 1440, 900); await sleep(60); const o = merges.at(-1); flow.destroy(); return { top: o.filter(x => /\/e/.test(x.key) && !x.bld).length, no: o.filter(x => x.bld === "no").length, only: o.filter(x => x.bld === "only").length }; };
+	const a = await run(Infinity), b = await run(1.0);
+	ok(a.no === 0 && b.no > 0 && b.only <= a.only, `建物を描くタイル：限らない＝外す 0 枚・1.0＝${b.no} 枚を外す（取り足し ${a.only} → ${b.only}）`);
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");

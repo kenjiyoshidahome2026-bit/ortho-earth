@@ -194,7 +194,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		extra = [];
 		if (buildings && bldFillRatio > 0 && cam.zoom >= topMinZoom && style.schema?.buildings && want.length) {
 			const st = cameraState(cam, W, H), px = (select.tilePx ?? 560) * bldFillRatio, top = index.maxOrder;
-			for (const t of want) if (t.order === top - 1 && !far(t) && hpxTileScreenPx(st, t, W, H) >= px) for (let k = 0; k < 4; k++) extra.push({ order: top, npix: t.npix * 4 + k });
+			for (const t of want) if (t.order === top - 1 && !far(t) && hpxTileScreenPx(st, t, W, H) >= px) for (let k = 0; k < 4; k++) { const c = { order: top, npix: t.npix * 4 + k }; if (!far(c)) extra.push(c); }   // 親が近くても、遠い子の建物は取らない
 		}
 		// 要らなくなった取得は止める
 		const wantIds = new Set([...want.map(t => hpxId(t.order, t.npix)), ...extra.map(t => -1 - hpxId(t.order, t.npix))]);   // 取り足しは負の鍵（同じ番地の普通の取得と別）
@@ -252,7 +252,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		bshown = extra.filter(t => bcache.has(-1 - hpxId(t.order, t.npix)) && shownIds.has(hpxId(t.order - 1, t.npix >> 2)));
 		trim(bcache, new Set(extra.map(t => -1 - hpxId(t.order, t.npix))), cacheMB * 0.4);
 		if (ucache.size > 96) { const hold = new Set([...under, ...underOf(shown)].map(uid)); for (const id of ucache.keys()) { if (ucache.size <= 96) break; if (!hold.has(id)) drop(ucache, id); } }
-		const key = shown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|b" + bshown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|" + underOf(shown).map(uid).filter(id => ucache.has(id)).sort((a, b) => a - b).join(",");
+		const key = shown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|f" + shown.filter(t => t.order === index!.maxOrder && far(t)).map(t => t.npix).sort((a, b) => a - b).join(",") + "|b" + bshown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|" + underOf(shown).map(uid).filter(id => ucache.has(id)).sort((a, b) => a - b).join(",");
 		if (key === lastKey) return;
 		lastKey = key;
 		if (!mergeT) mergeT = setTimeout(() => { mergeT = 0; if (!dead) merge(); }, mergeWait);
@@ -266,9 +266,10 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		if (!list.length) { if (hadScene) { hadScene = false; sink?.merge([], center); onScene(null, info(), []); } return; }
 		// 結合の鍵は "z/x/y" で読まれる（子孫に覆われるタイルの線を伏せる判定）＝全部同じ z・別々の x にして「覆われない」にする（重なりは上で除いてある）
 		const blist = bshown.map(t => bcache.get(-1 - hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p && !!e.hasB);
-		const order = [...list.map((e, i) => ({ key: `0/${i}/0`, origin: e.p!.origin, ...(buildings ? {} : { bld: "no" as const }) })), ...blist.map((e, i) => ({ key: `0/${list.length + i}/0`, origin: e.p!.origin, bld: "only" as const }))];
+		const order = [...list.map((e, i) => ({ key: `0/${i}/0`, origin: e.p!.origin, ...(buildings && !(e.hasB && far(e.t)) ? {} : { bld: "no" as const }) })), ...blist.map((e, i) => ({ key: `0/${list.length + i}/0`, origin: e.p!.origin, bld: "only" as const }))];
 		if (sink) {   // 結合は預け先（タイルごとの幾何は渡してある＝ここは並びを伝えるだけ）
-			sink.merge([...list.map(e => ({ key: e.key!, origin: e.p!.origin, ...(buildings ? {} : { bld: "no" as const }) })), ...blist.map(e => ({ key: e.key!, origin: e.p!.origin, bld: "only" as const }))], center);
+			// 範囲の外のタイルは建物を描かない（近い兄弟がいて最も細かい段のまま残ったタイル＝幾何は預けてあるが並びで外す）
+			sink.merge([...list.map(e => ({ key: e.key!, origin: e.p!.origin, ...(buildings && !(e.hasB && far(e.t)) ? {} : { bld: "no" as const }) })), ...blist.map(e => ({ key: e.key!, origin: e.p!.origin, bld: "only" as const }))], center);
 			merges++; hadScene = true;
 			onScene(null, info(), top.flatMap(e => e.p!.labels));
 			return;
