@@ -14,6 +14,9 @@ export const SHADE = 0.3;
 export const SHADE_COLORS = { shadow: "rgba(74,66,56,0.7)", highlight: "rgba(255,255,255,0.4)", accent: "rgba(58,52,44,0.7)" };
 /** この z（MapLibre の z）より下はエンジンの標準の地球＝エンジンの世界帯の上限と揃える */
 export const OSM_MINZOOM = 5.5;
+/** この z から建物を出す。建物は Norder 12 だけにあり、道は Norder 11 で出そろう＝これより引いた視点では Norder 12 を読まない（軽い）。
+ *  以前はタイルの物差しどおり、真上から z14.2（建物だけのタイルを 56〜68 枚取り足す）・傾けると z13.2 から立っていた。14.8＝東京で真上から Norder 12 が選ばれ始める z（27〜30 枚）（M1 で重い・本人 2026-11-30）。?bld=<z> で差し替え */
+export const BUILDINGS_MINZOOM = 14.8;
 
 type Layer = Record<string, unknown> & { id: string; type: string };
 const W = (...stops: [number, number][]): unknown[] => ["interpolate", ["linear"], ["zoom"], ...stops.flat()];
