@@ -65,6 +65,8 @@ export interface HpxVtFlowOptions {
 	minZoom?: number;
 	/** 失敗の記録（既定は黙る） */
 	onError?: (e: unknown, t: HpxTile) => void;
+	/** 取得に失敗したタイルを取り直すまでの待ち（ms・回ごと）。使い切ったら空のまま（捨てられたら次に取り直す）。既定 [2000, 6000, 20000] */
+	retryMs?: number[];
 	/** 幾何の預け先（globe＝core の scene worker）。渡すと、組んだタイルの幾何はここへ 1 回だけ渡して手元からは捨て、結合もここに頼む＝onScene の scene は常に null（注記だけ届く）。
 	 *  旧＝タイルが 1 枚届くたびに、出している全タイルを main で 1 本に結合し直して描き手へ丸ごと送り直した＝傾けた東京（46 枚）で CPU を 4 倍絞ると 10 秒のうち 3.9 秒が結合・
 	 *  幾何は main の持ち分＋結合の写し＋GPU の 3 重（本人 2026-11-30「panning でさえ遅い」「メモリーの食い過ぎ」） */
@@ -95,9 +97,9 @@ export function hpxOverlap(a: HpxTile, b: HpxTile): boolean {
 	return Math.floor(f.npix / 4 ** (f.order - c.order)) === c.npix;
 }
 
-interface Entry { t: HpxTile; p: TilePayload | null; /** 建物を持つ（sink へ預けた後も分かるように） */ hasB?: boolean; /** sink へ預けた鍵 */ key?: string }   // p＝null は「空のタイル」（取りに行った結果、無かった）
+interface Entry { t: HpxTile; p: TilePayload | null; /** 取得の失敗で空にしてある（本当に空のタイルではない）＝少し後に取り直す */ failed?: boolean; /** 建物を持つ（sink へ預けた後も分かるように） */ hasB?: boolean; /** sink へ預けた鍵 */ key?: string }   // p＝null は「空のタイル」（取りに行った結果、無かった）
 
-export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, sink, builder }: HpxVtFlowOptions): HpxVtFlow {
+export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, retryMs = [2000, 6000, 20000], sink, builder }: HpxVtFlowOptions): HpxVtFlow {
 	let index: HpxVtIndex | null = null, faces: Set<number> | null = null, dead = false;
 	let pose: { cam: CameraPose; W: number; H: number } | null = null;
 	let want: HpxTile[] = [], shown: HpxTile[] = [], sticky = new Set<number>(), center: [number, number] = [0, 0];
@@ -109,6 +111,17 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		if (orderMinZoom) for (let o = index!.minOrder + 1; o <= m; o++) if (orderMinZoom[o] != null && zoom < orderMinZoom[o]) { m = o - 1; break; }
 		return m;
 	};
+	// 取得の失敗は「空のタイル」と分ける：その場は空として持ち（同じ視点で取り直し続けない）、retryMs の待ちの後に捨てて取り直す。
+	// 2026-11-30：配信が一時止まった間に開いた頁で、失敗したタイルが静止しても穴のまま残った（読み直すまで戻らなかった）
+	const failN = new Map<string, number>(), retryT = new Set<ReturnType<typeof setTimeout>>();
+	function failedLoad(store: Map<number, Entry>, id: number, t: HpxTile, tag: string): void {
+		store.set(id, { t, p: null, failed: true });
+		const k = tag + id, n = failN.get(k) ?? 0;
+		if (n >= retryMs.length) return;
+		failN.set(k, n + 1);
+		const tm = setTimeout(() => { retryT.delete(tm); if (dead) return; if (store.get(id)?.failed) { store.delete(id); pump(); settle(); } }, retryMs[n]);
+		retryT.add(tm);
+	}
 	let far: (t: HpxTile) => boolean = () => false;        // 建物を出す範囲（bldRange）の外か
 	let extra: HpxTile[] = [];                              // 取り足す建物だけの子（最も細かい段）
 	const inflight = new Map<number, AbortController>();
@@ -213,7 +226,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			load(t, "u", u.s, id, ac.signal).then(r => {
 				if (dead || ac.signal.aborted) { if (r.key) sink!.evict([r.key]); return; }
 				stash(ucache, id, t, r, "u");
-			}, e => { if (!ac.signal.aborted) { onError(e, t); ucache.set(id, { t, p: null }); } })
+			}, e => { if (!ac.signal.aborted) { onError(e, t); failedLoad(ucache, id, t, "u"); } })
 				.finally(() => { if (uinflight.get(id) === ac) uinflight.delete(id); if (!dead) settle(); });
 		}
 		const jobs = [...want.map(t => ({ t, b: false })), ...extra.map(t => ({ t, b: true }))];   // 普通の取得が先・取り足しは後
@@ -224,8 +237,8 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			const ac = new AbortController(); inflight.set(id, ac);
 			load(t, b ? "b" : "e", 0, id, ac.signal).then(r => {
 				if (dead || ac.signal.aborted) { if (r.key) sink!.evict([r.key]); return; }
-				stash(store, id, t, r, b ? "b" : "e"); fetched++;
-			}, e => { if (!ac.signal.aborted) { onError(e, t); store.set(id, { t, p: null }); } })   // 失敗は空として持つ（同じ視点で取り直し続けない。捨てられたら次に取り直す）
+				stash(store, id, t, r, b ? "b" : "e"); fetched++; failN.delete((b ? "b" : "e") + id);
+			}, e => { if (!ac.signal.aborted) { onError(e, t); failedLoad(store, id, t, b ? "b" : "e"); } })   // 失敗はその場は空として持ち、少し後に取り直す（failedLoad）
 				.finally(() => { if (inflight.get(id) === ac) inflight.delete(id); if (!dead) { pump(); settle(); } });
 		}
 	}
@@ -283,7 +296,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	return {
 		update,
 		stats: () => ({ ...info(), bldFill: bshown.length, cached: cache.size, cachedMB: +((bytesOf(cache) + bytesOf(bcache) + bytesOf(ucache)) / 1048576).toFixed(3), fetching: inflight.size, fetched, aborted, merges, tiles: shown.slice() }),
-		destroy() { dead = true; for (const ac of inflight.values()) ac.abort(); inflight.clear(); if (sink) { const keys = [...cache.values(), ...bcache.values(), ...ucache.values()].map(e => e.key).filter((k): k is string => !!k); if (keys.length) sink.evict(keys); } cache.clear(); bcache.clear(); for (const ac of uinflight.values()) ac.abort(); uinflight.clear(); ucache.clear(); if (mergeT) clearTimeout(mergeT); mergeT = 0; },
+		destroy() { dead = true; for (const tm of retryT) clearTimeout(tm); retryT.clear(); for (const ac of inflight.values()) ac.abort(); inflight.clear(); if (sink) { const keys = [...cache.values(), ...bcache.values(), ...ucache.values()].map(e => e.key).filter((k): k is string => !!k); if (keys.length) sink.evict(keys); } cache.clear(); bcache.clear(); for (const ac of uinflight.values()) ac.abort(); uinflight.clear(); ucache.clear(); if (mergeT) clearTimeout(mergeT); mergeT = 0; },
 	};
 }
 

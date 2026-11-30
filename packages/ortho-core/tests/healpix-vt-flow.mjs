@@ -340,5 +340,28 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	const a = await run(Infinity), b = await run(1.0);
 	ok(a.no === 0 && b.no > 0 && b.only <= a.only, `建物を描くタイル：限らない＝外す 0 枚・1.0＝${b.no} 枚を外す（取り足し ${a.only} → ${b.only}）`);
 }
+// ── 取得の失敗：空のまま固めない。少し後に取り直して、穴を埋める（2026-11-30 配信が止まった間に開いた頁の穴）──
+{
+	const src = fakeSource(); src.openAll();
+	const good = src.tile; let down = true, errs = 0;
+	src.tile = (o, n, sig) => down ? (src.log.push({ order: o, npix: n }), Promise.reject(new Error("429"))) : good(o, n, sig);
+	const flow = createHpxVtFlow({ source: src, concurrency: 1e6, mergeWait: 5, retryMs: [40, 80], onError: () => errs++, onScene: () => {} });
+	flow.update(camAt(15), W, H); await sleep(5); flow.update(camAt(15), W, H); await sleep(15);
+	const st0 = flow.stats(), n0 = src.log.length;
+	ok(errs > 0 && st0.pending === 0 && n0 === errs, `全部失敗：その場は空として持つ（失敗 ${errs} 件・待ち 0）`);
+	flow.update(camAt(15), W, H); await sleep(10);
+	ok(src.log.length === n0, "待ちの間は同じ視点で取り直し続けない");
+	down = false; await sleep(80);
+	const st1 = flow.stats();
+	ok(src.log.length > n0 && st1.pending === 0 && st1.shown === st1.wanted && st1.shown > 9, `待ちの後に取り直して全部出る（${st1.shown}/${st1.wanted} 枚）`);
+	flow.destroy();
+	// 止まったままなら、決めた回数で諦める（取り直し続けない）
+	const src2 = fakeSource(); let n2 = 0; src2.tile = () => (n2++, Promise.reject(new Error("429")));
+	const flow2 = createHpxVtFlow({ source: src2, concurrency: 1e6, mergeWait: 5, retryMs: [20, 20], onError: () => {}, onScene: () => {} });
+	flow2.update(camAt(15), W, H); await sleep(5); flow2.update(camAt(15), W, H); await sleep(15);
+	const first = n2; await sleep(150); const after = n2; await sleep(80);
+	ok(first > 0 && after > first && after <= first * 3 + 3 && n2 === after, `止まったまま：2 回取り直して諦める（${first} → ${after} 件・その後は増えない）`);
+	flow2.destroy();
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");
