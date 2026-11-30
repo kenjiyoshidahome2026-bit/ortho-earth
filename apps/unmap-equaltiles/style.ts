@@ -17,6 +17,9 @@ export const OSM_MINZOOM = 5.5;
 /** この z から建物を出す。建物は Norder 12 だけにあり、道は Norder 11 で出そろう＝これより引いた視点では Norder 12 を読まない（軽い）。
  *  以前はタイルの物差しどおり、真上から z14.2（建物だけのタイルを 56〜68 枚取り足す）・傾けると z13.2 から立っていた。14.8＝東京で真上から Norder 12 が選ばれ始める z（27〜30 枚）（M1 で重い・本人 2026-11-30）。?bld=<z> で差し替え */
 export const BUILDINGS_MINZOOM = 14.8;
+/** 建物を出す範囲（globe の equalTiles.buildingsRange）：真上から見た時に画面の隅まで届く距離の 1.3 倍まで＝真上の絵は変わらず、傾けた時の奥（画面の上の端の帯）だけ建物なしになる。
+ *  傾けた東京で建物つきのタイルが 46 枚・GPU に約 1 GB 載り、M1 で重かった（本人 2026-11-30「平面はそこそこ速くなっています」＝残りは傾けた時） */
+export const BUILDINGS_RANGE = 1.3;
 
 type Layer = Record<string, unknown> & { id: string; type: string };
 const W = (...stops: [number, number][]): unknown[] => ["interpolate", ["linear"], ["zoom"], ...stops.flat()];

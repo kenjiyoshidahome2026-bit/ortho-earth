@@ -4,6 +4,7 @@
 import type { Style } from "./build.ts";
 import type { FetchInit } from "./decode.ts";
 import type { TilePayload } from "./tilepayload.ts";
+import type { HpxBuildInit, HpxBuildKind } from "./hpxbuild.ts";
 import type { BuildingsGeom, DrawOp, LineTex, MergedScene } from "./scene.ts";
 import type { PaintZoom } from "./paintzoom.ts";
 import type { ElevTile } from "./elevation/worldatlas.ts";
@@ -19,12 +20,16 @@ export interface TileSetStyleRequest { type: "setStyle"; style: Style; encoding?
 export interface TileAbortRequest { type: "abort"; id: number }
 /** main → tile worker：タイル 1 枚の要求（type 無し）。init＝{headers,credentials}・bytes＝addProtocol が main で取った本体（#37） */
 export interface TileBuildRequest { type?: undefined; id: number; url: string; z: number; x: number; y: number; init?: FetchInit; bytes?: ArrayBuffer | null }
-export type TileRequest = TileInitRequest | TileSetStyleRequest | TileAbortRequest | TileBuildRequest;
+/** main → tile worker：EqualTiles（HEALPix のベクタタイル）の組み役の設定（hpxbuild.ts）。以後の "hpx" はこの設定で組む */
+export interface TileHpxInitRequest extends HpxBuildInit { type: "hpxInit" }
+/** main → tile worker：EqualTiles のタイル 1 枚（kind＝e 普通・b 建物だけ・u 下敷き＝s 番目）。buildings＝建物の幾何も預ける */
+export interface TileHpxRequest { type: "hpx"; id: number; order: number; npix: number; kind: HpxBuildKind; s: number; buildings: boolean }
+export type TileRequest = TileInitRequest | TileSetStyleRequest | TileAbortRequest | TileBuildRequest | TileHpxInitRequest | TileHpxRequest;
 /** タイル 1 枚の worker 内の時間（ms・計器 e＝`docs/notes/vt-perf-plan.md` §2）：fetch＝取得＋復号（fetchMVT）・build＝組み立て（buildTilePayload）。main が要求→応答の往復から待ち時間を引き算する */
 export interface TileTimings { fetch: number; build: number; /** fetch のうち解読の分（ms） */ decode?: number; /** 解読器に渡した大きさ（kB・PMTiles は展開後） */ kb?: number }
 /** tile worker → main：成功＝描画の荷（op 列・建物の typed array は transfer）。t＝worker 内の時間（計器 e） */
 /** dl・buildings＝scenePort の無い旧経路だけ main に来る。direct＝geometry は scenePort で scene worker へ直送済み（main は commit を送るだけ・2026-11-04） */
-export interface TileOkResponse extends Omit<TilePayload, "dl" | "buildings"> { id: number; ok: true; error?: undefined; t?: TileTimings; dl?: TilePayload["dl"]; buildings?: BuildingsGeom | null; direct?: boolean }
+export interface TileOkResponse extends Omit<TilePayload, "dl" | "buildings"> { id: number; ok: true; error?: undefined; t?: TileTimings; dl?: TilePayload["dl"]; buildings?: BuildingsGeom | null; direct?: boolean; /** "hpx" の答え：空のタイル（幾何は送っていない）・建物を持つ */ empty?: boolean; hasB?: boolean }
 /** tile worker → scene worker（scenePort 直送）：geometry の荷。key は知らない＝main の commit（id→key）で確定する */
 export interface TileGeomMessage { type: "geom"; id: number; ops: DrawOp[]; buildings: BuildingsGeom | null }
 /** tile worker → main：失敗（abort を含む＝error に "abort" の文字） */

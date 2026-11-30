@@ -8,16 +8,17 @@
 // まだ無い物：組み立ては呼んだスレッドで 1 枚ずつ（worker へ逃がしていない）。
 // 注記と建物（2026-11-29・?hpxvt=only）：buildings＝true で建物も結合する・注記は onScene の 3 つ目（出しているタイルの分を並べただけ＝同じ注記は同じ物＝送り側の差分が効く）。
 import type { CameraPose } from "./camera.ts";
-import { hpxId, type HpxTile } from "./healpix.ts";
+import { hpxId, nestToLonLat, type HpxTile } from "./healpix.ts";
 import { selectHpxLOD, hpxTileScreenPx, type SelectHpxOptions } from "./healpix-cover.ts";
-import { cameraState } from "./camera.ts";
+import { cameraState, unproject } from "./camera.ts";
+/** 2 点（[経度, 緯度]・度）の角距離（度） */
+const arcDeg = (a: ArrayLike<number>, b: ArrayLike<number>): number => { const r = Math.PI / 180, s1 = Math.sin((b[1] - a[1]) * r / 2), s2 = Math.sin((b[0] - a[0]) * r / 2); return 2 * Math.asin(Math.min(1, Math.sqrt(s1 * s1 + Math.cos(a[1] * r) * Math.cos(b[1] * r) * s2 * s2))) / r; };
 import type { HpxVtSource, HpxVtIndex } from "./healpix-vt-src.ts";
-import { hpxToTileFrame } from "./tilegrid.ts";
-import { buildHpxTilePayload, type TilePayload } from "./tilepayload.ts";
+import type { TilePayload } from "./tilepayload.ts";
+import { hpxTileBuilder, type HpxBuildKind } from "./hpxbuild.ts";
 import { mergeTiles, type MergedScene, type DrawOp, type BuildingsGeom } from "./scene.ts";
 import { HPX_OSM_TRIAL_STYLE } from "./healpix-vt-scene.ts";
 import type { Style } from "./build.ts";
-import type { DecodedTile } from "./tileformat.ts";
 import type { Label } from "./labels.ts";
 export { createHpxVtSource, combineHpxVtSources } from "./healpix-vt-src.ts";
 export { hpxSceneBuffers, hpxOsmTrialStyle, baseWaterColor } from "./healpix-vt-scene.ts";
@@ -38,6 +39,9 @@ export interface HpxVtFlowOptions {
 	 *  全球の焼きは最も細かい段（Norder 12）が 1 つ粗い段と建物だけ違う（道は Norder 11 で出そろう）＝引いた視点で Norder 12 を出すのは建物のためだけ。
 	 *  割る物差し（tilePx 560）だと東京で z13.4・取り足しは z12.8 から建物が立ち、1 画面に Norder 12 が数十枚（都心は 1 枚数百 KB）＝M1 で重い（本人 2026-11-30「建物が建ち始める縮尺が早すぎない？」） */
 	topMinZoom?: number;
+	/** 建物を出す範囲：注視点からの地面の距離が「画面の半分の対角（真上から見た時に隅まで届く距離）× この値」を越えるタイルは、最も細かい段を選ばず、建物の取り足しもしない（既定＝限らない）。
+	 *  傾けると奥へ数 km 先まで最も細かい段（＝建物）が選ばれ、東京の 55° で建物つきのタイルが 46 枚・GPU に約 1 GB（#1262 の後の実測）。奥の建物は画面では数 px の薄い帯＝道と塗りは 1 つ粗い段で同じ絵 */
+	bldRange?: number;
 	/** 同時に取る本数（既定 16。束の Range は no-store で引く＝HTTP/2・3 の 1 接続に同時に乗る。本番の実測で 16 本は 1 本分とほぼ同じ時間） */
 	concurrency?: number;
 	/** 持っておく組み立て済みタイルの上限（出している分は数えずに残す） */
@@ -62,6 +66,9 @@ export interface HpxVtFlowOptions {
 	 *  旧＝タイルが 1 枚届くたびに、出している全タイルを main で 1 本に結合し直して描き手へ丸ごと送り直した＝傾けた東京（46 枚）で CPU を 4 倍絞ると 10 秒のうち 3.9 秒が結合・
 	 *  幾何は main の持ち分＋結合の写し＋GPU の 3 重（本人 2026-11-30「panning でさえ遅い」「メモリーの食い過ぎ」） */
 	sink?: HpxVtSink;
+	/** タイルの「取る→解く→組む」を外（globe＝core の tile worker）に任せる。sink と組で使う：組み役が幾何を key の名で預け先に置き、ここへは原点・注記・バイト数だけ返す（空のタイルは null）。
+	 *  旧＝main で 1 枚ずつ組んだ＝傾けた東京のパンで CPU を 4 倍絞ると 10 秒のうち約 3 秒が MVT の読み取りと建物の押し出し（#1262 の後の実測） */
+	builder?: (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string }, signal: AbortSignal) => Promise<{ origin: number[]; labels: Label[]; bytes: number; hasB: boolean } | null>;
 }
 /** 幾何の預け先。key は "0/…/0"（core の結合が z/x/y として読む＝z 0 は「覆われない」）。put の配列は渡した後は使えない（transfer） */
 export interface HpxVtSink {
@@ -87,29 +94,40 @@ export function hpxOverlap(a: HpxTile, b: HpxTile): boolean {
 
 interface Entry { t: HpxTile; p: TilePayload | null; /** 建物を持つ（sink へ預けた後も分かるように） */ hasB?: boolean; /** sink へ預けた鍵 */ key?: string }   // p＝null は「空のタイル」（取りに行った結果、無かった）
 
-export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, sink }: HpxVtFlowOptions): HpxVtFlow {
+export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, bldRange = Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, sink, builder }: HpxVtFlowOptions): HpxVtFlow {
 	let index: HpxVtIndex | null = null, faces: Set<number> | null = null, dead = false;
 	let pose: { cam: CameraPose; W: number; H: number } | null = null;
 	let want: HpxTile[] = [], shown: HpxTile[] = [], sticky = new Set<number>(), center: [number, number] = [0, 0];
 	const cache = new Map<number, Entry>();                 // hpxId → 組み立て済み（挿入順＝古い順）
 	const bcache = new Map<number, Entry>();                // 建物だけの子（取り足し）＝線・塗り・注記は組まない（同じ番地でも cache とは別に持つ）
-	const bstyle: Style = { layers: [], schema: style.schema };
+	let far: (t: HpxTile) => boolean = () => false;        // 建物を出す範囲（bldRange）の外か
 	let extra: HpxTile[] = [];                              // 取り足す建物だけの子（最も細かい段）
 	const inflight = new Map<number, AbortController>();
 	let bshown: HpxTile[] = [];
 	// 下敷き（underlay）：祖先 → 組み立て済み。普通のタイルとは中身が違う（層を絞ってある）＝別に持つ。鍵＝hpxId×8＋下敷きの番号
-	const specs = underlay ? ([] as HpxUnderlay[]).concat(underlay).slice(0, 8) : [], uneeds = specs.map(u => new Set(u.layers));
+	const specs = underlay ? ([] as HpxUnderlay[]).concat(underlay).slice(0, 8) : [];
 	const ucache = new Map<number, Entry>(), uinflight = new Map<number, AbortController>();
 	interface UT { t: HpxTile; s: number }
 	const uid = (u: UT): number => hpxId(u.t.order, u.t.npix) * 8 + u.s;
-	/** 組んだタイルを持つ：sink があれば幾何を預けて手元は空にする（原点・注記・バイト数は残す） */
-	const stash = (store: Map<number, Entry>, id: number, t: HpxTile, p: TilePayload | null, kind: "e" | "b" | "u"): void => {
-		const e: Entry = { t, p, hasB: !!p?.buildings };
-		drop(store, id);   // 同じ鍵の古い分を先に手放す（預け先は届いた順に読む）
-		if (sink && p) {
-			e.key = `0/${kind}${kind === "u" ? id : hpxId(t.order, t.npix)}/0`;
-			sink.put(e.key, p.dl.ops, kind !== "u" && buildings ? p.buildings : null);
-			p.dl = { ...p.dl, ops: [] }; p.buildings = null;
+	const keyOf = (kind: HpxBuildKind, id: number, t: HpxTile): string => `0/${kind}${kind === "u" ? id : hpxId(t.order, t.npix)}/0`;
+	const local = hpxTileBuilder(source, style, li0, specs.map(u => u.layers));
+	/** 1 枚を用意する：builder があれば外で組む（幾何は key の名でもう預け先にある）・無ければここで組む */
+	const load = (t: HpxTile, kind: HpxBuildKind, s: number, id: number, signal: AbortSignal): Promise<{ p: TilePayload | null; hasB: boolean; key?: string }> => {
+		if (!(sink && builder)) return local(t.order, t.npix, kind, s, signal).then(p => ({ p, hasB: !!p?.buildings }));
+		const key = keyOf(kind, id, t);
+		return builder({ order: t.order, npix: t.npix, kind, s, key }, signal).then(r => r ? { p: { origin: r.origin, dl: { ops: [] }, labels: r.labels, buildings: null, z: t.order + 3, bytes: r.bytes }, hasB: r.hasB, key } : { p: null, hasB: false });
+	};
+	/** 用意できたタイルを持つ：sink があれば幾何を預けて手元は空にする（原点・注記・バイト数は残す）。r.key＝もう預けてある */
+	const stash = (store: Map<number, Entry>, id: number, t: HpxTile, r: { p: TilePayload | null; hasB: boolean; key?: string }, kind: HpxBuildKind): void => {
+		const p = r.p, e: Entry = { t, p, hasB: r.hasB };
+		if (r.key) e.key = r.key;
+		else {
+			drop(store, id);   // 同じ鍵の古い分を先に手放す（預け先は届いた順に読む）
+			if (sink && p) {
+				e.key = keyOf(kind, id, t);
+				sink.put(e.key, p.dl.ops, kind !== "u" && buildings ? p.buildings : null);
+				p.dl = { ...p.dl, ops: [] }; p.buildings = null;
+			}
 		}
 		store.set(id, e);
 	};
@@ -138,6 +156,24 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: cam.zoom < topMinZoom ? Math.max(index.minOrder, index.maxOrder - 1) : index.maxOrder, sticky, splitOut: split })
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));   // 束の無い面は取りに行かない
 			sticky = split;
+			far = () => false;
+			if (bldRange < Infinity && want.some(t => t.order === index!.maxOrder) && index.maxOrder > index.minOrder) {
+				// 物差し＝画面の右端の中点が落ちる地面までの距離（傾けても縮まない向き）× 対角/幅
+				const st = cameraState(cam, W, H), e = unproject(st, W, H / 2), r0 = e ? arcDeg(center, e) : Infinity, range = bldRange * r0 * Math.hypot(W, H) / W;
+				if (range < Infinity) {
+					far = t => arcDeg(center, nestToLonLat(t.order, t.npix) as number[]) - 41.5 / 2 ** t.order > range;   // タイルの中心までの角距離 − 半分の対角（1 辺 ≈ 58.6°/2^order）
+					// 最も細かい段のうち、選ばれた兄弟が全部遠い親は、親 1 枚に置き換える（重なりは作らない＝近い子が 1 枚でもあれば子のまま）
+					const top = index.maxOrder, near = new Set<number>();
+					for (const t of want) if (t.order === top && !far(t)) near.add(t.npix >> 2);
+					const done = new Set<number>(), out: HpxTile[] = [];
+					for (const t of want) {
+						if (t.order !== top || near.has(t.npix >> 2)) { out.push(t); continue; }
+						const p = Math.floor(t.npix / 4); if (!done.has(p)) { done.add(p); out.push({ order: top - 1, npix: p }); }
+					}
+					want = out;
+					const far0 = far; far = t => (t.order === top - 1 && done.has(t.npix)) || far0(t);   // 置き換えた親には建物を取り足さない
+				}
+			}
 			// 取る順＝手前から：細かい段（近い所ほど細かく選ばれる）が先・同じ段は画面に大きく映る方が先。
 			// 選んだ順（木を降りた順）のままだと、傾けた時に奥のタイルが先に届いて手前が最後に出た（本人 2026-11-30「遠くを先に描いているように見える」）
 			if (want.length > 1) {
@@ -149,7 +185,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		extra = [];
 		if (buildings && bldFillRatio > 0 && cam.zoom >= topMinZoom && style.schema?.buildings && want.length) {
 			const st = cameraState(cam, W, H), px = (select.tilePx ?? 560) * bldFillRatio, top = index.maxOrder;
-			for (const t of want) if (t.order === top - 1 && hpxTileScreenPx(st, t, W, H) >= px) for (let k = 0; k < 4; k++) extra.push({ order: top, npix: t.npix * 4 + k });
+			for (const t of want) if (t.order === top - 1 && !far(t) && hpxTileScreenPx(st, t, W, H) >= px) for (let k = 0; k < 4; k++) extra.push({ order: top, npix: t.npix * 4 + k });
 		}
 		// 要らなくなった取得は止める
 		const wantIds = new Set([...want.map(t => hpxId(t.order, t.npix)), ...extra.map(t => -1 - hpxId(t.order, t.npix))]);   // 取り足しは負の鍵（同じ番地の普通の取得と別）
@@ -165,16 +201,9 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			const id = uid(u), t = u.t;
 			if (ucache.has(id) || uinflight.has(id)) continue;
 			const ac = new AbortController(); uinflight.set(id, ac);
-			source.tile(t.order, t.npix, ac.signal, uneeds[u.s]).then(data => {
-				if (dead || ac.signal.aborted) return;
-				let p: TilePayload | null = null;
-				if (!(data as { __empty?: true }).__empty) {
-					// 塗りを最も細かい段のタイルの大きさまで細分する：粗いタイルの大きな三角形は弦＝球の内側に沈み（Norder 9 で 3〜6 m）、z16 から下地（海の色）に負けて陸が水色になった（本人 2026-11-30「z=18 で基底の色が水色になる」）
-					p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, style, { fillCells: Math.min(32, 2 ** Math.max(0, index!.maxOrder - t.order + 2)) });
-					p.labels = []; p.buildings = null;
-					if (li0) for (const op of p.dl.ops) op.li += li0;
-				}
-				stash(ucache, id, t, p, "u");
+			load(t, "u", u.s, id, ac.signal).then(r => {
+				if (dead || ac.signal.aborted) { if (r.key) sink!.evict([r.key]); return; }
+				stash(ucache, id, t, r, "u");
 			}, e => { if (!ac.signal.aborted) { onError(e, t); ucache.set(id, { t, p: null }); } })
 				.finally(() => { if (uinflight.get(id) === ac) uinflight.delete(id); if (!dead) settle(); });
 		}
@@ -184,14 +213,9 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			const id = b ? -1 - hpxId(t.order, t.npix) : hpxId(t.order, t.npix), store = b ? bcache : cache;
 			if (store.has(id) || inflight.has(id)) continue;
 			const ac = new AbortController(); inflight.set(id, ac);
-			source.tile(t.order, t.npix, ac.signal).then(data => {
-				if (dead || ac.signal.aborted) return;
-				let p: TilePayload | null = null;
-				if (!(data as { __empty?: true }).__empty) {
-					p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, b ? bstyle : style);
-					if (li0) { for (const op of p.dl.ops) op.li += li0; for (const L of p.labels) L.li += li0; }   // 注記の li も同じ帯へ（層の位置に描く字の判定が塗り・線の li と比べる）
-				}
-				stash(store, id, t, p, b ? "b" : "e"); fetched++;
+			load(t, b ? "b" : "e", 0, id, ac.signal).then(r => {
+				if (dead || ac.signal.aborted) { if (r.key) sink!.evict([r.key]); return; }
+				stash(store, id, t, r, b ? "b" : "e"); fetched++;
 			}, e => { if (!ac.signal.aborted) { onError(e, t); store.set(id, { t, p: null }); } })   // 失敗は空として持つ（同じ視点で取り直し続けない。捨てられたら次に取り直す）
 				.finally(() => { if (inflight.get(id) === ac) inflight.delete(id); if (!dead) { pump(); settle(); } });
 		}

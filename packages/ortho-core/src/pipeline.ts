@@ -7,6 +7,10 @@ import { spawnWorker, setWorkerFactory } from "./workerFactory.ts";
 import { builtinWorker } from "./builtinWorkers.ts";
 import { opBuffers } from "./scene.ts";
 import type { DrawOp, BuildingsGeom } from "./scene.ts";
+import type { HpxBuildInit, HpxBuildKind } from "./hpxbuild.ts";
+import type { Label } from "./labels.ts";
+/** hpxBuild の答え（幾何は scene worker にある） */
+export interface HpxBuilt { origin: number[]; labels: Label[]; bytes: number; hasB: boolean }
 import { createTileQueue } from "./tilequeue.ts";
 import type { Style } from "./build.ts";
 import type { RequestFn } from "./query.ts";
@@ -40,12 +44,15 @@ export interface Pipeline {
 	/** 外で組んだタイルの幾何を scene worker に預ける／手放させる（配列は transfer＝渡した後は使えない） */
 	scenePut: (key: string, ops: DrawOp[], buildings: BuildingsGeom | null) => void;
 	sceneEvict: (keys: string[]) => void;
+	/** EqualTiles の組み立てを tile worker に任せる：hpxInit で設定・hpxBuild で 1 枚（空＝null・幾何は key の名で scene worker に入る） */
+	hpxInit: (init: HpxBuildInit) => void;
+	hpxBuild: (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string; buildings: boolean }, signal: AbortSignal) => Promise<HpxBuilt | null>;
 	setStyle: (newStyle: Style, keep?: boolean) => void;
 	/** 地形の有無が替わった（setTerrain）＝drape を読み直し、変わっていれば全タイルを再ビルド（setStyle と同じ道・稀） */
 	setDrape: () => void;
 	destroy: () => void;
 }
-interface Pending { resolve: (r: TileResult) => void; reject: (e: Error) => void; key: string; w: Worker; slot: number; noUrl: boolean }
+interface Pending { resolve: (r: TileResult) => void; reject: (e: Error) => void; key: string; w: Worker; slot: number; noUrl: boolean; /** EqualTiles の 1 枚（hpxBuild）＝キューの枠を使っていない */ hpx?: boolean }
 /** キューで待つ 1 件（まだ worker に post していない）＝発送時に id を振って pending へ */
 interface Queued { t: TileXYZ; key: string; resolve: (r: TileResult) => void; reject: (e: Error) => void }
 export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerged, onTile, lodFloor, memBudgetMB, coverage, ell, minZ, workerFactory, request = null, encoding = "mvt", tileQueue = true, perSlot = 3, drape = true, bldMinZ = 14, lineSub = 0, lineSimp = 0, lineSimpMaxZ = 99 }: PipelineOptions): Pipeline {
@@ -87,6 +94,14 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 			if (!p) { if (e.data.ok && e.data.direct) sceneWorker.postMessage({ type: "drop", id: e.data.id } satisfies SceneRequest); return; }   // 中断済み＝直送された geometry を scene worker に捨てさせる
 			pending.delete(e.data.id);
 			if (keyToId.get(p.key) === e.data.id) keyToId.delete(p.key);
+			if (p.hpx) {   // EqualTiles の 1 枚：空＝null・それ以外は幾何を key の名で確定して原点と注記を返す
+				if (!e.data.ok) { p.reject(new Error(e.data.error)); return; }
+				if (e.data.empty) { (p.resolve as (r: unknown) => void)(null); return; }
+				if (!e.data.dl) sceneWorker.postMessage({ type: "commit", id: e.data.id, key: p.key } satisfies SceneRequest);
+				else sceneWorker.postMessage({ type: "tile", key: p.key, ops: e.data.dl.ops, buildings: e.data.buildings ?? null } satisfies SceneRequest, opBuffers(e.data.dl.ops, e.data.buildings ?? null) as ArrayBuffer[]);
+				(p.resolve as (r: unknown) => void)({ origin: e.data.origin, labels: e.data.labels, bytes: e.data.bytes, hasB: !!e.data.hasB });
+				return;
+			}
 			queue?.done(p.slot);   // この worker の 1 本が空いた＝次を発送
 			// 成否を外へ通知（abort=視野外中断は失敗に数えない）＝main が「通信断トースト」の判断材料にする
 			// 取得先の無いタイル（noUrl＝外来 style にベクタの基図が無い＝画像タイルだけ等）は通信の失敗に数えない（2026-09-29・公式例 3d-terrain で「地図データの取得に失敗」が誤って出た）
@@ -175,5 +190,15 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	// 外から組んだタイル（EqualTiles の流れ）の幾何を scene worker に預ける口：鍵は呼び手が基図の "z/x/y" と重ならないものを付ける
 	const scenePut = (key: string, ops: DrawOp[], buildings: BuildingsGeom | null): void => sceneWorker.postMessage({ type: "tile", key, ops, buildings } satisfies SceneRequest, opBuffers(ops, buildings) as ArrayBuffer[]);
 	const sceneEvict = (keys: string[]): void => sceneWorker.postMessage({ type: "evict", keys } satisfies SceneRequest);
-	return { relayCtl, tiles, requestMerge, scenePut, sceneEvict, setStyle, setDrape, destroy };
+	// EqualTiles の組み立てを tile worker で（main は MVT も幾何も触らない）。hpxInit＝設定を全 worker へ・hpxBuild＝1 枚（幾何は key の名で scene worker に入る）
+	let hpxIdx = 0;
+	const hpxInit = (init: HpxBuildInit): void => { for (const w of tileWorkers) w.postMessage({ type: "hpxInit", ...init } satisfies TileRequest); };
+	const hpxBuild = (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string; buildings: boolean }, signal: AbortSignal): Promise<HpxBuilt | null> => new Promise<HpxBuilt | null>((resolve, reject) => {
+		if (signal.aborted) { reject(new Error("aborted")); return; }
+		const id = ++reqId, w = tileWorkers[hpxIdx = (hpxIdx + 1) % NW];
+		pending.set(id, { resolve: resolve as never, reject, key: job.key, w, slot: -1, noUrl: true, hpx: true });
+		w.postMessage({ type: "hpx", id, order: job.order, npix: job.npix, kind: job.kind, s: job.s, buildings: job.buildings } satisfies TileRequest);
+		signal.addEventListener("abort", () => { if (!pending.delete(id)) return; w.postMessage({ type: "abort", id } satisfies TileRequest); reject(new Error("aborted")); }, { once: true });   // 答えが後から着いたら上の「中断済み」が幾何を捨てさせる
+	});
+	return { relayCtl, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxBuild, setStyle, setDrape, destroy };
 }
