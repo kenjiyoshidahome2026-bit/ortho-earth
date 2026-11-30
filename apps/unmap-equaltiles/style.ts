@@ -10,7 +10,7 @@ export const COLORS = {
 	label: "#3b3a40", halo: "#ffffff",
 };
 /** 標高の陰影（hillshade 層）の強さと色 */
-export const SHADE = 0.3;
+export const SHADE = 0.4;
 export const SHADE_COLORS = { shadow: "rgba(74,66,56,0.7)", highlight: "rgba(255,255,255,0.4)", accent: "rgba(58,52,44,0.7)" };
 /** この z（MapLibre の z）より下はエンジンの標準の地球＝エンジンの世界帯の上限と揃える */
 export const OSM_MINZOOM = 5.5;
