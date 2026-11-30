@@ -256,7 +256,7 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(a.orders.join() === "11" && n12a === 0, `z14.4：段 11 だけ（${a.wanted} 枚）・段 12 は 1 枚も取らない`);
 	flow.update(camAt(14.6), W, H); await sleep(60);
 	const b = flow.stats();
-	ok(b.orders.includes(12) && src.log.some(l => l.order === 12), `z14.6：段 12 を出す（${b.orders.join()}）`);
+	ok(src.log.some(l => l.order === 12), `z14.6：建物のために段 12 を取り足す（出している段 ${b.orders.join()}）`);
 	flow.destroy();
 	const src2 = fakeSource(); src2.openAll();
 	const flow2 = createHpxVtFlow({ source: src2, style, mergeWait: 5, buildings: true, onScene: () => {} });
