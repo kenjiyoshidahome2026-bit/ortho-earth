@@ -8,6 +8,7 @@
 //   続けて束ねる：node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=bake-out/hpx/dem-world-d1 --out=…
 // 出力：<out>/Norder{k}/Dir{d}/Npix{n}.hpxd（deflate-raw 済み）＋ index.json（format hpxd・tol・段ごとの枚数と大きさ・原版との比）。
 //   原版に無いタイルは作らない（子が無い＝読む側は親を引き伸ばす）。途中で止まったら同じコマンドで続きから（済んだ枝を <out>/done.txt に足す）。
+//   --zero-nodata：ちょうど 0 m の画素を無し（透明）にする。GEL の海は「不透明の 0 m」＝海岸の海が平らな板になる → 透明にして下の海底地形（GEBCO）を見せる（2026-12-01）
 //   --check=N：書いた後、無作為に N 枚を読み戻して、原版との差が tol 以内かを確かめる（既定 200）。
 import fs from "node:fs";
 import os from "node:os";
@@ -24,7 +25,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..")
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const CFG = isMainThread ? {
 	in: path.resolve(ROOT, opt("in", "bake-out/hpx/dem")), out: path.resolve(ROOT, opt("out", "bake-out/hpx/dem-d1")), tol: +opt("tol", 1),
-	jobs: +opt("jobs", Math.max(1, os.availableParallelism() - 2)), check: +opt("check", 200),
+	jobs: +opt("jobs", Math.max(1, os.availableParallelism() - 2)), check: +opt("check", 200), zeroNodata: process.argv.includes("--zero-nodata"),
 } : workerData.cfg;
 const IDX = JSON.parse(fs.readFileSync(path.join(CFG.in, "index.json"), "utf8"));
 const W = IDX.width, MIN = IDX.minOrder, MAX = IDX.maxOrder;
@@ -35,7 +36,9 @@ async function readMaster(k, n) {
 	const f = src(k, n); if (!fs.existsSync(f)) return null;
 	const { data, info } = await sharp(f).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 	if (info.width !== W || info.height !== W) throw new Error(`${f} が ${info.width}x${info.height}`);
-	return decodeMapboxRGBA(data);
+	const h = decodeMapboxRGBA(data);
+	if (CFG.zeroNodata) for (let i = 0; i < h.length; i++) if (Math.round(h[i]) === 0) h[i] = NaN;
+	return h;
 }
 function writeOut(k, n, bytes) {
 	const z = zlib.deflateRawSync(bytes, { level: 9 }), file = path.join(CFG.out, hpxPath(k, n, "hpxd")), tmp = `${file}.${process.pid}.${threadId}.tmp`;
@@ -66,7 +69,7 @@ if (!isMainThread) {
 	fs.mkdirSync(CFG.out, { recursive: true });
 	const DONE = path.join(CFG.out, "done.txt"), done = new Set(fs.existsSync(DONE) ? fs.readFileSync(DONE, "utf8").split("\n").filter(Boolean) : []);
 	const doneFd = fs.openSync(DONE, "a");
-	console.log(`[hpx-demdiff] ${path.relative(ROOT, CFG.in)}（Norder ${MIN}..${MAX}・${IDX.tiles.length} 枚）→ ${path.relative(ROOT, CFG.out)}・tol ${CFG.tol} m・働き手 ${CFG.jobs}・枝の段 ${L}${done.size ? `・済んだ枝 ${done.size}` : ""}`);
+	console.log(`[hpx-demdiff] ${path.relative(ROOT, CFG.in)}（Norder ${MIN}..${MAX}・${IDX.tiles.length} 枚）→ ${path.relative(ROOT, CFG.out)}・tol ${CFG.tol} m${CFG.zeroNodata ? "・0 m は無し" : ""}・働き手 ${CFG.jobs}・枝の段 ${L}${done.size ? `・済んだ枝 ${done.size}` : ""}`);
 	const idle = [], queue = [], waiting = new Map(); let seq = 0, nb = 0;
 	const pump = () => { while (idle.length && queue.length) idle.pop().postMessage(queue.shift()); };
 	const workers = Array.from({ length: CFG.jobs }, () => {
@@ -105,7 +108,7 @@ if (!isMainThread) {
 		const b = fs.statSync(f).size, mb = fs.statSync(src(k, n)).size;
 		const o = (orders[k] ??= { tiles: 0, bytes: 0, master: 0 }); o.tiles++; o.bytes += b; o.master += mb; bytes += b; master += mb; tiles.push(hpxPath(k, n, "hpxd"));
 	}
-	fs.writeFileSync(path.join(CFG.out, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: `${IDX.source}（親との差・誤差 ±${CFG.tol} m）`, kind: "raster-dem", format: "hpxd", encoding: "hpxd-v1", width: W, tol: CFG.tol, minOrder: MIN, maxOrder: MAX, box: IDX.box, from: IDX.from, master: { bytes: master }, orders, bytes, tiles }) + "\n");
+	fs.writeFileSync(path.join(CFG.out, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: `${IDX.source}（親との差・誤差 ±${CFG.tol} m${CFG.zeroNodata ? "・0 m は無し" : ""}）`, zeroNodata: CFG.zeroNodata, kind: "raster-dem", format: "hpxd", encoding: "hpxd-v1", width: W, tol: CFG.tol, minOrder: MIN, maxOrder: MAX, box: IDX.box, from: IDX.from, master: { bytes: master }, orders, bytes, tiles }) + "\n");
 	console.log(`[hpx-demdiff] ${tiles.length} 枚・${(bytes / 1e9).toFixed(2)} GB（原版 ${(master / 1e9).toFixed(2)} GB の ${(bytes / master).toFixed(3)} 倍）・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
 	for (const k of Object.keys(orders).sort((a, b) => a - b)) console.log(`  Norder ${k}：${orders[k].tiles} 枚・${(orders[k].bytes / 1e6).toFixed(1)} MB（原版の ${(orders[k].bytes / orders[k].master).toFixed(3)} 倍）`);
 
