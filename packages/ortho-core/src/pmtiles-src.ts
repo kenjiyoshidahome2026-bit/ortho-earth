@@ -249,8 +249,10 @@ export function pmtilesInfo(url: string): Promise<PMTilesInfo> {
 			const pm = await archiveOf(src);
 			const h = await pm.getHeader();
 			const md = await pm.getMetadata().catch(() => null) as PMMetadata | null;   // metadata 欠落は致命ではない（層名が要らない用途もある）
-			// 全球（±180）は bbox 判定を掛けない＝縁のタイルを丸め誤差で落とさないため
-			const full = h.minLon <= -180 && h.maxLon >= 180;
+			// 全球（±180）は bbox 判定を掛けない＝縁のタイルを丸め誤差で落とさないため。
+			// 範囲を書いていないヘッダ（幅か高さが 0＝全部 0 の GEL の標高アーカイブなど）も範囲なしとして読む＝大きさ 0 の範囲だと全部のタイルが「外」になり 1 枚も取りに行かない
+			//（2026-11-30：unmap・unmap-equaltiles の陰影が 1 枚も出ていなかった）
+			const full = (h.minLon <= -180 && h.maxLon >= 180) || !(h.maxLon > h.minLon && h.maxLat > h.minLat);
 			return {
 				bbox: full ? null : [h.minLon, h.minLat, h.maxLon, h.maxLat],
 				minZoom: h.minZoom, maxZoom: h.maxZoom,
