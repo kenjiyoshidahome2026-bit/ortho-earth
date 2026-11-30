@@ -25,6 +25,9 @@ type Layer = Record<string, unknown> & { id: string; type: string };
 const W = (...stops: [number, number][]): unknown[] => ["interpolate", ["linear"], ["zoom"], ...stops.flat()];
 /** 細い道を出し始めるタイルの z（＝Norder + 3） */
 export const MINOR_MINZOOM = 14;
+/** 細い道の段（Norder 11）を選び始める視点の zoom（globe の equalTiles.orderMinZoom）：段は画面の広さや傾きで z12.9 前後から選ばれる＝視点の zoom で揃える（本人 2026-11-30「細かい道は Z=13.5〜14 ぐらいから」）。
+ *  それまでは Norder 10（太い道・水・緑は同じ絵）＝取るタイルも 1/4 */
+export const MINOR_ORDER = 11, MINOR_VIEW_ZOOM = 13.5;
 const kindIs = (...k: string[]): unknown[] => k.length === 1 ? ["==", ["get", "kind"], k[0]] : ["in", ["get", "kind"], ["literal", k]];
 const C = COLORS;
 /** 海＝下地の色。EqualTiles は海を面で持たない（陸 earth の外が海） */

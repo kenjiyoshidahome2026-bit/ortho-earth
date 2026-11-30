@@ -4127,7 +4127,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			if (flowWork) hpxInit({ style: EQT!.style as never, baseUrl: new URL(EQT!.url, location.href).href, extraUrl: EQT!.extraUrl ? new URL(EQT!.extraUrl, location.href).href : null, li0: v.USER_LI0, underlays: EQT!.underlay ? ([] as { layers: string[] }[]).concat(EQT!.underlay).slice(0, 8).map(u => u.layers) : [] });
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({
 				source: EQT ? eqtSource(f) : f.createHpxVtSource({ apiUrl: "https://api.ortho-earth.com" }), li0: v.USER_LI0,
-				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}), ...(EQT?.buildingsRange != null ? { bldRange: EQT.buildingsRange } : {}),
+				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}), ...(EQT?.buildingsRange != null ? { bldRange: EQT.buildingsRange } : {}), ...(EQT?.orderMinZoom ? { orderMinZoom: EQT.orderMinZoom } : {}),
 				style: (EQT?.style as never) ?? f.hpxOsmTrialStyle({ water: f.baseWaterColor(style as never), only: HPX_ONLY }),   // 川・水面の色＝基図の海の色（作った時の基図。テーマを替えても追わない＝試しの間の割り切り）・only＝建物の申告と線に沿う名前を足す
 				buildings: HPX_ONLY,
 				// only＝幾何は基図と同じ scene worker に預け、結合もそこで（md＝タイルごとに GPU に常駐・並びを送るだけ）。main は幾何を持たず、結合もしない
