@@ -138,7 +138,8 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 				if (dead || ac.signal.aborted) return;
 				let p: TilePayload | null = null;
 				if (!(data as { __empty?: true }).__empty) {
-					p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, style);
+					// 塗りを最も細かい段のタイルの大きさまで細分する：粗いタイルの大きな三角形は弦＝球の内側に沈み（Norder 9 で 3〜6 m）、z16 から下地（海の色）に負けて陸が水色になった（本人 2026-11-30「z=18 で基底の色が水色になる」）
+					p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, style, { fillCells: Math.min(32, 2 ** Math.max(0, index!.maxOrder - t.order + 2)) });
 					p.labels = []; p.buildings = null;
 					if (li0) for (const op of p.dl.ops) op.li += li0;
 				}
