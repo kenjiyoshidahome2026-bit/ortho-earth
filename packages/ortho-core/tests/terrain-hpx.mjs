@@ -101,4 +101,20 @@ const errOf = (c) => { let worst = 0; for (let j = 0; j < c.N; j++) for (let i =
 	ok(on.T.debug().world === "hpx", "debug().world＝hpx");
 	ok(fall.names.length > 0 && fall.writes.length === 8, "HEALPix に届かない時は従来の全球アトラス／R90 へ落ちる（絵は欠けない）");
 }
+// 4. 既定の取り口（fetch）：置き場のタイルは gzip のまま届く（Bucket.put）＝自分で 1 段解いてから decode する。素の altpbf も読める
+{
+	const { encode } = await import("altpbf");
+	const { gzipSync } = await import("node:zlib");
+	const tile = new Int16Array(W * W).fill(777);
+	const raw = await encode({ name: "H0P0", source: "test", lng: 0, lat: 0, range: 0, width: W, height: W, data: tile });
+	const realFetch = globalThis.fetch, urls = [];
+	for (const [label, body] of [["gzip で包んだタイル", gzipSync(raw)], ["素のタイル", raw]]) {
+		globalThis.fetch = async url => { urls.push(String(url)); return new Response(body, { status: 200 }); };
+		const src = createHpxElevSource({ apiUrl: "https://example.test", tileWidth: W, minOrder: 0, maxOrder: 0 });
+		const c = await src.cell(0, 0, 10, 8);
+		ok(c && c.grid.every(v => v === 777), `${label}を読める`);
+	}
+	globalThis.fetch = realFetch;
+	ok(urls.every(u => u.startsWith("https://example.test/bucket/GIS/hpx/elev/Norder0/")), "取りに行く先は GIS/hpx/elev の HiPS の置き場");
+}
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);
