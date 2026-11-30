@@ -264,5 +264,26 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(src2.log.filter(l => l.order === 12).length > n12a, `既定（topMinZoom なし）は今までどおり z14.4 で段 12 を取る（${src2.log.filter(l => l.order === 12).length} 枚）`);
 	flow2.destroy();
 }
+// ── 取る順：傾けた時は手前（細かい段）から ──
+{
+	const src = fakeSource();
+	const flow = createHpxVtFlow({ source: src, mergeWait: 5, concurrency: 4, onScene: () => {} });
+	const cam = { center: TOKYO, zoom: 14.5, pitch: 55 * Math.PI / 180, bearing: 0 };
+	flow.update(cam, W, H); await sleep(5); flow.update(cam, W, H); await sleep(20);
+	const first = src.log.slice(0, 4).map(l => l.order);
+	src.openAll(); await sleep(80);
+	const all = [...new Set(src.log.map(l => l.order))].sort((a, b) => a - b), top = all.at(-1);
+	ok(all.length > 1 && first.every(o => o === top), `傾けた視点（段 ${all.join()}）で最初の 4 本は最も細かい段（${first.join()}）`);
+	src.openAll(); flow.destroy();
+}
+// ── cacheMB：枚数が上限の内でも、バイトの上限を越えたら出していない分を古い順に捨てる ──
+{
+	const src = fakeSource(); src.openAll();
+	const mk = mb => createHpxVtFlow({ source: src, mergeWait: 5, cacheMB: mb, onScene: () => {} });
+	const walk = async flow => { for (let i = 0; i < 6; i++) { const c = camAt(15, [TOKYO[0] + i * 0.08, TOKYO[1]]); flow.update(c, W, H); await sleep(5); flow.update(c, W, H); await sleep(40); } return flow.stats(); };
+	const big = mk(1024), a = await walk(big); big.destroy();
+	const per = a.cachedMB / a.cached, small = mk(per * a.shown * 1.5), b = await walk(small); small.destroy();
+	ok(a.cached > a.shown * 3 && b.cached < a.cached && b.cached >= b.shown && b.cachedMB <= per * a.shown * 1.5 + per * b.shown, `6 画面ぶん動かす：上限が大きいと ${a.cached} 枚（${a.cachedMB} MB）持つ・絞ると ${b.cached} 枚（${b.cachedMB} MB・出している ${b.shown} 枚は残す）`);
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");

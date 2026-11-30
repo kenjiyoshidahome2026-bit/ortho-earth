@@ -20,7 +20,7 @@ export interface Style { layers: StyleLayer[]; emptySea?: string | null; schema?
 /** 地物 → その feature-state（#109） */
 export type StateOf = (f: DecodedFeature) => Record<string, unknown> | null | undefined;
 /** buildTileDrawList の入力＝解読済みの層と タイル座標 */
-export interface BuildTile extends TileXYZ { /** メルカトルでないタイル（HEALPix）の番地の計算。省けばメルカトル＝z/x/y。在る時は z＝style の zoom・x, y は使わない */ proj?: TileProj | null; layers: TileData; subLenM?: number; stateOf?: StateOf | null; /** 線の間引きの許容（タイル単位・extent 4096 換算・0＝間引かない） */ simpTol?: number }
+export interface BuildTile extends TileXYZ { /** メルカトルでないタイル（HEALPix）の番地の計算。省けばメルカトル＝z/x/y。在る時は z＝style の zoom・x, y は使わない */ proj?: TileProj | null; layers: TileData; subLenM?: number; stateOf?: StateOf | null; /** 線の間引きの許容（タイル単位・extent 4096 換算・0＝間引かない） */ simpTol?: number; /** 塗りを 1 辺 fillCells マスの格子で細分する（省けば z≤6 だけ）。細かい視点の下に敷く粗いタイルの塗り＝弦が球の内側に沈む（Norder 9 の 1 枚 12.7 km＝3〜6 m） */ fillCells?: number }
 export interface DrawList { ops: DrawOp[] }
 
 // 一番上（pole=1）／下（pole=-1）の行のタイル：上端（py≤0）／下端（py≥extent）に沿う「境界の辺」（1 つの三角形にしか属さない辺）から、極の 1 頂点へ扇を張る。
@@ -409,7 +409,7 @@ function linkSegs(g: LineSegs): void {
 	close(first, last);
 	g.pv = pv; g.nx = nx;
 }
-function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, simpTol = 0, proj = null }: BuildTile, style: Style, origin: readonly number[], pale: (c: unknown) => unknown, B: Bufs): DrawList {
+function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, simpTol = 0, proj = null, fillCells = 0 }: BuildTile, style: Style, origin: readonly number[], pale: (c: unknown) => unknown, B: Bufs): DrawList {
 	const [ox, oy] = origin;
 	const ops: DrawOp[] = [];   // { kind:'fill'|'line', li, ... } を style層順に（li=style層index、跨ぎバッチ結合用）
 	// タイルローカル(0..extent) → 経緯度(原点相対) を out[oi],out[oi+1] へ直書き。x,y,n はタイル内で不変なので
@@ -458,7 +458,7 @@ function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, si
 		let parts = fillCache.get(geom);
 		if (parts) return parts;
 		parts = [];
-		const fillSub = fillSub0 ? extent / Math.max(1, 128 >> z) : 0;   // 細分の格子のマス幅（タイル単位）＝MapLibre の granularity 128/2^z（z0＝128 マス）。z≥7 は細分しない
+		const fillSub = fillCells > 0 ? extent / fillCells : fillSub0 ? extent / Math.max(1, 128 >> z) : 0;   // 細分の格子のマス幅（タイル単位）＝MapLibre の granularity 128/2^z（z0＝128 マス）。z≥7 は細分しない
 		for (const [flatRaw, holesRaw] of polygons(geom)) {
 			// タイルの extent で切り抜く（MapLibre はタイルごとにステンシルで extent の外を捨てる）：MVT の余白（buffer）を隣同士が両方描くと
 			// 半透明の塗りが二重に重なり縁に濃い帯が出る・ズーム中はタイルが替わる度に帯が動く＝「塗りがチラチラ」（2026-09-30 本人）
