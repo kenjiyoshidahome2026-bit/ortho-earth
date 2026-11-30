@@ -2235,7 +2235,7 @@ setAltApiUrl("https://api.ortho-earth.com");
 // ＝起動では作らず、標高を初めて問われた時（map.getHeight・断面図・setTerrain 後の照会）に作る（旧＝常に起動で作り、地形を切った地図でも一覧を読んでいた・2026-10-19）
 let heightLoader: ReturnType<typeof createGetHeight> | null = null;
 const ensureHeightLoader = () => heightLoader ??= (() => {
-	const p = createGetHeight({ apiUrl: "https://api.ortho-earth.com", dtm: REGION_DTM, onend: () => { posElevAt = 0; schedulePos(); updateUnderground(true); } });   // タイル到着＝地中判定も取り直す（静止中に届いた分）
+	const p = createGetHeight({ apiUrl: "https://api.ortho-earth.com", dtm: REGION_DTM, noRemote: (x, y) => !!demMain?.covers(x, y, 1), onend: () => { posElevAt = 0; schedulePos(); updateUnderground(true); } });   // タイル到着＝地中判定も取り直す（静止中に届いた分）
 	p.then(f => { getHeight = f; updateUnderground(true); });   // ローダ準備完了＝最初のサンプル（共有URLで地中に着地した起動を拾う）
 	return p;
 })();

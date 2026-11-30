@@ -11,8 +11,8 @@ import type { HeightRequest, HeightResponse } from "../worker-msg.ts";
 export interface DtmDecl { bbox: number[]; range: number; brand: string; rebaked?: Record<string, string> }
 export interface TileLoaderOptions { dtm?: DtmDecl | null; apiUrl?: string }
 /** (lng0, lat0, range) → タイル｜null。byName＝名前直指定（WORLD_ATLAS 等） */
-export type TileLoader = ((lng0: number, lat0: number, range: number) => Promise<ElevTile | null>) & { byName: (name: string) => Promise<ElevTile | null> };
-export interface GetHeightOptions { dtm?: DtmDecl | null; apiUrl?: string; level1?: number; level2?: number; onstart?: (name: string) => void; onend?: (name: string) => void }
+export type TileLoader = ((lng0: number, lat0: number, range: number, /** R01 を JAXA（AW3D30 の 5° zip）まで取りに行かない＝端末の控えと bucket（申告域）だけ */ noRemote?: boolean) => Promise<ElevTile | null>) & { byName: (name: string) => Promise<ElevTile | null> };
+export interface GetHeightOptions { /** この 1° セルの R01 を JAXA まで取りに行かない（外来の標高タイルが覆っている等）＝R10 の値で答える。申告域（dtm）の bucket は引く */ noRemote?: (lng0: number, lat0: number) => boolean; dtm?: DtmDecl | null; apiUrl?: string; level1?: number; level2?: number; onstart?: (name: string) => void; onend?: (name: string) => void }
 export type GetHeight = ((lng: number, lat: number, zoom?: number, o?: { wait?: boolean }) => Promise<number>) & { terminate: () => void };
 type Res = (obj: ElevTile | null) => void;
 interface Lane { w: Worker | null; queue: { name: string; res: Res; bakedOnly?: boolean }[]; busy: boolean; abort?: (() => void) | null }
@@ -172,13 +172,16 @@ export async function createTileLoader(opts: TileLoaderOptions = {}): Promise<Ti
 		inflight.set(key, p); return p;
 	};
 	// (lng0, lat0, range) 原点は range 刻み。tile obj | null（R01 は ALOS 無い海等で null）。
-	const loadTile = async (lng0: number, lat0: number, range: number): Promise<ElevTile | null> => {
+	const loadTile = async (lng0: number, lat0: number, range: number, noRemote = false): Promise<ElevTile | null> => {
 		// R01 は ALOS 未整備（海等）＝一覧の到着を待って判定（R10/R90 は待たない）。ただし申告域（dtm＝日本の DEM10B を bucket に焼いた R01）は
 		// 一覧に依らず bucket を引く＝JAXA の一覧が落ちている間（2026-11-25 実測：一覧 404＝日本の山まで z13 から細かい標高が無く、gint の点・線が
 		// 海面に描かれて当たり（地形の高さ）と数百 px ずれた＝川場・草津で傾けると施設の点を押せない）も裸地の R01 が届く。一覧に無いセルは bucket だけ（JAXA へ行かない）
 		const baked = range === 1 && dtmBaked(dtm, lng0, lat0, range);
+		// noRemote（外来の標高タイルが覆うセル）＝JAXA の 5° zip へ行かない：申告域の外は端末の控えだけ・中は bucket だけ。
+		// 旧＝外来の DEM に無効な画素が 1 つでもあるセルは JAXA へ取りに行き、Range が通らず zip を丸ごとメモリに読んでから失敗した（本人 2026-11-30・ヨーロッパの unmap-equaltiles「ZIP Error: EOCD Signature missing」）
+		if (range === 1 && noRemote && !baked) { const c = cache ? await Promise.resolve(cache(encodeName(lng0, lat0, range))).catch(() => null) as ElevTile | null : null; return c && c.data && c.width ? c : null; }
 		if (range === 1 && !baked && !(await existAlos(lng0, lat0))) return null;
-		const bakedOnly = baked && !index?.[encodeName(lng0, lat0)];   // 一覧が載せるセル（＝従来の経路）は bucket に無ければ JAXA まで
+		const bakedOnly = baked && (noRemote || !index?.[encodeName(lng0, lat0)]);   // 一覧が載せるセル（＝従来の経路）は bucket に無ければ JAXA まで
 		const name = encodeName(lng0, lat0, range);
 		// 形の検札（2026-08-04夜）：同じIDBキーに worker側=圧縮Blob（load_gepco）と外側=デコード済みobj（下のonmsg）の
 		// 二者が非awaitで書く＝別コネクションでコミット順不定＝Blobが最後に勝ったセルが生まれ得る。それを素通しすると
@@ -275,7 +278,8 @@ export async function createGetHeight(opts: GetHeightOptions = {}): Promise<GetH
 		return calcHeight((lng-lng0)/range, (lat-lat0)/range, v)||hgt90(lng,lat,wait);
 	}
 	async function hgt01(lng: number,lat: number,wait: boolean): Promise<number>  { const range = 1;
-		const lng0 = floor(lng), lat0 = floor(lat); if (!(await exist(lng0,lat0))) return hgt10(lng,lat,wait);   // 索引の名は整数の南西隅（N035E139）＝小数で引くと常に外れて R10 に落ちていた（2026-09-25）
+		const lng0 = floor(lng), lat0 = floor(lat); if (opts.noRemote?.(lng0, lat0) && !dtmBaked(dtm, lng0, lat0, 1)) return hgt10(lng,lat,wait);   // JAXA へ行かない（外来の DEM が覆う）
+		if (!(await exist(lng0,lat0))) return hgt10(lng,lat,wait);   // 索引の名は整数の南西隅（N035E139）＝小数で引くと常に外れて R10 に落ちていた（2026-09-25）
 		const v = await load(lng0, lat0, range, wait);
 		return calcHeight((lng-lng0), (lat-lat0), v)||hgt10(lng,lat,wait);
 	}
