@@ -358,7 +358,7 @@ const until = async (cond, ms = 8000) => { const t0 = Date.now(); while (!cond()
 	const filled = await until(() => { const st = flow.stats(); return st.pending === 0 && st.shown === st.wanted && src.log.length > n0; });
 	const st1 = flow.stats();
 	// 取り直しはタイルごとの待ち＝重い CI では「止まっている間に 1 回目の取り直しが一部だけ走る」事がある＝件数は n0 の倍数とは限らない（2026-11-30 #1273 の CI）。どのタイルも 2〜3 回で出る、を見る
-	ok(filled && src.log.length >= n0 * 2 && src.log.length <= n0 * 3 && st1.shown > 9, `待ちの後に取り直して全部出る（${st1.shown}/${st1.wanted} 枚）`);
+	ok(filled && src.log.length >= n0 * 2 && src.log.length <= n0 * 3 && st1.shown > 9, `待ちの後に取り直して全部出る（${st1.shown}/${st1.wanted} 枚・取得 ${src.log.length} 件・最初の失敗 ${n0} 件・filled ${filled}）`);
 	flow.destroy();
 	// 止まったままなら、決めた回数で諦める（取り直し続けない）
 	const src2 = fakeSource(); let n2 = 0; src2.tile = () => (n2++, Promise.reject(new Error("429")));
