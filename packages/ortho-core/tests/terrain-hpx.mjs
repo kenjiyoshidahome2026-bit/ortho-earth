@@ -73,4 +73,32 @@ const errOf = (c) => { let worst = 0; for (let j = 0; j < c.N; j++) for (let i =
 	ok(Math.abs(e - tv) < 6, `ラベルの標高は HEALPix のセルから（${e.toFixed(0)} m・真値 ${tv.toFixed(0)}）`);
 	ok(fall.loads.filter(r => r === 10).length === base.loads.filter(r => r === 10).length && fall.writes.length === base.writes.length, "HEALPix に届かない時は従来の R10 へ落ちる（絵は欠けない）");
 }
+// 3. 全球の床（R90 の固定窓）：hpxFloor の時は全球アトラスを取りに行かず、HEALPix の粗い段から 8 セルを埋める
+{
+	const cam = { center: [20, 10], zoom: 3, pitch: 0, bearing: 0, dpr: 1, fovy: 0.6435 }, size = { w: 960, h: 600 };
+	const run = async (hpxFloor) => {
+		const names = [], loads = [], writes = [];
+		const loader = Object.assign(async (lng, lat, range) => { loads.push(range); return { lng, lat, range, width: 8, height: 8, data: new Float32Array(64).fill(1234), source: "test" }; }, { byName: async n => { names.push(n); return null; } });
+		const T = createTerrain({ renderer: { set(slot, data, at) { if (/^elevCell/.test(slot)) writes.push({ data, at }); } }, requestDraw() {}, exag: 1, earthM: 6371000, tileLoader: loader, noMixed: true, noFar: true, hpxFloor });
+		T.ensure(cam, size);
+		for (let i = 0; i < 2000 && T.debug().pendingElev; i++) await sleep(5);
+		return { T, names, loads, writes };
+	};
+	const log = console.log, warn = console.warn; console.log = () => {}; console.warn = () => {};
+	const base = await run(null);
+	const n0 = asked.length, t0 = performance.now();
+	const on = await run(createHpxElevSource({ fetchTile, tileWidth: W, minOrder: 0, maxOrder: 2 }));
+	const ms = performance.now() - t0, orders = new Set(asked.slice(n0).map(a => a[0]));
+	const fall = await run(createHpxElevSource({ fetchTile: async () => { throw new Error("offline"); }, tileWidth: W, minOrder: 0, maxOrder: 2 }));
+	console.log = log; console.warn = warn;
+	ok(base.names.length > 0 && base.writes.length === 8, `既定＝全球アトラスを取りに行く・8 セルを書く（${base.writes.length} 枚）`);
+	ok(on.names.length === 0 && on.loads.length === 0 && on.writes.length === 8, `hpxFloor＝全球アトラスも R90 も取らず、8 セルを書く（${Math.round(ms)} ms）`);
+	ok([...orders].every(o => o <= 2), `粗い段だけを読む（order ${[...orders].join("・")}）`);
+	const w = on.writes.find(x => x.data instanceof Float32Array), N = w?.at?.cellRes;
+	ok(w && w.data.length === N * N && w.data.every(v => v >= 0), `書くのは窓の密度そのままの Float32（${N}²）・負値は 0`);
+	const e = on.T.sampleElev(20.3, 10.7), tv = Math.max(0, f(20.3, 10.7));
+	ok(Math.abs(e - tv) < 40, `ラベルの標高は床のセルから（${e.toFixed(0)} m・真値 ${tv.toFixed(0)}）`);
+	ok(on.T.debug().world === "hpx", "debug().world＝hpx");
+	ok(fall.names.length > 0 && fall.writes.length === 8, "HEALPix に届かない時は従来の全球アトラス／R90 へ落ちる（絵は欠けない）");
+}
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);
