@@ -264,5 +264,17 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(src2.log.filter(l => l.order === 12).length > n12a, `既定（topMinZoom なし）は今までどおり z14.4 で段 12 を取る（${src2.log.filter(l => l.order === 12).length} 枚）`);
 	flow2.destroy();
 }
+// ── 取る順：傾けた時は手前（細かい段）から ──
+{
+	const src = fakeSource();
+	const flow = createHpxVtFlow({ source: src, mergeWait: 5, concurrency: 4, onScene: () => {} });
+	const cam = { center: TOKYO, zoom: 14.5, pitch: 55 * Math.PI / 180, bearing: 0 };
+	flow.update(cam, W, H); await sleep(5); flow.update(cam, W, H); await sleep(20);
+	const first = src.log.slice(0, 4).map(l => l.order);
+	src.openAll(); await sleep(80);
+	const all = [...new Set(src.log.map(l => l.order))].sort((a, b) => a - b), top = all.at(-1);
+	ok(all.length > 1 && first.every(o => o === top), `傾けた視点（段 ${all.join()}）で最初の 4 本は最も細かい段（${first.join()}）`);
+	src.openAll(); flow.destroy();
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");

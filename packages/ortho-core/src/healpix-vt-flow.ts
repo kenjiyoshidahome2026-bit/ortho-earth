@@ -113,6 +113,12 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: cam.zoom < topMinZoom ? Math.max(index.minOrder, index.maxOrder - 1) : index.maxOrder, sticky, splitOut: split })
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));   // 束の無い面は取りに行かない
 			sticky = split;
+			// 取る順＝手前から：細かい段（近い所ほど細かく選ばれる）が先・同じ段は画面に大きく映る方が先。
+			// 選んだ順（木を降りた順）のままだと、傾けた時に奥のタイルが先に届いて手前が最後に出た（本人 2026-11-30「遠くを先に描いているように見える」）
+			if (want.length > 1) {
+				const st = cameraState(cam, W, H), px = new Map(want.map(t => [t, hpxTileScreenPx(st, t, W, H)]));
+				want.sort((a, b) => b.order - a.order || px.get(b)! - px.get(a)!);
+			}
 		}
 		// 建物の取り足し：最も細かい段の 1 つ粗い段で、画面に大きく映るタイルの子
 		extra = [];
