@@ -199,6 +199,21 @@ interface TileGrid<T> {                       // T＝番地（メルカトル {z
 - **海と陸**：焼いたのは道・水・建物だけ＝陸の面が無い。下地は今の地形の色のまま、その上に線と建物を載せる形で始める。
 - **メルカトルの基図との同居**：`?hpxvt=1` の間は基図のベクタを止めるか、重ねるか。始めは「止める」（二重に描かない）。
 
+## 7. 標高の EqualTiles（地形と陰影の元・2026-11-30 起案）
+本人（2026-11-30）「ハイプソの部分も equalTile の方式に」→ 地形と陰影の元（GEL＝メルカトルの raster-dem）も等面積タイルへ。§2 の altpbf の束（GEBCO・Norder 0〜5）とは別の、細かい段まで持つ束。
+
+- 元＝GEL（`https://data.source.coop/smartmaps/gel/gel.pmtiles`・2026-11-30 の実測）：196 GB・z2〜12・512 px の可逆 WebP・mapbox の符号化・標高は 1 m の整数。
+  z12 が 128 GB（201 万枚）。z2〜5 は全球、**z6〜12 は北緯 約 62°〜南緯 約 59° の陸だけ**。ヘッダの tile type・bounds・メタデータは空。
+- 段＝Norder 9 まで（タイル幅 512・1 画素 0.000224°＝赤道で約 25 m＝NASADEM の 30 m 相当）。メルカトル z12 は赤道で 19 m・緯度 60° で 9.6 m＝高緯度ほど水増し。
+- 器＝元と同じ：512 px の可逆 WebP・RGB＝mapbox の符号化（整数 m に丸める）・**無い所は透明**（読む側は NaN）。列＝面の ix・行＝面の iy（altpbf の標高タイルと同じ向き）。
+  元に 1 枚も当たらないタイル（海・元の範囲の外）は書かない。粗い段は子 4 枚の 2×2 平均（無い子・透明は外す）。
+- 焼く：`node packages/ortho-core/scripts/bake-healpix-dem.mjs --src=<gel.pmtiles のファイルか URL> [--box=西,南,東,北]`（→ `bake-out/hpx/dem/`・純関数＝`src/elevation/healpixdem.ts`・検定 `tests/healpix-dem.mjs`）。
+  元の索引だけを見て海の枝を飛ばす。終わりに「最も細かい段の比（EqualTiles ÷ メルカトル）」を枚数・画素・バイトで出す。
+- 束ねる：`pack-healpix-pmtiles.mjs --in=bake-out/hpx/dem --out=bake-out/hpx/dem-pm`（index.json の format が webp＝gzip を掛けずに格納・頭の tile type＝WebP・メタの healpix に kind／encoding）。
+- 目で確かめる：`hpx-elev-preview.mjs --dem --in bake-out/hpx/dem --order 9 --bbox …`（段彩＋陰影）。
+- 読む側（未着手）：地形＝`dem-src.ts` の 4 つの口（cell・height・covers・heightSync）を持つ源をこの束で作る。陰影（hillshade）はメルカトルのタイルを貼る作り＝面のタイルを貼る道が要る。
+- 未決：北緯 62° より北・南極（元が z5 まで）をどう埋めるか。
+
 ## 4. 轍
 
 - 面の縁・隅ちょうどの点（例：経度 90°・緯度 0°）は、どちらのセルに入るかが丸めで決まる＝healpy と 1 つ隣になる事がある（どちらも正しい）。検定の基準値からは外してある。
