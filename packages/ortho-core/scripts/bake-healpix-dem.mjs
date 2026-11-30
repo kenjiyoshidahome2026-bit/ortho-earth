@@ -10,11 +10,14 @@
 // 目安（タイル幅 512）：1 画素＝58.6°/(512·2^order)。order 9＝0.000224°（赤道で約 25 m＝NASADEM の 30 m 相当）。メルカトル z12・512 px は赤道で 19 m・緯度 60° で 9.6 m。
 // 出力：<out>/Norder{k}/Dir{d}/Npix{n}.webp（可逆の WebP・RGB＝mapbox の符号化・無い所は透明・列＝面の ix・行＝面の iy）＋ index.json（段ごとの枚数と大きさ・読んだ元のタイルの枚数と大きさ）。
 //   元に 1 枚も当たらないタイル（海・元の範囲の外）は書かない。束ねるのは pack-healpix-pmtiles.mjs（--in=<out>）。
+// 途中で止まっても続きから（全球＝数時間）：済んだ枝を <out>/branches.jsonl に 1 行ずつ足す。同じ --out で走らせ直すと、済んだ枝は焼かずに
+//   枝の頭を WebP から読んで親へ渡す（枝の頭は止めなくても 1 m に丸めた値を親へ渡す＝走らせ直しても結果は同じ）。設定が違う日誌は拒む（--fresh で捨てて最初から）。
+//   タイルは一時名に書いてから名前を替える＝書きかけのファイルは残らない。枝が落ちたら 3 回まで焼き直し、それでもだめなら止まる（日誌は残る）。
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
+import { Worker, isMainThread, parentPort, workerData, threadId } from "node:worker_threads";
 import sharp from "sharp";   // 画像の読み書き（WebP）。repo の node_modules に在る物（apps/gishub-jp の依存）を借りる＝焼き手だけが使う
 import { hpxCount, hpxPath, hpxBoundary } from "../src/healpix.ts";
 import { hpxTilePoints } from "../src/elevation/healpixbake.ts";
@@ -50,10 +53,12 @@ async function touchesSource(pm, k, n, zoom) {
 async function writeTile(k, n, h) {   // h＝Float32（NaN＝無効）→ WebP。戻り＝バイト数（全部無効＝0＝書かない）
 	const rgba = encodeMapboxRGBA(h, CFG.step); if (!rgba) return 0;
 	const buf = await sharp(Buffer.from(rgba.buffer), { raw: { width: W, height: W, channels: 4 } }).webp({ lossless: true, effort: CFG.effort }).toBuffer();
-	const file = path.join(CFG.out, hpxPath(k, n, "webp"));
-	fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, buf);
+	const file = path.join(CFG.out, hpxPath(k, n, "webp")), tmp = `${file}.${process.pid}.${threadId}.tmp`;
+	fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(tmp, buf); fs.renameSync(tmp, file);
 	return buf.length;
 }
+/** 標高を書いた時と同じ刻みに丸める（枝の頭＝親へ渡す値を、走らせ直しで WebP から読んだ値と揃える） */
+const roundStep = h => { for (let i = 0; i < h.length; i++) { const v = h[i]; if (v === v) h[i] = Math.round(v / CFG.step) * CFG.step; } return h; };
 
 if (!isMainThread) {
 	// ── 働き手：枝 1 本（order＝branch の 1 枚の下）を深さ優先で焼き、枝の頭のタイルを返す ──
@@ -91,7 +96,8 @@ if (!isMainThread) {
 	}
 	parentPort.on("message", async ({ id, k, n }) => {
 		try {
-			const written = [], top = await bake(k, n, written), src = [...used]; used.clear();
+			used.clear();
+			const written = [], h = await bake(k, n, written), top = h && written.some(r => r[0] === k && r[1] === n) ? roundStep(h) : null, src = [...used]; used.clear();
 			parentPort.postMessage({ id, top, written, src, net: pm.stats() }, top ? [top.buffer] : []);
 		} catch (e) { parentPort.postMessage({ id, error: String(e?.stack ?? e) }); }
 	});
@@ -105,26 +111,62 @@ if (!isMainThread) {
 	fs.mkdirSync(CFG.out, { recursive: true });
 	console.log(`[hpx-dem] ${CFG.src}（z${pm.header.minZoom}〜${pm.header.maxZoom}・${pm.header.addressed} 枚）の z${zoom} → Norder ${CFG.min}..${CFG.max}・タイル ${W}px・働き手 ${CFG.jobs}・枝の段 ${B}${CFG.box ? `・箱 ${CFG.box.join(",")}` : ""} → ${path.relative(ROOT, CFG.out)}`);
 
+	// 日誌（済んだ枝）：1 行目＝設定・2 行目から枝ごと {n, top, w:[[k,n,bytes]…], s:[["x,y",長さ]…]}。最後の行が書きかけなら捨てる
+	const JOURNAL = path.join(CFG.out, "branches.jsonl"), conf = { src: CFG.src, zoom, max: CFG.max, min: CFG.min, W, T, box: CFG.box, step: CFG.step, B };
+	const doneBranch = new Map();   // n → { top, w, s }
+	const srcUsed = new Map(), written = [];
+	if (process.argv.includes("--fresh") && fs.existsSync(JOURNAL)) fs.rmSync(JOURNAL);
+	if (fs.existsSync(JOURNAL)) {
+		const lines = fs.readFileSync(JOURNAL, "utf8").split("\n").filter(Boolean);
+		const head = JSON.parse(lines[0] ?? "null");
+		if (JSON.stringify(head) !== JSON.stringify(conf)) { console.error(`[hpx-dem] ${JOURNAL} の設定が今と違う（${lines[0]}）。最初から焼くなら --fresh`); process.exit(1); }
+		for (const line of lines.slice(1)) { let r; try { r = JSON.parse(line); } catch { continue; } doneBranch.set(r.n, r); }
+		for (const r of doneBranch.values()) { for (const w of r.w) written.push(w); for (const [key, l] of r.s) srcUsed.set(key, l); }
+		console.log(`[hpx-dem] 続きから：済んだ枝 ${doneBranch.size} 本・${written.length} 枚`);
+	} else fs.writeFileSync(JOURNAL, JSON.stringify(conf) + "\n");
+	const journal = fs.openSync(JOURNAL, "a");
+	async function readHead(n) {   // 済んだ枝の頭（WebP）→ 標高。無い＝焼き直す
+		const file = path.join(CFG.out, hpxPath(B, n, "webp"));
+		if (!fs.existsSync(file)) return undefined;
+		const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+		if (info.width !== W || info.height !== W) return undefined;
+		return decodeMapboxRGBA(data);
+	}
+
 	// 働き手の輪
 	const idle = [], queue = [], waiting = new Map(); let seq = 0, done = 0, net = { fetched: 0, requests: 0 };
-	const srcUsed = new Map(), written = [];
 	const pump = () => { while (idle.length && queue.length) { const w = idle.pop(), job = queue.shift(); w.postMessage(job); } };
 	const workers = Array.from({ length: CFG.jobs }, () => {
 		const w = new Worker(new URL(import.meta.url), { workerData: { cfg: CFG, zoom } }); let last = { fetched: 0, requests: 0 };
 		w.on("message", m => {
 			if (m.ready) { idle.push(w); pump(); return; }
 			const p = waiting.get(m.id); waiting.delete(m.id);
+			net.fetched += m.net?.fetched - last.fetched || 0; net.requests += m.net?.requests - last.requests || 0; if (m.net) last = m.net;
+			idle.push(w); pump();
 			if (m.error) { p.ng(new Error(m.error)); return; }
 			for (const [o, l] of m.src) srcUsed.set(o, l);
 			for (const r of m.written) written.push(r);
-			net.fetched += m.net.fetched - last.fetched; net.requests += m.net.requests - last.requests; last = m.net;
-			if (++done % 16 === 0) process.stdout.write(`\r  枝 ${done} 本・${written.length} 枚・${((Date.now() - t0) / 1000).toFixed(0)} 秒   `);
-			idle.push(w); pump(); p.ok(m.top);
+			fs.writeSync(journal, JSON.stringify({ n: p.n, top: m.top ? 1 : 0, w: m.written, s: m.src }) + "\n");
+			if (++done % 64 === 0) {
+				const sec = (Date.now() - t0) / 1000, gb = written.reduce((s, r) => s + r[2], 0) / 1e9;
+				console.log(`  枝 ${done} 本（済み ${doneBranch.size}）・${written.length} 枚・${gb.toFixed(2)} GB・${sec.toFixed(0)} 秒・Range ${(net.fetched / 1e9).toFixed(2)} GB・${new Date().toISOString()}`);
+			}
+			p.ok(m.top);
 		});
 		w.on("error", e => { console.error(e); process.exit(1); });
 		return w;
 	});
-	const runBranch = (k, n) => new Promise((ok, ng) => { const id = ++seq; waiting.set(id, { ok, ng }); queue.push({ id, k, n }); pump(); });
+	const runOnce = (k, n) => new Promise((ok, ng) => { const id = ++seq; waiting.set(id, { ok, ng, n }); queue.push({ id, k, n }); pump(); });
+	async function runBranch(k, n) {
+		const r = doneBranch.get(n);
+		if (r) { if (!r.top) return null; const h = await readHead(n); if (h) return h; console.log(`  枝 ${k}/${n} の頭が無い＝焼き直す`); }
+		for (let i = 1; ; i++) {
+			try { return await runOnce(k, n); } catch (e) {
+				if (i >= 3) { console.error(`[hpx-dem] 枝 ${k}/${n} が 3 回落ちた。同じ --out で走らせ直すと続きから：\n${e.message}`); process.exit(1); }
+				console.log(`  枝 ${k}/${n} が落ちた（${i} 回目）＝焼き直す：${e.message.split("\n")[0]}`);
+			}
+		}
+	}
 
 	async function bake(k, n) {
 		if (!(await touchesSource(pm, k, n, zoom))) return null;
@@ -139,6 +181,7 @@ if (!isMainThread) {
 	const top = Math.min(CFG.min, B);
 	for (let n = 0; n < hpxCount(top); n++) await bake(top, n);
 	await Promise.all(workers.map(w => w.terminate()));
+	fs.closeSync(journal);
 
 	// 目録
 	const orders = {}; let bytes = 0;

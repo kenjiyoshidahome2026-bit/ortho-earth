@@ -4,14 +4,14 @@ import fs from "node:fs";
 import zlib from "node:zlib";
 import { deserializeDirectory, zxyToTileId } from "../../../geopbf/src/convert/pmtiles.ts";
 
-export async function openPMTiles(src, { retries = 4 } = {}) {
+export async function openPMTiles(src, { retries = 6, timeoutMs = 120_000 } = {}) {
 	const remote = /^https?:\/\//.test(src), fd = remote ? null : fs.openSync(src, "r");
 	let fetched = 0, requests = 0;
 	async function readAt(off, len) {
 		if (!remote) { const b = Buffer.alloc(len); let got = 0; while (got < len) { const n = fs.readSync(fd, b, got, len - got, off + got); if (!n) throw new Error("短い読み"); got += n; } return b; }
 		for (let i = 0; ; i++) {
 			try {
-				const res = await fetch(src, { headers: { Range: `bytes=${off}-${off + len - 1}` } });
+				const res = await fetch(src, { headers: { Range: `bytes=${off}-${off + len - 1}` }, signal: AbortSignal.timeout(timeoutMs) });   // つながったまま返らない接続で止まらない
 				if (res.status !== 206) throw new Error(`HTTP ${res.status}`);
 				const b = Buffer.from(await res.arrayBuffer());
 				if (b.length !== len) throw new Error(`長さ ${b.length}（${len} のはず）`);

@@ -44,8 +44,9 @@ const made = []; let seed = 12345; const rnd = () => (seed = (seed * 1103515245 
 // 流し書き（2026-11-29・全球）：面 1 つが十数 GB になると、全部を記憶に載せる書き手（geopbf の writePMTiles）は 40 GB を使い、Node の writeFileSync は 2 GB を超える塊を書けない。
 //   → タイルを番号（Hilbert）の順に 1 束ずつ読んで gzip し、仮のファイルへ足していく。索引は最後に組み、頭（ヘッダ・索引・メタ）＋仮のファイルの中身、の順に書き出す。形は writePMTiles と同じ PMTiles v3。
 const gz = u8 => new Promise((ok, ng) => zlib.gzip(u8, (e, b) => e ? ng(e) : ok(b)));
-// 画像のタイル（標高の EqualTiles＝index.json の format が webp／png・bake-healpix-dem.mjs）は、もう縮めてある＝gzip を掛けずにそのまま格納する（頭の tile compression＝none・tile type＝画像）
-const RASTER = { png: 2, jpg: 3, jpeg: 3, webp: 4 }[idx.format] ?? 0, tileGz = RASTER ? async u8 => u8 : gz, tileUngz = RASTER ? b => b : b => zlib.gunzipSync(b);
+// 画像のタイル（標高の EqualTiles＝index.json の format が webp／png・bake-healpix-dem.mjs）と、親との差の標高（format hpxd＝deflate-raw 済み・encode-healpix-demdiff.mjs）は、
+// もう縮めてある＝gzip を掛けずにそのまま格納する（頭の tile compression＝none・tile type＝画像／hpxd は unknown＝0）
+const RTYPE = { png: 2, jpg: 3, jpeg: 3, webp: 4, hpxd: 0 }[idx.format], RASTER = RTYPE !== undefined, tileGz = RASTER ? async u8 => u8 : gz, tileUngz = RASTER ? b => b : b => zlib.gunzipSync(b);
 const u64 = (dv, o, v) => dv.setBigUint64(o, BigInt(v), true);
 async function dirs(entries) {   // → { root, leaves }（root は 16 KB − 頭 に収める・収まらなければ葉に分ける）
 	const ROOT_MAX = 16384 - 127, rootOnly = await gz(serializeDirectory(entries));
@@ -85,7 +86,7 @@ for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 		// ★メルカトルではない：z＝Norder・x＝面の中の ix・y＝面の中の iy（北西向きに増える＝y を反転しない）。タイルの中の座標は面の (x, y)・y が上向き（docs/design/healpix.md §1・§5）
 		healpix: RASTER
 			// 画像＝列が ix・行が iy（行 0 が iy の小さい側＝標高の altpbf タイルと同じ向き）。kind／encoding は index.json から（標高＝raster-dem・mapbox）
-			? { scheme: "healpix-face", face, z: "Norder", x: "ix", y: "iy", width: idx.width ?? 512, col: "ix", row: "iy", ...(idx.kind ? { kind: idx.kind } : {}), ...(idx.encoding ? { encoding: idx.encoding } : {}) }
+			? { scheme: "healpix-face", face, z: "Norder", x: "ix", y: "iy", width: idx.width ?? 512, col: "ix", row: "iy", ...(idx.kind ? { kind: idx.kind } : {}), ...(idx.encoding ? { encoding: idx.encoding } : {}), ...(idx.tol != null ? { tol: idx.tol } : {}) }
 			: { scheme: "healpix-face", face, z: "Norder", x: "ix", y: "iy", extent: idx.extent ?? 4096, tileY: "up" },
 	};
 	const file = `face${face}.pmtiles`, dataTmp = path.join(OUT, file + ".data"), dfd = fs.openSync(dataTmp, "w");
@@ -111,7 +112,7 @@ for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 	header.set([0x50, 0x4d, 0x54, 0x69, 0x6c, 0x65, 0x73], 0); header[7] = 3;
 	u64(dv, 8, rootOff); u64(dv, 16, root.length); u64(dv, 24, metaOff); u64(dv, 32, metaBytes.length); u64(dv, 40, leafOff); u64(dv, 48, leaves.length); u64(dv, 56, dataOff); u64(dv, 64, dataLen);
 	u64(dv, 72, list.length); u64(dv, 80, entries.length); u64(dv, 88, contents);
-	header[96] = 1; header[97] = 2; header[98] = RASTER ? 1 : 2; header[99] = RASTER || 1; header[100] = zmin; header[101] = zmax;
+	header[96] = 1; header[97] = 2; header[98] = RASTER ? 1 : 2; header[99] = RASTER ? RTYPE : 1; header[100] = zmin; header[101] = zmax;
 	const e7 = v => Math.round(v * 1e7);
 	dv.setInt32(102, e7(bounds[0]), true); dv.setInt32(106, e7(bounds[1]), true); dv.setInt32(110, e7(bounds[2]), true); dv.setInt32(114, e7(bounds[3]), true);
 	header[118] = zmin; dv.setInt32(119, e7((bounds[0] + bounds[2]) / 2), true); dv.setInt32(123, e7((bounds[1] + bounds[3]) / 2), true);
@@ -134,5 +135,5 @@ for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 	}
 }
 const bytes = made.reduce((s, m) => s + m.bytes, 0);
-fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: idx.source, layers: idx.layers, minOrder: idx.minOrder, maxOrder: idx.maxOrder, extent: idx.extent, ...(RASTER ? { kind: idx.kind, format: idx.format, encoding: idx.encoding, width: idx.width, step: idx.step, box: idx.box ?? undefined, from: idx.from } : {}), faces: made, tiles: idx.tiles.length, bytes }) + "\n");
+fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: idx.source, layers: idx.layers, minOrder: idx.minOrder, maxOrder: idx.maxOrder, extent: idx.extent, ...(RASTER ? { kind: idx.kind, format: idx.format, encoding: idx.encoding, width: idx.width, step: idx.step, tol: idx.tol, box: idx.box ?? undefined, from: idx.from } : {}), faces: made, tiles: idx.tiles.length, bytes }) + "\n");
 console.log(`[hpx-pm] ${made.length} 個・${(bytes / 1e6).toFixed(1)} MB（元 ${((idx.bytes ?? 0) / 1e6).toFixed(1)} MB・${idx.tiles.length} 枚）・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
