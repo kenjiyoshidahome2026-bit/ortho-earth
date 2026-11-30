@@ -463,12 +463,27 @@ fn elevQ(ll: vec2f) -> f32 {
 	let gf = gc - gi;
 	let st = win.zw / N;
 	let b0 = win.xy + gi * st;
-	let h00 = elev(b0);
-	let h10 = elev(b0 + vec2f(st.x, 0.0));
-	let h01 = elev(b0 + vec2f(0.0, st.y));
-	let h11 = elev(b0 + st);
-	if (gf.x + gf.y < 1.0) { return h00 + gf.x * (h10 - h00) + gf.y * (h01 - h00); }
-	return h11 + (1.0 - gf.x) * (h01 - h11) + (1.0 - gf.y) * (h10 - h11);
+	// 三角形の 3 頂点だけ引く（4 隅のうち、点が乗っている側の三角形に無い 1 隅は式に出ない）＝標本 4→3・値は同じ
+	let lo = gf.x + gf.y < 1.0;
+	let pc = b0 + select(st, vec2f(0.0), lo);   // 直角の頂点＝下の三角形は h00・上の三角形は h11
+	let p1 = b0 + vec2f(st.x, 0.0);
+	let p2 = b0 + vec2f(0.0, st.y);
+	var hc = 0.0; var h10 = 0.0; var h01 = 0.0;
+	// 近景・足元の層が無く（外来 DEM の地形など）、点が主窓の縁の帯から格子 1 升より内側＝3 頂点とも主アトラスの値そのもの（elev の速い道と同じ値）。
+	// 層と帯の判定を 1 頂点 1 回にする（2026-11-30・M1：1 標本にしても elev を 4 回呼ぶ分が残った＝線 1 頂点で elevQ 5 回・建物の全頂点で 1 回）
+	let dm = min(min(ll.x - F.elevBounds.x, F.elevBounds.x + F.elevBounds.z - ll.x), min(ll.y - F.elevBounds.y, F.elevBounds.y + F.elevBounds.w - ll.y));
+	if (F.nearP.x < 0.5 && F.elevP.y > 0.5 && dm >= max(F.elevP.z, 0.0) + max(st.x, st.y)) {
+		hc = textureSampleLevel(elevTex, elevSamp, (pc - F.elevBounds.xy) / F.elevBounds.zw, 0.0).r;
+		h10 = textureSampleLevel(elevTex, elevSamp, (p1 - F.elevBounds.xy) / F.elevBounds.zw, 0.0).r;
+		h01 = textureSampleLevel(elevTex, elevSamp, (p2 - F.elevBounds.xy) / F.elevBounds.zw, 0.0).r;
+	} else { hc = elev(pc); h10 = elev(p1); h01 = elev(p2); }
+	if (lo) { return hc + gf.x * (h10 - hc) + gf.y * (h01 - hc); }
+	return hc + (1.0 - gf.x) * (h01 - hc) + (1.0 - gf.y) * (h10 - hc);
+}
+// 線の深度の余白が引く端点の標高：位置に使った値（elevL）が elevQ そのもの（F.fineP.z＝0・既定）なら、それを使い回す＝同じ点を 2 度引かない
+fn elevQr(ll: vec2f, prev: f32) -> f32 {
+	if (F.fineP.z < 0.5) { return prev; }
+	return elevQ(ll);
 }
 // 線・overlay 塗りの標高の軽い版（F.fineP.z＝?lineelev・2026-11-07）：1＝elevQ と同じ格子量子化だが 4 隅を elev1（主アトラス 1 標本）で引く＝標本 16→4、
 // 2＝elev1 そのまま＝標本 1（格子に乗らない＝線が地形の三角形の間で浮き沈みし得る）。0＝elevQ（従来）。
@@ -524,7 +539,7 @@ export function elevCheapWgslN(code: string): number { return (code.match(ELEV_C
 // 絵は崩れる＝計測だけに使う。noelev＝頂点の標高を引かない・nolift＝深度の余白（標高 3 標本）を抜く・nogw＝四隅の地面の深さ（lineGroundW）を端点の深さに・
 // nojoin＝端と継ぎの形を丸に倒す・none＝全頂点を画面の外へ（描かない＝頂点を運ぶだけの費用）。線の頂点シェーダを持たないモジュールはそのまま
 const LINE_DBG: Record<string, [string, string][]> = {
-	noelev: [["(elevL(la1) + liftP)", "(liftP)"], ["(elevL(la2) + liftP)", "(liftP)"]],
+	noelev: [["(elA + liftP)", "(liftP)"], ["(elB + liftP)", "(liftP)"]],
 	nolift: [["\tif (liftZ > 0.0) {\n", "\tif (false) {\n"]],
 	nogw: [["let wz = select(lineGroundW(relDb, la2, db, cdb, posS - toScreen(cdb)), lineGroundW(relDa, la1, da, cda, posS - toScreen(cda)), corner.x < 0.5);", "let wz = select(cdb.w, cda.w, corner.x < 0.5);"]],
 	nojoin: [["\tif (P.lx.z > 0.5) {\n\t\tlet hp = hw0 * F.params.w;", "\tif (false) {\n\t\tlet hp = hw0 * F.params.w;"]],
@@ -739,8 +754,9 @@ fn lineEnd(d0in: vec2f, sj: vec2f, d1in: vec2f, hp: f32, start: bool, link: u32)
 	let dfb = 1.0 - smoothstep(F.params.y * 0.8, F.params.y * 2.0, distance(F.eye, db));
 	// p0.y＜0＝深度だけのリフト（基図・利用者の vector の層＝gl LINE_MAIN と同式・2026-11-11「チルトを深くすると、基図と建物がズレる？」）：位置は地面のまま
 	let liftP = max(P.p0.y, 0.0); let liftZ = abs(P.p0.y);
-	let ha = (elevL(la1) + liftP) * F.elevP.x * dfa;   // 案A（F.fineP.z＝?lineelev で軽い版）
-	let hb = (elevL(la2) + liftP) * F.elevP.x * dfb;
+	let elA = elevL(la1); let elB = elevL(la2);   // 下の深度の余白でも使う（elevQr）
+	let ha = (elA + liftP) * F.elevP.x * dfa;   // 案A（F.fineP.z＝?lineelev で軽い版）
+	let hb = (elB + liftP) * F.elevP.x * dfb;
 	let relWa = rela + ha * liftDir(la1, da); let relWb = relb + hb * liftDir(la2, db);   // 楕円体＝測地法線
 	let wa = F.originPt + relWa; let wb = F.originPt + relWb;
 	let ca = F.clipT + F.mvp * vec4f(relWa, 0.0);
@@ -790,7 +806,7 @@ fn lineEnd(d0in: vec2f, sj: vec2f, d1in: vec2f, hp: f32, start: bool, link: u32)
 		// 標本 12×3 が足され、2026-11-07 Mali 実機で #997 公開後に基図 59 枚の最初の描画が 3.9 秒の GPU 待ちに戻った（bldrange=1.5 でも）。
 		// 深度の余白は数 m 単位の話＝格子量子化（elevQ）でなく 1 標本でも縁の波打ちは抑えられる。?elevcheap=0 で従来（全機種の既定）
 		var ga = 0.0; var gb = 0.0; var gm = 0.0;
-		if (F.ellP.z > 0.5) { ga = elev1(la1); gb = elev1(la2); gm = elev1((la1 + la2) * 0.5); } else { ga = elevQ(la1); gb = elevQ(la2); gm = elevQ((la1 + la2) * 0.5); }
+		if (F.ellP.z > 0.5) { ga = elev1(la1); gb = elev1(la2); gm = elev1((la1 + la2) * 0.5); } else { ga = elevQr(la1, elA); gb = elevQr(la2, elB); gm = elevQ((la1 + la2) * 0.5); }
 		let dz = 2.0 * liftZ - liftP + max(0.0, gm - 0.5 * (ga + gb));   // 地面から 2|lift|＋たるみ（位置のリフトの分は差し引く＝基図の深度は従来と同じ高さ）
 		relDa = relWa + (dz * F.elevP.x * dfa) * liftDir(la1, da); relDb = relWb + (dz * F.elevP.x * dfb) * liftDir(la2, db);
 		cda = F.clipT + F.mvp * vec4f(relDa, 0.0); cdb = F.clipT + F.mvp * vec4f(relDb, 0.0);
