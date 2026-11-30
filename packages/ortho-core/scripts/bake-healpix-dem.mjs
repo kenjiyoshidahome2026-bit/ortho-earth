@@ -6,7 +6,7 @@
 // 使い方（repo の根から）:
 //   node packages/ortho-core/scripts/bake-healpix-dem.mjs --src=https://data.source.coop/smartmaps/gel/gel.pmtiles --box=128,30,146,46      # 日本域の試し焼き（Range で要る分だけ読む）
 //   node packages/ortho-core/scripts/bake-healpix-dem.mjs --src=/path/to/gel.pmtiles                                                        # 全球（手元に落としたファイルから）
-//   … --order=9 --min-order=2 --zoom=12 --tile=512 --jobs=12 --out=bake-out/hpx/dem --step=1 --effort=4
+//   … --order=9 --min-order=2 --zoom=12 --tile=512 --jobs=12 --spread=12 --out=bake-out/hpx/dem --step=1 --effort=4
 // 目安（タイル幅 512）：1 画素＝58.6°/(512·2^order)。order 9＝0.000224°（赤道で約 25 m＝NASADEM の 30 m 相当）。メルカトル z12・512 px は赤道で 19 m・緯度 60° で 9.6 m。
 // 出力：<out>/Norder{k}/Dir{d}/Npix{n}.webp（可逆の WebP・RGB＝mapbox の符号化・無い所は透明・列＝面の ix・行＝面の iy）＋ index.json（段ごとの枚数と大きさ・読んだ元のタイルの枚数と大きさ）。
 //   元に 1 枚も当たらないタイル（海・元の範囲の外）は書かない。束ねるのは pack-healpix-pmtiles.mjs（--in=<out>）。
@@ -177,9 +177,10 @@ if (!isMainThread) {
 		if (k >= CFG.min) { const bytes = await writeTile(k, n, h); if (!bytes) return null; written.push([k, n, bytes]); }
 		return h;
 	}
-	// 面ごとに順に（段 0 の 12 枚を同時に開くと、枝の頭のタイルを抱えすぎる）
-	const top = Math.min(CFG.min, B);
-	for (let n = 0; n < hpxCount(top); n++) await bake(top, n);
+	// 頭の段のタイルを --spread 枚ずつ同時に（1 枚ずつだと、その下の枝が終わり際に細って働き手が手待ちになる＝2026-12-01 の全球で 14→28 本にしても速くならなかった。
+	// 全部を同時に開くと枝の頭のタイル（1 枚 W²·4 バイト）を抱えすぎる。既定＝働き手の数）
+	const top = Math.min(CFG.min, B), spread = Math.max(1, +opt("spread", CFG.jobs));
+	{ let next = 0; const N = hpxCount(top); await Promise.all(Array.from({ length: Math.min(spread, N) }, async () => { while (next < N) await bake(top, next++); })); }
 	await Promise.all(workers.map(w => w.terminate()));
 	fs.closeSync(journal);
 
