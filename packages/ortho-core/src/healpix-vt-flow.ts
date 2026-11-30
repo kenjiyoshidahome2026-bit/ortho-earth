@@ -42,6 +42,9 @@ export interface HpxVtFlowOptions {
 	concurrency?: number;
 	/** 持っておく組み立て済みタイルの上限（出している分は数えずに残す） */
 	cacheMax?: number;
+	/** 持っておく組み立て済みタイルの上限（MB・幾何の実バイト。出している分は数えずに残す。既定 96）。
+	 *  枚数だけで縛ると、都心の Norder 12（1 枚で数 MB）を 256 枚＋建物の取り足し 256 枚まで main に持ち続けた＝パンするほどメモリが膨らむ（本人 2026-11-30「メモリーの食い過ぎ」） */
+	cacheMB?: number;
 	/** 結合の間隔（ms）。届くたびに結合し直さない */
 	mergeWait?: number;
 	/** この段より粗い視点（zoom − 3 の四捨五入が目録の minOrder − coarseSlack 未満）では何も出さない */
@@ -62,7 +65,7 @@ export interface HpxVtFlowInfo { shown: number; wanted: number; pending: number;
 export interface HpxVtFlow {
 	/** 視点が変わったら呼ぶ（間引きは呼び手） */
 	update(cam: CameraPose, W: number, H: number): void;
-	stats(): HpxVtFlowInfo & { bldFill: number; cached: number; fetching: number; fetched: number; aborted: number; merges: number; tiles: HpxTile[] };
+	stats(): HpxVtFlowInfo & { bldFill: number; cached: number; /** 持っている組み立て済みタイルの幾何（MB・下敷きと建物の取り足しも） */ cachedMB: number; fetching: number; fetched: number; aborted: number; merges: number; tiles: HpxTile[] };
 	destroy(): void;
 }
 
@@ -74,7 +77,7 @@ export function hpxOverlap(a: HpxTile, b: HpxTile): boolean {
 
 interface Entry { t: HpxTile; p: TilePayload | null }   // p＝null は「空のタイル」（取りに行った結果、無かった）
 
-export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {} }: HpxVtFlowOptions): HpxVtFlow {
+export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {} }: HpxVtFlowOptions): HpxVtFlow {
 	let index: HpxVtIndex | null = null, faces: Set<number> | null = null, dead = false;
 	let pose: { cam: CameraPose; W: number; H: number } | null = null;
 	let want: HpxTile[] = [], shown: HpxTile[] = [], sticky = new Set<number>(), center: [number, number] = [0, 0];
@@ -172,6 +175,14 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		}
 	}
 
+	const bytesOf = (store: Map<number, Entry>): number => { let b = 0; for (const e of store.values()) b += e.p?.bytes ?? 0; return b; };
+	/** 持ちすぎを捨てる：古い順に、枚数（cacheMax）とバイト（mb）のどちらかを越えている間。hold（出している・取っている分）は残す */
+	function trim(store: Map<number, Entry>, hold: Set<number>, mb: number): void {
+		if (store.size <= hold.size) return;
+		let over = bytesOf(store) - mb * 1048576;
+		if (over <= 0 && store.size <= cacheMax) return;
+		for (const [id, e] of store) { if (over <= 0 && store.size <= cacheMax) break; if (hold.has(id)) continue; store.delete(id); over -= e.p?.bytes ?? 0; }
+	}
 	/** 出す集合を決め直し、変わっていれば結合を予約する */
 	function settle(): void {
 		const pending = want.filter(t => !ready(t));
@@ -180,14 +191,11 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		for (const t of next) touch(hpxId(t.order, t.npix));
 		shown = next;
 		// 持ちすぎを捨てる（出している分と取得中の欲しい分は残す）
-		if (cache.size > cacheMax) {
-			const hold = new Set([...shown, ...want].map(t => hpxId(t.order, t.npix)));
-			for (const id of cache.keys()) { if (cache.size <= cacheMax) break; if (!hold.has(id)) cache.delete(id); }
-		}
+		trim(cache, new Set([...shown, ...want].map(t => hpxId(t.order, t.npix))), cacheMB * 0.6);
 		// 取り足しの建物：親が出ている物だけ（親が細かい段に替わったら、その段の建物が出る）
 		const shownIds = new Set(shown.map(t => hpxId(t.order, t.npix)));
 		bshown = extra.filter(t => bcache.has(-1 - hpxId(t.order, t.npix)) && shownIds.has(hpxId(t.order - 1, t.npix >> 2)));
-		if (bcache.size > cacheMax) { const hold = new Set(extra.map(t => -1 - hpxId(t.order, t.npix))); for (const id of bcache.keys()) { if (bcache.size <= cacheMax) break; if (!hold.has(id)) bcache.delete(id); } }
+		trim(bcache, new Set(extra.map(t => -1 - hpxId(t.order, t.npix))), cacheMB * 0.4);
 		if (ucache.size > 96) { const hold = new Set([...under, ...underOf(shown)].map(uid)); for (const id of ucache.keys()) { if (ucache.size <= 96) break; if (!hold.has(id)) ucache.delete(id); } }
 		const key = shown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|b" + bshown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|" + underOf(shown).map(uid).filter(id => ucache.has(id)).sort((a, b) => a - b).join(",");
 		if (key === lastKey) return;
@@ -212,7 +220,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 
 	return {
 		update,
-		stats: () => ({ ...info(), bldFill: bshown.length, cached: cache.size, fetching: inflight.size, fetched, aborted, merges, tiles: shown.slice() }),
+		stats: () => ({ ...info(), bldFill: bshown.length, cached: cache.size, cachedMB: +((bytesOf(cache) + bytesOf(bcache) + bytesOf(ucache)) / 1048576).toFixed(3), fetching: inflight.size, fetched, aborted, merges, tiles: shown.slice() }),
 		destroy() { dead = true; for (const ac of inflight.values()) ac.abort(); inflight.clear(); cache.clear(); bcache.clear(); for (const ac of uinflight.values()) ac.abort(); uinflight.clear(); ucache.clear(); if (mergeT) clearTimeout(mergeT); mergeT = 0; },
 	};
 }
