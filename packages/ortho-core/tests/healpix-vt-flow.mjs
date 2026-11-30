@@ -340,27 +340,32 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	const a = await run(Infinity), b = await run(1.0);
 	ok(a.no === 0 && b.no > 0 && b.only <= a.only, `建物を描くタイル：限らない＝外す 0 枚・1.0＝${b.no} 枚を外す（取り足し ${a.only} → ${b.only}）`);
 }
+// 待ちは「条件が成り立つまで」で測る（決め打ちの sleep は、検定を並べて走らせる CI で外れた＝2026-11-30 main の test が赤）
+const until = async (cond, ms = 8000) => { const t0 = Date.now(); while (!cond()) { if (Date.now() - t0 > ms) return false; await sleep(5); } return true; };
 // ── 取得の失敗：空のまま固めない。少し後に取り直して、穴を埋める（2026-11-30 配信が止まった間に開いた頁の穴）──
 {
 	const src = fakeSource(); src.openAll();
 	const good = src.tile; let down = true, errs = 0;
 	src.tile = (o, n, sig) => down ? (src.log.push({ order: o, npix: n }), Promise.reject(new Error("429"))) : good(o, n, sig);
-	const flow = createHpxVtFlow({ source: src, concurrency: 1e6, mergeWait: 5, retryMs: [40, 80], onError: () => errs++, onScene: () => {} });
-	flow.update(camAt(15), W, H); await sleep(5); flow.update(camAt(15), W, H); await sleep(15);
+	const flow = createHpxVtFlow({ source: src, concurrency: 1e6, mergeWait: 5, retryMs: [2500, 2500], onError: () => errs++, onScene: () => {} });
+	flow.update(camAt(15), W, H); await until(() => flow.stats().wanted > 0 || errs > 0, 500); flow.update(camAt(15), W, H);
+	await until(() => errs > 0 && errs === flow.stats().wanted);
 	const st0 = flow.stats(), n0 = src.log.length;
-	ok(errs > 0 && st0.pending === 0 && n0 === errs, `全部失敗：その場は空として持つ（失敗 ${errs} 件・待ち 0）`);
-	flow.update(camAt(15), W, H); await sleep(10);
+	ok(errs > 9 && st0.pending === 0 && n0 === errs, `全部失敗：その場は空として持つ（失敗 ${errs} 件・待ち 0）`);
+	flow.update(camAt(15), W, H); await sleep(20);
 	ok(src.log.length === n0, "待ちの間は同じ視点で取り直し続けない");
-	down = false; await sleep(80);
+	down = false;
+	const filled = await until(() => { const st = flow.stats(); return st.pending === 0 && st.shown === st.wanted && src.log.length > n0; });
 	const st1 = flow.stats();
-	ok(src.log.length > n0 && st1.pending === 0 && st1.shown === st1.wanted && st1.shown > 9, `待ちの後に取り直して全部出る（${st1.shown}/${st1.wanted} 枚）`);
+	ok(filled && src.log.length % n0 === 0 && src.log.length <= n0 * 3 && st1.shown > 9, `待ちの後に取り直して全部出る（${st1.shown}/${st1.wanted} 枚）`);
 	flow.destroy();
 	// 止まったままなら、決めた回数で諦める（取り直し続けない）
 	const src2 = fakeSource(); let n2 = 0; src2.tile = () => (n2++, Promise.reject(new Error("429")));
-	const flow2 = createHpxVtFlow({ source: src2, concurrency: 1e6, mergeWait: 5, retryMs: [20, 20], onError: () => {}, onScene: () => {} });
-	flow2.update(camAt(15), W, H); await sleep(5); flow2.update(camAt(15), W, H); await sleep(15);
-	const first = n2; await sleep(150); const after = n2; await sleep(80);
-	ok(first > 0 && after > first && after <= first * 3 + 3 && n2 === after, `止まったまま：2 回取り直して諦める（${first} → ${after} 件・その後は増えない）`);
+	const flow2 = createHpxVtFlow({ source: src2, concurrency: 1e6, mergeWait: 5, retryMs: [30, 30], onError: () => {}, onScene: () => {} });
+	flow2.update(camAt(15), W, H); await until(() => n2 > 0, 500); flow2.update(camAt(15), W, H);
+	await until(() => n2 > 0 && n2 === flow2.stats().wanted * 3);
+	const w = flow2.stats().wanted, after = n2; await sleep(200);
+	ok(w > 9 && after === w * 3 && n2 === after, `止まったまま：2 回取り直して諦める（${w} 枚 → ${after} 件・その後は増えない）`);
 	flow2.destroy();
 }
 // ── 足しの束（緑・地名）だけ読めなかったタイル：本体は出し続け、後で取り直して差し替える（穴にしない・結合し直す）──
@@ -368,17 +373,17 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	const src = fakeSource(); src.openAll();
 	const good = src.tile; let down = true;
 	src.tile = async (o, n, sig) => { const d = await good(o, n, sig); if (down) Object.defineProperty(d, "__partial", { value: true, enumerable: false }); return d; };
-	const flow = createHpxVtFlow({ source: src, concurrency: 1e6, mergeWait: 5, retryMs: [40, 80], onScene: () => {} });
-	flow.update(camAt(15), W, H); await sleep(5); flow.update(camAt(15), W, H); await sleep(25);
+	const flow = createHpxVtFlow({ source: src, concurrency: 1e6, mergeWait: 5, retryMs: [300, 300], onScene: () => {} });
+	flow.update(camAt(15), W, H); await until(() => src.log.length > 0, 500); flow.update(camAt(15), W, H);
+	await until(() => { const st = flow.stats(); return st.wanted > 0 && st.shown === st.wanted && st.merges > 0; });
 	const st0 = flow.stats(), n0 = src.log.length;
-	ok(st0.shown === st0.wanted && st0.shown > 9, `足しが読めなくても本体は全部出る（${st0.shown}/${st0.wanted} 枚）`);
-	down = false; await sleep(30);
-	const mid = flow.stats();
-	ok(mid.shown === mid.wanted && mid.pending === 0, "取り直しの間も穴にならない");
-	await sleep(60);
+	ok(st0.shown === st0.wanted && st0.shown > 9 && n0 === st0.wanted, `足しが読めなくても本体は全部出る（${st0.shown}/${st0.wanted} 枚）`);
+	down = false; let hole = false;
+	const again = await until(() => { const st = flow.stats(); if (st.shown !== st.wanted || st.pending) hole = true; return src.log.length >= n0 * 2 && st.merges > st0.merges; });
 	const st1 = flow.stats(), n1 = src.log.length;
-	ok(n1 === n0 * 2 && st1.shown === st1.wanted && st1.merges > st0.merges, `待ちの後に 1 度ずつ取り直して結合し直す（取得 ${n0} → ${n1}・結合 ${st0.merges} → ${st1.merges}）`);
-	await sleep(120);
+	ok(!hole, "取り直しの間も穴にならない");
+	ok(again && n1 === n0 * 2 && st1.shown === st1.wanted, `待ちの後に 1 度ずつ取り直して結合し直す（取得 ${n0} → ${n1}・結合 ${st0.merges} → ${st1.merges}）`);
+	await sleep(700);
 	ok(src.log.length === n1, "揃った後は取り直さない");
 	flow.destroy();
 }
