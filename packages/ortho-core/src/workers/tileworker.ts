@@ -18,6 +18,7 @@ import type { TileGeomMessage, TileRequest, TileResponse } from "../worker-msg.t
 
 let style: Style | null = null, need: Set<string> | null = null, coverage: number[] | null = null, encoding = "mvt", drape = true, noLabels = false, bldMinZ = 14, lineSub = 0, lineSimp = 0, lineSimpMaxZ = 99;   // need＝styleが参照する source-layer 集合（未参照層は decode 省略）。coverage＝配信圏 bbox。encoding＝タイルの形式（mvt｜mlt・#88）。drape＝線の細分（地形の有無・§3.2）
 let geomPort: MessagePort | null = null;   // scene worker への直送口（init で main から）＝geometry を main に通さない（Android の main 停止＝大きな荷の受け取り・2026-11-04）
+let hpx: Promise<import("../hpxbuild.ts").HpxTileBuilder> | null = null;   // EqualTiles の組み役（hpxInit で）
 const aborts = new Map<number, AbortController>();   // id → AbortController（in-flight のみ保持）
 
 self.onmessage = async (e: MessageEvent<TileRequest>) => {
@@ -26,6 +27,24 @@ self.onmessage = async (e: MessageEvent<TileRequest>) => {
 	if (m.type === "init") { style = m.style; need = neededSourceLayers(style); coverage = m.coverage || null; encoding = m.encoding || "mvt"; drape = m.drape !== false; noLabels = !!m.noLabels; rangeCacheFlag.on = m.rangeCache !== false; geomPort = m.scenePort || null; if (m.bldMinZ != null) bldMinZ = m.bldMinZ; lineSub = m.lineSub || 0; lineSimp = m.lineSimp || 0; if (m.lineSimpMaxZ != null) lineSimpMaxZ = m.lineSimpMaxZ; setEllipsoid(!!m.ell); return; }   // ell＝buildings の世界単位（m→単位）を a 基準へ
 	if (m.type === "setStyle") { style = m.style; need = neededSourceLayers(style); if (m.encoding) encoding = m.encoding; if (m.drape != null) drape = m.drape; if (m.lineSimpMaxZ != null) lineSimpMaxZ = m.lineSimpMaxZ; return; }   // 配色テーマ生き替え＝色を焼き直す新style。以降のビルドは新styleで（coverage は据置）。setStyle で基図の置き場が替わる時は形式も一緒に来る。drape＝地形の有無が替わる時（setTerrain）
 	if (m.type === "abort") { const a = aborts.get(m.id); if (a) a.abort(); return; }
+	if (m.type === "hpxInit") { hpx = import("../hpxbuild.ts").then(h => h.createHpxBuilder(m)); hpx.catch(() => {}); return; }   // EqualTiles の組み役（読み口ごと動的 import＝使う頁だけが読む）
+	if (m.type === "hpx") {   // EqualTiles の 1 枚：取る→解く→組む。幾何は scene worker へ直送・main には原点と注記だけ
+		const ac = new AbortController(); aborts.set(m.id, ac);
+		try {
+			if (!hpx) throw new Error("hpx: not initialised");
+			const p = await (await hpx)(m.order, m.npix, m.kind, m.s, ac.signal);
+			if (ac.signal.aborted) throw new Error("aborted");
+			if (!p) { self.postMessage({ id: m.id, ok: true, empty: true, origin: [0, 0], labels: [], z: m.order + 3, bytes: 0 } satisfies TileResponse); return; }
+			const hasB = !!p.buildings, buildings = m.buildings && m.kind !== "u" ? p.buildings : null;
+			if (geomPort) {
+				geomPort.postMessage({ type: "geom", id: m.id, ops: p.dl.ops, buildings } satisfies TileGeomMessage, opBuffers(p.dl.ops, buildings) as ArrayBuffer[]);
+				self.postMessage({ id: m.id, ok: true, origin: p.origin, labels: noLabels ? [] : p.labels, z: p.z, bytes: p.bytes, hasB, direct: true } satisfies TileResponse);
+			} else self.postMessage({ id: m.id, ok: true, origin: p.origin, dl: p.dl, labels: noLabels ? [] : p.labels, buildings, z: p.z, bytes: p.bytes, hasB } satisfies TileResponse, opBuffers(p.dl.ops, buildings) as ArrayBuffer[]);
+		} catch (err) {
+			self.postMessage({ id: m.id, ok: false, error: String(err && (err as Error).message || err) } satisfies TileResponse);
+		} finally { aborts.delete(m.id); }
+		return;
+	}
 	const { id, url, z, x, y, init } = m, body = m.bytes;   // init＝{headers,credentials}・body＝addProtocol が main で取った本体（#37）⚠名前 bytes は下の try で転送量の let に使う（TDZ）
 	const ac = new AbortController();
 	aborts.set(id, ac);

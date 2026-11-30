@@ -1733,7 +1733,7 @@ function onMove() {
 // 敷かないと圏外は紙色＝l=terrain の等高線が乗ると「白い偽の陸」に見える）。z≥8・sea.minzoom(z9) ゲート共有。
 if (!style.ext) style.emptySea = "water";   // 外来 style＝空タイルに水を敷かない（誰の「水」か分からない）
 let vtdAnchorsOn = false;   // #123：vtdraw が作られてから差し込む位置を配る（それまで＝起動の途中のテーマ・生成層の再ビルドから呼ばれても何もしない＝後で宣言する束縛に触れない）
-const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, setStyle: setPipelineStyle0, setDrape: setPipelineDrape, destroy: destroyPipeline } = createPipeline({
+const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxBuild, setStyle: setPipelineStyle0, setDrape: setPipelineDrape, destroy: destroyPipeline } = createPipeline({
 	style, tileUrl: (z, x, y) => BASE_SOURCE.tileUrl(z, x, y) as string, requestDraw: requestDraw, scenePort: sceneChan.port1, onTile, ell: ELL_ON, workerFactory: hostWorker, request: requester.forTiles(),   // タイル/シーン worker もアプリの入口で・request＝transformRequest/addProtocol（#37）・tileUrl は関数で包む＝map.setStyle で基図の置き場を差し替えられる
 	encoding: () => BASE_SOURCE.encoding || "mvt",   // 基図タイルの形式（mvt｜mlt・#88）＝tileUrl と同じく関数で包む（setStyle で置き場と一緒に替わる）
 	tileQueue: !/[?&]tileq=0/.test(location.search),
@@ -4122,6 +4122,9 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 		};
 		Promise.all([import("@ortho-earth/core/healpix-vt-flow"), import("./vtops.ts")]).then(([f, v]) => {
 			const flowSink = HPX_ONLY && !/[?&]hpxsink=0/.test(location.search); let hpxMergeN = 0;
+			// 組み立ても tile worker で（EqualTiles＝置き場が URL で分かる時。?hpxwork=0＝main で組む旧の道）
+			const flowWork = flowSink && !!EQT && !/[?&]hpxwork=0/.test(location.search);
+			if (flowWork) hpxInit({ style: EQT!.style as never, baseUrl: new URL(EQT!.url, location.href).href, extraUrl: EQT!.extraUrl ? new URL(EQT!.extraUrl, location.href).href : null, li0: v.USER_LI0, underlays: EQT!.underlay ? ([] as { layers: string[] }[]).concat(EQT!.underlay).slice(0, 8).map(u => u.layers) : [] });
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({
 				source: EQT ? eqtSource(f) : f.createHpxVtSource({ apiUrl: "https://api.ortho-earth.com" }), li0: v.USER_LI0,
 				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}),
@@ -4129,6 +4132,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 				buildings: HPX_ONLY,
 				// only＝幾何は基図と同じ scene worker に預け、結合もそこで（md＝タイルごとに GPU に常駐・並びを送るだけ）。main は幾何を持たず、結合もしない
 				...(flowSink ? { sink: { put: scenePut, evict: sceneEvict, merge: (order, origin) => requestMerge("main", order as never, origin, null, "hpx" + ++hpxMergeN) } } : {}),
+				...(flowWork ? { builder: (job, signal) => hpxBuild({ ...job, buildings: HPX_ONLY }, signal) } : {}),
 				onScene: (scene, _i, labels) => {
 					if (scene || !flowSink) wPost({ type: "set", cmd: "scene", data: scene ?? { origin: [cam.center[0], cam.center[1]], layers: [], buildings: null }, prop: HPX_ONLY ? "main" : "user" }, scene ? f.hpxSceneBuffers(scene) : []);   // only＝基図の主層の枠（建物の押し出しはこの枠だけが描かれる）
 					if (HPX_ONLY) { hpxLabels = labels; sendHpxLabels(); }

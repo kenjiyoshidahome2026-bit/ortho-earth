@@ -301,5 +301,19 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	const held = put.size; flow.destroy();
 	ok(held > 0 && put.size === 0, `destroy：預けた分を全部手放させる（${held} 枚）`);
 }
+// ── builder：取る・組むを外に任せる（幾何は外が key の名で預ける）＝読み口の tile は呼ばれない ──
+{
+	const src = fakeSource(); src.openAll();
+	const held = new Set(), jobs = []; const merges = [];
+	const sink = { put: () => { throw new Error("builder がある時は put しない"); }, evict: ks => ks.forEach(k => held.delete(k)), merge: order => merges.push(order) };
+	const builder = async (job, signal) => { jobs.push(job); await sleep(2); if (signal.aborted) throw new Error("aborted"); if (job.npix % 7 === 0) return null; held.add(job.key); return { origin: [139, 35], labels: [{ li: 1 }], bytes: 1000, hasB: false }; };
+	let labels = 0;
+	const flow = createHpxVtFlow({ source: src, mergeWait: 5, sink, builder, onScene: (s, i, l) => { labels = l.length; } });
+	flow.update(camAt(15), W, H); await sleep(5); flow.update(camAt(15), W, H); await sleep(80);
+	const a = flow.stats(), last = merges.at(-1);
+	ok(src.log.length === 0 && jobs.length >= a.shown && jobs.every(j => j.kind === "e" && /^0\/e\d+\/0$/.test(j.key)), `builder：読み口は目録だけ・${jobs.length} 枚を外に頼む`);
+	ok(last.length > 0 && last.every(o => held.has(o.key)) && labels === last.length && a.pending === 0, `並びは預けてある鍵だけ（空のタイルは並べない・${last.length} 枚）・注記は届く`);
+	flow.destroy(); ok(held.size === 0, "destroy：外が預けた分も手放させる");
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");
