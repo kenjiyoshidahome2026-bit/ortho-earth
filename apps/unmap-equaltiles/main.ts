@@ -5,7 +5,7 @@
 // ?tiles=<置き場の URL>・?gel=<pmtiles の URL>＝データの置き場の差し替え（sources.ts）。?status=0＝札を出さない。?dpr=<数>＝描く解像度。?bld=<z>＝建物を出し始める z（既定 14.8）。?shade=0..1＝陰影。
 import { dismissBoot } from "@ortho-earth/globe/boot/screen.js";
 import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
-import { BUILDINGS_MINZOOM, BUILDINGS_RANGE, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
+import { BUILDINGS_MINZOOM, BUILDINGS_RANGE, MINOR_ORDER, MINOR_VIEW_ZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href);
 const Q = new URLSearchParams(location.search);
@@ -50,7 +50,7 @@ if (card) {
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
-			equalTiles: { url: SRC.tiles, ...(SRC.plus ? { extraUrl: SRC.plus } : {}), style: equalTilesStyle(), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsRange: bldR, attribution: TILES_ATTRIBUTION },
+			equalTiles: { url: SRC.tiles, ...(SRC.plus ? { extraUrl: SRC.plus } : {}), style: equalTilesStyle(), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsRange: bldR, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: TILES_ATTRIBUTION },
 			terrain: gelTerrain(SRC.gel),
 			zoomMax: 18, chips: false, mesh: false,
 			worldContent: { lang: getLang() },

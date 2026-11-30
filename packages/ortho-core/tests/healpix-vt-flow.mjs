@@ -324,5 +324,11 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(f0 === f1 && f0 > 0, `真上（z15.5）：段 12 は ${f0} 枚のまま`);
 	ok(t1 < t0 * 0.75 && t1 > 0 && w1 <= w0, `55° に傾ける：段 12（建物）は ${t0} → ${t1} 枚・選ぶ枚数は増えない（${w0} → ${w1}）`);
 }
+// ── orderMinZoom：視点の zoom が届くまで、その段を選ばない ──
+{
+	const orders = async z => { const src = fakeSource(); const flow = createHpxVtFlow({ source: src, concurrency: 1e6, orderMinZoom: { 11: 13.5 }, onScene: () => {} }); const cam = { center: TOKYO, zoom: z, pitch: 50 * Math.PI / 180, bearing: 0 }; flow.update(cam, W, H); await sleep(5); flow.update(cam, W, H); await sleep(10); const o = [...new Set(src.log.map(l => l.order))].sort((a, b) => a - b); src.openAll(); flow.destroy(); return o; };
+	const a = await orders(13.4), b = await orders(13.6);
+	ok(a.at(-1) === 10 && b.at(-1) >= 11, `傾けた z13.4 は段 10 まで（${a.join()}）・z13.6 は段 11 から先も選ぶ（${b.join()}）`);
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");
