@@ -27,7 +27,12 @@ export function createHpxElevSource({ apiUrl = "", fetchTile = null, tileWidth =
 		const res = await fetch(`${apiUrl}/bucket/${HPX_ELEV_DIR}/${hpxPath(order, npix, "altpbf")}`);
 		if (res.status === 404) return null;
 		if (!res.ok) throw new Error(`hpx ${order}/${npix} HTTP ${res.status}`);
-		const t = await decode(await res.blob());
+		// 置き場のタイルは gzip で置かれる（Bucket.put）＝ブラウザーが Content-Encoding を解いた後も中身がまだ gzip（頭 1f 8b）で届く。
+		// altpbf の decode は deflate-raw しか解かない＝そのまま渡すと「Failed to fetch」で落ち、いつも従来の経路へ退避していた（2026-11-30 本番で判明）。Bucket.get と同じく自分で 1 段解く
+		let blob = await res.blob();
+		const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+		if (head[0] === 0x1f && head[1] === 0x8b) blob = await new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).blob();
+		const t = await decode(blob);
 		if (t.width !== W || t.height !== W) throw new Error(`hpx ${order}/${npix}: ${t.width}x${t.height}`);
 		return t.data;
 	});
