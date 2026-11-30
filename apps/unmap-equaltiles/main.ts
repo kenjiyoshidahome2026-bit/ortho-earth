@@ -2,10 +2,10 @@
 // 違い＝地図（OSM）をメルカトルの planet PMTiles ではなく EqualTiles（HEALPix NESTED の等面積タイル・基底 12 面ごとの PMTiles）から読み、HEALPix のまま描く（globe の equalTiles）。
 // 同じ＝低倍率はエンジンの標準の地球（worldBelow）・地形は GEL・標高の陰影・現在地と方位・確認の札。
 // まだ無い＝端末への保存（範囲の切り出し）・地名の検索・アプリのオフライン化（unmap の M2〜M5。EqualTiles の番地で切り出す仕組みが要る）。
-// ?tiles=<置き場の URL>・?gel=<pmtiles の URL>＝データの置き場の差し替え（sources.ts）。?status=0＝札を出さない。?dpr=<数>＝描く解像度。?shade=0..1＝陰影。
+// ?tiles=<置き場の URL>・?gel=<pmtiles の URL>＝データの置き場の差し替え（sources.ts）。?status=0＝札を出さない。?dpr=<数>＝描く解像度。?bld=<z>＝建物を出し始める z（既定 14.5）。?shade=0..1＝陰影。
 import { dismissBoot } from "@ortho-earth/globe/boot/screen.js";
 import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
-import { OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
+import { BUILDINGS_MINZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href);
 const Q = new URLSearchParams(location.search);
@@ -42,13 +42,14 @@ if (card) {
 	await setLang();
 	document.documentElement.lang = getLang(); document.documentElement.dir = isRTL() ? "rtl" : "ltr";
 	const dpr = +(Q.get("dpr") ?? "");
+	const bldQ = Q.get("bld"), bldZ = bldQ != null && bldQ !== "" && Number.isFinite(+bldQ) ? +bldQ : BUILDINGS_MINZOOM;
 	try {
 		const { createGlobe } = await import("@ortho-earth/globe");
 		const map = await createGlobe({
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
-			equalTiles: { url: SRC.tiles, ...(SRC.plus ? { extraUrl: SRC.plus } : {}), style: equalTilesStyle(), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], attribution: TILES_ATTRIBUTION },
+			equalTiles: { url: SRC.tiles, ...(SRC.plus ? { extraUrl: SRC.plus } : {}), style: equalTilesStyle(), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, attribution: TILES_ATTRIBUTION },
 			terrain: gelTerrain(SRC.gel),
 			zoomMax: 18, chips: false, mesh: false,
 			worldContent: { lang: getLang() },

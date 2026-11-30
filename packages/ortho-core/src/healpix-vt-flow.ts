@@ -34,6 +34,10 @@ export interface HpxVtFlowOptions {
 	/** 建物は最も細かい段にしか焼いていない＝その 1 段粗いタイルが画面上でこの割合（tilePx 比）以上に大きく映る時は、子（最も細かい段）を建物だけのために取り足す（既定 0.65・0＝しない）。60° の z15 の東京で Norder 11 の 17 枚のうち手前寄りの 7 枚＝子 28 枚（0.5 なら 12 枚＝子 48 枚・都心の子は 1 枚数百 KB）
 	 *  傾けると画面の中央〜手前が 1 段粗く選ばれ、都心の建物が菱形に抜けた（2026-11-29 本番・本人がカードで「細かい段を取り足す」） */
 	bldFillRatio?: number;
+	/** この zoom より引いた視点では、最も細かい段を選ばず、建物の取り足しもしない（既定＝いつでも選ぶ）。
+	 *  全球の焼きは最も細かい段（Norder 12）が 1 つ粗い段と建物だけ違う（道は Norder 11 で出そろう）＝引いた視点で Norder 12 を出すのは建物のためだけ。
+	 *  割る物差し（tilePx 560）だと東京で z13.4・取り足しは z12.8 から建物が立ち、1 画面に Norder 12 が数十枚（都心は 1 枚数百 KB）＝M1 で重い（本人 2026-11-30「建物が建ち始める縮尺が早すぎない？」） */
+	topMinZoom?: number;
 	/** 同時に取る本数（既定 16。束の Range は no-store で引く＝HTTP/2・3 の 1 接続に同時に乗る。本番の実測で 16 本は 1 本分とほぼ同じ時間） */
 	concurrency?: number;
 	/** 持っておく組み立て済みタイルの上限（出している分は数えずに残す） */
@@ -70,7 +74,7 @@ export function hpxOverlap(a: HpxTile, b: HpxTile): boolean {
 
 interface Entry { t: HpxTile; p: TilePayload | null }   // p＝null は「空のタイル」（取りに行った結果、無かった）
 
-export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {} }: HpxVtFlowOptions): HpxVtFlow {
+export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {} }: HpxVtFlowOptions): HpxVtFlow {
 	let index: HpxVtIndex | null = null, faces: Set<number> | null = null, dead = false;
 	let pose: { cam: CameraPose; W: number; H: number } | null = null;
 	let want: HpxTile[] = [], shown: HpxTile[] = [], sticky = new Set<number>(), center: [number, number] = [0, 0];
@@ -106,13 +110,13 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		if (cam.zoom < minZoom || Math.round(cam.zoom - 3) < index.minOrder - coarseSlack) want = [];   // 遠すぎる＝出さない（地球全体を最小の段で埋めに行かない）
 		else {
 			const split = new Set<number>();
-			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: index.maxOrder, sticky, splitOut: split })
+			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: cam.zoom < topMinZoom ? Math.max(index.minOrder, index.maxOrder - 1) : index.maxOrder, sticky, splitOut: split })
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));   // 束の無い面は取りに行かない
 			sticky = split;
 		}
 		// 建物の取り足し：最も細かい段の 1 つ粗い段で、画面に大きく映るタイルの子
 		extra = [];
-		if (buildings && bldFillRatio > 0 && style.schema?.buildings && want.length) {
+		if (buildings && bldFillRatio > 0 && cam.zoom >= topMinZoom && style.schema?.buildings && want.length) {
 			const st = cameraState(cam, W, H), px = (select.tilePx ?? 560) * bldFillRatio, top = index.maxOrder;
 			for (const t of want) if (t.order === top - 1 && hpxTileScreenPx(st, t, W, H) >= px) for (let k = 0; k < 4; k++) extra.push({ order: top, npix: t.npix * 4 + k });
 		}
