@@ -58,7 +58,7 @@ async function writeTile(k, n, h) {   // h＝Float32（NaN＝無効）→ WebP�
 if (!isMainThread) {
 	// ── 働き手：枝 1 本（order＝branch の 1 枚の下）を深さ優先で焼き、枝の頭のタイルを返す ──
 	const pm = await openPMTiles(CFG.src), zoom = workerData.zoom;
-	const cache = new Map(), KEEP = 192, used = new Map();   // 復号した元のタイル（"x,y" → Float32｜null）・読んだ元の中身（offset → 長さ）
+	const cache = new Map(), KEEP = 192, used = new Map();   // 復号した元のタイル（"x,y" → Float32｜null）・読んだ元のタイル（"x,y" → 長さ。同じ中身の海のタイルも 1 枚ずつ数える＝焼いた側と同じ数え方）
 	async function loadSrc(key) {
 		if (cache.has(key)) { const t = cache.get(key); cache.delete(key); cache.set(key, t); return t; }
 		const [x, y] = key.split(",").map(Number), rec = await pm.get(zoom, x, y);
@@ -66,7 +66,7 @@ if (!isMainThread) {
 		if (rec) {
 			const { data, info } = await sharp(rec.data).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 			if (info.width !== T || info.height !== T) throw new Error(`元のタイル ${zoom}/${x}/${y} が ${info.width}x${info.height}（--src-tile=${T} のはず）`);
-			t = decodeMapboxRGBA(data); used.set(rec.offset, rec.length);
+			t = decodeMapboxRGBA(data); used.set(key, rec.length);
 		}
 		cache.set(key, t);
 		return t;
