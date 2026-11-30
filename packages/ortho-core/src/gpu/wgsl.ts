@@ -406,10 +406,35 @@ fn elevNear(ll: vec2f, base: f32) -> f32 {
 	let f = min(smoothstep(0.0, w.x, min(uv.x, 1.0 - uv.x)), smoothstep(0.0, w.y, min(uv.y, 1.0 - uv.y)));
 	return elevFine(ll, mix(base, textureSampleLevel(nearElevTex, elevSamp, vec2f(uv.x * 0.5, uv.y), 0.0).r, f));
 }
+// 窓の縁の溶かし幅の内側か（＝その層の重みが 1）。elevNear／elevFine の f と同じ式
+fn elevIn(uv: vec2f, wDeg: f32, span: vec2f) -> bool {
+	let w = vec2f(wDeg) / span;
+	return min(smoothstep(0.0, w.x, min(uv.x, 1.0 - uv.x)), smoothstep(0.0, w.y, min(uv.y, 1.0 - uv.y))) >= 1.0;
+}
+// 層を重ねた標高。どの層も「窓の縁だけ下の層へ溶かす」＝縁の帯の外では一番上の層の値そのもの（重み 1）＝その 1 標本だけ引く
+// （2026-11-30・M1 の傾けた眺め：線・塗り・建物の頂点ごとの標高読みが 1 描画 39 ms のうち約 20 ms。足元まで寄ると 1 点で主・遠・近景・足元の 4 標本、
+// elevQ の 4 隅で 16 標本だった）。縁の帯の中だけ従来どおり全部の層を引いて溶かす＝値は同じ
 fn elev(ll: vec2f) -> f32 {
 	if (F.elevP.y < 0.5) { return 0.0; }
 	let uv = (ll - F.elevBounds.xy) / F.elevBounds.zw;
 	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { return elevFar(ll); }
+	var inNear = false;
+	if (F.nearP.x > 0.5) {
+		let un = (ll - F.nearBounds.xy) / F.nearBounds.zw;
+		if (un.x >= 0.0 && un.x <= 1.0 && un.y >= 0.0 && un.y <= 1.0) {
+			inNear = true;
+			var inFine = false;
+			if (F.fineP.x > 0.5) {
+				let uf = (ll - F.fineBounds.xy) / F.fineBounds.zw;
+				if (uf.x >= 0.0 && uf.x <= 1.0 && uf.y >= 0.0 && uf.y <= 1.0) {
+					inFine = true;
+					if (elevIn(uf, F.fineP.y, F.fineBounds.zw)) { return textureSampleLevel(nearElevTex, elevSamp, vec2f(0.5 + uf.x * 0.5, uf.y), 0.0).r; }
+				}
+			}
+			if (!inFine && elevIn(un, F.nearP.y, F.nearBounds.zw)) { return textureSampleLevel(nearElevTex, elevSamp, vec2f(un.x * 0.5, un.y), 0.0).r; }
+		}
+	}
+	if (!inNear && elevFadeAt(uv) >= 1.0) { return textureSampleLevel(elevTex, elevSamp, uv, 0.0).r; }
 	return elevNear(ll, mix(elevFar(ll), textureSampleLevel(elevTex, elevSamp, uv, 0.0).r, elevFadeAt(uv)));
 }
 // 軽い標高（?elevcheap=1・F.ellP.z＝1・2026-11-04 実機 Mali：建物の頂点ごとの elev/elevQ（3〜12 標本）が床だった）＝主アトラス 1 標本だけ。
