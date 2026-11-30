@@ -36,7 +36,7 @@ export function hpxUpsampleQuadrant(parent: ArrayLike<number> | null | undefined
 
 /** 1 枚を符号化：h＝標高（m・NaN＝無効）・pred＝予測（hpxUpsampleQuadrant・null＝親なし）。戻り＝中身（縮める前）と復号した値（子の予測に使う）。全部無効＝null */
 export function encodeHpxDemDiff(h: ArrayLike<number>, pred: ArrayLike<number> | null, W: number, tol = 1): { bytes: Uint8Array; recon: Float32Array } | null {
-	if (!(tol >= 0 && tol <= 255 && Number.isInteger(tol))) throw new Error("encodeHpxDemDiff: tol は 0〜255 の整数");
+	if (!(tol >= 0 && tol <= 255 && Number.isInteger(tol))) throw new Error("encodeHpxDemDiff: tol must be an integer 0..255");
 	const n = W * W, step = 2 * tol + 1, recon = new Float32Array(n).fill(NaN);
 	let valid = 0;
 	for (let i = 0; i < n; i++) if (h[i] === h[i]) valid++;
@@ -59,7 +59,7 @@ export function encodeHpxDemDiff(h: ArrayLike<number>, pred: ArrayLike<number> |
 
 /** 中身（縮めを解いた後）→ 標高（m・NaN＝無効）。pred は符号化の時と同じ物（復号した親から hpxUpsampleQuadrant） */
 export function decodeHpxDemDiff(bytes: Uint8Array, pred: ArrayLike<number> | null): Float32Array {
-	if (bytes[0] !== 72 || bytes[1] !== 68 || bytes[2] !== 1) throw new Error("decodeHpxDemDiff: hpxd 版 1 ではない");
+	if (bytes[0] !== 72 || bytes[1] !== 68 || bytes[2] !== 1) throw new Error("decodeHpxDemDiff: not hpxd version 1");
 	const hasMask = (bytes[3] & 1) === 1, step = 2 * bytes[4] + 1, W = bytes[5] | (bytes[6] << 8), n = W * W;
 	const out = new Float32Array(n).fill(NaN);
 	let p = 7 + (hasMask ? n >> 3 : 0);
@@ -70,7 +70,7 @@ export function decodeHpxDemDiff(bytes: Uint8Array, pred: ArrayLike<number> | nu
 		const q = z & 1 ? -(z + 1) / 2 : z / 2, pr = pred ? pred[i] : NaN;
 		out[i] = (pr === pr ? pr : 0) + q * step;
 	}
-	if (p > bytes.length) throw new Error("decodeHpxDemDiff: 中身が短い");
+	if (p > bytes.length) throw new Error("decodeHpxDemDiff: truncated payload");
 	return out;
 }
 
