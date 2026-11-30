@@ -79,10 +79,10 @@ export const HPX_PARTIAL = "__partial";
 /** 2 つの束を 1 つの読み口に重ねる（2026-11-30・全球の EqualTiles＝本体 osm-world＋足し osm-world-plus（緑と点の名前））。
  *  目録・面・段の範囲は本体のもの。タイルは両方を取って層を並べる（同じ名前の層は本体を残す）。足しの範囲の外の段・束の無い面・読めない時は本体だけ（足しの失敗で地図を止めない） */
 export function combineHpxVtSources(main: HpxVtSource, extra: HpxVtSource, onExtraError: (e: unknown) => void = () => {}): HpxVtSource {
-	// 足しの目録：読めなかった結果は持ち続けない（10 秒あけて読み直す。2026-11-30：配信が止まった間に開いた頁で、読み直すまで緑と地名が全域で出なかった）
+	// 足しの目録：読めなかった結果は持ち続けない（1.5 秒あけて読み直す＝流れの最初の取り直し（2 秒後）で戻る。2026-11-30：配信が止まった間に開いた頁で、読み直すまで緑と地名が全域で出なかった）
 	let xi: Promise<{ minOrder: number; maxOrder: number; faces: Set<number> } | null> | null = null, xiFail = 0;
 	const xIndex = () => {
-		if (xiFail && Date.now() - xiFail > 10000) { xi = null; xiFail = 0; }
+		if (xiFail && Date.now() - xiFail > 1500) { xi = null; xiFail = 0; }
 		return xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)) }), e => { xiFail = Date.now(); onExtraError(e); return null; });
 	};
 	const FAIL = Symbol("extra failed");
