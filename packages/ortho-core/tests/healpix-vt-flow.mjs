@@ -363,5 +363,24 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(first > 0 && after > first && after <= first * 3 + 3 && n2 === after, `止まったまま：2 回取り直して諦める（${first} → ${after} 件・その後は増えない）`);
 	flow2.destroy();
 }
+// ── 足しの束（緑・地名）だけ読めなかったタイル：本体は出し続け、後で取り直して差し替える（穴にしない・結合し直す）──
+{
+	const src = fakeSource(); src.openAll();
+	const good = src.tile; let down = true;
+	src.tile = async (o, n, sig) => { const d = await good(o, n, sig); if (down) Object.defineProperty(d, "__partial", { value: true, enumerable: false }); return d; };
+	const flow = createHpxVtFlow({ source: src, concurrency: 1e6, mergeWait: 5, retryMs: [40, 80], onScene: () => {} });
+	flow.update(camAt(15), W, H); await sleep(5); flow.update(camAt(15), W, H); await sleep(25);
+	const st0 = flow.stats(), n0 = src.log.length;
+	ok(st0.shown === st0.wanted && st0.shown > 9, `足しが読めなくても本体は全部出る（${st0.shown}/${st0.wanted} 枚）`);
+	down = false; await sleep(30);
+	const mid = flow.stats();
+	ok(mid.shown === mid.wanted && mid.pending === 0, "取り直しの間も穴にならない");
+	await sleep(60);
+	const st1 = flow.stats(), n1 = src.log.length;
+	ok(n1 === n0 * 2 && st1.shown === st1.wanted && st1.merges > st0.merges, `待ちの後に 1 度ずつ取り直して結合し直す（取得 ${n0} → ${n1}・結合 ${st0.merges} → ${st1.merges}）`);
+	await sleep(120);
+	ok(src.log.length === n1, "揃った後は取り直さない");
+	flow.destroy();
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");
