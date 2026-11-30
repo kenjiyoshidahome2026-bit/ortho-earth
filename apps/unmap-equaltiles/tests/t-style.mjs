@@ -13,6 +13,7 @@ ok("陸が最初（下）", st.layers[0]["source-layer"] === "earth" && st.layer
 ok("線に沿う名前は傾けても画面に立てる（地面に寝かせると奥の字が潰れる）", st.layers.filter(L => L.layout?.["symbol-placement"] === "line").every(L => L.layout["text-pitch-alignment"] === "viewport"));
 ok("破線を使わない（地図の掟）", !st.layers.some(L => L.paint?.["line-dasharray"]));
 ok("建物の押し出しの申告", st.schema.buildings.layer === "buildings");
+ok("細い道は z14 のタイル（Norder 11）から・太い道は段を問わない", st.layers.find(L => L.id === "road-minor").minzoom === 14 && st.layers.find(L => L.id === "road-major").minzoom == null);
 const bd = backdropStyle(), issues = validateMLStyle(bd);
 ok("下地の style：spec の警告なし", issues.length === 0, issues.map(i => i.message).join("; "));
 ok("下地の style：落ちる層なし", splitMapLibreStyle(bd).skipped.length === 0);

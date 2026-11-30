@@ -20,6 +20,8 @@ export const BUILDINGS_MINZOOM = 14.8;
 
 type Layer = Record<string, unknown> & { id: string; type: string };
 const W = (...stops: [number, number][]): unknown[] => ["interpolate", ["linear"], ["zoom"], ...stops.flat()];
+/** 細い道を出し始めるタイルの z（＝Norder + 3） */
+export const MINOR_MINZOOM = 14;
 const kindIs = (...k: string[]): unknown[] => k.length === 1 ? ["==", ["get", "kind"], k[0]] : ["in", ["get", "kind"], ["literal", k]];
 const C = COLORS;
 /** 海＝下地の色。EqualTiles は海を面で持たない（陸 earth の外が海） */
@@ -53,7 +55,8 @@ export function equalTilesStyle(): { layers: Layer[]; schema: Record<string, unk
 		{ id: "waterway", type: "line", "source-layer": "water", filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": "#9dbbd0", "line-width": W([9, 0.5], [12, 1.0], [15, 1.8]) } },
 		{ id: "buildings", type: "fill", "source-layer": "buildings", paint: { "fill-color": C.building } },
 		{ id: "road-path", type: "line", "source-layer": "roads", filter: kindIs("path"), paint: { "line-color": C.path, "line-width": W([14, 0.5], [15, 0.9]) } },
-		{ id: "road-minor", type: "line", "source-layer": "roads", filter: kindIs("minor_road"), paint: { "line-color": C.minor, "line-width": W([12, 0.5], [14, 1.0], [15, 1.8]) } },
+		// 細い道（住宅地の道）は Norder 11 のタイル（＝z14 相当）から：焼きは Norder 10 から持つが、その段は平らな視点で z12.7・傾けると z11 台から選ばれ、市街が細い線で埋まった（本人 2026-11-30「z=12 あたりで細かい道路を出しすぎ」）
+		{ id: "road-minor", type: "line", "source-layer": "roads", minzoom: MINOR_MINZOOM, filter: kindIs("minor_road"), paint: { "line-color": C.minor, "line-width": W([12, 0.5], [14, 1.0], [15, 1.8]) } },
 		{ id: "rail", type: "line", "source-layer": "roads", filter: kindIs("rail"), paint: { "line-color": C.rail, "line-width": W([8, 0.4], [12, 0.9], [15, 1.4]) } },
 		{ id: "road-major", type: "line", "source-layer": "roads", filter: kindIs("major_road"), paint: { "line-color": C.major, "line-width": W([7, 0.4], [11, 1.0], [13, 1.8], [15, 3.2]) } },
 		{ id: "road-highway", type: "line", "source-layer": "roads", filter: kindIs("highway"), paint: { "line-color": C.highway, "line-width": W([7, 0.7], [10, 1.4], [13, 2.6], [15, 4.2]) } },
