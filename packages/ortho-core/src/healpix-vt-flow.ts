@@ -8,9 +8,11 @@
 // まだ無い物：組み立ては呼んだスレッドで 1 枚ずつ（worker へ逃がしていない）。
 // 注記と建物（2026-11-29・?hpxvt=only）：buildings＝true で建物も結合する・注記は onScene の 3 つ目（出しているタイルの分を並べただけ＝同じ注記は同じ物＝送り側の差分が効く）。
 import type { CameraPose } from "./camera.ts";
-import { hpxId, type HpxTile } from "./healpix.ts";
+import { hpxId, nestToLonLat, type HpxTile } from "./healpix.ts";
 import { selectHpxLOD, hpxTileScreenPx, type SelectHpxOptions } from "./healpix-cover.ts";
-import { cameraState } from "./camera.ts";
+import { cameraState, unproject } from "./camera.ts";
+/** 2 点（[経度, 緯度]・度）の角距離（度） */
+const arcDeg = (a: ArrayLike<number>, b: ArrayLike<number>): number => { const r = Math.PI / 180, s1 = Math.sin((b[1] - a[1]) * r / 2), s2 = Math.sin((b[0] - a[0]) * r / 2); return 2 * Math.asin(Math.min(1, Math.sqrt(s1 * s1 + Math.cos(a[1] * r) * Math.cos(b[1] * r) * s2 * s2))) / r; };
 import type { HpxVtSource, HpxVtIndex } from "./healpix-vt-src.ts";
 import type { TilePayload } from "./tilepayload.ts";
 import { hpxTileBuilder, type HpxBuildKind } from "./hpxbuild.ts";
@@ -37,6 +39,9 @@ export interface HpxVtFlowOptions {
 	 *  全球の焼きは最も細かい段（Norder 12）が 1 つ粗い段と建物だけ違う（道は Norder 11 で出そろう）＝引いた視点で Norder 12 を出すのは建物のためだけ。
 	 *  割る物差し（tilePx 560）だと東京で z13.4・取り足しは z12.8 から建物が立ち、1 画面に Norder 12 が数十枚（都心は 1 枚数百 KB）＝M1 で重い（本人 2026-11-30「建物が建ち始める縮尺が早すぎない？」） */
 	topMinZoom?: number;
+	/** 建物を出す範囲：注視点からの地面の距離が「画面の半分の対角（真上から見た時に隅まで届く距離）× この値」を越えるタイルは、最も細かい段を選ばず、建物の取り足しもしない（既定＝限らない）。
+	 *  傾けると奥へ数 km 先まで最も細かい段（＝建物）が選ばれ、東京の 55° で建物つきのタイルが 46 枚・GPU に約 1 GB（#1262 の後の実測）。奥の建物は画面では数 px の薄い帯＝道と塗りは 1 つ粗い段で同じ絵 */
+	bldRange?: number;
 	/** 同時に取る本数（既定 16。束の Range は no-store で引く＝HTTP/2・3 の 1 接続に同時に乗る。本番の実測で 16 本は 1 本分とほぼ同じ時間） */
 	concurrency?: number;
 	/** 持っておく組み立て済みタイルの上限（出している分は数えずに残す） */
@@ -89,12 +94,13 @@ export function hpxOverlap(a: HpxTile, b: HpxTile): boolean {
 
 interface Entry { t: HpxTile; p: TilePayload | null; /** 建物を持つ（sink へ預けた後も分かるように） */ hasB?: boolean; /** sink へ預けた鍵 */ key?: string }   // p＝null は「空のタイル」（取りに行った結果、無かった）
 
-export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, sink, builder }: HpxVtFlowOptions): HpxVtFlow {
+export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, bldRange = Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, sink, builder }: HpxVtFlowOptions): HpxVtFlow {
 	let index: HpxVtIndex | null = null, faces: Set<number> | null = null, dead = false;
 	let pose: { cam: CameraPose; W: number; H: number } | null = null;
 	let want: HpxTile[] = [], shown: HpxTile[] = [], sticky = new Set<number>(), center: [number, number] = [0, 0];
 	const cache = new Map<number, Entry>();                 // hpxId → 組み立て済み（挿入順＝古い順）
 	const bcache = new Map<number, Entry>();                // 建物だけの子（取り足し）＝線・塗り・注記は組まない（同じ番地でも cache とは別に持つ）
+	let far: (t: HpxTile) => boolean = () => false;        // 建物を出す範囲（bldRange）の外か
 	let extra: HpxTile[] = [];                              // 取り足す建物だけの子（最も細かい段）
 	const inflight = new Map<number, AbortController>();
 	let bshown: HpxTile[] = [];
@@ -150,6 +156,24 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: cam.zoom < topMinZoom ? Math.max(index.minOrder, index.maxOrder - 1) : index.maxOrder, sticky, splitOut: split })
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));   // 束の無い面は取りに行かない
 			sticky = split;
+			far = () => false;
+			if (bldRange < Infinity && want.some(t => t.order === index!.maxOrder) && index.maxOrder > index.minOrder) {
+				// 物差し＝画面の右端の中点が落ちる地面までの距離（傾けても縮まない向き）× 対角/幅
+				const st = cameraState(cam, W, H), e = unproject(st, W, H / 2), r0 = e ? arcDeg(center, e) : Infinity, range = bldRange * r0 * Math.hypot(W, H) / W;
+				if (range < Infinity) {
+					far = t => arcDeg(center, nestToLonLat(t.order, t.npix) as number[]) - 41.5 / 2 ** t.order > range;   // タイルの中心までの角距離 − 半分の対角（1 辺 ≈ 58.6°/2^order）
+					// 最も細かい段のうち、選ばれた兄弟が全部遠い親は、親 1 枚に置き換える（重なりは作らない＝近い子が 1 枚でもあれば子のまま）
+					const top = index.maxOrder, near = new Set<number>();
+					for (const t of want) if (t.order === top && !far(t)) near.add(t.npix >> 2);
+					const done = new Set<number>(), out: HpxTile[] = [];
+					for (const t of want) {
+						if (t.order !== top || near.has(t.npix >> 2)) { out.push(t); continue; }
+						const p = Math.floor(t.npix / 4); if (!done.has(p)) { done.add(p); out.push({ order: top - 1, npix: p }); }
+					}
+					want = out;
+					const far0 = far; far = t => (t.order === top - 1 && done.has(t.npix)) || far0(t);   // 置き換えた親には建物を取り足さない
+				}
+			}
 			// 取る順＝手前から：細かい段（近い所ほど細かく選ばれる）が先・同じ段は画面に大きく映る方が先。
 			// 選んだ順（木を降りた順）のままだと、傾けた時に奥のタイルが先に届いて手前が最後に出た（本人 2026-11-30「遠くを先に描いているように見える」）
 			if (want.length > 1) {
@@ -161,7 +185,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		extra = [];
 		if (buildings && bldFillRatio > 0 && cam.zoom >= topMinZoom && style.schema?.buildings && want.length) {
 			const st = cameraState(cam, W, H), px = (select.tilePx ?? 560) * bldFillRatio, top = index.maxOrder;
-			for (const t of want) if (t.order === top - 1 && hpxTileScreenPx(st, t, W, H) >= px) for (let k = 0; k < 4; k++) extra.push({ order: top, npix: t.npix * 4 + k });
+			for (const t of want) if (t.order === top - 1 && !far(t) && hpxTileScreenPx(st, t, W, H) >= px) for (let k = 0; k < 4; k++) extra.push({ order: top, npix: t.npix * 4 + k });
 		}
 		// 要らなくなった取得は止める
 		const wantIds = new Set([...want.map(t => hpxId(t.order, t.npix)), ...extra.map(t => -1 - hpxId(t.order, t.npix))]);   // 取り足しは負の鍵（同じ番地の普通の取得と別）

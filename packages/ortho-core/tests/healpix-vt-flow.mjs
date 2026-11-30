@@ -315,5 +315,14 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(last.length > 0 && last.every(o => held.has(o.key)) && labels === last.length && a.pending === 0, `並びは預けてある鍵だけ（空のタイルは並べない・${last.length} 枚）・注記は届く`);
 	flow.destroy(); ok(held.size === 0, "destroy：外が預けた分も手放させる");
 }
+// ── bldRange：傾けた時の奥は最も細かい段（建物）を選ばない・真上は変わらない ──
+{
+	const style = { layers: [{ id: "road", type: "line", "source-layer": "roads", paint: { "line-color": "#000000", "line-width": 1 } }], schema: { buildings: { layer: "buildings", defaultHeight: 10 } } };
+	const count = async (cam, r) => { const src = fakeSource(); const flow = createHpxVtFlow({ source: src, style, buildings: true, concurrency: 1e6, bldRange: r, onScene: () => {} }); flow.update(cam, 1440, 900); await sleep(5); flow.update(cam, 1440, 900); await sleep(10); const n = src.log.filter(l => l.order === 12).length, w = flow.stats().wanted; src.openAll(); flow.destroy(); return [n, w]; };
+	const flat = camAt(15.5), tilt = { center: TOKYO, zoom: 15.5, pitch: 55 * Math.PI / 180, bearing: 0 };
+	const [f0] = await count(flat, Infinity), [f1] = await count(flat, 1.3), [t0, w0] = await count(tilt, Infinity), [t1, w1] = await count(tilt, 1.3);
+	ok(f0 === f1 && f0 > 0, `真上（z15.5）：段 12 は ${f0} 枚のまま`);
+	ok(t1 < t0 * 0.75 && t1 > 0 && w1 <= w0, `55° に傾ける：段 12（建物）は ${t0} → ${t1} 枚・選ぶ枚数は増えない（${w0} → ${w1}）`);
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");
