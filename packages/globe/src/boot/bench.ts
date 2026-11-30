@@ -42,6 +42,18 @@ export const BENCH_SETS: Readonly<Record<string, ReadonlyArray<readonly [string,
 		["lines: no joins, elevation, depth margin, ground depth", "linedbg=noelev.nolift.nogw.nojoin&drawstat=1"],
 		["lines: vertices sent but nothing drawn", "linedbg=none&drawstat=1"],
 	],
+	// eqt＝EqualTiles の頁（apps/unmap-equaltiles）の傾けた眺め：建物・地形・注記・陰影・MSAA・解像度を 1 つずつ外す（bld・shade はその頁のノブ）
+	eqt: [
+		["default", ""],
+		["no buildings", "bld=99"],
+		["no terrain", "noterr=1"],
+		["no buildings, no terrain", "bld=99&noterr=1"],
+		["no labels", "nolab=1"],
+		["no relief shading", "shade=0"],
+		["no MSAA", "msaa=0"],
+		["resolution 1.0", "res=1"],
+		["resolution 0.4", "res=0.4"],
+	],
 	gint: [
 		["default", ""],
 		["no coast/border layer", "nogint=1"],
