@@ -112,6 +112,26 @@ export function rtinMesh(r: Rtin, err: Float32Array, maxError: number): RtinMesh
 	return { xy, tri, nVert: nv, nTri: nt };
 }
 
+/** メッシュの面の高さ（m）：格子の座標 (x, y)（0..G−1・小数可）で、rtinMesh(r, err, maxError) が張る三角形の上の高さを返す。
+ *  メッシュを作らずに木を 1 本だけ下る＝建物・3D モデルを「描かれる地面」に乗せる時に使う（格子の値の補間ではなく、三角形の面そのもの） */
+export function rtinHeightAt(h: ArrayLike<number>, err: ArrayLike<number>, G: number, maxError: number, x: number, y: number): number {
+	const T = G - 1;
+	x = Math.max(0, Math.min(T, x)); y = Math.max(0, Math.min(T, y));
+	let ax: number, ay: number, bx: number, by: number, cx: number, cy: number;
+	if (x >= y) { ax = 0; ay = 0; bx = T; by = T; cx = T; cy = 0; } else { ax = T; ay = T; bx = 0; by = 0; cx = 0; cy = T; }
+	for (;;) {
+		const mx = (ax + bx) >> 1, my = (ay + by) >> 1;
+		if (!(Math.abs(ax - cx) + Math.abs(ay - cy) > 1 && err[my * G + mx] > maxError)) break;
+		// 子＝(c, a, m) と (b, c, m)。線 c–m のどちら側か（a の側＝前者）
+		const s = (mx - cx) * (y - cy) - (my - cy) * (x - cx), sa = (mx - cx) * (ay - cy) - (my - cy) * (ax - cx);
+		if (s * sa >= 0) { bx = ax; by = ay; ax = cx; ay = cy; } else { ax = bx; ay = by; bx = cx; by = cy; }
+		cx = mx; cy = my;
+	}
+	const d = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+	const wb = ((x - ax) * (cy - ay) - (cx - ax) * (y - ay)) / d, wc = ((bx - ax) * (y - ay) - (x - ax) * (by - ay)) / d;
+	return (1 - wb - wc) * h[ay * G + ax] + wb * h[by * G + bx] + wc * h[cy * G + cx];
+}
+
 /** スカート付きのメッシュ：縁の頂点ごとに「垂らした頂点」を足し（skirt[v]＝1）、縁の辺ごとに 2 枚の三角形で下へ壁を張る。
  *  垂らす深さは読む側が頂点の skirt を見て決める（目安＝その段の maxError の数倍）。三角形の向きは元のメッシュに揃える */
 export function rtinSkirt(m: RtinMesh, G: number): RtinMesh & { skirt: Uint8Array; nSkirtTri: number } {

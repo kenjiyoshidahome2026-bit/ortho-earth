@@ -93,6 +93,13 @@ let threw = false; try { createDemSource({ type: "equaltiles-dem" }); } catch { 
 ok(threw, "createDemSource：url の無い equaltiles-dem は投げる");
 const m = await dem.mesh(TOP, n3, 5), m0 = await dem.mesh(TOP, n3, 0);
 ok(m && m.mesh.nTri > 0 && m.mesh.nTri < m0.mesh.nTri && m0.mesh.nTri <= 2 * (W + 2) * (W + 2), `RTIN：誤差 5 m で ${m.mesh.nTri} 枚・誤差 0 で ${m0.mesh.nTri} 枚`);
+// 描かれる地面の高さ（surfaceHeight）＝メッシュの三角形の面：誤差 0 なら角の格子の補間そのもの・誤差を許すとその範囲でずれる
+{
+	const s0 = await dem.surfaceHeight(100, 10, 0), s5 = await dem.surfaceHeight(100, 10, 5), hh = await dem.height(100, 10);
+	ok(Number.isFinite(s0) && Math.abs(s0 - hh) < 15 && Math.abs(s5 - s0) <= 5 + 1e-3, `surfaceHeight：誤差 0＝${s0.toFixed(1)}・誤差 5＝${s5.toFixed(1)}・画素の補間＝${hh.toFixed(1)}`);
+	const sj = await dem.surfaceHeight(138.7, 35.3, 0.25), sj3 = await dem.surfaceHeight(138.7, 35.3, 0.25, TOP);
+	ok(Math.abs(sj - f(138.7, 35.3)) < 25 && Math.abs(sj3 - f(138.7, 35.3)) < 60 && sj !== sj3, "surfaceHeight：細かい段が在る所はその段の面（maxOrder で抑えられる）");
+}
 ok(hpxOrderForZoom(12) === 10 && hpxOrderForZoom(11.6) === 9 && hpxOrderForZoom(2) === 0, "hpxOrderForZoom：z12→10・z11.6→9");
 // ⑦ 小さい控え
 const small = open(FINE, { cacheBytes: 6 * W * W * 4 });

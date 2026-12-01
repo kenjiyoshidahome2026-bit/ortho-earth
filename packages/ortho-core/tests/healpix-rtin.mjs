@@ -90,4 +90,25 @@ for (const E of [0, 1, 5, 20]) {
 	ok(mesh.nVert < 513 * 513 / 4, `512 画素・誤差 4 m：頂点 ${mesh.nVert}（全格子の ${(mesh.nVert / 513 / 513 * 100).toFixed(1)}%）・${ms.toFixed(0)} ms`);
 }
 let threw = false; try { createRtin(100); } catch { threw = true; } ok(threw, "格子の幅が 2^k+1 でなければ投げる");
+// 面の高さ（rtinHeightAt）＝メッシュの三角形の面そのもの：各三角形の頂点・重心・辺の中点で、3 頂点の平面と同じ値。格子の点では元の高さとの差が maxError 以内
+{
+	const { rtinHeightAt } = await import("../src/elevation/hpxrtin.ts");
+	const G = 65, T = G - 1, h = new Float32Array(G * G);
+	for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) h[y * G + x] = 500 + 300 * Math.sin(x / 9) * Math.cos(y / 7) + 40 * Math.sin(x * y / 300);
+	const r = createRtin(G), err = rtinErrors(r, h);
+	for (const me of [0.5, 5, 50]) {
+		const m = rtinMesh(r, err, me);
+		let worst = 0;
+		for (let t = 0; t < m.nTri; t++) {
+			const v = [0, 1, 2].map(j => m.tri[t * 3 + j]), P = v.map(i => [m.xy[2 * i], m.xy[2 * i + 1], h[m.xy[2 * i + 1] * G + m.xy[2 * i]]]);
+			for (const w of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1 / 3, 1 / 3, 1 / 3], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.6, 0.1, 0.3]]) {
+				const x = w[0] * P[0][0] + w[1] * P[1][0] + w[2] * P[2][0], y = w[0] * P[0][1] + w[1] * P[1][1] + w[2] * P[2][1], z = w[0] * P[0][2] + w[1] * P[1][2] + w[2] * P[2][2];
+				worst = Math.max(worst, Math.abs(rtinHeightAt(h, err, G, me, x, y) - z));
+			}
+		}
+		let dev = 0; for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) dev = Math.max(dev, Math.abs(rtinHeightAt(h, err, G, me, x, y) - h[y * G + x]));
+		ok(worst < 1e-3 && dev <= me + 1e-3, `rtinHeightAt（誤差 ${me} m・${m.nTri} 枚）：三角形の面と同じ（差 ${worst.toExponential(1)}）・格子の点との差 ${dev.toFixed(2)} m`);
+	}
+	ok(rtinHeightAt(h, err, G, 5, -3, 999) === rtinHeightAt(h, err, G, 5, 0, T), "rtinHeightAt：外の点は縁へ寄せる");
+}
 if (fails) { console.error(`✗ ${fails} 件`); process.exit(1); } console.log("✓ healpix-rtin 全部通過");

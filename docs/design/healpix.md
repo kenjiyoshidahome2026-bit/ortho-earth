@@ -218,6 +218,7 @@ interface TileGrid<T> {                       // T＝番地（メルカトル {z
   - 地形：`hpxdem-src.ts` の `createHpxDemSource`＝`dem-src.ts` の 4 つの口。`createDemSource` が `type: "equaltiles-dem"` で振り分ける＝地形（render worker のアトラス）も 1 点の標高も今までの道で読む。
   - 陰影：`packages/globe/src/demtiles.ts` の `createHpxDemTiles`＝読み手の `mercatorTile` で今のメルカトルのタイルを作って貼る（描く側は無変更）。メルカトルの 1 画素は緯度の cos で縮む＝その分だけ粗い段で足りる。
   - globe の指定：`terrain: { source: { type: "equaltiles-dem", url: "<index.json と face{f}.pmtiles の置き場>" } }`（`setTerrain`・`addSource` も同じ）。`apps/unmap-equaltiles` の既定（`?gel=1` で GEL へ戻す）。
+  - 描かれる地面の高さ：`surfaceHeight(lon, lat, 誤差)`＝RTIN の三角形の面そのもの（`hpxrtin.ts` の `rtinHeightAt`・`mesh` と同じ格子と誤差を使う）＝建物・3D モデル（PLATEAU など）を「描かれる地面」に乗せる時の高さ。
   - 窓の標本化は描画と同じスレッド（render worker）で走る＝1 つずつ・時間で区切って手放す（`sliceMs`）。
 - 未決：北緯 62° より北・南極（元が z5 まで）をどう埋めるか。
 

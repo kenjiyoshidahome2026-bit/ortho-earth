@@ -12,7 +12,7 @@
 import { cellOf, hpxParent, hpxId, hpxWrap, nestOf, lonLatToNest, lonLatToXYF } from "../healpix.ts";
 import { hpxUpsampleQuadrant, decodeHpxDemDiff, hpxDemDiffDiv, hpxDemDiffWidth } from "./healpixdemdiff.ts";
 import { hpxSampleAxes, hpxSamplePoint, hpxOrderFor, hpxPhi, hpxZ } from "./healpixread.ts";
-import { hpxCornerGrid, createRtin, rtinErrors, rtinMesh, rtinSkirt } from "./hpxrtin.ts";
+import { hpxCornerGrid, createRtin, rtinErrors, rtinMesh, rtinSkirt, rtinHeightAt } from "./hpxrtin.ts";
 import type { HpxEdges, Rtin, RtinMesh } from "./hpxrtin.ts";
 
 /** 目録（index.json）のうち読む分 */
@@ -54,6 +54,9 @@ export interface HpxDem {
 	mercatorTile(z: number, x: number, y: number, n?: number): Promise<{ h: Float32Array; n: number; order: number } | null>;
 	/** RTIN のメッシュ（誤差 maxError m 以内・縁は隣のタイルの画素で合わせる・スカート付き）。無い＝null */
 	mesh(order: number, npix: number, maxError: number, opts?: { skirt?: boolean; exact?: boolean }): Promise<HpxDemMesh | null>;
+	/** 描かれる地面（RTIN の三角形の面・誤差 maxError m）の上の高さ（m）＝その点を含む、束に在る最も細かい段のタイルの面。
+	 *  建物・3D モデル（PLATEAU など）を地面に乗せる時の高さ＝mesh(order, npix, maxError) の三角形とぴったり同じ値。無い＝NaN */
+	surfaceHeight(lon: number, lat: number, maxError: number, maxOrder?: number | null): Promise<number>;
 	stats(): HpxDemStats; clear(): void;
 }
 
@@ -247,33 +250,57 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		return { h: r.data, n, order: r.order };
 	}
 	const rtins = new Map<number, Rtin>();
+	// 地面の面（1 枚）：角の格子と頂点ごとの誤差。メッシュ（mesh）と面の高さ（surfaceHeight）が同じ物を使う＝乗せる物が描く地面とずれない。作るのが重い（誤差は三角形の中を全部見る）ので控える
+	interface Ground { h: Float32Array; err: Float32Array }
+	const grounds = new Map<string, Promise<Ground | null>>(), GROUNDS = lowMem ? 8 : 24;
+	function ground(order: number, npix: number, exact = true): Promise<Ground | null> {
+		const key = `${order}/${npix}/${exact ? 1 : 0}`, hit = grounds.get(key);
+		if (hit) { grounds.delete(key); grounds.set(key, hit); return hit; }
+		const p = (async (): Promise<Ground | null> => {
+			const t = await tile(order, npix);
+			if (!t) return null;
+			// 縁の外側の 1 画素＝隣のタイル（面をまたぐ時は向きが回る＝画素の番地で hpxWrap）。隣が無ければ自分の画素だけで角を作る
+			const c = cellOf(order, npix), F = W * 2 ** order, pOrder = order + Math.log2(W), cell = { face: 0, ix: 0, iy: 0 };
+			const where = (X: number, Y: number): [number, number] | null => {
+				let face = c.face;
+				if (X < 0 || Y < 0 || X >= F || Y >= F) { const w = hpxWrap(pOrder, face, X, Y, cell); if (!w) return null; face = w.face; X = w.ix; Y = w.iy; }
+				return [nestOf(order, face, Math.floor(X / W), Math.floor(Y / W)), (Y % W) * W + (X % W)];
+			};
+			const x0 = c.ix * W, y0 = c.iy * W, spots: [number, number][] = [];
+			for (let i = -1; i <= W; i++) spots.push([x0 + i, y0 - 1], [x0 + i, y0 + W], [x0 - 1, y0 + i], [x0 + W, y0 + i]);
+			const need = new Set<number>(); for (const [X, Y] of spots) { const w = where(X, Y); if (w && w[0] !== npix) need.add(w[0]); }
+			const nb = new Map<number, Float32Array | null>();
+			await Promise.all([...need].map(async n => { nb.set(n, (await tile(order, n).catch(() => null))?.h ?? null); }));
+			const at = (X: number, Y: number): number => { const w = where(X, Y); if (!w) return NaN; const h = w[0] === npix ? t.h : nb.get(w[0]); return h ? h[w[1]] : NaN; };
+			const row = (Y: number): Float32Array => Float32Array.from({ length: W }, (_, i) => at(x0 + i, Y)), col = (X: number): Float32Array => Float32Array.from({ length: W }, (_, i) => at(X, y0 + i));
+			const edges: HpxEdges = { top: row(y0 - 1), bottom: row(y0 + W), left: col(x0 - 1), right: col(x0 + W), topLeft: at(x0 - 1, y0 - 1), topRight: at(x0 + W, y0 - 1), bottomLeft: at(x0 - 1, y0 + W), bottomRight: at(x0 + W, y0 + W) };
+			const h = hpxCornerGrid(t.h, W, edges, 0);
+			let r = rtins.get(W + 1); if (!r) rtins.set(W + 1, r = createRtin(W + 1));
+			return { h, err: rtinErrors(r, h, { exact }) };
+		})();
+		grounds.set(key, p);
+		p.catch(() => { if (grounds.get(key) === p) grounds.delete(key); });
+		for (const k of grounds.keys()) { if (grounds.size <= GROUNDS) break; grounds.delete(k); }
+		return p;
+	}
 	async function mesh(order: number, npix: number, maxError: number, o: { skirt?: boolean; exact?: boolean } = {}): Promise<HpxDemMesh | null> {
-		const t = await tile(order, npix);
-		if (!t) return null;
-		// 縁の外側の 1 画素＝隣のタイル（面をまたぐ時は向きが回る＝画素の番地で hpxWrap）。隣が無ければ自分の画素だけで角を作る
-		const c = cellOf(order, npix), F = W * 2 ** order, pOrder = order + Math.log2(W), cell = { face: 0, ix: 0, iy: 0 };
-		const where = (X: number, Y: number): [number, number] | null => {
-			let face = c.face;
-			if (X < 0 || Y < 0 || X >= F || Y >= F) { const w = hpxWrap(pOrder, face, X, Y, cell); if (!w) return null; face = w.face; X = w.ix; Y = w.iy; }
-			return [nestOf(order, face, Math.floor(X / W), Math.floor(Y / W)), (Y % W) * W + (X % W)];
-		};
-		const x0 = c.ix * W, y0 = c.iy * W, spots: [number, number][] = [];
-		for (let i = -1; i <= W; i++) spots.push([x0 + i, y0 - 1], [x0 + i, y0 + W], [x0 - 1, y0 + i], [x0 + W, y0 + i]);
-		const need = new Set<number>(); for (const [X, Y] of spots) { const w = where(X, Y); if (w && w[0] !== npix) need.add(w[0]); }
-		const nb = new Map<number, Float32Array | null>();
-		await Promise.all([...need].map(async n => { nb.set(n, (await tile(order, n).catch(() => null))?.h ?? null); }));
-		const at = (X: number, Y: number): number => { const w = where(X, Y); if (!w) return NaN; const h = w[0] === npix ? t.h : nb.get(w[0]); return h ? h[w[1]] : NaN; };
-		const row = (Y: number): Float32Array => Float32Array.from({ length: W }, (_, i) => at(x0 + i, Y)), col = (X: number): Float32Array => Float32Array.from({ length: W }, (_, i) => at(X, y0 + i));
-		const edges: HpxEdges = { top: row(y0 - 1), bottom: row(y0 + W), left: col(x0 - 1), right: col(x0 + W), topLeft: at(x0 - 1, y0 - 1), topRight: at(x0 + W, y0 - 1), bottomLeft: at(x0 - 1, y0 + W), bottomRight: at(x0 + W, y0 + W) };
-		const h = hpxCornerGrid(t.h, W, edges, 0);
-		let r = rtins.get(W + 1); if (!r) rtins.set(W + 1, r = createRtin(W + 1));
-		const err = rtinErrors(r, h, { exact: o.exact }), m = rtinMesh(r, err, maxError);
-		return { order, npix, W, h, err, mesh: o.skirt === false ? m : rtinSkirt(m, W + 1), maxError };
+		const g = await ground(order, npix, o.exact !== false);
+		if (!g) return null;
+		const m = rtinMesh(rtins.get(W + 1)!, g.err, maxError);
+		return { order, npix, W, h: g.h, err: g.err, mesh: o.skirt === false ? m : rtinSkirt(m, W + 1), maxError };
+	}
+	async function surfaceHeight(lon: number, lat: number, maxError: number, maxOrder: number | null = null): Promise<number> {
+		const k = await finestOrder(lon, lat, maxOrder);
+		if (k === null) return NaN;
+		const npix = lonLatToNest(lon, lat, k), g = await ground(k, npix);
+		if (!g) return NaN;
+		const c = cellOf(k, npix), px = pointXY(lon, lat, W * 2 ** k);
+		return rtinHeightAt(g.h, g.err, W + 1, maxError, px[0] - c.ix * W, px[1] - c.iy * W);
 	}
 	return {
-		index: async () => (await load()).index, tile, tileSync, finestOrder, sample, height, heightSync, mercatorTile, mesh,
+		index: async () => (await load()).index, tile, tileSync, finestOrder, sample, height, heightSync, mercatorTile, mesh, surfaceHeight,
 		stats: () => ({ tiles: done.size, fetched, missing, failed, bytesIn, cacheBytes }),
-		clear() { pend.clear(); done.clear(); cacheBytes = 0; },
+		clear() { pend.clear(); done.clear(); grounds.clear(); cacheBytes = 0; },
 	};
 }
 // 経緯度 → 面の中の画素の座標（F＝面の一辺の画素数）
