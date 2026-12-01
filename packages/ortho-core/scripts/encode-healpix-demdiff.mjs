@@ -13,6 +13,8 @@
 //     Norder 5＝1 画素 約 400 m＝GEBCO（15″≒450 m）の素の細かさ。細かい段の海は透明のまま＝読む側は親を引き伸ばす（2026-12-01 本人「海の部分も荒くデータを持つ」）
 //   --skip-flat [--skip-min=6]：親を引き伸ばすだけで誤差 tol 以内に収まり、子も無いタイルは書かない（平らな氷床・平野の細かい段が消える）。
 //     読む側は「無いタイル＝親の引き伸ばし」なので見え方は同じ。Norder skip-min より粗い段は省かない（2026-12-01）
+//   出典表記：原版の index.json の attribution をそのまま引き継ぐ。--attribution=<文> か --attribution-file=<ファイル> で置き換える
+//     （GLO-30 を混ぜた版は Copernicus の表記が必須＝2026-12-01 に目録から抜けていた）
 //   --check=N：書いた後、無作為に N 枚を読み戻して、原版との差が tol 以内かを確かめる（既定 200）。
 import fs from "node:fs";
 import os from "node:os";
@@ -33,6 +35,7 @@ const CFG = isMainThread ? {
 	jobs: +opt("jobs", Math.max(1, os.availableParallelism() - 2)), check: +opt("check", 200), zeroNodata: process.argv.includes("--zero-nodata"),
 	sea: opt("sea", null) && path.resolve(ROOT, opt("sea")), seaMax: +opt("sea-max", 5),
 	skipFlat: process.argv.includes("--skip-flat"), skipMin: +opt("skip-min", 6),
+	attribution: opt("attribution-file", null) ? fs.readFileSync(path.resolve(ROOT, opt("attribution-file")), "utf8").trim() : opt("attribution", null),
 } : workerData.cfg;
 const IDX = JSON.parse(fs.readFileSync(path.join(CFG.in, "index.json"), "utf8"));
 const W = IDX.width, MIN = IDX.minOrder, MAX = IDX.maxOrder;
@@ -152,7 +155,7 @@ if (!isMainThread) {
 		const b = fs.statSync(f).size;
 		o.tiles++; o.bytes += b; bytes += b; tiles.push(hpxPath(k, n, "hpxd"));
 	}
-	fs.writeFileSync(path.join(CFG.out, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: `${IDX.source}（親との差・誤差 ±${CFG.tol} m${CFG.zeroNodata ? "・0 m は無し" : ""}）`, zeroNodata: CFG.zeroNodata, skipFlat: CFG.skipFlat ? { minOrder: CFG.skipMin } : null, sea: CFG.sea ? { from: path.basename(CFG.sea), maxOrder: CFG.seaMax } : null, kind: "raster-dem", format: "hpxd", encoding: "hpxd-v1", width: W, tol: CFG.tol, minOrder: MIN, maxOrder: MAX, box: IDX.box, from: IDX.from, master: { bytes: master }, orders, bytes, tiles }) + "\n");
+	fs.writeFileSync(path.join(CFG.out, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: `${IDX.source}（親との差・誤差 ±${CFG.tol} m${CFG.zeroNodata ? "・0 m は無し" : ""}）`, zeroNodata: CFG.zeroNodata, skipFlat: CFG.skipFlat ? { minOrder: CFG.skipMin } : null, sea: CFG.sea ? { from: path.basename(CFG.sea), maxOrder: CFG.seaMax } : null, attribution: CFG.attribution ?? IDX.attribution ?? undefined, kind: "raster-dem", format: "hpxd", encoding: "hpxd-v1", width: W, tol: CFG.tol, minOrder: MIN, maxOrder: MAX, box: IDX.box, from: IDX.from, master: { bytes: master }, orders, bytes, tiles }) + "\n");
 	if (CFG.skipFlat) console.log(`  平らで省いたタイル：${skipped} 枚（今回走った枝の分）`);
 	console.log(`[hpx-demdiff] ${tiles.length} 枚・${(bytes / 1e9).toFixed(2)} GB（原版 ${(master / 1e9).toFixed(2)} GB の ${(bytes / master).toFixed(3)} 倍）・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
 	for (const k of Object.keys(orders).sort((a, b) => a - b)) console.log(`  Norder ${k}：${orders[k].tiles} 枚・${(orders[k].bytes / 1e6).toFixed(1)} MB（原版の ${(orders[k].bytes / orders[k].master).toFixed(3)} 倍）`);
