@@ -28,7 +28,7 @@ import { csViewMat, csPackUniforms, CS_CU_HEAD } from "../csshader.ts";   // Ces
 import type { CsSpec, CsMeta } from "../csshader.ts";
 import { clockNow } from "@ortho-earth/ephem/clock";   // 共通の時計（#42）＝view.clock（{sim,wall,rate}）からその時刻。無ければ実時刻
 import { gmstAt, sunSubpoint } from "@ortho-earth/ephem/sun";   // 恒星時と太陽直下点の正本（solar と同じ式）
-import { elevCheapWgsl, lineDbgWgsl, FILL_WGSL, LINE_WGSL, GLOBE_WGSL, TERRAIN_WGSL, BUILDING_WGSL, CONTOUR_WGSL, MESH_WGSL, MESH_LITE_WGSL, MESH_TEX_WGSL, MESH_SIL_WGSL, SKY_WGSL, OVERLAY_WGSL, RASTER_ATLAS_WGSL, ATLAS_FILL_WGSL,
+import { elevCheapWgsl, lineDbgWgsl, FILL_WGSL, LINE_WGSL, GLOBE_WGSL, TERRAIN_WGSL, terrTileWgsl, BUILDING_WGSL, CONTOUR_WGSL, MESH_WGSL, MESH_LITE_WGSL, MESH_TEX_WGSL, MESH_SIL_WGSL, SKY_WGSL, OVERLAY_WGSL, RASTER_ATLAS_WGSL, ATLAS_FILL_WGSL,
 	TERRAIN_SH_WGSL, FILL_SH_WGSL, LINE_SH_WGSL, BUILDING_SH_WGSL, MESH_SH_WGSL, MESH_TEX_SH_WGSL, GLOBE_SH_WGSL, BUILDING_CAST_WGSL, MESH_CAST_WGSL, MESH_TEX_CAST_WGSL, TERRAIN_CAST_WGSL, TERRAIN_CAST_NF_WGSL,
 	TERRAIN_CLIP_WGSL, MESH_CLIP_WGSL, MESH_TEX_CLIP_WGSL, FILL_CLIP_WGSL, LINE_CLIP_WGSL, BUILDING_CLIP_WGSL, GLOBE_CLIP_WGSL,
 	TERRAIN_SH_CLIP_WGSL, MESH_SH_CLIP_WGSL, MESH_TEX_SH_CLIP_WGSL, FILL_SH_CLIP_WGSL, LINE_SH_CLIP_WGSL, BUILDING_SH_CLIP_WGSL, GLOBE_SH_CLIP_WGSL,
@@ -224,6 +224,8 @@ interface SkyStyle { fog: number[]; groundBlend: number; sky?: unknown }
 /** set("cogTex") の入力（等経緯度の RGBA） */
 export interface CogTexData { rgba: Uint8Array | Uint8ClampedArray; w: number; h: number; bboxLL: number[]; /** 見比べ＝同じ窓の 2 枚を縦に積んだ（h は 2 枚分・上＝A・下＝B） */ pair?: boolean }
 interface ElevState { bounds: number[]; scale: number; has: number; exag?: number; edgeFade?: number; liftBounds?: number[] | null; neg?: number }   // neg＝負の標高をそのまま描く（低地フェード無し）
+/** タイル単位の地面の 1 枚（core の HpxGroundPatch のうち描くのに要る欄）。skirtM＝スカートを垂らす深さ（m・既定 60） */
+export interface GroundPatchData { origin: ArrayLike<number>; pos: Float32Array; grad: Float32Array; skirt: Uint8Array; idx: Uint32Array; skirtM?: number }
 interface FarState { bounds: number[]; has: number; edgeFade: number; maxElev?: number }   // maxElev＝遠景層の最大標高（m・terrain.ts の elevFarMax）＝地面アトラスの地平線窓を伸ばす
 /** 標高アトラスの寸法と窓（terrain.js の set("elevAtlas")） */
 export interface ElevAtlasMeta { originLng: number; originLat: number; cellsX: number; cellsY: number; cellRes: number; cellSpan?: number; exag?: number; edgeFade?: number; liftBounds?: number[] | null; gMax?: number; negative?: boolean }
@@ -319,7 +321,7 @@ const CORNERS4 = new Float32Array([0, -1, 0, 1, 1, -1, 1, 1]);            // 4 �
 const LINE_IDX = new Uint16Array([0, 1, 2, 2, 1, 3]);
 const FRAME_SLOT = 768;    // frame UBO のスロット境界（実使用528B＝FRAME_F32×4・minUniformBufferOffsetAlignment 上限256の倍数）
 const FRAME_F32 = 148;     // 592B/4（末尾 nearBounds/nearP＝近景層・順 1a、fineBounds/fineP＝足元層 2026-10-31）（wgsl.js Frame と厳密対応。詰め順は packFrame 参照。invMvp の枠＝rayF/rayX/rayY/eyeC（#65）・末尾 mesh/farBounds/farP/ellTrig/ellP/cogP/gnd0-3/eyeO/elevOff/sun vec4f 含む）
-const SLOT = { base: 0, main: 1, terrain: 2, bld: 3, terrainFar: 4, user: 5, terrainNear: 6, terrainFine: 7 };   // terrainFine＝足元メッシュパス（farPass=3・2026-10-31）   // terrainNear＝近景メッシュパス（順 1a）   // user＝利用者の vector source の塗りと線（MapLibre 互換 段 8⑤）   // terrain/bld は main と同 origin・fog だけ違うスロット。terrainFar＝遠景メッシュパス（mesh=遠窓・farPass=1）   // terrain/bld は main と同 origin・fog だけ違うスロット。terrainFar＝遠景メッシュパス（mesh=遠窓・farPass=1）
+const SLOT = { base: 0, main: 1, terrain: 2, bld: 3, terrainFar: 4, user: 5, terrainNear: 6, terrainFine: 7, terrainTile: 8 };   // terrainFine＝足元メッシュパス（farPass=3・2026-10-31）   // terrainNear＝近景メッシュパス（順 1a）   // user＝利用者の vector source の塗りと線（MapLibre 互換 段 8⑤）   // terrain/bld は main と同 origin・fog だけ違うスロット。terrainFar＝遠景メッシュパス（mesh=遠窓・farPass=1）   // terrain/bld は main と同 origin・fog だけ違うスロット。terrainFar＝遠景メッシュパス（mesh=遠窓・farPass=1）
 const PARAM_SLOT = 256;    // DrawP のスロット境界
 const DRAWP_B = 192;       // DrawP（12×vec4＝p0〜p2＋tr/lx/dashP/dashI0/dashI1/patP＋pz/pzC/pzO）の大きさ（wgsl.ts DrawP と対）
 const OVERLAY_LIFT = 3;   // overlay（外部ベクタ線/面）を地形から m 単位で浮かせる＝地形メッシュとの z-fight（境界線の明滅・消失）を断つ。gint drape(2m)と同族＝高ズームで浮きが見えない最小値（15mは上げすぎ・本人指摘2026-08-12）
@@ -593,6 +595,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	const lineXMod = mkMod(lineXWgsl(LINE_WGSL, "LINE_X"), "line");   // 基図の classic の線＝前後の点と旗・破線の距離を属性で（S-P1-1/3）
 	const globeMod = mkMod(GLOBE_WGSL, "globe");
 	const terrMod = mkMod(TERRAIN_WGSL, "terrain");
+	let terrTileMod: GPUShaderModule | null = null;
 	const bldMod = mkMod(BUILDING_WGSL, "building");
 	const contMod = mkMod(CONTOUR_WGSL, "contour");
 	const plMod = mkMod(MESH_WGSL, "mesh");
@@ -741,6 +744,11 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 			lineOff: () => pipe(lineXMod, LINE_X_BUFS, dsOff),
 			lineTest: () => pipe(lineXMod, LINE_X_BUFS, dsTest),
 			terrain: () => pipe(terrMod, [{ arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }] }], dsTerrain, "fs", terrLayout),   // group(2)=気候場（全球ハイプソ）
+			// タイル単位の地面（EqualTiles の標高の RTIN・setGroundTile）＝頂点 (dlon, dlat, h)・(勾配 2, スカート)＋インスタンスごとのタイルの原点の差。モジュールは使う時に作る
+			terrTile: () => pipe(terrTileMod ??= mkMod(terrTileWgsl(TERRAIN_WGSL), "terrain"), [
+				{ arrayStride: 24, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }] },
+				{ arrayStride: 8, stepMode: "instance", attributes: [{ shaderLocation: 2, offset: 0, format: "float32x2" }] },
+			], dsTerrain, "fs", terrLayout),
 			bld: () => pipe(bldMod, [
 				{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },   // a_pos (dlon,dlat,hWorld)
 				{ arrayStride: 4, attributes: [{ shaderLocation: 1, offset: 0, format: "float32" }] },      // a_shade
@@ -1295,7 +1303,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	}
 
 	// UBO：Frame 4スロット / DrawP N_ROLESスロット / globe 専用 / mesh per-batch（dynamic offset）
-	const frameBuf = device.createBuffer({ size: FRAME_SLOT * 8, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // 5スロット目=terrainFar（遠景メッシュパス）・6 スロット目=user（段 8⑤）
+	const frameBuf = device.createBuffer({ size: FRAME_SLOT * 9, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // 5スロット目=terrainFar（遠景メッシュパス）・6 スロット目=user（段 8⑤）
 	const paramBuf = device.createBuffer({ size: PARAM_SLOT * N_ROLES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 	const globeBuf = device.createBuffer({ size: 448 + 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // rayF/rayX/rayY/eyeC（旧 mat4 の枠・#65）+land+atmo+elevBounds+whP+seaC+farBounds+farP+misc(globeAlpha)+sun+anc/anc2/eyeO+atmP（#46 段 1）+cogOff/gndOff0-3/elevOff（#65）＝368B
 	const worldPalBuf = device.createBuffer({ size: 160, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // WorldPal（10×vec4f・globe/terrain 両パイプラインで共有＝knob 変化時のみ書込）
@@ -2941,12 +2949,33 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		a[o + 4] = g ? g.lambert[0] : 1; a[o + 5] = g ? g.lambert[1] : 0; a[o + 6] = g ? fk(g.fade, 0) : 0; a[o + 7] = g && g.night ? fk(g.night, 0.05) : -1;
 		a[o + 8] = g ? g.color[0] : 1; a[o + 9] = g ? g.color[1] : 1; a[o + 10] = g ? g.color[2] : 1; a[o + 11] = 0;
 	}
+	// ── タイル単位の地面（EqualTiles の標高の RTIN・2026-12-02）──：1 枚＝頂点（24 B）と index。出す集合と「アトラスの地形を下げる量」は setGroundShow。
+	interface GroundTile { vbo: GPUBuffer; ibo: GPUBuffer; count: number; origin: number[]; bytes: number }
+	const groundTiles = new Map<string, GroundTile>();
+	let groundShow: GroundTile[] = [], groundUnderM = 0, groundUnder = 0, groundInst: GPUBuffer | null = null, groundInstCPU = new Float32Array(0), groundBytes = 0, groundDrawn = 0;
+	function setGroundTile(d: { key: string; patch: GroundPatchData | null }) {
+		const old = groundTiles.get(d.key);
+		if (old) { old.vbo.destroy(); old.ibo.destroy(); groundBytes -= old.bytes; groundTiles.delete(d.key); groundShow = groundShow.filter(t => t !== old); }
+		const p = d.patch; if (!p || !p.idx.length) return;
+		const n = p.pos.length / 3, v = new Float32Array(n * 6), depth = p.skirtM ?? 60;
+		for (let i = 0; i < n; i++) { v[6 * i] = p.pos[3 * i]; v[6 * i + 1] = p.pos[3 * i + 1]; v[6 * i + 2] = p.pos[3 * i + 2]; v[6 * i + 3] = p.grad[2 * i]; v[6 * i + 4] = p.grad[2 * i + 1]; v[6 * i + 5] = p.skirt[i] ? depth : 0; }
+		const vbo = device.createBuffer({ size: v.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }), ibo = device.createBuffer({ size: p.idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+		device.queue.writeBuffer(vbo, 0, v); device.queue.writeBuffer(ibo, 0, p.idx.buffer, p.idx.byteOffset, p.idx.byteLength);
+		const bytes = v.byteLength + p.idx.byteLength; groundBytes += bytes;
+		groundTiles.set(d.key, { vbo, ibo, count: p.idx.length, origin: [p.origin[0], p.origin[1]], bytes });
+	}
+	function setGroundShow(d: { keys: string[]; under?: number } | null) {
+		groundShow = d ? d.keys.map(k => groundTiles.get(k)).filter((t): t is GroundTile => !!t) : [];
+		groundUnderM = d && groundShow.length ? d.under ?? 40 : 0;
+	}
 	function packFrame(st: CameraState, origin: ArrayLike<number>, fogNear: number, fogFar: number, fogColor: ArrayLike<number>, logCoef: number, dpr: number, mesh?: ArrayLike<number> | null, farPass?: number): Float32Array {
 		const f = frameF32;
 		if (CLIP_K !== 1) { for (let i = 0; i < 16; i++) f[i] = st.mvp[i] * CLIP_K; } else f.set(st.mvp, 0);   // ?clipk＝mvp・clipT を K 倍（斉次＝絵は不変・wgsl.ts wTrue）
 		packRays(f, 16, st);   // 全画面レイキャストの視線一式（#65・rayF/rayX/rayY/eyeC＝旧 invMvp の枠）：等高線が読む
 		const oPt = lonlatTo3D(origin[0], origin[1]);
-		const cT = mat.transform(st.mvp, [oPt[0], oPt[1], oPt[2], 1]);
+		// タイル単位の地面を描いている間、アトラスの地形（mesh のあるスロット）は錨ごと groundUnder だけ下げる＝タイルの地面の下に潜る（まだ届かないタイルの穴だけに見える）。シェーダは変えない
+		const uK = mesh && groundUnder > 0 ? 1 - groundUnder : 1;
+		const cT = mat.transform(st.mvp, [oPt[0] * uK, oPt[1] * uK, oPt[2] * uK, 1]);
 		f[32] = cT[0] * CLIP_K; f[33] = cT[1] * CLIP_K; f[34] = cT[2] * CLIP_K; f[35] = cT[3] * CLIP_K;
 		// 楕円体＝緯度側は β（更成緯度）の三角（球＝β=φ＝従来値。glsl 側 setCommonUniforms と同判断）
 		const lr = origin[0] * Math.PI / 180, br = betaOf(origin[1]) * Math.PI / 180;
@@ -3243,6 +3272,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const userOn = scenes.user.draws.length > 0;   // 利用者の vector の層（段 8⑤）＝空なら足さない（鍵も Frame の書込も今と同じ）
 		if (userOn) slotsG.push("user");
 		const gndJob = prepareGround(cam, terrainActive, slotsG);
+		const groundOn = terrainActive && groundShow.length > 0 && !flat2d;   // タイル単位の地面を描く
+		groundUnder = groundOn ? groundUnderM * elevScaleEff : 0;   // アトラスの地形を下げる量（単位球・packFrame が mesh のあるスロットの錨に掛ける）
 		// Frame 4スロット：base/main=fill/line（fogFar=cap）、terrain=遠山ブルー、bld=既定fog(2.5×/14×)
 		device.queue.writeBuffer(frameBuf, SLOT.base * FRAME_SLOT, packFrame(st, scenes.base.origin || [0, 0], fogNearOf(st.fogDist, fogK()), fogFarCap, fogColorOf(land), logCoef, dpr));
 		device.queue.writeBuffer(frameBuf, SLOT.main * FRAME_SLOT, packFrame(st, mainOrigin, fogNearOf(st.fogDist, fogK()), fogFarCap, fogColorOf(land), logCoef, dpr));
@@ -3262,6 +3293,14 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		if (fineActive) device.queue.writeBuffer(frameBuf, SLOT.terrainFine * FRAME_SLOT, packFrame(st, terrOrigin, terrainFogNearOf(st.fogDist, pfFog, fogK()), fogFarCap, fogColorOf(dc), logCoef, dpr, fine.bounds, 3));
 		const fineRuns = fineActive ? terrRuns(fine.bounds, st, "foot") : null;
 		if (!fineActive) { terrStat.foot.drawn = 0; terrStat.foot.of = 0; }
+		if (groundOn) {   // タイル単位の地面の Frame＝地形と同じ錨・霧。mesh 無し＝uv 係数は原点からの差の形・farP.z＝4（窓の切り分け無し）
+			device.queue.writeBuffer(frameBuf, SLOT.terrainTile * FRAME_SLOT, packFrame(st, terrOrigin, terrainFogNearOf(st.fogDist, pfFog, fogK()), fogFarCap, fogColorOf(dc), logCoef, dpr, null, 4));
+			// 1 枚ごとの「タイルの原点 − 錨」（f64 で引いて f32 へ・経度は ±180 に畳む）
+			const n = groundShow.length;
+			if (groundInstCPU.length < n * 2) { groundInstCPU = new Float32Array(Math.max(64, n * 2) * 2); groundInst?.destroy(); groundInst = device.createBuffer({ size: groundInstCPU.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); }
+			for (let i = 0; i < n; i++) { let dl = groundShow[i].origin[0] - terrOrigin[0]; if (dl > 180) dl -= 360; else if (dl < -180) dl += 360; groundInstCPU[2 * i] = dl; groundInstCPU[2 * i + 1] = groundShow[i].origin[1] - terrOrigin[1]; }
+			device.queue.writeBuffer(groundInst!, 0, groundInstCPU.buffer, 0, n * 8);
+		}
 		device.queue.writeBuffer(frameBuf, SLOT.bld * FRAME_SLOT, packFrame(st, mainOrigin, fogNearOf(st.fogDist, fogK()), fogFarOf(st.fogDist, fogK()), fogColorOf(land), logCoef, dpr));
 		if (userOn) device.queue.writeBuffer(frameBuf, SLOT.user * FRAME_SLOT, packFrame(st, scenes.user.origin || [0, 0], fogNearOf(st.fogDist, fogK()), fogFarCap, fogColorOf(land), logCoef, dpr));   // base/main と同じ fog
 		if (shWin) {   // 影：太陽の正射影の Frame（落とす側・段ごと）と ShadowP（受け手）
@@ -3494,6 +3533,17 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 				pass.setBindGroup(0, bg0.terrainFine);
 				for (const [f0, n] of fineRuns!) pass.drawIndexed(n, 1, f0);
 			}
+			if (groundOn) {   // タイル単位の地面（RTIN）＝高さは頂点に焼いてある。アトラスの地形は groundUnder だけ下げてある＝この面が表に出る。影を受ける版・切り抜きの版はまだ無い（素の束で描く）
+				pass.setPipeline(P.terrTile);
+				pass.setBindGroup(0, bg0.terrainTile);
+				pass.setBindGroup(1, paramBG[ROLE.terrain]);
+				pass.setBindGroup(2, climBG);
+				pass.setVertexBuffer(1, groundInst!);
+				for (let i = 0; i < groundShow.length; i++) { const t = groundShow[i]; pass.setVertexBuffer(0, t.vbo); pass.setIndexBuffer(t.ibo, "uint32"); pass.drawIndexed(t.count, 1, 0, 0, i); }
+				groundDrawn = groundShow.length;
+				pass.setPipeline(PX.terrain); pass.setBindGroup(0, bg0.terrain);   // 後ろ（地形の蓋）が前提にする束へ戻す
+				if (grp("terrain")) pass.setBindGroup(3, grp("terrain"));
+			} else groundDrawn = 0;
 			// 地形の蓋（#111 段 2）＝切った面ごとに「地面の中」だけ塗る板（近窓・遠窓の 2 回・地形と同じ分担）
 			if (C && tp!.terrain.length && clip!.style.capOn) {
 				const O = lonlatTo3D(terrOrigin[0], terrOrigin[1]), clipPl = tp!.terrain;   // 蓋の錨＝地形の錨（terrOrigin）
@@ -4203,6 +4253,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			case "mdGrow":  if (md) mdGrow((data as { pool: string; units: number }).pool, (data as { pool: string; units: number }).units); break;   // multi_draw: プール成長（GPU 内コピー）
 			case "mdUp":    if (md) mdUpload(data as MDUpload); break;                 // multi_draw: タイルブロック転送
 			case "mdScene": if (md) mdScene(data as MDSceneMsg); break;               // multi_draw: draw list 差し替え（転送は origins だけ）
+			case "groundTile": setGroundTile(data as Parameters<typeof setGroundTile>[0]); break;   // タイル単位の地面の 1 枚（patch＝null で捨てる）
+			case "groundShow": setGroundShow(data as Parameters<typeof setGroundShow>[0]); break;   // 出す集合（null＝やめる）
 			case "elevAtlas": setElevationAtlas(data as ElevAtlasMeta, prop as number); break;
 			case "elevCell": setElevationCell((prop as CellProp).cx, (prop as CellProp).cy, data as Float32Array | ElevCellSrc, (prop as CellProp).cellRes); break;
 			case "elevAtlasStage": setElevationAtlasStage(data as ElevAtlasMeta, prop as number); break;
@@ -4325,7 +4377,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 	device.popErrorScope().then(e => { if (e) gpuErr("init検証", e.message); }).catch(() => {});
 	// device/format/frameInfo/flush＝gint（createGintLayerGPU）のホスト面：開いたフレームに render pass を足す口。
 	// passTS("gint")＝gint が自分のパスに GPU タイマを打つ口。tqTake/hasTQ＝renderworker の計測回収。
-	return { set, draw, flush, readback, dispose, lazyPipes: LAZY, gintWarm: rOpts.gintWarm! > 0 ? rOpts.gintWarm! : 0, md: !!md, mdMax: md ? MD_MAX_DRAWS : 0, mdDash: !NO_LX, pt: !!md, gintCtx: () => gctx, clipInfo: () => clipFrame, backend: "webgpu", lost: device.lost, maxTex: device.limits.maxTextureDimension2D,
+	return { set, draw, flush, readback, dispose, groundStats: () => ({ tiles: groundTiles.size, shown: groundDrawn, bytes: groundBytes }), lazyPipes: LAZY, gintWarm: rOpts.gintWarm! > 0 ? rOpts.gintWarm! : 0, md: !!md, mdMax: md ? MD_MAX_DRAWS : 0, mdDash: !NO_LX, pt: !!md, gintCtx: () => gctx, clipInfo: () => clipFrame, backend: "webgpu", lost: device.lost, maxTex: device.limits.maxTextureDimension2D,
 		gpuResample, readElevCell,   // 標高セルの GPU 再標本化（perf plan P1 step 1）：terrain.js が記述子を渡す合図／検定の読み戻し
 		pipeLog,   // 作ったパイプラインの帳（label・ms・performance.now()）＝HUD の「遅いフレーム」行がどの本を頼んだ直後の詰まりかを読む（2026-11-07）
 		terrStats: () => ({ ...terrStat, coarse: terrCoarseOn, sub: { ...subStat } }),

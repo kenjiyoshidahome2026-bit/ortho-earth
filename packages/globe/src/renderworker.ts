@@ -17,6 +17,8 @@ import { warmFonts } from "./fontwarm.ts";   // ?fontwarm=2＝render worker で�
 import { Cache } from "native-bucket";
 import { createLabelReceiver } from "@ortho-earth/core/labelsync";   // main からの注記は差分（持っている物は番号だけ・2026-10-03）
 import { createTerrain } from "@ortho-earth/core/terrain";
+import { createHpxGround, type HpxGround } from "@ortho-earth/core/hpxground";   // タイル単位の地面（EqualTiles の標高の RTIN・WebGPU・?ground=tiles）
+import { sharedHpxDem } from "@ortho-earth/core/hpxdem";
 import { setWorkerFactory as setCoreWorkerFactory } from "@ortho-earth/core/elevation";
 // terrain の標高ローダ（core の elevation）は render worker の中で worker を立てる（入れ子）＝口の状態はスレッドごと＝ここでも入口を渡す。
 // 同じ入口（worker.js）＝vite は自己参照を self.location.href に畳む。入れ子 worker が無い環境では Worker が投げ→ローダがその場実行へ退避
@@ -114,7 +116,7 @@ interface RwMsg {
 	perf?: boolean; resFix?: number; glyphMs?: number; glyphDb?: boolean; fontWarm?: number; stay?: boolean; lowMem?: boolean; rangeCache?: boolean; gintTier?: number; drawStat?: boolean; gintBack?: boolean; gintDbg?: string; lineDbg?: string; gintLodMove?: number; meshChunk?: boolean; meshLod?: number; meshLodZ?: number; meshLodZ0?: number; meshRange?: number; meshShed?: number; meshShedMax?: number; meshShedMs?: number; meshCull?: number; meshSort?: number; resMin?: number; meshLiteMove?: number; meshLiteFs?: number; meshFast?: boolean; meshFastCull?: number; depthRZ?: boolean; elevCheap?: boolean; bakeLift?: boolean; nearClip?: number; clipK?: number; clipKGl?: number; mem?: boolean; noBld?: boolean; drawHud?: boolean; gpu?: boolean; power?: GpuPowerPreference;
 	gpuKnown?: boolean;   // この端末は以前 WebGPU で描けた（main の oj.gpuOk）＝adapter 取得を粘る
 	noTQ?: boolean; noFade?: boolean; noLx?: boolean; noPt?: boolean; msaa1?: boolean; msaa4?: boolean; fx?: unknown; noFragDepth?: boolean; gndFast?: boolean; quad4?: boolean; cpuElev?: boolean; terrLod?: boolean; terrSync?: boolean; shedFoot?: boolean;
-	noGint?: boolean; noGintSB?: boolean; noMultiDraw?: boolean; terrainExag?: number; earthM?: number; apiUrl?: string; noMixed?: boolean; noFarTerr?: boolean; hpxTerr?: number; hpxFloor?: boolean; noNearTerr?: boolean; r01Zoom?: number; gmax?: number;
+	noGint?: boolean; noGintSB?: boolean; noMultiDraw?: boolean; terrainExag?: number; earthM?: number; apiUrl?: string; noMixed?: boolean; noFarTerr?: boolean; hpxTerr?: number; hpxFloor?: boolean; groundTiles?: boolean; noNearTerr?: boolean; r01Zoom?: number; gmax?: number;
 	dem?: TerrainOptions["dem"]; dtm?: TerrainOptions["dtm"]; noTerr?: boolean; terrLazy?: boolean;
 	meshDrain?: number;   // ?meshdrain=MS＝建物メッシュの小片を 1 フレームに時間予算 MS ms ぶん（＋フレームの合間も timer で）当てる。0＝従来の 1 フレーム 1 個
 	warmPar?: number;   // ?warmpar=N＝warmpipe=3 で同時にコンパイルする本数（0＝全部一度に・既定 0・renderer.ts）
@@ -433,6 +435,17 @@ async function bootWebGL(m: RwMsg) {
 }
 // 標高アトラスの部品（init の材料と DEM から）。起動時か、terrain:false の地図に初めて DEM が来た時（terrLazyInit）に作る
 let terrLazyInit: RwMsg | null = null;
+// タイル単位の地面（2026-12-02・docs/design/healpix.md §8）：標高の源が EqualTiles（type equaltiles-dem）で WebGPU の時だけ。地形（標高アトラス）と同じ読み口（sharedHpxDem）を使う＝同じタイルを 2 度取らない。
+// 高さを頂点に焼いた RTIN を、ベクタのタイルと同じ番地で描く。今は確かめ用の旗（?ground=tiles）で入れる
+let ground: HpxGround | null = null, groundWant = false, groundUrl = "", groundLowMem = false;
+function syncGround(dem: unknown) {
+	const d = dem as { type?: string; url?: string; maxOrder?: number } | null | undefined;
+	const url = groundWant && backendName === "webgpu" && renderer && d?.type === "equaltiles-dem" && typeof d.url === "string" ? d.url : "";
+	if (url === groundUrl) return;
+	ground?.clear(); ground = null; groundUrl = url;
+	if (url) ground = createHpxGround({ dem: sharedHpxDem(url, { lowMem: groundLowMem }), renderer: renderer!, requestDraw: () => { dirty = true; kick(); }, maxOrder: Number.isInteger(d!.maxOrder) ? d!.maxOrder : null, onError: e => console.warn("[ground] patch failed", (e as Error)?.message ?? e) });
+	dirty = true;
+}
 const makeTerrain = (m: RwMsg, dem: TerrainOptions["dem"] | undefined): RwTerrain => createTerrain({
 	renderer: renderer!, requestDraw: () => { dirty = true; kick(); },
 	exag: m.terrainExag!, earthM: m.earthM!, apiUrl: m.apiUrl, lowMem: !!m.lowMem, noMixed: !!m.noMixed, noFar: !!m.noFarTerr, hpx: m.hpxTerr === 2 ? 2 : !!m.hpxTerr, hpxFloor: !!m.hpxFloor, noNear: !!m.noNearTerr, r01Zoom: m.r01Zoom! > 0 ? m.r01Zoom : undefined,
@@ -450,6 +463,7 @@ function finishInit(m: RwMsg) {
 	// opts.terrain:false（terrLazy・公式例の門 段 2）＝ここでは作らず、main の setTerrain の DEM が来た時に作る（MapLibre と同じ「setTerrain まで平ら」）
 	if (!m.noTerr) terrain = makeTerrain(m, m.dem);
 	else if (m.terrLazy) terrLazyInit = m;
+	groundWant = !!m.groundTiles && !m.noTerr; groundLowMem = !!m.lowMem; syncGround(m.dem);
 	// 全球の床（WORLD_ATLAS＝焼き済み 1 本 3.25MB・初回のみ＝以後IDB常備）を起動の山が過ぎた頃に先読み＝
 	// 低ズームの地球ぐるぐるで陰影が最初から途切れない（z1-4を塗る前提の仕込み）。
 	// アトラスが無い時の退避（R90 8枚・55MB）は terrain 側＝低メモリ端末はそこで見送る（デモ序盤の裏でデコードの山を作らない）。
@@ -666,6 +680,7 @@ const dispatch = (e: { data: RwMsg }) => {
 			else if (m.cmd === "dem") {   // 外来の標高タイルの生き替え（#36）。terrain:false の地図は初めての DEM で地形を作る（外す時は作った地形の DEM を外す＝既定の標高に戻る・台帳 §4）
 				if (!terrain && terrLazyInit && m.data) { terrain = makeTerrain(terrLazyInit, m.data as TerrainOptions["dem"]); terrLazyInit = null; dirty = true; armRaf(); }
 				else terrain?.setDem((m.data || null) as Parameters<Terrain["setDem"]>[0]);
+				syncGround(m.data);
 				lastEnsure = null; dirty = true; armRaf();   // 窓を作り直す（世代が進んだ）：ensureIfMoved はカメラが動いた時だけ ensure を呼ぶ＝静止したまま setTerrain(null)／差し替えをすると、新しい世代の窓が二度と作られず古い DEM の山が残った（t-qmesh renderedSea・2026-11-05）
 				if (cam) labelLayer?.setElev(L => terrain ? terrain.sampleElev(L.anchor[0], L.anchor[1], cam!) : 0);   // 先に届いていた注記（基図・vector）へ標高を付け直す＝注記が地形より先に来ると標高 0 のまま置かれ、傾けた絵で位置がずれる（段 3 で sprite の読み込みが setTerrain を遅らせて露見・2026-09-28）
 			}
@@ -696,7 +711,7 @@ const dispatch = (e: { data: RwMsg }) => {
 			break;
 		case "pongD": pongD++; break;   // stay診断：main→worker 直結チャネルの配達実証
 		case "pongC": pongC++; break;   // stay診断：main→worker ctrlPort の配達実証
-		case "terrStats": postMessage({ type: "terrStats", data: terrain?.debug?.() ?? null }); break;   // __terr()＝標高アトラス内部状態の遠隔診断（dev実地用）
+		case "terrStats": postMessage({ type: "terrStats", data: ground ? { ...(terrain?.debug?.() as object ?? {}), ground: ground.stats(), groundGpu: (renderer as { groundStats?(): unknown } | null)?.groundStats?.() ?? null } : terrain?.debug?.() ?? null }); break;   // __terr()＝標高アトラス内部状態の遠隔診断（dev実地用）
 		case "rasterStats": postMessage({ type: "rasterStats", id: m.id, data: raster?.stats() ?? null }); break;
 		case "labelsPlaced": postMessage({ type: "labelsPlaced", id: m.id, data: { labels: labelLayer?.placed?.() ?? [], symbols: [...overlays.values()].flatMap(o => o.mod?.placed?.() ?? []), debug: labelLayer?.placedDebug?.() ?? null } }); break;   // 置いたラベル/記号（labels2d＋placed() を持つ重ね描き＝symbols）＝公式例の門 段 0・debugGlobals の __placed   // 置いたラベル/記号（公式例の門 段 0＝文字を測る・debugGlobals の __placed）
 		case "elevGrid": (async () => {   // 標高の升目（可視域・見通し線＝#44）。範囲の R01 セルを先に読み（外来 DEM の上書き込み）、画素の中心で標本化。row0＝北
@@ -1271,6 +1286,7 @@ function frame() {
 			// cell size changes continuously), and still only when the view moved past ensureIfMoved's tolerance
 			const terrC0 = cpuNow();   // 地形の窓（標高アトラス）＋画像タイルの選抜＝HUD の terrain
 			if (terrain && !opts?.noTerrain && (opts?.terrainGate !== false || !lastEnsure || (lastFrameRun - lastEnsureT > 1000 && Math.abs(glCam.zoom - lastEnsure.zoom) < 0.12))) { lastEnsureT = lastFrameRun; ensureIfMoved(glCam); }
+			if (ground) { if (opts?.noTerrain) ground.update({ ...glCam, zoom: 0 }, canvas!.width, canvas!.height); else ground.update(glCam, canvas!.width, canvas!.height); }   // タイル単位の地面＝視点から選んで足りない分を作る（全球ビューでは出さない）
 			// 画像タイル層：カメラ不変・在庫不変なら選抜は走らない（raster.js が camKey で判定）。groundR＝地形リフト球（塗りの選抜と同じ流儀）
 			if (raster) raster.update(glCam, canvas!.width, canvas!.height, { groundR: groundRNow(glCam), farR: farRNow(glCam), backFaces: globeBackW, moving: opts?.terrainGate === false || lastFrameRun - lastCamMoveT < RES_SETTLE_MS });   // moving＝入力中/飛行中/静定前＝取得の並列を絞る（着地で戻す）
 			if (memOn) cpuAcc.terr = performance.now() - terrC0;
