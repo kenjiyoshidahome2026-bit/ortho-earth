@@ -15,6 +15,10 @@
 //     読む側は「無いタイル＝親の引き伸ばし」なので見え方は同じ。Norder skip-min より粗い段は省かない（2026-12-01）
 //   出典表記：原版の index.json の attribution をそのまま引き継ぐ。--attribution=<文> か --attribution-file=<ファイル> で置き換える
 //     （GLO-30 を混ぜた版は Copernicus の表記が必須＝2026-12-01 に目録から抜けていた）
+//   --fine-order=10 [--fine-unit=0.25 --fine-tol=0]：Norder fine-order 以上のタイルを版 2（高さの刻み fine-unit m・誤差 fine-tol 刻み）で書く
+//     （2026-12-02・本人「日本は N9 以下も地理院の 10 m 標高から作り直して N10 を足し、高さの刻みを 0.25 m 以下に」）。
+//     Norder 10 は日本（地理院 DEM10B・0.1 m）にしか無い＝世界の他の所は 1 バイトも変わらない。tol 0＝0.25 m 刻みでそのまま（丸めの誤差 ±0.125 m）。
+//     それより粗い段は今まで通り整数 m・誤差 ±tol（原版が 0.1 m の値を持っていても 1 m に丸める）。細かいタイルは平らでも省かない。
 //   --check=N：書いた後、無作為に N 枚を読み戻して、原版との差が tol 以内かを確かめる（既定 200）。
 import fs from "node:fs";
 import os from "node:os";
@@ -26,7 +30,7 @@ import sharp from "sharp";
 import { decode as decodeAltpbf } from "altpbf";
 import { hpxPath } from "../src/healpix.ts";
 import { decodeMapboxRGBA } from "../src/elevation/healpixdem.ts";
-import { hpxUpsampleQuadrant, encodeHpxDemDiff, decodeHpxDemDiff } from "../src/elevation/healpixdemdiff.ts";
+import { hpxUpsampleQuadrant, encodeHpxDemDiff, decodeHpxDemDiff, hpxDemDiffDiv } from "../src/elevation/healpixdemdiff.ts";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -34,12 +38,16 @@ const CFG = isMainThread ? {
 	in: path.resolve(ROOT, opt("in", "bake-out/hpx/dem")), out: path.resolve(ROOT, opt("out", "bake-out/hpx/dem-d1")), tol: +opt("tol", 1),
 	jobs: +opt("jobs", Math.max(1, os.availableParallelism() - 2)), check: +opt("check", 200), zeroNodata: process.argv.includes("--zero-nodata"),
 	sea: opt("sea", null) && path.resolve(ROOT, opt("sea")), seaMax: +opt("sea-max", 5),
-	skipFlat: process.argv.includes("--skip-flat"), skipMin: +opt("skip-min", 6),
+	skipFlat: process.argv.includes("--skip-flat"), skipMin: +opt("skip-min", 6), fineOrder: opt("fine-order", null) === null ? null : +opt("fine-order"), fineUnit: +opt("fine-unit", 0.25), fineTol: +opt("fine-tol", 0),
 	attribution: opt("attribution-file", null) ? fs.readFileSync(path.resolve(ROOT, opt("attribution-file")), "utf8").trim() : opt("attribution", null),
 } : workerData.cfg;
 const IDX = JSON.parse(fs.readFileSync(path.join(CFG.in, "index.json"), "utf8"));
 const W = IDX.width, MIN = IDX.minOrder, MAX = IDX.maxOrder;
 if (IDX.format !== "webp" || IDX.encoding !== "mapbox") throw new Error(`${CFG.in}: 原版（format webp・encoding mapbox）ではない`);
+/** 細かい刻み（版 2）で書く段の下限（null＝使わない）と、高さの単位 1/FINE_DIV m */
+const FINE = CFG.fineOrder !== null, FINE_DIV = Math.round(1 / CFG.fineUnit);
+if (FINE && !(Number.isInteger(CFG.fineOrder) && FINE_DIV >= 2 && FINE_DIV <= 255 && Math.abs(FINE_DIV * CFG.fineUnit - 1) < 1e-9 && Number.isInteger(CFG.fineTol) && CFG.fineTol >= 0 && CFG.fineTol <= 255))
+	throw new Error("--fine-order は整数・--fine-unit は 1/整数 m（0.5・0.25・0.1 など）・--fine-tol は 0〜255 の整数");
 
 const src = (k, n) => path.join(CFG.in, hpxPath(k, n, "webp"));
 async function readMaster(k, n) {
@@ -47,7 +55,7 @@ async function readMaster(k, n) {
 	const { data, info } = await sharp(f).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 	if (info.width !== W || info.height !== W) throw new Error(`${f} が ${info.width}x${info.height}`);
 	const h = decodeMapboxRGBA(data);
-	if (CFG.zeroNodata) for (let i = 0; i < h.length; i++) if (Math.round(h[i]) === 0) h[i] = NaN;
+	if (CFG.zeroNodata) for (let i = 0; i < h.length; i++) if (Math.abs(h[i]) < 0.05) h[i] = NaN;   // ちょうど 0 m（mapbox の 0.1 m 刻みで 0）。整数 m の原版では前と同じ
 	return h;
 }
 /** 海底込みの標高（altpbf・gzip で包まれていても読む）。無い＝null */
@@ -59,13 +67,13 @@ async function readSea(k, n) {
 	if (t.width !== W || t.height !== W) throw new Error(`${f} が ${t.width}x${t.height}（${W} のはず）`);
 	return t.data;
 }
-/** 1 枚の標高：原版（陸）＋粗い段なら無い画素を海底で埋める。両方無い＝null */
+/** 1 枚の標高：原版（陸）＋粗い段なら無い画素を海底で埋める。両方無い＝null。div＝このタイルの高さの単位 1/div m（Norder fine-order 以上＝細かい刻み・他は 1） */
 async function readTile(k, n) {
-	const h = await readMaster(k, n), sea = await readSea(k, n);
-	if (!sea) return h;
+	const h = await readMaster(k, n), sea = await readSea(k, n), div = FINE && k >= CFG.fineOrder ? FINE_DIV : 1;
+	if (!sea) return h && { h, div };
 	const out = h ?? new Float32Array(W * W).fill(NaN);
 	for (let i = 0; i < out.length; i++) if (out[i] !== out[i]) out[i] = sea[i];
-	return out;
+	return { h: out, div };
 }
 const masterSize = (k, n) => { try { return fs.statSync(src(k, n)).size; } catch { return 0; } };
 function writeOut(k, n, bytes) {
@@ -75,10 +83,10 @@ function writeOut(k, n, bytes) {
 }
 /** 1 枚：原版を読み、親の復号値から予測して符号化する（書くのは呼び手）。戻り＝{ recon＝復号値（子の予測に使う）・bytes・flat＝親を引き伸ばすだけで誤差 tol 以内 }。原版が無い＝null */
 async function encodeOne(k, n, parentRecon) {
-	const h = await readTile(k, n); if (!h) return null;
-	const pred = k === MIN ? null : hpxUpsampleQuadrant(parentRecon, n & 3, W);
-	const e = encodeHpxDemDiff(h, pred, W, CFG.tol); if (!e) return null;
-	let flat = !!pred;
+	const t = await readTile(k, n); if (!t) return null;
+	const { h, div } = t, pred = k === MIN ? null : hpxUpsampleQuadrant(parentRecon, n & 3, W, div);
+	const e = encodeHpxDemDiff(h, pred, W, div === 1 ? CFG.tol : CFG.fineTol, div); if (!e) return null;
+	let flat = !!pred && div === 1;   // 細かいタイルは省かない（読む側は無いタイルを整数 m で引き伸ばす）
 	// 平ら＝復号値が予測と画素ごとに同じ（無効の並びも同じ）。こうしておけば、このタイルを省いても孫の予測（＝引き伸ばしを 2 回）が変わらない
 	if (flat) for (let i = 0; i < h.length; i++) { const v = h[i], q = pred[i]; if (v === v ? !(q === q && e.recon[i] === q) : q === q) { flat = false; break; } }
 	return { recon: e.recon, bytes: e.bytes, flat };
@@ -111,7 +119,7 @@ if (!isMainThread) {
 	fs.mkdirSync(CFG.out, { recursive: true });
 	const DONE = path.join(CFG.out, "done.txt"), done = new Set(fs.existsSync(DONE) ? fs.readFileSync(DONE, "utf8").split("\n").filter(Boolean) : []);
 	const doneFd = fs.openSync(DONE, "a");
-	console.log(`[hpx-demdiff] ${path.relative(ROOT, CFG.in)}（Norder ${MIN}..${MAX}・${IDX.tiles.length} 枚）→ ${path.relative(ROOT, CFG.out)}・tol ${CFG.tol} m${CFG.zeroNodata ? "・0 m は無し" : ""}${CFG.sea ? `・海は Norder ${CFG.seaMax} まで ${path.basename(CFG.sea)} で埋める` : ""}・働き手 ${CFG.jobs}・枝の段 ${L}${CFG.skipFlat ? `・平らなタイルは省く（Norder ${CFG.skipMin} から）` : ""}${done.size ? `・済んだ枝 ${done.size}` : ""}`);
+	console.log(`[hpx-demdiff] ${path.relative(ROOT, CFG.in)}（Norder ${MIN}..${MAX}・${IDX.tiles.length} 枚）→ ${path.relative(ROOT, CFG.out)}・tol ${CFG.tol} m${FINE ? `・Norder ${CFG.fineOrder} 以上は ${CFG.fineUnit} m 刻み・tol ${CFG.fineTol}` : ""}${CFG.zeroNodata ? "・0 m は無し" : ""}${CFG.sea ? `・海は Norder ${CFG.seaMax} まで ${path.basename(CFG.sea)} で埋める` : ""}・働き手 ${CFG.jobs}・枝の段 ${L}${CFG.skipFlat ? `・平らなタイルは省く（Norder ${CFG.skipMin} から）` : ""}${done.size ? `・済んだ枝 ${done.size}` : ""}`);
 	const idle = [], queue = [], waiting = new Map(); let seq = 0, nb = 0, skipped = 0;
 	const pump = () => { while (idle.length && queue.length) idle.pop().postMessage(queue.shift()); };
 	const workers = Array.from({ length: CFG.jobs }, () => {
@@ -155,14 +163,14 @@ if (!isMainThread) {
 		const b = fs.statSync(f).size;
 		o.tiles++; o.bytes += b; bytes += b; tiles.push(hpxPath(k, n, "hpxd"));
 	}
-	fs.writeFileSync(path.join(CFG.out, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: `${IDX.source}（親との差・誤差 ±${CFG.tol} m${CFG.zeroNodata ? "・0 m は無し" : ""}）`, zeroNodata: CFG.zeroNodata, skipFlat: CFG.skipFlat ? { minOrder: CFG.skipMin } : null, sea: CFG.sea ? { from: path.basename(CFG.sea), maxOrder: CFG.seaMax } : null, attribution: CFG.attribution ?? IDX.attribution ?? undefined, kind: "raster-dem", format: "hpxd", encoding: "hpxd-v1", width: W, tol: CFG.tol, minOrder: MIN, maxOrder: MAX, box: IDX.box, from: IDX.from, master: { bytes: master }, orders, bytes, tiles }) + "\n");
+	fs.writeFileSync(path.join(CFG.out, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: `${IDX.source}（親との差・誤差 ±${CFG.tol} m${CFG.zeroNodata ? "・0 m は無し" : ""}）`, zeroNodata: CFG.zeroNodata, skipFlat: CFG.skipFlat ? { minOrder: CFG.skipMin } : null, sea: CFG.sea ? { from: path.basename(CFG.sea), maxOrder: CFG.seaMax } : null, attribution: CFG.attribution ?? IDX.attribution ?? undefined, kind: "raster-dem", format: "hpxd", encoding: FINE ? "hpxd-v2" : "hpxd-v1", width: W, tol: CFG.tol, fine: FINE ? { minOrder: CFG.fineOrder, unit: CFG.fineUnit, div: FINE_DIV, tol: CFG.fineTol } : undefined, minOrder: MIN, maxOrder: MAX, box: IDX.box, from: IDX.from, master: { bytes: master }, orders, bytes, tiles }) + "\n");
 	if (CFG.skipFlat) console.log(`  平らで省いたタイル：${skipped} 枚（今回走った枝の分）`);
 	console.log(`[hpx-demdiff] ${tiles.length} 枚・${(bytes / 1e9).toFixed(2)} GB（原版 ${(master / 1e9).toFixed(2)} GB の ${(bytes / master).toFixed(3)} 倍）・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
 	for (const k of Object.keys(orders).sort((a, b) => a - b)) console.log(`  Norder ${k}：${orders[k].tiles} 枚・${(orders[k].bytes / 1e6).toFixed(1)} MB（原版の ${(orders[k].bytes / orders[k].master).toFixed(3)} 倍）`);
 
 	// 読み戻し：無作為に選んだタイルを、親から順に復号して原版と比べる
 	if (CFG.check > 0 && tiles.length) {
-		let worst = 0, n = 0, missing = 0;
+		let worst = 0, over = -Infinity, n = 0, nFine = 0, missing = 0, last = null;   // over＝誤差 − そのタイルの限り（≤ 0 なら OK）
 		const read = (k, i) => { const f = path.join(CFG.out, hpxPath(k, i, "hpxd")); return fs.existsSync(f) ? zlib.inflateRawSync(fs.readFileSync(f)) : null; };
 		for (let c = 0; c < CFG.check; c++) {
 			const rel = tiles[Math.floor(Math.random() * tiles.length)], m = rel.match(/^Norder(\d+)\/Dir\d+\/Npix(\d+)\.hpxd$/), k = +m[1], i = +m[2];
@@ -170,11 +178,16 @@ if (!isMainThread) {
 			for (let j = MIN; j <= k; j++) {
 				const ij = Math.floor(i / 4 ** (k - j)), b = read(j, ij);
 				if (!b) { missing++; recon = null; break; }
-				recon = decodeHpxDemDiff(b, j === MIN ? null : hpxUpsampleQuadrant(recon, ij & 3, W));
+				recon = decodeHpxDemDiff(b, j === MIN ? null : hpxUpsampleQuadrant(recon, ij & 3, W, hpxDemDiffDiv(b)));
+				if (j === k) last = b;
 			}
 			if (!recon) continue;
-			const h = await readTile(k, i);
-			for (let p = 0; p < h.length; p++) { const a = h[p], b = recon[p]; if ((a === a) !== (b === b)) { worst = Infinity; break; } if (a === a) worst = Math.max(worst, Math.abs(Math.round(a) - b)); }
+			const { h } = await readTile(k, i), div = hpxDemDiffDiv(last), lim = last[4] / div;   // 誤差の限り（m）＝tol 単位 ÷ div
+			if (div !== 1) nFine++;
+			for (let p = 0; p < h.length; p++) {
+				const a = h[p], b = recon[p]; if ((a === a) !== (b === b)) { worst = over = Infinity; break; }
+				if (a === a) { const d = Math.abs(Math.round(a * div) / div - b); worst = Math.max(worst, d); over = Math.max(over, d - lim); }
+			}
 			n++;
 		}
 		// 省いたタイル：いちばん近い祖先を復号して引き伸ばした値が、原版と tol 以内か
@@ -183,16 +196,17 @@ if (!isMainThread) {
 			const gone = cand.filter(([k, i]) => k >= CFG.skipMin && !fs.existsSync(path.join(CFG.out, hpxPath(k, i, "hpxd"))));
 			for (let c = 0; c < Math.min(CFG.check, gone.length); c++) {
 				const [k, i] = gone[Math.floor(Math.random() * gone.length)];
-				const h = await readTile(k, i); if (!h) continue;
+				const t = await readTile(k, i); if (!t) continue; const { h } = t;
 				let recon = null, j = MIN;
-				for (; j <= k; j++) { const ij = Math.floor(i / 4 ** (k - j)), b = read(j, ij); if (!b) break; recon = decodeHpxDemDiff(b, j === MIN ? null : hpxUpsampleQuadrant(recon, ij & 3, W)); }
+				for (; j <= k; j++) { const ij = Math.floor(i / 4 ** (k - j)), b = read(j, ij); if (!b) break; recon = decodeHpxDemDiff(b, j === MIN ? null : hpxUpsampleQuadrant(recon, ij & 3, W, hpxDemDiffDiv(b))); }
 				if (!recon) continue;
-				for (; j <= k; j++) recon = hpxUpsampleQuadrant(recon, Math.floor(i / 4 ** (k - j)) & 3, W);   // 無い段は引き伸ばす（読む側と同じ）
-				for (let p = 0; p < h.length; p++) { const a = h[p], b = recon[p]; if (a === a) worst = Math.max(worst, b === b ? Math.abs(Math.round(a) - b) : Infinity); }
+				for (; j <= k; j++) recon = hpxUpsampleQuadrant(recon, Math.floor(i / 4 ** (k - j)) & 3, W);   // 無い段は整数 m で引き伸ばす（読む側と同じ）
+				for (let p = 0; p < h.length; p++) { const a = h[p], b = recon[p]; if (a === a) { const d = b === b ? Math.abs(Math.round(a) - b) : Infinity; worst = Math.max(worst, d); over = Math.max(over, d - CFG.tol); } }
 				ns++;
 			}
 		}
-		console.log(`  読み戻し：${n} 枚${CFG.skipFlat ? `＋省いたタイル ${ns} 枚（祖先の引き伸ばし）` : ""}・原版との差の最大 ${worst} m（tol ${CFG.tol}）${missing ? `・親が無くて読めない ${missing} 枚` : ""} ${worst <= CFG.tol ? "OK" : "✗"}`);
-		if (!(worst <= CFG.tol)) process.exit(1);
+		const good = over <= 1e-4;
+		console.log(`  読み戻し：${n} 枚${nFine ? `（細かい刻み ${nFine} 枚）` : ""}${CFG.skipFlat ? `＋省いたタイル ${ns} 枚（祖先の引き伸ばし）` : ""}・原版との差の最大 ${+worst.toFixed(3)} m（tol ${CFG.tol}${FINE ? `・Norder ${CFG.fineOrder} 以上は ${CFG.fineUnit} m 刻み・tol ${CFG.fineTol}` : ""}）${missing ? `・親が無くて読めない ${missing} 枚` : ""} ${good ? "OK" : "✗"}`);
+		if (!good) process.exit(1);
 	}
 }
