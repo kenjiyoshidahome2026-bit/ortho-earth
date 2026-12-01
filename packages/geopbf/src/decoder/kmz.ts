@@ -282,10 +282,12 @@ const groundOverlay = (go: string, ctx: Ctx): Feature | null => {
 	return { type: "Feature", id, geometry: { type: "Polygon", coordinates: [[...ringXY, ringXY[0]]] } as Geometry, properties: props };
 };
 
+// XML のコメントを外す。閉じていない "<!--" は文書の終わりまでコメント（XML の規則）＝残りを捨てる（"<!--" を 1 つも残さない）
+const dropComments = (src: string): string => { const s = src.replace(/<!--[\s\S]*?-->/g, ""); const i = s.indexOf("<!--"); return i < 0 ? s : s.slice(0, i); };
 /** 1 本の KML 文書 → 地物。Folder の入れ子を追いながら Placemark / GroundOverlay を順に読む */
 export const kmlToFeatures = (src: string, nameToRes: Record<string, Entry> = {}): Feature[] => {
 	// コメントを外し、kml: / gx: の接頭辞を外す（2.3 の既定名前空間・接頭辞付きの書き方・2.2 の gx: 拡張を同じ名前で読む）
-	let kml = src.includes("<!--") ? src.replace(/<!--[\s\S]*?-->/g, "") : src;
+	let kml = src.includes("<!--") ? dropComments(src) : src;
 	if (/<\/?(?:kml|gx):/.test(kml)) kml = kml.replace(/<(\/?)(?:kml|gx):/g, "<$1");
 	kml = strip(kml, ["Tour", "NetworkLinkControl", "Update"]);
 	const ctx: Ctx = { nameToRes, styles: sharedStyles(kml) };

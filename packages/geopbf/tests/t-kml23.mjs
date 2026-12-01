@@ -153,4 +153,5 @@ const { encodeZIP } = await import("../src/modules/encodeZIP.ts");
 const kmz = await encodeZIP([new File([`<kml><Document><GroundOverlay><name>q</name><Icon><href>files/ov.png</href></Icon><LatLonBox><north>1</north><south>0</south><east>1</east><west>0</west></LatLonBox></GroundOverlay></Document></kml>`], "doc.kml"), new File([new Uint8Array([137, 80, 78, 71])], "files/ov.png")], "t.kmz");
 const kg = (await decode(await kmz.arrayBuffer(), "t.kmz"))[0];
 ok(kg?.properties["@image"] instanceof Blob && kg.properties.image === "files/ov.png", "KMZ の中の GroundOverlay の画像 → @image（Blob）");
+ok((await decode(`<kml><Document><Placemark><name>x</name><Point><coordinates>1,1</coordinates></Point></Placemark><!-- <Placemark><name>y</name><Point><coordinates>2,2</coordinates></Point></Placemark>`)).length === 1, "閉じていないコメントの後ろは読まない");
 console.log(fails ? `FAIL (${fails})` : "PASS"); process.exit(fails ? 1 : 0);
