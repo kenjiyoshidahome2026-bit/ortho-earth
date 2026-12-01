@@ -22,13 +22,13 @@ jobs:
           node-version: 22
       # npm のキャッシュ（~/.npm・約 1.3GB）は main の push でだけ保存し、PR は読むだけ（2026-11-02）。
       #   setup-node の cache: npm は PR ごと・lockfile ごとに 1.3GB を保存し、Actions キャッシュの 10GB 枠をすぐ埋めていた
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         if: github.event_name == 'push'
         with:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: npm-${{ runner.os }}-
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         if: github.event_name != 'push'
         with:
           path: ~/.npm
@@ -53,13 +53,13 @@ jobs:
           node-version: 22
       # npm のキャッシュ（~/.npm・約 1.3GB）は main の push でだけ保存し、PR は読むだけ（2026-11-02）。
       #   setup-node の cache: npm は PR ごと・lockfile ごとに 1.3GB を保存し、Actions キャッシュの 10GB 枠をすぐ埋めていた
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         if: github.event_name == 'push'
         with:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: npm-${{ runner.os }}-
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         if: github.event_name != 'push'
         with:
           path: ~/.npm
