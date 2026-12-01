@@ -88,7 +88,7 @@ for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 		// ★メルカトルではない：z＝Norder・x＝面の中の ix・y＝面の中の iy（北西向きに増える＝y を反転しない）。タイルの中の座標は面の (x, y)・y が上向き（docs/design/healpix.md §1・§5）
 		healpix: RASTER
 			// 画像＝列が ix・行が iy（行 0 が iy の小さい側＝標高の altpbf タイルと同じ向き）。kind／encoding は index.json から（標高＝raster-dem・mapbox）
-			? { scheme: "healpix-face", face, z: "Norder", x: "ix", y: "iy", width: idx.width ?? 512, col: "ix", row: "iy", ...(idx.kind ? { kind: idx.kind } : {}), ...(idx.encoding ? { encoding: idx.encoding } : {}), ...(idx.tol != null ? { tol: idx.tol } : {}) }
+			? { scheme: "healpix-face", face, z: "Norder", x: "ix", y: "iy", width: idx.width ?? 512, col: "ix", row: "iy", ...(idx.kind ? { kind: idx.kind } : {}), ...(idx.encoding ? { encoding: idx.encoding } : {}), ...(idx.tol != null ? { tol: idx.tol } : {}), ...(idx.fine ? { fine: idx.fine } : {}) }
 			: { scheme: "healpix-face", face, z: "Norder", x: "ix", y: "iy", extent: idx.extent ?? 4096, tileY: "up" },
 	};
 	const file = `face${face}.pmtiles`, dataTmp = path.join(OUT, file + ".data"), dfd = fs.openSync(dataTmp, "w");
@@ -137,5 +137,5 @@ for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 	}
 }
 const bytes = made.reduce((s, m) => s + m.bytes, 0);
-fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: idx.source, attribution: ATTR || undefined, layers: idx.layers, minOrder: idx.minOrder, maxOrder: idx.maxOrder, extent: idx.extent, ...(RASTER ? { kind: idx.kind, format: idx.format, encoding: idx.encoding, width: idx.width, step: idx.step, tol: idx.tol, box: idx.box ?? undefined, from: idx.from } : {}), faces: made, tiles: idx.tiles.length, bytes }) + "\n");
+fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: idx.source, attribution: ATTR || undefined, layers: idx.layers, minOrder: idx.minOrder, maxOrder: idx.maxOrder, extent: idx.extent, ...(RASTER ? { kind: idx.kind, format: idx.format, encoding: idx.encoding, width: idx.width, step: idx.step, tol: idx.tol, fine: idx.fine ?? undefined, box: idx.box ?? undefined, from: idx.from } : {}), faces: made, tiles: idx.tiles.length, bytes }) + "\n");
 console.log(`[hpx-pm] ${made.length} 個・${(bytes / 1e6).toFixed(1)} MB（元 ${((idx.bytes ?? 0) / 1e6).toFixed(1)} MB・${idx.tiles.length} 枚）・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);

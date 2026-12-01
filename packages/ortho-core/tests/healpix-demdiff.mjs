@@ -1,9 +1,10 @@
 // t-healpix-demdiff: 標高の「親との差」の形（src/elevation/healpixdemdiff.ts）の検定。
 // 守るもの＝①往復で誤差 ±tol 以内（整数 m）②閉ループ＝段を下っても誤差がたまらない ③無効（NaN）の画素はマスクで往復・全部無効は null
-// ④引き伸ばしの向き（象限 i＝列 i&1・行 i>>1）⑤滑らかな所はほぼ 0 の記号になる（縮む）。
+// ④引き伸ばしの向き（象限 i＝列 i&1・行 i>>1）⑤滑らかな所はほぼ 0 の記号になる（縮む）
+// ⑥版 2（高さの単位 1/div m）＝細かい刻みの往復・版 1 とバイト単位で同じ（div 1）・段ごとに div を混ぜても閉ループ。
 // node tests/healpix-demdiff.mjs
 import zlib from "node:zlib";
-const { hpxUpsampleQuadrant, encodeHpxDemDiff, decodeHpxDemDiff, hpxDemDiffWidth } = await import("../src/elevation/healpixdemdiff.ts");
+const { hpxUpsampleQuadrant, encodeHpxDemDiff, decodeHpxDemDiff, hpxDemDiffWidth, hpxDemDiffDiv } = await import("../src/elevation/healpixdemdiff.ts");
 const { hpxParentDem } = await import("../src/elevation/healpixdem.ts");
 let fails = 0; const ok = (c, m) => { if (!c) { console.error("✗", m); fails++; } else console.log("✓", m); };
 const W = 64;
@@ -50,6 +51,48 @@ ok(sizes[0] > sizes[1] && sizes[1] > sizes[2], `tol を上げるほど縮む（$
 	ok(hpxDemDiffWidth(e.bytes) === W, "幅を頭から読める");
 	let threw = false; try { decodeHpxDemDiff(new Uint8Array([1, 2, 3, 4, 5, 6, 7]), null); } catch { threw = true; }
 	ok(threw, "hpxd でない中身は拒む");
+}
+// 版 2：高さの単位 1/div m（日本の地理院 10 m 標高＝0.1 m まで持つ・2026-12-02）
+{
+	// 0.1 m の値を持つ細かい地形（平らな街の 1 m 未満の起伏）
+	const F = new Map(); let s2 = 11; const r2 = () => (s2 = (s2 * 16807) % 2147483647) / 2147483647;
+	const S2 = W * 2, g = new Float32Array(S2 * S2);
+	for (let y = 0; y < S2; y++) for (let x = 0; x < S2; x++) g[y * S2 + x] = Math.round((20 + 3 * Math.sin(x / 9) + 0.6 * Math.cos(y / 5) + (r2() - 0.5) * 0.4) * 10) / 10;
+	for (let i = 0; i < 4; i++) F.set(i, cut(g, S2, (i & 1) * W, (i >> 1) * W));
+	const P = hpxParentDem([0, 1, 2, 3].map(i => F.get(i)), W);
+	for (const [div, tol, lim] of [[4, 0, 0.125], [10, 1, 0.1], [10, 0, 0.05]]) {
+		let worst = 0, same = true;
+		// 親は版 1（整数 m・全球の原版と同じ）・子は版 2＝段ごとに div を混ぜる
+		const pe = encodeHpxDemDiff(P, null, W, 1, 1), pr = decodeHpxDemDiff(pe.bytes, null);
+		same = same && pe.bytes[2] === 1 && hpxDemDiffDiv(pe.bytes) === 1;
+		for (let i = 0; i < 4; i++) {
+			const h = F.get(i), pred = hpxUpsampleQuadrant(pr, i, W, div), e = encodeHpxDemDiff(h, pred, W, tol, div);
+			const d = decodeHpxDemDiff(e.bytes, hpxUpsampleQuadrant(pr, i, W, hpxDemDiffDiv(e.bytes)));
+			same = same && e.bytes[2] === 2 && hpxDemDiffDiv(e.bytes) === div && hpxDemDiffWidth(e.bytes) === W;
+			for (let j = 0; j < h.length; j++) { worst = Math.max(worst, Math.abs(d[j] - h[j])); if (d[j] !== e.recon[j]) same = false; }
+		}
+		ok(same && worst <= lim + 1e-4, `版 2 div ${div}・tol ${tol}：親（版 1）から子を往復して誤差の最大 ${worst.toFixed(3)} m ≤ ${lim}（復号＝符号化の復号値）`);
+	}
+	// 閉ループ：div 4 で 4 段下っても誤差はたまらない（上の合成地形を 1/4 m に）
+	{
+		const q4 = m => new Map([...m].map(([n, h]) => [n, h.map(v => v + 0.3 * Math.sin(v))]));
+		const LVq = LV.map(q4), recon = new Map(); let worst = 0;
+		for (let k = 0; k <= 3; k++) for (const [n, h] of LVq[k]) {
+			const pred = k === 0 ? null : hpxUpsampleQuadrant(recon.get(`${k - 1}/${n >> 2}`), n & 3, W, 4);
+			const e = encodeHpxDemDiff(h, pred, W, 0, 4), d = decodeHpxDemDiff(e.bytes, pred);
+			for (let i = 0; i < h.length; i++) worst = Math.max(worst, Math.abs(d[i] - h[i]));
+			recon.set(`${k}/${n}`, e.recon);
+		}
+		ok(worst <= 0.125 + 1e-4, `版 2 div 4：4 段を親から順に往復して誤差の最大 ${worst.toFixed(3)} m ≤ 0.125（閉ループ）`);
+	}
+	// div 1 は版 1 とバイト単位で同じ（既存の全球の束を作り直さない）
+	{
+		const h = L3.get(5), pred = hpxUpsampleQuadrant(L2.get(1), 1, W);
+		const a = encodeHpxDemDiff(h, pred, W, 1), b = encodeHpxDemDiff(h, pred, W, 1, 1);
+		ok(a.bytes[2] === 1 && a.bytes.length === b.bytes.length && a.bytes.every((v, i) => v === b.bytes[i]), "div 1＝版 1 のまま（バイト単位で同じ）");
+		let threw = false; try { encodeHpxDemDiff(h, pred, W, 1, 0); } catch { threw = true; }
+		ok(threw, "div は 1〜255");
+	}
 }
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");

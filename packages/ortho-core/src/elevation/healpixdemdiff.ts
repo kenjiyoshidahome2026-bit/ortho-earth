@@ -6,10 +6,14 @@
 // 1 枚の中身（deflate-raw で縮める前）：
 //   "HD" ・版 1 ・旗（bit0＝無効の画素あり＝マスクが続く） ・tol（u8） ・幅（u16 LE） ・[マスク：幅²/8 バイト・1＝有効・行優先・bit は下位から]
 //   ・有効な画素ごとに量子化した残差 q を zigzag の varint で（行優先）。全部無効のタイルは作らない（null）。
+// 版 2（2026-12-02・本人「日本は … 高さの刻みを 0.25 m 以下にしましょう」）：高さの単位を 1/div m にできる（版 1 は div＝1＝整数 m）。
+//   頭の 8 バイト目に div（u8）・マスクはその後。tol も残差もこの単位で数える＝誤差 ±tol/div m・予測もこの単位に丸める。
+//   div＝1 のタイルは版 1 のまま書く（既存の全球の束とバイト単位で同じ）。タイルごとに版を混ぜてよい（読む側は子の頭の div で親を引き伸ばす）。
+//   無いタイル（省いた平らなタイル・日本の外の Norder 10 など）を読む側が埋める時は div＝1 で引き伸ばす（省くのは div＝1 のタイルだけ）。
 // 依存なし＝焼き手（scripts/encode-healpix-demdiff.mjs）・読む側・検定（tests/healpix-demdiff.mjs）が使う。
 
-/** 親（W×W・復号した値・NaN＝無効）の象限 i（NESTED の順＝列 (i&1)・行 (i>>1)）を 2 倍に引き伸ばした予測（整数 m・NaN＝親が無い） */
-export function hpxUpsampleQuadrant(parent: ArrayLike<number> | null | undefined, i: number, W: number): Float32Array {
+/** 親（W×W・復号した値・NaN＝無効）の象限 i（NESTED の順＝列 (i&1)・行 (i>>1)）を 2 倍に引き伸ばした予測（1/div m に丸める・既定＝整数 m・NaN＝親が無い） */
+export function hpxUpsampleQuadrant(parent: ArrayLike<number> | null | undefined, i: number, W: number, div = 1): Float32Array {
 	const out = new Float32Array(W * W);
 	if (!parent) return out.fill(NaN);
 	const ox = (i & 1) * (W >> 1), oy = (i >> 1) * (W >> 1), M = W - 1;
@@ -28,28 +32,31 @@ export function hpxUpsampleQuadrant(parent: ArrayLike<number> | null | undefined
 				if (d === d) { const k = fx * fy; s += d * k; w += k; }
 				v = w > 1e-9 ? s / w : NaN;
 			}
-			out[y * W + x] = v === v ? Math.round(v) : NaN;
+			out[y * W + x] = v === v ? (div === 1 ? Math.round(v) : Math.round(v * div) / div) : NaN;
 		}
 	}
 	return out;
 }
 
-/** 1 枚を符号化：h＝標高（m・NaN＝無効）・pred＝予測（hpxUpsampleQuadrant・null＝親なし）。戻り＝中身（縮める前）と復号した値（子の予測に使う）。全部無効＝null */
-export function encodeHpxDemDiff(h: ArrayLike<number>, pred: ArrayLike<number> | null, W: number, tol = 1): { bytes: Uint8Array; recon: Float32Array } | null {
+/** 1 枚を符号化：h＝標高（m・NaN＝無効）・pred＝予測（hpxUpsampleQuadrant を同じ div で・null＝親なし）・tol＝誤差（1/div m 単位）・div＝高さの単位 1/div m（1〜255）。
+ *  戻り＝中身（縮める前）と復号した値（子の予測に使う）。全部無効＝null */
+export function encodeHpxDemDiff(h: ArrayLike<number>, pred: ArrayLike<number> | null, W: number, tol = 1, div = 1): { bytes: Uint8Array; recon: Float32Array } | null {
 	if (!(tol >= 0 && tol <= 255 && Number.isInteger(tol))) throw new Error("encodeHpxDemDiff: tol must be an integer 0..255");
+	if (!(div >= 1 && div <= 255 && Number.isInteger(div))) throw new Error("encodeHpxDemDiff: div must be an integer 1..255");
 	const n = W * W, step = 2 * tol + 1, recon = new Float32Array(n).fill(NaN);
 	let valid = 0;
 	for (let i = 0; i < n; i++) if (h[i] === h[i]) valid++;
 	if (!valid) return null;
-	const hasMask = valid < n, H = 7 + (hasMask ? n >> 3 : 0), buf = new Uint8Array(H + valid * 5);
-	buf[0] = 72; buf[1] = 68; buf[2] = 1; buf[3] = hasMask ? 1 : 0; buf[4] = tol; buf[5] = W & 255; buf[6] = W >>> 8;
+	const v2 = div !== 1, M = v2 ? 8 : 7, hasMask = valid < n, H = M + (hasMask ? n >> 3 : 0), buf = new Uint8Array(H + valid * 5);
+	buf[0] = 72; buf[1] = 68; buf[2] = v2 ? 2 : 1; buf[3] = hasMask ? 1 : 0; buf[4] = tol; buf[5] = W & 255; buf[6] = W >>> 8;
+	if (v2) buf[7] = div;
 	let p = H;
 	for (let i = 0; i < n; i++) {
 		const v = h[i]; if (v !== v) continue;
-		if (hasMask) buf[7 + (i >> 3)] |= 1 << (i & 7);
-		const pr = pred ? pred[i] : NaN, base = pr === pr ? pr : 0;
-		const r = Math.round(v) - base, q = Math.round(r / step);
-		recon[i] = base + q * step;
+		if (hasMask) buf[M + (i >> 3)] |= 1 << (i & 7);
+		const pr = pred ? pred[i] : NaN, bu = pr === pr ? Math.round(pr * div) : 0;
+		const q = Math.round((Math.round(v * div) - bu) / step);
+		recon[i] = (bu + q * step) / div;
 		let z = q >= 0 ? q * 2 : -q * 2 - 1;
 		while (z >= 128) { buf[p++] = (z & 127) | 128; z = Math.floor(z / 128); }
 		buf[p++] = z;
@@ -57,18 +64,21 @@ export function encodeHpxDemDiff(h: ArrayLike<number>, pred: ArrayLike<number> |
 	return { bytes: buf.subarray(0, p), recon };
 }
 
-/** 中身（縮めを解いた後）→ 標高（m・NaN＝無効）。pred は符号化の時と同じ物（復号した親から hpxUpsampleQuadrant） */
+/** 中身（縮めを解いた後）→ 標高（m・NaN＝無効）。pred は符号化の時と同じ物（復号した親から hpxUpsampleQuadrant・div は hpxDemDiffDiv で頭から） */
 export function decodeHpxDemDiff(bytes: Uint8Array, pred: ArrayLike<number> | null): Float32Array {
-	if (bytes[0] !== 72 || bytes[1] !== 68 || bytes[2] !== 1) throw new Error("decodeHpxDemDiff: not hpxd version 1");
+	const ver = bytes[2];
+	if (bytes[0] !== 72 || bytes[1] !== 68 || (ver !== 1 && ver !== 2)) throw new Error("decodeHpxDemDiff: not hpxd version 1 or 2");
+	const M = ver === 2 ? 8 : 7, div = ver === 2 ? bytes[7] : 1;
+	if (!div) throw new Error("decodeHpxDemDiff: div is 0");
 	const hasMask = (bytes[3] & 1) === 1, step = 2 * bytes[4] + 1, W = bytes[5] | (bytes[6] << 8), n = W * W;
 	const out = new Float32Array(n).fill(NaN);
-	let p = 7 + (hasMask ? n >> 3 : 0);
+	let p = M + (hasMask ? n >> 3 : 0);
 	for (let i = 0; i < n; i++) {
-		if (hasMask && !(bytes[7 + (i >> 3)] & (1 << (i & 7)))) continue;
+		if (hasMask && !(bytes[M + (i >> 3)] & (1 << (i & 7)))) continue;
 		let z = 0, mul = 1, b: number;
 		do { b = bytes[p++]; z += (b & 127) * mul; mul *= 128; } while (b & 128);
 		const q = z & 1 ? -(z + 1) / 2 : z / 2, pr = pred ? pred[i] : NaN;
-		out[i] = (pr === pr ? pr : 0) + q * step;
+		out[i] = ((pr === pr ? Math.round(pr * div) : 0) + q * step) / div;
 	}
 	if (p > bytes.length) throw new Error("decodeHpxDemDiff: truncated payload");
 	return out;
@@ -76,3 +86,5 @@ export function decodeHpxDemDiff(bytes: Uint8Array, pred: ArrayLike<number> | nu
 
 /** 幅を中身の頭から読む（読む側が親より先に幅を知りたい時） */
 export const hpxDemDiffWidth = (bytes: Uint8Array): number => bytes[5] | (bytes[6] << 8);
+/** 高さの単位（1/div m）を中身の頭から読む＝親を引き伸ばす時の丸め（版 1＝1） */
+export const hpxDemDiffDiv = (bytes: Uint8Array): number => (bytes[2] === 2 ? bytes[7] : 1);
