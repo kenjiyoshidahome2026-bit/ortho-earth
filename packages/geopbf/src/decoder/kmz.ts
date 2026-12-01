@@ -170,19 +170,73 @@ const putAlt = (geo: string, props: Record<string, unknown>, alt: Alt) => {
 const VIEW_TAG = /<(Camera|LookAt|Region)\b/;
 const geoPart = (src: string): string => VIEW_TAG.test(src) ? strip(src, ["Camera", "LookAt", "Region"]) : src;
 
-const placemark = (pm: string, nameToRes: Record<string, Entry>): Feature | null => {
+// ── Style（2026-12）：共有の <Style id> と <StyleMap id>（normal の組）を styleUrl="#id" で引き、Placemark の中の <Style> で上書き ──
+//   属性は GeoJSON の simplestyle（geojson.io・Mapbox・togeojson と同じ名前）：stroke / stroke-opacity / stroke-width / fill / fill-opacity / marker-color。
+//   KML の色 aabbggrr → "#rrggbb"＋不透明度（線は 1 の時は書かない・塗りは常に）。<fill>0 → fill-opacity 0、<outline>0 → stroke-opacity 0。
+//   IconStyle の href は KMZ の中の物なら iconName / iconData（encoder と対称）、外の URL なら icon。
+//   geopbf の書き出しの既定スタイル（#geopbfDefault）は読まない＝往復で全地物に色が増えない
+interface StyleRec { [k: string]: unknown }
+interface Ctx { nameToRes: Record<string, Entry>; styles: Map<string, StyleRec> }
+const kmlColor = (s: string | null): [string, number] | null => {
+	const h = s?.trim().replace(/^#/, "");
+	if (!h || !/^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(h)) return null;
+	const v = h.length === 6 ? "ff" + h : h;   // 6 桁（α 無し）を書く道具もある
+	return ["#" + v.slice(6, 8) + v.slice(4, 6) + v.slice(2, 4), Math.round(parseInt(v.slice(0, 2), 16) / 255 * 1000) / 1000];
+};
+// 塗りは不透明度を必ず書く（simplestyle の fill-opacity の既定は 0.6＝KML の不透明な塗りを書かないと薄く描かれる）。線の既定は 1＝1 の時は書かない
+const putColor = (rec: StyleRec, key: string, c: [string, number] | null) => { if (c) { rec[key] = c[0]; if (c[1] < 1 || key === "fill") rec[key + "-opacity"] = c[1]; else delete rec[key + "-opacity"]; } };
+const readStyle = (body: string): StyleRec => {
+	const rec: StyleRec = {};
+	const ls = inner(body, "LineStyle");
+	if (ls) { putColor(rec, "stroke", kmlColor(text(ls, "color"))); const w = num(text(ls, "width")); if (w != null) rec["stroke-width"] = w; }
+	const ps = inner(body, "PolyStyle");
+	if (ps) {
+		putColor(rec, "fill", kmlColor(text(ps, "color")));
+		if (/^(0|false)$/.test(text(ps, "fill") ?? "")) rec["fill-opacity"] = 0;
+		if (/^(0|false)$/.test(text(ps, "outline") ?? "")) rec["stroke-opacity"] = 0;
+	}
+	const is = inner(body, "IconStyle");
+	if (is) { const c = kmlColor(text(is, "color")); if (c) rec["marker-color"] = c[0]; const h = text(inner(is, "Icon") ?? "", "href"); if (h) rec["\u0000href"] = h; }
+	return rec;
+};
+/** 文書の共有スタイル：Style id → 中身、StyleMap id → normal の組の中身 */
+const sharedStyles = (kml: string): Map<string, StyleRec> => {
+	const styles = new Map<string, StyleRec>();
+	if (!kml.includes("<Style")) return styles;
+	for (const m of kml.matchAll(/<Style\b([^>]*)>([\s\S]*?)<\/Style>/g)) { const id = attr(m[1], "id"); if (id) styles.set(id, readStyle(m[2])); }
+	for (const m of kml.matchAll(/<StyleMap\b([^>]*)>([\s\S]*?)<\/StyleMap>/g)) {
+		const id = attr(m[1], "id");
+		if (!id) continue;
+		for (const pr of all(m[2], "Pair")) {
+			if (text(pr, "key") !== "normal") continue;
+			const url = text(pr, "styleUrl"), st = inner(pr, "Style");
+			const rec = url?.startsWith("#") ? styles.get(url.slice(1)) : st != null ? readStyle(st) : null;
+			if (rec) styles.set(id, rec);
+		}
+	}
+	return styles;
+};
+const DEFAULT_STYLE = "geopbfDefault";   // encoder の既定スタイルの id
+
+const placemark = (pm: string, ctx: Ctx): Feature | null => {
 	const geo = geoPart(pm);
 	const { props, id } = readProps(pm, geo);
+	// 色：共有（styleUrl）→ 中の <Style> で上書き。StyleMap の中の Style・Pair を拾わないよう、Placemark 直下の物だけ見る
+	const url = text(geo.replace(/<StyleMap\b[\s\S]*?<\/StyleMap>/g, ""), "styleUrl");
+	const style: StyleRec = { ...(url?.startsWith("#") && url.slice(1) !== DEFAULT_STYLE ? ctx.styles.get(url.slice(1)) : null) };
+	const own = inner(pm, "Style");
+	if (own != null) Object.assign(style, readStyle(own));
 	// アイコンは IconStyle の href だけ（旧＝最初の <href>＝Model の .dae も「アイコン」にしていた）
-	const icon = inner(pm, "IconStyle");
-	const hr = icon && text(icon, "href");
+	const hr = style["\u0000href"] as string | undefined;
+	delete style["\u0000href"];
+	for (const k in style) if (props[k] === undefined) props[k] = style[k];
 	if (hr) {
-		const res = nameToRes[hr];
+		const res = ctx.nameToRes[hr];
 		if (res) {
 			// Restore iconName + iconData as the encoder expects (round-trip symmetric).
 			props.iconName = hr.replace(/^files\//, '');
 			props.iconData = res;
-		}
+		} else if (props.icon === undefined) props.icon = hr;
 	}
 	const { geometry, alt, time } = combine(readParts(geo, props));
 	if (!geometry) return null;
@@ -191,26 +245,34 @@ const placemark = (pm: string, nameToRes: Record<string, Entry>): Feature | null
 	return { type: "Feature", id, geometry, properties: props };
 };
 
-/** GroundOverlay：LatLonBox（rotation 込み）か LatLonQuad（2.3・四隅）の範囲を Polygon に。画像は image */
-const groundOverlay = (go: string): Feature | null => {
+/** GroundOverlay：LatLonBox（rotation 込み）か LatLonQuad（2.3・四隅）の範囲を Polygon に。画像は image（href）。
+ *  環は「左上から時計回り」（geopbf/edit/imagequad の四隅の約束）。画像が KMZ の中にあれば @image（Blob）＝globe が四隅で貼る */
+const groundOverlay = (go: string, ctx: Ctx): Feature | null => {
 	const geo = strip(geoPart(go), ["StyleMap", "Style"]);   // 画像の <Icon> は Style の IconStyle の物でなく GroundOverlay 直下の物
 	const { props, id } = readProps(go, geo);
 	go = geo;
 	let ringXY: number[][] | null = null;
 	const quad = inner(go, "LatLonQuad");
-	if (quad) { const c = ring(quad); if (c && c.xy.length >= 4) ringXY = c.xy.slice(0, 4); }
+	// LatLonQuad＝左下・右下・右上・左上（反時計回り）→ 左上・右上・右下・左下
+	if (quad) { const c = ring(quad); if (c && c.xy.length >= 4) ringXY = [c.xy[3], c.xy[2], c.xy[1], c.xy[0]]; }
 	const box = !ringXY && inner(go, "LatLonBox");
 	if (box) {
 		const n = num(text(box, "north")), s = num(text(box, "south")), e = num(text(box, "east")), w = num(text(box, "west"));
 		if (n != null && s != null && e != null && w != null) {
 			const r = (num(text(box, "rotation")) ?? 0) * Math.PI / 180, cx = (e + w) / 2, cy = (n + s) / 2;
 			// rotation＝中心まわりに反時計回り（KML の定義）
-			ringXY = [[w, s], [e, s], [e, n], [w, n]].map(([x, y]) => r ? [cx + (x - cx) * Math.cos(r) - (y - cy) * Math.sin(r), cy + (x - cx) * Math.sin(r) + (y - cy) * Math.cos(r)] : [x, y]);
+			ringXY = [[w, n], [e, n], [e, s], [w, s]].map(([x, y]) => r ? [cx + (x - cx) * Math.cos(r) - (y - cy) * Math.sin(r), cy + (x - cx) * Math.sin(r) + (y - cy) * Math.cos(r)] : [x, y]);
 		}
 	}
 	if (!ringXY) return null;
 	const href = text(inner(go, "Icon") ?? "", "href");
-	if (href) props.image = href;
+	if (href) {
+		props.image = href;
+		const res = ctx.nameToRes[href];
+		if (res && typeof Blob !== "undefined" && res instanceof Blob) props["@image"] = res;
+	}
+	const c = kmlColor(text(go.replace(/<LatLon(Box|Quad)\b[\s\S]*?<\/LatLon\1>/g, ""), "color"));
+	if (c && c[1] < 1) props["@opacity"] = c[1];
 	const dor = num(text(go, "drawOrder"));
 	if (dor) props.drawOrder = dor;
 	const al = num(text(go, "altitude"));
@@ -226,6 +288,7 @@ export const kmlToFeatures = (src: string, nameToRes: Record<string, Entry> = {}
 	let kml = src.includes("<!--") ? src.replace(/<!--[\s\S]*?-->/g, "") : src;
 	if (/<\/?(?:kml|gx):/.test(kml)) kml = kml.replace(/<(\/?)(?:kml|gx):/g, "<$1");
 	kml = strip(kml, ["Tour", "NetworkLinkControl", "Update"]);
+	const ctx: Ctx = { nameToRes, styles: sharedStyles(kml) };
 	const features: Feature[] = [];
 	const folders: (string | null)[] = [];
 	const TOK = /<(\/?)(Folder|Placemark|GroundOverlay)\b[^>]*?(\/?)>/g;
@@ -246,7 +309,7 @@ export const kmlToFeatures = (src: string, nameToRes: Record<string, Entry> = {}
 		if (end < 0) break;
 		const body = tag + kml.slice(TOK.lastIndex, end);
 		TOK.lastIndex = end + name.length + 3;
-		const f = name === "Placemark" ? placemark(body, nameToRes) : groundOverlay(body);
+		const f = name === "Placemark" ? placemark(body, ctx) : groundOverlay(body, ctx);
 		if (!f) continue;
 		const path = folders.filter((s): s is string => !!s);
 		if (path.length && f.properties && (f.properties as Record<string, unknown>).folder === undefined) (f.properties as Record<string, unknown>).folder = path.join("/");

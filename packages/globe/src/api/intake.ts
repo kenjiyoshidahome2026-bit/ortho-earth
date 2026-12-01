@@ -36,6 +36,16 @@ export function installIntake(map: Installing<IntakeApi>, live: IntakeLive, {
 		const iu = q.get("i3s") ? remoteUrl(q.get("i3s")!, "i3s") : null;   // ?i3s=<SceneServer の URL>（門は ?g= と共用）
 		if (iu) { const off = map.onFrame(() => { off(); map.addI3S(iu.href, { heightOffset: +q.get("t3dh")! || 0, fit: !pageHash, ground: (q.get("i3sground") || "absolute") as "absolute" | "terrain" }).catch(err => console.warn("[i3s] ?i3s=", err)); }); }
 	}
+	// simplestyle（stroke / fill / marker-color …）→ gint の paint。色が無い地物は fill/line＝0＝既定の色（buildFidStyle）。
+	// 塗り無し（fill-opacity 0・KML の <fill>0）は不透明度 0 だと「既定の色」に戻る＝ごく薄い 0.004 で消す
+	const SIMPLESTYLE_KEYS = new Set(["stroke", "fill", "marker-color", "stroke-width", "stroke-opacity", "fill-opacity"]);
+	const SIMPLESTYLE_PAINT = {
+		"fill-color": ["get", "fill"], "fill-opacity": ["max", 0.004, ["to-number", ["coalesce", ["get", "fill-opacity"], 0.6]]],
+		"line-color": ["get", "stroke"], "line-opacity": ["max", 0.004, ["to-number", ["coalesce", ["get", "stroke-opacity"], 1]]],
+		"line-width": ["to-number", ["coalesce", ["get", "stroke-width"], 1]],
+		"circle-color": ["get", "marker-color"],
+	};
+	let ssPainted = false;
 	// @スタイルの見分け＝geopbf のキー表に @属性 があるか（描画系の @キーだけ見る＝他レイヤの誤検知を避ける）
 	const ANNO_KEYS = new Set(["@shape", "@icon", "@text", "@size", "@fill", "@stroke", "@width", "@tip", "@pop", "@spline", "@blur", "@poly", "@start", "@end", "@cap0", "@cap1", "@cap"]);
 	// ファイル取り込みの一本道（D&D と ?g= の共用）＝geopbf(File,{gint:true})→ @検知で anno 再生 or applyGintData→bboxへ球面フライト
@@ -49,15 +59,20 @@ export function installIntake(map: Installing<IntakeApi>, live: IntakeLive, {
 	const czmlGet = async () => live.czmlCtl ??= (await import("../gadgets/czml.ts")).createCzmlPlayer({ map, keepUrlClock: () => { const k = live.czmlUrlClock; live.czmlUrlClock = false; return k; } });
 	const INTAKE: IntakeRow[] = [
 		{
-			name: "timed",   // CZML・GPX＝時刻付きの地物は共通の時計で再生（render worker の組み込み czml・#113）・時刻の無い地物は本道（gint）へ。時刻付きが無ければ本道だけ（従来どおり）
-			test: f => /\.(czml|gpx)$/i.test(f.name),
+			name: "timed",   // CZML・GPX・KML＝時刻付きの地物は共通の時計で再生（render worker の組み込み czml・#113）・時刻の無い地物は本道（gint）へ。時刻付きが無ければ本道だけ（従来どおり）
+			// KML（2026-12・KML 2.3）＝Track / MultiTrack（geopbf が time・ele の配列にする）を GPX と同じ時計で動かす。.kml は Track が無ければ読む前に本道へ（二度読みしない）。
+			// KML の GroundOverlay の画像（@image＝Blob）は JSON に載らない＝Track と同じファイルにある時は本道で 1 回読み直す
+			test: f => /\.(czml|gpx|kml|kmz)$/i.test(f.name),
 			draw: async (file, ctx) => {
+				if (/\.kml$/i.test(file.name) && !/<(?:\w+:)?Track\b/.test(await file.text())) return mainRoad(file, ctx);
 				const fs = (await geopbf(file, { gint: false, name: `drop/${file.name}` }).catch(err => { console.error("[timed] geopbf", file.name, err); return null; }))?.geojson?.features || [];
 				let packets: unknown = null; if (/\.czml$/i.test(file.name)) try { packets = JSON.parse(await file.text()); } catch { /* 読めない＝clock は無し */ }
 				const c = await czmlGet(), sc = packets ? c.sceneOf(fs, ctx?.baseUrl ?? null) : null;   // model・polyline・polygon（P0 #5）＝CZML だけ
 				const timed = fs.filter(c.isTimed), rest = fs.filter((f, i) => !c.isTimed(f) && !sc?.used.has(i));
 				if (!timed.length && !sc?.used.size) { c.clear(); return mainRoad(file, ctx); }
-				if (rest.length) await mainRoad(new File([JSON.stringify({ type: "FeatureCollection", features: rest })], file.name.replace(/\.[^.]+$/, "") + ".geojson"), { ...ctx, fit: false });
+				const hasBlob = rest.some(f => Object.values(f.properties || {}).some(v => v instanceof Blob));
+				if (rest.length && hasBlob) await mainRoad(file, { ...ctx, fit: false });   // 画像の Blob を残す＝元のファイルを本道へ（時刻付きの線も gint に重なるが、軌跡の下絵になるだけ）
+				else if (rest.length) await mainRoad(new File([JSON.stringify({ type: "FeatureCollection", features: rest })], file.name.replace(/\.[^.]+$/, "") + ".geojson"), { ...ctx, fit: false });
 				else { gint.clearUserGint(); live.annoCtl?.clear(); }
 				const n = c.show(timed, { packets, scene: sc });
 				if (ctx?.fit !== false) { const b = c.bounds(); if (b) map.fitBounds(b, { padding: 40 }); }
@@ -221,6 +236,11 @@ export function installIntake(map: Installing<IntakeApi>, live: IntakeLive, {
 		} else {
 			live.annoCtl?.clear();
 			gint.applyGintData(drawPbf, file.name, false, { drape: true });   // 先に描画（gint スロットへ set・識別点火・カメラ据え置き）＋ポリゴンは地形沿い境界線を自動発火
+			// 地物ごとの色（simplestyle＝KML の Style を geopbf が読んだ名前・geojson.io などの GeoJSON も同じ）があればその色で塗る。無い地物は既定の色のまま
+			// 前のドロップで塗った表は外す（表は層の差し替えで消えない＝次の図形に前の色が残る）
+			const ss = !!drawPbf.keys?.some((k: string) => SIMPLESTYLE_KEYS.has(k));
+			if (ss || ssPainted) await gint.paintGint(ss ? SIMPLESTYLE_PAINT : null).catch(err => console.warn("[dropFile] simplestyle", err));
+			ssPainted = ss;
 		}
 		live.editDocHook?.(pbf, file.name, persist);
 		// 高さの列を持つ面＝自動で 3D 押し出し（geoedit の面パネル「高さ」もここ）。?extrude=0＝しない／?extrude=<列名>[,倍率]＝列を指定

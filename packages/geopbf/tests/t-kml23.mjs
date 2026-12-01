@@ -105,4 +105,52 @@ same("mt", "time"); ok(back.get("mt")?.geometry.type === "MultiLineString", "往
 same("pt", "ele"); same("pt", "altitudeMode"); same("pt", "extrude"); same("pt", "time");
 same("poly", "ele"); same("poly", "begin"); same("poly", "end");
 ok(back.get("plain")?.properties.ele === undefined && back.get("plain")?.properties.time === undefined, "往復：高さ・時刻の無い地物に属性を足さない");
+
+// ---- Style（共有 Style・StyleMap・中の Style の上書き）→ simplestyle、書き出し→読み戻し ----
+const styled = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+<Style id="red"><LineStyle><color>ff0000ff</color><width>3</width></LineStyle><PolyStyle><color>7f00ff00</color></PolyStyle></Style>
+<Style id="hi"><LineStyle><color>ffffffff</color></LineStyle></Style>
+<StyleMap id="sm"><Pair><key>normal</key><styleUrl>#red</styleUrl></Pair><Pair><key>highlight</key><styleUrl>#hi</styleUrl></Pair></StyleMap>
+<Style id="nofill"><PolyStyle><fill>0</fill><outline>1</outline></PolyStyle></Style>
+<Style id="pin"><IconStyle><color>ff00ffff</color><Icon><href>https://example.com/pin.png</href></Icon></IconStyle></Style>
+<Placemark><name>a</name><styleUrl>#sm</styleUrl><Polygon><outerBoundaryIs><LinearRing><coordinates>0,0 1,0 1,1 0,0</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>
+<Placemark><name>b</name><styleUrl>#red</styleUrl><Style><LineStyle><color>ffff0000</color></LineStyle></Style><LineString><coordinates>0,0 1,1</coordinates></LineString></Placemark>
+<Placemark><name>c</name><styleUrl>#nofill</styleUrl><Polygon><outerBoundaryIs><LinearRing><coordinates>0,0 1,0 1,1 0,0</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>
+<Placemark><name>d</name><styleUrl>#pin</styleUrl><Point><coordinates>0,0</coordinates></Point></Placemark>
+<Placemark><name>e</name><Point><coordinates>0,0</coordinates></Point></Placemark>
+</Document></kml>`;
+const st = new Map((await decode(styled)).map(f => [f.properties.name, f.properties]));
+const a = st.get("a");
+ok(a?.stroke === "#ff0000" && a["stroke-width"] === 3 && a.fill === "#00ff00" && Math.abs(a["fill-opacity"] - 0.498) < 0.01 && a["stroke-opacity"] === undefined, `StyleMap の normal → 共有 Style（${J(a)}）`);
+const b2 = st.get("b");
+ok(b2?.stroke === "#0000ff" && b2["stroke-width"] === 3, `中の Style が共有を上書き（stroke=${b2?.stroke}）`);
+ok(st.get("c")?.["fill-opacity"] === 0, "<fill>0 → fill-opacity 0");
+ok(st.get("d")?.["marker-color"] === "#ffff00" && st.get("d")?.icon === "https://example.com/pin.png", "IconStyle の色と外の URL のアイコン");
+ok(st.get("e") && st.get("e").stroke === undefined && st.get("e").fill === undefined, "スタイルの無い地物に色を足さない");
+const sf = await runWorker(`${S}/encoder/kmz.ts`, { buf: (await new GeoPBF().set({ type: "FeatureCollection", features: [
+	{ type: "Feature", properties: { n: "s", stroke: "#ff0000", "stroke-width": 3, fill: "#00ff00", "fill-opacity": 0.5 }, geometry: { type: "Polygon", coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] } },
+	{ type: "Feature", properties: { n: "nf", fill: "#123456", "fill-opacity": 0 }, geometry: { type: "Polygon", coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] } },
+	{ type: "Feature", properties: { n: "m", "marker-color": "#ffff00", icon: "https://example.com/pin.png" }, geometry: { type: "Point", coordinates: [0, 0] } },
+	{ type: "Feature", properties: { n: "plain" }, geometry: { type: "Point", coordinates: [0, 0] } },
+] })).arrayBuffer.slice(0), name: "t", opts: { kmz: false } });
+const stext = await sf.text();
+ok(/<LineStyle><color>ff0000ff<\/color><width>3<\/width><\/LineStyle><PolyStyle><color>8000ff00<\/color><\/PolyStyle>/.test(stext), "simplestyle → LineStyle / PolyStyle");
+ok(!/<Data name="(stroke|fill|stroke-width|fill-opacity|marker-color|icon)">/.test(stext), "使った色の属性は ExtendedData に重ねない");
+const sb = new Map((await decode(stext)).map(f => [f.properties.n, f.properties]));
+ok(sb.get("s")?.stroke === "#ff0000" && sb.get("s")?.fill === "#00ff00" && Math.abs(sb.get("s")?.["fill-opacity"] - 0.502) < 0.01 && sb.get("s")?.["stroke-width"] === 3, `往復：色・幅（${J(sb.get("s"))}）`);
+ok(sb.get("nf")?.["fill-opacity"] === 0 && sb.get("nf")?.fill === "#123456", "往復：塗り無し");
+ok(sb.get("m")?.["marker-color"] === "#ffff00" && sb.get("m")?.icon === "https://example.com/pin.png", "往復：点の色とアイコン");
+ok(sb.get("plain")?.stroke === undefined && sb.get("plain")?.fill === undefined, "往復：既定スタイル（#geopbfDefault）は色として読まない");
+
+// ---- GroundOverlay の四隅の順（左上から時計回り＝imagequad の約束）----
+const go = (await decode(`<kml><Document><GroundOverlay><name>q</name><color>80ffffff</color><Icon><href>x.png</href></Icon><LatLonQuad><coordinates>0,0 2,0 2,1 0,1</coordinates></LatLonQuad></GroundOverlay></Document></kml>`))[0];
+const { cornersOf } = await import("../src/edit/imagequad.ts");
+ok(J(cornersOf(go?.geometry)) === J([[0, 1], [2, 1], [2, 0], [0, 0]]), `LatLonQuad の四隅 → 左上・右上・右下・左下（${J(cornersOf(go?.geometry))}）`);
+ok(Math.abs(go?.properties["@opacity"] - 0.502) < 0.01, "GroundOverlay の色の α → @opacity");
+
+// KMZ の中の画像＝@image（Blob）＝globe が四隅で貼る
+const { encodeZIP } = await import("../src/modules/encodeZIP.ts");
+const kmz = await encodeZIP([new File([`<kml><Document><GroundOverlay><name>q</name><Icon><href>files/ov.png</href></Icon><LatLonBox><north>1</north><south>0</south><east>1</east><west>0</west></LatLonBox></GroundOverlay></Document></kml>`], "doc.kml"), new File([new Uint8Array([137, 80, 78, 71])], "files/ov.png")], "t.kmz");
+const kg = (await decode(await kmz.arrayBuffer(), "t.kmz"))[0];
+ok(kg?.properties["@image"] instanceof Blob && kg.properties.image === "files/ov.png", "KMZ の中の GroundOverlay の画像 → @image（Blob）");
 console.log(fails ? `FAIL (${fails})` : "PASS"); process.exit(fails ? 1 : 0);

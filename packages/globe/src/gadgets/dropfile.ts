@@ -49,6 +49,19 @@ export async function sniffScene(file: File): Promise<SceneDoc | null> {
 	} catch (e) { console.warn("[dropFile] scene parse failed", file.name, e); return null; }
 }
 
+// KML の Tour を嗅ぐ＝.kml の中に <Tour>（kml: / gx: 接頭辞も）があれば台本に直す（中身は gadgets/kml-tour.ts＝Tour の無い KML では読み込まない）。
+//   距離（m）→ zoom は今の画面の比（注視点までの距離 view.eye.distM と zoom）＝permalink と同じく画面の大きさに依る
+export async function sniffKmlTour(file: File, map: Pick<GlobeMap, "view">): Promise<SceneDoc | null> {
+	if (!/\.kml$/i.test(file.name || "")) return null;
+	try {
+		const text = await file.text();
+		if (!/<(?:\w+:)?Tour\b/.test(text)) return null;
+		const v = map.view, distNow = +((v.eye as { distM?: number } | undefined)?.distM ?? NaN);
+		const zoomOfDist = (m: number) => Number.isFinite(distNow) && distNow > 0 ? v.zoom + Math.log2(distNow / m) : 22 - Math.log2(Math.max(1, m) / 40);
+		return (await import("./kml-tour.ts")).kmlTourToScenes(text, zoomOfDist) as SceneDoc | null;
+	} catch (e) { console.warn("[dropFile] KML tour", file.name, e); return null; }
+}
+
 // busy＝上映中判定（app が注入・任意）：デモ/シーン再生の上映中はドロップを無視する（上映と積み込み・flyTo が喧嘩しない）。
 // opts.onLoad(pbf, file)＝読込成功の通知（埋め込みアプリが結果を受け取る口・1.0.5〜。旧＝loadFile を差し替えて横取りするしかなかった）
 export function dropFile(this: GlobeMap, { yieldTo, loadFile, clearGint, playScene, busy, signal, onLoad, unprojectAt }: DropFileOpts = {} as DropFileOpts): DropFileHandle | (() => void) {
@@ -126,6 +139,12 @@ export function dropFile(this: GlobeMap, { yieldTo, loadFile, clearGint, playSce
 		for (const file of files) {   // 単一スロット置き換え＝順に読み最後の1枚が残る
 			const scene = playScene ? await sniffScene(file) : null;   // シーン台本(.scenes / type:"scenes")＝プレーヤーへ回す（geopbf に渡さない）
 			if (scene) { say(t("🎬 Playing scene: $1", scene.title || file.name)); playScene!(scene); continue; }
+			// KML の Tour（2026-12・KML 2.3）＝地物を載せてから、Tour を台本に直して上映（.kml のみ・KMZ の中の Tour は読まない）
+			const tour = playScene ? await sniffKmlTour(file, this) : null;
+			if (tour) {
+				try { const pbf = await loadFile(file, { at, fit: false }); if (pbf) { showClear(true); try { onLoad?.(pbf as GeoPBF, file); } catch (e) { console.error("[dropFile] onLoad", e); } } } catch (err) { console.error("[dropFile]", file.name, err); }
+				say(t("🎬 Playing scene: $1", tour.title || file.name)); playScene!(tour as SceneDoc); continue;
+			}
 			say(t("Loading: $1 …", file.name), true);
 			try {
 				const pbf = await loadFile(file, { at });

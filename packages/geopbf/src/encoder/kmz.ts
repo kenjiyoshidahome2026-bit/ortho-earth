@@ -23,6 +23,32 @@ const MODES = new Set(["absolute", "relativeToGround", "clampToGround"]), GX_MOD
 const at = (a: unknown, i: number): unknown => Array.isArray(a) ? a[i] : null;
 const isTimes = (t: unknown, n: number): t is string[] => Array.isArray(t) && t.length === n && n > 0 && t.every(v => typeof v === "string" && v !== "");
 
+// simplestyle → KML の Style の中身（LineStyle / PolyStyle / IconStyle）。色は #rrggbb（#rgb も）だけ読む
+const HEX = (v: unknown): string | null => { if (typeof v !== "string") return null; const m = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(v.trim()); if (!m) return null; const h = m[1].length === 3 ? m[1].replace(/./g, c => c + c) : m[1]; return "#" + h.toLowerCase(); };
+const op = (v: unknown): number => { const n = typeof v === "number" ? v : typeof v === "string" && v !== "" ? +v : NaN; return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 1; };
+function simpleStyleKML(p: Record<string, unknown>): { kml: string; used: string[] } | null {
+	const used: string[] = [];
+	let line = "", poly = "", icon = "";
+	const sc = HEX(p.stroke), fc = HEX(p.fill), mc = HEX(p["marker-color"]);
+	const sw = typeof p["stroke-width"] === "number" ? p["stroke-width"] : NaN;
+	if (sc || Number.isFinite(sw) || p["stroke-opacity"] === 0) {
+		if (sc) { line += `<color>${toKMLColor(sc, op(p["stroke-opacity"]))}</color>`; used.push("stroke", "stroke-opacity"); }
+		if (Number.isFinite(sw)) { line += `<width>${sw}</width>`; used.push("stroke-width"); }
+	}
+	if (fc || p["fill-opacity"] === 0 || p["stroke-opacity"] === 0) {
+		if (fc) { poly += `<color>${toKMLColor(fc, op(p["fill-opacity"]))}</color>`; used.push("fill", "fill-opacity"); }
+		if (p["fill-opacity"] === 0) { poly += `<fill>0</fill>`; used.push("fill-opacity"); }
+		if (p["stroke-opacity"] === 0) { poly += `<outline>0</outline>`; used.push("stroke-opacity"); }
+	}
+	const href = typeof p.icon === "string" && p.icon && !p.iconData ? p.icon : "";   // 外の URL のアイコン（KMZ に入れた物は iconData の道）
+	if (mc || href) {
+		icon = `<IconStyle>${mc ? `<color>${toKMLColor(mc)}</color>` : ""}${href ? `<Icon><href>${escXML(href)}</href></Icon>` : ""}</IconStyle>`;
+		if (mc) used.push("marker-color"); if (href) used.push("icon");
+	}
+	if (!line && !poly && !icon) return null;
+	return { kml: (line ? `<LineStyle>${line}</LineStyle>` : "") + (poly ? `<PolyStyle>${poly}</PolyStyle>` : "") + icon, used };
+}
+
 /** 幾何の形（coordinates の深さは type ごと・GeometryCollection は geometries） */
 interface KmlGeometry { type: string; coordinates?: unknown; geometries?: KmlGeometry[] }
 type XY = number[];
@@ -40,8 +66,8 @@ onmessage = async (e: MessageEvent<EncodeRequest>) => {
 		(async () => {
 			let kml = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">\n<Document>\n`;
 
-			// Shared style definition (batching styles saves memory).
-			kml += `  <Style id="defaultStyle">\n    <LineStyle><color>ff0000ff</color><width>2</width></LineStyle>\n    <PolyStyle><color>400000ff</color></PolyStyle>\n  </Style>\n`;
+			// Shared style definition (batching styles saves memory). id＝geopbfDefault（decoder はこれを地物の色として読まない＝往復で色が増えない）
+			kml += `  <Style id="geopbfDefault">\n    <LineStyle><color>ff0000ff</color><width>2</width></LineStyle>\n    <PolyStyle><color>400000ff</color></PolyStyle>\n  </Style>\n`;
 			await writer.write(enc.encode(kml));
 
 			// Coordinates in KML are longitude,latitude,altitude.
@@ -97,11 +123,16 @@ onmessage = async (e: MessageEvent<EncodeRequest>) => {
 				const geomText = geomKML(f.geometry as KmlGeometry | null, "    ", alt, props.time, x);
 				if (x.used.time) used.add("time");
 
-				if (color) {
+				// 色：simplestyle（stroke / fill …＝decoder が KML の Style から作る名前）があればそれ、無ければ旧来の color、どちらも無ければ既定
+				const ss = simpleStyleKML(props);
+				if (ss) {
+					kml += `    <Style>${ss.kml}</Style>\n`;
+					ss.used.forEach(k => used.add(k));
+				} else if (color) {
 					const kmlColor = toKMLColor(color, fillOpacity || 1);
 					kml += `    <Style><LineStyle><color>${kmlColor}</color></LineStyle><PolyStyle><color>${kmlColor}</color></PolyStyle></Style>\n`;
 				} else {
-					kml += `    <styleUrl>#defaultStyle</styleUrl>\n`;
+					kml += `    <styleUrl>#geopbfDefault</styleUrl>\n`;
 				}
 
 				if (iconData && iconName) {
