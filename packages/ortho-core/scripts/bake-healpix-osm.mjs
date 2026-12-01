@@ -32,7 +32,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { hpxPath, cellOf, nestOf } from "../src/healpix.ts";
-import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt } from "../src/healpixvt.ts";
+import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight } from "../src/healpixvt.ts";
 
 const SELF = fileURLToPath(import.meta.url), ROOT = path.join(path.dirname(SELF), "../../..");
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -86,7 +86,8 @@ function classifyPoint(t) {
 function classifyPoly(t) {
 	const g = classifyLanduse(t); if (g && !(t.building && t.building !== "no")) return g;
 	if (t.natural === "water" || t.waterway === "riverbank" || t.landuse === "reservoir" || t.landuse === "basin") { const p = { kind: "water" }; if (t.water) p.kind_detail = t.water; if (t.name) p.name = t.name; return { layer: "water", min: 5, props: p, nameFrom: 9 }; }
-	if (t.building && t.building !== "no") return { layer: "buildings", min: MAX, props: {}, nameFrom: 99 };
+	// 建物：高さ（height／building:levels × 3 m）と浮いている部分の下端（min_height）を、分かる物だけ持つ（m・0.5 m 刻み）。building:part は採らない（外形と二重になる）
+	if (t.building && t.building !== "no") return { layer: "buildings", min: MAX, props: osmBuildingHeight(t), nameFrom: 99 };
 	return null;
 }
 

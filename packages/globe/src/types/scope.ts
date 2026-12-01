@@ -183,7 +183,7 @@ export interface GlobeCam extends CameraPose { pitch: number; bearing: number; r
 /** 基図の style（themes.js の theme.style・外来 style は extBaseStyle）＝installer が読む分 */
 export interface BaseStyle {
 	layers: MLLayer[];
-	schema?: { buildings?: { layer: string; heightByCode?: Record<string, number>; codeKey: string; defaultHeight?: number } | null } | null;
+	schema?: { buildings?: { layer: string; heightByCode?: Record<string, number>; codeKey: string; defaultHeight?: number; /** 1 棟ごとの高さ（m）と、浮いている部分の下端（m）の属性の名前 */ heightKey?: string; minHeightKey?: string } | null } | null;
 	ext?: boolean;
 	globalState?: Record<string, unknown>;
 	[k: string]: unknown;

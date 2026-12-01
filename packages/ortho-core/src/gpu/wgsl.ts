@@ -1071,6 +1071,49 @@ fn terrMpp(ll: vec2f) -> f32 { return fwidth(ll.y) * 111320.0; }
 }
 `;
 
+// タイル単位の地面（EqualTiles の標高の RTIN・2026-12-02・docs/design/healpix.md §8）＝TERRAIN_WGSL の派生。
+// 頂点＝(経度の差, 緯度の差, 標高 m)・(勾配 東, 勾配 北, スカートの深さ m)・a_tile＝タイルの原点 − フレームの原点（インスタンスごと）。
+// 高さも勾配も頂点に焼いてある＝VS・FS とも標高テクスチャを引かない（陰影は勾配から・式は主パスの「0.004° 先との差」と同じ値）。
+// Frame は塗りと同じ詰め方（mesh 無し＝uv 係数が dLL の形）で farP.z＝4（窓の切り分けの discard がどれも掛からない）。
+export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
+	const iVs = src.indexOf("@vertex fn vs(@location(0) a_uv: vec2f) -> TerrOut {"), iFs = src.indexOf("@fragment fn fs(in: TerrOut)");
+	if (iVs < 0 || iFs < iVs) throw new Error("terrTileWgsl: vs/fs not found");
+	const vs = `@vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_gs: vec3f, @location(2) a_tile: vec2f) -> TerrOut {
+	var o: TerrOut;
+	let dDeg = a_tile + a_pos.xy;             // フレームの原点からの差（deg）
+	let a_ll = F.origin + dDeg;
+	let rel = deltaToRel(dDeg);
+	let dir = F.originPt + rel;
+	let h = a_pos.z;
+	o.h = h;
+	o.ll = a_ll;
+	o.grad = a_gs.xy;
+	o.cuv = F.cogP.xy + dDeg * F.cogP.zw;
+	o.guv0 = F.gnd0.xy + dDeg * F.gnd0.zw;
+	o.guv1 = F.gnd1.xy + dDeg * F.gnd1.zw;
+	o.guv2 = F.gnd2.xy + dDeg * F.gnd2.zw;
+	o.guv3 = F.gnd3.xy + dDeg * F.gnd3.zw;
+	let relW = rel + ((h - a_gs.z) * F.elevP.x) * liftDir(a_ll, dir);   // スカートの頂点は a_gs.z（m）だけ下げる
+	o.front = select(dot(dir, F.eye) - 1.0, 1.0, dot(F.eye, F.eye) < 1.0);
+	o.fog = fogOf(F.originPt + relW);
+	o.csFog = csFogV(F.eye * CS_R, (F.originPt + relW) * CS_R, F.farP.w, F.cg.xyz, select(-1.0, 1.0, F.cg.w > 0.5 && F.cgP.w >= 0.0));
+	var p = F.clipT + F.mvp * vec4f(relW, 0.0);
+	p.z = logDepthZ(p.w);
+	o.pos = p;
+	return o;
+}
+`;
+	let s = src.slice(0, iVs) + vs + src.slice(iFs);
+	const rep = (a: string, b: string): void => { if (s.split(a).length !== 2) throw new Error(`terrTileWgsl: anchor missing/ambiguous: ${a.slice(0, 40)}`); s = s.replace(a, b); };
+	rep("\t@location(8) guv3: vec2f,\n};", "\t@location(8) guv3: vec2f,\n\t@location(13) grad: vec2f,   // 勾配（東・北 m/m・頂点に焼いた値）\n};");
+	rep("\tlet h0 = elev(in.ll);\n", "\tlet h0 = in.h;\n");
+	rep("\tlet hx = elev(in.ll + vec2f(d, 0.0)) - h0;\n", "\tlet hx = in.grad.x * d * 111320.0 * max(cos(in.ll.y * 0.017453292519943295), 0.01);\n");
+	rep("\tlet hy = elev(in.ll + vec2f(0.0, d)) - h0;\n", "\tlet hy = in.grad.y * d * 111320.0;\n");
+	rep("\t\tlet dL = dTex; let hxL = elev(in.ll + vec2f(dL, 0.0)) - h0; let hyL = elev(in.ll + vec2f(0.0, dL)) - h0;\n", "");
+	rep("\t\tgmEN = vec2f(hxL / (dL * 111320.0 * max(cos(in.ll.y * 0.017453292519943295), 0.01)), hyL / (dL * 111320.0));\n", "\t\tgmEN = in.grad;\n");
+	return s;
+}
+
 // 建物（BUILDING_VS/FS の移植）：フットプリント押し出し・基準点(anchor)の単一標高で足元を揃える（屋根水平・
 // 壁垂直）。メッシュ被覆マスクは Phase 2 未搭載（u_meshCount=0 相当）＝メッシュ移植時に追加。
 export const BUILDING_WGSL = /* wgsl */`

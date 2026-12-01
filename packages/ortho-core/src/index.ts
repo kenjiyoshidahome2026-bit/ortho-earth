@@ -67,6 +67,8 @@ export type { DemEncoding, DemHeights, DemLoad, DemPixels, DemSpec, DemSpecInput
 export { createHpxDem, sharedHpxDem, checkHpxDemIndex, hpxOrderForZoom } from "./elevation/hpxdem.ts";   // EqualTiles の標高（hpxd・面ごとの PMTiles）の読み口＝番地・窓・1 点・メルカトルの 1 枚・RTIN
 export type { HpxDem, HpxDemIndex, HpxDemMesh, HpxGroundPatch, HpxDemOptions, HpxDemRawFetcher, HpxDemStats, HpxDemTile } from "./elevation/hpxdem.ts";
 export { createHpxDemSource } from "./elevation/hpxdem-src.ts";
+export { createHpxGround } from "./hpxground.ts";   // タイル単位の地面（RTIN）の出し入れ＝WebGPU の描き手へ
+export type { HpxGround, HpxGroundOptions, HpxGroundStats } from "./hpxground.ts";
 export { rtinHeightAt } from "./elevation/hpxrtin.ts";   // RTIN の面の高さ（描かれる地面に物を乗せる）
 export type { RtinMesh, RtinWindow } from "./elevation/hpxrtin.ts";
 export type { HpxDemSpecInput } from "./elevation/hpxdem-src.ts";
