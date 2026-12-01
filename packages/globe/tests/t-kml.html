@@ -3,7 +3,8 @@
      ①Track（2.3 の Track / 2.2 の gx:Track）＝INTAKE の timed 行で時刻再生（GPX と同じ既定の時計＝LOOP・データの区間）
      ②Style の色（simplestyle）＝gint の paint で地物ごとに塗る ③色の無いファイルに替えると表を外す
      ④KMZ の GroundOverlay の画像＝四隅で貼る（@image） ⑤Track の無い .kml は本道だけ（時計を立てない）
-     ⑥Tour＝台本に直して playScenes で上映＝最後の視点に着く -->
+     ⑥Tour＝台本に直して playScenes で上映＝最後の視点に着く
+     ⑦ドロップ（dropFile ガジェット）＝Tour は「▶ ツアーを再生」を出すだけ・押すと上映・マウスを動かすと「■ 停止」が 3 秒・押すと止まって再生ボタンへ戻る -->
 <html lang="ja"><head><meta charset="utf-8"><style>html,body{margin:0;background:#0b1021}#map{width:960px;height:600px}</style><title>t-kml</title></head>
 <body><div id="map"></div>
 <script type="module">
@@ -67,6 +68,30 @@ try {
 	const v = map.view;
 	ok("tourPlayed", why === "finished" && Math.abs(v.center[0] - 139.7) < 0.01 && Math.abs(v.center[1] - 35.5) < 0.01 && Math.abs(v.pitch * 180 / Math.PI - 40) < 2 && Math.abs(v.bearing * 180 / Math.PI - 30) < 2,
 		`${why} ${v.center.map(x => x.toFixed(3))} pitch ${(v.pitch * 180 / Math.PI).toFixed(1)} bearing ${(v.bearing * 180 / Math.PI).toFixed(1)}`);
+	// ⑦ ドロップ → 再生ボタン → 停止ボタン
+	map.gadget.dropFile();
+	const el = document.getElementById("map");
+	const dt = new DataTransfer(); dt.items.add(new File([tourKml.replace("<gx:Tour>", "<Placemark><name>p</name><Point><coordinates>139.65,35.45</coordinates></Point></Placemark><gx:Tour>")], "tour.kml"));
+	el.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+	const vis = id => { const b = document.getElementById(id); return !!b && b.style.display !== "none" && !!b.parentNode; };
+	const until = async (f, ms = 15000) => { const t0 = performance.now(); while (performance.now() - t0 < ms) { if (f()) return true; await sleep(100); } return false; };
+	ok("tourButton", await until(() => vis("droptour-btn")), document.getElementById("droptour-btn")?.textContent || "none");
+	await sleep(1500);
+	const toastText = document.getElementById("drop-toast")?.textContent || "";
+	ok("notAutoPlayed", !/🎬/.test(toastText) && map.playScenes({ type: "scenes", scenes: [] }) === false && !document.querySelector("[id^=scene-][class~=on]"), toastText);   // 上映中なら toast に 🎬
+	document.getElementById("droptour-btn").click();
+	await sleep(300);
+	ok("tourBtnHidden", !vis("droptour-btn"));
+	window.dispatchEvent(new PointerEvent("pointermove", { clientX: 100, clientY: 100 }));
+	ok("stopShown", vis("droptour-stop") && el.lastElementChild?.id === "droptour-stop", el.lastElementChild?.id);
+	await sleep(3300);
+	ok("stopHidAfter3s", !vis("droptour-stop"));
+	window.dispatchEvent(new PointerEvent("pointermove", { clientX: 120, clientY: 100 }));
+	document.getElementById("droptour-stop").click();
+	await sleep(300);
+	ok("stoppedBackToPlay", !vis("droptour-stop") && vis("droptour-btn"), `stop ${vis("droptour-stop")} play ${vis("droptour-btn")}`);
+	ok("playAgainAccepted", map.playScenes({ type: "scenes", scenes: [{ view: "#5/35/139", hold: 0 }] }, { quick: true }) === true, "player still locked?");
+	map.stopScenes();
 	document.title = (t.every(s => s.startsWith("ok:")) ? "PASS " : "FAIL ") + t.join(" ");
 } catch (e) { document.title = "FAIL " + (e && e.stack || e); }
 </script>

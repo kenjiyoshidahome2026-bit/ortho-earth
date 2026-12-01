@@ -117,7 +117,47 @@ export function dropFile(this: GlobeMap, { yieldTo, loadFile, clearGint, playSce
 	});
 	mapEl.append(clearBtn);
 	const showClear = (on: boolean) => { clearBtn.style.display = on ? "block" : "none"; };
-	clearBtn.addEventListener("click", () => { clearGint?.(); showClear(false); say(t("Shapes cleared")); }, { signal });
+	clearBtn.addEventListener("click", () => { clearGint?.(); showClear(false); showTour(null); say(t("Shapes cleared")); }, { signal });
+
+	// KML の Tour（2026-12・本人裁定＝落としてすぐ上映しない）：地物を載せたら下中央に「▶ ツアーを再生」を出し、押されたら上映。
+	// 上映中はマウスを動かす（タップする）と同じ場所に「■ 停止」が 3 秒出る＝押すと止めて再生ボタンへ戻る。終演でも再生ボタンへ戻る（何度でも見られる）
+	const btnStyle = {
+		position: "absolute", left: "50%", bottom: "28px", transform: "translateX(-50%)", display: "none",
+		padding: "10px 18px", borderRadius: "999px", border: "none", cursor: "pointer", whiteSpace: "nowrap", maxWidth: "80%", overflow: "hidden", textOverflow: "ellipsis",
+		background: "rgba(20,28,40,.86)", color: "#fff", font: "600 14px/1 system-ui, sans-serif", boxShadow: "0 2px 8px rgba(0,0,0,.35)",
+	};
+	const tourBtn = document.createElement("button");
+	tourBtn.id = "droptour-btn"; tourBtn.type = "button";
+	Object.assign(tourBtn.style, btnStyle);
+	const stopBtn = document.createElement("button");
+	stopBtn.id = "droptour-stop"; stopBtn.type = "button"; stopBtn.textContent = t("■ Stop");
+	Object.assign(stopBtn.style, btnStyle);
+	mapEl.append(tourBtn);
+	let tourDoc: SceneDoc | null = null, touring = false, stopT = 0;
+	const hideStop = () => { clearTimeout(stopT); stopBtn.style.display = "none"; };
+	function showTour(doc: SceneDoc | null, name = "") {
+		tourDoc = doc;
+		if (doc) tourBtn.textContent = t("▶ Play tour: $1", doc.title || name.replace(/\.kml$/i, ""));
+		tourBtn.style.display = doc && !touring ? "block" : "none";
+	}
+	const endTour = () => { touring = false; hideStop(); showTour(tourDoc); };
+	tourBtn.addEventListener("click", e => {
+		e.stopPropagation();
+		if (!tourDoc || touring) return;
+		touring = true; tourBtn.style.display = "none";
+		const started = this.playScenes(tourDoc, { onEnd: endTour });
+		if (started === false) { endTour(); say(t("Failed to load: $1", tourDoc.title || "tour")); }
+	}, { signal });
+	stopBtn.addEventListener("click", e => { e.stopPropagation(); this.stopScenes(); endTour(); }, { signal });
+	// 上映の黒幕・字幕より前に出す＝出すたびに末尾へ付け直す（z-index を使わない＝DOM 順の裁き）
+	const flashStop = () => {
+		if (!touring) return;
+		if (stopBtn.parentNode !== mapEl || mapEl.lastElementChild !== stopBtn) mapEl.append(stopBtn);
+		stopBtn.style.display = "block";
+		clearTimeout(stopT); stopT = setTimeout(hideStop, 3000);
+	};
+	window.addEventListener("pointermove", flashStop, { signal });
+	window.addEventListener("pointerdown", flashStop, { signal });
 
 	// Files を含むドラッグだけ受ける（テキスト等の巻き込みを弾く）。
 	const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types || []).includes("Files");
@@ -140,10 +180,17 @@ export function dropFile(this: GlobeMap, { yieldTo, loadFile, clearGint, playSce
 			const scene = playScene ? await sniffScene(file) : null;   // シーン台本(.scenes / type:"scenes")＝プレーヤーへ回す（geopbf に渡さない）
 			if (scene) { say(t("🎬 Playing scene: $1", scene.title || file.name)); playScene!(scene); continue; }
 			// KML の Tour（2026-12・KML 2.3）＝地物を載せてから、Tour を台本に直して上映（.kml のみ・KMZ の中の Tour は読まない）
+			showTour(null);   // 新しいファイル＝前のツアーのボタンは外す
 			const tour = playScene ? await sniffKmlTour(file, this) : null;
-			if (tour) {
-				try { const pbf = await loadFile(file, { at, fit: false }); if (pbf) { showClear(true); try { onLoad?.(pbf as GeoPBF, file); } catch (e) { console.error("[dropFile] onLoad", e); } } } catch (err) { console.error("[dropFile]", file.name, err); }
-				say(t("🎬 Playing scene: $1", tour.title || file.name)); playScene!(tour as SceneDoc); continue;
+			if (tour) {   // 地物を載せて（データへ寄る）、再生ボタンを出す＝上映は押されてから
+				say(t("Loading: $1 …", file.name), true);
+				try {
+					const pbf = await loadFile(file, { at });
+					if (pbf) { showClear(true); try { onLoad?.(pbf as GeoPBF, file); } catch (e) { console.error("[dropFile] onLoad", e); } }
+					say(t("Showing: $1 ($2 features) — hover/click to identify", file.name, (pbf as { length?: number | string } | undefined)?.length ?? "?"));
+				} catch (err) { console.error("[dropFile]", file.name, err); say(""); }
+				showTour(tour, file.name);
+				continue;
 			}
 			say(t("Loading: $1 …", file.name), true);
 			try {
@@ -165,5 +212,5 @@ export function dropFile(this: GlobeMap, { yieldTo, loadFile, clearGint, playSce
 		if (d.total) say(t("Converting $1%…", Math.round((d.loaded! / d.total) * 100)), true);
 	}, { signal });
 
-	return { say, clear: () => { clearGint?.(); showClear(false); }, destroy: () => { zone.remove(); toast.remove(); clearBtn.remove(); } };
+	return { say, clear: () => { clearGint?.(); showClear(false); showTour(null); }, destroy: () => { zone.remove(); toast.remove(); clearBtn.remove(); tourBtn.remove(); stopBtn.remove(); clearTimeout(stopT); } };
 }
