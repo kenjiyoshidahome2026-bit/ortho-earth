@@ -1,5 +1,5 @@
 // 置き場の決め方（?tiles=・?gel=）と目録の確かめ
-import { sourcesFrom, probeTiles, DEFAULT_TILES, DEFAULT_PLUS } from "../sources.ts";
+import { sourcesFrom, probeTiles, equalTilesTerrain, DEFAULT_TILES, DEFAULT_PLUS, DEFAULT_DEM, DEM_ATTRIBUTION } from "../sources.ts";
 let fail = 0;
 const ok = (name, cond, note = "") => { if (!cond) fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${note ? "  " + note : ""}`); };
 const P = "https://www.ortho-earth.com/unmap-equaltiles/";
@@ -17,4 +17,14 @@ ok("gzip のまま届いた目録も読む", r2.ok && r2.faces === 2);
 ok("404＝NG と理由", !(await probeTiles("https://x/", async () => new Response("", { status: 404 }))).ok);
 ok("目録でない JSON＝NG", !(await probeTiles("https://x/", async () => new Response("{}"))).ok);
 ok("回線の失敗＝NG", !(await probeTiles("https://x/", async () => { throw new TypeError("x"); })).ok);
+// 標高：既定＝EqualTiles の束。?gel=1（または ?gel=<url>）で GEL へ戻す。?demtiles= で差し替え
+ok("標高：既定は EqualTiles の束", sourcesFrom(P).dem === DEFAULT_DEM && DEFAULT_DEM.endsWith("/dem-world/"));
+ok("標高：?gel=1 で GEL へ戻す", sourcesFrom(P + "?gel=1").dem === null && sourcesFrom(P + "?gel=https://example.org/g.pmtiles").dem === null);
+ok("標高：?demtiles= で差し替え（末尾の / を補う）", sourcesFrom(P + "?demtiles=https://example.org/d").dem === "https://example.org/d/");
+const tr = equalTilesTerrain("https://x/d/"), tr2 = equalTilesTerrain("https://x/d/", "abc");
+ok("地形の指定＝equaltiles-dem・既定の出典", tr.source.type === "equaltiles-dem" && tr.source.url === "https://x/d/" && tr.source.attribution === DEM_ATTRIBUTION);
+ok("目録の出典が在ればそれを出す", tr2.source.attribution === "abc");
+const didx = { format: "hpxd", minOrder: 2, maxOrder: 10, width: 512, attribution: "src", faces: [{ face: 0, file: "face0.pmtiles", bytes: 5 }] };
+const r3 = await probeTiles("https://x/", async () => new Response(JSON.stringify(didx)));
+ok("標高の目録を読む（段と出典）", r3.ok && r3.minOrder === 2 && r3.maxOrder === 10 && r3.attribution === "src");
 process.exit(fail ? 1 : 0);

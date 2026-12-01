@@ -44,6 +44,7 @@ export function installTerrain(map: Installing<TerrainApi>, live: TerrainLive, {
 		if (t && !sp) throw new Error("setTerrain: raster-dem source not found");
 		setExag(t ? exagOf(t.exaggeration) : 1);
 		if (sp?.type === "quantized-mesh") return setDem(qmSpecOf(sp));
+		if ((sp?.type as string) === "equaltiles-dem") { cogDem?.close(); cogDem = null; return setDem({ ...sp, url: new URL(String(sp!.url), location.href).href.replace(/\/?$/, "/") } as TerrainSpec); }   // EqualTiles の標高（2026-12-02）＝core の createDemSource が type で振り分ける
 		if (sp?.type === "cog") {   // 標高の COG（2026-11-24）＝main で開き、"cog://z/x/y" を値のまま（Float32）返す取得口で地形へ。ズーム域・範囲は COG の自己申告
 			const { openCogTiles } = await import("../gadgets/cog-tiles.ts");
 			const srcIn = sp.cog ?? requester.resolve(new URL(String(sp.url), location.href).href, "Source").url;

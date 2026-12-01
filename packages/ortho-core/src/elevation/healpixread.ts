@@ -60,13 +60,18 @@ export function hpxTilesForWindow(lng0: number, lat0: number, spanX: number, spa
 /** 窓を HEALPix タイルからバイリニアで埋める＝NX×NY の Float32（row0＝南・texel 中心 (i+0.5)/N＝downsampleFlipped と同じ規約）。
  *  sea＝海底の負値を通す（偽＝0 へ寄せる＝既定の地形と同じ）。無いタイルは 0 */
 export function hpxSampleWindow(get: HpxTileGetter, order: number, W: number, lng0: number, lat0: number, spanX: number, spanY: number, NX: number, NY: number, sea = false): Float32Array {
-	const out = new Float32Array(NX * NY), v = [0, 0, 0, 0], g = gridOf(order, W), { phi, z } = axes(lng0, lat0, spanX, spanY, NX, NY);
+	const { phi, z } = axes(lng0, lat0, spanX, spanY, NX, NY);
+	return hpxSampleAxes(get, order, W, phi, z, sea);
+}
+/** 列の経度（rad・[0, 2π)）と行の sin(緯度) を直に渡す版＝行の間隔が等しくない格子（メルカトルのタイル＝陰影）や、行の束ごとの標本化に使う。out＝phi.length × z.length（行優先・z の順） */
+export function hpxSampleAxes(get: HpxTileGetter, order: number, W: number, phi: ArrayLike<number>, z: ArrayLike<number>, sea = false, out: Float32Array = new Float32Array(phi.length * z.length), z0 = 0, z1 = z.length): Float32Array {
+	const NX = phi.length, v = [0, 0, 0, 0], g = gridOf(order, W);
 	let lastN = -1, last: ArrayLike<number> | null | undefined = null;
 	const tap = (i: number, npix: number, idx: number): void => {
 		if (npix !== lastN) { lastN = npix; last = get(npix); if (last && last.length !== W * W) throw new Error(`hpxSampleWindow: Npix${npix} is not ${W}x${W}`); }
 		v[i] = last ? last[idx] : 0;
 	};
-	for (let j = 0; j < NY; j++) {
+	for (let j = z0; j < z1; j++) {
 		const zj = z[j];
 		for (let i = 0; i < NX; i++) {
 			const fx = forTaps(zj, phi[i], g, tap), fy = fyOut[0];
@@ -75,4 +80,16 @@ export function hpxSampleWindow(get: HpxTileGetter, order: number, W: number, ln
 		}
 	}
 	return out;
+}
+/** 経度（度）→ [0, 2π) の rad・緯度（度）→ sin（hpxSampleAxes の軸の作り方） */
+export const hpxPhi = (lon: number): number => { let p = (lon * D2R) % TWO_PI; if (p < 0) p += TWO_PI; return p; };
+export const hpxZ = (lat: number): number => Math.sin(Math.max(-90, Math.min(90, lat)) * D2R);
+/** 1 点をバイリニアで（負値はそのまま）。get が undefined を返したタイル（まだ手元に無い）に触れたら NaN。null のタイルは 0 */
+export function hpxSamplePoint(get: HpxTileGetter, order: number, W: number, lon: number, lat: number): number {
+	const v = [0, 0, 0, 0], g = gridOf(order, W);
+	let miss = false;
+	const fx = forTaps(hpxZ(lat), hpxPhi(lon), g, (i, npix, idx) => { const t = get(npix); if (t === undefined) miss = true; v[i] = t ? t[idx] : 0; }), fy = fyOut[0];
+	if (miss) return NaN;
+	const a = v[0] + (v[1] - v[0]) * fx, b = v[2] + (v[3] - v[2]) * fx;
+	return a + (b - a) * fy;
 }

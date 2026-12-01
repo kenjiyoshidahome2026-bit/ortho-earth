@@ -211,7 +211,17 @@ interface TileGrid<T> {                       // T＝番地（メルカトル {z
   元の索引だけを見て海の枝を飛ばす。終わりに「最も細かい段の比（EqualTiles ÷ メルカトル）」を枚数・画素・バイトで出す。
 - 束ねる：`pack-healpix-pmtiles.mjs --in=bake-out/hpx/dem --out=bake-out/hpx/dem-pm`（index.json の format が webp＝gzip を掛けずに格納・頭の tile type＝WebP・メタの healpix に kind／encoding）。
 - 目で確かめる：`hpx-elev-preview.mjs --dem --in bake-out/hpx/dem --order 9 --bbox …`（段彩＋陰影）。
-- 読む側（未着手）：地形＝`dem-src.ts` の 4 つの口（cell・height・covers・heightSync）を持つ源をこの束で作る。陰影（hillshade）はメルカトルのタイルを貼る作り＝面のタイルを貼る道が要る。
+- 読む側（2026-12-02）：読み手＝`src/elevation/hpxdem.ts` の `createHpxDem`（面ごとの PMTiles・親との差 hpxd の復号・版 2 の細かい刻み・LRU）。アプリの糊ではなく部品＝`@ortho-earth/core` から出す。
+  - 口：`tile(order, npix)`（埋め済みの画素）・`sample(経度の列, 緯度の列)`（窓）・`height`／`heightSync`（1 点）・`finestOrder`・`mercatorTile(z, x, y, n)`（陰影用）・`mesh(order, npix, 誤差)`（RTIN・`hpxrtin.ts`）。
+  - 束に無いタイル（平らで省いた・細かい段の海・日本の外の Norder 10）＝親の引き伸ばし。無い親の下は索引も引かない。無い画素（NaN）も親で埋める（粗い段は GEBCO の海を持つ）。
+  - 目録の maxOrder は束で 1 つ（日本入りの版は 10）だが、在るのは一部＝窓はその段が 1 枚も無ければ在る段まで粗くする。**Norder 10 が丸ごと無い束（日本を GEL へ戻した版）でも同じ口のまま動く**（検定 `tests/healpix-dem-reader.mjs`）。
+  - 地形：`hpxdem-src.ts` の `createHpxDemSource`＝`dem-src.ts` の 4 つの口。`createDemSource` が `type: "equaltiles-dem"` で振り分ける＝地形（render worker のアトラス）も 1 点の標高も今までの道で読む。
+  - 陰影：`packages/globe/src/demtiles.ts` の `createHpxDemTiles`＝読み手の `mercatorTile` で今のメルカトルのタイルを作って貼る（描く側は無変更）。メルカトルの 1 画素は緯度の cos で縮む＝その分だけ粗い段で足りる。
+  - globe の指定：`terrain: { source: { type: "equaltiles-dem", url: "<index.json と face{f}.pmtiles の置き場>" } }`（`setTerrain`・`addSource` も同じ）。`apps/unmap-equaltiles` の既定（`?gel=1` で GEL へ戻す）。
+  - 地面の 1 枚：`patch(order, npix, 誤差)`＝**ベクタのタイルと同じ番地・同じ原点**の RTIN（頂点＝経緯度の差と標高・勾配・スカート）。束より細かい番地（ベクタの Norder 11・12）や省かれたタイルは、在る祖先の一部（窓）を切り出す（`rtinMesh` の `win`）。同じ段の隣とは縁の頂点の高さが一致する。
+  - 描かれる地面の高さ：`surfaceHeight(lon, lat, 誤差, { order })`＝`patch` の三角形の面そのもの（`hpxrtin.ts` の `rtinHeightAt`・同じ格子と誤差を使う）＝建物・3D モデル（PLATEAU など）を「描かれる地面」に乗せる時の高さ。
+  - 実測（Node・実データ）：富士山 Norder 10 の 1 枚＝誤差 1 m で 16 万枚・3 m で 5 万枚、Norder 12 の番地（祖先の窓）＝3 m で 5 千枚。東京 Norder 10＝3 m で 2 千枚。1 枚の誤差の計算（初回だけ）は 0.3〜0.7 秒。
+  - 窓の標本化は描画と同じスレッド（render worker）で走る＝1 つずつ・時間で区切って手放す（`sliceMs`）。
 - 未決：北緯 62° より北・南極（元が z5 まで）をどう埋めるか。
 
 ## 4. 轍

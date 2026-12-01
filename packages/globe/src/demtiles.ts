@@ -1,7 +1,7 @@
 // raster-dem のタイルの在庫（#114 段 3・2026-09-29）＝同じ source を読む hillshade と color-relief が 1 つを共有する（層ごとに取らない・HTTP キャッシュ頼みにしない）。
 // tile(z,x,y) → Promise<{ h: Float32Array（標高 m・行は北から）, n }|null>。直近 cap 枚を持つ（同時に来た要求は同じ Promise を返す＝取得は 1 回）。
 import { decodeDEM, fetchPMTilesRaw, normalizeDemSpec } from "@ortho-earth/core";
-import type { DemSpec, DemSpecInput } from "@ortho-earth/core";
+import type { DemSpec, DemSpecInput, HpxDem } from "@ortho-earth/core";
 
 /** DEM の 1 タイル（標高 m・行は北から・n×n） */
 export interface DemTile { h: Float32Array; n: number }
@@ -40,6 +40,24 @@ export function createDemTiles(dem: DemSpecInput | null | undefined, { fetchFn =
 			dctx.clearRect(0, 0, n, n); dctx.drawImage(bmp, 0, 0); bmp.close?.();
 			return { h: decodeDEM(dctx.getImageData(0, 0, n, n).data, spec.encoding, spec), n };
 		})().catch(() => null);
+		tiles.set(k, pr);
+		if (tiles.size > cap) tiles.delete(tiles.keys().next().value!);
+		return pr;
+	};
+	return { spec, tile, size: () => tiles.size };
+}
+
+/** EqualTiles の標高（core の hpxdem）から、同じ在庫の形（メルカトルの z/x/y → 標高）を出す（2026-12-02）＝陰影（hillshade）と段彩（color-relief）は画像タイル層のまま読める。
+ *  1 枚＝読み口がその緯度の画素の実寸に見合う Norder を選んで標本化する（高緯度ほど粗い段で足りる）。取得と復号済みタイルの控えは読み口の側（地形の 1 点の標高と分け合う） */
+export function createHpxDemTiles(dem: HpxDem, spec0: DemSpecInput | null | undefined, { cap = 128 }: { cap?: number } = {}): DemTiles {
+	const spec = normalizeDemSpec({ ...spec0, tiles: spec0?.tiles?.length ? spec0.tiles : ["equaltiles-dem://{z}/{x}/{y}"] });
+	const tiles = new Map<string, Promise<DemTile | null>>();
+	const tile = (z: number, x: number, y: number): Promise<DemTile | null> => {
+		const m = 2 ** z; x = ((x % m) + m) % m;
+		if (y < 0 || y >= m) return Promise.resolve(null);
+		const k = `${z}/${x}/${y}`;
+		if (tiles.has(k)) { const v = tiles.get(k)!; tiles.delete(k); tiles.set(k, v); return v; }
+		const pr = dem.mercatorTile(z, x, y, spec.tileSize).then(t => t && { h: t.h, n: t.n }).catch(() => { if (tiles.get(k) === pr) tiles.delete(k); return null; });   // 失敗は覚えない＝次に頼まれたら取り直す
 		tiles.set(k, pr);
 		if (tiles.size > cap) tiles.delete(tiles.keys().next().value!);
 		return pr;

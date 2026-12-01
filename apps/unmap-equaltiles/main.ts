@@ -1,18 +1,21 @@
 // unmap の EqualTiles 版（実験・2026-11-29）。unmap（apps/unmap）はそのまま＝これは別の頁。
 // 違い＝地図（OSM）をメルカトルの planet PMTiles ではなく EqualTiles（HEALPix NESTED の等面積タイル・基底 12 面ごとの PMTiles）から読み、HEALPix のまま描く（globe の equalTiles）。
-// 同じ＝低倍率はエンジンの標準の地球（worldBelow）・地形は GEL・標高の陰影・現在地と方位・確認の札。
+// 同じ＝低倍率はエンジンの標準の地球（worldBelow）・標高の陰影・現在地と方位・確認の札。
+// 地形と陰影の元＝EqualTiles の標高（2026-12-02・地図と同じ等面積タイル・R2 の GIS/hpx/dem-world）。?gel=1 で前の GEL（メルカトル）へ戻して見比べられる。
 // まだ無い＝端末への保存（範囲の切り出し）・地名の検索・アプリのオフライン化（unmap の M2〜M5。EqualTiles の番地で切り出す仕組みが要る）。
-// ?tiles=<置き場の URL>・?gel=<pmtiles の URL>＝データの置き場の差し替え（sources.ts）。?status=0＝札を出さない。?dpr=<数>＝描く解像度。?bld=<z>＝建物を出し始める z（既定 14.8）。?shade=0..1＝陰影。
+// ?tiles=<置き場の URL>・?demtiles=<標高の置き場の URL>・?gel=1｜<pmtiles の URL>＝データの置き場の差し替え（sources.ts）。?status=0＝札を出さない。?dpr=<数>＝描く解像度。?bld=<z>＝建物を出し始める z（既定 14.8）。?shade=0..1＝陰影。
 import { dismissBoot } from "@ortho-earth/globe/boot/screen.js";
-import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
+import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, equalTilesTerrain, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
 import { BUILDINGS_MINZOOM, BUILDINGS_RANGE, MINOR_ORDER, MINOR_VIEW_ZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href);
 const Q = new URLSearchParams(location.search);
 
-// 確認の札：EqualTiles の目録・GEL の Range・描き手
+// 標高の束の目録（札と出典に使う）＝起動と並べて 1 回だけ読む
+const demProbe = SRC.dem ? probeTiles(SRC.dem) : null;
+// 確認の札：EqualTiles の目録・標高（EqualTiles の目録か GEL の Range）・描き手
 const card = document.getElementById("status");
-const rows: Record<string, string> = { tiles: "EqualTiles: …", ...(SRC.plus ? { plus: "Green & places: …" } : {}), gel: "GEL terrain: …", gpu: "Renderer: …" };
+const rows: Record<string, string> = { tiles: "EqualTiles: …", ...(SRC.plus ? { plus: "Green & places: …" } : {}), gel: SRC.dem ? "Elevation: …" : "GEL terrain: …", gpu: "Renderer: …" };
 const paint = () => { if (card) card.querySelector(".rows")!.innerHTML = Object.values(rows).map(t => `<li>${t}</li>`).join(""); };
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const dataBtn = document.getElementById("data-btn") as HTMLButtonElement | null;
@@ -31,7 +34,11 @@ if (card) {
 		rows.plus = r.ok ? `Green &amp; places: <b class="ok">OK</b> · Norder ${r.minOrder}–${r.maxOrder} · ${(r.bytes! / 1e9).toFixed(2)} GB · ${r.ms} ms` : `Green &amp; places: <b class="ng">not yet</b> · ${esc(r.reason || "")}`;
 		paint();
 	});
-	void probeGel(SRC.gel).then(r => {
+	if (demProbe) void demProbe.then(r => {
+		rows.gel = r.ok ? `Elevation: <b class="ok">OK</b> · EqualTiles · Norder ${r.minOrder}–${r.maxOrder} · ${(r.bytes! / 1e9).toFixed(1)} GB · ${r.ms} ms` : `Elevation: <b class="ng">NG</b> · ${esc(r.reason || "")}`;
+		paint();
+	});
+	else void probeGel(SRC.gel).then(r => {
 		rows.gel = r.ok ? `GEL terrain: <b class="ok">OK</b> · Range 206 · z${r.minZoom}–${r.maxZoom} · ${r.ms} ms` : `GEL terrain: <b class="ng">NG</b> · ${esc(r.reason || "")}`;
 		paint();
 	});
@@ -46,12 +53,15 @@ if (card) {
 	const bldRQ = Q.get("bldr"), bldR = bldRQ != null && bldRQ !== "" && +bldRQ > 0 ? +bldRQ : BUILDINGS_RANGE;   // ?bldr=<倍>＝建物を出す範囲（99＝限らない）
 	try {
 		const { createGlobe } = await import("@ortho-earth/globe");
+		// 出典は束の目録の文（日本が地理院の版か GEL の版かで変わる）。目録が 2.5 秒で来なければ決まった文で始める
+		const demAttr = demProbe ? await Promise.race([demProbe.then(r => r.attribution ?? null), new Promise<null>(ok => setTimeout(ok, 2500, null))]) : null;
+		const terrain = SRC.dem ? equalTilesTerrain(SRC.dem, demAttr) : gelTerrain(SRC.gel);
 		const map = await createGlobe({
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
 			equalTiles: { url: SRC.tiles, elevation: true, ...(SRC.plus ? { extraUrl: SRC.plus } : {}), style: equalTilesStyle(), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsRange: bldR, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: TILES_ATTRIBUTION },
-			terrain: gelTerrain(SRC.gel),
+			terrain,
 			zoomMax: 18, chips: false, mesh: false,
 			worldContent: { lang: getLang() },
 			worldBelow: OSM_MINZOOM,                 // z5.5 より下＝エンジンの標準の地球・上＝EqualTiles（unmap と同じ境）
@@ -61,7 +71,7 @@ if (card) {
 		});
 		dismissBoot();
 		const shade = +(Q.get("shade") ?? SHADE);
-		if (shade > 0) void Promise.resolve().then(() => { map.addSource("relief-dem", gelTerrain(SRC.gel).source); return map.addLayer({ id: "relief-shade", type: "hillshade", source: "relief-dem", minzoom: OSM_MINZOOM + 1,
+		if (shade > 0) void Promise.resolve().then(() => { map.addSource("relief-dem", terrain.source); return map.addLayer({ id: "relief-shade", type: "hillshade", source: "relief-dem", minzoom: OSM_MINZOOM + 1,
 			paint: { "hillshade-exaggeration": Math.min(1, shade), "hillshade-shadow-color": SHADE_COLORS.shadow, "hillshade-highlight-color": SHADE_COLORS.highlight, "hillshade-accent-color": SHADE_COLORS.accent } }); })
 			.catch(e => console.warn("[unmap-equaltiles] relief shading failed", e));
 		map.gadget.cpos();

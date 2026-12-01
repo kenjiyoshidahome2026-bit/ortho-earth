@@ -86,13 +86,27 @@ function triDev(h: ArrayLike<number>, G: number, ax: number, ay: number, bx: num
 /** 三角形にしたタイル：xy＝格子の座標（0..G−1）・tri＝頂点の番号 3 つずつ（回りの向きは全部揃っている） */
 export interface RtinMesh { xy: Uint16Array; tri: Uint32Array; nVert: number; nTri: number }
 
-/** 誤差が maxError（m）を超える所だけ分けたメッシュ */
-export function rtinMesh(r: Rtin, err: Float32Array, maxError: number): RtinMesh {
+/** 格子の中の窓（タイルより細かい番地＝祖先のタイルの一部を切り出す時）。x0, y0＝左上の角・size＝一辺（どれも格子の刻み・size は 2 の冪で x0, y0 は size の倍数） */
+export interface RtinWindow { x0: number; y0: number; size: number }
+
+/** 誤差が maxError（m）を超える所だけ分けたメッシュ。win を渡すと、その窓の中の三角形だけ（窓からはみ出す三角形は、収まるまで必ず分ける＝窓の縁がメッシュの縁になる）。
+ *  xy は格子全体の座標のまま（窓の原点を引くのは呼び手） */
+export function rtinMesh(r: Rtin, err: Float32Array, maxError: number, win: RtinWindow | null = null): RtinMesh {
 	const { G } = r, T = G - 1, idx = new Uint32Array(G * G);
+	const wx0 = win ? win.x0 : 0, wy0 = win ? win.y0 : 0, wx1 = win ? win.x0 + win.size : T, wy1 = win ? win.y0 + win.size : T;
+	// 0＝窓の外（捨てる）・1＝窓からはみ出す（必ず分ける）・2＝窓の中
+	const where = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number => {
+		if (!win) return 2;
+		const x0 = Math.min(ax, bx, cx), x1 = Math.max(ax, bx, cx), y0 = Math.min(ay, by, cy), y1 = Math.max(ay, by, cy);
+		if (x1 <= wx0 || x0 >= wx1 || y1 <= wy0 || y0 >= wy1) return 0;
+		return x0 >= wx0 && x1 <= wx1 && y0 >= wy0 && y1 <= wy1 ? 2 : 1;
+	};
 	let nv = 0, nt = 0;
 	const count = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number): void => {
+		const w = where(ax, ay, bx, by, cx, cy); if (!w) return;
 		const mx = (ax + bx) >> 1, my = (ay + by) >> 1;
-		if (Math.abs(ax - cx) + Math.abs(ay - cy) > 1 && err[my * G + mx] > maxError) { count(cx, cy, ax, ay, mx, my); count(bx, by, cx, cy, mx, my); return; }
+		if (Math.abs(ax - cx) + Math.abs(ay - cy) > 1 && (w === 1 || err[my * G + mx] > maxError)) { count(cx, cy, ax, ay, mx, my); count(bx, by, cx, cy, mx, my); return; }
+		if (w === 1) return;   // 窓が格子の刻みに乗っていない（呼び手の誤り）＝はみ出す三角形は出さない
 		if (!idx[ay * G + ax]) idx[ay * G + ax] = ++nv;
 		if (!idx[by * G + bx]) idx[by * G + bx] = ++nv;
 		if (!idx[cy * G + cx]) idx[cy * G + cx] = ++nv;
@@ -102,8 +116,10 @@ export function rtinMesh(r: Rtin, err: Float32Array, maxError: number): RtinMesh
 	const xy = new Uint16Array(nv * 2), tri = new Uint32Array(nt * 3);
 	let t = 0;
 	const emit = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number): void => {
+		const w = where(ax, ay, bx, by, cx, cy); if (!w) return;
 		const mx = (ax + bx) >> 1, my = (ay + by) >> 1;
-		if (Math.abs(ax - cx) + Math.abs(ay - cy) > 1 && err[my * G + mx] > maxError) { emit(cx, cy, ax, ay, mx, my); emit(bx, by, cx, cy, mx, my); return; }
+		if (Math.abs(ax - cx) + Math.abs(ay - cy) > 1 && (w === 1 || err[my * G + mx] > maxError)) { emit(cx, cy, ax, ay, mx, my); emit(bx, by, cx, cy, mx, my); return; }
+		if (w === 1) return;
 		const a = idx[ay * G + ax] - 1, b = idx[by * G + bx] - 1, c = idx[cy * G + cx] - 1;
 		xy[2 * a] = ax; xy[2 * a + 1] = ay; xy[2 * b] = bx; xy[2 * b + 1] = by; xy[2 * c] = cx; xy[2 * c + 1] = cy;
 		tri[t++] = a; tri[t++] = b; tri[t++] = c;
@@ -112,12 +128,33 @@ export function rtinMesh(r: Rtin, err: Float32Array, maxError: number): RtinMesh
 	return { xy, tri, nVert: nv, nTri: nt };
 }
 
+/** メッシュの面の高さ（m）：格子の座標 (x, y)（0..G−1・小数可）で、rtinMesh(r, err, maxError) が張る三角形の上の高さを返す。
+ *  メッシュを作らずに木を 1 本だけ下る＝建物・3D モデルを「描かれる地面」に乗せる時に使う（格子の値の補間ではなく、三角形の面そのもの）。
+ *  maxSize＝窓（rtinMesh の win）の一辺：その大きさに収まるまでは必ず分ける＝窓で切り出したメッシュと同じ面 */
+export function rtinHeightAt(h: ArrayLike<number>, err: ArrayLike<number>, G: number, maxError: number, x: number, y: number, maxSize = Infinity): number {
+	const T = G - 1;
+	x = Math.max(0, Math.min(T, x)); y = Math.max(0, Math.min(T, y));
+	let ax: number, ay: number, bx: number, by: number, cx: number, cy: number;
+	if (x >= y) { ax = 0; ay = 0; bx = T; by = T; cx = T; cy = 0; } else { ax = T; ay = T; bx = 0; by = 0; cx = 0; cy = T; }
+	for (;;) {
+		const mx = (ax + bx) >> 1, my = (ay + by) >> 1;
+		if (!(Math.abs(ax - cx) + Math.abs(ay - cy) > 1 && (err[my * G + mx] > maxError || Math.max(Math.abs(ax - bx), Math.abs(ay - by), Math.abs(ax - cx), Math.abs(ay - cy)) > maxSize))) break;
+		// 子＝(c, a, m) と (b, c, m)。線 c–m のどちら側か（a の側＝前者）
+		const s = (mx - cx) * (y - cy) - (my - cy) * (x - cx), sa = (mx - cx) * (ay - cy) - (my - cy) * (ax - cx);
+		if (s * sa >= 0) { bx = ax; by = ay; ax = cx; ay = cy; } else { ax = bx; ay = by; bx = cx; by = cy; }
+		cx = mx; cy = my;
+	}
+	const d = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+	const wb = ((x - ax) * (cy - ay) - (cx - ax) * (y - ay)) / d, wc = ((bx - ax) * (y - ay) - (x - ax) * (by - ay)) / d;
+	return (1 - wb - wc) * h[ay * G + ax] + wb * h[by * G + bx] + wc * h[cy * G + cx];
+}
+
 /** スカート付きのメッシュ：縁の頂点ごとに「垂らした頂点」を足し（skirt[v]＝1）、縁の辺ごとに 2 枚の三角形で下へ壁を張る。
  *  垂らす深さは読む側が頂点の skirt を見て決める（目安＝その段の maxError の数倍）。三角形の向きは元のメッシュに揃える */
-export function rtinSkirt(m: RtinMesh, G: number): RtinMesh & { skirt: Uint8Array; nSkirtTri: number } {
-	const T = G - 1, { xy, tri, nVert, nTri } = m;
+export function rtinSkirt(m: RtinMesh, G: number, win: RtinWindow | null = null): RtinMesh & { skirt: Uint8Array; nSkirtTri: number } {
+	const { xy, tri, nVert, nTri } = m, X0 = win ? win.x0 : 0, Y0 = win ? win.y0 : 0, X1 = win ? win.x0 + win.size : G - 1, Y1 = win ? win.y0 + win.size : G - 1;
 	// 縁の辺＝ 2 頂点とも同じ縁に乗る三角形の辺（RTIN では縁の辺は必ず 1 枚の三角形にだけ属する）
-	const onEdge = (v: number): number => { const x = xy[2 * v], y = xy[2 * v + 1]; return (y === 0 ? 1 : 0) | (y === T ? 2 : 0) | (x === 0 ? 4 : 0) | (x === T ? 8 : 0); };
+	const onEdge = (v: number): number => { const x = xy[2 * v], y = xy[2 * v + 1]; return (y === Y0 ? 1 : 0) | (y === Y1 ? 2 : 0) | (x === X0 ? 4 : 0) | (x === X1 ? 8 : 0); };
 	const edges: number[] = [];
 	for (let t = 0; t < nTri; t++) for (let j = 0; j < 3; j++) {
 		const a = tri[t * 3 + j], b = tri[t * 3 + (j + 1) % 3];
