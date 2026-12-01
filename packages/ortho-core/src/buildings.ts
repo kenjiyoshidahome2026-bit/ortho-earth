@@ -18,13 +18,18 @@ const EXAG = 1.0;
 const ROOF = 1.0, WALL = 0.76;             // 陰影（屋根明／壁暗）
 
 /** style.schema.buildings＝どの層のどの属性が建物の種別と階層を表すか */
-export interface BuildingsSchema { layer: string; levelKey?: string | null; codeKey?: string | null; heightByCode?: Record<string, number> | null; defaultHeight?: number | null }
+export interface BuildingsSchema { layer: string; levelKey?: string | null; codeKey?: string | null; heightByCode?: Record<string, number> | null; defaultHeight?: number | null;
+	/** 1 棟ごとの高さ（m）の属性の名前（OSM の EqualTiles＝"height"）。在って正の数ならそれ・無ければ heightByCode → defaultHeight */
+	heightKey?: string | null;
+	/** 浮いている部分の下端（m）の属性の名前（OSM の min_height）。在れば壁はそこから上だけ・底にも面を張る */
+	minHeightKey?: string | null }
 export interface BuildingsSchemaHolder { buildings?: BuildingsSchema | null; [k: string]: unknown }
 export interface BuildingsTile extends TileXYZ { layers: TileData; /** メルカトルでないタイル（HEALPix）。省けばメルカトル */ proj?: TileProj | null }
 
 // 建物の押し出し。**どの層のどの属性が建物の種別と階層を表すかは style が申告する**（style.schema.buildings）。
 // エンジンはソースの名乗り方を知らない＝申告の無いソース（?pm= の任意アーカイブ等）では建物を出さない。
 //   schema.buildings = { layer, levelKey, codeKey, heightByCode:{コード:高さm}, defaultHeight }
+//   1 棟ごとの高さを持つソース（OSM の EqualTiles）は heightKey（m）・minHeightKey（浮いている部分の下端 m）も申告できる
 // 地理院 optimal_bvmap の申告は apps/ortho-japan/style-mono.js（3101 普通/3102 堅ろう/3103 高層/3111 無壁舎 など・2026-09-17）。
 export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, origin: readonly number[], schema: BuildingsSchemaHolder | null = null, minZ = 14): BuildingsGeom | null {   // minZ＝立ち上げ始めるタイルの z（既定 14・非力な端末は上げる＝斜めの遠景の建物を平らに）
 	const B = schema && schema.buildings;
@@ -38,22 +43,26 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 
 	for (const f of src.features) {
 		if (B.levelKey && f.props[B.levelKey] !== 0) continue;        // 地上レベルのみ（階層の属性は申告側が指名）
-		const h = ((B.heightByCode && B.heightByCode[f.props[B.codeKey as string] as string]) || B.defaultHeight || 10) * EXAG / EARTH_M();
+		const hk = B.heightKey ? +(f.props[B.heightKey] as number) : NaN, bk = B.minHeightKey ? +(f.props[B.minHeightKey] as number) : NaN;
+		const hM = hk > 0 ? hk : (B.heightByCode && B.heightByCode[f.props[B.codeKey as string] as string]) || B.defaultHeight || 10;
+		const h = hM * EXAG / EARTH_M(), h0 = bk > 0 && bk < hM ? bk * EXAG / EARTH_M() : 0;   // h0＝下端（0＝地面から）
 		for (const [flat, holes] of polygons(f.geom!)) {
 			const nv = flat.length / 2;
 			const ll: [number, number][] = new Array(nv);
 			for (let i = 0; i < nv; i++) { const [lon, lat] = toLL(flat[i * 2], flat[i * 2 + 1]); ll[i] = [lon - ox, lat - oy]; }
 			const ax = ll[0][0], ay = ll[0][1];   // 建物の基準点：一棟の全頂点で単一標高＝垂直プリズム（屋根水平）
 			// 屋根（上面, height=h）
-			for (const idx of earcut(flat, holes, 2)) { const p = ll[idx]; pos.push(p[0], p[1], h); shade.push(ROOF); anchor.push(ax, ay); }
+			const tris = earcut(flat, holes, 2);
+			for (const idx of tris) { const p = ll[idx]; pos.push(p[0], p[1], h); shade.push(ROOF); anchor.push(ax, ay); }
+			if (h0 > 0) for (const idx of tris) { const p = ll[idx]; pos.push(p[0], p[1], h0); shade.push(WALL); anchor.push(ax, ay); }   // 浮いている部分の底
 			// 壁（各リングの辺ごとに地上0→上h の quad）
 			const ringStarts = [0, ...(holes || []), nv];
 			for (let r = 0; r < ringStarts.length - 1; r++) {
 				const a = ringStarts[r], b = ringStarts[r + 1];
 				for (let i = a; i < b; i++) {
 					const j = (i + 1 < b) ? i + 1 : a, p0 = ll[i], p1 = ll[j];
-					pos.push(p0[0], p0[1], 0, p1[0], p1[1], 0, p1[0], p1[1], h); shade.push(WALL, WALL, WALL); anchor.push(ax, ay, ax, ay, ax, ay);
-					pos.push(p0[0], p0[1], 0, p1[0], p1[1], h, p0[0], p0[1], h); shade.push(WALL, WALL, WALL); anchor.push(ax, ay, ax, ay, ax, ay);
+					pos.push(p0[0], p0[1], h0, p1[0], p1[1], h0, p1[0], p1[1], h); shade.push(WALL, WALL, WALL); anchor.push(ax, ay, ax, ay, ax, ay);
+					pos.push(p0[0], p0[1], h0, p1[0], p1[1], h, p0[0], p0[1], h); shade.push(WALL, WALL, WALL); anchor.push(ax, ay, ax, ay, ax, ay);
 				}
 			}
 		}

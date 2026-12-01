@@ -296,3 +296,27 @@ export function encodeHpxVt(layers: VtLayer[]): Uint8Array {
 	}
 	return Uint8Array.from(tile.buf);
 }
+
+// ── OSM の建物の高さ（2026-12-02・本人「OSM の建物も高さを出せるように」）──
+/** OSM の長さの値（"12"・"12.5 m"・"40 ft"・"40'"・"12,5"）→ m。読めない＝NaN */
+export function osmMeters(v: unknown): number {
+	if (v == null) return NaN;
+	const m = /^\s*(-?\d+(?:[.,]\d+)?)\s*(m|metres?|meters?|ft|feet|foot|')?\s*$/i.exec(String(v));
+	if (!m) return NaN;
+	const n = parseFloat(m[1].replace(",", "."));
+	return /^(ft|feet|foot|')$/i.test(m[2] || "") ? n * 0.3048 : n;
+}
+/** 1 階の高さの目安（m）＝height の無い建物を building:levels から立てる時（Simple 3D Buildings の慣例） */
+export const OSM_LEVEL_M = 3;
+/** OSM のタグ → 建物の高さ（m・地面から屋根の上まで）と、浮いている部分の下端（m）。分からない欄は持たない＝{}。
+ *  height が在ればそれ・無ければ building:levels × 3 m（＋roof:levels）。min_height・building:min_level × 3 m が下端。値は 0.5 m 刻み（タイルの値の表を小さく）・1 km を超える値と、下端以下の高さは誤記として捨てる */
+export function osmBuildingHeight(t: Record<string, unknown>): { height?: number; min_height?: number } {
+	const q = (x: number): number => Math.round(x * 2) / 2, o: { height?: number; min_height?: number } = {};
+	let h = osmMeters(t.height ?? t["building:height"]);
+	if (!(h > 0)) { const l = parseFloat(String(t["building:levels"] ?? "")), r = parseFloat(String(t["roof:levels"] ?? "")); h = l > 0 ? (l + (r > 0 ? r : 0)) * OSM_LEVEL_M : NaN; }
+	let b = osmMeters(t.min_height);
+	if (!(b > 0)) { const l = parseFloat(String(t["building:min_level"] ?? "")); b = l > 0 ? l * OSM_LEVEL_M : NaN; }
+	if (h > 0 && h <= 1000) o.height = Math.max(0.5, q(h));
+	if (b > 0 && o.height !== undefined && b < o.height) o.min_height = q(b);
+	return o;
+}

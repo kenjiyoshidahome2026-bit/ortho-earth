@@ -18,6 +18,7 @@ URL parameters:
 
 How it draws:
 
+- Buildings: a building that carries `height` (metres; from OSM `height`, or `building:levels` × 3 m) is extruded to it, and `min_height` lifts its underside. The others stand at 10 m. The archive on R2 baked on 2026-11-29 has no heights yet; they appear once it is re-baked.
 - Below MapLibre z5.5 the engine's standard earth (as in unmap, `worldBelow`). Above it, EqualTiles.
 - The sea is the background colour; EqualTiles has no sea polygons. Land is the `earth` layer. Tiles finer than Norder 9 carry no `earth`, so the land of their Norder 9 ancestor is drawn beneath them (`underlay` in `@ortho-earth/core/healpix-vt-flow`).
 - Buildings stand up when the view is tilted (one height, the tiles carry none). Names along roads, railways and rivers come from the tiles. There is no place-name layer in the tiles; country and city names at low zoom come from the engine (`worldContent`).

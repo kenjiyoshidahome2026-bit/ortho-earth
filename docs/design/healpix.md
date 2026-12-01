@@ -116,6 +116,12 @@ node packages/ortho-core/scripts/bake-healpix-elev.mjs --src R10 --order 5 --min
 - GDAL の記憶の出どころ（Mac で切り分け・GDAL 3.13.3）：環境変数（`OGR_INTERLEAVED_READING`・`OSM_MAX_TMPFILE_SIZE`・`OSM_COMPRESS_NODES`）・`-where`・`-select`・出力先（`/vsistdout/`／`/dev/stdout`）はどれも無関係。**出力の形式が GeoJSONSeq の時だけ増える**（1 件あたり約 6 KB）。CSV（`-lco GEOMETRY=AS_WKT`）だと 0.3 GB のまま。→ 焼き手は ogr2ogr の出力を CSV にし、働き手が CSV の行と WKT を読む（引用符の中の改行で割れた行は親がつなぐ）。出る速さは GeoJSONSeq より 2〜3 割遅い。
 - **全国の焼きが通った**（Mac・18 コア・働き手 12・2026-11-27）：549 秒（読む・切る 508・詰める 41）・記憶は ogr2ogr 4.7 GB・node 10 GB 以内・スワップの増え 0。208,825 枚・1,472 MB（gzip で約 1.08 GB）＝N4 14・N5 39・N6 102・N7 297・N8 903・N9 3,004・N10 10,695・N11 40,258・N12 153,513 枚（N12 だけで 1,080 MB・1 枚の中央値 1.8 KB・最大 416 KB）。500 KB 超 0 枚。日本は沖縄まで全部が面 1。
 
+### 建物の高さ（本人 2026-12-02「OSM の建物も高さを出せるように」）
+- 焼く側：`buildings` の地物に `height`（m・地面から屋根の上）と `min_height`（浮いている部分の下端）を、**分かる物だけ**持たせる（`healpixvt.ts` の `osmBuildingHeight`）。
+  `height`（単位つき・フィートも）→ 無ければ `building:levels`（＋`roof:levels`）× 3 m。0.5 m 刻み。1 km 超・下端以下は誤記として捨てる。`building:part` は採らない（外形と二重になる）。
+- 描く側：style の申告 `schema.buildings` に `heightKey`・`minHeightKey`（`buildings.ts`）。在る棟はその高さ・無い棟は `defaultHeight`（10 m）。下端のある棟は壁をそこから上だけ・底に面を張る。
+- **今 R2 に在る全球の束（2026-11-29 の焼き）は高さを持っていない**＝絵が変わるのは焼き直した束から（建物は最も細かい段だけ＝Norder 12 を作り直す）。読む側は高さの無い束でも今まで通り（全部 10 m）。
+
 ### 置き方＝面ごとの PMTiles（本人 2026-11-27「12個に分けてpmタイル化というのはどうですか？」）
 
 - HEALPix の面 1 つは段 k で 2^k × 2^k の四分木＝PMTiles の z/x/y と同じ形。**z ＝ Norder・x ＝ 面の中の ix・y ＝ 面の中の iy**（北西向きに増える＝メルカトルの「上から下」に直さない）と読み替えて、PMTiles v3 をそのまま借りる（Hilbert の番号・索引・Range 読み・同じ中身の畳み込み・gzip）。

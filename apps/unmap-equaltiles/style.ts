@@ -77,5 +77,6 @@ export function equalTilesStyle(): { layers: Layer[]; schema: Record<string, unk
 		placeLayer("place-city", ["city"], W([7, 13], [12, 17]), C.label),
 	];
 	// 建物の押し出し（傾けた時に立つ）。焼いた建物は高さを持たない＝一律
-	return { layers, schema: { buildings: { layer: "buildings", defaultHeight: 10 } } };
+	// 建物の高さ：タイルに height（m・OSM の height／階数 × 3 m）が在ればそれ・無い建物は 10 m。min_height＝浮いている部分の下端
+	return { layers, schema: { buildings: { layer: "buildings", defaultHeight: 10, heightKey: "height", minHeightKey: "min_height" } } };
 }
