@@ -154,4 +154,15 @@ const kmz = await encodeZIP([new File([`<kml><Document><GroundOverlay><name>q</n
 const kg = (await decode(await kmz.arrayBuffer(), "t.kmz"))[0];
 ok(kg?.properties["@image"] instanceof Blob && kg.properties.image === "files/ov.png", "KMZ の中の GroundOverlay の画像 → @image（Blob）");
 ok((await decode(`<kml><Document><Placemark><name>x</name><Point><coordinates>1,1</coordinates></Point></Placemark><!-- <Placemark><name>y</name><Point><coordinates>2,2</coordinates></Point></Placemark>`)).length === 1, "閉じていないコメントの後ろは読まない");
+
+// ---- 書き出し：version "2.3"＝OGC KML 2.3 の名前空間（gx: を使わない）・読み戻しは 2.2 と同じ ----
+const f23 = await runWorker(`${S}/encoder/kmz.ts`, { buf: src.arrayBuffer.slice(0), name: "t", opts: { kmz: false, version: "2.3" } });
+const t23 = await f23.text();
+ok(/<kml xmlns="http:\/\/www\.opengis\.net\/kml\/2\.3">/.test(t23) && !/gx:/.test(t23), "2.3：名前空間 kml/2.3・gx: なし");
+ok(/<Track><altitudeMode>absolute<\/altitudeMode><when>/.test(t23) && /<coord>1 1 10<\/coord>/.test(t23) && /<MultiTrack>/.test(t23), "2.3：Track / MultiTrack / coord");
+ok(/<altitudeMode>clampToSeaFloor<\/altitudeMode>/.test(t23), "2.3：海底系の altitudeMode も kml の名前空間");
+const b23 = new Map((await decode(t23)).map(g => [g.properties.n, g]));
+ok(J(b23.get("trk")?.properties.time) === J(back.get("trk")?.properties.time) && J(b23.get("mt")?.properties.time) === J(back.get("mt")?.properties.time) && b23.get("pt")?.properties.altitudeMode === "clampToSeaFloor", "2.3：読み戻しは 2.2 と同じ属性");
+const f22 = await runWorker(`${S}/encoder/kmz.ts`, { buf: src.arrayBuffer.slice(0), name: "t", opts: { kmz: false } });
+ok(/xmlns:gx=/.test(await f22.text()), "既定は 2.2（gx:）のまま");
 console.log(fails ? `FAIL (${fails})` : "PASS"); process.exit(fails ? 1 : 0);

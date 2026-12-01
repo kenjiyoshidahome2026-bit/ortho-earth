@@ -198,6 +198,7 @@ async function exec(info: GeoExecInfo) {
 			const check = (key: string, on = false) => { const l = opt.append("label"); const c = l.append("input").attr("type", "checkbox").property("checked", on); L(l.append("span"), key); return c; };
 			const gz = check("gzip");
 			const kml = check("KML instead of KMZ");
+			const kml23 = check("KML 2.3 (OGC) instead of 2.2");
 			const encL = opt.append("label"); L(encL.append("span"), "Shapefile text encoding");
 			const enc = encL.append("select").attr("translate", "no"); enc.selectAll("option").data(["utf8", "shift_jis"]).join("option").text(d => d);
 			const zL = opt.append("label"); L(zL.append("span"), "PMTiles max zoom");
@@ -207,7 +208,7 @@ async function exec(info: GeoExecInfo) {
 				.attr("title", d => `${d.ext}${d.title ? " · " + d.title : ""}`).text(d => d.name)
 				.on("click", async (e, d) => {
 					busy(true);
-					try { await save(() => write(pbf, d, { gz: d.gz && gz.property("checked"), kmz: !kml.property("checked"), encoding: enc.property("value"), maxZoom: Math.max(0, Math.min(18, +maxZoom.property("value") || 14)) })); }
+					try { await save(() => write(pbf, d, { gz: d.gz && gz.property("checked"), kmz: !kml.property("checked"), kmlVersion: kml23.property("checked") ? "2.3" : "2.2", encoding: enc.property("value"), maxZoom: Math.max(0, Math.min(18, +maxZoom.property("value") || 14)) })); }
 					catch (err) { console.error(`[geopbf-demo] ${d.name}`, err); logger.error(`${d.name}: ${(err as Error).message || err}`); }
 					busy(false);
 				});
@@ -219,7 +220,7 @@ async function exec(info: GeoExecInfo) {
 }
 
 // 書き出し：worker のエンコーダ（pbf.*File）＋ convert（GeoParquet / PMTiles）＋ 表（CSV / Excel）＋ NDJSON（1 行 1 地物）
-interface WriteOpts { gz?: boolean; kmz?: boolean; encoding?: string; maxZoom?: number }
+interface WriteOpts { gz?: boolean; kmz?: boolean; kmlVersion?: string; encoding?: string; maxZoom?: number }
 async function write(pbf: GeoPBF, d: { key: string }, o?: WriteOpts) {   // o＝書き出しの選択（属性だけの Excel＝attrs-xlsx は読まない＝省く）
 	const name = pbf.name();
 	switch (d.key) {
@@ -227,7 +228,7 @@ async function write(pbf: GeoPBF, d: { key: string }, o?: WriteOpts) {   // o＝
 		case "geojson":  return pbf.geojsonFile({ gz: o!.gz });
 		case "topojson": return pbf.topojsonFile({ gz: o!.gz });
 		case "fgb":      return pbf.fgbFile({ gz: o!.gz });
-		case "kmz":      return pbf.kmzFile({ kmz: o!.kmz });
+		case "kmz":      return pbf.kmzFile({ kmz: o!.kmz, version: o!.kmlVersion });
 		case "shape":    return pbf.shapeFile({ encoding: o!.encoding });
 		case "gml":      return pbf.gmlFile({ gz: o!.gz });
 		case "gpx":      return pbf.gpxFile({ gz: o!.gz });
