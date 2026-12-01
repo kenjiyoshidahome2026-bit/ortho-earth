@@ -3,6 +3,36 @@
 Release notes for the Ortho Earth npm packages. Each release also has a longer article on
 ortho-earth.com and an entry on [GitHub Releases](https://github.com/kenjiyoshidahome2026-bit/ortho-earth/releases).
 
+## 2.5.1 — 2026-12-01
+
+**@ortho-earth/globe 2.5.1 · @ortho-earth/core 2.5.1** (also geopbf 2.2.0 and geoedit 0.4.1). Same API as 2.5.0,
+plus new options.
+
+```
+npm i @ortho-earth/globe@2.5
+```
+
+- **KML 2.3 (OGC).** geopbf reads the `kml/2.3` namespace and the 2.2 `gx:` extensions the same way: Track and
+  MultiTrack become lines with a per-point `time`, heights go to `ele` with `altitudeMode` and `extrude`, Model becomes
+  a point, GroundOverlay `LatLonBox` / `LatLonQuad` becomes a polygon (a KMZ image comes along as `@image`), TimeStamp →
+  `time`, TimeSpan → `begin` / `end`, nested Folders → `folder`, and Style / StyleMap colours become simplestyle
+  properties. Writing keeps KML 2.2 + `gx:` by default; `kmzFile({ version: "2.3" })` writes OGC KML 2.3 without
+  `gx:`. Comments, `Tour` and `Update` no longer produce features.
+- **KML on the globe.** A dropped `.kml` / `.kmz` with a Track plays back on the time bar, its Style colours are used,
+  GroundOverlay images are draped, and a `Tour` shows a "▶ Play tour" button that plays it as a scene script (moving
+  the mouse shows a stop button for 3 s).
+- **Terrain outside Japan with an external DEM** no longer goes to JAXA's AW3D30 archives for cells the DEM covers (in
+  Europe the zip could not be range-read and was pulled whole into memory); inside Japan the fine elevation is read
+  from the bucket without JAXA's index.
+- **PMTiles opens faster and recovers.** No probe read, duplicate reads are merged, 12 requests at once, ranges are
+  fetched `no-store` (parallel ranges were serialized by the browser cache), and a failed header or directory read is
+  no longer kept, so the next request tries again.
+- **WebGPU: cheaper terrain heights** for lines, fills and buildings (one elevation layer per vertex away from the
+  window edges, grid-quantised lookups).
+- **equal ↔ globe.** The equal-area view opens as an overlay again on every device (`?lowmem=1` opens it as its own
+  page); a warm reload no longer creates a huge drawing buffer for a moment.
+- **Experimental, off by default:** HEALPix elevation and vector tiles (`?hpx=1`, `?hpxvt=`), EqualTiles.
+
 ## 2.5.0 — 2026-11-24
 
 **@ortho-earth/globe 2.5.0 · @ortho-earth/core 2.5.0** (also @ortho-earth/splat 0.8.1).
