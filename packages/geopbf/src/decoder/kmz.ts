@@ -283,7 +283,16 @@ const groundOverlay = (go: string, ctx: Ctx): Feature | null => {
 };
 
 // XML のコメントを外す。閉じていない "<!--" は文書の終わりまでコメント（XML の規則）＝残りを捨てる（"<!--" を 1 つも残さない）
-const dropComments = (src: string): string => { const s = src.replace(/<!--[\s\S]*?-->/g, ""); const i = s.indexOf("<!--"); return i < 0 ? s : s.slice(0, i); };
+const dropComments = (src: string): string => {   // indexOf で一回なめるだけ（正規表現の後戻りで "<!--" の繰り返しが二乗にならない）
+	let out = "", at = 0;
+	for (let i = src.indexOf("<!--"); i >= 0; i = src.indexOf("<!--", at)) {
+		out += src.slice(at, i);
+		const e = src.indexOf("-->", i + 4);
+		if (e < 0) return out;
+		at = e + 3;
+	}
+	return out + src.slice(at);
+};
 /** 1 本の KML 文書 → 地物。Folder の入れ子を追いながら Placemark / GroundOverlay を順に読む */
 export const kmlToFeatures = (src: string, nameToRes: Record<string, Entry> = {}): Feature[] => {
 	// コメントを外し、kml: / gx: の接頭辞を外す（2.3 の既定名前空間・接頭辞付きの書き方・2.2 の gx: 拡張を同じ名前で読む）

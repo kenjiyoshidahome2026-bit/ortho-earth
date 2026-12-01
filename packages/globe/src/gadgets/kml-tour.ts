@@ -13,7 +13,16 @@ export interface TourRow { view?: string; glide?: string; via?: string; travel?:
 export interface TourScenes { type: "scenes"; title?: string; hold: number; scenes: TourRow[] }
 
 // コメントを外す（閉じていない "<!--" は文書の終わりまで＝残りを捨てる）・kml: / gx: の接頭辞を外す
-const dropComments = (src: string): string => { const s = src.replace(/<!--[\s\S]*?-->/g, ""); const i = s.indexOf("<!--"); return i < 0 ? s : s.slice(0, i); };
+const dropComments = (src: string): string => {   // indexOf で一回なめるだけ（正規表現の後戻りで "<!--" の繰り返しが二乗にならない）
+	let out = "", at = 0;
+	for (let i = src.indexOf("<!--"); i >= 0; i = src.indexOf("<!--", at)) {
+		out += src.slice(at, i);
+		const e = src.indexOf("-->", i + 4);
+		if (e < 0) return out;
+		at = e + 3;
+	}
+	return out + src.slice(at);
+};
 const strip = (s: string): string => dropComments(s).replace(/<(\/?)(?:kml|gx):/g, "<$1");
 const inner = (src: string, tag: string): string | null => { const m = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`).exec(src); return m ? m[1] : null; };
 const num = (src: string | null, tag: string): number | null => { if (src == null) return null; const s = inner(src, tag); if (s == null || s.trim() === "") return null; const v = +s.trim(); return Number.isFinite(v) ? v : null; };
