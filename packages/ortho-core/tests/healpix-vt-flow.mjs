@@ -35,6 +35,8 @@ function fakeSource({ minOrder = 6, maxOrder = 12, faces = [1], empty = () => fa
 }
 const W = 1600, H = 1000, TOKYO = [139.767, 35.681];
 const camAt = (zoom, center = TOKYO) => ({ center, zoom, pitch: 0, bearing: 0 });
+// 待ちは「条件が成り立つまで」で測る（決め打ちの sleep は、検定を並べて走らせる CI で外れた＝2026-11-30 main の test が赤）
+const until = async (cond, ms = 8000) => { const t0 = Date.now(); while (!cond()) { if (Date.now() - t0 > ms) return false; await sleep(5); } return true; };
 const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOverlap(a, b)));
 
 // ── 1. 普通の流れ：選んだタイルが全部届いて 1 つの scene になる ──
@@ -46,7 +48,8 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	await sleep(5);
 	const st0 = flow.stats();
 	ok(st0.wanted > 9 && st0.wanted < 80 && st0.fetching === 6 && src.peak === 6 && st0.shown === 0, `z15 の東京：欲しい ${st0.wanted} 枚・同時に取るのは 6 本まで・届くまでは何も出さない`);
-	src.openAll(); await sleep(40);
+	// 全部届いて結合が 1 度走るまで待つ（決め打ちの 40 ms は重い CI で結合の前に見てしまった＝2026-12-01 手元で 12 本並べて 3 本赤）
+	src.openAll(); await until(() => { const s = flow.stats(); return s.pending === 0 && s.shown === s.wanted && scenes.length > 0; });
 	const st = flow.stats(), last = scenes.at(-1);
 	ok(st.pending === 0 && st.shown === st.wanted && src.peak <= 6 && st.orders.join() === "12", `全部届く（${st.shown} 枚・段 12・同時の最大 ${src.peak}）`);
 	ok(last?.s && last.s.layers.length === 1 && last.s.layers[0].li === (1 << 20) + 4 && last.s.origin[0] === TOKYO[0] && last.s.origin[1] === TOKYO[1], "結合した scene：幹線の層 1 つ（li の帯）・原点＝注視点");
@@ -340,13 +343,12 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	const a = await run(Infinity), b = await run(1.0);
 	ok(a.no === 0 && b.no > 0 && b.only <= a.only, `建物を描くタイル：限らない＝外す 0 枚・1.0＝${b.no} 枚を外す（取り足し ${a.only} → ${b.only}）`);
 }
-// 待ちは「条件が成り立つまで」で測る（決め打ちの sleep は、検定を並べて走らせる CI で外れた＝2026-11-30 main の test が赤）
-const until = async (cond, ms = 8000) => { const t0 = Date.now(); while (!cond()) { if (Date.now() - t0 > ms) return false; await sleep(5); } return true; };
 // ── 取得の失敗：空のまま固めない。少し後に取り直して、穴を埋める（2026-11-30 配信が止まった間に開いた頁の穴）──
 {
 	const src = fakeSource(); src.openAll();
 	const good = src.tile; let down = true, errs = 0;
-	src.tile = (o, n, sig) => down ? (src.log.push({ order: o, npix: n }), Promise.reject(new Error("429"))) : good(o, n, sig);
+	const okIds = new Set();   // 取り直しで中身が届いたタイル（失敗したタイルも「空として持つ」＝shown に数わる＝shown===wanted だけでは埋まったと言えない）
+	src.tile = (o, n, sig) => down ? (src.log.push({ order: o, npix: n }), Promise.reject(new Error("429"))) : good(o, n, sig).then(t => (okIds.add(o + "/" + n), t));
 	const flow = createHpxVtFlow({ source: src, concurrency: 1e6, mergeWait: 5, retryMs: [2500, 2500], onError: () => errs++, onScene: () => {} });
 	flow.update(camAt(15), W, H); await until(() => flow.stats().wanted > 0 || errs > 0, 500); flow.update(camAt(15), W, H);
 	await until(() => errs > 0 && errs === flow.stats().wanted);
@@ -355,7 +357,9 @@ const until = async (cond, ms = 8000) => { const t0 = Date.now(); while (!cond()
 	flow.update(camAt(15), W, H); await sleep(20);
 	ok(src.log.length === n0, "待ちの間は同じ視点で取り直し続けない");
 	down = false;
-	const filled = await until(() => { const st = flow.stats(); return st.pending === 0 && st.shown === st.wanted && src.log.length > n0; });
+	// 失敗したタイルは空として shown に入っている＝「取り直しが 1 件届いた」瞬間に shown===wanted が成り立ってしまう（2026-12-01 main の CI：取得 39 件＜27×2 で赤）。
+	// 失敗した全タイルの中身が届くまで待つ
+	const filled = await until(() => { const st = flow.stats(); return st.pending === 0 && st.shown === st.wanted && okIds.size >= n0; });
 	const st1 = flow.stats();
 	// 取り直しはタイルごとの待ち＝重い CI では「止まっている間に 1 回目の取り直しが一部だけ走る」事がある＝件数は n0 の倍数とは限らない（2026-11-30 #1273 の CI）。どのタイルも 2〜3 回で出る、を見る
 	ok(filled && src.log.length >= n0 * 2 && src.log.length <= n0 * 3 && st1.shown > 9, `待ちの後に取り直して全部出る（${st1.shown}/${st1.wanted} 枚・取得 ${src.log.length} 件・最初の失敗 ${n0} 件・filled ${filled}）`);
