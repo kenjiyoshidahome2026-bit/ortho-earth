@@ -29,6 +29,8 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..")
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const IN = path.resolve(ROOT, opt("in", "bake-out/hpx/osm")), OUT = path.resolve(ROOT, opt("out", "bake-out/hpx/osm-pm")), VERIFY = +opt("verify", 200);
 const idx = JSON.parse(fs.readFileSync(path.join(IN, "index.json"), "utf8")), t0 = Date.now();
+// 出典表記：--attribution-file=<ファイル>／--attribution=<文> ＞ 目録の attribution ＞ 目録の source（2026-12-01：GLO-30 の Copernicus 表記が抜けた）
+const ATTR = opt("attribution-file", null) ? fs.readFileSync(path.resolve(ROOT, opt("attribution-file")), "utf8").trim() : opt("attribution", null) ?? idx.attribution ?? idx.source ?? "";
 if (!Array.isArray(idx.tiles) || !idx.tiles.length) { console.error(`タイルの一覧が無い：${path.join(IN, "index.json")}`); process.exit(1); }
 
 // タイルを面ごとに分ける（パス → order・npix → 面・ix・iy）
@@ -81,7 +83,7 @@ for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 	list.sort((a, b) => a.id - b.id);
 	const w = hpxFaceWindow(face), bounds = [w[0] > 180 ? w[0] - 360 : w[0], w[1], w[2] > 180 ? w[2] - 360 : w[2], w[3]];   // 面を含む経緯度の窓（目安・メルカトルの範囲ではない）
 	const meta = {
-		name: opt("name", `${path.basename(IN)} face ${face}`), format: RASTER ? idx.format : "pbf", type: "overlay", attribution: idx.source ?? "", minzoom: zmin, maxzoom: zmax,
+		name: opt("name", `${path.basename(IN)} face ${face}`), format: RASTER ? idx.format : "pbf", type: "overlay", attribution: ATTR, minzoom: zmin, maxzoom: zmax,
 		vector_layers: (idx.layers ?? []).map(id => ({ id, fields: {}, minzoom: zmin, maxzoom: zmax })),
 		// ★メルカトルではない：z＝Norder・x＝面の中の ix・y＝面の中の iy（北西向きに増える＝y を反転しない）。タイルの中の座標は面の (x, y)・y が上向き（docs/design/healpix.md §1・§5）
 		healpix: RASTER
@@ -135,5 +137,5 @@ for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 	}
 }
 const bytes = made.reduce((s, m) => s + m.bytes, 0);
-fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: idx.source, layers: idx.layers, minOrder: idx.minOrder, maxOrder: idx.maxOrder, extent: idx.extent, ...(RASTER ? { kind: idx.kind, format: idx.format, encoding: idx.encoding, width: idx.width, step: idx.step, tol: idx.tol, box: idx.box ?? undefined, from: idx.from } : {}), faces: made, tiles: idx.tiles.length, bytes }) + "\n");
+fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: idx.source, attribution: ATTR || undefined, layers: idx.layers, minOrder: idx.minOrder, maxOrder: idx.maxOrder, extent: idx.extent, ...(RASTER ? { kind: idx.kind, format: idx.format, encoding: idx.encoding, width: idx.width, step: idx.step, tol: idx.tol, box: idx.box ?? undefined, from: idx.from } : {}), faces: made, tiles: idx.tiles.length, bytes }) + "\n");
 console.log(`[hpx-pm] ${made.length} 個・${(bytes / 1e6).toFixed(1)} MB（元 ${((idx.bytes ?? 0) / 1e6).toFixed(1)} MB・${idx.tiles.length} 枚）・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
