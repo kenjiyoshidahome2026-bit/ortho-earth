@@ -7,12 +7,14 @@ The difference from unmap: the OSM basemap is not read from the Mercator planet 
 | Data | Default URL | Notes |
 |---|---|---|
 | EqualTiles (OSM) | `https://api.ortho-earth.com/bucket/GIS/hpx/osm-world/` | A directory with `index.json` and `face{f}.pmtiles`. Layers `earth` (land, Norder 4–9), `water`, `roads`, `buildings` (Norder 12 only); Norder 4–12. ODbL. |
-| GEL terrain | `https://data.source.coop/smartmaps/gel/gel.pmtiles` | Same as unmap (Mercator raster DEM). |
+| EqualTiles elevation | `https://api.ortho-earth.com/bucket/GIS/hpx/dem-world/` | Terrain and hillshade. A directory with `index.json` and `face{f}.pmtiles` (`hpxd` = difference from the parent tile; Norder 2–9 worldwide, Norder 10 where the archive has it). Read by `createHpxDem` in `@ortho-earth/core`; the attribution shown comes from `index.json`. |
+| GEL terrain | `https://data.source.coop/smartmaps/gel/gel.pmtiles` | Only with `?gel=1` (or `?gel=<url>`): the Mercator raster DEM, as in unmap. |
 
 URL parameters:
 
 - `?tiles=<url>` points at another EqualTiles directory (https, or http on localhost / the same origin). It must hold `index.json` next to the face archives.
-- `?gel=<url>`, `?shade=<0..1>`, `?dpr=<n>`, `?status=0`, `?gl2=1`, `?debug=1` work as in unmap.
+- `?demtiles=<url>` points at another EqualTiles elevation directory. `?gel=1` goes back to GEL (`?gel=<url>` for another GEL archive).
+- `?shade=<0..1>`, `?dpr=<n>`, `?status=0`, `?gl2=1`, `?debug=1` work as in unmap.
 
 How it draws:
 

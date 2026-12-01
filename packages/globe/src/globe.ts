@@ -56,7 +56,7 @@ import { createThemes, defaultLayerState, isFacility, isTerrain, CHOME_MINZOOM, 
 import { createOverlay } from "./overlay.ts";
 
 // planets.js と星座/メシエ名（Pages の sky/names）は z<4（星空）でしか使わない＝初期バンドルから外し、下の ensureSkyMod で動的読込。
-import { createPipeline, pmtilesInfo, isRasterTileType, splitMapLibreStyle, loadMapLibreStyle, resolveVectorSource, tileUrlOf, createDemSource, normalizeMLLayer, layerDzOf, rescaleZoomNum, DZ_KEY, shiftZoomExpr, originOfLayer, packMLLayers, buildMLTable, zoomSensitivity, mlUnknownOps, ML_ID_KEY, ML_IX_KEY, ML_CZ0_KEY, ML_CZ1_KEY, ML_CEZ_KEY, setGlobalState, mlTileZoomOf, validateMLStyle, layerPaintTable } from "@ortho-earth/core";
+import { createPipeline, pmtilesInfo, isRasterTileType, splitMapLibreStyle, loadMapLibreStyle, resolveVectorSource, tileUrlOf, createDemSource, sharedHpxDem, normalizeMLLayer, layerDzOf, rescaleZoomNum, DZ_KEY, shiftZoomExpr, originOfLayer, packMLLayers, buildMLTable, zoomSensitivity, mlUnknownOps, ML_ID_KEY, ML_IX_KEY, ML_CZ0_KEY, ML_CZ1_KEY, ML_CEZ_KEY, setGlobalState, mlTileZoomOf, validateMLStyle, layerPaintTable } from "@ortho-earth/core";
 import { zoomScaleOf, bootOptsIn, ML_DZ, mercatorDz } from "./zoomscale.ts";
 import { createFacade } from "./mlfacade.ts";
 export { RAW } from "./zoomscale.ts";   // 旗つきの地図（外側の顔）から素の map へ＝map[RAW]（部品が入口で使う）。mercatorDz は zoomscale.js の物＝root からは出さない（2.0.0・MapLibre の口は "../zoomscale.js" から読む）
@@ -67,7 +67,7 @@ import { createGintLayers } from "./gint/layers.ts";
 import { createWorldContent } from "./gint/worldcontent.ts";
 import { createHillshadeProvider } from "./hillshade.ts";
 import { createColorReliefProvider } from "./colorrelief.ts";
-import { createDemTiles } from "./demtiles.ts";   // raster-dem のタイルの在庫＝source ごとに 1 つ（hillshade と color-relief が共有・#114 段 3）   // MapLibre の color-relief 層（標高の段彩・#114）＝hillshade と同じ port プロバイダ
+import { createDemTiles, createHpxDemTiles } from "./demtiles.ts";   // raster-dem のタイルの在庫＝source ごとに 1 つ（hillshade と color-relief が共有・#114 段 3）   // MapLibre の color-relief 層（標高の段彩・#114）＝hillshade と同じ port プロバイダ
 import { createCustomGL } from "./gadgets/customgl.ts";   // MapLibre の custom 層（main の透明な WebGL2 canvas・mainMatrix＝メルカトル→クリップ・公式例の門 4 巡目）   // MapLibre の hillshade 層（raster-dem→陰影の画像タイル・公式例の門 3 巡目）   // 世界帯に Equal Earth と同じ中身（opts.worldContent・2026-09-24）   // gint（知性の層）＝単一スロット・多層・admin0・bake-ahead・ドレープ・fid 塗り（同）
 import { createClock, fmtUTC } from "@ortho-earth/ephem/clock";
 import { createSkyTheater } from "./sky/theater.ts";   // 星空劇場（z<4）＝星・惑星・月・星座・日時計・太陽系圏との交代（同）
@@ -82,7 +82,7 @@ import { globe as globeGadget } from "./gadgets/globe.ts";     // ミニ地球�
 import { modalOpen, registerKeyOwner, isKeyOwner } from "./gadgets/keys.ts";   // 矢印キーのモーダル抑止に使う共通判定（ショートカット群と共有）
 import { setLang, getLang, isRTL, tr } from "./i18n.ts";   // UI 多言語化（英語キー・26 言語・詳細は i18n.js）。地図の中身（地名等）は対象外
 // 型（TS 化 段 4・batch 3）＝createGlobe の口と内側の部品の形
-import type { Bbox, Gadgets, GintLayerHandle, GintLayerOptions, GlobeOptions, LonLat, OverlayHandle, QuantizedMeshSource, RasterDemSource, RasterOptions, Tiles3DOptions } from "../globe.d.ts";
+import type { Bbox, EqualTilesDemSource, Gadgets, GintLayerHandle, GintLayerOptions, GlobeOptions, LonLat, OverlayHandle, QuantizedMeshSource, RasterDemSource, RasterOptions, Tiles3DOptions } from "../globe.d.ts";
 import { qNum } from "./urlknob.ts";
 import { warmFontsInWorker } from "./fontwarm.ts";   // ?fontwarm=1＝別 worker で書体を温める（起動の最初）   // ?maxact= 等の数値ノブ（mesh/manager と同じ 1 本）
 import type { GlobeMap } from "./types/map.ts";
@@ -478,8 +478,11 @@ const loadExtStyle: GlobeScope["loadExtStyle"] = async (spec, transformStyle = n
 // 外来の標高タイル（raster-dem・#36）：opts.terrain＝{ source: raster-dem の spec, exaggeration } ／ ?dem=<XYZ の型紙>&demenc=terrarium|mapbox|gsi&demmax=<z>&demdtm=1
 // quantized-mesh（#110）＝{ type:"quantized-mesh", url:"…/layer.json" | ion:{ assetId, accessToken }, heights, heightOffset, … }＝相対の url は頁基準で絶対に
 const qmSpecOf: GlobeScope["qmSpecOf"] = sp => ({ ...sp, ...(sp.url ? { url: new URL(sp.url, location.href).href } : {}) });
+// EqualTiles の標高（type:"equaltiles-dem"・core の hpxdem）＝{ url:"<index.json と face{f}.pmtiles の置き場>" }。相対の url は頁基準で絶対に（render worker で解決させない）
+const eqtDemSpecOf = (sp: EqualTilesDemSource) => ({ ...sp, url: new URL(sp.url, location.href).href.replace(/\/?$/, "/") });
 const DEM0 = (() => {
 	const absT = (sp: RasterDemSource) => ({ ...sp, tiles: (sp.tiles || []).map(u => /^[a-z][\w+.-]*:/i.test(u) ? u : new URL(u, location.href).href.replace(/%7B/gi, "{").replace(/%7D/gi, "}")) });   // 相対の型紙は頁基準（render worker で解決させない）
+	if (((opts.terrain as TerrainOpt | undefined)?.source as { type?: string } | undefined)?.type === "equaltiles-dem") return eqtDemSpecOf((opts.terrain as TerrainOpt).source as unknown as EqualTilesDemSource);   // EqualTiles の標高（2026-12-02）＝置き場の url を頁基準で絶対に
 	if ((opts.terrain as TerrainOpt | undefined)?.source && typeof (opts.terrain as TerrainOpt).source === "object") return ((opts.terrain as TerrainOpt).source as { type?: string }).type === "quantized-mesh" ? qmSpecOf((opts.terrain as TerrainOpt).source as QuantizedMeshSource) : absT((opts.terrain as TerrainOpt).source as RasterDemSource);
 	const q = new URLSearchParams(location.search), u = q.get("dem");
 	if (!u) return null;
@@ -3827,8 +3830,8 @@ const mlOrderOf = (id: string) => [...mlLayers.keys()].indexOf(id);
 const kindOf: GlobeScope["kindOf"] = (layer, sp) => {
 	if (layer.type === "raster") return "raster";
 	if (layer.type === "custom") return "custom";   // source を持たない（CustomLayerInterface）
-	if (layer.type === "hillshade") { if (sp!.type !== "raster-dem") throw new Error(`addLayer: hillshade layer "${layer.id}" needs a raster-dem source`); return "hillshade"; }   // 2D の陰影（hillshade.js）
-	if (layer.type === "color-relief") { if (sp!.type !== "raster-dem") throw new Error(`addLayer: color-relief layer "${layer.id}" needs a raster-dem source`); return "colorrelief"; }   // 標高の段彩（colorrelief.js・#114）
+	if (layer.type === "hillshade") { if (sp!.type !== "raster-dem" && sp!.type !== "equaltiles-dem") throw new Error(`addLayer: hillshade layer "${layer.id}" needs a raster-dem source`); return "hillshade"; }   // 2D の陰影（hillshade.js）
+	if (layer.type === "color-relief") { if (sp!.type !== "raster-dem" && sp!.type !== "equaltiles-dem") throw new Error(`addLayer: color-relief layer "${layer.id}" needs a raster-dem source`); return "colorrelief"; }   // 標高の段彩（colorrelief.js・#114）
 	if (layer.type === "fill-extrusion") return sp!.type === "vector" ? "vtextrude" : "extrude";   // vector source＝ベクタタイルの押し出し（段 8①）
 	if (sp!.type === "vector") { if (VT_DRAW.has(layer.type)) return "vtdraw"; throw new Error(`addLayer: layer "${layer.id}" (${layer.type}) on vector source "${layer.source}" is not supported — vector sources feed fill / line / circle / symbol / heatmap / fill-extrusion layers`); }   // vector source の描く層（段 8⑤）＝renderer の "user" の枠（基図の上）・それ以外は黙って壊れない
 	if (layer.type === "heatmap") return "heatmap";
@@ -4294,7 +4297,9 @@ const mountLayerRaw = async (v: UserLayerRec) => {
 	if (kind === "hillshade" || kind === "colorrelief") {   // raster-dem のタイルから陰影（hillshade.js）／段彩（colorrelief.js）の画像タイルを作る port プロバイダ→画像タイル層（基図の上・注記の下）
 		const ro: RasterOptions = { order: "over", rank: mlOrderOf(layer.id), opacity: kind === "colorrelief" ? reliefOpacity(layer) : 1, hideFills: false, ...rasterPaintOpts(layer.paint), ...(layer.minzoom != null ? { minZoom: layer.minzoom } : {}), ...(layer.maxzoom != null ? { maxZoom: layer.maxzoom - 1e-6 } : {}) };
 		let ds = sp;
-		if (!sp.tiles?.length && sp.url) { const r = await resolveVectorSource(sp, location.href, { fetchFn: ((u, init) => requester.fetch(u as string, "Source", init)) as typeof fetch }); ds = { ...sp, tiles: r.tiles, minzoom: sp.minzoom ?? r.minzoom, maxzoom: sp.maxzoom ?? r.maxzoom, bounds: sp.bounds ?? r.bounds, attribution: sp.attribution ?? r.attribution, encoding: sp.encoding ?? r.demEncoding ?? undefined, tileSize: sp.tileSize ?? r.tileSize ?? undefined }; }   // encoding/tileSize も TileJSON から（setTerrain と同じ）
+		const eqt = (sp.type as string) === "equaltiles-dem";   // EqualTiles の標高＝TileJSON も型紙も無い（下の demTilesFor が読み口からメルカトルの 1 枚を作る）
+		if (eqt) ds = { ...sp, url: new URL(sp.url!, location.href).href.replace(/\/?$/, "/"), tiles: ["equaltiles-dem://{z}/{x}/{y}"], encoding: "mapbox", tileSize: sp.tileSize ?? 512, minzoom: sp.minzoom ?? 3, maxzoom: sp.maxzoom ?? 13 };
+		else if (!sp.tiles?.length && sp.url) { const r = await resolveVectorSource(sp, location.href, { fetchFn: ((u, init) => requester.fetch(u as string, "Source", init)) as typeof fetch }); ds = { ...sp, tiles: r.tiles, minzoom: sp.minzoom ?? r.minzoom, maxzoom: sp.maxzoom ?? r.maxzoom, bounds: sp.bounds ?? r.bounds, attribution: sp.attribution ?? r.attribution, encoding: sp.encoding ?? r.demEncoding ?? undefined, tileSize: sp.tileSize ?? r.tileSize ?? undefined }; }   // encoding/tileSize も TileJSON から（setTerrain と同じ）
 		ds = { ...ds, tiles: (ds.tiles || []).map(u => /^[a-z][\w+.-]*:/i.test(u) ? u : new URL(u, location.href).href.replace(/%7B/gi, "{").replace(/%7D/gi, "}")), encoding: ds.encoding ?? "mapbox", maxzoom: ds.maxzoom ?? 22, tileSize: ds.tileSize ?? 512 };   // MapLibre の raster-dem の既定（encoding mapbox・tileSize 512・maxzoom 22）。⚠この地図の既定は terrarium＝ここで揃えないと勾配が 25 分の 1（3 巡目の轍）
 		if (kind === "colorrelief") {
 			v.cr?.close();
@@ -4332,8 +4337,9 @@ const demFetch = async (u: string, init: RequestInit = {}) => {
 	return bm ? { ok: true, status: 200, bitmap: async () => bm } : { ok: false, status: 404 };
 };
 function demTilesFor(sid: string, ds: UserSource, lid: string) {
-	const key = JSON.stringify([ds.tiles, ds.encoding, ds.tileSize, ds.redFactor, ds.greenFactor, ds.blueFactor, ds.baseShift]);
+	const key = JSON.stringify([ds.type, ds.url, ds.tiles, ds.encoding, ds.tileSize, ds.redFactor, ds.greenFactor, ds.blueFactor, ds.baseShift]);
 	let e = demStores.get(sid);
+	if ((!e || e.key !== key) && (ds.type as string) === "equaltiles-dem") { e = { key, tiles: createHpxDemTiles(sharedHpxDem(ds.url!, { lowMem: LOW_MEM }), ds, { cap: LOW_MEM ? 48 : 128 }), users: new Set() }; demStores.set(sid, e); }   // EqualTiles の標高＝地形（1 点の標高）と同じ読み口を分け合う
 	if (!e || e.key !== key) { e = { key, tiles: createDemTiles(ds, { fetchFn: demFetch, cap: LOW_MEM ? 48 : 128 }), users: new Set() }   /* 省メモリ端末は在庫を 48 枚に（512² の Float32＝1 枚 1 MB＝128 枚で 128 MB・UNMAP の陰影でタブレットの描画プロセスが約 300 MB 増えた・2026-11-16） */; demStores.set(sid, e); }
 	e.users.add(lid);
 	return e.tiles;

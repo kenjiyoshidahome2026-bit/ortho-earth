@@ -239,7 +239,7 @@ export interface OrthoJapanOptions {
 	/** 外来の標高タイル（1.2.0〜・#36・MapLibre の terrain と同じ形）。source＝raster-dem の spec。?dem=<型紙>&demenc=&demmax=&demdtm=1 と同じ。
 	 *  false（1.5.0〜）＝MapLibre と同じ「setTerrain まで平ら」＝この地図の既定の標高を取らない・描かない。setTerrain の DEM で地形が立つ
 	 *  （その後の setTerrain(null) は DEM を外すだけ＝既定の標高の地形に戻る）。?noterr=1 は従来どおり丸ごと停止 */
-	terrain?: { source: RasterDemSource | QuantizedMeshSource; exaggeration?: number } | false;
+	terrain?: { source: RasterDemSource | QuantizedMeshSource | EqualTilesDemSource; exaggeration?: number } | false;
 	/** 低ズーム（z<5）の夜面（共通の時計の夜半球を 50% で減光）。false＝描かない（1.5.0〜・MapLibre の口の既定）。既定 true */
 	night?: boolean;
 	/** 宇宙（球の外側）の色（1.16.0〜・B5）：色の文字列か "transparent"。既定＝内製は紺・MapLibre の目盛り（zoomScale mercator／maplibre）は透明＝頁の色が見える（background 層の無い style の床も透明）。WebGPU は白に畳む */
@@ -894,7 +894,8 @@ export type MapLibreSource =
 	 *  encoding＝タイルの形式（MapLibre と同じ "mvt"（既定）｜"mlt"＝MapLibre Tile・1.4.0〜）。"mlt" はプラグイン @ortho-earth/tile-formats を "#tile-formats" に alias したビルドで描ける（無ければ空＋警告 1 回）。PMTiles はヘッダの tileType が決める */
 	| { type: "vector"; url?: string; tiles?: string[]; minzoom?: number; maxzoom?: number; bounds?: Bbox; attribution?: string; scheme?: "xyz" | "tms"; promoteId?: string | Record<string, string>; encoding?: "mvt" | "mlt" }
 	/** 標高タイル（hillshade・color-relief の層と setTerrain が読む）。tiles／url は pmtiles://（アーカイブ 1 つ・複合も可）でもよい */
-	| ({ type: "raster-dem" } & RasterDemSource);
+	| ({ type: "raster-dem" } & RasterDemSource)
+	| EqualTilesDemSource;
 /** type "hillshade"（1.5.0〜）・"color-relief"（1.8.0〜・#114）＝raster-dem の source から画像タイルを作る層（基図の上・注記の下）。
  *  color-relief：paint "color-relief-color"＝["interpolate", …, ["elevation"], 標高, 色, …]（MapLibre と同じ意味＝段の標高で色を引き、段の間は事前乗算の線形・範囲の外は端の色・
  *  step／match／定数色は透明）・"color-relief-opacity"（既定 1・タイルを作り直さない）。resampling は読まない。組み込みの段彩の上に重なる */
@@ -945,6 +946,9 @@ export interface QuantizedMeshSource { type: "quantized-mesh"; url?: string; ion
 	/** R01 のセルを焼く段（既定＝タイルの幅がセルの約 1/4＝z10）・maxzoom＝1 点の標本の上限の段（既定 16） */ cellZoom?: number; maxzoom?: number; bounds?: Bbox; dtm?: boolean; headers?: Record<string, string>; credentials?: RequestCredentials;
 	/** 海底を持つ（Cesium の World Bathymetry 等）＝負の標高を海面の 0 へ寄せずに描く。この間は既定の標高（GEBCO の R10／R90）の海底も出す */ seafloor?: boolean;
 	/** negative heights of this source are drawn as they are (no GEBCO sea floor): an ellipsoid-height source taken as it is, whose sea surface is at the geoid height N */ negative?: boolean }
+/** EqualTiles の標高（HEALPix NESTED の等面積タイル・親との差 hpxd・基底 12 面ごとの PMTiles）。url＝index.json と face{f}.pmtiles の置き場。
+ *  地形（opts.terrain／setTerrain）と、hillshade・color-relief の source（addSource）に使える。dtm＝裸地の申告・maxOrder＝これより細かい段を読まない */
+export interface EqualTilesDemSource { type: "equaltiles-dem"; url: string; dtm?: boolean; bounds?: Bbox; maxOrder?: number; attribution?: string }
 export interface RasterDemSource { tiles?: string[]; url?: string; encoding?: "terrarium" | "mapbox" | "gsi" | "custom"; tileSize?: number; minzoom?: number; maxzoom?: number; bounds?: Bbox; dtm?: boolean; cellZoom?: number; redFactor?: number; greenFactor?: number; blueFactor?: number; baseShift?: number; /** 海底を持つ（負の標高を 0 へ寄せない）＝QuantizedMeshSource と同じ */ seafloor?: boolean }
 /** 標高の source を整えた後の spec（map.getTerrain の source）＝raster-dem は tiles を頁基準の絶対・encoding 既定 mapbox・tileSize 512・maxzoom 22（TileJSON の申告の encoding・bounds はそのまま）／
  *  quantized-mesh は url を頁基準の絶対にしただけ（ion・heights などもそのまま） */

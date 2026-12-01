@@ -10,6 +10,8 @@
 // worker でも main でも動く（fetch・createImageBitmap・OffscreenCanvas のみ）。
 import { createQmeshSource } from "./qmesh-src.ts";   // quantized-mesh（#110）＝同じ 4 つの口のソース（type:"quantized-mesh" で振り分け）
 import type { QmeshSpec, QmeshSpecInput } from "./qmesh-src.ts";
+import { createHpxDemSource } from "./elevation/hpxdem-src.ts";   // EqualTiles の標高（type:"equaltiles-dem"・面ごとの PMTiles の hpxd）＝同じ 4 つの口
+import type { HpxDemSpecInput } from "./elevation/hpxdem-src.ts";
 
 export type DemEncoding = "terrarium" | "mapbox" | "gsi" | "custom";
 /** encoding custom の係数（MapLibre の raster-dem） */
@@ -101,7 +103,8 @@ const portLoad = (port: MessagePort): DemLoad => {
 	port.onmessage = (e: MessageEvent) => { const m = e.data as { id: number; data: ArrayBuffer | Blob | DemPixels | DemHeights | null }; wait.get(m.id)?.(m.data ?? null); wait.delete(m.id); };
 	return url => new Promise(res => { const id = ++seq; wait.set(id, res); port.postMessage({ id, url }); });
 };
-export function createDemSource(spec0: DemSpecInput | QmeshSpecInput, opts: { load?: DemLoad | null } = {}): DemSource {
+export function createDemSource(spec0: DemSpecInput | QmeshSpecInput | HpxDemSpecInput, opts: { load?: DemLoad | null } = {}): DemSource {
+	if (spec0?.type === "equaltiles-dem") return createHpxDemSource(spec0 as HpxDemSpecInput);   // EqualTiles の標高（2026-12-02）
 	if (spec0?.type === "quantized-mesh") return createQmeshSource(spec0 as QmeshSpecInput);   // Cesium の地形（layer.json＋.terrain・#110）
 	const spec = normalizeDemSpec(spec0 as DemSpecInput);
 	const port = (spec0 as DemSpecInput).port as MessagePort | undefined;
