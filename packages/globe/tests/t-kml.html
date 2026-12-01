@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- KML（2026-12・KML 2.3）＝落としたファイルと同じ一本道（dbgHost.__loadUserFile）で読む：
+     ①Track（2.3 の Track / 2.2 の gx:Track）＝INTAKE の timed 行で時刻再生（GPX と同じ既定の時計＝LOOP・データの区間）
+     ②Style の色（simplestyle）＝gint の paint で地物ごとに塗る ③色の無いファイルに替えると表を外す
+     ④KMZ の GroundOverlay の画像＝四隅で貼る（@image） ⑤Track の無い .kml は本道だけ（時計を立てない）
+     ⑥Tour＝台本に直して playScenes で上映＝最後の視点に着く -->
+<html lang="ja"><head><meta charset="utf-8"><style>html,body{margin:0;background:#0b1021}#map{width:960px;height:600px}</style><title>t-kml</title></head>
+<body><div id="map"></div>
+<script type="module">
+import { createGlobe } from "@ortho-earth/globe";
+import { encodeZIP } from "../../geopbf/src/modules/encodeZIP.ts";
+import { sniffKmlTour } from "../src/gadgets/dropfile.ts";
+const t = [];
+const ok = (name, cond, note = "") => t.push(`${cond ? "ok" : "NG"}:${name}${note ? `(${note})` : ""}`);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const T = s => Date.parse("2026-01-01T00:00:00Z") + s * 1000;
+// console の [paint] / [image] を拾う（intake の中の呼び出しは外から覗けない＝記録で見る）
+const logs = [];
+for (const k of ["log", "info"]) { const o = console[k].bind(console); console[k] = (...a) => { logs.push(a.map(String).join(" ")); o(...a); }; }
+const seen = (re, from) => logs.slice(from).some(s => re.test(s));
+try {
+	const map = await createGlobe({ target: "#map", view: "#5/35/139", chips: false, debugGlobals: true });
+	await Promise.race([new Promise(r => map.once("idle", r)), sleep(10000)]);
+	const load = (file) => window.__loadUserFile(file, { fit: false });
+	// ① Track
+	const trk = `<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.3"><Document><Placemark><name>Run</name>
+<Track><altitudeMode>absolute</altitudeMode><when>2026-01-01T00:00:00Z</when><when>2026-01-01T00:20:00Z</when><when>2026-01-01T00:40:00Z</when>
+<coord>139.0 35.0 100</coord><coord>139.5 35.2 300</coord><coord>140.0 35.4 200</coord></Track></Placemark>
+<Placemark><name>Port</name><Point><coordinates>139.7,35.6</coordinates></Point></Placemark></Document></kml>`;
+	const r1 = await load(new File([trk], "run.kml"));
+	ok("trackLoaded", r1?.length === 2, JSON.stringify(r1));   // 時刻付き 1＋港 1（本道）
+	ok("trackClock", map.clock.rangeMode === "loop" && map.clock.range?.[0] === T(0) && map.clock.range?.[1] === T(2400), `${map.clock.rangeMode} ${(map.clock.range || []).map(v => new Date(v).toISOString().slice(11, 16))}`);
+	// ② Style の色
+	let mark = logs.length;
+	const sty = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Style id="r"><LineStyle><color>ff0000ff</color><width>3</width></LineStyle><PolyStyle><color>ff0000ff</color></PolyStyle></Style>
+<Placemark><name>A</name><styleUrl>#r</styleUrl><Polygon><outerBoundaryIs><LinearRing><coordinates>139,35 139.5,35 139.5,35.5 139,35.5 139,35</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>
+<Placemark><name>B</name><LineString><coordinates>139,36 140,36</coordinates></LineString></Placemark></Document></kml>`;
+	const r2 = await load(new File([sty], "styled.kml"));
+	await sleep(300);
+	ok("styledLoaded", r2?.length === 2, JSON.stringify(r2 && { length: r2.length }));
+	ok("styledNoClock", map.clock.rangeMode === null, String(map.clock.rangeMode));   // Track の無い .kml＝時計は外れる
+	ok("styledPainted", seen(/\[paint\] applied to 2 features/, mark), logs.slice(mark).filter(s => /paint/.test(s)).join("|") || "no [paint]");
+	const fs = map.gintFeatures?.() || [];
+	ok("styleProps", fs.some(f => f.properties?.fill === "#ff0000" && f.properties?.["stroke-width"] === 3), JSON.stringify(fs.map(f => f.properties?.fill)));
+	// ③ 色の無いファイル＝表を外す（paint の表が前のまま残らない）
+	mark = logs.length;
+	await load(new File([JSON.stringify({ type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [139, 35] } }] })], "pt.geojson"));
+	ok("plainNotPainted", !seen(/\[paint\] applied/, mark), logs.slice(mark).filter(s => /paint/.test(s)).join("|") || "none");
+	// ④ KMZ の GroundOverlay
+	const cv = new OffscreenCanvas(64, 32), cx = cv.getContext("2d"); cx.fillStyle = "#f00"; cx.fillRect(0, 0, 64, 32);
+	const png = await cv.convertToBlob({ type: "image/png" });
+	const kmz = await encodeZIP([new File([`<kml><Document><GroundOverlay><name>ov</name><Icon><href>files/ov.png</href></Icon><LatLonBox><north>35.5</north><south>35</south><east>140</east><west>139</west></LatLonBox></GroundOverlay></Document></kml>`], "doc.kml"), new File([png], "files/ov.png")], "ov.kmz");
+	mark = logs.length;
+	const r4 = await load(new File([kmz], "ov.kmz"));
+	await sleep(500);
+	ok("overlayPlaced", seen(/\[image\] 1 image\(s\) placed by four corners/, mark), logs.slice(mark).filter(s => /image/.test(s)).join("|") || JSON.stringify(r4 && { length: r4.length }));
+	// ⑥ Tour → 台本 → 上映（試写＝quick）
+	map.gadget.demo({ player: true });
+	const tourKml = `<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2"><Document><gx:Tour><name>t</name><gx:Playlist>
+<gx:FlyTo><gx:duration>1</gx:duration><LookAt><longitude>139.6</longitude><latitude>35.4</latitude><range>20000</range></LookAt></gx:FlyTo>
+<gx:FlyTo><gx:duration>1</gx:duration><gx:flyToMode>smooth</gx:flyToMode><LookAt><longitude>139.7</longitude><latitude>35.5</latitude><range>20000</range><tilt>40</tilt><heading>30</heading></LookAt></gx:FlyTo>
+</gx:Playlist></gx:Tour></Document></kml>`;
+	const doc = await sniffKmlTour(new File([tourKml], "tour.kml"), map);
+	ok("tourScenes", doc?.scenes?.length === 2 && !!doc.scenes[1].glide, JSON.stringify(doc?.scenes));
+	const ended = new Promise(r => map.playScenes(doc, { quick: true, onEnd: r }) || r("refused"));
+	const why = await Promise.race([ended, sleep(30000).then(() => "timeout")]);
+	const v = map.view;
+	ok("tourPlayed", why === "finished" && Math.abs(v.center[0] - 139.7) < 0.01 && Math.abs(v.center[1] - 35.5) < 0.01 && Math.abs(v.pitch * 180 / Math.PI - 40) < 2 && Math.abs(v.bearing * 180 / Math.PI - 30) < 2,
+		`${why} ${v.center.map(x => x.toFixed(3))} pitch ${(v.pitch * 180 / Math.PI).toFixed(1)} bearing ${(v.bearing * 180 / Math.PI).toFixed(1)}`);
+	document.title = (t.every(s => s.startsWith("ok:")) ? "PASS " : "FAIL ") + t.join(" ");
+} catch (e) { document.title = "FAIL " + (e && e.stack || e); }
+</script>
+</body></html>

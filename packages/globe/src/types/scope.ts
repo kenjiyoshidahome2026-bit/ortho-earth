@@ -215,6 +215,8 @@ export interface GintLayers {
 	/** 単一スロットのユーザー層に置く（moveCamera＝bbox へ寄る） */
 	applyGintData(pbf: GeoPBF, label: string, moveCamera?: boolean, opts?: { drape?: boolean; [k: string]: unknown }): unknown;
 	clearUserGint(): void;
+	/** 単一スロットのユーザー層に Mapbox 式の paint（null＝解除）＝map.paint と同じ */
+	paintGint(paint: Record<string, unknown> | null, filter?: unknown): Promise<void>;
 	/** 単一スロットの paint 表の visible ビット（filter）＝fid → 見えるか・表が無ければ null */
 	userAccept(): ((fid: number) => boolean) | null;
 	hoverTip: ((rows: string[] | null) => void) | null;
