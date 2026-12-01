@@ -97,8 +97,44 @@ ok(m && m.mesh.nTri > 0 && m.mesh.nTri < m0.mesh.nTri && m0.mesh.nTri <= 2 * (W 
 {
 	const s0 = await dem.surfaceHeight(100, 10, 0), s5 = await dem.surfaceHeight(100, 10, 5), hh = await dem.height(100, 10);
 	ok(Number.isFinite(s0) && Math.abs(s0 - hh) < 15 && Math.abs(s5 - s0) <= 5 + 1e-3, `surfaceHeight：誤差 0＝${s0.toFixed(1)}・誤差 5＝${s5.toFixed(1)}・画素の補間＝${hh.toFixed(1)}`);
-	const sj = await dem.surfaceHeight(138.7, 35.3, 0.25), sj3 = await dem.surfaceHeight(138.7, 35.3, 0.25, TOP);
+	const sj = await dem.surfaceHeight(138.7, 35.3, 0.25), sj3 = await dem.surfaceHeight(138.7, 35.3, 0.25, { maxOrder: TOP });
 	ok(Math.abs(sj - f(138.7, 35.3)) < 25 && Math.abs(sj3 - f(138.7, 35.3)) < 60 && sj !== sj3, "surfaceHeight：細かい段が在る所はその段の面（maxOrder で抑えられる）");
+}
+// （大きいタイル＝段 3 は 7° 四方＝格子と経緯度の曲がりで、経緯度の重心と格子の重心が数 cm ずれる。実際の段 9〜12 では無視できる）
+// 地面の 1 枚（patch）＝ベクタのタイルと同じ番地：頂点の高さ＝角の格子・surfaceHeight が三角形の面と一致・束より細かい番地は祖先の窓・縁は隣と同じ高さ
+{
+	const { nestToLonLat, hpxNeighbors } = await import("../src/healpix.ts");
+	const bary = (P, w) => [0, 1, 2].map(i => w[0] * P[0][i] + w[1] * P[1][i] + w[2] * P[2][i]);
+	const check = async (order, npix, me, o = {}) => {
+		const p = await dem.patch(order, npix, me, o); let worst = 0, inside = true;
+		for (let t = 0; t < p.nTri; t++) {
+			const P = [0, 1, 2].map(j => { const v = p.idx[t * 3 + j]; return [p.origin[0] + p.pos[3 * v], p.origin[1] + p.pos[3 * v + 1], p.pos[3 * v + 2]]; });
+			const c = bary(P, [0.5, 0.3, 0.2]);
+			if (lonLatToNest(c[0], c[1], order) !== npix) inside = false;
+			worst = Math.max(worst, Math.abs(await dem.surfaceHeight(c[0], c[1], me, { order, ...o }) - c[2]));
+		}
+		return { p, worst, inside };
+	};
+	const a = await check(TOP, n3, 5);
+	ok(a.p.demOrder === TOP && a.p.nTri > 0 && a.p.nSkirtTri > 0 && a.inside && a.worst < 0.2, `patch（段 3）：${a.p.nTri} 枚＋スカート ${a.p.nSkirtTri} 枚・三角形はタイルの中・surfaceHeight と一致（差 ${a.worst.toExponential(1)} m）`);
+	const o0 = nestToLonLat(TOP, n3); ok(a.p.origin[0] === o0[0] && a.p.origin[1] === o0[1], "patch：原点＝タイルの中心（ベクタのタイルと同じ）");
+	const deep = n3 * 16 + 7, b = await check(TOP + 2, deep, 5);
+	ok(b.p.demOrder === TOP && b.p.order === TOP + 2 && b.inside && b.worst < 0.02 && b.p.nTri >= 2, `patch（束より 2 段細かい番地）：祖先の窓・${b.p.nTri} 枚・surfaceHeight（order 指定）と一致（差 ${b.worst.toExponential(1)} m）`);
+	const fj = P_FINE * 4 + 1, cF = await check(FINE, fj, 0.25), cC = await check(FINE, fj, 0.25, { maxOrder: TOP });
+	ok(cF.p.demOrder === FINE && cC.p.demOrder === TOP && cF.worst < 0.2 && cC.worst < 0.2, `patch：細かい段が在る所はその段・maxOrder で抑えると祖先の窓（${cF.p.demOrder}/${cC.p.demOrder}・差 ${cF.worst.toExponential(1)}/${cC.worst.toExponential(1)}）`);
+	const gone = await dem.patch(TOP, P_GONE * 4 + 2, 5);
+	ok(gone && gone.demOrder === TOP - 1, "patch：束に無いタイル＝親の窓");
+	// 縁：隣のタイル（同じ段）と、縁の上の頂点の高さが同じ（誤差 0＝全部の格子点が頂点）
+	const edgeH = async npix => { const p = await dem.patch(TOP, npix, 0, { skirt: false }), m = new Map(); for (let v = 0; v < p.pos.length / 3; v++) m.set(`${(p.origin[0] + p.pos[3 * v]).toFixed(6)},${(p.origin[1] + p.pos[3 * v + 1]).toFixed(6)}`, p.pos[3 * v + 2]); return m; };
+	const A = await edgeH(n3); let shared = 0, diff = 0;
+	for (const nb of hpxNeighbors(TOP, n3)) { const B = await edgeH(nb); for (const [k, h] of B) if (A.has(k)) { shared++; diff = Math.max(diff, Math.abs(A.get(k) - h)); } }
+	ok(shared >= 4 * W && diff < 1e-3, `patch：隣と分け合う縁の頂点 ${shared} 個の高さが一致（差 ${diff.toExponential(1)} m）`);
+	// 勾配：東・北の向き。元の関数の勾配に近い
+	const p = a.p; let gw = 0, gn = 0;
+	for (let v = 0; v < p.pos.length / 3; v++) { if (p.skirt[v]) continue; const lon = p.origin[0] + p.pos[3 * v], lat = p.origin[1] + p.pos[3 * v + 1], e = 0.05, cl = Math.cos(lat * D2R);
+		const ge = (f(lon + e, lat) - f(lon - e, lat)) / (2 * e * 111319.49 * cl), gN = (f(lon, lat + e) - f(lon, lat - e)) / (2 * e * 111319.49);
+		gw = Math.max(gw, Math.hypot(p.grad[2 * v] - ge, p.grad[2 * v + 1] - gN)); gn = Math.max(gn, Math.hypot(ge, gN)); }
+	ok(gw < gn * 0.35, `patch：勾配（東・北）が元の関数に近い（最大差 ${gw.toExponential(1)}・勾配の大きさ ${gn.toExponential(1)}）`);
 }
 ok(hpxOrderForZoom(12) === 10 && hpxOrderForZoom(11.6) === 9 && hpxOrderForZoom(2) === 0, "hpxOrderForZoom：z12→10・z11.6→9");
 // ⑦ 小さい控え

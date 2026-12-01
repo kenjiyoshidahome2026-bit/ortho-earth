@@ -9,11 +9,11 @@
 //   ④ 引き方：番地で 1 枚（tile）・経緯度の窓（window＝地形のアトラスのセル）・1 点（height／heightSync）・メルカトルの 1 枚（mercatorTile＝陰影）・RTIN のメッシュ（mesh）。
 //   ⑤ 取り寄せ：1 枚＝Range 1 回。同じタイルの並行の頼みは 1 回にまとめ、復号済みをバイト予算の LRU に持つ（本番の要求数を増やさない・production-request-quota）。
 // DOM に触れない＝main でも render worker でも動く。取り口（fetchRaw）は差し込める＝検定は Node で通す。
-import { cellOf, hpxParent, hpxId, hpxWrap, nestOf, lonLatToNest, lonLatToXYF } from "../healpix.ts";
+import { cellOf, hpxParent, hpxId, hpxWrap, nestOf, lonLatToNest, lonLatToXYF, xyfToLonLat, nestToLonLat } from "../healpix.ts";
 import { hpxUpsampleQuadrant, decodeHpxDemDiff, hpxDemDiffDiv, hpxDemDiffWidth } from "./healpixdemdiff.ts";
 import { hpxSampleAxes, hpxSamplePoint, hpxOrderFor, hpxPhi, hpxZ } from "./healpixread.ts";
 import { hpxCornerGrid, createRtin, rtinErrors, rtinMesh, rtinSkirt, rtinHeightAt } from "./hpxrtin.ts";
-import type { HpxEdges, Rtin, RtinMesh } from "./hpxrtin.ts";
+import type { HpxEdges, Rtin, RtinMesh, RtinWindow } from "./hpxrtin.ts";
 
 /** 目録（index.json）のうち読む分 */
 export interface HpxDemIndex { minOrder: number; maxOrder: number; width: number; attribution: string | null; made: string | null; source: string | null; fine: { minOrder: number; unit: number } | null; faces: { face: number; file: string; bytes: number }[]; bytes: number }
@@ -34,6 +34,9 @@ export interface HpxDemOptions {
 export interface HpxDemTile { order: number; npix: number; h: Float32Array; stored: boolean; W: number }
 /** RTIN のメッシュ（1 枚）：h＝(W+1)² の角の格子（m・縁は隣のタイルと同じ値）・mesh＝三角形（格子の座標）・err＝頂点ごとの誤差（rtinHeightAt がそのまま使う） */
 export interface HpxDemMesh { order: number; npix: number; W: number; h: Float32Array; err: Float32Array; mesh: RtinMesh & { skirt?: Uint8Array; nSkirtTri?: number }; maxError: number }
+/** 地面の 1 枚：origin＝タイルの中心（[経度, 緯度]・ベクタのタイルの原点と同じ）・pos＝頂点ごとの (経度の差, 緯度の差, 標高 m)・grad＝頂点ごとの勾配（東, 北・m/m＝陰影用）・
+ *  skirt＝垂らす頂点の印・idx＝三角形（前の nTri 枚が地面・後ろの nSkirtTri 枚がスカート）・demOrder＝使った標高の段 */
+export interface HpxGroundPatch { order: number; npix: number; demOrder: number; origin: [number, number]; pos: Float32Array; grad: Float32Array; skirt: Uint8Array; idx: Uint32Array; nTri: number; nSkirtTri: number; hMin: number; hMax: number; maxError: number }
 export interface HpxDemStats { tiles: number; fetched: number; missing: number; failed: number; bytesIn: number; cacheBytes: number }
 export interface HpxDem {
 	index(): Promise<HpxDemIndex>;
@@ -54,9 +57,11 @@ export interface HpxDem {
 	mercatorTile(z: number, x: number, y: number, n?: number): Promise<{ h: Float32Array; n: number; order: number } | null>;
 	/** RTIN のメッシュ（誤差 maxError m 以内・縁は隣のタイルの画素で合わせる・スカート付き）。無い＝null */
 	mesh(order: number, npix: number, maxError: number, opts?: { skirt?: boolean; exact?: boolean }): Promise<HpxDemMesh | null>;
-	/** 描かれる地面（RTIN の三角形の面・誤差 maxError m）の上の高さ（m）＝その点を含む、束に在る最も細かい段のタイルの面。
-	 *  建物・3D モデル（PLATEAU など）を地面に乗せる時の高さ＝mesh(order, npix, maxError) の三角形とぴったり同じ値。無い＝NaN */
-	surfaceHeight(lon: number, lat: number, maxError: number, maxOrder?: number | null): Promise<number>;
+	/** 描かれる地面（RTIN の三角形の面・誤差 maxError m）の上の高さ（m）＝patch(order, その点の番地, maxError) の三角形とぴったり同じ値。
+	 *  建物・3D モデル（PLATEAU など）を地面に乗せる時の高さ。order＝乗る地面のタイルの段（既定＝束の最も細かい段）・maxOrder＝これより細かい標高は使わない。無い＝NaN */
+	surfaceHeight(lon: number, lat: number, maxError: number, opts?: { order?: number | null; maxOrder?: number | null }): Promise<number>;
+	/** 番地 (order, npix) の地面の 1 枚（RTIN・スカート付き）＝ベクタのタイルと同じ番地・同じ原点。束に無い番地（束より細かい段・省かれたタイル）は、在る祖先の一部を切り出す。標高が無い＝null */
+	patch(order: number, npix: number, maxError: number, opts?: { maxOrder?: number | null; skirt?: boolean }): Promise<HpxGroundPatch | null>;
 	stats(): HpxDemStats; clear(): void;
 }
 
@@ -74,6 +79,7 @@ export function checkHpxDemIndex(j: unknown): HpxDemIndex {
 /** メルカトルの z（512 px のタイル）に見合う Norder の目安：Norder k ≒ z − 2.6（赤道・docs/design/healpix.md §1）。1 点の標高の zHint から段を決めるのに使う */
 export const hpxOrderForZoom = (z: number): number => Math.max(0, Math.ceil(z - 2.6 - 1e-9));
 
+const D2R = Math.PI / 180, M_DEG = 111319.49079327357, wrap180 = (d: number): number => d > 180 ? d - 360 : d < -180 ? d + 360 : d;
 const inflateRaw = async (b: Uint8Array): Promise<Uint8Array> => new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
 /** 表示用の引き伸ばしの丸め（1/64 m）＝整数 m に丸めると、何段も引き伸ばした海や平野に 1 m の段の縞が出る。予測（復号）の方は符号化と同じ丸めのまま */
 const SMOOTH_DIV = 64;
@@ -289,16 +295,56 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		const m = rtinMesh(rtins.get(W + 1)!, g.err, maxError);
 		return { order, npix, W, h: g.h, err: g.err, mesh: o.skirt === false ? m : rtinSkirt(m, W + 1), maxError };
 	}
-	async function surfaceHeight(lon: number, lat: number, maxError: number, maxOrder: number | null = null): Promise<number> {
-		const k = await finestOrder(lon, lat, maxOrder);
-		if (k === null) return NaN;
-		const npix = lonLatToNest(lon, lat, k), g = await ground(k, npix);
-		if (!g) return NaN;
-		const c = cellOf(k, npix), px = pointXY(lon, lat, W * 2 ** k);
-		return rtinHeightAt(g.h, g.err, W + 1, maxError, px[0] - c.ix * W, px[1] - c.iy * W);
+	// 番地 (order, npix) の地面が乗る「束に在るタイル」：自分か、在る所まで上がった祖先。祖先なら、その中の窓（一辺 W >> d）を切り出す
+	async function groundOf(order: number, npix: number, maxOrder: number | null): Promise<{ k: number; anc: number; win: RtinWindow | null; g: Ground } | null> {
+		const { index } = await load();
+		W ||= index.width;
+		let k = Math.max(index.minOrder, Math.min(order, index.maxOrder, maxOrder ?? index.maxOrder)), anc = Math.floor(npix / 4 ** (order - k));
+		if (order < index.minOrder) return null;
+		let e = await entry(k, anc);
+		while (e && !e.stored && e.parent) { e = e.parent; k--; anc = hpxParent(anc); }
+		if (!e) return null;
+		const d = order - k;
+		if (W >> d < 1) return null;   // 画素より細かい番地
+		const g = await ground(k, anc);
+		if (!g) return null;
+		const c = cellOf(order, npix), size = W >> d;
+		return { k, anc, win: d ? { x0: (c.ix % 2 ** d) * size, y0: (c.iy % 2 ** d) * size, size } : null, g };
+	}
+	async function surfaceHeight(lon: number, lat: number, maxError: number, o: { order?: number | null; maxOrder?: number | null } = {}): Promise<number> {
+		const { index } = await load();
+		const order = o.order ?? Math.min(index.maxOrder, o.maxOrder ?? index.maxOrder);
+		const at = await groundOf(order, lonLatToNest(lon, lat, order), o.maxOrder ?? null);
+		if (!at) return NaN;
+		const c = cellOf(at.k, at.anc), px = pointXY(lon, lat, W * 2 ** at.k);
+		return rtinHeightAt(at.g.h, at.g.err, W + 1, maxError, px[0] - c.ix * W, px[1] - c.iy * W, at.win ? at.win.size : Infinity);
+	}
+	async function patch(order: number, npix: number, maxError: number, o: { maxOrder?: number | null; skirt?: boolean } = {}): Promise<HpxGroundPatch | null> {
+		const at = await groundOf(order, npix, o.maxOrder ?? null);
+		if (!at) return null;
+		const G = W + 1, { g, win } = at, m0 = rtinMesh(rtins.get(G)!, g.err, maxError, win), m = o.skirt === false ? { ...m0, skirt: new Uint8Array(m0.nVert), nSkirtTri: 0 } : rtinSkirt(m0, G, win);
+		const c = cellOf(at.k, at.anc), n = 2 ** at.k, org = nestToLonLat(order, npix), ll = [0, 0], q = [0, 0];
+		const pos = new Float32Array(m.nVert * 3), grad = new Float32Array(m.nVert * 2);
+		const at2 = (gx: number, gy: number, out: number[]): void => { xyfToLonLat(c.face, Math.min(1, Math.max(0, (c.ix + gx / W) / n)), Math.min(1, Math.max(0, (c.iy + gy / W) / n)), out); };
+		let hMin = Infinity, hMax = -Infinity;
+		for (let v = 0; v < m.nVert; v++) {
+			const gx = m.xy[2 * v], gy = m.xy[2 * v + 1], h = g.h[gy * G + gx];
+			at2(gx, gy, ll);
+			pos[3 * v] = wrap180(ll[0] - org[0]); pos[3 * v + 1] = ll[1] - org[1]; pos[3 * v + 2] = h;
+			if (h < hMin) hMin = h; if (h > hMax) hMax = h;
+			// 勾配（東・北 m/m）：格子の中央差分を、格子 → 地面（m）の写像の逆で直す（面の格子は経緯度に対して斜め・極の面では回る）
+			const xa = Math.max(0, gx - 1), xb = Math.min(W, gx + 1), ya = Math.max(0, gy - 1), yb = Math.min(W, gy + 1), cl = Math.max(1e-6, Math.cos(ll[1] * D2R));
+			at2(xa, gy, q); const ex0 = wrap180(q[0] - ll[0]) * cl, ny0 = q[1] - ll[1];
+			at2(xb, gy, q); const ex = (wrap180(q[0] - ll[0]) * cl - ex0) * M_DEG, nx = (q[1] - ll[1] - ny0) * M_DEG;
+			at2(gx, ya, q); const ey0 = wrap180(q[0] - ll[0]) * cl, ny1 = q[1] - ll[1];
+			at2(gx, yb, q); const ey = (wrap180(q[0] - ll[0]) * cl - ey0) * M_DEG, ny = (q[1] - ll[1] - ny1) * M_DEG;
+			const hx = g.h[gy * G + xb] - g.h[gy * G + xa], hy = g.h[yb * G + gx] - g.h[ya * G + gx], det = ex * ny - ey * nx;
+			if (Math.abs(det) > 1e-9) { grad[2 * v] = (hx * ny - hy * nx) / det; grad[2 * v + 1] = (hy * ex - hx * ey) / det; }
+		}
+		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], pos, grad, skirt: m.skirt, idx: m.tri, nTri: m.nTri - m.nSkirtTri, nSkirtTri: m.nSkirtTri, hMin, hMax, maxError };
 	}
 	return {
-		index: async () => (await load()).index, tile, tileSync, finestOrder, sample, height, heightSync, mercatorTile, mesh, surfaceHeight,
+		index: async () => (await load()).index, tile, tileSync, finestOrder, sample, height, heightSync, mercatorTile, mesh, surfaceHeight, patch,
 		stats: () => ({ tiles: done.size, fetched, missing, failed, bytesIn, cacheBytes }),
 		clear() { pend.clear(); done.clear(); grounds.clear(); cacheBytes = 0; },
 	};

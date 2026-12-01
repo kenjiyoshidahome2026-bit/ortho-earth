@@ -65,9 +65,9 @@ export type { MLLayer, StyleIssue } from "./mlstyle.ts";
 export { createDemSource, decodeDEM, normalizeDemSpec } from "./dem-src.ts";   // 外来の標高タイル（raster-dem・#36）
 export type { DemEncoding, DemHeights, DemLoad, DemPixels, DemSpec, DemSpecInput, DemSource } from "./dem-src.ts";
 export { createHpxDem, sharedHpxDem, checkHpxDemIndex, hpxOrderForZoom } from "./elevation/hpxdem.ts";   // EqualTiles の標高（hpxd・面ごとの PMTiles）の読み口＝番地・窓・1 点・メルカトルの 1 枚・RTIN
-export type { HpxDem, HpxDemIndex, HpxDemMesh, HpxDemOptions, HpxDemRawFetcher, HpxDemStats, HpxDemTile } from "./elevation/hpxdem.ts";
+export type { HpxDem, HpxDemIndex, HpxDemMesh, HpxGroundPatch, HpxDemOptions, HpxDemRawFetcher, HpxDemStats, HpxDemTile } from "./elevation/hpxdem.ts";
 export { createHpxDemSource } from "./elevation/hpxdem-src.ts";
 export { rtinHeightAt } from "./elevation/hpxrtin.ts";   // RTIN の面の高さ（描かれる地面に物を乗せる）
-export type { RtinMesh } from "./elevation/hpxrtin.ts";
+export type { RtinMesh, RtinWindow } from "./elevation/hpxrtin.ts";
 export type { HpxDemSpecInput } from "./elevation/hpxdem-src.ts";
 export { loadGeoid, geoidHeight } from "./geoid.ts";   // ジオイド高（EGM96 30 分・楕円体高 → 標高）
