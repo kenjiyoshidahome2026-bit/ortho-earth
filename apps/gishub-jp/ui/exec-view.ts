@@ -60,7 +60,7 @@ export function renderExecView(entry: GeoExecInfo, onBack: (() => void) | null =
                 { name: 'TopoJSON', fn: async () => pbf.topojsonFile({ gz: await logger.confirm('TopoJSON Gzipped', false) as boolean }) },
                 { name: 'FGB',      fn: async () => pbf.fgbFile({ gz: await logger.confirm('FGB Gzipped', false) as boolean }) },
                 { name: 'Shape',   fn: async () => pbf.shapeFile({ encoding: await logger.prompt('encoding (default: utf8)', 'utf8') }) },
-                { name: 'KMZ',     fn: async () => pbf.kmzFile({ kmz: await logger.select('KMZ or KML', { KMZ: true, KML: false }) as boolean }) },
+                { name: 'KMZ',     fn: async () => pbf.kmzFile({ kmz: await logger.select('KMZ or KML', { KMZ: true, KML: false }) as boolean, version: await logger.select('KML version', { '2.2 (Google Earth)': '2.2', '2.3 (OGC)': '2.3' }) as string }) },
                 { name: 'GML',     fn: async () => pbf.gmlFile({ gz: await logger.confirm('GML Gzipped', false) as boolean }) },
                 { name: 'GPX',     fn: async () => pbf.gpxFile({ gz: await logger.confirm('GPX Gzipped', false) as boolean }) },
                 { name: 'NDJSON',  fn: async () => ndjsonFile(pbf, await logger.confirm('NDJSON Gzipped', false) as boolean) },

@@ -17,7 +17,8 @@ const toKMLColor = (c: string | number[], opacity = 1): string => {
 
 // 高さ・時刻（2026-12・KML 2.3 対応＝decoder と対称）：属性 ele（GPX・CZML と同じ名前・幾何と同じ形の配列・Point は数）があれば座標に Z を書き、
 // altitudeMode／extrude を幾何に書く。time が点数と同じ長さの文字列配列の線は gx:Track（MultiLineString は gx:MultiTrack）で、
-// time が文字列なら TimeStamp、begin/end は TimeSpan。書き出しは Google Earth が開ける 2.2（＋gx:）のまま＝2.3 の読み手も 2.2 を読む。
+// time が文字列なら TimeStamp、begin/end は TimeSpan。書き出しの既定は Google Earth が開ける 2.2（＋gx:）＝2.3 の読み手も 2.2 を読む。
+// opts.version "2.3"（2026-12・本人裁定）＝OGC KML 2.3 の名前空間で書く：gx: を使わず Track / MultiTrack / coord・海底系の altitudeMode も kml の名前空間。
 // 使った属性は ExtendedData に重ねて書かない（読み戻しで同じ名前の属性に戻る）。
 const MODES = new Set(["absolute", "relativeToGround", "clampToGround"]), GX_MODES = new Set(["clampToSeaFloor", "relativeToSeaFloor"]);
 const at = (a: unknown, i: number): unknown => Array.isArray(a) ? a[i] : null;
@@ -55,6 +56,8 @@ type XY = number[];
 
 onmessage = async (e: MessageEvent<EncodeRequest>) => {
 	const { buf, name, opts } = e.data, kmz = opts && opts.kmz !== undefined ? opts.kmz : true;
+	const v23 = String(opts?.version ?? "2.2") === "2.3";
+	const gx = v23 ? "" : "gx:";   // 2.3＝Track・MultiTrack・coord・海底系の altitudeMode は kml の名前空間（接頭辞なし）
 	try {
 		const pbf = await new GeoPBFBase().name(name).set(buf);
 		const embeddedFiles: File[] = [];
@@ -64,7 +67,7 @@ onmessage = async (e: MessageEvent<EncodeRequest>) => {
 		const writer = writable.getWriter();
 		const bPromise = new Response(readable).blob();
 		(async () => {
-			let kml = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">\n<Document>\n`;
+			let kml = `<?xml version="1.0" encoding="UTF-8"?>\n` + (v23 ? `<kml xmlns="http://www.opengis.net/kml/2.3">` : `<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">`) + `\n<Document>\n`;
 
 			// Shared style definition (batching styles saves memory). id＝geopbfDefault（decoder はこれを地物の色として読まない＝往復で色が増えない）
 			kml += `  <Style id="geopbfDefault">\n    <LineStyle><color>ff0000ff</color><width>2</width></LineStyle>\n    <PolyStyle><color>400000ff</color></PolyStyle>\n  </Style>\n`;
@@ -78,7 +81,7 @@ onmessage = async (e: MessageEvent<EncodeRequest>) => {
 			interface Ctx { head: string; mode: string; used: { time: boolean } }
 			const track = (c: XY[], zs: unknown, ts: string[], ind: string, x: Ctx): string => {
 				x.used.time = true;
-				return `${ind}<gx:Track>${x.mode}${ts.map(t => `<when>${escXML(t)}</when>`).join("")}${c.map((p, i) => `<gx:coord>${p[0]} ${p[1]} ${zOf(at(zs, i))}</gx:coord>`).join("")}</gx:Track>\n`;
+				return `${ind}<${gx}Track>${x.mode}${ts.map(t => `<when>${escXML(t)}</when>`).join("")}${c.map((p, i) => `<${gx}coord>${p[0]} ${p[1]} ${zOf(at(zs, i))}</${gx}coord>`).join("")}</${gx}Track>\n`;
 			};
 			// 幾何（2026-09-25・B9）：Multi 系と GeometryCollection は KML の MultiGeometry で（旧＝幾何なしの Placemark になった）
 			const polyKML = (c: XY[][], zs: unknown, ind: string, x: Ctx): string => `${ind}<Polygon>${x.head}\n` + c.map((r, j) => {
@@ -94,7 +97,7 @@ onmessage = async (e: MessageEvent<EncodeRequest>) => {
 				if (type === "Polygon") return polyKML(c as XY[][], zs, ind, x);
 				// 全部の線に時刻がある MultiLineString＝gx:MultiTrack
 				if (type === "MultiLineString" && (c as XY[][]).every((l, i) => isTimes(at(ts, i), l.length)))
-					return `${ind}<gx:MultiTrack>${x.mode}\n${(c as XY[][]).map((l, i) => track(l, at(zs, i), at(ts, i) as string[], ind + "  ", x)).join("")}${ind}</gx:MultiTrack>\n`;
+					return `${ind}<${gx}MultiTrack>${x.mode}\n${(c as XY[][]).map((l, i) => track(l, at(zs, i), at(ts, i) as string[], ind + "  ", x)).join("")}${ind}</${gx}MultiTrack>\n`;
 				const parts: KmlGeometry[] | null | undefined = type === "MultiPoint" ? (c as XY[]).map(p => ({ type: "Point", coordinates: p }))
 					: type === "MultiLineString" ? (c as XY[][]).map(l => ({ type: "LineString", coordinates: l }))
 					: type === "MultiPolygon" ? (c as XY[][][]).map(pg => ({ type: "Polygon", coordinates: pg }))
@@ -113,7 +116,7 @@ onmessage = async (e: MessageEvent<EncodeRequest>) => {
 				const b = typeof props.begin === "string" ? props.begin : "", en = typeof props.end === "string" ? props.end : "";
 				if (b || en) { kml += `    <TimeSpan>${b ? `<begin>${escXML(b)}</begin>` : ""}${en ? `<end>${escXML(en)}</end>` : ""}</TimeSpan>\n`; if (b) used.add("begin"); if (en) used.add("end"); }
 				const am = typeof props.altitudeMode === "string" ? props.altitudeMode : "";
-				const mode = MODES.has(am) ? `<altitudeMode>${am}</altitudeMode>` : GX_MODES.has(am) ? `<gx:altitudeMode>${am}</gx:altitudeMode>` : "";
+				const mode = MODES.has(am) ? `<altitudeMode>${am}</altitudeMode>` : GX_MODES.has(am) ? `<${gx}altitudeMode>${am}</${gx}altitudeMode>` : "";
 				if (mode) used.add("altitudeMode");
 				const ext = props.extrude === true || props.extrude === 1 || props.extrude === "true";
 				if (ext) used.add("extrude");

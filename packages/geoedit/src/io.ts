@@ -47,6 +47,7 @@ export function exportPanel(container: HTMLElement, getPbf: () => Promise<GeoPBF
 		["TopoJSON", p => p.topojsonFile({ gz: false })],
 		["FGB", p => p.fgbFile({ gz: false })],
 		["KMZ", p => p.kmzFile({ kmz: true })],
+		["KMZ (KML 2.3)", p => p.kmzFile({ kmz: true, version: "2.3" })],   // OGC KML 2.3 の名前空間（gx: なし・2026-12）。既定の KMZ は Google Earth 向けの 2.2
 		["Shape", p => p.shapeFile({ encoding: "utf8" })],
 		["GML", p => p.gmlFile({ gz: false })],
 		["GPX", p => p.gpxFile({ gz: false })],
