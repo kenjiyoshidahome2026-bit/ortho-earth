@@ -14,7 +14,7 @@
 		"@ortho-earth/regions": "*",
 		"adm-zip": "^0.6.1",
 		"common": "*",
-		"d3": "^7.9.0",
+		"d3": "^7.9.2",
 		"geopbf": "*",
 		"native-bucket": "*",
 		"sharp": "^0.35.2"

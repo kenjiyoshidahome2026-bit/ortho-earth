@@ -40,6 +40,6 @@
 		"mirror": "git -C ../../.. subtree split --prefix=apps/himekuri/lib -b himekuri-mirror && git -C ../../.. push https://github.com/kenjiyoshidahome2026-bit/himekuri.git himekuri-mirror:main --force && git -C ../../.. branch -D himekuri-mirror"
 	},
 	"devDependencies": {
-		"vite": "^8.3.1"
+		"vite": "^8.3.8"
 	}
 }

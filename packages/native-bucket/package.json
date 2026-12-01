@@ -28,10 +28,10 @@
 		"geopbf": "^2.0.0"
 	},
 	"devDependencies": {
-		"sass-embedded": "^1.106.1",
-		"terser": "^5.0.0",
-		"vite": "^8.3.1",
-		"wrangler": "^4.152.0"
+		"sass-embedded": "^1.108.2",
+		"terser": "^5.51.4",
+		"vite": "^8.3.8",
+		"wrangler": "^4.167.0"
 	},
 	"scripts": {
 		"build": "vite build --config vite.demo.config.js && vite build",
