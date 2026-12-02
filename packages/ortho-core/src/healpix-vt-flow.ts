@@ -5,7 +5,7 @@
 //     ・欲しいタイルのうち、まだ届いていない物に重なる「前に出していたタイル」は、そのまま出し続ける（親 → 子・子 → 親のどちらの切り替えでも穴を作らない）
 //     ・届いた欲しいタイルは、出し続けているタイルと重ならない物だけ出す（二重に描かない）。重なる物は、相手が要らなくなった時に入れ替わる
 //   重なり＝番地で見る（粗い方の番号が、細かい方の祖先）。
-// まだ無い物：組み立ては呼んだスレッドで 1 枚ずつ（worker へ逃がしていない）。
+// 組み立て：builder を渡せば外（globe＝core の tile worker）で。渡さなければ呼んだスレッドで 1 枚ずつ。
 // 注記と建物（2026-11-29・?hpxvt=only）：buildings＝true で建物も結合する・注記は onScene の 3 つ目（出しているタイルの分を並べただけ＝同じ注記は同じ物＝送り側の差分が効く）。
 import type { CameraPose } from "./camera.ts";
 import { hpxId, nestToLonLat, type HpxTile } from "./healpix.ts";
@@ -20,7 +20,7 @@ import { mergeTiles, type MergedScene, type DrawOp, type BuildingsGeom } from ".
 import { HPX_OSM_TRIAL_STYLE } from "./healpix-vt-scene.ts";
 import type { Style } from "./build.ts";
 import type { Label } from "./labels.ts";
-export { createHpxVtSource, combineHpxVtSources } from "./healpix-vt-src.ts";
+export { createHpxVtSource, combineHpxVtSources, HPX_OSM_DIR } from "./healpix-vt-src.ts";
 export { hpxSceneBuffers, hpxOsmTrialStyle, baseWaterColor } from "./healpix-vt-scene.ts";
 
 export interface HpxVtFlowOptions {

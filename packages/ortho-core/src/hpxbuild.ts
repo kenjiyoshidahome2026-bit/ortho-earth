@@ -52,9 +52,11 @@ export async function bakeBuildingHeights(p: TilePayload, order: number, npix: n
 
 export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, underlays: readonly (readonly string[])[], ground: HpxGroundBake | null = null): HpxTileBuilder {
 	const bstyle: Style = { layers: [], schema: style.schema }, uneeds = underlays.map(l => new Set(l));
+	// 建物だけの取り足し（kind "b"）は建物の層だけ解読する（2026-12-02・本人「建物を減らすのは最後の手段・別の高速化を」＝道・水・注記の層を解いて捨てていた）
+	const bl = (style.schema?.buildings as { layer?: string } | undefined)?.layer, bneed = bl ? new Set([bl]) : undefined;
 	let top: Promise<number> | null = null;
 	return async (order, npix, kind, s, signal) => {
-		const data = await source.tile(order, npix, signal, kind === "u" ? uneeds[s] : undefined);
+		const data = await source.tile(order, npix, signal, kind === "u" ? uneeds[s] : kind === "b" ? bneed : undefined);
 		if ((data as { __empty?: true }).__empty) return null;
 		const t = { order, npix }, partial = !!(data as Record<string, unknown>)[HPX_PARTIAL];
 		if (kind === "u") {

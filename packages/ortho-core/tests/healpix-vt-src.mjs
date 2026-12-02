@@ -134,4 +134,21 @@ ok(ranges > 2 && cached === 0 && probes === 0, `Range は全部 cache: "no-store
 	Date.now = () => now() + 2000; const h2 = await heal.tile(10, tokyo10); Date.now = now;
 	ok(h0.__partial && h1.__partial && idx === 2 && !h2.__partial && Object.keys(h2).sort().join() === "landuse,roads", "目録の失敗：すぐには読み直さない・1.5 秒あけて読み直すと足しの層が戻る");
 }
+// ── 建物だけの取り足し（2026-12-02）：頼んだ層が足しの束に無ければ足しの束は取りに行かない・組み役は建物の層だけを頼む ──
+{
+	const mk = (layers) => { const log = []; return { log,
+		index: async () => ({ minOrder: 4, maxOrder: 12, extent: 4096, layers, faces: [{ face: 1, file: "face1.pmtiles", tiles: 1, bytes: 1 }] }),
+		raw: async () => null, nearest: async () => null,
+		tile: async (order, npix, signal, need) => { log.push({ at: `${order}/${npix}`, need: need ? [...need].join() : null }); return Object.fromEntries(layers.filter(l => !need || need.has(l)).map(l => [l, { name: l, extent: 4096, features: [] }])); } }; };
+	const t10 = lonLatToNest(139.767, 35.681, 10);
+	const main = mk(["roads", "water", "buildings"]), plus = mk(["landuse", "places"]), c = combineHpxVtSources(main, plus);
+	await c.tile(10, t10, null, new Set(["buildings"]));
+	ok(plus.log.length === 0 && main.log.at(-1).need === "buildings", "建物の層だけ頼む時は、建物の無い足しの束を取りに行かない");
+	await c.tile(10, t10);
+	ok(plus.log.length === 1, "層を絞らない普通の読みは、足しの束も取る");
+	const { hpxTileBuilder } = await import("../src/hpxbuild.ts");
+	const src = mk(["roads", "water", "buildings"]), b = hpxTileBuilder(src, { layers: [], schema: { buildings: { layer: "buildings", defaultHeight: 10 } } }, 0, []);
+	await b(10, t10, "b", 0, null); await b(10, t10, "e", 0, null);
+	ok(src.log[0].need === "buildings" && src.log[1].need === null, "組み役：建物だけの取り足しは建物の層だけ・普通のタイルは全部の層を頼む");
+}
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);
