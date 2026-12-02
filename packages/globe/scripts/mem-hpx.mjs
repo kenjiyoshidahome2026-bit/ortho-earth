@@ -27,26 +27,43 @@ page.on("request", r => { if (isTile(r)) { reqN++; reqOpen++; reqLast = Date.now
 page.on("requestfinished", async r => { if (isTile(r)) { reqOpen--; reqLast = Date.now(); reqBytes += +((await r.response().catch(() => null))?.headers()["content-length"] || 0); } });
 page.on("requestfailed", r => { if (isTile(r)) { reqOpen--; reqLast = Date.now(); } });
 
-// worker のヒープ：頁の CDP に子（worker）を付け、Runtime.getHeapUsage を 1 本ずつ聞く（入れ子の worker も）
-const workers = new Map(); let rpcId = 0; const waits = new Map();
-cdp.on("Target.attachedToTarget", e => { workers.set(e.sessionId, e.targetInfo); void ask(e.sessionId, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: false }).catch(() => {}); });
+// worker のヒープ：頁の CDP に子（worker）を付け、Runtime.getHeapUsage を 1 本ずつ聞く。入れ子の worker（描画の worker が起こす地面・場面の worker など）も親を通して聞く
+// 道＝"親>子>孫" の sessionId の並び。Target.sendMessageToTarget を入れ子に包んで送り、返事は Target.receivedMessageFromTarget を剥いて受ける
+const workers = new Map(); let rpcId = 0; const waits = new Map(), chunks = new Map();
+const wrap = (path, msg) => { const ids = path.split(">"); let m = msg; for (let i = ids.length - 1; i >= 1; i--) m = { id: ++rpcId, method: "Target.sendMessageToTarget", params: { sessionId: ids[i], message: JSON.stringify(m) } }; return { sessionId: ids[0], message: JSON.stringify(m) }; };
+const onMsg = (path, m) => {
+	if (m.method === "Target.attachedToTarget") { const sub = path + ">" + m.params.sessionId; workers.set(sub, m.params.targetInfo); void ask(sub, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: false }); return; }
+	if (m.method === "Target.detachedFromTarget") { workers.delete(path + ">" + m.params.sessionId); return; }
+	if (m.method === "Target.receivedMessageFromTarget") { try { onMsg(path + ">" + m.params.sessionId, JSON.parse(m.params.message)); } catch {} return; }
+	if (m.method === "HeapProfiler.addHeapSnapshotChunk") { (chunks.get(path) ?? chunks.set(path, []).get(path)).push(m.params.chunk); return; }
+	const w = m.id != null && waits.get(path + "#" + m.id); if (w) { waits.delete(path + "#" + m.id); w(m.result ?? null); }
+};
+cdp.on("Target.attachedToTarget", e => { workers.set(e.sessionId, e.targetInfo); void ask(e.sessionId, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: false }); });
 cdp.on("Target.detachedFromTarget", e => workers.delete(e.sessionId));
-cdp.on("Target.receivedMessageFromTarget", e => { try { const m = JSON.parse(e.message); if (m.method === "Target.attachedToTarget") workers.set(e.sessionId + ">" + m.params.sessionId, m.params.targetInfo); const w = waits.get(m.id); if (w) { waits.delete(m.id); w(m.result ?? null); } } catch {} });
-const ask = (sessionId, method, params = {}) => new Promise(ok => { const id = ++rpcId; waits.set(id, ok); setTimeout(() => { if (waits.delete(id)) ok(null); }, 3000); cdp.send("Target.sendMessageToTarget", { sessionId, message: JSON.stringify({ id, method, params }) }).catch(() => { waits.delete(id); ok(null); }); });
+cdp.on("Target.receivedMessageFromTarget", e => { try { onMsg(e.sessionId, JSON.parse(e.message)); } catch {} });
+const ask = (path, method, params = {}, ms = 3000) => new Promise(ok => { const id = ++rpcId; waits.set(path + "#" + id, ok); setTimeout(() => { if (waits.delete(path + "#" + id)) ok(null); }, ms); cdp.send("Target.sendMessageToTarget", wrap(path, { id, method, params })).catch(() => { waits.delete(path + "#" + id); ok(null); }); });
 await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: false }).catch(() => {});
 const MB = n => +(n / 1048576).toFixed(1);
+const wname = (path, info) => { const t = info?.title || "", u = (info?.url || "").split("/").pop().split("?")[0]; return (t && !/^(blob:|https?:)/.test(t) ? t : u.replace(/-[A-Za-z0-9_]{6,}\.js$/, "") || info?.type) + (path.includes(">") ? `(in ${wname(path.slice(0, path.lastIndexOf(">")), workers.get(path.slice(0, path.lastIndexOf(">"))))})` : ""); };
 const heaps = async () => {
 	const H = { main: null, workers: [] };
 	const m = await cdp.send("Runtime.getHeapUsage").catch(() => null);
 	if (m) H.main = { js: MB(m.usedSize), jsTotal: MB(m.totalSize), buf: MB(m.backingStorageSize ?? 0), emb: MB(m.embedderHeapUsedSize ?? 0) };
-	for (const [sid, info] of workers) {
-		if (sid.includes(">")) continue;   // 入れ子は親経由でしか聞けない（数だけ数える）
-		const r = await ask(sid, "Runtime.getHeapUsage");
-		if (r) H.workers.push({ name: (info.url || "").split("/").pop().split("?")[0].replace(/-[A-Za-z0-9_]{6,}\.js$/, "") || info.title || info.type, js: MB(r.usedSize), buf: MB(r.backingStorageSize ?? 0) });
+	for (const [path, info] of workers) {
+		const r = await ask(path, "Runtime.getHeapUsage");
+		if (r) H.workers.push({ name: wname(path, info), path, js: MB(r.usedSize), buf: MB(r.backingStorageSize ?? 0) });
 	}
 	H.workers.sort((a, c) => c.js + c.buf - a.js - a.buf);
 	H.workerN = workers.size; H.workerJs = +H.workers.reduce((s, w) => s + w.js, 0).toFixed(1); H.workerBuf = +H.workers.reduce((s, w) => s + w.buf, 0).toFixed(1);
 	return H;
+};
+// ヒープの写しを撮って、大きな塊の持ち主をまとめる（SNAP=1 の時だけ・最後の段で main と大きい worker 上位 SNAP_N 本）
+const snapOwners = async path => {
+	let txt;
+	if (!path) { const parts = []; const on = e => parts.push(e.chunk); cdp.on("HeapProfiler.addHeapSnapshotChunk", on); await cdp.send("HeapProfiler.takeHeapSnapshot", { reportProgress: false }); cdp.off("HeapProfiler.addHeapSnapshotChunk", on); txt = parts.join(""); }
+	else { chunks.set(path, []); await ask(path, "HeapProfiler.enable"); const r = await ask(path, "HeapProfiler.takeHeapSnapshot", { reportProgress: false }, 180000); if (r == null) return null; txt = chunks.get(path).join(""); chunks.delete(path); }
+	const { heapOwners } = await import("./lib/heap-owners.mjs");
+	return heapOwners(JSON.parse(txt));
 };
 // OS が数えるプロセスの実メモリー
 const footprint = (pid, raw = false) => {
@@ -100,6 +117,18 @@ await go("#6/36/138/0t"); await settle(); await sample("japan-z6");
 await go("#2/20/140/0t"); await settle(); await sample("world-z2");
 await go("#15/35.681/139.767/60t"); await settle(60000); await sample("back-tokyo");
 await page.waitForTimeout(60000); const last = await sample("rest-60s", false);
+if (process.env.SNAP === "1") {
+	const SN = +(process.env.SNAP_N || 4), list = [null, ...last.heap.workers.slice(0, SN).map(w => w.path)];
+	for (const pth of list) {
+		const o = await snapOwners(pth).catch(e => ({ error: String(e?.message || e) }));
+		const nm = pth ? last.heap.workers.find(w => w.path === pth)?.name : "main";
+		console.log(`\n===== ヒープの持ち主：${nm} =====`);
+		if (!o) { console.log("（撮れなかった）"); continue; }
+		if (o.error) { console.log("（失敗）" + o.error); continue; }
+		console.log(`64 KB 以上の塊の計 ${o.bigMB} MB\n` + o.owners.join("\n") + "\n--- 型ごと ---\n" + o.byName.join("\n"));
+		(R.snap ??= {})[nm] = o;
+	}
+}
 // 最後の段のプロセスごとの内訳（macOS の footprint の表）と worker ごとのヒープ
 let detail = "";
 for (const k of ["renderer", "gpu"]) for (const [pid] of last.proc.pids[k] ?? []) { const t = footprint(pid, true); if (typeof t === "string") detail += `\n===== ${k} pid ${pid} =====\n${t}`; }
