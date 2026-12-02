@@ -12,7 +12,8 @@ import { hpxGroundError, type HpxDem, type HpxGroundPatch } from "./elevation/hp
 
 
 export interface HpxGroundOptions {
-	dem: HpxDem;
+	/** 標高の読み手（index と patch だけ使う）。別の worker で作る窓口（hpxground-remote.ts の remoteHpxGroundDem）でもよい */
+	dem: Pick<HpxDem, "index" | "patch">;
 	/** 描き手（gpu/renderer.ts の set）。groundTile＝{ key, patch | null }・groundShow＝{ keys, under } | null */
 	renderer: { set(cmd: string, data?: unknown): void };
 	/** 出す集合が変わった＝描き直しを頼む */
@@ -25,7 +26,7 @@ export interface HpxGroundOptions {
 	extraOrders?: number;
 	/** これより細かい標高の段を使わない（確かめ用） */
 	maxOrder?: number | null;
-	/** 同時に作る枚数（既定 2＝誤差の計算は重い・描画と同じスレッド） */
+	/** 同時に作る枚数（既定 2＝誤差の計算は重い・描画と同じスレッドの時。worker で作る時は本数 ×2 ほどに上げる＝取得の待ちを重ねる） */
 	concurrency?: number;
 	/** 持っておく枚数の上限（出している分は数えずに残す・既定 96）と、その合計（MB・既定 96） */
 	cacheMax?: number; cacheMB?: number;

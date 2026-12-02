@@ -244,7 +244,8 @@ EqualTiles はベクタと標高が同じ番地＝タイルを組む時に高さ
   値は線分ごとに 2 つ（`LineOp.hab`＝m＋20000・0 は「焼いていない」）。描き手は、classic の線＝ずらしの列に相乗り（20 B・属性 9。頂点バッファは 8 本で一杯）、md の線＝線分プールと同じ番号の列（`lineH`・8 B/線分・group(3) binding 2）。
   シェーダは hab が在れば標高テクスチャを引かない（`LINE_WGSL` の `elA`／`elB`）。`?ground=tiles` の時だけ焼く（`?linebake=0` で切る）。WebGL2 は hab を読まない。誤差の計算が tile worker で走る＝描画のスレッドの外。
 - 建物の足元の焼き込み（2026-12-02）：同じく tile worker が 1 棟の基準点を地面へ引く（`bakeBuildingHeights`＝`BuildingsGeom.base`・頂点ごと）。WebGPU の描き手へは基準点の列を [高さ＋20000, 0] に替えて渡し（`bldAnchorBaked`・md は scene worker が `bldBase` の旗で）、シェーダは `a_anchor.x > 1000` なら標高テクスチャを引かない。頂点の並びは変えない。
-- **まだ**：(1) 済み（線・建物とも）（今は標高アトラスを引いたまま＝地面と数 m ずれる所がある）(2) 影を受ける版・切り抜きの版 (3) 誤差の計算（1 枚 0.3〜0.7 秒）を描画のスレッドから外す
+- **作る仕事は別の worker**（2026-12-02・`hpxground-remote.ts`・役割 `ortho:ground`）：標高タイルの復号・誤差の計算・RTIN・頂点の位置と勾配は worker（既定 2 本・低メモリ 1 本）で作り、配列ごと渡す（transfer）。描画のスレッドは GPU に上げるだけ。`?groundworker=0` で描画のスレッドへ戻す（比べる用）・`?groundworker=N` で本数。worker を作れない環境は描画のスレッドで作る。
+- **まだ**：(1) 済み（線・建物とも）（今は標高アトラスを引いたまま＝地面と数 m ずれる所がある）(2) 影を受ける版・切り抜きの版 (3) 済み＝下の「作る仕事は別の worker」
   (4) PLATEAU などの 3D モデル＝`surfaceHeight` で乗せる（`bakeMeshLift` の高さの元を差し替える）(5) 実機（WebGPU）での絵と速さの確かめ。クラウドの Chromium は地図ごとの WebGPU を表示できない＝シェーダのコンパイルと部品の検定まで。
 
 ## 4. 轍
