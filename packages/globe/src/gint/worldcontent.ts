@@ -29,7 +29,7 @@ export interface WorldContentDeps {
 	geopbf(name: string, opts?: { name?: string }): Promise<GeoPBF | null | undefined>;
 	symbols(data: FeatureCollectionLike, layer: Record<string, unknown>): Promise<unknown>;
 	addImage(id: string, image: ImageBitmap, opts?: { pixelRatio?: number }): unknown;
-	getZoom(): number; lang?: string; worldStyle(): WorldStyleTheme; bandZ: number; lowMem?: boolean; requestDraw?: () => void; groups?: string[] | null;
+	getZoom(): number; lang?: string; worldStyle(): WorldStyleTheme; bandZ: number; lowMem?: boolean; requestDraw?: () => void; groups?: string[] | null; /** これより引いた所では注記を出さない（既定 0） */ labelMinZoom?: number;
 }
 /** createWorldContent の戻り */
 export interface WorldContent { update(): void; repaint(): Promise<void>; setLang(lang: string): Promise<void>; state(): Record<string, number | boolean> }
@@ -37,7 +37,7 @@ type NamesBundle = { world: Awaited<ReturnType<typeof loadNations>>; i18n: Await
 
 const LABEL_ID = "world-content-labels", AIR_ID = "world-content-airports";
 
-export function createWorldContent({ addGint, geopbf, symbols, addImage, getZoom, lang: lang0 = "en", worldStyle, bandZ, lowMem = false, requestDraw = () => {}, groups = null }: WorldContentDeps): WorldContent {
+export function createWorldContent({ addGint, geopbf, symbols, addImage, getZoom, lang: lang0 = "en", worldStyle, bandZ, lowMem = false, requestDraw = () => {}, groups = null, labelMinZoom = 0 }: WorldContentDeps): WorldContent {
 	const want = (g: string) => !groups || groups.includes(g);   // groups＝読む群の限定（計測の切り分け・既定＝全部）
 	const H: Record<string, WorldGintHandle> = {};            // group → addGint の手綱（base / detail / lakes）
 	const held: Record<string, GeoPBF> = {};         // group → GeoPBF（注記の材料）
@@ -156,7 +156,7 @@ export function createWorldContent({ addGint, geopbf, symbols, addImage, getZoom
 	const labelLayer = () => {
 		const t = T(), L = t.labelColor;
 		return {
-			id: LABEL_ID, maxzoom: bandZ,
+			id: LABEL_ID, maxzoom: bandZ, ...(labelMinZoom > 0 ? { minzoom: labelMinZoom } : {}),   // labelMinZoom＝これより引いた所では文字を出さない（宇宙から見た地球の絵にする頁）
 			horizon: 0.35,   // 球の縁の近く（視線と地面が 70° 超で斜めに潰れる所）の注記は出さない（本人 2026-09-24「地球の外枠に近い都市名は不要」）
 			filter: ["<=", ["get", "mz"], ["zoom"]],   // 出しズーム（止まるたびに評価し直される）
 			layout: {
@@ -190,7 +190,7 @@ export function createWorldContent({ addGint, geopbf, symbols, addImage, getZoom
 			feats.push({ type: "Feature", geometry: f.geometry, properties: { pri: airportLabelRule(p).priority } });
 		}
 		if (!feats.length) return;
-		await symbols({ type: "FeatureCollection", features: feats }, { id: AIR_ID, minzoom: WORLD_Z.airport, maxzoom: bandZ, horizon: 0.35,
+		await symbols({ type: "FeatureCollection", features: feats }, { id: AIR_ID, minzoom: Math.max(WORLD_Z.airport, labelMinZoom), maxzoom: bandZ, horizon: 0.35,
 			layout: { "icon-image": "wc-plane", "icon-size": 0.65, "symbol-sort-key": ["get", "pri"] } });
 	}
 

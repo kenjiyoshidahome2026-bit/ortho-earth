@@ -914,8 +914,8 @@ struct WorldPal {
 	ramp1: vec4f, ramp2: vec4f, peak: vec4f, snow: vec4f,   // 400-1300 / 1300-2800 / 2800-4800 / 氷床
 	belowSea: vec4f,   // wdepr 専用＝海面下の締め（乗算ティント）
 	grat: vec4f,       // レチクル rgb＋α係数
-	hpx: vec4f,        // EqualTiles の段彩の絵（set("hpxHypso")）＝(在る 1／無い 0, 粗さの段, 面の絵の幅 ÷ 枠, 縁取り ÷ 枠)。在る間は気候場の枠にその絵が張ってある
-	hpxLow: vec4f,     // 同・低地の色（海面下の陸＝wdepr が塗る色）
+	hpx: vec4f,        // EqualTiles の段彩の絵（set("hpxHypso")）＝(在る 1・写実の色の段つき 2／無い 0, 粗さの段, 面の絵の幅 ÷ 枠, 縁取り ÷ 枠)。在る間は気候場の枠にその絵が張ってある
+	hpxLow: vec4f,     // 同・低地の色（海面下の陸＝wdepr が塗る色）・w＝写実の色の割合（0〜1）
 };
 // EqualTiles の段彩の絵の上の位置（2026-12-03）：経緯度（度）→ HEALPix の面と面内の (x, y)（healpix.ts の locToXYF と同じ式）→ 面を 4×3 に並べた絵の uv（hpxhypso.ts の hpxHypsoAtlasUV と同じ式）。
 // 絵は面の (x, y) のまま持つ＝経緯度の格子へ直さない。面の縁は縁取り（縁の画素を伸ばした帯）で止まる＝隣の面の色は混ざらない
@@ -991,8 +991,13 @@ ${CS_ATMO_WGSL}
 ${GM_WGSL("gmColor", "gmRamp", "climSamp")}
 @group(2) @binding(2) var<uniform> WP: WorldPal;   // 世界パレット＝globe 側 binding(4) と同一バッファ（同色契約）
 fn tHpxHypso(ll: vec2f) -> vec3f {   // EqualTiles の段彩の絵（気候場の枠に張ってある・WP.hpx.x が門）。粗さの段は 2 段を混ぜる（標本器は段の間を補間しない）
-	let uv = hpxHypsoUV(ll); let l0 = floor(WP.hpx.y);
-	return mix(textureSampleLevel(climTex, climSamp, uv, l0), textureSampleLevel(climTex, climSamp, uv, l0 + 1.0), WP.hpx.y - l0).rgb;
+	var uv = hpxHypsoUV(ll); let l0 = floor(WP.hpx.y); let f = WP.hpx.y - l0;
+	if (WP.hpx.x < 1.5) { return mix(textureSampleLevel(climTex, climSamp, uv, l0), textureSampleLevel(climTex, climSamp, uv, l0 + 1.0), f).rgb; }
+	// 写実の色の段つき（絵は 4×6＝上 3 段が地図の色・下 3 段が写実の色）。WP.hpxLow.w＝写実の割合（引くほど 1）
+	uv.y = uv.y * 0.5; let k = WP.hpxLow.w; var c = vec3f(0.0);
+	if (k < 0.999) { c = mix(textureSampleLevel(climTex, climSamp, uv, l0), textureSampleLevel(climTex, climSamp, uv, l0 + 1.0), f).rgb; }
+	if (k > 0.001) { let u2 = uv + vec2f(0.0, 0.5); c = mix(c, mix(textureSampleLevel(climTex, climSamp, u2, l0), textureSampleLevel(climTex, climSamp, u2, l0 + 1.0), f).rgb, k); }
+	return c;
 }
 struct TerrOut {
 	@builtin(position) pos: vec4f,
@@ -1617,8 +1622,13 @@ ${RAY}
 @group(0) @binding(3) var gClimTex: texture_2d<f32>;
 @group(0) @binding(4) var<uniform> WP: WorldPal;   // 世界パレット＝terrain 側 binding(2) と同一バッファ（同色契約）
 fn gHpxHypso(ll: vec2f) -> vec3f {   // EqualTiles の段彩の絵（気候場の枠に張ってある・WP.hpx.x が門）＝terrain の tHpxHypso と同じ式
-	let uv = hpxHypsoUV(ll); let l0 = floor(WP.hpx.y);
-	return mix(textureSampleLevel(gClimTex, gSamp, uv, l0), textureSampleLevel(gClimTex, gSamp, uv, l0 + 1.0), WP.hpx.y - l0).rgb;
+	var uv = hpxHypsoUV(ll); let l0 = floor(WP.hpx.y); let f = WP.hpx.y - l0;
+	if (WP.hpx.x < 1.5) { return mix(textureSampleLevel(gClimTex, gSamp, uv, l0), textureSampleLevel(gClimTex, gSamp, uv, l0 + 1.0), f).rgb; }
+	// 写実の色の段つき（絵は 4×6＝上 3 段が地図の色・下 3 段が写実の色）。WP.hpxLow.w＝写実の割合（引くほど 1）
+	uv.y = uv.y * 0.5; let k = WP.hpxLow.w; var c = vec3f(0.0);
+	if (k < 0.999) { c = mix(textureSampleLevel(gClimTex, gSamp, uv, l0), textureSampleLevel(gClimTex, gSamp, uv, l0 + 1.0), f).rgb; }
+	if (k > 0.001) { let u2 = uv + vec2f(0.0, 0.5); c = mix(c, mix(textureSampleLevel(gClimTex, gSamp, u2, l0), textureSampleLevel(gClimTex, gSamp, u2, l0 + 1.0), f).rgb, k); }
+	return c;
 }
 @group(0) @binding(5) var gFarTex: texture_2d<f32>;   // far床（未使用時は dummy。farP.x=0 ガード）
 // ユーザ COG（terrain 側 group(2) binding(3-4) と同じ素材・低地は terrain の t フェードで抜けるためここが床）

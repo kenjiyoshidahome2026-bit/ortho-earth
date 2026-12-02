@@ -37,7 +37,7 @@ export interface RasterDrawLayer { order: RasterOrder; opacity: number; resampli
 export interface RasterDraws { rev: number; hideFills: boolean; layers: RasterDrawLayer[] }
 /** renderer 契約（gl/renderer.js・gpu/renderer.js が実装） */
 export interface RasterRenderer { rasterTex(bitmap: ImageBitmap): RasterHandle; rasterMesh(m: TileMesh): RasterHandle; rasterFree(h: RasterHandle): void; setRasterDraws(rd: RasterDraws | null): void }
-export interface RasterLayerOptions { rank?: number; order?: string; opacity?: number; visible?: boolean; hideFills?: boolean; tileBias?: number; resampling?: string; fadeDuration?: number; minZoom?: number; maxZoom?: number; split?: number; /** Cesium globe.maximumScreenSpaceError: >0 = pick the tile z as Cesium's ImageryLayer does (cesiumTilePx) */ sse?: number }
+export interface RasterLayerOptions { rank?: number; order?: string; opacity?: number; visible?: boolean; hideFills?: boolean; tileBias?: number; resampling?: string; fadeDuration?: number; minZoom?: number; maxZoom?: number; split?: number; /** Cesium globe.maximumScreenSpaceError: >0 = pick the tile z as Cesium's ImageryLayer does (cesiumTilePx) */ sse?: number; /** false＝極の蓋（端の行の縁を極まで伸ばす帯）を描かない＝標高から作る絵（陰影・段彩）は伸ばすと極へ集まる筋になる。既定 true */ poleCaps?: boolean }
 export interface RasterLayerSet { rank?: number | null; opacity?: number | null; visible?: boolean | null; order?: string; hideFills?: boolean | null; minZoom?: number | null; maxZoom?: number | null; resampling?: string; fadeDuration?: number | null; split?: number | null; sse?: number | null }
 export interface RasterInfo { id: string; kind: string; tileSize: number; minZoom: number; maxZoom: number; bbox: number[] | null; attribution: string | null; name: string | null; tileType: string | null; order: RasterOrder; opacity: number; hideFills: boolean; resampling: RasterResampling; fadeDuration: number }
 export interface RasterPending { total: number; layers: Record<string, number>; fading: boolean }
@@ -54,7 +54,7 @@ type EntryStatus = "queued" | "loading" | "ready" | "empty" | "error" | "retry";
 interface Entry { status: EntryStatus; z: number; x: number; y: number; tex: RasterHandle | null; bytes: number; seen: number; tries: number; ac?: AbortController | null; at?: number | null; err?: string }
 interface QueueItem { key: string; z: number; x: number; y: number; dist: number }
 interface Layer {
-	id: string; spec: RasterSpec; source: RasterSource | null; error: string | null; gen: number; rank: number; order: RasterOrder; opacity: number; visible: boolean; hideFills: boolean; tileBias: number; sse: number;
+	id: string; spec: RasterSpec; source: RasterSource | null; error: string | null; gen: number; rank: number; order: RasterOrder; opacity: number; visible: boolean; hideFills: boolean; tileBias: number; sse: number; poleCaps: boolean;
 	resampling: RasterResampling; fadeDur: number; split: number; showMin: number; showMax: number; cache: Map<string, Entry>; queue: QueueItem[]; sticky: Set<number> | null; draws: RasterDraw[];
 	dirty: boolean; camKey: string; selN: number; warned: boolean; fresh: boolean; inView: boolean; info?: RasterInfo;
 }
@@ -350,7 +350,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 			}
 			draws.push({ mesh, tex: e.tex!, nw, bounds: b, uvT: d ? ancestorUV(t.x, t.y, d) : [0, 0, 1, 1], z: t.z, a: fade ? 0 : 1, at: fade ? e.at! : 0 });
 			const cap = t.y === 0 ? "n" : t.y === (1 << t.z) - 1 ? "s" : "";   // 端の行＝極の蓋も（縁の 1 行を極まで伸ばす）
-			if (cap) draws.push({ mesh: meshFor(t.z, t.y, cap), tex: e.tex!, nw: [b[0], cap === "n" ? 90 : b[1]], bounds: cap === "n" ? [b[0], b[3], b[2], 90] : [b[0], -90, b[2], b[1]], uvT: d ? ancestorUV(t.x, t.y, d) : [0, 0, 1, 1], z: t.z, a: 1, at: 0 });
+			if (cap && L.poleCaps) draws.push({ mesh: meshFor(t.z, t.y, cap), tex: e.tex!, nw: [b[0], cap === "n" ? 90 : b[1]], bounds: cap === "n" ? [b[0], b[3], b[2], 90] : [b[0], -90, b[2], b[1]], uvT: d ? ancestorUV(t.x, t.y, d) : [0, 0, 1, 1], z: t.z, a: 1, at: 0 });
 		}
 		L.draws = draws;
 		L.selN = sel.length;
@@ -439,6 +439,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 			visible: opts.visible !== false,
 			hideFills: opts.hideFills !== undefined ? !!opts.hideFills : opts.order !== "over",   // 基図（under）は塗りを伏せる（裁定：線と注記は残す）
 			tileBias: Number.isFinite(opts.tileBias) && opts.tileBias! > 0 ? opts.tileBias! : 1,
+			poleCaps: opts.poleCaps !== false,
 			sse: Number.isFinite(opts.sse) && opts.sse! > 0 ? opts.sse! : 0,   // Cesium の口（globe.maximumScreenSpaceError）＝Cesium の ImageryLayer と同じ z を選ぶ（cesiumTilePx）
 			resampling: opts.resampling === "nearest" ? "nearest" : "linear",   // MapLibre の raster-resampling（C4）＝層ごとの標本化
 			split: Math.sign(opts.split || 0),   // Cesium ImageryLayer.splitDirection（-1 左・+1 右・0 両方）＝地面アトラスの左右半分へ焼き分ける
