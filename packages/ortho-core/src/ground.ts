@@ -12,8 +12,14 @@ export type GroundWindow = [number, number, number, number];
 
 const GND_SCALES = [1, 6, 36];
 const UNDER_REACH_DEG = 9;   // tilecover の UNDER_REACH（0.16 地球半径）の角
-const snapWin = (cx: number, cy: number, hw: number, hh: number): GroundWindow => {
-	const step = hw / 4, sx = Math.round(cx / step) * step, sy = Math.round(cy / step) * step;
+// 高緯度では経線が詰まる＝同じ画面の幅が、経度では 1/cos(緯度) 倍に開く。窓の経度の半幅を 2 の冪（切り捨て）で広げる（緯度 60° から 2 倍・75.5° から 4 倍 …）。
+// 旧＝経度の幅は緯度に依らず一定＝極の近くでは近窓が視点の経度の細い扇だけ・残りは 6 倍・36 倍粗い窓＝極のまわりに扇と鍵穴の形の粗さの段（2026-12-03・実機）。
+// 半幅が 180° に届けば 1 周の窓＝ちょうど −180…180（シェーダが経度を畳む範囲）。元から 1 周より広い窓は広げない。緯度 60° 未満は旧とビット同値
+const lonWiden = (cy: number): number => { const c = Math.cos(Math.min(89.999, Math.abs(cy)) * Math.PI / 180); return Math.pow(2, Math.max(0, Math.floor(Math.log2(1 / c) + 1e-9))); };
+const snapWin = (cx: number, cy: number, hw0: number, hh: number): GroundWindow => {
+	const hw = hw0 >= 180 ? hw0 : hw0 * lonWiden(cy), sy = Math.round(cy / (hw0 / 4)) * (hw0 / 4);
+	if (hw >= 180 && hw0 < 180) return [-180, Math.max(-90, sy - hh), 180, Math.min(90, sy + hh)];
+	const step = hw / 4, sx = Math.round(cx / step) * step;
 	return [sx - hw, Math.max(-90, sy - hh), sx + hw, Math.min(90, sy + hh)];   // 極まで（画像層の極の蓋＝raster.ts buildPoleCapMesh が乗る）
 };
 /** 窓の列（細かい順）。fg＝先頭が前景の窓・wide＝前景で 4 段が埋まり、遠窓を地平線まで広げた */

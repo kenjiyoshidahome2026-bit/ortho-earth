@@ -67,6 +67,7 @@ import { sanitizeHTML } from "geopbf/sanitize";   // ?pm= のアーカイブが�
 import { createGintLayers } from "./gint/layers.ts";
 import { createWorldContent } from "./gint/worldcontent.ts";
 import { createHillshadeProvider } from "./hillshade.ts";
+import { createReliefBake } from "./relief-bake.ts";
 import { createColorReliefProvider, reliefRamp } from "./colorrelief.ts";
 import { createDemTiles, createHpxDemTiles, createHpxNativeDemTiles } from "./demtiles.ts";   // raster-dem のタイルの在庫＝source ごとに 1 つ（hillshade と color-relief が共有・#114 段 3）   // MapLibre の color-relief 層（標高の段彩・#114）＝hillshade と同じ port プロバイダ
 import { createCustomGL } from "./gadgets/customgl.ts";   // MapLibre の custom 層（main の透明な WebGL2 canvas・mainMatrix＝メルカトル→クリップ・公式例の門 4 巡目）   // MapLibre の hillshade 層（raster-dem→陰影の画像タイル・公式例の門 3 巡目）   // 世界帯に Equal Earth と同じ中身（opts.worldContent・2026-09-24）   // gint（知性の層）＝単一スロット・多層・admin0・bake-ahead・ドレープ・fid 塗り（同）
@@ -4322,14 +4323,14 @@ const mountLayerRaw = async (v: UserLayerRec) => {
 		ds = { ...ds, tiles: (ds.tiles || []).map(u => /^[a-z][\w+.-]*:/i.test(u) ? u : new URL(u, location.href).href.replace(/%7B/gi, "{").replace(/%7D/gi, "}")), encoding: ds.encoding ?? "mapbox", maxzoom: ds.maxzoom ?? 22, tileSize: ds.tileSize ?? 512 };   // MapLibre の raster-dem の既定（encoding mapbox・tileSize 512・maxzoom 22）。⚠この地図の既定は terrarium＝ここで揃えないと勾配が 25 分の 1（3 巡目の轍）
 		if (kind === "colorrelief") {
 			v.cr?.close();
-			v.cr = createColorReliefProvider({ gs: MAP_GS, dem: ds, color: layer.paint?.["color-relief-color"], name: layer.id, attribution: ds.attribution ?? null, ...(eqt ? { settleMs: EQT_SETTLE_MS } : {}), tiles: demTilesFor(srcId(layer), ds, layer.id) });
+			v.cr = createColorReliefProvider({ gs: MAP_GS, dem: ds, color: layer.paint?.["color-relief-color"], name: layer.id, attribution: ds.attribution ?? null, ...(eqt ? { settleMs: EQT_SETTLE_MS } : {}), bake: reliefBake(), tiles: demTilesFor(srcId(layer), ds, layer.id) });
 			dbgHost.__colorRelief = v.cr;   // 切り分けの窓（debugGlobals）
 			return map.raster.add(layer.id, { port: v.cr.port, name: layer.id, attribution: ds.attribution ?? null }, ro);
 		}
 		const num = (x: unknown) => evalExpr(x, { zoom: cam.zoom, props: {}, geom: null, vars: {}, gs: MAP_GS, origin: "ml" });
 		const paint = Object.fromEntries(Object.entries(layer.paint || {}).map(([k, x]) => [k, Array.isArray(x) && KNOWN_OPS.has(x[0]) ? num(x) : x]));   // 式は今のズームで（色の式も evalExpr が色文字列に）。頭が演算子の時だけ＝multidirectional の色の配列 ["#f40","#ff0",…] を式と取り違えない（2026-09-30）
 		v.hs?.close();
-		v.hs = createHillshadeProvider({ dem: ds, paint, name: layer.id, attribution: ds.attribution ?? null, warn: m => console.warn(`[hillshade] ${layer.id}: ${m}`), ...(eqt ? { settleMs: EQT_SETTLE_MS } : {}), tiles: demTilesFor(srcId(layer), ds, layer.id) });
+		v.hs = createHillshadeProvider({ dem: ds, paint, name: layer.id, attribution: ds.attribution ?? null, warn: m => console.warn(`[hillshade] ${layer.id}: ${m}`), ...(eqt ? { settleMs: EQT_SETTLE_MS } : {}), bake: reliefBake(), tiles: demTilesFor(srcId(layer), ds, layer.id) });
 		dbgHost.__hillshade = v.hs;   // 切り分けの窓（debugGlobals）
 		return map.raster.add(layer.id, { port: v.hs.port, name: layer.id, attribution: ds.attribution ?? null }, ro);
 	}
@@ -4361,6 +4362,9 @@ const demFetch = async (u: string, init: RequestInit = {}) => {
 const EQT_SETTLE_MS = /[?&]demsettle=(\d+)/.test(location.search) ? Number(/[?&]demsettle=(\d+)/.exec(location.search)![1]) : 0;   // 既定は待たない（実機：150 ms で減るのは 5 MB だけ・回線が速いと絵が止まるのが 0.7 秒遅れた）
 /** EqualTiles の標高の陰影・段彩を、EqualTiles のタイルのまま描く（2026-12-03・メルカトルの画像タイルへ引き直さない＝緯度 85° の先も極まで同じ作り）。?hpxrelief=0＝前のメルカトル経由へ戻す */
 const HPX_RELIEF = !/[?&]hpxrelief=0/.test(location.search);
+// 陰影・段彩の絵づくりは worker で（relief-bake.ts・2026-12-03）＝低級機でメインスレッドを止めない。?reliefworker=0 でその場（メインスレッド）へ戻す＝切り分け用
+let reliefBakeH: ReturnType<typeof createReliefBake> | null = null;
+function reliefBake(): ReturnType<typeof createReliefBake> | null { return /[?&]reliefworker=0/.test(location.search) ? null : reliefBakeH ??= createReliefBake(hostWorker); }
 const shadeDems = new Map<string, ReturnType<typeof sharedHpxDem>>();
 function shadeHpxDem(url0: string) {
 	const url = new URL(url0, location.href).href.replace(/\/?$/, "/");

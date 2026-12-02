@@ -383,7 +383,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 			if (!(e && e.status === "ready")) continue;
 			if (src.hpx) {   // EqualTiles のタイルのまま：格子と基準は 1 枚ごと・極の蓋は要らない（極まで届く）。経度 ±180° を跨ぐ 1 枚は ±360° の写しも出す（地面の窓がどちらの経度で来ても掛かる）
 				const g = hpxGeoOf(t.z, t.x, t.y), hb = g.bounds, hm = meshForHpx(t.z, t.x, t.y), uvT = d ? ancestorUV(t.x, t.y, d) : [0, 0, 1, 1];
-				for (const sh of hb[2] > 180 + 1e-6 ? [0, -360] : hb[0] < -180 - 1e-6 ? [0, 360] : [0]) draws.push({ mesh: hm, tex: e.tex!, nw: [g.nw[0] + sh, g.nw[1]], bounds: [hb[0] + sh, hb[1], hb[2] + sh, hb[3]], uvT, z: t.z, a: 1, at: 0 });
+				for (const sh of [0, -360, 360]) if (!sh || (sh < 0 ? hb[2] > 180 + 1e-6 : hb[0] < -180 - 1e-6) || hb[2] + sh > c[0] - 180 + 1e-6 && hb[0] + sh < c[0] + 180 - 1e-6 && (hb[0] + sh < -180 - 1e-6 || hb[2] + sh > 180 + 1e-6)) draws.push({ mesh: hm, tex: e.tex!, nw: [g.nw[0] + sh, g.nw[1]], bounds: [hb[0] + sh, hb[1], hb[2] + sh, hb[3]], uvT, z: t.z, a: 1, at: 0 });
 				continue;
 			}
 			const b = tileBounds(t.x, t.y, t.z), mesh = meshFor(t.z, t.y), nw = [b[0], b[3]];

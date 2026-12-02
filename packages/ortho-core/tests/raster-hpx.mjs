@@ -87,4 +87,13 @@ let fails = 0; const ok = (c, m) => { if (!c) { console.error("✗", m); fails++
 	ok(west > 0 && east > 0 && dD.length > new Set(dD.map(d => d.mesh)).size, `経度 180°：跨ぐ 1 枚は ±360° の写しも出す（東側 ${east}・西側 ${west}）`);
 	raster.remove?.("h");
 }
+// 地面の窓：極の近くでは近窓が経度 1 周を覆う（旧＝視点の経度の細い扇だけ＝極のまわりに粗さの段）・緯度 60° 未満は広げない
+{
+	const { groundWindows } = await import("../src/ground.ts");
+	const w = c => groundWindows({ center: c, zoom: 7, pitch: 0, bearing: 0, dpr: 1 }, 1400, 900);
+	const p = w([0, -89]), q = w([120, -89.9]), m = w([139, 35]), h = w([20, 70]);
+	ok(p[0][0] === -180 && p[0][2] === 180 && q[0][0] === -180 && q[0][2] === 180, "極の近く：近窓は −180…180 のちょうど 1 周");
+	ok(Math.abs((m[0][2] - m[0][0]) - 2 * 360 * 1400 / (256 * 128)) < 1e-9, "緯度 35°：近窓の経度の幅は元のまま");
+	ok(Math.abs((h[0][2] - h[0][0]) / (m[0][2] - m[0][0]) - 2) < 1e-9, "緯度 70°：近窓の経度の幅は 2 倍");
+}
 process.exit(fails ? 1 : 0);
