@@ -437,7 +437,8 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		if (chars.length && vert) { const a = at_(s0 - W / 2), b = at_(s0 + W / 2); rev = b[1] < a[1]; }   // 縦書き＝常に上から下へ
 		else if (chars.length && L.ku !== false) {   // 縦に近い線は向きが 1 フレームごとに入れ替わり得る＝前の向きを覚え、縦から 6° 余り越えるまで替えない（最初は素の判定＝MapLibre と同じ）
 			const a = at_(s0 - W / 2), b = at_(s0 + W / 2), ddx = b[0] - a[0], tol = Math.abs(b[1] - a[1]) * 0.11;
-			rev = L.__rev == null ? ddx < 0 : L.__rev ? ddx < tol : ddx < -tol; L.__rev = rev;
+			// 最初の判定で縦の帯（±6° 余り）の中＝ddx の符号は線の僅かな傾きで決まる＝並んだ南北の道で読む向きが上向き・下向きに混ざった（2026-12-02 ?hpxvt=only の杉並）→ 帯の中は下から上へ揃える
+			rev = L.__rev == null ? (Math.abs(ddx) <= tol ? b[1] > a[1] : ddx < 0) : L.__rev ? ddx < tol : ddx < -tol; L.__rev = rev;
 		}
 		const g: LineGlyph[] = [], ma = (L.ma ?? 45) * Math.PI / 180, oy = (L.off?.[1] || 0) * size;
 		let q = s0 - W / 2, prev: number | null = null;
@@ -572,7 +573,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 	let winBox = new Map<string, WinBox>();   // key → { sx, sy, tw, h, dx, dy, tl, an, txt, ib }（当選ラベルの画面上の箱＝placed() と draw の材料・公式例の門 段 0）。txt＝文字を置いた・ib＝置いた記号の箱 [dx, dy, w, h]（錨からの相対）
 	let dbg: LabelDebug = { zoom: null, outOfZoom: {}, total: 0 };   // 診断（placedDebug）＝直近の衝突判定の地図 z と、zoom 域で外した数（層の添字/利用者層 id ごと・minZ/maxZ の見本）
 	function collide(st: CameraState, dpr: number, Wc: number, Hc: number, eScale: number, showFlat: boolean, fogF: number, zoomV: number, bearing = 0) {
-		const placed = boxGrid(), w = new Map<string, Label2D>(), wb = new Map<string, WinBox>(), lineGrp = new Map<string, number[][]>();   // lineGrp＝線の注記の群（層＋文字）→ 置いた位置＝symbol-spacing（画面 px）を課す
+		const placed = boxGrid(), w = new Map<string, Label2D>(), wb = new Map<string, WinBox>(), lineGrp = new Map<string, number[][]>(), nameGrp = new Map<string, (number | string | null | undefined)[][]>();   // lineGrp＝線の注記の群（層＋文字）→ 置いた位置＝symbol-spacing（画面 px）を課す
 		dbg = { zoom: zoomV, outOfZoom: {}, total: combined.length, line: { n: 0, layout: 0, off: 0, overlap: 0, spacing: 0, ok: 0 }, pt: {} };   // line＝線の注記の落ちた理由・pt＝点の注記の層ごとの結果（診断）
 		const ptDbg = (L: Label2D, k: string, eg?: () => unknown) => { const key = L.k ?? ("li" + L.li), e = dbg.pt![key] ??= { n: 0, back: 0, noimg: 0, text: 0, icon: 0, off: 0, spacing: 0, ok: 0 }; e[k]++; if (k !== "n") e.n++; if (eg && !e[k + "Eg"]) (e as Record<string, unknown>)[k + "Eg"] = eg(); };   // eg＝見本を作る関数（最初の 1 件だけ作る＝落ちたラベルのたびに配列を組まない）
 		const zi = Math.floor(zoomV);
@@ -601,6 +602,11 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 				const grp = L.sp && L.lp !== 2 ? (L.k ?? "b" + L.li) + "\u0001" + (L.lg ?? L.text) : null, ga = grp ? lineGrp.get(grp) : null;   // 群＝1 本の線（lg）・無ければ文字。丸ごとの線（lp 2）の錨は置く時に間隔を取ってある＝ここでは裁かない（傾けた画面で縮んでも落とさない＝MapLibre と同じ）
 				if (ga && ga.some(p => Math.hypot(p[0] - ll.x, p[1] - ll.y) < L.sp! - 1)) { dl.spacing++; lb.spacing++; continue; }   // symbol-spacing＝同じ文字の線の注記は画面 px でこの間隔より近くに置かない（候補はタイルが細かく焼く＝表示 z に追随）
 				if (grp) { if (ga) ga.push([ll.x, ll.y]); else lineGrp.set(grp, [[ll.x, ll.y]]); }
+				// 同じ名前の別の線（dn＝名前で畳む・2026-12-02）：OSM の道は交差点ごとに別の way＝1 本の通りが同じ名前の短い線に分かれて届き、線ごとに名前が付いて 1 本の通りに 2〜4 回並んだ（?hpxvt=only）。
+				//   同じ層・同じ文字で「別の線」の注記が symbol-spacing より近くにあれば置かない。同じ線の錨どうしは置く時に間隔を取ってある＝ここでは裁かない（上と同じ）
+				const dgrp = L.dn && L.sp && L.lp === 2 ? (L.k ?? "b" + L.li) + "\u0001" + L.text : null, da = dgrp ? nameGrp.get(dgrp) : null;
+				if (da && da.some(p => p[2] !== L.lg && Math.hypot((p[0] as number) - ll.x, (p[1] as number) - ll.y) < L.sp!)) { dl.spacing++; lb.spacing++; continue; }
+				if (dgrp) { if (da) da.push([ll.x, ll.y, L.lg]); else nameGrp.set(dgrp, [[ll.x, ll.y, L.lg]]); }
 				if (!L.ig) for (const b of boxes) placed.push(b);
 				dl.ok++; lb.ok++;
 				w.set(keyOf(L), L); wb.set(keyOf(L), { sx, sy, tw: ll.w, h: ll.h, dx: ll.x - sx - ll.w / 2, dy: ll.y - sy - ll.h / 2, tl: null, an: "center", txt: ll.g.length > 0, ib: null, ln: ll, bb: bb ? [bb[2] - bb[0] - 2 * padL, bb[3] - bb[1] - 2 * padL] : null });

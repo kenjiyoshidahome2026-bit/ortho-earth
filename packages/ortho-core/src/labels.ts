@@ -29,7 +29,7 @@ export interface LabelIcon {
 	ihw?: number; ihb?: number; ihc?: readonly number[]; ipa?: string; ifit?: string; ifp?: number[]; icol?: RGBA; itt?: [number, number]; itta?: string;
 }
 /** 線に沿う注記の材料（lp 1＝錨と折れ線・2＝部分を丸ごと） */
-export interface LabelLine { lp?: 1 | 2; path?: Float64Array; ai?: number; cum?: Float32Array; lc?: number; tz?: number; upp?: number; tbx?: number[]; mw?: number; sp?: number; lg?: string | null; ma?: number; ku?: boolean }
+export interface LabelLine { lp?: 1 | 2; path?: Float64Array; ai?: number; cum?: Float32Array; lc?: number; tz?: number; upp?: number; tbx?: number[]; mw?: number; sp?: number; lg?: string | null; ma?: number; ku?: boolean; /** 同じ層・同じ文字の「別の線」の注記を symbol-spacing で畳む（メルカトルでないタイル＝EqualTiles の OSM は道が way ごとに分かれて届く） */ dn?: boolean }
 /** 注記 1 件（タイルで焼く・labels2d が描く） */
 export interface Label extends Partial<LabelLayout>, Partial<LabelIcon>, LabelLine {
 	anchor: [number, number]; text: string; size: number; font: string; color: RGBA; halo: RGBA; haloW: number; sort: number; code: number; li: number; minZ: number | null; maxZ: number | null;
@@ -255,7 +255,7 @@ export function buildLabels({ layers, z, x, y, stateOf = null, proj = null }: La
 				// メルカトルでないタイル（HEALPix・2026-11-29）：(a) タイルは経緯度の矩形でない（菱形）＝角 2 つの枠は幅 0 になりうる＝錨が 1 つも置けない（本番の ?hpxvt=only で名前が全部消えた）→ 枠で裁かない（線はタイルで切ってある）
 				//   (b) 描く側は「タイル単位 → 画素」を 2^(z−tz)／upp・cos(緯度)（メルカトルの縮み）で測る＝等積のタイルは縮まない → tz を「同じ辺のメルカトルの z（zEq）＋log2(cos 緯度)」にして cos を打ち消す
 				const tzL = proj ? proj.zEq + Math.log2(Math.max(0.05, Math.cos(path[(sp.n! >> 1) * 2 + 1] * Math.PI / 180))) : z;
-				return { lp: 2, path, cum: sp.cum, lc: sp.lc, tz: tzL, upp, ...(proj ? {} : { tbx: [w[0], e2[1], e2[0], w[1]] }), mw: 0, sp: spacingPx, lg, ma: num(evalExpr(lo["text-max-angle"] ?? 45, ctx), 45), ku: evalExpr(lo["text-keep-upright"] ?? true, ctx) !== false };   // lp 2＝部分を丸ごと（錨は描く側）・tbx＝タイルの枠（西・南・東・北＝錨はこの中だけ）
+				return { lp: 2, path, cum: sp.cum, lc: sp.lc, tz: tzL, upp, ...(proj ? { dn: true } : { tbx: [w[0], e2[1], e2[0], w[1]] }), mw: 0, sp: spacingPx, lg, ma: num(evalExpr(lo["text-max-angle"] ?? 45, ctx), 45), ku: evalExpr(lo["text-keep-upright"] ?? true, ctx) !== false };   // lp 2＝部分を丸ごと（錨は描く側）・tbx＝タイルの枠（西・南・東・北＝錨はこの中だけ）
 			})() : ((): LabelLine => { const sPath = sp.path!, path = new Float64Array(sPath.length); for (let i = 0; i < sPath.length; i += 2) { const q = toLL(sPath[i], sPath[i + 1], src.extent); path[i] = q[0]; path[i + 1] = q[1]; } return { lp: 1, path, ai: sp.ai, mw: 0, ...(spacingPx ? { sp: spacingPx, lg } : {}), ma: num(evalExpr(lo["text-max-angle"] ?? 45, ctx), 45), ku: evalExpr(lo["text-keep-upright"] ?? true, ctx) !== false }; })();   // 線の注記＝折れ線（経緯度）・錨の添字・折り返し無し・max-angle（度）・keep-upright。upright＝点として錨に（sp だけ）
 			const tx = (s: string): string => lay.transform === "uppercase" ? s.toUpperCase() : lay.transform === "lowercase" ? s.toLowerCase() : s;
 			const rec: Label = { anchor: [lon, lat], text: tx(text), size, font: M1_FONT, color, halo, haloW, sort, code: codeKey ? num(f.props[codeKey], 0) : 0, li, minZ, maxZ, ...(szn ? { szn, tz: z, ...(dzA ? { tdz: dzA } : {}) } : {}), ...lay.rec, ...(sec ? { sec: sec.map(q => ({ ...q, t: tx(q.t) })) } : {}), ...(icon ? { icon, ...iconOf(L, lo, ctx) } : {}), ...line };

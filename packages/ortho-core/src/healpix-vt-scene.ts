@@ -40,11 +40,13 @@ export const HPX_ONLY_SCHEMA = { buildings: { layer: "buildings", defaultHeight:
 /** 線に沿う名前（道・鉄道・川）。名前は焼きで Norder 9〜10（style の z12〜13）から持つ。字の大きさ・縁取りは基図の注記に近い地味な物 */
 function hpxNameLayers(waterText: string): Style["layers"] {
 	const halo = { "text-halo-color": "#ffffff", "text-halo-width": 1.5 };
+	// 縦に近い線（南北の道）の和文は縦書き＝いつも上から下へ（横書きのまま寝かせると、道の僅かな傾きで読む向きが上向き・下向きに混ざった・2026-12-02）。ラテンだけの名前は横書きのまま
+	const WM = ["horizontal", "vertical"];
 	return [
-		{ id: "hpx-waterway-name", type: "symbol", "source-layer": "water", minzoom: 13, filter: ["all", ["==", ["geometry-type"], "LineString"], ["has", "name"]], layout: { "text-field": ["get", "name"], "symbol-placement": "line", "text-size": 12, "symbol-spacing": 300 }, paint: { "text-color": waterText, ...halo } },
-		{ id: "hpx-rail-name", type: "symbol", "source-layer": "roads", minzoom: 14, filter: ["all", ["==", ["get", "kind"], "rail"], ["has", "name"]], layout: { "text-field": ["get", "name"], "symbol-placement": "line", "text-size": 11, "symbol-spacing": 350 }, paint: { "text-color": "#444444", ...halo } },
-		{ id: "hpx-road-name", type: "symbol", "source-layer": "roads", minzoom: 13, filter: ["all", ["in", ["get", "kind"], ["literal", ["highway", "major_road"]]], ["has", "name"]], layout: { "text-field": ["get", "name"], "symbol-placement": "line", "text-size": 12, "symbol-spacing": 300 }, paint: { "text-color": "#333333", ...halo } },
-		{ id: "hpx-minor-name", type: "symbol", "source-layer": "roads", minzoom: 15, filter: ["all", ["==", ["get", "kind"], "minor_road"], ["has", "name"]], layout: { "text-field": ["get", "name"], "symbol-placement": "line", "text-size": 11, "symbol-spacing": 300 }, paint: { "text-color": "#555555", ...halo } },
+		{ id: "hpx-waterway-name", type: "symbol", "source-layer": "water", minzoom: 13, filter: ["all", ["==", ["geometry-type"], "LineString"], ["has", "name"]], layout: { "text-field": ["get", "name"], "symbol-placement": "line", "text-writing-mode": WM, "text-size": 12, "symbol-spacing": 300 }, paint: { "text-color": waterText, ...halo } },
+		{ id: "hpx-rail-name", type: "symbol", "source-layer": "roads", minzoom: 14, filter: ["all", ["==", ["get", "kind"], "rail"], ["has", "name"]], layout: { "text-field": ["get", "name"], "symbol-placement": "line", "text-writing-mode": WM, "text-size": 11, "symbol-spacing": 350 }, paint: { "text-color": "#444444", ...halo } },
+		{ id: "hpx-road-name", type: "symbol", "source-layer": "roads", minzoom: 13, filter: ["all", ["in", ["get", "kind"], ["literal", ["highway", "major_road"]]], ["has", "name"]], layout: { "text-field": ["get", "name"], "symbol-placement": "line", "text-writing-mode": WM, "text-size": 12, "symbol-spacing": 300 }, paint: { "text-color": "#333333", ...halo } },
+		{ id: "hpx-minor-name", type: "symbol", "source-layer": "roads", minzoom: 15, filter: ["all", ["==", ["get", "kind"], "minor_road"], ["has", "name"]], layout: { "text-field": ["get", "name"], "symbol-placement": "line", "text-writing-mode": WM, "text-size": 11, "symbol-spacing": 300 }, paint: { "text-color": "#555555", ...halo } },
 	] as Style["layers"];
 }
 /** 水面の塗りを海の色から青へ寄せる割合（2026-11-29・本人がカードで「線も面も少し濃くする」）。海と全く同じ色（0）だと濠・湖・川が陸に溶ける（陸 #f6f6f5 に対して #e2e6ea）。

@@ -58,4 +58,19 @@ for (const [name, cam] of cams) {
 	ok(flipZ > 0 && split.size > 0 && key(plain) !== key(held) && Math.max(...held.map(t => t.order)) > Math.max(...plain.map(t => t.order)), `sticky：段が切り替わる zoom（${flipZ.toFixed(2)}）のすぐ下でも、割ったタイルは割ったまま`);
 	ok(selectHpxLOD({ center: [0, 0], zoom: 3, pitch: 0, bearing: 0 }, 0, 0, OPT).length >= 0, "画面の大きさ 0 でも落ちない");
 }
+{
+	// near（一番手前の所の縮尺で測る）：真上は同じ答え・傾けると、画面の同じ高さの行で中央だけ粗い段になる楔が浅くなる（行の中の段の差が、楔の先のある行で無くなる）・重なりなし
+	const key = s => s.map(t => `${t.order}/${t.npix}`).sort().join(), W2 = 1280, H2 = 800, O = { minOrder: 4, maxOrder: 12 };
+	for (const z of [15, 13, 10, 6]) { const c = { center: [139.767, 35.681], zoom: z, pitch: 0, bearing: 0 }; ok(key(selectHpxLOD(c, W2, H2, O)) === key(selectHpxLOD(c, W2, H2, { ...O, near: true })), `near：真上（z${z}）は同じ答え`); }
+	const cam = { center: [139.767, 35.681], zoom: 15, pitch: Math.PI / 3, bearing: 0 }, st = cameraState(cam, W2, H2);
+	const rowsMixed = near => { const sel = selectHpxLOD(cam, W2, H2, { ...O, near }), ids = new Set(sel.map(t => hpxId(t.order, t.npix))); let n = 0;
+		for (let iy = 8; iy <= 20; iy++) { const os = new Set(); for (let ix = 0; ix <= 40; ix++) { const ll = unproject(st, ix / 40 * W2, iy / 20 * H2); if (!ll) continue; for (let o = 12; o >= 0; o--) if (ids.has(hpxId(o, lonLatToNest(ll[0], ll[1], o)))) { os.add(o); break; } } if (os.size > 1) n++; } return { n, len: sel.length, ids }; };
+	const a = rowsMixed(false), b = rowsMixed(true);
+	ok(a.n >= 1 && b.n === 0, `near：60° の z15 で、画面の下 6 割の行に粗い段の楔が残らない（段が混ざる行 ${a.n} → ${b.n}）`);
+	ok(b.len > a.len && b.len < a.len * 1.6, `near：枚数の増えは 6 割まで（${a.len} → ${b.len}）`);
+	let overlap = 0;
+	const selN = selectHpxLOD(cam, W2, H2, { ...O, near: true }), idsN = new Set(selN.map(t => hpxId(t.order, t.npix)));
+	for (const t of selN) for (let o = t.order - 1, n = Math.floor(t.npix / 4); o >= 0; o--, n = Math.floor(n / 4)) if (idsN.has(hpxId(o, n))) overlap++;
+	ok(overlap === 0, "near：重なりなし");
+}
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);

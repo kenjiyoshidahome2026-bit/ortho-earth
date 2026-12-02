@@ -19,12 +19,15 @@ export interface SelectHpxOptions {
 	splitOut?: Set<number> | null;
 	/** 選ぶ枚数の上限（越えたら、それ以上は割らない） */
 	maxTiles?: number;
+	/** 大きさを「タイルの中で一番手前の所の縮尺」で測る（既定 false＝辺の全長）。傾けた視点で、奥のタイル（菱形）の手前へ突き出た隅が粗い段のまま画面の中央へ食い込むのを無くす。
+	 *  真上からの視点では答えは同じ。傾けると選ぶ枚数が 2〜5 割増える（60° の z15 の東京で 41 → 53 枚）＝通信の重さを測ってから既定にする（2026-12-02） */
+	near?: boolean;
 }
 interface Node { order: number; npix: number; s: number[] | null }
 const Q: number[] = [];   // projectInto の受け（配列＝カメラの後ろの点は 6 要素で返る＝見分けに使う）
 
 /** 視野を覆う HEALPix のタイル（重なりなし・近い所ほど細かい段）。地球が画面に無ければ [] */
-export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400 }: SelectHpxOptions = {}): HpxTile[] {
+export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false }: SelectHpxOptions = {}): HpxTile[] {
 	if (!(W > 0 && H > 0)) return [];
 	const st = cameraState(cam, W, H), deep = Math.min(HPX_MAX_ORDER, Math.max(maxOrder, minOrder));
 	// 標本：画面の格子の点を地球へ落とし、最も細かい段の番号にしておく（どのタイルの中か＝祖先かどうか、で分かる）
@@ -38,7 +41,7 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	const out: HpxTile[] = [], stack = roots;
 	let guard = 0;
 	while (stack.length && guard++ < 30000) {
-		const t = stack.pop()!, size = sizeOf(st, t.order, t.npix, W, H);
+		const t = stack.pop()!, size = sizeOf(st, t.order, t.npix, W, H, near);
 		if (size < 0 && !t.s?.length) continue;   // 画面に掛からず、標本も入っていない
 		const th = sticky?.has(hpxId(t.order, t.npix)) ? tilePx * stickyRatio : tilePx;
 		// 縁が全部裏（size < 0）なのに標本が入っている＝画面より大きいタイル（地球全体を見ている時の粗い段）＝割る
@@ -53,12 +56,12 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 }
 
 /** タイルの画面上の 1 辺（px）。画面に掛からなければ -1・目の足元を跨げば Infinity（selectHpxLOD の割る判定と同じ物差し） */
-export function hpxTileScreenPx(st: CameraState, t: HpxTile, W: number, H: number): number { return sizeOf(st, t.order, t.npix, W, H); }
+export function hpxTileScreenPx(st: CameraState, t: HpxTile, W: number, H: number, near = false): number { return sizeOf(st, t.order, t.npix, W, H, near); }
 
 // 画面上の大きさ（1 辺の px）。縁をなぞり、表側で続いている点の間の長さを辺ごとに足して、最大の辺を返す。
 // 画面の枠に掛からない＝-1（呼び手は標本の有無で残すか決める）。粗い段は縁を細かくなぞる（球の縁で隅が裏に回る）
-function sizeOf(st: CameraState, order: number, npix: number, W: number, H: number): number {
-	const K = order <= 4 ? 8 : order <= 7 ? 2 : 1, b = hpxBoundary(order, npix, K), n = b.length;
+function sizeOf(st: CameraState, order: number, npix: number, W: number, H: number, near: boolean): number {
+	const K = near ? 8 : order <= 4 ? 8 : order <= 7 ? 2 : 1, b = hpxBoundary(order, npix, K), n = b.length;
 	let minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9, nf = 0, best = 0, behind = false;
 	const xs = new Float64Array(n), ys = new Float64Array(n), fr = new Uint8Array(n);
 	for (let i = 0; i < n; i++) {
@@ -71,9 +74,13 @@ function sizeOf(st: CameraState, order: number, npix: number, W: number, H: numb
 	// 隅の一部がカメラの後ろ＝タイルが目の足元を跨いでいる（傾けた時の手前）＝表の辺だけ測ると短く出て割られず、手前と中央が粗い段のまま残った（2026-11-29 本番：60° の z15 で東京駅が Norder 11・手前が Norder 9）→ 画面より大きい扱い＝割る
 	if (behind) return Infinity;
 	for (let side = 0; side < 4; side++) {
-		let len = 0;
-		for (let j = 0; j < K; j++) { const a = side * K + j, c = (a + 1) % n; if (fr[a] && fr[c]) len += Math.hypot(xs[c] - xs[a], ys[c] - ys[a]); }
+		// near：辺を 8 等分して測り、一番大きく映る区間の 8 倍も辺の長さの候補にする（＝タイルの中で一番手前の所の縮尺で測る）。
+		// 辺の全長だけだと、傾けた視点で奥のタイル（菱形）が「全体としては小さい」ので割られず、手前へ突き出た隅が粗い段のまま画面の中央へ食い込んだ
+		// （2026-12-02・60° の z14 の東京で中央に Norder 9 の楔・左右は 11。建物の取り足しで隠していた）。真上からの視点では区間はほぼ同じ長さ＝答えは変わらない
+		let len = 0, seg = 0;
+		for (let j = 0; j < K; j++) { const a = side * K + j, c = (a + 1) % n; if (fr[a] && fr[c]) { const d = Math.hypot(xs[c] - xs[a], ys[c] - ys[a]); len += d; if (d > seg) seg = d; } }
 		if (len > best) best = len;
+		if (near && seg * K > best) best = seg * K;
 	}
 	return best;
 }
