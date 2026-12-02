@@ -4127,15 +4127,17 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 		};
 		Promise.all([import("@ortho-earth/core/healpix-vt-flow"), import("./vtops.ts")]).then(([f, v]) => {
 			const flowSink = HPX_ONLY && !/[?&]hpxsink=0/.test(location.search); let hpxMergeN = 0;
-			// 組み立ても tile worker で（EqualTiles＝置き場が URL で分かる時。?hpxwork=0＝main で組む旧の道）
-			const flowWork = flowSink && !!EQT && !/[?&]hpxwork=0/.test(location.search);
-			if (flowWork) hpxInit({ style: EQT!.style as never, baseUrl: new URL(EQT!.url, location.href).href, extraUrl: EQT!.extraUrl ? new URL(EQT!.extraUrl, location.href).href : null, li0: v.USER_LI0, underlays: EQT!.underlay ? ([] as { layers: string[] }[]).concat(EQT!.underlay).slice(0, 8).map(u => u.layers) : [],
+			// 組み立ても tile worker で（?hpxwork=0＝main で組む旧の道）。EqualTiles＝置き場の URL・/japan/ の ?hpxvt=only＝日本域の束（api の bucket の GIS/hpx/osm）
+			//   2026-12-02：?hpxvt=only も worker へ（本人「建物を減らすのは最後の手段・worker を含め別の高速化を」＝傾けた時の取り足しで main の長いタスクが出ていた）
+			const flowWork = flowSink && !/[?&]hpxwork=0/.test(location.search);
+			const hpxStyle = (EQT?.style as never) ?? f.hpxOsmTrialStyle({ water: f.baseWaterColor(style as never), only: HPX_ONLY });   // 川・水面の色＝基図の海の色（作った時の基図。テーマを替えても追わない＝試しの間の割り切り）・only＝建物の申告と線に沿う名前を足す
+			if (flowWork) hpxInit({ style: hpxStyle, baseUrl: EQT ? new URL(EQT.url, location.href).href : `https://api.ortho-earth.com/bucket/${f.HPX_OSM_DIR}/`, extraUrl: EQT?.extraUrl ? new URL(EQT.extraUrl, location.href).href : null, li0: v.USER_LI0, underlays: EQT?.underlay ? ([] as { layers: string[] }[]).concat(EQT.underlay).slice(0, 8).map(u => u.layers) : [],
 				// 線の端点へ地面の高さを焼く（タイル単位の地面＝?ground=tiles・WebGPU・EqualTiles の標高の時だけ。?linebake=0 で切る）＝地面と同じ誤差の決め方
 				ground: gpuBackend && /[?&]ground=tiles/.test(location.search) && !/[?&]linebake=0/.test(location.search) && (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" ? { url: (DEM0 as unknown as { url: string }).url, maxOrder: Number.isInteger((DEM0 as { maxOrder?: number }).maxOrder) ? (DEM0 as { maxOrder?: number }).maxOrder! : null, lowMem: LOW_MEM, ...(qNum(/[?&]grounderr=([\d.]+)/, 0) > 0 ? { errorPx: qNum(/[?&]grounderr=([\d.]+)/, 0) } : {}) } : null });
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({
 				source: EQT ? eqtSource(f) : f.createHpxVtSource({ apiUrl: "https://api.ortho-earth.com" }), li0: v.USER_LI0,
 				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}), ...(EQT?.buildingsRange != null ? { bldRange: EQT.buildingsRange } : {}), ...(EQT?.orderMinZoom ? { orderMinZoom: EQT.orderMinZoom } : {}),
-				style: (EQT?.style as never) ?? f.hpxOsmTrialStyle({ water: f.baseWaterColor(style as never), only: HPX_ONLY }),   // 川・水面の色＝基図の海の色（作った時の基図。テーマを替えても追わない＝試しの間の割り切り）・only＝建物の申告と線に沿う名前を足す
+				style: hpxStyle,
 				buildings: HPX_ONLY,
 				// only＝幾何は基図と同じ scene worker に預け、結合もそこで（md＝タイルごとに GPU に常駐・並びを送るだけ）。main は幾何を持たず、結合もしない
 				...(flowSink ? { sink: { put: scenePut, evict: sceneEvict, merge: (order, origin) => requestMerge("main", order as never, origin, null, "hpx" + ++hpxMergeN) } } : {}),
