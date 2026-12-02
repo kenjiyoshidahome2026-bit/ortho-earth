@@ -10,7 +10,7 @@
 //   ⑤ 取り寄せ：1 枚＝Range 1 回。同じタイルの並行の頼みは 1 回にまとめ、復号済みをバイト予算の LRU に持つ（本番の要求数を増やさない・production-request-quota）。
 // DOM に触れない＝main でも render worker でも動く。取り口（fetchRaw）は差し込める＝検定は Node で通す。
 import { f32ToF16 } from "../gpu/f16.ts";
-import { cellOf, hpxParent, hpxId, hpxWrap, nestOf, lonLatToNest, lonLatToXYF, xyfToLonLat, nestToLonLat } from "../healpix.ts";
+import { hpxPixelLonLat, cellOf, hpxParent, hpxId, hpxWrap, nestOf, lonLatToNest, lonLatToXYF, xyfToLonLat, nestToLonLat } from "../healpix.ts";
 import { hpxUpsampleQuadrant, decodeHpxDemDiff, hpxDemDiffDiv, hpxDemDiffWidth } from "./healpixdemdiff.ts";
 import { hpxSampleAxes, hpxSamplePoint, hpxOrderFor, hpxPhi, hpxZ } from "./healpixread.ts";
 import { hpxCornerGrid, createRtin, rtinErrors, rtinMesh, rtinSkirt, rtinHeightAt } from "./hpxrtin.ts";
@@ -95,6 +95,27 @@ const inflateRaw = async (b: Uint8Array): Promise<Uint8Array> => new Uint8Array(
 const SMOOTH_DIV = 64;
 
 // 控えの 1 枚：raw＝復号した値（NaN＝無い画素・予測の元＝符号化と同じ物）・full＝無い画素を親で埋めた物（表示・標本化用。NaN が無ければ raw と同じ配列）
+/** 束の元（GEL＝NASADEM の 1° 升目）が外洋を 0 m 前後の雑音で埋めている箱＝読む時に海（無し＝親の引き伸ばし）として見せる（2026-12-03）。
+ *  孀婦岩の升目（東経 140〜141°・北緯 29〜30°）：水深 3000 m 級の海底に 0 m 前後の四角い台が立っていた（小笠原の南）。世界の束を数えて外洋はここだけ。
+ *  束の次の上げ直しでは encode-healpix-demdiff.mjs の --sea-mask=140,29,141,30 で焼いて直す（そうしたらここは空にしてよい）。[西, 南, 東, 北, この高さ（m）以下を海に] */
+export const HPX_DEM_SEA_MASK: readonly (readonly [number, number, number, number, number])[] = [[140, 29, 141, 30, 30]];
+/** 束に在るタイルの値のうち、海の箱に入る低い画素を無しにした写し。箱に掛からない／消す画素が無い＝null（元のまま使う）。
+ *  予測（子の復号）には元の値を使う＝表示用（fullOf）だけに掛ける。いちばん粗い段（親が無い）には掛けない */
+export function hpxDemSeaMasked(order: number, npix: number, h: Float32Array, W: number, mask: readonly (readonly number[])[] = HPX_DEM_SEA_MASK): Float32Array | null {
+	if (!mask.length) return null;
+	const c = nestToLonLat(order, npix), side = Math.sqrt(4 * Math.PI / (12 * 4 ** order)) / D2R;
+	if (!mask.some(([w, so, e, no]) => {
+		const lat = (so + no) / 2, cosd = Math.sin(lat * D2R) * Math.sin(c[1] * D2R) + Math.cos(lat * D2R) * Math.cos(c[1] * D2R) * Math.cos((c[0] - (w + e) / 2) * D2R);
+		return Math.acos(Math.max(-1, Math.min(1, cosd))) / D2R <= Math.hypot((e - w) / 2, (no - so) / 2) + side * 1.5;
+	})) return null;
+	const cell = cellOf(order, npix), ll = [0, 0], top = Math.max(...mask.map(m => m[4])); let out: Float32Array | null = null;
+	for (let r = 0; r < W; r++) for (let x = 0; x < W; x++) {
+		const i = r * W + x, v = h[i]; if (!(v <= top)) continue;
+		hpxPixelLonLat(order, cell, W, x, r, ll);
+		if (mask.some(([w, so, e, no, mx]) => v <= mx && ll[0] >= w && ll[0] < e && ll[1] >= so && ll[1] < no)) (out ??= h.slice())[i] = NaN;
+	}
+	return out;
+}
 interface Entry { order: number; npix: number; stored: boolean; raw: Float32Array | null; full: Float32Array | null | undefined; parent: Entry | null; size: number }
 
 export function createHpxDem(opts: HpxDemOptions): HpxDem {
@@ -131,7 +152,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	// 表示用：無い画素を親（埋め済み）の引き伸ばしで埋める。束に無いタイルは丸ごと親の引き伸ばし
 	function fullOf(e: Entry): Float32Array | null {
 		if (e.full !== undefined) return e.full;
-		const raw = e.stored ? e.raw : null;
+		const raw = e.stored && e.raw ? (e.parent ? hpxDemSeaMasked(e.order, e.npix, e.raw, W) ?? e.raw : e.raw) : null;   // 外洋の雑音の箱は表示だけ海に
 		let holes = !raw;
 		if (raw) for (let i = 0; i < raw.length; i++) if (raw[i] !== raw[i]) { holes = true; break; }
 		if (!holes) return e.full = raw;
@@ -161,7 +182,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 					const b0 = await inflateRaw(own);
 					if (hpxDemDiffWidth(b0) !== W) throw new Error(`hpx-dem: Norder${order}/Npix${npix} is ${hpxDemDiffWidth(b0)} px wide (${W} expected)`);
 					const r0 = decodeHpxDemDiff(b0, null);
-					let holes = false; for (let i = 0; i < r0.length; i++) if (r0[i] !== r0[i]) { holes = true; break; }
+					let holes = !!hpxDemSeaMasked(order, npix, r0, W); for (let i = 0; !holes && i < r0.length; i++) if (r0[i] !== r0[i]) holes = true;   // 海の箱に掛かる＝穴と同じく親が要る
 					const par = holes ? await entry(order - 1, hpxParent(npix), signal).catch(() => null) : null;
 					return { order, npix, stored: true, raw: r0, full: undefined, parent: par, size: r0.byteLength + 64 };
 				}
