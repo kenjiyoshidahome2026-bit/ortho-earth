@@ -23,6 +23,10 @@
 //     原版の minOrder の段（陸＋海で埋めた物）を 2×2 平均で上げ、高さそのもの（予測なし・誤差 ±tol）で持つ。親との差の起点は原版の minOrder のまま
 //     （目録の rootOrder）＝他のタイルは 1 バイトも変わらない。済んだ出力に同じコマンドで足せる（済んだ枝は飛ばす・上の段と見渡し用だけ作り直す）。
 //     読む側：Norder ≤ rootOrder のタイルは予測なし（高さそのもの）で復号する。
+//   --sea-mask=<西,南,東,北>[;…] [--sea-mask-max=30]：箱の中で高さ sea-mask-max m 以下の画素を海（無し）にする＝粗い段は --sea の海底で、細かい段は親の引き伸ばしで埋まる。
+//     元（GEL＝NASADEM の 1° 升目）が外洋の升目を 0 m 前後の雑音で埋めている所＝深い海の中に四角い台が立つ（2026-12-03・孀婦岩の升目 東経 140〜141°・北緯 29〜30°）。
+//     済んだ出力に同じコマンドで掛け直せる：箱に触れる枝（と隣の 1 枚分）は済んでいても作り直し、その枝の古い出力は先に消す（平らで省くタイルが前の版で残らないように）。
+//     箱から遠いタイルは 1 バイトも変わらない（予測は親の同じ象限からしか来ない）。上の段（枝の段より粗い）は毎回作り直す。
 //   --check=N：書いた後、無作為に N 枚を読み戻して、原版との差が tol 以内かを確かめる（既定 200）。
 import fs from "node:fs";
 import os from "node:os";
@@ -32,7 +36,7 @@ import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData, threadId } from "node:worker_threads";
 import sharp from "sharp";
 import { decode as decodeAltpbf } from "altpbf";
-import { hpxPath } from "../src/healpix.ts";
+import { hpxPath, cellOf, hpxPixelLonLat, nestToLonLat } from "../src/healpix.ts";
 import { decodeMapboxRGBA, hpxParentDem } from "../src/elevation/healpixdem.ts";
 import { hpxUpsampleQuadrant, encodeHpxDemDiff, decodeHpxDemDiff, hpxDemDiffDiv } from "../src/elevation/healpixdemdiff.ts";
 
@@ -43,6 +47,7 @@ const CFG = isMainThread ? {
 	jobs: +opt("jobs", Math.max(1, os.availableParallelism() - 2)), check: +opt("check", 200), zeroNodata: process.argv.includes("--zero-nodata"),
 	sea: opt("sea", null) && path.resolve(ROOT, opt("sea")), seaMax: +opt("sea-max", 5),
 	skipFlat: process.argv.includes("--skip-flat"), skipMin: +opt("skip-min", 6), overviewMin: opt("overview-min", null) === null ? null : +opt("overview-min"), fineOrder: opt("fine-order", null) === null ? null : +opt("fine-order"), fineUnit: +opt("fine-unit", 0.25), fineTol: +opt("fine-tol", 0),
+	seaMask: (opt("sea-mask", "") || "").split(";").filter(Boolean).map(b => b.split(",").map(Number)), seaMaskMax: +opt("sea-mask-max", 30),
 	attribution: opt("attribution-file", null) ? fs.readFileSync(path.resolve(ROOT, opt("attribution-file")), "utf8").trim() : opt("attribution", null),
 } : workerData.cfg;
 const IDX = JSON.parse(fs.readFileSync(path.join(CFG.in, "index.json"), "utf8"));
@@ -55,6 +60,29 @@ if (!(Number.isInteger(OV) && OV >= 0 && OV <= MIN)) throw new Error(`--overview
 if (FINE && !(Number.isInteger(CFG.fineOrder) && FINE_DIV >= 2 && FINE_DIV <= 255 && Math.abs(FINE_DIV * CFG.fineUnit - 1) < 1e-9 && Number.isInteger(CFG.fineTol) && CFG.fineTol >= 0 && CFG.fineTol <= 255))
 	throw new Error("--fine-order は整数・--fine-unit は 1/整数 m（0.5・0.25・0.1 など）・--fine-tol は 0〜255 の整数");
 
+if (!CFG.seaMask.every(b => b.length === 4 && b.every(Number.isFinite) && b[0] < b[2] && b[1] < b[3] && b[1] >= -90 && b[3] <= 90)) throw new Error("--sea-mask は 西,南,東,北（度）を ; で区切る");
+const D2R = Math.PI / 180;
+/** タイル (k, n) が海の箱に（margin 枚分の余白込みで）掛かり得るか。中心どうしの角距離で粗く見る（偽＝確かに掛からない） */
+function nearMask(k, n, margin = 0) {
+	if (!CFG.seaMask.length) return false;
+	const c = nestToLonLat(k, n), s = Math.sqrt(4 * Math.PI / (12 * 4 ** k)) / D2R;   // タイルの一辺（度）
+	return CFG.seaMask.some(([w, so, e, no]) => {
+		const lon = (w + e) / 2, lat = (so + no) / 2, half = Math.hypot((e - w) / 2, (no - so) / 2);
+		const cosd = Math.sin(lat * D2R) * Math.sin(c[1] * D2R) + Math.cos(lat * D2R) * Math.cos(c[1] * D2R) * Math.cos((c[0] - lon) * D2R);
+		return Math.acos(Math.max(-1, Math.min(1, cosd))) / D2R <= half + s * (1.5 + margin);
+	});
+}
+/** 箱の中の sea-mask-max m 以下の画素を無し（NaN）に。戻り＝消した画素の数 */
+function applySeaMask(k, n, h) {
+	if (!nearMask(k, n)) return 0;
+	const cell = cellOf(k, n), ll = [0, 0]; let cut = 0;
+	for (let r = 0; r < W; r++) for (let x = 0; x < W; x++) {
+		const i = r * W + x, v = h[i]; if (!(v <= CFG.seaMaskMax)) continue;
+		hpxPixelLonLat(k, cell, W, x, r, ll);
+		if (CFG.seaMask.some(([w, so, e, no]) => ll[0] >= w && ll[0] < e && ll[1] >= so && ll[1] < no)) { h[i] = NaN; cut++; }
+	}
+	return cut;
+}
 const src = (k, n) => path.join(CFG.in, hpxPath(k, n, "webp"));
 async function readMaster(k, n) {
 	const f = src(k, n); if (!fs.existsSync(f)) return null;
@@ -62,6 +90,7 @@ async function readMaster(k, n) {
 	if (info.width !== W || info.height !== W) throw new Error(`${f} が ${info.width}x${info.height}`);
 	const h = decodeMapboxRGBA(data);
 	if (CFG.zeroNodata) for (let i = 0; i < h.length; i++) if (Math.abs(h[i]) < 0.05) h[i] = NaN;   // ちょうど 0 m（mapbox の 0.1 m 刻みで 0）。整数 m の原版では前と同じ
+	applySeaMask(k, n, h);   // 全部が海になっても h のまま返す（全部 0 m のタイルと同じ扱い＝他のタイルの道筋を変えない）
 	return h;
 }
 /** 海底込みの標高（altpbf・gzip で包まれていても読む）。無い＝null */
@@ -141,10 +170,12 @@ if (!isMainThread) {
 	});
 	const run = (k, n, parent) => new Promise((ok, ng) => { const id = ++seq; waiting.set(id, { ok, ng }); queue.push({ id, k, n, parent }); pump(); });
 	// 枝の段より上は主が順に（枚数は少ない）。上の段は毎回作り直す（数百枚・済んだ枝の親の復号値が要る）
-	const top = [], jobs = [];
+	const top = [], jobs = [], redone = [];
 	async function walk(k, n, parentRecon) {
 		if (k === L) {
-			const key = `${k}/${n}`; if (done.has(key)) return;
+			const key = `${k}/${n}`, redo = nearMask(k, n, 1);
+			if (done.has(key) && !redo) return;
+			if (redo) { let gone = 0; for (let j = k; j <= MAX; j++) for (let i = n * 4 ** (j - k); i < (n + 1) * 4 ** (j - k); i++) { const f = path.join(CFG.out, hpxPath(j, i, "hpxd")); if (fs.existsSync(f)) { fs.unlinkSync(f); gone++; } } redone.push([key, gone]); }
 			jobs.push(run(k, n, parentRecon).then(w => { for (const r of w) top.push(r); fs.writeSync(doneFd, key + "\n"); if (++nb % 64 === 0) console.log(`  枝 ${nb} 本・${((Date.now() - t0) / 1000).toFixed(0)} 秒`); }));
 			return;
 		}
@@ -167,6 +198,7 @@ if (!isMainThread) {
 		console.log(`  見渡し用の段 Norder ${OV}..${MIN - 1}：${ov} 枚（高さそのもの・誤差 ±${CFG.tol} m）`);
 	}
 	await Promise.all(jobs);
+	if (CFG.seaMask.length) console.log(`  海の箱 ${CFG.seaMask.map(b => b.join(",")).join(" ; ")}（${CFG.seaMaskMax} m 以下）：作り直した枝 ${redone.length} 本・先に消した古いタイル ${redone.reduce((a, r) => a + r[1], 0)} 枚`);
 	await Promise.all(workers.map(w => w.terminate()));
 	fs.closeSync(doneFd);
 
@@ -183,7 +215,7 @@ if (!isMainThread) {
 		const b = fs.statSync(f).size;
 		o.tiles++; o.bytes += b; bytes += b; tiles.push(hpxPath(k, n, "hpxd"));
 	}
-	fs.writeFileSync(path.join(CFG.out, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: `${IDX.source}（親との差・誤差 ±${CFG.tol} m${CFG.zeroNodata ? "・0 m は無し" : ""}）`, zeroNodata: CFG.zeroNodata, skipFlat: CFG.skipFlat ? { minOrder: CFG.skipMin } : null, sea: CFG.sea ? { from: path.basename(CFG.sea), maxOrder: CFG.seaMax } : null, attribution: CFG.attribution ?? IDX.attribution ?? undefined, kind: "raster-dem", format: "hpxd", encoding: FINE ? "hpxd-v2" : "hpxd-v1", width: W, tol: CFG.tol, fine: FINE ? { minOrder: CFG.fineOrder, unit: CFG.fineUnit, div: FINE_DIV, tol: CFG.fineTol } : undefined, minOrder: OV, rootOrder: MIN, maxOrder: MAX, box: IDX.box, from: IDX.from, master: { bytes: master }, orders, bytes, tiles }) + "\n");
+	fs.writeFileSync(path.join(CFG.out, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: `${IDX.source}（親との差・誤差 ±${CFG.tol} m${CFG.zeroNodata ? "・0 m は無し" : ""}${CFG.seaMask.length ? "・外洋の雑音の升目は海" : ""}）`, zeroNodata: CFG.zeroNodata, seaMask: CFG.seaMask.length ? { boxes: CFG.seaMask, max: CFG.seaMaskMax } : undefined, skipFlat: CFG.skipFlat ? { minOrder: CFG.skipMin } : null, sea: CFG.sea ? { from: path.basename(CFG.sea), maxOrder: CFG.seaMax } : null, attribution: CFG.attribution ?? IDX.attribution ?? undefined, kind: "raster-dem", format: "hpxd", encoding: FINE ? "hpxd-v2" : "hpxd-v1", width: W, tol: CFG.tol, fine: FINE ? { minOrder: CFG.fineOrder, unit: CFG.fineUnit, div: FINE_DIV, tol: CFG.fineTol } : undefined, minOrder: OV, rootOrder: MIN, maxOrder: MAX, box: IDX.box, from: IDX.from, master: { bytes: master }, orders, bytes, tiles }) + "\n");
 	if (CFG.skipFlat) console.log(`  平らで省いたタイル：${skipped} 枚（今回走った枝の分）`);
 	console.log(`[hpx-demdiff] ${tiles.length} 枚・${(bytes / 1e9).toFixed(2)} GB（原版 ${(master / 1e9).toFixed(2)} GB の ${(bytes / master).toFixed(3)} 倍）・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
 	for (const k of Object.keys(orders).sort((a, b) => a - b)) console.log(`  Norder ${k}：${orders[k].tiles} 枚・${(orders[k].bytes / 1e6).toFixed(1)} MB${orders[k].master ? `（原版の ${(orders[k].bytes / orders[k].master).toFixed(3)} 倍）` : "（見渡し用）"}`);
