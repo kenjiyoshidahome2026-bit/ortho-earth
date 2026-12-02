@@ -19,7 +19,7 @@ export interface HpxGroundOptions {
 	renderer: { set(cmd: string, data?: unknown): void };
 	/** 出す集合が変わった＝描き直しを頼む */
 	requestDraw?: () => void;
-	/** 許す誤差＝そのタイルの段の 1 画素（タイルの辺 ÷ 標高の幅）の何倍か（既定 0.5）。下限 minErrorM（既定 0.5 m） */
+	/** 許す誤差＝そのタイルの段の 1 画素（タイルの辺 ÷ 標高の幅）の何倍か（既定 1.5＝実機で 0.5 は富士山が 150〜180 万三角と重かった・?grounderr= で変えられる）。下限 minErrorM（既定 1 m） */
 	errorPx?: number; minErrorM?: number;
 	/** これより引いた視点では出さない（既定 9＝それより引くと地形は標高アトラスの粗い段で足りる） */
 	minZoom?: number;
@@ -46,7 +46,7 @@ const keyOf = (t: HpxTile): string => `${t.order}/${t.npix}`;
 const overlaps = (a: HpxTile, b: HpxTile): boolean => a.order <= b.order ? Math.floor(b.npix / 4 ** (b.order - a.order)) === a.npix : Math.floor(a.npix / 4 ** (a.order - b.order)) === b.npix;
 
 export function createHpxGround(o: HpxGroundOptions): HpxGround {
-	const { dem, renderer, requestDraw = () => {}, errorPx = 0.5, minErrorM = 0.5, minZoom = 9, extraOrders = 2, concurrency = 2, cacheMax = 96, under = 30, skirtM = 80 } = o;
+	const { dem, renderer, requestDraw = () => {}, errorPx = 1.5, minErrorM = 1, minZoom = 9, extraOrders = 2, concurrency = 2, cacheMax = 96, under = 30, skirtM = 80 } = o;
 	const cacheBytes = (o.cacheMB ?? 96) << 20;
 	const ready = new Map<string, Item>(), pending = new Map<string, HpxTile>(), started = new Set<string>(), failed = new Map<string, number>();
 	let index: { minOrder: number; maxOrder: number; width: number } | null = null, indexP: Promise<void> | null = null, dead = false;

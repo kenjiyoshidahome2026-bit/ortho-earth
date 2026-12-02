@@ -116,7 +116,7 @@ interface RwMsg {
 	perf?: boolean; resFix?: number; glyphMs?: number; glyphDb?: boolean; fontWarm?: number; stay?: boolean; lowMem?: boolean; rangeCache?: boolean; gintTier?: number; drawStat?: boolean; gintBack?: boolean; gintDbg?: string; lineDbg?: string; gintLodMove?: number; meshChunk?: boolean; meshLod?: number; meshLodZ?: number; meshLodZ0?: number; meshRange?: number; meshShed?: number; meshShedMax?: number; meshShedMs?: number; meshCull?: number; meshSort?: number; resMin?: number; meshLiteMove?: number; meshLiteFs?: number; meshFast?: boolean; meshFastCull?: number; depthRZ?: boolean; elevCheap?: boolean; bakeLift?: boolean; nearClip?: number; clipK?: number; clipKGl?: number; mem?: boolean; noBld?: boolean; drawHud?: boolean; gpu?: boolean; power?: GpuPowerPreference;
 	gpuKnown?: boolean;   // この端末は以前 WebGPU で描けた（main の oj.gpuOk）＝adapter 取得を粘る
 	noTQ?: boolean; noFade?: boolean; noLx?: boolean; noPt?: boolean; msaa1?: boolean; msaa4?: boolean; fx?: unknown; noFragDepth?: boolean; gndFast?: boolean; quad4?: boolean; cpuElev?: boolean; terrLod?: boolean; terrSync?: boolean; shedFoot?: boolean;
-	noGint?: boolean; noGintSB?: boolean; noMultiDraw?: boolean; terrainExag?: number; earthM?: number; apiUrl?: string; noMixed?: boolean; noFarTerr?: boolean; hpxTerr?: number; hpxFloor?: boolean; groundTiles?: boolean; noNearTerr?: boolean; r01Zoom?: number; gmax?: number;
+	noGint?: boolean; noGintSB?: boolean; noMultiDraw?: boolean; terrainExag?: number; earthM?: number; apiUrl?: string; noMixed?: boolean; noFarTerr?: boolean; hpxTerr?: number; hpxFloor?: boolean; groundTiles?: boolean; groundErr?: number; noNearTerr?: boolean; r01Zoom?: number; gmax?: number;
 	dem?: TerrainOptions["dem"]; dtm?: TerrainOptions["dtm"]; noTerr?: boolean; terrLazy?: boolean;
 	meshDrain?: number;   // ?meshdrain=MS＝建物メッシュの小片を 1 フレームに時間予算 MS ms ぶん（＋フレームの合間も timer で）当てる。0＝従来の 1 フレーム 1 個
 	warmPar?: number;   // ?warmpar=N＝warmpipe=3 で同時にコンパイルする本数（0＝全部一度に・既定 0・renderer.ts）
@@ -437,13 +437,13 @@ async function bootWebGL(m: RwMsg) {
 let terrLazyInit: RwMsg | null = null;
 // タイル単位の地面（2026-12-02・docs/design/healpix.md §8）：標高の源が EqualTiles（type equaltiles-dem）で WebGPU の時だけ。地形（標高アトラス）と同じ読み口（sharedHpxDem）を使う＝同じタイルを 2 度取らない。
 // 高さを頂点に焼いた RTIN を、ベクタのタイルと同じ番地で描く。今は確かめ用の旗（?ground=tiles）で入れる
-let ground: HpxGround | null = null, groundWant = false, groundUrl = "", groundLowMem = false;
+let ground: HpxGround | null = null, groundWant = false, groundUrl = "", groundLowMem = false, groundErr = 0;
 function syncGround(dem: unknown) {
 	const d = dem as { type?: string; url?: string; maxOrder?: number } | null | undefined;
 	const url = groundWant && backendName === "webgpu" && renderer && d?.type === "equaltiles-dem" && typeof d.url === "string" ? d.url : "";
 	if (url === groundUrl) return;
 	ground?.clear(); ground = null; groundUrl = url;
-	if (url) ground = createHpxGround({ dem: sharedHpxDem(url, { lowMem: groundLowMem }), renderer: renderer!, requestDraw: () => { dirty = true; kick(); }, maxOrder: Number.isInteger(d!.maxOrder) ? d!.maxOrder : null, onError: e => console.warn("[ground] patch failed", (e as Error)?.message ?? e) });
+	if (url) ground = createHpxGround({ dem: sharedHpxDem(url, { lowMem: groundLowMem }), renderer: renderer!, requestDraw: () => { dirty = true; kick(); }, ...(groundErr > 0 ? { errorPx: groundErr } : {}), maxOrder: Number.isInteger(d!.maxOrder) ? d!.maxOrder : null, onError: e => console.warn("[ground] patch failed", (e as Error)?.message ?? e) });
 	dirty = true;
 }
 const makeTerrain = (m: RwMsg, dem: TerrainOptions["dem"] | undefined): RwTerrain => createTerrain({
@@ -463,7 +463,7 @@ function finishInit(m: RwMsg) {
 	// opts.terrain:false（terrLazy・公式例の門 段 2）＝ここでは作らず、main の setTerrain の DEM が来た時に作る（MapLibre と同じ「setTerrain まで平ら」）
 	if (!m.noTerr) terrain = makeTerrain(m, m.dem);
 	else if (m.terrLazy) terrLazyInit = m;
-	groundWant = !!m.groundTiles && !m.noTerr; groundLowMem = !!m.lowMem; syncGround(m.dem);
+	groundWant = !!m.groundTiles && !m.noTerr; groundLowMem = !!m.lowMem; groundErr = Number(m.groundErr) || 0; syncGround(m.dem);
 	// 全球の床（WORLD_ATLAS＝焼き済み 1 本 3.25MB・初回のみ＝以後IDB常備）を起動の山が過ぎた頃に先読み＝
 	// 低ズームの地球ぐるぐるで陰影が最初から途切れない（z1-4を塗る前提の仕込み）。
 	// アトラスが無い時の退避（R90 8枚・55MB）は terrain 側＝低メモリ端末はそこで見送る（デモ序盤の裏でデコードの山を作らない）。

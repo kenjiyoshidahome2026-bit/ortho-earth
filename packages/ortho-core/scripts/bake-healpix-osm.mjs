@@ -50,6 +50,8 @@ const LANDUSE_MAX = Math.min(MAX, +opt("landuse-max", 10));
 const LAND = opt("land"), LAND_MAX = Math.min(MAX, +opt("land-max", 9));
 if (!(MAX >= MIN && MIN >= 0 && MAX <= 14)) { console.error("--order ≥ --min-order ≥ 0・--order ≤ 14"); process.exit(1); }
 
+/** OSM の layer（立体交差の上下・-5〜5 の整数）を、0 でない時だけ持たせる＝高架・地下の線の高さの手掛かり（描く側が地面の高さに足す） */
+function osmLayer(t, p) { const l = parseInt(String(t.layer ?? ""), 10); if (l && l >= -5 && l <= 5) p.layer = l; }
 // ── 層分け：タグ → { layer, type, min（出し始める段）, props }。null＝採らない ──
 const ROAD = { motorway: ["highway", 4], motorway_link: ["highway", 7], trunk: ["highway", 4], trunk_link: ["highway", 7], primary: ["major_road", 6], primary_link: ["major_road", 8], secondary: ["major_road", 7], secondary_link: ["major_road", 9],
 	tertiary: ["major_road", 8], tertiary_link: ["major_road", 10], unclassified: ["minor_road", 10], residential: ["minor_road", 10], living_street: ["minor_road", 10], road: ["minor_road", 10], service: ["minor_road", 11], pedestrian: ["minor_road", 11], track: ["path", 11],
@@ -57,8 +59,8 @@ const ROAD = { motorway: ["highway", 4], motorway_link: ["highway", 7], trunk: [
 const RAIL = { rail: 6, subway: 9, light_rail: 9, monorail: 9, tram: 10, narrow_gauge: 9, funicular: 10 };
 const WATERWAY = { river: 7, canal: 9, stream: 11, ditch: 11, drain: 11 };
 function classifyLine(t) {
-	if (t.highway && ROAD[t.highway]) { const [kind, min] = ROAD[t.highway], p = { kind, kind_detail: t.highway }; if (t.name) p.name = t.name; if (t.ref) p.ref = t.ref; if (t.tunnel && t.tunnel !== "no") p.is_tunnel = true; if (t.bridge && t.bridge !== "no") p.is_bridge = true; return { layer: "roads", min, props: p, nameFrom: 9 }; }
-	if (t.railway && RAIL[t.railway] !== undefined) { const p = { kind: "rail", kind_detail: t.railway }; /* 側線・車庫の線（service＝yard／siding／spur…）は Norder 10 から */ if (t.name) p.name = t.name; if (t.tunnel && t.tunnel !== "no") p.is_tunnel = true; return { layer: "roads", min: t.service ? Math.max(RAIL[t.railway], 10) : RAIL[t.railway], props: p, nameFrom: 10 }; }
+	if (t.highway && ROAD[t.highway]) { const [kind, min] = ROAD[t.highway], p = { kind, kind_detail: t.highway }; if (t.name) p.name = t.name; if (t.ref) p.ref = t.ref; if (t.tunnel && t.tunnel !== "no") p.is_tunnel = true; if (t.bridge && t.bridge !== "no") p.is_bridge = true; osmLayer(t, p); return { layer: "roads", min, props: p, nameFrom: 9 }; }
+	if (t.railway && RAIL[t.railway] !== undefined) { const p = { kind: "rail", kind_detail: t.railway }; /* 側線・車庫の線（service＝yard／siding／spur…）は Norder 10 から */ if (t.name) p.name = t.name; if (t.tunnel && t.tunnel !== "no") p.is_tunnel = true; if (t.bridge && t.bridge !== "no") p.is_bridge = true; osmLayer(t, p); return { layer: "roads", min: t.service ? Math.max(RAIL[t.railway], 10) : RAIL[t.railway], props: p, nameFrom: 10 }; }
 	if (t.waterway && WATERWAY[t.waterway] !== undefined) { const p = { kind: t.waterway === "river" ? "river" : t.waterway === "canal" ? "canal" : "stream" }; if (t.name) p.name = t.name; return { layer: "water", min: WATERWAY[t.waterway], props: p, nameFrom: 9 }; }
 	return null;
 }

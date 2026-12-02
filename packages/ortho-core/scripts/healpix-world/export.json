@@ -4,5 +4,5 @@
     "linear_tags": ["highway", "railway", "waterway"],
     "area_tags": ["building", "natural=water", "landuse=reservoir", "landuse=basin", "waterway=riverbank"],
     "exclude_tags": [],
-    "include_tags": ["highway", "railway", "waterway", "building", "natural", "landuse", "water", "name", "ref", "tunnel", "bridge", "service"]
+    "include_tags": ["highway", "railway", "waterway", "building", "natural", "landuse", "water", "name", "ref", "tunnel", "bridge", "service", "height", "building:height", "building:levels", "roof:levels", "min_height", "building:min_level", "layer"]
 }
