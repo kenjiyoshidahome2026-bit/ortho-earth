@@ -2,7 +2,9 @@
 // 守るもの＝①窓口は読み手と同じ答えを返す（番地・配列）②配列は transfer の一覧に入る ③手の空いた worker へ配る ④標高の無い番地は null ⑤失敗は失敗で返る
 // ⑥止めたら待っている頼みは失敗で返り worker も止まる ⑦worker を作れなければ null（呼び手は同じスレッドへ戻す）⑧createHpxGround がそのまま使える
 // node tests/hpx-ground-remote.mjs
-const { serveHpxGround, remoteHpxGroundDem } = await import("../src/hpxground-remote.ts");
+const { serveHpxGround, remoteHpxGroundDem, hpxDemOfRemote } = await import("../src/hpxground-remote.ts");
+const { sharedHpxDem, setSharedHpxDemFactory } = await import("../src/elevation/hpxdem.ts");
+const { createHpxDemSource } = await import("../src/elevation/hpxdem-src.ts");
 const { createHpxGround } = await import("../src/hpxground.ts");
 let fails = 0; const ok = (c, m) => { if (!c) { console.error("✗", m); fails++; } else console.log("✓", m); };
 const tick = () => new Promise(r => setTimeout(r, 0));
@@ -13,9 +15,14 @@ function mk(o = {}) {
 		if (o.noWorker) return null;
 		const w = { n: made.length, got: [], transfers: [], dead: false, onmessage: null, onerror: null, terminate() { w.dead = true; } };
 		const dem = { index: async () => ({ minOrder: 2, maxOrder: 9, width: 512 }),
+			kept: new Float32Array([5, 6, 7]),
+			sample: async (lons, lats, o) => ({ data: Float32Array.from({ length: lons.length * lats.length }, (_, i) => lons[i % lons.length] + lats[Math.floor(i / lons.length)]), order: o?.order ?? 9, sig: o && "signal" in o }),
+			height: async (lon, lat, maxOrder) => lon + lat + (maxOrder ?? 0),
+			tile(order, npix) { return Promise.resolve({ order, npix, stored: true, h: this.kept }); },
+			stats: () => ({ tiles: 3, fetched: 4, missing: 0, failed: 0, bytesIn: 9, cacheBytes: 12 }),
 			patch: async (order, npix, err) => { if (!gate.open) await new Promise(r => gate.waiters.push(r)); if (o.fail?.(order, npix)) throw new Error("boom"); return o.none?.(order, npix) ? null : patchOf(order, npix, err); } };
 		const serve = serveHpxGround((m, t) => { w.transfers.push(t); queueMicrotask(() => { if (!w.dead) w.onmessage?.({ data: structuredClone(m, { transfer: t }) }); }); }, url => { w.url = url; return dem; });
-		w.postMessage = m => { w.got.push(m); serve(structuredClone(m)); };
+		w.dem = dem; w.postMessage = m => { w.got.push(m); serve(structuredClone(m)); };
 		made.push(w); return w;
 	};
 	const r = remoteHpxGroundDem(spawn, "https://example.test/dem/", { workers: o.workers ?? 2 });
@@ -55,5 +62,27 @@ ok(mk({ noWorker: true }).r === null, "worker を作れなければ null");
 	for (let i = 0; i < 60; i++) { g.update(cam, 1280, 800); await tick(); }
 	const s = g.stats();
 	ok(show && show.keys.length === s.want && s.pending === 0 && show.keys.every(k => tiles.get(k)?.pos.length === 9), `createHpxGround がそのまま使える（${show?.keys.length} 枚）`);
+}
+{
+	// 読み手の口を worker で呼ぶ（標高アトラスの標本化・1 点の標高）
+	const m = mk(), d = hpxDemOfRemote(m.r);
+	const r = await d.sample(new Float64Array([1, 2, 3]), new Float64Array([10, 20]), { order: 7, sea: true, signal: new AbortController().signal });
+	ok(r.order === 7 && r.data instanceof Float32Array && r.data.length === 6 && r.data[0] === 11 && r.data[5] === 23 && r.sig === false, "sample＝格子の答えが返る（AbortSignal は運ばない）");
+	ok(m.made.flatMap(w => w.transfers).some(t => t.length === 1), "標本の配列は transfer");
+	ok(await d.height(1, 2, 3) === 6, "height が返る");
+	const t = await d.tile(9, 4);
+	ok(t.h.length === 3 && t.h[2] === 7 && m.made.every(w => w.dem.kept.length === 3), "tile＝写しを渡す（worker の控えは壊さない）");
+	ok(d.tileSync(9, 4) === undefined && Number.isNaN(d.heightSync(1, 2)), "その場で答える口は「まだ無い」");
+	d.stats(); await tick(); await tick();
+	ok(d.stats().fetched === 4, "stats＝1 つ前に聞いた値");
+	ok(await m.r.call("mesh", []).then(() => false, e => /unknown call/.test(e.message)), "許していない口は呼べない");
+	// 分け合う読み口の差し替え：地形の標高ソース（hpxdem-src）がそのまま worker 越しに読む
+	setSharedHpxDemFactory(url => url === "https://example.test/remote/" ? d : null);
+	ok(sharedHpxDem("https://example.test/remote") === d && sharedHpxDem("https://example.test/remote/") === d, "差し替えた読み口が返る（同じ置き場は同じ物）");
+	ok(sharedHpxDem("https://example.test/local/") !== d && typeof sharedHpxDem("https://example.test/local/").tileSync === "function", "null を返した置き場は既定の読み口");
+	const src = createHpxDemSource({ type: "equaltiles-dem", url: "https://example.test/remote/" });
+	const c = await src.cell(138, 35, 1, 5);
+	ok(c && c.width === 5 && c.data.length === 25 && Math.abs(c.data[0] - (138 + 36)) < 1e-4 && Math.abs(c.data[24] - (139 + 35)) < 1e-4, "標高ソースのセルが worker 越しに埋まる（row0＝北）");
+	setSharedHpxDemFactory(null);
 }
 process.exit(fails ? 1 : 0);
