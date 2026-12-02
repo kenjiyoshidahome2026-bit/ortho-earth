@@ -446,8 +446,17 @@ function syncGround(dem: unknown) {
 	if (url) ground = createHpxGround({ dem: sharedHpxDem(url, { lowMem: groundLowMem }), renderer: renderer!, requestDraw: () => { dirty = true; kick(); }, ...(groundErr > 0 ? { errorPx: groundErr } : {}), maxOrder: Number.isInteger(d!.maxOrder) ? d!.maxOrder : null, onError: e => console.warn("[ground] patch failed", (e as Error)?.message ?? e) });
 	dirty = true;
 }
+// 注記の標高の付け直し：注記は届いた時に 1 度だけ標高を引く（applyLabels・vtLabels）＝地形のセルが後から届くと、標高 0／粗い段のまま置かれて道の名が道から外れた
+// （2026-12-02・実機の確かめで露見：線の高さを焼くとタイルが少し遅れて届き、その時だけ注記の位置が正しかった）。地形が動いた少し後に、まとめて引き直す
+let labelElevT: ReturnType<typeof setTimeout> | null = null;
+function reElevLabelsSoon() {
+	if (labelElevT !== null) return;
+	labelElevT = setTimeout(() => { labelElevT = null; if (!(cam && terrain && labelLayer)) return; let ch = false;   // 変わった時だけ描き直す（変わらないのに描くと、描画 → 地形の描き直しの頼み → 付け直し…と回り続ける）
+		labelLayer.setElev(L => { const h = terrain!.sampleElev(L.anchor[0], L.anchor[1], cam!); if (Math.abs(h - (L.elev || 0)) > 0.5) ch = true; return h; });
+		if (ch) { dirty = true; kick(); } }, 500);
+}
 const makeTerrain = (m: RwMsg, dem: TerrainOptions["dem"] | undefined): RwTerrain => createTerrain({
-	renderer: renderer!, requestDraw: () => { dirty = true; kick(); },
+	renderer: renderer!, requestDraw: () => { dirty = true; kick(); reElevLabelsSoon(); },
 	exag: m.terrainExag!, earthM: m.earthM!, apiUrl: m.apiUrl, lowMem: !!m.lowMem, noMixed: !!m.noMixed, noFar: !!m.noFarTerr, hpx: m.hpxTerr === 2 ? 2 : !!m.hpxTerr, hpxFloor: !!m.hpxFloor, noNear: !!m.noNearTerr, r01Zoom: m.r01Zoom! > 0 ? m.r01Zoom : undefined,
 	gMax: m.gmax || null,   // 計器 c（perf plan §1）＝?gmax=N＝地形メッシュ格子の天井（P4 の上限見積り）
 	dem: dem || null,   // 外来の標高タイル（raster-dem・#36）＝R01 のセルを上書き（main の map.setTerrain・?dem=）
