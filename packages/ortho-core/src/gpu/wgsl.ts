@@ -1084,7 +1084,9 @@ fn terrMpp(ll: vec2f) -> f32 { return fwidth(ll.y) * 111320.0; }
 	var landC = mix(P.p0.rgb, P.p1.rgb, clamp(h0 * P.p2.x, 0.0, 1.0) * P.p1.w);
 	// 全球ハイプソ（低ズーム帯・p2.y=出現度/p2.z=hasClim）＝globe パスと同色でピッチ不変（gl 側と同式）
 	if (P.p2.y > 0.001) {
-		if (WP.hpx.x > 0.5) { landC = mix(landC, tHpxHypso(in.ll), P.p2.y); }   // EqualTiles の段彩の絵＝球の床（globe）と同じ絵・同じ位置
+		// EqualTiles の段彩の絵＝球の床（globe）と同じ絵・同じ位置。球の床は絵を貼るだけ（陰影は絵に焼いてある）＝ここの陰影も出現度のぶん外す
+		//（外さないと平地でも 0.82 倍＝傾けた瞬間に陸が暗くなった・2026-12-03 実機）
+		if (WP.hpx.x > 0.5) { landC = mix(landC, tHpxHypso(in.ll), P.p2.y); shade = mix(shade, 1.0, P.p2.y); }
 		else {
 			let clim = textureSampleLevel(climTex, climSamp, climUV(in.ll), 0.0).rg;
 			landC = mix(landC, worldHypsoColor(h0, in.ll, clim, P.p2.z), P.p2.y);

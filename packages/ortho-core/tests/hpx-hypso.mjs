@@ -76,7 +76,7 @@ const opt = { ramp, land: [1, 1, 1], sea: [0, 0, 1], opacity: 0.5 };
 		ok(s.includes("hpx: vec4f,") && s.includes("hpxLow: vec4f,"), `${name}：WorldPal に絵の門と低地の色`);
 	}
 	const t = W.TERRAIN_WGSL, g = W.GLOBE_WGSL ?? "";
-	ok(t.includes("if (WP.hpx.x > 0.5) { landC = mix(landC, tHpxHypso(in.ll), P.p2.y); }") && /fn tHpxHypso[^}]*textureSampleLevel\(climTex, climSamp, uv, l0\)/.test(t), "地形：絵が在れば気候場の枠から絵を引く（気候の段彩は通らない）");
+	ok(t.includes("if (WP.hpx.x > 0.5) { landC = mix(landC, tHpxHypso(in.ll), P.p2.y); shade = mix(shade, 1.0, P.p2.y); }") && /fn tHpxHypso[^}]*textureSampleLevel\(climTex, climSamp, uv, l0\)/.test(t), "地形：絵が在れば気候場の枠から絵を引き、地形の陰影は外す（球の床と同じ色＝傾けても変わらない）");
 	ok(g.includes("if (G.whP.x > 0.001 && WP.hpx.x > 0.5) {") && g.includes("} else if (G.whP.x > 0.001 && G.whP.y > 0.5) {") && /fn gHpxHypso[^}]*textureSampleLevel\(gClimTex, gSamp, uv, l0\)/.test(g), "球の床：絵が在れば絵を貼るだけ（標高アトラスを待たない）・無ければ今までの全球ハイプソ");
 	ok(g.includes("if (WP.hpx.x > 0.5) { hyp = WP.hpxLow.rgb; }"), "海面下の陸は絵の低地の色で塗る");
 	ok(W.terrTileWgsl().includes("tHpxHypso(in.ll)"), "タイル単位の地面の派生にも同じ枝が入る");
