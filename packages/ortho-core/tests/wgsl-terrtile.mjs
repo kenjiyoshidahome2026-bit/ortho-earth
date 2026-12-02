@@ -6,10 +6,13 @@ const W = await import("../src/gpu/wgsl.ts");
 let fails = 0; const ok = (c, m) => { if (!c) { console.error("✗", m); fails++; } else console.log("✓", m); };
 const s = W.terrTileWgsl();
 const vs = s.slice(s.indexOf("@vertex fn vs("), s.indexOf("@fragment fn fs(")), fs = s.slice(s.indexOf("@fragment fn fs("));
-ok(vs.includes("@location(0) a_pos: vec3f, @location(1) a_gs: vec3f, @location(2) a_tile: vec2f"), "頂点の入力＝(経緯度の差, 標高)・(勾配, スカート)・タイルの原点の差");
+ok(vs.includes("@location(0) a_pos: vec3f, @location(1) a_gs: vec3f, @location(2) a_tile: vec2f, @location(3) a_tuv: vec2f"), "頂点の入力＝(経緯度の差, 標高)・(勾配, スカート)・タイルの原点の差・絵の上の位置");
 const code = t => t.replace(/\/\/.*$/gm, "");   // 注釈は除く
 ok(!/\belev\w*\(/.test(code(vs)) && !/\belev\w*\(/.test(code(fs)), "vs・fs とも標高テクスチャを引かない");
-ok(fs.includes("let h0 = in.h;") && fs.includes("in.grad.x") && fs.includes("gmEN = in.grad;"), "陰影と材質は頂点に焼いた高さと勾配から");
+ok(fs.includes("let h0 = gT.r;") && fs.includes("gT.g * d") && fs.includes("gT.b * d") && fs.includes("gmEN = gT.gb;"), "陰影と材質はタイルの絵（画素ごと）の高さと勾配から");
+ok(!/\bin\.h\b/.test(code(fs)) && /smoothstep\(1\.0, 100\.0, gT\.r\)/.test(fs), "海と陸の透かしも画素ごとの高さ（頂点の高さを使わない）");
+ok(s.includes("@group(3) @binding(0) var gTileTex: texture_2d<f32>") && s.includes("@location(14) tuv: vec2f"), "絵は group(3)・位置の varying は 14");
+ok(fs.indexOf("textureSampleLevel(gTileTex") < fs.indexOf("discard"), "絵を引くのは discard より前");
 ok(s.includes("@location(13) grad: vec2f"), "勾配の varying は派生（9〜12・15）と重ならない番号");
 ok(vs.includes("(h - a_gs.z) * F.elevP.x"), "スカートの頂点は a_gs.z だけ下げる");
 for (const [name, f] of [["rzWgsl", c => W.rzWgsl(c, "terrain")], ["fragDepthWgsl", c => W.fragDepthWgsl(c, "terrain")], ["elevCheapWgsl", c => W.elevCheapWgsl(c)]]) {

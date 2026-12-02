@@ -225,7 +225,7 @@ interface SkyStyle { fog: number[]; groundBlend: number; sky?: unknown }
 export interface CogTexData { rgba: Uint8Array | Uint8ClampedArray; w: number; h: number; bboxLL: number[]; /** 見比べ＝同じ窓の 2 枚を縦に積んだ（h は 2 枚分・上＝A・下＝B） */ pair?: boolean }
 interface ElevState { bounds: number[]; scale: number; has: number; exag?: number; edgeFade?: number; liftBounds?: number[] | null; neg?: number }   // neg＝負の標高をそのまま描く（低地フェード無し）
 /** タイル単位の地面の 1 枚（core の HpxGroundPatch のうち描くのに要る欄）。skirtM＝スカートを垂らす深さ（m・既定 60） */
-export interface GroundPatchData { origin: ArrayLike<number>; pos: Float32Array; grad: Float32Array; skirt: Uint8Array; idx: Uint32Array; skirtM?: number }
+export interface GroundPatchData { origin: ArrayLike<number>; pos: Float32Array; grad: Float32Array; /** 頂点の、色と陰影の絵の上の位置（0〜1）＝tex が在る時 */ uv?: Float32Array; skirt: Uint8Array; idx: Uint32Array; /** 色と陰影の絵（texN² の角・rgba16float の生の値）。無ければ平らな 1 画素（試験用） */ tex?: Uint16Array; texN?: number; skirtM?: number }
 interface FarState { bounds: number[]; has: number; edgeFade: number; maxElev?: number }   // maxElev＝遠景層の最大標高（m・terrain.ts の elevFarMax）＝地面アトラスの地平線窓を伸ばす
 /** 標高アトラスの寸法と窓（terrain.js の set("elevAtlas")） */
 export interface ElevAtlasMeta { originLng: number; originLat: number; cellsX: number; cellsY: number; cellRes: number; cellSpan?: number; exag?: number; edgeFade?: number; liftBounds?: number[] | null; gMax?: number; negative?: boolean }
@@ -685,6 +685,13 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 		{ binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },   // 地面の材質のランプ（setGroundMaterial・未使用は dummy）
 	] });
 	const terrLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, bglClim] });
+	// タイル単位の地面の group(3)＝タイルごとの色と陰影の絵（rgba16float・線形）
+	const bglGroundTex = device.createBindGroupLayout({ entries: [
+		{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
+		{ binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+	] });
+	const terrTileLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, bglClim, bglGroundTex] });
+	const groundSamp = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
 	// 星空劇場（z<4）：Sky UBO（group0）＋星座線の色 UBO（group1）。深度無関係の背景（dsOff）
 	const skyMod = mkMod(SKY_WGSL, "sky");
 	const bglSky = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }] });
@@ -746,9 +753,9 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 			terrain: () => pipe(terrMod, [{ arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }] }], dsTerrain, "fs", terrLayout),   // group(2)=気候場（全球ハイプソ）
 			// タイル単位の地面（EqualTiles の標高の RTIN・setGroundTile）＝頂点 (dlon, dlat, h)・(勾配 2, スカート)＋インスタンスごとのタイルの原点の差。モジュールは使う時に作る
 			terrTile: () => pipe(terrTileMod ??= mkMod(terrTileWgsl(TERRAIN_WGSL), "terrain"), [
-				{ arrayStride: 24, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }] },
+				{ arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 3, offset: 24, format: "float32x2" }] },
 				{ arrayStride: 8, stepMode: "instance", attributes: [{ shaderLocation: 2, offset: 0, format: "float32x2" }] },
-			], dsTerrain, "fs", terrLayout),
+			], dsTerrain, "fs", terrTileLayout),
 			bld: () => pipe(bldMod, [
 				{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },   // a_pos (dlon,dlat,hWorld)
 				{ arrayStride: 4, attributes: [{ shaderLocation: 1, offset: 0, format: "float32" }] },      // a_shade
@@ -2956,19 +2963,26 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		a[o + 8] = g ? g.color[0] : 1; a[o + 9] = g ? g.color[1] : 1; a[o + 10] = g ? g.color[2] : 1; a[o + 11] = 0;
 	}
 	// ── タイル単位の地面（EqualTiles の標高の RTIN・2026-12-02）──：1 枚＝頂点（24 B）と index。出す集合と「アトラスの地形を下げる量」は setGroundShow。
-	interface GroundTile { vbo: GPUBuffer; ibo: GPUBuffer; count: number; origin: number[]; bytes: number }
+	interface GroundTile { vbo: GPUBuffer; ibo: GPUBuffer; tex: GPUTexture; bg: GPUBindGroup; count: number; origin: number[]; bytes: number }
 	const groundTiles = new Map<string, GroundTile>();
 	let groundShow: GroundTile[] = [], groundUnderM = 0, groundUnder = 0, groundInst: GPUBuffer | null = null, groundInstCPU = new Float32Array(0), groundBytes = 0, groundDrawn = 0;
 	function setGroundTile(d: { key: string; patch: GroundPatchData | null }) {
 		const old = groundTiles.get(d.key);
-		if (old) { old.vbo.destroy(); old.ibo.destroy(); groundBytes -= old.bytes; groundTiles.delete(d.key); groundShow = groundShow.filter(t => t !== old); }
+		if (old) { old.vbo.destroy(); old.ibo.destroy(); old.tex.destroy(); groundBytes -= old.bytes; groundTiles.delete(d.key); groundShow = groundShow.filter(t => t !== old); }
 		const p = d.patch; if (!p || !p.idx.length) return;
-		const n = p.pos.length / 3, v = new Float32Array(n * 6), depth = p.skirtM ?? 60;
-		for (let i = 0; i < n; i++) { v[6 * i] = p.pos[3 * i]; v[6 * i + 1] = p.pos[3 * i + 1]; v[6 * i + 2] = p.pos[3 * i + 2]; v[6 * i + 3] = p.grad[2 * i]; v[6 * i + 4] = p.grad[2 * i + 1]; v[6 * i + 5] = p.skirt[i] ? depth : 0; }
+		const n = p.pos.length / 3, v = new Float32Array(n * 8), depth = p.skirtM ?? 60, uv = p.uv && p.uv.length >= n * 2 ? p.uv : null;
+		for (let i = 0; i < n; i++) { const o = 8 * i; v[o] = p.pos[3 * i]; v[o + 1] = p.pos[3 * i + 1]; v[o + 2] = p.pos[3 * i + 2]; v[o + 3] = p.grad[2 * i]; v[o + 4] = p.grad[2 * i + 1]; v[o + 5] = p.skirt[i] ? depth : 0; if (uv) { v[o + 6] = uv[2 * i]; v[o + 7] = uv[2 * i + 1]; } }
 		const vbo = device.createBuffer({ size: v.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }), ibo = device.createBuffer({ size: p.idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
 		device.queue.writeBuffer(vbo, 0, v); device.queue.writeBuffer(ibo, 0, p.idx.buffer, p.idx.byteOffset, p.idx.byteLength);
-		const bytes = v.byteLength + p.idx.byteLength; groundBytes += bytes;
-		groundTiles.set(d.key, { vbo, ibo, count: p.idx.length, origin: [p.origin[0], p.origin[1]], bytes });
+		// 色と陰影の絵（無い＝平らな 1 画素＝標高 0・勾配 0）
+		const tn = p.tex && p.texN && p.tex.length >= p.texN * p.texN * 4 ? p.texN : 1, tdata = tn > 1 ? p.tex! : new Uint16Array(4);
+		const tex = device.createTexture({ size: [tn, tn], format: "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+		const rowB = Math.ceil(tn * 8 / 256) * 256;   // 行の幅は 256 の倍数へ寄せて書く（アトラスの writeCell と同じ扱い）
+		let tbuf: Uint16Array = tdata; if (rowB !== tn * 8) { tbuf = new Uint16Array(rowB / 2 * tn); for (let r = 0; r < tn; r++) tbuf.set(tdata.subarray(r * tn * 4, (r + 1) * tn * 4), r * rowB / 2); }
+		device.queue.writeTexture({ texture: tex }, tbuf.buffer, { offset: tbuf.byteOffset, bytesPerRow: rowB, rowsPerImage: tn }, [tn, tn]);
+		const bg = device.createBindGroup({ layout: bglGroundTex, entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: groundSamp }] });
+		const bytes = v.byteLength + p.idx.byteLength + tn * tn * 8; groundBytes += bytes;
+		groundTiles.set(d.key, { vbo, ibo, tex, bg, count: p.idx.length, origin: [p.origin[0], p.origin[1]], bytes });
 	}
 	function setGroundShow(d: { keys: string[]; under?: number } | null) {
 		groundShow = d ? d.keys.map(k => groundTiles.get(k)).filter((t): t is GroundTile => !!t) : [];
@@ -3545,7 +3559,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 				pass.setBindGroup(1, paramBG[ROLE.terrain]);
 				pass.setBindGroup(2, climBG);
 				pass.setVertexBuffer(1, groundInst!);
-				for (let i = 0; i < groundShow.length; i++) { const t = groundShow[i]; pass.setVertexBuffer(0, t.vbo); pass.setIndexBuffer(t.ibo, "uint32"); pass.drawIndexed(t.count, 1, 0, 0, i); }
+				for (let i = 0; i < groundShow.length; i++) { const t = groundShow[i]; pass.setBindGroup(3, t.bg); pass.setVertexBuffer(0, t.vbo); pass.setIndexBuffer(t.ibo, "uint32"); pass.drawIndexed(t.count, 1, 0, 0, i); }
 				groundDrawn = groundShow.length;
 				pass.setPipeline(PX.terrain); pass.setBindGroup(0, bg0.terrain);   // 後ろ（地形の蓋）が前提にする束へ戻す
 				if (grp("terrain")) pass.setBindGroup(3, grp("terrain"));

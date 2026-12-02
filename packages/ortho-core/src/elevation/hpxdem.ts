@@ -9,6 +9,7 @@
 //   ④ 引き方：番地で 1 枚（tile）・経緯度の窓（window＝地形のアトラスのセル）・1 点（height／heightSync）・メルカトルの 1 枚（mercatorTile＝陰影）・RTIN のメッシュ（mesh）。
 //   ⑤ 取り寄せ：1 枚＝Range 1 回。同じタイルの並行の頼みは 1 回にまとめ、復号済みをバイト予算の LRU に持つ（本番の要求数を増やさない・production-request-quota）。
 // DOM に触れない＝main でも render worker でも動く。取り口（fetchRaw）は差し込める＝検定は Node で通す。
+import { f32ToF16 } from "../gpu/f16.ts";
 import { cellOf, hpxParent, hpxId, hpxWrap, nestOf, lonLatToNest, lonLatToXYF, xyfToLonLat, nestToLonLat } from "../healpix.ts";
 import { hpxUpsampleQuadrant, decodeHpxDemDiff, hpxDemDiffDiv, hpxDemDiffWidth } from "./healpixdemdiff.ts";
 import { hpxSampleAxes, hpxSamplePoint, hpxOrderFor, hpxPhi, hpxZ } from "./healpixread.ts";
@@ -36,7 +37,7 @@ export interface HpxDemTile { order: number; npix: number; h: Float32Array; stor
 export interface HpxDemMesh { order: number; npix: number; W: number; h: Float32Array; err: Float32Array; mesh: RtinMesh & { skirt?: Uint8Array; nSkirtTri?: number }; maxError: number }
 /** 地面の 1 枚：origin＝タイルの中心（[経度, 緯度]・ベクタのタイルの原点と同じ）・pos＝頂点ごとの (経度の差, 緯度の差, 標高 m)・grad＝頂点ごとの勾配（東, 北・m/m＝陰影用）・
  *  skirt＝垂らす頂点の印・idx＝三角形（前の nTri 枚が地面・後ろの nSkirtTri 枚がスカート）・demOrder＝使った標高の段 */
-export interface HpxGroundPatch { order: number; npix: number; demOrder: number; origin: [number, number]; pos: Float32Array; grad: Float32Array; skirt: Uint8Array; idx: Uint32Array; nTri: number; nSkirtTri: number; hMin: number; hMax: number; maxError: number }
+export interface HpxGroundPatch { order: number; npix: number; demOrder: number; origin: [number, number]; pos: Float32Array; grad: Float32Array; /** 頂点の、色と陰影の絵（tex）の上の位置（0〜1） */ uv: Float32Array; skirt: Uint8Array; idx: Uint32Array; nTri: number; nSkirtTri: number; hMin: number; hMax: number; maxError: number; /** 色と陰影の絵：texN² の角・rgba16float の生の値（標高 m・勾配 東・北・0） */ tex: Uint16Array; texN: number }
 export interface HpxDemStats { tiles: number; fetched: number; missing: number; failed: number; bytesIn: number; cacheBytes: number }
 export interface HpxDem {
 	index(): Promise<HpxDemIndex>;
@@ -64,7 +65,7 @@ export interface HpxDem {
 	/** 番地 (order, npix) のタイルに乗る点の束の、描かれる地面の上の高さ（m）＝そのタイルの patch の三角形と同じ値。標高の無い番地は null。
 	 *  ベクタのタイルを作る時に、線の端点・建物の基準点へ高さを焼くための口（地面は 1 度だけ引く・タイルの外の点は縁へ寄せる） */
 	surfaceHeights(order: number, npix: number, lons: ArrayLike<number>, lats: ArrayLike<number>, maxError: number, opts?: { maxOrder?: number | null }): Promise<Float32Array | null>;
-	patch(order: number, npix: number, maxError: number, opts?: { maxOrder?: number | null; skirt?: boolean }): Promise<HpxGroundPatch | null>;
+	patch(order: number, npix: number, maxError: number, opts?: { maxOrder?: number | null; skirt?: boolean; /** 色と陰影の絵の一辺（既定 128） */ texSize?: number }): Promise<HpxGroundPatch | null>;
 	stats(): HpxDemStats; clear(): void;
 }
 
@@ -341,29 +342,50 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		}
 		return out;
 	}
-	async function patch(order: number, npix: number, maxError: number, o: { maxOrder?: number | null; skirt?: boolean } = {}): Promise<HpxGroundPatch | null> {
+	async function patch(order: number, npix: number, maxError: number, o: { maxOrder?: number | null; skirt?: boolean; texSize?: number } = {}): Promise<HpxGroundPatch | null> {
 		const at = await groundOf(order, npix, o.maxOrder ?? null);
 		if (!at) return null;
 		const G = W + 1, { g, win } = at, m0 = rtinMesh(rtins.get(G)!, g.err, maxError, win), m = o.skirt === false ? { ...m0, skirt: new Uint8Array(m0.nVert), nSkirtTri: 0 } : rtinSkirt(m0, G, win);
-		const c = cellOf(at.k, at.anc), n = 2 ** at.k, org = nestToLonLat(order, npix), ll = [0, 0], q = [0, 0];
-		const pos = new Float32Array(m.nVert * 3), grad = new Float32Array(m.nVert * 2);
+		const c = cellOf(at.k, at.anc), n = 2 ** at.k, org = nestToLonLat(order, npix), ll = [0, 0], q = [0, 0], gr = [0, 0];
+		const x0 = win ? win.x0 : 0, y0 = win ? win.y0 : 0, size = win ? win.size : W;
+		const pos = new Float32Array(m.nVert * 3), grad = new Float32Array(m.nVert * 2), uv = new Float32Array(m.nVert * 2);
 		const at2 = (gx: number, gy: number, out: number[]): void => { xyfToLonLat(c.face, Math.min(1, Math.max(0, (c.ix + gx / W) / n)), Math.min(1, Math.max(0, (c.iy + gy / W) / n)), out); };
+		// 角の格子の高さ（端数の位置は双一次）
+		const hAt = (x: number, y: number): number => {
+			x = Math.min(W, Math.max(0, x)); y = Math.min(W, Math.max(0, y));
+			const xi = Math.min(W - 1, Math.floor(x)), yi = Math.min(W - 1, Math.floor(y)), fx = x - xi, fy = y - yi, r = yi * G + xi;
+			return (g.h[r] * (1 - fx) + g.h[r + 1] * fx) * (1 - fy) + (g.h[r + G] * (1 - fx) + g.h[r + G + 1] * fx) * fy;
+		};
+		// 勾配（東・北 m/m）：格子の中央差分（歩幅 st 画素）を、格子 → 地面（m）の写像の逆で直す（面の格子は経緯度に対して斜め・極の面では回る）。ll＝その点の経緯度（at2 済み）
+		const gradAt = (gx: number, gy: number, st: number, out: number[]): void => {
+			const xa = Math.max(0, gx - st), xb = Math.min(W, gx + st), ya = Math.max(0, gy - st), yb = Math.min(W, gy + st), cl = Math.max(1e-6, Math.cos(ll[1] * D2R));
+			at2(xa, gy, q); const ex0 = wrap180(q[0] - ll[0]) * cl, ny0 = q[1] - ll[1];
+			at2(xb, gy, q); const ex = (wrap180(q[0] - ll[0]) * cl - ex0) * M_DEG, nx = (q[1] - ll[1] - ny0) * M_DEG;
+			at2(gx, ya, q); const ey0 = wrap180(q[0] - ll[0]) * cl, ny1 = q[1] - ll[1];
+			at2(gx, yb, q); const ey = (wrap180(q[0] - ll[0]) * cl - ey0) * M_DEG, ny = (q[1] - ll[1] - ny1) * M_DEG;
+			const hx = hAt(xb, gy) - hAt(xa, gy), hy = hAt(gx, yb) - hAt(gx, ya), det = ex * ny - ey * nx;
+			if (Math.abs(det) > 1e-9) { out[0] = (hx * ny - hy * nx) / det; out[1] = (hy * ex - hx * ey) / det; } else { out[0] = 0; out[1] = 0; }
+		};
 		let hMin = Infinity, hMax = -Infinity;
 		for (let v = 0; v < m.nVert; v++) {
 			const gx = m.xy[2 * v], gy = m.xy[2 * v + 1], h = g.h[gy * G + gx];
 			at2(gx, gy, ll);
 			pos[3 * v] = wrap180(ll[0] - org[0]); pos[3 * v + 1] = ll[1] - org[1]; pos[3 * v + 2] = h;
+			uv[2 * v] = (gx - x0) / size; uv[2 * v + 1] = (gy - y0) / size;
 			if (h < hMin) hMin = h; if (h > hMax) hMax = h;
-			// 勾配（東・北 m/m）：格子の中央差分を、格子 → 地面（m）の写像の逆で直す（面の格子は経緯度に対して斜め・極の面では回る）
-			const xa = Math.max(0, gx - 1), xb = Math.min(W, gx + 1), ya = Math.max(0, gy - 1), yb = Math.min(W, gy + 1), cl = Math.max(1e-6, Math.cos(ll[1] * D2R));
-			at2(xa, gy, q); const ex0 = wrap180(q[0] - ll[0]) * cl, ny0 = q[1] - ll[1];
-			at2(xb, gy, q); const ex = (wrap180(q[0] - ll[0]) * cl - ex0) * M_DEG, nx = (q[1] - ll[1] - ny0) * M_DEG;
-			at2(gx, ya, q); const ey0 = wrap180(q[0] - ll[0]) * cl, ny1 = q[1] - ll[1];
-			at2(gx, yb, q); const ey = (wrap180(q[0] - ll[0]) * cl - ey0) * M_DEG, ny = (q[1] - ll[1] - ny1) * M_DEG;
-			const hx = g.h[gy * G + xb] - g.h[gy * G + xa], hy = g.h[yb * G + gx] - g.h[ya * G + gx], det = ex * ny - ey * nx;
-			if (Math.abs(det) > 1e-9) { grad[2 * v] = (hx * ny - hy * nx) / det; grad[2 * v + 1] = (hy * ex - hx * ey) / det; }
+			gradAt(gx, gy, 1, gr); grad[2 * v] = gr[0]; grad[2 * v + 1] = gr[1];
 		}
-		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], pos, grad, skirt: m.skirt, idx: m.tri, nTri: m.nTri - m.nSkirtTri, nSkirtTri: m.nSkirtTri, hMin, hMax, maxError };
+		// 色と陰影の絵（rgba16float・(S+1)² の角）：r＝標高 m・g, b＝勾配（東・北）。三角形が粗い引いた視点でも、海岸と陰影は画素ごとにこの絵から引く（描く側の地面の FS）
+		// 角ごとの経緯度と高さを 1 度だけ求め、勾配は隣の角との中央差分（縁は片側）＝経緯度の計算は角の数だけ
+		const S = Math.max(1, Math.min(o.texSize ?? 128, size)), N1 = S + 1, step = size / S, tex = new Float32Array(N1 * N1 * 4), LX = new Float64Array(N1 * N1), LY = new Float64Array(N1 * N1);
+		for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) { const gx = x0 + i * step, gy = y0 + j * step, r = j * N1 + i; at2(gx, gy, ll); LX[r] = ll[0]; LY[r] = ll[1]; tex[r * 4] = hAt(gx, gy); }
+		for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) {
+			const r = j * N1 + i, ia = r - (i > 0 ? 1 : 0), ib = r + (i < S ? 1 : 0), ja = r - (j > 0 ? N1 : 0), jb = r + (j < S ? N1 : 0), cl = Math.max(1e-6, Math.cos(LY[r] * D2R));
+			const ex = wrap180(LX[ib] - LX[ia]) * cl * M_DEG, nx = (LY[ib] - LY[ia]) * M_DEG, ey = wrap180(LX[jb] - LX[ja]) * cl * M_DEG, ny = (LY[jb] - LY[ja]) * M_DEG;
+			const hx = tex[ib * 4] - tex[ia * 4], hy = tex[jb * 4] - tex[ja * 4], det = ex * ny - ey * nx;
+			if (Math.abs(det) > 1e-9) { tex[r * 4 + 1] = (hx * ny - hy * nx) / det; tex[r * 4 + 2] = (hy * ex - hx * ey) / det; }
+		}
+		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], pos, grad, uv, skirt: m.skirt, idx: m.tri, nTri: m.nTri - m.nSkirtTri, nSkirtTri: m.nSkirtTri, hMin, hMax, maxError, tex: f32ToF16(tex), texN: N1 };
 	}
 	return {
 		index: async () => (await load()).index, tile, tileSync, finestOrder, sample, height, heightSync, mercatorTile, mesh, surfaceHeight, surfaceHeights, patch,

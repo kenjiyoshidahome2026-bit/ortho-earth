@@ -45,7 +45,7 @@ export function serveHpxGround(post: (m: HpxGroundResponse, transfer: ArrayBuffe
 		}
 		dem.patch(m.order, m.npix, m.maxError, { maxOrder: m.maxOrder ?? null, ...(m.skirt === false ? { skirt: false } : {}) }).then(p => {
 			if (!p) { post({ id, ok: true, patch: null }, []); return; }
-			post({ id, ok: true, patch: p }, [p.pos.buffer as ArrayBuffer, p.grad.buffer as ArrayBuffer, p.skirt.buffer as ArrayBuffer, p.idx.buffer as ArrayBuffer]);
+			post({ id, ok: true, patch: p }, [p.pos.buffer, p.grad.buffer, p.uv?.buffer, p.skirt.buffer, p.idx.buffer, p.tex?.buffer].filter((b): b is ArrayBuffer => b instanceof ArrayBuffer));
 		}, fail);
 	};
 }
