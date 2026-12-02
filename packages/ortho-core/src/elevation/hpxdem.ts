@@ -61,6 +61,9 @@ export interface HpxDem {
 	 *  建物・3D モデル（PLATEAU など）を地面に乗せる時の高さ。order＝乗る地面のタイルの段（既定＝束の最も細かい段）・maxOrder＝これより細かい標高は使わない。無い＝NaN */
 	surfaceHeight(lon: number, lat: number, maxError: number, opts?: { order?: number | null; maxOrder?: number | null }): Promise<number>;
 	/** 番地 (order, npix) の地面の 1 枚（RTIN・スカート付き）＝ベクタのタイルと同じ番地・同じ原点。束に無い番地（束より細かい段・省かれたタイル）は、在る祖先の一部を切り出す。標高が無い＝null */
+	/** 番地 (order, npix) のタイルに乗る点の束の、描かれる地面の上の高さ（m）＝そのタイルの patch の三角形と同じ値。標高の無い番地は null。
+	 *  ベクタのタイルを作る時に、線の端点・建物の基準点へ高さを焼くための口（地面は 1 度だけ引く・タイルの外の点は縁へ寄せる） */
+	surfaceHeights(order: number, npix: number, lons: ArrayLike<number>, lats: ArrayLike<number>, maxError: number, opts?: { maxOrder?: number | null }): Promise<Float32Array | null>;
 	patch(order: number, npix: number, maxError: number, opts?: { maxOrder?: number | null; skirt?: boolean }): Promise<HpxGroundPatch | null>;
 	stats(): HpxDemStats; clear(): void;
 }
@@ -319,6 +322,20 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		const c = cellOf(at.k, at.anc), px = pointXY(lon, lat, W * 2 ** at.k);
 		return rtinHeightAt(at.g.h, at.g.err, W + 1, maxError, px[0] - c.ix * W, px[1] - c.iy * W, at.win ? at.win.size : Infinity);
 	}
+	// 番地 (order, npix) のタイルに乗る点の束の高さ＝ベクタのタイル 1 枚の線の端点・建物の基準点を、そのタイルの地面（patch と同じ三角形）へ焼く口。
+	// 地面は 1 度だけ引く。タイルの外へ少しはみ出た点（切り代）は、タイルの縁へ寄せて引く＝隣のタイルの地面と縁で同じ値。
+	async function surfaceHeights(order: number, npix: number, lons: ArrayLike<number>, lats: ArrayLike<number>, maxError: number, o: { maxOrder?: number | null } = {}): Promise<Float32Array | null> {
+		const at = await groundOf(order, npix, o.maxOrder ?? null);
+		if (!at) return null;
+		const c = cellOf(at.k, at.anc), n = Math.min(lons.length, lats.length), out = new Float32Array(n), side = W * 2 ** at.k;
+		const x0 = at.win ? at.win.x0 : 0, y0 = at.win ? at.win.y0 : 0, size = at.win ? at.win.size : W, max = at.win ? at.win.size : Infinity;
+		for (let i = 0; i < n; i++) {
+			const px = pointXY(lons[i], lats[i], side);
+			const x = Math.min(x0 + size, Math.max(x0, px[0] - c.ix * W)), y = Math.min(y0 + size, Math.max(y0, px[1] - c.iy * W));
+			out[i] = rtinHeightAt(at.g.h, at.g.err, W + 1, maxError, x, y, max);
+		}
+		return out;
+	}
 	async function patch(order: number, npix: number, maxError: number, o: { maxOrder?: number | null; skirt?: boolean } = {}): Promise<HpxGroundPatch | null> {
 		const at = await groundOf(order, npix, o.maxOrder ?? null);
 		if (!at) return null;
@@ -344,7 +361,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], pos, grad, skirt: m.skirt, idx: m.tri, nTri: m.nTri - m.nSkirtTri, nSkirtTri: m.nSkirtTri, hMin, hMax, maxError };
 	}
 	return {
-		index: async () => (await load()).index, tile, tileSync, finestOrder, sample, height, heightSync, mercatorTile, mesh, surfaceHeight, patch,
+		index: async () => (await load()).index, tile, tileSync, finestOrder, sample, height, heightSync, mercatorTile, mesh, surfaceHeight, surfaceHeights, patch,
 		stats: () => ({ tiles: done.size, fetched, missing, failed, bytesIn, cacheBytes }),
 		clear() { pend.clear(); done.clear(); grounds.clear(); cacheBytes = 0; },
 	};
