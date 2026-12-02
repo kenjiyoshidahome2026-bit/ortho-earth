@@ -17,7 +17,7 @@ import { hpxCornerGrid, createRtin, rtinErrors, rtinMesh, rtinSkirt, rtinHeightA
 import type { HpxEdges, Rtin, RtinMesh, RtinWindow } from "./hpxrtin.ts";
 
 /** 目録（index.json）のうち読む分 */
-export interface HpxDemIndex { minOrder: number; maxOrder: number; width: number; attribution: string | null; made: string | null; source: string | null; fine: { minOrder: number; unit: number } | null; faces: { face: number; file: string; bytes: number }[]; bytes: number }
+export interface HpxDemIndex { minOrder: number; maxOrder: number; /** 親との差の起点の段（これ以下の段は予測なし＝高さそのもの・見渡し用の Norder 0・1 を足した束は 2）。目録に無ければ minOrder */ rootOrder: number; width: number; attribution: string | null; made: string | null; source: string | null; fine: { minOrder: number; unit: number } | null; faces: { face: number; file: string; bytes: number }[]; bytes: number }
 /** 生のタイル（deflate-raw 済みの hpxd）を取る口。束に無い＝null。届かない＝reject */
 export type HpxDemRawFetcher = (order: number, npix: number, signal?: AbortSignal | null) => Promise<Uint8Array | null>;
 export interface HpxDemOptions {
@@ -77,7 +77,8 @@ export function checkHpxDemIndex(j: unknown): HpxDemIndex {
 	const W = i.width;
 	if (!Number.isInteger(W) || W! < 2 || (W! & (W! - 1)) !== 0) throw new Error("hpx-dem: tile width must be a power of two");
 	for (const f of i.faces) if (!Number.isInteger(f?.face) || f.face < 0 || f.face > 11 || !/^[\w.-]+\.pmtiles$/.test(f.file ?? "")) throw new Error("hpx-dem: bad face entry in index.json");
-	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, width: W!, attribution: typeof i.attribution === "string" ? i.attribution : null, made: i.made ?? null, source: i.source ?? null,
+	const ro = (i as { rootOrder?: unknown }).rootOrder, rootOrder = Number.isInteger(ro) ? Math.max(i.minOrder!, Math.min(i.maxOrder!, ro as number)) : i.minOrder!;
+	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, rootOrder, width: W!, attribution: typeof i.attribution === "string" ? i.attribution : null, made: i.made ?? null, source: i.source ?? null,
 		fine: i.fine && Number.isInteger(i.fine.minOrder) ? { minOrder: i.fine.minOrder!, unit: i.fine.unit ?? 1 } : null, faces: i.faces.map(f => ({ face: f.face, file: f.file, bytes: f.bytes ?? 0 })), bytes: i.bytes ?? i.faces.reduce((s, f) => s + (f.bytes ?? 0), 0) };
 }
 /** メルカトルの z（512 px のタイル）に見合う Norder の目安：Norder k ≒ z − 2.6（赤道・docs/design/healpix.md §1）。1 点の標高の zHint から段を決めるのに使う */
@@ -160,7 +161,8 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			bytesIn += bytes.length;
 			const b = await inflateRaw(bytes);
 			if (hpxDemDiffWidth(b) !== W) throw new Error(`hpx-dem: Norder${order}/Npix${npix} is ${hpxDemDiffWidth(b)} px wide (${W} expected)`);
-			const r = decodeHpxDemDiff(b, parent ? hpxUpsampleQuadrant(rawOf(parent), npix & 3, W, hpxDemDiffDiv(b)) : null);
+			// 起点（rootOrder）以下の段は予測なし＝高さそのもの（見渡し用の Norder 0・1 と起点）。親を予測に使うのは起点より細かい段だけ（2026-12-02・起点を見ずに Norder 0 から差を足して標高が 2〜3 倍になっていた）
+			const r = decodeHpxDemDiff(b, parent && order > (index.rootOrder ?? index.minOrder) ? hpxUpsampleQuadrant(rawOf(parent), npix & 3, W, hpxDemDiffDiv(b)) : null);
 			return { order, npix, stored: true, raw: r, full: undefined, parent, size: r.byteLength + 64 };
 		})();
 		pend.set(id, p);
