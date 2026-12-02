@@ -14,7 +14,7 @@ URL parameters:
 
 - `?tiles=<url>` points at another EqualTiles directory (https, or http on localhost / the same origin). It must hold `index.json` next to the face archives.
 - `?demtiles=<url>` points at another EqualTiles elevation directory. `?gel=1` goes back to GEL (`?gel=<url>` for another GEL archive).
-- `?hypso=<0..1>` sets the opacity of the hypsometric tint drawn from EqualTiles elevation (`0` turns it off).
+- `?hypso=<0..1>` sets the opacity of the hypsometric tint drawn from EqualTiles elevation (`0` turns it off). The tint is shown up to z12 only, because it is drawn above roads and buildings.
 - `?shade=<0..1>`, `?dpr=<n>`, `?status=0`, `?gl2=1`, `?debug=1` work as in unmap.
 
 How it draws:

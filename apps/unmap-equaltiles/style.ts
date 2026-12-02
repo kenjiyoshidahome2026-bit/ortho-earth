@@ -15,6 +15,9 @@ export const SHADE_COLORS = { shadow: "rgba(74,66,56,0.7)", highlight: "rgba(255
 /** 段彩（color-relief 層）：EqualTiles の標高（HEALPix）から標高の段で陸を淡く塗る（2026-12-02・本人「ハイプソを HEALPix から作りましょう」）。
  *  海（標高 0 以下）は透明＝水の色と海岸線は OSM のまま。色は陸 #f2efe8 と緑の面に馴染む淡い色域。HYPSO＝層の不透明度（?hypso=0..1・0 で出さない） */
 export const HYPSO = 0.55;
+/** 段彩を出す最後の z。段彩は画像タイル層で地図の中身（道・建物）の上に重なる＝寄った所では建物や道を覆う（杉並の z16 で建物が見えなかった・2026-12-02）。
+ *  段彩は引いた視点の物＝細い道（z13.5）と建物（z14.8）より前に退く */
+export const HYPSO_MAXZOOM = 12;
 export const HYPSO_COLOR: unknown[] = ["interpolate", ["linear"], ["elevation"],
 	0, "rgba(0,0,0,0)", 0.5, "#cfe2bd", 150, "#dfe6c0", 400, "#ebe5bd", 800, "#e8d6ae",
 	1500, "#dcc29f", 2500, "#cdb39c", 3500, "#d6ccc4", 5000, "#f4f1ee"];
