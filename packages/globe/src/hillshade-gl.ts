@@ -69,7 +69,13 @@ void main() {
 	o = oa > 1e-6 ? vec4(o4.rgb / oa, oa) : vec4(0.0);   // 事前乗算を戻す（RGBA8 へ書く＝0..1 に詰まる）
 }`;
 
-export interface ShadeGL { shade(inp: ShadeInput): Uint8ClampedArray<ArrayBuffer> | null; close(): void }
+export interface ShadeGL {
+	/** 同期で読む（検定 t-hillshade-gl 用）＝readPixels が GPU の完了を待つ */
+	shade(inp: ShadeInput): Uint8ClampedArray<ArrayBuffer> | null;
+	/** 待たずに読む（地図の経路）＝readPixels を PIXEL_PACK_BUFFER へ出して fence を置き、GPU が終えてから写す。main を GPU 待ちで止めない・getError も呼ばない（2026-12-02） */
+	shadeAsync(inp: ShadeInput): Promise<Uint8ClampedArray<ArrayBuffer> | null>;
+	close(): void;
+}
 
 // 1 つの WebGL2 の器（OffscreenCanvas・1×1・描き先は n×n の RGBA8 の framebuffer）。作れなければ null
 export function createShadeGL(): ShadeGL | null {
@@ -89,10 +95,10 @@ export function createShadeGL(): ShadeGL | null {
 	let size = 0, pad = new Float32Array(0);
 	const vec4s = (cs: number[][]) => { const a = new Float32Array(MAX_L * 4); cs.slice(0, MAX_L).forEach((c, i) => a.set(pm(c), i * 4)); return a; };
 	const floats = (v: number[]) => { const a = new Float32Array(MAX_L); a.set(v.slice(0, MAX_L)); return a; };
-	return {
-		shade(inp) {
+	// 描くまで（読みは呼び手）。描けなければ 0、描けたら n
+	const draw = (inp: ShadeInput): number => {
 			const g = gl!;
-			if (g.isContextLost()) return null;
+			if (g.isContextLost()) return 0;
 			const { n, z, lat0, lat1, p } = inp;
 			// shadeTile と同じ定数（JS の f64 で計算して f32 の uniform へ）
 			const ef = z < 2 ? 0.4 : z < 4.5 ? 0.35 : 0.3, ex = z < 15 ? (z - 15) * ef : 0, k0 = n / Math.pow(2, ex + (28.2562 - z));
@@ -100,7 +106,7 @@ export function createShadeGL(): ShadeGL | null {
 			const shadows = (p.shadows || [p.shadow]) as number[][], highlights = (p.highlights || [p.highlight]) as number[][];
 			const azs = (p.directions || [p.direction] as number[]).map(d => d * Math.PI / 180), alts = (p.altitudes || [45]).map(d => d * Math.PI / 180);
 			const L = Math.max(shadows.length, highlights.length, azs.length, alts.length);
-			if (L > MAX_L || !(method in METHOD_ID)) return null;
+			if (L > MAX_L || !(method in METHOD_ID)) return 0;
 			const base = 1.875 - I * 1.75, pb = Math.pow(base, 0.5 * Math.PI) - 1, k = Math.max(0, Math.min(1, I * 2));
 			// 縁付きの高さ（(n+2)²・heightAt＝shadeTile と同じ隣の読み・NaN は 0）
 			const W = n + 2, at = heightAt(inp);
@@ -112,7 +118,7 @@ export function createShadeGL(): ShadeGL | null {
 				size = n;
 				g.bindTexture(g.TEXTURE_2D, oTex); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA8, n, n, 0, g.RGBA, g.UNSIGNED_BYTE, null);
 				g.bindFramebuffer(g.FRAMEBUFFER, fb); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, oTex, 0);
-				if (g.checkFramebufferStatus(g.FRAMEBUFFER) !== g.FRAMEBUFFER_COMPLETE) { size = 0; return null; }
+				if (g.checkFramebufferStatus(g.FRAMEBUFFER) !== g.FRAMEBUFFER_COMPLETE) { size = 0; return 0; }
 			}
 			g.bindFramebuffer(g.FRAMEBUFFER, fb); g.viewport(0, 0, n, n);
 			g.useProgram(prog); g.bindVertexArray(vao);
@@ -122,12 +128,55 @@ export function createShadeGL(): ShadeGL | null {
 			g.uniform1f(loc.u_k0, k0); g.uniform1f(loc.u_lat0, lat0); g.uniform1f(loc.u_lat1, lat1); g.uniform1f(loc.u_I, I); g.uniform1f(loc.u_base, base); g.uniform1f(loc.u_pb, pb); g.uniform1f(loc.u_k, k);
 			g.uniform4fv(loc.u_A, pm(p.accent)); g.uniform4fv(loc.u_S, vec4s(shadows)); g.uniform4fv(loc.u_H, vec4s(highlights)); g.uniform1fv(loc.u_az, floats(azs)); g.uniform1fv(loc.u_alt, floats(alts));
 			g.drawArrays(g.TRIANGLES, 0, 3);
-			const out = new Uint8ClampedArray(n * n * 4);
 			g.pixelStorei(g.PACK_ALIGNMENT, 1);
+			return n;
+	};
+	// 写し用の PIXEL_PACK_BUFFER は使い回す（大きさごとに数個）。描き先（oTex）は readPixels を出した直後に次の描きへ使ってよい（GL は命令の順に処理する）
+	const pbos: { buf: WebGLBuffer; bytes: number }[] = [];
+	const takePbo = (bytes: number) => { const i = pbos.findIndex(b => b.bytes === bytes); if (i >= 0) return pbos.splice(i, 1)[0]; const g = gl!, buf = g.createBuffer()!; g.bindBuffer(g.PIXEL_PACK_BUFFER, buf); g.bufferData(g.PIXEL_PACK_BUFFER, bytes, g.STREAM_READ); g.bindBuffer(g.PIXEL_PACK_BUFFER, null); return { buf, bytes }; };
+	const givePbo = (b: { buf: WebGLBuffer; bytes: number }) => { if (pbos.length < 8) pbos.push(b); else gl!.deleteBuffer(b.buf); };
+	// fence の済みを待つ（0 秒の照会を 1 ms おきに・最長 2 秒で諦めて同期の読みへ＝絵は欠かさない）
+	const waitFence = (sync: WebGLSync): Promise<boolean> => new Promise(res => {
+		const g = gl!, t0 = performance.now();
+		const poll = () => {
+			if (g.isContextLost()) { res(false); return; }
+			const r = g.clientWaitSync(sync, 0, 0);
+			if (r === g.ALREADY_SIGNALED || r === g.CONDITION_SATISFIED) { res(true); return; }
+			if (r === g.WAIT_FAILED || performance.now() - t0 > 2000) { res(false); return; }
+			setTimeout(poll, 1);
+		};
+		poll();
+	});
+	return {
+		shade(inp) {
+			const g = gl!, n = draw(inp);
+			if (!n) return null;
+			const out = new Uint8ClampedArray(n * n * 4);
 			g.readPixels(0, 0, n, n, g.RGBA, g.UNSIGNED_BYTE, out);
 			g.bindFramebuffer(g.FRAMEBUFFER, null);
 			return g.getError() === g.NO_ERROR ? out : null;
 		},
-		close() { const g = gl!; g.deleteTexture(hTex); g.deleteTexture(oTex); g.deleteFramebuffer(fb); g.deleteVertexArray(vao); g.deleteProgram(prog); g.getExtension("WEBGL_lose_context")?.loseContext(); },
+		async shadeAsync(inp) {
+			const g = gl!, n = draw(inp);
+			if (!n) return null;
+			const bytes = n * n * 4, pbo = takePbo(bytes);
+			g.bindBuffer(g.PIXEL_PACK_BUFFER, pbo.buf);
+			g.readPixels(0, 0, n, n, g.RGBA, g.UNSIGNED_BYTE, 0);
+			g.bindBuffer(g.PIXEL_PACK_BUFFER, null);   // 束縛を残すと次の同期の readPixels が PBO に化ける
+			g.bindFramebuffer(g.FRAMEBUFFER, null);
+			const sync = g.fenceSync(g.SYNC_GPU_COMMANDS_COMPLETE, 0);
+			if (!sync) { givePbo(pbo); return null; }
+			g.flush();
+			await waitFence(sync);
+			g.deleteSync(sync);
+			if (g.isContextLost()) return null;
+			const out = new Uint8ClampedArray(bytes);
+			g.bindBuffer(g.PIXEL_PACK_BUFFER, pbo.buf);
+			g.getBufferSubData(g.PIXEL_PACK_BUFFER, 0, out);   // 済んでいなければ（2 秒超）ここで待つ＝同期の読みと同じ
+			g.bindBuffer(g.PIXEL_PACK_BUFFER, null);
+			givePbo(pbo);
+			return out;
+		},
+		close() { for (const b of pbos) gl!.deleteBuffer(b.buf); pbos.length = 0; const g = gl!; g.deleteTexture(hTex); g.deleteTexture(oTex); g.deleteFramebuffer(fb); g.deleteVertexArray(vao); g.deleteProgram(prog); g.getExtension("WEBGL_lose_context")?.loseContext(); },
 	};
 }
