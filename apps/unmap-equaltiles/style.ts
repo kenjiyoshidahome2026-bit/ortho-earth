@@ -21,6 +21,9 @@ export const HYPSO_MAXZOOM = 12;
 export const HYPSO_COLOR: unknown[] = ["interpolate", ["linear"], ["elevation"],
 	0, "rgba(0,0,0,0)", 0.5, "#cfe2bd", 150, "#dfe6c0", 400, "#ebe5bd", 800, "#e8d6ae",
 	1500, "#dcc29f", 2500, "#cdb39c", 3500, "#d6ccc4", 5000, "#f4f1ee"];
+/** 引いた世界（z5.5 より下）の海の段彩＝深さの段（Kenji 2026-12-03「2<z<6.5 の海の段彩がない」）。海岸は海の色 #b2cad9 のまま、棚・斜面・深海へ淡く深い青へ。字と国境が読める淡さに留める */
+export const SEA_HYPSO_COLOR: unknown[] = ["interpolate", ["linear"], ["elevation"],
+	-8000, "#5f86ad", -6000, "#6c92b7", -4500, "#7a9fc1", -3000, "#8aadca", -1500, "#99b9d1", -200, "#a8c4d6", 0, "#b2cad9"];
 /** 引いた世界（z5.5 より下）の段彩の絵に入れる薄い陰影（0＝無し）。絵は基底 12 面（1 画素 約 13 km）＝山脈の向きが読める程度 */
 export const WORLD_SHADE = 0.6;
 /** 引いた地球の写実の色（海＝深さの青・氷床＝白・陸＝気候と標高）：z2 より引くと写実だけ・z3 より寄せると地図の色だけ（その間でなめらかに移る）。Kenji 2026-12-03「z＜2 はこの絵に」 */

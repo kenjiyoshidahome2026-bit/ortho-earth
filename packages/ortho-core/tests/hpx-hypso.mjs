@@ -109,4 +109,12 @@ const opt = { ramp, land: [1, 1, 1], sea: [0, 0, 1], opacity: 0.5 };
 	const t = W.TERRAIN_WGSL, g = W.GLOBE_WGSL ?? "";
 	ok(t.includes("let u2 = uv + vec2f(0.0, 0.5); c = mix(c, mix(textureSampleLevel(climTex, climSamp, u2, l0)") && g.includes("let u2 = uv + vec2f(0.0, 0.5); c = mix(c, mix(textureSampleLevel(gClimTex, gSamp, u2, l0)"), "シェーダ：写実の段（下半分）を WP.hpxLow.w の割合で混ぜる");
 }
+// 海の段彩（seaRamp）：標高 0 未満は深さの段・0 と無効な値は海の色・陸は変わらない
+{
+	const ramp = { elev: [0, 1000], rgba: [0, 0, 0, 0, 1, 0, 0, 1], n: 2 }, seaRamp = { elev: [-4000, 0], rgba: [0, 0, 0.5, 1, 0.5, 0.5, 1, 1], n: 2 };
+	const o = { ramp, land: [1, 1, 1], sea: [0.5, 0.5, 1] }, h = Float32Array.from([-4000, -2000, 0, NaN, 500, -9000, -1, 1, 0]);
+	const a = H.hpxHypsoFace(h, 3, o), b = H.hpxHypsoFace(h, 3, { ...o, seaRamp }), px = (im, i) => [im[i * 4], im[i * 4 + 1], im[i * 4 + 2]].join();
+	ok(px(b, 0) === "0,0,128" && px(b, 5) === "0,0,128" && px(b, 1) === "64,64,191", `海の段彩：深さで色が変わる（−4000 m ${px(b, 0)}・−2000 m ${px(b, 1)}）`);
+	ok(px(b, 2) === px(a, 2) && px(b, 3) === px(a, 3) && px(b, 4) === px(a, 4) && px(a, 0) === "128,128,255", "海の段彩：標高 0・無効な値・陸は段なしと同じ（段なしの海は 1 色）");
+}
 process.exit(fails ? 1 : 0);
