@@ -19,6 +19,10 @@
 //     （2026-12-02・本人「日本は N9 以下も地理院の 10 m 標高から作り直して N10 を足し、高さの刻みを 0.25 m 以下に」）。
 //     Norder 10 は日本（地理院 DEM10B・0.1 m）にしか無い＝世界の他の所は 1 バイトも変わらない。tol 0＝0.25 m 刻みでそのまま（丸めの誤差 ±0.125 m）。
 //     それより粗い段は今まで通り整数 m・誤差 ±tol（原版が 0.1 m の値を持っていても 1 m に丸める）。細かいタイルは平らでも省かない。
+//   --overview-min=0：原版の minOrder より粗い段（Norder 0・1）を「見渡し用」に足す（2026-12-02・本人「Norder0/1も作ったほうがいいのでは？」）。
+//     原版の minOrder の段（陸＋海で埋めた物）を 2×2 平均で上げ、高さそのもの（予測なし・誤差 ±tol）で持つ。親との差の起点は原版の minOrder のまま
+//     （目録の rootOrder）＝他のタイルは 1 バイトも変わらない。済んだ出力に同じコマンドで足せる（済んだ枝は飛ばす・上の段と見渡し用だけ作り直す）。
+//     読む側：Norder ≤ rootOrder のタイルは予測なし（高さそのもの）で復号する。
 //   --check=N：書いた後、無作為に N 枚を読み戻して、原版との差が tol 以内かを確かめる（既定 200）。
 import fs from "node:fs";
 import os from "node:os";
@@ -29,7 +33,7 @@ import { Worker, isMainThread, parentPort, workerData, threadId } from "node:wor
 import sharp from "sharp";
 import { decode as decodeAltpbf } from "altpbf";
 import { hpxPath } from "../src/healpix.ts";
-import { decodeMapboxRGBA } from "../src/elevation/healpixdem.ts";
+import { decodeMapboxRGBA, hpxParentDem } from "../src/elevation/healpixdem.ts";
 import { hpxUpsampleQuadrant, encodeHpxDemDiff, decodeHpxDemDiff, hpxDemDiffDiv } from "../src/elevation/healpixdemdiff.ts";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -38,7 +42,7 @@ const CFG = isMainThread ? {
 	in: path.resolve(ROOT, opt("in", "bake-out/hpx/dem")), out: path.resolve(ROOT, opt("out", "bake-out/hpx/dem-d1")), tol: +opt("tol", 1),
 	jobs: +opt("jobs", Math.max(1, os.availableParallelism() - 2)), check: +opt("check", 200), zeroNodata: process.argv.includes("--zero-nodata"),
 	sea: opt("sea", null) && path.resolve(ROOT, opt("sea")), seaMax: +opt("sea-max", 5),
-	skipFlat: process.argv.includes("--skip-flat"), skipMin: +opt("skip-min", 6), fineOrder: opt("fine-order", null) === null ? null : +opt("fine-order"), fineUnit: +opt("fine-unit", 0.25), fineTol: +opt("fine-tol", 0),
+	skipFlat: process.argv.includes("--skip-flat"), skipMin: +opt("skip-min", 6), overviewMin: opt("overview-min", null) === null ? null : +opt("overview-min"), fineOrder: opt("fine-order", null) === null ? null : +opt("fine-order"), fineUnit: +opt("fine-unit", 0.25), fineTol: +opt("fine-tol", 0),
 	attribution: opt("attribution-file", null) ? fs.readFileSync(path.resolve(ROOT, opt("attribution-file")), "utf8").trim() : opt("attribution", null),
 } : workerData.cfg;
 const IDX = JSON.parse(fs.readFileSync(path.join(CFG.in, "index.json"), "utf8"));
@@ -46,6 +50,8 @@ const W = IDX.width, MIN = IDX.minOrder, MAX = IDX.maxOrder;
 if (IDX.format !== "webp" || IDX.encoding !== "mapbox") throw new Error(`${CFG.in}: 原版（format webp・encoding mapbox）ではない`);
 /** 細かい刻み（版 2）で書く段の下限（null＝使わない）と、高さの単位 1/FINE_DIV m */
 const FINE = CFG.fineOrder !== null, FINE_DIV = Math.round(1 / CFG.fineUnit);
+const OV = CFG.overviewMin === null ? MIN : CFG.overviewMin;   // 目録の minOrder（見渡し用の段を含む）。MIN＝親との差の起点（rootOrder）
+if (!(Number.isInteger(OV) && OV >= 0 && OV <= MIN)) throw new Error(`--overview-min は 0〜${MIN} の整数`);
 if (FINE && !(Number.isInteger(CFG.fineOrder) && FINE_DIV >= 2 && FINE_DIV <= 255 && Math.abs(FINE_DIV * CFG.fineUnit - 1) < 1e-9 && Number.isInteger(CFG.fineTol) && CFG.fineTol >= 0 && CFG.fineTol <= 255))
 	throw new Error("--fine-order は整数・--fine-unit は 1/整数 m（0.5・0.25・0.1 など）・--fine-tol は 0〜255 の整数");
 
@@ -147,6 +153,19 @@ if (!isMainThread) {
 	}
 	const faces = 12 * 4 ** MIN;
 	for (let n = 0; n < faces; n++) await walk(MIN, n, null);
+	// 見渡し用の段（OV..MIN−1）：起点の段の高さ（陸＋海）を 2×2 平均で上げ、予測なしで書く
+	let ov = 0;
+	if (OV < MIN) {
+		const up = async (k, n) => {   // 段 k・npix n の高さ（Float32・NaN＝無効）。k＝MIN は原版、それより粗い段は子 4 枚の平均
+			if (k === MIN) return (await readTile(k, n))?.h ?? null;
+			const ch = []; for (let i = 0; i < 4; i++) ch.push(await up(k + 1, n * 4 + i));
+			const h = hpxParentDem(ch, W);
+			if (h && k >= OV) { const e = encodeHpxDemDiff(h, null, W, CFG.tol); if (e) { top.push([k, n, writeOut(k, n, e.bytes), 0]); ov++; } }
+			return h;
+		};
+		for (let n = 0; n < 12 * 4 ** OV; n++) await up(OV, n);
+		console.log(`  見渡し用の段 Norder ${OV}..${MIN - 1}：${ov} 枚（高さそのもの・誤差 ±${CFG.tol} m）`);
+	}
 	await Promise.all(jobs);
 	await Promise.all(workers.map(w => w.terminate()));
 	fs.closeSync(doneFd);
@@ -155,6 +174,7 @@ if (!isMainThread) {
 	const orders = {}; let bytes = 0, master = 0; const tiles = [];
 	const cand = IDX.tiles.map(rel => rel.match(/^Norder(\d+)\/Dir\d+\/Npix(\d+)\.webp$/)).filter(Boolean).map(m => [+m[1], +m[2]]);
 	if (CFG.sea) { const seen = new Set(cand.map(([k, n]) => k + "/" + n)); for (let k = MIN; k <= Math.min(CFG.seaMax, MAX); k++) for (let n = 0; n < 12 * 4 ** k; n++) if (!seen.has(k + "/" + n)) cand.push([k, n]); }
+	for (let k = OV; k < MIN; k++) for (let n = 0; n < 12 * 4 ** k; n++) cand.push([k, n]);   // 見渡し用の段（原版には無い＝原版の大きさ 0）
 	cand.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 	for (const [k, n] of cand) {
 		const f = path.join(CFG.out, hpxPath(k, n, "hpxd")), mb = masterSize(k, n), o = (orders[k] ??= { tiles: 0, bytes: 0, master: 0 });
@@ -163,10 +183,10 @@ if (!isMainThread) {
 		const b = fs.statSync(f).size;
 		o.tiles++; o.bytes += b; bytes += b; tiles.push(hpxPath(k, n, "hpxd"));
 	}
-	fs.writeFileSync(path.join(CFG.out, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: `${IDX.source}（親との差・誤差 ±${CFG.tol} m${CFG.zeroNodata ? "・0 m は無し" : ""}）`, zeroNodata: CFG.zeroNodata, skipFlat: CFG.skipFlat ? { minOrder: CFG.skipMin } : null, sea: CFG.sea ? { from: path.basename(CFG.sea), maxOrder: CFG.seaMax } : null, attribution: CFG.attribution ?? IDX.attribution ?? undefined, kind: "raster-dem", format: "hpxd", encoding: FINE ? "hpxd-v2" : "hpxd-v1", width: W, tol: CFG.tol, fine: FINE ? { minOrder: CFG.fineOrder, unit: CFG.fineUnit, div: FINE_DIV, tol: CFG.fineTol } : undefined, minOrder: MIN, maxOrder: MAX, box: IDX.box, from: IDX.from, master: { bytes: master }, orders, bytes, tiles }) + "\n");
+	fs.writeFileSync(path.join(CFG.out, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: `${IDX.source}（親との差・誤差 ±${CFG.tol} m${CFG.zeroNodata ? "・0 m は無し" : ""}）`, zeroNodata: CFG.zeroNodata, skipFlat: CFG.skipFlat ? { minOrder: CFG.skipMin } : null, sea: CFG.sea ? { from: path.basename(CFG.sea), maxOrder: CFG.seaMax } : null, attribution: CFG.attribution ?? IDX.attribution ?? undefined, kind: "raster-dem", format: "hpxd", encoding: FINE ? "hpxd-v2" : "hpxd-v1", width: W, tol: CFG.tol, fine: FINE ? { minOrder: CFG.fineOrder, unit: CFG.fineUnit, div: FINE_DIV, tol: CFG.fineTol } : undefined, minOrder: OV, rootOrder: MIN, maxOrder: MAX, box: IDX.box, from: IDX.from, master: { bytes: master }, orders, bytes, tiles }) + "\n");
 	if (CFG.skipFlat) console.log(`  平らで省いたタイル：${skipped} 枚（今回走った枝の分）`);
 	console.log(`[hpx-demdiff] ${tiles.length} 枚・${(bytes / 1e9).toFixed(2)} GB（原版 ${(master / 1e9).toFixed(2)} GB の ${(bytes / master).toFixed(3)} 倍）・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
-	for (const k of Object.keys(orders).sort((a, b) => a - b)) console.log(`  Norder ${k}：${orders[k].tiles} 枚・${(orders[k].bytes / 1e6).toFixed(1)} MB（原版の ${(orders[k].bytes / orders[k].master).toFixed(3)} 倍）`);
+	for (const k of Object.keys(orders).sort((a, b) => a - b)) console.log(`  Norder ${k}：${orders[k].tiles} 枚・${(orders[k].bytes / 1e6).toFixed(1)} MB${orders[k].master ? `（原版の ${(orders[k].bytes / orders[k].master).toFixed(3)} 倍）` : "（見渡し用）"}`);
 
 	// 読み戻し：無作為に選んだタイルを、親から順に復号して原版と比べる
 	if (CFG.check > 0 && tiles.length) {
