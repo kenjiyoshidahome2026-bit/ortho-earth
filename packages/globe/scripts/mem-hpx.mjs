@@ -105,6 +105,11 @@ const sample = async (name, shot = true) => {
 console.log(`### ${out.split("/").pop()}（${R.cpu}・${R.ramGB} GB・${R.view}）`);
 await page.goto(`${pageUrl}#15/35.681/139.767/60t`, { waitUntil: "load", timeout: 180000 });
 await settle(90000); await sample("open-tokyo");
+if (process.env.LADDER === "1") {
+	// 梯子＝東京から 1 段ずつ引いて、どの z で何が増えるかを見る（巡らない）。worker の名前も並べる
+	for (const z of [12, 9, 7.5, 6.6, 6, 5, 3]) { await go(`#${z}/35.681/139.767/0t`); await settle(); const S = await sample(`z${z}`, false); console.log("      worker: " + S.heap.workers.map(w => `${w.name} ${w.js}+${w.buf}`).join("｜")); }
+	await go("#15/35.681/139.767/60t"); await settle(60000); await sample("back-tokyo");
+} else {
 for (let i = 1; i <= 10; i++) { await go(`#15/${(35.681 + 0.012 * i).toFixed(4)}/139.767/60t`); await page.waitForTimeout(300); }
 await settle(60000); await sample("pan-north");
 for (let i = 0; i < TOUR.length; i++) {
@@ -116,7 +121,9 @@ for (let i = 0; i < TOUR.length; i++) {
 await go("#6/36/138/0t"); await settle(); await sample("japan-z6");
 await go("#2/20/140/0t"); await settle(); await sample("world-z2");
 await go("#15/35.681/139.767/60t"); await settle(60000); await sample("back-tokyo");
+}
 await page.waitForTimeout(60000); const last = await sample("rest-60s", false);
+if (process.env.GPUMEM === "1") console.log("perf.gpu: " + JSON.stringify(await page.evaluate(() => { try { return window.__perf?.().gpu ?? null; } catch { return null; } })));
 if (process.env.SNAP === "1") {
 	const SN = +(process.env.SNAP_N || 4), list = [null, ...last.heap.workers.slice(0, SN).map(w => w.path)];
 	for (const pth of list) {
