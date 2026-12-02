@@ -30,7 +30,18 @@ let fails = 0; const ok = (c, m) => { if (!c) { console.error("✗", m); fails++
 	const zp = 4, P = hpxTileGeo(zp, 0 * 16 + 15, 15), poles = [];
 	for (let k = 0; k < P.pos.length / 2; k++) if (Math.abs(P.nw[1] + P.pos[k * 2 + 1] - 90) < 1e-6) poles.push(P.nw[0] + P.pos[k * 2]);
 	const used = new Set(P.idx), usedPoles = [...used].filter(k => Math.abs(P.nw[1] + P.pos[k * 2 + 1] - 90) < 1e-6).map(k => P.nw[0] + P.pos[k * 2]).sort((a, b) => a - b);
-	ok(P.bounds[3] === 90 && Math.abs(P.bounds[2] - P.bounds[0] - 90) < 1e-6 && usedPoles.length === 2 && Math.abs(usedPoles[1] - usedPoles[0] - 90) < 1e-6 && P.idx.length === (P.n * P.n - 1) * 6 + 9, `北極の隅の 1 枚：極の頂点は 2 つ（経度 ${usedPoles.map(v => v.toFixed(0))}）・外接は 90° まで`);
+	// 極の隅の 1 枚＝極から放射の格子：極の頂点は経線ごと（経緯度の平面では極は線）・経度 90° を等間隔に覆う・uv は極の隅 (1, 1)
+	let even = true; for (let k = 1; k < usedPoles.length; k++) if (Math.abs(usedPoles[k] - usedPoles[k - 1] - 90 / (usedPoles.length - 1)) > 1e-4) even = false;
+	const poleUV = [...used].filter(k => Math.abs(P.nw[1] + P.pos[k * 2 + 1] - 90) < 1e-6).every(k => P.uv[k * 2] === 1 && P.uv[k * 2 + 1] === 1);
+	ok(P.bounds[3] === 90 && Math.abs(P.bounds[2] - P.bounds[0] - 90) < 1e-6 && usedPoles.length === 65 && even && poleUV && P.idx.length % 2 === 0, `北極の隅の 1 枚：極の頂点は経線ごとに ${usedPoles.length} 個・経度 90° を等間隔・添字は偶数個`);
+	{ // 放射の格子の頂点も実際の位置（極の頂点を除く）
+		let w2 = 0; for (let k = 0; k < P.pos.length / 2; k++) { if (Math.abs(P.nw[1] + P.pos[k * 2 + 1] - 90) < 1e-6) continue; const ll = xyfToLonLat(0, (15 + P.uv[k * 2]) / 16, (15 + P.uv[k * 2 + 1]) / 16); let dl = P.nw[0] + P.pos[k * 2] - ll[0]; dl -= Math.round(dl / 360) * 360; w2 = Math.max(w2, Math.abs(dl) * Math.cos(ll[1] * Math.PI / 180), Math.abs(P.nw[1] + P.pos[k * 2 + 1] - ll[1])); }
+		ok(w2 < 1e-4, `放射の格子の頂点は実際の位置（ずれ ${w2.toExponential(1)}°）`);
+	}
+	{ // 極の隣の 1 枚（経度の幅が広い）＝分割が増える・どの 1 枚も添字は偶数個
+		const Q = hpxTileGeo(6, 0 * 64 + 63, 62), R2 = hpxTileGeo(6, 0 * 64 + 20, 30);
+		ok(Q.n > R2.n && (Q.bounds[2] - Q.bounds[0]) / Q.n <= 1.5 && Q.idx.length % 2 === 0 && R2.idx.length % 2 === 0, `極の隣の 1 枚は経度の幅 ${(Q.bounds[2] - Q.bounds[0]).toFixed(1)}° に合わせて分割 ${Q.n}（普通は ${R2.n}）`);
+	}
 	const S = hpxTileGeo(zp, 8 * 16 + 0, 0);
 	ok(S.bounds[1] === -90 && Math.abs(S.bounds[2] - S.bounds[0] - 90) < 1e-6, "南極の隅の 1 枚：外接は −90° まで");
 	// 経緯度の平面で三角形の面積の和＝極の際まで埋まる（極の升は 経度 90° × 緯度の帯 を覆う）

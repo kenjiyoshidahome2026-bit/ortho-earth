@@ -29,37 +29,50 @@ export interface HpxTileGeo {
 	pos: Float32Array; uv: Float32Array; idx: Uint16Array; n: number;
 }
 
-/** 1 枚の貼り方。頂点は格子 (n+1)²。極に触れる升（極の冠の面の、極の隅の 1 枚）は、極の頂点を両隣の辺の経度に 1 つずつ置く
- *  （経緯度の平面では極は 1 点でなく線＝1 つの頂点だけだと、極の際が三角形 1 枚ぶん欠ける） */
-export function hpxTileGeo(z: number, x: number, y: number, n = hpxSubdivOf(z)): HpxTileGeo | null {
+/** 1 枚の貼り方。地面の窓は経緯度の平面＝三角形の中は経緯度で線形に補間される。極に近い 1 枚は経度の幅が広く、辺が経緯度の平面で大きく曲がるので：
+ *   ・極に触れない 1 枚＝格子 (n+1)²。n は経度の幅に合わせて増やす（1 区間が約 1.5° 以内・上限 64）
+ *   ・極の隅の 1 枚＝極から放射の格子（経線 K 本 × 輪 M 本）。経線は経緯度の平面でまっすぐ・極は経線ごとに頂点を持つ（経緯度の平面では極は 1 点でなく線）＝極の際まで正しく埋まる
+ *  添字の数は偶数に揃える（Uint16 の添字バッファは 4 バイトの倍数で上げる） */
+export function hpxTileGeo(z: number, x: number, y: number, n0 = hpxSubdivOf(z)): HpxTileGeo | null {
 	const t = hpxOfXYZ(z, x, y);
 	if (!t) return null;
-	const N = 2 ** z, V = (n + 1) * (n + 1), lon = new Float64Array(V + 2), lat = new Float64Array(V + 2), uv = new Float32Array((V + 2) * 2), ll = [0, 0];
+	const N = 2 ** z, ll = [0, 0], Wt = 1 / N, x0 = t.ix / N, y0 = t.iy / N;
 	const lon0 = xyfToLonLat(t.face, (t.ix + 0.5) / N, (t.iy + 0.5) / N, ll)[0];
-	let pole = -1;
-	for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
-		const k = j * (n + 1) + i;
-		xyfToLonLat(t.face, (t.ix + i / n) / N, (t.iy + j / n) / N, ll);
-		let lo = ll[0]; while (lo - lon0 > 180) lo -= 360; while (lo - lon0 < -180) lo += 360;
-		if (Math.abs(ll[1]) > 90 - 1e-9) { pole = k; lo = lon0; }
-		lon[k] = lo; lat[k] = ll[1]; uv[k * 2] = i / n; uv[k * 2 + 1] = j / n;
+	const near = (lo: number): number => { while (lo - lon0 > 180) lo -= 360; while (lo - lon0 < -180) lo += 360; return lo; };
+	const north = t.face < 4 && t.ix === N - 1 && t.iy === N - 1, south = t.face >= 8 && t.ix === 0 && t.iy === 0;
+	const lon: number[] = [], lat: number[] = [], uv: number[] = [], idx: number[] = [];
+	let n = n0;
+	if (north || south) {
+		// 極の隅 p から、面の座標で p ＋ t·((1−s)·ax, s·ay)（ax・ay＝タイルの内向き）。s＝一定の線が経線・t の上限＝タイルの辺（Wt ÷ max(s, 1−s)）
+		const K = 64, M = 16, sg = north ? -1 : 1, p = north ? 1 : 0;
+		n = K;
+		for (let i = 0; i <= K; i++) {
+			const s = i / K, tmax = Wt / Math.max(s, 1 - s);
+			for (let m = 0; m <= M; m++) {
+				const tt = m / M * tmax, xf = p + sg * tt * (1 - s), yf = p + sg * tt * s;
+				if (m === 0) xyfToLonLat(t.face, p + sg * tmax * 0.5 * (1 - s), p + sg * tmax * 0.5 * s, ll); else xyfToLonLat(t.face, Math.max(0, Math.min(1, xf)), Math.max(0, Math.min(1, yf)), ll);
+				lon.push(near(ll[0])); lat.push(m === 0 ? (north ? 90 : -90) : ll[1]);
+				uv.push(Math.max(0, Math.min(1, (xf - x0) / Wt)), Math.max(0, Math.min(1, (yf - y0) / Wt)));
+			}
+		}
+		for (let i = 0; i < K; i++) for (let m = 0; m < M; m++) { const a = i * (M + 1) + m, b = a + 1, c = a + M + 1, d = c + 1; idx.push(a, b, c, b, d, c); }
+	} else {
+		// 経度の幅（隅と辺の中点）に合わせて分割を増やす
+		let w0 = Infinity, e0 = -Infinity;
+		for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0], [0, 0.5], [1, 0.5], [0.5, 1]]) { const lo = near(xyfToLonLat(t.face, x0 + u * Wt, y0 + v * Wt, ll)[0]); if (lo < w0) w0 = lo; if (lo > e0) e0 = lo; }
+		while (n < 64 && (e0 - w0) / n > 1.5) n *= 2;
+		for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+			xyfToLonLat(t.face, x0 + i / n * Wt, y0 + j / n * Wt, ll);
+			lon.push(near(ll[0])); lat.push(ll[1]); uv.push(i / n, j / n);
+		}
+		for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1; idx.push(a, b, c, b, d, c); }
 	}
-	let nv = V;
-	const idx: number[] = [];
-	for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-		const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1, q = [a, b, c, d], pi = q.indexOf(pole);
-		if (pi < 0) { idx.push(a, b, c, b, d, c); continue; }
-		// 極の隅の升：対角の頂点 C・極の隣 2 つ（A・B）＝極の頂点を A の経度と B の経度に置き、(C, A, 極A)・(C, 極B, B)・(C, 極A, 極B) で埋める
-		const C = q[3 - pi], A = q[pi ^ 1], B = q[pi ^ 2], pA = nv++, pB = nv++;
-		for (const [p, s] of [[pA, A], [pB, B]]) { lon[p] = lon[s]; lat[p] = lat[pole]; uv[p * 2] = uv[pole * 2]; uv[p * 2 + 1] = uv[pole * 2 + 1]; }
-		idx.push(C, A, pA, C, pB, B, C, pA, pB);
-	}
-	let w = Infinity, e = -Infinity, s = Infinity, no = -Infinity;
-	for (let k = 0; k < nv; k++) { if (k === pole) continue; if (lon[k] < w) w = lon[k]; if (lon[k] > e) e = lon[k]; if (lat[k] < s) s = lat[k]; if (lat[k] > no) no = lat[k]; }
-	if (pole >= 0) { lon[pole] = (w + e) / 2; }   // 使わない頂点（三角形は極A・極B を使う）＝外接の中に置く
-	const pos = new Float32Array(nv * 2);
-	for (let k = 0; k < nv; k++) { pos[k * 2] = lon[k] - w; pos[k * 2 + 1] = lat[k] - no; }
-	return { nw: [w, no], bounds: [w, s, e, no], pos, uv: uv.slice(0, nv * 2), idx: Uint16Array.from(idx), n };
+	if (idx.length & 1) idx.push(0, 0, 0);
+	let w = Infinity, e = -Infinity, so = Infinity, no = -Infinity;
+	for (let k = 0; k < lon.length; k++) { if (lon[k] < w) w = lon[k]; if (lon[k] > e) e = lon[k]; if (lat[k] < so) so = lat[k]; if (lat[k] > no) no = lat[k]; }
+	const pos = new Float32Array(lon.length * 2);
+	for (let k = 0; k < lon.length; k++) { pos[k * 2] = lon[k] - w; pos[k * 2 + 1] = lat[k] - no; }
+	return { nw: [w, no], bounds: [w, so, e, no], pos, uv: Float32Array.from(uv), idx: Uint16Array.from(idx), n };
 }
 
 const M_PER_DEG = 6378137 * Math.PI / 180;
