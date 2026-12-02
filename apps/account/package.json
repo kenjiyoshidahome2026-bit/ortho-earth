@@ -9,6 +9,6 @@
 		"deploy": "npm test && wrangler deploy"
 	},
 	"devDependencies": {
-		"wrangler": "^4.152.0"
+		"wrangler": "^4.167.0"
 	}
 }

@@ -30,7 +30,7 @@
 		"test": "node tests/t-utility.mjs && node tests/t-gintView.mjs && node tests/t-geoExec.mjs && node tests/t-wiki.mjs && node tests/t-bigtable.mjs"
 	},
 	"dependencies": {
-		"d3": "^7.9.0",
+		"d3": "^7.9.2",
 		"native-bucket": "*"
 	}
 }
