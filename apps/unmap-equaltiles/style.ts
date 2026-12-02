@@ -12,6 +12,12 @@ export const COLORS = {
 /** 標高の陰影（hillshade 層）の強さと色 */
 export const SHADE = 0.3;
 export const SHADE_COLORS = { shadow: "rgba(74,66,56,0.7)", highlight: "rgba(255,255,255,0.4)", accent: "rgba(58,52,44,0.7)" };
+/** 段彩（color-relief 層）：EqualTiles の標高（HEALPix）から標高の段で陸を淡く塗る（2026-12-02・本人「ハイプソを HEALPix から作りましょう」）。
+ *  海（標高 0 以下）は透明＝水の色と海岸線は OSM のまま。色は陸 #f2efe8 と緑の面に馴染む淡い色域。HYPSO＝層の不透明度（?hypso=0..1・0 で出さない） */
+export const HYPSO = 0.55;
+export const HYPSO_COLOR: unknown[] = ["interpolate", ["linear"], ["elevation"],
+	0, "rgba(0,0,0,0)", 0.5, "#cfe2bd", 150, "#dfe6c0", 400, "#ebe5bd", 800, "#e8d6ae",
+	1500, "#dcc29f", 2500, "#cdb39c", 3500, "#d6ccc4", 5000, "#f4f1ee"];
 /** この z（MapLibre の z）より下はエンジンの標準の地球＝エンジンの世界帯の上限と揃える */
 export const OSM_MINZOOM = 5.5;
 /** この z から建物を出す。建物は Norder 12 だけにあり、道は Norder 11 で出そろう＝これより引いた視点では Norder 12 を読まない（軽い）。

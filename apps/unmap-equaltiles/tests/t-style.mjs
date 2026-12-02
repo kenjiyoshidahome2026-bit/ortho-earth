@@ -1,6 +1,7 @@
 // EqualTiles の style：焼いた層だけを読む・破線なし・下地の style がエンジンの読み替えで落ちない
 import { splitMapLibreStyle, validateMLStyle } from "../../../packages/ortho-core/src/mlstyle.ts";
-import { equalTilesStyle, backdropStyle } from "../style.ts";
+import { equalTilesStyle, backdropStyle, HYPSO, HYPSO_COLOR } from "../style.ts";
+import { reliefRamp, reliefAt } from "../../../packages/globe/src/colorrelief.ts";
 let fail = 0;
 const ok = (name, cond, note = "") => { if (!cond) fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${note ? "  " + note : ""}`); };
 const st = equalTilesStyle(), ids = st.layers.map(L => L.id);
@@ -17,4 +18,9 @@ ok("細い道は z14 のタイル（Norder 11）から・太い道は段を問�
 const bd = backdropStyle(), issues = validateMLStyle(bd);
 ok("下地の style：spec の警告なし", issues.length === 0, issues.map(i => i.message).join("; "));
 ok("下地の style：落ちる層なし", splitMapLibreStyle(bd).skipped.length === 0);
+const R = reliefRamp(HYPSO_COLOR);
+ok("段彩：海（標高 0 以下）は透明", reliefAt(R, 0)[3] === 0 && reliefAt(R, -500)[3] === 0);
+ok("段彩：陸は不透明な色", reliefAt(R, 1)[3] === 1 && reliefAt(R, 3000)[3] === 1 && reliefAt(R, 9000)[3] === 1);
+ok("段彩：段の標高は昇順", R.n === (HYPSO_COLOR.length - 3) / 2 && R.elev.every((h, i) => i === 0 || h > R.elev[i - 1]));
+ok("段彩の不透明度は 0〜1", HYPSO > 0 && HYPSO <= 1);
 process.exit(fail ? 1 : 0);
