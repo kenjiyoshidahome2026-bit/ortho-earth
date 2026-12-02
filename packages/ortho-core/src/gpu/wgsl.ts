@@ -152,10 +152,10 @@ fn gndMix0(col: vec3f, uv0: vec2f, uv1: vec2f, uv2: vec2f, uv3: vec2f, fx: f32) 
 	var c2: vec4f; if (GD0.w2.z < 359.6) { c2 = textureSample(gndTex2, gndSamp, gndUV0(q2.xy, fx, GD0.p.y)); } else { c2 = textureSampleGrad(gndTex2, gndSamp, gndUV0(q2.xy, fx, GD0.p.y), gndGrad(dpdx(uv2)), gndGrad(dpdy(uv2))); }
 	var c3: vec4f; if (GD0.w3.z < 359.6) { c3 = textureSample(gndTex3, gndSamp, gndUV0(q3.xy, fx, GD0.p.y)); } else { c3 = textureSampleGrad(gndTex3, gndSamp, gndUV0(q3.xy, fx, GD0.p.y), gndGrad(dpdx(uv3)), gndGrad(dpdy(uv3))); }
 	// 窓の縁 4% はひとつ外の窓へクロスフェード＝解像度の段差を溶かす（gl/glsl.js gndMix と同式）。1 周以上の窓の東西の縁は地面の縁ではない＝溶かさない
-	let w0 = gndEdge1(q0);
-	let w1 = select(0.0, gndEdge1(q1), GD0.p.x > 1.5);
-	let w2 = select(0.0, gndEdge1(q2), GD0.p.x > 2.5);
-	let w3 = select(0.0, gndEdge1(q3), GD0.p.x > 3.5);
+	let w0 = gndEdge1(q0, GD0.w0);
+	let w1 = select(0.0, gndEdge1(q1, GD0.w1), GD0.p.x > 1.5);
+	let w2 = select(0.0, gndEdge1(q2, GD0.w2), GD0.p.x > 2.5);
+	let w3 = select(0.0, gndEdge1(q3, GD0.w3), GD0.p.x > 3.5);
 	let c = mix(mix(mix(mix(vec4f(0.0), c3, w3), c2, w2), c1, w1), c0, w0);
 	return col * (1.0 - c.a) + c.rgb;   // 前乗算＝over 合成
 }
@@ -169,9 +169,12 @@ fn gndFold(uv: vec2f, w: vec4f) -> vec3f {
 // 1 周以上の窓の標本化の勾配：畳む前の uv の微分を使う（畳みの継ぎ目で跳ばない）。極の近くでは経度が画面の上で速く回り、u の微分だけが大きくなる
 // ＝そのままだと粗いミップが選ばれ、極点のまわりが画面の上で決まった大きさに丸くにじむ（実機）。u の微分を v の微分の 8 倍（異方性の上限）までに抑える
 fn gndGrad(d: vec2f) -> vec2f { let lim = 8.0 * abs(d.y) + 1e-7; return vec2f(clamp(d.x, -lim, lim), d.y); }
-fn gndEdge1(q: vec3f) -> f32 {
-	if (q.z < 0.5) { return gndEdge(q.xy); }
-	return clamp(min(q.y, 1.0 - q.y) / 0.04, 0.0, 1.0);
+// 窓の縁の溶かし。1 周以上の窓の東西の縁と、極に在る南北の縁は地面の縁ではない＝溶かさない（溶かすと、どの窓も極で 0 になり下地が透ける＝極点に丸いにじみ・実機 2026-12-03。地球の FS の gndWin と同じ扱い）
+fn gndEdge1(q: vec3f, w: vec4f) -> f32 {
+	let dx = select(min(q.x, 1.0 - q.x), 1.0, q.z > 0.5);
+	let dS = select(q.y, 1.0, w.y <= -89.999);
+	let dN = select(1.0 - q.y, 1.0, w.y + w.w >= 89.999);
+	return clamp(min(dx, min(dS, dN)) / 0.04, 0.0, 1.0);
 }
 fn gndEdge(uv: vec2f) -> f32 {   // 窓内 1・縁 4% で 0 へ・外 0
 	let d = min(uv, vec2f(1.0) - uv);
