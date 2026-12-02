@@ -191,4 +191,11 @@ for (const bad of [null, {}, { format: "webp", minOrder: 0, maxOrder: 1, width: 
 	for (const k of [0, 1, 2, 3]) { const n = lonLatToNest(138.7, 35.3, k), t = await rd.tile(k, n); if (!(t && same(t.h, src[k].get(n)))) { good = false; console.error("段", k); } }
 	ok(good, "rootOrder 2 の束：段 0〜3 とも元の値そのもの（見渡しの段に差を足さない）");
 }
+// ⑪ 目録は 5 分ごとに変わる印（?t=）付きで取る（上げ直した後にエッジ・ブラウザーの古い目録を使わない）
+{
+	let url = null;
+	const d = createHpxDem({ baseUrl: "https://example.test/dem", fetchFn: async (u) => { url = u; return { ok: true, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify({ format: "hpxd", minOrder: 0, maxOrder: 1, width: 16, attribution: "t", faces: [{ face: 0, file: "face0.pmtiles", bytes: 1 }] })).buffer }; } });
+	await d.index();
+	ok(url === `https://example.test/dem/index.json?t=${Math.floor(Date.now() / 300000)}`, `目録の URL に ?t=（${url}）`);
+}
 process.exit(fails ? 1 : 0);

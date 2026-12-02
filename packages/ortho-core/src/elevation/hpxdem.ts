@@ -105,7 +105,9 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	let idxP: Promise<{ index: HpxDemIndex; raw: HpxDemRawFetcher }> | null = null;
 	const load = () => idxP ??= (async () => {
 		if (opts.index && opts.fetchRaw) return { index: typeof opts.index === "function" ? await opts.index() : opts.index, raw: opts.fetchRaw };
-		const res = await fetchFn(base + "index.json", { cache: "no-cache" });
+		// 目録は 5 分ごとに変わる印（?t=）を付けて取る（2026-12-03・OSM の束 PR #1309 と同じ）：束を上げ直した後も、エッジ（約 1 時間）とブラウザー（max-age 4 時間）に古い目録が残る。
+		//   古い目録の made／bytes で ?v= を組むと、エッジに残った古い区間と新しい束の区間が混ざり、ETag の不一致でタイルが落ちる。no-cache はエッジには効かない＝URL を変える
+		const res = await fetchFn(`${base}index.json?t=${Math.floor(Date.now() / 300000)}`, { cache: "no-cache" });
 		if (!res.ok) throw new Error(`hpx-dem index HTTP ${res.status}`);
 		// 置き場の JSON は gzip で置かれる（Bucket.put）＝Content-Encoding を解いた後も中身が gzip（頭 1f 8b）で届く事がある＝自分で解く（healpix-vt-src と同じ）
 		let b = new Uint8Array(await res.arrayBuffer());
