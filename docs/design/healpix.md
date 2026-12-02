@@ -101,7 +101,7 @@ node packages/ortho-core/scripts/bake-healpix-elev.mjs --src R10 --order 5 --min
 
 | 層 | 中身 | 出し始める段 |
 |---|---|---|
-| `roads` | 道：kind＝`highway`（motorway・trunk＝4〜）／`major_road`（primary 6・secondary 7・tertiary 8）／`minor_road`（residential ほか 10・service 11）／`path`（11）。`kind_detail`＝highway の値・`name`／`ref` は 9〜・`is_tunnel`／`is_bridge` | 4〜12 |
+| `roads` | 道：kind＝`highway`（motorway・trunk＝4〜）／`major_road`（primary 6・secondary 7・tertiary 8）／`minor_road`（residential ほか 10・service 11）／`path`（11）。`kind_detail`＝highway の値・`name`／`ref` は 9〜・`is_tunnel`／`is_bridge`・`layer`（OSM の立体交差の上下・0 でない時だけ・-5〜5） | 4〜12 |
 | `roads` | 鉄道：kind＝`rail`・`kind_detail`＝railway の値（rail 6・subway ほか 9・tram 10） | 6〜10 |
 | `water` | 水面（多角形・kind＝`water`）5〜・水路（線・`river` 7・`canal` 9・`stream` 11） | 5〜12 |
 | `buildings` | 建物（多角形・属性なし） | 最も細かい段だけ（既定 12） |
