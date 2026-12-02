@@ -136,10 +136,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		const pf = e.parent ? fullOf(e.parent) : null, up = pf ? hpxUpsampleQuadrant(pf, e.npix & 3, W, SMOOTH_DIV) : null;
 		if (!raw && !up) return e.full = null;
 		const out = up ?? new Float32Array(W * W);
-		// 親も値を持たない画素（＝海。GEL の海は透明・細かい段の海は束に無い）は 0 m より上にしない（2026-12-02・名古屋港：岸の近くの海に、粗い段〈GEBCO・Norder 5 まで〉の
-		// 陸混じりの値が引き伸ばされて +1〜5 m が乗り、段彩が水の上まで塗って海岸が二重に見えた）。海底の負の値はそのまま。親が値を持つ穴（湖の面など）は今までどおり親の値
-		const pr = raw && up && e.parent ? rawOf(e.parent) : null, pu = pr ? hpxUpsampleQuadrant(pr, e.npix & 3, W, 1) : null;
-		if (raw) for (let i = 0; i < out.length; i++) { const v = raw[i]; if (v === v) out[i] = v; else if (!up) out[i] = 0; else if (pu && pu[i] !== pu[i] && out[i] > 0) out[i] = 0; }
+		if (raw) for (let i = 0; i < out.length; i++) { const v = raw[i]; if (v === v) out[i] = v; else if (!up) out[i] = 0; }
 		for (let i = 0; i < out.length; i++) if (out[i] !== out[i]) out[i] = 0;
 		const add = out.byteLength; e.size += add; cacheBytes += done.get(hpxId(e.order, e.npix)) === e ? add : 0;
 		return e.full = out;
