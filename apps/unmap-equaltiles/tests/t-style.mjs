@@ -1,6 +1,6 @@
 // EqualTiles の style：焼いた層だけを読む・破線なし・下地の style がエンジンの読み替えで落ちない
 import { splitMapLibreStyle, validateMLStyle } from "../../../packages/ortho-core/src/mlstyle.ts";
-import { equalTilesStyle, backdropStyle, HYPSO, HYPSO_COLOR } from "../style.ts";
+import { equalTilesStyle, backdropStyle, HYPSO, HYPSO_COLOR, HYPSO_MAXZOOM, MINOR_VIEW_ZOOM, BUILDINGS_MINZOOM } from "../style.ts";
 import { reliefRamp, reliefAt } from "../../../packages/globe/src/colorrelief.ts";
 let fail = 0;
 const ok = (name, cond, note = "") => { if (!cond) fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${note ? "  " + note : ""}`); };
@@ -22,5 +22,6 @@ const R = reliefRamp(HYPSO_COLOR);
 ok("段彩：海（標高 0 以下）は透明", reliefAt(R, 0)[3] === 0 && reliefAt(R, -500)[3] === 0);
 ok("段彩：陸は不透明な色", reliefAt(R, 1)[3] === 1 && reliefAt(R, 3000)[3] === 1 && reliefAt(R, 9000)[3] === 1);
 ok("段彩：段の標高は昇順", R.n === (HYPSO_COLOR.length - 3) / 2 && R.elev.every((h, i) => i === 0 || h > R.elev[i - 1]));
+ok("段彩は細い道と建物より前に退く（画像の層は地図の中身の上に重なる）", HYPSO_MAXZOOM <= MINOR_VIEW_ZOOM && HYPSO_MAXZOOM < BUILDINGS_MINZOOM);
 ok("段彩の不透明度は 0〜1", HYPSO > 0 && HYPSO <= 1);
 process.exit(fail ? 1 : 0);

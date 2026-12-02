@@ -6,7 +6,7 @@
 // ?tiles=<置き場の URL>・?demtiles=<標高の置き場の URL>・?gel=1｜<pmtiles の URL>＝データの置き場の差し替え（sources.ts）。?status=0＝札を出さない。?dpr=<数>＝描く解像度。?bld=<z>＝建物を出し始める z（既定 14.8）。?shade=0..1＝陰影。?hypso=0..1＝段彩（0 で出さない）。
 import { dismissBoot } from "@ortho-earth/globe/boot/screen.js";
 import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, equalTilesTerrain, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
-import { BUILDINGS_MINZOOM, BUILDINGS_RANGE, MINOR_ORDER, MINOR_VIEW_ZOOM, HYPSO, HYPSO_COLOR, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
+import { BUILDINGS_MINZOOM, BUILDINGS_RANGE, MINOR_ORDER, MINOR_VIEW_ZOOM, HYPSO, HYPSO_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href);
 const Q = new URLSearchParams(location.search);
@@ -74,7 +74,7 @@ if (card) {
 		// 段彩と陰影は同じ標高の源（relief-dem）を共有する＝標高のタイルは 1 回だけ取る。段彩が下・陰影が上
 		if (shade > 0 || hypso > 0) void Promise.resolve().then(() => {
 			map.addSource("relief-dem", terrain.source);
-			if (hypso > 0) map.addLayer({ id: "relief-hypso", type: "color-relief", source: "relief-dem", minzoom: OSM_MINZOOM, paint: { "color-relief-color": HYPSO_COLOR, "color-relief-opacity": hypso } });
+			if (hypso > 0) map.addLayer({ id: "relief-hypso", type: "color-relief", source: "relief-dem", minzoom: OSM_MINZOOM, maxzoom: HYPSO_MAXZOOM, paint: { "color-relief-color": HYPSO_COLOR, "color-relief-opacity": hypso } });
 			if (shade > 0) map.addLayer({ id: "relief-shade", type: "hillshade", source: "relief-dem", minzoom: OSM_MINZOOM + 1,
 				paint: { "hillshade-exaggeration": Math.min(1, shade), "hillshade-shadow-color": SHADE_COLORS.shadow, "hillshade-highlight-color": SHADE_COLORS.highlight, "hillshade-accent-color": SHADE_COLORS.accent } });
 		}).catch(e => console.warn("[unmap-equaltiles] relief layers failed", e));
