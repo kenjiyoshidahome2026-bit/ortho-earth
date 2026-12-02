@@ -4138,6 +4138,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 				source: EQT ? eqtSource(f) : f.createHpxVtSource({ apiUrl: "https://api.ortho-earth.com" }), li0: v.USER_LI0,
 				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}), ...(EQT?.buildingsRange != null ? { bldRange: EQT.buildingsRange } : {}), ...(EQT?.orderMinZoom ? { orderMinZoom: EQT.orderMinZoom } : {}),
 				style: hpxStyle,
+				...(/[?&]hpxnear=1/.test(location.search) ? { select: { near: true } } : {}),   // ?hpxnear=1＝段選びを「一番手前の所の縮尺」で（傾けた時の中央の粗い楔を無くす試し・既定にするかは通信の重さを測ってから）
 				buildings: HPX_ONLY,
 				// only＝幾何は基図と同じ scene worker に預け、結合もそこで（md＝タイルごとに GPU に常駐・並びを送るだけ）。main は幾何を持たず、結合もしない
 				...(flowSink ? { sink: { put: scenePut, evict: sceneEvict, merge: (order, origin) => requestMerge("main", order as never, origin, null, "hpx" + ++hpxMergeN) } } : {}),

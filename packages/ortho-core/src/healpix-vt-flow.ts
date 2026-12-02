@@ -57,7 +57,7 @@ export interface HpxVtFlowOptions {
 	/** この段より粗い視点（zoom − 3 の四捨五入が目録の minOrder − coarseSlack 未満）では何も出さない */
 	coarseSlack?: number;
 	/** selectHpxLOD へそのまま渡す（tilePx・grid・maxTiles） */
-	select?: Pick<SelectHpxOptions, "tilePx" | "grid" | "maxTiles" | "stickyRatio">;
+	select?: Pick<SelectHpxOptions, "tilePx" | "grid" | "maxTiles" | "stickyRatio" | "near">;
 	/** 粗い段にしか無い層（全球の焼きの陸 earth＝Norder 9 まで）を、それより細かいタイルの下に敷く。
 	 *  出しているタイルの段が maxOrder より細かい時、その maxOrder の祖先を取り、layers の層だけを組んで一緒に結合する（切り抜かない＝祖先 1 枚ぶん丸ごと・重なりは作らない） */
 	underlay?: HpxUnderlay | HpxUnderlay[];
@@ -214,7 +214,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			// 取る順＝手前から：細かい段（近い所ほど細かく選ばれる）が先・同じ段は画面に大きく映る方が先。
 			// 選んだ順（木を降りた順）のままだと、傾けた時に奥のタイルが先に届いて手前が最後に出た（本人 2026-11-30「遠くを先に描いているように見える」）
 			if (want.length > 1) {
-				const st = cameraState(cam, W, H), px = new Map(want.map(t => [t, hpxTileScreenPx(st, t, W, H)]));
+				const st = cameraState(cam, W, H), px = new Map(want.map(t => [t, hpxTileScreenPx(st, t, W, H, select.near)]));
 				want.sort((a, b) => b.order - a.order || px.get(b)! - px.get(a)!);
 			}
 		}
@@ -222,7 +222,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		extra = [];
 		if (buildings && bldFillRatio > 0 && cam.zoom >= topMinZoom && style.schema?.buildings && want.length) {
 			const st = cameraState(cam, W, H), px = (select.tilePx ?? 560) * bldFillRatio, top = index.maxOrder;
-			for (const t of want) if (t.order === top - 1 && !far(t) && hpxTileScreenPx(st, t, W, H) >= px) for (let k = 0; k < 4; k++) { const c = { order: top, npix: t.npix * 4 + k }; if (!far(c)) extra.push(c); }   // 親が近くても、遠い子の建物は取らない
+			for (const t of want) if (t.order === top - 1 && !far(t) && hpxTileScreenPx(st, t, W, H, select.near) >= px) for (let k = 0; k < 4; k++) { const c = { order: top, npix: t.npix * 4 + k }; if (!far(c)) extra.push(c); }   // 親が近くても、遠い子の建物は取らない
 		}
 		// 要らなくなった取得は止める
 		const wantIds = new Set([...want.map(t => hpxId(t.order, t.npix)), ...extra.map(t => -1 - hpxId(t.order, t.npix))]);   // 取り足しは負の鍵（同じ番地の普通の取得と別）

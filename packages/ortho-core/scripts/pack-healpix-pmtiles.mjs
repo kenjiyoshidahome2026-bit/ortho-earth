@@ -130,7 +130,15 @@ for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 		const seenZ = new Set(); list.forEach((t, i) => { if (!seenZ.has(t.z)) { seenZ.add(t.z); pick.add(i); } });
 		let bad = 0; for (const i of pick) { const t = list[i], got = r.getTile(t.z, t.x, t.y); if (!got || !got.equals(fs.readFileSync(path.join(IN, t.rel)))) { bad++; if (bad < 4) console.error(`    ✗ 読み戻しが違う：${t.rel}`); } }
 		const have = new Set(list.map(t => t.id)); let ghosts = 0, tried = 0;
-		for (let i = 0; i < 200; i++) { const t = list[Math.floor(rnd() * list.length)], x = t.x ^ 1, y = (t.y + 3) % (1 << t.z); if (x >= 1 << t.z) continue; /* Norder 0＝1 枚四方 */ if (have.has(zxyToTileId(t.z, x, y))) continue; tried++; if (r.getTile(t.z, x, y)) ghosts++; }
+		// 無いはずのタイルを 200 個そろうまで探す（旧＝200 回引いて「隣が在れば飛ばす」＝陸続きの面ではほとんど在って、日本の束で 14 個しか試せなかった・2026-12-02）。
+		//   候補＝在るタイルと同じ段の、(a) 近く（±1〜8 升ずらす＝目録の境目）と (b) その段の全域から無作為（海・範囲の外）を交互に。全部埋まった段ばかりでも止まるよう 2 万回で打ち切る
+		for (let i = 0; i < 20000 && tried < 200; i++) {
+			const t = list[Math.floor(rnd() * list.length)], n = 1 << t.z; if (n < 2) continue;   // Norder 0＝1 枚四方
+			const d = () => (1 + Math.floor(rnd() * 8)) * (rnd() < 0.5 ? -1 : 1);
+			const x = i & 1 ? Math.floor(rnd() * n) : t.x + d(), y = i & 1 ? Math.floor(rnd() * n) : t.y + d();
+			if (x < 0 || y < 0 || x >= n || y >= n || have.has(zxyToTileId(t.z, x, y))) continue;
+			tried++; if (r.getTile(t.z, x, y)) ghosts++;
+		}
 		console.log(`    読み戻し：${pick.size} 枚中 違い ${bad}・無いはずのタイル ${tried} 個中 出てきた ${ghosts}・メタ healpix.face=${r.metadata.healpix?.face}`);
 		r.close();
 		if (bad || ghosts) { console.error("読み戻しが合わない＝止める"); process.exit(1); }
