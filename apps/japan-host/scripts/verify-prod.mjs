@@ -28,7 +28,7 @@ import { resolveChrome } from "@ortho-earth/globe/scripts/lib/chrome.mjs";   // 
 const APP = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const SITE = path.join(APP, "dist/site");
 import { ENGINE_DIR as ENGINE } from "@ortho-earth/globe/scripts/lib/shared-engine.mjs";   // build の頭で sharedEngine() が焼く（本番はエンジンの Worker ortho-engine が /globe/engine/ で配る）
-const PORT = 5241, CHROME = await resolveChrome();
+const CHROME = await resolveChrome();
 const MIME = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".wasm": "application/wasm", ".webp": "image/webp" };
 const fail = msg => { console.error(`✗ ${msg}`); process.exit(1); };
 
@@ -87,7 +87,11 @@ const server = createServer(async (req, res) => {
 			"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" });
 		res.end(body);
 	} catch { requests.push("404 " + p); res.writeHead(404); res.end("not found"); }
-}).listen(PORT);
+});
+// ポート＝いつもは 5241。Mac に前の検定や dev の置き土産が居て塞がっていたら、空いている番号を OS にもらう（2026-12-02：
+// EADDRINUSE :::5241 の未処理 error で prod の門が 37 秒で落ち、deploy が止まり続けた）。頁の URL は下で PORT から組む＝番号は何でもよい。
+const listen = port => new Promise((res, rej) => { server.once("error", rej); server.listen(port, () => { server.off("error", rej); res(server.address().port); }); });
+const PORT = await listen(5241).catch(e => { if (e.code !== "EADDRINUSE") throw e; console.log("… ポート 5241 が塞がっている＝空いている番号で配る"); return listen(0); });
 
 // ③ 実走＝3 ページ（/japan/・scene.html・geoedit.html）を **1 つの Chrome で並行**に開き、DOM の証拠が出た時点で終える（実時間・CDP）。
 //    旧＝--virtual-time-budget=30000 --dump-dom を 3 回直列。仮想時間では worker の import() が解決せず予算が尽きない個体があり、
