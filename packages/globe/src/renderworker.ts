@@ -118,7 +118,7 @@ interface RwMsg {
 	perf?: boolean; resFix?: number; glyphMs?: number; glyphDb?: boolean; fontWarm?: number; stay?: boolean; lowMem?: boolean; rangeCache?: boolean; gintTier?: number; drawStat?: boolean; gintBack?: boolean; gintDbg?: string; lineDbg?: string; gintLodMove?: number; meshChunk?: boolean; meshLod?: number; meshLodZ?: number; meshLodZ0?: number; meshRange?: number; meshShed?: number; meshShedMax?: number; meshShedMs?: number; meshCull?: number; meshSort?: number; resMin?: number; meshLiteMove?: number; meshLiteFs?: number; meshFast?: boolean; meshFastCull?: number; depthRZ?: boolean; elevCheap?: boolean; bakeLift?: boolean; nearClip?: number; clipK?: number; clipKGl?: number; mem?: boolean; noBld?: boolean; drawHud?: boolean; gpu?: boolean; power?: GpuPowerPreference;
 	gpuKnown?: boolean;   // この端末は以前 WebGPU で描けた（main の oj.gpuOk）＝adapter 取得を粘る
 	noTQ?: boolean; noFade?: boolean; noLx?: boolean; noPt?: boolean; msaa1?: boolean; msaa4?: boolean; fx?: unknown; noFragDepth?: boolean; gndFast?: boolean; quad4?: boolean; cpuElev?: boolean; terrLod?: boolean; terrSync?: boolean; shedFoot?: boolean;
-	noGint?: boolean; noGintSB?: boolean; noMultiDraw?: boolean; terrainExag?: number; earthM?: number; apiUrl?: string; noMixed?: boolean; noFarTerr?: boolean; hpxTerr?: number; hpxFloor?: boolean; /** 引いた世界の基底を EqualTiles の標高の段彩の絵にする（globe の opts.equalTiles.hypso） */ hpxHypso?: (Pick<HpxHypsoOptions, "ramp" | "land" | "sea" | "opacity" | "shade"> & { url: string }) | null; groundTiles?: boolean; groundErr?: number; groundWorkers?: number; demWorker?: boolean; groundMinZ?: number; noNearTerr?: boolean; r01Zoom?: number; gmax?: number;
+	noGint?: boolean; noGintSB?: boolean; noMultiDraw?: boolean; terrainExag?: number; earthM?: number; apiUrl?: string; noMixed?: boolean; noFarTerr?: boolean; hpxTerr?: number; hpxFloor?: boolean; /** 引いた世界の基底を EqualTiles の標高の段彩の絵にする（globe の opts.equalTiles.hypso） */ hpxHypso?: (Pick<HpxHypsoOptions, "ramp" | "land" | "sea" | "opacity" | "shade"> & { url: string; /** 写実の色の絵も作る＝引いた地球は写実の色・zoom[0]〜zoom[1] で地図の色へ。clim＝気候場の絵の URL */ real?: { clim?: string | null; shade?: number; zoom?: [number, number] } | null }) | null; groundTiles?: boolean; groundErr?: number; groundWorkers?: number; demWorker?: boolean; groundMinZ?: number; noNearTerr?: boolean; r01Zoom?: number; gmax?: number;
 	dem?: TerrainOptions["dem"]; dtm?: TerrainOptions["dtm"]; noTerr?: boolean; terrLazy?: boolean;
 	meshDrain?: number;   // ?meshdrain=MS＝建物メッシュの小片を 1 フレームに時間予算 MS ms ぶん（＋フレームの合間も timer で）当てる。0＝従来の 1 フレーム 1 個
 	warmPar?: number;   // ?warmpar=N＝warmpipe=3 で同時にコンパイルする本数（0＝全部一度に・既定 0・renderer.ts）
@@ -467,7 +467,13 @@ function reElevLabelsSoon() {
 // 届くまでは海の色だけ（気候場の全球ハイプソを一瞬も出さない）。束に Norder 0 が無い・取れない＝外して今までの全球ハイプソへ戻す
 function startHpxHypso(o: NonNullable<RwMsg["hpxHypso"]>, lowMem: boolean) {
 	const r = renderer!, opt: HpxHypsoOptions = { ramp: o.ramp, land: o.land, sea: o.sea, opacity: o.opacity, shade: o.shade };
-	const give = (a: ReturnType<typeof buildHpxHypsoAtlas> | null) => { if (renderer !== r) return; r.set("hpxHypso", a); dirty = true; kick(); };
+	const give = (a: ReturnType<typeof buildHpxHypsoAtlas> | null) => { if (renderer !== r) return; r.set("hpxHypso", a && o.real?.zoom ? { ...a, realZoom: o.real.zoom } : a); dirty = true; kick(); };
+	// 写実の色の材料＝気候場の絵（乾燥度・極地）。取れなければ緯度からの近似で作る
+	const clim = o.real?.clim ? fetch(o.real.clim).then(r => r.ok ? r.blob() : Promise.reject(new Error(`HTTP ${r.status}`))).then(b => createImageBitmap(b)).then(bm => {
+		const cv = new OffscreenCanvas(bm.width, bm.height), cx = cv.getContext("2d", { willReadFrequently: true })!;
+		cx.drawImage(bm, 0, 0); bm.close();
+		return { data: cx.getImageData(0, 0, cv.width, cv.height).data, width: cv.width, height: cv.height };
+	}).catch(e => { console.warn("[hpxHypso] climate field not loaded — real colours use the latitude approximation", (e as Error)?.message ?? e); return null; }) : Promise.resolve(null);
 	give(buildHpxHypsoAtlas([], 2, { ...opt, gutter: 2 }));
 	const dem = sharedHpxDem(o.url, { lowMem });
 	let tries = 0;
@@ -477,8 +483,8 @@ function startHpxHypso(o: NonNullable<RwMsg["hpxHypso"]>, lowMem: boolean) {
 		const tiles = await Promise.all(Array.from({ length: 12 }, (_, f) => dem.tile(0, f)));
 		const W = tiles.find(t => t)?.W;
 		if (!W) throw new Error("no Norder 0 tile");
-		give(buildHpxHypsoAtlas(tiles.map(t => t && t.W === W ? t.h : null), W, opt));
-		console.log(`[hpxHypso] world base = EqualTiles hypso (Norder 0 · ${tiles.filter(t => t).length}/12 faces · ${W}px)`);
+		give(buildHpxHypsoAtlas(tiles.map(t => t && t.W === W ? t.h : null), W, o.real ? { ...opt, real: { clim: await clim, shade: o.real.shade } } : opt));
+		console.log(`[hpxHypso] world base = EqualTiles hypso (Norder 0 · ${tiles.filter(t => t).length}/12 faces · ${W}px${o.real ? " · real colours" : ""})`);
 	};
 	const run = (): void => { load().catch(e => { if (++tries <= 3) setTimeout(run, 2000 * tries); else { console.warn("[hpxHypso] failed — using the standard world hypso", (e as Error)?.message ?? e); give(null); } }); };
 	run();

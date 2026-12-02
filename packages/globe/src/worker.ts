@@ -17,6 +17,7 @@ const ROLES: Record<string, () => Promise<unknown>> = {
 	meshdecoder: () => import("./meshdecoder.ts"),
 	gintbake:       () => import("./gintbakeworker.ts"),
 	rastertiles:    () => import("./rastertiles-worker.ts"),   // ローカル GeoPackage/MBTiles の画像タイルを配る（画像タイル層の "port" プロバイダ・2026-09-21）
+	relief:         () => import("./relief-worker.ts"),        // 標高の 1 枚から陰影・段彩の絵を作る（絵づくりをメインスレッドから外す・2026-12-03）
 	imagequad:      () => import("./imagequad-worker.ts"),     // 四隅で貼った画像をタイルに焼いて配る（同じ "port" 契約・2026-09-21）
 	iiif:           () => import("./iiif-worker.ts"),          // 基準点で歪みを直した IIIF の地図画像をタイルに焼いて配る（同じ "port" 契約・#177）
 	copc:           () => import("./copc-worker.ts"),          // COPC の点群＝節だけ Range で取って LAZ を laz-perf で解く（#178・解読器は "#pointcloud-formats" のプラグイン）

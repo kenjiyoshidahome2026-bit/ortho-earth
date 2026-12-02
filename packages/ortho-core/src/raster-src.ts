@@ -46,8 +46,8 @@ export type NormalizedSpec =
 	| { kind: "pmtiles"; url: string; name: string | null; attribution: string | null }
 	| { kind: "xyz"; url: string; subdomains: string[] | null; tms: boolean; tileSize: number; minZoom: number; maxZoom: number; bbox: number[] | null; attribution: string | null; name: string | null; headers: Record<string, string> | null; credentials: RequestCredentials; matrixIds: string[] | null };
 /** プロバイダ契約（z/x/y → ImageBitmap｜null） */
-export interface RasterSource { kind: string; tileSize: number; minZoom: number; maxZoom: number; bbox: number[] | null; attribution: string | null; name: string | null; tileType?: string; get(z: number, x: number, y: number, signal?: AbortSignal | null): Promise<ImageBitmap | null>; close(): void }
-interface PortInfo { tileSize?: number; minZoom?: number; maxZoom?: number; bbox?: number[] | null; attribution?: string | null; name?: string | null }
+export interface RasterSource { kind: string; tileSize: number; minZoom: number; maxZoom: number; bbox: number[] | null; attribution: string | null; name: string | null; tileType?: string; /** EqualTiles のタイルのまま貼る源（raster-hpx.ts）＝z＝Norder・x＝面×2^z＋ix・y＝iy・絵は列 ix・行 iy */ hpx?: boolean; get(z: number, x: number, y: number, signal?: AbortSignal | null): Promise<ImageBitmap | null>; close(): void }
+interface PortInfo { /** EqualTiles の番地で頼む（z＝Norder・x＝面×2^z＋ix・y＝iy） */ hpx?: boolean; tileSize?: number; minZoom?: number; maxZoom?: number; bbox?: number[] | null; attribution?: string | null; name?: string | null }
 
 // URL テンプレの展開。{z}/{x}/{y}・{-y}（TMS＝下から数える）・{s}（サブドメイン＝x+y で巡回）・{q}（quadkey）。
 // ＋OGC（#45・2026-09-23）：{bbox-epsg-3857}（MapLibre と同じ＝WMS の GetMap の BBOX＝タイルの外接をメートルで）・
@@ -271,7 +271,7 @@ async function createRasterSource0(spec: RasterSpec): Promise<RasterSource> {
 		port.start?.();
 	});
 	return {
-		kind: "port", tileSize: info.tileSize || 256, minZoom: info.minZoom ?? 0, maxZoom: info.maxZoom ?? 18, bbox: info.bbox || null,
+		kind: "port", hpx: !!info.hpx, tileSize: info.tileSize || 256, minZoom: info.minZoom ?? 0, maxZoom: info.maxZoom ?? 18, bbox: info.bbox || null,
 		attribution: n.attribution || info.attribution || null, name: n.name || info.name || null,
 		get(z, x, y, signal) {
 			const id = ++seq;

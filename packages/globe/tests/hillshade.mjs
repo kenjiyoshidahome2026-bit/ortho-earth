@@ -77,5 +77,33 @@ const run = (h, n, paint, z = 12) => shadeTile({ h, n, z, lat0: 0.01, lat1: -0.0
 	ok("warn 無しでも動く", !threw);
 }
 
+{
+	// 勾配を外から渡す道（EqualTiles の番地のままの陰影・2026-12-03）＝同じ斜面なら、メルカトルの 1 枚（高さの差分から）と同じ色
+	const p = hillshadeParams({ "hillshade-exaggeration": 0.5 }), n = 64, z = 9, px = 40075016.686 / (512 * 2 ** z) * (512 / n);
+	let worst = 0;
+	for (const [sE, sN] of [[0.2, 0], [-0.2, 0], [0, 0.2], [0, -0.2], [0.1, 0.1], [0.03, -0.3]]) {
+		const h = new Float32Array(n * n), g = new Float32Array(n * n * 2);
+		for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { h[y * n + x] = 1000 + sE * x * px - sN * y * px; g[(y * n + x) * 2] = sE; g[(y * n + x) * 2 + 1] = sN; }
+		const a = shadeTile({ h, n, z, lat0: 0.01, lat1: -0.01, p }), b = shadeTile({ h, n, z, lat0: 0, lat1: 0, grad: g, p }), i = (n / 2 * n + n / 2) * 4;
+		for (let k = 0; k < 4; k++) worst = Math.max(worst, Math.abs(a[i + k] - b[i + k]));
+	}
+	ok(`勾配を渡す陰影＝メルカトルの差分の陰影と同じ色（差 ${worst}）`, worst <= 2);
+}
+
+// 絵づくりを worker へ頼む口（relief-bake.ts）：h は写しを転送（元の配列は残る）・返事は頼んだ順に依らず id で結ぶ・worker が落ちたら reject（呼び手がその場で作る）
+{
+	const { createReliefBake } = await import("../src/relief-bake.ts");
+	const made = [];
+	const spawn = role => { const w = { role, postMessage(m, tr) { w.got = m; w.tr = tr; setTimeout(() => w.onmessage({ data: { id: m.id, bitmap: { tag: m.kind + m.n } } }), m.kind === "shade" ? 20 : 1); }, terminate() { w.dead = true; } }; made.push(w); return w; };
+	const bake = createReliefBake(spawn, 1), h = new Float32Array(16).fill(7);
+	const [a, b] = await Promise.all([bake({ kind: "shade", z: 3, x: 1, y: 2, n: 4, zEq: 5.6, p: {} }, h), bake({ kind: "relief", n: 4, ramp: { n: 0 } }, h)]);
+	ok("worker へ頼む：役割 relief の 1 本・返事は id で結ぶ", made.length === 1 && made[0].role === "relief" && a.tag === "shade4" && b.tag === "relief4");
+	ok("worker へ頼む：h は写しを転送（元は残る）", h.length === 16 && h[0] === 7 && made[0].tr.length === 1 && made[0].got.h !== h);
+	const pend = bake({ kind: "relief", n: 8, ramp: { n: 0 } }, h); made[0].onmessage = () => {}; made[0].onerror({ message: "boom" });
+	let rej = 0; await pend.catch(() => rej++); await bake({ kind: "relief", n: 8, ramp: { n: 0 } }, h).catch(() => rej++);
+	ok("worker が落ちたら reject（その後の頼みも）＝呼び手がその場で作る", rej === 2);
+	bake.close();
+}
+
 console.log(fail ? `\n✗ ${fail} 件失敗` : "\n✓ hillshade 全 PASS");
 process.exit(fail ? 1 : 0);

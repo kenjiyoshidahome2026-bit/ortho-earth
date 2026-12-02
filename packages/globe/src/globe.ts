@@ -67,8 +67,9 @@ import { sanitizeHTML } from "geopbf/sanitize";   // ?pm= のアーカイブが�
 import { createGintLayers } from "./gint/layers.ts";
 import { createWorldContent } from "./gint/worldcontent.ts";
 import { createHillshadeProvider } from "./hillshade.ts";
+import { createReliefBake } from "./relief-bake.ts";
 import { createColorReliefProvider, reliefRamp } from "./colorrelief.ts";
-import { createDemTiles, createHpxDemTiles } from "./demtiles.ts";   // raster-dem のタイルの在庫＝source ごとに 1 つ（hillshade と color-relief が共有・#114 段 3）   // MapLibre の color-relief 層（標高の段彩・#114）＝hillshade と同じ port プロバイダ
+import { createDemTiles, createHpxDemTiles, createHpxNativeDemTiles } from "./demtiles.ts";   // raster-dem のタイルの在庫＝source ごとに 1 つ（hillshade と color-relief が共有・#114 段 3）   // MapLibre の color-relief 層（標高の段彩・#114）＝hillshade と同じ port プロバイダ
 import { createCustomGL } from "./gadgets/customgl.ts";   // MapLibre の custom 層（main の透明な WebGL2 canvas・mainMatrix＝メルカトル→クリップ・公式例の門 4 巡目）   // MapLibre の hillshade 層（raster-dem→陰影の画像タイル・公式例の門 3 巡目）   // 世界帯に Equal Earth と同じ中身（opts.worldContent・2026-09-24）   // gint（知性の層）＝単一スロット・多層・admin0・bake-ahead・ドレープ・fid 塗り（同）
 import { createClock, fmtUTC } from "@ortho-earth/ephem/clock";
 import { createSkyTheater } from "./sky/theater.ts";   // 星空劇場（z<4）＝星・惑星・月・星座・日時計・太陽系圏との交代（同）
@@ -1073,7 +1074,8 @@ const flatParam = /[?&]flat=([\d.]+)(?:,([\d.]+))?/.exec(location.search), lineF
 // 基底の 12 面（Norder 0）の絵を HEALPix の面の座標のまま球に貼る＝気候場の全球ハイプソは出さない。色の段は color-relief 層と同じ式（interpolate）
 const HPX_HYPSO = EQT?.hypso?.url && gpuBackend && WORLD_VT && !/[?&]hpxworld=0/.test(location.search) ? (() => {
 	const h = EQT.hypso!, R = reliefRamp(h.color), rgb = (c: unknown, d: number[]) => { const k = reliefRamp(["interpolate", ["linear"], ["elevation"], 0, c, 1, c]).rgba; return k[3] > 0 ? [k[0] / k[3], k[1] / k[3], k[2] / k[3]] : d; };
-	return { url: h.url, ramp: { elev: Array.from(R.elev), rgba: Array.from(R.rgba), n: R.n }, land: rgb(h.land ?? "#f2efe8", [0.95, 0.94, 0.91]), sea: rgb(h.sea ?? "#b2cad9", [0.7, 0.79, 0.85]), opacity: Math.max(0, Math.min(1, h.opacity ?? 1)), shade: Math.max(0, h.shade ?? 0) };
+	return { url: h.url, ramp: { elev: Array.from(R.elev), rgba: Array.from(R.rgba), n: R.n }, land: rgb(h.land ?? "#f2efe8", [0.95, 0.94, 0.91]), sea: rgb(h.sea ?? "#b2cad9", [0.7, 0.79, 0.85]), opacity: Math.max(0, Math.min(1, h.opacity ?? 1)), shade: Math.max(0, h.shade ?? 0),
+		...(h.real && !/[?&]hpxreal=0/.test(location.search) ? { real: { clim: CLIM_URL, ...(typeof h.real === "object" ? { shade: h.real.shade, zoom: h.real.zoom } : {}) } } : {}) };   // 写実の色（引いた地球）＝?hpxreal=0 で切る
 })() : null;
 renderWorker.postMessage({ type: "init", lineFlatPx, ctrlPort: ctrlChan.port2, canvas: offscreen, labelCanvas: labelOffscreen, ...(labelGpuOffscreen ? { labelGpuCanvas: labelGpuOffscreen } : {}), elevBase: 1 / EARTH_M, terrainExag: 1, earthM: EARTH_M, apiUrl: "https://api.ortho-earth.com", scenePort: sceneChan.port2, noMultiDraw, lazyPipes: LAZY_PIPES, warmPipes: WARM_PIPES, warmPar: WARM_PAR, gintWarm: GINT_WARM, terrCoarse: TERR_COARSE, terrCoarseAlways: TERR_COARSE_ALWAYS, flatVec: FLAT_VEC, lineElev: LINE_ELEV, lineElevMove: LINE_ELEV_MOVE, gndHold: GND_HOLD, gndMipSep: GND_MIP_SEP, meshDrain: MESH_DRAIN, perf: perfLog, resFix: Number((/[?&]res=([\d.]+)/.exec(location.search) || [])[1]) || 0, glyphMs: Number((/[?&]glyphms=([\d.]+)/.exec(location.search) || [])[1]) || 0, glyphDb: /[?&]glyphdb=1/.test(location.search), mem: hudOn, lowMem: LOW_MEM, rangeCache: !/[?&]tilecache=0/.test(location.search), gintTier: qNum(/[?&]ginttier=(\d+)/, 0), gintDbg: /[?&]gintdbg=(\w+)/.exec(location.search)?.[1], lineDbg: /[?&]linedbg=([\w,.]+)/.exec(location.search)?.[1], gintLodMove: qNum(/[?&]gintlodmove=(\d+)/, 0), gintBack: !/[?&]gintback=0/.test(location.search), drawStat: /[?&]drawstat=1/.test(location.search), meshChunk: /[?&]meshchunk=1/.test(location.search), meshLod: qNum(/[?&]meshlod=([\d.]+)/, LOW_MEM ? 2 : 0), meshLodZ: qNum(/[?&]meshlodz=([\d.]+)/, 0), meshLodZ0: qNum(/[?&]paz=([\d.]+)/, 15), meshRange: qNum(/[?&]meshrange=([\d.]+)/, LOW_MEM ? 2 : 0), meshShed: qNum(/[?&]meshshed=(\d)/, 1), meshShedMax: qNum(/[?&]meshshedmax=(\d+)/, 0), meshShedMs: qNum(/[?&]meshshedms=(\d+)/, 0), meshCull: qNum(/[?&]meshcull=(\d)/, 0), meshSort: qNum(/[?&]meshsort=(\d)/, 0), resMin: qNum(/[?&]resmin=([\d.]+)/, 0), meshLiteMove: qNum(/[?&]meshlitemove=([\d.]+)/, 4), meshLiteFs: qNum(/[?&]meshlitefs=(\d)/, 1), meshFast: !/[?&]meshfast=0/.test(location.search), meshFastCull: qNum(/[?&]meshfastcull=(\d)/, 1), elevCheap: /[?&]elevcheap=1/.test(location.search) || (LOW_MEM && !/[?&]elevcheap=0/.test(location.search)), bakeLift: /[?&]bakelift=1/.test(location.search), nearClip: Number((/[?&]nearclip=([\d.]+)/.exec(location.search) || [])[1]) || 0, clipK: clipKQ ? +clipKQ[1] : 20, clipKGl: clipKQ ? +clipKQ[1] : 20, noMixed: noMixedR01, noFarTerr, noNearTerr, hpxTerr, hpxFloor, hpxHypso: HPX_HYPSO, groundTiles: /[?&]ground=tiles/.test(location.search), groundErr: Number((/[?&]grounderr=([\d.]+)/.exec(location.search) || [])[1]) || 0, groundWorkers: /[?&]groundworker=(\d)/.test(location.search) ? Number(/[?&]groundworker=(\d)/.exec(location.search)![1]) : -1, demWorker: !/[?&]demworker=0/.test(location.search), groundMinZ: /[?&]groundminz=([\d.]+)/.test(location.search) ? Number(/[?&]groundminz=([\d.]+)/.exec(location.search)![1]) : -1, r01Zoom: R01_ZOOM, dtm: REGION_DTM, dem: DEM0, noBld: /[?&]nobld=1/.test(location.search), gpu: gpuBackend, gpuKnown, power: POWER_PREF, noTQ: /[?&]notq=1/.test(location.search), noFragDepth: /[?&]fd=0/.test(location.search), depthRZ: !/[?&]depth=log/.test(location.search), noGint: /[?&]nogint=1/.test(location.search), noGintSB: /[?&]gintsb=0/.test(location.search), noFade: /[?&]nofade=1/.test(location.search) || !!ML_COVER, noLx: /[?&]nolx=1/.test(location.search), noPt: /[?&]pt=0/.test(location.search), msaa1: MSAA_OFF, msaa4: MSAA_PIN, fx: RENDER_FX, drawHud: drawHud, stay: /[?&]stay=1/.test(location.search), noTerr, terrLazy, gmax: GMAX, gndFast: GNDFAST, quad4: QUAD4, cpuElev: CPUELEV, terrLod: TERRLOD, shedFoot: SHEDFOOT, terrSync: TERRSYNC, fontWarm: FONTWARM, ell: ELL_ON }, [ctrlChan.port2, offscreen, labelOffscreen, sceneChan.port2, ...(labelGpuOffscreen ? [labelGpuOffscreen] : [])]);
 fontsReadySend = () => wPost({ type: "fontsReady" });   // 書体の温めが済んだ合図（init の後＝ctrlPort が生きている）
@@ -2013,6 +2015,8 @@ renderer.set("bldFill", { li: bldFillLi(style) });   // 建物フットプリン
 // ここは配線だけ：定数と道具を渡し、テーマは getter、多層の台帳（extGint / extActive / gintLayerSeq）は onmessage より先に宣言した
 // 上のものを束ねて渡す。生成後に定義される関数（flyTo / loadBelowSea / loadLakes）はラップ＝呼ぶ時に解決。外が読み書きしていた
 // 状態（hoverTip / extTipOwn / suppressAdmin0 …）は gint.* のアクセサで同名の意味のまま。
+/** opts.worldContent.minZoom＝これより引いた所では世界帯の線（海岸線・国境・河川）も文字（国名・都市名）も出さない＝天体として見せる */
+const WORLD_MIN_Z = (typeof opts.worldContent === "object" && opts.worldContent && Number(opts.worldContent.minZoom)) || 0;
 let worldContentH: WorldContent | null = null;   // opts.worldContent の手綱（テーマ切替で塗り直す・下の install が入れる）
 const gint = createGintLayers({
 	gs: () => MAP_GS,   // 地図の global-state（#173 段 3b）
@@ -2021,7 +2025,8 @@ const gint = createGintLayers({
 	worldContent: !!opts.worldContent,   // 海岸線・国境＝全ズーム＋最初から 10m・河川/海洋境界＝z1.5 から（equal と同じ出し方）
 	worldLines: opts.worldLines,   // false＝世界帯の河川・海洋境界線（NE 10m）を読まない／["rivers"|"maritime"]＝その種類だけ（既定＝全部）
 	coastline: opts.coastline,   // false＝世界の海岸線（NE admin0 の gint 層・z<9）を持たない（MapLibre の口・公式例の門 段 2）
-	...(EXT_WORLD_Z ? { admin0MaxZ: EXT_WORLD_Z } : {}),   // 外来 style＋worldBelow＝世界の国境・海岸線は基図の出る所で退場
+	...(EXT_WORLD_Z ? { admin0MaxZ: EXT_WORLD_Z } : {}),
+	worldMinZ: WORLD_MIN_Z,   // これより引いた所は線も文字も無し（opts.worldContent.minZoom）   // 外来 style＋worldBelow＝世界の国境・海岸線は基図の出る所で退場
 	worldBandZ: BASEMAP_MINZOOM,   // 湖・海面下の陸が見える帯＝世界ハイプソと同じ所で退場（地域の基図が入場する所）
 	get theme() { return theme; },
 	get worldStyle() { return WORLD_STYLE_THEMES[themeName] || WORLD_STYLE_THEMES.mono; },   // 世界線（河川・海洋境界線）の色＝ortho-core worldstyle の正本（段階 3）
@@ -4318,7 +4323,7 @@ const mountLayerRaw = async (v: UserLayerRec) => {
 		customGet().add(v.layer as unknown as CustomLayer, order); return null;
 	}   // main の WebGL2 canvas（customgl.js）。層の object そのまま（this＝層＝onAdd で this.prog 等を持つ書き方）
 	if (kind === "hillshade" || kind === "colorrelief") {   // raster-dem のタイルから陰影（hillshade.js）／段彩（colorrelief.js）の画像タイルを作る port プロバイダ→画像タイル層（基図の上・注記の下）
-		const ro: RasterOptions = { order: "over", rank: mlOrderOf(layer.id), opacity: kind === "colorrelief" ? reliefOpacity(layer) : 1, hideFills: false, ...rasterPaintOpts(layer.paint), ...(layer.minzoom != null ? { minZoom: layer.minzoom } : {}), ...(layer.maxzoom != null ? { maxZoom: layer.maxzoom - 1e-6 } : {}) };
+		const ro: RasterOptions = { order: "over", rank: mlOrderOf(layer.id), opacity: kind === "colorrelief" ? reliefOpacity(layer) : 1, hideFills: false, poleCaps: false,   /* 標高から作る絵は極へ伸ばさない（伸ばすと極へ集まる筋になる・2026-12-03） */ ...rasterPaintOpts(layer.paint), ...(layer.minzoom != null ? { minZoom: layer.minzoom } : {}), ...(layer.maxzoom != null ? { maxZoom: layer.maxzoom - 1e-6 } : {}) };
 		let ds = sp;
 		const eqt = (sp.type as string) === "equaltiles-dem";   // EqualTiles の標高＝TileJSON も型紙も無い（下の demTilesFor が読み口からメルカトルの 1 枚を作る）
 		if (eqt) ds = { ...sp, url: new URL(sp.url!, location.href).href.replace(/\/?$/, "/"), tiles: ["equaltiles-dem://{z}/{x}/{y}"], encoding: "mapbox", tileSize: sp.tileSize ?? 512, minzoom: sp.minzoom ?? 3, maxzoom: sp.maxzoom ?? 13 };
@@ -4326,14 +4331,14 @@ const mountLayerRaw = async (v: UserLayerRec) => {
 		ds = { ...ds, tiles: (ds.tiles || []).map(u => /^[a-z][\w+.-]*:/i.test(u) ? u : new URL(u, location.href).href.replace(/%7B/gi, "{").replace(/%7D/gi, "}")), encoding: ds.encoding ?? "mapbox", maxzoom: ds.maxzoom ?? 22, tileSize: ds.tileSize ?? 512 };   // MapLibre の raster-dem の既定（encoding mapbox・tileSize 512・maxzoom 22）。⚠この地図の既定は terrarium＝ここで揃えないと勾配が 25 分の 1（3 巡目の轍）
 		if (kind === "colorrelief") {
 			v.cr?.close();
-			v.cr = createColorReliefProvider({ gs: MAP_GS, dem: ds, color: layer.paint?.["color-relief-color"], name: layer.id, attribution: ds.attribution ?? null, ...(eqt ? { settleMs: EQT_SETTLE_MS } : {}), tiles: demTilesFor(srcId(layer), ds, layer.id) });
+			v.cr = createColorReliefProvider({ gs: MAP_GS, dem: ds, color: layer.paint?.["color-relief-color"], name: layer.id, attribution: ds.attribution ?? null, ...(eqt ? { settleMs: EQT_SETTLE_MS } : {}), bake: reliefBake(), tiles: demTilesFor(srcId(layer), ds, layer.id) });
 			dbgHost.__colorRelief = v.cr;   // 切り分けの窓（debugGlobals）
 			return map.raster.add(layer.id, { port: v.cr.port, name: layer.id, attribution: ds.attribution ?? null }, ro);
 		}
 		const num = (x: unknown) => evalExpr(x, { zoom: cam.zoom, props: {}, geom: null, vars: {}, gs: MAP_GS, origin: "ml" });
 		const paint = Object.fromEntries(Object.entries(layer.paint || {}).map(([k, x]) => [k, Array.isArray(x) && KNOWN_OPS.has(x[0]) ? num(x) : x]));   // 式は今のズームで（色の式も evalExpr が色文字列に）。頭が演算子の時だけ＝multidirectional の色の配列 ["#f40","#ff0",…] を式と取り違えない（2026-09-30）
 		v.hs?.close();
-		v.hs = createHillshadeProvider({ dem: ds, paint, name: layer.id, attribution: ds.attribution ?? null, warn: m => console.warn(`[hillshade] ${layer.id}: ${m}`), ...(eqt ? { settleMs: EQT_SETTLE_MS } : {}), tiles: demTilesFor(srcId(layer), ds, layer.id) });
+		v.hs = createHillshadeProvider({ dem: ds, paint, name: layer.id, attribution: ds.attribution ?? null, warn: m => console.warn(`[hillshade] ${layer.id}: ${m}`), ...(eqt ? { settleMs: EQT_SETTLE_MS } : {}), bake: reliefBake(), tiles: demTilesFor(srcId(layer), ds, layer.id) });
 		dbgHost.__hillshade = v.hs;   // 切り分けの窓（debugGlobals）
 		return map.raster.add(layer.id, { port: v.hs.port, name: layer.id, attribution: ds.attribution ?? null }, ro);
 	}
@@ -4363,6 +4368,11 @@ const demFetch = async (u: string, init: RequestInit = {}) => {
 // 描画の worker に port を渡し、地形と同じ ground worker の同じ控えへつなぐ＝同じ標高タイルを main で 2 度目に取らない・復号しない。?demworker=0＝今までどおり main で読む（1 点の標高 demMain は main のまま＝同期で引く口が要る）
 /** EqualTiles の標高の陰影・段彩：頼みを受けてから材料を取るまでの待ち（ms）＝寄せ引きの途中で通り過ぎるタイルの材料（実機：z15→z6 で約 22 MB）を取らない。?demsettle=N で替える */
 const EQT_SETTLE_MS = /[?&]demsettle=(\d+)/.test(location.search) ? Number(/[?&]demsettle=(\d+)/.exec(location.search)![1]) : 0;   // 既定は待たない（実機：150 ms で減るのは 5 MB だけ・回線が速いと絵が止まるのが 0.7 秒遅れた）
+/** EqualTiles の標高の陰影・段彩を、EqualTiles のタイルのまま描く（2026-12-03・メルカトルの画像タイルへ引き直さない＝緯度 85° の先も極まで同じ作り）。?hpxrelief=0＝前のメルカトル経由へ戻す */
+const HPX_RELIEF = !/[?&]hpxrelief=0/.test(location.search);
+// 陰影・段彩の絵づくりは worker で（relief-bake.ts・2026-12-03）＝低級機でメインスレッドを止めない。?reliefworker=0 でその場（メインスレッド）へ戻す＝切り分け用
+let reliefBakeH: ReturnType<typeof createReliefBake> | null = null;
+function reliefBake(): ReturnType<typeof createReliefBake> | null { return /[?&]reliefworker=0/.test(location.search) ? null : reliefBakeH ??= createReliefBake(hostWorker); }
 const shadeDems = new Map<string, ReturnType<typeof sharedHpxDem>>();
 function shadeHpxDem(url0: string) {
 	const url = new URL(url0, location.href).href.replace(/\/?$/, "/");
@@ -4375,9 +4385,9 @@ function shadeHpxDem(url0: string) {
 	return d;
 }
 function demTilesFor(sid: string, ds: UserSource, lid: string) {
-	const key = JSON.stringify([ds.type, ds.url, ds.tiles, ds.encoding, ds.tileSize, ds.redFactor, ds.greenFactor, ds.blueFactor, ds.baseShift]);
+	const key = JSON.stringify([ds.type, ds.url, ds.tiles, ds.encoding, ds.tileSize, ds.redFactor, ds.greenFactor, ds.blueFactor, ds.baseShift, HPX_RELIEF]);
 	let e = demStores.get(sid);
-	if ((!e || e.key !== key) && (ds.type as string) === "equaltiles-dem") { e = { key, tiles: createHpxDemTiles(shadeHpxDem(ds.url!), ds, { cap: LOW_MEM ? 48 : 128 }), users: new Set() }; demStores.set(sid, e); }   // EqualTiles の標高＝地形（1 点の標高）と同じ読み口を分け合う
+	if ((!e || e.key !== key) && (ds.type as string) === "equaltiles-dem") { e = { key, tiles: HPX_RELIEF ? createHpxNativeDemTiles(shadeHpxDem(ds.url!), ds) : createHpxDemTiles(shadeHpxDem(ds.url!), ds, { cap: LOW_MEM ? 48 : 128 }), users: new Set() }; demStores.set(sid, e); }   // EqualTiles の標高＝地形（1 点の標高）と同じ読み口を分け合う
 	if (!e || e.key !== key) { e = { key, tiles: createDemTiles(ds, { fetchFn: demFetch, cap: LOW_MEM ? 48 : 128 }), users: new Set() }   /* 省メモリ端末は在庫を 48 枚に（512² の Float32＝1 枚 1 MB＝128 枚で 128 MB・UNMAP の陰影でタブレットの描画プロセスが約 300 MB 増えた・2026-11-16） */; demStores.set(sid, e); }
 	e.users.add(lid);
 	return e.tiles;
@@ -4520,7 +4530,7 @@ gint.hoverTip = map.gadget.tip();
 if (opts.worldContent && WORLD_VT) {
 	worldContentH = createWorldContent({ addGint: gint.addGint, geopbf, symbols: symbolsNative, addImage: map.addImage,
 		getZoom: () => cam.zoom, lang: (typeof opts.worldContent === "object" && opts.worldContent.lang) || getLang(), worldStyle: () => WORLD_STYLE_THEMES[themeName] || WORLD_STYLE_THEMES.mono,
-		bandZ: BASEMAP_MINZOOM, lowMem: LOW_MEM, requestDraw: requestDraw, groups: (typeof opts.worldContent === "object" ? opts.worldContent.groups : null) ?? null });
+		bandZ: BASEMAP_MINZOOM, lowMem: LOW_MEM, requestDraw: requestDraw, groups: (typeof opts.worldContent === "object" ? opts.worldContent.groups : null) ?? null, labelMinZoom: WORLD_MIN_Z });
 	map.on("settle", () => { if (!flying) worldContentH!.update(); });   // 止まるたび＝見える帯に入った群だけ取りに行く
 	map.on("load", () => worldContentH!.update());                          // 初回の描画（起動時の視点が確定した後）でも判定＝動かさなくても detail が来る
 	worldContentH.update();

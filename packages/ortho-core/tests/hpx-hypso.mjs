@@ -86,4 +86,27 @@ const opt = { ramp, land: [1, 1, 1], sea: [0, 0, 1], opacity: 0.5 };
 	ok(Math.abs(lod0) < 1e-9 && Math.abs(H.hpxHypsoLod(4 * H.HPX_FACE_SIDE_M / 512 / 6378137, 512, 4) - 2) < 1e-9, "粗さの段＝画面の 1 画素に絵の画素が 1 つで 0・4 つで 2");
 	ok(H.hpxHypsoLod(1e-9, 512, 4) === 0 && H.hpxHypsoLod(1, 512, 4) === 3, "粗さの段は 0〜最後の段に収める");
 }
+{
+	// 写実の色（引いた地球）：海は深いほど暗い青・氷床（気候場の極地）は白・乾いた低地は砂色・湿った低地は緑。絵は 4×6＝下 3 段
+	const S = 16, clim = { width: 4, height: 2, data: new Uint8Array(4 * 2 * 4) };
+	for (let i = 0; i < 8; i++) { clim.data[i * 4] = i < 4 ? 255 : 0; clim.data[i * 4 + 1] = 0; }   // 北半球＝乾燥・南半球＝湿潤
+	const px = (img, i) => [...img.subarray(i * 4, i * 4 + 3)];
+	const sea = H.hpxHypsoRealFace(4, Float32Array.from({ length: S * S }, (_, i) => i < S * S / 2 ? -100 : -5000), S, { clim, shade: 0 });
+	const sh = px(sea, 0), dp = px(sea, S * S - 1);
+	ok(sh[2] > sh[0] && dp[2] > dp[0] && dp[0] + dp[1] + dp[2] < sh[0] + sh[1] + sh[2], "写実：海は青・深いほど暗い");
+	const n = px(H.hpxHypsoRealFace(0, new Float32Array(S * S).fill(200), S, { clim, shade: 0 }), S * S / 2 + S / 2), so = px(H.hpxHypsoRealFace(8, new Float32Array(S * S).fill(200), S, { clim, shade: 0 }), S * S / 2 + S / 2);
+	ok(n[0] > n[1] && n[1] > n[2] && so[1] > so[0] && so[1] > so[2], "写実：乾いた低地は砂色・湿った低地は緑");
+	const ice = { width: 1, height: 1, data: Uint8Array.from([0, 255, 0, 255]) }, ic = px(H.hpxHypsoRealFace(8, new Float32Array(S * S).fill(2500), S, { clim: ice, shade: 0 }), 0);
+	ok(ic[0] > 235 && ic[1] > 235 && ic[2] > 235, "写実：氷床（気候場の極地）は白");
+	const ap = px(H.hpxHypsoRealFace(8, new Float32Array(S * S).fill(100), S, { shade: 0 }), 0);   // S0 の隅 (0,0)＝南極点の側
+	ok(ap[0] > 235 && ap[2] > 235, "写実：気候場が無くても南極は白（緯度からの近似）");
+	const faces = Array.from({ length: 12 }, () => new Float32Array(S * S).fill(-3000)), a = H.buildHpxHypsoAtlas(faces, S, { ...opt, real: { clim } });
+	ok(a.rows === 6 && a.height === a.cell * 6 && a.lowReal?.length === 3 && H.buildHpxHypsoAtlas(faces, S, opt).rows === 3, "写実つきの絵は 4×6（下 3 段）・無しは 4×3");
+	const at = (u, v) => { const x = Math.min(a.width - 1, Math.floor(u * a.width)), y = Math.min(a.height - 1, Math.floor(v * a.height)), p = (y * a.width + x) * 4; return [...a.levels[0].subarray(p, p + 3)]; };
+	const m = at(...H.hpxHypsoAtlasUV(6, 0.5, 0.5, a)), r = at(...H.hpxHypsoAtlasUV(6, 0.5, 0.5, a, true));
+	ok(String(m) === "0,0,255" && r[2] > r[0] * 2 && r[2] < 130, "上の段＝地図の海の色・下の段＝写実の深い青");
+	ok(H.hpxHypsoRealK(1) === 1 && H.hpxHypsoRealK(5) === 0 && Math.abs(H.hpxHypsoRealK(2.5, 2, 3) - 0.5) < 1e-9, "写実の割合：引くと 1・寄せると 0");
+	const t = W.TERRAIN_WGSL, g = W.GLOBE_WGSL ?? "";
+	ok(t.includes("let u2 = uv + vec2f(0.0, 0.5); c = mix(c, mix(textureSampleLevel(climTex, climSamp, u2, l0)") && g.includes("let u2 = uv + vec2f(0.0, 0.5); c = mix(c, mix(textureSampleLevel(gClimTex, gSamp, u2, l0)"), "シェーダ：写実の段（下半分）を WP.hpxLow.w の割合で混ぜる");
+}
 process.exit(fails ? 1 : 0);

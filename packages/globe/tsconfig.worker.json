@@ -14,6 +14,7 @@
 		"src/renderworker.ts",
 		"src/vtdraw-worker.ts",
 		"src/rastertiles-worker.ts",
+		"src/relief-worker.ts",
 		"src/imagequad-worker.ts",
 		"src/iiif-worker.ts",
 		"src/columnar/worker.ts",

@@ -133,6 +133,7 @@
 		"./src/meshdecoder.ts",
 		"./src/gintbakeworker.ts",
 		"./src/rastertiles-worker.ts",
+		"./src/relief-worker.ts",
 		"./src/imagequad-worker.ts",
 		"./src/iiif-worker.ts",
 		"./src/copc-worker.ts",

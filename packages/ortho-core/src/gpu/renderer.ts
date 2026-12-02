@@ -23,7 +23,7 @@ import type { PtRow } from "../painttable-store.ts";
 import type { PtLayer } from "../painttable.ts";
 import { seaFbReal, chopDash, bldAnchorBaked } from "../scene.ts";   // chopDash＝?nolx=1 の逃げ道（旧＝CPU で刻む）
 import { resolveWorldPal, fadeWorldPal } from "../worldpal.ts";
-import { hpxHypsoLod } from "../hpxhypso.ts";   // EqualTiles の段彩の絵の粗さの段（set("hpxHypso")）   // 全球ハイプソの正準パレット（テーマ＝view.worldHypso の部分上書き）
+import { hpxHypsoLod, hpxHypsoRealK } from "../hpxhypso.ts";   // EqualTiles の段彩の絵の粗さの段（set("hpxHypso")）   // 全球ハイプソの正準パレット（テーマ＝view.worldHypso の部分上書き）
 import * as mat from "../mat.ts";
 import { csViewMat, csPackUniforms, CS_CU_HEAD } from "../csshader.ts";   // Cesium の CustomShader（GLSL を WGSL に訳して模型の FS/VS に差し込む）
 import type { CsSpec, CsMeta } from "../csshader.ts";
@@ -1606,7 +1606,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	// α=whK＝全球ハイプソと同時に現れ同時に消える（z≥6.5 は自動不可視・日本の湖は GSI 基図の領分）。
 	function drawLakes(pass: GPURenderPassEncoder, packF: PackFrameAt, st: CameraState, whK: number) {
 		if (!lakes || !lakes.fanCount) return;
-		const sc = worldPal().sea;   // globe u_seaC と単一の出所（テーマの worldHypso.sea が両方へ届く）
+		const s0 = worldPal().sea, rk = hpxRealK, sc = rk > 0 ? [s0[0] + (0.17 - s0[0]) * rk, s0[1] + (0.43 - s0[1]) * rk, s0[2] + (0.62 - s0[2]) * rk] : s0;   // globe u_seaC と単一の出所（テーマの worldHypso.sea が両方へ届く）。写実の色の間は写実の浅い水の色へ
 		const [fOff, pOff] = stencilWorldFan(pass, packF, st, lakes, LK_SLOT, [sc[0], sc[1], sc[2], whK * (view.globeAlpha ?? 1)]);   // 湖も球体の不透明度に従う
 		pass.setPipeline(P.ovCover);
 		pass.setBindGroup(0, ovFrameBG, [fOff]); pass.setBindGroup(1, ovParamBG, [pOff]);
@@ -1789,15 +1789,16 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	let climTexView: GPUTextureView | null = null, climLoading = false, climBG: GPUBindGroup = null!;   // climBG＝rebuildBG0()（初期化の内）が作る
 	// EqualTiles の段彩の絵（set("hpxHypso")・2026-12-03）＝基底 12 面を 4×3 に並べた 1 枚（core の hpxhypso.ts の buildHpxHypsoAtlas）。在る間は気候場の枠（globe binding 3・terrain group(2) binding 0）に
 	// この絵を張り、世界帯（z < worldHypsoZ）の球の床・地形・海面下の陸がこれを読む（WP.hpx が門＝wgsl.ts の hpxHypsoUV）。標高アトラスの到着を待たない。null＝外す（気候場の全球ハイプソへ戻る）
-	let hpxHy: { tex: GPUTexture; view: GPUTextureView; size: number; sF: number; gF: number; levels: number; low: number[] } | null = null, hpxPalKey = "";
+	let hpxHy: { tex: GPUTexture; view: GPUTextureView; size: number; sF: number; gF: number; levels: number; low: number[]; lowReal: number[] | null; realZ: [number, number] } | null = null, hpxPalKey = "";
 	const hpxPalCPU = new Float32Array(8);
-	function setHpxHypso(d: { width: number; height: number; size: number; gutter: number; cell: number; levels: Uint8Array[]; low?: number[] } | null): void {
+	let hpxRealK = 0;   // 写実の色の割合（今のコマ・writeHpxPal が決める）＝湖の色と罫線も合わせる
+	function setHpxHypso(d: { width: number; height: number; size: number; gutter: number; cell: number; levels: Uint8Array[]; low?: number[]; rows?: number; lowReal?: number[]; realZoom?: [number, number] } | null): void {
 		const old = hpxHy;
 		hpxHy = null;
 		if (d && d.levels?.length && d.width > 0 && d.height > 0 && d.width <= device.limits.maxTextureDimension2D && d.height <= device.limits.maxTextureDimension2D) {
 			const tex = device.createTexture({ size: [d.width, d.height], format: "rgba8unorm", mipLevelCount: d.levels.length, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
 			for (let l = 0; l < d.levels.length; l++) { const w = d.width >> l, h = d.height >> l; device.queue.writeTexture({ texture: tex, mipLevel: l }, d.levels[l].buffer as ArrayBuffer, { offset: d.levels[l].byteOffset, bytesPerRow: w * 4, rowsPerImage: h }, [w, h]); }
-			hpxHy = { tex, view: tex.createView(), size: d.size, sF: d.size / d.cell, gF: d.gutter / d.cell, levels: d.levels.length, low: d.low ?? [1, 1, 1] };
+			hpxHy = { tex, view: tex.createView(), size: d.size, sF: d.size / d.cell, gF: d.gutter / d.cell, levels: d.levels.length, low: d.low ?? [1, 1, 1], lowReal: d.rows === 6 ? d.lowReal ?? [0.5, 0.5, 0.4] : null, realZ: d.realZoom ?? [3, 4.5] };
 		}
 		if (old) retire(old.tex);
 		rebuildBG0();   // globeBG/climBG が絵を掴み直す（外した時は気候場へ）
@@ -1806,11 +1807,13 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	/** WP.hpx／hpxLow（worldPalBuf の 160 B 目から）を、変わった時だけ書く。粗さの段＝画面の 1 画素に絵の画素がいくつ入るか（視点の zoom から・縁の寝た所は見ない） */
 	function writeHpxPal(cam: CameraPose): void {
 		const h = hpxHy, lod = h ? hpxHypsoLod(mppxOf(cam.zoom) / (cam.dpr || 1) / 6378137, h.size, h.levels) : 0;
-		const key = h ? `${Math.round(lod * 64)}/${h.sF}/${h.gF}/${h.low}` : "";
+		const rk = h?.lowReal ? hpxHypsoRealK(cam.zoom, h.realZ[0], h.realZ[1]) : 0;   // 写実の色の割合＝引くほど 1
+		hpxRealK = rk;
+		const key = h ? `${Math.round(lod * 64)}/${h.sF}/${h.gF}/${h.low}/${Math.round(rk * 128)}` : "";
 		if (key === hpxPalKey) return;
 		hpxPalKey = key;
 		hpxPalCPU.fill(0);
-		if (h) { hpxPalCPU[0] = 1; hpxPalCPU[1] = lod; hpxPalCPU[2] = h.sF; hpxPalCPU[3] = h.gF; hpxPalCPU[4] = h.low[0]; hpxPalCPU[5] = h.low[1]; hpxPalCPU[6] = h.low[2]; }
+		if (h) { const lr = h.lowReal ?? h.low; hpxPalCPU[0] = h.lowReal ? 2 : 1; hpxPalCPU[1] = lod; hpxPalCPU[2] = h.sF; hpxPalCPU[3] = h.gF; for (let i = 0; i < 3; i++) hpxPalCPU[4 + i] = h.low[i] + (lr[i] - h.low[i]) * rk; hpxPalCPU[7] = rk; }
 		device.queue.writeBuffer(worldPalBuf, 160, hpxPalCPU);
 	}
 	function ensureClimTex(url: string | null | undefined) {
@@ -3447,7 +3450,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			const sc = worldPal().sea;   // 正準パレット（worldpal.js 既定＝NE流の淡青・knobで差し替え可）
 			// seaC.w の空き＝10度レチクルの出現度（fsGrat・v1 geoGraticule10 移植）：z1.7→2.2 出現・z6.0→6.5 退場×基礎α0.5
 			g[32] = sc[0]; g[33] = sc[1]; g[34] = sc[2];
-			g[35] = view.graticule ? graticuleKOf(cam.zoom, whZ) : 0;   // 罫線もハイプソと同じ帯で退場
+			g[35] = view.graticule ? graticuleKOf(cam.zoom, whZ) * (1 - hpxRealK) : 0;   // 罫線もハイプソと同じ帯で退場
 			g[36] = far.bounds[0]; g[37] = far.bounds[1]; g[38] = far.bounds[2]; g[39] = far.bounds[3];   // far床（世界帯z<8=R90全球固定窓）
 			g[40] = far.has; g[41] = elev.edgeFade || 0;   // farP=(hasFar, 近窓縁フェード幅deg, 0, 0)
 			g[44] = view.globeAlpha ?? 1;   // misc.x＝球体の不透明度（globe/wdepr/terrain(p2.w)/湖/夜面に一括）
