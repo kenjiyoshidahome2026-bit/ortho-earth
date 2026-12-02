@@ -4348,7 +4348,7 @@ const demFetch = async (u: string, init: RequestInit = {}) => {
 // 陰影・段彩の材料（EqualTiles の標高のメルカトルの 1 枚＝復号と標本化）を main で作らない（2026-12-02・実機：main の標高の時間のほぼ全部がここ＝開く時 6.6 秒・動かす間 3.6 秒〈CPU 4 倍絞り〉）。
 // 描画の worker に port を渡し、地形と同じ ground worker の同じ控えへつなぐ＝同じ標高タイルを main で 2 度目に取らない・復号しない。?demworker=0＝今までどおり main で読む（1 点の標高 demMain は main のまま＝同期で引く口が要る）
 /** EqualTiles の標高の陰影・段彩：頼みを受けてから材料を取るまでの待ち（ms）＝寄せ引きの途中で通り過ぎるタイルの材料（実機：z15→z6 で約 22 MB）を取らない。?demsettle=N で替える */
-const EQT_SETTLE_MS = /[?&]demsettle=(\d+)/.test(location.search) ? Number(/[?&]demsettle=(\d+)/.exec(location.search)![1]) : 150;
+const EQT_SETTLE_MS = /[?&]demsettle=(\d+)/.test(location.search) ? Number(/[?&]demsettle=(\d+)/.exec(location.search)![1]) : 0;   // 既定は待たない（実機：150 ms で減るのは 5 MB だけ・回線が速いと絵が止まるのが 0.7 秒遅れた）
 const shadeDems = new Map<string, ReturnType<typeof sharedHpxDem>>();
 function shadeHpxDem(url0: string) {
 	const url = new URL(url0, location.href).href.replace(/\/?$/, "/");
