@@ -345,6 +345,10 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(a.no === 0 && b.no > 0 && b.only <= a.only, `建物を描くタイル：限らない＝外す 0 枚・1.0＝${b.no} 枚を外す（取り足し ${a.only} → ${b.only}）`);
 	// 描き手へ渡す範囲（度）：限らない＝0・1.0＝正（東京の 55° z15.5 の画面＝数 km＝0.01〜0.2°）
 	ok(a.rng === 0 && b.rng > 0.01 && b.rng < 0.2, `info.bldRange：限らない＝0・1.0＝${b.rng?.toFixed?.(4)}°`);
+	// bldRangeMin：寄った視点（z17.5）では画面の物差しの円がタイル 1 辺より小さい＝下限（Norder 12 の 1 辺 × 2）まで広げる。引いた視点（z15.5）は下限 1 辺より広い＝変わらない
+	const at = async (z, min) => { let r = -1; const flow = createHpxVtFlow({ source: src, buildings: true, concurrency: 1e6, mergeWait: 5, bldRange: 1.0, bldRangeMin: min, sink, builder, style: { layers: [], schema: { buildings: { layer: "buildings" } } }, onScene: (_s, i) => { r = i.bldRange; } }); const cam = { center: TOKYO, zoom: z, pitch: 55 * Math.PI / 180, bearing: 0 }; flow.update(cam, 1440, 900); await sleep(5); flow.update(cam, 1440, 900); await sleep(60); flow.destroy(); return r; };
+	const e2 = 2 * 58.6 / 4096, z0 = await at(17.5, 0), z2 = await at(17.5, 2), w0 = await at(15.5, 0), w1 = await at(15.5, 1);
+	ok(z0 > 0 && z0 < e2 && Math.abs(z2 - e2) < 1e-9 && w1 === w0, `bldRangeMin：z17.5＝${z0.toFixed(4)}° → ${z2.toFixed(4)}°（1 辺 ×2）・z15.5 は 1 辺の下限より広い＝${w0.toFixed(4)}° のまま`);
 }
 // ── 取得の失敗：空のまま固めない。少し後に取り直して、穴を埋める（2026-11-30 配信が止まった間に開いた頁の穴）──
 {
