@@ -19,7 +19,7 @@ import { createLabelReceiver } from "@ortho-earth/core/labelsync";   // main か
 import { createTerrain } from "@ortho-earth/core/terrain";
 import { createHpxGround, type HpxGround } from "@ortho-earth/core/hpxground";   // タイル単位の地面（EqualTiles の標高の RTIN・WebGPU・?ground=tiles）
 import { sharedHpxDem, setSharedHpxDemFactory } from "@ortho-earth/core/hpxdem";
-import { remoteHpxGroundDem, hpxDemOfRemote, spawnHpxGroundWorker, type HpxGroundRemote } from "@ortho-earth/core/hpxground-remote";   // 地面を作る仕事を別の worker へ（描画のスレッドは GPU に上げるだけ）
+import { remoteHpxGroundDem, hpxDemOfRemote, spawnHpxGroundWorker, serveHpxGroundPort, type HpxGroundRemote } from "@ortho-earth/core/hpxground-remote";   // 地面を作る仕事を別の worker へ（描画のスレッドは GPU に上げるだけ）
 import { setWorkerFactory as setCoreWorkerFactory } from "@ortho-earth/core/elevation";
 // terrain の標高ローダ（core の elevation）は render worker の中で worker を立てる（入れ子）＝口の状態はスレッドごと＝ここでも入口を渡す。
 // 同じ入口（worker.js）＝vite は自己参照を self.location.href に畳む。入れ子 worker が無い環境では Worker が投げ→ローダがその場実行へ退避
@@ -469,6 +469,14 @@ const makeTerrain = (m: RwMsg, dem: TerrainOptions["dem"] | undefined): RwTerrai
 	dtm: m.dtm || null,   // 裸地標高(DTM)の申告＝main が packages/jp/src/dtm.ts から渡す（接地リフトと失効判定の根拠）
 	onPending: (count, range, stat) => postMessage({ type: "elevPending", count, range, stat }),   // stat＝ローダ状態の自己申告（沈黙死の可視化）
 });
+// 頁の main の EqualTiles の標高の口（陰影・段彩の材料＝mercatorTile）を、地形と同じ ground worker の同じ控えへつなぐ（2026-12-02・実機：main の標高の時間のほぼ全部が陰影の材料作り＝開く時 6.6 秒・動かす間 3.6 秒〈CPU 4 倍絞り〉）。
+// 読み口が worker の窓口でない（?groundworker=0 ／ worker を作れない）時は、このスレッドで答える＝main では読まない
+let hpxPortsReady = false; const hpxPortQ: RwMsg[] = [];
+function attachHpxPort(m: RwMsg) {
+	const port = m.port as MessagePort;
+	const d = sharedHpxDem(m.url as string, { lowMem: !!m.lowMem }) as { remote?: HpxGroundRemote };
+	if (d.remote) d.remote.attach(port); else serveHpxGroundPort(port);
+}
 // バックエンド確定後の共通仕上げ：標高(terrain)＋scene worker 直結ポート＋能力表明＋描画ループ開始。
 function finishInit(m: RwMsg) {
 	// 標高アトラス：fetch(altpbf自前worker)・視野→セル範囲計算・ダウンサンプルまで全部ここで完結させ、
@@ -484,6 +492,7 @@ function finishInit(m: RwMsg) {
 		if (r) demRemoteN = r.workers;
 		return r ? hpxDemOfRemote(r) : null;   // worker を作れない＝このスレッドで読む
 	});
+	hpxPortsReady = true; for (const q of hpxPortQ.splice(0)) attachHpxPort(q);
 	if (!m.noTerr) terrain = makeTerrain(m, m.dem);
 	else if (m.terrLazy) terrLazyInit = m;
 	syncGround(m.dem);
@@ -634,6 +643,7 @@ const dispatch = (e: { data: RwMsg }) => {
 		case "overlayMsg": { const o = overlays.get(m.name!); if (o) { if (o.mod) o.mod.message(m.data); else o.queue.push(m.data); noteTime(); dirty = true; armRaf(); } break; }   // 毎フレームの状態（地震の再生等）＝時計で動く描き直し（#125）
 		case "overlayPick": overlayPick(m); break;               // 統一 picking（PR-1）＝最後に描いたフレームの cam で当てる
 		case "overlayRemove": { const o = overlays.get(m.name!); if (o) { overlays.delete(m.name!); try { o.mod?.destroy(); } catch {} dirty = true; armRaf(); } break; }
+		case "hpxDemPort": if (hpxPortsReady) attachHpxPort(m); else hpxPortQ.push(m); break;   // 頁の main の陰影の材料の口＝ground worker へつなぐ（finishInit で読み口の作り方が決まるまで待つ）
 		case "meshPort":                                      // plateau worker → ここ のメッシュ直結パイプ（workerプール1本につき1ポート）
 			m.port!.onmessage = (ev: MessageEvent<MeshItem>) => { if (ev.data.meshData) { meshRx.n++; if (!meshRx.firstRecv) meshRx.firstRecv = absNow(); if (meshRx.emptyT) { const g = performance.now() - meshRx.emptyT; if (g < 3000) meshRx.starveMs += g; meshRx.emptyT = 0; } } meshInbox.push({ ...ev.data, port: m.port }); dirty = true; kick(); meshDrainArm(); };   // 受信は貯めるだけ＝GPU転送は frame() が1件/フレームで平準化（下の drainUploads）。port＝消化ack（クレジット）の返送先
 			break;

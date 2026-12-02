@@ -2,7 +2,7 @@
 // 守るもの＝①窓口は読み手と同じ答えを返す（番地・配列）②配列は transfer の一覧に入る ③手の空いた worker へ配る ④標高の無い番地は null ⑤失敗は失敗で返る
 // ⑥止めたら待っている頼みは失敗で返り worker も止まる ⑦worker を作れなければ null（呼び手は同じスレッドへ戻す）⑧createHpxGround がそのまま使える
 // node tests/hpx-ground-remote.mjs
-const { serveHpxGround, remoteHpxGroundDem, hpxDemOfRemote } = await import("../src/hpxground-remote.ts");
+const { serveHpxGround, serveHpxGroundPort, hpxGroundPortLike, remoteHpxGroundDem, hpxDemOfRemote } = await import("../src/hpxground-remote.ts");
 const { sharedHpxDem, setSharedHpxDemFactory } = await import("../src/elevation/hpxdem.ts");
 const { createHpxDemSource } = await import("../src/elevation/hpxdem-src.ts");
 const { createHpxGround } = await import("../src/hpxground.ts");
@@ -83,6 +83,28 @@ ok(mk({ noWorker: true }).r === null, "worker を作れなければ null");
 	const src = createHpxDemSource({ type: "equaltiles-dem", url: "https://example.test/remote/" });
 	const c = await src.cell(138, 35, 1, 5);
 	ok(c && c.width === 5 && c.data.length === 25 && Math.abs(c.data[0] - (138 + 36)) < 1e-4 && Math.abs(c.data[24] - (139 + 35)) < 1e-4, "標高ソースのセルが worker 越しに埋まる（row0＝北）");
+	setSharedHpxDemFactory(null);
+}
+// ⑨ 別のスレッドへの口（port）：頁の main の陰影の材料を、描画の worker 越しに ground worker の同じ読み口で答える（2026-12-02）
+{
+	const lanes = [], spawn = () => { const w = { got: [], tr: [], onmessage: null, postMessage(m, t) { w.got.push(m); w.tr.push(t); } }; lanes.push(w); return w; };
+	const r = remoteHpxGroundDem(spawn, "https://example.test/dem/", { workers: 2 });
+	const ch = [new MessageChannel(), new MessageChannel(), new MessageChannel()];
+	for (const c of ch) r.attach(c.port2);
+	const ports = lanes.map(w => w.got.filter(m => m.type === "port"));
+	ok(ports[0].length === 2 && ports[1].length === 1 && lanes.every(w => w.tr.slice(1).every((t, i) => t?.[0] === w.got[i + 1].port)), "attach：port を順に worker へ回し、transfer で渡す");
+	for (const c of ch) { c.port1.close(); c.port2.close(); }
+	r.dispose();
+	// 本物の MessageChannel：port の向こうで serveHpxGroundPort（その thread の分け合う読み口）が答える
+	let made = 0;
+	const fake = { index: async () => ({ minOrder: 0, maxOrder: 9, width: 64 }), mercatorTile: async (z, x, y, n) => ({ h: new Float32Array(n * n).fill(z + x + y), n }), height: async (lon, lat) => lon * lat, patch: async () => null };
+	setSharedHpxDemFactory(url => { made++; return url === "https://example.test/port/" ? fake : null; });
+	const c = new MessageChannel(); serveHpxGroundPort(c.port2);
+	const pr = remoteHpxGroundDem(() => hpxGroundPortLike(c.port1), "https://example.test/port/", { workers: 1 });
+	const d = hpxDemOfRemote(pr);
+	const t = await d.mercatorTile(12, 3, 4, 8), h = await d.height(2, 3);
+	ok(t && t.n === 8 && t.h.length === 64 && t.h[0] === 19 && h === 6 && made === 1, "port 越しに mercatorTile・height が返る（読み口は 1 つ）");
+	pr.dispose(); c.port2.close();
 	setSharedHpxDemFactory(null);
 }
 process.exit(fails ? 1 : 0);
