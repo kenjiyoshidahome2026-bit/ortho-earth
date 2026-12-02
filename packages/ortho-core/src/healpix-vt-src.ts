@@ -37,7 +37,10 @@ export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn 
 	const base = baseUrl ? baseUrl.replace(/\/?$/, "/") : `${apiUrl!.replace(/\/$/, "")}/bucket/${dir}/`;
 	let idx: Promise<{ index: HpxVtIndex; files: Map<number, string> }> | null = null;
 	const load = () => idx ??= (async () => {
-		const res = await fetchFn(base + "index.json", { cache: "no-cache" });
+		// 目録は 5 分ごとに変わる印（?t=）を付けて取る（2026-12-02）：束を上げ直した後も、エッジ（約 1 時間）とブラウザー（max-age 4 時間）に古い目録が残った。
+		//   古い目録の made／bytes で ?v= を組むと、エッジに残った古い区間と新しい束の区間が混ざり、ETag の不一致でタイルが落ちて菱形の穴になり、建物の高さも出なかった。
+		//   no-cache はブラウザーの再検証だけでエッジの控えには効かない＝URL を変えるしかない。5 分の窓の中はエッジの控えが効く（要求は増えない）
+		const res = await fetchFn(`${base}index.json?t=${Math.floor(Date.now() / 300000)}`, { cache: "no-cache" });
 		if (!res.ok) throw new Error(`hpx-vt index HTTP ${res.status}`);
 		// 置き場の JSON は gzip で置かれる（Bucket.put）＝ブラウザーが Content-Encoding を解いた後も中身がまだ gzip（頭 1f 8b）で届く。Bucket.get と同じく自分で解く
 		let b = new Uint8Array(await res.arrayBuffer());
