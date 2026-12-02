@@ -734,7 +734,7 @@ const dispatch = (e: { data: RwMsg }) => {
 			break;
 		case "pongD": pongD++; break;   // stay診断：main→worker 直結チャネルの配達実証
 		case "pongC": pongC++; break;   // stay診断：main→worker ctrlPort の配達実証
-		case "terrStats": postMessage({ type: "terrStats", data: ground ? { ...(terrain?.debug?.() as object ?? {}), ground: { ...ground.stats(), workers: groundLanes, demWorkers: demRemoteN }, groundGpu: (renderer as { groundStats?(): unknown } | null)?.groundStats?.() ?? null } : terrain?.debug?.() ?? null }); break;   // __terr()＝標高アトラス内部状態の遠隔診断（dev実地用）
+		case "terrStats": postMessage({ type: "terrStats", data: ground ? { ...(terrain?.debug?.() as object ?? {}), ground: { ...ground.stats(), workers: groundLanes, demWorkers: demRemoteN }, groundGpu: (renderer as { groundStats?(): unknown } | null)?.groundStats?.() ?? null } : terrain ? { ...(terrain.debug?.() as object ?? {}), demWorkers: demRemoteN } : null }); break;   // __terr()＝標高アトラス内部状態の遠隔診断（dev実地用）
 		case "rasterStats": postMessage({ type: "rasterStats", id: m.id, data: raster?.stats() ?? null }); break;
 		case "labelsPlaced": postMessage({ type: "labelsPlaced", id: m.id, data: { labels: labelLayer?.placed?.() ?? [], symbols: [...overlays.values()].flatMap(o => o.mod?.placed?.() ?? []), debug: labelLayer?.placedDebug?.() ?? null } }); break;   // 置いたラベル/記号（labels2d＋placed() を持つ重ね描き＝symbols）＝公式例の門 段 0・debugGlobals の __placed   // 置いたラベル/記号（公式例の門 段 0＝文字を測る・debugGlobals の __placed）
 		case "elevGrid": (async () => {   // 標高の升目（可視域・見通し線＝#44）。範囲の R01 セルを先に読み（外来 DEM の上書き込み）、画素の中心で標本化。row0＝北
