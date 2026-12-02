@@ -49,6 +49,7 @@ export { Compare } from "./compare.ts";   // 2 枚の地図をスワイプで比
 import { MAP_THEMES } from "./palettes.ts";
 import { WORLD_STYLE_THEMES, normWorldTheme } from "@ortho-earth/core/worldstyle";
 import { clipDistanceM } from "@ortho-earth/core/clip";   // 断面とクリッピング平面（#111）＝main 側の問い合わせ・地中フェードも切った側を外す   // 世界の地図面の配色の正本（名札・世界線の色・c= の別名）
+import { remoteHpxGroundDem, hpxDemOfRemote, hpxGroundPortLike } from "@ortho-earth/core/hpxground-remote";   // 陰影の材料（EqualTiles の標高）を描画の worker 越しに ground worker へ頼む
 import { createLabelSender } from "@ortho-earth/core/labelsync";   // 注記の集合は差分で worker へ（持っている物は番号だけ・2026-10-03）
 import { GEOJSON_LAYER } from "@ortho-earth/core/geojsonvt";   // geojson を切ったタイルの source-layer 名（geojson vt plan G-2）
 import { mergeChome } from "./chome.ts";   // 町丁名の二系統(210/800)の畳み込み
@@ -4340,10 +4341,23 @@ const demFetch = async (u: string, init: RequestInit = {}) => {
 	const bm = await protocolBitmap(await rq.load("image"));
 	return bm ? { ok: true, status: 200, bitmap: async () => bm } : { ok: false, status: 404 };
 };
+// 陰影・段彩の材料（EqualTiles の標高のメルカトルの 1 枚＝復号と標本化）を main で作らない（2026-12-02・実機：main の標高の時間のほぼ全部がここ＝開く時 6.6 秒・動かす間 3.6 秒〈CPU 4 倍絞り〉）。
+// 描画の worker に port を渡し、地形と同じ ground worker の同じ控えへつなぐ＝同じ標高タイルを main で 2 度目に取らない・復号しない。?demworker=0＝今までどおり main で読む（1 点の標高 demMain は main のまま＝同期で引く口が要る）
+const shadeDems = new Map<string, ReturnType<typeof sharedHpxDem>>();
+function shadeHpxDem(url0: string) {
+	const url = new URL(url0, location.href).href.replace(/\/?$/, "/");
+	if (/[?&](demworker|groundworker)=0/.test(location.search)) return sharedHpxDem(url, { lowMem: LOW_MEM });
+	let d = shadeDems.get(url);
+	if (!d) {
+		const r = remoteHpxGroundDem(() => { const ch = new MessageChannel(); renderWorker.postMessage({ type: "hpxDemPort", url, lowMem: LOW_MEM, port: ch.port2 }, [ch.port2]); return hpxGroundPortLike(ch.port1); }, url, { lowMem: LOW_MEM, workers: LOW_MEM ? 1 : 2 });
+		shadeDems.set(url, d = r ? hpxDemOfRemote(r) : sharedHpxDem(url, { lowMem: LOW_MEM }));
+	}
+	return d;
+}
 function demTilesFor(sid: string, ds: UserSource, lid: string) {
 	const key = JSON.stringify([ds.type, ds.url, ds.tiles, ds.encoding, ds.tileSize, ds.redFactor, ds.greenFactor, ds.blueFactor, ds.baseShift]);
 	let e = demStores.get(sid);
-	if ((!e || e.key !== key) && (ds.type as string) === "equaltiles-dem") { e = { key, tiles: createHpxDemTiles(sharedHpxDem(ds.url!, { lowMem: LOW_MEM }), ds, { cap: LOW_MEM ? 48 : 128 }), users: new Set() }; demStores.set(sid, e); }   // EqualTiles の標高＝地形（1 点の標高）と同じ読み口を分け合う
+	if ((!e || e.key !== key) && (ds.type as string) === "equaltiles-dem") { e = { key, tiles: createHpxDemTiles(shadeHpxDem(ds.url!), ds, { cap: LOW_MEM ? 48 : 128 }), users: new Set() }; demStores.set(sid, e); }   // EqualTiles の標高＝地形（1 点の標高）と同じ読み口を分け合う
 	if (!e || e.key !== key) { e = { key, tiles: createDemTiles(ds, { fetchFn: demFetch, cap: LOW_MEM ? 48 : 128 }), users: new Set() }   /* 省メモリ端末は在庫を 48 枚に（512² の Float32＝1 枚 1 MB＝128 枚で 128 MB・UNMAP の陰影でタブレットの描画プロセスが約 300 MB 増えた・2026-11-16） */; demStores.set(sid, e); }
 	e.users.add(lid);
 	return e.tiles;
