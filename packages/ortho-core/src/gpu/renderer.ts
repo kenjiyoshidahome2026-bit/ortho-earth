@@ -301,7 +301,7 @@ interface MDLayer { kind: "fill" | "line"; li: number; counts: Int32Array; offse
 interface MDBldRun { counts: Int32Array; firsts: Int32Array; orgOff: number }
 interface MDScene { layers: MDLayer[]; bld: MDBldRun[] | null; orgBuf: GPUBuffer }
 interface MDPool { buf: GPUBuffer | null; bytes: number }
-interface MDUpload { fill?: { base: number; buf: ArrayBuffer } | null; bld?: { base: number; arr: Float32Array } | null; idx?: { base: number; arr: Uint32Array } | null; line?: { base: number; arr: Uint32Array } | null; rows?: PtRow[] }   // rows＝paint 表の (b) 類の行（scene worker の ptGlobal）
+interface MDUpload { fill?: { base: number; buf: ArrayBuffer } | null; bld?: { base: number; arr: Float32Array } | null; idx?: { base: number; arr: Uint32Array } | null; line?: { base: number; arr: Uint32Array } | null; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分） */ lineH?: Float32Array | null; rows?: PtRow[] }   // rows＝paint 表の (b) 類の行（scene worker の ptGlobal）
 interface MDSceneMsg { slot: string; origin: number[]; layers: { kind: "fill" | "line"; li: number; counts: Int32Array; offsets?: Int32Array; firsts?: Int32Array; origins: Float32Array; pat?: string; cj?: number; dash?: number[]; fx?: number[]; pz?: PaintZoom; pt?: number; lt?: LineTex }[]; bld: { counts: Int32Array; firsts: Int32Array; origins: Float32Array }[] | null }
 interface MDPipes { fillOff: GPURenderPipeline; fillTest: GPURenderPipeline; lineOff: GPURenderPipeline; lineTest: GPURenderPipeline; bld: GPURenderPipeline }
 type DrawSrc = SceneDraw[] | MDScene;
@@ -647,7 +647,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 		{ arrayStride: 8, stepMode: "instance", attributes: [{ shaderLocation: 2, offset: 0, format: "float32x2" }] },   // p2
 		{ arrayStride: 4, stepMode: "instance", attributes: [{ shaderLocation: 3, offset: 0, format: "unorm8x4" }] },    // color
 		{ arrayStride: 4, stepMode: "instance", attributes: [{ shaderLocation: 4, offset: 0, format: "float32" }] },     // half(CSS px)
-		{ arrayStride: 12, stepMode: "instance", attributes: [{ shaderLocation: 5, offset: 0, format: "float32x3" }] },  // line-offset #49＝[off CSS px, tS, tE]
+		{ arrayStride: 20, stepMode: "instance", attributes: [{ shaderLocation: 5, offset: 0, format: "float32x3" }, { shaderLocation: 9, offset: 12, format: "float32x2" }] },  // line-offset #49＝[off CSS px, tS, tE]＋焼いた高さ hab＝[端点 1, 端点 2]（m＋HAB_BIAS・0＝焼いていない・頂点バッファは 8 本で一杯なのでここへ相乗り）
 	];
 	// 基図の classic の線（lineXWgsl）＝8 本（maxVertexBuffers の既定）：色と半幅を interleave して p0/p3/[jf, dist] の 3 本を空ける
 	const LINE_X_BUFS: GPUVertexBufferLayout[] = [
@@ -1689,7 +1689,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 		if (n <= zeroOffN) return;
 		zeroOffBuf?.destroy();
 		zeroOffN = Math.max(n, zeroOffN * 2, 4096);
-		zeroOffBuf = device.createBuffer({ size: zeroOffN * 12, usage: GPUBufferUsage.VERTEX });   // 作りたては 0 で埋まっている
+		zeroOffBuf = device.createBuffer({ size: zeroOffN * 20, usage: GPUBufferUsage.VERTEX });   // 作りたては 0 で埋まっている
 	}
 	// 線の角＝index の 4 頂点（perf plan P3・既定）／旧 6 頂点（?quad4=0）。線分 1 本の VS 起動 6→4（VS は両端点の elevQ を毎回引く＝3D では重い）
 	const QUAD4 = rOpts.quad4 !== false;
@@ -2742,10 +2742,11 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		fillI: { buf: null, bytes: 0 } as MDPool,   // index u32（値はプール絶対頂点番号＝upload 時に再ベース済み）
 		bldV: { buf: null, bytes: 0 } as MDPool,    // 建物頂点 24B: pos f32×3 + shade f32 + anchor f32×2
 		line: { buf: null, bytes: 0 } as MDPool,    // 線分 32B＝8×u32（storage）
+		lineH: { buf: null, bytes: 0 } as MDPool,   // 線分ごとの焼いた高さ 8B＝f32×2（storage・線分プールと同じ番号・0＝焼いていない＝hpxbuild.ts の bakeLineHeights）
 		lineBG: null as GPUBindGroup | null, lineOver: false,
 	};
 	let memPool = 0, mdSceneRev = 0;   // プール 4 本の確保量（?hud=1 の台帳）・dl の版（影を落とす側の鍵）
-	const bglSeg = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }, { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }] });   // 線分プール＋paint 表
+	const bglSeg = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }, { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }, { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }] });   // 線分プール＋paint 表＋焼いた高さ
 	const bglPt = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }] });   // 塗りの md の派生＝group(3) に paint 表だけ
 	const bglEmpty = device.createBindGroupLayout({ entries: [] });   // 線の MD 派生＝group(3) に線分プール・素の派生では group(2) が空
 	const emptyBG = device.createBindGroup({ layout: bglEmpty, entries: [] });
@@ -2758,12 +2759,13 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		{ arrayStride: 24, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32" }, { shaderLocation: 2, offset: 16, format: "float32x2" }] },   // bldV（24B interleave）
 		{ arrayStride: 8, stepMode: "instance", attributes: [{ shaderLocation: 3, offset: 0, format: "float32x2" }] },
 	];
-	const MD_STRIDE: Record<string, number> = { fillV: 12, fillI: 4, bldV: 24, line: 32 };
-	const MD_USAGE: Record<string, number> = { fillV: GPUBufferUsage.VERTEX, fillI: GPUBufferUsage.INDEX, bldV: GPUBufferUsage.VERTEX, line: GPUBufferUsage.STORAGE };
+	const MD_STRIDE: Record<string, number> = { fillV: 12, fillI: 4, bldV: 24, line: 32, lineH: 8 };
+	const MD_USAGE: Record<string, number> = { fillV: GPUBufferUsage.VERTEX, fillI: GPUBufferUsage.INDEX, bldV: GPUBufferUsage.VERTEX, line: GPUBufferUsage.STORAGE, lineH: GPUBufferUsage.STORAGE };
 	function mdLineBG(): void {   // 線分プールの束縛（成長で作り直す）。binding 上限（既定 128MB＝4M 線分）を超える分は描けない＝警告だけ（テクスチャ退避は後段）
-		const lim = device.limits.maxStorageBufferBindingSize, p = md!.line;
+		const lim = device.limits.maxStorageBufferBindingSize, p = md!.line, ph = md!.lineH;
+		if (!p.buf || !ph.buf) return;
 		if (p.bytes > lim && !md!.lineOver) { md!.lineOver = true; console.warn(`[gpu] md line pool ${p.bytes >> 20}MB exceeds maxStorageBufferBindingSize ${lim >> 20}MB = segments beyond the limit are not drawn`); }
-		md!.lineBG = device.createBindGroup({ layout: bglSeg, entries: [{ binding: 0, resource: { buffer: p.buf!, offset: 0, size: Math.min(p.bytes, lim) } }, { binding: 1, resource: { buffer: pt.buf } }] });
+		md!.lineBG = device.createBindGroup({ layout: bglSeg, entries: [{ binding: 0, resource: { buffer: p.buf!, offset: 0, size: Math.min(p.bytes, lim) } }, { binding: 1, resource: { buffer: pt.buf } }, { binding: 2, resource: { buffer: ph.buf, offset: 0, size: Math.min(ph.bytes, lim) } }] });
 	}
 	// paint 表の (b) 類（painttable-store.ts・vt perf plan §5・GL2 の RGBA32F と対）：行の値（2 語＝色・線の半幅）を storage buffer に。行は scene worker が常駐の荷（mdUp の rows）に添える＝塊より先に着く。
 	// 書き換えは描く前に一度（汚れた行の範囲＝ptFlush・地面アトラスの前）。伸びた時は作り直して全部＝表を掴む束縛（塗り＝ptBG・線＝lineBG）も作り直す
@@ -2798,12 +2800,14 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		}
 		memPool += bytes - p.bytes;
 		p.buf = nb; p.bytes = bytes;
-		if (pool === "line") mdLineBG();
+		if (pool === "line") mdGrow("lineH", units);   // 焼いた高さの列は線分プールと同じ本数（作りたては 0＝焼いていない）
+		if (pool === "lineH") mdLineBG();
 	}
 	function mdUpload(u: MDUpload): void {   // タイル 1 枚分のブロック転送＝writeBuffer（queue 順）。base は要素単位
 		if (u.fill && md!.fillV.buf) device.queue.writeBuffer(md!.fillV.buf, u.fill.base * 12, u.fill.buf);
 		if (u.idx && md!.fillI.buf) device.queue.writeBuffer(md!.fillI.buf, u.idx.base * 4, u.idx.arr);
 		if (u.line && md!.line.buf) device.queue.writeBuffer(md!.line.buf, u.line.base * 32, u.line.arr);
+		if (u.line && md!.lineH.buf) device.queue.writeBuffer(md!.lineH.buf, u.line.base * 8, u.lineH && u.lineH.length === u.line.arr.length >> 2 ? u.lineH : new Float32Array(u.line.arr.length >> 2));   // 焼いていないタイルは 0 で埋める（前にその場所を使ったタイルの高さを残さない）
 		if (u.bld && md!.bldV.buf) device.queue.writeBuffer(md!.bldV.buf, u.bld.base * 24, u.bld.arr);
 		if (u.rows) ptStore.rows(u.rows);   // paint 表の (b) 類の行（塊より先）
 	}
@@ -2903,7 +2907,9 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 				const ch = new ArrayBuffer(n * 8), chU8 = new Uint8Array(ch), chF = new Float32Array(ch), col = u8col(L.col);   // 色（RGBA8）＋半幅（f32）の interleave
 				for (let i = 0; i < n; i++) { chU8[i * 8] = col[i * 4]; chU8[i * 8 + 1] = col[i * 4 + 1]; chU8[i * 8 + 2] = col[i * 4 + 2]; chU8[i * 8 + 3] = col[i * 4 + 3]; chF[i * 2 + 1] = L.half[i]; }
 				const bCH = makeBuf(chF, GPUBufferUsage.VERTEX);
-				const bOff = L.off ? makeBuf(L.off, GPUBufferUsage.VERTEX) : null;   // line-offset を持つ層だけ（無い層は共有の 0 列）
+				let bOff: GPUBuffer | null = null;   // line-offset か焼いた高さ（hab）を持つ層だけ（無い層は共有の 0 列）＝[off, tS, tE, hA, hB] の 20B
+				const hab = L.hab && L.hab.length === n * 2 ? L.hab : null;
+				if (L.off || hab) { const oh = new Float32Array(n * 5); for (let i = 0; i < n; i++) { if (L.off) { oh[i * 5] = L.off[i * 3]; oh[i * 5 + 1] = L.off[i * 3 + 1]; oh[i * 5 + 2] = L.off[i * 3 + 2]; } if (hab) { oh[i * 5 + 3] = hab[i * 2]; oh[i * 5 + 4] = hab[i * 2 + 1]; } } bOff = makeBuf(oh, GPUBufferUsage.VERTEX); }
 				let bJd: GPUBuffer | null = null;   // [jf, dist]＝端と継ぎの旗（S-P1-1）・破線の始点までの距離（S-P1-3）を持つ層だけ（無い層は共有の 0 列）
 				if (J || L.dist) { const jd = new Float32Array(n * 2); for (let i = 0; i < n; i++) { jd[i * 2] = J ? J[i] : 0; jd[i * 2 + 1] = L.dist ? L.dist[i] : 0; } bJd = makeBuf(jd, GPUBufferUsage.VERTEX); }
 				if (!bOff || !bJd) zeroOffFit(n);

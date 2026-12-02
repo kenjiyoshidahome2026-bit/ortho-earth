@@ -212,11 +212,13 @@ function ensureUploaded(key: string, origin: ArrayLike<number>): Rec | null {
 	}
 	if (ls) {
 		const seg = new Uint32Array(ls * 8);
+		let segH: Float32Array<ArrayBuffer> | null = null;   // 焼いた高さ（hab）を持つ線が 1 本でもあれば、線分と同じ並びで（WebGPU の描き手だけが読む）
 		let sc = 0;
 		for (const op of g.ops) {
 			if (op.kind !== "line") continue;
 			const n = op.half.length, a1 = u32of(op.P1), a2 = u32of(op.P2), c32 = u32of(op.col), h32 = u32of(op.half), f32 = op.off ? u32of(op.off) : null, jf = op.jf, d32 = op.dist ? u32of(op.dist) : null;   // float は bit のまま語で写す（旧＝1 値ずつ F1 経由）
 			const gr = ptOf(op), rid = op.pt?.rid;   // 通しの行（paint 表の (b) 類）
+			if (op.hab && op.hab.length === n * 2) (segH ??= new Float32Array(ls * 2)).set(op.hab, sc * 2);
 			for (let i = 0; i < n; i++) {
 				const o = (sc + i) * 8;
 				seg[o] = a1[i * 2]; seg[o + 1] = a1[i * 2 + 1];
@@ -234,6 +236,7 @@ function ensureUploaded(key: string, origin: ArrayLike<number>): Rec | null {
 		}
 		up.line = { base: rec.ls.off, arr: seg };
 		transfer.push(seg.buffer);
+		if (segH) { up.lineH = segH; transfer.push(segH.buffer); }
 	}
 	if (bv) {
 		const b = g.buildings!, arr = new Float32Array(bv * 6);

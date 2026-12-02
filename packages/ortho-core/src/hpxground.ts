@@ -8,10 +8,8 @@
 import type { CameraPose } from "./camera.ts";
 import { selectHpxLOD } from "./healpix-cover.ts";
 import type { HpxTile } from "./healpix.ts";
-import type { HpxDem, HpxGroundPatch } from "./elevation/hpxdem.ts";
+import { hpxGroundError, type HpxDem, type HpxGroundPatch } from "./elevation/hpxdem.ts";
 
-/** 面 1 枚（全球の 1/12）と同じ面積の正方形の辺（m）＝tilegrid.ts と同じ値 */
-const SIDE0_M = 6371008.8 * Math.sqrt(Math.PI / 3);
 
 export interface HpxGroundOptions {
 	dem: HpxDem;
@@ -46,12 +44,12 @@ const keyOf = (t: HpxTile): string => `${t.order}/${t.npix}`;
 const overlaps = (a: HpxTile, b: HpxTile): boolean => a.order <= b.order ? Math.floor(b.npix / 4 ** (b.order - a.order)) === a.npix : Math.floor(a.npix / 4 ** (a.order - b.order)) === b.npix;
 
 export function createHpxGround(o: HpxGroundOptions): HpxGround {
-	const { dem, renderer, requestDraw = () => {}, errorPx = 1.5, minErrorM = 1, minZoom = 9, extraOrders = 2, concurrency = 2, cacheMax = 96, under = 30, skirtM = 80 } = o;
+	const { dem, renderer, requestDraw = () => {}, errorPx, minErrorM, minZoom = 9, extraOrders = 2, concurrency = 2, cacheMax = 96, under = 30, skirtM = 80 } = o;
 	const cacheBytes = (o.cacheMB ?? 96) << 20;
 	const ready = new Map<string, Item>(), pending = new Map<string, HpxTile>(), started = new Set<string>(), failed = new Map<string, number>();
 	let index: { minOrder: number; maxOrder: number; width: number } | null = null, indexP: Promise<void> | null = null, dead = false;
 	let want: HpxTile[] = [], shown: Item[] = [], shownKey = "", camKey = "", sticky: Set<number> | null = null, tick = 0, running = 0, built = 0, lastMs = 0, bytes = 0, changed = true;
-	const errorOf = (order: number): number => Math.max(minErrorM, SIDE0_M / 2 ** order / (index?.width || 512) * errorPx);
+	const errorOf = (order: number): number => hpxGroundError(order, index?.width || 512, errorPx, minErrorM);
 	function pump(): void {
 		while (running < concurrency) {
 			let t: HpxTile | null = null;
