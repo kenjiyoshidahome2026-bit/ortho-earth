@@ -377,9 +377,13 @@ function pointXY(lon: number, lat: number, F: number): [number, number] { lonLat
 
 // 同じ置き場の読み口は 1 つを分け合う（main＝1 点の標高と陰影・worker＝地形のセル。スレッドごとに 1 つ）＝同じタイルを 2 度取らない
 const shared = new Map<string, HpxDem>();
+let sharedFactory: ((baseUrl: string, opts: Omit<HpxDemOptions, "baseUrl">) => HpxDem | null) | null = null;
+/** このスレッドの「分け合う読み口」の作り方を差し替える（null＝既定へ戻す）。描画のスレッドが、復号と標本化を別の worker に任せる窓口（hpxground-remote.ts の hpxDemOfRemote）を返す。
+ *  null を返した置き場は既定（このスレッドで読む）。既に作った読み口は替わらない＝最初に使う前に呼ぶ */
+export function setSharedHpxDemFactory(fn: ((baseUrl: string, opts: Omit<HpxDemOptions, "baseUrl">) => HpxDem | null) | null): void { sharedFactory = fn; }
 export function sharedHpxDem(baseUrl: string, opts: Omit<HpxDemOptions, "baseUrl"> = {}): HpxDem {
 	const k = baseUrl.replace(/\/?$/, "/");
 	let d = shared.get(k);
-	if (!d) shared.set(k, d = createHpxDem({ ...opts, baseUrl: k }));
+	if (!d) shared.set(k, d = sharedFactory?.(k, opts) ?? createHpxDem({ ...opts, baseUrl: k }));
 	return d;
 }
