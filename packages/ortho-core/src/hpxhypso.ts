@@ -14,6 +14,8 @@ export interface HpxHypsoOptions {
 	land: ArrayLike<number>;
 	/** 海の色（0〜1）＝標高 0 以下の画素 */
 	sea: ArrayLike<number>;
+	/** 海の段彩（深さの段・elev は負の標高 m を昇順に＝深い方から 0 へ）。在れば標高 0 未満の画素を海の色の上にこの段で塗る（無ければ海は 1 色） */
+	seaRamp?: HpxHypsoRamp | null;
 	/** 段彩の濃さ（0〜1・既定 1）＝陸の地色の上に段の色をこの濃さで重ねる */
 	opacity?: number;
 	/** 陰影の強さ（0＝無し・既定 0）。光は面の y の向き（北西寄り）から。引いた世界で山脈が読める程度の薄い物 */
@@ -73,7 +75,11 @@ export function hpxHypsoFace(h: ArrayLike<number>, W: number, o: HpxHypsoOptions
 	for (let row = 0; row < W; row++) for (let col = 0; col < W; col++) {
 		const i = row * W + col, v = h[i], p = i * 4;
 		out[p + 3] = 255;
-		if (!(v > 0)) { out[p] = sea[0]; out[p + 1] = sea[1]; out[p + 2] = sea[2]; continue; }
+		if (!(v > 0)) {
+			if (o.seaRamp && v < 0) { landColor(o.seaRamp, v, o.sea, 1, c, 0); out[p] = Math.round(c[0] * 255); out[p + 1] = Math.round(c[1] * 255); out[p + 2] = Math.round(c[2] * 255); }
+			else { out[p] = sea[0]; out[p + 1] = sea[1]; out[p + 2] = sea[2]; }
+			continue;
+		}
 		landColor(o.ramp, v, o.land, op, c, 0);
 		let k = 1;
 		if (sh > 0) {   // 北西寄り（面の y の向き）からの光：y の先へ登る斜面＝光に背を向ける＝暗く
