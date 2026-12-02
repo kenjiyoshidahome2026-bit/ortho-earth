@@ -32,7 +32,7 @@ let down = false, indexHits = 0, whole = 0, ranges = 0, cached = 0, probes = 0;
 const rangeOf = init => { const h = init?.headers instanceof Headers ? init.headers.get("range") : (init?.headers?.Range ?? init?.headers?.range ?? ""); return /bytes=(\d+)-(\d+)/.exec(h || ""); };
 globalThis.fetch = async (u, init) => {
 	const url = String(u?.url ?? u);
-	if (url === `${API}/bucket/GIS/hpx/osm/index.json`) { indexHits++; return down ? new Response("x", { status: 503 }) : Response.json(index); }
+	if (url.split("?")[0] === `${API}/bucket/GIS/hpx/osm/index.json`) { indexHits++; return down ? new Response("x", { status: 503 }) : Response.json(index); }
 	if (url === `${API}/bucket/GIS/hpx/osm/face1.pmtiles?v=${encodeURIComponent(`${index.made}-${pm.length}`)}`) {   // 版の印つき（Worker が Range をエッジへ載せる条件）
 		const r = rangeOf(init ?? u); if (!r) whole++;
 		if (r) { ranges++; if (init?.cache !== "no-store") cached++; if (r[1] === "0" && r[2] === "0") probes++; }
@@ -58,6 +58,11 @@ await src.index(); ok(indexHits === 2, "目録は 1 回だけ取る");
 	const gz = new Uint8Array(await new Response(new Blob([JSON.stringify(index)]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
 	const s2 = createHpxVtSource({ apiUrl: API, fetchFn: async u => new Response(gz, { headers: { "Content-Type": "application/gzip" } }) });
 	const i2 = await s2.index(); ok(gz[0] === 0x1f && i2.maxOrder === 9 && i2.faces[0].file === "face1.pmtiles", "gzip のまま届く目録も読む");
+}
+{	// 目録は 5 分ごとに変わる印（?t=）付きで取る＝束を上げ直した後、エッジに残った古い目録を読まない（2026-12-02 新宿の菱形の穴・高さが出ない）
+	const urls = []; const s3 = createHpxVtSource({ apiUrl: API, fetchFn: async u => (urls.push(u), Response.json(index)) });
+	await s3.index(); const m = /\/index\.json\?t=(\d+)$/.exec(urls[0] ?? "");
+	ok(m && Math.abs(+m[1] - Math.floor(Date.now() / 300000)) <= 1, `目録の URL に 5 分の窓の印（${urls[0]}）`);
 }
 
 // 焼いた全タイルが (Norder, npix) で引けて、中身が同じ

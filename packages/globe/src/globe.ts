@@ -1388,6 +1388,14 @@ const KEEP_FINE = (gpuBackend && !LOW_MEM) ? qNum(/[?&]keepfine=(\d+)/, 0) : 0;
 // 2026-11-07 Galaxy 2v2（?bldrange=1.5 vs なし）：PLATEAU 片の set() 最長 3.9〜4.4 s → 0.5 s、main stalled 5.5〜6.3 s → 1.3 s、
 // 川口市の復元 9.9〜13.0 s → 6.8〜7.8 s（本人裁定で LOW_MEM の既定 1.5 km）。?bldrange=0 で従来（全枠の建物を立てる）。他の機種は据置 0
 const BLD_RANGE = qNum(/[?&]bldrange=([\d.]+)/, LOW_MEM ? 1.5 : 0);
+// EqualTiles の建物を出す範囲を機械の格で広げる（本人 2026-12-03「高スペックマシンでは狭すぎ？」「倍率が大きい場合は広くしてほしい」）。
+// 画面の物差し × mul と、最も細かい段（Norder 12・1 辺約 1.6 km）の min 辺ぶんの大きい方。寄るほど画面の物差しは縮む＝下限が効いて円が広がる。
+// HI_TIER（12 コア以上・M5 Pro 級）は 1.4 倍（1.0 にする前の 1.3 で重くなかった）・下限 2 辺（建物つき ≤25 枚）。LOW_MEM・MID_TIER は下限 1 辺（≤9 枚）・普通（M1 級）は 1.25 辺。
+// ?bldmul=<倍>・?bldmin=<辺> で差し替え（?bldmin=0 で下限なし＝従来の円）
+const hpxBldRange = (base: number): { bldRange: number; bldRangeMin: number } => ({
+	bldRange: base * qNum(/[?&]bldmul=([\d.]+)/, HI_TIER ? 1.4 : 1),
+	bldRangeMin: qNum(/[?&]bldmin=([\d.]+)/, HI_TIER ? 2 : (LOW_MEM || MID_TIER) ? 1 : 1.25),
+});
 // 子孫代打は 3D（チルト）限定：真俯瞰=2D は「素の選抜と同じベクトルタイル」を見せる（本人裁定 2026-08-04）。
 // チルトから回復した平面図に細密パッチが残ると、周囲と線幅・密度の質感が違う継ぎはぎになる（横浜実絵）。
 // 閾値は flat2d/hideBldFill と同じ 0.02rad＝「3Dが立つ瞬間」と同期。
@@ -4143,7 +4151,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 				ground: gpuBackend && /[?&]ground=tiles/.test(location.search) && !/[?&]linebake=0/.test(location.search) && (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" ? { url: (DEM0 as unknown as { url: string }).url, maxOrder: Number.isInteger((DEM0 as { maxOrder?: number }).maxOrder) ? (DEM0 as { maxOrder?: number }).maxOrder! : null, lowMem: LOW_MEM, ...(qNum(/[?&]grounderr=([\d.]+)/, 0) > 0 ? { errorPx: qNum(/[?&]grounderr=([\d.]+)/, 0) } : {}) } : null });
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({
 				source: EQT ? eqtSource(f) : f.createHpxVtSource({ apiUrl: "https://api.ortho-earth.com" }), li0: v.USER_LI0,
-				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}), ...(EQT?.buildingsRange != null ? { bldRange: EQT.buildingsRange } : {}), ...(EQT?.orderMinZoom ? { orderMinZoom: EQT.orderMinZoom } : {}),
+				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}), ...(EQT?.buildingsRange != null ? hpxBldRange(EQT.buildingsRange) : {}), ...(EQT?.orderMinZoom ? { orderMinZoom: EQT.orderMinZoom } : {}),
 				style: hpxStyle,
 				...(/[?&]hpxnear=1/.test(location.search) ? { select: { near: true } } : {}),   // ?hpxnear=1＝段選びを「一番手前の所の縮尺」で（傾けた時の中央の粗い楔を無くす試し・既定にするかは通信の重さを測ってから）
 				buildings: HPX_ONLY,
