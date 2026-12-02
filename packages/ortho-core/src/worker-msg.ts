@@ -67,7 +67,7 @@ export type ScenePortMessage =
 	| { type: "scene"; slot: string; scene: MergedScene }
 	| { type: "relayCtl"; msg: unknown };
 /** render worker → scene worker（直結ポート）：renderer の能力表明 */
-export interface RenderModeMessage { type: "mode"; md?: boolean; maxDraws?: number; perf?: boolean; mdDash?: boolean; pt?: boolean }   // pt＝色の語を表の行として読める（paint 表の (b) 類・GL2 の md）   // mdDash＝線分プールの語 6 の距離をシェーダが読む（S-P1-3・GL2）。無ければ scene worker が刻んでから常駐させる
+export interface RenderModeMessage { type: "mode"; md?: boolean; maxDraws?: number; perf?: boolean; mdDash?: boolean; pt?: boolean; /** 建物の焼いた足元の高さを読める（WebGPU） */ bldBase?: boolean }   // pt＝色の語を表の行として読める（paint 表の (b) 類・GL2 の md）   // mdDash＝線分プールの語 6 の距離をシェーダが読む（S-P1-3・GL2）。無ければ scene worker が刻んでから常駐させる
 
 // ── ortho:height（elevation/worker.ts）＝標高タイルの復号
 /** bakedOnly＝R01 を bucket（申告域の焼き直し）だけで引く＝JAXA へ行かない（AW3D30 一覧に無いセル・一覧が届かない間） */

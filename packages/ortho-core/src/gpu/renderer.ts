@@ -21,7 +21,7 @@ import type { PaintZoom, PzV } from "../paintzoom.ts";
 import { createPtStore, PT_ROW_F32 } from "../painttable-store.ts";   // paint 表の (b) 類＝行の評価（後の式・feature-state）は GL2 と共有の純関数（ここは storage buffer への写しだけ）
 import type { PtRow } from "../painttable-store.ts";
 import type { PtLayer } from "../painttable.ts";
-import { seaFbReal, chopDash } from "../scene.ts";   // chopDash＝?nolx=1 の逃げ道（旧＝CPU で刻む）
+import { seaFbReal, chopDash, bldAnchorBaked } from "../scene.ts";   // chopDash＝?nolx=1 の逃げ道（旧＝CPU で刻む）
 import { resolveWorldPal, fadeWorldPal } from "../worldpal.ts";   // 全球ハイプソの正準パレット（テーマ＝view.worldHypso の部分上書き）
 import * as mat from "../mat.ts";
 import { csViewMat, csPackUniforms, CS_CU_HEAD } from "../csshader.ts";   // Cesium の CustomShader（GLSL を WGSL に訳して模型の FS/VS に差し込む）
@@ -2920,7 +2920,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		}
 		let bld: SceneBld | null = null;
 		if (s.buildings && s.buildings.pos.length) {
-			const bPos = makeBuf(s.buildings.pos, GPUBufferUsage.VERTEX), bSh = makeBuf(s.buildings.shade, GPUBufferUsage.VERTEX), bAnc = makeBuf(s.buildings.anchor, GPUBufferUsage.VERTEX);
+			const bPos = makeBuf(s.buildings.pos, GPUBufferUsage.VERTEX), bSh = makeBuf(s.buildings.shade, GPUBufferUsage.VERTEX), bAnc = makeBuf(bldAnchorBaked(s.buildings), GPUBufferUsage.VERTEX);   // 焼いた足元の高さ（base）が在れば基準点の列で渡す
 			bld = { bufs: [bPos, bSh, bAnc], bPos, bSh, bAnc, count: s.buildings.pos.length / 3 };
 		}
 		scenes[slot] = { origin: s.origin, draws, bld, fadePrev: keepPrev, fadeT0: keepPrev ? performance.now() : 0 };
