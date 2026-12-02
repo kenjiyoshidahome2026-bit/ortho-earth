@@ -1154,10 +1154,15 @@ struct BldOut {
 	var base = 0.0;   // 基準点の標高で足元を揃える（案A＝描画メッシュ面）。軽い標高（ellP.z）は 1 標本＝if で分ける（select は両方を評価する）
 	// 焼いた足元の高さ（a_anchor.x＝m＋20000・基準点の経緯度の差は小さい値＝1000 を超えない）が在れば標高テクスチャを引かない＝タイル単位の地面と同じ面
 	if (a_anchor.x > 1000.0) { base = (a_anchor.x - 20000.0) * F.elevP.x; } else if (F.ellP.z > 0.5) { base = elev1(F.origin + a_anchor) * F.elevP.x; } else { base = elevQ(F.origin + a_anchor) * F.elevP.x; }
-	let h = base + a_pos.z;                              // 地形標高 + 建物高さ
+	// 建物を出す範囲の縁（EqualTiles・F.nearP.z〜F.fineP.w＝シーンの原点から r0〜r1 度・bld の枠だけ・0＝切）：r0 から r1 へ高さを 0 へ縮め、r1 の外は描かない
+	//   ＝範囲の外はタイル単位で建物を外す（流れの far）ので、縁がタイルの菱形の形に出ていた（2026-12-02）→ 原点からの円で消す。距離は原点からの経緯度の差（数 km＝平面で足りる）
+	var bk = 1.0;
+	if (F.fineP.w > 0.0) { let bd = length(vec2f(a_pos.x * F.trig.z, a_pos.y)); bk = 1.0 - smoothstep(F.nearP.z, F.fineP.w, bd); }
+	let h = base + a_pos.z * bk;                              // 地形標高 + 建物高さ
 	let relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線
 	o.shade = a_shade;
 	o.front = select(dot(dir, F.eye) - 1.0, 1.0, dot(F.eye, F.eye) < 1.0);
+	if (bk <= 0.0) { o.front = -1.0; }   // 範囲の外（高さ 0 の屋根が地面に貼り付くのも描かない）
 	o.fog = fogOf(F.originPt + relW);
 	// ⚠絶対経緯度を varying で運ばない：f32 ulp≈1.4m(経度139°)がマスクセル境界の画素ジッタ＝深ズームの点描ゴースト。
 	// 原点相対の小値を渡し、大きい定数部は MaskP 側（CPU f64 前計算の off）に持たせる（glsl.js BUILDING_VS と同文）。
