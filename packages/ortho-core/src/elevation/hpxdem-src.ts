@@ -30,7 +30,8 @@ export function createHpxDemSource(spec0: HpxDemSpecInput, opts: { dem?: HpxDem 
 			for (let c = 0; c < N; c++) lons[c] = lng0 + c * d;
 			for (let r = 0; r < N; r++) lats[r] = lat0 + range - r * d;   // row0＝北
 			const i = await dem.index(), max = Math.min(cap ?? i.maxOrder, i.maxOrder);
-			const { data } = await dem.sample(lons, lats, { order: hpxOrderFor(d, i.width, i.minOrder, max), sea: true });   // 負値（海底・海面下の陸）は通す＝0 へ寄せるかは terrain（seafloor／negative）が決める
+			// 遠くの粗いセル（5° 以上＝引いた視点）は標本の間隔の 2 倍の粗さの段で足りる（2026-12-02・実機：z6 で 10° のセルが画面の 1 画素〈約 2.4 km〉より 3 倍細かい Norder 4 を 121 枚＝15 MB 取っていた）
+			const { data } = await dem.sample(lons, lats, { order: hpxOrderFor(range >= 5 ? d * 2 : d, i.width, i.minOrder, max), sea: true });   // 負値（海底・海面下の陸）は通す＝0 へ寄せるかは terrain（seafloor／negative）が決める
 			return { data, width: N, height: N, lng: lng0, lat: lat0, range, source: "dem-equaltiles", valid: 1 };
 		},
 	};

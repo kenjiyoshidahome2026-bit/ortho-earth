@@ -4312,14 +4312,14 @@ const mountLayerRaw = async (v: UserLayerRec) => {
 		ds = { ...ds, tiles: (ds.tiles || []).map(u => /^[a-z][\w+.-]*:/i.test(u) ? u : new URL(u, location.href).href.replace(/%7B/gi, "{").replace(/%7D/gi, "}")), encoding: ds.encoding ?? "mapbox", maxzoom: ds.maxzoom ?? 22, tileSize: ds.tileSize ?? 512 };   // MapLibre の raster-dem の既定（encoding mapbox・tileSize 512・maxzoom 22）。⚠この地図の既定は terrarium＝ここで揃えないと勾配が 25 分の 1（3 巡目の轍）
 		if (kind === "colorrelief") {
 			v.cr?.close();
-			v.cr = createColorReliefProvider({ gs: MAP_GS, dem: ds, color: layer.paint?.["color-relief-color"], name: layer.id, attribution: ds.attribution ?? null, tiles: demTilesFor(srcId(layer), ds, layer.id) });
+			v.cr = createColorReliefProvider({ gs: MAP_GS, dem: ds, color: layer.paint?.["color-relief-color"], name: layer.id, attribution: ds.attribution ?? null, ...(eqt ? { settleMs: EQT_SETTLE_MS } : {}), tiles: demTilesFor(srcId(layer), ds, layer.id) });
 			dbgHost.__colorRelief = v.cr;   // 切り分けの窓（debugGlobals）
 			return map.raster.add(layer.id, { port: v.cr.port, name: layer.id, attribution: ds.attribution ?? null }, ro);
 		}
 		const num = (x: unknown) => evalExpr(x, { zoom: cam.zoom, props: {}, geom: null, vars: {}, gs: MAP_GS, origin: "ml" });
 		const paint = Object.fromEntries(Object.entries(layer.paint || {}).map(([k, x]) => [k, Array.isArray(x) && KNOWN_OPS.has(x[0]) ? num(x) : x]));   // 式は今のズームで（色の式も evalExpr が色文字列に）。頭が演算子の時だけ＝multidirectional の色の配列 ["#f40","#ff0",…] を式と取り違えない（2026-09-30）
 		v.hs?.close();
-		v.hs = createHillshadeProvider({ dem: ds, paint, name: layer.id, attribution: ds.attribution ?? null, warn: m => console.warn(`[hillshade] ${layer.id}: ${m}`), tiles: demTilesFor(srcId(layer), ds, layer.id) });
+		v.hs = createHillshadeProvider({ dem: ds, paint, name: layer.id, attribution: ds.attribution ?? null, warn: m => console.warn(`[hillshade] ${layer.id}: ${m}`), ...(eqt ? { settleMs: EQT_SETTLE_MS } : {}), tiles: demTilesFor(srcId(layer), ds, layer.id) });
 		dbgHost.__hillshade = v.hs;   // 切り分けの窓（debugGlobals）
 		return map.raster.add(layer.id, { port: v.hs.port, name: layer.id, attribution: ds.attribution ?? null }, ro);
 	}
@@ -4347,6 +4347,8 @@ const demFetch = async (u: string, init: RequestInit = {}) => {
 };
 // 陰影・段彩の材料（EqualTiles の標高のメルカトルの 1 枚＝復号と標本化）を main で作らない（2026-12-02・実機：main の標高の時間のほぼ全部がここ＝開く時 6.6 秒・動かす間 3.6 秒〈CPU 4 倍絞り〉）。
 // 描画の worker に port を渡し、地形と同じ ground worker の同じ控えへつなぐ＝同じ標高タイルを main で 2 度目に取らない・復号しない。?demworker=0＝今までどおり main で読む（1 点の標高 demMain は main のまま＝同期で引く口が要る）
+/** EqualTiles の標高の陰影・段彩：頼みを受けてから材料を取るまでの待ち（ms）＝寄せ引きの途中で通り過ぎるタイルの材料（実機：z15→z6 で約 22 MB）を取らない。?demsettle=N で替える */
+const EQT_SETTLE_MS = /[?&]demsettle=(\d+)/.test(location.search) ? Number(/[?&]demsettle=(\d+)/.exec(location.search)![1]) : 150;
 const shadeDems = new Map<string, ReturnType<typeof sharedHpxDem>>();
 function shadeHpxDem(url0: string) {
 	const url = new URL(url0, location.href).href.replace(/\/?$/, "/");
