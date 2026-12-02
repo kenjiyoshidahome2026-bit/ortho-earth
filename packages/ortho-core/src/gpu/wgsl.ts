@@ -907,14 +907,36 @@ fn lineTail(k: f32, e: f32, q: vec2f, j: vec4f, bev: f32, hw: f32, dist: ptr<fun
 const WORLD_HYPSO_WGSL = /* wgsl */`
 // テーマパレット（正準既定＝worldpal.js・view.worldHypso で部分上書き）。struct はここ・var<uniform> WP は
 // 注入先モジュールが自分の group/binding で宣言（globe=group(0)binding(4)・terrain=group(2)binding(2)＝同一バッファ）。
-// vec3 は align16 の踏み抜き防止で全部 vec4f（rgb のみ使用・grat だけ w=α係数）＝10×vec4f=160B
+// vec3 は align16 の踏み抜き防止で全部 vec4f（rgb のみ使用・grat だけ w=α係数）＝12×vec4f=192B
 struct WorldPal {
 	lowHumid: vec4f, lowArid: vec4f,   // 低地 湿潤/乾燥
 	midHumid: vec4f, midArid: vec4f,   // 〜400m 湿潤/乾燥
 	ramp1: vec4f, ramp2: vec4f, peak: vec4f, snow: vec4f,   // 400-1300 / 1300-2800 / 2800-4800 / 氷床
 	belowSea: vec4f,   // wdepr 専用＝海面下の締め（乗算ティント）
 	grat: vec4f,       // レチクル rgb＋α係数
+	hpx: vec4f,        // EqualTiles の段彩の絵（set("hpxHypso")）＝(在る 1／無い 0, 粗さの段, 面の絵の幅 ÷ 枠, 縁取り ÷ 枠)。在る間は気候場の枠にその絵が張ってある
+	hpxLow: vec4f,     // 同・低地の色（海面下の陸＝wdepr が塗る色）
 };
+// EqualTiles の段彩の絵の上の位置（2026-12-03）：経緯度（度）→ HEALPix の面と面内の (x, y)（healpix.ts の locToXYF と同じ式）→ 面を 4×3 に並べた絵の uv（hpxhypso.ts の hpxHypsoAtlasUV と同じ式）。
+// 絵は面の (x, y) のまま持つ＝経緯度の格子へ直さない。面の縁は縁取り（縁の画素を伸ばした帯）で止まる＝隣の面の色は混ざらない
+fn hpxHypsoUV(ll: vec2f) -> vec2f {
+	let z = sin(clamp(ll.y, -90.0, 90.0) * 0.017453292519943295);
+	let za = abs(z);
+	var tt = ll.x / 90.0; tt = tt - 4.0 * floor(tt / 4.0);
+	var face = 0.0; var x = 0.0; var y = 0.0;
+	if (za <= 0.6666666666666666) {   // 赤道帯
+		let jP = 0.5 + tt - 0.75 * z; let jM = 0.5 + tt + 0.75 * z;
+		let ifp = floor(jP); let ifm = floor(jM);
+		if (ifp == ifm) { face = 4.0 + (ifp - 4.0 * floor(ifp / 4.0)); } else if (ifp < ifm) { face = ifp; } else { face = ifm + 8.0; }
+		x = jM - ifm; y = 1.0 - (jP - ifp);
+	} else {   // 極の冠
+		let ntt = min(3.0, floor(tt)); let tp = tt - ntt; let tmp = sqrt(3.0 * (1.0 - za));
+		let jP = tp * tmp; let jM = (1.0 - tp) * tmp;
+		if (z > 0.0) { face = ntt; x = 1.0 - jM; y = 1.0 - jP; } else { face = ntt + 8.0; x = jP; y = jM; }
+	}
+	let row = floor(face / 4.0); let col = face - 4.0 * row;
+	return vec2f((col + WP.hpx.w + clamp(x, 0.0, 1.0) * WP.hpx.z) * 0.25, (row + WP.hpx.w + clamp(y, 0.0, 1.0) * WP.hpx.z) / 3.0);
+}
 fn wetBox(ll: vec2f, b: vec4f) -> f32 {   // b=(lon0,lon1,lat0,lat1)・縁3°ソフト
 	return smoothstep(b.x - 3.0, b.x + 3.0, ll.x) * (1.0 - smoothstep(b.y - 3.0, b.y + 3.0, ll.x))
 	     * smoothstep(b.z - 3.0, b.z + 3.0, ll.y) * (1.0 - smoothstep(b.w - 3.0, b.w + 3.0, ll.y));
@@ -968,6 +990,10 @@ ${CS_ATMO_WGSL}
 @group(2) @binding(3) var gmRamp: texture_2d<f32>;   // 地面の材質のランプ（n×1・無ければ dummy＝P.tr.x=0 で不使用）
 ${GM_WGSL("gmColor", "gmRamp", "climSamp")}
 @group(2) @binding(2) var<uniform> WP: WorldPal;   // 世界パレット＝globe 側 binding(4) と同一バッファ（同色契約）
+fn tHpxHypso(ll: vec2f) -> vec3f {   // EqualTiles の段彩の絵（気候場の枠に張ってある・WP.hpx.x が門）。粗さの段は 2 段を混ぜる（標本器は段の間を補間しない）
+	let uv = hpxHypsoUV(ll); let l0 = floor(WP.hpx.y);
+	return mix(textureSampleLevel(climTex, climSamp, uv, l0), textureSampleLevel(climTex, climSamp, uv, l0 + 1.0), WP.hpx.y - l0).rgb;
+}
 struct TerrOut {
 	@builtin(position) pos: vec4f,
 	@location(0) ll: vec2f,
@@ -1058,8 +1084,11 @@ fn terrMpp(ll: vec2f) -> f32 { return fwidth(ll.y) * 111320.0; }
 	var landC = mix(P.p0.rgb, P.p1.rgb, clamp(h0 * P.p2.x, 0.0, 1.0) * P.p1.w);
 	// 全球ハイプソ（低ズーム帯・p2.y=出現度/p2.z=hasClim）＝globe パスと同色でピッチ不変（gl 側と同式）
 	if (P.p2.y > 0.001) {
-		let clim = textureSampleLevel(climTex, climSamp, climUV(in.ll), 0.0).rg;
-		landC = mix(landC, worldHypsoColor(h0, in.ll, clim, P.p2.z), P.p2.y);
+		if (WP.hpx.x > 0.5) { landC = mix(landC, tHpxHypso(in.ll), P.p2.y); }   // EqualTiles の段彩の絵＝球の床（globe）と同じ絵・同じ位置
+		else {
+			let clim = textureSampleLevel(climTex, climSamp, climUV(in.ll), 0.0).rg;
+			landC = mix(landC, worldHypsoColor(h0, in.ll, clim, P.p2.z), P.p2.y);
+		}
 	}
 	// 陰影の立ち上がりは従来の 1〜100m 帯のまま（低地＝陰影なしの紙色）：不透明化した分（t≧tS）を「床と同色＝陰影なし」で埋める
 	// ＝ t·X + (1−t)·床 が旧 tS·地形 + (1−tS)·床 と一致（床≈landC）。低ズーム（t＝tS）は旧式と恒等
@@ -1585,6 +1614,10 @@ ${RAY}
 @group(0) @binding(2) var gSamp: sampler;
 @group(0) @binding(3) var gClimTex: texture_2d<f32>;
 @group(0) @binding(4) var<uniform> WP: WorldPal;   // 世界パレット＝terrain 側 binding(2) と同一バッファ（同色契約）
+fn gHpxHypso(ll: vec2f) -> vec3f {   // EqualTiles の段彩の絵（気候場の枠に張ってある・WP.hpx.x が門）＝terrain の tHpxHypso と同じ式
+	let uv = hpxHypsoUV(ll); let l0 = floor(WP.hpx.y);
+	return mix(textureSampleLevel(gClimTex, gSamp, uv, l0), textureSampleLevel(gClimTex, gSamp, uv, l0 + 1.0), WP.hpx.y - l0).rgb;
+}
 @group(0) @binding(5) var gFarTex: texture_2d<f32>;   // far床（未使用時は dummy。farP.x=0 ガード）
 // ユーザ COG（terrain 側 group(2) binding(3-4) と同じ素材・低地は terrain の t フェードで抜けるためここが床）
 @group(0) @binding(6) var gCogTex: texture_2d<f32>;
@@ -1815,7 +1848,9 @@ fn globeColor(in: GOut) -> vec4f {
 	var base = G.land.rgb;
 	// 床の不透明度（B5・gl の ba と同じ）＝G.land.a。透明を明示した地図（clearAlpha・Cesium の globe.baseColor TRANSPARENT）だけ CPU が land.a を載せる（他は 1＝従来とビット同一）
 	var ba = mix(G.land.a, 1.0, G.whP.x);
-	if (G.whP.x > 0.001 && G.whP.y > 0.5) {   // 全球ハイプソ：標高×気候→配色＋陰影（gl/glsl.js GLOBE_FS と同式）
+	if (G.whP.x > 0.001 && WP.hpx.x > 0.5) {   // EqualTiles の段彩の絵を貼るだけ（海の色も絵の中・標高アトラスを待たない）
+		base = mix(base, gHpxHypso(ll), G.whP.x);
+	} else if (G.whP.x > 0.001 && G.whP.y > 0.5) {   // 全球ハイプソ：標高×気候→配色＋陰影（gl/glsl.js GLOBE_FS と同式）
 		let e = gElevAt(ll);
 		let tsz = vec2f(textureDimensions(gElevTex, 0));
 		let dstep = G.elevBounds.w / tsz.y;
@@ -1893,6 +1928,7 @@ fn globeColor(in: GOut) -> vec4f {
 	var hyp = worldHypsoColor(e, ll, clim, G.whP.w) * shade;   // landK=1 強制＝「陸」の上塗り
 	// 海面下の締め（NE流「最深帯」）：0→-60m で僅かに暗く・緑側へ＝乾燥帯でも読める（gl WDEPR_FS と同式）
 	hyp = mix(hyp, hyp * WP.belowSea.rgb, clamp(-e / 60.0, 0.0, 1.0));
+	if (WP.hpx.x > 0.5) { hyp = WP.hpxLow.rgb; }   // EqualTiles の段彩の絵の時＝絵の低地の色（絵の中では標高 0 以下は海の色＝海面下の陸はここが塗る）
 	let base = mix(G.land.rgb, hyp, G.whP.x);
 	return vec4f(atmGround(base, A, Pt, normalize(A - Pt), G.sun.w) * G.misc.x, G.misc.x);   // 球体の不透明度に従う・空気遠近は globe fs と同じ関数（画素一致）
 }

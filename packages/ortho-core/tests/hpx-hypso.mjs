@@ -1,0 +1,89 @@
+// t-hpx-hypso: 引いた世界の基底＝EqualTiles の段彩の絵（src/hpxhypso.ts）と、描き手のシェーダの式（gpu/wgsl.ts の hpxHypsoUV）。
+// 守るもの＝①海（0 以下）は海の色・陸は地色の上に段の色を濃さで重ねた色 ②面は 4×3 に並び、縁取りは縁の画素を伸ばした帯
+// ③粗い写しは枠ごとに閉じる（隣の面の色が混ざらない）④絵の上の位置の式＝healpix.ts の locToXYF と同じ面・同じ (x, y)（シェーダの式を JS に写して全球で突き合わせる）
+// ⑤シェーダが絵を気候場の枠から引き、WP.hpx が門 ⑥粗さの段は画面の 1 画素に入る絵の画素の log2
+// node tests/hpx-hypso.mjs（WGSL の検証そのものは naga と実機の WebGPU で＝ここは式と文面）
+const H = await import("../src/hpxhypso.ts");
+const { lonLatToXYF } = await import("../src/healpix.ts");
+const W = await import("../src/gpu/wgsl.ts");
+let fails = 0; const ok = (c, m) => { if (!c) { console.error("✗", m); fails++; } else console.log("✓", m); };
+
+// 段：0 m 透明 → 0.5 m 緑 → 1000 m 茶（事前乗算）
+const ramp = { elev: [0, 0.5, 1000], rgba: [0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 1], n: 3 };
+const opt = { ramp, land: [1, 1, 1], sea: [0, 0, 1], opacity: 0.5 };
+{
+	const img = H.hpxHypsoFace(Float32Array.from([-10, 0, 0.5, 1000, NaN, 500.25, 0.25, 2000, 0]), 3, opt);
+	const px = i => [...img.subarray(i * 4, i * 4 + 4)];
+	ok(String(px(0)) === "0,0,255,255" && String(px(1)) === "0,0,255,255" && String(px(4)) === "0,0,255,255", "0 以下と無効な値は海の色");
+	ok(String(px(2)) === "128,255,128,255", "陸＝地色の上に段の色を濃さ 0.5 で（0.5 m＝緑）");
+	ok(String(px(3)) === "255,128,128,255" && String(px(7)) === "255,128,128,255", "段の端より上は端の色");
+	ok(px(6)[1] === 255 && px(6)[0] > 128 && px(6)[0] < 255, "段の色が透ける低地の縁は地色へ寄る");
+	const sh = H.hpxHypsoFace(Float32Array.from([100, 100, 100, 100, 100, 100, 300000, 300000, 300000]), 3, { ...opt, shade: 1, opacity: 0 }), flat = H.hpxHypsoFace(new Float32Array(9).fill(100), 3, { ...opt, shade: 1, opacity: 0 });
+	ok(flat[0] === 255 && sh[4 * 4] < 255 && sh[0] === 255, "陰影：y の先へ登る斜面は暗く・平らな所は変わらない");
+}
+{
+	const S = 16, faces = Array.from({ length: 12 }, (_, f) => new Float32Array(S * S).fill(f % 2 ? 1000 : -1));   // 奇数の面＝陸・偶数の面＝海
+	faces[5] = null;
+	const a = H.buildHpxHypsoAtlas(faces, S, opt);
+	ok(a.cell === S + 16 && a.width === a.cell * 4 && a.height === a.cell * 3 && a.gutter === 8, "枠＝絵＋両側の縁取り・全体は 4×3");
+	ok(a.levels.length === 4 && a.levels[3].length === (a.width >> 3) * (a.height >> 3) * 4, "粗い写しは縁取りが 1 画素になる段まで");
+	const at = (l, x, y) => { const w = a.width >> l, p = (y * w + x) * 4; return String([...a.levels[l].subarray(p, p + 3)]); };
+	let pure = true;
+	for (let l = 0; l < a.levels.length; l++) { const c = a.cell >> l; for (let f = 0; f < 12; f++) for (const [dx, dy] of [[0, 0], [c - 1, 0], [0, c - 1], [c - 1, c - 1], [c >> 1, c >> 1]]) {
+		const want = f % 2 && f !== 5 ? "255,128,128" : "0,0,255";
+		if (at(l, (f % 4) * c + dx, (f >> 2) * c + dy) !== want) pure = false;
+	} }
+	ok(pure, "どの段でも、枠の隅まで自分の面の色だけ（縁取りは縁を伸ばす・無い面は海・隣と混ざらない）");
+	ok(String(a.low.map(v => Math.round(v * 255))) === "128,255,128", "低地の色＝標高 1 m の陸の色");
+	let threw = false; try { H.buildHpxHypsoAtlas(faces, 12, opt); } catch { threw = true; }
+	ok(threw, "2 の冪でない幅は投げる");
+}
+{
+	// シェーダの式（hpxHypsoUV）を JS に写した物＝文面から取り出して数値で確かめる
+	const src = W.TERRAIN_WGSL, i = src.indexOf("fn hpxHypsoUV(ll: vec2f) -> vec2f {"), j = src.indexOf("\n}", i);
+	ok(i > 0 && j > i, "hpxHypsoUV が地形のシェーダに入っている");
+	const body = src.slice(i, j);
+	ok(/za <= 0\.6666666666666666/.test(body) && body.includes("face = 4.0 + (ifp - 4.0 * floor(ifp / 4.0));") && body.includes("face = ifm + 8.0;") && body.includes("face = ntt + 8.0; x = jP; y = jM;") && body.includes("x = 1.0 - jM; y = 1.0 - jP;"), "面と (x, y) の式は locToXYF と同じ形");
+	const f32 = Math.fround, fl = Math.floor;
+	const uvOf = (lon, lat, sF, gF) => {
+		const z = f32(Math.sin(Math.max(-90, Math.min(90, lat)) * 0.017453292519943295)), za = Math.abs(z);
+		let tt = f32(lon / 90); tt = f32(tt - 4 * fl(tt / 4));
+		let face, x, y;
+		if (za <= 0.6666666666666666) { const jP = f32(0.5 + tt - 0.75 * z), jM = f32(0.5 + tt + 0.75 * z), ifp = fl(jP), ifm = fl(jM); face = ifp === ifm ? 4 + (ifp - 4 * fl(ifp / 4)) : ifp < ifm ? ifp : ifm + 8; x = jM - ifm; y = 1 - (jP - ifp); }
+		else { const ntt = Math.min(3, fl(tt)), tp = tt - ntt, tmp = f32(Math.sqrt(3 * (1 - za))), jP = tp * tmp, jM = (1 - tp) * tmp; if (z > 0) { face = ntt; x = 1 - jM; y = 1 - jP; } else { face = ntt + 8; x = jP; y = jM; } }
+		const row = fl(face / 4), col = face - 4 * row, c = v => Math.max(0, Math.min(1, v));
+		return { face, x, y, u: (col + gF + c(x) * sF) * 0.25, v: (row + gF + c(y) * sF) / 3 };
+	};
+	const a = { size: 512, gutter: 8, cell: 528 }, sF = a.size / a.cell, gF = a.gutter / a.cell;
+	let worst = 0, faceMiss = 0, n = 0;
+	for (let lat = -89.5; lat <= 89.5; lat += 3.7) for (let lon = -179.3; lon < 540; lon += 4.1) {
+		const r = lonLatToXYF(lon, lat), s = uvOf(lon, lat, sF, gF), [u, v] = H.hpxHypsoAtlasUV(r.face, r.x, r.y, a);
+		n++;
+		if (r.face !== s.face) { const edge = Math.min(r.x, 1 - r.x, r.y, 1 - r.y); if (edge > 1e-4) faceMiss++; continue; }   // 面の縁ちょうど（f32 の丸め）は隣の面でもよい
+		worst = Math.max(worst, Math.abs(u - s.u) * a.cell * 4, Math.abs(v - s.v) * a.cell * 3);
+	}
+	ok(faceMiss === 0 && worst < 0.02, `全球 ${n} 点：シェーダの式と locToXYF は同じ面・絵の上のずれは ${worst.toFixed(4)} 画素（経度の一周の先も）`);
+	const eq = uvOf(0, 0, sF, gF), np = uvOf(45, 89.999, sF, gF), sp = uvOf(200, -89.999, sF, gF);
+	ok(eq.face === 4 && np.face === 0 && sp.face === 10, "赤道 0°＝E0（面 4）・北極の近く 45°E＝N0・南極の近く 200°E＝S2（面 10）");
+	// 陸の面だけ色を付けた絵で、経緯度 → 絵の画素 が正しい面に落ちる
+	const S = 16, faces = Array.from({ length: 12 }, (_, f) => new Float32Array(S * S).fill(f === 6 ? 1000 : -1)), at = H.buildHpxHypsoAtlas(faces, S, opt);
+	const pick = (lon, lat) => { const s = uvOf(lon, lat, at.size / at.cell, at.gutter / at.cell), x = Math.min(at.width - 1, fl(s.u * at.width)), y = Math.min(at.height - 1, fl(s.v * at.height)), p = (y * at.width + x) * 4; return String([...at.levels[0].subarray(p, p + 3)]); };
+	ok(pick(180, 0) === "255,128,128" && pick(-180, 5) === "255,128,128" && pick(0, 0) === "0,0,255" && pick(180, 80) === "0,0,255", "E2（面 6＝経度 180° の赤道）だけ陸の絵＝そこだけ陸の色が返る");
+}
+{
+	for (const [name, s] of [["地形", W.TERRAIN_WGSL], ["球の床", W.GLOBE_WGSL ?? ""]]) {
+		if (!s) { ok(false, `${name}のシェーダが見つからない`); continue; }
+		ok(s.includes("hpx: vec4f,") && s.includes("hpxLow: vec4f,"), `${name}：WorldPal に絵の門と低地の色`);
+	}
+	const t = W.TERRAIN_WGSL, g = W.GLOBE_WGSL ?? "";
+	ok(t.includes("if (WP.hpx.x > 0.5) { landC = mix(landC, tHpxHypso(in.ll), P.p2.y); }") && /fn tHpxHypso[^}]*textureSampleLevel\(climTex, climSamp, uv, l0\)/.test(t), "地形：絵が在れば気候場の枠から絵を引く（気候の段彩は通らない）");
+	ok(g.includes("if (G.whP.x > 0.001 && WP.hpx.x > 0.5) {") && g.includes("} else if (G.whP.x > 0.001 && G.whP.y > 0.5) {") && /fn gHpxHypso[^}]*textureSampleLevel\(gClimTex, gSamp, uv, l0\)/.test(g), "球の床：絵が在れば絵を貼るだけ（標高アトラスを待たない）・無ければ今までの全球ハイプソ");
+	ok(g.includes("if (WP.hpx.x > 0.5) { hyp = WP.hpxLow.rgb; }"), "海面下の陸は絵の低地の色で塗る");
+	ok(W.terrTileWgsl().includes("tHpxHypso(in.ll)"), "タイル単位の地面の派生にも同じ枝が入る");
+}
+{
+	const lod0 = H.hpxHypsoLod(H.HPX_FACE_SIDE_M / 512 / 6378137, 512, 4);
+	ok(Math.abs(lod0) < 1e-9 && Math.abs(H.hpxHypsoLod(4 * H.HPX_FACE_SIDE_M / 512 / 6378137, 512, 4) - 2) < 1e-9, "粗さの段＝画面の 1 画素に絵の画素が 1 つで 0・4 つで 2");
+	ok(H.hpxHypsoLod(1e-9, 512, 4) === 0 && H.hpxHypsoLod(1, 512, 4) === 3, "粗さの段は 0〜最後の段に収める");
+}
+process.exit(fails ? 1 : 0);
