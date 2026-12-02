@@ -120,6 +120,16 @@ ok(m && m.mesh.nTri > 0 && m.mesh.nTri < m0.mesh.nTri && m0.mesh.nTri <= 2 * (W 
 	const o0 = nestToLonLat(TOP, n3); ok(a.p.origin[0] === o0[0] && a.p.origin[1] === o0[1], "patch：原点＝タイルの中心（ベクタのタイルと同じ）");
 	const deep = n3 * 16 + 7, b = await check(TOP + 2, deep, 5);
 	ok(b.p.demOrder === TOP && b.p.order === TOP + 2 && b.inside && b.worst < 0.02 && b.p.nTri >= 2, `patch（束より 2 段細かい番地）：祖先の窓・${b.p.nTri} 枚・surfaceHeight（order 指定）と一致（差 ${b.worst.toExponential(1)} m）`);
+	// 点の束（surfaceHeights）＝タイル 1 枚ぶんをまとめて：1 点ずつの surfaceHeight と同じ値・標高の無い番地は null
+	{
+		for (const [order, npix] of [[TOP, n3], [TOP + 2, deep]]) {
+			const p = await dem.patch(order, npix, 5), lons = [], lats = [];
+			for (let t = 0; t < Math.min(p.nTri, 40); t++) { const P = [0, 1, 2].map(j => { const v = p.idx[t * 3 + j]; return [p.origin[0] + p.pos[3 * v], p.origin[1] + p.pos[3 * v + 1]]; }); lons.push((P[0][0] + P[1][0] + P[2][0]) / 3); lats.push((P[0][1] + P[1][1] + P[2][1]) / 3); }
+			const hs = await dem.surfaceHeights(order, npix, lons, lats, 5); let worst = 0;
+			for (let i = 0; i < lons.length; i++) worst = Math.max(worst, Math.abs(hs[i] - await dem.surfaceHeight(lons[i], lats[i], 5, { order })));
+			ok(hs.length === lons.length && worst < 1e-3, `surfaceHeights（段 ${order}）：${lons.length} 点が 1 点ずつの値と一致（差 ${worst.toExponential(1)} m）`);
+		}
+	}
 	const fj = P_FINE * 4 + 1, cF = await check(FINE, fj, 0.25), cC = await check(FINE, fj, 0.25, { maxOrder: TOP });
 	ok(cF.p.demOrder === FINE && cC.p.demOrder === TOP && cF.worst < 0.2 && cC.worst < 0.2, `patch：細かい段が在る所はその段・maxOrder で抑えると祖先の窓（${cF.p.demOrder}/${cC.p.demOrder}・差 ${cF.worst.toExponential(1)}/${cC.worst.toExponential(1)}）`);
 	const gone = await dem.patch(TOP, P_GONE * 4 + 2, 5);

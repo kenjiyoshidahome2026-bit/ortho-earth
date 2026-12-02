@@ -4129,7 +4129,9 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			const flowSink = HPX_ONLY && !/[?&]hpxsink=0/.test(location.search); let hpxMergeN = 0;
 			// 組み立ても tile worker で（EqualTiles＝置き場が URL で分かる時。?hpxwork=0＝main で組む旧の道）
 			const flowWork = flowSink && !!EQT && !/[?&]hpxwork=0/.test(location.search);
-			if (flowWork) hpxInit({ style: EQT!.style as never, baseUrl: new URL(EQT!.url, location.href).href, extraUrl: EQT!.extraUrl ? new URL(EQT!.extraUrl, location.href).href : null, li0: v.USER_LI0, underlays: EQT!.underlay ? ([] as { layers: string[] }[]).concat(EQT!.underlay).slice(0, 8).map(u => u.layers) : [] });
+			if (flowWork) hpxInit({ style: EQT!.style as never, baseUrl: new URL(EQT!.url, location.href).href, extraUrl: EQT!.extraUrl ? new URL(EQT!.extraUrl, location.href).href : null, li0: v.USER_LI0, underlays: EQT!.underlay ? ([] as { layers: string[] }[]).concat(EQT!.underlay).slice(0, 8).map(u => u.layers) : [],
+				// 線の端点へ地面の高さを焼く（タイル単位の地面＝?ground=tiles・WebGPU・EqualTiles の標高の時だけ。?linebake=0 で切る）＝地面と同じ誤差の決め方
+				ground: gpuBackend && /[?&]ground=tiles/.test(location.search) && !/[?&]linebake=0/.test(location.search) && (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" ? { url: (DEM0 as unknown as { url: string }).url, maxOrder: Number.isInteger((DEM0 as { maxOrder?: number }).maxOrder) ? (DEM0 as { maxOrder?: number }).maxOrder! : null, lowMem: LOW_MEM, ...(qNum(/[?&]grounderr=([\d.]+)/, 0) > 0 ? { errorPx: qNum(/[?&]grounderr=([\d.]+)/, 0) } : {}) } : null });
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({
 				source: EQT ? eqtSource(f) : f.createHpxVtSource({ apiUrl: "https://api.ortho-earth.com" }), li0: v.USER_LI0,
 				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}), ...(EQT?.buildingsRange != null ? { bldRange: EQT.buildingsRange } : {}), ...(EQT?.orderMinZoom ? { orderMinZoom: EQT.orderMinZoom } : {}),

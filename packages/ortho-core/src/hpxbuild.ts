@@ -5,14 +5,39 @@ import { buildHpxTilePayload, type TilePayload } from "./tilepayload.ts";
 import { createHpxVtSource, combineHpxVtSources, HPX_PARTIAL, type HpxVtSource } from "./healpix-vt-src.ts";
 import type { Style } from "./build.ts";
 import type { DecodedTile } from "./tileformat.ts";
+import { HAB_BIAS } from "./scene.ts";
+import { sharedHpxDem, hpxGroundError, type HpxDem } from "./elevation/hpxdem.ts";
 
 export type HpxBuildKind = "e" | "b" | "u";
 /** 組み役：無いタイル（空）は null */
 export type HpxTileBuilder = (order: number, npix: number, kind: HpxBuildKind, s: number, signal?: AbortSignal | null) => Promise<TilePayload | null>;
 /** worker へ運ぶ設定（structured clone できる物だけ） */
-export interface HpxBuildInit { style: Style; baseUrl: string; extraUrl?: string | null; li0: number; /** 下敷きごとの層の名前 */ underlays: string[][] }
+export interface HpxBuildInit { style: Style; baseUrl: string; extraUrl?: string | null; li0: number; /** 下敷きごとの層の名前 */ underlays: string[][]; /** 線の端点へ地面の高さを焼く（タイル単位の地面＝?ground=tiles の時だけ渡す） */ ground?: HpxBuildGround | null }
+/** 高さを焼く元：EqualTiles の標高の置き場と、地面（hpxground.ts）と同じ誤差の決め方＝同じ番地なら同じ三角形の面になる */
+export interface HpxBuildGround { url: string; errorPx?: number; minErrorM?: number; maxOrder?: number | null; lowMem?: boolean }
+/** 焼く役（読み手と誤差）。試験は dem を直に渡す */
+export interface HpxGroundBake { dem: HpxDem; errorPx?: number; minErrorM?: number; maxOrder?: number | null }
 
-export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, underlays: readonly (readonly string[])[]): HpxTileBuilder {
+/** 線の端点へ、番地 (order, npix) の地面（RTIN の面）の高さを焼く＝op.hab（m＋HAB_BIAS）。標高の無い番地・失敗は焼かない（描く側が今までどおり標高を引く） */
+export async function bakeLineHeights(p: TilePayload, order: number, npix: number, g: HpxGroundBake): Promise<void> {
+	const lines = p.dl.ops.filter(op => op.kind === "line" && op.half.length);
+	if (!lines.length) return;
+	let n = 0; for (const op of lines) if (op.kind === "line") n += op.half.length;
+	const lons = new Float64Array(n * 2), lats = new Float64Array(n * 2), ox = p.origin[0], oy = p.origin[1];
+	let k = 0;
+	for (const op of lines) if (op.kind === "line") for (let i = 0; i < op.half.length; i++) { lons[k] = ox + op.P1[2 * i]; lats[k++] = oy + op.P1[2 * i + 1]; lons[k] = ox + op.P2[2 * i]; lats[k++] = oy + op.P2[2 * i + 1]; }
+	const width = (await g.dem.index()).width;
+	const hs = await g.dem.surfaceHeights(order, npix, lons, lats, hpxGroundError(order, width, g.errorPx, g.minErrorM), { maxOrder: g.maxOrder ?? null });
+	if (!hs) return;
+	k = 0;
+	for (const op of lines) if (op.kind === "line") {
+		const hab = new Float32Array(op.half.length * 2);
+		for (let i = 0; i < hab.length; i++) { const h = hs[k++]; hab[i] = Number.isFinite(h) ? h + HAB_BIAS : 0; }
+		op.hab = hab;
+	}
+}
+
+export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, underlays: readonly (readonly string[])[], ground: HpxGroundBake | null = null): HpxTileBuilder {
 	const bstyle: Style = { layers: [], schema: style.schema }, uneeds = underlays.map(l => new Set(l));
 	let top: Promise<number> | null = null;
 	return async (order, npix, kind, s, signal) => {
@@ -31,6 +56,7 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 		const p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, kind === "b" ? bstyle : style);
 		if (li0) { for (const op of p.dl.ops) op.li += li0; for (const L of p.labels) L.li += li0; }   // 注記の li も同じ帯へ（層の位置に描く字の判定が塗り・線の li と比べる）
 		if (partial) p.partial = true;
+		if (ground && kind === "e") await bakeLineHeights(p, order, npix, ground).catch(e => console.warn("[equalTiles] line height bake failed", (e as Error)?.message ?? e));   // 焼けなくても線は出す
 		return p;
 	};
 }
@@ -38,5 +64,6 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 export function createHpxBuilder(init: HpxBuildInit): HpxTileBuilder {
 	const main = createHpxVtSource({ baseUrl: init.baseUrl });
 	const source = init.extraUrl ? combineHpxVtSources(main, createHpxVtSource({ baseUrl: init.extraUrl }), e => console.warn("[equalTiles] extra failed", (e as Error)?.message ?? e)) : main;
-	return hpxTileBuilder(source, init.style, init.li0, init.underlays);
+	const g = init.ground?.url ? { dem: sharedHpxDem(init.ground.url, { lowMem: !!init.ground.lowMem }), errorPx: init.ground.errorPx, minErrorM: init.ground.minErrorM, maxOrder: init.ground.maxOrder ?? null } : null;
+	return hpxTileBuilder(source, init.style, init.li0, init.underlays, g);
 }

@@ -62,7 +62,7 @@ export interface SceneDrawBld { firsts: Int32Array<ArrayBuffer>; counts: Int32Ar
 /** scene worker → render worker（直結ポート・FIFO＝grow → up → dl の順が崩れない） */
 export type ScenePortMessage =
 	| { type: "grow"; pool: ScenePoolName; units: number }
-	| { type: "up"; key: string; fill?: { base: number; buf: ArrayBuffer }; idx?: { base: number; arr: Uint32Array<ArrayBuffer> }; line?: { base: number; arr: Uint32Array<ArrayBuffer> }; bld?: { base: number; arr: Float32Array<ArrayBuffer> }; rows?: [number, string, string[], unknown[], number, number?][] }   // rows＝新しい表の行・色か半幅が変わった行 [通しの行, 層 id, 鍵の名, 組, 焼いた色（RGBA8 の語）, 焼いた線の半幅（表に置ける線幅の層＝段 2b）]（paint 表の (b) 類）
+	| { type: "up"; key: string; fill?: { base: number; buf: ArrayBuffer }; idx?: { base: number; arr: Uint32Array<ArrayBuffer> }; line?: { base: number; arr: Uint32Array<ArrayBuffer> }; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分・hpxbuild.ts の bakeLineHeights） */ lineH?: Float32Array<ArrayBuffer>; bld?: { base: number; arr: Float32Array<ArrayBuffer> }; rows?: [number, string, string[], unknown[], number, number?][] }   // rows＝新しい表の行・色か半幅が変わった行 [通しの行, 層 id, 鍵の名, 組, 焼いた色（RGBA8 の語）, 焼いた線の半幅（表に置ける線幅の層＝段 2b）]（paint 表の (b) 類）
 	| { type: "dl"; slot: string; sig: unknown; origin: number[]; layers: SceneDrawLayer[]; bld: SceneDrawBld[] | null }
 	| { type: "scene"; slot: string; scene: MergedScene }
 	| { type: "relayCtl"; msg: unknown };

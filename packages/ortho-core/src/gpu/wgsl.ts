@@ -735,7 +735,7 @@ fn lineEnd(d0in: vec2f, sj: vec2f, d1in: vec2f, hp: f32, start: bool, link: u32)
 @vertex fn vs(
 	@location(0) corner: vec2f,
 	@location(1) p1: vec2f, @location(2) p2: vec2f,
-	@location(3) col: vec4f, @location(4) halfPx: f32, @location(5) offT: vec3f,
+	@location(3) col: vec4f, @location(4) halfPx: f32, @location(5) offT: vec3f, @location(9) hab: vec2f,
 ) -> LineOut {
 	var o: LineOut;
 	var hw0 = halfPx; var off0 = offT; var q1 = p1; var q2 = p2;
@@ -754,7 +754,9 @@ fn lineEnd(d0in: vec2f, sj: vec2f, d1in: vec2f, hp: f32, start: bool, link: u32)
 	let dfb = 1.0 - smoothstep(F.params.y * 0.8, F.params.y * 2.0, distance(F.eye, db));
 	// p0.y＜0＝深度だけのリフト（基図・利用者の vector の層＝gl LINE_MAIN と同式・2026-11-11「チルトを深くすると、基図と建物がズレる？」）：位置は地面のまま
 	let liftP = max(P.p0.y, 0.0); let liftZ = abs(P.p0.y);
-	let elA = elevL(la1); let elB = elevL(la2);   // 下の深度の余白でも使う（elevQr）
+	// 端点の標高：焼いてあれば（hab＝m＋20000・0＝焼いていない）それを使う＝タイル単位の地面（EqualTiles の標高の RTIN）と同じ面・標高テクスチャを引かない
+	var elA: f32; var elB: f32;   // 下の深度の余白でも使う（elevQr）
+	if (hab.x > 1.0 && hab.y > 1.0) { elA = hab.x - 20000.0; elB = hab.y - 20000.0; } else { elA = elevL(la1); elB = elevL(la2); }
 	let ha = (elA + liftP) * F.elevP.x * dfa;   // 案A（F.fineP.z＝?lineelev で軽い版）
 	let hb = (elB + liftP) * F.elevP.x * dfb;
 	let relWa = rela + ha * liftDir(la1, da); let relWb = relb + hb * liftDir(la2, db);   // 楕円体＝測地法線
@@ -2679,15 +2681,15 @@ export const mdFillWgsl = (src: string, out: "FillOut" | "AFOut", label: string)
 // （GL の LINE_MD_VS の u_segTex と同じ読み方・float は bit のまま＝bitcast）。6 頂点/線分の角は renderer の CORNERS と同順。group(3) は fill/line の派生で空いている
 export const LINEX_ANCHOR = "\tvar q0 = p1; var q3 = p2; var jf0 = 0u; var dist0 = 0.0;   // LINEX：端と継ぎの相手の点と旗・破線の距離（classic の X 派生と md の派生が差し替える）\n";
 export const mdLineWgsl = (src: string, label: string): string => deriveWgsl(src, [
-	["@vertex fn vs(\n\t@location(0) corner: vec2f,\n\t@location(1) p1: vec2f, @location(2) p2: vec2f,\n\t@location(3) col: vec4f, @location(4) halfPx: f32, @location(5) offT: vec3f,\n) -> LineOut {\n\tvar o: LineOut;\n",
-	 "@group(3) @binding(0) var<storage, read> SEG: array<vec4u>;   // 線分プール（2 語組/線分）\n@group(3) @binding(1) var<storage, read> PT: array<vec4f>;   // paint 表の (b) 類（2 語/行）\n@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) a_tile: vec2f) -> LineOut {\n\tvar o: LineOut;\n\tlet seg = vi / 6u; let k = vi - seg * 6u;\n\tlet corner = vec2f(select(0.0, 1.0, k == 2u || k == 3u || k == 5u), select(-1.0, 1.0, k == 1u || k == 4u || k == 5u));   // CORNERS＝(0,-1)(0,1)(1,-1)(1,-1)(0,1)(1,1)\n\tlet A = SEG[seg * 2u]; let B = SEG[seg * 2u + 1u];\n\tlet p1 = bitcast<vec2f>(A.xy) + a_tile; let p2 = bitcast<vec2f>(A.zw) + a_tile;   // タイル原点差はここ（小さい値同士）で足す\n\tlet ptRow = B.x & 65535u;   // paint 表の (b) 類＝語 4 が行（P.pzO.z＝1 色・2 色と線の半幅＝段 2b・gl LINE_MD_VS と同式）\n\tlet col = select(unpack4x8unorm(B.x), PT[ptRow * 2u], P.pzO.z > 0.5); let halfPx = select(bitcast<f32>(B.y & ~15u), bitcast<f32>(bitcast<u32>(PT[ptRow * 2u + 1u].x) & ~15u), P.pzO.z > 1.5);   // 下位 4 bit＝端と継ぎの旗（S-P1-1・GL2 の LINE_MD_VS と同じ読み方）＝表の半幅も旗の 4 bit を落とす（焼いた半幅と bit 同値）\n\tlet offT = vec3f(bitcast<f32>(B.z), unpack2x16snorm(B.w) * 2.0);\n"],
+	["@vertex fn vs(\n\t@location(0) corner: vec2f,\n\t@location(1) p1: vec2f, @location(2) p2: vec2f,\n\t@location(3) col: vec4f, @location(4) halfPx: f32, @location(5) offT: vec3f, @location(9) hab: vec2f,\n) -> LineOut {\n\tvar o: LineOut;\n",
+	 "@group(3) @binding(0) var<storage, read> SEG: array<vec4u>;   // 線分プール（2 語組/線分）\n@group(3) @binding(1) var<storage, read> PT: array<vec4f>;   // paint 表の (b) 類（2 語/行）\n@group(3) @binding(2) var<storage, read> HAB: array<vec2f>;   // 焼いた高さ（線分ごと・線分プールと同じ番号・0＝焼いていない）\n@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) a_tile: vec2f) -> LineOut {\n\tvar o: LineOut;\n\tlet seg = vi / 6u; let k = vi - seg * 6u;\n\tlet hab = HAB[seg];\n\tlet corner = vec2f(select(0.0, 1.0, k == 2u || k == 3u || k == 5u), select(-1.0, 1.0, k == 1u || k == 4u || k == 5u));   // CORNERS＝(0,-1)(0,1)(1,-1)(1,-1)(0,1)(1,1)\n\tlet A = SEG[seg * 2u]; let B = SEG[seg * 2u + 1u];\n\tlet p1 = bitcast<vec2f>(A.xy) + a_tile; let p2 = bitcast<vec2f>(A.zw) + a_tile;   // タイル原点差はここ（小さい値同士）で足す\n\tlet ptRow = B.x & 65535u;   // paint 表の (b) 類＝語 4 が行（P.pzO.z＝1 色・2 色と線の半幅＝段 2b・gl LINE_MD_VS と同式）\n\tlet col = select(unpack4x8unorm(B.x), PT[ptRow * 2u], P.pzO.z > 0.5); let halfPx = select(bitcast<f32>(B.y & ~15u), bitcast<f32>(bitcast<u32>(PT[ptRow * 2u + 1u].x) & ~15u), P.pzO.z > 1.5);   // 下位 4 bit＝端と継ぎの旗（S-P1-1・GL2 の LINE_MD_VS と同じ読み方）＝表の半幅も旗の 4 bit を落とす（焼いた半幅と bit 同値）\n\tlet offT = vec3f(bitcast<f32>(B.z), unpack2x16snorm(B.w) * 2.0);\n"],
 	[LINEX_ANCHOR,
 	 "\tvar q0 = p1; var q3 = p2; var jf0 = 0u; var dist0 = 0.0;\n\tif (P.dashP.y > 0.5 || P.patP.x > 1.5) { dist0 = bitcast<f32>(B.z); off0.x = P.tr.w; }   // 破線の列（S-P1-3）・線の模様（G-4）＝語 6 は始点までの線に沿う距離・ずらしは層で 1 つの値（P.tr.w・語 7＝角の継ぎ）\n\tif (P.lx.z > 0.5) {   // 端と継ぎ（S-P1-1）：旗は半幅の下位 4 bit・継ぐ相手は同じ塊のすぐ前後の線分（旗が立つ時だけ読む）＝p1/p2 と同じ足し算でビット同値\n\t\tjf0 = B.y & 15u;\n\t\tif ((jf0 & 1u) != 0u) { let Pv = SEG[seg * 2u - 2u]; q0 = bitcast<vec2f>(Pv.xy) + a_tile; }\n\t\tif ((jf0 & 2u) != 0u) { let Nv = SEG[seg * 2u + 2u]; q3 = bitcast<vec2f>(Nv.zw) + a_tile; }\n\t}\n"],
 ], label);
 // 基図の classic の線＝前後の点（@location 6/7＝renderer が P1／P2 のバッファを 1 線分ずらして同じバッファを 2 つの slot で読ませる）と旗・破線の距離（@location 8＝[jf, dist]）を属性で
 export const lineXWgsl = (src: string, label: string): string => deriveWgsl(src, [
-	["\t@location(3) col: vec4f, @location(4) halfPx: f32, @location(5) offT: vec3f,\n) -> LineOut {\n\tvar o: LineOut;\n",
-	 "\t@location(3) col: vec4f, @location(4) halfPx: f32, @location(5) offT: vec3f,\n\t@location(6) p0: vec2f, @location(7) p3: vec2f, @location(8) jd: vec2f,\n) -> LineOut {\n\tvar o: LineOut;\n"],
+	["\t@location(3) col: vec4f, @location(4) halfPx: f32, @location(5) offT: vec3f, @location(9) hab: vec2f,\n) -> LineOut {\n\tvar o: LineOut;\n",
+	 "\t@location(3) col: vec4f, @location(4) halfPx: f32, @location(5) offT: vec3f, @location(9) hab: vec2f,\n\t@location(6) p0: vec2f, @location(7) p3: vec2f, @location(8) jd: vec2f,\n) -> LineOut {\n\tvar o: LineOut;\n"],
 	[LINEX_ANCHOR, "\tvar q0 = p0; var q3 = p3; var jf0 = u32(jd.x); var dist0 = jd.y;   // 端と継ぎ（S-P1-1）・破線（S-P1-3）＝属性から\n"],
 ], label);
 export const mdBldWgsl = (src: string, label: string): string => deriveWgsl(src, [
