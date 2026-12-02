@@ -136,10 +136,11 @@ export function shadeTile(inp: ShadeInput): Uint8ClampedArray<ArrayBuffer> {
 
 // GPU 版の器は 1 つを全ての陰影の層で使い回す（WebGL2 の文脈は数に限りがある）。作れなかったら以後は CPU
 let shadeGL: ReturnType<typeof createShadeGL> | false | null = null;
-const shadeFast = (inp: ShadeInput, gpu: boolean, stats: HillshadeStats): Uint8ClampedArray<ArrayBuffer> => {
+// GPU 版は待たずに読む（shadeAsync＝PBO と fence）＝main を GPU の完了待ちで止めない（2026-12-02・旧＝同期の readPixels＋getError で 1 枚ごとに待った）
+const shadeFast = async (inp: ShadeInput, gpu: boolean, stats: HillshadeStats): Promise<Uint8ClampedArray<ArrayBuffer>> => {
 	if (gpu && shadeGL !== false) {
 		shadeGL ??= createShadeGL() ?? false;
-		const r = shadeGL ? shadeGL.shade(inp) : null;
+		const r = shadeGL ? await shadeGL.shadeAsync(inp) : null;
 		if (r) { stats.gpu++; return r; }
 	}
 	stats.cpu++;
@@ -172,7 +173,8 @@ export function createHillshadeProvider({ dem, paint = {}, fetchFn = (u, init) =
 			if (!acs.has(id)) return;   // 中断された
 			if (!t) { stats.empty++; port.postMessage({ id, bitmap: null }); return; }
 			const n = t.n, nb = (q: { h: Float32Array; n: number } | null) => (q && q.n === n ? q.h : null);   // 隣は同じ実寸の物だけ（違えば端を伸ばす）
-			const rgba = shadeFast({ h: t.h, n, hN: nb(tN), hS: nb(tS), hE: nb(tE), hW: nb(tW), z, lat0: tileLat(y, z), lat1: tileLat(y + 1, z), p }, gpu, stats);
+			const rgba = await shadeFast({ h: t.h, n, hN: nb(tN), hS: nb(tS), hE: nb(tE), hW: nb(tW), z, lat0: tileLat(y, z), lat1: tileLat(y + 1, z), p }, gpu, stats);
+			if (!acs.has(id)) return;   // 読みを待つ間に中断された
 			const bitmap = await createImageBitmap(new ImageData(rgba, n, n), { premultiplyAlpha: "none" });
 			stats.ok++; port.postMessage({ id, bitmap }, [bitmap]);
 		} catch (err) { stats.err++; stats.lastErr = String((err as Error)?.message || err); port.postMessage({ id, bitmap: null, error: String((err as Error)?.message || err) }); }
