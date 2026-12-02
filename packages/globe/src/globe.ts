@@ -68,7 +68,7 @@ import { createGintLayers } from "./gint/layers.ts";
 import { createWorldContent } from "./gint/worldcontent.ts";
 import { createHillshadeProvider } from "./hillshade.ts";
 import { createColorReliefProvider, reliefRamp } from "./colorrelief.ts";
-import { createDemTiles, createHpxDemTiles } from "./demtiles.ts";   // raster-dem のタイルの在庫＝source ごとに 1 つ（hillshade と color-relief が共有・#114 段 3）   // MapLibre の color-relief 層（標高の段彩・#114）＝hillshade と同じ port プロバイダ
+import { createDemTiles, createHpxDemTiles, createHpxNativeDemTiles } from "./demtiles.ts";   // raster-dem のタイルの在庫＝source ごとに 1 つ（hillshade と color-relief が共有・#114 段 3）   // MapLibre の color-relief 層（標高の段彩・#114）＝hillshade と同じ port プロバイダ
 import { createCustomGL } from "./gadgets/customgl.ts";   // MapLibre の custom 層（main の透明な WebGL2 canvas・mainMatrix＝メルカトル→クリップ・公式例の門 4 巡目）   // MapLibre の hillshade 層（raster-dem→陰影の画像タイル・公式例の門 3 巡目）   // 世界帯に Equal Earth と同じ中身（opts.worldContent・2026-09-24）   // gint（知性の層）＝単一スロット・多層・admin0・bake-ahead・ドレープ・fid 塗り（同）
 import { createClock, fmtUTC } from "@ortho-earth/ephem/clock";
 import { createSkyTheater } from "./sky/theater.ts";   // 星空劇場（z<4）＝星・惑星・月・星座・日時計・太陽系圏との交代（同）
@@ -2006,6 +2006,8 @@ renderer.set("bldFill", { li: bldFillLi(style) });   // 建物フットプリン
 // ここは配線だけ：定数と道具を渡し、テーマは getter、多層の台帳（extGint / extActive / gintLayerSeq）は onmessage より先に宣言した
 // 上のものを束ねて渡す。生成後に定義される関数（flyTo / loadBelowSea / loadLakes）はラップ＝呼ぶ時に解決。外が読み書きしていた
 // 状態（hoverTip / extTipOwn / suppressAdmin0 …）は gint.* のアクセサで同名の意味のまま。
+/** opts.worldContent.minZoom＝これより引いた所では世界帯の線（海岸線・国境・河川）も文字（国名・都市名）も出さない＝天体として見せる */
+const WORLD_MIN_Z = (typeof opts.worldContent === "object" && opts.worldContent && Number(opts.worldContent.minZoom)) || 0;
 let worldContentH: WorldContent | null = null;   // opts.worldContent の手綱（テーマ切替で塗り直す・下の install が入れる）
 const gint = createGintLayers({
 	gs: () => MAP_GS,   // 地図の global-state（#173 段 3b）
@@ -2014,7 +2016,8 @@ const gint = createGintLayers({
 	worldContent: !!opts.worldContent,   // 海岸線・国境＝全ズーム＋最初から 10m・河川/海洋境界＝z1.5 から（equal と同じ出し方）
 	worldLines: opts.worldLines,   // false＝世界帯の河川・海洋境界線（NE 10m）を読まない／["rivers"|"maritime"]＝その種類だけ（既定＝全部）
 	coastline: opts.coastline,   // false＝世界の海岸線（NE admin0 の gint 層・z<9）を持たない（MapLibre の口・公式例の門 段 2）
-	...(EXT_WORLD_Z ? { admin0MaxZ: EXT_WORLD_Z } : {}),   // 外来 style＋worldBelow＝世界の国境・海岸線は基図の出る所で退場
+	...(EXT_WORLD_Z ? { admin0MaxZ: EXT_WORLD_Z } : {}),
+	worldMinZ: WORLD_MIN_Z,   // これより引いた所は線も文字も無し（opts.worldContent.minZoom）   // 外来 style＋worldBelow＝世界の国境・海岸線は基図の出る所で退場
 	worldBandZ: BASEMAP_MINZOOM,   // 湖・海面下の陸が見える帯＝世界ハイプソと同じ所で退場（地域の基図が入場する所）
 	get theme() { return theme; },
 	get worldStyle() { return WORLD_STYLE_THEMES[themeName] || WORLD_STYLE_THEMES.mono; },   // 世界線（河川・海洋境界線）の色＝ortho-core worldstyle の正本（段階 3）
@@ -4356,6 +4359,8 @@ const demFetch = async (u: string, init: RequestInit = {}) => {
 // 描画の worker に port を渡し、地形と同じ ground worker の同じ控えへつなぐ＝同じ標高タイルを main で 2 度目に取らない・復号しない。?demworker=0＝今までどおり main で読む（1 点の標高 demMain は main のまま＝同期で引く口が要る）
 /** EqualTiles の標高の陰影・段彩：頼みを受けてから材料を取るまでの待ち（ms）＝寄せ引きの途中で通り過ぎるタイルの材料（実機：z15→z6 で約 22 MB）を取らない。?demsettle=N で替える */
 const EQT_SETTLE_MS = /[?&]demsettle=(\d+)/.test(location.search) ? Number(/[?&]demsettle=(\d+)/.exec(location.search)![1]) : 0;   // 既定は待たない（実機：150 ms で減るのは 5 MB だけ・回線が速いと絵が止まるのが 0.7 秒遅れた）
+/** EqualTiles の標高の陰影・段彩を、EqualTiles のタイルのまま描く（2026-12-03・メルカトルの画像タイルへ引き直さない＝緯度 85° の先も極まで同じ作り）。?hpxrelief=0＝前のメルカトル経由へ戻す */
+const HPX_RELIEF = !/[?&]hpxrelief=0/.test(location.search);
 const shadeDems = new Map<string, ReturnType<typeof sharedHpxDem>>();
 function shadeHpxDem(url0: string) {
 	const url = new URL(url0, location.href).href.replace(/\/?$/, "/");
@@ -4368,9 +4373,9 @@ function shadeHpxDem(url0: string) {
 	return d;
 }
 function demTilesFor(sid: string, ds: UserSource, lid: string) {
-	const key = JSON.stringify([ds.type, ds.url, ds.tiles, ds.encoding, ds.tileSize, ds.redFactor, ds.greenFactor, ds.blueFactor, ds.baseShift]);
+	const key = JSON.stringify([ds.type, ds.url, ds.tiles, ds.encoding, ds.tileSize, ds.redFactor, ds.greenFactor, ds.blueFactor, ds.baseShift, HPX_RELIEF]);
 	let e = demStores.get(sid);
-	if ((!e || e.key !== key) && (ds.type as string) === "equaltiles-dem") { e = { key, tiles: createHpxDemTiles(shadeHpxDem(ds.url!), ds, { cap: LOW_MEM ? 48 : 128 }), users: new Set() }; demStores.set(sid, e); }   // EqualTiles の標高＝地形（1 点の標高）と同じ読み口を分け合う
+	if ((!e || e.key !== key) && (ds.type as string) === "equaltiles-dem") { e = { key, tiles: HPX_RELIEF ? createHpxNativeDemTiles(shadeHpxDem(ds.url!), ds) : createHpxDemTiles(shadeHpxDem(ds.url!), ds, { cap: LOW_MEM ? 48 : 128 }), users: new Set() }; demStores.set(sid, e); }   // EqualTiles の標高＝地形（1 点の標高）と同じ読み口を分け合う
 	if (!e || e.key !== key) { e = { key, tiles: createDemTiles(ds, { fetchFn: demFetch, cap: LOW_MEM ? 48 : 128 }), users: new Set() }   /* 省メモリ端末は在庫を 48 枚に（512² の Float32＝1 枚 1 MB＝128 枚で 128 MB・UNMAP の陰影でタブレットの描画プロセスが約 300 MB 増えた・2026-11-16） */; demStores.set(sid, e); }
 	e.users.add(lid);
 	return e.tiles;
@@ -4513,7 +4518,7 @@ gint.hoverTip = map.gadget.tip();
 if (opts.worldContent && WORLD_VT) {
 	worldContentH = createWorldContent({ addGint: gint.addGint, geopbf, symbols: symbolsNative, addImage: map.addImage,
 		getZoom: () => cam.zoom, lang: (typeof opts.worldContent === "object" && opts.worldContent.lang) || getLang(), worldStyle: () => WORLD_STYLE_THEMES[themeName] || WORLD_STYLE_THEMES.mono,
-		bandZ: BASEMAP_MINZOOM, lowMem: LOW_MEM, requestDraw: requestDraw, groups: (typeof opts.worldContent === "object" ? opts.worldContent.groups : null) ?? null, labelMinZoom: (typeof opts.worldContent === "object" && Number(opts.worldContent.labelMinZoom)) || 0 });
+		bandZ: BASEMAP_MINZOOM, lowMem: LOW_MEM, requestDraw: requestDraw, groups: (typeof opts.worldContent === "object" ? opts.worldContent.groups : null) ?? null, labelMinZoom: WORLD_MIN_Z });
 	map.on("settle", () => { if (!flying) worldContentH!.update(); });   // 止まるたび＝見える帯に入った群だけ取りに行く
 	map.on("load", () => worldContentH!.update());                          // 初回の描画（起動時の視点が確定した後）でも判定＝動かさなくても detail が来る
 	worldContentH.update();

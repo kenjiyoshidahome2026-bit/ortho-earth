@@ -66,7 +66,7 @@ if (card) {
 			equalTiles: { url: SRC.tiles, elevation: true, ...(SRC.dem && hypso > 0 ? { hypso: { url: SRC.dem, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(SRC.plus ? { extraUrl: SRC.plus } : {}), style: equalTilesStyle(), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsRange: bldR, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: TILES_ATTRIBUTION },
 			terrain,
 			zoomMax: 18, chips: false, mesh: false,
-			worldContent: { lang: getLang(), labelMinZoom: WORLD_REAL_ZOOM[0] },   // z2 より引いた所＝写実の地球だけ（文字を出さない・Kenji 2026-12-03）
+			worldContent: { lang: getLang(), minZoom: WORLD_REAL_ZOOM[0] },   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
 			worldBelow: OSM_MINZOOM,                 // z5.5 より下＝世界帯（基底は上の equalTiles.hypso＝EqualTiles の段彩の絵・国境と国名はエンジンの世界帯）・上＝EqualTiles の地図
 			...(dpr > 0 ? { pixelRatio: dpr } : {}),
 			instruments: ["pos", "attr", "scale"], urlHash: true, persistView: false,

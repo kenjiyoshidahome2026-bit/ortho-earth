@@ -1606,7 +1606,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	// α=whK＝全球ハイプソと同時に現れ同時に消える（z≥6.5 は自動不可視・日本の湖は GSI 基図の領分）。
 	function drawLakes(pass: GPURenderPassEncoder, packF: PackFrameAt, st: CameraState, whK: number) {
 		if (!lakes || !lakes.fanCount) return;
-		const sc = worldPal().sea;   // globe u_seaC と単一の出所（テーマの worldHypso.sea が両方へ届く）
+		const s0 = worldPal().sea, rk = hpxRealK, sc = rk > 0 ? [s0[0] + (0.17 - s0[0]) * rk, s0[1] + (0.43 - s0[1]) * rk, s0[2] + (0.62 - s0[2]) * rk] : s0;   // globe u_seaC と単一の出所（テーマの worldHypso.sea が両方へ届く）。写実の色の間は写実の浅い水の色へ
 		const [fOff, pOff] = stencilWorldFan(pass, packF, st, lakes, LK_SLOT, [sc[0], sc[1], sc[2], whK * (view.globeAlpha ?? 1)]);   // 湖も球体の不透明度に従う
 		pass.setPipeline(P.ovCover);
 		pass.setBindGroup(0, ovFrameBG, [fOff]); pass.setBindGroup(1, ovParamBG, [pOff]);
@@ -1791,6 +1791,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	// この絵を張り、世界帯（z < worldHypsoZ）の球の床・地形・海面下の陸がこれを読む（WP.hpx が門＝wgsl.ts の hpxHypsoUV）。標高アトラスの到着を待たない。null＝外す（気候場の全球ハイプソへ戻る）
 	let hpxHy: { tex: GPUTexture; view: GPUTextureView; size: number; sF: number; gF: number; levels: number; low: number[]; lowReal: number[] | null; realZ: [number, number] } | null = null, hpxPalKey = "";
 	const hpxPalCPU = new Float32Array(8);
+	let hpxRealK = 0;   // 写実の色の割合（今のコマ・writeHpxPal が決める）＝湖の色と罫線も合わせる
 	function setHpxHypso(d: { width: number; height: number; size: number; gutter: number; cell: number; levels: Uint8Array[]; low?: number[]; rows?: number; lowReal?: number[]; realZoom?: [number, number] } | null): void {
 		const old = hpxHy;
 		hpxHy = null;
@@ -1807,6 +1808,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	function writeHpxPal(cam: CameraPose): void {
 		const h = hpxHy, lod = h ? hpxHypsoLod(mppxOf(cam.zoom) / (cam.dpr || 1) / 6378137, h.size, h.levels) : 0;
 		const rk = h?.lowReal ? hpxHypsoRealK(cam.zoom, h.realZ[0], h.realZ[1]) : 0;   // 写実の色の割合＝引くほど 1
+		hpxRealK = rk;
 		const key = h ? `${Math.round(lod * 64)}/${h.sF}/${h.gF}/${h.low}/${Math.round(rk * 128)}` : "";
 		if (key === hpxPalKey) return;
 		hpxPalKey = key;
@@ -3448,7 +3450,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			const sc = worldPal().sea;   // 正準パレット（worldpal.js 既定＝NE流の淡青・knobで差し替え可）
 			// seaC.w の空き＝10度レチクルの出現度（fsGrat・v1 geoGraticule10 移植）：z1.7→2.2 出現・z6.0→6.5 退場×基礎α0.5
 			g[32] = sc[0]; g[33] = sc[1]; g[34] = sc[2];
-			g[35] = view.graticule ? graticuleKOf(cam.zoom, whZ) : 0;   // 罫線もハイプソと同じ帯で退場
+			g[35] = view.graticule ? graticuleKOf(cam.zoom, whZ) * (1 - hpxRealK) : 0;   // 罫線もハイプソと同じ帯で退場
 			g[36] = far.bounds[0]; g[37] = far.bounds[1]; g[38] = far.bounds[2]; g[39] = far.bounds[3];   // far床（世界帯z<8=R90全球固定窓）
 			g[40] = far.has; g[41] = elev.edgeFade || 0;   // farP=(hasFar, 近窓縁フェード幅deg, 0, 0)
 			g[44] = view.globeAlpha ?? 1;   // misc.x＝球体の不透明度（globe/wdepr/terrain(p2.w)/湖/夜面に一括）

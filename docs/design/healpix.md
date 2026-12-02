@@ -279,5 +279,16 @@ EqualTiles はベクタと標高が同じ番地＝タイルを組む時に高さ
   シェーダは上の段（地図の色）と下の段（写実）を `WP.hpxLow.w`（写実の割合＝`hpxHypsoRealK(zoom)`）で混ぜる。unmap-equaltiles は z2 より引くと写実だけ・z2〜z3 で地図の色へ（`WORLD_REAL_ZOOM`）。口＝`equalTiles.hypso.real`・`?hpxreal=0` で切る。
   z2 より引いた所は国名・都市名も出さない（`worldContent.labelMinZoom`）。
 - **極の筋**：寄せた地図（z5.5 より上）の段彩と陰影はまだメルカトルの画像タイル経由（`createHpxDemTiles`）＝緯度 85.05° より先を持てない。画像タイル層は端の行の縁を極まで伸ばす帯（極の蓋）を描くので、標高から作る絵では極へ集まる筋になっていた。
-  陰影・段彩の層は蓋を描かない（`RasterLayerOptions.poleCaps: false`）。85.05° より極側は陸の地色だけになる。**残り**＝寄せた地図の段彩と陰影を EqualTiles のタイルのまま描く（メルカトルを経ない）。
+  陰影・段彩の層は蓋を描かない（`RasterLayerOptions.poleCaps: false`）。メルカトル経由に戻した時（`?hpxrelief=0`）は 85.05° より極側が陸の地色だけになる。
+
+### 9.2 寄せた地図の段彩と陰影を EqualTiles のタイルのまま描く（2026-12-03）
+
+Kenji さん「なんで南極に対して作った HEALPix の DEM を使用しないのですか」「これは HEALPix 化のミソ」。標高は EqualTiles なのに、描く時だけメルカトルの画像タイルへ引き直していた（`createHpxDemTiles`＝12/2 に既存の層を流用した近道）のをやめる。
+
+- **鍵**（`packages/ortho-core/src/raster-hpx.ts`）：画像タイル層の z/x/y を EqualTiles の番地に読み替える＝z＝Norder・x＝面×2^z＋ix・y＝iy。親は (z−1, x>>1, y>>1)、祖先の絵の中の位置は (x, y) の下位ビット＝層の在庫・祖先の部分 uv・到着フェードはそのまま使える。絵の向きは列 ix・行 iy（標高タイルと同じ）。
+- **選ぶ**：`source.hpx` の層は `selectHpxLOD`（ベクタのタイル・地面と同じ選び方）で選ぶ。
+- **貼る**：1 枚ごとの格子（`hpxTileGeo`）。頂点は実際のタイルの位置の経緯度。極の隅の升は極の頂点を両隣の辺の経度に 1 つずつ置く（経緯度の平面では極は線）。経度 180° を跨ぐ 1 枚は ±360° の写しも出す。極の蓋は要らない。
+- **段彩**：画素ごとの色＝タイルの向きに依らない。**陰影**：タイルの格子の軸は東西南北に沿わないので、画素の 1 歩が東・北へ何 m 進むか（局所のヤコビアン）で勾配を東・北へ直す（`hpxTileGrad`）。`shadeTile` に勾配を渡す道（`grad`）を足した＝MapLibre の式の deriv は「勾配 × 2^(−ex)」に等しい（同じ斜面でメルカトルの 1 枚と同じ色・検定あり）。
+- **口**：globe は `type: "equaltiles-dem"` の hillshade／color-relief を既定でこの道で描く（`createHpxNativeDemTiles`）。`?hpxrelief=0` で前のメルカトル経由へ戻す。WebGPU・WebGL2 の両方。
+- **残り**：陰影はタイルの縁で隣を見ない（縁の 1 画素は片側の差）・陰影の絵作りは main の CPU（1 枚 512²）＝重ければ worker か GPU へ・細かい段の海の穴（親の引き伸ばし）は今までと同じ。
 

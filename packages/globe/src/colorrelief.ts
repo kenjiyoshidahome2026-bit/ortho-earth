@@ -77,7 +77,7 @@ export function createColorReliefProvider({ dem, color, fetchFn = (u, init) => f
 	const ch = new MessageChannel(), port = ch.port1;
 	const stats: ReliefStats = { req: 0, ok: 0, empty: 0, err: 0, last: null, stops: R.n };   // 切り分けの窓（dbgHost.__colorRelief）
 	const acs = new Map<number, boolean>();
-	port.postMessage({ type: "info", info: { tileSize: spec.tileSize, minZoom: spec.minzoom, maxZoom: spec.maxzoom, bbox: spec.bounds, attribution, name } });
+	port.postMessage({ type: "info", info: { tileSize: spec.tileSize, minZoom: spec.minzoom, maxZoom: spec.maxzoom, bbox: spec.bounds, attribution, name, ...(store.hpx ? { hpx: true } : {}) } });   // hpx＝EqualTiles の番地のまま（段彩は画素ごとの色＝タイルの向きに依らない）
 	port.onmessage = async e => {
 		const { id, z, x, y, abort } = (e.data || {}) as { id: number; z: number; x: number; y: number; abort?: boolean };
 		if (abort) { acs.delete(id); return; }

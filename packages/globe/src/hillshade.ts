@@ -9,6 +9,10 @@ import { createDemTiles } from "./demtiles.ts";
 import { createShadeGL } from "./hillshade-gl.ts";   // 同じ式の GPU 版（高速化 段 2）＝作れない環境・光が多い時は shadeTile
 import type { DemSpecInput } from "@ortho-earth/core";
 import type { DemFetch, DemTiles } from "./demtiles.ts";
+import { hpxTileGrad } from "@ortho-earth/core/raster-hpx";
+import { HPX_FACE_SIDE_M } from "@ortho-earth/core/hpxhypso";
+/** Norder → 幅 512 の 1 枚が同じ実寸になるメルカトルの z（＝Norder ＋ log2(赤道の全周 ÷ 面の辺)≒ ＋2.62） */
+const HPX_Z_OFF = Math.log2(40075016.686 / HPX_FACE_SIDE_M);
 
 /** 色＝[r,g,b,a]（0..1） */
 type RGBA = number[];
@@ -18,7 +22,7 @@ export interface HillshadeParams {
 	shadow: RGBA; highlight: RGBA; shadows: RGBA[]; highlights: RGBA[]; accent: RGBA; method: string;
 }
 /** shadeTile の材料（h＝タイル本体・hN/hS/hE/hW＝隣・無ければ端を伸ばす） */
-export interface ShadeInput { h: ArrayLike<number>; n: number; hN?: ArrayLike<number> | null; hS?: ArrayLike<number> | null; hE?: ArrayLike<number> | null; hW?: ArrayLike<number> | null; z: number; lat0: number; lat1: number; p: Partial<HillshadeParams> & Pick<HillshadeParams, "exaggeration" | "accent"> }
+export interface ShadeInput { h: ArrayLike<number>; n: number; hN?: ArrayLike<number> | null; hS?: ArrayLike<number> | null; hE?: ArrayLike<number> | null; hW?: ArrayLike<number> | null; z: number; lat0: number; lat1: number; /** 勾配を外から渡す（画素ごとに 東, 北・m/m の並び）＝メルカトルでないタイル（EqualTiles の番地）の陰影。在れば h の差分・緯度の縮みは使わず、z は絵の細かさ（同じ実寸のメルカトルの z）だけに使う */ grad?: ArrayLike<number> | null; p: Partial<HillshadeParams> & Pick<HillshadeParams, "exaggeration" | "accent"> }
 /** port プロバイダの切り分けの窓 */
 export interface HillshadeStats { req: number; ok: number; empty: number; err: number; last: string | null; zs?: Record<number, number>; lastErr?: string; gpu: number; cpu: number }
 
@@ -79,6 +83,8 @@ export function shadeTile(inp: ShadeInput): Uint8ClampedArray<ArrayBuffer> {
 	// prepare：deriv＝Sobel×tileSize÷2^(exaggeration＋28.2562−z)（tileSize＝DEM の実寸 n）→ 中間画像（RGBA8）へ deriv/8＋128/255 を 0..1 に詰める＝±4 で頭打ち・1/255 刻み（MapLibre 6.11.2 のまま）
 	const ef = z < 2 ? 0.4 : z < 4.5 ? 0.35 : 0.3, ex = z < 15 ? (z - 15) * ef : 0, k0 = n / Math.pow(2, ex + (28.2562 - z)), mid = 128 / 255;
 	const pack = (d: number) => Math.round(Math.max(0, Math.min(1, d / 8 + mid)) * 255) / 255;   // 中間画像の 8 ビット
+	// 外から渡す勾配（東・北 m/m）→ MapLibre の deriv と同じ目盛り：メルカトルの式を解くと deriv ＝ 勾配 × 2^(−ex)（2^28.2562 ＝ 8 × 赤道の全周 m）・y は南が正。±4 で頭打ちも同じ
+	const grad = inp.grad || null, gk = Math.pow(2, -ex), cl4 = (d: number) => Math.max(-4, Math.min(4, d));
 	const I = p.exaggeration, method = p.method || "standard";
 	const shadows = (p.shadows || [p.shadow]) as RGBA[], highlights = (p.highlights || [p.highlight]) as RGBA[], azs = (p.directions || [p.direction] as number[]).map(d => d * PI / 180), alts = (p.altitudes || [45]).map(d => d * PI / 180);
 	const L = Math.max(shadows.length, highlights.length, azs.length, alts.length);
@@ -92,9 +98,13 @@ export function shadeTile(inp: ShadeInput): Uint8ClampedArray<ArrayBuffer> {
 		// 緯度の縮み（u_latrange＝タイルの上端と下端の緯度・行ごとに補間）
 		const lat = lat0 + (lat1 - lat0) * (y + 0.5) / n, scale = Math.cos(lat * PI / 180);
 		for (let x = 0; x < n; x++) {
-			const a = at(x - 1, y - 1), b = at(x, y - 1), c = at(x + 1, y - 1), d = at(x - 1, y), f = at(x + 1, y), g = at(x - 1, y + 1), hh = at(x, y + 1), i = at(x + 1, y + 1);
-			// fragment：deriv＝(画素−128/255)×8÷scaleFactor
-			let dx = (pack(((c + f + f + i) - (a + d + d + g)) * k0) - mid) * 8 / scale, dy = (pack(((g + hh + hh + i) - (a + b + b + c)) * k0) - mid) * 8 / scale;
+			let dx: number, dy: number;
+			if (grad) { const o = (y * n + x) * 2; dx = cl4(grad[o] * gk); dy = cl4(-grad[o + 1] * gk); }
+			else {
+				const a = at(x - 1, y - 1), b = at(x, y - 1), c = at(x + 1, y - 1), d = at(x - 1, y), f = at(x + 1, y), g = at(x - 1, y + 1), hh = at(x, y + 1), i = at(x + 1, y + 1);
+				// fragment：deriv＝(画素−128/255)×8÷scaleFactor
+				dx = (pack(((c + f + f + i) - (a + d + d + g)) * k0) - mid) * 8 / scale; dy = (pack(((g + hh + hh + i) - (a + b + b + c)) * k0) - mid) * 8 / scale;
+			}
 			o4[0] = o4[1] = o4[2] = o4[3] = 0;
 			if (method === "standard") {
 				const slope = Math.atan(0.625 * Math.hypot(dx, dy)), aspect = aspectOf(dx, dy);
@@ -164,13 +174,24 @@ export function createHillshadeProvider({ dem, paint = {}, fetchFn = (u, init) =
 	const stats: HillshadeStats = { req: 0, ok: 0, empty: 0, err: 0, last: null, gpu: 0, cpu: 0 };   // 切り分けの窓（dbgHost.__hillshade）・gpu/cpu＝どちらで描いたかの枚数
 	const acs = new Map<number, boolean>();
 	const tile = store.tile;
-	port.postMessage({ type: "info", info: { tileSize: nDecl, minZoom: spec.minzoom, maxZoom: spec.maxzoom, bbox: spec.bounds, attribution, name } });
+	port.postMessage({ type: "info", info: { tileSize: nDecl, minZoom: spec.minzoom, maxZoom: spec.maxzoom, bbox: spec.bounds, attribution, name, ...(store.hpx ? { hpx: true } : {}) } });
 	port.onmessage = async e => {
 		const { id, z, x, y, abort } = (e.data || {}) as { id: number; z: number; x: number; y: number; abort?: boolean };
 		if (abort) { acs.delete(id); return; }
 		acs.set(id, true); stats.req++; stats.last = `${z}/${x}/${y}`; (stats.zs ??= {})[z] = (stats.zs[z] || 0) + 1;
 		try {
 			if (settleMs > 0) { await new Promise(r => setTimeout(r, settleMs)); if (!acs.has(id)) return; }   // 通り過ぎた（中断された）タイルの材料は取らない
+			if (store.hpx) {   // EqualTiles の番地のまま（2026-12-03）：勾配はタイルの格子から東・北へ直して渡す（core の hpxTileGrad）。絵の細かさ＝同じ実寸のメルカトルの z
+				const t = await tile(z, x, y);
+				if (!acs.has(id)) return;
+				const g = t && hpxTileGrad(z, x, y, t.h, t.n);
+				if (!t || !g) { stats.empty++; port.postMessage({ id, bitmap: null }); return; }
+				stats.cpu++;
+				const rgba = shadeTile({ h: t.h, n: t.n, z: z + HPX_Z_OFF + Math.log2(512 / t.n), lat0: 0, lat1: 0, grad: g, p });
+				const bitmap = await createImageBitmap(new ImageData(rgba, t.n, t.n), { premultiplyAlpha: "none" });
+				stats.ok++; port.postMessage({ id, bitmap }, [bitmap]);
+				return;
+			}
 			const [t, tN, tS, tE, tW] = await Promise.all([tile(z, x, y), tile(z, x, y - 1), tile(z, x, y + 1), tile(z, x + 1, y), tile(z, x - 1, y)]);
 			if (!acs.has(id)) return;   // 中断された
 			if (!t) { stats.empty++; port.postMessage({ id, bitmap: null }); return; }

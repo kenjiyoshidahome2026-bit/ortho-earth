@@ -77,5 +77,18 @@ const run = (h, n, paint, z = 12) => shadeTile({ h, n, z, lat0: 0.01, lat1: -0.0
 	ok("warn 無しでも動く", !threw);
 }
 
+{
+	// 勾配を外から渡す道（EqualTiles の番地のままの陰影・2026-12-03）＝同じ斜面なら、メルカトルの 1 枚（高さの差分から）と同じ色
+	const p = hillshadeParams({ "hillshade-exaggeration": 0.5 }), n = 64, z = 9, px = 40075016.686 / (512 * 2 ** z) * (512 / n);
+	let worst = 0;
+	for (const [sE, sN] of [[0.2, 0], [-0.2, 0], [0, 0.2], [0, -0.2], [0.1, 0.1], [0.03, -0.3]]) {
+		const h = new Float32Array(n * n), g = new Float32Array(n * n * 2);
+		for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { h[y * n + x] = 1000 + sE * x * px - sN * y * px; g[(y * n + x) * 2] = sE; g[(y * n + x) * 2 + 1] = sN; }
+		const a = shadeTile({ h, n, z, lat0: 0.01, lat1: -0.01, p }), b = shadeTile({ h, n, z, lat0: 0, lat1: 0, grad: g, p }), i = (n / 2 * n + n / 2) * 4;
+		for (let k = 0; k < 4; k++) worst = Math.max(worst, Math.abs(a[i + k] - b[i + k]));
+	}
+	ok(`勾配を渡す陰影＝メルカトルの差分の陰影と同じ色（差 ${worst}）`, worst <= 2);
+}
+
 console.log(fail ? `\n✗ ${fail} 件失敗` : "\n✓ hillshade 全 PASS");
 process.exit(fail ? 1 : 0);

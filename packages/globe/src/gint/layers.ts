@@ -115,7 +115,7 @@ export interface GintLayersEnv {
 	wPost(msg: Record<string, unknown>, transfer?: Transferable[]): void;
 	dbgHost: DebugHost; ASSET_BASE?: string;
 	WORLD_VT: boolean; LOW_MEM: boolean; noGint: boolean; ZOOM_MIN: number; ZOOM_MAX: number; cam: { readonly zoom: number };
-	worldContent?: boolean; worldLines?: boolean | string[]; coastline?: boolean; worldBandZ?: number; /** 世界の海岸線・国境（NE admin0）の上限（エンジンの z・既定 9）。外来 style の基図が出る所で退場させる（UNMAP・2026-11-16） */ admin0MaxZ?: number;
+	worldContent?: boolean; worldLines?: boolean | string[]; coastline?: boolean; worldBandZ?: number; /** 世界の海岸線・国境（NE admin0）の上限（エンジンの z・既定 9）。外来 style の基図が出る所で退場させる（UNMAP・2026-11-16） */ admin0MaxZ?: number; /** これより引いた所（エンジンの z）では世界の海岸線・国境・河川・海洋境界線を描かない（既定 0＝いつも描く・天体として見せる頁） */ worldMinZ?: number;
 	readonly theme: { coastLine: ArrayLike<number> }; readonly worldStyle: WorldStyleTheme;
 	layers: { map: Map<string, GintLayerH>; active: string | null; nextId(): number };
 	smallAreaHover?: boolean;
@@ -689,7 +689,8 @@ const WORLD_ADMIN0_MINZ = 2.5;   // world 時の coast 下限＝これ未満は�
 // worldContent（世界帯に Equal Earth と同じ中身・2026-09-24）＝equal と同じ出し方：海岸線・国境は全ズーム・河川/海洋境界は z1.5 から・
 // 国境は起動 50m（軽い）→ 州境が出る z4 で NE 10m（州境・都市の ne-cultural と同じ線＝海岸線が二重に見えない）。LOW_MEM は従来どおり 50m
 const WORLD_CONTENT = !!env.worldContent;
-const ADMIN0_MINZ_EFF = WORLD_CONTENT ? 0 : WORLD_ADMIN0_MINZ, WORLD_LINES_MINZ = WORLD_CONTENT ? WORLD_Z.worldLines : WORLD_ADMIN0_MINZ;
+const WORLD_MINZ = Math.max(0, env.worldMinZ ?? 0);
+const ADMIN0_MINZ_EFF = Math.max(WORLD_MINZ, WORLD_CONTENT ? 0 : WORLD_ADMIN0_MINZ), WORLD_LINES_MINZ = Math.max(WORLD_MINZ, WORLD_CONTENT ? WORLD_Z.worldLines : WORLD_ADMIN0_MINZ);
 const WORLD_TIP_MAXZ = 5.5;     // 国名ホバー tip の上限＝これ以上は出さない・跨いだら消す（本人裁定 2026-09-02「z>5.5で消して」＝基図接近帯は注記の領分）
 let worldTipOn = false;         // 国名 tip 表示中ラッチ＝ズームだけで跨いだ時（ホバーイベントが来ない）に消すため
 let admin0Gint: GintPayload | null = null;      // 世界の国ポリゴン(admin_0_countries)の gint ペイロード（初回ロードでキャッシュ＝再取得しない）
