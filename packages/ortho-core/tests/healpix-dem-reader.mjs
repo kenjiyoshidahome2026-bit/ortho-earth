@@ -120,6 +120,23 @@ ok(m && m.mesh.nTri > 0 && m.mesh.nTri < m0.mesh.nTri && m0.mesh.nTri <= 2 * (W 
 	const o0 = nestToLonLat(TOP, n3); ok(a.p.origin[0] === o0[0] && a.p.origin[1] === o0[1], "patch：原点＝タイルの中心（ベクタのタイルと同じ）");
 	const deep = n3 * 16 + 7, b = await check(TOP + 2, deep, 5);
 	ok(b.p.demOrder === TOP && b.p.order === TOP + 2 && b.inside && b.worst < 0.02 && b.p.nTri >= 2, `patch（束より 2 段細かい番地）：祖先の窓・${b.p.nTri} 枚・surfaceHeight（order 指定）と一致（差 ${b.worst.toExponential(1)} m）`);
+	// 色と陰影の絵（tex）：角の格子の高さ（f16）・頂点の uv の所の値＝頂点の高さ・勾配も頂点と同じ向き
+	{
+		const { f16ToF32 } = await import("../src/gpu/f16.ts");
+		for (const [p, name] of [[a.p, "段 3"], [b.p, "祖先の窓"]]) {
+			const N = p.texN, S = N - 1; let worst = 0, gworst = 0, n = 0, inUV = true;
+			for (let v = 0; v < p.pos.length / 3; v++) {
+				const u = p.uv[2 * v], w = p.uv[2 * v + 1]; if (u < -1e-6 || u > 1 + 1e-6 || w < -1e-6 || w > 1 + 1e-6) inUV = false;
+				const i = u * S, j = w * S; if (Math.abs(i - Math.round(i)) > 1e-6 || Math.abs(j - Math.round(j)) > 1e-6) continue;
+				const k = (Math.round(j) * N + Math.round(i)) * 4, h = p.pos[3 * v + 2];
+				worst = Math.max(worst, Math.abs(f16ToF32(p.tex[k]) - h) / Math.max(1, Math.abs(h)));
+				gworst = Math.max(gworst, Math.abs(f16ToF32(p.tex[k + 1]) - p.grad[2 * v]), Math.abs(f16ToF32(p.tex[k + 2]) - p.grad[2 * v + 1]));
+				n++;
+			}
+			ok(N >= 2 && p.tex.length === N * N * 4 && inUV && n > 0 && worst < 2e-3, `patch の絵（${name}）：${N}² の角・頂点の所の高さが一致（${n} 点・相対の差 ${worst.toExponential(1)}）`);
+			ok(name !== "段 3" || gworst < 0.05, `patch の絵（${name}）：勾配が頂点の勾配と近い（差 ${gworst.toFixed(3)}）`);
+		}
+	}
 	// 点の束（surfaceHeights）＝タイル 1 枚ぶんをまとめて：1 点ずつの surfaceHeight と同じ値・標高の無い番地は null
 	{
 		for (const [order, npix] of [[TOP, n3], [TOP + 2, deep]]) {

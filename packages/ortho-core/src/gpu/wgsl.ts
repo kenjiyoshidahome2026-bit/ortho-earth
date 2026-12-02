@@ -1080,8 +1080,11 @@ fn terrMpp(ll: vec2f) -> f32 { return fwidth(ll.y) * 111320.0; }
 export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 	const iVs = src.indexOf("@vertex fn vs(@location(0) a_uv: vec2f) -> TerrOut {"), iFs = src.indexOf("@fragment fn fs(in: TerrOut)");
 	if (iVs < 0 || iFs < iVs) throw new Error("terrTileWgsl: vs/fs not found");
-	const vs = `@vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_gs: vec3f, @location(2) a_tile: vec2f) -> TerrOut {
+	const vs = `@group(3) @binding(0) var gTileTex: texture_2d<f32>;   // 色と陰影の絵（タイルごと・r＝標高 m・g, b＝勾配 東・北）
+@group(3) @binding(1) var gTileSamp: sampler;
+@vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_gs: vec3f, @location(2) a_tile: vec2f, @location(3) a_tuv: vec2f) -> TerrOut {
 	var o: TerrOut;
+	o.tuv = a_tuv;
 	let dDeg = a_tile + a_pos.xy;             // フレームの原点からの差（deg）
 	let a_ll = F.origin + dDeg;
 	let rel = deltaToRel(dDeg);
@@ -1107,12 +1110,16 @@ export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 `;
 	let s = src.slice(0, iVs) + vs + src.slice(iFs);
 	const rep = (a: string, b: string): void => { if (s.split(a).length !== 2) throw new Error(`terrTileWgsl: anchor missing/ambiguous: ${a.slice(0, 40)}`); s = s.replace(a, b); };
-	rep("\t@location(8) guv3: vec2f,\n};", "\t@location(8) guv3: vec2f,\n\t@location(13) grad: vec2f,   // 勾配（東・北 m/m・頂点に焼いた値）\n};");
-	rep("\tlet h0 = elev(in.ll);\n", "\tlet h0 = in.h;\n");
-	rep("\tlet hx = elev(in.ll + vec2f(d, 0.0)) - h0;\n", "\tlet hx = in.grad.x * d * 111320.0 * max(cos(in.ll.y * 0.017453292519943295), 0.01);\n");
-	rep("\tlet hy = elev(in.ll + vec2f(0.0, d)) - h0;\n", "\tlet hy = in.grad.y * d * 111320.0;\n");
+	rep("\t@location(8) guv3: vec2f,\n};", "\t@location(8) guv3: vec2f,\n\t@location(13) grad: vec2f,   // 勾配（東・北 m/m・頂点に焼いた値）\n\t@location(14) tuv: vec2f,   // 色と陰影の絵の上の位置（0〜1・角から角）\n};");
+	// 標高と勾配は画素ごとに絵から（三角形が粗い引いた視点でも、海岸と陰影が三角形に引きずられない）。角 n 個＝角の中心から中心まで
+	rep("\tlet mpp = terrMpp(in.ll);", "\tlet mpp = terrMpp(in.ll);\n\tlet gN = f32(textureDimensions(gTileTex, 0).x);\n\tlet gT = textureSampleLevel(gTileTex, gTileSamp, (in.tuv * (gN - 1.0) + 0.5) / gN, 0.0);");
+	rep("2.0, 100.0), in.h), 1.0, F.elevP.w > 0.5);", "2.0, 100.0), gT.r), 1.0, F.elevP.w > 0.5);");
+	rep("\tlet tS = smoothstep(1.0, 100.0, in.h);", "\tlet tS = smoothstep(1.0, 100.0, gT.r);");
+	rep("\tlet h0 = elev(in.ll);\n", "\tlet h0 = gT.r;\n");
+	rep("\tlet hx = elev(in.ll + vec2f(d, 0.0)) - h0;\n", "\tlet hx = gT.g * d * 111320.0 * max(cos(in.ll.y * 0.017453292519943295), 0.01);\n");
+	rep("\tlet hy = elev(in.ll + vec2f(0.0, d)) - h0;\n", "\tlet hy = gT.b * d * 111320.0;\n");
 	rep("\t\tlet dL = dTex; let hxL = elev(in.ll + vec2f(dL, 0.0)) - h0; let hyL = elev(in.ll + vec2f(0.0, dL)) - h0;\n", "");
-	rep("\t\tgmEN = vec2f(hxL / (dL * 111320.0 * max(cos(in.ll.y * 0.017453292519943295), 0.01)), hyL / (dL * 111320.0));\n", "\t\tgmEN = in.grad;\n");
+	rep("\t\tgmEN = vec2f(hxL / (dL * 111320.0 * max(cos(in.ll.y * 0.017453292519943295), 0.01)), hyL / (dL * 111320.0));\n", "\t\tgmEN = gT.gb;\n");
 	return s;
 }
 
