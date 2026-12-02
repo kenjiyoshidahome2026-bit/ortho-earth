@@ -394,3 +394,31 @@ const texts = ctx => ctx.log.filter(e => e.op === "fill").map(e => e.s);
 }
 
 console.log("labels2d: ok");
+
+// ── 19. 縦に近い線の横書き＝読む向きは下から上へ揃う（旧＝線の僅かな傾きの符号で上向き・下向きに混ざった）。同じ名前の別の線（dn）＝symbol-spacing より近ければ 1 つに畳む・同じ線の錨と dn の無い注記は畳まない
+{
+	const D = Math.PI / 180, lat0 = 35.705, lon0 = 139.65, Z = 16, PXM = 256 * 2 ** Z / 360, cl = Math.cos(lat0 * D);
+	const road = (az, lenPx, extra = {}, dx = 0, dy = 0) => { const lo = lon0 + dx / (PXM * cl), la = lat0 - dy / (PXM * cl), dlon = Math.sin(az * D) * lenPx / 2 / (PXM * cl), dlat = Math.cos(az * D) * lenPx / 2 / (PXM * cl); return lab("Naka-dori", lo, la, { lp: 2, path: new Float64Array([lo - dlon, la - dlat, lo + dlon, la + dlat]), cum: new Float32Array([0, lenPx / cl * 16]), tz: Z, upp: 16, lc: 0, sp: 300, ov: true, key: "n" + az + "_" + dx + "_" + dy, lg: "g" + az + "_" + dx + "_" + dy, ...extra }); };
+	const c16 = { center: [lon0, lat0], dpr: 1, zoom: Z, pitch: 0, bearing: 0 };
+	// 方位 ±2°・178°・182°（どれも縦から 2°）＝字 "N" は "i"（最後の字）より下＝下から上へ読む
+	for (const az of [2, -2, 178, 182, 0, 180]) {
+		const { layer, ctx } = mkLayer(); layer.setLabels([road(az, 200)]); layer.draw(c16);
+		const f = ctx.log.filter(e => e.op === "fill"), n = f.find(e => e.s === "N"), i = f.find(e => e.s === "i");
+		assert.ok(n && i && n.y > i.y + 20, `縦に近い線（方位 ${az}）＝下から上へ（N ${n?.y.toFixed(0)}・i ${i?.y.toFixed(0)}）`);
+	}
+	// 斜めの線は従来どおり左から右へ
+	for (const az of [45, 135, 225, 315]) {
+		const { layer, ctx } = mkLayer(); layer.setLabels([road(az, 200)]); layer.draw(c16);
+		const f = ctx.log.filter(e => e.op === "fill"), n = f.find(e => e.s === "N"), i = f.find(e => e.s === "i");
+		assert.ok(n && i && n.x < i.x, `斜めの線（方位 ${az}）＝左から右へ`);
+	}
+	// 同じ名前の短い線が 1 本の通りに 3 つ（東西・120px ずつ）＝dn なら 1 つ・無ければ 3 つ
+	const lines = layer => layer.placed().filter(q => q.line);
+	const three = extra => [-120, 0, 120].map(dx => road(90, 110, extra, dx, 0));
+	{ const { layer } = mkLayer(); layer.setLabels(three({ dn: true })); layer.draw(c16); assert.equal(lines(layer).length, 1, "dn＝同じ名前の別の線は間隔の中で 1 つ"); }
+	{ const { layer } = mkLayer(); layer.setLabels(three({})); layer.draw(c16); assert.equal(lines(layer).length, 3, "dn 無し＝従来どおり線ごと"); }
+	// 間隔より遠い別の線（400px 先）は残る・別の名前は畳まない・同じ線の中の錨（長い線）は畳まない
+	{ const { layer } = mkLayer(); layer.setLabels([road(90, 110, { dn: true }, -200, 0), road(90, 110, { dn: true }, 200, 0)]); layer.draw(c16); assert.equal(lines(layer).length, 2, "間隔より遠ければ両方"); }
+	{ const { layer } = mkLayer(); layer.setLabels([road(90, 110, { dn: true }, -60, 0), road(90, 110, { dn: true, text: "Kita-dori" }, 60, 0)]); layer.draw(c16); assert.equal(lines(layer).length, 2, "別の名前は畳まない"); }
+	{ const { layer } = mkLayer(); layer.setLabels([road(90, 700, { dn: true })]); layer.draw(c16); assert.ok(lines(layer).length >= 2, `同じ線の錨は畳まない（${lines(layer).length}）`); }
+}
