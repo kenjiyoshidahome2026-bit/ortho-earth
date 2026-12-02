@@ -20,6 +20,8 @@
 //   変わった時だけアトラスを描き直し、毎フレームは標本化だけ（合成は静止中ゼロコスト）
 import { selectLOD } from "./tilecover.ts";
 import { tileBounds, tileLocalToLonLat, tileOutsideCoverage, tileId } from "./tile.ts";
+import { selectHpxLOD } from "./healpix-cover.ts";
+import { hpxTileGeo, hpxToXYZ } from "./raster-hpx.ts";   // EqualTiles のタイルのまま貼る源（source.hpx）＝鍵は z＝Norder・x＝面×2^z＋ix・y＝iy
 import { createRasterSource } from "./raster-src.ts";
 import type { CameraPose } from "./camera.ts";
 import type { TileXYZ } from "./tile.ts";
@@ -37,7 +39,7 @@ export interface RasterDrawLayer { order: RasterOrder; opacity: number; resampli
 export interface RasterDraws { rev: number; hideFills: boolean; layers: RasterDrawLayer[] }
 /** renderer 契約（gl/renderer.js・gpu/renderer.js が実装） */
 export interface RasterRenderer { rasterTex(bitmap: ImageBitmap): RasterHandle; rasterMesh(m: TileMesh): RasterHandle; rasterFree(h: RasterHandle): void; setRasterDraws(rd: RasterDraws | null): void }
-export interface RasterLayerOptions { rank?: number; order?: string; opacity?: number; visible?: boolean; hideFills?: boolean; tileBias?: number; resampling?: string; fadeDuration?: number; minZoom?: number; maxZoom?: number; split?: number; /** Cesium globe.maximumScreenSpaceError: >0 = pick the tile z as Cesium's ImageryLayer does (cesiumTilePx) */ sse?: number }
+export interface RasterLayerOptions { rank?: number; order?: string; opacity?: number; visible?: boolean; hideFills?: boolean; tileBias?: number; resampling?: string; fadeDuration?: number; minZoom?: number; maxZoom?: number; split?: number; /** Cesium globe.maximumScreenSpaceError: >0 = pick the tile z as Cesium's ImageryLayer does (cesiumTilePx) */ sse?: number; /** false＝極の蓋（端の行の縁を極まで伸ばす帯）を描かない＝標高から作る絵（陰影・段彩）は伸ばすと極へ集まる筋になる。既定 true */ poleCaps?: boolean }
 export interface RasterLayerSet { rank?: number | null; opacity?: number | null; visible?: boolean | null; order?: string; hideFills?: boolean | null; minZoom?: number | null; maxZoom?: number | null; resampling?: string; fadeDuration?: number | null; split?: number | null; sse?: number | null }
 export interface RasterInfo { id: string; kind: string; tileSize: number; minZoom: number; maxZoom: number; bbox: number[] | null; attribution: string | null; name: string | null; tileType: string | null; order: RasterOrder; opacity: number; hideFills: boolean; resampling: RasterResampling; fadeDuration: number }
 export interface RasterPending { total: number; layers: Record<string, number>; fading: boolean }
@@ -54,8 +56,8 @@ type EntryStatus = "queued" | "loading" | "ready" | "empty" | "error" | "retry";
 interface Entry { status: EntryStatus; z: number; x: number; y: number; tex: RasterHandle | null; bytes: number; seen: number; tries: number; ac?: AbortController | null; at?: number | null; err?: string }
 interface QueueItem { key: string; z: number; x: number; y: number; dist: number }
 interface Layer {
-	id: string; spec: RasterSpec; source: RasterSource | null; error: string | null; gen: number; rank: number; order: RasterOrder; opacity: number; visible: boolean; hideFills: boolean; tileBias: number; sse: number;
-	resampling: RasterResampling; fadeDur: number; split: number; showMin: number; showMax: number; cache: Map<string, Entry>; queue: QueueItem[]; sticky: Set<number> | null; draws: RasterDraw[];
+	id: string; spec: RasterSpec; source: RasterSource | null; error: string | null; gen: number; rank: number; order: RasterOrder; opacity: number; visible: boolean; hideFills: boolean; tileBias: number; sse: number; poleCaps: boolean;
+	resampling: RasterResampling; fadeDur: number; split: number; showMin: number; showMax: number; cache: Map<string, Entry>; queue: QueueItem[]; sticky: Set<number> | null; draws: RasterDraw[]; /** EqualTiles の源：前の巡で割ったタイル（selectHpxLOD の sticky） */ hpxSplit?: Set<number> | null;
 	dirty: boolean; camKey: string; selN: number; warned: boolean; fresh: boolean; inView: boolean; info?: RasterInfo;
 }
 
@@ -172,6 +174,33 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 		return m.h;
 	}
 
+	// EqualTiles のタイルのまま貼る源（source.hpx）：外接と基準は 1 枚ごと（控える）・格子も 1 枚ごと（メルカトルのように行で共有できない）
+	const hpxGeos = new Map<string, { nw: number[]; bounds: number[] }>();
+	function hpxGeoOf(z: number, x: number, y: number): { nw: number[]; bounds: number[] } {
+		const k = `${z}/${x}/${y}`; let g = hpxGeos.get(k);
+		if (!g) { const t = hpxTileGeo(z, x, y); g = t ? { nw: t.nw, bounds: t.bounds } : { nw: [0, 0], bounds: [0, 0, 0, 0] }; hpxGeos.set(k, g); if (hpxGeos.size > 4096) hpxGeos.delete(hpxGeos.keys().next().value!); }
+		return g;
+	}
+	function meshForHpx(z: number, x: number, y: number): RasterHandle {
+		const k = `h${z}/${x}/${y}`;
+		let m = meshes.get(k);
+		if (!m) {
+			const g = hpxTileGeo(z, x, y)!, h = renderer.rasterMesh({ pos: g.pos, uv: g.uv, idx: g.idx, n: g.n });
+			meshBytes += h.bytes || 0;
+			m = { h, seen: 0 }; meshes.set(k, m);
+			if (meshes.size > MESH_CAP * 2) {
+				let oldK: string | null = null, old = Infinity;
+				for (const [kk, mm] of meshes) if (mm.seen < old && kk !== k) { old = mm.seen; oldK = kk; }
+				if (oldK) { const mm = meshes.get(oldK)!; meshBytes -= mm.h.bytes || 0; renderer.rasterFree(mm.h); meshes.delete(oldK); }
+			}
+		}
+		m.seen = clock;
+		return m.h;
+	}
+	/** タイルの外接 [西, 南, 東, 北]（源の番地の決まりで） */
+	const boundsOf = (src: RasterSource, x: number, y: number, z: number): number[] => src.hpx ? hpxGeoOf(z, x, y).bounds : tileBounds(x, y, z);
+	const outside = (src: RasterSource, x: number, y: number, z: number): boolean => !src.hpx && tileOutsideCoverage(x, y, z, src.bbox);
+
 	function freeEntry(e: Entry): void {
 		if (e.ac) { e.ac.abort(); e.ac = null; }
 		if (e.tex) { texBytes -= e.bytes || 0; renderer.rasterFree(e.tex); e.tex = null; e.bytes = 0; }
@@ -219,6 +248,17 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 		// 可視集合そのものが予算を超えるなら一段粗く（tilePx を上げる＝分割を早く止める）：退避は「今描いている物」を触れない
 		// ので、可視集合を予算内に収めるのは選抜の責任（LOW_MEM 24MB＝写真 256²+mips≈350KB×68 枚）。層が複数なら分け合う。
 		const perTile = src.tileSize * src.tileSize * 4 * 4 / 3, share = BUDGET * 0.7 / Math.max(1, layers.size);
+		if (src.hpx) {   // EqualTiles の番地で選ぶ（ベクタのタイル・地面と同じ選び方）。1 枚＝画面上で絵の幅の約 1.1 倍を超えたら割る
+			let tilePx = src.tileSize * 1.1 * (L.tileBias || 1), out: TileXYZ[] = [], split = new Set<number>();
+			for (let step = 0; step < 4; step++) {
+				split = new Set<number>();
+				out = selectHpxLOD(cam, W, H, { minOrder: Math.max(0, src.minZoom), maxOrder: src.maxZoom, tilePx, sticky: step ? null : L.hpxSplit ?? null, splitOut: split, maxTiles }).map(t => hpxToXYZ(t.order, t.npix));
+				if (out.length * perTile <= share) break;
+				tilePx *= 1.6;
+			}
+			L.hpxSplit = split;
+			return out;
+		}
 		let tilePx = L.sse > 0 ? cesiumTilePx(L.sse, cam.center[1], src.tileSize) : src.tileSize * 1.1 * (L.tileBias || 1), sel: (TileXYZ & { _d?: number })[] = [];   // 256px タイル＝画面上 ≈282px を超えたら分割（bvmap 512px の 560 と同じ比率）。tileBias＝mercator の目盛り
 		for (let step = 0; step < 4; step++) {
 			sel = selectLOD(cam, W, H, { minZ: Math.max(0, src.minZoom), maxZ: src.maxZoom, tilePx, sticky: step ? null : L.sticky, groundR: opts?.groundR ?? 1, farR: opts?.farR ?? opts?.groundR ?? 1, nearEye: L.sse > 0 });
@@ -233,7 +273,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 		// 旧＝遠い順に捨てる＝地平線の手前に下地の色（Cesium 例の既定は青）の帯が残った（2026-10-25・公式例の門）。まとめ切れない時だけ捨てる
 		if (sel.length > maxTiles) {
 			const c = cam.center, minZ = Math.max(0, src.minZoom);
-			const dist = (t: TileXYZ): number => { const [w, s, e, n] = tileBounds(t.x, t.y, t.z); return Math.hypot((w + e) / 2 - c[0], (s + n) / 2 - c[1]); };
+			const dist = (t: TileXYZ): number => { const [w, s, e, n] = boundsOf(src, t.x, t.y, t.z); return Math.hypot((w + e) / 2 - c[0], (s + n) / 2 - c[1]); };
 			for (let guard = 0; sel.length > maxTiles && guard < 32; guard++) {
 				for (const t of sel) t._d = dist(t);
 				sel.sort((a, b) => a._d! - b._d!);
@@ -278,11 +318,11 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 			let e = L.cache.get(k);
 			if (!e) {
 				e = { status: "queued", z: t.z, x: t.x, y: t.y, tex: null, bytes: 0, seen: clock, tries: 0 };
-				if (tileOutsideCoverage(t.x, t.y, t.z, src.bbox)) e.status = "empty";   // 配信圏外＝要求を作らない（404 の無駄打ちを断つ）
+				if (outside(src, t.x, t.y, t.z)) e.status = "empty";   // 配信圏外＝要求を作らない（404 の無駄打ちを断つ）
 				L.cache.set(k, e);
 			} else if (e.status === "retry") e.status = "queued";
 			e.seen = clock;
-			const [w, s, ea, n] = tileBounds(t.x, t.y, t.z), dist = Math.hypot((w + ea) / 2 - c[0], (s + n) / 2 - c[1]);
+			const [w, s, ea, n] = boundsOf(src, t.x, t.y, t.z), dist = Math.hypot((((w + ea) / 2 - c[0] + 540) % 360) - 180, (s + n) / 2 - c[1]);
 			if (e.status === "queued") enqueue(k, t.z, t.x, t.y, dist);
 			else if (e.status === "empty" || (e.status === "error" && (e.tries || 0) > 3)) {
 				// 無い（404/索引外）・取得を諦めた（失敗 4 回）＝v1 base.js と同じく祖先で埋める：連鎖の最初の「未知」の祖先を要求（ready/取得中に当たれば止まる）
@@ -292,7 +332,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 					const ak = keyOf(z, x, y), ae = L.cache.get(ak);
 					if (!ae) {
 						const aq: Entry = { status: "queued", z, x, y, tex: null, bytes: 0, seen: clock, tries: 0 };
-						if (tileOutsideCoverage(x, y, z, src.bbox)) aq.status = "empty";
+						if (outside(src, x, y, z)) aq.status = "empty";
 						L.cache.set(ak, aq); keep.add(ak);
 						if (aq.status === "queued") enqueue(ak, z, x, y, dist + d);   // 同距離なら子を先に
 						break;
@@ -315,19 +355,19 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 			const d = Math.min(COARSE_UP, t.z - Math.max(0, src.minZoom)); if (d <= 0) continue;
 			const z = t.z - d, x = t.x >> d, y = t.y >> d, k = keyOf(z, x, y);
 			if (coarse.has(k) || keep.has(k) && L.cache.get(k)?.status === "ready") continue;
-			const [w, s_, ea, n] = tileBounds(x, y, z); coarse.set(k, { z, x, y, dist: Math.hypot((w + ea) / 2 - c[0], (s_ + n) / 2 - c[1]) });
+			const [w, s_, ea, n] = boundsOf(src, x, y, z); coarse.set(k, { z, x, y, dist: Math.hypot((w + ea) / 2 - c[0], (s_ + n) / 2 - c[1]) });
 		}
 		const coarseList = [...coarse].sort((a, b) => b[1].dist - a[1].dist).slice(0, Math.max(0, room));
 		for (const [k, { z, x, y, dist }] of coarseList) {
 			if (pushed.has(k)) continue;
 			let e = L.cache.get(k);
-			if (!e) { e = { status: "queued", z, x, y, tex: null, bytes: 0, seen: clock, tries: 0 }; if (tileOutsideCoverage(x, y, z, src.bbox)) e.status = "empty"; L.cache.set(k, e); }
+			if (!e) { e = { status: "queued", z, x, y, tex: null, bytes: 0, seen: clock, tries: 0 }; if (outside(src, x, y, z)) e.status = "empty"; L.cache.set(k, e); }
 			else if (e.status === "retry") e.status = "queued";
 			e.seen = clock; keep.add(k);
 			if (e.status === "queued") enqueue(k, z, x, y, dist - 1e6);
 		}
 		// 取得に失敗して retry になった祖先＝上の祖先の連鎖は「empty でない」所で止まるので、ここで拾って要求列へ戻す（旧＝放置＝穴が残り・未着 1 が永遠に消えず idle が来ない・2026-09-28）
-		for (const [k, e] of L.cache) if ((e.status === "retry" || e.status === "queued") && keep.has(k) && !pushed.has(k)) { e.status = "queued"; const [w, s_, ea, n] = tileBounds(e.x, e.y, e.z); enqueue(k, e.z, e.x, e.y, Math.hypot((w + ea) / 2 - c[0], (s_ + n) / 2 - c[1]) + 1); }
+		for (const [k, e] of L.cache) if ((e.status === "retry" || e.status === "queued") && keep.has(k) && !pushed.has(k)) { e.status = "queued"; const [w, s_, ea, n] = boundsOf(src, e.x, e.y, e.z); enqueue(k, e.z, e.x, e.y, Math.hypot((w + ea) / 2 - c[0], (s_ + n) / 2 - c[1]) + 1); }
 		L.queue.sort((a, b) => a.dist - b.dist);
 		for (const [k, e] of L.cache) if (e.status === "loading" && !keep.has(k)) { e.ac?.abort(); }   // 視野外は fetch ごと中断（catch が cache から消す）
 		for (const [k, e] of L.cache) if (e.status === "queued" && !keep.has(k)) L.cache.delete(k);
@@ -341,6 +381,11 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 			let d = 0;
 			while (!(e && e.status === "ready") && d < MAX_UP && z > 0) { z--; x >>= 1; y >>= 1; d++; e = L.cache.get(keyOf(z, x, y)); }
 			if (!(e && e.status === "ready")) continue;
+			if (src.hpx) {   // EqualTiles のタイルのまま：格子と基準は 1 枚ごと・極の蓋は要らない（極まで届く）。経度 ±180° を跨ぐ 1 枚は ±360° の写しも出す（地面の窓がどちらの経度で来ても掛かる）
+				const g = hpxGeoOf(t.z, t.x, t.y), hb = g.bounds, hm = meshForHpx(t.z, t.x, t.y), uvT = d ? ancestorUV(t.x, t.y, d) : [0, 0, 1, 1];
+				for (const sh of [0, -360, 360]) if (!sh || (sh < 0 ? hb[2] > 180 + 1e-6 : hb[0] < -180 - 1e-6) || hb[2] + sh > c[0] - 180 + 1e-6 && hb[0] + sh < c[0] + 180 - 1e-6 && (hb[0] + sh < -180 - 1e-6 || hb[2] + sh > 180 + 1e-6)) draws.push({ mesh: hm, tex: e.tex!, nw: [g.nw[0] + sh, g.nw[1]], bounds: [hb[0] + sh, hb[1], hb[2] + sh, hb[3]], uvT, z: t.z, a: 1, at: 0 });
+				continue;
+			}
 			const b = tileBounds(t.x, t.y, t.z), mesh = meshFor(t.z, t.y), nw = [b[0], b[3]];
 			const fade = L.fadeDur > 0 && e.at != null && t0 - e.at < L.fadeDur;
 			if (fade) {
@@ -350,7 +395,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 			}
 			draws.push({ mesh, tex: e.tex!, nw, bounds: b, uvT: d ? ancestorUV(t.x, t.y, d) : [0, 0, 1, 1], z: t.z, a: fade ? 0 : 1, at: fade ? e.at! : 0 });
 			const cap = t.y === 0 ? "n" : t.y === (1 << t.z) - 1 ? "s" : "";   // 端の行＝極の蓋も（縁の 1 行を極まで伸ばす）
-			if (cap) draws.push({ mesh: meshFor(t.z, t.y, cap), tex: e.tex!, nw: [b[0], cap === "n" ? 90 : b[1]], bounds: cap === "n" ? [b[0], b[3], b[2], 90] : [b[0], -90, b[2], b[1]], uvT: d ? ancestorUV(t.x, t.y, d) : [0, 0, 1, 1], z: t.z, a: 1, at: 0 });
+			if (cap && L.poleCaps) draws.push({ mesh: meshFor(t.z, t.y, cap), tex: e.tex!, nw: [b[0], cap === "n" ? 90 : b[1]], bounds: cap === "n" ? [b[0], b[3], b[2], 90] : [b[0], -90, b[2], b[1]], uvT: d ? ancestorUV(t.x, t.y, d) : [0, 0, 1, 1], z: t.z, a: 1, at: 0 });
 		}
 		L.draws = draws;
 		L.selN = sel.length;
@@ -439,6 +484,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 			visible: opts.visible !== false,
 			hideFills: opts.hideFills !== undefined ? !!opts.hideFills : opts.order !== "over",   // 基図（under）は塗りを伏せる（裁定：線と注記は残す）
 			tileBias: Number.isFinite(opts.tileBias) && opts.tileBias! > 0 ? opts.tileBias! : 1,
+			poleCaps: opts.poleCaps !== false,
 			sse: Number.isFinite(opts.sse) && opts.sse! > 0 ? opts.sse! : 0,   // Cesium の口（globe.maximumScreenSpaceError）＝Cesium の ImageryLayer と同じ z を選ぶ（cesiumTilePx）
 			resampling: opts.resampling === "nearest" ? "nearest" : "linear",   // MapLibre の raster-resampling（C4）＝層ごとの標本化
 			split: Math.sign(opts.split || 0),   // Cesium ImageryLayer.splitDirection（-1 左・+1 右・0 両方）＝地面アトラスの左右半分へ焼き分ける

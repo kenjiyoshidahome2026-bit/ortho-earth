@@ -1,12 +1,14 @@
 // unmap の EqualTiles 版（実験・2026-11-29）。unmap（apps/unmap）はそのまま＝これは別の頁。
 // 違い＝地図（OSM）をメルカトルの planet PMTiles ではなく EqualTiles（HEALPix NESTED の等面積タイル・基底 12 面ごとの PMTiles）から読み、HEALPix のまま描く（globe の equalTiles）。
-// 同じ＝低倍率はエンジンの標準の地球（worldBelow）・標高の陰影・現在地と方位・確認の札。
+// 同じ＝標高の陰影・現在地と方位・確認の札・低倍率の国境と国名（エンジンの世界帯）。
+// 低倍率（z5.5 より下）の基底＝EqualTiles の標高の段彩の絵（2026-12-03・基底 12 面〈Norder 0〉の絵を HEALPix の座標のまま球に貼るだけ・globe の equalTiles.hypso・WebGPU）。?hpxworld=0＝前のエンジンの標準の地球の色（気候の段彩）へ戻す。
+// z2 より引くと写実の色（海＝深さの青・氷床＝白・陸＝気候と標高）で文字も出さない・z2〜z3 で地図の色へ（2026-12-03）。?hpxreal=0＝写実の色を切る。
 // 地形と陰影の元＝EqualTiles の標高（2026-12-02・地図と同じ等面積タイル・R2 の GIS/hpx/dem-world）。?gel=1 で前の GEL（メルカトル）へ戻して見比べられる。
 // まだ無い＝端末への保存（範囲の切り出し）・地名の検索・アプリのオフライン化（unmap の M2〜M5。EqualTiles の番地で切り出す仕組みが要る）。
 // ?tiles=<置き場の URL>・?demtiles=<標高の置き場の URL>・?gel=1｜<pmtiles の URL>＝データの置き場の差し替え（sources.ts）。?status=0＝札を出さない。?dpr=<数>＝描く解像度。?bld=<z>＝建物を出し始める z（既定 14.8）。?shade=0..1＝陰影。?hypso=0..1＝段彩（0 で出さない）。
 import { dismissBoot } from "@ortho-earth/globe/boot/screen.js";
 import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, equalTilesTerrain, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
-import { BUILDINGS_MINZOOM, BUILDINGS_RANGE, MINOR_ORDER, MINOR_VIEW_ZOOM, HYPSO, HYPSO_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
+import { BUILDINGS_MINZOOM, BUILDINGS_RANGE, COLORS, MINOR_ORDER, MINOR_VIEW_ZOOM, SEA, WORLD_REAL_ZOOM, WORLD_SHADE, HYPSO, HYPSO_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href);
 const Q = new URLSearchParams(location.search);
@@ -51,6 +53,7 @@ if (card) {
 	const dpr = +(Q.get("dpr") ?? "");
 	const bldQ = Q.get("bld"), bldZ = bldQ != null && bldQ !== "" && Number.isFinite(+bldQ) ? +bldQ : BUILDINGS_MINZOOM;
 	const bldRQ = Q.get("bldr"), bldR = bldRQ != null && bldRQ !== "" && +bldRQ > 0 ? +bldRQ : BUILDINGS_RANGE;   // ?bldr=<倍>＝建物を出す範囲（99＝限らない）
+	const shade = +(Q.get("shade") ?? SHADE), hypsoQ = Q.get("hypso"), hypso = hypsoQ != null && hypsoQ !== "" && Number.isFinite(+hypsoQ) ? Math.min(1, +hypsoQ) : HYPSO;
 	try {
 		const { createGlobe } = await import("@ortho-earth/globe");
 		// 出典は束の目録の文（日本が地理院の版か GEL の版かで変わる）。目録が 2.5 秒で来なければ決まった文で始める
@@ -60,17 +63,16 @@ if (card) {
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
-			equalTiles: { url: SRC.tiles, elevation: true, ...(SRC.plus ? { extraUrl: SRC.plus } : {}), style: equalTilesStyle(), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsRange: bldR, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: TILES_ATTRIBUTION },
+			equalTiles: { url: SRC.tiles, elevation: true, ...(SRC.dem && hypso > 0 ? { hypso: { url: SRC.dem, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(SRC.plus ? { extraUrl: SRC.plus } : {}), style: equalTilesStyle(), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsRange: bldR, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: TILES_ATTRIBUTION },
 			terrain,
 			zoomMax: 18, chips: false, mesh: false,
-			worldContent: { lang: getLang() },
-			worldBelow: OSM_MINZOOM,                 // z5.5 より下＝エンジンの標準の地球・上＝EqualTiles（unmap と同じ境）
+			worldContent: { lang: getLang(), minZoom: WORLD_REAL_ZOOM[0] },   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
+			worldBelow: OSM_MINZOOM,                 // z5.5 より下＝世界帯（基底は上の equalTiles.hypso＝EqualTiles の段彩の絵・国境と国名はエンジンの世界帯）・上＝EqualTiles の地図
 			...(dpr > 0 ? { pixelRatio: dpr } : {}),
 			instruments: ["pos", "attr", "scale"], urlHash: true, persistView: false,
 			debugGlobals: Q.get("debug") === "1",
 		});
 		dismissBoot();
-		const shade = +(Q.get("shade") ?? SHADE), hypsoQ = Q.get("hypso"), hypso = hypsoQ != null && hypsoQ !== "" && Number.isFinite(+hypsoQ) ? Math.min(1, +hypsoQ) : HYPSO;
 		// 段彩と陰影は同じ標高の源（relief-dem）を共有する＝標高のタイルは 1 回だけ取る。段彩が下・陰影が上
 		if (shade > 0 || hypso > 0) void Promise.resolve().then(() => {
 			// EqualTiles の標高は配信の下限 z5＝画像タイル層が先に取る粗い祖先（3 段上）を z5 で止める（2026-12-03・実機：z15→z6 に引くと、祖先の z3〜4 の材料が

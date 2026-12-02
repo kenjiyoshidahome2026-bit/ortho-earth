@@ -426,7 +426,32 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			const hx = tex[ib * 4] - tex[ia * 4], hy = tex[jb * 4] - tex[ja * 4], det = ex * ny - ey * nx;
 			if (Math.abs(det) > 1e-9) { tex[r * 4 + 1] = (hx * ny - hy * nx) / det; tex[r * 4 + 2] = (hy * ex - hx * ey) / det; }
 		}
-		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], pos, grad, uv, skirt: m.skirt, idx: m.tri, nTri: m.nTri - m.nSkirtTri, nSkirtTri: m.nSkirtTri, hMin, hMax, maxError, tex: f32ToF16(tex), texN: N1 };
+		// 極の頂点（極の隅のタイルだけ）：極は 1 点でも、経緯度の平面では線＝頂点の経度が 1 つだと、極に触れる三角形の中で経度（＝地面の絵の上の位置）が正しく補間されない
+		// （実機：極点の真上に三角形 1 枚ぶんの丸いにじみ）。極に触れる三角形ごとに極の頂点を写し、経度を残りの頂点の平均にする（raster-hpx.ts の極の扇と同じ考え）
+		let P = pos, GR = grad, UV = uv, SK = m.skirt, TRI = m.tri;
+		{
+			const isPole = (v: number): boolean => Math.abs(org[1] + pos[3 * v + 1]) > 90 - 1e-7, add: number[] = [];
+			let tri: typeof m.tri | null = null;
+			for (let t = 0; t < m.nTri; t++) for (let k = 0; k < 3; k++) {
+				const v = m.tri[3 * t + k];
+				if (!isPole(v)) continue;
+				const a = m.tri[3 * t + (k + 1) % 3], b = m.tri[3 * t + (k + 2) % 3], pa = isPole(a), pb = isPole(b);
+				if (pa && pb) continue;
+				tri ??= m.tri.slice() as typeof m.tri;
+				tri[3 * t + k] = m.nVert + add.length / 2;
+				add.push(v, pa ? pos[3 * b] : pb ? pos[3 * a] : (pos[3 * a] + pos[3 * b]) / 2);
+			}
+			if (tri) {
+				const nV = m.nVert + add.length / 2;
+				P = new Float32Array(nV * 3); P.set(pos); GR = new Float32Array(nV * 2); GR.set(grad); UV = new Float32Array(nV * 2); UV.set(uv); SK = new Uint8Array(nV); SK.set(m.skirt); TRI = tri;
+				for (let i = 0; i < add.length; i += 2) {
+					const v = add[i], w = m.nVert + i / 2;
+					P[3 * w] = add[i + 1]; P[3 * w + 1] = pos[3 * v + 1]; P[3 * w + 2] = pos[3 * v + 2];
+					GR[2 * w] = grad[2 * v]; GR[2 * w + 1] = grad[2 * v + 1]; UV[2 * w] = uv[2 * v]; UV[2 * w + 1] = uv[2 * v + 1]; SK[w] = m.skirt[v];
+				}
+			}
+		}
+		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], pos: P, grad: GR, uv: UV, skirt: SK, idx: TRI, nTri: m.nTri - m.nSkirtTri, nSkirtTri: m.nSkirtTri, hMin, hMax, maxError, tex: f32ToF16(tex), texN: N1 };
 	}
 	return {
 		index: async () => (await load()).index, tile, tileSync, finestOrder, sample, height, heightSync, mercatorTile, mesh, surfaceHeight, surfaceHeights, patch,

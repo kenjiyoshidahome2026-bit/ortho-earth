@@ -21,7 +21,11 @@ export const HYPSO_MAXZOOM = 12;
 export const HYPSO_COLOR: unknown[] = ["interpolate", ["linear"], ["elevation"],
 	0, "rgba(0,0,0,0)", 0.5, "#cfe2bd", 150, "#dfe6c0", 400, "#ebe5bd", 800, "#e8d6ae",
 	1500, "#dcc29f", 2500, "#cdb39c", 3500, "#d6ccc4", 5000, "#f4f1ee"];
-/** この z（MapLibre の z）より下はエンジンの標準の地球＝エンジンの世界帯の上限と揃える */
+/** 引いた世界（z5.5 より下）の段彩の絵に入れる薄い陰影（0＝無し）。絵は基底 12 面（1 画素 約 13 km）＝山脈の向きが読める程度 */
+export const WORLD_SHADE = 0.6;
+/** 引いた地球の写実の色（海＝深さの青・氷床＝白・陸＝気候と標高）：z2 より引くと写実だけ・z3 より寄せると地図の色だけ（その間でなめらかに移る）。Kenji 2026-12-03「z＜2 はこの絵に」 */
+export const WORLD_REAL_ZOOM: [number, number] = [2, 3];
+/** この z（MapLibre の z）より下は世界帯（基底＝EqualTiles の段彩の絵・国境と国名はエンジン）＝エンジンの世界帯の上限と揃える */
 export const OSM_MINZOOM = 5.5;
 /** この z から建物を出す。建物は Norder 12 だけにあり、道は Norder 11 で出そろう＝これより引いた視点では Norder 12 を読まない（軽い）。
  *  以前はタイルの物差しどおり、真上から z14.2（建物だけのタイルを 56〜68 枚取り足す）・傾けると z13.2 から立っていた。14.8＝東京で真上から Norder 12 が選ばれ始める z（27〜30 枚）（M1 で重い・本人 2026-11-30）。?bld=<z> で差し替え */

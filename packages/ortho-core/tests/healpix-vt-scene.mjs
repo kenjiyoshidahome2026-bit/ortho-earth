@@ -26,7 +26,7 @@ const pm = await writePMTiles(tiles, { name: "t" }, { tileCompression: "gzip", i
 const index = { minOrder: ORDER, maxOrder: ORDER, extent: 4096, layers: ["water", "roads", "buildings"], faces: [{ face: 1, file: "face1.pmtiles", tiles: tiles.length, bytes: pm.length }] };
 globalThis.fetch = async (u, init) => {
 	const url = String(u?.url ?? u);
-	if (url.endsWith("/index.json")) return Response.json(index);
+	if (url.split("?")[0].endsWith("/index.json")) return Response.json(index);
 	const h = init?.headers instanceof Headers ? init.headers.get("range") : (init?.headers?.Range ?? init?.headers?.range ?? ""), r = /bytes=(\d+)-(\d+)/.exec(h || "");
 	const body = r ? pm.subarray(+r[1], Math.min(pm.length, +r[2] + 1)) : pm;
 	return new Response(body, { status: r ? 206 : 200, headers: { "Content-Length": String(body.byteLength), ETag: '"e"', ...(r ? { "Content-Range": `bytes ${r[1]}-${+r[1] + body.byteLength - 1}/${pm.length}` } : {}) } });

@@ -9,22 +9,21 @@ import { createDemTiles } from "./demtiles.ts";
 import { createShadeGL } from "./hillshade-gl.ts";   // 同じ式の GPU 版（高速化 段 2）＝作れない環境・光が多い時は shadeTile
 import type { DemSpecInput } from "@ortho-earth/core";
 import type { DemFetch, DemTiles } from "./demtiles.ts";
+import { hpxTileGrad } from "@ortho-earth/core/raster-hpx";
+import { HPX_FACE_SIDE_M } from "@ortho-earth/core/hpxhypso";
+import type { ReliefBake } from "./relief-bake.ts";
+/** Norder → 幅 512 の 1 枚が同じ実寸になるメルカトルの z（＝Norder ＋ log2(赤道の全周 ÷ 面の辺)≒ ＋2.62） */
+const HPX_Z_OFF = Math.log2(40075016.686 / HPX_FACE_SIDE_M);
 
-/** 色＝[r,g,b,a]（0..1） */
+import { pm, heightAt, shadeTile } from "./relief-pure.ts";
+import type { HillshadeParams, ShadeInput } from "./relief-pure.ts";
+export { pm, heightAt, shadeTile };
+export type { HillshadeParams, ShadeInput };
 type RGBA = number[];
-/** 計算に使う形（hillshadeParams の戻り） */
-export interface HillshadeParams {
-	exaggeration: number; direction: number; directions: number[]; altitudes: number[];
-	shadow: RGBA; highlight: RGBA; shadows: RGBA[]; highlights: RGBA[]; accent: RGBA; method: string;
-}
-/** shadeTile の材料（h＝タイル本体・hN/hS/hE/hW＝隣・無ければ端を伸ばす） */
-export interface ShadeInput { h: ArrayLike<number>; n: number; hN?: ArrayLike<number> | null; hS?: ArrayLike<number> | null; hE?: ArrayLike<number> | null; hW?: ArrayLike<number> | null; z: number; lat0: number; lat1: number; p: Partial<HillshadeParams> & Pick<HillshadeParams, "exaggeration" | "accent"> }
 /** port プロバイダの切り分けの窓 */
-export interface HillshadeStats { req: number; ok: number; empty: number; err: number; last: string | null; zs?: Record<number, number>; lastErr?: string; gpu: number; cpu: number }
+export interface HillshadeStats { req: number; ok: number; empty: number; err: number; last: string | null; zs?: Record<number, number>; lastErr?: string; gpu: number; cpu: number; /** worker で作った枚数（bake） */ worker?: number }
 
 const PI = Math.PI;
-/** MapLibre の色は事前乗算（CPU の shadeTile と GPU の hillshade-gl で同じ式） */
-export const pm = (c: ArrayLike<number>): number[] => [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]];
 let cctx: OffscreenCanvasRenderingContext2D | null = null;
 // CSS の色（名前・hsl・rgba…）→ [r,g,b,a]（0..1）。canvas に塗って読む＝ブラウザの解釈そのまま
 export function cssColor(c: unknown, d: RGBA = [0, 0, 0, 1]): RGBA {
@@ -58,81 +57,6 @@ export function hillshadeParams(paint: Record<string, unknown> = {}, evalNum: (x
 	};
 }
 
-// 1 タイルの陰影（MapLibre の hillshade_prepare＋hillshade fragment を画素で）。h＝タイル本体・N/S/E/W＝隣（無ければ端を伸ばす）。
-// n＝タイルの幅（px）・z＝タイルの z・lat0/lat1＝タイルの上端/下端の緯度（度）。戻り＝RGBA（事前乗算なし）
-// 隣へはみ出す読み（無ければ端の値）。NaN（無効）は 0 と見る。shadeTile と GPU 版（hillshade-gl.ts の縁付きの高さ）が同じ読みを使う
-export function heightAt({ h, n, hN, hS, hE, hW }: Pick<ShadeInput, "h" | "n" | "hN" | "hS" | "hE" | "hW">): (x: number, y: number) => number {
-	return (x, y) => {
-		let v;
-		if (y < 0) v = hN ? hN[(n - 1) * n + Math.max(0, Math.min(n - 1, x))] : h[Math.max(0, Math.min(n - 1, x))];
-		else if (y >= n) v = hS ? hS[Math.max(0, Math.min(n - 1, x))] : h[(n - 1) * n + Math.max(0, Math.min(n - 1, x))];
-		else if (x < 0) v = hW ? hW[y * n + n - 1] : h[y * n];
-		else if (x >= n) v = hE ? hE[y * n] : h[y * n + n - 1];
-		else v = h[y * n + x];
-		return v === v ? v : 0;
-	};
-}
-export function shadeTile(inp: ShadeInput): Uint8ClampedArray<ArrayBuffer> {
-	const { n, z, lat0, lat1, p } = inp;
-	const out = new Uint8ClampedArray(n * n * 4);
-	const at = heightAt(inp);
-	// prepare：deriv＝Sobel×tileSize÷2^(exaggeration＋28.2562−z)（tileSize＝DEM の実寸 n）→ 中間画像（RGBA8）へ deriv/8＋128/255 を 0..1 に詰める＝±4 で頭打ち・1/255 刻み（MapLibre 6.11.2 のまま）
-	const ef = z < 2 ? 0.4 : z < 4.5 ? 0.35 : 0.3, ex = z < 15 ? (z - 15) * ef : 0, k0 = n / Math.pow(2, ex + (28.2562 - z)), mid = 128 / 255;
-	const pack = (d: number) => Math.round(Math.max(0, Math.min(1, d / 8 + mid)) * 255) / 255;   // 中間画像の 8 ビット
-	const I = p.exaggeration, method = p.method || "standard";
-	const shadows = (p.shadows || [p.shadow]) as RGBA[], highlights = (p.highlights || [p.highlight]) as RGBA[], azs = (p.directions || [p.direction] as number[]).map(d => d * PI / 180), alts = (p.altitudes || [45]).map(d => d * PI / 180);
-	const L = Math.max(shadows.length, highlights.length, azs.length, alts.length);
-	const S = shadows.map(pm), H = highlights.map(pm), A = pm(p.accent), k = Math.max(0, Math.min(1, I * 2));
-	const base = 1.875 - I * 1.75, maxV = 0.5 * PI, pb = Math.pow(base, maxV) - 1;
-	const aspectOf = (dx: number, dy: number) => dx !== 0 ? Math.atan2(dy, -dx) : PI / 2 * (dy > 0 ? 1 : -1);   // get_aspect
-	const shadeOf = (aspect: number, az: number) => Math.abs(((((aspect + az + PI) / PI + 0.5) % 2) + 2) % 2 - 1);   // abs(mod((aspect+azimuth)/PI+0.5, 2)−1)・GLSL の mod は負でも 0..2
-	const o4 = [0, 0, 0, 0];
-	const add = (c: RGBA, w: number) => { o4[0] += c[0] * w; o4[1] += c[1] * w; o4[2] += c[2] * w; o4[3] += c[3] * w; };
-	for (let y = 0; y < n; y++) {
-		// 緯度の縮み（u_latrange＝タイルの上端と下端の緯度・行ごとに補間）
-		const lat = lat0 + (lat1 - lat0) * (y + 0.5) / n, scale = Math.cos(lat * PI / 180);
-		for (let x = 0; x < n; x++) {
-			const a = at(x - 1, y - 1), b = at(x, y - 1), c = at(x + 1, y - 1), d = at(x - 1, y), f = at(x + 1, y), g = at(x - 1, y + 1), hh = at(x, y + 1), i = at(x + 1, y + 1);
-			// fragment：deriv＝(画素−128/255)×8÷scaleFactor
-			let dx = (pack(((c + f + f + i) - (a + d + d + g)) * k0) - mid) * 8 / scale, dy = (pack(((g + hh + hh + i) - (a + b + b + c)) * k0) - mid) * 8 / scale;
-			o4[0] = o4[1] = o4[2] = o4[3] = 0;
-			if (method === "standard") {
-				const slope = Math.atan(0.625 * Math.hypot(dx, dy)), aspect = aspectOf(dx, dy);
-				const scaled = I !== 0.5 ? ((Math.pow(base, slope) - 1) / pb) * maxV : slope;
-				const accentK = (1 - Math.cos(scaled)) * k, shade = shadeOf(aspect, azs[0]), sk = Math.sin(scaled) * k;
-				const sc = [0, 1, 2, 3].map(j => (S[0][j] + (H[0][j] - S[0][j]) * shade) * sk);   // mix(shadow, highlight, shade)×sin×k
-				for (let j = 0; j < 4; j++) o4[j] = A[j] * accentK * (1 - sc[3]) + sc[j];   // accent×(1−shade.a)＋shade
-			} else if (method === "igor") {
-				dx *= I * 2; dy *= I * 2;
-				const aspect = aspectOf(dx, dy), slopeS = Math.atan(Math.hypot(dx, dy)) * 2 / PI;
-				const aspS = 1 - Math.abs(((((aspect + azs[0] + PI) / PI + 0.5) % 2) + 2) % 2 - 1);
-				add(S[0], slopeS * aspS); add(H[0], slopeS * (1 - aspS));
-			} else {   // basic・combined・multidirectional＝光の角度（高度・方位）で cos を取る
-				dx *= I * 2; dy *= I * 2;
-				const nrm = Math.sqrt(1 + dx * dx + dy * dy);
-				if (method === "multidirectional") {
-					for (let l = 0; l < L; l++) {
-						const az = azs[Math.min(l, azs.length - 1)], alt = alts[Math.min(l, alts.length - 1)];
-						const cosAz = -Math.cos(az), sinAz = -Math.sin(az), cosAlt = Math.cos(alt), sinAlt = Math.sin(alt);
-						const sh = Math.max(0, Math.min(1, (sinAlt - (dy * cosAz * cosAlt - dx * sinAz * cosAlt)) / nrm));
-						if (sh > 0.5) add(H[Math.min(l, H.length - 1)], (2 * sh - 1) / L); else add(S[Math.min(l, S.length - 1)], (1 - 2 * sh) / L);
-					}
-				} else {
-					const az = azs[0] + PI, cosAz = Math.cos(az), sinAz = Math.sin(az), cosAlt = Math.cos(alts[0]), sinAlt = Math.sin(alts[0]);
-					const cang0 = (sinAlt - (dy * cosAz * cosAlt - dx * sinAz * cosAlt)) / nrm;
-					if (method === "basic") { const sh = Math.max(0, Math.min(1, cang0)); if (sh > 0.5) add(H[0], 2 * sh - 1); else add(S[0], 1 - 2 * sh); }
-					else {   // combined
-						const cang = Math.max(0, Math.min(PI / 2, Math.acos(Math.max(-1, Math.min(1, cang0))))), sl = Math.atan(Math.hypot(dx, dy));
-						add(S[0], cang * sl * 4 / PI / PI); add(H[0], (PI / 2 - cang) * sl * 4 / PI / PI);
-					}
-				}
-			}
-			const oa = Math.max(0, Math.min(1, o4[3])), o = (y * n + x) * 4;
-			if (oa > 1e-6) { out[o] = o4[0] / oa * 255; out[o + 1] = o4[1] / oa * 255; out[o + 2] = o4[2] / oa * 255; out[o + 3] = oa * 255; }   // 事前乗算を戻す
-		}
-	}
-	return out;
-}
 
 // GPU 版の器は 1 つを全ての陰影の層で使い回す（WebGL2 の文脈は数に限りがある）。作れなかったら以後は CPU
 let shadeGL: ReturnType<typeof createShadeGL> | false | null = null;
@@ -151,9 +75,10 @@ const tileLat = (y: number, z: number) => { const t = PI - 2 * PI * y / (1 << z)
 
 // port プロバイダ。dem＝raster-dem の spec（tiles 済み）・paint＝評価済み・fetchFn＝取得（requester）・tiles＝共有の DEM の在庫（createDemTiles・無ければ自前）。戻り＝{ port（render worker へ transfer）, setPaint, close }
 // gpu＝false で常に CPU（shadeTile）＝切り分け・検定用（既定 true＝WebGL2 があれば GPU 版・無ければ CPU）
-export function createHillshadeProvider({ dem, paint = {}, fetchFn = (u, init) => fetch(u, init), name = "hillshade", attribution = null, warn = null, tiles = null, gpu = true, settleMs = 0 }: {
+export function createHillshadeProvider({ dem, paint = {}, fetchFn = (u, init) => fetch(u, init), name = "hillshade", attribution = null, warn = null, tiles = null, gpu = true, settleMs = 0, bake = null }: {
 	dem: DemSpecInput | null | undefined; paint?: Record<string, unknown>; fetchFn?: DemFetch; name?: string; attribution?: string | null; warn?: ((msg: string) => void) | null; tiles?: DemTiles | null; gpu?: boolean;
 	/** 頼みを受けてからこの ms 待ち、まだ中断されていなければ材料を取る＝寄せ引きの途中で通り過ぎるタイルの材料を取らない（EqualTiles の標高・2026-12-02） */ settleMs?: number;
+	/** 絵づくりを worker へ頼む口（relief-bake.ts）。EqualTiles の番地の陰影だけが使う・無ければその場で作る */ bake?: ReliefBake | null;
 }): { port: MessagePort; stats: HillshadeStats; setPaint(pt: Record<string, unknown>): void; close(): void } {
 	const store = tiles ?? createDemTiles(dem, { fetchFn }), spec = store.spec, nDecl = spec.tileSize;   // 勾配は画像の実寸で取る（MapLibre は DEM の画素そのまま＝tileSize に縮めない。縮めると勾配が実寸比で増え陰影が強すぎる＝3 巡目の轍）
 	// 知らない hillshade-method は standard で描く（hillshadeParams）＝黙って替えずに知らせる（旧 warn の意図・5 つ全部を描くようになって呼び口だけ残っていた）
@@ -164,13 +89,31 @@ export function createHillshadeProvider({ dem, paint = {}, fetchFn = (u, init) =
 	const stats: HillshadeStats = { req: 0, ok: 0, empty: 0, err: 0, last: null, gpu: 0, cpu: 0 };   // 切り分けの窓（dbgHost.__hillshade）・gpu/cpu＝どちらで描いたかの枚数
 	const acs = new Map<number, boolean>();
 	const tile = store.tile;
-	port.postMessage({ type: "info", info: { tileSize: nDecl, minZoom: spec.minzoom, maxZoom: spec.maxzoom, bbox: spec.bounds, attribution, name } });
+	port.postMessage({ type: "info", info: { tileSize: nDecl, minZoom: spec.minzoom, maxZoom: spec.maxzoom, bbox: spec.bounds, attribution, name, ...(store.hpx ? { hpx: true } : {}) } });
 	port.onmessage = async e => {
 		const { id, z, x, y, abort } = (e.data || {}) as { id: number; z: number; x: number; y: number; abort?: boolean };
 		if (abort) { acs.delete(id); return; }
 		acs.set(id, true); stats.req++; stats.last = `${z}/${x}/${y}`; (stats.zs ??= {})[z] = (stats.zs[z] || 0) + 1;
 		try {
 			if (settleMs > 0) { await new Promise(r => setTimeout(r, settleMs)); if (!acs.has(id)) return; }   // 通り過ぎた（中断された）タイルの材料は取らない
+			if (store.hpx) {   // EqualTiles の番地のまま（2026-12-03）：勾配はタイルの格子から東・北へ直して渡す（core の hpxTileGrad）。絵の細かさ＝同じ実寸のメルカトルの z
+				const t = await tile(z, x, y);
+				if (!acs.has(id)) return;
+				if (!t) { stats.empty++; port.postMessage({ id, bitmap: null }); return; }
+				const zEq = z + HPX_Z_OFF + Math.log2(512 / t.n);
+				let bitmap: ImageBitmap | null | undefined;
+				// 絵づくりは worker で（bake・2026-12-03）＝勾配の直し（画素ごとの三角関数）と陰の色でメインスレッドを止めない。worker が使えなければその場で作る
+				if (bake) try { bitmap = await bake({ kind: "shade", z, x, y, n: t.n, zEq, p }, t.h); stats.worker = (stats.worker || 0) + 1; } catch { bitmap = undefined; }
+				if (bitmap === undefined) {
+					const g = hpxTileGrad(z, x, y, t.h, t.n);
+					stats.cpu++;
+					bitmap = g ? await createImageBitmap(new ImageData(shadeTile({ h: t.h, n: t.n, z: zEq, lat0: 0, lat1: 0, grad: g, p }), t.n, t.n), { premultiplyAlpha: "none" }) : null;
+				}
+				if (!acs.has(id)) { bitmap?.close?.(); return; }
+				if (!bitmap) { stats.empty++; port.postMessage({ id, bitmap: null }); return; }
+				stats.ok++; port.postMessage({ id, bitmap }, [bitmap]);
+				return;
+			}
 			const [t, tN, tS, tE, tW] = await Promise.all([tile(z, x, y), tile(z, x, y - 1), tile(z, x, y + 1), tile(z, x + 1, y), tile(z, x - 1, y)]);
 			if (!acs.has(id)) return;   // 中断された
 			if (!t) { stats.empty++; port.postMessage({ id, bitmap: null }); return; }

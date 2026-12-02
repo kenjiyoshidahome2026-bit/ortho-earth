@@ -22,7 +22,8 @@ import { createPtStore, PT_ROW_F32 } from "../painttable-store.ts";   // paint �
 import type { PtRow } from "../painttable-store.ts";
 import type { PtLayer } from "../painttable.ts";
 import { seaFbReal, chopDash, bldAnchorBaked } from "../scene.ts";   // chopDash＝?nolx=1 の逃げ道（旧＝CPU で刻む）
-import { resolveWorldPal, fadeWorldPal } from "../worldpal.ts";   // 全球ハイプソの正準パレット（テーマ＝view.worldHypso の部分上書き）
+import { resolveWorldPal, fadeWorldPal } from "../worldpal.ts";
+import { hpxHypsoLod, hpxHypsoRealK } from "../hpxhypso.ts";   // EqualTiles の段彩の絵の粗さの段（set("hpxHypso")）   // 全球ハイプソの正準パレット（テーマ＝view.worldHypso の部分上書き）
 import * as mat from "../mat.ts";
 import { csViewMat, csPackUniforms, CS_CU_HEAD } from "../csshader.ts";   // Cesium の CustomShader（GLSL を WGSL に訳して模型の FS/VS に差し込む）
 import type { CsSpec, CsMeta } from "../csshader.ts";
@@ -1315,7 +1316,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	const frameBuf = device.createBuffer({ size: FRAME_SLOT * 9, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // 5スロット目=terrainFar（遠景メッシュパス）・6 スロット目=user（段 8⑤）
 	const paramBuf = device.createBuffer({ size: PARAM_SLOT * N_ROLES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 	const globeBuf = device.createBuffer({ size: 448 + 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // rayF/rayX/rayY/eyeC（旧 mat4 の枠・#65）+land+atmo+elevBounds+whP+seaC+farBounds+farP+misc(globeAlpha)+sun+anc/anc2/eyeO+atmP（#46 段 1）+cogOff/gndOff0-3/elevOff（#65）＝368B
-	const worldPalBuf = device.createBuffer({ size: 160, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // WorldPal（10×vec4f・globe/terrain 両パイプラインで共有＝knob 変化時のみ書込）
+	const worldPalBuf = device.createBuffer({ size: 192, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // WorldPal（10×vec4f・globe/terrain 両パイプラインで共有＝knob 変化時のみ書込）
 	let globeBG: GPUBindGroup = null!;   // rebuildBG0()（初期化の内）が作る   // rebuildGlobeBG() が生成（elev/clim テクスチャ差し替えで作り直し。明示レイアウト＝1x/4x 両セット互換）
 	// 塗りの模様（S-P1-4/5）の束縛の既定＝1×1 の透明な絵（模様を使わない塗りも group(1) の binding 1/2 を満たす）・サンプラは repeat・linear（GL2 と同じ）
 	const patDummy = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -1605,7 +1606,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	// α=whK＝全球ハイプソと同時に現れ同時に消える（z≥6.5 は自動不可視・日本の湖は GSI 基図の領分）。
 	function drawLakes(pass: GPURenderPassEncoder, packF: PackFrameAt, st: CameraState, whK: number) {
 		if (!lakes || !lakes.fanCount) return;
-		const sc = worldPal().sea;   // globe u_seaC と単一の出所（テーマの worldHypso.sea が両方へ届く）
+		const s0 = worldPal().sea, rk = hpxRealK, sc = rk > 0 ? [s0[0] + (0.17 - s0[0]) * rk, s0[1] + (0.43 - s0[1]) * rk, s0[2] + (0.62 - s0[2]) * rk] : s0;   // globe u_seaC と単一の出所（テーマの worldHypso.sea が両方へ届く）。写実の色の間は写実の浅い水の色へ
 		const [fOff, pOff] = stencilWorldFan(pass, packF, st, lakes, LK_SLOT, [sc[0], sc[1], sc[2], whK * (view.globeAlpha ?? 1)]);   // 湖も球体の不透明度に従う
 		pass.setPipeline(P.ovCover);
 		pass.setBindGroup(0, ovFrameBG, [fOff]); pass.setBindGroup(1, ovParamBG, [pOff]);
@@ -1786,8 +1787,37 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 		a[o + 8] = m ? Math.max(1e-3, m.spacing) : 1; a[o + 9] = m ? m.width * dpr : 0; a[o + 10] = m ? m.opacity : 0; a[o + 11] = 0;
 	}
 	let climTexView: GPUTextureView | null = null, climLoading = false, climBG: GPUBindGroup = null!;   // climBG＝rebuildBG0()（初期化の内）が作る
+	// EqualTiles の段彩の絵（set("hpxHypso")・2026-12-03）＝基底 12 面を 4×3 に並べた 1 枚（core の hpxhypso.ts の buildHpxHypsoAtlas）。在る間は気候場の枠（globe binding 3・terrain group(2) binding 0）に
+	// この絵を張り、世界帯（z < worldHypsoZ）の球の床・地形・海面下の陸がこれを読む（WP.hpx が門＝wgsl.ts の hpxHypsoUV）。標高アトラスの到着を待たない。null＝外す（気候場の全球ハイプソへ戻る）
+	let hpxHy: { tex: GPUTexture; view: GPUTextureView; size: number; sF: number; gF: number; levels: number; low: number[]; lowReal: number[] | null; realZ: [number, number] } | null = null, hpxPalKey = "";
+	const hpxPalCPU = new Float32Array(8);
+	let hpxRealK = 0;   // 写実の色の割合（今のコマ・writeHpxPal が決める）＝湖の色と罫線も合わせる
+	function setHpxHypso(d: { width: number; height: number; size: number; gutter: number; cell: number; levels: Uint8Array[]; low?: number[]; rows?: number; lowReal?: number[]; realZoom?: [number, number] } | null): void {
+		const old = hpxHy;
+		hpxHy = null;
+		if (d && d.levels?.length && d.width > 0 && d.height > 0 && d.width <= device.limits.maxTextureDimension2D && d.height <= device.limits.maxTextureDimension2D) {
+			const tex = device.createTexture({ size: [d.width, d.height], format: "rgba8unorm", mipLevelCount: d.levels.length, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+			for (let l = 0; l < d.levels.length; l++) { const w = d.width >> l, h = d.height >> l; device.queue.writeTexture({ texture: tex, mipLevel: l }, d.levels[l].buffer as ArrayBuffer, { offset: d.levels[l].byteOffset, bytesPerRow: w * 4, rowsPerImage: h }, [w, h]); }
+			hpxHy = { tex, view: tex.createView(), size: d.size, sF: d.size / d.cell, gF: d.gutter / d.cell, levels: d.levels.length, low: d.low ?? [1, 1, 1], lowReal: d.rows === 6 ? d.lowReal ?? [0.5, 0.5, 0.4] : null, realZ: d.realZoom ?? [3, 4.5] };
+		}
+		if (old) retire(old.tex);
+		rebuildBG0();   // globeBG/climBG が絵を掴み直す（外した時は気候場へ）
+		rOpts.requestDraw?.();
+	}
+	/** WP.hpx／hpxLow（worldPalBuf の 160 B 目から）を、変わった時だけ書く。粗さの段＝画面の 1 画素に絵の画素がいくつ入るか（視点の zoom から・縁の寝た所は見ない） */
+	function writeHpxPal(cam: CameraPose): void {
+		const h = hpxHy, lod = h ? hpxHypsoLod(mppxOf(cam.zoom) / (cam.dpr || 1) / 6378137, h.size, h.levels) : 0;
+		const rk = h?.lowReal ? hpxHypsoRealK(cam.zoom, h.realZ[0], h.realZ[1]) : 0;   // 写実の色の割合＝引くほど 1
+		hpxRealK = rk;
+		const key = h ? `${Math.round(lod * 64)}/${h.sF}/${h.gF}/${h.low}/${Math.round(rk * 128)}` : "";
+		if (key === hpxPalKey) return;
+		hpxPalKey = key;
+		hpxPalCPU.fill(0);
+		if (h) { const lr = h.lowReal ?? h.low; hpxPalCPU[0] = h.lowReal ? 2 : 1; hpxPalCPU[1] = lod; hpxPalCPU[2] = h.sF; hpxPalCPU[3] = h.gF; for (let i = 0; i < 3; i++) hpxPalCPU[4 + i] = h.low[i] + (lr[i] - h.low[i]) * rk; hpxPalCPU[7] = rk; }
+		device.queue.writeBuffer(worldPalBuf, 160, hpxPalCPU);
+	}
 	function ensureClimTex(url: string | null | undefined) {
-		if (climTexView || climLoading || !url) return;
+		if (climTexView || climLoading || !url || hpxHy) return;   // EqualTiles の段彩の絵が在る間は気候場を取りに行かない
 		climLoading = true;
 		fetch(url).then(r => r.blob()).then(b => createImageBitmap(b, { premultiplyAlpha: "none" })).then(bm => {
 			const tex = device.createTexture({ size: [bm.width, bm.height], format: "rgba8unorm",
@@ -1891,7 +1921,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 			{ binding: 0, resource: { buffer: globeBuf } },
 			{ binding: 1, resource: view },
 			{ binding: 2, resource: elevSampler },
-			{ binding: 3, resource: climTexView || dummyView },
+			{ binding: 3, resource: hpxHy?.view || climTexView || dummyView },
 			{ binding: 4, resource: { buffer: worldPalBuf } },
 			{ binding: 5, resource: farView },   // far床（farViewはbg0のbinding3と同じ実体＝無ければdummy）
 			{ binding: 6, resource: cogTexView || dummyView },   // ユーザ COG（無ければ dummy＝CogP.p.x=0 ガード）
@@ -1904,7 +1934,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 			{ binding: 13, resource: gmView || dummyView },   // 地面の材質のランプ
 		] });
 		climBG = device.createBindGroup({ layout: bglClim, entries: [
-			{ binding: 0, resource: climTexView || dummyView },
+			{ binding: 0, resource: hpxHy?.view || climTexView || dummyView },
 			{ binding: 1, resource: elevSampler },
 			{ binding: 2, resource: { buffer: worldPalBuf } },
 			{ binding: 3, resource: gmView || dummyView },   // 地面の材質のランプ
@@ -3394,9 +3424,9 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		// 全球ハイプソの出現度（globe/terrain 共有＝ピッチで色が変わらない）。z5.7→6.5 フェードアウト
 		// ＝R90 全球窓の限界に着地（gl/renderer.js と同式）。気候場テクスチャも必要時に一度だけ取得
 		const whZ = view.worldHypsoZ ?? 6.5;   // 世界ハイプソの退場ズーム（gl/renderer.js と対・地域の申告が無い器は最後まで世界の色）
-		const worldHypsoK = view.worldHypso && elev.has ? worldHypsoKOf(cam.zoom, whZ) : 0;   // framek.ts（gl と同式）
+		const worldHypsoK = view.worldHypso && (elev.has || hpxHy) ? worldHypsoKOf(cam.zoom, whZ) : 0;   // framek.ts（gl と同式）。EqualTiles の段彩の絵は標高アトラスを待たない
 		if (worldHypsoK > 0) ensureClimTex(view.worldHypso!.clim);
-		worldPal();   // 世界パレット＝knob 参照変化時のみ worldPalBuf へ書込（バインドは常設）
+		worldPal(); writeHpxPal(cam);   // 世界パレット＝knob 参照変化時のみ worldPalBuf へ書込（バインドは常設）
 		lxFrame(cam);   // 層の画面効果の uniform（S-P1）＝このフレームの鍵表を空に（役割の DrawP は下で書く＝lxSlot が写す）
 		device.queue.writeBuffer(paramBuf, 0, packParams({
 			dpr: cam.dpr || 1,   // 地面の材質の等高線の太さ（px）
@@ -3420,7 +3450,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			const sc = worldPal().sea;   // 正準パレット（worldpal.js 既定＝NE流の淡青・knobで差し替え可）
 			// seaC.w の空き＝10度レチクルの出現度（fsGrat・v1 geoGraticule10 移植）：z1.7→2.2 出現・z6.0→6.5 退場×基礎α0.5
 			g[32] = sc[0]; g[33] = sc[1]; g[34] = sc[2];
-			g[35] = view.graticule ? graticuleKOf(cam.zoom, whZ) : 0;   // 罫線もハイプソと同じ帯で退場
+			g[35] = view.graticule ? graticuleKOf(cam.zoom, whZ) * (1 - hpxRealK) : 0;   // 罫線もハイプソと同じ帯で退場
 			g[36] = far.bounds[0]; g[37] = far.bounds[1]; g[38] = far.bounds[2]; g[39] = far.bounds[3];   // far床（世界帯z<8=R90全球固定窓）
 			g[40] = far.has; g[41] = elev.edgeFade || 0;   // farP=(hasFar, 近窓縁フェード幅deg, 0, 0)
 			g[44] = view.globeAlpha ?? 1;   // misc.x＝球体の不透明度（globe/wdepr/terrain(p2.w)/湖/夜面に一括）
@@ -4279,6 +4309,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			case "mdGrow":  if (md) mdGrow((data as { pool: string; units: number }).pool, (data as { pool: string; units: number }).units); break;   // multi_draw: プール成長（GPU 内コピー）
 			case "mdUp":    if (md) mdUpload(data as MDUpload); break;                 // multi_draw: タイルブロック転送
 			case "mdScene": if (md) mdScene(data as MDSceneMsg); break;               // multi_draw: draw list 差し替え（転送は origins だけ）
+			case "hpxHypso": setHpxHypso(data as Parameters<typeof setHpxHypso>[0]); break;   // EqualTiles の段彩の絵（世界帯の球の床・null＝外す）
 			case "groundTile": setGroundTile(data as Parameters<typeof setGroundTile>[0]); break;   // タイル単位の地面の 1 枚（patch＝null で捨てる）
 			case "groundShow": setGroundShow(data as Parameters<typeof setGroundShow>[0]); break;   // 出す集合（null＝やめる）
 			case "elevAtlas": setElevationAtlas(data as ElevAtlasMeta, prop as number); break;

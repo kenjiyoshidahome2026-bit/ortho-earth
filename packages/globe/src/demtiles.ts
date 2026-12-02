@@ -2,6 +2,8 @@
 // tile(z,x,y) → Promise<{ h: Float32Array（標高 m・行は北から）, n }|null>。直近 cap 枚を持つ（同時に来た要求は同じ Promise を返す＝取得は 1 回）。
 import { decodeDEM, fetchPMTilesRaw, normalizeDemSpec } from "@ortho-earth/core";
 import type { DemSpec, DemSpecInput, HpxDem } from "@ortho-earth/core";
+import { HPX_FACE_SIDE_M } from "@ortho-earth/core/hpxhypso";
+import { hpxOfXYZ } from "@ortho-earth/core/raster-hpx";
 
 /** DEM の 1 タイル（標高 m・行は北から・n×n） */
 export interface DemTile { h: Float32Array; n: number }
@@ -9,7 +11,7 @@ export interface DemTile { h: Float32Array; n: number }
 export type DemResponse = Pick<Response, "ok"> & { bitmap?: () => Promise<ImageBitmap>; blob?(): Promise<Blob> };
 export type DemFetch = (url: string, init: RequestInit) => Promise<DemResponse>;
 /** DEM の在庫（createDemTiles の戻り） */
-export interface DemTiles { spec: DemSpec; tile(z: number, x: number, y: number): Promise<DemTile | null>; size(): number }
+export interface DemTiles { spec: DemSpec; tile(z: number, x: number, y: number): Promise<DemTile | null>; size(): number; /** EqualTiles の番地の在庫（createHpxNativeDemTiles）＝z＝Norder・x＝面×2^z＋ix・y＝iy・絵は列 ix・行 iy。spec の minzoom／maxzoom も Norder */ hpx?: boolean }
 
 export function createDemTiles(dem: DemSpecInput | null | undefined, { fetchFn = (u, init) => fetch(u, init), cap = 128 }: { fetchFn?: DemFetch; cap?: number } = {}): DemTiles {
 	const spec = normalizeDemSpec(dem);
@@ -63,4 +65,19 @@ export function createHpxDemTiles(dem: HpxDem, spec0: DemSpecInput | null | unde
 		return pr;
 	};
 	return { spec, tile, size: () => tiles.size };
+}
+
+/** メルカトルの z に見合う Norder（幅 512 の 1 枚の実寸が近い段）＝z − log2(赤道の全周 ÷ 面の辺)≒ z − 2.62 */
+export const hpxOrderOfZoom = (z: number): number => Math.max(0, Math.round(z - Math.log2(40075016.686 / HPX_FACE_SIDE_M)));
+/** EqualTiles の標高を、EqualTiles の番地のまま出す在庫（2026-12-03）＝陰影と段彩をメルカトルへ引き直さずにタイルのまま描く（core の raster-hpx.ts の鍵）。
+ *  緯度 85° の先も極まで同じ作り。spec0 の minzoom／maxzoom（メルカトルの z）は見合う Norder に直す */
+export function createHpxNativeDemTiles(dem: HpxDem, spec0: DemSpecInput | null | undefined): DemTiles {
+	const spec = normalizeDemSpec({ ...spec0, tiles: ["equaltiles-dem://{z}/{x}/{y}"], minzoom: hpxOrderOfZoom(spec0?.minzoom ?? 3), maxzoom: hpxOrderOfZoom(spec0?.maxzoom ?? 13) });
+	const tile = async (z: number, x: number, y: number): Promise<DemTile | null> => {
+		const t = hpxOfXYZ(z, x, y);
+		if (!t) return null;
+		const r = await dem.tile(t.order, t.npix);
+		return r ? { h: r.h, n: r.W } : null;   // 控えは読み口の側（地形と分け合う）
+	};
+	return { spec, tile, size: () => 0, hpx: true };
 }
