@@ -4,6 +4,6 @@
 		"lib": ["es2022", "webworker"],
 		"types": []
 	},
-	"include": ["src/workers/tileworker.ts", "src/workers/sceneworker.ts", "src/elevation/worker.ts", "src/gint/bakeworker.ts", "types/worker-env.d.ts"],
+	"include": ["src/workers/tileworker.ts", "src/workers/sceneworker.ts", "src/workers/groundworker.ts", "src/elevation/worker.ts", "src/gint/bakeworker.ts", "types/worker-env.d.ts"],
 	"exclude": []
 }

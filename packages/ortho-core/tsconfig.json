@@ -5,5 +5,5 @@
 		"outDir": "dist"
 	},
 	"include": ["src"],
-	"exclude": ["src/workers/tileworker.ts", "src/workers/sceneworker.ts", "src/elevation/worker.ts", "src/gint/bakeworker.ts"]
+	"exclude": ["src/workers/tileworker.ts", "src/workers/sceneworker.ts", "src/workers/groundworker.ts", "src/elevation/worker.ts", "src/gint/bakeworker.ts"]
 }

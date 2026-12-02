@@ -7,5 +7,6 @@ export function builtinWorker(role: WorkerRole): Worker | null {
 	if (role === "ortho:scene") return new Worker(new URL("./workers/sceneworker.ts", import.meta.url), { type: "module" });
 	if (role === "ortho:tile") return new Worker(new URL("./workers/tileworker.ts", import.meta.url), { type: "module" });
 	if (role === "ortho:height") return new Worker(new URL("./elevation/worker.ts", import.meta.url), { type: "module" });   // 標高タイルの復号（2026-09-25 に altpbf から移設）
+	if (role === "ortho:ground") return new Worker(new URL("./workers/groundworker.ts", import.meta.url), { type: "module" });   // タイル単位の地面を作る（hpxground-remote.ts・2026-12-02）
 	return null;
 }
