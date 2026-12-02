@@ -507,7 +507,7 @@ function finishInit(m: RwMsg) {
 		};
 		// renderer の能力表明＝scene worker のモードを確定させる（multi_draw か CPU merge フォールバックか）
 		ptActive = !!renderer!.pt && !m.noPt;
-		m.scenePort.postMessage({ type: "mode", md: renderer!.md, maxDraws: renderer!.mdMax, mdDash: !!renderer!.mdDash, pt: ptActive, perf: perfOn });   // perf＝計器 b（scene worker の merge 行）・pt＝paint 表の (b) 類（?pt=0＝焼いた色）
+		m.scenePort.postMessage({ type: "mode", md: renderer!.md, maxDraws: renderer!.mdMax, mdDash: !!renderer!.mdDash, bldBase: backendName === "webgpu", pt: ptActive, perf: perfOn });   // perf＝計器 b（scene worker の merge 行）・pt＝paint 表の (b) 類（?pt=0＝焼いた色）
 	}
 	armRaf();                                            // worker 自前の描画ループ開始（rAF一元武装＋飢餓ポンプ併走）
 }

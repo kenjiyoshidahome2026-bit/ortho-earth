@@ -6,7 +6,7 @@
 //   を組むだけ＝CPU memcpy もフルシーンの GPU 再アップロードも無い。プール配置（アロケータ）の権限はここ：
 //   renderer には grow（成長）/ up（タイルブロック転送）/ dl（draw list）を順に流すだけ（FIFO＝dl が up を追い越さない）。
 // - fallback（WEBGL_multi_draw 非対応 or ?nomd=1）：従来どおり mergeTiles で結合した scene を送る。
-import { mergeTiles, coveredTiles, seaFbReal, opBuffers, chopDash } from "../scene.ts";   // index直引きはworker循環になる（tileworker側コメント参照）
+import { mergeTiles, coveredTiles, seaFbReal, opBuffers, chopDash, bldAnchorBaked } from "../scene.ts";   // index直引きはworker循環になる（tileworker側コメント参照）
 import { PT_MAX_ROWS } from "../painttable.ts";
 import type { LineTex, MergedScene, PtOp, TileGeom } from "../scene.ts";
 import type { PaintZoom } from "../paintzoom.ts";
@@ -65,6 +65,7 @@ function flushDeferred(force: boolean): void {
 	if (!deferred.size && deferTimer) { clearTimeout(deferTimer); deferTimer = null; }
 }
 let renderPort: MessagePort | null = null;    // render worker への直結ポート（MessageChannel の片端）
+let bldBase = false;      // renderer が建物の焼いた足元の高さ（基準点の列の x > 1000）を読める（WebGPU）
 let mdDash = false;       // renderer が md の破線を読める（S-P1-3・GL2・WebGPU は 2026-10-22 から）。読めない描き手（?nolx=1）＝常駐の前に CPU で刻む
 let perfOn = false;       // 計器 b（?perf=1・renderworker の mode 通知に相乗り）
 // paint 表の (b) 類（painttable.ts・vt perf plan §5）：描き手が表を読める（GL2 の md）時だけ、op の行（タイルの中）を通しの行に付け替えて色の語に書く。
@@ -239,12 +240,12 @@ function ensureUploaded(key: string, origin: ArrayLike<number>): Rec | null {
 		if (segH) { up.lineH = segH; transfer.push(segH.buffer); }
 	}
 	if (bv) {
-		const b = g.buildings!, arr = new Float32Array(bv * 6);
+		const b = g.buildings!, arr = new Float32Array(bv * 6), anc = bldBase ? bldAnchorBaked(b) : b.anchor;   // 焼いた足元の高さを読める描き手（WebGPU）には基準点の列で渡す
 		for (let i = 0; i < bv; i++) {
 			const o = i * 6;
 			arr[o] = b.pos[i * 3]; arr[o + 1] = b.pos[i * 3 + 1]; arr[o + 2] = b.pos[i * 3 + 2];
 			arr[o + 3] = b.shade[i];
-			arr[o + 4] = b.anchor[i * 2]; arr[o + 5] = b.anchor[i * 2 + 1];
+			arr[o + 4] = anc[i * 2]; arr[o + 5] = anc[i * 2 + 1];
 		}
 		up.bld = { base: rec.bv.off, arr };
 		transfer.push(arr.buffer);
@@ -328,7 +329,7 @@ self.onmessage = (e: MessageEvent<SceneRequest>) => {
 			const d = ev.data;
 			if (d.type === "mode") {
 				perfOn = !!d.perf;   // 計器 b（perf plan §1）＝merge の時間と量を console へ（renderworker の ?perf=1 に相乗り）
-				md = d.md ? createMD(d.maxDraws || 128) : null; mdDash = !!d.mdDash; ptOn = !!(d.md && d.pt); ptRow.clear(); ptN = 0; ptRef.fill(0); ptFree.length = 0; ptKey.length = 0;   // 描き手が新しい＝表も新しい
+				md = d.md ? createMD(d.maxDraws || 128) : null; mdDash = !!d.mdDash; bldBase = !!d.bldBase; ptOn = !!(d.md && d.pt); ptRow.clear(); ptN = 0; ptRef.fill(0); ptFree.length = 0; ptKey.length = 0;   // 描き手が新しい＝表も新しい
 				console.log(`[scene] multi_draw ${md ? `enabled (tiles resident on GPU, max ${md.maxDraws} draw/call)` : "none (CPU merge fallback)"}`);
 			}
 		};

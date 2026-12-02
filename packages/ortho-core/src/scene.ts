@@ -22,9 +22,17 @@ export interface LineTex { key: string; lut?: Uint8Array; pat?: string; o?: numb
 export interface LineOp { kind: "line"; li: number; id?: string; P1: Float32Array; P2: Float32Array; col: Uint8Array; half: Float32Array; off?: Float32Array | null; /** 端点 2 つの焼いた高さ（m＋HAB_BIAS・0＝焼いていない＝描く側が標高を引く）×線分。タイル単位の地面（EqualTiles の標高）と同じ面から焼く（hpxbuild.ts） */ hab?: Float32Array | null; jf?: Uint8Array | null; cj?: number; dist?: Float32Array | null; dash?: number[]; dz?: number; fx?: number[]; pz?: PaintZoom; pt?: PtOp; lt?: LineTex }
 /** 焼いた高さ（LineOp.hab）に足してある値＝0 を「焼いていない」の印にするため（−20000 m より低い地面は無い） */
 export const HAB_BIAS = 20000;
+/** 焼いた足元の高さを持つ建物の頂点の「基準点」の列＝[高さ（m＋HAB_BIAS）, 0]（WebGPU の描き手へ渡す形）。基準点（経緯度の差・|値| は小さい）と値の大きさで見分ける（シェーダは x > 1000）。
+ *  焼いていない頂点は元の基準点のまま。base が無ければ anchor をそのまま返す */
+export function bldAnchorBaked(b: BuildingsGeom): Float32Array {
+	const base = b.base; if (!base || base.length * 2 !== b.anchor.length) return b.anchor;
+	const out = new Float32Array(b.anchor);
+	for (let i = 0; i < base.length; i++) if (base[i] > 1) { out[i * 2] = base[i]; out[i * 2 + 1] = 0; }
+	return out;
+}
 export type DrawOp = FillOp | LineOp;
 /** 建物の押し出し（buildings.ts）＝xyz（z＝高さ m）・面の陰影・足元の xy */
-export interface BuildingsGeom { pos: Float32Array; shade: Float32Array; anchor: Float32Array }
+export interface BuildingsGeom { pos: Float32Array; shade: Float32Array; anchor: Float32Array; /** 頂点ごとの焼いた足元の高さ（m＋HAB_BIAS・0＝焼いていない＝描く側が基準点の標高を引く）。タイル単位の地面と同じ面から（hpxbuild.ts）。WebGPU の描き手だけが読む */ base?: Float32Array | null }
 /** geomOf(key) が返すタイルの幾何 */
 export interface TileGeom { ops?: DrawOp[] | null; buildings?: BuildingsGeom | null }
 /** order の 1 件＝タイル鍵と、その ops の原点（経緯度） */
@@ -118,16 +126,17 @@ export function mergeTiles(order: readonly MergeOrderItem[], geomOf: (key: strin
 	let buildings: BuildingsGeom | null = null;
 	if (bN) {
 		const pos = new Float32Array(bN), shade = new Float32Array(bN / 3), anchor = new Float32Array(bN / 3 * 2);
-		let pi = 0, si = 0, ai = 0;
+		let pi = 0, si = 0, ai = 0, base: Float32Array | null = null;   // base＝焼いた足元の高さ（持つタイルが 1 枚でもあれば・持たないタイルの分は 0）
 		for (const { key, origin: to, bld } of order) {
 			if (bld === "no") continue;
 			const g = geomOf(key); if (!g || !g.buildings) continue;
 			const ox = to[0] - origin[0], oy = to[1] - origin[1], bp = g.buildings.pos, ba = g.buildings.anchor;
 			for (let i = 0; i < bp.length; i += 3) { pos[pi++] = bp[i] + ox; pos[pi++] = bp[i + 1] + oy; pos[pi++] = bp[i + 2]; }
 			for (let i = 0; i < ba.length; i += 2) { anchor[ai++] = ba[i] + ox; anchor[ai++] = ba[i + 1] + oy; }
+			if (g.buildings.base && g.buildings.base.length === g.buildings.shade.length) (base ??= new Float32Array(bN / 3)).set(g.buildings.base, si);
 			shade.set(g.buildings.shade, si); si += g.buildings.shade.length;
 		}
-		buildings = { pos, shade, anchor };
+		buildings = base ? { pos, shade, anchor, base } : { pos, shade, anchor };
 	}
 	return { origin, layers, buildings };
 }
@@ -142,7 +151,7 @@ export function opBuffers(ops: readonly DrawOp[], buildings?: BuildingsGeom | nu
 		else { bufs.push(op.P1.buffer, op.P2.buffer, op.col.buffer, op.half.buffer); if (op.off) bufs.push(op.off.buffer); if (op.hab) bufs.push(op.hab.buffer); if (op.jf) bufs.push(op.jf.buffer); if (op.dist) bufs.push(op.dist.buffer); }
 		if (op.pt) { bufs.push(op.pt.rid.buffer, op.pt.cols.buffer); if (op.pt.hw) bufs.push(op.pt.hw.buffer); }
 	}
-	if (buildings) bufs.push(buildings.pos.buffer, buildings.shade.buffer, buildings.anchor.buffer);
+	if (buildings) { bufs.push(buildings.pos.buffer, buildings.shade.buffer, buildings.anchor.buffer); if (buildings.base) bufs.push(buildings.base.buffer); }
 	return bufs;
 }
 

@@ -1145,7 +1145,8 @@ struct BldOut {
 	let rel = deltaToRel(a_pos.xy);
 	let dir = F.originPt + rel;
 	var base = 0.0;   // 基準点の標高で足元を揃える（案A＝描画メッシュ面）。軽い標高（ellP.z）は 1 標本＝if で分ける（select は両方を評価する）
-	if (F.ellP.z > 0.5) { base = elev1(F.origin + a_anchor) * F.elevP.x; } else { base = elevQ(F.origin + a_anchor) * F.elevP.x; }
+	// 焼いた足元の高さ（a_anchor.x＝m＋20000・基準点の経緯度の差は小さい値＝1000 を超えない）が在れば標高テクスチャを引かない＝タイル単位の地面と同じ面
+	if (a_anchor.x > 1000.0) { base = (a_anchor.x - 20000.0) * F.elevP.x; } else if (F.ellP.z > 0.5) { base = elev1(F.origin + a_anchor) * F.elevP.x; } else { base = elevQ(F.origin + a_anchor) * F.elevP.x; }
 	let h = base + a_pos.z;                              // 地形標高 + 建物高さ
 	let relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線
 	o.shade = a_shade;
@@ -2694,5 +2695,5 @@ export const lineXWgsl = (src: string, label: string): string => deriveWgsl(src,
 ], label);
 export const mdBldWgsl = (src: string, label: string): string => deriveWgsl(src, [
 	["@vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_shade: f32, @location(2) a_anchor: vec2f) -> BldOut {\n\tvar o: BldOut;\n",
-	 "@vertex fn vs(@location(0) a_pos0: vec3f, @location(1) a_shade: f32, @location(2) a_anchor0: vec2f, @location(3) a_tile: vec2f) -> BldOut {\n\tvar o: BldOut;\n\tlet a_pos = vec3f(a_tile + a_pos0.xy, a_pos0.z); let a_anchor = a_tile + a_anchor0;   // タイル原点差（小）を先に足す\n"],
+	 "@vertex fn vs(@location(0) a_pos0: vec3f, @location(1) a_shade: f32, @location(2) a_anchor0: vec2f, @location(3) a_tile: vec2f) -> BldOut {\n\tvar o: BldOut;\n\tlet a_pos = vec3f(a_tile + a_pos0.xy, a_pos0.z); let a_anchor = select(a_tile + a_anchor0, a_anchor0, a_anchor0.x > 1000.0);   // タイル原点差（小）を先に足す（焼いた足元の高さの列は足さない）\n"],
 ], label);

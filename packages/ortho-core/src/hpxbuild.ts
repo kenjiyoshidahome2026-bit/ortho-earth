@@ -37,6 +37,19 @@ export async function bakeLineHeights(p: TilePayload, order: number, npix: numbe
 	}
 }
 
+/** 建物の足元（1 棟＝1 つの基準点）へ、番地 (order, npix) の地面の高さを焼く＝buildings.base（頂点ごと・m＋HAB_BIAS）。同じ基準点が続く頂点は 1 度だけ引く */
+export async function bakeBuildingHeights(p: TilePayload, order: number, npix: number, g: HpxGroundBake): Promise<void> {
+	const b = p.buildings; if (!b || !b.shade.length) return;
+	const n = b.shade.length, a = b.anchor, ox = p.origin[0], oy = p.origin[1], run = new Uint32Array(n), lons: number[] = [], lats: number[] = [];
+	for (let i = 0; i < n; i++) { if (i === 0 || a[2 * i] !== a[2 * i - 2] || a[2 * i + 1] !== a[2 * i - 1]) { lons.push(ox + a[2 * i]); lats.push(oy + a[2 * i + 1]); } run[i] = lons.length - 1; }
+	const width = (await g.dem.index()).width;
+	const hs = await g.dem.surfaceHeights(order, npix, lons, lats, hpxGroundError(order, width, g.errorPx, g.minErrorM), { maxOrder: g.maxOrder ?? null });
+	if (!hs) return;
+	const base = new Float32Array(n);
+	for (let i = 0; i < n; i++) { const h = hs[run[i]]; base[i] = Number.isFinite(h) ? h + HAB_BIAS : 0; }
+	b.base = base;
+}
+
 export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, underlays: readonly (readonly string[])[], ground: HpxGroundBake | null = null): HpxTileBuilder {
 	const bstyle: Style = { layers: [], schema: style.schema }, uneeds = underlays.map(l => new Set(l));
 	let top: Promise<number> | null = null;
@@ -57,6 +70,7 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 		if (li0) { for (const op of p.dl.ops) op.li += li0; for (const L of p.labels) L.li += li0; }   // 注記の li も同じ帯へ（層の位置に描く字の判定が塗り・線の li と比べる）
 		if (partial) p.partial = true;
 		if (ground && kind === "e") await bakeLineHeights(p, order, npix, ground).catch(e => console.warn("[equalTiles] line height bake failed", (e as Error)?.message ?? e));   // 焼けなくても線は出す
+		if (ground && p.buildings) await bakeBuildingHeights(p, order, npix, ground).catch(e => console.warn("[equalTiles] building height bake failed", (e as Error)?.message ?? e));   // 建物だけの子（b）も
 		return p;
 	};
 }
