@@ -1444,7 +1444,7 @@ const TILE_MINZOOM: GlobeScope["TILE_MINZOOM"] = BASE_SOURCE.tileMinZoom ?? BASE
 //   基図の粗い下地（base）は塗りだけ残す（陸と海の色＝日本域の焼きに陸の多角形が無いため）。建物は main の枠の押し出しで立ち、注記は基図と同じ受け口（labels）へ。旗が無ければ何も変わらない
 //   opts.equalTiles（EQT・上で読む）＝同じ経路をアプリの申告で点ける。URL の旗より優先
 const HPX_ONLY = !!EQT || /[?&]hpxvt=only(?:&|$)/.test(location.search);
-let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN;   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
+let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN, hpxBldFade: number[] | null = null;   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
 const STARSKY_Z = 5;                       // 星空劇場（星・星座クリック・惑星）の圏＝renderer の worldFade(z<5) と同期
 // 静止時の詳細化＝主層の分割閾を下げる（既定560→この値）。近景ほど画面上のタイルが大きい＝真っ先に
 // 閾を越えて割れる＝チルトで「手前だけズームが上がる」（遠景は小さく閾に届かず据置＝奥のPLATEAUと詳細が拮抗）。
@@ -4143,7 +4143,10 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 				// only＝幾何は基図と同じ scene worker に預け、結合もそこで（md＝タイルごとに GPU に常駐・並びを送るだけ）。main は幾何を持たず、結合もしない
 				...(flowSink ? { sink: { put: scenePut, evict: sceneEvict, merge: (order, origin) => requestMerge("main", order as never, origin, null, "hpx" + ++hpxMergeN) } } : {}),
 				...(flowWork ? { builder: (job, signal) => hpxBuild({ ...job, buildings: HPX_ONLY }, signal) } : {}),
-				onScene: (scene, _i, labels) => {
+				onScene: (scene, i, labels) => {
+					// 建物を出す範囲の縁を円で消す（WebGPU・?bldfade=0 で切る）：流れはタイル単位で建物を外す＝縁がタイルの菱形に出た（2026-12-02）。内側 85% から高さを縮め、範囲の外は描かない
+					const bf = HPX_ONLY && gpuBackend && !/[?&]bldfade=0/.test(location.search) && i.bldRange > 0 ? [i.bldRange * 0.85, i.bldRange] : null;
+					if (String(bf) !== String(hpxBldFade)) { hpxBldFade = bf; renderer.set("view", { bldFade: bf }); }
 					if (scene || !flowSink) wPost({ type: "set", cmd: "scene", data: scene ?? { origin: [cam.center[0], cam.center[1]], layers: [], buildings: null }, prop: HPX_ONLY ? "main" : "user" }, scene ? f.hpxSceneBuffers(scene) : []);   // only＝基図の主層の枠（建物の押し出しはこの枠だけが描かれる）
 					if (HPX_ONLY) { hpxLabels = labels; sendHpxLabels(); }
 					requestDraw();

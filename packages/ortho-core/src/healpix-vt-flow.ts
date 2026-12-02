@@ -83,7 +83,7 @@ export interface HpxVtSink {
 }
 /** 下敷き：layers を maxOrder の段までしか持たない（陸 earth＝9・緑 landuse＝10）。複数を並べてよい（最大 8） */
 export interface HpxUnderlay { layers: string[]; maxOrder: number }
-export interface HpxVtFlowInfo { shown: number; wanted: number; pending: number; orders: number[] }
+export interface HpxVtFlowInfo { shown: number; wanted: number; pending: number; orders: number[]; /** 建物を出す範囲（結合の原点から の角距離・度）。bldRange が無い・効いていない時は 0。描き手はこの円で建物を消せる（タイルの菱形の縁を隠す） */ bldRange: number }
 export interface HpxVtFlow {
 	/** 視点が変わったら呼ぶ（間引きは呼び手） */
 	update(cam: CameraPose, W: number, H: number): void;
@@ -138,6 +138,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		else failedLoad(store, id, t, tag);
 	}
 	let far: (t: HpxTile) => boolean = () => false;        // 建物を出す範囲（bldRange）の外か
+	let rangeDeg = 0;                                       // その範囲（度・0＝限らない）
 	let extra: HpxTile[] = [];                              // 取り足す建物だけの子（最も細かい段）
 	const inflight = new Map<number, AbortController>();
 	let bshown: HpxTile[] = [];
@@ -193,11 +194,12 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: capOrder(cam.zoom), sticky, splitOut: split })
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));   // 束の無い面は取りに行かない
 			sticky = split;
-			far = () => false;
+			far = () => false; rangeDeg = 0;
 			if (bldRange < Infinity && want.some(t => t.order === index!.maxOrder) && index.maxOrder > index.minOrder) {
 				// 物差し＝画面の右端の中点が落ちる地面までの距離（傾けても縮まない向き）× 対角/幅
 				const st = cameraState(cam, W, H), e = unproject(st, W, H / 2), r0 = e ? arcDeg(center, e) : Infinity, range = bldRange * r0 * Math.hypot(W, H) / W;
 				if (range < Infinity) {
+					rangeDeg = range;
 					far = t => arcDeg(center, nestToLonLat(t.order, t.npix) as number[]) - 41.5 / 2 ** t.order > range;   // タイルの中心までの角距離 − 半分の対角（1 辺 ≈ 58.6°/2^order）
 					// 最も細かい段のうち、選ばれた兄弟が全部遠い親は、親 1 枚に置き換える（重なりは作らない＝近い子が 1 枚でもあれば子のまま）
 					const top = index.maxOrder, near = new Set<number>();
@@ -289,7 +291,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		if (!mergeT) mergeT = setTimeout(() => { mergeT = 0; if (!dead) merge(); }, mergeWait);
 	}
 
-	const info = (): HpxVtFlowInfo => ({ shown: shown.length, wanted: want.length, pending: want.filter(t => !ready(t)).length, orders: [...new Set(shown.map(t => t.order))].sort((a, b) => a - b) });
+	const info = (): HpxVtFlowInfo => ({ shown: shown.length, wanted: want.length, pending: want.filter(t => !ready(t)).length, orders: [...new Set(shown.map(t => t.order))].sort((a, b) => a - b), bldRange: rangeDeg });
 
 	function merge(): void {
 		const top = shown.map(t => cache.get(hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p);

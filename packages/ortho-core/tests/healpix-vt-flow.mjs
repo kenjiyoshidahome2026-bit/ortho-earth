@@ -339,9 +339,12 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	const merges = [];
 	const sink = { put() {}, evict() {}, merge: order => merges.push(order) };
 	const builder = async job => ({ origin: [139, 35], labels: [], bytes: 1000, hasB: job.order === 12 });
-	const run = async r => { merges.length = 0; const flow = createHpxVtFlow({ source: src, buildings: true, concurrency: 1e6, mergeWait: 5, bldRange: r, sink, builder, style: { layers: [], schema: { buildings: { layer: "buildings" } } }, onScene: () => {} }); const cam = { center: TOKYO, zoom: 15.5, pitch: 55 * Math.PI / 180, bearing: 0 }; flow.update(cam, 1440, 900); await sleep(5); flow.update(cam, 1440, 900); await sleep(60); const o = merges.at(-1); flow.destroy(); return { top: o.filter(x => /\/e/.test(x.key) && !x.bld).length, no: o.filter(x => x.bld === "no").length, only: o.filter(x => x.bld === "only").length }; };
+	let rng = -1;
+	const run = async r => { merges.length = 0; const flow = createHpxVtFlow({ source: src, buildings: true, concurrency: 1e6, mergeWait: 5, bldRange: r, sink, builder, style: { layers: [], schema: { buildings: { layer: "buildings" } } }, onScene: (_s, i) => { rng = i.bldRange; } }); const cam = { center: TOKYO, zoom: 15.5, pitch: 55 * Math.PI / 180, bearing: 0 }; flow.update(cam, 1440, 900); await sleep(5); flow.update(cam, 1440, 900); await sleep(60); const o = merges.at(-1); flow.destroy(); return { rng, top: o.filter(x => /\/e/.test(x.key) && !x.bld).length, no: o.filter(x => x.bld === "no").length, only: o.filter(x => x.bld === "only").length }; };
 	const a = await run(Infinity), b = await run(1.0);
 	ok(a.no === 0 && b.no > 0 && b.only <= a.only, `建物を描くタイル：限らない＝外す 0 枚・1.0＝${b.no} 枚を外す（取り足し ${a.only} → ${b.only}）`);
+	// 描き手へ渡す範囲（度）：限らない＝0・1.0＝正（東京の 55° z15.5 の画面＝数 km＝0.01〜0.2°）
+	ok(a.rng === 0 && b.rng > 0.01 && b.rng < 0.2, `info.bldRange：限らない＝0・1.0＝${b.rng?.toFixed?.(4)}°`);
 }
 // ── 取得の失敗：空のまま固めない。少し後に取り直して、穴を埋める（2026-11-30 配信が止まった間に開いた頁の穴）──
 {
