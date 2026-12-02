@@ -426,7 +426,7 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 			const camCX = Math.floor(cam.center[0]), camCY = Math.floor(cam.center[1]);
 			const fx = Math.sin(cam.bearing || 0), fy = Math.cos(cam.bearing || 0);
 			const cells = 8, half = cells - 1 >> 1;
-			return { range: 1, originCX: camCX - half + Math.round(fx * 2), originCY: camCY - half + Math.round(fy * 2), cellsX: cells, cellsY: cells, cellRes: 400 };
+			return { range: 1, originCX: camCX - half + Math.round(fx * 2), originCY: Math.max(-90, Math.min(90 - cells, camCY - half + Math.round(fy * 2))), cellsX: cells, cellsY: cells, cellRes: 400 };   // 緯度は極で止める（極の先のセルは無い＝格子が極を越えて折り返す・2026-12-03）
 		}
 		if (range === 90) {
 			// 全球〜大陸ビュー（z<6.5）は窓を固定＝世界8セル（4×2）常駐。窓をカメラに追従させると

@@ -477,6 +477,27 @@ function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, si
 			if (llBuf.length < flat.length) llBuf = new Float64Array(flat.length);
 			for (let i = 0; i < flat.length; i += 2) llInto(flat[i], flat[i + 1], extent, llBuf, i);
 			if (poleAt && flat.length > flat1.length) { const i = flat.length - 2; llBuf[i] = ((x + 0.5) / nTiles) * 360 - 180 - ox; llBuf[i + 1] = 90 * poleAt - oy; }   // 極の頂点（最後の 1 個）＝経緯度を直に
+			// 極の頂点（HEALPix の極の隅のタイルだけ）：極は 1 点でも経緯度の平面では線＝頂点の経度が 1 つだと、極に触れる三角形が斜めになり、緯度 ±90° の辺との間が焼かれない
+			// （地面の絵は経緯度の平面で焼く＝極点に渦巻き形の塗りの抜け・2026-12-03 実機「南極点のハート」）。極に触れる三角形ごとに極の頂点を写し、経度を残りの頂点の平均にする（hpxdem の patch と同じ）
+			if (proj) {
+				const nV = flat.length >> 1, isPole = (v: number): boolean => Math.abs(llBuf[2 * v + 1] + oy) > 90 - 1e-7;
+				let any = false;
+				for (let v = 0; v < nV; v++) if (isPole(v)) { any = true; break; }
+				if (any) {
+					const add: number[] = [], tr = Array.from(tris);
+					for (let t = 0; t + 2 < tr.length; t += 3) for (let k = 0; k < 3; k++) {
+						const v = tris[t + k];
+						if (!isPole(v)) continue;
+						const va = tris[t + (k + 1) % 3], vb = tris[t + (k + 2) % 3], pa = isPole(va), pb = isPole(vb);
+						if (pa && pb) continue;
+						tr[t + k] = nV + add.length / 2;
+						add.push(pa ? llBuf[2 * vb] : pb ? llBuf[2 * va] : (llBuf[2 * va] + llBuf[2 * vb]) / 2, llBuf[2 * v + 1]);
+					}
+					const ll = new Float32Array(flat.length + add.length); ll.set(llBuf.subarray(0, flat.length)); ll.set(add, flat.length);
+					parts.push({ ll, tris: tr });
+					continue;
+				}
+			}
 			parts.push({ ll: Float32Array.from(llBuf.subarray(0, flat.length)), tris });
 		}
 		fillCache.set(geom, parts);
