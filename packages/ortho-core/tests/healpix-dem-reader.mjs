@@ -173,4 +173,19 @@ for (const bad of [null, {}, { format: "webp", minOrder: 0, maxOrder: 1, width: 
 	let t = false; try { checkHpxDemIndex(bad); } catch { t = true; }
 	ok(t, `壊れた目録は投げる：${JSON.stringify(bad)?.slice(0, 60)}`);
 }
+// ⑨ 見渡し用の段（Norder 0・1）を足した束：目録の rootOrder の段までは予測なし＝高さそのもの。差を足すのは起点より細かい段だけ（2026-12-02・起点を見ずに標高が 2〜3 倍になっていた）
+{
+	const ROOT = 2, st = new Map(), rc = new Map();
+	for (let k = 0; k <= TOP; k++) for (const [n, h] of src[k]) {
+		const pred = k <= ROOT ? null : hpxUpsampleQuadrant(rc.get(key(k - 1, n >> 2)), n & 3, W, 1);
+		const e = encodeHpxDemDiff(h, pred, W, 0, 1); if (!e) continue;
+		st.set(key(k, n), new Uint8Array(zlib.deflateRawSync(e.bytes))); rc.set(key(k, n), e.recon);
+	}
+	const ix = checkHpxDemIndex({ format: "hpxd", minOrder: 0, maxOrder: TOP, rootOrder: ROOT, width: W, attribution: "test", faces: Array.from({ length: 12 }, (_, i) => ({ face: i, file: `face${i}.pmtiles`, bytes: 1 })) });
+	ok(ix.rootOrder === ROOT && index(1).rootOrder === 0, "目録の rootOrder（無ければ minOrder）");
+	const rd = createHpxDem({ index: ix, fetchRaw: async (k, n) => st.get(key(k, n)) ?? null, sliceMs: 0 });
+	let good = true;
+	for (const k of [0, 1, 2, 3]) { const n = lonLatToNest(138.7, 35.3, k), t = await rd.tile(k, n); if (!(t && same(t.h, src[k].get(n)))) { good = false; console.error("段", k); } }
+	ok(good, "rootOrder 2 の束：段 0〜3 とも元の値そのもの（見渡しの段に差を足さない）");
+}
 process.exit(fails ? 1 : 0);
