@@ -183,6 +183,9 @@ for (const bad of [null, {}, { format: "webp", minOrder: 0, maxOrder: 1, width: 
 	}
 	const ix = checkHpxDemIndex({ format: "hpxd", minOrder: 0, maxOrder: TOP, rootOrder: ROOT, width: W, attribution: "test", faces: Array.from({ length: 12 }, (_, i) => ({ face: i, file: `face${i}.pmtiles`, bytes: 1 })) });
 	ok(ix.rootOrder === ROOT && index(1).rootOrder === 0, "目録の rootOrder（無ければ minOrder）");
+	const rreads = [], rd0 = createHpxDem({ index: ix, fetchRaw: async (k, n) => { rreads.push(k); return st.get(key(k, n)) ?? null; }, sliceMs: 0 });
+	const t2r = await rd0.tile(ROOT, lonLatToNest(138.7, 35.3, ROOT)), t3r = await rd0.tile(TOP, lonLatToNest(138.7, 35.3, TOP));
+	ok(t2r && t3r && same(t3r.h, src[TOP].get(lonLatToNest(138.7, 35.3, TOP))) && !rreads.some(k => k < ROOT), `穴の無い起点のタイルは見渡しの段（Norder 0・1）を取らない（取った段 ${rreads.join(",")}）`);
 	const rd = createHpxDem({ index: ix, fetchRaw: async (k, n) => st.get(key(k, n)) ?? null, sliceMs: 0 });
 	let good = true;
 	for (const k of [0, 1, 2, 3]) { const n = lonLatToNest(138.7, 35.3, k), t = await rd.tile(k, n); if (!(t && same(t.h, src[k].get(n)))) { good = false; console.error("段", k); } }

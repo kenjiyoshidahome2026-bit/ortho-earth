@@ -149,11 +149,27 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			const { index, raw } = await load();
 			W ||= index.width; topOrder = index.maxOrder;
 			if (order < index.minOrder) return null;
+			// 起点（rootOrder）以下の段は予測なし＝親が要るのは、穴を埋める時と、束に無いタイルを引き伸ばす時だけ。先に自分を取り、要る時だけ親を取る
+			// （2026-12-02・実機：z6 の 1 枚で見渡し用の Norder 0・1〈1 枚 350〜380 KB〉を差の親として毎回取っていた＝引く時 8 MB）
+			const root = index.rootOrder ?? index.minOrder;
+			if (order > index.minOrder && order <= root && order <= index.maxOrder) {
+				const own = await raw(order, npix, signal); fetched++;
+				if (own) {
+					bytesIn += own.length;
+					const b0 = await inflateRaw(own);
+					if (hpxDemDiffWidth(b0) !== W) throw new Error(`hpx-dem: Norder${order}/Npix${npix} is ${hpxDemDiffWidth(b0)} px wide (${W} expected)`);
+					const r0 = decodeHpxDemDiff(b0, null);
+					let holes = false; for (let i = 0; i < r0.length; i++) if (r0[i] !== r0[i]) { holes = true; break; }
+					const par = holes ? await entry(order - 1, hpxParent(npix), signal).catch(() => null) : null;
+					return { order, npix, stored: true, raw: r0, full: undefined, parent: par, size: r0.byteLength + 64 };
+				}
+				missing++;
+			}
 			const parent = order > index.minOrder ? await entry(order - 1, hpxParent(npix), signal) : null;
 			if (order > index.minOrder && !parent) return null;
 			// 親が束に無い（引き伸ばし）＝その下に子は無い（符号化は親を書かずに子を書かない）＝索引も引かない。段が束の範囲より細かい時も同じ
 			let bytes: Uint8Array | null = null;
-			if (order <= index.maxOrder && (!parent || parent.stored)) { bytes = await raw(order, npix, signal); fetched++; }
+			if (order <= index.maxOrder && (!parent || parent.stored) && !(order > index.minOrder && order <= root)) { bytes = await raw(order, npix, signal); fetched++; }
 			if (!bytes) {
 				missing++;
 				return parent ? { order, npix, stored: false, raw: null, full: undefined, parent, size: 64 } : null;

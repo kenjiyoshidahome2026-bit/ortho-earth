@@ -69,8 +69,9 @@ export function reliefTile(h: Float32Array, n: number, R: ReliefRamp) {
 
 // port プロバイダ。dem＝raster-dem の spec（tiles 済み）・color＝color-relief-color の式・fetchFn＝取得（requester）・tiles＝共有の DEM の在庫（createDemTiles・無ければ自前）。戻り＝{ port（render worker へ transfer）, stats, close }
 // 色を変える時は呼び手が作り直す（setPaintProperty → 層を載せ直す＝hillshade と同じ）
-export function createColorReliefProvider({ dem, color, fetchFn = (u, init) => fetch(u, init), name = "color-relief", attribution = null, tiles = null, gs = undefined }: {
+export function createColorReliefProvider({ dem, color, fetchFn = (u, init) => fetch(u, init), name = "color-relief", attribution = null, tiles = null, gs = undefined, settleMs = 0 }: {
 	dem: DemSpecInput | null | undefined; color: unknown; fetchFn?: DemFetch; name?: string; attribution?: string | null; tiles?: DemTiles | null; gs?: GlobalState;
+	/** 頼みを受けてからこの ms 待ち、まだ中断されていなければ材料を取る（hillshade と同じ） */ settleMs?: number;
 }): { port: MessagePort; stats: ReliefStats; close(): void } {
 	const store = tiles ?? createDemTiles(dem, { fetchFn }), spec = store.spec, R = reliefRamp(color, gs);
 	const ch = new MessageChannel(), port = ch.port1;
@@ -82,6 +83,7 @@ export function createColorReliefProvider({ dem, color, fetchFn = (u, init) => f
 		if (abort) { acs.delete(id); return; }
 		acs.set(id, true); stats.req++; stats.last = `${z}/${x}/${y}`;
 		try {
+			if (settleMs > 0) { await new Promise(r => setTimeout(r, settleMs)); if (!acs.has(id)) return; }   // 通り過ぎた（中断された）タイルの材料は取らない
 			const t = await store.tile(z, x, y);
 			if (!acs.has(id)) return;   // 中断された
 			if (!t) { stats.empty++; port.postMessage({ id, bitmap: null }); return; }

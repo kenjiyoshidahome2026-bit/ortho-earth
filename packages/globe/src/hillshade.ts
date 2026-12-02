@@ -151,8 +151,9 @@ const tileLat = (y: number, z: number) => { const t = PI - 2 * PI * y / (1 << z)
 
 // port プロバイダ。dem＝raster-dem の spec（tiles 済み）・paint＝評価済み・fetchFn＝取得（requester）・tiles＝共有の DEM の在庫（createDemTiles・無ければ自前）。戻り＝{ port（render worker へ transfer）, setPaint, close }
 // gpu＝false で常に CPU（shadeTile）＝切り分け・検定用（既定 true＝WebGL2 があれば GPU 版・無ければ CPU）
-export function createHillshadeProvider({ dem, paint = {}, fetchFn = (u, init) => fetch(u, init), name = "hillshade", attribution = null, warn = null, tiles = null, gpu = true }: {
+export function createHillshadeProvider({ dem, paint = {}, fetchFn = (u, init) => fetch(u, init), name = "hillshade", attribution = null, warn = null, tiles = null, gpu = true, settleMs = 0 }: {
 	dem: DemSpecInput | null | undefined; paint?: Record<string, unknown>; fetchFn?: DemFetch; name?: string; attribution?: string | null; warn?: ((msg: string) => void) | null; tiles?: DemTiles | null; gpu?: boolean;
+	/** 頼みを受けてからこの ms 待ち、まだ中断されていなければ材料を取る＝寄せ引きの途中で通り過ぎるタイルの材料を取らない（EqualTiles の標高・2026-12-02） */ settleMs?: number;
 }): { port: MessagePort; stats: HillshadeStats; setPaint(pt: Record<string, unknown>): void; close(): void } {
 	const store = tiles ?? createDemTiles(dem, { fetchFn }), spec = store.spec, nDecl = spec.tileSize;   // 勾配は画像の実寸で取る（MapLibre は DEM の画素そのまま＝tileSize に縮めない。縮めると勾配が実寸比で増え陰影が強すぎる＝3 巡目の轍）
 	// 知らない hillshade-method は standard で描く（hillshadeParams）＝黙って替えずに知らせる（旧 warn の意図・5 つ全部を描くようになって呼び口だけ残っていた）
@@ -169,6 +170,7 @@ export function createHillshadeProvider({ dem, paint = {}, fetchFn = (u, init) =
 		if (abort) { acs.delete(id); return; }
 		acs.set(id, true); stats.req++; stats.last = `${z}/${x}/${y}`; (stats.zs ??= {})[z] = (stats.zs[z] || 0) + 1;
 		try {
+			if (settleMs > 0) { await new Promise(r => setTimeout(r, settleMs)); if (!acs.has(id)) return; }   // 通り過ぎた（中断された）タイルの材料は取らない
 			const [t, tN, tS, tE, tW] = await Promise.all([tile(z, x, y), tile(z, x, y - 1), tile(z, x, y + 1), tile(z, x + 1, y), tile(z, x - 1, y)]);
 			if (!acs.has(id)) return;   // 中断された
 			if (!t) { stats.empty++; port.postMessage({ id, bitmap: null }); return; }

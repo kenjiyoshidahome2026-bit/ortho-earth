@@ -73,7 +73,9 @@ if (card) {
 		const shade = +(Q.get("shade") ?? SHADE), hypsoQ = Q.get("hypso"), hypso = hypsoQ != null && hypsoQ !== "" && Number.isFinite(+hypsoQ) ? Math.min(1, +hypsoQ) : HYPSO;
 		// 段彩と陰影は同じ標高の源（relief-dem）を共有する＝標高のタイルは 1 回だけ取る。段彩が下・陰影が上
 		if (shade > 0 || hypso > 0) void Promise.resolve().then(() => {
-			map.addSource("relief-dem", terrain.source);
+			// EqualTiles の標高は配信の下限 z5＝画像タイル層が先に取る粗い祖先（3 段上）を z5 で止める（2026-12-03・実機：z15→z6 に引くと、祖先の z3〜4 の材料が
+			// 見渡しの Norder 1〜3〈1 枚 170〜350 KB〉を約 16 MB 取っていた）。段彩は z5.5・陰影は z6.5 から＝z5 より粗いタイルは描かない
+			map.addSource("relief-dem", terrain.source.type === "equaltiles-dem" ? { ...terrain.source, minzoom: Math.floor(OSM_MINZOOM) } : terrain.source);
 			if (hypso > 0) map.addLayer({ id: "relief-hypso", type: "color-relief", source: "relief-dem", minzoom: OSM_MINZOOM, maxzoom: HYPSO_MAXZOOM, paint: { "color-relief-color": HYPSO_COLOR, "color-relief-opacity": hypso } });
 			if (shade > 0) map.addLayer({ id: "relief-shade", type: "hillshade", source: "relief-dem", minzoom: OSM_MINZOOM + 1,
 				paint: { "hillshade-exaggeration": Math.min(1, shade), "hillshade-shadow-color": SHADE_COLORS.shadow, "hillshade-highlight-color": SHADE_COLORS.highlight, "hillshade-accent-color": SHADE_COLORS.accent } });
