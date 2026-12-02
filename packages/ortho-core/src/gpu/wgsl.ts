@@ -161,7 +161,11 @@ fn gndMix0(col: vec3f, uv0: vec2f, uv1: vec2f, uv2: vec2f, uv3: vec2f, fx: f32) 
 }
 // 窓 w＝[W, S, spanLon, spanLat]。戻り＝(畳んだ uv, 1 周以上の窓なら 1)
 fn gndFold(uv: vec2f, w: vec4f) -> vec3f {
-	if (w.z < 359.6) { return vec3f(uv, 0.0); }
+	if (w.z < 359.6) {   // 1 周に満たない窓：格子の経度が窓と 1 周ずれている時（経度 ±180° を跨ぐ地形の格子）は 1 周ぶん寄せる
+		let t = 360.0 / w.z; var u = uv.x;
+		if (u < 0.0 && u + t <= 1.0) { u += t; } else if (u > 1.0 && u - t >= 0.0) { u -= t; }
+		return vec3f(u, uv.y, 0.0);
+	}
 	var lon = w.x + uv.x * w.z;
 	if (lon < -180.0) { lon += 360.0; } else if (lon > 180.0) { lon -= 360.0; }
 	return vec3f((lon - w.x) / w.z, uv.y, 1.0);
