@@ -58,7 +58,7 @@ ok(await dem.finestOrder(-60, -10) === TOP - 1, "finestOrder＝束に在る最�
 // ③ 穴
 const th = await dem.tile(TOP, P_HOLE), ph = await dem.tile(TOP - 1, P_HOLE >> 2);
 ok(th.stored && noNaN(th.h), "無い画素（NaN）は埋まって返る");
-{ const up = hpxUpsampleQuadrant(ph.h, P_HOLE & 3, W, 64); ok(th.h[0] === up[0] && th.h[5 * W + 5] === up[5 * W + 5] && th.h[10 * W + 10] === src[TOP].get(P_HOLE)[10 * W + 10], "埋めた値＝親の引き伸ばし・在る画素は元のまま"); }
+{ const up = hpxUpsampleQuadrant(ph.h, P_HOLE & 3, W, 64); ok(th.h[0] === Math.min(0, up[0]) && th.h[5 * W + 5] === up[5 * W + 5] && th.h[10 * W + 10] === src[TOP].get(P_HOLE)[10 * W + 10], "埋めた値＝親の引き伸ばし（親も穴の画素＝海は 0 m より上にしない）・在る画素は元のまま"); }
 // ④ 細かい段（版 2）
 const tf = await dem.tile(FINE, P_FINE * 4 + 1);
 ok(tf.stored && same(tf.h, src[FINE].get(P_FINE * 4 + 1)), "段 4（0.25 m 刻み・版 2）＝元の値そのもの");
@@ -187,5 +187,21 @@ for (const bad of [null, {}, { format: "webp", minOrder: 0, maxOrder: 1, width: 
 	let good = true;
 	for (const k of [0, 1, 2, 3]) { const n = lonLatToNest(138.7, 35.3, k), t = await rd.tile(k, n); if (!(t && same(t.h, src[k].get(n)))) { good = false; console.error("段", k); } }
 	ok(good, "rootOrder 2 の束：段 0〜3 とも元の値そのもの（見渡しの段に差を足さない）");
+}
+// ⑩ 海の穴：親も値を持たない穴は 0 m より上にしない（名古屋港・2026-12-02）。親が値を持つ穴（湖の面）は親の値のまま
+{
+	const st = new Map(), rc = new Map(), n0 = lonLatToNest(136.8, 35.1, 0), n1 = n0 * 4 + 1, n2 = n1 * 4;
+	const hole = h => { for (let r = 0; r < 8; r++) for (let x = 0; x < 8; x++) h[r * W + x] = NaN; return h; };
+	const lv = { 0: new Map([[n0, new Float32Array(W * W).fill(50)]]), 1: new Map([[n1, hole(new Float32Array(W * W).fill(50))]]), 2: new Map([[n2, hole(new Float32Array(W * W).fill(50))]]) };
+	for (let k = 0; k <= 2; k++) for (const [n, h] of lv[k]) {
+		const pred = k === 0 ? null : hpxUpsampleQuadrant(rc.get(key(k - 1, n >> 2)), n & 3, W, 1);
+		const e = encodeHpxDemDiff(h, pred, W, 0, 1); if (!e) continue;
+		st.set(key(k, n), new Uint8Array(zlib.deflateRawSync(e.bytes))); rc.set(key(k, n), e.recon);
+	}
+	const ix = checkHpxDemIndex({ format: "hpxd", minOrder: 0, maxOrder: 2, width: W, attribution: "test", faces: Array.from({ length: 12 }, (_, i) => ({ face: i, file: `face${i}.pmtiles`, bytes: 1 })) });
+	const rd = createHpxDem({ index: ix, fetchRaw: async (k, n) => st.get(key(k, n)) ?? null, sliceMs: 0 });
+	const t1 = await rd.tile(1, n1), t2 = await rd.tile(2, n2);
+	ok(t1 && t1.h[0] === 50 && t1.h[W * W - 1] === 50, "親が値を持つ穴は親の値（湖の面など）");
+	ok(t2 && t2.h[0] === 0 && t2.h[3 * W + 3] === 0 && t2.h[W * W - 1] === 50, `親も値を持たない穴は 0 m（海）＝${t2?.h[0]}`);
 }
 process.exit(fails ? 1 : 0);
