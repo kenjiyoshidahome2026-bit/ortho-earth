@@ -191,11 +191,19 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 				}
 				missing++;
 			}
+			// 自分の分は親を待たずに取り始める（2026-12-03・実機：親が届いてから子を頼んでいて、起点から 1 段ごとに 1 往復＋受信＝約 0.9 秒ずつ順に待っていた）。
+			// 復号は親の値が要る＝待つのは復号だけ。親が束に無ければ子も無い（符号化は親を書かずに子を書かない）＝索引に無いだけで、本体の要求は出ない
+			const mayOwn = order <= index.maxOrder && !(order > index.minOrder && order <= root);
+			const known = order > index.minOrder ? done.get(hpxId(order - 1, hpxParent(npix))) : undefined;   // 親が無いと分かっている＝子は索引も引かない
+			const early = mayOwn && order > index.minOrder && (known === undefined || known?.stored) ? raw(order, npix, signal).then(b => ({ b, e: null as unknown }), (e: unknown) => ({ b: null, e: e ?? new Error("hpx-dem: fetch failed") })) : null;
 			const parent = order > index.minOrder ? await entry(order - 1, hpxParent(npix), signal) : null;
 			if (order > index.minOrder && !parent) return null;
-			// 親が束に無い（引き伸ばし）＝その下に子は無い（符号化は親を書かずに子を書かない）＝索引も引かない。段が束の範囲より細かい時も同じ
+			// 親が束に無い（引き伸ばし）＝その下に子は無い。段が束の範囲より細かい時も同じ
 			let bytes: Uint8Array | null = null;
-			if (order <= index.maxOrder && (!parent || parent.stored) && !(order > index.minOrder && order <= root)) { bytes = await raw(order, npix, signal); fetched++; }
+			if (mayOwn && (!parent || parent.stored)) {
+				if (early) { const r = await early; if (r.e) throw r.e; bytes = r.b; } else bytes = await raw(order, npix, signal);
+				fetched++;
+			}
 			if (!bytes) {
 				missing++;
 				return parent ? { order, npix, stored: false, raw: null, full: undefined, parent, size: 64 } : null;
