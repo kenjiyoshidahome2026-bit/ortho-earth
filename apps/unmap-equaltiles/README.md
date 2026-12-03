@@ -16,7 +16,7 @@ URL parameters:
 - `?demtiles=<url>` points at another EqualTiles elevation directory. `?gel=1` goes back to GEL (`?gel=<url>` for another GEL archive).
 - `?hypso=<0..1>` sets the opacity of the hypsometric tint drawn from EqualTiles elevation (`0` turns it off). The tint is shown up to z12 only, because it is drawn above roads and buildings.
 - `?hpxworld=0` draws the zoomed-out globe with the engine's standard earth colours instead of the EqualTiles hypsometric picture.
-- `?shade=<0..1>`, `?dpr=<n>`, `?status=0`, `?gl2=1`, `?debug=1` work as in unmap.
+- `?shade=<0..1>`, `?dpr=<n>`, `?status=0`, `?gl2=1`, `?debug=1`, `?online=0` work as in unmap.
 
 How it draws:
 
@@ -25,7 +25,14 @@ How it draws:
 - The sea is the background colour; EqualTiles has no sea polygons. Land is the `earth` layer. Tiles finer than Norder 9 carry no `earth`, so the land of their Norder 9 ancestor is drawn beneath them (`underlay` in `@ortho-earth/core/healpix-vt-flow`).
 - Buildings stand up when the view is tilted (one height, the tiles carry none). Names along roads, railways and rivers come from the tiles. There is no place-name layer in the tiles; country and city names at low zoom come from the engine (`worldContent`).
 
-Not here yet (unmap's M2–M5): saving areas to the device, place search, and the offline app pack. They need an extractor that cuts EqualTiles by HEALPix cell instead of Mercator z8 boxes.
+Equal Earth and saving cells (2026-12-04):
+
+- **Equal Earth**: the same component and basemap as `/globe-map` (`map.gadget.equal`): the button opens the flat map from the globe frame and folds back to the same view; the right-click menu has "Equal Earth centered here".
+- **Saving cells to the device** (unmap's M2–M3 on EqualTiles): the Data card's "Save area around me" / "Choose cells on map" opens Equal Earth with the Norder 6 HEALPix cells drawn on it (about 100 km across, equal area). Tap a cell to add or remove it (up to 100); 1 / 3×3 / 5×5 place a block around the centre; cells already saved are green. The sheet estimates the exact size from the archives' directories (map detail up to Norder 12, terrain up to the elevation archive's finest order) and lowers the map detail when one save would pass 1.5 GB.
+- Saving cuts only the chosen cells' ancestors and descendants out of each face archive (`hpxCellRanges` in `@ortho-earth/core/pmtiles-extract` — a cell's descendants are one contiguous Hilbert range per order) for the map, green & places and elevation archives, and writes them to OPFS under `unmap-eqt/<osm|plus|dem>/face{f}-<id>.pmtiles`, with a copy of each `index.json` and, on the first save, a world overview (map Norder 4–5, elevation up to Norder 3 for all 12 faces). The save runs in a worker, survives closing the tab (Data card → Resume), and the saved areas are listed in `unmap-eqt/areas.json` (Show on map draws the cell outlines; Delete removes the files).
+- Reading: the page adds the saved files to each archive URL as `#hpxlocal=…` (`@ortho-earth/core/hpx-local`). Every reader of EqualTiles (map tiles, terrain, hillshade, the zoomed-out hypsometric picture) then reads, per face, the device's cuts first and the online archive last, and falls back to the saved `index.json` when the network is down — so saved cells draw without a connection. `?online=0` reads only the device.
+
+Not here yet (unmap's M4–M5): place search, the offline app pack, and the check for newer archives.
 
 ```
 npm run dev -w unmap-equaltiles     # http://localhost:5231/unmap-equaltiles/

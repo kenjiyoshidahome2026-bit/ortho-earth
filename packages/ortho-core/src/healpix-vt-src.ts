@@ -4,6 +4,7 @@
 // ここは「番地 → タイルの中身」まで。どのタイルを描くか・頂点を地球のどこへ置くか（hpxTilePointLonLat）は使う側。
 import { cellOf, hpxParent } from "./healpix.ts";
 import { fetchPMTilesAt, pmtilesParallelRanges } from "./pmtiles-src.ts";
+import { hpxFaceUrl, readHpxIndex, splitHpxLocal } from "./hpx-local.ts";
 import { decodeTile, loadTileFormat } from "./decode.ts";
 import type { TileData } from "./tileformat.ts";
 
@@ -36,25 +37,26 @@ export function checkHpxVtIndex(j: unknown): HpxVtIndex {
 /** baseUrl＝目録と束の置き場を直に指す（末尾の / は有っても無くてもよい。例：別のバケットの道・Hugging Face の resolve/main）。渡せば apiUrl・dir は見ない */
 export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn = (u: string, init?: RequestInit) => fetch(u, init) }: { apiUrl?: string; dir?: string; baseUrl?: string; fetchFn?: (url: string, init?: RequestInit) => Promise<Response> }): HpxVtSource {
 	if (!baseUrl && !apiUrl) throw new Error("hpx-vt: apiUrl or baseUrl is required");
-	const base = baseUrl ? baseUrl.replace(/\/?$/, "/") : `${apiUrl!.replace(/\/$/, "")}/bucket/${dir}/`;
+	// 置き場の # に端末の切り出しの印（hpx-local.ts）があれば、面ごとに端末の物を先に読む
+	const { base, local } = splitHpxLocal(baseUrl ?? `${apiUrl!.replace(/\/$/, "")}/bucket/${dir}/`);
 	let idx: Promise<{ index: HpxVtIndex; files: Map<number, string> }> | null = null;
 	const ready = (index: HpxVtIndex) => {
 		// 版の印を URL に付ける（?v=）＝Worker が Range を区間ごとにエッジへ載せる条件（版なしは載せない＝書き換えの後に古い区間と混ざるため）。焼いた時刻＋束の大きさ
 		const ver = (f: { bytes: number }) => encodeURIComponent(`${index.made ?? ""}-${f.bytes ?? 0}`);
-		const files = new Map(index.faces.map(f => [f.face, `pmtiles://${base}${f.file}?v=${ver(f)}`]));
-		for (const u of files.values()) pmtilesParallelRanges(u);   // Range を同時に引く（Chrome が同じ URL の Range を 1 本ずつにする件・pmtiles-src.ts）
+		const files = new Map<number, string>();
+		for (const f of index.faces) {
+			const net = `pmtiles://${base}${f.file}?v=${ver(f)}`, u = hpxFaceUrl(net, f.face, local);
+			pmtilesParallelRanges(net);
+			if (u) files.set(f.face, u);
+		}   // Range を同時に引く（Chrome が同じ URL の Range を 1 本ずつにする件・pmtiles-src.ts）
 		return { index, files };
 	};
 	const load = () => idx ??= (async () => {
 		// 目録は 5 分ごとに変わる印（?t=）を付けて取る（2026-12-02）：束を上げ直した後も、エッジ（約 1 時間）とブラウザー（max-age 4 時間）に古い目録が残った。
 		//   古い目録の made／bytes で ?v= を組むと、エッジに残った古い区間と新しい束の区間が混ざり、ETag の不一致でタイルが落ちて菱形の穴になり、建物の高さも出なかった。
 		//   no-cache はブラウザーの再検証だけでエッジの控えには効かない＝URL を変えるしかない。5 分の窓の中はエッジの控えが効く（要求は増えない）
-		const res = await fetchFn(`${base}index.json?t=${Math.floor(Date.now() / 300000)}`, { cache: "no-cache" });
-		if (!res.ok) throw new Error(`hpx-vt index HTTP ${res.status}`);
-		// 置き場の JSON は gzip で置かれる（Bucket.put）＝ブラウザーが Content-Encoding を解いた後も中身がまだ gzip（頭 1f 8b）で届く。Bucket.get と同じく自分で解く
-		let b = new Uint8Array(await res.arrayBuffer());
-		if (b[0] === 0x1f && b[1] === 0x8b) b = new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-		return ready(checkHpxVtIndex(JSON.parse(new TextDecoder().decode(b))));
+		// 置き場の JSON は gzip で置かれる（Bucket.put）＝ブラウザーが Content-Encoding を解いた後も中身がまだ gzip（頭 1f 8b）で届く＝readHpxIndex が自分で解く。回線が無ければ端末の写し
+		return ready(checkHpxVtIndex(await readHpxIndex(base, local, fetchFn, "hpx-vt")));
 	})().catch(e => { idx = null; throw e; });
 	const cell = { face: 0, ix: 0, iy: 0 };
 	const raw = async (order: number, npix: number, signal?: AbortSignal | null): Promise<Uint8Array | null> => {

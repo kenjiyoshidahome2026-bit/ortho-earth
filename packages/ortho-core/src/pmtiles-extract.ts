@@ -172,6 +172,21 @@ export function idRanges(r: Z8Rect, minZoom: number, maxZoom: number): [number, 
 	}
 	return mergeRanges(rs);
 }
+/** EqualTiles の面のアーカイブ（z＝Norder・x＝ix・y＝iy）で、面の中のセル（order の [ix, iy] の並び）の要る ID の区間。
+ *  z < order＝祖先の 1 枚ずつ（差の標高の親・陸の下敷き）・z ≥ order＝子孫の連続区間（ヒルベルトは揃った 4 分木の箱が連続）。2026-12-04・unmap-equaltiles の範囲の保存 */
+export function hpxCellRanges(order: number, cells: [number, number][], minZoom: number, maxZoom: number): [number, number][] {
+	const rs: [number, number][] = [];
+	for (let z = minZoom; z <= maxZoom; z++) {
+		if (z < order) {
+			const k = order - z, seen = new Set<number>();
+			for (const [x, y] of cells) { const id = tileId(z, x >> k, y >> k); if (!seen.has(id)) { seen.add(id); rs.push([id, id + 1]); } }
+		} else {
+			const span = 4 ** (z - order);
+			for (const [x, y] of cells) { const a = ZBASE[z] + (tileId(order, x, y) - ZBASE[order]) * span; rs.push([a, a + span]); }
+		}
+	}
+	return mergeRanges(rs);
+}
 /** 全球の z0–maxZoom（世界の土台） */
 export const worldRanges = (minZoom: number, maxZoom: number): [number, number][] => [[ZBASE[minZoom], ZBASE[maxZoom + 1]]];
 function mergeRanges(rs: [number, number][]): [number, number][] {
