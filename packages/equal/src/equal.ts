@@ -42,7 +42,7 @@ import { search as searchGadget } from "@ortho-earth/globe/gadgets/searchbox.js"
 import { setAttrHTML } from "@ortho-earth/globe/gadgets/instruments.js";   // 出典＝globe と同じ 1 行の銘「© 2026 [logo] ortho-earth　データ一覧」＋開く札（全アプリ共通・#514）   // 地名検索の窓（#175）＝japan と同じ窓・世界の既定（国・州・都市・地形・26 言語）
 import { setLang as setSearchLang, t as searchT } from "@ortho-earth/globe/i18n.js";   // 窓の案内と地名の言語＝globe の i18n（equal の辞書とは別の口）を同じ言語に揃える
 import { kOfLat, yOfLat, latOfY } from "./equalearth.ts";
-import type { InstanceBuffer, Label, LabelPal, LineStyle, PointFeature, Preset, Props, VertexTexture, View, WorldPal } from "./types.ts";
+import type { BasePicture, InstanceBuffer, Label, LabelPal, LineStyle, PointFeature, Preset, Props, VertexTexture, View, WorldPal } from "./types.ts";
 
 const API = "https://api.ortho-earth.com";
 const MAX_ZOOM = 8;   // NE 10m の縮尺の天井（本人 2026-09-18「maxZoom は 8 程度」）
@@ -94,6 +94,8 @@ export interface CreateEqualOptions {
 	assetBase?: string | null;
 	/** false＝bucket 基盤（createGeopbf）を起こさない（持ち主が同じ geopbf を既に起こしている頁） */
 	geopbf?: boolean;
+	/** 基図の絵（globe の map.hpxHypsoPicture＝球が引いた世界に貼る EqualTiles の段彩の絵と同じ 1 枚）。在れば海も陸もこの絵（全球ハイプソの代わり）・null に解けたら今まで通り */
+	basePicture?: Promise<BasePicture | null> | BasePicture | null;
 }
 
 // target＝置き場（要素か CSS セレクタ・大きさは持ち主が決める）。lang＝UI と地名の言語（省略＝params の lang → ブラウザ）。
@@ -102,7 +104,7 @@ export interface CreateEqualOptions {
 // geopbf＝false なら bucket 基盤（createGeopbf）を起こさない＝持ち主（globe のエンジン）が同じ geopbf を既に起こしている頁（japan の上に div で重ねる時）
 // 気候場の既定＝globe と同じ同梱の 1 枚（globe.js の CLIM_URL と同じ実体＝共有エンジンでは同じ assets/ のファイル・各アプリの build では資産として出る）
 const CLIM_URL = new URL("../../globe/src/assets/koppen-clim.png", import.meta.url).href;
-export async function createEqual({ target, lang: langOpt, params = "", view: view0, hash = false, keyboard = true, assetBase = null, geopbf: ownGeopbf = true }: CreateEqualOptions = {}) {
+export async function createEqual({ target, lang: langOpt, params = "", view: view0, hash = false, keyboard = true, assetBase = null, geopbf: ownGeopbf = true, basePicture = null }: CreateEqualOptions = {}) {
 	const host = typeof target === "string" ? document.querySelector<HTMLElement>(target) : target;
 	if (!host) throw new Error("createEqual: target not found");
 	const q = params instanceof URLSearchParams ? params : new URLSearchParams(params || "");   // 殻＝location.search・埋め込み＝持ち主の指定
@@ -236,8 +238,18 @@ export async function createEqual({ target, lang: langOpt, params = "", view: vi
 
 	let hypsoState = 0;   // 0=未 1=読込中 2=済
 	let near: NearElevation | null = null;      // 近景 R10 窓（R90 読込後に起動）
+	let hasPicture = false;   // 基図の絵を貼った（海も陸も絵の色）
 	async function loadHypso(): Promise<void> {
 		hypsoState = 1; busy.add("Hypsometry"); updateToast();
+		// 基図の絵（持ち主の球と同じ EqualTiles の段彩の絵）が来れば、それだけで済む＝全球の標高・気候場・近景は読まない（Kenji 2026-12-04）
+		const pic = basePicture ? await Promise.resolve(basePicture).catch(e => { console.warn("[equal] base picture failed — using the world hypso", e); return null; }) : null;
+		if (destroyed) return;
+		if (pic) {
+			R.setBasePicture(pic); hasPicture = true;
+			console.info(`[equal] base = EqualTiles hypso picture (${pic.width}×${pic.height} · ${pic.levels.length} levels)`);
+			hypsoState = 2; busy.delete("Hypsometry"); updateToast(); requestDraw();
+			return;
+		}
 		const clim = loadClimate(assetBase != null ? new URL("koppen-clim.png", new URL(assetBase, location.href)).href : CLIM_URL)
 			.then(img => { R.setClimate(img); requestDraw(); })
 			.catch(e => console.warn("[hypso] climate texture failed (latitude approximation)", e));
@@ -471,7 +483,7 @@ export async function createEqual({ target, lang: langOpt, params = "", view: vi
 		}
 	}
 	function drawScene(): void {   // 海 → 層（順は ops）→ コロプレス（beginFrame 済みが前提）
-		R.drawSea(PALETTE.sea, PALETTE.bg, PALETTE.edge);
+		R.drawSea(PALETTE.sea, PALETTE.bg, PALETTE.edge, hasPicture ? settings.hypso : 0);
 		const thr = lodThreshold(view.zoom);
 		const ops: [number, () => void][] = [];
 		const fade = (styles: LineStyle[], k: number): LineStyle[] => k >= 0.999 ? styles : styles.map(st => ({ ...st, color: [st.color[0], st.color[1], st.color[2], (st.color[3] ?? 1) * k] }));

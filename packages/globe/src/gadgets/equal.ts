@@ -17,7 +17,7 @@ import { gadgetStack } from "./stack.ts";
 import { registerKeyOwner, claimKeys } from "./keys.ts";   // 重ねている間はキー（矢印・Esc・ショートカット）を equal が握る＝下の地図へ漏らさない（#173 段 3 の持ち主）
 import { tr, getLang } from "../i18n.ts";
 import type { ContextMenuItem, EqualOptions, LonLat } from "../../globe.d.ts";
-import type { GlobeMap } from "../types/map.ts";
+import type { GlobeMap, HpxHypsoPicture } from "../types/map.ts";
 const t = tr();
 
 /** 部品の読み込み口（div 方式の鍵）＝() => import("@ortho-earth/equal") */
@@ -36,7 +36,7 @@ interface EqualApp {
 }
 /** load() が解決する物（部品の入口） */
 interface EqualModule {
-	createEqual(o: { target: HTMLElement; params: URLSearchParams; view: string; hash: boolean; assetBase?: URL; geopbf: boolean }): EqualApp | Promise<EqualApp>;
+	createEqual(o: { target: HTMLElement; params: URLSearchParams; view: string; hash: boolean; assetBase?: URL; geopbf: boolean; basePicture?: Promise<HpxHypsoPicture | null> | null }): EqualApp | Promise<EqualApp>;
 }
 /** goEqual の opts（center＝全球図の中心・morph:false＝変形なし・view＝全球図の視点・load＝部品の読み込み口（null＝iframe）・onFrame＝最初の 1 枚の合図） */
 export interface GoEqualOptions { url?: string; center?: LonLat; morph?: boolean; view?: EqualView; load?: EqualLoad | null; onFrame?: () => void }
@@ -106,7 +106,9 @@ export async function goEqual(map: GlobeMap, { url, center, morph: doMorph = tru
 			const { createEqual } = await (load() as EqualModule | Promise<EqualModule>);
 			const params = new URLSearchParams({ embed: "1", lang: getLang() });   // embed=1＝「地球儀」と Esc は持ち主へ返す（closed）・morph は hold（合図まで球のまま）
 			if (morph) params.set("morph", morph);
-			app = await createEqual({ target: box, params, view: viewHash, hash: false, ...(url != null && { assetBase: new URL(dest, location.href) }), geopbf: false });   // hash:false＝頁の URL は japan の物・geopbf:false＝エンジンが起こした bucket 基盤をそのまま使う
+			// 基図＝球が引いた世界（z>2）に貼っている EqualTiles の段彩の絵と同じ 1 枚（在る地図だけ・無ければ equal の全球ハイプソ）（Kenji 2026-12-04）
+			const basePicture = typeof map.hpxHypsoPicture === "function" ? map.hpxHypsoPicture() : null;
+			app = await createEqual({ target: box, params, view: viewHash, hash: false, ...(url != null && { assetBase: new URL(dest, location.href) }), geopbf: false, basePicture });   // hash:false＝頁の URL は japan の物・geopbf:false＝エンジンが起こした bucket 基盤をそのまま使う
 			if (ac.signal.aborted) { app.destroy(); return; }
 			const shown = () => { box.style.opacity = "1"; onFrame?.(); if (doMorph) setTimeout(() => app!.releaseMorph(), 320); else setTimeout(() => { if (!ac.signal.aborted) cover(true); }, 320); };   // 重なり切ってから開く
 			app.on("morph", dir => cover(dir === 0));   // 0＝開き切った（不透明の地図）・±1＝変形中（球のフレーム＝下の球と重なる絵）
@@ -144,11 +146,11 @@ export function equal(this: GlobeMap, { url, load }: EqualOptions = {}): HTMLBut
 	const btn = document.createElement("button");
 	btn.id = "equal"; btn.className = "qm-panel-btn";   // 34px 規格のガラス＝quiet-mono の汎用クラス（id の列挙に足さない）
 	btn.dataset.tip = t("To Equal Earth (the whole Earth)"); btn.setAttribute("aria-label", t("To Equal Earth"));
-	// Equal Earth の外形（擬円筒の輪郭）＋赤道・中央経線＝一目で「平らな全球図」。インクは他ガジェットと同じ #3f4757
+	// Equal Earth の外形（本物の式で引いた輪郭＝極は平らな線・両端は丸い・Kenji 2026-12-04「楕円ではなく EE っぽく」）＋赤道・中央経線・±90° の経線。インクは他ガジェットと同じ #3f4757
 	btn.innerHTML = `
-		<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#3f4757" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
-			<path d="M4.2 7.2 C7 4.8 17 4.8 19.8 7.2 C22.6 9.2 22.6 14.8 19.8 16.8 C17 19.2 7 19.2 4.2 16.8 C1.4 14.8 1.4 9.2 4.2 7.2 Z"/>
-			<path d="M2.2 12 H21.8 M12 5.4 V18.6"/></svg>`;
+		<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#3f4757" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+			<path d="M17.8 7.2 L18.3 7.5 L19.4 8.1 L20.4 8.9 L21.2 9.9 L21.6 10.9 L21.8 12.0 L21.6 13.1 L21.2 14.1 L20.4 15.1 L19.4 15.9 L18.3 16.5 L17.8 16.8 L6.2 16.8 L5.7 16.5 L4.6 15.9 L3.6 15.1 L2.8 14.1 L2.4 13.1 L2.2 12.0 L2.4 10.9 L2.8 9.9 L3.6 8.9 L4.6 8.1 L5.7 7.5 L6.2 7.2Z"/>
+			<path stroke-width="1" d="M9.1 7.2 L8.8 7.5 L8.3 8.1 L7.8 8.9 L7.4 9.9 L7.2 10.9 L7.1 12.0 L7.2 13.1 L7.4 14.1 L7.8 15.1 L8.3 15.9 L8.8 16.5 L9.1 16.8M14.9 7.2 L15.2 7.5 L15.7 8.1 L16.2 8.9 L16.6 9.9 L16.8 10.9 L16.9 12.0 L16.8 13.1 L16.6 14.1 L16.2 15.1 L15.7 15.9 L15.2 16.5 L14.9 16.8M2.2 12H21.8M12 7.2V16.8"/></svg>`;
 	gadgetStack(mapEl).append(btn);
 	btn.addEventListener("click", () => goEqual(map, { url }));
 	return btn;

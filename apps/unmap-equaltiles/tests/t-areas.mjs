@@ -48,5 +48,17 @@ ok("回線を読まない印", off.online === false);
 ok("面の URL：端末を先に束ねる・端末だけなら複合にしない・無ければ null", hpxFaceUrl("pmtiles://https://b/osm/face1.pmtiles", 1, back.local).startsWith("pmtiles://composite:")
 	&& hpxFaceUrl("pmtiles://https://b/osm/face1.pmtiles", 1, off) === "pmtiles://opfs:p/a.pmtiles" && hpxFaceUrl("pmtiles://x", 3, off) === null && hpxFaceUrl("pmtiles://x", 3, back.local) === "pmtiles://x");
 
+// 版の確かめ（versions.ts）：保存した時の made とオンラインの made が違う範囲だけ
+{
+	const { staleAreas, recutJobs } = await import("../versions.ts");
+	const A = (id, made, maxOrder = { osm: 12, dem: 9 }) => ({ id, order: AREA_ORDER, cells: a3, savedAt: "2026-12-04T00:00:00Z", maxOrder, bytes: 1, made });
+	const areas = [A("a", { osm: "v1", dem: "d1" }), A("b", { osm: "v2", dem: "d1" }), A("c", { osm: "v1" }, { osm: 12 }), A("d", undefined)];
+	ok("版の違う範囲＝OSM が古い a と c", staleAreas(areas, { osm: "v2", dem: "d1" }).map(a => a.id).join() === "a,c");
+	ok("標高だけ新しい＝標高を持つ範囲だけ（c は標高なし）", staleAreas(areas, { osm: "v1", dem: "d2" }).map(a => a.id).join() === "a,b");
+	ok("オンラインが読めない束は比べない", staleAreas(areas, { osm: null, dem: undefined }).length === 0);
+	const idx = { minOrder: 5, maxOrder: 12, made: "v2", faces: [{ face: 0, file: "face0.pmtiles", bytes: 1 }, { face: 1, file: "face1.pmtiles", bytes: 1 }, { face: 2, file: "face2.pmtiles", bytes: 1 }, { face: 3, file: "face3.pmtiles", bytes: 1 }, { face: 4, file: "face4.pmtiles", bytes: 1 }, { face: 5, file: "face5.pmtiles", bytes: 1 }] };
+	const rj = recutJobs(areas[0], { osm: { base: "https://x/osm/", index: idx } });
+	ok("切り直し＝同じ id・世界の土台なし", rj.length > 1 && rj.every(j => j.kind === "index" || j.name.endsWith("-a.pmtiles")) && !rj.some(j => j.tag.world), rj.map(j => j.name).join());
+}
 if (fail) { console.error(`\n✗ ${fail} 件失敗`); process.exit(1); }
 console.log("\n✓ t-areas 全 PASS");

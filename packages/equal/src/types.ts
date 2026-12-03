@@ -35,6 +35,8 @@ export interface VertexTexture { readonly w: number }
 export interface InstanceBuffer { readonly count: number }
 
 /** Equal Earth の描画 API＝WebGL2（renderer.ts）と WebGPU（renderer-gpu.ts）が同じ口・同じ絵 */
+/** 基図の絵（globe の map.hpxHypsoPicture・core hpxhypso.ts の buildHpxHypsoAtlas の地図の色の段）。RGBA8・levels[0]＝等倍・以降は半分ずつ */
+export interface BasePicture { width: number; height: number; size: number; gutter: number; cell: number; levels: Uint8Array[] }
 export interface Renderer {
 	readonly backend: "webgl2" | "webgpu";
 	readonly maxTex: number;
@@ -44,7 +46,8 @@ export interface Renderer {
 	instanceVAO(u32: Uint32Array, comps: number): InstanceBuffer;
 	freeVAO(v: InstanceBuffer | null | undefined): void;
 	beginFrame(view: View, clearRGB: ArrayLike<number>, morph?: Morph | null): void;
-	drawSea(sea: Color, bg: Color, edge: Color): void;
+	/** pic＝基図の絵（setBasePicture）の濃さ（0＝海の色だけ） */
+	drawSea(sea: Color, bg: Color, edge: Color, pic?: number): void;
 	drawLines(vtx: VertexTexture, vao: InstanceBuffer | null | undefined, styles: LineStyle[]): void;
 	drawFill(vtx: VertexTexture, vao: InstanceBuffer | null | undefined, color: Color): void;
 	drawVeil(color: Color): void;
@@ -57,6 +60,8 @@ export interface Renderer {
 	setElevation(f32: Float32Array, w: number, h: number): void;
 	setNearElevation(atlas: NearAtlas | null): void;
 	setClimate(img: HTMLImageElement): void;
+	/** 基図の絵＝EqualTiles の段彩の絵（地図の色・基底 12 面を 4×3）。在る間は海も陸もこの絵（ハイプソの濃さで重ねる）。null＝外す */
+	setBasePicture(p: BasePicture | null): void;
 	/** rgba8 = Uint8Array(count*4)（0..255・a=0 は塗らない） */
 	setPaint(rgba8: Uint8Array, count: number): void;
 	flush(): void;

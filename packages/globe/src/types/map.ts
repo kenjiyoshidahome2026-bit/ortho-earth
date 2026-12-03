@@ -31,6 +31,8 @@ import type {
 /** createGlobe() が返す map。installer ごとに 1 つの interface＝メンバーを足せるのは、その interface を持つ installer だけ
  *  （installer の受ける map の型＝src/types/install.ts の Installing<XApi>）。 */
 /** map.setCustomShader の spec（Cesium の CustomShader の写し） */
+/** EqualTiles の段彩の絵（core hpxhypso.ts の buildHpxHypsoAtlas の地図の色の段＝基底 12 面を 4×3・RGBA8・levels[0]＝等倍で以降は半分ずつ） */
+export interface HpxHypsoPicture { width: number; height: number; size: number; gutter: number; cell: number; levels: Uint8Array[] }
 export interface CustomShaderSpec {
 	/** GLSL：void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) */ vs?: string | null;
 	/** GLSL：void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) */ fs?: string | null;
@@ -67,6 +69,8 @@ export interface GlobeCoreApi {
 	sceneTimeline(scenes: object): { dur: number; rows: unknown[]; at(t: number): unknown; seek(t: number): unknown; end(): void } | null;   // globe.js:2364
 	pinRes(on: boolean): void;   // globe.js:2366
 	// ── snapshot
+	/** EqualTiles の段彩の絵（地図の色・引いた世界の基底と同じ 1 枚の写し）。equalTiles.hypso が無い・WebGPU でない・取れない＝null。Equal Earth が基図に使う */
+	hpxHypsoPicture(): Promise<HpxHypsoPicture | null>;
 	requestSnapshot(): Promise<{ W: number; H: number; render: { base: ArrayBuffer | null; w: number; h: number; labels: ArrayBuffer | null; lw: number; lh: number; flip: boolean; overlays: SnapshotOverlay[]; overlaysAbove: SnapshotOverlay[] } }>;   // globe.js:2425
 	// ── gint (single slot + layers)
 	/** ユーザー知性層の搭載（単一スロット＝呼ぶたび置換・null＝スロットを空に）。複数データは fid 空間で合成（各 .geojson.features に一意キーを足して 1 本に再エンコード）。pbf は gint ベイク済みであること */

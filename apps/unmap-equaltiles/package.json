@@ -11,7 +11,7 @@
 		"preview": "vite preview",
 		"deploy": "vite build && find dist/site -name .DS_Store -delete && wrangler deploy",
 		"preview:prod": "vite build && wrangler dev",
-		"test": "node tests/t-sources.mjs && node tests/t-style.mjs && node tests/t-areas.mjs"
+		"test": "node tests/t-sources.mjs && node tests/t-style.mjs && node tests/t-areas.mjs && node tests/t-places.mjs"
 	},
 	"dependencies": {
 		"@ortho-earth/core": "*",

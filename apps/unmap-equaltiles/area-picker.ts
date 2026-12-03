@@ -237,6 +237,7 @@ export async function openAreaPicker(o: PickerOptions, start: "here" | "view"): 
 		const closeBtn = $<HTMLButtonElement>(".ap-close"); closeBtn.textContent = "Stop";
 		const [lon, lat] = cellsCenter(list), center = `#8/${lat.toFixed(4)}/${lon.toFixed(4)}`;
 		const res = await runSave(jobs, area, p => {
+			if (p.phase === "index") { say(`Indexing place names (${p.index + 1}/${p.count})…`); prog.value = p.total ? p.bytes / p.total : 0; return; }
 			const b = BUNDLES.find(k => p.dir.endsWith("/" + k)) ?? "osm", what = p.name === "index.json" ? `${LABEL[b]} index` : p.name.includes("-world") ? `world overview (${LABEL[b]})` : LABEL[b];
 			say(p.phase === "plan" ? `Reading the index for the ${what} (${p.index + 1}/${p.count})…` : `Saving ${what} (${p.index + 1}/${p.count}) · ${human(p.bytes)} of ${human(p.total)}`);
 			prog.value = p.total ? (p.index + p.bytes / p.total) / p.count : p.index / p.count;

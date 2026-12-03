@@ -101,3 +101,6 @@ export function anchorView(lon: number, lat: number, sx: number, sy: number, zoo
 	const dlon = Math.max(-180, Math.min(180, sx / (s * kOfLat(lat)) * R2D));
 	return { lon: wrapLon(lon - dlon), lat: latOfY(Math.max(-Y_MAX, Math.min(Y_MAX, yc))), zoom };
 }
+
+/** 基図の絵の粗さの段：画面の 1 画素（≈ 1/ppu ラジアン）に絵の画素がいくつ入るかの log2（core hpxhypso.ts の hpxHypsoLod と同じ考え・1 面の一辺＝√(π/3) ラジアン） */
+export const picLod = (p: { size: number; levels: ArrayLike<unknown> }, ppu: number): number => Math.max(0, Math.min(p.levels.length - 1, Math.log2(Math.max(1e-9, p.size / (ppu * Math.sqrt(Math.PI / 3))))));
