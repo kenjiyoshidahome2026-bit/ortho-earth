@@ -144,11 +144,11 @@ export function equal(this: GlobeMap, { url, load }: EqualOptions = {}): HTMLBut
 	const btn = document.createElement("button");
 	btn.id = "equal"; btn.className = "qm-panel-btn";   // 34px 規格のガラス＝quiet-mono の汎用クラス（id の列挙に足さない）
 	btn.dataset.tip = t("To Equal Earth (the whole Earth)"); btn.setAttribute("aria-label", t("To Equal Earth"));
-	// Equal Earth の外形（擬円筒の輪郭）＋赤道・中央経線＝一目で「平らな全球図」。インクは他ガジェットと同じ #3f4757
+	// Equal Earth の外形（本物の式で引いた輪郭＝極は平らな線・両端は丸い・Kenji 2026-12-04「楕円ではなく EE っぽく」）＋赤道・中央経線・±90° の経線。インクは他ガジェットと同じ #3f4757
 	btn.innerHTML = `
-		<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#3f4757" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
-			<path d="M4.2 7.2 C7 4.8 17 4.8 19.8 7.2 C22.6 9.2 22.6 14.8 19.8 16.8 C17 19.2 7 19.2 4.2 16.8 C1.4 14.8 1.4 9.2 4.2 7.2 Z"/>
-			<path d="M2.2 12 H21.8 M12 5.4 V18.6"/></svg>`;
+		<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#3f4757" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+			<path d="M17.8 7.2 L18.3 7.5 L19.4 8.1 L20.4 8.9 L21.2 9.9 L21.6 10.9 L21.8 12.0 L21.6 13.1 L21.2 14.1 L20.4 15.1 L19.4 15.9 L18.3 16.5 L17.8 16.8 L6.2 16.8 L5.7 16.5 L4.6 15.9 L3.6 15.1 L2.8 14.1 L2.4 13.1 L2.2 12.0 L2.4 10.9 L2.8 9.9 L3.6 8.9 L4.6 8.1 L5.7 7.5 L6.2 7.2Z"/>
+			<path stroke-width="1" d="M9.1 7.2 L8.8 7.5 L8.3 8.1 L7.8 8.9 L7.4 9.9 L7.2 10.9 L7.1 12.0 L7.2 13.1 L7.4 14.1 L7.8 15.1 L8.3 15.9 L8.8 16.5 L9.1 16.8M14.9 7.2 L15.2 7.5 L15.7 8.1 L16.2 8.9 L16.6 9.9 L16.8 10.9 L16.9 12.0 L16.8 13.1 L16.6 14.1 L16.2 15.1 L15.7 15.9 L15.2 16.5 L14.9 16.8M2.2 12H21.8M12 7.2V16.8"/></svg>`;
 	gadgetStack(mapEl).append(btn);
 	btn.addEventListener("click", () => goEqual(map, { url }));
 	return btn;
