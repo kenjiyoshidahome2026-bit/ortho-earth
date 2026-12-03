@@ -1,11 +1,27 @@
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
+import { readdirSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { crossOriginIsolation, noChunkOptimization, engineAliases, bootScreen } from "../../packages/globe/scripts/lib/vite-app.mjs";   // アプリ共通の決まり
 
 // unmap-equaltiles＝unmap の EqualTiles 版（実験）。本番は www.ortho-earth.com/unmap-equaltiles/（リンクなし・noindex＝unmap と同じ扱い・wrangler.toml）。
 // unmap と同じく servedAt を持たない＝globe-host の gather-apps に拾われない。エンジンはこの束に焼く（unmap と同じ）。出力は dist/site/unmap-equaltiles/。
 const ROOT = resolve(import.meta.dirname, "../..");
 const OUT = resolve(import.meta.dirname, "dist/site/unmap-equaltiles");
+
+// 通信なしで開くための目録（offline.json・unmap の M4 と同じ）＝このビルドの全ファイル。app-pack.ts がこれを見て Cache "oj-pack-unmap-equaltiles" に詰め、
+// 共有の Service Worker（public/sw.js＝packages/globe/scripts/lib/sw.js）が通信なしで返す。build＝ファイル名（content-hash 入り）の要約＝デプロイで変わる
+function offlineManifest() {
+	const walk = (dir, pre = "") => readdirSync(dir).flatMap(n => statSync(resolve(dir, n)).isDirectory() ? walk(resolve(dir, n), pre + n + "/") : [pre + n]);
+	return {
+		name: "unmap-equaltiles-offline-manifest", apply: "build",
+		closeBundle() {
+			const files = walk(OUT).filter(f => !/(\.map|\.DS_Store)$/.test(f) && !["offline.json", "sw.js", "index.html"].includes(f)).sort();
+			const build = createHash("sha256").update(files.join("\n")).digest("hex").slice(0, 12);
+			writeFileSync(resolve(OUT, "offline.json"), JSON.stringify({ build, base: "/unmap-equaltiles/", files }));
+		},
+	};
+}
 
 export default defineConfig(() => ({
 	base: "/unmap-equaltiles/",
@@ -16,5 +32,5 @@ export default defineConfig(() => ({
 	} },
 	resolve: { alias: engineAliases(ROOT) },
 	worker: { format: "es", rolldownOptions: noChunkOptimization },
-	plugins: [crossOriginIsolation(), bootScreen],
+	plugins: [crossOriginIsolation(), bootScreen, offlineManifest()],
 }));

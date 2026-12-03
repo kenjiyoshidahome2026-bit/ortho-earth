@@ -17,6 +17,8 @@ export const BUNDLES = ["osm", "plus", "dem"] as const;
 export type Bundle = typeof BUNDLES[number];
 export const bundleDir = (b: Bundle): string => `${ROOT_DIR}/${b}`;
 export const CATALOG = `${ROOT_DIR}/areas.json`;
+/** 地名の索引（範囲ごとの JSON・places.ts）＝回線なしの検索 */
+export const PLACES_DIR = `${ROOT_DIR}/places`;
 /** 書きかけの保存（仕事の列と範囲）＝閉じても次に開いた時に続きから */
 export const PENDING = `${ROOT_DIR}/pending.json`;
 /** 世界の土台（回線が無くても地球が白くならない）＝面を丸ごと、この段まで。OSM は Norder 4〜5・標高は束の最初の段〜3（段彩の絵の Norder 0 を含む） */

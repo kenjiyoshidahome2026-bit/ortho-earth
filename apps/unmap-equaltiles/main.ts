@@ -7,7 +7,7 @@
 // Equal Earth＝/globe-map と同じ部品（map.gadget.equal・球から変形して開き、閉じると同じ視点の球へ戻る）＋右クリック「この地点を中心に」（Kenji 2026-12-04「基図は globe と同じものを」）。
 // 端末への保存（2026-12-04・unmap の M2〜M3 の EqualTiles 版）：Equal Earth の上で Norder 6 の HEALPix セルを選び（area-picker.ts）、束（OSM・緑と地名・標高）からセルの祖先と子孫だけを
 //   OPFS へ切り出す（save-worker.ts）。読む時は束の置き場の URL に端末の印（core hpx-local.ts の #hpxlocal=）を付ける＝面ごとに端末の物を先に読み、回線が無くても保存したセルは描ける。?online=0＝オンラインを読まない（端末の物だけ）。
-// まだ無い＝地名の検索・アプリのオフライン化・版の確かめ（unmap の M4〜M5）。
+// 地名の検索（search.ts・places.ts＝保存の時に範囲の地名の索引を作る）・アプリのオフライン化（app-pack.ts・共有の Service Worker・manifest）・版の確かめ（versions.ts＝束の made が変われば「Update all」）＝unmap の M4〜M5。
 // ?tiles=<置き場の URL>・?demtiles=<標高の置き場の URL>・?gel=1｜<pmtiles の URL>＝データの置き場の差し替え（sources.ts）。?status=0＝札を出さない。?dpr=<数>＝描く解像度。?bld=<z>＝建物を出し始める z（既定 14.8）。?shade=0..1＝陰影。?hypso=0..1＝段彩（0 で出さない）。
 import { dismissBoot } from "@ortho-earth/globe/boot/screen.js";
 import { listLocal, localUrl, hasWorld, mountLocalPanel } from "./local-data.ts";
@@ -67,17 +67,32 @@ if (card) {
 	let openPicker: ((start: "here" | "view") => void) | null = null, showCells: ((cells: number[]) => void) | null = null;   // 地球儀ができてから結ぶ
 	const { pendingSave, discardSave, runSave } = await import("./save-run.ts");
 	const pending = await pendingSave().catch(() => null);
-	if (panel) void mountLocalPanel(panel, local, {
+	let update: { count: number; run(): void } | null = null;   // 束が新しくなった範囲（版の確かめ）
+	const mountPanel = () => panel && mountLocalPanel(panel, local, {
 		saveHere: () => openPicker?.("here"), choose: () => openPicker?.("view"), show: c => showCells?.(c),
-		pending: pending ? { count: pending.jobs.length } : null,
+		pending: pending ? { count: pending.jobs.length } : null, update,
 		notice: justSaved ? "Cells saved. They now work without a connection." : null,
 		resume: () => {
 			const m = panel.querySelector(".msg") as HTMLElement;
-			void runSave(pending!.jobs, pending!.area, p => { m.textContent = `Resuming ${p.name} (${p.index + 1}/${p.count})… ${Math.round(p.total ? p.bytes / p.total * 100 : 0)}%`; })
+			void runSave(pending!.jobs, pending!.area, p => { m.textContent = p.phase === "index" ? "Indexing place names…" : `Resuming ${p.name} (${p.index + 1}/${p.count})… ${Math.round(p.total ? p.bytes / p.total * 100 : 0)}%`; })
 				.then(r => { if (r.ok) { m.textContent = "Saved. Reloading…"; location.reload(); } else m.textContent = `Failed: ${r.message}`; });
 		},
 		discard: () => { void discardSave(pending!).then(() => location.reload()); },
 	});
+	void mountPanel();
+	// 版の確かめ（unmap の M5）：保存した時の束の made とオンラインの made を比べ、違えば札に「Update all」（全部の範囲を同じ版に揃える＝セルの縁で道がずれない）
+	if (ONLINE && local.areas.length && !pending) void (async () => {
+		const { staleAreas, onlineIndexes, updateAll } = await import("./versions.ts");
+		const src = await onlineIndexes({ osm: SRC.tiles, plus: SRC.plus, dem: SRC.dem });
+		const stale = staleAreas(local.areas, Object.fromEntries(Object.entries(src).map(([b, s]) => [b, s.index.made])));
+		if (!stale.length) return;
+		update = { count: stale.length, run: () => {
+			const m = panel?.querySelector(".msg") as HTMLElement | null;
+			void updateAll(stale, src, (p, i, n) => { if (m) m.textContent = `Area ${i + 1}/${n}: ` + (p.phase === "index" ? "indexing place names…" : `updating ${p.name} (${p.index + 1}/${p.count})… ${Math.round(p.total ? p.bytes / p.total * 100 : 0)}%`); })
+				.then(r => { if (r.ok) location.reload(); else if (m) m.textContent = `Update stopped: ${r.message}. It continues from the Data card.`; });
+		} };
+		void mountPanel();
+	})().catch(e => console.warn("[unmap-equaltiles] version check failed", e));
 	const dpr = +(Q.get("dpr") ?? "");
 	const bldQ = Q.get("bld"), bldZ = bldQ != null && bldQ !== "" && Number.isFinite(+bldQ) ? +bldQ : BUILDINGS_MINZOOM;
 	const bldRQ = Q.get("bldr"), bldR = bldRQ != null && bldRQ !== "" && +bldRQ > 0 ? +bldRQ : BUILDINGS_RANGE;   // ?bldr=<倍>＝建物を出す範囲（99＝限らない）
@@ -143,6 +158,19 @@ if (card) {
 				} catch (err) { console.warn("[unmap-equaltiles] cell outline failed", err); }
 			});
 		};
+		// 地名の検索：端末に保存したセルの地名の索引だけを引く（回線なしで同じ答え）
+		const searchEl = document.getElementById("place-search");
+		if (searchEl) void import("./search.ts").then(async ({ loadPlaces, mountSearch }) => {
+			const places = await loadPlaces();
+			mountSearch(searchEl, () => places, (lon, lat, z) => map.flyTo(lon, lat, z), () => getLang());
+			searchEl.hidden = false;
+		}).catch(e => console.warn("[unmap-equaltiles] place search failed", e));
+		// アプリ自体を端末へ（共有の Service Worker・unmap の M4）
+		void import("./app-pack.ts").then(({ setupAppPack }) => setupAppPack(s => {
+			rows.app = s.state === "saved" ? `App offline: <b class="ok">saved</b> · ${s.build}` : s.state === "saving" ? `App offline: saving… ${s.done}/${s.total}`
+				: s.state === "unsupported" ? "App offline: not on this page (needs https)" : s.state === "error" ? `App offline: <b class="ng">failed</b> · ${esc(s.message || "")}` : `App offline: not saved${s.message ? " · " + esc(s.message) : ""}`;
+			paint();
+		})).catch(e => console.warn("[unmap-equaltiles] app pack failed", e));
 		window.__map = map;
 		const showGpu = () => { rows.gpu = `Renderer: <b>${map.backend ?? "…"}</b>`; paint(); };
 		showGpu(); setTimeout(showGpu, 3000);

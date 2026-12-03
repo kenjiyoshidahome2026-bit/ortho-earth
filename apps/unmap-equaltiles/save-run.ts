@@ -3,7 +3,7 @@ import type { WorkerIn, WorkerOut } from "./save-worker.ts";
 import { PENDING, BUNDLES, bundleDir, checkCatalog } from "./area-cells.ts";
 import type { SaveJob, SavedArea } from "./area-cells.ts";
 
-export interface SaveProgress { index: number; count: number; name: string; dir: string; phase: "plan" | "data" | "finish"; bytes: number; total: number }
+export interface SaveProgress { index: number; count: number; name: string; dir: string; phase: "plan" | "data" | "finish" | "index"; bytes: number; total: number }
 export type SaveResult = { ok: true } | { ok: false; cancelled: boolean; message: string };
 
 /** 仕事の列を worker で順に書く。area＝書き終えたら保存の目録に足す範囲。onStop＝止める関数を受け取る（「止める」釦に結ぶ） */

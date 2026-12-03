@@ -32,7 +32,11 @@ Equal Earth and saving cells (2026-12-04):
 - Saving cuts only the chosen cells' ancestors and descendants out of each face archive (`hpxCellRanges` in `@ortho-earth/core/pmtiles-extract` — a cell's descendants are one contiguous Hilbert range per order) for the map, green & places and elevation archives, and writes them to OPFS under `unmap-eqt/<osm|plus|dem>/face{f}-<id>.pmtiles`, with a copy of each `index.json` and, on the first save, a world overview (map Norder 4–5, elevation up to Norder 3 for all 12 faces). The save runs in a worker, survives closing the tab (Data card → Resume), and the saved areas are listed in `unmap-eqt/areas.json` (Show on map draws the cell outlines; Delete removes the files).
 - Reading: the page adds the saved files to each archive URL as `#hpxlocal=…` (`@ortho-earth/core/hpx-local`). Every reader of EqualTiles (map tiles, terrain, hillshade, the zoomed-out hypsometric picture) then reads, per face, the device's cuts first and the online archive last, and falls back to the saved `index.json` when the network is down — so saved cells draw without a connection. `?online=0` reads only the device.
 
-Not here yet (unmap's M4–M5): place search, the offline app pack, and the check for newer archives.
+Also from unmap (M4–M5):
+
+- **Place search** (`search.ts`, `places.ts`): when an area is saved, the worker reads the `places` layer of the saved "green & places" faces at their finest Norder and writes `unmap-eqt/places/<area id>.json`. The search box at the top searches only these indexes, so it gives the same answers with no connection. Deleting an area deletes its index.
+- **Offline app** (`app-pack.ts`, `public/sw.js` → the shared Service Worker, `public/manifest.webmanifest`): the build writes `offline.json` (the list of built files) and the page stores them in the cache `oj-pack-unmap-equaltiles`, so the page itself opens offline and can be added to the home screen. Shown as "App offline" in the details.
+- **Newer archives** (`versions.ts`): each saved area remembers the `made` of each bundle's `index.json`. When the online `made` differs, the Data card offers "Update all", which re-cuts every stale area with the same cells and Norder (old files first removed, so a cut never mixes versions).
 
 ```
 npm run dev -w unmap-equaltiles     # http://localhost:5231/unmap-equaltiles/

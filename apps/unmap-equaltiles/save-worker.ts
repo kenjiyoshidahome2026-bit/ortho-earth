@@ -4,13 +4,15 @@
 // 目録の写し（index.json）は回線が無い時に読む口が使う（core hpx-local.ts）。全部書けたら保存の目録（areas.json）に範囲を足す。
 import { openExtractSource, planExtract, writeExtract, hpxCellRanges, worldRanges, archiveVersion } from "@ortho-earth/core/pmtiles-extract";
 import type { ExtractSink } from "@ortho-earth/core/pmtiles-extract";
-import { AREA_ORDER, CATALOG, PENDING, checkCatalog } from "./area-cells.ts";
+import { AREA_ORDER, CATALOG, PENDING, PLACES_DIR, bundleDir, checkCatalog, parseFaceFile } from "./area-cells.ts";
+import { indexHpxPlaces } from "./places.ts";
+import type { Place } from "./places.ts";
 import type { SaveJob, SavedArea } from "./area-cells.ts";
 
 interface SaveState { job: SaveJob; etag: string | null; chunk: number; area?: SavedArea | null }
 export type WorkerIn = { type: "run"; jobs: SaveJob[]; area?: SavedArea | null } | { type: "cancel" };
 export type WorkerOut =
-	| { type: "progress"; index: number; count: number; name: string; dir: string; phase: "plan" | "data" | "finish"; bytes: number; total: number }
+	| { type: "progress"; index: number; count: number; name: string; dir: string; phase: "plan" | "data" | "finish" | "index"; bytes: number; total: number }
 	| { type: "done"; index: number; size: number }
 	| { type: "finished" }
 	| { type: "error"; message: string; cancelled?: boolean };
@@ -98,6 +100,18 @@ async function finalize(d: FileSystemDirectoryHandle, part: string, name: string
 	} finally { src.close(); dst.close(); }
 	await d.removeEntry(part);
 }
+/** 範囲の地名の索引（places/<id>.json）：その範囲の「緑と地名」の面のファイルの places 層。束が無い（?plus=0）＝空の索引 */
+async function indexArea(id: string, signal: AbortSignal): Promise<void> {
+	const d = await dirOf(bundleDir("plus")), names: string[] = [];
+	for await (const [n, h] of (d as unknown as AsyncIterable<[string, FileSystemHandle]>)) if (h.kind === "file" && parseFaceFile(n)?.[1] === id) names.push(n);
+	const out: Place[] = [];
+	for (let i = 0; i < names.length; i++) {
+		const file = await (await d.getFileHandle(names[i])).getFile();
+		const src = await openExtractSource(async (o, l) => new Uint8Array(await file.slice(o, o + l).arrayBuffer()));
+		out.push(...await indexHpxPlaces(src, parseFaceFile(names[i])![0], { signal, onProgress: (done, total) => post({ type: "progress", index: i, count: names.length, name: names[i], dir: PLACES_DIR, phase: "index", bytes: done, total }) }));
+	}
+	await writeWhole(await dirOf(PLACES_DIR), `${id}.json`, new TextEncoder().encode(JSON.stringify(out)));
+}
 /** 保存の目録（areas.json）に範囲を足す（同じ id は差し替え） */
 async function addToCatalog(area: SavedArea, bytes: number): Promise<void> {
 	const parts = CATALOG.split("/"), name = parts.pop()!, d = await dirOf(parts.join("/"));
@@ -118,7 +132,7 @@ self.onmessage = async (e: MessageEvent<WorkerIn>) => {
 		await writeWhole(await dirOf(root), PENDING.split("/").pop()!, new TextEncoder().encode(JSON.stringify({ jobs: m.jobs, area: m.area ?? null })));
 		let bytes = 0;
 		for (let i = 0; i < m.jobs.length; i++) { const size = await runOne(m.jobs[i], i, m.jobs.length, ac.signal, m.area ?? null); bytes += m.jobs[i].tag.area ? size : 0; post({ type: "done", index: i, size }); }
-		if (m.area) await addToCatalog(m.area, bytes);
+		if (m.area) { await indexArea(m.area.id, ac.signal); await addToCatalog(m.area, bytes); }
 		await (await dirOf(root)).removeEntry(PENDING.split("/").pop()!).catch(() => {});
 		post({ type: "finished" });
 	} catch (err) {

@@ -3,7 +3,7 @@
 import { listPMTiles, storageInfo } from "@ortho-earth/core/opfs-store";
 import type { StoredPMTiles } from "@ortho-earth/core/opfs-store";
 import { withHpxLocal } from "@ortho-earth/core/hpx-local";
-import { AREA_ORDER, BUNDLES, CATALOG, bundleDir, cellsCenter, cellsKm2, checkCatalog, human, localFaces, parseFaceFile } from "./area-cells.ts";
+import { AREA_ORDER, BUNDLES, CATALOG, PLACES_DIR, bundleDir, cellsCenter, cellsKm2, checkCatalog, human, localFaces, parseFaceFile } from "./area-cells.ts";
 import type { Bundle, SavedArea } from "./area-cells.ts";
 
 export type LocalFiles = Record<Bundle, StoredPMTiles[]>;
@@ -41,6 +41,7 @@ const areaBytes = (s: LocalState, id: string): number => BUNDLES.reduce((t, b) =
 /** 範囲を消す（束ごとの face*-<id>.pmtiles と目録の行）。目録の書き換えは worker が要らない小さな JSON＝createWritable（無い版は行だけ残る＝ファイルが無い行は一覧で落とす） */
 export async function removeArea(s: LocalState, id: string): Promise<void> {
 	for (const b of BUNDLES) { const d = await dirOf(bundleDir(b)); if (!d) continue; for (const f of s.files[b]) if (parseFaceFile(f.name)?.[1] === id) await d.removeEntry(f.name).catch(() => {}); }
+	await (await dirOf(PLACES_DIR))?.removeEntry(`${id}.json`).catch(() => {});   // 地名の索引
 	const p = CATALOG.split("/"), n = p.pop()!, d = await dirOf(p.join("/"));
 	const rest = s.areas.filter(a => a.id !== id);
 	try {
@@ -58,6 +59,8 @@ export interface PanelHooks {
 	pending: { count: number } | null; resume(): void; discard(): void;
 	show(cells: number[]): void;
 	notice?: string | null;
+	/** 束が新しくなった範囲（版の確かめ）＝「Update all」で全部を切り直す */
+	update?: { count: number; run(): void } | null;
 }
 /** 札の「Saved areas」の段を組む。範囲ごとに 1 行（中心・セルの数と面積・細かさ・大きさ・日付） */
 export async function mountLocalPanel(el: HTMLElement, s: LocalState, hooks: PanelHooks): Promise<void> {
@@ -72,10 +75,11 @@ export async function mountLocalPanel(el: HTMLElement, s: LocalState, hooks: Pan
 	const worldBytes = BUNDLES.reduce((t, b) => t + s.files[b].filter(f => parseFaceFile(f.name)?.[1] === "world").reduce((u, f) => u + f.size, 0), 0);
 	const world = worldBytes ? `<li class="note">🌍 World overview for offline use · ${human(worldBytes)}</li>` : "";
 	const pend = hooks.pending ? `<div class="pending">Unfinished save (${hooks.pending.count} file${hooks.pending.count > 1 ? "s" : ""}) <button type="button" class="resume">Resume</button> <button type="button" class="discard">Discard</button></div>` : "";
+	const upd = hooks.update?.count ? `<div class="pending">Newer map data is available for ${hooks.update.count} saved area${hooks.update.count > 1 ? "s" : ""}. <button type="button" class="update">Update all</button></div>` : "";
 	el.innerHTML = `<div class="sect">Saved areas</div>
 		${hooks.notice ? `<div class="ok">✓ ${esc(hooks.notice)}</div>` : ""}
 		<ul>${rows.join("") || "<li>Nothing saved yet. Save cells to use the map without a connection.</li>"}${world}</ul>
-		<div class="save-btns"><button type="button" class="add save-here">📍 Save area around me</button> <button type="button" class="add choose">Choose cells on map</button></div>${pend}
+		<div class="save-btns"><button type="button" class="add save-here">📍 Save area around me</button> <button type="button" class="add choose">Choose cells on map</button></div>${pend}${upd}
 		<div class="note">Storage used: ${human(st.usage)} of ${human(st.quota)}${st.persisted ? " · kept by the browser" : ""}</div>
 		<div class="msg"></div>`;
 	const msg = el.querySelector(".msg") as HTMLElement;
@@ -83,6 +87,7 @@ export async function mountLocalPanel(el: HTMLElement, s: LocalState, hooks: Pan
 	el.querySelector(".choose")!.addEventListener("click", () => hooks.choose());
 	el.querySelector(".resume")?.addEventListener("click", () => hooks.resume());
 	el.querySelector(".discard")?.addEventListener("click", () => hooks.discard());
+	el.querySelector(".update")?.addEventListener("click", () => hooks.update?.run());
 	el.querySelectorAll<HTMLButtonElement>("button.show").forEach(b => b.addEventListener("click", () => hooks.show(areas[+b.dataset.area!].cells)));
 	el.querySelectorAll<HTMLButtonElement>("button.del").forEach(b => b.addEventListener("click", async () => {
 		if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Tap again to delete"; setTimeout(() => { b.dataset.sure = ""; b.textContent = "🗑 Delete"; }, 4000); return; }   // 押し間違いで消さない

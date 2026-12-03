@@ -43,6 +43,12 @@
 		#status .save-btns .save-here{border-color:var(--u-ink);font-weight:600}   /* .local button（背景なし）より強く＝無いと字が地図に透ける（iPhone 2026-11-14） */
 		#status .local button:hover,.ap-sheet button:hover{border-color:var(--u-border-strong)}
 		#status .pending{margin:4px 0;color:#7a4b00}
+		#place-search{position:fixed;top:calc(8px + env(safe-area-inset-top));left:56px;right:8px;max-width:420px;margin-left:auto;z-index:11;font:14px system-ui,sans-serif}
+		#place-search input{box-sizing:border-box;width:100%;height:40px;padding:0 12px;border-radius:20px;border:1px solid var(--u-border);background:var(--u-panel-solid);color:var(--u-text);font:inherit;box-shadow:var(--u-shadow);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+		#place-search .hits{list-style:none;margin:4px 0 0;padding:4px 0;background:#fff;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.3);max-height:50dvh;overflow:auto}
+		#place-search .hits button{display:block;width:100%;text-align:start;border:0;background:none;padding:8px 12px;font:inherit;color:#222;min-height:40px}
+		#place-search .hits .sub,#place-search .hits .kind{color:#777;font-size:12px}
+		#place-search .hits .none{padding:8px 12px;color:#666}
 		#status .pending button{border:1px solid var(--u-border);border-radius:4px;background:#fff;padding:2px 8px}
 		.area-picker{position:absolute;inset:0;z-index:30;opacity:0;transition:opacity .25s;background:#f6f6f4}
 		.area-picker.on{opacity:1}
@@ -69,9 +75,10 @@
 		.ap-sheet.min .ap-sum{display:block;text-align:center;font-size:12px}
 		.ap-sheet.min .ap-act{flex-wrap:nowrap;margin:2px 0}
 		#place-search input,#names,.ap-sheet select{font-size:16px}   /* 16px 未満の入力欄・選択は iPhone/iPad が触れた瞬間に画面全体を拡大して戻らない（unmap で本人 2026-11-15）＝検索窓・地名の言語・保存の詳細度だけ 16px */
-		.ap-sheet select{font-size:16px}   /* 16px 未満の選択は iPhone/iPad が触れた瞬間に画面を拡大する（unmap と同じ） */
 	</style>
 	<link rel="icon" href="favicon.svg" type="image/svg+xml">
+	<link rel="manifest" href="manifest.webmanifest">
+	<link rel="apple-touch-icon" href="apple-touch-icon.png">
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="theme-color" content="#0b1021">
 	<title>UNMAP on EqualTiles (prototype)</title>
@@ -79,6 +86,7 @@
 <body>
 	<!-- ortho:boot -->
 	<div id="map"></div>
+	<div id="place-search" hidden></div>
 	<div id="status" hidden><div class="title">UNMAP on EqualTiles (prototype)</div><div class="local"></div><details class="tech"><summary>Connection and device details</summary><ul class="rows"></ul></details><button type="button" class="close" aria-label="Close">×</button></div>
 	<button type="button" id="data-btn" aria-label="Data details" title="Data details" aria-expanded="false" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#3f4757" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg></button>
 	<script type="module" src="./main.ts"></script>
