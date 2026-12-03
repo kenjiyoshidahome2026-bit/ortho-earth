@@ -133,7 +133,7 @@ export interface RendererGPUOptions {
 	noLx?: boolean;   // 層の画面効果（S-P1-1/3/4/5＝端と継ぎ・破線・translate/blur・模様）を切る（?nolx=1＝2026-10-22 より前の WebGPU の絵：丸い端・CPU で刻む破線・模様の塗りは描かない）
 	/** 逆向きの浮動小数深度（wgsl.ts rzWgsl）＝depth32float-stencil8 が要る（無い端末は対数深度のまま）。既定 true（2026-11-11）・false＝対数深度（?depth=log） */
 	depthRZ?: boolean;
-	fragDepth?: boolean; gndFast?: boolean; quad4?: boolean; cpuElev?: boolean; terrLod?: boolean; /** 間引きの足元（既定 true・?shedfoot=0 で false）＝ATLAS_FOOT_WGSL */ shedFoot?: boolean; requestDraw?: () => void;
+	fragDepth?: boolean; gndFast?: boolean; quad4?: boolean; cpuElev?: boolean; /** GPU の確保の帳簿（?gpulog=1・gpualloc.ts） */ gpuLog?: boolean; terrLod?: boolean; /** 間引きの足元（既定 true・?shedfoot=0 で false）＝ATLAS_FOOT_WGSL */ shedFoot?: boolean; requestDraw?: () => void;
 	/** 動いている間の地形メッシュの間引き（頂点おき・2 か 4。0/未指定＝しない）。同じ頂点配列に粗い index を 1 本足し、draw(opts.moving) の間だけそれで描く（?terrcoarse・2026-11-07） */
 	terrCoarse?: number;
 	/** 粗い index を常に使う（A/B＝間引きそのものの費用を測る・?terrcoarsealways=1） */
@@ -443,6 +443,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 		console.warn("[gpu] requestDevice with adapter limits failed = retrying with default limits:", (e as Error)?.message || e);
 		return adapter!.requestDevice(reqFeats.length ? { requiredFeatures: reqFeats } : {});
 	});
+	if (rOpts.gpuLog) (await import("./gpualloc.ts")).tallyGpuAllocs(device);   // ?gpulog=1＝確保を呼び手ごとに数える（台帳の外の確保を探す計器）
 	const tDevice = performance.now();
 	const ctx = (canvas as { getContext(id: "webgpu"): GPUCanvasContext | null }).getContext("webgpu");
 	if (!ctx) throw new Error("webgpu context unavailable");

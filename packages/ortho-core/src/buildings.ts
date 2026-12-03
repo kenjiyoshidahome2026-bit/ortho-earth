@@ -37,9 +37,20 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 	const src = (layers as DecodedTile)[B.layer];
 	if (!src || z < minZ) return null;       // 建物は近景(高z)タイルのみ
 	const [ox, oy] = origin;
-	const pos: number[] = [], shade: number[] = [], anchor: number[] = [];
-	const pjF = proj ? proj.toLonLat(src.extent, 0, 0) : null;
-	const toLL = pjF ? (px: number, py: number): [number, number] => { const o: [number, number] = [0, 0]; pjF(px, py, o, 0); return o; } : (px: number, py: number): [number, number] => tileLocalToLonLat(x, y, z, px, py, src.extent);
+	// 型付き配列へ直に書く（2026-12-03）：旧は number[] へ 1 値ずつ push・頂点ごとに [lon, lat] の小さな配列を作っていた＝実タイルの組み立て（東京 N12）の 46% がこの関数の本体だった。
+	//   出す値は旧と同じ（倍精度で計算 → Float32 へ丸める順も同じ）。容量は倍々に伸ばし、最後に使った長さで切る
+	let cap = 0, nV = 0, pos = new Float32Array(0), shade = new Float32Array(0), anchor = new Float32Array(0);
+	const reserve = (add: number): void => {
+		if (nV + add <= cap) return;
+		cap = Math.max(nV + add, cap * 2, 4096);
+		const p = new Float32Array(cap * 3), s = new Float32Array(cap), a = new Float32Array(cap * 2);
+		p.set(pos.subarray(0, nV * 3)); s.set(shade.subarray(0, nV)); a.set(anchor.subarray(0, nV * 2));
+		pos = p; shade = s; anchor = a;
+	};
+	let ax = 0, ay = 0;
+	const vtx = (x: number, y: number, z: number, sh: number): void => { const i = nV++; pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z; shade[i] = sh; anchor[i * 2] = ax; anchor[i * 2 + 1] = ay; };
+	const pjF = proj ? proj.toLonLat(src.extent, 0, 0) : null, tmp = [0, 0];
+	let ll = new Float64Array(256);   // 輪の頂点の経緯度（原点からの差）・使い回し
 
 	for (const f of src.features) {
 		if (B.levelKey && f.props[B.levelKey] !== 0) continue;        // 地上レベルのみ（階層の属性は申告側が指名）
@@ -48,26 +59,31 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 		const h = hM * EXAG / EARTH_M(), h0 = bk > 0 && bk < hM ? bk * EXAG / EARTH_M() : 0;   // h0＝下端（0＝地面から）
 		for (const [flat, holes] of polygons(f.geom!)) {
 			const nv = flat.length / 2;
-			const ll: [number, number][] = new Array(nv);
-			for (let i = 0; i < nv; i++) { const [lon, lat] = toLL(flat[i * 2], flat[i * 2 + 1]); ll[i] = [lon - ox, lat - oy]; }
-			const ax = ll[0][0], ay = ll[0][1];   // 建物の基準点：一棟の全頂点で単一標高＝垂直プリズム（屋根水平）
+			if (ll.length < nv * 2) ll = new Float64Array(Math.max(nv * 2, ll.length * 2));
+			for (let i = 0; i < nv; i++) {
+				if (pjF) pjF(flat[i * 2], flat[i * 2 + 1], tmp, 0);
+				else { const q = tileLocalToLonLat(x, y, z, flat[i * 2], flat[i * 2 + 1], src.extent); tmp[0] = q[0]; tmp[1] = q[1]; }
+				ll[i * 2] = tmp[0] - ox; ll[i * 2 + 1] = tmp[1] - oy;
+			}
+			ax = ll[0]; ay = ll[1];   // 建物の基準点：一棟の全頂点で単一標高＝垂直プリズム（屋根水平）
+			const tris = earcut(flat, holes, 2), nt = tris.length;
+			reserve(nt * (h0 > 0 ? 2 : 1) + nv * 6);
 			// 屋根（上面, height=h）
-			const tris = earcut(flat, holes, 2);
-			for (const idx of tris) { const p = ll[idx]; pos.push(p[0], p[1], h); shade.push(ROOF); anchor.push(ax, ay); }
-			if (h0 > 0) for (const idx of tris) { const p = ll[idx]; pos.push(p[0], p[1], h0); shade.push(WALL); anchor.push(ax, ay); }   // 浮いている部分の底
+			for (let k = 0; k < nt; k++) { const j = tris[k] * 2; vtx(ll[j], ll[j + 1], h, ROOF); }
+			if (h0 > 0) for (let k = 0; k < nt; k++) { const j = tris[k] * 2; vtx(ll[j], ll[j + 1], h0, WALL); }   // 浮いている部分の底
 			// 壁（各リングの辺ごとに地上0→上h の quad）
-			const ringStarts = [0, ...(holes || []), nv];
-			for (let r = 0; r < ringStarts.length - 1; r++) {
-				const a = ringStarts[r], b = ringStarts[r + 1];
+			const nr = (holes ? holes.length : 0) + 1;
+			for (let r = 0; r < nr; r++) {
+				const a = r === 0 ? 0 : holes![r - 1], b = r < nr - 1 ? holes![r] : nv;
 				for (let i = a; i < b; i++) {
-					const j = (i + 1 < b) ? i + 1 : a, p0 = ll[i], p1 = ll[j];
-					pos.push(p0[0], p0[1], h0, p1[0], p1[1], h0, p1[0], p1[1], h); shade.push(WALL, WALL, WALL); anchor.push(ax, ay, ax, ay, ax, ay);
-					pos.push(p0[0], p0[1], h0, p1[0], p1[1], h, p0[0], p0[1], h); shade.push(WALL, WALL, WALL); anchor.push(ax, ay, ax, ay, ax, ay);
+					const j = (i + 1 < b) ? i + 1 : a, x0 = ll[i * 2], y0 = ll[i * 2 + 1], x1 = ll[j * 2], y1 = ll[j * 2 + 1];
+					vtx(x0, y0, h0, WALL); vtx(x1, y1, h0, WALL); vtx(x1, y1, h, WALL);
+					vtx(x0, y0, h0, WALL); vtx(x1, y1, h, WALL); vtx(x0, y0, h, WALL);
 				}
 			}
 		}
 	}
-	return pos.length ? { pos: new Float32Array(pos), shade: new Float32Array(shade), anchor: new Float32Array(anchor) } : null;
+	return nV ? { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2) } : null;
 }
 
 // ドロップGIS/moj筆のジオメトリを地形に沿わせて描く（fillなし）＝各頂点を「自分の標高」に落とす。ポリゴン/線/点の全型。

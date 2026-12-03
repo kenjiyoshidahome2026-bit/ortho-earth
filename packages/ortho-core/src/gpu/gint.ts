@@ -66,7 +66,7 @@ export interface GintHost {
 	clipInfo?: () => GintClipInfo | null;
 	gintCtx?: () => GintDepthCtx | null;
 }
-export interface GintGPUOptions { requestDraw?: () => void; noSB?: boolean; quad4?: boolean; layerH?: number }
+export interface GintGPUOptions { requestDraw?: () => void; noSB?: boolean; quad4?: boolean; layerH?: number; /** storage buffer で描ける時もテクスチャを並べて持つ（旧の動き・?gintboth=1） */ texToo?: boolean }
 /** 層のスタイル（worker の style メッセージ）＝computeDrawData のノブ＋noDepth */
 export type GintStyle = Omit<DrawInput, "cam"> & { noDepth?: boolean };
 type GintInput = DrawInput & { noDepth?: boolean };
@@ -166,7 +166,7 @@ export function uploadTexArrU32(device: GPUDevice, raw: Uint32Array, w: number, 
 }
 const ROLE = { stencil: 0, fill: 1, line: 2, lineHidden: 3, hilite: 4, maskStencil: 5, maskFill: 6, point: 7, pointHi: 8, pickLine: 9, pickPoint: 10 };
 
-export function createGintLayerGPU(host: GintHost, { requestDraw, noSB, quad4 = host.quad4 !== false, layerH = 0 }: GintGPUOptions = {}) {   // layerH＝2D 配列の層の高さの上書き（検定用・?gintlh=）   // quad4＝線・点を index の 4 頂点で描く（perf plan P3・既定 true・?quad4=0 で旧 6 頂点）
+export function createGintLayerGPU(host: GintHost, { requestDraw, noSB, quad4 = host.quad4 !== false, layerH = 0, texToo = false }: GintGPUOptions = {}) {   // layerH＝2D 配列の層の高さの上書き（検定用・?gintlh=）   // quad4＝線・点を index の 4 頂点で描く（perf plan P3・既定 true・?quad4=0 で旧 6 頂点）
 	const LAZY = !!host.lazyPipes;   // ?lazypipe=1（renderer と同じ）＝パイプラインを初回使用時に作る（2026-11-06 Galaxy 実測：gint の 28 本が起動時の GPU プロセスを数秒ふさいだ）
 	const { device, format } = host;
 	let bakeRev = 0;   // 地面アトラスへ焼いた面の失効世代（内容・スタイル・表示・層構成が変わるたび +1＝renderer の合成鍵）
@@ -400,6 +400,21 @@ export function createGintLayerGPU(host: GintHost, { requestDraw, noSB, quad4 = 
 	const bufU32 = (raw: Uint32Array) => { const b = device.createBuffer({ size: Math.max(4, raw.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); plainOr(raw, v => device.queue.writeBuffer(b, 0, v)); return b; };
 	// raw＝padding 前の生配列（storage は 4096 幅の折り返しが要らない）。binding 上限（既定 128 MiB・renderer がアダプタの実力値を要求＝Apple は 4 GiB 級）を超える層はテクスチャ（2D 配列）のまま。
 	const regBuf = (tex: GPUTexture, raw: Uint32Array | null | undefined) => { if (SB && raw && raw.byteLength <= SB_LIMIT) bufOf.set(tex, bufU32(raw)); return tex; };
+	// storage 経路で描ける機械は、同じ中身をテクスチャ（2D 配列）にまで載せない（2026-12-03・M1 の実測：世界帯の国境の層で arc／meta が
+	// テクスチャ 456 MB＋buffer 455 MB の二重＝z6 へ引いた所で GPU が 1.4 GB 跳ね、戻しても下がらなかった）。
+	// テクスチャの代わりに 1×1 の札を置き、bufOf の鍵にする（描く側の texBG(sb, L.arcTex, …) は書き換えない）。札の層は必ず storage で描く＝
+	// 1 本でも binding 上限を超える配列は札にせず旧どおり実物のテクスチャで（SB_ONLY の門＝上限 1 GiB 以上の機械＝Apple・デスクトップ）。?gintboth=1＝旧の二重持ち
+	// layerH の上書き（検定 ?gintlh=）は 2D 配列の分割送りを見るためのもの＝札にせず実物のテクスチャを組む
+	const SB_ONLY = SB && !texToo && !(layerH > 0) && SB_LIMIT >= 1 << 30;
+	const upload2 = (raw: Uint32Array, w: number, fmt: GPUTextureFormat, comps: number, minTexels = 0): GPUTexture => {
+		if (SB_ONLY && raw.byteLength <= SB_LIMIT) {
+			const tag = device.createTexture({ size: [1, 1, 1], format: fmt, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+			bufOf.set(tag, bufU32(raw));
+			return tag;
+		}
+		if (SB_ONLY) console.warn(`[gint/gpu] ${(raw.byteLength / 1048576).toFixed(0)} MB array exceeds the storage binding limit — this layer is drawn from textures`);
+		return regBuf(texArrU32(raw, w, fmt, comps, minTexels), raw);
+	};
 	// 破棄はテクスチャと対で（WeakMap の自然回収待ち＝GC まで VRAM を掴む）。buffer の無いテクスチャにも安全
 	const dropTex = (tex: GPUTexture | null | undefined) => { if (!tex) return; const b = bufOf.get(tex); if (b) { b.destroy(); bufOf.delete(tex); } tex.destroy(); };
 	// この層が storage 経路で描けるか（group(2) の全資源に buffer が揃っているか）＝各層の draw/pick 入口でラッチ
@@ -449,7 +464,7 @@ export function createGintLayerGPU(host: GintHost, { requestDraw, noSB, quad4 = 
 	// 丸ごとの padding 済み写しは作らない（uploadTexArrU32＝満杯の行は raw の view をそのまま writeTexture、端の半端な 1 行だけ詰め物）
 	const texArrU32 = (raw: Uint32Array, w: number, fmt: GPUTextureFormat, comps: number, minTexels = 0) => uploadTexArrU32(device, raw, w, fmt, comps, LH, minTexels);
 	function uploadMetaTex(metaU32: Uint32Array, edgeCount: number): GPUTexture {
-		return regBuf(texArrU32(metaU32, TEX_META_W, "rgba32uint", 4, edgeCount), metaU32);   // 複製行（長辺の細分用・メタ末尾）も載せる＝minTexels は edgeCount
+		return upload2(metaU32, TEX_META_W, "rgba32uint", 4, edgeCount);   // 複製行（長辺の細分用・メタ末尾）も載せる＝minTexels は edgeCount
 	}
 	function applyArtifacts(L: GintLayer, art: BakeBaseResult) {
 		const { gintData } = L as { gintData: GpuGintData };
@@ -458,7 +473,7 @@ export function createGintLayerGPU(host: GintHost, { requestDraw, noSB, quad4 = 
 		L.arcTex = null;
 		if (ab?.length) {
 			const arcU32 = new Uint32Array(ab.buffer, ab.byteOffset, ab.byteLength / 4);
-			L.arcTex = regBuf(texArrU32(arcU32, TEX_ARC_W, "rg32uint", 2), arcU32);
+			L.arcTex = upload2(arcU32, TEX_ARC_W, "rg32uint", 2);
 		}
 		dropTex(L.metaTex);
 		L.metaTex = null;
@@ -501,9 +516,9 @@ export function createGintLayerGPU(host: GintHost, { requestDraw, noSB, quad4 = 
 		if (pb?.length) {
 			const ptU32 = new Uint32Array(pb.buffer, pb.byteOffset, pb.byteLength / 4);
 			L.totalPoints = ptU32.length / 2;
-			L.ptTex = regBuf(texArrU32(ptU32, TEX_ARC_W, "rg32uint", 2), ptU32);
+			L.ptTex = upload2(ptU32, TEX_ARC_W, "rg32uint", 2);
 			const ptMetaRaw = gintData.point.subarray(0, L.totalPoints);
-			L.ptMetaTex = regBuf(texArrU32(ptMetaRaw, TEX_ARC_W, "r32uint", 1), ptMetaRaw);
+			L.ptMetaTex = upload2(ptMetaRaw, TEX_ARC_W, "r32uint", 1);
 		} else L.totalPoints = 0;
 		if (L.lodTiers?.length) L.lodTiers.forEach(t => dropTex(t.tex));
 		L.lodTiers = [];

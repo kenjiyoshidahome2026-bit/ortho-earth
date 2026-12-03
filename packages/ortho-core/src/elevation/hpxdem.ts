@@ -122,7 +122,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	const { baseUrl, fetchFn = (u: string, init?: RequestInit) => fetch(u, init), lowMem = false, sliceMs = 20 } = opts;
 	if (!baseUrl && !(opts.index && opts.fetchRaw)) throw new Error("hpx-dem: baseUrl (or index + fetchRaw) is required");
 	const base = baseUrl ? baseUrl.replace(/\/?$/, "/") : "";
-	const BUDGET = opts.cacheBytes ?? (lowMem ? 64 : 192) << 20;
+	const BUDGET = opts.cacheBytes ?? (lowMem ? 64 : 192) << 20;   // 1 つの読み口の分。読み口はスレッドごと＝ground worker を 2 本並べる時は呼び手が割る（hpxground-remote.ts・2026-12-03 M1 の実測：2 本×192 MB＋main で 500 MB 超）
 	let idxP: Promise<{ index: HpxDemIndex; raw: HpxDemRawFetcher }> | null = null;
 	const load = () => idxP ??= (async () => {
 		if (opts.index && opts.fetchRaw) return { index: typeof opts.index === "function" ? await opts.index() : opts.index, raw: opts.fetchRaw };
@@ -155,13 +155,16 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		const raw = e.stored && e.raw ? (e.parent ? hpxDemSeaMasked(e.order, e.npix, e.raw, W) ?? e.raw : e.raw) : null;   // 外洋の雑音の箱は表示だけ海に
 		let holes = !raw;
 		if (raw) for (let i = 0; i < raw.length; i++) if (raw[i] !== raw[i]) { holes = true; break; }
-		if (!holes) return e.full = raw;
+		// 束に在るタイルは、埋め済みを作った後は親が要らない（raw は自前・finestOrder は stored で止まる）＝親への参照を切る。
+		// 切らないと、控えから追い出した祖先の raw／full が子に握られたまま残り、予算の勘定の外でメモリーが増え続けた（2026-12-03・M1 の実測で 1 スレッド 40〜60 MB）
+		if (!holes) { if (e.stored) e.parent = null; return e.full = raw; }
 		const pf = e.parent ? fullOf(e.parent) : null, up = pf ? hpxUpsampleQuadrant(pf, e.npix & 3, W, SMOOTH_DIV) : null;
 		if (!raw && !up) return e.full = null;
 		const out = up ?? new Float32Array(W * W);
 		if (raw) for (let i = 0; i < out.length; i++) { const v = raw[i]; if (v === v) out[i] = v; else if (!up) out[i] = 0; }
 		for (let i = 0; i < out.length; i++) if (out[i] !== out[i]) out[i] = 0;
 		const add = out.byteLength; e.size += add; cacheBytes += done.get(hpxId(e.order, e.npix)) === e ? add : 0;
+		if (e.stored && e.raw) e.parent = null;
 		return e.full = out;
 	}
 	function entry(order: number, npix: number, signal?: AbortSignal | null): Promise<Entry | null> {
@@ -469,9 +472,12 @@ let sharedFactory: ((baseUrl: string, opts: Omit<HpxDemOptions, "baseUrl">) => H
 /** このスレッドの「分け合う読み口」の作り方を差し替える（null＝既定へ戻す）。描画のスレッドが、復号と標本化を別の worker に任せる窓口（hpxground-remote.ts の hpxDemOfRemote）を返す。
  *  null を返した置き場は既定（このスレッドで読む）。既に作った読み口は替わらない＝最初に使う前に呼ぶ */
 export function setSharedHpxDemFactory(fn: ((baseUrl: string, opts: Omit<HpxDemOptions, "baseUrl">) => HpxDem | null) | null): void { sharedFactory = fn; }
+/** このスレッドで作る「分け合う読み口」の控えの予算（バイト・null＝既定）。頁の main は 1 点の標高だけを読む（陰影の材料は ground worker）＝小さくてよい（2026-12-03） */
+let sharedBudget: number | null = null;
+export function setSharedHpxDemBudget(bytes: number | null): void { sharedBudget = bytes != null && bytes > 0 ? bytes : null; }
 export function sharedHpxDem(baseUrl: string, opts: Omit<HpxDemOptions, "baseUrl"> = {}): HpxDem {
 	const k = baseUrl.replace(/\/?$/, "/");
 	let d = shared.get(k);
-	if (!d) shared.set(k, d = sharedFactory?.(k, opts) ?? createHpxDem({ ...opts, baseUrl: k }));
+	if (!d) { const o = opts.cacheBytes == null && sharedBudget != null ? { ...opts, cacheBytes: sharedBudget } : opts; shared.set(k, d = sharedFactory?.(k, o) ?? createHpxDem({ ...o, baseUrl: k })); }
 	return d;
 }
