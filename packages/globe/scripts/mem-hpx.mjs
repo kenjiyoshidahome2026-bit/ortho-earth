@@ -95,10 +95,14 @@ const R = { out, url: pageUrl, host: os.hostname(), cpu: os.cpus()[0]?.model, ra
 const sample = async (name, shot = true) => {
 	await cdp.send("HeapProfiler.collectGarbage").catch(() => {}); await page.waitForTimeout(1500);
 	const [p, h, i] = [await procs(), await heaps(), await inPage()];
-	const S = { name, t: Math.round((Date.now() - t0) / 1000), req: reqN, reqMB: +(reqBytes / 1e6).toFixed(1), proc: p, heap: h, page: i };
+	// ?gpulog=1 の頁：render worker の GPU の確保の帳簿（gpualloc.ts）
+	let ga = null;
+	if (/[?&]gpulog=1/.test(pageUrl)) { const rp = h.workers.find(w => w.name === "render")?.path; if (rp) { const r = await ask(rp, "Runtime.evaluate", { expression: "JSON.stringify(self.__gpuAlloc ? self.__gpuAlloc() : null)", returnByValue: true }); try { ga = JSON.parse(r?.result?.value ?? "null"); } catch {} } }
+	const S = { name, t: Math.round((Date.now() - t0) / 1000), req: reqN, reqMB: +(reqBytes / 1e6).toFixed(1), proc: p, heap: h, page: i, gpuAlloc: ga };
 	R.steps.push(S);
 	if (shot) await page.screenshot({ path: `${out}-${R.steps.length}-${name.replace(/[^\w]+/g, "_")}.png` }).catch(() => {});
 	console.log(`${String(S.t).padStart(4)}s ${name.padEnd(16)} 頁 ${String(p.renderer).padStart(7)} MB・GPU ${String(p.gpu).padStart(7)} MB・本体 ${String(p.browser).padStart(6)} MB｜main js ${h.main?.js ?? "?"}＋buf ${h.main?.buf ?? "?"}・worker ${h.workerN} 本 js ${h.workerJs}＋buf ${h.workerBuf}｜幾何 ${i?.hpxvt?.cachedMB ?? "?"} MB（${i?.hpxvt?.cached ?? "?"} 枚）・gpuMem ${JSON.stringify(i?.gpuMem ?? null)}｜要求 ${reqN} 本 ${S.reqMB} MB`);
+	if (ga) console.log(`      GPU の確保（帳簿）：今 ${ga.liveMB} MB・山 ${ga.peakMB} MB｜` + ga.top.slice(0, 6).map(r => `${r.MB} MB×${r.n} ${r.at}`).join("｜"));
 	return S;
 };
 
@@ -123,7 +127,7 @@ await go("#2/20/140/0t"); await settle(); await sample("world-z2");
 await go("#15/35.681/139.767/60t"); await settle(60000); await sample("back-tokyo");
 }
 await page.waitForTimeout(60000); const last = await sample("rest-60s", false);
-if (process.env.GPUMEM === "1") console.log("perf.gpu: " + JSON.stringify(await page.evaluate(() => { try { return window.__perf?.().gpu ?? null; } catch { return null; } })));
+if (last.gpuAlloc) console.log("GPU の確保（最後の段・上位 30）：\n" + last.gpuAlloc.top.map(r => `${String(r.MB).padStart(8)} MB ×${String(r.n).padStart(5)}（山 ${r.peakMB} MB・作った ${r.made}）  ${r.at}`).join("\n"));
 if (process.env.SNAP === "1") {
 	const SN = +(process.env.SNAP_N || 4), list = [null, ...last.heap.workers.slice(0, SN).map(w => w.path)];
 	for (const pth of list) {
