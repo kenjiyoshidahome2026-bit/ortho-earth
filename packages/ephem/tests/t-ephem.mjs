@@ -7,7 +7,7 @@
 //   ガリレオ衛星     円軌道モデル（実測 最大 1.2°＝離心率と秤動を捨てた分）
 //   他の衛星         Laplace 面まわりの歳差楕円（1800–2050 全域 ~2,600 標本/衛星の実測最大の約 2 倍を衛星ごとに＝SAT_LIMIT）
 import fs from "node:fs";
-import { bodyPos, moonGeo, satRel, satPos, orientation, SATELLITES, satById, AU_KM } from "../src/index.ts";
+import { bodyPos, moonGeo, satRel, satPos, orientation, SATELLITES, satById, AU_KM, moonOrbitPoints, smoothLoop } from "../src/index.ts";
 
 const fix = JSON.parse(fs.readFileSync(new URL("./horizons-fixture.json", import.meta.url), "utf8"));
 const ang = (a, b) => Math.acos(Math.min(1, (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / Math.hypot(...a) / Math.hypot(...b))) * 180 / Math.PI;
@@ -56,6 +56,28 @@ for (const b of SATELLITES) {
 {
 	const d = new Date("2026-01-01T00:00:00Z"), j = bodyPos("jupiter", d), p = satPos("io", d);
 	check("satPos = parent + satRel", Math.abs(Math.hypot(p[0] - j[0], p[1] - j[1], p[2] - j[2]) * AU_KM - 421745), 1, " km");
+}
+// 軌道線の細分（smoothLoop）：元の標本を全部そのまま通る＋真横から見た折り返しの角（隣り合う辺の折れ角の最大）が小さくなる。
+// 月の軌道を軌道面すれすれ（見かけの短径＝長径の 2%）から見た絵で測る＝報告（2026-12-04 solar の折り返しが角ばる）の再現
+{
+	const d = new Date("2026-01-01T00:00:00Z"), raw = moonOrbitPoints(d, 128, 1), sm = moonOrbitPoints(d, 128, 8);
+	let off = 0;
+	for (let i = 0; i < 127; i++) for (let x = 0; x < 3; x++) off = Math.max(off, Math.abs(sm[i * 24 + x] - raw[i * 3 + x]));
+	check("smoothLoop keeps original samples", off * AU_KM, 1e-3, " km");
+	// 軌道面の法線を求めて、面の中の 2 軸＋法線へ射影＝ほぼ真横（法線成分を 50 倍に強めた視線）から見た 2D
+	const pole = (() => { let n = [0, 0, 0]; for (let i = 0; i < 128; i++) { const a = [raw[i * 3], raw[i * 3 + 1], raw[i * 3 + 2]], j = (i + 32) % 128, b = [raw[j * 3], raw[j * 3 + 1], raw[j * 3 + 2]];
+		n = [n[0] + a[1] * b[2] - a[2] * b[1], n[1] + a[2] * b[0] - a[0] * b[2], n[2] + a[0] * b[1] - a[1] * b[0]]; } const l = Math.hypot(...n); return n.map(v => v / l); })();
+	const u = [raw[0], raw[1], raw[2]], ul = Math.hypot(...u), U = u.map(v => v / ul);
+	const V = [pole[1] * U[2] - pole[2] * U[1], pole[2] * U[0] - pole[0] * U[2], pole[0] * U[1] - pole[1] * U[0]];
+	const maxTurn = (f) => { const m = f.length / 3, P = []; for (let i = 0; i < m; i++) { const q = [f[i * 3], f[i * 3 + 1], f[i * 3 + 2]];
+		P.push([q[0] * U[0] + q[1] * U[1] + q[2] * U[2], 0.02 * (q[0] * V[0] + q[1] * V[1] + q[2] * V[2])]); }
+		let mx = 0; for (let i = 0; i < m; i++) { const a = P[(i - 1 + m) % m], b = P[i], c = P[(i + 1) % m];
+			if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-12 || Math.hypot(c[0] - b[0], c[1] - b[1]) < 1e-12) continue;
+			const t1 = Math.atan2(b[1] - a[1], b[0] - a[0]), t2 = Math.atan2(c[1] - b[1], c[0] - b[0]); let dt = Math.abs(t2 - t1); if (dt > Math.PI) dt = 2 * Math.PI - dt; mx = Math.max(mx, dt); }
+		return mx * 180 / Math.PI; };
+	const a0 = maxTurn(raw), a1 = maxTurn(sm);
+	console.log(`  edge-on moon orbit corner: ${a0.toFixed(1)}° (128 pts) → ${a1.toFixed(1)}° (×8)`);
+	check("edge-on moon orbit max corner (smoothed)", a1, a0 / 4, "°");
 }
 console.log(fail ? `\nFAIL  ${fail}` : "\nPASS");
 process.exit(fail ? 1 : 0);

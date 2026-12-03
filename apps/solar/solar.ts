@@ -18,7 +18,7 @@ import type { BucketProvider } from "geopbf";
 import { nativeBucket } from "native-bucket";
 import { gunzip, isGzip } from "geopbf/gzip";
 import { BODIES, byId, bodyPos, orientation, orbitPointsRel, moonOrbitPoints, eqToEcl, AU_KM, LIGHT_MIN_PER_AU, D2R,
-	SATELLITES, satById, satPos, satOrbitPoints } from "@ortho-earth/ephem";   // packages/ephem へ昇格（japan太陽系圏と共用）
+	SATELLITES, satById, satPos, satOrbitPoints, smoothLoop } from "@ortho-earth/ephem";   // packages/ephem へ昇格（japan太陽系圏と共用）
 import type { Body, Satellite, Vec3, Mat3 } from "@ortho-earth/ephem";
 import { tr, setLang, getLang, isRTL, applyDom } from "./i18n.ts";
 import { createClock, fmtUTC } from "@ortho-earth/ephem/clock";   // 共通の時計（#42）＝地図（globe）と同じ部品
@@ -363,13 +363,26 @@ export async function createSolar({ target, lang, view, hash = false, keyboard =
 	const lineP = prog(`
 		in vec3 a_pos;
 		uniform vec3 u_camPos; uniform mat4 u_view, u_proj; uniform float u_logC;
+		out vec3 v_rel;
 		void main() {
-			vec4 P = u_proj * (u_view * vec4(a_pos - u_camPos, 1.0));
+			v_rel = a_pos - u_camPos;
+			vec4 P = u_proj * (u_view * vec4(v_rel, 1.0));
 			${LOGZ}
 			gl_Position = P;
 		}`, `
-		uniform vec4 u_color; out vec4 o;
-		void main() { o = u_color; }`);
+		// 天体の円盤の上には軌道線を描かない（本人 2026-12-04「惑星の上には軌道がない方がいい」）。
+		// 軌道は天体の中心を通る＝カメラ側へ抜けた区間は球の「手前」に実在し、深度では隠れない。
+		// 画素の視線が天体の球（描いた半径・雲の殻込み）に当たるなら捨てる＝前後を問わず円盤の上は消える
+		in vec3 v_rel; uniform vec4 u_color; uniform vec4 u_hole[8]; uniform int u_nHole; out vec4 o;
+		void main() {
+			vec3 d = normalize(v_rel);
+			for (int i = 0; i < 8; i++) {
+				if (i >= u_nHole) break;
+				vec3 c = u_hole[i].xyz; float t = dot(c, d);
+				if (t > 0.0 && dot(c, c) - t * t < u_hole[i].w * u_hole[i].w) discard;
+			}
+			o = u_color;
+		}`);
 	// 恒星（無限遠天球＝平行移動を無視・80AUの殻に置く）
 	const starP = prog(`
 		in vec3 a_pos; in vec3 a_col; in float a_size; in float a_bright;
@@ -462,7 +475,7 @@ export async function createSolar({ target, lang, view, hash = false, keyboard =
 		return vao;
 	})();
 	// 軌道線 VBO（動的）：惑星ごとに保持。頂点＝惑星自身からの相対（RTE・惑星の傍ほど密）＝時刻が動いたら焼き直す
-	// （512 点×10 惑星のケプラー解き＝0.1ms 級。止めて見回す間は焼かない）
+	// （1024 点×10 惑星のケプラー解き＝0.2ms 級。止めて見回す間は焼かない）
 	const orbitVbo: Record<string, LineVao> = {};
 	function lineVao(data: Float32Array): LineVao {
 		const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
@@ -473,7 +486,7 @@ export async function createSolar({ target, lang, view, hash = false, keyboard =
 	function ensureOrbit(id: string, date: Date) {
 		let o = orbitVbo[id];
 		if (o && o.t === date.getTime()) return o;
-		const pts = orbitPointsRel(id, date);
+		const pts = orbitPointsRel(id, date, 1024);   // 1024 点（旧 512）＝裏側の刻み 0.7°・真横から見た折り返しも角が立たない
 		if (!o) { o = lineVao(pts); orbitVbo[id] = o; }
 		else { gl.bindBuffer(gl.ARRAY_BUFFER, o.b); gl.bufferData(gl.ARRAY_BUFFER, pts, gl.DYNAMIC_DRAW); }
 		o.t = date.getTime();
@@ -494,7 +507,7 @@ export async function createSolar({ target, lang, view, hash = false, keyboard =
 	// 衛星の軌道線（その時刻の楕円）：親からの相対。起点＝衛星の今の位置（衛星は常に折れ線の頂点）＝描くたびに焼く（192 点×衛星数＝親の傍でだけ）
 	const satOrbit: Record<string, LineVao> = {};
 	function ensureSatOrbit(b: SolarBody, date: Date) {
-		const pts = satOrbitPoints(b.id, date, 192, true);   // 親心のまま受け取る（日心で f32 を通すと遠い親ほど線が崩れる）
+		const pts = smoothLoop(satOrbitPoints(b.id, date, 192, true), 4);   // 768 点に補間＝折り返しの角を消す   // 親心のまま受け取る（日心で f32 を通すと遠い親ほど線が崩れる）
 		let o = satOrbit[b.id];
 		if (!o) o = satOrbit[b.id] = lineVao(pts);
 		else { gl.bindBuffer(gl.ARRAY_BUFFER, o.b); gl.bufferData(gl.ARRAY_BUFFER, pts, gl.DYNAMIC_DRAW); }
@@ -1101,6 +1114,7 @@ export async function createSolar({ target, lang, view, hash = false, keyboard =
 		// 2) 天体球（+土星の環）。位置はCPUでカメラ相対化（RTE）・遠い天体は最小px径に半径を持ち上げ
 		const dpr = Math.min(2, devicePixelRatio || 1);
 		const screens: Record<string, Screen | null> = {};
+		const holes: number[][] = [];   // この frame に描いた球 [x,y,z（カメラ相対）, 半径, 見かけの大きさ]
 		for (const b of ALL) { screens[b.id] = project(P[b.id]); drawn[b.id] = { x: screens[b.id] ? screens[b.id]!.x : null, y: screens[b.id] ? screens[b.id]!.y : 0, t: clock.time }; }
 		gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
 		gl.useProgram(sphereP.p); setCommon(sphereP, view);
@@ -1179,6 +1193,7 @@ export async function createSolar({ target, lang, view, hash = false, keyboard =
 				gl.uniform1f(sphereP.u.u_cloud, 0);
 			}
 			b._rel = rel; b._drawR = drawR; b._sun = sd; b._M = M;
+			holes.push([rel[0], rel[1], rel[2], drawR * 1.003, drawR / dist]);   // 軌道線の穴（雲の殻 0.25% より僅かに大きく）
 		}
 		// 環は球の後（半透明・両面）。クランプ中も環ごと拡大＝土星の見た目を保つ
 		gl.disable(gl.CULL_FACE);
@@ -1202,6 +1217,11 @@ export async function createSolar({ target, lang, view, hash = false, keyboard =
 		if (lineFade > 0.01) {
 			gl.depthMask(false);
 			gl.useProgram(lineP.p); setCommon(lineP, view);
+			// 穴＝見かけの大きい順に 8 つ（点ほどの天体は線を消しても見えない）
+			holes.sort((a, b) => b[4] - a[4]);
+			const nHole = Math.min(8, holes.length), hv = new Float32Array(32);
+			for (let i = 0; i < nHole; i++) hv.set(holes[i].slice(0, 4), i * 4);
+			gl.uniform4fv(lineP.u.u_hole, hv); gl.uniform1i(lineP.u.u_nHole, nHole);
 			// 頂点は基準天体からの相対＝「カメラ − 基準」を f64 で引いて渡す（惑星の軌道＝惑星自身・月と衛星の軌道＝親）
 			const relLine = (o: LineVao, parentId: string, col: number[], a: number) => {
 				const c = P[parentId];

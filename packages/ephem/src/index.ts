@@ -208,11 +208,29 @@ export function orbitPointsRel(id: string, date: Date, n = 512): Float32Array {
 	}
 	return out;
 }
+// 閉じた折れ線を Catmull-Rom（一様）で k 倍に細分＝元の頂点は全部そのまま通る（天体が頂点＝ズレゼロの約束を保つ）。
+// 軌道を真横近くから見ると楕円の折り返しは画面上で急カーブに潰れ、等間隔の弦では角が立つ（#solar 2026-12-04 報告）。
+// 天体の式を k 倍評価する代わりに 3 次補間で埋める＝コストはほぼ足し算だけ。標本の間隔が滑らかに変わる列にだけ使う
+export function smoothLoop(src: Float32Array, k = 4): Float32Array {
+	const n = src.length / 3;
+	if (k <= 1 || n < 4) return src;
+	const out = new Float32Array(n * k * 3);
+	for (let i = 0; i < n; i++) {
+		const a = ((i - 1 + n) % n) * 3, b = i * 3, c = ((i + 1) % n) * 3, d = ((i + 2) % n) * 3;
+		for (let j = 0; j < k; j++) {
+			const t = j / k, t2 = t * t, t3 = t2 * t;
+			const wa = -0.5 * t3 + t2 - 0.5 * t, wb = 1.5 * t3 - 2.5 * t2 + 1, wc = -1.5 * t3 + 2 * t2 + 0.5 * t, wd = 0.5 * t3 - 0.5 * t2;
+			const o = (i * k + j) * 3;
+			for (let x = 0; x < 3; x++) out[o + x] = wa * src[a + x] + wb * src[b + x] + wc * src[c + x] + wd * src[d + x];
+		}
+	}
+	return out;
+}
 // 月の軌道線：恒星月一周を時間サンプル（摂動込みの実形状）。中心＝渡された時刻の地球。
 // 摂動（出没差＝引数が朔望月周期）で1恒星月後は同点に戻らない＝この曲線は本当は閉じない。
 // 継ぎ目のカクつきを月の真横に置かないため「今を中心に±半月」でサンプル＝継ぎ目は月の対極（遠側）、
 // 閉じ誤差（半径の数%）は末尾15%の弧へ線形に配って馴染ませる＝月の居る側の弧は生の摂動軌道のまま。
-export function moonOrbitPoints(date: Date, n = 128): Float32Array {
+export function moonOrbitPoints(date: Date, n = 128, k = 8): Float32Array {   // 戻りは (n−1)·k 点（k=1 は従来どおり n 点）
 	const e = helio("earth", jcT(date)), out = new Float32Array(n * 3);
 	const t0 = date.getTime(), P = 27.321661 * 864e5;
 	const raw: Vec3[] = [];
@@ -227,7 +245,8 @@ export function moonOrbitPoints(date: Date, n = 128): Float32Array {
 		raw[i][0] += gap[0] * w; raw[i][1] += gap[1] * w; raw[i][2] += gap[2] * w;   // 末尾＝先頭と同点→LOOPの閉じ辺は零長
 	}
 	for (let i = 0; i < n; i++) { out[i * 3] = raw[i][0]; out[i * 3 + 1] = raw[i][1]; out[i * 3 + 2] = raw[i][2]; }
-	return out;
+	// 月の式（摂動項が多い）は n 回だけ・折り返しの丸みは補間で。末尾は先頭と同点（零長の閉じ辺）＝細分では外して等間隔の輪にする
+	return k > 1 ? smoothLoop(out.subarray(0, (n - 1) * 3), k) : out;
 }
 
 // ---- 3×3 の道具（衛星と自転で共用） ----

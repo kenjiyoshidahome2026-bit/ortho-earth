@@ -8,7 +8,7 @@
 //  - 地球は engine の球がそのまま主役。約3px を切る z≈-4.8 からこちらの点表示が代打に立つ
 //  - 時刻は共通の時計（#42・map.clock・ephem/clock）＝地球の夜の側・星空・衛星と同じ「その時刻」（旧＝実時刻のみ・時間旅行は ortho-solar へ＝本人裁定 9/23 で外した）
 import { cameraState } from "@ortho-earth/core";
-import { BODIES, bodyPos, moonGeo, orbitPointsThrough, EPS, AU_KM } from "@ortho-earth/ephem";
+import { BODIES, bodyPos, moonGeo, orbitPointsThrough, smoothLoop, EPS, AU_KM } from "@ortho-earth/ephem";
 import { gmstAt } from "@ortho-earth/ephem/sun";
 import type { CameraPose, CameraState } from "@ortho-earth/core/camera";
 import type { Body } from "@ortho-earth/ephem";
@@ -50,8 +50,8 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 		// 起点は天体と一緒に動く＝1時間で焼き直し（地球で0.04°＝弦のたるみはサブピクセルに留まる。192点評価＝軽い）
 		const o = orbitCache[id];
 		if (o && Math.abs(now - o.t) < 36e5) return o.pts;
-		const f = orbitPointsThrough(id, new Date(now), 192), pts: V3[] = [];
-		for (let i = 0; i < 192; i++) pts.push([f[i * 3], f[i * 3 + 1], f[i * 3 + 2]]);
+		const f = smoothLoop(orbitPointsThrough(id, new Date(now), 192), 4), pts: V3[] = [];   // 192 標本→768 点（折り返しの角を消す）
+		for (let i = 0; i < f.length / 3; i++) pts.push([f[i * 3], f[i * 3 + 1], f[i * 3 + 2]]);
 		orbitCache[id] = { t: now, pts };
 		return pts;
 	}
@@ -61,8 +61,10 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 		for (let i = 0; i < n; i++) raw.push(moonGeo(new Date(now - P / 2 + i / n * P)));
 		const B = Math.round(n * 0.15), g = [raw[0][0] - raw[n - 1][0], raw[0][1] - raw[n - 1][1], raw[0][2] - raw[n - 1][2]];
 		for (let k = 1; k <= B; k++) { const i = n - 1 - B + k, w = k / B; raw[i][0] += g[0] * w; raw[i][1] += g[1] * w; raw[i][2] += g[2] * w; }
-		moonCache = raw; moonCacheT = now;
-		return raw;
+		const f = smoothLoop(new Float32Array(raw.slice(0, n - 1).flat()), 8), sm: V3[] = [];   // 96 標本→760 点（末尾＝先頭と同点は外す）
+		for (let i = 0; i < f.length / 3; i++) sm.push([f[i * 3], f[i * 3 + 1], f[i * 3 + 2]]);
+		moonCache = sm; moonCacheT = now;
+		return sm;
 	}
 
 	// 世界→デバイスpx。mvp は f64 のまま CPU で回す（点数百個＝軽い）。戻り null＝背面
@@ -128,6 +130,12 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 
 		// 1) 軌道線（日心楕円を地心へ平行移動＝地球の公転軌道は画面中心を貫く）。月軌道は寄っている時だけ
 		ctx.lineWidth = Math.max(1, dpr);
+		// 地球の円盤の上には軌道線を描かない（本人 2026-12-04「惑星の上には軌道がない方がいい」）。この canvas は engine 球の
+		// 直上＝深度が無い＝地球の公転軌道（画面中心を貫く）と月軌道の手前側がそのまま球に乗っていた。円盤を evenodd で抜いて描く
+		const globePx = st.focal / Math.max(st.camDist, 1e-9);   // engine 地球の見かけ半径(device px)
+		const eS = globePx > 1 ? proj(st, [0, 0, 0]) : null;
+		ctx.save();
+		if (eS) { ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(eS.x, eS.y, globePx * 1.02 + 0.5 * dpr, 0, 7); ctx.clip("evenodd"); }
 		for (const b of BODIES) {
 			if (b.id === "sun" || b.id === "moon") continue;
 			const oa = (b.id === "earth" ? 1 : others) * 0.34 * fade;
@@ -141,9 +149,9 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 			ctx.strokeStyle = `rgba(200,200,200,${0.3 * fade})`;
 			strokeWorldLoop(st, moonOrbitGeo(now).map(p => eclToWorld(p, cg, sg)));
 		}
+		ctx.restore();
 
 		// 2) 天体：太陽=グロー＋芯、惑星=最小px下駄つきの点。地球は engine 球が約3pxを切ってから代打
-		const globePx = st.focal / Math.max(st.camDist, 1e-9);   // engine 地球の見かけ半径(device px)
 		const labels: Array<{ s: Proj; b: Body; r: number; a: number }> = [];
 		for (const b of BODIES) {
 			const isEarth = b.id === "earth";
