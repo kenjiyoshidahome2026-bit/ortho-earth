@@ -2280,9 +2280,9 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 	let rasterDraws: RasterDraws | null = null, memRaster = 0, sceneRev = 0;
 	let rasAtlasPipe: GPURenderPipeline | null = null, atlasFillPipe: GPURenderPipeline | null = null, atlasFillPipeMD: GPURenderPipeline | null = null;   // MD＝md シーンの塗り（頂点はプール＋origins）
 	let atlasFootPipe: GPURenderPipeline | null = null, atlasFootPipeMD: GPURenderPipeline | null = null;   // 間引きの足元（classic／md）
-	const atlBuf = device.createBuffer({ size: RAS_SLOT * 24, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // AtlP：窓 4×スロット 3（base/main/user）×ゲート 2＝24 枠
+	const atlBuf = device.createBuffer({ size: RAS_SLOT * 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // AtlP：窓 4×スロット 3（base/main/user）×ゲート 2＝24 枠
 	const atlBG = device.createBindGroup({ layout: bglRasP, entries: [{ binding: 0, resource: { buffer: atlBuf, offset: 0, size: 32 } }] });
-	const atlCPU = new Float32Array(RAS_SLOT / 4 * 24);
+	const atlCPU = new Float32Array(RAS_SLOT / 4 * 48);   // 48＝24 枠 × 2（経度 ±180° を越える窓は 1 周ずらした写しも焼く）
 	function rasterTex(bitmap: ImageBitmap): RasterTexH {
 		const w = bitmap.width, h = bitmap.height, levels = 1 + Math.floor(Math.log2(Math.max(w, h)));
 		const tex = device.createTexture({ size: [w, h], mipLevelCount: levels, format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
@@ -2435,7 +2435,11 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 					tiles.push({ d, slot: n, order, nearest: L.resampling === "nearest", split: L.split || 0 }); n++; gnd.tiles++;
 				}
 			}
-			const fills: AtlasFill[] = [], atOf: Record<string, number[]> = {};   // atOf[slot][gate]＝その窓の uniform の置き場（範囲で分けても同じ置き場を使う）
+			const fills: AtlasFill[] = [];
+			// 1 周に満たない窓が経度 ±180° を越える時は、塗りを 1 周ずらした写しも焼く（越えた側は塗りの座標の外＝旧は空で、傾けると陸の塗りが抜けて海の色が出た・2026-12-03 実機）
+			const lonShifts = a.win[2] >= 359.6 ? [0] : a.win[0] < -180 ? [0, -360] : a.win[0] + a.win[2] > 180 ? [0, 360] : [0];
+			for (const lonSh of lonShifts) {
+			const atOf: Record<string, number[]> = {};   // atOf[slot][gate]＝その窓の uniform の置き場（範囲で分けても同じ置き場を使う）
 			const fillSlots = [...(wantFills ? baseSlots : []), ...(userIn ? ["user"] : [])];
 			for (const slot of fillSlots) {
 				const scene = scenes[slot]; if (!sceneHas(scene)) continue;
@@ -2443,7 +2447,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 				atOf[slot] = [];
 				for (const gate of user ? [0] : [0, 1]) {   // user の li は図郭外の水域の帯に掛からない＝ゲート 0 だけ
 					const o = m * (RAS_SLOT / 4);
-					atlCPU[o] = scene.origin[0] - a.win[0]; atlCPU[o + 1] = scene.origin[1] - a.win[1]; atlCPU[o + 2] = 1 / a.win[2]; atlCPU[o + 3] = 1 / a.win[3];
+					atlCPU[o] = scene.origin[0] + lonSh - a.win[0]; atlCPU[o + 1] = scene.origin[1] - a.win[1]; atlCPU[o + 2] = 1 / a.win[2]; atlCPU[o + 3] = 1 / a.win[3];
 					atlCPU[o + 4] = gate; atlCPU[o + 5] = user ? 1 : baseA; atlCPU[o + 6] = 0; atlCPU[o + 7] = 0;
 					atOf[slot][gate] = m; m++;
 				}
@@ -2458,6 +2462,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 				fills.push({ slot, gate: 0, at: atOf[slot][0], user: false, lo, hi: Infinity }, { slot, gate: 1, at: atOf[slot][1], user: false });
 			}
 			if (atOf.user) fills.push({ slot: "user", gate: 0, at: atOf.user[0], user: true, pick: ua.host ? d => ua.anchorOf(d.li) === Infinity : null });
+			}
 			jobs.push({ a, tiles, fills, index: i });
 		}
 		if (n) device.queue.writeBuffer(rasBuf, 0, rasCPU.buffer, 0, n * RAS_SLOT);

@@ -426,7 +426,7 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 			const camCX = Math.floor(cam.center[0]), camCY = Math.floor(cam.center[1]);
 			const fx = Math.sin(cam.bearing || 0), fy = Math.cos(cam.bearing || 0);
 			const cells = 8, half = cells - 1 >> 1;
-			return { range: 1, originCX: camCX - half + Math.round(fx * 2), originCY: camCY - half + Math.round(fy * 2), cellsX: cells, cellsY: cells, cellRes: 400 };
+			return { range: 1, originCX: camCX - half + Math.round(fx * 2), originCY: Math.max(-90, Math.min(90 - cells, camCY - half + Math.round(fy * 2))), cellsX: cells, cellsY: cells, cellRes: 400 };   // 緯度は極で止める（極の先のセルは無い＝格子が極を越えて折り返す・2026-12-03）
 		}
 		if (range === 90) {
 			// 全球〜大陸ビュー（z<6.5）は窓を固定＝世界8セル（4×2）常駐。窓をカメラに追従させると
@@ -474,8 +474,10 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 			const fx = cam.center[0] / range - camCX, fy = cam.center[1] / range - camCY;
 			if (fx < fadeFrac)     votes.set("-1,0", (votes.get("-1,0") || 0) + 999);
 			if (fx > 1 - fadeFrac) votes.set("1,0",  (votes.get("1,0")  || 0) + 999);
-			if (fy < fadeFrac)     votes.set("0,-1", (votes.get("0,-1") || 0) + 999);
-			if (fy > 1 - fadeFrac) votes.set("0,1",  (votes.get("0,1")  || 0) + 999);
+			// 極の先のセルは無い（緯度 −90° より南・90° より北）＝票を入れない。旧＝止めが無く、極の近くで傾けると緯度 −100…−90° の段を読み、
+			// 格子が極を越えて経度＋180° の側へ折り返した（地面の絵が無い＝南極点に灰色のハートと帯・2026-12-03 実機）
+			if (fy < fadeFrac && (camCY - 1) * range >= -90)    votes.set("0,-1", (votes.get("0,-1") || 0) + 999);
+			if (fy > 1 - fadeFrac && (camCY + 2) * range <= 90) votes.set("0,1",  (votes.get("0,1")  || 0) + 999);
 		}
 		// セル上限：R01 は近景特化で小さく高精細に（遠景まで広げると grazing で粗いメッシュの壁が出る）。
 		const cap = range === 1 ? 4 : 8;
