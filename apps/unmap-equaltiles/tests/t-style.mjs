@@ -24,4 +24,12 @@ ok("段彩：陸は不透明な色", reliefAt(R, 1)[3] === 1 && reliefAt(R, 3000
 ok("段彩：段の標高は昇順", R.n === (HYPSO_COLOR.length - 3) / 2 && R.elev.every((h, i) => i === 0 || h > R.elev[i - 1]));
 ok("段彩は細い道と建物より前に退く（画像の層は地図の中身の上に重なる）", HYPSO_MAXZOOM <= MINOR_VIEW_ZOOM && HYPSO_MAXZOOM < BUILDINGS_MINZOOM);
 ok("段彩の不透明度は 0〜1", HYPSO > 0 && HYPSO <= 1);
+// 地名の言語（Local／English）：英語＝name:en が無ければ name。名前の層は全部そろって替わる
+{
+	const txt = st => st.layers.filter(L => L.type === "symbol").map(L => JSON.stringify(L.layout["text-field"]));
+	const loc = txt(equalTilesStyle()), en = txt(equalTilesStyle("en"));
+	ok("地名：既定は現地語（name）", loc.length > 0 && loc.every(t => t === '["get","name"]'));
+	ok("地名：英語は name:en → name", en.length === loc.length && en.every(t => t === '["coalesce",["get","name:en"],["get","name"]]'));
+	ok("地名：英語の後に作っても現地語へ戻る", txt(equalTilesStyle("local")).every(t => t === '["get","name"]'));
+}
 process.exit(fail ? 1 : 0);
