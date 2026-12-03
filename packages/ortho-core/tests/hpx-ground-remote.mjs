@@ -37,12 +37,16 @@ function mk(o = {}) {
 	const t = m.made.flatMap(w => w.transfers).find(t => t.length);
 	ok(t && t.length === 4, "配列 4 本は transfer で渡す（写しを作らない）");
 	m.gate.open = false;
-	const ps = [m.r.patch(9, 1, 1), m.r.patch(9, 2, 1), m.r.patch(9, 3, 1), m.r.patch(9, 4, 1)];
+	// 地面の 1 枚は番地で worker を決める（2026-12-03・3 段上の祖先が同じ＝同じ worker の控え）：1〜4 は同じ祖先・64 枚ずつずらすと交互
+	const ps = [m.r.patch(9, 1, 1), m.r.patch(9, 2, 1), m.r.patch(9, 3, 1), m.r.patch(9, 4, 1), m.r.patch(9, 64, 1), m.r.patch(9, 128, 1), m.r.patch(9, 192, 1)];
 	await tick();
-	const n = m.made.map(w => w.got.filter(g => g.type === "patch" && g.npix <= 4).length);
-	ok(n[0] === 2 && n[1] === 2, `手の空いた方へ配る（${n.join("・")}）`);
+	const near = m.made.map(w => w.got.filter(g => g.type === "patch" && g.npix >= 1 && g.npix <= 4).length);
+	ok(near.includes(4) && near.includes(0), `近い番地は同じ worker へ（${near.join("・")}）`);
+	const far = m.made.map(w => w.got.filter(g => g.type === "patch" && g.npix >= 64 && g.npix <= 192).length);
+	ok(far[0] + far[1] === 3 && far[0] >= 1 && far[1] >= 1, `離れた番地は散る（${far.join("・")}）`);
+	ok(m.made.every(w => w.got[0].cacheBytes === 96 * 1048576), "控えの予算は本数で割る（192 MB ÷ 2）");
 	m.open(); const rs = await Promise.all(ps);
-	ok(rs.every((p, k) => p.npix === k + 1), "答えは頼んだ番地に戻る");
+	ok(rs.every((p, k) => p.npix === [1, 2, 3, 4, 64, 128, 192][k]), "答えは頼んだ番地に戻る");
 }
 {
 	const m = mk({ none: (o, n) => n === 5, fail: (o, n) => n === 6 });

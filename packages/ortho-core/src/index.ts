@@ -64,7 +64,7 @@ export { splitMapLibreStyle, loadMapLibreStyle, resolveVectorSource, tileUrlOf, 
 export type { MLLayer, StyleIssue } from "./mlstyle.ts";
 export { createDemSource, decodeDEM, normalizeDemSpec } from "./dem-src.ts";   // 外来の標高タイル（raster-dem・#36）
 export type { DemEncoding, DemHeights, DemLoad, DemPixels, DemSpec, DemSpecInput, DemSource } from "./dem-src.ts";
-export { createHpxDem, sharedHpxDem, checkHpxDemIndex, hpxOrderForZoom } from "./elevation/hpxdem.ts";   // EqualTiles の標高（hpxd・面ごとの PMTiles）の読み口＝番地・窓・1 点・メルカトルの 1 枚・RTIN
+export { createHpxDem, sharedHpxDem, setSharedHpxDemBudget, checkHpxDemIndex, hpxOrderForZoom } from "./elevation/hpxdem.ts";   // EqualTiles の標高（hpxd・面ごとの PMTiles）の読み口＝番地・窓・1 点・メルカトルの 1 枚・RTIN
 export type { HpxDem, HpxDemIndex, HpxDemMesh, HpxGroundPatch, HpxDemOptions, HpxDemRawFetcher, HpxDemStats, HpxDemTile } from "./elevation/hpxdem.ts";
 export { createHpxDemSource } from "./elevation/hpxdem-src.ts";
 export { createHpxGround } from "./hpxground.ts";   // タイル単位の地面（RTIN）の出し入れ＝WebGPU の描き手へ
