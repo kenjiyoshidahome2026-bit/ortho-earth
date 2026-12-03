@@ -14,11 +14,28 @@ import { listLocal, localUrl, hasWorld, mountLocalPanel } from "./local-data.ts"
 import type { LocalState } from "./local-data.ts";
 import { savedCells, cellsCenter, AREA_ORDER } from "./area-cells.ts";
 import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, equalTilesTerrain, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
+import { NAME_LANGS, NAME_LANG_LABEL, isNameLang } from "./style.ts";
+import type { NameLang } from "./style.ts";
 import { BUILDINGS_MINZOOM, BUILDINGS_RANGE, COLORS, MINOR_ORDER, MINOR_VIEW_ZOOM, SEA, SEA_HYPSO_COLOR, WORLD_REAL_ZOOM, WORLD_SHADE, HYPSO, HYPSO_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href);
 const Q = new URLSearchParams(location.search);
 const ONLINE = Q.get("online") !== "0";
+// 地名の言語（現地語か英語＝束は name と name:en だけ）。?names= → 覚えた物 → 現地語。替えたら覚えて読み直す（EqualTiles の層は起動時に組む）
+const NAMES_KEY = "unmap-eqt.names";
+const savedNames = (): string | null => { try { return localStorage.getItem(NAMES_KEY); } catch { return null; } };
+const NAMES: NameLang = isNameLang(Q.get("names")) ? Q.get("names") as NameLang : isNameLang(savedNames()) ? savedNames() as NameLang : "local";
+function mountNamePicker(): void {
+	const sel = document.getElementById("names") as HTMLSelectElement | null;
+	if (!sel) return;
+	sel.innerHTML = NAME_LANGS.map(l => `<option value="${l}"${l === NAMES ? " selected" : ""}>${NAME_LANG_LABEL[l]}</option>`).join("");
+	sel.hidden = false; if (sel.parentElement?.id === "names-btn") sel.parentElement.hidden = false;
+	sel.addEventListener("change", () => {
+		if (!isNameLang(sel.value) || sel.value === NAMES) return;
+		try { localStorage.setItem(NAMES_KEY, sel.value); } catch { /* 覚えられない＝URL で渡す */ }
+		const u = new URL(location.href); u.searchParams.set("names", sel.value); location.replace(u.href);
+	});
+}
 
 // 標高の束の目録（札と出典に使う）＝起動と並べて 1 回だけ読む
 const demProbe = SRC.dem ? probeTiles(SRC.dem) : null;
@@ -106,10 +123,10 @@ if (card) {
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
-			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl ? { extraUrl: plusUrl } : {}), style: equalTilesStyle(), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsRange: bldR, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: TILES_ATTRIBUTION },
+			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl ? { extraUrl: plusUrl } : {}), style: equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsRange: bldR, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: TILES_ATTRIBUTION },
 			terrain,
 			zoomMax: 18, chips: false, mesh: false,
-			worldContent: { lang: getLang(), minZoom: WORLD_REAL_ZOOM[0] },   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
+			worldContent: { lang: NAMES === "en" ? "en" : getLang(), minZoom: WORLD_REAL_ZOOM[0] },   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
 			worldBelow: OSM_MINZOOM,                 // z5.5 より下＝世界帯（基底は上の equalTiles.hypso＝EqualTiles の段彩の絵・国境と国名はエンジンの世界帯）・上＝EqualTiles の地図
 			...(dpr > 0 ? { pixelRatio: dpr } : {}),
 			instruments: ["pos", "attr", "scale"], urlHash: true, persistView: false,
@@ -131,13 +148,19 @@ if (card) {
 		map.gadget.equal({ load: () => import("@ortho-earth/equal") });
 		const setMenu = map.gadget.contextmenu() as ((items: (c: unknown, defaults: unknown[]) => unknown[]) => void) | undefined;
 		if (typeof setMenu === "function") setMenu((_c, defaults) => [...defaults, map.gadget.equalHere()]);
-		const stack = (map.mapEl as HTMLElement).querySelector("#gadgets"), b = document.getElementById("data-btn");
-		if (stack && b) { b.classList.add("qm-panel-btn"); stack.append(b); }
+		mountNamePicker();
+		// Data と地名の言語＝左上のガジェットの列（現在地・方位の下・同じ 34px 角）
+		const stack = (map.mapEl as HTMLElement).querySelector("#gadgets");
+		if (stack) for (const id of ["data-btn", "names-btn"]) { const b = document.getElementById(id); if (b) { b.classList.add("qm-panel-btn"); stack.append(b); } }
+		// 下の大きな「Save my area」＝まだ何も保存していない時だけ（最初の 1 歩・unmap と同じ）
+		const saveHereBtn = document.getElementById("save-here") as HTMLButtonElement | null;
+		if (saveHereBtn) { saveHereBtn.hidden = local.areas.length > 0 || !ONLINE; saveHereBtn.addEventListener("click", () => openPicker?.("here")); }
 		// セルを選んで保存（Equal Earth の上で Norder 6 のセルを 1 つずつ）
 		openPicker = start => {
 			showCard(false);
 			void import("./area-picker.ts").then(({ openAreaPicker }) => openAreaPicker({
 				host: map.mapEl as HTMLElement, lang: getLang(), saved: savedCells(local.areas),
+				picture: () => map.hpxHypsoPicture(),   // Equal Earth の基図＝球の引いた世界と同じ絵
 				sources: ONLINE ? { osm: SRC.tiles, ...(SRC.plus ? { plus: SRC.plus } : {}), ...(SRC.dem ? { dem: SRC.dem } : {}) } : null,
 				needWorld: !hasWorld(local),
 				view: () => ({ lon: map.cam.center[0], lat: map.cam.center[1], zoom: map.cam.zoom }),
@@ -162,7 +185,7 @@ if (card) {
 		const searchEl = document.getElementById("place-search");
 		if (searchEl) void import("./search.ts").then(async ({ loadPlaces, mountSearch }) => {
 			const places = await loadPlaces();
-			mountSearch(searchEl, () => places, (lon, lat, z) => map.flyTo(lon, lat, z), () => getLang());
+			mountSearch(searchEl, () => places, (lon, lat, z) => map.flyTo(lon, lat, z), () => NAMES === "en" ? "en" : "local");
 			searchEl.hidden = false;
 		}).catch(e => console.warn("[unmap-equaltiles] place search failed", e));
 		// アプリ自体を端末へ（共有の Service Worker・unmap の M4）

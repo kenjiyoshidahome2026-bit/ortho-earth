@@ -45,3 +45,5 @@ npm test -w unmap-equaltiles
 ```
 
 Checked in headless Chromium (dev server, WebGL2, local Range server, synthetic EqualTiles around Tokyo): land and bay, roads, river, pond at Norder 9; buildings and line names at Norder 12 with the land underlay; tilted view with extruded buildings; nothing drawn by EqualTiles below the world band.
+
+Also: the place-name language button (Local or English; the bundles carry only `name` and `name:en`; `?names=en`, remembered), the large "Save my area" button shown until the first area is saved, and the Equal Earth of the cell picker uses the globe's EqualTiles hypso picture as its base, like the Equal Earth button.

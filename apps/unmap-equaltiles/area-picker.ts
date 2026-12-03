@@ -23,6 +23,8 @@ export interface PickerOptions {
 	view: () => { lon: number; lat: number; zoom: number };
 	/** 端末に既にあるセル＝薄く塗る */
 	saved: Set<number>;
+	/** Equal Earth の基図の絵（地球儀の map.hpxHypsoPicture＝球の引いた世界と同じ EqualTiles の段彩の絵）。無ければ equal の全球ハイプソ */
+	picture?: (() => Promise<unknown>) | null;
 	/** 世界の土台が端末に無い＝最初の保存に足す */
 	needWorld: boolean;
 	/** UI と地名の言語 */
@@ -80,7 +82,7 @@ export async function openAreaPicker(o: PickerOptions, start: "here" | "view"): 
 	// ── Equal Earth（/globe-map と同じ部品） ──
 	const { createEqual } = await import("@ortho-earth/equal");
 	const eqBox = document.createElement("div"); eqBox.className = "ap-eq"; box.append(eqBox);
-	const app = await createEqual({ target: eqBox, params: new URLSearchParams({ embed: "1", lang: o.lang }), view: `#${Math.min(8, Math.max(1, g0.zoom)).toFixed(2)}/${g0.lat.toFixed(5)}/${g0.lon.toFixed(5)}`, hash: false, keyboard: false, geopbf: false });
+	const app = await createEqual({ target: eqBox, params: new URLSearchParams({ embed: "1", lang: o.lang }), view: `#${Math.min(8, Math.max(1, g0.zoom)).toFixed(2)}/${g0.lat.toFixed(5)}/${g0.lon.toFixed(5)}`, hash: false, keyboard: false, geopbf: false, ...(o.picture ? { basePicture: o.picture() as never } : {}) });
 	const cv = document.createElement("canvas"); cv.className = "ap-draw"; eqBox.append(cv);
 	box.append(sheet);
 	const ctx = cv.getContext("2d")!;
