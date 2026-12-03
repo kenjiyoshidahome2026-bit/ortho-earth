@@ -21,6 +21,8 @@ export interface HpxVtSource {
 	tile(order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<TileData>;
 	/** 頼んだ段が最大の段より細かい時は最大の段の祖先を返す（up 段上）。そこに何も無ければ null。切り出し・引き伸ばしは使う側 */
 	nearest(order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<HpxVtTile | null>;
+	/** よそで読んだ目録を渡す（まだ読み始めていない時だけ使う）＝tile worker が main と同じ index.json を 1 本ずつ取り直さない。which＝重ねた読み口の足しの束 */
+	seed?(index: HpxVtIndex, which?: "extra"): void;
 }
 
 /** 目録の形を確かめる（壊れた目録で黙って空の地図にしない） */
@@ -36,6 +38,13 @@ export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn 
 	if (!baseUrl && !apiUrl) throw new Error("hpx-vt: apiUrl or baseUrl is required");
 	const base = baseUrl ? baseUrl.replace(/\/?$/, "/") : `${apiUrl!.replace(/\/$/, "")}/bucket/${dir}/`;
 	let idx: Promise<{ index: HpxVtIndex; files: Map<number, string> }> | null = null;
+	const ready = (index: HpxVtIndex) => {
+		// 版の印を URL に付ける（?v=）＝Worker が Range を区間ごとにエッジへ載せる条件（版なしは載せない＝書き換えの後に古い区間と混ざるため）。焼いた時刻＋束の大きさ
+		const ver = (f: { bytes: number }) => encodeURIComponent(`${index.made ?? ""}-${f.bytes ?? 0}`);
+		const files = new Map(index.faces.map(f => [f.face, `pmtiles://${base}${f.file}?v=${ver(f)}`]));
+		for (const u of files.values()) pmtilesParallelRanges(u);   // Range を同時に引く（Chrome が同じ URL の Range を 1 本ずつにする件・pmtiles-src.ts）
+		return { index, files };
+	};
 	const load = () => idx ??= (async () => {
 		// 目録は 5 分ごとに変わる印（?t=）を付けて取る（2026-12-02）：束を上げ直した後も、エッジ（約 1 時間）とブラウザー（max-age 4 時間）に古い目録が残った。
 		//   古い目録の made／bytes で ?v= を組むと、エッジに残った古い区間と新しい束の区間が混ざり、ETag の不一致でタイルが落ちて菱形の穴になり、建物の高さも出なかった。
@@ -45,12 +54,7 @@ export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn 
 		// 置き場の JSON は gzip で置かれる（Bucket.put）＝ブラウザーが Content-Encoding を解いた後も中身がまだ gzip（頭 1f 8b）で届く。Bucket.get と同じく自分で解く
 		let b = new Uint8Array(await res.arrayBuffer());
 		if (b[0] === 0x1f && b[1] === 0x8b) b = new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-		const index = checkHpxVtIndex(JSON.parse(new TextDecoder().decode(b)));
-		// 版の印を URL に付ける（?v=）＝Worker が Range を区間ごとにエッジへ載せる条件（版なしは載せない＝書き換えの後に古い区間と混ざるため）。焼いた時刻＋束の大きさ
-		const ver = (f: { bytes: number }) => encodeURIComponent(`${index.made ?? ""}-${f.bytes ?? 0}`);
-		const files = new Map(index.faces.map(f => [f.face, `pmtiles://${base}${f.file}?v=${ver(f)}`]));
-		for (const u of files.values()) pmtilesParallelRanges(u);   // Range を同時に引く（Chrome が同じ URL の Range を 1 本ずつにする件・pmtiles-src.ts）
-		return { index, files };
+		return ready(checkHpxVtIndex(JSON.parse(new TextDecoder().decode(b))));
 	})().catch(e => { idx = null; throw e; });
 	const cell = { face: 0, ix: 0, iy: 0 };
 	const raw = async (order: number, npix: number, signal?: AbortSignal | null): Promise<Uint8Array | null> => {
@@ -67,6 +71,7 @@ export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn 
 	};
 	return {
 		index: async () => (await load()).index, raw, tile,
+		seed(index) { if (!idx) { try { idx = Promise.resolve(ready(checkHpxVtIndex(index))); } catch { /* 形が違えば自分で取る */ } } },
 		async nearest(order, npix, signal, need) {
 			const { index } = await load();
 			if (order < index.minOrder) return null;
@@ -109,6 +114,7 @@ export function combineHpxVtSources(main: HpxVtSource, extra: HpxVtSource, onExt
 	};
 	return {
 		index: () => main.index(), raw: (o, n, s) => main.raw(o, n, s), tile,
+		seed(index, which) { (which === "extra" ? extra : main).seed?.(index); },
 		async nearest(order, npix, signal, need) {
 			const { minOrder, maxOrder } = await main.index();
 			if (order < minOrder) return null;

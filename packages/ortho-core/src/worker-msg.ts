@@ -22,9 +22,11 @@ export interface TileAbortRequest { type: "abort"; id: number }
 export interface TileBuildRequest { type?: undefined; id: number; url: string; z: number; x: number; y: number; init?: FetchInit; bytes?: ArrayBuffer | null }
 /** main → tile worker：EqualTiles（HEALPix のベクタタイル）の組み役の設定（hpxbuild.ts）。以後の "hpx" はこの設定で組む */
 export interface TileHpxInitRequest extends HpxBuildInit { type: "hpxInit" }
+/** main が読んだ EqualTiles の目録（index.json の中身）を配る＝worker ごとに取り直さない。which＝足しの束 */
+export interface TileHpxIndexRequest { type: "hpxIndex"; index: import("./healpix-vt-src.ts").HpxVtIndex; which?: "extra" }
 /** main → tile worker：EqualTiles のタイル 1 枚（kind＝e 普通・b 建物だけ・u 下敷き＝s 番目）。buildings＝建物の幾何も預ける */
 export interface TileHpxRequest { type: "hpx"; id: number; order: number; npix: number; kind: HpxBuildKind; s: number; buildings: boolean }
-export type TileRequest = TileInitRequest | TileSetStyleRequest | TileAbortRequest | TileBuildRequest | TileHpxInitRequest | TileHpxRequest;
+export type TileRequest = TileInitRequest | TileSetStyleRequest | TileAbortRequest | TileBuildRequest | TileHpxInitRequest | TileHpxIndexRequest | TileHpxRequest;
 /** タイル 1 枚の worker 内の時間（ms・計器 e＝`docs/notes/vt-perf-plan.md` §2）：fetch＝取得＋復号（fetchMVT）・build＝組み立て（buildTilePayload）。main が要求→応答の往復から待ち時間を引き算する */
 export interface TileTimings { fetch: number; build: number; /** fetch のうち解読の分（ms） */ decode?: number; /** 解読器に渡した大きさ（kB・PMTiles は展開後） */ kb?: number }
 /** tile worker → main：成功＝描画の荷（op 列・建物の typed array は transfer）。t＝worker 内の時間（計器 e） */

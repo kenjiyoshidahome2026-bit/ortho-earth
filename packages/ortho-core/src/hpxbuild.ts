@@ -2,7 +2,7 @@
 // kind：e＝普通のタイル（塗り・線・注記・建物）／b＝建物だけの子（取り足し）／u＝下敷き（層を絞った祖先・塗りを細分する・注記と建物は無し）
 import { hpxToTileFrame } from "./tilegrid.ts";
 import { buildHpxTilePayload, type TilePayload } from "./tilepayload.ts";
-import { createHpxVtSource, combineHpxVtSources, HPX_PARTIAL, type HpxVtSource } from "./healpix-vt-src.ts";
+import { createHpxVtSource, combineHpxVtSources, HPX_PARTIAL, type HpxVtSource, type HpxVtIndex } from "./healpix-vt-src.ts";
 import type { Style } from "./build.ts";
 import type { DecodedTile } from "./tileformat.ts";
 import { HAB_BIAS } from "./scene.ts";
@@ -10,7 +10,7 @@ import { sharedHpxDem, hpxGroundError, type HpxDem } from "./elevation/hpxdem.ts
 
 export type HpxBuildKind = "e" | "b" | "u";
 /** 組み役：無いタイル（空）は null */
-export type HpxTileBuilder = (order: number, npix: number, kind: HpxBuildKind, s: number, signal?: AbortSignal | null) => Promise<TilePayload | null>;
+export type HpxTileBuilder = ((order: number, npix: number, kind: HpxBuildKind, s: number, signal?: AbortSignal | null) => Promise<TilePayload | null>) & { /** main が読んだ目録を渡す（createHpxBuilder の組み役だけ） */ seed?: (index: HpxVtIndex, which?: "extra") => void };
 /** worker へ運ぶ設定（structured clone できる物だけ） */
 export interface HpxBuildInit { style: Style; baseUrl: string; extraUrl?: string | null; li0: number; /** 下敷きごとの層の名前 */ underlays: string[][]; /** 線の端点へ地面の高さを焼く（タイル単位の地面＝?ground=tiles の時だけ渡す） */ ground?: HpxBuildGround | null }
 /** 高さを焼く元：EqualTiles の標高の置き場と、地面（hpxground.ts）と同じ誤差の決め方＝同じ番地なら同じ三角形の面になる */
@@ -55,7 +55,7 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 	// 建物だけの取り足し（kind "b"）は建物の層だけ解読する（2026-12-02・本人「建物を減らすのは最後の手段・別の高速化を」＝道・水・注記の層を解いて捨てていた）
 	const bl = (style.schema?.buildings as { layer?: string } | undefined)?.layer, bneed = bl ? new Set([bl]) : undefined;
 	let top: Promise<number> | null = null;
-	return async (order, npix, kind, s, signal) => {
+	const build: HpxTileBuilder = async (order, npix, kind, s, signal) => {
 		const data = await source.tile(order, npix, signal, kind === "u" ? uneeds[s] : kind === "b" ? bneed : undefined);
 		if ((data as { __empty?: true }).__empty) return null;
 		const t = { order, npix }, partial = !!(data as Record<string, unknown>)[HPX_PARTIAL];
@@ -75,11 +75,14 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 		if (ground && p.buildings) await bakeBuildingHeights(p, order, npix, ground).catch(e => console.warn("[equalTiles] building height bake failed", (e as Error)?.message ?? e));   // 建物だけの子（b）も
 		return p;
 	};
+	return build;
 }
 /** worker の中で：設定から読み口と組み役を作る */
 export function createHpxBuilder(init: HpxBuildInit): HpxTileBuilder {
 	const main = createHpxVtSource({ baseUrl: init.baseUrl });
 	const source = init.extraUrl ? combineHpxVtSources(main, createHpxVtSource({ baseUrl: init.extraUrl }), e => console.warn("[equalTiles] extra failed", (e as Error)?.message ?? e)) : main;
 	const g = init.ground?.url ? { dem: sharedHpxDem(init.ground.url, { lowMem: !!init.ground.lowMem }), errorPx: init.ground.errorPx, minErrorM: init.ground.minErrorM, maxOrder: init.ground.maxOrder ?? null } : null;
-	return hpxTileBuilder(source, init.style, init.li0, init.underlays, g);
+	const b = hpxTileBuilder(source, init.style, init.li0, init.underlays, g);
+	b.seed = (index, which) => source.seed?.(index, which);
+	return b;
 }

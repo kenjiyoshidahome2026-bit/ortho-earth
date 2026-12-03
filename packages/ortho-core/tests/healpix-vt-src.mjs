@@ -156,4 +156,18 @@ ok(ranges > 2 && cached === 0 && probes === 0, `Range は全部 cache: "no-store
 	await b(10, t10, "b", 0, null); await b(10, t10, "e", 0, null);
 	ok(src.log[0].need === "buildings" && src.log[1].need === null, "組み役：建物だけの取り足しは建物の層だけ・普通のタイルは全部の層を頼む");
 }
+// 目録を外から渡す（seed）：まだ読んでいなければ index.json を取りに行かない・読み始めた後や形の違う物は無視する
+{
+	const idx = { minOrder: 4, maxOrder: 12, extent: 4096, layers: ["roads"], faces: [{ face: 1, file: "face1.pmtiles", tiles: 1, bytes: 1 }] };
+	let hits = 0; const fetchFn = async () => { hits++; return new Response(JSON.stringify({ ...idx, maxOrder: 11 })); };
+	const a = createHpxVtSource({ baseUrl: "https://example.test/a/", fetchFn });
+	a.seed(idx); const ia = await a.index();
+	ok(hits === 0 && ia.maxOrder === 12, "seed した目録を使い、index.json は取りに行かない");
+	const b = createHpxVtSource({ baseUrl: "https://example.test/b/", fetchFn });
+	b.seed({ nope: 1 }); const pb = b.index(); b.seed(idx); const ib = await pb;
+	ok(hits === 1 && ib.maxOrder === 11 && (await b.index()).maxOrder === 11, "形の違う目録・読み始めた後の seed は無視して自分で読む");
+	const seen = []; const mk = n => ({ index: async () => idx, raw: async () => null, tile: async () => ({}), nearest: async () => null, seed: i => seen.push(n + i.maxOrder) });
+	const c = combineHpxVtSources(mk("m"), mk("x")); c.seed(idx); c.seed({ ...idx, maxOrder: 10 }, "extra");
+	ok(seen.join() === "m12,x10", "重ねた読み口：本体と足しへ振り分ける");
+}
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);

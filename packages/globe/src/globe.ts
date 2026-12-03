@@ -1759,7 +1759,7 @@ function onMove() {
 // 敷かないと圏外は紙色＝l=terrain の等高線が乗ると「白い偽の陸」に見える）。z≥8・sea.minzoom(z9) ゲート共有。
 if (!style.ext) style.emptySea = "water";   // 外来 style＝空タイルに水を敷かない（誰の「水」か分からない）
 let vtdAnchorsOn = false;   // #123：vtdraw が作られてから差し込む位置を配る（それまで＝起動の途中のテーマ・生成層の再ビルドから呼ばれても何もしない＝後で宣言する束縛に触れない）
-const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxBuild, setStyle: setPipelineStyle0, setDrape: setPipelineDrape, destroy: destroyPipeline } = createPipeline({
+const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxIndex, hpxBuild, setStyle: setPipelineStyle0, setDrape: setPipelineDrape, destroy: destroyPipeline } = createPipeline({
 	style, tileUrl: (z, x, y) => BASE_SOURCE.tileUrl(z, x, y) as string, requestDraw: requestDraw, scenePort: sceneChan.port1, onTile, ell: ELL_ON, workerFactory: hostWorker, request: requester.forTiles(),   // タイル/シーン worker もアプリの入口で・request＝transformRequest/addProtocol（#37）・tileUrl は関数で包む＝map.setStyle で基図の置き場を差し替えられる
 	encoding: () => BASE_SOURCE.encoding || "mvt",   // 基図タイルの形式（mvt｜mlt・#88）＝tileUrl と同じく関数で包む（setStyle で置き場と一緒に替わる）
 	tileQueue: !/[?&]tileq=0/.test(location.search),
@@ -4145,9 +4145,14 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 	if (m && (m[1] === "auto" || m[1] === "only")) {
 		// ?hpxvt=auto ＝視点に合わせて出し入れする（4 段目・core の healpix-vt-flow）。move は 150ms に 1 回へ間引く。組み立ては今は main で 1 枚ずつ
 		// EqualTiles の追加の束（extraUrl・土地利用と地名の点など）＝主の束と同じタイルに層を足す。届かなければ主の束だけで描く
+		let hpxExtraIndex: Promise<Awaited<ReturnType<ReturnType<typeof import("@ortho-earth/core/healpix-vt-flow").createHpxVtSource>["index"]>> | null> = Promise.resolve(null);
 		const eqtSource = (f: typeof import("@ortho-earth/core/healpix-vt-flow")) => {
 			const main = f.createHpxVtSource({ baseUrl: new URL(EQT!.url, location.href).href });
-			return EQT!.extraUrl ? f.combineHpxVtSources(main, f.createHpxVtSource({ baseUrl: new URL(EQT!.extraUrl, location.href).href }), e => console.warn("[equalTiles] extra failed", (e as Error)?.message ?? e)) : main;
+			if (!EQT!.extraUrl) return main;
+			// 足しの束の目録も頁の頭で読み始める（tile worker へ配る分・下の hpxIndex）。読めなければ null＝worker が自分で読む
+			const extra = f.createHpxVtSource({ baseUrl: new URL(EQT!.extraUrl, location.href).href });
+			hpxExtraIndex = extra.index().catch(() => null);
+			return f.combineHpxVtSources(main, extra, e => console.warn("[equalTiles] extra failed", (e as Error)?.message ?? e));
 		};
 		Promise.all([import("@ortho-earth/core/healpix-vt-flow"), import("./vtops.ts")]).then(([f, v]) => {
 			const flowSink = HPX_ONLY && !/[?&]hpxsink=0/.test(location.search); let hpxMergeN = 0;
@@ -4158,8 +4163,17 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			if (flowWork) hpxInit({ style: hpxStyle, baseUrl: EQT ? new URL(EQT.url, location.href).href : `https://api.ortho-earth.com/bucket/${f.HPX_OSM_DIR}/`, extraUrl: EQT?.extraUrl ? new URL(EQT.extraUrl, location.href).href : null, li0: v.USER_LI0, underlays: EQT?.underlay ? ([] as { layers: string[] }[]).concat(EQT.underlay).slice(0, 8).map(u => u.layers) : [],
 				// 線の端点へ地面の高さを焼く（タイル単位の地面＝?ground=tiles・WebGPU・EqualTiles の標高の時だけ。?linebake=0 で切る）＝地面と同じ誤差の決め方
 				ground: gpuBackend && /[?&]ground=tiles/.test(location.search) && !/[?&]linebake=0/.test(location.search) && (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" ? { url: (DEM0 as unknown as { url: string }).url, maxOrder: Number.isInteger((DEM0 as { maxOrder?: number }).maxOrder) ? (DEM0 as { maxOrder?: number }).maxOrder! : null, lowMem: LOW_MEM, ...(qNum(/[?&]grounderr=([\d.]+)/, 0) > 0 ? { errorPx: qNum(/[?&]grounderr=([\d.]+)/, 0) } : {}) } : null });
+			// 目録（index.json）は main が 1 度読んで tile worker へ配る（2026-12-03・M1 の実測：worker 4 本が同じ URL を 1 本ずつ直列に取り直し、4 本目は 0.67 秒待ってから束を読み始めた）。
+			//   流れは下の index() を通して目録を得る＝配り終えてから最初の 1 枚を頼む。足しの束の目録も待って一緒に配る（主だけ先に配ると、worker が足しの目録を自分で取りに行った＝同じ計測で 4 回中 2 回）
+			const hpxSrc0 = EQT ? eqtSource(f) : f.createHpxVtSource({ apiUrl: "https://api.ortho-earth.com" });
+			let hpxIndexSent = false;
+			const hpxSrc: typeof hpxSrc0 = !flowWork ? hpxSrc0 : { ...hpxSrc0, index: async () => {
+				const [i, x] = await Promise.all([hpxSrc0.index(), hpxExtraIndex]);
+				if (!hpxIndexSent) { hpxIndexSent = true; if (x) hpxIndex(x, "extra"); hpxIndex(i); }
+				return i;
+			} };
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({
-				source: EQT ? eqtSource(f) : f.createHpxVtSource({ apiUrl: "https://api.ortho-earth.com" }), li0: v.USER_LI0,
+				source: hpxSrc, li0: v.USER_LI0,
 				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}), ...(EQT?.buildingsRange != null ? hpxBldRange(EQT.buildingsRange) : {}), ...(EQT?.orderMinZoom ? { orderMinZoom: EQT.orderMinZoom } : {}),
 				style: hpxStyle,
 				...(/[?&]hpxnear=1/.test(location.search) ? { select: { near: true } } : {}),   // ?hpxnear=1＝段選びを「一番手前の所の縮尺」で（傾けた時の中央の粗い楔を無くす試し・既定にするかは通信の重さを測ってから）
