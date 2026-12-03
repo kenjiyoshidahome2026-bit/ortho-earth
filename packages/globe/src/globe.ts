@@ -87,7 +87,7 @@ import { setLang, getLang, isRTL, tr } from "./i18n.ts";   // UI 多言語化（
 import type { Bbox, EqualTilesDemSource, Gadgets, GintLayerHandle, GintLayerOptions, GlobeOptions, LonLat, OverlayHandle, QuantizedMeshSource, RasterDemSource, RasterOptions, Tiles3DOptions } from "../globe.d.ts";
 import { qNum } from "./urlknob.ts";
 import { warmFontsInWorker } from "./fontwarm.ts";   // ?fontwarm=1＝別 worker で書体を温める（起動の最初）   // ?maxact= 等の数値ノブ（mesh/manager と同じ 1 本）
-import type { GlobeMap } from "./types/map.ts";
+import type { GlobeMap, HpxHypsoPicture } from "./types/map.ts";
 import type { GlobeMapBuilding } from "./types/install.ts";
 import type { ExtStyleDoc, GlobeLive, GlobeScope, MlPass, ModelCtl, ParsedView, PatItem, QueryGeometry, T3dCtl, UserLayerRec, UserSource, VtxDesc } from "./types/scope.ts";
 import type { MLLayer, Pipeline } from "@ortho-earth/core";
@@ -1348,6 +1348,7 @@ renderWorker.onmessage = e => {
 	if (d.type === "elevGrid") { const f = elevGridWait.get(d.id); if (f) { elevGridWait.delete(d.id); f(d.data); } return; }
 	if (d.type === "anaDone") { const f = anaWait.get(d.id); if (f) { anaWait.delete(d.id); d.error ? f.rej(new Error(d.error)) : f.res(d.data); } return; }   // 日影時間・可視域の GPU 版の答え（2026-10-24）
 	if (d.type === "rasterStats") { const f = rasterStatWait.get(d.id); if (f) { rasterStatWait.delete(d.id); f(d.data); } return; }
+	if (d.type === "hpxHypso") { const f = hpxHypsoWait.get(d.id); if (f) { hpxHypsoWait.delete(d.id); f(d.data); } return; }   // EqualTiles の段彩の絵の写し（map.hpxHypsoPicture）
 	if (d.type === "labelsPlaced") { const f = placedWait.get(d.id); if (f) { placedWait.delete(d.id); f(d.data); } return; }
 	if (d.type === "labelsResync") { labelSender.reset(); renderer.set("labels", labelSender(lastLabels)); return; }   // worker が持たない番号を受けた（同期ずれ）＝全部送り直す
 	if (d.type === "frame") { for (const fn of workerFrameFns) { try { fn(d.cam, d.t); } catch (err) { console.error("[frame hook]", err); } } return; }   // worker が描いた絵の cam（custom 層の同期・frameEvents を頼んだ時だけ来る）
@@ -3106,6 +3107,13 @@ const requestSnapshot = (): Promise<Snapshot> => new Promise(resolve => {
 	const id = ++snapSeq;
 	snapPending.set(id, { need: new Set(["render"]), parts: { W: size.w, H: size.h }, resolve });
 	wPost({ type: "snapshot", id });
+});
+// EqualTiles の段彩の絵（地図の色＝z>2 の引いた世界の基底と同じ 1 枚・render worker が作った物の写し）。equalTiles.hypso が無い・WebGPU でない・取れない＝null。
+// Equal Earth（gadgets/equal.ts）が基図に使う（Kenji 2026-12-04「EE の基図を 3D の z>2 で使っている絵と合わせて」）
+const hpxHypsoWait = new Map<number, (d: HpxHypsoPicture | null) => void>(); let hpxHypsoSeq = 0;
+map.hpxHypsoPicture = (): Promise<HpxHypsoPicture | null> => !HPX_HYPSO ? Promise.resolve(null) : new Promise(res => {
+	const id = ++hpxHypsoSeq; hpxHypsoWait.set(id, res); wPost({ type: "hpxHypsoGet", id });
+	setTimeout(() => { if (hpxHypsoWait.delete(id)) res(null); }, 30000);
 });
 map.requestSnapshot = requestSnapshot;   // ★プラットフォーム公開面（map.playScenes と同格）：生スナップ {W,H,render}。合成は gadgets/compose.js＝geoedit の公開サムネ等が使う
 dbgHost.__map = map;   // デバッグ手（__cam 等と同族）＝コンソール/CDP 検証から公開面を叩く取っ手（埋め込み時は器止まり＝窓を汚さない）

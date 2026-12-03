@@ -17,7 +17,7 @@ import { gadgetStack } from "./stack.ts";
 import { registerKeyOwner, claimKeys } from "./keys.ts";   // 重ねている間はキー（矢印・Esc・ショートカット）を equal が握る＝下の地図へ漏らさない（#173 段 3 の持ち主）
 import { tr, getLang } from "../i18n.ts";
 import type { ContextMenuItem, EqualOptions, LonLat } from "../../globe.d.ts";
-import type { GlobeMap } from "../types/map.ts";
+import type { GlobeMap, HpxHypsoPicture } from "../types/map.ts";
 const t = tr();
 
 /** 部品の読み込み口（div 方式の鍵）＝() => import("@ortho-earth/equal") */
@@ -36,7 +36,7 @@ interface EqualApp {
 }
 /** load() が解決する物（部品の入口） */
 interface EqualModule {
-	createEqual(o: { target: HTMLElement; params: URLSearchParams; view: string; hash: boolean; assetBase?: URL; geopbf: boolean }): EqualApp | Promise<EqualApp>;
+	createEqual(o: { target: HTMLElement; params: URLSearchParams; view: string; hash: boolean; assetBase?: URL; geopbf: boolean; basePicture?: Promise<HpxHypsoPicture | null> | null }): EqualApp | Promise<EqualApp>;
 }
 /** goEqual の opts（center＝全球図の中心・morph:false＝変形なし・view＝全球図の視点・load＝部品の読み込み口（null＝iframe）・onFrame＝最初の 1 枚の合図） */
 export interface GoEqualOptions { url?: string; center?: LonLat; morph?: boolean; view?: EqualView; load?: EqualLoad | null; onFrame?: () => void }
@@ -106,7 +106,9 @@ export async function goEqual(map: GlobeMap, { url, center, morph: doMorph = tru
 			const { createEqual } = await (load() as EqualModule | Promise<EqualModule>);
 			const params = new URLSearchParams({ embed: "1", lang: getLang() });   // embed=1＝「地球儀」と Esc は持ち主へ返す（closed）・morph は hold（合図まで球のまま）
 			if (morph) params.set("morph", morph);
-			app = await createEqual({ target: box, params, view: viewHash, hash: false, ...(url != null && { assetBase: new URL(dest, location.href) }), geopbf: false });   // hash:false＝頁の URL は japan の物・geopbf:false＝エンジンが起こした bucket 基盤をそのまま使う
+			// 基図＝球が引いた世界（z>2）に貼っている EqualTiles の段彩の絵と同じ 1 枚（在る地図だけ・無ければ equal の全球ハイプソ）（Kenji 2026-12-04）
+			const basePicture = typeof map.hpxHypsoPicture === "function" ? map.hpxHypsoPicture() : null;
+			app = await createEqual({ target: box, params, view: viewHash, hash: false, ...(url != null && { assetBase: new URL(dest, location.href) }), geopbf: false, basePicture });   // hash:false＝頁の URL は japan の物・geopbf:false＝エンジンが起こした bucket 基盤をそのまま使う
 			if (ac.signal.aborted) { app.destroy(); return; }
 			const shown = () => { box.style.opacity = "1"; onFrame?.(); if (doMorph) setTimeout(() => app!.releaseMorph(), 320); else setTimeout(() => { if (!ac.signal.aborted) cover(true); }, 320); };   // 重なり切ってから開く
 			app.on("morph", dir => cover(dir === 0));   // 0＝開き切った（不透明の地図）・±1＝変形中（球のフレーム＝下の球と重なる絵）

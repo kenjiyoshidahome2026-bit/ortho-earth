@@ -465,16 +465,34 @@ function reElevLabelsSoon() {
 // 引いた世界（世界帯）の基底＝EqualTiles の標高（HEALPix）の段彩の絵（2026-12-03・docs/design/healpix.md §9）。
 // 基底の 12 面（Norder 0 のタイル 12 枚）を地形と同じ読み口（sharedHpxDem＝同じ worker・同じ控え）で取り、段の色の絵にして描き手へ 1 度渡す（set("hpxHypso")）。
 // 届くまでは海の色だけ（気候場の全球ハイプソを一瞬も出さない）。束に Norder 0 が無い・取れない＝外して今までの全球ハイプソへ戻す
+// 出来上がった絵（地図の色の段）を頁へ渡す口（"hpxHypsoGet"）＝Equal Earth が同じ絵を基図に使う（Kenji 2026-12-04「EE の基図を 3D の z>2 の絵と合わせて」）。
+// undefined＝まだ作っている（答えを待たせる）・null＝無い（束に Norder 0 が無い・WebGPU でない・取れない）
+type HpxHypsoPic = { width: number; height: number; size: number; gutter: number; cell: number; levels: Uint8Array[] };
+let hpxHypsoPic: HpxHypsoPic | null | undefined = null;   // 地図の色の段だけの控え（4×3・粗い写しつき・約 18 MB）
+const hpxHypsoAsk: number[] = [];
+/** 地図の色の段だけ（写実の段つき＝4×6 の絵は上半分）を写して返す */
+function hpxHypsoMapColours(a: ReturnType<typeof buildHpxHypsoAtlas>): HpxHypsoPic {
+	const half = a.rows === 6;
+	return { width: a.width, height: half ? a.height / 2 : a.height, size: a.size, gutter: a.gutter, cell: a.cell, levels: a.levels.map(l => half ? l.slice(0, l.length / 2) : l.slice()) };
+}
+function answerHpxHypso(id: number): void {
+	const a = hpxHypsoPic, data = a ? { ...a, levels: a.levels.map(l => l.slice()) } : null;   // 写しを渡す（控えは次に開く時のために残す）
+	postMessage({ type: "hpxHypso", id, data }, data ? data.levels.map(l => l.buffer) : []);
+}
 function startHpxHypso(o: NonNullable<RwMsg["hpxHypso"]>, lowMem: boolean) {
 	const r = renderer!, opt: HpxHypsoOptions = { ramp: o.ramp, land: o.land, sea: o.sea, seaRamp: o.seaRamp, opacity: o.opacity, shade: o.shade };
-	const give = (a: ReturnType<typeof buildHpxHypsoAtlas> | null) => { if (renderer !== r) return; r.set("hpxHypso", a && o.real?.zoom ? { ...a, realZoom: o.real.zoom } : a); dirty = true; kick(); };
+	hpxHypsoPic = undefined;
+	const give = (a: ReturnType<typeof buildHpxHypsoAtlas> | null, final = true) => {
+		if (renderer !== r) return; r.set("hpxHypso", a && o.real?.zoom ? { ...a, realZoom: o.real.zoom } : a); dirty = true; kick();
+		if (final) { hpxHypsoPic = a ? hpxHypsoMapColours(a) : null; for (const id of hpxHypsoAsk.splice(0)) answerHpxHypso(id); }
+	};
 	// 写実の色の材料＝気候場の絵（乾燥度・極地）。取れなければ緯度からの近似で作る
 	const clim = o.real?.clim ? fetch(o.real.clim).then(r => r.ok ? r.blob() : Promise.reject(new Error(`HTTP ${r.status}`))).then(b => createImageBitmap(b)).then(bm => {
 		const cv = new OffscreenCanvas(bm.width, bm.height), cx = cv.getContext("2d", { willReadFrequently: true })!;
 		cx.drawImage(bm, 0, 0); bm.close();
 		return { data: cx.getImageData(0, 0, cv.width, cv.height).data, width: cv.width, height: cv.height };
 	}).catch(e => { console.warn("[hpxHypso] climate field not loaded — real colours use the latitude approximation", (e as Error)?.message ?? e); return null; }) : Promise.resolve(null);
-	give(buildHpxHypsoAtlas([], 2, { ...opt, gutter: 2 }));
+	give(buildHpxHypsoAtlas([], 2, { ...opt, gutter: 2 }), false);
 	const dem = sharedHpxDem(o.url, { lowMem });
 	let tries = 0;
 	const load = async () => {
@@ -774,6 +792,7 @@ const dispatch = (e: { data: RwMsg }) => {
 		case "pongD": pongD++; break;   // stay診断：main→worker 直結チャネルの配達実証
 		case "pongC": pongC++; break;   // stay診断：main→worker ctrlPort の配達実証
 		case "terrStats": postMessage({ type: "terrStats", data: ground ? { ...(terrain?.debug?.() as object ?? {}), ground: { ...ground.stats(), workers: groundLanes, demWorkers: demRemoteN }, groundGpu: (renderer as { groundStats?(): unknown } | null)?.groundStats?.() ?? null } : terrain ? { ...(terrain.debug?.() as object ?? {}), demWorkers: demRemoteN } : null }); break;   // __terr()＝標高アトラス内部状態の遠隔診断（dev実地用）
+		case "hpxHypsoGet": if (hpxHypsoPic === undefined) hpxHypsoAsk.push(m.id!); else answerHpxHypso(m.id!); break;   // EqualTiles の段彩の絵（地図の色）＝Equal Earth の基図
 		case "rasterStats": postMessage({ type: "rasterStats", id: m.id, data: raster?.stats() ?? null }); break;
 		case "labelsPlaced": postMessage({ type: "labelsPlaced", id: m.id, data: { labels: labelLayer?.placed?.() ?? [], symbols: [...overlays.values()].flatMap(o => o.mod?.placed?.() ?? []), debug: labelLayer?.placedDebug?.() ?? null } }); break;   // 置いたラベル/記号（labels2d＋placed() を持つ重ね描き＝symbols）＝公式例の門 段 0・debugGlobals の __placed   // 置いたラベル/記号（公式例の門 段 0＝文字を測る・debugGlobals の __placed）
 		case "elevGrid": (async () => {   // 標高の升目（可視域・見通し線＝#44）。範囲の R01 セルを先に読み（外来 DEM の上書き込み）、画素の中心で標本化。row0＝北

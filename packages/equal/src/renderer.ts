@@ -5,8 +5,8 @@
 //
 // 画面の外形：縮小下限とスクロール範囲で「画面矩形 ⊂ 投影の外形」を保証（equalearth.ts clampView）＝
 // 外形の縁は画面に出ない。antimeridian（中心の裏経線）を跨ぐ辺だけは頂点シェーダで縫い目の左右に割る。
-import { A1, A2, A3, A4, M, yOfLat, pxPerUnit } from "./equalearth.ts";
-import type { Color, FrameState, LineStyle, Morph, NearAtlas, Renderer, View, WorldPal } from "./types.ts";
+import { A1, A2, A3, A4, M, yOfLat, pxPerUnit, picLod } from "./equalearth.ts";
+import type { BasePicture, Color, FrameState, LineStyle, Morph, NearAtlas, Renderer, View, WorldPal } from "./types.ts";
 
 const COMMON = `#version 300 es
 precision highp float; precision highp int; precision highp usampler2D;
@@ -166,15 +166,46 @@ float outlineDist(vec2 fc) {
 }
 float insideK(vec2 fc) { return 1.0 - smoothstep(-0.5, 0.5, outlineDist(fc)); }
 `;
+// 基図の絵（EqualTiles の段彩の絵・4×3・2026-12-04）：画素 → Equal Earth の逆 → 経緯度 → HEALPix の面と面内の (x, y) → 絵の uv（core gpu/wgsl.ts の hpxHypsoUV と同じ式）
+const PIC = `
+uniform sampler2D u_pic; uniform vec4 u_picP;   // x＝在る・y＝粗さの段・z＝面の絵の割合（size/cell）・w＝縁取りの割合（gutter/cell）
+uniform float u_lon0;
+vec2 picLL(vec2 fc) {
+	vec2 u = (fc - u_vp * 0.5) / u_ppu; u.y += u_yc;
+	float y = clamp(u.y, -OY_MAX, OY_MAX), l = y / OA1;
+	for (int i = 0; i < 6; i++) { float l2 = l * l, l6 = l2 * l2 * l2; l -= (l * (OA1 + OA2 * l2 + l6 * (OA3 + OA4 * l2)) - y) / (OA1 + 3.0 * OA2 * l2 + l6 * (7.0 * OA3 + 9.0 * OA4 * l2)); }
+	float l2 = l * l, l6 = l2 * l2 * l2;
+	return vec2(u_lon0 + OM * u.x * (OA1 + 3.0 * OA2 * l2 + l6 * (7.0 * OA3 + 9.0 * OA4 * l2)) / cos(l) * 57.29577951308232, asin(clamp(sin(l) / OM, -1.0, 1.0)) * 57.29577951308232);
+}
+vec2 hpxUV(vec2 ll) {
+	float z = sin(clamp(ll.y, -90.0, 90.0) * 0.017453292519943295), za = abs(z);
+	float tt = ll.x / 90.0; tt = tt - 4.0 * floor(tt / 4.0);
+	float face, x, y;
+	if (za <= 0.6666666666666666) {
+		float jP = 0.5 + tt - 0.75 * z, jM = 0.5 + tt + 0.75 * z, ifp = floor(jP), ifm = floor(jM);
+		if (ifp == ifm) face = 4.0 + (ifp - 4.0 * floor(ifp / 4.0)); else if (ifp < ifm) face = ifp; else face = ifm + 8.0;
+		x = jM - ifm; y = 1.0 - (jP - ifp);
+	} else {
+		float ntt = min(3.0, floor(tt)), tp = tt - ntt, tmp = sqrt(3.0 * (1.0 - za)), jP = tp * tmp, jM = (1.0 - tp) * tmp;
+		if (z > 0.0) { face = ntt; x = 1.0 - jM; y = 1.0 - jP; } else { face = ntt + 8.0; x = jP; y = jM; }
+	}
+	float row = floor(face / 4.0), col = face - 4.0 * row;
+	return vec2((col + u_picP.w + clamp(x, 0.0, 1.0) * u_picP.z) * 0.25, (row + u_picP.w + clamp(y, 0.0, 1.0) * u_picP.z) / 3.0);
+}
+vec3 picAt(vec2 fc) { return textureLod(u_pic, hpxUV(picLL(fc)), u_picP.y).rgb; }
+`;
 // 海＋外形の外＋輪郭線（全画面の三角形1枚・各層より先）
 const SEA_FS = `#version 300 es
 precision highp float;
 ${OUTLINE}
-uniform vec3 u_sea, u_bg; uniform vec4 u_edge;
+${PIC}
+uniform vec3 u_sea, u_bg; uniform vec4 u_edge; uniform float u_picA;
 out vec4 o;
 void main() {
 	float d = outlineDist(gl_FragCoord.xy);
-	vec3 c = mix(u_bg, u_sea, 1.0 - smoothstep(-0.5, 0.5, d));
+	vec3 sea = u_sea;
+	if (u_picP.x > 0.5 && u_picA > 0.001 && d < 0.5) sea = mix(sea, picAt(gl_FragCoord.xy), u_picA);   // 基図の絵（海の深さの色も絵の中）
+	vec3 c = mix(u_bg, sea, 1.0 - smoothstep(-0.5, 0.5, d));
 	c = mix(c, u_edge.rgb, u_edge.a * (1.0 - smoothstep(0.4, 1.2, abs(d))));
 	o = vec4(c, 1.0);
 }`;
@@ -229,8 +260,8 @@ vec3 worldHypso(float e, vec2 ll) {
 const COMPOSITE_FS = `#version 300 es
 precision highp float; precision highp int;
 uniform sampler2D u_id; uniform float u_hasId;       // 0＝ID 無し（float blend 非対応機）＝ステンシルで陸だけ
-uniform float u_lon0;
 ${OUTLINE}
+${PIC}
 uniform vec3 u_land;
 uniform float u_hypsoA; uniform sampler2D u_elevTex; uniform float u_hasElev;
 uniform sampler2D u_nearTex; uniform float u_hasNear; uniform vec4 u_nearB;   // 近景 R10 窓（x0,y0,spanLon,spanLat・行0=南）
@@ -267,7 +298,8 @@ void main() {
 	float cov = insideK(gl_FragCoord.xy); if (cov <= 0.0) discard;
 	if (u_hasId > 0.5) { id = floor(abs(texelFetch(u_id, ivec2(gl_FragCoord.xy), 0).r) + 0.5); if (id < 0.5) discard; }
 	vec3 c = u_land;
-	if (u_hypsoA > 0.001 && u_hasElev > 0.5) {
+	if (u_picP.x > 0.5) { if (u_hypsoA > 0.001) c = mix(c, picAt(gl_FragCoord.xy), u_hypsoA); }   // 基図の絵＝球の引いた世界と同じ色（陰影も絵の中）
+	else if (u_hypsoA > 0.001 && u_hasElev > 0.5) {
 		vec2 p = (gl_FragCoord.xy - u_vp * 0.5) / u_ppu;
 		vec2 dl = eeInv(vec2(p.x, p.y + u_yc));
 		vec2 ll = vec2(u_lon0 + dl.x, dl.y);
@@ -453,6 +485,27 @@ export function createRenderer(canvas: HTMLCanvasElement): GlRenderer | null {
 		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
 		texParams(gl.LINEAR, gl.REPEAT);
 	}
+	let picTex: WebGLTexture | null = null, pic: BasePicture | null = null;
+	function setBasePicture(p: BasePicture | null): void {
+		if (picTex) { gl.deleteTexture(picTex); picTex = null; }
+		pic = null;
+		if (!p?.levels?.length || p.width > gl.getParameter(gl.MAX_TEXTURE_SIZE) || p.height > gl.getParameter(gl.MAX_TEXTURE_SIZE)) return;
+		picTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, picTex);
+		gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+		p.levels.forEach((l, i) => gl.texImage2D(gl.TEXTURE_2D, i, gl.RGBA8, Math.max(1, p.width >> i), Math.max(1, p.height >> i), 0, gl.RGBA, gl.UNSIGNED_BYTE, l));
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, p.levels.length - 1);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+		pic = p;
+	}
+	/** 基図の絵の uniform（u_picP・u_pic＝ユニット 6・u_lon0） */
+	function setPic(u: Program["u"]): void {
+		const f = frame!;
+		gl.uniform1f(u.u_lon0, f.lon0);
+		bind(6, "u_pic", picTex, u);
+		if (!pic || !picTex) { gl.uniform4f(u.u_picP, 0, 0, 1, 0); return; }
+		gl.uniform4f(u.u_picP, 1, picLod(pic, f.ppu), pic.size / pic.cell, pic.gutter / pic.cell);
+	}
 	function setPaint(rgba8: Uint8Array, count: number): void {   // rgba8 = Uint8Array(count*4)（0..255・a=0 は塗らない）
 		const w = Math.max(1, Math.min(1024, count)), h = Math.max(1, Math.ceil(count / w));
 		const data = new Uint8Array(w * h * 4); data.set(rgba8.subarray(0, Math.min(rgba8.length, w * h * 4)));
@@ -529,8 +582,8 @@ export function createRenderer(canvas: HTMLCanvasElement): GlRenderer | null {
 		gl.useProgram(prog.veil.p); gl.uniform4fv(prog.veil.u.u_col, color);
 		gl.drawArrays(gl.TRIANGLES, 0, 3);
 	}
-	function drawSea(sea: Color, bg: Color, edge: Color): void {
-		const pr = prog.sea; gl.useProgram(pr.p); setOutline(pr);
+	function drawSea(sea: Color, bg: Color, edge: Color, picA = 0): void {
+		const pr = prog.sea; gl.useProgram(pr.p); setOutline(pr); setPic(pr.u); gl.uniform1f(pr.u.u_picA, picA);
 		gl.uniform3f(pr.u.u_sea, sea[0], sea[1], sea[2]); gl.uniform3f(pr.u.u_bg, bg[0], bg[1], bg[2]); gl.uniform4fv(pr.u.u_edge, edge);
 		gl.drawArrays(gl.TRIANGLES, 0, 3);
 	}
@@ -562,10 +615,10 @@ export function createRenderer(canvas: HTMLCanvasElement): GlRenderer | null {
 	// o = { land:[r,g,b], hypso: 0..1, pal: WORLD_PAL }
 	function drawLand(o: { land: Color; hypso?: number; pal: WorldPal }): void {
 		if (!idsThisFrame) return;   // 材料（ID/ステンシル）が無い＝塗る場所が決まらない
-		const pr = prog.composite, u = pr.u, f = frame!;
+		const pr = prog.composite, u = pr.u;
 		gl.useProgram(pr.p);
 		gl.uniform1f(u.u_hasId, hasFloatId ? 1 : 0);
-		setOutline(pr); gl.uniform1f(u.u_lon0, f.lon0);
+		setOutline(pr); setPic(u);
 		gl.uniform3f(u.u_land, o.land[0], o.land[1], o.land[2]);
 		gl.uniform1f(u.u_hypsoA, o.hypso || 0); gl.uniform1f(u.u_hasElev, elevTex ? 1 : 0); gl.uniform1f(u.u_hasClim, climTex ? 1 : 0);
 		const P = o.pal;
@@ -619,5 +672,5 @@ export function createRenderer(canvas: HTMLCanvasElement): GlRenderer | null {
 	}
 
 	const destroy = (): void => gl.getExtension("WEBGL_lose_context")?.loseContext();
-	return { gl, backend: "webgl2", maxTex: gl.getParameter(gl.MAX_TEXTURE_SIZE), hasFloatId, uploadVertices, instanceVAO, freeVAO, beginFrame, drawSea, drawLines, drawFill, drawVeil, drawIds, drawLand, drawChoropleth, drawPoints, readFid, setElevation, setNearElevation, setClimate, setPaint, flush() {}, destroy };
+	return { gl, backend: "webgl2", maxTex: gl.getParameter(gl.MAX_TEXTURE_SIZE), hasFloatId, uploadVertices, instanceVAO, freeVAO, beginFrame, drawSea, drawLines, drawFill, drawVeil, drawIds, drawLand, drawChoropleth, drawPoints, readFid, setElevation, setNearElevation, setClimate, setBasePicture, setPaint, flush() {}, destroy };
 }

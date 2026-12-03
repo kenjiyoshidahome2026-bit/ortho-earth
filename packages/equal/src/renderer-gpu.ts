@@ -7,15 +7,15 @@
 //  ・ステンシルの層ごとのクリアは全画面の「0 書き」三角形（パス内で clear できない）。
 //  ・フラグメント座標は上原点＝外形の式へは y を反転して渡す（fc = (x, H − y)）。ID テクスチャは描いた向きのまま読む＝readFid は反転しない。
 //  ・readFid は Promise（GPU の読み戻しは非同期）。
-import { A1, A2, A3, A4, M, yOfLat, pxPerUnit } from "./equalearth.ts";
+import { A1, A2, A3, A4, M, yOfLat, pxPerUnit, picLod } from "./equalearth.ts";
 import { f32ToF16 } from "@ortho-earth/core/f16";
-import type { Color, FrameState, LineStyle, Morph, NearAtlas, Renderer, View, WorldPal } from "./types.ts";
+import type { BasePicture, Color, FrameState, LineStyle, Morph, NearAtlas, Renderer, View, WorldPal } from "./types.ts";
 
 // uniform 構造体（WGSL の U と同じ並び・float 単位のオフセット）
 const O = { vp: 0, ix0: 2, vw: 3, yc: 4, ppu: 5, zoom: 6, dpr: 7, morph: 8, ppuS: 9, sphLat: 10, camS: 11, sphDlon: 12, lon0: 13,
 	hypsoA: 14, hasElev: 15, hasClim: 16, hasNear: 17, hasId: 18, choroA: 19, hover: 20, paintW: 21,
-	nearB: 24, col: 28, sea: 32, bg: 36, edge: 40, land: 44, hoverC: 48, pal: 52, color: 84, param: 148 };
-const U_FLOATS = 212, U_BYTES = U_FLOATS * 4, SLOT = 1024, SLOT_F = SLOT / 4, CAP = 128;   // 1 フレーム 128 描画を超えたら途中で submit して使い回す
+	nearB: 24, col: 28, sea: 32, bg: 36, edge: 40, land: 44, hoverC: 48, pal: 52, color: 84, param: 148, pic: 212, picA: 216 };
+const U_FLOATS = 220, U_BYTES = U_FLOATS * 4, SLOT = 1024, SLOT_F = SLOT / 4, CAP = 128;   // 1 フレーム 128 描画を超えたら途中で submit して使い回す
 const PAL_KEYS = ["lowHumid", "lowArid", "midHumid", "midArid", "ramp1", "ramp2", "peak", "snow"];
 
 const WGSL = /* wgsl */`
@@ -30,6 +30,8 @@ struct U {
 	pal: array<vec4f, 8>,     // lowHumid, lowArid, midHumid, midArid, ramp1, ramp2, peak, snow
 	color: array<vec4f, 16>,
 	param: array<vec4f, 16>,
+	pic: vec4f,               // 基図の絵：x＝在る・y＝粗さの段・z＝面の絵の割合（size/cell）・w＝縁取りの割合（gutter/cell）
+	picA: vec4f,              // x＝海に重ねる濃さ（drawSea）
 }
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var idTex: texture_2d<f32>;
@@ -40,6 +42,8 @@ struct U {
 @group(0) @binding(6) var sElev: sampler;
 @group(0) @binding(7) var sClim: sampler;
 @group(0) @binding(8) var sNear: sampler;
+@group(0) @binding(9) var picTex: texture_2d<f32>;   // 基図の絵（EqualTiles の段彩の絵・4×3）
+@group(0) @binding(10) var sPic: sampler;
 @group(1) @binding(0) var vtx: texture_2d<u32>;
 
 const A1 = ${A1}; const A2 = ${A2}; const A3 = ${A3}; const A4 = ${A4}; const M = ${M};
@@ -178,7 +182,9 @@ fn fcOf(pos: vec4f) -> vec2f { return vec2f(pos.x, u.vp.y - pos.y); }   // GL �
 }
 @fragment fn fsSea(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 	let d = outlineDist(fcOf(pos));
-	var c = mix(u.bg.rgb, u.sea.rgb, 1.0 - smoothstep(-0.5, 0.5, d));
+	var sea = u.sea.rgb;
+	if (u.pic.x > 0.5 && u.picA.x > 0.001 && d < 0.5) { sea = mix(sea, picAt(fcOf(pos)), u.picA.x); }   // 基図の絵（海の深さの色も絵の中）
+	var c = mix(u.bg.rgb, sea, 1.0 - smoothstep(-0.5, 0.5, d));
 	c = mix(c, u.edge.rgb, u.edge.a * (1.0 - smoothstep(0.4, 1.2, abs(d))));
 	return vec4f(c, 1.0);
 }
@@ -230,6 +236,29 @@ fn eeInv(p: vec2f) -> vec2f {
 	return vec2f(M * p.x * (A1 + 3.0 * A2 * l2 + l6 * (7.0 * A3 + 9.0 * A4 * l2)) / cos(l) / D2R,
 	             asin(clamp(sin(l) / M, -1.0, 1.0)) / D2R);
 }
+// ── 基図の絵（EqualTiles の段彩の絵・4×3・2026-12-04）：画素 → 経緯度 → HEALPix の面と (x, y) → 絵の uv（core gpu/wgsl.ts の hpxHypsoUV と同じ式）──
+fn hpxUV(ll: vec2f) -> vec2f {
+	let z = sin(clamp(ll.y, -90.0, 90.0) * D2R); let za = abs(z);
+	var tt = ll.x / 90.0; tt = tt - 4.0 * floor(tt / 4.0);
+	var face = 0.0; var x = 0.0; var y = 0.0;
+	if (za <= 0.6666666666666666) {
+		let jP = 0.5 + tt - 0.75 * z; let jM = 0.5 + tt + 0.75 * z;
+		let ifp = floor(jP); let ifm = floor(jM);
+		if (ifp == ifm) { face = 4.0 + (ifp - 4.0 * floor(ifp / 4.0)); } else if (ifp < ifm) { face = ifp; } else { face = ifm + 8.0; }
+		x = jM - ifm; y = 1.0 - (jP - ifp);
+	} else {
+		let ntt = min(3.0, floor(tt)); let tp = tt - ntt; let tmp = sqrt(3.0 * (1.0 - za));
+		let jP = tp * tmp; let jM = (1.0 - tp) * tmp;
+		if (z > 0.0) { face = ntt; x = 1.0 - jM; y = 1.0 - jP; } else { face = ntt + 8.0; x = jP; y = jM; }
+	}
+	let row = floor(face / 4.0); let col = face - 4.0 * row;
+	return vec2f((col + u.pic.w + clamp(x, 0.0, 1.0) * u.pic.z) * 0.25, (row + u.pic.w + clamp(y, 0.0, 1.0) * u.pic.z) / 3.0);
+}
+fn picAt(fc: vec2f) -> vec3f {
+	let p = (fc - u.vp * 0.5) / u.ppu;
+	let dl = eeInv(vec2f(p.x, p.y + u.yc));
+	return textureSampleLevel(picTex, sPic, hpxUV(vec2f(u.lon0 + dl.x, dl.y)), u.pic.y).rgb;
+}
 fn modp(a: f32, b: f32) -> f32 { return a - b * floor(a / b); }   // GLSL mod
 fn elevAt(ll: vec2f) -> f32 {
 	var e = textureSampleLevel(elevTex, sElev, vec2f(fract((ll.x + 180.0) / 360.0), (ll.y + 90.0) / 180.0), 0.0).r;
@@ -249,7 +278,8 @@ fn elevAt(ll: vec2f) -> f32 {
 	let cov = insideK(fc); if (cov <= 0.0) { discard; }
 	if (u.hasId > 0.5) { let id = floor(abs(textureLoad(idTex, vec2i(pos.xy), 0).r) + 0.5); if (id < 0.5) { discard; } }
 	var c = u.land.rgb;
-	if (u.hypsoA > 0.001 && u.hasElev > 0.5) {
+	if (u.pic.x > 0.5) { if (u.hypsoA > 0.001) { c = mix(c, picAt(fc), u.hypsoA); } }   // 基図の絵＝球の引いた世界と同じ色（陰影も絵の中）
+	else if (u.hypsoA > 0.001 && u.hasElev > 0.5) {
 		let p = (fc - u.vp * 0.5) / u.ppu;
 		let dl = eeInv(vec2f(p.x, p.y + u.yc));
 		let ll = vec2f(u.lon0 + dl.x, dl.y);
@@ -331,6 +361,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement, opts: { noFlo
 		{ binding: 4, visibility: visF, texture: { sampleType: TF } },
 		{ binding: 5, visibility: visF, texture: { sampleType: TF } },
 		{ binding: 6, visibility: visF, sampler: {} }, { binding: 7, visibility: visF, sampler: {} }, { binding: 8, visibility: visF, sampler: {} },
+		{ binding: 9, visibility: visF, texture: { sampleType: TF } }, { binding: 10, visibility: visF, sampler: {} },
 	] });
 	const bgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, texture: { sampleType: "uint" } }] });
 	const layA = device.createPipelineLayout({ bindGroupLayouts: [bgl0] }), layV = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1] });
@@ -379,6 +410,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement, opts: { noFlo
 	const sElev = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "clamp-to-edge" });
 	const sClim = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" });
 	const sNear = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+	const sPic = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" });
 	const ubuf = device.createBuffer({ size: CAP * SLOT, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 	const staging = new Float32Array(CAP * SLOT_F);
 	const cur = new Float32Array(U_FLOATS), curU = new Uint32Array(cur.buffer), curI = new Int32Array(cur.buffer);
@@ -386,6 +418,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement, opts: { noFlo
 
 	// 絵の材料（標高・気候・塗り表・国 ID）＝差し替えたらグループ 0 を作り直す
 	let elevTex: GPUTexture | null = null, climTex: GPUTexture | null = null, paintTex: GPUTexture | null = null, paintW = 1, nearTex: GPUTexture | null = null, nearB: number[] | null = null;
+	let picTex: GPUTexture | null = null, pic: BasePicture | null = null;
 	let idTex: GPUTexture | null = null, msaa: GPUTexture | null = null, stencil: GPUTexture | null = null, tW = 0, tH = 0;
 	let bgMain: GPUBindGroup | null = null, bgNoId: GPUBindGroup | null = null;
 	const dirty = (): void => { bgMain = bgNoId = null; };
@@ -397,6 +430,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement, opts: { noFlo
 		{ binding: 4, resource: (nearTex || dummy).createView() },
 		{ binding: 5, resource: (paintTex || dummy).createView() },
 		{ binding: 6, resource: sElev }, { binding: 7, resource: sClim }, { binding: 8, resource: sNear },
+		{ binding: 9, resource: (picTex || dummy).createView() }, { binding: 10, resource: sPic },
 	] });
 	const mainBG = (): GPUBindGroup => bgMain ||= group0(idTex);
 	const noIdBG = (): GPUBindGroup => bgNoId ||= group0(null);   // ID パス＝idTex を描き先にするので読み側に置かない
@@ -483,6 +517,13 @@ export async function createRendererGPU(canvas: HTMLCanvasElement, opts: { noFlo
 		device.queue.copyExternalImageToTexture({ source: img }, { texture: climTex }, [w, h]);
 		dirty();
 	}
+	function setBasePicture(p: BasePicture | null): void {
+		picTex?.destroy(); picTex = null; pic = null; dirty();
+		if (!p?.levels?.length || p.width > maxTex || p.height > maxTex) return;
+		picTex = device.createTexture({ size: [p.width, p.height], format: "rgba8unorm", mipLevelCount: p.levels.length, usage: TEX.TEXTURE_BINDING | TEX.COPY_DST });
+		p.levels.forEach((l, i) => { const w = Math.max(1, p.width >> i), h = Math.max(1, p.height >> i); device.queue.writeTexture({ texture: picTex!, mipLevel: i }, l, { bytesPerRow: w * 4 }, [w, h]); });
+		pic = p;
+	}
 	function setPaint(rgba8: Uint8Array, count: number): void {
 		const w = Math.max(1, Math.min(1024, count)), h = Math.max(1, Math.ceil(count / w));
 		const data = new Uint8Array(w * h * 4); data.set(rgba8.subarray(0, Math.min(rgba8.length, w * h * 4)));
@@ -508,6 +549,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement, opts: { noFlo
 		cur[O.yc] = frame.yc; cur[O.ppu] = frame.ppu; cur[O.zoom] = frame.zoom; cur[O.dpr] = dpr;
 		cur[O.morph] = frame.morph; cur[O.ppuS] = frame.ppuS; cur[O.sphLat] = frame.sphLat; cur[O.camS] = frame.camS; cur[O.sphDlon] = frame.sphDlon;
 		cur[O.lon0] = frame.lon0;
+		if (pic) { cur[O.pic] = 1; cur[O.pic + 1] = picLod(pic, frame.ppu); cur[O.pic + 2] = pic.size / pic.cell; cur[O.pic + 3] = pic.gutter / pic.cell; }
 		clearValue = { r: clearRGB[0], g: clearRGB[1], b: clearRGB[2], a: 1 };
 		cleared = false;
 		if (lost) return;
@@ -516,7 +558,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement, opts: { noFlo
 	}
 	const set4 = (o: number, v: ArrayLike<number>): void => { cur[o] = v[0]; cur[o + 1] = v[1]; cur[o + 2] = v[2]; cur[o + 3] = v[3] ?? 0; };
 	function setStyles(styles: LineStyle[]): void {
-		cur.fill(0, O.color, U_FLOATS);
+		cur.fill(0, O.color, O.pic);   // 基図の絵の値（pic・picA）は残す
 		styles.forEach((s, i) => { if (!s) return; set4(O.color + i * 4, s.color); cur[O.param + i * 4] = s.width ?? s.size ?? 0; });
 	}
 	const ok = (): boolean => !!frame && !lost;
@@ -539,9 +581,9 @@ export async function createRendererGPU(canvas: HTMLCanvasElement, opts: { noFlo
 		const off = pushU(), p = mainPass();
 		use(p, P.veil, off); p.draw(3);
 	}
-	function drawSea(sea: Color, bg: Color, edge: Color): void {
+	function drawSea(sea: Color, bg: Color, edge: Color, picA = 0): void {
 		if (!ok()) return;
-		set4(O.sea, sea); set4(O.bg, bg); set4(O.edge, edge);
+		set4(O.sea, sea); set4(O.bg, bg); set4(O.edge, edge); cur[O.picA] = picA;
 		const off = pushU(), p = mainPass();
 		use(p, P.sea, off); p.draw(3);
 	}
@@ -615,5 +657,5 @@ export async function createRendererGPU(canvas: HTMLCanvasElement, opts: { noFlo
 	}
 	function destroy(): void { lost = true; enc = null; pass = null; try { ctx.unconfigure(); } catch { /* 既に無い */ } device.destroy(); }
 
-	return { backend: "webgpu", maxTex, hasFloatId, uploadVertices, instanceVAO, freeVAO, beginFrame, drawSea, drawLines, drawFill, drawVeil, drawIds, drawLand, drawChoropleth, drawPoints, readFid, setElevation, setNearElevation, setClimate, setPaint, flush, destroy };
+	return { backend: "webgpu", maxTex, hasFloatId, uploadVertices, instanceVAO, freeVAO, beginFrame, drawSea, drawLines, drawFill, drawVeil, drawIds, drawLand, drawChoropleth, drawPoints, readFid, setElevation, setNearElevation, setClimate, setBasePicture, setPaint, flush, destroy };
 }
