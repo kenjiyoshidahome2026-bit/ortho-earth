@@ -4,14 +4,21 @@
 // 低倍率（z5.5 より下）の基底＝EqualTiles の標高の段彩の絵（2026-12-03・基底 12 面〈Norder 0〉の絵を HEALPix の座標のまま球に貼るだけ・globe の equalTiles.hypso・WebGPU）。?hpxworld=0＝前のエンジンの標準の地球の色（気候の段彩）へ戻す。
 // z2 より引くと写実の色（海＝深さの青・氷床＝白・陸＝気候と標高）で文字も出さない・z2〜z3 で地図の色へ（2026-12-03）。?hpxreal=0＝写実の色を切る。
 // 地形と陰影の元＝EqualTiles の標高（2026-12-02・地図と同じ等面積タイル・R2 の GIS/hpx/dem-world）。?gel=1 で前の GEL（メルカトル）へ戻して見比べられる。
-// まだ無い＝端末への保存（範囲の切り出し）・地名の検索・アプリのオフライン化（unmap の M2〜M5。EqualTiles の番地で切り出す仕組みが要る）。
+// Equal Earth＝/globe-map と同じ部品（map.gadget.equal・球から変形して開き、閉じると同じ視点の球へ戻る）＋右クリック「この地点を中心に」（Kenji 2026-12-04「基図は globe と同じものを」）。
+// 端末への保存（2026-12-04・unmap の M2〜M3 の EqualTiles 版）：Equal Earth の上で Norder 6 の HEALPix セルを選び（area-picker.ts）、束（OSM・緑と地名・標高）からセルの祖先と子孫だけを
+//   OPFS へ切り出す（save-worker.ts）。読む時は束の置き場の URL に端末の印（core hpx-local.ts の #hpxlocal=）を付ける＝面ごとに端末の物を先に読み、回線が無くても保存したセルは描ける。?online=0＝オンラインを読まない（端末の物だけ）。
+// まだ無い＝地名の検索・アプリのオフライン化・版の確かめ（unmap の M4〜M5）。
 // ?tiles=<置き場の URL>・?demtiles=<標高の置き場の URL>・?gel=1｜<pmtiles の URL>＝データの置き場の差し替え（sources.ts）。?status=0＝札を出さない。?dpr=<数>＝描く解像度。?bld=<z>＝建物を出し始める z（既定 14.8）。?shade=0..1＝陰影。?hypso=0..1＝段彩（0 で出さない）。
 import { dismissBoot } from "@ortho-earth/globe/boot/screen.js";
+import { listLocal, localUrl, hasWorld, mountLocalPanel } from "./local-data.ts";
+import type { LocalState } from "./local-data.ts";
+import { savedCells, cellsCenter, AREA_ORDER } from "./area-cells.ts";
 import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, equalTilesTerrain, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
 import { BUILDINGS_MINZOOM, BUILDINGS_RANGE, COLORS, MINOR_ORDER, MINOR_VIEW_ZOOM, SEA, SEA_HYPSO_COLOR, WORLD_REAL_ZOOM, WORLD_SHADE, HYPSO, HYPSO_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href);
 const Q = new URLSearchParams(location.search);
+const ONLINE = Q.get("online") !== "0";
 
 // 標高の束の目録（札と出典に使う）＝起動と並べて 1 回だけ読む
 const demProbe = SRC.dem ? probeTiles(SRC.dem) : null;
@@ -50,6 +57,27 @@ if (card) {
 	const { setLang, getLang, isRTL } = await import("@ortho-earth/globe/i18n.js");
 	await setLang();
 	document.documentElement.lang = getLang(); document.documentElement.dir = isRTL() ? "rtl" : "ltr";
+	// 端末に保存したセル（OPFS）＝束ごとに面の道を集め、読み口の URL に印を付ける
+	const local: LocalState = await listLocal().catch(e => { console.warn("[unmap-equaltiles] cannot list local files", e); return { files: { osm: [], plus: [], dem: [] }, areas: [], hasIndex: { osm: false, plus: false, dem: false } }; });
+	const tilesUrl = localUrl(SRC.tiles, "osm", local, ONLINE), plusUrl = SRC.plus ? localUrl(SRC.plus, "plus", local, ONLINE) : null, demUrl = SRC.dem ? localUrl(SRC.dem, "dem", local, ONLINE) : null;
+	const panel = card?.querySelector(".local") as HTMLElement | null;
+	let justSaved: string | null = null;
+	try { justSaved = sessionStorage.getItem("unmap-eqt.saved"); sessionStorage.removeItem("unmap-eqt.saved"); } catch { /* 出ないだけ */ }
+	if (justSaved) showCard(true);
+	let openPicker: ((start: "here" | "view") => void) | null = null, showCells: ((cells: number[]) => void) | null = null;   // 地球儀ができてから結ぶ
+	const { pendingSave, discardSave, runSave } = await import("./save-run.ts");
+	const pending = await pendingSave().catch(() => null);
+	if (panel) void mountLocalPanel(panel, local, {
+		saveHere: () => openPicker?.("here"), choose: () => openPicker?.("view"), show: c => showCells?.(c),
+		pending: pending ? { count: pending.jobs.length } : null,
+		notice: justSaved ? "Cells saved. They now work without a connection." : null,
+		resume: () => {
+			const m = panel.querySelector(".msg") as HTMLElement;
+			void runSave(pending!.jobs, pending!.area, p => { m.textContent = `Resuming ${p.name} (${p.index + 1}/${p.count})… ${Math.round(p.total ? p.bytes / p.total * 100 : 0)}%`; })
+				.then(r => { if (r.ok) { m.textContent = "Saved. Reloading…"; location.reload(); } else m.textContent = `Failed: ${r.message}`; });
+		},
+		discard: () => { void discardSave(pending!).then(() => location.reload()); },
+	});
 	const dpr = +(Q.get("dpr") ?? "");
 	const bldQ = Q.get("bld"), bldZ = bldQ != null && bldQ !== "" && Number.isFinite(+bldQ) ? +bldQ : BUILDINGS_MINZOOM;
 	const bldRQ = Q.get("bldr"), bldR = bldRQ != null && bldRQ !== "" && +bldRQ > 0 ? +bldRQ : BUILDINGS_RANGE;   // ?bldr=<倍>＝建物を出す範囲（99＝限らない）
@@ -58,12 +86,12 @@ if (card) {
 		const { createGlobe } = await import("@ortho-earth/globe");
 		// 出典は束の目録の文（日本が地理院の版か GEL の版かで変わる）。目録が 2.5 秒で来なければ決まった文で始める
 		const demAttr = demProbe ? await Promise.race([demProbe.then(r => r.attribution ?? null), new Promise<null>(ok => setTimeout(ok, 2500, null))]) : null;
-		const terrain = SRC.dem ? equalTilesTerrain(SRC.dem, demAttr) : gelTerrain(SRC.gel);
+		const terrain = demUrl ? equalTilesTerrain(demUrl, demAttr) : gelTerrain(SRC.gel);
 		const map = await createGlobe({
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
-			equalTiles: { url: SRC.tiles, elevation: true, ...(SRC.dem && hypso > 0 ? { hypso: { url: SRC.dem, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(SRC.plus ? { extraUrl: SRC.plus } : {}), style: equalTilesStyle(), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsRange: bldR, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: TILES_ATTRIBUTION },
+			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl ? { extraUrl: plusUrl } : {}), style: equalTilesStyle(), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsRange: bldR, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: TILES_ATTRIBUTION },
 			terrain,
 			zoomMax: 18, chips: false, mesh: false,
 			worldContent: { lang: getLang(), minZoom: WORLD_REAL_ZOOM[0] },   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
@@ -84,8 +112,37 @@ if (card) {
 		}).catch(e => console.warn("[unmap-equaltiles] relief layers failed", e));
 		map.gadget.cpos();
 		map.gadget.compass();
+		// Equal Earth（/globe-map と同じ部品と基図）：球から変形して開き、閉じると同じ視点の球へ戻る。右クリック＝この地点を中心に
+		map.gadget.equal({ load: () => import("@ortho-earth/equal") });
+		const setMenu = map.gadget.contextmenu() as ((items: (c: unknown, defaults: unknown[]) => unknown[]) => void) | undefined;
+		if (typeof setMenu === "function") setMenu((_c, defaults) => [...defaults, map.gadget.equalHere()]);
 		const stack = (map.mapEl as HTMLElement).querySelector("#gadgets"), b = document.getElementById("data-btn");
 		if (stack && b) { b.classList.add("qm-panel-btn"); stack.append(b); }
+		// セルを選んで保存（Equal Earth の上で Norder 6 のセルを 1 つずつ）
+		openPicker = start => {
+			showCard(false);
+			void import("./area-picker.ts").then(({ openAreaPicker }) => openAreaPicker({
+				host: map.mapEl as HTMLElement, lang: getLang(), saved: savedCells(local.areas),
+				sources: ONLINE ? { osm: SRC.tiles, ...(SRC.plus ? { plus: SRC.plus } : {}), ...(SRC.dem ? { dem: SRC.dem } : {}) } : null,
+				needWorld: !hasWorld(local),
+				view: () => ({ lon: map.cam.center[0], lat: map.cam.center[1], zoom: map.cam.zoom }),
+			}, start)).catch(e => console.error("[unmap-equaltiles] area picker failed", e));
+		};
+		// 一覧の「Show on map」＝そのセルへ飛び、セルの縁を地図に描く（次の Show で差し替え）
+		showCells = list => {
+			const [lon, lat] = cellsCenter(list), el = map.mapEl as HTMLElement;
+			const z = Math.log2(0.7 * Math.min(el.clientWidth, el.clientHeight) / (Math.sqrt(list.length) * 1.6 + 1) / (100 / 40075 * 256));
+			map.flyTo(lon, lat, Math.max(2, Math.min(12, z)));
+			showCard(false);
+			void import("@ortho-earth/core/healpix").then(({ hpxBoundary }) => {
+				try {
+					if (map.getLayer("shown-cells")) { map.removeLayer("shown-cells"); map.removeSource("shown-cells"); }
+					const lines = list.map(n => { const r = hpxBoundary(AREA_ORDER, n, 4), l0 = r[0][0]; const ring = r.map(([x, y]) => [l0 + ((x - l0 + 540) % 360 - 180), y]); return [...ring, ring[0]]; });
+					map.addSource("shown-cells", { type: "geojson", data: { type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: lines } }] } });
+					map.addLayer({ id: "shown-cells", type: "line", source: "shown-cells", paint: { "line-color": "#1a73e8", "line-width": 2, "line-opacity": 0.9 } });
+				} catch (err) { console.warn("[unmap-equaltiles] cell outline failed", err); }
+			});
+		};
 		window.__map = map;
 		const showGpu = () => { rows.gpu = `Renderer: <b>${map.backend ?? "…"}</b>`; paint(); };
 		showGpu(); setTimeout(showGpu, 3000);

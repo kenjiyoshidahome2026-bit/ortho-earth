@@ -146,23 +146,26 @@ interface Entry { order: number; npix: number; stored: boolean; raw: Float32Arra
 export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	const { baseUrl, fetchFn = (u: string, init?: RequestInit) => fetch(u, init), lowMem = false, sliceMs = 20 } = opts;
 	if (!baseUrl && !(opts.index && opts.fetchRaw)) throw new Error("hpx-dem: baseUrl (or index + fetchRaw) is required");
-	const base = baseUrl ? baseUrl.replace(/\/?$/, "/") : "";
+	// 置き場の # に端末の切り出しの印（hpx-local.ts）があれば、面ごとに端末の物を先に読む
+	const at = baseUrl ? baseUrl.indexOf("#") : -1, base = baseUrl ? (at < 0 ? baseUrl : baseUrl.slice(0, at)).replace(/\/?$/, "/") : "";
 	const BUDGET = opts.cacheBytes ?? (lowMem ? 64 : 192) << 20;   // 1 つの読み口の分。読み口はスレッドごと＝ground worker を 2 本並べる時は呼び手が割る（hpxground-remote.ts・2026-12-03 M1 の実測：2 本×192 MB＋main で 500 MB 超）
 	let idxP: Promise<{ index: HpxDemIndex; raw: HpxDemRawFetcher }> | null = null;
 	const load = () => idxP ??= (async () => {
 		if (opts.index && opts.fetchRaw) return { index: typeof opts.index === "function" ? await opts.index() : opts.index, raw: opts.fetchRaw };
 		// 目録は 5 分ごとに変わる印（?t=）を付けて取る（2026-12-03・OSM の束 PR #1309 と同じ）：束を上げ直した後も、エッジ（約 1 時間）とブラウザー（max-age 4 時間）に古い目録が残る。
 		//   古い目録の made／bytes で ?v= を組むと、エッジに残った古い区間と新しい束の区間が混ざり、ETag の不一致でタイルが落ちる。no-cache はエッジには効かない＝URL を変える
-		const res = await fetchFn(`${base}index.json?t=${Math.floor(Date.now() / 300000)}`, { cache: "no-cache" });
-		if (!res.ok) throw new Error(`hpx-dem index HTTP ${res.status}`);
-		// 置き場の JSON は gzip で置かれる（Bucket.put）＝Content-Encoding を解いた後も中身が gzip（頭 1f 8b）で届く事がある＝自分で解く（healpix-vt-src と同じ）
-		let b = new Uint8Array(await res.arrayBuffer());
-		if (b[0] === 0x1f && b[1] === 0x8b) b = new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-		const index = checkHpxDemIndex(JSON.parse(new TextDecoder().decode(b)));
+		const { splitHpxLocal, readHpxIndex, hpxFaceUrl } = await import("../hpx-local.ts");
+		const { local } = splitHpxLocal(baseUrl!);
+		// 置き場の JSON は gzip で置かれる（Bucket.put）＝Content-Encoding を解いた後も中身が gzip（頭 1f 8b）で届く事がある＝readHpxIndex が自分で解く。回線が無ければ端末の写し
+		const index = checkHpxDemIndex(await readHpxIndex(base, local, fetchFn, "hpx-dem"));
 		const { fetchPMTilesAt, pmtilesParallelRanges } = await import("../pmtiles-src.ts");   // 使う時だけ読む（dem-src と同じ＝XYZ だけの起動で worker に乗せない）
 		// 版の印（?v=）＝Worker が Range を区間ごとにエッジへ載せる条件（焼いた時刻＋束の大きさ）
-		const files = new Map(index.faces.map(f => [f.face, `pmtiles://${base}${f.file}?v=${encodeURIComponent(`${index.made ?? ""}-${f.bytes}`)}`]));
-		for (const u of files.values()) pmtilesParallelRanges(u);
+		const files = new Map<number, string>();
+		for (const f of index.faces) {
+			const net = `pmtiles://${base}${f.file}?v=${encodeURIComponent(`${index.made ?? ""}-${f.bytes}`)}`, u = hpxFaceUrl(net, f.face, local);
+			pmtilesParallelRanges(net);
+			if (u) files.set(f.face, u);
+		}
 		const cell = { face: 0, ix: 0, iy: 0 };
 		const raw: HpxDemRawFetcher = (order, npix, signal) => { const c = cellOf(order, npix, cell), u = files.get(c.face); return u ? fetchPMTilesAt(u, order, c.ix, c.iy, signal) : Promise.resolve(null); };
 		return { index, raw };

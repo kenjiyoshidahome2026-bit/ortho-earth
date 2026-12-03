@@ -358,8 +358,20 @@ export async function fetchPMTilesRaw(url: string, z: number, x: number, y: numb
 }
 
 // 範囲の門を通さない生タイル（HEALPix の面の PMTiles＝z/x/y がメルカトルの番地でない＝ヘッダの bbox・tileOutsideCoverage と比べられない・healpix-vt-src.ts）。
-// 単体のアーカイブだけ（複合は扱わない）。索引に無い＝null。取り口（Range・取り順・端末のキャッシュ）は他と同じ archiveOf
+// 複合（pmtiles://composite:…）は構成員を順に引く（EqualTiles の面＝端末の切り出し＋オンラインの束・hpx-local.ts）。索引に無い＝null。取り口（Range・取り順・端末のキャッシュ）は他と同じ archiveOf
 export async function fetchPMTilesAt(url: string, z: number, x: number, y: number, signal?: AbortSignal | null): Promise<Uint8Array | null> {
+	// 複合（EqualTiles の面＝端末の切り出し＋オンラインの束・hpx-local.ts）：先頭から、そのタイルを持つ最初の構成員。範囲の門は通さない（番地がメルカトルではない）。
+	//   読めない構成員（回線なし・消えたファイル）は飛ばす。どれも持たず、どこかが読めなかった時だけ投げる＝取り直しは呼び手に任せる（無いと決めて控えない）
+	const members = compositeMembers(url);
+	if (members) {
+		let err: unknown = null;
+		for (const m of members) {
+			try { const b = await fetchPMTilesAt(PREFIX + bare(m), z, x, y, signal); if (b) return b; }
+			catch (e) { if ((e as Error)?.name === "AbortError" || signal?.aborted) throw e; err = e; }
+		}
+		if (err) throw err;
+		return null;
+	}
 	const t = await (await archiveOf(srcOf(url))).getZxy(z, x, y, signal as AbortSignal | undefined);
 	return t?.data?.byteLength ? new Uint8Array(t.data) : null;
 }
