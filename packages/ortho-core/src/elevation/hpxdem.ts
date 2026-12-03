@@ -116,6 +116,31 @@ export function hpxDemSeaMasked(order: number, npix: number, h: Float32Array, W:
 	}
 	return out;
 }
+/** 元の GEL が湖の 1° 升目を湖面ではなく 0 m で埋めていた所（2026-12-03・Kenji「穴発見」）。焼きの --zero-nodata がその 0 m を海として GEBCO の湖底で埋め、
+ *  湖面の中に深さ約 220 m・1° 四方の四角い穴になっていた。スペリオル湖（西経 87〜86°・北緯 47〜48°・湖面 178 m・升目に島なし）。全球の Norder 6 を数えて湖ではここだけ。
+ *  表示用（fullOf）だけ、箱の中の湖面より低い画素を湖面にする。束の次の上げ直しで焼きの側（--lake-fill）を直したら空にしてよい。[西, 南, 東, 北, 湖面（m）] */
+export const HPX_DEM_LAKE_FILL: readonly (readonly [number, number, number, number, number])[] = [[-87, 47, -86, 48, 178]];
+/** 箱に掛かるタイルの、湖面より低い（と無い）画素を湖面にした写し。箱に掛からない／直す画素が無い＝null */
+export function hpxDemLakeFilled(order: number, npix: number, h: Float32Array, W: number, fill: readonly (readonly number[])[] = HPX_DEM_LAKE_FILL): Float32Array | null {
+	if (!fill.length) return null;
+	const c = nestToLonLat(order, npix), side = Math.sqrt(4 * Math.PI / (12 * 4 ** order)) / D2R;
+	const near = fill.filter(([w, so, e, no]) => {
+		const lat = (so + no) / 2, cosd = Math.sin(lat * D2R) * Math.sin(c[1] * D2R) + Math.cos(lat * D2R) * Math.cos(c[1] * D2R) * Math.cos((c[0] - (w + e) / 2) * D2R);
+		return Math.acos(Math.max(-1, Math.min(1, cosd))) / D2R <= Math.hypot((e - w) / 2, (no - so) / 2) + side * 1.5;
+	});
+	if (!near.length) return null;
+	const cell = cellOf(order, npix), ll = [0, 0]; let out: Float32Array | null = null;
+	for (let r = 0; r < W; r++) for (let x = 0; x < W; x++) {
+		hpxPixelLonLat(order, cell, W, x, r, ll);
+		for (const [w, so, e, no, lv] of near) {
+			if (ll[0] < w || ll[0] >= e || ll[1] < so || ll[1] >= no) continue;
+			const i = r * W + x, v = h[i];
+			if (!(v >= lv)) (out ??= h.slice())[i] = lv;
+			break;
+		}
+	}
+	return out;
+}
 interface Entry { order: number; npix: number; stored: boolean; raw: Float32Array | null; full: Float32Array | null | undefined; parent: Entry | null; size: number }
 
 export function createHpxDem(opts: HpxDemOptions): HpxDem {
@@ -150,7 +175,15 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	const evict = (keep: number): void => { for (const [k, e] of done) { if (cacheBytes <= BUDGET || k === keep) break; done.delete(k); pend.delete(k); cacheBytes -= e?.size ?? 0; } };
 	const rawOf = (e: Entry): Float32Array | null => e.raw ?? (e.parent ? (e.raw = hpxUpsampleQuadrant(rawOf(e.parent), e.npix & 3, W, 1)) : null);   // 無いタイルの予測の元＝整数 m の引き伸ばし（符号化の検定と同じ）
 	// 表示用：無い画素を親（埋め済み）の引き伸ばしで埋める。束に無いタイルは丸ごと親の引き伸ばし
+	// 表示用の値：下の fullOf0 に、湖の箱の湖面（HPX_DEM_LAKE_FILL）を掛ける。親も同じ口を通る＝引き伸ばした子にも湖面が入る
 	function fullOf(e: Entry): Float32Array | null {
+		if (e.full !== undefined) return e.full;
+		const f = fullOf0(e), l = f && W ? hpxDemLakeFilled(e.order, e.npix, f, W) : null;
+		if (!l) return f;
+		const add = l.byteLength; e.size += add; cacheBytes += done.get(hpxId(e.order, e.npix)) === e ? add : 0;
+		return e.full = l;
+	}
+	function fullOf0(e: Entry): Float32Array | null {
 		if (e.full !== undefined) return e.full;
 		const raw = e.stored && e.raw ? (e.parent ? hpxDemSeaMasked(e.order, e.npix, e.raw, W) ?? e.raw : e.raw) : null;   // 外洋の雑音の箱は表示だけ海に
 		let holes = !raw;
