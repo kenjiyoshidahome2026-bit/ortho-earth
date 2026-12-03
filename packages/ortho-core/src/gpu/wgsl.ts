@@ -161,7 +161,11 @@ fn gndMix0(col: vec3f, uv0: vec2f, uv1: vec2f, uv2: vec2f, uv3: vec2f, fx: f32) 
 }
 // 窓 w＝[W, S, spanLon, spanLat]。戻り＝(畳んだ uv, 1 周以上の窓なら 1)
 fn gndFold(uv: vec2f, w: vec4f) -> vec3f {
-	if (w.z < 359.6) { return vec3f(uv, 0.0); }
+	if (w.z < 359.6) {   // 1 周に満たない窓：格子の経度が窓と 1 周ずれている時（経度 ±180° を跨ぐ地形の格子）は 1 周ぶん寄せる
+		let t = 360.0 / w.z; var u = uv.x;
+		if (u < 0.0 && u + t <= 1.0) { u += t; } else if (u > 1.0 && u - t >= 0.0) { u -= t; }
+		return vec3f(u, uv.y, 0.0);
+	}
 	var lon = w.x + uv.x * w.z;
 	if (lon < -180.0) { lon += 360.0; } else if (lon > 180.0) { lon -= 360.0; }
 	return vec3f((lon - w.x) / w.z, uv.y, 1.0);
@@ -1798,7 +1802,8 @@ fn gndWin(dll: vec2f, off: vec4f) -> vec3f {
 	let vS = off.y + (-90.0 - G.anc2.y) * off.w; let vN = off.y + (90.0 - G.anc2.y) * off.w;
 	let e0 = select(u.y, 1.0, min(abs(vS), abs(vN)) < 1e-3 && u.y >= -1e-3);
 	let e1 = select(1.0 - u.y, 1.0, min(abs(vS - 1.0), abs(vN - 1.0)) < 1e-3 && u.y <= 1.0 + 1e-3);
-	let ex = min(u.x, 1.0 - u.x);
+	// 1 周以上の窓の東西の縁は地面の縁ではない（経度を畳んだ継ぎ目）＝溶かさない。溶かすと全部の窓が経度 ±180° で 0 に寄り、極の向こう側に V 字の抜けが出た（2026-12-03 実機・gndMix0 の gndEdge1 と同じ扱い）
+	let ex = select(min(u.x, 1.0 - u.x), 1.0, abs(off.z) * 360.0 <= 1.001);
 	return vec3f(u, clamp(min(ex, min(e0, e1)) / 0.04, 0.0, 1.0));
 }
 // the ground atlas (up to 4 windows, finest first) at the origin-relative lon/lat dll, premultiplied: one copy for the near side
