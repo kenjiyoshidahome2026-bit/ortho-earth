@@ -27,11 +27,13 @@ export function withHpxLocal(base: string, local: HpxLocal | null): string {
 	return root + MARK + encodeURIComponent(JSON.stringify({ ...(local.index ? { i: local.index } : {}), f, ...(local.online === false ? { o: 0 } : {}) })) + "/";
 }
 
+// 末尾に "/" を 1 つ（正規表現を使わない＝"#" や "/" が続く長い文字列でも線形・CodeQL の多項式の正規表現）
+const slash = (s: string): string => s.endsWith("/") ? s : s + "/";
 /** 印を外した置き場（末尾は "/"）と、端末の切り出し（無ければ null） */
 export function splitHpxLocal(url: string): { base: string; local: HpxLocal | null } {
 	const at = url.indexOf(MARK);
-	if (at < 0) return { base: url.replace(/#.*$/, "").replace(/\/?$/, "/"), local: null };
-	const base = url.slice(0, at).replace(/\/?$/, "/");
+	if (at < 0) { const h = url.indexOf("#"); return { base: slash(h < 0 ? url : url.slice(0, h)), local: null }; }
+	const base = slash(url.slice(0, at));
 	let s = url.slice(at + MARK.length);
 	try { s = decodeURIComponent(s); } catch { return { base, local: null }; }
 	const end = s.lastIndexOf("}");
