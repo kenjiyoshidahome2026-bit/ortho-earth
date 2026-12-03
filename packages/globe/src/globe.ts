@@ -4174,6 +4174,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			} };
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({
 				source: hpxSrc, li0: v.USER_LI0,
+				concurrency: Math.max(1, Math.min(128, qNum(/[?&]hpxconc=(\d+)/, 32))),   // 同時に取る枚数（2026-12-03・M1 の実測：16 枚の枠が動かした後ずっと埋まり、新しく要るタイルが p50 0.6 秒待っていた）。?hpxconc=N で比べる
 				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}), ...(EQT?.buildingsRange != null ? hpxBldRange(EQT.buildingsRange) : {}), ...(EQT?.orderMinZoom ? { orderMinZoom: EQT.orderMinZoom } : {}),
 				style: hpxStyle,
 				...(/[?&]hpxnear=1/.test(location.search) ? { select: { near: true } } : {}),   // ?hpxnear=1＝段選びを「一番手前の所の縮尺」で（傾けた時の中央の粗い楔を無くす試し・既定にするかは通信の重さを測ってから）
