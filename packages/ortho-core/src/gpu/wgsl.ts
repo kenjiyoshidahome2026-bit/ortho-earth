@@ -1802,7 +1802,8 @@ fn gndWin(dll: vec2f, off: vec4f) -> vec3f {
 	let vS = off.y + (-90.0 - G.anc2.y) * off.w; let vN = off.y + (90.0 - G.anc2.y) * off.w;
 	let e0 = select(u.y, 1.0, min(abs(vS), abs(vN)) < 1e-3 && u.y >= -1e-3);
 	let e1 = select(1.0 - u.y, 1.0, min(abs(vS - 1.0), abs(vN - 1.0)) < 1e-3 && u.y <= 1.0 + 1e-3);
-	let ex = min(u.x, 1.0 - u.x);
+	// 1 周以上の窓の東西の縁は地面の縁ではない（経度を畳んだ継ぎ目）＝溶かさない。溶かすと全部の窓が経度 ±180° で 0 に寄り、極の向こう側に V 字の抜けが出た（2026-12-03 実機・gndMix0 の gndEdge1 と同じ扱い）
+	let ex = select(min(u.x, 1.0 - u.x), 1.0, abs(off.z) * 360.0 <= 1.001);
 	return vec3f(u, clamp(min(ex, min(e0, e1)) / 0.04, 0.0, 1.0));
 }
 // the ground atlas (up to 4 windows, finest first) at the origin-relative lon/lat dll, premultiplied: one copy for the near side
