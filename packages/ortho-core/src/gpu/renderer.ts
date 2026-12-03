@@ -35,7 +35,8 @@ import { elevCheapWgsl, lineDbgWgsl, FILL_WGSL, LINE_WGSL, GLOBE_WGSL, TERRAIN_W
 	TERRAIN_SH_CLIP_WGSL, MESH_SH_CLIP_WGSL, MESH_TEX_SH_CLIP_WGSL, FILL_SH_CLIP_WGSL, LINE_SH_CLIP_WGSL, BUILDING_SH_CLIP_WGSL, GLOBE_SH_CLIP_WGSL,
 	TERRAIN_CAST_CLIP_WGSL, MESH_CAST_CLIP_WGSL, MESH_TEX_CAST_CLIP_WGSL, BUILDING_CAST_CLIP_WGSL, CLIP_CAP_WGSL, OVERLAY_CLIP_WGSL } from "./wgsl.ts";
 import { gndMixSlow, ELEV_RESAMPLE_WGSL, fragDepthWgsl, rzWgsl, RZ_NEAR, meshCustomWGSL, ATLAS_FOOT_WGSL, MESH_TEX_FAST_WGSL } from "./wgsl.ts";
-import { mdFillWgsl, mdLineWgsl, mdBldWgsl, lineXWgsl } from "./wgsl.ts";   // タイル GPU 常駐プールの派生（vt perf plan §4 step A）   // ?gndfast=0（perf plan P6 の逃げ道）＝gndMix0 を旧順序へ機械変換／標高セルの GPU 再標本化（P1 step 1）
+import { mdFillWgsl, mdLineWgsl, mdBldWgsl, lineXWgsl, RASTER_TILE_WGSL, ATLAS_FILL_TILE_WGSL } from "./wgsl.ts";
+import { groundTileGeo, bbHits, type GroundTileGeo } from "../ground-tile-col.ts";   // 地面の色をタイルごとの絵に焼く（面の座標の外接・束の選び）   // タイル GPU 常駐プールの派生（vt perf plan §4 step A）   // ?gndfast=0（perf plan P6 の逃げ道）＝gndMix0 を旧順序へ機械変換／標高セルの GPU 再標本化（P1 step 1）
 import { f32ToF16, f16ToF32 } from "./f16.ts";   // 標高セルの f16 変換（Float16Array の native 変換・perf plan P1 step 0）・読み戻し（検定）
 import { packResampleParams, cpuResampleCell } from "../elevcell.ts";   // 標高セルの再標本化の係数と CPU 退避（段階 3・gl と共通）
 import { dashU, userAnchorPlan as planUserAnchor, hiFillOf, worldFanRuns, packCapQuads } from "../drawshared.ts";   // 描き手の共通の小物（段階 3・gl と共通）
@@ -122,6 +123,8 @@ export interface RendererGPUOptions {
 	gndHold?: number;
 	/** 地面アトラスのミップ生成を合成と別の submit にする（?gndmipsep=1＝従来）。既定＝合成と同じエンコーダ（submit 5 → 1） */
 	gndMipSep?: boolean;
+	/** タイル単位の地面（?ground=tiles）の色を、タイルごとの絵に焼いて引く（?groundcol=0＝従来＝地面アトラスの経緯度の窓から）。既定＝焼く */
+	groundCol?: boolean;
 	/** 深度を FS で書くパイプラインの頂点 z を線形にして、この距離（単位球）の near 面で GPU に切らせる（?nearclip=M・既定 0＝従来＝切らない。wgsl.ts nearClipZ） */
 	nearClip?: number;
 	/** clip 空間の倍率＝2^N（?clipk=N・既定 0＝倍率なし）。packFrame が mvp／clipT／clipMesh を K 倍して渡す＝斉次座標なので絵は不変、近景の極小の w を Mali の固定機能から遠ざける（wgsl.ts wTrue） */
@@ -300,12 +303,12 @@ type SceneDraw = FillDraw | LineDraw;
 interface SceneBld { bufs: GPUBuffer[]; bPos: GPUBuffer; bSh: GPUBuffer; bAnc: GPUBuffer; count: number }
 interface SceneSlot { origin: number[]; draws: SceneDraw[]; bld: SceneBld | null; fadePrev?: { draws: SceneDraw[]; bld: SceneBld | null } | null; fadeT0?: number; md?: MDScene | null }
 /** タイル GPU 常駐プールのシーン（scene worker の dl＝プール内レンジの列・vt perf plan §4）。orgOff＝origins（タイル原点−シーン原点）の頂点バッファ内 byte 位置 */
-interface MDLayer { kind: "fill" | "line"; li: number; counts: Int32Array; offsets?: Int32Array; firsts?: Int32Array; orgOff: number; pat?: string; cj: number; dash: DashU | null; fx: number[] | null; lxk: string | null; pz: PaintZoom | null; pt: number; lt: LineTex | null }   // pz＝ズーム連続の式（V-Ph3）・pt＝表を読む描く列（paint 表の (b) 類・1＝色・2＝色と線の半幅）
+interface MDLayer { kind: "fill" | "line"; li: number; counts: Int32Array; offsets?: Int32Array; firsts?: Int32Array; orgOff: number; /** 塗りの束ごとの外接（シーンの原点からの度・地面のタイルの絵へ焼く時の間引き） */ bbs?: Float32Array | null; pat?: string; cj: number; dash: DashU | null; fx: number[] | null; lxk: string | null; pz: PaintZoom | null; pt: number; lt: LineTex | null }   // pz＝ズーム連続の式（V-Ph3）・pt＝表を読む描く列（paint 表の (b) 類・1＝色・2＝色と線の半幅）
 interface MDBldRun { counts: Int32Array; firsts: Int32Array; orgOff: number }
 interface MDScene { layers: MDLayer[]; bld: MDBldRun[] | null; orgBuf: GPUBuffer }
 interface MDPool { buf: GPUBuffer | null; bytes: number }
 interface MDUpload { fill?: { base: number; buf: ArrayBuffer } | null; bld?: { base: number; arr: Float32Array } | null; idx?: { base: number; arr: Uint32Array } | null; line?: { base: number; arr: Uint32Array } | null; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分） */ lineH?: Float32Array | null; rows?: PtRow[] }   // rows＝paint 表の (b) 類の行（scene worker の ptGlobal）
-interface MDSceneMsg { slot: string; origin: number[]; layers: { kind: "fill" | "line"; li: number; counts: Int32Array; offsets?: Int32Array; firsts?: Int32Array; origins: Float32Array; pat?: string; cj?: number; dash?: number[]; fx?: number[]; pz?: PaintZoom; pt?: number; lt?: LineTex }[]; bld: { counts: Int32Array; firsts: Int32Array; origins: Float32Array }[] | null }
+interface MDSceneMsg { slot: string; origin: number[]; layers: { kind: "fill" | "line"; li: number; counts: Int32Array; bbs?: Float32Array; offsets?: Int32Array; firsts?: Int32Array; origins: Float32Array; pat?: string; cj?: number; dash?: number[]; fx?: number[]; pz?: PaintZoom; pt?: number; lt?: LineTex }[]; bld: { counts: Int32Array; firsts: Int32Array; origins: Float32Array }[] | null }
 interface MDPipes { fillOff: GPURenderPipeline; fillTest: GPURenderPipeline; lineOff: GPURenderPipeline; lineTest: GPURenderPipeline; bld: GPURenderPipeline }
 type DrawSrc = SceneDraw[] | MDScene;
 /** set("scene") の入力（classic merge のシーン） */
@@ -692,9 +695,14 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	const bglGroundTex = device.createBindGroupLayout({ entries: [
 		{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
 		{ binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
+		{ binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },   // 地面の色（タイルごとに焼いた絵・1×1＝まだ）
+		{ binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
 	] });
 	const terrTileLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, bglClim, bglGroundTex] });
 	const groundSamp = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
+	const groundColSamp = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge", maxAnisotropy: 4 });
+	const groundColDummy = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+	const groundColDummyView = groundColDummy.createView();
 	// 星空劇場（z<4）：Sky UBO（group0）＋星座線の色 UBO（group1）。深度無関係の背景（dsOff）
 	const skyMod = mkMod(SKY_WGSL, "sky");
 	const bglSky = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }] });
@@ -2330,13 +2338,16 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const wantFills = fillsIn && !(rasterOn && rasterDraws!.hideFills);
 		gnd.rasterOn = rasterOn; gnd.fillsIn = fillsIn;
 		const hook = fillsIn && groundHook;   // gint の面（3D＝地面アトラス側）
-		if (!rasterOn && !wantFills && !hook) { gnd.split = false; if (gnd.n) { gnd.n = 0; gnd.key = ""; gnd.tiles = 0; writeGndP(); } return null; }
+		if (!rasterOn && !wantFills && !hook) { gndTileJob = null; gnd.split = false; if (gnd.n) { gnd.n = 0; gnd.key = ""; gnd.tiles = 0; writeGndP(); } return null; }
 		gnd.split = rasterOn && rasterDraws!.layers.some(l => l.split);   // 左右に分けて焼く層がある（rev の署名に split が入る＝変われば焼き直し）
 		const wins = groundWindows(cam, canvas.width, canvas.height, far.has ? far.maxElev || 0 : 0);
 		const seaOff = cam.zoom < sea.minzoom, baseA = view.baseAlpha ?? 1;
 		// 利用者の vector の塗り（段 8⑤）＝基図の塗りの後・gint の面の前。ラスタ基図の hideFills と基図の濃さ（baseAlpha）には従わない（gl/renderer.js と同じ）
 		const userIn = fillsIn && slots.indexOf("user") >= 0, baseSlots = userIn ? slots.filter(x => x !== "user") : slots;
-		const foot = wantFills ? footMasks(cam) : [];   // 間引きの足元（建物メッシュを間引いている間だけ）＝点く・消える・区が替わると焼き直す
+		const foot = wantFills ? footMasks(cam) : [];
+		// タイル単位の地面の色の絵（bakeGroundCols）が読む中身と鍵。窓に依らない＝窓が動いても焼き直さない。gint の面（hook）と左右の分割は窓へしか焼けない＝その間は地面アトラスから
+		gndTileJob = { rasterOn, wantFills, seaOff, baseA, userIn, baseSlots, ok: !gnd.split && !hook,
+			sig: `${rasterOn ? rasterDraws!.rev : -1}|${wantFills ? sceneRev + ":" + baseSlots.join("") : -1}|${seaOff}|${baseA}|${bldFill.li}` + (userIn ? `|u${sceneRev}:${userAnchor.rev}` : "") };   // 間引きの足元（建物メッシュを間引いている間だけ）＝点く・消える・区が替わると焼き直す
 		const key = windowsKey(wins) + `|${rasterOn ? rasterDraws!.rev : -1}|${wantFills ? sceneRev + ":" + baseSlots.join("") : -1}|${seaOff}|${baseA}|${bldFill.li}|${hook ? (groundSig ? groundSig() : "") : -1}` + (userIn ? `|u${sceneRev}:${userAnchor.rev}` : "") + (foot.length ? `|f${foot.map(m => m.ward + ":" + m.rev).join(",")}` : "");   // userAnchor.rev＝差し込む位置が変わった（#123）
 		if (key === gnd.key) { if (gnd.split) writeGndP(); return null; }   // 分割の位置（scene.splitPosition）・画面の幅は鍵に入らない＝分割中は毎フレーム書く（80 B）
 		// 動いている間の焼き直しの間引き（?gndhold=MS）：窓の鍵（zoom 1/4 段・中心の snap）が変わっても、前の焼きから MS 未満なら今のアトラスで描き続ける
@@ -2571,6 +2582,148 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		device.queue.submit([enc.finish()]);
 		if (rOpts.gndMipSep) for (const { a } of jobs) if (a.levels > 1) genMips(a.tex, a.levels);
 		gndBakeT = performance.now();
+	}
+	// ── 地面の色をタイルごとの絵に焼く（タイル単位の地面・2026-12-03・?groundcol=0 で切る）──
+	// 地面アトラスと同じ中身（画像タイル層の under・塗り・over）を、経緯度の窓ではなく地面のタイル（EqualTiles の 1 枚）の面の座標 (x, y) へ焼く。
+	// 頂点はそのまま・VS で HEALPix の面の座標へ写す（wgsl.ts の hpxTileUV）＝極の 1 点も経度 ±180° の継ぎ目も経緯度の四角を通らない。
+	// 焼くのは出しているタイルだけ・1 フレームに数枚（焼いていないタイルは地面アトラスから引く）。中身の鍵（sig）が変わったタイルは近い順に焼き直す
+	let gndTileJob: { rasterOn: boolean; wantFills: boolean; seaOff: boolean; baseA: number; userIn: boolean; baseSlots: string[]; ok: boolean; sig: string } | null = null;
+	let rasTilePipe: GPURenderPipeline | null = null, fillTilePipe: GPURenderPipeline | null = null, fillTilePipeMD: GPURenderPipeline | null = null;
+	const TILE_U = 2048;   // 1 回に焼く枚数ぶんの uniform の置き場（画像タイル・塗り）
+	const tileRasBuf = device.createBuffer({ size: RAS_SLOT * TILE_U, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+	const tileRasBG = device.createBindGroup({ layout: bglRasP, entries: [{ binding: 0, resource: { buffer: tileRasBuf, offset: 0, size: 48 } }] });
+	const tileAtlBuf = device.createBuffer({ size: RAS_SLOT * 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+	const tileAtlBG = device.createBindGroup({ layout: bglRasP, entries: [{ binding: 0, resource: { buffer: tileAtlBuf, offset: 0, size: 32 } }] });
+	const tileRasCPU = new Float32Array(RAS_SLOT / 4 * TILE_U), tileAtlCPU = new Float32Array(RAS_SLOT / 4 * 64);
+	const texIds = new WeakMap<object, number>(); let texIdN = 0;
+	const texIdOf = (o: object): number => { let i = texIds.get(o); if (i == null) texIds.set(o, i = ++texIdN); return i; };
+	function bakeGroundCols(groundOn: boolean): void {
+		const job = gndTileJob, on = groundOn && !!job && job.ok && rOpts.groundCol !== false;
+		if (!on) {
+			if (groundColOn) { for (const t of groundTiles.values()) if (t.col) { groundColFree(t); groundTileBG(t); } groundColOn = false; }
+			return;
+		}
+		groundColOn = true;
+		const todo: GroundTile[] = [];
+		for (const t of groundShow) if (!t.col) todo.push(t);   // まだ焼いていない（近い順）
+		for (const t of groundShow) if (t.col && t.col.sig !== job!.sig) todo.push(t);   // 中身が変わった
+		if (!todo.length) return;
+		const budget = rOpts.lowMem ? 2 : 4, N = rOpts.lowMem ? 256 : 512, levels = 1 + Math.floor(Math.log2(N));
+		const { rasterOn, wantFills, seaOff, baseA, userIn, baseSlots, sig } = job!;
+		if (!rasTilePipe) { const mod = mkMod(RASTER_TILE_WGSL, "rasterTile"); rasTilePipe = device.createRenderPipeline({ label: "rasTile", layout: rasAtlasLayout, vertex: { module: mod, entryPoint: "vs", buffers: RASTER_BUFS },
+			fragment: { module: mod, entryPoint: "fs", targets: [{ format: "rgba8unorm", blend: BLEND }] }, primitive: { topology: "triangle-list" } }); }
+		if (!fillTilePipe) { const mod = mkMod(ATLAS_FILL_TILE_WGSL, "atlasFillTile"); fillTilePipe = device.createRenderPipeline({ label: "fillTile", layout: atlasFillLayout, vertex: { module: mod, entryPoint: "vs", buffers: FILL_BUFS },
+			fragment: { module: mod, entryPoint: "fs", targets: [{ format: "rgba8unorm", blend: BLEND }] }, primitive: { topology: "triangle-list" } }); }
+		if (md && !fillTilePipeMD) { const mod = mkMod(mdFillWgsl(ATLAS_FILL_TILE_WGSL, "AFOut", "ATLAS_FILL_TILE_MD"), "atlasFillTileMd");
+			fillTilePipeMD = device.createRenderPipeline({ label: "fillTileMD", layout: device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, bglRasP, bglPt] }), vertex: { module: mod, entryPoint: "vs", buffers: MD_FILL_BUFS },
+				fragment: { module: mod, entryPoint: "fs", targets: [{ format: "rgba8unorm", blend: BLEND }] }, primitive: { topology: "triangle-list" } }); }
+		type TileRas = { d: RasterDraw; slot: number; order: string; nearest: boolean };
+		const plans: { t: GroundTile; tiles: TileRas[]; fills: { slot: string; gate: number; at: number; user: boolean }[] }[] = [];
+		let nr = 0, na = 0;
+		const fillSlots = [...(wantFills ? baseSlots : []), ...(userIn ? ["user"] : [])];
+		for (const t of todo) {
+			if (plans.length >= budget) break;
+			const g = t.geo, pad = (g.bb[3] - g.bb[1]) * 0.02;
+			const tiles: TileRas[] = [], seen = new Set<string>(), nr0 = nr;
+			if (rasterOn) for (const order of ["under", "over"]) for (const L of rasterDraws!.layers) {
+				if (L.order !== order) continue;
+				for (const d of L.draws) {
+					const b = d.bounds;
+					if (!bbHits(g, b[0] - g.cLon, b[1], b[2] - g.cLon, b[3], pad)) continue;
+					const id = texIdOf(L) + ":" + texIdOf(d.tex) + ":" + d.uvT.join(",");   // 経度 ±360° の写しは同じ絵＝1 度だけ（重ねると半透明の層が濃くなる）
+					if (seen.has(id)) continue;
+					seen.add(id);
+					if (nr >= TILE_U) break;
+					const o = nr * (RAS_SLOT / 4);
+					tileRasCPU[o] = d.nw[0] - g.cLon; tileRasCPU[o + 1] = d.nw[1]; tileRasCPU[o + 2] = g.face; tileRasCPU[o + 3] = g.n;
+					tileRasCPU[o + 4] = d.uvT[0]; tileRasCPU[o + 5] = d.uvT[1]; tileRasCPU[o + 6] = d.uvT[2]; tileRasCPU[o + 7] = d.uvT[3];
+					tileRasCPU[o + 8] = L.opacity * (d.a ?? 1); tileRasCPU[o + 9] = g.ix; tileRasCPU[o + 10] = g.iy; tileRasCPU[o + 11] = 0;
+					tiles.push({ d, slot: nr, order, nearest: L.resampling === "nearest" }); nr++;
+				}
+			}
+			if (nr >= TILE_U || na + fillSlots.length * 2 > 64) { nr = nr0; break; }   // 置き場が足りない＝この先は次のフレーム
+			const fills: { slot: string; gate: number; at: number; user: boolean }[] = [];
+			for (const slot of fillSlots) {
+				const scene = scenes[slot]; if (!sceneHas(scene)) continue;
+				const user = slot === "user";
+				for (const gate of user ? [0] : [0, 1]) {
+					const o = na * (RAS_SLOT / 4);
+					tileAtlCPU[o] = scene.origin[0] - g.cLon; tileAtlCPU[o + 1] = scene.origin[1]; tileAtlCPU[o + 2] = g.face; tileAtlCPU[o + 3] = g.n;
+					tileAtlCPU[o + 4] = gate; tileAtlCPU[o + 5] = user ? 1 : baseA; tileAtlCPU[o + 6] = g.ix; tileAtlCPU[o + 7] = g.iy;
+					fills.push({ slot, gate, at: na, user }); na++;
+				}
+			}
+			plans.push({ t, tiles, fills });
+		}
+		if (!plans.length) return;
+		if (nr) device.queue.writeBuffer(tileRasBuf, 0, tileRasCPU.buffer, 0, nr * RAS_SLOT);
+		if (na) device.queue.writeBuffer(tileAtlBuf, 0, tileAtlCPU.buffer, 0, na * RAS_SLOT);
+		const enc = device.createCommandEncoder();
+		for (const { t, tiles, fills } of plans) {
+			const g = t.geo;
+			let fresh = false;
+			if (!t.col || t.col.size !== N) {
+				groundColFree(t);
+				const tex = device.createTexture({ size: [N, N], mipLevelCount: levels, format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST });
+				t.col = { tex, view0: tex.createView({ baseMipLevel: 0, mipLevelCount: 1 }), size: N, levels, sig: "" };
+				groundColBytes += Math.round(N * N * 4 * 4 / 3); fresh = true;
+			}
+			const pass = enc.beginRenderPass({ colorAttachments: [{ view: t.col.view0, loadOp: "clear", clearValue: { r: 0, g: 0, b: 0, a: 0 }, storeOp: "store" }] });
+			const drawTiles = (order: string): void => {
+				let any = false;
+				for (const r of tiles) {
+					if (r.order !== order) continue;
+					if (!any) { pass.setPipeline(rasTilePipe!); any = true; }
+					pass.setBindGroup(0, tileRasBG, [r.slot * RAS_SLOT]); pass.setBindGroup(1, r.d.tex.bgOf ? r.d.tex.bgOf(r.nearest) : r.d.tex.bg);
+					pass.setVertexBuffer(0, r.d.mesh.bPos); pass.setVertexBuffer(1, r.d.mesh.bUv);
+					pass.setIndexBuffer(r.d.mesh.bIdx, "uint16"); pass.drawIndexed(r.d.mesh.count);
+				}
+			};
+			drawTiles("under");
+			for (const { slot, gate, at, user } of fills) {
+				const scene = scenes[slot], oL = scene.origin[0] - g.cLon, oB = scene.origin[1];
+				pass.setBindGroup(0, bg0Atl[slot]);
+				pass.setBindGroup(2, tileAtlBG, [at * RAS_SLOT]);
+				if (scene.md) {
+					pass.setPipeline(fillTilePipeMD!);
+					pass.setBindGroup(3, ptBG());
+					pass.setVertexBuffer(0, md!.fillV.buf!); pass.setIndexBuffer(md!.fillI.buf!, "uint32");
+					for (const e of scene.md.layers) {
+						if (e.kind !== "fill" || e.pat) continue;
+						const seaFB = seaFbReal(e.li) != null, waterC = e.li === sea.li || e.li === sea.li2;
+						if ((seaFB ? 1 : 0) !== gate) continue;
+						if (!user && (seaFB || waterC) && seaOff) continue;
+						if (bldFill.li >= 0 && e.li === bldFill.li) continue;
+						pass.setBindGroup(1, e.pt ? ptAtlBG[e.pt - 1] : paramBG[ROLE.normal]);
+						pass.setVertexBuffer(1, scene.md.orgBuf, e.orgOff);
+						const bb = e.bbs;
+						for (let j = 0; j < e.counts.length; j++) {
+							if (bb && !bbHits(g, oL + bb[j * 4], oB + bb[j * 4 + 1], oL + bb[j * 4 + 2], oB + bb[j * 4 + 3], 0.01)) continue;   // このタイルに掛からない束
+							pass.drawIndexed(e.counts[j], 1, e.offsets![j] >> 2, 0, j);
+						}
+					}
+					continue;
+				}
+				pass.setPipeline(fillTilePipe!);
+				pass.setBindGroup(1, paramBG[ROLE.normal]);
+				for (const d of scene.draws) {
+					if (d.kind !== "fill") continue;
+					const seaFB = seaFbReal(d.li) != null, waterC = d.li === sea.li || d.li === sea.li2;
+					if ((seaFB ? 1 : 0) !== gate) continue;
+					if (!user && (seaFB || waterC) && seaOff) continue;
+					if (bldFill.li >= 0 && d.li === bldFill.li) continue;
+					pass.setVertexBuffer(0, d.bPos); pass.setVertexBuffer(1, d.bCol);
+					if (d.bIdx) { pass.setIndexBuffer(d.bIdx, "uint32"); pass.drawIndexed(d.count); } else pass.draw(d.count);
+				}
+			}
+			drawTiles("over");
+			pass.end();
+			if (levels > 1) genMips(t.col.tex, levels, enc);
+			t.col.sig = sig;
+			if (fresh) groundTileBG(t);
+			groundColBaked++;
+		}
+		device.queue.submit([enc.finish()]);
 	}
 	const dummyMask = device.createTexture({ size: [1, 1], format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
 	const dummyMaskView = dummyMask.createView();
@@ -2868,7 +3021,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const put = (o: Float32Array): number => { const off = at * 8; org.set(o, at * 2); at += o.length >> 1; return off; };
 		const layers: MDLayer[] = m.layers.map(L => {
 			const cj = L.cj || 0, dash = L.kind === "line" ? dashU(L.dash, cj) : null, fx = L.fx || null;
-			return { kind: L.kind, li: L.li, counts: L.counts, offsets: L.offsets, firsts: L.firsts, orgOff: put(L.origins), ...(L.pat ? { pat: L.pat } : {}), cj, dash, fx,
+			return { kind: L.kind, li: L.li, counts: L.counts, offsets: L.offsets, firsts: L.firsts, orgOff: put(L.origins), bbs: L.bbs || null, ...(L.pat ? { pat: L.pat } : {}), cj, dash, fx,
 				lxk: L.kind === "fill" ? fillLxk(fx, L.pat) : lineLxk(cj, L.dash, fx, L.lt), pz: L.pz || null, pt: L.pt || 0, lt: L.lt || null };
 		});
 		const bld = m.bld ? m.bld.map(e => ({ counts: e.counts, firsts: e.firsts, orgOff: put(e.origins) })) : null;
@@ -3000,12 +3153,15 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		a[o + 8] = g ? g.color[0] : 1; a[o + 9] = g ? g.color[1] : 1; a[o + 10] = g ? g.color[2] : 1; a[o + 11] = 0;
 	}
 	// ── タイル単位の地面（EqualTiles の標高の RTIN・2026-12-02）──：1 枚＝頂点（24 B）と index。出す集合と「アトラスの地形を下げる量」は setGroundShow。
-	interface GroundTile { vbo: GPUBuffer; ibo: GPUBuffer; tex: GPUTexture; bg: GPUBindGroup; count: number; origin: number[]; bytes: number }
+	interface GroundTile { vbo: GPUBuffer; ibo: GPUBuffer; tex: GPUTexture; texView: GPUTextureView; bg: GPUBindGroup; count: number; origin: number[]; bytes: number; geo: GroundTileGeo; col: GroundCol | null }
+	/** 地面の色（タイルごとに焼いた絵）。sig＝焼いた時の中身の鍵（変われば焼き直し） */
+	interface GroundCol { tex: GPUTexture; view0: GPUTextureView; size: number; levels: number; sig: string }
 	const groundTiles = new Map<string, GroundTile>();
+	let groundColBytes = 0, groundColBaked = 0, groundColOn = false;
 	let groundShow: GroundTile[] = [], groundUnderM = 0, groundUnder = 0, groundInst: GPUBuffer | null = null, groundInstCPU = new Float32Array(0), groundBytes = 0, groundDrawn = 0;
 	function setGroundTile(d: { key: string; patch: GroundPatchData | null }) {
 		const old = groundTiles.get(d.key);
-		if (old) { old.vbo.destroy(); old.ibo.destroy(); old.tex.destroy(); groundBytes -= old.bytes; groundTiles.delete(d.key); groundShow = groundShow.filter(t => t !== old); }
+		if (old) { old.vbo.destroy(); old.ibo.destroy(); old.tex.destroy(); groundColFree(old); groundBytes -= old.bytes; groundTiles.delete(d.key); groundShow = groundShow.filter(t => t !== old); }
 		const p = d.patch; if (!p || !p.idx.length) return;
 		const n = p.pos.length / 3, v = new Float32Array(n * 8), depth = p.skirtM ?? 60, uv = p.uv && p.uv.length >= n * 2 ? p.uv : null;
 		for (let i = 0; i < n; i++) { const o = 8 * i; v[o] = p.pos[3 * i]; v[o + 1] = p.pos[3 * i + 1]; v[o + 2] = p.pos[3 * i + 2]; v[o + 3] = p.grad[2 * i]; v[o + 4] = p.grad[2 * i + 1]; v[o + 5] = p.skirt[i] ? depth : 0; if (uv) { v[o + 6] = uv[2 * i]; v[o + 7] = uv[2 * i + 1]; } }
@@ -3017,13 +3173,22 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const rowB = Math.ceil(tn * 8 / 256) * 256;   // 行の幅は 256 の倍数へ寄せて書く（アトラスの writeCell と同じ扱い）
 		let tbuf: Uint16Array = tdata; if (rowB !== tn * 8) { tbuf = new Uint16Array(rowB / 2 * tn); for (let r = 0; r < tn; r++) tbuf.set(tdata.subarray(r * tn * 4, (r + 1) * tn * 4), r * rowB / 2); }
 		device.queue.writeTexture({ texture: tex }, tbuf.buffer, { offset: tbuf.byteOffset, bytesPerRow: rowB, rowsPerImage: tn }, [tn, tn]);
-		const bg = device.createBindGroup({ layout: bglGroundTex, entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: groundSamp }] });
+		const texView = tex.createView(), [ko, kn] = d.key.split("/").map(Number);
 		const bytes = v.byteLength + p.idx.byteLength + tn * tn * 8; groundBytes += bytes;
-		groundTiles.set(d.key, { vbo, ibo, tex, bg, count: p.idx.length, origin: [p.origin[0], p.origin[1]], bytes });
+		const t: GroundTile = { vbo, ibo, tex, texView, bg: null as unknown as GPUBindGroup, count: p.idx.length, origin: [p.origin[0], p.origin[1]], bytes, geo: groundTileGeo(ko, kn), col: null };
+		groundTileBG(t);
+		groundTiles.set(d.key, t);
 	}
+	function groundTileBG(t: GroundTile): void {
+		t.bg = device.createBindGroup({ layout: bglGroundTex, entries: [{ binding: 0, resource: t.texView }, { binding: 1, resource: groundSamp }, { binding: 2, resource: t.col ? t.col.tex.createView() : groundColDummyView }, { binding: 3, resource: groundColSamp }] });
+	}
+	function groundColFree(t: GroundTile): void { if (!t.col) return; t.col.tex.destroy(); groundColBytes -= Math.round(t.col.size * t.col.size * 4 * 4 / 3); t.col = null; }
 	function setGroundShow(d: { keys: string[]; under?: number } | null) {
 		groundShow = d ? d.keys.map(k => groundTiles.get(k)).filter((t): t is GroundTile => !!t) : [];
 		groundUnderM = d && groundShow.length ? d.under ?? 40 : 0;
+		// 出していないタイルの色の絵は捨てる（記憶を出している枚数ぶんに抑える・また出す時に焼き直す）。submit 済みの描画が使っていても destroy は完了を待つ
+		const shown = new Set(groundShow);
+		for (const t of groundTiles.values()) if (t.col && !shown.has(t)) { groundColFree(t); groundTileBG(t); }
 	}
 	function packFrame(st: CameraState, origin: ArrayLike<number>, fogNear: number, fogFar: number, fogColor: ArrayLike<number>, logCoef: number, dpr: number, mesh?: ArrayLike<number> | null, farPass?: number): Float32Array {
 		const f = frameF32;
@@ -3413,6 +3578,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		}
 		ptFlush();   // paint 表の (b) 類＝汚れた行を storage へ（地面アトラスと md の描く列が読む）
 		composeGround(gndJob, slotsG);   // 鍵が変わった時だけ（Frame 書込の後＝塗りの焼き込みが bg0[slot] の origin を読む）
+		bakeGroundCols(groundOn);   // タイル単位の地面の色の絵（足りない・古いタイルを数枚ずつ）
 		// 等高線：真俯瞰でだけ茶の等高線（gl/renderer.js と同式のフェード・間隔）
 		const ps = Math.max(0, Math.min(1, ((cam.pitch || 0) - 0.01) / 0.05));
 		const zf = 1 - Math.max(0, Math.min(1, (cam.zoom - 17.5) / 1.5));

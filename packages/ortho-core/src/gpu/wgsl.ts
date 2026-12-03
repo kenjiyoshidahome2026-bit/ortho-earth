@@ -1141,6 +1141,8 @@ export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 	if (iVs < 0 || iFs < iVs) throw new Error("terrTileWgsl: vs/fs not found");
 	const vs = `@group(3) @binding(0) var gTileTex: texture_2d<f32>;   // 色と陰影の絵（タイルごと・r＝標高 m・g, b＝勾配 東・北）
 @group(3) @binding(1) var gTileSamp: sampler;
+@group(3) @binding(2) var gColTex: texture_2d<f32>;   // 地面の色（タイルごとに焼いた絵・前乗算）。1×1＝まだ焼いていない＝地面アトラスから引く
+@group(3) @binding(3) var gColSamp: sampler;
 @vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_gs: vec3f, @location(2) a_tile: vec2f, @location(3) a_tuv: vec2f) -> TerrOut {
 	var o: TerrOut;
 	o.tuv = a_tuv;
@@ -1174,6 +1176,9 @@ export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 	rep("\tlet mpp = terrMpp(in.ll);", "\tlet mpp = terrMpp(in.ll);\n\tlet gN = f32(textureDimensions(gTileTex, 0).x);\n\tlet gT = textureSampleLevel(gTileTex, gTileSamp, (in.tuv * (gN - 1.0) + 0.5) / gN, 0.0);");
 	rep("2.0, 100.0), in.h), 1.0, F.elevP.w > 0.5);", "2.0, 100.0), gT.r), 1.0, F.elevP.w > 0.5);");
 	rep("\tlet tS = smoothstep(1.0, 100.0, in.h);", "\tlet tS = smoothstep(1.0, 100.0, gT.r);");
+	// 地面の色＝このタイルに焼いた絵（面の座標のまま＝経緯度の窓を通らない）。まだ焼いていないタイルだけ地面アトラスの窓から（1×1 の絵＝一様な分岐）
+	rep("\tvar colBase = gndMix0(cogTexMix0(landC * mix(1.0, shade, min(tS / t, 1.0)), in.cuv), in.guv0, in.guv1, in.guv2, in.guv3, in.pos.x);\n",
+		"\tlet gBase = cogTexMix0(landC * mix(1.0, shade, min(tS / t, 1.0)), in.cuv);\n\tvar colBase: vec3f;\n\tif (textureDimensions(gColTex, 0).x > 1u) { let gc = textureSample(gColTex, gColSamp, in.tuv); colBase = gBase * (1.0 - gc.a) + gc.rgb; } else { colBase = gndMix0(gBase, in.guv0, in.guv1, in.guv2, in.guv3, in.pos.x); }\n");
 	rep("\tlet h0 = elev(in.ll);\n", "\tlet h0 = gT.r;\n");
 	rep("\tlet hx = elev(in.ll + vec2f(d, 0.0)) - h0;\n", "\tlet hx = gT.g * d * 111320.0 * max(cos(in.ll.y * 0.017453292519943295), 0.01);\n");
 	rep("\tlet hy = elev(in.ll + vec2f(0.0, d)) - h0;\n", "\tlet hy = gT.b * d * 111320.0;\n");
@@ -2225,6 +2230,48 @@ export const ATLAS_FOOT_WGSL = deriveWgsl(ATLAS_FILL_WGSL, [
 	 "@fragment fn fs(in: AFOut) -> @location(0) vec4f {\n\tvar hit = false;\n" + [0, 1, 2, 3].map(FOOT_MASK).join("") +
 	 "\tif (!hit) { discard; }   // メッシュの区の外＝基図の押し出しが立つ所（足元は塗らない＝静止の絵と同じ）\n\tlet a = FT.color.a * A.p.y;\n\treturn vec4f(FT.color.rgb * a, a);\n}"],
 ], "ATLAS_FOOT");
+
+// ── 地面の色をタイルごとの絵に焼く（タイル単位の地面・2026-12-03）──
+// 地面アトラス（経緯度の窓）の代わりに、地面のタイル（EqualTiles の 1 枚）の面の座標 (x, y) へ直接焼く＝極も経度 ±180° も経緯度の四角を通らない。
+// 頂点は経緯度のまま（塗り・画像タイルの頂点バッファそのまま）＝VS で HEALPix の面の座標へ写す。EqualTiles の塗りは面の座標で切った直線＝頂点を写し戻せば辺もそのまま。
+// ll＝(面の中心の経度からの差 度, 緯度 度)・face＝面の番号・n＝2^order・i0＝(ix, iy)。戻り＝(u, v, 有効)：u, v＝タイルの上の位置（0〜1・角から角）。
+// 写し方は面ごとに続けて伸ばした式（面の縁の頂点が隣の面に丸められても途切れない）。遠い面の点（経度が 1.25 面ぶん以上離れる・反対の極の冠）は有効 0＝FS が捨てる
+export const HPX_TILE_UV_WGSL = /* wgsl */`
+fn hpxTileUV(ll: vec2f, face: f32, n: f32, i0: vec2f) -> vec3f {
+	let f = i32(face + 0.5); let row = f / 4; let k = f32(f % 4);
+	let tq = ll.x / 90.0; let ttR = tq - 4.0 * floor((tq + 2.0) / 4.0);   // 面の中心からの経度（1＝90°）を ±2 に
+	let lat = clamp(ll.y, -90.0, 90.0); let z = sin(lat * 0.017453292519943295);
+	var x: f32; var y: f32; var ok = abs(ttR) <= 1.25;
+	if (row == 0 && z > 0.6666667) {   // 北の面・北の冠
+		let tmp = 2.449489742783178 * sin((90.0 - lat) * 0.008726646259971648); let tp = 0.5 + ttR;   // √(3(1−z))＝√6·sin(余緯度/2)（極の際で 1−z が消えない）
+		x = 1.0 - (1.0 - tp) * tmp; y = 1.0 - tp * tmp;
+	} else if (row == 2 && z < -0.6666667) {   // 南の面・南の冠
+		let tmp = 2.449489742783178 * sin((90.0 + lat) * 0.008726646259971648); let tp = 0.5 + ttR;
+		x = tp * tmp; y = (1.0 - tp) * tmp;
+	} else {   // 赤道帯の式（赤道の面は冠の点もこの式を伸ばす）。jP＝0.5＋tt−0.75z・jM＝0.5＋tt＋0.75z（tt＝面の中心＋差）
+		if ((row == 0 && z < -0.6666667) || (row == 2 && z > 0.6666667)) { ok = false; }
+		let c = select(k + 0.5, k, row == 1);
+		let jP = 0.5 + c + ttR - 0.75 * z; let jM = 0.5 + c + ttR + 0.75 * z;
+		let ifm = select(k, k + 1.0, row == 0); let ifp = select(k, k + 1.0, row == 2);
+		x = jM - ifm; y = 1.0 - (jP - ifp);
+	}
+	return vec3f(x * n - i0.x, y * n - i0.y, select(0.0, 1.0, ok));
+}
+`;
+// 画像タイル層をタイルの絵へ（RASTER_ATLAS の派生）：A.off.xy＝d.nw −（面の中心の経度, 0）・A.off.z＝面・A.off.w＝2^order・A.p.yz＝(ix, iy)
+export const RASTER_TILE_WGSL = deriveWgsl(RASTER_ATLAS_WGSL, [
+	["struct AOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };", HPX_TILE_UV_WGSL + "struct AOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) hv: f32 };"],
+	["\tlet p = (A.off.xy + a_delta) * A.off.zw;\n\to.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0);\n",
+	 "\tlet hp = hpxTileUV(A.off.xy + a_delta, A.off.z, A.off.w, A.p.yz);\n\to.pos = vec4f(hp.x * 2.0 - 1.0, 1.0 - hp.y * 2.0, 0.0, 1.0);\n\to.hv = hp.z;\n"],
+	["\tlet c = textureSample(aT, aS, in.uv);\n", "\tlet c = textureSample(aT, aS, in.uv);\n\tif (in.hv < 0.999) { discard; }   // 遠い面の頂点を持つ三角形\n"],
+], "RASTER_TILE");
+// ベクタの塗りをタイルの絵へ（ATLAS_FILL の派生・md の派生は mdFillWgsl を後から掛ける）：A.off.xy＝シーンの原点 −（面の中心の経度, 0）・A.off.z＝面・A.off.w＝2^order・A.p.zw＝(ix, iy)
+export const ATLAS_FILL_TILE_WGSL = deriveWgsl(ATLAS_FILL_WGSL, [
+	["struct AFOut { @builtin(position) pos: vec4f, @location(0) color: vec4f, @location(1) ll: vec2f };", HPX_TILE_UV_WGSL + "struct AFOut { @builtin(position) pos: vec4f, @location(0) color: vec4f, @location(1) ll: vec2f, @location(2) hv: f32 };"],
+	["\tlet p = (A.off.xy + a_delta) * A.off.zw;\n\to.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0);\n",
+	 "\tlet hp = hpxTileUV(A.off.xy + a_delta, A.off.z, A.off.w, A.p.zw);\n\to.pos = vec4f(hp.x * 2.0 - 1.0, 1.0 - hp.y * 2.0, 0.0, 1.0);\n\to.hv = hp.z;\n"],
+	["@fragment fn fs(in: AFOut) -> @location(0) vec4f {\n", "@fragment fn fs(in: AFOut) -> @location(0) vec4f {\n\tif (in.hv < 0.999) { discard; }   // 遠い面の頂点を持つ三角形\n"],
+], "ATLAS_FILL_TILE");
 
 // ── 建物の影（リアルタイム shadow map・2026-09-24）＝影を点けた時だけ使う派生シェーダ（本体は1バイトも変えない）。
 // 受け手＝本体の文字列派生＋SHADOW_WGSL(g, b0)（g＝空いている group 番号・b0＝その group の最初の binding）。影なしの描画は従来の本体パイプラインのまま＝影響ゼロ。
