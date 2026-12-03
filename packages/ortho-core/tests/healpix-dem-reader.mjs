@@ -47,6 +47,16 @@ reads.length = 0;
 const nn = lonLatToNest(-120, 40, TOP), all = await Promise.all([dem.tile(TOP, nn), dem.tile(TOP, nn), dem.tile(TOP, nn ^ 1)]);
 ok(all[0] === all[1] || same(all[0].h, all[1].h), "並行の頼み＝同じ値");
 ok(new Set(reads).size === reads.length, `同じタイルを 2 度取らない（取得 ${reads.length}）`);
+// ①' 親を待たずに自分の分を取り始める（2026-12-03・1 段ずつ順に待っていた）＝親の取得が終わる前に、根までの全段の取得が出ている
+{
+	let open1; const gate = new Promise(r => { open1 = r; }), got = [];
+	const d = createHpxDem({ index: index(FINE), fetchRaw: async (k, n) => { got.push(k); await gate; return store.get(key(k, n)) ?? null; }, sliceMs: 0 });
+	const want = d.tile(TOP, n3);
+	for (let i = 0; i < 20; i++) await null;
+	ok([0, 1, 2, 3].every(k => got.includes(k)) && got.length === 4, `親が届く前に全段を頼んでいる（頼んだ段 ${got.join(",")}）`);
+	open1(); const t = await want;
+	ok(t && same(t.h, src[TOP].get(n3)), "並べて取っても値は同じ");
+}
 // ② 無いタイル
 reads.length = 0;
 const g = P_GONE * 4 + 2, tg = await dem.tile(TOP, g), pg = await dem.tile(TOP - 1, P_GONE);
