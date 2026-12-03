@@ -13,7 +13,7 @@ export type HpxGroundDem = Pick<HpxDem, "index" | "patch">;
 /** worker の中の読み手：地面の口に加えて、call で呼ばれる口（在る物だけ） */
 export type HpxServedDem = HpxGroundDem & Partial<Pick<HpxDem, HpxRemoteCall>>;
 export type HpxGroundRequest =
-	| { type: "init"; url: string; lowMem?: boolean }
+	| { type: "init"; url: string; lowMem?: boolean; /** この worker の控えの予算（バイト）＝呼び手が本数で割った分 */ cacheBytes?: number }
 	| { type: "index"; id: number }
 	| { type: "patch"; id: number; order: number; npix: number; maxError: number; maxOrder?: number | null; skirt?: boolean }
 	/** 読み手の口をそのまま呼ぶ（地形の標高アトラスの標本化・1 点の標高・陰影の材料など。HPX_REMOTE_CALLS に在る名だけ） */
@@ -28,10 +28,10 @@ export type HpxGroundResponse = { id: number; ok: true; index?: HpxDemIndex; pat
 export interface HpxGroundWorkerLike { postMessage(m: HpxGroundRequest, transfer?: Transferable[]): void; onmessage: ((e: { data: HpxGroundResponse }) => void) | null; onerror?: ((e: unknown) => void) | null; terminate?(): void }
 
 /** worker の中：届いた頼みに答える。post＝答えを返す口（配列は transfer）。demOf＝読み手を作る（試験が差し替える） */
-export function serveHpxGround(post: (m: HpxGroundResponse, transfer: ArrayBuffer[]) => void, demOf: (url: string, lowMem: boolean) => HpxServedDem = (url, lowMem) => sharedHpxDem(url, { lowMem })): (m: HpxGroundRequest) => void {
+export function serveHpxGround(post: (m: HpxGroundResponse, transfer: ArrayBuffer[]) => void, demOf: (url: string, lowMem: boolean, cacheBytes?: number) => HpxServedDem = (url, lowMem, cacheBytes) => sharedHpxDem(url, { lowMem, ...(cacheBytes ? { cacheBytes } : {}) })): (m: HpxGroundRequest) => void {
 	let dem: HpxServedDem | null = null;
 	return m => {
-		if (m.type === "init") { dem = demOf(m.url, !!m.lowMem); return; }
+		if (m.type === "init") { dem = demOf(m.url, !!m.lowMem, m.cacheBytes); return; }
 		if (m.type === "port") return;   // 口を足すのは worker の入口（serveHpxGroundPort）の仕事
 		const id = m.id, fail = (e: unknown): void => post({ id, ok: false, error: String((e as Error)?.message ?? e) }, []);
 		if (!dem) { fail("not initialized"); return; }
@@ -76,25 +76,30 @@ export interface HpxGroundRemote extends HpxGroundDem {
 	call<T = unknown>(method: HpxRemoteCall, args: unknown[]): Promise<T>;
 	/** 別のスレッドへの口（port）を worker に足す（順に回して振り分ける）＝そのスレッドも同じ worker・同じ控えを使う */ attach(port: MessagePort): void; /** worker を止める（待っている頼みは失敗で返す） */ dispose(): void; readonly workers: number }
 /** 描画のスレッドの窓口。spawn＝worker を 1 本作る（作れなければ null＝呼び手は同じスレッドの読み手へ戻す）。workers＝本数（既定 2） */
-export function remoteHpxGroundDem(spawn: () => HpxGroundWorkerLike | null, url: string, o: { lowMem?: boolean; workers?: number } = {}): HpxGroundRemote | null {
+/** 控えの予算（cacheBytes）は全 worker の合計＝1 本あたりは本数で割る（既定 192 MB・低メモリ 64 MB。2026-12-03：前は 1 本ごとに 192 MB＝2 本で同じタイルを 2 重に持っていた）。
+ *  地面の 1 枚（patch）は番地で worker を決める＝近い番地は同じ worker の同じ控えに当たる（2 本で同じ標高タイルを 2 度復号しない） */
+export function remoteHpxGroundDem(spawn: () => HpxGroundWorkerLike | null, url: string, o: { lowMem?: boolean; workers?: number; cacheBytes?: number } = {}): HpxGroundRemote | null {
 	interface Lane { w: HpxGroundWorkerLike; busy: number }
 	const lanes: Lane[] = [], wait = new Map<number, { resolve: (r: HpxGroundResponse & { ok: true }) => void; reject: (e: Error) => void; lane: Lane }>();
 	let seq = 0, dead = false, rr = 0;
 	const failLane = (lane: Lane, why: string): void => { for (const [id, p] of wait) if (p.lane === lane) { wait.delete(id); lane.busy--; p.reject(new Error(why)); } };
-	for (let i = 0; i < Math.max(1, o.workers ?? 2); i++) {
+	const nW = Math.max(1, o.workers ?? 2), laneBytes = Math.round((o.cacheBytes ?? (o.lowMem ? 64 : 192) * 1048576) / nW);
+	for (let i = 0; i < nW; i++) {
 		let w: HpxGroundWorkerLike | null = null;
 		try { w = spawn(); } catch { w = null; }
 		if (!w) break;
 		const lane: Lane = { w, busy: 0 };
 		w.onmessage = e => { const r = e.data, p = wait.get(r.id); if (!p) return; wait.delete(r.id); lane.busy--; if (r.ok) p.resolve(r); else p.reject(new Error(r.error)); };
 		w.onerror = () => failLane(lane, "ground worker error");
-		w.postMessage({ type: "init", url, lowMem: !!o.lowMem });
+		w.postMessage({ type: "init", url, lowMem: !!o.lowMem, cacheBytes: laneBytes });
 		lanes.push(lane);
 	}
 	if (!lanes.length) return null;
-	const ask = (m: { type: "index" } | Omit<Extract<HpxGroundRequest, { type: "patch" }>, "id"> | Omit<Extract<HpxGroundRequest, { type: "call" }>, "id">): Promise<HpxGroundResponse & { ok: true }> => new Promise((resolve, reject) => {
+	const ask = (m: { type: "index" } | Omit<Extract<HpxGroundRequest, { type: "patch" }>, "id"> | Omit<Extract<HpxGroundRequest, { type: "call" }>, "id">, shard: number | null = null): Promise<HpxGroundResponse & { ok: true }> => new Promise((resolve, reject) => {
 		if (dead) { reject(new Error("disposed")); return; }
-		let lane = lanes[0]; for (const l of lanes) if (l.busy < lane.busy) lane = l;   // 手の空いた方へ
+		let lane = lanes[0];
+		if (shard != null && lanes.length > 1) lane = lanes[shard % lanes.length];   // 番地で決める（同じ控え）
+		else for (const l of lanes) if (l.busy < lane.busy) lane = l;   // 手の空いた方へ
 		const id = ++seq; lane.busy++; wait.set(id, { resolve, reject, lane });
 		lane.w.postMessage({ ...m, id } as HpxGroundRequest);
 	});
@@ -102,12 +107,14 @@ export function remoteHpxGroundDem(spawn: () => HpxGroundWorkerLike | null, url:
 	return {
 		workers: lanes.length,
 		index: () => indexP ??= ask({ type: "index" }).then(r => r.index!, e => { indexP = null; throw e; }),
-		patch: (order, npix, maxError, opts = {}) => ask({ type: "patch", order, npix, maxError, maxOrder: opts.maxOrder ?? null, ...(opts.skirt === false ? { skirt: false } : {}) }).then(r => r.patch ?? null),
+		patch: (order, npix, maxError, opts = {}) => ask({ type: "patch", order, npix, maxError, maxOrder: opts.maxOrder ?? null, ...(opts.skirt === false ? { skirt: false } : {}) }, hpxShard(order, npix)).then(r => r.patch ?? null),
 		call: <T>(method: HpxRemoteCall, args: unknown[]) => ask({ type: "call", method, args }).then(r => r.value as T),
 		attach(port) { const l = lanes[rr++ % lanes.length]; l.w.postMessage({ type: "port", port }, [port]); },
 		dispose() { dead = true; for (const l of lanes) { failLane(l, "disposed"); try { l.w.terminate?.(); } catch { /* 止まっている */ } } lanes.length = 0; },
 	};
 }
+/** 地面の 1 枚を受け持つ worker の決め方：3 段上の祖先の番地（64 枚の兄弟と、その中の親子が同じ worker の控えに当たる）。粗い段は祖先が無い＝そのまま */
+export const hpxShard = (order: number, npix: number): number => Math.floor(npix / 4 ** Math.min(order, 3));
 /** 役割 "ortho:ground" の worker を 1 本作る（ホストの工場 → 無ければ組み込み）。作れない環境は null */
 export function spawnHpxGroundWorker(): HpxGroundWorkerLike | null {
 	try { return spawnWorker("ortho:ground", () => builtinWorker("ortho:ground")) as unknown as HpxGroundWorkerLike | null; } catch { return null; }

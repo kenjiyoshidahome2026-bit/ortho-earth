@@ -57,7 +57,7 @@ import { createThemes, defaultLayerState, isFacility, isTerrain, CHOME_MINZOOM, 
 import { createOverlay } from "./overlay.ts";
 
 // planets.js と星座/メシエ名（Pages の sky/names）は z<4（星空）でしか使わない＝初期バンドルから外し、下の ensureSkyMod で動的読込。
-import { createPipeline, pmtilesInfo, isRasterTileType, splitMapLibreStyle, loadMapLibreStyle, resolveVectorSource, tileUrlOf, createDemSource, sharedHpxDem, normalizeMLLayer, layerDzOf, rescaleZoomNum, DZ_KEY, shiftZoomExpr, originOfLayer, packMLLayers, buildMLTable, zoomSensitivity, mlUnknownOps, ML_ID_KEY, ML_IX_KEY, ML_CZ0_KEY, ML_CZ1_KEY, ML_CEZ_KEY, setGlobalState, mlTileZoomOf, validateMLStyle, layerPaintTable } from "@ortho-earth/core";
+import { createPipeline, pmtilesInfo, isRasterTileType, splitMapLibreStyle, loadMapLibreStyle, resolveVectorSource, tileUrlOf, createDemSource, sharedHpxDem, setSharedHpxDemBudget, normalizeMLLayer, layerDzOf, rescaleZoomNum, DZ_KEY, shiftZoomExpr, originOfLayer, packMLLayers, buildMLTable, zoomSensitivity, mlUnknownOps, ML_ID_KEY, ML_IX_KEY, ML_CZ0_KEY, ML_CZ1_KEY, ML_CEZ_KEY, setGlobalState, mlTileZoomOf, validateMLStyle, layerPaintTable } from "@ortho-earth/core";
 import { zoomScaleOf, bootOptsIn, ML_DZ, mercatorDz } from "./zoomscale.ts";
 import { createFacade } from "./mlfacade.ts";
 export { RAW } from "./zoomscale.ts";   // 旗つきの地図（外側の顔）から素の map へ＝map[RAW]（部品が入口で使う）。mercatorDz は zoomscale.js の物＝root からは出さない（2.0.0・MapLibre の口は "../zoomscale.js" から読む）
@@ -618,6 +618,9 @@ if (!aliveHooked) {
 const SAFE_MEM = safeMemBoot({ search: location.search, crashed: prevCrash, store: SS });
 if (prevCrash) console.warn("[boot] the previous load ended without unloading (tab killed, likely out of memory) = low-memory mode for this tab session");
 const LOW_MEM: GlobeScope["LOW_MEM"] = /[?&]lowmem=1/.test(location.search) || SAFE_MEM || (!/[?&]lowmem=0/.test(location.search) && lowMem(navigator));
+// EqualTiles の標高：頁の main の読み口は 1 点の標高（getHeight・unproject）だけ＝控えは小さく（陰影・段彩の材料と地形は ground worker の控え）。
+// 2026-12-03 M1 の実測：main の控えが既定の 192 MB の枠で巡るほど増え（巡った後 60 MB 超）、一度も下がらなかった。?demworker=0 の時は main が陰影の材料も読む＝既定のまま
+if (!/[?&](demworker|groundworker)=0/.test(location.search)) setSharedHpxDemBudget((LOW_MEM ? 16 : 32) << 20);
 // GPU の選び方（2026-11-03）＝既定は速い方（high-performance）。外付け GPU のあるノート PC でブラウザが内蔵 GPU を選び、遅くなっていた。
 // opts.powerPreference か ?lowpower=1 で戻せる。main の WebGL（判定の probe・重ね描き）はこの値で、描画 worker へは init で渡す。
 const POWER_PREF: GpuPowerPreference = /[?&]lowpower=1/.test(location.search) ? "low-power" : (opts.powerPreference ?? "high-performance");
