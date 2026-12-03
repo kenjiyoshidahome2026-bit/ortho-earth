@@ -130,6 +130,12 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 
 		// 1) 軌道線（日心楕円を地心へ平行移動＝地球の公転軌道は画面中心を貫く）。月軌道は寄っている時だけ
 		ctx.lineWidth = Math.max(1, dpr);
+		// 地球の円盤の上には軌道線を描かない（本人 2026-12-04「惑星の上には軌道がない方がいい」）。この canvas は engine 球の
+		// 直上＝深度が無い＝地球の公転軌道（画面中心を貫く）と月軌道の手前側がそのまま球に乗っていた。円盤を evenodd で抜いて描く
+		const globePx = st.focal / Math.max(st.camDist, 1e-9);   // engine 地球の見かけ半径(device px)
+		const eS = globePx > 1 ? proj(st, [0, 0, 0]) : null;
+		ctx.save();
+		if (eS) { ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(eS.x, eS.y, globePx * 1.02 + 0.5 * dpr, 0, 7); ctx.clip("evenodd"); }
 		for (const b of BODIES) {
 			if (b.id === "sun" || b.id === "moon") continue;
 			const oa = (b.id === "earth" ? 1 : others) * 0.34 * fade;
@@ -143,9 +149,9 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 			ctx.strokeStyle = `rgba(200,200,200,${0.3 * fade})`;
 			strokeWorldLoop(st, moonOrbitGeo(now).map(p => eclToWorld(p, cg, sg)));
 		}
+		ctx.restore();
 
 		// 2) 天体：太陽=グロー＋芯、惑星=最小px下駄つきの点。地球は engine 球が約3pxを切ってから代打
-		const globePx = st.focal / Math.max(st.camDist, 1e-9);   // engine 地球の見かけ半径(device px)
 		const labels: Array<{ s: Proj; b: Body; r: number; a: number }> = [];
 		for (const b of BODIES) {
 			const isEarth = b.id === "earth";
