@@ -404,7 +404,8 @@ export function createGintLayerGPU(host: GintHost, { requestDraw, noSB, quad4 = 
 	// テクスチャ 456 MB＋buffer 455 MB の二重＝z6 へ引いた所で GPU が 1.4 GB 跳ね、戻しても下がらなかった）。
 	// テクスチャの代わりに 1×1 の札を置き、bufOf の鍵にする（描く側の texBG(sb, L.arcTex, …) は書き換えない）。札の層は必ず storage で描く＝
 	// 1 本でも binding 上限を超える配列は札にせず旧どおり実物のテクスチャで（SB_ONLY の門＝上限 1 GiB 以上の機械＝Apple・デスクトップ）。?gintboth=1＝旧の二重持ち
-	const SB_ONLY = SB && !texToo && SB_LIMIT >= 1 << 30;
+	// layerH の上書き（検定 ?gintlh=）は 2D 配列の分割送りを見るためのもの＝札にせず実物のテクスチャを組む
+	const SB_ONLY = SB && !texToo && !(layerH > 0) && SB_LIMIT >= 1 << 30;
 	const upload2 = (raw: Uint32Array, w: number, fmt: GPUTextureFormat, comps: number, minTexels = 0): GPUTexture => {
 		if (SB_ONLY && raw.byteLength <= SB_LIMIT) {
 			const tag = device.createTexture({ size: [1, 1, 1], format: fmt, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
