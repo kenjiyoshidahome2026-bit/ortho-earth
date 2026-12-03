@@ -28,6 +28,7 @@ self.onmessage = async (e: MessageEvent<TileRequest>) => {
 	if (m.type === "setStyle") { style = m.style; need = neededSourceLayers(style); if (m.encoding) encoding = m.encoding; if (m.drape != null) drape = m.drape; if (m.lineSimpMaxZ != null) lineSimpMaxZ = m.lineSimpMaxZ; return; }   // 配色テーマ生き替え＝色を焼き直す新style。以降のビルドは新styleで（coverage は据置）。setStyle で基図の置き場が替わる時は形式も一緒に来る。drape＝地形の有無が替わる時（setTerrain）
 	if (m.type === "abort") { const a = aborts.get(m.id); if (a) a.abort(); return; }
 	if (m.type === "hpxInit") { hpx = import("../hpxbuild.ts").then(h => h.createHpxBuilder(m)); hpx.catch(() => {}); return; }   // EqualTiles の組み役（読み口ごと動的 import＝使う頁だけが読む）
+	if (m.type === "hpxIndex") { hpx?.then(b => b.seed?.(m.index, m.which), () => {}); return; }   // main が読んだ目録（hpx の仕事より先に着く＝先に then が走る）
 	if (m.type === "hpx") {   // EqualTiles の 1 枚：取る→解く→組む。幾何は scene worker へ直送・main には原点と注記だけ
 		const ac = new AbortController(); aborts.set(m.id, ac);
 		try {

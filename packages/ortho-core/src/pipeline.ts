@@ -46,6 +46,8 @@ export interface Pipeline {
 	sceneEvict: (keys: string[]) => void;
 	/** EqualTiles の組み立てを tile worker に任せる：hpxInit で設定・hpxBuild で 1 枚（空＝null・幾何は key の名で scene worker に入る） */
 	hpxInit: (init: HpxBuildInit) => void;
+	/** main が読んだ目録を全 worker へ（worker が同じ index.json を 1 本ずつ取り直すのを省く） */
+	hpxIndex: (index: import("./healpix-vt-src.ts").HpxVtIndex, which?: "extra") => void;
 	hpxBuild: (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string; buildings: boolean }, signal: AbortSignal) => Promise<HpxBuilt | null>;
 	setStyle: (newStyle: Style, keep?: boolean) => void;
 	/** 地形の有無が替わった（setTerrain）＝drape を読み直し、変わっていれば全タイルを再ビルド（setStyle と同じ道・稀） */
@@ -193,6 +195,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	// EqualTiles の組み立てを tile worker で（main は MVT も幾何も触らない）。hpxInit＝設定を全 worker へ・hpxBuild＝1 枚（幾何は key の名で scene worker に入る）
 	let hpxIdx = 0;
 	const hpxInit = (init: HpxBuildInit): void => { for (const w of tileWorkers) w.postMessage({ type: "hpxInit", ...init } satisfies TileRequest); };
+	const hpxIndex = (index: import("./healpix-vt-src.ts").HpxVtIndex, which?: "extra"): void => { for (const w of tileWorkers) w.postMessage({ type: "hpxIndex", index, ...(which ? { which } : {}) } satisfies TileRequest); };
 	const hpxBuild = (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string; buildings: boolean }, signal: AbortSignal): Promise<HpxBuilt | null> => new Promise<HpxBuilt | null>((resolve, reject) => {
 		if (signal.aborted) { reject(new Error("aborted")); return; }
 		const id = ++reqId, w = tileWorkers[hpxIdx = (hpxIdx + 1) % NW];
@@ -200,5 +203,5 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 		w.postMessage({ type: "hpx", id, order: job.order, npix: job.npix, kind: job.kind, s: job.s, buildings: job.buildings } satisfies TileRequest);
 		signal.addEventListener("abort", () => { if (!pending.delete(id)) return; w.postMessage({ type: "abort", id } satisfies TileRequest); reject(new Error("aborted")); }, { once: true });   // 答えが後から着いたら上の「中断済み」が幾何を捨てさせる
 	});
-	return { relayCtl, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxBuild, setStyle, setDrape, destroy };
+	return { relayCtl, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxIndex, hpxBuild, setStyle, setDrape, destroy };
 }
