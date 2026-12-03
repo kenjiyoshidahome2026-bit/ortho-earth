@@ -111,7 +111,7 @@ await page.goto(`${pageUrl}#15/35.681/139.767/60t`, { waitUntil: "load", timeout
 await settle(90000); await sample("open-tokyo");
 if (process.env.LADDER === "1") {
 	// 梯子＝東京から 1 段ずつ引いて、どの z で何が増えるかを見る（巡らない）。worker の名前も並べる
-	for (const z of [12, 9, 7.5, 6.6, 6, 5, 3]) { await go(`#${z}/35.681/139.767/0t`); await settle(); const S = await sample(`z${z}`, false); console.log("      worker: " + S.heap.workers.map(w => `${w.name} ${w.js}+${w.buf}`).join("｜")); }
+	for (const z of [12, 9, 7.5, 6.6, 6, 5, 3]) { await go(`#${z}/35.681/139.767/0t`); await settle(); const S = await sample(`z${z}`, z === 6 || z === 3); console.log("      worker: " + S.heap.workers.map(w => `${w.name} ${w.js}+${w.buf}`).join("｜")); }
 	await go("#15/35.681/139.767/60t"); await settle(60000); await sample("back-tokyo");
 } else {
 for (let i = 1; i <= 10; i++) { await go(`#15/${(35.681 + 0.012 * i).toFixed(4)}/139.767/60t`); await page.waitForTimeout(300); }
