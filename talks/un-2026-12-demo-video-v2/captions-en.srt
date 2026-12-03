@@ -1,0 +1,67 @@
+1
+00:00:06,500 --> 00:00:15,500
+Four views of one Earth. The white lines are the same 12 equal-area HEALPix faces.
+
+2
+00:00:16,500 --> 00:00:23,000
+One round Earth, drawn from EqualTiles: OpenStreetMap in those equal-area faces.
+
+3
+00:00:23,500 --> 00:00:29,500
+Need a flat map? The globe unfolds into Equal Earth, fair to area.
+
+4
+00:00:30,000 --> 00:00:37,000
+Slide it, zoom in. Still Equal Earth, still flat, never tilted.
+
+5
+00:00:37,500 --> 00:00:42,500
+Close it, and it folds back to the same view on the globe.
+
+6
+00:00:43,000 --> 00:00:49,500
+Equal Earth, centered anywhere. Here, the Pacific.
+
+7
+00:00:50,500 --> 00:00:59,000
+Web Mercator stops at 85° latitude. The poles are simply not on the map.
+
+8
+00:00:59,500 --> 00:01:12,000
+Here they are: the Arctic, and Longyearbyen, Svalbard, at 78° north.
+
+9
+00:01:12,500 --> 00:01:24,500
+And Antarctica: McMurdo Station, at 78° south. Same tiles, same detail.
+
+10
+00:01:25,500 --> 00:01:35,000
+For field sites with no network: choose equal-area cells, about 100 km across.
+
+11
+00:01:35,500 --> 00:01:45,000
+Every cell holds the same ground, so the size of a save is known before you start.
+
+12
+00:01:45,500 --> 00:01:55,000
+Saving just cuts each cell out of twelve world files. (shown ×4)
+
+13
+00:01:55,500 --> 00:02:09,500
+Offline: the saved cells still draw, and place search still works.
+
+14
+00:02:10,500 --> 00:02:19,000
+One model, from a street: UN Headquarters, New York…
+
+15
+00:02:19,500 --> 00:02:29,000
+…to the whole planet…
+
+16
+00:02:29,500 --> 00:02:39,000
+…past the orbit of the Moon…
+
+17
+00:02:39,500 --> 00:02:51,500
+…to the Solar System. Same camera, no mode switch.

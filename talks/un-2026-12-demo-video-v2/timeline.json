@@ -1,0 +1,168 @@
+{
+ "disclaimer": "Boundaries and names shown on these maps are for illustration only and do not imply official endorsement or acceptance by the United Nations.",
+ "cards": [
+  {
+   "id": "title",
+   "eyebrow": "Live demo",
+   "title": "ortho-earth · EqualTiles",
+   "sub": "One round Earth, stored in equal-area tiles. Experimental."
+  },
+  {
+   "id": "end",
+   "eyebrow": "ortho-earth",
+   "title": "The Earth is round.",
+   "sub": "From a street to the Solar System: one model."
+  }
+ ],
+ "scenes": [
+  {
+   "id": "title",
+   "t0": 0,
+   "t1": 6,
+   "card": "title"
+  },
+  {
+   "id": "views",
+   "t0": 6,
+   "t1": 16,
+   "image": "fourviews.png"
+  },
+  {
+   "id": "r1",
+   "t0": 16,
+   "t1": 50,
+   "clip": "r1-equal.mp4",
+   "in": 0,
+   "tag": [
+    "1",
+    "Globe ⇄ Equal Earth"
+   ]
+  },
+  {
+   "id": "r2",
+   "t0": 50,
+   "t1": 85,
+   "clip": "r2-poles.mp4",
+   "in": 0,
+   "tag": [
+    "2",
+    "The poles"
+   ]
+  },
+  {
+   "id": "r3",
+   "t0": 85,
+   "t1": 130,
+   "clip": "r3-save.mp4",
+   "in": 0,
+   "tag": [
+    "3",
+    "Save an area for offline use"
+   ]
+  },
+  {
+   "id": "r4",
+   "t0": 130,
+   "t1": 172,
+   "clip": "r4-solar.mp4",
+   "in": 0,
+   "tag": [
+    "4",
+    "From a street to the Solar System"
+   ]
+  },
+  {
+   "id": "end",
+   "t0": 172,
+   "t1": 180,
+   "card": "end"
+  }
+ ],
+ "captions": [
+  [
+   6.5,
+   15.5,
+   "Four views of one Earth. The white lines are the same 12 equal-area HEALPix faces."
+  ],
+  [
+   16.5,
+   23.0,
+   "One round Earth, drawn from EqualTiles: OpenStreetMap in those equal-area faces."
+  ],
+  [
+   23.5,
+   29.5,
+   "Need a flat map? The globe unfolds into Equal Earth, fair to area."
+  ],
+  [
+   30.0,
+   37.0,
+   "Slide it, zoom in. Still Equal Earth, still flat, never tilted."
+  ],
+  [
+   37.5,
+   42.5,
+   "Close it, and it folds back to the same view on the globe."
+  ],
+  [
+   43.0,
+   49.5,
+   "Equal Earth, centered anywhere. Here, the Pacific."
+  ],
+  [
+   50.5,
+   59.0,
+   "Web Mercator stops at 85° latitude. The poles are simply not on the map."
+  ],
+  [
+   59.5,
+   72.0,
+   "Here they are: the Arctic, and Longyearbyen, Svalbard, at 78° north."
+  ],
+  [
+   72.5,
+   84.5,
+   "And Antarctica: McMurdo Station, at 78° south. Same tiles, same detail."
+  ],
+  [
+   85.5,
+   95.0,
+   "For field sites with no network: choose equal-area cells, about 100 km across."
+  ],
+  [
+   95.5,
+   105.0,
+   "Every cell holds the same ground, so the size of a save is known before you start."
+  ],
+  [
+   105.5,
+   115.0,
+   "Saving just cuts each cell out of twelve world files. (shown ×4)"
+  ],
+  [
+   115.5,
+   129.5,
+   "Offline: the saved cells still draw, and place search still works."
+  ],
+  [
+   130.5,
+   139.0,
+   "One model, from a street: UN Headquarters, New York…"
+  ],
+  [
+   139.5,
+   149.0,
+   "…to the whole planet…"
+  ],
+  [
+   149.5,
+   159.0,
+   "…past the orbit of the Moon…"
+  ],
+  [
+   159.5,
+   171.5,
+   "…to the Solar System. Same camera, no mode switch."
+  ]
+ ]
+}
