@@ -45,7 +45,10 @@ const SHOTS = {
   r4() {
     const UN = [-73.9680, 40.7489];
     const zf = monotone([[0, 17], [3, 17], [9, 12.5], [14, 7], [18.5, 2.6], [22, 0.4], [25.5, -2.6], [28.5, -4.6], [32, -8.5], [35.5, -12.5], [38.5, -16], [45, -16]]);
-    const pose = t => { const z = zf(t), k = clampK((17 - z) / 11); return { center: UN, zoom: z, pitch: lerp(60, 0, easeSine(k)), bearing: lerp(30, 0, easeSine(k)) }; };
+    // slow orbit westward once the stars appear (z<4) so the star field visibly turns while we zoom out
+    // spin speed ramps 0 -> 4.5 deg/s between t=12 and t=20, then stays; latitude drifts 40.7 -> 15 for a diagonal sweep
+    const spin = t => { const a = 12, b = 20, v = 4.5; if (t <= a) return 0; if (t <= b) { const u = (t - a) / (b - a); return v * (b - a) * u * u / 2; } return v * (b - a) / 2 + v * (t - b); };
+    const pose = t => { const z = zf(t), k = clampK((17 - z) / 11), ky = easeSine(clampK((t - 14) / 24)); return { center: [UN[0] - spin(t), lerp(UN[1], 15, ky)], zoom: z, pitch: lerp(60, 0, easeSine(k)), bearing: lerp(30, 0, easeSine(k)) }; };
     return { url: `${BASE}#17/40.7489/-73.9680/60t/30r`, dur: 45, pose, warmStep: 0.5, warmSlowAfter: 0, waitMs: 10 };
   },
   r2() {

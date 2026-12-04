@@ -27,7 +27,7 @@ npm i
 | r1 | `node r1-equal.mjs` | virtual clock | ~90 s | globe → Equal Earth → pan → zoom into East Africa and back to the whole world → Choropleth **Human Development Index** (UNDP) + hover Niger, Norway, India → **Population** (UN) with legend, hold 4 s → none → back to the globe → Pacific → right-click "Equal Earth centered here" → hold 3 s → back |
 | r2 | `node step-shots.mjs r2` | frame-stepped camera | 39 s | globe → North Pole → Longyearbyen z15 → McMurdo z15 |
 | r3 | `node r3-save.mjs` | virtual clock | ~90 s | Nairobi → Data → Choose cells → 3×3 → estimate → Save (×4 time-lapse) → "Cells saved" → offline reload → zoom → search "Nairobi" |
-| r4 | `node step-shots.mjs r4` | frame-stepped camera | 45 s | UN HQ 3D → continuous zoom-out to the whole Solar System |
+| r4 | `node step-shots.mjs r4` | frame-stepped camera | 45 s | UN HQ 3D → continuous zoom-out to the whole Solar System, with a slow westward orbit from t=12 s so the stars turn |
 
 Add `test` to any command for a short dry run, written to `out/check/`:
 - r1 stops after the statistics part.
