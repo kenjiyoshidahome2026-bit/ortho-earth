@@ -48,6 +48,9 @@ export interface HpxVtFlowOptions {
 	/** 建物を出す範囲の下限（最も細かい段のタイルの 1 辺の何倍か・既定 0）。寄った視点（z16〜）では画面の物差しが小さく、範囲がタイル 1〜2 枚分の小さな円になった（本人 2026-12-03「倍率が大きい場合は広くしてほしい」）。
 	 *  タイルの枚数で縛る＝寄っても建物つきのタイルは (2×この値+1)² 枚を越えない（z14.8 の真上で 27〜30 枚・傾けて範囲 1.0 で 14 枚） */
 	bldRangeMin?: number;
+	/** 下限（bldRangeMin）の頭打ち：画面の物差しの範囲のこの倍まで（既定＝頭打ちなし）。下限はタイルの枚数で決まる＝z16 と z20 で同じ半径約 3 km（M5 で 2 枚分）＝z18〜20 では画面の何倍も先まで建物を立てていた（Kenji 2026-12-05「高ズーム領域の建物表示がどうも重たい」）。
+	 *  2 なら z16 は今のまま（下限が画面の範囲の 2 倍に届かない）・それより寄るほど下限が画面に合わせて縮む */
+	bldRangeMinCap?: number;
 	/** 同時に取る本数（既定 16・globe は 32＝?hpxconc。束の Range は no-store で引く＝HTTP/2・3 の 1 接続に同時に乗る。本番の実測で 16 本は 1 本分とほぼ同じ時間） */
 	concurrency?: number;
 	/** 持っておく組み立て済みタイルの上限（出している分は数えずに残す） */
@@ -103,7 +106,7 @@ export function hpxOverlap(a: HpxTile, b: HpxTile): boolean {
 
 interface Entry { t: HpxTile; p: TilePayload | null; /** 取得の失敗で空にしてある（本当に空のタイルではない）＝少し後に取り直す */ failed?: boolean; /** 建物を持つ（sink へ預けた後も分かるように） */ hasB?: boolean; /** sink へ預けた鍵 */ key?: string }   // p＝null は「空のタイル」（取りに行った結果、無かった）
 
-export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, bldRangeMin = 0, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, retryMs = [2000, 6000, 20000, 60000], sink, builder }: HpxVtFlowOptions): HpxVtFlow {
+export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, bldRangeMin = 0, bldRangeMinCap = Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, retryMs = [2000, 6000, 20000, 60000], sink, builder }: HpxVtFlowOptions): HpxVtFlow {
 	let index: HpxVtIndex | null = null, faces: Set<number> | null = null, dead = false;
 	let pose: { cam: CameraPose; W: number; H: number; lift?: { groundR?: number; farR?: number } } | null = null;
 	let want: HpxTile[] = [], shown: HpxTile[] = [], sticky = new Set<number>(), center: [number, number] = [0, 0];
@@ -208,7 +211,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			far = () => false; rangeDeg = 0;
 			if (bldRange < Infinity && want.some(t => t.order === index!.maxOrder) && index.maxOrder > index.minOrder) {
 				// 物差し＝画面の右端の中点が落ちる地面までの距離（傾けても縮まない向き）× 対角/幅
-				const st = cameraState(cam, W, H), e = unproject(st, W, H / 2), r0 = e ? arcDeg(center, e) : Infinity, range = Math.max(bldRange * r0 * Math.hypot(W, H) / W, bldRangeMin * 58.6 / 2 ** index.maxOrder);   // 下限＝最も細かい段の 1 辺 × bldRangeMin（寄った視点で広げる）
+				const st = cameraState(cam, W, H), e = unproject(st, W, H / 2), r0 = e ? arcDeg(center, e) : Infinity, rs = bldRange * r0 * Math.hypot(W, H) / W, range = Math.max(rs, Math.min(bldRangeMin * 58.6 / 2 ** index.maxOrder, bldRangeMinCap * rs));   // 下限＝最も細かい段の 1 辺 × bldRangeMin（寄った視点で広げる）・ただし画面の範囲の bldRangeMinCap 倍まで
 				if (range < Infinity) {
 					rangeDeg = range;
 					far = t => arcDeg(center, nestToLonLat(t.order, t.npix) as number[]) - 41.5 / 2 ** t.order > range;   // タイルの中心までの角距離 − 半分の対角（1 辺 ≈ 58.6°/2^order）
