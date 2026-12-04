@@ -44,11 +44,30 @@ const overlap = keys => { const ts = keys.map(k => k.split("/").map(Number)); fo
 	const m = mk({ opts: { cacheMax: 4 } });
 	await settle(m, cam(11)); const n1 = m.tiles.size;
 	await settle(m, cam(11, 120, 20)); await settle(m, cam(11, 100, 0));
-	ok(m.tiles.size <= Math.max(4, m.g.stats().shown) && m.tiles.size < n1 * 3, `上限を越えたら出していない物を捨てる（持ち ${m.tiles.size}・出し ${m.g.stats().shown}）`);
+	const st = m.g.stats();
+	ok(m.tiles.size <= Math.max(4, st.shown + st.back) && m.tiles.size < n1 * 3, `上限を越えたら出していない物を捨てる（持ち ${m.tiles.size}・出し ${st.shown}・先に作った親 ${st.back} は残す）`);
 }
 {
 	const m = mk({ none: () => true });
 	await settle(m, cam(11)); const n = m.patches; await settle(m, cam(11), 10);
 	ok(m.show === null && m.patches === n && n > 0, "標高の無い番地は頼み直さない");
+}
+{
+	// 引く：親を先に作ってあるので、作り待ちなしで粗い段へ入れ替わる（z9 を跨いで引く途中の淡い四角＝2026-12-04 実機）
+	const m = mk({ opts: { minZoom: 6 } });
+	await settle(m, cam(10, 138.7, 35.3, 0.7), 80);
+	const top = ks => Math.max(...ks.map(k => +k.split("/")[0]));
+	const was = top(m.show.keys), n = m.patches; m.gate.open = false;
+	m.g.update(cam(9, 138.7, 35.3, 0.7), 1280, 800); await tick();
+	const fresh = m.show.keys.filter(k => +k.split("/")[0] < was).length;
+	ok(fresh > 0 && !overlap(m.show.keys), `引いた直後に、先に作った親が出る（段 ${was} → ${top(m.show.keys)}・親 ${fresh} 枚・新しく頼んだ ${m.patches - n}）`);
+	const m2 = mk({ opts: { minZoom: 6, prefetchParents: false } });
+	await settle(m2, cam(10, 138.7, 35.3, 0.7), 80); const n2 = m2.patches;
+	ok(m.patches - 0 > n2, `親を作る分だけ多く作る（${n2} → ${n}）`);
+	m.open();
+	await settle(m, cam(6.5, 10, 46, 1.2), 200);
+	ok(m.show && m.show.under <= 400 && m.show.keys.some(k => +k.split("/")[0] <= 4), `引いて地平線に粗い段（Norder ≤4）が在っても、下げる量は 400 m まで（${m.show?.under.toFixed(0)} m）＝低地が海の下に沈まない`);
+	const b = m.g.stats().built; await settle(m, cam(6.5, 10, 46, 1.2), 40);
+	ok(m.g.stats().built === b, `落ち着いたら作り直さない（built ${b} のまま）`);
 }
 process.exit(fails ? 1 : 0);
