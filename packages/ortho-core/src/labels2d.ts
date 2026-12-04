@@ -135,7 +135,11 @@ export interface LabelLayer {
 	/** 直近の描画の数（?perf=1 の注記の行）：drawMs＝draw 全体・collideMs＝直近の衝突判定・labels＝描いた注記・glyphs＝描いた字 */
 	stats(): LabelStats;
 }
-export interface LabelStats extends SinkStats { drawMs: number; collideMs: number; labels: number }
+export interface LabelStats extends SinkStats {
+	drawMs: number; collideMs: number; labels: number;
+	/** 内訳（?hud=1 の記録・2026-12-05）：collides＝衝突判定を回した回数（累計）・cands＝直近の判定で見た注記（子を含む）・loopMs＝描く列（投影・線の組み・受け口）・lineMs＝その内の線に沿う注記の組み直し（lineLayout）・endMs＝受け口の end */
+	collides: number; cands: number; loopMs: number; lineMs: number; endMs: number;
+}
 
 /** 注記の既定の書体の束。公開＝起動の書体の温め（globe fontwarm.ts）が同じ束で温めるため（2026-11-06） */
 export const LABEL_FONT_STACK = `"Noto Sans JP","Hiragino Sans","Yu Gothic UI","Yu Gothic",sans-serif`;
@@ -236,6 +240,8 @@ export function boxGrid(): BoxGrid {
 // 地形に乗せて投影＝傾き時に地物とラベルの位置が一致する（標高視差のズレを解消）。
 // glyphAtlas＝線に沿う注記の字を版（字を 1 回だけ焼いた画像）から貼る（既定）。false＝字ごとに strokeText／fillText（検定・切り分け）
 // lineFlatPx＝[消える, 全部出る]（CSS px）＝地面に寝た線の注記の字が、傾きで潰れた向きにこの高さ（書体の大きさ×潰れ）を下回ると薄くなり、消える（読めない字はノイズ）。null＝潰れても出す（MapLibre と同じ）
+// 遠くの注記の消え際（距離のフェード：camDist×2 で薄くなり始め、×LAB_FAR で消える）。?labfar=N で消える距離を替える（既定 5・2026-12-05 Kenji「特に遠くの方はぶつかりやすい」＝奥は字が詰まって衝突で落ちるだけ。前は 9＝?labfar=9）
+const LAB_FAR = (() => { const m = typeof location !== "undefined" ? /[?&]labfar=([\d.]+)/.exec(location.search) : null; const v = m ? +m[1] : NaN; return v > 2 ? v : 5; })();
 const LAB_CULL = !(typeof location !== "undefined" && /[?&]labcull=0(?:&|$)/.test(location.search));
 export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { pad = 5, fadeMs = 300, recollideMs = 150, shieldFor = null, elevBase = 0, glyphAtlas = true, lineFlatPx = [4.5, 5.5], sink: sink0 = null, metrics: metrics0 = null, sinkWrap = null }: LabelLayerOptions = {}): LabelLayer {
 	// pitch ゲート（renderer の elevScaleEff=elev.scale×pf と同式）。真俯瞰0→11.5°で全開。
@@ -577,6 +583,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		const placed = boxGrid(), w = new Map<string, Label2D>(), wb = new Map<string, WinBox>(), lineGrp = new Map<string, number[][]>(), nameGrp = new Map<string, (number | string | null | undefined)[][]>();   // lineGrp＝線の注記の群（層＋文字）→ 置いた位置＝symbol-spacing（画面 px）を課す
 		dbg = { zoom: zoomV, outOfZoom: {}, total: combined.length, line: { n: 0, layout: 0, off: 0, overlap: 0, spacing: 0, ok: 0 }, pt: {} };   // line＝線の注記の落ちた理由・pt＝点の注記の層ごとの結果（診断）
 		const ptDbg = (L: Label2D, k: string, eg?: () => unknown) => { const key = L.k ?? ("li" + L.li), e = dbg.pt![key] ??= { n: 0, back: 0, noimg: 0, text: 0, icon: 0, off: 0, spacing: 0, ok: 0 }; e[k]++; if (k !== "n") e.n++; if (eg && !e[k + "Eg"]) (e as Record<string, unknown>)[k + "Eg"] = eg(); };   // eg＝見本を作る関数（最初の 1 件だけ作る＝落ちたラベルのたびに配列を組まない）
+		let cands = 0; const farCut = st.camDist * 2 + 0.97 * st.camDist * (LAB_FAR - 2);   // draw の distOp が 0.03 になる距離
 		const zi = Math.floor(zoomV), cullM = LAB_CULL ? Math.max(Wc, Hc) * 0.5 : Infinity;   // ?labcull=0＝前の挙動（比べる口）
 		for (const L0 of combined) {
 			if (L0.flat && !showFlat) continue;
@@ -584,6 +591,10 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 			for (let ki = 0, kn = kids ? kids.length : 1; ki < kn; ki++) {
 			const L = kids ? kids[ki] : L0; if (kids) L.elev = L0.elev;
 			if ((L.minZ != null && zoomV < L.minZ - 1e-3) || (L.maxZ != null && zoomV > L.maxZ + 1e-3)) { const key = L.k ?? ("li" + L.li); const e = dbg.outOfZoom[key] ??= { n: 0, minZ: L.minZ, maxZ: L.maxZ }; e.n++; continue; }   // 層の zoom 域で裁く（利用者層＝meta・基図＝labels.js の minZ/maxZ）。1e-3＝整数の境（MapLibre の zoom 3＝こちらの換算で 2.999998）を落とさない   // 傾けたら測量点(真俯瞰の作法)は当選集合から外す＝以降フェードアウト（等高線と対称）
+			// 遠くで消える注記（距離のフェードが 3% 未満）は組まずに捨てる（2026-12-05・Kenji「無駄に遠くの方を描いてない？わざわざ薄くして」）：
+			//   今までは消える所の注記まで衝突判定で組み（線に沿う注記は字ごとの投影）、場所を取り、毎フレーム組み直してから描く時に捨てていた
+			if (LAB_CULL && distTo(L.anchor[0], L.anchor[1], st.eye) > farCut) { if (L.lp) { const dl = dbg.line!; dl.n++; dl.off++; } else ptDbg(L, "off"); continue; }
+			cands++;
 			const rad = radiusOf(L, eScale, st, fogF); projectInto(st, L.anchor[0], L.anchor[1], rad, PJ);
 			const dx = PJ[0], dy = PJ[1], front = PJ[2];
 			if (clipPl && clipDistanceM(clipPl, L.anchor[0], L.anchor[1], (rad - 1) * worldRadiusM()) < 0) continue;   // 断面で切られた側（#111 段 3）
@@ -666,7 +677,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		}
 		// フェードアウト中（当選から外れた）のラベルは最後の箱を持ち越す＝消えていく間も text-anchor／offset／variable-anchor／icon-text-fit の位置のまま（旧＝箱を失い中央・自然な記号の箱へ跳んでいた）
 		for (const k of fades.keys()) if (!wb.has(k)) { const o = winBox.get(k); if (o) wb.set(k, o); }
-		winners = w; winBox = wb;
+		winners = w; winBox = wb; nCands = cands;
 	}
 	// 錨の候補＝[anchor, 画面 x の足し, y の足し]。text-offset は em（size 倍）。variable-anchor＝候補ごとに錨の反対側へ離す（radial-offset か offset の大きさ・MapLibre と同じ・symbols-2d と同式）
 	function anchorCands(L: Label2D, prevAn: string | null = null): [string, number, number][] {
@@ -776,7 +787,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 	}
 
 	// 戻り値: フェード継続中か（true なら次フレーム継続）。
-	let drawMs = 0, collideMs = 0, nDrawn = 0;   // 直近の描画の数（stats・?perf=1）
+	let drawMs = 0, collideMs = 0, nDrawn = 0, nCollides = 0, nCands = 0, loopMs = 0, lineMs = 0, endMs = 0;   // 直近の描画の数（stats・?perf=1）
 	function draw(cam: CameraPose): boolean {
 		const t0 = nowMs(), dpr = cam.dpr || 1, W = canvas.width, H = canvas.height, Wc = W / dpr, Hc = H / dpr;
 		const st = cameraState(cam, W, H);
@@ -793,11 +804,11 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		const zi = Math.floor(cam.zoom ?? 99); if (zi !== lastZi) { dirty = true; lastZi = zi; }   // 整数 z を跨いだら即再衝突判定＝丸ごとの線（lp 2）の錨を表示 z で置き直す
 		const fogF = Math.max(st.camDist * 5.0, 0.026 * pfFog);
 		projGen++;   // 折れ線の投影の覚え（lp 2）はこのフレームの間だけ
-		if (dirty || now - lastCollide > recollideMs) { collide(st, dpr, Wc, Hc, eScale, showFlat, fogF, cam.zoom ?? 99, cam.bearing || 0); lastCollide = now; dirty = false; collideMs = nowMs() - now; }
+		if (dirty || now - lastCollide > recollideMs) { collide(st, dpr, Wc, Hc, eScale, showFlat, fogF, cam.zoom ?? 99, cam.bearing || 0); lastCollide = now; dirty = false; collideMs = nowMs() - now; nCollides++; }
 
 		sink.begin(W, H, dpr);
 
-		const fNear = st.camDist * 2, fFar = st.camDist * 9, eye = st.eye;   // 距離フェード（フォグ連動）
+		const fNear = st.camDist * 2, fFar = st.camDist * LAB_FAR, eye = st.eye;   // 距離フェード（フォグ連動）
 		const distOp = (lon: number, lat: number) => { const d = distTo(lon, lat, eye); return 1 - Math.min(1, Math.max(0, (d - fNear) / (fFar - fNear))); };
 
 		let animating = false;
@@ -810,10 +821,12 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 			order.forEach((k, i) => { const L = winners.get(k)!; if (!zoY(L)) return; const g = L.k ?? ("li" + L.li), e = groups.get(g) ?? (groups.set(g, { s: [], it: [] }), groups.get(g)!); projectInto(st, L.anchor[0], L.anchor[1], radiusOf(L, eScale, st, fogF), PJ); e.s.push(i); e.it.push([k, PJ[1]]); });
 			for (const e of groups.values()) { e.it.sort((a, b) => a[1] - b[1]); e.s.forEach((slot, j) => { order[slot] = e.it[j][0]; }); }
 		}
+		lineMs = 0; const tl0 = nowMs();
 		for (const k of order) drawOne(k);
 		for (const k of fades.keys()) if (!winners.has(k)) drawOne(k);
+		loopMs = nowMs() - tl0;
 		drawSky(st, cam, Wc, Hc, dpr);   // 星空の注記も end の前（GPU の受け口は end で列を送る）
-		sink.end();
+		const te0 = nowMs(); sink.end(); endMs = nowMs() - te0;
 		if (sink.pending?.()) animating = true;   // 字を焼く予算切れで描き残した注記＝次のフレームを頼む（フェードと同じ経路）
 		function drawOne(k: string) {
 			const L = winners.get(k) || labelByKey.get(k) || kidByKey.get(k);   // 子（lp 2 の錨）はフェードアウト中も鍵で引く
@@ -838,7 +851,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 			}
 			const b = winBox.get(k);
 			if (L.lp) {   // 線に沿う注記（段 4）＝毎フレーム投影し直して字ごとに回して描く（フェードアウト中も同じ）。裏へ回った・角が急＝描かない
-				const ll = lineLayout(L, st, dpr, rad, cam.zoom); if (!ll) return;
+				const tq = nowMs(), ll = lineLayout(L, st, dpr, rad, cam.zoom); lineMs += nowMs() - tq; if (!ll) return;
 				if (ll.icon) {   // 線の記号＝錨で線の向きに回す（viewport なら正立）・SDF は icon-color
 					const im = iconImg(L), ic = ll.icon, oi = dop * (L.iop ?? 1);
 					if (im && oi > 0.01) sink.lineIcon(im.sdf ? sdfTint(L.icon!, im, css(L.icol || ICOL0), haloOf(L, im)) : im.bm, ic, oi);
@@ -992,6 +1005,6 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 
 	function placedDebug() { return dbg; }
 	function clearFontCache() { widthCache.clear(); advCache.clear(); fontGen++; dirty = true; sink.fontsChanged(); }   // 書体が載った（addFontFace）＝幅の覚え（行の束・線の字送り）を捨てて衝突判定からやり直す（旧＝字送りの覚えが代替書体の幅のまま残った）
-	const stats = (): LabelStats => ({ drawMs, collideMs, labels: nDrawn, ...sink.stats() });
+	const stats = (): LabelStats => ({ drawMs, collideMs, labels: nDrawn, collides: nCollides, cands: nCands, loopMs, lineMs, endMs, ...sink.stats() });
 	return { setLabels, setUserLabels, setUserVisible, setUserOrder, setElev, setElevBase, setSky, setClip, setMoon, setClock, setImage, removeImage, takeMissing, draw, clear, placed, placedDebug, clearFontCache, stats };
 }
