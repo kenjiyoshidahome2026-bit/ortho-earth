@@ -73,4 +73,19 @@ for (const [name, cam] of cams) {
 	for (const t of selN) for (let o = t.order - 1, n = Math.floor(t.npix / 4); o >= 0; o--, n = Math.floor(n / 4)) if (idsN.has(hpxId(o, n))) overlap++;
 	ok(overlap === 0, "near：重なりなし");
 }
+{	// 高い地面（南極の氷 3 km）：画面の下端に映る地面の点は、リフト球（groundR）を渡せば必ずどれかのタイルに入る。海面で測ると下端のタイルが「画面の外」で落ちた（2026-12-04 実機の灰色の三角）
+	const Rg = 1 + 3000 / 6371008.8, W = 1280, H = 800, missOf = gr => {
+		let miss = 0, tot = 0;
+		for (const [lon, lat, z, p, b] of [[0, -89.5, 11, 55, 0], [0, -89.9, 11, 55, 180], [90, -88, 11, 55, 90], [0, -89, 9, 55, 0], [0, -89.95, 11, 20, 0], [0, -89.95, 11, 55, 0]]) {
+			const cam = { center: [lon, lat], zoom: z, pitch: p * Math.PI / 180, bearing: b * Math.PI / 180 }, st = cameraState(cam, W, H);
+			const sel = selectHpxLOD(cam, W, H, { minOrder: 2, maxOrder: 12, maxTiles: 96, groundR: gr });
+			for (let y = H * 0.9; y <= H; y += 8) for (let x = 0; x <= W; x += 32) { const ll = unproject(st, x, y, Rg); if (!ll) continue; tot++; if (!sel.some(t => lonLatToNest(ll[0], ll[1], t.order) === t.npix)) miss++; }
+		}
+		return [miss, tot];
+	};
+	const [m1, t1] = missOf(1), [m2, t2] = missOf(Rg);
+	ok(m1 > 0 && m2 === 0, `高い地面の下端は、海面で測ると抜け（${m1}/${t1} 点）・リフト球で測れば抜けない（${m2}/${t2}）`);
+	const cam = { center: [139.7, 35.7], zoom: 12, pitch: 0, bearing: 0 };
+	ok(JSON.stringify(selectHpxLOD(cam, W, H, { maxOrder: 14 })) === JSON.stringify(selectHpxLOD(cam, W, H, { maxOrder: 14, groundR: 1 })), "リフト球が 1（真上・海面）なら今までと同じ");
+}
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);

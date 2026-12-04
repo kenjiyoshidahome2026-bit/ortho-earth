@@ -89,7 +89,8 @@ export interface HpxUnderlay { layers: string[]; maxOrder: number }
 export interface HpxVtFlowInfo { shown: number; wanted: number; pending: number; orders: number[]; /** 建物を出す範囲（結合の原点から の角距離・度）。bldRange が無い・効いていない時は 0。描き手はこの円で建物を消せる（タイルの菱形の縁を隠す） */ bldRange: number }
 export interface HpxVtFlow {
 	/** 視点が変わったら呼ぶ（間引きは呼び手） */
-	update(cam: CameraPose, W: number, H: number): void;
+	/** lift＝地形のリフト球（selectHpxLOD の groundR・farR） */
+	update(cam: CameraPose, W: number, H: number, lift?: { groundR?: number; farR?: number }): void;
 	stats(): HpxVtFlowInfo & { bldFill: number; cached: number; /** 持っている組み立て済みタイルの幾何（MB・下敷きと建物の取り足しも） */ cachedMB: number; fetching: number; fetched: number; aborted: number; merges: number; tiles: HpxTile[] };
 	destroy(): void;
 }
@@ -104,7 +105,7 @@ interface Entry { t: HpxTile; p: TilePayload | null; /** 取得の失敗で空�
 
 export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, bldRangeMin = 0, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, retryMs = [2000, 6000, 20000, 60000], sink, builder }: HpxVtFlowOptions): HpxVtFlow {
 	let index: HpxVtIndex | null = null, faces: Set<number> | null = null, dead = false;
-	let pose: { cam: CameraPose; W: number; H: number } | null = null;
+	let pose: { cam: CameraPose; W: number; H: number; lift?: { groundR?: number; farR?: number } } | null = null;
 	let want: HpxTile[] = [], shown: HpxTile[] = [], sticky = new Set<number>(), center: [number, number] = [0, 0];
 	const cache = new Map<number, Entry>();                 // hpxId → 組み立て済み（挿入順＝古い順）
 	const bcache = new Map<number, Entry>();                // 建物だけの子（取り足し）＝線・塗り・注記は組まない（同じ番地でも cache とは別に持つ）
@@ -185,7 +186,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	};
 	let mergeT: ReturnType<typeof setTimeout> | 0 = 0, lastKey = "", fetched = 0, aborted = 0, merges = 0, hadScene = false;
 
-	source.index().then(i => { index = i; faces = new Set(i.faces.map(f => f.face)); if (pose) update(pose.cam, pose.W, pose.H); }, e => onError(e, { order: -1, npix: -1 }));
+	source.index().then(i => { index = i; faces = new Set(i.faces.map(f => f.face)); if (pose) update(pose.cam, pose.W, pose.H, pose.lift); }, e => onError(e, { order: -1, npix: -1 }));
 
 	const touch = (id: number): Entry | undefined => { const e = cache.get(id); if (e) { cache.delete(id); cache.set(id, e); } return e; };
 	const ready = (t: HpxTile): boolean => { const e = cache.get(hpxId(t.order, t.npix)); return !!e && !e.failed; };   // 失敗の印は届いていない（取り直し待ち）
@@ -193,15 +194,15 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	/** 下敷きを敷く所＝出しているタイル＋失敗して取り直し待ちの欲しいタイル（中身の代わりに陸の色だけでも出す） */
 	const underCover = (): UT[] => underOf([...shown, ...failedWant()]);
 
-	function update(cam: CameraPose, W: number, H: number): void {
+	function update(cam: CameraPose, W: number, H: number, lift: { groundR?: number; farR?: number } = {}): void {
 		if (dead) return;
-		pose = { cam, W, H };
+		pose = { cam, W, H, lift };
 		if (!index || !faces) return;
 		center = [cam.center[0], cam.center[1]];
 		if (cam.zoom < minZoom || Math.round(cam.zoom - 3) < index.minOrder - coarseSlack) want = [];   // 遠すぎる＝出さない（地球全体を最小の段で埋めに行かない）
 		else {
 			const split = new Set<number>();
-			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: capOrder(cam.zoom), sticky, splitOut: split })
+			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: capOrder(cam.zoom), sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));   // 束の無い面は取りに行かない
 			sticky = split;
 			far = () => false; rangeDeg = 0;

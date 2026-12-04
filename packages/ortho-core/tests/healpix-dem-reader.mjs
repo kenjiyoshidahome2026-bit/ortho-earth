@@ -101,8 +101,8 @@ ok(srcB.covers(130, 30, 10) && !srcB.covers(0, 0, 10) && await srcB.cell(0, 0, 1
 ok(Math.abs(await srcB.height(138.7, 35.3) - await dem.height(138.7, 35.3, TOP)) < 1e-6, "spec.maxOrder＝細かい段を読まない");
 let threw = false; try { createDemSource({ type: "equaltiles-dem" }); } catch { threw = true; }
 ok(threw, "createDemSource：url の無い equaltiles-dem は投げる");
-const m = await dem.mesh(TOP, n3, 5), m0 = await dem.mesh(TOP, n3, 0);
-ok(m && m.mesh.nTri > 0 && m.mesh.nTri < m0.mesh.nTri && m0.mesh.nTri <= 2 * (W + 2) * (W + 2), `RTIN：誤差 5 m で ${m.mesh.nTri} 枚・誤差 0 で ${m0.mesh.nTri} 枚`);
+const m = await dem.mesh(TOP, n3, 500), m0 = await dem.mesh(TOP, n3, 0);
+ok(m && m.mesh.nTri > 0 && m.mesh.nTri < m0.mesh.nTri && m0.mesh.nTri <= 2 * (W + 2) * (W + 2), `RTIN：誤差 500 m（Norder 3 は球の丸みが十数 km＝小さい誤差では全部割れる）で ${m.mesh.nTri} 枚・誤差 0 で ${m0.mesh.nTri} 枚`);
 // 描かれる地面の高さ（surfaceHeight）＝メッシュの三角形の面：誤差 0 なら角の格子の補間そのもの・誤差を許すとその範囲でずれる
 {
 	const s0 = await dem.surfaceHeight(100, 10, 0), s5 = await dem.surfaceHeight(100, 10, 5), hh = await dem.height(100, 10);

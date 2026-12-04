@@ -111,4 +111,14 @@ let threw = false; try { createRtin(100); } catch { threw = true; } ok(threw, "�
 	}
 	ok(rtinHeightAt(h, err, G, 5, -3, 999) === rtinHeightAt(h, err, G, 5, 0, T), "rtinHeightAt：外の点は縁へ寄せる");
 }
+{	// ⑥ 球の丸み（hpxSagHeights）：平らな海でも粗い段の大きな三角形は球の弦＝沈む。誤差を丸み込みの高さで測ると、どの点も球との差が許しの中
+	const { hpxSagHeights } = await import("../src/elevation/hpxdem.ts");
+	const Wq = 64, Gq = Wq + 1, flat = new Float32Array(Gq * Gq), r = createRtin(Gq);
+	const sag = hpxSagHeights(flat, Wq, 4, 3, 5, 16);   // Norder 4（1 辺 約 460 km）
+	const mid = sag[(Wq / 2) * Gq + Wq / 2], corner = sag[0];
+	ok(Math.abs(mid) < 1e-6 && corner < -2000 && corner > -12000, `丸みの高さ：中心 0・隅 ${corner.toFixed(0)} m（約 d²/2R）`);
+	const e0 = rtinErrors(r, flat), e1 = rtinErrors(r, sag), maxE = 1200;
+	const m0 = rtinMesh(r, e0, maxE), m1 = rtinMesh(r, e1, maxE);
+	ok(m0.nTri === 2 && m1.nTri > 8, `平らな海：標高だけなら 2 枚・丸み込みなら ${m1.nTri} 枚（誤差 ${maxE} m）`);
+}
 if (fails) { console.error(`✗ ${fails} 件`); process.exit(1); } console.log("✓ healpix-rtin 全部通過");
