@@ -240,8 +240,8 @@ export function boxGrid(): BoxGrid {
 // 地形に乗せて投影＝傾き時に地物とラベルの位置が一致する（標高視差のズレを解消）。
 // glyphAtlas＝線に沿う注記の字を版（字を 1 回だけ焼いた画像）から貼る（既定）。false＝字ごとに strokeText／fillText（検定・切り分け）
 // lineFlatPx＝[消える, 全部出る]（CSS px）＝地面に寝た線の注記の字が、傾きで潰れた向きにこの高さ（書体の大きさ×潰れ）を下回ると薄くなり、消える（読めない字はノイズ）。null＝潰れても出す（MapLibre と同じ）
-// 遠くの注記の消え際（距離のフェード：camDist×2 で薄くなり始め、×LAB_FAR で消える）。?labfar=N で消える距離を替える（既定 9＝今まで）
-const LAB_FAR = (() => { const m = typeof location !== "undefined" ? /[?&]labfar=([\d.]+)/.exec(location.search) : null; const v = m ? +m[1] : NaN; return v > 2 ? v : 9; })();
+// 遠くの注記の消え際（距離のフェード：camDist×2 で薄くなり始め、×LAB_FAR で消える）。?labfar=N で消える距離を替える（既定 5・2026-12-05 Kenji「特に遠くの方はぶつかりやすい」＝奥は字が詰まって衝突で落ちるだけ。前は 9＝?labfar=9）
+const LAB_FAR = (() => { const m = typeof location !== "undefined" ? /[?&]labfar=([\d.]+)/.exec(location.search) : null; const v = m ? +m[1] : NaN; return v > 2 ? v : 5; })();
 const LAB_CULL = !(typeof location !== "undefined" && /[?&]labcull=0(?:&|$)/.test(location.search));
 export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { pad = 5, fadeMs = 300, recollideMs = 150, shieldFor = null, elevBase = 0, glyphAtlas = true, lineFlatPx = [4.5, 5.5], sink: sink0 = null, metrics: metrics0 = null, sinkWrap = null }: LabelLayerOptions = {}): LabelLayer {
 	// pitch ゲート（renderer の elevScaleEff=elev.scale×pf と同式）。真俯瞰0→11.5°で全開。
