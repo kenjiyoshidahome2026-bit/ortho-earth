@@ -70,7 +70,15 @@ if (!test) {
   if (await hit.count()) { const b = await hit.boundingBox(); await r.click(b.x + 60, b.y + b.height / 2, { sec: 0.7, pause: 0.4 }); }
   else console.log("!! no search hits");
   await r.move(1500, 850, 0.9);
-  await r.wait(9);   // fly + hold
+  await r.wait(4);   // the search fly lands
+  // still offline: dive into central Nairobi and tilt, to show how much detail the saved cells hold
+  const here = await p.evaluate(() => { const m = window.__map, c = m.getCenter(); return { center: [c.lng ?? c[0], c.lat ?? c[1]], zoom: m.getZoom(), pitch: m.getPitch?.() ?? 0, bearing: m.getBearing?.() ?? 0 }; });
+  console.log(T(), "after search:", JSON.stringify(here));
+  const CBD = [36.8219, -1.2864];
+  const deep = { center: CBD, zoom: +(process.env.DEEPZ || 16.3), pitch: 62, bearing: 25 };
+  await r.cam(here, deep, 9, "io");
+  await r.cam(deep, { ...deep, bearing: 70, zoom: deep.zoom + 0.3 }, 7, "sine");   // slow orbit
+  await r.wait(1.5);
 }
 const n = await r.finish();
 await close();
