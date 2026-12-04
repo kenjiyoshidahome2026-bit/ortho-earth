@@ -5,13 +5,15 @@
    "id": "title",
    "eyebrow": "Live demo",
    "title": "ortho-earth · EqualTiles",
-   "sub": "One round Earth, stored in equal-area tiles. Experimental."
+   "sub": "One round Earth, stored in equal-area tiles. Experimental.",
+   "by": "Kenji Yoshida"
   },
   {
    "id": "end",
    "eyebrow": "ortho-earth",
    "title": "The Earth is round.",
-   "sub": "From a street to the Solar System: one model."
+   "sub": "From a street to the Solar System: one model.",
+   "by": "Kenji Yoshida"
   }
  ],
  "scenes": [

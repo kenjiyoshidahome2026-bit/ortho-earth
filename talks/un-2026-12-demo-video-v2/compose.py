@@ -42,5 +42,6 @@ for s in T["scenes"]:
         ov("disc", s["t0"] + .3, s["t1"] - .3)
         if s.get("tag"): ov("tag-" + s["id"], s["t0"] + .3, s["t1"] - .3)
 for i, (a, b, _) in enumerate(T["captions"]): ov(f"cap{i+1:02d}", a, b)
+if T.get("watermark", True): ov("wm", 0, T["scenes"][-1]["t1"], fade=False)
 run(["ffmpeg", "-y", "-loglevel", "error", *ins, "-filter_complex", ";".join(f), "-map", last, "-c:v", "libx264", "-preset", "slow", "-crf", "21", "-pix_fmt", "yuv420p", "-movflags", "+faststart", OUT])
 print("done", OUT)
