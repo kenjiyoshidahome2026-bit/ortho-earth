@@ -242,6 +242,8 @@ export function boxGrid(): BoxGrid {
 // lineFlatPx＝[消える, 全部出る]（CSS px）＝地面に寝た線の注記の字が、傾きで潰れた向きにこの高さ（書体の大きさ×潰れ）を下回ると薄くなり、消える（読めない字はノイズ）。null＝潰れても出す（MapLibre と同じ）
 // 遠くの注記の消え際（距離のフェード：camDist×2 で薄くなり始め、×LAB_FAR で消える）。?labfar=N で消える距離を替える（既定 5・2026-12-05 Kenji「特に遠くの方はぶつかりやすい」＝奥は字が詰まって衝突で落ちるだけ。前は 9＝?labfar=9）
 const LAB_FAR = (() => { const m = typeof location !== "undefined" ? /[?&]labfar=([\d.]+)/.exec(location.search) : null; const v = m ? +m[1] : NaN; return v > 2 ? v : 5; })();
+// 衝突判定の 1 フレームの持ち時間（ms）。?labslice=0＝分けない（前の挙動）
+const LAB_SLICE = (() => { const m = typeof location !== "undefined" ? /[?&]labslice=([\d.]+)/.exec(location.search) : null; return m ? +m[1] : 4; })();
 const LAB_CULL = !(typeof location !== "undefined" && /[?&]labcull=0(?:&|$)/.test(location.search));
 export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { pad = 5, fadeMs = 300, recollideMs = 150, shieldFor = null, elevBase = 0, glyphAtlas = true, lineFlatPx = [4.5, 5.5], sink: sink0 = null, metrics: metrics0 = null, sinkWrap = null }: LabelLayerOptions = {}): LabelLayer {
 	// pitch ゲート（renderer の elevScaleEff=elev.scale×pf と同式）。真俯瞰0→11.5°で全開。
@@ -504,6 +506,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 	let labels: Label2D[] = [];
 	const fades = new Map<string, number>();        // key → 不透明度（フェード）
 	let winners = new Map<string, Label2D>();         // key → L（現在の当選集合。間引きで更新）
+	let colStep: ((deadline: number) => boolean) | null = null, colT = 0;   // 途中の衝突判定（collideStart の step）・この回の計
 	let lastCollide = -1e9, dirty = true, lastShowFlat = true, lastZi = -1;   // showFlat=傾き閾値下（真俯瞰）だけ測量点等の flat ラベルを出す
 	let lastDraw = -1; const lastMvp = new Float64Array(16);   // フェードの時計・前の描画のカメラ（止まっているか）
 	let fontGen = 0;                // 書体の世代（clearFontCache で進む）＝ラベルごとの textLayout の覚え（__tl）の有効性
@@ -573,19 +576,28 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 	function setClock(c: ClockAnchor | null | undefined) { clock = c || null; }
 	function clear() {
 		sink.clear(canvas.width, canvas.height);
-		fades.clear(); winners.clear();
+		fades.clear(); winners.clear(); colStep = null; dirty = true;   // 途中の衝突判定も捨てる（次の描画で始め直す）
 	}
 
 	// 衝突判定（優先度順の貪欲）。当選集合 winners を更新。
 	let winBox = new Map<string, WinBox>();   // key → { sx, sy, tw, h, dx, dy, tl, an, txt, ib }（当選ラベルの画面上の箱＝placed() と draw の材料・公式例の門 段 0）。txt＝文字を置いた・ib＝置いた記号の箱 [dx, dy, w, h]（錨からの相対）
 	let dbg: LabelDebug = { zoom: null, outOfZoom: {}, total: 0 };   // 診断（placedDebug）＝直近の衝突判定の地図 z と、zoom 域で外した数（層の添字/利用者層 id ごと・minZ/maxZ の見本）
-	function collide(st: CameraState, dpr: number, Wc: number, Hc: number, eScale: number, showFlat: boolean, fogF: number, zoomV: number, bearing = 0) {
+	// 衝突判定を数フレームに分ける（2026-12-05・Kenji の M5 記録＝0.15 秒ごとの判定が 1 回 最大 84 ms の山）：始めた時のカメラ（st）で最後まで判定し、
+	// 1 フレームでは締め切り（deadline）まで進めて続きは次のフレームへ。終わったら当選を差し替える（それまでは前の当選を描く＝今までも判定は最大 0.15 秒古かった）。
+	// 戻り＝step(deadline)：終われば true
+	function collideStart(st: CameraState, dpr: number, Wc: number, Hc: number, eScale: number, showFlat: boolean, fogF: number, zoomV: number, bearing = 0): (deadline: number) => boolean {
 		const placed = boxGrid(), w = new Map<string, Label2D>(), wb = new Map<string, WinBox>(), lineGrp = new Map<string, number[][]>(), nameGrp = new Map<string, (number | string | null | undefined)[][]>();   // lineGrp＝線の注記の群（層＋文字）→ 置いた位置＝symbol-spacing（画面 px）を課す
 		dbg = { zoom: zoomV, outOfZoom: {}, total: combined.length, line: { n: 0, layout: 0, off: 0, overlap: 0, spacing: 0, ok: 0 }, pt: {} };   // line＝線の注記の落ちた理由・pt＝点の注記の層ごとの結果（診断）
 		const ptDbg = (L: Label2D, k: string, eg?: () => unknown) => { const key = L.k ?? ("li" + L.li), e = dbg.pt![key] ??= { n: 0, back: 0, noimg: 0, text: 0, icon: 0, off: 0, spacing: 0, ok: 0 }; e[k]++; if (k !== "n") e.n++; if (eg && !e[k + "Eg"]) (e as Record<string, unknown>)[k + "Eg"] = eg(); };   // eg＝見本を作る関数（最初の 1 件だけ作る＝落ちたラベルのたびに配列を組まない）
 		let cands = 0; const farCut = st.camDist * 2 + 0.97 * st.camDist * (LAB_FAR - 2);   // draw の distOp が 0.03 になる距離
 		const zi = Math.floor(zoomV), cullM = LAB_CULL ? Math.max(Wc, Hc) * 0.5 : Infinity;   // ?labcull=0＝前の挙動（比べる口）
-		for (const L0 of combined) {
+		const list = combined;   // 判定の途中で setLabels が来ても、この回は始めた時の列で終える（dirty が次の回を起こす）
+		let i0 = 0;
+		return (deadline: number): boolean => {
+		projGen++;   // 折れ線の投影の覚え（lp 2）はこの回のカメラの物＝描く側と混ぜない（前後で進める）
+		for (; i0 < list.length; i0++) {
+			if ((i0 & 31) === 31 && nowMs() > deadline) { projGen++; return false; }
+			const L0 = list[i0];
 			if (L0.flat && !showFlat) continue;
 			const kids = L0.lp === 2 ? kidsOf(L0, zi) : null;
 			for (let ki = 0, kn = kids ? kids.length : 1; ki < kn; ki++) {
@@ -678,6 +690,9 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		// フェードアウト中（当選から外れた）のラベルは最後の箱を持ち越す＝消えていく間も text-anchor／offset／variable-anchor／icon-text-fit の位置のまま（旧＝箱を失い中央・自然な記号の箱へ跳んでいた）
 		for (const k of fades.keys()) if (!wb.has(k)) { const o = winBox.get(k); if (o) wb.set(k, o); }
 		winners = w; winBox = wb; nCands = cands;
+		projGen++;
+		return true;
+		};
 	}
 	// 錨の候補＝[anchor, 画面 x の足し, y の足し]。text-offset は em（size 倍）。variable-anchor＝候補ごとに錨の反対側へ離す（radial-offset か offset の大きさ・MapLibre と同じ・symbols-2d と同式）
 	function anchorCands(L: Label2D, prevAn: string | null = null): [string, number, number][] {
@@ -804,7 +819,11 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		const zi = Math.floor(cam.zoom ?? 99); if (zi !== lastZi) { dirty = true; lastZi = zi; }   // 整数 z を跨いだら即再衝突判定＝丸ごとの線（lp 2）の錨を表示 z で置き直す
 		const fogF = Math.max(st.camDist * 5.0, 0.026 * pfFog);
 		projGen++;   // 折れ線の投影の覚え（lp 2）はこのフレームの間だけ
-		if (dirty || now - lastCollide > recollideMs) { collide(st, dpr, Wc, Hc, eScale, showFlat, fogF, cam.zoom ?? 99, cam.bearing || 0); lastCollide = now; dirty = false; collideMs = nowMs() - now; nCollides++; }
+		if (!colStep && (dirty || now - lastCollide > recollideMs)) { colStep = collideStart(st, dpr, Wc, Hc, eScale, showFlat, fogF, cam.zoom ?? 99, cam.bearing || 0); colT = 0; lastCollide = now; dirty = false; }
+		if (colStep) {   // 当選がまだ無い（起動・全部消えた）時は 1 フレームで終える＝最初の注記を待たせない
+			const tc = nowMs(), done = colStep(LAB_SLICE > 0 && winners.size ? tc + LAB_SLICE : Infinity); colT += nowMs() - tc;
+			if (done) { colStep = null; collideMs = colT; nCollides++; }
+		}
 
 		sink.begin(W, H, dpr);
 
@@ -827,7 +846,8 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		loopMs = nowMs() - tl0;
 		drawSky(st, cam, Wc, Hc, dpr);   // 星空の注記も end の前（GPU の受け口は end で列を送る）
 		const te0 = nowMs(); sink.end(); endMs = nowMs() - te0;
-		if (sink.pending?.()) animating = true;   // 字を焼く予算切れで描き残した注記＝次のフレームを頼む（フェードと同じ経路）
+		if (sink.pending?.()) animating = true;
+		if (colStep) animating = true;   // 衝突判定の途中＝次のフレームで続ける   // 字を焼く予算切れで描き残した注記＝次のフレームを頼む（フェードと同じ経路）
 		function drawOne(k: string) {
 			const L = winners.get(k) || labelByKey.get(k) || kidByKey.get(k);   // 子（lp 2 の錨）はフェードアウト中も鍵で引く
 			if (!L) { fades.delete(k); return; }
