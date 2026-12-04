@@ -33,10 +33,12 @@ export interface HpxGroundOptions {
 	/** 標高アトラスの地形を下げる量（m・既定 30）と、スカートを垂らす深さ（m・既定 80） */
 	under?: number; skirtM?: number;
 	/** selectHpxLOD へ渡す（ベクタの流れと同じ値にすると同じ番地が選ばれる） */
+	/** 欲しいタイルを全部始めたら、1 段引いた視点で選ばれる物も作っておく（既定 true）＝引いた時に既に在り、作り待ちの間に下げたアトラスの四角が出ない（2026-12-04 実機・z9 を跨いで引く途中の淡い四角） */
+	prefetchParents?: boolean;
 	select?: { tilePx?: number; grid?: number; maxTiles?: number; stickyRatio?: number };
 	onError?: (e: unknown, t: HpxTile) => void;
 }
-export interface HpxGroundStats { want: number; shown: number; ready: number; pending: number; built: number; tris: number; bytes: number; lastMs: number }
+export interface HpxGroundStats { /** 先に作る親の枚数 */ back: number; /** 欲しいのにまだ出来ていない枚数・そのうち何も出していない（下げたアトラスが見える）枚数 */ missing: number; gaps: number; want: number; shown: number; ready: number; pending: number; built: number; tris: number; bytes: number; lastMs: number }
 export interface HpxGround { /** lift＝地形のリフト球（selectHpxLOD の groundR・farR） */ update(cam: CameraPose, W: number, H: number, lift?: { groundR?: number; farR?: number }): void; clear(): void; stats(): HpxGroundStats }
 
 interface Item { key: string; order: number; npix: number; bytes: number; tris: number; used: number }
@@ -49,12 +51,13 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 	const cacheBytes = (o.cacheMB ?? 96) << 20;
 	const ready = new Map<string, Item>(), pending = new Map<string, HpxTile>(), started = new Set<string>(), failed = new Map<string, number>();
 	let index: { minOrder: number; maxOrder: number; width: number } | null = null, indexP: Promise<void> | null = null, dead = false;
-	let want: HpxTile[] = [], shown: Item[] = [], shownKey = "", camKey = "", sticky: Set<number> | null = null, tick = 0, running = 0, built = 0, lastMs = 0, bytes = 0, changed = true;
+	let want: HpxTile[] = [], back: HpxTile[] = [], shown: Item[] = [], shownKey = "", camKey = "", sticky: Set<number> | null = null, tick = 0, running = 0, built = 0, lastMs = 0, bytes = 0, changed = true;
 	const errorOf = (order: number): number => hpxGroundError(order, index?.width || 512, errorPx, minErrorM);
 	function pump(): void {
 		while (running < concurrency) {
 			let t: HpxTile | null = null;
 			for (const w of want) { const k = keyOf(w); if (pending.has(k) && !started.has(k)) { t = pending.get(k)!; break; } }   // 欲しい順（近い所から）
+			if (!t) for (const w of back) { const k = keyOf(w); if (pending.has(k) && !started.has(k)) { t = pending.get(k)!; break; } }   // 欲しい物を全部始めてから、親を
 			if (!t) return;
 			const k = keyOf(t), t0 = performance.now(), tile = t;
 			started.add(k); running++;
@@ -79,6 +82,12 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 		const keep = shown.filter(s => ready.has(s.key) && missing.some(m => overlaps(m, s)));
 		const next = keep.slice();
 		for (const w of want) { const it = ready.get(keyOf(w)); if (it && !keep.includes(it) && !keep.some(s => overlaps(s, it))) next.push(it); }
+		// 何も出せない所（引いて新しく見えた所）は、出来ている祖先で埋める＝下げたアトラスの四角を見せない
+		for (const w of missing) {
+			if (next.some(s => overlaps(s, w))) continue;
+			// 祖先と重なる物（その子孫）は外して祖先 1 枚に替える＝一時的に粗くなるが穴は開かない
+			for (let d = 1; d <= w.order; d++) { const it = ready.get(`${w.order - d}/${Math.floor(w.npix / 4 ** d)}`); if (it) { for (let i = next.length - 1; i >= 0; i--) if (overlaps(next[i], it)) next.splice(i, 1); next.push(it); break; } }
+		}
 		for (const it of next) it.used = ++tick;
 		const key = next.map(i => i.key).join(",");
 		shown = next;
@@ -87,7 +96,8 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 		if (key !== shownKey) { shownKey = key; renderer.set("groundShow", next.length ? { keys: next.map(i => i.key), under: Math.max(under, ...next.map(i => errorOf(i.order) + under)) } : null); requestDraw(); }
 		// 捨てる：出していない物を古い順に（枚数・バイト）
 		if (ready.size > cacheMax || bytes > cacheBytes) {
-			const idle = [...ready.values()].filter(i => !next.includes(i)).sort((a, b) => a.used - b.used);
+			const keepBack = new Set(back.map(keyOf));   // 先に作った親は、引いた時のために残す
+			const idle = [...ready.values()].filter(i => !next.includes(i) && !keepBack.has(i.key)).sort((a, b) => a.used - b.used);
 			for (const it of idle) { if (ready.size <= cacheMax && bytes <= cacheBytes) break; drop(it.key); }
 		}
 	}
@@ -103,15 +113,22 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 			want = selectHpxLOD(cam, W, H, { maxTiles: 96, ...o.select, minOrder: index.minOrder, maxOrder: Math.min(o.maxOrder ?? index.maxOrder, index.maxOrder) + extraOrders, sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 });
 			sticky = split;
 		}
-		const now = performance.now(), wantKeys = new Set(want.map(keyOf));
+		back = [];
+		if (o.prefetchParents !== false && want.length) {
+			// 1 段引いた視点で選ばれる物＝引いた時に欲しくなる物（広がる外側も含む）。親だけでは、引いて新しく見える所が作り待ちになった
+			const seen = new Set(want.map(keyOf));
+			const out = selectHpxLOD({ ...cam, zoom: cam.zoom - 1 }, W, H, { maxTiles: 96, ...o.select, minOrder: index.minOrder, maxOrder: Math.min(o.maxOrder ?? index.maxOrder, index.maxOrder) + extraOrders, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 });
+			for (const p of out) { const k = keyOf(p); if (!seen.has(k)) { seen.add(k); back.push(p); } }
+		}
+		const now = performance.now(), wantKeys = new Set([...want, ...back].map(keyOf));
 		for (const k of pending.keys()) if (!wantKeys.has(k) && !started.has(k)) pending.delete(k);   // まだ始めていない、要らなくなった物は並びから外す
-		for (const w of want) { const k = keyOf(w); if (!ready.has(k) && !pending.has(k) && !((failed.get(k) ?? 0) > now)) pending.set(k, { order: w.order, npix: w.npix }); }
+		for (const w of [...want, ...back]) { const k = keyOf(w); if (!ready.has(k) && !pending.has(k) && !((failed.get(k) ?? 0) > now)) pending.set(k, { order: w.order, npix: w.npix }); }
 		pump();
 		choose();
 	}
 	return {
 		update,
 		clear() { dead = true; for (const k of [...ready.keys()]) drop(k); pending.clear(); shown = []; renderer.set("groundShow", null); },
-		stats: () => ({ want: want.length, shown: shown.length, ready: ready.size, pending: pending.size, built, tris: shown.reduce((s, i) => s + i.tris, 0), bytes, lastMs }),
+		stats: () => ({ back: back.length, missing: want.filter(w => !ready.has(keyOf(w))).length, gaps: want.filter(w => !ready.has(keyOf(w)) && !shown.some(s => overlaps(s, w))).length, want: want.length, shown: shown.length, ready: ready.size, pending: pending.size, built, tris: shown.reduce((s, i) => s + i.tris, 0), bytes, lastMs }),
 	};
 }
