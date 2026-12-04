@@ -16,7 +16,7 @@ import { savedCells, cellsCenter, AREA_ORDER } from "./area-cells.ts";
 import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, equalTilesTerrain, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
 import { NAME_LANGS, NAME_LANG_LABEL, isNameLang } from "./style.ts";
 import type { NameLang } from "./style.ts";
-import { BUILDINGS_MINZOOM, BUILDINGS_RANGE, COLORS, MINOR_ORDER, MINOR_VIEW_ZOOM, SEA, SEA_HYPSO_COLOR, WORLD_REAL_ZOOM, WORLD_SHADE, HYPSO, HYPSO_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
+import { BUILDINGS_HEIGHT_ZOOM, BUILDINGS_MINZOOM, BUILDINGS_RANGE, COLORS, MINOR_ORDER, MINOR_VIEW_ZOOM, SEA, SEA_HYPSO_COLOR, WORLD_REAL_ZOOM, WORLD_SHADE, HYPSO, HYPSO_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href);
 const Q = new URLSearchParams(location.search);
@@ -112,6 +112,7 @@ if (card) {
 	})().catch(e => console.warn("[unmap-equaltiles] version check failed", e));
 	const dpr = +(Q.get("dpr") ?? "");
 	const bldQ = Q.get("bld"), bldZ = bldQ != null && bldQ !== "" && Number.isFinite(+bldQ) ? +bldQ : BUILDINGS_MINZOOM;
+	const bldHQ = (Q.get("bldh") ?? "").split(",").map(Number), bldH: [number, number] = bldHQ.length === 2 && bldHQ.every(Number.isFinite) ? [bldHQ[0], bldHQ[1]] : BUILDINGS_HEIGHT_ZOOM;   // ?bldh=<z0>,<z1>＝足形だけの上限と立ち切る zoom
 	const bldRQ = Q.get("bldr"), bldR = bldRQ != null && bldRQ !== "" && +bldRQ > 0 ? +bldRQ : BUILDINGS_RANGE;   // ?bldr=<倍>＝建物を出す範囲（99＝限らない）
 	const shade = +(Q.get("shade") ?? SHADE), hypsoQ = Q.get("hypso"), hypso = hypsoQ != null && hypsoQ !== "" && Number.isFinite(+hypsoQ) ? Math.min(1, +hypsoQ) : HYPSO;
 	try {
@@ -123,9 +124,9 @@ if (card) {
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
-			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl ? { extraUrl: plusUrl } : {}), style: equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsRange: bldR, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: TILES_ATTRIBUTION },
+			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl ? { extraUrl: plusUrl } : {}), style: equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: TILES_ATTRIBUTION },
 			terrain,
-			zoomMax: 18, chips: false, mesh: false,
+			zoomMax: 20, chips: false, mesh: false,   // 18 → 20（Kenji 2026-12-05）
 			// 注視点＝中心の地面の高さ（MapLibre の centerClampedToGround）。海面のままだと、z の距離が海面から測られ、標高の高い所（チベット・アンデス）の z18 では
 			// 目が地面の下へ入った（Kenji 2026-12-05「日本以外で z=18 近くになるとカメラが地面に潜る・特に標高の高い地域」）。?cground=0＝海面へ戻す
 			...(Q.get("cground") === "0" ? {} : { centerElevation: "ground" as const }),

@@ -1222,7 +1222,10 @@ struct BldOut {
 	//   ＝範囲の外はタイル単位で建物を外す（流れの far）ので、縁がタイルの菱形の形に出ていた（2026-12-02）→ 原点からの円で消す。距離は原点からの経緯度の差（数 km＝平面で足りる）
 	var bk = 1.0;
 	if (F.fineP.w > 0.0) { let bd = length(vec2f(a_pos.x * F.trig.z, a_pos.y)); bk = 1.0 - smoothstep(F.nearP.z, F.fineP.w, bd); }
-	let h = base + a_pos.z * bk;                              // 地形標高 + 建物高さ
+	// 高さの倍率（F.fineP.z＝view.bldHeight・建物の枠だけ・1＝本来の高さ）：0 へ近づくほど足形だけ（平ら）＝引いた視点で建物を足形で見せる（EqualTiles・Kenji 2026-12-05「15〜16 はフットプリントだけ」）。
+	//   平らな時は地面との z-fight を避けて 2 m 浮かせる（単位球の値）
+	let kz = F.fineP.z;
+	let h = base + a_pos.z * bk * kz + (1.0 - kz) * (2.0 / 6371000.0);   // 地形標高 + 建物高さ
 	let relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線
 	o.shade = a_shade;
 	o.front = select(dot(dir, F.eye) - 1.0, 1.0, dot(F.eye, F.eye) < 1.0);

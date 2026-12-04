@@ -148,6 +148,8 @@ export interface RenderView {
 	clear?: number[] | null; /** clear の α を合成に使う（利用者が clearColor に透明を明示した時だけ＝下の canvas が透ける・Cesium の facade の星空） */ clearAlpha?: boolean; land?: number[] | null; atmo?: number[] | null; bldColor?: number[] | null; sea?: number[] | null;
 	/** 建物を出す範囲の縁（WebGPU だけ）：主のシーンの原点から [r0, r1] 度で高さを 0 へ縮め、r1 の外は描かない（EqualTiles の流れの bldRange）。null＝切 */
 	bldFade?: number[] | null;
+	/** 建物の高さの倍率（WebGPU だけ・0＝足形だけ＝地面に平らに貼る・1＝本来の高さ・既定 1）。EqualTiles の buildingsHeightZoom（寄るほど立つ） */
+	bldHeight?: number;
 	fog?: boolean; worldHypso?: (Record<string, unknown> & { clim?: string }) | null; worldHypsoOpacity?: number; worldHypsoZ?: number;
 	underground?: { color: number[]; nf: number[] } | null;   // 地下から見た球の裏面（Cesium の globe.undergroundColor）
 	globeDepth?: boolean;   // 球の床が深度を書く（不透明な地面だけ・gl/renderer.ts と同じ）＝地中の模型が陸に隠れ、色の穴（Cesium の colorToAlpha）からは見える
@@ -3527,6 +3529,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		{   // 建物の枠：建物を出す範囲の縁（view.bldFade＝[r0, r1] 度・主のシーンの原点から）＝nearP.z・fineP.w（建物の VS だけが読む・0＝切）
 			const fb = packFrame(st, mainOrigin, fogNearOf(st.fogDist, fogK()), fogFarOf(st.fogDist, fogK()), fogColorOf(land), logCoef, dpr), bf = view.bldFade;
 			if (bf && bf[1] > 0) { fb[138] = bf[0]; fb[147] = bf[1]; }
+			fb[146] = Math.max(0, Math.min(1, view.bldHeight ?? 1));   // 建物の枠の fineP.z＝高さの倍率（建物の VS は elevL を引かない＝線の ?lineelev の欄を借りる）
 			device.queue.writeBuffer(frameBuf, SLOT.bld * FRAME_SLOT, fb);
 		}
 		if (userOn) device.queue.writeBuffer(frameBuf, SLOT.user * FRAME_SLOT, packFrame(st, scenes.user.origin || [0, 0], fogNearOf(st.fogDist, fogK()), fogFarCap, fogColorOf(land), logCoef, dpr));   // base/main と同じ fog
