@@ -8,7 +8,7 @@
 // 端末への保存（2026-12-04・unmap の M2〜M3 の EqualTiles 版）：Equal Earth の上で Norder 6 の HEALPix セルを選び（area-picker.ts）、束（OSM・緑と地名・標高）からセルの祖先と子孫だけを
 //   OPFS へ切り出す（save-worker.ts）。読む時は束の置き場の URL に端末の印（core hpx-local.ts の #hpxlocal=）を付ける＝面ごとに端末の物を先に読み、回線が無くても保存したセルは描ける。?online=0＝オンラインを読まない（端末の物だけ）。
 // 地名の検索（search.ts・places.ts＝保存の時に範囲の地名の索引を作る）・アプリのオフライン化（app-pack.ts・共有の Service Worker・manifest）・版の確かめ（versions.ts＝束の made が変われば「Update all」）＝unmap の M4〜M5。
-// ?tiles=<置き場の URL>・?demtiles=<標高の置き場の URL>・?gel=1｜<pmtiles の URL>＝データの置き場の差し替え（sources.ts）。?status=0＝札を出さない。?dpr=<数>＝描く解像度。?bld=<z>＝建物を出し始める z（既定 14.8）。?shade=0..1＝陰影。?hypso=0..1＝段彩（0 で出さない）。
+// ?tiles=<置き場の URL>・?demtiles=<標高の置き場の URL>・?gel=1｜<pmtiles の URL>＝データの置き場の差し替え（sources.ts）。?status=1＝保存の札を開いて始める（既定は閉じて左上の 📍）。?dpr=<数>＝描く解像度。?bld=<z>＝建物を出し始める z（既定 15）。?shade=0..1＝陰影。?hypso=0..1＝段彩（0 で出さない）。
 import { dismissBoot } from "@ortho-earth/globe/boot/screen.js";
 import { listLocal, localUrl, hasWorld, mountLocalPanel } from "./local-data.ts";
 import type { LocalState } from "./local-data.ts";
@@ -50,7 +50,7 @@ if (card) {
 	card.querySelector(".close")!.addEventListener("click", () => showCard(false));
 	dataBtn?.addEventListener("click", () => showCard(!!card.hidden));
 	if (dataBtn) dataBtn.hidden = false;
-	showCard(Q.get("status") !== "0");
+	showCard(Q.get("status") === "1");   // 閉じて始める＝左上の 📍 で開く（2026-12-05）。?status=1 で開いて始める
 	paint();
 	void probeTiles(SRC.tiles).then(r => {
 		rows.tiles = r.ok ? `EqualTiles: <b class="ok">OK</b> · ${r.faces} faces · Norder ${r.minOrder}–${r.maxOrder} · ${(r.bytes! / 1e9).toFixed(1)} GB · ${r.ms} ms` : `EqualTiles: <b class="ng">NG</b> · ${esc(r.reason || "")}`;
@@ -81,6 +81,7 @@ if (card) {
 	let justSaved: string | null = null;
 	try { justSaved = sessionStorage.getItem("unmap-eqt.saved"); sessionStorage.removeItem("unmap-eqt.saved"); } catch { /* 出ないだけ */ }
 	if (justSaved) showCard(true);
+	// 閉じて始めるので、続きの保存がある・束が新しくなった時は札を開いて知らせる
 	let openPicker: ((start: "here" | "view") => void) | null = null, showCells: ((cells: number[]) => void) | null = null;   // 地球儀ができてから結ぶ
 	const { pendingSave, discardSave, runSave } = await import("./save-run.ts");
 	const pending = await pendingSave().catch(() => null);
@@ -97,6 +98,7 @@ if (card) {
 		discard: () => { void discardSave(pending!).then(() => location.reload()); },
 	});
 	void mountPanel();
+	if (pending) showCard(true);
 	// 版の確かめ（unmap の M5）：保存した時の束の made とオンラインの made を比べ、違えば札に「Update all」（全部の範囲を同じ版に揃える＝セルの縁で道がずれない）
 	if (ONLINE && local.areas.length && !pending) void (async () => {
 		const { staleAreas, onlineIndexes, updateAll } = await import("./versions.ts");
@@ -108,7 +110,7 @@ if (card) {
 			void updateAll(stale, src, (p, i, n) => { if (m) m.textContent = `Area ${i + 1}/${n}: ` + (p.phase === "index" ? "indexing place names…" : `updating ${p.name} (${p.index + 1}/${p.count})… ${Math.round(p.total ? p.bytes / p.total * 100 : 0)}%`); })
 				.then(r => { if (r.ok) location.reload(); else if (m) m.textContent = `Update stopped: ${r.message}. It continues from the Data card.`; });
 		} };
-		void mountPanel();
+		void mountPanel(); showCard(true);
 	})().catch(e => console.warn("[unmap-equaltiles] version check failed", e));
 	const dpr = +(Q.get("dpr") ?? "");
 	const bldQ = Q.get("bld"), bldZ = bldQ != null && bldQ !== "" && Number.isFinite(+bldQ) ? +bldQ : BUILDINGS_MINZOOM;
@@ -156,9 +158,7 @@ if (card) {
 		// Data と地名の言語＝左上のガジェットの列（現在地・方位の下・同じ 34px 角）
 		const stack = (map.mapEl as HTMLElement).querySelector("#gadgets");
 		if (stack) for (const id of ["data-btn", "names-btn"]) { const b = document.getElementById(id); if (b) { b.classList.add("qm-panel-btn"); stack.append(b); } }
-		// 下の大きな「Save my area」＝まだ何も保存していない時だけ（最初の 1 歩・unmap と同じ）
-		const saveHereBtn = document.getElementById("save-here") as HTMLButtonElement | null;
-		if (saveHereBtn) { saveHereBtn.hidden = local.areas.length > 0 || !ONLINE; saveHereBtn.addEventListener("click", () => openPicker?.("here")); }
+		// 下の大きな「Save my area」はやめた（2026-12-05・地図の邪魔）＝保存は左上の 📍 の札の「Save area around me」から
 		// セルを選んで保存（Equal Earth の上で Norder 6 のセルを 1 つずつ）
 		openPicker = start => {
 			showCard(false);
