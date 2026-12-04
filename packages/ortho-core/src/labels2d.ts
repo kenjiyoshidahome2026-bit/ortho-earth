@@ -236,6 +236,7 @@ export function boxGrid(): BoxGrid {
 // 地形に乗せて投影＝傾き時に地物とラベルの位置が一致する（標高視差のズレを解消）。
 // glyphAtlas＝線に沿う注記の字を版（字を 1 回だけ焼いた画像）から貼る（既定）。false＝字ごとに strokeText／fillText（検定・切り分け）
 // lineFlatPx＝[消える, 全部出る]（CSS px）＝地面に寝た線の注記の字が、傾きで潰れた向きにこの高さ（書体の大きさ×潰れ）を下回ると薄くなり、消える（読めない字はノイズ）。null＝潰れても出す（MapLibre と同じ）
+const LAB_CULL = !(typeof location !== "undefined" && /[?&]labcull=0(?:&|$)/.test(location.search));
 export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { pad = 5, fadeMs = 300, recollideMs = 150, shieldFor = null, elevBase = 0, glyphAtlas = true, lineFlatPx = [4.5, 5.5], sink: sink0 = null, metrics: metrics0 = null, sinkWrap = null }: LabelLayerOptions = {}): LabelLayer {
 	// pitch ゲート（renderer の elevScaleEff=elev.scale×pf と同式）。真俯瞰0→11.5°で全開。
 	// 旧 cityFlat 項（z13.5→16でラベル標高を畳む）は撤去＝地形側の cityFlat 撤去（renderer 2026-07-26・
@@ -576,7 +577,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		const placed = boxGrid(), w = new Map<string, Label2D>(), wb = new Map<string, WinBox>(), lineGrp = new Map<string, number[][]>(), nameGrp = new Map<string, (number | string | null | undefined)[][]>();   // lineGrp＝線の注記の群（層＋文字）→ 置いた位置＝symbol-spacing（画面 px）を課す
 		dbg = { zoom: zoomV, outOfZoom: {}, total: combined.length, line: { n: 0, layout: 0, off: 0, overlap: 0, spacing: 0, ok: 0 }, pt: {} };   // line＝線の注記の落ちた理由・pt＝点の注記の層ごとの結果（診断）
 		const ptDbg = (L: Label2D, k: string, eg?: () => unknown) => { const key = L.k ?? ("li" + L.li), e = dbg.pt![key] ??= { n: 0, back: 0, noimg: 0, text: 0, icon: 0, off: 0, spacing: 0, ok: 0 }; e[k]++; if (k !== "n") e.n++; if (eg && !e[k + "Eg"]) (e as Record<string, unknown>)[k + "Eg"] = eg(); };   // eg＝見本を作る関数（最初の 1 件だけ作る＝落ちたラベルのたびに配列を組まない）
-		const zi = Math.floor(zoomV);
+		const zi = Math.floor(zoomV), cullM = LAB_CULL ? Math.max(Wc, Hc) * 0.5 : Infinity;   // ?labcull=0＝前の挙動（比べる口）
 		for (const L0 of combined) {
 			if (L0.flat && !showFlat) continue;
 			const kids = L0.lp === 2 ? kidsOf(L0, zi) : null;
@@ -589,6 +590,10 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 			if (front < 0) { if (!L.lp) ptDbg(L, "back", () => [String(L.text).slice(0, 20), +L.anchor[0].toFixed(2), +L.anchor[1].toFixed(2), +front.toFixed(3), +rad.toFixed(4)]); continue; }
 			if (L.hz && front / Math.sqrt(Math.max(1e-12, st.eye[0] * st.eye[0] + st.eye[1] * st.eye[1] + st.eye[2] * st.eye[2] - 2 * front - 1)) < L.hz) { ptDbg(L, "back"); continue; }   // 縁の近く（hz）：front＝dot(u,E)−1・|E−u|²＝|E|²−2·front−1 ⇒ 余弦＝front／|E−u|（symbols-2d と同じ式）
 			const tr = L.tt ? translateOf(L.tt, L.tta, bearing) : TR0, sx = dx / dpr + tr[0], sy = dy / dpr + tr[1];   // text-translate＝錨の画面位置に足す（線に沿う注記は読まない）
+			// 錨が画面から大きく外れた注記は組まずに捨てる（2026-12-05・Kenji「建物の表示が遅い」の実測＝M5 の東京 z18 傾けで衝突判定が 1 回 最大 37 ms）：
+			//   傾けると奥のタイルの注記が画面の外（地平線の向こう・上の端より先）に大量に残り、線に沿う注記は字ごとの投影（lineLayout）まで組んでから「全部の字が画面の外」で落ちていた。
+			//   余白＝画面の長い辺の半分（道の名前の長さより十分広い）＝見える物は変わらない
+			if (sx < -cullM || sx > Wc + cullM || sy < -cullM || sy > Hc + cullM) { if (L.lp) { const dl = dbg.line!; dl.n++; dl.off++; } else ptDbg(L, "off"); continue; }
 			if (L.lp) {   // 線に沿う注記（段 4）＝字ごとの箱（text-padding 込み）で裁く。全部の字が画面の外なら出さない
 				const dl = dbg.line!; dl.n++;
 				const lb = (dbg.lineBy ??= {})[L.k ?? ("li" + L.li)] ??= { n: 0, layout: 0, off: 0, overlap: 0, spacing: 0, ok: 0 }; lb.n++;   // 層ごと（診断）
