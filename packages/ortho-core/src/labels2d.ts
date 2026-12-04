@@ -245,9 +245,14 @@ const LAB_FAR = (() => { const m = typeof location !== "undefined" ? /[?&]labfar
 // 衝突判定の 1 フレームの持ち時間（ms）。?labslice=0＝分けない（前の挙動）
 const LAB_SLICE = (() => { const m = typeof location !== "undefined" ? /[?&]labslice=([\d.]+)/.exec(location.search) : null; return m ? +m[1] : 4; })();
 // 線に沿う注記（道路名・路線名・川の名前）の消え際＝点の注記より手前（2026-12-05 Kenji「遠くの方の路線名や道路名等 曲線に沿っている物はほとんど意味がない」）：
-// camDist×1.5 で薄くなり始め ×LAB_FAR_LINE で消える。?labfarline=N（既定 3・点と同じにするなら ?labfarline=5）
+// 深いチルトでは camDist×1.5 で薄くなり始め ×LAB_FAR_LINE で消える（lineFade）。?labfarline=N（既定 3・点と同じにするなら ?labfarline=5）
 const LAB_FAR_LINE = (() => { const m = typeof location !== "undefined" ? /[?&]labfarline=([\d.]+)/.exec(location.search) : null; const v = m ? +m[1] : NaN; return v > 1.6 ? v : 3; })();
 const LAB_NEAR_LINE = Math.min(1.5, LAB_FAR_LINE - 0.1);
+// 浅いチルトでは線の注記も点と同じ距離（Kenji「チルトが浅い時にはっきり見えればいい」）：pitch 30°→60° で点の距離 [2, LAB_FAR] から線の距離 [1.5, LAB_FAR_LINE] へ寄せる
+function lineFade(pitch: number): [number, number] {
+	const t = Math.max(0, Math.min(1, (pitch - Math.PI / 6) / (Math.PI / 6))), k = t * t * (3 - 2 * t);
+	return [2 + (LAB_NEAR_LINE - 2) * k, LAB_FAR + (LAB_FAR_LINE - LAB_FAR) * k];
+}
 const LAB_CULL = !(typeof location !== "undefined" && /[?&]labcull=0(?:&|$)/.test(location.search));
 export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { pad = 5, fadeMs = 300, recollideMs = 150, shieldFor = null, elevBase = 0, glyphAtlas = true, lineFlatPx = [4.5, 5.5], sink: sink0 = null, metrics: metrics0 = null, sinkWrap = null }: LabelLayerOptions = {}): LabelLayer {
 	// pitch ゲート（renderer の elevScaleEff=elev.scale×pf と同式）。真俯瞰0→11.5°で全開。
@@ -510,7 +515,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 	let labels: Label2D[] = [];
 	const fades = new Map<string, number>();        // key → 不透明度（フェード）
 	let winners = new Map<string, Label2D>();         // key → L（現在の当選集合。間引きで更新）
-	let colStep: ((deadline: number) => boolean) | null = null, colT = 0;   // 途中の衝突判定（collideStart の step）・この回の計
+	let colStep: ((deadline: number) => boolean) | null = null, colT = 0, curPitch = 0;   // curPitch＝線の注記の消え際（lineFade）を判定でも同じにする   // 途中の衝突判定（collideStart の step）・この回の計
 	let lastCollide = -1e9, dirty = true, lastShowFlat = true, lastZi = -1;   // showFlat=傾き閾値下（真俯瞰）だけ測量点等の flat ラベルを出す
 	let lastDraw = -1; const lastMvp = new Float64Array(16);   // フェードの時計・前の描画のカメラ（止まっているか）
 	let fontGen = 0;                // 書体の世代（clearFontCache で進む）＝ラベルごとの textLayout の覚え（__tl）の有効性
@@ -593,7 +598,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		const placed = boxGrid(), w = new Map<string, Label2D>(), wb = new Map<string, WinBox>(), lineGrp = new Map<string, number[][]>(), nameGrp = new Map<string, (number | string | null | undefined)[][]>();   // lineGrp＝線の注記の群（層＋文字）→ 置いた位置＝symbol-spacing（画面 px）を課す
 		dbg = { zoom: zoomV, outOfZoom: {}, total: combined.length, line: { n: 0, layout: 0, off: 0, overlap: 0, spacing: 0, ok: 0 }, pt: {} };   // line＝線の注記の落ちた理由・pt＝点の注記の層ごとの結果（診断）
 		const ptDbg = (L: Label2D, k: string, eg?: () => unknown) => { const key = L.k ?? ("li" + L.li), e = dbg.pt![key] ??= { n: 0, back: 0, noimg: 0, text: 0, icon: 0, off: 0, spacing: 0, ok: 0 }; e[k]++; if (k !== "n") e.n++; if (eg && !e[k + "Eg"]) (e as Record<string, unknown>)[k + "Eg"] = eg(); };   // eg＝見本を作る関数（最初の 1 件だけ作る＝落ちたラベルのたびに配列を組まない）
-		let cands = 0; const farCut = st.camDist * 2 + 0.97 * st.camDist * (LAB_FAR - 2), farCutL = st.camDist * LAB_NEAR_LINE + 0.97 * st.camDist * (LAB_FAR_LINE - LAB_NEAR_LINE);   // draw の distOp が 0.03 になる距離（点・線）
+		let cands = 0; const farCut = st.camDist * 2 + 0.97 * st.camDist * (LAB_FAR - 2), lf = lineFade(curPitch), farCutL = st.camDist * lf[0] + 0.97 * st.camDist * (lf[1] - lf[0]);   // draw の distOp が 0.03 になる距離（点・線）
 		const zi = Math.floor(zoomV), cullM = LAB_CULL ? Math.max(Wc, Hc) * 0.5 : Infinity;   // ?labcull=0＝前の挙動（比べる口）
 		const list = combined;   // 判定の途中で setLabels が来ても、この回は始めた時の列で終える（dirty が次の回を起こす）
 		let i0 = 0;
@@ -823,6 +828,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		const zi = Math.floor(cam.zoom ?? 99); if (zi !== lastZi) { dirty = true; lastZi = zi; }   // 整数 z を跨いだら即再衝突判定＝丸ごとの線（lp 2）の錨を表示 z で置き直す
 		const fogF = Math.max(st.camDist * 5.0, 0.026 * pfFog);
 		projGen++;   // 折れ線の投影の覚え（lp 2）はこのフレームの間だけ
+		curPitch = cam.pitch || 0;
 		if (!colStep && (dirty || now - lastCollide > recollideMs)) { colStep = collideStart(st, dpr, Wc, Hc, eScale, showFlat, fogF, cam.zoom ?? 99, cam.bearing || 0); colT = 0; lastCollide = now; dirty = false; }
 		if (colStep) {   // 当選がまだ無い（起動・全部消えた）時は 1 フレームで終える＝最初の注記を待たせない
 			const tc = nowMs(), done = colStep(LAB_SLICE > 0 && winners.size ? tc + LAB_SLICE : Infinity); colT += nowMs() - tc;
@@ -832,7 +838,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		sink.begin(W, H, dpr);
 
 		const fNear = st.camDist * 2, fFar = st.camDist * LAB_FAR, eye = st.eye;   // 距離フェード（フォグ連動）
-		const fNearL = st.camDist * LAB_NEAR_LINE, fFarL = st.camDist * LAB_FAR_LINE;   // 線に沿う注記は手前で消える
+		const lf = lineFade(cam.pitch || 0), fNearL = st.camDist * lf[0], fFarL = st.camDist * lf[1];   // 線に沿う注記は手前で消える
 		const distOp = (lon: number, lat: number, line = false) => { const d = distTo(lon, lat, eye), a = line ? fNearL : fNear, b = line ? fFarL : fFar; return 1 - Math.min(1, Math.max(0, (d - a) / (b - a))); };
 
 		let animating = false;
