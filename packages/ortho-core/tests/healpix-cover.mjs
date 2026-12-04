@@ -88,4 +88,14 @@ for (const [name, cam] of cams) {
 	const cam = { center: [139.7, 35.7], zoom: 12, pitch: 0, bearing: 0 };
 	ok(JSON.stringify(selectHpxLOD(cam, W, H, { maxOrder: 14 })) === JSON.stringify(selectHpxLOD(cam, W, H, { maxOrder: 14, groundR: 1 })), "リフト球が 1（真上・海面）なら今までと同じ");
 }
+{
+	// 低い目の地平線ぎわ（2026-12-05・大阪 z19.06 75°）：格子の空の行と地面の行の間に 0.7〜29 km の地面が入り、そこのタイルが選ばれず奥の陸が抜けた
+	let miss = 0, tot = 0;
+	for (const [z, p] of [[19.06, 75], [17.87, 75], [20, 80], [16, 82]]) {
+		const cam = { center: [135.47094, 34.68524], zoom: z, pitch: p * Math.PI / 180, bearing: -12 * Math.PI / 180 }, st = cameraState(cam, W, H);
+		const sel = selectHpxLOD(cam, W, H, { minOrder: 5, maxOrder: 13 });
+		for (let y = 0; y <= H * 0.4; y += 0.5) for (let x = 0; x <= W; x += 40) { const ll = unproject(st, x, y); if (!ll) continue; tot++; if (!sel.some(t => lonLatToNest(ll[0], ll[1], t.order) === t.npix)) miss++; }
+	}
+	ok(tot > 100 && miss === 0, `低い目で地平線の手前の地面に抜けが無い（${miss}/${tot} 点）`);
+}
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);
