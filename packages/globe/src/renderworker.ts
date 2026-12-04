@@ -306,6 +306,8 @@ let raster: Raster | null = null;   // 画像タイル層（ortho-core/raster）
 let perfOn = false, pfN = 0, pfMap = 0, pfGint = 0, pfLast = 0;
 // 注記の計器（テキスト GPU 化 T-P0）＝labels2d の draw 全体の ms（EMA）・直近の衝突判定の ms・描いた注記と字の数。?perf=1 の [perf] 行の lab=…・mem テレメトリの lab（t-perfbench が読む）
 let labEma = 0, labCollide = 0, labN = 0, labGlyphs = 0;
+// 注記の内訳（?hud=1 の記録の labx・2026-12-05）：HUD を送るまでの窓で足す＝衝突判定（回数・計・最大）・描く列・線の組み・受け口の end・フレーム数
+const labWin = { f: 0, colN: 0, col: 0, colMax: 0, loop: 0, line: 0, end: 0, cands: 0, seen: -1 };
 let stayProbe = 0;   // stay診断：frame1 後に present 前テクスチャを1回読み戻し＝rendering/present の切り分け
 // ⚠iOS WebKit の疑い（2026-08-02）：WebGPU を構成した OffscreenCanvas の worker では rAF が一度も発火しない
 // （WebGL2 なら発火＝日常動作。probe は初回描画が同期だったため見逃した）。rAF を一元武装（rafArmed）し、
@@ -876,7 +878,9 @@ function drawLabels(): boolean {
 	if (labelsWait) return false;   // 書体が開くまで注記は描かない（canvas は空のまま）
 	if (textSink) { const sp = textInPass && (cam.pitch || 0) < 0.02 ? renderer?.textSplit?.() ?? -1 : -1; textSink.mid = sp >= 0 ? (li => li < sp) : null; }
 	const animating = opts?.skipMain ? (labelLayer.clear(), false) : labelLayer.draw(cam);
-	if (!opts?.skipMain) { const ls = labelLayer.stats(); labEma = labEma ? labEma * 0.9 + ls.drawMs * 0.1 : ls.drawMs; labCollide = ls.collideMs; labN = ls.labels; labGlyphs = ls.glyphs; }
+	if (!opts?.skipMain) { const ls = labelLayer.stats(); labEma = labEma ? labEma * 0.9 + ls.drawMs * 0.1 : ls.drawMs; labCollide = ls.collideMs; labN = ls.labels; labGlyphs = ls.glyphs;
+		const lw = labWin; lw.f++; lw.loop += ls.loopMs; lw.line += ls.lineMs; lw.end += ls.endMs; lw.cands = ls.cands;
+		if (ls.collides !== lw.seen) { if (lw.seen >= 0) { lw.colN++; lw.col += ls.collideMs; lw.colMax = Math.max(lw.colMax, ls.collideMs); } lw.seen = ls.collides; } }
 	return animating;
 }
 // shot 用：WebGL は preserveDrawingBuffer 無し＝別タスクでは読めない。同一タスクで「描画直後に createImageBitmap」
@@ -1504,8 +1508,8 @@ function frame() {
 		postMessage({ type: "mem", terrain: terrain?.bytes?.() || 0, heap: (performance as PerfMem).memory?.usedJSHeapSize || 0, gpu: renderer?.memEstimate?.() || null, raster: raster?.bytes?.() || 0,
 			fps, frames: hudTotal, at: nowT, frameMs: emaMs, res: RES_STEPS[resIdx], shed: SHED_STEPS[shedIdx], lite: liteMove && shedIdx > 0, backend: backendName, gpuName: hudGpuName,
 			gpuMap: gpuEmaRaw, gpuGint: gintEmaRaw, gintL: gintLayerLine(), ...(drawL ? { drawL } : {}), aa: lastAA, hitch: (self as RwSelf).__perfHitch || null, terr: renderer?.terrStats ? renderer.terrStats() : null, meshDraw: renderer?.meshStats ? renderer.meshStats() : null,
-			gpuShadow: shadowEmaRaw, shadow: renderer?.shadowStats ? renderer.shadowStats() : null, lab: { ms: labEma, collideMs: labCollide, labels: labN, glyphs: labGlyphs, ...(textSink ? textSink.bakeStats() : {}) }, cpu: { ...cpuEma, max: cpuMax }, meshRx: { ...meshRx, inbox: meshInbox.length }, slow: slowFrames, pipes: pipesLate });
-		cpuMax = 0;   // 影の深度パス（#112 段 0）＝GPU 時間 EMA と窓・落とした物・描いた/省いた回数（消している間は null）   // perf plan Phase 0：GPU 実時間の EMA（現解像度）・直近の AA 段・引っ掛かり累計・地形チャンクの刈り（P4）＝ベンチ台（t-perfbench）が読む
+			gpuShadow: shadowEmaRaw, shadow: renderer?.shadowStats ? renderer.shadowStats() : null, lab: { ms: labEma, collideMs: labCollide, labels: labN, glyphs: labGlyphs, win: { f: labWin.f, colN: labWin.colN, col: labWin.col, colMax: labWin.colMax, loop: labWin.loop, line: labWin.line, end: labWin.end, cands: labWin.cands }, ...(textSink ? textSink.bakeStats() : {}) }, cpu: { ...cpuEma, max: cpuMax }, meshRx: { ...meshRx, inbox: meshInbox.length }, slow: slowFrames, pipes: pipesLate });
+		cpuMax = 0; labWin.f = labWin.colN = labWin.col = labWin.colMax = labWin.loop = labWin.line = labWin.end = 0;   // 影の深度パス（#112 段 0）＝GPU 時間 EMA と窓・落とした物・描いた/省いた回数（消している間は null）   // perf plan Phase 0：GPU 実時間の EMA（現解像度）・直近の AA 段・引っ掛かり累計・地形チャンクの刈り（P4）＝ベンチ台（t-perfbench）が読む
 	}
 	// 描くもの（dirty・未消化の転送・予約）がある時だけ次の rAF を張る。無ければ寝る＝受信の kick() か静止タイマ（armSettle）か
 	// ポンプ（33ms 毎に 100ms 無音を検知＝iOS の rAF 不発の救済）が起こす。cam未着の間は rAF を寝かせる（dirtyはcam不在だと消費されず立ちっぱなし＝条件に使えない）。ポンプ10Hzが駆動し、message配給の窓を開ける（iOS飢餓仮説の治癒）

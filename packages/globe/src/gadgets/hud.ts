@@ -16,7 +16,7 @@ export interface HudSnapshot {
 	/** render worker の JS 時間（描いたフレームの部位別 EMA・ms）と窓内の最長 */
 	cpu?: { up: number; terr: number; map: number; gint: number; lab: number; ov: number; total: number; max: number } | null;
 	/** 注記（labels2d）の直近の描画：draw 全体の EMA・衝突判定・描いた注記と字の数 */
-	lab?: { ms: number; collideMs: number; labels: number; glyphs: number; baked?: number; restored?: number } | null;   // baked／restored＝この起動で焼いた字・保存（?glyphdb=1）から写した字
+	lab?: { ms: number; collideMs: number; labels: number; glyphs: number; win?: { f: number; colN: number; col: number; colMax: number; loop: number; line: number; end: number; cands: number }; baked?: number; restored?: number } | null;   // baked／restored＝この起動で焼いた字・保存（?glyphdb=1）から写した字
 	/** 起動の時間割（頁の起点からの ms・1 行）＝globe.ts の bootReport */
 	boot?: string | null;
 	/** main スレッドの rAF 間隔（EMA と窓内の最長・ms） */
@@ -196,11 +196,17 @@ export function hud(this: GlobeMap, opts: { snapshot?: () => HudSnapshot | null;
 	// 記録（2026-11-04）：実機のスクショは撮りにくい＝直近 30 秒の数字を 1 秒ごとに溜め、ボタンで文字としてクリップボードへ（チャットに貼る用）
 	const LOG_S = 30, log: string[] = [];
 	let lastRec = 0, lastSnap: HudSnapshot | null = null;
+	// 注記の内訳（2026-12-05）：1 フレームあたりの平均 ms＝衝突判定（回数 × 平均・最大）・描く列（その内の線の組み直し）・受け口の end・判定で見た注記の数
+	const labx = (w: NonNullable<HudSnapshot["lab"]>["win"]): string => {
+		if (!w || !w.f) return "";
+		const f = w.f, x = (v: number) => (v / f).toFixed(1);
+		return ` labx col ${w.colN}x${(w.colN ? w.col / w.colN : 0).toFixed(1)} max ${w.colMax.toFixed(1)} (${x(w.col)}/f) loop ${x(w.loop)} line ${x(w.line)} end ${x(w.end)} cand ${w.cands}`;
+	};
 	function record(s: HudSnapshot): void {
 		lastSnap = s;
 		const now = performance.now(); if (now - lastRec < 950) return; lastRec = now;
 		const c = s.cpu, m = s.main;
-		log.push(`${new Date().toISOString().slice(11, 19)} fps ${s.fps ?? "-"} frame ${(s.frameMs || 0).toFixed(0)} res ${(s.res ?? 1).toFixed(2)} shed ${s.shed ?? 0}m${s.lite ? " lite" : ""}${s.meshDraw?.fs ? " fs" : ""} mesh ${s.meshDraw ? `${s.meshDraw.drawn}/${s.meshDraw.of} (cull ${s.meshDraw.cull} lod0 ${s.meshDraw.lod0}) ${(s.meshDraw.tris / 1e6).toFixed(2)}Mtri${s.meshDraw.pre ? ` pre ${s.meshDraw.pre}` : ""}${s.meshDraw.sil ? ` sil ${s.meshDraw.sil}` : ""}` : "-"} wcpu ${c ? c.total.toFixed(1) : "-"} (up ${c ? c.up.toFixed(1) : "-"} terr ${c ? c.terr.toFixed(1) : "-"} map ${c ? c.map.toFixed(1) : "-"} gint ${c ? c.gint.toFixed(1) : "-"} lab ${c ? c.lab.toFixed(1) : "-"} ov ${c ? c.ov.toFixed(1) : "-"}) main ${m ? m.ms.toFixed(0) + "/" + m.max.toFixed(0) : "-"} tiles ${mb(s.tiles.bytes)}/${mb(s.tiles.budget)} city ${s.mesh ? mb(s.mesh.bytes) + "/" + s.mesh.regions + "z" : "-"} gpu ${s.gpuBytes ? mb(s.gpuBytes) : "-"} total ${mb(s.total)}`);
+		log.push(`${new Date().toISOString().slice(11, 19)} fps ${s.fps ?? "-"} frame ${(s.frameMs || 0).toFixed(0)} res ${(s.res ?? 1).toFixed(2)} shed ${s.shed ?? 0}m${s.lite ? " lite" : ""}${s.meshDraw?.fs ? " fs" : ""} mesh ${s.meshDraw ? `${s.meshDraw.drawn}/${s.meshDraw.of} (cull ${s.meshDraw.cull} lod0 ${s.meshDraw.lod0}) ${(s.meshDraw.tris / 1e6).toFixed(2)}Mtri${s.meshDraw.pre ? ` pre ${s.meshDraw.pre}` : ""}${s.meshDraw.sil ? ` sil ${s.meshDraw.sil}` : ""}` : "-"} wcpu ${c ? c.total.toFixed(1) : "-"} (up ${c ? c.up.toFixed(1) : "-"} terr ${c ? c.terr.toFixed(1) : "-"} map ${c ? c.map.toFixed(1) : "-"} gint ${c ? c.gint.toFixed(1) : "-"} lab ${c ? c.lab.toFixed(1) : "-"} ov ${c ? c.ov.toFixed(1) : "-"})${labx(s.lab?.win)} main ${m ? m.ms.toFixed(0) + "/" + m.max.toFixed(0) : "-"} tiles ${mb(s.tiles.bytes)}/${mb(s.tiles.budget)} city ${s.mesh ? mb(s.mesh.bytes) + "/" + s.mesh.regions + "z" : "-"} gpu ${s.gpuBytes ? mb(s.gpuBytes) : "-"} total ${mb(s.total)}`);
 		if (log.length > LOG_S) log.shift();
 	}
 	function logText(): string {
