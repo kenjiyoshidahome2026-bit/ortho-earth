@@ -32,54 +32,64 @@
   {
    "id": "r1",
    "t0": 16,
-   "t1": 50,
+   "t1": 64,
    "clip": "r1-equal.mp4",
    "tag": [
     "1",
-    "Globe ⇄ Equal Earth"
+    "Globe ⇄ Equal Earth, with statistics"
    ],
    "segs": [
     [
-     9.5,
-     13,
+     1,
+     9,
+     2.67
+    ],
+    [
+     9,
+     17,
      1
     ],
     [
-     13,
-     19,
-     2
-    ],
-    [
-     19,
-     33,
+     17,
+     21.5,
      1
     ],
     [
-     33,
-     43,
-     4
+     21.5,
+     31,
+     1.3
     ],
     [
-     43,
-     48,
+     31,
+     34.5,
+     1.5
+    ],
+    [
+     34.5,
+     44,
      1
     ],
     [
-     48,
-     56,
-     4
+     44,
+     53,
+     1.3
     ],
     [
-     56,
-     60,
+     53,
+     59,
+     3
+    ],
+    [
+     59,
+     63.5,
      1
     ]
    ]
   },
   {
    "id": "r2",
-   "t0": 50,
-   "t1": 85,
+   "t0": 64,
+   "t1": 94,
    "clip": "r2-poles.mp4",
    "tag": [
     "2",
@@ -88,25 +98,40 @@
    "segs": [
     [
      1,
-     17,
+     6,
+     1.5
+    ],
+    [
+     6,
+     10.5,
      1
     ],
     [
-     17,
-     24,
-     1.75
+     10.5,
+     18.5,
+     1.3
     ],
     [
-     24,
-     39,
+     18.5,
+     23,
+     1
+    ],
+    [
+     23,
+     34,
+     1.3
+    ],
+    [
+     34,
+     37.2,
      1
     ]
    ]
   },
   {
    "id": "r3",
-   "t0": 85,
-   "t1": 130,
+   "t0": 94,
+   "t1": 136,
    "clip": "r3-save.mp4",
    "tag": [
     "3",
@@ -114,40 +139,50 @@
    ],
    "segs": [
     [
-     9,
-     15,
-     1
-    ],
-    [
-     15,
-     29,
-     1.4
-    ],
-    [
-     29,
-     183,
-     20
-    ],
-    [
-     185,
-     192,
+     1,
+     6,
      1.5
     ],
     [
-     193,
-     203,
+     9.5,
+     27,
+     1.6
+    ],
+    [
+     27,
+     37,
+     1.4
+    ],
+    [
+     38,
+     46,
      2
     ],
     [
-     210,
-     224.5,
+     47,
+     55,
+     1.5
+    ],
+    [
+     55,
+     61,
+     2
+    ],
+    [
+     64,
+     70,
      1.2
+    ],
+    [
+     70,
+     75.2,
+     1.5
     ]
    ]
   },
   {
    "id": "r4",
-   "t0": 130,
+   "t0": 136,
    "t1": 172,
    "clip": "r4-solar.mp4",
    "tag": [
@@ -156,12 +191,27 @@
    ],
    "segs": [
     [
-     2,
-     44.5,
+     0,
+     3,
+     1
+    ],
+    [
+     3,
+     18.5,
+     1.2
+    ],
+    [
+     18.5,
+     38.5,
+     1.25
+    ],
+    [
+     38.5,
+     42.6,
      1
     ]
    ],
-   "pre": "drawbox=x=1668:y=50:w=250:h=34:color=0x060912:t=fill:enable='gte(t,14.5)'"
+   "pre": "drawbox=x=1668:y=50:w=250:h=34:color=0x060912:t=fill:enable='gte(t,16)'"
   },
   {
    "id": "end",
@@ -177,82 +227,87 @@
    "Four views of one Earth. The white lines are the same 12 equal-area HEALPix faces."
   ],
   [
-   16.3,
-   22.3,
+   19.5,
+   26.5,
    "Need a flat map? The globe unfolds into Equal Earth, fair to area."
   ],
   [
-   22.8,
-   34.0,
+   27.0,
+   38.5,
    "Slide it, zoom in. Still Equal Earth, still flat, never tilted."
   ],
   [
-   34.5,
-   40.0,
+   39.0,
+   51.5,
+   "Statistics on a fair map: the Human Development Index (UNDP)…"
+  ],
+  [
+   52.0,
+   58.8,
+   "…or population (UN Population Division). Every country at its true size."
+  ],
+  [
+   59.3,
+   63.8,
    "Close it, and it folds back to the same view on the globe."
   ],
   [
-   40.5,
-   49.5,
-   "Equal Earth, centered anywhere. Here, the Pacific."
-  ],
-  [
-   50.5,
-   58.0,
+   64.5,
+   71.8,
    "Web Mercator stops at 85° latitude. The poles are simply not on the map."
   ],
   [
-   58.5,
-   71.5,
+   72.3,
+   82.5,
    "Here they are: the Arctic, and Longyearbyen, Svalbard, at 78° north."
   ],
   [
-   72.0,
-   84.5,
+   83.0,
+   93.5,
    "And Antarctica: McMurdo Station, at 78° south. Same tiles, same detail."
   ],
   [
-   85.5,
-   91.0,
-   "For field sites with no network: save an area ahead of time."
+   94.5,
+   105.0,
+   "For field sites with no network: choose equal-area cells, about 100 km across."
   ],
   [
-   91.5,
-   100.5,
-   "Choose equal-area cells, about 100 km across. The size is known before you save."
+   105.4,
+   108.2,
+   "The size is known before you save."
   ],
   [
-   101.0,
-   108.5,
+   108.6,
+   115.0,
    "Saving just cuts each cell out of twelve world files. (fast-forward)"
   ],
   [
-   109.0,
-   118.0,
+   115.5,
+   127.0,
    "Offline: the saved cells still draw…"
   ],
   [
-   118.5,
-   129.5,
+   127.5,
+   135.5,
    "…and place search still works."
   ],
   [
-   130.5,
-   137.0,
+   136.5,
+   143.0,
    "One model, from a street: UN Headquarters, New York…"
   ],
   [
-   137.5,
-   147.0,
+   143.5,
+   152.0,
    "…to the whole planet…"
   ],
   [
-   147.5,
-   157.5,
+   152.5,
+   159.0,
    "…past the orbit of the Moon…"
   ],
   [
-   158.0,
+   159.5,
    171.5,
    "…to the Solar System. Same camera, no mode switch."
   ]

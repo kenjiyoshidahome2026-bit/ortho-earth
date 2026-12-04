@@ -28,3 +28,7 @@ Recorded live in `www.ortho-earth.com/unmap-equaltiles/` (experimental EqualTile
 ## As cut (2026-12-04)
 
 Raw clips on branch `claude/demo-v2-clips` (talks/un-2026-12-demo-video-v2/clips/). Cut points per scene are `segs` in `timeline.json` ([clip start, clip end, speed]). Assembled with `compose.py` (overlays from `overlays.cjs`) on branch `claude/project-thread-uduofv`. The fast clock in the zoomed-out part of r4 is masked.
+
+## Re-recorded 2026-12-04 (MacBook Pro)
+
+Shots re-taken on the MacBook Pro with a fixed-step virtual clock (1/30 s per frame), after the blank-tile fix (PR #1327) went live. Scene 1 now adds statistics on Equal Earth: Human Development Index (UNDP) with country tooltips (Niger, Norway, India), then Population (UN Population Division); the Pacific-centred part was dropped to keep 3:00. Watermark "ortho-earth.com" top left throughout; "Kenji Yoshida" on the title and end cards. Times: title 0–6, four views 6–16, ① 16–64, ② 64–94, ③ 94–136, ④ 136–172, end 172–180.

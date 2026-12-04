@@ -3,65 +3,69 @@
 Four views of one Earth. The white lines are the same 12 equal-area HEALPix faces.
 
 2
-00:00:16,300 --> 00:00:22,300
+00:00:19,500 --> 00:00:26,500
 Need a flat map? The globe unfolds into Equal Earth, fair to area.
 
 3
-00:00:22,800 --> 00:00:34,000
+00:00:27,000 --> 00:00:38,500
 Slide it, zoom in. Still Equal Earth, still flat, never tilted.
 
 4
-00:00:34,500 --> 00:00:40,000
-Close it, and it folds back to the same view on the globe.
+00:00:39,000 --> 00:00:51,500
+Statistics on a fair map: the Human Development Index (UNDP)…
 
 5
-00:00:40,500 --> 00:00:49,500
-Equal Earth, centered anywhere. Here, the Pacific.
+00:00:52,000 --> 00:00:58,800
+…or population (UN Population Division). Every country at its true size.
 
 6
-00:00:50,500 --> 00:00:58,000
-Web Mercator stops at 85° latitude. The poles are simply not on the map.
+00:00:59,300 --> 00:01:03,800
+Close it, and it folds back to the same view on the globe.
 
 7
-00:00:58,500 --> 00:01:11,500
-Here they are: the Arctic, and Longyearbyen, Svalbard, at 78° north.
+00:01:04,500 --> 00:01:11,800
+Web Mercator stops at 85° latitude. The poles are simply not on the map.
 
 8
-00:01:12,000 --> 00:01:24,500
-And Antarctica: McMurdo Station, at 78° south. Same tiles, same detail.
+00:01:12,300 --> 00:01:22,500
+Here they are: the Arctic, and Longyearbyen, Svalbard, at 78° north.
 
 9
-00:01:25,500 --> 00:01:31,000
-For field sites with no network: save an area ahead of time.
+00:01:23,000 --> 00:01:33,500
+And Antarctica: McMurdo Station, at 78° south. Same tiles, same detail.
 
 10
-00:01:31,500 --> 00:01:40,500
-Choose equal-area cells, about 100 km across. The size is known before you save.
+00:01:34,500 --> 00:01:45,000
+For field sites with no network: choose equal-area cells, about 100 km across.
 
 11
-00:01:41,000 --> 00:01:48,500
-Saving just cuts each cell out of twelve world files. (fast-forward)
+00:01:45,400 --> 00:01:48,200
+The size is known before you save.
 
 12
-00:01:49,000 --> 00:01:58,000
-Offline: the saved cells still draw…
+00:01:48,600 --> 00:01:55,000
+Saving just cuts each cell out of twelve world files. (fast-forward)
 
 13
-00:01:58,500 --> 00:02:09,500
-…and place search still works.
+00:01:55,500 --> 00:02:07,000
+Offline: the saved cells still draw…
 
 14
-00:02:10,500 --> 00:02:17,000
-One model, from a street: UN Headquarters, New York…
+00:02:07,500 --> 00:02:15,500
+…and place search still works.
 
 15
-00:02:17,500 --> 00:02:27,000
-…to the whole planet…
+00:02:16,500 --> 00:02:23,000
+One model, from a street: UN Headquarters, New York…
 
 16
-00:02:27,500 --> 00:02:37,500
-…past the orbit of the Moon…
+00:02:23,500 --> 00:02:32,000
+…to the whole planet…
 
 17
-00:02:38,000 --> 00:02:51,500
+00:02:32,500 --> 00:02:39,000
+…past the orbit of the Moon…
+
+18
+00:02:39,500 --> 00:02:51,500
 …to the Solar System. Same camera, no mode switch.
