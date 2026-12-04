@@ -82,7 +82,9 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 		for (const it of next) it.used = ++tick;
 		const key = next.map(i => i.key).join(",");
 		shown = next;
-		if (key !== shownKey) { shownKey = key; renderer.set("groundShow", next.length ? { keys: next.map(i => i.key), under } : null); requestDraw(); }
+		// 下げたアトラスの地形は、出しているタイルの許す誤差より深く下げる：地面の三角形は許す誤差（Norder 6 で約 330 m）まで実際の地面より沈みうる＝
+		// 30 m しか下げないと、平らで粗い板（極の氷）の沈んだ所からアトラスの地形が顔を出し、傾けた南極の手前や地平線に楔が出た（2026-12-04 実機）
+		if (key !== shownKey) { shownKey = key; renderer.set("groundShow", next.length ? { keys: next.map(i => i.key), under: Math.max(under, ...next.map(i => errorOf(i.order) + under)) } : null); requestDraw(); }
 		// 捨てる：出していない物を古い順に（枚数・バイト）
 		if (ready.size > cacheMax || bytes > cacheBytes) {
 			const idle = [...ready.values()].filter(i => !next.includes(i)).sort((a, b) => a.used - b.used);

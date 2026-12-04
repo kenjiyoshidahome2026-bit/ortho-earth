@@ -24,7 +24,7 @@ const overlap = keys => { const ts = keys.map(k => k.split("/").map(Number)); fo
 	ok(m.calls.length === 2, "同時に作るのは 2 枚まで");
 	m.open(); m.gate.open = true; await settle(m, cam(11));
 	const s = m.g.stats();
-	ok(m.show && m.show.keys.length === s.want && s.pending === 0 && !overlap(m.show.keys) && m.show.under === 30, `出来たら全部出す（${m.show?.keys.length} 枚・重なりなし・下げる量 30 m）`);
+	ok(m.show && m.show.keys.length === s.want && s.pending === 0 && !overlap(m.show.keys) && Math.abs(m.show.under - (30 + Math.max(...m.show.keys.map(k => SIDE(+k.split("/")[0]) / 512 * 1.5)))) < 1e-6, `出来たら全部出す（${m.show?.keys.length} 枚・重なりなし・下げる量 ${m.show.under.toFixed(0)} m＝30 m＋許す誤差）`);
 	ok(m.show.keys.every(k => m.tiles.has(k)), "出す物は描き手に渡してある");
 	const e = m.calls.find(c => c.order === 9);
 	ok(!e || Math.abs(e.err - SIDE(9) / 512 * 0.5) < 1e-6, "誤差＝その段の 1 画素の半分");
