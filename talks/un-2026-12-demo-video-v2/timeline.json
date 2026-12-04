@@ -4,8 +4,8 @@
   {
    "id": "title",
    "eyebrow": "Live demo",
-   "title": "ortho-earth · EqualTiles",
-   "sub": "One round Earth, stored in equal-area tiles. Experimental.",
+   "title": "ortho-earth",
+   "sub": "Recorded live in a web browser.",
    "by": "Kenji Yoshida"
   },
   {
@@ -20,12 +20,18 @@
   {
    "id": "title",
    "t0": 0,
-   "t1": 6,
+   "t1": 5,
    "card": "title"
   },
   {
+   "id": "eqt",
+   "t0": 5,
+   "t1": 9.5,
+   "reveal": "eqt"
+  },
+  {
    "id": "views",
-   "t0": 6,
+   "t0": 9.5,
    "t1": 16,
    "image": "fourviews.png"
   },
@@ -222,8 +228,8 @@
  ],
  "captions": [
   [
-   6.5,
-   15.5,
+   10.0,
+   15.6,
    "Four views of one Earth. The white lines are the same 12 equal-area HEALPix faces."
   ],
   [
@@ -279,7 +285,7 @@
   [
    108.6,
    115.0,
-   "Saving just cuts each cell out of twelve world files. (fast-forward)"
+   "Saving just cuts each cell out of the 12 EqualTiles files. (fast-forward)"
   ],
   [
    115.5,
@@ -311,5 +317,13 @@
    171.5,
    "…to the Solar System. Same camera, no mode switch."
   ]
- ]
+ ],
+ "reveal": {
+  "id": "eqt",
+  "eyebrow": "Introducing",
+  "title": "EqualTiles",
+  "sub": "Equal-area cells. The whole planet, one file per face.",
+  "note": "Prototype · OpenStreetMap + terrain",
+  "formula": "HEALPix + 12 PMTiles"
+ }
 }

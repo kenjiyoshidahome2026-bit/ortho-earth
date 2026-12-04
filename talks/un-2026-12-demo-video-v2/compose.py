@@ -12,6 +12,11 @@ for s in T["scenes"]:
     d = s["t1"] - s["t0"]; o = f"{D}/out/seg/{s['id']}.mp4"
     if "image" in s:
         run(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-t", str(d), "-i", f"{D}/{s['image']}", "-vf", f"scale=-2:790:flags=lanczos,pad=1920:1080:(ow-iw)/2:24:color=0x111111,fade=in:st=0:d=0.5,fade=out:st={d-0.5}:d=0.5,fps={FPS},format=yuv420p", "-c:v", "libx264", "-crf", "18", o])
+    elif "reveal" in s:   # plain globe, then the HEALPix faces and the name cross-fade in
+        a, b = f"{D}/out/png/{s['reveal']}-a.png", f"{D}/out/png/{s['reveal']}-b.png"
+        run(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-t", str(d), "-i", a, "-loop", "1", "-t", str(d), "-i", b, "-filter_complex",
+             f"[0:v]fps={FPS},format=yuv420p[a];[1:v]fps={FPS},format=yuv420p[b];[a][b]xfade=transition=fade:duration=1.4:offset=0.9,trim=duration={d},fade=in:st=0:d=0.5,fade=out:st={d-0.5}:d=0.5[v]",
+             "-map", "[v]", "-c:v", "libx264", "-crf", "18", o])
     elif "card" in s:
         vf = f"fade=in:st=0:d=0.5,fade=out:st={d-0.5}:d=0.5" if s["t0"] > 0 else f"fade=out:st={d-0.5}:d=0.5"
         run(["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-t", str(d), "-i", f"{D}/out/png/{s['card']}.png", "-vf", vf + f",fps={FPS},format=yuv420p", "-c:v", "libx264", "-crf", "18", o])
