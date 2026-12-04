@@ -2783,9 +2783,9 @@ function render() {
 	dbgHost.__tileStats = () => { const s = tiles.stats(); console.log(`[tiles] resident ${s.tiles} tiles / ${(s.bytes/1048576).toFixed(1)}MB (budget ${(s.budgetBytes/1048576).toFixed(0)}MB, deviceMemory≈${s.deviceMemoryGB}GB, cacheEntries ${s.cacheEntries})`); return s; };   // コンソールから常駐メモリ確認
 	dbgHost.__tileCache = tiles.cache;   // デバッグ：タイル台帳の生参照（status/tries/seen を界隈キーで覗く＝矩形再描画の切り分け用）
 	swapBase(coarseOrder);                          // 粗い下地は常に敷く（移動中も）＝先端の空白を無くす
-	if (HPX_ONLY && EQT?.buildingsHeightZoom && gpuBackend) {   // 建物の高さ：z0 まで足形だけ（平ら）・z1 で本来の高さ（その間はなめらかに立つ）
-		const [z0, z1] = EQT.buildingsHeightZoom, t = Math.max(0, Math.min(1, (cam.zoom - z0) / Math.max(1e-3, z1 - z0))), k = Math.round(t * t * (3 - 2 * t) * 100) / 100;
-		if (k !== hpxBldH) { hpxBldH = k; renderer.set("view", { bldHeight: k }); }
+	if (HPX_ONLY && EQT?.buildingsHeightZoom && gpuBackend) {   // 建物を立てる高さの下限：z0 で 150 m（高い建物だけ立つ）→ z1 で 0（全部立つ）＝寄るほど低い建物も立つ（Kenji 2026-12-05「建物の高さで判断して建てる」）
+		const [z0, z1] = EQT.buildingsHeightZoom, t = Math.max(0, Math.min(1, (cam.zoom - z0) / Math.max(1e-3, z1 - z0))), k = Math.round(150 * (1 - t) * (1 - t));
+		if (k !== hpxBldH) { hpxBldH = k; renderer.set("view", { bldMinH: k }); }
 	}
 	if (HPX_ONLY) { if (Math.floor(cam.zoom) !== hpxLabelZ) sendHpxLabels(); }   // 基図の主層は出さない＝注記は整数 z を跨いだ時だけ選び直す（rebuildLabels の "Z" と同じ）
 	else if (!moving) swapScene(order);   // 静止フレームは毎回＝mainDesired 更新と settle 後の穴埋め merge を最速で

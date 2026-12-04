@@ -148,8 +148,9 @@ export interface RenderView {
 	clear?: number[] | null; /** clear の α を合成に使う（利用者が clearColor に透明を明示した時だけ＝下の canvas が透ける・Cesium の facade の星空） */ clearAlpha?: boolean; land?: number[] | null; atmo?: number[] | null; bldColor?: number[] | null; sea?: number[] | null;
 	/** 建物を出す範囲の縁（WebGPU だけ）：主のシーンの原点から [r0, r1] 度で高さを 0 へ縮め、r1 の外は描かない（EqualTiles の流れの bldRange）。null＝切 */
 	bldFade?: number[] | null;
-	/** 建物の高さの倍率（WebGPU だけ・0＝足形だけ＝地面に平らに貼る・1＝本来の高さ・既定 1）。EqualTiles の buildingsHeightZoom（寄るほど立つ） */
-	bldHeight?: number;
+	/** 建物を立てる高さの下限［m］（WebGPU だけ・EqualTiles の buildingsHeightZoom）：これより低い建物は足形だけ（平ら）＝寄るほど下限が下がり低い建物も立つ（Kenji 2026-12-05「建物の高さで判断して建てる方がいい」）。
+	 *  建物の円（bldFade）の縁へ向かって下限が 300 m 上がる＝縁は高い建物だけ。指定あり＝真上でも足形を描く。未指定＝下限なし（従来） */
+	bldMinH?: number;
 	fog?: boolean; worldHypso?: (Record<string, unknown> & { clim?: string }) | null; worldHypsoOpacity?: number; worldHypsoZ?: number;
 	underground?: { color: number[]; nf: number[] } | null;   // 地下から見た球の裏面（Cesium の globe.undergroundColor）
 	globeDepth?: boolean;   // 球の床が深度を書く（不透明な地面だけ・gl/renderer.ts と同じ）＝地中の模型が陸に隠れ、色の穴（Cesium の colorToAlpha）からは見える
@@ -3529,7 +3530,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		{   // 建物の枠：建物を出す範囲の縁（view.bldFade＝[r0, r1] 度・主のシーンの原点から）＝nearP.z・fineP.w（建物の VS だけが読む・0＝切）
 			const fb = packFrame(st, mainOrigin, fogNearOf(st.fogDist, fogK()), fogFarOf(st.fogDist, fogK()), fogColorOf(land), logCoef, dpr), bf = view.bldFade;
 			if (bf && bf[1] > 0) { fb[138] = bf[0]; fb[147] = bf[1]; }
-			fb[146] = (cam.pitch || 0) < 0.02 ? 0 : Math.max(0, Math.min(1, view.bldHeight ?? 1));   // 真上＝平らな足形（bldHeight を渡す時だけ真上でも描く・下の bldOn）＝fineP.z＝高さの倍率（建物の VS は elevL を引かない＝線の ?lineelev の欄を借りる）
+			fb[146] = view.bldMinH === undefined ? 0 : (cam.pitch || 0) < 0.02 ? 1 : Math.max(0, view.bldMinH) / 6371000;   // 建物の枠の fineP.z＝立てる高さの下限（単位球）・真上は全部平ら（1＝6371 km）   // 真上＝平らな足形（bldHeight を渡す時だけ真上でも描く・下の bldOn）＝fineP.z＝高さの倍率（建物の VS は elevL を引かない＝線の ?lineelev の欄を借りる）
 			device.queue.writeBuffer(frameBuf, SLOT.bld * FRAME_SLOT, fb);
 		}
 		if (userOn) device.queue.writeBuffer(frameBuf, SLOT.user * FRAME_SLOT, packFrame(st, scenes.user.origin || [0, 0], fogNearOf(st.fogDist, fogK()), fogFarCap, fogColorOf(land), logCoef, dpr));   // base/main と同じ fog
@@ -3953,7 +3954,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		pass.setStencilReference(0x80);
 		// 建物（3D押し出し）：深度で前後関係を解決（地形・尾根にも遮蔽される）。真俯瞰では描かない＝平面地図
 		const show3d = (cam.pitch || 0) >= 0.02;
-		const bldOn = show3d || view.bldHeight !== undefined;   // EqualTiles（view.bldHeight あり）は真上でも建物を平らに描く＝足形（Kenji 2026-12-05）
+		const bldOn = show3d || view.bldMinH !== undefined;   // EqualTiles（view.bldMinH あり）は真上でも建物を平らに描く＝足形（Kenji 2026-12-05）
 		// メッシュの実フットプリントが立つ区の被覆マスク（最大4・非表示区は除外）＝基図建物を伏せる
 		// 可視優先の4枠選抜（2026-08-04・gl/renderer.js と同文）：旧・読み込み順slice(0,4)は全保持化でマスクが
 		// 溜まると今見ている区が枠に入らず、基図建物の壁がメッシュの壁と深度戦い＝pan/zoom中の壁面の瞬き。
