@@ -1399,9 +1399,10 @@ const BLD_RANGE = qNum(/[?&]bldrange=([\d.]+)/, LOW_MEM ? 1.5 : 0);
 // 画面の物差し × mul と、最も細かい段（Norder 12・1 辺約 1.6 km）の min 辺ぶんの大きい方。寄るほど画面の物差しは縮む＝下限が効いて円が広がる。
 // HI_TIER（12 コア以上・M5 Pro 級）は 1.4 倍（1.0 にする前の 1.3 で重くなかった）・下限 2 辺（建物つき ≤25 枚）。LOW_MEM・MID_TIER は下限 1 辺（≤9 枚）・普通（M1 級）は 1.25 辺。
 // ?bldmul=<倍>・?bldmin=<辺> で差し替え（?bldmin=0 で下限なし＝従来の円）
-const hpxBldRange = (base: number): { bldRange: number; bldRangeMin: number } => ({
+const hpxBldRange = (base: number): { bldRange: number; bldRangeMin: number; bldRangeMinCap: number } => ({
 	bldRange: base * qNum(/[?&]bldmul=([\d.]+)/, HI_TIER ? 1.4 : 1),
 	bldRangeMin: qNum(/[?&]bldmin=([\d.]+)/, HI_TIER ? 2 : (LOW_MEM || MID_TIER) ? 1 : 1.25),
+	bldRangeMinCap: qNum(/[?&]bldcap=([\d.]+)/, 2),   // 下限は画面の範囲の 2 倍まで＝z16 は今のまま・z17〜20 は寄るほど狭く（Kenji 2026-12-05「高ズーム領域の建物表示が重たい」）。?bldcap=99＝頭打ちなし（前の挙動）
 });
 // 子孫代打は 3D（チルト）限定：真俯瞰=2D は「素の選抜と同じベクトルタイル」を見せる（本人裁定 2026-08-04）。
 // チルトから回復した平面図に細密パッチが残ると、周囲と線幅・密度の質感が違う継ぎはぎになる（横浜実絵）。
