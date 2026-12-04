@@ -4,7 +4,7 @@
   {
    "id": "title",
    "eyebrow": "Live demo",
-   "title": "ortho-earth",
+   "title": "ortho-earth × EqualTiles",
    "sub": "Recorded live in a web browser.",
    "by": "Kenji Yoshida"
   },
@@ -137,7 +137,7 @@
   {
    "id": "r3",
    "t0": 94,
-   "t1": 136,
+   "t1": 138,
    "clip": "r3-save.mp4",
    "tag": [
     "3",
@@ -152,12 +152,12 @@
     [
      9.5,
      27,
-     1.6
+     1.8
     ],
     [
      27,
      37,
-     1.4
+     2
     ],
     [
      38,
@@ -166,30 +166,40 @@
     ],
     [
      47,
-     55,
-     1.5
+     53,
+     2
     ],
     [
      55,
      61,
-     2
+     3
     ],
     [
      64,
-     70,
+     69.5,
      1.2
     ],
     [
-     70,
-     75.2,
+     72.7,
+     81.8,
+     1.4
+    ],
+    [
+     81.8,
+     88.8,
      1.5
+    ],
+    [
+     88.8,
+     90.2,
+     1
     ]
    ]
   },
   {
    "id": "r4",
-   "t0": 136,
-   "t1": 172,
+   "t0": 138,
+   "t1": 174,
    "clip": "r4-solar.mp4",
    "tag": [
     "4",
@@ -221,7 +231,7 @@
   },
   {
    "id": "end",
-   "t0": 172,
+   "t0": 174,
    "t1": 180,
    "card": "end"
   }
@@ -274,47 +284,52 @@
   ],
   [
    94.5,
-   105.0,
+   103.8,
    "For field sites with no network: choose equal-area cells, about 100 km across."
   ],
   [
-   105.4,
-   108.2,
+   104.1,
+   106.9,
    "The size is known before you save."
   ],
   [
-   108.6,
-   115.0,
+   107.3,
+   115.7,
    "Saving just cuts each cell out of the 12 EqualTiles files. (fast-forward)"
   ],
   [
-   115.5,
-   127.0,
+   116.2,
+   121.0,
    "Offline: the saved cells still draw…"
   ],
   [
-   127.5,
-   135.5,
+   121.4,
+   125.5,
    "…and place search still works."
   ],
   [
-   136.5,
-   143.0,
+   126.0,
+   137.6,
+   "Still offline: right down into Nairobi, street by street, building by building."
+  ],
+  [
+   138.5,
+   145.0,
    "One model, from a street: UN Headquarters, New York…"
   ],
   [
-   143.5,
-   152.0,
+   145.5,
+   154.0,
    "…to the whole planet…"
   ],
   [
-   152.5,
-   159.0,
+   154.5,
+   161.0,
    "…past the orbit of the Moon…"
   ],
   [
-   159.5,
-   171.5,
+   161.5,
+   173.5,
    "…to the Solar System. Same camera, no mode switch."
   ]
  ],
