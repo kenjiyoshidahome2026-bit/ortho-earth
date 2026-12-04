@@ -37,7 +37,7 @@ export interface HpxGroundOptions {
 	onError?: (e: unknown, t: HpxTile) => void;
 }
 export interface HpxGroundStats { want: number; shown: number; ready: number; pending: number; built: number; tris: number; bytes: number; lastMs: number }
-export interface HpxGround { update(cam: CameraPose, W: number, H: number): void; clear(): void; stats(): HpxGroundStats }
+export interface HpxGround { /** lift＝地形のリフト球（selectHpxLOD の groundR・farR） */ update(cam: CameraPose, W: number, H: number, lift?: { groundR?: number; farR?: number }): void; clear(): void; stats(): HpxGroundStats }
 
 interface Item { key: string; order: number; npix: number; bytes: number; tris: number; used: number }
 const keyOf = (t: HpxTile): string => `${t.order}/${t.npix}`;
@@ -82,23 +82,25 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 		for (const it of next) it.used = ++tick;
 		const key = next.map(i => i.key).join(",");
 		shown = next;
-		if (key !== shownKey) { shownKey = key; renderer.set("groundShow", next.length ? { keys: next.map(i => i.key), under } : null); requestDraw(); }
+		// 下げたアトラスの地形は、出しているタイルの許す誤差より深く下げる：地面の三角形は許す誤差（Norder 6 で約 330 m）まで実際の地面より沈みうる＝
+		// 30 m しか下げないと、平らで粗い板（極の氷）の沈んだ所からアトラスの地形が顔を出し、傾けた南極の手前や地平線に楔が出た（2026-12-04 実機）
+		if (key !== shownKey) { shownKey = key; renderer.set("groundShow", next.length ? { keys: next.map(i => i.key), under: Math.max(under, ...next.map(i => errorOf(i.order) + under)) } : null); requestDraw(); }
 		// 捨てる：出していない物を古い順に（枚数・バイト）
 		if (ready.size > cacheMax || bytes > cacheBytes) {
 			const idle = [...ready.values()].filter(i => !next.includes(i)).sort((a, b) => a.used - b.used);
 			for (const it of idle) { if (ready.size <= cacheMax && bytes <= cacheBytes) break; drop(it.key); }
 		}
 	}
-	function update(cam: CameraPose, W: number, H: number): void {
+	function update(cam: CameraPose, W: number, H: number, lift: { groundR?: number; farR?: number } = {}): void {
 		if (dead) return;
 		if (!index) { indexP ??= dem.index().then(i => { index = i; changed = true; requestDraw(); }, () => { indexP = null; }); return; }
-		const ck = `${cam.center[0]},${cam.center[1]},${cam.zoom},${cam.pitch || 0},${cam.bearing || 0},${W},${H}`;
+		const ck = `${cam.center[0]},${cam.center[1]},${cam.zoom},${cam.pitch || 0},${cam.bearing || 0},${W},${H},${(lift.groundR ?? 1).toFixed(7)},${(lift.farR ?? 1).toFixed(7)}`;
 		if (ck === camKey && !changed) return;
 		camKey = ck; changed = false;
 		if (!(cam.zoom >= minZoom)) want = [];
 		else {
 			const split = new Set<number>();
-			want = selectHpxLOD(cam, W, H, { maxTiles: 96, ...o.select, minOrder: index.minOrder, maxOrder: Math.min(o.maxOrder ?? index.maxOrder, index.maxOrder) + extraOrders, sticky, splitOut: split });
+			want = selectHpxLOD(cam, W, H, { maxTiles: 96, ...o.select, minOrder: index.minOrder, maxOrder: Math.min(o.maxOrder ?? index.maxOrder, index.maxOrder) + extraOrders, sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 });
 			sticky = split;
 		}
 		const now = performance.now(), wantKeys = new Set(want.map(keyOf));

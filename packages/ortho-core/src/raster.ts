@@ -252,7 +252,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 			let tilePx = src.tileSize * 1.1 * (L.tileBias || 1), out: TileXYZ[] = [], split = new Set<number>();
 			for (let step = 0; step < 4; step++) {
 				split = new Set<number>();
-				out = selectHpxLOD(cam, W, H, { minOrder: Math.max(0, src.minZoom), maxOrder: src.maxZoom, tilePx, sticky: step ? null : L.hpxSplit ?? null, splitOut: split, maxTiles }).map(t => hpxToXYZ(t.order, t.npix));
+				out = selectHpxLOD(cam, W, H, { minOrder: Math.max(0, src.minZoom), maxOrder: src.maxZoom, tilePx, sticky: step ? null : L.hpxSplit ?? null, splitOut: split, maxTiles, groundR: opts?.groundR ?? 1, farR: opts?.farR ?? opts?.groundR ?? 1 }).map(t => hpxToXYZ(t.order, t.npix));
 				if (out.length * perTile <= share) break;
 				tilePx *= 1.6;
 			}

@@ -10,7 +10,7 @@
 //   ⑤ 取り寄せ：1 枚＝Range 1 回。同じタイルの並行の頼みは 1 回にまとめ、復号済みをバイト予算の LRU に持つ（本番の要求数を増やさない・production-request-quota）。
 // DOM に触れない＝main でも render worker でも動く。取り口（fetchRaw）は差し込める＝検定は Node で通す。
 import { f32ToF16 } from "../gpu/f16.ts";
-import { hpxPixelLonLat, cellOf, hpxParent, hpxId, hpxWrap, nestOf, lonLatToNest, lonLatToXYF, xyfToLonLat, nestToLonLat } from "../healpix.ts";
+import { hpxPixelLonLat, cellOf, hpxParent, hpxId, hpxWrap, nestOf, lonLatToNest, lonLatToXYF, xyfToLonLat, nestToLonLat, xyfToLoc } from "../healpix.ts";
 import { hpxUpsampleQuadrant, decodeHpxDemDiff, hpxDemDiffDiv, hpxDemDiffWidth } from "./healpixdemdiff.ts";
 import { hpxSampleAxes, hpxSamplePoint, hpxOrderFor, hpxPhi, hpxZ } from "./healpixread.ts";
 import { hpxCornerGrid, createRtin, rtinErrors, rtinMesh, rtinSkirt, rtinHeightAt } from "./hpxrtin.ts";
@@ -87,6 +87,29 @@ const HPX_SIDE0_M = 6371008.8 * Math.sqrt(Math.PI / 3);
 /** タイル単位の地面の「許す誤差」（m）＝その段の 1 画素（タイルの辺 ÷ 標高の幅）の errorPx 倍・下限 minErrorM。
  *  地面（hpxground.ts）と、高さを焼く側（hpxbuild.ts）が同じ式を使う＝同じ番地なら同じ三角形の面 */
 export function hpxGroundError(order: number, width: number, errorPx = 1.5, minErrorM = 1): number { return Math.max(minErrorM, HPX_SIDE0_M / 2 ** order / (width || 512) * errorPx); }
+/** 三角形の誤差を測る格子＝タイルの中心の接平面の座標（m）：h＝標高 ＋ 球の丸み（接平面からの高さ R·(cos θ − 1)）・x, y＝接平面の上の水平の位置。
+ *  三角形は 3 次元の平らな板（球の弦）なので、標高だけで誤差を測ると、①粗い段の大きな三角形が球より大きく沈み（Norder 4 の 1 辺で約 6 km）
+ *  遠くの地面が下げたアトラスの地形の下に潜って窓の縁が線で出た ②極に接するタイルの縁（経緯度で大きく曲がる）が角を結ぶ弦になり、細かい隣の縁の頂点と
+ *  水平に食い違って T 字の隙間が開いた（極で Norder 6 の縁が 8 km ずれる・傾けた南極の手前と地平線の楔・2026-12-04 実機）。
+ *  頂点の高さ（描く値）は変えない＝誤差の物差しだけ。返す h, x, y を rtinErrors に渡す */
+export function hpxTangentGrid(h: Float32Array, W: number, face: number, ix: number, iy: number, n: number, R = 6371008.8): { h: Float32Array; x: Float64Array; y: Float64Array } {
+	const G = W + 1, oh = new Float32Array(h.length), ox = new Float64Array(h.length), oy = new Float64Array(h.length), q = [0, 0];
+	const v = (gx: number, gy: number, o: number[]): number[] => {
+		xyfToLoc(face, Math.min(1, Math.max(0, (ix + gx / W) / n)), Math.min(1, Math.max(0, (iy + gy / W) / n)), q);
+		const z = q[0], r = Math.sqrt(Math.max(0, 1 - z * z)); o[0] = r * Math.cos(q[1]); o[1] = r * Math.sin(q[1]); o[2] = z; return o;
+	};
+	const c = v(W / 2, W / 2, [0, 0, 0]), p = [0, 0, 0];
+	// 接平面の東・北（中心が極ちょうどなら東は x 軸）
+	let e = [-c[1], c[0], 0]; const el = Math.hypot(e[0], e[1]); e = el > 1e-12 ? [e[0] / el, e[1] / el, 0] : [0, 1, 0];
+	const nn = [c[1] * e[2] - c[2] * e[1], c[2] * e[0] - c[0] * e[2], c[0] * e[1] - c[1] * e[0]];
+	for (let gy = 0; gy < G; gy++) for (let gx = 0; gx < G; gx++) {
+		v(gx, gy, p);
+		const i = gy * G + gx;
+		oh[i] = h[i] + R * (p[0] * c[0] + p[1] * c[1] + p[2] * c[2] - 1);
+		ox[i] = R * (p[0] * e[0] + p[1] * e[1] + p[2] * e[2]); oy[i] = R * (p[0] * nn[0] + p[1] * nn[1] + p[2] * nn[2]);
+	}
+	return { h: oh, x: ox, y: oy };
+}
 export const hpxOrderForZoom = (z: number): number => Math.max(0, Math.ceil(z - 2.6 - 1e-9));
 
 const D2R = Math.PI / 180, M_DEG = 111319.49079327357, wrap180 = (d: number): number => d > 180 ? d - 360 : d < -180 ? d + 360 : d;
@@ -379,7 +402,8 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			const edges: HpxEdges = { top: row(y0 - 1), bottom: row(y0 + W), left: col(x0 - 1), right: col(x0 + W), topLeft: at(x0 - 1, y0 - 1), topRight: at(x0 + W, y0 - 1), bottomLeft: at(x0 - 1, y0 + W), bottomRight: at(x0 + W, y0 + W) };
 			const h = hpxCornerGrid(t.h, W, edges, 0);
 			let r = rtins.get(W + 1); if (!r) rtins.set(W + 1, r = createRtin(W + 1));
-			return { h, err: rtinErrors(r, h, { exact }) };
+			const tg = hpxTangentGrid(h, W, c.face, c.ix, c.iy, 2 ** order);
+			return { h, err: rtinErrors(r, tg.h, { exact, x: tg.x, y: tg.y }) };
 		})();
 		grounds.set(key, p);
 		p.catch(() => { if (grounds.get(key) === p) grounds.delete(key); });

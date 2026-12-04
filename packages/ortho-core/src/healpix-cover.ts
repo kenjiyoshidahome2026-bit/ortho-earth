@@ -2,7 +2,7 @@
 // メルカトルの selectLOD（tilecover.ts）と同じ考え（画面の標本点 → 根 → 画面上で大きければ 4 分割）を、HEALPix の四分木でやり直したもの。tilecover.ts は触らない。
 //   ・含む判定は経緯度の矩形ではなく番地で：標本点の最も細かい段の番号を取っておき、「その祖先か」で見る（タイルは菱形＝矩形の重なりでは見られない）
 //   ・大きさは縁をなぞった長さ（表側に見えている辺）の最大＝画面上のタイルの 1 辺の px
-// 地形のリフト球（groundR）・地平線ぎわの持ち上げ・地下の目はまだ見ない（基図の選び方の細かい手当ては、絵を見てから足す）。
+// 地形のリフト球（groundR・farR）は標本と縁の射影で見る（tilecover の selectLOD と同じ考え・2026-12-04）。地平線ぎわの持ち上げ・地下の目はまだ見ない。
 import { cameraState, unproject, projectInto, type CameraPose, type CameraState } from "./camera.ts";
 import { lonLatToNest, hpxBoundary, hpxId, HPX_MAX_ORDER, type HpxTile } from "./healpix.ts";
 
@@ -22,17 +22,24 @@ export interface SelectHpxOptions {
 	/** 大きさを「タイルの中で一番手前の所の縮尺」で測る（既定 false＝辺の全長）。傾けた視点で、奥のタイル（菱形）の手前へ突き出た隅が粗い段のまま画面の中央へ食い込むのを無くす。
 	 *  真上からの視点では答えは同じ。傾けると選ぶ枚数が 2〜5 割増える（60° の z15 の東京で 41 → 53 枚）＝通信の重さを測ってから既定にする（2026-12-02） */
 	near?: boolean;
+	/** 地形のリフト球の半径（既定 1＝海面）。注視点の地面の高さ＝高い地面（南極の氷 3 km）は海面の球より手前・上に映る＝海面で測ると画面の下端の
+	 *  タイルが「画面の外」として落ち、下端に地面の抜け（灰色の三角）が出た（2026-12-04 実機）。標本と縁を海面とこの球の両方で測って合わせる */
+	groundR?: number;
+	/** 遠景のリフト球の半径（既定＝groundR）：見えている地面の最大の高さ。縁の射影はこの球でも測る */
+	farR?: number;
 }
 interface Node { order: number; npix: number; s: number[] | null }
 const Q: number[] = [];   // projectInto の受け（配列＝カメラの後ろの点は 6 要素で返る＝見分けに使う）
 
 /** 視野を覆う HEALPix のタイル（重なりなし・近い所ほど細かい段）。地球が画面に無ければ [] */
-export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false }: SelectHpxOptions = {}): HpxTile[] {
+export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false, groundR = 1, farR = groundR }: SelectHpxOptions = {}): HpxTile[] {
 	if (!(W > 0 && H > 0)) return [];
 	const st = cameraState(cam, W, H), deep = Math.min(HPX_MAX_ORDER, Math.max(maxOrder, minOrder));
 	// 標本：画面の格子の点を地球へ落とし、最も細かい段の番号にしておく（どのタイルの中か＝祖先かどうか、で分かる）
 	const nest: number[] = [];
-	for (let iy = 0; iy <= grid; iy++) for (let ix = 0; ix <= grid; ix++) { const ll = unproject(st, ix / grid * W, iy / grid * H); if (ll) nest.push(lonLatToNest(ll[0], ll[1], deep)); }
+	// リフト球は目より下の物だけ使う（球が目を呑むと unproject の出口が地球の裏側＝ゴミの標本）
+	const eyeR = Math.hypot(st.eye[0], st.eye[1], st.eye[2]), radii = [1, ...[groundR, farR].filter((r, i, a) => r > 1 && r < eyeR && a.indexOf(r) === i)];
+	for (let iy = 0; iy <= grid; iy++) for (let ix = 0; ix <= grid; ix++) for (const r of radii) { const ll = unproject(st, ix / grid * W, iy / grid * H, r); if (ll) nest.push(lonLatToNest(ll[0], ll[1], deep)); }
 	nest.push(lonLatToNest(cam.center[0], cam.center[1], deep));   // 注視点は必ず覆う
 	const up = (n: number, order: number): number => Math.floor(n / 4 ** (deep - order));
 	// 根＝基底の 12 面ぜんぶ（標本が入らない面も、縁が画面に掛かれば拾う＝地球が画面に小さく映る時の縁の面）。minOrder より粗い段は必ず割る
@@ -41,7 +48,7 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	const out: HpxTile[] = [], stack = roots;
 	let guard = 0;
 	while (stack.length && guard++ < 30000) {
-		const t = stack.pop()!, size = sizeOf(st, t.order, t.npix, W, H, near);
+		const t = stack.pop()!, size = sizeOfR(st, t.order, t.npix, W, H, near, radii);
 		if (size < 0 && !t.s?.length) continue;   // 画面に掛からず、標本も入っていない
 		const th = sticky?.has(hpxId(t.order, t.npix)) ? tilePx * stickyRatio : tilePx;
 		// 縁が全部裏（size < 0）なのに標本が入っている＝画面より大きいタイル（地球全体を見ている時の粗い段）＝割る
@@ -55,17 +62,23 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	return out;
 }
 
+// 海面と、リフト球（目より下の物）それぞれで測った大きさの最大（どれかで画面に掛かれば掛かる）
+function sizeOfR(st: CameraState, order: number, npix: number, W: number, H: number, near: boolean, radii: number[]): number {
+	let best = -1;
+	for (const r of radii) { const s = sizeOf(st, order, npix, W, H, near, r); if (s > best) best = s; if (best === Infinity) break; }
+	return best;
+}
 /** タイルの画面上の 1 辺（px）。画面に掛からなければ -1・目の足元を跨げば Infinity（selectHpxLOD の割る判定と同じ物差し） */
 export function hpxTileScreenPx(st: CameraState, t: HpxTile, W: number, H: number, near = false): number { return sizeOf(st, t.order, t.npix, W, H, near); }
 
 // 画面上の大きさ（1 辺の px）。縁をなぞり、表側で続いている点の間の長さを辺ごとに足して、最大の辺を返す。
 // 画面の枠に掛からない＝-1（呼び手は標本の有無で残すか決める）。粗い段は縁を細かくなぞる（球の縁で隅が裏に回る）
-function sizeOf(st: CameraState, order: number, npix: number, W: number, H: number, near: boolean): number {
+function sizeOf(st: CameraState, order: number, npix: number, W: number, H: number, near: boolean, R = 1): number {
 	const K = near ? 8 : order <= 4 ? 8 : order <= 7 ? 2 : 1, b = hpxBoundary(order, npix, K), n = b.length;
 	let minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9, nf = 0, best = 0, behind = false;
 	const xs = new Float64Array(n), ys = new Float64Array(n), fr = new Uint8Array(n);
 	for (let i = 0; i < n; i++) {
-		Q.length = 0; projectInto(st, b[i][0], b[i][1], 1, Q);
+		Q.length = 0; projectInto(st, b[i][0], b[i][1], R, Q);
 		if (Q.length > 3) behind = true;   // 手前半球だがカメラの後ろ（同次座標つきで返る）＝地平線の向こうとは別
 		xs[i] = Q[0]; ys[i] = Q[1]; fr[i] = Q[2] >= 0 ? 1 : 0;
 		if (fr[i]) { nf++; if (Q[0] < minx) minx = Q[0]; if (Q[0] > maxx) maxx = Q[0]; if (Q[1] < miny) miny = Q[1]; if (Q[1] > maxy) maxy = Q[1]; }

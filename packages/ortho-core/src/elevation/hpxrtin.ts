@@ -56,13 +56,18 @@ export function createRtin(G: number): Rtin {
 /** 各頂点の誤差（m）＝その頂点（斜辺の中点）を省いた時、斜辺を共有する 2 枚の三角形の中のずれの最大・子の誤差も含む（＝親を省けば子も省く＝割れない）。
  *  exact（既定）＝三角形の中の格子点を全部見て、3 頂点の平面とのずれの最大を取る＝格子のどの点でもメッシュとの差が maxError 以内を保証。
  *  exact:false＝MARTINI の元の速い見積もり（中点と斜辺の両端の平均の差だけ・保証はない） */
-export function rtinErrors(r: Rtin, h: ArrayLike<number>, opts: { exact?: boolean } = {}): Float32Array {
-	const { G, coords, nTri, nParent } = r, err = new Float32Array(G * G), exact = opts.exact !== false;
+/** 水平のずれ（曲がった縁の弦の食い違い）の重み。隣と段が違う縁では T 字の隙間として見える＝高さのずれより重く数える */
+export const HORIZ_K = 4;
+export function rtinErrors(r: Rtin, h: ArrayLike<number>, opts: { exact?: boolean; /** 格子点の水平の位置（m・接平面の東・北）。渡すと、ずれを水平も込みの 3 次元の距離で測る（曲がった縁の弦の食い違い＝隣と段が違う縁の T 字の隙間） */ x?: ArrayLike<number>; y?: ArrayLike<number> } = {}): Float32Array {
+	const { G, coords, nTri, nParent } = r, err = new Float32Array(G * G), exact = opts.exact !== false, X = opts.x ?? null, Y = opts.y ?? null;
 	if (h.length !== G * G) throw new Error("rtinErrors: height grid size mismatch");
 	for (let i = nTri - 1; i >= 0; i--) {
 		const k = i * 4, ax = coords[k], ay = coords[k + 1], bx = coords[k + 2], by = coords[k + 3];
 		const mx = (ax + bx) >> 1, my = (ay + by) >> 1, cx = mx + my - ay, cy = my + ax - mx, mi = my * G + mx;
-		let e = Math.max(err[mi], exact ? triDev(h, G, ax, ay, bx, by, cx, cy) : Math.abs((h[ay * G + ax] + h[by * G + bx]) / 2 - h[mi]));
+		const ia = ay * G + ax, ib = by * G + bx;
+		// 水平のずれは斜辺の中点だけで測る（滑らかな写像＝中点で足りる・格子点を全部見ると 2〜3 倍遅かった）。縁の隙間は割れ目として見えるので重く（HORIZ_K 倍）
+		const hz = X && Y ? HORIZ_K * Math.hypot((X[ia] + X[ib]) / 2 - X[mi], (Y[ia] + Y[ib]) / 2 - Y[mi]) : 0;
+		let e = Math.max(err[mi], hz, exact ? triDev(h, G, ax, ay, bx, by, cx, cy) : Math.abs((h[ia] + h[ib]) / 2 - h[mi]));
 		if (i < nParent) e = Math.max(e, err[((ay + cy) >> 1) * G + ((ax + cx) >> 1)], err[((by + cy) >> 1) * G + ((bx + cx) >> 1)]);
 		err[mi] = e;
 	}

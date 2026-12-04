@@ -4201,7 +4201,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 				onError: (e, t) => console.warn("[hpxvt] failed", t.order, t.npix, (e as Error)?.message ?? e),
 			});
 			let t = 0, last = 0;
-			const run = () => { t = 0; last = performance.now(); flow.update(cam, size.w, size.h); };
+			const run = () => { t = 0; last = performance.now(); flow.update(cam, size.w, size.h, { groundR: groundRNow() }); };
 			const onMove = () => { if (t) return; const wait = 150 - (performance.now() - last); wait <= 0 ? run() : (t = window.setTimeout(run, wait)); };
 			map.on("move", onMove); map.on("settle", onMove); run();
 			ownDestroy.push(() => { clearTimeout(t); flow.destroy(); });
