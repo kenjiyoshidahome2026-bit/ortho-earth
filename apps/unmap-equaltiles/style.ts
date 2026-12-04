@@ -86,7 +86,8 @@ export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; s
 		{ id: "landuse-park", type: "fill", "source-layer": "landuse", filter: kindIs("park"), paint: { "fill-color": C.park } },
 		{ id: "water", type: "fill", "source-layer": "water", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": C.water } },
 		{ id: "waterway", type: "line", "source-layer": "water", filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": "#9dbbd0", "line-width": W([9, 0.5], [12, 1.0], [15, 1.8]) } },
-		{ id: "buildings", type: "fill", "source-layer": "buildings", paint: { "fill-color": C.building } },
+		// 建物の足形の塗りは置かない（2026-12-05）：塗りは地面の絵に焼き込まれ、z19〜20 で拡大すると壁の根元にギザギザの段が出た（Kenji のスクショ）。
+		//   建物は下の schema（押し出し）だけで描く＝z15〜16 の足形も押し出しの屋根を平らにした物（BUILDINGS_HEIGHT_ZOOM）。地面の絵に建物を焼く手間も無くなる
 		{ id: "road-path", type: "line", "source-layer": "roads", filter: kindIs("path"), paint: { "line-color": C.path, "line-width": W([14, 0.5], [15, 0.9]) } },
 		// 細い道（住宅地の道）は Norder 11 のタイル（＝z14 相当）から：焼きは Norder 10 から持つが、その段は平らな視点で z12.7・傾けると z11 台から選ばれ、市街が細い線で埋まった（本人 2026-11-30「z=12 あたりで細かい道路を出しすぎ」）
 		{ id: "road-minor", type: "line", "source-layer": "roads", minzoom: MINOR_MINZOOM, filter: kindIs("minor_road"), paint: { "line-color": C.minor, "line-width": W([12, 0.5], [14, 1.0], [15, 1.8]) } },
