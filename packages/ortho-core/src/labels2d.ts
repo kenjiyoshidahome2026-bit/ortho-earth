@@ -244,6 +244,10 @@ export function boxGrid(): BoxGrid {
 const LAB_FAR = (() => { const m = typeof location !== "undefined" ? /[?&]labfar=([\d.]+)/.exec(location.search) : null; const v = m ? +m[1] : NaN; return v > 2 ? v : 5; })();
 // 衝突判定の 1 フレームの持ち時間（ms）。?labslice=0＝分けない（前の挙動）
 const LAB_SLICE = (() => { const m = typeof location !== "undefined" ? /[?&]labslice=([\d.]+)/.exec(location.search) : null; return m ? +m[1] : 4; })();
+// 線に沿う注記（道路名・路線名・川の名前）の消え際＝点の注記より手前（2026-12-05 Kenji「遠くの方の路線名や道路名等 曲線に沿っている物はほとんど意味がない」）：
+// camDist×1.5 で薄くなり始め ×LAB_FAR_LINE で消える。?labfarline=N（既定 3・点と同じにするなら ?labfarline=5）
+const LAB_FAR_LINE = (() => { const m = typeof location !== "undefined" ? /[?&]labfarline=([\d.]+)/.exec(location.search) : null; const v = m ? +m[1] : NaN; return v > 1.6 ? v : 3; })();
+const LAB_NEAR_LINE = Math.min(1.5, LAB_FAR_LINE - 0.1);
 const LAB_CULL = !(typeof location !== "undefined" && /[?&]labcull=0(?:&|$)/.test(location.search));
 export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { pad = 5, fadeMs = 300, recollideMs = 150, shieldFor = null, elevBase = 0, glyphAtlas = true, lineFlatPx = [4.5, 5.5], sink: sink0 = null, metrics: metrics0 = null, sinkWrap = null }: LabelLayerOptions = {}): LabelLayer {
 	// pitch ゲート（renderer の elevScaleEff=elev.scale×pf と同式）。真俯瞰0→11.5°で全開。
@@ -589,7 +593,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		const placed = boxGrid(), w = new Map<string, Label2D>(), wb = new Map<string, WinBox>(), lineGrp = new Map<string, number[][]>(), nameGrp = new Map<string, (number | string | null | undefined)[][]>();   // lineGrp＝線の注記の群（層＋文字）→ 置いた位置＝symbol-spacing（画面 px）を課す
 		dbg = { zoom: zoomV, outOfZoom: {}, total: combined.length, line: { n: 0, layout: 0, off: 0, overlap: 0, spacing: 0, ok: 0 }, pt: {} };   // line＝線の注記の落ちた理由・pt＝点の注記の層ごとの結果（診断）
 		const ptDbg = (L: Label2D, k: string, eg?: () => unknown) => { const key = L.k ?? ("li" + L.li), e = dbg.pt![key] ??= { n: 0, back: 0, noimg: 0, text: 0, icon: 0, off: 0, spacing: 0, ok: 0 }; e[k]++; if (k !== "n") e.n++; if (eg && !e[k + "Eg"]) (e as Record<string, unknown>)[k + "Eg"] = eg(); };   // eg＝見本を作る関数（最初の 1 件だけ作る＝落ちたラベルのたびに配列を組まない）
-		let cands = 0; const farCut = st.camDist * 2 + 0.97 * st.camDist * (LAB_FAR - 2);   // draw の distOp が 0.03 になる距離
+		let cands = 0; const farCut = st.camDist * 2 + 0.97 * st.camDist * (LAB_FAR - 2), farCutL = st.camDist * LAB_NEAR_LINE + 0.97 * st.camDist * (LAB_FAR_LINE - LAB_NEAR_LINE);   // draw の distOp が 0.03 になる距離（点・線）
 		const zi = Math.floor(zoomV), cullM = LAB_CULL ? Math.max(Wc, Hc) * 0.5 : Infinity;   // ?labcull=0＝前の挙動（比べる口）
 		const list = combined;   // 判定の途中で setLabels が来ても、この回は始めた時の列で終える（dirty が次の回を起こす）
 		let i0 = 0;
@@ -605,7 +609,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 			if ((L.minZ != null && zoomV < L.minZ - 1e-3) || (L.maxZ != null && zoomV > L.maxZ + 1e-3)) { const key = L.k ?? ("li" + L.li); const e = dbg.outOfZoom[key] ??= { n: 0, minZ: L.minZ, maxZ: L.maxZ }; e.n++; continue; }   // 層の zoom 域で裁く（利用者層＝meta・基図＝labels.js の minZ/maxZ）。1e-3＝整数の境（MapLibre の zoom 3＝こちらの換算で 2.999998）を落とさない   // 傾けたら測量点(真俯瞰の作法)は当選集合から外す＝以降フェードアウト（等高線と対称）
 			// 遠くで消える注記（距離のフェードが 3% 未満）は組まずに捨てる（2026-12-05・Kenji「無駄に遠くの方を描いてない？わざわざ薄くして」）：
 			//   今までは消える所の注記まで衝突判定で組み（線に沿う注記は字ごとの投影）、場所を取り、毎フレーム組み直してから描く時に捨てていた
-			if (LAB_CULL && distTo(L.anchor[0], L.anchor[1], st.eye) > farCut) { if (L.lp) { const dl = dbg.line!; dl.n++; dl.off++; } else ptDbg(L, "off"); continue; }
+			if (LAB_CULL && distTo(L.anchor[0], L.anchor[1], st.eye) > (L.lp ? farCutL : farCut)) { if (L.lp) { const dl = dbg.line!; dl.n++; dl.off++; } else ptDbg(L, "off"); continue; }
 			cands++;
 			const rad = radiusOf(L, eScale, st, fogF); projectInto(st, L.anchor[0], L.anchor[1], rad, PJ);
 			const dx = PJ[0], dy = PJ[1], front = PJ[2];
@@ -828,7 +832,8 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		sink.begin(W, H, dpr);
 
 		const fNear = st.camDist * 2, fFar = st.camDist * LAB_FAR, eye = st.eye;   // 距離フェード（フォグ連動）
-		const distOp = (lon: number, lat: number) => { const d = distTo(lon, lat, eye); return 1 - Math.min(1, Math.max(0, (d - fNear) / (fFar - fNear))); };
+		const fNearL = st.camDist * LAB_NEAR_LINE, fFarL = st.camDist * LAB_FAR_LINE;   // 線に沿う注記は手前で消える
+		const distOp = (lon: number, lat: number, line = false) => { const d = distTo(lon, lat, eye), a = line ? fNearL : fNear, b = line ? fFarL : fFar; return 1 - Math.min(1, Math.max(0, (d - a) / (b - a))); };
 
 		let animating = false;
 		nDrawn = 0;
@@ -858,7 +863,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 			const rad = radiusOf(L, eScale, st, fogF); projectInto(st, L.anchor[0], L.anchor[1], rad, PJ);   // ライブ投影（標高込み）
 			const dx = PJ[0], dy = PJ[1], front = PJ[2];
 			if (front < 0) return;
-			const dop = op * distOp(L.anchor[0], L.anchor[1]), o = dop * (L.op ?? 1);   // dop＝フェード×距離（文字と記号で共有＝lonlatTo3D を 1 回だけ）
+			const dop = op * distOp(L.anchor[0], L.anchor[1], !!L.lp), o = dop * (L.op ?? 1);   // dop＝フェード×距離（文字と記号で共有＝lonlatTo3D を 1 回だけ）
 			if (o <= 0.01) return;
 			nDrawn++;
 			sink.layer?.(L.li ?? null, L.k != null);   // 層の位置に描くか（T-P2）＝字も記号も標識も同じ列（T-P3）・利用者の層は最前面のまま
