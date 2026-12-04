@@ -354,31 +354,57 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 {
 	const src = fakeSource(); src.openAll();
 	const good = src.tile; let down = true, errs = 0;
-	const okIds = new Set();   // 取り直しで中身が届いたタイル（失敗したタイルも「空として持つ」＝shown に数わる＝shown===wanted だけでは埋まったと言えない）
+	const okIds = new Set();   // 取り直しで中身が届いたタイル
 	src.tile = (o, n, sig) => down ? (src.log.push({ order: o, npix: n }), Promise.reject(new Error("429"))) : good(o, n, sig).then(t => (okIds.add(o + "/" + n), t));
 	const flow = createHpxVtFlow({ source: src, concurrency: 1e6, mergeWait: 5, retryMs: [2500, 2500], onError: () => errs++, onScene: () => {} });
 	flow.update(camAt(15), W, H); await until(() => flow.stats().wanted > 0 || errs > 0, 500); flow.update(camAt(15), W, H);
 	await until(() => errs > 0 && errs === flow.stats().wanted);
 	const st0 = flow.stats(), n0 = src.log.length;
-	ok(errs > 9 && st0.pending === 0 && n0 === errs, `全部失敗：その場は空として持つ（失敗 ${errs} 件・待ち 0）`);
+	ok(errs > 9 && st0.pending === st0.wanted && st0.shown === 0 && n0 === errs, `全部失敗：失敗の印を付けて持つ＝届いたに数えない（失敗 ${errs} 件・待ち ${st0.pending}・出す 0）`);
 	flow.update(camAt(15), W, H); await sleep(20);
 	ok(src.log.length === n0, "待ちの間は同じ視点で取り直し続けない");
 	down = false;
-	// 失敗したタイルは空として shown に入っている＝「取り直しが 1 件届いた」瞬間に shown===wanted が成り立ってしまう（2026-12-01 main の CI：取得 39 件＜27×2 で赤）。
 	// 失敗した全タイルの中身が届くまで待つ
 	const filled = await until(() => { const st = flow.stats(); return st.pending === 0 && st.shown === st.wanted && okIds.size >= n0; });
 	const st1 = flow.stats();
 	// 取り直しはタイルごとの待ち＝重い CI では「止まっている間に 1 回目の取り直しが一部だけ走る」事がある＝件数は n0 の倍数とは限らない（2026-11-30 #1273 の CI）。どのタイルも 2〜3 回で出る、を見る
 	ok(filled && src.log.length >= n0 * 2 && src.log.length <= n0 * 3 && st1.shown > 9, `待ちの後に取り直して全部出る（${st1.shown}/${st1.wanted} 枚・取得 ${src.log.length} 件・最初の失敗 ${n0} 件・filled ${filled}）`);
 	flow.destroy();
-	// 止まったままなら、決めた回数で諦める（取り直し続けない）
-	const src2 = fakeSource(); let n2 = 0; src2.tile = () => (n2++, Promise.reject(new Error("429")));
-	const flow2 = createHpxVtFlow({ source: src2, concurrency: 1e6, mergeWait: 5, retryMs: [30, 30], onError: () => {}, onScene: () => {} });
-	flow2.update(camAt(15), W, H); await until(() => n2 > 0, 500); flow2.update(camAt(15), W, H);
-	await until(() => n2 > 0 && n2 === flow2.stats().wanted * 3);
-	const w = flow2.stats().wanted, after = n2; await sleep(200);
-	ok(w > 9 && after === w * 3 && n2 === after, `止まったまま：2 回取り直して諦める（${w} 枚 → ${after} 件・その後は増えない）`);
+	// 止まったままでも諦めない（2026-12-04：3 回で諦めると、捨てられるまで穴のままだった）：回ごとの待ちを使い切ったら最後の待ちで取り直し続ける。
+	// ただし欲しい間だけ＝画面を外れたタイルは取り直さない
+	const src2 = fakeSource(); const tries = new Map(); src2.tile = (o, n) => { tries.set(o + "/" + n, (tries.get(o + "/" + n) ?? 0) + 1); return Promise.reject(new Error("429")); };
+	const flow2 = createHpxVtFlow({ source: src2, concurrency: 1e6, mergeWait: 5, retryMs: [20, 40], onError: () => {}, onScene: () => {} });
+	flow2.update(camAt(15), W, H); await until(() => tries.size > 0, 500); flow2.update(camAt(15), W, H);
+	const w = flow2.stats().wanted, keys0 = [...tries.keys()];
+	const more = await until(() => keys0.every(k => tries.get(k) >= 6));
+	ok(w > 9 && more, `止まったまま：待ちを使い切っても取り直し続ける（${w} 枚・どれも 6 回以上）`);
+	await sleep(100);
+	const per = Math.max(...keys0.map(k => tries.get(k))) - Math.min(...keys0.map(k => tries.get(k)));
+	ok(per <= 2, `取り直しは最後の待ち（40 ms）ごと＝どのタイルも同じ調子（回数の差 ${per}）`);
+	const far = camAt(15, [TOKYO[0] + 2, TOKYO[1]]); flow2.update(far, W, H); await sleep(5); flow2.update(far, W, H);
+	await sleep(60); const snap = keys0.map(k => tries.get(k)); await sleep(150);
+	ok(keys0.every((k, i) => tries.get(k) === snap[i]), "画面を外れたタイルは取り直さない");
 	flow2.destroy();
+}
+// ── 失敗したタイルは穴にしない：前に出していた段を出し続け、下敷き（陸）を敷く（2026-12-04 引いた時の Manhattan の穴）──
+{
+	const src = fakeSource(); src.openAll();
+	const good = src.tile; let down = false;
+	src.tile = (o, n, sig, need) => down && o === 12 && !need ? (src.log.push({ order: o, npix: n }), Promise.reject(new Error("etag"))) : good(o, n, sig, need);
+	const merges = [];
+	const sink = { put() {}, evict() {}, merge: order => merges.push(order) };
+	const flow = createHpxVtFlow({ source: src, concurrency: 1e6, mergeWait: 5, retryMs: [5000], underlay: { layers: ["earth"], maxOrder: 9 }, sink, onError: () => {}, onScene: () => {} });
+	flow.update(camAt(13), W, H); await until(() => src.log.length > 0, 500); flow.update(camAt(13), W, H);
+	await until(() => { const st = flow.stats(); return st.wanted > 0 && st.pending === 0 && st.shown === st.wanted; });
+	const coarse = flow.stats();
+	down = true;
+	flow.update(camAt(15), W, H); await sleep(5); flow.update(camAt(15), W, H);
+	await until(() => { const st = flow.stats(); return st.pending === st.wanted && st.fetching === 0; });
+	await sleep(40);
+	const st = flow.stats(), last = merges.at(-1) ?? [];
+	ok(coarse.orders.join() === "10" && st.wanted > 0 && st.pending === st.wanted && st.orders.join() === "10" && st.shown > 0, `段 12 が全部失敗：前の段 10 を出し続ける（${st.shown} 枚・待ち ${st.pending}/${st.wanted}）`);
+	ok(last.some(o => /\/u\d+\/0$/.test(o.key)) && last.some(o => /\/e\d+\/0$/.test(o.key)), "結合の並び：前の段のタイルと、失敗したタイルの下敷き（陸）");
+	flow.destroy();
 }
 // ── 足しの束（緑・地名）だけ読めなかったタイル：本体は出し続け、後で取り直して差し替える（穴にしない・結合し直す）──
 {
