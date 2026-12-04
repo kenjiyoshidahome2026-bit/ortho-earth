@@ -56,28 +56,30 @@ export function createRtin(G: number): Rtin {
 /** 各頂点の誤差（m）＝その頂点（斜辺の中点）を省いた時、斜辺を共有する 2 枚の三角形の中のずれの最大・子の誤差も含む（＝親を省けば子も省く＝割れない）。
  *  exact（既定）＝三角形の中の格子点を全部見て、3 頂点の平面とのずれの最大を取る＝格子のどの点でもメッシュとの差が maxError 以内を保証。
  *  exact:false＝MARTINI の元の速い見積もり（中点と斜辺の両端の平均の差だけ・保証はない） */
-export function rtinErrors(r: Rtin, h: ArrayLike<number>, opts: { exact?: boolean } = {}): Float32Array {
-	const { G, coords, nTri, nParent } = r, err = new Float32Array(G * G), exact = opts.exact !== false;
+export function rtinErrors(r: Rtin, h: ArrayLike<number>, opts: { exact?: boolean; /** 格子点の水平の位置（m・接平面の東・北）。渡すと、ずれを水平も込みの 3 次元の距離で測る（曲がった縁の弦の食い違い＝隣と段が違う縁の T 字の隙間） */ x?: ArrayLike<number>; y?: ArrayLike<number> } = {}): Float32Array {
+	const { G, coords, nTri, nParent } = r, err = new Float32Array(G * G), exact = opts.exact !== false, X = opts.x ?? null, Y = opts.y ?? null;
 	if (h.length !== G * G) throw new Error("rtinErrors: height grid size mismatch");
 	for (let i = nTri - 1; i >= 0; i--) {
 		const k = i * 4, ax = coords[k], ay = coords[k + 1], bx = coords[k + 2], by = coords[k + 3];
 		const mx = (ax + bx) >> 1, my = (ay + by) >> 1, cx = mx + my - ay, cy = my + ax - mx, mi = my * G + mx;
-		let e = Math.max(err[mi], exact ? triDev(h, G, ax, ay, bx, by, cx, cy) : Math.abs((h[ay * G + ax] + h[by * G + bx]) / 2 - h[mi]));
+		const ia = ay * G + ax, ib = by * G + bx;
+		let e = Math.max(err[mi], exact ? triDev(h, G, ax, ay, bx, by, cx, cy, X, Y) : X && Y ? Math.hypot((h[ia] + h[ib]) / 2 - h[mi], (X[ia] + X[ib]) / 2 - X[mi], (Y[ia] + Y[ib]) / 2 - Y[mi]) : Math.abs((h[ia] + h[ib]) / 2 - h[mi]));
 		if (i < nParent) e = Math.max(e, err[((ay + cy) >> 1) * G + ((ax + cx) >> 1)], err[((by + cy) >> 1) * G + ((bx + cx) >> 1)]);
 		err[mi] = e;
 	}
 	return err;
 }
 /** 三角形 abc（格子の座標）の中の格子点の、3 頂点の平面からのずれの最大（m） */
-function triDev(h: ArrayLike<number>, G: number, ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
-	const ha = h[ay * G + ax], hb = h[by * G + bx], hc = h[cy * G + cx];
+function triDev(h: ArrayLike<number>, G: number, ax: number, ay: number, bx: number, by: number, cx: number, cy: number, X: ArrayLike<number> | null = null, Y: ArrayLike<number> | null = null): number {
+	const ia = ay * G + ax, ib = by * G + bx, ic = cy * G + cx, ha = h[ia], hb = h[ib], hc = h[ic];
 	const d = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);   // 符号付きの面積の 2 倍（直角二等辺＝0 にはならない）
 	const x0 = Math.min(ax, bx, cx), x1 = Math.max(ax, bx, cx), y0 = Math.min(ay, by, cy), y1 = Math.max(ay, by, cy);
 	let worst = 0;
 	for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
 		const wb = ((x - ax) * (cy - ay) - (cx - ax) * (y - ay)) / d, wc = ((bx - ax) * (y - ay) - (x - ax) * (by - ay)) / d, wa = 1 - wb - wc;
 		if (wa < -1e-9 || wb < -1e-9 || wc < -1e-9) continue;
-		const dv = Math.abs(wa * ha + wb * hb + wc * hc - h[y * G + x]);
+		const i = y * G + x, dh = wa * ha + wb * hb + wc * hc - h[i];
+		const dv = X && Y ? Math.hypot(dh, wa * X[ia] + wb * X[ib] + wc * X[ic] - X[i], wa * Y[ia] + wb * Y[ib] + wc * Y[ic] - Y[i]) : Math.abs(dh);
 		if (dv > worst) worst = dv;
 	}
 	return worst;
