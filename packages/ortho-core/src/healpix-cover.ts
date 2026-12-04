@@ -40,6 +40,20 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	// リフト球は目より下の物だけ使う（球が目を呑むと unproject の出口が地球の裏側＝ゴミの標本）
 	const eyeR = Math.hypot(st.eye[0], st.eye[1], st.eye[2]), radii = [1, ...[groundR, farR].filter((r, i, a) => r > 1 && r < eyeR && a.indexOf(r) === i)];
 	for (let iy = 0; iy <= grid; iy++) for (let ix = 0; ix <= grid; ix++) for (const r of radii) { const ll = unproject(st, ix / grid * W, iy / grid * H, r); if (ll) nest.push(lonLatToNest(ll[0], ll[1], deep)); }
+	// 地平線ぎわの標本（2026-12-05）：低い目（z19・75° で目が地面の 70 m 上）では、格子の 1 行の間（空の行と地面の行の間）に 0.7〜29 km の地面が丸ごと入る。
+	// そこのタイルは縁が地平線の向こう（裏）＝大きさ -1・標本なし＝選ばれず、奥の陸が海の色・山の段彩が抜けた（大阪 z19.06 と z17.87 で遠景が急に変わった・Kenji のスクショ）。
+	// 列ごとに空と地面の境を二分で探し、境から地面の行へ向かって幾何級数で標本を足す（画面の上で地平線へ詰まる＝地面の上では遠くへ等比に伸びる）
+	for (const r of radii) for (let ix = 0; ix <= grid; ix++) {
+		const x = ix / grid * W;
+		for (let iy = 0; iy < grid; iy++) {
+			const a = unproject(st, x, iy / grid * H, r), b = unproject(st, x, (iy + 1) / grid * H, r);
+			if (!a === !b) continue;
+			let ys = iy / grid * H, yg = (iy + 1) / grid * H;   // ys＝空の側・yg＝地面の側
+			if (a) { ys = yg; yg = iy / grid * H; }
+			for (let k = 0; k < 14; k++) { const m = (ys + yg) / 2; if (unproject(st, x, m, r)) yg = m; else ys = m; }
+			for (let k = 0, d = Math.abs(yg - ys); k < 24; k++, d *= 2) { const y = ys + (a ? -d : d); if ((a ? y < iy / grid * H : y > (iy + 1) / grid * H)) break; const ll = unproject(st, x, y, r); if (ll) nest.push(lonLatToNest(ll[0], ll[1], deep)); }
+		}
+	}
 	nest.push(lonLatToNest(cam.center[0], cam.center[1], deep));   // 注視点は必ず覆う
 	const up = (n: number, order: number): number => Math.floor(n / 4 ** (deep - order));
 	// 根＝基底の 12 面ぜんぶ（標本が入らない面も、縁が画面に掛かれば拾う＝地球が画面に小さく映る時の縁の面）。minOrder より粗い段は必ず割る

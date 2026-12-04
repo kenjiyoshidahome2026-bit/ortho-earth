@@ -1220,12 +1220,16 @@ struct BldOut {
 	if (a_anchor.x > 1000.0) { base = (a_anchor.x - 20000.0) * F.elevP.x; } else if (F.ellP.z > 0.5) { base = elev1(F.origin + a_anchor) * F.elevP.x; } else { base = elevQ(F.origin + a_anchor) * F.elevP.x; }
 	// 建物を出す範囲の縁（EqualTiles・F.nearP.z〜F.fineP.w＝シーンの原点から r0〜r1 度・bld の枠だけ・0＝切）：r0 から r1 へ高さを 0 へ縮め、r1 の外は描かない
 	//   ＝範囲の外はタイル単位で建物を外す（流れの far）ので、縁がタイルの菱形の形に出ていた（2026-12-02）→ 原点からの円で消す。距離は原点からの経緯度の差（数 km＝平面で足りる）
-	var bk = 1.0;
-	if (F.fineP.w > 0.0) { let bd = length(vec2f(a_pos.x * F.trig.z, a_pos.y)); bk = 1.0 - smoothstep(F.nearP.z, F.fineP.w, bd); }
+	var bk = 1.0; var ring = 0.0;
+	if (F.fineP.w > 0.0) { let bd = length(vec2f(a_pos.x * F.trig.z, a_pos.y)); ring = smoothstep(F.nearP.z, F.fineP.w, bd); bk = 1.0 - ring; }
 	// 高さの倍率（F.fineP.z＝view.bldHeight・建物の枠だけ・1＝本来の高さ）：0 へ近づくほど足形だけ（平ら）＝引いた視点で建物を足形で見せる（EqualTiles・Kenji 2026-12-05「15〜16 はフットプリントだけ」）。
 	//   平らな時は地面との z-fight を避けて 2 m 浮かせる（単位球の値）
-	let kz = F.fineP.z;
-	let h = base + a_pos.z * bk * kz + (1.0 - kz) * (2.0 / 6371000.0);   // 地形標高 + 建物高さ
+	//   ↑旧（倍率で全部いっしょに伸ばす）。2026-12-05 Kenji「16〜17 の建物が伸びるやり方より、建物の高さで判断して建てる方がいい。円形のフィルターとの相性があまりよくない」
+	//   → F.fineP.z＝立てる高さの下限（単位球・view.bldMinH）：屋根の高さ a_pos.z が下限より低い建物は平ら、高い建物は本来の高さ（縮めない）。
+	//   円（r0〜r1）では縮める代わりに下限を 300 m 上げる＝縁へ行くほど高い建物だけが残る。下の頂点（a_pos.z＝0）は浮かせない
+	let thr = F.fineP.z + ring * (300.0 / 6371000.0);
+	let kz = smoothstep(thr * 0.85, thr + 1e-12, a_pos.z);
+	let h = base + a_pos.z * kz + select(0.0, (1.0 - kz) * (2.0 / 6371000.0), a_pos.z > 0.0);   // 地形標高 + 建物高さ（平らな屋根は 2 m 浮かす＝地面との z-fight 避け）
 	let relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線
 	o.shade = a_shade;
 	o.front = select(dot(dir, F.eye) - 1.0, 1.0, dot(F.eye, F.eye) < 1.0);

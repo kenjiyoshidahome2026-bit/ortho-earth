@@ -211,13 +211,16 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			far = () => false; rangeDeg = 0;
 			if (bldRange < Infinity && want.some(t => t.order === index!.maxOrder) && index.maxOrder > index.minOrder) {
 				// 物差し＝画面の右端の中点が落ちる地面までの距離（傾けても縮まない向き）× 対角/幅
-				const st = cameraState(cam, W, H), e = unproject(st, W, H / 2), r0 = e ? arcDeg(center, e) : Infinity, rs = bldRange * r0 * Math.hypot(W, H) / W, range = Math.max(rs, Math.min(bldRangeMin * 58.6 / 2 ** index.maxOrder, bldRangeMinCap * rs));   // 下限＝最も細かい段の 1 辺 × bldRangeMin（寄った視点で広げる）・ただし画面の範囲の bldRangeMinCap 倍まで
+				const st = cameraState(cam, W, H), e = unproject(st, W, H / 2), r0 = e ? arcDeg(center, e) : Infinity, rs = bldRange * r0 * Math.hypot(W, H) / W, rMin = bldRangeMin * 58.6 / 2 ** index.maxOrder, range = Math.max(rs, Math.min(rMin, bldRangeMinCap * rs)), rangeT = Math.max(rs, rMin);   // 下限＝最も細かい段の 1 辺 × bldRangeMin（寄った視点で広げる）・ただし画面の範囲の bldRangeMinCap 倍まで
 				if (range < Infinity) {
 					rangeDeg = range;
-					far = t => arcDeg(center, nestToLonLat(t.order, t.npix) as number[]) - 41.5 / 2 ** t.order > range;   // タイルの中心までの角距離 − 半分の対角（1 辺 ≈ 58.6°/2^order）
+					const farAt = (r: number) => (t: HpxTile) => arcDeg(center, nestToLonLat(t.order, t.npix) as number[]) - 41.5 / 2 ** t.order > r;   // タイルの中心までの角距離 − 半分の対角（1 辺 ≈ 58.6°/2^order）
+					// 建物を出さない遠さ（range＝頭打ちあり）と、最も細かい段を親へ粗くする遠さ（rangeT＝頭打ちなし）を分ける（2026-12-05 Kenji「ズームで急に遠景が変わります」）：
+					//   #1333 の頭打ちで z18〜20 の range が画面の 2 倍まで縮み、奥の道・地名のタイルまで 1 段粗い親へ替わった＝寄った瞬間に遠景の道が粗くなった
+					far = farAt(range); const farT = farAt(rangeT);
 					// 最も細かい段のうち、選ばれた兄弟が全部遠い親は、親 1 枚に置き換える（重なりは作らない＝近い子が 1 枚でもあれば子のまま）
 					const top = index.maxOrder, near = new Set<number>();
-					for (const t of want) if (t.order === top && !far(t)) near.add(t.npix >> 2);
+					for (const t of want) if (t.order === top && !farT(t)) near.add(t.npix >> 2);
 					const done = new Set<number>(), out: HpxTile[] = [];
 					for (const t of want) {
 						if (t.order !== top || near.has(t.npix >> 2)) { out.push(t); continue; }
