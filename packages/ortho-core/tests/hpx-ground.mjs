@@ -65,5 +65,9 @@ const overlap = keys => { const ts = keys.map(k => k.split("/").map(Number)); fo
 	await settle(m2, cam(10, 138.7, 35.3, 0.7), 80); const n2 = m2.patches;
 	ok(m.patches - 0 > n2, `親を作る分だけ多く作る（${n2} → ${n}）`);
 	m.open();
+	await settle(m, cam(6.5, 10, 46, 1.2), 200);
+	ok(m.show && m.show.under <= 400 && m.show.keys.some(k => +k.split("/")[0] <= 4), `引いて地平線に粗い段（Norder ≤4）が在っても、下げる量は 400 m まで（${m.show?.under.toFixed(0)} m）＝低地が海の下に沈まない`);
+	const b = m.g.stats().built; await settle(m, cam(6.5, 10, 46, 1.2), 40);
+	ok(m.g.stats().built === b, `落ち着いたら作り直さない（built ${b} のまま）`);
 }
 process.exit(fails ? 1 : 0);

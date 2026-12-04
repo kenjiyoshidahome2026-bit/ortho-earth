@@ -28,10 +28,12 @@ export interface HpxGroundOptions {
 	maxOrder?: number | null;
 	/** 同時に作る枚数（既定 2＝誤差の計算は重い・描画と同じスレッドの時。worker で作る時は本数 ×2 ほどに上げる＝取得の待ちを重ねる） */
 	concurrency?: number;
-	/** 持っておく枚数の上限（出している分は数えずに残す・既定 96）と、その合計（MB・既定 96） */
+	/** 持っておく枚数の上限（出している分・欲しい分・先に作る分は数えずに残す・既定 160）と、その合計（MB・既定 96） */
 	cacheMax?: number; cacheMB?: number;
 	/** 標高アトラスの地形を下げる量（m・既定 30）と、スカートを垂らす深さ（m・既定 80） */
 	under?: number; skirtM?: number;
+	/** 下げる量の上限（m・既定 400） */
+	underMax?: number;
 	/** selectHpxLOD へ渡す（ベクタの流れと同じ値にすると同じ番地が選ばれる） */
 	/** 欲しいタイルを全部始めたら、1 段引いた視点で選ばれる物も作っておく（既定 true）＝引いた時に既に在り、作り待ちの間に下げたアトラスの四角が出ない（2026-12-04 実機・z9 を跨いで引く途中の淡い四角） */
 	prefetchParents?: boolean;
@@ -47,7 +49,7 @@ const keyOf = (t: HpxTile): string => `${t.order}/${t.npix}`;
 const overlaps = (a: HpxTile, b: HpxTile): boolean => a.order <= b.order ? Math.floor(b.npix / 4 ** (b.order - a.order)) === a.npix : Math.floor(a.npix / 4 ** (a.order - b.order)) === b.npix;
 
 export function createHpxGround(o: HpxGroundOptions): HpxGround {
-	const { dem, renderer, requestDraw = () => {}, errorPx, minErrorM, minZoom = 9, extraOrders = 2, concurrency = 2, cacheMax = 96, under = 30, skirtM = 80 } = o;
+	const { dem, renderer, requestDraw = () => {}, errorPx, minErrorM, minZoom = 9, extraOrders = 2, concurrency = 2, cacheMax = 160, under = 30, underMax = 400, skirtM = 80 } = o;
 	const cacheBytes = (o.cacheMB ?? 96) << 20;
 	const ready = new Map<string, Item>(), pending = new Map<string, HpxTile>(), started = new Set<string>(), failed = new Map<string, number>();
 	let index: { minOrder: number; maxOrder: number; width: number } | null = null, indexP: Promise<void> | null = null, dead = false;
@@ -78,25 +80,28 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 	function drop(k: string): void { const it = ready.get(k); if (!it) return; ready.delete(k); bytes -= it.bytes; renderer.set("groundTile", { key: k, patch: null }); }
 	function choose(): void {
 		// 出し続ける物＝前に出していて、まだ出来ていない欲しいタイルに重なる物
-		const missing = want.filter(w => !ready.has(keyOf(w)));
+		// 標高が無いと分かった番地（failed＝Infinity）は待たない＝前の物や祖先を出し続けない（いつまでも粗いまま・2026-12-04 実機で shown < want のまま）
+		const missing = want.filter(w => !ready.has(keyOf(w)) && failed.get(keyOf(w)) !== Infinity);
 		const keep = shown.filter(s => ready.has(s.key) && missing.some(m => overlaps(m, s)));
-		const next = keep.slice();
+		const next = keep.slice(), fill = new Set<Item>();
 		for (const w of want) { const it = ready.get(keyOf(w)); if (it && !keep.includes(it) && !keep.some(s => overlaps(s, it))) next.push(it); }
 		// 何も出せない所（引いて新しく見えた所）は、出来ている祖先で埋める＝下げたアトラスの四角を見せない
 		for (const w of missing) {
 			if (next.some(s => overlaps(s, w))) continue;
 			// 祖先と重なる物（その子孫）は外して祖先 1 枚に替える＝一時的に粗くなるが穴は開かない
-			for (let d = 1; d <= w.order; d++) { const it = ready.get(`${w.order - d}/${Math.floor(w.npix / 4 ** d)}`); if (it) { for (let i = next.length - 1; i >= 0; i--) if (overlaps(next[i], it)) next.splice(i, 1); next.push(it); break; } }
+			for (let d = 1; d <= w.order; d++) { const it = ready.get(`${w.order - d}/${Math.floor(w.npix / 4 ** d)}`); if (it) { for (let i = next.length - 1; i >= 0; i--) if (overlaps(next[i], it)) next.splice(i, 1); next.push(it); fill.add(it); break; } }
 		}
 		for (const it of next) it.used = ++tick;
 		const key = next.map(i => i.key).join(",");
 		shown = next;
 		// 下げたアトラスの地形は、出しているタイルの許す誤差より深く下げる：地面の三角形は許す誤差（Norder 6 で約 330 m）まで実際の地面より沈みうる＝
 		// 30 m しか下げないと、平らで粗い板（極の氷）の沈んだ所からアトラスの地形が顔を出し、傾けた南極の手前や地平線に楔が出た（2026-12-04 実機）
-		if (key !== shownKey) { shownKey = key; renderer.set("groundShow", next.length ? { keys: next.map(i => i.key), under: Math.max(under, ...next.map(i => errorOf(i.order) + under)) } : null); requestDraw(); }
-		// 捨てる：出していない物を古い順に（枚数・バイト）
+		if (key !== shownKey) { shownKey = key; renderer.set("groundShow", next.length ? { keys: next.map(i => i.key), under: Math.min(underMax, Math.max(under, ...next.filter(i => !fill.has(i)).map(i => errorOf(i.order) + under))) } : null); requestDraw(); }
+		// ただし下げる量は underMax（既定 400 m）まで：引いた視点の地平線の粗い段（Norder 3〜4 で 1.2〜2.4 km）や埋めた祖先に合わせると、
+		// 低地のアトラスが海面より下に沈み、作り待ちの所が海の青になった（アルプス・2026-12-04 実機）
+		// 捨てる：出していない物を古い順に（枚数・バイト）。欲しい物と先に作った物は捨てない＝祖先で埋めて隠した欲しい物を捨てて作り直す繰り返しになった（built が 1 万まで増えた）
 		if (ready.size > cacheMax || bytes > cacheBytes) {
-			const keepBack = new Set(back.map(keyOf));   // 先に作った親は、引いた時のために残す
+			const keepBack = new Set([...want, ...back].map(keyOf));
 			const idle = [...ready.values()].filter(i => !next.includes(i) && !keepBack.has(i.key)).sort((a, b) => a.used - b.used);
 			for (const it of idle) { if (ready.size <= cacheMax && bytes <= cacheBytes) break; drop(it.key); }
 		}
