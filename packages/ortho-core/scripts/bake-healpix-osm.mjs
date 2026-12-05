@@ -36,6 +36,7 @@ import { hpxPath, cellOf, nestOf } from "../src/healpix.ts";
 import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight, hpxWholeTile } from "../src/healpixvt.ts";
 import { decodeMVT } from "../src/decode.ts";
 import { openPMTiles } from "./lib/pm-read.mjs";
+import { prepareOsmHeights, osmHeightIndex, gsiBuildingHeight } from "./lib/gsi-height.mjs";
 import { classifyGsi, gsiGeomToLonLat, gsiBuildingPart, gsiStitch, gsiFlagOk, gsiZoomFor, gsiTileRange, GSI_DEFAULT_URL, JAPAN_BOX } from "./lib/gsi-vt.mjs";
 
 const SELF = fileURLToPath(import.meta.url), ROOT = path.join(path.dirname(SELF), "../../..");
@@ -52,6 +53,8 @@ const LAYERS = ["earth", "landuse", "water", "roads", "buildings", "places", "bo
 //   範囲は --box（既定＝日本の箱）。出来た束の index.json に replaces（描く側が OSM の同じ名前の層を置き換える）を書く。建物（BldA）は --only=buildings で別の束へ
 const GSI = process.argv.some(a => a === "--gsi" || a.startsWith("--gsi=")) ? (opt("gsi") || GSI_DEFAULT_URL) : null;
 const GSI_REPLACES = ["roads", "water", "places", "boundaries"];
+// --gsi-heights=<OSM の建物の GeoJSONSeq（osmium export・属性＝タグ）>：地理院の建物に重なる OSM の建物の高さを付ける。無い建物は種別の仮の高さ（lib/gsi-height.mjs）
+const GSI_HEIGHTS = opt("gsi-heights");
 const ONLY = opt("only") ? new Set(opt("only").split(",")) : process.argv.some(a => a === "--gsi" || a.startsWith("--gsi=")) ? new Set(["water", "roads", "places", "boundaries"]) : null;   // 地理院：既定は建物を抜いた基図（建物は --only=buildings で別の束・関東の試し焼きで基図の N13 の 9 割が建物だった・2026-12-05）
 // --whole=buildings：この層の多角形はタイルの境目で切らず、代表点（外周の頂点の平均）のタイル 1 枚に丸ごと持たせる（最も細かい段だけ・2026-12-05 Kenji「境目で切れた建物を 1 棟に」）。
 //   座標はタイルの外へはみ出す。面の境目をまたぐ物だけは今までどおり切る（hpxWholeTile が null）
@@ -179,6 +182,8 @@ function worker() {
 		return used;
 	}
 	// 地理院の 1 タイル（メルカトル z/x/y）→ Norder k の切れ。タイルの枠で切る＝隣のタイルの縁取り分と二重にならない。建物は切らずに代表点のタイルだけで採る
+	let hix;   // OSM の高さの引き（仮の束の osm-heights.json・最初の建物で読む）
+	const withHeight = (props, rings) => { if (hix === undefined) { const f = path.join(TMP, "osm-heights.json"); hix = GSI_HEIGHTS && fs.existsSync(f) ? osmHeightIndex(f) : null; } const h = gsiBuildingHeight(hix, rings, props.kind_detail); return h ? { ...props, ...h } : props; };
 	function cutGsi({ k, z, x, y, view, data }) {
 		let seen = 0, used = 0; const bpieces = [];
 		const tile = decodeMVT(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
@@ -191,7 +196,7 @@ function worker() {
 			if (c.layer === "buildings") {   // 割らない：枠の中の建物はそのまま・枠をまたぐ建物は欠片にして親へ（全部読んだ後に gsiStitch でつなぐ）
 				const b = gsiBuildingPart(f, z, x, y, lay.extent); if (!b) continue;
 				used++;
-				if (b.piece) bpieces.push({ rings: b.piece.rings, props: c.props, ext: lay.extent }); else if (b.whole) emit(b.whole, { layer: c.layer, min: k, max: k, props: c.props, nameFrom: 0, whole: true });
+				if (b.piece) bpieces.push({ rings: b.piece.rings, props: c.props, ext: lay.extent }); else if (b.whole) emit(b.whole, { layer: c.layer, min: k, max: k, props: withHeight(c.props, b.whole.coords), nameFrom: 0, whole: true });
 				continue;
 			}
 			const g = gsiGeomToLonLat(f, z, x, y, lay.extent); if (!g) continue;
@@ -236,7 +241,7 @@ function worker() {
 		if (m.raw) m.rows = Buffer.from(m.raw.buffer, m.raw.byteOffset, m.raw.byteLength).toString("utf8").split("\n");   // 生の塊（行の切れ目で終わる）＝行に割るのは働き手
 		if (m.rows) { const p0 = pieces, used = cut(m.kind, m.rows, m.cols); parentPort.postMessage({ cut: 1, seen: m.rows.length, used, pieces: pieces - p0 }); }
 		else if (m.gsi) { const p0 = pieces, r = cutGsi(m.gsi); parentPort.postMessage({ cut: 1, seen: r.seen, used: r.used, pieces: pieces - p0, bpieces: r.bpieces }); }
-		else if (m.bgroups) { const p0 = pieces; for (const g of m.bgroups) emit({ type: "polygon", coords: g.coords }, { layer: "buildings", min: MAX, max: MAX, props: g.props, nameFrom: 0, whole: true }); parentPort.postMessage({ cut: 1, seen: 0, used: 0, pieces: pieces - p0 }); }
+		else if (m.bgroups) { const p0 = pieces; for (const g of m.bgroups) emit({ type: "polygon", coords: g.coords }, { layer: "buildings", min: MAX, max: MAX, props: withHeight(g.props, g.coords), nameFrom: 0, whole: true }); parentPort.postMessage({ cut: 1, seen: 0, used: 0, pieces: pieces - p0 }); }
 		else if (m.flush) { flush(); parentPort.postMessage({ flushed: 1 }); }
 		else if (m.files) pack(m.files).then(packed => parentPort.postMessage({ packed }));
 	});
@@ -247,6 +252,7 @@ async function main() {
 	const t0 = Date.now(); let pbf = opt("pbf"), source = "OpenStreetMap";
 	const PACK_ONLY = process.argv.includes("--pack-only");   // 読む・切るを飛ばして、残っている仮の束（<out>-tmp）から詰め直す（詰める段で落ちた時のやり直し）
 	if (GSI) source = `国土地理院最適化ベクトルタイル（${new Date().toISOString().slice(0, 10)} 取得）を加工して作成`;
+	if (GSI && GSI_HEIGHTS && (!ONLY || ONLY.has("buildings"))) source += "・建物の高さの一部は © OpenStreetMap contributors（ODbL）";
 	if (!LINES && !POLYS && !MIXED && !PACK_ONLY && !GSI) {
 		if (!pbf) {
 			pbf = path.join(OSM, "japan-latest.osm.pbf");
@@ -259,6 +265,10 @@ async function main() {
 	if (!PACK_ONLY) { fs.rmSync(TMP, { recursive: true, force: true }); fs.mkdirSync(TMP, { recursive: true }); }
 	console.log(`[hpx-osm] Norder ${MIN}..${MAX}・刻み ${EXT}${BOX ? `・範囲 ${BOX.join(",")}` : ""}・働き手 ${JOBS} → ${path.relative(ROOT, OUT)}`);
 
+	if (GSI && GSI_HEIGHTS && !PACK_ONLY && (!ONLY || ONLY.has("buildings"))) {   // 働き手より先に、高さの分かる OSM の建物だけを小さくしておく
+		const n = await prepareOsmHeights(path.resolve(GSI_HEIGHTS), path.join(TMP, "osm-heights.json"), BOX ?? JAPAN_BOX, osmBuildingHeight);
+		console.log(`  OSM の高さ：${n} 棟（${path.basename(GSI_HEIGHTS)}）`);
+	}
 	// 働き手の群れ：仕事（msg）を空いた働き手へ。返事 1 つで 1 仕事が終わる
 	const ws = [], idle = [], queue = []; let waiters = [];
 	const pump = () => { while (idle.length && queue.length) { const w = idle.pop(), j = queue.shift(); w.job = j; w.postMessage(j.msg); } if (queue.length < JOBS * 2) { const a = waiters; waiters = []; for (const r of a) r(); } };
