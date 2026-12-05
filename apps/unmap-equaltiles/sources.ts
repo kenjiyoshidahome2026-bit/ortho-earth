@@ -49,8 +49,8 @@ export const BUILDINGS_ON = true;
 export const DEFAULT_GSI = "https://api.ortho-earth.com/bucket/GIS/hpx/gsi-japan/";
 /** 日本の建物の束（地理院の建物 BldA・Norder 13・余白で切れた建物はつないで 1 棟・目録の replaces＝buildings）。地理院の束と一緒に読む。?gsibld=<URL> で差し替え、?gsibld=0 で読まない */
 export const DEFAULT_GSI_BUILDINGS = "https://api.ortho-earth.com/bucket/GIS/hpx/gsi-japan-buildings/";
-/** 地理院の束を既定で読むか（R2 に置くまで false） */
-export const GSI_ON = false;
+/** 地理院の束を既定で読むか（2026-12-05 基図と建物を R2 に置いた・Kenji「切り替える」＝true・?gsitiles=0 で OSM だけ） */
+export const GSI_ON = true;
 export const GSI_ATTRIBUTION = '<a href="https://github.com/gsi-cyberjapan/optimal_bvmap" target="_blank">国土地理院最適化ベクトルタイル</a>を加工して作成';
 /** 土地利用（landuse）を持つ最も細かい段（焼きの --landuse-max）。それより細かいタイルの下には、この段の祖先の緑を敷く */
 export const LANDUSE_MAX_ORDER = 10;
