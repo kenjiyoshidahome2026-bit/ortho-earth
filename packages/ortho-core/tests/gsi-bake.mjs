@@ -11,7 +11,7 @@ import { encodeHpxVt } from "../src/healpixvt.ts";
 import { decodeMVT } from "../src/decode.ts";
 import { writePMTiles } from "../../geopbf/src/convert/pmtiles.ts";
 import { classifyGsi, gsiZoomFor, gsiFlagOk, gsiTileRange, gsiStitch } from "../scripts/lib/gsi-vt.mjs";
-import { osmHeightIndex, osmHeightDir, plateauDir, gsiBuildingHeight, prepareOsmHeights } from "../scripts/lib/gsi-height.mjs";
+import { osmHeightIndex, osmHeightDir, plateauDir, gsiBuildingHeight, prepareOsmHeights, roofHeight } from "../scripts/lib/gsi-height.mjs";
 import { osmBuildingHeight } from "../src/healpixvt.ts";
 import { hpxTilePointLonLat } from "../src/healpixvt.ts";
 import { lonLatToNest } from "../src/healpix.ts";
@@ -60,9 +60,10 @@ ok(gsiFlagOk({ vt_flag17: 0 }, "hi", "RdCL") && gsiFlagOk({ vt_flag17: 0 }, "hi"
 	const e = gsiBuildingHeight(dix, [sq(139.7002, 35.6902, 139.7008, 35.6908)], 3101);
 	ok(n === 1 && files.length === 1 && /^\d+_\d+\.ndjson$/.test(files[0]) && e.height === 120 && e.height_src === "osm", `OSM の建物から高さの分かる物だけ・箱の中だけ・z12 の升ごと（${n} 棟・${files}・${e.height} m）`);
 	// PLATEAU の屋根の点（z12 の升ごと）＝建物の中の点の最大が OSM より先。中に点が無ければ OSM
-	const pd = path.join(dir, "plateau"); fs.mkdirSync(pd); fs.writeFileSync(path.join(pd, files[0]), "[139.7004,35.6904,77]\n[139.7005,35.6905,80.5]\n[139.7050,35.6950,300]\n");
+	const pd = path.join(dir, "plateau"); fs.mkdirSync(pd); fs.writeFileSync(path.join(pd, files[0]), "[139.7004,35.6904,77,300]\n[139.7005,35.6905,80.5,400]\n[139.7006,35.6906,95,3]\n[139.7050,35.6950,300,500]\n");
 	const pl = plateauDir(pd), f = gsiBuildingHeight(dix, [sq(139.7002, 35.6902, 139.7008, 35.6908)], 3101, pl), g = gsiBuildingHeight(dix, [sq(139.7101, 35.6901, 139.7102, 35.6902)], 3101, pl);
-	ok(f.height === 80.5 && f.height_src === "plateau" && g.height_src !== "plateau", `PLATEAU の屋根の点が先（${f.height} ${f.height_src}・点の無い建物は ${g.height_src}）`);
+	ok(f.height === 80.5 && f.height_src === "plateau" && g.height_src !== "plateau", `PLATEAU の屋根の点が先・屋上の小さな設備（95 m・3 m²）は拾わない（${f.height} ${f.height_src}・点の無い建物は ${g.height_src}）`);
+	ok(roofHeight([[0, 0, 30, 1000], [0, 0, 45, 10], [0, 0, 260, 5]]) === 30 && roofHeight([[0, 0, 12, 50], [0, 0, 14, 30]]) === 14 && roofHeight([[0, 0, 8, 5]]) === 8 && roofHeight([[0, 0, 10], [0, 0, 20]]) === 10, "屋根の高さ＝高い方から屋根の 5%（20〜200 m²）に届いた所");
 	fs.rmSync(dir, { recursive: true, force: true });
 }
 
