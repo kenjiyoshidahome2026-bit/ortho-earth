@@ -103,7 +103,7 @@ const osmB = path.join(dir, "osm-bld.geojsonseq");   // 大きな建物（3103�
 fs.writeFileSync(osmB, JSON.stringify({ type: "Feature", properties: { building: "office", height: "150" }, geometry: { type: "Polygon", coordinates: [[[139.7060, 35.6850], [139.7196, 35.6850], [139.7196, 35.6860], [139.7060, 35.6860], [139.7060, 35.6850]]] } }) + "\n");
 const outB = path.join(dir, "bld"), logB = execFileSync(process.execPath, [SCRIPT, `--gsi=${pm}`, `--box=${BOX.join(",")}`, "--min-order=10", "--order=13", `--out=${outB}`, "--jobs=2", "--only=buildings", `--gsi-heights=${osmB}`], { encoding: "utf8" });
 const idxB = JSON.parse(fs.readFileSync(path.join(outB, "index.json"), "utf8"));
-ok(idxB.layers.join() === "buildings" && !idxB.replaces && idxB.tiles.every(t => t.startsWith("Norder13/")), `建物の束：層は buildings だけ・replaces なし・Norder 13 だけ（${idxB.tiles.length} 枚）`);
+ok(idxB.layers.join() === "buildings" && idxB.replaces?.join() === "buildings" && idxB.cover?.cells.length > 0 && idxB.tiles.every(t => t.startsWith("Norder13/")), `建物の束：層は buildings だけ・replaces＝buildings と cover（日本の中は OSM の建物を出さない）・Norder 13 だけ（${idxB.tiles.length} 枚）`);
 ok(/欠片 \d+ → \d+ 棟/.test(logB), `枠をまたぐ建物をつないだ記録（${/枠をまたぐ建物：[^\n]*/.exec(logB)?.[0]}）`);
 {
 	const blds = [];
