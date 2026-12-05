@@ -93,16 +93,19 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gsi-bake-")), pm = path.join(
 fs.writeFileSync(pm, await writePMTiles(tiles, {}, { tileType: 1, compression: "gzip" }));
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../scripts/bake-healpix-osm.mjs");
 const log = execFileSync(process.execPath, [SCRIPT, `--gsi=${pm}`, `--box=${BOX.join(",")}`, "--min-order=10", "--order=13", `--out=${out}`, "--jobs=2"], { encoding: "utf8" });
-const outB = path.join(dir, "bld"), logB = execFileSync(process.execPath, [SCRIPT, `--gsi=${pm}`, `--box=${BOX.join(",")}`, "--min-order=10", "--order=13", `--out=${outB}`, "--jobs=2", "--only=buildings"], { encoding: "utf8" });
+const osmB = path.join(dir, "osm-bld.geojsonseq");   // 大きな建物（3103）に重なる OSM の建物（高さ 150 m）＝その高さが付く・他の 2 棟は種別の既定
+fs.writeFileSync(osmB, JSON.stringify({ type: "Feature", properties: { building: "office", height: "150" }, geometry: { type: "Polygon", coordinates: [[[139.7060, 35.6850], [139.7196, 35.6850], [139.7196, 35.6860], [139.7060, 35.6860], [139.7060, 35.6850]]] } }) + "\n");
+const outB = path.join(dir, "bld"), logB = execFileSync(process.execPath, [SCRIPT, `--gsi=${pm}`, `--box=${BOX.join(",")}`, "--min-order=10", "--order=13", `--out=${outB}`, "--jobs=2", "--only=buildings", `--gsi-heights=${osmB}`], { encoding: "utf8" });
 const idxB = JSON.parse(fs.readFileSync(path.join(outB, "index.json"), "utf8"));
 ok(idxB.layers.join() === "buildings" && !idxB.replaces && idxB.tiles.every(t => t.startsWith("Norder13/")), `建物の束：層は buildings だけ・replaces なし・Norder 13 だけ（${idxB.tiles.length} 枚）`);
 ok(/欠片 \d+ → \d+ 棟/.test(logB), `枠をまたぐ建物をつないだ記録（${/枠をまたぐ建物：[^\n]*/.exec(logB)?.[0]}）`);
 {
 	const blds = [];
-	for (const rel of idxB.tiles) { const npix = +/Npix(\d+)/.exec(rel)[1], t = decodeMVT(fs.readFileSync(path.join(outB, rel))); for (const f of t.buildings?.features ?? []) { let w = 180, e = -180, s = 90, n = -90; for (let i = 0; i < f.geom.coords.length; i += 2) { const ll = hpxTilePointLonLat(13, npix, f.geom.coords[i], f.geom.coords[i + 1], EXT); w = Math.min(w, ll[0]); e = Math.max(e, ll[0]); s = Math.min(s, ll[1]); n = Math.max(n, ll[1]); } blds.push({ code: f.props.kind_detail, w, e, s, n }); } }
+	for (const rel of idxB.tiles) { const npix = +/Npix(\d+)/.exec(rel)[1], t = decodeMVT(fs.readFileSync(path.join(outB, rel))); for (const f of t.buildings?.features ?? []) { let w = 180, e = -180, s = 90, n = -90; for (let i = 0; i < f.geom.coords.length; i += 2) { const ll = hpxTilePointLonLat(13, npix, f.geom.coords[i], f.geom.coords[i + 1], EXT); w = Math.min(w, ll[0]); e = Math.max(e, ll[0]); s = Math.min(s, ll[1]); n = Math.max(n, ll[1]); } blds.push({ code: f.props.kind_detail, h: f.props.height, src: f.props.height_src, w, e, s, n }); } }
 	const byCode = c => blds.filter(b => b.code === c);
 	ok(blds.length === 3 && byCode(3101).length === 1 && byCode(3102).length === 1 && byCode(3103).length === 1, `建物は 3 棟が 1 回ずつ（${blds.map(b => b.code).join(",")}）`);
 	const B = byCode(3103)[0];
+	ok(B?.h === 150 && B.src === "osm" && byCode(3101)[0]?.h === 6 && byCode(3102)[0]?.h === 12 && byCode(3102)[0]?.src === "gsi" && /OpenStreetMap/.test(idxB.source), `建物の高さ：OSM の重ね（${B?.h}）・種別の既定（${byCode(3101)[0]?.h}・${byCode(3102)[0]?.h}）・出典に OSM`);
 	ok(B && Math.abs(B.w - 139.7062) < 2e-6 && Math.abs(B.e - 139.7194) < 2e-6 && Math.abs(B.s - 35.6852) < 2e-6 && Math.abs(B.n - 35.6858) < 2e-6, `余白で切れた大きな建物が元の大きさの 1 棟に戻る（${B && [B.w, B.e].map(v => v.toFixed(5))}）`);
 }
 const idx = JSON.parse(fs.readFileSync(path.join(out, "index.json"), "utf8"));

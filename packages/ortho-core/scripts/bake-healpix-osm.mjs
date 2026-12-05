@@ -372,7 +372,7 @@ async function main() {
 
 	// ── 束ごとにタイルへ詰める（束＝働き手ごとのファイルの組・大きい束から配る）──
 	fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
-	const groups = new Map(); for (const f of fs.readdirSync(TMP)) { const k = f.slice(0, f.indexOf(".w")); if (FACE >= 0 && k !== "top" && Math.floor(+k.slice(1) / 4 ** (k[0] === "a" ? 6 : 8)) !== FACE) continue; const g = groups.get(k) ?? groups.set(k, { files: [], size: 0 }).get(k); g.files.push(f); g.size += fs.statSync(path.join(TMP, f)).size; }
+	const groups = new Map(); for (const f of fs.readdirSync(TMP)) { if (!/\.w\d+\.tsv$/.test(f)) continue;   /* 仮の束だけ（osm-heights.json などは拾わない） */ const k = f.slice(0, f.indexOf(".w")); if (FACE >= 0 && k !== "top" && Math.floor(+k.slice(1) / 4 ** (k[0] === "a" ? 6 : 8)) !== FACE) continue; const g = groups.get(k) ?? groups.set(k, { files: [], size: 0 }).get(k); g.files.push(f); g.size += fs.statSync(path.join(TMP, f)).size; }
 	const written = [], perBytes = {}, perMax = {}, perOrder = {}; let bytes = 0, big = 0;
 	await Promise.all([...groups.values()].sort((a, b) => b.size - a.size).map(g => run({ files: g.files }).then(r => {
 		for (const [rel, n] of r.packed) { const k = +/^Norder(\d+)/.exec(rel)[1]; written.push(rel); bytes += n; if (n > 500e3) big++; perOrder[k] = (perOrder[k] || 0) + 1; perBytes[k] = (perBytes[k] || 0) + n; perMax[k] = Math.max(perMax[k] || 0, n); }
