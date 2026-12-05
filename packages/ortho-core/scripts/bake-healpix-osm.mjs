@@ -36,7 +36,7 @@ import { hpxPath, cellOf, nestOf } from "../src/healpix.ts";
 import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight, hpxWholeTile } from "../src/healpixvt.ts";
 import { decodeMVT } from "../src/decode.ts";
 import { openPMTiles } from "./lib/pm-read.mjs";
-import { prepareOsmHeights, osmHeightIndex, gsiBuildingHeight } from "./lib/gsi-height.mjs";
+import { prepareOsmHeights, osmHeightDir, gsiBuildingHeight } from "./lib/gsi-height.mjs";
 import { classifyGsi, gsiGeomToLonLat, gsiBuildingPart, gsiStitch, gsiFlagOk, gsiZoomFor, gsiTileRange, GSI_DEFAULT_URL, JAPAN_BOX } from "./lib/gsi-vt.mjs";
 
 const SELF = fileURLToPath(import.meta.url), ROOT = path.join(path.dirname(SELF), "../../..");
@@ -182,8 +182,8 @@ function worker() {
 		return used;
 	}
 	// 地理院の 1 タイル（メルカトル z/x/y）→ Norder k の切れ。タイルの枠で切る＝隣のタイルの縁取り分と二重にならない。建物は切らずに代表点のタイルだけで採る
-	let hix;   // OSM の高さの引き（仮の束の osm-heights.json・最初の建物で読む）
-	const withHeight = (props, rings) => { if (hix === undefined) { const f = path.join(TMP, "osm-heights.json"); hix = GSI_HEIGHTS && fs.existsSync(f) ? osmHeightIndex(f) : null; } const h = gsiBuildingHeight(hix, rings, props.kind_detail); return h ? { ...props, ...h } : props; };
+	let hix;   // OSM の高さの引き（仮の束の osm-heights/＝z12 の升ごと・要る升だけ読む）
+	const withHeight = (props, rings) => { if (hix === undefined) { const d = path.join(TMP, "osm-heights"); hix = GSI_HEIGHTS && fs.existsSync(d) ? osmHeightDir(d) : null; } const h = gsiBuildingHeight(hix, rings, props.kind_detail); return h ? { ...props, ...h } : props; };
 	function cutGsi({ k, z, x, y, view, data }) {
 		let seen = 0, used = 0; const bpieces = [];
 		const tile = decodeMVT(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
@@ -266,7 +266,7 @@ async function main() {
 	console.log(`[hpx-osm] Norder ${MIN}..${MAX}・刻み ${EXT}${BOX ? `・範囲 ${BOX.join(",")}` : ""}・働き手 ${JOBS} → ${path.relative(ROOT, OUT)}`);
 
 	if (GSI && GSI_HEIGHTS && !PACK_ONLY && (!ONLY || ONLY.has("buildings"))) {   // 働き手より先に、高さの分かる OSM の建物だけを小さくしておく
-		const n = await prepareOsmHeights(path.resolve(GSI_HEIGHTS), path.join(TMP, "osm-heights.json"), BOX ?? JAPAN_BOX, osmBuildingHeight);
+		const n = await prepareOsmHeights(path.resolve(GSI_HEIGHTS), path.join(TMP, "osm-heights"), BOX ?? JAPAN_BOX, osmBuildingHeight);
 		console.log(`  OSM の高さ：${n} 棟（${path.basename(GSI_HEIGHTS)}）`);
 	}
 	// 働き手の群れ：仕事（msg）を空いた働き手へ。返事 1 つで 1 仕事が終わる
@@ -372,7 +372,7 @@ async function main() {
 
 	// ── 束ごとにタイルへ詰める（束＝働き手ごとのファイルの組・大きい束から配る）──
 	fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
-	const groups = new Map(); for (const f of fs.readdirSync(TMP)) { if (!/\.w\d+\.tsv$/.test(f)) continue;   /* 仮の束だけ（osm-heights.json などは拾わない） */ const k = f.slice(0, f.indexOf(".w")); if (FACE >= 0 && k !== "top" && Math.floor(+k.slice(1) / 4 ** (k[0] === "a" ? 6 : 8)) !== FACE) continue; const g = groups.get(k) ?? groups.set(k, { files: [], size: 0 }).get(k); g.files.push(f); g.size += fs.statSync(path.join(TMP, f)).size; }
+	const groups = new Map(); for (const f of fs.readdirSync(TMP)) { if (!/\.w\d+\.tsv$/.test(f)) continue;   /* 仮の束だけ（osm-heights/ などは拾わない） */ const k = f.slice(0, f.indexOf(".w")); if (FACE >= 0 && k !== "top" && Math.floor(+k.slice(1) / 4 ** (k[0] === "a" ? 6 : 8)) !== FACE) continue; const g = groups.get(k) ?? groups.set(k, { files: [], size: 0 }).get(k); g.files.push(f); g.size += fs.statSync(path.join(TMP, f)).size; }
 	const written = [], perBytes = {}, perMax = {}, perOrder = {}; let bytes = 0, big = 0;
 	await Promise.all([...groups.values()].sort((a, b) => b.size - a.size).map(g => run({ files: g.files }).then(r => {
 		for (const [rel, n] of r.packed) { const k = +/^Norder(\d+)/.exec(rel)[1]; written.push(rel); bytes += n; if (n > 500e3) big++; perOrder[k] = (perOrder[k] || 0) + 1; perBytes[k] = (perBytes[k] || 0) + n; perMax[k] = Math.max(perMax[k] || 0, n); }
