@@ -76,7 +76,7 @@ export function classifyGsi(L, p, gt) {
 		case "RvrCL": { const c = +p.vt_code; if (gt !== "LineString" || c === 5302 || c === 5322) return null; return { layer: "water", min: 7, props: { kind: "river" } }; }   // 枯れ川部・地下の人工水路は捨てる
 		case "Anno": return gt === "Point" ? anno(p) : null;
 		case "AdmBdry": { const c = +p.vt_code; if (gt !== "LineString") return null; return c === 1211 ? { layer: "boundaries", min: 4, props: { kind: "region" } } : c === 1212 ? { layer: "boundaries", min: 9, props: { kind: "county" } } : null; }
-		case "BldA": return gt === "Polygon" ? { layer: "buildings", min: 99, whole: true, props: { source: "gsi" } } : null;
+		case "BldA": return gt === "Polygon" ? { layer: "buildings", min: 99, whole: true, props: { source: "gsi", ...(+p.vt_code ? { kind_detail: +p.vt_code } : {}) } } : null;   // vt_code＝3101 普通建物・3102 堅ろう建物・3103 高層建物・3111／3112 無壁舎（高さは持たない）
 		default: return null;
 	}
 }
@@ -157,6 +157,62 @@ export function gsiGeomToLonLat(f, z, x, y, extent, whole = false) {
 	const out = [];
 	for (const r of open) { const k = clipRing(r, x0, y0, x1, y1); if (k.length >= 3) out.push(llR(k, Math.sign(area(r)) === outerSign)); }
 	return out.length ? { type: "polygon", coords: out } : null;
+}
+
+// ── 建物を割らない（2026-12-05・Kenji「建物は、割らない。」）──
+// 地理院のタイルは建物をタイルの外側の余白（z16 で 80 刻み≒10 m）の端で切っている＝関東の試し焼きで新宿の 9.4% が元の時点で欠けていた。
+// そこで、タイルの枠の中に収まる建物はそのまま（代表点のタイルへ丸ごと）、枠をまたぐ建物は枠で切った欠片にして、
+// 全部のタイルを読んだ後に、枠の上の切り口の区間（同じ線・同じ両端）が一致する欠片どうしをつないで 1 棟に戻す（gsiStitch）。
+// 座標は地球全体の通し座標（z の段のタイル番号×extent＋中の座標）の 4 倍を整数に丸めた物＝隣のタイルの欠片と切り口がぴったり同じ値になる。
+const Q = 4;
+
+/** 建物の 1 地物 → { whole: 経緯度の形 }（枠の中に収まる）か { piece: { rings: 通し座標×4 の整数の輪の列 } }（枠をまたぐ）か null */
+export function gsiBuildingPart(f, z, x, y, extent) {
+	const ox = x * extent, oy = y * extent, x0 = ox, y0 = oy, x1 = ox + extent, y1 = oy + extent;
+	const { coords: c, ends } = f.geom, rings = []; let s = 0;
+	for (const e of ends) { const r = []; for (let i = s; i < e; i += 2) r.push([ox + c[i], oy + c[i + 1]]); if (r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1]) r.pop(); if (r.length >= 3) rings.push(r); s = e; }
+	if (!rings.length) return null;
+	let inside = true; for (const r of rings) for (const q of r) if (q[0] < x0 || q[0] > x1 || q[1] < y0 || q[1] > y1) { inside = false; break; }
+	if (inside) return { whole: gsiGeomToLonLat(f, z, x, y, extent, true) ?? gsiGeomToLonLat(f, z, x, y, extent) };
+	const out = [];
+	for (const r of rings) { const k = clipRing(r, x0, y0, x1, y1); if (k.length >= 3) out.push(k.map(q => [Math.round(q[0] * Q), Math.round(q[1] * Q)])); }
+	return out.length ? { piece: { rings: out } } : null;
+}
+
+/**
+ * 枠をまたいだ建物の欠片をつなぐ。pieces＝[{ rings, props }]（gsiBuildingPart の piece に属性を付けた物）。
+ * 返り＝1 棟ずつの { coords: 経緯度の輪の列（外周＝正の面積・最初の輪＝いちばん大きい欠片の外周＝代表点）, props }。
+ * つなぐ鍵＝欠片の輪のうち、枠の線の上に並ぶ辺（同じ線の上の 2 点）＝[線・両端]。隣り合う別の建物は端の 1 点しか共有しない＝つながらない。
+ */
+export function gsiStitch(pieces, z, extent) {
+	const F = extent * Q, n = 2 ** z * extent * Q, parent = pieces.map((_, i) => i), keys = new Map();
+	const find = i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+	pieces.forEach((p, i) => {
+		for (const r of p.rings) for (let j = 0; j < r.length; j++) {
+			const a = r[j], b = r[(j + 1) % r.length];
+			let key = null;
+			if (a[0] === b[0] && a[0] % F === 0 && a[1] !== b[1]) key = `v${a[0]}:${Math.min(a[1], b[1])}:${Math.max(a[1], b[1])}`;
+			else if (a[1] === b[1] && a[1] % F === 0 && a[0] !== b[0]) key = `h${a[1]}:${Math.min(a[0], b[0])}:${Math.max(a[0], b[0])}`;
+			if (!key) continue;
+			const o = keys.get(key); if (o === undefined) keys.set(key, i); else { const ra = find(o), rb = find(i); if (ra !== rb) parent[Math.max(ra, rb)] = Math.min(ra, rb); }
+		}
+	});
+	const groups = new Map();
+	pieces.forEach((p, i) => { const g = find(i); (groups.get(g) ?? groups.set(g, []).get(g)).push(p); });
+	const area = r => { let s = 0; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; s += p[0] * q[1] - q[0] * p[1]; } return s; };
+	const ll = q => [q[0] / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * q[1] / n))) * 180 / Math.PI];
+	const out = [];
+	for (const g of groups.values()) {
+		// 各欠片の最初の輪＝外周（MVT の約束）。外周と同じ向きの輪は外周・逆は穴。いちばん大きい欠片の外周を先頭に（代表点）
+		g.sort((a, b) => Math.abs(area(b.rings[0])) - Math.abs(area(a.rings[0])));
+		const coords = [];
+		for (const p of g) {
+			const sign = Math.sign(area(p.rings[0])) || 1;
+			for (const r of p.rings) { const outer = Math.sign(area(r)) === sign, q = r.map(ll); if ((area(q) > 0) !== outer) q.reverse(); q.push(q[0]); coords.push(q); }
+		}
+		out.push({ coords, props: g[0].props, parts: g.length });
+	}
+	return out;
 }
 
 /** 経緯度の箱 → その z で掛かるタイルの範囲（両端を含む） */

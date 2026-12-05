@@ -3,7 +3,7 @@
 // 守るもの：(Norder, npix) で引いた中身が焼いた物と同じ／メルカトルの範囲の門に落とされない／無い所は空／鯖が落ちても次に取り直す
 import { encodeHpxVt, hpxTileGeoms, hpxFaceWindow } from "../src/healpixvt.ts";
 import { cellOf, lonLatToNest, hpxParent } from "../src/healpix.ts";
-import { createHpxVtSource, checkHpxVtIndex, combineHpxVtSources } from "../src/healpix-vt-src.ts";
+import { createHpxVtSource, checkHpxVtIndex, combineHpxVtSources, hpxInDeep } from "../src/healpix-vt-src.ts";
 import { writePMTiles } from "../../geopbf/src/convert/pmtiles.ts";
 
 let fails = 0;
@@ -211,5 +211,28 @@ ok(ranges > 2 && cached === 0 && probes === 0, `Range は全部 cache: "no-store
 	ok(kr.roads.tag === "osm" && kr.places.tag === "osm" && !kr.boundaries, "地理院の束が持たない所：OSM のまま");
 	const only = combineHpxVtSources(mk(["earth"], "osm", { has: () => false }), [gsi]);
 	ok((await only.tile(12, tokyo)).roads.tag === "gsi", "本体が空のタイルでも地理院の層は出る");
+}
+// ── 中身の範囲（cover）と、本体より細かい段（deep・日本だけ Norder 13）──
+{
+	const mk = (layers, { min = 4, max = 12, replaces, cover, has = () => true, tag } = {}) => ({
+		index: async () => ({ minOrder: min, maxOrder: max, extent: 4096, layers, faces: [{ face: 1, file: "face1.pmtiles", tiles: 1, bytes: 1 }], ...(replaces ? { replaces } : {}), ...(cover ? { cover } : {}) }),
+		raw: async () => null, nearest: async () => null, seed() {},
+		tile: async (order, npix, signal, need) => order <= max && order >= min && has(order, npix) ? Object.fromEntries(layers.filter(l => !need || need.has(l)).map(l => [l, { name: l, extent: 4096, features: [], tag }])) : { __empty: true } });
+	const c7 = lonLatToNest(139.767, 35.681, 7), t12 = lonLatToNest(139.767, 35.681, 12), t13 = lonLatToNest(139.767, 35.681, 13), sea12 = lonLatToNest(139.80, 35.55, 12), seoul12 = lonLatToNest(126.98, 37.57, 12);
+	const cover = { order: 7, cells: [c7, lonLatToNest(139.80, 35.55, 7)] };
+	const osm = mk(["earth", "roads", "places", "buildings"], { tag: "osm" });
+	const gsi = mk(["roads", "places"], { max: 13, replaces: ["roads", "places"], cover, has: (o, n) => o >= 7 && cover.cells.includes(Math.floor(n / 4 ** (o - 7))) && (o < 12 || Math.floor(n / 4 ** (o - 12)) !== sea12), tag: "gsi" });
+	const jb = mk(["buildings"], { min: 13, max: 13, replaces: ["buildings"], cover, has: (o, n) => cover.cells.includes(Math.floor(n / 4 ** (o - 7))), tag: "jb" });
+	const c = combineHpxVtSources(osm, [gsi, jb]);
+	const a12 = await c.tile(12, t12), s12 = await c.tile(12, sea12), k12 = await c.tile(12, seoul12), a13 = await c.tile(13, t13);
+	ok(a12.roads.tag === "gsi" && !a12.buildings && a12.earth.tag === "osm", "範囲の中・段 12：道は地理院・OSM の建物は出さない（建物の束は段 13 だけ）");
+	ok(!s12.roads && s12.earth?.tag === "osm", "範囲の中で地理院の束にタイルが無い（海）：OSM の道も出さない");
+	ok(k12.roads.tag === "osm" && k12.buildings.tag === "osm", "範囲の外：OSM のまま（建物も）");
+	ok(a13.roads.tag === "gsi" && a13.buildings.tag === "jb" && !a13.earth, "段 13（本体には無い）：地理院の道と建物（陸は下敷きが出す）");
+	const ix = await c.index();
+	ok(ix.maxOrder === 12 && ix.deep?.maxOrder === 13 && ix.deep.coverOrder === 7 && ix.deep.cells.has(c7) && ix.deep.cells.size === 2, "目録の deep：範囲の中は段 13 まで");
+	ok(!(await combineHpxVtSources(osm, [gsi]).index()).deep, "建物を細かい段に持つ束が無ければ deep にしない（日本で建物が消えるのを防ぐ）");
+	ok((await combineHpxVtSources(mk(["earth", "roads"]), [gsi]).index()).deep?.maxOrder === 13, "建物の無い構成なら地理院の束だけで deep");
+	ok(hpxInDeep(ix.deep, 13, t13) && !hpxInDeep(ix.deep, 12, seoul12) && hpxInDeep(ix.deep, 5, 0), "hpxInDeep：範囲の中・外・粗い段（子孫が入りうる）");
 }
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);

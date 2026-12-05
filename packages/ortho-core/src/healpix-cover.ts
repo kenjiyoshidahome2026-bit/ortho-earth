@@ -9,6 +9,8 @@ import { lonLatToNest, hpxBoundary, hpxId, HPX_MAX_ORDER, type HpxTile } from ".
 export interface SelectHpxOptions {
 	/** 段の範囲（目録の minOrder／maxOrder） */
 	minOrder?: number; maxOrder?: number;
+	/** タイルごとの最も細かい段（2026-12-05・日本だけ Norder 13）。maxOrder（全体の上限・標本の段）を越えない値を返す */
+	maxOrderAt?: ((order: number, npix: number) => number) | null;
 	/** 画面上の 1 辺がこれより大きいタイルは割る（px） */
 	tilePx?: number;
 	/** 画面の標本の格子（grid+1 の 2 乗の点） */
@@ -32,7 +34,7 @@ interface Node { order: number; npix: number; s: number[] | null }
 const Q: number[] = [];   // projectInto の受け（配列＝カメラの後ろの点は 6 要素で返る＝見分けに使う）
 
 /** 視野を覆う HEALPix のタイル（重なりなし・近い所ほど細かい段）。地球が画面に無ければ [] */
-export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false, groundR = 1, farR = groundR }: SelectHpxOptions = {}): HpxTile[] {
+export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, maxOrderAt = null, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false, groundR = 1, farR = groundR }: SelectHpxOptions = {}): HpxTile[] {
 	if (!(W > 0 && H > 0)) return [];
 	const st = cameraState(cam, W, H), deep = Math.min(HPX_MAX_ORDER, Math.max(maxOrder, minOrder));
 	// 標本：画面の格子の点を地球へ落とし、最も細かい段の番号にしておく（どのタイルの中か＝祖先かどうか、で分かる）
@@ -66,7 +68,7 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 		if (size < 0 && !t.s?.length) continue;   // 画面に掛からず、標本も入っていない
 		const th = sticky?.has(hpxId(t.order, t.npix)) ? tilePx * stickyRatio : tilePx;
 		// 縁が全部裏（size < 0）なのに標本が入っている＝画面より大きいタイル（地球全体を見ている時の粗い段）＝割る
-		if (t.order < minOrder || (t.order < maxOrder && (size < 0 || size > th) && out.length + stack.length + 4 <= maxTiles)) {
+		if (t.order < minOrder || (t.order < (maxOrderAt ? Math.min(maxOrder, maxOrderAt(t.order, t.npix)) : maxOrder) && (size < 0 || size > th) && out.length + stack.length + 4 <= maxTiles)) {
 			splitOut?.add(hpxId(t.order, t.npix));
 			const kids: Node[] = [0, 1, 2, 3].map(k => ({ order: t.order + 1, npix: t.npix * 4 + k, s: [] as number[] }));
 			if (t.s) for (const i of t.s) kids[up(nest[i], t.order + 1) - t.npix * 4].s!.push(i);

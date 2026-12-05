@@ -13,7 +13,7 @@ import { selectHpxLOD, hpxTileScreenPx, type SelectHpxOptions } from "./healpix-
 import { cameraState, unproject } from "./camera.ts";
 /** 2 点（[経度, 緯度]・度）の角距離（度） */
 const arcDeg = (a: ArrayLike<number>, b: ArrayLike<number>): number => { const r = Math.PI / 180, s1 = Math.sin((b[1] - a[1]) * r / 2), s2 = Math.sin((b[0] - a[0]) * r / 2); return 2 * Math.asin(Math.min(1, Math.sqrt(s1 * s1 + Math.cos(a[1] * r) * Math.cos(b[1] * r) * s2 * s2))) / r; };
-import type { HpxVtSource, HpxVtIndex } from "./healpix-vt-src.ts";
+import { hpxInDeep, type HpxVtSource, type HpxVtIndex } from "./healpix-vt-src.ts";
 import type { TilePayload } from "./tilepayload.ts";
 import { hpxTileBuilder, type HpxBuildKind } from "./hpxbuild.ts";
 import { mergeTiles, type MergedScene, type DrawOp, type BuildingsGeom } from "./scene.ts";
@@ -113,8 +113,10 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	const cache = new Map<number, Entry>();                 // hpxId → 組み立て済み（挿入順＝古い順）
 	const bcache = new Map<number, Entry>();                // 建物だけの子（取り足し）＝線・塗り・注記は組まない（同じ番地でも cache とは別に持つ）
 	/** 今の zoom で選んでよい最も細かい段（topMinZoom・orderMinZoom） */
-	const capOrder = (zoom: number): number => {
-		let m = zoom < topMinZoom ? Math.max(index!.minOrder, index!.maxOrder - 1) : index!.maxOrder;
+	/** そのタイルの場所の最も細かい段（2026-12-05・日本だけ Norder 13）：目録の deep の範囲の中は deep.maxOrder・外は maxOrder */
+	const topAt = (t: HpxTile): number => { const d = index!.deep; return d && t.order >= d.coverOrder && hpxInDeep(d, t.order, t.npix) ? d.maxOrder : index!.maxOrder; };
+	const capOrder = (zoom: number, top = index!.maxOrder): number => {
+		let m = zoom < topMinZoom ? Math.max(index!.minOrder, top - 1) : top;
 		if (orderMinZoom) for (let o = index!.minOrder + 1; o <= m; o++) if (orderMinZoom[o] != null && zoom < orderMinZoom[o]) { m = o - 1; break; }
 		return m;
 	};
@@ -201,15 +203,17 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		if (dead) return;
 		pose = { cam, W, H, lift };
 		if (!index || !faces) return;
+		// 最も細かい段はタイルごと（2026-12-05・日本だけ Norder 13）：目録の deep の範囲の中は deep.maxOrder・外は maxOrder
+		const deep = index.deep ?? null, top0 = index.maxOrder;
 		center = [cam.center[0], cam.center[1]];
 		if (cam.zoom < minZoom || Math.round(cam.zoom - 3) < index.minOrder - coarseSlack) want = [];   // 遠すぎる＝出さない（地球全体を最小の段で埋めに行かない）
 		else {
 			const split = new Set<number>();
-			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: capOrder(cam.zoom), sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
+			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: capOrder(cam.zoom, deep ? Math.max(top0, deep.maxOrder) : top0), ...(deep ? { maxOrderAt: (o: number, n: number) => o < deep.coverOrder ? capOrder(cam.zoom, Math.max(top0, deep.maxOrder)) : capOrder(cam.zoom, hpxInDeep(deep, o, n) ? deep.maxOrder : top0) } : {}), sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));   // 束の無い面は取りに行かない
 			sticky = split;
 			far = () => false; rangeDeg = 0;
-			if (bldRange < Infinity && want.some(t => t.order === index!.maxOrder) && index.maxOrder > index.minOrder) {
+			if (bldRange < Infinity && want.some(t => t.order === topAt(t)) && index.maxOrder > index.minOrder) {
 				// 物差し＝画面の右端の中点が落ちる地面までの距離（傾けても縮まない向き）× 対角/幅
 				const st = cameraState(cam, W, H), e = unproject(st, W, H / 2), r0 = e ? arcDeg(center, e) : Infinity, rs = bldRange * r0 * Math.hypot(W, H) / W, rMin = bldRangeMin * 58.6 / 2 ** index.maxOrder, range = Math.max(rs, Math.min(rMin, bldRangeMinCap * rs)), rangeT = Math.max(rs, rMin);   // 下限＝最も細かい段の 1 辺 × bldRangeMin（寄った視点で広げる）・ただし画面の範囲の bldRangeMinCap 倍まで
 				if (range < Infinity) {
@@ -219,15 +223,16 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 					//   #1333 の頭打ちで z18〜20 の range が画面の 2 倍まで縮み、奥の道・地名のタイルまで 1 段粗い親へ替わった＝寄った瞬間に遠景の道が粗くなった
 					far = farAt(range); const farT = farAt(rangeT);
 					// 最も細かい段のうち、選ばれた兄弟が全部遠い親は、親 1 枚に置き換える（重なりは作らない＝近い子が 1 枚でもあれば子のまま）
-					const top = index.maxOrder, near = new Set<number>();
-					for (const t of want) if (t.order === top && !farT(t)) near.add(t.npix >> 2);
+					const near = new Set<number>();   // 鍵＝親の hpxId（段が場所で違う＝日本は 13・外は 12）
+					for (const t of want) if (t.order === topAt(t) && !farT(t)) near.add(hpxId(t.order - 1, t.npix >> 2));
 					const done = new Set<number>(), out: HpxTile[] = [];
 					for (const t of want) {
-						if (t.order !== top || near.has(t.npix >> 2)) { out.push(t); continue; }
-						const p = Math.floor(t.npix / 4); if (!done.has(p)) { done.add(p); out.push({ order: top - 1, npix: p }); }
+						const pid = hpxId(t.order - 1, t.npix >> 2);
+						if (t.order !== topAt(t) || near.has(pid)) { out.push(t); continue; }
+						if (!done.has(pid)) { done.add(pid); out.push({ order: t.order - 1, npix: t.npix >> 2 }); }
 					}
 					want = out;
-					const far0 = far; far = t => (t.order === top - 1 && done.has(t.npix)) || far0(t);   // 置き換えた親には建物を取り足さない
+					const far0 = far; far = t => done.has(hpxId(t.order, t.npix)) || far0(t);   // 置き換えた親には建物を取り足さない
 				}
 			}
 			// 取る順＝手前から：細かい段（近い所ほど細かく選ばれる）が先・同じ段は画面に大きく映る方が先。
@@ -240,8 +245,8 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		// 建物の取り足し：最も細かい段の 1 つ粗い段で、画面に大きく映るタイルの子
 		extra = [];
 		if (buildings && bldFillRatio > 0 && cam.zoom >= topMinZoom && style.schema?.buildings && want.length) {
-			const st = cameraState(cam, W, H), px = (select.tilePx ?? 560) * bldFillRatio, top = index.maxOrder;
-			for (const t of want) if (t.order === top - 1 && !far(t) && hpxTileScreenPx(st, t, W, H, select.near) >= px) for (let k = 0; k < 4; k++) { const c = { order: top, npix: t.npix * 4 + k }; if (!far(c)) extra.push(c); }   // 親が近くても、遠い子の建物は取らない
+			const st = cameraState(cam, W, H), px = (select.tilePx ?? 560) * bldFillRatio;
+			for (const t of want) { const top = topAt({ order: t.order + 1, npix: t.npix * 4 }); if (t.order === top - 1 && !far(t) && hpxTileScreenPx(st, t, W, H, select.near) >= px) for (let k = 0; k < 4; k++) { const c = { order: top, npix: t.npix * 4 + k }; if (!far(c)) extra.push(c); } }   // 親が近くても、遠い子の建物は取らない
 		}
 		// 要らなくなった取得は止める
 		const wantIds = new Set([...want.map(t => hpxId(t.order, t.npix)), ...extra.map(t => -1 - hpxId(t.order, t.npix))]);   // 取り足しは負の鍵（同じ番地の普通の取得と別）
@@ -302,7 +307,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		bshown = extra.filter(t => bcache.has(-1 - hpxId(t.order, t.npix)) && shownIds.has(hpxId(t.order - 1, t.npix >> 2)));
 		trim(bcache, new Set(extra.map(t => -1 - hpxId(t.order, t.npix))), cacheMB * 0.4);
 		if (ucache.size > 96) { const hold = new Set([...under, ...underCover()].map(uid)); for (const id of ucache.keys()) { if (ucache.size <= 96) break; if (!hold.has(id)) drop(ucache, id); } }
-		const key = shown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|f" + shown.filter(t => t.order === index!.maxOrder && far(t)).map(t => t.npix).sort((a, b) => a - b).join(",") + "|b" + bshown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|" + underCover().map(uid).filter(id => ucache.get(id)?.p).sort((a, b) => a - b).join(",");
+		const key = shown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|f" + shown.filter(t => t.order === topAt(t) && far(t)).map(t => t.npix).sort((a, b) => a - b).join(",") + "|b" + bshown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|" + underCover().map(uid).filter(id => ucache.get(id)?.p).sort((a, b) => a - b).join(",");
 		if (key === lastKey) return;
 		lastKey = key;
 		if (!mergeT) mergeT = setTimeout(() => { mergeT = 0; if (!dead) merge(); }, mergeWait);

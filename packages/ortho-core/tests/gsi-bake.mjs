@@ -10,8 +10,9 @@ import { fileURLToPath } from "node:url";
 import { encodeHpxVt } from "../src/healpixvt.ts";
 import { decodeMVT } from "../src/decode.ts";
 import { writePMTiles } from "../../geopbf/src/convert/pmtiles.ts";
-import { classifyGsi, gsiZoomFor, gsiFlagOk, gsiTileRange } from "../scripts/lib/gsi-vt.mjs";
+import { classifyGsi, gsiZoomFor, gsiFlagOk, gsiTileRange, gsiStitch } from "../scripts/lib/gsi-vt.mjs";
 import { hpxTilePointLonLat } from "../src/healpixvt.ts";
+import { lonLatToNest } from "../src/healpix.ts";
 
 let fails = 0;
 const ok = (cond, msg) => { if (!cond) { console.error("✗", msg); fails++; } else console.log("✓", msg); };
@@ -28,11 +29,21 @@ ok(classifyGsi("RvrCL", { vt_code: 5302 }, "LineString") === null && classifyGsi
 ok(gsiZoomFor(4).z === 7 && gsiZoomFor(12).z === 15 && gsiZoomFor(13).z === 16 && gsiZoomFor(13).view === "hi" && gsiZoomFor(12).view === "lo", "Norder k ← z k＋3・Norder 13 は z16 の z17 の見え方");
 ok(gsiFlagOk({ vt_flag17: 2 }, "hi") && !gsiFlagOk({ vt_flag17: 2 }, "lo") && !gsiFlagOk({ vt_flag17: 0 }, "hi") && gsiFlagOk({}, "lo"), "vt_flag17 の見え方");
 
+// 隣り合う 2 棟（壁を共有し、その壁が枠を横切る）はつながらない＝切り口の区間（両端）が一致する欠片だけつなぐ
+{
+	const F = 4096 * 4 * 1000, sq = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+	const g = gsiStitch([{ rings: [sq(F - 40, 0, F, 40)], props: { a: 1 } }, { rings: [sq(F, 0, F + 40, 40)], props: { a: 1 } }, { rings: [sq(F - 40, 40, F, 80)], props: { b: 1 } }, { rings: [sq(F, 40, F + 40, 80)], props: { b: 1 } }], 16, 4096);
+	ok(g.length === 2 && g.every(x => x.parts === 2 && x.coords.length === 2), `壁を共有する隣の建物とはつながらない（${g.length} 棟・欠片 ${g.map(x => x.parts)}）`);
+}
+
 // 2. 合成の地理院の束（東京の小さな箱）を焼く
 const BOX = [139.70, 35.68, 139.72, 35.695], EXT = 4096;
 const merc = (lon, lat, z) => { const n = 2 ** z, s = Math.sin(lat * Math.PI / 180); return [(lon + 180) / 360 * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n]; };
 const road = [[139.7012, 35.6875], [139.7188, 35.6875]];   // 箱の中を東西に走る国道（どの段でもタイルの枠を何度も跨ぐ）
 const bldg = (() => { const [x, y] = merc(139.7, 35.69, 16), cx = (Math.floor(x) + 1), cy = y; const ll = (gx, gy) => { const n = 2 ** 16; return [gx / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * gy / n))) * 180 / Math.PI]; }; const d = 30 / EXT; return [ll(cx - d * 0.4, cy - d), ll(cx + d * 1.6, cy - d), ll(cx + d * 1.6, cy + d), ll(cx - d * 0.4, cy + d)]; })();   // z16 のタイルの縦の枠を跨ぐ建物（代表点は東側）
+// 大きな建物（z16 のタイル 2 枚半の幅）＝どのタイルでも余白（80 刻み）の端で切れている＝元の時点で欠けている（地理院の実データと同じ形）。つないで 1 棟に戻るか
+const big = [[139.7062, 35.6852], [139.7194, 35.6852], [139.7194, 35.6858], [139.7062, 35.6858]], small = [[139.7101, 35.6921], [139.7103, 35.6921], [139.7103, 35.6922], [139.7101, 35.6922]];
+const BUF = 80, clampBuf = q => [Math.min(EXT + BUF, Math.max(-BUF, q[0])), Math.min(EXT + BUF, Math.max(-BUF, q[1]))];
 const tiles = [];
 for (let k = 10; k <= 13; k++) {
 	const { z } = gsiZoomFor(k), r = gsiTileRange(BOX, z);
@@ -43,7 +54,11 @@ for (let k = 10; k <= 13; k++) {
 			{ name: "Anno", extent: EXT, features: [{ type: "point", parts: [[local([139.71, 35.69])]], props: { vt_code: 110, vt_text: "新宿区" } }] },
 			{ name: "AdmBdry", extent: EXT, features: [{ type: "line", parts: [[[139.705, 35.67], [139.705, 35.70]].map(local)], props: { vt_code: 1211 } }] },
 		];
-		if (z === 16) layers.push({ name: "BldA", extent: EXT, features: [{ type: "polygon", parts: [[...bldg, bldg[0]].map(local)], props: { vt_lvorder: 0 } }] });
+		if (z === 16) {
+			const fs_ = [{ type: "polygon", parts: [[...bldg, bldg[0]].map(local)], props: { vt_lvorder: 0, vt_code: 3102 } }, { type: "polygon", parts: [[...small, small[0]].map(local)], props: { vt_code: 3101 } }];
+			const b = [...big, big[0]].map(local).map(clampBuf); if (new Set(b.map(q => q.join())).size >= 4) fs_.push({ type: "polygon", parts: [b], props: { vt_code: 3103 } });
+			layers.push({ name: "BldA", extent: EXT, features: fs_ });
+		}
 		// MVT の面は y 下向きで外周が正の面積＝合成の輪の向きを合わせる
 		for (const L of layers) for (const f of L.features) if (f.type === "polygon") { const r0 = f.parts[0]; let a = 0; for (let i = 0; i < r0.length - 1; i++) a += r0[i][0] * r0[i + 1][1] - r0[i + 1][0] * r0[i][1]; if (a < 0) r0.reverse(); }
 		tiles.push({ z, x, y, data: encodeHpxVt(layers) });
@@ -53,8 +68,28 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gsi-bake-")), pm = path.join(
 fs.writeFileSync(pm, await writePMTiles(tiles, {}, { tileType: 1, compression: "gzip" }));
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../scripts/bake-healpix-osm.mjs");
 const log = execFileSync(process.execPath, [SCRIPT, `--gsi=${pm}`, `--box=${BOX.join(",")}`, "--min-order=10", "--order=13", `--out=${out}`, "--jobs=2"], { encoding: "utf8" });
+const outB = path.join(dir, "bld"), logB = execFileSync(process.execPath, [SCRIPT, `--gsi=${pm}`, `--box=${BOX.join(",")}`, "--min-order=10", "--order=13", `--out=${outB}`, "--jobs=2", "--only=buildings"], { encoding: "utf8" });
+const idxB = JSON.parse(fs.readFileSync(path.join(outB, "index.json"), "utf8"));
+ok(idxB.layers.join() === "buildings" && !idxB.replaces && idxB.tiles.every(t => t.startsWith("Norder13/")), `建物の束：層は buildings だけ・replaces なし・Norder 13 だけ（${idxB.tiles.length} 枚）`);
+ok(/欠片 \d+ → \d+ 棟/.test(logB), `枠をまたぐ建物をつないだ記録（${/枠をまたぐ建物：[^\n]*/.exec(logB)?.[0]}）`);
+{
+	const blds = [];
+	for (const rel of idxB.tiles) { const npix = +/Npix(\d+)/.exec(rel)[1], t = decodeMVT(fs.readFileSync(path.join(outB, rel))); for (const f of t.buildings?.features ?? []) { let w = 180, e = -180, s = 90, n = -90; for (let i = 0; i < f.geom.coords.length; i += 2) { const ll = hpxTilePointLonLat(13, npix, f.geom.coords[i], f.geom.coords[i + 1], EXT); w = Math.min(w, ll[0]); e = Math.max(e, ll[0]); s = Math.min(s, ll[1]); n = Math.max(n, ll[1]); } blds.push({ code: f.props.kind_detail, w, e, s, n }); } }
+	const byCode = c => blds.filter(b => b.code === c);
+	ok(blds.length === 3 && byCode(3101).length === 1 && byCode(3102).length === 1 && byCode(3103).length === 1, `建物は 3 棟が 1 回ずつ（${blds.map(b => b.code).join(",")}）`);
+	const B = byCode(3103)[0];
+	ok(B && Math.abs(B.w - 139.7062) < 2e-6 && Math.abs(B.e - 139.7194) < 2e-6 && Math.abs(B.s - 35.6852) < 2e-6 && Math.abs(B.n - 35.6858) < 2e-6, `余白で切れた大きな建物が元の大きさの 1 棟に戻る（${B && [B.w, B.e].map(v => v.toFixed(5))}）`);
+}
 const idx = JSON.parse(fs.readFileSync(path.join(out, "index.json"), "utf8"));
-ok(idx.replaces?.join(",") === "roads,water,places,boundaries" && /国土地理院最適化ベクトルタイル/.test(idx.source) && !idx.layers.includes("earth"), `index.json：replaces・出典（${idx.source}）`);
+ok(idx.replaces?.join(",") === "roads,water,places,boundaries" && /国土地理院最適化ベクトルタイル/.test(idx.source) && !idx.layers.includes("earth") && !idx.layers.includes("buildings"), `index.json：replaces・出典（${idx.source}）`);
+{
+	const tokyo7 = lonLatToNest(139.71, 35.69, 7);
+	ok(idx.cover?.order === 7 && idx.cover.cells.includes(tokyo7), `index.json：中身の範囲（Norder 7 のセル ${idx.cover?.cells}）`);
+	const PACK = path.join(path.dirname(SCRIPT), "pack-healpix-pmtiles.mjs"), pmOut = path.join(dir, "pm");
+	execFileSync(process.execPath, [PACK, `--in=${out}`, `--out=${pmOut}`, "--verify=20"], { encoding: "utf8" });
+	const pi = JSON.parse(fs.readFileSync(path.join(pmOut, "index.json"), "utf8"));
+	ok(pi.replaces?.join() === idx.replaces.join() && pi.cover?.cells.join() === idx.cover.cells.join() && pi.faces.length === 1 && pi.faces[0].face === 1, "束ねた目録にも replaces と cover が写る・面は N1 だけ");
+}
 ok(/Norder 13 ← 地理院 z16/.test(log) && /Norder 10 ← 地理院 z13/.test(log), "段ごとの z が記録に出る");
 
 // 3. 焼いたタイルを読む：道は段ごとに 1 本につながる（端の総延長が元と同じ）・建物は Norder 13 にだけ・1 回だけ
@@ -73,7 +108,7 @@ for (let k = 10; k <= 13; k++) {
 	ok(o && Math.abs(o.lonSpan[0] - 139.7012) < 1e-5 && Math.abs(o.lonSpan[1] - 139.7188) < 1e-5, `N${k}：道の両端が元どおり（${o?.lonSpan.map(v => v.toFixed(5))}）`);
 	ok(o && o.places === 1, `N${k}：注記は 1 回だけ（縁取りの二重なし・${o?.places}）`);
 }
-ok(byOrder[13].bld === 1 && [10, 11, 12].every(k => !byOrder[k].bld), `建物は Norder 13 にだけ・1 棟が 1 回（${byOrder[13].bld}）`);
+ok([10, 11, 12, 13].every(k => !byOrder[k].bld), "基図の束（既定）には建物が入らない");
 if (!process.env.KEEP) fs.rmSync(dir, { recursive: true, force: true }); else console.log(dir);
 if (fails) { console.error(`t-gsi-bake: ${fails} 件の失敗`); process.exit(1); }
 console.log("t-gsi-bake: ok");

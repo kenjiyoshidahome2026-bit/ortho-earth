@@ -36,7 +36,7 @@ import { hpxPath, cellOf, nestOf } from "../src/healpix.ts";
 import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight, hpxWholeTile } from "../src/healpixvt.ts";
 import { decodeMVT } from "../src/decode.ts";
 import { openPMTiles } from "./lib/pm-read.mjs";
-import { classifyGsi, gsiGeomToLonLat, gsiFlagOk, gsiZoomFor, gsiTileRange, GSI_DEFAULT_URL, JAPAN_BOX } from "./lib/gsi-vt.mjs";
+import { classifyGsi, gsiGeomToLonLat, gsiBuildingPart, gsiStitch, gsiFlagOk, gsiZoomFor, gsiTileRange, GSI_DEFAULT_URL, JAPAN_BOX } from "./lib/gsi-vt.mjs";
 
 const SELF = fileURLToPath(import.meta.url), ROOT = path.join(path.dirname(SELF), "../../..");
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -52,7 +52,7 @@ const LAYERS = ["earth", "landuse", "water", "roads", "buildings", "places", "bo
 //   範囲は --box（既定＝日本の箱）。出来た束の index.json に replaces（描く側が OSM の同じ名前の層を置き換える）を書く。建物（BldA）は --only=buildings で別の束へ
 const GSI = process.argv.some(a => a === "--gsi" || a.startsWith("--gsi=")) ? (opt("gsi") || GSI_DEFAULT_URL) : null;
 const GSI_REPLACES = ["roads", "water", "places", "boundaries"];
-const ONLY = opt("only") ? new Set(opt("only").split(",")) : null;
+const ONLY = opt("only") ? new Set(opt("only").split(",")) : process.argv.some(a => a === "--gsi" || a.startsWith("--gsi=")) ? new Set(["water", "roads", "places", "boundaries"]) : null;   // 地理院：既定は建物を抜いた基図（建物は --only=buildings で別の束・関東の試し焼きで基図の N13 の 9 割が建物だった・2026-12-05）
 // --whole=buildings：この層の多角形はタイルの境目で切らず、代表点（外周の頂点の平均）のタイル 1 枚に丸ごと持たせる（最も細かい段だけ・2026-12-05 Kenji「境目で切れた建物を 1 棟に」）。
 //   座標はタイルの外へはみ出す。面の境目をまたぐ物だけは今までどおり切る（hpxWholeTile が null）
 const WHOLE = opt("whole") ? new Set(opt("whole").split(",")) : null;   // --only=landuse,places：この層だけ焼く（他の層の分類は捨てる・陸 --land も層 earth が入っていなければ読まない）
@@ -180,7 +180,7 @@ function worker() {
 	}
 	// 地理院の 1 タイル（メルカトル z/x/y）→ Norder k の切れ。タイルの枠で切る＝隣のタイルの縁取り分と二重にならない。建物は切らずに代表点のタイルだけで採る
 	function cutGsi({ k, z, x, y, view, data }) {
-		let seen = 0, used = 0;
+		let seen = 0, used = 0; const bpieces = [];
 		const tile = decodeMVT(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
 		for (const [L, lay] of Object.entries(tile)) for (const f of lay.features) {
 			seen++;
@@ -188,10 +188,16 @@ function worker() {
 			const c = classifyGsi(L, f.props, f.type); if (!c) continue;
 			if (c.layer === "buildings" ? k !== MAX : k < c.min) continue;
 			if (ONLY && !ONLY.has(c.layer)) continue;
-			const g = gsiGeomToLonLat(f, z, x, y, lay.extent, !!c.whole); if (!g) continue;
-			used++; emit(g, { layer: c.layer, min: k, max: k, props: c.props, nameFrom: 0, whole: c.whole });
+			if (c.layer === "buildings") {   // 割らない：枠の中の建物はそのまま・枠をまたぐ建物は欠片にして親へ（全部読んだ後に gsiStitch でつなぐ）
+				const b = gsiBuildingPart(f, z, x, y, lay.extent); if (!b) continue;
+				used++;
+				if (b.piece) bpieces.push({ rings: b.piece.rings, props: c.props, ext: lay.extent }); else if (b.whole) emit(b.whole, { layer: c.layer, min: k, max: k, props: c.props, nameFrom: 0, whole: true });
+				continue;
+			}
+			const g = gsiGeomToLonLat(f, z, x, y, lay.extent); if (!g) continue;
+			used++; emit(g, { layer: c.layer, min: k, max: k, props: c.props, nameFrom: 0 });
 		}
-		return { seen, used };
+		return { seen, used, bpieces };
 	}
 	async function pack(files) {   // 1 つの束（働き手ごとのファイルの組）→ タイル。返り＝[相対パス, 大きさ] の列
 		// 記憶を抑える：まず行を文字列のままタイルごとに分け（＝ファイルの大きさ程度）、座標の配列に開くのは 1 タイルずつ（開いた配列は文字列の 20 倍ほど重い＝束ごと開くと全国で 100 GB 級になった・2026-11-27）
@@ -229,7 +235,8 @@ function worker() {
 	parentPort.on("message", m => {
 		if (m.raw) m.rows = Buffer.from(m.raw.buffer, m.raw.byteOffset, m.raw.byteLength).toString("utf8").split("\n");   // 生の塊（行の切れ目で終わる）＝行に割るのは働き手
 		if (m.rows) { const p0 = pieces, used = cut(m.kind, m.rows, m.cols); parentPort.postMessage({ cut: 1, seen: m.rows.length, used, pieces: pieces - p0 }); }
-		else if (m.gsi) { const p0 = pieces, r = cutGsi(m.gsi); parentPort.postMessage({ cut: 1, seen: r.seen, used: r.used, pieces: pieces - p0 }); }
+		else if (m.gsi) { const p0 = pieces, r = cutGsi(m.gsi); parentPort.postMessage({ cut: 1, seen: r.seen, used: r.used, pieces: pieces - p0, bpieces: r.bpieces }); }
+		else if (m.bgroups) { const p0 = pieces; for (const g of m.bgroups) emit({ type: "polygon", coords: g.coords }, { layer: "buildings", min: MAX, max: MAX, props: g.props, nameFrom: 0, whole: true }); parentPort.postMessage({ cut: 1, seen: 0, used: 0, pieces: pieces - p0 }); }
 		else if (m.flush) { flush(); parentPort.postMessage({ flushed: 1 }); }
 		else if (m.files) pack(m.files).then(packed => parentPort.postMessage({ packed }));
 	});
@@ -319,18 +326,25 @@ async function main() {
 	const fpt = () => pbf && (!ONLY || ONLY.has("places")) ? feed("points", null, ["place", "railway"]) : null;   // 点（地名・駅）＝ogr2ogr の points 層
 	// 地理院：段ごとに使う z のタイルを箱の中で引いて配る（無いタイル＝海は索引だけで飛ばす）。読みは同時に 24 本まで
 	async function feedGsi() {
-		const pm = await openPMTiles(GSI), box = BOX ?? JAPAN_BOX, st_ = st.mixed;
+		const pm = await openPMTiles(GSI), box = BOX ?? JAPAN_BOX, st_ = st.mixed, bpieces = []; let bz = 16, bext = 4096;
 		const ks = []; for (let k = MIN; k <= MAX; k++) if (!(ONLY && ONLY.size === 1 && ONLY.has("buildings") && k !== MAX)) ks.push(k);
 		for (const k of ks) {
 			const { z, view } = gsiZoomFor(k), r = gsiTileRange(box, z), jobs = [], inflight = new Set(); let n = 0;
 			for (let x = r.x0; x <= r.x1; x++) for (let y = r.y0; y <= r.y1; y++) {
-				const p = (async () => { const t = await pm.get(z, x, y); if (!t) return; n++; jobs.push(run({ gsi: { k, z, x, y, view, data: t.data } }).then(q => { st_.seen += q.seen; st_.used += q.used; pieces += q.pieces; tick(); })); })();
+				const p = (async () => { const t = await pm.get(z, x, y); if (!t) return; n++; jobs.push(run({ gsi: { k, z, x, y, view, data: t.data } }).then(q => { st_.seen += q.seen; st_.used += q.used; pieces += q.pieces; if (q.bpieces?.length) { bz = z; bext = q.bpieces[0].ext; for (const b of q.bpieces) bpieces.push(b); } tick(); })); })();
 				inflight.add(p); p.finally(() => inflight.delete(p));
 				if (inflight.size >= 24) await Promise.race(inflight);
 				const w = room(); if (w) await w;
 			}
 			await Promise.all(inflight); await Promise.all(jobs);
 			console.log(`\n  Norder ${k} ← 地理院 z${z}（${view === "hi" ? "z17 の見え方" : "z16 以下の見え方"}）：${n} 枚`);
+		}
+		if (bpieces.length) {   // 枠をまたいだ建物の欠片をつないで 1 棟ずつ配る（地理院の extent は 4096＝欠片の座標もその刻み）
+			const groups = gsiStitch(bpieces, bz, bext), joined = groups.filter(g => g.parts > 1).length, jobs = [];
+			console.log(`  枠をまたぐ建物：欠片 ${bpieces.length} → ${groups.length} 棟（つないだ ${joined} 棟）`);
+			bpieces.length = 0;
+			for (let i = 0; i < groups.length; i += 2000) { jobs.push(run({ bgroups: groups.slice(i, i + 2000) }).then(q => { pieces += q.pieces; tick(); })); const w = room(); if (w) await w; }
+			await Promise.all(jobs);
 		}
 		const s_ = pm.stats(); if (s_.requests) console.log(`  地理院から ${s_.requests} 回・${(s_.fetched / 1e6).toFixed(0)} MB 読んだ`);
 		pm.close();
@@ -357,7 +371,10 @@ async function main() {
 	for (const w of ws) await w.terminate();
 	if (!process.argv.includes("--keep-tmp")) fs.rmSync(TMP, { recursive: true, force: true });
 	written.sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: GSI ? source : `${source}・© OpenStreetMap contributors・ODbL`, ...(GSI && !(ONLY && ONLY.size === 1 && ONLY.has("buildings")) ? { replaces: GSI_REPLACES.filter(L => !ONLY || ONLY.has(L)) } : {}), layers: (ONLY ? LAYERS.filter(L => ONLY.has(L)) : LAYERS).filter(L => GSI ? L !== "earth" && L !== "landuse" : L !== "boundaries"), minOrder: MIN, maxOrder: MAX, extent: EXT, tiles: written, bytes }) + "\n");
+	// 地理院の束：中身を持つ範囲（Norder 7 のセル）＝描く側は、この中では本体の置き換える層を捨て、本体より細かい段（Norder 13）まで読む
+	const COVER = 7, cover = new Set();
+	if (GSI) for (const rel of written) { const k = +/^Norder(\d+)/.exec(rel)[1], n = +/Npix(\d+)/.exec(rel)[1]; if (k >= COVER) cover.add(Math.floor(n / 4 ** (k - COVER))); }
+	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: GSI ? source : `${source}・© OpenStreetMap contributors・ODbL`, ...(GSI && !(ONLY && ONLY.size === 1 && ONLY.has("buildings")) ? { replaces: GSI_REPLACES.filter(L => !ONLY || ONLY.has(L)) } : {}), layers: (ONLY ? LAYERS.filter(L => ONLY.has(L)) : LAYERS).filter(L => GSI ? L !== "earth" && L !== "landuse" : L !== "boundaries"), minOrder: MIN, maxOrder: MAX, ...(cover.size ? { cover: { order: COVER, cells: [...cover].sort((a, b) => a - b) } } : {}), extent: EXT, tiles: written, bytes }) + "\n");
 	const orders = Object.keys(perOrder).map(Number).sort((a, b) => a - b), tAll = (Date.now() - t0) / 1000;
 	console.log(`\n[hpx-osm] ${written.length} 枚・${(bytes / 1e6).toFixed(1)} MB・500 KB を超えるタイル ${big} 枚・段ごと ${orders.map(k => `N${k}:${perOrder[k]}`).join(" ")}・${tAll.toFixed(0)} 秒（読む・切る ${tRead.toFixed(0)}・詰める ${(tAll - tRead).toFixed(0)}）`);
 	console.log(`  段ごとの大きさ（枚・合計・1 枚の最大）：${orders.map(k => `N${k} ${perOrder[k]} 枚 ${(perBytes[k] / 1e6).toFixed(1)} MB 最大 ${(perMax[k] / 1e3).toFixed(0)} KB`).join("／")}`);
