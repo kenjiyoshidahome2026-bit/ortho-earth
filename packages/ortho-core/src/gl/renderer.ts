@@ -20,7 +20,7 @@ import { ELEV_RESAMPLE_VS, ELEV_RESAMPLE_FS } from "./glsl.ts";   // 標高セ�
 import { packResampleParams, cpuResampleCell, RESAMPLE_U32 } from "../elevcell.ts";   // 標高セルの再標本化の係数と CPU 退避（段階 3・gpu と共通）
 import { dashU, userAnchorPlan as planUserAnchor, hiFillOf, worldFanRuns, packCapQuads } from "../drawshared.ts";   // 描き手の共通の小物（段階 3・gpu と共通）
 import type { DashU, UserAnchorPlan } from "../drawshared.ts";
-import { fogKOf, fogFollow, fogNearOf, fogFarOf, terrainFogNearOf, fogFarCapOf, pitchFogK, pitchElevK, cityKOf, worldHypsoKOf, graticuleKOf, worldFadeOf, skyKOf, logCoefOf, mppxOf } from "../framek.ts";   // フレームの係数（段階 3・gpu と同式の正本）
+import { fogKOf, fogFollow, fogNearOf, fogFarOf, terrainFogNearOf, fogFarCapOf, pitchFogK, pitchElevK, cityKOf, worldHypsoKOf, graticuleKOf, worldFadeOf, nightAlphaOf, skyKOf, logCoefOf, mppxOf } from "../framek.ts";   // フレームの係数（段階 3・gpu と同式の正本）
 import { meshLodCount, setMeshLodScale, setMeshRange, setMeshLodZoom, meshLodMppx, liftGroundROf, pickMeshMasks, orMaskBytes, maskRows } from "../meshcull.ts";   // メッシュの束の選び（段階 3・gpu と共通）
 import { terrainGridUV, terrainMeshSliced } from "../terrainlod.ts";
 import { evalPaintZoomMemo } from "../paintzoom.ts";   // ズーム連続（V-Ph3＝S-P1-2）＝層の色・線幅を今の z で
@@ -2569,7 +2569,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 			gl.useProgram(nightProg);
 			setRayUniforms(nightProg, st);   // #65：視線の基底（f64）＋目＋c
 			gl.uniform3f(loc(gl, nightProg, "u_sun"), cs * Math.cos(sunLng), Math.sin(sunLat), cs * Math.sin(sunLng));
-			gl.uniform1f(loc(gl, nightProg, "u_alpha"), 0.5 * worldFade * globeA);   // v1 の夜面 50% × 出現フェード × 球体の不透明度
+			gl.uniform1f(loc(gl, nightProg, "u_alpha"), nightAlphaOf(cam.zoom) * worldFade * globeA);   // 夜面 50%（z≤1.5 は 82%・framek.ts nightAlphaOf） × 出現フェード × 球体の不透明度
 			gl.bindVertexArray(emptyVAO);
 			gl.drawArrays(gl.TRIANGLES, 0, 3);
 		}
