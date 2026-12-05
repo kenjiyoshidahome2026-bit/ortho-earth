@@ -87,6 +87,19 @@ export function osmHeightDir(dir, keep = 256) {
 	return { near: box => { const out = [], seen = new Set(); tilesOfBox(box, k => { const ix = shard(k); if (ix) for (const it of ix.near(box)) if (!seen.has(it)) { seen.add(it); out.push(it); } }); return out; } };
 }
 
+/**
+ * 建物の中の屋根の点 [lon, lat, h, 面積?] → 建物の高さ。いちばん高い点は屋上の設備（塔屋・アンテナ）のことがある（新宿の都庁で約 17 m 高く出た）
+ * ＝高い方から面積を足して、屋根の面積の 5%（20 m² 以上・最大 200 m²）に届いた所の高さ。面積の無い点は 1 m² と数える。
+ */
+export function roofHeight(pts) {
+	if (!pts.length) return 0;
+	let total = 0; for (const p of pts) total += p[3] ?? 1;
+	const need = Math.min(total, 200, Math.max(20, total * 0.05));
+	const s = [...pts].sort((a, b) => b[2] - a[2]); let acc = 0;
+	for (const p of s) { acc += p[3] ?? 1; if (acc >= need) return p[2]; }
+	return s[s.length - 1][2];
+}
+
 /** PLATEAU の屋根の点（apps/japan-map/scripts/plateau-heights.mjs の出力＝z12 の升ごとの行 [lon,lat,h]）→ 引ける形（要る升だけ読む） */
 export function plateauDir(dir, keep = 256) {
 	const cache = new Map();
@@ -108,14 +121,14 @@ export function plateauDir(dir, keep = 256) {
  */
 export function gsiBuildingHeight(ix, rings, kindDetail, pl = null) {
 	if (pl && rings.length) {
-		let best = 0;
+		const inside = [];
 		for (const r0 of rings) {
 			if (area(r0) <= 0) continue;   // 外周だけ（穴の中の点は数えない程度の差は無視）
 			const r = r0.length > 1 && r0[0][0] === r0[r0.length - 1][0] && r0[0][1] === r0[r0.length - 1][1] ? r0.slice(0, -1) : r0;
 			let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of r) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
-			for (const p of pl.points([x0, y0, x1, y1])) if (p[2] > best && inRing(p, r)) best = p[2];
+			for (const p of pl.points([x0, y0, x1, y1])) if (inRing(p, r)) inside.push(p);
 		}
-		if (best > 0) return { height: best, height_src: "plateau" };
+		const h = roofHeight(inside); if (h > 0) return { height: h, height_src: "plateau" };
 	}
 	if (ix && rings.length) {
 		let outer = rings[0], oa = 0; for (const r of rings) { const a = area(r); if (a > oa) { oa = a; outer = r; } }
