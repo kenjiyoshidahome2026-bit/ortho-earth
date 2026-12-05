@@ -20,7 +20,7 @@ const ROOF = 1.0, WALL = 0.76;             // 陰影（屋根明／壁暗）
  *  u＝壁の辺に沿って 0→1・v＝下 0／上 1・a／b＝辺の始点／終点が外形の角（折れが CORNER_DEG を超える）＝縦の線はそこだけ（丸い外形の縞を出さない）。
  *  描き手の頂点シェーダが読み解く（≥ 5 なら壁＝陰影は WALL）＝屋根（1.0）・浮いた部分の底（WALL）・線と点（1.0）はそのまま */
 export const WALL_EDGE = 10;
-const CORNER_DEG = 25, CORNER_COS = Math.cos(CORNER_DEG * Math.PI / 180);
+const CORNER_DEG = 25, CORNER_COS = Math.cos(CORNER_DEG * Math.PI / 180), CORNER_MIN_M = 2.5;   // 角＝折れが 25° 超・前後の辺がどちらも 2.5 m 以上
 const wallSh = (u: number, v: number, a: number, b: number): number => WALL_EDGE + 2 * (u + 2 * v + 4 * a + 8 * b);
 
 /** style.schema.buildings＝どの層のどの属性が建物の種別と階層を表すか */
@@ -86,6 +86,7 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 				let q = i; for (let t = 0; t < n; t++) { q = q + 1 < b ? q + 1 : a; if (ll[q * 2] !== ll[i * 2] || ll[q * 2 + 1] !== ll[i * 2 + 1]) break; }
 				const ux = (ll[i * 2] - ll[p * 2]) * kx, uy = ll[i * 2 + 1] - ll[p * 2 + 1], wx = (ll[q * 2] - ll[i * 2]) * kx, wy = ll[q * 2 + 1] - ll[i * 2 + 1];
 				const lu = Math.hypot(ux, uy), lw = Math.hypot(wx, wy); if (!(lu > 0) || !(lw > 0)) return 1;
+				if (Math.min(lu, lw) * 111320 < CORNER_MIN_M) return 0;   // 短い辺の折れ（地理院の外形の細かい階段）は角にしない＝縦の帯にならない
 				return (ux * wx + uy * wy) / (lu * lw) < CORNER_COS ? 1 : 0;
 			};
 			for (let r = 0; r < nr; r++) {
