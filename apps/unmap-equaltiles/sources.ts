@@ -32,8 +32,9 @@ export async function probeGel(url: string, fetchFn: typeof fetch = fetch): Prom
 	} catch (e) { return { ok: false, reason: `network or CORS (${(e as Error).name})`, ms: ms() }; }
 }
 
-/** 全球の EqualTiles（OSM：earth・water・roads・buildings／Norder 4〜12）の置き場 */
-export const DEFAULT_TILES = "https://api.ortho-earth.com/bucket/GIS/hpx/osm-world/";
+/** 全球の EqualTiles の基図（OSM：earth・landuse・water・roads・places／Norder 4〜12・建物なし）の置き場。
+ *  2026-12-05 から建物は別の束（DEFAULT_BUILDINGS）。建物入りの旧い束は GIS/hpx/osm-world/ に残してある（?tiles= で読める・戻す時の控え） */
+export const DEFAULT_TILES = "https://api.ortho-earth.com/bucket/GIS/hpx/osm-world-base/";
 /** 陸（earth）を持つ最も細かい段。それより細かいタイルの下には、この段の祖先の陸を敷く（焼きの --land-max） */
 export const LAND_MAX_ORDER = 9;
 /** 追加の束（土地利用 landuse＝Norder 10 まで・地名と駅の点 places）の置き場。主の束（45 GB）を焼き直さずに層を足す。?plus=<URL> で差し替え、?plus=0 で読まない */
@@ -41,8 +42,8 @@ export const DEFAULT_PLUS = "https://api.ortho-earth.com/bucket/GIS/hpx/osm-worl
 /** 建物の束（2026-12-05・Kenji「建物を基図から分離」）。基図の束から buildings の層だけを抜いた物（split-healpix-pmtiles.mjs）・Norder 12 だけ。
  *  建物だけを差し替えられる（日本は PLATEAU・海外は Overture など）・建物の段より引いた所では読まない。?bldtiles=<URL> で差し替え、?bldtiles=0 で読まない */
 export const DEFAULT_BUILDINGS = "https://api.ortho-earth.com/bucket/GIS/hpx/osm-world-buildings/";
-/** 建物の束を既定で読むか（R2 に置いてから true） */
-export const BUILDINGS_ON = false;
+/** 建物の束を既定で読むか（2026-12-05 R2 に置いた＝true） */
+export const BUILDINGS_ON = true;
 /** 土地利用（landuse）を持つ最も細かい段（焼きの --landuse-max）。それより細かいタイルの下には、この段の祖先の緑を敷く */
 export const LANDUSE_MAX_ORDER = 10;
 export const TILES_ATTRIBUTION = '<a href="https://www.openstreetmap.org/copyright" target="_blank">© OpenStreetMap</a> · EqualTiles';
@@ -62,7 +63,7 @@ export interface Sources { tiles: string; plus: string | null; /** 建物の束�
 export function sourcesFrom(href: string): Sources {
 	const q = new URL(href).searchParams, slash = (u: string) => u.replace(/\/?$/, "/");
 	const plus = q.get("plus") === "0" ? null : slash(safeUrl(q.get("plus"), href) ?? DEFAULT_PLUS);
-	// 建物の束を R2 に置くまでは既定で読まない（無い束の目録を本番が取り直し続けないため）。置いたら BUILDINGS_ON を true に。?bldtiles=1 で既定の置き場を試す
+	// BUILDINGS_ON が false なら既定で読まない（?bldtiles=1 で既定の置き場を試す）
 	const bq = q.get("bldtiles"), bld = bq === "0" || (!bq && !BUILDINGS_ON) ? null : slash((bq === "1" ? null : safeUrl(bq, href)) ?? DEFAULT_BUILDINGS);
 	const gelQ = q.get("gel"), useGel = gelQ != null && gelQ !== "" && gelQ !== "0";
 	return { tiles: slash(safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES), plus, bld, dem: useGel ? null : slash(safeUrl(q.get("demtiles"), href) ?? DEFAULT_DEM), gel: (gelQ === "1" ? null : safeUrl(gelQ, href)) ?? DEFAULT_GEL };
