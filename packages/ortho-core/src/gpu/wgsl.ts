@@ -1209,6 +1209,7 @@ struct BldOut {
 	@location(0) shade: f32,
 	@location(1) front: f32,
 	@location(2) fog: f32,
+	@location(12) eg: vec4f,   // 壁の辺の座標（x＝始点の角からの 0→1・y＝終点の角までの 1→0（角でない側は 1e3＝線なし）・z＝下 0／上 1・w＝1 で壁）＝輪郭線（派生の 4〜8 と重ならない番号）
 	@location(3) ll: vec2f,   // 絶対 lon/lat＝被覆マスクの uv 参照
 };
 @vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_shade: f32, @location(2) a_anchor: vec2f) -> BldOut {
@@ -1231,7 +1232,11 @@ struct BldOut {
 	let kz = smoothstep(thr * 0.85, thr + 1e-12, a_pos.z);
 	let h = base + a_pos.z * kz + select(0.0, (1.0 - kz) * (2.0 / 6371000.0), a_pos.z > 0.0);   // 地形標高 + 建物高さ（平らな屋根は 2 m 浮かす＝地面との z-fight 避け）
 	let relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線
-	o.shade = a_shade;
+	// 壁の頂点は shade に辺の印（buildings.ts の WALL_EDGE＋u×2＋v×20）＝読み解いて陰影は壁の 0.76・辺の座標は画素へ
+	if (a_shade >= 5.0) {
+		let k = u32(round((a_shade - 10.0) * 0.5)); let u = f32(k & 1u); let v = f32((k >> 1u) & 1u);
+		o.shade = 0.76; o.eg = vec4f(select(1e3, u, (k & 4u) != 0u), select(1e3, 1.0 - u, (k & 8u) != 0u), v, 1.0);
+	} else { o.shade = a_shade; o.eg = vec4f(1e3, 1e3, 0.5, 0.0); }
 	o.front = select(dot(dir, F.eye) - 1.0, 1.0, dot(F.eye, F.eye) < 1.0);
 	if (bk <= 0.0) { o.front = -1.0; }   // 範囲の外（高さ 0 の屋根が地面に貼り付くのも描かない）
 	o.fog = fogOf(F.originPt + relW);
@@ -1264,7 +1269,17 @@ struct BldOut {
 		if (maskedBy(M.bbox[3], uv3, textureSampleLevel(maskTex3, maskSamp, uv3, 0.0).r)) { discard; }
 	}
 	let c = mix(P.p0.rgb * in.shade, F.fogColor, in.fog);
-	return vec4f(c * P.p0.w, P.p0.w);   // ×グローバルα（クロスフェード・通常1＝不変）
+	return vec4f(bldEdge(c, in) * P.p0.w, P.p0.w);   // ×グローバルα（クロスフェード・通常1＝不変）
+}
+// 輪郭線（F.fineP.y＝濃さ 0〜1・建物の枠だけ・0＝切・?bldedge）：外形の角の縦の辺と壁の上下の辺から 1 画素ほどを暗く。
+//   画面で低い壁（高さ 20 px 未満）ほど薄く＝遠くの密集地が線だらけにならない・霧の中でも薄く
+fn bldEdge(c: vec3f, in: BldOut) -> vec3f {
+	let w = max(fwidth(in.eg.xyz), vec3f(1e-6));
+	let d = min(min(in.eg.x / w.x, in.eg.y / w.y), min(in.eg.z, 1.0 - in.eg.z) / w.z);   // 辺までの画素
+	let px = max(F.params.w, 1.0);
+	let far = smoothstep(6.0 * px, 20.0 * px, 1.0 / w.z);   // 壁の高さ（画素）
+	let e = (1.0 - smoothstep(0.6 * px, 1.4 * px, d)) * in.eg.w * far * F.fineP.y * (1.0 - in.fog);
+	return c * (1.0 - e);
 }
 `;
 
@@ -2399,7 +2414,7 @@ export const GLOBE_SH_WGSL = deriveWgsl(GLOBE_WGSL, [
 export const BUILDING_CAST_WGSL = deriveWgsl(BUILDING_WGSL, [
 	["\tp.z = logDepthZ(p.w);\n\to.pos = p;", "\to.pos = p;"],
 	["@fragment fn fs(in: BldOut) -> @location(0) vec4f {\n\tif (in.front < 0.0) { discard; }", "@fragment fn fs(in: BldOut) {"],
-	["\tlet c = mix(P.p0.rgb * in.shade, F.fogColor, in.fog);\n\treturn vec4f(c * P.p0.w, P.p0.w);   // ×グローバルα（クロスフェード・通常1＝不変）\n}", "}"],
+	["\tlet c = mix(P.p0.rgb * in.shade, F.fogColor, in.fog);\n\treturn vec4f(bldEdge(c, in) * P.p0.w, P.p0.w);   // ×グローバルα（クロスフェード・通常1＝不変）\n}", "}"],
 ], "BUILDING_CAST_WGSL");
 export const MESH_CAST_WGSL = deriveWgsl(MESH_WGSL, [
 	["\tp.z = logDepthZ(p.w);\n", ""],

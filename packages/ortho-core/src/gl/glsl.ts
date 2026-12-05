@@ -225,6 +225,7 @@ void main() {
 	float h = base + a_pos.z;                  // 地形標高 + 建物高さ
 	vec3 relW = rel + h * liftDir(ll, dir);    // (dir*(1+h)) − 原点3D を相殺なしで（地形の上に建物を積む。楕円体＝測地法線）
 	v_shade = a_shade;
+	if (v_shade >= 5.0) v_shade = 0.76;   // 壁の辺の印（buildings.ts の WALL_EDGE）＝GL は輪郭線を描かず陰影だけ
 	v_front = dot(u_eye, u_eye) < 1.0 ? 1.0 : dot(dir, u_eye) - 1.0;
 	v_fog = fogOf(u_originPt + relW);
 	gl_Position = u_clipT + u_mvp * vec4(relW, 0.0);

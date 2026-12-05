@@ -2618,6 +2618,7 @@ mapEl.querySelectorAll<HTMLElement>(".chip[data-k]").forEach(syncChip);
 if (layerState.rail) { renderer.set("view", { showRail: true }); railOverlay?.load(); }
 if (layerState.facility) loadLandmarks();   // 起動時に共有URL(l=facility)や opts.layers で施設ONなら台帳も取りに行く
 renderer.set("view", { showContour: layerState.terrain });
+if (EQT && (EQT.buildingsEdge != null || EQT.buildingsAlpha != null)) renderer.set("view", { ...(EQT.buildingsEdge != null ? { bldEdge: EQT.buildingsEdge } : {}), ...(EQT.buildingsAlpha != null ? { bldAlpha: EQT.buildingsAlpha } : {}) });   // 建物の輪郭線と不透明度（WebGPU だけ・Kenji 2026-12-05）
 
 // 操作方法カード（#hint）はオプトインガジェットへ移設＝gadgets/hint.js（6秒の自動表示・×の記憶ごと）。
 

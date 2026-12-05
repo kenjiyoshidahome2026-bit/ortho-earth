@@ -16,6 +16,12 @@ const EARTH_M = (): number => worldRadiusM();   // 単位球スケール換算�
 // 影は 1.6 倍長く、PLATEAU（実高さ）との被覆の切れ目に段差が出ていた。係数として残す＝見栄えの再導入でなく A/B と実験の口。
 const EXAG = 1.0;
 const ROOF = 1.0, WALL = 0.76;             // 陰影（屋根明／壁暗）
+/** 壁の頂点の shade に辺の印を入れる（輪郭線・Kenji 2026-12-05「建物のエッジを効かせて」）：shade＝WALL_EDGE＋2k、k＝u＋2v＋4a＋8b（0〜15 の整数）。
+ *  u＝壁の辺に沿って 0→1・v＝下 0／上 1・a／b＝辺の始点／終点が外形の角（折れが CORNER_DEG を超える）＝縦の線はそこだけ（丸い外形の縞を出さない）。
+ *  描き手の頂点シェーダが読み解く（≥ 5 なら壁＝陰影は WALL）＝屋根（1.0）・浮いた部分の底（WALL）・線と点（1.0）はそのまま */
+export const WALL_EDGE = 10;
+const CORNER_DEG = 25, CORNER_COS = Math.cos(CORNER_DEG * Math.PI / 180), CORNER_MIN_M = 2.5;   // 角＝折れが 25° 超・前後の辺がどちらも 2.5 m 以上
+const wallSh = (u: number, v: number, a: number, b: number): number => WALL_EDGE + 2 * (u + 2 * v + 4 * a + 8 * b);
 
 /** style.schema.buildings＝どの層のどの属性が建物の種別と階層を表すか */
 export interface BuildingsSchema { layer: string; levelKey?: string | null; codeKey?: string | null; heightByCode?: Record<string, number> | null; defaultHeight?: number | null;
@@ -72,13 +78,25 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 			for (let k = 0; k < nt; k++) { const j = tris[k] * 2; vtx(ll[j], ll[j + 1], h, ROOF); }
 			if (h0 > 0) for (let k = 0; k < nt; k++) { const j = tris[k] * 2; vtx(ll[j], ll[j + 1], h0, WALL); }   // 浮いている部分の底
 			// 壁（各リングの辺ごとに地上0→上h の quad）
-			const nr = (holes ? holes.length : 0) + 1;
+			const nr = (holes ? holes.length : 0) + 1, kx = Math.cos((oy + ll[1]) * Math.PI / 180);   // 角の判定は経度を緯度で縮めて
+			// 輪の頂点 i が角か（前の辺と次の辺の向きの差が CORNER_DEG を超える）。閉じた輪の最後の点＝最初の点の重複は 0 長の辺＝前後を飛ばして見る
+			const corner = (i: number, a: number, b: number): number => {
+				const n = b - a; if (n < 3) return 1;
+				let p = i; for (let t = 0; t < n; t++) { p = p > a ? p - 1 : b - 1; if (ll[p * 2] !== ll[i * 2] || ll[p * 2 + 1] !== ll[i * 2 + 1]) break; }
+				let q = i; for (let t = 0; t < n; t++) { q = q + 1 < b ? q + 1 : a; if (ll[q * 2] !== ll[i * 2] || ll[q * 2 + 1] !== ll[i * 2 + 1]) break; }
+				const ux = (ll[i * 2] - ll[p * 2]) * kx, uy = ll[i * 2 + 1] - ll[p * 2 + 1], wx = (ll[q * 2] - ll[i * 2]) * kx, wy = ll[q * 2 + 1] - ll[i * 2 + 1];
+				const lu = Math.hypot(ux, uy), lw = Math.hypot(wx, wy); if (!(lu > 0) || !(lw > 0)) return 1;
+				if (Math.min(lu, lw) * 111320 < CORNER_MIN_M) return 0;   // 短い辺の折れ（地理院の外形の細かい階段）は角にしない＝縦の帯にならない
+				return (ux * wx + uy * wy) / (lu * lw) < CORNER_COS ? 1 : 0;
+			};
 			for (let r = 0; r < nr; r++) {
 				const a = r === 0 ? 0 : holes![r - 1], b = r < nr - 1 ? holes![r] : nv;
+				let cPrev = corner(a, a, b); const cFirst = cPrev;
 				for (let i = a; i < b; i++) {
 					const j = (i + 1 < b) ? i + 1 : a, x0 = ll[i * 2], y0 = ll[i * 2 + 1], x1 = ll[j * 2], y1 = ll[j * 2 + 1];
-					vtx(x0, y0, h0, WALL); vtx(x1, y1, h0, WALL); vtx(x1, y1, h, WALL);
-					vtx(x0, y0, h0, WALL); vtx(x1, y1, h, WALL); vtx(x0, y0, h, WALL);
+					const c0 = cPrev, c1 = j === a ? cFirst : corner(j, a, b); cPrev = c1;
+					vtx(x0, y0, h0, wallSh(0, 0, c0, c1)); vtx(x1, y1, h0, wallSh(1, 0, c0, c1)); vtx(x1, y1, h, wallSh(1, 1, c0, c1));
+					vtx(x0, y0, h0, wallSh(0, 0, c0, c1)); vtx(x1, y1, h, wallSh(1, 1, c0, c1)); vtx(x0, y0, h, wallSh(0, 1, c0, c1));
 				}
 			}
 		}
