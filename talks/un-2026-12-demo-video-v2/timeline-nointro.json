@@ -12,7 +12,7 @@
    "id": "end",
    "eyebrow": "ortho-earth",
    "title": "The Earth is round.",
-   "sub": "From a street to the Solar System: one model.",
+   "sub": "HEALPix: astronomy and geography in harmony.",
    "by": "Kenji Yoshida"
   }
  ],
@@ -20,13 +20,13 @@
   {
    "id": "title",
    "t0": 0,
-   "t1": 6,
+   "t1": 5.5,
    "card": "title"
   },
   {
    "id": "ag1",
-   "t0": 6,
-   "t1": 9.5,
+   "t0": 5.5,
+   "t1": 11.0,
    "xcard": [
     "agenda-0",
     "agenda-1"
@@ -34,8 +34,8 @@
   },
   {
    "id": "r1",
-   "t0": 9.5,
-   "t1": 57.5,
+   "t0": 11.0,
+   "t1": 59.0,
    "clip": "r1-equal.mp4",
    "tag": [
     "1",
@@ -91,8 +91,8 @@
   },
   {
    "id": "ag2",
-   "t0": 57.5,
-   "t1": 60.0,
+   "t0": 59.0,
+   "t1": 61.0,
    "xcard": [
     "agenda-0",
     "agenda-2"
@@ -100,8 +100,8 @@
   },
   {
    "id": "r2",
-   "t0": 60.0,
-   "t1": 89.5,
+   "t0": 61.0,
+   "t1": 90.5,
    "clip": "r2-poles.mp4",
    "tag": [
     "2",
@@ -137,8 +137,8 @@
   },
   {
    "id": "ag3",
-   "t0": 89.5,
-   "t1": 92.0,
+   "t0": 90.5,
+   "t1": 92.5,
    "xcard": [
     "agenda-0",
     "agenda-3"
@@ -146,8 +146,8 @@
   },
   {
    "id": "r3",
-   "t0": 92.0,
-   "t1": 136.0,
+   "t0": 92.5,
+   "t1": 136.5,
    "clip": "r3-save.mp4",
    "tag": [
     "3",
@@ -208,7 +208,7 @@
   },
   {
    "id": "ag4",
-   "t0": 136.0,
+   "t0": 136.5,
    "t1": 138.5,
    "xcard": [
     "agenda-0",
@@ -257,73 +257,73 @@
  ],
  "captions": [
   [
-   13.0,
-   20.0,
+   14.5,
+   21.5,
    "Need a flat map? The globe unfolds into Equal Earth, fair to area."
   ],
   [
-   20.5,
-   32.0,
+   22.0,
+   33.5,
    "Slide it, zoom in. Still Equal Earth, still flat, never tilted."
   ],
   [
-   32.5,
-   45.0,
+   34.0,
+   46.5,
    "Statistics on a fair map: the Human Development Index (UNDP)…"
   ],
   [
-   45.5,
-   52.3,
+   47.0,
+   53.8,
    "…or population (UN Population Division). Every country at its true size."
   ],
   [
-   52.8,
-   57.2,
+   54.3,
+   58.7,
    "Close it, and it folds back to the same view on the globe."
   ],
   [
-   61.0,
-   67.4,
+   62.0,
+   68.4,
    "Web Mercator stops at 85° latitude. The poles are simply not on the map."
   ],
   [
-   67.9,
-   74.2,
+   68.9,
+   75.2,
    "Here they are: the Arctic, and Longyearbyen, Svalbard, at 78° north."
   ],
   [
-   77.0,
-   89.2,
+   78.0,
+   90.2,
    "And Antarctica: McMurdo Station, at 78° south. Same tiles, same detail."
   ],
   [
-   92.5,
-   101.8,
+   93.0,
+   102.3,
    "For field sites with no network: choose equal-area cells, about 100 km across."
   ],
   [
-   102.1,
-   104.9,
+   102.6,
+   105.4,
    "The size is known before you save."
   ],
   [
-   105.3,
-   113.7,
+   105.8,
+   114.2,
    "Saving just cuts each cell out of the 12 EqualTiles files. (fast-forward)"
   ],
   [
-   114.2,
-   119.0,
+   114.7,
+   119.5,
    "Offline: the saved cells still draw…"
   ],
   [
-   119.4,
-   123.5,
+   119.9,
+   124.0,
    "…and place search still works."
   ],
   [
-   124.0,
-   135.6,
+   124.5,
+   136.1,
    "Still offline: right down into Nairobi, street by street, building by building."
   ],
   [

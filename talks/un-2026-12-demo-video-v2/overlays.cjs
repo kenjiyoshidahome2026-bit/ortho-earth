@@ -14,7 +14,7 @@ const T = JSON.parse(fs.readFileSync(path.join(__dirname, 'timeline.json'), 'utf
     const rows = T.agenda.map((t, i) => { const on = i + 1 === k, dim = k > 0 && !on;
       return `<div style="display:flex;align-items:center;gap:40px;padding:22px 0 22px 36px;border-left:10px solid ${on ? '#E8743B' : 'transparent'};opacity:${dim ? .32 : 1}">
         <span style="font:700 72px 'Space Grotesk',sans-serif;color:#E8743B;width:60px">${i + 1}</span>
-        <span style="font:600 ${on ? 64 : 56}px 'Space Grotesk',sans-serif;color:#F4F1EA">${esc(t)}</span></div>`; }).join('');
+        <span style="font:600 56px 'Space Grotesk',sans-serif;color:#F4F1EA">${esc(t)}</span></div>`; }).join('');
     await shot('agenda-' + k, `<div class="card"><p class="eb">Live demo · in four parts</p><div style="display:flex;flex-direction:column;gap:8px;margin-top:12px">${rows}</div></div>`, true);
   }
   if (T.reveal) { const r = T.reveal, g = f => `<img src="file://${path.join(__dirname, f)}" style="position:absolute;left:150px;top:90px;width:900px;height:900px">`;
