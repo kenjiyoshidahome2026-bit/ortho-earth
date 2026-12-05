@@ -17,7 +17,7 @@ const exists = async (path: string): Promise<boolean> => { const p = path.split(
 
 export interface LocalState { files: LocalFiles; areas: SavedArea[]; hasIndex: Record<Bundle, boolean> }
 export async function listLocal(): Promise<LocalState> {
-	const empty = { files: { osm: [], plus: [], dem: [] }, areas: [], hasIndex: { osm: false, plus: false, dem: false } } as LocalState;
+	const empty = { files: { osm: [], plus: [], dem: [], bld: [] }, areas: [], hasIndex: { osm: false, plus: false, dem: false, bld: false } } as LocalState;
 	if (!opfsAvailable()) return empty;
 	const files = Object.fromEntries(await Promise.all(BUNDLES.map(async b => [b, await listPMTiles(bundleDir(b)).catch(() => [])]))) as LocalFiles;
 	const hasIndex = Object.fromEntries(await Promise.all(BUNDLES.map(async b => [b, await exists(`${bundleDir(b)}/index.json`)]))) as Record<Bundle, boolean>;

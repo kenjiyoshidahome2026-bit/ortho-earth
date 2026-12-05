@@ -4157,15 +4157,16 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 	const m = EQT ? ["", "only"] : /[?&]hpxvt=(\d+|auto|only)/.exec(location.search);
 	if (m && (m[1] === "auto" || m[1] === "only")) {
 		// ?hpxvt=auto ＝視点に合わせて出し入れする（4 段目・core の healpix-vt-flow）。move は 150ms に 1 回へ間引く。組み立ては今は main で 1 枚ずつ
-		// EqualTiles の追加の束（extraUrl・土地利用と地名の点など）＝主の束と同じタイルに層を足す。届かなければ主の束だけで描く
-		let hpxExtraIndex: Promise<Awaited<ReturnType<ReturnType<typeof import("@ortho-earth/core/healpix-vt-flow").createHpxVtSource>["index"]>> | null> = Promise.resolve(null);
+		// EqualTiles の追加の束（extraUrl・土地利用と地名の点・建物など。いくつでも）＝主の束と同じタイルに層を足す。届かなければ主の束だけで描く
+		const eqtExtraUrls = EQT ? ([] as string[]).concat(EQT.extraUrl ?? []).filter(Boolean).map(u => new URL(u, location.href).href) : [];
+		let hpxExtraIndex: Promise<(Awaited<ReturnType<ReturnType<typeof import("@ortho-earth/core/healpix-vt-flow").createHpxVtSource>["index"]>> | null)[]> = Promise.resolve([]);
 		const eqtSource = (f: typeof import("@ortho-earth/core/healpix-vt-flow")) => {
 			const main = f.createHpxVtSource({ baseUrl: new URL(EQT!.url, location.href).href });
-			if (!EQT!.extraUrl) return main;
+			if (!eqtExtraUrls.length) return main;
 			// 足しの束の目録も頁の頭で読み始める（tile worker へ配る分・下の hpxIndex）。読めなければ null＝worker が自分で読む
-			const extra = f.createHpxVtSource({ baseUrl: new URL(EQT!.extraUrl, location.href).href });
-			hpxExtraIndex = extra.index().catch(() => null);
-			return f.combineHpxVtSources(main, extra, e => console.warn("[equalTiles] extra failed", (e as Error)?.message ?? e));
+			const extras = eqtExtraUrls.map(u => f.createHpxVtSource({ baseUrl: u }));
+			hpxExtraIndex = Promise.all(extras.map(x => x.index().catch(() => null)));
+			return f.combineHpxVtSources(main, extras, e => console.warn("[equalTiles] extra failed", (e as Error)?.message ?? e));
 		};
 		Promise.all([import("@ortho-earth/core/healpix-vt-flow"), import("./vtops.ts")]).then(([f, v]) => {
 			const flowSink = HPX_ONLY && !/[?&]hpxsink=0/.test(location.search); let hpxMergeN = 0;
@@ -4173,7 +4174,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			//   2026-12-02：?hpxvt=only も worker へ（本人「建物を減らすのは最後の手段・worker を含め別の高速化を」＝傾けた時の取り足しで main の長いタスクが出ていた）
 			const flowWork = flowSink && !/[?&]hpxwork=0/.test(location.search);
 			const hpxStyle = (EQT?.style as never) ?? f.hpxOsmTrialStyle({ water: f.baseWaterColor(style as never), only: HPX_ONLY });   // 川・水面の色＝基図の海の色（作った時の基図。テーマを替えても追わない＝試しの間の割り切り）・only＝建物の申告と線に沿う名前を足す
-			if (flowWork) hpxInit({ style: hpxStyle, baseUrl: EQT ? new URL(EQT.url, location.href).href : `https://api.ortho-earth.com/bucket/${f.HPX_OSM_DIR}/`, extraUrl: EQT?.extraUrl ? new URL(EQT.extraUrl, location.href).href : null, li0: v.USER_LI0, underlays: EQT?.underlay ? ([] as { layers: string[] }[]).concat(EQT.underlay).slice(0, 8).map(u => u.layers) : [],
+			if (flowWork) hpxInit({ style: hpxStyle, baseUrl: EQT ? new URL(EQT.url, location.href).href : `https://api.ortho-earth.com/bucket/${f.HPX_OSM_DIR}/`, extraUrl: eqtExtraUrls.length ? eqtExtraUrls : null, li0: v.USER_LI0, underlays: EQT?.underlay ? ([] as { layers: string[] }[]).concat(EQT.underlay).slice(0, 8).map(u => u.layers) : [],
 				// 線の端点へ地面の高さを焼く（タイル単位の地面＝?ground=tiles・WebGPU・EqualTiles の標高の時だけ。?linebake=0 で切る）＝地面と同じ誤差の決め方
 				ground: gpuBackend && /[?&]ground=tiles/.test(location.search) && !/[?&]linebake=0/.test(location.search) && (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" ? { url: (DEM0 as unknown as { url: string }).url, maxOrder: Number.isInteger((DEM0 as { maxOrder?: number }).maxOrder) ? (DEM0 as { maxOrder?: number }).maxOrder! : null, lowMem: LOW_MEM, ...(qNum(/[?&]grounderr=([\d.]+)/, 0) > 0 ? { errorPx: qNum(/[?&]grounderr=([\d.]+)/, 0) } : {}) } : null });
 			// 目録（index.json）は main が 1 度読んで tile worker へ配る（2026-12-03・M1 の実測：worker 4 本が同じ URL を 1 本ずつ直列に取り直し、4 本目は 0.67 秒待ってから束を読み始めた）。
@@ -4181,8 +4182,8 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			const hpxSrc0 = EQT ? eqtSource(f) : f.createHpxVtSource({ apiUrl: "https://api.ortho-earth.com" });
 			let hpxIndexSent = false;
 			const hpxSrc: typeof hpxSrc0 = !flowWork ? hpxSrc0 : { ...hpxSrc0, index: async () => {
-				const [i, x] = await Promise.all([hpxSrc0.index(), hpxExtraIndex]);
-				if (!hpxIndexSent) { hpxIndexSent = true; if (x) hpxIndex(x, "extra"); hpxIndex(i); }
+				const [i, xs] = await Promise.all([hpxSrc0.index(), hpxExtraIndex]);
+				if (!hpxIndexSent) { hpxIndexSent = true; xs.forEach((x, n) => { if (x) hpxIndex(x, n); }); hpxIndex(i); }
 				return i;
 			} };
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({

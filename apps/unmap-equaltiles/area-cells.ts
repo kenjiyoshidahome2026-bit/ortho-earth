@@ -13,7 +13,8 @@ export const MAX_CELLS = 100;
 export const AREA_CAP = 1.5e9;
 /** 端末の置き場の根 */
 export const ROOT_DIR = "unmap-eqt";
-export const BUNDLES = ["osm", "plus", "dem"] as const;
+/** 束：地図（OSM の基図）・緑と地名・標高・建物（2026-12-05 に基図から分けた束） */
+export const BUNDLES = ["osm", "plus", "dem", "bld"] as const;
 export type Bundle = typeof BUNDLES[number];
 export const bundleDir = (b: Bundle): string => `${ROOT_DIR}/${b}`;
 export const CATALOG = `${ROOT_DIR}/areas.json`;
@@ -22,7 +23,7 @@ export const PLACES_DIR = `${ROOT_DIR}/places`;
 /** 書きかけの保存（仕事の列と範囲）＝閉じても次に開いた時に続きから */
 export const PENDING = `${ROOT_DIR}/pending.json`;
 /** 世界の土台（回線が無くても地球が白くならない）＝面を丸ごと、この段まで。OSM は Norder 4〜5・標高は束の最初の段〜3（段彩の絵の Norder 0 を含む） */
-export const WORLD_MAX: Record<Bundle, number | null> = { osm: 5, plus: null, dem: 3 };
+export const WORLD_MAX: Record<Bundle, number | null> = { osm: 5, plus: null, dem: 3, bld: null };
 
 /** 面のファイル名 */
 export const faceFile = (face: number, id: string): string => `face${face}-${id}.pmtiles`;

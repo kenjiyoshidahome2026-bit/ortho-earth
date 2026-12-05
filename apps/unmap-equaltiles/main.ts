@@ -41,7 +41,7 @@ function mountNamePicker(): void {
 const demProbe = SRC.dem ? probeTiles(SRC.dem) : null;
 // 確認の札：EqualTiles の目録・標高（EqualTiles の目録か GEL の Range）・描き手
 const card = document.getElementById("status");
-const rows: Record<string, string> = { tiles: "EqualTiles: …", ...(SRC.plus ? { plus: "Green & places: …" } : {}), gel: SRC.dem ? "Elevation: …" : "GEL terrain: …", gpu: "Renderer: …" };
+const rows: Record<string, string> = { tiles: "EqualTiles: …", ...(SRC.plus ? { plus: "Green & places: …" } : {}), ...(SRC.bld ? { bld: "Buildings: …" } : {}), gel: SRC.dem ? "Elevation: …" : "GEL terrain: …", gpu: "Renderer: …" };
 const paint = () => { if (card) card.querySelector(".rows")!.innerHTML = Object.values(rows).map(t => `<li>${t}</li>`).join(""); };
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const dataBtn = document.getElementById("data-btn") as HTMLButtonElement | null;
@@ -60,6 +60,10 @@ if (card) {
 		rows.plus = r.ok ? `Green &amp; places: <b class="ok">OK</b> · Norder ${r.minOrder}–${r.maxOrder} · ${(r.bytes! / 1e9).toFixed(2)} GB · ${r.ms} ms` : `Green &amp; places: <b class="ng">not yet</b> · ${esc(r.reason || "")}`;
 		paint();
 	});
+	if (SRC.bld) void probeTiles(SRC.bld).then(r => {   // 建物の束（2026-12-05 に基図から分けた）。無くても基図だけで描く
+		rows.bld = r.ok ? `Buildings: <b class="ok">OK</b> · Norder ${r.minOrder}–${r.maxOrder} · ${(r.bytes! / 1e9).toFixed(2)} GB · ${r.ms} ms` : `Buildings: <b class="ng">not yet</b> · ${esc(r.reason || "")}`;
+		paint();
+	});
 	if (demProbe) void demProbe.then(r => {
 		rows.gel = r.ok ? `Elevation: <b class="ok">OK</b> · EqualTiles · Norder ${r.minOrder}–${r.maxOrder} · ${(r.bytes! / 1e9).toFixed(1)} GB · ${r.ms} ms` : `Elevation: <b class="ng">NG</b> · ${esc(r.reason || "")}`;
 		paint();
@@ -75,8 +79,8 @@ if (card) {
 	await setLang();
 	document.documentElement.lang = getLang(); document.documentElement.dir = isRTL() ? "rtl" : "ltr";
 	// 端末に保存したセル（OPFS）＝束ごとに面の道を集め、読み口の URL に印を付ける
-	const local: LocalState = await listLocal().catch(e => { console.warn("[unmap-equaltiles] cannot list local files", e); return { files: { osm: [], plus: [], dem: [] }, areas: [], hasIndex: { osm: false, plus: false, dem: false } }; });
-	const tilesUrl = localUrl(SRC.tiles, "osm", local, ONLINE), plusUrl = SRC.plus ? localUrl(SRC.plus, "plus", local, ONLINE) : null, demUrl = SRC.dem ? localUrl(SRC.dem, "dem", local, ONLINE) : null;
+	const local: LocalState = await listLocal().catch(e => { console.warn("[unmap-equaltiles] cannot list local files", e); return { files: { osm: [], plus: [], dem: [], bld: [] }, areas: [], hasIndex: { osm: false, plus: false, dem: false, bld: false } }; });
+	const tilesUrl = localUrl(SRC.tiles, "osm", local, ONLINE), plusUrl = SRC.plus ? localUrl(SRC.plus, "plus", local, ONLINE) : null, bldUrl = SRC.bld ? localUrl(SRC.bld, "bld", local, ONLINE) : null, demUrl = SRC.dem ? localUrl(SRC.dem, "dem", local, ONLINE) : null;
 	const panel = card?.querySelector(".local") as HTMLElement | null;
 	let justSaved: string | null = null;
 	try { justSaved = sessionStorage.getItem("unmap-eqt.saved"); sessionStorage.removeItem("unmap-eqt.saved"); } catch { /* 出ないだけ */ }
@@ -102,7 +106,7 @@ if (card) {
 	// 版の確かめ（unmap の M5）：保存した時の束の made とオンラインの made を比べ、違えば札に「Update all」（全部の範囲を同じ版に揃える＝セルの縁で道がずれない）
 	if (ONLINE && local.areas.length && !pending) void (async () => {
 		const { staleAreas, onlineIndexes, updateAll } = await import("./versions.ts");
-		const src = await onlineIndexes({ osm: SRC.tiles, plus: SRC.plus, dem: SRC.dem });
+		const src = await onlineIndexes({ osm: SRC.tiles, plus: SRC.plus, dem: SRC.dem, bld: SRC.bld });
 		const stale = staleAreas(local.areas, Object.fromEntries(Object.entries(src).map(([b, s]) => [b, s.index.made])));
 		if (!stale.length) return;
 		update = { count: stale.length, run: () => {
@@ -126,7 +130,7 @@ if (card) {
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
-			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl ? { extraUrl: plusUrl } : {}), style: equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: TILES_ATTRIBUTION },
+			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || bldUrl ? { extraUrl: [plusUrl, bldUrl].filter((u): u is string => !!u) } : {}), style: equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: TILES_ATTRIBUTION },
 			terrain,
 			zoomMax: 20, chips: false, mesh: false,   // 18 → 20（Kenji 2026-12-05）
 			// 注視点＝中心の地面の高さ（MapLibre の centerClampedToGround）。海面のままだと、z の距離が海面から測られ、標高の高い所（チベット・アンデス）の z18 では
@@ -165,7 +169,7 @@ if (card) {
 			void import("./area-picker.ts").then(({ openAreaPicker }) => openAreaPicker({
 				host: map.mapEl as HTMLElement, lang: getLang(), saved: savedCells(local.areas),
 				picture: () => map.hpxHypsoPicture(),   // Equal Earth の基図＝球の引いた世界と同じ絵
-				sources: ONLINE ? { osm: SRC.tiles, ...(SRC.plus ? { plus: SRC.plus } : {}), ...(SRC.dem ? { dem: SRC.dem } : {}) } : null,
+				sources: ONLINE ? { osm: SRC.tiles, ...(SRC.plus ? { plus: SRC.plus } : {}), ...(SRC.dem ? { dem: SRC.dem } : {}), ...(SRC.bld ? { bld: SRC.bld } : {}) } : null,
 				needWorld: !hasWorld(local),
 				view: () => ({ lon: map.cam.center[0], lat: map.cam.center[1], zoom: map.cam.zoom }),
 			}, start)).catch(e => console.error("[unmap-equaltiles] area picker failed", e));

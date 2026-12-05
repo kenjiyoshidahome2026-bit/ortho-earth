@@ -40,7 +40,7 @@ export function locate(): Promise<[number, number] | null> {
 }
 /** 保存が終わって読み直した後に「保存しました」を出す印（sessionStorage） */
 export const SAVED_KEY = "unmap-eqt.saved";
-const LABEL: Record<Bundle, string> = { osm: "map", plus: "green & places", dem: "terrain" };
+const LABEL: Record<Bundle, string> = { osm: "map", plus: "green & places", dem: "terrain", bld: "buildings" };
 
 let open = false;
 /** 開く。start＝"here"（現在地周辺）か "view"（今の視点の中心） */
@@ -196,16 +196,17 @@ export async function openAreaPicker(o: PickerOptions, start: "here" | "view"): 
 		if (!cells.size || !o.sources) return;
 		const ac = estAc = new AbortController(), list = [...cells], want = +mzSel.value || 12, tz = tzSel.value ? +tzSel.value : null;
 		try {
-			const [osm, plus, dem] = await Promise.all([plansFor("osm", list, ac.signal), plansFor("plus", list, ac.signal), tz != null ? plansFor("dem", list, ac.signal) : null]);
+			const [osm, plus, dem, bld] = await Promise.all([plansFor("osm", list, ac.signal), plansFor("plus", list, ac.signal), tz != null ? plansFor("dem", list, ac.signal) : null, plansFor("bld", list, ac.signal)]);
 			if (!osm) throw new Error("map index not reachable");
 			const tb = dem ? bytesAt(dem.plans, tz!) : 0;
 			const pmax = plus?.index.maxOrder ?? 0;
-			// 緑と地名は地図の細かさに合わせる（束の一番細かい段まで）
-			const [mz, mb] = fitOrder(o2 => bytesAt(osm.plans, o2) + (plus ? bytesAt(plus.plans, Math.min(o2, pmax)) : 0), want, AREA_CAP - tb, Math.max(8, osm.index.minOrder));
+			// 緑と地名は地図の細かさに合わせる（束の一番細かい段まで）。建物は地図の細かさが建物の段（Norder 12）に届く時だけ
+			const bmin = bld?.index.minOrder ?? 99, bAt = (o2: number) => bld && o2 >= bmin ? bytesAt(bld.plans, Math.min(o2, bld.index.maxOrder)) : 0;
+			const [mz, mb] = fitOrder(o2 => bytesAt(osm.plans, o2) + (plus ? bytesAt(plus.plans, Math.min(o2, pmax)) : 0) + bAt(o2), want, AREA_CAP - tb, Math.max(8, osm.index.minOrder));
 			const wb = o.needWorld ? await worldOf().catch(() => 0) : 0;
 			const st = await storageInfo(), free = st.quota != null && st.usage != null ? st.quota - st.usage : null, total = mb + tb + wb;
 			if (ac.signal.aborted) return;
-			chosen = { osm: mz, plus: plus ? Math.min(mz, pmax) : null, dem: dem ? tz : null };
+			chosen = { osm: mz, plus: plus ? Math.min(mz, pmax) : null, dem: dem ? tz : null, bld: bld && mz >= bmin ? Math.min(mz, bld.index.maxOrder) : null };
 			const lines = [`Map ${human(mb)}${mz < want ? ` (detail lowered to Norder ${mz} to stay under ${human(AREA_CAP)})` : ""}`];
 			if (tz != null) lines.push(`terrain ${human(tb)}`);
 			if (wb) lines.push(`world overview ${human(wb)} (once)`);

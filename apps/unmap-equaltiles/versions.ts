@@ -12,7 +12,13 @@ export function staleAreas(areas: SavedArea[], online: Partial<Record<Bundle, st
 }
 /** 切り直しの仕事の列（範囲ごと）。世界の土台は足さない（範囲だけ） */
 export function recutJobs(a: SavedArea, src: Partial<Record<Bundle, { base: string; index: BundleIndex }>>): SaveJob[] {
-	return jobsFor({ cells: a.cells, maxOrder: a.maxOrder, world: false }, src, a.id, a.savedAt);
+	return jobsFor({ cells: a.cells, maxOrder: recutOrders(a, src), world: false }, src, a.id, a.savedAt);
+}
+/** 切り直す細かさ。建物を基図から分ける前（2026-12-05 より前）に保存した範囲は建物の束を持たない＝基図の細かさが建物の段に届くなら建物の束も切る（切り直しで建物が消えない） */
+export function recutOrders(a: SavedArea, src: Partial<Record<Bundle, { base: string; index: BundleIndex }>>): SavedArea["maxOrder"] {
+	const m = { ...a.maxOrder }, b = src.bld?.index, osm = m.osm;
+	if (m.bld === undefined && b && osm != null && osm >= b.minOrder) m.bld = Math.min(osm, b.maxOrder);
+	return m;
 }
 /** 範囲の面のファイルを消す（切り直しの前） */
 export async function removeAreaFiles(id: string): Promise<void> {
@@ -41,7 +47,7 @@ export async function updateAll(stale: SavedArea[], src: Partial<Record<Bundle, 
 		const a = stale[i];
 		await removeAreaFiles(a.id);
 		const made = Object.fromEntries(BUNDLES.map(b => [b, src[b]?.index.made ?? a.made?.[b] ?? null]));
-		const r = await runSave(recutJobs(a, src), { ...a, made, bytes: 0 }, p => onProgress(p, i, stale.length));
+		const r = await runSave(recutJobs(a, src), { ...a, maxOrder: recutOrders(a, src), made, bytes: 0 }, p => onProgress(p, i, stale.length));
 		if (!r.ok) return r;
 	}
 	return { ok: true };

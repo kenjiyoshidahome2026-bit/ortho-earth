@@ -22,8 +22,9 @@ export interface HpxVtSource {
 	tile(order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<TileData>;
 	/** 頼んだ段が最大の段より細かい時は最大の段の祖先を返す（up 段上）。そこに何も無ければ null。切り出し・引き伸ばしは使う側 */
 	nearest(order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<HpxVtTile | null>;
-	/** よそで読んだ目録を渡す（まだ読み始めていない時だけ使う）＝tile worker が main と同じ index.json を 1 本ずつ取り直さない。which＝重ねた読み口の足しの束 */
-	seed?(index: HpxVtIndex, which?: "extra"): void;
+	/** よそで読んだ目録を渡す（まだ読み始めていない時だけ使う）＝tile worker が main と同じ index.json を 1 本ずつ取り直さない。
+	 *  which＝重ねた読み口の足しの束（"extra"＝1 本目・数＝何本目か 0 から） */
+	seed?(index: HpxVtIndex, which?: "extra" | number): void;
 }
 
 /** 目録の形を確かめる（壊れた目録で黙って空の地図にしない） */
@@ -66,6 +67,8 @@ export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn 
 		return url ? fetchPMTilesAt(url, order, c.ix, c.iy, signal) : null;
 	};
 	const tile = async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<TileData> => {
+		// 頼まれた層がこの束に無い（建物を別の束へ分けた後の基図に、建物だけの取り足しを頼んだ時など）＝取りに行かず、取って解いた時と同じ「層なし」を返す
+		if (need?.size) { const { index } = await load(); if (index.layers.length && ![...need].some(l => index.layers.includes(l))) return {}; }
 		const b = await raw(order, npix, signal);
 		if (!b) return { __empty: true };
 		await loadTileFormat("mvt");
@@ -86,37 +89,49 @@ export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn 
 
 /** combineHpxVtSources のタイルに付く印：足しの束が読めず、本体の層だけになっている */
 export const HPX_PARTIAL = "__partial";
-/** 2 つの束を 1 つの読み口に重ねる（2026-11-30・全球の EqualTiles＝本体 osm-world＋足し osm-world-plus（緑と点の名前））。
- *  目録・面・段の範囲は本体のもの。タイルは両方を取って層を並べる（同じ名前の層は本体を残す）。足しの範囲の外の段・束の無い面・読めない時は本体だけ（足しの失敗で地図を止めない） */
-export function combineHpxVtSources(main: HpxVtSource, extra: HpxVtSource, onExtraError: (e: unknown) => void = () => {}): HpxVtSource {
-	// 足しの目録：読めなかった結果は持ち続けない（1.5 秒あけて読み直す＝流れの最初の取り直し（2 秒後）で戻る。2026-11-30：配信が止まった間に開いた頁で、読み直すまで緑と地名が全域で出なかった）
-	let xi: Promise<{ minOrder: number; maxOrder: number; faces: Set<number>; layers: Set<string> | null } | null> | null = null, xiFail = 0;
-	const xIndex = () => {
-		if (xiFail && Date.now() - xiFail > 1500) { xi = null; xiFail = 0; }
-		return xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)), layers: Array.isArray(i.layers) ? new Set(i.layers) : null }), e => { xiFail = Date.now(); onExtraError(e); return null; });
-	};
+/** 束を 1 つの読み口に重ねる（2026-11-30・全球の EqualTiles＝本体 osm-world＋足し osm-world-plus（緑と点の名前）。2026-12-05 から足しはいくつでも＝建物の束 osm-world-buildings）。
+ *  目録・面・段の範囲は本体のもの。タイルは全部を並べて取って層を並べる（同じ名前の層は本体・先の足しを残す）。足しの範囲の外の段・束の無い面・頼まれた層の無い束は取りに行かない。
+ *  足しが読めない時は本体と読めた足しだけ（足しの失敗で地図を止めない・印 HPX_PARTIAL で流れが少し後に取り直す） */
+export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | HpxVtSource[], onExtraError: (e: unknown) => void = () => {}): HpxVtSource {
+	const extras = Array.isArray(extraIn) ? extraIn : [extraIn];
 	const FAIL = Symbol("extra failed");
 	const cell = { face: 0, ix: 0, iy: 0 };
-	const extraTile = async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<TileData | null | typeof FAIL> => {
-		const x = await xIndex();
-		if (!x) return FAIL;
-		if (order < x.minOrder || order > x.maxOrder || !x.faces.has(cellOf(order, npix, cell).face)) return null;
-		if (need && x.layers && ![...need].some(l => x.layers!.has(l))) return null;   // 頼まれた層が足しの束に無い（建物だけの取り足し）＝取りに行かない
-		try { const d = await extra.tile(order, npix, signal, need); return (d as { __empty?: true }).__empty ? null : d; }
-		catch (e) { if (signal?.aborted) throw e; onExtraError(e); return FAIL; }
+	type XIndex = { minOrder: number; maxOrder: number; faces: Set<number>; layers: Set<string> | null };
+	const one = (extra: HpxVtSource) => {
+		// 足しの目録：読めなかった結果は持ち続けない（1.5 秒あけて読み直す＝流れの最初の取り直し（2 秒後）で戻る。2026-11-30：配信が止まった間に開いた頁で、読み直すまで緑と地名が全域で出なかった）
+		let xi: Promise<XIndex | null> | null = null, xiFail = 0;
+		const xIndex = () => {
+			if (xiFail && Date.now() - xiFail > 1500) { xi = null; xiFail = 0; }
+			return xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)), layers: Array.isArray(i.layers) && i.layers.length ? new Set(i.layers) : null }), e => { xiFail = Date.now(); onExtraError(e); return null; });
+		};
+		return async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<TileData | null | typeof FAIL> => {
+			const x = await xIndex();
+			if (!x) return FAIL;
+			if (order < x.minOrder || order > x.maxOrder || !x.faces.has(cellOf(order, npix, cell).face)) return null;
+			if (need && x.layers && ![...need].some(l => x.layers!.has(l))) return null;   // 頼まれた層が足しの束に無い（建物だけの取り足し）＝取りに行かない
+			try { const d = await extra.tile(order, npix, signal, need); return (d as { __empty?: true }).__empty ? null : d; }
+			catch (e) { if (signal?.aborted) throw e; onExtraError(e); return FAIL; }
+		};
 	};
+	const extraTiles = extras.map(one);
 	const tile = async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<TileData> => {
-		const [a, b] = await Promise.all([main.tile(order, npix, signal, need), extraTile(order, npix, signal, need)]);
-		// 足しが読めなかったタイルには印（数えない鍵＝層の並びには出ない）を付ける＝流れ（healpix-vt-flow）が少し後に取り直す
-		if (b === FAIL) { Object.defineProperty(a, HPX_PARTIAL, { value: true, enumerable: false }); return a; }
-		if (!b) return a;
-		if ((a as { __empty?: true }).__empty) return b;
-		const out = { ...b, ...a } as TileData;
+		const [a, ...bs] = await Promise.all([main.tile(order, npix, signal, need), ...extraTiles.map(f => f(order, npix, signal, need))]);
+		let out: TileData = a, partial = false;
+		for (const b of bs) {
+			// 足しが読めなかったタイルには印（数えない鍵＝層の並びには出ない）を付ける＝流れ（healpix-vt-flow）が少し後に取り直す
+			if (b === FAIL) { partial = true; continue; }
+			if (!b) continue;
+			out = (out as { __empty?: true }).__empty ? b : { ...b, ...out } as TileData;
+		}
+		if (partial) {
+			if ((out as { __empty?: true }).__empty) out = { ...out };   // 空の印は読み口の間で使い回さない
+			Object.defineProperty(out, HPX_PARTIAL, { value: true, enumerable: false });
+		}
 		return out;
 	};
 	return {
 		index: () => main.index(), raw: (o, n, s) => main.raw(o, n, s), tile,
-		seed(index, which) { (which === "extra" ? extra : main).seed?.(index); },
+		seed(index, which) { if (which == null) main.seed?.(index); else extras[which === "extra" ? 0 : which]?.seed?.(index); },
 		async nearest(order, npix, signal, need) {
 			const { minOrder, maxOrder } = await main.index();
 			if (order < minOrder) return null;

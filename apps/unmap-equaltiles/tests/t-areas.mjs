@@ -58,6 +58,13 @@ ok("面の URL：端末を先に束ねる・端末だけなら複合にしない
 	ok("オンラインが読めない束は比べない", staleAreas(areas, { osm: null, dem: undefined }).length === 0);
 	const idx = { minOrder: 5, maxOrder: 12, made: "v2", faces: [{ face: 0, file: "face0.pmtiles", bytes: 1 }, { face: 1, file: "face1.pmtiles", bytes: 1 }, { face: 2, file: "face2.pmtiles", bytes: 1 }, { face: 3, file: "face3.pmtiles", bytes: 1 }, { face: 4, file: "face4.pmtiles", bytes: 1 }, { face: 5, file: "face5.pmtiles", bytes: 1 }] };
 	const rj = recutJobs(areas[0], { osm: { base: "https://x/osm/", index: idx } });
+	// 建物を基図から分ける前に保存した範囲（maxOrder に bld が無い）＝切り直しで建物の束も切る（2026-12-05）
+	const bidx = { ...idx, minOrder: 12, maxOrder: 12, made: "b1" };
+	const rjb = recutJobs(areas[0], { osm: { base: "https://x/osm/", index: idx }, bld: { base: "https://x/bld/", index: bidx } });
+	ok("切り直し：古い範囲にも建物の束を足す（Norder 12 だけ）", rjb.some(j => j.dir.endsWith("/bld") && j.kind === "face" && j.minZoom === 12 && j.maxZoom === 12));
+	const rjn = recutJobs(A("e", { osm: "v1" }, { osm: 10 }), { osm: { base: "https://x/osm/", index: idx }, bld: { base: "https://x/bld/", index: bidx } });
+	ok("切り直し：地図の細かさが建物の段に届かなければ足さない", !rjn.some(j => j.dir.endsWith("/bld")));
+	ok("切り直しの細かさ：建物を断った範囲（bld: null）はそのまま", recutJobs(A("f", { osm: "v1" }, { osm: 12, bld: null }), { osm: { base: "https://x/osm/", index: idx }, bld: { base: "https://x/bld/", index: bidx } }).every(j => !j.dir.endsWith("/bld")));
 	ok("切り直し＝同じ id・世界の土台なし", rj.length > 1 && rj.every(j => j.kind === "index" || j.name.endsWith("-a.pmtiles")) && !rj.some(j => j.tag.world), rj.map(j => j.name).join());
 }
 if (fail) { console.error(`\n✗ ${fail} 件失敗`); process.exit(1); }

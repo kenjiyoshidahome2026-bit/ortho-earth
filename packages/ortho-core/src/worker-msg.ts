@@ -23,7 +23,7 @@ export interface TileBuildRequest { type?: undefined; id: number; url: string; z
 /** main → tile worker：EqualTiles（HEALPix のベクタタイル）の組み役の設定（hpxbuild.ts）。以後の "hpx" はこの設定で組む */
 export interface TileHpxInitRequest extends HpxBuildInit { type: "hpxInit" }
 /** main が読んだ EqualTiles の目録（index.json の中身）を配る＝worker ごとに取り直さない。which＝足しの束 */
-export interface TileHpxIndexRequest { type: "hpxIndex"; index: import("./healpix-vt-src.ts").HpxVtIndex; which?: "extra" }
+export interface TileHpxIndexRequest { type: "hpxIndex"; index: import("./healpix-vt-src.ts").HpxVtIndex; which?: "extra" | number }
 /** main → tile worker：EqualTiles のタイル 1 枚（kind＝e 普通・b 建物だけ・u 下敷き＝s 番目）。buildings＝建物の幾何も預ける */
 export interface TileHpxRequest { type: "hpx"; id: number; order: number; npix: number; kind: HpxBuildKind; s: number; buildings: boolean }
 export type TileRequest = TileInitRequest | TileSetStyleRequest | TileAbortRequest | TileBuildRequest | TileHpxInitRequest | TileHpxIndexRequest | TileHpxRequest;
