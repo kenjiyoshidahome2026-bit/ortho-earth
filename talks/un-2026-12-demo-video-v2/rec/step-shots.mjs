@@ -57,12 +57,12 @@ const SHOTS = {
     // Show the whole polar cap first, then zoom in. The change of longitude (Arctic → Antarctic) happens far from the poles.
     const LA = 15.646, LM = 166.676;
     const G  = { center: [LA, 20],    zoom: 1.6, pitch: 0, bearing: 0 };
-    const N  = { center: [LA, 89.5],  zoom: 2.6, pitch: 0, bearing: 0 };
-    const L  = { center: [LA, 78.223], zoom: 15, pitch: 50, bearing: 20 };
+    const N  = { center: [LA, 89.5],  zoom: 3.6, pitch: 0, bearing: 0 };
+    const L  = { center: [LA, 78.223], zoom: 17, pitch: 50, bearing: 20 };
     const G2 = { center: [LA, 30],    zoom: 1.6, pitch: 0, bearing: 0 };
     const G3 = { center: [LM, -30],   zoom: 1.6, pitch: 0, bearing: 0 };
-    const S  = { center: [LM, -89.5], zoom: 2.6, pitch: 0, bearing: 0 };
-    const M  = { center: [LM, -77.846], zoom: 15, pitch: 50, bearing: -30 };
+    const S  = { center: [LM, -89.5], zoom: 3.6, pitch: 0, bearing: 0 };
+    const M  = { center: [LM, -77.846], zoom: 17, pitch: 50, bearing: -30 };
     const f1 = flySphere(G, N), f2 = flySphere(N, L), f3 = flySphere(L, G2), f5 = flySphere(G3, S), f6 = flySphere(S, M);
     const spin = u => ({ center: [lerp(G2.center[0], G3.center[0], u), lerp(G2.center[1], G3.center[1], u)], zoom: 1.6, pitch: 0, bearing: 0 });
     const seg = (t, a, b) => easeIO((t - a) / (b - a));
