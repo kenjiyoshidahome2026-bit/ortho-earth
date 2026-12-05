@@ -4,7 +4,7 @@
   {
    "id": "title",
    "eyebrow": "Live demo",
-   "title": "ortho-earth × EqualTiles",
+   "title": "ortho-earth on EqualTiles",
    "sub": "Recorded live in a web browser.",
    "by": "Kenji Yoshida"
   },
@@ -30,15 +30,18 @@
    "reveal": "eqt"
   },
   {
-   "id": "views",
+   "id": "ag1",
    "t0": 9.5,
-   "t1": 16,
-   "image": "fourviews.png"
+   "t1": 13.0,
+   "xcard": [
+    "agenda-0",
+    "agenda-1"
+   ]
   },
   {
    "id": "r1",
-   "t0": 16,
-   "t1": 64,
+   "t0": 13.0,
+   "t1": 61.0,
    "clip": "r1-equal.mp4",
    "tag": [
     "1",
@@ -93,9 +96,18 @@
    ]
   },
   {
+   "id": "ag2",
+   "t0": 61.0,
+   "t1": 63.5,
+   "xcard": [
+    "agenda-0",
+    "agenda-2"
+   ]
+  },
+  {
    "id": "r2",
-   "t0": 64,
-   "t1": 94,
+   "t0": 63.5,
+   "t1": 92.5,
    "clip": "r2-poles.mp4",
    "tag": [
     "2",
@@ -103,41 +115,45 @@
    ],
    "segs": [
     [
+     0,
      1,
-     6,
-     1.5
-    ],
-    [
-     6,
-     10.5,
      1
     ],
     [
-     10.5,
-     18.5,
-     1.3
+     1,
+     13,
+     1.1
     ],
     [
-     18.5,
-     23,
+     13,
+     15.5,
      1
     ],
     [
-     23,
-     34,
-     1.3
+     15.5,
+     24,
+     1.6
     ],
     [
-     34,
-     37.2,
-     1
+     24,
+     36,
+     1.1
     ]
    ]
   },
   {
+   "id": "ag3",
+   "t0": 92.5,
+   "t1": 95.0,
+   "xcard": [
+    "agenda-0",
+    "agenda-3"
+   ]
+  },
+  {
    "id": "r3",
-   "t0": 94,
-   "t1": 138,
+   "t0": 95.0,
+   "t1": 139.0,
    "clip": "r3-save.mp4",
    "tag": [
     "3",
@@ -197,9 +213,18 @@
    ]
   },
   {
+   "id": "ag4",
+   "t0": 139.0,
+   "t1": 141.5,
+   "xcard": [
+    "agenda-0",
+    "agenda-4"
+   ]
+  },
+  {
    "id": "r4",
-   "t0": 138,
-   "t1": 174,
+   "t0": 141.5,
+   "t1": 176.0,
    "clip": "r4-solar.mp4",
    "tag": [
     "4",
@@ -231,105 +256,100 @@
   },
   {
    "id": "end",
-   "t0": 174,
-   "t1": 180,
+   "t0": 176.0,
+   "t1": 180.0,
    "card": "end"
   }
  ],
  "captions": [
   [
-   10.0,
-   15.6,
-   "Four views of one Earth. The white lines are the same 12 equal-area HEALPix faces."
-  ],
-  [
-   19.5,
-   26.5,
+   16.5,
+   23.5,
    "Need a flat map? The globe unfolds into Equal Earth, fair to area."
   ],
   [
-   27.0,
-   38.5,
+   24.0,
+   35.5,
    "Slide it, zoom in. Still Equal Earth, still flat, never tilted."
   ],
   [
-   39.0,
-   51.5,
+   36.0,
+   48.5,
    "Statistics on a fair map: the Human Development Index (UNDP)…"
   ],
   [
-   52.0,
-   58.8,
+   49.0,
+   55.8,
    "…or population (UN Population Division). Every country at its true size."
   ],
   [
-   59.3,
-   63.8,
+   56.3,
+   60.7,
    "Close it, and it folds back to the same view on the globe."
   ],
   [
    64.5,
-   71.8,
+   70.9,
    "Web Mercator stops at 85° latitude. The poles are simply not on the map."
   ],
   [
-   72.3,
-   82.5,
+   71.4,
+   77.7,
    "Here they are: the Arctic, and Longyearbyen, Svalbard, at 78° north."
   ],
   [
-   83.0,
-   93.5,
+   80.5,
+   92.2,
    "And Antarctica: McMurdo Station, at 78° south. Same tiles, same detail."
   ],
   [
-   94.5,
-   103.8,
+   95.5,
+   104.8,
    "For field sites with no network: choose equal-area cells, about 100 km across."
   ],
   [
-   104.1,
-   106.9,
+   105.1,
+   107.9,
    "The size is known before you save."
   ],
   [
-   107.3,
-   115.7,
+   108.3,
+   116.7,
    "Saving just cuts each cell out of the 12 EqualTiles files. (fast-forward)"
   ],
   [
-   116.2,
-   121.0,
+   117.2,
+   122.0,
    "Offline: the saved cells still draw…"
   ],
   [
-   121.4,
-   125.5,
+   122.4,
+   126.5,
    "…and place search still works."
   ],
   [
-   126.0,
-   137.6,
+   127.0,
+   138.6,
    "Still offline: right down into Nairobi, street by street, building by building."
   ],
   [
-   138.5,
-   145.0,
+   142.0,
+   148.5,
    "One model, from a street: UN Headquarters, New York…"
   ],
   [
-   145.5,
-   154.0,
+   149.0,
+   157.5,
    "…to the whole planet…"
   ],
   [
-   154.5,
-   161.0,
+   158.0,
+   164.5,
    "…past the orbit of the Moon…"
   ],
   [
-   161.5,
-   173.5,
+   165.0,
+   175.7,
    "…to the Solar System. Same camera, no mode switch."
   ]
  ],
@@ -340,5 +360,11 @@
   "sub": "Equal-area cells. The whole planet, one file per face.",
   "note": "Prototype · OpenStreetMap + terrain",
   "formula": "HEALPix + 12 PMTiles"
- }
+ },
+ "agenda": [
+  "Globe ⇄ Equal Earth, with statistics",
+  "The poles",
+  "Save an area for offline use",
+  "From a street to the Solar System"
+ ]
 }
