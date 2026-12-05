@@ -35,6 +35,12 @@ export const worldHypsoKOf = (zoom: number, whZ: number): number => Math.max(0, 
 export const graticuleKOf = (zoom: number, whZ: number): number => Math.max(0, Math.min(1, (zoom - 1.7) / 0.5)) * Math.max(0, Math.min(1, (whZ - zoom) / 0.5)) * 0.5;
 /** 星空劇場（星・夜面）共通の出現フェード（z<5・0.5 幅） */
 export const worldFadeOf = (zoom: number): number => (zoom < 5 ? Math.min(1, (5 - zoom) / 0.5) : 0);
+/** 夜面の濃さ（α）：z≥2.5 は従来の 50%（地図として夜側も読める）・宇宙から地球を見る z≤1.5 は 82%＝本物の夜半球に近い暗さ
+ *  （本人 2026-12-05「z<2 以下の地球の夜の部分をもっと暗く・for realism」）。間は smoothstep＝ズームで明暗がポンと変わらない */
+export function nightAlphaOf(zoom: number): number {
+	const t = Math.min(1, Math.max(0, (2.5 - zoom) / 1.0)), s = t * t * (3 - 2 * t);
+	return 0.5 + (0.82 - 0.5) * s;
+}
 /** 天球倍率 ∝ (0.4+0.3z)（v1 移植・z4 で 1 に正規化）。z1 の硬クランプは太陽系圏の出入りで星の動きが不連続（本人指摘 2026-09-02「上手に繋げて」）
  *  → softplus の軟クランプ＝C∞ 接続：z≫1 は従来の線形・z≪1 は z1 相当へ漸近凍結（負 z の係数反転も防ぐ） */
 export function skyKOf(zoom: number): number {

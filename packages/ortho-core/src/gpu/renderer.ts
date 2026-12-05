@@ -41,7 +41,7 @@ import { f32ToF16, f16ToF32 } from "./f16.ts";   // 標高セルの f16 変換�
 import { packResampleParams, cpuResampleCell } from "../elevcell.ts";   // 標高セルの再標本化の係数と CPU 退避（段階 3・gl と共通）
 import { dashU, userAnchorPlan as planUserAnchor, hiFillOf, worldFanRuns, packCapQuads } from "../drawshared.ts";   // 描き手の共通の小物（段階 3・gl と共通）
 import type { DashU, UserAnchorPlan } from "../drawshared.ts";
-import { fogKOf, fogFollow, fogNearOf, fogFarOf, terrainFogNearOf, fogFarCapOf, pitchFogK, pitchElevK, cityKOf, worldHypsoKOf, graticuleKOf, worldFadeOf, skyKOf, logCoefOf, mppxOf } from "../framek.ts";   // フレームの係数（段階 3・gl と同式の正本）
+import { fogKOf, fogFollow, fogNearOf, fogFarOf, terrainFogNearOf, fogFarCapOf, pitchFogK, pitchElevK, cityKOf, worldHypsoKOf, graticuleKOf, worldFadeOf, nightAlphaOf, skyKOf, logCoefOf, mppxOf } from "../framek.ts";   // フレームの係数（段階 3・gl と同式の正本）
 import { meshLodCount, setMeshLodScale, setMeshRange, setMeshLodZoom, meshLodMppx, meshShed, meshLiteAt, liftGroundROf, pickMeshMasks, orMaskBytes, maskRows } from "../meshcull.ts";   // メッシュの束の選び（段階 3・gl と共通）
 import { terrainGridUV, terrainMeshSliced } from "../terrainlod.ts";
 import { buildChunkIndex, visibleChunkRuns, shadowChunkRuns, TERR_HMAX_M } from "../terrainlod.ts";   // 地形メッシュのチャンク主導 index と視錐台/地平線カリング（perf plan P4 step B）
@@ -3685,7 +3685,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			s[34] = starFade; s[35] = skyK;
 			s[36] = W; s[37] = H;
 			s[40] = cs * Math.cos(sunLng); s[41] = Math.sin(sunLat); s[42] = cs * Math.sin(sunLng);
-			s[43] = 0.5 * worldFade * (view.globeAlpha ?? 1);   // 夜面 50% × 出現フェード × 球体の不透明度
+			s[43] = nightAlphaOf(cam.zoom) * worldFade * (view.globeAlpha ?? 1);   // 夜面 50%（z≤1.5 は 82%・framek.ts nightAlphaOf） × 出現フェード × 球体の不透明度
 			device.queue.writeBuffer(skyBuf, 0, skyCPU);
 		}
 
