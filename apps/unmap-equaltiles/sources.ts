@@ -34,8 +34,7 @@ export async function probeGel(url: string, fetchFn: typeof fetch = fetch): Prom
 
 /** 全球の EqualTiles の基図（OSM：earth・landuse・water・roads・places／Norder 4〜12・建物なし）の置き場。
  *  2026-12-05 から建物は別の束（DEFAULT_BUILDINGS）。建物入りの旧い束は GIS/hpx/osm-world/ に残してある（?tiles= で読める・戻す時の控え） */
-export const DEFAULT_TILES = "https://api.ortho-earth.com/bucket/GIS/hpx/osm-world/";
-/** 建物なしの基図（osm-world-base/）は R2 にある。建物の束の高さを直すまで、既定は建物入りの osm-world/ に戻した（2026-12-05）。?tiles= で読める */
+export const DEFAULT_TILES = "https://api.ortho-earth.com/bucket/GIS/hpx/osm-world-base/";
 /** 陸（earth）を持つ最も細かい段。それより細かいタイルの下には、この段の祖先の陸を敷く（焼きの --land-max） */
 export const LAND_MAX_ORDER = 9;
 /** 追加の束（土地利用 landuse＝Norder 10 まで・地名と駅の点 places）の置き場。主の束（45 GB）を焼き直さずに層を足す。?plus=<URL> で差し替え、?plus=0 で読まない */
@@ -43,8 +42,8 @@ export const DEFAULT_PLUS = "https://api.ortho-earth.com/bucket/GIS/hpx/osm-worl
 /** 建物の束（2026-12-05・Kenji「建物を基図から分離」）。基図の束から buildings の層だけを抜いた物（split-healpix-pmtiles.mjs）・Norder 12 だけ。
  *  建物だけを差し替えられる（日本は PLATEAU・海外は Overture など）・建物の段より引いた所では読まない。?bldtiles=<URL> で差し替え、?bldtiles=0 で読まない */
 export const DEFAULT_BUILDINGS = "https://api.ortho-earth.com/bucket/GIS/hpx/osm-world-buildings/";
-/** 建物の束を既定で読むか。2026-12-05 R2 に置いたが、建物の高さが抜けていた（Kenji・新宿）＝焼き直すまで false。?bldtiles=1 で試す */
-export const BUILDINGS_ON = false;
+/** 建物の束を既定で読むか（2026-12-05 高さ入りで焼き直して R2 に置いた＝true） */
+export const BUILDINGS_ON = true;
 /** 地理院の束（2026-12-05・Kenji「地理院ベクターをHEALPix化しよう」）＝国土地理院最適化ベクトルタイルを焼いた物・面 N1 だけ・Norder 4〜13。
  *  目録の replaces（roads・water・places・boundaries）で、この束がタイルを持つ所（日本）だけ OSM の同じ層を置き換える。?gsitiles=<URL> で差し替え、?gsitiles=1 で既定の置き場を試す、?gsitiles=0 で読まない */
 export const DEFAULT_GSI = "https://api.ortho-earth.com/bucket/GIS/hpx/gsi-japan/";
