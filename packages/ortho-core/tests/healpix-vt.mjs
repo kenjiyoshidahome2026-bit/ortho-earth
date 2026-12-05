@@ -1,7 +1,7 @@
 // t-healpix-vt: ベクタを HEALPix のタイルに切る純関数（src/healpixvt.ts）の検定。
 // 物差し＝HEALPix は等積：経緯度の矩形 [lon0,lon1]×[lat0,lat1] の面積は (lon1−lon0)·(sin lat1 − sin lat0)。面の座標の面積（面 1 枚＝全球の 1/12）の合計がこれと合えば、
 // 隙間・重なり・面の取り違え・向きの裏返りのどれも無い。加えて、切った頂点を経緯度へ戻して元の図形の内に在る事、線の切り口が隣のタイルと同じ点である事を見る。
-import { hpxSplitFaces, hpxSliceFace, hpxTileGeoms, hpxTilePointLonLat, hpxFaceWindow, encodeHpxVt } from "../src/healpixvt.ts";
+import { hpxSplitFaces, hpxSliceFace, hpxTileGeoms, hpxTilePointLonLat, hpxFaceWindow, encodeHpxVt, hpxWholeTile } from "../src/healpixvt.ts";
 import { lonLatToNest, xyfToLonLat, hpxCorners } from "../src/healpix.ts";
 import { decodeTile } from "../../geopbf/src/convert/mvt-decode.ts";
 
@@ -126,5 +126,33 @@ for (const [name, lat, pole] of [["北極の蓋", 80, 90], ["南極の蓋", -70,
 	const total = a => a.reduce((n, p) => n + p.length - 1, 0), raw = []; for (let i = 0; i < 50; i++) raw.push([[i * 10, 7], [i * 10 + 10, 7]]);
 	const j = hpxMergeLines(raw.sort(() => 0.5 - ((raw.length * 7919) % 13) / 13));
 	ok(j.length === 1 && total(j) === 50, "つなぐ：50 本の列が 1 本・辺の数は変わらない");
+}
+// ── 建物を切らずに丸ごと 1 枚へ（hpxWholeTile・2026-12-05）──
+{
+	const O = 12, E = 4096, ringArea = r => { let a = 0; for (let i = 0; i < r.length; i++) { const u = r[i], v = r[(i + 1) % r.length]; a += u[0] * v[1] - v[0] * u[1]; } return a / 2; };
+	// 東京駅の近くで、段 12 のタイルの境目をまたぐ 60 m 角の建物を探す
+	const box = (lon, lat, d) => ({ type: "polygon", coords: [[[lon, lat], [lon + d, lat], [lon + d, lat + d], [lon, lat + d], [lon, lat]]] });
+	let g = null, cut = null;
+	for (let i = 0; i < 400 && !g; i++) { const b = box(139.76 + i * 0.0002, 35.68, 0.0006), t = hpxTileGeoms(b, O, E); if (t.length > 1) { g = b; cut = t; } }
+	const w = hpxWholeTile(g, O, E);
+	ok(g && w && cut.length > 1, `境目をまたぐ建物：切ると ${cut?.length} 枚・丸ごとなら 1 枚`);
+	ok(cut.some(t => t.npix === w.npix), "丸ごとのタイルは切った時のどれか（代表点のタイル）");
+	const aw = Math.abs(ringArea(w.parts[0])), ac = cut.reduce((s, t) => s + t.parts.reduce((u, p) => u + Math.abs(ringArea(p)), 0), 0);
+	ok(Math.abs(aw - ac) / ac < 0.002, `面積は切った物の和と同じ（${aw.toFixed(0)} / ${ac.toFixed(0)}）`);
+	ok(w.parts[0].some(p => p[0] < 0 || p[0] > E || p[1] < 0 || p[1] > E), "座標はタイルの外へはみ出す");
+	const back = w.parts[0].map(p => hpxTilePointLonLat(O, w.npix, p[0], p[1], E)), src = g.coords[0].slice(0, 4);
+	ok(src.every(q => back.some(b => Math.abs(b[0] - q[0]) < 2e-6 && Math.abs(b[1] - q[1]) < 2e-6)), "頂点を地球へ戻すと元の経緯度（タイルの外の分も）");
+	ok(ringArea(w.parts[0]) > 0, "外周の向きは保つ（y 上向きで反時計回り）");
+	// 穴のある建物：穴も同じタイルの刻みで
+	const hole = { type: "polygon", coords: [g.coords[0], [[g.coords[0][0][0] + 0.0002, 35.6802], [g.coords[0][0][0] + 0.0002, 35.6804], [g.coords[0][0][0] + 0.0004, 35.6804], [g.coords[0][0][0] + 0.0004, 35.6802], [g.coords[0][0][0] + 0.0002, 35.6802]]] };
+	const wh = hpxWholeTile(hole, O, E);
+	ok(wh && wh.parts.length === 2 && ringArea(wh.parts[1]) < 0, "穴は 2 つ目の輪・向きは逆");
+	// 180° 線をまたぐ建物
+	const dl = hpxWholeTile({ type: "polygon", coords: [[[179.9998, -16.5], [-179.9998, -16.5], [-179.9998, -16.4996], [179.9998, -16.4996], [179.9998, -16.5]]] }, O, E);
+	ok(dl && Math.abs(ringArea(dl.parts[0])) > 0, "180° 線をまたいでも 1 枚に");
+	// 面の境目をまたぐ（赤道の面と北の冠の面の間＝緯度 41.81°）＝null（切る方へ）
+	let fb = null; for (let lat = 20; lat < 42 && !fb; lat += 0.0005) { const b = box(10.0, lat, 0.0006); if (new Set(hpxSplitFaces(b).map(x => x.face)).size > 1) fb = b; }
+	ok(fb && hpxWholeTile(fb, O, E) === null, "面の境目をまたぐ建物は null（今までどおり切る）");
+	ok(hpxWholeTile({ type: "line", coords: [[[0, 0], [1, 1]]] }, O, E) === null && hpxWholeTile(box(139.76, 35.68, 1e-9), O, E) === null, "線・刻みより小さい建物は null");
 }
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);

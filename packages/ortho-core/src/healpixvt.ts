@@ -234,6 +234,36 @@ export function hpxMergeLines(parts: Pt[][], extent = 4096, minLen = 0): Pt[][] 
 export function hpxTileGeoms(g: LLGeom, order: number, extent = 4096): TileGeom[] {
 	return hpxSplitFaces(g, 1 / (2 ** order * extent * 4)).flatMap(f => hpxSliceFace(f, order, extent));
 }
+/** 多角形を切らずに丸ごと 1 枚のタイルへ（2026-12-05・Kenji「境目で切れた建物を 1 棟に」）。タイル＝代表点（外周の頂点の平均）を含む order のタイル。
+ *  座標はそのタイルの刻みのまま、タイルの外へはみ出してよい（MVT は負の座標も持てる・読む側は面の座標として地球へ置く）。
+ *  面の外へはみ出す（面の境目をまたぐ）・点や線・潰れた形は null＝呼ぶ側が今までどおり切る（hpxTileGeoms）。建物のような小さな多角形のための物 */
+export function hpxWholeTile(g: LLGeom, order: number, extent = 4096): TileGeom | null {
+	if (g.type !== "polygon") return null;
+	const paths = g.coords.map(c => unwrap(c, true)).filter(c => c.length >= 3);
+	if (!paths.length) return null;
+	let sx = 0, sy = 0; for (const p of paths[0]) { sx += p[0]; sy += p[1]; }
+	const rlon = sx / paths[0].length, rlat = sy / paths[0].length, f = { face: 0, x: 0, y: 0 };
+	lonLatToXYF(((rlon + 540) % 360) - 180, rlat, f);
+	const [w, , e] = hpxFaceWindow(f.face), sh = Math.ceil((w - rlon) / 360) * 360;   // 代表点が面の窓に入る 360° ずらし
+	if (rlon + sh > e + 1e-9) return null;
+	const N = 2 ** order, ix = Math.min(N - 1, Math.max(0, Math.floor(f.x * N))), iy = Math.min(N - 1, Math.max(0, Math.floor(f.y * N))), EPS = 1e-9;
+	const parts: Pt[][] = [];
+	for (let i = 0; i < paths.length; i++) {
+		const fp = mapPath(f.face, sh ? paths[i].map(p => [p[0] + sh, p[1]] as Pt) : paths[i], true, 1 / (N * extent * 4));
+		const out: Pt[] = [];
+		for (const q of fp) {
+			if (!(q[0] >= -EPS && q[0] <= 1 + EPS && q[1] >= -EPS && q[1] <= 1 + EPS)) return null;   // 面の外＝切る方へ
+			const x = Math.round((q[0] * N - ix) * extent), y = Math.round((q[1] * N - iy) * extent), l = out[out.length - 1];
+			if (l && l[0] === x && l[1] === y) continue;
+			out.push([x, y]);
+		}
+		while (out.length > 1 && out[0][0] === out[out.length - 1][0] && out[0][1] === out[out.length - 1][1]) out.pop();
+		let a = 0; for (let j = 0; j < out.length; j++) { const u = out[j], v = out[(j + 1) % out.length]; a += u[0] * v[1] - v[0] * u[1]; }
+		if (out.length >= 3 && a !== 0) parts.push(out);
+		else if (i === 0) return null;   // 外周が潰れた（刻みより小さい）＝切る方へ（切る方も捨てる）
+	}
+	return { order, npix: nestOf(order, f.face, ix, iy), type: "polygon", parts };
+}
 /** タイルの中の座標 → [経度, 緯度]（読む側の組み立ての入口と同じ計算） */
 export function hpxTilePointLonLat(order: number, npix: number, x: number, y: number, extent = 4096, out: { [i: number]: number } = [0, 0]): { [i: number]: number } {
 	const c = cellOf(order, npix), n = 2 ** order;
