@@ -15,7 +15,7 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite",
-		"test": "node demo/samples/test-scene-adapter.mjs && node tests/t-dtm.mjs && node tests/t-vocab.mjs && node tests/t-region.mjs && node tests/t-tier.mjs && node tests/t-pbrdecode.mjs && node tests/t-poioverrides.mjs && node tests/t-landmarks.mjs && node tests/t-meshq.mjs",
+		"test": "node demo/samples/test-scene-adapter.mjs && node tests/t-dtm.mjs && node tests/t-vocab.mjs && node tests/t-region.mjs && node tests/t-tier.mjs && node tests/t-pbrdecode.mjs && node tests/t-poioverrides.mjs && node tests/t-landmarks.mjs && node tests/t-meshq.mjs && node tests/t-plateau-heights.mjs",
 		"test:net": "npm --prefix ../../packages/globe run test:net",
 		"build": "vite build",
 		"i18n:extract": "node scripts/i18n-extract.mjs",

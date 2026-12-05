@@ -36,7 +36,7 @@ import { hpxPath, cellOf, nestOf } from "../src/healpix.ts";
 import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight, hpxWholeTile } from "../src/healpixvt.ts";
 import { decodeMVT } from "../src/decode.ts";
 import { openPMTiles } from "./lib/pm-read.mjs";
-import { prepareOsmHeights, osmHeightDir, gsiBuildingHeight } from "./lib/gsi-height.mjs";
+import { prepareOsmHeights, osmHeightDir, plateauDir, gsiBuildingHeight } from "./lib/gsi-height.mjs";
 import { classifyGsi, gsiGeomToLonLat, gsiBuildingPart, gsiStitch, gsiFlagOk, gsiZoomFor, gsiTileRange, GSI_DEFAULT_URL, JAPAN_BOX } from "./lib/gsi-vt.mjs";
 
 const SELF = fileURLToPath(import.meta.url), ROOT = path.join(path.dirname(SELF), "../../..");
@@ -55,6 +55,8 @@ const GSI = process.argv.some(a => a === "--gsi" || a.startsWith("--gsi=")) ? (o
 const GSI_REPLACES = ["roads", "water", "places", "boundaries"];
 // --gsi-heights=<OSM の建物の GeoJSONSeq（osmium export・属性＝タグ）>：地理院の建物に重なる OSM の建物の高さを付ける。無い建物は種別の仮の高さ（lib/gsi-height.mjs）
 const GSI_HEIGHTS = opt("gsi-heights");
+// --gsi-plateau=<置き場>：PLATEAU の屋根の点（apps/japan-map/scripts/plateau-heights.mjs の出力）。あれば OSM より先に使う
+const GSI_PLATEAU = opt("gsi-plateau") ? path.resolve(opt("gsi-plateau")) : null;
 const ONLY = opt("only") ? new Set(opt("only").split(",")) : process.argv.some(a => a === "--gsi" || a.startsWith("--gsi=")) ? new Set(["water", "roads", "places", "boundaries"]) : null;   // 地理院：既定は建物を抜いた基図（建物は --only=buildings で別の束・関東の試し焼きで基図の N13 の 9 割が建物だった・2026-12-05）
 // --whole=buildings：この層の多角形はタイルの境目で切らず、代表点（外周の頂点の平均）のタイル 1 枚に丸ごと持たせる（最も細かい段だけ・2026-12-05 Kenji「境目で切れた建物を 1 棟に」）。
 //   座標はタイルの外へはみ出す。面の境目をまたぐ物だけは今までどおり切る（hpxWholeTile が null）
@@ -182,8 +184,8 @@ function worker() {
 		return used;
 	}
 	// 地理院の 1 タイル（メルカトル z/x/y）→ Norder k の切れ。タイルの枠で切る＝隣のタイルの縁取り分と二重にならない。建物は切らずに代表点のタイルだけで採る
-	let hix;   // OSM の高さの引き（仮の束の osm-heights/＝z12 の升ごと・要る升だけ読む）
-	const withHeight = (props, rings) => { if (hix === undefined) { const d = path.join(TMP, "osm-heights"); hix = GSI_HEIGHTS && fs.existsSync(d) ? osmHeightDir(d) : null; } const h = gsiBuildingHeight(hix, rings, props.kind_detail); return h ? { ...props, ...h } : props; };
+	let hix, pix;   // OSM の高さの引き・PLATEAU の屋根の点の引き。OSM の高さの引き（仮の束の osm-heights/＝z12 の升ごと・要る升だけ読む）
+	const withHeight = (props, rings) => { if (hix === undefined) { const d = path.join(TMP, "osm-heights"); hix = GSI_HEIGHTS && fs.existsSync(d) ? osmHeightDir(d) : null; } if (pix === undefined) pix = GSI_PLATEAU ? plateauDir(GSI_PLATEAU) : null; const h = gsiBuildingHeight(hix, rings, props.kind_detail, pix); return h ? { ...props, ...h } : props; };
 	function cutGsi({ k, z, x, y, view, data }) {
 		let seen = 0, used = 0; const bpieces = [];
 		const tile = decodeMVT(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
@@ -252,6 +254,7 @@ async function main() {
 	const t0 = Date.now(); let pbf = opt("pbf"), source = "OpenStreetMap";
 	const PACK_ONLY = process.argv.includes("--pack-only");   // 読む・切るを飛ばして、残っている仮の束（<out>-tmp）から詰め直す（詰める段で落ちた時のやり直し）
 	if (GSI) source = `国土地理院最適化ベクトルタイル（${new Date().toISOString().slice(0, 10)} 取得）を加工して作成`;
+	if (GSI && GSI_PLATEAU && (!ONLY || ONLY.has("buildings"))) source += "・建物の高さの一部は 3D都市モデル（Project PLATEAU）国土交通省（CC BY 4.0）を加工して作成";
 	if (GSI && GSI_HEIGHTS && (!ONLY || ONLY.has("buildings"))) source += "・建物の高さの一部は © OpenStreetMap contributors（ODbL）";
 	if (!LINES && !POLYS && !MIXED && !PACK_ONLY && !GSI) {
 		if (!pbf) {

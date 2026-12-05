@@ -87,11 +87,36 @@ export function osmHeightDir(dir, keep = 256) {
 	return { near: box => { const out = [], seen = new Set(); tilesOfBox(box, k => { const ix = shard(k); if (ix) for (const it of ix.near(box)) if (!seen.has(it)) { seen.add(it); out.push(it); } }); return out; } };
 }
 
+/** PLATEAU の屋根の点（apps/japan-map/scripts/plateau-heights.mjs の出力＝z12 の升ごとの行 [lon,lat,h]）→ 引ける形（要る升だけ読む） */
+export function plateauDir(dir, keep = 256) {
+	const cache = new Map();
+	const shard = k => {
+		let g = cache.get(k);
+		if (g !== undefined) { cache.delete(k); cache.set(k, g); return g; }
+		const f = `${dir}/${k}.ndjson`; g = null;
+		if (fs.existsSync(f)) { g = new Map(); for (const l of fs.readFileSync(f, "utf8").split("\n")) { if (!l) continue; const p = JSON.parse(l), c = Math.floor(p[0] / CELL) * 1e6 + Math.floor(p[1] / CELL); (g.get(c) ?? g.set(c, []).get(c)).push(p); } }
+		cache.set(k, g); if (cache.size > keep) cache.delete(cache.keys().next().value);
+		return g;
+	};
+	return { points: box => { const out = []; tilesOfBox(box, k => { const g = shard(k); if (!g) return; for (let cx = Math.floor(box[0] / CELL); cx <= Math.floor(box[2] / CELL); cx++) for (let cy = Math.floor(box[1] / CELL); cy <= Math.floor(box[3] / CELL); cy++) for (const p of g.get(cx * 1e6 + cy) ?? []) if (p[0] >= box[0] && p[0] <= box[2] && p[1] >= box[1] && p[1] <= box[3]) out.push(p); }); return out; } };
+}
+
 /**
  * 地理院の建物 1 棟の高さ。rings＝経緯度の輪の列（外周＝正の面積・閉じていてもよい）。
- * @returns {{ height: number, min_height?: number, height_src: "osm"|"gsi" } | null}
+ * 優先＝PLATEAU（建物の中にある屋根の点の最大）→ OSM（重なる建物）→ 地理院の種別の既定。
+ * @returns {{ height: number, min_height?: number, height_src: "plateau"|"osm"|"gsi" } | null}
  */
-export function gsiBuildingHeight(ix, rings, kindDetail) {
+export function gsiBuildingHeight(ix, rings, kindDetail, pl = null) {
+	if (pl && rings.length) {
+		let best = 0;
+		for (const r0 of rings) {
+			if (area(r0) <= 0) continue;   // 外周だけ（穴の中の点は数えない程度の差は無視）
+			const r = r0.length > 1 && r0[0][0] === r0[r0.length - 1][0] && r0[0][1] === r0[r0.length - 1][1] ? r0.slice(0, -1) : r0;
+			let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of r) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+			for (const p of pl.points([x0, y0, x1, y1])) if (p[2] > best && inRing(p, r)) best = p[2];
+		}
+		if (best > 0) return { height: best, height_src: "plateau" };
+	}
 	if (ix && rings.length) {
 		let outer = rings[0], oa = 0; for (const r of rings) { const a = area(r); if (a > oa) { oa = a; outer = r; } }
 		const o = outer.length > 1 && outer[0][0] === outer[outer.length - 1][0] && outer[0][1] === outer[outer.length - 1][1] ? outer.slice(0, -1) : outer;
