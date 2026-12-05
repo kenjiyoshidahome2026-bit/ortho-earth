@@ -14,6 +14,17 @@ export interface HpxVtIndex {
 	minOrder: number; maxOrder: number; extent: number; layers: string[]; faces: { face: number; file: string; tiles: number; bytes: number }[]; made?: string; source?: string;
 	/** 足しの束がタイルを持つ所では、本体のこの名前の層を捨てて足しの層を使う（2026-12-05・地理院の束＝日本の中だけ roads・water・places・boundaries を置き換える） */
 	replaces?: string[];
+	/** 束が中身を持つ範囲＝その段（order）のセルの番号（cells）。replaces の束はこの中では、タイルが無くても本体の層を捨てる（建物の束＝最も細かい段だけでも、日本の中は OSM の建物を出さない） */
+	cover?: { order: number; cells: number[] };
+	/** combineHpxVtSources の目録だけに付く：本体より細かい段（maxOrder）まで持つ足しの束が覆う所＝その中では maxOrder まで割ってよい（2026-12-05・日本だけ Norder 13） */
+	deep?: HpxDeep;
+}
+/** 本体より細かい段まで読む範囲（coverOrder の段のセルの集合） */
+export interface HpxDeep { maxOrder: number; coverOrder: number; cells: Set<number> }
+/** そのタイルが deep の範囲の中か（coverOrder より粗いタイル＝子孫が入りうる＝true） */
+export function hpxInDeep(deep: HpxDeep | null | undefined, order: number, npix: number): boolean {
+	if (!deep) return false;
+	return order < deep.coverOrder || deep.cells.has(Math.floor(npix / 4 ** (order - deep.coverOrder)));
 }
 /** 引いた 1 枚。order/npix＝実際に中身を出したタイル（up > 0 なら頼んだタイルの up 段上の祖先） */
 export interface HpxVtTile { order: number; npix: number; up: number; data: TileData }
@@ -36,7 +47,8 @@ export function checkHpxVtIndex(j: unknown): HpxVtIndex {
 	const i = j as Partial<HpxVtIndex> | null;
 	if (!i || !Number.isInteger(i.minOrder) || !Number.isInteger(i.maxOrder) || i.minOrder! > i.maxOrder! || !Array.isArray(i.faces)) throw new Error("hpx-vt: bad index.json");
 	for (const f of i.faces) if (!Number.isInteger(f?.face) || f.face < 0 || f.face > 11 || !/^[\w.-]+\.pmtiles$/.test(f.file ?? "")) throw new Error("hpx-vt: bad face entry in index.json");
-	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source, ...(Array.isArray(i.replaces) && i.replaces.length ? { replaces: i.replaces.filter(l => typeof l === "string") } : {}) };
+	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source, ...(Array.isArray(i.replaces) && i.replaces.length ? { replaces: i.replaces.filter(l => typeof l === "string") } : {}),
+		...(i.cover && Number.isInteger(i.cover.order) && Array.isArray(i.cover.cells) ? { cover: { order: i.cover.order, cells: i.cover.cells.filter(Number.isInteger) } } : {}) };
 }
 
 /** baseUrl＝目録と束の置き場を直に指す（末尾の / は有っても無くてもよい。例：別のバケットの道・Hugging Face の resolve/main）。渡せば apiUrl・dir は見ない */
@@ -101,20 +113,23 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 	const extras = Array.isArray(extraIn) ? extraIn : [extraIn];
 	const FAIL = Symbol("extra failed");
 	const cell = { face: 0, ix: 0, iy: 0 };
-	type XIndex = { minOrder: number; maxOrder: number; faces: Set<number>; layers: Set<string> | null; replaces: string[] | null };
+	type XIndex = { minOrder: number; maxOrder: number; faces: Set<number>; layers: Set<string> | null; replaces: string[] | null; cover: { order: number; cells: Set<number> } | null };
+	const inCover = (x: XIndex, order: number, npix: number) => !!x.cover && order >= x.cover.order && x.cover.cells.has(Math.floor(npix / 4 ** (order - x.cover.order)));
 	const one = (extra: HpxVtSource) => {
 		// 足しの目録：読めなかった結果は持ち続けない（1.5 秒あけて読み直す＝流れの最初の取り直し（2 秒後）で戻る。2026-11-30：配信が止まった間に開いた頁で、読み直すまで緑と地名が全域で出なかった）
 		let xi: Promise<XIndex | null> | null = null, xiFail = 0;
 		const xIndex = () => {
 			if (xiFail && Date.now() - xiFail > 1500) { xi = null; xiFail = 0; }
-			return xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)), layers: Array.isArray(i.layers) && i.layers.length ? new Set(i.layers) : null, replaces: i.replaces?.length ? i.replaces : null }), e => { xiFail = Date.now(); onExtraError(e); return null; });
+			return xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)), layers: Array.isArray(i.layers) && i.layers.length ? new Set(i.layers) : null, replaces: i.replaces?.length ? i.replaces : null, cover: i.cover ? { order: i.cover.order, cells: new Set(i.cover.cells) } : null }), e => { xiFail = Date.now(); onExtraError(e); return null; });
 		};
-		return async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<{ d: TileData; replaces: string[] | null } | null | typeof FAIL> => {
+		return async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<{ d: TileData | null; replaces: string[] | null } | null | typeof FAIL> => {
 			const x = await xIndex();
 			if (!x) return FAIL;
-			if (order < x.minOrder || order > x.maxOrder || !x.faces.has(cellOf(order, npix, cell).face)) return null;
-			if (need && x.layers && ![...need].some(l => x.layers!.has(l))) return null;   // 頼まれた層が足しの束に無い（建物だけの取り足し）＝取りに行かない
-			try { const d = await extra.tile(order, npix, signal, need); return (d as { __empty?: true }).__empty ? null : { d, replaces: x.replaces }; }
+			// 置き換える束の範囲の中で、この束にタイルが無い（段の外・海）＝本体の置き換える層は捨てる（中身は足さない）
+			const none = x.replaces && inCover(x, order, npix) ? { d: null, replaces: x.replaces } : null;
+			if (order < x.minOrder || order > x.maxOrder || !x.faces.has(cellOf(order, npix, cell).face)) return none;
+			if (need && x.layers && ![...need].some(l => x.layers!.has(l))) return none;   // 頼まれた層が足しの束に無い（建物だけの取り足し）＝取りに行かない
+			try { const d = await extra.tile(order, npix, signal, need); return (d as { __empty?: true }).__empty ? none : { d, replaces: x.replaces }; }
 			catch (e) { if (signal?.aborted) throw e; onExtraError(e); return FAIL; }
 		};
 	};
@@ -126,6 +141,11 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 			// 足しが読めなかったタイルには印（数えない鍵＝層の並びには出ない）を付ける＝流れ（healpix-vt-flow）が少し後に取り直す
 			if (b === FAIL) { partial = true; continue; }
 			if (!b) continue;
+			if (!b.d) {   // 置き換える束の範囲の中だがタイルが無い＝本体の置き換える層を捨てるだけ
+				if ((out as { __empty?: true }).__empty) continue;
+				const o = { ...out } as Record<string, unknown>; for (const l of b.replaces!) delete o[l];
+				out = (Object.keys(o).length ? o : { __empty: true }) as TileData; continue;
+			}
 			if ((out as { __empty?: true }).__empty) { out = b.d; continue; }
 			if (b.replaces) { const o = { ...out } as Record<string, unknown>; for (const l of b.replaces) delete o[l]; out = { ...o, ...b.d } as TileData; }   // 置き換える束：その層は足しの物だけ
 			else out = { ...b.d, ...out } as TileData;
@@ -136,9 +156,23 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 		}
 		return out;
 	};
+	// 目録：本体の物に deep（本体より細かい段まで持つ足しの束が覆う範囲）を足す。足しの目録が読めなければ deep なし（本体の段まで）。
+	//   建物の守り：本体か足しのどれかが建物を持つのに、細かい段の足しに建物が無い＝その範囲の最も細かい段で建物が消える＝deep にしない
+	let cidx: Promise<HpxVtIndex> | null = null;
+	const index = (): Promise<HpxVtIndex> => cidx ??= (async () => {
+		const m = await main.index(), xs = await Promise.all(extras.map(x => x.index().catch(() => null)));
+		const deepX = xs.filter((x): x is HpxVtIndex => !!x && x.maxOrder > m.maxOrder && !!x.cover);
+		if (!deepX.length) return m;
+		const hasB = (i: HpxVtIndex) => i.layers.includes("buildings");
+		if ((hasB(m) || xs.some(x => x && !deepX.includes(x) && hasB(x))) && !deepX.some(hasB)) return m;
+		const coverOrder = Math.max(...deepX.map(x => x.cover!.order)), maxOrder = Math.min(...deepX.map(x => x.maxOrder));
+		const sets = deepX.map(x => { const k = coverOrder - x.cover!.order, s = new Set<number>(); for (const c of x.cover!.cells) for (let j = 0; j < 4 ** k; j++) s.add(c * 4 ** k + j); return s; });
+		const cells = new Set([...sets[0]].filter(c => sets.every(s => s.has(c))));
+		return cells.size ? { ...m, deep: { maxOrder, coverOrder, cells } } : m;
+	})().catch(e => { cidx = null; throw e; });
 	return {
-		index: () => main.index(), raw: (o, n, s) => main.raw(o, n, s), tile,
-		seed(index, which) { if (which == null) main.seed?.(index); else extras[which === "extra" ? 0 : which]?.seed?.(index); },
+		index, raw: (o, n, s) => main.raw(o, n, s), tile,
+		seed(ix, which) { if (which == null) main.seed?.(ix); else extras[which === "extra" ? 0 : which]?.seed?.(ix); },
 		async nearest(order, npix, signal, need) {
 			const { minOrder, maxOrder } = await main.index();
 			if (order < minOrder) return null;

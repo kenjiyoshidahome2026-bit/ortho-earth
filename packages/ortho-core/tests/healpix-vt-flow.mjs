@@ -39,6 +39,22 @@ const camAt = (zoom, center = TOKYO) => ({ center, zoom, pitch: 0, bearing: 0 })
 const until = async (cond, ms = 8000) => { const t0 = Date.now(); while (!cond()) { if (Date.now() - t0 > ms) return false; await sleep(5); } return true; };
 const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOverlap(a, b)));
 
+// ── 0. 日本だけ Norder 13（目録の deep・2026-12-05）：範囲の中は段 13 まで割る・外は 12 のまま ──
+{
+	const c7 = lonLatToNest(TOKYO[0], TOKYO[1], 7), src = fakeSource();
+	const deepSrc = { ...src, index: async () => ({ ...(await src.index()), deep: { maxOrder: 13, coverOrder: 7, cells: new Set([c7]) } }) };
+	src.openAll();
+	const flow = createHpxVtFlow({ source: deepSrc, concurrency: 64, mergeWait: 5, onScene: () => {} });
+	flow.update(camAt(17), W, H); await sleep(5); flow.update(camAt(17), W, H);
+	await until(() => flow.stats().pending === 0 && flow.stats().shown > 0);
+	ok(flow.stats().orders.includes(13) && src.log.every(t => t.order < 13 || Math.floor(t.npix / 4 ** (t.order - 7)) === c7), `東京（範囲の中）の z17：段 13 まで（段 ${flow.stats().orders}）・段 13 は範囲の中だけ`);
+	const SEOUL = [126.98, 37.57], n0 = src.log.length;
+	flow.update(camAt(17, SEOUL), W, H);
+	await until(() => flow.stats().pending === 0 && flow.stats().shown > 0 && !flow.stats().orders.includes(13));
+	ok(flow.stats().orders.join() === "12" && src.log.slice(n0).every(t => t.order <= 12), `ソウル（範囲の外）の z17：段 12 まで（段 ${flow.stats().orders}）`);
+	flow.dispose?.();
+}
+
 // ── 1. 普通の流れ：選んだタイルが全部届いて 1 つの scene になる ──
 {
 	const src = fakeSource(), scenes = [];

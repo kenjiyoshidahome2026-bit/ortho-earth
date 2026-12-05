@@ -80,7 +80,7 @@ if (card) {
 	document.documentElement.lang = getLang(); document.documentElement.dir = isRTL() ? "rtl" : "ltr";
 	// 端末に保存したセル（OPFS）＝束ごとに面の道を集め、読み口の URL に印を付ける
 	const local: LocalState = await listLocal().catch(e => { console.warn("[unmap-equaltiles] cannot list local files", e); return { files: { osm: [], plus: [], dem: [], bld: [] }, areas: [], hasIndex: { osm: false, plus: false, dem: false, bld: false } }; });
-	const tilesUrl = localUrl(SRC.tiles, "osm", local, ONLINE), plusUrl = SRC.plus ? localUrl(SRC.plus, "plus", local, ONLINE) : null, bldUrl = SRC.bld ? localUrl(SRC.bld, "bld", local, ONLINE) : null, gsiUrl = SRC.gsi   /* 端末への保存はまだ（地理院の束は R2 に置いた後）*/, demUrl = SRC.dem ? localUrl(SRC.dem, "dem", local, ONLINE) : null;
+	const tilesUrl = localUrl(SRC.tiles, "osm", local, ONLINE), plusUrl = SRC.plus ? localUrl(SRC.plus, "plus", local, ONLINE) : null, bldUrl = SRC.bld ? localUrl(SRC.bld, "bld", local, ONLINE) : null, gsiUrl = SRC.gsi, gsiBldUrl = SRC.gsiBld   /* 端末への保存はまだ（地理院の束は R2 に置いた後）*/, demUrl = SRC.dem ? localUrl(SRC.dem, "dem", local, ONLINE) : null;
 	const panel = card?.querySelector(".local") as HTMLElement | null;
 	let justSaved: string | null = null;
 	try { justSaved = sessionStorage.getItem("unmap-eqt.saved"); sessionStorage.removeItem("unmap-eqt.saved"); } catch { /* 出ないだけ */ }
@@ -130,7 +130,7 @@ if (card) {
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
-			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || bldUrl || gsiUrl ? { extraUrl: [plusUrl, bldUrl, gsiUrl].filter((u): u is string => !!u) } : {})   /* 地理院の束は最後＝置き換え（replaces）が先の足しの地名にも効く */, style: equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: gsiUrl ? `${TILES_ATTRIBUTION} · ${GSI_ATTRIBUTION}` : TILES_ATTRIBUTION },
+			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || bldUrl || gsiUrl ? { extraUrl: [plusUrl, bldUrl, gsiUrl, gsiBldUrl].filter((u): u is string => !!u) } : {})   /* 地理院の束は最後＝置き換え（replaces）が先の足しの地名にも効く */, style: equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: gsiUrl ? `${TILES_ATTRIBUTION} · ${GSI_ATTRIBUTION}` : TILES_ATTRIBUTION },
 			terrain,
 			zoomMax: 20, chips: false, mesh: false,   // 18 → 20（Kenji 2026-12-05）
 			// 注視点＝中心の地面の高さ（MapLibre の centerClampedToGround）。海面のままだと、z の距離が海面から測られ、標高の高い所（チベット・アンデス）の z18 では
