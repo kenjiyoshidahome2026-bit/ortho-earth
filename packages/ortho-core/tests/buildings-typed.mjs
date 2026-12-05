@@ -11,7 +11,7 @@ import { worldRadiusM } from "../src/camera.ts";
 let fails = 0;
 const ok = (cond, msg) => { if (!cond) { console.error("✗", msg); fails++; } else console.log("✓", msg); };
 
-// 旧の書き方（2026-12-02 までの buildings.ts と同じ計算・EXAG 1・屋根 1.0／壁 0.76・2026-12-05 から壁は辺の印入り）
+// 旧の書き方（2026-12-02 までの buildings.ts と同じ計算・EXAG 1・屋根 1.0／壁 0.76・2026-12-05 から壁は辺の印入り＝比べる時は 0.76 に読み解く）
 function reference({ layers, z, x, y, proj = null }, origin, schema) {
 	const B = schema.buildings, src = layers[B.layer], [ox, oy] = origin, R = worldRadiusM();
 	const pos = [], shade = [], anchor = [];
@@ -30,7 +30,7 @@ function reference({ layers, z, x, y, proj = null }, origin, schema) {
 			for (let r = 0; r < rs.length - 1; r++) for (let i = rs[r]; i < rs[r + 1]; i++) {
 				const j = i + 1 < rs[r + 1] ? i + 1 : rs[r], p0 = ll[i], p1 = ll[j];
 				pos.push(p0[0], p0[1], h0, p1[0], p1[1], h0, p1[0], p1[1], h, p0[0], p0[1], h0, p1[0], p1[1], h, p0[0], p0[1], h);
-				for (const sh of [10, 12, 32, 10, 32, 30]) { shade.push(sh); anchor.push(ax, ay); }   // 壁の辺の印（2026-12-05・WALL_EDGE＋u×2＋v×20＝描き手が 0.76 と辺の座標へ読み解く）
+				for (let k = 0; k < 6; k++) { shade.push(0.76); anchor.push(ax, ay); }
 			}
 		}
 	}
@@ -38,7 +38,8 @@ function reference({ layers, z, x, y, proj = null }, origin, schema) {
 }
 const same = (a, b) => {
 	if (!a || !b) return a === b;
-	for (const k of ["pos", "shade", "anchor"]) { const p = a[k], q = b[k]; if (p.length !== q.length) return false; for (let i = 0; i < p.length; i++) if (!Object.is(p[i], q[i])) return false; }
+	const wall = v => v >= 5 ? Math.fround(0.76) : v;   // 壁の辺の印（2026-12-05・WALL_EDGE＋2k）は描き手が 0.76 へ読み解く＝陰影として同じ
+	for (const k of ["pos", "shade", "anchor"]) { const p = a[k], q = b[k]; if (p.length !== q.length) return false; for (let i = 0; i < p.length; i++) if (!Object.is(k === "shade" ? wall(p[i]) : p[i], k === "shade" ? wall(q[i]) : q[i])) return false; }
 	return true;
 };
 
@@ -65,6 +66,21 @@ const merc = { layers: decodeMVT(encodeHpxVt([{ name: "buildings", features: [..
 const M = buildBuildings(merc, [139.76, 35.68], schema);
 ok(M && same(reference(merc, [139.76, 35.68], schema), M), `メルカトル：${M ? M.shade.length : 0} 頂点が旧の書き方と同じ`);
 ok(buildBuildings({ layers: { buildings: { extent: 4096, features: [] } }, z: 15, x: 0, y: 0 }, [0, 0], schema) === null, "建物が無ければ null");
+
+// 壁の辺の印：縦の輪郭線は外形の角（折れ 25° 超）だけ＝四角の壁は両端とも角・32 角形（丸い外形）の壁は角なし
+{
+	const wallFlags = (ring) => {
+		const t = { order: ORDER, npix: 0 }; let got = null;
+		for (const g of hpxTileGeoms({ type: "polygon", coords: [ring] }, ORDER)) { const tt = { order: ORDER, npix: g.npix }, bytes = encodeHpxVt([{ name: "buildings", features: [{ type: "polygon", parts: g.parts, props: { height: 20 } }] }]); got = buildBuildings({ layers: hpxToTileFrame(decodeMVT(bytes)), z: 15, x: 0, y: 0, proj: hpxTileProj(tt) }, healpixGrid.origin(tt), schema); break; }
+		const ks = []; for (const v of got?.shade ?? []) if (v >= 5) ks.push(Math.round((v - 10) / 2)); return ks;
+	};
+	const x = C[0], y = C[1], d = 0.0003, sq = [[x, y], [x + d, y], [x + d, y + d], [x, y + d], [x, y]];
+	const circ = []; for (let i = 0; i <= 32; i++) { const a = i / 32 * 2 * Math.PI; circ.push([x + d * Math.cos(a), y + d * Math.sin(a) * 0.81]); }
+	const S = wallFlags(sq), R = wallFlags(circ);
+	ok(S.length > 0 && S.every(k => (k & 12) === 12), `四角の壁は両端が角（${S.length} 頂点）`);
+	ok(R.length > 0 && R.every(k => (k & 12) === 0), `丸い外形の壁は角なし＝縦の線を出さない（${R.length} 頂点）`);
+	ok([...S, ...R].every(k => k >= 0 && k <= 15), "印は 0〜15 の整数");
+}
 
 if (fails) { console.error(`buildings-typed: ${fails} 件 NG`); process.exit(1); }
 console.log("buildings-typed: all passed");
