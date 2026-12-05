@@ -170,4 +170,29 @@ ok(ranges > 2 && cached === 0 && probes === 0, `Range は全部 cache: "no-store
 	const c = combineHpxVtSources(mk("m"), mk("x")); c.seed(idx); c.seed({ ...idx, maxOrder: 10 }, "extra");
 	ok(seen.join() === "m12,x10", "重ねた読み口：本体と足しへ振り分ける");
 }
+// ── 建物を基図から分けた（2026-12-05）：足しの束をいくつでも重ねる・建物の段だけの束・基図に無い層は基図へ取りに行かない ──
+{
+	const mk = (layers, min = 4, max = 12) => { const log = []; return { log,
+		index: async () => ({ minOrder: min, maxOrder: max, extent: 4096, layers, faces: [{ face: 1, file: "face1.pmtiles", tiles: 1, bytes: 1 }] }),
+		raw: async () => null, nearest: async () => null, seed: i => log.push({ seed: i.maxOrder }),
+		tile: async (order, npix, signal, need) => { log.push({ at: `${order}/${npix}`, need: need ? [...need].join() : null }); return Object.fromEntries(layers.filter(l => !need || need.has(l)).map(l => [l, { name: l, extent: 4096, features: [] }])); } }; };
+	const t10 = lonLatToNest(139.767, 35.681, 10), t12 = lonLatToNest(139.767, 35.681, 12);
+	const base = mk(["earth", "roads", "water"]), plus = mk(["landuse", "places"], 5, 10), bld = mk(["buildings"], 12, 12), c = combineHpxVtSources(base, [plus, bld]);
+	const a12 = await c.tile(12, t12), a10 = await c.tile(10, t10);
+	ok(Object.keys(a12).sort().join() === "buildings,earth,roads,water" && Object.keys(a10).sort().join() === "earth,landuse,places,roads,water", "3 つの束：段 12 は基図＋建物・段 10 は基図＋緑と地名");
+	ok(!bld.log.some(l => l.at === `10/${t10}`) && !plus.log.some(l => l.at === `12/${t12}`), "建物の束は段 12 の外へ取りに行かない（引いた所では読まない）");
+	await c.tile(12, t12, null, new Set(["buildings"]));
+	ok(bld.log.at(-1).need === "buildings" && plus.log.length === 1, "建物だけの取り足し：建物の束だけ取る");
+	const down = combineHpxVtSources(mk(["roads"]), [mk(["landuse"], 5, 10), { ...mk(["buildings"], 12, 12), index: async () => { throw new Error("404"); } }], () => {});
+	const d12 = await down.tile(12, t12);
+	ok(d12.__partial && Object.keys(d12).join() === "roads", "建物の束が読めなくても基図は出す（取り直しの印）");
+	c.seed({ maxOrder: 9 }, 1); c.seed({ maxOrder: 8 }, "extra"); c.seed({ maxOrder: 7 });
+	ok(bld.log.at(-1).seed === 9 && plus.log.at(-1).seed === 8 && base.log.at(-1).seed === 7, "目録の配り分け：数＝何本目の足し・\"extra\"＝1 本目・無し＝本体");
+	// 基図の束に建物の層が無い（目録の layers）＝建物だけの取り足しで基図を取りに行かない
+	const idx = { minOrder: 4, maxOrder: 12, extent: 4096, layers: ["earth", "roads"], faces: [{ face: 1, file: "face1.pmtiles", tiles: 1, bytes: 1 }] };
+	let hits = 0; const s = createHpxVtSource({ baseUrl: "https://example.test/base/", fetchFn: async () => { hits++; return new Response("", { status: 404 }); } });
+	s.seed(idx);
+	const e = await s.tile(12, t12, null, new Set(["buildings"]));
+	ok(hits === 0 && Object.keys(e).length === 0, "基図に無い層だけ頼まれたら取りに行かない（層なしを返す）");
+}
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);
