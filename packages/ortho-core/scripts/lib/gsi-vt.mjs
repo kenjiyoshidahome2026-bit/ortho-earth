@@ -9,6 +9,10 @@ import polygonClipping from "polygon-clipping";
 //   Norder 13 以上は z16 を z17 の見え方（vt_flag17＝1・2）で使う。z16 は z17 の細部まで持つ（README）。
 // 属性名と符号は style/std.json と「注記分類コード・地物種別コード一覧」（optbv_featurecodes）から。地理院は検証中で属性名が変わることがある＝ここ 1 か所に閉じ込める。
 
+/** 川の線（RvrCL）の段：地理院の川の線は z13 まで本流だけ（筑後平野で約 33 km）・z14 で用水路まで一気に入る（約 1,450 km・45 倍）。用水路を見分ける属性は無い（vt_code はどれも 5301）。
+ *  細かい水路は建物と同じ頃から出す（Kenji 2026-12-05「建物より先に細かい水路が出ている・そんなに早く出さなくていい」）＝Norder RIVER_COARSE_ORDER（地理院 z13）の川の線を
+ *  RIVER_FINE_ORDER − 1 の段まで使い回し、地理院の細かい川の線は RIVER_FINE_ORDER（Norder 13＝z16）から */
+export const RIVER_COARSE_ORDER = 10, RIVER_FINE_ORDER = 13;
 /** Norder k に使う地理院の z と、vt_flag17 の見方（"lo"＝z16 以下の見え方・"hi"＝z17 の見え方） */
 export function gsiZoomFor(k) { return k >= 13 ? { z: 16, view: "hi" } : { z: Math.min(16, Math.max(4, k + 3)), view: "lo" }; }
 
