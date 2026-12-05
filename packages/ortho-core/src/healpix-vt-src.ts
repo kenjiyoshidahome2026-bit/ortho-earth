@@ -10,7 +10,11 @@ import type { TileData } from "./tileformat.ts";
 
 export const HPX_OSM_DIR = "GIS/hpx/osm";
 /** 目録（index.json）のうち読む分 */
-export interface HpxVtIndex { minOrder: number; maxOrder: number; extent: number; layers: string[]; faces: { face: number; file: string; tiles: number; bytes: number }[]; made?: string; source?: string }
+export interface HpxVtIndex {
+	minOrder: number; maxOrder: number; extent: number; layers: string[]; faces: { face: number; file: string; tiles: number; bytes: number }[]; made?: string; source?: string;
+	/** 足しの束がタイルを持つ所では、本体のこの名前の層を捨てて足しの層を使う（2026-12-05・地理院の束＝日本の中だけ roads・water・places・boundaries を置き換える） */
+	replaces?: string[];
+}
 /** 引いた 1 枚。order/npix＝実際に中身を出したタイル（up > 0 なら頼んだタイルの up 段上の祖先） */
 export interface HpxVtTile { order: number; npix: number; up: number; data: TileData }
 export interface HpxVtSource {
@@ -32,7 +36,7 @@ export function checkHpxVtIndex(j: unknown): HpxVtIndex {
 	const i = j as Partial<HpxVtIndex> | null;
 	if (!i || !Number.isInteger(i.minOrder) || !Number.isInteger(i.maxOrder) || i.minOrder! > i.maxOrder! || !Array.isArray(i.faces)) throw new Error("hpx-vt: bad index.json");
 	for (const f of i.faces) if (!Number.isInteger(f?.face) || f.face < 0 || f.face > 11 || !/^[\w.-]+\.pmtiles$/.test(f.file ?? "")) throw new Error("hpx-vt: bad face entry in index.json");
-	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source };
+	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source, ...(Array.isArray(i.replaces) && i.replaces.length ? { replaces: i.replaces.filter(l => typeof l === "string") } : {}) };
 }
 
 /** baseUrl＝目録と束の置き場を直に指す（末尾の / は有っても無くてもよい。例：別のバケットの道・Hugging Face の resolve/main）。渡せば apiUrl・dir は見ない */
@@ -91,25 +95,26 @@ export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn 
 export const HPX_PARTIAL = "__partial";
 /** 束を 1 つの読み口に重ねる（2026-11-30・全球の EqualTiles＝本体 osm-world＋足し osm-world-plus（緑と点の名前）。2026-12-05 から足しはいくつでも＝建物の束 osm-world-buildings）。
  *  目録・面・段の範囲は本体のもの。タイルは全部を並べて取って層を並べる（同じ名前の層は本体・先の足しを残す）。足しの範囲の外の段・束の無い面・頼まれた層の無い束は取りに行かない。
- *  足しが読めない時は本体と読めた足しだけ（足しの失敗で地図を止めない・印 HPX_PARTIAL で流れが少し後に取り直す） */
+ *  足しが読めない時は本体と読めた足しだけ（足しの失敗で地図を止めない・印 HPX_PARTIAL で流れが少し後に取り直す）
+ *  足しの目録に replaces があれば（地理院の束・2026-12-05）、その束がタイルを持つ所では本体と先の足しのその名前の層を捨てて、足しの層を使う＝日本の中は地理院・外は OSM */
 export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | HpxVtSource[], onExtraError: (e: unknown) => void = () => {}): HpxVtSource {
 	const extras = Array.isArray(extraIn) ? extraIn : [extraIn];
 	const FAIL = Symbol("extra failed");
 	const cell = { face: 0, ix: 0, iy: 0 };
-	type XIndex = { minOrder: number; maxOrder: number; faces: Set<number>; layers: Set<string> | null };
+	type XIndex = { minOrder: number; maxOrder: number; faces: Set<number>; layers: Set<string> | null; replaces: string[] | null };
 	const one = (extra: HpxVtSource) => {
 		// 足しの目録：読めなかった結果は持ち続けない（1.5 秒あけて読み直す＝流れの最初の取り直し（2 秒後）で戻る。2026-11-30：配信が止まった間に開いた頁で、読み直すまで緑と地名が全域で出なかった）
 		let xi: Promise<XIndex | null> | null = null, xiFail = 0;
 		const xIndex = () => {
 			if (xiFail && Date.now() - xiFail > 1500) { xi = null; xiFail = 0; }
-			return xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)), layers: Array.isArray(i.layers) && i.layers.length ? new Set(i.layers) : null }), e => { xiFail = Date.now(); onExtraError(e); return null; });
+			return xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)), layers: Array.isArray(i.layers) && i.layers.length ? new Set(i.layers) : null, replaces: i.replaces?.length ? i.replaces : null }), e => { xiFail = Date.now(); onExtraError(e); return null; });
 		};
-		return async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<TileData | null | typeof FAIL> => {
+		return async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<{ d: TileData; replaces: string[] | null } | null | typeof FAIL> => {
 			const x = await xIndex();
 			if (!x) return FAIL;
 			if (order < x.minOrder || order > x.maxOrder || !x.faces.has(cellOf(order, npix, cell).face)) return null;
 			if (need && x.layers && ![...need].some(l => x.layers!.has(l))) return null;   // 頼まれた層が足しの束に無い（建物だけの取り足し）＝取りに行かない
-			try { const d = await extra.tile(order, npix, signal, need); return (d as { __empty?: true }).__empty ? null : d; }
+			try { const d = await extra.tile(order, npix, signal, need); return (d as { __empty?: true }).__empty ? null : { d, replaces: x.replaces }; }
 			catch (e) { if (signal?.aborted) throw e; onExtraError(e); return FAIL; }
 		};
 	};
@@ -121,7 +126,9 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 			// 足しが読めなかったタイルには印（数えない鍵＝層の並びには出ない）を付ける＝流れ（healpix-vt-flow）が少し後に取り直す
 			if (b === FAIL) { partial = true; continue; }
 			if (!b) continue;
-			out = (out as { __empty?: true }).__empty ? b : { ...b, ...out } as TileData;
+			if ((out as { __empty?: true }).__empty) { out = b.d; continue; }
+			if (b.replaces) { const o = { ...out } as Record<string, unknown>; for (const l of b.replaces) delete o[l]; out = { ...o, ...b.d } as TileData; }   // 置き換える束：その層は足しの物だけ
+			else out = { ...b.d, ...out } as TileData;
 		}
 		if (partial) {
 			if ((out as { __empty?: true }).__empty) out = { ...out };   // 空の印は読み口の間で使い回さない

@@ -1,5 +1,5 @@
 // 置き場の決め方（?tiles=・?gel=）と目録の確かめ
-import { sourcesFrom, probeTiles, equalTilesTerrain, DEFAULT_TILES, DEFAULT_PLUS, DEFAULT_BUILDINGS, BUILDINGS_ON, DEFAULT_DEM, DEM_ATTRIBUTION } from "../sources.ts";
+import { sourcesFrom, probeTiles, equalTilesTerrain, DEFAULT_TILES, DEFAULT_PLUS, DEFAULT_BUILDINGS, BUILDINGS_ON, DEFAULT_GSI, GSI_ON, DEFAULT_DEM, DEM_ATTRIBUTION } from "../sources.ts";
 let fail = 0;
 const ok = (name, cond, note = "") => { if (!cond) fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${note ? "  " + note : ""}`); };
 const P = "https://www.ortho-earth.com/unmap-equaltiles/";
@@ -8,6 +8,7 @@ ok("?tiles=＝https の置き場（末尾の / を補う）", sourcesFrom(P + "?
 ok("?tiles=＝http は既定へ戻す", sourcesFrom(P + "?tiles=http://example.org/a/").tiles === DEFAULT_TILES);
 ok("追加の束：既定はアプリのバケット・?plus=0 で読まない・?plus= で差し替え", sourcesFrom(P).plus === DEFAULT_PLUS && sourcesFrom(P + "?plus=0").plus === null && sourcesFrom(P + "?plus=https://example.org/p").plus === "https://example.org/p/");
 ok("建物の束：既定（BUILDINGS_ON）・?bldtiles=1 で既定の置き場・?bldtiles=0 で読まない・?bldtiles= で差し替え", sourcesFrom(P).bld === (BUILDINGS_ON ? DEFAULT_BUILDINGS : null) && sourcesFrom(P + "?bldtiles=1").bld === DEFAULT_BUILDINGS && DEFAULT_BUILDINGS.endsWith("/osm-world-buildings/") && sourcesFrom(P + "?bldtiles=0").bld === null && sourcesFrom(P + "?bldtiles=https://example.org/b").bld === "https://example.org/b/");
+ok("地理院の束：既定（GSI_ON）・?gsitiles=1 で既定の置き場・?gsitiles=0 で読まない・?gsitiles= で差し替え", sourcesFrom(P).gsi === (GSI_ON ? DEFAULT_GSI : null) && sourcesFrom(P + "?gsitiles=1").gsi === DEFAULT_GSI && DEFAULT_GSI.endsWith("/gsi-japan/") && sourcesFrom(P + "?gsitiles=0").gsi === null && sourcesFrom(P + "?gsitiles=https://example.org/g").gsi === "https://example.org/g/");
 ok("localhost の http は可", sourcesFrom("http://localhost:5231/unmap-equaltiles/?tiles=http://localhost:8080/t/").tiles === "http://localhost:8080/t/");
 const idx = { minOrder: 4, maxOrder: 12, extent: 4096, layers: ["earth", "water", "roads", "buildings"], made: "2026-11-29", faces: [{ face: 0, file: "face0.pmtiles", tiles: 1, bytes: 1e9 }, { face: 1, file: "face1.pmtiles", tiles: 1, bytes: 2e9 }] };
 const r1 = await probeTiles("https://x/", async u => new Response(JSON.stringify(idx)));
