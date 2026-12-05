@@ -32,7 +32,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { hpxPath, cellOf, nestOf } from "../src/healpix.ts";
-import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight } from "../src/healpixvt.ts";
+import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight, hpxWholeTile } from "../src/healpixvt.ts";
 
 const SELF = fileURLToPath(import.meta.url), ROOT = path.join(path.dirname(SELF), "../../..");
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -43,7 +43,10 @@ const FACE = opt("face") === undefined ? -1 : +opt("face");   // --face=<0..11>�
 const JOBS = Math.max(1, +opt("jobs", Math.max(1, Math.min(12, os.availableParallelism() - 1))));
 const GEOFABRIK = "https://download.geofabrik.de/asia/japan-latest.osm.pbf";
 const LAYERS = ["earth", "landuse", "water", "roads", "buildings", "places"];
-const ONLY = opt("only") ? new Set(opt("only").split(",")) : null;   // --only=landuse,places：この層だけ焼く（他の層の分類は捨てる・陸 --land も層 earth が入っていなければ読まない）
+const ONLY = opt("only") ? new Set(opt("only").split(",")) : null;
+// --whole=buildings：この層の多角形はタイルの境目で切らず、代表点（外周の頂点の平均）のタイル 1 枚に丸ごと持たせる（最も細かい段だけ・2026-12-05 Kenji「境目で切れた建物を 1 棟に」）。
+//   座標はタイルの外へはみ出す。面の境目をまたぐ物だけは今までどおり切る（hpxWholeTile が null）
+const WHOLE = opt("whole") ? new Set(opt("whole").split(",")) : null;   // --only=landuse,places：この層だけ焼く（他の層の分類は捨てる・陸 --land も層 earth が入っていなければ読まない）
 const LANDUSE_MAX = Math.min(MAX, +opt("landuse-max", 10));
 // 陸（--land=<陸の多角形の .shp＝osmdata.openstreetmap.de の land-polygons-split-4326>）：層 earth・kind＝earth。Norder --land-max（既定 9）まで＝それより細かい段は持たない
 //   （陸だけの真四角のタイルが全球で数千万枚になるのを避ける。読む側は祖先の earth を引き伸ばす。Norder 9 の 1 刻み ≒ 5 m）
@@ -107,10 +110,15 @@ function worker() {
 	}
 	function emit(geom, cls) {
 		if (ONLY && !ONLY.has(cls.layer)) return;
-		const faces = hpxSplitFaces(geom, 1 / (2 ** MAX * EXT * 4));
+		let faces = null;
 		for (let k = Math.max(MIN, cls.min), top = cls.max ?? MAX; k <= top; k++) {
 			let props = cls.props;
 			if (k < cls.nameFrom && (props.name || props.ref)) { props = { ...props }; delete props.name; delete props.ref; }   // 粗い段は名前を持たない（大きさの節約）
+			if (k === MAX && WHOLE?.has(cls.layer) && geom.type === "polygon") {
+				const t = hpxWholeTile(geom, k, EXT);
+				if (t) { if (FACE < 0 || Math.floor(t.npix / 4 ** k) === FACE) { put(t, cls.layer, props); pieces++; } continue; }
+			}
+			faces ??= hpxSplitFaces(geom, 1 / (2 ** MAX * EXT * 4));
 			for (const f of faces) if (FACE < 0 || f.face === FACE) for (const t0 of hpxSliceFace(f, k, EXT)) {
 				const t = k < MAX ? hpxSimplify(t0, 1.5, 8, EXT) : t0;
 				if (t) { put(t, cls.layer, props); pieces++; }
