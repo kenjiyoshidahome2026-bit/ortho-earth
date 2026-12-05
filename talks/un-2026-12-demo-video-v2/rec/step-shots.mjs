@@ -52,14 +52,26 @@ const SHOTS = {
     return { url: `${BASE}#17/40.7489/-73.9680/60t/30r`, dur: 45, pose, warmStep: 0.5, warmSlowAfter: 0, waitMs: 10 };
   },
   r2() {
-    const G = { center: [20, 10], zoom: 2, pitch: 0, bearing: 0 };
-    const P = { center: [0, 90], zoom: 2.5, pitch: 0, bearing: 0 };
-    const L = { center: [15.646, 78.223], zoom: 15, pitch: 50, bearing: 20 };
-    const M = { center: [166.676, -77.846], zoom: 15, pitch: 50, bearing: -30 };
-    const f1 = flySphere(G, P), f2 = flySphere(P, L), f3 = flySphere(L, M, 1.3);
-    // 0-1.5 hold globe | 1.5-6 fly to pole | 6-10.5 hold | 10.5-18.5 fly to Longyearbyen | 18.5-23 hold | 23-34 fly to McMurdo | 34-39 hold
-    const pose = t => t < 1.5 ? G : t < 6 ? f1(easeIO((t - 1.5) / 4.5)) : t < 10.5 ? P : t < 18.5 ? f2(easeIO((t - 10.5) / 8)) : t < 23 ? L : t < 34 ? f3(easeIO((t - 23) / 11)) : M;
-    return { url: `${BASE}#2/10/20`, dur: 39, pose, warmStep: 0.5, waitMs: 10, holdAt: [[18.5, 7000], [34, 9000], [6, 3000]] };
+    // Every leg near a pole keeps one longitude: the camera is north-up, so a longitude change close to the pole spins
+    // the picture (the old take flew to [0,90] from lon 20 and then to lon 15.6, a visible jerk each time).
+    // Show the whole polar cap first, then zoom in. The change of longitude (Arctic → Antarctic) happens far from the poles.
+    const LA = 15.646, LM = 166.676;
+    const G  = { center: [LA, 20],    zoom: 1.6, pitch: 0, bearing: 0 };
+    const N  = { center: [LA, 89.5],  zoom: 2.6, pitch: 0, bearing: 0 };
+    const L  = { center: [LA, 78.223], zoom: 15, pitch: 50, bearing: 20 };
+    const G2 = { center: [LA, 30],    zoom: 1.6, pitch: 0, bearing: 0 };
+    const G3 = { center: [LM, -30],   zoom: 1.6, pitch: 0, bearing: 0 };
+    const S  = { center: [LM, -89.5], zoom: 2.6, pitch: 0, bearing: 0 };
+    const M  = { center: [LM, -77.846], zoom: 15, pitch: 50, bearing: -30 };
+    const f1 = flySphere(G, N), f2 = flySphere(N, L), f3 = flySphere(L, G2), f5 = flySphere(G3, S), f6 = flySphere(S, M);
+    const spin = u => ({ center: [lerp(G2.center[0], G3.center[0], u), lerp(G2.center[1], G3.center[1], u)], zoom: 1.6, pitch: 0, bearing: 0 });
+    const seg = (t, a, b) => easeIO((t - a) / (b - a));
+    // 0-1 globe | 1-4.5 to the Arctic | 4.5-7 hold | 7-13 Longyearbyen | 13-15.5 hold | 15.5-19 out | 19-21.5 turn the globe
+    // 21.5-24 to the Antarctic | 24-26 hold | 26-32 McMurdo | 32-36 hold
+    const pose = t => t < 1 ? G : t < 4.5 ? f1(seg(t, 1, 4.5)) : t < 7 ? N : t < 13 ? f2(seg(t, 7, 13)) : t < 15.5 ? L
+      : t < 19 ? f3(seg(t, 15.5, 19)) : t < 21.5 ? spin(seg(t, 19, 21.5)) : t < 24 ? f5(seg(t, 21.5, 24)) : t < 26 ? S
+      : t < 32 ? f6(seg(t, 26, 32)) : M;
+    return { url: `${BASE}#1.6/20/${LA}`, dur: 36, pose, warmStep: 0.5, waitMs: 10, holdAt: [[4.5, 3000], [13, 7000], [24, 3000], [32, 9000]] };
   },
 };
 
