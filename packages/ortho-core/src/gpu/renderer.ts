@@ -151,6 +151,10 @@ export interface RenderView {
 	/** 建物を立てる高さの下限［m］（WebGPU だけ・EqualTiles の buildingsHeightZoom）：これより低い建物は足形だけ（平ら）＝寄るほど下限が下がり低い建物も立つ（Kenji 2026-12-05「建物の高さで判断して建てる方がいい」）。
 	 *  建物の円（bldFade）の縁へ向かって下限が 300 m 上がる＝縁は高い建物だけ。指定あり＝真上でも足形を描く。未指定＝下限なし（従来） */
 	bldMinH?: number;
+	/** 建物の輪郭線の濃さ 0〜1（WebGPU だけ・壁の縦の辺と上下の辺を暗く・0／未指定＝無し）。Kenji 2026-12-05「建物のエッジを効かせてオパシティを下げるのもあり」 */
+	bldEdge?: number;
+	/** 建物の不透明度 0〜1（WebGPU だけ・1／未指定＝不透明）。1 未満は奥行きだけ先に描く（建物の中の奥の壁が透けない・MapLibre の fill-extrusion-opacity と同じ見え方） */
+	bldAlpha?: number;
 	fog?: boolean; worldHypso?: (Record<string, unknown> & { clim?: string }) | null; worldHypsoOpacity?: number; worldHypsoZ?: number;
 	underground?: { color: number[]; nf: number[] } | null;   // 地下から見た球の裏面（Cesium の globe.undergroundColor）
 	globeDepth?: boolean;   // 球の床が深度を書く（不透明な地面だけ・gl/renderer.ts と同じ）＝地中の模型が陸に隠れ、色の穴（Cesium の colorToAlpha）からは見える
@@ -312,7 +316,7 @@ interface MDScene { layers: MDLayer[]; bld: MDBldRun[] | null; orgBuf: GPUBuffer
 interface MDPool { buf: GPUBuffer | null; bytes: number }
 interface MDUpload { fill?: { base: number; buf: ArrayBuffer } | null; bld?: { base: number; arr: Float32Array } | null; idx?: { base: number; arr: Uint32Array } | null; line?: { base: number; arr: Uint32Array } | null; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分） */ lineH?: Float32Array | null; rows?: PtRow[] }   // rows＝paint 表の (b) 類の行（scene worker の ptGlobal）
 interface MDSceneMsg { slot: string; origin: number[]; layers: { kind: "fill" | "line"; li: number; counts: Int32Array; bbs?: Float32Array; offsets?: Int32Array; firsts?: Int32Array; origins: Float32Array; pat?: string; cj?: number; dash?: number[]; fx?: number[]; pz?: PaintZoom; pt?: number; lt?: LineTex }[]; bld: { counts: Int32Array; firsts: Int32Array; origins: Float32Array }[] | null }
-interface MDPipes { fillOff: GPURenderPipeline; fillTest: GPURenderPipeline; lineOff: GPURenderPipeline; lineTest: GPURenderPipeline; bld: GPURenderPipeline }
+interface MDPipes { fillOff: GPURenderPipeline; fillTest: GPURenderPipeline; lineOff: GPURenderPipeline; lineTest: GPURenderPipeline; bld: GPURenderPipeline; bldPre: GPURenderPipeline }
 type DrawSrc = SceneDraw[] | MDScene;
 /** set("scene") の入力（classic merge のシーン） */
 export interface SceneData { origin: number[]; layers?: (DrawOp | null)[] | null; buildings?: BuildingsGeom | null; noFade?: boolean }
@@ -776,6 +780,11 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 				{ arrayStride: 4, attributes: [{ shaderLocation: 1, offset: 0, format: "float32" }] },      // a_shade
 				{ arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: "float32x2" }] },    // a_anchor
 			], dsWriteBld, "fs", bldLayout),   // group(2)=メッシュ被覆マスク。stencil bit7=建物マスク（gint 面ドレープの深度統合）
+			bldPre: () => pipe(bldMod, [   // 半透明の建物（view.bldAlpha＜1）の奥行きだけ先に描く＝色は書かない
+				{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },
+				{ arrayStride: 4, attributes: [{ shaderLocation: 1, offset: 0, format: "float32" }] },
+				{ arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: "float32x2" }] },
+			], dsWriteBld, "fs", bldLayout, "none", { format, writeMask: 0 }),
 			// 建物メッシュ（LOD2 等）：頂点=重心相対 pos(f32x3)＋int8量子化法線(snorm8x4・stride4)。裏面カリングは FS（両面データ）＝cullMode none
 			mesh: () => pipe(plMod, [
 				{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },   // a_pos（重心相対 delta）
@@ -3058,7 +3067,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const ms = { count: sc };
 		const pipe = (mod: GPUShaderModule, bufs: GPUVertexBufferLayout[], ds: GPUDepthStencilState, lay: GPUPipelineLayout, tgt = target) => device.createRenderPipeline({ label: lbl(), layout: lay, vertex: { module: mod, entryPoint: "vs", buffers: bufs },
 			fragment: { module: mod, entryPoint: "fs", targets: [tgt] }, primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: ds, multisample: ms });
-		p = pipeSet(`md${sc}x`, LAZY, { fillOff: () => pipe(mf, MD_FILL_BUFS, dsOff, layFill), fillTest: () => pipe(mf, MD_FILL_BUFS, dsTest, layFill), lineOff: () => pipe(ml, MD_LINE_BUFS, dsOff, layLine), lineTest: () => pipe(ml, MD_LINE_BUFS, dsTest, layLine), bld: () => pipe(mb, MD_BLD_BUFS, dsWriteBld, layBld) });
+		p = pipeSet(`md${sc}x`, LAZY, { fillOff: () => pipe(mf, MD_FILL_BUFS, dsOff, layFill), fillTest: () => pipe(mf, MD_FILL_BUFS, dsTest, layFill), lineOff: () => pipe(ml, MD_LINE_BUFS, dsOff, layLine), lineTest: () => pipe(ml, MD_LINE_BUFS, dsTest, layLine), bld: () => pipe(mb, MD_BLD_BUFS, dsWriteBld, layBld), bldPre: () => pipe(mb, MD_BLD_BUFS, dsWriteBld, layBld, { format, writeMask: 0 }) });   // bldPre＝半透明の建物の奥行きだけ先に（色を書かない）
 		mdPipeCache.set(key, p);
 		return p;
 	}
@@ -3270,7 +3279,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			hy ? hy.color[0] : 0, hy ? hy.color[1] : 0, hy ? hy.color[2] : 0, hy ? (hy.amount ?? 0.5) : 0,
 			hy ? 1 / (hy.max || 3000) : 0, worldHypsoK, hasClim, view.globeAlpha ?? 1,
 			...gmP]);   // p2.y=全球ハイプソ出現度 p2.z=気候場到着 p2.w=球体の不透明度（gl 側 u_whK/u_hasClim/u_globeAlpha と同義）・tr/lx/dashP＝地面の材質（gm/gmC/gmP）
-		at(ROLE.bld, [bldColor[0], bldColor[1], bldColor[2], 1]);
+		const bA = Math.max(0, Math.min(1, view.bldAlpha ?? 1));
+		at(ROLE.bld, [bldColor[0], bldColor[1], bldColor[2], bA]);
 		at(ROLE.contour, [contour.color[0], contour.color[1], contour.color[2], contour.interval,
 			contour.major, contour.alpha, 0, 0]);
 		// mesh: p0=liftBounds（DTM保証域・無ければ全0＝リフト無し）, p1=bldColor
@@ -3280,7 +3290,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		at(ROLE.fadeNormal, [0, -cityLift, 0, fadeK * baseA]);
 		at(ROLE.fadeWater, [0, 0, 0, fadeK * baseA]);
 		at(ROLE.fadeSeaFb, [1, 0, 0, fadeK * baseA]);
-		at(ROLE.fadeBld, [bldColor[0], bldColor[1], bldColor[2], fadeK]);
+		at(ROLE.fadeBld, [bldColor[0], bldColor[1], bldColor[2], fadeK * bA]);
 		at(ROLE.user, [0, -cityLift, 0, 1]);   // 利用者の vector の層（段 8⑤）＝線の接地リフトは通常と同じ・濃さは 1
 		return f;
 	}
@@ -3530,6 +3540,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		{   // 建物の枠：建物を出す範囲の縁（view.bldFade＝[r0, r1] 度・主のシーンの原点から）＝nearP.z・fineP.w（建物の VS だけが読む・0＝切）
 			const fb = packFrame(st, mainOrigin, fogNearOf(st.fogDist, fogK()), fogFarOf(st.fogDist, fogK()), fogColorOf(land), logCoef, dpr), bf = view.bldFade;
 			if (bf && bf[1] > 0) { fb[138] = bf[0]; fb[147] = bf[1]; }
+			fb[145] = Math.max(0, Math.min(1, view.bldEdge ?? 0));   // 建物の枠の fineP.y＝輪郭線の濃さ（建物の FS だけが読む・bldEdge）
 			fb[146] = view.bldMinH === undefined ? 0 : (cam.pitch || 0) < 0.02 ? 1 : Math.max(0, view.bldMinH) / 6371000;   // 建物の枠の fineP.z＝立てる高さの下限（単位球）・真上は全部平ら（1＝6371 km）   // 真上＝平らな足形（bldHeight を渡す時だけ真上でも描く・下の bldOn）＝fineP.z＝高さの倍率（建物の VS は elevL を引かない＝線の ?lineelev の欄を借りる）
 			device.queue.writeBuffer(frameBuf, SLOT.bld * FRAME_SLOT, fb);
 		}
@@ -3973,6 +3984,18 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			pass.setVertexBuffer(2, bldPrev.bAnc);
 			pass.draw(bldPrev.count);
 		}
+		const bldPreOn = (view.bldAlpha ?? 1) < 1;   // 半透明＝奥行きを先に描く（同じ頂点の計算＝同じ深度・本番は Z_LE で通る）
+		if (bld && PX.bld && bldPreOn && "bldPre" in PX && PX.bldPre) {
+			pass.setPipeline(PX.bldPre as GPURenderPipeline);
+			pass.setBindGroup(0, bg0.bld);
+			pass.setBindGroup(1, paramBG[fading ? ROLE.fadeBld : ROLE.bld]);
+			pass.setBindGroup(2, bldMaskBG);
+			if (grp("buildings")) pass.setBindGroup(3, grp("buildings"));
+			pass.setVertexBuffer(0, bld.bPos);
+			pass.setVertexBuffer(1, bld.bSh);
+			pass.setVertexBuffer(2, bld.bAnc);
+			pass.draw(bld.count);
+		}
 		if (bld && PX.bld) {   // PX.bld null＝進行描き（?warmpipe=3）でコンパイル中＝この枚は飛ばす
 			pass.setPipeline(PX.bld);
 			pass.setBindGroup(0, bg0.bld);
@@ -3985,6 +4008,15 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			pass.draw(bld.count);
 		}
 		const bldMD = bldOn && !(opts && opts.skipMain) && !(opts && opts.noBld) && scenes.main.md ? scenes.main.md.bld : null;   // md シーンの建物＝プールレンジ列（タイルごとの draw）
+		if (bldMD && bldMD.length && bldPreOn && MDX!.bldPre) {   // 半透明＝奥行きだけ先に
+			pass.setPipeline(MDX!.bldPre);
+			pass.setBindGroup(0, bg0.bld);
+			pass.setBindGroup(1, paramBG[ROLE.bld]);
+			pass.setBindGroup(2, bldMaskBG);
+			if (grp("buildings")) pass.setBindGroup(3, grp("buildings"));
+			pass.setVertexBuffer(0, md!.bldV.buf!);
+			for (const e of bldMD) { pass.setVertexBuffer(1, scenes.main.md!.orgBuf, e.orgOff); for (let j = 0; j < e.counts.length; j++) pass.draw(e.counts[j], 1, e.firsts[j], j); }
+		}
 		if (bldMD && bldMD.length) {
 			pass.setPipeline(MDX!.bld);
 			pass.setBindGroup(0, bg0.bld);

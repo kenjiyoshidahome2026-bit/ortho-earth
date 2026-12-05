@@ -11,7 +11,7 @@ import { worldRadiusM } from "../src/camera.ts";
 let fails = 0;
 const ok = (cond, msg) => { if (!cond) { console.error("✗", msg); fails++; } else console.log("✓", msg); };
 
-// 旧の書き方（2026-12-02 までの buildings.ts と同じ計算・EXAG 1・屋根 1.0／壁 0.76）
+// 旧の書き方（2026-12-02 までの buildings.ts と同じ計算・EXAG 1・屋根 1.0／壁 0.76・2026-12-05 から壁は辺の印入り）
 function reference({ layers, z, x, y, proj = null }, origin, schema) {
 	const B = schema.buildings, src = layers[B.layer], [ox, oy] = origin, R = worldRadiusM();
 	const pos = [], shade = [], anchor = [];
@@ -30,7 +30,7 @@ function reference({ layers, z, x, y, proj = null }, origin, schema) {
 			for (let r = 0; r < rs.length - 1; r++) for (let i = rs[r]; i < rs[r + 1]; i++) {
 				const j = i + 1 < rs[r + 1] ? i + 1 : rs[r], p0 = ll[i], p1 = ll[j];
 				pos.push(p0[0], p0[1], h0, p1[0], p1[1], h0, p1[0], p1[1], h, p0[0], p0[1], h0, p1[0], p1[1], h, p0[0], p0[1], h);
-				for (let k = 0; k < 6; k++) { shade.push(0.76); anchor.push(ax, ay); }
+				for (const sh of [10, 12, 32, 10, 32, 30]) { shade.push(sh); anchor.push(ax, ay); }   // 壁の辺の印（2026-12-05・WALL_EDGE＋u×2＋v×20＝描き手が 0.76 と辺の座標へ読み解く）
 			}
 		}
 	}

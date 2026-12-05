@@ -16,6 +16,10 @@ const EARTH_M = (): number => worldRadiusM();   // 単位球スケール換算�
 // 影は 1.6 倍長く、PLATEAU（実高さ）との被覆の切れ目に段差が出ていた。係数として残す＝見栄えの再導入でなく A/B と実験の口。
 const EXAG = 1.0;
 const ROOF = 1.0, WALL = 0.76;             // 陰影（屋根明／壁暗）
+/** 壁の頂点の shade に辺の印を入れる（輪郭線・Kenji 2026-12-05「建物のエッジを効かせて」）：shade＝WALL_EDGE＋u×2＋v×20（u＝壁の辺に沿って 0→1・v＝下 0／上 1）。
+ *  描き手の頂点シェーダが読み解く（≥ 5 なら壁＝陰影は WALL・u と v を辺の座標として画素へ）＝屋根（1.0）・浮いた部分の底（WALL）・線と点（1.0）はそのまま */
+export const WALL_EDGE = 10;
+const wallSh = (u: number, v: number): number => WALL_EDGE + u * 2 + v * 20;
 
 /** style.schema.buildings＝どの層のどの属性が建物の種別と階層を表すか */
 export interface BuildingsSchema { layer: string; levelKey?: string | null; codeKey?: string | null; heightByCode?: Record<string, number> | null; defaultHeight?: number | null;
@@ -77,8 +81,8 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 				const a = r === 0 ? 0 : holes![r - 1], b = r < nr - 1 ? holes![r] : nv;
 				for (let i = a; i < b; i++) {
 					const j = (i + 1 < b) ? i + 1 : a, x0 = ll[i * 2], y0 = ll[i * 2 + 1], x1 = ll[j * 2], y1 = ll[j * 2 + 1];
-					vtx(x0, y0, h0, WALL); vtx(x1, y1, h0, WALL); vtx(x1, y1, h, WALL);
-					vtx(x0, y0, h0, WALL); vtx(x1, y1, h, WALL); vtx(x0, y0, h, WALL);
+					vtx(x0, y0, h0, wallSh(0, 0)); vtx(x1, y1, h0, wallSh(1, 0)); vtx(x1, y1, h, wallSh(1, 1));
+					vtx(x0, y0, h0, wallSh(0, 0)); vtx(x1, y1, h, wallSh(1, 1)); vtx(x0, y0, h, wallSh(0, 1));
 				}
 			}
 		}

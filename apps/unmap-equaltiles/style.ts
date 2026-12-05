@@ -41,6 +41,8 @@ export const BUILDINGS_MINZOOM = 16;   // 15 → 16（Kenji 2026-12-05 実機で
 /** 建物を立てる [z0, z1]（globe の equalTiles.buildingsHeightZoom）：高さで判断して建てる（Kenji 2026-12-05「16〜17 で伸びるより建物の高さで判断して建てる方がいい」）＝
  *  z0 では 150 m より高い建物だけ立ち、寄るほど下限が下がって z1 で全部立つ（z16 で約 38 m）。低い建物は足形だけ。?bldh=<z0>,<z1> で差し替え */
 export const BUILDINGS_HEIGHT_ZOOM: [number, number] = [16, 17];   // [15, 17] → [16, 17]（同上）
+/** 建物の輪郭線の濃さ 0〜1（globe の equalTiles.buildingsEdge・WebGPU だけ）と不透明度 0〜1（buildingsAlpha）。既定は今まで通り（線なし・不透明）＝?bldedge=・?bldop= で試す（Kenji 2026-12-05 カード「URL で試せる形に作る」） */
+export const BUILDINGS_EDGE = 0, BUILDINGS_ALPHA = 1;
 /** 建物を出す範囲（globe の equalTiles.buildingsRange）：真上から見た時に画面の隅まで届く距離まで＝真上の絵は変わらず、傾けた時の奥（画面の上の端の帯）だけ建物なしになる。
  *  傾けた東京で建物つきのタイルが 46 枚・GPU に約 1 GB 載り、M1 で重かった（本人 2026-11-30「平面はそこそこ速くなっています」＝残りは傾けた時） */
 export const BUILDINGS_RANGE = 5;   // 1.3 → 5（同上・遠くまで建物を見せる。重い機種では ?bldr= で下げる）。前の注： 1.0 → 1.3（Kenji 2026-12-05「その分見える円の範囲を少し広げましょう」＝z15〜16 は足形だけで軽くなった分）。前の注：   // 1.3 → 1.0（2026-11-30）：傾けた東京で 1 フレームの三角形の 66% が建物（412 万のうち 272 万）＝建物を描くタイルを 20 → 14 枚に。真上の絵は 1.0 まで変わらない（0.8 から隅が欠ける）
