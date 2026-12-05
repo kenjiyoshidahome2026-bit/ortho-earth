@@ -25,6 +25,7 @@ ok(classifyGsi("RdCL", { vt_rdctg: "市区町村道等", vt_code: 2704, vt_rnkwi
 ok(classifyGsi("RdCL", { vt_rdctg: "市区町村道等", vt_code: 2701, vt_rnkwidth: "3m未満" }, "LineString").props.kind === "path" && classifyGsi("RdCL", { vt_rdctg: "その他", vt_code: 2731 }, "LineString").props.kind_detail === "steps", "細い道 → path・階段 → steps");
 ok(classifyGsi("RailCL", { vt_rtcode: "地下鉄", vt_railstate: "地下" }, "LineString").props.kind_detail === "subway" && classifyGsi("RailCL", { vt_rtcode: "地下鉄", vt_railstate: "地下" }, "LineString").min === 9, "RailCL 地下鉄 → rail/subway・Norder 9 から");
 ok(classifyGsi("Anno", { vt_code: 110, vt_text: "新宿区" }, "Point").props.kind === "suburb" && classifyGsi("Anno", { vt_code: 110, vt_text: "横浜市" }, "Point").props.kind === "city" && classifyGsi("Anno", { vt_code: 422, vt_text: "東京" }, "Point").props.kind === "station", "Anno → places（区＝suburb・市＝city・駅＝station）");
+ok(["city", "city", "town", "city", "town"].every((k, i) => classifyGsi("Anno", { vt_code: [1301, 1302, 1303, 1401, 1402][i], vt_text: "福岡" }, "Point")?.props.kind === k), "引いた縮尺の都市名（1301〜1303・1401〜1402）を拾う");
 ok(classifyGsi("Anno", { vt_code: 3214, vt_text: "小学校" }, "Point") === null && classifyGsi("Anno", { vt_code: 110 }, "Point") === null, "地図記号の注記・名前の無い注記は採らない");
 ok(classifyGsi("AdmBdry", { vt_code: 1211 }, "LineString").layer === "boundaries" && classifyGsi("AdmBdry", { vt_code: 1221 }, "LineString") === null, "AdmBdry 都府県界 → boundaries・所属界は捨てる");
 ok(classifyGsi("RvrCL", { vt_code: 5302 }, "LineString") === null && classifyGsi("Cntr", {}, "LineString") === null, "枯れ川・等高線は採らない");
