@@ -3,7 +3,7 @@ import { sourcesFrom, probeTiles, equalTilesTerrain, DEFAULT_TILES, DEFAULT_PLUS
 let fail = 0;
 const ok = (name, cond, note = "") => { if (!cond) fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${note ? "  " + note : ""}`); };
 const P = "https://www.ortho-earth.com/unmap-equaltiles/";
-ok("既定＝アプリのバケット（建物なしの基図）", sourcesFrom(P).tiles === DEFAULT_TILES && DEFAULT_TILES.endsWith("/osm-world-base/"));
+ok("既定＝アプリのバケット（建物なしの基図）", sourcesFrom(P).tiles === DEFAULT_TILES && DEFAULT_TILES.endsWith("/osm-world/"));
 ok("?tiles=＝https の置き場（末尾の / を補う）", sourcesFrom(P + "?tiles=https://example.org/a/b").tiles === "https://example.org/a/b/");
 ok("?tiles=＝http は既定へ戻す", sourcesFrom(P + "?tiles=http://example.org/a/").tiles === DEFAULT_TILES);
 ok("追加の束：既定はアプリのバケット・?plus=0 で読まない・?plus= で差し替え", sourcesFrom(P).plus === DEFAULT_PLUS && sourcesFrom(P + "?plus=0").plus === null && sourcesFrom(P + "?plus=https://example.org/p").plus === "https://example.org/p/");
