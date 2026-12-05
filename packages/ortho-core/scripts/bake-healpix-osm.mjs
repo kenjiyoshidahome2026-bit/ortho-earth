@@ -250,6 +250,8 @@ function worker() {
 }
 
 // ═══ 親：読む口を回して行を配る → 束を配って詰めさせる → 目次 ═══
+// Promise.all は 2^21（約 210 万）件を超えると件数の二乗で遅くなる（V8・全国の地理院 N13 は約 210 万タイル＝18:49〜19:20 に空回り・2026-12-05）＝10 万件ずつ待つ
+async function allOf(a) { for (let i = 0; i < a.length; i += 100000) await Promise.all(a.slice(i, i + 100000)); }
 async function main() {
 	const t0 = Date.now(); let pbf = opt("pbf"), source = "OpenStreetMap";
 	const PACK_ONLY = process.argv.includes("--pack-only");   // 読む・切るを飛ばして、残っている仮の束（<out>-tmp）から詰め直す（詰める段で落ちた時のやり直し）
@@ -317,7 +319,7 @@ async function main() {
 			}
 			if (tail) { parts.push(tail); size += tail.length; }
 			if (size) sendRaw();
-			await Promise.all(jobs); return;
+			await allOf(jobs); return;
 		}
 		const send = () => { const n = rows; rows = []; jobs.push(run({ kind: layer, rows: n, cols }).then(r => { st[layer].seen += r.seen; st[layer].used += r.used; pieces += r.pieces; tick(); })); };
 		for await (let s of readline.createInterface({ input, crlfDelay: Infinity })) {
@@ -331,7 +333,7 @@ async function main() {
 			if (rows.length >= 2000) { send(); const r = room(); if (r) await r; }
 		}
 		if (rows.length) send();
-		await Promise.all(jobs);
+		await allOf(jobs);
 		if (ogr) { const code = await new Promise(r => ogr.exitCode !== null ? r(ogr.exitCode) : ogr.on("close", r)); if (code) { console.error(`\nogr2ogr（${layer}）が ${code} で止まった`); process.exit(1); } }
 	}
 	// 線と面を同時に読むのは --readers=2 の時だけ：面を読む ogr2ogr は日本全体で 100 GB 超の記憶を使った（Mac で実測・2026-11-27）＝既定は 1 本ずつ
@@ -349,7 +351,7 @@ async function main() {
 				if (inflight.size >= 24) await Promise.race(inflight);
 				const w = room(); if (w) await w;
 			}
-			await Promise.all(inflight); await Promise.all(jobs);
+			await Promise.all(inflight); await allOf(jobs);
 			console.log(`\n  Norder ${k} ← 地理院 z${z}（${view === "hi" ? "z17 の見え方" : "z16 以下の見え方"}）：${n} 枚`);
 		}
 		if (bpieces.length) {   // 枠をまたいだ建物の欠片をつないで 1 棟ずつ配る（地理院の extent は 4096＝欠片の座標もその刻み）
@@ -357,7 +359,7 @@ async function main() {
 			console.log(`  枠をまたぐ建物：欠片 ${bpieces.length} → ${groups.length} 棟（つないだ ${joined} 棟）`);
 			bpieces.length = 0;
 			for (let i = 0; i < groups.length; i += 2000) { jobs.push(run({ bgroups: groups.slice(i, i + 2000) }).then(q => { pieces += q.pieces; tick(); })); const w = room(); if (w) await w; }
-			await Promise.all(jobs);
+			await allOf(jobs);
 		}
 		const s_ = pm.stats(); if (s_.requests) console.log(`  地理院から ${s_.requests} 回・${(s_.fetched / 1e6).toFixed(0)} MB 読んだ`);
 		pm.close();
