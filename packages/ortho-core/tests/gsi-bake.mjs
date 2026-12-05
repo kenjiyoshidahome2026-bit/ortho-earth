@@ -11,7 +11,7 @@ import { encodeHpxVt } from "../src/healpixvt.ts";
 import { decodeMVT } from "../src/decode.ts";
 import { writePMTiles } from "../../geopbf/src/convert/pmtiles.ts";
 import { classifyGsi, gsiZoomFor, gsiFlagOk, gsiTileRange, gsiStitch } from "../scripts/lib/gsi-vt.mjs";
-import { osmHeightIndex, gsiBuildingHeight, prepareOsmHeights } from "../scripts/lib/gsi-height.mjs";
+import { osmHeightIndex, osmHeightDir, gsiBuildingHeight, prepareOsmHeights } from "../scripts/lib/gsi-height.mjs";
 import { osmBuildingHeight } from "../src/healpixvt.ts";
 import { hpxTilePointLonLat } from "../src/healpixvt.ts";
 import { lonLatToNest } from "../src/healpix.ts";
@@ -53,11 +53,12 @@ ok(gsiFlagOk({ vt_flag17: 0 }, "hi", "RdCL") && gsiFlagOk({ vt_flag17: 0 }, "hi"
 	const b = gsiBuildingHeight(ix, [sq(139.7099, 35.6899, 139.7105, 35.6905)], 3101);   // 地理院の方が大きい（OSM の代表点を含む）
 	const c = gsiBuildingHeight(ix, [sq(139.7200, 35.6900, 139.7202, 35.6902)], 3103), d = gsiBuildingHeight(null, [sq(0, 0, 1, 1)], 9999);
 	ok(a.height === 45 && a.height_src === "osm" && b.height === 8 && b.min_height === 3 && c.height === 30 && c.height_src === "gsi" && d === null, `建物の高さ：OSM の重ね（${a.height}・${b.height}/${b.min_height}）・種別の既定（${c.height}）・どちらも無い（${d}）`);
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gsi-h-")), src = path.join(dir, "b.geojsonseq"), out = path.join(dir, "h.json");
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gsi-h-")), src = path.join(dir, "b.geojsonseq"), out = path.join(dir, "h");
 	const ft = (tags, r) => "\x1e" + JSON.stringify({ type: "Feature", properties: tags, geometry: { type: "Polygon", coordinates: [[...r, r[0]]] } });
 	fs.writeFileSync(src, [ft({ building: "yes", height: "120" }, sq(139.7, 35.69, 139.701, 35.691)), ft({ building: "yes" }, sq(139.7, 35.69, 139.701, 35.691)), ft({ building: "yes", "building:levels": "4" }, sq(10, 10, 10.001, 10.001)), ft({ highway: "primary", height: "3" }, sq(139.7, 35.69, 139.701, 35.691))].join("\n") + "\n");
-	const n = await prepareOsmHeights(src, out, [139, 35, 140, 36], osmBuildingHeight), list = JSON.parse(fs.readFileSync(out, "utf8"));
-	ok(n === 1 && list[0][0] === 120 && list[0][2].length === 4, `OSM の建物から高さの分かる物だけ・箱の中だけ（${n} 棟）`);
+	const n = await prepareOsmHeights(src, out, [139, 35, 140, 36], osmBuildingHeight), files = fs.readdirSync(out), dix = osmHeightDir(out);
+	const e = gsiBuildingHeight(dix, [sq(139.7002, 35.6902, 139.7008, 35.6908)], 3101);
+	ok(n === 1 && files.length === 1 && /^\d+_\d+\.ndjson$/.test(files[0]) && e.height === 120 && e.height_src === "osm", `OSM の建物から高さの分かる物だけ・箱の中だけ・z12 の升ごと（${n} 棟・${files}・${e.height} m）`);
 	fs.rmSync(dir, { recursive: true, force: true });
 }
 
