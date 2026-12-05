@@ -37,7 +37,7 @@ import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, o
 import { decodeMVT } from "../src/decode.ts";
 import { openPMTiles } from "./lib/pm-read.mjs";
 import { prepareOsmHeights, osmHeightDir, plateauDir, gsiBuildingHeight } from "./lib/gsi-height.mjs";
-import { classifyGsi, gsiGeomToLonLat, gsiBuildingPart, gsiStitch, gsiFlagOk, gsiZoomFor, gsiTileRange, GSI_DEFAULT_URL, JAPAN_BOX } from "./lib/gsi-vt.mjs";
+import { classifyGsi, gsiGeomToLonLat, gsiBuildingPart, gsiStitch, gsiFlagOk, gsiZoomFor, gsiTileRange, GSI_DEFAULT_URL, JAPAN_BOX, RIVER_COARSE_ORDER, RIVER_FINE_ORDER } from "./lib/gsi-vt.mjs";
 
 const SELF = fileURLToPath(import.meta.url), ROOT = path.join(path.dirname(SELF), "../../..");
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -201,8 +201,10 @@ function worker() {
 				if (b.piece) bpieces.push({ rings: b.piece.rings, props: c.props, ext: lay.extent }); else if (b.whole) emit(b.whole, { layer: c.layer, min: k, max: k, props: withHeight(c.props, b.whole.coords), nameFrom: 0, whole: true });
 				continue;
 			}
+			// 川の線：細かい段（RIVER_COARSE_ORDER より細かく RIVER_FINE_ORDER より粗い）は地理院の細かい川の線を使わず、RIVER_COARSE_ORDER の線をそこまで使い回す（用水路は RIVER_FINE_ORDER から）
+			const river = L === "RvrCL"; if (river && k > RIVER_COARSE_ORDER && k < RIVER_FINE_ORDER) continue;
 			const g = gsiGeomToLonLat(f, z, x, y, lay.extent); if (!g) continue;
-			used++; emit(g, { layer: c.layer, min: k, max: k, props: c.props, nameFrom: 0 });
+			used++; emit(g, { layer: c.layer, min: k, max: river && k === RIVER_COARSE_ORDER ? RIVER_FINE_ORDER - 1 : k, props: c.props, nameFrom: 0 });
 		}
 		return { seen, used, bpieces };
 	}

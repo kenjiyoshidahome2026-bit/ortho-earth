@@ -84,6 +84,8 @@ for (let k = 10; k <= 13; k++) {
 			{ name: "RdCL", extent: EXT, features: [{ type: "line", parts: [road.map(local)], props: { vt_rdctg: "国道", vt_code: 2701 } }] },
 			{ name: "Anno", extent: EXT, features: [{ type: "point", parts: [[local([139.71, 35.69])]], props: { vt_code: 110, vt_text: "新宿区" } }] },
 			{ name: "AdmBdry", extent: EXT, features: [{ type: "line", parts: [[[139.705, 35.67], [139.705, 35.70]].map(local)], props: { vt_code: 1211 } }] },
+			// 川の線：本流はどの z にも・用水路は z14 から（地理院の実データと同じ入り方）
+			{ name: "RvrCL", extent: EXT, features: [{ type: "line", parts: [[[139.7015, 35.6935], [139.7185, 35.6935]].map(local)], props: { vt_code: 5301 } }, ...(z >= 14 ? [{ type: "line", parts: [[[139.7015, 35.6925], [139.7185, 35.6925]].map(local)], props: { vt_code: 5301 } }] : [])] },
 		];
 		if (z === 16) {
 			const fs_ = [{ type: "polygon", parts: [[...bldg, bldg[0]].map(local)], props: { vt_lvorder: 0, vt_code: 3102 } }, { type: "polygon", parts: [[...small, small[0]].map(local)], props: { vt_code: 3101 } }];
@@ -132,6 +134,7 @@ for (const rel of idx.tiles) {
 	const k = +/^Norder(\d+)/.exec(rel)[1], npix = +/Npix(\d+)/.exec(rel)[1], t = decodeMVT(fs.readFileSync(path.join(out, rel)));
 	const o = byOrder[k] ??= { roads: 0, ends: 0, bld: 0, places: 0, bnd: 0, lonSpan: [180, -180] };
 	for (const f of t.roads?.features ?? []) { o.roads++; o.ends += f.geom.ends.length; for (let i = 0; i < f.geom.coords.length; i += 2) { const ll = hpxTilePointLonLat(k, npix, f.geom.coords[i], f.geom.coords[i + 1], EXT); o.lonSpan[0] = Math.min(o.lonSpan[0], ll[0]); o.lonSpan[1] = Math.max(o.lonSpan[1], ll[0]); } }
+	for (const f of t.water?.features ?? []) if (f.props.kind === "river") for (let i = 1; i < f.geom.coords.length; i += 2) { const ll = hpxTilePointLonLat(k, npix, f.geom.coords[i - 1], f.geom.coords[i], EXT); (o.rivLat ??= new Set()).add(ll[1] > 35.693 ? "main" : "canal"); }
 	o.bld += t.buildings?.features.length ?? 0; o.places += t.places?.features.length ?? 0; o.bnd += t.boundaries?.features.length ?? 0;
 	if (t.roads) ok(t.roads.features.every(f => f.props.kind === "highway"), `N${k}/${npix}：道は highway`);
 }
@@ -141,6 +144,10 @@ for (let k = 10; k <= 13; k++) {
 	ok(o && o.ends === o.roads, `N${k}：道は各タイルで 1 本につながる（部品 ${o?.ends}・地物 ${o?.roads}）`);
 	ok(o && Math.abs(o.lonSpan[0] - 139.7012) < 1e-5 && Math.abs(o.lonSpan[1] - 139.7188) < 1e-5, `N${k}：道の両端が元どおり（${o?.lonSpan.map(v => v.toFixed(5))}）`);
 	ok(o && o.places === 1, `N${k}：注記は 1 回だけ（縁取りの二重なし・${o?.places}）`);
+}
+{
+	const riv = k => [...(byOrder[k].rivLat ?? [])].sort().join();
+	ok([10, 11, 12].every(k => riv(k) === "main") && riv(13) === "canal,main", `川の線：Norder 10〜12 は地理院 z13 の本流だけ・用水路は Norder 13 から（${[10, 11, 12, 13].map(k => `N${k}=${riv(k)}`).join(" ")}）`);
 }
 ok([10, 11, 12, 13].every(k => !byOrder[k].bld), "基図の束（既定）には建物が入らない");
 if (!process.env.KEEP) fs.rmSync(dir, { recursive: true, force: true }); else console.log(dir);
