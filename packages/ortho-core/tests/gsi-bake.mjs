@@ -11,6 +11,8 @@ import { encodeHpxVt } from "../src/healpixvt.ts";
 import { decodeMVT } from "../src/decode.ts";
 import { writePMTiles } from "../../geopbf/src/convert/pmtiles.ts";
 import { classifyGsi, gsiZoomFor, gsiFlagOk, gsiTileRange, gsiStitch } from "../scripts/lib/gsi-vt.mjs";
+import { osmHeightIndex, gsiBuildingHeight, prepareOsmHeights } from "../scripts/lib/gsi-height.mjs";
+import { osmBuildingHeight } from "../src/healpixvt.ts";
 import { hpxTilePointLonLat } from "../src/healpixvt.ts";
 import { lonLatToNest } from "../src/healpix.ts";
 
@@ -28,12 +30,35 @@ ok(classifyGsi("AdmBdry", { vt_code: 1211 }, "LineString").layer === "boundaries
 ok(classifyGsi("RvrCL", { vt_code: 5302 }, "LineString") === null && classifyGsi("Cntr", {}, "LineString") === null, "枯れ川・等高線は採らない");
 ok(gsiZoomFor(4).z === 7 && gsiZoomFor(12).z === 15 && gsiZoomFor(13).z === 16 && gsiZoomFor(13).view === "hi" && gsiZoomFor(12).view === "lo", "Norder k ← z k＋3・Norder 13 は z16 の z17 の見え方");
 ok(gsiFlagOk({ vt_flag17: 2 }, "hi") && !gsiFlagOk({ vt_flag17: 2 }, "lo") && !gsiFlagOk({ vt_flag17: 0 }, "hi") && gsiFlagOk({}, "lo"), "vt_flag17 の見え方");
+ok(gsiFlagOk({ vt_flag17: 0 }, "hi", "RdCL") && gsiFlagOk({ vt_flag17: 0 }, "hi", "RailCL") && !gsiFlagOk({ vt_flag17: 2 }, "hi", "RdCL") && !gsiFlagOk({ vt_flag17: 0 }, "hi", "WA"), "道と鉄道の中心線は Norder 13 でも z16 以下の見え方（地理院の z17 は道を道路縁で描く）");
 
 // 隣り合う 2 棟（壁を共有し、その壁が枠を横切る）はつながらない＝切り口の区間（両端）が一致する欠片だけつなぐ
 {
 	const F = 4096 * 4 * 1000, sq = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 	const g = gsiStitch([{ rings: [sq(F - 40, 0, F, 40)], props: { a: 1 } }, { rings: [sq(F, 0, F + 40, 40)], props: { a: 1 } }, { rings: [sq(F - 40, 40, F, 80)], props: { b: 1 } }, { rings: [sq(F, 40, F + 40, 80)], props: { b: 1 } }], 16, 4096);
-	ok(g.length === 2 && g.every(x => x.parts === 2 && x.coords.length === 2), `壁を共有する隣の建物とはつながらない（${g.length} 棟・欠片 ${g.map(x => x.parts)}）`);
+	ok(g.length === 2 && g.every(x => x.parts === 2 && x.coords.length === 1), `壁を共有する隣の建物とはつながらない（${g.length} 棟・欠片 ${g.map(x => x.parts)}）`);
+	// つないだ欠片は融けて 1 つの輪に＝枠の線の上の辺（つなぎ目）が残らない。穴のある欠片も
+	const onSeam = c => c.some(r => r.some((q, i) => i && Math.abs(q[0] - (-180 + 360 * (F / 4 / 4096) / 2 ** 16)) < 1e-9 && Math.abs(r[i - 1][0] - q[0]) < 1e-12));
+	ok(!g.some(x => onSeam(x.coords)) && g.every(x => x.coords[0].length === 5), `つないだ建物につなぎ目の辺が残らない（輪の点 ${g.map(x => x.coords[0].length)}）`);
+	const ring = (x0, y0, x1, y1) => sq(x0, y0, x1, y1), hole = (x0, y0, x1, y1) => sq(x0, y0, x1, y1).reverse();
+	const h = gsiStitch([{ rings: [ring(F - 40, 0, F, 40), hole(F - 30, 10, F - 20, 20)], props: {} }, { rings: [ring(F, 0, F + 40, 40)], props: {} }], 16, 4096);
+	ok(h.length === 1 && h[0].coords.length === 2, `穴のある欠片も融けて外周 1・穴 1（輪 ${h[0]?.coords.length}）`);
+}
+
+// 建物の高さ：重なる OSM の建物の高さ（代表点を含む物・逆に OSM の代表点を含む物）→ 無ければ種別の仮の高さ
+{
+	const sq = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+	const ix = osmHeightIndex([[45, 0, sq(139.7000, 35.6900, 139.7010, 35.6910)], [8, 3, sq(139.7100, 35.6900, 139.7102, 35.6902)]]);
+	const a = gsiBuildingHeight(ix, [sq(139.7002, 35.6902, 139.7008, 35.6908)], 3102);   // OSM の中にある地理院の建物
+	const b = gsiBuildingHeight(ix, [sq(139.7099, 35.6899, 139.7105, 35.6905)], 3101);   // 地理院の方が大きい（OSM の代表点を含む）
+	const c = gsiBuildingHeight(ix, [sq(139.7200, 35.6900, 139.7202, 35.6902)], 3103), d = gsiBuildingHeight(null, [sq(0, 0, 1, 1)], 9999);
+	ok(a.height === 45 && a.height_src === "osm" && b.height === 8 && b.min_height === 3 && c.height === 30 && c.height_src === "gsi" && d === null, `建物の高さ：OSM の重ね（${a.height}・${b.height}/${b.min_height}）・種別の既定（${c.height}）・どちらも無い（${d}）`);
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gsi-h-")), src = path.join(dir, "b.geojsonseq"), out = path.join(dir, "h.json");
+	const ft = (tags, r) => "\x1e" + JSON.stringify({ type: "Feature", properties: tags, geometry: { type: "Polygon", coordinates: [[...r, r[0]]] } });
+	fs.writeFileSync(src, [ft({ building: "yes", height: "120" }, sq(139.7, 35.69, 139.701, 35.691)), ft({ building: "yes" }, sq(139.7, 35.69, 139.701, 35.691)), ft({ building: "yes", "building:levels": "4" }, sq(10, 10, 10.001, 10.001)), ft({ highway: "primary", height: "3" }, sq(139.7, 35.69, 139.701, 35.691))].join("\n") + "\n");
+	const n = await prepareOsmHeights(src, out, [139, 35, 140, 36], osmBuildingHeight), list = JSON.parse(fs.readFileSync(out, "utf8"));
+	ok(n === 1 && list[0][0] === 120 && list[0][2].length === 4, `OSM の建物から高さの分かる物だけ・箱の中だけ（${n} 棟）`);
+	fs.rmSync(dir, { recursive: true, force: true });
 }
 
 // 2. 合成の地理院の束（東京の小さな箱）を焼く

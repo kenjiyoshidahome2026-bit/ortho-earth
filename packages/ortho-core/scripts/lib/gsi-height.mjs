@@ -1,0 +1,84 @@
+// 地理院の建物（BldA）に高さを付ける（2026-12-05・Kenji「ビルの高さを出すには？」→ OSM の重ねと種別の既定、の両方を入れる）。
+// 地理院の建物は高さを持たない。そこで (1) 重なる OSM の建物に height／building:levels があればその値（osmBuildingHeight と同じ決まり）、
+// (2) 無ければ地理院の種別（vt_code）で仮の高さ。PLATEAU のある所は後で PLATEAU の高さに置き換える。
+// 重なりの見方：地理院の建物の代表点を含む OSM の建物（いちばん小さい物）→ 無ければ、代表点が地理院の建物の中にある OSM の建物（いちばん大きい物）。
+import fs from "node:fs";
+import readline from "node:readline";
+
+/** 種別の仮の高さ（m）：3101 普通建物・3102 堅ろう建物・3103 高層建物・3111／3112 無壁舎 */
+export const GSI_CLASS_HEIGHT = { 3101: 6, 3102: 12, 3103: 30, 3111: 3, 3112: 3 };
+
+// 面積と重心は最初の点を原点にして測る（経緯度のままだと小さな建物で桁落ちする）
+const area = r => { const ox = r[0][0], oy = r[0][1]; let s = 0; for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n]; s += (p[0] - ox) * (q[1] - oy) - (q[0] - ox) * (p[1] - oy); } return s / 2; };
+const centroid = r => { const ox = r[0][0], oy = r[0][1]; let a = 0, x = 0, y = 0; for (let i = 0, n = r.length; i < n; i++) { const px = r[i][0] - ox, py = r[i][1] - oy, qx = r[(i + 1) % n][0] - ox, qy = r[(i + 1) % n][1] - oy, c = px * qy - qx * py; a += c; x += (px + qx) * c; y += (py + qy) * c; } if (!a) { let mx = 0, my = 0; for (const p of r) { mx += p[0]; my += p[1]; } return [mx / r.length, my / r.length]; } return [ox + x / (3 * a), oy + y / (3 * a)]; };
+const inRing = (pt, r) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const a = r[i], b = r[j]; if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+/** 輪の代表点：重心が輪の中ならそれ・外（L 字など）なら輪の中の点を横の線で探す */
+function repPoint(r) {
+	const c = centroid(r); if (inRing(c, r)) return c;
+	const y = c[1], xs = [];
+	for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const a = r[i], b = r[j]; if ((a[1] > y) !== (b[1] > y)) xs.push(a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1])); }
+	xs.sort((a, b) => a - b); let best = null, w = -1;
+	for (let i = 0; i + 1 < xs.length; i += 2) if (xs[i + 1] - xs[i] > w) { w = xs[i + 1] - xs[i]; best = [(xs[i] + xs[i + 1]) / 2, y]; }
+	return best ?? c;
+}
+
+/**
+ * OSM の建物（GeoJSONSeq・osmium export の出力・属性＝タグ）から、高さの分かる物だけを小さな JSON にする（焼きの前に 1 度・働き手はこれを読む）。
+ * @param {(tags: object) => { height?: number, min_height?: number }} heightOf osmBuildingHeight
+ * @returns {Promise<number>} 書いた建物の数
+ */
+export async function prepareOsmHeights(src, out, box, heightOf) {
+	const rl = readline.createInterface({ input: fs.createReadStream(src), crlfDelay: Infinity }), w = fs.createWriteStream(out);
+	let n = 0; w.write("[");
+	for await (let line of rl) {
+		if (line.charCodeAt(0) === 0x1e) line = line.slice(1);
+		if (!line.trim()) continue;
+		let f; try { f = JSON.parse(line); } catch { continue; }
+		const t = f.properties ?? {}; if (!t.building || t.building === "no") continue;
+		const h = heightOf(t); if (!(h.height > 0)) continue;
+		const g = f.geometry; const polys = g?.type === "Polygon" ? [g.coordinates] : g?.type === "MultiPolygon" ? g.coordinates : null; if (!polys) continue;
+		for (const p of polys) {
+			const r = p[0]; if (!r || r.length < 4) continue;
+			if (box) { let inside = false; for (const q of r) if (q[0] >= box[0] && q[0] <= box[2] && q[1] >= box[1] && q[1] <= box[3]) { inside = true; break; } if (!inside) continue; }
+			w.write((n ? "," : "") + JSON.stringify([h.height, h.min_height ?? 0, r.slice(0, -1).map(q => [Math.round(q[0] * 1e7) / 1e7, Math.round(q[1] * 1e7) / 1e7])])); n++;
+		}
+	}
+	w.write("]"); await new Promise(r => w.end(r));
+	return n;
+}
+
+const CELL = 0.002;   // 升目の大きさ（度）＝約 200 m
+/** 小さな JSON（prepareOsmHeights の出力）か配列 → 引ける形 */
+export function osmHeightIndex(src) {
+	const list = typeof src === "string" ? JSON.parse(fs.readFileSync(src, "utf8")) : src, grid = new Map(), items = [];
+	for (const [h, mh, r] of list) {
+		let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of r) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+		const it = { h, mh, r, box: [x0, y0, x1, y1], a: Math.abs(area(r)), rep: repPoint(r) }, i = items.push(it) - 1;
+		for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++) for (let cy = Math.floor(y0 / CELL); cy <= Math.floor(y1 / CELL); cy++) { const k = cx * 1e6 + cy; (grid.get(k) ?? grid.set(k, []).get(k)).push(i); }
+	}
+	return { grid, items };
+}
+function near(ix, box) {
+	const seen = new Set(), out = [];
+	for (let cx = Math.floor(box[0] / CELL); cx <= Math.floor(box[2] / CELL); cx++) for (let cy = Math.floor(box[1] / CELL); cy <= Math.floor(box[3] / CELL); cy++) for (const i of ix.grid.get(cx * 1e6 + cy) ?? []) if (!seen.has(i)) { seen.add(i); out.push(ix.items[i]); }
+	return out;
+}
+
+/**
+ * 地理院の建物 1 棟の高さ。rings＝経緯度の輪の列（外周＝正の面積・閉じていてもよい）。
+ * @returns {{ height: number, min_height?: number, height_src: "osm"|"gsi" } | null}
+ */
+export function gsiBuildingHeight(ix, rings, kindDetail) {
+	if (ix && rings.length) {
+		let outer = rings[0], oa = 0; for (const r of rings) { const a = area(r); if (a > oa) { oa = a; outer = r; } }
+		const o = outer.length > 1 && outer[0][0] === outer[outer.length - 1][0] && outer[0][1] === outer[outer.length - 1][1] ? outer.slice(0, -1) : outer;
+		const p = repPoint(o);
+		let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of o) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+		let hit = null;
+		for (const it of near(ix, [p[0], p[1], p[0], p[1]])) if (p[0] >= it.box[0] && p[0] <= it.box[2] && p[1] >= it.box[1] && p[1] <= it.box[3] && inRing(p, it.r) && (!hit || it.a < hit.a)) hit = it;
+		if (!hit) for (const it of near(ix, [x0, y0, x1, y1])) if (it.rep[0] >= x0 && it.rep[0] <= x1 && it.rep[1] >= y0 && it.rep[1] <= y1 && inRing(it.rep, o) && (!hit || it.a > hit.a)) hit = it;
+		if (hit) return { height: hit.h, ...(hit.mh > 0 ? { min_height: hit.mh } : {}), height_src: "osm" };
+	}
+	const d = GSI_CLASS_HEIGHT[kindDetail];
+	return d ? { height: d, height_src: "gsi" } : null;
+}
