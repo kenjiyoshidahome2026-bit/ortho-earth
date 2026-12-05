@@ -21,6 +21,11 @@ export const HYPSO_MAXZOOM = 12;
 export const HYPSO_COLOR: unknown[] = ["interpolate", ["linear"], ["elevation"],
 	0, "rgba(0,0,0,0)", 0.5, "#cfe2bd", 150, "#dfe6c0", 400, "#ebe5bd", 800, "#e8d6ae",
 	1500, "#dcc29f", 2500, "#cdb39c", 3500, "#d6ccc4", 5000, "#f4f1ee"];
+/** 寄った段彩（z5.5〜12 の color-relief 層）の色：低地（平野）は陸の地色 #f2efe8 のまま＝z12 で段彩を外しても平野の色が跳ばない（Kenji 2026-12-05「z=12 を境に平野の色が切り替わる・z<12 も白く」）。
+ *  色は丘から山へだけ付ける。引いた世界の絵（z5.5 より下）は HYPSO_COLOR のまま（低地の緑は大陸の読みに要る） */
+export const HYPSO_NEAR_COLOR: unknown[] = ["interpolate", ["linear"], ["elevation"],
+	0, "rgba(0,0,0,0)", 0.5, "#f2efe8", 80, "#f2efe8", 250, "#e4e9c6", 500, "#ebe5bd", 900, "#e8d6ae",
+	1500, "#dcc29f", 2500, "#cdb39c", 3500, "#d6ccc4", 5000, "#f4f1ee"];
 /** 引いた世界（z5.5 より下）の海の段彩＝深さの段（Kenji 2026-12-03「2<z<6.5 の海の段彩がない」）。海岸は海の色 #b2cad9 のまま、棚・斜面・深海へ淡く深い青へ。字と国境が読める淡さに留める */
 export const SEA_HYPSO_COLOR: unknown[] = ["interpolate", ["linear"], ["elevation"],
 	-8000, "#5f86ad", -6000, "#6c92b7", -4500, "#7a9fc1", -3000, "#8aadca", -1500, "#99b9d1", -200, "#a8c4d6", 0, "#b2cad9"];
