@@ -184,7 +184,7 @@ function worker() {
 		const tile = decodeMVT(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
 		for (const [L, lay] of Object.entries(tile)) for (const f of lay.features) {
 			seen++;
-			if (!gsiFlagOk(f.props, view)) continue;
+			if (!gsiFlagOk(f.props, view, L)) continue;
 			const c = classifyGsi(L, f.props, f.type); if (!c) continue;
 			if (c.layer === "buildings" ? k !== MAX : k < c.min) continue;
 			if (ONLY && !ONLY.has(c.layer)) continue;

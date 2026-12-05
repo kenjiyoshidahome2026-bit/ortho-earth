@@ -83,6 +83,9 @@
 		"pmtiles": "^4.5.0",
 		"native-bucket": "^1.1.0"
 	},
+	"devDependencies": {
+		"polygon-clipping": "^0.15.7"
+	},
 	"peerDependencies": {
 		"@ortho-earth/tile-formats": ">=0.2.0"
 	},

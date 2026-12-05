@@ -1,3 +1,5 @@
+import polygonClipping from "polygon-clipping";
+
 // 地理院の最適化ベクトルタイル（optimal_bvmap-v1・メルカトルの z4〜16）を EqualTiles の層へ移す決まり（2026-12-05・Kenji「地理院ベクターをHEALPix化しよう」）。
 // 層名と kind は OSM の束（bake-healpix-osm.mjs）に合わせる＝描く側の style をそのまま使える。地理院にしか無い細かさは kind_detail と別の属性へ。
 //   RdCL → roads（vt_rdctg＝道路の種別で highway／major_road／minor_road／path）・RailCL → roads（kind＝rail）
@@ -10,9 +12,13 @@
 /** Norder k に使う地理院の z と、vt_flag17 の見方（"lo"＝z16 以下の見え方・"hi"＝z17 の見え方） */
 export function gsiZoomFor(k) { return k >= 13 ? { z: 16, view: "hi" } : { z: Math.min(16, Math.max(4, k + 3)), view: "lo" }; }
 
-/** その見え方で採る地物か（vt_flag17：0＝z16 以下だけ・1＝両方・2＝z17 だけ・無し＝両方） */
-export function gsiFlagOk(p, view) {
+/** その見え方で採る地物か（vt_flag17：0＝z16 以下だけ・1＝両方・2＝z17 だけ・無し＝両方）。
+ * 道と鉄道の中心線（RdCL・RailCL）は z17 でも z16 以下の見え方で採る：地理院の z17 は道を道路縁（RdEdg）で描き、
+ * RdCL の 99.9% は vt_flag17＝0＝z17 の見え方では消える（関東の試し・N13 の道が鉄道 3 本だけになった・2026-12-05）。 */
+const CENTER_LINES = new Set(["RdCL", "RailCL"]);
+export function gsiFlagOk(p, view, L) {
 	const f = p.vt_flag17; if (f === undefined || f === null) return true;
+	if (view === "hi" && CENTER_LINES.has(L)) view = "lo";
 	return view === "hi" ? f === 1 || f === 2 : f === 0 || f === 1;
 }
 
@@ -205,12 +211,17 @@ export function gsiStitch(pieces, z, extent) {
 	for (const g of groups.values()) {
 		// 各欠片の最初の輪＝外周（MVT の約束）。外周と同じ向きの輪は外周・逆は穴。いちばん大きい欠片の外周を先頭に（代表点）
 		g.sort((a, b) => Math.abs(area(b.rings[0])) - Math.abs(area(a.rings[0])));
-		const coords = [];
+		const polys = [];   // 欠片ごとの多角形の列（[外周, 穴…]）
 		for (const p of g) {
 			const sign = Math.sign(area(p.rings[0])) || 1;
-			for (const r of p.rings) { const outer = Math.sign(area(r)) === sign, q = r.map(ll); if ((area(q) > 0) !== outer) q.reverse(); q.push(q[0]); coords.push(q); }
+			for (const r of p.rings) { const q = r.concat([r[0]]); if (Math.sign(area(r)) === sign || !polys.length) polys.push([q]); else polys[polys.length - 1].push(q); }
 		}
-		out.push({ coords, props: g[0].props, parts: g.length });
+		// 2 つ以上の欠片は融かして 1 つの形に＝枠の上のつなぎ目（切れ込み・接した輪）を消す。整数の通し座標＝切り口は両側でぴったり同じ値
+		let merged = polys;
+		if (g.length > 1) { try { merged = polygonClipping.union(...polys).sort((a, b) => Math.abs(area(b[0])) - Math.abs(area(a[0]))); } catch { merged = polys; } }
+		const coords = [];
+		for (const poly of merged) poly.forEach((r, j) => { const q = r.slice(0, r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1] ? -1 : r.length).map(ll); if (q.length < 3) return; if ((area(q) > 0) !== (j === 0)) q.reverse(); q.push(q[0]); coords.push(q); });
+		if (coords.length) out.push({ coords, props: g[0].props, parts: g.length });
 	}
 	return out;
 }
