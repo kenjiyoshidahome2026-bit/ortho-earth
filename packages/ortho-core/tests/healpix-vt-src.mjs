@@ -195,4 +195,21 @@ ok(ranges > 2 && cached === 0 && probes === 0, `Range は全部 cache: "no-store
 	const e = await s.tile(12, t12, null, new Set(["buildings"]));
 	ok(hits === 0 && Object.keys(e).length === 0, "基図に無い層だけ頼まれたら取りに行かない（層なしを返す）");
 }
+// ── 置き換える足し（replaces・地理院の束＝日本の中だけ roads・water・places・boundaries を置き換える・2026-12-05）──
+{
+	const mk = (layers, tag, { faces = [1], replaces, has = () => true } = {}) => ({
+		index: async () => ({ minOrder: 4, maxOrder: 12, extent: 4096, layers, faces: faces.map(face => ({ face, file: `face${face}.pmtiles`, tiles: 1, bytes: 1 })), ...(replaces ? { replaces } : {}) }),
+		raw: async () => null, nearest: async () => null, seed() {},
+		tile: async (order, npix, signal, need) => has(order, npix) ? Object.fromEntries(layers.filter(l => !need || need.has(l)).map(l => [l, { name: l, extent: 4096, features: [], tag }])) : { __empty: true } });
+	const tokyo = lonLatToNest(139.767, 35.681, 12), seoul = lonLatToNest(126.98, 37.57, 12);
+	ok(checkHpxVtIndex({ minOrder: 4, maxOrder: 13, faces: [], replaces: ["roads", 1] }).replaces.join() === "roads" && !("replaces" in checkHpxVtIndex({ minOrder: 4, maxOrder: 13, faces: [] })), "目録の replaces は文字列だけ残す・無ければ持たない");
+	const osm = mk(["earth", "landuse", "water", "roads", "places"], "osm"), plus = mk(["landuse", "places"], "plus");
+	const gsi = mk(["water", "roads", "places", "boundaries"], "gsi", { replaces: ["roads", "water", "places", "boundaries"], has: (o, n) => n === tokyo });
+	const c = combineHpxVtSources(osm, [plus, gsi]);
+	const jp = await c.tile(12, tokyo), kr = await c.tile(12, seoul);
+	ok(jp.roads.tag === "gsi" && jp.water.tag === "gsi" && jp.places.tag === "gsi" && jp.boundaries.tag === "gsi" && jp.earth.tag === "osm" && jp.landuse.tag === "osm", "日本の中：道・水・地名・行政界は地理院、陸と緑は OSM");
+	ok(kr.roads.tag === "osm" && kr.places.tag === "osm" && !kr.boundaries, "地理院の束が持たない所：OSM のまま");
+	const only = combineHpxVtSources(mk(["earth"], "osm", { has: () => false }), [gsi]);
+	ok((await only.tile(12, tokyo)).roads.tag === "gsi", "本体が空のタイルでも地理院の層は出る");
+}
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);

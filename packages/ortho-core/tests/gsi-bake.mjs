@@ -1,0 +1,79 @@
+// t-gsi-bake: 地理院の最適化ベクトルタイル（メルカトル）→ EqualTiles の焼き（bake-healpix-osm.mjs --gsi・lib/gsi-vt.mjs）の検定。
+// 守るもの＝(1) 層の決まり（RdCL→roads の kind・Anno→places・AdmBdry→boundaries）(2) Norder ごとに決まった z から取る
+// (3) 縁取りで重なった分が二重にならない・タイルの枠で切った線がつながり直る (4) 建物は割らずに 1 枚に 1 回だけ (5) index.json の replaces。
+// 合成の地理院タイル＝各タイルに「枠をはみ出したままの」形を入れる（本物の縁取りより厳しい）＝枠で切らないと二重になって落ちる。
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { encodeHpxVt } from "../src/healpixvt.ts";
+import { decodeMVT } from "../src/decode.ts";
+import { writePMTiles } from "../../geopbf/src/convert/pmtiles.ts";
+import { classifyGsi, gsiZoomFor, gsiFlagOk, gsiTileRange } from "../scripts/lib/gsi-vt.mjs";
+import { hpxTilePointLonLat } from "../src/healpixvt.ts";
+
+let fails = 0;
+const ok = (cond, msg) => { if (!cond) { console.error("✗", msg); fails++; } else console.log("✓", msg); };
+
+// 1. 層の決まり
+ok(classifyGsi("RdCL", { vt_rdctg: "国道", vt_code: 2703 }, "LineString").props.kind === "highway" && classifyGsi("RdCL", { vt_rdctg: "国道", vt_code: 2703 }, "LineString").props.is_bridge, "RdCL 国道の橋 → roads highway・is_bridge");
+ok(classifyGsi("RdCL", { vt_rdctg: "市区町村道等", vt_code: 2704, vt_rnkwidth: "5.5m-13m未満" }, "LineString").props.kind === "minor_road" && classifyGsi("RdCL", { vt_rdctg: "市区町村道等", vt_code: 2704 }, "LineString").props.is_tunnel, "RdCL 市区町村道のトンネル → minor_road・is_tunnel");
+ok(classifyGsi("RdCL", { vt_rdctg: "市区町村道等", vt_code: 2701, vt_rnkwidth: "3m未満" }, "LineString").props.kind === "path" && classifyGsi("RdCL", { vt_rdctg: "その他", vt_code: 2731 }, "LineString").props.kind_detail === "steps", "細い道 → path・階段 → steps");
+ok(classifyGsi("RailCL", { vt_rtcode: "地下鉄", vt_railstate: "地下" }, "LineString").props.kind_detail === "subway" && classifyGsi("RailCL", { vt_rtcode: "地下鉄", vt_railstate: "地下" }, "LineString").min === 9, "RailCL 地下鉄 → rail/subway・Norder 9 から");
+ok(classifyGsi("Anno", { vt_code: 110, vt_text: "新宿区" }, "Point").props.kind === "suburb" && classifyGsi("Anno", { vt_code: 110, vt_text: "横浜市" }, "Point").props.kind === "city" && classifyGsi("Anno", { vt_code: 422, vt_text: "東京" }, "Point").props.kind === "station", "Anno → places（区＝suburb・市＝city・駅＝station）");
+ok(classifyGsi("Anno", { vt_code: 3214, vt_text: "小学校" }, "Point") === null && classifyGsi("Anno", { vt_code: 110 }, "Point") === null, "地図記号の注記・名前の無い注記は採らない");
+ok(classifyGsi("AdmBdry", { vt_code: 1211 }, "LineString").layer === "boundaries" && classifyGsi("AdmBdry", { vt_code: 1221 }, "LineString") === null, "AdmBdry 都府県界 → boundaries・所属界は捨てる");
+ok(classifyGsi("RvrCL", { vt_code: 5302 }, "LineString") === null && classifyGsi("Cntr", {}, "LineString") === null, "枯れ川・等高線は採らない");
+ok(gsiZoomFor(4).z === 7 && gsiZoomFor(12).z === 15 && gsiZoomFor(13).z === 16 && gsiZoomFor(13).view === "hi" && gsiZoomFor(12).view === "lo", "Norder k ← z k＋3・Norder 13 は z16 の z17 の見え方");
+ok(gsiFlagOk({ vt_flag17: 2 }, "hi") && !gsiFlagOk({ vt_flag17: 2 }, "lo") && !gsiFlagOk({ vt_flag17: 0 }, "hi") && gsiFlagOk({}, "lo"), "vt_flag17 の見え方");
+
+// 2. 合成の地理院の束（東京の小さな箱）を焼く
+const BOX = [139.70, 35.68, 139.72, 35.695], EXT = 4096;
+const merc = (lon, lat, z) => { const n = 2 ** z, s = Math.sin(lat * Math.PI / 180); return [(lon + 180) / 360 * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n]; };
+const road = [[139.7012, 35.6875], [139.7188, 35.6875]];   // 箱の中を東西に走る国道（どの段でもタイルの枠を何度も跨ぐ）
+const bldg = (() => { const [x, y] = merc(139.7, 35.69, 16), cx = (Math.floor(x) + 1), cy = y; const ll = (gx, gy) => { const n = 2 ** 16; return [gx / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * gy / n))) * 180 / Math.PI]; }; const d = 30 / EXT; return [ll(cx - d * 0.4, cy - d), ll(cx + d * 1.6, cy - d), ll(cx + d * 1.6, cy + d), ll(cx - d * 0.4, cy + d)]; })();   // z16 のタイルの縦の枠を跨ぐ建物（代表点は東側）
+const tiles = [];
+for (let k = 10; k <= 13; k++) {
+	const { z } = gsiZoomFor(k), r = gsiTileRange(BOX, z);
+	for (let x = r.x0; x <= r.x1; x++) for (let y = r.y0; y <= r.y1; y++) {
+		const local = ([lon, lat]) => { const [gx, gy] = merc(lon, lat, z); return [Math.round((gx - x) * EXT), Math.round((gy - y) * EXT)]; };
+		const layers = [
+			{ name: "RdCL", extent: EXT, features: [{ type: "line", parts: [road.map(local)], props: { vt_rdctg: "国道", vt_code: 2701 } }] },
+			{ name: "Anno", extent: EXT, features: [{ type: "point", parts: [[local([139.71, 35.69])]], props: { vt_code: 110, vt_text: "新宿区" } }] },
+			{ name: "AdmBdry", extent: EXT, features: [{ type: "line", parts: [[[139.705, 35.67], [139.705, 35.70]].map(local)], props: { vt_code: 1211 } }] },
+		];
+		if (z === 16) layers.push({ name: "BldA", extent: EXT, features: [{ type: "polygon", parts: [[...bldg, bldg[0]].map(local)], props: { vt_lvorder: 0 } }] });
+		// MVT の面は y 下向きで外周が正の面積＝合成の輪の向きを合わせる
+		for (const L of layers) for (const f of L.features) if (f.type === "polygon") { const r0 = f.parts[0]; let a = 0; for (let i = 0; i < r0.length - 1; i++) a += r0[i][0] * r0[i + 1][1] - r0[i + 1][0] * r0[i][1]; if (a < 0) r0.reverse(); }
+		tiles.push({ z, x, y, data: encodeHpxVt(layers) });
+	}
+}
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gsi-bake-")), pm = path.join(dir, "gsi.pmtiles"), out = path.join(dir, "out");
+fs.writeFileSync(pm, await writePMTiles(tiles, {}, { tileType: 1, compression: "gzip" }));
+const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../scripts/bake-healpix-osm.mjs");
+const log = execFileSync(process.execPath, [SCRIPT, `--gsi=${pm}`, `--box=${BOX.join(",")}`, "--min-order=10", "--order=13", `--out=${out}`, "--jobs=2"], { encoding: "utf8" });
+const idx = JSON.parse(fs.readFileSync(path.join(out, "index.json"), "utf8"));
+ok(idx.replaces?.join(",") === "roads,water,places,boundaries" && /国土地理院最適化ベクトルタイル/.test(idx.source) && !idx.layers.includes("earth"), `index.json：replaces・出典（${idx.source}）`);
+ok(/Norder 13 ← 地理院 z16/.test(log) && /Norder 10 ← 地理院 z13/.test(log), "段ごとの z が記録に出る");
+
+// 3. 焼いたタイルを読む：道は段ごとに 1 本につながる（端の総延長が元と同じ）・建物は Norder 13 にだけ・1 回だけ
+const byOrder = {};
+for (const rel of idx.tiles) {
+	const k = +/^Norder(\d+)/.exec(rel)[1], npix = +/Npix(\d+)/.exec(rel)[1], t = decodeMVT(fs.readFileSync(path.join(out, rel)));
+	const o = byOrder[k] ??= { roads: 0, ends: 0, bld: 0, places: 0, bnd: 0, lonSpan: [180, -180] };
+	for (const f of t.roads?.features ?? []) { o.roads++; o.ends += f.geom.ends.length; for (let i = 0; i < f.geom.coords.length; i += 2) { const ll = hpxTilePointLonLat(k, npix, f.geom.coords[i], f.geom.coords[i + 1], EXT); o.lonSpan[0] = Math.min(o.lonSpan[0], ll[0]); o.lonSpan[1] = Math.max(o.lonSpan[1], ll[0]); } }
+	o.bld += t.buildings?.features.length ?? 0; o.places += t.places?.features.length ?? 0; o.bnd += t.boundaries?.features.length ?? 0;
+	if (t.roads) ok(t.roads.features.every(f => f.props.kind === "highway"), `N${k}/${npix}：道は highway`);
+}
+for (let k = 10; k <= 13; k++) {
+	const o = byOrder[k];
+	// 線は HEALPix のタイルごとに 1 本（つながり直る）＝部品の数＝道のあるタイルの数
+	ok(o && o.ends === o.roads, `N${k}：道は各タイルで 1 本につながる（部品 ${o?.ends}・地物 ${o?.roads}）`);
+	ok(o && Math.abs(o.lonSpan[0] - 139.7012) < 1e-5 && Math.abs(o.lonSpan[1] - 139.7188) < 1e-5, `N${k}：道の両端が元どおり（${o?.lonSpan.map(v => v.toFixed(5))}）`);
+	ok(o && o.places === 1, `N${k}：注記は 1 回だけ（縁取りの二重なし・${o?.places}）`);
+}
+ok(byOrder[13].bld === 1 && [10, 11, 12].every(k => !byOrder[k].bld), `建物は Norder 13 にだけ・1 棟が 1 回（${byOrder[13].bld}）`);
+if (!process.env.KEEP) fs.rmSync(dir, { recursive: true, force: true }); else console.log(dir);
+if (fails) { console.error(`t-gsi-bake: ${fails} 件の失敗`); process.exit(1); }
+console.log("t-gsi-bake: ok");

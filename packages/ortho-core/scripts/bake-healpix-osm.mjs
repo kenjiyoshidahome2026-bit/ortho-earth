@@ -8,6 +8,7 @@
 //   node packages/ortho-core/scripts/bake-healpix-osm.mjs --box=139.5,35.5,140,35.9   # 範囲だけ
 //   … --order=12 --min-order=4 --extent=4096 --out=bake-out/hpx/osm --jobs=<働き手の数> --readers=2 --pack-only（残っている仮の束から詰め直す） --keep-tmp（仮の束を消さない）
 //   … --face=<0..11>   # その面のタイルだけ出す。全球＝1 度切って（--keep-tmp）、--pack-only --keep-tmp --face=N --out=… で 1 面ずつ詰める（仮の束の場所は --tmp=）
+//   … --gsi[=<PMTiles>] --box=… --order=13 --out=bake-out/hpx/gsi-japan   # 地理院の最適化ベクトルタイルから焼く（既定＝地理院の URL を Range で読む・層の決まりは lib/gsi-vt.mjs）。建物は --only=buildings で別の束
 //   … --lines=<a.geojsonl> --polys=<b.geojsonl>   # ogr2ogr の代わりにファイルを直に読む（検定用・GeoJSONSeq か、ogr2ogr と同じ CSV＝1 行目が WKT,…）
 // 層（Protomaps の層名と kind に寄せる＝今の style が効きやすい）と、出し始める段（Norder k ≒ メルカトルの z k+2.6）:
 //   roads     … 道（kind＝highway／major_road／minor_road／path・kind_detail＝highway の値）と鉄道（kind＝rail）
@@ -33,6 +34,9 @@ import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { hpxPath, cellOf, nestOf } from "../src/healpix.ts";
 import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight, hpxWholeTile } from "../src/healpixvt.ts";
+import { decodeMVT } from "../src/decode.ts";
+import { openPMTiles } from "./lib/pm-read.mjs";
+import { classifyGsi, gsiGeomToLonLat, gsiFlagOk, gsiZoomFor, gsiTileRange, GSI_DEFAULT_URL, JAPAN_BOX } from "./lib/gsi-vt.mjs";
 
 const SELF = fileURLToPath(import.meta.url), ROOT = path.join(path.dirname(SELF), "../../..");
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -42,7 +46,12 @@ const BOX = opt("box")?.split(",").map(Number), LINES = opt("lines"), POLYS = op
 const FACE = opt("face") === undefined ? -1 : +opt("face");   // --face=<0..11>：その面のタイルだけ出す（全球＝面の窓で切り出した PBF を 1 面ずつ焼く。窓は隣の面にはみ出すので、はみ出した分は捨てる）
 const JOBS = Math.max(1, +opt("jobs", Math.max(1, Math.min(12, os.availableParallelism() - 1))));
 const GEOFABRIK = "https://download.geofabrik.de/asia/japan-latest.osm.pbf";
-const LAYERS = ["earth", "landuse", "water", "roads", "buildings", "places"];
+const LAYERS = ["earth", "landuse", "water", "roads", "buildings", "places", "boundaries"];   // boundaries＝行政界（地理院の束だけ・2026-12-05）
+// --gsi[=<PMTiles のファイルか URL>]：OSM の代わりに地理院の最適化ベクトルタイル（メルカトル）を読む（2026-12-05・Kenji「地理院ベクターをHEALPix化しよう」）。
+//   Norder k は地理院の z＝k＋3 から（Norder 13 以上は z16 の z17 の見え方）＝間引きは地理院が各段でした物をそのまま使う。層の決まりは lib/gsi-vt.mjs。
+//   範囲は --box（既定＝日本の箱）。出来た束の index.json に replaces（描く側が OSM の同じ名前の層を置き換える）を書く。建物（BldA）は --only=buildings で別の束へ
+const GSI = process.argv.some(a => a === "--gsi" || a.startsWith("--gsi=")) ? (opt("gsi") || GSI_DEFAULT_URL) : null;
+const GSI_REPLACES = ["roads", "water", "places", "boundaries"];
 const ONLY = opt("only") ? new Set(opt("only").split(",")) : null;
 // --whole=buildings：この層の多角形はタイルの境目で切らず、代表点（外周の頂点の平均）のタイル 1 枚に丸ごと持たせる（最も細かい段だけ・2026-12-05 Kenji「境目で切れた建物を 1 棟に」）。
 //   座標はタイルの外へはみ出す。面の境目をまたぐ物だけは今までどおり切る（hpxWholeTile が null）
@@ -114,7 +123,7 @@ function worker() {
 		for (let k = Math.max(MIN, cls.min), top = cls.max ?? MAX; k <= top; k++) {
 			let props = cls.props;
 			if (k < cls.nameFrom && (props.name || props.ref)) { props = { ...props }; delete props.name; delete props.ref; }   // 粗い段は名前を持たない（大きさの節約）
-			if (k === MAX && WHOLE?.has(cls.layer) && geom.type === "polygon") {
+			if (k === MAX && (WHOLE?.has(cls.layer) || cls.whole) && geom.type === "polygon") {
 				const t = hpxWholeTile(geom, k, EXT);
 				if (t) { if (FACE < 0 || Math.floor(t.npix / 4 ** k) === FACE) { put(t, cls.layer, props); pieces++; } continue; }
 			}
@@ -169,6 +178,21 @@ function worker() {
 		}
 		return used;
 	}
+	// 地理院の 1 タイル（メルカトル z/x/y）→ Norder k の切れ。タイルの枠で切る＝隣のタイルの縁取り分と二重にならない。建物は切らずに代表点のタイルだけで採る
+	function cutGsi({ k, z, x, y, view, data }) {
+		let seen = 0, used = 0;
+		const tile = decodeMVT(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+		for (const [L, lay] of Object.entries(tile)) for (const f of lay.features) {
+			seen++;
+			if (!gsiFlagOk(f.props, view)) continue;
+			const c = classifyGsi(L, f.props, f.type); if (!c) continue;
+			if (c.layer === "buildings" ? k !== MAX : k < c.min) continue;
+			if (ONLY && !ONLY.has(c.layer)) continue;
+			const g = gsiGeomToLonLat(f, z, x, y, lay.extent, !!c.whole); if (!g) continue;
+			used++; emit(g, { layer: c.layer, min: k, max: k, props: c.props, nameFrom: 0, whole: c.whole });
+		}
+		return { seen, used };
+	}
 	async function pack(files) {   // 1 つの束（働き手ごとのファイルの組）→ タイル。返り＝[相対パス, 大きさ] の列
 		// 記憶を抑える：まず行を文字列のままタイルごとに分け（＝ファイルの大きさ程度）、座標の配列に開くのは 1 タイルずつ（開いた配列は文字列の 20 倍ほど重い＝束ごと開くと全国で 100 GB 級になった・2026-11-27）
 		const by = new Map(), made = [];
@@ -205,6 +229,7 @@ function worker() {
 	parentPort.on("message", m => {
 		if (m.raw) m.rows = Buffer.from(m.raw.buffer, m.raw.byteOffset, m.raw.byteLength).toString("utf8").split("\n");   // 生の塊（行の切れ目で終わる）＝行に割るのは働き手
 		if (m.rows) { const p0 = pieces, used = cut(m.kind, m.rows, m.cols); parentPort.postMessage({ cut: 1, seen: m.rows.length, used, pieces: pieces - p0 }); }
+		else if (m.gsi) { const p0 = pieces, r = cutGsi(m.gsi); parentPort.postMessage({ cut: 1, seen: r.seen, used: r.used, pieces: pieces - p0 }); }
 		else if (m.flush) { flush(); parentPort.postMessage({ flushed: 1 }); }
 		else if (m.files) pack(m.files).then(packed => parentPort.postMessage({ packed }));
 	});
@@ -214,7 +239,8 @@ function worker() {
 async function main() {
 	const t0 = Date.now(); let pbf = opt("pbf"), source = "OpenStreetMap";
 	const PACK_ONLY = process.argv.includes("--pack-only");   // 読む・切るを飛ばして、残っている仮の束（<out>-tmp）から詰め直す（詰める段で落ちた時のやり直し）
-	if (!LINES && !POLYS && !MIXED && !PACK_ONLY) {
+	if (GSI) source = `国土地理院最適化ベクトルタイル（${new Date().toISOString().slice(0, 10)} 取得）を加工して作成`;
+	if (!LINES && !POLYS && !MIXED && !PACK_ONLY && !GSI) {
 		if (!pbf) {
 			pbf = path.join(OSM, "japan-latest.osm.pbf");
 			if (!fs.existsSync(pbf)) { fs.mkdirSync(OSM, { recursive: true }); console.log(`PBF を取る：${GEOFABRIK}`); execFileSync("curl", ["-fL", "--retry", "5", "-o", pbf + ".part", GEOFABRIK], { stdio: "inherit" }); fs.renameSync(pbf + ".part", pbf); }
@@ -291,8 +317,27 @@ async function main() {
 	// 線と面を同時に読むのは --readers=2 の時だけ：面を読む ogr2ogr は日本全体で 100 GB 超の記憶を使った（Mac で実測・2026-11-27）＝既定は 1 本ずつ
 	const fl = () => LINES || pbf ? feed("lines", LINES, ["highway", "railway", "waterway"]) : null, fp = () => POLYS || pbf ? feed("multipolygons", POLYS, ["building", "natural", "landuse", "waterway", "leisure"]) : null;
 	const fpt = () => pbf && (!ONLY || ONLY.has("places")) ? feed("points", null, ["place", "railway"]) : null;   // 点（地名・駅）＝ogr2ogr の points 層
-	if (PACK_ONLY) console.log("読む・切るは飛ばす（--pack-only）"); else if (+opt("readers", 1) >= 2) await Promise.all([fl(), fp()]); else { await fl(); await fp(); }
-	if (!PACK_ONLY) await fpt();
+	// 地理院：段ごとに使う z のタイルを箱の中で引いて配る（無いタイル＝海は索引だけで飛ばす）。読みは同時に 24 本まで
+	async function feedGsi() {
+		const pm = await openPMTiles(GSI), box = BOX ?? JAPAN_BOX, st_ = st.mixed;
+		const ks = []; for (let k = MIN; k <= MAX; k++) if (!(ONLY && ONLY.size === 1 && ONLY.has("buildings") && k !== MAX)) ks.push(k);
+		for (const k of ks) {
+			const { z, view } = gsiZoomFor(k), r = gsiTileRange(box, z), jobs = [], inflight = new Set(); let n = 0;
+			for (let x = r.x0; x <= r.x1; x++) for (let y = r.y0; y <= r.y1; y++) {
+				const p = (async () => { const t = await pm.get(z, x, y); if (!t) return; n++; jobs.push(run({ gsi: { k, z, x, y, view, data: t.data } }).then(q => { st_.seen += q.seen; st_.used += q.used; pieces += q.pieces; tick(); })); })();
+				inflight.add(p); p.finally(() => inflight.delete(p));
+				if (inflight.size >= 24) await Promise.race(inflight);
+				const w = room(); if (w) await w;
+			}
+			await Promise.all(inflight); await Promise.all(jobs);
+			console.log(`\n  Norder ${k} ← 地理院 z${z}（${view === "hi" ? "z17 の見え方" : "z16 以下の見え方"}）：${n} 枚`);
+		}
+		const s_ = pm.stats(); if (s_.requests) console.log(`  地理院から ${s_.requests} 回・${(s_.fetched / 1e6).toFixed(0)} MB 読んだ`);
+		pm.close();
+	}
+	if (GSI && !PACK_ONLY) await feedGsi();
+	else if (PACK_ONLY) console.log("読む・切るは飛ばす（--pack-only）"); else if (+opt("readers", 1) >= 2) await Promise.all([fl(), fp()]); else { await fl(); await fp(); }
+	if (!PACK_ONLY && !GSI) await fpt();
 	if (MIXED && !PACK_ONLY) await feed("mixed", MIXED, []);
 	if (LAND && !PACK_ONLY && (!ONLY || ONLY.has("earth"))) await feed("land", null, []);
 	if (!PACK_ONLY) { idle.length = 0; await Promise.all(ws.map(w => new Promise(done => { w.job = { done }; w.postMessage({ flush: 1 }); })));   // 全員の残りを書き出す（1 人ずつ名指しで＝返事で空きに戻る）
@@ -312,7 +357,7 @@ async function main() {
 	for (const w of ws) await w.terminate();
 	if (!process.argv.includes("--keep-tmp")) fs.rmSync(TMP, { recursive: true, force: true });
 	written.sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: `${source}・© OpenStreetMap contributors・ODbL`, layers: ONLY ? LAYERS.filter(L => ONLY.has(L)) : LAYERS, minOrder: MIN, maxOrder: MAX, extent: EXT, tiles: written, bytes }) + "\n");
+	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: GSI ? source : `${source}・© OpenStreetMap contributors・ODbL`, ...(GSI && !(ONLY && ONLY.size === 1 && ONLY.has("buildings")) ? { replaces: GSI_REPLACES.filter(L => !ONLY || ONLY.has(L)) } : {}), layers: (ONLY ? LAYERS.filter(L => ONLY.has(L)) : LAYERS).filter(L => GSI ? L !== "earth" && L !== "landuse" : L !== "boundaries"), minOrder: MIN, maxOrder: MAX, extent: EXT, tiles: written, bytes }) + "\n");
 	const orders = Object.keys(perOrder).map(Number).sort((a, b) => a - b), tAll = (Date.now() - t0) / 1000;
 	console.log(`\n[hpx-osm] ${written.length} 枚・${(bytes / 1e6).toFixed(1)} MB・500 KB を超えるタイル ${big} 枚・段ごと ${orders.map(k => `N${k}:${perOrder[k]}`).join(" ")}・${tAll.toFixed(0)} 秒（読む・切る ${tRead.toFixed(0)}・詰める ${(tAll - tRead).toFixed(0)}）`);
 	console.log(`  段ごとの大きさ（枚・合計・1 枚の最大）：${orders.map(k => `N${k} ${perOrder[k]} 枚 ${(perBytes[k] / 1e6).toFixed(1)} MB 最大 ${(perMax[k] / 1e3).toFixed(0)} KB`).join("／")}`);
