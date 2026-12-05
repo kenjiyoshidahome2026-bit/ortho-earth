@@ -41,6 +41,8 @@ export const DEFAULT_PLUS = "https://api.ortho-earth.com/bucket/GIS/hpx/osm-worl
 /** 建物の束（2026-12-05・Kenji「建物を基図から分離」）。基図の束から buildings の層だけを抜いた物（split-healpix-pmtiles.mjs）・Norder 12 だけ。
  *  建物だけを差し替えられる（日本は PLATEAU・海外は Overture など）・建物の段より引いた所では読まない。?bldtiles=<URL> で差し替え、?bldtiles=0 で読まない */
 export const DEFAULT_BUILDINGS = "https://api.ortho-earth.com/bucket/GIS/hpx/osm-world-buildings/";
+/** 建物の束を既定で読むか（R2 に置いてから true） */
+export const BUILDINGS_ON = false;
 /** 土地利用（landuse）を持つ最も細かい段（焼きの --landuse-max）。それより細かいタイルの下には、この段の祖先の緑を敷く */
 export const LANDUSE_MAX_ORDER = 10;
 export const TILES_ATTRIBUTION = '<a href="https://www.openstreetmap.org/copyright" target="_blank">© OpenStreetMap</a> · EqualTiles';
@@ -60,7 +62,8 @@ export interface Sources { tiles: string; plus: string | null; /** 建物の束�
 export function sourcesFrom(href: string): Sources {
 	const q = new URL(href).searchParams, slash = (u: string) => u.replace(/\/?$/, "/");
 	const plus = q.get("plus") === "0" ? null : slash(safeUrl(q.get("plus"), href) ?? DEFAULT_PLUS);
-	const bld = q.get("bldtiles") === "0" ? null : slash(safeUrl(q.get("bldtiles"), href) ?? DEFAULT_BUILDINGS);
+	// 建物の束を R2 に置くまでは既定で読まない（無い束の目録を本番が取り直し続けないため）。置いたら BUILDINGS_ON を true に。?bldtiles=1 で既定の置き場を試す
+	const bq = q.get("bldtiles"), bld = bq === "0" || (!bq && !BUILDINGS_ON) ? null : slash((bq === "1" ? null : safeUrl(bq, href)) ?? DEFAULT_BUILDINGS);
 	const gelQ = q.get("gel"), useGel = gelQ != null && gelQ !== "" && gelQ !== "0";
 	return { tiles: slash(safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES), plus, bld, dem: useGel ? null : slash(safeUrl(q.get("demtiles"), href) ?? DEFAULT_DEM), gel: (gelQ === "1" ? null : safeUrl(gelQ, href)) ?? DEFAULT_GEL };
 }
