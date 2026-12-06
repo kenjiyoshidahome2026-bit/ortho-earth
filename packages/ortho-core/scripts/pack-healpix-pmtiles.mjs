@@ -9,6 +9,7 @@
 // 使い方（repo の根から）:
 //   node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs                       # bake-out/hpx/osm → bake-out/hpx/osm-pm/face{f}.pmtiles
 //   … --in=bake-out/hpx/osm-japan --out=bake-out/hpx/osm-pm --name="OSM Japan" --verify=500   # 束ねた後、無作為 500 枚を読み戻して元と突き合わせる（既定 200・0 で省く）
+//   … --mlt[=<mlt>] [--keep-mvt]   # MLT の束にする（Rust の mlt convert --profile web --verify・面ごと）
 // 出力：<out>/face{f}.pmtiles ＋ <out>/index.json { made, source, layers, minOrder, maxOrder, extent, faces: [{ face, file, tiles, bytes }], tiles, bytes }
 import fs from "node:fs";
 import path from "node:path";
@@ -18,6 +19,8 @@ import { hpxFaceWindow } from "../src/healpixvt.ts";
 import zlib from "node:zlib";
 import crypto from "node:crypto";
 import { serializeDirectory, deserializeDirectory, zxyToTileId } from "../../geopbf/src/convert/pmtiles.ts";
+import { execFileSync } from "node:child_process";
+import { readTileList } from "./lib/tile-list.mjs";
 
 // 記憶の上限：面 1 つが 900 万枚を超えると、タイルの一覧と中身の索引だけで Node の既定の上限（約 4 GB）を超えた（全球の面 0・630 万枚で落ちた・2026-11-29）＝上限を上げて自分を起こし直す
 if (!process.execArgv.some(a => a.startsWith("--max-old-space-size"))) {
@@ -31,16 +34,23 @@ const IN = path.resolve(ROOT, opt("in", "bake-out/hpx/osm")), OUT = path.resolve
 const idx = JSON.parse(fs.readFileSync(path.join(IN, "index.json"), "utf8")), t0 = Date.now();
 // 出典表記：--attribution-file=<ファイル>／--attribution=<文> ＞ 目録の attribution ＞ 目録の source（2026-12-01：GLO-30 の Copernicus 表記が抜けた）
 const ATTR = opt("attribution-file", null) ? fs.readFileSync(path.resolve(ROOT, opt("attribution-file")), "utf8").trim() : opt("attribution", null) ?? idx.attribution ?? idx.source ?? "";
-if (!Array.isArray(idx.tiles) || !idx.tiles.length) { console.error(`タイルの一覧が無い：${path.join(IN, "index.json")}`); process.exit(1); }
+const TILES = await readTileList(IN, idx);   // index.json の tiles（配列）か tiles.txt（100 万枚超・lib/tile-list.mjs）
+if (!TILES.length) { console.error(`タイルの一覧が無い：${path.join(IN, "index.json")}`); process.exit(1); }
+// --mlt[=<mlt の実行ファイル>]：MVT のタイルの山から、面ごとに MLT の束を直に作る（2026-12-07・Kenji「最終的に overture の MLT 変換がストレートにできればいい」）。
+//   面ごとに MVT の束を仮に書いて読み戻しを確かめ、Rust の `mlt convert <MVT の束> <MLT の束> --profile web --verify`（v0.9.1〜・地物の順を保つ・全層を解いて元と突き合わせる）で MLT にし、MVT の仮の束は消す（--keep-mvt で残す）。
+//   出力の束の頭は tile type 6（MLT）・メタの healpix 節は mlt convert がそのまま写す（確かめる）。目録は format:"mlt"。
+const MLT = process.argv.some(a => a === "--mlt" || a.startsWith("--mlt=")) ? (opt("mlt") || "mlt") : null, KEEP_MVT = process.argv.includes("--keep-mvt");
+if (MLT && idx.format && idx.format !== "mvt") { console.error(`--mlt は MVT のタイルの山だけ（format=${idx.format}）`); process.exit(1); }
+if (MLT) { try { execFileSync(MLT, ["--version"], { stdio: "ignore" }); } catch { console.error(`mlt が無い（${MLT}）＝cargo install mlt --locked（rustc 1.98〜）`); process.exit(1); } }
 
 // タイルを面ごとに分ける（パス → order・npix → 面・ix・iy）
 const faces = new Map();
-for (const rel of idx.tiles) {
+for (const rel of TILES) {
 	const m = /^Norder(\d+)\/Dir\d+\/Npix(\d+)\.\w+$/.exec(rel); if (!m) { console.error(`読めないパス：${rel}`); process.exit(1); }
 	const z = +m[1], c = cellOf(z, +m[2]);
 	(faces.get(c.face) ?? faces.set(c.face, []).get(c.face)).push({ rel, z, x: c.ix, y: c.iy });
 }
-console.log(`[hpx-pm] ${path.relative(ROOT, IN)}（${idx.tiles.length} 枚）→ ${path.relative(ROOT, OUT)}・面 ${[...faces.keys()].sort((a, b) => a - b).join(",")}`);
+console.log(`[hpx-pm] ${path.relative(ROOT, IN)}（${TILES.length} 枚）${MLT ? "・MLT へ" : ""}→ ${path.relative(ROOT, OUT)}・面 ${[...faces.keys()].sort((a, b) => a - b).join(",")}`);
 fs.mkdirSync(OUT, { recursive: true });
 const made = []; let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
 // 流し書き（2026-11-29・全球）：面 1 つが十数 GB になると、全部を記憶に載せる書き手（geopbf の writePMTiles）は 40 GB を使い、Node の writeFileSync は 2 GB を超える塊を書けない。
@@ -63,7 +73,7 @@ async function dirs(entries) {   // → { root, leaves }（root は 16 KB − �
 function readAt(fd, off, len) { const b = Buffer.alloc(len); let got = 0; while (got < len) { const n = fs.readSync(fd, b, got, len - got, off + got); if (!n) throw new Error("短い読み"); got += n; } return b; }
 function openPm(file) {   // 読み戻し用の小さな読み手（ファイルを丸ごと読まない）
 	const fd = fs.openSync(file, "r"), h = readAt(fd, 0, 127), dv = new DataView(h.buffer, h.byteOffset, 127), n = o => Number(dv.getBigUint64(o, true));
-	const rootOff = n(8), rootLen = n(16), metaOff = n(24), metaLen = n(32), leafOff = n(40), dataOff = n(56);
+	const rootOff = n(8), rootLen = n(16), metaOff = n(24), metaLen = n(32), leafOff = n(40), dataOff = n(56), plain = h[98] === 1;   // タイルの圧縮＝none（画像・mlt convert の出力によっては）
 	const root = deserializeDirectory(zlib.gunzipSync(readAt(fd, rootOff, rootLen))), metadata = JSON.parse(zlib.gunzipSync(readAt(fd, metaOff, metaLen)).toString("utf8")), leafCache = new Map();
 	const find = (es, id) => { let lo = 0, hi = es.length - 1; while (lo <= hi) { const m = (lo + hi) >> 1; if (es[m].tileId > id) hi = m - 1; else lo = m + 1; } return hi >= 0 ? es[hi] : null; };
 	const getTile = (z, x, y) => {
@@ -71,11 +81,11 @@ function openPm(file) {   // 読み戻し用の小さな読み手（ファイル
 		for (let depth = 0; depth < 4; depth++) {
 			const e = find(es, id); if (!e) return null;
 			if (e.runLength === 0) { let l = leafCache.get(e.offset); if (!l) { l = deserializeDirectory(zlib.gunzipSync(readAt(fd, leafOff + e.offset, e.length))); if (leafCache.size > 64) leafCache.clear(); leafCache.set(e.offset, l); } es = l; continue; }
-			return id < e.tileId + e.runLength ? tileUngz(readAt(fd, dataOff + e.offset, e.length)) : null;
+			return id < e.tileId + e.runLength ? (plain ? readAt(fd, dataOff + e.offset, e.length) : tileUngz(readAt(fd, dataOff + e.offset, e.length))) : null;
 		}
 		return null;
 	};
-	return { metadata, getTile, close: () => fs.closeSync(fd) };
+	return { header: h, metadata, getTile, close: () => fs.closeSync(fd) };
 }
 for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 	const list = faces.get(face); let raw = 0, zmin = 99, zmax = 0;
@@ -91,7 +101,7 @@ for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 			? { scheme: "healpix-face", face, z: "Norder", x: "ix", y: "iy", width: idx.width ?? 512, col: "ix", row: "iy", ...(idx.kind ? { kind: idx.kind } : {}), ...(idx.encoding ? { encoding: idx.encoding } : {}), ...(idx.tol != null ? { tol: idx.tol } : {}), ...(idx.fine ? { fine: idx.fine } : {}), ...(idx.rootOrder != null ? { rootOrder: idx.rootOrder } : {}) }
 			: { scheme: "healpix-face", face, z: "Norder", x: "ix", y: "iy", extent: idx.extent ?? 4096, tileY: "up" },
 	};
-	const file = `face${face}.pmtiles`, dataTmp = path.join(OUT, file + ".data"), dfd = fs.openSync(dataTmp, "w");
+	const file = `face${face}.pmtiles`, mvtFile = MLT ? `face${face}.mvt.pmtiles` : file, dataTmp = path.join(OUT, file + ".data"), dfd = fs.openSync(dataTmp, "w");
 	const place = new Map(), entries = []; let dataLen = 0, contents = 0;
 	for (let i = 0; i < list.length; i += 512) {
 		const batch = list.slice(i, i + 512), datas = batch.map(t => fs.readFileSync(path.join(IN, t.rel)));
@@ -118,12 +128,11 @@ for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 	const e7 = v => Math.round(v * 1e7);
 	dv.setInt32(102, e7(bounds[0]), true); dv.setInt32(106, e7(bounds[1]), true); dv.setInt32(110, e7(bounds[2]), true); dv.setInt32(114, e7(bounds[3]), true);
 	header[118] = zmin; dv.setInt32(119, e7((bounds[0] + bounds[2]) / 2), true); dv.setInt32(123, e7((bounds[1] + bounds[3]) / 2), true);
-	const outFile = path.join(OUT, file), ofd = fs.openSync(outFile, "w");
+	const outFile = path.join(OUT, mvtFile), ofd = fs.openSync(outFile, "w");
 	for (const b of [header, root, metaBytes, leaves]) fs.writeSync(ofd, b);
 	{ const ifd = fs.openSync(dataTmp, "r"), buf = Buffer.alloc(64 << 20); for (;;) { const n = fs.readSync(ifd, buf, 0, buf.length, null); if (!n) break; fs.writeSync(ofd, buf, 0, n); } fs.closeSync(ifd); }
 	fs.closeSync(ofd); fs.rmSync(dataTmp);
-	const size = dataOff + dataLen;
-	made.push({ face, file, tiles: list.length, bytes: size });
+	let size = dataOff + dataLen;
 	console.log(`\r  面 ${face}：${list.length} 枚（中身 ${contents} 種）・元 ${(raw / 1e6).toFixed(1)} MB → ${file} ${(size / 1e6).toFixed(1)} MB（${(size / raw * 100).toFixed(0)}%）・Norder ${zmin}..${zmax}・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
 	if (VERIFY > 0) {   // 読み戻し：無作為の VERIFY 枚＋各段の 1 枚目が、元のファイルと同じバイト列か。無いはずのタイルが null か
 		const r = openPm(outFile), pick = new Set(); for (let i = 0; i < Math.min(VERIFY, list.length); i++) pick.add(Math.floor(rnd() * list.length));
@@ -143,7 +152,26 @@ for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 		r.close();
 		if (bad || ghosts) { console.error("読み戻しが合わない＝止める"); process.exit(1); }
 	}
+	if (MLT) size = toMlt(face, outFile, path.join(OUT, file), list);
+	made.push({ face, file, tiles: list.length, bytes: size });
+}
+// MVT の束（読み戻し済み）→ MLT の束。返り＝MLT の束の大きさ
+function toMlt(face, mvtPath, mltPath, list) {
+	const t1 = Date.now(); fs.rmSync(mltPath, { force: true });
+	execFileSync(MLT, ["convert", mvtPath, mltPath, "--profile", "web", "--verify"], { stdio: ["ignore", "ignore", "inherit"] });
+	const r = openPm(mltPath), h = r.header, n = Number(h.readBigUint64LE(72));
+	const bad = [];
+	if (h[99] !== 6) bad.push(`tile type ${h[99]}（6＝MLT のはず）`);
+	if (n !== list.length) bad.push(`タイルの数 ${n}（${list.length} のはず）`);
+	if (r.metadata.healpix?.face !== face) bad.push(`メタの healpix.face＝${r.metadata.healpix?.face}`);
+	for (const t of [list[0], list[list.length >> 1], list[list.length - 1]]) if (!r.getTile(t.z, t.x, t.y)) bad.push(`${t.rel} が無い`);
+	r.close();
+	if (bad.length) { console.error(`MLT の束が合わない（面 ${face}）：${bad.join("・")}`); process.exit(1); }
+	const size = fs.statSync(mltPath).size, mvt = fs.statSync(mvtPath).size;
+	if (!KEEP_MVT) fs.rmSync(mvtPath);
+	console.log(`    MLT：${(mvt / 1e6).toFixed(1)} → ${(size / 1e6).toFixed(1)} MB（${(size / mvt * 100).toFixed(0)}%）・${((Date.now() - t1) / 1000).toFixed(0)} 秒`);
+	return size;
 }
 const bytes = made.reduce((s, m) => s + m.bytes, 0);
-fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: idx.source, attribution: ATTR || undefined, layers: idx.layers, replaces: Array.isArray(idx.replaces) && idx.replaces.length ? idx.replaces : undefined, cover: idx.cover ?? undefined, ...(!RASTER && idx.format === "mlt" ? { format: "mlt" } : {}), minOrder: idx.minOrder, rootOrder: idx.rootOrder ?? undefined, maxOrder: idx.maxOrder, extent: idx.extent, ...(RASTER ? { kind: idx.kind, format: idx.format, encoding: idx.encoding, width: idx.width, step: idx.step, tol: idx.tol, fine: idx.fine ?? undefined, box: idx.box ?? undefined, from: idx.from } : {}), faces: made, tiles: idx.tiles.length, bytes }) + "\n");
-console.log(`[hpx-pm] ${made.length} 個・${(bytes / 1e6).toFixed(1)} MB（元 ${((idx.bytes ?? 0) / 1e6).toFixed(1)} MB・${idx.tiles.length} 枚）・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
+fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: idx.source, attribution: ATTR || undefined, layers: idx.layers, replaces: Array.isArray(idx.replaces) && idx.replaces.length ? idx.replaces : undefined, cover: idx.cover ?? undefined, ...(!RASTER && (MLT || idx.format === "mlt") ? { format: "mlt" } : {}), minOrder: idx.minOrder, rootOrder: idx.rootOrder ?? undefined, maxOrder: idx.maxOrder, extent: idx.extent, ...(RASTER ? { kind: idx.kind, format: idx.format, encoding: idx.encoding, width: idx.width, step: idx.step, tol: idx.tol, fine: idx.fine ?? undefined, box: idx.box ?? undefined, from: idx.from } : {}), faces: made, tiles: TILES.length, bytes }) + "\n");
+console.log(`[hpx-pm] ${made.length} 個・${(bytes / 1e6).toFixed(1)} MB（元 ${((idx.bytes ?? 0) / 1e6).toFixed(1)} MB・${TILES.length} 枚）・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
