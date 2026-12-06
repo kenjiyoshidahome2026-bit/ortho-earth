@@ -46,6 +46,13 @@ export async function openPMTiles(src, { retries = 6, timeoutMs = 120_000 } = {}
 			const b = await readAt(header.dataOff + e.offset, e.length);
 			return { data: header.tileComp === 2 ? zlib.gunzipSync(b) : b, offset: e.offset, length: e.length };
 		},
+		/** 全部のタイルの番号（tileId の昇順・同じ中身の繰り返しは広げる）。索引だけを読む */
+		async list() {
+			const out = [];
+			const walk = async es => { for (const e of es) { if (e.runLength === 0) await walk(await leaf(e)); else for (let k = 0; k < e.runLength; k++) out.push(e.tileId + k); } };
+			await walk(root);
+			return out;
+		},
 		stats: () => ({ fetched, requests }),
 		close() { if (fd !== null) fs.closeSync(fd); },
 	};

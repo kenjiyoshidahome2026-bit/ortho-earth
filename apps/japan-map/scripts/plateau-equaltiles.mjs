@@ -8,6 +8,7 @@
 //        [--src=<焼きの URL か手元の bake-out/plateau>] [--compare] [--jobs=6]
 //   --all      R2 に焼きのある全部の市区町村（建物・同じ市区町村に LOD1 と LOD2 があれば高い方）。市区町村ごとにタイルの欠片を <out>/parts/ に書き、
 //              最後に同じタイルの欠片を 1 枚にまとめる（市区町村の境のタイル）。済んだ市区町村は parts/done.txt で飛ばす＝止めても続きから
+//   --replaces 目録の replaces（既定 buildings＝?plateau= の試しで OSM／地理院の建物を消す）。--replaces= で無し＝足形の束（地理院）と一緒に読む時
 //   --layer    層の名前（既定 buildings3d＝地理院の足形 buildings と同じタイルに並べられる・読む側は両方を描く）
 //   --box      その箱に掛かるバッチだけ（バッチ＝3D Tiles の葉 32 枚ぶん・省けば市区町村の全部）
 //   --compare  同じバッチについて、配られている 3D Tiles（b3dm）の大きさを取り、同じ三角形の glTF（GLB・素のまま／Draco）を作って大きさを比べる
@@ -85,6 +86,7 @@ export async function glbDraco({ pos, idx }, bits = 16) {
 
 async function main() {
 	const OUT = arg("out"), SRC = String(arg("src", "https://api.ortho-earth.com/bucket/GIS/plateau/")).replace(/\/?$/, "/"), ONLY = arg("only", "新宿区"), ORDER = +arg("order", 13), EXTENT = +arg("extent", 16384), JOBS = +arg("jobs", 6), COMPARE = !!arg("compare"), ALL = !!arg("all"), LAYER = String(arg("layer", "buildings3d"));
+	const REPL = arg("replaces", "buildings") === true ? [] : String(arg("replaces", "buildings")).split(",").filter(Boolean);
 	const BOX = arg("box") ? String(arg("box")).split(",").map(Number) : null;
 	if (!OUT || OUT === true) { console.error("--out=<置き場> が要ります"); process.exit(2); }
 	async function get(url) {
@@ -158,7 +160,7 @@ async function main() {
 		console.log(`  市区町村の境でまとめたタイル ${merged} 枚`);
 	} else for (const [npix, meshes] of tiles) put(npix, encodeMltMeshLayer(LAYER, EXTENT, meshes));
 	const source = ALL ? `PLATEAU 建物 ${sets.length - missing.length} 市区町村` : `PLATEAU ${sets[0].name}（${sets[0].base}）`;
-	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source, attribution: "3D都市モデル（Project PLATEAU）国土交通省（CC BY 4.0）", format: "mlt", layers: [LAYER], replaces: ["buildings"], minOrder: ORDER, maxOrder: ORDER, extent: EXTENT, zUnit: Z_UNIT_M, tiles: list, bytes }) + "\n");
+	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source, attribution: "3D都市モデル（Project PLATEAU）国土交通省（CC BY 4.0）", format: "mlt", layers: [LAYER], ...(REPL.length ? { replaces: REPL } : {}), minOrder: ORDER, maxOrder: ORDER, extent: EXTENT, zUnit: Z_UNIT_M, tiles: list, bytes }) + "\n");
 	const MB = n => (n / 1e6).toFixed(2) + " MB";
 	console.log(`済み（${((Date.now() - t0) / 1000).toFixed(0)} 秒）：${tot.buildings} 棟・三角形 ${tot.tris}・頂点 ${tot.verts}（つぶれて捨てた三角形 ${tot.dropped}・面をまたいで捨てた棟 ${tot.offFace}）${ALL ? `（今回焼いた分。続きからの時は前の回の分を含まない）` : ""}`);
 	if (missing.length) console.log(`  焼きが無い市区町村 ${missing.length}：${missing.join("・")}`);
