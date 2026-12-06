@@ -20,9 +20,10 @@
 //   ・1 層の失敗（未対応の列型など）はその層だけ空にして一度警告し、他の層と描画は止めない
 import { decodeTile as decodeFeatureTables } from "@maplibre/mlt";
 import type { FeatureTable, GeometryVector, GpuVector } from "@maplibre/mlt";
+import { splitMltMeshes, Z_UNIT_M } from "./mlt-mesh.ts";
 
 /** 1 地物の幾何＝フラットな頂点列（x,y,x,y…）と各パート／輪の終わり（coords の添字） */
-export interface MltGeom { coords: Int32Array; ends: number[] }
+export interface MltGeom { coords: Int32Array; ends: number[]; /** 3 次元のメッシュ（mlt-mesh.ts）＝coords は頂点の (x, y) */ mesh?: { z: Int32Array; tris: Uint32Array; unit: number } }
 export type MltGeomType = "Point" | "LineString" | "Polygon";
 export interface MltFeature { type: MltGeomType; props: Record<string, unknown>; geom: MltGeom; id: number | undefined }
 export interface MltLayer { extent: number; features: MltFeature[] }
@@ -70,7 +71,7 @@ function varint(b: Uint8Array, p: number): [value: number, next: number] {
 function convertTable(ft: FeatureTable): MltLayer {
 	const gv = ft.geometryVector, n = gv.numGeometries;
 	const idv = ft.idVector ?? null, pvs = ft.propertyVectors.filter(Boolean);
-	const geoms = walkGeometry(gv, n);
+	const geoms = meshGeometry(gv, n) ?? walkGeometry(gv, n);
 	const features = new Array<MltFeature>(n);
 	for (let i = 0; i < n; i++) {
 		const props: Record<string, unknown> = Object.create(null);
@@ -80,6 +81,13 @@ function convertTable(ft: FeatureTable): MltLayer {
 		features[i] = { type: geoms[i].type, props, geom: geoms[i].geom, id };
 	}
 	return { extent: ft.extent, features };
+}
+
+// 3 次元のメッシュの層（mlt-mesh.ts の約束＝頂点の列の後ろに z）＝地物ごとに { coords＝(x, y)・mesh＝{ z, tris, unit } }。約束に合わなければ null（普通の道へ）
+function meshGeometry(gv: GeometryVector | GpuVector, n: number): { type: MltGeomType; geom: MltGeom }[] | null {
+	if (!("triangleOffsets" in gv) || !gv.triangleOffsets || !gv.indexBuffer) return null;
+	const ms = splitMltMeshes(n, gv.vertexBuffer, gv.indexBuffer, gv.triangleOffsets, gv.topologyVector?.ringOffsets);
+	return ms && ms.map(m => ({ type: "Polygon" as MltGeomType, geom: { coords: m.xy, ends: [m.xy.length], mesh: { z: m.z, tris: m.tris, unit: Z_UNIT_M } } }));
 }
 
 // 位相を歩いてフラットな coords＋ends へ（共有スクラッチに展開し地物ごとに 1 回の slice で確定＝core/decode.js と同じ流儀）

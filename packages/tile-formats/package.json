@@ -23,7 +23,7 @@
 		"build": "tsc -p .",
 		"prepack": "node ../../scripts/pack-ts.mjs pre",
 		"postpack": "node ../../scripts/pack-ts.mjs post",
-		"test": "node tests/t-mlt.mjs && node tests/t-laz.mjs",
+		"test": "node tests/t-mlt.mjs && node tests/t-mlt-mesh.mjs && node tests/t-laz.mjs",
 		"mvt2mlt": "node scripts/mvt2mlt.mjs"
 	},
 	"dependencies": {

@@ -123,7 +123,7 @@ export function hpxToTileFrame<T extends DecodedTile>(tile: T): T {
 			const g = f.geom; if (!g) continue;
 			const c = g.coords;
 			for (let i = 1; i < c.length; i += 2) c[i] = E - c[i];
-			if (f.type !== "Polygon") continue;
+			if (f.type !== "Polygon" || g.mesh) continue;   // メッシュ（mesh）は頂点の並びを変えない＝三角形の添字がそのまま効く
 			let s = 0;
 			for (const e of g.ends) {   // 輪ごとに点の順を逆に（閉じた輪＝最初と最後が同じ点でも、そのまま逆でよい）
 				for (let a = s, b = e - 2; a < b; a += 2, b -= 2) { const x = c[a], y = c[a + 1]; c[a] = c[b]; c[a + 1] = c[b + 1]; c[b] = x; c[b + 1] = y; }
