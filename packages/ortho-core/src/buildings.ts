@@ -69,7 +69,7 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 	let ll = new Float64Array(256);   // 輪の頂点の経緯度（原点からの差）・使い回し
 
 	// 3 次元のメッシュの建物（MLT の mlt-mesh・PLATEAU LOD2・2026-12-06）：三角形をそのまま頂点の列へ（押し出さない）。
-	//   基準点＝全頂点の平均（1 棟で 1 つの足元の高さ）。陰影は三角形の向きから：水平な屋根 1.0・鉛直な壁 0.76 を基準に、北西からの光で ±MESH_SUN（勾配屋根と壁の面が見分けられる）
+	//   基準点＝全頂点の平均（1 棟で 1 つの足元の高さ）。陰影は三角形の向きから：水平な屋根 1.0・鉛直な壁 0.76 を基準に、面の向きで ±MESH_SUN（勾配屋根と壁の面が見分けられる・棟ごとに巻きを揃えてから＝下の vol）
 	// 速さ（2026-12-06・新宿区 168 万三角形で組み立て 131 ms → 測り直しは PR に）：層の三角形の数を先に数えて 1 回で確保（伸ばす写しなし）・頂点は m に直して使い回しの列へ・列へ直に書く
 	let mN = 0, mOnly = true; for (const L of srcs) for (const f of L.features) { if (f.geom?.mesh) mN += f.geom.mesh.tris.length; else mOnly = false; }
 	if (mN) reserve(mOnly ? mN : mN + 4096);
@@ -87,7 +87,17 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 		}
 		const bx = sx / nv, by = sy / nv, fbx = Math.fround(bx), fby = Math.fround(by);
 		const my = 111320, mx = my * Math.cos((oy + by) * Math.PI / 180);   // 度 → m（1 棟の中＝平面で足りる）
-		for (let i = 0; i < nv; i++) { mm[i * 3] = ll[i * 2] * mx; mm[i * 3 + 1] = ll[i * 2 + 1] * my; mm[i * 3 + 2] = mz[i] * zu; }
+		let sz = 0; for (let i = 0; i < nv; i++) sz += mz[i];
+		const cz = sz / nv * zu;
+		for (let i = 0; i < nv; i++) { mm[i * 3] = (ll[i * 2] - bx) * mx; mm[i * 3 + 1] = (ll[i * 2 + 1] - by) * my; mm[i * 3 + 2] = mz[i] * zu - cz; }   // 棟の重心からの m（法線も体積も原点に依らない）
+		// 巻きの向きを棟ごとに揃える（Kenji 2026-12-06「時折、少し暗いものが混じります」＝大阪・西九条）：PLATEAU は棟によって三角形の巻きが逆＝壁の明暗が光の向きと逆に出て、
+		//   同じ向きの壁が 0.64 と 0.88 に割れていた。符号付きの体積（Σ v0·(v1×v2)）で棟の巻きを測り、多い方（体積が負＝この座標で内向き）に揃える＝大半の棟の見え方は変えない
+		let vol = 0;
+		for (let t = 0; t + 2 < nt; t += 3) {
+			const a = tris[t] * 3, b = tris[t + 1] * 3, d = tris[t + 2] * 3;
+			vol += mm[a] * (mm[b + 1] * mm[d + 2] - mm[b + 2] * mm[d + 1]) + mm[a + 1] * (mm[b + 2] * mm[d] - mm[b] * mm[d + 2]) + mm[a + 2] * (mm[b] * mm[d + 1] - mm[b + 1] * mm[d]);
+		}
+		const sun = vol > 0 ? -MESH_SUN : MESH_SUN;
 		reserve(nt);
 		const P = pos, S = shade, A = anchor; let n = nV;
 		for (let t = 0; t + 2 < nt; t += 3) {
@@ -98,7 +108,7 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 			// 上下は向きを問わない（底は屋根と同じ明るさ）。水平の向きは巻き（外向き）のまま使う：
 			//   鉛直な壁は nz がほぼ 0＝符号は誤差で決まる。そこで法線を裏返すと、同じ壁の 2 枚の三角形で光の向きが逆になり、対角線で明暗に割れた（新宿の試し焼き 2026-12-06）
 			let sh = WALL;   // つぶれた三角形（面積 0）も飛ばさずに書く（何も描かれない）＝頂点の数が先に数えた数と合い、最後の切り詰めの写しが要らない
-			if (n2 > 0) { const up = Math.abs(nz) / Math.sqrt(n2), hh = nx * nx + ny * ny; sh += (ROOF - WALL) * up + (hh > 0 ? MESH_SUN * (hh / n2) * ((-nx + ny) * Math.SQRT1_2 / Math.sqrt(hh)) : 0); }   // (1 − up²)＝hh / n2・水平の単位ベクトル＝(nx, ny) / √hh
+			if (n2 > 0) { const up = Math.abs(nz) / Math.sqrt(n2), hh = nx * nx + ny * ny; sh += (ROOF - WALL) * up + (hh > 0 ? sun * (hh / n2) * ((-nx + ny) * Math.SQRT1_2 / Math.sqrt(hh)) : 0); }   // (1 − up²)＝hh / n2・水平の単位ベクトル＝(nx, ny) / √hh
 			let p = n * 3, q = n * 2;
 			P[p] = ll[i0 * 2]; P[p + 1] = ll[i0 * 2 + 1]; P[p + 2] = mz[i0] * zk; P[p + 3] = ll[i1 * 2]; P[p + 4] = ll[i1 * 2 + 1]; P[p + 5] = mz[i1] * zk; P[p + 6] = ll[i2 * 2]; P[p + 7] = ll[i2 * 2 + 1]; P[p + 8] = mz[i2] * zk;
 			S[n] = sh; S[n + 1] = sh; S[n + 2] = sh;
