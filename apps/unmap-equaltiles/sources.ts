@@ -51,6 +51,12 @@ export const DEFAULT_GSI = "https://api.ortho-earth.com/bucket/GIS/hpx/gsi-japan
 export const DEFAULT_GSI_BUILDINGS = "https://api.ortho-earth.com/bucket/GIS/hpx/gsi-japan-buildings/";
 /** 地理院の束を既定で読むか（2026-12-05 基図と建物を R2 に置いた・Kenji「切り替える」＝true・?gsitiles=0 で OSM だけ） */
 export const GSI_ON = true;
+/** PLATEAU の建物と橋梁の束（2026-12-06・Kenji「plateauが出ることを規定にしましょう」）＝3D都市モデルの屋根と壁の三角形（MLT・Norder 13・層 buildings3d／bridges3d・全国 440 市区町村＋橋梁）。
+ *  目録の replaces（buildings）で、この束がタイルを持つ所だけ足形の建物を置き換える。?plateau=<URL> で差し替え、?plateau=0 で読まない */
+export const DEFAULT_PLATEAU = "https://api.ortho-earth.com/bucket/GIS/hpx/plateau-japan/";
+/** PLATEAU の束を既定で読むか（2026-12-06 R2 に置いた＝true） */
+export const PLATEAU_ON = true;
+export const PLATEAU_ATTRIBUTION = '<a href="https://www.mlit.go.jp/plateau/" target="_blank">3D都市モデル（Project PLATEAU）国土交通省</a>';
 export const GSI_ATTRIBUTION = '<a href="https://github.com/gsi-cyberjapan/optimal_bvmap" target="_blank">国土地理院最適化ベクトルタイル</a>を加工して作成';
 /** 土地利用（landuse）を持つ最も細かい段（焼きの --landuse-max）。それより細かいタイルの下には、この段の祖先の緑を敷く */
 export const LANDUSE_MAX_ORDER = 10;
@@ -66,8 +72,8 @@ export const equalTilesTerrain = (url: string, attribution: string | null = null
 	source: { type: "equaltiles-dem" as const, url, attribution: escHtml(attribution || DEM_ATTRIBUTION) },
 });
 
-export interface Sources { tiles: string; plus: string | null; /** 地理院の束（null＝読まない＝日本も OSM） */ gsi: string | null; /** 日本の建物の束（地理院の束を読む時だけ） */ gsiBld: string | null; /** PLATEAU LOD2 の建物の束（MLT・屋根と壁の三角形・試し＝?plateau=<URL> の時だけ・null＝読まない） */ plateau: string | null; /** 建物の束（null＝読まない＝基図の束に建物がある時だけ建物が出る） */ bld: string | null; /** EqualTiles の標高の置き場（null＝GEL を使う） */ dem: string | null; gel: string }
-/** 頁の URL（?tiles=・?plus=・?gsitiles=・?bldtiles=・?demtiles=・?gel=）から読む源を決める。置き場は必ず / で終える */
+export interface Sources { tiles: string; plus: string | null; /** 地理院の束（null＝読まない＝日本も OSM） */ gsi: string | null; /** 日本の建物の束（地理院の束を読む時だけ） */ gsiBld: string | null; /** PLATEAU の建物と橋梁の束（MLT・屋根と壁の三角形・null＝読まない＝?plateau=0） */ plateau: string | null; /** 建物の束（null＝読まない＝基図の束に建物がある時だけ建物が出る） */ bld: string | null; /** EqualTiles の標高の置き場（null＝GEL を使う） */ dem: string | null; gel: string }
+/** 頁の URL（?tiles=・?plus=・?gsitiles=・?gsibld=・?plateau=・?bldtiles=・?demtiles=・?gel=）から読む源を決める。置き場は必ず / で終える */
 export function sourcesFrom(href: string): Sources {
 	const q = new URL(href).searchParams, slash = (u: string) => u.replace(/\/?$/, "/");
 	const plus = q.get("plus") === "0" ? null : slash(safeUrl(q.get("plus"), href) ?? DEFAULT_PLUS);
@@ -76,7 +82,7 @@ export function sourcesFrom(href: string): Sources {
 	const gq = q.get("gsitiles"), gsi = gq === "0" || (!gq && !GSI_ON) ? null : slash((gq === "1" ? null : safeUrl(gq, href)) ?? DEFAULT_GSI);
 	const gbq = q.get("gsibld"), gsiBld = !gsi || gbq === "0" ? null : slash(safeUrl(gbq, href) ?? DEFAULT_GSI_BUILDINGS);
 	const gelQ = q.get("gel"), useGel = gelQ != null && gelQ !== "" && gelQ !== "0";
-	const pq = safeUrl(q.get("plateau"), href), plateau = pq ? slash(pq) : null;   // 試し（2026-12-06）：既定の置き場は無い
+	const pq = q.get("plateau"), plateau = pq === "0" || (!pq && !PLATEAU_ON) ? null : slash((pq === "1" ? null : safeUrl(pq, href)) ?? DEFAULT_PLATEAU);
 	return { tiles: slash(safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES), plus, gsi, gsiBld, plateau, bld, dem: useGel ? null : slash(safeUrl(q.get("demtiles"), href) ?? DEFAULT_DEM), gel: (gelQ === "1" ? null : safeUrl(gelQ, href)) ?? DEFAULT_GEL };
 }
 
