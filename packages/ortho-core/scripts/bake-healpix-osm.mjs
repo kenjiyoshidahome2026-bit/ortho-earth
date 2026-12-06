@@ -58,8 +58,8 @@ const GSI_HEIGHTS = opt("gsi-heights");
 // --gsi-plateau=<置き場>：PLATEAU の屋根の点（apps/japan-map/scripts/plateau-heights.mjs の出力）。あれば OSM より先に使う
 const GSI_PLATEAU = opt("gsi-plateau") ? path.resolve(opt("gsi-plateau")) : null;
 const ONLY = opt("only") ? new Set(opt("only").split(",")) : process.argv.some(a => a === "--gsi" || a.startsWith("--gsi=")) ? new Set(["water", "roads", "places", "boundaries"]) : null;   // 地理院：既定は建物を抜いた基図（建物は --only=buildings で別の束・関東の試し焼きで基図の N13 の 9 割が建物だった・2026-12-05）
-// --whole=buildings：この層の多角形はタイルの境目で切らず、代表点（外周の頂点の平均）のタイル 1 枚に丸ごと持たせる（最も細かい段だけ・2026-12-05 Kenji「境目で切れた建物を 1 棟に」）。
-//   座標はタイルの外へはみ出す。面の境目をまたぐ物だけは今までどおり切る（hpxWholeTile が null）
+// --whole=buildings：この層の多角形はタイルの境目で切らず、重心（面積で重み付け）のタイル 1 枚に丸ごと持たせる（最も細かい段だけ・2026-12-05 Kenji「境目で切れた建物を 1 棟に」・重心は 2026-12-06「重心のある方に残す」）。
+//   座標はタイルの外へも面の外へもはみ出す（面の境をまたぐ建物も切らない）。hpxWholeTile が null（潰れた形など）の時だけ今までどおり切る
 const WHOLE = opt("whole") ? new Set(opt("whole").split(",")) : null;   // --only=landuse,places：この層だけ焼く（他の層の分類は捨てる・陸 --land も層 earth が入っていなければ読まない）
 const LANDUSE_MAX = Math.min(MAX, +opt("landuse-max", 10));
 // 陸（--land=<陸の多角形の .shp＝osmdata.openstreetmap.de の land-polygons-split-4326>）：層 earth・kind＝earth。Norder --land-max（既定 9）まで＝それより細かい段は持たない

@@ -70,7 +70,7 @@ export const healpixGrid: TileGrid<HpxTile> = {
 	toLonLat({ order, npix }, extent, ox = 0, oy = 0) {
 		const c = cellOf(order, npix), face = c.face, ix = c.ix, iy = c.iy, n = 2 ** order, tmp = [0, 0];
 		return (px, py, out, oi) => {   // hpxTilePointLonLat と同じ計算（cellOf をタイルごとに 1 回にしただけ）
-			xyfToLonLat(face, Math.min(1, (ix + px / extent) / n), Math.min(1, (iy + py / extent) / n), tmp);
+			xyfToLonLat(face, (ix + px / extent) / n, (iy + py / extent) / n, tmp);   // 面の外へはみ出す座標（面の境をまたぐ建物）もそのまま＝xyfToLoc が続きの式で受ける
 			out[oi] = ox === 0 && oy === 0 ? tmp[0] : wrap180(tmp[0] - ox); out[oi + 1] = tmp[1] - oy;
 		};
 	},

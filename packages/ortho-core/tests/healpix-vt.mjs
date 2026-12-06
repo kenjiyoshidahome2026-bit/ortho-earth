@@ -136,7 +136,7 @@ for (const [name, lat, pole] of [["北極の蓋", 80, 90], ["南極の蓋", -70,
 	for (let i = 0; i < 400 && !g; i++) { const b = box(139.76 + i * 0.0002, 35.68, 0.0006), t = hpxTileGeoms(b, O, E); if (t.length > 1) { g = b; cut = t; } }
 	const w = hpxWholeTile(g, O, E);
 	ok(g && w && cut.length > 1, `境目をまたぐ建物：切ると ${cut?.length} 枚・丸ごとなら 1 枚`);
-	ok(cut.some(t => t.npix === w.npix), "丸ごとのタイルは切った時のどれか（代表点のタイル）");
+	ok(cut.some(t => t.npix === w.npix), "丸ごとのタイルは切った時のどれか（重心のタイル）");
 	const aw = Math.abs(ringArea(w.parts[0])), ac = cut.reduce((s, t) => s + t.parts.reduce((u, p) => u + Math.abs(ringArea(p)), 0), 0);
 	ok(Math.abs(aw - ac) / ac < 0.002, `面積は切った物の和と同じ（${aw.toFixed(0)} / ${ac.toFixed(0)}）`);
 	ok(w.parts[0].some(p => p[0] < 0 || p[0] > E || p[1] < 0 || p[1] > E), "座標はタイルの外へはみ出す");
@@ -150,9 +150,32 @@ for (const [name, lat, pole] of [["北極の蓋", 80, 90], ["南極の蓋", -70,
 	// 180° 線をまたぐ建物
 	const dl = hpxWholeTile({ type: "polygon", coords: [[[179.9998, -16.5], [-179.9998, -16.5], [-179.9998, -16.4996], [179.9998, -16.4996], [179.9998, -16.5]]] }, O, E);
 	ok(dl && Math.abs(ringArea(dl.parts[0])) > 0, "180° 線をまたいでも 1 枚に");
-	// 面の境目をまたぐ（赤道の面と北の冠の面の間＝緯度 41.81°）＝null（切る方へ）
-	let fb = null; for (let lat = 20; lat < 42 && !fb; lat += 0.0005) { const b = box(10.0, lat, 0.0006); if (new Set(hpxSplitFaces(b).map(x => x.face)).size > 1) fb = b; }
-	ok(fb && hpxWholeTile(fb, O, E) === null, "面の境目をまたぐ建物は null（今までどおり切る）");
+	// 面の境目をまたぐ建物も切らない（2026-12-06）：重心の面のタイルへ丸ごと・座標は面の外へはみ出す・地球へ戻すと元の経緯度
+	const near = (bk, src, tol = 8e-6) =>   // 段 12・4096 刻みの 1 刻み ≒ 0.39 m
+	 src.every(q => bk.some(b => Math.abs(((b[0] - q[0] + 540) % 360) - 180) < tol && Math.abs(b[1] - q[1]) < tol));
+	const faceOf = t => Math.floor(t.npix / 4 ** O);
+	const cases = [];
+	for (let lat = 20; lat < 42 && cases.length < 1; lat += 0.0005) { const b = box(10.0, lat, 0.0006); if (new Set(hpxSplitFaces(b).map(x => x.face)).size > 1) cases.push(["赤道の面と北の冠の面（斜めの縁）", b]); }
+	for (let lat = -20; lat > -42 && cases.length < 2; lat -= 0.0005) { const b = box(100.0, lat, 0.0006); if (new Set(hpxSplitFaces(b).map(x => x.face)).size > 1) cases.push(["赤道の面と南の冠の面", b]); }
+	cases.push(["北の冠の面どうし（東経 90°・中国の N0 と N1）", box(89.9997, 45.0, 0.0006)], ["南の冠の面どうし（西経 90°）", box(-90.0003, -60.0, 0.0006)], ["面 4 つが集まる角（東経 90°・北緯 41.81°）", box(89.9997, 41.8100, 0.0006)],
+		["赤道の面どうし（東経 45°・赤道）", box(44.9997, -0.0003, 0.0006)], ["本初子午線の冠の面どうし", box(-0.0003, 50.0, 0.0006)]);
+	for (const [name, b] of cases) {
+		const nf = new Set(hpxSplitFaces(b).map(x => x.face)).size, t = hpxWholeTile(b, O, E);
+		const bk = t && t.parts[0].map(p => hpxTilePointLonLat(O, t.npix, p[0], p[1], E));
+		ok(nf > 1 && t && t.parts.length === 1 && near(bk, b.coords[0].slice(0, 4)) && ringArea(t.parts[0]) > 0, `面の境をまたぐ建物を丸ごと 1 枚に：${name}（${nf} 面・面 ${t ? faceOf(t) : "-"}）`);
+	}
+	// 重心で入れ先を決める：片側に頂点が多い形でも、面積の多い側のタイル・面へ
+	{
+		// 東経 90° をまたぐ横長の箱（西 20 m・東 60 m）の西の辺に頂点を 40 個足す＝頂点の平均は西（N0）・重心は東（N1）
+		const w0 = 89.99975, e0 = 90.00075, s0 = 45, n0 = 45.0003, ring = [[w0, s0], [e0, s0], [e0, n0], [w0, n0]];
+		for (let i = 1; i <= 40; i++) ring.push([w0, n0 - (n0 - s0) * i / 41]);
+		const mean = ring.reduce((a, p) => a + p[0], 0) / ring.length, t = hpxWholeTile({ type: "polygon", coords: [[...ring, ring[0]]] }, O, E);
+		ok(mean < 90 && t && faceOf(t) === 1, `重心のある面へ（頂点の平均は東経 ${mean.toFixed(5)}°＝N0・重心は N1 → 面 ${t ? faceOf(t) : "-"}）`);
+		// 穴は重心から引く：東半分に大きな穴がある箱は西へ
+		const outer = [[89.9995, s0], [90.0006, s0], [90.0006, n0], [89.9995, n0], [89.9995, s0]], hole2 = [[90.00005, s0 + 0.00002], [90.00005, n0 - 0.00002], [90.00055, n0 - 0.00002], [90.00055, s0 + 0.00002], [90.00005, s0 + 0.00002]];
+		const t1 = hpxWholeTile({ type: "polygon", coords: [outer] }, O, E), t2 = hpxWholeTile({ type: "polygon", coords: [outer, hole2] }, O, E);
+		ok(t1 && t2 && faceOf(t1) === 1 && faceOf(t2) === 0 && t2.parts.length === 2, "穴のぶんは重心から引く（穴なし＝N1・東に穴＝N0）");
+	}
 	ok(hpxWholeTile({ type: "line", coords: [[[0, 0], [1, 1]]] }, O, E) === null && hpxWholeTile(box(139.76, 35.68, 1e-9), O, E) === null, "線・刻みより小さい建物は null");
 }
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);

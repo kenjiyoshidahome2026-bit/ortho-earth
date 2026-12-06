@@ -85,7 +85,7 @@ export function hpxFaceWindow(face: number): [number, number, number, number] {
 	const k = face & 3;
 	return face < 4 ? [k * 90, 0, k * 90 + 90, 90] : face < 8 ? [k * 90 - 45, -LAT0, k * 90 + 45, LAT0] : [k * 90, -90, k * 90 + 90, 0];
 }
-// 窓の中の点 → その面の座標（面の外は [0,1] をはみ出す）。healpix.ts の locToXYF を「面を決め打ち」にした版
+// 窓の中の点 → その面の座標（面の外は [0,1] をはみ出す）。healpix.ts の locToXYF を「面を決め打ち」にした版。窓の少し外（経度が窓の外・冠の面の赤道の向こう）でも同じ式の続き＝healpix.ts の xyfToLoc が逆
 function toFace(face: number, lon: number, lat: number): Pt {
 	const k = face & 3, z = Math.sin(lat * D2R), tt = lon / 90;
 	if (face >= 4 && face < 8 || Math.abs(z) <= 2 / 3) {
@@ -234,25 +234,36 @@ export function hpxMergeLines(parts: Pt[][], extent = 4096, minLen = 0): Pt[][] 
 export function hpxTileGeoms(g: LLGeom, order: number, extent = 4096): TileGeom[] {
 	return hpxSplitFaces(g, 1 / (2 ** order * extent * 4)).flatMap(f => hpxSliceFace(f, order, extent));
 }
-/** 多角形を切らずに丸ごと 1 枚のタイルへ（2026-12-05・Kenji「境目で切れた建物を 1 棟に」）。タイル＝代表点（外周の頂点の平均）を含む order のタイル。
- *  座標はそのタイルの刻みのまま、タイルの外へはみ出してよい（MVT は負の座標も持てる・読む側は面の座標として地球へ置く）。
- *  面の外へはみ出す（面の境目をまたぐ）・点や線・潰れた形は null＝呼ぶ側が今までどおり切る（hpxTileGeoms）。建物のような小さな多角形のための物 */
+/** 多角形を切らずに丸ごと 1 枚のタイルへ（2026-12-05・Kenji「境目で切れた建物を 1 棟に」）。タイル＝重心（面積で重み付け・穴は引く）を含む order のタイル
+ *  （2026-12-06・Kenji「重心のある方に残す」＝それまでは外周の頂点の平均。タイルの境も面の境も同じ決まり）。
+ *  座標はそのタイルの刻みのまま、タイルの外へも、面の外へもはみ出してよい（MVT は負の座標も持てる・読む側は面の座標の続きとして地球へ置く＝healpix.ts の xyfToLoc が toFace の逆）。
+ *  点や線・潰れた形・面の外へ大きく（面の一辺の 1/64 を超えて）はみ出す形は null＝呼ぶ側が今までどおり切る（hpxTileGeoms）。建物のような小さな多角形のための物 */
 export function hpxWholeTile(g: LLGeom, order: number, extent = 4096): TileGeom | null {
 	if (g.type !== "polygon") return null;
 	const paths = g.coords.map(c => unwrap(c, true)).filter(c => c.length >= 3);
 	if (!paths.length) return null;
-	let sx = 0, sy = 0; for (const p of paths[0]) { sx += p[0]; sy += p[1]; }
-	const rlon = sx / paths[0].length, rlat = sy / paths[0].length, f = { face: 0, x: 0, y: 0 };
+	const o = paths[0][0];
+	for (let i = 1; i < paths.length; i++) { const d = Math.round((paths[i][0][0] - o[0]) / 360) * 360; if (d) paths[i] = paths[i].map(p => [p[0] - d, p[1]] as Pt); }   // 輪ごとの巻き戻しを 1 つ目の輪にそろえる
+	// 重心：全部の輪の符号つき面積で（外周＝正・穴＝負）。原点を 1 点目に寄せて桁落ちを避ける。潰れた形・向きが揃っていない形（重心が外接矩形の外）は外周の頂点の平均
+	let A = 0, cx = 0, cy = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+	for (const p of paths) for (let i = 0; i < p.length; i++) {
+		const ux = p[i][0] - o[0], uy = p[i][1] - o[1], v = p[(i + 1) % p.length], vx = v[0] - o[0], vy = v[1] - o[1], c = ux * vy - vx * uy;
+		A += c; cx += (ux + vx) * c; cy += (uy + vy) * c;
+		if (p[i][0] < x0) x0 = p[i][0]; if (p[i][0] > x1) x1 = p[i][0]; if (p[i][1] < y0) y0 = p[i][1]; if (p[i][1] > y1) y1 = p[i][1];
+	}
+	let rlon = o[0] + cx / (3 * A), rlat = o[1] + cy / (3 * A);
+	if (!(Math.abs(A) > 1e-18 && rlon >= x0 && rlon <= x1 && rlat >= y0 && rlat <= y1)) { let sx = 0, sy = 0; for (const p of paths[0]) { sx += p[0]; sy += p[1]; } rlon = sx / paths[0].length; rlat = sy / paths[0].length; }
+	const f = { face: 0, x: 0, y: 0 };
 	lonLatToXYF(((rlon + 540) % 360) - 180, rlat, f);
-	const [w, , e] = hpxFaceWindow(f.face), sh = Math.ceil((w - rlon) / 360) * 360;   // 代表点が面の窓に入る 360° ずらし
+	const [w, , e] = hpxFaceWindow(f.face), sh = Math.ceil((w - rlon) / 360) * 360;   // 重心が面の窓に入る 360° ずらし
 	if (rlon + sh > e + 1e-9) return null;
-	const N = 2 ** order, ix = Math.min(N - 1, Math.max(0, Math.floor(f.x * N))), iy = Math.min(N - 1, Math.max(0, Math.floor(f.y * N))), EPS = 1e-9;
+	const N = 2 ** order, ix = Math.min(N - 1, Math.max(0, Math.floor(f.x * N))), iy = Math.min(N - 1, Math.max(0, Math.floor(f.y * N))), OVER = 1 / 64;
 	const parts: Pt[][] = [];
 	for (let i = 0; i < paths.length; i++) {
 		const fp = mapPath(f.face, sh ? paths[i].map(p => [p[0] + sh, p[1]] as Pt) : paths[i], true, 1 / (N * extent * 4));
 		const out: Pt[] = [];
 		for (const q of fp) {
-			if (!(q[0] >= -EPS && q[0] <= 1 + EPS && q[1] >= -EPS && q[1] <= 1 + EPS)) return null;   // 面の外＝切る方へ
+			if (!(q[0] >= -OVER && q[0] <= 1 + OVER && q[1] >= -OVER && q[1] <= 1 + OVER)) return null;   // 面の外へ大きくはみ出す＝切る方へ
 			const x = Math.round((q[0] * N - ix) * extent), y = Math.round((q[1] * N - iy) * extent), l = out[out.length - 1];
 			if (l && l[0] === x && l[1] === y) continue;
 			out.push([x, y]);
@@ -267,7 +278,7 @@ export function hpxWholeTile(g: LLGeom, order: number, extent = 4096): TileGeom 
 /** タイルの中の座標 → [経度, 緯度]（読む側の組み立ての入口と同じ計算） */
 export function hpxTilePointLonLat(order: number, npix: number, x: number, y: number, extent = 4096, out: { [i: number]: number } = [0, 0]): { [i: number]: number } {
 	const c = cellOf(order, npix), n = 2 ** order;
-	return xyfToLonLat(c.face, Math.min(1, (c.ix + x / extent) / n), Math.min(1, (c.iy + y / extent) / n), out);
+	return xyfToLonLat(c.face, (c.ix + x / extent) / n, (c.iy + y / extent) / n, out);
 }
 
 // ── MVT に詰める（Mapbox Vector Tile 2.1 の器をそのまま・座標の意味だけが面の (x, y)・y は上向き）──
