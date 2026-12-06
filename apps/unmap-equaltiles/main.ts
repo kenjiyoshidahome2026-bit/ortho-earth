@@ -10,6 +10,7 @@
 // 地名の検索（search.ts・places.ts＝保存の時に範囲の地名の索引を作る）・アプリのオフライン化（app-pack.ts・共有の Service Worker・manifest）・版の確かめ（versions.ts＝束の made が変われば「Update all」）＝unmap の M4〜M5。
 // ?tiles=<置き場の URL>・?demtiles=<標高の置き場の URL>・?gel=1｜<pmtiles の URL>＝データの置き場の差し替え（sources.ts）。?status=1＝保存の札を開いて始める（既定は閉じて左上の 📍）。?dpr=<数>＝描く解像度。?bld=<z>＝建物を出し始める z（既定 15）。?shade=0..1＝陰影。?hypso=0..1＝段彩（0 で出さない）。
 import { dismissBoot } from "@ortho-earth/globe/boot/screen.js";
+import { lowMem } from "@ortho-earth/globe/boot/tier.js";
 import { listLocal, localUrl, hasWorld, mountLocalPanel } from "./local-data.ts";
 import type { LocalState } from "./local-data.ts";
 import { savedCells, cellsCenter, AREA_ORDER } from "./area-cells.ts";
@@ -18,7 +19,7 @@ import { NAME_LANGS, NAME_LANG_LABEL, isNameLang } from "./style.ts";
 import type { NameLang } from "./style.ts";
 import { BUILDINGS_ALPHA, BUILDINGS_EDGE, BUILDINGS_HEIGHT_ZOOM, BUILDINGS_MINZOOM, BUILDINGS_RANGE, COLORS, MINOR_ORDER, MINOR_VIEW_ZOOM, SEA, SEA_HYPSO_COLOR, WORLD_REAL_ZOOM, WORLD_SHADE, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
-const SRC = sourcesFrom(location.href);
+const SRC = sourcesFrom(location.href, { low: /[?&]lowmem=1/.test(location.search) || (!/[?&]lowmem=0/.test(location.search) && lowMem(navigator)) });   // ローエンド機は PLATEAU なし（globe の LOW_MEM と同じ判定）
 const Q = new URLSearchParams(location.search);
 const ONLINE = Q.get("online") !== "0";
 // 地名の言語（現地語か英語＝束は name と name:en だけ）。?names= → 覚えた物 → 現地語。替えたら覚えて読み直す（EqualTiles の層は起動時に組む）
