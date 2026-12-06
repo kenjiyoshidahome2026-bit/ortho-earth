@@ -1,5 +1,5 @@
 // 置き場の決め方（?tiles=・?gel=）と目録の確かめ
-import { sourcesFrom, probeTiles, equalTilesTerrain, DEFAULT_TILES, DEFAULT_PLUS, DEFAULT_BUILDINGS, BUILDINGS_ON, DEFAULT_GSI, DEFAULT_GSI_BUILDINGS, GSI_ON, DEFAULT_PLATEAU, PLATEAU_ON, DEFAULT_DEM, DEM_ATTRIBUTION } from "../sources.ts";
+import { sourcesFrom, probeTiles, equalTilesTerrain, DEFAULT_TILES, DEFAULT_PLUS, DEFAULT_BUILDINGS, BUILDINGS_ON, DEFAULT_GSI, DEFAULT_GSI_BUILDINGS, DEFAULT_GSI_BUILDINGS_FULL, GSI_ON, DEFAULT_PLATEAU, PLATEAU_ON, DEFAULT_DEM, DEM_ATTRIBUTION } from "../sources.ts";
 let fail = 0;
 const ok = (name, cond, note = "") => { if (!cond) fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${note ? "  " + note : ""}`); };
 const P = "https://www.ortho-earth.com/unmap-equaltiles/";
@@ -11,6 +11,7 @@ ok("建物の束：既定（BUILDINGS_ON）・?bldtiles=1 で既定の置き場�
 ok("地理院の束：既定（GSI_ON）・?gsitiles=1 で既定の置き場・?gsitiles=0 で読まない・?gsitiles= で差し替え", sourcesFrom(P).gsi === (GSI_ON ? DEFAULT_GSI : null) && sourcesFrom(P + "?gsitiles=1").gsi === DEFAULT_GSI && DEFAULT_GSI.endsWith("/gsi-japan/") && sourcesFrom(P + "?gsitiles=0").gsi === null && sourcesFrom(P + "?gsitiles=https://example.org/g").gsi === "https://example.org/g/");
 ok("日本の建物の束：地理院の束を読む時だけ・?gsibld=0 で読まない・?gsibld= で差し替え", sourcesFrom(P + "?gsitiles=1").gsiBld === DEFAULT_GSI_BUILDINGS && sourcesFrom(P + "?gsitiles=0").gsiBld === null && sourcesFrom(P + "?gsitiles=1&gsibld=0").gsiBld === null && sourcesFrom(P + "?gsitiles=1&gsibld=https://example.org/j").gsiBld === "https://example.org/j/");
 ok("PLATEAU の束：既定で読む・?plateau=0 で読まない・?plateau=<URL> で差し替え", PLATEAU_ON && sourcesFrom(P).plateau === DEFAULT_PLATEAU && sourcesFrom(P + "?plateau=1").plateau === DEFAULT_PLATEAU && sourcesFrom(P + "?plateau=0").plateau === null && sourcesFrom(P + "?plateau=https://example.org/p").plateau === "https://example.org/p/");
+ok("ローエンド機：PLATEAU なし・地理院の建物は足形を外す前の束・?plateau= を付ければ読む", sourcesFrom(P, { low: true }).plateau === null && sourcesFrom(P, { low: true }).gsiBld === DEFAULT_GSI_BUILDINGS_FULL && sourcesFrom(P).gsiBld === DEFAULT_GSI_BUILDINGS && sourcesFrom(P + "?plateau=1", { low: true }).plateau === DEFAULT_PLATEAU && sourcesFrom(P + "?plateau=0").gsiBld === DEFAULT_GSI_BUILDINGS_FULL);
 ok("localhost の http は可", sourcesFrom("http://localhost:5231/unmap-equaltiles/?tiles=http://localhost:8080/t/").tiles === "http://localhost:8080/t/");
 const idx = { minOrder: 4, maxOrder: 12, extent: 4096, layers: ["earth", "water", "roads", "buildings"], made: "2026-11-29", faces: [{ face: 0, file: "face0.pmtiles", tiles: 1, bytes: 1e9 }, { face: 1, file: "face1.pmtiles", tiles: 1, bytes: 2e9 }] };
 const r1 = await probeTiles("https://x/", async u => new Response(JSON.stringify(idx)));

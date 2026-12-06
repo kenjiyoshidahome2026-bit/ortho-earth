@@ -48,6 +48,8 @@ export const BUILDINGS_ON = true;
  *  目録の replaces（roads・water・places・boundaries）で、この束がタイルを持つ所（日本）だけ OSM の同じ層を置き換える。?gsitiles=<URL> で差し替え、?gsitiles=1 で既定の置き場を試す、?gsitiles=0 で読まない */
 export const DEFAULT_GSI = "https://api.ortho-earth.com/bucket/GIS/hpx/gsi-japan/";
 /** 日本の建物の束（地理院の建物 BldA・Norder 13・余白で切れた建物はつないで 1 棟・目録の replaces＝buildings）。地理院の束と一緒に読む。?gsibld=<URL> で差し替え、?gsibld=0 で読まない */
+/** 足形を外す前の地理院の建物の束（PLATEAU を読まない時＝ローエンド機・?plateau=0） */
+export const DEFAULT_GSI_BUILDINGS_FULL = "https://api.ortho-earth.com/bucket/GIS/hpx/gsi-japan-buildings/";
 export const DEFAULT_GSI_BUILDINGS = "https://api.ortho-earth.com/bucket/GIS/hpx/gsi-japan-buildings-v2/";   // v2（2026-12-06）＝PLATEAU のメッシュと重なる足形を外した版（drop-covered-buildings）＝PLATEAU の束と一緒に読む
 /** 地理院の束を既定で読むか（2026-12-05 基図と建物を R2 に置いた・Kenji「切り替える」＝true・?gsitiles=0 で OSM だけ） */
 export const GSI_ON = true;
@@ -73,15 +75,17 @@ export const equalTilesTerrain = (url: string, attribution: string | null = null
 
 export interface Sources { tiles: string; plus: string | null; /** 地理院の束（null＝読まない＝日本も OSM） */ gsi: string | null; /** 日本の建物の束（地理院の束を読む時だけ） */ gsiBld: string | null; /** PLATEAU LOD2 の建物と橋梁の束（MLT・屋根と壁の三角形・既定で読む・?plateau=0＝読まない＝null） */ plateau: string | null; /** 建物の束（null＝読まない＝基図の束に建物がある時だけ建物が出る） */ bld: string | null; /** EqualTiles の標高の置き場（null＝GEL を使う） */ dem: string | null; gel: string }
 /** 頁の URL（?tiles=・?plus=・?gsitiles=・?bldtiles=・?demtiles=・?gel=）から読む源を決める。置き場は必ず / で終える */
-export function sourcesFrom(href: string): Sources {
+/** low＝ローエンド機（boot/tier の lowMem・?lowmem=1）：PLATEAU を既定で読まない（Kenji 2026-12-07「とりあえず、ローエンド機は plateau なしで」）。?plateau= を付ければ読む */
+export function sourcesFrom(href: string, { low = false }: { low?: boolean } = {}): Sources {
 	const q = new URL(href).searchParams, slash = (u: string) => u.replace(/\/?$/, "/");
 	const plus = q.get("plus") === "0" ? null : slash(safeUrl(q.get("plus"), href) ?? DEFAULT_PLUS);
 	// BUILDINGS_ON が false なら既定で読まない（?bldtiles=1 で既定の置き場を試す）
 	const bq = q.get("bldtiles"), bld = bq === "0" || (!bq && !BUILDINGS_ON) ? null : slash((bq === "1" ? null : safeUrl(bq, href)) ?? DEFAULT_BUILDINGS);
 	const gq = q.get("gsitiles"), gsi = gq === "0" || (!gq && !GSI_ON) ? null : slash((gq === "1" ? null : safeUrl(gq, href)) ?? DEFAULT_GSI);
-	const gbq = q.get("gsibld"), gsiBld = !gsi || gbq === "0" ? null : slash(safeUrl(gbq, href) ?? DEFAULT_GSI_BUILDINGS);
+	const pq = q.get("plateau"), plateau = pq === "0" || (!pq && (!PLATEAU_ON || low)) ? null : slash((pq === "1" ? null : safeUrl(pq, href)) ?? DEFAULT_PLATEAU);   // 既定で読む（2026-12-06）・ローエンド機は読まない
+	// 地理院の建物：PLATEAU と一緒なら重なる足形を外した v2、PLATEAU を読まないなら外す前の束（v2 だけだと PLATEAU の所の建物が抜ける）
+	const gbq = q.get("gsibld"), gsiBld = !gsi || gbq === "0" ? null : slash(safeUrl(gbq, href) ?? (plateau ? DEFAULT_GSI_BUILDINGS : DEFAULT_GSI_BUILDINGS_FULL));
 	const gelQ = q.get("gel"), useGel = gelQ != null && gelQ !== "" && gelQ !== "0";
-	const pq = q.get("plateau"), plateau = pq === "0" || (!pq && !PLATEAU_ON) ? null : slash((pq === "1" ? null : safeUrl(pq, href)) ?? DEFAULT_PLATEAU);   // 既定で読む（2026-12-06）
 	return { tiles: slash(safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES), plus, gsi, gsiBld, plateau, bld, dem: useGel ? null : slash(safeUrl(q.get("demtiles"), href) ?? DEFAULT_DEM), gel: (gelQ === "1" ? null : safeUrl(gelQ, href)) ?? DEFAULT_GEL };
 }
 
