@@ -29,7 +29,11 @@ export interface BuildingsSchema { layer: string; levelKey?: string | null; code
 	/** 1 棟ごとの高さ（m）の属性の名前（OSM の EqualTiles＝"height"）。在って正の数ならそれ・無ければ heightByCode → defaultHeight */
 	heightKey?: string | null;
 	/** 浮いている部分の下端（m）の属性の名前（OSM の min_height）。在れば壁はそこから上だけ・底にも面を張る */
-	minHeightKey?: string | null }
+	minHeightKey?: string | null;
+	/** 3 次元のメッシュの建物（PLATEAU LOD2・MLT の mlt-mesh）の層の名前。省けば layer＋"3d"。足形の層と一緒に在れば両方を描く（焼く側が重なる足形を外しておく） */
+	meshLayer?: string | null }
+/** メッシュの建物の層の名前（申告が無ければ 足形の層＋"3d"） */
+export const buildingsMeshLayer = (B: BuildingsSchema): string => B.meshLayer || B.layer + "3d";
 export interface BuildingsSchemaHolder { buildings?: BuildingsSchema | null; [k: string]: unknown }
 export interface BuildingsTile extends TileXYZ { layers: TileData; /** メルカトルでないタイル（HEALPix）。省けばメルカトル */ proj?: TileProj | null }
 
@@ -41,8 +45,9 @@ export interface BuildingsTile extends TileXYZ { layers: TileData; /** メルカ
 export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, origin: readonly number[], schema: BuildingsSchemaHolder | null = null, minZ = 14): BuildingsGeom | null {   // minZ＝立ち上げ始めるタイルの z（既定 14・非力な端末は上げる＝斜めの遠景の建物を平らに）
 	const B = schema && schema.buildings;
 	if (!B) return null;                     // 語彙の申告が無いソース＝建物は立てない
-	const src = (layers as DecodedTile)[B.layer];
-	if (!src || z < minZ) return null;       // 建物は近景(高z)タイルのみ
+	// 足形の層と、メッシュの層（在れば）。メッシュの地物は足形の層に入っていてもよい（mesh の印で見分ける）
+	const srcs = [(layers as DecodedTile)[B.layer], (layers as DecodedTile)[buildingsMeshLayer(B)]].filter(L => !!L);
+	if (!srcs.length || z < minZ) return null;       // 建物は近景(高z)タイルのみ
 	const [ox, oy] = origin;
 	// 型付き配列へ直に書く（2026-12-03）：旧は number[] へ 1 値ずつ push・頂点ごとに [lon, lat] の小さな配列を作っていた＝実タイルの組み立て（東京 N12）の 46% がこの関数の本体だった。
 	//   出す値は旧と同じ（倍精度で計算 → Float32 へ丸める順も同じ）。容量は倍々に伸ばし、最後に使った長さで切る
@@ -56,14 +61,14 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 	};
 	let ax = 0, ay = 0;
 	const vtx = (x: number, y: number, z: number, sh: number): void => { const i = nV++; pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z; shade[i] = sh; anchor[i * 2] = ax; anchor[i * 2 + 1] = ay; };
-	const pjF = proj ? proj.toLonLat(src.extent, 0, 0) : null, tmp = [0, 0];
+	let src = srcs[0], pjF = proj ? proj.toLonLat(src.extent, 0, 0) : null; const tmp = [0, 0];
 	let ll = new Float64Array(256);   // 輪の頂点の経緯度（原点からの差）・使い回し
 
 	// 3 次元のメッシュの建物（MLT の mlt-mesh・PLATEAU LOD2・2026-12-06）：三角形をそのまま頂点の列へ（押し出さない）。
 	//   基準点＝全頂点の平均（1 棟で 1 つの足元の高さ）。陰影は三角形の向きから：水平な屋根 1.0・鉛直な壁 0.76 を基準に、北西からの光で ±MESH_SUN（勾配屋根と壁の面が見分けられる）
 	// 速さ（2026-12-06・新宿区 168 万三角形で組み立て 131 ms → 測り直しは PR に）：層の三角形の数を先に数えて 1 回で確保（伸ばす写しなし）・頂点は m に直して使い回しの列へ・列へ直に書く
-	let mN = 0; for (const f of src.features) if (f.geom?.mesh) mN += f.geom.mesh.tris.length;
-	if (mN) reserve(mN);
+	let mN = 0, mOnly = true; for (const L of srcs) for (const f of L.features) { if (f.geom?.mesh) mN += f.geom.mesh.tris.length; else mOnly = false; }
+	if (mN) reserve(mOnly ? mN : mN + 4096);
 	let mm = new Float64Array(256 * 3);   // メッシュの頂点（東 m・北 m・上 m）・使い回し
 	const meshFeature = (g: DecodedGeom & { mesh: NonNullable<DecodedGeom["mesh"]> }): void => {
 		const c = g.coords, m = g.mesh, mz = m.z, nv = c.length >> 1, tris = m.tris, nt = tris.length, zu = m.unit, zk = zu * EXAG / EARTH_M();
@@ -99,6 +104,7 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 		nV = n;
 	};
 
+	for (const L of srcs) { src = L; if (L !== srcs[0]) pjF = proj ? proj.toLonLat(L.extent, 0, 0) : null;
 	for (const f of src.features) {
 		if (f.geom?.mesh) { meshFeature(f.geom as DecodedGeom & { mesh: NonNullable<DecodedGeom["mesh"]> }); continue; }   // 3 次元のメッシュ（PLATEAU LOD2）＝三角形をそのまま
 		if (B.levelKey && f.props[B.levelKey] !== 0) continue;        // 地上レベルのみ（階層の属性は申告側が指名）
@@ -142,6 +148,7 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 				}
 			}
 		}
+	}
 	}
 	if (!nV) return null;
 	if (nV === cap) return { pos, shade, anchor };   // ちょうどの大きさで確保した時（メッシュだけの層）は写さない

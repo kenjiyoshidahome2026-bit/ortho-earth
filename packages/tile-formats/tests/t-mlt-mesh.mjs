@@ -85,4 +85,15 @@ t("焼く → MLT → 解読 → 組み立て：位置 10 cm・高さ 1 cm 以�
 	assert.equal(wallN.length, 2); assert.equal(wallN[0][0][3], wallN[1][0][3]); assert.ok(wallN[0][0][3] > wallS[0][0][3], "北の壁は南の壁より明るい（北西からの光・外向きの巻き）");
 	const sh = new Set(got.map(p => p[3].toFixed(3))); assert.ok(sh.size >= 5, "面の向きで明るさが分かれる"); for (const p of got) assert.ok(p[3] > 0.55 && p[3] <= 1.0 && p[3] < 5);
 });
+t("足形の層（buildings）とメッシュの層（buildings3d）が同じタイルに在れば両方を描く", () => {
+	const ORDER = 13, EXT = 16384, { tiles } = meshToHpxTiles(src, ORDER, EXT), [[npix, meshes]] = [...tiles].slice(0, 1);
+	const foot = encodeTile([{ name: "buildings", extent: EXT, features: [{ geometry: { type: "Polygon", coordinates: [[[100, 100], [400, 100], [400, 400], [100, 400]]] }, properties: { height: 12 } }] }]);
+	const mesh = encodeMltMeshLayer("buildings3d", EXT, meshes), tile = new Uint8Array(foot.length + mesh.length); tile.set(foot); tile.set(mesh, foot.length);
+	const schema = { buildings: { layer: "buildings", heightKey: "height" } }, proj = hpxTileProj({ order: ORDER, npix }), origin = [LON, LAT];
+	const both = buildBuildings({ layers: hpxToTileFrame(decodeMLT(tile)), z: 15, x: 0, y: 0, proj }, origin, schema);
+	const onlyMesh = buildBuildings({ layers: hpxToTileFrame(decodeMLT(mesh)), z: 15, x: 0, y: 0, proj }, origin, schema);
+	const onlyFoot = buildBuildings({ layers: hpxToTileFrame(decodeMLT(foot)), z: 15, x: 0, y: 0, proj }, origin, schema);
+	assert.equal(both.shade.length, onlyMesh.shade.length + onlyFoot.shade.length);
+	assert.ok(onlyFoot.shade.length > 0 && onlyMesh.shade.length > 0);
+});
 console.log(`t-mlt-mesh: ${n} 件 OK`);
