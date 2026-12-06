@@ -6,6 +6,13 @@
 //
 //   node apps/japan-map/scripts/plateau-equaltiles.mjs --out=<置き場> [--only=新宿区] [--box=w,s,e,n] [--order=13] [--extent=16384]
 //        [--src=<焼きの URL か手元の bake-out/plateau>] [--compare] [--jobs=6]
+//   --all      R2 に焼きのある全部の市区町村（建物・同じ市区町村に LOD1 と LOD2 があれば高い方）。市区町村ごとにタイルの欠片を <out>/parts/ に書き、
+//              最後に同じタイルの欠片を 1 枚にまとめる（市区町村の境のタイル）。済んだ市区町村は parts/done.txt で飛ばす＝止めても続きから
+//   --replaces 目録の replaces（既定 buildings＝?plateau= の試しで OSM／地理院の建物を消す）。--replaces= で無し＝足形の束（地理院）と一緒に読む時
+//   --fallback-src=<置き場>  --src に焼きが無い市区町村はここから読む（手元の bake-out/plateau＝bake-plateau.mjs --only-list で足した分）
+//   --bridges  橋梁のセット（plateau-sets.json の noMask・brid）も焼く＝別の層 --bridge-layer（既定 bridges3d）。--all では建物の後ろに足す
+//              （建物の欠片の番号は変わらない＝済んだ建物は飛ばして橋梁だけ焼き足せる）。--only と一緒なら名前に合う橋梁のセットだけ
+//   --layer    層の名前（既定 buildings3d＝地理院の足形 buildings と同じタイルに並べられる・読む側は両方を描く）
 //   --box      その箱に掛かるバッチだけ（バッチ＝3D Tiles の葉 32 枚ぶん・省けば市区町村の全部）
 //   --compare  同じバッチについて、配られている 3D Tiles（b3dm）の大きさを取り、同じ三角形の glTF（GLB・素のまま／Draco）を作って大きさを比べる
 //              （GLB は大きさを測るだけで残さない。<out>/compare.json に書く）
@@ -18,6 +25,10 @@ import { DECODE_VER } from "@ortho-earth/globe/meshdecode.js";
 import { meshToHpxTiles, meshComponents } from "../../../packages/ortho-core/scripts/lib/mesh-tiles.mjs";
 import { encodeMltMeshLayer, Z_UNIT_M } from "../../../packages/tile-formats/src/mlt-mesh.ts";
 import { hpxPath } from "../../../packages/ortho-core/src/healpix.ts";
+import { setsToRead } from "./plateau-heights.mjs";
+import { register } from "node:module";
+register("../../../packages/tile-formats/src/node-hook.mjs", import.meta.url);   // @maplibre/mlt の拡張子なしの import を Node で解く（欠片をまとめる時の解読）
+const { decodeMLT } = await import("../../../packages/tile-formats/src/mlt.ts");
 
 const APP = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const arg = (k, d = null) => { const a = process.argv.find(s => s.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : (process.argv.includes(`--${k}`) ? true : d); };
@@ -77,7 +88,11 @@ export async function glbDraco({ pos, idx }, bits = 16) {
 }
 
 async function main() {
-	const OUT = arg("out"), SRC = String(arg("src", "https://api.ortho-earth.com/bucket/GIS/plateau/")).replace(/\/?$/, "/"), ONLY = arg("only", "新宿区"), ORDER = +arg("order", 13), EXTENT = +arg("extent", 16384), JOBS = +arg("jobs", 6), COMPARE = !!arg("compare");
+	const OUT = arg("out"), SRC = String(arg("src", "https://api.ortho-earth.com/bucket/GIS/plateau/")).replace(/\/?$/, "/"), ONLY = arg("only", "新宿区"), ORDER = +arg("order", 13), EXTENT = +arg("extent", 16384), JOBS = +arg("jobs", 6), COMPARE = !!arg("compare"), ALL = !!arg("all"), LAYER = String(arg("layer", "buildings3d"));
+	const BRIDGES = !!arg("bridges"), BLAYER = String(arg("bridge-layer", "bridges3d"));
+	const isBridge = s => !!s.noMask && /brid/.test(s.base), layerOf = s => isBridge(s) ? BLAYER : LAYER;
+	const FALLBACK = arg("fallback-src") ? String(arg("fallback-src")).replace(/\/?$/, "/") : null;
+	const REPL = arg("replaces", "buildings") === true ? [] : String(arg("replaces", "buildings")).split(",").filter(Boolean);
 	const BOX = arg("box") ? String(arg("box")).split(",").map(Number) : null;
 	if (!OUT || OUT === true) { console.error("--out=<置き場> が要ります"); process.exit(2); }
 	async function get(url) {
@@ -88,48 +103,86 @@ async function main() {
 		}
 		throw new Error(`取れない：${url}`);
 	}
-	const sets = JSON.parse(fs.readFileSync(path.join(APP, "public/plateau-sets.json"), "utf8")).filter(s => !s.noMask && /-bldg-/.test(s.base) && (s.name.includes(ONLY) || s.base.includes(ONLY)));
-	if (sets.length !== 1) { console.error(`--only=${ONLY} に合う建物のセットが ${sets.length} 個（1 個に絞って下さい）：${sets.map(s => s.name).join("・")}`); process.exit(2); }
-	const set = sets[0], dir = SRC + bakeDir(set.base, DECODE_VER, false), mf = await get(dir + "manifest.json");
-	if (!mf) { console.error(`焼きが無い：${dir}manifest.json`); process.exit(1); }
-	const man = JSON.parse(new TextDecoder().decode(mf));
-	const hit = b => !BOX || !b.bbox || (b.bbox[0] <= BOX[2] && b.bbox[2] >= BOX[0] && b.bbox[1] <= BOX[3] && b.bbox[3] >= BOX[1]);
-	const batches = man.batches.filter(hit);
-	console.log(`[plateau-equaltiles] ${set.name}：${batches.length}/${man.batches.length} バッチ ← ${dir} → ${OUT}（Norder ${ORDER}・extent ${EXTENT}・z ${Z_UNIT_M} m）`);
-	fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
-	const tiles = new Map(), tot = { buildings: 0, tris: 0, verts: 0, dropped: 0, offFace: 0 };
-	const cmp = { batches: batches.length, b3dmTiles: 0, b3dm: 0, b3dmGz: 0, b3dmMissing: 0, plq: 0, plqGz: 0, glb: 0, glbGz: 0, glbDraco: 0, glbDracoGz: 0, srcTris: 0 };
-	let i = 0; const t0 = Date.now();
-	await Promise.all(Array.from({ length: JOBS }, async () => {
-		while (i < batches.length) {
-			const b = batches[i++], u8 = await get(dir + b.f); if (!u8) continue;
-			const m = unpackPLQ(u8); if (!m) continue;
-			const g = meshLonLatH(m), { stats } = meshToHpxTiles(g, ORDER, EXTENT, Z_UNIT_M, tiles);
-			for (const k in tot) tot[k] += stats[k];
-			if (COMPARE) {
-				cmp.plq += u8.length; cmp.plqGz += gzLen(u8); cmp.srcTris += g.idx.length / 3;
-				const w = weldedEnu(g), p = glbPlain(w); cmp.glb += p.length; cmp.glbGz += gzLen(p);
-				const d = await glbDraco(w); cmp.glbDraco += d.length; cmp.glbDracoGz += gzLen(d);
-				for (const t of b.t ?? []) {   // 配られている 3D Tiles の葉（b3dm）＝大きさだけ
-					const u = man.prefix + man.tiles[t], raw = await get(/^https?:/.test(u) ? u : set.base + u).catch(() => null);
-					if (!raw) { cmp.b3dmMissing++; continue; }
-					cmp.b3dmTiles++; cmp.b3dm += raw.length; cmp.b3dmGz += gzLen(raw);
+	const catalog = JSON.parse(fs.readFileSync(path.join(APP, "public/plateau-sets.json"), "utf8"));
+	const sets = ALL ? [...setsToRead(catalog), ...(BRIDGES ? catalog.filter(isBridge) : [])]
+		: catalog.filter(s => (BRIDGES ? isBridge(s) : !s.noMask && /-bldg-/.test(s.base)) && (s.name.includes(ONLY) || s.base.includes(ONLY)));
+	if (!ALL && sets.length !== 1) { console.error(`--only=${ONLY} に合う建物のセットが ${sets.length} 個（1 個に絞って下さい）：${sets.map(s => s.name).join("・")}`); process.exit(2); }
+	const PARTS = path.join(OUT, "parts"), doneF = path.join(PARTS, "done.txt");
+	if (ALL) fs.mkdirSync(PARTS, { recursive: true }); else { fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true }); }
+	const done = new Set(ALL && fs.existsSync(doneF) ? fs.readFileSync(doneF, "utf8").split("\n").filter(Boolean) : []);
+	const tot = { buildings: 0, tris: 0, verts: 0, dropped: 0, offFace: 0 }, missing = ALL && fs.existsSync(path.join(PARTS, "missing.txt")) ? fs.readFileSync(path.join(PARTS, "missing.txt"), "utf8").split("\n").filter(Boolean) : [];
+	const cmp = { batches: 0, b3dmTiles: 0, b3dm: 0, b3dmGz: 0, b3dmMissing: 0, plq: 0, plqGz: 0, glb: 0, glbGz: 0, glbDraco: 0, glbDracoGz: 0, srcTris: 0 };
+	const t0 = Date.now(); let k = 0, tiles = new Map();
+	for (const set of sets) {
+		k++;
+		const retry = FALLBACK && missing.includes(set.name);   // 前の回に焼きが無かった物は --fallback-src でもう一度探す
+		if (done.has(set.base) && !retry) continue;
+		let dir = SRC + bakeDir(set.base, DECODE_VER, false), mf = await get(dir + "manifest.json");
+		if (!mf && FALLBACK) { dir = FALLBACK + bakeDir(set.base, DECODE_VER, false); mf = await get(dir + "manifest.json"); }
+		if (!mf && retry) { console.log(`  [${k}/${sets.length}] ${set.name}：まだ焼きが無い`); continue; }
+		if (retry) { missing.splice(missing.indexOf(set.name), 1); fs.writeFileSync(path.join(PARTS, "missing.txt"), missing.map(s => s + "\n").join("")); }
+		if (!mf) { missing.push(set.name); console.log(`  [${k}/${sets.length}] ${set.name}：焼きが無い`); if (ALL) { fs.appendFileSync(doneF, set.base + "\n"); fs.appendFileSync(path.join(PARTS, "missing.txt"), set.name + "\n"); } continue; }
+		const man = JSON.parse(new TextDecoder().decode(mf));
+		const hit = b => !BOX || !b.bbox || (b.bbox[0] <= BOX[2] && b.bbox[2] >= BOX[0] && b.bbox[1] <= BOX[3] && b.bbox[3] >= BOX[1]);
+		const batches = man.batches.filter(hit); cmp.batches += batches.length;
+		if (!ALL) console.log(`[plateau-equaltiles] ${set.name}：${batches.length}/${man.batches.length} バッチ ← ${dir} → ${OUT}（Norder ${ORDER}・extent ${EXTENT}・z ${Z_UNIT_M} m）`);
+		const st = { buildings: 0, tris: 0, verts: 0, dropped: 0, offFace: 0 };
+		let i = 0;
+		await Promise.all(Array.from({ length: JOBS }, async () => {
+			while (i < batches.length) {
+				const b = batches[i++], u8 = await get(dir + b.f); if (!u8) continue;
+				const m = unpackPLQ(u8); if (!m) continue;
+				const g = meshLonLatH(m), { stats } = meshToHpxTiles(g, ORDER, EXTENT, Z_UNIT_M, tiles);
+				for (const s in st) st[s] += stats[s];
+				if (COMPARE) {
+					cmp.plq += u8.length; cmp.plqGz += gzLen(u8); cmp.srcTris += g.idx.length / 3;
+					const w = weldedEnu(g), p = glbPlain(w); cmp.glb += p.length; cmp.glbGz += gzLen(p);
+					const d = await glbDraco(w); cmp.glbDraco += d.length; cmp.glbDracoGz += gzLen(d);
+					for (const t of b.t ?? []) {   // 配られている 3D Tiles の葉（b3dm）＝大きさだけ
+						const u = man.prefix + man.tiles[t], raw = await get(/^https?:/.test(u) ? u : set.base + u).catch(() => null);
+						if (!raw) { cmp.b3dmMissing++; continue; }
+						cmp.b3dmTiles++; cmp.b3dm += raw.length; cmp.b3dmGz += gzLen(raw);
+					}
 				}
 			}
+		}));
+		for (const s in tot) tot[s] += st[s];
+		if (ALL) {   // 市区町村ぶんの欠片を書いて忘れる（記憶を持ち越さない）
+			for (const [npix, meshes] of tiles) { const d = path.join(PARTS, String(npix)); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, `${k}.mlt`), encodeMltMeshLayer(layerOf(set), EXTENT, meshes)); }
+			tiles = new Map();
+			fs.appendFileSync(doneF, set.base + "\n");
+			console.log(`  [${k}/${sets.length}] ${set.name}（LOD${set.lod ?? /-lod(\d)/.exec(set.base)?.[1] ?? "?"}）：${batches.length} バッチ・${st.buildings} 棟・三角形 ${st.tris}・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
 		}
-	}));
-	// タイルを書く
-	const list = []; let bytes = 0, gz = 0;
-	for (const [npix, meshes] of tiles) {
-		const u8 = encodeMltMeshLayer("buildings", EXTENT, meshes), rel = hpxPath(ORDER, npix, "mlt"), f = path.join(OUT, rel);
-		fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, u8); list.push(rel); bytes += u8.length; gz += gzLen(u8);
 	}
-	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: `PLATEAU ${set.name}（${set.base}）`, attribution: "国土交通省 Project PLATEAU", format: "mlt", layers: ["buildings"], replaces: ["buildings"], minOrder: ORDER, maxOrder: ORDER, extent: EXTENT, zUnit: Z_UNIT_M, tiles: list, bytes }) + "\n");
+	// タイルを書く（--all は欠片をまとめる）
+	const list = []; let bytes = 0, gz = 0;
+	const put = (npix, u8) => { const rel = hpxPath(ORDER, npix, "mlt"), f = path.join(OUT, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, u8); list.push(rel); bytes += u8.length; gz += gzLen(u8); };
+	if (ALL) {
+		fs.rmSync(path.join(OUT, `Norder${ORDER}`), { recursive: true, force: true });
+		let merged = 0;
+		for (const n of fs.readdirSync(PARTS)) {
+			if (!/^\d+$/.test(n)) continue;
+			const fs_ = fs.readdirSync(path.join(PARTS, n)).filter(f => f.endsWith(".mlt")).sort();
+			if (fs_.length === 1) { put(+n, new Uint8Array(fs.readFileSync(path.join(PARTS, n, fs_[0])))); continue; }
+			const byLayer = new Map();   // 層ごと（建物・橋梁）に集めて、層を並べた 1 枚に（MLT の層は長さ付き＝つなげば 1 枚）
+			for (const f of fs_) for (const [ln, L] of Object.entries(decodeMLT(new Uint8Array(fs.readFileSync(path.join(PARTS, n, f)))))) {
+				if (!L?.features) continue; if (!byLayer.has(ln)) byLayer.set(ln, []);
+				for (const ft of L.features) byLayer.get(ln).push({ xy: ft.geom.coords, z: ft.geom.mesh.z, tris: ft.geom.mesh.tris });
+			}
+			const enc = [...byLayer].sort(([a], [b]) => a < b ? -1 : 1).map(([ln, ms]) => encodeMltMeshLayer(ln, EXTENT, ms)), u8 = new Uint8Array(enc.reduce((s, e) => s + e.length, 0));
+			enc.reduce((o, e) => (u8.set(e, o), o + e.length), 0);
+			put(+n, u8); merged++;
+		}
+		console.log(`  市区町村の境でまとめたタイル ${merged} 枚`);
+	} else for (const [npix, meshes] of tiles) put(npix, encodeMltMeshLayer(layerOf(sets[0]), EXTENT, meshes));
+	const source = ALL ? `PLATEAU 建物${BRIDGES ? "・橋梁" : ""} ${sets.length - missing.length} セット` : `PLATEAU ${sets[0].name}（${sets[0].base}）`;
+	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source, attribution: "3D都市モデル（Project PLATEAU）国土交通省（CC BY 4.0）", format: "mlt", layers: ALL ? [LAYER, ...(BRIDGES ? [BLAYER] : [])] : [layerOf(sets[0])], ...(REPL.length ? { replaces: REPL } : {}), minOrder: ORDER, maxOrder: ORDER, extent: EXTENT, zUnit: Z_UNIT_M, tiles: list, bytes }) + "\n");
 	const MB = n => (n / 1e6).toFixed(2) + " MB";
-	console.log(`済み（${((Date.now() - t0) / 1000).toFixed(0)} 秒）：${tot.buildings} 棟・三角形 ${tot.tris}・頂点 ${tot.verts}（つぶれて捨てた三角形 ${tot.dropped}・面をまたいで捨てた棟 ${tot.offFace}）`);
+	console.log(`済み（${((Date.now() - t0) / 1000).toFixed(0)} 秒）：${tot.buildings} 棟・三角形 ${tot.tris}・頂点 ${tot.verts}（つぶれて捨てた三角形 ${tot.dropped}・面をまたいで捨てた棟 ${tot.offFace}）${ALL ? `（今回焼いた分。続きからの時は前の回の分を含まない）` : ""}`);
+	if (missing.length) console.log(`  焼きが無い市区町村 ${missing.length}：${missing.join("・")}`);
 	console.log(`  MLT（EqualTiles）：${list.length} 枚・${MB(bytes)}・gzip ${MB(gz)}`);
 	if (COMPARE) {
-		Object.assign(cmp, { mltTiles: list.length, mlt: bytes, mltGz: gz, ...tot, set: set.name, base: set.base, order: ORDER, extent: EXTENT });
+		Object.assign(cmp, { mltTiles: list.length, mlt: bytes, mltGz: gz, ...tot, set: sets.map(s => s.name).join("・"), order: ORDER, extent: EXTENT });
 		fs.writeFileSync(path.join(OUT, "compare.json"), JSON.stringify(cmp, null, 1) + "\n");
 		console.log(`  3D Tiles（配布の b3dm ${cmp.b3dmTiles} 枚${cmp.b3dmMissing ? `・取れず ${cmp.b3dmMissing}` : ""}）：${MB(cmp.b3dm)}・gzip ${MB(cmp.b3dmGz)}`);
 		console.log(`  glTF（GLB・位置と添字だけ）：${MB(cmp.glb)}・gzip ${MB(cmp.glbGz)}`);

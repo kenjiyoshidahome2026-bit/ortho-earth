@@ -82,7 +82,34 @@ t("焼く → MLT → 解読 → 組み立て：位置 10 cm・高さ 1 cm 以�
 	const wallS = tri.filter(t3 => t3.every(p => Math.abs(p[1] - 40) < 0.05 && p[0] > -0.1 && p[0] < 8.1));
 	assert.equal(wallS.length, 2); assert.equal(wallS[0][0][3], wallS[1][0][3], "南の壁の 2 枚は同じ明るさ");
 	const wallN = tri.filter(t3 => t3.every(p => Math.abs(p[1] - 48) < 0.05 && p[0] > -0.1 && p[0] < 8.1 && p[2] < 30.5) && !t3.every(p => Math.abs(p[2] - 30) < 0.02));
-	assert.equal(wallN.length, 2); assert.equal(wallN[0][0][3], wallN[1][0][3]); assert.ok(wallN[0][0][3] > wallS[0][0][3], "北の壁は南の壁より明るい（北西からの光・外向きの巻き）");
+	assert.equal(wallN.length, 2); assert.equal(wallN[0][0][3], wallN[1][0][3]); assert.ok(wallN[0][0][3] < wallS[0][0][3], "南の壁は北の壁より明るい（巻きを内向きに揃えた後の光＝北を向いたカメラから見える面が明るい）");
 	const sh = new Set(got.map(p => p[3].toFixed(3))); assert.ok(sh.size >= 5, "面の向きで明るさが分かれる"); for (const p of got) assert.ok(p[3] > 0.55 && p[3] <= 1.0 && p[3] < 5);
+});
+t("足形の層（buildings）とメッシュの層（buildings3d）が同じタイルに在れば両方を描く", () => {
+	const ORDER = 13, EXT = 16384, { tiles } = meshToHpxTiles(src, ORDER, EXT), [[npix, meshes]] = [...tiles].slice(0, 1);
+	const foot = encodeTile([{ name: "buildings", extent: EXT, features: [{ geometry: { type: "Polygon", coordinates: [[[100, 100], [400, 100], [400, 400], [100, 400]]] }, properties: { height: 12 } }] }]);
+	const mesh = encodeMltMeshLayer("buildings3d", EXT, meshes), tile = new Uint8Array(foot.length + mesh.length); tile.set(foot); tile.set(mesh, foot.length);
+	const schema = { buildings: { layer: "buildings", heightKey: "height" } }, proj = hpxTileProj({ order: ORDER, npix }), origin = [LON, LAT];
+	const both = buildBuildings({ layers: hpxToTileFrame(decodeMLT(tile)), z: 15, x: 0, y: 0, proj }, origin, schema);
+	const onlyMesh = buildBuildings({ layers: hpxToTileFrame(decodeMLT(mesh)), z: 15, x: 0, y: 0, proj }, origin, schema);
+	const onlyFoot = buildBuildings({ layers: hpxToTileFrame(decodeMLT(foot)), z: 15, x: 0, y: 0, proj }, origin, schema);
+	assert.equal(both.shade.length, onlyMesh.shade.length + onlyFoot.shade.length);
+	assert.ok(onlyFoot.shade.length > 0 && onlyMesh.shade.length > 0);
+});
+t("橋梁の層（bridges3d）も建物のメッシュと並べて描く", () => {
+	const ORDER = 13, EXT = 16384, { tiles } = meshToHpxTiles(src, ORDER, EXT), [[npix, meshes]] = [...tiles].slice(0, 1);
+	const a = encodeMltMeshLayer("buildings3d", EXT, meshes), b = encodeMltMeshLayer("bridges3d", EXT, meshes), tile = new Uint8Array(a.length + b.length); tile.set(a); tile.set(b, a.length);
+	const schema = { buildings: { layer: "buildings" } }, proj = hpxTileProj({ order: ORDER, npix }), origin = [LON, LAT];
+	const both = buildBuildings({ layers: hpxToTileFrame(decodeMLT(tile)), z: 15, x: 0, y: 0, proj }, origin, schema);
+	const one = buildBuildings({ layers: hpxToTileFrame(decodeMLT(b)), z: 15, x: 0, y: 0, proj }, origin, schema);
+	assert.ok(one.shade.length > 0); assert.equal(both.shade.length, 2 * one.shade.length);
+});
+t("巻きが逆の棟も同じ明るさ（Kenji 2026-12-06「時折、少し暗いものが混じります」）", () => {
+	const ORDER = 13, EXT = 16384, shades = idx => { const out = [];
+		for (const [npix, meshes] of meshToHpxTiles({ ...src, idx }, ORDER, EXT).tiles) { const g = buildBuildings({ layers: hpxToTileFrame(decodeMLT(encodeMltMeshLayer("buildings3d", EXT, meshes))), z: 15, x: 0, y: 0, proj: hpxTileProj({ order: ORDER, npix }) }, [LON, LAT], { buildings: { layer: "buildings" } }); for (let i = 0; i < g.shade.length; i += 3) out.push(+g.shade[i].toFixed(5)); }
+		return out.sort((a, b) => a - b); };
+	const rev = Uint32Array.from(src.idx); for (let i = 0; i < rev.length; i += 3) { const k = rev[i + 1]; rev[i + 1] = rev[i + 2]; rev[i + 2] = k; }
+	const a = shades(Uint32Array.from(src.idx)), b = shades(rev);
+	assert.ok(new Set(a).size >= 5); assert.deepEqual(b, a);
 });
 console.log(`t-mlt-mesh: ${n} 件 OK`);
