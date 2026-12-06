@@ -49,7 +49,7 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 	let cap = 0, nV = 0, pos = new Float32Array(0), shade = new Float32Array(0), anchor = new Float32Array(0);
 	const reserve = (add: number): void => {
 		if (nV + add <= cap) return;
-		cap = Math.max(nV + add, cap * 2, 4096);
+		cap = Math.max(nV + add, cap * 2, cap ? 4096 : 0);   // 最初の確保は頼まれた数ちょうど（メッシュの層＝先に数えた三角形の数）
 		const p = new Float32Array(cap * 3), s = new Float32Array(cap), a = new Float32Array(cap * 2);
 		p.set(pos.subarray(0, nV * 3)); s.set(shade.subarray(0, nV)); a.set(anchor.subarray(0, nV * 2));
 		pos = p; shade = s; anchor = a;
@@ -61,30 +61,42 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 
 	// 3 次元のメッシュの建物（MLT の mlt-mesh・PLATEAU LOD2・2026-12-06）：三角形をそのまま頂点の列へ（押し出さない）。
 	//   基準点＝全頂点の平均（1 棟で 1 つの足元の高さ）。陰影は三角形の向きから：水平な屋根 1.0・鉛直な壁 0.76 を基準に、北西からの光で ±MESH_SUN（勾配屋根と壁の面が見分けられる）
+	// 速さ（2026-12-06・新宿区 168 万三角形で組み立て 131 ms → 測り直しは PR に）：層の三角形の数を先に数えて 1 回で確保（伸ばす写しなし）・頂点は m に直して使い回しの列へ・列へ直に書く
+	let mN = 0; for (const f of src.features) if (f.geom?.mesh) mN += f.geom.mesh.tris.length;
+	if (mN) reserve(mN);
+	let mm = new Float64Array(256 * 3);   // メッシュの頂点（東 m・北 m・上 m）・使い回し
 	const meshFeature = (g: DecodedGeom & { mesh: NonNullable<DecodedGeom["mesh"]> }): void => {
-		const c = g.coords, m = g.mesh, nv = c.length / 2, tris = m.tris, zk = m.unit * EXAG / EARTH_M();
-		if (!nv || !tris.length) return;
+		const c = g.coords, m = g.mesh, mz = m.z, nv = c.length >> 1, tris = m.tris, nt = tris.length, zu = m.unit, zk = zu * EXAG / EARTH_M();
+		if (!nv || nt < 3) return;
 		if (ll.length < nv * 2) ll = new Float64Array(Math.max(nv * 2, ll.length * 2));
+		if (mm.length < nv * 3) mm = new Float64Array(Math.max(nv * 3, mm.length * 2));
 		let sx = 0, sy = 0;
 		for (let i = 0; i < nv; i++) {
 			if (pjF) pjF(c[i * 2], c[i * 2 + 1], tmp, 0);
 			else { const q = tileLocalToLonLat(x, y, z, c[i * 2], c[i * 2 + 1], src.extent); tmp[0] = q[0]; tmp[1] = q[1]; }
 			sx += ll[i * 2] = tmp[0] - ox; sy += ll[i * 2 + 1] = tmp[1] - oy;
 		}
-		ax = sx / nv; ay = sy / nv;
-		const my = 111320, mx = my * Math.cos((oy + ay) * Math.PI / 180);   // 度 → m（1 棟の中＝平面で足りる）
-		reserve(tris.length);
-		for (let t = 0; t + 2 < tris.length; t += 3) {
-			const i0 = tris[t], i1 = tris[t + 1], i2 = tris[t + 2];
-			const x0 = ll[i0 * 2] * mx, y0 = ll[i0 * 2 + 1] * my, z0 = m.z[i0] * m.unit;
-			const ux = ll[i1 * 2] * mx - x0, uy = ll[i1 * 2 + 1] * my - y0, uz = m.z[i1] * m.unit - z0, vx = ll[i2 * 2] * mx - x0, vy = ll[i2 * 2 + 1] * my - y0, vz = m.z[i2] * m.unit - z0;
-			let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const nl = Math.hypot(nx, ny, nz);
-			if (!(nl > 0)) continue;   // つぶれた三角形
-			nx /= nl; ny /= nl; nz = Math.abs(nz / nl);   // 上下は向きを問わない（底は屋根と同じ明るさ）。水平の向きは巻き（外向き）のまま使う：
+		const bx = sx / nv, by = sy / nv, fbx = Math.fround(bx), fby = Math.fround(by);
+		const my = 111320, mx = my * Math.cos((oy + by) * Math.PI / 180);   // 度 → m（1 棟の中＝平面で足りる）
+		for (let i = 0; i < nv; i++) { mm[i * 3] = ll[i * 2] * mx; mm[i * 3 + 1] = ll[i * 2 + 1] * my; mm[i * 3 + 2] = mz[i] * zu; }
+		reserve(nt);
+		const P = pos, S = shade, A = anchor; let n = nV;
+		for (let t = 0; t + 2 < nt; t += 3) {
+			const i0 = tris[t], i1 = tris[t + 1], i2 = tris[t + 2], a = i0 * 3, b = i1 * 3, d = i2 * 3;
+			const x0 = mm[a], y0 = mm[a + 1], z0 = mm[a + 2];
+			const ux = mm[b] - x0, uy = mm[b + 1] - y0, uz = mm[b + 2] - z0, vx = mm[d] - x0, vy = mm[d + 1] - y0, vz = mm[d + 2] - z0;
+			const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, n2 = nx * nx + ny * ny + nz * nz;
+			// 上下は向きを問わない（底は屋根と同じ明るさ）。水平の向きは巻き（外向き）のまま使う：
 			//   鉛直な壁は nz がほぼ 0＝符号は誤差で決まる。そこで法線を裏返すと、同じ壁の 2 枚の三角形で光の向きが逆になり、対角線で明暗に割れた（新宿の試し焼き 2026-12-06）
-			const sh = WALL + (ROOF - WALL) * nz + MESH_SUN * (1 - nz * nz) * ((-nx + ny) * Math.SQRT1_2 / (Math.hypot(nx, ny) || 1));
-			vtx(ll[i0 * 2], ll[i0 * 2 + 1], m.z[i0] * zk, sh); vtx(ll[i1 * 2], ll[i1 * 2 + 1], m.z[i1] * zk, sh); vtx(ll[i2 * 2], ll[i2 * 2 + 1], m.z[i2] * zk, sh);
+			let sh = WALL;   // つぶれた三角形（面積 0）も飛ばさずに書く（何も描かれない）＝頂点の数が先に数えた数と合い、最後の切り詰めの写しが要らない
+			if (n2 > 0) { const up = Math.abs(nz) / Math.sqrt(n2), hh = nx * nx + ny * ny; sh += (ROOF - WALL) * up + (hh > 0 ? MESH_SUN * (hh / n2) * ((-nx + ny) * Math.SQRT1_2 / Math.sqrt(hh)) : 0); }   // (1 − up²)＝hh / n2・水平の単位ベクトル＝(nx, ny) / √hh
+			let p = n * 3, q = n * 2;
+			P[p] = ll[i0 * 2]; P[p + 1] = ll[i0 * 2 + 1]; P[p + 2] = mz[i0] * zk; P[p + 3] = ll[i1 * 2]; P[p + 4] = ll[i1 * 2 + 1]; P[p + 5] = mz[i1] * zk; P[p + 6] = ll[i2 * 2]; P[p + 7] = ll[i2 * 2 + 1]; P[p + 8] = mz[i2] * zk;
+			S[n] = sh; S[n + 1] = sh; S[n + 2] = sh;
+			A[q] = fbx; A[q + 1] = fby; A[q + 2] = fbx; A[q + 3] = fby; A[q + 4] = fbx; A[q + 5] = fby;
+			n += 3;
 		}
+		nV = n;
 	};
 
 	for (const f of src.features) {
@@ -131,7 +143,9 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 			}
 		}
 	}
-	return nV ? { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2) } : null;
+	if (!nV) return null;
+	if (nV === cap) return { pos, shade, anchor };   // ちょうどの大きさで確保した時（メッシュだけの層）は写さない
+	return { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2) };
 }
 
 // ドロップGIS/moj筆のジオメトリを地形に沿わせて描く（fillなし）＝各頂点を「自分の標高」に落とす。ポリゴン/線/点の全型。

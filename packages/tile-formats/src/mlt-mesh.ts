@@ -67,6 +67,11 @@ export function splitMltMeshes(n: number, vertexBuffer: ArrayLike<number>, index
 	const N = ringOffsets[n];
 	if (vertexBuffer.length !== 2 * N + 2 * Math.ceil(N / 2) || N === 0) return null;
 	const out = new Array<MltMesh>(n);
+	// 写さずに元の列の窓（subarray）を返す（2026-12-06・新宿区で写しが解読の 1 割強だった）＝列はこの層の物・読む側が xy を書き換えてよい（タイルの枠への裏返し）
+	if (vertexBuffer instanceof Int32Array) {
+		for (let i = 0; i < n; i++) { const a = ringOffsets[i], b = ringOffsets[i + 1]; out[i] = { xy: vertexBuffer.subarray(2 * a, 2 * b), z: vertexBuffer.subarray(2 * N + a, 2 * N + b), tris: indexBuffer.subarray(triangleOffsets[i] * 3, triangleOffsets[i + 1] * 3) }; }
+		return out;
+	}
 	for (let i = 0; i < n; i++) {
 		const a = ringOffsets[i], b = ringOffsets[i + 1], nv = b - a, xy = new Int32Array(nv * 2), z = new Int32Array(nv);
 		for (let k = 0; k < nv; k++) { xy[2 * k] = vertexBuffer[2 * (a + k)]; xy[2 * k + 1] = vertexBuffer[2 * (a + k) + 1]; z[k] = vertexBuffer[2 * N + a + k]; }
