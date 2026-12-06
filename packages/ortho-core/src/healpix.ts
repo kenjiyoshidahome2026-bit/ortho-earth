@@ -61,13 +61,15 @@ export function locToXYF(z: number, phi: number, out: HpxXYF = { face: 0, x: 0, 
 	out.x = out.x < 0 ? 0 : out.x >= 1 ? 1 - 2 ** -53 : out.x; out.y = out.y < 0 ? 0 : out.y >= 1 ? 1 - 2 ** -53 : out.y;
 	return out;
 }
-/** 面と面内の座標 → [z, φ]（φ ∈ [0, 2π)）。healpix_base xyf2loc */
+/** 面と面内の座標 → [z, φ]（φ ∈ [0, 2π)）。healpix_base xyf2loc。
+ *  面の外へ少しはみ出した (x, y) も受ける（2026-12-06・面の境をまたぐ建物を切らずに持つ＝healpixvt.ts の toFace の逆）：
+ *  赤道の面（4〜7）は外でも赤道帯の式のまま・冠の面は jr で式を選ぶ（＝z が 2/3 を超えるかどうかと同じ）・経度の巻き戻しは 8·nr（冠の式で西へはみ出した時）。面の中の値は変わらない */
 export function xyfToLoc(face: number, x: number, y: number, out: { [i: number]: number } = [0, 0]): { [i: number]: number } {
-	const jr = JRLL[face] - x - y;
+	const jr = JRLL[face] - x - y, eq = face >= 4 && face < 8;
 	let nr: number, z: number;
-	if (jr < 1) { nr = jr; z = 1 - nr * nr / 3; } else if (jr > 3) { nr = 4 - jr; z = nr * nr / 3 - 1; } else { nr = 1; z = (2 - jr) * 2 / 3; }
+	if (jr < 1 && !eq) { nr = jr; z = 1 - nr * nr / 3; } else if (jr > 3 && !eq) { nr = 4 - jr; z = nr * nr / 3 - 1; } else { nr = 1; z = (2 - jr) * 2 / 3; }
 	let tmp = JPLL[face] * nr + x - y;
-	if (tmp < 0) tmp += 8; if (tmp >= 8) tmp -= 8;
+	if (tmp < 0) tmp += 8 * nr; if (tmp >= 8 * nr) tmp -= 8 * nr;
 	out[0] = z; out[1] = nr < 1e-15 ? 0 : (Math.PI / 4) * tmp / nr;
 	return out;
 }
