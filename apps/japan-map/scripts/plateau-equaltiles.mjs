@@ -9,6 +9,7 @@
 //   --all      R2 に焼きのある全部の市区町村（建物・同じ市区町村に LOD1 と LOD2 があれば高い方）。市区町村ごとにタイルの欠片を <out>/parts/ に書き、
 //              最後に同じタイルの欠片を 1 枚にまとめる（市区町村の境のタイル）。済んだ市区町村は parts/done.txt で飛ばす＝止めても続きから
 //   --replaces 目録の replaces（既定 buildings＝?plateau= の試しで OSM／地理院の建物を消す）。--replaces= で無し＝足形の束（地理院）と一緒に読む時
+//   --fallback-src=<置き場>  --src に焼きが無い市区町村はここから読む（手元の bake-out/plateau＝bake-plateau.mjs --only-list で足した分）
 //   --layer    層の名前（既定 buildings3d＝地理院の足形 buildings と同じタイルに並べられる・読む側は両方を描く）
 //   --box      その箱に掛かるバッチだけ（バッチ＝3D Tiles の葉 32 枚ぶん・省けば市区町村の全部）
 //   --compare  同じバッチについて、配られている 3D Tiles（b3dm）の大きさを取り、同じ三角形の glTF（GLB・素のまま／Draco）を作って大きさを比べる
@@ -86,6 +87,7 @@ export async function glbDraco({ pos, idx }, bits = 16) {
 
 async function main() {
 	const OUT = arg("out"), SRC = String(arg("src", "https://api.ortho-earth.com/bucket/GIS/plateau/")).replace(/\/?$/, "/"), ONLY = arg("only", "新宿区"), ORDER = +arg("order", 13), EXTENT = +arg("extent", 16384), JOBS = +arg("jobs", 6), COMPARE = !!arg("compare"), ALL = !!arg("all"), LAYER = String(arg("layer", "buildings3d"));
+	const FALLBACK = arg("fallback-src") ? String(arg("fallback-src")).replace(/\/?$/, "/") : null;
 	const REPL = arg("replaces", "buildings") === true ? [] : String(arg("replaces", "buildings")).split(",").filter(Boolean);
 	const BOX = arg("box") ? String(arg("box")).split(",").map(Number) : null;
 	if (!OUT || OUT === true) { console.error("--out=<置き場> が要ります"); process.exit(2); }
@@ -108,8 +110,12 @@ async function main() {
 	const t0 = Date.now(); let k = 0, tiles = new Map();
 	for (const set of sets) {
 		k++;
-		if (done.has(set.base)) continue;
-		const dir = SRC + bakeDir(set.base, DECODE_VER, false), mf = await get(dir + "manifest.json");
+		const retry = FALLBACK && missing.includes(set.name);   // 前の回に焼きが無かった物は --fallback-src でもう一度探す
+		if (done.has(set.base) && !retry) continue;
+		let dir = SRC + bakeDir(set.base, DECODE_VER, false), mf = await get(dir + "manifest.json");
+		if (!mf && FALLBACK) { dir = FALLBACK + bakeDir(set.base, DECODE_VER, false); mf = await get(dir + "manifest.json"); }
+		if (!mf && retry) { console.log(`  [${k}/${sets.length}] ${set.name}：まだ焼きが無い`); continue; }
+		if (retry) { missing.splice(missing.indexOf(set.name), 1); fs.writeFileSync(path.join(PARTS, "missing.txt"), missing.map(s => s + "\n").join("")); }
 		if (!mf) { missing.push(set.name); console.log(`  [${k}/${sets.length}] ${set.name}：焼きが無い`); if (ALL) { fs.appendFileSync(doneF, set.base + "\n"); fs.appendFileSync(path.join(PARTS, "missing.txt"), set.name + "\n"); } continue; }
 		const man = JSON.parse(new TextDecoder().decode(mf));
 		const hit = b => !BOX || !b.bbox || (b.bbox[0] <= BOX[2] && b.bbox[2] >= BOX[0] && b.bbox[1] <= BOX[3] && b.bbox[3] >= BOX[1]);

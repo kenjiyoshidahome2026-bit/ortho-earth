@@ -78,6 +78,8 @@ async function prefetchTiles(uris) {   // 成功した URI を cache に積み�
 const sets = REGION === "nl" ? NL_REGION.buildings.sets : JSON.parse(readFileSync(join(APP, "public/plateau-sets.json"), "utf8"));
 let targets = sets.filter((s, i) => i % SHARD_N === SHARD_I);
 if (ONLY) targets = targets.filter(s => s.name.includes(ONLY) || s.base.includes(ONLY));
+// --only-list=<ファイル>：1 行に 1 つ（名前か base の URL）のセットだけ（2026-12-06・R2 に焼きの無い市区町村だけを焼く）
+const ONLY_LIST = arg("only-list"); if (ONLY_LIST) { const want = new Set(readFileSync(ONLY_LIST, "utf8").split("\n").map(s => s.trim()).filter(Boolean)); targets = targets.filter(s => want.has(s.name) || want.has(s.base)); }
 if (REVERSE) targets.reverse();   // 別マシンと両端から挟む用（完了済みは manifest でスキップ＝出会った所で自然に終わる）
 if (LIMIT) targets = targets.slice(0, LIMIT);
 console.log(`対象 ${targets.length} セット（${REGION}・shard ${SHARD_I}/${SHARD_N}${ONLY ? `・only=${ONLY}` : ""}）→ ${OUT}${UPLOAD ? ` → R2 ${BUCKET_DIR}` : ""}`);
