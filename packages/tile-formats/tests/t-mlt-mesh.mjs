@@ -96,4 +96,12 @@ t("足形の層（buildings）とメッシュの層（buildings3d）が同じタ
 	assert.equal(both.shade.length, onlyMesh.shade.length + onlyFoot.shade.length);
 	assert.ok(onlyFoot.shade.length > 0 && onlyMesh.shade.length > 0);
 });
+t("橋梁の層（bridges3d）も建物のメッシュと並べて描く", () => {
+	const ORDER = 13, EXT = 16384, { tiles } = meshToHpxTiles(src, ORDER, EXT), [[npix, meshes]] = [...tiles].slice(0, 1);
+	const a = encodeMltMeshLayer("buildings3d", EXT, meshes), b = encodeMltMeshLayer("bridges3d", EXT, meshes), tile = new Uint8Array(a.length + b.length); tile.set(a); tile.set(b, a.length);
+	const schema = { buildings: { layer: "buildings" } }, proj = hpxTileProj({ order: ORDER, npix }), origin = [LON, LAT];
+	const both = buildBuildings({ layers: hpxToTileFrame(decodeMLT(tile)), z: 15, x: 0, y: 0, proj }, origin, schema);
+	const one = buildBuildings({ layers: hpxToTileFrame(decodeMLT(b)), z: 15, x: 0, y: 0, proj }, origin, schema);
+	assert.ok(one.shade.length > 0); assert.equal(both.shade.length, 2 * one.shade.length);
+});
 console.log(`t-mlt-mesh: ${n} 件 OK`);

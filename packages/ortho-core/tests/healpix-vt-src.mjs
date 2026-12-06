@@ -154,7 +154,7 @@ ok(ranges > 2 && cached === 0 && probes === 0, `Range は全部 cache: "no-store
 	const { hpxTileBuilder } = await import("../src/hpxbuild.ts");
 	const src = mk(["roads", "water", "buildings"]), b = hpxTileBuilder(src, { layers: [], schema: { buildings: { layer: "buildings", defaultHeight: 10 } } }, 0, []);
 	await b(10, t10, "b", 0, null); await b(10, t10, "e", 0, null);
-	ok(src.log[0].need === "buildings,buildings3d" && src.log[1].need === null, "組み役：建物だけの取り足しは建物の層（足形とメッシュ）だけ・普通のタイルは全部の層を頼む");
+	ok(src.log[0].need === "buildings,buildings3d,bridges3d" && src.log[1].need === null, "組み役：建物だけの取り足しは建物の層（足形とメッシュ）だけ・普通のタイルは全部の層を頼む");
 }
 // 目録を外から渡す（seed）：まだ読んでいなければ index.json を取りに行かない・読み始めた後や形の違う物は無視する
 {

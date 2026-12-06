@@ -31,9 +31,13 @@ export interface BuildingsSchema { layer: string; levelKey?: string | null; code
 	/** 浮いている部分の下端（m）の属性の名前（OSM の min_height）。在れば壁はそこから上だけ・底にも面を張る */
 	minHeightKey?: string | null;
 	/** 3 次元のメッシュの建物（PLATEAU LOD2・MLT の mlt-mesh）の層の名前。省けば layer＋"3d"。足形の層と一緒に在れば両方を描く（焼く側が重なる足形を外しておく） */
-	meshLayer?: string | null }
+	meshLayer?: string | null;
+	/** メッシュの層を全部（省けば [meshLayer, "bridges3d"]＝PLATEAU の建物と橋梁・2026-12-06） */
+	meshLayers?: readonly string[] | null }
 /** メッシュの建物の層の名前（申告が無ければ 足形の層＋"3d"） */
 export const buildingsMeshLayer = (B: BuildingsSchema): string => B.meshLayer || B.layer + "3d";
+/** メッシュの層を全部（建物と橋梁） */
+export const buildingsMeshLayers = (B: BuildingsSchema): readonly string[] => B.meshLayers ?? [buildingsMeshLayer(B), "bridges3d"];
 export interface BuildingsSchemaHolder { buildings?: BuildingsSchema | null; [k: string]: unknown }
 export interface BuildingsTile extends TileXYZ { layers: TileData; /** メルカトルでないタイル（HEALPix）。省けばメルカトル */ proj?: TileProj | null }
 
@@ -46,7 +50,7 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 	const B = schema && schema.buildings;
 	if (!B) return null;                     // 語彙の申告が無いソース＝建物は立てない
 	// 足形の層と、メッシュの層（在れば）。メッシュの地物は足形の層に入っていてもよい（mesh の印で見分ける）
-	const srcs = [(layers as DecodedTile)[B.layer], (layers as DecodedTile)[buildingsMeshLayer(B)]].filter(L => !!L);
+	const srcs = [B.layer, ...buildingsMeshLayers(B)].map(l => (layers as DecodedTile)[l]).filter(L => !!L);
 	if (!srcs.length || z < minZ) return null;       // 建物は近景(高z)タイルのみ
 	const [ox, oy] = origin;
 	// 型付き配列へ直に書く（2026-12-03）：旧は number[] へ 1 値ずつ push・頂点ごとに [lon, lat] の小さな配列を作っていた＝実タイルの組み立て（東京 N12）の 46% がこの関数の本体だった。
