@@ -77,6 +77,12 @@ t("焼く → MLT → 解読 → 組み立て：位置 10 cm・高さ 1 cm 以�
 	}
 	const roofFlat = got.filter(p => Math.abs(p[2] - 30) < 0.02 && p[3] > 0.999), ridge = got.filter(p => Math.abs(p[2] - 9) < 0.02);
 	assert.ok(roofFlat.length >= 6, "箱の屋根は明るさ 1"); assert.ok(ridge.length > 0);
+	// 同じ壁（箱の南面・y＝40 m・鉛直）の 2 枚の三角形は同じ明るさ（法線の符号の誤差で明暗に割れない）
+	const tri = []; for (let i = 0; i < got.length; i += 3) tri.push(got.slice(i, i + 3));
+	const wallS = tri.filter(t3 => t3.every(p => Math.abs(p[1] - 40) < 0.05 && p[0] > -0.1 && p[0] < 8.1));
+	assert.equal(wallS.length, 2); assert.equal(wallS[0][0][3], wallS[1][0][3], "南の壁の 2 枚は同じ明るさ");
+	const wallN = tri.filter(t3 => t3.every(p => Math.abs(p[1] - 48) < 0.05 && p[0] > -0.1 && p[0] < 8.1 && p[2] < 30.5) && !t3.every(p => Math.abs(p[2] - 30) < 0.02));
+	assert.equal(wallN.length, 2); assert.equal(wallN[0][0][3], wallN[1][0][3]); assert.ok(wallN[0][0][3] > wallS[0][0][3], "北の壁は南の壁より明るい（北西からの光・外向きの巻き）");
 	const sh = new Set(got.map(p => p[3].toFixed(3))); assert.ok(sh.size >= 5, "面の向きで明るさが分かれる"); for (const p of got) assert.ok(p[3] > 0.55 && p[3] <= 1.0 && p[3] < 5);
 });
 console.log(`t-mlt-mesh: ${n} 件 OK`);

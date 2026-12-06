@@ -80,8 +80,8 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 			const ux = ll[i1 * 2] * mx - x0, uy = ll[i1 * 2 + 1] * my - y0, uz = m.z[i1] * m.unit - z0, vx = ll[i2 * 2] * mx - x0, vy = ll[i2 * 2 + 1] * my - y0, vz = m.z[i2] * m.unit - z0;
 			let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const nl = Math.hypot(nx, ny, nz);
 			if (!(nl > 0)) continue;   // つぶれた三角形
-			if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; }   // 上向きに揃える（巻きに頼らない・下向きの面＝底は上向きと同じ明るさ）
-			nx /= nl; ny /= nl; nz /= nl;
+			nx /= nl; ny /= nl; nz = Math.abs(nz / nl);   // 上下は向きを問わない（底は屋根と同じ明るさ）。水平の向きは巻き（外向き）のまま使う：
+			//   鉛直な壁は nz がほぼ 0＝符号は誤差で決まる。そこで法線を裏返すと、同じ壁の 2 枚の三角形で光の向きが逆になり、対角線で明暗に割れた（新宿の試し焼き 2026-12-06）
 			const sh = WALL + (ROOF - WALL) * nz + MESH_SUN * (1 - nz * nz) * ((-nx + ny) * Math.SQRT1_2 / (Math.hypot(nx, ny) || 1));
 			vtx(ll[i0 * 2], ll[i0 * 2 + 1], m.z[i0] * zk, sh); vtx(ll[i1 * 2], ll[i1 * 2 + 1], m.z[i1] * zk, sh); vtx(ll[i2 * 2], ll[i2 * 2 + 1], m.z[i2] * zk, sh);
 		}
