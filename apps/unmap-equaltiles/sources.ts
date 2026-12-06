@@ -66,7 +66,7 @@ export const equalTilesTerrain = (url: string, attribution: string | null = null
 	source: { type: "equaltiles-dem" as const, url, attribution: escHtml(attribution || DEM_ATTRIBUTION) },
 });
 
-export interface Sources { tiles: string; plus: string | null; /** 地理院の束（null＝読まない＝日本も OSM） */ gsi: string | null; /** 日本の建物の束（地理院の束を読む時だけ） */ gsiBld: string | null; /** 建物の束（null＝読まない＝基図の束に建物がある時だけ建物が出る） */ bld: string | null; /** EqualTiles の標高の置き場（null＝GEL を使う） */ dem: string | null; gel: string }
+export interface Sources { tiles: string; plus: string | null; /** 地理院の束（null＝読まない＝日本も OSM） */ gsi: string | null; /** 日本の建物の束（地理院の束を読む時だけ） */ gsiBld: string | null; /** PLATEAU LOD2 の建物の束（MLT・屋根と壁の三角形・試し＝?plateau=<URL> の時だけ・null＝読まない） */ plateau: string | null; /** 建物の束（null＝読まない＝基図の束に建物がある時だけ建物が出る） */ bld: string | null; /** EqualTiles の標高の置き場（null＝GEL を使う） */ dem: string | null; gel: string }
 /** 頁の URL（?tiles=・?plus=・?gsitiles=・?bldtiles=・?demtiles=・?gel=）から読む源を決める。置き場は必ず / で終える */
 export function sourcesFrom(href: string): Sources {
 	const q = new URL(href).searchParams, slash = (u: string) => u.replace(/\/?$/, "/");
@@ -76,7 +76,8 @@ export function sourcesFrom(href: string): Sources {
 	const gq = q.get("gsitiles"), gsi = gq === "0" || (!gq && !GSI_ON) ? null : slash((gq === "1" ? null : safeUrl(gq, href)) ?? DEFAULT_GSI);
 	const gbq = q.get("gsibld"), gsiBld = !gsi || gbq === "0" ? null : slash(safeUrl(gbq, href) ?? DEFAULT_GSI_BUILDINGS);
 	const gelQ = q.get("gel"), useGel = gelQ != null && gelQ !== "" && gelQ !== "0";
-	return { tiles: slash(safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES), plus, gsi, gsiBld, bld, dem: useGel ? null : slash(safeUrl(q.get("demtiles"), href) ?? DEFAULT_DEM), gel: (gelQ === "1" ? null : safeUrl(gelQ, href)) ?? DEFAULT_GEL };
+	const pq = safeUrl(q.get("plateau"), href), plateau = pq ? slash(pq) : null;   // 試し（2026-12-06）：既定の置き場は無い
+	return { tiles: slash(safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES), plus, gsi, gsiBld, plateau, bld, dem: useGel ? null : slash(safeUrl(q.get("demtiles"), href) ?? DEFAULT_DEM), gel: (gelQ === "1" ? null : safeUrl(gelQ, href)) ?? DEFAULT_GEL };
 }
 
 export interface TilesProbe { ok: boolean; reason?: string; minOrder?: number; maxOrder?: number; faces?: number; bytes?: number; made?: string; /** 目録の出典（標高の束） */ attribution?: string; ms: number }

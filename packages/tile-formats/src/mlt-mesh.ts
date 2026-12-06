@@ -1,0 +1,76 @@
+// 3 次元の三角形メッシュ（PLATEAU LOD2 の屋根・壁など）を MLT の層 1 つに書く／読む（2026-12-06・Kenji「書式があれば、それでつくり、描画は自作」）。
+//
+// MLT の幾何の列には「三角形に割った面」を入れる口がある（TRIANGLES＝地物ごとの三角形の数・INDEX＝頂点の添字・VERTEX＝頂点）。
+// ただし頂点は (x, y) の 2 次元だけ（仕様の 3 次元は未実装）。そこで高さ z は次の約束で同じ頂点の列の後ろに置く：
+//   ・地物 1 つ＝建物 1 棟＝Polygon・輪 1 つ（輪の頂点＝そのメッシュの頂点の並び・外形ではない）
+//   ・INDEX＝三角形の頂点の添字（その地物の最初の頂点から数える）・TRIANGLES＝地物ごとの三角形の数
+//   ・VERTEX＝全地物の (x, y) を並べた後ろに、同じ順の z を 1 つずつ（合計が奇数なら 0 を 1 つ足して偶数に）
+//     ＝頂点の数 N に対して列の長さは 2N + 2·ceil(N/2)。z の単位は Z_UNIT_M（1 cm）・地面（建物の足元）から上向き
+// 公式の解読器（@maplibre/mlt の decodeTile）でそのまま解ける（GpuVector）。z を知らない描き手は、真上から見た三角形（足形の塗り）として読める。
+// 符号化は素朴（varint・頂点は成分ごとの差分）＝配る時は束（PMTiles）の gzip に任せる。
+
+/** z の単位（m） */
+export const Z_UNIT_M = 0.01;
+/** メッシュ 1 つ（建物 1 棟）：xy＝タイルの中の座標（x, y, x, y…・枠の外へはみ出してよい）・z＝頂点ごとの高さ（Z_UNIT_M 単位）・tris＝三角形の頂点の添字 */
+export interface MltMesh { xy: Int32Array; z: Int32Array; tris: Uint32Array }
+
+class W {
+	b = new Uint8Array(1 << 16); n = 0;
+	private need(k: number): void { if (this.n + k > this.b.length) { const nb = new Uint8Array(Math.max(this.b.length * 2, this.n + k)); nb.set(this.b.subarray(0, this.n)); this.b = nb; } }
+	byte(v: number): void { this.need(1); this.b[this.n++] = v; }
+	varint(v: number): void { this.need(5); v >>>= 0; while (v > 0x7f) { this.b[this.n++] = (v & 0x7f) | 0x80; v >>>= 7; } this.b[this.n++] = v; }
+	bytes(a: Uint8Array): void { this.need(a.length); this.b.set(a, this.n); this.n += a.length; }
+	out(): Uint8Array { return this.b.slice(0, this.n); }
+}
+const zz = (v: number): number => ((v << 1) ^ (v >> 31)) >>> 0;
+// ストリームの頭＝[物理の型 << 4 | 論理の型][論理の技 1 << 5 | 技 2 << 2 | 物理の技][値の数][バイト数]（@maplibre/mlt の streamMetadataDecoder と同じ並び）
+const LENGTH = 3, DATA = 1, OFFSET = 2, L_PARTS = 2, L_RINGS = 3, L_TRIANGLES = 4, O_INDEX = 1, D_VERTEX = 3, VARINT = 2, CW_DELTA = 2;
+function stream(out: W, phys: number, logical: number, llt1: number, count: number, body: W): void {
+	out.byte((phys << 4) | logical); out.byte((llt1 << 5) | VARINT); out.varint(count); out.varint(body.n); out.bytes(body.b.subarray(0, body.n));
+}
+
+/** メッシュの列 → MLT の層 1 つ（そのままタイルに連結できる・属性の列は無し） */
+export function encodeMltMeshLayer(name: string, extent: number, meshes: readonly MltMesh[]): Uint8Array {
+	const types = new W(), parts = new W(), rings = new W(), ntri = new W(), index = new W(), vert = new W();
+	let N = 0, nIdx = 0, px = 0, py = 0;
+	for (const m of meshes) {
+		const nv = m.xy.length / 2;
+		if (m.z.length !== nv || m.tris.length % 3) throw new Error("mlt-mesh: bad mesh");
+		types.varint(2); parts.varint(1); rings.varint(nv); ntri.varint(m.tris.length / 3);   // 2＝POLYGON
+		for (let i = 0; i < m.tris.length; i++) { if (m.tris[i] >= nv) throw new Error("mlt-mesh: index out of range"); index.varint(m.tris[i]); }
+		for (let i = 0; i < nv; i++) { const x = m.xy[2 * i], y = m.xy[2 * i + 1]; vert.varint(zz(x - px)); vert.varint(zz(y - py)); px = x; py = y; }
+		N += nv; nIdx += m.tris.length;
+	}
+	// z の列：成分ごとの差分は (x, y) の組で進む＝z も 2 つずつ「1 つ前の同じ成分」との差になる
+	let i = 0;
+	for (const m of meshes) for (let k = 0; k < m.z.length; k++, i++) { const v = m.z[k]; if (i & 1) { vert.varint(zz(v - py)); py = v; } else { vert.varint(zz(v - px)); px = v; } }
+	if (N & 1) vert.varint(zz(0 - py));
+	const col = new W();
+	col.varint(6);
+	stream(col, LENGTH, 0, 0, meshes.length, types);
+	stream(col, LENGTH, L_PARTS, 0, meshes.length, parts);
+	stream(col, LENGTH, L_RINGS, 0, meshes.length, rings);
+	stream(col, LENGTH, L_TRIANGLES, 0, meshes.length, ntri);
+	stream(col, OFFSET, O_INDEX, 0, nIdx, index);
+	stream(col, DATA, D_VERTEX, CW_DELTA, 2 * N + 2 * Math.ceil(N / 2), vert);
+	const nameB = new TextEncoder().encode(name), body = new W();
+	body.varint(1); body.varint(nameB.length); body.bytes(nameB); body.varint(extent); body.varint(1); body.varint(4);   // タグ 1・列 1 つ＝幾何（型の番号 4）
+	body.bytes(col.b.subarray(0, col.n));
+	const o = new W(); o.varint(body.n); o.bytes(body.b.subarray(0, body.n));
+	return o.out();
+}
+
+/** 解読した幾何（GpuVector の中身）がこの約束のメッシュなら、地物ごとに切り分ける。違えば null（ただの三角形分割済みの面）。
+ *  ringOffsets＝地物ごとの頂点の境（輪 1 つずつ）・triangleOffsets＝地物ごとの三角形の境 */
+export function splitMltMeshes(n: number, vertexBuffer: ArrayLike<number>, indexBuffer: Uint32Array, triangleOffsets: ArrayLike<number>, ringOffsets: ArrayLike<number> | undefined): MltMesh[] | null {
+	if (!ringOffsets || ringOffsets.length !== n + 1 || triangleOffsets.length !== n + 1) return null;
+	const N = ringOffsets[n];
+	if (vertexBuffer.length !== 2 * N + 2 * Math.ceil(N / 2) || N === 0) return null;
+	const out = new Array<MltMesh>(n);
+	for (let i = 0; i < n; i++) {
+		const a = ringOffsets[i], b = ringOffsets[i + 1], nv = b - a, xy = new Int32Array(nv * 2), z = new Int32Array(nv);
+		for (let k = 0; k < nv; k++) { xy[2 * k] = vertexBuffer[2 * (a + k)]; xy[2 * k + 1] = vertexBuffer[2 * (a + k) + 1]; z[k] = vertexBuffer[2 * N + a + k]; }
+		out[i] = { xy, z, tris: indexBuffer.slice(triangleOffsets[i] * 3, triangleOffsets[i + 1] * 3) };
+	}
+	return out;
+}

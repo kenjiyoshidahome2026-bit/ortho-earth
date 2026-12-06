@@ -14,7 +14,9 @@
 // decode.js を読む realm では必ず登録が済んでいる。
 
 /** 地物のフラット表現＝coords [x,y,x,y,…]・ends＝各リング/線の終端 coord 添字・prog＝頂点ごとの線の進み 0..1（geojson の線＝MapLibre の lineMetrics・line-gradient の ["line-progress"]・geojsonvt.ts が書く） */
-export interface DecodedGeom { coords: Int32Array; ends: number[]; prog?: Float32Array }
+export interface DecodedGeom { coords: Int32Array; ends: number[]; prog?: Float32Array;
+	/** 3 次元の三角形メッシュ（MLT の mlt-mesh の約束・PLATEAU LOD2 など）：coords＝頂点の (x, y)・z＝頂点ごとの高さ（unit m 単位・足元から）・tris＝三角形の頂点の添字。在れば建物はこの三角形をそのまま描く（押し出さない） */
+	mesh?: { z: Int32Array; tris: Uint32Array; unit: number } }
 export type DecodedGeomType = "Point" | "LineString" | "Polygon";
 /** 解読済みの地物（type＝未知の型は undefined・geom＝無ければ null） */
 export interface DecodedFeature { type: DecodedGeomType | undefined; props: Record<string, unknown>; geom: DecodedGeom | null; id: number | undefined; /** 式の ["geometry-type"]（元の型）＝geojson の点置きで面や線を錨の点にして渡す時（注記・gjlabels） */ gt?: string }

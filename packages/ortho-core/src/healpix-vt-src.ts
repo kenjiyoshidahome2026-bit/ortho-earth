@@ -16,6 +16,8 @@ export interface HpxVtIndex {
 	replaces?: string[];
 	/** 束が中身を持つ範囲＝その段（order）のセルの番号（cells）。replaces の束はこの中では、タイルが無くても本体の層を捨てる（建物の束＝最も細かい段だけでも、日本の中は OSM の建物を出さない） */
 	cover?: { order: number; cells: number[] };
+	/** タイルの書式（省けば "mvt"）。"mlt"＝MapLibre Tile（3 次元のメッシュの建物＝PLATEAU LOD2 の束・2026-12-06）。読むには "#tile-formats" を MLT 入りへ差し替えておく */
+	format?: "mvt" | "mlt";
 	/** combineHpxVtSources の目録だけに付く：本体より細かい段（maxOrder）まで持つ足しの束が覆う所＝その中では maxOrder まで割ってよい（2026-12-05・日本だけ Norder 13） */
 	deep?: HpxDeep;
 }
@@ -47,7 +49,7 @@ export function checkHpxVtIndex(j: unknown): HpxVtIndex {
 	const i = j as Partial<HpxVtIndex> | null;
 	if (!i || !Number.isInteger(i.minOrder) || !Number.isInteger(i.maxOrder) || i.minOrder! > i.maxOrder! || !Array.isArray(i.faces)) throw new Error("hpx-vt: bad index.json");
 	for (const f of i.faces) if (!Number.isInteger(f?.face) || f.face < 0 || f.face > 11 || !/^[\w.-]+\.pmtiles$/.test(f.file ?? "")) throw new Error("hpx-vt: bad face entry in index.json");
-	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source, ...(Array.isArray(i.replaces) && i.replaces.length ? { replaces: i.replaces.filter(l => typeof l === "string") } : {}),
+	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source, ...(i.format === "mlt" ? { format: "mlt" as const } : {}), ...(Array.isArray(i.replaces) && i.replaces.length ? { replaces: i.replaces.filter(l => typeof l === "string") } : {}),
 		...(i.cover && Number.isInteger(i.cover.order) && Array.isArray(i.cover.cells) ? { cover: { order: i.cover.order, cells: i.cover.cells.filter(Number.isInteger) } } : {}) };
 }
 
@@ -84,11 +86,12 @@ export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn 
 	};
 	const tile = async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<TileData> => {
 		// 頼まれた層がこの束に無い（建物を別の束へ分けた後の基図に、建物だけの取り足しを頼んだ時など）＝取りに行かず、取って解いた時と同じ「層なし」を返す
-		if (need?.size) { const { index } = await load(); if (index.layers.length && ![...need].some(l => index.layers.includes(l))) return {}; }
+		const { index } = await load(), fmt = index.format ?? "mvt";
+		if (need?.size) { if (index.layers.length && ![...need].some(l => index.layers.includes(l))) return {}; }
 		const b = await raw(order, npix, signal);
 		if (!b) return { __empty: true };
-		await loadTileFormat("mvt");
-		return decodeTile(b, need, "mvt");
+		await loadTileFormat(fmt);
+		return decodeTile(b, need, fmt);
 	};
 	return {
 		index: async () => (await load()).index, raw, tile,

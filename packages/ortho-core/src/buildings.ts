@@ -6,7 +6,7 @@ import { tileLocalToLonLat } from "./tile.ts";
 import type { TileProj } from "./tilegrid.ts";
 import { polygons } from "./decode.ts";   // フラットgeom({coords,ends})→[flat, holes]（build と共用）
 import type { TileXYZ } from "./tile.ts";
-import type { DecodedTile, TileData } from "./tileformat.ts";
+import type { DecodedTile, DecodedGeom, TileData } from "./tileformat.ts";
 import type { BuildingsGeom } from "./scene.ts";
 
 import { worldRadiusM } from "./camera.ts";
@@ -21,6 +21,7 @@ const ROOF = 1.0, WALL = 0.76;             // 陰影（屋根明／壁暗）
  *  描き手の頂点シェーダが読み解く（≥ 5 なら壁＝陰影は WALL）＝屋根（1.0）・浮いた部分の底（WALL）・線と点（1.0）はそのまま */
 export const WALL_EDGE = 10;
 const CORNER_DEG = 25, CORNER_COS = Math.cos(CORNER_DEG * Math.PI / 180), CORNER_MIN_M = 2.5;   // 角＝折れが 25° 超・前後の辺がどちらも 2.5 m 以上
+const MESH_SUN = 0.12;   // メッシュの建物の、面の向きによる明るさの幅（北西からの光）
 const wallSh = (u: number, v: number, a: number, b: number): number => WALL_EDGE + 2 * (u + 2 * v + 4 * a + 8 * b);
 
 /** style.schema.buildings＝どの層のどの属性が建物の種別と階層を表すか */
@@ -58,7 +59,36 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 	const pjF = proj ? proj.toLonLat(src.extent, 0, 0) : null, tmp = [0, 0];
 	let ll = new Float64Array(256);   // 輪の頂点の経緯度（原点からの差）・使い回し
 
+	// 3 次元のメッシュの建物（MLT の mlt-mesh・PLATEAU LOD2・2026-12-06）：三角形をそのまま頂点の列へ（押し出さない）。
+	//   基準点＝全頂点の平均（1 棟で 1 つの足元の高さ）。陰影は三角形の向きから：水平な屋根 1.0・鉛直な壁 0.76 を基準に、北西からの光で ±MESH_SUN（勾配屋根と壁の面が見分けられる）
+	const meshFeature = (g: DecodedGeom & { mesh: NonNullable<DecodedGeom["mesh"]> }): void => {
+		const c = g.coords, m = g.mesh, nv = c.length / 2, tris = m.tris, zk = m.unit * EXAG / EARTH_M();
+		if (!nv || !tris.length) return;
+		if (ll.length < nv * 2) ll = new Float64Array(Math.max(nv * 2, ll.length * 2));
+		let sx = 0, sy = 0;
+		for (let i = 0; i < nv; i++) {
+			if (pjF) pjF(c[i * 2], c[i * 2 + 1], tmp, 0);
+			else { const q = tileLocalToLonLat(x, y, z, c[i * 2], c[i * 2 + 1], src.extent); tmp[0] = q[0]; tmp[1] = q[1]; }
+			sx += ll[i * 2] = tmp[0] - ox; sy += ll[i * 2 + 1] = tmp[1] - oy;
+		}
+		ax = sx / nv; ay = sy / nv;
+		const my = 111320, mx = my * Math.cos((oy + ay) * Math.PI / 180);   // 度 → m（1 棟の中＝平面で足りる）
+		reserve(tris.length);
+		for (let t = 0; t + 2 < tris.length; t += 3) {
+			const i0 = tris[t], i1 = tris[t + 1], i2 = tris[t + 2];
+			const x0 = ll[i0 * 2] * mx, y0 = ll[i0 * 2 + 1] * my, z0 = m.z[i0] * m.unit;
+			const ux = ll[i1 * 2] * mx - x0, uy = ll[i1 * 2 + 1] * my - y0, uz = m.z[i1] * m.unit - z0, vx = ll[i2 * 2] * mx - x0, vy = ll[i2 * 2 + 1] * my - y0, vz = m.z[i2] * m.unit - z0;
+			let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const nl = Math.hypot(nx, ny, nz);
+			if (!(nl > 0)) continue;   // つぶれた三角形
+			nx /= nl; ny /= nl; nz = Math.abs(nz / nl);   // 上下は向きを問わない（底は屋根と同じ明るさ）。水平の向きは巻き（外向き）のまま使う：
+			//   鉛直な壁は nz がほぼ 0＝符号は誤差で決まる。そこで法線を裏返すと、同じ壁の 2 枚の三角形で光の向きが逆になり、対角線で明暗に割れた（新宿の試し焼き 2026-12-06）
+			const sh = WALL + (ROOF - WALL) * nz + MESH_SUN * (1 - nz * nz) * ((-nx + ny) * Math.SQRT1_2 / (Math.hypot(nx, ny) || 1));
+			vtx(ll[i0 * 2], ll[i0 * 2 + 1], m.z[i0] * zk, sh); vtx(ll[i1 * 2], ll[i1 * 2 + 1], m.z[i1] * zk, sh); vtx(ll[i2 * 2], ll[i2 * 2 + 1], m.z[i2] * zk, sh);
+		}
+	};
+
 	for (const f of src.features) {
+		if (f.geom?.mesh) { meshFeature(f.geom as DecodedGeom & { mesh: NonNullable<DecodedGeom["mesh"]> }); continue; }   // 3 次元のメッシュ（PLATEAU LOD2）＝三角形をそのまま
 		if (B.levelKey && f.props[B.levelKey] !== 0) continue;        // 地上レベルのみ（階層の属性は申告側が指名）
 		const hk = B.heightKey ? +(f.props[B.heightKey] as number) : NaN, bk = B.minHeightKey ? +(f.props[B.minHeightKey] as number) : NaN;
 		const hM = hk > 0 ? hk : (B.heightByCode && B.heightByCode[f.props[B.codeKey as string] as string]) || B.defaultHeight || 10;
