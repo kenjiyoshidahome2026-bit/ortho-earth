@@ -9,6 +9,15 @@ Overture の建物は OSM の棟を含み、機械抽出（Microsoft・Google・
   python3 packages/ortho-core/scripts/overture-buildings.py --box=110.35,31.38,116.65,36.37 --out=bake-out/overture/henan.geojsonl [--release=2026-11-18.0] [--source=OpenStreetMap]
   … --within=cn-land.geojson   # 国の範囲（GeoJSON の Feature か geometry）：棟の外接矩形の中心がこの中の物だけ（箱は範囲を細切れにする用）
   箱の縁と範囲の縁は「外接矩形の中心」で決める＝隣の箱と二重にならない（焼き手が入れ先を決める重心とは別・入れ先は焼き手）
+
+Overture → MLT の通し（2026-12-07・全球 25.4 億棟を焼いた手順）：
+  1. 東経 2° の帯ごとにこの台本で取る（12 本並べる・帯は zstd などで縮めて置く）
+  2. mkfifo all.fifo; (zstdcat 帯*.geojsonl.zst > all.fifo) &
+     node packages/ortho-core/scripts/bake-healpix-osm.mjs --mixed=all.fifo --only=buildings --whole=buildings --min-order=12 --out=tiles
+     （FIFO は同期読み・進みが 10 分止まれば知らせる・100 万枚を超える一覧は tiles/tiles.txt）
+  3. node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=tiles --out=pm-mlt --mlt --verify=2000
+     （面ごとに MVT の束→ Rust の mlt convert --profile web --verify → MLT の束・tile type 6）
+  4. pm-mlt/index.json の source・attribution を Overture に書き換える（焼き手の既定は OSM と書く）
 """
 import sys, os, json, time, collections
 from urllib.parse import urlparse

@@ -24,11 +24,14 @@
 // 並列（2026-11-27・本人「可能ならば並列化しませんか？」）：読む口（ogr2ogr）は 1 本ずつ（--readers=2 で線と面を同時＝記憶に余裕がある時だけ）、切る・間引く・タイルへ詰めるのは働き手（worker_threads・既定＝コア数−1・--jobs=N）へ配る。
 //   働き手ごとに別の仮のファイルへ書く＝取り合いは無い。タイルの中の地物と部品は並べ直す＝働き手の数によらず同じタイルになる。
 // 出力：bake-out/hpx/osm/Norder{k}/Dir{d}/Npix{n}.mvt ＋ index.json { made, source, layers, minOrder, maxOrder, extent, tiles, bytes }。上げるのは uploader のボタン。
+//   タイルが 100 万枚を超える時は、一覧を tiles.txt（1 行 1 枚）に書き、index.json は tiles＝枚数・tileList＝"tiles.txt"（全球の Overture の建物 1,815 万枚で JSON 文字列の上限を超えた・2026-12-07）。
+//   --stall-warn=<秒>（既定 600）：読む・切るの進みがその間止まったら stderr に知らせる。FIFO（--mixed=<fifo>）は同期読み（lib/read-chunks.mjs）。
 // 許諾：© OpenStreetMap contributors（ODbL）。
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import { Readable } from "node:stream";
 import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
@@ -36,6 +39,8 @@ import { hpxPath, cellOf, nestOf } from "../src/healpix.ts";
 import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight, hpxWholeTile } from "../src/healpixvt.ts";
 import { decodeMVT } from "../src/decode.ts";
 import { openPMTiles } from "./lib/pm-read.mjs";
+import { readChunks, stallWatch } from "./lib/read-chunks.mjs";
+import { writeTileList } from "./lib/tile-list.mjs";
 import { prepareOsmHeights, osmHeightDir, plateauDir, gsiBuildingHeight } from "./lib/gsi-height.mjs";
 import { classifyGsi, gsiGeomToLonLat, gsiBuildingPart, gsiStitch, gsiFlagOk, gsiZoomFor, gsiTileRange, GSI_DEFAULT_URL, JAPAN_BOX, RIVER_COARSE_ORDER, RIVER_FINE_ORDER } from "./lib/gsi-vt.mjs";
 
@@ -290,10 +295,11 @@ async function main() {
 
 	// ── 読む：ogr2ogr の CSV（形は WKT）か、検定用のファイル（GeoJSONSeq か同じ CSV）を 2,000 行ずつ配る。線と面は同時 ──
 	const st = { lines: { seen: 0, used: 0 }, multipolygons: { seen: 0, used: 0 }, land: { seen: 0, used: 0 }, mixed: { seen: 0, used: 0 }, points: { seen: 0, used: 0 } }; let pieces = 0, lastTick = 0;
+	const stopWatch = stallWatch(() => st.lines.seen + st.multipolygons.seen + st.land.seen + st.mixed.seen + st.points.seen + pieces, +opt("stall-warn", 600), "読む・切る");   // --stall-warn=<秒>（既定 600・0 で無し）
 	const tick = force => { const now = Date.now(); if (!force && now - lastTick < 2000) return; lastTick = now; process.stdout.write(`\r線 ${st.lines.seen} 件（採った ${st.lines.used}）・面 ${st.multipolygons.seen} 件（採った ${st.multipolygons.used}）・混ざり ${st.mixed.seen} 件（採った ${st.mixed.used}）・陸 ${st.land.seen} 件・タイルの切れ ${pieces}・${((now - t0) / 1000).toFixed(0)} 秒   `); };
 	async function feed(layer, file, want) {
 		let input, ogr = null;
-		if (file) input = fs.createReadStream(file);
+		if (file) input = Readable.from(readChunks(file));   // FIFO は同期読み（lib/read-chunks.mjs）
 		else if (layer === "land") {   // 陸の多角形（shp）→ CSV（形は WKT）
 			const args = ["-f", "CSV", "/vsistdout/", LAND, "-lco", "GEOMETRY=AS_WKT"]; if (BOX) args.push("-spat", ...BOX.map(String));
 			ogr = spawn("ogr2ogr", args, { stdio: ["ignore", "pipe", "inherit"] }); input = ogr.stdout;
@@ -311,7 +317,7 @@ async function main() {
 		if (layer === "mixed") {   // 行に割らずに塊のまま配る（親の readline が詰まりになった＝ヨーロッパの試し焼き・2026-11-29）。塊は改行で終わる所で切る
 			let parts = [], size = 0, tail = null;
 			const sendRaw = () => { const raw = Buffer.concat(parts, size); parts = []; size = 0; jobs.push(run({ kind: layer, raw }).then(r => { st[layer].seen += r.seen; st[layer].used += r.used; pieces += r.pieces; tick(); })); };
-			for await (const chunk of file ? fs.createReadStream(file, { highWaterMark: 1 << 20 }) : input) {
+			for await (const chunk of file ? readChunks(file) : input) {
 				const i = chunk.lastIndexOf(10);
 				if (i < 0) { tail = tail ? Buffer.concat([tail, chunk]) : chunk; continue; }
 				if (tail) { parts.push(tail); size += tail.length; tail = null; }
@@ -373,7 +379,7 @@ async function main() {
 	if (LAND && !PACK_ONLY && (!ONLY || ONLY.has("earth"))) await feed("land", null, []);
 	if (!PACK_ONLY) { idle.length = 0; await Promise.all(ws.map(w => new Promise(done => { w.job = { done }; w.postMessage({ flush: 1 }); })));   // 全員の残りを書き出す（1 人ずつ名指しで＝返事で空きに戻る）
 	}
-	tick(true);
+	stopWatch(); tick(true);
 	const seen = st.lines.seen + st.multipolygons.seen + st.land.seen + st.mixed.seen + st.points.seen, used = st.lines.used + st.multipolygons.used + st.land.used + st.mixed.used + st.points.used, tRead = (Date.now() - t0) / 1000;
 	console.log(`\n読み終わり：${seen} 件を見た・採った ${used} 件・タイルの切れ ${pieces}・${tRead.toFixed(0)} 秒`);
 
@@ -391,7 +397,7 @@ async function main() {
 	// 地理院の束：中身を持つ範囲（Norder 7 のセル）＝描く側は、この中では本体の置き換える層を捨て、本体より細かい段（Norder 13）まで読む
 	const COVER = 7, cover = new Set();
 	if (GSI) for (const rel of written) { const k = +/^Norder(\d+)/.exec(rel)[1], n = +/Npix(\d+)/.exec(rel)[1]; if (k >= COVER) cover.add(Math.floor(n / 4 ** (k - COVER))); }
-	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: GSI ? source : `${source}・© OpenStreetMap contributors・ODbL`, ...(GSI ? { replaces: ONLY && ONLY.size === 1 && ONLY.has("buildings") ? ["buildings"] : GSI_REPLACES.filter(L => !ONLY || ONLY.has(L)) } : {})   /* 建物の束も replaces＝buildings＝日本の中（cover）は OSM の建物を出さない（無いと OSM と地理院の建物が重なる・2026-12-05） */, layers: (ONLY ? LAYERS.filter(L => ONLY.has(L)) : LAYERS).filter(L => GSI ? L !== "earth" && L !== "landuse" : L !== "boundaries"), minOrder: MIN, maxOrder: MAX, ...(cover.size ? { cover: { order: COVER, cells: [...cover].sort((a, b) => a - b) } } : {}), extent: EXT, tiles: written, bytes }) + "\n");
+	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: GSI ? source : `${source}・© OpenStreetMap contributors・ODbL`, ...(GSI ? { replaces: ONLY && ONLY.size === 1 && ONLY.has("buildings") ? ["buildings"] : GSI_REPLACES.filter(L => !ONLY || ONLY.has(L)) } : {})   /* 建物の束も replaces＝buildings＝日本の中（cover）は OSM の建物を出さない（無いと OSM と地理院の建物が重なる・2026-12-05） */, layers: (ONLY ? LAYERS.filter(L => ONLY.has(L)) : LAYERS).filter(L => GSI ? L !== "earth" && L !== "landuse" : L !== "boundaries"), minOrder: MIN, maxOrder: MAX, ...(cover.size ? { cover: { order: COVER, cells: [...cover].sort((a, b) => a - b) } } : {}), extent: EXT, ...writeTileList(OUT, written, opt("tile-list-inline") ? +opt("tile-list-inline") : undefined), bytes }) + "\n");   // 一覧が大きい（100 万枚超）時は tiles.txt へ（lib/tile-list.mjs）
 	const orders = Object.keys(perOrder).map(Number).sort((a, b) => a - b), tAll = (Date.now() - t0) / 1000;
 	console.log(`\n[hpx-osm] ${written.length} 枚・${(bytes / 1e6).toFixed(1)} MB・500 KB を超えるタイル ${big} 枚・段ごと ${orders.map(k => `N${k}:${perOrder[k]}`).join(" ")}・${tAll.toFixed(0)} 秒（読む・切る ${tRead.toFixed(0)}・詰める ${(tAll - tRead).toFixed(0)}）`);
 	console.log(`  段ごとの大きさ（枚・合計・1 枚の最大）：${orders.map(k => `N${k} ${perOrder[k]} 枚 ${(perBytes[k] / 1e6).toFixed(1)} MB 最大 ${(perMax[k] / 1e3).toFixed(0)} KB`).join("／")}`);
