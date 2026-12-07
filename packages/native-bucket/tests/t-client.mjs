@@ -99,6 +99,12 @@ const gz = async u8 => new Uint8Array(await new Response(new Blob([u8]).stream()
 	upstream.length = 0;
 	ok("許可表の外・鍵なし＝proxy は 403 → 直に取る", await F("https://other.test/a.txt", "text") === "hello");
 	ok("直に取る時は proxy を通らない（転送先へ直）", upstream.some(u => urlOf(u.url).origin === "https://other.test" && urlOf(u.url).pathname === "/a.txt" && urlOf(u.url).searchParams.has("_t")));
+	// proxy と同じホストの物（bucket の公開ファイル）＝check を出さず直に取る（proxy は自分宛を self-reference の 403 で断る＝無駄な 1 本だった）
+	const real1 = globalThis.fetch, selfSeen = [];
+	globalThis.fetch = async (u, i) => { const x = urlOf(u); if (x.origin !== API) return real1(u, i); selfSeen.push(x.pathname + x.search); return x.pathname === "/bucket/self.txt" ? new Response("mine") : new Response("no", { status: 404 }); };
+	ok("同じホストの物：直に取れる", await F(API + "/bucket/self.txt", "text") === "mine");
+	ok("同じホストの物：check を出さない", selfSeen.length === 1 && selfSeen[0].startsWith("/bucket/self.txt?_t="), JSON.stringify(selfSeen));
+	globalThis.fetch = real1;
 	upstream.length = 0;
 	const nk = nativeBucket(API, { apiKey: KEY });
 	ok("鍵あり＝許可表の外も proxy を通る", await nk.Fetch("https://other.test/a.txt", "text") === "hello");

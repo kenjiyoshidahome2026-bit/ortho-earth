@@ -249,7 +249,10 @@ export function buildLabels({ layers, z, x, y, stateOf = null, proj = null }: La
 			for (const ch of text) codepoints.add(ch.codePointAt(0)!);
 			const lay = layoutOf(L, lo, ctx, ml);
 			const lg = spacingPx ? `${tkey}/${li}/${fi}/${sp.part ?? 0}` : null;   // symbol-spacing の群＝1 本の線（タイル・層・地物・部分）の中だけ（MapLibre と同じ＝隣の区間の同名の道は両方出る）
-			const line: LabelLine = !onLine ? {} : upright ? { mw: 0, ...(spacingPx ? { sp: spacingPx, lg } : {}) } : whole ? ((): LabelLine => {
+			// 点の注記の間引き（EqualTiles だけ・2026-12-08）：style が点の層に symbol-spacing を書いていれば、同じ層・同じ文字の点はその間隔（画面 px）より近くに置かない（labels2d の群）。
+			//   地理院の注記は 1 つの市町村名を 10〜20 km おきに 2〜3 点持つ＝z12 の 1 画面に「甲府市」が 2 つ出た。メルカトルの style（MapLibre は点の symbol-spacing を読まない）は変えない
+			const ptSp = !onLine && proj && lo["symbol-spacing"] != null ? Math.max(0, num(evalExpr(lo["symbol-spacing"], ctx), 0)) : 0;
+			const line: LabelLine = !onLine ? (ptSp ? { sp: ptSp } : {}) : upright ? { mw: 0, ...(spacingPx ? { sp: spacingPx, lg } : {}) } : whole ? ((): LabelLine => {
 				const path = new Float64Array(sp.n! * 2); for (let i = 0; i < sp.n!; i++) { const q = toLL(g.coords[sp.s! + i * 2], g.coords[sp.s! + i * 2 + 1], src.extent); path[i * 2] = q[0]; path[i * 2 + 1] = q[1]; }
 				const w = toLL(0, 0, src.extent), e2 = toLL(src.extent, src.extent, src.extent);
 				// メルカトルでないタイル（HEALPix・2026-11-29）：(a) タイルは経緯度の矩形でない（菱形）＝角 2 つの枠は幅 0 になりうる＝錨が 1 つも置けない（本番の ?hpxvt=only で名前が全部消えた）→ 枠で裁かない（線はタイルで切ってある）
