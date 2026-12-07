@@ -54,7 +54,7 @@ export const DEFAULT_GSI_BUILDINGS = "https://api.ortho-earth.com/bucket/GIS/hpx
 /** 地理院の束を既定で読むか（2026-12-05 基図と建物を R2 に置いた・Kenji「切り替える」＝true・?gsitiles=0 で OSM だけ） */
 export const GSI_ON = true;
 /** PLATEAU の建物と橋梁（LOD2 の屋根・壁の三角形・MLT・全国 440 市区町村＋橋梁 42 セット）の束（2026-12-06 Kenji「焼きあがったら plateau が出ることを既定にしましょう」） */
-export const DEFAULT_PLATEAU = "https://api.ortho-earth.com/bucket/GIS/hpx/plateau-japan-v2/";   // v2（2026-12-06）＝置き換え（replaces）なし＝市区町村の境で地理院の建物が消えない。足形は地理院の v2 の束が外してある＝必ず対で切り替える
+export const DEFAULT_PLATEAU = "https://api.ortho-earth.com/bucket/GIS/hpx/plateau-japan-v3/";   // v3（2026-12-07）＝巻きを焼く側で外向きにそろえた（表示側は棟ごとの体積だけ）。v2（2026-12-06）＝置き換え（replaces）なし＝市区町村の境で地理院の建物が消えない。足形は地理院の v2 の束が外してある＝必ず対で切り替える
 /** PLATEAU の束を既定で読む（?plateau=0 で読まない・?plateau=<URL> で差し替え） */
 export const PLATEAU_ON = true;
 export const PLATEAU_ATTRIBUTION = '<a href="https://www.mlit.go.jp/plateau/" target="_blank">3D都市モデル（Project PLATEAU）国土交通省</a>（CC BY 4.0）を加工して作成';
