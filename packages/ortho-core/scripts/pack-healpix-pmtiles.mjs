@@ -37,7 +37,7 @@ const ATTR = opt("attribution-file", null) ? fs.readFileSync(path.resolve(ROOT, 
 const TILES = await readTileList(IN, idx);   // index.json の tiles（配列）か tiles.txt（100 万枚超・lib/tile-list.mjs）
 if (!TILES.length) { console.error(`タイルの一覧が無い：${path.join(IN, "index.json")}`); process.exit(1); }
 // --mlt[=<mlt の実行ファイル>]：MVT のタイルの山から、面ごとに MLT の束を直に作る（2026-12-07・Kenji「最終的に overture の MLT 変換がストレートにできればいい」）。
-//   面ごとに MVT の束を仮に書いて読み戻しを確かめ、Rust の `mlt convert <MVT の束> <MLT の束> --profile web --verify`（v0.9.1〜・地物の順を保つ・全層を解いて元と突き合わせる）で MLT にし、MVT の仮の束は消す（--keep-mvt で残す）。
+//   面ごとに MVT の束を仮に書いて読み戻しを確かめ、Rust の `mlt convert <MVT の束> <MLT の束> --profile web --tile-compression gzip --verify`（v0.9.1〜・地物の順を保つ・全層を解いて元と突き合わせる）で MLT にし、MVT の仮の束は消す（--keep-mvt で残す）。
 //   出力の束の頭は tile type 6（MLT）・メタの healpix 節は mlt convert がそのまま写す（確かめる）。目録は format:"mlt"。
 const MLT = process.argv.some(a => a === "--mlt" || a.startsWith("--mlt=")) ? (opt("mlt") || "mlt") : null, KEEP_MVT = process.argv.includes("--keep-mvt");
 if (MLT && idx.format && idx.format !== "mvt") { console.error(`--mlt は MVT のタイルの山だけ（format=${idx.format}）`); process.exit(1); }
@@ -158,7 +158,8 @@ for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 // MVT の束（読み戻し済み）→ MLT の束。返り＝MLT の束の大きさ
 function toMlt(face, mvtPath, mltPath, list) {
 	const t1 = Date.now(); fs.rmSync(mltPath, { force: true });
-	execFileSync(MLT, ["convert", mvtPath, mltPath, "--profile", "web", "--verify"], { stdio: ["ignore", "ignore", "inherit"] });
+	// --tile-compression gzip：付けないと mlt convert はタイルを縮めずに格納し、MVT（gzip）の束より大きくなる（シンガポール 42 枚で 108 %・付けると 76 %・OSM の基図 face8 は 888 → 868 MB・2026-12-07）
+	execFileSync(MLT, ["convert", mvtPath, mltPath, "--profile", "web", "--tile-compression", "gzip", "--verify"], { stdio: ["ignore", "ignore", "inherit"] });
 	const r = openPm(mltPath), h = r.header, n = Number(h.readBigUint64LE(72));
 	const bad = [];
 	if (h[99] !== 6) bad.push(`tile type ${h[99]}（6＝MLT のはず）`);

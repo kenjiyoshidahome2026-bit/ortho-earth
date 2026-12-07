@@ -25,6 +25,7 @@
 //   働き手ごとに別の仮のファイルへ書く＝取り合いは無い。タイルの中の地物と部品は並べ直す＝働き手の数によらず同じタイルになる。
 // 出力：bake-out/hpx/osm/Norder{k}/Dir{d}/Npix{n}.mvt ＋ index.json { made, source, layers, minOrder, maxOrder, extent, tiles, bytes }。上げるのは uploader のボタン。
 //   タイルが 100 万枚を超える時は、一覧を tiles.txt（1 行 1 枚）に書き、index.json は tiles＝枚数・tileList＝"tiles.txt"（全球の Overture の建物 1,815 万枚で JSON 文字列の上限を超えた・2026-12-07）。
+//   --mixed=- ＝標準入力から読む（`overture-buildings.py --out=- | … --mixed=-`＝中間の GeoJSONSeq を置かない）。
 //   --stall-warn=<秒>（既定 600）：読む・切るの進みがその間止まったら stderr に知らせる。FIFO（--mixed=<fifo>）は同期読み（lib/read-chunks.mjs）。
 // 許諾：© OpenStreetMap contributors（ODbL）。
 import fs from "node:fs";
@@ -39,7 +40,7 @@ import { hpxPath, cellOf, nestOf } from "../src/healpix.ts";
 import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight, hpxWholeTile } from "../src/healpixvt.ts";
 import { decodeMVT } from "../src/decode.ts";
 import { openPMTiles } from "./lib/pm-read.mjs";
-import { readChunks, stallWatch } from "./lib/read-chunks.mjs";
+import { readChunks, linesSync, stallWatch } from "./lib/read-chunks.mjs";
 import { writeTileList } from "./lib/tile-list.mjs";
 import { prepareOsmHeights, osmHeightDir, plateauDir, gsiBuildingHeight } from "./lib/gsi-height.mjs";
 import { classifyGsi, gsiGeomToLonLat, gsiBuildingPart, gsiStitch, gsiFlagOk, gsiZoomFor, gsiTileRange, GSI_DEFAULT_URL, JAPAN_BOX, RIVER_COARSE_ORDER, RIVER_FINE_ORDER } from "./lib/gsi-vt.mjs";
@@ -216,7 +217,7 @@ function worker() {
 	async function pack(files) {   // 1 つの束（働き手ごとのファイルの組）→ タイル。返り＝[相対パス, 大きさ] の列
 		// 記憶を抑える：まず行を文字列のままタイルごとに分け（＝ファイルの大きさ程度）、座標の配列に開くのは 1 タイルずつ（開いた配列は文字列の 20 倍ほど重い＝束ごと開くと全国で 100 GB 級になった・2026-11-27）
 		const by = new Map(), made = [];
-		for (const file of files) for await (const l of readline.createInterface({ input: fs.createReadStream(path.join(TMP, file)), crlfDelay: Infinity })) {
+		for (const file of files) for (const l of linesSync(path.join(TMP, file))) {   // 同期で読む（全球の焼きで、この段の読みもスレッドプールごと止まった・lib/read-chunks.mjs）
 			if (!l) continue;
 			const i = l.indexOf("\t"), key = l.slice(0, i);
 			if (FACE >= 0) { const j = key.indexOf("/"); if (Math.floor(+key.slice(j + 1) / 4 ** +key.slice(0, j)) !== FACE) continue; }   // 面を選んで詰める（top の束は全部の面が混ざっている）
@@ -393,7 +394,11 @@ async function main() {
 	})));
 	for (const w of ws) await w.terminate();
 	if (!process.argv.includes("--keep-tmp")) fs.rmSync(TMP, { recursive: true, force: true });
-	written.sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+	{   // 並べる：段 → npix（＝パスの数字順と同じ並び）。localeCompare は 1,815 万枚で分単位＝数の鍵で（13 秒）
+		const key = rel => { const m = /^Norder(\d+)\/Dir\d+\/Npix(\d+)/.exec(rel); return +m[1] * 2 ** 40 + +m[2]; };
+		const ks = Float64Array.from(written, key), ix = Uint32Array.from(written, (_, i) => i).sort((a, b) => ks[a] - ks[b]), w = Array.from(ix, i => written[i]);
+		for (let i = 0; i < w.length; i++) written[i] = w[i];
+	}
 	// 地理院の束：中身を持つ範囲（Norder 7 のセル）＝描く側は、この中では本体の置き換える層を捨て、本体より細かい段（Norder 13）まで読む
 	const COVER = 7, cover = new Set();
 	if (GSI) for (const rel of written) { const k = +/^Norder(\d+)/.exec(rel)[1], n = +/Npix(\d+)/.exec(rel)[1]; if (k >= COVER) cover.add(Math.floor(n / 4 ** (k - COVER))); }

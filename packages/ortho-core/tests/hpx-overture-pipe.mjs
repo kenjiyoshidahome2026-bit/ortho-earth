@@ -41,6 +41,17 @@ ok(idx.tileList === "tiles.txt" && typeof idx.tiles === "number" && idx.tiles > 
 const list = (await readTileList(out, idx));
 ok(list.length === idx.tiles && list.every(r => fs.existsSync(path.join(out, r))), "tiles.txt の全行がタイルのファイル");
 
+// 1b. 入口が違っても同じタイル（バイト列まで）：普通のファイル（同期読み）・標準入力（--mixed=-＝overture-buildings.py --out=- から 1 本の管）
+{
+	const tree = dir => list.map(r => r + ":" + fs.readFileSync(path.join(dir, r)).toString("base64")).join("\n"), want = tree(out);
+	for (const [name, mixed, io] of [["ファイル", src, {}], ["標準入力（--mixed=-）", "-", { input: fs.readFileSync(src) }]]) {
+		const o = path.join(tmp, "tiles-" + (mixed === "-" ? "stdin" : "file"));
+		execFileSync(process.execPath, [path.join(SCRIPTS, "bake-healpix-osm.mjs"), `--mixed=${mixed}`, "--only=buildings", "--whole=buildings", "--min-order=12", `--out=${o}`, "--jobs=2"], { encoding: "utf8", timeout: 120000, stdio: ["pipe", "pipe", "pipe"], ...io });
+		const i2 = JSON.parse(fs.readFileSync(path.join(o, "index.json"), "utf8"));
+		ok(Array.isArray(i2.tiles) && i2.tiles.join() === list.join() && tree(o) === want, `${name}から焼いても FIFO と同じタイル（${i2.tiles.length} 枚・バイト列まで・一覧は数の順）`);
+	}
+}
+
 // 2. 束ねる（tiles.txt から）
 const p1 = execFileSync(process.execPath, [path.join(SCRIPTS, "pack-healpix-pmtiles.mjs"), `--in=${out}`, `--out=${pm}`, "--verify=50"], { encoding: "utf8" });
 const ip = JSON.parse(fs.readFileSync(path.join(pm, "index.json"), "utf8"));
@@ -56,7 +67,7 @@ else {
 	ok(im.format === "mlt" && im.tiles === idx.tiles, "--mlt：目録は format mlt・同じ枚数");
 	for (const f of im.faces) {
 		const h = Buffer.alloc(127), fd = fs.openSync(path.join(pmM, f.file), "r"); fs.readSync(fd, h, 0, 127, 0); fs.closeSync(fd);
-		ok(h[99] === 6 && Number(h.readBigUint64LE(72)) === f.tiles, `--mlt：${f.file} は tile type 6・${f.tiles} 枚`);
+		ok(h[99] === 6 && h[98] === 2 && Number(h.readBigUint64LE(72)) === f.tiles, `--mlt：${f.file} は tile type 6・タイルは gzip・${f.tiles} 枚`);
 	}
 	ok(!fs.readdirSync(pmM).some(n => n.endsWith(".mvt.pmtiles")), "--mlt：MVT の仮の束は消える");
 }
