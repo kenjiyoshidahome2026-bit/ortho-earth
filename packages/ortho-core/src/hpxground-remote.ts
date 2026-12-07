@@ -76,15 +76,14 @@ export interface HpxGroundRemote extends HpxGroundDem {
 	call<T = unknown>(method: HpxRemoteCall, args: unknown[]): Promise<T>;
 	/** 別のスレッドへの口（port）を worker に足す（順に回して振り分ける）＝そのスレッドも同じ worker・同じ控えを使う */ attach(port: MessagePort): void; /** worker を止める（待っている頼みは失敗で返す） */ dispose(): void; readonly workers: number }
 /** 描画のスレッドの窓口。spawn＝worker を 1 本作る（作れなければ null＝呼び手は同じスレッドの読み手へ戻す）。workers＝本数（既定 2） */
-/** 控えの予算（cacheBytes）は全 worker の合計＝1 本あたりは本数で割る（既定 512 MB・低メモリ 64 MB。2026-12-07：192 MB では中間ズーム（各段の差分＝親の鎖も要る）の寄り引き 1 往復で
- *  約 140 枚を取り直して展開し直していた＝512 MB で 6 枚（M1・日本アルプス z12）。2026-12-03：前は 1 本ごとに 192 MB＝2 本で同じタイルを 2 重に持っていた）。
+/** 控えの予算（cacheBytes）は全 worker の合計＝1 本あたりは本数で割る（既定 192 MB・低メモリ 64 MB。2026-12-03：前は 1 本ごとに 192 MB＝2 本で同じタイルを 2 重に持っていた）。
  *  地面の 1 枚（patch）は番地で worker を決める＝近い番地は同じ worker の同じ控えに当たる（2 本で同じ標高タイルを 2 度復号しない） */
 export function remoteHpxGroundDem(spawn: () => HpxGroundWorkerLike | null, url: string, o: { lowMem?: boolean; workers?: number; cacheBytes?: number } = {}): HpxGroundRemote | null {
 	interface Lane { w: HpxGroundWorkerLike; busy: number }
 	const lanes: Lane[] = [], wait = new Map<number, { resolve: (r: HpxGroundResponse & { ok: true }) => void; reject: (e: Error) => void; lane: Lane }>();
 	let seq = 0, dead = false, rr = 0;
 	const failLane = (lane: Lane, why: string): void => { for (const [id, p] of wait) if (p.lane === lane) { wait.delete(id); lane.busy--; p.reject(new Error(why)); } };
-	const nW = Math.max(1, o.workers ?? 2), laneBytes = Math.round((o.cacheBytes ?? (o.lowMem ? 64 : 512) * 1048576) / nW);
+	const nW = Math.max(1, o.workers ?? 2), laneBytes = Math.round((o.cacheBytes ?? (o.lowMem ? 64 : 192) * 1048576) / nW);
 	for (let i = 0; i < nW; i++) {
 		let w: HpxGroundWorkerLike | null = null;
 		try { w = spawn(); } catch { w = null; }

@@ -13,30 +13,16 @@
 // 起点（2026-12-02）：目録の rootOrder の段（無ければ minOrder）が親との差の起点＝予測なし。それより粗い段（見渡し用の Norder 0・1）も予測なしの高さそのもの。
 // 依存なし＝焼き手（scripts/encode-healpix-demdiff.mjs）・読む側・検定（tests/healpix-demdiff.mjs）が使う。
 
-// 2 倍の引き伸ばしで読む親の画素と端数は、列（行）ごとに決まる＝幅と象限の寄せ（0 か W/2）ごとに 1 度だけ作る（2026-12-07）。
-// 旧＝画素ごとに min／max／floor を計算（512² で 26 万回×2）。値の式と演算の順は同じ＝ビット同値
-interface UpAxis { i0: Int32Array; i1: Int32Array; f: Float64Array }
-const upAxes = new Map<number, UpAxis>();
-function upAxis(W: number, o: number): UpAxis {
-	const key = W * 2 + (o ? 1 : 0);
-	let ax = upAxes.get(key);
-	if (!ax) {
-		const M = W - 1, i0 = new Int32Array(W), i1 = new Int32Array(W), f = new Float64Array(W);
-		for (let x = 0; x < W; x++) { const p = Math.min(M, Math.max(0, o + (x + 0.5) / 2 - 0.5)); i0[x] = Math.floor(p); i1[x] = Math.min(M, i0[x] + 1); f[x] = p - i0[x]; }
-		upAxes.set(key, ax = { i0, i1, f });
-	}
-	return ax;
-}
 /** 親（W×W・復号した値・NaN＝無効）の象限 i（NESTED の順＝列 (i&1)・行 (i>>1)）を 2 倍に引き伸ばした予測（1/div m に丸める・既定＝整数 m・NaN＝親が無い） */
 export function hpxUpsampleQuadrant(parent: ArrayLike<number> | null | undefined, i: number, W: number, div = 1): Float32Array {
 	const out = new Float32Array(W * W);
 	if (!parent) return out.fill(NaN);
-	const ax = upAxis(W, (i & 1) * (W >> 1)), ay = upAxis(W, (i >> 1) * (W >> 1)), X0 = ax.i0, X1 = ax.i1, FX = ax.f, one = div === 1;
+	const ox = (i & 1) * (W >> 1), oy = (i >> 1) * (W >> 1), M = W - 1;
 	for (let y = 0; y < W; y++) {
-		const r0 = ay.i0[y] * W, r1 = ay.i1[y] * W, fy = ay.f[y], row = y * W;
+		const py = Math.min(M, Math.max(0, oy + (y + 0.5) / 2 - 0.5)), y0 = Math.floor(py), y1 = Math.min(M, y0 + 1), fy = py - y0;
 		for (let x = 0; x < W; x++) {
-			const x0 = X0[x], x1 = X1[x], fx = FX[x];
-			const a = parent[r0 + x0], b = parent[r0 + x1], c = parent[r1 + x0], d = parent[r1 + x1];
+			const px = Math.min(M, Math.max(0, ox + (x + 0.5) / 2 - 0.5)), x0 = Math.floor(px), x1 = Math.min(M, x0 + 1), fx = px - x0;
+			const a = parent[y0 * W + x0], b = parent[y0 * W + x1], c = parent[y1 * W + x0], d = parent[y1 * W + x1];
 			let v: number;
 			if (a === a && b === b && c === c && d === d) { const t = a + (b - a) * fx, u = c + (d - c) * fx; v = t + (u - t) * fy; }
 			else {
@@ -47,7 +33,7 @@ export function hpxUpsampleQuadrant(parent: ArrayLike<number> | null | undefined
 				if (d === d) { const k = fx * fy; s += d * k; w += k; }
 				v = w > 1e-9 ? s / w : NaN;
 			}
-			out[row + x] = v === v ? (one ? Math.round(v) : Math.round(v * div) / div) : NaN;
+			out[y * W + x] = v === v ? (div === 1 ? Math.round(v) : Math.round(v * div) / div) : NaN;
 		}
 	}
 	return out;
@@ -90,12 +76,8 @@ export function decodeHpxDemDiff(bytes: Uint8Array, pred: ArrayLike<number> | nu
 	let p = M + (hasMask ? n >> 3 : 0);
 	for (let i = 0; i < n; i++) {
 		if (hasMask && !(bytes[M + (i >> 3)] & (1 << (i & 7)))) continue;
-		// varint：4 バイトまで（2^28 未満＝ほぼ全部）は整数のビット演算で読む。それを越える分だけ旧の足し上げ（値は同じ・2026-12-07）
-		let b = bytes[p++], z = b & 127;
-		if (b & 128) { b = bytes[p++]; z |= (b & 127) << 7;
-			if (b & 128) { b = bytes[p++]; z |= (b & 127) << 14;
-				if (b & 128) { b = bytes[p++]; z |= (b & 127) << 21;
-					if (b & 128) { let mul = 268435456; do { b = bytes[p++]; z += (b & 127) * mul; mul *= 128; } while (b & 128); } } } }
+		let z = 0, mul = 1, b: number;
+		do { b = bytes[p++]; z += (b & 127) * mul; mul *= 128; } while (b & 128);
 		const q = z & 1 ? -(z + 1) / 2 : z / 2, pr = pred ? pred[i] : NaN;
 		out[i] = ((pr === pr ? Math.round(pr * div) : 0) + q * step) / div;
 	}

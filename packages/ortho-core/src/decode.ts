@@ -104,40 +104,26 @@ function readFeature(pbf: Pbf, keys: string[], values: unknown[]): DecodedFeatur
 // geometry commands → フラット coords + ends。共有スクラッチに展開し feature 毎に1回の slice で確定。
 let scratch = new Int32Array(1 << 12);
 function grow(min: number): void { const b = new Int32Array(Math.max(scratch.length * 2, min)); b.set(scratch); scratch = b; }
-// 形状の命令列は 32 ビットの varint の並び＝ここだけ器（Pbf）を通さず、バイト列を直に読む（2026-12-07）。
-// 旧＝頂点ごとに pbf.readSVarint() を 2 回（readVarint の呼び出し＋ % と / の浮動小数のジグザグ）＝M1 の実測で、中間ズームの寄り引き 1 往復の
-// CPU 20 秒のうち 6.7 秒（readSVarint 4.4＋readGeometry 2.3）がここだった。値は同じ（符号なし 32 ビット → ジグザグ → 符号つき 32 ビット）
-let gB: Uint8Array = new Uint8Array(0), gP = 0;
-function gv(): number {
-	let b = gB[gP++], v = b & 0x7f; if (b < 0x80) return v;
-	b = gB[gP++]; v |= (b & 0x7f) << 7; if (b < 0x80) return v;
-	b = gB[gP++]; v |= (b & 0x7f) << 14; if (b < 0x80) return v;
-	b = gB[gP++]; v |= (b & 0x7f) << 21; if (b < 0x80) return v;
-	b = gB[gP++]; v |= (b & 0x0f) << 28;
-	while (b >= 0x80) b = gB[gP++];   // 32 ビットを越える分は読み飛ばす（形状には現れない）
-	return v;
-}
 function readGeometry(pbf: Pbf): DecodedGeom {
 	const end = pbf.readVarint() + pbf.pos;
 	const ends: number[] = [];
 	let n = 0, lineStart = -1;   // lineStart＝現在の線/リング先頭の coords 添字（-1=未開始）
-	let cmd = 1, length = 0, x = 0, y = 0, v = 0;
-	gB = pbf.buf; gP = pbf.pos;
-	while (gP < end) {
+	let cmd = 1, length = 0, x = 0, y = 0;
+	while (pbf.pos < end) {
 		if (length <= 0) {
-			v = gv();
-			cmd = v & 7; length = v >>> 3;
+			const cmdLen = pbf.readVarint();
+			cmd = cmdLen & 7; length = cmdLen >> 3;
 			if (length === 0) continue;
 		}
 		length--;
 		if (cmd === 1) {          // MoveTo＝新しい線/リング開始
-			v = gv(); x += (v >>> 1) ^ -(v & 1); v = gv(); y += (v >>> 1) ^ -(v & 1);
+			x += pbf.readSVarint(); y += pbf.readSVarint();
 			if (lineStart >= 0) ends.push(n);
 			lineStart = n;
 			if (n + 2 > scratch.length) grow(n + 2);
 			scratch[n++] = x; scratch[n++] = y;
 		} else if (cmd === 2) {   // LineTo
-			v = gv(); x += (v >>> 1) ^ -(v & 1); v = gv(); y += (v >>> 1) ^ -(v & 1);
+			x += pbf.readSVarint(); y += pbf.readSVarint();
 			if (lineStart >= 0) {
 				if (n + 2 > scratch.length) grow(n + 2);
 				scratch[n++] = x; scratch[n++] = y;
@@ -147,9 +133,8 @@ function readGeometry(pbf: Pbf): DecodedGeom {
 				if (n + 2 > scratch.length) grow(n + 2);
 				scratch[n] = scratch[lineStart]; scratch[n + 1] = scratch[lineStart + 1]; n += 2;
 			}
-		} else { pbf.pos = gP; throw new Error(`unknown command ${cmd}`); }
+		} else throw new Error(`unknown command ${cmd}`);
 	}
-	pbf.pos = gP;
 	if (lineStart >= 0) ends.push(n);
 	return { coords: scratch.slice(0, n), ends };
 }
