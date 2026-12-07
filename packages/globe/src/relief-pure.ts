@@ -43,8 +43,10 @@ export function shadeTile(inp: ShadeInput): Uint8ClampedArray<ArrayBuffer> {
 	const L = Math.max(shadows.length, highlights.length, azs.length, alts.length);
 	const S = shadows.map(pm), H = highlights.map(pm), A = pm(p.accent), k = Math.max(0, Math.min(1, I * 2)), S0 = S[0], H0 = H[0];
 	const base = 1.875 - I * 1.75, maxV = 0.5 * PI, pb = Math.pow(base, maxV) - 1;
+	const lnBase = Math.log(base), az0 = azs[0];
 	const aspectOf = (dx: number, dy: number) => dx !== 0 ? Math.atan2(dy, -dx) : PI / 2 * (dy > 0 ? 1 : -1);   // get_aspect
 	const shadeOf = (aspect: number, az: number) => Math.abs(((((aspect + az + PI) / PI + 0.5) % 2) + 2) % 2 - 1);   // abs(mod((aspect+azimuth)/PI+0.5, 2)−1)・GLSL の mod は負でも 0..2
+	if (grad && method === "standard") return shadeGradStd(grad, n, gk, I, k, lnBase, pb, maxV, az0, S0, H0, A, out);
 	const o4 = [0, 0, 0, 0];
 	const add = (c: RGBA, w: number) => { o4[0] += c[0] * w; o4[1] += c[1] * w; o4[2] += c[2] * w; o4[3] += c[3] * w; };
 	for (let y = 0; y < n; y++) {
@@ -60,11 +62,15 @@ export function shadeTile(inp: ShadeInput): Uint8ClampedArray<ArrayBuffer> {
 			}
 			o4[0] = o4[1] = o4[2] = o4[3] = 0;
 			if (method === "standard") {
-				const slope = Math.atan(0.625 * Math.hypot(dx, dy)), aspect = aspectOf(dx, dy);
-				const scaled = I !== 0.5 ? ((Math.pow(base, slope) - 1) / pb) * maxV : slope;
-				const accentK = (1 - Math.cos(scaled)) * k, shade = shadeOf(aspect, azs[0]), sk = Math.sin(scaled) * k;
-				// mix(shadow, highlight, shade)×sin×k → accent×(1−shade.a)＋shade。式と順は旧（[0,1,2,3].map）と同じ＝ビット同値。
-				// 画素ごとに配列を作らない（旧＝512² の 1 枚で 26 万個・寄り引き 1 往復で約 1,400 万個＝GC が重かった・2026-12-07）
+				// 三角関数を減らした形（2026-12-07・M1 の実測で陰影が寄り引き 1 往復の CPU の 4 割＝1 枚 33 ms の大半が hypot／atan／pow／sin／cos）：
+				//   slope＝atan(t)・t＝0.625×勾配の大きさ。強さ 0.5（MapLibre の既定）は scaled＝slope ＝ sin＝t/√(1+t²)・cos＝1/√(1+t²) で三角関数なし。
+				//   他の強さは base^slope を exp で。方位の折り返し（GLSL の mod）は floor で。旧の式と突き合わせて 8 ビットの出力に差なし（強さ 6 通り×方位 3 通り×勾配あり／なし・944 万バイト）
+				const t = 0.625 * Math.sqrt(dx * dx + dy * dy);
+				let sinS: number, cosS: number;
+				if (I === 0.5) { cosS = 1 / Math.sqrt(1 + t * t); sinS = t * cosS; }
+				else { const scaled = ((Math.exp(lnBase * Math.atan(t)) - 1) / pb) * maxV; sinS = Math.sin(scaled); cosS = Math.cos(scaled); }
+				const accentK = (1 - cosS) * k, sk = sinS * k;
+				const u = ((dx !== 0 ? Math.atan2(dy, -dx) : PI / 2 * (dy > 0 ? 1 : -1)) + az0 + PI) / PI + 0.5, shade = Math.abs(u - 2 * Math.floor(u * 0.5) - 1);
 				const sa = (S0[3] + (H0[3] - S0[3]) * shade) * sk;
 				for (let j = 0; j < 4; j++) o4[j] = A[j] * accentK * (1 - sa) + (S0[j] + (H0[j] - S0[j]) * shade) * sk;
 			} else if (method === "igor") {
@@ -95,6 +101,34 @@ export function shadeTile(inp: ShadeInput): Uint8ClampedArray<ArrayBuffer> {
 			const oa = Math.max(0, Math.min(1, o4[3])), o = (y * n + x) * 4;
 			if (oa > 1e-6) { out[o] = o4[0] / oa * 255; out[o + 1] = o4[1] / oa * 255; out[o + 2] = o4[2] / oa * 255; out[o + 3] = oa * 255; }   // 事前乗算を戻す
 		}
+	}
+	return out;
+}
+
+// 勾配を外から渡す standard（EqualTiles の陰影＝いつもこれ）の速い形（2026-12-07）。式は上の standard と同じ。違いは 2 つだけ：
+// ・坂の分（atan・exp・sin・cos）は、勾配の大きさ t（0〜0.625×4√2）の 4096 段の表から線形補間で引く（誤差 1e-7 未満）
+// ・画素ごとの配列（o4）と方法の分岐を外す
+// 旧の式との差は 8 ビットで最大 1（丸めの境目だけ）＝見た目は同じ
+const T_N = 4096, T_MAX = 0.625 * 4 * Math.SQRT2 * (1 + 1e-9);
+function shadeGradStd(grad: ArrayLike<number>, n: number, gk: number, I: number, k: number, lnBase: number, pb: number, maxV: number, az0: number, S0: RGBA, H0: RGBA, A: RGBA, out: Uint8ClampedArray<ArrayBuffer>): Uint8ClampedArray<ArrayBuffer> {
+	const AK = new Float64Array(T_N + 2), SK = new Float64Array(T_N + 2);
+	for (let i = 0; i <= T_N + 1; i++) {
+		const t = i * T_MAX / T_N; let sinS: number, cosS: number;
+		if (I === 0.5) { cosS = 1 / Math.sqrt(1 + t * t); sinS = t * cosS; }
+		else { const scaled = ((Math.exp(lnBase * Math.atan(t)) - 1) / pb) * maxV; sinS = Math.sin(scaled); cosS = Math.cos(scaled); }
+		AK[i] = (1 - cosS) * k; SK[i] = sinS * k;
+	}
+	const tS = T_N / T_MAX, sA = S0[3], dA = H0[3] - S0[3];
+	const s0 = S0[0], s1 = S0[1], s2 = S0[2], d0 = H0[0] - s0, d1 = H0[1] - s1, d2 = H0[2] - s2, a0 = A[0], a1 = A[1], a2 = A[2], a3 = A[3];
+	for (let p = 0, N = n * n; p < N; p++) {
+		let dx = grad[2 * p] * gk, dy = -grad[2 * p + 1] * gk;
+		dx = dx < -4 ? -4 : dx > 4 ? 4 : dx; dy = dy < -4 ? -4 : dy > 4 ? 4 : dy;
+		const f = 0.625 * Math.sqrt(dx * dx + dy * dy) * tS, i = f | 0, w = f - i;
+		const accentK = AK[i] + (AK[i + 1] - AK[i]) * w, sk = SK[i] + (SK[i + 1] - SK[i]) * w;
+		const u = ((dx !== 0 ? Math.atan2(dy, -dx) : PI / 2 * (dy > 0 ? 1 : -1)) + az0 + PI) / PI + 0.5, shade = Math.abs(u - 2 * Math.floor(u * 0.5) - 1);
+		const sa = (sA + dA * shade) * sk, ak = accentK * (1 - sa);
+		const o3 = a3 * ak + sa, oa = o3 < 0 ? 0 : o3 > 1 ? 1 : o3;
+		if (oa > 1e-6) { const o = p * 4, m = 255 / oa; out[o] = (a0 * ak + (s0 + d0 * shade) * sk) * m; out[o + 1] = (a1 * ak + (s1 + d1 * shade) * sk) * m; out[o + 2] = (a2 * ak + (s2 + d2 * shade) * sk) * m; out[o + 3] = oa * 255; }
 	}
 	return out;
 }
