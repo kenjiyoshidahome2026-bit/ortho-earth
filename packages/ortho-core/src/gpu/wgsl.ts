@@ -1211,7 +1211,7 @@ struct BldOut {
 	@location(1) front: f32,
 	@location(2) fog: f32,
 	@location(12) eg: vec4f,   // 壁の辺の座標（x＝始点の角からの 0→1・y＝終点の角までの 1→0（角でない側は 1e3＝線なし）・z＝下 0／上 1・w＝1 で壁）＝輪郭線（派生の 4〜8 と重ならない番号）
-	@location(5) sun: f32,    // メッシュの建物の光の向きの分（表の面の値・裏から見えた面は符号を変える＝buildings.ts の meshShade）
+	@location(13) sun: f32,   // 派生（4〜8・cw 15）と重ならない番号。メッシュの建物の光の向きの分（表の面の値・裏から見えた面は符号を変える＝buildings.ts の meshShade）
 	@location(3) ll: vec2f,   // 絶対 lon/lat＝被覆マスクの uv 参照
 };
 @vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_shade: f32, @location(2) a_anchor: vec2f) -> BldOut {
