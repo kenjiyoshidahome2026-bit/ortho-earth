@@ -33,5 +33,13 @@ const allOut = (p, t) => { for (let i = 0; i < t.length; i += 3) { const n = tri
 	orientOutward(p, m); const a = tri(p, m, 0), b = tri(p, m, 3);
 	ok(a[1] * b[1] > 0, "壁 1 枚の 2 枚の三角形は同じ向きにそろう");
 }
+{   // 焼く側（mesh-tiles.mjs）で本当に掛かっていること（2026-12-07：import だけで呼ばれておらず「直した 0」が続いた）
+	const { meshToHpxTiles } = await import("../scripts/lib/mesh-tiles.mjs");
+	const B = box(20, 0, 30), n = B.p.length / 3, lon = new Float64Array(n), lat = new Float64Array(n), h = new Float64Array(n);
+	for (let i = 0; i < n; i++) { lon[i] = 139.7 + B.p[3 * i] / 90000; lat[i] = 35.68 + B.p[3 * i + 1] / 111000; h[i] = B.p[3 * i + 2]; }
+	const inward = Uint32Array.from(B.t); for (let i = 0; i < inward.length; i += 3) { const s = inward[i + 1]; inward[i + 1] = inward[i + 2]; inward[i + 2] = s; }
+	ok(meshToHpxTiles({ lon, lat, h, idx: Uint32Array.from(B.t) }, 13, 16384).stats.flipped === 0, "焼く側：外向きの箱は 0 枚");
+	ok(meshToHpxTiles({ lon, lat, h, idx: inward }, 13, 16384).stats.flipped === 12, "焼く側：内向きの箱は 12 枚とも裏返す");
+}
 if (fails) { console.error(`mesh-orient: ${fails} 件 NG`); process.exit(1); }
 console.log("mesh-orient: all passed");

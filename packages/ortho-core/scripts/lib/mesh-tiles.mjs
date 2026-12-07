@@ -42,6 +42,13 @@ export function meshToHpxTiles({ lon, lat, h, idx }, order, extent, zUnit = 0.01
 		}
 		if (bad) { stats.offFace++; continue; }   // 面の境目をまたぐ（日本には無い）＝試しでは捨てる
 		if (!tris.length) continue;
+		{   // 巻きを外向きにそろえる：棟の重心を原点にした東・北・上の m で
+			const nv = src.length, m = new Float64Array(nv * 3); let ox = 0, oy = 0, oh = 0;
+			for (const v of src) { ox += lon[v]; oy += lat[v]; oh += h[v]; } ox /= nv; oy /= nv; oh /= nv;
+			const kx = 111320 * Math.cos(oy * Math.PI / 180), ky = 110540;
+			for (let i = 0; i < nv; i++) { const v = src[i]; m[3 * i] = (lon[v] - ox) * kx; m[3 * i + 1] = (lat[v] - oy) * ky; m[3 * i + 2] = h[v] - oh; }
+			stats.flipped += orientOutward(m, tris);
+		}
 		const npix = nestOf(order, face, ix, iy);
 		let a = into.get(npix); if (!a) into.set(npix, a = []);
 		a.push({ xy: Int32Array.from(xy), z: Int32Array.from(z), tris: Uint32Array.from(tris) });
