@@ -422,3 +422,16 @@ console.log("labels2d: ok");
 	{ const { layer } = mkLayer(); layer.setLabels([road(90, 110, { dn: true }, -60, 0), road(90, 110, { dn: true, text: "Kita-dori" }, 60, 0)]); layer.draw(c16); assert.equal(lines(layer).length, 2, "別の名前は畳まない"); }
 	{ const { layer } = mkLayer(); layer.setLabels([road(90, 700, { dn: true })]); layer.draw(c16); assert.ok(lines(layer).length >= 2, `同じ線の錨は畳まない（${lines(layer).length}）`); }
 }
+
+// ── 点の注記の間引き（sp・2026-12-08）＝同じ層・同じ文字の点は sp（画面 px）より近くに置かない（地理院の注記は 1 つの市町村名を 10〜20 km おきに 2〜3 点持つ）。
+// sp の無い点は今まで通り両方出る・別の名前は畳まない・sp より遠ければ両方出る
+{
+	const Z = 12, lat0 = 35.6, lon0 = 138.6, cl = Math.cos(lat0 * Math.PI / 180), PXM = 256 * 2 ** Z / 360, c12 = { center: [lon0, lat0], dpr: 1, zoom: Z, pitch: 0, bearing: 0 };
+	const pt = (text, dx, extra = {}) => lab(text, lon0 + dx / (PXM * cl), lat0, { li: 3, key: text + dx, ...extra });
+	const names = L => { const { layer } = mkLayer(); layer.setLabels(L); layer.draw(c12); return layer.placed().map(q => q.text ?? q.key); };
+	assert.equal(names([pt("甲府市", -150), pt("甲府市", 150)]).length, 2, "sp なし＝両方出る（今まで通り）");
+	assert.equal(names([pt("甲府市", -150, { sp: 1200 }), pt("甲府市", 150, { sp: 1200 })]).length, 1, "同じ層・同じ名前＝1 つ");
+	assert.equal(names([pt("甲府市", -150, { sp: 1200 }), pt("甲州市", 150, { sp: 1200 })]).length, 2, "別の名前は畳まない");
+	assert.equal(names([pt("甲府市", -150, { sp: 200 }), pt("甲府市", 150, { sp: 200 })]).length, 2, "間隔より遠ければ両方");
+	assert.equal(names([pt("甲府市", -150, { sp: 1200 }), pt("甲府市", 150, { sp: 1200, li: 4 })]).length, 2, "別の層は畳まない");
+}

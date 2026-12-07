@@ -9,6 +9,7 @@ ok("層の id は一意", new Set(ids).size === ids.length);
 ok("読む層は焼いた 6 つだけ（主の束 4・追加の束 2）", st.layers.every(L => ["earth", "landuse", "water", "roads", "buildings", "places"].includes(L["source-layer"])));
 ok("緑は陸のすぐ上・水と道の下", st.layers.findIndex(L => L["source-layer"] === "landuse") === 1 && st.layers.findLastIndex(L => L["source-layer"] === "landuse") < st.layers.findIndex(L => L.id === "water"));
 ok("地名は最後（大きい町ほど後＝上）", st.layers.at(-1).id === "place-city" && st.layers.filter(L => L["source-layer"] === "places").every(L => L.type === "symbol" && !L.layout["symbol-placement"]));
+ok("市町村の名前は同じ名前を間引く（地理院の注記は 1 つの市町村に 2〜3 点）・町丁目と駅は間引かない", ["place-city", "place-town", "place-village"].every(id => st.layers.find(L => L.id === id).layout["symbol-spacing"] >= 1000) && ["place-neighbourhood", "station-name"].every(id => st.layers.find(L => L.id === id).layout["symbol-spacing"] == null));
 for (const v of ["earth", "landuse", "water", "roads", "places"]) ok(`層 ${v} を描く`, st.layers.some(L => L["source-layer"] === v));
 ok("建物の足形の塗りは置かない（地面の絵に焼くと寄った時にギザギザ）＝押し出しだけ", !st.layers.some(L => L["source-layer"] === "buildings"));
 ok("陸が最初（下）", st.layers[0]["source-layer"] === "earth" && st.layers[0].type === "fill");

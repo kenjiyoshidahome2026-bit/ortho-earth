@@ -79,9 +79,11 @@ function nameLayer(id: string, layer: string, minzoom: number, filter: unknown[]
 }
 
 /** 点の名前（地名・駅）。名前の出る段は焼きが決める（市 Norder 5・町 7・村と区 9・駅 9…＝z8・10・12） */
-function placeLayer(id: string, kinds: string[], size: unknown, color: string, minzoom = 0): Layer {
+/** 同じ名前の市町村の字を置かない間隔（画面 px）。地理院の注記は 1 つの市町村名を 10〜20 km おきに 2〜3 点持つ（甲府市・甲州市は 3 点）＝z12（1 px 約 19 m）で 1 画面に 2 つ出た */
+export const PLACE_SPACING = 1200;
+function placeLayer(id: string, kinds: string[], size: unknown, color: string, minzoom = 0, spacing = 0): Layer {
 	return { id, type: "symbol", "source-layer": "places", ...(minzoom ? { minzoom } : {}), filter: ["all", kindIs(...kinds), ["has", "name"]],
-		layout: { "text-field": nameExpr(NAMES), "text-size": size, "symbol-sort-key": ["-", 0, ["coalesce", ["get", "population"], 0]] },
+		layout: { "text-field": nameExpr(NAMES), "text-size": size, "symbol-sort-key": ["-", 0, ["coalesce", ["get", "population"], 0]], ...(spacing ? { "symbol-spacing": spacing } : {}) },
 		paint: { "text-color": color, "text-halo-color": C.halo, "text-halo-width": 1.4 } };
 }
 
@@ -108,9 +110,9 @@ export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; s
 		nameLayer("minor-name", "roads", 15, kindIs("minor_road"), "#5d5a63", 11),
 		placeLayer("place-neighbourhood", ["quarter", "neighbourhood", "hamlet"], 11, "#5d5a63"),
 		placeLayer("station-name", ["station"], 11, "#5d5a63", 13),
-		placeLayer("place-village", ["village", "suburb"], W([12, 11], [15, 13]), "#4a4850"),
-		placeLayer("place-town", ["town"], W([10, 12], [14, 15]), C.label),
-		placeLayer("place-city", ["city"], W([7, 13], [12, 17]), C.label),
+		placeLayer("place-village", ["village", "suburb"], W([12, 11], [15, 13]), "#4a4850", 0, PLACE_SPACING),
+		placeLayer("place-town", ["town"], W([10, 12], [14, 15]), C.label, 0, PLACE_SPACING),
+		placeLayer("place-city", ["city"], W([7, 13], [12, 17]), C.label, 0, PLACE_SPACING),
 	];
 	// 建物の押し出し（傾けた時に立つ）。焼いた建物は高さを持たない＝一律
 	// 建物の高さ：タイルに height（m・OSM の height／階数 × 3 m）が在ればそれ・無い建物は 10 m。min_height＝浮いている部分の下端

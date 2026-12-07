@@ -1469,7 +1469,7 @@ const TILE_MINZOOM: GlobeScope["TILE_MINZOOM"] = BASE_SOURCE.tileMinZoom ?? BASE
 //   基図の粗い下地（base）は塗りだけ残す（陸と海の色＝日本域の焼きに陸の多角形が無いため）。建物は main の枠の押し出しで立ち、注記は基図と同じ受け口（labels）へ。旗が無ければ何も変わらない
 //   opts.equalTiles（EQT・上で読む）＝同じ経路をアプリの申告で点ける。URL の旗より優先
 const HPX_ONLY = !!EQT || /[?&]hpxvt=only(?:&|$)/.test(location.search);
-let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN, hpxBldFade: number[] | null = null, hpxBldH = NaN;   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
+let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN, hpxBldFade: number[] | null = null, hpxBldH = NaN, hpxReselect: (() => void) | null = null, hpxSelKey = "";   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
 const STARSKY_Z = 5;                       // 星空劇場（星・星座クリック・惑星）の圏＝renderer の worldFade(z<5) と同期
 // 静止時の詳細化＝主層の分割閾を下げる（既定560→この値）。近景ほど画面上のタイルが大きい＝真っ先に
 // 閾を越えて割れる＝チルトで「手前だけズームが上がる」（遠景は小さく閾に届かず据置＝奥のPLATEAUと詳細が拮抗）。
@@ -2723,6 +2723,9 @@ function render() {
 	// あり、命令をその後ろへ動かすと世界帯で描画要求が一度も出ず frame1 が来ない（前回の t-anno 不安定の正体）。
 	// 判定材料の方を先に作る＝基図圏でだけ tiles.update をここで回す（出典/家具の DOM 処理より僅かに早いだけ）。
 	syncCenterAlt();   // 注視点の高さ（MapLibre の目盛り＝地形の上の中心点）を cam へ＝この下の描画・選抜・投影が同じカメラを見る
+	// EqualTiles のタイルの選び直し：流れは move／settle でしか選ばない＝動かさずに視野が変わる時（注視点の高さが後から届く・地面の高さが届く・窓の大きさが変わる）は
+	// 古いカメラで選んだ枚数のまま＝新しく見えた縁が穴になった（富士山 z12・60°：注視点が 3,708 m 上がって 71 → 77 枚要るのに選び直さず、右端に海の色の壁・2026-12-08）
+	if (hpxReselect) { const k = `${Math.round(cam.centerAlt || 0)}|${Math.round(groundElevM / 5)}|${size.w}x${size.h}`; if (k !== hpxSelKey) { hpxSelKey = k; hpxReselect(); } }
 	const basemap = cam.zoom >= TILE_MINZOOM;
 	let tu: ReturnType<typeof tiles.update> | null = null, skipBase = false;
 	if (!basemap) { lastTileOrder = []; lastSkipBase = false; coverOk = true; }
@@ -4212,8 +4215,8 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			let t = 0, last = 0;
 			const run = () => { t = 0; last = performance.now(); flow.update(cam, size.w, size.h, { groundR: groundRNow() }); };
 			const onMove = () => { if (t) return; const wait = 150 - (performance.now() - last); wait <= 0 ? run() : (t = window.setTimeout(run, wait)); };
-			map.on("move", onMove); map.on("settle", onMove); run();
-			ownDestroy.push(() => { clearTimeout(t); flow.destroy(); });
+			map.on("move", onMove); map.on("settle", onMove); run(); hpxReselect = onMove;
+			ownDestroy.push(() => { hpxReselect = null; clearTimeout(t); flow.destroy(); });
 		}).catch(e => console.warn("[hpxvt] failed", (e as Error)?.message ?? e));
 	} else if (m) {
 		const at = /[?&]hpxat=(-?[\d.]+),(-?[\d.]+)/.exec(location.search), lon = at ? +at[1] : 139.767, lat = at ? +at[2] : 35.681;

@@ -26,6 +26,9 @@ export interface FetchOptions {
 interface CheckInfo { exists?: boolean; url?: string; mustUseProxy?: boolean; supportsRange?: boolean; contentLength?: string; error?: string }
 type CsvCell = string | number | boolean | null;
 
+/** url が proxy と同じホストか（相対の proxy・壊れた URL は false＝今まで通り check へ） */
+const sameHost = (url: string, proxyUrl: string): boolean => { try { return new URL(url).hostname.toLowerCase() === new URL(proxyUrl).hostname.toLowerCase(); } catch { return false; } };
+
 export async function Fetch(url: string, opts: string | FetchOptions = {}): Promise<unknown> {
 	const o: FetchOptions = (typeof opts == "string") ? {} : opts;   // 文字列＝type だけ（他の項は無い）
 	const type = ((typeof opts == "string")? opts: o.type || "file").toLowerCase();
@@ -50,7 +53,10 @@ export async function Fetch(url: string, opts: string | FetchOptions = {}): Prom
 
 	try {
 		let cors: boolean | undefined = false, range: boolean | undefined = true, knownSize = 0, targetURL = "";
-		const checkRes = await fetch(`${proxy(url)}&mode=check`, { headers: keyHeaders }).catch(() => null);
+		// proxy と同じホストの物（bucket の公開ファイル）は check を出さない＝proxy は自分宛を「self-reference」の 403 で必ず断る（増幅ループの門）ので、
+		// 結果は下の直 fetch と同じ・コンソールに 403 が 1 本残るだけだった（2026-12-08・ne-cultural-base.geopbf）
+		const selfHost = sameHost(url, PROXY_URL);
+		const checkRes = selfHost ? null : await fetch(`${proxy(url)}&mode=check`, { headers: keyHeaders }).catch(() => null);
 		// check が JSON を返さない（CF 障害ページ等）／403 の {error}（許可ホスト外＝第三者サイトからの外部 URL）／ネットワーク不通＝
 		// 「proxy が使えない」であって「無い」ではない → ブラウザの CORS に任せて**直 fetch へフォールバック**（2026-09-10・SDK ドッグフードで
 		// raw.githubusercontent が 403→null→0 件 pbf を黙って返した根治）。本当に無い（proxy が転送先に届いて exists:false）時だけ null。
@@ -63,7 +69,7 @@ export async function Fetch(url: string, opts: string | FetchOptions = {}): Prom
 		} else if (info && info.exists === false && !info.error) {
 			silent || console.warn(`file is not exist: ${url}`); return null;
 		} else {
-			silent || console.info(`[native-bucket] proxy unavailable (${checkRes ? checkRes.status : "no response"}${info?.error ? ": " + info.error : ""}) → direct fetch (browser CORS applies): ${url}`);
+			selfHost || silent || console.info(`[native-bucket] proxy unavailable (${checkRes ? checkRes.status : "no response"}${info?.error ? ": " + info.error : ""}) → direct fetch (browser CORS applies): ${url}`);
 			cors = false; targetURL = url; range = false; knownSize = 0;
 		}
 		if (range && target != null) {
