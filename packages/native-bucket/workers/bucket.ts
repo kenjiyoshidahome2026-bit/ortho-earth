@@ -79,6 +79,32 @@ export async function bucket(request: Request, bucket: R2Bucket, ctx: ExecutionC
 				return response;
 			}
 			const isMeta = url.searchParams.has("meta");
+			// 速い道＝bytes=a-b（PMTiles の部分読みはほぼこの形）は head を挟まず get(range) の 1 回で返す（2026-12-07）。
+			//   旧＝head（大きさ）→ get(range) の 2 往復が直列＝エッジに無い区間は SJC で 0.9〜1.2 秒（Mac mini の実測）。
+			//   get の答えに全長（size）も縮め方も載る＝head は要らない。末尾を越える b・範囲の外・gzip で置いた物は
+			//   R2 が投げる／中身が使えない＝下の従来の道（head → 判定）へ落とす（結果は今までと同じ）
+			const fm = !isMeta ? /^bytes=(\d+)-(\d+)$/.exec((request.headers.get("Range") || "").trim()) : null;
+			if (fm && +fm[2] >= +fm[1]) {
+				const want = { offset: +fm[1], length: +fm[2] - +fm[1] + 1 };
+				const part = await bucket.get(path, { range: want }).catch(() => undefined);
+				if (part === null) return new Response(JSON.stringify({ data: null }), { status: 404 });
+				if (part && !encOf(part) && want.offset + want.length <= part.size) {
+					const cr = `bytes ${want.offset}-${want.offset + want.length - 1}/${part.size}`;
+					const type = part.httpMetadata?.contentType || "application/octet-stream";
+					if (rangeKey) {   // 版つき＝区間をエッジに置いて返す（中身は小さい＝いったん受け切る）
+						const buf = await new Response(part.body).arrayBuffer();
+						const h = { "Content-Type": type, "Content-Length": String(buf.byteLength), "ETag": part.httpEtag, "Cache-Control": RANGE_CACHE_CONTROL };
+						ctx.waitUntil(cache.put(rangeKey, new Response(buf.slice(0), { headers: { ...h, "X-Content-Range": cr } })));
+						return new Response(buf, { status: 206, headers: { ...h, "Content-Range": cr, "Accept-Ranges": "bytes", "X-Range-Cache": "MISS" } });
+					}
+					return new Response(part.body, { status: 206, headers: {
+						"Content-Type": type, "Content-Range": cr, "Content-Length": String(want.length), "ETag": part.httpEtag, "Accept-Ranges": "bytes",
+						"Cache-Control": IMMUTABLE.test(path) ? "public, max-age=31536000, immutable" : "public, max-age=60"
+					} });
+				}
+				// 使えなかった＝本体を読み捨てて従来の道へ
+				await part?.body?.cancel?.().catch?.(() => {});
+			}
 			const ranged = !isMeta && request.headers.has("Range");   // Range の時はまず大きさだけ（本体は要る分だけ後で取る）
 			let obj = await (isMeta || ranged ? bucket.head(path) : bucket.get(path));
 			if (!obj) return new Response(JSON.stringify({ data: null }), { status: 404 });
