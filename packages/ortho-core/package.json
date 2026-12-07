@@ -70,6 +70,7 @@
 		"./workers/elevation": "./src/elevation/worker.ts",
 		"./worker-msg": "./src/worker-msg.ts",
 		"./healpix": "./src/healpix.ts",
+		"./healpix-cover": "./src/healpix-cover.ts",
 		"./hpx-local": "./src/hpx-local.ts",
 		"./healpix-vt": "./src/healpix-vt-scene.ts",
 		"./healpix-vt-flow": "./src/healpix-vt-flow.ts"

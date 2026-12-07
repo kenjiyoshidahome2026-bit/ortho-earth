@@ -9,7 +9,7 @@
 // 注記と建物（2026-11-29・?hpxvt=only）：buildings＝true で建物も結合する・注記は onScene の 3 つ目（出しているタイルの分を並べただけ＝同じ注記は同じ物＝送り側の差分が効く）。
 import type { CameraPose } from "./camera.ts";
 import { hpxId, nestToLonLat, type HpxTile } from "./healpix.ts";
-import { selectHpxLOD, hpxTileScreenPx, type SelectHpxOptions } from "./healpix-cover.ts";
+import { selectHpxLOD, hpxTileScreenPx, selCss, type SelectHpxOptions } from "./healpix-cover.ts";
 import { cameraState, unproject } from "./camera.ts";
 /** 2 点（[経度, 緯度]・度）の角距離（度） */
 const arcDeg = (a: ArrayLike<number>, b: ArrayLike<number>): number => { const r = Math.PI / 180, s1 = Math.sin((b[1] - a[1]) * r / 2), s2 = Math.sin((b[0] - a[0]) * r / 2); return 2 * Math.asin(Math.min(1, Math.sqrt(s1 * s1 + Math.cos(a[1] * r) * Math.cos(b[1] * r) * s2 * s2))) / r; };
@@ -245,7 +245,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		// 建物の取り足し：最も細かい段の 1 つ粗い段で、画面に大きく映るタイルの子
 		extra = [];
 		if (buildings && bldFillRatio > 0 && cam.zoom >= topMinZoom && style.schema?.buildings && want.length) {
-			const st = cameraState(cam, W, H), px = (select.tilePx ?? 560) * bldFillRatio;
+			const st = cameraState(cam, W, H), px = (select.tilePx ?? 560) * bldFillRatio * (selCss.on ? cam.dpr || 1 : 1);
 			for (const t of want) { const top = topAt({ order: t.order + 1, npix: t.npix * 4 }); if (t.order === top - 1 && !far(t) && hpxTileScreenPx(st, t, W, H, select.near) >= px) for (let k = 0; k < 4; k++) { const c = { order: top, npix: t.npix * 4 + k }; if (!far(c)) extra.push(c); } }   // 親が近くても、遠い子の建物は取らない
 		}
 		// 要らなくなった取得は止める

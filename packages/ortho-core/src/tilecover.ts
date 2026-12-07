@@ -2,6 +2,7 @@
 import { lonLatToTile, tileBoundsInto, tileId, type TileXYZ } from "./tile.ts";
 import { cameraState, unproject, projectInto, lonlatTo3D, geodeticOf, type CameraPose, type CameraState } from "./camera.ts";
 import * as mat from "./mat.ts";
+import { selCss } from "./healpix-cover.ts";
 
 // 節ごとの作業域（selectLOD は同期＝使い回し）：タイル境界 [w,s,e,n]・射影 [sx,sy,front]。旧＝節ごと・隅ごとに配列を作って GC が選抜の 2 割
 const B = new Float64Array(4), P = new Float64Array(3);
@@ -43,6 +44,7 @@ interface LODNode extends TileXYZ { s?: number[] | null }
 // 遠景は海面基準のまま守られる。中心標高が遠景より高い時（山上→谷）でも旧選抜の上位集合＝欠けの退行がない。
 // zOf＝(z, x, y) → そのタイルで望む z（MapLibre の選び方＝mlcover.mlTileZoomOf）。渡すと画面の大きさの閾（tilePx・sticky・floorZ）は使わず「z が望む z に届くまで割る」＝MapLibre の coveringTiles と同じ規則。可視判定はこのまま
 export function selectLOD(cam: CameraPose, W: number, H: number, { minZ = 4, maxZ = 16, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, floorZ = 0, floorRatio = 0.45, groundR = 1, farR = groundR, zOf = null, nearEye = false }: SelectLODOptions = {}): TileXYZ[] {
+	if (selCss.on) tilePx *= cam.dpr || 1;   // ?selcss=0 で切る（healpix-cover.ts の selCss）
 	const st = cameraState(cam, W, H);
 	const eyeR = Math.hypot(st.eye[0], st.eye[1], st.eye[2]), ref: [number, number, number] | null = nearEye && eyeR > 1 ? [Math.atan2(st.eye[2], st.eye[0]) * 180 / Math.PI, geodeticOf(Math.asin(Math.max(-1, Math.min(1, st.eye[1] / eyeR))) * 180 / Math.PI), Math.max(1, Math.min(groundR, 1 + (eyeR - 1) * 0.9))] : null;   // 地面の球は目より下に（目の高さの 9 割まで）：groundR は注視点の地面＝低い目（25 m・地面の起伏の中）では目より上に来て、足元のタイルまでの距離がほぼ 0＝配信の最大 z まで割れた（3d-tiles-point-cloud・2026-11-09）   // the eye's nadir + the ground radius (nearEye)
 	const samples: [number, number][] = [];
