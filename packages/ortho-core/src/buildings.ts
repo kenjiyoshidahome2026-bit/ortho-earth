@@ -21,7 +21,7 @@ const ROOF = 1.0, WALL = 0.76;             // 陰影（屋根明／壁暗）
  *  描き手の頂点シェーダが読み解く（≥ 5 なら壁＝陰影は WALL）＝屋根（1.0）・浮いた部分の底（WALL）・線と点（1.0）はそのまま */
 export const WALL_EDGE = 10;
 const CORNER_DEG = 25, CORNER_COS = Math.cos(CORNER_DEG * Math.PI / 180), CORNER_MIN_M = 2.5;   // 角＝折れが 25° 超・前後の辺がどちらも 2.5 m 以上
-const MESH_SUN = 0.12;   // メッシュの建物の、面の向きによる明るさの幅（北西からの光）
+const MESH_SUN = 0.12;   // メッシュの建物の、面の向きによる明るさの幅（南西からの光・2026-12-07〜）
 const wallSh = (u: number, v: number, a: number, b: number): number => WALL_EDGE + 2 * (u + 2 * v + 4 * a + 8 * b);
 
 /** style.schema.buildings＝どの層のどの属性が建物の種別と階層を表すか */
@@ -73,7 +73,9 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 	// 速さ（2026-12-06・新宿区 168 万三角形で組み立て 131 ms → 測り直しは PR に）：層の三角形の数を先に数えて 1 回で確保（伸ばす写しなし）・頂点は m に直して使い回しの列へ・列へ直に書く
 	let mN = 0, mOnly = true; for (const L of srcs) for (const f of L.features) { if (f.geom?.mesh) mN += f.geom.mesh.tris.length; else mOnly = false; }
 	if (mN) reserve(mOnly ? mN : mN + 4096);
-	let mm = new Float64Array(256 * 3);   // メッシュの頂点（東 m・北 m・上 m）・使い回し
+	let mm = new Float64Array(256 * 3);
+	let par = new Int32Array(256), flip = new Uint8Array(256), cvol = new Float64Array(256), open = new Uint8Array(256);   // 巻きを揃える union-find（三角形ごと・使い回し）
+	let vdeg = new Int32Array(256), vinc = new Int32Array(256);   // 頂点 → 三角形の表（CSR）   // メッシュの頂点（東 m・北 m・上 m）・使い回し
 	const meshFeature = (g: DecodedGeom & { mesh: NonNullable<DecodedGeom["mesh"]> }): void => {
 		const c = g.coords, m = g.mesh, mz = m.z, nv = c.length >> 1, tris = m.tris, nt = tris.length, zu = m.unit, zk = zu * EXAG / EARTH_M();
 		if (!nv || nt < 3) return;
@@ -90,14 +92,49 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 		let sz = 0; for (let i = 0; i < nv; i++) sz += mz[i];
 		const cz = sz / nv * zu;
 		for (let i = 0; i < nv; i++) { mm[i * 3] = (ll[i * 2] - bx) * mx; mm[i * 3 + 1] = (ll[i * 2 + 1] - by) * my; mm[i * 3 + 2] = mz[i] * zu - cz; }   // 棟の重心からの m（法線も体積も原点に依らない）
-		// 巻きの向きを棟ごとに揃える（Kenji 2026-12-06「時折、少し暗いものが混じります」＝大阪・西九条）：PLATEAU は棟によって三角形の巻きが逆＝壁の明暗が光の向きと逆に出て、
-		//   同じ向きの壁が 0.64 と 0.88 に割れていた。符号付きの体積（Σ v0·(v1×v2)）で棟の巻きを測り、多い方（体積が負＝この座標で内向き）に揃える＝大半の棟の見え方は変えない
-		let vol = 0;
-		for (let t = 0; t + 2 < nt; t += 3) {
-			const a = tris[t] * 3, b = tris[t + 1] * 3, d = tris[t + 2] * 3;
-			vol += mm[a] * (mm[b + 1] * mm[d + 2] - mm[b + 2] * mm[d + 1]) + mm[a + 1] * (mm[b + 2] * mm[d] - mm[b] * mm[d + 2]) + mm[a + 2] * (mm[b] * mm[d + 1] - mm[b + 1] * mm[d]);
+		// 巻きの向きを三角形ごとに揃える（Kenji 2026-12-07「時たま黒い面」：旧＝棟ごとに符号付きの体積で 1 つの向きにしていた＝1 棟の中で巻きが混ざると、
+		//   一部の壁だけ光が逆に当たって暗く出た）。辺を共有する隣どうしは、その辺を逆向きにたどるのが揃った巻き＝同じ向きなら片方が裏返し（符号付きの union-find）。
+		//   つながった面ごとに符号付きの体積（Σ v0·(v1×v2)）を測り、負（この座標で内向き＝PLATEAU の大半の棟）に揃える＝大半の棟の見え方は変えない
+		const nT = (nt / 3) | 0;
+		if (par.length < nT) { par = new Int32Array(Math.max(nT, par.length * 2)); flip = new Uint8Array(par.length); cvol = new Float64Array(par.length); open = new Uint8Array(par.length); }
+		for (let i = 0; i < nT; i++) { par[i] = i; flip[i] = 0; cvol[i] = 0; open[i] = 0; }
+		let rawVol = 0;
+		const find = (i: number): number => {   // 根と、根に対する裏返し（flip を根までの合成に縮める）
+			let r = i, f = 0; while (par[r] !== r) { f ^= flip[r]; r = par[r]; }
+			let j = i, g = f; while (par[j] !== r) { const nx = par[j], fj = flip[j]; par[j] = r; flip[j] = g; g ^= fj; j = nx; }
+			return r;
+		};
+		// 辺ごとに共有する三角形を、頂点 → 三角形の表（CSR・型付き配列・Map を使わない）で探す。2 枚ちょうどの辺だけを向きの手掛かりにする
+		//   （3 枚以上＝積み重ねた部分の境の面などで、隣の立体の面とつながってしまう）。1 枚だけ＝縁＝閉じていない面
+		if (vdeg.length < nv + 1) vdeg = new Int32Array(Math.max(nv + 1, vdeg.length * 2));
+		if (vinc.length < nt) vinc = new Int32Array(Math.max(nt, vinc.length * 2));
+		vdeg.fill(0, 0, nv + 1);
+		for (let k = 0; k < nT * 3; k++) vdeg[tris[k] + 1]++;
+		for (let v = 0; v < nv; v++) vdeg[v + 1] += vdeg[v];
+		for (let k = 0; k < nT * 3; k++) { const v = tris[k]; vinc[vdeg[v]++] = (k / 3) | 0; }
+		for (let v = nv; v > 0; v--) vdeg[v] = vdeg[v - 1]; vdeg[0] = 0;   // 詰めた分を戻す＝vdeg[v]..vdeg[v+1] が v の三角形
+		for (let t = 0; t < nT; t++) for (let k = 0; k < 3; k++) {
+			const u = tris[t * 3 + k], v = tris[t * 3 + (k + 1) % 3]; if (u === v) continue;
+			let c = 1, o = -1, ofwd = 0;
+			for (let q = vdeg[u], qe = vdeg[u + 1]; q < qe; q++) {
+				const t2 = vinc[q]; if (t2 === t) continue;
+				const b = t2 * 3, p0 = tris[b], p1 = tris[b + 1], p2 = tris[b + 2];
+				const fw = (p0 === u && p1 === v) || (p1 === u && p2 === v) || (p2 === u && p0 === v), bw = (p0 === v && p1 === u) || (p1 === v && p2 === u) || (p2 === v && p0 === u);
+				if (fw || bw) { c++; o = t2; ofwd = fw ? 1 : 0; }
+			}
+			if (c === 1) { open[t] = 1; continue; }
+			if (c !== 2 || o < t) continue;   // 2 枚ちょうどの辺を、番号の小さい側から 1 回だけ
+			const same = ofwd;   // t は u→v。相手も u→v＝同じ向き＝どちらかを裏返す
+			const ra = find(t), fa = flip[t], rb = find(o), fb = flip[o];   // find の後の flip＝根に対する向き
+			if (ra !== rb) { par[rb] = ra; flip[rb] = fa ^ fb ^ same; }
 		}
-		const sun = vol > 0 ? -MESH_SUN : MESH_SUN;
+		for (let t = 0; t < nT; t++) {
+			const a = tris[t * 3] * 3, b = tris[t * 3 + 1] * 3, d = tris[t * 3 + 2] * 3, r = find(t);
+			const v = mm[a] * (mm[b + 1] * mm[d + 2] - mm[b + 2] * mm[d + 1]) + mm[a + 1] * (mm[b + 2] * mm[d] - mm[b] * mm[d + 2]) + mm[a + 2] * (mm[b] * mm[d + 1] - mm[b + 1] * mm[d]);
+			cvol[r] += flip[t] ? -v : v; rawVol += v;
+		}
+		// 閉じていない面（縁の辺がある＝壁 1 枚だけ等）は体積が当てにならない＝旧と同じく棟全体の符号付き体積（揃える前の三角形のまま）で決める
+		for (let t = 0; t < nT; t++) if (open[t]) open[par[t]] = 1;
 		reserve(nt);
 		const P = pos, S = shade, A = anchor; let n = nV;
 		for (let t = 0; t + 2 < nt; t += 3) {
@@ -108,7 +145,8 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 			// 上下は向きを問わない（底は屋根と同じ明るさ）。水平の向きは巻き（外向き）のまま使う：
 			//   鉛直な壁は nz がほぼ 0＝符号は誤差で決まる。そこで法線を裏返すと、同じ壁の 2 枚の三角形で光の向きが逆になり、対角線で明暗に割れた（新宿の試し焼き 2026-12-06）
 			let sh = WALL;   // つぶれた三角形（面積 0）も飛ばさずに書く（何も描かれない）＝頂点の数が先に数えた数と合い、最後の切り詰めの写しが要らない
-			if (n2 > 0) { const up = Math.abs(nz) / Math.sqrt(n2), hh = nx * nx + ny * ny; sh += (ROOF - WALL) * up + (hh > 0 ? sun * (hh / n2) * ((-nx + ny) * Math.SQRT1_2 / Math.sqrt(hh)) : 0); }   // (1 − up²)＝hh / n2・水平の単位ベクトル＝(nx, ny) / √hh
+			const tt = t / 3, rt = par[tt], sun = (open[rt] ? rawVol > 0 : ((flip[tt] ? 1 : 0) ^ (cvol[rt] > 0 ? 1 : 0)) === 1) ? -MESH_SUN : MESH_SUN;   // 揃えた向きで内向き（体積が負）の時に +（find 済み＝par は根）
+			if (n2 > 0) { const up = Math.abs(nz) / Math.sqrt(n2), hh = nx * nx + ny * ny; sh += (ROOF - WALL) * up + (hh > 0 ? sun * (hh / n2) * ((nx + ny) * Math.SQRT1_2 / Math.sqrt(hh)) : 0); }   // 光は南西の上空から（2026-12-07 本人裁定）。n は内向き（sun が + の時）＝外向き o＝−n で S·(−oₓ−o_y)/√2＝南西向きの壁が明るい。旧の (−nx＋ny) は実際には南東からだった   // (1 − up²)＝hh / n2・水平の単位ベクトル＝(nx, ny) / √hh
 			let p = n * 3, q = n * 2;
 			P[p] = ll[i0 * 2]; P[p + 1] = ll[i0 * 2 + 1]; P[p + 2] = mz[i0] * zk; P[p + 3] = ll[i1 * 2]; P[p + 4] = ll[i1 * 2 + 1]; P[p + 5] = mz[i1] * zk; P[p + 6] = ll[i2 * 2]; P[p + 7] = ll[i2 * 2 + 1]; P[p + 8] = mz[i2] * zk;
 			S[n] = sh; S[n + 1] = sh; S[n + 2] = sh;
