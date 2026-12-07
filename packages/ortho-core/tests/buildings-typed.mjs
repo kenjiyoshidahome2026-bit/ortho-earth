@@ -1,7 +1,7 @@
 // t-buildings-typed: 建物の組み立て（buildBuildings）を型付き配列へ直に書く版（2026-12-03）が、旧の素直な書き方（number[] へ push）と
 // 1 ビットも違わない頂点・陰影・基準点を出す事の検定。穴のある棟・下端（min_height）のある棟・高さの無い棟・HEALPix とメルカトルの両方。
 import earcut from "earcut";
-import { buildBuildings } from "../src/buildings.ts";
+import { buildBuildings, meshShadeDecode } from "../src/buildings.ts";
 import { decodeMVT, polygons } from "../src/decode.ts";
 import { encodeHpxVt, hpxTileGeoms } from "../src/healpixvt.ts";
 import { hpxToTileFrame, hpxTileProj, healpixGrid } from "../src/tilegrid.ts";
@@ -80,6 +80,27 @@ ok(buildBuildings({ layers: { buildings: { extent: 4096, features: [] } }, z: 15
 	ok(S.length > 0 && S.every(k => (k & 12) === 12), `四角の壁は両端が角（${S.length} 頂点）`);
 	ok(R.length > 0 && R.every(k => (k & 12) === 0), `丸い外形の壁は角なし＝縦の線を出さない（${R.length} 頂点）`);
 	ok([...S, ...R].every(k => k >= 0 && k <= 15), "印は 0〜15 の整数");
+}
+
+// メッシュの建物（PLATEAU LOD2）：陰影は明るさと光の分（meshShade）。見えている側の面の向きで光が当たる＝巻きが逆の三角形は裏から見えるので、
+//   シェーダが光の分を裏返す（front_facing）。巻きが混ざっていても・全部逆でも、外から見た陰影は同じ（Kenji 2026-12-07「時たま黒い面」「まだ完全じゃない」）・光は南西の上空から
+{
+	// 立方体（タイル内の座標 2000〜2100・高さ 0〜30 m）。頂点 0〜3＝下（北西・北東・南東・南西：タイルの y は下＝南へ）、4〜7＝上
+	const xy = [2000, 2000, 2100, 2000, 2100, 2100, 2000, 2100], coords = [...xy, ...xy], zs = [0, 0, 0, 0, 30, 30, 30, 30];
+	const quads = [[0, 1, 2, 3], [7, 6, 5, 4], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]];   // 下・上・北・東・南・西（外向き）
+	const tris = []; for (const [a, b, c, d] of quads) tris.push(a, b, c, a, c, d);
+	const flipped = new Set([1, 4, 7, 9]);
+	const flipSome = tris.slice(); for (const t of flipped) { const i = t * 3; [flipSome[i + 1], flipSome[i + 2]] = [flipSome[i + 2], flipSome[i + 1]]; }   // 下・北・東・南の 1 枚ずつを裏返す
+	const tileOf = tr => ({ layers: { buildings3d: { extent: 4096, features: [{ props: {}, geom: { type: 3, coords: new Float64Array(coords), mesh: { z: new Float64Array(zs), tris: new Uint32Array(tr), unit: 1 } } }] } }, z: 15, x: 29105, y: 12903 });
+	// 外から見た陰影：表から見える三角形は 明るさ＋光、裏から見える（巻きが逆）三角形は 明るさ−光
+	const seen = (tr, back) => { const g = buildBuildings(tileOf(tr), [139.76, 35.68], schema); return g ? [...g.shade].filter((_, i) => i % 3 === 0).map((v, t) => { const [b, s] = meshShadeDecode(v); return Math.round((b + (back(t) ? -s : s)) * 1000) / 1000; }) : null; };
+	const A = seen(tris, () => false), B = seen(flipSome, t => flipped.has(t)), R = seen([...tris].reverse(), () => true);
+	ok(A && A.length === 12, "立方体：12 枚の三角形");
+	ok(A && B && A.every((v, i) => v === B[i]), `一部の巻きが逆でも外から見た陰影は同じ（${JSON.stringify(A)} / ${JSON.stringify(B)}）`);
+	const face = k => A[k * 2];   // 面ごとの最初の三角形
+	ok(face(4) > face(2) && face(5) > face(3), `南の壁は北より・西の壁は東より明るい（南 ${face(4)} 北 ${face(2)} 西 ${face(5)} 東 ${face(3)}）`);
+	ok(R && R.slice().reverse().every((v, i) => v === A[i]), "全部裏返しても外から見た陰影は同じ");
+	ok(face(0) === 1 && face(1) === 1, `屋根と底は 1（${face(1)}・${face(0)}）`);
 }
 
 if (fails) { console.error(`buildings-typed: ${fails} 件 NG`); process.exit(1); }

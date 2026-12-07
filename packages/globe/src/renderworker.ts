@@ -17,6 +17,7 @@ import { warmFonts } from "./fontwarm.ts";   // ?fontwarm=2＝render worker で�
 import { Cache } from "native-bucket";
 import { createLabelReceiver } from "@ortho-earth/core/labelsync";   // main からの注記は差分（持っている物は番号だけ・2026-10-03）
 import { createTerrain } from "@ortho-earth/core/terrain";
+import { selCss } from "@ortho-earth/core/healpix-cover";
 import { createHpxGround, type HpxGround } from "@ortho-earth/core/hpxground";   // タイル単位の地面（EqualTiles の標高の RTIN・WebGPU・?ground=tiles）
 import { sharedHpxDem, setSharedHpxDemFactory } from "@ortho-earth/core/hpxdem";
 import { buildHpxHypsoAtlas, type HpxHypsoOptions } from "@ortho-earth/core/hpxhypso";   // 引いた世界の基底＝EqualTiles の標高の段彩の絵（基底 12 面・WebGPU）
@@ -116,7 +117,7 @@ type RwOpts = { depth?: boolean; noTerrain?: boolean; terrainGate?: boolean; ski
 interface RwMsg {
 	type: string; cmd?: string; data?: unknown; prop?: string; layer?: string | null; name?: string; id?: number;
 	ctrlPort?: MessagePort; scenePort?: MessagePort; ell?: boolean; canvas?: OffscreenCanvas; labelCanvas?: OffscreenCanvas; labelGpuCanvas?: OffscreenCanvas; elevBase?: number; lineFlatPx?: [number, number] | null;
-	perf?: boolean; resFix?: number; glyphMs?: number; glyphDb?: boolean; fontWarm?: number; stay?: boolean; lowMem?: boolean; rangeCache?: boolean; gintTier?: number; drawStat?: boolean; gintBack?: boolean; gintDbg?: string; lineDbg?: string; gintLodMove?: number; meshChunk?: boolean; meshLod?: number; meshLodZ?: number; meshLodZ0?: number; meshRange?: number; meshShed?: number; meshShedMax?: number; meshShedMs?: number; meshCull?: number; meshSort?: number; resMin?: number; meshLiteMove?: number; meshLiteFs?: number; meshFast?: boolean; meshFastCull?: number; depthRZ?: boolean; elevCheap?: boolean; bakeLift?: boolean; nearClip?: number; clipK?: number; clipKGl?: number; mem?: boolean; noBld?: boolean; drawHud?: boolean; gpu?: boolean; power?: GpuPowerPreference;
+	perf?: boolean; resFix?: number; glyphMs?: number; glyphDb?: boolean; fontWarm?: number; stay?: boolean; lowMem?: boolean; rangeCache?: boolean; gintTier?: number; drawStat?: boolean; gintBack?: boolean; gintDbg?: string; lineDbg?: string; gintLodMove?: number; meshChunk?: boolean; meshLod?: number; meshLodZ?: number; meshLodZ0?: number; meshRange?: number; meshShed?: number; meshShedMax?: number; meshShedMs?: number; meshCull?: number; meshSort?: number; resMin?: number; moveRes?: number; meshLiteMove?: number; meshLiteFs?: number; meshFast?: boolean; meshFastCull?: number; depthRZ?: boolean; elevCheap?: boolean; bakeLift?: boolean; nearClip?: number; clipK?: number; clipKGl?: number; mem?: boolean; noBld?: boolean; drawHud?: boolean; gpu?: boolean; power?: GpuPowerPreference;
 	gpuKnown?: boolean;   // この端末は以前 WebGPU で描けた（main の oj.gpuOk）＝adapter 取得を粘る
 	noTQ?: boolean; noFade?: boolean; noLx?: boolean; noPt?: boolean; msaa1?: boolean; msaa4?: boolean; fx?: unknown; noFragDepth?: boolean; gndFast?: boolean; quad4?: boolean; cpuElev?: boolean; gpuLog?: boolean; gintBoth?: boolean; terrLod?: boolean; terrSync?: boolean; shedFoot?: boolean;
 	noGint?: boolean; noGintSB?: boolean; noMultiDraw?: boolean; terrainExag?: number; earthM?: number; apiUrl?: string; noMixed?: boolean; noFarTerr?: boolean; hpxTerr?: number; hpxFloor?: boolean; /** 引いた世界の基底を EqualTiles の標高の段彩の絵にする（globe の opts.equalTiles.hypso） */ hpxHypso?: (Pick<HpxHypsoOptions, "ramp" | "land" | "sea" | "seaRamp" | "opacity" | "shade"> & { url: string; /** 写実の色の絵も作る＝引いた地球は写実の色・zoom[0]〜zoom[1] で地図の色へ。clim＝気候場の絵の URL */ real?: { clim?: string | null; shade?: number; zoom?: [number, number] } | null }) | null; groundTiles?: boolean; /** タイル単位の地面の色をタイルごとの絵に焼く（?groundcol=0＝地面アトラスから） */ groundCol?: boolean; groundErr?: number; groundWorkers?: number; demWorker?: boolean; /** タイル単位の地面を出す下限の zoom（既定 6.5＝それより引くと基底 12 面の段彩の絵）。groundBack＝1 段引いた視点の物を先に作る（?groundback=0 で止める） */ groundMinZ?: number; groundBack?: boolean; noNearTerr?: boolean; r01Zoom?: number; gmax?: number;
@@ -129,6 +130,7 @@ interface RwMsg {
 	lineElev?: number;   // ?lineelev=N＝線・overlay 塗りの頂点が引く標高の軽い版（0 従来／1 格子量子化 4 標本／2 1 標本・renderer.ts）
 	lineElevMove?: number;   // ?lineelevmove=N＝同じ値を動いている間だけ
 	flatVec?: boolean;   // ?flatvec=1（診断）＝地形以外の頂点が読む標高を平らに（renderer.ts packFrame）
+	selCss?: boolean;   // ?selcss=0 で切る（globe.ts）
 	terrCoarse?: number;   // ?terrcoarse=S＝動いている間は地形メッシュを S 頂点おきの粗い index で描く（0＝しない・renderer.ts）
 	terrCoarseAlways?: boolean;   // ?terrcoarsealways=1＝粗い index を常に（A/B）
 	warmPipes?: number;   // ?warmpipe=1/2/3＝lazy の束の最初のフレームの 10 本を起動時に先に作る（1＝同期・2＝Async 並列で待つ・3＝進行描き：地球と地形だけ待ち残りは待たず・既定・renderer.ts）
@@ -600,6 +602,7 @@ const dispatch = (e: { data: RwMsg }) => {
 			bootMarks.init = bootEp();
 			if (m.ctrlPort) m.ctrlPort.onmessage = ev => dispatch(ev);   // iOS轍：直結postMessageはinit以降消える＝制御は全部このポート経由（同じディスパッチャ＝initQueue順序保証も共通）
 			terrCoarse = m.terrCoarse || 0;
+			selCss.on = !!m.selCss;
 			rangeCacheFlag.on = m.rangeCache !== false;   // ?tilecache=0
 			if (m.gintTier! > 0) tierFlag.minEdges = m.gintTier!;   // ?ginttier=N
 			if (m.drawStat) installDrawStat(); gintCull.back = m.gintBack !== false; gintDbg.noLines = m.gintDbg === "nolines"; gintDbg.noDepth = m.gintDbg === "nodepth"; gintDbg.noFrag = m.gintDbg === "nofrag"; gintDbg.flatFs = m.gintDbg === "flatfs"; gintLod.moveBias = m.gintLodMove! > 0 ? Math.min(20, m.gintLodMove!) : 0;   // ?gintdbg=（診断）
@@ -623,6 +626,11 @@ const dispatch = (e: { data: RwMsg }) => {
 			if (m.meshShedMax! > 0) { let bi = 1; SHED_STEPS.forEach((v, i) => { if (i && Math.abs(v - m.meshShedMax!) < Math.abs(SHED_STEPS[bi] - m.meshShedMax!)) bi = i; }); shedMax = bi; }   // ?meshshedmax=12＝12 m の段で止める
 			if (m.meshShedMs! > 0) SHED_MS = m.meshShedMs!;
 			if (m.resMin! > 0 && m.resMin! < RES_STEPS[RES_STEPS.length - 1]) RES_STEPS.push(m.resMin!);   // ?resmin=0.4＝動的解像度の梯子に床の段を足す（塗りが床の端末の切り分け・2026-11-08 Mali-G615：メッシュの 40 ms は画素の塗り）
+			if (m.moveRes! > 0 && m.moveRes! < 1) {   // ?moveres=0.75＝カメラが動いている間は最初からこの段（静止 RES_SETTLE_MS で 1 に戻る＝従来の復帰）
+				let i = RES_STEPS.findIndex(v => v <= m.moveRes!); if (i < 0) i = RES_STEPS.length;
+				if (RES_STEPS[i] !== m.moveRes) RES_STEPS.splice(i, 0, m.moveRes!);
+				moveResIdx = i;
+			}
 			if (typeof m.resFix === "number" && m.resFix > 0) {   // ?res=0.7 等＝動的解像度をその段に固定（実機で「解像度を下げれば滑らかか」を切り分ける計器）
 				const want = Math.max(0.25, Math.min(1, m.resFix));
 				if (!RES_STEPS.some(v => Math.abs(v - want) < 0.01)) RES_STEPS.push(want);   // 梯子に無い値（?res=0.4）は段として足す＝旧＝一番近い段へ丸めて 0.7 になり、?bench の「resolution 0.4」が既定と同じ絵を測っていた（2026-11-16）
@@ -837,6 +845,7 @@ const dispatch = (e: { data: RwMsg }) => {
 			// 初回 cam（prev 無し）は静止扱い＝初期表示は最初から品質段で描く。
 			if (cam && m.cam && (cam.center[0] !== m.cam.center[0] || cam.center[1] !== m.cam.center[1]
 				|| cam.zoom !== m.cam.zoom || (cam.pitch || 0) !== (m.cam.pitch || 0) || (cam.bearing || 0) !== (m.cam.bearing || 0) || (cam.roll || 0) !== (m.cam.roll || 0) || cam.fovy !== m.cam.fovy)) lastCamMoveT = performance.now();
+			if (moveResIdx && resIdx < moveResIdx && !resPinned && !resFixed && performance.now() - lastCamMoveT < 50) { resIdx = moveResIdx; pendingUp = false; scheduleRes(); }   // ?moveres：動き出した瞬間に下げる
 			cam = m.cam as CameraPose | null; opts = m.opts; dirty = true;
 			if (pendingLabels) applyLabels();                    // cam が届いた時点で保留中のラベルへ標高を付与
 			break;
@@ -1012,6 +1021,7 @@ function applyLabels() {
 // 復帰は「軽い状態が続いたら一段上げて様子見」のプローブ式。失敗（また重くなる）したら待ち時間を倍にする
 // ＝重い端末で上げ下げが振動しない。60Hz でも 120Hz でも閾値が成立する（重い=24ms超、軽い=17.5ms未満）。
 let baseW = 0, baseH = 0, resIdx = 0;
+let moveResIdx = 0;   // ?moveres＝動いている間の解像度の段（0＝しない）
 let resFixed = false;   // ?res=＝URL で段を固定（計測・切り分け用）
 let resPinned = false;   // 録画中（scene エディタ）＝動的解像度を res=1 に固定（映像に縮み絵を混ぜない・"pinRes" メッセージ）
 let gpuFast = false, gpuFastStreak = 0, gpuEma = 0;   // GPU格付け（tqPollの純GPU時間・res²正規化）＝静止時の手前詳細化の可否をmainへ通知
@@ -1290,7 +1300,7 @@ function tuneRes(drew: boolean) {
 		resProbe = { before: busyMs, k, from: drawnN + RES_PROBE_FRAMES, at: now, mapS: 0, mapN: 0, gintS: 0, gintN: 0, frames: 0 };   // 見込み（×k）が本当に出るかを降段の後の画で確かめる
 		gpuEmaRaw *= k; gintEmaRaw *= k;
 		console.log(`[render] dynamic res ↓ ×${RES_STEPS[resIdx]}`);
-	} else if (!resFixed && (resIdx > 0 || shedIdx > 0) && busyMs > 0 && busyMs < 17.5 && ++upStreak >= upDelay) {
+	} else if (!resFixed && (resIdx > 0 || shedIdx > 0) && !(moveResIdx && moving && shedIdx === 0 && resIdx <= moveResIdx) && busyMs > 0 && busyMs < 17.5 && ++upStreak >= upDelay) {   // ?moveres：動いている間はその段より上げない
 		pendingUp = true; upStreak = 0; emaMs = 0; gpuEmaRaw = 0; gintEmaRaw = 0;   // 即switchせず予約＝適用は静止フレーム（パン/ズーム中に切替の1重フレームを見せない）
 	}
 }

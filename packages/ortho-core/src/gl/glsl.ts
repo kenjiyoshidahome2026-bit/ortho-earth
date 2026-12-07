@@ -209,6 +209,7 @@ in vec2 a_anchor;   // 建物の基準点（原点からの経緯度差分）。
 ${PROJECT}
 ${QELEV}
 out float v_shade;
+out float v_sun;
 out float v_front;
 out float v_fog;
 out vec2  v_ll;      // シーン原点相対の lon/lat 差分(deg)＝メッシュマスク uv 用。⚠絶対経緯度を varying で運ばない：
@@ -225,7 +226,9 @@ void main() {
 	float h = base + a_pos.z;                  // 地形標高 + 建物高さ
 	vec3 relW = rel + h * liftDir(ll, dir);    // (dir*(1+h)) − 原点3D を相殺なしで（地形の上に建物を積む。楕円体＝測地法線）
 	v_shade = a_shade;
-	if (v_shade >= 5.0) v_shade = 0.76;   // 壁の辺の印（buildings.ts の WALL_EDGE）＝GL は輪郭線を描かず陰影だけ
+	v_sun = 0.0;
+	if (v_shade >= 5.0) v_shade = 0.76;
+	else if (v_shade >= 2.0) { float x = (v_shade - 2.0) * 1024.0; float qb = floor(x + 1e-4); float qs = floor((x - qb) * 1024.0 + 0.5); v_shade = qb / 1023.0; v_sun = (qs / 1023.0 - 0.5) * 0.25; }   // メッシュの建物（buildings.ts の meshShade）   // 壁の辺の印（buildings.ts の WALL_EDGE）＝GL は輪郭線を描かず陰影だけ
 	v_front = dot(u_eye, u_eye) < 1.0 ? 1.0 : dot(dir, u_eye) - 1.0;
 	v_fog = fogOf(u_originPt + relW);
 	gl_Position = u_clipT + u_mvp * vec4(relW, 0.0);
@@ -249,6 +252,7 @@ uniform sampler2D u_meshMask1;
 uniform sampler2D u_meshMask2;
 uniform sampler2D u_meshMask3;
 in float v_shade;
+in float v_sun;
 in float v_front;
 in float v_fog;
 in vec2  v_ll;
@@ -267,7 +271,7 @@ void main() {
 	    (u_meshCount > 2 && maskedBy(u_meshBbox2, u_meshMask2, v_ll)) ||
 	    (u_meshCount > 3 && maskedBy(u_meshBbox3, u_meshMask3, v_ll))) discard;
 	// 深度は VS の applyLogDepth() が焼き済み（gl_FragDepth を書くと early-Z が無効になるためFSでは触れない）
-	vec3 c = mix(u_bldColor * v_shade, u_fogColor, v_fog);
+	vec3 c = mix(u_bldColor * (v_shade + (gl_FrontFacing ? v_sun : -v_sun)), u_fogColor, v_fog);   // 裏から見えた面は光の分を裏返す（meshShade）
 	fragColor = vec4(c, 1.0);
 }`;
 

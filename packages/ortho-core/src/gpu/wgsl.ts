@@ -1190,6 +1190,7 @@ export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 // 建物（BUILDING_VS/FS の移植）：フットプリント押し出し・基準点(anchor)の単一標高で足元を揃える（屋根水平・
 // 壁垂直）。メッシュ被覆マスクは Phase 2 未搭載（u_meshCount=0 相当）＝メッシュ移植時に追加。
 export const BUILDING_WGSL = /* wgsl */`
+const BLD_BACK_IS_FRONT = false;   // 経緯度・高さの表の向きが画面の front_facing と逆なら true（2026-12-07 に絵で確かめる）
 ${FRAME}
 // メッシュ被覆マスク（group(2)）：実フットプリントが立つ区（最大4）を uv 正規化で参照し、基図の押し出し
 // 建物を伏せる＝同一体積の全面 z-fight を断ちつつ範囲外は残す（GL BUILDING_FS の u_meshMaskN 移植）。
@@ -1210,6 +1211,7 @@ struct BldOut {
 	@location(1) front: f32,
 	@location(2) fog: f32,
 	@location(12) eg: vec4f,   // 壁の辺の座標（x＝始点の角からの 0→1・y＝終点の角までの 1→0（角でない側は 1e3＝線なし）・z＝下 0／上 1・w＝1 で壁）＝輪郭線（派生の 4〜8 と重ならない番号）
+	@location(13) sun: f32,   // 派生（4〜8・cw 15）と重ならない番号。メッシュの建物の光の向きの分（表の面の値・裏から見えた面は符号を変える＝buildings.ts の meshShade）
 	@location(3) ll: vec2f,   // 絶対 lon/lat＝被覆マスクの uv 参照
 };
 @vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_shade: f32, @location(2) a_anchor: vec2f) -> BldOut {
@@ -1236,6 +1238,9 @@ struct BldOut {
 	if (a_shade >= 5.0) {
 		let k = u32(round((a_shade - 10.0) * 0.5)); let u = f32(k & 1u); let v = f32((k >> 1u) & 1u);
 		o.shade = 0.76; o.eg = vec4f(select(1e3, u, (k & 4u) != 0u), select(1e3, 1.0 - u, (k & 8u) != 0u), v, 1.0);
+	} else if (a_shade >= 2.0) {   // メッシュの建物（buildings.ts の meshShade）＝明るさと光の分
+		let x = (a_shade - 2.0) * 1024.0; let qb = floor(x + 1e-4); let qs = round((x - qb) * 1024.0);
+		o.shade = qb / 1023.0; o.sun = (qs / 1023.0 - 0.5) * 0.25; o.eg = vec4f(1e3, 1e3, 0.5, 0.0);
 	} else { o.shade = a_shade; o.eg = vec4f(1e3, 1e3, 0.5, 0.0); }
 	o.front = select(dot(dir, F.eye) - 1.0, 1.0, dot(F.eye, F.eye) < 1.0);
 	if (bk <= 0.0) { o.front = -1.0; }   // 範囲の外（高さ 0 の屋根が地面に貼り付くのも描かない）
@@ -1248,7 +1253,7 @@ struct BldOut {
 	o.pos = p;
 	return o;
 }
-@fragment fn fs(in: BldOut) -> @location(0) vec4f {
+@fragment fn fs(in: BldOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
 	let egW = fwidth(in.eg.xyz);   // 輪郭線の微分＝discard より前（WGSL は分岐の外でしか fwidth を許さない）
 	if (in.front < 0.0) { discard; }
 	// 実フットプリントが立つセルだけ基図建物を伏せる（矩形でなく被覆マスク＝空白地帯なし）。GLSL ES の
@@ -1269,7 +1274,7 @@ struct BldOut {
 		let uv3 = M.bbox[3].xy + in.ll * M.bbox[3].zw;   // (off,inv)方式＝uv=off+rel×inv（off/invはCPUのf64前計算）
 		if (maskedBy(M.bbox[3], uv3, textureSampleLevel(maskTex3, maskSamp, uv3, 0.0).r)) { discard; }
 	}
-	let c = mix(P.p0.rgb * in.shade, F.fogColor, in.fog);
+	let c = mix(P.p0.rgb * (in.shade + select(-in.sun, in.sun, ff != BLD_BACK_IS_FRONT)), F.fogColor, in.fog);   // 裏から見えた面は光の分を裏返す（meshShade）
 	return vec4f(bldEdge(c, in, egW) * P.p0.w, P.p0.w);   // ×グローバルα（クロスフェード・通常1＝不変）
 }
 // 輪郭線（F.fineP.y＝濃さ 0〜1・建物の枠だけ・0＝切・?bldedge）：外形の角の縦の辺と壁の上下の辺から 1 画素ほどを暗く。
@@ -2392,7 +2397,7 @@ export const LINE_SH_WGSL = deriveWgsl(LINE_WGSL, [
 export const BUILDING_SH_WGSL = deriveWgsl(BUILDING_WGSL, [
 	["\t@location(3) ll: vec2f,   // 絶対 lon/lat＝被覆マスクの uv 参照\n};", "\t@location(3) ll: vec2f,   // 絶対 lon/lat＝被覆マスクの uv 参照\n\t@location(4) sc: vec4f,\n};"],
 	["\tlet relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線\n", "\tlet relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線\n\to.sc = shClip(relW + (F.originPt - SH.anchor.xyz));\n"],
-	["\tlet c = mix(P.p0.rgb * in.shade, F.fogColor, in.fog);", "\tlet c = mix(shShade(P.p0.rgb * in.shade, in.sc), F.fogColor, in.fog);"],
+	["\tlet c = mix(P.p0.rgb * (in.shade + select(-in.sun, in.sun, ff != BLD_BACK_IS_FRONT)), F.fogColor, in.fog);", "\tlet c = mix(shShade(P.p0.rgb * (in.shade + select(-in.sun, in.sun, ff != BLD_BACK_IS_FRONT)), in.sc), F.fogColor, in.fog);"],
 ], "BUILDING_SH_WGSL") + SHADOW_WGSL(3);
 export const MESH_SH_WGSL = deriveWgsl(MESH_WGSL, [
 	["\t@location(3) fog: f32,\n};", "\t@location(3) fog: f32,\n\t@location(4) sc: vec4f,\n};"],
@@ -2414,8 +2419,8 @@ export const GLOBE_SH_WGSL = deriveWgsl(GLOBE_WGSL, [
 // 基図の押し出し建物は被覆マスクの discard だけ残す（PLATEAU メッシュが立つ所で二重に影を落とさない）。メッシュは頂点だけのパイプライン。
 export const BUILDING_CAST_WGSL = deriveWgsl(BUILDING_WGSL, [
 	["\tp.z = logDepthZ(p.w);\n\to.pos = p;", "\to.pos = p;"],
-	["@fragment fn fs(in: BldOut) -> @location(0) vec4f {\n\tlet egW = fwidth(in.eg.xyz);   // 輪郭線の微分＝discard より前（WGSL は分岐の外でしか fwidth を許さない）\n\tif (in.front < 0.0) { discard; }", "@fragment fn fs(in: BldOut) {"],
-	["\tlet c = mix(P.p0.rgb * in.shade, F.fogColor, in.fog);\n\treturn vec4f(bldEdge(c, in, egW) * P.p0.w, P.p0.w);   // ×グローバルα（クロスフェード・通常1＝不変）\n}", "}"],
+	["@fragment fn fs(in: BldOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {\n\tlet egW = fwidth(in.eg.xyz);   // 輪郭線の微分＝discard より前（WGSL は分岐の外でしか fwidth を許さない）\n\tif (in.front < 0.0) { discard; }", "@fragment fn fs(in: BldOut) {"],
+	["\tlet c = mix(P.p0.rgb * (in.shade + select(-in.sun, in.sun, ff != BLD_BACK_IS_FRONT)), F.fogColor, in.fog);   // 裏から見えた面は光の分を裏返す（meshShade）\n\treturn vec4f(bldEdge(c, in, egW) * P.p0.w, P.p0.w);   // ×グローバルα（クロスフェード・通常1＝不変）\n}", "}"],
 ], "BUILDING_CAST_WGSL");
 export const MESH_CAST_WGSL = deriveWgsl(MESH_WGSL, [
 	["\tp.z = logDepthZ(p.w);\n", ""],
@@ -2535,7 +2540,7 @@ const CLIP_STEPS: Record<ClipKind, readonly WgslAlts[]> = {
 		[["@fragment fn fs(in: LineOut) -> @location(0) vec4f {\n", "@fragment fn fs(in: LineOut) -> @location(0) vec4f {\n" + DISCARD]]],
 	bld: [CD("\t@location(3) ll: vec2f,   // 絶対 lon/lat＝被覆マスクの uv 参照\n", 5),
 		[["\tlet relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線\n", `\tlet relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線\n\t${CD_SET("relW")}\n`]],
-		[["@fragment fn fs(in: BldOut) -> @location(0) vec4f {\n\tlet egW = fwidth(in.eg.xyz);   // 輪郭線の微分＝discard より前（WGSL は分岐の外でしか fwidth を許さない）\n", "@fragment fn fs(in: BldOut) -> @location(0) vec4f {\n\tlet egW = fwidth(in.eg.xyz);   // 輪郭線の微分＝discard より前（WGSL は分岐の外でしか fwidth を許さない）\n" + EDGE_HEAD]]],   // 輪郭線の fwidth（egW）は切り抜きの discard より前・基図の押し出し建物は面の向きが揃っていない（リングの向き・earcut 任せ）＝疑似の蓋は付けず帯だけ
+		[["@fragment fn fs(in: BldOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {\n\tlet egW = fwidth(in.eg.xyz);   // 輪郭線の微分＝discard より前（WGSL は分岐の外でしか fwidth を許さない）\n", "@fragment fn fs(in: BldOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {\n\tlet egW = fwidth(in.eg.xyz);   // 輪郭線の微分＝discard より前（WGSL は分岐の外でしか fwidth を許さない）\n" + EDGE_HEAD]]],   // 輪郭線の fwidth（egW）は切り抜きの discard より前・基図の押し出し建物は面の向きが揃っていない（リングの向き・earcut 任せ）＝疑似の蓋は付けず帯だけ
 	// 球の床（海抜 0・海面を含む）：交点の原点相対 δ＝eyeO＋t·d（#65・f32 で mm 級）で測る＝空と大気のリムは切らない
 	globe: [[["\tlet Pt = A + t * d;                                                       // 絶対（霞・大気・低ズームの粗い用途）\n", "\tlet Pt = A + t * d;                                                       // 絶対（霞・大気・低ズームの粗い用途）\n\tif (clipDist(G.eyeO.xyz + t * d) < 0.0) {\n\t\tlet t2 = select(-1.0, (-bb + sqrt(max(disc, 0.0))) / (2.0 * aa), disc >= 0.0);   // 裏面（Cesium の globe.backFaceCulling=false・G.cgC.w）＝遠い根の内側を裏面の色で\n\t\tif (G.cgC.w > 0.5 && !ug && t2 > t && clipDist(G.eyeO.xyz + t2 * d) >= 0.0) { t = t2; ug = true; } else { discard; }\n\t}\n"]]],
 	// 影の深度パス（落とす側）＝切った形で落とす。頂点だけのパイプラインには FS（fsClip）を足す

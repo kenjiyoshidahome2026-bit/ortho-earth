@@ -21,7 +21,13 @@ const ROOF = 1.0, WALL = 0.76;             // 陰影（屋根明／壁暗）
  *  描き手の頂点シェーダが読み解く（≥ 5 なら壁＝陰影は WALL）＝屋根（1.0）・浮いた部分の底（WALL）・線と点（1.0）はそのまま */
 export const WALL_EDGE = 10;
 const CORNER_DEG = 25, CORNER_COS = Math.cos(CORNER_DEG * Math.PI / 180), CORNER_MIN_M = 2.5;   // 角＝折れが 25° 超・前後の辺がどちらも 2.5 m 以上
-const MESH_SUN = 0.12;   // メッシュの建物の、面の向きによる明るさの幅（北西からの光）
+const MESH_SUN = 0.12;   // メッシュの建物の、面の向きによる明るさの幅（南西からの光・2026-12-07〜）
+// メッシュの建物の陰影を 1 つの数に詰める（2026-12-07・Kenji「まだ完全じゃない」＝建物は裏面も描く（cullMode none）。裏から見えた面
+//   （1 枚だけの壁・閉じていない面の裏・巻きの誤り）が表の陰影のまま＝光と反対の暗さで出ていた）。
+//   2 ＋ 明るさ（0〜1・1023 段）／1024 ＋ 光の分（±0.125・1023 段）／1024²。シェーダが読み解き、裏の面では光の分の符号を変える
+//   （押し出しの建物は 0〜1 の素の値・壁の辺の印は 5 以上＝別の範囲）
+export const meshShade = (base: number, sunT: number): number => 2 + Math.round(Math.min(1, Math.max(0, base)) * 1023) / 1024 + Math.round((Math.min(0.125, Math.max(-0.125, sunT)) / 0.25 + 0.5) * 1023) / 1048576;
+export const meshShadeDecode = (a: number): [number, number] => { const x = (a - 2) * 1024, qb = Math.floor(x + 1e-4), qs = Math.round((x - qb) * 1024); return [qb / 1023, (qs / 1023 - 0.5) * 0.25]; };
 const wallSh = (u: number, v: number, a: number, b: number): number => WALL_EDGE + 2 * (u + 2 * v + 4 * a + 8 * b);
 
 /** style.schema.buildings＝どの層のどの属性が建物の種別と階層を表すか */
@@ -73,7 +79,7 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 	// 速さ（2026-12-06・新宿区 168 万三角形で組み立て 131 ms → 測り直しは PR に）：層の三角形の数を先に数えて 1 回で確保（伸ばす写しなし）・頂点は m に直して使い回しの列へ・列へ直に書く
 	let mN = 0, mOnly = true; for (const L of srcs) for (const f of L.features) { if (f.geom?.mesh) mN += f.geom.mesh.tris.length; else mOnly = false; }
 	if (mN) reserve(mOnly ? mN : mN + 4096);
-	let mm = new Float64Array(256 * 3);   // メッシュの頂点（東 m・北 m・上 m）・使い回し
+	let mm = new Float64Array(256 * 3);
 	const meshFeature = (g: DecodedGeom & { mesh: NonNullable<DecodedGeom["mesh"]> }): void => {
 		const c = g.coords, m = g.mesh, mz = m.z, nv = c.length >> 1, tris = m.tris, nt = tris.length, zu = m.unit, zk = zu * EXAG / EARTH_M();
 		if (!nv || nt < 3) return;
@@ -90,14 +96,10 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 		let sz = 0; for (let i = 0; i < nv; i++) sz += mz[i];
 		const cz = sz / nv * zu;
 		for (let i = 0; i < nv; i++) { mm[i * 3] = (ll[i * 2] - bx) * mx; mm[i * 3 + 1] = (ll[i * 2 + 1] - by) * my; mm[i * 3 + 2] = mz[i] * zu - cz; }   // 棟の重心からの m（法線も体積も原点に依らない）
-		// 巻きの向きを棟ごとに揃える（Kenji 2026-12-06「時折、少し暗いものが混じります」＝大阪・西九条）：PLATEAU は棟によって三角形の巻きが逆＝壁の明暗が光の向きと逆に出て、
-		//   同じ向きの壁が 0.64 と 0.88 に割れていた。符号付きの体積（Σ v0·(v1×v2)）で棟の巻きを測り、多い方（体積が負＝この座標で内向き）に揃える＝大半の棟の見え方は変えない
-		let vol = 0;
-		for (let t = 0; t + 2 < nt; t += 3) {
-			const a = tris[t] * 3, b = tris[t + 1] * 3, d = tris[t + 2] * 3;
-			vol += mm[a] * (mm[b + 1] * mm[d + 2] - mm[b + 2] * mm[d + 1]) + mm[a + 1] * (mm[b + 2] * mm[d] - mm[b] * mm[d + 2]) + mm[a + 2] * (mm[b] * mm[d + 1] - mm[b + 1] * mm[d]);
-		}
-		const sun = vol > 0 ? -MESH_SUN : MESH_SUN;
+		// 光の向きの分は三角形の巻き（u×v）のまま書き、裏から見えた面はシェーダが符号を変える（meshShade・2026-12-07）＝巻きが外向きか内向きか、
+		//   1 棟の中で混ざっているか、閉じていない面か（中庭の壁の筒・1 枚だけの壁）に依らず、見えている側の面の向きで光が当たる。
+		//   旧＝棟ごとの符号付きの体積で向きを決めていた（2026-12-06）→ 三角形ごとの union-find（#1383）→ どちらも中庭の筒や 1 枚の壁で誤った
+		const sun = -MESH_SUN;
 		reserve(nt);
 		const P = pos, S = shade, A = anchor; let n = nV;
 		for (let t = 0; t + 2 < nt; t += 3) {
@@ -108,7 +110,9 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 			// 上下は向きを問わない（底は屋根と同じ明るさ）。水平の向きは巻き（外向き）のまま使う：
 			//   鉛直な壁は nz がほぼ 0＝符号は誤差で決まる。そこで法線を裏返すと、同じ壁の 2 枚の三角形で光の向きが逆になり、対角線で明暗に割れた（新宿の試し焼き 2026-12-06）
 			let sh = WALL;   // つぶれた三角形（面積 0）も飛ばさずに書く（何も描かれない）＝頂点の数が先に数えた数と合い、最後の切り詰めの写しが要らない
-			if (n2 > 0) { const up = Math.abs(nz) / Math.sqrt(n2), hh = nx * nx + ny * ny; sh += (ROOF - WALL) * up + (hh > 0 ? sun * (hh / n2) * ((-nx + ny) * Math.SQRT1_2 / Math.sqrt(hh)) : 0); }   // (1 − up²)＝hh / n2・水平の単位ベクトル＝(nx, ny) / √hh
+			let sunT = 0;
+			if (n2 > 0) { const up = Math.abs(nz) / Math.sqrt(n2), hh = nx * nx + ny * ny; sh += (ROOF - WALL) * up; if (hh > 0) sunT = sun * (hh / n2) * ((nx + ny) * Math.SQRT1_2 / Math.sqrt(hh)); }   // 光は南西の上空から（2026-12-07 本人裁定）：n＝u×v（表の側）。S·(−nₓ−n_y)/√2＝表が南西を向くと明るい   // (1 − up²)＝hh / n2・水平の単位ベクトル＝(nx, ny) / √hh
+			sh = meshShade(sh, sunT);   // 明るさ（向きに依らない分）と光の分を 1 つの数に詰める（シェーダが裏の面で光の分の符号を変える）
 			let p = n * 3, q = n * 2;
 			P[p] = ll[i0 * 2]; P[p + 1] = ll[i0 * 2 + 1]; P[p + 2] = mz[i0] * zk; P[p + 3] = ll[i1 * 2]; P[p + 4] = ll[i1 * 2 + 1]; P[p + 5] = mz[i1] * zk; P[p + 6] = ll[i2 * 2]; P[p + 7] = ll[i2 * 2 + 1]; P[p + 8] = mz[i2] * zk;
 			S[n] = sh; S[n + 1] = sh; S[n + 2] = sh;
