@@ -17,6 +17,7 @@ import { warmFonts } from "./fontwarm.ts";   // ?fontwarm=2＝render worker で�
 import { Cache } from "native-bucket";
 import { createLabelReceiver } from "@ortho-earth/core/labelsync";   // main からの注記は差分（持っている物は番号だけ・2026-10-03）
 import { createTerrain } from "@ortho-earth/core/terrain";
+import { selCss } from "@ortho-earth/core/healpix-cover";
 import { createHpxGround, type HpxGround } from "@ortho-earth/core/hpxground";   // タイル単位の地面（EqualTiles の標高の RTIN・WebGPU・?ground=tiles）
 import { sharedHpxDem, setSharedHpxDemFactory } from "@ortho-earth/core/hpxdem";
 import { buildHpxHypsoAtlas, type HpxHypsoOptions } from "@ortho-earth/core/hpxhypso";   // 引いた世界の基底＝EqualTiles の標高の段彩の絵（基底 12 面・WebGPU）
@@ -129,6 +130,7 @@ interface RwMsg {
 	lineElev?: number;   // ?lineelev=N＝線・overlay 塗りの頂点が引く標高の軽い版（0 従来／1 格子量子化 4 標本／2 1 標本・renderer.ts）
 	lineElevMove?: number;   // ?lineelevmove=N＝同じ値を動いている間だけ
 	flatVec?: boolean;   // ?flatvec=1（診断）＝地形以外の頂点が読む標高を平らに（renderer.ts packFrame）
+	selCss?: boolean;   // ?selcss=0 で切る（globe.ts）
 	terrCoarse?: number;   // ?terrcoarse=S＝動いている間は地形メッシュを S 頂点おきの粗い index で描く（0＝しない・renderer.ts）
 	terrCoarseAlways?: boolean;   // ?terrcoarsealways=1＝粗い index を常に（A/B）
 	warmPipes?: number;   // ?warmpipe=1/2/3＝lazy の束の最初のフレームの 10 本を起動時に先に作る（1＝同期・2＝Async 並列で待つ・3＝進行描き：地球と地形だけ待ち残りは待たず・既定・renderer.ts）
@@ -600,6 +602,7 @@ const dispatch = (e: { data: RwMsg }) => {
 			bootMarks.init = bootEp();
 			if (m.ctrlPort) m.ctrlPort.onmessage = ev => dispatch(ev);   // iOS轍：直結postMessageはinit以降消える＝制御は全部このポート経由（同じディスパッチャ＝initQueue順序保証も共通）
 			terrCoarse = m.terrCoarse || 0;
+			selCss.on = !!m.selCss;
 			rangeCacheFlag.on = m.rangeCache !== false;   // ?tilecache=0
 			if (m.gintTier! > 0) tierFlag.minEdges = m.gintTier!;   // ?ginttier=N
 			if (m.drawStat) installDrawStat(); gintCull.back = m.gintBack !== false; gintDbg.noLines = m.gintDbg === "nolines"; gintDbg.noDepth = m.gintDbg === "nodepth"; gintDbg.noFrag = m.gintDbg === "nofrag"; gintDbg.flatFs = m.gintDbg === "flatfs"; gintLod.moveBias = m.gintLodMove! > 0 ? Math.min(20, m.gintLodMove!) : 0;   // ?gintdbg=（診断）
