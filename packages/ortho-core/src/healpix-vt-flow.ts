@@ -104,7 +104,7 @@ export function hpxOverlap(a: HpxTile, b: HpxTile): boolean {
 	return Math.floor(f.npix / 4 ** (f.order - c.order)) === c.npix;
 }
 
-interface Entry { t: HpxTile; p: TilePayload | null; /** 取得の失敗で空にしてある（本当に空のタイルではない）＝少し後に取り直す */ failed?: boolean; /** 建物を持つ（sink へ預けた後も分かるように） */ hasB?: boolean; /** sink へ預けた鍵 */ key?: string }   // p＝null は「空のタイル」（取りに行った結果、無かった）
+interface Entry { t: HpxTile; p: TilePayload | null; /** 取得の失敗で空にしてある（本当に空のタイルではない）＝少し後に取り直す */ failed?: boolean; /** 建物を持つ（sink へ預けた後も分かるように） */ hasB?: boolean; /** sink へ預けた鍵 */ key?: string; /** 最後に出していた時刻（ms・trim の recent） */ seen?: number }   // p＝null は「空のタイル」（取りに行った結果、無かった）
 
 export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, bldRangeMin = 0, bldRangeMinCap = Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, retryMs = [2000, 6000, 20000, 60000], sink, builder }: HpxVtFlowOptions): HpxVtFlow {
 	let index: HpxVtIndex | null = null, faces: Set<number> | null = null, dead = false;
@@ -287,21 +287,32 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 
 	const bytesOf = (store: Map<number, Entry>): number => { let b = 0; for (const e of store.values()) b += e.p?.bytes ?? 0; return b; };
 	/** 持ちすぎを捨てる：古い順に、枚数（cacheMax）とバイト（mb）のどちらかを越えている間。hold（出している・取っている分）は残す */
-	function trim(store: Map<number, Entry>, hold: Set<number>, mb: number): void {
+	// 上限（mb・cacheMax）を越えたら古い順に捨てる。ただし直近 RECENT_MS の間に出していた分（recent）は、上限の HARD 倍を越えるまで残す（2026-12-07）：
+	// 上限が 1 つの視野より小さいと、引いた間に今までの視野を丸ごと捨て、寄り直すと同じタイルを取り直して組み直した
+	//（M1 の実測：視野 174 枚・71 MB に対し上限 57.6 MB＝寄り引き 1 往復ごとに約 300 枚を取り直し）。動き続けても HARD 倍で頭打ち
+	const RECENT_MS = 20000, HARD = 2.5;
+	function trim(store: Map<number, Entry>, hold: Set<number>, mb: number, recent = false): void {
 		if (store.size <= hold.size) return;
 		let over = bytesOf(store) - mb * 1048576;
 		if (over <= 0 && store.size <= cacheMax) return;
-		for (const [id, e] of store) { if (over <= 0 && store.size <= cacheMax) break; if (hold.has(id)) continue; drop(store, id); over -= e.p?.bytes ?? 0; }
+		const t0 = recent ? Date.now() - RECENT_MS : Infinity;
+		for (const [id, e] of store) { if (over <= 0 && store.size <= cacheMax) break; if (hold.has(id) || (e.seen ?? 0) > t0) continue; drop(store, id); over -= e.p?.bytes ?? 0; }
+		if (!recent) return;
+		over -= (HARD - 1) * mb * 1048576;
+		for (const [id, e] of store) { if (over <= 0 && store.size <= cacheMax * HARD) break; if (hold.has(id)) continue; drop(store, id); over -= e.p?.bytes ?? 0; }
 	}
 	/** 出す集合を決め直し、変わっていれば結合を予約する */
 	function settle(): void {
+		const now = Date.now(), seen = (): void => { for (const t of shown) { const e = cache.get(hpxId(t.order, t.npix)); if (e) e.seen = now; } };
+		seen();   // 今まで出していた分（長く止まっていた視野も、離れる時点で「直近」）
 		const pending = want.filter(t => !ready(t));
 		const keep = shown.filter(s => ready(s) && !want.some(w => w.order === s.order && w.npix === s.npix) && pending.some(w => hpxOverlap(s, w)));
 		const next = [...want.filter(t => ready(t) && !keep.some(k => hpxOverlap(k, t))), ...keep];
 		for (const t of next) touch(hpxId(t.order, t.npix));
 		shown = next;
 		// 持ちすぎを捨てる（出している分と取得中の欲しい分は残す）
-		trim(cache, new Set([...shown, ...want].map(t => hpxId(t.order, t.npix))), cacheMB * 0.6);
+		seen();
+		trim(cache, new Set([...shown, ...want].map(t => hpxId(t.order, t.npix))), cacheMB * 0.6, true);
 		// 取り足しの建物：親が出ている物だけ（親が細かい段に替わったら、その段の建物が出る）
 		const shownIds = new Set(shown.map(t => hpxId(t.order, t.npix)));
 		bshown = extra.filter(t => bcache.has(-1 - hpxId(t.order, t.npix)) && shownIds.has(hpxId(t.order - 1, t.npix >> 2)));
