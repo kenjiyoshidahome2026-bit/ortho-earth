@@ -4,7 +4,7 @@
 // 小さい束は従来どおり index.json の tiles に配列で入れる（読む台本・検定が多い）。読む側は readTileList で両方を受ける。
 import fs from "node:fs";
 import path from "node:path";
-import readline from "node:readline";
+import { linesSync } from "./read-chunks.mjs";
 
 export const TILE_LIST_FILE = "tiles.txt";
 export const TILE_LIST_INLINE_MAX = 1_000_000;   // これを超えたら tiles.txt へ
@@ -24,7 +24,7 @@ export async function readTileList(dir, idx) {
 	if (Array.isArray(idx.tiles)) return idx.tiles;
 	if (!idx.tileList) return [];
 	const out = [];
-	for await (const l of readline.createInterface({ input: fs.createReadStream(path.join(dir, idx.tileList)), crlfDelay: Infinity })) if (l) out.push(l);
+	for (const l of linesSync(path.join(dir, idx.tileList))) if (l) out.push(l);   // 同期で読む（lib/read-chunks.mjs の注記）
 	if (typeof idx.tiles === "number" && out.length !== idx.tiles) throw new Error(`${idx.tileList} の行数 ${out.length} が index.json の tiles ${idx.tiles} と合わない`);
 	return out;
 }

@@ -17,6 +17,8 @@ Overture → MLT の通し（2026-12-07・全球 25.4 億棟を焼いた手順�
      （FIFO は同期読み・進みが 10 分止まれば知らせる・100 万枚を超える一覧は tiles/tiles.txt）
   3. node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=tiles --out=pm-mlt --mlt --verify=2000
      （面ごとに MVT の束→ Rust の mlt convert --profile web --verify → MLT の束・tile type 6）
+  小さい範囲は帯に分けず 1 本の管で：python3 … --box=… --out=- [--report=数.json] | node …/bake-healpix-osm.mjs --mixed=- --only=buildings --whole=buildings --min-order=12 --out=tiles
+  --out=<名前>.zst は zstd で縮めて書く（1. の帯）。--within の時は、読む箱を範囲と箱の重なりまで縮める。
   4. pm-mlt/index.json の source・attribution を Overture に書き換える（焼き手の既定は OSM と書く）
 """
 import sys, os, json, time, collections
@@ -42,12 +44,22 @@ if proxy:
 fs = pafs.S3FileSystem(**kw)
 d = ds.dataset(f"overturemaps-us-west-2/release/{release}/theme=buildings/type=building/", filesystem=fs, format="parquet")
 w, s, e, n = box
-flt = (pc.field("bbox", "xmax") >= w) & (pc.field("bbox", "xmin") <= e) & (pc.field("bbox", "ymax") >= s) & (pc.field("bbox", "ymin") <= n)
+qw, qs, qe, qn = box   # 読む箱：範囲（--within）と箱の重なりの外接矩形まで縮める（中国の西の帯で北インドを丸ごと読まない・結果は同じ＝中心は範囲の中だけ）
+if within is not None:
+    c = shapely.intersection(within, shapely.box(w, s, e, n))
+    if shapely.is_empty(c): qw, qs, qe, qn = w, s, w, s
+    else: qw, qs, qe, qn = shapely.bounds(c)
+    print(f"  読む箱 {qw:.3f},{qs:.3f},{qe:.3f},{qn:.3f}", file=sys.stderr, flush=True)
+flt = (pc.field("bbox", "xmax") >= qw) & (pc.field("bbox", "xmin") <= qe) & (pc.field("bbox", "ymax") >= qs) & (pc.field("bbox", "ymin") <= qn)
 cols = {"geometry": pc.field("geometry"), "height": pc.field("height"), "num_floors": pc.field("num_floors"), "min_height": pc.field("min_height"), "sources": pc.field("sources"),
         "cx": (pc.field("bbox", "xmin") + pc.field("bbox", "xmax")) / 2, "cy": (pc.field("bbox", "ymin") + pc.field("bbox", "ymax")) / 2}
 t0 = time.time(); rows = 0; src = collections.Counter(); hsrc = collections.Counter(); nh = 0
-os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-with open(out, "w") as f:
+if out != "-": os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+zproc = None
+if out.endswith(".zst"):   # 全球：帯を zstd で書く（geojsonl のままだと全球で約 570 GB）。圧縮は別プロセス＝この口の速さは落ちない
+    import subprocess
+    zproc = subprocess.Popen(["zstd", "-1", "-q", "-f", "-o", out], stdin=subprocess.PIPE, text=True)
+with (zproc.stdin if zproc else sys.stdout if out == "-" else open(out, "w")) as f:
     for b in d.scanner(columns=cols, filter=flt, batch_size=65536).to_batches():
         if not b.num_rows: continue
         cx = b.column("cx").to_numpy(zero_copy_only=False); cy = b.column("cy").to_numpy(zero_copy_only=False)
@@ -71,5 +83,7 @@ with open(out, "w") as f:
         f.write("".join(buf))
         if b.num_rows: print(f"  {rows:,} 棟 {time.time() - t0:.0f} 秒", file=sys.stderr, flush=True)
 rep = {"release": release, "box": box, "within": opt("within"), "buildings": rows, "withHeight": nh, "bySource": dict(src.most_common()), "withHeightBySource": dict(hsrc.most_common()), "seconds": round(time.time() - t0)}
-print(json.dumps(rep, ensure_ascii=False))
-open(out + ".json", "w").write(json.dumps(rep, ensure_ascii=False, indent=1))
+if zproc and zproc.wait() != 0: print("zstd 失敗", file=sys.stderr); sys.exit(1)
+print(json.dumps(rep, ensure_ascii=False), file=sys.stderr if out == "-" else sys.stdout)
+rp = opt("report", None if out == "-" else out + ".json")   # 数えた結果（棟数・出どころ別）の置き場。--out=- の時は --report= を付けた時だけ書く
+if rp: open(rp, "w").write(json.dumps(rep, ensure_ascii=False, indent=1))
