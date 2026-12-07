@@ -41,7 +41,7 @@ export function shadeTile(inp: ShadeInput): Uint8ClampedArray<ArrayBuffer> {
 	const I = p.exaggeration, method = p.method || "standard";
 	const shadows = (p.shadows || [p.shadow]) as RGBA[], highlights = (p.highlights || [p.highlight]) as RGBA[], azs = (p.directions || [p.direction] as number[]).map(d => d * PI / 180), alts = (p.altitudes || [45]).map(d => d * PI / 180);
 	const L = Math.max(shadows.length, highlights.length, azs.length, alts.length);
-	const S = shadows.map(pm), H = highlights.map(pm), A = pm(p.accent), k = Math.max(0, Math.min(1, I * 2));
+	const S = shadows.map(pm), H = highlights.map(pm), A = pm(p.accent), k = Math.max(0, Math.min(1, I * 2)), S0 = S[0], H0 = H[0];
 	const base = 1.875 - I * 1.75, maxV = 0.5 * PI, pb = Math.pow(base, maxV) - 1;
 	const aspectOf = (dx: number, dy: number) => dx !== 0 ? Math.atan2(dy, -dx) : PI / 2 * (dy > 0 ? 1 : -1);   // get_aspect
 	const shadeOf = (aspect: number, az: number) => Math.abs(((((aspect + az + PI) / PI + 0.5) % 2) + 2) % 2 - 1);   // abs(mod((aspect+azimuth)/PI+0.5, 2)−1)・GLSL の mod は負でも 0..2
@@ -63,8 +63,10 @@ export function shadeTile(inp: ShadeInput): Uint8ClampedArray<ArrayBuffer> {
 				const slope = Math.atan(0.625 * Math.hypot(dx, dy)), aspect = aspectOf(dx, dy);
 				const scaled = I !== 0.5 ? ((Math.pow(base, slope) - 1) / pb) * maxV : slope;
 				const accentK = (1 - Math.cos(scaled)) * k, shade = shadeOf(aspect, azs[0]), sk = Math.sin(scaled) * k;
-				const sc = [0, 1, 2, 3].map(j => (S[0][j] + (H[0][j] - S[0][j]) * shade) * sk);   // mix(shadow, highlight, shade)×sin×k
-				for (let j = 0; j < 4; j++) o4[j] = A[j] * accentK * (1 - sc[3]) + sc[j];   // accent×(1−shade.a)＋shade
+				// mix(shadow, highlight, shade)×sin×k → accent×(1−shade.a)＋shade。式と順は旧（[0,1,2,3].map）と同じ＝ビット同値。
+				// 画素ごとに配列を作らない（旧＝512² の 1 枚で 26 万個・寄り引き 1 往復で約 1,400 万個＝GC が重かった・2026-12-07）
+				const sa = (S0[3] + (H0[3] - S0[3]) * shade) * sk;
+				for (let j = 0; j < 4; j++) o4[j] = A[j] * accentK * (1 - sa) + (S0[j] + (H0[j] - S0[j]) * shade) * sk;
 			} else if (method === "igor") {
 				dx *= I * 2; dy *= I * 2;
 				const aspect = aspectOf(dx, dy), slopeS = Math.atan(Math.hypot(dx, dy)) * 2 / PI;

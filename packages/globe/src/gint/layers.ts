@@ -262,9 +262,14 @@ function applyGintData(pbf: GeoPBF, label: string, moveCamera = true, opts: { fi
 // fid 整列の feature 配列（式評価の入力）。identify の tip と同じ真実源＝getProperties(fid)。
 // ※ .geojson は壊れ geometry の feature をスキップして配列を「詰める」＝fid とズレる（札幌 aigid で実証）。
 //    式評価に .geojson を使ってはならない。読めない props は {}＝既定値評価（§6-4）。
-const fidFeaturesOf = (pbf: GintSource | null | undefined) => {
+// 層の塗り直し（paintNow）は止まるたびに走る（ズームで出し分ける層の _zoomReeval）＝行は pbf ごとに 1 度だけ作って使い回す（cache）。
+// setData は pbf を別の物へ差し替える＝鍵が変わる。公開の口（gintFidFeatures＝map.gintFeatures）は呼び手が書き換えうる＝毎回作る。
+// .geojson の照合（抜けた fid の数のログ）は全地物の座標まで解読する＝pbf ごとに 1 度だけ（旧＝塗り直しのたび・M1 の実測で寄り引き 1 往復に 2.9 秒・2026-12-07）
+const fidRowsCache = new WeakMap<object, FidRow[]>(), geojsonChecked = new WeakSet<object>();
+const fidFeaturesOf = (pbf: GintSource | null | undefined, { cache = false }: { cache?: boolean } = {}) => {
 	const n = pbf?.length ?? 0;
 	if (!n) return null;
+	if (cache) { const c = fidRowsCache.get(pbf!); if (c && c.length === n) return c; }
 	const out = new Array<FidRow>(n);
 	for (let i = 0; i < n; i++) {
 		let p: Record<string, unknown> = {};
@@ -272,8 +277,12 @@ const fidFeaturesOf = (pbf: GintSource | null | undefined) => {
 		let gt: string | null = null; try { gt = pbf!.getType!(i) ?? null; } catch (e) { /* 型不明 */ }
 		out[i] = { properties: p, geometry: gt ? { type: gt } : null };   // type だけ（座標は積まない）＝paint の ["geometry-type"]/circle-color 選択と呼び手の型別処理用（2026-09-11）
 	}
-	const skipped = n - (pbf!.geojson?.features?.length ?? n);
-	if (skipped > 0) console.info("[paint] %d of %d fids missing from .geojson (corrected via fid-aligned read)", skipped, n);
+	if (!geojsonChecked.has(pbf!)) {
+		geojsonChecked.add(pbf!);
+		const skipped = n - (pbf!.geojson?.features?.length ?? n);
+		if (skipped > 0) console.info("[paint] %d of %d fids missing from .geojson (corrected via fid-aligned read)", skipped, n);
+	}
+	if (cache) fidRowsCache.set(pbf!, out);
 	return out;
 };
 const gintFidFeatures = () => fidFeaturesOf(userGint?.pbf);
@@ -561,7 +570,7 @@ function addGint(pbf: GintSource, opts: GintAddOptions = {}): GintLayerH | null 
 			// 読み込んだ瞬間のズームの判定のまま固まった（世界帯の道路/鉄道が寄っても出ない・河川の段階表示も止まる・2026-09-24）
 			zoomDriven = !!paint && JSON.stringify([paint, filter]).includes('["zoom"'); lastEvalZoom = cam.zoom; lastZoomKey = opts.zoomKey?.(cam.zoom) ?? null;
 			if (!paint) { lastTable = null; exprActive = null; pendingStates.clear(); renderer.set("gintPaint", null, undefined, id); if (hasLabelField(labelOpt?.field)) await refreshLabels(); requestDraw(); return; }
-			const feats = fidFeaturesOf(pbf);
+			const feats = fidFeaturesOf(pbf, { cache: true });
 			if (!feats) { console.warn("[addGint] %s: no features for paint", id); return; }
 			let done = false;
 			if (gpuExpr) {   // GPU で組む（⑦）：走者が同じ式を持っていれば feature-state／zoom の差し替えだけ送る（小径）、無ければ列と式を送る。失敗＝CPU へ
