@@ -129,7 +129,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 	const layers = new Map<string, Layer>();          // id → L
 	const meshes = new Map<string, { h: RasterHandle; seen: number }>();          // "z/y/n" → { h, seen }（層をまたいで共有）
 	const MESH_CAP = 256;
-	const BUDGET = budgetMB ? Math.round(budgetMB * 1048576) : (lowMem ? 24 : 64) << 20;   // GPU テクスチャの常駐予算（mips 込み）。LOW_MEM＝iOS jetsam 対策の側。budgetMB＝検定用の明示
+	const BUDGET = budgetMB ? Math.round(budgetMB * 1048576) : (lowMem ? 24 : 192) << 20;   // GPU テクスチャの常駐予算（mips 込み）。LOW_MEM＝iOS jetsam 対策の側。budgetMB＝検定用の明示。旧＝64：陰影＋段彩の 1 画面（512² が 48 枚）で埋まり、通り過ぎた分を 1 枚も持てず寄り引きのたびに作り直した（M1 の実測で 1 往復 約 65 枚 → 192 で約 35 枚・2026-12-07）
 	const CONC = lowMem ? 4 : 8;       // 同時取得数（v1 は hardwareConcurrency 本の sub-worker・ここは fetch の並列）
 	const CONC_MOVING = lowMem ? 1 : 2;   // 遷移中（飛行/入力）は絞る＝「トランジション通過点で重い層を発火させない」の一般則（着地で本来の並列へ戻る）
 	// 止まらないカメラ（Cesium の trackedEntity＝動く模型を毎フレーム追う）は着地が来ない＝絞ったままだと 2 本ずつしか届かず、足元の細かいタイルが
