@@ -44,7 +44,7 @@ function mk(o = {}) {
 	ok(near.includes(4) && near.includes(0), `近い番地は同じ worker へ（${near.join("・")}）`);
 	const far = m.made.map(w => w.got.filter(g => g.type === "patch" && g.npix >= 64 && g.npix <= 192).length);
 	ok(far[0] + far[1] === 3 && far[0] >= 1 && far[1] >= 1, `離れた番地は散る（${far.join("・")}）`);
-	ok(m.made.every(w => w.got[0].cacheBytes === 256 * 1048576), "控えの予算は本数で割る（512 MB ÷ 2）");
+	ok(m.made.every(w => w.got[0].cacheBytes === 96 * 1048576), "控えの予算は本数で割る（192 MB ÷ 2）");
 	m.open(); const rs = await Promise.all(ps);
 	ok(rs.every((p, k) => p.npix === [1, 2, 3, 4, 64, 128, 192][k]), "答えは頼んだ番地に戻る");
 }

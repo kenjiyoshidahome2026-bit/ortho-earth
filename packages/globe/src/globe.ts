@@ -4190,12 +4190,6 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({
 				source: hpxSrc, li0: v.USER_LI0,
 				concurrency: Math.max(1, Math.min(128, qNum(/[?&]hpxconc=(\d+)/, 32))),   // 同時に取る枚数（2026-12-03・M1 の実測：16 枚の枠が動かした後ずっと埋まり、新しく要るタイルが p50 0.6 秒待っていた）。?hpxconc=N で比べる
-				// 組み立て済みタイルを持つ上限（MB・?hpxcache=N で比べる）。旧＝どの機種も 96：都心の 1 画面（M1 の実測で 70〜180 MB）より小さく、寄り引きのたびに
-				//   同じタイルを約 300 枚取り直して組み直していた。メモリの少ない機種（LOW_MEM）は 96 のまま・他は 384（同じ計測で取り直しが 1 往復 数枚・2026-12-07）
-				cacheMB: qNum(/[?&]hpxcache=(\d+)/, 0) || (LOW_MEM ? 96 : 384),
-				// 枚数の上限も同じ扱い（?hpxcachen=N）：山地の中間ズームは 1 枚が軽く（165 枚で 20 MB）、バイトより先に枚数（256 枚×直近の 2.5 倍＝640 枚）で捨てていた
-				//   ＝寄り引き 1 往復で約 200 枚を取り直し（M1・日本アルプス z12・2026-12-07）
-				cacheMax: qNum(/[?&]hpxcachen=(\d+)/, 0) || (LOW_MEM ? 256 : 1024),
 				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}), ...(EQT?.buildingsRange != null ? hpxBldRange(EQT.buildingsRange) : {}), ...(EQT?.orderMinZoom ? { orderMinZoom: EQT.orderMinZoom } : {}),
 				style: hpxStyle,
 				...(/[?&]hpxnear=1/.test(location.search) ? { select: { near: true } } : {}),   // ?hpxnear=1＝段選びを「一番手前の所の縮尺」で（傾けた時の中央の粗い楔を無くす試し・既定にするかは通信の重さを測ってから）

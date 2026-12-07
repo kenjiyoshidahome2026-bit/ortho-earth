@@ -157,7 +157,7 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	flow2.update(camAt(15), W, H); await sleep(5);
 	for (let i = 0; i < 12; i++) { flow2.update(camAt(15, [TOKYO[0] + i * 0.05, TOKYO[1]]), W, H); await sleep(25); }
 	const s2 = flow2.stats();
-	ok(s2.cached <= Math.max(40 * 2.5, s2.shown + s2.wanted) && s2.cached < s2.fetched && s2.fetched > 80 && s2.pending === 0, `動き回っても持つのは上限まで（直近に出した分は上限の 2.5 倍まで・取った ${s2.fetched} 枚・持っている ${s2.cached} 枚）`);
+	ok(s2.cached <= Math.max(40, s2.shown + s2.wanted) && s2.fetched > 80 && s2.pending === 0, `動き回っても持つのは上限まで（取った ${s2.fetched} 枚・持っている ${s2.cached} 枚）`);
 	flow2.destroy();
 }
 
@@ -303,15 +303,6 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	const big = mk(1024), a = await walk(big); big.destroy();
 	const per = a.cachedMB / a.cached, small = mk(per * a.shown * 1.5), b = await walk(small); small.destroy();
 	ok(a.cached > a.shown * 3 && b.cached < a.cached && b.cached >= b.shown && b.cachedMB <= per * a.shown * 1.5 + per * b.shown, `6 画面ぶん動かす：上限が大きいと ${a.cached} 枚（${a.cachedMB} MB）持つ・絞ると ${b.cached} 枚（${b.cachedMB} MB・出している ${b.shown} 枚は残す）`);
-}
-// ── 直近に出していた分は残す（2026-12-07）：上限が 1 つの視野より小さくても、引いて戻った時に今までの視野を取り直さない ──
-{
-	const src = fakeSource(); src.openAll();
-	const flow = createHpxVtFlow({ source: src, mergeWait: 5, cacheMB: 1024, cacheMax: 20, onScene: () => {} });
-	const at = async c => { flow.update(c, W, H); await sleep(5); flow.update(c, W, H); await sleep(60); return flow.stats(); };
-	const a = await at(camAt(15)); await at(camAt(11)); const n = src.log.length, b = await at(camAt(15));
-	ok(a.shown > 20 && b.shown === a.shown && src.log.length === n, `上限（20 枚）より大きい視野（${a.shown} 枚）：引いて寄り直しても取り直さない（取得 ${n} → ${src.log.length}）`);
-	flow.destroy();
 }
 // ── sink：幾何は預け先へ 1 回だけ渡し、結合は並びを伝えるだけ・捨てたら手放させる ──
 {
