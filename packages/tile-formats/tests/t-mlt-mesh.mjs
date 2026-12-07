@@ -9,7 +9,9 @@ const { encodeMltMeshLayer, splitMltMeshes, Z_UNIT_M } = await import("../src/ml
 const { decodeTile: decodeLib, encodeTile } = await import("@maplibre/mlt");
 const { meshToHpxTiles, meshComponents } = await import("../../ortho-core/scripts/lib/mesh-tiles.mjs");
 const { hpxToTileFrame, hpxTileProj } = await import("../../ortho-core/src/tilegrid.ts");
-const { buildBuildings } = await import("../../ortho-core/src/buildings.ts");
+const { buildBuildings, meshShadeDecode } = await import("../../ortho-core/src/buildings.ts");
+// 表から見た明るさ（陰影は 2 + 基準 + 日差しの符号化＝裏から見ると日差しが逆・2026-12-07 両面の陰影）
+const seen = (a, back = false) => { if (a < 2) return a; const [b, s] = meshShadeDecode(a); return +(b + (back ? -s : s)).toFixed(4); };
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log("  ✔", name); };
@@ -65,7 +67,7 @@ t("焼く → MLT → 解読 → 組み立て：位置 10 cm・高さ 1 cm 以�
 		const data = hpxToTileFrame(decodeMLT(encodeMltMeshLayer("buildings", EXT, meshes)));
 		const origin = [LON, LAT], g = buildBuildings({ layers: data, z: 15, x: 0, y: 0, proj: hpxTileProj({ order: ORDER, npix }) }, origin, { buildings: { layer: "buildings", heightKey: "height" } });
 		assert.ok(g);
-		for (let i = 0; i < g.shade.length; i++) got.push([g.pos[3 * i] * mx, g.pos[3 * i + 1] * my, g.pos[3 * i + 2] * 6371000, g.shade[i]]);
+		for (let i = 0; i < g.shade.length; i++) got.push([g.pos[3 * i] * mx, g.pos[3 * i + 1] * my, g.pos[3 * i + 2] * 6371000, seen(g.shade[i])]);
 		nTri += g.shade.length / 3;
 		for (let i = 0; i < g.shade.length; i++) assert.ok(Math.hypot(g.anchor[2 * i] * mx, g.anchor[2 * i + 1] * my) < 60, "基準点は棟の中");
 	}
@@ -83,7 +85,7 @@ t("焼く → MLT → 解読 → 組み立て：位置 10 cm・高さ 1 cm 以�
 	assert.equal(wallS.length, 2); assert.equal(wallS[0][0][3], wallS[1][0][3], "南の壁の 2 枚は同じ明るさ");
 	const wallN = tri.filter(t3 => t3.every(p => Math.abs(p[1] - 48) < 0.05 && p[0] > -0.1 && p[0] < 8.1 && p[2] < 30.5) && !t3.every(p => Math.abs(p[2] - 30) < 0.02));
 	assert.equal(wallN.length, 2); assert.equal(wallN[0][0][3], wallN[1][0][3]); assert.ok(wallN[0][0][3] < wallS[0][0][3], "南の壁は北の壁より明るい（巻きを内向きに揃えた後の光＝北を向いたカメラから見える面が明るい）");
-	const sh = new Set(got.map(p => p[3].toFixed(3))); assert.ok(sh.size >= 5, "面の向きで明るさが分かれる"); for (const p of got) assert.ok(p[3] > 0.55 && p[3] <= 1.0 && p[3] < 5);
+	const sh = new Set(got.map(p => p[3].toFixed(3))); assert.ok(sh.size >= 5, "面の向きで明るさが分かれる"); for (const p of got) assert.ok(p[3] > 0.55 && p[3] <= 1.001, `明るさ ${p[3]}`);
 });
 t("足形の層（buildings）とメッシュの層（buildings3d）が同じタイルに在れば両方を描く", () => {
 	const ORDER = 13, EXT = 16384, { tiles } = meshToHpxTiles(src, ORDER, EXT), [[npix, meshes]] = [...tiles].slice(0, 1);
@@ -105,11 +107,11 @@ t("橋梁の層（bridges3d）も建物のメッシュと並べて描く", () =>
 	assert.ok(one.shade.length > 0); assert.equal(both.shade.length, 2 * one.shade.length);
 });
 t("巻きが逆の棟も同じ明るさ（Kenji 2026-12-06「時折、少し暗いものが混じります」）", () => {
-	const ORDER = 13, EXT = 16384, shades = idx => { const out = [];
-		for (const [npix, meshes] of meshToHpxTiles({ ...src, idx }, ORDER, EXT).tiles) { const g = buildBuildings({ layers: hpxToTileFrame(decodeMLT(encodeMltMeshLayer("buildings3d", EXT, meshes))), z: 15, x: 0, y: 0, proj: hpxTileProj({ order: ORDER, npix }) }, [LON, LAT], { buildings: { layer: "buildings" } }); for (let i = 0; i < g.shade.length; i += 3) out.push(+g.shade[i].toFixed(5)); }
+	const ORDER = 13, EXT = 16384, shades = (idx, back) => { const out = [];
+		for (const [npix, meshes] of meshToHpxTiles({ ...src, idx }, ORDER, EXT).tiles) { const g = buildBuildings({ layers: hpxToTileFrame(decodeMLT(encodeMltMeshLayer("buildings3d", EXT, meshes))), z: 15, x: 0, y: 0, proj: hpxTileProj({ order: ORDER, npix }) }, [LON, LAT], { buildings: { layer: "buildings" } }); for (let i = 0; i < g.shade.length; i += 3) out.push(+seen(g.shade[i], back).toFixed(3)); }
 		return out.sort((a, b) => a - b); };
 	const rev = Uint32Array.from(src.idx); for (let i = 0; i < rev.length; i += 3) { const k = rev[i + 1]; rev[i + 1] = rev[i + 2]; rev[i + 2] = k; }
-	const a = shades(Uint32Array.from(src.idx)), b = shades(rev);
+	const a = shades(Uint32Array.from(src.idx), false), b = shades(rev, false);   // 焼く側（orientOutward）が巻きを外向きにそろえる＝同じ明るさ
 	assert.ok(new Set(a).size >= 5); assert.deepEqual(b, a);
 });
 console.log(`t-mlt-mesh: ${n} 件 OK`);
