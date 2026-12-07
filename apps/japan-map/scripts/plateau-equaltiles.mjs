@@ -110,7 +110,7 @@ async function main() {
 	const PARTS = path.join(OUT, "parts"), doneF = path.join(PARTS, "done.txt");
 	if (ALL) fs.mkdirSync(PARTS, { recursive: true }); else { fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true }); }
 	const done = new Set(ALL && fs.existsSync(doneF) ? fs.readFileSync(doneF, "utf8").split("\n").filter(Boolean) : []);
-	const tot = { buildings: 0, tris: 0, verts: 0, dropped: 0, offFace: 0 }, missing = ALL && fs.existsSync(path.join(PARTS, "missing.txt")) ? fs.readFileSync(path.join(PARTS, "missing.txt"), "utf8").split("\n").filter(Boolean) : [];
+	const tot = { buildings: 0, tris: 0, verts: 0, dropped: 0, offFace: 0, flipped: 0 }, missing = ALL && fs.existsSync(path.join(PARTS, "missing.txt")) ? fs.readFileSync(path.join(PARTS, "missing.txt"), "utf8").split("\n").filter(Boolean) : [];
 	const cmp = { batches: 0, b3dmTiles: 0, b3dm: 0, b3dmGz: 0, b3dmMissing: 0, plq: 0, plqGz: 0, glb: 0, glbGz: 0, glbDraco: 0, glbDracoGz: 0, srcTris: 0 };
 	const t0 = Date.now(); let k = 0, tiles = new Map();
 	for (const set of sets) {
@@ -126,7 +126,7 @@ async function main() {
 		const hit = b => !BOX || !b.bbox || (b.bbox[0] <= BOX[2] && b.bbox[2] >= BOX[0] && b.bbox[1] <= BOX[3] && b.bbox[3] >= BOX[1]);
 		const batches = man.batches.filter(hit); cmp.batches += batches.length;
 		if (!ALL) console.log(`[plateau-equaltiles] ${set.name}：${batches.length}/${man.batches.length} バッチ ← ${dir} → ${OUT}（Norder ${ORDER}・extent ${EXTENT}・z ${Z_UNIT_M} m）`);
-		const st = { buildings: 0, tris: 0, verts: 0, dropped: 0, offFace: 0 };
+		const st = { buildings: 0, tris: 0, verts: 0, dropped: 0, offFace: 0, flipped: 0 };
 		let i = 0;
 		await Promise.all(Array.from({ length: JOBS }, async () => {
 			while (i < batches.length) {
@@ -151,7 +151,7 @@ async function main() {
 			for (const [npix, meshes] of tiles) { const d = path.join(PARTS, String(npix)); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, `${k}.mlt`), encodeMltMeshLayer(layerOf(set), EXTENT, meshes)); }
 			tiles = new Map();
 			fs.appendFileSync(doneF, set.base + "\n");
-			console.log(`  [${k}/${sets.length}] ${set.name}（LOD${set.lod ?? /-lod(\d)/.exec(set.base)?.[1] ?? "?"}）：${batches.length} バッチ・${st.buildings} 棟・三角形 ${st.tris}・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
+			console.log(`  [${k}/${sets.length}] ${set.name}（LOD${set.lod ?? /-lod(\d)/.exec(set.base)?.[1] ?? "?"}）：${batches.length} バッチ・${st.buildings} 棟・三角形 ${st.tris}（巻きを直した ${st.flipped}）・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
 		}
 	}
 	// タイルを書く（--all は欠片をまとめる）
@@ -178,7 +178,7 @@ async function main() {
 	const source = ALL ? `PLATEAU 建物${BRIDGES ? "・橋梁" : ""} ${sets.length - missing.length} セット` : `PLATEAU ${sets[0].name}（${sets[0].base}）`;
 	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source, attribution: "3D都市モデル（Project PLATEAU）国土交通省（CC BY 4.0）", format: "mlt", layers: ALL ? [LAYER, ...(BRIDGES ? [BLAYER] : [])] : [layerOf(sets[0])], ...(REPL.length ? { replaces: REPL } : {}), minOrder: ORDER, maxOrder: ORDER, extent: EXTENT, zUnit: Z_UNIT_M, tiles: list, bytes }) + "\n");
 	const MB = n => (n / 1e6).toFixed(2) + " MB";
-	console.log(`済み（${((Date.now() - t0) / 1000).toFixed(0)} 秒）：${tot.buildings} 棟・三角形 ${tot.tris}・頂点 ${tot.verts}（つぶれて捨てた三角形 ${tot.dropped}・面をまたいで捨てた棟 ${tot.offFace}）${ALL ? `（今回焼いた分。続きからの時は前の回の分を含まない）` : ""}`);
+	console.log(`済み（${((Date.now() - t0) / 1000).toFixed(0)} 秒）：${tot.buildings} 棟・三角形 ${tot.tris}（巻きを直した ${tot.flipped}）・頂点 ${tot.verts}（つぶれて捨てた三角形 ${tot.dropped}・面をまたいで捨てた棟 ${tot.offFace}）${ALL ? `（今回焼いた分。続きからの時は前の回の分を含まない）` : ""}`);
 	if (missing.length) console.log(`  焼きが無い市区町村 ${missing.length}：${missing.join("・")}`);
 	console.log(`  MLT（EqualTiles）：${list.length} 枚・${MB(bytes)}・gzip ${MB(gz)}`);
 	if (COMPARE) {
