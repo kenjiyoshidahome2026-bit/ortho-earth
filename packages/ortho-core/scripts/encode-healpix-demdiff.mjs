@@ -36,7 +36,7 @@ import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData, threadId } from "node:worker_threads";
 import sharp from "sharp";
 import { decode as decodeAltpbf } from "altpbf";
-import { hpxPath, cellOf, hpxPixelLonLat, nestToLonLat } from "../src/healpix.ts";
+import { hpxPath, cellOf, hpxPixelLonLat, nestToLonLat, hpxLatMismatch, hpxLatMode } from "../src/healpix.ts";
 import { decodeMapboxRGBA, hpxParentDem } from "../src/elevation/healpixdem.ts";
 import { hpxUpsampleQuadrant, encodeHpxDemDiff, decodeHpxDemDiff, hpxDemDiffDiv } from "../src/elevation/healpixdemdiff.ts";
 
@@ -51,6 +51,7 @@ const CFG = isMainThread ? {
 	attribution: opt("attribution-file", null) ? fs.readFileSync(path.resolve(ROOT, opt("attribution-file")), "utf8").trim() : opt("attribution", null),
 } : workerData.cfg;
 const IDX = JSON.parse(fs.readFileSync(path.join(CFG.in, "index.json"), "utf8"));
+{ const m = hpxLatMismatch(IDX.lat); if (m) { console.error(`[hpxd] ${m}（HPX_AUTHALIC=1 を付ける・外すで合わせる）`); process.exit(1); } }   // 束の緯度の版（geodetic／authalic）がこの台本の版と違えば止める
 const W = IDX.width, MIN = IDX.minOrder, MAX = IDX.maxOrder;
 if (IDX.format !== "webp" || IDX.encoding !== "mapbox") throw new Error(`${CFG.in}: 原版（format webp・encoding mapbox）ではない`);
 /** 細かい刻み（版 2）で書く段の下限（null＝使わない）と、高さの単位 1/FINE_DIV m */
@@ -215,7 +216,7 @@ if (!isMainThread) {
 		const b = fs.statSync(f).size;
 		o.tiles++; o.bytes += b; bytes += b; tiles.push(hpxPath(k, n, "hpxd"));
 	}
-	fs.writeFileSync(path.join(CFG.out, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: `${IDX.source}（親との差・誤差 ±${CFG.tol} m${CFG.zeroNodata ? "・0 m は無し" : ""}${CFG.seaMask.length ? "・外洋の雑音の升目は海" : ""}）`, zeroNodata: CFG.zeroNodata, seaMask: CFG.seaMask.length ? { boxes: CFG.seaMask, max: CFG.seaMaskMax } : undefined, skipFlat: CFG.skipFlat ? { minOrder: CFG.skipMin } : null, sea: CFG.sea ? { from: path.basename(CFG.sea), maxOrder: CFG.seaMax } : null, attribution: CFG.attribution ?? IDX.attribution ?? undefined, kind: "raster-dem", format: "hpxd", encoding: FINE ? "hpxd-v2" : "hpxd-v1", width: W, tol: CFG.tol, fine: FINE ? { minOrder: CFG.fineOrder, unit: CFG.fineUnit, div: FINE_DIV, tol: CFG.fineTol } : undefined, minOrder: OV, rootOrder: MIN, maxOrder: MAX, box: IDX.box, from: IDX.from, master: { bytes: master }, orders, bytes, tiles }) + "\n");
+	fs.writeFileSync(path.join(CFG.out, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), source: `${IDX.source}（親との差・誤差 ±${CFG.tol} m${CFG.zeroNodata ? "・0 m は無し" : ""}${CFG.seaMask.length ? "・外洋の雑音の升目は海" : ""}）`, zeroNodata: CFG.zeroNodata, seaMask: CFG.seaMask.length ? { boxes: CFG.seaMask, max: CFG.seaMaskMax } : undefined, skipFlat: CFG.skipFlat ? { minOrder: CFG.skipMin } : null, sea: CFG.sea ? { from: path.basename(CFG.sea), maxOrder: CFG.seaMax } : null, attribution: CFG.attribution ?? IDX.attribution ?? undefined, kind: "raster-dem", format: "hpxd", encoding: FINE ? "hpxd-v2" : "hpxd-v1", width: W, tol: CFG.tol, fine: FINE ? { minOrder: CFG.fineOrder, unit: CFG.fineUnit, div: FINE_DIV, tol: CFG.fineTol } : undefined, minOrder: OV, rootOrder: MIN, maxOrder: MAX, box: IDX.box, from: IDX.from, master: { bytes: master }, orders, bytes, tiles }) + "\n");
 	if (CFG.skipFlat) console.log(`  平らで省いたタイル：${skipped} 枚（今回走った枝の分）`);
 	console.log(`[hpx-demdiff] ${tiles.length} 枚・${(bytes / 1e9).toFixed(2)} GB（原版 ${(master / 1e9).toFixed(2)} GB の ${(bytes / master).toFixed(3)} 倍）・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
 	for (const k of Object.keys(orders).sort((a, b) => a - b)) console.log(`  Norder ${k}：${orders[k].tiles} 枚・${(orders[k].bytes / 1e6).toFixed(1)} MB${orders[k].master ? `（原版の ${(orders[k].bytes / orders[k].master).toFixed(3)} 倍）` : "（見渡し用）"}`);

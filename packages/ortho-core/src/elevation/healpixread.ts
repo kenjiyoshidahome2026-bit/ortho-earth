@@ -2,7 +2,7 @@
 // 経緯度の窓（地形のアトラスのセル＝南上げ・texel 中心 (i+0.5)/N）を、HEALPix タイル（幅 W・列＝ix・行＝iy）からバイリニアで埋める。
 // 焼き（healpixbake.ts）の逆向き＝描く側（terrain.ts のアトラス・シェーダ）は経緯度の窓のまま＝ここを通せば GL2／WebGPU とも無変更で HEALPix を大元にできる。
 // 面の縁をまたぐ標本は隣の面の画素を借りる（hpxWrap・ファイルに重なりは焼いていない）。隣が無い角（3 面しか集まらない所）は自分の面の縁の画素。
-import { locToXYF, hpxWrap, nestOf } from "../healpix.ts";
+import { locToXYF, hpxWrap, nestOf, hpxLatToZ } from "../healpix.ts";
 import type { HpxXYF, HpxCell } from "../healpix.ts";
 
 /** タイルを引く口：npix → W×W の画素（行優先）。無い＝null（0 m として扱う） */
@@ -44,7 +44,7 @@ function forTaps(z: number, phi: number, g: Grid, tap: (i: number, npix: number,
 function axes(lng0: number, lat0: number, spanX: number, spanY: number, NX: number, NY: number): { phi: Float64Array; z: Float64Array } {
 	const phi = new Float64Array(NX), z = new Float64Array(NY);
 	for (let i = 0; i < NX; i++) { let p = ((lng0 + spanX * (i + 0.5) / NX) * D2R) % TWO_PI; if (p < 0) p += TWO_PI; phi[i] = p; }
-	for (let j = 0; j < NY; j++) z[j] = Math.sin(Math.max(-90, Math.min(90, lat0 + spanY * (j + 0.5) / NY)) * D2R);
+	for (let j = 0; j < NY; j++) z[j] = hpxLatToZ(lat0 + spanY * (j + 0.5) / NY);
 	return { phi, z };
 }
 
@@ -83,7 +83,7 @@ export function hpxSampleAxes(get: HpxTileGetter, order: number, W: number, phi:
 }
 /** 経度（度）→ [0, 2π) の rad・緯度（度）→ sin（hpxSampleAxes の軸の作り方） */
 export const hpxPhi = (lon: number): number => { let p = (lon * D2R) % TWO_PI; if (p < 0) p += TWO_PI; return p; };
-export const hpxZ = (lat: number): number => Math.sin(Math.max(-90, Math.min(90, lat)) * D2R);
+export const hpxZ = (lat: number): number => hpxLatToZ(lat);
 /** 1 点をバイリニアで（負値はそのまま）。get が undefined を返したタイル（まだ手元に無い）に触れたら NaN。null のタイルは 0 */
 export function hpxSamplePoint(get: HpxTileGetter, order: number, W: number, lon: number, lat: number): number {
 	const v = [0, 0, 0, 0], g = gridOf(order, W);

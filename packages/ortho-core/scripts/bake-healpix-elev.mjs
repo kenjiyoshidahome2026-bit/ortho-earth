@@ -18,7 +18,7 @@ import { gunzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { encode, decode, encodeName } from "altpbf";
-import { hpxCount, hpxPath } from "../src/healpix.ts";
+import { hpxCount, hpxPath, hpxLatMode } from "../src/healpix.ts";
 import { hpxTilePoints, cellsForPoints, bakeHpxTile, hpxParentTile, hpxElevName, gebcoR10Width } from "../src/elevation/healpixbake.ts";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -109,7 +109,7 @@ if (FACE === null) {
 	// 目録＝{ made（焼いた時刻＝uploader の「同じ焼きなら何もしない・続きから」の鍵）, width, tiles }。旧い形（パスの配列だけ・2026-11-27 まで）も読んで継ぐ
 	const old = existsSync(idxFile) ? JSON.parse(readFileSync(idxFile, "utf8")) : [];
 	const all = [...new Set([...(Array.isArray(old) ? old : old.tiles || []), ...written])].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-	writeFileSync(idxFile, JSON.stringify({ made: new Date().toISOString(), width: W, tiles: all }) + "\n");
+	writeFileSync(idxFile, JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), width: W, tiles: all }) + "\n");
 	const orders = all.map(p => +/^Norder(\d+)/.exec(p)[1]);
 	writeFileSync(path.join(OUT, "properties"), [
 		"obs_title = Ortho Earth elevation (HEALPix)",

@@ -3,7 +3,10 @@
 // 検定（tests/healpix.mjs）が healpy 1.20 の値と突き合わせる。
 //
 // 規約：
-//   ・φ＝東経（ラジアン）・z＝sin(緯度)。緯度は測地緯度をそのまま使う（等積緯度へは直さない＝表示用。面積を数える用途は呼び手が直す）。
+//   ・φ＝東経（ラジアン）・z＝sin(緯度)。この緯度は 2 通り（下の「緯度の版」）：
+//       geodetic＝測地緯度をそのまま（2026-12-07 までに焼いた束。WGS84 の上のセルの面積は赤道と極で 1.35% 違う）
+//       authalic＝等積緯度 ξ（sin ξ＝q(φ)/q_p）。WGS84 の楕円体の上で全部のセルが同じ面積になる＝本当の等積（2026-12-08・Kenji「真の等積にしよう。楕円体が宇宙との違い」）
+//     経緯度を受ける・返す関数（lonLatToXYF・xyfToLonLat など）の緯度はいつも測地緯度。版で変わるのは z との行き来だけ（hpxLatToZ・hpxZToLat）。
 //   ・面（face 0..11）は単位正方形。面内の座標 (x, y) ∈ [0,1)＝ x は HEALPix の ix の軸（北東へ増える）・y は iy の軸（北西へ増える）。
 //     セルの隅＝南 (0,0)・東 (1,0)・西 (0,1)・北 (1,1)。
 //   ・タイル（order k・番号 npix）＝ face·4^k ＋ interleave(ix, iy)（ix のビットが偶数位・iy が奇数位）。
@@ -12,6 +15,53 @@
 //     子 i（0..3）は列 (i&1)·W/2・行 (i>>1)·W/2 から始まる。
 const D2R = Math.PI / 180, R2D = 180 / Math.PI, TWO_PI = 2 * Math.PI;
 const JRLL = [2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4], JPLL = [1, 3, 5, 7, 0, 2, 4, 6, 1, 3, 5, 7];
+
+// ── 緯度の版（geodetic／authalic）──
+// 束（焼いたタイル）と読む側は同じ版でなければならない（違うと中緯度で最大 0.128°＝14 km ずれる）。束の目録（index.json）の lat がその束の版＝読み口が突き合わせて、違えば止める。
+// 版はプロセス（頁・worker）に 1 つ：組む時の定数 __HPX_AUTHALIC__（vite の define）＞ 環境変数 HPX_AUTHALIC=1（Node の焼き器・worker_threads にも届く）＞ 既定（geodetic）。
+// 途中で変える口（setHpxAuthalic）は検定用＝シェーダの文（HPX_LAT_WGSL）は読み込んだ時の版で固まる。
+declare const __HPX_AUTHALIC__: boolean | undefined;
+let authalic: boolean = typeof __HPX_AUTHALIC__ !== "undefined" ? !!__HPX_AUTHALIC__
+	: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HPX_AUTHALIC === "1";
+/** いまの緯度の版が authalic（等積緯度）か */
+export const hpxIsAuthalic = (): boolean => authalic;
+/** 緯度の版の名前＝束の目録（index.json）の lat に書く値 */
+export const hpxLatMode = (): "geodetic" | "authalic" => authalic ? "authalic" : "geodetic";
+/** 緯度の版を切り替える（検定用。動いている頁では呼ばない＝worker とシェーダに届かない） */
+export function setHpxAuthalic(on: boolean): void { authalic = on; }
+/** 束の目録の lat（無ければ geodetic）がいまの版と合うか。合わなければ読み口が投げる文を返す（合えば null） */
+export function hpxLatMismatch(lat: unknown): string | null {
+	const have = lat === "authalic" ? "authalic" : "geodetic", want = hpxLatMode();
+	return have === want ? null : `EqualTiles: this bundle is baked with ${have} latitude but this build reads ${want} latitude`;
+}
+// 等積緯度 ξ ⇄ 測地緯度 φ（WGS84）。定義は sin ξ＝q(φ)/q_p・q(φ)＝(1−e²)[sinφ/(1−e² sin²φ) ＋ atanh(e sinφ)/e]（Snyder 1987 式 3-11・3-12）。
+// 使うのは sin の級数 4 項（定義の式を数値で展開した係数＝tests/healpix-authalic.mjs が定義の式と突き合わせる・差 2×10⁻¹³ rad＝1 µm 未満・往復は 10⁻¹³ 度）。
+// 級数にする訳＝極の際で桁が落ちない（asin(q/q_p) は極で落ちる）・Python（焼き器）と WGSL（f32）へ同じ式のまま写せる。
+/** ξ − φ＝Σ HPX_AUTH_FWD[k]·sin(2(k+1)φ)（rad） */
+export const HPX_AUTH_FWD: readonly number[] = [-0.0022392098386785, 0.0000021308606512693746, -2.5592576170105476e-9, 3.3701305628530044e-12];
+/** φ − ξ＝Σ HPX_AUTH_INV[k]·sin(2(k+1)ξ)（rad） */
+export const HPX_AUTH_INV: readonly number[] = [0.0022392089963541137, 0.000002883197804937909, 5.086220665351937e-9, 1.0201876552175052e-11];
+const ser = (c: readonly number[], a: number): number => a + c[0] * Math.sin(2 * a) + c[1] * Math.sin(4 * a) + c[2] * Math.sin(6 * a) + c[3] * Math.sin(8 * a);
+/** 測地緯度（度）→ 等積緯度（度）。版によらない */
+export const authalicLat = (lat: number): number => ser(HPX_AUTH_FWD, lat * D2R) * R2D;
+/** 等積緯度（度）→ 測地緯度（度）。版によらない */
+export const geodeticLatOfAuthalic = (xi: number): number => ser(HPX_AUTH_INV, xi * D2R) * R2D;
+/** 測地緯度（度）→ HEALPix に渡す緯度（度）＝いまの版が authalic なら等積緯度・geodetic ならそのまま。式を自前で持つ所（面を決め打ちにした写し・シェーダの JS 版）はこれを通す */
+export const hpxLat = (lat: number): number => authalic ? authalicLat(lat) : lat;
+/** hpxLat の逆 */
+export const hpxLatInv = (lat: number): number => authalic ? geodeticLatOfAuthalic(lat) : lat;
+/** 測地緯度（度・±90 に切る）→ z（HEALPix の sin 緯度）。いまの版で */
+export const hpxLatToZ = (lat: number): number => Math.sin(hpxLat(Math.max(-90, Math.min(90, lat))) * D2R);
+/** z → 測地緯度（度）。いまの版で */
+export const hpxZToLat = (z: number): number => hpxLatInv(Math.asin(Math.max(-1, Math.min(1, z))) * R2D);
+/** WGSL：fn hpxLat(lat 度) -> 度（いまの版・f32 では 3 項で足りる）。読み込んだ時の版で固まる。name＝関数の名前（1 つのシェーダに 2 度入る時に変える） */
+export const hpxLatWgsl = (name = "hpxLat"): string => authalic
+	? `fn ${name}(lat: f32) -> f32 { let p = lat * 0.017453292519943295; return lat + (${HPX_AUTH_FWD[0]} * sin(2.0 * p) + ${HPX_AUTH_FWD[1]} * sin(4.0 * p) + ${HPX_AUTH_FWD[2].toExponential(9)} * sin(6.0 * p)) * 57.29577951308232; }\n`
+	: `fn ${name}(lat: f32) -> f32 { return lat; }\n`;
+/** GLSL 版（packages/equal の WebGL2 の描き手） */
+export const hpxLatGlsl = (): string => authalic
+	? `float hpxLat(float lat) { float p = lat * 0.017453292519943295; return lat + (${HPX_AUTH_FWD[0]} * sin(2.0 * p) + ${HPX_AUTH_FWD[1]} * sin(4.0 * p) + ${HPX_AUTH_FWD[2].toExponential(9)} * sin(6.0 * p)) * 57.29577951308232; }\n`
+	: "float hpxLat(float lat) { return lat; }\n";
 
 /** 扱える最大の order（face·4^k が 2^53 未満＝番号が整数で持てる） */
 export const HPX_MAX_ORDER = 24;
@@ -74,16 +124,16 @@ export function xyfToLoc(face: number, x: number, y: number, out: { [i: number]:
 	return out;
 }
 
-/** 経緯度（度） → 面と面内の座標 */
+/** 経緯度（度・測地緯度） → 面と面内の座標 */
 export function lonLatToXYF(lon: number, lat: number, out?: HpxXYF): HpxXYF {
 	let phi = (lon * D2R) % TWO_PI; if (phi < 0) phi += TWO_PI;
-	return locToXYF(Math.sin(Math.max(-90, Math.min(90, lat)) * D2R), phi, out);
+	return locToXYF(hpxLatToZ(lat), phi, out);
 }
-/** 面と面内の座標 → [経度, 緯度]（度・経度 ∈ [−180, 180)） */
+/** 面と面内の座標 → [経度, 測地緯度]（度・経度 ∈ [−180, 180)） */
 export function xyfToLonLat(face: number, x: number, y: number, out: { [i: number]: number } = [0, 0]): { [i: number]: number } {
 	xyfToLoc(face, x, y, out);
 	const z = out[0], lon = out[1] * R2D;
-	out[0] = lon >= 180 ? lon - 360 : lon; out[1] = Math.asin(Math.max(-1, Math.min(1, z))) * R2D;
+	out[0] = lon >= 180 ? lon - 360 : lon; out[1] = hpxZToLat(z);
 	return out;
 }
 

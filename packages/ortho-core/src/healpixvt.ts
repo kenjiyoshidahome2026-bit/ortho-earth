@@ -6,7 +6,7 @@
 //   ③ 面の中を四分木で order まで刻み、タイルの中の整数へ丸める
 // 窓で切った切り口は面の外（か面の角）にある＝②の正方形で落ちる＝面の中に余計な継ぎ目を残さない。軸に平行な直線で切るだけ＝メルカトルの XYZ と同じ算法。
 // 辺は「経緯度でまっすぐ」と読む（GeoJSON・MVT と同じ）。面積は面の座標で保たれる（HEALPix は等積）＝検定 tests/healpix-vt.mjs の物差し。
-import { lonLatToXYF, xyfToLonLat, nestOf, cellOf } from "./healpix.ts";
+import { lonLatToXYF, xyfToLonLat, nestOf, cellOf, hpxLat, hpxZToLat } from "./healpix.ts";
 
 export type Pt = [number, number];
 /** 経緯度の図形：point＝点の並び・line＝折れ線の並び・polygon＝輪の並び（外周と穴を区別しない＝向きで分かる・閉じの重複点は有っても無くてもよい） */
@@ -16,7 +16,9 @@ export interface FaceGeom { face: number; type: LLGeom["type"]; parts: Pt[][] }
 /** タイルの中の図形（0..extent の整数・y は上向き＝iy の向き） */
 export interface TileGeom { order: number; npix: number; type: LLGeom["type"]; parts: Pt[][] }
 
-const D2R = Math.PI / 180, LAT0 = Math.asin(2 / 3) / D2R;   // 冠と赤道帯の境＝41.81°
+const D2R = Math.PI / 180;
+// 冠と赤道帯の境（z＝2/3）の測地緯度＝geodetic の版で 41.81°・authalic の版で 41.94°
+const lat0 = (): number => hpxZToLat(2 / 3);
 
 // ── 軸に平行な直線で切る（axis 0＝x・1＝y、keep＝+1 なら v 以上を残す・−1 なら v 以下）──
 function clipRing(ring: Pt[], axis: 0 | 1, v: number, keep: 1 | -1): Pt[] {   // Sutherland–Hodgman（凹の輪は縁に幅 0 の橋が残る＝面積は変わらない）
@@ -82,12 +84,12 @@ function unwrap(pts: Pt[], closed: boolean): Pt[] {
 // ── ② 面の窓と、窓の中で途切れない面の座標 ──
 /** 面の窓＝[西, 南, 東, 北]（度・経度は面 4 だけ −45..45） */
 export function hpxFaceWindow(face: number): [number, number, number, number] {
-	const k = face & 3;
+	const k = face & 3, LAT0 = lat0();
 	return face < 4 ? [k * 90, 0, k * 90 + 90, 90] : face < 8 ? [k * 90 - 45, -LAT0, k * 90 + 45, LAT0] : [k * 90, -90, k * 90 + 90, 0];
 }
 // 窓の中の点 → その面の座標（面の外は [0,1] をはみ出す）。healpix.ts の locToXYF を「面を決め打ち」にした版。窓の少し外（経度が窓の外・冠の面の赤道の向こう）でも同じ式の続き＝healpix.ts の xyfToLoc が逆
 function toFace(face: number, lon: number, lat: number): Pt {
-	const k = face & 3, z = Math.sin(lat * D2R), tt = lon / 90;
+	const k = face & 3, z = Math.sin(hpxLat(lat) * D2R), tt = lon / 90;
 	if (face >= 4 && face < 8 || Math.abs(z) <= 2 / 3) {
 		const jP = 0.5 + tt - 0.75 * z, jM = 0.5 + tt + 0.75 * z;
 		return face < 4 ? [jM - (k + 1), 1 - (jP - k)] : face < 8 ? [jM - k, 1 - (jP - k)] : [jM - k, k + 2 - jP];

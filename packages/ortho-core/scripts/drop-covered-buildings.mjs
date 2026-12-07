@@ -12,7 +12,7 @@ import { register } from "node:module";
 import { fileURLToPath } from "node:url";
 import { openPMTiles } from "./lib/pm-read.mjs";
 import { tileIdToZxy } from "../../geopbf/src/convert/pmtiles.ts";
-import { nestOf, hpxPath, cellOf } from "../src/healpix.ts";
+import { nestOf, hpxPath, cellOf, hpxLatMismatch } from "../src/healpix.ts";
 register("../../tile-formats/src/node-hook.mjs", import.meta.url);
 const { decodeMLT } = await import("../../tile-formats/src/mlt.ts");
 
@@ -103,6 +103,7 @@ async function main() {
 	const GSI = opt("gsi"), PL = opt("plateau"), OUT = opt("out"), LAYER = opt("layer") ?? "buildings", MLAYER = opt("mesh-layer") ?? "buildings3d";
 	if (!GSI || !PL || !OUT) { console.error("--gsi= --plateau= --out= が要ります"); process.exit(2); }
 	const gi = JSON.parse(fs.readFileSync(path.join(GSI, "index.json"), "utf8")), pi = JSON.parse(fs.readFileSync(path.join(PL, "index.json"), "utf8"));
+	for (const j of [gi, pi]) { const m = hpxLatMismatch(j.lat); if (m) { console.error(`[drop-covered] ${m}（HPX_AUTHALIC=1 を付ける・外すで合わせる）`); process.exit(1); } }
 	const P = pi.maxOrder, EP = pi.extent, EG = gi.extent ?? 4096, k = EG / EP, t0 = Date.now();
 	const ptiles = new Set(pi.tiles.map(rel => +/Npix(\d+)\./.exec(rel)[1]));
 	const meshCache = new Map();
@@ -135,7 +136,7 @@ async function main() {
 		pm.close();
 	}
 	const { faces, tiles, bytes: _b, made, ...rest } = gi;
-	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ ...rest, made: new Date().toISOString(), source: `${gi.source ?? ""}・PLATEAU と重なる建物を外した`, tiles: list, bytes }) + "\n");
+	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ ...rest, lat: gi.lat ?? "geodetic", made: new Date().toISOString(), source: `${gi.source ?? ""}・PLATEAU と重なる建物を外した`, tiles: list, bytes }) + "\n");
 	console.log(`済み（${((Date.now() - t0) / 1000).toFixed(0)} 秒）：${nTiles} 枚（PLATEAU と重なる升 ${nTouched}）・外した ${nDrop} 棟・残した ${nKeep} 棟（その升の中）・${(bytes / 1e6).toFixed(1)} MB（gzip 前）`);
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) await main();

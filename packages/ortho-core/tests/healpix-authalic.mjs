@@ -1,0 +1,109 @@
+// t-healpix-authalic: EqualTiles の緯度の版 authalic（等積緯度）の検定（2026-12-08・Kenji「真の等積にしよう。楕円体が宇宙との違い」）。
+// 守るもの＝①級数（healpix.ts の HPX_AUTH_FWD／INV）は定義の式 sin ξ＝q(φ)/q_p（Snyder 3-11・3-12）と同じ ②往復する
+// ③authalic の版では WGS84 の楕円体の上でセルの面積が全部同じ（geodetic の版では赤道と極で 1.35% 違う）④版の切り替えが効く所（面を決め打ちにした写し・
+// 標高の読み口・シェーダの JS 版・面の窓）が全部同じ版で動く ⑤束の目録の lat が版と違えば読み口が止める ⑥geodetic の版は元のまま
+import { setHpxAuthalic, hpxIsAuthalic, hpxLatMode, hpxLatMismatch, authalicLat, geodeticLatOfAuthalic, hpxLatToZ, hpxZToLat, lonLatToXYF, xyfToLonLat, lonLatToNest, hpxBoundary, hpxLatWgsl, hpxLatGlsl, HPX_AUTH_FWD } from "../src/healpix.ts";
+import { hpxFaceWindow, hpxSplitFaces } from "../src/healpixvt.ts";
+import { hpxZ } from "../src/elevation/healpixread.ts";
+import { hpxTileUV } from "../src/ground-tile-col.ts";
+import { checkHpxVtIndex } from "../src/healpix-vt-src.ts";
+import { checkHpxDemIndex } from "../src/elevation/hpxdem.ts";
+
+let fails = 0;
+const ok = (cond, msg) => { if (!cond) { console.error("✗", msg); fails++; } else console.log("✓", msg); };
+const D2R = Math.PI / 180, A = 6378137, F = 1 / 298.257223563, E2 = F * (2 - F), E = Math.sqrt(E2), B = A * (1 - F);
+const q = s => (1 - E2) * (s / (1 - E2 * s * s) + Math.atanh(E * s) / E), QP = q(1);
+ok(!hpxIsAuthalic() && hpxLatMode() === "geodetic", "既定の版は geodetic（今の本番の束）");
+
+// ① 級数 ＝ 定義の式
+{
+	let w = 0, wr = 0;
+	for (let i = -90000; i <= 90000; i++) {
+		const lat = i / 1000, s = q(Math.sin(lat * D2R)) / QP, ex = Math.atan2(s, Math.sqrt((1 - s) * (1 + s))) / D2R;   // asin より極の際で桁が残る
+		if (Math.abs(lat) < 89.9) w = Math.max(w, Math.abs(authalicLat(lat) - ex));
+		wr = Math.max(wr, Math.abs(geodeticLatOfAuthalic(authalicLat(lat)) - lat));
+	}
+	ok(w < 2e-11, `級数は定義の式 sin ξ＝q(φ)/q_p と同じ（18 万点・最大差 ${w.toExponential(1)} 度＝${(w * D2R * 6371007 * 1e6).toFixed(2)} µm）`);
+	ok(wr < 1e-11, `測地緯度 → 等積緯度 → 測地緯度が往復する（最大差 ${wr.toExponential(1)} 度）`);
+	ok(authalicLat(90) === 90 && authalicLat(-90) === -90 && authalicLat(0) === 0, "極と赤道は動かない");
+	const d45 = authalicLat(45) - 45;
+	ok(Math.abs(d45 + 0.12830) < 1e-4, `北緯 45° の等積緯度は ${d45.toFixed(5)}° ずれる（≒ 14.3 km）`);
+}
+
+// 楕円体の上の面積：経緯度の多角形（辺を細かく刻む）を等積円筒 (λ, q(φ)) の平面に写せば、面積＝a²/2·∮ q dλ（厳密）。セルの縁を刻んで積分する
+const areaOf1 = (order, npix, step) => {
+	const ring = hpxBoundary(order, npix, step); let s = 0;
+	for (let i = 0; i < ring.length; i++) {
+		const a = ring[i], b = ring[(i + 1) % ring.length]; let dl = (b[0] - a[0]) * D2R; if (dl > Math.PI) dl -= 2 * Math.PI; if (dl < -Math.PI) dl += 2 * Math.PI;
+		s += dl * (q(Math.sin(a[1] * D2R)) + q(Math.sin(b[1] * D2R))) / 2;
+	}
+	return Math.abs(s) * A * A / 2;
+};
+const areaOf = (order, npix) => { const a = areaOf1(order, npix, 256), b = areaOf1(order, npix, 512); return b + (b - a) / 3; };   // 台形の和を 2 つの刻みで外挿（冠の縁は (λ, q) で曲がる）
+const spread = order => {   // 極を隅に持たないセルで比べる（極の隅は経度が決まらない＝刻みの和が崩れる）
+	let lo = Infinity, hi = 0; const n = 12 * 4 ** order;
+	for (let p = 0; p < n; p++) { const r = hpxBoundary(order, p, 1); if (r.some(c => Math.abs(c[1]) > 89.9999)) continue; const a = areaOf(order, p); if (a < lo) lo = a; if (a > hi) hi = a; }
+	return { lo, hi };
+};
+const total = 2 * Math.PI * A * A * QP;   // 楕円体の表面積＝2π a² q_p
+
+// ⑥ geodetic の版＝1.35% の差
+{
+	const g = spread(3), r = g.hi / g.lo - 1;
+	ok(r > 0.012 && r < 0.0136, `geodetic の版：Norder 3 のセルの面積は最大 ${(r * 100).toFixed(2)}% 違う（極が大きい）`);
+	ok(Math.abs(hpxLatToZ(35) - Math.sin(35 * D2R)) < 1e-16 && hpxZToLat(0.5) === Math.asin(0.5) / D2R, "geodetic の版：z＝sin(測地緯度) のまま");
+	ok(Math.abs(hpxFaceWindow(4)[3] - 41.810314895778596) < 1e-12, "geodetic の版：冠と赤道帯の境は 41.81°");
+}
+
+// ③④⑤ authalic の版
+setHpxAuthalic(true);
+try {
+	ok(hpxLatMode() === "authalic", "版を authalic に切り替えた");
+	for (const order of [0, 1, 3]) {
+		const g = spread(order), cell = total / (12 * 4 ** order);
+		ok(g.hi / g.lo - 1 < 2e-9 && Math.abs(g.lo / cell - 1) < 2e-9, `authalic の版：Norder ${order} のセルの面積は全部同じ＝楕円体の表面積 ÷ ${12 * 4 ** order}（差 ${(g.hi / g.lo - 1).toExponential(1)}・${(cell / 1e6).toFixed(0)} km²）`);
+	}
+	{
+		let w = 0, seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+		for (let i = 0; i < 20000; i++) { const lon = rnd() * 360 - 180, lat = Math.asin(rnd() * 2 - 1) / D2R, f = lonLatToXYF(lon, lat), ll = xyfToLonLat(f.face, f.x, f.y); if (Math.abs(lat) < 89.99) w = Math.max(w, Math.abs(ll[1] - lat), Math.abs(((ll[0] - lon + 540) % 360) - 180) * Math.cos(lat * D2R)); }
+		ok(w < 1e-9, `lonLatToXYF ⇄ xyfToLonLat が往復する（2 万点・最大差 ${w.toExponential(1)} 度）`);
+	}
+	ok(Math.abs(hpxLatToZ(45) - q(Math.sin(45 * D2R)) / QP) < 1e-13 && Math.abs(hpxZ(45) - hpxLatToZ(45)) === 0, "z＝q(φ)/q_p（標高の読み口の hpxZ も同じ）");
+	const w4 = hpxFaceWindow(4)[3];
+	ok(Math.abs(w4 - 41.93785391016) < 1e-9 && Math.abs(hpxLatToZ(w4) - 2 / 3) < 1e-12, `冠と赤道帯の境（z＝2/3）は測地緯度 ${w4.toFixed(5)}°（面の窓もこの緯度）`);
+	{ const a = lonLatToXYF(139.7, 35.68); setHpxAuthalic(false); const g = lonLatToXYF(139.7, 35.68); setHpxAuthalic(true);
+		const km = Math.hypot(a.x - g.x, a.y - g.y) * Math.sqrt(total / 12) / 1000;
+		ok(a.face === g.face && km > 9 && km < 16, `東京の面の座標は版で ${km.toFixed(1)} km ぶん変わる（束と読む側の版を混ぜてはいけない訳）`); }
+	{   // 面を決め打ちにした写し（焼き器の hpxSplitFaces）＝lonLatToXYF と同じ座標
+		let w = 0; const pts = [[139.7, 35.68], [2.35, 48.86], [-74, 40.7], [100, 60], [-60, -75], [20, 5], [179.5, -41.9]];
+		for (const [lon, lat] of pts) {
+			const d = 1e-4, parts = hpxSplitFaces({ type: "polygon", coords: [[[lon - d, lat - d], [lon + d, lat - d], [lon + d, lat + d], [lon - d, lat + d], [lon - d, lat - d]]] }), f = lonLatToXYF(lon - d, lat - d);
+			const hit = parts.find(p => p.face === f.face); if (!hit) { w = 1; continue; }
+			let best = 1; for (const ring of hit.parts) for (const p of ring) best = Math.min(best, Math.hypot(p[0] - f.x, p[1] - f.y)); w = Math.max(w, best);
+		}
+		ok(w < 1e-12, `焼き器の面への写し（hpxSplitFaces）は lonLatToXYF と同じ座標（最大差 ${w.toExponential(1)}）`);
+	}
+	{   // シェーダの JS 版（地面のタイルの焼き）
+		let w = 0;
+		for (const [lon, lat] of [[139.7, 35.68], [10, 80], [-120, -85], [45, 0.5], [200, 41.9]]) {
+			const o = 8, n = 2 ** o, f = lonLatToXYF(lon, lat), ix = Math.floor(f.x * n), iy = Math.floor(f.y * n), k = f.face & 3, cLon = f.face >= 4 && f.face < 8 ? k * 90 : k * 90 + 45;
+			const r = hpxTileUV(lon - cLon, lat, f.face, n, ix, iy); w = Math.max(w, Math.abs(r[0] - (f.x * n - ix)), Math.abs(r[1] - (f.y * n - iy)));
+		}
+		ok(w < 1e-7, `地面のタイルの写し（hpxTileUV）は lonLatToXYF と同じ（最大差 ${w.toExponential(1)} タイル）`);
+	}
+	ok(hpxLatWgsl().includes(String(HPX_AUTH_FWD[0])) && hpxLatWgsl("hpxLatT").startsWith("fn hpxLatT(") && hpxLatGlsl().includes("sin(4.0 * p)"), "シェーダの文は級数を持つ");
+	{   // f32 の 3 項でも足りる
+		let w = 0; for (let lat = -90; lat <= 90; lat += 0.25) { const p = Math.fround(lat * D2R), v = Math.fround(lat + Math.fround((HPX_AUTH_FWD[0] * Math.sin(2 * p) + HPX_AUTH_FWD[1] * Math.sin(4 * p) + HPX_AUTH_FWD[2] * Math.sin(6 * p)) / D2R)); w = Math.max(w, Math.abs(v - authalicLat(lat))); }
+		ok(w < 1e-5, `シェーダの式（f32・3 項）と級数の差は最大 ${w.toExponential(1)} 度（f32 の緯度の刻みと同じ桁）`);
+	}
+	const idx = { minOrder: 4, maxOrder: 12, faces: [{ face: 0, file: "face0.pmtiles", tiles: 1, bytes: 1 }] }, dem = { ...idx, format: "hpxd", width: 256 };
+	const throws = fn => { try { fn(); return ""; } catch (e) { return e.message; } };
+	ok(/geodetic latitude but this build reads authalic/.test(throws(() => checkHpxVtIndex(idx))) && throws(() => checkHpxVtIndex({ ...idx, lat: "authalic" })) === "", "基図の読み口：lat の無い（geodetic の）束は authalic の版では読まない・authalic の束は読む");
+	ok(/hpx-dem: EqualTiles: this bundle is baked with geodetic/.test(throws(() => checkHpxDemIndex(dem))) && throws(() => checkHpxDemIndex({ ...dem, lat: "authalic" })) === "", "標高の読み口も同じ");
+	setHpxAuthalic(false);
+	ok(/authalic latitude but this build reads geodetic/.test(throws(() => checkHpxVtIndex({ ...idx, lat: "authalic" }))) && throws(() => checkHpxVtIndex(idx)) === "" && hpxLatMismatch(undefined) === null, "geodetic の版は authalic の束を読まない・今の束（lat なし）は読む");
+	ok(hpxLatWgsl() === "fn hpxLat(lat: f32) -> f32 { return lat; }\n", "geodetic の版のシェーダの文は素通し");
+} finally { setHpxAuthalic(false); }
+
+if (fails) { console.error(`\n${fails} 件失敗`); process.exit(1); }
+console.log("\nhealpix-authalic: すべて通過");

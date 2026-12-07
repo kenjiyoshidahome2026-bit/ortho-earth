@@ -173,7 +173,7 @@ export async function splitFace(face) {
 	const meta = r.metadata, vl = meta.vector_layers ?? [];
 	const bm = await bw.finish(r.header, { ...meta, name: `${meta.name ?? "EqualTiles"} (without ${[...TAKE].join(",")})`, vector_layers: vl.filter(l => !TAKE.has(l.id)) });
 	const om = await ow.finish(r.header, { ...meta, name: `${meta.name ?? "EqualTiles"} (${[...TAKE].join(",")})`, vector_layers: vl.filter(l => TAKE.has(l.id)) });
-	const made = new Date().toISOString(), common = { made, source: idx.source, attribution: idx.attribution, extent: idx.extent };
+	const made = new Date().toISOString(), common = { made, lat: idx.lat ?? "geodetic", source: idx.source, attribution: idx.attribution, extent: idx.extent };
 	const write = (dir, m, layers) => m && fs.writeFileSync(path.join(dir, `index-face${face}.json`), JSON.stringify({ ...common, layers, minOrder: m.zmin, maxOrder: m.zmax, faces: [{ face, file: `face${face}.pmtiles`, tiles: m.tiles, bytes: m.bytes }], tiles: m.tiles, bytes: m.bytes }) + "\n");
 	write(BASE, bm, keepLayers); write(OUT, om, takeLayers);
 	if (!om) fs.writeFileSync(path.join(OUT, `face${face}.none`), "");   // 抜く層の無い面＝束を作らない（済みの印だけ）
@@ -207,7 +207,7 @@ function combine(dir) {
 	const parts = fs.readdirSync(dir).filter(n => /^index-face\d+\.json$/.test(n)).map(n => JSON.parse(fs.readFileSync(path.join(dir, n), "utf8"))).sort((a, b) => a.faces[0].face - b.faces[0].face);
 	if (!parts.length) return;
 	const faces = parts.flatMap(p => p.faces), tiles = faces.reduce((s, f) => s + f.tiles, 0), bytes = faces.reduce((s, f) => s + f.bytes, 0);
-	const j = { made: new Date().toISOString(), source: parts[0].source, attribution: parts[0].attribution, layers: parts[0].layers, minOrder: Math.min(...parts.map(p => p.minOrder)), maxOrder: Math.max(...parts.map(p => p.maxOrder)), extent: parts[0].extent, faces, tiles, bytes };
+	const j = { made: new Date().toISOString(), lat: parts[0].lat ?? "geodetic", source: parts[0].source, attribution: parts[0].attribution, layers: parts[0].layers, minOrder: Math.min(...parts.map(p => p.minOrder)), maxOrder: Math.max(...parts.map(p => p.maxOrder)), extent: parts[0].extent, faces, tiles, bytes };
 	fs.writeFileSync(path.join(dir, "index.json"), JSON.stringify(j) + "\n");
 	console.log(`[split] ${path.relative(ROOT, dir)}/index.json：面 ${faces.map(f => f.face).join(",")}・${(bytes / 1e9).toFixed(2)} GB・Norder ${j.minOrder}..${j.maxOrder}`);
 }

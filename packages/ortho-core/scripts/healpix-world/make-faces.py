@@ -3,10 +3,16 @@
 # 使い方: python3 packages/ortho-core/scripts/healpix-world/make-faces.py bake-out/osm/world   # → face{0..11}.geojson ＋ faces.json
 # 赤道帯の面（4〜7）は菱形＝縁は (経度, sin 緯度) で直線。極の面（0〜3・8〜11）は極まで届く形＝下の縁だけ菱形の 2 辺。経度 ±180 で割る。
 import json, math, sys, os
+# 緯度の版（healpix.ts と同じ）：HPX_AUTHALIC=1＝z は等積緯度の sin＝測地緯度へ戻して書く（逆の級数は healpix.ts の HPX_AUTH_INV）
+AUTH = os.environ.get("HPX_AUTHALIC") == "1"
+INV = [0.0022392089963541137, 0.000002883197804937909, 5.086220665351937e-9, 1.0201876552175052e-11]
+def lat_of_z(z):
+    x = math.asin(max(-1, min(1, z)))
+    return math.degrees(x + sum(c * math.sin(2 * (k + 1) * x) for k, c in enumerate(INV)) if AUTH else x)
 W = sys.argv[1] if len(sys.argv) > 1 else "."
-LAT0 = math.degrees(math.asin(2 / 3)); N = 256; B = 0.05
+LAT0 = lat_of_z(2 / 3); N = 256; B = 0.05
 def curve(lonA, lonB, zA, zB):
-    return [(lonA + (lonB - lonA) * i / N, math.degrees(math.asin(max(-1, min(1, zA + (zB - zA) * i / N))))) for i in range(N + 1)]
+    return [(lonA + (lonB - lonA) * i / N, lat_of_z(zA + (zB - zA) * i / N)) for i in range(N + 1)]
 def face(f):
     k = f & 3
     if 4 <= f < 8:

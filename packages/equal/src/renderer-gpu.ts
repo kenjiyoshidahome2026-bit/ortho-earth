@@ -9,6 +9,7 @@
 //  ・readFid は Promise（GPU の読み戻しは非同期）。
 import { A1, A2, A3, A4, M, yOfLat, pxPerUnit, picLod } from "./equalearth.ts";
 import { f32ToF16 } from "@ortho-earth/core/f16";
+import { hpxLatWgsl } from "@ortho-earth/core/healpix";
 import type { BasePicture, Color, FrameState, LineStyle, Morph, NearAtlas, Renderer, View, WorldPal } from "./types.ts";
 
 // uniform 構造体（WGSL の U と同じ並び・float 単位のオフセット）
@@ -237,8 +238,8 @@ fn eeInv(p: vec2f) -> vec2f {
 	             asin(clamp(sin(l) / M, -1.0, 1.0)) / D2R);
 }
 // ── 基図の絵（EqualTiles の段彩の絵・4×3・2026-12-04）：画素 → 経緯度 → HEALPix の面と (x, y) → 絵の uv（core gpu/wgsl.ts の hpxHypsoUV と同じ式）──
-fn hpxUV(ll: vec2f) -> vec2f {
-	let z = sin(clamp(ll.y, -90.0, 90.0) * D2R); let za = abs(z);
+${hpxLatWgsl()}fn hpxUV(ll: vec2f) -> vec2f {
+	let z = sin(hpxLat(clamp(ll.y, -90.0, 90.0)) * D2R); let za = abs(z);
 	var tt = ll.x / 90.0; tt = tt - 4.0 * floor(tt / 4.0);
 	var face = 0.0; var x = 0.0; var y = 0.0;
 	if (za <= 0.6666666666666666) {

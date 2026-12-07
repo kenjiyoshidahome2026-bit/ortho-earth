@@ -2,7 +2,7 @@
 // 地面アトラス（経緯度の窓）を通さず、地面のタイル（EqualTiles の 1 枚）の面の座標へ直接焼く＝極も経度 ±180° も経緯度の四角を通らない。
 // ここは焼く前の下ごしらえ（どの面のどの升目か・面の中心の経度・掛かる束を選ぶ外接）と、シェーダの写し方（wgsl.ts の hpxTileUV）の JS 版（検定用）。
 // DOM にも GPU にも触れない純関数。
-import { cellOf, xyfToLonLat } from "./healpix.ts";
+import { cellOf, xyfToLonLat, hpxLat } from "./healpix.ts";
 
 export interface GroundTileGeo {
 	order: number; face: number; ix: number; iy: number;
@@ -53,7 +53,7 @@ export function bbHits(t: GroundTileGeo, w: number, s: number, e: number, n: num
 export function hpxTileUV(dLon: number, lat: number, face: number, n: number, ix: number, iy: number): [number, number, number] {
 	const row = Math.floor(face / 4), k = face % 4;
 	const tq = dLon / 90, ttR = tq - 4 * Math.floor((tq + 2) / 4);
-	lat = Math.max(-90, Math.min(90, lat));
+	lat = hpxLat(Math.max(-90, Math.min(90, lat)));   // 測地緯度 → HEALPix の緯度（版が authalic なら等積緯度）。以下の式は版によらない
 	const z = Math.sin(lat * Math.PI / 180);
 	let x: number, y: number, ok = Math.abs(ttR) <= 1.25;
 	if (row === 0 && z > 2 / 3) {
