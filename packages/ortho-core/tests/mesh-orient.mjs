@@ -1,0 +1,37 @@
+// t-mesh-orient：焼く側の巻きそろえ（mesh-orient.ts）。巻きを混ぜた立方体・積み重ねた 2 段・全部裏返し・壁 1 枚（閉じていない面）
+import { orientOutward } from "../src/mesh-orient.ts";
+let fails = 0;
+const ok = (c, m) => { if (!c) { console.error("✗", m); fails++; } else console.log("✓", m); };
+const vol = (p, t) => { let s = 0; for (let i = 0; i < t.length; i += 3) { const a = t[i] * 3, b = t[i + 1] * 3, d = t[i + 2] * 3; s += p[a] * (p[b + 1] * p[d + 2] - p[b + 2] * p[d + 1]) + p[a + 1] * (p[b + 2] * p[d] - p[b] * p[d + 2]) + p[a + 2] * (p[b] * p[d + 1] - p[b + 1] * p[d]); } return s; };
+const tri = (p, t, i) => { const a = t[i] * 3, b = t[i + 1] * 3, d = t[i + 2] * 3, ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[d] - p[a], vy = p[d + 1] - p[a + 1], vz = p[d + 2] - p[a + 2]; return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]; };
+// 箱（中心が原点・東西 w・南北 w・高さ z0〜z1）。外向き（右手系）の巻き
+function box(w, z0, z1, o = 0) {
+	const h = w / 2, p = [-h, -h, z0, h, -h, z0, h, h, z0, -h, h, z0, -h, -h, z1, h, -h, z1, h, h, z1, -h, h, z1];
+	const q = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]], t = [];
+	for (const [a, b, c, d] of q) t.push(o + a, o + b, o + c, o + a, o + c, o + d);
+	return { p, t };
+}
+const allOut = (p, t) => { for (let i = 0; i < t.length; i += 3) { const n = tri(p, t, i); let cx = 0, cy = 0, cz = 0; for (let k = 0; k < 3; k++) { cx += p[t[i + k] * 3]; cy += p[t[i + k] * 3 + 1]; cz += p[t[i + k] * 3 + 2]; } if (n[0] * cx + n[1] * cy + n[2] * (cz / 3 - 15 * 3 / 3) < -1e-9 && Math.abs(n[2]) < 1e-9) return false; } return true; };
+{
+	const { p, t } = box(10, -15, 15);
+	ok(vol(p, t) > 0, "箱の元の巻きは外向き（体積が正）");
+	const u = Uint32Array.from(t); ok(orientOutward(p, u) === 0, "揃っている箱は何も裏返さない");
+	const m = Uint32Array.from(t); for (const k of [1, 4, 7, 9, 10]) { const i = k * 3, s = m[i + 1]; m[i + 1] = m[i + 2]; m[i + 2] = s; }
+	ok(orientOutward(p, m) === 5 && m.every((v, i) => v === t[i]), "5 枚混ぜた箱は 5 枚裏返して元に戻る");
+	const r = Uint32Array.from(t); for (let i = 0; i < r.length; i += 3) { const s = r[i + 1]; r[i + 1] = r[i + 2]; r[i + 2] = s; }
+	ok(orientOutward(p, r) === 12 && r.every((v, i) => v === t[i]), "全部内向きの箱は全部裏返る");
+}
+{   // 積み重ねた 2 段（下の箱の天井と上の箱の床が同じ頂点＝その辺は 4 枚で共有）・上の段だけ内向き
+	const A = box(20, -15, 0), B = box(10, 0, 15);
+	const p = [...A.p, ...B.p], tb = B.t.map(v => v + 8), t = [...A.t, ...tb];
+	const m = Uint32Array.from(t); for (let i = A.t.length; i < m.length; i += 3) { const s = m[i + 1]; m[i + 1] = m[i + 2]; m[i + 2] = s; }
+	orientOutward(p, m);
+	ok(m.every((v, i) => v === t[i]), "積み重ねた 2 段：上の段だけ内向きでも両方外向きにそろう");
+}
+{   // 壁 1 枚（閉じていない面）：2 枚の三角形の巻きが逆なら、どちらかにそろう
+	const p = [0, 0, 0, 10, 0, 0, 10, 0, 10, 0, 0, 10], m = Uint32Array.from([0, 1, 2, 0, 3, 2]);
+	orientOutward(p, m); const a = tri(p, m, 0), b = tri(p, m, 3);
+	ok(a[1] * b[1] > 0, "壁 1 枚の 2 枚の三角形は同じ向きにそろう");
+}
+if (fails) { console.error(`mesh-orient: ${fails} 件 NG`); process.exit(1); }
+console.log("mesh-orient: all passed");

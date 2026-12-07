@@ -82,18 +82,16 @@ ok(buildBuildings({ layers: { buildings: { extent: 4096, features: [] } }, z: 15
 	ok([...S, ...R].every(k => k >= 0 && k <= 15), "印は 0〜15 の整数");
 }
 
-// メッシュの建物（PLATEAU LOD2）の巻き：1 棟の中で一部の三角形だけ巻きが逆でも、陰影は揃った巻きと同じ（Kenji 2026-12-07「時たま黒い面」）・光は南西の上空から
+// メッシュの建物（PLATEAU LOD2）：光は南西の上空から・棟まるごと裏返しても陰影は同じ（1 棟の中の混ざりは焼く側で直す＝tests/mesh-orient.mjs）
 {
 	// 立方体（タイル内の座標 2000〜2100・高さ 0〜30 m）。頂点 0〜3＝下（北西・北東・南東・南西：タイルの y は下＝南へ）、4〜7＝上
 	const xy = [2000, 2000, 2100, 2000, 2100, 2100, 2000, 2100], coords = [...xy, ...xy], zs = [0, 0, 0, 0, 30, 30, 30, 30];
 	const quads = [[0, 1, 2, 3], [7, 6, 5, 4], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]];   // 下・上・北・東・南・西（同じ巻き）
 	const tris = []; for (const [a, b, c, d] of quads) tris.push(a, b, c, a, c, d);
-	const flipSome = tris.slice(); for (const t of [1, 4, 7, 9]) { const i = t * 3; [flipSome[i + 1], flipSome[i + 2]] = [flipSome[i + 2], flipSome[i + 1]]; }   // 下・北・東・南の 1 枚ずつと西を裏返す
 	const tileOf = tr => ({ layers: { buildings3d: { extent: 4096, features: [{ props: {}, geom: { type: 3, coords: new Float64Array(coords), mesh: { z: new Float64Array(zs), tris: new Uint32Array(tr), unit: 1 } } }] } }, z: 15, x: 29105, y: 12903 });
 	const sh = tr => { const g = buildBuildings(tileOf(tr), [139.76, 35.68], schema); return g ? [...g.shade].filter((_, i) => i % 3 === 0).map(v => v >= 5 ? NaN : Math.round(v * 1000) / 1000) : null; };
-	const A = sh(tris), B = sh(flipSome), R = sh([...tris].reverse());
+	const A = sh(tris), R = sh([...tris].reverse());
 	ok(A && A.length === 12, "立方体：12 枚の三角形");
-	ok(A && B && A.every((v, i) => v === B[i]), `一部の巻きが逆でも陰影は同じ（${JSON.stringify(A)} / ${JSON.stringify(B)}）`);
 	const face = k => A[k * 2];   // 面ごとの最初の三角形
 	ok(face(4) > face(2) && face(5) > face(3), `南の壁は北より・西の壁は東より明るい（南 ${face(4)} 北 ${face(2)} 西 ${face(5)} 東 ${face(3)}）`);
 	ok(R && R.slice().reverse().every((v, i) => v === A[i]), "全部裏返しても陰影は同じ");
