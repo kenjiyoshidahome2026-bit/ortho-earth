@@ -43,6 +43,7 @@ export function shadeTile(inp: ShadeInput): Uint8ClampedArray<ArrayBuffer> {
 	const L = Math.max(shadows.length, highlights.length, azs.length, alts.length);
 	const S = shadows.map(pm), H = highlights.map(pm), A = pm(p.accent), k = Math.max(0, Math.min(1, I * 2)), S0 = S[0], H0 = H[0];
 	const base = 1.875 - I * 1.75, maxV = 0.5 * PI, pb = Math.pow(base, maxV) - 1;
+	const lnBase = Math.log(base), az0 = azs[0];
 	const aspectOf = (dx: number, dy: number) => dx !== 0 ? Math.atan2(dy, -dx) : PI / 2 * (dy > 0 ? 1 : -1);   // get_aspect
 	const shadeOf = (aspect: number, az: number) => Math.abs(((((aspect + az + PI) / PI + 0.5) % 2) + 2) % 2 - 1);   // abs(mod((aspect+azimuth)/PI+0.5, 2)−1)・GLSL の mod は負でも 0..2
 	const o4 = [0, 0, 0, 0];
@@ -60,11 +61,15 @@ export function shadeTile(inp: ShadeInput): Uint8ClampedArray<ArrayBuffer> {
 			}
 			o4[0] = o4[1] = o4[2] = o4[3] = 0;
 			if (method === "standard") {
-				const slope = Math.atan(0.625 * Math.hypot(dx, dy)), aspect = aspectOf(dx, dy);
-				const scaled = I !== 0.5 ? ((Math.pow(base, slope) - 1) / pb) * maxV : slope;
-				const accentK = (1 - Math.cos(scaled)) * k, shade = shadeOf(aspect, azs[0]), sk = Math.sin(scaled) * k;
-				// mix(shadow, highlight, shade)×sin×k → accent×(1−shade.a)＋shade。式と順は旧（[0,1,2,3].map）と同じ＝ビット同値。
-				// 画素ごとに配列を作らない（旧＝512² の 1 枚で 26 万個・寄り引き 1 往復で約 1,400 万個＝GC が重かった・2026-12-07）
+				// 三角関数を減らした形（2026-12-07・M1 の実測で陰影が寄り引き 1 往復の CPU の 4 割＝1 枚 33 ms の大半が hypot／atan／pow／sin／cos）：
+				//   slope＝atan(t)・t＝0.625×勾配の大きさ。強さ 0.5（MapLibre の既定）は scaled＝slope ＝ sin＝t/√(1+t²)・cos＝1/√(1+t²) で三角関数なし。
+				//   他の強さは base^slope を exp で。方位の折り返し（GLSL の mod）は floor で。旧の式と突き合わせて 8 ビットの出力に差なし（強さ 6 通り×方位 3 通り×勾配あり／なし・944 万バイト）
+				const t = 0.625 * Math.sqrt(dx * dx + dy * dy);
+				let sinS: number, cosS: number;
+				if (I === 0.5) { cosS = 1 / Math.sqrt(1 + t * t); sinS = t * cosS; }
+				else { const scaled = ((Math.exp(lnBase * Math.atan(t)) - 1) / pb) * maxV; sinS = Math.sin(scaled); cosS = Math.cos(scaled); }
+				const accentK = (1 - cosS) * k, sk = sinS * k;
+				const u = ((dx !== 0 ? Math.atan2(dy, -dx) : PI / 2 * (dy > 0 ? 1 : -1)) + az0 + PI) / PI + 0.5, shade = Math.abs(u - 2 * Math.floor(u * 0.5) - 1);
 				const sa = (S0[3] + (H0[3] - S0[3]) * shade) * sk;
 				for (let j = 0; j < 4; j++) o4[j] = A[j] * accentK * (1 - sa) + (S0[j] + (H0[j] - S0[j]) * shade) * sk;
 			} else if (method === "igor") {
