@@ -15,10 +15,11 @@ globalThis.caches = { default: {
 	delete: async req => store.delete(new URL(req.url).href),
 } };
 // R2 の差し替え（put/get/delete/multipart）
-const objs = new Map(); let ranged = 0;
+const objs = new Map(); let ranged = 0, heads = 0;
 const R2 = {
-	get: async (k, o) => objs.has(k) ? { key: k, body: o?.range ? (ranged++, objs.get(k).slice(o.range.offset, o.range.offset + o.range.length)) : objs.get(k), size: objs.get(k).length, httpEtag: `"${objs.get(k).length}"`, httpMetadata: {} } : null,
-	head: async k => objs.has(k) ? { key: k, size: objs.get(k).length, httpMetadata: {} } : null,
+	// 本物の R2 と同じく、末尾を越える区間は投げる（RangeNotSatisfiable）
+	get: async (k, o) => { if (!objs.has(k)) return null; const v = objs.get(k); if (o?.range && o.range.offset + (o.range.length ?? 0) > v.length) throw new Error("RangeNotSatisfiable"); return { key: k, body: o?.range ? (ranged++, v.slice(o.range.offset, o.range.offset + o.range.length)) : v, size: v.length, httpEtag: `"${v.length}"`, httpMetadata: {} }; },
+	head: async k => (heads++, objs.has(k) ? { key: k, size: objs.get(k).length, httpMetadata: {} } : null),
 	put: async (k, body) => { objs.set(k, typeof body === "string" ? body : await new Response(body).text()); },
 	delete: async k => { objs.delete(k); },
 	list: async () => ({ objects: [], truncated: false }),
@@ -83,7 +84,9 @@ await t("一覧はエッジに載り、書いた後は親の一覧も捨てる�
 await t("Range は要る分だけ 206 で返す（PMTiles の部分読み）", async () => {
 	objs.set("GIS/hpx/osm/face1.pmtiles", "0123456789");
 	const rg = async (h, path = "GIS/hpx/osm/face1.pmtiles") => { const r = await bucket(new Request(BASE + path, { headers: { Range: h } }), R2, ctx, ENV); await settle(); return [r.status, r.headers.get("Content-Range"), r.headers.get("Content-Length"), r.status === 416 ? "" : await r.text()].join("|"); };
+	const h0 = heads;
 	eq(await rg("bytes=2-5"), "206|bytes 2-5/10|4|2345", "a-b");
+	eq(heads, h0, "a-b は head を挟まない＝R2 へ 1 往復（2026-12-07）");
 	eq(await rg("bytes=7-"), "206|bytes 7-9/10|3|789", "a-");
 	eq(await rg("bytes=-3"), "206|bytes 7-9/10|3|789", "-n");
 	eq(await rg("bytes=0-16383"), "206|bytes 0-9/10|10|0123456789", "末尾を越える b は切り詰める（pmtiles の最初の 16 KB）");
@@ -105,8 +108,10 @@ await t("版つきの URL（?v=）の Range は区間ごとにエッジに載る
 	objs.set("GIS/hpx/osm/face9.pmtiles", "abcdefghij");
 	const rg = async (h, q = "?v=1") => { const r = await bucket(new Request(BASE + "GIS/hpx/osm/face9.pmtiles" + q, { headers: { Range: h } }), R2, ctx, ENV); await settle(); return [r.status, r.headers.get("Content-Range"), r.headers.get("Content-Length"), r.headers.get("X-Range-Cache"), await r.text()].join("|"); };
 	const r0 = ranged;
+	const h1 = heads;
 	eq(await rg("bytes=2-5"), "206|bytes 2-5/10|4|MISS|cdef", "1 回目＝R2 から");
 	eq(ranged, r0 + 1, "R2 へ 1 回");
+	eq(heads, h1, "head を挟まない");
 	eq(await rg("bytes=2-5"), "206|bytes 2-5/10|4|HIT|cdef", "2 回目＝エッジから・同じ中身と同じ Content-Range");
 	eq(ranged, r0 + 1, "R2 へは行っていない");
 	eq(await rg("bytes=0-16383"), "206|bytes 0-9/10|10|MISS|abcdefghij", "末尾を越える b は切り詰めて置く");
