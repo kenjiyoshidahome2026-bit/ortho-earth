@@ -34,7 +34,10 @@ export async function probeGel(url: string, fetchFn: typeof fetch = fetch): Prom
 
 /** 全球の EqualTiles の基図（OSM：earth・landuse・water・roads・places／Norder 4〜12・建物なし）の置き場。
  *  2026-12-05 から建物は別の束（DEFAULT_BUILDINGS）。建物入りの旧い束は GIS/hpx/osm-world/ に残してある（?tiles= で読める・戻す時の控え） */
-export const DEFAULT_TILES = "https://api.ortho-earth.com/bucket/GIS/hpx/osm-world-base/";
+export const DEFAULT_TILES = "https://api.ortho-earth.com/bucket/GIS/hpx/osm-world-base-mlt/";
+/** 2026-12-07 Kenji「先に MVT を MLT に変えてしまいませんか」：基図は MLT 版（HF の equaltiles-osm-mlt を R2 へ写した物・同じ層・同じタイル・33.4 GB）。
+ *  M1 の物差し（東京 75°・3 往復）で CPU 95.5 → 86.3 秒。MVT 版は GIS/hpx/osm-world-base/ に残してある（?tiles= で読める・戻す時の控え） */
+export const DEFAULT_TILES_MVT = "https://api.ortho-earth.com/bucket/GIS/hpx/osm-world-base/";
 /** 陸（earth）を持つ最も細かい段。それより細かいタイルの下には、この段の祖先の陸を敷く（焼きの --land-max） */
 export const LAND_MAX_ORDER = 9;
 /** 追加の束（土地利用 landuse＝Norder 10 まで・地名と駅の点 places）の置き場。主の束（45 GB）を焼き直さずに層を足す。?plus=<URL> で差し替え、?plus=0 で読まない */
