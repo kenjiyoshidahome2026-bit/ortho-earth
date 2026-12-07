@@ -453,7 +453,7 @@ function syncGround(dem: unknown) {
 	const sharedRemote = url ? (sharedHpxDem(url, { lowMem: groundLowMem }) as { remote?: HpxGroundRemote }).remote ?? null : null;
 	if (url && groundWorkers > 0 && !sharedRemote) groundRemote = remoteHpxGroundDem(spawnHpxGroundWorker, new URL(url, self.location.href).href, { lowMem: groundLowMem, workers: groundWorkers });
 	const gr = sharedRemote ?? groundRemote; groundLanes = gr?.workers ?? 0;
-	if (url) ground = createHpxGround({ dem: gr ?? sharedHpxDem(url, { lowMem: groundLowMem }), ...(gr ? { concurrency: gr.workers * 2 } : {}), minZoom: groundMinZ, prefetchParents: groundBack, renderer: renderer!, requestDraw: () => { dirty = true; kick(); }, ...(groundErr > 0 ? { errorPx: groundErr } : {}), maxOrder: Number.isInteger(d!.maxOrder) ? d!.maxOrder : null, onError: e => console.warn("[ground] patch failed", (e as Error)?.message ?? e) });
+	if (url) ground = createHpxGround({ dem: gr ?? sharedHpxDem(url, { lowMem: groundLowMem }), ...(gr ? { concurrency: gr.workers * 2 } : {}), minZoom: groundMinZ, prefetchParents: groundBack, ...(groundLowMem ? {} : { cacheMax: 480, cacheMB: 288 }) /* 作った地面の網を持つ上限：既定（160 枚・96 MB）は中間ズームの 1 往復で通る分より小さく、寄り引きのたびに作り直した（2026-12-07・低メモリは既定のまま） */, renderer: renderer!, requestDraw: () => { dirty = true; kick(); }, ...(groundErr > 0 ? { errorPx: groundErr } : {}), maxOrder: Number.isInteger(d!.maxOrder) ? d!.maxOrder : null, onError: e => console.warn("[ground] patch failed", (e as Error)?.message ?? e) });
 	dirty = true;
 }
 // 注記の標高の付け直し：注記は届いた時に 1 度だけ標高を引く（applyLabels・vtLabels）＝地形のセルが後から届くと、標高 0／粗い段のまま置かれて道の名が道から外れた
