@@ -19,7 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData, threadId } from "node:worker_threads";
 import sharp from "sharp";   // 画像の読み書き（WebP）。repo の node_modules に在る物（apps/gishub-jp の依存）を借りる＝焼き手だけが使う
-import { hpxCount, hpxPath, hpxBoundary } from "../src/healpix.ts";
+import { hpxCount, hpxPath, hpxBoundary, hpxLatMode } from "../src/healpix.ts";
 import { hpxTilePoints } from "../src/elevation/healpixbake.ts";
 import { mercTilesForPoints, sampleMercTiles, hpxParentDem, encodeMapboxRGBA, decodeMapboxRGBA, ringTouchesBox, mercPx, mercPy, MERC_MAX_LAT } from "../src/elevation/healpixdem.ts";
 import { openPMTiles } from "./lib/pm-read.mjs";
@@ -189,7 +189,7 @@ if (!isMainThread) {
 	for (const [k, , b] of written) { (orders[k] ??= { tiles: 0, bytes: 0 }).tiles++; orders[k].bytes += b; bytes += b; }
 	const from = { zoom, tileSize: T, tiles: srcUsed.size, bytes: [...srcUsed.values()].reduce((s, v) => s + v, 0) };
 	const tiles = written.map(([k, n]) => hpxPath(k, n, "webp")).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-	fs.writeFileSync(path.join(CFG.out, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: opt("name", `EqualTiles DEM from ${path.basename(CFG.src)}`), kind: "raster-dem", format: "webp", encoding: "mapbox", width: W, step: CFG.step, minOrder: CFG.min, maxOrder: CFG.max, box: CFG.box, orders, from, bytes, tiles }) + "\n");
+	fs.writeFileSync(path.join(CFG.out, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), source: opt("name", `EqualTiles DEM from ${path.basename(CFG.src)}`), kind: "raster-dem", format: "webp", encoding: "mapbox", width: W, step: CFG.step, minOrder: CFG.min, maxOrder: CFG.max, box: CFG.box, orders, from, bytes, tiles }) + "\n");
 	console.log(`\r[hpx-dem] ${written.length} 枚・${(bytes / 1e6).toFixed(1)} MB・${((Date.now() - t0) / 1000).toFixed(0)} 秒${net.requests ? `・Range ${net.requests} 回 ${(net.fetched / 1e6).toFixed(0)} MB` : ""}`);
 	for (const k of Object.keys(orders).sort((a, b) => a - b)) console.log(`  Norder ${k}：${orders[k].tiles} 枚・${(orders[k].bytes / 1e6).toFixed(1)} MB（1 枚 ${(orders[k].bytes / orders[k].tiles / 1e3).toFixed(0)} KB）`);
 	const leaf = orders[CFG.max];

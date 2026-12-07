@@ -1,4 +1,5 @@
 import { CS_ATMO_WGSL } from "../csatmo.ts";
+import { hpxLatWgsl } from "../healpix.ts";
 import { csWgsl, type CsSpec } from "../csshader.ts";
 // WebGPU(WGSL) シェーダ＝gl/glsl.js の忠実移植。
 // Phase 1: globe / fill / line（基図コア）。Phase 2: 標高（elev）・地形サーフェス・深度・建物押し出し・等高線。
@@ -942,8 +943,8 @@ struct WorldPal {
 };
 // EqualTiles の段彩の絵の上の位置（2026-12-03）：経緯度（度）→ HEALPix の面と面内の (x, y)（healpix.ts の locToXYF と同じ式）→ 面を 4×3 に並べた絵の uv（hpxhypso.ts の hpxHypsoAtlasUV と同じ式）。
 // 絵は面の (x, y) のまま持つ＝経緯度の格子へ直さない。面の縁は縁取り（縁の画素を伸ばした帯）で止まる＝隣の面の色は混ざらない
-fn hpxHypsoUV(ll: vec2f) -> vec2f {
-	let z = sin(clamp(ll.y, -90.0, 90.0) * 0.017453292519943295);
+${hpxLatWgsl()}fn hpxHypsoUV(ll: vec2f) -> vec2f {
+	let z = sin(hpxLat(clamp(ll.y, -90.0, 90.0)) * 0.017453292519943295);
 	let za = abs(z);
 	var tt = ll.x / 90.0; tt = tt - 4.0 * floor(tt / 4.0);
 	var face = 0.0; var x = 0.0; var y = 0.0;
@@ -2265,10 +2266,10 @@ export const ATLAS_FOOT_WGSL = deriveWgsl(ATLAS_FILL_WGSL, [
 // ll＝(面の中心の経度からの差 度, 緯度 度)・face＝面の番号・n＝2^order・i0＝(ix, iy)。戻り＝(u, v, 有効)：u, v＝タイルの上の位置（0〜1・角から角）。
 // 写し方は面ごとに続けて伸ばした式（面の縁の頂点が隣の面に丸められても途切れない）。遠い面の点（経度が 1.25 面ぶん以上離れる・反対の極の冠）は有効 0＝FS が捨てる
 export const HPX_TILE_UV_WGSL = /* wgsl */`
-fn hpxTileUV(ll: vec2f, face: f32, n: f32, i0: vec2f) -> vec3f {
+${hpxLatWgsl("hpxLatT")}fn hpxTileUV(ll: vec2f, face: f32, n: f32, i0: vec2f) -> vec3f {
 	let f = i32(face + 0.5); let row = f / 4; let k = f32(f % 4);
 	let tq = ll.x / 90.0; let ttR = tq - 4.0 * floor((tq + 2.0) / 4.0);   // 面の中心からの経度（1＝90°）を ±2 に
-	let lat = clamp(ll.y, -90.0, 90.0); let z = sin(lat * 0.017453292519943295);
+	let lat = hpxLatT(clamp(ll.y, -90.0, 90.0)); let z = sin(lat * 0.017453292519943295);   // 測地緯度 → HEALPix の緯度（healpix.ts の hpxLat＝版が authalic なら等積緯度）
 	var x: f32; var y: f32; var ok = abs(ttR) <= 1.25;
 	if (row == 0 && z > 0.6666667) {   // 北の面・北の冠
 		let tmp = 2.449489742783178 * sin((90.0 - lat) * 0.008726646259971648); let tp = 0.5 + ttR;   // √(3(1−z))＝√6·sin(余緯度/2)（極の際で 1−z が消えない）

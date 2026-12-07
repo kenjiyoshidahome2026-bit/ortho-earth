@@ -6,6 +6,7 @@
 // 画面の外形：縮小下限とスクロール範囲で「画面矩形 ⊂ 投影の外形」を保証（equalearth.ts clampView）＝
 // 外形の縁は画面に出ない。antimeridian（中心の裏経線）を跨ぐ辺だけは頂点シェーダで縫い目の左右に割る。
 import { A1, A2, A3, A4, M, yOfLat, pxPerUnit, picLod } from "./equalearth.ts";
+import { hpxLatGlsl } from "@ortho-earth/core/healpix";
 import type { BasePicture, Color, FrameState, LineStyle, Morph, NearAtlas, Renderer, View, WorldPal } from "./types.ts";
 
 const COMMON = `#version 300 es
@@ -177,8 +178,8 @@ vec2 picLL(vec2 fc) {
 	float l2 = l * l, l6 = l2 * l2 * l2;
 	return vec2(u_lon0 + OM * u.x * (OA1 + 3.0 * OA2 * l2 + l6 * (7.0 * OA3 + 9.0 * OA4 * l2)) / cos(l) * 57.29577951308232, asin(clamp(sin(l) / OM, -1.0, 1.0)) * 57.29577951308232);
 }
-vec2 hpxUV(vec2 ll) {
-	float z = sin(clamp(ll.y, -90.0, 90.0) * 0.017453292519943295), za = abs(z);
+${hpxLatGlsl()}vec2 hpxUV(vec2 ll) {
+	float z = sin(hpxLat(clamp(ll.y, -90.0, 90.0)) * 0.017453292519943295), za = abs(z);
 	float tt = ll.x / 90.0; tt = tt - 4.0 * floor(tt / 4.0);
 	float face, x, y;
 	if (za <= 0.6666666666666666) {

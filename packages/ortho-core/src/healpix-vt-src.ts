@@ -2,7 +2,7 @@
 // 置き方：<dir>/index.json { minOrder, maxOrder, extent, layers, faces: [{ face, file, tiles, bytes }] } ＋ <dir>/face{f}.pmtiles。
 // PMTiles の (z, x, y) ＝ (Norder, 面の中の ix, iy)＝メルカトルではない＝範囲の門（ヘッダの bbox）を通さない fetchPMTilesAt で引く。
 // ここは「番地 → タイルの中身」まで。どのタイルを描くか・頂点を地球のどこへ置くか（hpxTilePointLonLat）は使う側。
-import { cellOf, hpxParent } from "./healpix.ts";
+import { cellOf, hpxParent, hpxLatMismatch } from "./healpix.ts";
 import { fetchPMTilesAt, pmtilesParallelRanges } from "./pmtiles-src.ts";
 import { hpxFaceUrl, readHpxIndex, splitHpxLocal } from "./hpx-local.ts";
 import { decodeTile, loadTileFormat } from "./decode.ts";
@@ -49,6 +49,7 @@ export function checkHpxVtIndex(j: unknown): HpxVtIndex {
 	const i = j as Partial<HpxVtIndex> | null;
 	if (!i || !Number.isInteger(i.minOrder) || !Number.isInteger(i.maxOrder) || i.minOrder! > i.maxOrder! || !Array.isArray(i.faces)) throw new Error("hpx-vt: bad index.json");
 	for (const f of i.faces) if (!Number.isInteger(f?.face) || f.face < 0 || f.face > 11 || !/^[\w.-]+\.pmtiles$/.test(f.file ?? "")) throw new Error("hpx-vt: bad face entry in index.json");
+	const lm = hpxLatMismatch((i as { lat?: unknown }).lat); if (lm) throw new Error("hpx-vt: " + lm);   // 緯度の版（geodetic／authalic）が違う束は読まない＝最大 14 km ずれた地図を黙って出さない
 	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source, ...(i.format === "mlt" ? { format: "mlt" as const } : {}), ...(Array.isArray(i.replaces) && i.replaces.length ? { replaces: i.replaces.filter(l => typeof l === "string") } : {}),
 		...(i.cover && Number.isInteger(i.cover.order) && Array.isArray(i.cover.cells) ? { cover: { order: i.cover.order, cells: i.cover.cells.filter(Number.isInteger) } } : {}) };
 }

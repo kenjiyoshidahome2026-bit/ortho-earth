@@ -36,7 +36,7 @@ import { Readable } from "node:stream";
 import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
-import { hpxPath, cellOf, nestOf } from "../src/healpix.ts";
+import { hpxPath, cellOf, nestOf, hpxLatMode } from "../src/healpix.ts";
 import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight, hpxWholeTile } from "../src/healpixvt.ts";
 import { decodeMVT } from "../src/decode.ts";
 import { openPMTiles } from "./lib/pm-read.mjs";
@@ -402,7 +402,7 @@ async function main() {
 	// 地理院の束：中身を持つ範囲（Norder 7 のセル）＝描く側は、この中では本体の置き換える層を捨て、本体より細かい段（Norder 13）まで読む
 	const COVER = 7, cover = new Set();
 	if (GSI) for (const rel of written) { const k = +/^Norder(\d+)/.exec(rel)[1], n = +/Npix(\d+)/.exec(rel)[1]; if (k >= COVER) cover.add(Math.floor(n / 4 ** (k - COVER))); }
-	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source: GSI ? source : `${source}・© OpenStreetMap contributors・ODbL`, ...(GSI ? { replaces: ONLY && ONLY.size === 1 && ONLY.has("buildings") ? ["buildings"] : GSI_REPLACES.filter(L => !ONLY || ONLY.has(L)) } : {})   /* 建物の束も replaces＝buildings＝日本の中（cover）は OSM の建物を出さない（無いと OSM と地理院の建物が重なる・2026-12-05） */, layers: (ONLY ? LAYERS.filter(L => ONLY.has(L)) : LAYERS).filter(L => GSI ? L !== "earth" && L !== "landuse" : L !== "boundaries"), minOrder: MIN, maxOrder: MAX, ...(cover.size ? { cover: { order: COVER, cells: [...cover].sort((a, b) => a - b) } } : {}), extent: EXT, ...writeTileList(OUT, written, opt("tile-list-inline") ? +opt("tile-list-inline") : undefined), bytes }) + "\n");   // 一覧が大きい（100 万枚超）時は tiles.txt へ（lib/tile-list.mjs）
+	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), source: GSI ? source : `${source}・© OpenStreetMap contributors・ODbL`, ...(GSI ? { replaces: ONLY && ONLY.size === 1 && ONLY.has("buildings") ? ["buildings"] : GSI_REPLACES.filter(L => !ONLY || ONLY.has(L)) } : {})   /* 建物の束も replaces＝buildings＝日本の中（cover）は OSM の建物を出さない（無いと OSM と地理院の建物が重なる・2026-12-05） */, layers: (ONLY ? LAYERS.filter(L => ONLY.has(L)) : LAYERS).filter(L => GSI ? L !== "earth" && L !== "landuse" : L !== "boundaries"), minOrder: MIN, maxOrder: MAX, ...(cover.size ? { cover: { order: COVER, cells: [...cover].sort((a, b) => a - b) } } : {}), extent: EXT, ...writeTileList(OUT, written, opt("tile-list-inline") ? +opt("tile-list-inline") : undefined), bytes }) + "\n");   // 一覧が大きい（100 万枚超）時は tiles.txt へ（lib/tile-list.mjs）
 	const orders = Object.keys(perOrder).map(Number).sort((a, b) => a - b), tAll = (Date.now() - t0) / 1000;
 	console.log(`\n[hpx-osm] ${written.length} 枚・${(bytes / 1e6).toFixed(1)} MB・500 KB を超えるタイル ${big} 枚・段ごと ${orders.map(k => `N${k}:${perOrder[k]}`).join(" ")}・${tAll.toFixed(0)} 秒（読む・切る ${tRead.toFixed(0)}・詰める ${(tAll - tRead).toFixed(0)}）`);
 	console.log(`  段ごとの大きさ（枚・合計・1 枚の最大）：${orders.map(k => `N${k} ${perOrder[k]} 枚 ${(perBytes[k] / 1e6).toFixed(1)} MB 最大 ${(perMax[k] / 1e3).toFixed(0)} KB`).join("／")}`);

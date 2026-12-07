@@ -31,6 +31,20 @@
 画素の向きは公式 HiPS（hipsgen・Aladin Lite）には**そろえない**（照合もしない）＝標高も、先々の画像・ベクタ（OSM を同じ座標で切る）も、この向きで揃える。
 今の標高タイル（2026-11-27 の焼き）は最初からこの向き＝作り直しは要らない。縁の重ね（隣の 1 画素を焼き込む等）は必要になった時に足してよい（今は無し）。
 
+### 緯度の版＝geodetic と authalic（2026-12-08・本人「真の等積にしよう。楕円体が宇宙との違い」）
+
+HEALPix は球の上の等面積。地球は楕円体（WGS84）なので、z＝sin(測地緯度) のまま使うとセルの面積は赤道と極で 1.35% 違う（極が大きい）。
+z＝sin(等積緯度 ξ)・sin ξ＝q(φ)/q_p（q(φ)＝(1−e²)[sinφ/(1−e² sin²φ)＋atanh(e sinφ)/e]）にすると、楕円体の上で全部のセルが同じ面積になる（楕円体の表面積 ÷ 12·4^k）。
+
+- 版は 2 つ：`geodetic`（2026-12-07 までに焼いた束）と `authalic`。束の目録（index.json）の `lat` がその束の版（無ければ geodetic）。
+- 版が違う束は読み口（checkHpxVtIndex・checkHpxDemIndex）が止める＝混ぜると中緯度で最大 0.128°（14 km）ずれる。
+- 版はプロセスに 1 つ（`packages/ortho-core/src/healpix.ts`）：組む時の定数 `__HPX_AUTHALIC__`（vite の define）＞ 環境変数 `HPX_AUTHALIC=1`（焼き器）＞ 既定 geodetic。
+  焼く：`HPX_AUTHALIC=1 node packages/ortho-core/scripts/bake-healpix-osm.mjs …`（束ねる・分ける・差を取る台本も同じ変数を付ける＝目録の lat と突き合わせる）。
+  見る：`HPX_AUTHALIC=1 npm run dev -w unmap-equaltiles` ＋ `?tiles=`・`?demtiles=` などで新しい束を指す。
+- 経緯度を受ける・返す関数の緯度はいつも測地緯度。版で変わるのは z との行き来（hpxLatToZ・hpxZToLat）と、式を自前で持つ所が通す hpxLat（面を決め打ちにした写し・地面のタイルの写し・シェーダ）。
+- 実装は sin の級数 4 項（定義の式との差 1 µm 未満・極の際で桁が落ちない・WGSL へ同じ式で写せる）。検定＝`tests/healpix-authalic.mjs`（セルの面積が 10⁻¹¹ まで同じ）。
+- 本番の切り替え＝全部の束（基図・建物・標高・PLATEAU・地理院）を authalic で焼き直して別の置き場に揃えてから、既定の版と置き場を 1 つの PR で替える。前の版は残す。
+
 ## 2. 標高タイル（大元＝R90〜R10）
 
 本人裁定（2026-11-26）：**大元は R90〜R10 をベースにする**＝今の地形（`terrain.ts`）と同じ値の系列から焼く。

@@ -24,7 +24,7 @@ import { unpackPLQ, bakeDir } from "@ortho-earth/globe/meshq.js";
 import { DECODE_VER } from "@ortho-earth/globe/meshdecode.js";
 import { meshToHpxTiles, meshComponents } from "../../../packages/ortho-core/scripts/lib/mesh-tiles.mjs";
 import { encodeMltMeshLayer, Z_UNIT_M } from "../../../packages/tile-formats/src/mlt-mesh.ts";
-import { hpxPath } from "../../../packages/ortho-core/src/healpix.ts";
+import { hpxPath, hpxLatMode } from "../../../packages/ortho-core/src/healpix.ts";
 import { setsToRead } from "./plateau-heights.mjs";
 import { register } from "node:module";
 register("../../../packages/tile-formats/src/node-hook.mjs", import.meta.url);   // @maplibre/mlt の拡張子なしの import を Node で解く（欠片をまとめる時の解読）
@@ -176,7 +176,7 @@ async function main() {
 		console.log(`  市区町村の境でまとめたタイル ${merged} 枚`);
 	} else for (const [npix, meshes] of tiles) put(npix, encodeMltMeshLayer(layerOf(sets[0]), EXTENT, meshes));
 	const source = ALL ? `PLATEAU 建物${BRIDGES ? "・橋梁" : ""} ${sets.length - missing.length} セット` : `PLATEAU ${sets[0].name}（${sets[0].base}）`;
-	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), source, attribution: "3D都市モデル（Project PLATEAU）国土交通省（CC BY 4.0）", format: "mlt", layers: ALL ? [LAYER, ...(BRIDGES ? [BLAYER] : [])] : [layerOf(sets[0])], ...(REPL.length ? { replaces: REPL } : {}), minOrder: ORDER, maxOrder: ORDER, extent: EXTENT, zUnit: Z_UNIT_M, tiles: list, bytes }) + "\n");
+	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), source, attribution: "3D都市モデル（Project PLATEAU）国土交通省（CC BY 4.0）", format: "mlt", layers: ALL ? [LAYER, ...(BRIDGES ? [BLAYER] : [])] : [layerOf(sets[0])], ...(REPL.length ? { replaces: REPL } : {}), minOrder: ORDER, maxOrder: ORDER, extent: EXTENT, zUnit: Z_UNIT_M, tiles: list, bytes }) + "\n");
 	const MB = n => (n / 1e6).toFixed(2) + " MB";
 	console.log(`済み（${((Date.now() - t0) / 1000).toFixed(0)} 秒）：${tot.buildings} 棟・三角形 ${tot.tris}（巻きを直した ${tot.flipped}）・頂点 ${tot.verts}（つぶれて捨てた三角形 ${tot.dropped}・面をまたいで捨てた棟 ${tot.offFace}）${ALL ? `（今回焼いた分。続きからの時は前の回の分を含まない）` : ""}`);
 	if (missing.length) console.log(`  焼きが無い市区町村 ${missing.length}：${missing.join("・")}`);
