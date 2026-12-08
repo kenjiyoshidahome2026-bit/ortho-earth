@@ -651,6 +651,8 @@ export interface GlobeLive {
 	/** 直近フレームで描いた基図タイル */
 	lastTileOrder: Array<{ key: string; z: number }>;
 	vtdCtl: VtdCtl | null;
+	/** EqualTiles（HEALPix のタイル）への点の問い合わせ（2026-12-08・core healpix-query.ts）。EqualTiles を描いていない時は null */
+	hpxQuery: ((ll: LonLat, mPerPx: number, opts: { tolPx: number; layers: readonly string[] | null; filter: unknown }) => Promise<RenderedFeature[]>) | null;
 	/** 検査表示の下地（伏せている間）・テーマを替えた後の掛け直し */
 	inspectHide: boolean; inspectReapply: () => void;
 	autoBldHidden: boolean;

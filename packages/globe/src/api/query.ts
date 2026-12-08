@@ -350,6 +350,12 @@ export function installQuery(map: Installing<QueryApi>, live: QueryLive, {
 			hitsV.sort((a, b) => b[0] - a[0]);   // 安定＝同じ層の中は queryTiles の順
 			for (const [, f] of hitsV) { delete f.tile; out.push(f); }
 		}
+		// EqualTiles（HEALPix のタイル・2026-12-08）＝点の問い合わせだけ。地名・道・水・緑・建物を、今描いているタイルを取り直して当てる（面が違っても隣のタイルを拾う）
+		if (live.hpxQuery && area?.ll) {
+			const mPerPx = 40075016.686 * Math.cos(area.ll[1] * D2R) / (WORLD_PX * 2 ** cam.zoom);
+			const hs = await live.hpxQuery(area.ll as LonLat, mPerPx, { tolPx, layers: qo.layers || null, filter: qo.filter ?? null }).catch(err => { console.warn("[query] equaltiles", err); return []; }) as HitFeature[];
+			for (const f of hs) { delete f.tile; out.push(f); }
+		}
 		const baseIds = want && new Set((live.style.layers || []).map(L => L.id));
 		if (want && ![...want].some(id => baseIds!.has(id))) return qf(out);   // 基図の層を頼んでいない＝タイルを取り直さない（層ごとのイベントの hover を軽く）
 		const base = await queryTiles({ gs: live.MAP_GS, style: live.style, hidden: hiddenAll(), order: live.lastTileOrder, tileUrl: BASE_SOURCE.tileUrl, zoom: cam.zoom, area: area!, tolPx, pxScale,
