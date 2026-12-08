@@ -57,7 +57,7 @@ export async function installChrome(version = CFT_VERSION, { log = console.log }
 	return p;
 }
 
-// macOS のキーチェーンを触らせない包み（2026-10-15）。検定は毎回まっさらの --user-data-dir で起こす＝Chrome は
+// macOS のキーチェーンとダウンロードフォルダを触らせない包み（2026-10-15・下載は 2026-12-08）。検定は毎回まっさらの --user-data-dir で起こす＝Chrome は
 //   「Chrome for Testing Safe Storage」の鍵をキーチェーンへ取りに行く＝起動のたびに許可の窓が出る（本人の Mac で何度も出た）。
 //   --use-mock-keychain＝キーチェーンの代わりに偽の鍵（検定は保存したパスワード等を使わない＝要らない）。
 //   起こし方は検定ごとにばらばら（spawn・CDP・playwright の executablePath）＝実行ファイル自体を旗つきの sh に包めば全部に効く
@@ -65,7 +65,19 @@ export function noKeychain(bin) {
 	if (process.platform !== "darwin") return bin;
 	const wrap = path.join(ROOT, `chrome-nokeychain-${createHash("sha1").update(bin).digest("hex").slice(0, 10)}.sh`);
 	const q = `'${bin.split("'").join("'\\''")}'`;   // sh の一重引用（' だけを '\'' に＝中では \ も $ も文字のまま）
-	const body = `#!/bin/sh\nexec ${q} --use-mock-keychain "$@"\n`;
+	// ダウンロードの行き先も同じ包みで封じる（2026-12-08）：検定は本物のボタンを押す（verify-prod の実クリックの #shot-btn 等）
+	//   ＝何もしないと本人の ~/Downloads に ortho-earth-<UTC日時>.webp が deploy のたびに 1 枚ずつ溜まった（9/24〜）。
+	//   Chrome には行き先の旗が無い＝まっさらのプロファイル（--user-data-dir=…）へ先に Preferences を置き、行き先をそのプロファイルの
+	//   Downloads/ にする＝プロファイルと一緒に消える。既に Preferences がある（使い回しの）プロファイルには触らない。
+	const body = `#!/bin/sh
+udd=""
+for a in "$@"; do case "$a" in --user-data-dir=*) udd="\${a#--user-data-dir=}";; esac; done
+case "$udd" in *'"'*|*'\\'*) udd="";; esac
+if [ -n "$udd" ] && [ ! -e "$udd/Default/Preferences" ]; then
+	mkdir -p "$udd/Default" "$udd/Downloads" && printf '{"download":{"default_directory":"%s","prompt_for_download":false},"savefile":{"default_directory":"%s"}}' "$udd/Downloads" "$udd/Downloads" > "$udd/Default/Preferences"
+fi
+exec ${q} --use-mock-keychain "$@"
+`;
 	if (!fs.existsSync(wrap) || fs.readFileSync(wrap, "utf8") !== body) { fs.mkdirSync(ROOT, { recursive: true }); fs.writeFileSync(wrap, body, { mode: 0o755 }); }
 	return wrap;
 }
