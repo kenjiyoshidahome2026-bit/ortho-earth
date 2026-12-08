@@ -61,6 +61,15 @@ export const DEFAULT_PLATEAU = "https://api.ortho-earth.com/bucket/GIS/hpx/plate
 /** PLATEAU の束を既定で読む（?plateau=0 で読まない・?plateau=<URL> で差し替え） */
 export const PLATEAU_ON = true;
 export const PLATEAU_ATTRIBUTION = '<a href="https://www.mlit.go.jp/plateau/" target="_blank">3D都市モデル（Project PLATEAU）国土交通省</a>（CC BY 4.0）を加工して作成';
+/** 国ごとの全国 LoD2 の建物の束（MLT のメッシュ・目録の covers＝下の建物の足形を棟ごとに外す＝国境で隣の国の建物が消えない・2026-12-09 オランダ 3D BAG から）。
+ *  既定で読む束（R2 に置いたら足す）。?lod2=<URL>[,<URL>…] で差し替え、?lod2=0 で読まない */
+export const DEFAULT_LOD2: readonly string[] = [];
+/** LoD2 の束の出典（置き場の名前で引く） */
+export const LOD2_ATTRIBUTIONS: readonly [RegExp, string][] = [
+	[/3dbag/i, '<a href="https://3dbag.nl/" target="_blank">3DBAG</a> by tudelft3d and 3DGI (CC BY 4.0)'],
+	[/swiss/i, '<a href="https://www.swisstopo.admin.ch/" target="_blank">swissBUILDINGS3D © swisstopo</a>'],
+];
+export const lod2Attribution = (urls: readonly string[]): string[] => [...new Set(urls.flatMap(u => LOD2_ATTRIBUTIONS.filter(([re]) => re.test(u)).map(([, a]) => a)))];
 export const GSI_ATTRIBUTION = '<a href="https://github.com/gsi-cyberjapan/optimal_bvmap" target="_blank">国土地理院最適化ベクトルタイル</a>を加工して作成';
 /** 土地利用（landuse）を持つ最も細かい段（焼きの --landuse-max）。それより細かいタイルの下には、この段の祖先の緑を敷く */
 export const LANDUSE_MAX_ORDER = 10;
@@ -76,7 +85,7 @@ export const equalTilesTerrain = (url: string, attribution: string | null = null
 	source: { type: "equaltiles-dem" as const, url, attribution: escHtml(attribution || DEM_ATTRIBUTION) },
 });
 
-export interface Sources { tiles: string; plus: string | null; /** 地理院の束（null＝読まない＝日本も OSM） */ gsi: string | null; /** 日本の建物の束（地理院の束を読む時だけ） */ gsiBld: string | null; /** PLATEAU LOD2 の建物と橋梁の束（MLT・屋根と壁の三角形・既定で読む・?plateau=0＝読まない＝null） */ plateau: string | null; /** 建物の束（null＝読まない＝基図の束に建物がある時だけ建物が出る） */ bld: string | null; /** EqualTiles の標高の置き場（null＝GEL を使う） */ dem: string | null; gel: string }
+export interface Sources { tiles: string; plus: string | null; /** 地理院の束（null＝読まない＝日本も OSM） */ gsi: string | null; /** 日本の建物の束（地理院の束を読む時だけ） */ gsiBld: string | null; /** PLATEAU LOD2 の建物と橋梁の束（MLT・屋根と壁の三角形・既定で読む・?plateau=0＝読まない＝null） */ plateau: string | null; /** 国ごとの全国 LoD2 の束（3D BAG など・covers で下の足形を棟ごとに外す） */ lod2: string[]; /** 建物の束（null＝読まない＝基図の束に建物がある時だけ建物が出る） */ bld: string | null; /** EqualTiles の標高の置き場（null＝GEL を使う） */ dem: string | null; gel: string }
 /** 頁の URL（?tiles=・?plus=・?gsitiles=・?bldtiles=・?demtiles=・?gel=）から読む源を決める。置き場は必ず / で終える */
 /** low＝ローエンド機（boot/tier の lowMem・?lowmem=1）：PLATEAU を既定で読まない（Kenji 2026-12-07「とりあえず、ローエンド機は plateau なしで」）。?plateau= を付ければ読む */
 export function sourcesFrom(href: string, { low = false }: { low?: boolean } = {}): Sources {
@@ -88,8 +97,9 @@ export function sourcesFrom(href: string, { low = false }: { low?: boolean } = {
 	const pq = q.get("plateau"), plateau = pq === "0" || (!pq && (!PLATEAU_ON || low)) ? null : slash((pq === "1" ? null : safeUrl(pq, href)) ?? DEFAULT_PLATEAU);   // 既定で読む（2026-12-06）・ローエンド機は読まない
 	// 地理院の建物：PLATEAU と一緒なら重なる足形を外した v2、PLATEAU を読まないなら外す前の束（v2 だけだと PLATEAU の所の建物が抜ける）
 	const gbq = q.get("gsibld"), gsiBld = !gsi || gbq === "0" ? null : slash(safeUrl(gbq, href) ?? (plateau ? DEFAULT_GSI_BUILDINGS : DEFAULT_GSI_BUILDINGS_FULL));
+	const lq = q.get("lod2"), lod2 = lq === "0" ? [] : lq ? lq.split(",").map(u => safeUrl(u, href)).filter((u): u is string => !!u).map(slash) : DEFAULT_LOD2.map(slash);
 	const gelQ = q.get("gel"), useGel = gelQ != null && gelQ !== "" && gelQ !== "0";
-	return { tiles: slash(safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES), plus, gsi, gsiBld, plateau, bld, dem: useGel ? null : slash(safeUrl(q.get("demtiles"), href) ?? DEFAULT_DEM), gel: (gelQ === "1" ? null : safeUrl(gelQ, href)) ?? DEFAULT_GEL };
+	return { tiles: slash(safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES), plus, gsi, gsiBld, plateau, lod2, bld, dem: useGel ? null : slash(safeUrl(q.get("demtiles"), href) ?? DEFAULT_DEM), gel: (gelQ === "1" ? null : safeUrl(gelQ, href)) ?? DEFAULT_GEL };
 }
 
 export interface TilesProbe { ok: boolean; reason?: string; minOrder?: number; maxOrder?: number; faces?: number; bytes?: number; made?: string; /** 目録の出典（標高の束） */ attribution?: string; ms: number }

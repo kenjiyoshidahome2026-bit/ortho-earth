@@ -19,10 +19,11 @@ export function meshComponents(lon, lat, h, idx) {
 	return { id, comps: [...by.values()] };
 }
 
-/** メッシュ → タイルごとのメッシュの列。戻り＝{ tiles: Map<npix, MltMesh[]>, stats } */
-export function meshToHpxTiles({ lon, lat, h, idx }, order, extent, zUnit = 0.01, into = new Map()) {
-	const { comps } = meshComponents(lon, lat, h, idx), N = 2 ** order, f = { face: 0, x: 0, y: 0 };
-	const stats = { buildings: 0, tris: 0, verts: 0, dropped: 0, offFace: 0, flipped: 0 };
+/** メッシュ → タイルごとのメッシュの列。戻り＝{ tiles: Map<npix, MltMesh[]>, stats }。
+ *  whole＝つながりで分けずに全体を 1 棟とする（元が棟ごとに分かれている時＝3D BAG・壁を共有する長屋を 1 棟にまとめない） */
+export function meshToHpxTiles({ lon, lat, h, idx }, order, extent, zUnit = 0.01, into = new Map(), { whole = false, stats: st = null } = {}) {
+	const comps = whole ? [Array.from({ length: idx.length / 3 }, (_, t) => t)] : meshComponents(lon, lat, h, idx).comps, N = 2 ** order, f = { face: 0, x: 0, y: 0 };
+	const stats = st ?? { buildings: 0, tris: 0, verts: 0, dropped: 0, offFace: 0, flipped: 0 };
 	for (const tl of comps) {
 		const vs = new Set(); for (const t of tl) { vs.add(idx[3 * t]); vs.add(idx[3 * t + 1]); vs.add(idx[3 * t + 2]); }
 		let sx = 0, sy = 0; for (const v of vs) { sx += lon[v]; sy += lat[v]; }

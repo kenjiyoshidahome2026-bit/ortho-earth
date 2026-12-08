@@ -1,5 +1,5 @@
 // 置き場の決め方（?tiles=・?gel=）と目録の確かめ
-import { sourcesFrom, probeTiles, equalTilesTerrain, DEFAULT_TILES, DEFAULT_PLUS, DEFAULT_BUILDINGS, BUILDINGS_ON, DEFAULT_GSI, DEFAULT_GSI_BUILDINGS, DEFAULT_GSI_BUILDINGS_FULL, GSI_ON, DEFAULT_PLATEAU, PLATEAU_ON, DEFAULT_DEM, DEM_ATTRIBUTION } from "../sources.ts";
+import { sourcesFrom, probeTiles, lod2Attribution, equalTilesTerrain, DEFAULT_TILES, DEFAULT_PLUS, DEFAULT_BUILDINGS, BUILDINGS_ON, DEFAULT_GSI, DEFAULT_GSI_BUILDINGS, DEFAULT_GSI_BUILDINGS_FULL, GSI_ON, DEFAULT_PLATEAU, PLATEAU_ON, DEFAULT_DEM, DEM_ATTRIBUTION } from "../sources.ts";
 let fail = 0;
 const ok = (name, cond, note = "") => { if (!cond) fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${note ? "  " + note : ""}`); };
 const P = "https://www.ortho-earth.com/unmap-equaltiles/";
@@ -32,4 +32,10 @@ ok("目録の出典が在ればそれを出す", tr2.source.attribution === "abc
 const didx = { format: "hpxd", minOrder: 2, maxOrder: 10, width: 512, attribution: "src", faces: [{ face: 0, file: "face0.pmtiles", bytes: 5 }] };
 const r3 = await probeTiles("https://x/", async () => new Response(JSON.stringify(didx)));
 ok("標高の目録を読む（段と出典）", r3.ok && r3.minOrder === 2 && r3.maxOrder === 10 && r3.attribution === "src");
+// LoD2 の束（3D BAG など・2026-12-09）：?lod2= で読む・?lod2=0 で読まない・出典は置き場の名前で
+{
+	const a = sourcesFrom("https://unmap.ortho-earth.com/?lod2=https://x.example/GIS/hpx/3dbag-nl/,https://x.example/swiss"), z = sourcesFrom("https://unmap.ortho-earth.com/?lod2=0");
+	ok("?lod2= の置き場は / で終える・並べて読める", a.lod2.join() === "https://x.example/GIS/hpx/3dbag-nl/,https://x.example/swiss/" && z.lod2.length === 0);
+	ok("LoD2 の出典", lod2Attribution(a.lod2).length === 2 && /3DBAG/.test(lod2Attribution(a.lod2)[0]));
+}
 process.exit(fail ? 1 : 0);
