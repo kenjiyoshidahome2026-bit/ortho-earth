@@ -235,4 +235,21 @@ ok(ranges > 2 && cached === 0 && probes === 0, `Range は全部 cache: "no-store
 	ok((await combineHpxVtSources(mk(["earth", "roads"]), [gsi]).index()).deep?.maxOrder === 13, "建物の無い構成なら地理院の束だけで deep");
 	ok(hpxInDeep(ix.deep, 13, t13) && !hpxInDeep(ix.deep, 12, seoul12) && hpxInDeep(ix.deep, 5, 0), "hpxInDeep：範囲の中・外・粗い段（子孫が入りうる）");
 }
+// ── 棟単位の置き換え（covers・国ごとの全国 LoD2＝オランダ 3D BAG・2026-12-09）：国境のタイルで隣の国の建物が消えない ──
+{
+	const sq = (x0, y0, x1, y1) => ({ type: "Polygon", props: {}, id: undefined, geom: { coords: Int32Array.from([x0, y0, x1, y0, x1, y1, x0, y1]), ends: [8] } });
+	// 足形の束（extent 4096）：左半分の 2 棟（オランダ）と右半分の 1 棟（ベルギー）
+	const base = { index: async () => ({ minOrder: 12, maxOrder: 12, extent: 4096, layers: ["buildings"], faces: [{ face: 0, file: "face0.pmtiles", tiles: 1, bytes: 1 }] }), raw: async () => null, nearest: async () => null, seed() {},
+		tile: async () => ({ buildings: { extent: 4096, features: [sq(100, 100, 300, 300), sq(1000, 1000, 1400, 1300), sq(3000, 3000, 3300, 3300)] } }) };
+	// 3D の束（extent 16384）：1 棟目に重なるメッシュ 1 棟（2 枚の三角形の床）だけ。2 棟目は 3D の元に無い（新しい家）
+	const mesh = { type: "Polygon", props: {}, id: undefined, geom: { coords: Int32Array.from([360, 360, 1240, 360, 1240, 1240, 360, 1240]), ends: [8], mesh: { z: new Int32Array(4), tris: Uint32Array.from([0, 1, 2, 0, 2, 3]), unit: 0.01 } } };
+	let asked = null;
+	const nl = { index: async () => ({ minOrder: 12, maxOrder: 12, extent: 16384, format: "mlt", layers: ["buildings3d"], covers: ["buildings"], faces: [{ face: 0, file: "face0.pmtiles", tiles: 1, bytes: 1 }] }), raw: async () => null, nearest: async () => null, seed() {},
+		tile: async (o, n, s, need) => { asked = need; return { buildings3d: { extent: 16384, features: [mesh] } }; } };
+	ok(checkHpxVtIndex({ minOrder: 12, maxOrder: 12, faces: [], covers: ["buildings", 3] }).covers.join() === "buildings", "目録の covers は文字列だけ残す");
+	const c = combineHpxVtSources(base, [nl]), t = await c.tile(12, 0);
+	ok(t.buildings.features.length === 2 && t.buildings.features[0].geom.coords[0] === 1000 && t.buildings3d.features.length === 1, "メッシュの足元に入る足形だけ外す・元に無い棟と隣の国の棟は残る・メッシュは足す");
+	const t2 = await c.tile(12, 0, null, new Set(["buildings"]));
+	ok(asked?.has("buildings3d") && t2.buildings.features.length === 2, "足形だけ頼まれても 3D の束を自分の層ごと読んで外す");
+}
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);

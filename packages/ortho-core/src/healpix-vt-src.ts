@@ -6,7 +6,8 @@ import { cellOf, hpxParent, hpxLatMismatch } from "./healpix.ts";
 import { fetchPMTilesAt, pmtilesParallelRanges } from "./pmtiles-src.ts";
 import { hpxFaceUrl, readHpxIndex, splitHpxLocal } from "./hpx-local.ts";
 import { decodeTile, loadTileFormat } from "./decode.ts";
-import type { TileData } from "./tileformat.ts";
+import type { TileData, DecodedLayer } from "./tileformat.ts";
+import { meshFootprint, dropCoveredFeatures } from "./hpx-cover-mask.ts";
 
 export const HPX_OSM_DIR = "GIS/hpx/osm";
 /** 目録（index.json）のうち読む分 */
@@ -16,6 +17,9 @@ export interface HpxVtIndex {
 	replaces?: string[];
 	/** 束が中身を持つ範囲＝その段（order）のセルの番号（cells）。replaces の束はこの中では、タイルが無くても本体の層を捨てる（建物の束＝最も細かい段だけでも、日本の中は OSM の建物を出さない） */
 	cover?: { order: number; cells: number[] };
+	/** 足しの束（3 次元のメッシュの建物・国ごとの全国 LoD2＝オランダ 3D BAG など・2026-12-09）：タイルごとに、先に重なった束のこの名前の層から、
+	 *  自分のメッシュの足元に代表点が入る地物だけを外す（棟単位の置き換え＝国境のタイルで隣の国の建物が消えない・hpx-cover-mask.ts） */
+	covers?: string[];
 	/** タイルの書式（省けば "mvt"）。"mlt"＝MapLibre Tile（3 次元のメッシュの建物＝PLATEAU LOD2 の束・2026-12-06）。読むには "#tile-formats" を MLT 入りへ差し替えておく */
 	format?: "mvt" | "mlt";
 	/** combineHpxVtSources の目録だけに付く：本体より細かい段（maxOrder）まで持つ足しの束が覆う所＝その中では maxOrder まで割ってよい（2026-12-05・日本だけ Norder 13） */
@@ -51,6 +55,7 @@ export function checkHpxVtIndex(j: unknown): HpxVtIndex {
 	for (const f of i.faces) if (!Number.isInteger(f?.face) || f.face < 0 || f.face > 11 || !/^[\w.-]+\.pmtiles$/.test(f.file ?? "")) throw new Error("hpx-vt: bad face entry in index.json");
 	const lm = hpxLatMismatch((i as { lat?: unknown }).lat); if (lm) throw new Error("hpx-vt: " + lm);   // 緯度の版（geodetic／authalic）が違う束は読まない＝最大 14 km ずれた地図を黙って出さない
 	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source, ...(i.format === "mlt" ? { format: "mlt" as const } : {}), ...(Array.isArray(i.replaces) && i.replaces.length ? { replaces: i.replaces.filter(l => typeof l === "string") } : {}),
+		...(Array.isArray(i.covers) && i.covers.length ? { covers: i.covers.filter(l => typeof l === "string") } : {}),
 		...(i.cover && Number.isInteger(i.cover.order) && Array.isArray(i.cover.cells) ? { cover: { order: i.cover.order, cells: i.cover.cells.filter(Number.isInteger) } } : {}) };
 }
 
@@ -117,23 +122,24 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 	const extras = Array.isArray(extraIn) ? extraIn : [extraIn];
 	const FAIL = Symbol("extra failed");
 	const cell = { face: 0, ix: 0, iy: 0 };
-	type XIndex = { minOrder: number; maxOrder: number; faces: Set<number>; layers: Set<string> | null; replaces: string[] | null; cover: { order: number; cells: Set<number> } | null };
+	type XIndex = { minOrder: number; maxOrder: number; faces: Set<number>; layers: Set<string> | null; replaces: string[] | null; covers: string[] | null; cover: { order: number; cells: Set<number> } | null };
 	const inCover = (x: XIndex, order: number, npix: number) => !!x.cover && order >= x.cover.order && x.cover.cells.has(Math.floor(npix / 4 ** (order - x.cover.order)));
 	const one = (extra: HpxVtSource) => {
 		// 足しの目録：読めなかった結果は持ち続けない（1.5 秒あけて読み直す＝流れの最初の取り直し（2 秒後）で戻る。2026-11-30：配信が止まった間に開いた頁で、読み直すまで緑と地名が全域で出なかった）
 		let xi: Promise<XIndex | null> | null = null, xiFail = 0;
 		const xIndex = () => {
 			if (xiFail && Date.now() - xiFail > 1500) { xi = null; xiFail = 0; }
-			return xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)), layers: Array.isArray(i.layers) && i.layers.length ? new Set(i.layers) : null, replaces: i.replaces?.length ? i.replaces : null, cover: i.cover ? { order: i.cover.order, cells: new Set(i.cover.cells) } : null }), e => { xiFail = Date.now(); onExtraError(e); return null; });
+			return xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)), layers: Array.isArray(i.layers) && i.layers.length ? new Set(i.layers) : null, replaces: i.replaces?.length ? i.replaces : null, covers: i.covers?.length ? i.covers : null, cover: i.cover ? { order: i.cover.order, cells: new Set(i.cover.cells) } : null }), e => { xiFail = Date.now(); onExtraError(e); return null; });
 		};
-		return async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<{ d: TileData | null; replaces: string[] | null } | null | typeof FAIL> => {
+		return async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<{ d: TileData | null; replaces: string[] | null; covers?: string[] | null } | null | typeof FAIL> => {
 			const x = await xIndex();
 			if (!x) return FAIL;
 			// 置き換える束の範囲の中で、この束にタイルが無い（段の外・海）＝本体の置き換える層は捨てる（中身は足さない）
 			const none = x.replaces && inCover(x, order, npix) ? { d: null, replaces: x.replaces } : null;
 			if (order < x.minOrder || order > x.maxOrder || !x.faces.has(cellOf(order, npix, cell).face)) return none;
-			if (need && x.layers && ![...need].some(l => x.layers!.has(l))) return none;   // 頼まれた層が足しの束に無い（建物だけの取り足し）＝取りに行かない
-			try { const d = await extra.tile(order, npix, signal, need); return (d as { __empty?: true }).__empty ? none : { d, replaces: x.replaces }; }
+			if (need && x.layers && ![...need].some(l => x.layers!.has(l) || !!x.covers?.includes(l))) return none;   // 頼まれた層が足しの束に無い（建物だけの取り足し）＝取りに行かない。covers の束は外す相手の層（buildings）を頼まれた時も読む
+			const xneed = need && x.covers && x.layers ? new Set([...need, ...x.layers]) : need;   // 足元を作るのに自分のメッシュの層が要る
+			try { const d = await extra.tile(order, npix, signal, xneed); return (d as { __empty?: true }).__empty ? none : { d, replaces: x.replaces, covers: x.covers }; }
 			catch (e) { if (signal?.aborted) throw e; onExtraError(e); return FAIL; }
 		};
 	};
@@ -149,6 +155,14 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 				if ((out as { __empty?: true }).__empty) continue;
 				const o = { ...out } as Record<string, unknown>; for (const l of b.replaces!) delete o[l];
 				out = (Object.keys(o).length ? o : { __empty: true }) as TileData; continue;
+			}
+			if (b.covers && !(out as { __empty?: true }).__empty) {   // 棟単位の置き換え：足しのメッシュの足元に入る先の束の地物を外す
+				const hit = meshFootprint(Object.values(b.d as Record<string, DecodedLayer>).filter(L => !!L?.features));
+				if (hit) {
+					const o = { ...out } as Record<string, DecodedLayer | null>;
+					for (const l of b.covers) { const L = o[l]; if (!L?.features) continue; const r = dropCoveredFeatures(L, hit); if (r.layer) o[l] = r.layer; else delete o[l]; }
+					out = (Object.keys(o).length ? o : { __empty: true }) as TileData;
+				}
 			}
 			if ((out as { __empty?: true }).__empty) { out = b.d; continue; }
 			if (b.replaces) { const o = { ...out } as Record<string, unknown>; for (const l of b.replaces) delete o[l]; out = { ...o, ...b.d } as TileData; }   // 置き換える束：その層は足しの物だけ
