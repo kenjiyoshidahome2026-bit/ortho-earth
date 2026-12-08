@@ -13,6 +13,7 @@ import { writePMTiles } from "../../geopbf/src/convert/pmtiles.ts";
 import { classifyGsi, gsiZoomFor, gsiFlagOk, gsiTileRange, gsiStitch } from "../scripts/lib/gsi-vt.mjs";
 import { osmHeightIndex, osmHeightDir, plateauDir, gsiBuildingHeight, prepareOsmHeights, roofHeight } from "../scripts/lib/gsi-height.mjs";
 import { osmBuildingHeight } from "../src/healpixvt.ts";
+import { osmNameIndex } from "../scripts/lib/gsi-names.mjs";
 import { hpxTilePointLonLat } from "../src/healpixvt.ts";
 import { lonLatToNest } from "../src/healpix.ts";
 
@@ -54,7 +55,14 @@ ok(gsiFlagOk({ vt_flag17: 0 }, "hi", "RdCL") && gsiFlagOk({ vt_flag17: 0 }, "hi"
 	const b = gsiBuildingHeight(ix, [sq(139.7099, 35.6899, 139.7105, 35.6905)], 3101);   // 地理院の方が大きい（OSM の代表点を含む）
 	const c = gsiBuildingHeight(ix, [sq(139.7200, 35.6900, 139.7202, 35.6902)], 3103), d = gsiBuildingHeight(null, [sq(0, 0, 1, 1)], 9999);
 	ok(a.height === 45 && a.height_src === "osm" && b.height === 8 && b.min_height === 3 && c.height === 30 && c.height_src === "gsi" && d === null, `建物の高さ：OSM の重ね（${a.height}・${b.height}/${b.min_height}）・種別の既定（${c.height}）・どちらも無い（${d}）`);
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gsi-h-")), src = path.join(dir, "b.geojsonseq"), out = path.join(dir, "h");
+	{   // 英語名の引き（lib/gsi-names.mjs）：同じ名前で一番近い物・市区町村は広く（40 km）・町丁目は近くだけ（3 km）・駅は駅どうし（「駅」の有無は問わない）
+	const nx = osmNameIndex([["甲府市", "Kofu", 138.568, 35.662, 0], ["本町", "Honcho A", 139.70, 35.69, 0], ["本町", "Honcho B", 139.80, 35.69, 0], ["渋谷", "Shibuya", 139.698, 35.664, 0], ["渋谷", "Shibuya Station", 139.7016, 35.658, 1], ["東京駅", "Tokyo Station", 139.767, 35.681, 1]]);
+	ok(nx("甲府市", "city", 138.60, 35.546) === "Kofu" && nx("甲府市", "city", 139.9, 35.6) === null, "英語名：市区町村は 40 km まで・それより遠い同名は付けない");
+	ok(nx("本町", "neighbourhood", 139.801, 35.691) === "Honcho B" && nx("本町", "neighbourhood", 139.75, 35.69) === null, "英語名：町丁目は近く（3 km）の同名だけ");
+	ok(nx("渋谷", "station", 139.7015, 35.6581) === "Shibuya Station" && nx("渋谷", "neighbourhood", 139.6985, 35.6641) === "Shibuya", "英語名：駅は駅どうし・地名は地名どうし");
+	ok(nx("東京", "station", 139.767, 35.681) === "Tokyo Station", "英語名：駅は「駅」の有無を問わない");
+}
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gsi-h-")), src = path.join(dir, "b.geojsonseq"), out = path.join(dir, "h");
 	const ft = (tags, r) => "\x1e" + JSON.stringify({ type: "Feature", properties: tags, geometry: { type: "Polygon", coordinates: [[...r, r[0]]] } });
 	fs.writeFileSync(src, [ft({ building: "yes", height: "120" }, sq(139.7, 35.69, 139.701, 35.691)), ft({ building: "yes" }, sq(139.7, 35.69, 139.701, 35.691)), ft({ building: "yes", "building:levels": "4" }, sq(10, 10, 10.001, 10.001)), ft({ highway: "primary", height: "3" }, sq(139.7, 35.69, 139.701, 35.691))].join("\n") + "\n");
 	const n = await prepareOsmHeights(src, out, [139, 35, 140, 36], osmBuildingHeight), files = fs.readdirSync(out), dix = osmHeightDir(out);
@@ -101,7 +109,12 @@ for (let k = 10; k <= 13; k++) {
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gsi-bake-")), pm = path.join(dir, "gsi.pmtiles"), out = path.join(dir, "out");
 fs.writeFileSync(pm, await writePMTiles(tiles, {}, { tileType: 1, compression: "gzip" }));
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../scripts/bake-healpix-osm.mjs");
-const log = execFileSync(process.execPath, [SCRIPT, `--gsi=${pm}`, `--box=${BOX.join(",")}`, "--min-order=10", "--order=13", `--out=${out}`, "--jobs=2"], { encoding: "utf8" });
+// 英語名：OSM の地名の点（新宿区＝Shinjuku・注記から約 1 km）。遠い同名（札幌の「新宿区」＝ありえない見本）は使わない
+const osmN = path.join(dir, "osm-names.geojsonseq");
+fs.writeFileSync(osmN, [{ name: "新宿区", "name:en": "Shinjuku", place: "suburb", at: [139.70, 35.694] }, { name: "新宿区", "name:en": "Far Away", place: "suburb", at: [141.35, 43.06] }, { name: "名無し", place: "suburb", at: [139.71, 35.69] }]
+	.map(o => JSON.stringify({ type: "Feature", properties: { name: o.name, ...(o["name:en"] ? { "name:en": o["name:en"] } : {}), place: o.place }, geometry: { type: "Point", coordinates: o.at } })).join("\n") + "\n");
+const log = execFileSync(process.execPath, [SCRIPT, `--gsi=${pm}`, `--box=${BOX.join(",")}`, "--min-order=10", "--order=13", `--out=${out}`, "--jobs=2", `--gsi-names=${osmN}`], { encoding: "utf8" });
+ok(/OSM の英語名：1 点/.test(log), "英語名の前準備：箱の中で name:en を持つ点だけ（1 点）");
 const osmB = path.join(dir, "osm-bld.geojsonseq");   // 大きな建物（3103）に重なる OSM の建物（高さ 150 m）＝その高さが付く・他の 2 棟は種別の既定
 fs.writeFileSync(osmB, JSON.stringify({ type: "Feature", properties: { building: "office", height: "150" }, geometry: { type: "Polygon", coordinates: [[[139.7060, 35.6850], [139.7196, 35.6850], [139.7196, 35.6860], [139.7060, 35.6860], [139.7060, 35.6850]]] } }) + "\n");
 const outB = path.join(dir, "bld"), logB = execFileSync(process.execPath, [SCRIPT, `--gsi=${pm}`, `--box=${BOX.join(",")}`, "--min-order=10", "--order=13", `--out=${outB}`, "--jobs=2", "--only=buildings", `--gsi-heights=${osmB}`], { encoding: "utf8" });
@@ -136,6 +149,7 @@ for (const rel of idx.tiles) {
 	const o = byOrder[k] ??= { roads: 0, ends: 0, bld: 0, places: 0, bnd: 0, lonSpan: [180, -180] };
 	for (const f of t.roads?.features ?? []) { o.roads++; o.ends += f.geom.ends.length; for (let i = 0; i < f.geom.coords.length; i += 2) { const ll = hpxTilePointLonLat(k, npix, f.geom.coords[i], f.geom.coords[i + 1], EXT); o.lonSpan[0] = Math.min(o.lonSpan[0], ll[0]); o.lonSpan[1] = Math.max(o.lonSpan[1], ll[0]); } }
 	for (const f of t.water?.features ?? []) if (f.props.kind === "river") for (let i = 1; i < f.geom.coords.length; i += 2) { const ll = hpxTilePointLonLat(k, npix, f.geom.coords[i - 1], f.geom.coords[i], EXT); (o.rivLat ??= new Set()).add(ll[1] > 35.693 ? "main" : "canal"); }
+	for (const f of t.places?.features ?? []) if (f.props.name === "新宿区") o.en = (o.en ?? 0) + (f.props["name:en"] === "Shinjuku" ? 1 : 0);
 	o.bld += t.buildings?.features.length ?? 0; o.places += t.places?.features.length ?? 0; o.bnd += t.boundaries?.features.length ?? 0;
 	if (t.roads) ok(t.roads.features.every(f => f.props.kind === "highway"), `N${k}/${npix}：道は highway`);
 }
@@ -145,6 +159,7 @@ for (let k = 10; k <= 13; k++) {
 	ok(o && o.ends === o.roads, `N${k}：道は各タイルで 1 本につながる（部品 ${o?.ends}・地物 ${o?.roads}）`);
 	ok(o && Math.abs(o.lonSpan[0] - 139.7012) < 1e-5 && Math.abs(o.lonSpan[1] - 139.7188) < 1e-5, `N${k}：道の両端が元どおり（${o?.lonSpan.map(v => v.toFixed(5))}）`);
 	ok(o && o.places === 1, `N${k}：注記は 1 回だけ（縁取りの二重なし・${o?.places}）`);
+	ok(o && o.en === 1, `N${k}：注記に OSM の英語名が付く（--gsi-names・${o?.en}）`);
 }
 {
 	const riv = k => [...(byOrder[k].rivLat ?? [])].sort().join();
