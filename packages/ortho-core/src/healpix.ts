@@ -208,10 +208,38 @@ export function hpxWrap(order: number, face: number, ix: number, iy: number, out
 	return out;
 }
 const NB_DX = [-1, -1, 0, 1, 1, 1, 0, -1], NB_DY = [0, 1, 1, 1, 0, -1, -1, -1];
-/** 8 近傍の番号＝[南西, 西, 北西, 北, 北東, 東, 南東, 南]（healpy.get_all_neighbours(nest=True) と同じ順）。隣が無い向きは −1 */
+/** 8 近傍の番号＝[南西, 西, 北西, 北, 北東, 東, 南東, 南]（healpy.get_all_neighbours(nest=True) と同じ順）。隣が無い向きは −1。
+ *  order ≤ 14（面内の番号が 28 bit）は番号のビットのまま求める（2026-12-08・約 4 倍速）：面内の隣＝マスク付きの足し算（x+1＝((c|MY)+1)&MX）・
+ *  面の境＝折り返した値に x の反転（c^MX）・y の反転（c^MY）・x と y の入れ替え（偶数位と奇数位の交換）＝HEALPix の公式実装の invLSB／invMSB／swapLSBMSB と同じ演算。
+ *  変換が要るのは冠の中の境（N 面どうし・S 面どうし）だけ（NB_SWAP）。それより細かい段は座標へ展開して hpxWrap */
 export function hpxNeighbors(order: number, npix: number): number[] {
+	if (order <= 14) return neighborsBits(order, npix);
+	return hpxNeighborsWrap(order, npix);
+}
+/** 8 近傍の素朴な版（座標へ展開 → hpxWrap → 番号）＝ビット版の検定の基準・order > 14 の道 */
+export function hpxNeighborsWrap(order: number, npix: number): number[] {
 	const c = cellOf(order, npix), w: HpxCell = { face: 0, ix: 0, iy: 0 }, out: number[] = [];
 	for (let i = 0; i < 8; i++) out.push(hpxWrap(order, c.face, c.ix + NB_DX[i], c.iy + NB_DY[i], w) ? nestOf(order, w.face, w.ix, w.iy) : -1);
+	return out;
+}
+function neighborsBits(order: number, npix: number): number[] {
+	const bits = 2 * order, per = 2 ** bits, face = Math.floor(npix / per), m = (npix - face * per) | 0;
+	const mask = 2 ** bits - 1, MX = 0x55555555 & mask, MY = 0xaaaaaaaa & mask;
+	const x = m & MX, y = m & MY, xp = ((m | MY) + 1) & MX, xm = (x - 1) & MX, yp = ((m | MX) + 1) & MY, ym = (y - 1) & MY;
+	const ox = x === MX, ux = x === 0, oy = y === MY, uy = y === 0, out: number[] = [];
+	for (let i = 0; i < 8; i++) {
+		const dx = NB_DX[i], dy = NB_DY[i];
+		let c = (dx > 0 ? xp : dx < 0 ? xm : x) | (dy > 0 ? yp : dy < 0 ? ym : y);
+		const nb = 4 + (dx > 0 && ox ? 1 : dx < 0 && ux ? -1 : 0) + (dy > 0 && oy ? 3 : dy < 0 && uy ? -3 : 0);
+		if (nb === 4) { out.push(face * per + c); continue; }
+		const f = NB_FACE[nb][face];
+		if (f < 0) { out.push(-1); continue; }
+		const b = NB_SWAP[nb][face >> 2];
+		if (b & 1) c ^= MX;
+		if (b & 2) c ^= MY;
+		if (b & 4) c = ((c & MX) << 1) | ((c & MY) >>> 1);
+		out.push(f * per + c);
+	}
 	return out;
 }
 
