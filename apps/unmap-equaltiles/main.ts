@@ -192,6 +192,11 @@ if (card) {
 				} catch (err) { console.warn("[unmap-equaltiles] cell outline failed", err); }
 			});
 		};
+		// 画面から地名や建物を選ぶ（2026-12-08）＝押した所の文字の層（地名・駅・道の名前）と建物を札に（pick.ts）
+		void import("./pick.ts").then(({ mountPick }) => {
+			const ids = [...equalTilesStyle(NAMES).layers.filter(L => L.type === "symbol").map(L => L.id), "buildings"];
+			mountPick(map as never, map.mapEl as HTMLElement, ids, () => NAMES);
+		}).catch(e => console.warn("[unmap-equaltiles] pick failed", e));
 		// 地名の検索：端末に保存したセルの地名の索引だけを引く（回線なしで同じ答え）
 		const searchEl = document.getElementById("place-search");
 		if (searchEl) void import("./search.ts").then(async ({ loadPlaces, mountSearch }) => {

@@ -203,7 +203,7 @@ export interface StyleReturn {
 	/** addLayer の中身（dz を明示）。層＝addLayer の層か style.json の層（source に object も＝その id で source を足す） */
 	addLayerAt(layer: MLLayer | InlineSourceLayer, beforeId: string | null | undefined, dz: number): ReturnType<StyleApi["addLayer"]>;
 }
-export type QueryLive = LiveOf<never, "terrExag" | "MAP_GS" | "clipMain" | "demSpec" | "dpr" | "imageQuads" | "lastTileOrder" | "modelCtl" | "noTerr" | "style" | "symCtl" | "t3dCtl" | "vtdCtl" | "vtxCtl">;
+export type QueryLive = LiveOf<never, "terrExag" | "MAP_GS" | "clipMain" | "demSpec" | "dpr" | "imageQuads" | "lastTileOrder" | "modelCtl" | "noTerr" | "style" | "symCtl" | "t3dCtl" | "vtdCtl" | "vtxCtl" | "hpxQuery">;
 export type QueryDeps = Pick<GlobeScope, "BASE_SOURCE" | "D2R" | "EARTH_M" | "ELL_ON" | "IMAGE_KEY" | "PUBLIC_DZ" | "R2D" | "REGION_DTM" | "ac" | "baseSidNow" | "cam" | "canvas" | "clipAllCut"
 	| "clipCutXY" | "clipFor" | "drawLayerOf" | "evXY" | "gint" | "hiddenAll" | "inZoomML" | "input" | "isOv" | "mlIdOf" | "mlLayers" | "mlPasses" | "mlVisible" | "noMixedR01" | "overlayFeature"
 	| "patItems" | "requester" | "size" | "srcId" | "stripMl" | "unprojectXY" | "unprojectXYAsync" | "vtdDesc" | "vtdOrder" | "vtxGround" | "vtxStateOf">;

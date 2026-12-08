@@ -1469,6 +1469,7 @@ const TILE_MINZOOM: GlobeScope["TILE_MINZOOM"] = BASE_SOURCE.tileMinZoom ?? BASE
 //   基図の粗い下地（base）は塗りだけ残す（陸と海の色＝日本域の焼きに陸の多角形が無いため）。建物は main の枠の押し出しで立ち、注記は基図と同じ受け口（labels）へ。旗が無ければ何も変わらない
 //   opts.equalTiles（EQT・上で読む）＝同じ経路をアプリの申告で点ける。URL の旗より優先
 const HPX_ONLY = !!EQT || /[?&]hpxvt=only(?:&|$)/.test(location.search);
+let hpxQuery: GlobeLive["hpxQuery"] = null;   // EqualTiles への点の問い合わせ（map.queryRenderedFeatures・2026-12-08）
 let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN, hpxBldFade: number[] | null = null, hpxBldH = NaN, hpxReselect: (() => void) | null = null, hpxSelKey = "";   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
 const STARSKY_Z = 5;                       // 星空劇場（星・星座クリック・惑星）の圏＝renderer の worldFade(z<5) と同期
 // 静止時の詳細化＝主層の分割閾を下げる（既定560→この値）。近景ほど画面上のタイルが大きい＝真っ先に
@@ -4212,11 +4213,19 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 				},
 				onError: (e, t) => console.warn("[hpxvt] failed", t.order, t.npix, (e as Error)?.message ?? e),
 			});
+			// 画面から地名や建物を選ぶ（map.queryRenderedFeatures の点・2026-12-08）＝今描いているタイルを取り直して当てる（core healpix-query.ts）。建物は出している倍率の時だけ
+			const hpxBldLayer = HPX_ONLY ? ((hpxStyle as { schema?: { buildings?: { layer?: string } } }).schema?.buildings?.layer ?? "buildings") : null, hpxQCache = new Map();
+			hpxQuery = async (ll: LonLat, mPerPx: number, qo: { tolPx: number; layers: readonly string[] | null; filter: unknown }) => {
+				const { queryHpxTiles } = await import("@ortho-earth/core/healpix-query");
+				if (hpxQCache.size > 64) hpxQCache.clear();
+				return queryHpxTiles({ source: hpxSrc0, tiles: flow.stats().tiles, style: hpxStyle as never, zoom: cam.zoom, ll, mPerPx, tolPx: qo.tolPx, layers: qo.layers, filter: qo.filter, cache: hpxQCache, gs: MAP_GS,
+					buildings: hpxBldLayer && cam.zoom >= (EQT?.buildingsMinZoom ?? 14) ? { layer: hpxBldLayer, id: "buildings" } : null }) as never;
+			};
 			let t = 0, last = 0;
 			const run = () => { t = 0; last = performance.now(); flow.update(cam, size.w, size.h, { groundR: groundRNow() }); };
 			const onMove = () => { if (t) return; const wait = 150 - (performance.now() - last); wait <= 0 ? run() : (t = window.setTimeout(run, wait)); };
 			map.on("move", onMove); map.on("settle", onMove); run(); hpxReselect = onMove;
-			ownDestroy.push(() => { hpxReselect = null; clearTimeout(t); flow.destroy(); });
+			ownDestroy.push(() => { hpxReselect = null; hpxQuery = null; clearTimeout(t); flow.destroy(); });
 		}).catch(e => console.warn("[hpxvt] failed", (e as Error)?.message ?? e));
 	} else if (m) {
 		const at = /[?&]hpxat=(-?[\d.]+),(-?[\d.]+)/.exec(location.search), lon = at ? +at[1] : 139.767, lat = at ? +at[2] : 35.681;
@@ -4537,6 +4546,7 @@ const { extView, meshPickEnv, vtdQueryCache } = installQuery(map, {
 	get t3dCtl() { return t3dCtl; },
 	get vtdCtl() { return vtdCtl; },
 	get vtxCtl() { return vtxCtl; },
+	get hpxQuery() { return hpxQuery; },
 }, { BASE_SOURCE, D2R, EARTH_M, ELL_ON, IMAGE_KEY, PUBLIC_DZ, R2D, REGION_DTM, ac, baseSidNow, cam, canvas, clipAllCut, clipCutXY, clipFor, drawLayerOf, evXY, gint, hiddenAll, inZoomML, input, isOv, mlIdOf, mlLayers, mlPasses, mlVisible, noMixedR01, overlayFeature, patItems, requester, size, srcId, stripMl, unprojectXY, unprojectXYAsync, vtdDesc, vtdOrder, vtxGround, vtxStateOf });
 // 検査表示・ファイルの取り込み・編集・デモの gadget＝src/api/tools.ts（live＝createGlobe の変数を読み書きする口）
 const { rasterDropFile } = installTools(map, {
