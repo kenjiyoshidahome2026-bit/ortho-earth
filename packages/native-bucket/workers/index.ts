@@ -26,6 +26,20 @@ function getCorsHeaders(req: Request, env: Env) {
 //  ・Set-Cookie は捨てる＝上流（/proxy の転送先）の Cookie を api オリジンに付けさせない
 const DATA_HEADERS = { "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'" };
 const DROP_HEADERS = ["set-cookie", "set-cookie2"];
+// EqualTiles のタイルの入口（2026-12-09）＝tiles.equaltiles.org/<束>/… を R2 の GIS/hpx/<束>/… へ読み替える。読むだけ（GET）。
+//  ・見せるのは GIS/hpx/ の下だけ。bucket() は道の最後の "/bucket/" から後ろを鍵に読む＝道に "/bucket/" が入ると GIS/hpx/ の外へ出られるので断る
+//  ・中身・Range・エッジへの載せ方は /bucket と同じ（bucket() をそのまま呼ぶ）＝api.ortho-earth.com/bucket/GIS/hpx/… と同じ物が返る
+export const TILES_HOSTS = ["tiles.equaltiles.org"], TILES_PREFIX = "GIS/hpx";
+/** タイルの入口への要求 → /bucket への要求（入口でなければ null・断る時は Response） */
+export function tilesRequest(req: Request): Request | Response | null {
+	const u = new URL(req.url);
+	if (!TILES_HOSTS.includes(u.hostname)) return null;
+	if (req.method !== "GET") return new Response("Method Not Allowed", { status: 405, headers: { "Allow": "GET, OPTIONS" } });
+	if (u.pathname === "/") return Response.redirect("https://equaltiles.org/", 302);
+	if (u.pathname.toLowerCase().includes("/bucket/")) return new Response("Not Found", { status: 404 });
+	u.pathname = `/bucket/${TILES_PREFIX}${u.pathname}`;
+	return new Request(u.href, { headers: req.headers });
+}
 export default {
 	async fetch(req: Request, env: Env, ctx: ExecutionContext) {
 		const corsHeaders = getCorsHeaders(req, env);
@@ -33,6 +47,9 @@ export default {
 		try {
 			const { pathname } = new URL(req.url);
 			let res: Response;
+			const tiles = tilesRequest(req);
+			if (tiles instanceof Response) return tiles;
+			if (tiles) res = await bucket(tiles, env.MY_BUCKET, ctx, env); else
 			if (pathname.startsWith('/bucket')) res = await bucket(req, env.MY_BUCKET, ctx, env); else
 			if (pathname.startsWith('/proxy')) res = await proxy(req, env); else
 			if (pathname.startsWith('/tellus')) res = await tellus(req, env); else
