@@ -17,21 +17,33 @@
 #   JOBS=8 … で働き手の数（2 本並べて回す時に分ける）
 set -u
 cd "$(dirname "$0")/../../.."
-W=bake-out/osm/world; O=bake-out/hpx/world; LAND=bake-out/osm/land/land-polygons-split-4326/land_polygons.shp
+W=bake-out/osm/world; O=bake-out/hpx/world; LAND=${HPX_LAND:-bake-out/osm/land/land-polygons-split-4326/land_polygons.shp}
 FACES=faces; EXPORT=export.json; GEOM=linestring,polygon; EXTRA=(); NAME="EqualTiles OSM face"
 if [ "${PLUS:-0}" = 1 ]; then O=bake-out/hpx/world-plus; FACES=faces-plus; EXPORT=export-plus.json; GEOM=point,polygon; EXTRA=(--only=landuse,places); NAME="EqualTiles OSM plus (landuse, places) face"; fi
+# 置き場を環境変数で替える（2026-12-08・等積緯度の版を別の置き場へ焼く＝今の束に触らない）。絶対パスでも repo の根からの相対でもよい：
+#   HPX_FACES_DIR＝面ごとの PBF（face{f}.osm.pbf）の置き場（既定 $W/faces か $W/faces-plus）
+#   HPX_OUT＝ログ・タイルの山・束（pm/）の置き場（既定 bake-out/hpx/world か world-plus）
+#   HPX_EXPORT＝osmium export の設定（既定 $W/export.json か export-plus.json）・HPX_LAND＝陸の多角形の .shp・HPX_NAME＝束の名前の頭
+#   HPX_EXTRA＝焼き手へ足す引数（空白区切り・例 "--whole=buildings"）
+#   別の worktree から回す時は、元データ（HPX_LAND など）を絶対パスで渡す（既定は repo の根からの相対＝その worktree の中を探す）
+# HPX_AUTHALIC=1（等積緯度）の時は HPX_FACES_DIR と HPX_OUT が要る＝geodetic の面の窓・geodetic の置き場と混ぜない
+FD=${HPX_FACES_DIR:-$W/$FACES}; EX=${HPX_EXPORT:-$W/$EXPORT}; NAME=${HPX_NAME:-$NAME}; EXTRA+=(${=HPX_EXTRA:-})
+if [ "${HPX_AUTHALIC:-0}" = 1 ] && { [ -z "${HPX_FACES_DIR:-}" ] || [ -z "${HPX_OUT:-}" ]; }; then echo "HPX_AUTHALIC=1 には HPX_FACES_DIR と HPX_OUT が要る（今の置き場に書かない）"; exit 1; fi
+O=${HPX_OUT:-$O}
 mkdir -p $O/pm
 for f in "$@"; do
 	L=$O/face$f.log
 	if [ -f $O/pm/face$f.pmtiles ]; then echo "面 $f：済み"; continue; fi
 	date "+%F %T 面 $f 始め" > $L
-	rm -rf $O/tiles-f$f $O/tiles-f$f-tmp $O/pm-f$f $W/face$f.fifo; mkfifo $W/face$f.fifo
-	(osmium export $W/$FACES/face$f.osm.pbf -c $W/$EXPORT -f geojsonseq --geometry-types=$GEOM -o - --no-progress > $W/face$f.fifo 2>> $L; echo "osmium exit $?" >> $L) &
-	node packages/ortho-core/scripts/bake-healpix-osm.mjs --mixed=$W/face$f.fifo --face=$f --land=$LAND --out=$O/tiles-f$f --jobs=${JOBS:-12} "${EXTRA[@]}" >> $L 2>&1; rc=$?
-	wait; rm -f $W/face$f.fifo
+	if [ ! -f $FD/face$f.osm.pbf ]; then echo "面 $f：PBF が無い（$FD/face$f.osm.pbf）"; continue; fi
+	FIFO=$O/face$f.fifo   # 管は出力の置き場に作る（面の PBF の置き場を汚さない・PLUS と主を並べても名前がぶつからない）
+	rm -rf $O/tiles-f$f $O/tiles-f$f-tmp $O/pm-f$f $FIFO; mkfifo $FIFO
+	(osmium export $FD/face$f.osm.pbf -c $EX -f geojsonseq --geometry-types=$GEOM -o - --no-progress > $FIFO 2>> $L; echo "osmium exit $?" >> $L) &
+	node packages/ortho-core/scripts/bake-healpix-osm.mjs --mixed=$FIFO --face=$f --land=$LAND --out=$O/tiles-f$f --jobs=${JOBS:-12} "${EXTRA[@]}" >> $L 2>&1; rc=$?
+	wait; rm -f $FIFO
 	echo "bake exit $rc" >> $L
 	if [ $rc -ne 0 ] || ! grep -q "osmium exit 0" $L; then echo "面 $f：焼きが止まった（$L）"; continue; fi
-	UV_THREADPOOL_SIZE=12 node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=$O/tiles-f$f --out=$O/pm-f$f --name="$NAME $f" --verify=2000 >> $L 2>&1; rc=$?
+	UV_THREADPOOL_SIZE=${PACK_THREADS:-12} node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=$O/tiles-f$f --out=$O/pm-f$f --name="$NAME $f" --verify=2000 >> $L 2>&1; rc=$?
 	echo "pack exit $rc" >> $L
 	if [ $rc -ne 0 ]; then echo "面 $f：束ねが止まった（$L）"; continue; fi
 	mv $O/pm-f$f/index.json $O/pm/index-face$f.json && mv $O/pm-f$f/face$f.pmtiles $O/pm/face$f.pmtiles && rm -rf $O/tiles-f$f $O/pm-f$f
