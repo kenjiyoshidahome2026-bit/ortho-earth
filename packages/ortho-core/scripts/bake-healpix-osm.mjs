@@ -43,6 +43,7 @@ import { openPMTiles } from "./lib/pm-read.mjs";
 import { readChunks, linesSync, stallWatch } from "./lib/read-chunks.mjs";
 import { writeTileList } from "./lib/tile-list.mjs";
 import { prepareOsmHeights, osmHeightDir, plateauDir, gsiBuildingHeight } from "./lib/gsi-height.mjs";
+import { prepareOsmNames, osmNameFile } from "./lib/gsi-names.mjs";
 import { classifyGsi, gsiGeomToLonLat, gsiBuildingPart, gsiStitch, gsiFlagOk, gsiZoomFor, gsiTileRange, GSI_DEFAULT_URL, JAPAN_BOX, RIVER_COARSE_ORDER, RIVER_FINE_ORDER } from "./lib/gsi-vt.mjs";
 
 const SELF = fileURLToPath(import.meta.url), ROOT = path.join(path.dirname(SELF), "../../..");
@@ -61,6 +62,10 @@ const GSI = process.argv.some(a => a === "--gsi" || a.startsWith("--gsi=")) ? (o
 const GSI_REPLACES = ["roads", "water", "places", "boundaries"];
 // --gsi-heights=<OSM の建物の GeoJSONSeq（osmium export・属性＝タグ）>：地理院の建物に重なる OSM の建物の高さを付ける。無い建物は種別の仮の高さ（lib/gsi-height.mjs）
 const GSI_HEIGHTS = opt("gsi-heights");
+// --gsi-names=<OSM の点の GeoJSONSeq（osmium export・属性＝タグ）>：地理院の注記（places）に、同じ名前で一番近い OSM の地名・駅の name:en を付ける（lib/gsi-names.mjs）。
+//   地理院の注記は日本語だけ＝付けないと ?names=en が日本の中で効かない（Kenji 2026-12-08「次の焼き直しで英語名を付ける」）
+//   作り方：osmium tags-filter japan-latest.osm.pbf n/place n/railway=station -o names.osm.pbf && osmium export names.osm.pbf -f geojsonseq -o names.geojsonseq
+const GSI_NAMES = opt("gsi-names");
 // --gsi-plateau=<置き場>：PLATEAU の屋根の点（apps/japan-map/scripts/plateau-heights.mjs の出力）。あれば OSM より先に使う
 const GSI_PLATEAU = opt("gsi-plateau") ? path.resolve(opt("gsi-plateau")) : null;
 const ONLY = opt("only") ? new Set(opt("only").split(",")) : process.argv.some(a => a === "--gsi" || a.startsWith("--gsi=")) ? new Set(["water", "roads", "places", "boundaries"]) : null;   // 地理院：既定は建物を抜いた基図（建物は --only=buildings で別の束・関東の試し焼きで基図の N13 の 9 割が建物だった・2026-12-05）
@@ -190,7 +195,7 @@ function worker() {
 		return used;
 	}
 	// 地理院の 1 タイル（メルカトル z/x/y）→ Norder k の切れ。タイルの枠で切る＝隣のタイルの縁取り分と二重にならない。建物は切らずに代表点のタイルだけで採る
-	let hix, pix;   // OSM の高さの引き・PLATEAU の屋根の点の引き。OSM の高さの引き（仮の束の osm-heights/＝z12 の升ごと・要る升だけ読む）
+	let hix, pix, nix;   // OSM の高さの引き・PLATEAU の屋根の点の引き。OSM の高さの引き（仮の束の osm-heights/＝z12 の升ごと・要る升だけ読む）
 	const withHeight = (props, rings) => { if (hix === undefined) { const d = path.join(TMP, "osm-heights"); hix = GSI_HEIGHTS && fs.existsSync(d) ? osmHeightDir(d) : null; } if (pix === undefined) pix = GSI_PLATEAU ? plateauDir(GSI_PLATEAU) : null; const h = gsiBuildingHeight(hix, rings, props.kind_detail, pix); return h ? { ...props, ...h } : props; };
 	function cutGsi({ k, z, x, y, view, data }) {
 		let seen = 0, used = 0; const bpieces = [];
@@ -210,7 +215,12 @@ function worker() {
 			// 川の線：細かい段（RIVER_COARSE_ORDER より細かく RIVER_FINE_ORDER より粗い）は地理院の細かい川の線を使わず、RIVER_COARSE_ORDER の線をそこまで使い回す（用水路は RIVER_FINE_ORDER から）
 			const river = L === "RvrCL"; if (river && k > RIVER_COARSE_ORDER && k < RIVER_FINE_ORDER) continue;
 			const g = gsiGeomToLonLat(f, z, x, y, lay.extent); if (!g) continue;
-			used++; emit(g, { layer: c.layer, min: k, max: river && k === RIVER_COARSE_ORDER ? RIVER_FINE_ORDER - 1 : k, props: c.props, nameFrom: 0 });
+			let props = c.props;
+			if (c.layer === "places" && GSI_NAMES) {   // 英語名＝同じ名前で一番近い OSM の地名・駅から
+				if (nix === undefined) nix = osmNameFile(path.join(TMP, "osm-names.json"));
+				const q = g.coords[0][0], en = nix ? nix(props.name, props.kind, q[0], q[1]) : null; if (en) props = { ...props, "name:en": en };
+			}
+			used++; emit(g, { layer: c.layer, min: k, max: river && k === RIVER_COARSE_ORDER ? RIVER_FINE_ORDER - 1 : k, props, nameFrom: 0 });
 		}
 		return { seen, used, bpieces };
 	}
@@ -266,6 +276,7 @@ async function main() {
 	if (GSI) source = `国土地理院最適化ベクトルタイル（${new Date().toISOString().slice(0, 10)} 取得）を加工して作成`;
 	if (GSI && GSI_PLATEAU && (!ONLY || ONLY.has("buildings"))) source += "・建物の高さの一部は 3D都市モデル（Project PLATEAU）国土交通省（CC BY 4.0）を加工して作成";
 	if (GSI && GSI_HEIGHTS && (!ONLY || ONLY.has("buildings"))) source += "・建物の高さの一部は © OpenStreetMap contributors（ODbL）";
+	if (GSI && GSI_NAMES && (!ONLY || ONLY.has("places"))) source += "・地名の英語名は © OpenStreetMap contributors（ODbL）";
 	if (!LINES && !POLYS && !MIXED && !PACK_ONLY && !GSI) {
 		if (!pbf) {
 			pbf = path.join(OSM, "japan-latest.osm.pbf");
@@ -278,6 +289,11 @@ async function main() {
 	if (!PACK_ONLY) { fs.rmSync(TMP, { recursive: true, force: true }); fs.mkdirSync(TMP, { recursive: true }); }
 	console.log(`[hpx-osm] Norder ${MIN}..${MAX}・刻み ${EXT}${BOX ? `・範囲 ${BOX.join(",")}` : ""}・働き手 ${JOBS} → ${path.relative(ROOT, OUT)}`);
 
+	if (GSI && GSI_NAMES && !PACK_ONLY && (!ONLY || ONLY.has("places"))) {   // 働き手より先に、英語名を持つ OSM の地名・駅だけを小さくしておく
+		fs.mkdirSync(TMP, { recursive: true });
+		const n = await prepareOsmNames(path.resolve(GSI_NAMES), path.join(TMP, "osm-names.json"), BOX ?? JAPAN_BOX);
+		console.log(`  OSM の英語名：${n} 点（${path.basename(GSI_NAMES)}）`);
+	}
 	if (GSI && GSI_HEIGHTS && !PACK_ONLY && (!ONLY || ONLY.has("buildings"))) {   // 働き手より先に、高さの分かる OSM の建物だけを小さくしておく
 		const n = await prepareOsmHeights(path.resolve(GSI_HEIGHTS), path.join(TMP, "osm-heights"), BOX ?? JAPAN_BOX, osmBuildingHeight);
 		console.log(`  OSM の高さ：${n} 棟（${path.basename(GSI_HEIGHTS)}）`);
