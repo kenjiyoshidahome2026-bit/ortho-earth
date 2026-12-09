@@ -39,7 +39,7 @@ self.onmessage = async (e: MessageEvent<TileRequest>) => {
 			const hasB = !!p.buildings, buildings = m.buildings && m.kind !== "u" ? p.buildings : null;
 			if (geomPort) {
 				geomPort.postMessage({ type: "geom", id: m.id, ops: p.dl.ops, buildings } satisfies TileGeomMessage, opBuffers(p.dl.ops, buildings) as ArrayBuffer[]);
-				self.postMessage({ id: m.id, ok: true, origin: p.origin, labels: noLabels ? [] : p.labels, z: p.z, bytes: p.bytes, hasB, direct: true, ...(p.partial ? { partial: true } : {}) } satisfies TileResponse);
+				self.postMessage({ id: m.id, ok: true, origin: p.origin, labels: noLabels ? [] : p.labels, z: p.z, bytes: p.bytes, hasB, direct: true, ...(p.t ? { t: p.t } : {}), ...(p.partial ? { partial: true } : {}) } satisfies TileResponse);
 			} else self.postMessage({ id: m.id, ok: true, origin: p.origin, dl: p.dl, labels: noLabels ? [] : p.labels, buildings, z: p.z, bytes: p.bytes, hasB, ...(p.partial ? { partial: true } : {}) } satisfies TileResponse, opBuffers(p.dl.ops, buildings) as ArrayBuffer[]);
 		} catch (err) {
 			self.postMessage({ id: m.id, ok: false, error: String(err && (err as Error).message || err) } satisfies TileResponse);

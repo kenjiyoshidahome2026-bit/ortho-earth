@@ -54,7 +54,7 @@ export interface Pipeline {
 	setDrape: () => void;
 	destroy: () => void;
 }
-interface Pending { resolve: (r: TileResult) => void; reject: (e: Error) => void; key: string; w: Worker; slot: number; noUrl: boolean; /** EqualTiles の 1 枚（hpxBuild）＝キューの枠を使っていない */ hpx?: boolean }
+interface Pending { t0?: number; resolve: (r: TileResult) => void; reject: (e: Error) => void; key: string; w: Worker; slot: number; noUrl: boolean; /** EqualTiles の 1 枚（hpxBuild）＝キューの枠を使っていない */ hpx?: boolean }
 /** キューで待つ 1 件（まだ worker に post していない）＝発送時に id を振って pending へ */
 interface Queued { t: TileXYZ; key: string; resolve: (r: TileResult) => void; reject: (e: Error) => void }
 export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerged, onTile, lodFloor, memBudgetMB, coverage, ell, minZ, workerFactory, request = null, encoding = "mvt", tileQueue = true, perSlot = 3, drape = true, bldMinZ = 14, lineSub = 0, lineSimp = 0, lineSimpMaxZ = 99 }: PipelineOptions): Pipeline {
@@ -101,6 +101,8 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 				if (e.data.empty) { (p.resolve as (r: unknown) => void)(null); return; }
 				if (!e.data.dl) sceneWorker.postMessage({ type: "commit", id: e.data.id, key: p.key } satisfies SceneRequest);
 				else sceneWorker.postMessage({ type: "tile", key: p.key, ops: e.data.dl.ops, buildings: e.data.buildings ?? null } satisfies SceneRequest, opBuffers(e.data.dl.ops, e.data.buildings ?? null) as ArrayBuffer[]);
+				// 計器（?stoplog・2026-12-09）：1 枚ごとに、頼んでから届くまで（worker の順番待ち込み）と worker の中の取る・組む・焼くを録る
+				const ring = (globalThis as { __hpxT?: unknown[] }).__hpxT; if (ring) { ring.push({ at: performance.now(), total: performance.now() - (p.t0 ?? 0), order: e.data.z, ...e.data.t }); if (ring.length > 2000) ring.splice(0, 1000); }
 				(p.resolve as (r: unknown) => void)({ origin: e.data.origin, labels: e.data.labels, bytes: e.data.bytes, hasB: !!e.data.hasB, partial: !!e.data.partial });
 				return;
 			}
@@ -199,7 +201,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	const hpxBuild = (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string; buildings: boolean }, signal: AbortSignal): Promise<HpxBuilt | null> => new Promise<HpxBuilt | null>((resolve, reject) => {
 		if (signal.aborted) { reject(new Error("aborted")); return; }
 		const id = ++reqId, w = tileWorkers[hpxIdx = (hpxIdx + 1) % NW];
-		pending.set(id, { resolve: resolve as never, reject, key: job.key, w, slot: -1, noUrl: true, hpx: true });
+		pending.set(id, { resolve: resolve as never, reject, key: job.key, w, slot: -1, noUrl: true, hpx: true, t0: performance.now() });
 		w.postMessage({ type: "hpx", id, order: job.order, npix: job.npix, kind: job.kind, s: job.s, buildings: job.buildings } satisfies TileRequest);
 		signal.addEventListener("abort", () => { if (!pending.delete(id)) return; w.postMessage({ type: "abort", id } satisfies TileRequest); reject(new Error("aborted")); }, { once: true });   // 答えが後から着いたら上の「中断済み」が幾何を捨てさせる
 	});

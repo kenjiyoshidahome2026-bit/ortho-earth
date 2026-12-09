@@ -28,7 +28,7 @@ export interface TileHpxIndexRequest { type: "hpxIndex"; index: import("./healpi
 export interface TileHpxRequest { type: "hpx"; id: number; order: number; npix: number; kind: HpxBuildKind; s: number; buildings: boolean }
 export type TileRequest = TileInitRequest | TileSetStyleRequest | TileAbortRequest | TileBuildRequest | TileHpxInitRequest | TileHpxIndexRequest | TileHpxRequest;
 /** タイル 1 枚の worker 内の時間（ms・計器 e＝`docs/notes/vt-perf-plan.md` §2）：fetch＝取得＋復号（fetchMVT）・build＝組み立て（buildTilePayload）。main が要求→応答の往復から待ち時間を引き算する */
-export interface TileTimings { fetch: number; build: number; /** fetch のうち解読の分（ms） */ decode?: number; /** 解読器に渡した大きさ（kB・PMTiles は展開後） */ kb?: number }
+export interface TileTimings { fetch: number; build: number; /** EqualTiles：線・建物へ地面の高さを焼いた分（ms・標高の取り寄せ込み） */ bake?: number; /** fetch のうち解読の分（ms） */ decode?: number; /** 解読器に渡した大きさ（kB・PMTiles は展開後） */ kb?: number }
 /** tile worker → main：成功＝描画の荷（op 列・建物の typed array は transfer）。t＝worker 内の時間（計器 e） */
 /** dl・buildings＝scenePort の無い旧経路だけ main に来る。direct＝geometry は scenePort で scene worker へ直送済み（main は commit を送るだけ・2026-11-04） */
 export interface TileOkResponse extends Omit<TilePayload, "dl" | "buildings"> { id: number; ok: true; error?: undefined; t?: TileTimings; dl?: TilePayload["dl"]; buildings?: BuildingsGeom | null; direct?: boolean; /** "hpx" の答え：空のタイル（幾何は送っていない）・建物を持つ */ empty?: boolean; hasB?: boolean }
