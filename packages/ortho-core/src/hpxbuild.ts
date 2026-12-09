@@ -57,7 +57,9 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 	const bs = style.schema?.buildings as BuildingsSchema | undefined, bl = bs?.layer, bneed = bl ? new Set([bl, ...buildingsMeshLayers(bs!)]) : undefined;   // 足形の層とメッシュの層（PLATEAU・2026-12-06）
 	let top: Promise<number> | null = null;
 	const build: HpxTileBuilder = async (order, npix, kind, s, signal) => {
+		const t0 = performance.now();
 		const data = await source.tile(order, npix, signal, kind === "u" ? uneeds[s] : kind === "b" ? bneed : undefined);
+		const t1 = performance.now();
 		if ((data as { __empty?: true }).__empty) return null;
 		const t = { order, npix }, partial = !!(data as Record<string, unknown>)[HPX_PARTIAL];
 		if (kind === "u") {
@@ -67,13 +69,16 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 			p.labels = []; p.buildings = null;
 			if (li0) for (const op of p.dl.ops) op.li += li0;
 			if (partial) p.partial = true;
+			p.t = { fetch: t1 - t0, build: performance.now() - t1 };
 			return p;
 		}
 		const p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, kind === "b" ? bstyle : style);
 		if (li0) { for (const op of p.dl.ops) op.li += li0; for (const L of p.labels) L.li += li0; }   // 注記の li も同じ帯へ（層の位置に描く字の判定が塗り・線の li と比べる）
 		if (partial) p.partial = true;
+		const t2 = performance.now();
 		if (ground && kind === "e") await bakeLineHeights(p, order, npix, ground).catch(e => console.warn("[equalTiles] line height bake failed", (e as Error)?.message ?? e));   // 焼けなくても線は出す
 		if (ground && p.buildings) await bakeBuildingHeights(p, order, npix, ground).catch(e => console.warn("[equalTiles] building height bake failed", (e as Error)?.message ?? e));   // 建物だけの子（b）も
+		p.t = { fetch: t1 - t0, build: t2 - t1, bake: performance.now() - t2 };
 		return p;
 	};
 	return build;

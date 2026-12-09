@@ -2,10 +2,17 @@
 //   細かい段＝基図の流れ（EqualTiles）が今の視点で欲しいタイルが全部届いた時（粗い段が仮に覆っている所は「まだ」と数える）。落ち着く＝地図の idle
 //   起点＝最後に動いた時刻（settle は止まってから 150 ms 後に来る＝その分を戻す）。「コピー」で全部の記録を JSON で写す
 type StopMap = { on(ev: "settle", cb: () => void): unknown; once(ev: "idle", cb: () => void): unknown; getCenter(): { lng: number; lat: number }; getZoom(): number; getPitch(): number };
-type Row = { at: string; fine: number | null; settle: number | null };
+type Tm = { at: number; total: number; fetch?: number; build?: number; bake?: number };
+type Row = { at: string; fine: number | null; settle: number | null; /** 止まってから細かい段が揃うまでに届いた基図の枚数と、1 枚あたりの中央値（ms）：頼んでから届くまで（順番待ち込み）・取る（通信と解読）・組む・高さを焼く（標高） */ n?: number; wait?: number; fetch?: number; build?: number; bake?: number };
 export function setupStopLog(map: StopMap): void {
 	const rows: Row[] = [];
 	(window as unknown as { __stopLog: Row[] }).__stopLog = rows;
+	const tm: Tm[] = (globalThis as unknown as { __hpxT: Tm[] }).__hpxT = [];
+	const med = (a: number[]): number | undefined => { if (!a.length) return undefined; const b = [...a].sort((x, y) => x - y); return Math.round(b[b.length >> 1]); };
+	const sum = (r: Row, t0: number, t1: number): void => {
+		const xs = tm.filter(x => x.at >= t0 && x.at <= t1);
+		r.n = xs.length; r.wait = med(xs.map(x => x.total)); r.fetch = med(xs.flatMap(x => x.fetch != null ? [x.fetch] : [])); r.build = med(xs.flatMap(x => x.build != null ? [x.build] : [])); r.bake = med(xs.flatMap(x => x.bake != null ? [x.bake] : []));
+	};
 	const box = document.createElement("div");
 	box.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:99999;background:rgba(0,0,0,.72);color:#fff;font:12px/1.45 ui-monospace,Menlo,monospace;padding:6px 8px;border-radius:6px;pointer-events:auto;white-space:pre;max-width:96vw;overflow:hidden";
 	const list = document.createElement("div"), btn = document.createElement("button");
@@ -13,7 +20,8 @@ export function setupStopLog(map: StopMap): void {
 	btn.onclick = () => { void navigator.clipboard.writeText(JSON.stringify(rows)).then(() => { btn.textContent = "コピーしました"; setTimeout(() => { btn.textContent = "コピー"; }, 1500); }); };
 	box.append(list, btn); document.body.append(box);
 	const f = (v: number | null): string => v == null ? "  …  " : v.toFixed(2).padStart(5);
-	const paint = (): void => { list.textContent = "場所                      細かい段  落ち着く（秒）\n" + rows.slice(-8).map(r => `${r.at.padEnd(26)}${f(r.fine)}    ${f(r.settle)}`).join("\n"); };
+	const ms = (v: number | undefined): string => (v == null ? "-" : String(v)).padStart(6);
+	const paint = (): void => { list.textContent = "場所                      細かい段 落ち着く(秒) 枚数  待ち込  取る  組む  焼く(ms・1枚の中央値)\n" + rows.slice(-8).map(r => `${r.at.padEnd(26)}${f(r.fine)}  ${f(r.settle)}  ${String(r.n ?? "-").padStart(4)}${ms(r.wait)}${ms(r.fetch)}${ms(r.build)}${ms(r.bake)}`).join("\n"); };
 	const pending = (): number => { try { return (window as unknown as { __hpxvt: { stats(): { pending: number } } }).__hpxvt.stats().pending; } catch { return -1; } };
 	let id = 0;
 	paint();
@@ -21,7 +29,7 @@ export function setupStopLog(map: StopMap): void {
 		const my = ++id, t0 = performance.now() - 150, c = map.getCenter();
 		const r: Row = { at: `${c.lng.toFixed(2)},${c.lat.toFixed(2)} z${map.getZoom().toFixed(1)} ${Math.round(map.getPitch())}°`, fine: null, settle: null };
 		rows.push(r); paint();
-		const tick = (): void => { if (my !== id) return; if (pending() === 0) { r.fine = +((performance.now() - t0) / 1000).toFixed(2); paint(); } else setTimeout(tick, 100); };
+		const tick = (): void => { if (my !== id) return; const now = performance.now(); sum(r, t0, now); if (pending() === 0) { r.fine = +((now - t0) / 1000).toFixed(2); paint(); } else { paint(); setTimeout(tick, 250); } };
 		tick();
 		map.once("idle", () => { if (my === id) { r.settle = +((performance.now() - t0) / 1000).toFixed(2); paint(); } });
 	});
