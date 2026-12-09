@@ -14,7 +14,7 @@ import { hpxGroundError, type HpxDem, type HpxGroundPatch } from "./elevation/hp
 export interface HpxGroundOptions {
 	/** 標高の読み手（index と patch だけ使う）。別の worker で作る窓口（hpxground-remote.ts の remoteHpxGroundDem）でもよい */
 	dem: Pick<HpxDem, "index" | "patch">;
-	/** 描き手（gpu/renderer.ts の set）。groundTile＝{ key, patch | null }・groundShow＝{ keys, under } | null */
+	/** 描き手（gpu/renderer.ts の set）。groundTile＝{ key, patch | null }・groundShow＝{ keys, under, full } | null（full＝欲しいタイルを穴なく覆っている） */
 	renderer: { set(cmd: string, data?: unknown): void };
 	/** 出す集合が変わった＝描き直しを頼む */
 	requestDraw?: () => void;
@@ -92,11 +92,21 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 			for (let d = 1; d <= w.order; d++) { const it = ready.get(`${w.order - d}/${Math.floor(w.npix / 4 ** d)}`); if (it) { for (let i = next.length - 1; i >= 0; i--) if (overlaps(next[i], it)) next.splice(i, 1); next.push(it); fill.add(it); break; } }
 		}
 		for (const it of next) it.used = ++tick;
-		const key = next.map(i => i.key).join(",");
+		// 欲しいタイルを全部、穴なく覆っているか（自分か祖先が出ている・または 4 つの子がそれぞれ覆われている）＝描き手は標高アトラスの地形を描かずに済む
+		const nk = new Set(next.map(i => i.key));
+		let deepest = 0; for (const it of next) deepest = Math.max(deepest, it.order);
+		const covered = (order: number, npix: number): boolean => {
+			for (let d = 0; d <= order; d++) if (nk.has(`${order - d}/${Math.floor(npix / 4 ** d)}`)) return true;
+			if (order >= deepest) return false;
+			for (let k = 0; k < 4; k++) if (!covered(order + 1, npix * 4 + k)) return false;
+			return true;
+		};
+		const full = want.length > 0 && want.every(w => covered(w.order, w.npix));
+		const key = next.map(i => i.key).join(",") + (full ? "|full" : "");
 		shown = next;
 		// 下げたアトラスの地形は、出しているタイルの許す誤差より深く下げる：地面の三角形は許す誤差（Norder 6 で約 330 m）まで実際の地面より沈みうる＝
 		// 30 m しか下げないと、平らで粗い板（極の氷）の沈んだ所からアトラスの地形が顔を出し、傾けた南極の手前や地平線に楔が出た（2026-12-04 実機）
-		if (key !== shownKey) { shownKey = key; renderer.set("groundShow", next.length ? { keys: next.map(i => i.key), under: Math.min(underMax, Math.max(under, ...next.filter(i => !fill.has(i)).map(i => errorOf(i.order) + under))) } : null); requestDraw(); }
+		if (key !== shownKey) { shownKey = key; renderer.set("groundShow", next.length ? { keys: next.map(i => i.key), full, under: Math.min(underMax, Math.max(under, ...next.filter(i => !fill.has(i)).map(i => errorOf(i.order) + under))) } : null); requestDraw(); }
 		// ただし下げる量は underMax（既定 400 m）まで：引いた視点の地平線の粗い段（Norder 3〜4 で 1.2〜2.4 km）や埋めた祖先に合わせると、
 		// 低地のアトラスが海面より下に沈み、作り待ちの所が海の青になった（アルプス・2026-12-04 実機）
 		// 捨てる：出していない物を古い順に（枚数・バイト）。欲しい物と先に作った物は捨てない＝祖先で埋めて隠した欲しい物を捨てて作り直す繰り返しになった（built が 1 万まで増えた）

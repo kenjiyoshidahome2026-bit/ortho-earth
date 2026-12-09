@@ -1,6 +1,6 @@
 // t-hpx-ground: タイル単位の地面の出し入れ（src/hpxground.ts）。偽の読み手と偽の描き手で、出す集合の決まりを縛る。
 // 守るもの＝①1 枚も出来ていない間は何も出さない ②出来た物から出す・重なりを作らない ③視点を寄せた時、子が出来るまで親を出し続ける（穴を作らない）
-// ④要らなくなった物は上限を越えたら捨てる（描き手にも伝える）⑤引いた視点では出さない ⑥標高の無い番地は頼み直さない
+// ④要らなくなった物は上限を越えたら捨てる（描き手にも伝える）⑤引いた視点では出さない ⑥標高の無い番地は頼み直さない ⑦穴なく覆っているか（full）
 // node tests/hpx-ground.mjs
 const { createHpxGround } = await import("../src/hpxground.ts");
 let fails = 0; const ok = (c, m) => { if (!c) { console.error("✗", m); fails++; } else console.log("✓", m); };
@@ -69,5 +69,16 @@ const overlap = keys => { const ts = keys.map(k => k.split("/").map(Number)); fo
 	ok(m.show && m.show.under <= 400 && m.show.keys.some(k => +k.split("/")[0] <= 4), `引いて地平線に粗い段（Norder ≤4）が在っても、下げる量は 400 m まで（${m.show?.under.toFixed(0)} m）＝低地が海の下に沈まない`);
 	const b = m.g.stats().built; await settle(m, cam(6.5, 10, 46, 1.2), 40);
 	ok(m.g.stats().built === b, `落ち着いたら作り直さない（built ${b} のまま）`);
+}
+{
+	// 穴なく覆っているか（full）＝描き手が標高アトラスの地形を描かなくてよいか（2026-12-09）
+	const m = mk(); await settle(m, cam(11));
+	ok(m.show?.full === true, "全部出来たら full");
+	m.gate.open = false; m.g.update(cam(12.5), 1280, 800); await tick();
+	ok(m.show?.full === true && m.g.stats().missing > 0, `寄せた直後（子が作り待ち・親が覆う）も full（待ち ${m.g.stats().missing} 枚）`);
+	m.g.update(cam(12.5, 100, 0), 1280, 800); await tick();
+	ok(!m.show || m.show.full !== true, "出来ていない所へ飛んだ（何も覆っていない）＝full でない");
+	const m2 = mk({ none: (o, n) => n % 3 === 0 }); await settle(m2, cam(11));
+	ok(m2.show && m2.show.full !== true, "標高の無い番地が混ざる＝full でない（そこはアトラスが要る）");
 }
 process.exit(fails ? 1 : 0);
