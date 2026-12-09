@@ -59,7 +59,7 @@ async function packApp(man: Manifest, onProgress: (done: number, total: number) 
 // ── 標準の地球（低倍率）のデータ ──
 // エンジンの標準の地球が取りに行く物のうち、エンジン自身が IDB に置かない物（星空＝HTTP キャッシュ任せ）と、念のため段彩の標高・国境（IDB にも置く）を束に詰める。
 // 何を取りに行ったかは頁の資源の記録（performance）から拾う＝エンジンの版が変わっても追従する。?meta= 等の版照会（毎回違う URL）は詰めない
-const WORLD_HOSTS = ["https://kenjiyoshidahome2026-bit.github.io/ortho-data/globe/", "https://api.ortho-earth.com/bucket/GIS/"];
+const WORLD_HOSTS = ["https://kenjiyoshidahome2026-bit.github.io/ortho-data/globe/", "https://api.ortho-earth.com/bucket/GIS/", "https://tiles.equaltiles.org/"];   // tiles.equaltiles.org＝EqualTiles の束の入口（2026-12-09・中身は bucket/GIS/hpx/ と同じ）
 const isWorld = (u: string) => WORLD_HOSTS.some(h => u.startsWith(h)) && !/[?&](meta|_t)=/.test(u);
 // 版の照会（?meta=1）だけが見える物＝本体はエンジンの IDB から出ていて fetch されていない＝素の URL を取りに行って束にも置く
 const isWorldMeta = (u: string) => WORLD_HOSTS.some(h => u.startsWith(h)) && /[?&]meta=/.test(u);
