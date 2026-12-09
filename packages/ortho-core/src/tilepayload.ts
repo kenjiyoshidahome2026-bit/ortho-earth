@@ -16,7 +16,7 @@ import type { HpxTile } from "./healpix.ts";
 export { opBuffers };
 
 /** タイル 1 枚の荷＝描画 op 列・注記・建物・実バイト */
-export interface TilePayload { /** 取る・組む・焼くの時間（ms・EqualTiles の計器） */ t?: { fetch: number; build: number; bake?: number }; origin: number[]; dl: DrawList; labels: Label[]; buildings: BuildingsGeom | null; z: number; bytes: number; /** EqualTiles：足しの束が読めず本体の層だけ＝流れが取り直す */ partial?: boolean }
+export interface TilePayload { /** 取る・組む・焼くの時間（ms・EqualTiles の計器） */ t?: { fetch: number; build: number; bake?: number; net?: number; dec?: number; kb?: number }; origin: number[]; dl: DrawList; labels: Label[]; buildings: BuildingsGeom | null; z: number; bytes: number; /** EqualTiles：足しの束が読めず本体の層だけ＝流れが取り直す */ partial?: boolean }
 
 /** 線の細分の長さ（m）：n>0 ならタイルの辺の 1/n と 700m の長い方・n が無ければ undefined（＝build の既定 700m） */
 export function lineSubLenM(z: number, lat: number, n?: number): number | undefined {

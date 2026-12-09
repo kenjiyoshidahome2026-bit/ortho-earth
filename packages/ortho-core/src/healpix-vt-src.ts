@@ -9,6 +9,8 @@ import { decodeTile, loadTileFormat } from "./decode.ts";
 import type { TileData, DecodedLayer } from "./tileformat.ts";
 import { meshFootprint, dropCoveredFeatures } from "./hpx-cover-mask.ts";
 
+/** 計器（?stoplog・2026-12-09）：解いたタイル → 取るのにかかった通信（ms）・解読（ms）・大きさ（kB・展開後）。束を重ねた時は通信＝長い方・解読＝和 */
+export const hpxTileTime = new WeakMap<object, { net: number; dec: number; kb: number }>();
 export const HPX_OSM_DIR = "GIS/hpx/osm";
 /** 目録（index.json）のうち読む分 */
 export interface HpxVtIndex {
@@ -94,10 +96,12 @@ export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn 
 		// 頼まれた層がこの束に無い（建物を別の束へ分けた後の基図に、建物だけの取り足しを頼んだ時など）＝取りに行かず、取って解いた時と同じ「層なし」を返す
 		const { index } = await load(), fmt = index.format ?? "mvt";
 		if (need?.size) { if (index.layers.length && ![...need].some(l => index.layers.includes(l))) return {}; }
-		const b = await raw(order, npix, signal);
-		if (!b) return { __empty: true };
+		const t0 = performance.now(), b = await raw(order, npix, signal), t1 = performance.now();
+		if (!b) { const e = { __empty: true as const }; hpxTileTime.set(e, { net: t1 - t0, dec: 0, kb: 0 }); return e; }
 		await loadTileFormat(fmt);
-		return decodeTile(b, need, fmt);
+		const d = decodeTile(b, need, fmt);
+		if (d && typeof d === "object") hpxTileTime.set(d, { net: t1 - t0, dec: performance.now() - t1, kb: b.byteLength / 1024 });
+		return d;
 	};
 	return {
 		index: async () => (await load()).index, raw, tile,
@@ -146,6 +150,9 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 	const extraTiles = extras.map(one);
 	const tile = async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<TileData> => {
 		const [a, ...bs] = await Promise.all([main.tile(order, npix, signal, need), ...extraTiles.map(f => f(order, npix, signal, need))]);
+		// 計器：束ごとの通信は並行＝長い方、解読は同じ worker で順に＝足し算
+		const tms = [a, ...bs.map(b => b && b !== FAIL ? b.d : null)].map(d => d && typeof d === "object" ? hpxTileTime.get(d) : undefined).filter(x => !!x);
+		const tm = tms.length ? { net: Math.max(...tms.map(x => x.net)), dec: tms.reduce((s, x) => s + x.dec, 0), kb: tms.reduce((s, x) => s + x.kb, 0) } : null;
 		let out: TileData = a, partial = false;
 		for (const b of bs) {
 			// 足しが読めなかったタイルには印（数えない鍵＝層の並びには出ない）を付ける＝流れ（healpix-vt-flow）が少し後に取り直す
@@ -172,6 +179,7 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 			if ((out as { __empty?: true }).__empty) out = { ...out };   // 空の印は読み口の間で使い回さない
 			Object.defineProperty(out, HPX_PARTIAL, { value: true, enumerable: false });
 		}
+		if (tm && out && typeof out === "object") hpxTileTime.set(out, tm);
 		return out;
 	};
 	// 目録：本体の物に deep（本体より細かい段まで持つ足しの束が覆う範囲）を足す。足しの目録が読めなければ deep なし（本体の段まで）。
