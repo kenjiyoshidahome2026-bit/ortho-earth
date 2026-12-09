@@ -143,7 +143,7 @@ if (card) {
 			worldBelow: OSM_MINZOOM,                 // z5.5 より下＝世界帯（基底は上の equalTiles.hypso＝EqualTiles の段彩の絵・国境と国名はエンジンの世界帯）・上＝EqualTiles の地図
 			...(dpr > 0 ? { pixelRatio: dpr } : {}),
 			instruments: ["pos", "attr", "scale"], urlHash: true, persistView: false,
-			debugGlobals: Q.get("debug") === "1",
+			debugGlobals: Q.get("debug") === "1" || Q.has("stoplog"),
 		});
 		dismissBoot();
 		// 段彩と陰影は同じ標高の源（relief-dem）を共有する＝標高のタイルは 1 回だけ取る。段彩が下・陰影が上
@@ -211,6 +211,7 @@ if (card) {
 			paint();
 		})).catch(e => console.warn("[unmap-equaltiles] app pack failed", e));
 		window.__map = map;
+		if (Q.has("stoplog")) void import("./stoplog.ts").then(({ setupStopLog }) => setupStopLog(map)).catch(e => console.warn("[unmap-equaltiles] stoplog failed", e));
 		const showGpu = () => { rows.gpu = `Renderer: <b>${map.backend ?? "…"}</b>`; paint(); };
 		showGpu(); setTimeout(showGpu, 3000);
 	} catch (e) { console.error("[unmap-equaltiles] startup failed", e); dismissBoot(); rows.gpu = `Renderer: <b class="ng">startup failed</b>`; paint(); }
