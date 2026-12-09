@@ -64,7 +64,13 @@ export function triangulatePolygon3d(rings, out, o) {
 /** 地物の幾何（PolygonZ／MultiPolygonZ）→ 多角形（輪の列）の列 */
 const polysOf = g => !g ? [] : g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : g.type === "GeometryCollection" ? g.geometries.flatMap(polysOf) : [];
 
+/** 属性の値 → 地面の高さ（null・空・数でない物は null＝z の最小から） */
+export const groundOf = v => (v === null || v === undefined || v === "" || typeof v === "boolean") ? null : Number.isFinite(+v) ? +v : null;
+
 /** 棟 1 つ（地物の列）→ meshToHpxTiles に渡す { lon, lat, h, idx }。ground＝足元の高さ（null＝z の最小） */
+/** 地面の属性が棟の z の最小よりこれ以上低ければ欠けとみなす（m） */
+export const GROUND_BELOW_M = 50;
+
 export function buildingMesh(features, ground = null) {
 	const polys = features.flatMap(f => polysOf(f.geometry));
 	let p0 = null; for (const p of polys) if (p[0]?.length) { p0 = p[0][0]; break; }
@@ -72,7 +78,10 @@ export function buildingMesh(features, ground = null) {
 	const o = { lon: p0[0], lat: p0[1] }, acc = { lon: [], lat: [], z: [], idx: [] };
 	for (const p of polys) triangulatePolygon3d(p, acc, o);
 	if (!acc.idx.length) return null;
-	let g = ground; if (!(Number.isFinite(g))) { g = Infinity; for (const z of acc.z) if (z < g) g = z; }
+	// 地面の属性は棟の z の範囲（下は 50 m まで）に入る時だけ使う。null・空・0 埋めなどの欠けは z の最小に戻す
+	// （Number(null) は 0＝欠けた棟が海抜の高さぶん宙に浮いていた・swissBUILDINGS3D の GELAENDEPUNKT）
+	let zmin = Infinity, zmax = -Infinity; for (const z of acc.z) { if (z < zmin) zmin = z; if (z > zmax) zmax = z; }
+	const g = typeof ground === "number" && Number.isFinite(ground) && ground >= zmin - GROUND_BELOW_M && ground <= zmax ? ground : zmin;
 	const h = new Float64Array(acc.z.length); for (let i = 0; i < h.length; i++) h[i] = Math.max(0, acc.z[i] - g);
 	return { lon: Float64Array.from(acc.lon), lat: Float64Array.from(acc.lat), h, idx: Uint32Array.from(acc.idx) };
 }
@@ -91,7 +100,7 @@ async function main() {
 		tiles = new Map(); pend = 0; flushes++;
 	};
 	const emit = feats => {
-		const g0 = GK ? Number(feats[0].properties?.[GK]) : NaN, m = buildingMesh(feats, Number.isFinite(g0) ? g0 : null);
+		const m = buildingMesh(feats, GK ? groundOf(feats[0].properties?.[GK]) : null);
 		if (!m) { empty++; return; }
 		meshToHpxTiles(m, ORDER, EXTENT, Z_UNIT_M, tiles, { whole: true, stats });
 		if (++pend >= FLUSH) flush();
