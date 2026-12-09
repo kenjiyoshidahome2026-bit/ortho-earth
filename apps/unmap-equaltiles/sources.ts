@@ -62,8 +62,11 @@ export const DEFAULT_PLATEAU = "https://tiles.equaltiles.org/plateau-japan-v2/";
 export const PLATEAU_ON = true;
 export const PLATEAU_ATTRIBUTION = '<a href="https://www.mlit.go.jp/plateau/" target="_blank">3D都市モデル（Project PLATEAU）国土交通省</a>（CC BY 4.0）を加工して作成';
 /** 国ごとの全国 LoD2 の建物の束（MLT のメッシュ・目録の covers＝下の建物の足形を棟ごとに外す＝国境で隣の国の建物が消えない・2026-12-09 オランダ 3D BAG から）。
- *  既定で読む束（R2 に置いたら足す）。?lod2=<URL>[,<URL>…] で差し替え、?lod2=0 で読まない */
-export const DEFAULT_LOD2: readonly string[] = [];
+ *  既定で読む束。?lod2=<URL>[,<URL>…] で差し替え、?lod2=0 で読まない。ローエンド機は読まない（PLATEAU と同じ） */
+export const DEFAULT_LOD2: readonly string[] = [
+	"https://tiles.equaltiles.org/lod2-nl-3dbag/",   // オランダ 3DBAG v2025.09.03 LoD2.2（2026-12-09・1,078 万棟・1.81 GB）
+	"https://tiles.equaltiles.org/lod2-ch-swissbuildings3d/",   // スイス swissBUILDINGS3D 3.0 Beta（2026-12-09・232 万棟・1.08 GB）
+];
 /** LoD2 の束の出典（置き場の名前で引く） */
 export const LOD2_ATTRIBUTIONS: readonly [RegExp, string][] = [
 	[/3dbag/i, '<a href="https://3dbag.nl/" target="_blank">3DBAG</a> by tudelft3d and 3DGI (CC BY 4.0)'],
@@ -97,7 +100,7 @@ export function sourcesFrom(href: string, { low = false }: { low?: boolean } = {
 	const pq = q.get("plateau"), plateau = pq === "0" || (!pq && (!PLATEAU_ON || low)) ? null : slash((pq === "1" ? null : safeUrl(pq, href)) ?? DEFAULT_PLATEAU);   // 既定で読む（2026-12-06）・ローエンド機は読まない
 	// 地理院の建物：PLATEAU と一緒なら重なる足形を外した v2、PLATEAU を読まないなら外す前の束（v2 だけだと PLATEAU の所の建物が抜ける）
 	const gbq = q.get("gsibld"), gsiBld = !gsi || gbq === "0" ? null : slash(safeUrl(gbq, href) ?? (plateau ? DEFAULT_GSI_BUILDINGS : DEFAULT_GSI_BUILDINGS_FULL));
-	const lq = q.get("lod2"), lod2 = lq === "0" ? [] : lq ? lq.split(",").map(u => safeUrl(u, href)).filter((u): u is string => !!u).map(slash) : DEFAULT_LOD2.map(slash);
+	const lq = q.get("lod2"), lod2 = lq === "0" ? [] : lq ? lq.split(",").map(u => safeUrl(u, href)).filter((u): u is string => !!u).map(slash) : (low ? [] : DEFAULT_LOD2.map(slash));
 	const gelQ = q.get("gel"), useGel = gelQ != null && gelQ !== "" && gelQ !== "0";
 	return { tiles: slash(safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES), plus, gsi, gsiBld, plateau, lod2, bld, dem: useGel ? null : slash(safeUrl(q.get("demtiles"), href) ?? DEFAULT_DEM), gel: (gelQ === "1" ? null : safeUrl(gelQ, href)) ?? DEFAULT_GEL };
 }
