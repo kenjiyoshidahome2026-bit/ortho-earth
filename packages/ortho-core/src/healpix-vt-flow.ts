@@ -106,7 +106,7 @@ export function hpxOverlap(a: HpxTile, b: HpxTile): boolean {
 
 interface Entry { t: HpxTile; p: TilePayload | null; /** 取得の失敗で空にしてある（本当に空のタイルではない）＝少し後に取り直す */ failed?: boolean; /** 建物を持つ（sink へ預けた後も分かるように） */ hasB?: boolean; /** sink へ預けた鍵 */ key?: string }   // p＝null は「空のタイル」（取りに行った結果、無かった）
 
-export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, bldRangeMin = 0, bldRangeMinCap = Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 60, coarseSlack = 1, select = {}, onError = () => {}, retryMs = [2000, 6000, 20000, 60000], sink, builder }: HpxVtFlowOptions): HpxVtFlow {
+export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, bldRangeMin = 0, bldRangeMinCap = Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, retryMs = [2000, 6000, 20000, 60000], sink, builder }: HpxVtFlowOptions): HpxVtFlow {
 	let index: HpxVtIndex | null = null, faces: Set<number> | null = null, dead = false;
 	let pose: { cam: CameraPose; W: number; H: number; lift?: { groundR?: number; farR?: number } } | null = null;
 	let want: HpxTile[] = [], shown: HpxTile[] = [], sticky = new Set<number>(), center: [number, number] = [0, 0];
@@ -189,7 +189,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		specs.forEach((sp, s) => { for (const t of ts) if (t.order > sp.maxOrder) { const u = { t: { order: sp.maxOrder, npix: Math.floor(t.npix / 4 ** (t.order - sp.maxOrder)) }, s }; m.set(uid(u), u); } });
 		return [...m.values()];
 	};
-	let mergeT: ReturnType<typeof setTimeout> | 0 = 0, lastMergeAt = 0, lastKey = "", fetched = 0, aborted = 0, merges = 0, hadScene = false;
+	let mergeT: ReturnType<typeof setTimeout> | 0 = 0, lastKey = "", fetched = 0, aborted = 0, merges = 0, hadScene = false;
 
 	source.index().then(i => { index = i; faces = new Set(i.faces.map(f => f.face)); if (pose) update(pose.cam, pose.W, pose.H, pose.lift); }, e => onError(e, { order: -1, npix: -1 }));
 
@@ -310,9 +310,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		const key = shown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|f" + shown.filter(t => t.order === topAt(t) && far(t)).map(t => t.npix).sort((a, b) => a - b).join(",") + "|b" + bshown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|" + underCover().map(uid).filter(id => ucache.get(id)?.p).sort((a, b) => a - b).join(",");
 		if (key === lastKey) return;
 		lastKey = key;
-		// 結合は mergeWait に 1 回まで。前の結合から mergeWait 経っていれば待たずにすぐ（2026-12-09・旧＝いつも mergeWait 待ってから＝届いた 1 枚目も 120 ms 遅れて出た。
-		// 東京 75° の実測で、取り終えてから画面までの内訳は解読と分割 9 ms に対してこの待ち 120 ms が最大）。続けて届く分は従来どおり束ねる。同じ日に既定を 120→60 ms（取り始め→結合の中央値 123→62 ms・CPU と滑らかさは変わらず）
-		if (!mergeT) mergeT = setTimeout(() => { mergeT = 0; if (!dead) { lastMergeAt = Date.now(); merge(); } }, Math.max(0, lastMergeAt + mergeWait - Date.now()));
+		if (!mergeT) mergeT = setTimeout(() => { mergeT = 0; if (!dead) merge(); }, mergeWait);
 	}
 
 	const info = (): HpxVtFlowInfo => ({ shown: shown.length, wanted: want.length, pending: want.filter(t => !ready(t)).length, orders: [...new Set(shown.map(t => t.order))].sort((a, b) => a - b), bldRange: rangeDeg });
