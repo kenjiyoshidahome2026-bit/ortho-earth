@@ -6,7 +6,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { register } from "node:module";
-import { buildingMesh, triangulatePolygon3d } from "../scripts/mesh3d-equaltiles.mjs";
+import { buildingMesh, groundOf, triangulatePolygon3d } from "../scripts/mesh3d-equaltiles.mjs";
 register("../../tile-formats/src/node-hook.mjs", import.meta.url);
 const { decodeMLT } = await import("../../tile-formats/src/mlt.ts");
 
@@ -25,6 +25,14 @@ const m = buildingMesh([box()]);
 ok(m.idx.length / 3 === 12, `箱 1 棟＝三角形 12（${m.idx.length / 3}）`);
 ok(Math.min(...m.h) === 0 && Math.abs(Math.max(...m.h) - 6) < 1e-9, "高さは棟の足元（z の最小）から");
 ok(Math.abs(Math.max(...buildingMesh([box()], 0).h) - 6.5) < 1e-9, "足元の高さを渡せばそこから");
+{   // 地面の属性の欠け（swissBUILDINGS3D の GELAENDEPUNKT が null の棟が海抜のぶん宙に浮いた・2026-12-09）
+	ok(groundOf(null) === null && groundOf(undefined) === null && groundOf("") === null && groundOf("abc") === null, "null・空・数でない地面の属性は無し扱い");
+	ok(groundOf("512.3") === 512.3 && groundOf(0) === 0, "数と数の文字列はそのまま");
+	const hi = { ...box(), geometry: { ...box().geometry, coordinates: box().geometry.coordinates.map(p => p.map(r => r.map(([x, y, z]) => [x, y, z + 540]))) } };
+	ok(Math.abs(Math.max(...buildingMesh([hi], 0).h) - 6) < 1e-9, "地面 0 が棟の z（540 m）から遠すぎれば z の最小から");
+	ok(Math.abs(Math.max(...buildingMesh([hi], 539).h) - 7.5) < 1e-9, "棟の z に近い地面の属性は使う");
+	ok(Math.abs(Math.max(...buildingMesh([hi], 600).h) - 6) < 1e-9, "棟の上端より高い地面は使わない");
+}
 {   // 外向き：三角形の法線と、重心から三角形の中心への向きが同じ側
 	let bad = 0; const v = i => [(m.lon[i] - lon0) * kx, (m.lat[i] - lat0) * ky, m.h[i]];
 	for (let t = 0; t < m.idx.length; t += 3) {
