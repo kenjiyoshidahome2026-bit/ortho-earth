@@ -1,5 +1,6 @@
 #!/bin/zsh
 T=~/gis-hub/tmp/3dbag; W=$T/swiss; G=$W/src/gdb/swissBUILDINGS3D_3-0_LV95LN02.gdb; WT=~/gis-hub/tmp/bag-wt
+export GDB_GROUND_NULL_ABOVE_BASE=3.0
 date
 $T/tools/stream.sh s0 $W/ch/tiles $W/ch/tiles-authalic $W/ch/log "--id=UUID --ground=GELAENDEPUNKT" -- $T/tools/gdb_chunks.sh $G Building_solid 2324681 200000
 [ -f $W/ch/log/watchdog.log ] && { echo "WATCHDOG fired"; cat $W/ch/log/watchdog.log; exit 1; }

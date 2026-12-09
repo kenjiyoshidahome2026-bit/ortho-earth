@@ -9,3 +9,10 @@ Paths inside the scripts point at `~/gis-hub/tmp/3dbag/` and the worktree `~/gis
 - `bake-nl.sh`, `bake-ch.sh` — stream, merge, pack for both latitude versions.
 
 Why not plain `ogr2ogr -f GeoJSONSeq`: with GDAL 3.13.3 its memory grows with every row read (Netherlands: 4 GB after 15k rows; Switzerland with `-nlt MULTIPOLYGONZ`: 4 GB after 12k rows). Six such streams in parallel exhausted a 64 GB machine. Keep one stream, short-lived reader processes, and the watchdog.
+
+## Added 2026-12-09: Luxembourg, Estonia, and the Swiss ground fix
+
+- `bake-lu.sh` — Luxembourg ACT "Bâtiments 3D 2023" v2 GDB (CC0), layer `ACT2023v2_Buildings3d_Buildings`, EPSG:2169 + NG95, id `BuildingID`, ground `ZMin`. Feature numbers have gaps: read up to the highest number (272748), not the row count (237998).
+- `bake-ee.sh` — Estonia national LOD2 GDB, layer `hooned_lod2`, EPSG:3301 + EVRF2007, id `etak_id`, ground `z_min`.
+- `gdb_tin_geojsonl.py` now takes the country from the environment: `GDB_ID`, `GDB_GROUND`, `GDB_EPSG`, and `GDB_GROUND_NULL_ABOVE_BASE`.
+- Swiss ground: `GELAENDEPUNKT` is empty for 1,738,523 of 2,324,681 buildings. The first bake read empty as 0 and those buildings floated by their elevation. `bake-ch.sh` now sets `GDB_GROUND_NULL_ABOVE_BASE=3.0` (ground = base of the solid + 3 m; where the field is present the base is a median 3.5 m below it), and the baker itself must be the version that ignores missing ground values. Count empty ground fields before baking a new country.
