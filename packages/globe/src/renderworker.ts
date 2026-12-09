@@ -1360,13 +1360,17 @@ function ensureIfMoved(c: CameraPose) {
 // worker 自前の rAF ループ。dirty かつ cam があれば、最新 cam で mvp 生成→地図→ラベルを同フレームで描く。
 // try/catch：draw中の例外が末尾の requestAnimationFrame に到達しないとループが永久死＝最後のフレームで凍結する。
 // 失敗フレームは落として次フレームへ（エラーはconsoleに出す＝原因調査可能なまま画は生き続ける）。
+// 前のコマの GPU の仕事が終わるまで次のコマを積まない（2026-12-09・WebGPU だけ・WebGL は gpuInFlight が無い＝従来どおり）。
+// 積み過ぎると GPU の列が詰まり、ときどき 50 ms を超えるコマになった（東京 75° の 3 往復で、タイル選びの使い回しで CPU が空いた時 0.5→2.5〜3 秒）。
+// 1 枚だけ待つ形で 50 ms 超は 0・描けたコマは 1,168→約 1,500。終わりの知らせが 250 ms 来ない分は数えない（端末の取りこぼしで止まらない）
+const FIF = 1;
 function frame() {
 	lastFrameRun = performance.now(); frameTicks++;
 	cpuAcc.up = cpuAcc.terr = cpuAcc.map = cpuAcc.gint = cpuAcc.lab = cpuAcc.ov = 0;
 	let drew = false, depthBmp: ImageBitmap | null = null;   // depthBmp＝WebGPU の深度の ImageBitmap（#47）＝このフレームの終わりに必ず返す（WebGL のオーバーレイが求めた時だけ作られる）
 	try {
 		{ const c0 = cpuNow(); drainUploads(); if (memOn) cpuAcc.up = performance.now() - c0; }   // 重いGPU転送（シーン/PLATEAU）の平準化＝1件/フレーム。dirty を立てる＝同フレームの下の描画で反映
-		if (dirty && renderer && cam && !holdForBatch(lastFrameRun)) {   // 読込の最中の止まった画面は束ねる（上の holdForBatch）＝dirty は立ったまま次のティックへ
+		if (dirty && renderer && cam && !holdForBatch(lastFrameRun) && !(FIF > 0 && ((renderer as unknown as { gpuInFlight?: () => number }).gpuInFlight?.() ?? 0) >= FIF)) {   // 読込の最中の止まった画面は束ねる（上の holdForBatch）＝dirty は立ったまま次のティックへ
 			if (resPending) applyRes();   // 予約されたリサイズ＝描画の直前に適用（クリア→同一タスクで全描画＝白フレームをcommitさせない）
 			dirty = false; drew = true;
 			if (!bootMarks.draw0) bootMarks.draw0 = bootEp();   // 最初の描画の始まり（frame1 との差＝最初のフレームの長さ）

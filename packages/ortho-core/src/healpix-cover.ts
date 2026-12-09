@@ -38,26 +38,14 @@ const Q: number[] = [];   // projectInto の受け（配列＝カメラの後ろ
 export const selCss = { on: false };
 export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, maxOrderAt = null, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false, groundR = 1, farR = groundR }: SelectHpxOptions = {}): HpxTile[] {
 	if (!(W > 0 && H > 0)) return [];
-	const st = cameraState(cam, W, H), deep = Math.min(HPX_MAX_ORDER, Math.max(maxOrder, minOrder));
-	// 標本：画面の格子の点を地球へ落とし、最も細かい段の番号にしておく（どのタイルの中か＝祖先かどうか、で分かる）
-	const nest: number[] = [];
+	const M = memoFor(cam, W, H), st = M.st, deep = Math.min(HPX_MAX_ORDER, Math.max(maxOrder, minOrder));
 	// リフト球は目より下の物だけ使う（球が目を呑むと unproject の出口が地球の裏側＝ゴミの標本）
 	const eyeR = Math.hypot(st.eye[0], st.eye[1], st.eye[2]), radii = [1, ...[groundR, farR].filter((r, i, a) => r > 1 && r < eyeR && a.indexOf(r) === i)];
-	for (let iy = 0; iy <= grid; iy++) for (let ix = 0; ix <= grid; ix++) for (const r of radii) { const ll = unproject(st, ix / grid * W, iy / grid * H, r); if (ll) nest.push(lonLatToNest(ll[0], ll[1], deep)); }
-	// 地平線ぎわの標本（2026-12-05）：低い目（z19・75° で目が地面の 70 m 上）では、格子の 1 行の間（空の行と地面の行の間）に 0.7〜29 km の地面が丸ごと入る。
-	// そこのタイルは縁が地平線の向こう（裏）＝大きさ -1・標本なし＝選ばれず、奥の陸が海の色・山の段彩が抜けた（大阪 z19.06 と z17.87 で遠景が急に変わった・Kenji のスクショ）。
-	// 列ごとに空と地面の境を二分で探し、境から地面の行へ向かって幾何級数で標本を足す（画面の上で地平線へ詰まる＝地面の上では遠くへ等比に伸びる）
-	for (const r of radii) for (let ix = 0; ix <= grid; ix++) {
-		const x = ix / grid * W;
-		for (let iy = 0; iy < grid; iy++) {
-			const a = unproject(st, x, iy / grid * H, r), b = unproject(st, x, (iy + 1) / grid * H, r);
-			if (!a === !b) continue;
-			let ys = iy / grid * H, yg = (iy + 1) / grid * H;   // ys＝空の側・yg＝地面の側
-			if (a) { ys = yg; yg = iy / grid * H; }
-			for (let k = 0; k < 14; k++) { const m = (ys + yg) / 2; if (unproject(st, x, m, r)) yg = m; else ys = m; }
-			for (let k = 0, d = Math.abs(yg - ys); k < 24; k++, d *= 2) { const y = ys + (a ? -d : d); if ((a ? y < iy / grid * H : y > (iy + 1) / grid * H)) break; const ll = unproject(st, x, y, r); if (ll) nest.push(lonLatToNest(ll[0], ll[1], deep)); }
-		}
-	}
+	// 標本：画面の格子の点を地球へ落とし、最も細かい段の番号にしておく（どのタイルの中か＝祖先かどうか、で分かる）。経緯度は同じカメラの間で使い回す
+	const sk = grid + "|" + radii.join(","); let lls = M.samples.get(sk);
+	if (!lls) { lls = sampleLonLats(st, W, H, grid, radii); M.samples.set(sk, lls); }
+	const nest: number[] = [];
+	for (let i = 0; i < lls.length; i += 2) nest.push(lonLatToNest(lls[i], lls[i + 1], deep));
 	nest.push(lonLatToNest(cam.center[0], cam.center[1], deep));   // 注視点は必ず覆う
 	if (selCss.on) tilePx *= cam.dpr || 1;
 	const up = (n: number, order: number): number => Math.floor(n / 4 ** (deep - order));
@@ -67,7 +55,7 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	const out: HpxTile[] = [], stack = roots;
 	let guard = 0;
 	while (stack.length && guard++ < 30000) {
-		const t = stack.pop()!, size = sizeOfR(st, t.order, t.npix, W, H, near, radii);
+		const t = stack.pop()!, size = sizeOfR(M, t.order, t.npix, W, H, near, radii);
 		if (size < 0 && !t.s?.length) continue;   // 画面に掛からず、標本も入っていない
 		const th = sticky?.has(hpxId(t.order, t.npix)) ? tilePx * stickyRatio : tilePx;
 		// 縁が全部裏（size < 0）なのに標本が入っている＝画面より大きいタイル（地球全体を見ている時の粗い段）＝割る
@@ -81,10 +69,46 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	return out;
 }
 
+// 同じカメラ（同じコマ）の中で層ごとに selectHpxLOD を呼ぶ（基図・建物・標高・陰影…＝1 コマに 3〜4 回）＝カメラの行列・画面の標本・タイルの画面上の大きさは
+// 層によらず同じ＝使い回す（2026-12-09・東京 75° の 3 往復で描画スレッドの 15.6 秒のうち約 10 秒がここの projectInto ほか）。答えは使い回さない時とビット同値
+interface Memo { key: string; st: CameraState; samples: Map<string, number[]>; sizes: Map<number, Map<number, number>> }
+const memos: Memo[] = [];   // 直近の 4 つ（1 コマに z を 1 つ下げたカメラも混ざる＝hpxground）
+function memoFor(cam: CameraPose, W: number, H: number): Memo {
+	const o = cam.offset, key = `${cam.center[0]},${cam.center[1]},${cam.zoom},${cam.pitch},${cam.bearing},${cam.roll},${cam.fovy},${cam.dpr},${cam.centerAlt},${cam.groundAlt},${o ? o[0] + "," + o[1] : ""},${cam.near},${W},${H}`;
+	for (const m of memos) if (m.key === key) return m;
+	const m: Memo = { key, st: cameraState(cam, W, H), samples: new Map(), sizes: new Map() };
+	memos.unshift(m); if (memos.length > 4) memos.pop();
+	return m;
+}
+function sampleLonLats(st: CameraState, W: number, H: number, grid: number, radii: number[]): number[] {
+	const lls: number[] = [];
+	for (let iy = 0; iy <= grid; iy++) for (let ix = 0; ix <= grid; ix++) for (const r of radii) { const ll = unproject(st, ix / grid * W, iy / grid * H, r); if (ll) lls.push(ll[0], ll[1]); }
+	// 地平線ぎわの標本（2026-12-05）：低い目（z19・75° で目が地面の 70 m 上）では、格子の 1 行の間（空の行と地面の行の間）に 0.7〜29 km の地面が丸ごと入る。
+	// そこのタイルは縁が地平線の向こう（裏）＝大きさ -1・標本なし＝選ばれず、奥の陸が海の色・山の段彩が抜けた（大阪 z19.06 と z17.87 で遠景が急に変わった・Kenji のスクショ）。
+	// 列ごとに空と地面の境を二分で探し、境から地面の行へ向かって幾何級数で標本を足す（画面の上で地平線へ詰まる＝地面の上では遠くへ等比に伸びる）
+	for (const r of radii) for (let ix = 0; ix <= grid; ix++) {
+		const x = ix / grid * W;
+		for (let iy = 0; iy < grid; iy++) {
+			const a = unproject(st, x, iy / grid * H, r), b = unproject(st, x, (iy + 1) / grid * H, r);
+			if (!a === !b) continue;
+			let ys = iy / grid * H, yg = (iy + 1) / grid * H;   // ys＝空の側・yg＝地面の側
+			if (a) { ys = yg; yg = iy / grid * H; }
+			for (let k = 0; k < 14; k++) { const m = (ys + yg) / 2; if (unproject(st, x, m, r)) yg = m; else ys = m; }
+			for (let k = 0, d = Math.abs(yg - ys); k < 24; k++, d *= 2) { const y = ys + (a ? -d : d); if ((a ? y < iy / grid * H : y > (iy + 1) / grid * H)) break; const ll = unproject(st, x, y, r); if (ll) lls.push(ll[0], ll[1]); }
+		}
+	}
+	return lls;
+}
+
 // 海面と、リフト球（目より下の物）それぞれで測った大きさの最大（どれかで画面に掛かれば掛かる）
-function sizeOfR(st: CameraState, order: number, npix: number, W: number, H: number, near: boolean, radii: number[]): number {
+function sizeOfR(M: Memo, order: number, npix: number, W: number, H: number, near: boolean, radii: number[]): number {
 	let best = -1;
-	for (const r of radii) { const s = sizeOf(st, order, npix, W, H, near, r); if (s > best) best = s; if (best === Infinity) break; }
+	const id = hpxId(order, npix) * 2 + (near ? 1 : 0);
+	for (const r of radii) {
+		let m = M.sizes.get(r); if (!m) M.sizes.set(r, m = new Map());
+		let s = m.get(id); if (s === undefined) { s = sizeOf(M.st, order, npix, W, H, near, r); m.set(id, s); }
+		if (s > best) best = s; if (best === Infinity) break;
+	}
 	return best;
 }
 /** タイルの画面上の 1 辺（px）。画面に掛からなければ -1・目の足元を跨げば Infinity（selectHpxLOD の割る判定と同じ物差し） */
