@@ -2,9 +2,12 @@
 // 地理院の建物の束（MVT・EqualTiles）から、PLATEAU のメッシュの建物（MLT・plateau-equaltiles.mjs の出力）と重なる棟を外す（2026-12-06・Kenji「全国の本焼きまで進める」）。
 // 描く時は 2 つの束を両方読む：地理院の束（replaces ["buildings"]＝OSM の建物を置き換える）と PLATEAU の束（層 buildings3d・replaces なし）。
 // 同じ建物が地理院の箱と PLATEAU のメッシュで 2 重に立たないように、地理院の棟の代表点が PLATEAU の建物の足元（三角形を真上から見た形）に入れば外す。
+// 加えて（2026-12-09 Kenji「二重を面積で外す直しをお願いします」）代表点が外れても、足形の面積の --min-area（既定 0.7）以上が足元に入れば外す
+//   ＝代表点が中庭・吹き抜け・棟のすき間・競技場のフィールドに落ちて残った棟（街なか 8 都市で残った足形の 4.5% が半分以上重なっていた）。--min-area=0 で旧（代表点だけ）
 // MVT は解いて組み直さない：protobuf の地物のバイト列をそのまま残すか捨てるだけ（属性・座標は 1 ビットも変えない）。
 //
 //   node packages/ortho-core/scripts/drop-covered-buildings.mjs --gsi=<地理院の建物の束（index.json と face*.pmtiles）> --plateau=<PLATEAU の焼き（index.json と Norder*/…/Npix*.mlt）> --out=<出力（タイルの山＋index.json）>
+//        [--min-area=0.7]
 //   出力を pack-healpix-pmtiles.mjs --in=<出力> で束ねる。PLATEAU の段（Norder 13）のタイルだけを見る（ほかの段はそのまま写す）
 import fs from "node:fs";
 import path from "node:path";
@@ -74,7 +77,19 @@ export function footIndex(tris /* Float64Array [ax,ay,bx,by,cx,cy,…] */, lo, h
 	};
 }
 
-/** MVT のタイルから、層 layer の地物のうち drop(代表点) が真の物を外したバイト列と、外した数 */
+/** 輪 r のうち hit(x, y) が真の割合（輪の外接箱に n×n の格子の点を打ち、輪の中の点だけ数える・輪の中の点が無ければ 0） */
+export function coveredFraction(r, hit, n = 14) {
+	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+	for (const p of r) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
+	let inside = 0, cov = 0;
+	for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+		const pt = [x0 + (i + 0.5) * (x1 - x0) / n, y0 + (j + 0.5) * (y1 - y0) / n];
+		if (!inRing(pt, r)) continue; inside++; if (hit(pt[0], pt[1])) cov++;
+	}
+	return inside ? cov / inside : 0;
+}
+
+/** MVT のタイルから、層 layer の地物のうち drop(代表点, 輪) が真の物を外したバイト列と、外した数 */
 export function dropFeatures(tile, layer, drop) {
 	const out = []; let dropped = 0, kept = 0;
 	for (const L of fields(tile)) {
@@ -86,7 +101,7 @@ export function dropFeatures(tile, layer, drop) {
 			if (g.f === 2) {
 				let geom = null, type = 0;
 				for (const h of fields(tile, g.a, g.b)) { if (h.f === 4) geom = packed(tile, h.a, h.b); else if (h.f === 3) type = h.v; }
-				if (type === 3 && geom) { const r = firstRing(geom); if (r.length >= 3 && drop(repPoint(r))) { dropped++; continue; } }
+				if (type === 3 && geom) { const r = firstRing(geom); if (r.length >= 3 && drop(repPoint(r), r)) { dropped++; continue; } }
 				kept++;
 			}
 			parts.push(tile.subarray(g.st, g.en));
@@ -100,7 +115,7 @@ export function dropFeatures(tile, layer, drop) {
 
 async function main() {
 	const opt = k => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3);
-	const GSI = opt("gsi"), PL = opt("plateau"), OUT = opt("out"), LAYER = opt("layer") ?? "buildings", MLAYER = opt("mesh-layer") ?? "buildings3d";
+	const GSI = opt("gsi"), PL = opt("plateau"), OUT = opt("out"), LAYER = opt("layer") ?? "buildings", MLAYER = opt("mesh-layer") ?? "buildings3d", MIN_AREA = +(opt("min-area") ?? 0.7);
 	if (!GSI || !PL || !OUT) { console.error("--gsi= --plateau= --out= が要ります"); process.exit(2); }
 	const gi = JSON.parse(fs.readFileSync(path.join(GSI, "index.json"), "utf8")), pi = JSON.parse(fs.readFileSync(path.join(PL, "index.json"), "utf8"));
 	for (const j of [gi, pi]) { const m = hpxLatMismatch(j.lat); if (m) { console.error(`[drop-covered] ${m}（HPX_AUTHALIC=1 を付ける・外すで合わせる）`); process.exit(1); } }
@@ -109,7 +124,7 @@ async function main() {
 	const meshCache = new Map();
 	const meshesOf = npix => { if (!ptiles.has(npix)) return null; let m = meshCache.get(npix); if (!m) { m = decodeMLT(new Uint8Array(fs.readFileSync(path.join(PL, hpxPath(P, npix, "mlt")))))[MLAYER]?.features ?? []; meshCache.set(npix, m); if (meshCache.size > 64) meshCache.delete(meshCache.keys().next().value); } return m; };
 	fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
-	const list = []; let bytes = 0, nDrop = 0, nKeep = 0, nTouched = 0, nTiles = 0;
+	const list = []; let bytes = 0, nDrop = 0, nKeep = 0, nTouched = 0, nTiles = 0, nArea = 0;
 	for (const f of gi.faces) {
 		const pm = await openPMTiles(path.join(GSI, f.file)), ids = await pm.list();
 		for (const id of ids) {
@@ -125,7 +140,8 @@ async function main() {
 				}
 				if (tris.length) {
 					const hit = footIndex(Float64Array.from(tris), -EP, 2 * EP);
-					const r = dropFeatures(data, LAYER, p => hit(p[0] / k, p[1] / k));
+					const hitG = (gx, gy) => hit(gx / k, gy / k);
+					const r = dropFeatures(data, LAYER, (p, ring) => hitG(p[0], p[1]) || (MIN_AREA > 0 && coveredFraction(ring, hitG) >= MIN_AREA && ++nArea > 0));
 					nDrop += r.dropped; nKeep += r.kept; nTouched++; data = r.bytes;
 					if (!data.length) continue;
 				}
@@ -136,7 +152,7 @@ async function main() {
 		pm.close();
 	}
 	const { faces, tiles, bytes: _b, made, ...rest } = gi;
-	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ ...rest, lat: gi.lat ?? "geodetic", made: new Date().toISOString(), source: `${gi.source ?? ""}・PLATEAU と重なる建物を外した`, tiles: list, bytes }) + "\n");
-	console.log(`済み（${((Date.now() - t0) / 1000).toFixed(0)} 秒）：${nTiles} 枚（PLATEAU と重なる升 ${nTouched}）・外した ${nDrop} 棟・残した ${nKeep} 棟（その升の中）・${(bytes / 1e6).toFixed(1)} MB（gzip 前）`);
+	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ ...rest, lat: gi.lat ?? "geodetic", made: new Date().toISOString(), source: `${gi.source ?? ""}・PLATEAU と重なる建物を外した（代表点か面積 ${MIN_AREA} 以上）`, tiles: list, bytes }) + "\n");
+	console.log(`済み（${((Date.now() - t0) / 1000).toFixed(0)} 秒）：${nTiles} 枚（PLATEAU と重なる升 ${nTouched}）・外した ${nDrop} 棟（うち面積 ${MIN_AREA} 以上で ${nArea}）・残した ${nKeep} 棟（その升の中）・${(bytes / 1e6).toFixed(1)} MB（gzip 前）`);
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) await main();
