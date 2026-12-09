@@ -36,7 +36,8 @@ ok("標高の目録を読む（段と出典）", r3.ok && r3.minOrder === 2 && r
 {
 	const a = sourcesFrom("https://unmap.ortho-earth.com/?lod2=https://x.example/GIS/hpx/3dbag-nl/,https://x.example/swiss"), z = sourcesFrom("https://unmap.ortho-earth.com/?lod2=0");
 	ok("?lod2= の置き場は / で終える・並べて読める", a.lod2.join() === "https://x.example/GIS/hpx/3dbag-nl/,https://x.example/swiss/" && z.lod2.length === 0);
-	ok("既定でオランダとスイスを読む・ローエンド機は読まない", sourcesFrom("https://unmap.ortho-earth.com/").lod2.length === 2 && sourcesFrom("https://unmap.ortho-earth.com/", { low: true }).lod2.length === 0 && lod2Attribution(sourcesFrom("https://unmap.ortho-earth.com/").lod2).length === 2);
+	ok("既定でオランダ・スイス・ルクセンブルク・エストニアを読む・ローエンド機は読まない", sourcesFrom("https://unmap.ortho-earth.com/").lod2.length === 4 && sourcesFrom("https://unmap.ortho-earth.com/", { low: true }).lod2.length === 0 && lod2Attribution(sourcesFrom("https://unmap.ortho-earth.com/").lod2).length === 4);
+	ok("エストニアの出典はライセンスへのリンク付き", lod2Attribution(["https://tiles.equaltiles.org/lod2-ee-maaruum/"])[0].includes("opendata-licence"));
 	ok("LoD2 の出典", lod2Attribution(a.lod2).length === 2 && /3DBAG/.test(lod2Attribution(a.lod2)[0]));
 }
 process.exit(fail ? 1 : 0);

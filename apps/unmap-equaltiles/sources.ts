@@ -65,12 +65,16 @@ export const PLATEAU_ATTRIBUTION = '<a href="https://www.mlit.go.jp/plateau/" ta
  *  既定で読む束。?lod2=<URL>[,<URL>…] で差し替え、?lod2=0 で読まない。ローエンド機は読まない（PLATEAU と同じ） */
 export const DEFAULT_LOD2: readonly string[] = [
 	"https://tiles.equaltiles.org/lod2-nl-3dbag/",   // オランダ 3DBAG v2025.09.03 LoD2.2（2026-12-09・1,078 万棟・1.81 GB）
-	"https://tiles.equaltiles.org/lod2-ch-swissbuildings3d/",   // スイス swissBUILDINGS3D 3.0 Beta（2026-12-09・232 万棟・1.08 GB）
+	"https://tiles.equaltiles.org/lod2-ch-swissbuildings3d/",   // スイス swissBUILDINGS3D 3.0 Beta（2026-12-09・232 万棟・1.04 GB・地面の欄が空の棟を直した版）
+	"https://tiles.equaltiles.org/lod2-lu-act/",   // ルクセンブルク ACT 3D 建物 2023 v2 LoD2.2（2026-12-09・23.8 万棟・62 MB・CC0）
+	"https://tiles.equaltiles.org/lod2-ee-maaruum/",   // エストニア Maa- ja Ruumiamet LOD2（2026-12-09・85.6 万棟・106 MB・出典とライセンスへのリンクが要る）
 ];
 /** LoD2 の束の出典（置き場の名前で引く） */
 export const LOD2_ATTRIBUTIONS: readonly [RegExp, string][] = [
 	[/3dbag/i, '<a href="https://3dbag.nl/" target="_blank">3DBAG</a> by tudelft3d and 3DGI (CC BY 4.0)'],
 	[/swiss/i, '<a href="https://www.swisstopo.admin.ch/" target="_blank">swissBUILDINGS3D © swisstopo</a>'],
+	[/lod2-lu-act/i, '<a href="https://data.public.lu/" target="_blank">Bâtiments 3D © ACT Luxembourg</a> (CC0)'],
+	[/maaruum/i, 'Building 3D model data: <a href="https://geoportaal.maaruum.ee/" target="_blank">Republic of Estonia Land and Spatial Development Board</a> 2026 (<a href="https://geoportaal.maaruum.ee/opendata-licence" target="_blank">licence</a>)'],
 ];
 export const lod2Attribution = (urls: readonly string[]): string[] => [...new Set(urls.flatMap(u => LOD2_ATTRIBUTIONS.filter(([re]) => re.test(u)).map(([, a]) => a)))];
 export const GSI_ATTRIBUTION = '<a href="https://github.com/gsi-cyberjapan/optimal_bvmap" target="_blank">国土地理院最適化ベクトルタイル</a>を加工して作成';
