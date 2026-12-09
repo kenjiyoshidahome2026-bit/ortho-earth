@@ -402,6 +402,8 @@ function skyEnvCompute(sun: number[], oPt: ArrayLike<number>, { k = 4, sunI = 20
 }
 
 export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCanvas, rOpts: RendererGPUOptions = {}) {
+	// 描き終わっていないコマ（submit の時刻）＝renderworker が「前のコマの GPU が終わるまで次を積まない」に使う（2026-12-09・gpuInFlight）
+	const gpuInFlight: number[] = [];
 	setMeshLodScale(rOpts.meshLod || 1); setMeshRange(rOpts.meshRange || 0); setMeshLodZoom(rOpts.meshLodZ0 || 15, rOpts.meshLodZ || 1);
 	if (typeof navigator === "undefined" || !navigator.gpu) throw new Error("WebGPU unavailable");
 	const tBoot0 = performance.now();   // 起動の時間割（adapter／device／init＝パイプライン等の生成）＝renderworker が frame1 で main へ（?hud=1 の boot 行）
@@ -4297,6 +4299,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			if (st) { st.busy = true; st.spans = tq.spans.slice(); st.n = tq.idx; frame.enc.copyBufferToBuffer(tq.resolve, 0, st.buf, 0, tq.idx * 8); }
 		}
 		device.queue.submit([frame.enc.finish()]);
+		{ const t = performance.now(); gpuInFlight.push(t); const done = () => { const i = gpuInFlight.indexOf(t); if (i >= 0) gpuInFlight.splice(i, 1); }; device.queue.onSubmittedWorkDone().then(done, done); }
 		frame = null;
 		if (plRetired.length) { const r = plRetired.splice(0); device.queue.onSubmittedWorkDone().then(() => { for (const b of r) b.destroy(); }).catch(() => {}); }   // 広げる前の PB の受け皿
 		if (retired.length) { const r = retired.splice(0); device.queue.onSubmittedWorkDone().then(() => { for (const t of r) t.destroy(); }).catch(() => {}); }   // 差し替えた標高アトラスはこのフレームが GPU で終わってから返す
@@ -4650,7 +4653,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		meshStats: () => ({ ...meshStat }),   // 建物メッシュの束の描画の計器（直近フレーム）   // 地形チャンクの刈り（P4 step B）：直近フレームの near/far の描いたチャンク数/総数。coarse＝粗い index で描いた（間引き幅・0＝本番）
 		device, format, gpuInfo, frameInfo: () => frame, passTS, tqTake, gpuErrors,
 		boot: { adapterMs: tAdapter - tBoot0, deviceMs: tDevice - tAdapter, initMs: performance.now() - tDevice },   // 起動の時間割（ms）：adapter 取得／device 取得／init（シェーダ・パイプライン・資源の生成）
-		meshUpPump, meshUpBusy: () => meshUp.size > 0 || meshSettled.length > 0,   // settled が残る間も pump を回す＝捨てた荷の参照を握り続けない meshUpPending: (key: string) => meshUp.has(key),   // 建物の小分け転送（2026-11-04）：renderworker が毎フレーム pump し、上がり切った（か捨てた）キーの ack を返す get hasTQ() { return !!tq; },
+		gpuInFlight: (maxAgeMs = 250) => { const now = performance.now(); while (gpuInFlight.length && now - gpuInFlight[0] >= maxAgeMs) gpuInFlight.shift(); return gpuInFlight.length; }, meshUpPump, meshUpBusy: () => meshUp.size > 0 || meshSettled.length > 0,   // settled が残る間も pump を回す＝捨てた荷の参照を握り続けない meshUpPending: (key: string) => meshUp.has(key),   // 建物の小分け転送（2026-11-04）：renderworker が毎フレーム pump し、上がり切った（か捨てた）キーの ack を返す get hasTQ() { return !!tq; },
 		shadowStats: () => shadow.on ? { on: true, active: shStat.active, passes: shStat.passes, skipped: shStat.skipped, ...(shStat.last || {}), cascades: shStat.cascades || [] } : null,   // 影の計器（#112 段 0・?hud=1 のテレメトリ）＝消している間は null
 		analysis,   // 日影時間・可視域の GPU 版（2026-10-24）＝描いている物から測る
 		depthFormat: DEPTH, depthRZ: RZ ? RZ_NEAR : 0,   // 深度の形式と持ち方（0＝対数深度・正＝逆向きの浮動小数深度の near）＝gint・点群・three.js などホストに載る描き手が合わせる
