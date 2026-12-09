@@ -2,7 +2,7 @@
 // kind：e＝普通のタイル（塗り・線・注記・建物）／b＝建物だけの子（取り足し）／u＝下敷き（層を絞った祖先・塗りを細分する・注記と建物は無し）
 import { hpxToTileFrame } from "./tilegrid.ts";
 import { buildHpxTilePayload, type TilePayload } from "./tilepayload.ts";
-import { createHpxVtSource, combineHpxVtSources, HPX_PARTIAL, type HpxVtSource, type HpxVtIndex } from "./healpix-vt-src.ts";
+import { createHpxVtSource, combineHpxVtSources, HPX_PARTIAL, hpxTileTime, type HpxVtSource, type HpxVtIndex } from "./healpix-vt-src.ts";
 import type { Style } from "./build.ts";
 import type { DecodedTile } from "./tileformat.ts";
 import { HAB_BIAS } from "./scene.ts";
@@ -51,6 +51,8 @@ export async function bakeBuildingHeights(p: TilePayload, order: number, npix: n
 	b.base = base;
 }
 
+const netDec = (d: unknown): { net?: number; dec?: number; kb?: number } => { const x = d && typeof d === "object" ? hpxTileTime.get(d) : undefined; return x ? { net: x.net, dec: x.dec, kb: x.kb } : {}; };
+
 export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, underlays: readonly (readonly string[])[], ground: HpxGroundBake | null = null): HpxTileBuilder {
 	const bstyle: Style = { layers: [], schema: style.schema }, uneeds = underlays.map(l => new Set(l));
 	// 建物だけの取り足し（kind "b"）は建物の層だけ解読する（2026-12-02・本人「建物を減らすのは最後の手段・別の高速化を」＝道・水・注記の層を解いて捨てていた）
@@ -69,7 +71,7 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 			p.labels = []; p.buildings = null;
 			if (li0) for (const op of p.dl.ops) op.li += li0;
 			if (partial) p.partial = true;
-			p.t = { fetch: t1 - t0, build: performance.now() - t1 };
+			p.t = { fetch: t1 - t0, build: performance.now() - t1, ...netDec(data) };
 			return p;
 		}
 		const p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, kind === "b" ? bstyle : style);
@@ -78,7 +80,7 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 		const t2 = performance.now();
 		if (ground && kind === "e") await bakeLineHeights(p, order, npix, ground).catch(e => console.warn("[equalTiles] line height bake failed", (e as Error)?.message ?? e));   // 焼けなくても線は出す
 		if (ground && p.buildings) await bakeBuildingHeights(p, order, npix, ground).catch(e => console.warn("[equalTiles] building height bake failed", (e as Error)?.message ?? e));   // 建物だけの子（b）も
-		p.t = { fetch: t1 - t0, build: t2 - t1, bake: performance.now() - t2 };
+		p.t = { fetch: t1 - t0, build: t2 - t1, bake: performance.now() - t2, ...netDec(data) };
 		return p;
 	};
 	return build;
