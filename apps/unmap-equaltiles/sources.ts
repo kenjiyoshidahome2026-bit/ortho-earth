@@ -64,8 +64,8 @@ export const PLATEAU_ATTRIBUTION = '<a href="https://www.mlit.go.jp/plateau/" ta
 /** 国ごとの全国 LoD2 の建物の束（MLT のメッシュ・目録の covers＝下の建物の足形を棟ごとに外す＝国境で隣の国の建物が消えない・2026-12-09 オランダ 3D BAG から）。
  *  既定で読む束。?lod2=<URL>[,<URL>…] で差し替え、?lod2=0 で読まない。ローエンド機は読まない（PLATEAU と同じ） */
 export const DEFAULT_LOD2: readonly string[] = [
-	"https://api.ortho-earth.com/bucket/GIS/hpx/lod2-nl-3dbag/",   // オランダ 3DBAG v2025.09.03 LoD2.2（2026-12-09・1,078 万棟・1.81 GB）
-	"https://api.ortho-earth.com/bucket/GIS/hpx/lod2-ch-swissbuildings3d/",   // スイス swissBUILDINGS3D 3.0 Beta（2026-12-09・232 万棟・1.08 GB）
+	"https://tiles.equaltiles.org/lod2-nl-3dbag/",   // オランダ 3DBAG v2025.09.03 LoD2.2（2026-12-09・1,078 万棟・1.81 GB）
+	"https://tiles.equaltiles.org/lod2-ch-swissbuildings3d/",   // スイス swissBUILDINGS3D 3.0 Beta（2026-12-09・232 万棟・1.08 GB）
 ];
 /** LoD2 の束の出典（置き場の名前で引く） */
 export const LOD2_ATTRIBUTIONS: readonly [RegExp, string][] = [
