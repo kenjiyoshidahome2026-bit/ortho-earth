@@ -4,7 +4,7 @@ import fs from "node:fs"; import os from "node:os"; import path from "node:path"
 import { fileURLToPath } from "node:url";
 import { register } from "node:module";
 register("../../tile-formats/src/node-hook.mjs", import.meta.url);
-const { dropFeatures, repPoint } = await import("../scripts/drop-covered-buildings.mjs");
+const { dropFeatures, repPoint, coveredFraction } = await import("../scripts/drop-covered-buildings.mjs");
 const { encodeHpxVt } = await import("../src/healpixvt.ts");
 const { lonLatToXYF, hpxPath, nestOf } = await import("../src/healpix.ts");
 const { meshToHpxTiles } = await import("../scripts/lib/mesh-tiles.mjs");
@@ -55,4 +55,9 @@ const o = decodeMVT(new Uint8Array(fs.readFileSync(path.join(out, rel)))), oi = 
 ok(o.buildings.features.length === 1 && o.buildings.features[0].id === 2 && /外した 1 棟/.test(log), "道具：PLATEAU の束と重なる棟を外す");
 ok(oi.tiles.length === 1 && oi.replaces?.[0] === "buildings" && oi.extent === EG && !oi.faces, "道具：目録は元の物（replaces・extent）を引き継ぎ、タイルの一覧は新しい");
 fs.rmSync(dir, { recursive: true, force: true });
+// 面積で外す（2026-12-09）：中庭のある輪（ロの字）で代表点が中庭の外に落ちても、足形の 7 割以上が足元に入れば外す
+{ const ring = [[0, 0], [10, 0], [10, 10], [0, 10]], all = () => true, none = () => false, left = x => x < 8;
+  ok(coveredFraction(ring, all) === 1 && coveredFraction(ring, none) === 0, "面積の割合：全部と無し");
+  const f = coveredFraction(ring, left); ok(f > 0.75 && f < 0.85, `面積の割合：左 8 割（${f.toFixed(2)}）`);
+  const L = [[0, 0], [10, 0], [10, 2], [2, 2], [2, 10], [0, 10]], fl = coveredFraction(L, (x, y) => x < 2 || y < 2); ok(fl === 1, "L 字：輪の外の格子点は数えない"); }
 console.log(`drop-covered: ${n} 件 OK`);
