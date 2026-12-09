@@ -64,8 +64,6 @@ export interface HpxVtFlowOptions {
 	coarseSlack?: number;
 	/** selectHpxLOD へそのまま渡す（tilePx・grid・maxTiles） */
 	select?: Pick<SelectHpxOptions, "tilePx" | "grid" | "maxTiles" | "stickyRatio" | "near">;
-	/** 回線が遅い時に枚数を減らす（基図 1 枚の時間のならし＞slowMs＝既定 2500 → 割る大きさ tilePx＝既定 720・同時 concurrency＝既定 8。＜fastMs＝既定 1200 で戻す）。無し＝しない */
-	slowNet?: { slowMs?: number; fastMs?: number; tilePx?: number; concurrency?: number };
 	/** 粗い段にしか無い層（全球の焼きの陸 earth＝Norder 9 まで）を、それより細かいタイルの下に敷く。
 	 *  出しているタイルの段が maxOrder より細かい時、その maxOrder の祖先を取り、layers の層だけを組んで一緒に結合する（切り抜かない＝祖先 1 枚ぶん丸ごと・重なりは作らない） */
 	underlay?: HpxUnderlay | HpxUnderlay[];
@@ -96,7 +94,7 @@ export interface HpxVtFlow {
 	/** 視点が変わったら呼ぶ（間引きは呼び手） */
 	/** lift＝地形のリフト球（selectHpxLOD の groundR・farR） */
 	update(cam: CameraPose, W: number, H: number, lift?: { groundR?: number; farR?: number }): void;
-	stats(): HpxVtFlowInfo & { bldFill: number; cached: number; /** 持っている組み立て済みタイルの幾何（MB・下敷きと建物の取り足しも） */ cachedMB: number; fetching: number; /** 回線が遅い扱い中 */ slowNet: boolean; tileMs: number; fetched: number; aborted: number; merges: number; tiles: HpxTile[] };
+	stats(): HpxVtFlowInfo & { bldFill: number; cached: number; /** 持っている組み立て済みタイルの幾何（MB・下敷きと建物の取り足しも） */ cachedMB: number; fetching: number; fetched: number; aborted: number; merges: number; tiles: HpxTile[] };
 	destroy(): void;
 }
 
@@ -108,21 +106,7 @@ export function hpxOverlap(a: HpxTile, b: HpxTile): boolean {
 
 interface Entry { t: HpxTile; p: TilePayload | null; /** 取得の失敗で空にしてある（本当に空のタイルではない）＝少し後に取り直す */ failed?: boolean; /** 建物を持つ（sink へ預けた後も分かるように） */ hasB?: boolean; /** sink へ預けた鍵 */ key?: string }   // p＝null は「空のタイル」（取りに行った結果、無かった）
 
-export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, bldRangeMin = 0, bldRangeMinCap = Infinity, underlay, minZoom = -Infinity, concurrency: conc0 = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select: select0 = {}, slowNet, onError = () => {}, retryMs = [2000, 6000, 20000, 60000], sink, builder }: HpxVtFlowOptions): HpxVtFlow {
-	// 回線が遅い時（2026-12-09 Kenji「回線が遅い」・M5 で基図 1 枚 4.5〜8 秒）＝基図 1 枚の時間（頼んでから届くまで）のならしが slowMs を越えたら、
-	//   割る大きさを tilePx に上げ・同時の本数を concurrency に下げて選び直す（枚数が減る＝空白が早く埋まる）。fastMs を下回ったら戻す
-	let concurrency = conc0, select = select0, slow = false, tAvg = 0;
-	const noteTime = (ms: number): void => {
-		if (!slowNet) return;
-		tAvg = tAvg ? tAvg * 0.8 + ms * 0.2 : ms;
-		const s = slow ? tAvg > (slowNet.fastMs ?? 1200) : tAvg > (slowNet.slowMs ?? 2500);
-		if (s === slow) return;
-		slow = s;
-		concurrency = s ? Math.min(conc0, slowNet.concurrency ?? 8) : conc0;
-		select = s ? { ...select0, tilePx: Math.max(select0.tilePx ?? 560, slowNet.tilePx ?? 720) } : select0;
-		console.info(`[hpxvt] slow network ${s ? "on" : "off"} (tile ${Math.round(tAvg)} ms)`);
-		if (pose) update(pose.cam, pose.W, pose.H, pose.lift);
-	};
+export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, bldRangeMin = 0, bldRangeMinCap = Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, retryMs = [2000, 6000, 20000, 60000], sink, builder }: HpxVtFlowOptions): HpxVtFlow {
 	let index: HpxVtIndex | null = null, faces: Set<number> | null = null, dead = false;
 	let pose: { cam: CameraPose; W: number; H: number; lift?: { groundR?: number; farR?: number } } | null = null;
 	let want: HpxTile[] = [], shown: HpxTile[] = [], sticky = new Set<number>(), center: [number, number] = [0, 0];
@@ -292,10 +276,9 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			const k = (b ? "b" : "e") + id;
 			if ((store.has(id) && !redo.has(k)) || inflight.has(id)) continue;
 			redo.delete(k);
-			const ac = new AbortController(); inflight.set(id, ac); const t0 = performance.now();
+			const ac = new AbortController(); inflight.set(id, ac);
 			load(t, b ? "b" : "e", 0, id, ac.signal).then(r => {
 				if (dead || ac.signal.aborted) { if (r.key) sink!.evict([r.key]); return; }
-				if (!b) noteTime(performance.now() - t0);
 				landed(store, id, t, b ? "b" : "e", r); fetched++;
 			}, e => { if (!ac.signal.aborted) { onError(e, t); landed(store, id, t, b ? "b" : "e", null); } })   // 失敗はその場は空として持ち、少し後に取り直す（failedLoad）
 				.finally(() => { if (inflight.get(id) === ac) inflight.delete(id); if (!dead) { pump(); settle(); } });
@@ -354,7 +337,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 
 	return {
 		update,
-		stats: () => ({ ...info(), bldFill: bshown.length, cached: cache.size, cachedMB: +((bytesOf(cache) + bytesOf(bcache) + bytesOf(ucache)) / 1048576).toFixed(3), fetching: inflight.size, slowNet: slow, tileMs: Math.round(tAvg), fetched, aborted, merges, tiles: shown.slice() }),
+		stats: () => ({ ...info(), bldFill: bshown.length, cached: cache.size, cachedMB: +((bytesOf(cache) + bytesOf(bcache) + bytesOf(ucache)) / 1048576).toFixed(3), fetching: inflight.size, fetched, aborted, merges, tiles: shown.slice() }),
 		destroy() { dead = true; for (const tm of retryT) clearTimeout(tm); retryT.clear(); for (const ac of inflight.values()) ac.abort(); inflight.clear(); if (sink) { const keys = [...cache.values(), ...bcache.values(), ...ucache.values()].map(e => e.key).filter((k): k is string => !!k); if (keys.length) sink.evict(keys); } cache.clear(); bcache.clear(); for (const ac of uinflight.values()) ac.abort(); uinflight.clear(); ucache.clear(); if (mergeT) clearTimeout(mergeT); mergeT = 0; },
 	};
 }

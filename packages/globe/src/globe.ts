@@ -4196,7 +4196,6 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({
 				source: hpxSrc, li0: v.USER_LI0,
 				concurrency: Math.max(1, Math.min(128, qNum(/[?&]hpxconc=(\d+)/, LOW_MEM ? 8 : 32))),   // 低メモリ端末は 8（2026-12-09・Android 実機 Galaxy Tab A11+：1 枚の受け取りが同時数にほぼ比例して延び〈32 本で 1 枚 1.7〜3.2 秒・8 本で 0.13〜0.17 秒〉、止まってから細かい段が揃うまで スイス z11.5 6.3 → 4.5 秒・チロル z11 3.7 → 3.7 秒。4 本は組み立てが追い付かず遅い）   // 同時に取る枚数（2026-12-03・M1 の実測：16 枚の枠が動かした後ずっと埋まり、新しく要るタイルが p50 0.6 秒待っていた）。?hpxconc=N で比べる
-				slowNet: /[?&]hpxslow=0/.test(location.search) ? undefined : { slowMs: qNum(/[?&]hpxslowms=(\d+)/, 2500) },   // 回線が遅い時（基図 1 枚のならし＞2.5 秒）は 720 で割り・同時 8 本に下げる（2026-12-09・M5 で 1 枚 4.5〜8 秒の時）。?hpxslow=0＝しない
 				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}), ...(EQT?.buildingsRange != null ? hpxBldRange(EQT.buildingsRange) : {}), ...(EQT?.orderMinZoom ? { orderMinZoom: EQT.orderMinZoom } : {}),
 				style: hpxStyle,
 				...((): { select?: { near?: boolean; tilePx?: number } } => { const near = /[?&]hpxnear=1/.test(location.search), px = qNum(/[?&]hpxpx=(\d+)/, LOW_MEM ? 720 : 0); return near || px ? { select: { ...(near ? { near } : {}), ...(px ? { tilePx: px } : {}) } } : {}; })(),   // ?hpxpx=N＝タイルを割る大きさ（CSS px・既定 560）。低メモリ端末は 720（2026-12-09・Kenji が 560／720／900 の見た目を見て選んだ）：Android の画面の大きさで、止まった所で受け取る基図が 3 割減。手前の見た目は同じ・900 は奥の地名が消える   // ?hpxnear=1＝段選びを「一番手前の所の縮尺」で（傾けた時の中央の粗い楔を無くす試し・既定にするかは通信の重さを測ってから）
