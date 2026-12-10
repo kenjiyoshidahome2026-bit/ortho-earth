@@ -265,7 +265,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 			if (demHave.has(key)) return;
 			let p = demGoing.get(key);
 			if (!p) {
-				p = demAsk({ type: "call", id: 0, method: "tile", args: [k, np] }, { lon: ll[0], lat: ll[1], r: 29.3 / 2 ** k }, demHome(k, np)).then(r => {
+				p = demAsk({ type: "call", id: 0, method: "tile", args: [k, np, "warm"] }, { lon: ll[0], lat: ll[1], r: 29.3 / 2 ** k }, demHome(k, np)).then(r => {
 					demGoing.delete(key); if (r.ok) { demHave.add(key); if (demHave.size > 8192) demHave.clear(); }
 				});
 				demGoing.set(key, p);
