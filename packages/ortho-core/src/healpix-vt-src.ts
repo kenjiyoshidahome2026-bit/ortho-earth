@@ -177,7 +177,7 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 					const anc = Math.floor(npix / 4 ** (order - eo));
 					let p = ancCache.get(extra)!.get(eo + "/" + anc);
 					if (!p) { p = extra.tile(eo, anc, null, null); const m = ancCache.get(extra)!; m.set(eo + "/" + anc, p); if (m.size > 48) m.delete(m.keys().next().value!); p.catch(() => m.delete(eo + "/" + anc)); }
-					try { const d = await p; return (d as { __empty?: true }).__empty ? null : { d: hpxPointsToChild(d as Record<string, DecodedLayer>, eo, anc, order, npix), replaces: x.replaces, covers: null }; }
+					try { const d = await p; const m = (d as { __empty?: true }).__empty ? null : hpxPointsToChild(d as Record<string, DecodedLayer>, eo, anc, order, npix); return m && !(m as { __empty?: true }).__empty ? { d: m, replaces: x.replaces, covers: null } : null; }   // 写して空＝足さない（空の印を本体へ混ぜると本体ごと空になる＝アルプスの森・道と東京湾の水が消えた・2026-12-10）
 					catch (e) { if (signal?.aborted) throw e; onExtraError(e); return FAIL; }
 				}
 			}
