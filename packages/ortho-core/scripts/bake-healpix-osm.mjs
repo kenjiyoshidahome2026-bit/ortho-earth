@@ -251,7 +251,7 @@ function worker() {
 		return { seen, used, bpieces };
 	}
 	let gdem = null;
-	const groundDem = () => gdem ??= createHpxDem({ index: checkHpxDemIndex(JSON.parse(fs.readFileSync(path.join(GROUND_DEM, "index.json"), "utf8"))), lowMem: true,
+	const groundDem = () => gdem ??= createHpxDem({ index: checkHpxDemIndex((j => ({ faces: Array.from({ length: 12 }, (_, face) => ({ face, file: `face${face}.pmtiles` })), ...j }))(JSON.parse(fs.readFileSync(path.join(GROUND_DEM, "index.json"), "utf8")))),   /* 詰める前の束（faces が無い）も読む */ lowMem: true,
 		fetchRaw: async (o, n) => { const f = path.join(GROUND_DEM, hpxPath(o, n, "hpxd")); return fs.existsSync(f) ? new Uint8Array(fs.readFileSync(f)) : null; } });
 	async function pack(files) {   // 1 つの束（働き手ごとのファイルの組）→ タイル。返り＝[相対パス, 大きさ] の列
 		// 記憶を抑える：まず行を文字列のままタイルごとに分け（＝ファイルの大きさ程度）、座標の配列に開くのは 1 タイルずつ（開いた配列は文字列の 20 倍ほど重い＝束ごと開くと全国で 100 GB 級になった・2026-11-27）

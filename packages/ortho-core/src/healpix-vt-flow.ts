@@ -210,7 +210,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		if (cam.zoom < minZoom || (lv ? lvTop < 0 : Math.round(cam.zoom - 3) < index.minOrder - coarseSlack)) want = [];   // 遠すぎる＝出さない（地球全体を最小の段で埋めに行かない）
 		else if (lv) {   // 段飛ばしの束：段は z だけで決める（整数の z で切替え）・遠景は step 段粗く
 			const split = new Set<number>();
-			want = selectHpxLOD(cam, W, H, { ...select, minOrder: Math.max(index.minOrder, lvTop - lv.step), maxOrder: lvTop, stride: lv.step, farPx: lv.farPx ?? 1200, sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
+			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: lvTop, stride: lv.step, farPx: lv.farPx ?? 1200, sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));
 			sticky = split; far = () => false; rangeDeg = 0;
 		} else {
