@@ -135,22 +135,52 @@ export const HPX_PARTIAL = "__partial";
  *  目録・面・段の範囲は本体のもの。タイルは全部を並べて取って層を並べる（同じ名前の層は本体・先の足しを残す）。足しの範囲の外の段・束の無い面・頼まれた層の無い束は取りに行かない。
  *  足しが読めない時は本体と読めた足しだけ（足しの失敗で地図を止めない・印 HPX_PARTIAL で流れが少し後に取り直す）
  *  足しの目録に replaces があれば（地理院の束・2026-12-05）、その束がタイルを持つ所では本体と先の足しのその名前の層を捨てて、足しの層を使う＝日本の中は地理院・外は OSM */
+/** 祖先のタイル（eo, anc）の点を、子の枠（order, npix）のタイル座標へ写す（枠の外の点は捨てる）。点でない地物は捨てる（地名の束は点だけ） */
+export function hpxPointsToChild(d: Record<string, DecodedLayer>, eo: number, anc: number, order: number, npix: number): TileData {
+	const a = cellOf(eo, anc), c = cellOf(order, npix), k = 2 ** (order - eo), out: Record<string, DecodedLayer> = {};
+	for (const [name, L] of Object.entries(d)) {
+		if (!L?.features) continue;
+		const E = L.extent, ox = (c.ix - a.ix * k) * E, oy = (c.iy - a.iy * k) * E, fs = [];
+		for (const f of L.features) {
+			if (f.type !== "Point" || !f.geom) continue;
+			const g = f.geom.coords, keep: number[] = [];
+			for (let i = 0; i < g.length; i += 2) { const x = g[i] * k - ox, y = g[i + 1] * k - oy; if (x >= 0 && x < E && y >= 0 && y < E) keep.push(x, y); }
+			if (keep.length) fs.push({ ...f, geom: { coords: Int32Array.from(keep), ends: keep.map((_, i) => i + 1).filter(i => i % 2 === 0) } });
+		}
+		if (fs.length) out[name] = { extent: E, features: fs };
+	}
+	return (Object.keys(out).length ? out : { __empty: true }) as TileData;
+}
 export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | HpxVtSource[], onExtraError: (e: unknown) => void = () => {}): HpxVtSource {
 	const extras = Array.isArray(extraIn) ? extraIn : [extraIn];
 	const FAIL = Symbol("extra failed");
 	const cell = { face: 0, ix: 0, iy: 0 };
-	type XIndex = { minOrder: number; maxOrder: number; faces: Set<number>; layers: Set<string> | null; replaces: string[] | null; covers: string[] | null; cover: { order: number; cells: Set<number> } | null };
+	type XIndex = { minOrder: number; maxOrder: number; faces: Set<number>; layers: Set<string> | null; replaces: string[] | null; covers: string[] | null; cover: { order: number; cells: Set<number> } | null; levels: HpxLevels | null };
 	const inCover = (x: XIndex, order: number, npix: number) => !!x.cover && order >= x.cover.order && x.cover.cells.has(Math.floor(npix / 4 ** (order - x.cover.order)));
 	const one = (extra: HpxVtSource) => {
 		// 足しの目録：読めなかった結果は持ち続けない（1.5 秒あけて読み直す＝流れの最初の取り直し（2 秒後）で戻る。2026-11-30：配信が止まった間に開いた頁で、読み直すまで緑と地名が全域で出なかった）
 		let xi: Promise<XIndex | null> | null = null, xiFail = 0;
 		const xIndex = () => {
 			if (xiFail && Date.now() - xiFail > 1500) { xi = null; xiFail = 0; }
-			return xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)), layers: Array.isArray(i.layers) && i.layers.length ? new Set(i.layers) : null, replaces: i.replaces?.length ? i.replaces : null, covers: i.covers?.length ? i.covers : null, cover: i.cover ? { order: i.cover.order, cells: new Set(i.cover.cells) } : null }), e => { xiFail = Date.now(); onExtraError(e); return null; });
+			return xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)), layers: Array.isArray(i.layers) && i.layers.length ? new Set(i.layers) : null, replaces: i.replaces?.length ? i.replaces : null, covers: i.covers?.length ? i.covers : null, cover: i.cover ? { order: i.cover.order, cells: new Set(i.cover.cells) } : null, levels: i.levels ?? null }), e => { xiFail = Date.now(); onExtraError(e); return null; });
 		};
 		return async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<{ d: TileData | null; replaces: string[] | null; covers?: string[] | null } | null | typeof FAIL> => {
 			const x = await xIndex();
 			if (!x) return FAIL;
+			// 自分の段の目盛り（levels）を持つ足しの束（地名の束＝OSM より粗い段・1 枚が 4 つ分の z・2026-12-10）：本体の段 order を地図の z（本体の zoomOffset）へ戻し、足しの束の段へ下ろして祖先のタイルを読み、点をこの枠へ写す
+			if (x.levels) {
+				const ml = (await mainIndex())?.levels;
+				const eo = hpxLevelOrder(x.levels, x.minOrder, x.maxOrder, order + (ml?.zoomOffset ?? 3));
+				if (eo < 0 || !x.faces.has(cellOf(order, npix, cell).face)) return null;
+				if (need && x.layers && ![...need].some(l => x.layers!.has(l))) return null;
+				if (eo < order) {
+					const anc = Math.floor(npix / 4 ** (order - eo));
+					let p = ancCache.get(extra)!.get(eo + "/" + anc);
+					if (!p) { p = extra.tile(eo, anc, null, null); const m = ancCache.get(extra)!; m.set(eo + "/" + anc, p); if (m.size > 48) m.delete(m.keys().next().value!); p.catch(() => m.delete(eo + "/" + anc)); }
+					try { const d = await p; return (d as { __empty?: true }).__empty ? null : { d: hpxPointsToChild(d as Record<string, DecodedLayer>, eo, anc, order, npix), replaces: x.replaces, covers: null }; }
+					catch (e) { if (signal?.aborted) throw e; onExtraError(e); return FAIL; }
+				}
+			}
 			// 置き換える束の範囲の中で、この束にタイルが無い（段の外・海）＝本体の置き換える層は捨てる（中身は足さない）
 			const none = x.replaces && inCover(x, order, npix) ? { d: null, replaces: x.replaces } : null;
 			if (order < x.minOrder || order > x.maxOrder || !x.faces.has(cellOf(order, npix, cell).face)) return none;
@@ -160,6 +190,9 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 			catch (e) { if (signal?.aborted) throw e; onExtraError(e); return FAIL; }
 		};
 	};
+	const ancCache = new Map<HpxVtSource, Map<string, Promise<TileData>>>(extras.map(e => [e, new Map()]));   // 足しの束の祖先のタイル（子の枠ごとに読み直さない）
+	let mi: Promise<HpxVtIndex | null> | null = null;
+	const mainIndex = () => mi ??= main.index().catch(() => { mi = null; return null; });
 	const extraTiles = extras.map(one);
 	const tile = async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<TileData> => {
 		const [a, ...bs] = await Promise.all([main.tile(order, npix, signal, need), ...extraTiles.map(f => f(order, npix, signal, need))]);

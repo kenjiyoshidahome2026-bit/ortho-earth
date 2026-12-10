@@ -82,7 +82,8 @@ function nameLayer(id: string, layer: string, minzoom: number, filter: unknown[]
 /** 同じ名前の市町村の字を置かない間隔（画面 px）。地理院の注記は 1 つの市町村名を 10〜20 km おきに 2〜3 点持つ（甲府市・甲州市は 3 点）＝z12（1 px 約 19 m）で 1 画面に 2 つ出た */
 export const PLACE_SPACING = 1200;
 function placeLayer(id: string, kinds: string[], size: unknown, color: string, minzoom = 0, spacing = 0): Layer {
-	return { id, type: "symbol", "source-layer": "places", ...(minzoom ? { minzoom } : {}), filter: ["all", kindIs(...kinds), ["has", "name"]],
+	return { id, type: "symbol", "source-layer": "places", ...(minzoom ? { minzoom } : {}), metadata: { "ortho:minzoomKey": "minzoom" },   // 地名ごとの出す z（地名の束が焼き込む・無い束では効かない）
+		filter: ["all", kindIs(...kinds), ["has", "name"]],
 		layout: { "text-field": nameExpr(NAMES), "text-size": size, "symbol-sort-key": ["-", 0, ["coalesce", ["get", "population"], 0]], ...(spacing ? { "symbol-spacing": spacing } : {}) },
 		paint: { "text-color": color, "text-halo-color": C.halo, "text-halo-width": 1.4 } };
 }

@@ -117,11 +117,25 @@ function classifyLanduse(t) {
 }
 // 点の名前（2026-11-30・本人「粗い段の名前」）：place と駅。min＝出し始める段（Norder 5≒z8・9≒z12）。国・州は入れない（低倍率はエンジンの世界帯が出す）
 const PLACE = { city: 5, town: 7, village: 9, suburb: 9, quarter: 10, neighbourhood: 10, hamlet: 11 };
+// 地名ごとの出す z（--place-z・2026-12-10・本人「z ごとに変えて動きを」＋地名は別の束）：種類ごとの z から、人口が多いほど 0.5 刻みで早く（半桁ごとに 0.5・最大 1.5）。
+//   出す段＝その z で読まれる段（levels＝step・zoom-offset）まで下ろす＝タイルの段では裁かず、描く側が属性 minzoom で z ごとに出し入れ（style の metadata "ortho:minzoomKey"）
+const PLACE_Z = { city: [7.5, 1e5], town: [9, 1e4], village: [10.5, 1e3], suburb: [10.5, 1e4], quarter: [13, 0], neighbourhood: [13.5, 0], hamlet: [13.5, 0], station: [13, 0] };
+const PLACE_ZMODE = process.argv.includes("--place-z");
+function placeZ(kind, pop) {
+	const [z0, ref] = PLACE_Z[kind]; let z = z0;
+	if (ref && pop > ref) z -= 0.5 * Math.min(3, Math.floor(2 * Math.log10(pop / ref)));
+	return z;
+}
+const zOrder = z => { const k = Math.floor(z + 1e-9) - ZOOM_OFFSET; return k < MIN ? MIN : MIN + Math.floor((k - MIN) / STEP) * STEP; };   // その z で読まれる段（hpxLevelOrder と同じ）
 function classifyPoint(t) {
 	if (!t.name) return null;
 	const p = { name: t.name }; if (t["name:en"]) p["name:en"] = t["name:en"];
-	if (t.place && PLACE[t.place] !== undefined) { p.kind = t.place; const n = parseInt(String(t.population || "").replace(/[^0-9]/g, ""), 10); if (n > 0) p.population = n; return { layer: "places", min: PLACE[t.place] - (n >= 1e6 ? 1 : 0), props: p, nameFrom: 0 }; }   // 百万都市は 1 段早く
-	if (t.railway === "station" || (t.public_transport === "station" && t.railway)) { p.kind = "station"; if (t.station) p.kind_detail = t.station; return { layer: "places", min: 9, props: p, nameFrom: 0 }; }
+	if (t.place && PLACE[t.place] !== undefined) {
+		p.kind = t.place; const n = parseInt(String(t.population || "").replace(/[^0-9]/g, ""), 10); if (n > 0) p.population = n;
+		if (PLACE_ZMODE) { p.minzoom = placeZ(t.place, n > 0 ? n : 0); return { layer: "places", min: zOrder(p.minzoom), props: p, nameFrom: 0 }; }
+		return { layer: "places", min: PLACE[t.place] - (n >= 1e6 ? 1 : 0), props: p, nameFrom: 0 };   // 百万都市は 1 段早く
+	}
+	if (t.railway === "station" || (t.public_transport === "station" && t.railway)) { p.kind = "station"; if (t.station) p.kind_detail = t.station; if (PLACE_ZMODE) { p.minzoom = placeZ("station", 0); return { layer: "places", min: zOrder(p.minzoom), props: p, nameFrom: 0 }; } return { layer: "places", min: 9, props: p, nameFrom: 0 }; }
 	return null;
 }
 function classifyPoly(t) {
