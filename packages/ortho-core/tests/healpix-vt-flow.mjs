@@ -446,5 +446,24 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(src.log.length === n1, "揃った後は取り直さない");
 	flow.destroy();
 }
+// 飛行の行き先を先に読む（prefetch・2026-12-11）：今の欲しい分の後に読む・視点の更新で止めない・着いたら取り直さずに出る
+{
+	const src = fakeSource(), OSAKA = [135.5, 34.69];
+	const flow = createHpxVtFlow({ source: src, concurrency: 1e6, mergeWait: 1, onScene: () => {} });
+	flow.update(camAt(11), W, H); await sleep(5); flow.update(camAt(11), W, H); await sleep(5);
+	const n0 = src.log.length;
+	flow.prefetch(camAt(11, OSAKA), W, H); await sleep(5);
+	const near = (l, c) => Math.hypot(nestToLonLat(l.order, l.npix)[0] - c[0], nestToLonLat(l.order, l.npix)[1] - c[1]) < 2;
+	const ahead = src.log.slice(n0);
+	ok(n0 > 0 && ahead.length > 0 && ahead.every(l => near(l, OSAKA)) && src.log.slice(0, n0).every(l => near(l, TOKYO)), `行き先は今の分の後に取る（今 ${n0}・行き先 ${ahead.length}）`);
+	flow.update(camAt(11.01), W, H); await sleep(5);
+	ok(flow.stats().fetching >= ahead.length, "視点が動いても行き先の取得は止めない");
+	src.openAll(); await until(() => flow.stats().fetching === 0);
+	const n1 = src.log.length;
+	flow.prefetch(null); flow.update(camAt(11, OSAKA), W, H); await sleep(5); flow.update(camAt(11, OSAKA), W, H);
+	await until(() => flow.stats().pending === 0);
+	ok(src.log.length === n1 && flow.stats().pending === 0, `着いたら控えから出る（取り直し ${src.log.length - n1}）`);
+	flow.destroy();
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");
