@@ -36,7 +36,7 @@ self.onmessage = async (e: MessageEvent<TileRequest>) => {
 		port.onmessage = (ev: MessageEvent) => {
 			early.push(ev);
 			if (early.length > 1) return;
-			void groundSetup().then(() => import("../hpxground-remote.ts")).then(g => { g.serveHpxGroundPort(port); for (const e of early.splice(0)) port.onmessage?.(e); });
+			void groundSetup().then(() => import("../hpxground-serve.ts")).then(g => { g.serveHpxGroundPort(port); for (const e of early.splice(0)) port.onmessage?.(e); });
 		};
 		return;
 	}
