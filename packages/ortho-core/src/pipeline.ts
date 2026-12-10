@@ -253,11 +253,12 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 		const ls = laneOf();
 		poolAdd(where, wi => { const mid = ++demSeq; demWait.set(mid, { cb: res, wi }); ls[wi].postMessage({ ...m, id: mid }); }, pin);
 	});
+	// 段は基図の段 −2（DEM の 1 枚＝基図の 4×4 枚分・地形の網はそれより細かい標高を使わない。最細の段を全部の基図に読ませると、傾けた奥の要らない DEM まで 3 倍読んだ）
 	const demBefore = (order: number, npix: number, ll: [number, number]): Promise<void> => {
 		if (!demUrl) return Promise.resolve();
 		return (demTop ??= demAsk({ type: "index", id: 0 }, { lon: NaN, lat: NaN, r: 0 }).then(r => r.ok && r.index ? r.index.maxOrder : -1)).then(top => {
 			if (top < 0) return;
-			const k = Math.min(order, top), np = Math.floor(npix / 4 ** (order - k)), key = k + "/" + np;
+			const k = Math.max(0, Math.min(order - 2, top)), np = Math.floor(npix / 4 ** (order - k)), key = k + "/" + np;
 			if (demHave.has(key)) return;
 			let p = demGoing.get(key);
 			if (!p) {
@@ -280,7 +281,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 			w.postMessage({ type: "hpx", id, order: job.order, npix: job.npix, kind: job.kind, s: job.s, buildings: job.buildings, ta: performance.timeOrigin + performance.now() } satisfies TileRequest);
 		}); };
 		// 取るのは同時に（DEM を待ってから取ると往復が 2 回分になる・1425 の初版で止まってから 1 秒あまり何も出なかった）。出すのは DEM が揃ってから＝上がる順は DEM が先
-		const demP = demBefore(job.order, job.npix, ll);
+		const demP = job.kind === "b" ? Promise.resolve() : demBefore(job.order, job.npix, ll);   // 建物だけの取り足しは DEM を待たない（Kenji 2026-12-11「建物を読む時、dem が不要」）
 		const res0 = resolve; resolve = ((v: HpxBuilt | null) => { void demP.then(() => res0(v), () => res0(v)); }) as typeof resolve;
 		start();
 		signal.addEventListener("abort", () => {
