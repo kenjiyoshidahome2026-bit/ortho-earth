@@ -212,7 +212,8 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			const split = new Set<number>();
 			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: lvTop, stride: lv.step, farPx: lv.farPx ?? 1200, sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));
-			sticky = split; far = () => false; rangeDeg = 0;
+			// 段飛ばしでは最も細かい段（建物入り）が topMinZoom より手前の z でも選ばれる（N12＝z13〜15）＝段を下げず、建物だけ描かない（2026-12-10：z14 で建物が立っていた）
+			sticky = split; far = cam.zoom < topMinZoom ? () => true : () => false; rangeDeg = 0;
 		} else {
 			const split = new Set<number>();
 			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: capOrder(cam.zoom, deep ? Math.max(top0, deep.maxOrder) : top0), ...(deep ? { maxOrderAt: (o: number, n: number) => o < deep.coverOrder ? capOrder(cam.zoom, Math.max(top0, deep.maxOrder)) : capOrder(cam.zoom, hpxInDeep(deep, o, n) ? deep.maxOrder : top0) } : {}), sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
