@@ -223,8 +223,8 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 		return key;
 	};
 	// 標高タイルの持ち場（2026-12-11・Kenji「読めているタイルは、ちゃんと保持して」）：同じ所の標高は、いつも同じ worker が読んで控えに持つ。
-	// 決め方＝Norder 5 の祖先（それより粗い段はその番地）で worker を決める＝細かい段の頼み（地面の patch・アトラスの tile）とその祖先の DEM が同じ worker に落ちる
-	const DEM_HOME_L = 5;
+	// 決め方＝Norder 7 の祖先（5 だと見える範囲の DEM が 1〜2 本に寄って詰まった）（それより粗い段はその番地）で worker を決める＝細かい段の頼み（地面の patch・アトラスの tile）とその祖先の DEM が同じ worker に落ちる
+	const DEM_HOME_L = 7;
 	const demHome = (order: number, npix: number): number => {
 		const a = order >= DEM_HOME_L ? Math.floor(npix / 4 ** (order - DEM_HOME_L)) : npix * 4 ** (DEM_HOME_L - order);
 		return ((a * 2654435761) >>> 0) % NW;
@@ -279,7 +279,10 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 			pending.set(id, { resolve: resolve as never, reject, key: job.key, w, slot: k, noUrl: true, hpx: true, t0: tq, wi: k });
 			w.postMessage({ type: "hpx", id, order: job.order, npix: job.npix, kind: job.kind, s: job.s, buildings: job.buildings, ta: performance.timeOrigin + performance.now() } satisfies TileRequest);
 		}); };
-		void demBefore(job.order, job.npix, ll).then(start);
+		// 取るのは同時に（DEM を待ってから取ると往復が 2 回分になる・1425 の初版で止まってから 1 秒あまり何も出なかった）。出すのは DEM が揃ってから＝上がる順は DEM が先
+		const demP = demBefore(job.order, job.npix, ll);
+		const res0 = resolve; resolve = ((v: HpxBuilt | null) => { void demP.then(() => res0(v), () => res0(v)); }) as typeof resolve;
+		start();
 		signal.addEventListener("abort", () => {
 			if (wi < 0) { gone = true; if (qk) { hpxWaiting.delete(qk); queue?.remove(qk); } reject(new Error("aborted")); return; }   // キューで待っているだけ＝取り下げる
 			if (!pending.delete(id)) return;
