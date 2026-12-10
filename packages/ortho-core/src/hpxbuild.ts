@@ -90,7 +90,7 @@ export function createHpxBuilder(init: HpxBuildInit): HpxTileBuilder {
 	const main = createHpxVtSource({ baseUrl: init.baseUrl });
 	const extras = ([] as string[]).concat(init.extraUrl ?? []).map(u => createHpxVtSource({ baseUrl: u }));
 	const source = extras.length ? combineHpxVtSources(main, extras, e => console.warn("[equalTiles] extra failed", (e as Error)?.message ?? e)) : main;
-	const g = init.ground?.url ? { dem: sharedHpxDem(init.ground.url, { lowMem: !!init.ground.lowMem }), errorPx: init.ground.errorPx, minErrorM: init.ground.minErrorM, maxOrder: init.ground.maxOrder ?? null } : null;
+	const g = init.ground?.url ? { dem: sharedHpxDem(typeof location !== "undefined" ? new URL(init.ground.url, location.href).href : init.ground.url, { lowMem: !!init.ground.lowMem }), errorPx: init.ground.errorPx, minErrorM: init.ground.minErrorM, maxOrder: init.ground.maxOrder ?? null } : null;
 	const b = hpxTileBuilder(source, init.style, init.li0, init.underlays, g);
 	b.seed = (index, which) => source.seed?.(index, which);
 	return b;

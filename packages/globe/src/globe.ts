@@ -1764,7 +1764,7 @@ function onMove() {
 // 敷かないと圏外は紙色＝l=terrain の等高線が乗ると「白い偽の陸」に見える）。z≥8・sea.minzoom(z9) ゲート共有。
 if (!style.ext) style.emptySea = "water";   // 外来 style＝空タイルに水を敷かない（誰の「水」か分からない）
 let vtdAnchorsOn = false;   // #123：vtdraw が作られてから差し込む位置を配る（それまで＝起動の途中のテーマ・生成層の再ビルドから呼ばれても何もしない＝後で宣言する束縛に触れない）
-const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxIndex, hpxBuild, setStyle: setPipelineStyle0, setDrape: setPipelineDrape, destroy: destroyPipeline } = createPipeline({
+const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxIndex, hpxBuild, setStyle: setPipelineStyle0, setDrape: setPipelineDrape, destroy: destroyPipeline, groundPorts: pipelineGroundPorts } = createPipeline({
 	style, tileUrl: (z, x, y) => BASE_SOURCE.tileUrl(z, x, y) as string, requestDraw: requestDraw, scenePort: sceneChan.port1, onTile, ell: ELL_ON, workerFactory: hostWorker, request: requester.forTiles(),   // タイル/シーン worker もアプリの入口で・request＝transformRequest/addProtocol（#37）・tileUrl は関数で包む＝map.setStyle で基図の置き場を差し替えられる
 	encoding: () => BASE_SOURCE.encoding || "mvt",   // 基図タイルの形式（mvt｜mlt・#88）＝tileUrl と同じく関数で包む（setStyle で置き場と一緒に替わる）
 	tileQueue: !/[?&]tileq=0/.test(location.search),
@@ -1793,6 +1793,11 @@ const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxI
 	// merge の ack（fallback＝CPU merge 経路のみ。multi_draw では renderer 適用時の dlApplied が同じ関数を呼ぶ）
 	onMerged: (slot, sig) => onSceneApplied(slot as string, sig as string),
 });
+// 標高（DEM）も基図と同じ tile worker で作る（2026-12-10・Kenji「DEM も共通の worker で」「高速化を考えてね」）：別の ground worker を作らず、描画の worker の標高の窓口に
+// tile worker への口（1 本に 1 つ）と混み具合（基図の 1 枚と標高の頼みの合計・SharedArrayBuffer）を渡す＝空いた worker が次を作る。控えの予算は今の ground worker の合計と同じ（192 MB・低メモリ 64 MB）を本数で割る。
+// ?dempool=0＝今までどおり別の ground worker（比べ用）。?demworker=0／?groundworker=0 は今までどおり描画のスレッドで読む
+const DEM_POOL = !/[?&]dempool=0/.test(location.search) && !/[?&](demworker|groundworker)=0/.test(location.search);
+if (DEM_POOL) { const g = pipelineGroundPorts((LOW_MEM ? 64 : 192) * 1048576); renderWorker.postMessage({ type: "groundPorts", ports: g.ports, load: g.load }, g.ports); }
 const setPipelineStyle: GlobeScope["setPipelineStyle"] = (st, keep) => { setPipelineStyle0(st, keep); if (!keep) sendUserAnchors(); sendPtFsLayers(st); };   // 基図の層の添字（li）が動く＝vector の描く層の差し込む位置も配り直す（#123）
 // 基図の feature-state を読む層（paint 表の (b) 類の段 3・md＝GL2・WebGPU（2026-11-01 から））＝描き手が状態の置かれた地物の行を評価し直す（状態は api/style.ts の setFeatureState が "ptFs" で送る）。
 // style が変わるたびに全部を置き換える（表を読まない描き手＝WebGPU は素通しする）
@@ -4427,7 +4432,10 @@ function shadeHpxDem(url0: string) {
 	if (/[?&](demworker|groundworker)=0/.test(location.search)) return sharedHpxDem(url, { lowMem: LOW_MEM });
 	let d = shadeDems.get(url);
 	if (!d) {
-		const r = remoteHpxGroundDem(() => { const ch = new MessageChannel(); renderWorker.postMessage({ type: "hpxDemPort", url, lowMem: LOW_MEM, port: ch.port2 }, [ch.port2]); return hpxGroundPortLike(ch.port1); }, url, { lowMem: LOW_MEM, workers: LOW_MEM ? 1 : 2 });
+		// 共通の worker の時は tile worker へ直に頼む（描画の worker を中継しない・同じ混み具合を見る）
+		const pool = DEM_POOL ? pipelineGroundPorts() : null;
+		const r = pool ? remoteHpxGroundDem(i => pool.ports[i] ? hpxGroundPortLike(pool.ports[i]) : null, url, { lowMem: LOW_MEM, workers: pool.ports.length, load: pool.load })
+			: remoteHpxGroundDem(() => { const ch = new MessageChannel(); renderWorker.postMessage({ type: "hpxDemPort", url, lowMem: LOW_MEM, port: ch.port2 }, [ch.port2]); return hpxGroundPortLike(ch.port1); }, url, { lowMem: LOW_MEM, workers: LOW_MEM ? 1 : 2 });
 		shadeDems.set(url, d = r ? hpxDemOfRemote(r) : sharedHpxDem(url, { lowMem: LOW_MEM }));
 	}
 	return d;

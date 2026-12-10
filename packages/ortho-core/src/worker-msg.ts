@@ -26,7 +26,10 @@ export interface TileHpxInitRequest extends HpxBuildInit { type: "hpxInit" }
 export interface TileHpxIndexRequest { type: "hpxIndex"; index: import("./healpix-vt-src.ts").HpxVtIndex; which?: "extra" | number }
 /** main → tile worker：EqualTiles のタイル 1 枚（kind＝e 普通・b 建物だけ・u 下敷き＝s 番目）。buildings＝建物の幾何も預ける */
 export interface TileHpxRequest { type: "hpx"; id: number; order: number; npix: number; kind: HpxBuildKind; s: number; buildings: boolean; /** 頼んだ時刻（performance.timeOrigin＋now・ms）＝worker が受け取るまでの待ち（lag）を測る */ ta?: number }
-export type TileRequest = TileInitRequest | TileSetStyleRequest | TileAbortRequest | TileBuildRequest | TileHpxInitRequest | TileHpxIndexRequest | TileHpxRequest;
+/** main → tile worker：標高（DEM）の頼みの口（2026-12-10・Kenji「DEM も共通の worker で」）。この port に届く hpxground-remote の頼みに、この worker の読み口（基図の高さ焼きと同じ控え）で答える。
+ *  cacheBytes＝この worker の標高の控えの予算（全体を worker の本数で割った分・最初の 1 回だけ効く） */
+export interface TileGroundPortRequest { type: "groundPort"; port: MessagePort; cacheBytes?: number }
+export type TileRequest = TileInitRequest | TileSetStyleRequest | TileAbortRequest | TileBuildRequest | TileHpxInitRequest | TileHpxIndexRequest | TileHpxRequest | TileGroundPortRequest;
 /** タイル 1 枚の worker 内の時間（ms・計器 e＝`docs/notes/vt-perf-plan.md` §2）：fetch＝取得＋復号（fetchMVT）・build＝組み立て（buildTilePayload）。main が要求→応答の往復から待ち時間を引き算する */
 export interface TileTimings { fetch: number; build: number; /** EqualTiles：線・建物へ地面の高さを焼いた分（ms・標高の取り寄せ込み） */ bake?: number; /** EqualTiles：fetch のうち通信（ms・束を重ねた時は長い方） */ net?: number; /** 同・解読（ms） */ dec?: number; /** fetch のうち解読の分（ms） */ decode?: number; /** 解読器に渡した大きさ（kB・PMTiles は展開後） */ kb?: number; /** EqualTiles：main が頼んでから worker が受け取るまで（ms）＝その worker が他の仕事で塞がっていた待ち */ lag?: number }
 /** tile worker → main：成功＝描画の荷（op 列・建物の typed array は transfer）。t＝worker 内の時間（計器 e） */

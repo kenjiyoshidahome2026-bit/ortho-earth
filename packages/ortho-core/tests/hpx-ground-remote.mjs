@@ -25,11 +25,11 @@ function mk(o = {}) {
 		w.dem = dem; w.postMessage = m => { w.got.push(m); serve(structuredClone(m)); };
 		made.push(w); return w;
 	};
-	const r = remoteHpxGroundDem(spawn, "https://example.test/dem/", { workers: o.workers ?? 2 });
+	const r = remoteHpxGroundDem(spawn, "https://example.test/dem/", { workers: o.workers ?? 2, ...(o.spill != null ? { spill: o.spill } : {}), ...(o.load ? { load: o.load } : {}) });
 	return { r, made, gate, open() { gate.open = true; for (const f of gate.waiters.splice(0)) f(); } };
 }
 {
-	const m = mk();
+	const m = mk({ spill: Infinity });   // 番地の決め方だけを見る（塞がっていても空いた方へ回さない）
 	ok(m.r && m.r.workers === 2 && m.made.every(w => w.got[0].type === "init" && w.url === "https://example.test/dem/"), "worker 2 本・初めに置き場を伝える");
 	const i = await m.r.index(); ok(i.width === 512 && i.maxOrder === 9, "index が返る");
 	const p = await m.r.patch(9, 1234, 7.5, { maxOrder: 9 });
@@ -47,6 +47,22 @@ function mk(o = {}) {
 	ok(m.made.every(w => w.got[0].cacheBytes === 96 * 1048576), "控えの予算は本数で割る（192 MB ÷ 2）");
 	m.open(); const rs = await Promise.all(ps);
 	ok(rs.every((p, k) => p.npix === [1, 2, 3, 4, 64, 128, 192][k]), "答えは頼んだ番地に戻る");
+}
+// 共通の worker（2026-12-10）：番地の worker が最も空いた worker より spill 件より多く抱えたら空いた方へ。load＝ほかの窓口（基図の組み立て）と分け合う数
+{
+	const m = mk(); m.gate.open = false;
+	const ps = [1, 2, 3, 4].map(n => m.r.patch(9, n, 1));
+	await tick();
+	const got = m.made.map(w => w.got.filter(g => g.type === "patch").length);
+	ok(got.join() === "3,1" || got.join() === "1,3", `番地の worker が 2 件多くなったら空いた方へ（${got.join("・")}）`);
+	m.open(); await Promise.all(ps);
+	const load = new Int32Array(2); load[0] = 5;   // worker 0 は基図の組み立てで塞がっている
+	const m2 = mk({ load }); m2.gate.open = false;
+	const ps2 = [m2.r.patch(9, 0, 1), m2.r.call("height", [1, 2])];   // height はすぐ返る＝残るのは patch の 1 件
+	await tick();
+	ok(m2.made[0].got.every(g => g.type === "init") && m2.made[1].got.filter(g => g.type !== "init").length === 2 && load[1] === 1, `分け合う数で塞がった worker を避ける（load ${[...load].join("・")}）`);
+	m2.open(); await Promise.all(ps2);
+	ok(load[0] === 5 && load[1] === 0, "答えが返れば分け合う数も戻る");
 }
 {
 	const m = mk({ none: (o, n) => n === 5, fail: (o, n) => n === 6 });
