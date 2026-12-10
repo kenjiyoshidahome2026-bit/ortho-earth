@@ -455,7 +455,7 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	flow.prefetch(camAt(11, OSAKA), W, H); await sleep(5);
 	const near = (l, c) => Math.hypot(nestToLonLat(l.order, l.npix)[0] - c[0], nestToLonLat(l.order, l.npix)[1] - c[1]) < 2;
 	const ahead = src.log.slice(n0);
-	ok(n0 > 0 && ahead.length > 0 && ahead.every(l => near(l, OSAKA)) && src.log.slice(0, n0).every(l => near(l, TOKYO)), `行き先は今の分の後に取る（今 ${n0}・行き先 ${ahead.length}）`);
+	ok(n0 > 0 && ahead.length > 0 && ahead.every(l => near(l, OSAKA)) && src.log.slice(0, n0).every(l => near(l, TOKYO)), `行き先も取る（今 ${n0}・行き先 ${ahead.length}）`);
 	flow.update(camAt(11.01), W, H); await sleep(5);
 	ok(flow.stats().fetching >= ahead.length, "視点が動いても行き先の取得は止めない");
 	src.openAll(); await until(() => flow.stats().fetching === 0);
@@ -464,6 +464,17 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	await until(() => flow.stats().pending === 0);
 	ok(src.log.length === n1 && flow.stats().pending === 0, `着いたら控えから出る（取り直し ${src.log.length - n1}）`);
 	flow.destroy();
+}
+// 空いた枠は行き先が先（2026-12-11 実測：後回しだと飛行中ずっと枠が来なかった）
+{
+	const src = fakeSource(), OSAKA = [135.5, 34.69];
+	const flow = createHpxVtFlow({ source: src, concurrency: 4, mergeWait: 1, onScene: () => {} });
+	flow.update(camAt(11), W, H); await sleep(5); flow.update(camAt(11), W, H); await sleep(5);
+	flow.prefetch(camAt(11, OSAKA), W, H);
+	const n0 = src.log.length; src.release(4); await sleep(10);
+	const next = src.log.slice(n0), far = l => Math.hypot(nestToLonLat(l.order, l.npix)[0] - OSAKA[0], nestToLonLat(l.order, l.npix)[1] - OSAKA[1]) < 2;
+	ok(next.length > 0 && next.every(far), `空いた枠は行き先が先（次の ${next.length} 枚）`);
+	src.openAll(); flow.destroy();
 }
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");

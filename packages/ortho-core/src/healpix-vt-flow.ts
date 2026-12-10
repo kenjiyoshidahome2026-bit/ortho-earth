@@ -280,6 +280,17 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			}, e => { if (!ac.signal.aborted) { onError(e, t); landed(ucache, id, t, "u", null); } })
 				.finally(() => { if (uinflight.get(id) === ac) uinflight.delete(id); if (!dead) settle(); });
 		}
+		for (const t of ahead) {   // 行き先を先に（2026-12-11 実測：後回しだと冷えた所で 2 秒の飛行中ずっと枠が来なかった＝途中の景色は流れて見えなくなる）
+			if (inflight.size >= concurrency) break;
+			const id = hpxId(t.order, t.npix);
+			if (cache.has(id) || inflight.has(id)) continue;
+			const ac = new AbortController(); inflight.set(id, ac);
+			load(t, "e", 0, id, ac.signal).then(r => {
+				if (dead || ac.signal.aborted) { if (r.key) sink!.evict([r.key]); return; }
+				landed(cache, id, t, "e", r); fetched++;
+			}, e => { if (!ac.signal.aborted) onError(e, t); })   // 行き先の失敗は持たない（着いてから普通に取り直す）
+				.finally(() => { if (inflight.get(id) === ac) inflight.delete(id); if (!dead) { pump(); settle(); } });
+		}
 		const jobs = [...want.map(t => ({ t, b: false })), ...extra.map(t => ({ t, b: true }))];   // 普通の取得が先・取り足しは後
 		for (const { t, b } of jobs) {
 			if (inflight.size >= concurrency) break;
@@ -294,24 +305,13 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			}, e => { if (!ac.signal.aborted) { onError(e, t); landed(store, id, t, b ? "b" : "e", null); } })   // 失敗はその場は空として持ち、少し後に取り直す（failedLoad）
 				.finally(() => { if (inflight.get(id) === ac) inflight.delete(id); if (!dead) { pump(); settle(); } });
 		}
-		for (const t of ahead) {   // 行き先は今の欲しい分の後（空いた枠だけ）
-			if (inflight.size >= concurrency) break;
-			const id = hpxId(t.order, t.npix);
-			if (cache.has(id) || inflight.has(id)) continue;
-			const ac = new AbortController(); inflight.set(id, ac);
-			load(t, "e", 0, id, ac.signal).then(r => {
-				if (dead || ac.signal.aborted) { if (r.key) sink!.evict([r.key]); return; }
-				landed(cache, id, t, "e", r); fetched++;
-			}, e => { if (!ac.signal.aborted) onError(e, t); })   // 行き先の失敗は持たない（着いてから普通に取り直す）
-				.finally(() => { if (inflight.get(id) === ac) inflight.delete(id); if (!dead) { pump(); settle(); } });
-		}
 	}
 	/** 飛行の行き先を先に読む（null で止める）。行き先の視点で選び、控えに入れるだけ（出すのは着いてから） */
 	function prefetch(cam: CameraPose | null, W = 0, H = 0, lift: { groundR?: number; farR?: number } = {}): void {
 		if (dead) return;
 		if (!cam || !index) { ahead = []; aheadIds = new Set(); return; }
 		const wantIds = new Set(want.map(t => hpxId(t.order, t.npix)));
-		ahead = choose(cam, W, H, lift, new Set()).want.filter(t => !wantIds.has(hpxId(t.order, t.npix)));
+		ahead = choose(cam, W, H, lift, sticky).want.filter(t => !wantIds.has(hpxId(t.order, t.npix)));
 		aheadIds = new Set(ahead.map(t => hpxId(t.order, t.npix)));
 		pump();
 	}
