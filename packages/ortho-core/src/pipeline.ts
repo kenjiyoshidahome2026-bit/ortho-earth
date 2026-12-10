@@ -53,6 +53,11 @@ export interface Pipeline {
 	/** 地形の有無が替わった（setTerrain）＝drape を読み直し、変わっていれば全タイルを再ビルド（setStyle と同じ道・稀） */
 	setDrape: () => void;
 	destroy: () => void;
+	/** 標高（DEM）の頼みを tile worker に出す口（2026-12-10・共通の worker）：worker 1 本につき 1 つの port（呼ぶたびに新しい組）と、
+	 *  worker ごとの混み具合（基図の組み立てと分け合う・SharedArrayBuffer が使えない頁は普通の配列＝同じスレッドだけで分け合う）。remoteHpxGroundDem の spawn・load に渡す */
+	groundPorts: (cacheBytes?: number) => { ports: MessagePort[]; load: Int32Array };
+	/** tile worker の本数 */
+	readonly workers: number;
 }
 interface Pending { t0?: number; resolve: (r: TileResult) => void; reject: (e: Error) => void; key: string; w: Worker; slot: number; noUrl: boolean; /** EqualTiles の 1 枚（hpxBuild）＝キューの枠を使っていない */ hpx?: boolean; /** EqualTiles：受け持ちの worker の番号（抱えている枚数を数える） */ wi?: number; /** 同・頼んだ時のその worker の枚数と、全 worker の最少・最多（計器） */ load?: [number, number, number] }
 /** キューで待つ 1 件（まだ worker に post していない）＝発送時に id を振って pending へ */
@@ -84,7 +89,9 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	requestMerge.stats = (): void => sceneWorker.postMessage({ type: "stats" } satisfies SceneRequest);   // 観測用：GPU常駐プールの占有を scene worker が console に出す
 
 	// タイル worker プール：geometry は tile worker から scene worker へ直送し（main を通らない）、main にはメタ＋ラベルだけ返す。
-	const NW = Math.min(4, (navigator.hardwareConcurrency || 4) - 1) || 2;
+	// 本数：既定は最大 4 本（コア数−1）。?tileworkers=N で替える（標高も同じ worker で作る＝別の ground worker を持たない時の比べ用・2026-12-10）
+	const nwQ = typeof location !== "undefined" ? Number(/[?&]tileworkers=(\d+)/.exec(location.search)?.[1]) : NaN;
+	const NW = nwQ >= 1 ? Math.min(nwQ, 16) : Math.min(4, (navigator.hardwareConcurrency || 4) - 1) || 2;
 	const tileWorkers: Worker[] = [], pending = new Map<number, Pending>(), keyToId = new Map<string, number>();
 	let wIdx = 0, reqId = 0;
 	// 優先付き共有キュー（§3.1）：worker に post する前に main で待たせ、空いた worker（同時 perSlot 本まで）へ役→距離の順で渡す。発送＝下の post
@@ -97,7 +104,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 			pending.delete(e.data.id);
 			if (keyToId.get(p.key) === e.data.id) keyToId.delete(p.key);
 			if (p.hpx) {   // EqualTiles の 1 枚：空＝null・それ以外は幾何を key の名で確定して原点と注記を返す
-				if (p.wi != null) hpxLoad[p.wi]--;
+				if (p.wi != null) loadAdd(p.wi, -1);
 				if (!e.data.ok) { p.reject(new Error(e.data.error)); return; }
 				if (e.data.empty) { (p.resolve as (r: unknown) => void)(null); return; }
 				if (!e.data.dl) sceneWorker.postMessage({ type: "commit", id: e.data.id, key: p.key } satisfies SceneRequest);
@@ -199,12 +206,16 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	// 振り分け（2026-12-10・Kenji「本来のプールに」）：抱えている枚数がいちばん少ない worker へ渡す＝重い 1 枚を組んでいる worker の後ろに次を並べない。
 	// 同じ枚数なら順に回す。旧＝単純な順回し（?hpxpool=rr で戻せる・前後を同じ版で比べるため）
 	let hpxIdx = 0;
-	const hpxLoad = tileWorkers.map(() => 0);
+	// worker ごとの抱えている仕事の数（基図の 1 枚＋標高の頼み）。頁が隔離されていれば（crossOriginIsolated）SharedArrayBuffer＝描画の worker の標高の窓口とも同じ数を見る
+	const hpxLoad = new Int32Array(typeof SharedArrayBuffer !== "undefined" && (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated ? new SharedArrayBuffer(4 * NW) : new ArrayBuffer(4 * NW));
+	const loadShared = hpxLoad.buffer instanceof ArrayBuffer ? false : true;
+	const loadAdd = (i: number, d: number): void => { if (loadShared) Atomics.add(hpxLoad, i, d); else hpxLoad[i] += d; };
+	const loadAt = (i: number): number => loadShared ? Atomics.load(hpxLoad, i) : hpxLoad[i];
 	const hpxRR = typeof location !== "undefined" && /[?&]hpxpool=rr\b/.test(location.search);
 	const hpxPick = (): number => {
 		if (hpxRR) return hpxIdx = (hpxIdx + 1) % NW;
 		let best = -1;
-		for (let k = 1; k <= NW; k++) { const i = (hpxIdx + k) % NW; if (best < 0 || hpxLoad[i] < hpxLoad[best]) best = i; }
+		for (let k = 1; k <= NW; k++) { const i = (hpxIdx + k) % NW; if (best < 0 || loadAt(i) < loadAt(best)) best = i; }
 		return hpxIdx = best;
 	};
 	const hpxInit = (init: HpxBuildInit): void => { for (const w of tileWorkers) w.postMessage({ type: "hpxInit", ...init } satisfies TileRequest); };
@@ -212,11 +223,21 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	const hpxBuild = (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string; buildings: boolean }, signal: AbortSignal): Promise<HpxBuilt | null> => new Promise<HpxBuilt | null>((resolve, reject) => {
 		if (signal.aborted) { reject(new Error("aborted")); return; }
 		const wi = hpxPick(), id = ++reqId, w = tileWorkers[wi];
-		const load: [number, number, number] = [hpxLoad[wi], Math.min(...hpxLoad), Math.max(...hpxLoad)];
-		hpxLoad[wi]++;
+		const now = Array.from({ length: NW }, (_, i) => loadAt(i)), load: [number, number, number] = [now[wi], Math.min(...now), Math.max(...now)];
+		loadAdd(wi, 1);
 		pending.set(id, { resolve: resolve as never, reject, key: job.key, w, slot: -1, noUrl: true, hpx: true, t0: performance.now(), wi, load });
 		w.postMessage({ type: "hpx", id, order: job.order, npix: job.npix, kind: job.kind, s: job.s, buildings: job.buildings, ta: performance.timeOrigin + performance.now() } satisfies TileRequest);
-		signal.addEventListener("abort", () => { if (!pending.delete(id)) return; hpxLoad[wi]--; w.postMessage({ type: "abort", id } satisfies TileRequest); reject(new Error("aborted")); }, { once: true });   // 答えが後から着いたら上の「中断済み」が幾何を捨てさせる
+		signal.addEventListener("abort", () => { if (!pending.delete(id)) return; loadAdd(wi, -1); w.postMessage({ type: "abort", id } satisfies TileRequest); reject(new Error("aborted")); }, { once: true });   // 答えが後から着いたら上の「中断済み」が幾何を捨てさせる
 	});
-	return { relayCtl, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxIndex, hpxBuild, setStyle, setDrape, destroy };
+	let groundBudgetSent = false;
+	const groundPorts = (cacheBytes?: number): { ports: MessagePort[]; load: Int32Array } => {
+		const ports = tileWorkers.map(w => {
+			const ch = new MessageChannel();
+			w.postMessage({ type: "groundPort", port: ch.port1, ...(cacheBytes && !groundBudgetSent ? { cacheBytes: Math.round(cacheBytes / NW) } : {}) } satisfies TileRequest, [ch.port1]);
+			return ch.port2;
+		});
+		if (cacheBytes) groundBudgetSent = true;
+		return { ports, load: hpxLoad };   // 隔離されていない頁は普通の配列＝同じスレッドの窓口とだけ分け合う（別のスレッドへ送ると写しになる）
+	};
+	return { relayCtl, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxIndex, hpxBuild, setStyle, setDrape, destroy, groundPorts, workers: NW };
 }
