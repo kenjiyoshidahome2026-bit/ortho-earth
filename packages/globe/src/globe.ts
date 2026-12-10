@@ -1795,8 +1795,8 @@ const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxI
 });
 // 標高（DEM）も基図と同じ tile worker で作る（2026-12-10・Kenji「DEM も共通の worker で」「高速化を考えてね」）：別の ground worker を作らず、描画の worker の標高の窓口に
 // tile worker への口（1 本に 1 つ）と混み具合（基図の 1 枚と標高の頼みの合計・SharedArrayBuffer）を渡す＝空いた worker が次を作る。控えの予算は今の ground worker の合計と同じ（192 MB・低メモリ 64 MB）を本数で割る。
-// ?dempool=0＝今までどおり別の ground worker（比べ用）。?demworker=0／?groundworker=0 は今までどおり描画のスレッドで読む
-const DEM_POOL = !/[?&]dempool=0/.test(location.search) && !/[?&](demworker|groundworker)=0/.test(location.search);
+// EqualTiles の標高（equaltiles-dem）の頁だけ＝V2（それ以外の地図）には口も送らない（Kenji 2026-12-11「V2 には影響無いように」）。?demworker=0／?groundworker=0 は前からの切り分け（描画のスレッドで読む）
+const DEM_POOL = (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" && !/[?&](demworker|groundworker)=0/.test(location.search);
 if (DEM_POOL) { const g = pipelineGroundPorts((LOW_MEM ? 64 : 192) * 1048576); renderWorker.postMessage({ type: "groundPorts", ports: g.ports, load: g.load }, g.ports); }
 const setPipelineStyle: GlobeScope["setPipelineStyle"] = (st, keep) => { setPipelineStyle0(st, keep); if (!keep) sendUserAnchors(); sendPtFsLayers(st); };   // 基図の層の添字（li）が動く＝vector の描く層の差し込む位置も配り直す（#123）
 // 基図の feature-state を読む層（paint 表の (b) 類の段 3・md＝GL2・WebGPU（2026-11-01 から））＝描き手が状態の置かれた地物の行を評価し直す（状態は api/style.ts の setFeatureState が "ptFs" で送る）。

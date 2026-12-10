@@ -12,7 +12,6 @@ import { hpxId, nestToLonLat, hpxSortFromCenter, type HpxTile } from "./healpix.
 import { selectHpxLOD, hpxTileScreenPx, selCss, type SelectHpxOptions } from "./healpix-cover.ts";
 import { cameraState, unproject } from "./camera.ts";
 /** 2 点（[経度, 緯度]・度）の角距離（度） */
-const HPX_ORDER_PX = typeof location !== "undefined" && /[?&]hpxorder=px\b/.test(location.search);
 const arcDeg = (a: ArrayLike<number>, b: ArrayLike<number>): number => { const r = Math.PI / 180, s1 = Math.sin((b[1] - a[1]) * r / 2), s2 = Math.sin((b[0] - a[0]) * r / 2); return 2 * Math.asin(Math.min(1, Math.sqrt(s1 * s1 + Math.cos(a[1] * r) * Math.cos(b[1] * r) * s2 * s2))) / r; };
 import { hpxInDeep, type HpxVtSource, type HpxVtIndex } from "./healpix-vt-src.ts";
 import type { TilePayload } from "./tilepayload.ts";
@@ -238,11 +237,8 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			}
 			// 取る順＝手前から：細かい段（近い所ほど細かく選ばれる）が先・同じ段は画面に大きく映る方が先。
 			// 選んだ順（木を降りた順）のままだと、傾けた時に奥のタイルが先に届いて手前が最後に出た（本人 2026-11-30「遠くを先に描いているように見える」）
-			// 2026-12-10 Kenji「中心からだと綺麗」：既定は地図の中心に近い順（手前も中心の下にある＝奥は後になる）。?hpxorder=px で前の並び（細かい段が先・大きく映る順）
-			if (want.length > 1 && HPX_ORDER_PX) {
-				const st = cameraState(cam, W, H), px = new Map(want.map(t => [t, hpxTileScreenPx(st, t, W, H, select.near)]));
-				want.sort((a, b) => b.order - a.order || px.get(b)! - px.get(a)!);
-			} else hpxSortFromCenter(want, center);
+			// 取る順＝地図の中心に近い順（2026-12-10 Kenji「中心からだと綺麗」「上げる順番が最重要」・手前も中心の下にある＝奥は後になる）
+			hpxSortFromCenter(want, center);
 		}
 		// 建物の取り足し：最も細かい段の 1 つ粗い段で、画面に大きく映るタイルの子
 		extra = [];

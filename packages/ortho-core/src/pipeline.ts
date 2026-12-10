@@ -89,9 +89,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	requestMerge.stats = (): void => sceneWorker.postMessage({ type: "stats" } satisfies SceneRequest);   // 観測用：GPU常駐プールの占有を scene worker が console に出す
 
 	// タイル worker プール：geometry は tile worker から scene worker へ直送し（main を通らない）、main にはメタ＋ラベルだけ返す。
-	// 本数：既定は最大 4 本（コア数−1）。?tileworkers=N で替える（標高も同じ worker で作る＝別の ground worker を持たない時の比べ用・2026-12-10）
-	const nwQ = typeof location !== "undefined" ? Number(/[?&]tileworkers=(\d+)/.exec(location.search)?.[1]) : NaN;
-	const NW = nwQ >= 1 ? Math.min(nwQ, 16) : Math.min(4, (navigator.hardwareConcurrency || 4) - 1) || 2;
+	const NW = Math.min(4, (navigator.hardwareConcurrency || 4) - 1) || 2;
 	const tileWorkers: Worker[] = [], pending = new Map<number, Pending>(), keyToId = new Map<string, number>();
 	let wIdx = 0, reqId = 0;
 	// 優先付き共有キュー（§3.1）：worker に post する前に main で待たせ、空いた worker（同時 perSlot 本まで）へ役→距離の順で渡す。発送＝下の post
@@ -110,7 +108,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 				if (!e.data.dl) sceneWorker.postMessage({ type: "commit", id: e.data.id, key: p.key } satisfies SceneRequest);
 				else sceneWorker.postMessage({ type: "tile", key: p.key, ops: e.data.dl.ops, buildings: e.data.buildings ?? null } satisfies SceneRequest, opBuffers(e.data.dl.ops, e.data.buildings ?? null) as ArrayBuffer[]);
 				// 計器（?stoplog・2026-12-09）：1 枚ごとに、頼んでから届くまで（worker の順番待ち込み）と worker の中の取る・組む・焼くを録る
-				const ring = (globalThis as { __hpxT?: unknown[] }).__hpxT; if (ring) { ring.push({ at: performance.now(), total: performance.now() - (p.t0 ?? 0), order: e.data.z, w: p.wi, load: p.load, pool: hpxRR ? "rr" : "free", ...e.data.t }); if (ring.length > 2000) ring.splice(0, 1000); }
+				const ring = (globalThis as { __hpxT?: unknown[] }).__hpxT; if (ring) { ring.push({ at: performance.now(), total: performance.now() - (p.t0 ?? 0), order: e.data.z, w: p.wi, load: p.load, ...e.data.t }); if (ring.length > 2000) ring.splice(0, 1000); }
 				(p.resolve as (r: unknown) => void)({ origin: e.data.origin, labels: e.data.labels, bytes: e.data.bytes, hasB: !!e.data.hasB, partial: !!e.data.partial });
 				return;
 			}
@@ -204,16 +202,14 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	const sceneEvict = (keys: string[]): void => sceneWorker.postMessage({ type: "evict", keys } satisfies SceneRequest);
 	// EqualTiles の組み立てを tile worker で（main は MVT も幾何も触らない）。hpxInit＝設定を全 worker へ・hpxBuild＝1 枚（幾何は key の名で scene worker に入る）
 	// 振り分け（2026-12-10・Kenji「本来のプールに」）：抱えている枚数がいちばん少ない worker へ渡す＝重い 1 枚を組んでいる worker の後ろに次を並べない。
-	// 同じ枚数なら順に回す。旧＝単純な順回し（?hpxpool=rr で戻せる・前後を同じ版で比べるため）
+	// 同じ枚数なら順に回す
 	let hpxIdx = 0;
 	// worker ごとの抱えている仕事の数（基図の 1 枚＋標高の頼み）。頁が隔離されていれば（crossOriginIsolated）SharedArrayBuffer＝描画の worker の標高の窓口とも同じ数を見る
 	const hpxLoad = new Int32Array(typeof SharedArrayBuffer !== "undefined" && (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated ? new SharedArrayBuffer(4 * NW) : new ArrayBuffer(4 * NW));
 	const loadShared = hpxLoad.buffer instanceof ArrayBuffer ? false : true;
 	const loadAdd = (i: number, d: number): void => { if (loadShared) Atomics.add(hpxLoad, i, d); else hpxLoad[i] += d; };
 	const loadAt = (i: number): number => loadShared ? Atomics.load(hpxLoad, i) : hpxLoad[i];
-	const hpxRR = typeof location !== "undefined" && /[?&]hpxpool=rr\b/.test(location.search);
 	const hpxPick = (): number => {
-		if (hpxRR) return hpxIdx = (hpxIdx + 1) % NW;
 		let best = -1;
 		for (let k = 1; k <= NW; k++) { const i = (hpxIdx + k) % NW; if (best < 0 || loadAt(i) < loadAt(best)) best = i; }
 		return hpxIdx = best;
