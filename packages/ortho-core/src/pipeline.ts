@@ -275,7 +275,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 		if (signal.aborted) { reject(new Error("aborted")); return; }
 		const ll = nestToLonLat(job.order, job.npix) as [number, number], tq = performance.now();
 		let id = 0, wi = -1, qk = "", gone = false;
-		const start = (): void => { if (gone) return; qk = poolAdd({ lon: ll[0], lat: ll[1], r: 0 }, k => {
+		const start = (): void => { if (gone) return; qk = poolAdd({ lon: ll[0], lat: ll[1], r: 29.3 / 2 ** job.order }, k => {   // 縁までの距離（傾けた奥の粗い大きなタイルは中心が遠くても手前の縁は近い・Kenji 2026-12-11）
 			wi = k; id = ++reqId; const w = tileWorkers[k];
 			pending.set(id, { resolve: resolve as never, reject, key: job.key, w, slot: k, noUrl: true, hpx: true, t0: tq, wi: k });
 			w.postMessage({ type: "hpx", id, order: job.order, npix: job.npix, kind: job.kind, s: job.s, buildings: job.buildings, ta: performance.timeOrigin + performance.now() } satisfies TileRequest);
