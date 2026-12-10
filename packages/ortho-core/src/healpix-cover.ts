@@ -138,7 +138,12 @@ function sizeOf(st: CameraState, order: number, npix: number, W: number, H: numb
 		Q.length = 0; projectInto(st, c[0], c[1], R, Q); const x0 = Q[0], y0 = Q[1], f0 = Q[2] >= 0 && Q.length <= 3;
 		Q.length = 0; projectInto(st, c[0] + e / cl, c[1], R, Q); const ex = Math.hypot(Q[0] - x0, Q[1] - y0);
 		Q.length = 0; projectInto(st, c[0], Math.min(90, c[1] + e), R, Q); const ny = Math.hypot(Q[0] - x0, Q[1] - y0);
-		if (f0) return Math.max(ex, ny) * 100;
+		if (f0 && y0 < H / 2) {   // 奥（中心が画面の上半分＝注視点より遠い）だけ。手前は今までどおり縁の長さ（手前の細かさを落とさない・地名が減った）
+			// 1 辺＝そのタイルの縁の一番長い辺（地上・経度は cos 緯度を掛けた度）＝真上から見た時の今までの物差しと同じ。縮尺だけ中心で取る
+			const k4 = hpxBoundary(order, npix, 1); let side = 0;
+			for (let i = 0; i < k4.length; i++) { const a = k4[i], b2 = k4[(i + 1) % k4.length]; let dl = b2[0] - a[0]; if (dl > 180) dl -= 360; else if (dl < -180) dl += 360; const d = Math.hypot(dl * Math.cos((a[1] + b2[1]) * Math.PI / 360), b2[1] - a[1]); if (d > side) side = d; }
+			return Math.max(ex, ny) / e * side;
+		}
 	}
 	for (let side = 0; side < 4; side++) {
 		// near：辺を 8 等分して測り、一番大きく映る区間の 8 倍も辺の長さの候補にする（＝タイルの中で一番手前の所の縮尺で測る）。
