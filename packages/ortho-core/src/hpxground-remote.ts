@@ -72,11 +72,33 @@ export function spawnHpxGroundWorker(): HpxGroundWorkerLike | null {
 export function hpxDemOfRemote(r: HpxGroundRemote): HpxDem & { readonly remote: HpxGroundRemote } {
 	const noSignal = <T extends { signal?: unknown } | undefined>(o: T): T => { if (!o || !("signal" in o)) return o; const c = { ...o }; delete c.signal; return c; };
 	let last = { tiles: 0, fetched: 0, missing: 0, failed: 0, bytesIn: 0, cacheBytes: 0 };
+	// 読めている物は worker を通さない（2026-12-11・Kenji「読めているタイルはワーカー通さないでね」）：頼み手の側にも控えを持ち、2 度目からはここで答える。
+	// 同じ物を頼んでいる最中なら、その答えを待つ（2 度頼まない）。控えは古い順に捨てる（標高タイルと地面の網で別々の予算）
+	const memo = <T>(budget: number) => {
+		const have = new Map<string, { v: T; b: number }>(), going = new Map<string, Promise<T>>();
+		let bytes = 0;
+		const put = (k: string, v: T): void => {
+			const b = bytesOf(v); if (b > budget) return;
+			have.set(k, { v, b }); bytes += b;
+			for (const [k2, e] of have) { if (bytes <= budget) break; have.delete(k2); bytes -= e.b; }
+		};
+		return {
+			get: (k: string): T | undefined => { const e = have.get(k); if (!e) return undefined; have.delete(k); have.set(k, e); return e.v; },
+			ask: (k: string, f: () => Promise<T>): Promise<T> => {
+				const e = have.get(k); if (e) { have.delete(k); have.set(k, e); return Promise.resolve(e.v); }
+				let p = going.get(k);
+				if (!p) { p = f().then(v => { going.delete(k); if (v != null) put(k, v); return v; }, err => { going.delete(k); throw err; }); going.set(k, p); }
+				return p;
+			},
+		};
+	};
+	const tiles = memo<Awaited<ReturnType<HpxDem["tile"]>>>(32 * 1048576), patches = memo<Awaited<ReturnType<HpxDem["patch"]>>>(16 * 1048576);
 	return {
 		remote: r,
-		index: () => r.index(), patch: (order, npix, maxError, opts) => r.patch(order, npix, maxError, opts),
-		tile: (order, npix) => r.call("tile", [order, npix]),
-		tileSync: () => undefined,
+		index: () => r.index(),
+		patch: (order, npix, maxError, opts) => patches.ask(`${order}/${npix}/${maxError}/${opts?.maxOrder ?? ""}/${opts?.skirt === false ? 0 : 1}`, () => r.patch(order, npix, maxError, opts)),
+		tile: (order, npix) => tiles.ask(order + "/" + npix, () => r.call("tile", [order, npix])),
+		tileSync: (order, npix) => tiles.get(order + "/" + npix),
 		finestOrder: (lon, lat, maxOrder = null) => r.call("finestOrder", [lon, lat, maxOrder]),
 		sample: (lons, lats, opts) => r.call("sample", [lons, lats, noSignal(opts)]),
 		height: (lon, lat, maxOrder = null) => r.call("height", [lon, lat, maxOrder]),
@@ -88,4 +110,12 @@ export function hpxDemOfRemote(r: HpxGroundRemote): HpxDem & { readonly remote: 
 		stats: () => { r.call<typeof last>("stats", []).then(s => { last = s; }, () => {}); return last; },   // 1 つ前に聞いた値（計器用）
 		clear: () => {},
 	};
+}
+/** 控えの重さの目安（中の配列のバイト数の和） */
+function bytesOf(v: unknown, depth = 0): number {
+	if (!v || typeof v !== "object" || depth > 3) return 0;
+	if (ArrayBuffer.isView(v)) return v.byteLength;
+	if (v instanceof ArrayBuffer) return v.byteLength;
+	let n = 64; for (const x of Object.values(v as object)) n += bytesOf(x, depth + 1);
+	return n;
 }

@@ -269,7 +269,8 @@ export function hpxSortFromCenter<T extends HpxTile>(tiles: T[], center: readonl
 	for (const t of tiles) {
 		const [lon, lat] = nestToLonLat(t.order, t.npix) as number[];
 		const s1 = Math.sin((lat * r - la0) / 2), s2 = Math.sin((lon - center[0]) * r / 2);
-		d.set(t, s1 * s1 + c0 * Math.cos(lat * r) * s2 * s2);   // haversine の中身＝角距離と同じ並び
+		const a = 2 * Math.asin(Math.min(1, Math.sqrt(s1 * s1 + c0 * Math.cos(lat * r) * s2 * s2))) / r;
+		d.set(t, Math.max(0, a - 29.3 / 2 ** t.order));   // 縁までの距離（度）：傾けた奥の粗い大きなタイルは中心が遠くても手前の縁は近い（Kenji 2026-12-11）
 	}
 	return tiles.sort((a, b) => d.get(a)! - d.get(b)! || b.order - a.order);
 }

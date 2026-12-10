@@ -35,8 +35,11 @@ export function serveHpxGround(post: (m: HpxGroundResponse, transfer: ArrayBuffe
 			const fn = HPX_REMOTE_CALLS.includes(m.method) ? (dem as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>)[m.method] : undefined;
 			if (typeof fn !== "function") { fail(`unknown call "${m.method}"`); return; }
 			// 答えの配列（標本の Float32Array など）は transfer＝写しを作らない。控えに持っている配列（tile の h）は渡すと控えが壊れる＝写して渡す
-			Promise.resolve().then(() => fn.apply(dem, m.args)).then(value => {
-				if (m.method === "tile" && value && (value as { h?: Float32Array }).h) value = { ...(value as object), h: (value as { h: Float32Array }).h.slice() };
+			// tile の 3 つ目の引数 "warm"＝控えに読むだけ（答えに配列を載せない・main の「DEM を先に」が使う＝1 枚 1 MB の写しを作って捨てない）
+			const warm = m.method === "tile" && m.args[2] === "warm", args = warm ? m.args.slice(0, 2) : m.args;
+			Promise.resolve().then(() => fn.apply(dem, args)).then(value => {
+				if (warm) value = value ? true : null;
+				else if (m.method === "tile" && value && (value as { h?: Float32Array }).h) value = { ...(value as object), h: (value as { h: Float32Array }).h.slice() };
 				post({ id, ok: true, value }, buffersOf(value));
 			}, fail);
 			return;
