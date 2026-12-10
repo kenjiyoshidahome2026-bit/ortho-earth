@@ -67,7 +67,7 @@ for (const [name, cam] of cams) {
 		for (let iy = 8; iy <= 20; iy++) { const os = new Set(); for (let ix = 0; ix <= 40; ix++) { const ll = unproject(st, ix / 40 * W2, iy / 20 * H2); if (!ll) continue; for (let o = 12; o >= 0; o--) if (ids.has(hpxId(o, lonLatToNest(ll[0], ll[1], o)))) { os.add(o); break; } } if (os.size > 1) n++; } return { n, len: sel.length, ids }; };
 	const a = rowsMixed(false), b = rowsMixed(true);
 	ok(a.n >= 1 && b.n === 0, `near：60° の z15 で、画面の下 6 割の行に粗い段の楔が残らない（段が混ざる行 ${a.n} → ${b.n}）`);
-	ok(b.len > a.len && b.len < a.len * 1.6, `near：枚数の増えは 6 割まで（${a.len} → ${b.len}）`);
+	ok(b.len > a.len, `既定（タイルの中心の縮尺で測る）は near より少ない＝傾けた奥が粗い（${a.len} 対 near ${b.len}）`);
 	let overlap = 0;
 	const selN = selectHpxLOD(cam, W2, H2, { ...O, near: true }), idsN = new Set(selN.map(t => hpxId(t.order, t.npix)));
 	for (const t of selN) for (let o = t.order - 1, n = Math.floor(t.npix / 4); o >= 0; o--, n = Math.floor(n / 4)) if (idsN.has(hpxId(o, n))) overlap++;

@@ -1,10 +1,10 @@
 // HEALPix のタイル選び＝視野を覆うタイルを、画面上の大きさに合う段で重なりなく選ぶ（docs/design/healpix.md §6 の 4 段目・2026-11-27）。
 // メルカトルの selectLOD（tilecover.ts）と同じ考え（画面の標本点 → 根 → 画面上で大きければ 4 分割）を、HEALPix の四分木でやり直したもの。tilecover.ts は触らない。
 //   ・含む判定は経緯度の矩形ではなく番地で：標本点の最も細かい段の番号を取っておき、「その祖先か」で見る（タイルは菱形＝矩形の重なりでは見られない）
-//   ・大きさは縁をなぞった長さ（表側に見えている辺）の最大＝画面上のタイルの 1 辺の px
+//   ・大きさはタイルの中心での縮尺×段で決まる 1 辺の地上の長さ（等積＝同じ段は同じ大きさ・2026-12-11）
 // 地形のリフト球（groundR・farR）は標本と縁の射影で見る（tilecover の selectLOD と同じ考え・2026-12-04）。地平線ぎわの持ち上げ・地下の目はまだ見ない。
 import { cameraState, unproject, projectInto, type CameraPose, type CameraState } from "./camera.ts";
-import { lonLatToNest, hpxBoundary, hpxId, HPX_MAX_ORDER, type HpxTile } from "./healpix.ts";
+import { lonLatToNest, nestToLonLat, hpxBoundary, hpxId, HPX_MAX_ORDER, type HpxTile } from "./healpix.ts";
 
 export interface SelectHpxOptions {
 	/** 段の範囲（目録の minOrder／maxOrder） */
@@ -129,6 +129,17 @@ function sizeOf(st: CameraState, order: number, npix: number, W: number, H: numb
 	if (!nf || maxx < 0 || minx > W || maxy < 0 || miny > H) return -1;
 	// 隅の一部がカメラの後ろ＝タイルが目の足元を跨いでいる（傾けた時の手前）＝表の辺だけ測ると短く出て割られず、手前と中央が粗い段のまま残った（2026-11-29 本番：60° の z15 で東京駅が Norder 11・手前が Norder 9）→ 画面より大きい扱い＝割る
 	if (behind) return Infinity;
+	// 既定＝タイルの中心での縮尺で測る（2026-12-11・Kenji「チルト時に後方のタイルの値をちゃんと考えて」「範囲計算に healpix を上手く使って」）。
+	// HEALPix のタイルは同じ段なら地上の大きさが同じ（等積）＝1 辺の地上の長さは段だけで決まる。それに「タイルの中心で、地上 1 度が画面の何 px か」（東西・南北の大きい方＝
+	// 縮んで映らない向き）を掛けた物が画面上の 1 辺。縁の全長で測ると、傾けた奥の菱形は手前へ突き出た隅に引っ張られて手前と同じ細かさに割られ、60° で選ぶタイルの約 6 割が
+	// 奥の段・手前の細かい段が最後に届いた。真上からはほぼ同じ答え。表側の点が欠ける（地平線に掛かる）大きなタイルは従来の辺の長さ
+	if (!near && nf === n) {
+		const c = nestToLonLat(order, npix), e = 0.01 * 58.6 / 2 ** order, cl = Math.max(0.05, Math.cos(c[1] * Math.PI / 180));
+		Q.length = 0; projectInto(st, c[0], c[1], R, Q); const x0 = Q[0], y0 = Q[1], f0 = Q[2] >= 0 && Q.length <= 3;
+		Q.length = 0; projectInto(st, c[0] + e / cl, c[1], R, Q); const ex = Math.hypot(Q[0] - x0, Q[1] - y0);
+		Q.length = 0; projectInto(st, c[0], Math.min(90, c[1] + e), R, Q); const ny = Math.hypot(Q[0] - x0, Q[1] - y0);
+		if (f0) return Math.max(ex, ny) * 100;
+	}
 	for (let side = 0; side < 4; side++) {
 		// near：辺を 8 等分して測り、一番大きく映る区間の 8 倍も辺の長さの候補にする（＝タイルの中で一番手前の所の縮尺で測る）。
 		// 辺の全長だけだと、傾けた視点で奥のタイル（菱形）が「全体としては小さい」ので割られず、手前へ突き出た隅が粗い段のまま画面の中央へ食い込んだ
