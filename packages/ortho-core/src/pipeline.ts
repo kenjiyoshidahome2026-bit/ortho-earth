@@ -214,13 +214,20 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 		const r = Math.PI / 180, s1 = Math.sin((w.lat - poolCenter[1]) * r / 2), s2 = Math.sin((w.lon - poolCenter[0]) * r / 2);
 		return Math.max(0, 2 * Math.asin(Math.min(1, Math.sqrt(s1 * s1 + Math.cos(w.lat * r) * Math.cos(poolCenter[1] * r) * s2 * s2))) / r - w.r);
 	};
-	/** キューに入れる（無い時＝?tileq=0 は順に直に渡す）。run(slot)＝その worker で始める・終わったら queue.done(slot) */
-	const poolAdd = (where: { lon: number; lat: number; r: number }, run: (slot: number) => void): string => {
+	/** キューに入れる（無い時＝?tileq=0 は順に直に渡す）。run(slot)＝その worker で始める・終わったら queue.done(slot)。pin＝その worker だけが取る */
+	const poolAdd = (where: { lon: number; lat: number; r: number }, run: (slot: number) => void, pin?: number): string => {
 		const key = `hpx#${++hpxSeq}`;
-		if (!queue) { run(rr = (rr + 1) % NW); return key; }
+		if (!queue) { run(pin ?? (rr = (rr + 1) % NW)); return key; }
 		hpxWaiting.set(key, where);
-		queue.enqueue(key, { role: 0, dist: distOf(where) }, { key, run: (slot: number) => { hpxWaiting.delete(key); run(slot); } } as unknown as Queued);
+		queue.enqueue(key, { role: 0, dist: distOf(where) }, { key, run: (slot: number) => { hpxWaiting.delete(key); run(slot); } } as unknown as Queued, pin);
 		return key;
+	};
+	// 標高タイルの持ち場（2026-12-11・Kenji「読めているタイルは、ちゃんと保持して」）：同じ所の標高は、いつも同じ worker が読んで控えに持つ。
+	// 決め方＝Norder 5 の祖先（それより粗い段はその番地）で worker を決める＝細かい段の頼み（地面の patch・アトラスの tile）とその祖先の DEM が同じ worker に落ちる
+	const DEM_HOME_L = 5;
+	const demHome = (order: number, npix: number): number => {
+		const a = order >= DEM_HOME_L ? Math.floor(npix / 4 ** (order - DEM_HOME_L)) : npix * 4 ** (DEM_HOME_L - order);
+		return ((a * 2654435761) >>> 0) % NW;
 	};
 	const poolDone = (slot: number): void => { queue?.done(slot); };
 	/** 地図の中心（急ぐ順の基準）。動くたびに呼ぶ＝待っている EqualTiles・標高の頼みの距離を付け直す */
@@ -229,19 +236,52 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 		poolCenter = [lon, lat];
 		if (queue) for (const [k, w] of hpxWaiting) queue.setPriority(k, { role: 0, dist: distOf(w) });
 	};
-	const hpxInit = (init: HpxBuildInit): void => { for (const w of tileWorkers) w.postMessage({ type: "hpxInit", ...init } satisfies TileRequest); };
+	// DEM を先に（Kenji 2026-12-11）：基図の 1 枚を列に入れる前に、その所の標高タイルを持ち場の worker に読ませる（同じ列・同じ控え＝描画の地形・地面もそこで読む）。
+	// 標高は main が順を付ける＝worker の中で読ませない（読ませると、その 1 枚を取った worker ごとに同じ標高を読み直す）
+	let demTop: Promise<number> | null = null, demUrl = "";
+	const demHave = new Set<string>(), demGoing = new Map<string, Promise<void>>();
+	const hpxInit = (init: HpxBuildInit): void => {
+		const { demFirst, ...rest } = init;
+		if (demFirst?.url && demFirst.url !== demUrl) {
+			demUrl = demFirst.url; demTop = null; demHave.clear();
+			const im: HpxGroundRequest = { type: "init", url: demFirst.url, lowMem: !!demFirst.lowMem };
+			const k = JSON.stringify(im); if (!inits.has(k)) { inits.set(k, im); if (lanes) for (const l of lanes) l.postMessage(im); }
+		}
+		for (const w of tileWorkers) w.postMessage({ type: "hpxInit", ...rest } satisfies TileRequest);
+	};
+	const demAsk = (m: HpxGroundRequest & { id: number }, where: { lon: number; lat: number; r: number }, pin?: number): Promise<HpxGroundResponse> => new Promise(res => {
+		const ls = laneOf();
+		poolAdd(where, wi => { const mid = ++demSeq; demWait.set(mid, { cb: res, wi }); ls[wi].postMessage({ ...m, id: mid }); }, pin);
+	});
+	const demBefore = (order: number, npix: number, ll: [number, number]): Promise<void> => {
+		if (!demUrl) return Promise.resolve();
+		return (demTop ??= demAsk({ type: "index", id: 0 }, { lon: NaN, lat: NaN, r: 0 }).then(r => r.ok && r.index ? r.index.maxOrder : -1)).then(top => {
+			if (top < 0) return;
+			const k = Math.min(order, top), np = Math.floor(npix / 4 ** (order - k)), key = k + "/" + np;
+			if (demHave.has(key)) return;
+			let p = demGoing.get(key);
+			if (!p) {
+				p = demAsk({ type: "call", id: 0, method: "tile", args: [k, np] }, { lon: ll[0], lat: ll[1], r: 29.3 / 2 ** k }, demHome(k, np)).then(r => {
+					demGoing.delete(key); if (r.ok) { demHave.add(key); if (demHave.size > 8192) demHave.clear(); }
+				});
+				demGoing.set(key, p);
+			}
+			return p;
+		});
+	};
 	const hpxIndex = (index: import("./healpix-vt-src.ts").HpxVtIndex, which?: "extra" | number): void => { for (const w of tileWorkers) w.postMessage({ type: "hpxIndex", index, ...(which != null ? { which } : {}) } satisfies TileRequest); };
 	const hpxBuild = (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string; buildings: boolean }, signal: AbortSignal): Promise<HpxBuilt | null> => new Promise<HpxBuilt | null>((resolve, reject) => {
 		if (signal.aborted) { reject(new Error("aborted")); return; }
-		const ll = nestToLonLat(job.order, job.npix), tq = performance.now();
-		let id = 0, wi = -1;
-		const qk = poolAdd({ lon: ll[0], lat: ll[1], r: 0 }, k => {
+		const ll = nestToLonLat(job.order, job.npix) as [number, number], tq = performance.now();
+		let id = 0, wi = -1, qk = "", gone = false;
+		const start = (): void => { if (gone) return; qk = poolAdd({ lon: ll[0], lat: ll[1], r: 0 }, k => {
 			wi = k; id = ++reqId; const w = tileWorkers[k];
 			pending.set(id, { resolve: resolve as never, reject, key: job.key, w, slot: k, noUrl: true, hpx: true, t0: tq, wi: k });
 			w.postMessage({ type: "hpx", id, order: job.order, npix: job.npix, kind: job.kind, s: job.s, buildings: job.buildings, ta: performance.timeOrigin + performance.now() } satisfies TileRequest);
-		});
+		}); };
+		void demBefore(job.order, job.npix, ll).then(start);
 		signal.addEventListener("abort", () => {
-			if (wi < 0) { hpxWaiting.delete(qk); queue?.remove(qk); reject(new Error("aborted")); return; }   // キューで待っているだけ＝取り下げる
+			if (wi < 0) { gone = true; if (qk) { hpxWaiting.delete(qk); queue?.remove(qk); } reject(new Error("aborted")); return; }   // キューで待っているだけ＝取り下げる
 			if (!pending.delete(id)) return;
 			tileWorkers[wi].postMessage({ type: "abort", id } satisfies TileRequest); poolDone(wi); reject(new Error("aborted"));
 		}, { once: true });   // 答えが後から着いたら上の「中断済み」が幾何を捨てさせる
@@ -250,7 +290,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	// worker 側の口（1 本に 1 つ）は最初に頼まれた時に作る。控えの予算は全体を本数で割って各 worker へ（init の cacheBytes は外す＝各 worker の予算を使う）
 	let lanes: MessagePort[] | null = null, groundBudget = 0, demSeq = 0;
 	const inits = new Map<string, HpxGroundRequest>();
-	const demWait = new Map<number, { port: MessagePort; id: number; wi: number }>();
+	const demWait = new Map<number, { cb: (r: HpxGroundResponse) => void; wi: number }>();
 	const laneOf = (): MessagePort[] => lanes ??= tileWorkers.map((w, i) => {
 		const ch = new MessageChannel();
 		w.postMessage({ type: "groundPort", port: ch.port1, ...(groundBudget ? { cacheBytes: Math.round(groundBudget / NW) } : {}) } satisfies TileRequest, [ch.port1]);
@@ -258,7 +298,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 		ch.port2.onmessage = (e: MessageEvent<HpxGroundResponse>) => {
 			const r = e.data, q = demWait.get(r.id); if (!q) return;
 			demWait.delete(r.id); poolDone(i);
-			q.port.postMessage({ ...r, id: q.id }, hpxGroundTransfer(r));
+			q.cb(r);
 		};
 		return ch.port2;
 	});
@@ -270,10 +310,11 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 			if (m.type === "port") return;
 			if (m.type === "init") { const { cacheBytes: _c, ...im } = m; void _c; const k = JSON.stringify(im); if (!inits.has(k)) { inits.set(k, im); for (const l of ls) l.postMessage(im); } return; }
 			const where = hpxGroundWhere(m), theirId = m.id;
+			const home = m.type === "patch" ? demHome(m.order, m.npix) : m.type === "call" && m.method === "tile" ? demHome(m.args[0] as number, m.args[1] as number) : undefined;   // 標高の番地の要る頼み＝持ち場の worker へ
 			poolAdd({ lon: where?.lon ?? NaN, lat: where?.lat ?? NaN, r: where?.r ?? 0 }, wi => {
-				const mid = ++demSeq; demWait.set(mid, { port, id: theirId, wi });
+				const mid = ++demSeq; demWait.set(mid, { cb: r => port.postMessage({ ...r, id: theirId }, hpxGroundTransfer(r)), wi });
 				ls[wi].postMessage({ ...m, id: mid });
-			});
+			}, home);
 		};
 		return ch.port2;
 	};

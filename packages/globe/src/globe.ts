@@ -1797,7 +1797,7 @@ const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxI
 // tile worker への口（1 本に 1 つ）と混み具合（基図の 1 枚と標高の頼みの合計・SharedArrayBuffer）を渡す＝空いた worker が次を作る。控えの予算は今の ground worker の合計と同じ（192 MB・低メモリ 64 MB）を本数で割る。
 // EqualTiles の標高（equaltiles-dem）の頁だけ＝V2（それ以外の地図）には口も送らない（Kenji 2026-12-11「V2 には影響無いように」）。?demworker=0／?groundworker=0 は前からの切り分け（描画のスレッドで読む）
 const DEM_POOL = (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" && !/[?&](demworker|groundworker)=0/.test(location.search);
-if (DEM_POOL) { const port = pipelineDemPort((LOW_MEM ? 64 : 192) * 1048576); renderWorker.postMessage({ type: "groundPorts", ports: [port], n: POOL_WORKERS }, [port]); }   // 描画の worker の地形・地面は 1 本の口で main の共通の列へ
+if (DEM_POOL) { const port = pipelineDemPort((LOW_MEM ? 32 : 128) * 1048576); renderWorker.postMessage({ type: "groundPorts", ports: [port], n: POOL_WORKERS }, [port]); }   // 描画の worker の地形・地面は 1 本の口で main の共通の列へ
 const setPipelineStyle: GlobeScope["setPipelineStyle"] = (st, keep) => { setPipelineStyle0(st, keep); if (!keep) sendUserAnchors(); sendPtFsLayers(st); };   // 基図の層の添字（li）が動く＝vector の描く層の差し込む位置も配り直す（#123）
 // 基図の feature-state を読む層（paint 表の (b) 類の段 3・md＝GL2・WebGPU（2026-11-01 から））＝描き手が状態の置かれた地物の行を評価し直す（状態は api/style.ts の setFeatureState が "ptFs" で送る）。
 // style が変わるたびに全部を置き換える（表を読まない描き手＝WebGPU は素通しする）
