@@ -1764,7 +1764,7 @@ function onMove() {
 // 敷かないと圏外は紙色＝l=terrain の等高線が乗ると「白い偽の陸」に見える）。z≥8・sea.minzoom(z9) ゲート共有。
 if (!style.ext) style.emptySea = "water";   // 外来 style＝空タイルに水を敷かない（誰の「水」か分からない）
 let vtdAnchorsOn = false;   // #123：vtdraw が作られてから差し込む位置を配る（それまで＝起動の途中のテーマ・生成層の再ビルドから呼ばれても何もしない＝後で宣言する束縛に触れない）
-const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxIndex, hpxBuild, setStyle: setPipelineStyle0, setDrape: setPipelineDrape, destroy: destroyPipeline, groundPorts: pipelineGroundPorts } = createPipeline({
+const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxIndex, hpxBuild, setStyle: setPipelineStyle0, setDrape: setPipelineDrape, destroy: destroyPipeline, demPort: pipelineDemPort, setPoolCenter, workers: POOL_WORKERS } = createPipeline({
 	style, tileUrl: (z, x, y) => BASE_SOURCE.tileUrl(z, x, y) as string, requestDraw: requestDraw, scenePort: sceneChan.port1, onTile, ell: ELL_ON, workerFactory: hostWorker, request: requester.forTiles(),   // タイル/シーン worker もアプリの入口で・request＝transformRequest/addProtocol（#37）・tileUrl は関数で包む＝map.setStyle で基図の置き場を差し替えられる
 	encoding: () => BASE_SOURCE.encoding || "mvt",   // 基図タイルの形式（mvt｜mlt・#88）＝tileUrl と同じく関数で包む（setStyle で置き場と一緒に替わる）
 	tileQueue: !/[?&]tileq=0/.test(location.search),
@@ -1797,7 +1797,7 @@ const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxI
 // tile worker への口（1 本に 1 つ）と混み具合（基図の 1 枚と標高の頼みの合計・SharedArrayBuffer）を渡す＝空いた worker が次を作る。控えの予算は今の ground worker の合計と同じ（192 MB・低メモリ 64 MB）を本数で割る。
 // EqualTiles の標高（equaltiles-dem）の頁だけ＝V2（それ以外の地図）には口も送らない（Kenji 2026-12-11「V2 には影響無いように」）。?demworker=0／?groundworker=0 は前からの切り分け（描画のスレッドで読む）
 const DEM_POOL = (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" && !/[?&](demworker|groundworker)=0/.test(location.search);
-if (DEM_POOL) { const g = pipelineGroundPorts((LOW_MEM ? 64 : 192) * 1048576); renderWorker.postMessage({ type: "groundPorts", ports: g.ports, load: g.load }, g.ports); }
+if (DEM_POOL) { const port = pipelineDemPort((LOW_MEM ? 64 : 192) * 1048576); renderWorker.postMessage({ type: "groundPorts", ports: [port], n: POOL_WORKERS }, [port]); }   // 描画の worker の地形・地面は 1 本の口で main の共通の列へ
 const setPipelineStyle: GlobeScope["setPipelineStyle"] = (st, keep) => { setPipelineStyle0(st, keep); if (!keep) sendUserAnchors(); sendPtFsLayers(st); };   // 基図の層の添字（li）が動く＝vector の描く層の差し込む位置も配り直す（#123）
 // 基図の feature-state を読む層（paint 表の (b) 類の段 3・md＝GL2・WebGPU（2026-11-01 から））＝描き手が状態の置かれた地物の行を評価し直す（状態は api/style.ts の setFeatureState が "ptFs" で送る）。
 // style が変わるたびに全部を置き換える（表を読まない描き手＝WebGPU は素通しする）
@@ -2737,6 +2737,7 @@ function render() {
 	if (!basemap) { lastTileOrder = []; lastSkipBase = false; coverOk = true; }
 	if (basemap) {
 		sampleGroundElev();   // 中心の地面標高を追随（非同期・~100m格子メモ）＝groundR の材料
+		setPoolCenter(cam.center[0], cam.center[1]);   // 共通の列の取る順の基準（地図の中心）
 		tu = tiles.update(cam, size.w, size.h, { coarseDz: COARSE_DZ, tilePx: HPX_ONLY ? 4096 : (TILE_PX_FIX || ((moving || !gpuFast || !idleCalm) ? 560 : IDLE_TILE_PX)) * TILE_BIAS, zOf: mlZoomOf(), groundR: groundRNow(), keepFine: ML_COVER ? 0 : keepFineNow(), bldRange: BLD_RANGE, maxZ: BASE_SOURCE.info ? BASE_SOURCE.info.maxZoom : undefined });   // maxZ＝PMTiles 基図のときアーカイブの maxZoom で分割を止める（それ以上は最細段を引き伸ばす＝空タイル要求を作らない）   // tilePx＝「本当の静止」（settle+550ms）だけ主層を一段細かく（手前の詳細化・GPU格付け fast 限定・undefined=既定560）。groundR＝地形リフト球（チルト×高標高地の手前くさび欠け根治）。keepFine＝ズームアウトの子孫代打（3D限定）。calm が needsDraw を立て、細タイルの ready は requestDraw で連鎖再描画
 		lastTileOrder = tu.order;   // 描いている基図タイル＝map.queryRenderedFeatures の問い合わせ先
 		const o = tu.order, tailNow = "#" + styleSig + "#z" + (cam.zoom >= RAILTR_MINZOOM ? 1 : 0);   // tailNow＝swapScene の署名末尾と同式
@@ -4434,9 +4435,9 @@ function shadeHpxDem(url0: string) {
 	if (/[?&](demworker|groundworker)=0/.test(location.search)) return sharedHpxDem(url, { lowMem: LOW_MEM });
 	let d = shadeDems.get(url);
 	if (!d) {
-		// 共通の worker の時は tile worker へ直に頼む（描画の worker を中継しない・同じ混み具合を見る）
-		const pool = DEM_POOL ? pipelineGroundPorts() : null;
-		const r = pool ? remoteHpxGroundDem(i => pool.ports[i] ? hpxGroundPortLike(pool.ports[i]) : null, url, { lowMem: LOW_MEM, workers: pool.ports.length, load: pool.load })
+		// 共通の worker の時は main の共通の列へ（基図・地形と同じ列・地図の中心から）
+		const pool = DEM_POOL ? pipelineDemPort() : null;
+		const r = pool ? remoteHpxGroundDem(i => i === 0 ? hpxGroundPortLike(pool) : null, url, { lowMem: LOW_MEM, workers: 1 })
 			: remoteHpxGroundDem(() => { const ch = new MessageChannel(); renderWorker.postMessage({ type: "hpxDemPort", url, lowMem: LOW_MEM, port: ch.port2 }, [ch.port2]); return hpxGroundPortLike(ch.port1); }, url, { lowMem: LOW_MEM, workers: LOW_MEM ? 1 : 2 });
 		shadeDems.set(url, d = r ? hpxDemOfRemote(r) : sharedHpxDem(url, { lowMem: LOW_MEM }));
 	}

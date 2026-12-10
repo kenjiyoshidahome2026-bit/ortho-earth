@@ -12,6 +12,8 @@ import type { Label } from "./labels.ts";
 /** hpxBuild の答え（幾何は scene worker にある） */
 export interface HpxBuilt { origin: number[]; labels: Label[]; bytes: number; hasB: boolean; partial?: boolean }
 import { createTileQueue } from "./tilequeue.ts";
+import { nestToLonLat } from "./healpix.ts";
+import { hpxGroundTransfer, hpxGroundWhere, type HpxGroundRequest, type HpxGroundResponse } from "./hpxground-serve.ts";
 import type { Style } from "./build.ts";
 import type { RequestFn } from "./query.ts";
 import type { WorkerFactory } from "./workerFactory.ts";
@@ -53,9 +55,10 @@ export interface Pipeline {
 	/** 地形の有無が替わった（setTerrain）＝drape を読み直し、変わっていれば全タイルを再ビルド（setStyle と同じ道・稀） */
 	setDrape: () => void;
 	destroy: () => void;
-	/** 標高（DEM）の頼みを tile worker に出す口（2026-12-10・共通の worker）：worker 1 本につき 1 つの port（呼ぶたびに新しい組）と、
-	 *  worker ごとの混み具合（基図の組み立てと分け合う・SharedArrayBuffer が使えない頁は普通の配列＝同じスレッドだけで分け合う）。remoteHpxGroundDem の spawn・load に渡す */
-	groundPorts: (cacheBytes?: number) => { ports: MessagePort[]; load: Int32Array };
+	/** 標高（DEM）の頼みの口（共通の列・2026-12-11）：頼み手ごとに 1 本の port（hpxground-remote の頼み方のまま）。cacheBytes＝標高の控えの全体の予算（最初の 1 回だけ効く） */
+	demPort: (cacheBytes?: number) => MessagePort;
+	/** 共通の列の取る順の基準＝地図の中心。動くたびに呼ぶ */
+	setPoolCenter: (lon: number, lat: number) => void;
 	/** tile worker の本数 */
 	readonly workers: number;
 }
@@ -93,7 +96,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	const tileWorkers: Worker[] = [], pending = new Map<number, Pending>(), keyToId = new Map<string, number>();
 	let wIdx = 0, reqId = 0;
 	// 優先付き共有キュー（§3.1）：worker に post する前に main で待たせ、空いた worker（同時 perSlot 本まで）へ役→距離の順で渡す。発送＝下の post
-	const queue = tileQueue ? createTileQueue<Queued>({ slots: NW, perSlot, dispatch: (q, slot) => post(q.t, q.key, q.resolve, q.reject, slot) }) : null;
+	const queue = tileQueue ? createTileQueue<Queued>({ slots: NW, perSlot, dispatch: (q, slot) => { const r = (q as unknown as { run?: (s: number) => void }).run; if (r) r(slot); else post(q.t, q.key, q.resolve, q.reject, slot); } }) : null;
 	for (let i = 0; i < NW; i++) {
 		const w = spawnWorker("ortho:tile", () => builtinWorker("ortho:tile"))!;
 		w.onmessage = (e: MessageEvent<TileResponse>) => {
@@ -102,7 +105,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 			pending.delete(e.data.id);
 			if (keyToId.get(p.key) === e.data.id) keyToId.delete(p.key);
 			if (p.hpx) {   // EqualTiles の 1 枚：空＝null・それ以外は幾何を key の名で確定して原点と注記を返す
-				if (p.wi != null) loadAdd(p.wi, -1);
+				if (p.wi != null) poolDone(p.wi);
 				if (!e.data.ok) { p.reject(new Error(e.data.error)); return; }
 				if (e.data.empty) { (p.resolve as (r: unknown) => void)(null); return; }
 				if (!e.data.dl) sceneWorker.postMessage({ type: "commit", id: e.data.id, key: p.key } satisfies SceneRequest);
@@ -201,39 +204,78 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	const scenePut = (key: string, ops: DrawOp[], buildings: BuildingsGeom | null): void => sceneWorker.postMessage({ type: "tile", key, ops, buildings } satisfies SceneRequest, opBuffers(ops, buildings) as ArrayBuffer[]);
 	const sceneEvict = (keys: string[]): void => sceneWorker.postMessage({ type: "evict", keys } satisfies SceneRequest);
 	// EqualTiles の組み立てを tile worker で（main は MVT も幾何も触らない）。hpxInit＝設定を全 worker へ・hpxBuild＝1 枚（幾何は key の名で scene worker に入る）
-	// 振り分け（2026-12-10・Kenji「本来のプールに」）：抱えている枚数がいちばん少ない worker へ渡す＝重い 1 枚を組んでいる worker の後ろに次を並べない。
-	// 同じ枚数なら順に回す
-	let hpxIdx = 0;
-	// worker ごとの抱えている仕事の数（基図の 1 枚＋標高の頼み）。頁が隔離されていれば（crossOriginIsolated）SharedArrayBuffer＝描画の worker の標高の窓口とも同じ数を見る
-	const hpxLoad = new Int32Array(typeof SharedArrayBuffer !== "undefined" && (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated ? new SharedArrayBuffer(4 * NW) : new ArrayBuffer(4 * NW));
-	const loadShared = hpxLoad.buffer instanceof ArrayBuffer ? false : true;
-	const loadAdd = (i: number, d: number): void => { if (loadShared) Atomics.add(hpxLoad, i, d); else hpxLoad[i] += d; };
-	const loadAt = (i: number): number => loadShared ? Atomics.load(hpxLoad, i) : hpxLoad[i];
-	const hpxPick = (): number => {
-		let best = -1;
-		for (let k = 1; k <= NW; k++) { const i = (hpxIdx + k) % NW; if (best < 0 || loadAt(i) < loadAt(best)) best = i; }
-		return hpxIdx = best;
+	// EqualTiles の基図の 1 枚と標高（DEM）の頼みも、V1 からの優先付き共有キュー（上の queue＝createTileQueue）に入れる（2026-12-11・Kenji「V1 からそうやってきたのに」）：
+	// 空いた worker（slot）が一番急ぐ物を取る。急ぐ順＝役 0・いまの地図の中心からの距離（度）。標高は覆う広さの縁までの距離＝同じ所なら DEM が先。
+	// 中心が動いたら待っている物の距離を付け直す（setPoolCenter）。旧＝キューを通さず順回しで直に渡していた（EqualTiles を足した時の改悪）
+	let hpxSeq = 0, poolCenter: [number, number] | null = null, rr = 0;
+	const hpxWaiting = new Map<string, { lon: number; lat: number; r: number }>();
+	const distOf = (w: { lon: number; lat: number; r: number }): number => {
+		if (!poolCenter || !Number.isFinite(w.lon)) return 0;   // 場所の無い頼み（目録）・中心がまだ＝すぐ
+		const r = Math.PI / 180, s1 = Math.sin((w.lat - poolCenter[1]) * r / 2), s2 = Math.sin((w.lon - poolCenter[0]) * r / 2);
+		return Math.max(0, 2 * Math.asin(Math.min(1, Math.sqrt(s1 * s1 + Math.cos(w.lat * r) * Math.cos(poolCenter[1] * r) * s2 * s2))) / r - w.r);
+	};
+	/** キューに入れる（無い時＝?tileq=0 は順に直に渡す）。run(slot)＝その worker で始める・終わったら queue.done(slot) */
+	const poolAdd = (where: { lon: number; lat: number; r: number }, run: (slot: number) => void): string => {
+		const key = `hpx#${++hpxSeq}`;
+		if (!queue) { run(rr = (rr + 1) % NW); return key; }
+		hpxWaiting.set(key, where);
+		queue.enqueue(key, { role: 0, dist: distOf(where) }, { key, run: (slot: number) => { hpxWaiting.delete(key); run(slot); } } as unknown as Queued);
+		return key;
+	};
+	const poolDone = (slot: number): void => { queue?.done(slot); };
+	/** 地図の中心（急ぐ順の基準）。動くたびに呼ぶ＝待っている EqualTiles・標高の頼みの距離を付け直す */
+	const setPoolCenter = (lon: number, lat: number): void => {
+		if (poolCenter && poolCenter[0] === lon && poolCenter[1] === lat) return;
+		poolCenter = [lon, lat];
+		if (queue) for (const [k, w] of hpxWaiting) queue.setPriority(k, { role: 0, dist: distOf(w) });
 	};
 	const hpxInit = (init: HpxBuildInit): void => { for (const w of tileWorkers) w.postMessage({ type: "hpxInit", ...init } satisfies TileRequest); };
 	const hpxIndex = (index: import("./healpix-vt-src.ts").HpxVtIndex, which?: "extra" | number): void => { for (const w of tileWorkers) w.postMessage({ type: "hpxIndex", index, ...(which != null ? { which } : {}) } satisfies TileRequest); };
 	const hpxBuild = (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string; buildings: boolean }, signal: AbortSignal): Promise<HpxBuilt | null> => new Promise<HpxBuilt | null>((resolve, reject) => {
 		if (signal.aborted) { reject(new Error("aborted")); return; }
-		const wi = hpxPick(), id = ++reqId, w = tileWorkers[wi];
-		const now = Array.from({ length: NW }, (_, i) => loadAt(i)), load: [number, number, number] = [now[wi], Math.min(...now), Math.max(...now)];
-		loadAdd(wi, 1);
-		pending.set(id, { resolve: resolve as never, reject, key: job.key, w, slot: -1, noUrl: true, hpx: true, t0: performance.now(), wi, load });
-		w.postMessage({ type: "hpx", id, order: job.order, npix: job.npix, kind: job.kind, s: job.s, buildings: job.buildings, ta: performance.timeOrigin + performance.now() } satisfies TileRequest);
-		signal.addEventListener("abort", () => { if (!pending.delete(id)) return; loadAdd(wi, -1); w.postMessage({ type: "abort", id } satisfies TileRequest); reject(new Error("aborted")); }, { once: true });   // 答えが後から着いたら上の「中断済み」が幾何を捨てさせる
-	});
-	let groundBudgetSent = false;
-	const groundPorts = (cacheBytes?: number): { ports: MessagePort[]; load: Int32Array } => {
-		const ports = tileWorkers.map(w => {
-			const ch = new MessageChannel();
-			w.postMessage({ type: "groundPort", port: ch.port1, ...(cacheBytes && !groundBudgetSent ? { cacheBytes: Math.round(cacheBytes / NW) } : {}) } satisfies TileRequest, [ch.port1]);
-			return ch.port2;
+		const ll = nestToLonLat(job.order, job.npix), tq = performance.now();
+		let id = 0, wi = -1;
+		const qk = poolAdd({ lon: ll[0], lat: ll[1], r: 0 }, k => {
+			wi = k; id = ++reqId; const w = tileWorkers[k];
+			pending.set(id, { resolve: resolve as never, reject, key: job.key, w, slot: k, noUrl: true, hpx: true, t0: tq, wi: k });
+			w.postMessage({ type: "hpx", id, order: job.order, npix: job.npix, kind: job.kind, s: job.s, buildings: job.buildings, ta: performance.timeOrigin + performance.now() } satisfies TileRequest);
 		});
-		if (cacheBytes) groundBudgetSent = true;
-		return { ports, load: hpxLoad };   // 隔離されていない頁は普通の配列＝同じスレッドの窓口とだけ分け合う（別のスレッドへ送ると写しになる）
+		signal.addEventListener("abort", () => {
+			if (wi < 0) { hpxWaiting.delete(qk); queue?.remove(qk); reject(new Error("aborted")); return; }   // キューで待っているだけ＝取り下げる
+			if (!pending.delete(id)) return;
+			tileWorkers[wi].postMessage({ type: "abort", id } satisfies TileRequest); poolDone(wi); reject(new Error("aborted"));
+		}, { once: true });   // 答えが後から着いたら上の「中断済み」が幾何を捨てさせる
+	});
+	// 標高（DEM）の頼みの口（共通の列）：頼み手（描画の worker の地形・地面、頁の陰影）は 1 本の port で頼む。main が列に入れ、取った worker の口へ渡し、答えを頼み手へ返す。
+	// worker 側の口（1 本に 1 つ）は最初に頼まれた時に作る。控えの予算は全体を本数で割って各 worker へ（init の cacheBytes は外す＝各 worker の予算を使う）
+	let lanes: MessagePort[] | null = null, groundBudget = 0, demSeq = 0;
+	const inits = new Map<string, HpxGroundRequest>();
+	const demWait = new Map<number, { port: MessagePort; id: number; wi: number }>();
+	const laneOf = (): MessagePort[] => lanes ??= tileWorkers.map((w, i) => {
+		const ch = new MessageChannel();
+		w.postMessage({ type: "groundPort", port: ch.port1, ...(groundBudget ? { cacheBytes: Math.round(groundBudget / NW) } : {}) } satisfies TileRequest, [ch.port1]);
+		for (const m of inits.values()) ch.port2.postMessage(m);
+		ch.port2.onmessage = (e: MessageEvent<HpxGroundResponse>) => {
+			const r = e.data, q = demWait.get(r.id); if (!q) return;
+			demWait.delete(r.id); poolDone(i);
+			q.port.postMessage({ ...r, id: q.id }, hpxGroundTransfer(r));
+		};
+		return ch.port2;
+	});
+	const demPort = (cacheBytes?: number): MessagePort => {
+		if (cacheBytes && !lanes) { groundBudget = cacheBytes; laneOf(); }   // 口を先に作る＝基図の組み役（DEM を先に読む）が読み口を作る前に、各 worker の控えの予算が決まる
+		const ch = new MessageChannel(), port = ch.port1;
+		port.onmessage = (e: MessageEvent<HpxGroundRequest>) => {
+			const m = e.data, ls = laneOf();
+			if (m.type === "port") return;
+			if (m.type === "init") { const { cacheBytes: _c, ...im } = m; void _c; const k = JSON.stringify(im); if (!inits.has(k)) { inits.set(k, im); for (const l of ls) l.postMessage(im); } return; }
+			const where = hpxGroundWhere(m), theirId = m.id;
+			poolAdd({ lon: where?.lon ?? NaN, lat: where?.lat ?? NaN, r: where?.r ?? 0 }, wi => {
+				const mid = ++demSeq; demWait.set(mid, { port, id: theirId, wi });
+				ls[wi].postMessage({ ...m, id: mid });
+			});
+		};
+		return ch.port2;
 	};
-	return { relayCtl, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxIndex, hpxBuild, setStyle, setDrape, destroy, groundPorts, workers: NW };
+	return { relayCtl, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxIndex, hpxBuild, setStyle, setDrape, destroy, demPort, setPoolCenter, workers: NW };
 }

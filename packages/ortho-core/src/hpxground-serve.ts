@@ -1,6 +1,7 @@
 // 標高（DEM）の頼みに答える側（hpxground-remote.ts から分けた・2026-12-10）：worker の中で読み口を持ち、port に届く頼みに答える。
 // worker を作る口（builtinWorkers）を引かない＝tile worker から読んでも vite が「循環 worker」と見ない（共通の worker・tileworker.ts の groundPort）
 import { sharedHpxDem, type HpxDem, type HpxDemIndex, type HpxGroundPatch } from "./elevation/hpxdem.ts";
+import { nestToLonLat } from "./healpix.ts";
 
 /** hpxground.ts が読み手に求める口（読み手そのもの・この窓口のどちらも満たす） */
 export type HpxGroundDem = Pick<HpxDem, "index" | "patch">;
@@ -63,4 +64,28 @@ function buffersOf(v: unknown): ArrayBuffer[] {
 	add(v);
 	if (v && typeof v === "object" && !ArrayBuffer.isView(v)) for (const x of Object.values(v as object)) add(x);
 	return out;
+}
+
+/** 答えの配列（transfer の一覧）：地面の 1 枚・呼んだ口の答え（共通の列が答えを頼み手へ渡し直す時・2026-12-11） */
+export function hpxGroundTransfer(r: HpxGroundResponse): ArrayBuffer[] {
+	if (!r.ok) return [];
+	if (r.patch) { const p = r.patch; return [p.pos.buffer, p.grad.buffer, p.uv?.buffer, p.skirt.buffer, p.idx.buffer, p.tex?.buffer].filter((b): b is ArrayBuffer => b instanceof ArrayBuffer); }
+	return r.value !== undefined ? buffersOf(r.value) : [];
+}
+/** 頼みの場所（共通の列の並び＝地図の中心に近い順・2026-12-11）：経緯度と、その頼みが覆う広さ（度・半径の目安）。場所の無い頼み（目録・統計）は null＝すぐ出す */
+export function hpxGroundWhere(m: HpxGroundRequest): { lon: number; lat: number; r: number } | null {
+	const tileAt = (order: number, npix: number) => { const ll = nestToLonLat(order, npix); return { lon: ll[0], lat: ll[1], r: 41.5 / 2 ** order }; };
+	if (m.type === "patch") return tileAt(m.order, m.npix);
+	if (m.type !== "call") return null;
+	const a = m.args as unknown[], n = (i: number) => Number(a[i]);
+	const mid = (v: unknown): number => { const x = v as ArrayLike<number>; return x && x.length ? (Number(x[0]) + Number(x[x.length - 1])) / 2 : NaN; };
+	let w: { lon: number; lat: number; r: number } | null = null;
+	switch (m.method) {
+		case "tile": case "surfaceHeights": w = tileAt(n(0), n(1)); break;
+		case "height": case "surfaceHeight": case "finestOrder": w = { lon: n(0), lat: n(1), r: 0 }; break;
+		case "sample": { const lo = a[0] as ArrayLike<number>, la = a[1] as ArrayLike<number>; w = { lon: mid(lo), lat: mid(la), r: lo && la && lo.length && la.length ? Math.max(Math.abs(Number(lo[lo.length - 1]) - Number(lo[0])), Math.abs(Number(la[la.length - 1]) - Number(la[0]))) / 2 : 0 }; break; }
+		case "mercatorTile": { const z = n(0), x = n(1), y = n(2), k = 2 ** z, lon = (x + 0.5) / k * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + 0.5) / k))) * 180 / Math.PI; w = { lon, lat, r: 180 / k }; break; }
+		default: return null;
+	}
+	return w && Number.isFinite(w.lon) && Number.isFinite(w.lat) ? w : null;
 }
