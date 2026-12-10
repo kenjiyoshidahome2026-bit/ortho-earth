@@ -31,6 +31,7 @@ self.onmessage = async (e: MessageEvent<TileRequest>) => {
 	if (m.type === "hpxIndex") { hpx?.then(b => b.seed?.(m.index, m.which), () => {}); return; }   // main が読んだ目録（hpx の仕事より先に着く＝先に then が走る）
 	if (m.type === "hpx") {   // EqualTiles の 1 枚：取る→解く→組む。幾何は scene worker へ直送・main には原点と注記だけ
 		const ac = new AbortController(); aborts.set(m.id, ac);
+		const lag = m.ta != null ? Math.max(0, performance.timeOrigin + performance.now() - m.ta) : undefined;   // 受け取るまでの待ち＝この worker の手が塞がっていた分
 		try {
 			if (!hpx) throw new Error("hpx: not initialised");
 			const p = await (await hpx)(m.order, m.npix, m.kind, m.s, ac.signal);
@@ -39,7 +40,7 @@ self.onmessage = async (e: MessageEvent<TileRequest>) => {
 			const hasB = !!p.buildings, buildings = m.buildings && m.kind !== "u" ? p.buildings : null;
 			if (geomPort) {
 				geomPort.postMessage({ type: "geom", id: m.id, ops: p.dl.ops, buildings } satisfies TileGeomMessage, opBuffers(p.dl.ops, buildings) as ArrayBuffer[]);
-				self.postMessage({ id: m.id, ok: true, origin: p.origin, labels: noLabels ? [] : p.labels, z: p.z, bytes: p.bytes, hasB, direct: true, ...(p.t ? { t: p.t } : {}), ...(p.partial ? { partial: true } : {}) } satisfies TileResponse);
+				self.postMessage({ id: m.id, ok: true, origin: p.origin, labels: noLabels ? [] : p.labels, z: p.z, bytes: p.bytes, hasB, direct: true, ...(p.t || lag != null ? { t: { ...(p.t ?? { fetch: 0, build: 0 }), ...(lag != null ? { lag } : {}) } } : {}), ...(p.partial ? { partial: true } : {}) } satisfies TileResponse);
 			} else self.postMessage({ id: m.id, ok: true, origin: p.origin, dl: p.dl, labels: noLabels ? [] : p.labels, buildings, z: p.z, bytes: p.bytes, hasB, ...(p.partial ? { partial: true } : {}) } satisfies TileResponse, opBuffers(p.dl.ops, buildings) as ArrayBuffer[]);
 		} catch (err) {
 			self.postMessage({ id: m.id, ok: false, error: String(err && (err as Error).message || err) } satisfies TileResponse);

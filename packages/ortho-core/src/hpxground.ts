@@ -7,7 +7,7 @@
 //   まだ 1 枚も出来ていない間は何も出さない＝描き手は今までの地形（標高アトラス）のまま。
 import type { CameraPose } from "./camera.ts";
 import { selectHpxLOD } from "./healpix-cover.ts";
-import type { HpxTile } from "./healpix.ts";
+import { hpxSortFromCenter, type HpxTile } from "./healpix.ts";
 import { hpxGroundError, type HpxDem, type HpxGroundPatch } from "./elevation/hpxdem.ts";
 
 
@@ -117,6 +117,7 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 			const split = new Set<number>();
 			want = selectHpxLOD(cam, W, H, { maxTiles: 96, ...o.select, minOrder: index.minOrder, maxOrder: Math.min(o.maxOrder ?? index.maxOrder, index.maxOrder) + extraOrders, sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 });
 			sticky = split;
+			hpxSortFromCenter(want, [cam.center[0], cam.center[1]]);   // 作る順＝地図の中心から（2026-12-10 Kenji・基図と同じ）
 		}
 		back = [];
 		if (o.prefetchParents !== false && want.length) {

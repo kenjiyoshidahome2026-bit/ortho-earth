@@ -4,7 +4,7 @@
 //          遠すぎる視点・束の無い面は取りに行かない／持ちすぎを捨てる
 import { encodeHpxVt } from "../src/healpixvt.ts";
 import { decodeTile, loadTileFormat } from "../src/decode.ts";
-import { lonLatToNest } from "../src/healpix.ts";
+import { lonLatToNest, nestToLonLat } from "../src/healpix.ts";
 import { createHpxVtFlow, hpxOverlap } from "../src/healpix-vt-flow.ts";
 
 let fails = 0;
@@ -283,16 +283,18 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(src2.log.filter(l => l.order === 12).length > n12a, `既定（topMinZoom なし）は今までどおり z14.4 で段 12 を取る（${src2.log.filter(l => l.order === 12).length} 枚）`);
 	flow2.destroy();
 }
-// ── 取る順：傾けた時は手前（細かい段）から ──
+// ── 取る順：地図の中心に近い順（2026-12-10 Kenji「中心からだと綺麗」・前は細かい段が先） ──
 {
 	const src = fakeSource();
 	const flow = createHpxVtFlow({ source: src, mergeWait: 5, concurrency: 4, onScene: () => {} });
 	const cam = { center: TOKYO, zoom: 14.5, pitch: 55 * Math.PI / 180, bearing: 0 };
 	flow.update(cam, W, H); await sleep(5); flow.update(cam, W, H); await sleep(20);
-	const first = src.log.slice(0, 4).map(l => l.order);
+	const dist = l => { const [lon, lat] = nestToLonLat(l.order, l.npix); return Math.hypot((lon - TOKYO[0]) * Math.cos(TOKYO[1] * Math.PI / 180), lat - TOKYO[1]); };
+	const first = src.log.slice(0, 4).map(dist);
 	src.openAll(); await sleep(80);
-	const all = [...new Set(src.log.map(l => l.order))].sort((a, b) => a - b), top = all.at(-1);
-	ok(all.length > 1 && first.every(o => o === top), `傾けた視点（段 ${all.join()}）で最初の 4 本は最も細かい段（${first.join()}）`);
+	const all = [...new Set(src.log.map(l => l.order))].sort((a, b) => a - b);
+	const ds = src.log.map(dist).sort((a, b) => a - b), cut = ds[Math.floor(ds.length / 4)];
+	ok(all.length > 1 && src.log.length > 8 && first.every(d => d <= cut), `傾けた視点（段 ${all.join()}・${src.log.length} 枚）で最初の 4 本は中心に近い 1/4 の内`);
 	src.openAll(); flow.destroy();
 }
 // ── cacheMB：枚数が上限の内でも、バイトの上限を越えたら出していない分を古い順に捨てる ──

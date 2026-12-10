@@ -54,7 +54,7 @@ export interface Pipeline {
 	setDrape: () => void;
 	destroy: () => void;
 }
-interface Pending { t0?: number; resolve: (r: TileResult) => void; reject: (e: Error) => void; key: string; w: Worker; slot: number; noUrl: boolean; /** EqualTiles の 1 枚（hpxBuild）＝キューの枠を使っていない */ hpx?: boolean }
+interface Pending { t0?: number; resolve: (r: TileResult) => void; reject: (e: Error) => void; key: string; w: Worker; slot: number; noUrl: boolean; /** EqualTiles の 1 枚（hpxBuild）＝キューの枠を使っていない */ hpx?: boolean; /** EqualTiles：受け持ちの worker の番号（抱えている枚数を数える） */ wi?: number; /** 同・頼んだ時のその worker の枚数と、全 worker の最少・最多（計器） */ load?: [number, number, number] }
 /** キューで待つ 1 件（まだ worker に post していない）＝発送時に id を振って pending へ */
 interface Queued { t: TileXYZ; key: string; resolve: (r: TileResult) => void; reject: (e: Error) => void }
 export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerged, onTile, lodFloor, memBudgetMB, coverage, ell, minZ, workerFactory, request = null, encoding = "mvt", tileQueue = true, perSlot = 3, drape = true, bldMinZ = 14, lineSub = 0, lineSimp = 0, lineSimpMaxZ = 99 }: PipelineOptions): Pipeline {
@@ -97,12 +97,13 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 			pending.delete(e.data.id);
 			if (keyToId.get(p.key) === e.data.id) keyToId.delete(p.key);
 			if (p.hpx) {   // EqualTiles の 1 枚：空＝null・それ以外は幾何を key の名で確定して原点と注記を返す
+				if (p.wi != null) hpxLoad[p.wi]--;
 				if (!e.data.ok) { p.reject(new Error(e.data.error)); return; }
 				if (e.data.empty) { (p.resolve as (r: unknown) => void)(null); return; }
 				if (!e.data.dl) sceneWorker.postMessage({ type: "commit", id: e.data.id, key: p.key } satisfies SceneRequest);
 				else sceneWorker.postMessage({ type: "tile", key: p.key, ops: e.data.dl.ops, buildings: e.data.buildings ?? null } satisfies SceneRequest, opBuffers(e.data.dl.ops, e.data.buildings ?? null) as ArrayBuffer[]);
 				// 計器（?stoplog・2026-12-09）：1 枚ごとに、頼んでから届くまで（worker の順番待ち込み）と worker の中の取る・組む・焼くを録る
-				const ring = (globalThis as { __hpxT?: unknown[] }).__hpxT; if (ring) { ring.push({ at: performance.now(), total: performance.now() - (p.t0 ?? 0), order: e.data.z, ...e.data.t }); if (ring.length > 2000) ring.splice(0, 1000); }
+				const ring = (globalThis as { __hpxT?: unknown[] }).__hpxT; if (ring) { ring.push({ at: performance.now(), total: performance.now() - (p.t0 ?? 0), order: e.data.z, w: p.wi, load: p.load, pool: hpxRR ? "rr" : "free", ...e.data.t }); if (ring.length > 2000) ring.splice(0, 1000); }
 				(p.resolve as (r: unknown) => void)({ origin: e.data.origin, labels: e.data.labels, bytes: e.data.bytes, hasB: !!e.data.hasB, partial: !!e.data.partial });
 				return;
 			}
@@ -195,15 +196,27 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	const scenePut = (key: string, ops: DrawOp[], buildings: BuildingsGeom | null): void => sceneWorker.postMessage({ type: "tile", key, ops, buildings } satisfies SceneRequest, opBuffers(ops, buildings) as ArrayBuffer[]);
 	const sceneEvict = (keys: string[]): void => sceneWorker.postMessage({ type: "evict", keys } satisfies SceneRequest);
 	// EqualTiles の組み立てを tile worker で（main は MVT も幾何も触らない）。hpxInit＝設定を全 worker へ・hpxBuild＝1 枚（幾何は key の名で scene worker に入る）
+	// 振り分け（2026-12-10・Kenji「本来のプールに」）：抱えている枚数がいちばん少ない worker へ渡す＝重い 1 枚を組んでいる worker の後ろに次を並べない。
+	// 同じ枚数なら順に回す。旧＝単純な順回し（?hpxpool=rr で戻せる・前後を同じ版で比べるため）
 	let hpxIdx = 0;
+	const hpxLoad = tileWorkers.map(() => 0);
+	const hpxRR = typeof location !== "undefined" && /[?&]hpxpool=rr\b/.test(location.search);
+	const hpxPick = (): number => {
+		if (hpxRR) return hpxIdx = (hpxIdx + 1) % NW;
+		let best = -1;
+		for (let k = 1; k <= NW; k++) { const i = (hpxIdx + k) % NW; if (best < 0 || hpxLoad[i] < hpxLoad[best]) best = i; }
+		return hpxIdx = best;
+	};
 	const hpxInit = (init: HpxBuildInit): void => { for (const w of tileWorkers) w.postMessage({ type: "hpxInit", ...init } satisfies TileRequest); };
 	const hpxIndex = (index: import("./healpix-vt-src.ts").HpxVtIndex, which?: "extra" | number): void => { for (const w of tileWorkers) w.postMessage({ type: "hpxIndex", index, ...(which != null ? { which } : {}) } satisfies TileRequest); };
 	const hpxBuild = (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string; buildings: boolean }, signal: AbortSignal): Promise<HpxBuilt | null> => new Promise<HpxBuilt | null>((resolve, reject) => {
 		if (signal.aborted) { reject(new Error("aborted")); return; }
-		const id = ++reqId, w = tileWorkers[hpxIdx = (hpxIdx + 1) % NW];
-		pending.set(id, { resolve: resolve as never, reject, key: job.key, w, slot: -1, noUrl: true, hpx: true, t0: performance.now() });
-		w.postMessage({ type: "hpx", id, order: job.order, npix: job.npix, kind: job.kind, s: job.s, buildings: job.buildings } satisfies TileRequest);
-		signal.addEventListener("abort", () => { if (!pending.delete(id)) return; w.postMessage({ type: "abort", id } satisfies TileRequest); reject(new Error("aborted")); }, { once: true });   // 答えが後から着いたら上の「中断済み」が幾何を捨てさせる
+		const wi = hpxPick(), id = ++reqId, w = tileWorkers[wi];
+		const load: [number, number, number] = [hpxLoad[wi], Math.min(...hpxLoad), Math.max(...hpxLoad)];
+		hpxLoad[wi]++;
+		pending.set(id, { resolve: resolve as never, reject, key: job.key, w, slot: -1, noUrl: true, hpx: true, t0: performance.now(), wi, load });
+		w.postMessage({ type: "hpx", id, order: job.order, npix: job.npix, kind: job.kind, s: job.s, buildings: job.buildings, ta: performance.timeOrigin + performance.now() } satisfies TileRequest);
+		signal.addEventListener("abort", () => { if (!pending.delete(id)) return; hpxLoad[wi]--; w.postMessage({ type: "abort", id } satisfies TileRequest); reject(new Error("aborted")); }, { once: true });   // 答えが後から着いたら上の「中断済み」が幾何を捨てさせる
 	});
 	return { relayCtl, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxIndex, hpxBuild, setStyle, setDrape, destroy };
 }

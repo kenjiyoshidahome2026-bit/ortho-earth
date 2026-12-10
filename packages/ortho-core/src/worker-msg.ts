@@ -25,10 +25,10 @@ export interface TileHpxInitRequest extends HpxBuildInit { type: "hpxInit" }
 /** main が読んだ EqualTiles の目録（index.json の中身）を配る＝worker ごとに取り直さない。which＝足しの束 */
 export interface TileHpxIndexRequest { type: "hpxIndex"; index: import("./healpix-vt-src.ts").HpxVtIndex; which?: "extra" | number }
 /** main → tile worker：EqualTiles のタイル 1 枚（kind＝e 普通・b 建物だけ・u 下敷き＝s 番目）。buildings＝建物の幾何も預ける */
-export interface TileHpxRequest { type: "hpx"; id: number; order: number; npix: number; kind: HpxBuildKind; s: number; buildings: boolean }
+export interface TileHpxRequest { type: "hpx"; id: number; order: number; npix: number; kind: HpxBuildKind; s: number; buildings: boolean; /** 頼んだ時刻（performance.timeOrigin＋now・ms）＝worker が受け取るまでの待ち（lag）を測る */ ta?: number }
 export type TileRequest = TileInitRequest | TileSetStyleRequest | TileAbortRequest | TileBuildRequest | TileHpxInitRequest | TileHpxIndexRequest | TileHpxRequest;
 /** タイル 1 枚の worker 内の時間（ms・計器 e＝`docs/notes/vt-perf-plan.md` §2）：fetch＝取得＋復号（fetchMVT）・build＝組み立て（buildTilePayload）。main が要求→応答の往復から待ち時間を引き算する */
-export interface TileTimings { fetch: number; build: number; /** EqualTiles：線・建物へ地面の高さを焼いた分（ms・標高の取り寄せ込み） */ bake?: number; /** EqualTiles：fetch のうち通信（ms・束を重ねた時は長い方） */ net?: number; /** 同・解読（ms） */ dec?: number; /** fetch のうち解読の分（ms） */ decode?: number; /** 解読器に渡した大きさ（kB・PMTiles は展開後） */ kb?: number }
+export interface TileTimings { fetch: number; build: number; /** EqualTiles：線・建物へ地面の高さを焼いた分（ms・標高の取り寄せ込み） */ bake?: number; /** EqualTiles：fetch のうち通信（ms・束を重ねた時は長い方） */ net?: number; /** 同・解読（ms） */ dec?: number; /** fetch のうち解読の分（ms） */ decode?: number; /** 解読器に渡した大きさ（kB・PMTiles は展開後） */ kb?: number; /** EqualTiles：main が頼んでから worker が受け取るまで（ms）＝その worker が他の仕事で塞がっていた待ち */ lag?: number }
 /** tile worker → main：成功＝描画の荷（op 列・建物の typed array は transfer）。t＝worker 内の時間（計器 e） */
 /** dl・buildings＝scenePort の無い旧経路だけ main に来る。direct＝geometry は scenePort で scene worker へ直送済み（main は commit を送るだけ・2026-11-04） */
 export interface TileOkResponse extends Omit<TilePayload, "dl" | "buildings"> { id: number; ok: true; error?: undefined; t?: TileTimings; dl?: TilePayload["dl"]; buildings?: BuildingsGeom | null; direct?: boolean; /** "hpx" の答え：空のタイル（幾何は送っていない）・建物を持つ */ empty?: boolean; hasB?: boolean }
