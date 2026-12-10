@@ -26,7 +26,19 @@ export interface HpxVtIndex {
 	format?: "mvt" | "mlt";
 	/** combineHpxVtSources の目録だけに付く：本体より細かい段（maxOrder）まで持つ足しの束が覆う所＝その中では maxOrder まで割ってよい（2026-12-05・日本だけ Norder 13） */
 	deep?: HpxDeep;
+	/** 段飛ばしの束（2026-12-10・Kenji「OSM は偶数段 N4〜N12・z の切替えは整数のみ」）：束に在るのは minOrder から step おきの段だけ。
+	 *  読む側は段を z だけで決める＝floor(z) − zoomOffset 以下で最も細かい束の段（OSM は段 N を z N+1〜N+3）。遠景（画面で farPx より小さい所）は step 段粗く */
+	levels?: HpxLevels;
 }
+export interface HpxLevels { step: number; zoomOffset: number; farPx?: number }
+/** 段飛ばしの束で、z に対して選ぶ最も細かい段（束の minOrder より粗い＝-1＝出さない） */
+export function hpxLevelOrder(lv: HpxLevels, minOrder: number, maxOrder: number, zoom: number): number {
+	const k = Math.floor(zoom + 1e-9) - lv.zoomOffset;
+	if (k < minOrder) return -1;
+	return Math.min(maxOrder, minOrder + Math.floor((k - minOrder) / lv.step) * lv.step);
+}
+/** 段飛ばしの束で、order 以下の最も細かい束の段 */
+export const hpxLevelFloor = (lv: HpxLevels | undefined, minOrder: number, order: number): number => !lv || order <= minOrder ? order : minOrder + Math.floor((order - minOrder) / lv.step) * lv.step;
 /** 本体より細かい段まで読む範囲（coverOrder の段のセルの集合） */
 export interface HpxDeep { maxOrder: number; coverOrder: number; cells: Set<number> }
 /** そのタイルが deep の範囲の中か（coverOrder より粗いタイル＝子孫が入りうる＝true） */
@@ -58,6 +70,7 @@ export function checkHpxVtIndex(j: unknown): HpxVtIndex {
 	const lm = hpxLatMismatch((i as { lat?: unknown }).lat); if (lm) throw new Error("hpx-vt: " + lm);   // 緯度の版（geodetic／authalic）が違う束は読まない＝最大 14 km ずれた地図を黙って出さない
 	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source, ...(i.format === "mlt" ? { format: "mlt" as const } : {}), ...(Array.isArray(i.replaces) && i.replaces.length ? { replaces: i.replaces.filter(l => typeof l === "string") } : {}),
 		...(Array.isArray(i.covers) && i.covers.length ? { covers: i.covers.filter(l => typeof l === "string") } : {}),
+		...(i.levels && Number.isInteger(i.levels.step) && i.levels.step >= 1 && Number.isFinite(i.levels.zoomOffset) ? { levels: { step: i.levels.step, zoomOffset: i.levels.zoomOffset, ...(Number.isFinite(i.levels.farPx) ? { farPx: i.levels.farPx } : {}) } } : {}),
 		...(i.cover && Number.isInteger(i.cover.order) && Array.isArray(i.cover.cells) ? { cover: { order: i.cover.order, cells: i.cover.cells.filter(Number.isInteger) } } : {}) };
 }
 

@@ -19,6 +19,8 @@ export interface SelectHpxOptions {
 	sticky?: Set<number> | null; stickyRatio?: number;
 	/** 割ったタイルの hpxId をここへ書く（次回の sticky に渡す） */
 	splitOut?: Set<number> | null;
+	/** 段飛ばし（2026-12-10）：minOrder から先は stride 段ずつ割る（4^stride 枚の子）。割る閾は farPx（既定 tilePx） */
+	stride?: number; farPx?: number;
 	/** 選ぶ枚数の上限（越えたら、それ以上は割らない） */
 	maxTiles?: number;
 	/** 大きさを「タイルの中で一番手前の所の縮尺」で測る（既定 false＝辺の全長）。傾けた視点で、奥のタイル（菱形）の手前へ突き出た隅が粗い段のまま画面の中央へ食い込むのを無くす。
@@ -36,7 +38,7 @@ const Q: number[] = [];   // projectInto の受け（配列＝カメラの後ろ
 /** 視野を覆う HEALPix のタイル（重なりなし・近い所ほど細かい段）。地球が画面に無ければ [] */
 /** 2026-12-07：分割の閾値 tilePx を CSS px で数える（＝×cam.dpr）。MapLibre と同じ数え方。on は globe.ts（main）と renderworker（init）が立てる。?selcss=0＝従来（device px） */
 export const selCss = { on: false };
-export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, maxOrderAt = null, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false, groundR = 1, farR = groundR }: SelectHpxOptions = {}): HpxTile[] {
+export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, maxOrderAt = null, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false, groundR = 1, farR = groundR, stride = 1, farPx = 0 }: SelectHpxOptions = {}): HpxTile[] {
 	if (!(W > 0 && H > 0)) return [];
 	const M = memoFor(cam, W, H), st = M.st, deep = Math.min(HPX_MAX_ORDER, Math.max(maxOrder, minOrder));
 	// リフト球は目より下の物だけ使う（球が目を呑むと unproject の出口が地球の裏側＝ゴミの標本）
@@ -57,12 +59,13 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	while (stack.length && guard++ < 30000) {
 		const t = stack.pop()!, size = sizeOfR(M, t.order, t.npix, W, H, near, radii);
 		if (size < 0 && !t.s?.length) continue;   // 画面に掛からず、標本も入っていない
-		const th = sticky?.has(hpxId(t.order, t.npix)) ? tilePx * stickyRatio : tilePx;
+		const th = (stride > 1 && farPx > 0 && t.order >= minOrder ? farPx : tilePx) * (sticky?.has(hpxId(t.order, t.npix)) ? stickyRatio : 1);
+		const by = t.order < minOrder ? 1 : stride;
 		// 縁が全部裏（size < 0）なのに標本が入っている＝画面より大きいタイル（地球全体を見ている時の粗い段）＝割る
-		if (t.order < minOrder || (t.order < (maxOrderAt ? Math.min(maxOrder, maxOrderAt(t.order, t.npix)) : maxOrder) && (size < 0 || size > th) && out.length + stack.length + 4 <= maxTiles)) {
+		if (t.order < minOrder || (t.order < (maxOrderAt ? Math.min(maxOrder, maxOrderAt(t.order, t.npix)) : maxOrder) && (size < 0 || size > th) && out.length + stack.length + 4 ** by <= maxTiles)) {
 			splitOut?.add(hpxId(t.order, t.npix));
-			const kids: Node[] = [0, 1, 2, 3].map(k => ({ order: t.order + 1, npix: t.npix * 4 + k, s: [] as number[] }));
-			if (t.s) for (const i of t.s) kids[up(nest[i], t.order + 1) - t.npix * 4].s!.push(i);
+			const nk = 4 ** by, kids: Node[] = Array.from({ length: nk }, (_, k) => ({ order: t.order + by, npix: t.npix * nk + k, s: [] as number[] }));
+			if (t.s) for (const i of t.s) kids[up(nest[i], t.order + by) - t.npix * nk].s!.push(i);
 			stack.push(...kids);
 		} else out.push({ order: t.order, npix: t.npix });
 	}

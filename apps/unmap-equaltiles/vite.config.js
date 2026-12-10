@@ -29,6 +29,8 @@ export default defineConfig(() => ({
 	define: { __HPX_AUTHALIC__: JSON.stringify(process.env.HPX_AUTHALIC === "1") },
 	base: "/unmap-equaltiles/",
 	server: { port: 5231, host: true, fs: { allow: [ROOT] } },
+	// 試し焼きを家の中で見る（2026-12-10）：JTRIAL_DATA=http://127.0.0.1:8787 を付けて preview／dev すると /unmap-equaltiles/jtrial/ を手元の置き場へ回す（同じオリジン＝?tiles= の門を通る）
+	...(process.env.JTRIAL_DATA ? { preview: { host: true, port: 5232, proxy: { "/unmap-equaltiles/jtrial": { target: process.env.JTRIAL_DATA, rewrite: p => p.replace(/^\/unmap-equaltiles\/jtrial/, "") } } } } : {}),
 	build: { outDir: OUT, emptyOutDir: true, rollupOptions: {
 		input: { main: resolve(import.meta.dirname, "index.html") },
 		...noChunkOptimization,

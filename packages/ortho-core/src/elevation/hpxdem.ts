@@ -11,13 +11,13 @@
 // DOM に触れない＝main でも render worker でも動く。取り口（fetchRaw）は差し込める＝検定は Node で通す。
 import { f32ToF16 } from "../gpu/f16.ts";
 import { hpxPixelLonLat, cellOf, hpxParent, hpxId, hpxWrap, nestOf, lonLatToNest, lonLatToXYF, xyfToLonLat, nestToLonLat, xyfToLoc, hpxLatMismatch } from "../healpix.ts";
-import { hpxUpsampleQuadrant, decodeHpxDemDiff, hpxDemDiffDiv, hpxDemDiffWidth } from "./healpixdemdiff.ts";
+import { hpxUpsampleQuadrant, hpxUpsampleSub, decodeHpxDemDiff, hpxDemDiffDiv, hpxDemDiffWidth, hpxDemDiffV3 } from "./healpixdemdiff.ts";
 import { hpxSampleAxes, hpxSamplePoint, hpxOrderFor, hpxPhi, hpxZ } from "./healpixread.ts";
 import { hpxCornerGrid, createRtin, rtinErrors, rtinMesh, rtinSkirt, rtinHeightAt } from "./hpxrtin.ts";
 import type { HpxEdges, Rtin, RtinMesh, RtinWindow } from "./hpxrtin.ts";
 
 /** 目録（index.json）のうち読む分 */
-export interface HpxDemIndex { minOrder: number; maxOrder: number; /** 親との差の起点の段（これ以下の段は予測なし＝高さそのもの・見渡し用の Norder 0・1 を足した束は 2）。目録に無ければ minOrder */ rootOrder: number; width: number; attribution: string | null; made: string | null; source: string | null; fine: { minOrder: number; unit: number } | null; faces: { face: number; file: string; bytes: number }[]; bytes: number }
+export interface HpxDemIndex { minOrder: number; maxOrder: number; /** 親との差の起点の段（これ以下の段は予測なし＝高さそのもの・見渡し用の Norder 0・1 を足した束は 2）。目録に無ければ minOrder */ rootOrder: number; width: number; attribution: string | null; made: string | null; source: string | null; fine: { minOrder: number; unit: number } | null; /** 持つ段の間隔（目録の orderStep・段飛ばしの束＝2・hpxd 版 3）。minOrder から step おきの段だけが束に在り、間の段は引き伸ばしで出す */ step: number; faces: { face: number; file: string; bytes: number }[]; bytes: number }
 /** 生のタイル（deflate-raw 済みの hpxd）を取る口。束に無い＝null。届かない＝reject */
 export type HpxDemRawFetcher = (order: number, npix: number, signal?: AbortSignal | null) => Promise<Uint8Array | null>;
 export interface HpxDemOptions {
@@ -80,7 +80,7 @@ export function checkHpxDemIndex(j: unknown): HpxDemIndex {
 	const lm = hpxLatMismatch((i as { lat?: unknown }).lat); if (lm) throw new Error("hpx-dem: " + lm);   // 緯度の版（geodetic／authalic）が違う束は読まない
 	const ro = (i as { rootOrder?: unknown }).rootOrder, rootOrder = Number.isInteger(ro) ? Math.max(i.minOrder!, Math.min(i.maxOrder!, ro as number)) : i.minOrder!;
 	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, rootOrder, width: W!, attribution: typeof i.attribution === "string" ? i.attribution : null, made: i.made ?? null, source: i.source ?? null,
-		fine: i.fine && Number.isInteger(i.fine.minOrder) ? { minOrder: i.fine.minOrder!, unit: i.fine.unit ?? 1 } : null, faces: i.faces.map(f => ({ face: f.face, file: f.file, bytes: f.bytes ?? 0 })), bytes: i.bytes ?? i.faces.reduce((s, f) => s + (f.bytes ?? 0), 0) };
+		fine: i.fine && Number.isInteger(i.fine.minOrder) ? { minOrder: i.fine.minOrder!, unit: i.fine.unit ?? 1 } : null, step: Number.isInteger((i as { orderStep?: unknown }).orderStep) && (i as { orderStep: number }).orderStep >= 1 ? (i as { orderStep: number }).orderStep : 1, faces: i.faces.map(f => ({ face: f.face, file: f.file, bytes: f.bytes ?? 0 })), bytes: i.bytes ?? i.faces.reduce((s, f) => s + (f.bytes ?? 0), 0) };
 }
 /** メルカトルの z（512 px のタイル）に見合う Norder の目安：Norder k ≒ z − 2.6（赤道・docs/design/healpix.md §1）。1 点の標高の zHint から段を決めるのに使う */
 /** 面 1 枚（全球の 1/12）と同じ面積の正方形の辺（m）＝tilegrid.ts と同じ値 */
@@ -253,14 +253,17 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			}
 			// 自分の分は親を待たずに取り始める（2026-12-03・実機：親が届いてから子を頼んでいて、起点から 1 段ごとに 1 往復＋受信＝約 0.9 秒ずつ順に待っていた）。
 			// 復号は親の値が要る＝待つのは復号だけ。親が束に無ければ子も無い（符号化は親を書かずに子を書かない）＝索引に無いだけで、本体の要求は出ない
-			const mayOwn = order <= index.maxOrder && !(order > index.minOrder && order <= root);
-			const known = order > index.minOrder ? done.get(hpxId(order - 1, hpxParent(npix))) : undefined;   // 親が無いと分かっている＝子は索引も引かない
+			// 段飛ばしの束（step ＞ 1）：束に在るのは minOrder から step おきの段だけ＝間の段は取りに行かず、親（引き伸ばし）で出す。予測の元＝step 段上の祖先（gp）
+			const step = index.step ?? 1, inGrid = (order - index.minOrder) % step === 0;
+			const mayOwn = order <= index.maxOrder && inGrid && !(order > index.minOrder && order <= root);
+			const known = order >= index.minOrder + step ? done.get(hpxId(order - step, Math.floor(npix / 4 ** step))) : undefined;   // 祖先が無いと分かっている＝子は索引も引かない
 			const early = mayOwn && order > index.minOrder && (known === undefined || known?.stored) ? raw(order, npix, signal).then(b => ({ b, e: null as unknown }), (e: unknown) => ({ b: null, e: e ?? new Error("hpx-dem: fetch failed") })) : null;
 			const parent = order > index.minOrder ? await entry(order - 1, hpxParent(npix), signal) : null;
 			if (order > index.minOrder && !parent) return null;
 			// 親が束に無い（引き伸ばし）＝その下に子は無い。段が束の範囲より細かい時も同じ
 			let bytes: Uint8Array | null = null;
-			if (mayOwn && (!parent || parent.stored)) {
+			let gp: Entry | null = parent; if (step > 1) while (gp && gp.order > order - step) gp = gp.parent;
+			if (mayOwn && (!gp || gp.stored)) {
 				if (early) { const r = await early; if (r.e) throw r.e; bytes = r.b; } else bytes = await raw(order, npix, signal);
 				fetched++;
 			}
@@ -272,7 +275,8 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			const b = await inflateRaw(bytes);
 			if (hpxDemDiffWidth(b) !== W) throw new Error(`hpx-dem: Norder${order}/Npix${npix} is ${hpxDemDiffWidth(b)} px wide (${W} expected)`);
 			// 起点（rootOrder）以下の段は予測なし＝高さそのもの（見渡し用の Norder 0・1 と起点）。親を予測に使うのは起点より細かい段だけ（2026-12-02・起点を見ずに Norder 0 から差を足して標高が 2〜3 倍になっていた）
-			const r = decodeHpxDemDiff(b, parent && order > (index.rootOrder ?? index.minOrder) ? hpxUpsampleQuadrant(rawOf(parent), npix & 3, W, hpxDemDiffDiv(b)) : null);
+			const v3 = hpxDemDiffV3(b), predict = parent && order > (index.rootOrder ?? index.minOrder);
+			const r = decodeHpxDemDiff(b, !predict ? null : v3 ? hpxUpsampleSub(gp && gp.order === order - v3.gap ? rawOf(gp) : null, npix & (4 ** v3.gap - 1), v3.gap, W, v3.unit) : hpxUpsampleQuadrant(rawOf(parent!), npix & 3, W, hpxDemDiffDiv(b)));
 			return { order, npix, stored: true, raw: r, full: undefined, parent, size: r.byteLength + 64 };
 		})();
 		pend.set(id, p);

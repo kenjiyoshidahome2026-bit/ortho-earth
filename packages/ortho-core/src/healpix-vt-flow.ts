@@ -13,7 +13,7 @@ import { selectHpxLOD, hpxTileScreenPx, selCss, type SelectHpxOptions } from "./
 import { cameraState, unproject } from "./camera.ts";
 /** 2 点（[経度, 緯度]・度）の角距離（度） */
 const arcDeg = (a: ArrayLike<number>, b: ArrayLike<number>): number => { const r = Math.PI / 180, s1 = Math.sin((b[1] - a[1]) * r / 2), s2 = Math.sin((b[0] - a[0]) * r / 2); return 2 * Math.asin(Math.min(1, Math.sqrt(s1 * s1 + Math.cos(a[1] * r) * Math.cos(b[1] * r) * s2 * s2))) / r; };
-import { hpxInDeep, type HpxVtSource, type HpxVtIndex } from "./healpix-vt-src.ts";
+import { hpxInDeep, hpxLevelOrder, hpxLevelFloor, type HpxVtSource, type HpxVtIndex } from "./healpix-vt-src.ts";
 import type { TilePayload } from "./tilepayload.ts";
 import { hpxTileBuilder, type HpxBuildKind } from "./hpxbuild.ts";
 import { mergeTiles, type MergedScene, type DrawOp, type BuildingsGeom } from "./scene.ts";
@@ -186,7 +186,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	let under: UT[] = [];
 	const underOf = (ts: HpxTile[]): UT[] => {
 		const m = new Map<number, UT>();
-		specs.forEach((sp, s) => { for (const t of ts) if (t.order > sp.maxOrder) { const u = { t: { order: sp.maxOrder, npix: Math.floor(t.npix / 4 ** (t.order - sp.maxOrder)) }, s }; m.set(uid(u), u); } });
+		specs.forEach((sp, s) => { const mo = index ? hpxLevelFloor(index.levels, index.minOrder, sp.maxOrder) : sp.maxOrder; for (const t of ts) if (t.order > mo) { const u = { t: { order: mo, npix: Math.floor(t.npix / 4 ** (t.order - mo)) }, s }; m.set(uid(u), u); } });   // 段飛ばしの束＝下敷きの段も束に在る段へ
 		return [...m.values()];
 	};
 	let mergeT: ReturnType<typeof setTimeout> | 0 = 0, lastKey = "", fetched = 0, aborted = 0, merges = 0, hadScene = false;
@@ -206,8 +206,14 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		// 最も細かい段はタイルごと（2026-12-05・日本だけ Norder 13）：目録の deep の範囲の中は deep.maxOrder・外は maxOrder
 		const deep = index.deep ?? null, top0 = index.maxOrder;
 		center = [cam.center[0], cam.center[1]];
-		if (cam.zoom < minZoom || Math.round(cam.zoom - 3) < index.minOrder - coarseSlack) want = [];   // 遠すぎる＝出さない（地球全体を最小の段で埋めに行かない）
-		else {
+		const lv = index.levels, lvTop = lv ? hpxLevelOrder(lv, index.minOrder, index.maxOrder, cam.zoom) : 0;
+		if (cam.zoom < minZoom || (lv ? lvTop < 0 : Math.round(cam.zoom - 3) < index.minOrder - coarseSlack)) want = [];   // 遠すぎる＝出さない（地球全体を最小の段で埋めに行かない）
+		else if (lv) {   // 段飛ばしの束：段は z だけで決める（整数の z で切替え）・遠景は step 段粗く
+			const split = new Set<number>();
+			want = selectHpxLOD(cam, W, H, { ...select, minOrder: Math.max(index.minOrder, lvTop - lv.step), maxOrder: lvTop, stride: lv.step, farPx: lv.farPx ?? 1200, sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
+				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));
+			sticky = split; far = () => false; rangeDeg = 0;
+		} else {
 			const split = new Set<number>();
 			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: capOrder(cam.zoom, deep ? Math.max(top0, deep.maxOrder) : top0), ...(deep ? { maxOrderAt: (o: number, n: number) => o < deep.coverOrder ? capOrder(cam.zoom, Math.max(top0, deep.maxOrder)) : capOrder(cam.zoom, hpxInDeep(deep, o, n) ? deep.maxOrder : top0) } : {}), sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));   // 束の無い面は取りに行かない
