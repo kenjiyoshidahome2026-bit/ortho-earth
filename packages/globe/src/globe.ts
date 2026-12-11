@@ -1470,7 +1470,7 @@ const TILE_MINZOOM: GlobeScope["TILE_MINZOOM"] = BASE_SOURCE.tileMinZoom ?? BASE
 //   opts.equalTiles（EQT・上で読む）＝同じ経路をアプリの申告で点ける。URL の旗より優先
 const HPX_ONLY = !!EQT || /[?&]hpxvt=only(?:&|$)/.test(location.search);
 let hpxQuery: GlobeLive["hpxQuery"] = null;   // EqualTiles への点の問い合わせ（map.queryRenderedFeatures・2026-12-08）
-let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN, hpxBldFade: number[] | null = null, hpxBldH = NaN, hpxReselect: (() => void) | null = null, hpxAhead: ((d: { lon: number; lat: number; zoom: number; pitch: number; bearing: number; roll?: number } | null) => void) | null = null, hpxSelKey = "";   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
+let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN, hpxBldFade: number[] | null = null, hpxBldH = NaN, hpxReselect: (() => void) | null = null, hpxAhead: ((d: { lon: number; lat: number; zoom: number; pitch: number; bearing: number; roll?: number } | null) => void) | null = null, hpxDest: { lon: number; lat: number; zoom: number; pitch: number; bearing: number; roll?: number } | null = null, hpxSelKey = "";   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
 const STARSKY_Z = 5;                       // 星空劇場（星・星座クリック・惑星）の圏＝renderer の worldFade(z<5) と同期
 // 静止時の詳細化＝主層の分割閾を下げる（既定560→この値）。近景ほど画面上のタイルが大きい＝真っ先に
 // 閾を越えて割れる＝チルトで「手前だけズームが上がる」（遠景は小さく閾に届かず据置＝奥のPLATEAUと詳細が拮抗）。
@@ -2343,7 +2343,7 @@ let nowPin: number | null = null; const animNow: GlobeScope["animNow"] = () => n
 const reduceMq = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 let reduceMotionOpt = typeof opts.reduceMotion === "boolean" ? opts.reduceMotion : null;
 const reduceMotionOn: GlobeScope["reduceMotionOn"] = () => reduceMotionOpt ?? !!reduceMq?.matches;
-const flightCtl: GlobeScope["flightCtl"] = createFlight({ onPlan: d => hpxAhead?.(d), now: animNow, stepMax: () => nowPin != null ? Infinity : 35, cam, viewW: () => size.w, maxPitch: maxPitchCur, minZoom: zoomMinCur, onMove, onFlying: f => {   // 飛行床＝カメラ実床（太陽系圏へ台本から飛べる・?nosolar時は1）
+const flightCtl: GlobeScope["flightCtl"] = createFlight({ onPlan: d => { hpxDest = hpxAhead ? d : null; hpxAhead?.(d); }, now: animNow, stepMax: () => nowPin != null ? Infinity : 35, cam, viewW: () => size.w, maxPitch: maxPitchCur, minZoom: zoomMinCur, onMove, onFlying: f => {   // 飛行床＝カメラ実床（太陽系圏へ台本から飛べる・?nosolar時は1）
 	flying = f;
 	if (f) input.stop();   // 飛行が始まったら慣性・ズームの滑りは止める（A2）
 	if (!f && gint.suppressAdmin0) { gint.suppressAdmin0 = false; gint.updateGintSlot(); }   // 着地＝抑制解除→再評価（着地が低ズームなら海岸線が戻る）
@@ -2737,7 +2737,7 @@ function render() {
 	if (!basemap) { lastTileOrder = []; lastSkipBase = false; coverOk = true; }
 	if (basemap) {
 		sampleGroundElev();   // 中心の地面標高を追随（非同期・~100m格子メモ）＝groundR の材料
-		setPoolCenter(cam.center[0], cam.center[1]);   // 共通の列の取る順の基準（地図の中心）
+		if (hpxDest) setPoolCenter(hpxDest.lon, hpxDest.lat); else setPoolCenter(cam.center[0], cam.center[1]);   // 共通の列の取る順の基準（地図の中心・飛行中は行き先＝途中の景色は流れて見えなくなる・2026-12-11）
 		tu = tiles.update(cam, size.w, size.h, { coarseDz: COARSE_DZ, tilePx: HPX_ONLY ? 4096 : (TILE_PX_FIX || ((moving || !gpuFast || !idleCalm) ? 560 : IDLE_TILE_PX)) * TILE_BIAS, zOf: mlZoomOf(), groundR: groundRNow(), keepFine: ML_COVER ? 0 : keepFineNow(), bldRange: BLD_RANGE, maxZ: BASE_SOURCE.info ? BASE_SOURCE.info.maxZoom : undefined });   // maxZ＝PMTiles 基図のときアーカイブの maxZoom で分割を止める（それ以上は最細段を引き伸ばす＝空タイル要求を作らない）   // tilePx＝「本当の静止」（settle+550ms）だけ主層を一段細かく（手前の詳細化・GPU格付け fast 限定・undefined=既定560）。groundR＝地形リフト球（チルト×高標高地の手前くさび欠け根治）。keepFine＝ズームアウトの子孫代打（3D限定）。calm が needsDraw を立て、細タイルの ready は requestDraw で連鎖再描画
 		lastTileOrder = tu.order;   // 描いている基図タイル＝map.queryRenderedFeatures の問い合わせ先
 		const o = tu.order, tailNow = "#" + styleSig + "#z" + (cam.zoom >= RAILTR_MINZOOM ? 1 : 0);   // tailNow＝swapScene の署名末尾と同式
@@ -4230,7 +4230,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 					buildings: hpxBldLayer && cam.zoom >= (EQT?.buildingsMinZoom ?? 14) ? { layer: hpxBldLayer, id: "buildings" } : null }) as never;
 			};
 			let t = 0, last = 0;
-			const run = () => { t = 0; last = performance.now(); flow.update(cam, size.w, size.h, { groundR: groundRNow() }); };
+			const run = () => { t = 0; last = performance.now(); flow.update(cam, size.w, size.h, { groundR: groundRNow() }); if (hpxDest) hpxAhead?.(hpxDest); };   // 行き先は今の地面の高さ・段の粘りで選び直す（着いた時の選びに寄せる）
 			const onMove = () => { if (t) return; const wait = 150 - (performance.now() - last); wait <= 0 ? run() : (t = window.setTimeout(run, wait)); };
 			map.on("move", onMove); map.on("settle", onMove); run(); hpxReselect = onMove;
 			// 飛行の行き先を飛んでいる間に読む（2026-12-11・Cesium は飛行中に読み終える）：行き先の視点で選んで控えへ。着いたら控えから出る
