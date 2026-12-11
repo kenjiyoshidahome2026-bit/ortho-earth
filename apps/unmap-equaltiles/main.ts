@@ -128,13 +128,15 @@ if (card) {
 		const { createGlobe } = await import("@ortho-earth/globe");
 		// 出典は束の目録の文（日本が地理院の版か GEL の版かで変わる）。目録が 2.5 秒で来なければ決まった文で始める
 		const demAttr = demProbe ? await Promise.race([demProbe.then(r => r.attribution ?? null), new Promise<null>(ok => setTimeout(ok, 2500, null))]) : null;
+		// ?terr=r3＝地形だけ前の 3 水準（R90/R10/R01・エンジンの既定の標高）へ戻す＝見比べ用（2026-12-09）。段彩と陰影は EqualTiles のまま
+		const terr3 = Q.get("terr") === "r3";
 		const terrain = demUrl ? equalTilesTerrain(demUrl, demAttr) : gelTerrain(SRC.gel);
 		const map = await createGlobe({
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
 			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || bldUrl || gsiUrl || SRC.plateau || SRC.lod2.length ? { extraUrl: [plusUrl, bldUrl, gsiUrl, gsiBldUrl, SRC.plateau, ...SRC.lod2].filter((u): u is string => !!u) } : {})   /* 地理院の束は建物の束の後＝置き換え（replaces）が先の足しの地名にも効く。LoD2 の束（covers）は建物の束より後＝その足形を棟ごとに外す */, style: equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, buildingsEdge: bldEdge, buildingsAlpha: bldAlpha, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: [TILES_ATTRIBUTION, gsiUrl ? GSI_ATTRIBUTION : null, SRC.plateau ? PLATEAU_ATTRIBUTION : null, ...lod2Attribution(SRC.lod2)].filter(Boolean).join(" · ") },
-			terrain,
+			...(terr3 ? {} : { terrain }),
 			zoomMax: 20, chips: false, mesh: false,   // 18 → 20（Kenji 2026-12-05）
 			// 注視点＝中心の地面の高さ（MapLibre の centerClampedToGround）。海面のままだと、z の距離が海面から測られ、標高の高い所（チベット・アンデス）の z18 では
 			// 目が地面の下へ入った（Kenji 2026-12-05「日本以外で z=18 近くになるとカメラが地面に潜る・特に標高の高い地域」）。?cground=0＝海面へ戻す
