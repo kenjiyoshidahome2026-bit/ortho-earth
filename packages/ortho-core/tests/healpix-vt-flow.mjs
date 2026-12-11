@@ -4,7 +4,7 @@
 //          遠すぎる視点・束の無い面は取りに行かない／持ちすぎを捨てる
 import { encodeHpxVt } from "../src/healpixvt.ts";
 import { decodeTile, loadTileFormat } from "../src/decode.ts";
-import { lonLatToNest } from "../src/healpix.ts";
+import { lonLatToNest, nestToLonLat } from "../src/healpix.ts";
 import { createHpxVtFlow, hpxOverlap } from "../src/healpix-vt-flow.ts";
 
 let fails = 0;
@@ -283,16 +283,18 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(src2.log.filter(l => l.order === 12).length > n12a, `既定（topMinZoom なし）は今までどおり z14.4 で段 12 を取る（${src2.log.filter(l => l.order === 12).length} 枚）`);
 	flow2.destroy();
 }
-// ── 取る順：傾けた時は手前（細かい段）から ──
+// ── 取る順：地図の中心に近い順（2026-12-10 Kenji「中心からだと綺麗」・前は細かい段が先） ──
 {
 	const src = fakeSource();
 	const flow = createHpxVtFlow({ source: src, mergeWait: 5, concurrency: 4, onScene: () => {} });
 	const cam = { center: TOKYO, zoom: 14.5, pitch: 55 * Math.PI / 180, bearing: 0 };
 	flow.update(cam, W, H); await sleep(5); flow.update(cam, W, H); await sleep(20);
-	const first = src.log.slice(0, 4).map(l => l.order);
+	const dist = l => { const [lon, lat] = nestToLonLat(l.order, l.npix); return Math.hypot((lon - TOKYO[0]) * Math.cos(TOKYO[1] * Math.PI / 180), lat - TOKYO[1]); };
+	const first = src.log.slice(0, 4).map(dist);
 	src.openAll(); await sleep(80);
-	const all = [...new Set(src.log.map(l => l.order))].sort((a, b) => a - b), top = all.at(-1);
-	ok(all.length > 1 && first.every(o => o === top), `傾けた視点（段 ${all.join()}）で最初の 4 本は最も細かい段（${first.join()}）`);
+	const all = [...new Set(src.log.map(l => l.order))].sort((a, b) => a - b);
+	const ds = src.log.map(dist).sort((a, b) => a - b), cut = ds[Math.floor(ds.length / 4)];
+	ok(all.length > 1 && src.log.length > 8 && first.every(d => d <= cut), `傾けた視点（段 ${all.join()}・${src.log.length} 枚）で最初の 4 本は中心に近い 1/4 の内`);
 	src.openAll(); flow.destroy();
 }
 // ── cacheMB：枚数が上限の内でも、バイトの上限を越えたら出していない分を古い順に捨てる ──
@@ -443,6 +445,36 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	await sleep(700);
 	ok(src.log.length === n1, "揃った後は取り直さない");
 	flow.destroy();
+}
+// 飛行の行き先を先に読む（prefetch・2026-12-11）：今の欲しい分の後に読む・視点の更新で止めない・着いたら取り直さずに出る
+{
+	const src = fakeSource(), OSAKA = [135.5, 34.69];
+	const flow = createHpxVtFlow({ source: src, concurrency: 1e6, mergeWait: 1, onScene: () => {} });
+	flow.update(camAt(11), W, H); await sleep(5); flow.update(camAt(11), W, H); await sleep(5);
+	const n0 = src.log.length;
+	flow.prefetch(camAt(11, OSAKA), W, H); await sleep(5);
+	const near = (l, c) => Math.hypot(nestToLonLat(l.order, l.npix)[0] - c[0], nestToLonLat(l.order, l.npix)[1] - c[1]) < 2;
+	const ahead = src.log.slice(n0);
+	ok(n0 > 0 && ahead.length > 0 && ahead.every(l => near(l, OSAKA)) && src.log.slice(0, n0).every(l => near(l, TOKYO)), `行き先も取る（今 ${n0}・行き先 ${ahead.length}）`);
+	flow.update(camAt(11.01), W, H); await sleep(5);
+	ok(flow.stats().fetching >= ahead.length, "視点が動いても行き先の取得は止めない");
+	src.openAll(); await until(() => flow.stats().fetching === 0);
+	const n1 = src.log.length;
+	flow.prefetch(null); flow.update(camAt(11, OSAKA), W, H); await sleep(5); flow.update(camAt(11, OSAKA), W, H);
+	await until(() => flow.stats().pending === 0);
+	ok(src.log.length === n1 && flow.stats().pending === 0, `着いたら控えから出る（取り直し ${src.log.length - n1}）`);
+	flow.destroy();
+}
+// 空いた枠は行き先が先（2026-12-11 実測：後回しだと飛行中ずっと枠が来なかった）
+{
+	const src = fakeSource(), OSAKA = [135.5, 34.69];
+	const flow = createHpxVtFlow({ source: src, concurrency: 4, mergeWait: 1, onScene: () => {} });
+	flow.update(camAt(11), W, H); await sleep(5); flow.update(camAt(11), W, H); await sleep(5);
+	flow.prefetch(camAt(11, OSAKA), W, H);
+	const n0 = src.log.length; src.release(4); await sleep(10);
+	const next = src.log.slice(n0), far = l => Math.hypot(nestToLonLat(l.order, l.npix)[0] - OSAKA[0], nestToLonLat(l.order, l.npix)[1] - OSAKA[1]) < 2;
+	ok(next.length > 0 && next.every(far), `空いた枠は行き先が先（次の ${next.length} 枚）`);
+	src.openAll(); flow.destroy();
 }
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");

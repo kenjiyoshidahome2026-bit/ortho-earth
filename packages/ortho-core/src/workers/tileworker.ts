@@ -19,6 +19,8 @@ import type { TileGeomMessage, TileRequest, TileResponse } from "../worker-msg.t
 let style: Style | null = null, need: Set<string> | null = null, coverage: number[] | null = null, encoding = "mvt", drape = true, noLabels = false, bldMinZ = 14, lineSub = 0, lineSimp = 0, lineSimpMaxZ = 99;   // need＝styleが参照する source-layer 集合（未参照層は decode 省略）。coverage＝配信圏 bbox。encoding＝タイルの形式（mvt｜mlt・#88）。drape＝線の細分（地形の有無・§3.2）
 let geomPort: MessagePort | null = null;   // scene worker への直送口（init で main から）＝geometry を main に通さない（Android の main 停止＝大きな荷の受け取り・2026-11-04）
 let hpx: Promise<import("../hpxbuild.ts").HpxTileBuilder> | null = null;   // EqualTiles の組み役（hpxInit で）
+let groundBudget = 0, groundReady: Promise<void> | null = null;   // 標高の口の控えの予算と支度（予算を決めた）＝基図の組み役もこれを待ってから読み口を作る（同じ読み口・同じ控え）
+const groundSetup = (): Promise<void> => groundReady ??= groundBudget ? import("../elevation/hpxdem.ts").then(h => h.setSharedHpxDemBudget(groundBudget), () => {}) : Promise.resolve();
 const aborts = new Map<number, AbortController>();   // id → AbortController（in-flight のみ保持）
 
 self.onmessage = async (e: MessageEvent<TileRequest>) => {
@@ -26,11 +28,24 @@ self.onmessage = async (e: MessageEvent<TileRequest>) => {
 	if (m.type === "init" || m.type === "setStyle") setGlobalState(m.style?.globalState as Record<string, unknown> | null | undefined);
 	if (m.type === "init") { style = m.style; need = neededSourceLayers(style); coverage = m.coverage || null; encoding = m.encoding || "mvt"; drape = m.drape !== false; noLabels = !!m.noLabels; rangeCacheFlag.on = m.rangeCache !== false; geomPort = m.scenePort || null; if (m.bldMinZ != null) bldMinZ = m.bldMinZ; lineSub = m.lineSub || 0; lineSimp = m.lineSimp || 0; if (m.lineSimpMaxZ != null) lineSimpMaxZ = m.lineSimpMaxZ; setEllipsoid(!!m.ell); return; }   // ell＝buildings の世界単位（m→単位）を a 基準へ
 	if (m.type === "setStyle") { style = m.style; need = neededSourceLayers(style); if (m.encoding) encoding = m.encoding; if (m.drape != null) drape = m.drape; if (m.lineSimpMaxZ != null) lineSimpMaxZ = m.lineSimpMaxZ; return; }   // 配色テーマ生き替え＝色を焼き直す新style。以降のビルドは新styleで（coverage は据置）。setStyle で基図の置き場が替わる時は形式も一緒に来る。drape＝地形の有無が替わる時（setTerrain）
+	if (m.type === "groundPort") {   // 標高の頼みの口（共通の worker・2026-12-10）：控えの予算を先に決めてから、口に答え始める（届いた頼みは port に溜まっている）
+		const port = m.port;
+		if (m.cacheBytes) groundBudget = m.cacheBytes;
+		// 標高の読み口は最初の頼みが来てから読む（EqualTiles の標高を使わない頁の worker に乗せない）。来た頼みは控えて、読み終えたら順に渡す
+		const early: MessageEvent[] = [];
+		port.onmessage = (ev: MessageEvent) => {
+			early.push(ev);
+			if (early.length > 1) return;
+			void groundSetup().then(() => import("../hpxground-serve.ts")).then(g => { g.serveHpxGroundPort(port); for (const e of early.splice(0)) port.onmessage?.(e); });
+		};
+		return;
+	}
 	if (m.type === "abort") { const a = aborts.get(m.id); if (a) a.abort(); return; }
-	if (m.type === "hpxInit") { hpx = import("../hpxbuild.ts").then(h => h.createHpxBuilder(m)); hpx.catch(() => {}); return; }   // EqualTiles の組み役（読み口ごと動的 import＝使う頁だけが読む）
+	if (m.type === "hpxInit") { hpx = groundSetup().then(() => import("../hpxbuild.ts")).then(h => h.createHpxBuilder(m)); hpx.catch(() => {}); return; }   // EqualTiles の組み役（読み口ごと動的 import＝使う頁だけが読む）
 	if (m.type === "hpxIndex") { hpx?.then(b => b.seed?.(m.index, m.which), () => {}); return; }   // main が読んだ目録（hpx の仕事より先に着く＝先に then が走る）
 	if (m.type === "hpx") {   // EqualTiles の 1 枚：取る→解く→組む。幾何は scene worker へ直送・main には原点と注記だけ
 		const ac = new AbortController(); aborts.set(m.id, ac);
+		const lag = m.ta != null ? Math.max(0, performance.timeOrigin + performance.now() - m.ta) : undefined;   // 受け取るまでの待ち＝この worker の手が塞がっていた分
 		try {
 			if (!hpx) throw new Error("hpx: not initialised");
 			const p = await (await hpx)(m.order, m.npix, m.kind, m.s, ac.signal);
@@ -39,7 +54,7 @@ self.onmessage = async (e: MessageEvent<TileRequest>) => {
 			const hasB = !!p.buildings, buildings = m.buildings && m.kind !== "u" ? p.buildings : null;
 			if (geomPort) {
 				geomPort.postMessage({ type: "geom", id: m.id, ops: p.dl.ops, buildings } satisfies TileGeomMessage, opBuffers(p.dl.ops, buildings) as ArrayBuffer[]);
-				self.postMessage({ id: m.id, ok: true, origin: p.origin, labels: noLabels ? [] : p.labels, z: p.z, bytes: p.bytes, hasB, direct: true, ...(p.partial ? { partial: true } : {}) } satisfies TileResponse);
+				self.postMessage({ id: m.id, ok: true, origin: p.origin, labels: noLabels ? [] : p.labels, z: p.z, bytes: p.bytes, hasB, direct: true, ...(p.t || lag != null ? { t: { ...(p.t ?? { fetch: 0, build: 0 }), ...(lag != null ? { lag } : {}) } } : {}), ...(p.partial ? { partial: true } : {}) } satisfies TileResponse);
 			} else self.postMessage({ id: m.id, ok: true, origin: p.origin, dl: p.dl, labels: noLabels ? [] : p.labels, buildings, z: p.z, bytes: p.bytes, hasB, ...(p.partial ? { partial: true } : {}) } satisfies TileResponse, opBuffers(p.dl.ops, buildings) as ArrayBuffer[]);
 		} catch (err) {
 			self.postMessage({ id: m.id, ok: false, error: String(err && (err as Error).message || err) } satisfies TileResponse);

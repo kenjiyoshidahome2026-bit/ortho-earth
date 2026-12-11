@@ -53,7 +53,7 @@ export const DEFAULT_GSI = "https://tiles.equaltiles.org/gsi-japan/";
 /** 日本の建物の束（地理院の建物 BldA・Norder 13・余白で切れた建物はつないで 1 棟・目録の replaces＝buildings）。地理院の束と一緒に読む。?gsibld=<URL> で差し替え、?gsibld=0 で読まない */
 /** 足形を外す前の地理院の建物の束（PLATEAU を読まない時＝ローエンド機・?plateau=0） */
 export const DEFAULT_GSI_BUILDINGS_FULL = "https://tiles.equaltiles.org/gsi-japan-buildings/";
-export const DEFAULT_GSI_BUILDINGS = "https://tiles.equaltiles.org/gsi-japan-buildings-v2/";   // v2（2026-12-06）＝PLATEAU のメッシュと重なる足形を外した版（drop-covered-buildings）＝PLATEAU の束と一緒に読む
+export const DEFAULT_GSI_BUILDINGS = "https://tiles.equaltiles.org/gsi-japan-buildings-v3/";   // v3（2026-12-09）＝PLATEAU のメッシュと重なる足形を外した版（drop-covered-buildings・代表点か面積 70% 以上・v2 は代表点だけ）＝PLATEAU の束と一緒に読む
 /** 地理院の束を既定で読むか（2026-12-05 基図と建物を R2 に置いた・Kenji「切り替える」＝true・?gsitiles=0 で OSM だけ） */
 export const GSI_ON = true;
 /** PLATEAU の建物と橋梁（LOD2 の屋根・壁の三角形・MLT・全国 440 市区町村＋橋梁 42 セット）の束（2026-12-06 Kenji「焼きあがったら plateau が出ることを既定にしましょう」） */

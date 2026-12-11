@@ -259,3 +259,18 @@ export function hpxPixelLonLat(order: number, cell: HpxCell, W: number, col: num
 	const n = 2 ** order;
 	return xyfToLonLat(cell.face, (cell.ix + (col + 0.5) / W) / n, (cell.iy + (row + 0.5) / W) / n, out);
 }
+
+/** 取る順を画面の中心から（2026-12-10・Kenji「中心からだと綺麗」）：タイルの中心と地図の中心の角距離が近い順に並べ替える（その場で）。
+ *  同じ距離なら細かい段が先。基図（healpix-vt-flow）と地面の標高（hpxground）の両方が使う */
+export function hpxSortFromCenter<T extends HpxTile>(tiles: T[], center: readonly [number, number]): T[] {
+	if (tiles.length < 2) return tiles;
+	const r = Math.PI / 180, la0 = center[1] * r, c0 = Math.cos(la0);
+	const d = new Map<T, number>();
+	for (const t of tiles) {
+		const [lon, lat] = nestToLonLat(t.order, t.npix) as number[];
+		const s1 = Math.sin((lat * r - la0) / 2), s2 = Math.sin((lon - center[0]) * r / 2);
+		const a = 2 * Math.asin(Math.min(1, Math.sqrt(s1 * s1 + c0 * Math.cos(lat * r) * s2 * s2))) / r;
+		d.set(t, Math.max(0, a - 29.3 / 2 ** t.order));   // 縁までの距離（度）：傾けた奥の粗い大きなタイルは中心が遠くても手前の縁は近い（Kenji 2026-12-11）
+	}
+	return tiles.sort((a, b) => d.get(a)! - d.get(b)! || b.order - a.order);
+}

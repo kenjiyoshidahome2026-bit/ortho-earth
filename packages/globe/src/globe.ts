@@ -1476,7 +1476,7 @@ const TILE_MINZOOM: GlobeScope["TILE_MINZOOM"] = BASE_SOURCE.tileMinZoom ?? BASE
 //   opts.equalTiles（EQT・上で読む）＝同じ経路をアプリの申告で点ける。URL の旗より優先
 const HPX_ONLY = !!EQT || /[?&]hpxvt=only(?:&|$)/.test(location.search);
 let hpxQuery: GlobeLive["hpxQuery"] = null;   // EqualTiles への点の問い合わせ（map.queryRenderedFeatures・2026-12-08）
-let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN, hpxBldFade: number[] | null = null, hpxBldH = NaN, hpxReselect: (() => void) | null = null, hpxSelKey = "";   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
+let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN, hpxBldFade: number[] | null = null, hpxBldH = NaN, hpxReselect: (() => void) | null = null, hpxAhead: ((d: { lon: number; lat: number; zoom: number; pitch: number; bearing: number; roll?: number } | null) => void) | null = null, hpxDest: { lon: number; lat: number; zoom: number; pitch: number; bearing: number; roll?: number } | null = null, hpxSelKey = "";   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
 const STARSKY_Z = 5;                       // 星空劇場（星・星座クリック・惑星）の圏＝renderer の worldFade(z<5) と同期
 // 静止時の詳細化＝主層の分割閾を下げる（既定560→この値）。近景ほど画面上のタイルが大きい＝真っ先に
 // 閾を越えて割れる＝チルトで「手前だけズームが上がる」（遠景は小さく閾に届かず据置＝奥のPLATEAUと詳細が拮抗）。
@@ -1770,11 +1770,11 @@ function onMove() {
 // 敷かないと圏外は紙色＝l=terrain の等高線が乗ると「白い偽の陸」に見える）。z≥8・sea.minzoom(z9) ゲート共有。
 if (!style.ext) style.emptySea = "water";   // 外来 style＝空タイルに水を敷かない（誰の「水」か分からない）
 let vtdAnchorsOn = false;   // #123：vtdraw が作られてから差し込む位置を配る（それまで＝起動の途中のテーマ・生成層の再ビルドから呼ばれても何もしない＝後で宣言する束縛に触れない）
-const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxIndex, hpxBuild, setStyle: setPipelineStyle0, setDrape: setPipelineDrape, destroy: destroyPipeline } = createPipeline({
+const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxInit, hpxIndex, hpxBuild, setStyle: setPipelineStyle0, setDrape: setPipelineDrape, destroy: destroyPipeline, demPort: pipelineDemPort, setPoolCenter, workers: POOL_WORKERS } = createPipeline({
 	style, tileUrl: (z, x, y) => BASE_SOURCE.tileUrl(z, x, y) as string, requestDraw: requestDraw, scenePort: sceneChan.port1, onTile, ell: ELL_ON, workerFactory: hostWorker, request: requester.forTiles(),   // タイル/シーン worker もアプリの入口で・request＝transformRequest/addProtocol（#37）・tileUrl は関数で包む＝map.setStyle で基図の置き場を差し替えられる
 	encoding: () => BASE_SOURCE.encoding || "mvt",   // 基図タイルの形式（mvt｜mlt・#88）＝tileUrl と同じく関数で包む（setStyle で置き場と一緒に替わる）
 	tileQueue: !/[?&]tileq=0/.test(location.search),
-	perSlot: Math.max(1, Math.min(16, qNum(/[?&]tileslot=(\d+)/, 3))),   // worker 1 本が同時に抱えるタイルの数（既定 3＝worker 4 本で同時 12 枚）。?tileslot=N で上書き（A/B・2026-11-28：/unmap/ の動かした時の同時 12 本の頭打ちはここ＝回線の取り順ではなかった）
+	perSlot: Math.max(1, Math.min(16, qNum(/[?&]tileslot=(\d+)/, HPX_ONLY ? 8 : 3))),   // worker 1 本が同時に抱えるタイルの数（既定 3＝worker 4 本で同時 12 枚。EqualTiles は 8＝同時 32 枚：基図の 1 枚も DEM も同じ列で、1 枚は通信待ちが長い・#1424 の 12 枚では詰まった 2026-12-11）。?tileslot=N で上書き（A/B・2026-11-28：/unmap/ の動かした時の同時 12 本の頭打ちはここ＝回線の取り順ではなかった）
 	// 建物を立ち上げ始めるタイルの z（2026-11-04・本人裁定）：4GB 機の GPU は斜めの遠景まで続く建物の頂点で詰まる（実機 Mali-G615＝建物を全部消すと滑らか）。
 	// LOW_MEM は 15＝遠景の z14 のタイルの建物は平ら（足元の塗りは残る）。?bldz=N で上書き（A/B・既定 14）
 	bldMinZ: qNum(/[?&]bldz=(\d+)/, LOW_MEM ? 15 : 14),   // 優先付き共有キュー（vt perf plan §3.1）＝?tileq=0 で旧の round-robin（A/B・計器 e で比べる）
@@ -1799,6 +1799,11 @@ const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxI
 	// merge の ack（fallback＝CPU merge 経路のみ。multi_draw では renderer 適用時の dlApplied が同じ関数を呼ぶ）
 	onMerged: (slot, sig) => onSceneApplied(slot as string, sig as string),
 });
+// 標高（DEM）も基図と同じ tile worker で作る（2026-12-10・Kenji「DEM も共通の worker で」「高速化を考えてね」）：別の ground worker を作らず、描画の worker の標高の窓口に
+// tile worker への口（1 本に 1 つ）と混み具合（基図の 1 枚と標高の頼みの合計・SharedArrayBuffer）を渡す＝空いた worker が次を作る。控えの予算は今の ground worker の合計と同じ（192 MB・低メモリ 64 MB）を本数で割る。
+// EqualTiles の標高（equaltiles-dem）の頁だけ＝V2（それ以外の地図）には口も送らない（Kenji 2026-12-11「V2 には影響無いように」）。?demworker=0／?groundworker=0 は前からの切り分け（描画のスレッドで読む）
+const DEM_POOL = (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" && !/[?&](demworker|groundworker)=0/.test(location.search);
+if (DEM_POOL) { const port = pipelineDemPort((LOW_MEM ? 32 : 128) * 1048576); renderWorker.postMessage({ type: "groundPorts", ports: [port], n: POOL_WORKERS }, [port]); }   // 描画の worker の地形・地面は 1 本の口で main の共通の列へ
 const setPipelineStyle: GlobeScope["setPipelineStyle"] = (st, keep) => { setPipelineStyle0(st, keep); if (!keep) sendUserAnchors(); sendPtFsLayers(st); };   // 基図の層の添字（li）が動く＝vector の描く層の差し込む位置も配り直す（#123）
 // 基図の feature-state を読む層（paint 表の (b) 類の段 3・md＝GL2・WebGPU（2026-11-01 から））＝描き手が状態の置かれた地物の行を評価し直す（状態は api/style.ts の setFeatureState が "ptFs" で送る）。
 // style が変わるたびに全部を置き換える（表を読まない描き手＝WebGPU は素通しする）
@@ -2344,7 +2349,7 @@ let nowPin: number | null = null; const animNow: GlobeScope["animNow"] = () => n
 const reduceMq = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 let reduceMotionOpt = typeof opts.reduceMotion === "boolean" ? opts.reduceMotion : null;
 const reduceMotionOn: GlobeScope["reduceMotionOn"] = () => reduceMotionOpt ?? !!reduceMq?.matches;
-const flightCtl: GlobeScope["flightCtl"] = createFlight({ now: animNow, stepMax: () => nowPin != null ? Infinity : 35, cam, viewW: () => size.w, maxPitch: maxPitchCur, minZoom: zoomMinCur, onMove, onFlying: f => {   // 飛行床＝カメラ実床（太陽系圏へ台本から飛べる・?nosolar時は1）
+const flightCtl: GlobeScope["flightCtl"] = createFlight({ onPlan: d => { hpxDest = hpxAhead ? d : null; hpxAhead?.(d); }, now: animNow, stepMax: () => nowPin != null ? Infinity : 35, cam, viewW: () => size.w, maxPitch: maxPitchCur, minZoom: zoomMinCur, onMove, onFlying: f => {   // 飛行床＝カメラ実床（太陽系圏へ台本から飛べる・?nosolar時は1）
 	flying = f;
 	if (f) input.stop();   // 飛行が始まったら慣性・ズームの滑りは止める（A2）
 	if (!f && gint.suppressAdmin0) { gint.suppressAdmin0 = false; gint.updateGintSlot(); }   // 着地＝抑制解除→再評価（着地が低ズームなら海岸線が戻る）
@@ -2738,6 +2743,7 @@ function render() {
 	if (!basemap) { lastTileOrder = []; lastSkipBase = false; coverOk = true; }
 	if (basemap) {
 		sampleGroundElev();   // 中心の地面標高を追随（非同期・~100m格子メモ）＝groundR の材料
+		if (hpxDest) setPoolCenter(hpxDest.lon, hpxDest.lat); else setPoolCenter(cam.center[0], cam.center[1]);   // 共通の列の取る順の基準（地図の中心・飛行中は行き先＝途中の景色は流れて見えなくなる・2026-12-11）
 		tu = tiles.update(cam, size.w, size.h, { coarseDz: COARSE_DZ, tilePx: HPX_ONLY ? 4096 : (TILE_PX_FIX || ((moving || !gpuFast || !idleCalm) ? 560 : IDLE_TILE_PX)) * TILE_BIAS, zOf: mlZoomOf(), groundR: groundRNow(), keepFine: ML_COVER ? 0 : keepFineNow(), bldRange: BLD_RANGE, maxZ: BASE_SOURCE.info ? BASE_SOURCE.info.maxZoom : undefined });   // maxZ＝PMTiles 基図のときアーカイブの maxZoom で分割を止める（それ以上は最細段を引き伸ばす＝空タイル要求を作らない）   // tilePx＝「本当の静止」（settle+550ms）だけ主層を一段細かく（手前の詳細化・GPU格付け fast 限定・undefined=既定560）。groundR＝地形リフト球（チルト×高標高地の手前くさび欠け根治）。keepFine＝ズームアウトの子孫代打（3D限定）。calm が needsDraw を立て、細タイルの ready は requestDraw で連鎖再描画
 		lastTileOrder = tu.order;   // 描いている基図タイル＝map.queryRenderedFeatures の問い合わせ先
 		const o = tu.order, tailNow = "#" + styleSig + "#z" + (cam.zoom >= RAILTR_MINZOOM ? 1 : 0);   // tailNow＝swapScene の署名末尾と同式
@@ -4188,6 +4194,8 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			const flowWork = flowSink && !/[?&]hpxwork=0/.test(location.search);
 			const hpxStyle = (EQT?.style as never) ?? f.hpxOsmTrialStyle({ water: f.baseWaterColor(style as never), only: HPX_ONLY });   // 川・水面の色＝基図の海の色（作った時の基図。テーマを替えても追わない＝試しの間の割り切り）・only＝建物の申告と線に沿う名前を足す
 			if (flowWork) hpxInit({ style: hpxStyle, baseUrl: EQT ? new URL(EQT.url, location.href).href : `https://api.ortho-earth.com/bucket/${f.HPX_OSM_DIR}/`, extraUrl: eqtExtraUrls.length ? eqtExtraUrls : null, li0: v.USER_LI0, underlays: EQT?.underlay ? ([] as { layers: string[] }[]).concat(EQT.underlay).slice(0, 8).map(u => u.layers) : [],
+				// DEM を先に（2026-12-11・Kenji「DEM の読み込みが対応するタイルより先に」「改良ではなく修正」）：1 枚を組む前に、そのタイルの所の標高タイルを同じ worker で読む。タイルが自分の地面より先に出るのは不具合＝切る旗は持たない
+				demFirst: (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" ? { url: new URL((DEM0 as unknown as { url: string }).url, location.href).href, lowMem: LOW_MEM } : null,
 				// 線の端点へ地面の高さを焼く（タイル単位の地面＝?ground=tiles・WebGPU・EqualTiles の標高の時だけ。?linebake=0 で切る）＝地面と同じ誤差の決め方
 				ground: gpuBackend && /[?&]ground=tiles/.test(location.search) && !/[?&]linebake=0/.test(location.search) && (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" ? { url: (DEM0 as unknown as { url: string }).url, maxOrder: Number.isInteger((DEM0 as { maxOrder?: number }).maxOrder) ? (DEM0 as { maxOrder?: number }).maxOrder! : null, lowMem: LOW_MEM, ...(qNum(/[?&]grounderr=([\d.]+)/, 0) > 0 ? { errorPx: qNum(/[?&]grounderr=([\d.]+)/, 0) } : {}) } : null });
 			// 目録（index.json）は main が 1 度読んで tile worker へ配る（2026-12-03・M1 の実測：worker 4 本が同じ URL を 1 本ずつ直列に取り直し、4 本目は 0.67 秒待ってから束を読み始めた）。
@@ -4201,10 +4209,10 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			} };
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({
 				source: hpxSrc, li0: v.USER_LI0,
-				concurrency: Math.max(1, Math.min(128, qNum(/[?&]hpxconc=(\d+)/, 32))),   // 同時に取る枚数（2026-12-03・M1 の実測：16 枚の枠が動かした後ずっと埋まり、新しく要るタイルが p50 0.6 秒待っていた）。?hpxconc=N で比べる
+				concurrency: Math.max(1, Math.min(128, qNum(/[?&]hpxconc=(\d+)/, LOW_MEM ? 8 : 32))),   // 低メモリ端末は 8（2026-12-09・Android 実機 Galaxy Tab A11+：1 枚の受け取りが同時数にほぼ比例して延び〈32 本で 1 枚 1.7〜3.2 秒・8 本で 0.13〜0.17 秒〉、止まってから細かい段が揃うまで スイス z11.5 6.3 → 4.5 秒・チロル z11 3.7 → 3.7 秒。4 本は組み立てが追い付かず遅い）   // 同時に取る枚数（2026-12-03・M1 の実測：16 枚の枠が動かした後ずっと埋まり、新しく要るタイルが p50 0.6 秒待っていた）。?hpxconc=N で比べる
 				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}), ...(EQT?.buildingsRange != null ? hpxBldRange(EQT.buildingsRange) : {}), ...(EQT?.orderMinZoom ? { orderMinZoom: EQT.orderMinZoom } : {}),
 				style: hpxStyle,
-				...(/[?&]hpxnear=1/.test(location.search) ? { select: { near: true } } : {}),   // ?hpxnear=1＝段選びを「一番手前の所の縮尺」で（傾けた時の中央の粗い楔を無くす試し・既定にするかは通信の重さを測ってから）
+				...((): { select?: { near?: boolean; tilePx?: number } } => { const near = /[?&]hpxnear=1/.test(location.search), px = qNum(/[?&]hpxpx=(\d+)/, LOW_MEM ? 720 : 0); return near || px ? { select: { ...(near ? { near } : {}), ...(px ? { tilePx: px } : {}) } } : {}; })(),   // ?hpxpx=N＝タイルを割る大きさ（CSS px・既定 560）。低メモリ端末は 720（2026-12-09・Kenji が 560／720／900 の見た目を見て選んだ）：Android の画面の大きさで、止まった所で受け取る基図が 3 割減。手前の見た目は同じ・900 は奥の地名が消える   // ?hpxnear=1＝段選びを「一番手前の所の縮尺」で（傾けた時の中央の粗い楔を無くす試し・既定にするかは通信の重さを測ってから）
 				buildings: HPX_ONLY,
 				// only＝幾何は基図と同じ scene worker に預け、結合もそこで（md＝タイルごとに GPU に常駐・並びを送るだけ）。main は幾何を持たず、結合もしない
 				...(flowSink ? { sink: { put: scenePut, evict: sceneEvict, merge: (order, origin) => requestMerge("main", order as never, origin, null, "hpx" + ++hpxMergeN) } } : {}),
@@ -4228,10 +4236,12 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 					buildings: hpxBldLayer && cam.zoom >= (EQT?.buildingsMinZoom ?? 14) ? { layer: hpxBldLayer, id: "buildings" } : null }) as never;
 			};
 			let t = 0, last = 0;
-			const run = () => { t = 0; last = performance.now(); flow.update(cam, size.w, size.h, { groundR: groundRNow() }); };
+			const run = () => { t = 0; last = performance.now(); flow.update(cam, size.w, size.h, { groundR: groundRNow() }); if (hpxDest) hpxAhead?.(hpxDest); };   // 行き先は今の地面の高さ・段の粘りで選び直す（着いた時の選びに寄せる）
 			const onMove = () => { if (t) return; const wait = 150 - (performance.now() - last); wait <= 0 ? run() : (t = window.setTimeout(run, wait)); };
 			map.on("move", onMove); map.on("settle", onMove); run(); hpxReselect = onMove;
-			ownDestroy.push(() => { hpxReselect = null; hpxQuery = null; clearTimeout(t); flow.destroy(); });
+			// 飛行の行き先を飛んでいる間に読む（2026-12-11・Cesium は飛行中に読み終える）：行き先の視点で選んで控えへ。着いたら控えから出る
+			hpxAhead = d => flow.prefetch(d ? { ...cam, center: [d.lon, d.lat], zoom: d.zoom, pitch: d.pitch, bearing: d.bearing, roll: d.roll ?? cam.roll } : null, size.w, size.h, { groundR: groundRNow() });
+			ownDestroy.push(() => { hpxReselect = null; hpxAhead = null; hpxQuery = null; clearTimeout(t); flow.destroy(); });
 		}).catch(e => console.warn("[hpxvt] failed", (e as Error)?.message ?? e));
 	} else if (m) {
 		const at = /[?&]hpxat=(-?[\d.]+),(-?[\d.]+)/.exec(location.search), lon = at ? +at[1] : 139.767, lat = at ? +at[2] : 35.681;
@@ -4433,7 +4443,10 @@ function shadeHpxDem(url0: string) {
 	if (/[?&](demworker|groundworker)=0/.test(location.search)) return sharedHpxDem(url, { lowMem: LOW_MEM });
 	let d = shadeDems.get(url);
 	if (!d) {
-		const r = remoteHpxGroundDem(() => { const ch = new MessageChannel(); renderWorker.postMessage({ type: "hpxDemPort", url, lowMem: LOW_MEM, port: ch.port2 }, [ch.port2]); return hpxGroundPortLike(ch.port1); }, url, { lowMem: LOW_MEM, workers: LOW_MEM ? 1 : 2 });
+		// 共通の worker の時は main の共通の列へ（基図・地形と同じ列・地図の中心から）
+		const pool = DEM_POOL ? pipelineDemPort() : null;
+		const r = pool ? remoteHpxGroundDem(i => i === 0 ? hpxGroundPortLike(pool) : null, url, { lowMem: LOW_MEM, workers: 1 })
+			: remoteHpxGroundDem(() => { const ch = new MessageChannel(); renderWorker.postMessage({ type: "hpxDemPort", url, lowMem: LOW_MEM, port: ch.port2 }, [ch.port2]); return hpxGroundPortLike(ch.port1); }, url, { lowMem: LOW_MEM, workers: LOW_MEM ? 1 : 2 });
 		shadeDems.set(url, d = r ? hpxDemOfRemote(r) : sharedHpxDem(url, { lowMem: LOW_MEM }));
 	}
 	return d;
