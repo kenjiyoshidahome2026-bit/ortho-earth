@@ -254,7 +254,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			// 自分の分は親を待たずに取り始める（2026-12-03・実機：親が届いてから子を頼んでいて、起点から 1 段ごとに 1 往復＋受信＝約 0.9 秒ずつ順に待っていた）。
 			// 復号は親の値が要る＝待つのは復号だけ。親が束に無ければ子も無い（符号化は親を書かずに子を書かない）＝索引に無いだけで、本体の要求は出ない
 			// 段飛ばしの束（step ＞ 1）：束に在るのは minOrder から step おきの段だけ＝間の段は取りに行かず、親（引き伸ばし）で出す。予測の元＝step 段上の祖先（gp）
-			const step = index.step ?? 1, inGrid = (order - index.minOrder) % step === 0;
+			const step = index.step ?? 1, inGrid = order <= root || (order - root) % step === 0;   // 段飛ばしの格子は起点（rootOrder）から数える＝起点より粗い見渡しの段（Norder 0）を足した束も読める（2026-12-11）
 			const mayOwn = order <= index.maxOrder && inGrid && !(order > index.minOrder && order <= root);
 			const known = order >= index.minOrder + step ? done.get(hpxId(order - step, Math.floor(npix / 4 ** step))) : undefined;   // 祖先が無いと分かっている＝子は索引も引かない
 			const early = mayOwn && order > index.minOrder && (known === undefined || known?.stored) ? raw(order, npix, signal).then(b => ({ b, e: null as unknown }), (e: unknown) => ({ b: null, e: e ?? new Error("hpx-dem: fetch failed") })) : null;
