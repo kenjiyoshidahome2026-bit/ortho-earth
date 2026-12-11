@@ -25,7 +25,7 @@ const ONLINE = Q.get("online") !== "0";
 // 地名の言語（現地語か英語＝束は name と name:en だけ）。?names= → 覚えた物 → 現地語。替えたら覚えて読み直す（EqualTiles の層は起動時に組む）
 const NAMES_KEY = "unmap-eqt.names";
 const savedNames = (): string | null => { try { return localStorage.getItem(NAMES_KEY); } catch { return null; } };
-const NAMES: NameLang = isNameLang(Q.get("names")) ? Q.get("names") as NameLang : isNameLang(savedNames()) ? savedNames() as NameLang : "local";
+const NAMES: NameLang = isNameLang(Q.get("names")) ? Q.get("names") as NameLang : isNameLang(savedNames()) ? savedNames() as NameLang : "en-local";
 function mountNamePicker(): void {
 	const sel = document.getElementById("names") as HTMLSelectElement | null;
 	if (!sel) return;
@@ -201,7 +201,7 @@ if (card) {
 		const searchEl = document.getElementById("place-search");
 		if (searchEl) void import("./search.ts").then(async ({ loadPlaces, mountSearch }) => {
 			const places = await loadPlaces();
-			mountSearch(searchEl, () => places, (lon, lat, z) => map.flyTo(lon, lat, z), () => NAMES === "en" ? "en" : "local");
+			mountSearch(searchEl, () => places, (lon, lat, z) => map.flyTo(lon, lat, z), () => NAMES === "local" ? "local" : "en");
 			searchEl.hidden = false;
 		}).catch(e => console.warn("[unmap-equaltiles] place search failed", e));
 		// アプリ自体を端末へ（共有の Service Worker・unmap の M4）

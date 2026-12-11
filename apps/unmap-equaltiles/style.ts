@@ -65,16 +65,19 @@ export const backdropStyle = (): Record<string, unknown> => ({ version: 8, name:
 /** 線に沿う名前（道・鉄道・川）。名前は焼きで Norder 9〜10（z12〜13）から持つ。
  *  text-writing-mode に vertical＝縦に近い線（南北の道）の和文は縦書きで上から下へ（横書きのままだと読む向きが上向き・下向きに混ざった・2026-12-02）。
  *  text-pitch-alignment viewport＝傾けても字は画面に立てる（地面に寝かせると、奥へ向かう線の字が線の向きに潰れて逆さ・鏡写しのように崩れた・2026-11-30） */
-/** 地名の言語（束は name と name:en だけを持つ＝現地語か英語）。英語＝name:en が無ければ name */
-export const NAME_LANGS = ["local", "en"] as const;
+/** 地名の言語（束は name と name:en だけを持つ＝現地語か英語）。英語＝name:en が無ければ name。
+ *  en-local（既定・2026-12-11 Kenji「既定：英語＋local」）＝点の地名は英語の下に現地語を添える（同じなら 1 行）・線に沿う名前は 2 行にすると崩れる＝英語だけ */
+export const NAME_LANGS = ["en-local", "local", "en"] as const;
 export type NameLang = typeof NAME_LANGS[number];
-export const NAME_LANG_LABEL: Record<NameLang, string> = { local: "Local", en: "English" };
+export const NAME_LANG_LABEL: Record<NameLang, string> = { "en-local": "English + local", local: "Local", en: "English" };
 export const isNameLang = (v: unknown): v is NameLang => (NAME_LANGS as readonly unknown[]).includes(v);
-export const nameExpr = (lang: NameLang): unknown[] => lang === "en" ? ["coalesce", ["get", "name:en"], ["get", "name"]] : ["get", "name"];
-let NAMES: NameLang = "local";
+const EN = ["coalesce", ["get", "name:en"], ["get", "name"]];
+export const nameExpr = (lang: NameLang, line = false): unknown[] => lang === "local" ? ["get", "name"] : lang === "en" || line ? EN
+	: ["case", ["all", ["has", "name:en"], ["!=", ["get", "name:en"], ["get", "name"]]], ["concat", ["get", "name:en"], "\n", ["get", "name"]], ["get", "name"]];
+let NAMES: NameLang = "en-local";
 function nameLayer(id: string, layer: string, minzoom: number, filter: unknown[], color: string, size = 12): Layer {
 	return { id, type: "symbol", "source-layer": layer, minzoom, filter: ["all", filter, ["has", "name"]],
-		layout: { "text-field": nameExpr(NAMES), "symbol-placement": "line", "text-writing-mode": ["horizontal", "vertical"], "text-size": size, "symbol-spacing": 300, "text-pitch-alignment": "viewport" },
+		layout: { "text-field": nameExpr(NAMES, true), "symbol-placement": "line", "text-writing-mode": ["horizontal", "vertical"], "text-size": size, "symbol-spacing": 300, "text-pitch-alignment": "viewport" },
 		paint: { "text-color": color, "text-halo-color": C.halo, "text-halo-width": 1.4 } };
 }
 
