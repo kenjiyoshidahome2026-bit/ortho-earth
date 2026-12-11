@@ -60,9 +60,11 @@ async function packApp(man: Manifest, onProgress: (done: number, total: number) 
 // エンジンの標準の地球が取りに行く物のうち、エンジン自身が IDB に置かない物（星空＝HTTP キャッシュ任せ）と、念のため段彩の標高・国境（IDB にも置く）を束に詰める。
 // 何を取りに行ったかは頁の資源の記録（performance）から拾う＝エンジンの版が変わっても追従する。?meta= 等の版照会（毎回違う URL）は詰めない
 const WORLD_HOSTS = ["https://kenjiyoshidahome2026-bit.github.io/ortho-data/globe/", "https://api.ortho-earth.com/bucket/GIS/", "https://tiles.equaltiles.org/"];   // tiles.equaltiles.org＝EqualTiles の束の入口（2026-12-09・中身は bucket/GIS/hpx/ と同じ）
-const isWorld = (u: string) => WORLD_HOSTS.some(h => u.startsWith(h)) && !/[?&](meta|_t)=/.test(u);
+// 束の面（*.pmtiles）は詰めない：頁が Range で読んだ跡が資源の記録に残る＝丸ごと取りに行くと面 1 つで数 GB（2026-12-11・本番で起動 21 秒後に dem-world の面 1＝6.6 GB を Range なしで取りに行っていた）。束は「範囲を保存」（save-worker）が持つ
+const isFace = (u: string) => /\.pmtiles(\?|$)/.test(u);
+const isWorld = (u: string) => WORLD_HOSTS.some(h => u.startsWith(h)) && !/[?&](meta|_t)=/.test(u) && !isFace(u);
 // 版の照会（?meta=1）だけが見える物＝本体はエンジンの IDB から出ていて fetch されていない＝素の URL を取りに行って束にも置く
-const isWorldMeta = (u: string) => WORLD_HOSTS.some(h => u.startsWith(h)) && /[?&]meta=/.test(u);
+const isWorldMeta = (u: string) => WORLD_HOSTS.some(h => u.startsWith(h)) && /[?&]meta=/.test(u) && !isFace(u);
 // 通信の記録に何も残らない物＝エンジンが IDB から直に出す（版の照会も無い）。低倍率の国境・国名・都市（ne-cultural-base・8.5 MB）
 const WORLD_FIXED = [culturalUrl("base")];
 async function packWorld(): Promise<void> {
