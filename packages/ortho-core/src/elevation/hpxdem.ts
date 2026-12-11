@@ -554,3 +554,5 @@ export function sharedHpxDem(baseUrl: string, opts: Omit<HpxDemOptions, "baseUrl
 	if (!d) { const o = opts.cacheBytes == null && sharedBudget != null ? { ...opts, cacheBytes: sharedBudget } : opts; shared.set(k, d = sharedFactory?.(k, o) ?? createHpxDem({ ...o, baseUrl: k })); }
 	return d;
 }
+// 段飛ばしの束（minOrder 1）で Norder 0 の絵を子 4 枚の平均から組む口（引いた世界の段彩・2026-12-11）
+export { hpxParentDem } from "./healpixdem.ts";

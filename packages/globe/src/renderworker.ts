@@ -19,7 +19,7 @@ import { createLabelReceiver } from "@ortho-earth/core/labelsync";   // main か
 import { createTerrain } from "@ortho-earth/core/terrain";
 import { selCss } from "@ortho-earth/core/healpix-cover";
 import { createHpxGround, type HpxGround } from "@ortho-earth/core/hpxground";   // タイル単位の地面（EqualTiles の標高の RTIN・WebGPU・?ground=tiles）
-import { sharedHpxDem, setSharedHpxDemFactory } from "@ortho-earth/core/hpxdem";
+import { sharedHpxDem, setSharedHpxDemFactory, hpxParentDem } from "@ortho-earth/core/hpxdem";
 import { buildHpxHypsoAtlas, type HpxHypsoOptions } from "@ortho-earth/core/hpxhypso";   // 引いた世界の基底＝EqualTiles の標高の段彩の絵（基底 12 面・WebGPU）
 import { remoteHpxGroundDem, hpxDemOfRemote, spawnHpxGroundWorker, serveHpxGroundPort, type HpxGroundRemote } from "@ortho-earth/core/hpxground-remote";   // 地面を作る仕事を別の worker へ（描画のスレッドは GPU に上げるだけ）
 import { setWorkerFactory as setCoreWorkerFactory } from "@ortho-earth/core/elevation";
@@ -502,8 +502,10 @@ function startHpxHypso(o: NonNullable<RwMsg["hpxHypso"]>, lowMem: boolean) {
 	let tries = 0;
 	const load = async () => {
 		const ix = await dem.index();
-		if (ix.minOrder > 0) { console.warn(`[hpxHypso] the elevation bundle has no Norder 0 tiles (minOrder ${ix.minOrder}) — using the standard world hypso`); give(null); return; }
-		const tiles = await Promise.all(Array.from({ length: 12 }, (_, f) => dem.tile(0, f)));
+		if (ix.minOrder > 1) { console.warn(`[hpxHypso] the elevation bundle has no Norder 0 or 1 tiles (minOrder ${ix.minOrder}) — using the standard world hypso`); give(null); return; }
+		// 段飛ばしの束（minOrder 1）は Norder 0 を持たない＝Norder 1 の子 4 枚の平均で組む（2026-12-11・試し焼きの z6 で海底の起伏が消えていた）
+		const tiles = ix.minOrder === 0 ? await Promise.all(Array.from({ length: 12 }, (_, f) => dem.tile(0, f)))
+			: await Promise.all(Array.from({ length: 12 }, async (_, f) => { const ch = await Promise.all([0, 1, 2, 3].map(i => dem.tile(1, f * 4 + i))), W1 = ch.find(c => c)?.W; const h = W1 ? hpxParentDem(ch.map(c => c && c.W === W1 ? c.h : null), W1) : null; return h ? { h, W: W1! } : null; }));
 		const W = tiles.find(t => t)?.W;
 		if (!W) throw new Error("no Norder 0 tile");
 		give(buildHpxHypsoAtlas(tiles.map(t => t && t.W === W ? t.h : null), W, o.real ? { ...opt, real: { clim: await clim, shade: o.real.shade } } : opt));
