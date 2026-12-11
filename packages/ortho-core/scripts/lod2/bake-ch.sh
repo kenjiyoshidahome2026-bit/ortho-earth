@@ -1,6 +1,7 @@
 #!/bin/zsh
 H=${0:A:h}; WT=${LOD2_REPO:-${H:h:h:h:h}}; T=${LOD2_WORK:-$HOME/gis-hub/tmp/3dbag}   # 台本の置き場・リポジトリの根・作業の置き場（環境変数で変えられる）
 W=$T/swiss; G=${CH_GDB:-$W/src/gdb/swissBUILDINGS3D_3-0_LV95LN02.gdb}
+export GDB_GROUND_NULL_ABOVE_BASE=3.0   # 地面の欄が空の棟は形の底＋3.0 m（形は地面の下へ中央値 3.5 m 伸びる・2026-12-09）
 date
 $H/stream.sh s0 $W/ch/tiles $W/ch/tiles-authalic $W/ch/log "--id=UUID --ground=GELAENDEPUNKT" -- $H/gdb_chunks.sh $G Building_solid 2324681 200000
 [ -f $W/ch/log/watchdog.log ] && { echo "WATCHDOG fired"; cat $W/ch/log/watchdog.log; exit 1; }
