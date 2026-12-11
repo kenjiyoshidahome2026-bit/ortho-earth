@@ -129,7 +129,7 @@ function placeZ(kind, pop) {
 const zOrder = z => { const k = Math.floor(z + 1e-9) - ZOOM_OFFSET; return k < MIN ? MIN : MIN + Math.floor((k - MIN) / STEP) * STEP; };   // その z で読まれる段（hpxLevelOrder と同じ）
 function classifyPoint(t) {
 	if (!t.name) return null;
-	const p = { name: t.name }; if (t["name:en"]) p["name:en"] = t["name:en"];
+	const p = { name: t.name }; if (t["name:en"]) p["name:en"] = t["name:en"]; if (t.wikidata && /^Q\d+$/.test(t.wikidata)) p.wikidata = t.wikidata;   // 言語ごとの訳の表の鍵（2026-12-11・既定＝英語＋local・他の言語は番号→名前の薄い表）
 	if (t.place && PLACE[t.place] !== undefined) {
 		p.kind = t.place; const n = parseInt(String(t.population || "").replace(/[^0-9]/g, ""), 10); if (n > 0) p.population = n;
 		if (PLACE_ZMODE) { p.minzoom = placeZ(t.place, n > 0 ? n : 0); return { layer: "places", min: zOrder(p.minzoom), props: p, nameFrom: 0 }; }
