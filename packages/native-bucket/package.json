@@ -31,7 +31,7 @@
 		"sass-embedded": "^1.108.2",
 		"terser": "^5.51.4",
 		"vite": "^8.3.8",
-		"wrangler": "^4.167.0"
+		"wrangler": "^4.173.1"
 	},
 	"scripts": {
 		"build": "vite build --config vite.demo.config.js && vite build",
