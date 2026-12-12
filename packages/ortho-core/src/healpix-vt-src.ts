@@ -196,14 +196,18 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 			catch (e) { if (signal?.aborted) throw e; onExtraError(e); return FAIL; }
 		};
 	};
+	const BASE = "@base";
 	const ancCache = new Map<HpxVtSource, Map<string, Promise<TileData>>>(extras.map(e => [e, new Map()]));   // 足しの束の祖先のタイル（子の枠ごとに読み直さない）
 	let mi: Promise<HpxVtIndex | null> | null = null;
 	const mainIndex = () => mi ??= main.index().catch(() => { mi = null; return null; });
 	const extraTiles = extras.map(one);
-	const tile = async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<TileData> => {
-		const [a, ...bs] = await Promise.all([main.tile(order, npix, signal, need), ...extraTiles.map(f => f(order, npix, signal, need))]);
+	const tile = async (order: number, npix: number, signal?: AbortSignal | null, need0?: Set<string> | null): Promise<TileData> => {
+		// 「<層>@base」＝本体の束のその層（足しの束が置き換えても残る写し・2026-12-12 Kenji「日本も OSM の地名・道路名・路線名に」＝道の形は地理院・名前は本体の OSM）。頼まれたら本体の層を読む
+		const need = need0 && [...need0].some(l => l.endsWith(BASE)) ? new Set([...need0].map(l => l.endsWith(BASE) ? l.slice(0, -BASE.length) : l)) : need0;
+		const [a0, ...bs] = await Promise.all([main.tile(order, npix, signal, need), ...extraTiles.map(f => f(order, npix, signal, need))]);
+		const a = a0;
 		// 計器：束ごとの通信は並行＝長い方、解読は同じ worker で順に＝足し算
-		const tms = [a, ...bs.map(b => b && b !== FAIL ? b.d : null)].map(d => d && typeof d === "object" ? hpxTileTime.get(d) : undefined).filter(x => !!x);
+		const tms = [a0, ...bs.map(b => b && b !== FAIL ? b.d : null)].map(d => d && typeof d === "object" ? hpxTileTime.get(d) : undefined).filter(x => !!x);
 		const tm = tms.length ? { net: Math.max(...tms.map(x => x.net)), dec: tms.reduce((s, x) => s + x.dec, 0), kb: tms.reduce((s, x) => s + x.kb, 0) } : null;
 		let out: TileData = a, partial = false;
 		for (const b of bs) {
@@ -226,6 +230,14 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 			if ((out as { __empty?: true }).__empty) { out = b.d; continue; }
 			if (b.replaces) { const o = { ...out } as Record<string, unknown>; for (const l of b.replaces) delete o[l]; out = { ...o, ...b.d } as TileData; }   // 置き換える束：その層は足しの物だけ
 			else out = { ...b.d, ...out } as TileData;
+		}
+		// 「<層>@base」（上の need を見よ）：足しが置き換えた層は本体の物がもう out に無い＝そのまま渡す。置き換えていない所（日本の外）は同じ物を 2 つの鍵に置くと
+		// 描き手が層ごとに座標を手直しして 2 度掛かる（パリの道が長い直線に崩れた・2026-12-12）＝写しを作る
+		if (a0 && !(a0 as { __empty?: true }).__empty && !(out as { __empty?: true }).__empty) for (const l of need0 ?? ["roads" + BASE, "water" + BASE]) {
+			if (!l.endsWith(BASE)) continue;
+			const k = l.slice(0, -BASE.length), L = (a0 as Record<string, unknown>)[k];
+			if (!L) continue;
+			(out as Record<string, unknown>)[l] = (out as Record<string, unknown>)[k] === L ? structuredClone(L) : L;
 		}
 		if (partial) {
 			if ((out as { __empty?: true }).__empty) out = { ...out };   // 空の印は読み口の間で使い回さない

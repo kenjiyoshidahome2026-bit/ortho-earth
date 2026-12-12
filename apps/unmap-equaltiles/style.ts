@@ -92,8 +92,8 @@ let LANG = "en", TABLE: Record<string, string> | null = null;
 export function setNameLang(lang: string, table: Record<string, string> | null): void { LANG = lang; TABLE = table; }
 const EN = ["coalesce", ["get", "name:en"], ["get", "name"]];
 function inScript(lang: string): unknown[] {
-	const r = SCRIPT[lang] ?? LATIN, c = ["var", "c"];
-	return ["let", "c", ["slice", ["coalesce", ["get", "name"], ""], 0, 1], ["any", ...r.map(([a, b]) => ["all", [">=", c, a], ["<=", c, b]])]];
+	const r = SCRIPT[lang] ?? LATIN, c = ["slice", ["coalesce", ["get", "name"], ""], 0, 1];   // let を使わない（線に沿う名前の読み手が let を読まない）
+	return ["any", ...r.map(([a, b]) => ["all", [">=", c, a], ["<=", c, b]])];
 }
 /** 頁の言語の名前 */
 function primary(): unknown[] {
@@ -108,10 +108,12 @@ function primary(): unknown[] {
 export const nameExpr = (lang: NameLang, line = false): unknown[] => {
 	if (lang === "local") return ["get", "name"];
 	const P = primary();
-	if (lang === "en" || line) return P;
+	if (line) return LANG === "en" ? EN : ["case", inScript(LANG), ["get", "name"], EN];   // 線（道・鉄道・川）は wikidata を持たない＝表を引かない
+	if (lang === "en") return P;
 	return ["let", "p", P, ["case", ["all", ["has", "name"], ["!=", ["var", "p"], ["get", "name"]]], ["concat", ["var", "p"], "\n", ["get", "name"]], ["var", "p"]]];
 };
 let NAMES: NameLang = "en-local";
+// 線に沿う名前は本体の束（OSM）の層の写し「<層>@base」から＝日本も道の形は地理院・名前は OSM（2026-12-12 Kenji「日本も OSM ベースの地名・道路名・路線名に」）
 function nameLayer(id: string, layer: string, minzoom: number, filter: unknown[], color: string, size = 12): Layer {
 	return { id, type: "symbol", "source-layer": layer, minzoom, filter: ["all", filter, ["has", "name"]],
 		layout: { "text-field": nameExpr(NAMES, true), "symbol-placement": "line", "text-writing-mode": ["horizontal", "vertical"], "text-size": size, "symbol-spacing": 300, "text-pitch-alignment": "viewport" },
@@ -152,10 +154,10 @@ export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; s
 		{ id: "road-highway-casing", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", minzoom: 11, filter: ["all", kindIs("highway"), NOT_TUNNEL], paint: { "line-color": C.casingHighway, "line-width": W([11, 2.6], [13, 3.8], [15, 5.6], [17, 11], [18, 13], [20, 17]) } },
 		{ id: "road-major", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("major_road"), NOT_TUNNEL], paint: { "line-color": C.major, "line-width": W([7, 0.4], [11, 1.0], [13, 1.8], [15, 3.2], [17, 7], [18, 8.5], [20, 11]) } },
 		{ id: "road-highway", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("highway"), NOT_TUNNEL], paint: { "line-color": C.highway, "line-width": W([7, 0.7], [10, 1.4], [13, 2.6], [15, 4.2], [17, 9], [18, 11], [20, 14]) } },
-		nameLayer("waterway-name", "water", 13, ["==", ["geometry-type"], "LineString"], "#5f7f99"),
-		nameLayer("rail-name", "roads", 14, kindIs("rail"), "#5d5a63", 11),
-		nameLayer("road-name", "roads", 13, kindIs("highway", "major_road"), C.label),
-		nameLayer("minor-name", "roads", 15, kindIs("minor_road"), "#5d5a63", 11),
+		nameLayer("waterway-name", "water@base", 13, ["==", ["geometry-type"], "LineString"], "#5f7f99"),
+		nameLayer("rail-name", "roads@base", 14, kindIs("rail"), "#5d5a63", 11),
+		nameLayer("road-name", "roads@base", 13, kindIs("highway", "major_road"), C.label),
+		nameLayer("minor-name", "roads@base", 15, kindIs("minor_road"), "#5d5a63", 11),
 		placeLayer("place-neighbourhood", ["quarter", "neighbourhood", "hamlet"], 11, "#5d5a63"),
 		placeLayer("station-name", ["station"], 11, "#5d5a63", 13),
 		placeLayer("place-village", ["village", "suburb"], W([12, 11], [15, 13]), "#4a4850", 0, PLACE_SPACING),
