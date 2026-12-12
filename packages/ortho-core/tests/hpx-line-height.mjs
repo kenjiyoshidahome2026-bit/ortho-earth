@@ -2,7 +2,7 @@
 // 守るもの＝①焼いた値＝番地の地面（surfaceHeights）＋HAB_BIAS・地面と同じ誤差の式 ②標高の無い番地・NaN は 0（焼いていない）
 // ③結合（mergeTiles）で hab が線分の並びのまま運ばれ、焼いていないタイルの分は 0 ④シェーダ：基の線・classic（X）・md の 3 つとも hab を読む
 // node tests/hpx-line-height.mjs
-const { bakeLineHeights, bakeBuildingHeights } = await import("../src/hpxbuild.ts");
+const { bakeLineHeights, bakeBuildingHeights, straightenTunnels } = await import("../src/hpxbuild.ts");
 const { mergeTiles, opBuffers, HAB_BIAS, bldAnchorBaked } = await import("../src/scene.ts");
 const { hpxGroundError } = await import("../src/elevation/hpxdem.ts");
 const W = await import("../src/gpu/wgsl.ts");
@@ -65,5 +65,23 @@ const dem = { index: async () => ({ minOrder: 2, maxOrder: 9, width: 512 }),
 	for (const [n, s] of [["基", W.BUILDING_WGSL], ["影を受ける", W.BUILDING_SH_WGSL], ["影を落とす", W.BUILDING_CAST_WGSL], ["断面", W.BUILDING_CLIP_WGSL], ["md", W.mdBldWgsl(W.BUILDING_WGSL, "t")]])
 		ok(code(s).includes("if (a_anchor.x > 1000.0) { base = (a_anchor.x - 20000.0) * F.elevP.x; }"), `建物のシェーダ（${n}）：焼いてあれば標高テクスチャを引かない`);
 	ok(W.mdBldWgsl(W.BUILDING_WGSL, "t").includes("select(a_tile + a_anchor0, a_anchor0, a_anchor0.x > 1000.0)"), "md：焼いた高さの列にはタイルの原点の差を足さない");
+}
+{
+	// トンネル（2026-12-12）：坑口と坑口の間は直線・坑口が 1 つなら水平・坑口が無ければ鎖の上の最も低い所で水平・地上の線はそのまま
+	const mk = (li, pts, hs) => { const o = line(li, pts); o.hab = Float32Array.from(hs); return o; };
+	const road = mk(1, [[-0.01, 0], [0, 0]], [500, 500]), road2 = mk(1, [[0.03, 0], [0.04, 0]], [700, 700]);
+	const tun = mk(9, [[0, 0], [0.01, 0], [0.03, 0]], [500, 900, 900, 700]);   // 両端が坑口（地上の道とつながる）・中は山の上 900
+	straightenTunnels([road, road2, tun], new Set([9]));
+	ok(Math.abs(tun.hab[0] - 500) < 1e-3 && Math.abs(tun.hab[3] - 700) < 1e-3 && Math.abs(tun.hab[1] - (500 + 200 / 3)) < 1e-2 && tun.hab[1] === tun.hab[2], "両端が坑口：長さに比例した直線（山の上の 900 を通らない）");
+	ok(road.hab[0] === 500 && road2.hab[1] === 700, "地上の線はそのまま");
+	const one = mk(9, [[0, 0], [0.01, 0], [0.02, 0.01]], [500, 900, 900, 950]);   // 片方だけ坑口（右はタイルの縁で切れた）
+	straightenTunnels([road, one], new Set([9]));
+	ok([...one.hab].every(h => Math.abs(h - 500) < 1e-3), "坑口が 1 つ：その高さで水平");
+	const none = mk(9, [[0.1, 0.1], [0.11, 0.1]], [1200, 800]);
+	straightenTunnels([road, none], new Set([9]));
+	ok(none.hab[0] === 800 && none.hab[1] === 800, "坑口が無い：鎖の上の最も低い所で水平");
+	const raw = mk(9, [[0, 0], [0.01, 0]], [0, 0]);
+	straightenTunnels([road, raw], new Set([9]));
+	ok(raw.hab[0] === 0 && raw.hab[1] === 0, "地面を焼けなかった鎖はそのまま（0＝描く側が引く）");
 }
 process.exit(fails ? 1 : 0);
