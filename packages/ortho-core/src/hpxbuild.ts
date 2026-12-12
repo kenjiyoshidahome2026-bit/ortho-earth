@@ -1,5 +1,6 @@
 // EqualTiles（HEALPix のベクタタイル）1 枚の「取る→解く→組む」（2026-11-30）。流れ（healpix-vt-flow）の main の道と、tile worker（workers/tileworker.ts の "hpx"）が同じ関数を使う。
 // kind：e＝普通のタイル（塗り・線・注記・建物）／b＝建物だけの子（取り足し）／u＝下敷き（層を絞った祖先・塗りを細分する・注記と建物は無し）
+import { smoothTile } from "./hpxsmooth.ts";
 import { hpxToTileFrame } from "./tilegrid.ts";
 import { buildHpxTilePayload, type TilePayload } from "./tilepayload.ts";
 import { createHpxVtSource, combineHpxVtSources, HPX_PARTIAL, hpxTileTime, type HpxVtSource, type HpxVtIndex } from "./healpix-vt-src.ts";
@@ -81,7 +82,7 @@ export async function bakeBuildingHeights(p: TilePayload, order: number, npix: n
 
 const netDec = (d: unknown): { net?: number; dec?: number; kb?: number } => { const x = d && typeof d === "object" ? hpxTileTime.get(d) : undefined; return x ? { net: x.net, dec: x.dec, kb: x.kb } : {}; };
 
-export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, underlays: readonly (readonly string[])[], ground: HpxGroundBake | null = null): HpxTileBuilder {
+export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, underlays: readonly (readonly string[])[], ground: HpxGroundBake | null = null, smooth = true): HpxTileBuilder {
 	const bstyle: Style = { layers: [], schema: style.schema }, uneeds = underlays.map(l => new Set(l));
 	// 建物だけの取り足し（kind "b"）は建物の層だけ解読する（2026-12-02・本人「建物を減らすのは最後の手段・別の高速化を」＝道・水・注記の層を解いて捨てていた）
 	const bs = style.schema?.buildings as BuildingsSchema | undefined, bl = bs?.layer, bneed = bl ? new Set([bl, ...buildingsMeshLayers(bs!)]) : undefined;   // 足形の層とメッシュの層（PLATEAU・2026-12-06）
@@ -104,7 +105,10 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 			p.t = { fetch: t1 - t0, build: performance.now() - t1, ...netDec(data) };
 			return p;
 		}
-		const p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, kind === "b" ? bstyle : style);
+		const frame = hpxToTileFrame(data as DecodedTile);
+		// 最も細かい段（z15〜z20 で引き伸ばす）だけ、道・水のカーブの角を丸める（hpxsmooth.ts・?smooth=0 で切る側の頁は smooth:false）
+		if (kind === "e" && smooth && order === await (top ??= source.index().then(i => i.maxOrder))) smoothTile(frame);
+		const p = buildHpxTilePayload(frame, t, kind === "b" ? bstyle : style);
 		if (li0) { for (const op of p.dl.ops) op.li += li0; for (const L of p.labels) L.li += li0; }   // 注記の li も同じ帯へ（層の位置に描く字の判定が塗り・線の li と比べる）
 		if (partial) p.partial = true;
 		const t2 = performance.now();
