@@ -58,6 +58,7 @@ export const MINOR_ORDER = 11, MINOR_VIEW_ZOOM = 13.5;
 const kindIs = (...k: string[]): unknown[] => k.length === 1 ? ["==", ["get", "kind"], k[0]] : ["in", ["get", "kind"], ["literal", k]];
 const C = COLORS;
 // 線幅を今の z で毎フレーム決める（ortho:origin＝ml の層だけ、描き手がズーム連続の式で焼いた線幅を上書きする＝paintzoom.ts）。印が無いと幅はタイルの段の z（Norder＋3）で焼いたまま＝z17 から先で太らない
+// 遠くの道は描き手（core の線の VS）が奥行きで細くする（2026-12-12 Kenji「遠くの方がオレンジ色一色に！」・u_pzD／pzO.w）
 const ZOOM_LIVE = { "ortho:origin": "ml" };
 // トンネルの層：線の高さを坑口と坑口の間の直線にする（core の straightenTunnels・Kenji 2026-12-12「トンネル内は直線で描く方がリアリティがあります」）
 const TUNNEL_META = { ...ZOOM_LIVE, "ortho:tunnel": true };

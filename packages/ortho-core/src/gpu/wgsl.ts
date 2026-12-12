@@ -195,7 +195,7 @@ fn gndEdge(uv: vec2f) -> f32 {   // 窓内 1・縁 4% で 0 へ・外 0
 //   dashP = (周期 P, 線の区間の数（0＝破線でない）, 丸い端 1/0, floor(zoom) の px ÷ z24 の px)  dashI0/1 = 区間 [a,b]×4  patP = (原点の位相 x, y, 1/幅, 1/高さ・z＝0 で模様なし)
 //   役割だけのスロット（paramBG）は全部 0＝今までの絵。層ごとの値は renderer の lxBind が別のスロットに詰める
 //   ズーム連続（V-Ph3＝S-P1-2・paintzoom.ts・gl の u_pz/u_pzC/u_pzO と同じ意味・2026-11-01 WebGPU 版）＝pz = (色を差し替える 1, 線幅を差し替える 1, 半幅（CSS px）, floor(z) の半幅（破線の尺）)
-//   pzC = 差し替える色（RGBA・不透明度を掛けた値）  pzO = (ずらしを差し替える 1, 今の z のずらし（CSS px）, paint 表の (b) 類＝描く列が表を読む（1＝色・2＝色と線の半幅）, 0)。全部 0＝頂点の値
+//   pzC = 差し替える色（RGBA・不透明度を掛けた値）  pzO = (ずらしを差し替える 1, 今の z のずらし（CSS px）, paint 表の (b) 類＝描く列が表を読む（1＝色・2＝色と線の半幅）, 画面の中央の距離＝線幅を奥行きで絞る基準（0＝絞らない）)。全部 0＝頂点の値
 struct DrawP { p0: vec4f, p1: vec4f, p2: vec4f, tr: vec4f, lx: vec4f, dashP: vec4f, dashI0: vec4f, dashI1: vec4f, patP: vec4f, pz: vec4f, pzC: vec4f, pzO: vec4f };
 @group(1) @binding(0) var<uniform> P: DrawP;
 const D2R: f32 = 0.017453292519943295;
@@ -764,6 +764,7 @@ fn lineEnd(d0in: vec2f, sj: vec2f, d1in: vec2f, hp: f32, start: bool, link: u32)
 	var o: LineOut;
 	var hw0 = halfPx; var off0 = offT; var q1 = p1; var q2 = p2;
 	var col0 = col; let hwD = select(hw0, P.pz.w, P.pz.y > 0.5);   // ズーム連続（V-Ph3＝S-P1-2・gl LINE_MAIN と同式）：破線の尺の線幅＝floor(z) の線幅（MapLibre の floorwidth）・差し替えない層は作ったタイルの z の値
+	let hwV = hw0;   // 焼いた半幅（タイルの段の z）＝遠い所の下限
 	if (P.pz.y > 0.5) { hw0 = P.pz.z; }   // 今の z の線幅と色
 	if (P.pz.x > 0.5) { col0 = P.pzC; }
 	if (P.pzO.x > 0.5) { off0.x = P.pzO.y; }   // 今の z のずらし（破線の列は md の派生が P.tr.w＝同じ値を入れる）
@@ -773,6 +774,9 @@ fn lineEnd(d0in: vec2f, sj: vec2f, d1in: vec2f, hp: f32, start: bool, link: u32)
 	let la1 = F.origin + q1; let la2 = F.origin + q2;   // elev 参照用の絶対（粗くて可）
 	let RA = relD(q1); let RB = relD(q2); let rela = RA.r; let relb = RB.r;
 	let da = F.originPt + rela; let db = F.originPt + relb;
+	// ズーム連続の線幅を奥行きで絞る（2026-12-12 Kenji「遠くの方がオレンジ色一色に！」）：今の z の幅は画面の中央の距離（P.pzO.w＝camDist）での値＝それより遠い所は距離に反比例して細く、
+	// 焼いた幅（タイルの段の z）より細くはしない。pzO.w＝0（未設定）は従来どおり画面のどこでも同じ px
+	if (P.pz.y > 0.5 && P.pzO.w > 0.0) { hw0 = max(hwV, P.pz.z * clamp(P.pzO.w / max(distance(F.eye, 0.5 * (da + db)), 1e-9), 0.0, 1.0)); }
 	// 標高変位は地形と同じ距離フェード＝遠景の平ら化に追随（無いと地平線に「漂う点線の鎖」）
 	let dfa = 1.0 - smoothstep(F.params.y * 0.8, F.params.y * 2.0, distance(F.eye, da));
 	let dfb = 1.0 - smoothstep(F.params.y * 0.8, F.params.y * 2.0, distance(F.eye, db));

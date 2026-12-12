@@ -1452,6 +1452,7 @@ void main() {
 const FX_TR = /* glsl */`
 uniform vec4 u_tr;
 vec2 trLL(vec2 ll) { return vec2(u_tr.x / max(cos(ll.y * 0.017453293), 1e-3), -u_tr.y) * u_tr.z; }
+uniform float u_pzD;  // 線幅を奥行きで絞る基準＝画面の中央の距離（camDist・0＝絞らない・wgsl の pzO.w と同じ）
 uniform vec4 u_pz;    // ズーム連続（V-Ph3＝S-P1-2・paintzoom.ts）＝x 色を差し替える（1）・y 線幅を差し替える（1）・z 半幅（CSS px）・w floor(z) の半幅（破線の尺）。0＝頂点の値
 uniform vec4 u_pzC;   // 差し替える色（RGBA・不透明度を掛けた値）`;
 // paint 表の (b) 類（painttable.ts・vt perf plan §5）：u_pt＝1 の描く列は色の語が表の行（下位 16bit）＝表（RGBA32F・行ごとに 2 texel・0＝色・1＝予約）から読む。
@@ -1626,6 +1627,7 @@ float lineEnd(vec2 o, vec2 x, vec2 jt, vec2 y, float h, float hp, bool start, fl
 const LINE_MAIN = /* glsl */`
 	v_gp = u_lt.x > 0.5 && u_lt.x < 1.5 ? vec2(col0.x + col0.y * 256.0, col0.z + col0.w * 256.0) * (255.0 / 65535.0) : vec2(0.0);   // line-gradient（G-3）＝色の語の 4 バイト（/255）→ unorm16×2
 	float hwD = u_pz.y > 0.5 ? u_pz.w : hw0;   // 破線の尺の線幅＝floor(z) の線幅（MapLibre の floorwidth）・差し替えない層は作ったタイルの z の値
+	float hwV = hw0;   // 焼いた半幅（タイルの段の z）＝遠い所の下限
 	if (u_pz.y > 0.5) hw0 = u_pz.z;   // ズーム連続（V-Ph3＝S-P1-2）＝今の z の線幅と色
 	if (u_pz.x > 0.5) col0 = u_pzC;
 	if (u_pzO.x > 0.5) off0.x = u_pzO.y;
@@ -1633,6 +1635,8 @@ const LINE_MAIN = /* glsl */`
 	vec2 la1 = o + p1, la2 = o + p2;   // elev 参照用の絶対（粗くて可）。o=u_origin ゆえ p1/p2 が原点相対 delta
 	vec3 rela = deltaToRel(p1), relb = deltaToRel(p2);   // 頂点3D − 原点3D（小・正確）
 	vec3 da = u_originPt + rela, db = u_originPt + relb; // 絶対単位球点（front/fog/df 用＝粗くて可）
+	// ズーム連続の線幅を奥行きで絞る（2026-12-12・wgsl と同式）：中央の距離より遠い所は距離に反比例して細く・焼いた幅より細くはしない
+	if (u_pz.y > 0.5 && u_pzD > 0.0) hw0 = max(hwV, u_pz.z * clamp(u_pzD / max(distance(u_eye, 0.5 * (da + db)), 1e-9), 0.0, 1.0));
 	// 接地リフト u_lift(m)：都市帯（深度テスト×DTM起伏）では、線ドレープ（頂点毎バイリニア）と
 	// 地形サーフェス（72m級格子の三角形）の近似差＋疎頂点区間の直線化で、線が地形面を数十cm〜数m
 	// 出入りする＝潜った区間が深度に食われ道路がギザギザになる（札幌 z16.9 実測）。数mのリフトで
