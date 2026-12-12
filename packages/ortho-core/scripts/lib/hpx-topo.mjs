@@ -26,14 +26,14 @@ function dissolve(feats, outerSign) {
 		const geoms = feats.map(f => polysOf(f.parts, outerSign).map(p => p.map(close)));
 		const u = polygonClipping.union(...geoms);
 		const parts = [];
-		for (const poly of u) for (const ring of poly) {
+		for (const poly of u) poly.forEach((ring, j) => {
 			const q = []; for (const p of ring) { const x = Math.round(p[0]), y = Math.round(p[1]), l = q[q.length - 1]; if (!l || l[0] !== x || l[1] !== y) q.push([x, y]); }
 			while (q.length > 1 && q[0][0] === q[q.length - 1][0] && q[0][1] === q[q.length - 1][1]) q.pop();
-			if (q.length >= 3 && area2(q) !== 0) parts.push(q);
-		}
-		// union の外周は反時計回り（y 上向きで正）＝元の約束（outerSign）に合わせる
-		const first = parts.length ? Math.sign(area2(parts[0])) : outerSign;
-		if (first !== outerSign) for (const r of parts) r.reverse();
+			if (q.length < 3 || area2(q) === 0) return;
+			// 向きは輪ごとに決める：union の多角形の最初の輪＝外周＝outerSign・残り＝穴＝逆（2026-12-12 広島：まとめて裏返す作りだと、外周が逆の向きで出た輪が穴に化け、陸が抜けた）
+			if ((Math.sign(area2(q)) === outerSign) !== (j === 0)) q.reverse();
+			parts.push(q);
+		});
 		return parts.length ? [{ ...feats[0], parts }] : [];
 	} catch { return feats; }
 }
@@ -58,9 +58,9 @@ function dp(p, tol) {
  */
 export function topoSimplify(layers, { tol, minArea, extent = 4096, dissolveKinds = true }) {
 	const names = Object.keys(layers);
-	let outerSign = 0;
-	for (const L of names) for (const f of layers[L]) { if (!outerSign && f.parts.length) outerSign = Math.sign(area2(f.parts[0])); }
-	if (!outerSign) return layers;
+	// 外周の向き＝タイルの約束（y 下向きの整数で正の面積・decode.ts の polygons と同じ）で決め打ち。
+	// 以前は「最初の地物の最初の輪」から推していたが、それが穴の切れ端だと向きが全部ひっくり返り、陸の大きな輪が穴に化けた（2026-12-12 広島の N6・世界で 1 枚）
+	const outerSign = 1;
 	// ① 溶かす
 	const res = {};
 	for (const L of names) {
@@ -113,6 +113,7 @@ export function topoSimplify(layers, { tol, minArea, extent = 4096, dissolveKind
 				}
 				const a = Math.abs(area2(ring)) / 2;
 				if (ring.length < 3 || a < minArea) { dropped++; continue; }
+				if (Math.sign(area2(ring)) !== Math.sign(area2(r0))) ring.reverse();   // 間引きで向きが裏返った輪（ねじれ）を元の向きへ＝外周が穴に化けない（2026-12-12 広島）
 				ptsOut += ring.length; parts.push(ring);
 			}
 			// 外周が消えた多角形の穴も消す（穴だけ残ると塗りが反転する）
