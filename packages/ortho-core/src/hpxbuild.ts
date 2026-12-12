@@ -97,8 +97,8 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 		const t = { order, npix }, partial = !!(data as Record<string, unknown>)[HPX_PARTIAL];
 		if (kind === "u") {
 			const maxOrder = await (top ??= source.index().then(i => i.maxOrder));
-			// 塗りを最も細かい段のタイルの大きさまで細分する：粗いタイルの大きな三角形は弦＝球の内側に沈み（Norder 9 で 3〜6 m）、z16 から下地（海の色）に負けて陸が水色になった（本人 2026-11-30「z=18 で基底の色が水色になる」）
-			const p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, style, { fillCells: Math.min(32, 2 ** Math.max(0, maxOrder - order + 2)) });
+			// 塗りを最も細かい段のタイルの 1/8 の大きさまで細分する（2026-12-12：1/4・上限 32 では z20 で弦の沈み〔N8 の下敷きで数 cm〕が海の色に負けて地面が青みがかった・Kenji の z20 の要望）：粗いタイルの大きな三角形は弦＝球の内側に沈み（Norder 9 で 3〜6 m）、z16 から下地（海の色）に負けて陸が水色になった（本人 2026-11-30「z=18 で基底の色が水色になる」）
+			const p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, style, { fillCells: Math.min(128, 2 ** Math.max(0, maxOrder - order + 3)) });
 			p.labels = []; p.buildings = null;
 			if (li0) for (const op of p.dl.ops) op.li += li0;
 			if (partial) p.partial = true;
