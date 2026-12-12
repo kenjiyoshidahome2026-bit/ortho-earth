@@ -4,7 +4,7 @@
 import type { DecodedTile } from "./tileformat.ts";
 
 const COS_STRAIGHT = Math.cos(3 * Math.PI / 180);
-export const SMOOTH_LAYERS: readonly string[] = ["roads", "water"];
+export const SMOOTH_LAYERS: readonly string[] = ["roads", "water", "landuse", "earth"];   // 川・緑地・海岸（Kenji「ギザギザは川とか緑地等のデータです」）
 
 /** 1 本の点列（閉じた輪なら最初と最後が同じ点）の角を 1 回切る。fixed(x, y)＝動かさない点 */
 function cut(c: ArrayLike<number>, s: number, e: number, closed: boolean, fixed: (x: number, y: number) => boolean, out: number[]): void {
@@ -31,9 +31,9 @@ export function smoothTile<T extends DecodedTile>(tile: T, layers: readonly stri
 		const SCALE = 8, E0 = L.extent;
 		for (const f of L.features) { const g = f.geom; if (g) for (let i = 0; i < g.coords.length; i++) g.coords[i] *= SCALE; }
 		L.extent = E0 * SCALE;
-		// 交差点（2 本以上の線が同じ点を通る）は動かさない＝切ると交差点で線が離れる
+		// 交差点（2 本以上の線が同じ点を通る）と、隣り合う面の境の点は動かさない＝切ると交差点で線が離れ、面と面の間に隙間ができる
 		const seen = new Set<number>(), shared = new Set<number>(), key = (x: number, y: number): number => x * 1048576 + y;
-		for (const f of L.features) if (f.type === "LineString" && f.geom) { const c = f.geom.coords, own = new Set<number>(); for (let i = 0; i < c.length; i += 2) own.add(key(c[i], c[i + 1])); for (const k of own) (seen.has(k) ? shared : seen).add(k); }
+		for (const f of L.features) if ((f.type === "LineString" || f.type === "Polygon") && f.geom && !f.geom.mesh) { const c = f.geom.coords, own = new Set<number>(); for (let i = 0; i < c.length; i += 2) own.add(key(c[i], c[i + 1])); for (const k of own) (seen.has(k) ? shared : seen).add(k); }
 		const E = L.extent, eps = SCALE * 0.5, fixed = (x: number, y: number): boolean => x <= eps || y <= eps || x >= E - eps || y >= E - eps || shared.has(key(x, y));
 		for (const f of L.features) {
 			const g = f.geom; if (!g || g.mesh || (f.type !== "LineString" && f.type !== "Polygon")) continue;

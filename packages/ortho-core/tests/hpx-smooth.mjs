@@ -26,4 +26,10 @@ ok(t.buildings.features[0].geom.coords[2] === 20, "建物の形はそのまま")
 	const c2 = t2.roads.features[0].geom.coords, has = Array.from({ length: c2.length / 2 }, (_, i) => c2[2 * i] === 16000 && c2[2 * i + 1] === 8000).some(Boolean);
 	ok(has, "交差点（2 本の線が通る点）は動かさない");
 }
+{
+	// 隣り合う緑地：境の点 (2000, 2000) は両方の面にある＝動かさない
+	const t3 = smoothTile({ landuse: { extent: 4096, features: [feat("Polygon", [[1000, 1000], [2000, 2000], [1000, 3000], [1000, 1000]]), feat("Polygon", [[2000, 2000], [3000, 1000], [3000, 3000], [2000, 2000]])] } });
+	const c3 = t3.landuse.features[0].geom.coords;
+	ok(t3.landuse.extent === 32768 && Array.from({ length: c3.length / 2 }, (_, i) => c3[2 * i] === 16000 && c3[2 * i + 1] === 16000).some(Boolean), "緑地も丸める・隣の面と共有する点は動かさない");
+}
 process.exit(fails ? 1 : 0);
