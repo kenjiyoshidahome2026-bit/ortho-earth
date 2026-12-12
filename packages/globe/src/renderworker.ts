@@ -484,11 +484,17 @@ function answerHpxHypso(id: number): void {
 	const a = hpxHypsoPic, data = a ? { ...a, levels: a.levels.map(l => l.slice()) } : null;   // 写しを渡す（控えは次に開く時のために残す）
 	postMessage({ type: "hpxHypso", id, data }, data ? data.levels.map(l => l.buffer) : []);
 }
+// 最初に地球を出す時、陸の色（基底 12 面の段彩）が届くまで地球を描かない（2026-12-12・Kenji「一番最初に地球を出すときに、下地なしは出したくないので、最低限は先読みしておきましょう」）。
+// 開いた直後の 0.5〜1 秒、海だけの灰色の玉が出ていた。待つのは最初の 1 回だけ・最長 HYPSO_HOLD_MS（取れなくても出す）
+const HYPSO_HOLD_MS = 4000;
+let hypsoHoldUntil = 0;
 function startHpxHypso(o: NonNullable<RwMsg["hpxHypso"]>, lowMem: boolean) {
 	const r = renderer!, opt: HpxHypsoOptions = { ramp: o.ramp, land: o.land, sea: o.sea, seaRamp: o.seaRamp, opacity: o.opacity, shade: o.shade };
 	hpxHypsoPic = undefined;
+	if (!bootMarks.draw0) hypsoHoldUntil = performance.now() + HYPSO_HOLD_MS;   // まだ 1 度も描いていない時だけ待つ
 	const give = (a: ReturnType<typeof buildHpxHypsoAtlas> | null, final = true) => {
-		if (renderer !== r) return; r.set("hpxHypso", a && o.real?.zoom ? { ...a, realZoom: o.real.zoom } : a); dirty = true; kick();
+		if (renderer !== r) return;
+		if (final) hypsoHoldUntil = 0; r.set("hpxHypso", a && o.real?.zoom ? { ...a, realZoom: o.real.zoom } : a); dirty = true; kick();
 		if (final) { hpxHypsoPic = a ? hpxHypsoMapColours(a) : null; for (const id of hpxHypsoAsk.splice(0)) answerHpxHypso(id); }
 	};
 	// 写実の色の材料＝気候場の絵（乾燥度・極地）。取れなければ緯度からの近似で作る
@@ -1370,6 +1376,8 @@ function ensureIfMoved(c: CameraPose) {
 // 提出→完了の遅れ（入力から画面まで）：東京 制限なし 140〜170 ms／1 枚 36／2 枚 64
 const FIF = 2;
 function frame() {
+	if (hypsoHoldUntil && performance.now() < hypsoHoldUntil) { setTimeout(kick, 30); return; }   // 陸の色を待つ（最初の 1 回だけ）
+	hypsoHoldUntil = 0;
 	lastFrameRun = performance.now(); frameTicks++;
 	cpuAcc.up = cpuAcc.terr = cpuAcc.map = cpuAcc.gint = cpuAcc.lab = cpuAcc.ov = 0;
 	let drew = false, depthBmp: ImageBitmap | null = null;   // depthBmp＝WebGPU の深度の ImageBitmap（#47）＝このフレームの終わりに必ず返す（WebGL のオーバーレイが求めた時だけ作られる）
