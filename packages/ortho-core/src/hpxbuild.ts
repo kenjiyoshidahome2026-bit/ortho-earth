@@ -108,7 +108,9 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 		const frame = hpxToTileFrame(data as DecodedTile);
 		// 最も細かい段（z15〜z20 で引き伸ばす）だけ、道・水のカーブの角を丸める（hpxsmooth.ts・?smooth=0 で切る側の頁は smooth:false）
 		if (kind === "e" && smooth && order === await (top ??= source.index().then(i => i.maxOrder))) smoothTile(frame);
-		const p = buildHpxTilePayload(frame, t, kind === "b" ? bstyle : style);
+		// 塗りの細分（2026-12-12 Kenji のスクショ・瑪多の南）：粗い段のタイル（N4＝辺 400 km）の塗りは細分しない＝縁が弦のまま 3 km 沈み、隣の N6 の塗りとの間に
+		// 隙間（下の色が透ける線）と、のっぺりした菱形が出た（段飛ばしの束＝N5 が無く、少し遠い所が N4 で描かれる）。マス目を N9（約 12 km・沈み 3 m）までにする
+		const p = buildHpxTilePayload(frame, t, kind === "b" ? bstyle : style, kind === "b" ? undefined : { fillCells: 2 ** Math.max(0, 9 - order) });
 		if (li0) { for (const op of p.dl.ops) op.li += li0; for (const L of p.labels) L.li += li0; }   // 注記の li も同じ帯へ（層の位置に描く字の判定が塗り・線の li と比べる）
 		if (partial) p.partial = true;
 		const t2 = performance.now();
