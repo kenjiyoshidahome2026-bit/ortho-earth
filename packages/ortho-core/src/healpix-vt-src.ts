@@ -186,7 +186,13 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 			if (order < x.minOrder || order > x.maxOrder || !x.faces.has(cellOf(order, npix, cell).face)) return none;
 			if (need && x.layers && ![...need].some(l => x.layers!.has(l) || !!x.covers?.includes(l))) return none;   // 頼まれた層が足しの束に無い（建物だけの取り足し）＝取りに行かない。covers の束は外す相手の層（buildings）を頼まれた時も読む
 			const xneed = need && x.covers && x.layers ? new Set([...need, ...x.layers]) : need;   // 足元を作るのに自分のメッシュの層が要る
-			try { const d = await extra.tile(order, npix, signal, xneed); return (d as { __empty?: true }).__empty ? none : { d, replaces: x.replaces, covers: x.covers }; }
+			try {
+				const d = await extra.tile(order, npix, signal, xneed);
+				if ((d as { __empty?: true }).__empty) return none;
+				// 目録の layers に無い層は足しから捨てる（2026-12-12 Kenji「日本の地名は OSM に統一」＝地理院の束の目録から places を外すだけで、焼き直さずに本体の OSM の地名が残る）
+				if (x.layers) for (const l of Object.keys(d)) if (!x.layers.has(l)) delete (d as Record<string, unknown>)[l];
+				return { d, replaces: x.replaces, covers: x.covers };
+			}
 			catch (e) { if (signal?.aborted) throw e; onExtraError(e); return FAIL; }
 		};
 	};
