@@ -17,6 +17,7 @@ import { savedCells, cellsCenter, AREA_ORDER } from "./area-cells.ts";
 import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, GSI_ATTRIBUTION, PLATEAU_ATTRIBUTION, lod2Attribution, equalTilesTerrain, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
 import { NAME_LANGS, NAME_LANG_LABEL, isNameLang } from "./style.ts";
 import type { NameLang } from "./style.ts";
+import { setNameLang } from "./style.ts";
 import { BUILDINGS_ALPHA, BUILDINGS_EDGE, BUILDINGS_HEIGHT_ZOOM, BUILDINGS_MINZOOM, BUILDINGS_RANGE, COLORS, MINOR_ORDER, MINOR_VIEW_ZOOM, SEA, SEA_HYPSO_COLOR, WORLD_REAL_ZOOM, WORLD_SHADE, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href, { low: /[?&]lowmem=1/.test(location.search) || (!/[?&]lowmem=0/.test(location.search) && lowMem(navigator)) });   // ローエンド機は PLATEAU なし（globe の LOW_MEM と同じ判定）
@@ -79,6 +80,17 @@ if (card) {
 	const { setLang, getLang, isRTL } = await import("@ortho-earth/globe/i18n.js");
 	await setLang();
 	document.documentElement.lang = getLang(); document.documentElement.dir = isRTL() ? "rtl" : "ltr";
+	// 地名の言語の表（地名の束の names/<lang>.json・wikidata → 名前）。無い・読めない＝表なし（土地の名前か英語）
+	if (getLang() !== "en" && NAMES !== "local" && SRC.plus) {
+		// R2 の置き場は JSON を gzip のまま返す（Content-Encoding なし）＝頭の 1f 8b を見て自分でほどく
+		const tab = await fetch(new URL(`names/${getLang()}.json`, SRC.plus)).then(async r => {
+			if (!r.ok) return null;
+			const b = new Uint8Array(await r.arrayBuffer());
+			const t = b[0] === 0x1f && b[1] === 0x8b ? await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).text() : new TextDecoder().decode(b);
+			return JSON.parse(t) as Record<string, string>;
+		}).catch(() => null);
+		setNameLang(getLang(), tab);
+	} else setNameLang(getLang(), null);
 	// 端末に保存したセル（OPFS）＝束ごとに面の道を集め、読み口の URL に印を付ける
 	const local: LocalState = await listLocal().catch(e => { console.warn("[unmap-equaltiles] cannot list local files", e); return { files: { osm: [], plus: [], dem: [], bld: [] }, areas: [], hasIndex: { osm: false, plus: false, dem: false, bld: false } }; });
 	const tilesUrl = localUrl(SRC.tiles, "osm", local, ONLINE), plusUrl = SRC.plus ? localUrl(SRC.plus, "plus", local, ONLINE) : null, bldUrl = SRC.bld ? localUrl(SRC.bld, "bld", local, ONLINE) : null, gsiUrl = SRC.gsi, gsiBldUrl = SRC.gsiBld   /* 端末への保存はまだ（地理院の束は R2 に置いた後）*/, demUrl = SRC.dem ? localUrl(SRC.dem, "dem", local, ONLINE) : null;
@@ -139,7 +151,7 @@ if (card) {
 			// 注視点＝中心の地面の高さ（MapLibre の centerClampedToGround）。海面のままだと、z の距離が海面から測られ、標高の高い所（チベット・アンデス）の z18 では
 			// 目が地面の下へ入った（Kenji 2026-12-05「日本以外で z=18 近くになるとカメラが地面に潜る・特に標高の高い地域」）。?cground=0＝海面へ戻す
 			...(Q.get("cground") === "0" ? {} : { centerElevation: "ground" as const }),
-			worldContent: { lang: NAMES === "en" ? "en" : getLang(), minZoom: WORLD_REAL_ZOOM[0] },   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
+			worldContent: { lang: NAMES === "local" ? getLang() : getLang(), minZoom: WORLD_REAL_ZOOM[0] },   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
 			worldBelow: OSM_MINZOOM,                 // z5.5 より下＝世界帯（基底は上の equalTiles.hypso＝EqualTiles の段彩の絵・国境と国名はエンジンの世界帯）・上＝EqualTiles の地図
 			...(dpr > 0 ? { pixelRatio: dpr } : {}),
 			instruments: ["pos", "attr", "scale"], urlHash: true, persistView: false,

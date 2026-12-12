@@ -72,15 +72,45 @@ export const backdropStyle = (): Record<string, unknown> => ({ version: 8, name:
 /** 線に沿う名前（道・鉄道・川）。名前は焼きで Norder 9〜10（z12〜13）から持つ。
  *  text-writing-mode に vertical＝縦に近い線（南北の道）の和文は縦書きで上から下へ（横書きのままだと読む向きが上向き・下向きに混ざった・2026-12-02）。
  *  text-pitch-alignment viewport＝傾けても字は画面に立てる（地面に寝かせると、奥へ向かう線の字が線の向きに潰れて逆さ・鏡写しのように崩れた・2026-11-30） */
-/** 地名の言語（束は name と name:en だけを持つ＝現地語か英語）。英語＝name:en が無ければ name。
- *  en-local（既定・2026-12-11 Kenji「既定：英語＋local」）＝点の地名は英語の下に現地語を添える（同じなら 1 行）・線に沿う名前は 2 行にすると崩れる＝英語だけ */
+/** 地名の言語（2026-12-12 Kenji「lang=を見て、色々と対応できるようにしましょう」）。「頁の言語」＝?lang=（→ 端末の言語 → en）。
+ *  束は name（土地の名前）・name:en・wikidata を持つ。頁の言語の名前は言語ごとの薄い表（wikidata → 名前・OSM の name:xx・地名の束の names/<lang>.json）を起動時に 1 つ読む。
+ *  頁の言語の名前の決め方：表に名前 → それ／表が ""（土地の名前がその言語のまま）→ name／name の頭の字がその言語の文字 → name／name:en → name。
+ *  en-local（既定・Kenji 2026-12-11「英語＋local」）＝頁の言語の名前の下に土地の名前を添える（同じなら 1 行）・線に沿う名前は 1 行（2 行にすると崩れる） */
 export const NAME_LANGS = ["en-local", "local", "en"] as const;
 export type NameLang = typeof NAME_LANGS[number];
-export const NAME_LANG_LABEL: Record<NameLang, string> = { "en-local": "English + local", local: "Local", en: "English" };
+export const NAME_LANG_LABEL: Record<NameLang, string> = { "en-local": "Your language + local", local: "Local", en: "Your language" };
 export const isNameLang = (v: unknown): v is NameLang => (NAME_LANGS as readonly unknown[]).includes(v);
+/** 言語ごとの文字（頭の 1 字の範囲・この中なら土地の名前をそのまま読める） */
+const SCRIPT: Record<string, [string, string][]> = {
+	ja: [["\u3040", "\u30ff"], ["\u3400", "\u9fff"]], zh: [["\u3400", "\u9fff"]], ko: [["\uac00", "\ud7af"], ["\u1100", "\u11ff"]],
+	ru: [["\u0400", "\u04ff"]], uk: [["\u0400", "\u04ff"]], el: [["\u0370", "\u03ff"]], he: [["\u0590", "\u05ff"]],
+	ar: [["\u0600", "\u06ff"]], fa: [["\u0600", "\u06ff"]], ur: [["\u0600", "\u06ff"]], th: [["\u0e00", "\u0e7f"]], hi: [["\u0900", "\u097f"]], bn: [["\u0980", "\u09ff"]],
+};
+const LATIN: [string, string][] = [["A", "Z"], ["a", "z"], ["\u00c0", "\u024f"], ["\u1e00", "\u1eff"]];
+let LANG = "en", TABLE: Record<string, string> | null = null;
+/** 頁の言語と、その言語の表（無ければ null＝OSM の name:xx が無い・en） */
+export function setNameLang(lang: string, table: Record<string, string> | null): void { LANG = lang; TABLE = table; }
 const EN = ["coalesce", ["get", "name:en"], ["get", "name"]];
-export const nameExpr = (lang: NameLang, line = false): unknown[] => lang === "local" ? ["get", "name"] : lang === "en" || line ? EN
-	: ["case", ["all", ["has", "name:en"], ["!=", ["get", "name:en"], ["get", "name"]]], ["concat", ["get", "name:en"], "\n", ["get", "name"]], ["get", "name"]];
+function inScript(lang: string): unknown[] {
+	const r = SCRIPT[lang] ?? LATIN, c = ["var", "c"];
+	return ["let", "c", ["slice", ["coalesce", ["get", "name"], ""], 0, 1], ["any", ...r.map(([a, b]) => ["all", [">=", c, a], ["<=", c, b]])]];
+}
+/** 頁の言語の名前 */
+function primary(): unknown[] {
+	if (LANG === "en") return EN;
+	const t = TABLE ? ["get", ["coalesce", ["get", "wikidata"], "-"], ["literal", TABLE]] : null;
+	return ["let", "t", t ?? null, ["case",
+		["all", ["!=", ["var", "t"], null], ["!=", ["var", "t"], ""]], ["var", "t"],
+		["==", ["var", "t"], ""], ["get", "name"],
+		inScript(LANG), ["get", "name"],
+		EN]];
+}
+export const nameExpr = (lang: NameLang, line = false): unknown[] => {
+	if (lang === "local") return ["get", "name"];
+	const P = primary();
+	if (lang === "en" || line) return P;
+	return ["let", "p", P, ["case", ["all", ["has", "name"], ["!=", ["var", "p"], ["get", "name"]]], ["concat", ["var", "p"], "\n", ["get", "name"]], ["var", "p"]]];
+};
 let NAMES: NameLang = "en-local";
 function nameLayer(id: string, layer: string, minzoom: number, filter: unknown[], color: string, size = 12): Layer {
 	return { id, type: "symbol", "source-layer": layer, minzoom, filter: ["all", filter, ["has", "name"]],
