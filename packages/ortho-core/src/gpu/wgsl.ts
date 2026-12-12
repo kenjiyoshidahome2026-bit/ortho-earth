@@ -764,7 +764,6 @@ fn lineEnd(d0in: vec2f, sj: vec2f, d1in: vec2f, hp: f32, start: bool, link: u32)
 	var o: LineOut;
 	var hw0 = halfPx; var off0 = offT; var q1 = p1; var q2 = p2;
 	var col0 = col; let hwD = select(hw0, P.pz.w, P.pz.y > 0.5);   // ズーム連続（V-Ph3＝S-P1-2・gl LINE_MAIN と同式）：破線の尺の線幅＝floor(z) の線幅（MapLibre の floorwidth）・差し替えない層は作ったタイルの z の値
-	let hwV = hw0;   // 焼いた半幅（タイルの段の z）＝遠い所の下限
 	if (P.pz.y > 0.5) { hw0 = P.pz.z; }   // 今の z の線幅と色
 	if (P.pz.x > 0.5) { col0 = P.pzC; }
 	if (P.pzO.x > 0.5) { off0.x = P.pzO.y; }   // 今の z のずらし（破線の列は md の派生が P.tr.w＝同じ値を入れる）
@@ -776,7 +775,7 @@ fn lineEnd(d0in: vec2f, sj: vec2f, d1in: vec2f, hp: f32, start: bool, link: u32)
 	let da = F.originPt + rela; let db = F.originPt + relb;
 	// ズーム連続の線幅を奥行きで絞る（2026-12-12 Kenji「遠くの方がオレンジ色一色に！」）：今の z の幅は画面の中央の距離（P.pzO.w＝camDist）での値＝それより遠い所は距離に反比例して細く、
 	// 焼いた幅（タイルの段の z）より細くはしない。pzO.w＝0（未設定）は従来どおり画面のどこでも同じ px
-	if (P.pz.y > 0.5 && P.pzO.w > 0.0) { hw0 = max(hwV, P.pz.z * clamp(P.pzO.w / max(distance(F.eye, 0.5 * (da + db)), 1e-9), 0.0, 1.0)); }
+	if (P.pz.y > 0.5 && P.pzO.w > 0.0) { hw0 = max(0.15, P.pz.z * clamp(P.pzO.w / max(distance(F.eye, 0.5 * (da + db)), 1e-9), 0.0, 1.0)); }   // 下限は焼いた幅でなく 0.15 px（Kenji「遠くに行っても道の幅が同じことが原因」）
 	// 標高変位は地形と同じ距離フェード＝遠景の平ら化に追随（無いと地平線に「漂う点線の鎖」）
 	let dfa = 1.0 - smoothstep(F.params.y * 0.8, F.params.y * 2.0, distance(F.eye, da));
 	let dfb = 1.0 - smoothstep(F.params.y * 0.8, F.params.y * 2.0, distance(F.eye, db));
