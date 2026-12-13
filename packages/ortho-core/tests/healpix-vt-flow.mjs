@@ -242,6 +242,24 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(flow.stats().wanted === 0 && got.at(-1) === null, "minZoom より引いたら何も出さない");
 	flow.destroy();
 }
+// ── 下敷き（陸）が届くまで、細かいタイルを出さない（2026-12-13 Kenji：上海の浦東・浦西が水域に見えた＝道だけが海の色の上に出た） ──
+{
+	const sq = [[0, 0], [4096, 0], [4096, 4096], [0, 4096]];
+	const make = order => decodeTile(encodeHpxVt([...(order <= 9 ? [{ name: "earth", features: [{ type: "polygon", parts: [sq], props: { kind: "earth" } }] }] : []), { name: "roads", features: [{ type: "line", parts: [[[100, 2048], [3996, 2048]]], props: { kind: "major_road" } }] }]), null, "mvt");
+	const held = [];   // 下敷き（need あり）だけ待たせる
+	const src = { index: async () => ({ minOrder: 6, maxOrder: 12, extent: 4096, layers: ["earth", "roads"], faces: [{ face: 1, file: "face1.pmtiles", tiles: 1, bytes: 1 }] }), raw: async () => null, nearest: async () => null,
+		tile: (order, npix, _s, need) => new Promise(res => { const t = make(order); if (need) { for (const k of Object.keys(t)) if (!need.has(k)) delete t[k]; held.push(() => res(t)); } else res(t); }) };
+	const style = { layers: [{ id: "earth", type: "fill", "source-layer": "earth", paint: { "fill-color": "#eeeeee" } }, { id: "road", type: "line", "source-layer": "roads", paint: { "line-color": "#000000", "line-width": 1 } }] };
+	const got = [];
+	const flow = createHpxVtFlow({ source: src, style, mergeWait: 5, underlay: { layers: ["earth"], maxOrder: 9 }, onScene: s => got.push(s) });
+	flow.update(camAt(15), W, H); await sleep(5); flow.update(camAt(15), W, H); await sleep(80);
+	const st = flow.stats();
+	ok(held.length > 0 && st.shown === 0 && st.pending === st.wanted && !got.some(Boolean), `陸の下敷き（${held.length} 枚）が届くまで、段 12 の道は出さない（出す ${st.shown}・待ち ${st.pending}）`);
+	held.splice(0).forEach(f => f()); await until(() => flow.stats().shown > 0); await sleep(40);
+	const st2 = flow.stats(), last = got.at(-1);
+	ok(st2.shown === st2.wanted && st2.orders.join() === "12" && last && last.layers.length === 2 && last.layers[0].li === 0, "下敷きが届いたら、陸の塗り（下）と道（上）を一緒に出す");
+	flow.destroy();
+}
 // ── 下敷きを 2 つ（陸＝段 9・緑＝段 10）：それぞれの段の祖先を、それぞれの層だけで取る ──
 {
 	const sq = [[0, 0], [4096, 0], [4096, 4096], [0, 4096]];

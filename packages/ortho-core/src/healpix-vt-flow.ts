@@ -188,9 +188,14 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	};
 	const drop = (store: Map<number, Entry>, id: number): void => { const e = store.get(id); if (e?.key) sink!.evict([e.key]); store.delete(id); };
 	let under: UT[] = [];
+	const underMo = (sp: HpxUnderlay): number => sp.maxOrder;
+	/** 下敷きが一度でも届いた（中身あり・失敗とも）鍵＝取り直し中の失敗で上のタイルを止め続けない */
+	const uLanded = new Set<number>();
+	/** t の下に敷く下敷きが全部届いたか。届く前に t を出すと、陸の色が無い所に道だけが海の色の上に出る（2026-12-13 Kenji：上海の浦東・浦西が水域に見えた） */
+	const underReady = (t: HpxTile): boolean => specs.every((sp, s) => { const mo = underMo(sp); return t.order <= mo || uLanded.has(uid({ t: { order: mo, npix: Math.floor(t.npix / 4 ** (t.order - mo)) }, s })); });
 	const underOf = (ts: HpxTile[]): UT[] => {
 		const m = new Map<number, UT>();
-		specs.forEach((sp, s) => { for (const t of ts) if (t.order > sp.maxOrder) { const u = { t: { order: sp.maxOrder, npix: Math.floor(t.npix / 4 ** (t.order - sp.maxOrder)) }, s }; m.set(uid(u), u); } });
+		specs.forEach((sp, s) => { const mo = underMo(sp); for (const t of ts) if (t.order > mo) { const u = { t: { order: mo, npix: Math.floor(t.npix / 4 ** (t.order - mo)) }, s }; m.set(uid(u), u); } });
 		return [...m.values()];
 	};
 	let mergeT: ReturnType<typeof setTimeout> | 0 = 0, lastKey = "", fetched = 0, aborted = 0, merges = 0, hadScene = false;
@@ -276,8 +281,8 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			const ac = new AbortController(); uinflight.set(id, ac);
 			load(t, "u", u.s, id, ac.signal).then(r => {
 				if (dead || ac.signal.aborted) { if (r.key) sink!.evict([r.key]); return; }
-				landed(ucache, id, t, "u", r);
-			}, e => { if (!ac.signal.aborted) { onError(e, t); landed(ucache, id, t, "u", null); } })
+				uLanded.add(id); landed(ucache, id, t, "u", r);
+			}, e => { if (!ac.signal.aborted) { onError(e, t); uLanded.add(id); landed(ucache, id, t, "u", null); } })
 				.finally(() => { if (uinflight.get(id) === ac) uinflight.delete(id); if (!dead) settle(); });
 		}
 		for (const t of ahead) {   // 行き先を先に（2026-12-11 実測：後回しだと冷えた所で 2 秒の飛行中ずっと枠が来なかった＝途中の景色は流れて見えなくなる）
@@ -326,9 +331,10 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	}
 	/** 出す集合を決め直し、変わっていれば結合を予約する */
 	function settle(): void {
-		const pending = want.filter(t => !ready(t));
+		const ok = (t: HpxTile): boolean => ready(t) && underReady(t);   // 下敷きの届いていない細かいタイルは、まだ出さない
+		const pending = want.filter(t => !ok(t));
 		const keep = shown.filter(s => ready(s) && !want.some(w => w.order === s.order && w.npix === s.npix) && pending.some(w => hpxOverlap(s, w)));
-		const next = [...want.filter(t => ready(t) && !keep.some(k => hpxOverlap(k, t))), ...keep];
+		const next = [...want.filter(t => ok(t) && !keep.some(k => hpxOverlap(k, t))), ...keep];
 		for (const t of next) touch(hpxId(t.order, t.npix));
 		shown = next;
 		// 持ちすぎを捨てる（出している分と取得中の欲しい分は残す）
@@ -337,14 +343,14 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		const shownIds = new Set(shown.map(t => hpxId(t.order, t.npix)));
 		bshown = extra.filter(t => bcache.has(-1 - hpxId(t.order, t.npix)) && shownIds.has(hpxId(t.order - 1, t.npix >> 2)));
 		trim(bcache, new Set(extra.map(t => -1 - hpxId(t.order, t.npix))), cacheMB * 0.4);
-		if (ucache.size > 96) { const hold = new Set([...under, ...underCover()].map(uid)); for (const id of ucache.keys()) { if (ucache.size <= 96) break; if (!hold.has(id)) drop(ucache, id); } }
+		if (ucache.size > 96) { const hold = new Set([...under, ...underCover()].map(uid)); for (const id of ucache.keys()) { if (ucache.size <= 96) break; if (!hold.has(id)) { drop(ucache, id); uLanded.delete(id); } } }
 		const key = shown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|f" + shown.filter(t => t.order === topAt(t) && far(t)).map(t => t.npix).sort((a, b) => a - b).join(",") + "|b" + bshown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|" + underCover().map(uid).filter(id => ucache.get(id)?.p).sort((a, b) => a - b).join(",");
 		if (key === lastKey) return;
 		lastKey = key;
 		if (!mergeT) mergeT = setTimeout(() => { mergeT = 0; if (!dead) merge(); }, mergeWait);
 	}
 
-	const info = (): HpxVtFlowInfo => ({ shown: shown.length, wanted: want.length, pending: want.filter(t => !ready(t)).length, orders: [...new Set(shown.map(t => t.order))].sort((a, b) => a - b), bldRange: rangeDeg });
+	const info = (): HpxVtFlowInfo => ({ shown: shown.length, wanted: want.length, pending: want.filter(t => !(ready(t) && underReady(t))).length, orders: [...new Set(shown.map(t => t.order))].sort((a, b) => a - b), bldRange: rangeDeg });
 
 	function merge(): void {
 		const top = shown.map(t => cache.get(hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p);
