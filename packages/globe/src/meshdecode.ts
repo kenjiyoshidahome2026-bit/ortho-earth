@@ -224,7 +224,7 @@ const LOD_H = [0, 3, 6, 12, 24, 48];   // LOD段の高さ閾値(m)。renderer �
 let TILE_CONCURRENCY = 8;   // バッチ内のタイル並行fetch/デコード数。直列だと往復レイテンシが積み上がり支配的になる。
 let ELL = false, EARTH_W = 6371000;   // 楕円体モード（?ell=1）＝β単位球×a（meshworker と同じ分解）。既定は球
 const ELL_RAX = 1 - 1 / 298.257223563;   // b/a
-let EXCLUDE: Map<string, Set<string>> | null = null;
+let EXCLUDE: Set<string> | null = null;   // 捨てる gml_id（plateau-exclude.json の全セットぶん）
 /** 橋梁の区境の重複を外す（焼き・2026-12-14）：区境の橋は隣の区のデータにも同じ物（同じ gml_id・同じ位置）が入っている＝両方描くと重なってちらつく。
  *  skip＝既に焼いた gml_id（その三角形を捨てる）・seen＝このバッチで出した gml_id を足す（呼び手が球・楕円体の両方を焼いた後に skip へ移す）。 */
 export interface BridgeDedupe { skip: Set<string>; seen: Set<string>; skipped?: number; /** 捨てた gml_id（記録用・任意） */ dropped?: Set<string> }
@@ -233,7 +233,9 @@ export function setDecodeEnv({ ell, tileConcurrency, exclude, bridgeDedupe }: { 
 	if (ell !== undefined) { ELL = !!ell; EARTH_W = ELL ? 6378137 : 6371000; }
 	if (bridgeDedupe !== undefined) BRIDGE_DEDUPE = bridgeDedupe;
 	if (tileConcurrency) TILE_CONCURRENCY = tileConcurrency;
-	if (exclude !== undefined) { EXCLUDE = exclude ? new Map(Object.entries(exclude).filter(([k]) => !k.startsWith("_")).map(([k, v]) => [k, new Set(v)])) : null; }
+	// 除外は gml_id で全部のセットに効かせる（2026-12-14）：区境の橋は隣の区のデータにも同じ gml_id で入っている＝新宿区で外した d334ce6c が渋谷区のデータから出ていた。
+	// gml_id は UUID＝セットをまたいでも衝突しない。ファイルの形（base URL → 配列）はそのまま＝どの区で見つけたかの記録に使う
+	if (exclude !== undefined) { const all = exclude ? Object.entries(exclude).filter(([k]) => !k.startsWith("_")).flatMap(([, v]) => v) : []; EXCLUDE = all.length ? new Set(all) : null; }
 }
 
 // ECEF(WGS84)→geodetic(lon,lat[rad],h[m])。
@@ -441,7 +443,7 @@ export async function decodeBatch(base: string, leaves: LeafTile[], wardMask: Ui
 	// geo(lon/lat rad)は float64 必須：float32 の相対精度~1e-7 は rad で~0.6m＝dedup の丸め(1e-8rad≈6cm)を壊す。
 	const segs: Array<{ geo: Float64Array; nrm: Int8Array; idx: Uint32Array; feat?: Uint32Array }> = [];   // { geo:Float64Array, nrm:Int8Array(xyz+pad 4B), idx:Uint32Array }（idx はバッチ通し番号で焼き込み済み）
 	let totalV = 0, totalI = 0, minH = Infinity;
-	const exSet = EXCLUDE?.get(base) || null;   // この base で捨てる gml_id（無ければ従来どおり）
+	const exSet = EXCLUDE;   // 捨てる gml_id（全セット共通）
 	let excludedTris = 0;
 	let tileSerial = 0, featMiss = 0;   // 橋梁＝地物キー（タイル通し番号×65536＋batch id＋1・0＝不明）で接地の単位を作る
 	function mergeTile(tile: Tile3DContent, T: ArrayLike<number> | null = null) {   // T＝タイルの transform（葉の xf・列優先 4x4）＝軸入替と RTC の「後」に掛ける（仕様）
