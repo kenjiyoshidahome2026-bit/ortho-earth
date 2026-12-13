@@ -21,7 +21,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setLoaderOptions } from "@loaders.gl/core";
 import draco3d from "draco3d";
-import { decodeBatch, setDecodeEnv, collectLeafTiles, DECODE_VER } from "@ortho-earth/globe/meshdecode.js";
+import { decodeBatch, setDecodeEnv, collectLeafTiles, DECODE_VER, BRID_GROUND_VER } from "@ortho-earth/globe/meshdecode.js";
 import { packPLQ, unpackPLQ, headPLQ, bakeDir, PLQ_VER } from "@ortho-earth/globe/meshq.js";
 import { NL_REGION } from "@ortho-earth/nl";
 
@@ -92,7 +92,9 @@ async function bakeSet(set) {
 	const dirs = MODES.map(ell => join(OUT, bakeDir(base, DECODE_VER, ell)));
 	if (!FORCE && dirs.every(d => existsSync(join(d, "manifest.json")))) {
 		const holes = REDO_UNBAKED && dirs.some(d => { try { return JSON.parse(readFileSync(join(d, "manifest.json"), "utf8")).unbaked?.length > 0; } catch { return true; } });
-		if (!holes) return "skip";
+		// 橋梁は接地の版（manifest.bg）が古ければ焼き直す（BRID_GROUND_VER・2026-12-14＝バッチ最低点→地物ごとの最低点）
+		const oldGround = brid && dirs.some(d => { try { return (JSON.parse(readFileSync(join(d, "manifest.json"), "utf8")).bg | 0) !== BRID_GROUND_VER; } catch { return true; } });
+		if (!holes && !oldGround) return "skip";
 	}
 	const t0 = performance.now();
 	let leaves = null;   // 走査（tileset の直列往復）は回線飽和時に "fetch failed" で丸ごと落ちる（hpc 実測 24 件/バースト）＝3 回まで待って再試行
@@ -107,7 +109,7 @@ async function bakeSet(set) {
 	leaves.sort((a, b) => d2(a) - d2(b));
 	const prefix = commonPrefix(leaves.map(t => t.uri));
 	const tiles = leaves.map(t => t.uri.slice(prefix.length));
-	const man = MODES.map(ell => ({ ver: DECODE_VER, plq: PLQ_VER, base, ward: set.name, brid, ell, wardBbox, prefix, tiles, batch: BATCH, batches: [], unbaked: [], pack: PACK_GEN, ts: 0 }));
+	const man = MODES.map(ell => ({ ver: DECODE_VER, plq: PLQ_VER, base, ward: set.name, brid, ...(brid && { bg: BRID_GROUND_VER }), ell, wardBbox, prefix, tiles, batch: BATCH, batches: [], unbaked: [], pack: PACK_GEN, ts: 0 }));
 	for (const d of dirs) mkdirSync(d, { recursive: true });
 	let bytesRaw = 0, bytesPlq = 0, k = 0;
 	let failedTiles = 0;

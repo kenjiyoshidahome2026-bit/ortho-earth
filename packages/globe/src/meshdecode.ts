@@ -194,6 +194,11 @@ const R2D = 180 / Math.PI;
 // デコードパイプライン（接地・dedup・LOD・軸変換）の版＝焼きの互換単位。変えたら上げる＝ブラウザの IDB/OPFS 焼き（meshworker の
 // IDB_FMT_VER）も R2 の焼き（scripts/bake-plateau.mjs の置き場 v{n}/）も同じ番号で世代分離される。
 export const DECODE_VER = 5;   // v5: 空中部材の借り接地（詳細は meshworker.js IDB_FMT_VER の注記）
+// 橋梁の接地の版＝橋梁（brid）だけの世代。DECODE_VER を上げると建物の焼きまで全部無効になるため、橋梁の接地だけを
+// 変えた時はこちらを上げる（IDB の meta.bg・R2 の manifest.bg と突合＝不一致の橋梁は焼き直し/生経路）。
+// 1（2026-12-14）：「バッチ最低点」→「地物（gml_id）ごとの最低点」。バッチ最低点は区の端の谷の橋（新宿区＝飯田橋の 36m）が
+// 区全体の基準になり、台地（西新宿 70〜80m）の橋が 25m 級浮いた。隣の区の束にも同じ橋があると高さ違いの二重に見えた。
+export const BRID_GROUND_VER = 1;
 export const MASK_N = 256;           // 被覆マスクの既定解像度（模型・押し出し・旧キャッシュの断片はこの格子）
 // 区単位の被覆マスク解像度＝セルが MASK_CELL_M 以下になる 2 の冪（MASK_N〜MASK_N_MAX）。固定 256 だと山間部まで抱える大きな区
 //（静岡市葵区＝南北 77km）はセルが 126m×302m になり、区境の建物が触れたセルが隣の区の基図建物まで伏せて「何も立たない帯」を
@@ -421,13 +426,15 @@ export async function decodeBatch(base: string, leaves: LeafTile[], wardMask: Ui
 	// 中間データは plain JS Array に push しない：バッチで1700万push級になり要素タグ+GCで数秒を失う。
 	// プリミティブごとに頂点数が既知なので typed セグメントを作り、バッチ末尾で一括結合（memcpy）する。
 	// geo(lon/lat rad)は float64 必須：float32 の相対精度~1e-7 は rad で~0.6m＝dedup の丸め(1e-8rad≈6cm)を壊す。
-	const segs: Array<{ geo: Float64Array; nrm: Int8Array; idx: Uint32Array }> = [];   // { geo:Float64Array, nrm:Int8Array(xyz+pad 4B), idx:Uint32Array }（idx はバッチ通し番号で焼き込み済み）
+	const segs: Array<{ geo: Float64Array; nrm: Int8Array; idx: Uint32Array; feat?: Uint32Array }> = [];   // { geo:Float64Array, nrm:Int8Array(xyz+pad 4B), idx:Uint32Array }（idx はバッチ通し番号で焼き込み済み）
 	let totalV = 0, totalI = 0, minH = Infinity;
 	const exSet = EXCLUDE?.get(base) || null;   // この base で捨てる gml_id（無ければ従来どおり）
 	let excludedTris = 0;
+	let tileSerial = 0, featMiss = 0;   // 橋梁＝地物キー（タイル通し番号×65536＋batch id＋1・0＝不明）で接地の単位を作る
 	function mergeTile(tile: Tile3DContent, T: ArrayLike<number> | null = null) {   // T＝タイルの transform（葉の xf・列優先 4x4）＝軸入替と RTC の「後」に掛ける（仕様）
 		const tileRtc = tile.rtcCenter || tile.gltf?.extensions?.CESIUM_RTC?.center;
 		const gmlIds = exSet ? tile.batchTableJson?.gml_id : null;   // b3dm の batch table（loaders.gl が JSON で持つ）
+		const tileKey = (++tileSerial) * 65536;
 		// 新しめの地区(2025年生成・nusamai-gltf製)はCESIUM_RTC拡張を使わず、mesh参照ノードの translation/matrix に
 		// 平行移動を持たせる。node.translation/matrix は頂点POSITIONと同じY-upローカル系＝頂点と一緒に最後に
 		// Yup→Zup軸入替(x,-z,y)を通す（生のまま使うと南半球の別地点へ飛ぶ）。
@@ -524,7 +531,15 @@ export async function decodeBatch(base: string, leaves: LeafTile[], wardMask: Ui
 					}
 					idxSeg = keep.subarray(0, ki);
 				}
-				segs.push({ geo: geoSeg, nrm: nrmSeg, idx: idxSeg });
+				// 橋梁＝頂点ごとの地物キー。batch id は Draco（b3dm）＝CUSTOM_ATTRIBUTE_3／素の b3dm＝_BATCHID／3D Tiles 1.1 の glb＝_FEATURE_ID_0。
+				let featSeg: Uint32Array | undefined;
+				if (brid) {
+					const F = pr.attributes?.CUSTOM_ATTRIBUTE_3?.value || pr.attributes?._BATCHID?.value || pr.attributes?._FEATURE_ID_0?.value;
+					featSeg = new Uint32Array(n);
+					if (F && F.length >= n) for (let i = 0; i < n; i++) { const b = Math.round(F[i]); featSeg[i] = b >= 0 && b < 65535 ? tileKey + b + 1 : 0; }
+					else featMiss += n;
+				}
+				segs.push({ geo: geoSeg, nrm: nrmSeg, idx: idxSeg, feat: featSeg });
 				totalV += n; totalI += idxSeg.length;
 			}
 		}
@@ -561,12 +576,15 @@ export async function decodeBatch(base: string, leaves: LeafTile[], wardMask: Ui
 	if (!totalI) return null;
 	// セグメントを一括結合（memcpy）。idx はセグメント生成時にバッチ通し番号で焼き込み済み＝コピーだけで整合。
 	const geo = new Float64Array(totalV * 3), outNrm = new Int8Array(totalV * 4), rawIdx = new Uint32Array(totalI);
+	// 橋梁：地物キーが取れた（batch id の無い頂点が無い）時だけ地物ごとの接地。取れない＝従来のバッチ最低点（安全側）。
+	const feat = brid && !featMiss ? new Uint32Array(totalV) : null;
 	{
 		let vtx = 0, io = 0;
-		for (const s of segs) { geo.set(s.geo, vtx * 3); outNrm.set(s.nrm, vtx * 4); rawIdx.set(s.idx, io); vtx += s.geo.length / 3; io += s.idx.length; }
+		for (const s of segs) { geo.set(s.geo, vtx * 3); outNrm.set(s.nrm, vtx * 4); rawIdx.set(s.idx, io); if (feat && s.feat) feat.set(s.feat, vtx); vtx += s.geo.length / 3; io += s.idx.length; }
 		segs.length = 0;
 	}
-	return finishMesh(geo, outNrm, rawIdx, minH, wardMask, wardBbox, brid);
+	if (brid && featMiss) console.warn("[mesh] bridge without batch ids: batch-lowest grounding", base, featMiss);
+	return feat ? finishMesh(geo, outNrm, rawIdx, minH, wardMask, wardBbox, brid, null, false, false, feat) : finishMesh(geo, outNrm, rawIdx, minH, wardMask, wardBbox, brid);
 }
 
 // 後段＝「経緯度＋法線＋index の生メッシュ」を GPU へ送る形に仕上げる（dedup→bbox→剛体接地→LOD 焼き→RTE→被覆マスク断片→溶接）。
@@ -584,7 +602,7 @@ export function geoWorld<O extends { [i: number]: number }>(lon: number, lat: nu
 	out[0] = horiz * Math.cos(lon); out[1] = ELL_RAX * sp / w + hr * sp / ELL_RAX; out[2] = horiz * Math.sin(lon);
 	return out;
 }
-export function finishMesh(geo: Float64Array, outNrm: Int8Array, rawIdx: Uint32Array, minH: number, wardMask: Uint8Array | null, wardBbox: ArrayLike<number> | null, brid: boolean, extra: { uv: Float32Array; col: Uint8Array; mc?: Float32Array; uvm?: Float32Array } | null = null, groundBatch = brid, keepOpposite = false): MeshOut {   // extra＝{uv,col}（模型）＝頂点属性を素通し・溶接しない
+export function finishMesh(geo: Float64Array, outNrm: Int8Array, rawIdx: Uint32Array, minH: number, wardMask: Uint8Array | null, wardBbox: ArrayLike<number> | null, brid: boolean, extra: { uv: Float32Array; col: Uint8Array; mc?: Float32Array; uvm?: Float32Array } | null = null, groundBatch = brid, keepOpposite = false, feat: Uint32Array | null = null): MeshOut {   // extra＝{uv,col}（模型）＝頂点属性を素通し・溶接しない。feat＝頂点ごとの地物キー（橋梁・0＝不明）＝同じ地物は一体で接地
 	// 重複三角形（double-sided/coincident 面）除去＝マダラ(z-fight)の元を断つ。頂点位置(丸め)の3つ組で判定＝巻き順・頂点共有に非依存。
 	// 重複は同一タイル内（nusamai両面出力等）が支配的＝バッチ内 dedup で実質すべて捕まる。
 	const M = geo.length / 3;
@@ -608,6 +626,8 @@ export function finishMesh(geo: Float64Array, outNrm: Int8Array, rawIdx: Uint32A
 	const union = (a: number, b: number) => { const ra = find(a), rb = find(b); if (ra !== rb) parent[rb] = ra; };
 	for (let i = 0; i < M; i++) if (canon[i] !== i) union(canon[i], i);   // 丸め座標が同じ頂点を同一視（最初に現れた頂点と・旧の firstByKey と同じ順）
 	for (let k = 0; k < outIdx.length; k += 3) { union(outIdx[k], outIdx[k+1]); union(outIdx[k], outIdx[k+2]); }
+	// 橋梁（feat）＝同じ地物の頂点を一体に＝桁・塔・橋脚が非連結でも「その橋の最低点（橋脚の基部）」で接地（吊橋の桁が水面へ落ちない）。
+	if (feat) { const first = new Map<number, number>(); for (let i = 0; i < M; i++) { const k = feat[i]; if (!k) continue; const f = first.get(k); if (f === undefined) first.set(k, i); else union(f, i); } }
 	const minAlt = new Float64Array(M).fill(Infinity);   // 成分代表 → 成分の最低標高（基部）
 	const maxAlt = new Float64Array(M).fill(-Infinity);  // 成分代表 → 最高標高（max-min＝建物の高さ。LOD並べ替えのキー）
 	for (let i = 0; i < M; i++) { const r = find(i), h = geo[i*3+2]; if (h < minAlt[r]) minAlt[r] = h; if (h > maxAlt[r]) maxAlt[r] = h; }
@@ -670,7 +690,7 @@ export function finishMesh(geo: Float64Array, outNrm: Int8Array, rawIdx: Uint32A
 			if (!gs.length || minOut === Infinity) continue;
 			gs.sort((a, c) => a - c);
 			const med = gs[gs.length >> 1];
-			if (maxAlt[r] < med - 1 && maxAlt[r] < minOut - 1) dead.add(r);
+			if (!feat && maxAlt[r] < med - 1 && maxAlt[r] < minOut - 1) dead.add(r);   // 橋梁は沈めない（谷・掘割の橋が周りの橋の基部より低いのは普通）
 		}
 		for (const r of dead) minAlt[r] = maxAlt[r] + 0.5;   // 沈める＝頂部が-0.5m（平らな都市地面の下＝不可視）
 		// (b) 借り接地：借用は全成分の判定後に一括適用＝元のminAltだけを読む（連鎖の順序依存を断つ）。地下成分は貸借対象外。
