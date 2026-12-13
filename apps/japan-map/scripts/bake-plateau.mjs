@@ -112,7 +112,7 @@ async function bakeSet(set) {
 	leaves.sort((a, b) => d2(a) - d2(b));
 	const prefix = commonPrefix(leaves.map(t => t.uri));
 	const tiles = leaves.map(t => t.uri.slice(prefix.length));
-	const man = MODES.map(ell => ({ ver: DECODE_VER, plq: PLQ_VER, base, ward: set.name, brid, ...(brid && { bg: BRID_GROUND_VER }), ell, wardBbox, prefix, tiles, batch: BATCH, batches: [], unbaked: [], pack: PACK_GEN, ts: 0 }));
+	const man = MODES.map(ell => ({ ver: DECODE_VER, plq: PLQ_VER, base, ward: set.name, brid, ...(brid && { bg: BRID_GROUND_VER }), ell, wardBbox, prefix, tiles, batch: BATCH, batches: [], unbaked: [], ...(brid && { empty: [] }), pack: PACK_GEN, ts: 0 }));
 	for (const d of dirs) mkdirSync(d, { recursive: true });
 	let bytesRaw = 0, bytesPlq = 0, k = 0;
 	let failedTiles = 0;
@@ -123,11 +123,14 @@ async function bakeSet(set) {
 		const slice = all.filter(t => !failed.has(t.uri)), ti = [];
 		all.forEach((t, j) => { if (failed.has(t.uri)) { for (const mm of man) mm.unbaked.push(i + j); failedTiles++; } else ti.push(i + j); });
 		if (!slice.length) { bodyCache.clear(); k++; continue; }
+		const sk0 = bridgeDedupe.skipped;
 		for (let m = 0; m < MODES.length; m++) {
 			setDecodeEnv({ ell: MODES[m] });
 			let mesh = null;
 			try { mesh = await decodeBatch(base, slice, null, wardBbox, null, brid, null, null); }
 			catch (e) { console.warn(`  ${set.name}: batch ${k} decode failed (${MODES[m] ? "ell" : "sphere"})`, e?.message ?? e); }
+			// 橋梁：三角形が全部「隣の区で焼き済み」で外れた＝空（unbaked にするとブラウザが生経路で拾い直し、外した重複が戻る）
+			if (!mesh && brid && bridgeDedupe.skipped > sk0) { man[m].empty.push(...ti); continue; }
 			if (!mesh) { man[m].unbaked.push(...ti); continue; }
 			const u8 = packPLQ(mesh);
 			writeFileSync(join(dirs[m], `b${k}.plq`), u8);

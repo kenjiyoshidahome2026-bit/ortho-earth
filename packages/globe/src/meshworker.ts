@@ -21,7 +21,7 @@ interface WardMeta { ver: number; partial?: boolean; count: number; mask?: Uint8
 /** 遠景 far-DB（IDB `${base}#far`）＝boxes は [lonMin, latMin, lonMax, latMax, hMax] の平坦列 */
 interface FarRec { ver: number; h: number; ell?: boolean; boxes: Float32Array; ward: string; ts: number }
 /** R2 焼きのマニフェスト（batches の t＝tiles の添字・f＝ファイル名） */
-interface BakeManifest { ver: number; plq: number; brid?: boolean; bg?: number; ell?: boolean; wardBbox?: number[] | null; batches: Array<{ t: number[]; f: string; bbox?: number[] }>; tiles: string[]; prefix: string }
+interface BakeManifest { ver: number; plq: number; brid?: boolean; bg?: number; /** 中身が全部外れたタイル（橋梁の区境の重複）＝焼き済みの空・生経路で拾い直さない */ empty?: number[]; ell?: boolean; wardBbox?: number[] | null; batches: Array<{ t: number[]; f: string; bbox?: number[] }>; tiles: string[]; prefix: string }
 type BakeBatch = BakeManifest["batches"][number];
 /** デコーダ（main が作った worker への直結 port） */
 interface DecWorker { w: MessagePort; busy: boolean }
@@ -944,6 +944,7 @@ async function loadMesh(base: string, tiles: string[] | null | undefined, ward: 
 		const dir = bakeRoot + bakeDir(base, IDB_FMT_VER, ELL);
 		const fetchOne = (b: BakeBatch) => { stallTouch(ward, "bake-fetch", b.f); const t0 = performance.now(); const tm = setTimeout(() => console.warn(`[mesh] bake fetch >5s ${ward} ${b.f}`), 5000); return bakeBytes(dir + b.f).then(u8 => unpackPLQ(u8)).catch(e => { console.warn("[mesh] bake batch failed → live path", b.f, e?.message ?? e); return null; }).finally(() => { clearTimeout(tm); if (performance.now() - t0 > 5000) console.warn(`[mesh] bake fetch done after ${((performance.now() - t0) / 1000).toFixed(1)}s ${ward} ${b.f}`); }); };
 		const used = new Set<string>();
+		for (const i of bake.empty || []) { const u = uriOf(i); if (need.has(u)) { used.add(u); tilesDone++; } }   // 空＝描く物が無い（隣の区の束が持つ）
 		// 先読み 3 本（fast）＝bucket Worker の 1 往復 ~1s（エッジ未キャッシュ時）を重ねる：港区 16 バッチが直列 1 本先読みで 20s、
 		// エッジ温まり後 7s の本番実測（9/8）＝往復待ちが支配的。slow は 1 本ずつ＋間隔（帯域を現役区へ）
 		const DEPTH = 3, inflight: Array<Promise<PlqMesh | null>> = []; let nextIdx = 0;
