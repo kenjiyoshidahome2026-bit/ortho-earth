@@ -89,7 +89,7 @@ export interface HpxVtSink {
 }
 /** 下敷き：layers を maxOrder の段までしか持たない（陸 earth＝9・緑 landuse＝10）。複数を並べてよい（最大 8） */
 export interface HpxUnderlay { layers: string[]; maxOrder: number }
-export interface HpxVtFlowInfo { shown: number; wanted: number; pending: number; orders: number[]; /** 建物を出す範囲（結合の原点から の角距離・度）。bldRange が無い・効いていない時は 0。描き手はこの円で建物を消せる（タイルの菱形の縁を隠す） */ bldRange: number }
+export interface HpxVtFlowInfo { shown: number; wanted: number; pending: number; orders: number[]; /** 建物を出す範囲（結合の原点から の角距離・度）。bldRange が無い・効いていない時は 0。描き手はこの円で建物を消せる（タイルの菱形の縁を隠す） */ bldRange: number; /** 欲しい範囲のうち、何も出ていない（今出しているタイルで覆われていない）面積の割合 0〜1（2026-12-14 ?stoplog の空白の物差し） */ blank: number }
 export interface HpxVtFlow {
 	/** 視点が変わったら呼ぶ（間引きは呼び手） */
 	/** lift＝地形のリフト球（selectHpxLOD の groundR・farR） */
@@ -104,6 +104,19 @@ export interface HpxVtFlow {
 export function hpxOverlap(a: HpxTile, b: HpxTile): boolean {
 	const [c, f] = a.order <= b.order ? [a, b] : [b, a];
 	return Math.floor(f.npix / 4 ** (f.order - c.order)) === c.npix;
+}
+
+/** t のうち、tiles（重なりの無い出している集合）で覆われている面積の割合 0〜1。祖先が出ていれば 1・子孫は 1/4^段差ずつ足す */
+export function hpxCoverFrac(t: HpxTile, tiles: readonly HpxTile[]): number {
+	let c = 0;
+	for (const s of tiles) if (hpxOverlap(s, t)) { if (s.order <= t.order) return 1; c += 4 ** (t.order - s.order); }
+	return Math.min(1, c);
+}
+/** want の面積のうち、tiles で覆われていない割合 0〜1（面積＝4^-order で重み付け） */
+export function hpxBlankFrac(want: readonly HpxTile[], tiles: readonly HpxTile[]): number {
+	let all = 0, gap = 0;
+	for (const t of want) { const a = 4 ** -t.order; all += a; gap += a * (1 - hpxCoverFrac(t, tiles)); }
+	return all ? gap / all : 0;
 }
 
 interface Entry { t: HpxTile; p: TilePayload | null; /** 取得の失敗で空にしてある（本当に空のタイルではない）＝少し後に取り直す */ failed?: boolean; /** 建物を持つ（sink へ預けた後も分かるように） */ hasB?: boolean; /** sink へ預けた鍵 */ key?: string }   // p＝null は「空のタイル」（取りに行った結果、無かった）
@@ -350,7 +363,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		if (!mergeT) mergeT = setTimeout(() => { mergeT = 0; if (!dead) merge(); }, mergeWait);
 	}
 
-	const info = (): HpxVtFlowInfo => ({ shown: shown.length, wanted: want.length, pending: want.filter(t => !(ready(t) && underReady(t))).length, orders: [...new Set(shown.map(t => t.order))].sort((a, b) => a - b), bldRange: rangeDeg });
+	const info = (): HpxVtFlowInfo => ({ shown: shown.length, wanted: want.length, pending: want.filter(t => !(ready(t) && underReady(t))).length, orders: [...new Set(shown.map(t => t.order))].sort((a, b) => a - b), bldRange: rangeDeg, blank: +hpxBlankFrac(want, shown).toFixed(4) });
 
 	function merge(): void {
 		const top = shown.map(t => cache.get(hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p);
