@@ -216,9 +216,14 @@ const LOD_H = [0, 3, 6, 12, 24, 48];   // LOD段の高さ閾値(m)。renderer �
 let TILE_CONCURRENCY = 8;   // バッチ内のタイル並行fetch/デコード数。直列だと往復レイテンシが積み上がり支配的になる。
 let ELL = false, EARTH_W = 6371000;   // 楕円体モード（?ell=1）＝β単位球×a（meshworker と同じ分解）。既定は球
 const ELL_RAX = 1 - 1 / 298.257223563;   // b/a
-let EXCLUDE: Map<string, Set<string>> | null = null;   // base URL → Set(gml_id)＝捨てる地物（public/plateau-exclude.json・焼きと生経路で共用）
-export function setDecodeEnv({ ell, tileConcurrency, exclude }: { ell?: boolean; tileConcurrency?: number; exclude?: Record<string, string[]> | null } = {}): void {
+let EXCLUDE: Map<string, Set<string>> | null = null;
+/** 橋梁の区境の重複を外す（焼き・2026-12-14）：区境の橋は隣の区のデータにも同じ物（同じ gml_id・同じ位置）が入っている＝両方描くと重なってちらつく。
+ *  skip＝既に焼いた gml_id（その三角形を捨てる）・seen＝このバッチで出した gml_id を足す（呼び手が球・楕円体の両方を焼いた後に skip へ移す）。 */
+export interface BridgeDedupe { skip: Set<string>; seen: Set<string>; skipped?: number }
+let BRIDGE_DEDUPE: BridgeDedupe | null = null;   // base URL → Set(gml_id)＝捨てる地物（public/plateau-exclude.json・焼きと生経路で共用）
+export function setDecodeEnv({ ell, tileConcurrency, exclude, bridgeDedupe }: { ell?: boolean; tileConcurrency?: number; exclude?: Record<string, string[]> | null; bridgeDedupe?: BridgeDedupe | null } = {}): void {
 	if (ell !== undefined) { ELL = !!ell; EARTH_W = ELL ? 6378137 : 6371000; }
+	if (bridgeDedupe !== undefined) BRIDGE_DEDUPE = bridgeDedupe;
 	if (tileConcurrency) TILE_CONCURRENCY = tileConcurrency;
 	if (exclude !== undefined) { EXCLUDE = exclude ? new Map(Object.entries(exclude).filter(([k]) => !k.startsWith("_")).map(([k, v]) => [k, new Set(v)])) : null; }
 }
@@ -433,7 +438,8 @@ export async function decodeBatch(base: string, leaves: LeafTile[], wardMask: Ui
 	let tileSerial = 0, featMiss = 0;   // 橋梁＝地物キー（タイル通し番号×65536＋batch id＋1・0＝不明）で接地の単位を作る
 	function mergeTile(tile: Tile3DContent, T: ArrayLike<number> | null = null) {   // T＝タイルの transform（葉の xf・列優先 4x4）＝軸入替と RTC の「後」に掛ける（仕様）
 		const tileRtc = tile.rtcCenter || tile.gltf?.extensions?.CESIUM_RTC?.center;
-		const gmlIds = exSet ? tile.batchTableJson?.gml_id : null;   // b3dm の batch table（loaders.gl が JSON で持つ）
+		const dd = brid ? BRIDGE_DEDUPE : null;
+		const gmlIds = exSet || dd ? tile.batchTableJson?.gml_id : null;   // b3dm の batch table（loaders.gl が JSON で持つ）
 		const tileKey = (++tileSerial) * 65536;
 		// 新しめの地区(2025年生成・nusamai-gltf製)はCESIUM_RTC拡張を使わず、mesh参照ノードの translation/matrix に
 		// 平行移動を持たせる。node.translation/matrix は頂点POSITIONと同じY-upローカル系＝頂点と一緒に最後に
@@ -521,12 +527,14 @@ export async function decodeBatch(base: string, leaves: LeafTile[], wardMask: Ui
 				if (I) for (let k = 0; k < I.length; k++) idxSeg[k] = I[k] + totalV;
 				else for (let k = 0; k < n; k++) idxSeg[k] = totalV + k;
 				// 除外地物（plateau-exclude.json）：頂点の batch id（Draco は CUSTOM_ATTRIBUTE_3・素の glTF は _BATCHID）→ gml_id で三角形ごと捨てる
-				const BID = exSet && gmlIds ? (pr.attributes!.CUSTOM_ATTRIBUTE_3?.value || pr.attributes!._BATCHID?.value) : null;
+				const BID = (exSet || dd) && gmlIds ? (pr.attributes!.CUSTOM_ATTRIBUTE_3?.value || pr.attributes!._BATCHID?.value) : null;
 				if (BID) {
 					const keep = new Uint32Array(idxSeg.length); let ki = 0;
 					for (let k = 0; k + 2 < idxSeg.length; k += 3) {
 						const v = idxSeg[k] - totalV;   // このプリミティブ内の頂点番号
-						if (exSet!.has(gmlIds![Math.round(BID[v])])) { excludedTris++; continue; }
+						const g = gmlIds![Math.round(BID[v])];
+						if (exSet?.has(g)) { excludedTris++; continue; }
+						if (dd && typeof g === "string") { if (dd.skip.has(g)) { dd.skipped = (dd.skipped ?? 0) + 1; continue; } dd.seen.add(g); }   // 別の区で焼いた同じ橋
 						keep[ki++] = idxSeg[k]; keep[ki++] = idxSeg[k + 1]; keep[ki++] = idxSeg[k + 2];
 					}
 					idxSeg = keep.subarray(0, ki);

@@ -41,7 +41,10 @@ if (UPLOAD && !VERIFY_UPLOAD && !API_KEY) { console.error("--upload には API_K
 
 // Draco＝draco3d（npm）を loaders.gl に注入（Node は CDN/ローカル lib の自動解決が効かない＝これが唯一の道）
 setLoaderOptions({ modules: { draco3d } });
-setDecodeEnv({ tileConcurrency: 8, exclude: REGION === "jp" && existsSync(join(APP, "public/plateau-exclude.json")) ? JSON.parse(readFileSync(join(APP, "public/plateau-exclude.json"), "utf8")) : null });   // 捨てる地物（精査裁定）
+// 橋梁の区境の重複（区境の橋は両方の区のデータにある）＝同じ回で先に焼いた区に 1 つだけ残す（2026-12-14）。
+// 1 区だけ焼き直すと重複は外れない＝橋梁は全部まとめて焼く（--only=橋梁 --force）
+const bridgeDedupe = { skip: new Set(), seen: new Set(), skipped: 0 };
+setDecodeEnv({ bridgeDedupe, tileConcurrency: 8, exclude: REGION === "jp" && existsSync(join(APP, "public/plateau-exclude.json")) ? JSON.parse(readFileSync(join(APP, "public/plateau-exclude.json"), "utf8")) : null });   // 捨てる地物（精査裁定）
 
 // b3dm はバッチ単位で「先に全部取ってから」デコードする（プロセス内キャッシュ・バッチ完了で捨てる）：
 // ①球/楕円体の 2 回目デコードで取り直さない ②取れなかったタイルは両モードから同じように外して unbaked に記す
@@ -130,6 +133,7 @@ async function bakeSet(set) {
 			bytesRaw += mesh.pos.byteLength + mesh.nrm.byteLength + mesh.idx.byteLength; bytesPlq += u8.length;
 			man[m].batches.push({ f: `b${k}.plq`, t: ti, bbox: mesh.bbox, tris: mesh.idx.length / 3, bytes: u8.length });
 		}
+		if (brid) { for (const g of bridgeDedupe.seen) bridgeDedupe.skip.add(g); bridgeDedupe.seen.clear(); }   // 球・楕円体の両方を焼いた後に「焼いた橋」へ＝後の区の同じ橋は捨てる
 		bodyCache.clear();
 		k++;
 	}
