@@ -199,6 +199,14 @@ export const DECODE_VER = 5;   // v5: 空中部材の借り接地（詳細は me
 // 1（2026-12-14）：「バッチ最低点」→「地物（gml_id）ごとの最低点」。バッチ最低点は区の端の谷の橋（新宿区＝飯田橋の 36m）が
 // 区全体の基準になり、台地（西新宿 70〜80m）の橋が 25m 級浮いた。隣の区の束にも同じ橋があると高さ違いの二重に見えた。
 export const BRID_GROUND_VER = 1;
+/** プリミティブの batch id（地物の番号）の頂点属性：_BATCHID／_FEATURE_ID_0（3D Tiles 1.1）／loaders.gl が名を付け替えた CUSTOM_ATTRIBUTE_n（1 本だけの時） */
+function batchIdOf(attrs: Record<string, { value?: ArrayLike<number> } | undefined> | undefined): ArrayLike<number> | null {
+	if (!attrs) return null;
+	const named = attrs._BATCHID?.value || attrs._FEATURE_ID_0?.value;
+	if (named) return named;
+	const custom = Object.keys(attrs).filter(k => /^CUSTOM_ATTRIBUTE_\d+$/.test(k));
+	return custom.length === 1 ? attrs[custom[0]]?.value ?? null : null;
+}
 export const MASK_N = 256;           // 被覆マスクの既定解像度（模型・押し出し・旧キャッシュの断片はこの格子）
 // 区単位の被覆マスク解像度＝セルが MASK_CELL_M 以下になる 2 の冪（MASK_N〜MASK_N_MAX）。固定 256 だと山間部まで抱える大きな区
 //（静岡市葵区＝南北 77km）はセルが 126m×302m になり、区境の建物が触れたセルが隣の区の基図建物まで伏せて「何も立たない帯」を
@@ -219,7 +227,7 @@ const ELL_RAX = 1 - 1 / 298.257223563;   // b/a
 let EXCLUDE: Map<string, Set<string>> | null = null;
 /** 橋梁の区境の重複を外す（焼き・2026-12-14）：区境の橋は隣の区のデータにも同じ物（同じ gml_id・同じ位置）が入っている＝両方描くと重なってちらつく。
  *  skip＝既に焼いた gml_id（その三角形を捨てる）・seen＝このバッチで出した gml_id を足す（呼び手が球・楕円体の両方を焼いた後に skip へ移す）。 */
-export interface BridgeDedupe { skip: Set<string>; seen: Set<string>; skipped?: number }
+export interface BridgeDedupe { skip: Set<string>; seen: Set<string>; skipped?: number; /** 捨てた gml_id（記録用・任意） */ dropped?: Set<string> }
 let BRIDGE_DEDUPE: BridgeDedupe | null = null;   // base URL → Set(gml_id)＝捨てる地物（public/plateau-exclude.json・焼きと生経路で共用）
 export function setDecodeEnv({ ell, tileConcurrency, exclude, bridgeDedupe }: { ell?: boolean; tileConcurrency?: number; exclude?: Record<string, string[]> | null; bridgeDedupe?: BridgeDedupe | null } = {}): void {
 	if (ell !== undefined) { ELL = !!ell; EARTH_W = ELL ? 6378137 : 6371000; }
@@ -440,6 +448,14 @@ export async function decodeBatch(base: string, leaves: LeafTile[], wardMask: Ui
 		const tileRtc = tile.rtcCenter || tile.gltf?.extensions?.CESIUM_RTC?.center;
 		const dd = brid ? BRIDGE_DEDUPE : null;
 		const gmlIds = exSet || dd ? tile.batchTableJson?.gml_id : null;   // b3dm の batch table（loaders.gl が JSON で持つ）
+		// 3D Tiles 1.1 の glb（渋谷区・港区など 2025 年の nusamai 製）は batch table が無い＝EXT_structural_metadata の property table から gml_id を読む
+		//（読み込みでは拡張の処理を外している＝JSON とバイト列は残る）。無いと区境の重複も除外リストも glb の区に効かない（2026-12-14）。
+		let metaTables: PropertyTable[] | null = null;
+		if ((exSet || dd) && !gmlIds && tile.gltf?.extensions?.EXT_structural_metadata) {
+			const gl = tile.gltf as unknown as { bufferViews?: Array<{ data?: Uint8Array; buffer?: { arrayBuffer?: ArrayBuffer; byteOffset?: number }; byteOffset?: number; byteLength: number }> };
+			const bytesOf = (i: number) => { const bv = gl.bufferViews?.[i]; if (!bv) throw new Error(`bufferView ${i}`); if (bv.data instanceof Uint8Array) return bv.data; const b = bv.buffer!; return new Uint8Array(b.arrayBuffer!, (b.byteOffset || 0) + (bv.byteOffset || 0), bv.byteLength); };
+			try { metaTables = decodePropertyTables(tile.gltf.extensions.EXT_structural_metadata as StructuralMetadata, bytesOf); } catch (e) { console.warn("[mesh] property table unreadable", (e as Error).message); }
+		}
 		const tileKey = (++tileSerial) * 65536;
 		// 新しめの地区(2025年生成・nusamai-gltf製)はCESIUM_RTC拡張を使わず、mesh参照ノードの translation/matrix に
 		// 平行移動を持たせる。node.translation/matrix は頂点POSITIONと同じY-upローカル系＝頂点と一緒に最後に
@@ -526,23 +542,30 @@ export async function decodeBatch(base: string, leaves: LeafTile[], wardMask: Ui
 				let idxSeg = new Uint32Array(I ? I.length : n);
 				if (I) for (let k = 0; k < I.length; k++) idxSeg[k] = I[k] + totalV;
 				else for (let k = 0; k < n; k++) idxSeg[k] = totalV + k;
-				// 除外地物（plateau-exclude.json）：頂点の batch id（Draco は CUSTOM_ATTRIBUTE_3・素の glTF は _BATCHID）→ gml_id で三角形ごと捨てる
-				const BID = (exSet || dd) && gmlIds ? (pr.attributes!.CUSTOM_ATTRIBUTE_3?.value || pr.attributes!._BATCHID?.value) : null;
-				if (BID) {
+				// 除外地物（plateau-exclude.json）：頂点の batch id → gml_id で三角形ごと捨てる。batch id の属性名は batchIdOf（loaders.gl は
+				// 既定の意味の無い属性を並び順で CUSTOM_ATTRIBUTE_n と呼ぶ＝Draco の b3dm は _3・横浜市の素の b3dm は色無しのプリミティブで _2）
+				const bidAttr = batchIdOf(pr.attributes as Record<string, { value?: ArrayLike<number> } | undefined> | undefined);
+				let ids = gmlIds as ArrayLike<unknown> | null | undefined, BID = (exSet || dd) && ids ? bidAttr as typeof I : null;
+				if (!ids && metaTables) {   // glb：プリミティブの EXT_mesh_features → その property table の gml_id 列・番号は _FEATURE_ID_n
+					const f = (pr as unknown as { extensions?: { EXT_mesh_features?: { featureIds?: Array<{ attribute?: number; propertyTable?: number }> } } }).extensions?.EXT_mesh_features?.featureIds?.[0];
+					ids = metaTables[f?.propertyTable ?? 0]?.columns?.gml_id;
+					BID = ids && f?.attribute != null ? (pr.attributes as Record<string, { value?: ArrayLike<number> } | undefined>)[`_FEATURE_ID_${f.attribute}`]?.value as typeof BID ?? null : null;
+				}
+				if (BID && ids) {
 					const keep = new Uint32Array(idxSeg.length); let ki = 0;
 					for (let k = 0; k + 2 < idxSeg.length; k += 3) {
 						const v = idxSeg[k] - totalV;   // このプリミティブ内の頂点番号
-						const g = gmlIds![Math.round(BID[v])];
+						const g = ids[Math.round(BID[v])] as string;
 						if (exSet?.has(g)) { excludedTris++; continue; }
-						if (dd && typeof g === "string") { if (dd.skip.has(g)) { dd.skipped = (dd.skipped ?? 0) + 1; continue; } dd.seen.add(g); }   // 別の区で焼いた同じ橋
+						if (dd && typeof g === "string") { if (dd.skip.has(g)) { dd.skipped = (dd.skipped ?? 0) + 1; dd.dropped?.add(g); continue; } dd.seen.add(g); }   // 別の区で焼いた同じ橋
 						keep[ki++] = idxSeg[k]; keep[ki++] = idxSeg[k + 1]; keep[ki++] = idxSeg[k + 2];
 					}
 					idxSeg = keep.subarray(0, ki);
 				}
-				// 橋梁＝頂点ごとの地物キー。batch id は Draco（b3dm）＝CUSTOM_ATTRIBUTE_3／素の b3dm＝_BATCHID／3D Tiles 1.1 の glb＝_FEATURE_ID_0。
+				// 橋梁＝頂点ごとの地物キー（batch id＝batchIdOf）。
 				let featSeg: Uint32Array | undefined;
 				if (brid) {
-					const F = pr.attributes?.CUSTOM_ATTRIBUTE_3?.value || pr.attributes?._BATCHID?.value || pr.attributes?._FEATURE_ID_0?.value;
+					const F = bidAttr;
 					featSeg = new Uint32Array(n);
 					if (F && F.length >= n) for (let i = 0; i < n; i++) { const b = Math.round(F[i]); featSeg[i] = b >= 0 && b < 65535 ? tileKey + b + 1 : 0; }
 					else featMiss += n;
