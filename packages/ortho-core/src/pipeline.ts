@@ -211,14 +211,18 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	// 空いた worker（slot）が一番急ぐ物を取る。急ぐ順＝役 0・いまの地図の中心からの距離（度）。標高は覆う広さの縁までの距離＝同じ所なら DEM が先。
 	// 中心が動いたら待っている物の距離を付け直す（setPoolCenter）。旧＝キューを通さず順回しで直に渡していた（EqualTiles を足した時の改悪）
 	let hpxSeq = 0, poolCenter: [number, number] | null = null, rr = 0;
-	const hpxWaiting = new Map<string, { lon: number; lat: number; r: number }>();
-	const distOf = (w: { lon: number; lat: number; r: number }): number => {
+	const hpxWaiting = new Map<string, { lon: number; lat: number; r: number; first?: boolean }>();
+	// 空白を埋める基図（first）とその DEM は、ほかの物より先（2026-12-14）：距離から半周（180°）を引く＝空白の物どうしは中心順のまま。
+	//   引かない物（覆われている所・地形の DEM・下敷き）は今まで通り＝寄る時（空白なし）の順は変わらない
+	const FIRST = 180;
+	const distOf = (w: { lon: number; lat: number; r: number; first?: boolean }): number => {
 		if (!poolCenter || !Number.isFinite(w.lon)) return 0;   // 場所の無い頼み（目録）・中心がまだ＝すぐ
+		if (w.first) return distOf({ ...w, first: false }) - FIRST;
 		const r = Math.PI / 180, s1 = Math.sin((w.lat - poolCenter[1]) * r / 2), s2 = Math.sin((w.lon - poolCenter[0]) * r / 2);
 		return Math.max(0, 2 * Math.asin(Math.min(1, Math.sqrt(s1 * s1 + Math.cos(w.lat * r) * Math.cos(poolCenter[1] * r) * s2 * s2))) / r - w.r);
 	};
 	/** キューに入れる（無い時＝?tileq=0 は順に直に渡す）。run(slot)＝その worker で始める・終わったら queue.done(slot)。pin＝その worker だけが取る */
-	const poolAdd = (where: { lon: number; lat: number; r: number }, run: (slot: number) => void, pin?: number): string => {
+	const poolAdd = (where: { lon: number; lat: number; r: number; first?: boolean }, run: (slot: number) => void, pin?: number): string => {
 		const key = `hpx#${++hpxSeq}`;
 		if (!queue) { run(pin ?? (rr = (rr + 1) % NW)); return key; }
 		hpxWaiting.set(key, where);
@@ -252,12 +256,12 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 		}
 		for (const w of tileWorkers) w.postMessage({ type: "hpxInit", ...rest } satisfies TileRequest);
 	};
-	const demAsk = (m: HpxGroundRequest & { id: number }, where: { lon: number; lat: number; r: number }, pin?: number): Promise<HpxGroundResponse> => new Promise(res => {
+	const demAsk = (m: HpxGroundRequest & { id: number }, where: { lon: number; lat: number; r: number; first?: boolean }, pin?: number): Promise<HpxGroundResponse> => new Promise(res => {
 		const ls = laneOf();
 		poolAdd(where, wi => { const mid = ++demSeq; demWait.set(mid, { cb: res, wi }); ls[wi].postMessage({ ...m, id: mid }); }, pin);
 	});
 	// 段は基図の段 −2（DEM の 1 枚＝基図の 4×4 枚分・地形の網はそれより細かい標高を使わない。最細の段を全部の基図に読ませると、傾けた奥の要らない DEM まで 3 倍読んだ）
-	const demBefore = (order: number, npix: number, ll: [number, number]): Promise<void> => {
+	const demBefore = (order: number, npix: number, ll: [number, number], first?: boolean): Promise<void> => {
 		if (!demUrl) return Promise.resolve();
 		return (demTop ??= demAsk({ type: "index", id: 0 }, { lon: NaN, lat: NaN, r: 0 }).then(r => r.ok && r.index ? r.index.maxOrder : -1)).then(top => {
 			if (top < 0) return;
@@ -265,7 +269,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 			if (demHave.has(key)) return;
 			let p = demGoing.get(key);
 			if (!p) {
-				p = demAsk({ type: "call", id: 0, method: "tile", args: [k, np, "warm"] }, { lon: ll[0], lat: ll[1], r: 29.3 / 2 ** k }, demHome(k, np)).then(r => {
+				p = demAsk({ type: "call", id: 0, method: "tile", args: [k, np, "warm"] }, { lon: ll[0], lat: ll[1], r: 29.3 / 2 ** k, ...(first ? { first } : {}) }, demHome(k, np)).then(r => {
 					demGoing.delete(key); if (r.ok) { demHave.add(key); if (demHave.size > 8192) demHave.clear(); }
 				});
 				demGoing.set(key, p);
@@ -274,17 +278,17 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 		});
 	};
 	const hpxIndex = (index: import("./healpix-vt-src.ts").HpxVtIndex, which?: "extra" | number): void => { for (const w of tileWorkers) w.postMessage({ type: "hpxIndex", index, ...(which != null ? { which } : {}) } satisfies TileRequest); };
-	const hpxBuild = (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string; buildings: boolean }, signal: AbortSignal): Promise<HpxBuilt | null> => new Promise<HpxBuilt | null>((resolve, reject) => {
+	const hpxBuild = (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string; buildings: boolean; blank?: boolean }, signal: AbortSignal): Promise<HpxBuilt | null> => new Promise<HpxBuilt | null>((resolve, reject) => {
 		if (signal.aborted) { reject(new Error("aborted")); return; }
 		const ll = nestToLonLat(job.order, job.npix) as [number, number], tq = performance.now();
 		let id = 0, wi = -1, qk = "", gone = false;
-		const start = (): void => { if (gone) return; qk = poolAdd({ lon: ll[0], lat: ll[1], r: 29.3 / 2 ** job.order }, k => {   // 縁までの距離（傾けた奥の粗い大きなタイルは中心が遠くても手前の縁は近い・Kenji 2026-12-11）
+		const start = (): void => { if (gone) return; qk = poolAdd({ lon: ll[0], lat: ll[1], r: 29.3 / 2 ** job.order, ...(job.blank && job.kind === "e" ? { first: true } : {}) }, k => {   // 縁までの距離（傾けた奥の粗い大きなタイルは中心が遠くても手前の縁は近い・Kenji 2026-12-11）
 			wi = k; id = ++reqId; const w = tileWorkers[k];
 			pending.set(id, { resolve: resolve as never, reject, key: job.key, w, slot: k, noUrl: true, hpx: true, t0: tq, wi: k, ...(demP ? { dem: demP } : {}) });
 			w.postMessage({ type: "hpx", id, order: job.order, npix: job.npix, kind: job.kind, s: job.s, buildings: job.buildings, ta: performance.timeOrigin + performance.now() } satisfies TileRequest);
 		}); };
 		// 取るのは同時に（DEM を待ってから取ると往復が 2 回分になる・1425 の初版で止まってから 1 秒あまり何も出なかった）。出すのは DEM が揃ってから＝上がる順は DEM が先
-		const demP = job.kind === "b" ? undefined : demBefore(job.order, job.npix, ll);   // 建物だけの取り足しは DEM を待たない（Kenji 2026-12-11「建物を読む時、dem が不要」）
+		const demP = job.kind === "b" ? undefined : demBefore(job.order, job.npix, ll, !!job.blank);   // 建物だけの取り足しは DEM を待たない（Kenji 2026-12-11「建物を読む時、dem が不要」）
 		start();
 		signal.addEventListener("abort", () => {
 			if (wi < 0) { gone = true; if (qk) { hpxWaiting.delete(qk); queue?.remove(qk); } reject(new Error("aborted")); return; }   // キューで待っているだけ＝取り下げる

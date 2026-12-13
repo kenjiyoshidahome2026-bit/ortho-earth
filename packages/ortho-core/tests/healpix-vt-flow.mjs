@@ -4,8 +4,8 @@
 //          遠すぎる視点・束の無い面は取りに行かない／持ちすぎを捨てる
 import { encodeHpxVt } from "../src/healpixvt.ts";
 import { decodeTile, loadTileFormat } from "../src/decode.ts";
-import { lonLatToNest, nestToLonLat } from "../src/healpix.ts";
-import { createHpxVtFlow, hpxOverlap } from "../src/healpix-vt-flow.ts";
+import { lonLatToNest, nestToLonLat, hpxId } from "../src/healpix.ts";
+import { createHpxVtFlow, hpxOverlap, hpxCoverFrac } from "../src/healpix-vt-flow.ts";
 
 let fails = 0;
 const ok = (cond, msg) => { if (!cond) { console.error("✗", msg); fails++; } else console.log("✓", msg); };
@@ -112,6 +112,40 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	let bad = 0, steps = 0;
 	while (flow.stats().pending && steps++ < 200) { hold.release(1); await sleep(4); const s = flow.stats(); if (!noOverlap(s.tiles) || s.tiles.filter(holds).length !== 1) bad++; }
 	ok(a.shown > 0 && bad === 0 && steps > 3 && noOverlap(flow.stats().tiles), `1 枚ずつ届く間（${steps} 歩）ずっと：出すタイルに重なりが無く、注視点を含むタイルがちょうど 1 枚`);
+	flow.destroy();
+}
+
+// ── 2b. 引く時は空白から取る（2026-12-14 Kenji「zoom out の場合は、欠けたセルを優先して書いた方が早く感じる」）──
+//   前の画面（細かい段）で覆われている真ん中より、何も出ていない外側を先に取る。空白の物は builder に blank で伝える（共通の列で先に）
+{
+	const src = fakeSource();
+	const flow = createHpxVtFlow({ source: src, concurrency: 4, mergeWait: 0, onScene: () => {} });
+	flow.update(camAt(15), W, H); await sleep(5); flow.update(camAt(15), W, H); src.openAll();
+	await until(() => flow.stats().pending === 0 && flow.stats().shown > 0);
+	const fine = flow.stats().tiles, hold = fakeSource(); src.tile = hold.tile;
+	flow.update(camAt(13.6), W, H); await sleep(5);
+	const st = flow.stats(), first = hold.log.slice();
+	const full = t => hpxCoverFrac(t, fine) === 1;
+	const wantFull = [...new Set(fine.map(s => hpxId(s.order - 1, s.npix >> 2)))].filter(id => fine.filter(s => hpxId(s.order - 1, s.npix >> 2) === id).length === 4).length;
+	ok(st.blank > 0 && st.blank < 1 && wantFull > 0 && first.length === 4 && first.every(t => !full(t)), `引いた直後：空白 ${(st.blank * 100).toFixed(0)}%・前の画面で丸ごと覆われた ${wantFull} 枚は後回し＝最初の 4 本は欠けのある所（${first.map(t => t.order + "/" + t.npix + ":" + hpxCoverFrac(t, fine)).join(" ")}）`);
+	hold.openAll();
+	await until(() => flow.stats().pending === 0);
+	ok(flow.stats().blank === 0, "全部届いたら空白 0");
+	flow.destroy();
+}
+{   // builder には空白の印が付く（覆われている物には付かない）
+	const src = fakeSource(), jobs = [];
+	src.openAll();
+	const builder = async job => { jobs.push(job); return { origin: [0, 0], labels: [], bytes: 1, hasB: false }; };
+	const sink = { put() {}, evict() {}, merge() {} };
+	const flow = createHpxVtFlow({ source: src, concurrency: 64, mergeWait: 0, onScene: () => {}, sink, builder });
+	flow.update(camAt(13), W, H); await sleep(5); flow.update(camAt(13), W, H);
+	await until(() => flow.stats().pending === 0 && flow.stats().shown > 0);
+	ok(jobs.length > 0 && jobs.every(j => j.blank), `最初（何も出ていない）は全部が空白（${jobs.length} 枚）`);
+	jobs.length = 0;
+	flow.update(camAt(15), W, H);
+	await until(() => flow.stats().pending === 0);
+	ok(jobs.length > 0 && jobs.every(j => !j.blank), `寄る時は親が覆っている＝空白の印なし（${jobs.length} 枚）＝今までの中心順のまま`);
 	flow.destroy();
 }
 
