@@ -772,7 +772,8 @@ export function finishMesh(geo: Float64Array, outNrm: Int8Array, rawIdx: Uint32A
 			const g = featGround.get(k); if (g === undefined) continue;
 			if (g < gLo[r]) gLo[r] = g; if (g > gHi[r]) gHi[r] = g;
 		}
-		for (let r = 0; r < M; r++) if (gLo[r] !== Infinity) minAlt[r] = (gLo[r] + gHi[r]) / 2;
+		// 頂部が地面より下（標高タイルが掘割の土手・上段の道を拾った・平らな橋の数 m の読み誤差）は頂部を地面に＝道路面が地中に消えない（全国で 141 本・最大 6m・2026-12-14 実測）
+		for (let r = 0; r < M; r++) if (gLo[r] !== Infinity) minAlt[r] = Math.min((gLo[r] + gHi[r]) / 2, maxAlt[r]);
 	}
 	// LOD並べ替え＝gintのVWランクのメッシュ版：三角形を建物（連結成分）の高さ降順に並べ、描画は index 先頭 count で
 	// 打ち切れる形に焼く。lodCounts[k]＝高さ LOD_H[k] 以上の建物だけ描く時の drawElements count（CPUゼロ・シェーダ変更ゼロ）。
