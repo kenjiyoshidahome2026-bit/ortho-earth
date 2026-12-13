@@ -8,11 +8,12 @@
 //   ① OSM の 3D は別のセット（焼きだけ＝元の 3D Tiles を持たない）。0.1° の升ごとに 1 セット（寄った所だけ読む）。base は擬似 URL（読まれない）。
 //      棟の部位は地物キーで一体＝棟ごとに足元（z=0）へ接地（浮いた部位＝新横浜プリンスの頭が地面に落ちない）。
 //   ② 重なる PLATEAU の棟は、配信から焼き直さず、R2 の今の PLQ を読んで三角形を落として詰め直す（落とした棟のあるバッチだけ書き直す）。
-//      manifest に cut（OSM_CUT_VER）を刻む＝ブラウザの IDB の古い焼きを捨てる印（meshworker の BLD_CUT_VER と揃える）。
+//      台帳（--write-catalog）のそのセットに cut（OSM_CUT_VER）を書く＝ブラウザの IDB の古い焼きを、その区だけ捨てる印（manifest にも同じ値を残す）。
 // 入力＝OSM の三角形（packages/ortho-core/scripts/lod2/s3db-world.mjs の出口 tri-*.geojsonl・properties.id＝棟）。
 //   --override＝同じ形の手で足した棟（新横浜プリンス＝s3db-extra）：その足元に代表点が入る入力の棟を捨てて、こちらを立てる。
 //   node apps/japan-map/scripts/s3db-plq.mjs --tri=<a.geojsonl,…> [--override=<b.geojsonl>] --out=<dir> [--wards=13101,13103,14109] [--src=<R2 の plateau/ の URL>] [--cell=0.1]
 //   出口：<out>/plateau/v5/<slug>/[ell/]{manifest.json,b*.plq}（R2 の GIS/plateau/ と同じ並び）・<out>/plateau-sets.osm.json（台帳に足すセット）・<out>/s3db-plq.json（数）
+//   --write-catalog＝実行時の台帳（--catalog・既定 packages/jp/assets/plateau-sets.json）に OSM のセットを入れ替えて足し、書き直した区に cut を書く（写しの public/plateau-sets.json は cut だけ・--wards の時は書かない）
 //   --wards＝試し焼き（その区の bbox に代表点がある OSM の棟だけ・重なる PLATEAU は全部のセットから探す）
 import { readFileSync, writeFileSync, mkdirSync, existsSync, createReadStream } from "node:fs";
 import { join, dirname } from "node:path";
@@ -28,7 +29,7 @@ const TRI = (arg("tri") || "").split(",").filter(Boolean), OVERRIDE = arg("overr
 const SRC = arg("src", "https://api.ortho-earth.com/bucket/GIS/plateau/"), WARDS = arg("wards") ? arg("wards").split(",") : null;
 const CATALOG = arg("catalog", join(APP, "../../packages/jp/assets/plateau-sets.json"));
 const BATCH_TRIS = +arg("batch-tris", 60000);
-export const OSM_CUT_VER = 1;   // ＝meshworker の BLD_CUT_VER（建物の IDB の焼きに刻む・上げると全部の区の IDB が捨てられる）
+export const OSM_CUT_VER = 1;   // 書き直した区の台帳の cut（meshworker が IDB の焼きと比べる＝外した区だけ取り直す）。焼き直すたびに上げる
 const OSM_BASE = "https://ortho-earth.com/osm-s3db/jp/";   // OSM のセットの擬似 base（読まれない・bakeSlug で置き場の名前になる）
 if (!TRI.length || !OUT) { console.error("使い方：--tri=<s3db-world の tri-*.geojsonl,…> --out=<dir> [--override=<geojsonl>] [--wards=13101,…]"); process.exit(2); }
 const R2D = 180 / Math.PI, D2R = Math.PI / 180, ELL_RAX = 1 - 1 / 298.257223563;
@@ -72,10 +73,10 @@ const bldSets = sets.filter(s => !s.noMask && /-bldg-/.test(s.base));
 const wardBoxes = WARDS ? bldSets.filter(s => WARDS.some(w => s.base.includes(`/${w}-bldg-`))).map(s => s.bbox) : null;
 if (WARDS && !wardBoxes.length) { console.error("--wards の区が台帳に無い"); process.exit(2); }
 const cache = join(OUT, "src-cache");
-async function getBytes(rel) {
+async function getBytes(rel, keep = true) {
 	const f = join(cache, rel); if (existsSync(f)) return readFileSync(f);
 	for (let a = 0; a < 5; a++) {
-		try { const r = await fetch(SRC + rel); if (r.status === 404) return null; if (r.ok) { let b = Buffer.from(await r.arrayBuffer()); if (b[0] === 0x1f && b[1] === 0x8b) b = zlib.gunzipSync(b); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, b); return b; } } catch {}
+		try { const r = await fetch(SRC + rel); if (r.status === 404) return null; if (r.ok) { let b = Buffer.from(await r.arrayBuffer()); if (b[0] === 0x1f && b[1] === 0x8b) b = zlib.gunzipSync(b); if (keep) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, b); } return b; } } catch {}
 		await new Promise(z => setTimeout(z, 2000 * (a + 1)));
 	}
 	throw new Error("fetch " + SRC + rel);
@@ -124,6 +125,34 @@ const oxy = [Infinity, Infinity, -Infinity, -Infinity]; for (const b of osm) { o
 const touch = bldSets.filter(s => !(s.bbox[0] > oxy[2] || s.bbox[2] < oxy[0] || s.bbox[1] > oxy[3] || s.bbox[3] < oxy[1]));
 log(`OSM の範囲に掛かる PLATEAU の建物のセット ${touch.length}`);
 const hitOsm = footIndex(osm), mine = new Map();   // OSM の棟 → [{ set, batch, root, nt }]
+const cand = new Set();   // OSM の足元に PLATEAU の棟の代表点が入ったバッチ（"base|f"）＝3. で読み直すのはここだけ
+// 二重の疑いの検分：OSM の棟の足元に約 2 m 間隔の標本点（最大 20×20）を打ち、PLATEAU の三角形（真上から見た形）に覆われた割合を数える
+for (const o of osm) {
+	const [x0, y0, x1, y1] = o.bb, st = Math.max(0.00002, (x1 - x0) / 20, (y1 - y0) / 20), pts = [];
+	for (let x = x0 + st / 2; x < x1; x += st) for (let y = y0 + st / 2; y < y1; y += st) if (inFoot(o, x, y)) pts.push(x, y);
+	if (!pts.length) pts.push(o.cx, o.cy);
+	o.pts = Float64Array.from(pts); o.cov = new Uint8Array(pts.length / 2);
+}
+const osmGrid = (() => { const G = 0.002, m = new Map(); for (const o of osm) for (let i = Math.floor(o.bb[0] / G); i <= Math.floor(o.bb[2] / G); i++) for (let j = Math.floor(o.bb[1] / G); j <= Math.floor(o.bb[3] / G); j++) { const k = i * 1e6 + j; let L = m.get(k); if (!L) m.set(k, L = []); L.push(o); } return { G, m }; })();
+function coverSamples(mesh, bbox) {   // 球の焼きの三角形を経緯度に戻して、足元の標本点を塗る
+	const os = new Set(); const { G, m } = osmGrid;
+	for (let i = Math.floor(bbox[0] / G); i <= Math.floor(bbox[2] / G); i++) for (let j = Math.floor(bbox[1] / G); j <= Math.floor(bbox[3] / G); j++) for (const o of m.get(i * 1e6 + j) || []) os.add(o);
+	if (!os.size) return;
+	const { pos, idx, origin } = mesh, nv = pos.length / 3, ll = new Float64Array(nv * 2);
+	for (let v = 0; v < nv; v++) { const x = pos[v * 3] + origin[0], y = pos[v * 3 + 1] + origin[1], z = pos[v * 3 + 2] + origin[2]; ll[v * 2] = Math.atan2(z, x) * R2D; ll[v * 2 + 1] = Math.atan2(y, Math.hypot(x, z)) * R2D; }
+	const TG = 0.0002, tg = new Map();
+	for (let t = 0; t < idx.length; t += 3) { const a = idx[t] * 2, b = idx[t + 1] * 2, c = idx[t + 2] * 2;
+		const d = (ll[b] - ll[a]) * (ll[c + 1] - ll[a + 1]) - (ll[b + 1] - ll[a + 1]) * (ll[c] - ll[a]); if (Math.abs(d) < 1e-16) continue;
+		const lx = Math.min(ll[a], ll[b], ll[c]), hx = Math.max(ll[a], ll[b], ll[c]), ly = Math.min(ll[a + 1], ll[b + 1], ll[c + 1]), hy = Math.max(ll[a + 1], ll[b + 1], ll[c + 1]);
+		for (let i = Math.floor(lx / TG); i <= Math.floor(hx / TG); i++) for (let j = Math.floor(ly / TG); j <= Math.floor(hy / TG); j++) { const k = i * 1e7 + j; let L = tg.get(k); if (!L) tg.set(k, L = []); L.push(t); } }
+	for (const o of os) for (let s = 0; s < o.cov.length; s++) {
+		if (o.cov[s]) continue; const x = o.pts[s * 2], y = o.pts[s * 2 + 1];
+		for (const t of tg.get(Math.floor(x / TG) * 1e7 + Math.floor(y / TG)) || []) { const a = idx[t] * 2, b = idx[t + 1] * 2, c = idx[t + 2] * 2;
+			const d = (ll[b] - ll[a]) * (ll[c + 1] - ll[a + 1]) - (ll[b + 1] - ll[a + 1]) * (ll[c] - ll[a]);
+			const u = ((x - ll[a]) * (ll[c + 1] - ll[a + 1]) - (y - ll[a + 1]) * (ll[c] - ll[a])) / d, w = ((ll[b] - ll[a]) * (y - ll[a + 1]) - (ll[b + 1] - ll[a + 1]) * (x - ll[a])) / d;
+			if (u >= 0 && w >= 0 && u + w <= 1) { o.cov[s] = 1; break; } }
+	}
+}
 const manifests = new Map();   // base → { sph, ell }
 for (const s of touch) {
 	const dS = bakeDir(s.base, DECODE_VER, false), dE = bakeDir(s.base, DECODE_VER, true);
@@ -132,19 +161,26 @@ for (const s of touch) {
 	const man = { sph: JSON.parse(mS), ell: mE ? JSON.parse(mE) : null }; manifests.set(s.base, man);
 	for (const b of man.sph.batches) {
 		if (b.bbox && (b.bbox[0] > oxy[2] || b.bbox[2] < oxy[0] || b.bbox[1] > oxy[3] || b.bbox[3] < oxy[1])) continue;
-		const mesh = unpackPLQ(await getBytes(dS + b.f)); if (!mesh) continue;
+		const mesh = unpackPLQ(await getBytes(dS + b.f, false)); if (!mesh) continue;
 		const { comps } = compsOf(mesh, false);
-		for (const [r, c] of comps) for (const o of hitOsm(c.lon, c.lat)) { let L = mine.get(o); if (!L) mine.set(o, L = []); L.push({ base: s.base, f: b.f, r, nt: c.nt }); }
+		for (const [r, c] of comps) for (const o of hitOsm(c.lon, c.lat)) { let L = mine.get(o); if (!L) mine.set(o, L = []); L.push({ base: s.base, name: s.name, f: b.f, r, nt: c.nt }); cand.add(s.base + "|" + b.f); }
+		coverSamples(mesh, b.bbox || oxy);
 	}
 	log(`  ${s.name}: 読んだ`);
 }
-const winners = [], keepOsm = []; let nWin = 0, nLose = 0, nFree = 0, nDropPlateau = 0;
+const winners = [], keepOsm = [], suspects = []; let nWin = 0, nLose = 0, nFree = 0, nDropPlateau = 0;
+const byWard = new Map(), wardOf = o => { const L = mine.get(o); if (L) return L[0].name; const s = bldSets.find(w => o.cx >= w.bbox[0] && o.cx <= w.bbox[2] && o.cy >= w.bbox[1] && o.cy <= w.bbox[3]); return s ? s.name + "（bbox）" : "PLATEAU 無し"; };
+const wst = n => { let w = byWard.get(n); if (!w) byWard.set(n, w = { win: 0, lose: 0, free: 0, dropPlateau: 0, suspect: 0 }); return w; };
 for (const o of osm) {
-	const L = mine.get(o);
-	if (!L) { keepOsm.push(o); nFree++; continue; }
+	const L = mine.get(o), w = wst(wardOf(o));
+	if (!L) { keepOsm.push(o); nFree++; w.free++; let k = 0; for (const c of o.cov) k += c; const f = k / o.cov.length; if (f >= 0.3) { suspects.push({ id: o.id, lon: +o.cx.toFixed(5), lat: +o.cy.toFixed(5), cover: +f.toFixed(2), tris: o.nt, ward: wardOf(o) }); w.suspect++; } continue; }
 	const sum = L.reduce((a, q) => a + q.nt, 0);
-	if (o.nt > sum) { keepOsm.push(o); winners.push(o); nWin++; nDropPlateau += L.length; } else nLose++;
+	if (o.nt > sum) { keepOsm.push(o); winners.push(o); nWin++; nDropPlateau += L.length; w.win++; w.dropPlateau += L.length; } else { nLose++; w.lose++; }
 }
+suspects.sort((a, b) => b.tris - a.tris);
+writeFileSync(join(OUT, "suspects.json"), JSON.stringify(suspects));
+writeFileSync(join(OUT, "by-ward.json"), JSON.stringify(Object.fromEntries([...byWard].sort((a, b) => b[1].win + b[1].free - a[1].win - a[1].free)), null, 1));
+log(`二重の疑い（重なる PLATEAU 無しのうち足元の 30% 以上が PLATEAU に覆われる）${suspects.length}`);
 log(`OSM：勝った ${nWin}・負けた ${nLose}・重なる PLATEAU 無し ${nFree}（外す PLATEAU の棟 ${nDropPlateau}）`);
 
 // ═══ 3. PLATEAU の焼きから勝った OSM の足元の棟を落とす（球・楕円体とも・その焼きの座標で代表点を出し直す）═══
@@ -156,8 +192,8 @@ for (const [base, man] of manifests) {
 		const m = ell ? man.ell : man.sph; if (!m) continue;
 		const dir = bakeDir(base, DECODE_VER, ell), od = join(OUT, "plateau", dir); const nb = [];
 		for (const b of m.batches) {
-			if (b.bbox && (b.bbox[0] > oxy[2] || b.bbox[2] < oxy[0] || b.bbox[1] > oxy[3] || b.bbox[3] < oxy[1])) { nb.push(b); continue; }
-			const mesh = unpackPLQ(await getBytes(dir + b.f)); if (!mesh) { nb.push(b); continue; }
+			if (!cand.has(base + "|" + b.f)) { nb.push(b); continue; }   // 球で OSM の足元に棟が入らなかったバッチ（楕円体も同じ葉の束＝同じ名前）
+			const mesh = unpackPLQ(await getBytes(dir + b.f, false)); if (!mesh) { nb.push(b); continue; }
 			const { triRoot, comps } = compsOf(mesh, ell), drop = new Set();
 			for (const [r, c] of comps) if (hitWin(c.lon, c.lat).length) drop.add(r);
 			if (!drop.size) { nb.push(b); continue; }
@@ -228,6 +264,19 @@ for (const [k, L] of cells) {
 setDecodeEnv({ ell: false });
 osmSets.sort((a, b) => a.base < b.base ? -1 : 1);
 writeFileSync(join(OUT, "plateau-sets.osm.json"), JSON.stringify(osmSets, null, 0).replace(/\},\{/g, "},\n{") + "\n");
-const stats = { osm: osm.length, override: nOver, replaced: nReplaced, win: nWin, lose: nLose, free: nFree, dropPlateau: nDropPlateau, plateauSets: outSets.length, plateauBatches: nBatchW, osmSets: osmSets.length, osmTris: nOsmTris, osmBytes };
+let plateauBytes = 0; for (const base of outSets) for (const ell of [false, true]) { const m = ell ? manifests.get(base).ell : manifests.get(base).sph; if (m) for (const b of m.batches) plateauBytes += b.bytes || 0; }
+if (arg("write-catalog") !== null || process.argv.includes("--write-catalog")) {
+	if (WARDS) console.warn("--wards の試し焼きは台帳を書かない");
+	else {
+		// 実行時の台帳（packages/jp/assets）＝OSM のセットを入れ替えて足す・書き直した区に cut。焼きの道具が読む写し（public/）は cut だけ
+		// （OSM のセットは元の 3D Tiles を持たない＝bake-plateau・plateau-equaltiles 等に読ませない）
+		const cut = new Set(outSets), mark = list => list.filter(s => !s.osm).map(s => { const { cut: _c, ...r } = s; return cut.has(s.base) ? { ...r, cut: OSM_CUT_VER } : r; });
+		writeFileSync(CATALOG, JSON.stringify(mark(sets).concat(osmSets), null, "\t"));   // 台帳の書式（タブ・末尾改行なし）のまま
+		const twin = join(APP, "public/plateau-sets.json");
+		if (twin !== CATALOG && existsSync(twin)) writeFileSync(twin, JSON.stringify(mark(JSON.parse(readFileSync(twin, "utf8"))), null, "\t"));
+		log(`台帳に書いた：OSM のセット ${osmSets.length}・cut の区 ${cut.size}（${CATALOG}）`);
+	}
+}
+const stats = { plateauBytesAfter: plateauBytes, suspects: suspects.length, osm: osm.length, override: nOver, replaced: nReplaced, win: nWin, lose: nLose, free: nFree, dropPlateau: nDropPlateau, plateauSets: outSets.length, plateauBatches: nBatchW, osmSets: osmSets.length, osmTris: nOsmTris, osmBytes };
 writeFileSync(join(OUT, "s3db-plq.json"), JSON.stringify({ ...stats, wards: WARDS, rewritten: outSets }, null, 1));
 log(`済み：${JSON.stringify(stats)}`);
