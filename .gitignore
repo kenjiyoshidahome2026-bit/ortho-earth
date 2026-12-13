@@ -1,7 +1,7 @@
 # .gitignore (ルート直下)
 
 # 依存関係
-node_modules/
+node_modules
 npm-debug.log*
 
 # ビルド出力
