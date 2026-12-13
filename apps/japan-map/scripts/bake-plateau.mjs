@@ -21,9 +21,10 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setLoaderOptions } from "@loaders.gl/core";
 import draco3d from "draco3d";
-import { decodeBatch, setDecodeEnv, collectLeafTiles, DECODE_VER } from "@ortho-earth/globe/meshdecode.js";
+import { decodeBatch, setDecodeEnv, collectLeafTiles, DECODE_VER, BRID_GROUND_VER } from "@ortho-earth/globe/meshdecode.js";
 import { packPLQ, unpackPLQ, headPLQ, bakeDir, PLQ_VER } from "@ortho-earth/globe/meshq.js";
 import { NL_REGION } from "@ortho-earth/nl";
+import { bridgeGround } from "./lib/bridge-ground.mjs";
 
 const APP = dirname(dirname(fileURLToPath(import.meta.url)));
 const arg = (k, d = null) => { const a = process.argv.find(s => s.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : (process.argv.includes(`--${k}`) ? true : d); };
@@ -41,7 +42,10 @@ if (UPLOAD && !VERIFY_UPLOAD && !API_KEY) { console.error("--upload には API_K
 
 // Draco＝draco3d（npm）を loaders.gl に注入（Node は CDN/ローカル lib の自動解決が効かない＝これが唯一の道）
 setLoaderOptions({ modules: { draco3d } });
-setDecodeEnv({ tileConcurrency: 8, exclude: REGION === "jp" && existsSync(join(APP, "public/plateau-exclude.json")) ? JSON.parse(readFileSync(join(APP, "public/plateau-exclude.json"), "utf8")) : null });   // 捨てる地物（精査裁定）
+// 橋梁の区境の重複（区境の橋は両方の区のデータにある）＝同じ回で先に焼いた区に 1 つだけ残す（2026-12-14）。
+// 1 区だけ焼き直すと重複は外れない＝橋梁は全部まとめて焼く（--only=橋梁 --force）
+const bridgeDedupe = { skip: new Set(), seen: new Set(), skipped: 0, dropped: new Set() };
+setDecodeEnv({ bridgeDedupe, ...(REGION === "jp" && { bridgeGround }), tileConcurrency: 8, exclude: REGION === "jp" && existsSync(join(APP, "public/plateau-exclude.json")) ? JSON.parse(readFileSync(join(APP, "public/plateau-exclude.json"), "utf8")) : null });   // 捨てる地物（精査裁定）
 
 // b3dm はバッチ単位で「先に全部取ってから」デコードする（プロセス内キャッシュ・バッチ完了で捨てる）：
 // ①球/楕円体の 2 回目デコードで取り直さない ②取れなかったタイルは両モードから同じように外して unbaked に記す
@@ -92,7 +96,9 @@ async function bakeSet(set) {
 	const dirs = MODES.map(ell => join(OUT, bakeDir(base, DECODE_VER, ell)));
 	if (!FORCE && dirs.every(d => existsSync(join(d, "manifest.json")))) {
 		const holes = REDO_UNBAKED && dirs.some(d => { try { return JSON.parse(readFileSync(join(d, "manifest.json"), "utf8")).unbaked?.length > 0; } catch { return true; } });
-		if (!holes) return "skip";
+		// 橋梁は接地の版（manifest.bg）が古ければ焼き直す（BRID_GROUND_VER・2026-12-14＝バッチ最低点→地物ごとの最低点）
+		const oldGround = brid && dirs.some(d => { try { return (JSON.parse(readFileSync(join(d, "manifest.json"), "utf8")).bg | 0) !== BRID_GROUND_VER; } catch { return true; } });
+		if (!holes && !oldGround) return "skip";
 	}
 	const t0 = performance.now();
 	let leaves = null;   // 走査（tileset の直列往復）は回線飽和時に "fetch failed" で丸ごと落ちる（hpc 実測 24 件/バースト）＝3 回まで待って再試行
@@ -107,31 +113,37 @@ async function bakeSet(set) {
 	leaves.sort((a, b) => d2(a) - d2(b));
 	const prefix = commonPrefix(leaves.map(t => t.uri));
 	const tiles = leaves.map(t => t.uri.slice(prefix.length));
-	const man = MODES.map(ell => ({ ver: DECODE_VER, plq: PLQ_VER, base, ward: set.name, brid, ell, wardBbox, prefix, tiles, batch: BATCH, batches: [], unbaked: [], pack: PACK_GEN, ts: 0 }));
+	const man = MODES.map(ell => ({ ver: DECODE_VER, plq: PLQ_VER, base, ward: set.name, brid, ...(brid && { bg: BRID_GROUND_VER }), ell, wardBbox, prefix, tiles, batch: BATCH, batches: [], unbaked: [], ...(brid && { empty: [] }), pack: PACK_GEN, ts: 0 }));
 	for (const d of dirs) mkdirSync(d, { recursive: true });
 	let bytesRaw = 0, bytesPlq = 0, k = 0;
 	let failedTiles = 0;
+	const kept = new Set(); bridgeDedupe.dropped.clear();   // 橋梁：このセットに残した／隣の区で焼き済みとして捨てた gml_id（bridge-ids.json＝検分用・R2 へは上げない）
 	for (let i = 0; i < leaves.length; i += BATCH) {
 		const all = leaves.slice(i, i + BATCH);
 		const failed = await prefetchTiles(all.map(t => t.uri));
 		const slice = all.filter(t => !failed.has(t.uri)), ti = [];
 		all.forEach((t, j) => { if (failed.has(t.uri)) { for (const mm of man) mm.unbaked.push(i + j); failedTiles++; } else ti.push(i + j); });
 		if (!slice.length) { bodyCache.clear(); k++; continue; }
+		const sk0 = bridgeDedupe.skipped;
 		for (let m = 0; m < MODES.length; m++) {
 			setDecodeEnv({ ell: MODES[m] });
 			let mesh = null;
 			try { mesh = await decodeBatch(base, slice, null, wardBbox, null, brid, null, null); }
 			catch (e) { console.warn(`  ${set.name}: batch ${k} decode failed (${MODES[m] ? "ell" : "sphere"})`, e?.message ?? e); }
+			// 橋梁：三角形が全部「隣の区で焼き済み」で外れた＝空（unbaked にするとブラウザが生経路で拾い直し、外した重複が戻る）
+			if (!mesh && brid && bridgeDedupe.skipped > sk0) { man[m].empty.push(...ti); continue; }
 			if (!mesh) { man[m].unbaked.push(...ti); continue; }
 			const u8 = packPLQ(mesh);
 			writeFileSync(join(dirs[m], `b${k}.plq`), u8);
 			bytesRaw += mesh.pos.byteLength + mesh.nrm.byteLength + mesh.idx.byteLength; bytesPlq += u8.length;
 			man[m].batches.push({ f: `b${k}.plq`, t: ti, bbox: mesh.bbox, tris: mesh.idx.length / 3, bytes: u8.length });
 		}
+		if (brid) { for (const g of bridgeDedupe.seen) { bridgeDedupe.skip.add(g); kept.add(g); } bridgeDedupe.seen.clear(); }   // 球・楕円体の両方を焼いた後に「焼いた橋」へ＝後の区の同じ橋は捨てる
 		bodyCache.clear();
 		k++;
 	}
 	for (let m = 0; m < MODES.length; m++) { man[m].ts = Date.now(); writeFileSync(join(dirs[m], "manifest.json"), JSON.stringify(man[m])); }
+	if (brid) { writeFileSync(join(dirs[0], "bridge-ids.json"), JSON.stringify({ kept: [...kept], dropped: [...bridgeDedupe.dropped] })); if (bridgeDedupe.dropped.size) console.log(`  ${set.name}: 区境の重複 ${bridgeDedupe.dropped.size} 本を外した（先に焼いた区に残す）`); }
 	const dt = (performance.now() - t0) / 1000;
 	console.log(`  ${set.name}: ${leaves.length} 枚 ${k} バッチ ×${MODES.length} raw ${fmt(bytesRaw)} → plq ${fmt(bytesPlq)} (${(bytesPlq / bytesRaw * 100).toFixed(0)}%) ${dt.toFixed(0)}s${man.some(x => x.unbaked.length) ? ` ⚠unbaked ${man.map(x => x.unbaked.length).join("/")} (fetch失敗 ${failedTiles})` : ""}`);
 	return "ok";
