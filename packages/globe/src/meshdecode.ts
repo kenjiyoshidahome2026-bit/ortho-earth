@@ -198,7 +198,9 @@ export const DECODE_VER = 5;   // v5: 空中部材の借り接地（詳細は me
 // 変えた時はこちらを上げる（IDB の meta.bg・R2 の manifest.bg と突合＝不一致の橋梁は焼き直し/生経路）。
 // 1（2026-12-14）：「バッチ最低点」→「地物（gml_id）ごとの最低点」。バッチ最低点は区の端の谷の橋（新宿区＝飯田橋の 36m）が
 // 区全体の基準になり、台地（西新宿 70〜80m）の橋が 25m 級浮いた。隣の区の束にも同じ橋があると高さ違いの二重に見えた。
-export const BRID_GROUND_VER = 1;
+// 2（2026-12-14）：焼きは「その場所の地面（地理院の標高＋ジオイド）」が基準（setDecodeEnv の bridgeGround）。地物ごとの最低点では
+// 空中の連絡橋（江東区 154m）・歩道橋（西新宿 7dd0d7f6 の 7.4m）が地面まで下がった（実測 92 本）。生経路は 1 のまま（最低点）。
+export const BRID_GROUND_VER = 2;
 /** プリミティブの batch id（地物の番号）の頂点属性：_BATCHID／_FEATURE_ID_0（3D Tiles 1.1）／loaders.gl が名を付け替えた CUSTOM_ATTRIBUTE_n（1 本だけの時） */
 function batchIdOf(attrs: Record<string, { value?: ArrayLike<number> } | undefined> | undefined): ArrayLike<number> | null {
 	if (!attrs) return null;
@@ -229,9 +231,14 @@ let EXCLUDE: Set<string> | null = null;   // 捨てる gml_id（plateau-exclude.
  *  skip＝既に焼いた gml_id（その三角形を捨てる）・seen＝このバッチで出した gml_id を足す（呼び手が球・楕円体の両方を焼いた後に skip へ移す）。 */
 export interface BridgeDedupe { skip: Set<string>; seen: Set<string>; skipped?: number; /** 捨てた gml_id（記録用・任意） */ dropped?: Set<string> }
 let BRIDGE_DEDUPE: BridgeDedupe | null = null;   // base URL → Set(gml_id)＝捨てる地物（public/plateau-exclude.json・焼きと生経路で共用）
-export function setDecodeEnv({ ell, tileConcurrency, exclude, bridgeDedupe }: { ell?: boolean; tileConcurrency?: number; exclude?: Record<string, string[]> | null; bridgeDedupe?: BridgeDedupe | null } = {}): void {
+/** 橋梁の接地の地面（2026-12-14・本人裁定「その場所の地面を基準に」）：pts＝[lonRad, latRad]…（地物ごとの一番低い頂点）→ その点の地面の楕円体高（m）・不明は NaN。
+ *  焼き（Node）が地理院の標高＋ジオイドで渡す。無い時（ブラウザの生経路）・NaN の地物は「地物ごとの最低点」。 */
+export type BridgeGround = (pts: Float64Array) => Promise<Float64Array>;
+let BRIDGE_GROUND: BridgeGround | null = null;
+export function setDecodeEnv({ ell, tileConcurrency, exclude, bridgeDedupe, bridgeGround }: { ell?: boolean; tileConcurrency?: number; exclude?: Record<string, string[]> | null; bridgeDedupe?: BridgeDedupe | null; bridgeGround?: BridgeGround | null } = {}): void {
 	if (ell !== undefined) { ELL = !!ell; EARTH_W = ELL ? 6378137 : 6371000; }
 	if (bridgeDedupe !== undefined) BRIDGE_DEDUPE = bridgeDedupe;
+	if (bridgeGround !== undefined) BRIDGE_GROUND = bridgeGround;
 	if (tileConcurrency) TILE_CONCURRENCY = tileConcurrency;
 	// 除外は gml_id で全部のセットに効かせる（2026-12-14）：区境の橋は隣の区のデータにも同じ gml_id で入っている＝新宿区で外した d334ce6c が渋谷区のデータから出ていた。
 	// gml_id は UUID＝セットをまたいでも衝突しない。ファイルの形（base URL → 配列）はそのまま＝どの区で見つけたかの記録に使う
@@ -617,7 +624,18 @@ export async function decodeBatch(base: string, leaves: LeafTile[], wardMask: Ui
 		segs.length = 0;
 	}
 	if (brid && featMiss) console.warn("[mesh] bridge without batch ids: batch-lowest grounding", base, featMiss);
-	return feat ? finishMesh(geo, outNrm, rawIdx, minH, wardMask, wardBbox, brid, null, false, false, feat) : finishMesh(geo, outNrm, rawIdx, minH, wardMask, wardBbox, brid);
+	let featGround: Map<number, number> | null = null;
+	if (feat && BRIDGE_GROUND) {   // 地物ごとの一番低い頂点 → 地面の楕円体高（1 回で問う）
+		const low = new Map<number, number>();   // 地物キー → 最低頂点の番号
+		for (let i = 0; i < totalV; i++) { const k = feat[i]; if (!k) continue; const j = low.get(k); if (j === undefined || geo[i*3+2] < geo[j*3+2]) low.set(k, i); }
+		const keys = [...low.keys()], pts = new Float64Array(keys.length * 2);
+		keys.forEach((k, n) => { const i = low.get(k)!; pts[n*2] = geo[i*3]; pts[n*2+1] = geo[i*3+1]; });
+		const g = await BRIDGE_GROUND(pts);
+		featGround = new Map();
+		keys.forEach((k, n) => { if (Number.isFinite(g[n])) featGround!.set(k, g[n]); });
+		console.log(`[mesh] bridge ground: ${featGround.size}/${keys.length} features on DEM+geoid`, base);
+	}
+	return feat ? finishMesh(geo, outNrm, rawIdx, minH, wardMask, wardBbox, brid, null, false, false, feat, featGround) : finishMesh(geo, outNrm, rawIdx, minH, wardMask, wardBbox, brid);
 }
 
 // 後段＝「経緯度＋法線＋index の生メッシュ」を GPU へ送る形に仕上げる（dedup→bbox→剛体接地→LOD 焼き→RTE→被覆マスク断片→溶接）。
@@ -635,7 +653,7 @@ export function geoWorld<O extends { [i: number]: number }>(lon: number, lat: nu
 	out[0] = horiz * Math.cos(lon); out[1] = ELL_RAX * sp / w + hr * sp / ELL_RAX; out[2] = horiz * Math.sin(lon);
 	return out;
 }
-export function finishMesh(geo: Float64Array, outNrm: Int8Array, rawIdx: Uint32Array, minH: number, wardMask: Uint8Array | null, wardBbox: ArrayLike<number> | null, brid: boolean, extra: { uv: Float32Array; col: Uint8Array; mc?: Float32Array; uvm?: Float32Array } | null = null, groundBatch = brid, keepOpposite = false, feat: Uint32Array | null = null): MeshOut {   // extra＝{uv,col}（模型）＝頂点属性を素通し・溶接しない。feat＝頂点ごとの地物キー（橋梁・0＝不明）＝同じ地物は一体で接地
+export function finishMesh(geo: Float64Array, outNrm: Int8Array, rawIdx: Uint32Array, minH: number, wardMask: Uint8Array | null, wardBbox: ArrayLike<number> | null, brid: boolean, extra: { uv: Float32Array; col: Uint8Array; mc?: Float32Array; uvm?: Float32Array } | null = null, groundBatch = brid, keepOpposite = false, feat: Uint32Array | null = null, featGround: Map<number, number> | null = null): MeshOut {   // extra＝{uv,col}（模型）＝頂点属性を素通し・溶接しない。feat＝頂点ごとの地物キー（橋梁・0＝不明）＝同じ地物は一体で接地
 	// 重複三角形（double-sided/coincident 面）除去＝マダラ(z-fight)の元を断つ。頂点位置(丸め)の3つ組で判定＝巻き順・頂点共有に非依存。
 	// 重複は同一タイル内（nusamai両面出力等）が支配的＝バッチ内 dedup で実質すべて捕まる。
 	const M = geo.length / 3;
@@ -740,6 +758,21 @@ export function finishMesh(geo: Float64Array, outNrm: Int8Array, rawIdx: Uint32A
 			if (minAlt[r] - g > 8) borrowed.set(r, g);
 		}
 		for (const [r, g] of borrowed) minAlt[r] = g;
+	}
+	// 橋梁の地面（featGround＝地物キー → その場所の地面の楕円体高）：借り接地・最低点より優先＝連絡橋・歩道橋は元の高さ、川の橋脚は水面下へ。
+	// 成分＝剛体（つながった高架は継ぎ目で段を作らない）。成分が 1 地物ならその地物の地面。地物どうしが頂点を共有して 1 成分になった
+	// （連続する高架・取り付け部）なら、各地物の地面の最小と最大の中ほど＝どの地物の誤差も地面の差の半分まで
+	// （「一番低い頂点の地物の地面」は渋谷・港・江東の連続高架で他の地物が 4〜8m 沈んだ・2026-12-14 実測）
+	if (feat && featGround && featGround.size) {
+		const gLo = new Float64Array(M).fill(Infinity), gHi = new Float64Array(M).fill(-Infinity), seen = new Set<number>();
+		for (let i = 0; i < M; i++) {
+			const k = feat[i]; if (!k) continue;
+			const r = find(i), key = r * 4294967296 + k;   // 成分×地物の初出だけ
+			if (seen.has(key)) continue; seen.add(key);
+			const g = featGround.get(k); if (g === undefined) continue;
+			if (g < gLo[r]) gLo[r] = g; if (g > gHi[r]) gHi[r] = g;
+		}
+		for (let r = 0; r < M; r++) if (gLo[r] !== Infinity) minAlt[r] = (gLo[r] + gHi[r]) / 2;
 	}
 	// LOD並べ替え＝gintのVWランクのメッシュ版：三角形を建物（連結成分）の高さ降順に並べ、描画は index 先頭 count で
 	// 打ち切れる形に焼く。lodCounts[k]＝高さ LOD_H[k] 以上の建物だけ描く時の drawElements count（CPUゼロ・シェーダ変更ゼロ）。

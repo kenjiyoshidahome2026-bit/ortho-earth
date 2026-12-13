@@ -31,6 +31,7 @@ import { meshToHpxTiles, meshComponents } from "../../../packages/ortho-core/scr
 import { encodeMltMeshLayer, Z_UNIT_M } from "../../../packages/tile-formats/src/mlt-mesh.ts";
 import { hpxPath, hpxLatMode } from "../../../packages/ortho-core/src/healpix.ts";
 import { setsToRead } from "./plateau-heights.mjs";
+import { bridgeGround } from "./lib/bridge-ground.mjs";
 import { register } from "node:module";
 register("../../../packages/tile-formats/src/node-hook.mjs", import.meta.url);   // @maplibre/mlt の拡張子なしの import を Node で解く（欠片をまとめる時の解読）
 const { decodeMLT } = await import("../../../packages/tile-formats/src/mlt.ts");
@@ -131,7 +132,7 @@ async function main() {
 	if (BRIDGES && !BRIDGES_PLQ) {
 		setLoaderOptions({ modules: { draco3d } });
 		const ex = path.join(APP, "public/plateau-exclude.json");
-		setDecodeEnv({ ell: false, tileConcurrency: 8, bridgeDedupe: fg, exclude: fs.existsSync(ex) ? JSON.parse(fs.readFileSync(ex, "utf8")) : null });
+		setDecodeEnv({ ell: false, tileConcurrency: 8, bridgeDedupe: fg, bridgeGround, exclude: fs.existsSync(ex) ? JSON.parse(fs.readFileSync(ex, "utf8")) : null });
 	}
 	for (const set of sets) {
 		k++;

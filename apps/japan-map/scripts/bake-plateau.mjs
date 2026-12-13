@@ -24,6 +24,7 @@ import draco3d from "draco3d";
 import { decodeBatch, setDecodeEnv, collectLeafTiles, DECODE_VER, BRID_GROUND_VER } from "@ortho-earth/globe/meshdecode.js";
 import { packPLQ, unpackPLQ, headPLQ, bakeDir, PLQ_VER } from "@ortho-earth/globe/meshq.js";
 import { NL_REGION } from "@ortho-earth/nl";
+import { bridgeGround } from "./lib/bridge-ground.mjs";
 
 const APP = dirname(dirname(fileURLToPath(import.meta.url)));
 const arg = (k, d = null) => { const a = process.argv.find(s => s.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : (process.argv.includes(`--${k}`) ? true : d); };
@@ -44,7 +45,7 @@ setLoaderOptions({ modules: { draco3d } });
 // 橋梁の区境の重複（区境の橋は両方の区のデータにある）＝同じ回で先に焼いた区に 1 つだけ残す（2026-12-14）。
 // 1 区だけ焼き直すと重複は外れない＝橋梁は全部まとめて焼く（--only=橋梁 --force）
 const bridgeDedupe = { skip: new Set(), seen: new Set(), skipped: 0, dropped: new Set() };
-setDecodeEnv({ bridgeDedupe, tileConcurrency: 8, exclude: REGION === "jp" && existsSync(join(APP, "public/plateau-exclude.json")) ? JSON.parse(readFileSync(join(APP, "public/plateau-exclude.json"), "utf8")) : null });   // 捨てる地物（精査裁定）
+setDecodeEnv({ bridgeDedupe, ...(REGION === "jp" && { bridgeGround }), tileConcurrency: 8, exclude: REGION === "jp" && existsSync(join(APP, "public/plateau-exclude.json")) ? JSON.parse(readFileSync(join(APP, "public/plateau-exclude.json"), "utf8")) : null });   // 捨てる地物（精査裁定）
 
 // b3dm はバッチ単位で「先に全部取ってから」デコードする（プロセス内キャッシュ・バッチ完了で捨てる）：
 // ①球/楕円体の 2 回目デコードで取り直さない ②取れなかったタイルは両モードから同じように外して unbaked に記す
