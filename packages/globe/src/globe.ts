@@ -4236,7 +4236,19 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 					buildings: hpxBldLayer && cam.zoom >= (EQT?.buildingsMinZoom ?? 14) ? { layer: hpxBldLayer, id: "buildings" } : null }) as never;
 			};
 			let t = 0, last = 0;
-			const run = () => { t = 0; last = performance.now(); flow.update(cam, size.w, size.h, { groundR: groundRNow() }); if (hpxDest) hpxAhead?.(hpxDest); };   // 行き先は今の地面の高さ・段の粘りで選び直す（着いた時の選びに寄せる）
+			// 引きずり・慣性の先読み（2026-12-15・Kenji と合意した B：引きずっている間の楔）：選び直しは 150 ms ごと・1 枚は 60〜130 ms で届く＝入ってくる縁は
+			//   選ばれるまでと届くまでの間ずっと空いた。飛行（行き先 hpxDest があるのは飛行の終わりまで）でない動きは、直前の動きの速さのまま HPX_LOOK 秒先の視点を行き先として先に読む（飛行の行き先と同じ控え）
+			const HPX_LOOK = qNum(/[?&]hpxlook=([\d.]+)/, 0.4);
+			let pc: { lon: number; lat: number; zoom: number; t: number } | null = null;
+			const lookAhead = (now: number): void => {
+				if (!hpxAhead || HPX_LOOK <= 0) { pc = null; return; }
+				const c = { lon: cam.center[0], lat: cam.center[1], zoom: cam.zoom, t: now }, p = pc; pc = c;
+				if (!p || now - p.t > 400 || now - p.t < 1) { hpxAhead(null); return; }
+				const k = HPX_LOOK * 1000 / (now - p.t), dLon = ((c.lon - p.lon + 540) % 360) - 180, dLat = c.lat - p.lat, dZ = c.zoom - p.zoom;
+				if (Math.abs(dLon) + Math.abs(dLat) < 1e-9 && Math.abs(dZ) < 1e-6) { hpxAhead(null); return; }
+				hpxAhead({ lon: ((c.lon + dLon * k + 540) % 360) - 180, lat: Math.max(-85, Math.min(85, c.lat + dLat * k)), zoom: c.zoom + dZ * k, pitch: cam.pitch, bearing: cam.bearing, roll: cam.roll });
+			};
+			const run = () => { t = 0; const now = last = performance.now(); flow.update(cam, size.w, size.h, { groundR: groundRNow() }); if (hpxDest) { pc = null; hpxAhead?.(hpxDest); } else lookAhead(now); };   // 行き先は今の地面の高さ・段の粘りで選び直す（着いた時の選びに寄せる）
 			const onMove = () => { if (t) return; const wait = 150 - (performance.now() - last); wait <= 0 ? run() : (t = window.setTimeout(run, wait)); };
 			map.on("move", onMove); map.on("settle", onMove); run(); hpxReselect = onMove;
 			// 飛行の行き先を飛んでいる間に読む（2026-12-11・Cesium は飛行中に読み終える）：行き先の視点で選んで控えへ。着いたら控えから出る
