@@ -52,4 +52,12 @@ t("同じ key の二重 enqueue は拒む・done の過剰呼びで負になら�
 	assert.equal(q.enqueue("w", P(0, 1), "w"), true); assert.equal(q.enqueue("w", P(0, 1), "w2"), false);
 	q.done(0); q.done(0); q.done(0); assert.deepEqual(q.stats(), { queued: 0, inflight: 0 });   // 1 回目で w が出て 2 回目で終わり・3 回目は負にならない
 });
+t("slot を決めた物はその slot だけが取る（控えを持つ worker）・他は空いた slot へ", () => {
+	const { q, sent } = mk(2, 1);
+	q.enqueue("a", P(0, 0), "a"); q.enqueue("b", P(0, 1), "b");   // 2 本とも塞がる
+	q.enqueue("pin1", P(0, 0), "pin1", 1); q.enqueue("free", P(0, 5), "free");
+	q.done(0);   // slot 0 は pin1 を取れない＝free
+	assert.deepEqual(sent[sent.length - 1], ["free", 0]);
+	q.done(1); assert.deepEqual(sent[sent.length - 1], ["pin1", 1]);
+});
 console.log(`tilequeue: ${n} ok`);

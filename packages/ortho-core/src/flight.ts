@@ -265,6 +265,8 @@ export function glidePathPlan(cam0: FlightTarget, env: FlightEnv, pts: PathPoint
 /** createFlight の引数 */
 export interface CreateFlightOptions {
 	cam: CameraPose; viewW: () => number; maxPitch: number; minZoom?: number; onMove: () => void; onFlying?: (on: boolean) => void;
+	/** 飛行の行き先（始めに 1 回・終わり／中止で null）＝行き先のタイルを先に読む（2026-12-11） */
+	onPlan?: (dest: FlightTarget | null) => void;
 	/** 飛行の時計（C10・map.setNow で止められる＝決定論の撮影） */
 	now?: () => number;
 	/** 1 フレームの刻みの上限（止めた時計では無限＝呼び手が決める） */
@@ -295,7 +297,7 @@ export interface FlightController {
 //   cam＝{center,zoom,pitch,bearing} を直接書く（描画は onMove が飛ばす）。viewW()＝視野幅px（van Wijk の尺）。
 //   plan.*＝時刻評価プランを「今の env（視野幅等）」で構築する口（cam0 省略=現カメラ）＝スクラブ（map.sceneTimeline）の材料。
 const STEP_MAX_MS = 35;   // 1 フレームの刻みの上限（ms）＝低 fps では「大股に飛ぶ」でなく「ゆっくり滑る」（createFlight の注を参照）
-export function createFlight({ cam, viewW, maxPitch, minZoom = 0, onMove, onFlying = () => {}, now = () => performance.now(), stepMax = () => STEP_MAX_MS }: CreateFlightOptions): FlightController {   // now＝飛行の時計（C10・map.setNow で止められる＝決定論の撮影）・stepMax＝1 フレームの刻みの上限（止めた時計では無限＝呼び手が決める）
+export function createFlight({ cam, viewW, maxPitch, minZoom = 0, onMove, onFlying = () => {}, onPlan, now = () => performance.now(), stepMax = () => STEP_MAX_MS }: CreateFlightOptions): FlightController {   // now＝飛行の時計（C10・map.setNow で止められる＝決定論の撮影）・stepMax＝1 フレームの刻みの上限（止めた時計では無限＝呼び手が決める）
 	let flight: { cancel: () => void } | null = null;
 	const snap = (): FlightTarget => ({ lon: cam.center[0], lat: cam.center[1], zoom: cam.zoom, pitch: cam.pitch!, bearing: cam.bearing!, roll: cam.roll || 0 });
 	let maxPitchCur = maxPitch, minZoomCur = minZoom;   // 実行時に変えられる（app の setMaxPitch/setZoomMin＝飛行の着地も上限/床に従う）
@@ -310,9 +312,11 @@ export function createFlight({ cam, viewW, maxPitch, minZoom = 0, onMove, onFlyi
 		if (flight) flight.cancel();
 		let cancelled = false, done!: () => void;
 		const settled = new Promise<void>(res => { done = res; });
-		flight = { cancel: () => { cancelled = true; onFlying(false); flight = null; done(); } };
+		const fin = (): void => { onPlan?.(null); done(); };
+		flight = { cancel: () => { cancelled = true; onFlying(false); flight = null; fin(); } };
 		onFlying(true);
-		if (!plan || !(plan.dur > 0)) { onFlying(false); flight = null; done(); return settled; }   // 変化なし（glide の全チャンネル一致等）＝即着地扱い
+		if (!plan || !(plan.dur > 0)) { onFlying(false); flight = null; fin(); return settled; }
+		if (onPlan) { const d = plan.at(plan.dur); onPlan({ lon: d.lon, lat: d.lat, zoom: d.zoom, pitch: d.pitch, bearing: d.bearing, roll: d.roll ?? cam.roll ?? 0 }); }   // 変化なし（glide の全チャンネル一致等）＝即着地扱い
 		let landed = false;
 		let t = 0, last = now();
 		const step = (): void => {
@@ -325,7 +329,7 @@ export function createFlight({ cam, viewW, maxPitch, minZoom = 0, onMove, onFlyi
 			if (t < plan.dur) {
 				if (!landed && t >= plan.land) { landed = true; onFlying(false); }   // ③着地＝重い自動ロード解禁（次の onMove から動く。起こしはこの後）
 				requestAnimationFrame(step);
-			} else { if (!landed) onFlying(false); flight = null; onMove(); done(); }
+			} else { if (!landed) onFlying(false); flight = null; onMove(); fin(); }
 		};
 		requestAnimationFrame(step);
 		return settled;

@@ -3,7 +3,7 @@
 // 重複面dedup→RTE delta を行い、完成したバッチから順に render worker へ直結ポートで transfer 送信＝逐次表示。
 // 区全体を待たず「目の前のビルが数秒で立ち始める」。被覆マスクは区単位で累積（シェーダのマスクスロットを消費しない）。
 // main.js 側は複数のこの worker をプールし、base URL のハッシュで固定ルーティング（同じ地区は常に同じ worker＝内部cacheが効く）。
-import { decodeBatch, setDecodeEnv, resolveUrl, collectLeafTiles, MASK_N, maskNOf, DECODE_VER } from "./meshdecode.ts";
+import { decodeBatch, setDecodeEnv, resolveUrl, collectLeafTiles, MASK_N, maskNOf, DECODE_VER, BRID_GROUND_VER } from "./meshdecode.ts";
 import { liteIndex, liteReorder } from "./meshlite.ts";
 import { fetchOrPack } from "./packfetch.ts";   // 通信なしは端末の束から（worker は頁の SW の外・完全オフライン 2026-11-12）
 import { windToNormals } from "./meshwind.ts";   // 軽量 index（?meshlite=A＝面積 A m² 未満の三角形を落とす）＝焼き・写し・生経路の全部が通る sendBatch で 1 回   // 葉走査（collectLeafTiles/volRect/resolveUrl）は焼きスクリプトと共有＝meshdecode 側へ（2026-09-07）
@@ -17,11 +17,11 @@ import type { LoadedBatch, OpfsStore } from "./meshfs.ts";
 /** 区のバッチ（デコード結果・焼きの復元・保存からの読み戻し）＝ヘッダだけの読み（headerOnly）は本体（pos/nrm/idx）を持たない */
 type Batch = LoadedBatch;
 /** 区の台帳（IDB `${base}#meta`）＝partial＝書き途中（再開の土台）・fs＝本体の置き場（"opfs"／無し＝IDB） */
-interface WardMeta { ver: number; partial?: boolean; count: number; mask?: Uint8Array | null; wardBbox?: number[] | null; brid?: boolean; ell?: boolean; ts?: number; bytes?: number; fs?: "opfs" }
+interface WardMeta { ver: number; partial?: boolean; count: number; mask?: Uint8Array | null; wardBbox?: number[] | null; brid?: boolean; /** 橋梁の接地の版（meshdecode.BRID_GROUND_VER） */ bg?: number; /** 建物の OSM 3D との突き合わせの版（BLD_CUT_VER） */ cut?: number; ell?: boolean; ts?: number; bytes?: number; fs?: "opfs" }
 /** 遠景 far-DB（IDB `${base}#far`）＝boxes は [lonMin, latMin, lonMax, latMax, hMax] の平坦列 */
 interface FarRec { ver: number; h: number; ell?: boolean; boxes: Float32Array; ward: string; ts: number }
 /** R2 焼きのマニフェスト（batches の t＝tiles の添字・f＝ファイル名） */
-interface BakeManifest { ver: number; plq: number; brid?: boolean; ell?: boolean; wardBbox?: number[] | null; batches: Array<{ t: number[]; f: string; bbox?: number[] }>; tiles: string[]; prefix: string }
+interface BakeManifest { ver: number; plq: number; brid?: boolean; bg?: number; /** 中身が全部外れたタイル（橋梁の区境の重複）＝焼き済みの空・生経路で拾い直さない */ empty?: number[]; ell?: boolean; wardBbox?: number[] | null; batches: Array<{ t: number[]; f: string; bbox?: number[] }>; tiles: string[]; prefix: string }
 type BakeBatch = BakeManifest["batches"][number];
 /** デコーダ（main が作った worker への直結 port） */
 interface DecWorker { w: MessagePort; busy: boolean }
@@ -33,7 +33,7 @@ interface MeshMsg {
 	meshPort?: MessagePort; ell?: boolean; lowMem?: boolean; mid?: boolean; hi?: boolean; noOpfs?: boolean; farH?: number; noBake?: boolean; bakeUrl?: string; mem?: boolean; decPorts?: MessagePort[]; dec?: number; /** 送る束を建物の高さ順に小分けする上限（千三角形・0＝切らない・?msplit=N） */ split?: number; lite?: number; cull?: number; litemove?: number;
 	map?: Record<string, string[]> | null; center?: number[] | null; ward: string;
 	id: number; base: string; tiles?: string[] | null; name: string; wardBbox: number[] | null; camCenter?: number[] | null; preload?: boolean; brid?: boolean;
-	clip?: ArrayLike<number> | null; tilesetUrl?: string | null; bakeBase?: string | null; doubleSided?: boolean;
+	clip?: ArrayLike<number> | null; tilesetUrl?: string | null; bakeBase?: string | null; doubleSided?: boolean; /** 台帳の cut（OSM の 3D と重なる棟を外した焼きの版） */ cut?: number;
 }
 
 const EARTH_M = 6371000;   // main.js の EARTH_M と同値（建物の接地計算に使う単位球換算）
@@ -442,6 +442,10 @@ let CACHE_MAX = 1;         // 1区あたり~100-160MB（typed array一式）＝�
 // バッチ単位（各10〜20MB。本体の置き場は下の OPFS 二層を参照）＋メタ（IDB `${base}#meta`）。メタが揃って初めて有効＝書き途中の中断は無視される。
 // FMT_VER: デコードパイプライン（接地・dedup・軸変換等）を変えたら上げる＝古い形式のキャッシュを自然無効化。
 // （置き場の別は ver でなく meta.fs＝形式が同じままなら旧焼きは読める）。
+// 建物の焼きの「OSM の 3D と重なる PLATEAU の棟を外した」版（2026-12-14・apps/japan-map/scripts/s3db-plq.mjs）＝台帳のセットの cut（無い＝0）。
+// 区ごとに IDB の焼きに刻む＝外した区だけ古い（外す前の）焼きを捨てて R2 から取り直す（外さなかった区の IDB はそのまま）。
+// ⚠上げる順：R2 に外した焼きを上げてから、cut を書いた台帳のアプリを出す（先に出すと、古い焼きを新しい印で IDB に入れ直してしまう）
+const wardCut = new Map<string, number>();   // 保存キー（storeKey）→ 台帳の cut
 const IDB_FMT_VER = DECODE_VER;   // ＝meshdecode.DECODE_VER（R2 焼きの置き場 v{n}/ と同じ番号）。v5: 空中部材の借り接地＝非連結の冠・段状屋根・塔屋が海抜0へ落ちる問題の根治（西新宿の「二重」）
 const LEAVES_TTL_MS = 7 * 864e5;   // 葉カタログ(#leaves)の鮮度窓。葉URLはcontent-addressed＝失効源は-latestエイリアスの張り替え（年次更新）だけ→7日で安全側
                          // v4: 法線int8量子化(4B/頂点＝1/3)＋建物高さ降順のindex並べ替え+LOD表（サブピクセル建物の打ち切り描画）
@@ -483,7 +487,9 @@ const withTimeout = <T>(p: Promise<T> | T, ms: number, label: string) => new Pro
 async function loadMeta(base: string, brid: boolean): Promise<WardMeta | null> {
 	const idb = await idbReady; if (!idb) return null;
 	const meta = await withTimeout(idb(base + "#meta"), 8000, "IDB meta read").catch(e => { console.warn("[mesh]", e?.message ?? e); return null; }) as WardMeta | null;
-	if (!meta || meta.ver !== IDB_FMT_VER || !!meta.brid !== !!brid || !!meta.ell !== ELL) return null;   // brid不一致＝接地方式が違う焼き／ell不一致＝座標系が違う焼き＝無効（モード切替で自然再焼き）
+	if (!meta || meta.ver !== IDB_FMT_VER || !!meta.brid !== !!brid || !!meta.ell !== ELL) return null;
+	if (brid && (meta.bg ?? 0) !== BRID_GROUND_VER) return null;
+	if (!brid && (meta.cut ?? 0) !== (wardCut.get(base) ?? 0)) return null;   // 建物：OSM の 3D と重なる棟を外す前（後）の焼き＝無効   // 橋梁の接地が古い焼き（バッチ最低点）＝無効（建物は触らない）   // brid不一致＝接地方式が違う焼き／ell不一致＝座標系が違う焼き＝無効（モード切替で自然再焼き）
 	if (meta.fs === "opfs" && !ofs) return null;
 	return meta;
 }
@@ -670,8 +676,8 @@ async function bakeManifest(base: string, brid: boolean, wardBbox: number[] | nu
 	try {
 		m = JSON.parse(new TextDecoder().decode(await bakeBytes(root + bakeDir(base, IDB_FMT_VER, ELL) + "manifest.json")));   // bucket Worker の 404 は {data:null}＝下の検分で落ちる
 		const sameBox = (a: number[] | null | undefined, b: number[] | null) => (!a && !b) || (!!a && !!b && a.length === 4 && a.every((v, i) => Math.abs(v - b![i]) < 1e-9));
-		if (!m || m.ver !== IDB_FMT_VER || m.plq !== PLQ_VER || !!m.brid !== !!brid || !!m.ell !== ELL || !sameBox(m.wardBbox, wardBbox) || !Array.isArray(m.batches) || !Array.isArray(m.tiles)) {
-			if (m && m.ver) console.warn("[mesh] bake manifest ignored (version/mode mismatch)", base, { ver: m.ver, plq: m.plq, brid: m.brid, ell: m.ell });
+		if (!m || m.ver !== IDB_FMT_VER || m.plq !== PLQ_VER || !!m.brid !== !!brid || (brid && (m.bg ?? 0) !== BRID_GROUND_VER) || !!m.ell !== ELL || !sameBox(m.wardBbox, wardBbox) || !Array.isArray(m.batches) || !Array.isArray(m.tiles)) {
+			if (m && m.ver) console.warn("[mesh] bake manifest ignored (version/mode mismatch)", base, { ver: m.ver, plq: m.plq, brid: m.brid, bg: m.bg, ell: m.ell });
 			m = null;
 		}
 	} catch { m = null; }
@@ -850,7 +856,7 @@ async function loadMesh(base: string, tiles: string[] | null | undefined, ward: 
 		const write = async () => {
 			if (wardFs === "opfs") await ofs!.put(sk, i, { ...mesh, tiles: uris });   // 1ファイル=1バッチ・書いたら即close
 			else await idb(`${sk}#${i}`, { ...mesh, tiles: uris });
-			await idb(sk + "#meta", { ver: IDB_FMT_VER, partial: true, count: i + 1, mask: wardMask, wardBbox, brid: !!brid, ell: ELL, ts: Date.now(), bytes: nb, fs: wardFs });
+			await idb(sk + "#meta", { ver: IDB_FMT_VER, partial: true, count: i + 1, mask: wardMask, wardBbox, brid: !!brid, ...(brid ? { bg: BRID_GROUND_VER } : { cut: wardCut.get(sk) ?? 0 }), ell: ELL, ts: Date.now(), bytes: nb, fs: wardFs });
 		};
 		try { await withTimeout(write(), 10000, "store batch"); idbBytes = nb; }
 		catch (e) {
@@ -943,6 +949,7 @@ async function loadMesh(base: string, tiles: string[] | null | undefined, ward: 
 		const dir = bakeRoot + bakeDir(base, IDB_FMT_VER, ELL);
 		const fetchOne = (b: BakeBatch) => { stallTouch(ward, "bake-fetch", b.f); const t0 = performance.now(); const tm = setTimeout(() => console.warn(`[mesh] bake fetch >5s ${ward} ${b.f}`), 5000); return bakeBytes(dir + b.f).then(u8 => unpackPLQ(u8)).catch(e => { console.warn("[mesh] bake batch failed → live path", b.f, e?.message ?? e); return null; }).finally(() => { clearTimeout(tm); if (performance.now() - t0 > 5000) console.warn(`[mesh] bake fetch done after ${((performance.now() - t0) / 1000).toFixed(1)}s ${ward} ${b.f}`); }); };
 		const used = new Set<string>();
+		for (const i of bake.empty || []) { const u = uriOf(i); if (need.has(u)) { used.add(u); tilesDone++; } }   // 空＝描く物が無い（隣の区の束が持つ）
 		// 先読み 3 本（fast）＝bucket Worker の 1 往復 ~1s（エッジ未キャッシュ時）を重ねる：港区 16 バッチが直列 1 本先読みで 20s、
 		// エッジ温まり後 7s の本番実測（9/8）＝往復待ちが支配的。slow は 1 本ずつ＋間隔（帯域を現役区へ）
 		const DEPTH = 3, inflight: Array<Promise<PlqMesh | null>> = []; let nextIdx = 0;
@@ -1002,7 +1009,7 @@ async function loadMesh(base: string, tiles: string[] | null | undefined, ward: 
 	const storing = (async () => {
 		const idb = await idbReady; if (!idb || idbFail) return;   // idbFail＝部分metaのまま残す（次回再開が続きを試す）
 		try {
-			await withTimeout(idb(sk + "#meta", { ver: IDB_FMT_VER, count: batchCount, mask: wardMask, wardBbox, brid: !!brid, ell: ELL, ts: Date.now(), bytes: idbBytes, fs: wardFs }), 10000, "IDB meta write");
+			await withTimeout(idb(sk + "#meta", { ver: IDB_FMT_VER, count: batchCount, mask: wardMask, wardBbox, brid: !!brid, ...(brid ? { bg: BRID_GROUND_VER } : { cut: wardCut.get(sk) ?? 0 }), ell: ELL, ts: Date.now(), bytes: idbBytes, fs: wardFs }), 10000, "IDB meta write");
 			console.log("[mesh] save complete", base, `(${batchCount} batches)`);
 			await withTimeout(idbEvict(sk), 20000, "IDB evict");
 		} catch (e) { console.warn("[mesh] save failed (display unaffected)", e); }
@@ -1073,8 +1080,9 @@ self.onmessage = async (e: MessageEvent<MeshMsg>) => {
 		self.postMessage({ type: "idbDeleted", base, n });
 		return;
 	}
-	const { id, base, tiles, name, wardBbox, camCenter, preload, brid, clip, tilesetUrl, bakeBase, doubleSided } = e.data;
+	const { id, base, tiles, name, wardBbox, camCenter, preload, brid, clip, tilesetUrl, bakeBase, doubleSided, cut } = e.data;
 	if (doubleSided) doubleSidedWards.add(name); else doubleSidedWards.delete(name);
+	wardCut.set(storeKey(base), cut ?? 0);
 	try {
 		cancelled.delete(base);   // 新規要求＝キャンセル旗を降ろす（再訪はゼロから正規に読み直す）
 		if (!preload) lane.set(base, "fast");   // 新規の表ロードは fast lane から

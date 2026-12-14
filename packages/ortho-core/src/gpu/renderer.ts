@@ -125,6 +125,8 @@ export interface RendererGPUOptions {
 	gndMipSep?: boolean;
 	/** タイル単位の地面（?ground=tiles）の色を、タイルごとの絵に焼いて引く（?groundcol=0＝従来＝地面アトラスの経緯度の窓から）。既定＝焼く */
 	groundCol?: boolean;
+	/** タイル単位の地面が見える所を全部覆っている間も、標高アトラスの地形を下に描き続ける（?groundatlas=1＝従来・比べる用）。既定＝覆っている間は描かない */
+	groundAtlas?: boolean;
 	/** 深度を FS で書くパイプラインの頂点 z を線形にして、この距離（単位球）の near 面で GPU に切らせる（?nearclip=M・既定 0＝従来＝切らない。wgsl.ts nearClipZ） */
 	nearClip?: number;
 	/** clip 空間の倍率＝2^N（?clipk=N・既定 0＝倍率なし）。packFrame が mvp／clipT／clipMesh を K 倍して渡す＝斉次座標なので絵は不変、近景の極小の w を Mali の固定機能から遠ざける（wgsl.ts wTrue） */
@@ -3173,6 +3175,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 	interface GroundCol { tex: GPUTexture; view0: GPUTextureView; size: number; levels: number; sig: string }
 	const groundTiles = new Map<string, GroundTile>();
 	let groundColBytes = 0, groundColBaked = 0, groundColOn = false;
+	let groundFull = false;   // 出しているタイルの地面が、欲しいタイルを全部（穴なく）覆っている（hpxground が groundShow に添える）＝アトラスの地形を描かなくてよい
+	const triStat = { atlas: 0, ground: 0 };   // 直近フレームの地形の三角形数（アトラス・タイルの地面）＝?perf=1 の物差し（__perf().terr.tris）
 	let groundShow: GroundTile[] = [], groundUnderM = 0, groundUnder = 0, groundInst: GPUBuffer | null = null, groundInstCPU = new Float32Array(0), groundBytes = 0, groundDrawn = 0;
 	function setGroundTile(d: { key: string; patch: GroundPatchData | null }) {
 		const old = groundTiles.get(d.key);
@@ -3198,8 +3202,9 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		t.bg = device.createBindGroup({ layout: bglGroundTex, entries: [{ binding: 0, resource: t.texView }, { binding: 1, resource: groundSamp }, { binding: 2, resource: t.col ? t.col.tex.createView() : groundColDummyView }, { binding: 3, resource: groundColSamp }] });
 	}
 	function groundColFree(t: GroundTile): void { if (!t.col) return; t.col.tex.destroy(); groundColBytes -= Math.round(t.col.size * t.col.size * 4 * 4 / 3); t.col = null; }
-	function setGroundShow(d: { keys: string[]; under?: number } | null) {
+	function setGroundShow(d: { keys: string[]; under?: number; full?: boolean } | null) {
 		groundShow = d ? d.keys.map(k => groundTiles.get(k)).filter((t): t is GroundTile => !!t) : [];
+		groundFull = !!d?.full && !!d && groundShow.length === d.keys.length;   // 描き手に無い番地が混ざれば覆っていない
 		groundUnderM = d && groundShow.length ? d.under ?? 40 : 0;
 		// 出していないタイルの色の絵は捨てる（記憶を出している枚数ぶんに抑える・また出す時に焼き直す）。submit 済みの描画が使っていても destroy は完了を待つ
 		const shown = new Set(groundShow);
@@ -3755,7 +3760,12 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			pass.draw(3);
 		}
 		// 地形サーフェス（標高変位＋hillshade）。深度を書く＝尾根の向こうの基図・建物が隠れる
+		triStat.atlas = 0; triStat.ground = 0;
 		if (terrainActive) {
+			// タイル単位の地面が見える所を穴なく覆っている＝標高アトラスの地形（一様に細かい格子・遠くも同じ細かさ）は描かない。
+			// タイルの地面は遠いほど粗い段（selectHpxLOD）＝傾けても三角形が増えない（2026-12-09・Kenji「傾けるほど遅くなる」）。
+			// 影・断面の派生（PX ≠ P）はタイルの地面の版がまだ無い＝従来どおりアトラスも描く。?groundatlas=1＝常に描く（比べる用）
+			const atlasOff = groundOn && groundFull && PX === P && !rOpts.groundAtlas;
 			pass.setPipeline(PX.terrain);
 			pass.setBindGroup(0, bg0.terrain);
 			pass.setBindGroup(1, paramBG[ROLE.terrain]);
@@ -3763,20 +3773,22 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			if (grp("terrain")) pass.setBindGroup(3, grp("terrain"));
 			pass.setVertexBuffer(0, terrain!.vbo);
 			pass.setIndexBuffer(terrIx.ibo, "uint32");   // 本番か粗い方（pickTerrIx）
-			for (const [f0, n] of nearRuns!) pass.drawIndexed(n, 1, f0);   // 可視チャンクの区間だけ（P4 step B）
+			if (!atlasOff) {
+			for (const [f0, n] of nearRuns!) { pass.drawIndexed(n, 1, f0); triStat.atlas += n / 3; }   // 可視チャンクの区間だけ（P4 step B）
 			if (farActive) {
 				// 遠景メッシュ＝同じ単位格子を遠窓へ2度目のドロー（FS が近窓の内側を discard＝二重描画なし）。
 				// 近を先に描く＝遠の被り分は深度で早期棄却。頂点コストは近と同額＝チルト×深ズーム時のみ発生。
 				pass.setBindGroup(0, bg0.terrainFar);
-				for (const [f0, n] of farRuns!) pass.drawIndexed(n, 1, f0);
+				for (const [f0, n] of farRuns!) { pass.drawIndexed(n, 1, f0); triStat.atlas += n / 3; }
 			}
 			if (nearActive) {   // 近景メッシュ＝同じ単位格子を近景層の窓へ縮めて 3 度目のドロー（主パスはその内側を discard 済み）
 				pass.setBindGroup(0, bg0.terrainNear);
-				for (const [f0, n] of nearRunsF!) pass.drawIndexed(n, 1, f0);
+				for (const [f0, n] of nearRunsF!) { pass.drawIndexed(n, 1, f0); triStat.atlas += n / 3; }
 			}
 			if (fineActive) {   // 足元メッシュ＝同じ単位格子を足元層の窓へ縮めて 4 度目のドロー（近景メッシュパスはその内側を discard 済み）
 				pass.setBindGroup(0, bg0.terrainFine);
-				for (const [f0, n] of fineRuns!) pass.drawIndexed(n, 1, f0);
+				for (const [f0, n] of fineRuns!) { pass.drawIndexed(n, 1, f0); triStat.atlas += n / 3; }
+			}
 			}
 			if (groundOn) {   // タイル単位の地面（RTIN）＝高さは頂点に焼いてある。アトラスの地形は groundUnder だけ下げてある＝この面が表に出る。影を受ける版・切り抜きの版はまだ無い（素の束で描く）
 				pass.setPipeline(P.terrTile);
@@ -3784,7 +3796,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 				pass.setBindGroup(1, paramBG[ROLE.terrain]);
 				pass.setBindGroup(2, climBG);
 				pass.setVertexBuffer(1, groundInst!);
-				for (let i = 0; i < groundShow.length; i++) { const t = groundShow[i]; pass.setBindGroup(3, t.bg); pass.setVertexBuffer(0, t.vbo); pass.setIndexBuffer(t.ibo, "uint32"); pass.drawIndexed(t.count, 1, 0, 0, i); }
+				for (let i = 0; i < groundShow.length; i++) { const t = groundShow[i]; pass.setBindGroup(3, t.bg); pass.setVertexBuffer(0, t.vbo); pass.setIndexBuffer(t.ibo, "uint32"); pass.drawIndexed(t.count, 1, 0, 0, i); triStat.ground += t.count / 3; }
 				groundDrawn = groundShow.length;
 				pass.setPipeline(PX.terrain); pass.setBindGroup(0, bg0.terrain);   // 後ろ（地形の蓋）が前提にする束へ戻す
 				if (grp("terrain")) pass.setBindGroup(3, grp("terrain"));
@@ -4649,7 +4661,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 	return { set, draw, flush, readback, dispose, groundStats: () => ({ tiles: groundTiles.size, shown: groundDrawn, bytes: groundBytes }), lazyPipes: LAZY, gintWarm: rOpts.gintWarm! > 0 ? rOpts.gintWarm! : 0, md: !!md, mdMax: md ? MD_MAX_DRAWS : 0, mdDash: !NO_LX, pt: !!md, gintCtx: () => gctx, clipInfo: () => clipFrame, backend: "webgpu", lost: device.lost, maxTex: device.limits.maxTextureDimension2D,
 		gpuResample, readElevCell,   // 標高セルの GPU 再標本化（perf plan P1 step 1）：terrain.js が記述子を渡す合図／検定の読み戻し
 		pipeLog,   // 作ったパイプラインの帳（label・ms・performance.now()）＝HUD の「遅いフレーム」行がどの本を頼んだ直後の詰まりかを読む（2026-11-07）
-		terrStats: () => ({ ...terrStat, coarse: terrCoarseOn, sub: { ...subStat } }),
+		terrStats: () => ({ ...terrStat, coarse: terrCoarseOn, sub: { ...subStat }, tris: { ...triStat } }),
 		meshStats: () => ({ ...meshStat }),   // 建物メッシュの束の描画の計器（直近フレーム）   // 地形チャンクの刈り（P4 step B）：直近フレームの near/far の描いたチャンク数/総数。coarse＝粗い index で描いた（間引き幅・0＝本番）
 		device, format, gpuInfo, frameInfo: () => frame, passTS, tqTake, gpuErrors,
 		boot: { adapterMs: tAdapter - tBoot0, deviceMs: tDevice - tAdapter, initMs: performance.now() - tDevice },   // 起動の時間割（ms）：adapter 取得／device 取得／init（シェーダ・パイプライン・資源の生成）

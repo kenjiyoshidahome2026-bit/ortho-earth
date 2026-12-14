@@ -5,8 +5,9 @@
 export interface TilePriority { role: number; dist: number }
 export interface TileQueueOptions<T> { slots: number; perSlot: number; dispatch: (item: T, slot: number) => void }
 export interface TileQueue<T> {
-	/** 列に入れる（slot が空いていれば即発送）。同じ key が待っていれば置き換えない（false を返す） */
-	enqueue(key: string, pri: TilePriority, item: T): boolean;
+	/** 列に入れる（slot が空いていれば即発送）。同じ key が待っていれば置き換えない（false を返す）。
+	 *  slot＝その worker だけが取る（控えを持っている worker に寄せる＝読み済みを読み直さない・EqualTiles の標高 2026-12-11）。省く＝どの worker でも */
+	enqueue(key: string, pri: TilePriority, item: T, slot?: number): boolean;
 	/** 待っている物の優先度を付け直す（発送済み・無い物は何もしない） */
 	setPriority(key: string, pri: TilePriority): boolean;
 	/** 待っている物を取り下げる（戻り＝取り下げた item・発送済みなら undefined） */
@@ -19,29 +20,31 @@ export interface TileQueue<T> {
 	stats(): { queued: number; inflight: number };
 }
 export function createTileQueue<T>({ slots, perSlot, dispatch }: TileQueueOptions<T>): TileQueue<T> {
-	const waiting = new Map<string, { pri: TilePriority; item: T }>();
+	const waiting = new Map<string, { pri: TilePriority; item: T; slot?: number }>();
 	const inflight = new Int32Array(slots);
 	const better = (a: TilePriority, b: TilePriority): boolean => a.role !== b.role ? a.role < b.role : a.dist < b.dist;
 	// 一番急ぐ物を 1 件取り出す（線形＝待ちは高々 100 件級・ヒープにするほどでない）
-	const popBest = (): { key: string; item: T } | null => {
+	const popBest = (s: number): { key: string; item: T } | null => {
 		let bk: string | null = null, bp: TilePriority | null = null, bi: T | undefined;
-		for (const [k, v] of waiting) if (!bp || better(v.pri, bp)) { bk = k; bp = v.pri; bi = v.item; }
+		for (const [k, v] of waiting) if ((v.slot == null || v.slot === s) && (!bp || better(v.pri, bp))) { bk = k; bp = v.pri; bi = v.item; }
 		if (bk === null) return null;
 		waiting.delete(bk);
 		return { key: bk, item: bi! };
 	};
-	// 空きのある slot のうち最も空いている物へ、空きが尽きるか待ちが尽きるまで発送
+	// 空きのある slot を空いている順に見て、その slot が取れる一番急ぐ物を発送。どの slot も取れる物が無くなるまで
+	const order: number[] = [];
 	const pump = (): void => {
 		for (;;) {
-			let s = -1; for (let i = 0; i < slots; i++) if (inflight[i] < perSlot && (s < 0 || inflight[i] < inflight[s])) s = i;
-			if (s < 0) return;
-			const n = popBest(); if (!n) return;
-			inflight[s]++;
-			dispatch(n.item, s);
+			order.length = 0; for (let i = 0; i < slots; i++) if (inflight[i] < perSlot) order.push(i);
+			if (!order.length || !waiting.size) return;
+			order.sort((a, b) => inflight[a] - inflight[b]);
+			let sent = false;
+			for (const s of order) { const n = popBest(s); if (!n) continue; inflight[s]++; dispatch(n.item, s); sent = true; break; }
+			if (!sent) return;
 		}
 	};
 	return {
-		enqueue(key, pri, item) { if (waiting.has(key)) return false; waiting.set(key, { pri, item }); pump(); return true; },
+		enqueue(key, pri, item, slot) { if (waiting.has(key)) return false; waiting.set(key, slot == null ? { pri, item } : { pri, item, slot }); pump(); return true; },
 		setPriority(key, pri) { const w = waiting.get(key); if (!w) return false; w.pri = pri; return true; },
 		remove(key) { const w = waiting.get(key); if (!w) return undefined; waiting.delete(key); return w.item; },
 		done(slot) { if (inflight[slot] > 0) inflight[slot]--; pump(); },

@@ -1,7 +1,7 @@
 # .gitignore (ルート直下)
 
 # 依存関係
-node_modules/
+node_modules
 npm-debug.log*
 
 # ビルド出力
@@ -54,3 +54,6 @@ Claude outputs/
 # リポジトリが 5GB を超えたため追跡しない（2026-11-02）。手元（Mac）に置き、残す回は R2 へ。
 # サイトに出るのは publish.mjs が書く apps/www/public/sandcastle の webp だけ。
 /gate-results/
+
+__pycache__/
+*.pyc

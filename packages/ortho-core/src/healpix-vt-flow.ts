@@ -8,7 +8,7 @@
 // 組み立て：builder を渡せば外（globe＝core の tile worker）で。渡さなければ呼んだスレッドで 1 枚ずつ。
 // 注記と建物（2026-11-29・?hpxvt=only）：buildings＝true で建物も結合する・注記は onScene の 3 つ目（出しているタイルの分を並べただけ＝同じ注記は同じ物＝送り側の差分が効く）。
 import type { CameraPose } from "./camera.ts";
-import { hpxId, nestToLonLat, type HpxTile } from "./healpix.ts";
+import { hpxId, nestToLonLat, hpxSortFromCenter, type HpxTile } from "./healpix.ts";
 import { selectHpxLOD, hpxTileScreenPx, selCss, type SelectHpxOptions } from "./healpix-cover.ts";
 import { cameraState, unproject } from "./camera.ts";
 /** 2 点（[経度, 緯度]・度）の角距離（度） */
@@ -94,6 +94,8 @@ export interface HpxVtFlow {
 	/** 視点が変わったら呼ぶ（間引きは呼び手） */
 	/** lift＝地形のリフト球（selectHpxLOD の groundR・farR） */
 	update(cam: CameraPose, W: number, H: number, lift?: { groundR?: number; farR?: number }): void;
+	/** 飛行の行き先を先に読む（着いた時に控えから出す）。null で止める */
+	prefetch(cam: CameraPose | null, W?: number, H?: number, lift?: { groundR?: number; farR?: number }): void;
 	stats(): HpxVtFlowInfo & { bldFill: number; cached: number; /** 持っている組み立て済みタイルの幾何（MB・下敷きと建物の取り足しも） */ cachedMB: number; fetching: number; fetched: number; aborted: number; merges: number; tiles: HpxTile[] };
 	destroy(): void;
 }
@@ -154,6 +156,8 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	let rangeDeg = 0;                                       // その範囲（度・0＝限らない）
 	let extra: HpxTile[] = [];                              // 取り足す建物だけの子（最も細かい段）
 	const inflight = new Map<number, AbortController>();
+	// 飛行の行き先のタイル（2026-12-11・Cesium は飛んでいる間に行き先を読み終える）：今の欲しい分の後に、空いた枠で読んで控えに入れる。止めない・捨てない
+	let ahead: HpxTile[] = [], aheadIds = new Set<number>();
 	let bshown: HpxTile[] = [];
 	// 下敷き（underlay）：祖先 → 組み立て済み。普通のタイルとは中身が違う（層を絞ってある）＝別に持つ。鍵＝hpxId×8＋下敷きの番号
 	const specs = underlay ? ([] as HpxUnderlay[]).concat(underlay).slice(0, 8) : [];
@@ -184,9 +188,14 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	};
 	const drop = (store: Map<number, Entry>, id: number): void => { const e = store.get(id); if (e?.key) sink!.evict([e.key]); store.delete(id); };
 	let under: UT[] = [];
+	const underMo = (sp: HpxUnderlay): number => index ? hpxLevelFloor(index.levels, index.minOrder, sp.maxOrder) : sp.maxOrder;   // 段飛ばしの束＝下敷きの段も束に在る段へ
+	/** 下敷きが一度でも届いた（中身あり・失敗とも）鍵＝取り直し中の失敗で上のタイルを止め続けない */
+	const uLanded = new Set<number>();
+	/** t の下に敷く下敷きが全部届いたか。届く前に t を出すと、陸の色が無い所に道だけが海の色の上に出る（2026-12-13 Kenji：上海の浦東・浦西が水域に見えた） */
+	const underReady = (t: HpxTile): boolean => specs.every((sp, s) => { const mo = underMo(sp); return t.order <= mo || uLanded.has(uid({ t: { order: mo, npix: Math.floor(t.npix / 4 ** (t.order - mo)) }, s })); });
 	const underOf = (ts: HpxTile[]): UT[] => {
 		const m = new Map<number, UT>();
-		specs.forEach((sp, s) => { const mo = index ? hpxLevelFloor(index.levels, index.minOrder, sp.maxOrder) : sp.maxOrder; for (const t of ts) if (t.order > mo) { const u = { t: { order: mo, npix: Math.floor(t.npix / 4 ** (t.order - mo)) }, s }; m.set(uid(u), u); } });   // 段飛ばしの束＝下敷きの段も束に在る段へ
+		specs.forEach((sp, s) => { const mo = underMo(sp); for (const t of ts) if (t.order > mo) { const u = { t: { order: mo, npix: Math.floor(t.npix / 4 ** (t.order - mo)) }, s }; m.set(uid(u), u); } });   // 段飛ばしの束＝下敷きの段も束に在る段へ
 		return [...m.values()];
 	};
 	let mergeT: ReturnType<typeof setTimeout> | 0 = 0, lastKey = "", fetched = 0, aborted = 0, merges = 0, hadScene = false;
@@ -199,10 +208,10 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	/** 下敷きを敷く所＝出しているタイル＋失敗して取り直し待ちの欲しいタイル（中身の代わりに陸の色だけでも出す） */
 	const underCover = (): UT[] => underOf([...shown, ...failedWant()]);
 
-	function update(cam: CameraPose, W: number, H: number, lift: { groundR?: number; farR?: number } = {}): void {
-		if (dead) return;
-		pose = { cam, W, H, lift };
-		if (!index || !faces) return;
+	/** 見える範囲のタイルを選ぶ（今の視点・飛行の行き先の両方に使う）。state は変えない */
+	function choose(cam: CameraPose, W: number, H: number, lift: { groundR?: number; farR?: number }, stk: Set<number>): { want: HpxTile[]; split: Set<number>; far: (t: HpxTile) => boolean; rangeDeg: number; center: [number, number] } {
+		let want: HpxTile[] = [], sticky = stk, far: (t: HpxTile) => boolean = () => false, rangeDeg = 0, center: [number, number];
+		if (!index || !faces) return { want, split: sticky, far, rangeDeg, center: [cam.center[0], cam.center[1]] };
 		// 最も細かい段はタイルごと（2026-12-05・日本だけ Norder 13）：目録の deep の範囲の中は deep.maxOrder・外は maxOrder
 		const deep = index.deep ?? null, top0 = index.maxOrder;
 		center = [cam.center[0], cam.center[1]];
@@ -244,11 +253,18 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			}
 			// 取る順＝手前から：細かい段（近い所ほど細かく選ばれる）が先・同じ段は画面に大きく映る方が先。
 			// 選んだ順（木を降りた順）のままだと、傾けた時に奥のタイルが先に届いて手前が最後に出た（本人 2026-11-30「遠くを先に描いているように見える」）
-			if (want.length > 1) {
-				const st = cameraState(cam, W, H), px = new Map(want.map(t => [t, hpxTileScreenPx(st, t, W, H, select.near)]));
-				want.sort((a, b) => b.order - a.order || px.get(b)! - px.get(a)!);
-			}
+			// 取る順＝地図の中心に近い順（2026-12-10 Kenji「中心からだと綺麗」「上げる順番が最重要」・手前も中心の下にある＝奥は後になる）
+			hpxSortFromCenter(want, center);
 		}
+		return { want, split: sticky, far, rangeDeg, center: center! };
+	}
+
+	function update(cam: CameraPose, W: number, H: number, lift: { groundR?: number; farR?: number } = {}): void {
+		if (dead) return;
+		pose = { cam, W, H, lift };
+		if (!index || !faces) return;
+		const c = choose(cam, W, H, lift, sticky);
+		want = c.want; sticky = c.split; far = c.far; rangeDeg = c.rangeDeg; center = c.center;
 		// 建物の取り足し：最も細かい段の 1 つ粗い段で、画面に大きく映るタイルの子
 		extra = [];
 		if (buildings && bldFillRatio > 0 && cam.zoom >= topMinZoom && style.schema?.buildings && want.length) {
@@ -256,7 +272,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			for (const t of want) { const top = topAt({ order: t.order + 1, npix: t.npix * 4 }); if (t.order === top - 1 && !far(t) && hpxTileScreenPx(st, t, W, H, select.near) >= px) for (let k = 0; k < 4; k++) { const c = { order: top, npix: t.npix * 4 + k }; if (!far(c)) extra.push(c); } }   // 親が近くても、遠い子の建物は取らない
 		}
 		// 要らなくなった取得は止める
-		const wantIds = new Set([...want.map(t => hpxId(t.order, t.npix)), ...extra.map(t => -1 - hpxId(t.order, t.npix))]);   // 取り足しは負の鍵（同じ番地の普通の取得と別）
+		const wantIds = new Set([...want.map(t => hpxId(t.order, t.npix)), ...extra.map(t => -1 - hpxId(t.order, t.npix)), ...aheadIds]);   // 取り足しは負の鍵（同じ番地の普通の取得と別）
 		for (const [id, ac] of inflight) if (!wantIds.has(id)) { ac.abort(); inflight.delete(id); aborted++; }
 		under = underOf(want);
 		const underIds = new Set(under.map(uid));
@@ -272,9 +288,20 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 			const ac = new AbortController(); uinflight.set(id, ac);
 			load(t, "u", u.s, id, ac.signal).then(r => {
 				if (dead || ac.signal.aborted) { if (r.key) sink!.evict([r.key]); return; }
-				landed(ucache, id, t, "u", r);
-			}, e => { if (!ac.signal.aborted) { onError(e, t); landed(ucache, id, t, "u", null); } })
+				uLanded.add(id); landed(ucache, id, t, "u", r);
+			}, e => { if (!ac.signal.aborted) { onError(e, t); uLanded.add(id); landed(ucache, id, t, "u", null); } })
 				.finally(() => { if (uinflight.get(id) === ac) uinflight.delete(id); if (!dead) settle(); });
+		}
+		for (const t of ahead) {   // 行き先を先に（2026-12-11 実測：後回しだと冷えた所で 2 秒の飛行中ずっと枠が来なかった＝途中の景色は流れて見えなくなる）
+			if (inflight.size >= concurrency) break;
+			const id = hpxId(t.order, t.npix);
+			if (cache.has(id) || inflight.has(id)) continue;
+			const ac = new AbortController(); inflight.set(id, ac);
+			load(t, "e", 0, id, ac.signal).then(r => {
+				if (dead || ac.signal.aborted) { if (r.key) sink!.evict([r.key]); return; }
+				landed(cache, id, t, "e", r); fetched++;
+			}, e => { if (!ac.signal.aborted) onError(e, t); })   // 行き先の失敗は持たない（着いてから普通に取り直す）
+				.finally(() => { if (inflight.get(id) === ac) inflight.delete(id); if (!dead) { pump(); settle(); } });
 		}
 		const jobs = [...want.map(t => ({ t, b: false })), ...extra.map(t => ({ t, b: true }))];   // 普通の取得が先・取り足しは後
 		for (const { t, b } of jobs) {
@@ -291,6 +318,15 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 				.finally(() => { if (inflight.get(id) === ac) inflight.delete(id); if (!dead) { pump(); settle(); } });
 		}
 	}
+	/** 飛行の行き先を先に読む（null で止める）。行き先の視点で選び、控えに入れるだけ（出すのは着いてから） */
+	function prefetch(cam: CameraPose | null, W = 0, H = 0, lift: { groundR?: number; farR?: number } = {}): void {
+		if (dead) return;
+		if (!cam || !index) { ahead = []; aheadIds = new Set(); return; }
+		const wantIds = new Set(want.map(t => hpxId(t.order, t.npix)));
+		ahead = choose(cam, W, H, lift, sticky).want.filter(t => !wantIds.has(hpxId(t.order, t.npix)));
+		aheadIds = new Set(ahead.map(t => hpxId(t.order, t.npix)));
+		pump();
+	}
 
 	const bytesOf = (store: Map<number, Entry>): number => { let b = 0; for (const e of store.values()) b += e.p?.bytes ?? 0; return b; };
 	/** 持ちすぎを捨てる：古い順に、枚数（cacheMax）とバイト（mb）のどちらかを越えている間。hold（出している・取っている分）は残す */
@@ -302,25 +338,26 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	}
 	/** 出す集合を決め直し、変わっていれば結合を予約する */
 	function settle(): void {
-		const pending = want.filter(t => !ready(t));
+		const ok = (t: HpxTile): boolean => ready(t) && underReady(t);   // 下敷きの届いていない細かいタイルは、まだ出さない
+		const pending = want.filter(t => !ok(t));
 		const keep = shown.filter(s => ready(s) && !want.some(w => w.order === s.order && w.npix === s.npix) && pending.some(w => hpxOverlap(s, w)));
-		const next = [...want.filter(t => ready(t) && !keep.some(k => hpxOverlap(k, t))), ...keep];
+		const next = [...want.filter(t => ok(t) && !keep.some(k => hpxOverlap(k, t))), ...keep];
 		for (const t of next) touch(hpxId(t.order, t.npix));
 		shown = next;
 		// 持ちすぎを捨てる（出している分と取得中の欲しい分は残す）
-		trim(cache, new Set([...shown, ...want].map(t => hpxId(t.order, t.npix))), cacheMB * 0.6);
+		trim(cache, new Set([...[...shown, ...want].map(t => hpxId(t.order, t.npix)), ...aheadIds]), cacheMB * 0.6);
 		// 取り足しの建物：親が出ている物だけ（親が細かい段に替わったら、その段の建物が出る）
 		const shownIds = new Set(shown.map(t => hpxId(t.order, t.npix)));
 		bshown = extra.filter(t => bcache.has(-1 - hpxId(t.order, t.npix)) && shownIds.has(hpxId(t.order - 1, t.npix >> 2)));
 		trim(bcache, new Set(extra.map(t => -1 - hpxId(t.order, t.npix))), cacheMB * 0.4);
-		if (ucache.size > 96) { const hold = new Set([...under, ...underCover()].map(uid)); for (const id of ucache.keys()) { if (ucache.size <= 96) break; if (!hold.has(id)) drop(ucache, id); } }
+		if (ucache.size > 96) { const hold = new Set([...under, ...underCover()].map(uid)); for (const id of ucache.keys()) { if (ucache.size <= 96) break; if (!hold.has(id)) { drop(ucache, id); uLanded.delete(id); } } }
 		const key = shown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|f" + shown.filter(t => t.order === topAt(t) && far(t)).map(t => t.npix).sort((a, b) => a - b).join(",") + "|b" + bshown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|" + underCover().map(uid).filter(id => ucache.get(id)?.p).sort((a, b) => a - b).join(",");
 		if (key === lastKey) return;
 		lastKey = key;
 		if (!mergeT) mergeT = setTimeout(() => { mergeT = 0; if (!dead) merge(); }, mergeWait);
 	}
 
-	const info = (): HpxVtFlowInfo => ({ shown: shown.length, wanted: want.length, pending: want.filter(t => !ready(t)).length, orders: [...new Set(shown.map(t => t.order))].sort((a, b) => a - b), bldRange: rangeDeg });
+	const info = (): HpxVtFlowInfo => ({ shown: shown.length, wanted: want.length, pending: want.filter(t => !(ready(t) && underReady(t))).length, orders: [...new Set(shown.map(t => t.order))].sort((a, b) => a - b), bldRange: rangeDeg });
 
 	function merge(): void {
 		const top = shown.map(t => cache.get(hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p);
@@ -343,7 +380,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	}
 
 	return {
-		update,
+		update, prefetch,
 		stats: () => ({ ...info(), bldFill: bshown.length, cached: cache.size, cachedMB: +((bytesOf(cache) + bytesOf(bcache) + bytesOf(ucache)) / 1048576).toFixed(3), fetching: inflight.size, fetched, aborted, merges, tiles: shown.slice() }),
 		destroy() { dead = true; for (const tm of retryT) clearTimeout(tm); retryT.clear(); for (const ac of inflight.values()) ac.abort(); inflight.clear(); if (sink) { const keys = [...cache.values(), ...bcache.values(), ...ucache.values()].map(e => e.key).filter((k): k is string => !!k); if (keys.length) sink.evict(keys); } cache.clear(); bcache.clear(); for (const ac of uinflight.values()) ac.abort(); uinflight.clear(); ucache.clear(); if (mergeT) clearTimeout(mergeT); mergeT = 0; },
 	};

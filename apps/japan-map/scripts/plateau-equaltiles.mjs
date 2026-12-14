@@ -12,6 +12,9 @@
 //   --fallback-src=<置き場>  --src に焼きが無い市区町村はここから読む（手元の bake-out/plateau＝bake-plateau.mjs --only-list で足した分）
 //   --bridges  橋梁のセット（plateau-sets.json の noMask・brid）も焼く＝別の層 --bridge-layer（既定 bridges3d）。--all では建物の後ろに足す
 //              （建物の欠片の番号は変わらない＝済んだ建物は飛ばして橋梁だけ焼き足せる）。--only と一緒なら名前に合う橋梁のセットだけ
+//              橋梁は R2 の焼き（PLQ）ではなく配信の 3D Tiles を直に読み、橋（gml_id）ごとに接地し、区境で隣の区のデータにもある同じ橋は 1 つだけ残す
+//              （2026-12-13・PLQ の橋梁はバッチの最低点で接地＝新宿区は飯田橋 36 m 基準で西新宿の橋が約 26 m 浮き、渋谷区の同じ橋と上下 2 段に見えた）。
+//              --bridges-plq で前の読み方（PLQ）。--bridges-only（--all と）＝橋梁だけの束（建物の束の橋の層を差し替える時・patch-mlt-layer.mjs）
 //   --layer    層の名前（既定 buildings3d＝地理院の足形 buildings と同じタイルに並べられる・読む側は両方を描く）
 //   --box      その箱に掛かるバッチだけ（バッチ＝3D Tiles の葉 32 枚ぶん・省けば市区町村の全部）
 //   --compare  同じバッチについて、配られている 3D Tiles（b3dm）の大きさを取り、同じ三角形の glTF（GLB・素のまま／Draco）を作って大きさを比べる
@@ -20,12 +23,15 @@ import fs from "node:fs";
 import zlib from "node:zlib";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { unpackPLQ, bakeDir } from "@ortho-earth/globe/meshq.js";
-import { DECODE_VER } from "@ortho-earth/globe/meshdecode.js";
+import { unpackPLQ, packPLQ, bakeDir } from "@ortho-earth/globe/meshq.js";
+import { DECODE_VER, decodeBatch, setDecodeEnv, collectLeafTiles } from "@ortho-earth/globe/meshdecode.js";
+import { setLoaderOptions } from "@loaders.gl/core";
+import draco3d from "draco3d";
 import { meshToHpxTiles, meshComponents } from "../../../packages/ortho-core/scripts/lib/mesh-tiles.mjs";
 import { encodeMltMeshLayer, Z_UNIT_M } from "../../../packages/tile-formats/src/mlt-mesh.ts";
 import { hpxPath, hpxLatMode } from "../../../packages/ortho-core/src/healpix.ts";
 import { setsToRead } from "./plateau-heights.mjs";
+import { bridgeGround } from "./lib/bridge-ground.mjs";
 import { register } from "node:module";
 register("../../../packages/tile-formats/src/node-hook.mjs", import.meta.url);   // @maplibre/mlt の拡張子なしの import を Node で解く（欠片をまとめる時の解読）
 const { decodeMLT } = await import("../../../packages/tile-formats/src/mlt.ts");
@@ -87,9 +93,17 @@ export async function glbDraco({ pos, idx }, bits = 16) {
 		accessors: [{ componentType: 5126, count: pos.length / 3, type: "VEC3", ...minmax(pos) }, { componentType: 5125, count: idx.length, type: "SCALAR" }] }, bin);
 }
 
+/** 橋梁のセットの葉タイル（tileset の走査・3 回まで）。取れなかった葉が出ると橋が欠けたまま焼ける＝decodeBatch の前に全部取れるか確かめ、取れなければ止める */
+async function bridgeLeaves(set) {
+	let leaves = null;
+	for (let a = 0; a < 3 && !leaves; a++) { try { leaves = await collectLeafTiles(set.base + "tileset.json"); } catch (e) { console.warn(`  ${set.name}：tileset 取れず（${a + 1} 回目）`, e?.message ?? e); await new Promise(r => setTimeout(r, 2000 * (a + 1))); } }
+	if (!leaves) throw new Error(`${set.name}：tileset が取れない`);
+	return leaves;
+}
+
 async function main() {
 	const OUT = arg("out"), SRC = String(arg("src", "https://api.ortho-earth.com/bucket/GIS/plateau/")).replace(/\/?$/, "/"), ONLY = arg("only", "新宿区"), ORDER = +arg("order", 13), EXTENT = +arg("extent", 16384), JOBS = +arg("jobs", 6), COMPARE = !!arg("compare"), ALL = !!arg("all"), LAYER = String(arg("layer", "buildings3d"));
-	const BRIDGES = !!arg("bridges"), BLAYER = String(arg("bridge-layer", "bridges3d"));
+	const BRIDGES_ONLY = !!arg("bridges-only"), BRIDGES = !!arg("bridges") || BRIDGES_ONLY, BLAYER = String(arg("bridge-layer", "bridges3d")), BRIDGES_PLQ = !!arg("bridges-plq");
 	const isBridge = s => !!s.noMask && /brid/.test(s.base), layerOf = s => isBridge(s) ? BLAYER : LAYER;
 	const FALLBACK = arg("fallback-src") ? String(arg("fallback-src")).replace(/\/?$/, "/") : null;
 	const REPL = arg("replaces", "buildings") === true ? [] : String(arg("replaces", "buildings")).split(",").filter(Boolean);
@@ -104,7 +118,7 @@ async function main() {
 		throw new Error(`取れない：${url}`);
 	}
 	const catalog = JSON.parse(fs.readFileSync(path.join(APP, "public/plateau-sets.json"), "utf8"));
-	const sets = ALL ? [...setsToRead(catalog), ...(BRIDGES ? catalog.filter(isBridge) : [])]
+	const sets = ALL ? [...(BRIDGES_ONLY ? [] : setsToRead(catalog)), ...(BRIDGES ? catalog.filter(isBridge) : [])]
 		: catalog.filter(s => (BRIDGES ? isBridge(s) : !s.noMask && /-bldg-/.test(s.base)) && (s.name.includes(ONLY) || s.base.includes(ONLY)));
 	if (!ALL && sets.length !== 1) { console.error(`--only=${ONLY} に合う建物のセットが ${sets.length} 個（1 個に絞って下さい）：${sets.map(s => s.name).join("・")}`); process.exit(2); }
 	const PARTS = path.join(OUT, "parts"), doneF = path.join(PARTS, "done.txt");
@@ -113,8 +127,38 @@ async function main() {
 	const tot = { buildings: 0, tris: 0, verts: 0, dropped: 0, offFace: 0, flipped: 0 }, missing = ALL && fs.existsSync(path.join(PARTS, "missing.txt")) ? fs.readFileSync(path.join(PARTS, "missing.txt"), "utf8").split("\n").filter(Boolean) : [];
 	const cmp = { batches: 0, b3dmTiles: 0, b3dm: 0, b3dmGz: 0, b3dmMissing: 0, plq: 0, plqGz: 0, glb: 0, glbGz: 0, glbDraco: 0, glbDracoGz: 0, srcTris: 0 };
 	const t0 = Date.now(); let k = 0, tiles = new Map();
+	// 橋梁（配信の 3D Tiles を直に・橋ごとの接地・区境の重複は 1 つ）：焼いた gml_id は parts/bridge-seen.txt に残す＝止めて続きからでも重複を外せる
+	const seenF = path.join(PARTS, "bridge-seen.txt"), fg = { skip: new Set(ALL && fs.existsSync(seenF) ? fs.readFileSync(seenF, "utf8").split("\n").filter(Boolean) : []), seen: new Set(), skipped: 0 };
+	if (BRIDGES && !BRIDGES_PLQ) {
+		setLoaderOptions({ modules: { draco3d } });
+		const ex = path.join(APP, "public/plateau-exclude.json");
+		setDecodeEnv({ ell: false, tileConcurrency: 8, bridgeDedupe: fg, bridgeGround, exclude: fs.existsSync(ex) ? JSON.parse(fs.readFileSync(ex, "utf8")) : null });
+	}
 	for (const set of sets) {
 		k++;
+		if (BRIDGES && !BRIDGES_PLQ && isBridge(set)) {   // 橋梁＝配信の 3D Tiles から
+			if (done.has(set.base)) continue;
+			const st = { buildings: 0, tris: 0, verts: 0, dropped: 0, offFace: 0, flipped: 0 }, sk0 = fg.skipped;
+			const leaves = await bridgeLeaves(set);
+			for (let i = 0; i < leaves.length; i += 32) {
+				const mesh = await decodeBatch(set.base, leaves.slice(i, i + 32), null, null, null, true, null, null);
+				for (const g of fg.seen) fg.skip.add(g);
+				if (ALL && fg.seen.size) fs.appendFileSync(seenF, [...fg.seen].map(g => g + "\n").join(""));
+				fg.seen.clear();
+				if (!mesh) continue;
+				const m = unpackPLQ(packPLQ(mesh)); if (!m) continue;
+				const { stats } = meshToHpxTiles(meshLonLatH(m), ORDER, EXTENT, Z_UNIT_M, tiles);
+				for (const s in st) st[s] += stats[s];
+			}
+			for (const s in tot) tot[s] += st[s];
+			if (ALL) {
+				for (const [npix, meshes] of tiles) { const d = path.join(PARTS, String(npix)); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, `${k}.mlt`), encodeMltMeshLayer(layerOf(set), EXTENT, meshes)); }
+				tiles = new Map();
+				fs.appendFileSync(doneF, set.base + "\n");
+			}
+			console.log(`  [${k}/${sets.length}] ${set.name}：葉 ${leaves.length} 枚・${st.buildings} 棟・三角形 ${st.tris}・区境の重複で外した三角形 ${fg.skipped - sk0}・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
+			continue;
+		}
 		const retry = FALLBACK && missing.includes(set.name);   // 前の回に焼きが無かった物は --fallback-src でもう一度探す
 		if (done.has(set.base) && !retry) continue;
 		let dir = SRC + bakeDir(set.base, DECODE_VER, false), mf = await get(dir + "manifest.json");
@@ -175,8 +219,8 @@ async function main() {
 		}
 		console.log(`  市区町村の境でまとめたタイル ${merged} 枚`);
 	} else for (const [npix, meshes] of tiles) put(npix, encodeMltMeshLayer(layerOf(sets[0]), EXTENT, meshes));
-	const source = ALL ? `PLATEAU 建物${BRIDGES ? "・橋梁" : ""} ${sets.length - missing.length} セット` : `PLATEAU ${sets[0].name}（${sets[0].base}）`;
-	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), source, attribution: "3D都市モデル（Project PLATEAU）国土交通省（CC BY 4.0）", format: "mlt", layers: ALL ? [LAYER, ...(BRIDGES ? [BLAYER] : [])] : [layerOf(sets[0])], ...(REPL.length ? { replaces: REPL } : {}), minOrder: ORDER, maxOrder: ORDER, extent: EXTENT, zUnit: Z_UNIT_M, tiles: list, bytes }) + "\n");
+	const source = ALL ? `PLATEAU ${BRIDGES_ONLY ? "橋梁" : `建物${BRIDGES ? "・橋梁" : ""}`} ${sets.length - missing.length} セット${BRIDGES && !BRIDGES_PLQ ? "（橋梁は橋ごとに接地・区境の重複は 1 つ）" : ""}` : `PLATEAU ${sets[0].name}（${sets[0].base}）`;
+	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), source, attribution: "3D都市モデル（Project PLATEAU）国土交通省（CC BY 4.0）", format: "mlt", layers: ALL ? [...(BRIDGES_ONLY ? [] : [LAYER]), ...(BRIDGES ? [BLAYER] : [])] : [layerOf(sets[0])], ...(REPL.length ? { replaces: REPL } : {}), minOrder: ORDER, maxOrder: ORDER, extent: EXTENT, zUnit: Z_UNIT_M, tiles: list, bytes }) + "\n");
 	const MB = n => (n / 1e6).toFixed(2) + " MB";
 	console.log(`済み（${((Date.now() - t0) / 1000).toFixed(0)} 秒）：${tot.buildings} 棟・三角形 ${tot.tris}（巻きを直した ${tot.flipped}）・頂点 ${tot.verts}（つぶれて捨てた三角形 ${tot.dropped}・面をまたいで捨てた棟 ${tot.offFace}）${ALL ? `（今回焼いた分。続きからの時は前の回の分を含まない）` : ""}`);
 	if (missing.length) console.log(`  焼きが無い市区町村 ${missing.length}：${missing.join("・")}`);

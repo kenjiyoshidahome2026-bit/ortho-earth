@@ -129,7 +129,7 @@ t("建物：LOD1 を出すズームの下限は地区の平面（区の zoom）�
 }
 {	// 通信なしで詰める建物＝18 区＋橋梁がどれもエンジンの登録簿にある（名前が一つでもずれると、その区は詰まらず通信なしで建物が出ない）
 	const sets = JSON.parse(readFileSync(new URL("../../../packages/jp/assets/plateau-sets.json", import.meta.url), "utf8")).map(x => x.name);
-	t("オフライン：建物の 19 セットがエンジンの登録簿の名前と一致", BLD_SETS.length === 19 && BLD_SETS.every(n => sets.includes(n)), BLD_SETS.filter(n => !sets.includes(n)).join());
+	t("オフライン：建物の 6 セット（LOD2 の 5 区＋橋梁・LOD1 の区は地理院の足形 2026-12-14）がエンジンの登録簿の名前と一致", BLD_SETS.length === 6 && BLD_SETS.every(n => sets.includes(n)), BLD_SETS.filter(n => !sets.includes(n)).join());
 }
 {	// 通信なしの地名検索
 	const rows = [{ ja: "綱島東", en: "Tsunashimahigashi", note: "港北区", c: [139.64, 35.54] }, { ja: "綱島駅", en: "Tsunashima Station", note: "", c: [139.63, 35.54] }, { ja: "新綱島駅", en: "Shin-Tsunashima Station", note: "", c: [139.64, 35.54] }, { ja: "保土ケ谷区", en: "Hodogaya Ward", note: "", c: [139.59, 35.45] }];

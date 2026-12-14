@@ -155,6 +155,15 @@ ok(ranges > 2 && cached === 0 && probes === 0, `Range は全部 cache: "no-store
 	const src = mk(["roads", "water", "buildings"]), b = hpxTileBuilder(src, { layers: [], schema: { buildings: { layer: "buildings", defaultHeight: 10 } } }, 0, []);
 	await b(10, t10, "b", 0, null); await b(10, t10, "e", 0, null);
 	ok(src.log[0].need === "buildings,buildings3d,bridges3d" && src.log[1].need === null, "組み役：建物だけの取り足しは建物の層（足形とメッシュ）だけ・普通のタイルは全部の層を頼む");
+	// DEM を先に（2026-12-11 Kenji）：組み役に標高の読み口を渡すと、タイルを取る前にその所の標高タイル（束の最も細かい段までの祖先）を読み終える
+	const order = [], src2 = mk(["roads"]), tile0 = src2.tile;
+	src2.tile = async (...a) => { order.push(`vt ${a[0]}/${a[1]}`); return tile0(...a); };
+	const dem = { index: async () => ({ minOrder: 0, maxOrder: 9, width: 512 }), tile: async (o, n) => { await new Promise(r => setTimeout(r, 5)); order.push(`dem ${o}/${n}`); return null; } };
+	const b2 = hpxTileBuilder(src2, { layers: [] }, 0, [], null, dem);
+	const t12 = lonLatToNest(139.767, 35.681, 12), p = await b2(12, t12, "e", 0, null);
+	ok(order.join() === `dem 9/${Math.floor(t12 / 64)},vt 12/${t12}` && p?.t?.dem >= 4, `DEM を先に：段 12 のタイルの前に段 9 の祖先の標高を読む（${order.join(" → ")}）`);
+	const bad = hpxTileBuilder(mk(["roads"]), { layers: [] }, 0, [], null, { index: async () => { throw new Error("no dem"); }, tile: async () => null });
+	ok(!!(await bad(10, t10, "e", 0, null)), "標高が読めなくてもタイルは出す");
 }
 // 目録を外から渡す（seed）：まだ読んでいなければ index.json を取りに行かない・読み始めた後や形の違う物は無視する
 {

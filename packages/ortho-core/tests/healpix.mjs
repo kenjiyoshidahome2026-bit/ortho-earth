@@ -1,7 +1,7 @@
 // t-healpix: HEALPix（NESTED）の純関数（src/healpix.ts）の検定。
 // 守るもの＝「番地が healpy と同じ」＝焼き手・選抜・シェーダが同じセルを指す。基準値は tests/fixtures/healpix-healpy.json（scripts/healpix-fixtures.py・healpy 1.20）。
 import { readFileSync } from "node:fs";
-import { interleave, deinterleave, lonLatToXYF, xyfToLonLat, lonLatToNest, nestToLonLat, nestOf, cellOf, hpxCount, hpxParent, hpxChildren, hpxCorners, hpxBoundary, hpxNeighbors, hpxWrap, hpxId, hpxOfId, hpxPath, hpxPixelLonLat, HPX_MAX_ORDER } from "../src/healpix.ts";
+import { interleave, deinterleave, lonLatToXYF, xyfToLonLat, lonLatToNest, nestToLonLat, nestOf, cellOf, hpxCount, hpxParent, hpxChildren, hpxCorners, hpxBoundary, hpxNeighbors, hpxWrap, hpxId, hpxOfId, hpxPath, hpxPixelLonLat, hpxSortFromCenter, HPX_MAX_ORDER } from "../src/healpix.ts";
 
 let fails = 0;
 const ok = (cond, msg) => { if (!cond) { console.error("✗", msg); fails++; } else console.log("✓", msg); };
@@ -81,6 +81,16 @@ const dLon = (a, b) => { let d = Math.abs(a - b) % 360; return d > 180 ? 360 - d
 	const t = hpxOfId(hpxId(11, 1234567));
 	ok(ids.size === 12 + 48 + 192 + 768 && t.order === 11 && t.npix === 1234567 && hpxId(0, 0) === 4, "hpxId：order を跨いで一意（UNIQ）・hpxOfId で戻る");
 	ok(hpxPath(5, 12287, "altpbf") === "Norder5/Dir10000/Npix12287.altpbf" && hpxPath(0, 3, "jpg") === "Norder0/Dir0/Npix3.jpg", "hpxPath：HiPS の置き場");
+}
+
+// hpxSortFromCenter：地図の中心に近い順（2026-12-10）。経度の継ぎ目（±180°）をまたいでも近い物が先
+{
+	const c = [139.7, 35.7], n = o => ({ order: o, npix: lonLatToNest(c[0], c[1], o) });
+	const far = { order: 8, npix: lonLatToNest(140.5, 36.5, 8) }, mid = { order: 8, npix: lonLatToNest(139.9, 35.8, 8) }, here = n(8);
+	const s = hpxSortFromCenter([far, mid, here], c);
+	ok(s[0] === here && s[1] === mid && s[2] === far, "hpxSortFromCenter：中心のタイル→近い→遠い");
+	const e = { order: 6, npix: lonLatToNest(-179.5, 0, 6) }, w = { order: 6, npix: lonLatToNest(170, 0, 6) };
+	ok(hpxSortFromCenter([w, e], [179.5, 0])[0] === e, "hpxSortFromCenter：±180° をまたいだ隣が先");
 }
 
 if (fails) { console.error(`\n${fails} failed`); process.exit(1); }

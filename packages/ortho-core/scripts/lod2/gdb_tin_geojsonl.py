@@ -6,14 +6,16 @@ import numpy as np
 from osgeo import ogr, osr
 ogr.UseExceptions()
 gdb, layer, f0, f1 = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
-idk = sys.argv[5] if len(sys.argv) > 5 else "UUID"; gk = sys.argv[6] if len(sys.argv) > 6 else "GELAENDEPUNKT"
+import os
+idk = sys.argv[5] if len(sys.argv) > 5 else os.environ.get("GDB_ID", "UUID"); gk = sys.argv[6] if len(sys.argv) > 6 else os.environ.get("GDB_GROUND", "GELAENDEPUNKT")   # 国ごと：GDB_ID・GDB_GROUND・GDB_EPSG（水平の元の座標系）
 ds = ogr.Open(gdb); L = ds.GetLayerByName(layer)
-src = osr.SpatialReference(); src.ImportFromEPSG(2056); dst = osr.SpatialReference(); dst.ImportFromEPSG(4258)
+src = osr.SpatialReference(); src.ImportFromEPSG(int(os.environ.get("GDB_EPSG", "2056"))); dst = osr.SpatialReference(); dst.ImportFromEPSG(4258)
 src.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER); dst.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
 ct = osr.CoordinateTransformation(src, dst)
 TRI = np.dtype([("bo", "u1"), ("t", "<u4"), ("nr", "<u4"), ("np", "<u4"), ("p", "<f8", (4, 3))])   # TIN の中の三角形 1 枚＝109 バイト
 assert TRI.itemsize == 109
-out = sys.stdout; n = other = empty = 0
+FALLBACK = float(os.environ["GDB_GROUND_NULL_ABOVE_BASE"]) if os.environ.get("GDB_GROUND_NULL_ABOVE_BASE") else None
+out = sys.stdout; n = other = empty = filled = 0
 for fid in range(f0, f1 + 1):   # 番号で直に引く（範囲の絞り込みは表の終わりまでなめて遅い）
     ft = L.GetFeature(fid)
     if ft is None: continue
@@ -46,6 +48,8 @@ for fid in range(f0, f1 + 1):   # 番号で直に引く（範囲の絞り込み�
             if rings: polys.append(rings)
         other += 1
     if not polys: empty += 1; continue
+    if props[gk] is None and FALLBACK is not None:   # 地面の値が欠けた棟：形の底＋FALLBACK m を地面にする（swissBUILDINGS3D は 75% が欠け・底は地面の約 3.5 m 下）
+        props[gk] = round(min(pt[2] for P in polys for R in P for pt in R) + FALLBACK, 3); filled += 1
     out.write('{"type":"Feature","properties":' + json.dumps(props) + ',"geometry":{"type":"MultiPolygon","coordinates":' + json.dumps(polys, separators=(",", ":")) + "}}\n")
     n += 1
-print(f"[gdb_tin] fid {f0}..{f1}: {n} rows ({other} not TIN, {empty} empty)", file=sys.stderr)
+print(f"[gdb_tin] fid {f0}..{f1}: {n} rows ({other} not TIN, {empty} empty, {filled} ground filled)", file=sys.stderr)

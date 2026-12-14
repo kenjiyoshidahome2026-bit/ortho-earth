@@ -131,7 +131,7 @@ export const LOD2_WARDS = ["26101", "26102", "26103", "26104", "26105", "26106",
 export const LOD2_PREFETCH = ["京都下京区", "京都中京区", "京都東山区", "京都上京区", "京都市（橋梁）"];
 export const LOD1_WARDS = WARDS.filter(w => !LOD2_WARDS.includes(w.code));
 /** 通信なしの保存で端末に詰める建物＝11 区＋橋梁（エンジンの登録簿の名前） */
-export const BLD_SETS = [...WARDS.map(w => "京都" + w.name), "京都市（橋梁）"];
+export const BLD_SETS = [...WARDS.filter(w => LOD2_WARDS.includes(w.code)).map(w => "京都" + w.name), "京都市（橋梁）"];
 /** 市の外の覆い（穴＝市の外周）の外枠 [w,s,e,n]。枠の縁が画面に入ったら覆いごと消す */
 export const MASK_BOX: [number, number, number, number] = [134.8, 34.4, 136.8, 35.9];
 
@@ -180,7 +180,7 @@ export const CITY: CityConfig = {
 	inland: { text: "Inland flooding (rain the sewers cannot drain) is shown on the city's own disaster information map.", link: "Kyoto City disaster information map", url: "https://www.bousaimap.city.kyoto.lg.jp/" },   // 内水ハザードマップ（2026-06 公開）は市の防災情報マップで見る
 	hinanUrl: HINAN_URL,
 	lod2Prefetch: LOD2_PREFETCH, bldSets: BLD_SETS,
-	bldNames: code => { const w = WARDS.find(x => x.code === code); return w ? ["京都" + w.name, ...(code === "26104" || code === "26105" ? ["京都市（橋梁）"] : [])] : []; },   // 鴨川の橋＝中京・東山の境
+	bldNames: code => { const w = WARDS.find(x => x.code === code && LOD2_WARDS.includes(x.code)); return w ? ["京都" + w.name, ...(code === "26104" || code === "26105" ? ["京都市（橋梁）"] : [])] : []; },   // 鴨川の橋＝中京・東山の境
 	emergency: {
 		night: { centers: NIGHT_CENTERS, label: "Emergency clinic (nights and holidays)", hours: "Internal medicine and pediatrics · weekday nights 20:00–23:00, Saturdays 14:00–17:00 and from 18:00 overnight, Sundays and holidays 10:00–17:00 and 18:00–23:00. Call ahead to check." },
 		advice: { text: "Unsure whether to call an ambulance? Kyoto emergency advice line, 24 hours:", tel: "#7119" },

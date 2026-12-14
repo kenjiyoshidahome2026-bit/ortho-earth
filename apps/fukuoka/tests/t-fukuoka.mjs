@@ -29,7 +29,7 @@ t("住所 → 区：福岡市博多区… → 博多区", wardOfAddress("福岡�
 t("避難場所：福岡市の行だけ", fukuokaShelters([[130.4, 33.6, "A", "福岡市東区x", 1], [130.5, 33.5, "B", "春日市y", 1]]).length === 1);
 t("大きな病院：台帳の名に含まれる語で引く", majorHospital("九州大学病院") === "九州大学病院" && majorHospital("独立行政法人国立病院機構九州医療センター") === "国立病院機構九州医療センター" && majorHospital("某医院") === null && MAJOR_HOSPITALS.length === 8);
 t("急病：市の急患診療センター・夜間の見出しと時間・#7119・区の急患診療所 5 か所", NIGHT_CENTERS.length === 1 && !!CITY.emergency?.night?.label && /Call ahead/.test(CITY.emergency.night.hours) && CITY.emergency.advice?.tel === "#7119" && Object.keys(CITY.emergency.holiday?.clinics ?? {}).length === 5 && Object.keys(CITY.emergency.holiday.clinics).every(c => WARDS.some(w => w.code === c)));
-t("建物：7 区・先読みは登録簿の名前", BLD_SETS.length === 7 && LOD2_PREFETCH.every(n => BLD_SETS.includes(n)));
+t("建物：LOD2 の 3 区・先読みは登録簿の名前", BLD_SETS.length === 3 && LOD2_PREFETCH.every(n => BLD_SETS.includes(n)));
 const sets = JSON.parse(readFileSync(new URL("../../../packages/jp/assets/plateau-sets.json", import.meta.url), "utf8")).map(s => s.name);
 t("建物：登録簿（plateau-sets.json）に全部ある", BLD_SETS.every(n => sets.includes(n)), BLD_SETS.filter(n => !sets.includes(n)).join());
 t("建物：区の名 → 登録簿の名", CITY.bldNames("40132").join() === "福岡博多区" && CITY.bldNames("99999").length === 0);

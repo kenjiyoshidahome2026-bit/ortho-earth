@@ -4,7 +4,7 @@
 //          遠すぎる視点・束の無い面は取りに行かない／持ちすぎを捨てる
 import { encodeHpxVt } from "../src/healpixvt.ts";
 import { decodeTile, loadTileFormat } from "../src/decode.ts";
-import { lonLatToNest } from "../src/healpix.ts";
+import { lonLatToNest, nestToLonLat } from "../src/healpix.ts";
 import { createHpxVtFlow, hpxOverlap } from "../src/healpix-vt-flow.ts";
 
 let fails = 0;
@@ -242,6 +242,24 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(flow.stats().wanted === 0 && got.at(-1) === null, "minZoom より引いたら何も出さない");
 	flow.destroy();
 }
+// ── 下敷き（陸）が届くまで、細かいタイルを出さない（2026-12-13 Kenji：上海の浦東・浦西が水域に見えた＝道だけが海の色の上に出た） ──
+{
+	const sq = [[0, 0], [4096, 0], [4096, 4096], [0, 4096]];
+	const make = order => decodeTile(encodeHpxVt([...(order <= 9 ? [{ name: "earth", features: [{ type: "polygon", parts: [sq], props: { kind: "earth" } }] }] : []), { name: "roads", features: [{ type: "line", parts: [[[100, 2048], [3996, 2048]]], props: { kind: "major_road" } }] }]), null, "mvt");
+	const held = [];   // 下敷き（need あり）だけ待たせる
+	const src = { index: async () => ({ minOrder: 6, maxOrder: 12, extent: 4096, layers: ["earth", "roads"], faces: [{ face: 1, file: "face1.pmtiles", tiles: 1, bytes: 1 }] }), raw: async () => null, nearest: async () => null,
+		tile: (order, npix, _s, need) => new Promise(res => { const t = make(order); if (need) { for (const k of Object.keys(t)) if (!need.has(k)) delete t[k]; held.push(() => res(t)); } else res(t); }) };
+	const style = { layers: [{ id: "earth", type: "fill", "source-layer": "earth", paint: { "fill-color": "#eeeeee" } }, { id: "road", type: "line", "source-layer": "roads", paint: { "line-color": "#000000", "line-width": 1 } }] };
+	const got = [];
+	const flow = createHpxVtFlow({ source: src, style, mergeWait: 5, underlay: { layers: ["earth"], maxOrder: 9 }, onScene: s => got.push(s) });
+	flow.update(camAt(15), W, H); await sleep(5); flow.update(camAt(15), W, H); await sleep(80);
+	const st = flow.stats();
+	ok(held.length > 0 && st.shown === 0 && st.pending === st.wanted && !got.some(Boolean), `陸の下敷き（${held.length} 枚）が届くまで、段 12 の道は出さない（出す ${st.shown}・待ち ${st.pending}）`);
+	held.splice(0).forEach(f => f()); await until(() => flow.stats().shown > 0); await sleep(40);
+	const st2 = flow.stats(), last = got.at(-1);
+	ok(st2.shown === st2.wanted && st2.orders.join() === "12" && last && last.layers.length === 2 && last.layers[0].li === 0, "下敷きが届いたら、陸の塗り（下）と道（上）を一緒に出す");
+	flow.destroy();
+}
 // ── 下敷きを 2 つ（陸＝段 9・緑＝段 10）：それぞれの段の祖先を、それぞれの層だけで取る ──
 {
 	const sq = [[0, 0], [4096, 0], [4096, 4096], [0, 4096]];
@@ -283,16 +301,18 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(src2.log.filter(l => l.order === 12).length > n12a, `既定（topMinZoom なし）は今までどおり z14.4 で段 12 を取る（${src2.log.filter(l => l.order === 12).length} 枚）`);
 	flow2.destroy();
 }
-// ── 取る順：傾けた時は手前（細かい段）から ──
+// ── 取る順：地図の中心に近い順（2026-12-10 Kenji「中心からだと綺麗」・前は細かい段が先） ──
 {
 	const src = fakeSource();
 	const flow = createHpxVtFlow({ source: src, mergeWait: 5, concurrency: 4, onScene: () => {} });
 	const cam = { center: TOKYO, zoom: 14.5, pitch: 55 * Math.PI / 180, bearing: 0 };
 	flow.update(cam, W, H); await sleep(5); flow.update(cam, W, H); await sleep(20);
-	const first = src.log.slice(0, 4).map(l => l.order);
+	const dist = l => { const [lon, lat] = nestToLonLat(l.order, l.npix); return Math.hypot((lon - TOKYO[0]) * Math.cos(TOKYO[1] * Math.PI / 180), lat - TOKYO[1]); };
+	const first = src.log.slice(0, 4).map(dist);
 	src.openAll(); await sleep(80);
-	const all = [...new Set(src.log.map(l => l.order))].sort((a, b) => a - b), top = all.at(-1);
-	ok(all.length > 1 && first.every(o => o === top), `傾けた視点（段 ${all.join()}）で最初の 4 本は最も細かい段（${first.join()}）`);
+	const all = [...new Set(src.log.map(l => l.order))].sort((a, b) => a - b);
+	const ds = src.log.map(dist).sort((a, b) => a - b), cut = ds[Math.floor(ds.length / 4)];
+	ok(all.length > 1 && src.log.length > 8 && first.every(d => d <= cut), `傾けた視点（段 ${all.join()}・${src.log.length} 枚）で最初の 4 本は中心に近い 1/4 の内`);
 	src.openAll(); flow.destroy();
 }
 // ── cacheMB：枚数が上限の内でも、バイトの上限を越えたら出していない分を古い順に捨てる ──
@@ -443,6 +463,36 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	await sleep(700);
 	ok(src.log.length === n1, "揃った後は取り直さない");
 	flow.destroy();
+}
+// 飛行の行き先を先に読む（prefetch・2026-12-11）：今の欲しい分の後に読む・視点の更新で止めない・着いたら取り直さずに出る
+{
+	const src = fakeSource(), OSAKA = [135.5, 34.69];
+	const flow = createHpxVtFlow({ source: src, concurrency: 1e6, mergeWait: 1, onScene: () => {} });
+	flow.update(camAt(11), W, H); await sleep(5); flow.update(camAt(11), W, H); await sleep(5);
+	const n0 = src.log.length;
+	flow.prefetch(camAt(11, OSAKA), W, H); await sleep(5);
+	const near = (l, c) => Math.hypot(nestToLonLat(l.order, l.npix)[0] - c[0], nestToLonLat(l.order, l.npix)[1] - c[1]) < 2;
+	const ahead = src.log.slice(n0);
+	ok(n0 > 0 && ahead.length > 0 && ahead.every(l => near(l, OSAKA)) && src.log.slice(0, n0).every(l => near(l, TOKYO)), `行き先も取る（今 ${n0}・行き先 ${ahead.length}）`);
+	flow.update(camAt(11.01), W, H); await sleep(5);
+	ok(flow.stats().fetching >= ahead.length, "視点が動いても行き先の取得は止めない");
+	src.openAll(); await until(() => flow.stats().fetching === 0);
+	const n1 = src.log.length;
+	flow.prefetch(null); flow.update(camAt(11, OSAKA), W, H); await sleep(5); flow.update(camAt(11, OSAKA), W, H);
+	await until(() => flow.stats().pending === 0);
+	ok(src.log.length === n1 && flow.stats().pending === 0, `着いたら控えから出る（取り直し ${src.log.length - n1}）`);
+	flow.destroy();
+}
+// 空いた枠は行き先が先（2026-12-11 実測：後回しだと飛行中ずっと枠が来なかった）
+{
+	const src = fakeSource(), OSAKA = [135.5, 34.69];
+	const flow = createHpxVtFlow({ source: src, concurrency: 4, mergeWait: 1, onScene: () => {} });
+	flow.update(camAt(11), W, H); await sleep(5); flow.update(camAt(11), W, H); await sleep(5);
+	flow.prefetch(camAt(11, OSAKA), W, H);
+	const n0 = src.log.length; src.release(4); await sleep(10);
+	const next = src.log.slice(n0), far = l => Math.hypot(nestToLonLat(l.order, l.npix)[0] - OSAKA[0], nestToLonLat(l.order, l.npix)[1] - OSAKA[1]) < 2;
+	ok(next.length > 0 && next.every(far), `空いた枠は行き先が先（次の ${next.length} 枚）`);
+	src.openAll(); flow.destroy();
 }
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");
