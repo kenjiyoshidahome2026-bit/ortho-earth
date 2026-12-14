@@ -5,6 +5,7 @@ import { hpxToTileFrame } from "./tilegrid.ts";
 import { buildHpxTilePayload, type TilePayload } from "./tilepayload.ts";
 import { createHpxVtSource, combineHpxVtSources, HPX_PARTIAL, hpxTileTime, type HpxVtSource, type HpxVtIndex } from "./healpix-vt-src.ts";
 import type { Style } from "./build.ts";
+import { neededSourceLayers } from "./decode.ts";
 import type { DecodedTile } from "./tileformat.ts";
 import { HAB_BIAS } from "./scene.ts";
 import { buildingsMeshLayers, type BuildingsSchema } from "./buildings.ts";
@@ -99,13 +100,24 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 	// 建物だけの取り足し（kind "b"）は建物の層だけ解読する（2026-12-02・本人「建物を減らすのは最後の手段・別の高速化を」＝道・水・注記の層を解いて捨てていた）
 	const bs = style.schema?.buildings as BuildingsSchema | undefined, bl = bs?.layer, bneed = bl ? new Set([bl, ...buildingsMeshLayers(bs!)]) : undefined;   // 足形の層とメッシュの層（PLATEAU・2026-12-06）
 	let top: Promise<number> | null = null;
+	// 段飛ばしの束（目録に levels）＝普通のタイル（kind "e"）は建物の層を読まない（2026-12-15・Kenji「全く無駄」）：建物の束は基図と同じ Norder 12 にあり、
+	//   z13〜15 でも 1 枚 0.5〜1 MB の建物を取って基図がその到着を待った（東京 z15 の 1 か所で 32 MB・描かないのに）。建物は流れ（healpix-vt-flow）が
+	//   buildings の zoom 以上でだけ、同じ番地の建物だけの取り足し（kind "b"）として後から取る。読む層＝全ての束の層と style の層から建物の層を除く
+	let eneedP: Promise<Set<string> | undefined> | null = null;
+	const eneed = (): Promise<Set<string> | undefined> => eneedP ??= (async () => {
+		if (!bneed || !source.layerNames || !(await source.index()).levels) return undefined;
+		const ls = await source.layerNames();
+		if (!ls) return undefined;
+		const s = new Set([...ls, ...neededSourceLayers(style)].filter(l => !bneed.has(l)));
+		return s.size ? s : undefined;
+	})().catch(() => { eneedP = null; return undefined; });
 	// トンネルの層（metadata の "ortho:tunnel"）＝線の高さを坑口の間の直線にする（straightenTunnels）
 	const tunnelLi = new Set(style.layers.flatMap((L, i) => (L as { metadata?: Record<string, unknown> }).metadata?.["ortho:tunnel"] ? [i + li0] : []));
 	const build: HpxTileBuilder = async (order, npix, kind, s, signal) => {
 		const demMs = await demBefore(order, npix, signal);
 		if (signal?.aborted) throw new Error("aborted");
 		const t0 = performance.now();
-		const data = await source.tile(order, npix, signal, kind === "u" ? uneeds[s] : kind === "b" ? bneed : undefined);
+		const data = await source.tile(order, npix, signal, kind === "u" ? uneeds[s] : kind === "b" ? bneed : await eneed());
 		const t1 = performance.now();
 		if ((data as { __empty?: true }).__empty) return null;
 		const t = { order, npix }, partial = !!(data as Record<string, unknown>)[HPX_PARTIAL];

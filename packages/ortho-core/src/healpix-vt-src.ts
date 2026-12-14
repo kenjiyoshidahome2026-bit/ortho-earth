@@ -60,6 +60,8 @@ export interface HpxVtSource {
 	/** よそで読んだ目録を渡す（まだ読み始めていない時だけ使う）＝tile worker が main と同じ index.json を 1 本ずつ取り直さない。
 	 *  which＝重ねた読み口の足しの束（"extra"＝1 本目・数＝何本目か 0 から） */
 	seed?(index: HpxVtIndex, which?: "extra" | number): void;
+	/** 重ねた読み口の全ての層の名（本体＋足しの束）。どれかの目録に layers が無い・読めない＝null（層で絞れない） */
+	layerNames?(): Promise<string[] | null>;
 }
 
 /** 目録の形を確かめる（壊れた目録で黙って空の地図にしない） */
@@ -262,6 +264,10 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 	})().catch(e => { cidx = null; throw e; });
 	return {
 		index, raw: (o, n, s) => main.raw(o, n, s), tile,
+		async layerNames() {
+			const xs = await Promise.all([main.index(), ...extras.map(x => x.index())].map(p => p.then(i => Array.isArray(i.layers) && i.layers.length ? i.layers : null, () => null)));
+			return xs.every(l => !!l) ? [...new Set(xs.flat() as string[])] : null;
+		},
 		seed(ix, which) { if (which == null) main.seed?.(ix); else extras[which === "extra" ? 0 : which]?.seed?.(ix); },
 		async nearest(order, npix, signal, need) {
 			const { minOrder, maxOrder } = await main.index();

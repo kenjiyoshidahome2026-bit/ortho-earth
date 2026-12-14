@@ -269,7 +269,9 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		extra = [];
 		if (buildings && bldFillRatio > 0 && cam.zoom >= topMinZoom && style.schema?.buildings && want.length) {
 			const st = cameraState(cam, W, H), px = (select.tilePx ?? 560) * bldFillRatio * (selCss.on ? cam.dpr || 1 : 1);
-			for (const t of want) { const top = topAt({ order: t.order + 1, npix: t.npix * 4 }); if (t.order === top - 1 && !far(t) && hpxTileScreenPx(st, t, W, H, select.near) >= px) for (let k = 0; k < 4; k++) { const c = { order: top, npix: t.npix * 4 + k }; if (!far(c)) extra.push(c); } }   // 親が近くても、遠い子の建物は取らない
+			// 段飛ばしの束：普通のタイルは建物の層を読まない（hpxbuild の eneed）＝最も細かい段の近いタイルは、同じ番地の建物だけを後から取る（基図は建物を待たない・2026-12-15）
+			if (index?.levels) { for (const t of want) if (t.order === topAt(t) && !far(t)) extra.push(t); }
+			else for (const t of want) { const top = topAt({ order: t.order + 1, npix: t.npix * 4 }); if (t.order === top - 1 && !far(t) && hpxTileScreenPx(st, t, W, H, select.near) >= px) for (let k = 0; k < 4; k++) { const c = { order: top, npix: t.npix * 4 + k }; if (!far(c)) extra.push(c); } }   // 親が近くても、遠い子の建物は取らない
 		}
 		// 要らなくなった取得は止める
 		const wantIds = new Set([...want.map(t => hpxId(t.order, t.npix)), ...extra.map(t => -1 - hpxId(t.order, t.npix)), ...aheadIds]);   // 取り足しは負の鍵（同じ番地の普通の取得と別）
@@ -348,7 +350,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		trim(cache, new Set([...[...shown, ...want].map(t => hpxId(t.order, t.npix)), ...aheadIds]), cacheMB * 0.6);
 		// 取り足しの建物：親が出ている物だけ（親が細かい段に替わったら、その段の建物が出る）
 		const shownIds = new Set(shown.map(t => hpxId(t.order, t.npix)));
-		bshown = extra.filter(t => bcache.has(-1 - hpxId(t.order, t.npix)) && shownIds.has(hpxId(t.order - 1, t.npix >> 2)));
+		bshown = extra.filter(t => bcache.has(-1 - hpxId(t.order, t.npix)) && (shownIds.has(hpxId(t.order - 1, t.npix >> 2)) || shownIds.has(hpxId(t.order, t.npix))));   // 段飛ばしの束は同じ番地の基図が出ている物
 		trim(bcache, new Set(extra.map(t => -1 - hpxId(t.order, t.npix))), cacheMB * 0.4);
 		if (ucache.size > 96) { const hold = new Set([...under, ...underCover()].map(uid)); for (const id of ucache.keys()) { if (ucache.size <= 96) break; if (!hold.has(id)) { drop(ucache, id); uLanded.delete(id); } } }
 		const key = shown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|f" + shown.filter(t => t.order === topAt(t) && far(t)).map(t => t.npix).sort((a, b) => a - b).join(",") + "|b" + bshown.map(t => hpxId(t.order, t.npix)).sort((a, b) => a - b).join(",") + "|" + underCover().map(uid).filter(id => ucache.get(id)?.p).sort((a, b) => a - b).join(",");
