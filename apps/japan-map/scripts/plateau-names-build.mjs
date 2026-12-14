@@ -142,7 +142,7 @@ async function bakeWard(set) {
 }
 
 // ---- 実行 -------------------------------------------------------------------
-const sets = JSON.parse(await readFile(SETS, "utf8"));
+const sets = JSON.parse(await readFile(SETS, "utf8")).filter(s => !s.osm);   // OSM の 3D のセット（焼きだけ）は飛ばす
 await mkdir(OUTDIR, { recursive: true });
 const done = new Set((await readdir(OUTDIR).catch(() => [])).filter(f => f.endsWith(".json")).map(f => f.slice(0, -5)));
 
