@@ -29,7 +29,9 @@ const TRI = (arg("tri") || "").split(",").filter(Boolean), OVERRIDE = arg("overr
 const SRC = arg("src", "https://api.ortho-earth.com/bucket/GIS/plateau/"), WARDS = arg("wards") ? arg("wards").split(",") : null;
 const CATALOG = arg("catalog", join(APP, "../../packages/jp/assets/plateau-sets.json"));
 const BATCH_TRIS = +arg("batch-tris", 60000);
-export const OSM_CUT_VER = 1;   // 書き直した区の台帳の cut（meshworker が IDB の焼きと比べる＝外した区だけ取り直す）。焼き直すたびに上げる
+export const OSM_CUT_VER = 1;
+export const OSM_SET_VER = 2;   // OSM のセットの台帳の cut（中身を変えたら上げる＝IDB の古い OSM のセットを捨てる）。2＝覆われた棟を出さない（2026-12-14）
+const COVER_LOSE = 0.3;   // 重なる三角形の中心は無いが、足元のこの割合以上が PLATEAU に覆われる棟＝PLATEAU の大きな面（塔の屋根・床）の中＝OSM を出さない   // 書き直した区の台帳の cut（meshworker が IDB の焼きと比べる＝外した区だけ取り直す）。焼き直すたびに上げる
 const OSM_BASE = "https://ortho-earth.com/osm-s3db/jp/";   // OSM のセットの擬似 base（読まれない・bakeSlug で置き場の名前になる）
 if (!TRI.length || !OUT) { console.error("使い方：--tri=<s3db-world の tri-*.geojsonl,…> --out=<dir> [--override=<geojsonl>] [--wards=13101,…]"); process.exit(2); }
 const R2D = 180 / Math.PI, D2R = Math.PI / 180, ELL_RAX = 1 - 1 / 298.257223563;
@@ -196,18 +198,22 @@ for (const s of touch) {
 	}
 	log(`  ${s.name}: 読んだ`);
 }
-const winners = [], keepOsm = [], suspects = []; let nWin = 0, nLose = 0, nFree = 0, nDropPlateau = 0;
+const winners = [], keepOsm = [], suspects = []; let nWin = 0, nLose = 0, nFree = 0, nDropPlateau = 0, nCovered = 0;
 const byWard = new Map(), wardOf = o => { if (o.sets) return [...o.sets][0]; const s = bldSets.find(w => o.cx >= w.bbox[0] && o.cx <= w.bbox[2] && o.cy >= w.bbox[1] && o.cy <= w.bbox[3]); return s ? s.name + "（bbox）" : "PLATEAU 無し"; };
 const wst = n => { let w = byWard.get(n); if (!w) byWard.set(n, w = { win: 0, lose: 0, free: 0, dropTris: 0, suspect: 0 }); return w; };
 for (const o of osm) {
 	const w = wst(wardOf(o));
-	if (!o.np) { keepOsm.push(o); nFree++; w.free++; let k = 0; for (const c of o.cov) k += c; const f = k / o.cov.length; if (f >= 0.3) { suspects.push({ id: o.id, lon: +o.cx.toFixed(5), lat: +o.cy.toFixed(5), cover: +f.toFixed(2), tris: o.nt, ward: wardOf(o) }); w.suspect++; } continue; }
+	// 2026-12-14（Kenji「修正してください」）：重なる三角形の中心が足元に無くても、PLATEAU の大きな三角形（塔の屋根・広い床）が足元を覆う棟がある
+	// （中野の塔の部位 4×6 m・青梅の屋根の上の棟・仙台の広い床の上の小屋＝全国 360）。大きな三角形は OSM の足元の外まで広がる＝外すと PLATEAU に穴＝OSM を出さない
+	if (!o.np) { let k = 0; for (const c of o.cov) k += c; const f = k / o.cov.length;
+		if (f >= COVER_LOSE) { nCovered++; nLose++; w.lose++; w.covered = (w.covered || 0) + 1; suspects.push({ id: o.id, lon: +o.cx.toFixed(5), lat: +o.cy.toFixed(5), cover: +f.toFixed(2), tris: o.nt, ward: wardOf(o) }); continue; }
+		keepOsm.push(o); nFree++; w.free++; continue; }
 	if (o.nt > o.np) { keepOsm.push(o); winners.push(o); o.win = true; nWin++; nDropPlateau += o.np; w.win++; w.dropTris += o.np; } else { nLose++; w.lose++; }
 }
 suspects.sort((a, b) => b.tris - a.tris);
 writeFileSync(join(OUT, "suspects.json"), JSON.stringify(suspects));
 writeFileSync(join(OUT, "by-ward.json"), JSON.stringify(Object.fromEntries([...byWard].sort((a, b) => b[1].win + b[1].free - a[1].win - a[1].free)), null, 1));
-log(`二重の疑い（重なる PLATEAU 無しのうち足元の 30% 以上が PLATEAU に覆われる）${suspects.length}`);
+log(`覆われて出さない棟（重なる三角形の中心は無いが足元の ${COVER_LOSE * 100}% 以上が PLATEAU に覆われる）${nCovered}`);
 log(`OSM：勝った ${nWin}・負けた ${nLose}・重なる PLATEAU 無し ${nFree}（外す PLATEAU の三角形 ${nDropPlateau}）`);
 
 // ═══ 3. PLATEAU の焼きから勝った OSM の足元の棟を落とす（球・楕円体とも・その焼きの座標で代表点を出し直す）═══
@@ -286,7 +292,7 @@ for (const [k, L] of cells) {
 		}
 		writeFileSync(join(od, "manifest.json"), JSON.stringify(m));
 	}
-	osmSets.push({ name, base, bbox, osm: 1 });
+	osmSets.push({ name, base, bbox, osm: 1, cut: OSM_SET_VER });
 }
 setDecodeEnv({ ell: false });
 osmSets.sort((a, b) => a.base < b.base ? -1 : 1);
@@ -304,6 +310,6 @@ if (arg("write-catalog") !== null || process.argv.includes("--write-catalog")) {
 		log(`台帳に書いた：OSM のセット ${osmSets.length}・cut の区 ${cut.size}（${CATALOG}）`);
 	}
 }
-const stats = { plateauBytesAfter: plateauBytes, suspects: suspects.length, osm: osm.length, override: nOver, replaced: nReplaced, win: nWin, lose: nLose, free: nFree, dropPlateauTris: nDropPlateau, plateauSets: outSets.length, plateauBatches: nBatchW, osmSets: osmSets.length, osmTris: nOsmTris, osmBytes };
+const stats = { plateauBytesAfter: plateauBytes, coveredLose: nCovered, osm: osm.length, override: nOver, replaced: nReplaced, win: nWin, lose: nLose, free: nFree, dropPlateauTris: nDropPlateau, plateauSets: outSets.length, plateauBatches: nBatchW, osmSets: osmSets.length, osmTris: nOsmTris, osmBytes };
 writeFileSync(join(OUT, "s3db-plq.json"), JSON.stringify({ ...stats, wards: WARDS, rewritten: outSets }, null, 1));
 log(`済み：${JSON.stringify(stats)}`);
