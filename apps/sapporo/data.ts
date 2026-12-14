@@ -120,7 +120,7 @@ export const LOD2_WARDS = ["01101", "01102", "01103", "01107"];
 export const LOD2_PREFETCH = ["札幌中央区", "札幌北区"];
 export const LOD1_WARDS = WARDS.filter(w => !LOD2_WARDS.includes(w.code));
 /** 通信なしの保存で端末に詰める建物＝10 区（エンジンの登録簿の名前・札幌の橋梁は登録簿に無い） */
-export const BLD_SETS = WARDS.map(w => "札幌" + w.name);
+export const BLD_SETS = WARDS.filter(w => LOD2_WARDS.includes(w.code)).map(w => "札幌" + w.name);
 /** 市の外の覆い（穴＝市の外周）の外枠 [w,s,e,n]。枠の縁が画面に入ったら覆いごと消す */
 export const MASK_BOX: [number, number, number, number] = [140.2, 42.3, 142.3, 43.7];
 
@@ -167,7 +167,7 @@ export const CITY: CityConfig = {
 	inland: { text: "Inland flooding (rain the sewers cannot drain) is shown on the city's own flood hazard map.", link: "Sapporo City flood hazard map", url: "https://www.city.sapporo.jp/kikikanri/higoro/fuusui/ssh_map.html" },   // 内水は地理院のタイルに無い（02_naisui_data は札幌で全部 404・2026-11-14）＝市の浸水ハザードマップ（洪水と内水）
 	hinanUrl: HINAN_URL,
 	lod2Prefetch: LOD2_PREFETCH, bldSets: BLD_SETS,
-	bldNames: code => { const w = WARDS.find(x => x.code === code); return w ? ["札幌" + w.name] : []; },
+	bldNames: code => { const w = WARDS.find(x => x.code === code && LOD2_WARDS.includes(x.code)); return w ? ["札幌" + w.name] : []; },
 	emergency: {
 		night: { centers: NIGHT_CENTERS, label: "Emergency clinic (nights and holidays)", hours: "Internal medicine and pediatrics every night 19:00–07:00 (reception until 06:30); ENT and eye 19:00–23:00; pediatrics on Sundays and holidays 9:00–17:00 by appointment. Call ahead to check." },
 		advice: { text: "Unsure whether to call an ambulance? Sapporo emergency advice line, 24 hours:", tel: "#7119" },

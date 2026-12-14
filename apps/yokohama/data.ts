@@ -141,7 +141,7 @@ export const LOD2_WARDS = ["14101", "14102", "14103", "14104", "14114"];
 export const LOD2_PREFETCH = ["横浜西区", "横浜中区", "横浜市（橋梁）", "横浜神奈川区", "横浜鶴見区", "横浜瀬谷区"];
 export const LOD1_WARDS = WARDS.filter(w => !LOD2_WARDS.includes(w.code));
 /** 通信なしの保存で端末に詰める建物＝18 区＋橋梁（エンジンの登録簿の名前）。R2 の焼き（量子化済み・Mac 実測 248 ファイル約 73 MB）をエンジンの IDB/OPFS へ（map.prefetchBuildings） */
-export const BLD_SETS = [...WARDS.map(w => "横浜" + w.name), "横浜市（橋梁）"];
+export const BLD_SETS = [...WARDS.filter(w => LOD2_WARDS.includes(w.code)).map(w => "横浜" + w.name), "横浜市（橋梁）"];
 /** 市の外の覆い（穴＝市の外周）の外枠 [w,s,e,n]。枠の縁が画面に入ったら覆いごと消す（縁を見せない・本人 2026-10-21） */
 export const MASK_BOX: [number, number, number, number] = [138.6, 34.8, 140.6, 36.2];
 
@@ -191,7 +191,7 @@ export const CITY: CityConfig = {
 	inland: { text: "Inland flooding (rain the sewers cannot drain) is published by the city only as PDF maps.", link: "City flood hazard maps", url: "https://www.city.yokohama.lg.jp/bousai-kyukyu-bohan/bousai-saigai/map/shinsui/sinsuiHM.html" },
 	hinanUrl: HINAN_URL,
 	lod2Prefetch: LOD2_PREFETCH, bldSets: BLD_SETS,
-	bldNames: code => { const w = WARDS.find(x => x.code === code); return w ? ["横浜" + w.name, ...(w.code === "14104" ? ["横浜市（橋梁）"] : [])] : []; },   // 中区＝ベイブリッジの橋梁も
+	bldNames: code => { const w = WARDS.find(x => x.code === code && LOD2_WARDS.includes(x.code)); return w ? ["横浜" + w.name, ...(w.code === "14104" ? ["横浜市（橋梁）"] : [])] : []; },   // 中区＝ベイブリッジの橋梁も
 	emergency: {
 		holiday: { clinics: HOLIDAY_CLINICS, name: "$1 Holiday Emergency Clinic", hours: "Internal medicine and pediatrics · Sundays, holidays and Dec 30–Jan 3, $1", time: clinicHours },
 		night: { centers: NIGHT_CENTERS, hours: "Internal medicine and pediatrics · every day, 20:00–24:00" },

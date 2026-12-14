@@ -123,7 +123,7 @@ export const LOD2_WARDS = ["40131", "40132", "40133"];
 export const LOD2_PREFETCH = ["福岡博多区", "福岡中央区"];
 export const LOD1_WARDS = WARDS.filter(w => !LOD2_WARDS.includes(w.code));
 /** 通信なしの保存で端末に詰める建物＝7 区（エンジンの登録簿の名前・福岡に橋梁の登録は無い） */
-export const BLD_SETS = WARDS.map(w => "福岡" + w.name);
+export const BLD_SETS = WARDS.filter(w => LOD2_WARDS.includes(w.code)).map(w => "福岡" + w.name);
 /** 市の外の覆い（穴＝市の外周）の外枠 [w,s,e,n]。枠の縁が画面に入ったら覆いごと消す */
 export const MASK_BOX: [number, number, number, number] = [129.4, 32.9, 131.1, 34.4];
 
@@ -171,7 +171,7 @@ export const CITY: CityConfig = {
 	inland: { text: "Inland flooding (rain the sewers cannot drain) is shown on the city's own inland flood hazard map.", link: "Fukuoka City inland flood hazard map", url: "https://www.city.fukuoka.lg.jp/shimin/b_suishin/bousai/naisuihazardmap.html" },   // 全市版 2026-03・1 時間 153mm の想定
 	hinanUrl: HINAN_URL,
 	lod2Prefetch: LOD2_PREFETCH, bldSets: BLD_SETS,
-	bldNames: code => { const w = WARDS.find(x => x.code === code); return w ? ["福岡" + w.name] : []; },
+	bldNames: code => { const w = WARDS.find(x => x.code === code && LOD2_WARDS.includes(x.code)); return w ? ["福岡" + w.name] : []; },
 	emergency: {
 		holiday: { clinics: HOLIDAY_CLINICS, name: "$1 Emergency Clinic", hours: "Sundays and holidays, 9:00–16:30. Call ahead to check.", time: () => "" },
 		night: { centers: NIGHT_CENTERS, label: "Emergency medical center (nights and holidays)", hours: "Internal medicine and pediatrics · weekdays 19:30 to 6:30 the next morning; Saturdays from 19:00 (pediatrics from 17:00) and Sundays and holidays from 9:00, until 7:30 the next morning. Call ahead to check." },

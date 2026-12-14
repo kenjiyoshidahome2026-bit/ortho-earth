@@ -30,7 +30,7 @@ t("住所 → 区：京都市中京区… → 中京区", wardOfAddress("京都�
 t("避難場所：京都市の行だけ", kyotoShelters([[135.76, 35.0, "A", "京都市左京区x", 1], [135.8, 34.9, "B", "宇治市y", 1]]).length === 1);
 t("大きな病院：台帳の名に含まれる語で引く", majorHospital("京都市立病院") === "京都市立病院" && majorHospital("洛和会音羽病院") === "洛和会音羽病院" && majorHospital("某医院") === null && MAJOR_HOSPITALS.length === 8);
 t("急病：市の診療所 1 か所・夜間の見出しと時間・#7119", NIGHT_CENTERS.length === 1 && !!CITY.emergency?.night?.label && /Call ahead/.test(CITY.emergency.night.hours) && CITY.emergency.advice?.tel === "#7119" && !CITY.emergency.holiday);
-t("建物：11 区＋橋梁・先読みは登録簿の名前", BLD_SETS.length === 12 && LOD2_PREFETCH.every(n => BLD_SETS.includes(n)));
+t("建物：LOD2 の 9 区＋橋梁・先読みは登録簿の名前", BLD_SETS.length === 10 && LOD2_PREFETCH.every(n => BLD_SETS.includes(n)));
 const sets = JSON.parse(readFileSync(new URL("../../../packages/jp/assets/plateau-sets.json", import.meta.url), "utf8")).map(s => s.name);
 t("建物：登録簿（plateau-sets.json）に全部ある", BLD_SETS.every(n => sets.includes(n)), BLD_SETS.filter(n => !sets.includes(n)).join());
 t("建物：区の名 → 中京・東山は橋梁も", CITY.bldNames("26104").includes("京都市（橋梁）") && CITY.bldNames("26101").join() === "京都北区");

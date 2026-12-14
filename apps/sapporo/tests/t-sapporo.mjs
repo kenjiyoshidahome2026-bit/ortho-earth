@@ -33,10 +33,10 @@ t("避難場所：札幌市の行だけ（台帳の住所は「北海道札幌�
 t("大きな病院：台帳の名に含まれる語で引く・東徳洲会と徳洲会を取り違えない", majorHospital("市立札幌病院") === "市立札幌病院" && majorHospital("札幌東徳洲会病院") === "札幌東徳洲会病院" && majorHospital("某医院") === null && MAJOR_HOSPITALS.length === 8 && MAJOR_HOSPITALS.every(h => /^[\x20-\x7e]+$/.test(h.en)));
 t("急病：市のセンター 1 か所・夜間の見出しと時間・#7119", NIGHT_CENTERS.length === 1 && !!CITY.emergency?.night?.label && /Call ahead/.test(CITY.emergency.night.hours) && CITY.emergency.advice?.tel === "#7119" && !CITY.emergency.holiday);
 t("学区：札幌に台帳が無い＝出さない・焼かない", CITY.noAreas?.join() === "school-e,school-j" && BAKE.skip.join() === "eschool,jschool");
-t("建物：10 区・先読みは登録簿の名前", BLD_SETS.length === 10 && LOD2_PREFETCH.every(n => BLD_SETS.includes(n)));
+t("建物：LOD2 の 4 区・先読みは登録簿の名前", BLD_SETS.length === 4 && LOD2_PREFETCH.every(n => BLD_SETS.includes(n)));
 const sets = JSON.parse(readFileSync(new URL("../../../packages/jp/assets/plateau-sets.json", import.meta.url), "utf8"));
 t("建物：登録簿（plateau-sets.json）に全部ある", BLD_SETS.every(n => sets.some(s => s.name === n)), BLD_SETS.filter(n => !sets.some(s => s.name === n)).join());
-t("建物：LOD2 の区＝登録簿で lod の無い組（中央・北・東・西）", WARDS.filter(w => !sets.find(s => s.name === "札幌" + w.name)?.lod).map(w => w.name).join() === "中央区,北区,東区,西区");
+t("建物：登録簿にある区＝LOD2 の区（中央・北・東・西）", WARDS.filter(w => sets.some(s => s.name === "札幌" + w.name)).map(w => w.name).join() === "中央区,北区,東区,西区");
 t("建物：区の名 → 登録簿の名", CITY.bldNames("01101").join() === "札幌中央区" && CITY.bldNames("99999").length === 0);
 const st = parseState("?tab=risk&hz=flood,tsunami&ward=01101&spot=odori&tr=subway");
 t("URL の状態：札幌に無い津波は捨てる・区と名所は読む", st.tab === "risk" && st.hz.join() === "flood" && st.ward === "01101" && st.spot === "odori" && st.tr.join() === "subway");
