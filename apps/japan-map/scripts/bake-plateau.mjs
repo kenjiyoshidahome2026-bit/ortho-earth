@@ -79,7 +79,7 @@ async function prefetchTiles(uris) {   // 成功した URI を cache に積み�
 	return failed;
 }
 
-const sets = REGION === "nl" ? NL_REGION.buildings.sets : JSON.parse(readFileSync(join(APP, "public/plateau-sets.json"), "utf8"));
+const sets = REGION === "nl" ? NL_REGION.buildings.sets : JSON.parse(readFileSync(join(APP, "public/plateau-sets.json"), "utf8")).filter(s => !s.osm);   // osm＝OSM の 3D（s3db-plq.mjs の焼きだけのセット・元の 3D Tiles が無い）
 let targets = sets.filter((s, i) => i % SHARD_N === SHARD_I);
 if (ONLY) targets = targets.filter(s => s.name.includes(ONLY) || s.base.includes(ONLY));
 // --only-list=<ファイル>：1 行に 1 つ（名前か base の URL）のセットだけ（2026-12-06・R2 に焼きの無い市区町村だけを焼く）

@@ -74,7 +74,8 @@ const bridEntries = (await pooled([...bridByCity.entries()], async ([, { name, c
 const next = [...bldgEntries, ...bridEntries].sort((a, b) => (a.name < b.name ? -1 : 1));
 
 // ---- 差分レポート -----------------------------------------------------------
-const cur = JSON.parse(await readFile(OUT, "utf8").catch(() => "[]"));
+const curAll = JSON.parse(await readFile(OUT, "utf8").catch(() => "[]"));
+const cur = curAll.filter(s => !s.osm);   // OSM の 3D のセット（s3db-plq.mjs）は生成しない＝比べず、書く時にそのまま残す
 const key = s => s.base;
 const curSet = new Set(cur.map(key)), nextSet = new Set(next.map(key));
 const added = next.filter(s => !curSet.has(key(s))), removed = cur.filter(s => !nextSet.has(key(s)));
@@ -83,7 +84,9 @@ console.log(`追加 ${added.length}:`, added.map(s => s.name).join("、") || "�
 console.log(`削除 ${removed.length}:`, removed.map(s => s.name).join("、") || "なし");
 
 if (write) {
-	await writeFile(OUT, JSON.stringify(next, null, "\t") + "\n");
+	const cutOf = new Map(cur.filter(s => s.cut).map(s => [s.base, s.cut]));   // s3db-plq.mjs の印（OSM と重なる棟を外した焼き）を引き継ぐ
+	const out = next.map(s => cutOf.has(s.base) ? { ...s, cut: cutOf.get(s.base) } : s).concat(curAll.filter(s => s.osm));
+	await writeFile(OUT, JSON.stringify(out, null, "\t") + "\n");
 	console.log(`\n書き込み: ${OUT}`);
 } else {
 	console.log("\n（--write で public/plateau-sets.json を上書き）");

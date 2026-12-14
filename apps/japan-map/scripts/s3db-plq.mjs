@@ -15,7 +15,7 @@
 //   出口：<out>/plateau/v5/<slug>/[ell/]{manifest.json,b*.plq}（R2 の GIS/plateau/ と同じ並び）・<out>/plateau-sets.osm.json（台帳に足すセット）・<out>/s3db-plq.json（数）
 //   --write-catalog＝実行時の台帳（--catalog・既定 packages/jp/assets/plateau-sets.json）に OSM のセットを入れ替えて足し、書き直した区に cut を書く（写しの public/plateau-sets.json は cut だけ・--wards の時は書かない）
 //   --wards＝試し焼き（その区の bbox に代表点がある OSM の棟だけ・重なる PLATEAU は全部のセットから探す）
-import { readFileSync, writeFileSync, mkdirSync, existsSync, createReadStream } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, createReadStream, realpathSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import readline from "node:readline";
@@ -295,12 +295,12 @@ let plateauBytes = 0; for (const base of outSets) for (const ell of [false, true
 if (arg("write-catalog") !== null || process.argv.includes("--write-catalog")) {
 	if (WARDS) console.warn("--wards の試し焼きは台帳を書かない");
 	else {
-		// 実行時の台帳（packages/jp/assets）＝OSM のセットを入れ替えて足す・書き直した区に cut。焼きの道具が読む写し（public/）は cut だけ
-		// （OSM のセットは元の 3D Tiles を持たない＝bake-plateau・plateau-equaltiles 等に読ませない）
+		// 実行時の台帳（packages/jp/assets）＝OSM のセットを入れ替えて足す・書き直した区に cut。別の実体の写しがあれば cut だけ
+		// （OSM のセットは元の 3D Tiles を持たない＝台帳を読む焼きの道具は osm のセットを飛ばす）
 		const cut = new Set(outSets), mark = list => list.filter(s => !s.osm).map(s => { const { cut: _c, ...r } = s; return cut.has(s.base) ? { ...r, cut: OSM_CUT_VER } : r; });
 		writeFileSync(CATALOG, JSON.stringify(mark(sets).concat(osmSets), null, "\t"));   // 台帳の書式（タブ・末尾改行なし）のまま
-		const twin = join(APP, "public/plateau-sets.json");
-		if (twin !== CATALOG && existsSync(twin)) writeFileSync(twin, JSON.stringify(mark(JSON.parse(readFileSync(twin, "utf8"))), null, "\t"));
+		const twin = join(APP, "public/plateau-sets.json");   // 今は packages/jp/assets への symlink＝同じ物（2026-12-14 にここで OSM のセットを消した）＝実体が違う時だけ
+		if (existsSync(twin) && realpathSync(twin) !== realpathSync(CATALOG)) writeFileSync(twin, JSON.stringify(mark(JSON.parse(readFileSync(twin, "utf8"))), null, "\t"));
 		log(`台帳に書いた：OSM のセット ${osmSets.length}・cut の区 ${cut.size}（${CATALOG}）`);
 	}
 }
