@@ -81,9 +81,9 @@ const jpAll = JSON.parse(fs.readFileSync(path.join(APP, "public/plateau-sets.jso
 const jpSets = jpAll.filter(s => !s.osm), osmSets = jpAll.filter(s => s.osm);   // osm＝OSM の 3D（s3db-plq.mjs の焼きだけのセット・2026-12-14）
 const shapeBad = sets => sets.filter(s => !s.name || !s.base || !Array.isArray(s.bbox) || s.bbox.length !== 4
 	|| !(s.bbox[0] < s.bbox[2]) || !(s.bbox[1] < s.bbox[3]));
-eq("日本の台帳は 483 件（LOD2 336＋LOD1 のみの地区 147・2026-11-09）", jpSets.length, 483);
+eq("日本の台帳は 336 件（LOD2 だけ・LOD1 のみの 147 地区は地理院の足形に戻した 2026-12-14）", jpSets.length, 336);
 eq("日本の台帳の名前は一意（名前＝区キー）", jpSets.length, new Set(jpSets.map(s => s.name)).size);
-yes("LOD1 の地区に駿河区が入っている（静岡駅南の空白）", jpSets.some(s => s.name === "静岡駿河区" && s.lod === 1));
+yes("LOD1 のみの地区は入っていない（斜面で屋根が傾く・新横浜 2026-12-14）", !jpSets.some(s => s.lod === 1));
 eq("日本の台帳に形の崩れは無い", shapeBad(jpSets).map(s => s.name || s.base), []);
 eq("OSM の 3D のセットも同じ形", shapeBad(osmSets).map(s => s.name || s.base), []);
 eq("OSM の 3D のセットの名前は一意で PLATEAU と重ならない", new Set(jpAll.map(s => s.name)).size, jpAll.length);
