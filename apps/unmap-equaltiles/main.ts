@@ -146,7 +146,7 @@ if (card) {
 		const map = await createGlobe({
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
-			style: backdropStyle(),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
+			style: backdropStyle(/^#[0-9a-f]{6}$/i.test(Q.get("bgdebug") ?? "") ? Q.get("bgdebug")! : undefined),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
 			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || bldUrl || gsiUrl || SRC.plateau || SRC.lod2.length ? { extraUrl: [plusUrl, bldUrl, gsiUrl, gsiBldUrl, SRC.plateau, ...SRC.lod2].filter((u): u is string => !!u) } : {})   /* 地理院の束は建物の束の後＝置き換え（replaces）が先の足しの地名にも効く。LoD2 の束（covers）は建物の束より後＝その足形を棟ごとに外す */, style: equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, buildingsEdge: bldEdge, buildingsAlpha: bldAlpha, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: [TILES_ATTRIBUTION, gsiUrl ? GSI_ATTRIBUTION : null, SRC.plateau ? PLATEAU_ATTRIBUTION : null, ...lod2Attribution(SRC.lod2)].filter(Boolean).join(" · ") },
 			...(terr3 ? {} : { terrain }),
 			zoomMax: 20, chips: false, mesh: false,   // 18 → 20（Kenji 2026-12-05）

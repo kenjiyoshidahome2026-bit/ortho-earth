@@ -67,7 +67,8 @@ const TUNNEL = ["to-boolean", ["get", "is_tunnel"]], NOT_TUNNEL = ["!", ["to-boo
 export const SEA = C.water;
 
 /** エンジンへ基図として渡す style＝下地（海の色）だけ。地図の中身は equalTiles の流れが描く */
-export const backdropStyle = (): Record<string, unknown> => ({ version: 8, name: "UNMAP on EqualTiles (backdrop)", sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": SEA } }] });
+/** 下地（海の色）。bg＝下地の色の差し替え（計測用の ?bgdebug=＝基図が描かれていない所を目立つ色にして画素で数える・2026-12-15） */
+export const backdropStyle = (bg: string = SEA): Record<string, unknown> => ({ version: 8, name: "UNMAP on EqualTiles (backdrop)", sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": bg } }] });
 
 /** 線に沿う名前（道・鉄道・川）。名前は焼きで Norder 9〜10（z12〜13）から持つ。
  *  text-writing-mode に vertical＝縦に近い線（南北の道）の和文は縦書きで上から下へ（横書きのままだと読む向きが上向き・下向きに混ざった・2026-12-02）。

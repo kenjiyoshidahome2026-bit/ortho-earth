@@ -4238,6 +4238,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			let t = 0, last = 0;
 			// 引きずり・慣性の先読み（2026-12-15・Kenji と合意した B：引きずっている間の楔）：選び直しは 150 ms ごと・1 枚は 60〜130 ms で届く＝入ってくる縁は
 			//   選ばれるまでと届くまでの間ずっと空いた。飛行（行き先 hpxDest があるのは飛行の終わりまで）でない動きは、直前の動きの速さのまま HPX_LOOK 秒先の視点を行き先として先に読む（飛行の行き先と同じ控え）
+			const HPX_MOVE_MS = qNum(/[?&]hpxmove=(\d+)/, 50);   // 動いている間の選び直しの間隔（ms）：50＝1 回 約 1ms・入ってくる縁を早く頼む（150 では引きずりの手前に楔・2026-12-15）
 			const HPX_LOOK = qNum(/[?&]hpxlook=([\d.]+)/, 0.4);
 			let pc: { lon: number; lat: number; zoom: number; t: number } | null = null;
 			const lookAhead = (now: number): void => {
@@ -4249,7 +4250,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 				hpxAhead({ lon: ((c.lon + dLon * k + 540) % 360) - 180, lat: Math.max(-85, Math.min(85, c.lat + dLat * k)), zoom: c.zoom + dZ * k, pitch: cam.pitch, bearing: cam.bearing, roll: cam.roll });
 			};
 			const run = () => { t = 0; const now = last = performance.now(); flow.update(cam, size.w, size.h, { groundR: groundRNow() }); if (hpxDest) { pc = null; hpxAhead?.(hpxDest); } else lookAhead(now); };   // 行き先は今の地面の高さ・段の粘りで選び直す（着いた時の選びに寄せる）
-			const onMove = () => { if (t) return; const wait = 150 - (performance.now() - last); wait <= 0 ? run() : (t = window.setTimeout(run, wait)); };
+			const onMove = () => { if (t) return; const wait = HPX_MOVE_MS - (performance.now() - last); wait <= 0 ? run() : (t = window.setTimeout(run, wait)); };
 			map.on("move", onMove); map.on("settle", onMove); run(); hpxReselect = onMove;
 			// 飛行の行き先を飛んでいる間に読む（2026-12-11・Cesium は飛行中に読み終える）：行き先の視点で選んで控えへ。着いたら控えから出る
 			hpxAhead = d => flow.prefetch(d ? { ...cam, center: [d.lon, d.lat], zoom: d.zoom, pitch: d.pitch, bearing: d.bearing, roll: d.roll ?? cam.roll } : null, size.w, size.h, { groundR: groundRNow() });
