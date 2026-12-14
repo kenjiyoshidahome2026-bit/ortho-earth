@@ -60,6 +60,44 @@ function inFoot(b, x, y) {
 	}
 	return false;
 }
+// 足元の縁から TOL m 以内（壁の三角形＝真上から見ると線＝中心が縁に乗る）
+const TOL = 0.3;
+function nearFoot(b, x, y) {
+	const tx = TOL / (111320 * Math.cos(y * Math.PI / 180)), ty = TOL / 110540;
+	if (x < b.bb[0] - tx || x > b.bb[2] + tx || y < b.bb[1] - ty || y > b.bb[3] + ty) return false;
+	if (inFoot(b, x, y)) return true;
+	const c = b.c, kx = 1 / tx, ky = 1 / ty;   // 許容を 1 とする座標で、線分までの距離
+	for (let i = 0; i < c.length; i += 9) {
+		const ax = c[i], ay = c[i + 1], bx = c[i + 3], by = c[i + 4], cx = c[i + 6], cy = c[i + 7];
+		if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax) === 0 && ax === bx && ay === by && ax === cx && ay === cy) continue;
+		for (const [p, q, r, w] of [[ax, ay, bx, by], [bx, by, cx, cy], [cx, cy, ax, ay]]) {
+			const dx = (r - p) * kx, dy = (w - q) * ky, l2 = dx * dx + dy * dy, px = (x - p) * kx, py = (y - q) * ky;
+			const t = l2 ? Math.max(0, Math.min(1, (px * dx + py * dy) / l2)) : 0, ex = px - t * dx, ey = py - t * dy;
+			if (ex * ex + ey * ey <= 1) return true;
+		}
+	}
+	return false;
+}
+// 焼きの 1 バッチの三角形ごとに、その中心が足元に入る（壁＝縁から TOL 以内の）OSM の棟の番号（-1＝無し）
+function matchTris(mesh, ell, grid) {
+	const { pos, idx, origin } = mesh, nv = pos.length / 3, ll = new Float64Array(nv * 2);
+	for (let v = 0; v < nv; v++) { const x = pos[v * 3] + origin[0], y = pos[v * 3 + 1] + origin[1], z = pos[v * 3 + 2] + origin[2], h = Math.hypot(x, z);
+		ll[v * 2] = Math.atan2(z, x) * R2D; ll[v * 2 + 1] = (ell ? Math.atan(Math.tan(Math.atan2(y, h)) / ELL_RAX) : Math.atan2(y, h)) * R2D; }
+	const nt = idx.length / 3, hit = new Int32Array(nt).fill(-1);
+	for (let t = 0; t < nt; t++) {
+		const a = idx[t * 3] * 2, b = idx[t * 3 + 1] * 2, c = idx[t * 3 + 2] * 2;
+		const x = (ll[a] + ll[b] + ll[c]) / 3, y = (ll[a + 1] + ll[b + 1] + ll[c + 1]) / 3;
+		const L = grid.at(x, y); if (!L) continue;
+		const flat = Math.abs((ll[b] - ll[a]) * (ll[c + 1] - ll[a + 1]) - (ll[b + 1] - ll[a + 1]) * (ll[c] - ll[a])) > 1e-14;   // 真上から見て面積がある（屋根・床）
+		for (const o of L) if (flat ? inFoot(o, x, y) : nearFoot(o, x, y)) { hit[t] = o.n; break; }
+	}
+	return hit;
+}
+function footGrid(list) {   // 0.002° の升 → 箱がかかる棟（許容の分だけ広げる）
+	const G = 0.002, m = new Map(), key = (i, j) => i * 1e6 + j, e = 0.00001;
+	for (const b of list) for (let i = Math.floor((b.bb[0] - e) / G); i <= Math.floor((b.bb[2] + e) / G); i++) for (let j = Math.floor((b.bb[1] - e) / G); j <= Math.floor((b.bb[3] + e) / G); j++) { const k = key(i, j); let L = m.get(k); if (!L) m.set(k, L = []); L.push(b); }
+	return { at: (x, y) => m.get(key(Math.floor(x / G), Math.floor(y / G))) };
+}
 // 棟の箱の升の索引（0.002°）
 function footIndex(list) {
 	const G = 0.002, m = new Map(), key = (i, j) => i * 1e6 + j;
@@ -80,24 +118,6 @@ async function getBytes(rel, keep = true) {
 		await new Promise(z => setTimeout(z, 2000 * (a + 1)));
 	}
 	throw new Error("fetch " + SRC + rel);
-}
-// 焼きの 1 バッチの棟（頂点の位置でつないだ連結成分）：{ root（三角形ごと）, comps: Map(root → { nt, lon, lat }) }
-function compsOf(mesh, ell) {
-	const { pos, idx, origin } = mesh, nv = pos.length / 3, q = 0.05 / (ell ? 6378137 : 6371000);
-	const par = new Int32Array(nv).map((_, i) => i), find = i => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
-	const uni = (a, b) => { a = find(a); b = find(b); if (a !== b) par[b] = a; };
-	const first = new Map();
-	for (let i = 0; i < nv; i++) { const k = `${Math.round(pos[i * 3] / q)},${Math.round(pos[i * 3 + 1] / q)},${Math.round(pos[i * 3 + 2] / q)}`; const f = first.get(k); if (f === undefined) first.set(k, i); else uni(f, i); }
-	for (let t = 0; t < idx.length; t += 3) { uni(idx[t], idx[t + 1]); uni(idx[t], idx[t + 2]); }
-	const acc = new Map();
-	for (let i = 0; i < nv; i++) { const r = find(i); let a = acc.get(r); if (!a) acc.set(r, a = { nt: 0, sx: 0, sy: 0, sz: 0, n: 0 }); a.sx += pos[i * 3] + origin[0]; a.sy += pos[i * 3 + 1] + origin[1]; a.sz += pos[i * 3 + 2] + origin[2]; a.n++; }
-	const triRoot = new Int32Array(idx.length / 3);
-	for (let t = 0; t < triRoot.length; t++) { const r = find(idx[t * 3]); triRoot[t] = r; acc.get(r).nt++; }
-	const comps = new Map();
-	for (const [r, a] of acc) { const x = a.sx / a.n, y = a.sy / a.n, z = a.sz / a.n, h = Math.hypot(x, z), lon = Math.atan2(z, x) * R2D;
-		const lat = (ell ? Math.atan(Math.tan(Math.atan2(y, h)) / ELL_RAX) : Math.atan2(y, h)) * R2D;   // 楕円体の焼き＝β 単位球（y＝RAX·sinφ/w）→ 測地緯度
-		comps.set(r, { nt: a.nt, lon, lat }); }
-	return { triRoot, comps };
 }
 // 落とす棟の三角形を抜いて詰め直す（並び＝LOD の順を保つ・lodCounts は前から数え直す・maskCells はそのまま＝OSM が立つ所の基図は伏せたまま）
 function dropTris(mesh, dropTri) {
@@ -124,8 +144,14 @@ if (OVERRIDE) {
 const oxy = [Infinity, Infinity, -Infinity, -Infinity]; for (const b of osm) { oxy[0] = Math.min(oxy[0], b.bb[0]); oxy[1] = Math.min(oxy[1], b.bb[1]); oxy[2] = Math.max(oxy[2], b.bb[2]); oxy[3] = Math.max(oxy[3], b.bb[3]); }
 const touch = bldSets.filter(s => !(s.bbox[0] > oxy[2] || s.bbox[2] < oxy[0] || s.bbox[1] > oxy[3] || s.bbox[3] < oxy[1]));
 log(`OSM の範囲に掛かる PLATEAU の建物のセット ${touch.length}`);
-const hitOsm = footIndex(osm), mine = new Map();   // OSM の棟 → [{ set, batch, root, nt }]
-const cand = new Set();   // OSM の足元に PLATEAU の棟の代表点が入ったバッチ（"base|f"）＝3. で読み直すのはここだけ
+// 2026-12-14：V2 の焼き（PLQ）は棟の番号（gml_id）を持たない＝頂点のつながりで棟を作ると、壁・角を接する家どうしが 1 つの塊になり
+// （和歌山の家並み＝31×42 m）、塊の代表点が OSM の足元の外に落ちて重なりを見落とした（全国で 3.2 万棟が二重の疑い）。
+// ＝三角形で決める：OSM の棟ごとに、中心が足元に入る（壁は縁から TOL 以内の）PLATEAU の三角形を数え、OSM の三角形の数と比べる。
+// OSM の勝ち＝その三角形だけを外す（家並みの塊でも重なった家だけ）。新版の決め（棟の三角形の数で比べる）を三角形の単位に移したもの。
+const grid = footGrid(osm); osm.forEach((o, n) => { o.n = n; o.np = 0; o.sets = null; });
+const cand = new Set();   // OSM の足元に三角形が入ったバッチ（"base|f"）＝3. で読み直すのはここだけ
+const CONC = +arg("conc", 8);
+async function prefetch(rels) { let i = 0; await Promise.all(Array.from({ length: CONC }, async () => { while (i < rels.length) { const r = rels[i++]; await getBytes(r); } })); }
 // 二重の疑いの検分：OSM の棟の足元に約 2 m 間隔の標本点（最大 20×20）を打ち、PLATEAU の三角形（真上から見た形）に覆われた割合を数える
 for (const o of osm) {
 	const [x0, y0, x1, y1] = o.bb, st = Math.max(0.00002, (x1 - x0) / 20, (y1 - y0) / 20), pts = [];
@@ -159,54 +185,55 @@ for (const s of touch) {
 	const mS = await getBytes(dS + "manifest.json"), mE = await getBytes(dE + "manifest.json");
 	if (!mS) { console.warn(`  ${s.name}: 焼きが無い（生経路の区）＝競わない`); continue; }
 	const man = { sph: JSON.parse(mS), ell: mE ? JSON.parse(mE) : null }; manifests.set(s.base, man);
-	for (const b of man.sph.batches) {
-		if (b.bbox && (b.bbox[0] > oxy[2] || b.bbox[2] < oxy[0] || b.bbox[1] > oxy[3] || b.bbox[3] < oxy[1])) continue;
-		const mesh = unpackPLQ(await getBytes(dS + b.f, false)); if (!mesh) continue;
-		const { comps } = compsOf(mesh, false);
-		for (const [r, c] of comps) for (const o of hitOsm(c.lon, c.lat)) { let L = mine.get(o); if (!L) mine.set(o, L = []); L.push({ base: s.base, name: s.name, f: b.f, r, nt: c.nt }); cand.add(s.base + "|" + b.f); }
+	const need = man.sph.batches.filter(b => !(b.bbox && (b.bbox[0] > oxy[2] || b.bbox[2] < oxy[0] || b.bbox[1] > oxy[3] || b.bbox[3] < oxy[1])));
+	await prefetch(need.map(b => dS + b.f));
+	for (const b of need) {
+		const mesh = unpackPLQ(await getBytes(dS + b.f)); if (!mesh) continue;
+		const hit = matchTris(mesh, false, grid); let any = false;
+		for (let t = 0; t < hit.length; t++) { if (hit[t] < 0) continue; const o = osm[hit[t]]; o.np++; (o.sets ||= new Set()).add(s.name); any = true; }
+		if (any) cand.add(s.base + "|" + b.f);
 		coverSamples(mesh, b.bbox || oxy);
 	}
 	log(`  ${s.name}: 読んだ`);
 }
 const winners = [], keepOsm = [], suspects = []; let nWin = 0, nLose = 0, nFree = 0, nDropPlateau = 0;
-const byWard = new Map(), wardOf = o => { const L = mine.get(o); if (L) return L[0].name; const s = bldSets.find(w => o.cx >= w.bbox[0] && o.cx <= w.bbox[2] && o.cy >= w.bbox[1] && o.cy <= w.bbox[3]); return s ? s.name + "（bbox）" : "PLATEAU 無し"; };
-const wst = n => { let w = byWard.get(n); if (!w) byWard.set(n, w = { win: 0, lose: 0, free: 0, dropPlateau: 0, suspect: 0 }); return w; };
+const byWard = new Map(), wardOf = o => { if (o.sets) return [...o.sets][0]; const s = bldSets.find(w => o.cx >= w.bbox[0] && o.cx <= w.bbox[2] && o.cy >= w.bbox[1] && o.cy <= w.bbox[3]); return s ? s.name + "（bbox）" : "PLATEAU 無し"; };
+const wst = n => { let w = byWard.get(n); if (!w) byWard.set(n, w = { win: 0, lose: 0, free: 0, dropTris: 0, suspect: 0 }); return w; };
 for (const o of osm) {
-	const L = mine.get(o), w = wst(wardOf(o));
-	if (!L) { keepOsm.push(o); nFree++; w.free++; let k = 0; for (const c of o.cov) k += c; const f = k / o.cov.length; if (f >= 0.3) { suspects.push({ id: o.id, lon: +o.cx.toFixed(5), lat: +o.cy.toFixed(5), cover: +f.toFixed(2), tris: o.nt, ward: wardOf(o) }); w.suspect++; } continue; }
-	const sum = L.reduce((a, q) => a + q.nt, 0);
-	if (o.nt > sum) { keepOsm.push(o); winners.push(o); nWin++; nDropPlateau += L.length; w.win++; w.dropPlateau += L.length; } else { nLose++; w.lose++; }
+	const w = wst(wardOf(o));
+	if (!o.np) { keepOsm.push(o); nFree++; w.free++; let k = 0; for (const c of o.cov) k += c; const f = k / o.cov.length; if (f >= 0.3) { suspects.push({ id: o.id, lon: +o.cx.toFixed(5), lat: +o.cy.toFixed(5), cover: +f.toFixed(2), tris: o.nt, ward: wardOf(o) }); w.suspect++; } continue; }
+	if (o.nt > o.np) { keepOsm.push(o); winners.push(o); o.win = true; nWin++; nDropPlateau += o.np; w.win++; w.dropTris += o.np; } else { nLose++; w.lose++; }
 }
 suspects.sort((a, b) => b.tris - a.tris);
 writeFileSync(join(OUT, "suspects.json"), JSON.stringify(suspects));
 writeFileSync(join(OUT, "by-ward.json"), JSON.stringify(Object.fromEntries([...byWard].sort((a, b) => b[1].win + b[1].free - a[1].win - a[1].free)), null, 1));
 log(`二重の疑い（重なる PLATEAU 無しのうち足元の 30% 以上が PLATEAU に覆われる）${suspects.length}`);
-log(`OSM：勝った ${nWin}・負けた ${nLose}・重なる PLATEAU 無し ${nFree}（外す PLATEAU の棟 ${nDropPlateau}）`);
+log(`OSM：勝った ${nWin}・負けた ${nLose}・重なる PLATEAU 無し ${nFree}（外す PLATEAU の三角形 ${nDropPlateau}）`);
 
 // ═══ 3. PLATEAU の焼きから勝った OSM の足元の棟を落とす（球・楕円体とも・その焼きの座標で代表点を出し直す）═══
-const hitWin = footIndex(winners), outSets = [];
+const winGrid = footGrid(winners), outSets = [];
 let nBatchW = 0;
 for (const [base, man] of manifests) {
 	let changed = false;
 	for (const ell of [false, true]) {
 		const m = ell ? man.ell : man.sph; if (!m) continue;
 		const dir = bakeDir(base, DECODE_VER, ell), od = join(OUT, "plateau", dir); const nb = [];
+		const todo = m.batches.filter(b => cand.has(base + "|" + b.f)); await prefetch(todo.map(b => dir + b.f));
 		for (const b of m.batches) {
-			if (!cand.has(base + "|" + b.f)) { nb.push(b); continue; }   // 球で OSM の足元に棟が入らなかったバッチ（楕円体も同じ葉の束＝同じ名前）
-			const mesh = unpackPLQ(await getBytes(dir + b.f, false)); if (!mesh) { nb.push(b); continue; }
-			const { triRoot, comps } = compsOf(mesh, ell), drop = new Set();
-			for (const [r, c] of comps) if (hitWin(c.lon, c.lat).length) drop.add(r);
-			if (!drop.size) { nb.push(b); continue; }
-			const dropTri = new Uint8Array(triRoot.length); for (let t = 0; t < triRoot.length; t++) if (drop.has(triRoot[t])) dropTri[t] = 1;
+			if (!cand.has(base + "|" + b.f)) { nb.push(b); continue; }   // 球で OSM の足元に三角形が入らなかったバッチ（楕円体も同じ葉の束＝同じ名前）
+			const mesh = unpackPLQ(await getBytes(dir + b.f)); if (!mesh) { nb.push(b); continue; }
+			const hit = matchTris(mesh, ell, winGrid), dropTri = new Uint8Array(hit.length); let nd = 0;   // 勝った棟だけの索引＝勝った足元の三角形を外す
+			for (let t = 0; t < hit.length; t++) if (hit[t] >= 0) { dropTri[t] = 1; nd++; }
+			if (!nd) { nb.push(b); continue; }
 			const cut = dropTris(mesh, dropTri); mkdirSync(od, { recursive: true }); changed = true; nBatchW++;
 			if (!cut) { (m.empty ||= []).push(...b.t); continue; }   // バッチが丸ごと空＝その葉は「描く物が無い」（生経路で拾い直さない）
 			const u8 = packPLQ(cut); writeFileSync(join(od, b.f), u8);
 			nb.push({ ...b, tris: cut.idx.length / 3, bytes: u8.length });
 		}
-		m.batches = nb;
+	m.batches = nb;
 	}
 	if (!changed) continue;
-	for (const ell of [false, true]) { const m = ell ? man.ell : man.sph; if (!m) continue; m.cut = OSM_CUT_VER; m.ts = Date.now(); writeFileSync(join(OUT, "plateau", bakeDir(base, DECODE_VER, ell), "manifest.json"), JSON.stringify(m)); }
+	for (const ell of [false, true]) { const m = ell ? man.ell : man.sph; if (!m) continue; m.cut = OSM_CUT_VER; m.ts = Date.now(); const od = join(OUT, "plateau", bakeDir(base, DECODE_VER, ell)); mkdirSync(od, { recursive: true }); writeFileSync(join(od, "manifest.json"), JSON.stringify(m)); }
 	outSets.push(base);
 }
 log(`PLATEAU：書き直したセット ${outSets.length}・バッチ ${nBatchW}（球＋楕円体）`);
@@ -277,6 +304,6 @@ if (arg("write-catalog") !== null || process.argv.includes("--write-catalog")) {
 		log(`台帳に書いた：OSM のセット ${osmSets.length}・cut の区 ${cut.size}（${CATALOG}）`);
 	}
 }
-const stats = { plateauBytesAfter: plateauBytes, suspects: suspects.length, osm: osm.length, override: nOver, replaced: nReplaced, win: nWin, lose: nLose, free: nFree, dropPlateau: nDropPlateau, plateauSets: outSets.length, plateauBatches: nBatchW, osmSets: osmSets.length, osmTris: nOsmTris, osmBytes };
+const stats = { plateauBytesAfter: plateauBytes, suspects: suspects.length, osm: osm.length, override: nOver, replaced: nReplaced, win: nWin, lose: nLose, free: nFree, dropPlateauTris: nDropPlateau, plateauSets: outSets.length, plateauBatches: nBatchW, osmSets: osmSets.length, osmTris: nOsmTris, osmBytes };
 writeFileSync(join(OUT, "s3db-plq.json"), JSON.stringify({ ...stats, wards: WARDS, rewritten: outSets }, null, 1));
 log(`済み：${JSON.stringify(stats)}`);
