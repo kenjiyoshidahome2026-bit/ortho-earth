@@ -96,7 +96,7 @@ export interface HpxVtFlow {
 	update(cam: CameraPose, W: number, H: number, lift?: { groundR?: number; farR?: number }): void;
 	/** 飛行の行き先を先に読む（着いた時に控えから出す）。null で止める */
 	prefetch(cam: CameraPose | null, W?: number, H?: number, lift?: { groundR?: number; farR?: number }): void;
-	stats(): HpxVtFlowInfo & { bldFill: number; cached: number; /** 持っている組み立て済みタイルの幾何（MB・下敷きと建物の取り足しも） */ cachedMB: number; fetching: number; fetched: number; aborted: number; merges: number; tiles: HpxTile[] };
+	stats(): HpxVtFlowInfo & { /** 計器：欲しい面積のうち基図が空いている割合 */ blank: number; bldFill: number; cached: number; /** 持っている組み立て済みタイルの幾何（MB・下敷きと建物の取り足しも） */ cachedMB: number; fetching: number; fetched: number; aborted: number; merges: number; tiles: HpxTile[] };
 	destroy(): void;
 }
 
@@ -359,6 +359,14 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 		if (!mergeT) mergeT = setTimeout(() => { mergeT = 0; if (!dead) merge(); }, mergeWait);
 	}
 
+	/** 計器：欲しいタイルのうち、出しているタイルがどれも重ならない（基図が空く）割合（画面に映る大きさの 2 乗で重み） */
+	const blankFrac = (): number => {
+		if (!pose) return 0;
+		const st = cameraState(pose.cam, pose.W, pose.H);
+		let all = 0, bl = 0;
+		for (const t of want) { const px = hpxTileScreenPx(st, t, pose.W, pose.H, select.near), w = px * px; all += w; if (!shown.some(s => hpxOverlap(s, t))) bl += w; }
+		return all ? +(bl / all).toFixed(3) : 0;
+	};
 	const info = (): HpxVtFlowInfo => ({ shown: shown.length, wanted: want.length, pending: want.filter(t => !(ready(t) && underReady(t))).length, orders: [...new Set(shown.map(t => t.order))].sort((a, b) => a - b), bldRange: rangeDeg });
 
 	function merge(): void {
@@ -383,7 +391,7 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 
 	return {
 		update, prefetch,
-		stats: () => ({ ...info(), bldFill: bshown.length, cached: cache.size, cachedMB: +((bytesOf(cache) + bytesOf(bcache) + bytesOf(ucache)) / 1048576).toFixed(3), fetching: inflight.size, fetched, aborted, merges, tiles: shown.slice() }),
+		stats: () => ({ ...info(), blank: blankFrac(), bldFill: bshown.length, cached: cache.size, cachedMB: +((bytesOf(cache) + bytesOf(bcache) + bytesOf(ucache)) / 1048576).toFixed(3), fetching: inflight.size, fetched, aborted, merges, tiles: shown.slice() }),
 		destroy() { dead = true; for (const tm of retryT) clearTimeout(tm); retryT.clear(); for (const ac of inflight.values()) ac.abort(); inflight.clear(); if (sink) { const keys = [...cache.values(), ...bcache.values(), ...ucache.values()].map(e => e.key).filter((k): k is string => !!k); if (keys.length) sink.evict(keys); } cache.clear(); bcache.clear(); for (const ac of uinflight.values()) ac.abort(); uinflight.clear(); ucache.clear(); if (mergeT) clearTimeout(mergeT); mergeT = 0; },
 	};
 }
