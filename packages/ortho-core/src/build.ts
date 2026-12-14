@@ -42,6 +42,48 @@ function extendToPole(flat: ArrayLike<number>, tris: ArrayLike<number>, extent: 
 	for (let e = 0, o = tris.length; e < edges.length; e += 2) { out[o++] = edges[e]; out[o++] = edges[e + 1]; out[o++] = p; }   // 向きは境界の辺の向きに従う（塗りは両面）
 	return [pts, out];
 }
+/** 外周の外にある穴を捨てる（2026-12-15・Kenji の z11 のスクショ：野田〜守谷に三角の水域）。焼きで粗い段へ間引くと外周が縮み、穴が外に取り残される（EqualTiles の 8/81244 の利根川）。
+ *  earcut は穴を外周へ橋で繋ぐ＝外の穴は外周との間に大きな三角を塗る。穴の頂点が 1 つも外周の内に無いか、穴の辺が外周の辺と交われば捨てる（外周に点で接する穴は残る）。捨てる穴が無ければ元のまま返す */
+export function dropStrayHoles<F extends ArrayLike<number>>(flat: F, holes: number[]): [F | Float64Array, number[]] {
+	if (!holes.length) return [flat, holes];
+	const oe = holes[0] * 2;   // 外周＝[0, oe)
+	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+	for (let i = 0; i < oe; i += 2) { const x = flat[i], y = flat[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+	const inOuter = (x: number, y: number): boolean => {
+		if (x <= x0 || x >= x1 || y <= y0 || y >= y1) return false;
+		let c = false;
+		for (let i = 0, j = oe - 2; i < oe; j = i, i += 2) { const yi = flat[i + 1], yj = flat[j + 1]; if ((yi > y) !== (yj > y) && x < (flat[j] - flat[i]) * (y - yi) / (yj - yi) + flat[i]) c = !c; }
+		return c;
+	};
+	// 穴の辺が外周の辺と交わる（間引きで穴が外周を突き抜けた・8/81244 の利根川）＝earcut が外周の外まで三角を張る＝外の穴と同じく捨てる
+	const side = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number => Math.sign((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
+	const crossesOuter = (s: number, e: number): boolean => {
+		let hx0 = Infinity, hy0 = Infinity, hx1 = -Infinity, hy1 = -Infinity;
+		for (let i = s; i < e; i += 2) { const x = flat[i], y = flat[i + 1]; if (x < hx0) hx0 = x; if (x > hx1) hx1 = x; if (y < hy0) hy0 = y; if (y > hy1) hy1 = y; }
+		for (let i = 0; i + 3 < oe; i += 2) {
+			const ax = flat[i], ay = flat[i + 1], bx = flat[i + 2], by = flat[i + 3];
+			if (Math.max(ax, bx) < hx0 || Math.min(ax, bx) > hx1 || Math.max(ay, by) < hy0 || Math.min(ay, by) > hy1) continue;
+			for (let j = s; j + 3 < e; j += 2) {
+				const cx = flat[j], cy = flat[j + 1], dx = flat[j + 2], dy = flat[j + 3];
+				if (side(ax, ay, bx, by, cx, cy) * side(ax, ay, bx, by, dx, dy) < 0 && side(cx, cy, dx, dy, ax, ay) * side(cx, cy, dx, dy, bx, by) < 0) return true;
+			}
+		}
+		return false;
+	};
+	const n = flat.length, keep: boolean[] = [];
+	let stray = false;
+	for (let h = 0; h < holes.length; h++) {
+		const s = holes[h] * 2, e = h + 1 < holes.length ? holes[h + 1] * 2 : n;
+		let k = false; for (let i = s; i < e; i += 2) if (inOuter(flat[i], flat[i + 1])) { k = true; break; }
+		if (k && crossesOuter(s, e)) k = false;
+		keep.push(k); if (!k) stray = true;
+	}
+	if (!stray) return [flat, holes];
+	const out: number[] = [], nh: number[] = [];
+	for (let i = 0; i < oe; i++) out.push(flat[i]);
+	for (let h = 0; h < holes.length; h++) { if (!keep[h]) continue; const s = holes[h] * 2, e = h + 1 < holes.length ? holes[h + 1] * 2 : n; nh.push(out.length >> 1); for (let i = s; i < e; i++) out.push(flat[i]); }
+	return [Float64Array.from(out), nh];
+}
 // 三角形の集合を「辺の長さ ≤ maxLen（タイル単位）」まで最長辺の二等分で細分（共有辺の中点は 1 回だけ作る＝隙間なし）。戻り＝[flat（x,y,…）, tris（index）]
 // 多角形（外周＋穴・タイル単位）を四角 [0,extent]² で切り抜く（Sutherland–Hodgman・凸の窓なので環ごとに独立に切ってよい）。
 // 全部が窓の中なら元の配列をそのまま返す（コピー無し）。外周が消えたら null。空になった穴は捨てる
@@ -462,7 +504,8 @@ function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, si
 		for (const [flatRaw, holesRaw] of polygons(geom)) {
 			// タイルの extent で切り抜く（MapLibre はタイルごとにステンシルで extent の外を捨てる）：MVT の余白（buffer）を隣同士が両方描くと
 			// 半透明の塗りが二重に重なり縁に濃い帯が出る・ズーム中はタイルが替わる度に帯が動く＝「塗りがチラチラ」（2026-09-30 本人）
-			const clipped = clipToExtent(flatRaw, holesRaw, extent); if (!clipped) continue;
+			const [flatOk, holesOk] = dropStrayHoles(flatRaw, holesRaw);
+			const clipped = clipToExtent(flatOk, holesOk, extent); if (!clipped) continue;
 			const [flat0, holes] = clipped;
 			const tris0 = earcut(flat0, holes, 2);
 			if (!tris0.length) continue;

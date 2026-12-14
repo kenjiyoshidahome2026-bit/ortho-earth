@@ -1,5 +1,5 @@
 // build.js の clipToExtent＝塗りをタイルの extent で切り抜く（MVT の余白を隣同士が両方描くと半透明の塗りが二重＝縁の濃い帯・ズーム中のチラチラ・2026-09-30）
-import { clipToExtent, subdivideTris } from "../src/build.ts";
+import { clipToExtent, subdivideTris, dropStrayHoles } from "../src/build.ts";
 import earcut from "earcut";
 let fail = 0; const ok = (n, c) => { if (!c) fail++; console.log(`${c ? "PASS" : "FAIL"}  ${n}`); };
 const E = 4096, area = (f, t) => { let a = 0; for (let i = 0; i < t.length; i += 3) { const [a0,b0,c0]=[t[i]*2,t[i+1]*2,t[i+2]*2]; a += ((f[b0]-f[a0])*(f[c0+1]-f[a0+1]) - (f[c0]-f[a0])*(f[b0+1]-f[a0+1]))/2; } return Math.abs(a); };
@@ -27,5 +27,15 @@ const o2 = new Float64Array([0,0, E,0, E,E, 0,E, -50,-50, -50,-10, -10,-10, -10,
 			if (Math.abs(cr) < 1e-6 * Math.sqrt(L) && dot > 1e-6 && dot < L - 1e-6) tj++; } }
 	ok("格子細分＝T 字の接点が無い（隣同士が同じ頂点を共有）", tj === 0);
 	ok("格子の中に収まる三角形は増えない", subdivideTris(new Float64Array([10, 10, 100, 10, 50, 100]), [0, 1, 2], 1024)[1].length === 3);
+}
+// dropStrayHoles＝外周の外・外周を突き抜けた穴を捨てる（焼きの間引きで出る・2026-12-15 野田〜守谷の三角の水域）
+{
+	const outer = [0,0, 1000,0, 1000,1000, 0,1000, 0,0];
+	const inHole = [200,200, 200,300, 300,300, 300,200, 200,200], outHole = [2000,200, 2000,300, 2100,300, 2100,200, 2000,200], crossHole = [900,400, 900,600, 1100,600, 1100,400, 900,400];
+	const f = new Float64Array([...outer, ...inHole]), same = dropStrayHoles(f, [5]); ok("内の穴だけ＝同じ配列", same[0] === f && same[1].length === 1);
+	const r = dropStrayHoles(new Float64Array([...outer, ...inHole, ...outHole, ...crossHole]), [5, 10, 15]);
+	ok("外の穴と突き抜けた穴を捨て、内の穴は残す", r[1].length === 1 && r[1][0] === 5 && r[0].length === 20);
+	ok("捨てた後の面積＝外周−内の穴", Math.abs(area(r[0], earcut(r[0], r[1], 2)) - (1000*1000 - 100*100)) < 1e-6);
+	const touch = new Float64Array([...outer, 0,500, 100,550, 100,450, 0,500]); ok("外周に点で接する穴は残す", dropStrayHoles(touch, [5])[1].length === 1);
 }
 console.log(fail ? `\n✗ ${fail} 件失敗` : "\n✓ fill-clip 全 PASS"); process.exit(fail ? 1 : 0);
