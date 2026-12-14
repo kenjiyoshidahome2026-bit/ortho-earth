@@ -57,6 +57,8 @@ jobs:
     env:
       TARGET: ${{ inputs.target || 'engine-and-apps' }}   # push の時は inputs が空＝engine-and-apps
       APPS: ${{ inputs.apps }}
+      # Mac の VPN 経由だと node の接続（IPv6/IPv4 の選び）が既定の 250ms 待ちで諦め、wrangler の OAuth 更新が fetch failed で落ちた（2026-12-14 run 49206222980）。待ちを 3 秒に
+      NODE_OPTIONS: --network-family-autoselection-attempt-timeout=3000
     steps:
       - uses: actions/checkout@v7
         with:
