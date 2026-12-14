@@ -58,6 +58,8 @@ export interface HpxVtFlowOptions {
 	/** 持っておく組み立て済みタイルの上限（MB・幾何の実バイト。出している分は数えずに残す。既定 96）。
 	 *  枚数だけで縛ると、都心の Norder 12（1 枚で数 MB）を 256 枚＋建物の取り足し 256 枚まで main に持ち続けた＝パンするほどメモリが膨らむ（本人 2026-11-30「メモリーの食い過ぎ」） */
 	cacheMB?: number;
+	/** 欲しいタイルの下にも、届く前から下敷きを敷く（既定 true） */
+	floor?: boolean;
 	/** 結合の間隔（ms）。届くたびに結合し直さない */
 	mergeWait?: number;
 	/** この段より粗い視点（zoom − 3 の四捨五入が目録の minOrder − coarseSlack 未満）では何も出さない */
@@ -108,7 +110,7 @@ export function hpxOverlap(a: HpxTile, b: HpxTile): boolean {
 
 interface Entry { t: HpxTile; p: TilePayload | null; /** 取得の失敗で空にしてある（本当に空のタイルではない）＝少し後に取り直す */ failed?: boolean; /** 建物を持つ（sink へ預けた後も分かるように） */ hasB?: boolean; /** sink へ預けた鍵 */ key?: string }   // p＝null は「空のタイル」（取りに行った結果、無かった）
 
-export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, bldRangeMin = 0, bldRangeMinCap = Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, retryMs = [2000, 6000, 20000, 60000], sink, builder }: HpxVtFlowOptions): HpxVtFlow {
+export function createHpxVtFlow({ floor = true, source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, bldRangeMin = 0, bldRangeMinCap = Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, retryMs = [2000, 6000, 20000, 60000], sink, builder }: HpxVtFlowOptions): HpxVtFlow {
 	let index: HpxVtIndex | null = null, faces: Set<number> | null = null, dead = false;
 	let pose: { cam: CameraPose; W: number; H: number; lift?: { groundR?: number; farR?: number } } | null = null;
 	let want: HpxTile[] = [], shown: HpxTile[] = [], sticky = new Set<number>(), center: [number, number] = [0, 0];
@@ -206,7 +208,8 @@ export function createHpxVtFlow({ source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, 
 	const ready = (t: HpxTile): boolean => { const e = cache.get(hpxId(t.order, t.npix)); return !!e && !e.failed; };   // 失敗の印は届いていない（取り直し待ち）
 	const failedWant = (): HpxTile[] => want.filter(t => cache.get(hpxId(t.order, t.npix))?.failed);
 	/** 下敷きを敷く所＝出しているタイル＋失敗して取り直し待ちの欲しいタイル（中身の代わりに陸の色だけでも出す） */
-	const underCover = (): UT[] => underOf([...shown, ...failedWant()]);
+	/** 敷く下敷き：出しているタイルの下と、欲しいタイル（まだ届いていない所も）の下。届く前の細かいタイルの所が海の色の空白でなく陸の色になる（2026-12-15 Kenji「下地をタイルの色に近く」・?hpxfloor=0 で前の動き） */
+	const underCover = (): UT[] => underOf(floor ? [...shown, ...want] : [...shown, ...failedWant()]);
 
 	/** 見える範囲のタイルを選ぶ（今の視点・飛行の行き先の両方に使う）。state は変えない */
 	function choose(cam: CameraPose, W: number, H: number, lift: { groundR?: number; farR?: number }, stk: Set<number>): { want: HpxTile[]; split: Set<number>; far: (t: HpxTile) => boolean; rangeDeg: number; center: [number, number] } {
