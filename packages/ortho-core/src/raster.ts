@@ -125,7 +125,7 @@ export function ancestorUV(x: number, y: number, d: number): number[] {
 	return [(x & (m - 1)) * inv, (y & (m - 1)) * inv, inv, inv];
 }
 
-export function createRaster({ renderer, requestDraw, lowMem = false, post = null, maxTiles = lowMem ? 160 : 400, budgetMB = null }: RasterOptions): Raster {
+export function createRaster({ renderer, requestDraw, lowMem = false, post = null, maxTiles = lowMem ? 160 : 400, budgetMB = null, hpxConc = null }: RasterOptions & { /** EqualTiles の陰影・段彩の同時取得数（?demconc=・既定 32・低メモリ 8） */ hpxConc?: number | null }): Raster {
 	const layers = new Map<string, Layer>();          // id → L
 	const meshes = new Map<string, { h: RasterHandle; seen: number }>();          // "z/y/n" → { h, seen }（層をまたいで共有）
 	const MESH_CAP = 256;
@@ -136,7 +136,10 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 	// 粗い祖先のまま残った（callback-position-property・2026-11-10 Mac：撮影時 68 枚が未着）。Cesium の層（sse）がある時、動きが MOVING_LONG ms 続いたら本来の並列へ戻す
 	// （素の ortho・MapLibre の地図の飛行/ドラッグは従来どおり絞る）
 	const MOVING_LONG = 1500;
-	let inflight = 0, clock = 0, texBytes = 0, meshBytes = 0, drawCount = 0, gen = 0, moving = false, movingSince = 0, cesiumOn = false, rev = 0, lastSig = "", sigDirty = true, texSeq = 0;
+	// EqualTiles の標高から作る絵（陰影・段彩＝source.hpx の port プロバイダ）は、外のサーバーでなく自前の束を読む＝並列 8 では足りない（2026-12-15・M1＝1 枚の往復 300〜700 ms で
+	//   止まった所の陰影・段彩が 1 枚ずつ埋まって菱形が残った）。基図（ベクタ）と同じ 32 本まで。外の画像タイル（写真・地理院）は従来どおり 8 本＝相手のサーバーへの礼儀
+	const CONC_HPX = hpxConc ?? (lowMem ? 8 : 32);
+	let inflightHpx = 0, inflight = 0, clock = 0, texBytes = 0, meshBytes = 0, drawCount = 0, gen = 0, moving = false, movingSince = 0, cesiumOn = false, rev = 0, lastSig = "", sigDirty = true, texSeq = 0;
 	let fading = false;   // 直近の update で到着フェードが進行中（rasterPending に載せる＝idle が待つ）
 	let lastPendSig = "";   // rasterPending の前回の申告（変わった時だけ main へ）
 	// 未着の申告（idle / isSourceLoaded の材料・2026-09-28）＝層ごとに「開いている途中＝1」「開いた直後で一度も選抜していない＝1」「見えている選抜の未着（queued/loading/retry）の枚数」。
@@ -208,10 +211,14 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 
 	// 取得（並列上限つき・距離順）。ready で層を dirty＝次フレームで描画リストが更新される
 	function pump(): void {
-		while (inflight < (moving && !(cesiumOn && now() - movingSince >= MOVING_LONG) ? CONC_MOVING : CONC)) {
+		for (;;) {
+			const mv = moving && !(cesiumOn && now() - movingSince >= MOVING_LONG);
+			const roomExt = inflight - inflightHpx < (mv ? CONC_MOVING : CONC), roomHpx = inflightHpx < (mv ? CONC_MOVING : CONC_HPX);
+			if (!roomExt && !roomHpx) return;
 			let best: QueueItem | null = null, bestL: Layer | null = null;
 			for (const L of layers.values()) {
 				if (!L.source || !L.queue.length) continue;
+				if (L.source.hpx ? !roomHpx : !roomExt) continue;
 				const q = L.queue[0];
 				if (!best || q.dist < best.dist) { best = q; bestL = L; }
 			}
@@ -220,9 +227,9 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 			const L = bestL!, e = L.cache.get(best.key), q = best;
 			if (!e || e.status !== "queued") continue;
 			e.status = "loading"; e.ac = new AbortController(); inflight++;
-			const myGen = L.gen, src = L.source!;
+			const myGen = L.gen, src = L.source!, isH = !!src.hpx; if (isH) inflightHpx++;
 			src.get(q.z, q.x, q.y, e.ac.signal).then(bitmap => {
-				inflight--; e.ac = null;
+				inflight--; if (isH) inflightHpx--; e.ac = null;
 				if (L.gen !== myGen || !layers.has(L.id)) { bitmap?.close?.(); return; }   // 世代替わり（remove/再 add）の遅着＝捨てる
 				if (!bitmap) { e.status = "empty"; }
 				else {
@@ -232,7 +239,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 				}
 				L.dirty = true; requestDraw && requestDraw(); pump();
 			}, (err: unknown) => {
-				inflight--; e.ac = null;
+				inflight--; if (isH) inflightHpx--; e.ac = null;
 				const er = err as { message?: string; name?: string } | null;
 				if (String(er && er.message) === "aborted" || er?.name === "AbortError") { L.cache.delete(q.key); pump(); return; }   // 視野外中断＝再訪で再取得
 				e.status = "error"; e.tries = (e.tries || 0) + 1; e.err = String(er && er.message || err);
