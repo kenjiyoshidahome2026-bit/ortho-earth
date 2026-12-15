@@ -246,7 +246,7 @@ export interface OrthoJapanOptions {
 	clearColor?: string;
 	/** 描く解像度＝CSS px あたりの画素（2.3.0〜）。既定＝min(2, devicePixelRatio)。0.1〜4。後から変えるのは map.setPixelRatio */
 	pixelRatio?: number;
-	/** 描く画面の長い辺の上限（device px・2.x〜）。超える大きな画面は解像度を下げて拡大して見せる（全画面・4K で重くならない）。既定 1920（フル HD の長い辺）・0＝上限なし。URL の ?maxpx= が強い */
+	/** 描く画面の長い辺の上限（device px・2.x〜）。超える大きな画面は解像度を下げて拡大して見せる（全画面・4K で重くならない）。既定 2560・0＝上限なし。URL の ?maxpx= が強い */
 	maxCanvasPx?: number;
 	/** どの GPU を頼むか（WebGPU の requestAdapter と WebGL2 の getContext に渡す）。既定 "high-performance"＝内蔵と外付けの GPU を
 	 *  両方持つノート PC で速い方を頼む。"low-power"＝電池を優先。"default"＝ブラウザに任せる。URL の ?lowpower=1 が opts より強い。

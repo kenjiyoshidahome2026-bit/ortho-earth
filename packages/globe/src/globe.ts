@@ -748,7 +748,7 @@ let dpr: GlobeLive["dpr"] = (opts.pixelRatio ?? 0) > 0 ? Math.max(0.1, Math.min(
 // 描く画面の長い辺の上限（device px・2026-12-16 Kenji「最大サイズを設定して、超える画面は SCALE」＝デモの全画面を滑らかに）。超えると dpr を下げて拡大して見せる。
 //   dprWant＝頼まれた解像度（pixelRatio・setPixelRatio）・dpr＝実際に描く解像度。0＝上限なし。?maxpx= が opts より強い
 let dprWant = dpr;
-const MAX_CANVAS_PX = /[?&]maxpx=(\d+)/.test(location.search) ? +/[?&]maxpx=(\d+)/.exec(location.search)![1] : Math.max(0, opts.maxCanvasPx == null ? 1920 : +opts.maxCanvasPx || 0);   // 既定 1920（2026-12-16 Kenji）
+const MAX_CANVAS_PX = /[?&]maxpx=(\d+)/.test(location.search) ? +/[?&]maxpx=(\d+)/.exec(location.search)![1] : Math.max(0, opts.maxCanvasPx == null ? 2560 : +opts.maxCanvasPx || 0);   // 既定 2560（2026-12-16 Kenji：1920 は M5 の全画面 Retina で小さすぎ）
 const dprFor = (w: number, h: number): number => MAX_CANVAS_PX > 0 && Math.max(w, h) * dprWant > MAX_CANVAS_PX ? Math.max(0.25, MAX_CANVAS_PX / Math.max(w, h)) : dprWant;
 dpr = dprFor(mapEl.clientWidth, mapEl.clientHeight);   // opts.pixelRatio＝描く解像度（Cesium の口の resolutionScale）
 
