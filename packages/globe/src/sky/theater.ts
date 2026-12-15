@@ -41,7 +41,8 @@ interface SkyFeature { id?: string | number; properties?: { name?: string; id?: 
 const D2R = Math.PI / 180;
 
 export function createSkyTheater(env: SkyTheaterEnv): SkyTheater {
-const { mapEl, renderer, dpr, cam, STARSKY_Z, solarOff, requestDraw } = env;
+const { mapEl, renderer, dpr: dpr0, cam, STARSKY_Z, solarOff, requestDraw } = env;
+const dprNow = (): number => cam.dpr || dpr0;   // 描く解像度は変わる（2026-12-16）
 // その時刻＝共通の時計（#42・env.now＝map.clock の時刻）。無ければ実時刻
 const nowMs = () => env.now ? env.now() : Date.now();
 
@@ -87,7 +88,7 @@ function updatePlanets(): void {
 	ps.forEach((p, i) => {
 		const [x, y, z] = celVec(p.ra, p.dec);
 		buf.set([x, y, z, p.color[0], p.color[1], p.color[2],
-			Math.max(0, 1 - p.mag / 15), Math.max(2, (9 - p.mag) * 0.4 * dpr)], i * 8);
+			Math.max(0, 1 - p.mag / 15), Math.max(2, (9 - p.mag) * 0.4 * dprNow())], i * 8);
 	});
 	renderer.set("planets", buf);
 	// 月＝満ち欠けの円盤（ラベルcanvas・欠け側は赤黒）。輝面比 k=(1-cosψ)/2（ψ=太陽との離角。月距離≪太陽距離の近似）
@@ -151,7 +152,7 @@ async function loadStars(): Promise<void> {
 		buf.set([x, y, z,
 			parseInt(hex.slice(1, 3), 16) / 255, parseInt(hex.slice(3, 5), 16) / 255, parseInt(hex.slice(5, 7), 16) / 255,
 			Math.max(0, 1 - mag / 15),                    // 等級→明るさ（v1と同式）
-			Math.max(1.5, (9 - mag) * 0.4 * dpr)], i * 8);   // 等級→点径（v1の半径0.2css相当をdevice pxへ）
+			Math.max(1.5, (9 - mag) * 0.4 * dprNow())], i * 8);   // 等級→点径（v1の半径0.2css相当をdevice pxへ）
 	}
 	renderer.set("stars", buf);
 	requestDraw();

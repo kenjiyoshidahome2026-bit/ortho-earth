@@ -7,6 +7,7 @@ export const COLORS = {
 	earth: "#f2efe8", water: "#b2cad9", building: "#dcd6cd",
 	forest: "#d9e6cf", grass: "#e6ecd6", park: "#d6e6c8",
 	highway: "#e0a66f", major: "#d4c4a6", minor: "#d8d0c3", path: "#ddd6cb", rail: "#a9a2ae",
+	casing: "#bfae8e", casingHighway: "#c98c55",
 	label: "#3b3a40", halo: "#ffffff",
 };
 /** 標高の陰影（hillshade 層）の強さと色 */
@@ -56,25 +57,67 @@ export const MINOR_MINZOOM = 14;
 export const MINOR_ORDER = 11, MINOR_VIEW_ZOOM = 13.5;
 const kindIs = (...k: string[]): unknown[] => k.length === 1 ? ["==", ["get", "kind"], k[0]] : ["in", ["get", "kind"], ["literal", k]];
 const C = COLORS;
+// 線幅を今の z で毎フレーム決める（ortho:origin＝ml の層だけ、描き手がズーム連続の式で焼いた線幅を上書きする＝paintzoom.ts）。印が無いと幅はタイルの段の z（Norder＋3）で焼いたまま＝z17 から先で太らない
+// 遠くの道は描き手（core の線の VS）が奥行きで細くする（2026-12-12 Kenji「遠くの方がオレンジ色一色に！」・u_pzD／pzO.w）
+const ZOOM_LIVE = { "ortho:origin": "ml" };
+// トンネルの層：線の高さを坑口と坑口の間の直線にする（core の straightenTunnels・Kenji 2026-12-12「トンネル内は直線で描く方がリアリティがあります」）
+const TUNNEL_META = { ...ZOOM_LIVE, "ortho:tunnel": true };
+const TUNNEL = ["to-boolean", ["get", "is_tunnel"]], NOT_TUNNEL = ["!", ["to-boolean", ["get", "is_tunnel"]]];   // 束の中の真偽は true／1 のどちらでも
 /** 海＝下地の色。EqualTiles は海を面で持たない（陸 earth の外が海） */
 export const SEA = C.water;
 
 /** エンジンへ基図として渡す style＝下地（海の色）だけ。地図の中身は equalTiles の流れが描く */
-export const backdropStyle = (): Record<string, unknown> => ({ version: 8, name: "UNMAP on EqualTiles (backdrop)", sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": SEA } }] });
+/** 下地（海の色）。bg＝下地の色の差し替え（計測用の ?bgdebug=＝基図が描かれていない所を目立つ色にして画素で数える・2026-12-15） */
+export const backdropStyle = (bg: string = SEA): Record<string, unknown> => ({ version: 8, name: "UNMAP on EqualTiles (backdrop)", sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": bg } }] });
 
 /** 線に沿う名前（道・鉄道・川）。名前は焼きで Norder 9〜10（z12〜13）から持つ。
  *  text-writing-mode に vertical＝縦に近い線（南北の道）の和文は縦書きで上から下へ（横書きのままだと読む向きが上向き・下向きに混ざった・2026-12-02）。
  *  text-pitch-alignment viewport＝傾けても字は画面に立てる（地面に寝かせると、奥へ向かう線の字が線の向きに潰れて逆さ・鏡写しのように崩れた・2026-11-30） */
-/** 地名の言語（束は name と name:en だけを持つ＝現地語か英語）。英語＝name:en が無ければ name */
-export const NAME_LANGS = ["local", "en"] as const;
+/** 地名の言語（2026-12-12 Kenji「lang=を見て、色々と対応できるようにしましょう」）。「頁の言語」＝?lang=（→ 端末の言語 → en）。
+ *  束は name（土地の名前）・name:en・wikidata を持つ。頁の言語の名前は言語ごとの薄い表（wikidata → 名前・OSM の name:xx・地名の束の names/<lang>.json）を起動時に 1 つ読む。
+ *  頁の言語の名前の決め方：表に名前 → それ／表が ""（土地の名前がその言語のまま）→ name／name の頭の字がその言語の文字 → name／name:en → name。
+ *  en-local（既定・Kenji 2026-12-11「英語＋local」）＝頁の言語の名前の下に土地の名前を添える（同じなら 1 行）・線に沿う名前は 1 行（2 行にすると崩れる） */
+export const NAME_LANGS = ["en-local", "local", "en"] as const;
 export type NameLang = typeof NAME_LANGS[number];
-export const NAME_LANG_LABEL: Record<NameLang, string> = { local: "Local", en: "English" };
+export const NAME_LANG_LABEL: Record<NameLang, string> = { "en-local": "Your language + local", local: "Local", en: "Your language" };
 export const isNameLang = (v: unknown): v is NameLang => (NAME_LANGS as readonly unknown[]).includes(v);
-export const nameExpr = (lang: NameLang): unknown[] => lang === "en" ? ["coalesce", ["get", "name:en"], ["get", "name"]] : ["get", "name"];
-let NAMES: NameLang = "local";
+/** 言語ごとの文字（頭の 1 字の範囲・この中なら土地の名前をそのまま読める） */
+const SCRIPT: Record<string, [string, string][]> = {
+	ja: [["\u3040", "\u30ff"], ["\u3400", "\u9fff"]], zh: [["\u3400", "\u9fff"]], ko: [["\uac00", "\ud7af"], ["\u1100", "\u11ff"]],
+	ru: [["\u0400", "\u04ff"]], uk: [["\u0400", "\u04ff"]], el: [["\u0370", "\u03ff"]], he: [["\u0590", "\u05ff"]],
+	ar: [["\u0600", "\u06ff"]], fa: [["\u0600", "\u06ff"]], ur: [["\u0600", "\u06ff"]], th: [["\u0e00", "\u0e7f"]], hi: [["\u0900", "\u097f"]], bn: [["\u0980", "\u09ff"]],
+};
+const LATIN: [string, string][] = [["A", "Z"], ["a", "z"], ["\u00c0", "\u024f"], ["\u1e00", "\u1eff"]];
+let LANG = "en", TABLE: Record<string, string> | null = null;
+/** 頁の言語と、その言語の表（無ければ null＝OSM の name:xx が無い・en） */
+export function setNameLang(lang: string, table: Record<string, string> | null): void { LANG = lang; TABLE = table; }
+const EN = ["coalesce", ["get", "name:en"], ["get", "name"]];
+function inScript(lang: string): unknown[] {
+	const r = SCRIPT[lang] ?? LATIN, c = ["slice", ["coalesce", ["get", "name"], ""], 0, 1];   // let を使わない（線に沿う名前の読み手が let を読まない）
+	return ["any", ...r.map(([a, b]) => ["all", [">=", c, a], ["<=", c, b]])];
+}
+/** 頁の言語の名前 */
+function primary(): unknown[] {
+	if (LANG === "en") return EN;
+	const t = TABLE ? ["get", ["coalesce", ["get", "wikidata"], "-"], ["literal", TABLE]] : null;
+	return ["let", "t", t ?? null, ["case",
+		["all", ["!=", ["var", "t"], null], ["!=", ["var", "t"], ""]], ["var", "t"],
+		["==", ["var", "t"], ""], ["get", "name"],
+		inScript(LANG), ["get", "name"],
+		EN]];
+}
+export const nameExpr = (lang: NameLang, line = false): unknown[] => {
+	if (lang === "local") return ["get", "name"];
+	const P = primary();
+	if (line) return LANG === "en" ? EN : ["case", inScript(LANG), ["get", "name"], EN];   // 線（道・鉄道・川）は wikidata を持たない＝表を引かない
+	if (lang === "en") return P;
+	return ["let", "p", P, ["case", ["all", ["has", "name"], ["!=", ["var", "p"], ["get", "name"]]], ["concat", ["var", "p"], "\n", ["get", "name"]], ["var", "p"]]];
+};
+let NAMES: NameLang = "en-local";
+// 線に沿う名前は本体の束（OSM）の層の写し「<層>@base」から＝日本も道の形は地理院・名前は OSM（2026-12-12 Kenji「日本も OSM ベースの地名・道路名・路線名に」）
 function nameLayer(id: string, layer: string, minzoom: number, filter: unknown[], color: string, size = 12): Layer {
 	return { id, type: "symbol", "source-layer": layer, minzoom, filter: ["all", filter, ["has", "name"]],
-		layout: { "text-field": nameExpr(NAMES), "symbol-placement": "line", "text-writing-mode": ["horizontal", "vertical"], "text-size": size, "symbol-spacing": 300, "text-pitch-alignment": "viewport" },
+		layout: { "text-field": nameExpr(NAMES, true), "symbol-placement": "line", "text-writing-mode": ["horizontal", "vertical"], "text-size": size, "symbol-spacing": 300, "text-pitch-alignment": "viewport" },
 		paint: { "text-color": color, "text-halo-color": C.halo, "text-halo-width": 1.4 } };
 }
 
@@ -82,7 +125,8 @@ function nameLayer(id: string, layer: string, minzoom: number, filter: unknown[]
 /** 同じ名前の市町村の字を置かない間隔（画面 px）。地理院の注記は 1 つの市町村名を 10〜20 km おきに 2〜3 点持つ（甲府市・甲州市は 3 点）＝z12（1 px 約 19 m）で 1 画面に 2 つ出た */
 export const PLACE_SPACING = 1200;
 function placeLayer(id: string, kinds: string[], size: unknown, color: string, minzoom = 0, spacing = 0): Layer {
-	return { id, type: "symbol", "source-layer": "places", ...(minzoom ? { minzoom } : {}), filter: ["all", kindIs(...kinds), ["has", "name"]],
+	return { id, type: "symbol", "source-layer": "places", ...(minzoom ? { minzoom } : {}), metadata: { "ortho:minzoomKey": "minzoom" },   // 地名ごとの出す z（地名の束が焼き込む・無い束では効かない）
+		filter: ["all", kindIs(...kinds), ["has", "name"]],
 		layout: { "text-field": nameExpr(NAMES), "text-size": size, "symbol-sort-key": ["-", 0, ["coalesce", ["get", "population"], 0]], ...(spacing ? { "symbol-spacing": spacing } : {}) },
 		paint: { "text-color": color, "text-halo-color": C.halo, "text-halo-width": 1.4 } };
 }
@@ -98,16 +142,23 @@ export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; s
 		{ id: "waterway", type: "line", "source-layer": "water", filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": "#9dbbd0", "line-width": W([9, 0.5], [12, 1.0], [15, 1.8]) } },
 		// 建物の足形の塗りは置かない（2026-12-05）：塗りは地面の絵に焼き込まれ、z19〜20 で拡大すると壁の根元にギザギザの段が出た（Kenji のスクショ）。
 		//   建物は下の schema（押し出し）だけで描く＝z15〜16 の足形も押し出しの屋根を平らにした物（BUILDINGS_HEIGHT_ZOOM）。地面の絵に建物を焼く手間も無くなる
-		{ id: "road-path", type: "line", "source-layer": "roads", filter: kindIs("path"), paint: { "line-color": C.path, "line-width": W([14, 0.5], [15, 0.9]) } },
+		// 道（2026-12-12・Kenji「道のデータをもう少し綺麗に見えるよう、トンネルのデータを含めて」）：
+		//   ①トンネル（is_tunnel）は地上の道の下に、薄く（不透明度 0.35・縁なし）描く＝山を抜ける線が地上の道に見えない。破線にはしない（紙の遺物）
+		//   ②幅は z15 で止めず z20 まで太らせる（寄った時に線が細い糸にならない）③幹線と高速には縁（少し濃い色・1 px 広い）を下に敷く
+		{ id: "road-tunnel", type: "line", metadata: TUNNEL_META, "source-layer": "roads", minzoom: 12, filter: ["all", kindIs("highway", "major_road", "minor_road"), TUNNEL], paint: { "line-color": C.major, "line-opacity": 0.35, "line-width": W([12, 0.8], [15, 2.4], [17, 5], [18, 6.5], [20, 9]) } },
+		{ id: "road-path", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("path"), NOT_TUNNEL], paint: { "line-color": C.path, "line-width": W([14, 0.5], [15, 0.9], [17, 1.6], [20, 4]) } },
 		// 細い道（住宅地の道）は Norder 11 のタイル（＝z14 相当）から：焼きは Norder 10 から持つが、その段は平らな視点で z12.7・傾けると z11 台から選ばれ、市街が細い線で埋まった（本人 2026-11-30「z=12 あたりで細かい道路を出しすぎ」）
-		{ id: "road-minor", type: "line", "source-layer": "roads", minzoom: MINOR_MINZOOM, filter: kindIs("minor_road"), paint: { "line-color": C.minor, "line-width": W([12, 0.5], [14, 1.0], [15, 1.8]) } },
-		{ id: "rail", type: "line", "source-layer": "roads", filter: kindIs("rail"), paint: { "line-color": C.rail, "line-width": W([8, 0.4], [12, 0.9], [15, 1.4]) } },
-		{ id: "road-major", type: "line", "source-layer": "roads", filter: kindIs("major_road"), paint: { "line-color": C.major, "line-width": W([7, 0.4], [11, 1.0], [13, 1.8], [15, 3.2]) } },
-		{ id: "road-highway", type: "line", "source-layer": "roads", filter: kindIs("highway"), paint: { "line-color": C.highway, "line-width": W([7, 0.7], [10, 1.4], [13, 2.6], [15, 4.2]) } },
-		nameLayer("waterway-name", "water", 13, ["==", ["geometry-type"], "LineString"], "#5f7f99"),
-		nameLayer("rail-name", "roads", 14, kindIs("rail"), "#5d5a63", 11),
-		nameLayer("road-name", "roads", 13, kindIs("highway", "major_road"), C.label),
-		nameLayer("minor-name", "roads", 15, kindIs("minor_road"), "#5d5a63", 11),
+		{ id: "road-minor", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", minzoom: MINOR_MINZOOM, filter: ["all", kindIs("minor_road"), NOT_TUNNEL], paint: { "line-color": C.minor, "line-width": W([12, 0.5], [14, 1.0], [15, 1.8], [17, 4], [18, 5], [20, 7]) } },
+		{ id: "rail-tunnel", type: "line", metadata: TUNNEL_META, "source-layer": "roads", minzoom: 12, filter: ["all", kindIs("rail"), TUNNEL], paint: { "line-color": C.rail, "line-opacity": 0.3, "line-width": W([12, 0.8], [15, 1.4], [17, 2.2], [20, 5]) } },
+		{ id: "rail", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("rail"), NOT_TUNNEL], paint: { "line-color": C.rail, "line-width": W([8, 0.4], [12, 0.9], [15, 1.4], [17, 2.2], [20, 5]) } },
+		{ id: "road-major-casing", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", minzoom: 13, filter: ["all", kindIs("major_road"), NOT_TUNNEL], paint: { "line-color": C.casing, "line-width": W([13, 2.8], [15, 4.6], [17, 9], [18, 10.5], [20, 13.5]) } },
+		{ id: "road-highway-casing", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", minzoom: 11, filter: ["all", kindIs("highway"), NOT_TUNNEL], paint: { "line-color": C.casingHighway, "line-width": W([11, 2.6], [13, 3.8], [15, 5.6], [17, 11], [18, 13], [20, 17]) } },
+		{ id: "road-major", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("major_road"), NOT_TUNNEL], paint: { "line-color": C.major, "line-width": W([7, 0.4], [11, 1.0], [13, 1.8], [15, 3.2], [17, 7], [18, 8.5], [20, 11]) } },
+		{ id: "road-highway", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("highway"), NOT_TUNNEL], paint: { "line-color": C.highway, "line-width": W([7, 0.7], [10, 1.4], [13, 2.6], [15, 4.2], [17, 9], [18, 11], [20, 14]) } },
+		nameLayer("waterway-name", "water@base", 13, ["==", ["geometry-type"], "LineString"], "#5f7f99"),
+		nameLayer("rail-name", "roads@base", 14, kindIs("rail"), "#5d5a63", 11),
+		nameLayer("road-name", "roads@base", 13, kindIs("highway", "major_road"), C.label),
+		nameLayer("minor-name", "roads@base", 15, kindIs("minor_road"), "#5d5a63", 11),
 		placeLayer("place-neighbourhood", ["quarter", "neighbourhood", "hamlet"], 11, "#5d5a63"),
 		placeLayer("station-name", ["station"], 11, "#5d5a63", 13),
 		placeLayer("place-village", ["village", "suburb"], W([12, 11], [15, 13]), "#4a4850", 0, PLACE_SPACING),
@@ -116,5 +167,5 @@ export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; s
 	];
 	// 建物の押し出し（傾けた時に立つ）。焼いた建物は高さを持たない＝一律
 	// 建物の高さ：タイルに height（m・OSM の height／階数 × 3 m）が在ればそれ・無い建物は 10 m。min_height＝浮いている部分の下端
-	return { layers, schema: { buildings: { layer: "buildings", defaultHeight: 10, heightKey: "height", minHeightKey: "min_height" } } };
+	return { layers, schema: { buildings: { layer: "buildings", defaultHeight: 10, heightKey: "height", minHeightKey: "min_height", groundKey: "ground" } } };
 }

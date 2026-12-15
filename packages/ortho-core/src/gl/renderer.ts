@@ -217,11 +217,13 @@ export function createRenderer(canvas: OffscreenCanvas | HTMLCanvasElement, rOpt
 	// setPaintProperty の速い道（build.ts paintFast・main の applyPaintNow）：基図の層の添字 → 差し替えの式（定数も）。作ったタイルの pz より先に読む＝作り直さずに今の値
 	let pzOver = new Map<number, PaintZoom>();
 	const pzMemo = new WeakMap<PaintZoom, PzV>();
+	let pzCamDist = 0;   // このフレームの camDist（u_pzD）
 	const setPz = (prog: WebGLProgram, pz: PaintZoom | null | undefined, cam: { zoom?: number }): void => {
 		const oL = loc(gl, prog, "u_pzO");   // 塗りは持たない（null）
 		if (!pz) { gl.uniform4f(loc(gl, prog, "u_pz"), 0, 0, 0, 0); if (oL) gl.uniform2f(oL, 0, 0); return; }
 		const m = evalPaintZoomMemo(pzMemo, pz, cam.zoom || 0, view.dashDz ?? 1);
 		gl.uniform4f(loc(gl, prog, "u_pz"), m.c ? 1 : 0, m.hw != null ? 1 : 0, m.hw ?? 0, m.hwF);
+		const dL = loc(gl, prog, "u_pzD"); if (dL) gl.uniform1f(dL, m.hw != null ? pzCamDist : 0);   // 線幅を奥行きで絞る基準（塗りは持たない）
 		if (m.c) gl.uniform4f(loc(gl, prog, "u_pzC"), m.c[0], m.c[1], m.c[2], m.c[3]);
 		if (oL) gl.uniform2f(oL, m.off != null ? 1 : 0, m.off ?? 0);
 	};
@@ -1816,7 +1818,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 		gl.uniform2f(loc(gl, prog, "u_viewport"), canvas.width, canvas.height);
 		gl.uniform1f(loc(gl, prog, "u_lineDpr"), lastDpr);   // the mesh VS's line ribbons (CSS px → device px)
 		gl.uniform1f(loc(gl, prog, "u_fogNear"), fogNearOf(st.fogDist || st.camDist, fogK()));
-		gl.uniform1f(loc(gl, prog, "u_fogFar"), fogFarOf(st.fogDist || st.camDist, fogK()));
+		gl.uniform1f(loc(gl, prog, "u_fogFar"), fogFarOf(st.fogDist || st.camDist, fogK())); pzCamDist = st.camDist || 0;
 		fog = fogColorOf(fog);
 		gl.uniform3f(loc(gl, prog, "u_fogColor"), fog[0], fog[1], fog[2]);
 		gl.uniform1f(loc(gl, prog, "u_csFogD"), csFogD);   // Cesium の霧（地形・模型の VS が持つ・他は null＝無視）

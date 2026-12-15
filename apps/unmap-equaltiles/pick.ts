@@ -15,7 +15,7 @@ const num = (v: unknown): number | null => { const n = typeof v === "number" ? v
 /** 札に出す中身（名前・種類・高さ）。出す物が無ければ null */
 export function pickSummary(f: Feat, lang: NameLang): { title: string; sub: string } | null {
 	const p = f.properties || {}, bld = f.layer?.type === "fill-extrusion";
-	const nm = (lang === "en" ? p["name:en"] ?? p.name : p.name) as unknown;
+	const nm = (lang === "local" ? p.name : p["name:en"] ?? p.name) as unknown;
 	const name = typeof nm === "string" && nm.trim() ? nm.trim() : null;
 	if (!name && !bld) return null;
 	const kind = typeof p.kind === "string" ? p.kind.replace(/_/g, " ") : typeof p.class === "string" ? p.class.replace(/_/g, " ") : "";

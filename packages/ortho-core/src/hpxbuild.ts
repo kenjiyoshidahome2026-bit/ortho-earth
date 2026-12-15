@@ -1,9 +1,11 @@
 // EqualTiles（HEALPix のベクタタイル）1 枚の「取る→解く→組む」（2026-11-30）。流れ（healpix-vt-flow）の main の道と、tile worker（workers/tileworker.ts の "hpx"）が同じ関数を使う。
 // kind：e＝普通のタイル（塗り・線・注記・建物）／b＝建物だけの子（取り足し）／u＝下敷き（層を絞った祖先・塗りを細分する・注記と建物は無し）
+import { smoothTile } from "./hpxsmooth.ts";
 import { hpxToTileFrame } from "./tilegrid.ts";
 import { buildHpxTilePayload, type TilePayload } from "./tilepayload.ts";
 import { createHpxVtSource, combineHpxVtSources, HPX_PARTIAL, hpxTileTime, type HpxVtSource, type HpxVtIndex } from "./healpix-vt-src.ts";
 import type { Style } from "./build.ts";
+import { neededSourceLayers } from "./decode.ts";
 import type { DecodedTile } from "./tileformat.ts";
 import { HAB_BIAS } from "./scene.ts";
 import { buildingsMeshLayers, type BuildingsSchema } from "./buildings.ts";
@@ -20,7 +22,7 @@ export interface HpxBuildGround { url: string; errorPx?: number; minErrorM?: num
 export interface HpxGroundBake { dem: HpxDem; errorPx?: number; minErrorM?: number; maxOrder?: number | null }
 
 /** 線の端点へ、番地 (order, npix) の地面（RTIN の面）の高さを焼く＝op.hab（m＋HAB_BIAS）。標高の無い番地・失敗は焼かない（描く側が今までどおり標高を引く） */
-export async function bakeLineHeights(p: TilePayload, order: number, npix: number, g: HpxGroundBake): Promise<void> {
+export async function bakeLineHeights(p: TilePayload, order: number, npix: number, g: HpxGroundBake, tunnels?: ReadonlySet<number>): Promise<void> {
 	const lines = p.dl.ops.filter(op => op.kind === "line" && op.half.length);
 	if (!lines.length) return;
 	let n = 0; for (const op of lines) if (op.kind === "line") n += op.half.length;
@@ -35,6 +37,34 @@ export async function bakeLineHeights(p: TilePayload, order: number, npix: numbe
 		const hab = new Float32Array(op.half.length * 2);
 		for (let i = 0; i < hab.length; i++) { const h = hs[k++]; hab[i] = Number.isFinite(h) ? h + HAB_BIAS : 0; }
 		op.hab = hab;
+	}
+	if (tunnels?.size) straightenTunnels(lines, tunnels, Math.cos(oy * Math.PI / 180));
+}
+
+/** トンネルの線（tunnels＝その層の li）を地面に沿わせず、坑口と坑口の間を直線（長さに比例）で結ぶ（2026-12-12・Kenji「トンネル内は直線で描く方がリアリティがあります」）。
+ *  線分の並びを、端と端がつながる鎖に戻す。鎖の端が地上の線（他の層）の点と同じ所＝坑口＝地面の高さ。タイルの縁で切れた端（坑口でない）は高さが分からない：
+ *  坑口が 1 つ＝その高さで水平・坑口が無い（長いトンネルの中ほど）＝鎖の上の地面の最も低い所で水平（山の上に浮かせない）。高さは焼いた hab（地面＋HAB_BIAS）を置き換える */
+export function straightenTunnels(lines: TilePayload["dl"]["ops"], tunnels: ReadonlySet<number>, cosLat = 1): void {
+	const key = (x: number, y: number): string => `${Math.round(x * 1e7)},${Math.round(y * 1e7)}`;
+	const surface = new Set<string>();
+	for (const op of lines) if (op.kind === "line" && !tunnels.has(op.li)) for (let i = 0; i < op.half.length; i++) { surface.add(key(op.P1[2 * i], op.P1[2 * i + 1])); surface.add(key(op.P2[2 * i], op.P2[2 * i + 1])); }
+	for (const op of lines) {
+		if (op.kind !== "line" || !tunnels.has(op.li) || !op.hab) continue;
+		const n = op.half.length, hab = op.hab;
+		for (let s = 0; s < n;) {
+			let e = s;   // 鎖＝s..e（次の線分の始まりが今の線分の終わりと同じ間）
+			while (e + 1 < n && op.P2[2 * e] === op.P1[2 * e + 2] && op.P2[2 * e + 1] === op.P1[2 * e + 3]) e++;
+			const len = new Float64Array(e - s + 2); let L = 0;
+			for (let i = s; i <= e; i++) { const dx = op.P2[2 * i] - op.P1[2 * i], dy = (op.P2[2 * i + 1] - op.P1[2 * i + 1]); L += Math.hypot(dx * cosLat, dy); len[i - s + 1] = L; }
+			const ha = hab[2 * s], hb = hab[2 * e + 1];
+			const pa = ha > 0 && surface.has(key(op.P1[2 * s], op.P1[2 * s + 1])), pb = hb > 0 && surface.has(key(op.P2[2 * e], op.P2[2 * e + 1]));
+			let lo = Infinity; for (let i = 2 * s; i <= 2 * e + 1; i++) if (hab[i] > 0 && hab[i] < lo) lo = hab[i];
+			if (lo === Infinity) { s = e + 1; continue; }   // 地面を焼けなかった鎖はそのまま
+			const h0 = pa ? ha : pb ? hb : lo, h1 = pb ? hb : pa ? ha : lo;
+			const at = (j: number): number => L > 0 ? h0 + (h1 - h0) * (len[j] / L) : h0;
+			for (let i = s; i <= e; i++) { hab[2 * i] = at(i - s); hab[2 * i + 1] = at(i - s + 1); }
+			s = e + 1;
+		}
 	}
 }
 
@@ -51,9 +81,9 @@ export async function bakeBuildingHeights(p: TilePayload, order: number, npix: n
 	b.base = base;
 }
 
-const netDec = (d: unknown): { net?: number; dec?: number; kb?: number } => { const x = d && typeof d === "object" ? hpxTileTime.get(d) : undefined; return x ? { net: x.net, dec: x.dec, kb: x.kb } : {}; };
+const netDec = (d: unknown): { net?: number; dec?: number; kb?: number; wire?: number; loop?: number } => { const x = d && typeof d === "object" ? hpxTileTime.get(d) : undefined; return x ? { net: x.net, dec: x.dec, kb: x.kb, wire: x.wire, loop: x.loop } : {}; };
 
-export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, underlays: readonly (readonly string[])[], ground: HpxGroundBake | null = null, demFirst: HpxDem | null = null): HpxTileBuilder {
+export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, underlays: readonly (readonly string[])[], ground: HpxGroundBake | null = null, demFirst: HpxDem | null = null, smooth = true): HpxTileBuilder {
 	let demTop: Promise<number> | null = null;
 	// そのタイルの所の標高タイル（タイルの段と束の最も細かい段の小さい方の祖先）を先に読む。読めなくてもタイルは出す
 	const demBefore = async (order: number, npix: number, signal?: AbortSignal | null): Promise<number> => {
@@ -70,29 +100,47 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 	// 建物だけの取り足し（kind "b"）は建物の層だけ解読する（2026-12-02・本人「建物を減らすのは最後の手段・別の高速化を」＝道・水・注記の層を解いて捨てていた）
 	const bs = style.schema?.buildings as BuildingsSchema | undefined, bl = bs?.layer, bneed = bl ? new Set([bl, ...buildingsMeshLayers(bs!)]) : undefined;   // 足形の層とメッシュの層（PLATEAU・2026-12-06）
 	let top: Promise<number> | null = null;
+	// 段飛ばしの束（目録に levels）＝普通のタイル（kind "e"）は建物の層を読まない（2026-12-15・Kenji「全く無駄」）：建物の束は基図と同じ Norder 12 にあり、
+	//   z13〜15 でも 1 枚 0.5〜1 MB の建物を取って基図がその到着を待った（東京 z15 の 1 か所で 32 MB・描かないのに）。建物は流れ（healpix-vt-flow）が
+	//   buildings の zoom 以上でだけ、同じ番地の建物だけの取り足し（kind "b"）として後から取る。読む層＝全ての束の層と style の層から建物の層を除く
+	let eneedP: Promise<Set<string> | undefined> | null = null;
+	const eneed = (): Promise<Set<string> | undefined> => eneedP ??= (async () => {
+		if (!bneed || !source.layerNames || !(await source.index()).levels) return undefined;
+		const ls = await source.layerNames();
+		if (!ls) return undefined;
+		const s = new Set([...ls, ...neededSourceLayers(style)].filter(l => !bneed.has(l)));
+		return s.size ? s : undefined;
+	})().catch(() => { eneedP = null; return undefined; });
+	// トンネルの層（metadata の "ortho:tunnel"）＝線の高さを坑口の間の直線にする（straightenTunnels）
+	const tunnelLi = new Set(style.layers.flatMap((L, i) => (L as { metadata?: Record<string, unknown> }).metadata?.["ortho:tunnel"] ? [i + li0] : []));
 	const build: HpxTileBuilder = async (order, npix, kind, s, signal) => {
 		const demMs = await demBefore(order, npix, signal);
 		if (signal?.aborted) throw new Error("aborted");
 		const t0 = performance.now();
-		const data = await source.tile(order, npix, signal, kind === "u" ? uneeds[s] : kind === "b" ? bneed : undefined);
+		const data = await source.tile(order, npix, signal, kind === "u" ? uneeds[s] : kind === "b" ? bneed : await eneed());
 		const t1 = performance.now();
 		if ((data as { __empty?: true }).__empty) return null;
 		const t = { order, npix }, partial = !!(data as Record<string, unknown>)[HPX_PARTIAL];
 		if (kind === "u") {
 			const maxOrder = await (top ??= source.index().then(i => i.maxOrder));
-			// 塗りを最も細かい段のタイルの大きさまで細分する：粗いタイルの大きな三角形は弦＝球の内側に沈み（Norder 9 で 3〜6 m）、z16 から下地（海の色）に負けて陸が水色になった（本人 2026-11-30「z=18 で基底の色が水色になる」）
-			const p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, style, { fillCells: Math.min(32, 2 ** Math.max(0, maxOrder - order + 2)) });
+			// 塗りを最も細かい段のタイルの 1/8 の大きさまで細分する（2026-12-12：1/4・上限 32 では z20 で弦の沈み〔N8 の下敷きで数 cm〕が海の色に負けて地面が青みがかった・Kenji の z20 の要望）：粗いタイルの大きな三角形は弦＝球の内側に沈み（Norder 9 で 3〜6 m）、z16 から下地（海の色）に負けて陸が水色になった（本人 2026-11-30「z=18 で基底の色が水色になる」）
+			const p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, style, { fillCells: Math.min(128, 2 ** Math.max(0, maxOrder - order + 3)) });
 			p.labels = []; p.buildings = null;
 			if (li0) for (const op of p.dl.ops) op.li += li0;
 			if (partial) p.partial = true;
 			p.t = { fetch: t1 - t0, build: performance.now() - t1, ...netDec(data), ...(demFirst ? { dem: demMs } : {}) };
 			return p;
 		}
-		const p = buildHpxTilePayload(hpxToTileFrame(data as DecodedTile), t, kind === "b" ? bstyle : style);
+		const frame = hpxToTileFrame(data as DecodedTile);
+		// 最も細かい段（z15〜z20 で引き伸ばす）だけ、道・水のカーブの角を丸める（hpxsmooth.ts・?smooth=0 で切る側の頁は smooth:false）
+		if (kind === "e" && smooth && order === await (top ??= source.index().then(i => i.maxOrder))) smoothTile(frame);
+		// 塗りの細分（2026-12-12 Kenji のスクショ・瑪多の南）：粗い段のタイル（N4＝辺 400 km）の塗りは細分しない＝縁が弦のまま 3 km 沈み、隣の N6 の塗りとの間に
+		// 隙間（下の色が透ける線）と、のっぺりした菱形が出た（段飛ばしの束＝N5 が無く、少し遠い所が N4 で描かれる）。マス目を N9（約 12 km・沈み 3 m）までにする
+		const p = buildHpxTilePayload(frame, t, kind === "b" ? bstyle : style, kind === "b" ? undefined : { fillCells: 2 ** Math.max(0, 9 - order) });
 		if (li0) { for (const op of p.dl.ops) op.li += li0; for (const L of p.labels) L.li += li0; }   // 注記の li も同じ帯へ（層の位置に描く字の判定が塗り・線の li と比べる）
 		if (partial) p.partial = true;
 		const t2 = performance.now();
-		if (ground && kind === "e") await bakeLineHeights(p, order, npix, ground).catch(e => console.warn("[equalTiles] line height bake failed", (e as Error)?.message ?? e));   // 焼けなくても線は出す
+		if (ground && kind === "e") await bakeLineHeights(p, order, npix, ground, tunnelLi).catch(e => console.warn("[equalTiles] line height bake failed", (e as Error)?.message ?? e));   // 焼けなくても線は出す
 		if (ground && p.buildings) await bakeBuildingHeights(p, order, npix, ground).catch(e => console.warn("[equalTiles] building height bake failed", (e as Error)?.message ?? e));   // 建物だけの子（b）も
 		p.t = { fetch: t1 - t0, build: t2 - t1, bake: performance.now() - t2, ...netDec(data), ...(demFirst ? { dem: demMs } : {}) };
 		return p;
