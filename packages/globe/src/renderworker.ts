@@ -19,7 +19,7 @@ import { createLabelReceiver } from "@ortho-earth/core/labelsync";   // main か
 import { createTerrain } from "@ortho-earth/core/terrain";
 import { selCss } from "@ortho-earth/core/healpix-cover";
 import { createHpxGround, type HpxGround } from "@ortho-earth/core/hpxground";   // タイル単位の地面（EqualTiles の標高の RTIN・WebGPU・?ground=tiles）
-import { sharedHpxDem, setSharedHpxDemFactory } from "@ortho-earth/core/hpxdem";
+import { sharedHpxDem, setSharedHpxDemFactory, hpxParentDem } from "@ortho-earth/core/hpxdem";
 import { buildHpxHypsoAtlas, type HpxHypsoOptions } from "@ortho-earth/core/hpxhypso";   // 引いた世界の基底＝EqualTiles の標高の段彩の絵（基底 12 面・WebGPU）
 import { remoteHpxGroundDem, hpxDemOfRemote, spawnHpxGroundWorker, serveHpxGroundPort, hpxGroundPortLike, type HpxGroundRemote, type HpxGroundWorkerLike } from "@ortho-earth/core/hpxground-remote";   // 地面を作る仕事を別の worker へ（描画のスレッドは GPU に上げるだけ）
 import { setWorkerFactory as setCoreWorkerFactory } from "@ortho-earth/core/elevation";
@@ -117,7 +117,7 @@ type RwOpts = { depth?: boolean; noTerrain?: boolean; terrainGate?: boolean; ski
 interface RwMsg {
 	type: string; cmd?: string; data?: unknown; prop?: string; layer?: string | null; name?: string; id?: number;
 	ctrlPort?: MessagePort; scenePort?: MessagePort; ell?: boolean; canvas?: OffscreenCanvas; labelCanvas?: OffscreenCanvas; labelGpuCanvas?: OffscreenCanvas; elevBase?: number; lineFlatPx?: [number, number] | null;
-	perf?: boolean; resFix?: number; glyphMs?: number; glyphDb?: boolean; fontWarm?: number; stay?: boolean; lowMem?: boolean; rangeCache?: boolean; gintTier?: number; drawStat?: boolean; gintBack?: boolean; gintDbg?: string; lineDbg?: string; gintLodMove?: number; meshChunk?: boolean; meshLod?: number; meshLodZ?: number; meshLodZ0?: number; meshRange?: number; meshShed?: number; meshShedMax?: number; meshShedMs?: number; meshCull?: number; meshSort?: number; resMin?: number; moveRes?: number; meshLiteMove?: number; meshLiteFs?: number; meshFast?: boolean; meshFastCull?: number; depthRZ?: boolean; elevCheap?: boolean; bakeLift?: boolean; nearClip?: number; clipK?: number; clipKGl?: number; mem?: boolean; noBld?: boolean; drawHud?: boolean; gpu?: boolean; power?: GpuPowerPreference;
+	perf?: boolean; resFix?: number; glyphMs?: number; glyphDb?: boolean; fontWarm?: number; stay?: boolean; lowMem?: boolean; demConc?: number; rangeCache?: boolean; gintTier?: number; drawStat?: boolean; gintBack?: boolean; gintDbg?: string; lineDbg?: string; gintLodMove?: number; meshChunk?: boolean; meshLod?: number; meshLodZ?: number; meshLodZ0?: number; meshRange?: number; meshShed?: number; meshShedMax?: number; meshShedMs?: number; meshCull?: number; meshSort?: number; resMin?: number; moveRes?: number; meshLiteMove?: number; meshLiteFs?: number; meshFast?: boolean; meshFastCull?: number; depthRZ?: boolean; elevCheap?: boolean; bakeLift?: boolean; nearClip?: number; clipK?: number; clipKGl?: number; mem?: boolean; noBld?: boolean; drawHud?: boolean; gpu?: boolean; power?: GpuPowerPreference;
 	gpuKnown?: boolean;   // この端末は以前 WebGPU で描けた（main の oj.gpuOk）＝adapter 取得を粘る
 	noTQ?: boolean; noFade?: boolean; noLx?: boolean; noPt?: boolean; msaa1?: boolean; msaa4?: boolean; fx?: unknown; noFragDepth?: boolean; gndFast?: boolean; quad4?: boolean; cpuElev?: boolean; gpuLog?: boolean; gintBoth?: boolean; terrLod?: boolean; terrSync?: boolean; shedFoot?: boolean;
 	noGint?: boolean; noGintSB?: boolean; noMultiDraw?: boolean; terrainExag?: number; earthM?: number; apiUrl?: string; noMixed?: boolean; noFarTerr?: boolean; hpxTerr?: number; hpxFloor?: boolean; /** 引いた世界の基底を EqualTiles の標高の段彩の絵にする（globe の opts.equalTiles.hypso） */ hpxHypso?: (Pick<HpxHypsoOptions, "ramp" | "land" | "sea" | "seaRamp" | "opacity" | "shade"> & { url: string; /** 写実の色の絵も作る＝引いた地球は写実の色・zoom[0]〜zoom[1] で地図の色へ。clim＝気候場の絵の URL */ real?: { clim?: string | null; shade?: number; zoom?: [number, number] } | null }) | null; groundTiles?: boolean; /** タイル単位の地面の色をタイルごとの絵に焼く（?groundcol=0＝地面アトラスから） */ groundCol?: boolean; /** ?groundatlas=1＝タイルの地面が覆っていてもアトラスの地形を描く（比べる用） */ groundAtlas?: boolean; groundErr?: number; groundWorkers?: number; demWorker?: boolean; /** 標高の頼みを基図の tile worker で（共通の worker・2026-12-10）：groundPorts の口と混み具合 */ ports?: MessagePort[]; n?: number; /** タイル単位の地面を出す下限の zoom（既定 6.5＝それより引くと基底 12 面の段彩の絵）。groundBack＝1 段引いた視点の物を先に作る（?groundback=0 で止める） */ groundMinZ?: number; groundBack?: boolean; noNearTerr?: boolean; r01Zoom?: number; gmax?: number;
@@ -493,11 +493,17 @@ function answerHpxHypso(id: number): void {
 	const a = hpxHypsoPic, data = a ? { ...a, levels: a.levels.map(l => l.slice()) } : null;   // 写しを渡す（控えは次に開く時のために残す）
 	postMessage({ type: "hpxHypso", id, data }, data ? data.levels.map(l => l.buffer) : []);
 }
+// 最初に地球を出す時、陸の色（基底 12 面の段彩）が届くまで地球を描かない（2026-12-12・Kenji「一番最初に地球を出すときに、下地なしは出したくないので、最低限は先読みしておきましょう」）。
+// 開いた直後の 0.5〜1 秒、海だけの灰色の玉が出ていた。待つのは最初の 1 回だけ・最長 HYPSO_HOLD_MS（取れなくても出す）
+const HYPSO_HOLD_MS = 4000;
+let hypsoHoldUntil = 0;
 function startHpxHypso(o: NonNullable<RwMsg["hpxHypso"]>, lowMem: boolean) {
 	const r = renderer!, opt: HpxHypsoOptions = { ramp: o.ramp, land: o.land, sea: o.sea, seaRamp: o.seaRamp, opacity: o.opacity, shade: o.shade };
 	hpxHypsoPic = undefined;
+	if (!bootMarks.draw0) hypsoHoldUntil = performance.now() + HYPSO_HOLD_MS;   // まだ 1 度も描いていない時だけ待つ
 	const give = (a: ReturnType<typeof buildHpxHypsoAtlas> | null, final = true) => {
-		if (renderer !== r) return; r.set("hpxHypso", a && o.real?.zoom ? { ...a, realZoom: o.real.zoom } : a); dirty = true; kick();
+		if (renderer !== r) return;
+		if (final) hypsoHoldUntil = 0; r.set("hpxHypso", a && o.real?.zoom ? { ...a, realZoom: o.real.zoom } : a); dirty = true; kick();
 		if (final) { hpxHypsoPic = a ? hpxHypsoMapColours(a) : null; for (const id of hpxHypsoAsk.splice(0)) answerHpxHypso(id); }
 	};
 	// 写実の色の材料＝気候場の絵（乾燥度・極地）。取れなければ緯度からの近似で作る
@@ -511,8 +517,10 @@ function startHpxHypso(o: NonNullable<RwMsg["hpxHypso"]>, lowMem: boolean) {
 	let tries = 0;
 	const load = async () => {
 		const ix = await dem.index();
-		if (ix.minOrder > 0) { console.warn(`[hpxHypso] the elevation bundle has no Norder 0 tiles (minOrder ${ix.minOrder}) — using the standard world hypso`); give(null); return; }
-		const tiles = await Promise.all(Array.from({ length: 12 }, (_, f) => dem.tile(0, f)));
+		if (ix.minOrder > 1) { console.warn(`[hpxHypso] the elevation bundle has no Norder 0 or 1 tiles (minOrder ${ix.minOrder}) — using the standard world hypso`); give(null); return; }
+		// 段飛ばしの束（minOrder 1）は Norder 0 を持たない＝Norder 1 の子 4 枚の平均で組む（2026-12-11・試し焼きの z6 で海底の起伏が消えていた）
+		const tiles = ix.minOrder === 0 ? await Promise.all(Array.from({ length: 12 }, (_, f) => dem.tile(0, f)))
+			: await Promise.all(Array.from({ length: 12 }, async (_, f) => { const ch = await Promise.all([0, 1, 2, 3].map(i => dem.tile(1, f * 4 + i))), W1 = ch.find(c => c)?.W; const h = W1 ? hpxParentDem(ch.map(c => c && c.W === W1 ? c.h : null), W1) : null; return h ? { h, W: W1! } : null; }));
 		const W = tiles.find(t => t)?.W;
 		if (!W) throw new Error("no Norder 0 tile");
 		give(buildHpxHypsoAtlas(tiles.map(t => t && t.W === W ? t.h : null), W, o.real ? { ...opt, real: { clim: await clim, shade: o.real.shade } } : opt));
@@ -562,7 +570,7 @@ function finishInit(m: RwMsg) {
 	// アトラスが無い時の退避（R90 8枚・55MB）は terrain 側＝低メモリ端末はそこで見送る（デモ序盤の裏でデコードの山を作らない）。
 	if (terrain) setTimeout(() => terrain!.prefetchWorld(), 6000);
 	// 画像タイル層＝renderer の契約（rasterTex/rasterMesh/setRasterDraws）だけで動く＝バックエンド非依存。main へは rasterInfo/rasterError/rasterPending（未着）を通知
-	raster = createRaster({ renderer: renderer!, requestDraw: () => { dirty = true; armRaf(); }, lowMem: !!m.lowMem, post: msg => postMessage(msg) });
+	raster = createRaster({ renderer: renderer!, requestDraw: () => { dirty = true; armRaf(); }, lowMem: !!m.lowMem, post: msg => postMessage(msg), hpxConc: m.demConc ?? null });
 	// gint の面（3D）＝地面アトラスへ焼く（RTT ドレープ統合・2026-09-21）。gint は後から差し替わり得る（context lost）＝変数を都度読む
 	if (renderer!.setGroundHook) renderer!.setGroundHook((cam, t) => gint?.bakeFaces ? gint.bakeFaces(cam, t) : 0, () => gint?.bakeSig ? gint.bakeSig() : "");   // 戻り値＝焼いた層数（drawhud gndFaces）
 	if (renderer!.lost) renderer!.lost.then(info => {   // WebGPU の device lost＝WebGL の contextlost と同じ扱いで main が立て直す
@@ -1378,6 +1386,8 @@ function ensureIfMoved(c: CameraPose) {
 // 提出→完了の遅れ（入力から画面まで）：東京 制限なし 140〜170 ms／1 枚 36／2 枚 64
 const FIF = 2;
 function frame() {
+	if (hypsoHoldUntil && performance.now() < hypsoHoldUntil) { setTimeout(kick, 30); return; }   // 陸の色を待つ（最初の 1 回だけ）
+	hypsoHoldUntil = 0;
 	lastFrameRun = performance.now(); frameTicks++;
 	cpuAcc.up = cpuAcc.terr = cpuAcc.map = cpuAcc.gint = cpuAcc.lab = cpuAcc.ov = 0;
 	let drew = false, depthBmp: ImageBitmap | null = null;   // depthBmp＝WebGPU の深度の ImageBitmap（#47）＝このフレームの終わりに必ず返す（WebGL のオーバーレイが求めた時だけ作られる）

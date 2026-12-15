@@ -7,7 +7,7 @@ import type { TileProj } from "./tilegrid.ts";
 import { polygons } from "./decode.ts";   // フラットgeom({coords,ends})→[flat, holes]（build と共用）
 import type { TileXYZ } from "./tile.ts";
 import type { DecodedTile, DecodedGeom, TileData } from "./tileformat.ts";
-import type { BuildingsGeom } from "./scene.ts";
+import { HAB_BIAS, type BuildingsGeom } from "./scene.ts";
 
 import { worldRadiusM } from "./camera.ts";
 const EARTH_M = (): number => worldRadiusM();   // 単位球スケール換算（球6371000／楕円体a＝camera.js のノブに追随）
@@ -36,6 +36,8 @@ export interface BuildingsSchema { layer: string; levelKey?: string | null; code
 	heightKey?: string | null;
 	/** 浮いている部分の下端（m）の属性の名前（OSM の min_height）。在れば壁はそこから上だけ・底にも面を張る */
 	minHeightKey?: string | null;
+	/** 焼いてある足元の地面の高さ（m）の属性の名前（2026-12-10・Kenji「建物 1 棟に地面の標高を N9 から焼き込む」）。在れば描く時に標高を引かない（BuildingsGeom.base） */
+	groundKey?: string | null;
 	/** 3 次元のメッシュの建物（PLATEAU LOD2・MLT の mlt-mesh）の層の名前。省けば layer＋"3d"。足形の層と一緒に在れば両方を描く（焼く側が重なる足形を外しておく） */
 	meshLayer?: string | null;
 	/** メッシュの層を全部（省けば [meshLayer, "bridges3d"]＝PLATEAU の建物と橋梁・2026-12-06） */
@@ -61,16 +63,17 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 	const [ox, oy] = origin;
 	// 型付き配列へ直に書く（2026-12-03）：旧は number[] へ 1 値ずつ push・頂点ごとに [lon, lat] の小さな配列を作っていた＝実タイルの組み立て（東京 N12）の 46% がこの関数の本体だった。
 	//   出す値は旧と同じ（倍精度で計算 → Float32 へ丸める順も同じ）。容量は倍々に伸ばし、最後に使った長さで切る
-	let cap = 0, nV = 0, pos = new Float32Array(0), shade = new Float32Array(0), anchor = new Float32Array(0);
+	let cap = 0, nV = 0, pos = new Float32Array(0), shade = new Float32Array(0), anchor = new Float32Array(0), base: Float32Array | null = null, gnd = 0;   // gnd＝今の棟の焼いた地面（m＋HAB_BIAS・0＝無し）
 	const reserve = (add: number): void => {
 		if (nV + add <= cap) return;
 		cap = Math.max(nV + add, cap * 2, cap ? 4096 : 0);   // 最初の確保は頼まれた数ちょうど（メッシュの層＝先に数えた三角形の数）
 		const p = new Float32Array(cap * 3), s = new Float32Array(cap), a = new Float32Array(cap * 2);
 		p.set(pos.subarray(0, nV * 3)); s.set(shade.subarray(0, nV)); a.set(anchor.subarray(0, nV * 2));
 		pos = p; shade = s; anchor = a;
+		if (base) { const b = new Float32Array(cap); b.set(base.subarray(0, nV)); base = b; }
 	};
 	let ax = 0, ay = 0;
-	const vtx = (x: number, y: number, z: number, sh: number): void => { const i = nV++; pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z; shade[i] = sh; anchor[i * 2] = ax; anchor[i * 2 + 1] = ay; };
+	const vtx = (x: number, y: number, z: number, sh: number): void => { const i = nV++; pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z; shade[i] = sh; anchor[i * 2] = ax; anchor[i * 2 + 1] = ay; if (gnd && !base) base = new Float32Array(cap); if (base) base[i] = gnd; };
 	let src = srcs[0], pjF = proj ? proj.toLonLat(src.extent, 0, 0) : null; const tmp = [0, 0];
 	let ll = new Float64Array(256);   // 輪の頂点の経緯度（原点からの差）・使い回し
 
@@ -124,11 +127,13 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 
 	for (const L of srcs) { src = L; if (L !== srcs[0]) pjF = proj ? proj.toLonLat(L.extent, 0, 0) : null;
 	for (const f of src.features) {
+		gnd = 0;
 		if (f.geom?.mesh) { meshFeature(f.geom as DecodedGeom & { mesh: NonNullable<DecodedGeom["mesh"]> }); continue; }   // 3 次元のメッシュ（PLATEAU LOD2）＝三角形をそのまま
 		if (B.levelKey && f.props[B.levelKey] !== 0) continue;        // 地上レベルのみ（階層の属性は申告側が指名）
 		const hk = B.heightKey ? +(f.props[B.heightKey] as number) : NaN, bk = B.minHeightKey ? +(f.props[B.minHeightKey] as number) : NaN;
 		const hM = hk > 0 ? hk : (B.heightByCode && B.heightByCode[f.props[B.codeKey as string] as string]) || B.defaultHeight || 10;
 		const h = hM * EXAG / EARTH_M(), h0 = bk > 0 && bk < hM ? bk * EXAG / EARTH_M() : 0;   // h0＝下端（0＝地面から）
+		const gk = B.groundKey ? f.props[B.groundKey] : undefined; gnd = typeof gk === "number" && Number.isFinite(gk) ? gk + HAB_BIAS : 0;
 		for (const [flat, holes] of polygons(f.geom!)) {
 			const nv = flat.length / 2;
 			if (ll.length < nv * 2) ll = new Float64Array(Math.max(nv * 2, ll.length * 2));
@@ -169,6 +174,8 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 	}
 	}
 	if (!nV) return null;
+	const bz = base as Float32Array | null;   // 閉じた関数の中で作る＝TS には見えない
+	if (bz) return { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2), base: bz.slice(0, nV) };   // 焼いた地面（groundKey）がある
 	if (nV === cap) return { pos, shade, anchor };   // ちょうどの大きさで確保した時（メッシュだけの層）は写さない
 	return { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2) };
 }

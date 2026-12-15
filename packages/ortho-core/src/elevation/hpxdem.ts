@@ -11,13 +11,13 @@
 // DOM に触れない＝main でも render worker でも動く。取り口（fetchRaw）は差し込める＝検定は Node で通す。
 import { f32ToF16 } from "../gpu/f16.ts";
 import { cellOf, hpxParent, hpxId, hpxWrap, nestOf, lonLatToNest, lonLatToXYF, xyfToLonLat, nestToLonLat, xyfToLoc, hpxLatMismatch } from "../healpix.ts";
-import { hpxUpsampleQuadrant, decodeHpxDemDiff, hpxDemDiffDiv, hpxDemDiffWidth } from "./healpixdemdiff.ts";
+import { hpxUpsampleQuadrant, hpxUpsampleSub, decodeHpxDemDiff, hpxDemDiffDiv, hpxDemDiffWidth, hpxDemDiffV3 } from "./healpixdemdiff.ts";
 import { hpxSampleAxes, hpxSamplePoint, hpxOrderFor, hpxPhi, hpxZ } from "./healpixread.ts";
 import { hpxCornerGrid, createRtin, rtinErrors, rtinMesh, rtinSkirt, rtinHeightAt } from "./hpxrtin.ts";
 import type { HpxEdges, Rtin, RtinMesh, RtinWindow } from "./hpxrtin.ts";
 
 /** 目録（index.json）のうち読む分 */
-export interface HpxDemIndex { minOrder: number; maxOrder: number; /** 親との差の起点の段（これ以下の段は予測なし＝高さそのもの・見渡し用の Norder 0・1 を足した束は 2）。目録に無ければ minOrder */ rootOrder: number; width: number; attribution: string | null; made: string | null; source: string | null; fine: { minOrder: number; unit: number } | null; faces: { face: number; file: string; bytes: number }[]; bytes: number }
+export interface HpxDemIndex { minOrder: number; maxOrder: number; /** 親との差の起点の段（これ以下の段は予測なし＝高さそのもの・見渡し用の Norder 0・1 を足した束は 2）。目録に無ければ minOrder */ rootOrder: number; width: number; attribution: string | null; made: string | null; source: string | null; fine: { minOrder: number; unit: number } | null; /** 細かい段（maxOrder）を抜いた区画＝その段の祖先 order の番号（2026-12-12 人の入らない平らな所・描き手が境をぼかす）。無い＝null */ absent: { order: number; cells: Set<number> } | null; /** 持つ段の間隔（目録の orderStep・段飛ばしの束＝2・hpxd 版 3）。minOrder から step おきの段だけが束に在り、間の段は引き伸ばしで出す */ step: number; faces: { face: number; file: string; bytes: number }[]; bytes: number }
 /** 生のタイル（deflate-raw 済みの hpxd）を取る口。束に無い＝null。届かない＝reject */
 export type HpxDemRawFetcher = (order: number, npix: number, signal?: AbortSignal | null) => Promise<Uint8Array | null>;
 export interface HpxDemOptions {
@@ -80,7 +80,7 @@ export function checkHpxDemIndex(j: unknown): HpxDemIndex {
 	const lm = hpxLatMismatch((i as { lat?: unknown }).lat); if (lm) throw new Error("hpx-dem: " + lm);   // 緯度の版（geodetic／authalic）が違う束は読まない
 	const ro = (i as { rootOrder?: unknown }).rootOrder, rootOrder = Number.isInteger(ro) ? Math.max(i.minOrder!, Math.min(i.maxOrder!, ro as number)) : i.minOrder!;
 	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, rootOrder, width: W!, attribution: typeof i.attribution === "string" ? i.attribution : null, made: i.made ?? null, source: i.source ?? null,
-		fine: i.fine && Number.isInteger(i.fine.minOrder) ? { minOrder: i.fine.minOrder!, unit: i.fine.unit ?? 1 } : null, faces: i.faces.map(f => ({ face: f.face, file: f.file, bytes: f.bytes ?? 0 })), bytes: i.bytes ?? i.faces.reduce((s, f) => s + (f.bytes ?? 0), 0) };
+		fine: i.fine && Number.isInteger(i.fine.minOrder) ? { minOrder: i.fine.minOrder!, unit: i.fine.unit ?? 1 } : null, absent: (() => { const a = (i as { absent?: { order?: unknown; cells?: unknown } }).absent; return a && Number.isInteger(a.order) && Array.isArray(a.cells) ? { order: a.order as number, cells: new Set(a.cells as number[]) } : null; })(), step: Number.isInteger((i as { orderStep?: unknown }).orderStep) && (i as { orderStep: number }).orderStep >= 1 ? (i as { orderStep: number }).orderStep : 1, faces: i.faces.map(f => ({ face: f.face, file: f.file, bytes: f.bytes ?? 0 })), bytes: i.bytes ?? i.faces.reduce((s, f) => s + (f.bytes ?? 0), 0) };
 }
 /** メルカトルの z（512 px のタイル）に見合う Norder の目安：Norder k ≒ z − 2.6（赤道・docs/design/healpix.md §1）。1 点の標高の zHint から段を決めるのに使う */
 /** 面 1 枚（全球の 1/12）と同じ面積の正方形の辺（m）＝tilegrid.ts と同じ値 */
@@ -152,9 +152,40 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	// 控え：鍵＝UNIQ。Promise を持つ（並行の頼みは 1 回の取得）。届いた物は done にも（同期の読み）。挿入順 LRU＝当たったら末尾へ
 	const pend = new Map<number, Promise<Entry | null>>(), done = new Map<number, Entry | null>();
 	let cacheBytes = 0, fetched = 0, missing = 0, failed = 0, bytesIn = 0, W = 0, topOrder = 0;
+	let ABS: { order: number; cells: Set<number> } | null = null;   // 細かい段を抜いた区画（目録の absent）
 	const touch = (id: number): void => { const e = done.get(id); if (e !== undefined) { done.delete(id); done.set(id, e); } };
 	const evict = (keep: number): void => { for (const [k, e] of done) { if (cacheBytes <= BUDGET || k === keep) break; done.delete(k); pend.delete(k); cacheBytes -= e?.size ?? 0; } };
 	const rawOf = (e: Entry): Float32Array | null => e.raw ?? (e.parent ? (e.raw = hpxUpsampleQuadrant(rawOf(e.parent), e.npix & 3, W, 1)) : null);   // 無いタイルの予測の元＝整数 m の引き伸ばし（符号化の検定と同じ）
+	// 細かい段の境をぼかす（2026-12-12 Kenji「データの問題ではなく、書き手の問題」）：束に在る最も細かい段のタイルで、隣（同じ面の 8 方向）が抜いた区画なら、
+	// その縁から内へ半タイルかけて、親の引き伸ばし（隣と同じなめらかさ）から自分の値へ移る＝区画の境で細かさが急に切り替わって菱形に見えない。
+	// 面の縁を越える隣は見ない（在るとみなす）。親（埋め済み）が無ければそのまま
+	function feather(e: Entry, raw: Float32Array): Float32Array {
+		const A = ABS;
+		if (!A || !e.stored || e.order !== topOrder || !e.parent || A.order >= e.order) return raw;
+		const sh = 2 * (e.order - A.order), n = 2 ** e.order, c = cellOf(e.order, e.npix), base = e.npix - (e.npix % 4 ** e.order);
+		const dirs: [number, number][] = [];
+		for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+			if (!dx && !dy) continue;
+			const x = c.ix + dx, y = c.iy + dy;
+			if (x < 0 || y < 0 || x >= n || y >= n) continue;
+			if (A.cells.has((base + nestOf(e.order, 0, x, y)) >> sh)) dirs.push([dx, dy]);
+		}
+		if (!dirs.length) return raw;
+		const pf = fullOf(e.parent);
+		if (!pf) return raw;
+		const up = hpxUpsampleQuadrant(pf, e.npix & 3, W, SMOOTH_DIV), D = W / 2, out = new Float32Array(W * W);
+		for (let r = 0; r < W; r++) for (let q = 0; q < W; q++) {
+			let w = 1;
+			for (const [dx, dy] of dirs) {   // その方向の縁（角）からの距離（画素）：列＝ix・行＝iy
+				const ex = dx < 0 ? q + 0.5 : dx > 0 ? W - q - 0.5 : Infinity, ey = dy < 0 ? r + 0.5 : dy > 0 ? W - r - 0.5 : Infinity;
+				const d = dx && dy ? Math.max(ex, ey) : Math.min(ex, ey), t = Math.min(1, d / D);
+				w = Math.min(w, t * t * (3 - 2 * t));
+			}
+			const i = r * W + q, v = raw[i], u = up[i];
+			out[i] = v !== v ? v : u !== u ? v : u + (v - u) * w;
+		}
+		return out;
+	}
 	// 表示用：無い画素を親（埋め済み）の引き伸ばしで埋める。束に無いタイルは丸ごと親の引き伸ばし
 	function fullOf(e: Entry): Float32Array | null {
 		if (e.full !== undefined) return e.full;
@@ -163,7 +194,12 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		if (raw) for (let i = 0; i < raw.length; i++) if (raw[i] !== raw[i]) { holes = true; break; }
 		// 束に在るタイルは、埋め済みを作った後は親が要らない（raw は自前・finestOrder は stored で止まる）＝親への参照を切る。
 		// 切らないと、控えから追い出した祖先の raw／full が子に握られたまま残り、予算の勘定の外でメモリーが増え続けた（2026-12-03・M1 の実測で 1 スレッド 40〜60 MB）
-		if (!holes) { if (e.stored) e.parent = null; return e.full = raw; }
+		if (!holes) {
+			const f = feather(e, raw!);
+			if (e.stored) e.parent = null;
+			if (f !== raw) { const add = f.byteLength; e.size += add; cacheBytes += done.get(hpxId(e.order, e.npix)) === e ? add : 0; }
+			return e.full = f;
+		}
 		const pf = e.parent ? fullOf(e.parent) : null, up = pf ? hpxUpsampleQuadrant(pf, e.npix & 3, W, SMOOTH_DIV) : null;
 		if (!raw && !up) return e.full = null;
 		const out = up ?? new Float32Array(W * W);
@@ -179,7 +215,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		if (hit) { touch(id); return hit; }
 		const p = (async (): Promise<Entry | null> => {
 			const { index, raw } = await load();
-			W ||= index.width; topOrder = index.maxOrder;
+			W ||= index.width; topOrder = index.maxOrder; ABS = index.absent;
 			if (order < index.minOrder) return null;
 			// 起点（rootOrder）以下の段は予測なし＝親が要るのは、穴を埋める時と、束に無いタイルを引き伸ばす時だけ。先に自分を取り、要る時だけ親を取る
 			// （2026-12-02・実機：z6 の 1 枚で見渡し用の Norder 0・1〈1 枚 350〜380 KB〉を差の親として毎回取っていた＝引く時 8 MB）
@@ -199,14 +235,17 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			}
 			// 自分の分は親を待たずに取り始める（2026-12-03・実機：親が届いてから子を頼んでいて、起点から 1 段ごとに 1 往復＋受信＝約 0.9 秒ずつ順に待っていた）。
 			// 復号は親の値が要る＝待つのは復号だけ。親が束に無ければ子も無い（符号化は親を書かずに子を書かない）＝索引に無いだけで、本体の要求は出ない
-			const mayOwn = order <= index.maxOrder && !(order > index.minOrder && order <= root);
-			const known = order > index.minOrder ? done.get(hpxId(order - 1, hpxParent(npix))) : undefined;   // 親が無いと分かっている＝子は索引も引かない
+			// 段飛ばしの束（step ＞ 1）：束に在るのは minOrder から step おきの段だけ＝間の段は取りに行かず、親（引き伸ばし）で出す。予測の元＝step 段上の祖先（gp）
+			const step = index.step ?? 1, inGrid = order <= root || (order - root) % step === 0;   // 段飛ばしの格子は起点（rootOrder）から数える＝起点より粗い見渡しの段（Norder 0）を足した束も読める（2026-12-11）
+			const mayOwn = order <= index.maxOrder && inGrid && !(order > index.minOrder && order <= root);
+			const known = order >= index.minOrder + step ? done.get(hpxId(order - step, Math.floor(npix / 4 ** step))) : undefined;   // 祖先が無いと分かっている＝子は索引も引かない
 			const early = mayOwn && order > index.minOrder && (known === undefined || known?.stored) ? raw(order, npix, signal).then(b => ({ b, e: null as unknown }), (e: unknown) => ({ b: null, e: e ?? new Error("hpx-dem: fetch failed") })) : null;
 			const parent = order > index.minOrder ? await entry(order - 1, hpxParent(npix), signal) : null;
 			if (order > index.minOrder && !parent) return null;
 			// 親が束に無い（引き伸ばし）＝その下に子は無い。段が束の範囲より細かい時も同じ
 			let bytes: Uint8Array | null = null;
-			if (mayOwn && (!parent || parent.stored)) {
+			let gp: Entry | null = parent; if (step > 1) while (gp && gp.order > order - step) gp = gp.parent;
+			if (mayOwn && (!gp || gp.stored)) {
 				if (early) { const r = await early; if (r.e) throw r.e; bytes = r.b; } else bytes = await raw(order, npix, signal);
 				fetched++;
 			}
@@ -218,7 +257,8 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			const b = await inflateRaw(bytes);
 			if (hpxDemDiffWidth(b) !== W) throw new Error(`hpx-dem: Norder${order}/Npix${npix} is ${hpxDemDiffWidth(b)} px wide (${W} expected)`);
 			// 起点（rootOrder）以下の段は予測なし＝高さそのもの（見渡し用の Norder 0・1 と起点）。親を予測に使うのは起点より細かい段だけ（2026-12-02・起点を見ずに Norder 0 から差を足して標高が 2〜3 倍になっていた）
-			const r = decodeHpxDemDiff(b, parent && order > (index.rootOrder ?? index.minOrder) ? hpxUpsampleQuadrant(rawOf(parent), npix & 3, W, hpxDemDiffDiv(b)) : null);
+			const v3 = hpxDemDiffV3(b), predict = parent && order > (index.rootOrder ?? index.minOrder);
+			const r = decodeHpxDemDiff(b, !predict ? null : v3 ? hpxUpsampleSub(gp && gp.order === order - v3.gap ? rawOf(gp) : null, npix & (4 ** v3.gap - 1), v3.gap, W, v3.unit) : hpxUpsampleQuadrant(rawOf(parent!), npix & 3, W, hpxDemDiffDiv(b)));
 			return { order, npix, stored: true, raw: r, full: undefined, parent, size: r.byteLength + 64 };
 		})();
 		pend.set(id, p);
@@ -496,3 +536,5 @@ export function sharedHpxDem(baseUrl: string, opts: Omit<HpxDemOptions, "baseUrl
 	if (!d) { const o = opts.cacheBytes == null && sharedBudget != null ? { ...opts, cacheBytes: sharedBudget } : opts; shared.set(k, d = sharedFactory?.(k, o) ?? createHpxDem({ ...o, baseUrl: k })); }
 	return d;
 }
+// 段飛ばしの束（minOrder 1）で Norder 0 の絵を子 4 枚の平均から組む口（引いた世界の段彩・2026-12-11）
+export { hpxParentDem } from "./healpixdem.ts";

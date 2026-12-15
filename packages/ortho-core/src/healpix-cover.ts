@@ -3,7 +3,7 @@
 //   ・含む判定は経緯度の矩形ではなく番地で：標本点の最も細かい段の番号を取っておき、「その祖先か」で見る（タイルは菱形＝矩形の重なりでは見られない）
 //   ・大きさは縁をなぞった長さ（表側に見えている辺）の最大＝画面上のタイルの 1 辺の px
 // 地形のリフト球（groundR・farR）は標本と縁の射影で見る（tilecover の selectLOD と同じ考え・2026-12-04）。地平線ぎわの持ち上げ・地下の目はまだ見ない。
-import { cameraState, unproject, projectInto, type CameraPose, type CameraState } from "./camera.ts";
+import { cameraState, unproject, projectInto, WORLD_PX, type CameraPose, type CameraState } from "./camera.ts";
 import { lonLatToNest, hpxBoundary, hpxId, HPX_MAX_ORDER, type HpxTile } from "./healpix.ts";
 
 export interface SelectHpxOptions {
@@ -19,6 +19,14 @@ export interface SelectHpxOptions {
 	sticky?: Set<number> | null; stickyRatio?: number;
 	/** 割ったタイルの hpxId をここへ書く（次回の sticky に渡す） */
 	splitOut?: Set<number> | null;
+	/** 段飛ばし（2026-12-10）：minOrder から先は stride 段ずつ割る（4^stride 枚の子）。割る閾は farPx（既定 tilePx） */
+	stride?: number; farPx?: number;
+	/** 段飛ばしで、注視点のタイル（同じ段）の画面の大きさのこの割合より大きければ割る（farPx と小さい方）＝平らな画面は必ず細かい段まで・遠景だけ粗く（2026-12-16）。0＝使わない */
+	farRel?: number;
+	/** 段飛ばしで、その段の中身が持つ最も大きい z（束の作り＝段 N は z N+1〜N+3）。与えると、タイルの画面の大きさから見た「そのタイルの所の z」がこれを超えたら割る（2026-12-16・画面の大きさ・画素に依らない） */
+	contentMaxZoom?: ((order: number) => number) | null;
+	/** 段を選ぶ画面の大きさの上限（CSS px・長い辺）。超える画面は、この大きさの画面を拡大した時と同じ段を選ぶ＝枚数が画面の広さで青天井にならない（2026-12-16 Kenji「最大サイズ（2K）を設定して超える画面は SCALE」）。0＝上限なし */
+	maxScreenPx?: number;
 	/** 選ぶ枚数の上限（越えたら、それ以上は割らない） */
 	maxTiles?: number;
 	/** 大きさを「タイルの中で一番手前の所の縮尺」で測る（既定 false＝辺の全長）。傾けた視点で、奥のタイル（菱形）の手前へ突き出た隅が粗い段のまま画面の中央へ食い込むのを無くす。
@@ -36,7 +44,7 @@ const Q: number[] = [];   // projectInto の受け（配列＝カメラの後ろ
 /** 視野を覆う HEALPix のタイル（重なりなし・近い所ほど細かい段）。地球が画面に無ければ [] */
 /** 2026-12-07：分割の閾値 tilePx を CSS px で数える（＝×cam.dpr）。MapLibre と同じ数え方。on は globe.ts（main）と renderworker（init）が立てる。?selcss=0＝従来（device px） */
 export const selCss = { on: false };
-export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, maxOrderAt = null, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false, groundR = 1, farR = groundR }: SelectHpxOptions = {}): HpxTile[] {
+export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, maxOrderAt = null, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false, groundR = 1, farR = groundR, stride = 1, farPx = 0, farRel = 0, contentMaxZoom = null, maxScreenPx = 0 }: SelectHpxOptions = {}): HpxTile[] {
 	if (!(W > 0 && H > 0)) return [];
 	const M = memoFor(cam, W, H), st = M.st, deep = Math.min(HPX_MAX_ORDER, Math.max(maxOrder, minOrder));
 	// リフト球は目より下の物だけ使う（球が目を呑むと unproject の出口が地球の裏側＝ゴミの標本）
@@ -48,21 +56,34 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	for (let i = 0; i < lls.length; i += 2) nest.push(lonLatToNest(lls[i], lls[i + 1], deep));
 	nest.push(lonLatToNest(cam.center[0], cam.center[1], deep));   // 注視点は必ず覆う
 	if (selCss.on) tilePx *= cam.dpr || 1;
+	// 段飛ばしの閾 farPx は CSS の px（2026-12-16・Kenji の Retina＝2 倍では同じ閾が半分の大きさに効き、枚数が上限 400 に当たって手前が割られずに残った）
+	farPx *= cam.dpr || 1;
 	const up = (n: number, order: number): number => Math.floor(n / 4 ** (deep - order));
 	// 根＝基底の 12 面ぜんぶ（標本が入らない面も、縁が画面に掛かれば拾う＝地球が画面に小さく映る時の縁の面）。minOrder より粗い段は必ず割る
 	const roots: Node[] = []; for (let f = 0; f < 12; f++) roots.push({ order: 0, npix: f, s: [] });
 	for (let i = 0; i < nest.length; i++) roots[up(nest[i], 0)].s!.push(i);
-	const out: HpxTile[] = [], stack = roots;
+	// 注視点での段ごとのタイルの画面の 1 辺（device px）＝z の定義から式で出す（2026-12-16 Kenji「場当たり的」）。
+	//   z は正射の縮尺そのもの（camera.ts の radPerDevPx＝2π/(2^z·WORLD_PX·dpr)・緯度によらない）・HEALPix の 1 辺 ≈ √(π/3)/2^order rad。
+	//   旧＝注視点のタイルを画面で測っていた＝目の足元を跨ぐと無限大・画面の外だと測れない、で閾が跳んだ（寄って傾けると割らずに N8・N10 が残り建物が消えた）。
+	//   式なら測れない場面が無い。contentMaxZoom の閾は centerSize(o)·2^(contentMaxZoom(o)−z) で z が打ち消し合う＝「段によらない一定の大きさを超えたら割る」1 本の規則
+	const centerSize = (order: number): number => Math.sqrt(Math.PI / 3) / 2 ** order * 2 ** cam.zoom * WORLD_PX * (cam.dpr || 1) / (2 * Math.PI);
+	const scr = maxScreenPx > 0 ? Math.max(1, Math.max(W, H) / (cam.dpr || 1) / maxScreenPx) : 1;
+	const out: HpxTile[] = [], stack: (Node & { sz?: number })[] = roots;
 	let guard = 0;
 	while (stack.length && guard++ < 30000) {
-		const t = stack.pop()!, size = sizeOfR(M, t.order, t.npix, W, H, near, radii);
+		// 画面で大きいタイルから割る（2026-12-16）：枚数の上限（maxTiles）に当たった時、残るのが遠くの小さなタイルになる（旧＝深さ優先＝手前が割られずに粗いまま残った）。
+		//   上限に当たらない時の答えは順によらず同じ
+		let bi = stack.length - 1;
+		if (out.length + stack.length + 16 > maxTiles * 0.5) { let bs = -Infinity; for (let i = 0; i < stack.length; i++) { const n = stack[i]; n.sz ??= sizeOfR(M, n.order, n.npix, W, H, near, radii); const v = n.sz < 0 ? Infinity : n.sz; if (v > bs) { bs = v; bi = i; } } }
+		const t = stack.splice(bi, 1)[0], size = t.sz ?? sizeOfR(M, t.order, t.npix, W, H, near, radii);
 		if (size < 0 && !t.s?.length) continue;   // 画面に掛からず、標本も入っていない
-		const th = sticky?.has(hpxId(t.order, t.npix)) ? tilePx * stickyRatio : tilePx;
-		// 縁が全部裏（size < 0）なのに標本が入っている＝画面より大きいタイル（地球全体を見ている時の粗い段）＝割る
-		if (t.order < minOrder || (t.order < (maxOrderAt ? Math.min(maxOrder, maxOrderAt(t.order, t.npix)) : maxOrder) && (size < 0 || size > th) && out.length + stack.length + 4 <= maxTiles)) {
+		const th = (stride > 1 && farPx > 0 && t.order >= minOrder ? (contentMaxZoom ? centerSize(t.order) * 2 ** (contentMaxZoom(t.order) - cam.zoom) * scr : farRel > 0 ? Math.min(farPx, farRel * centerSize(t.order)) : farPx) : tilePx) * (sticky?.has(hpxId(t.order, t.npix)) ? stickyRatio : 1);
+		const by = t.order < minOrder ? 1 : stride;
+		// 縁が全部裏（size < 0）なのに標本が入っている＝画面より大きいタイル（地球全体を見ている時の粗い段）＝割る。大きさ 0（縁が全部地平線の向こう＝寄りすぎた目から見た粗い段）で標本が入っている物も割る（2026-12-16：z19.5 の真上で N6 が残った）
+		if (t.order < minOrder || (t.order < (maxOrderAt ? Math.min(maxOrder, maxOrderAt(t.order, t.npix)) : maxOrder) && (size < 0 || size > th || (size === 0 && !!t.s?.length)) && out.length + stack.length + 4 ** by <= maxTiles)) {
 			splitOut?.add(hpxId(t.order, t.npix));
-			const kids: Node[] = [0, 1, 2, 3].map(k => ({ order: t.order + 1, npix: t.npix * 4 + k, s: [] as number[] }));
-			if (t.s) for (const i of t.s) kids[up(nest[i], t.order + 1) - t.npix * 4].s!.push(i);
+			const nk = 4 ** by, kids: Node[] = Array.from({ length: nk }, (_, k) => ({ order: t.order + by, npix: t.npix * nk + k, s: [] as number[] }));
+			if (t.s) for (const i of t.s) kids[up(nest[i], t.order + by) - t.npix * nk].s!.push(i);
 			stack.push(...kids);
 		} else out.push({ order: t.order, npix: t.npix });
 	}

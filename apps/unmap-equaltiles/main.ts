@@ -17,6 +17,7 @@ import { savedCells, cellsCenter, AREA_ORDER } from "./area-cells.ts";
 import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, GSI_ATTRIBUTION, PLATEAU_ATTRIBUTION, lod2Attribution, equalTilesTerrain, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
 import { NAME_LANGS, NAME_LANG_LABEL, isNameLang } from "./style.ts";
 import type { NameLang } from "./style.ts";
+import { setNameLang } from "./style.ts";
 import { BUILDINGS_ALPHA, BUILDINGS_EDGE, BUILDINGS_HEIGHT_ZOOM, BUILDINGS_MINZOOM, BUILDINGS_RANGE, COLORS, MINOR_ORDER, MINOR_VIEW_ZOOM, SEA, SEA_HYPSO_COLOR, WORLD_REAL_ZOOM, WORLD_SHADE, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href, { low: /[?&]lowmem=1/.test(location.search) || (!/[?&]lowmem=0/.test(location.search) && lowMem(navigator)) });   // ローエンド機は PLATEAU なし（globe の LOW_MEM と同じ判定）
@@ -25,7 +26,7 @@ const ONLINE = Q.get("online") !== "0";
 // 地名の言語（現地語か英語＝束は name と name:en だけ）。?names= → 覚えた物 → 現地語。替えたら覚えて読み直す（EqualTiles の層は起動時に組む）
 const NAMES_KEY = "unmap-eqt.names";
 const savedNames = (): string | null => { try { return localStorage.getItem(NAMES_KEY); } catch { return null; } };
-const NAMES: NameLang = isNameLang(Q.get("names")) ? Q.get("names") as NameLang : isNameLang(savedNames()) ? savedNames() as NameLang : "local";
+const NAMES: NameLang = isNameLang(Q.get("names")) ? Q.get("names") as NameLang : isNameLang(savedNames()) ? savedNames() as NameLang : "en-local";
 function mountNamePicker(): void {
 	const sel = document.getElementById("names") as HTMLSelectElement | null;
 	if (!sel) return;
@@ -79,6 +80,17 @@ if (card) {
 	const { setLang, getLang, isRTL } = await import("@ortho-earth/globe/i18n.js");
 	await setLang();
 	document.documentElement.lang = getLang(); document.documentElement.dir = isRTL() ? "rtl" : "ltr";
+	// 地名の言語の表（地名の束の names/<lang>.json・wikidata → 名前）。無い・読めない＝表なし（土地の名前か英語）
+	if (getLang() !== "en" && NAMES !== "local" && SRC.plus) {
+		// R2 の置き場は JSON を gzip のまま返す（Content-Encoding なし）＝頭の 1f 8b を見て自分でほどく
+		const tab = await fetch(new URL(`names/${getLang()}.json`, SRC.plus)).then(async r => {
+			if (!r.ok) return null;
+			const b = new Uint8Array(await r.arrayBuffer());
+			const t = b[0] === 0x1f && b[1] === 0x8b ? await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).text() : new TextDecoder().decode(b);
+			return JSON.parse(t) as Record<string, string>;
+		}).catch(() => null);
+		setNameLang(getLang(), tab);
+	} else setNameLang(getLang(), null);
 	// 端末に保存したセル（OPFS）＝束ごとに面の道を集め、読み口の URL に印を付ける
 	const local: LocalState = await listLocal().catch(e => { console.warn("[unmap-equaltiles] cannot list local files", e); return { files: { osm: [], plus: [], dem: [], bld: [] }, areas: [], hasIndex: { osm: false, plus: false, dem: false, bld: false } }; });
 	const tilesUrl = localUrl(SRC.tiles, "osm", local, ONLINE), plusUrl = SRC.plus ? localUrl(SRC.plus, "plus", local, ONLINE) : null, bldUrl = SRC.bld ? localUrl(SRC.bld, "bld", local, ONLINE) : null, gsiUrl = SRC.gsi, gsiBldUrl = SRC.gsiBld   /* 端末への保存はまだ（地理院の束は R2 に置いた後）*/, demUrl = SRC.dem ? localUrl(SRC.dem, "dem", local, ONLINE) : null;
@@ -134,14 +146,14 @@ if (card) {
 		const map = await createGlobe({
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
-			style: backdropStyle(),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
+			style: backdropStyle(/^#[0-9a-f]{6}$/i.test(Q.get("bgdebug") ?? "") ? Q.get("bgdebug")! : undefined),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
 			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || bldUrl || gsiUrl || SRC.plateau || SRC.lod2.length ? { extraUrl: [plusUrl, bldUrl, gsiUrl, gsiBldUrl, SRC.plateau, ...SRC.lod2].filter((u): u is string => !!u) } : {})   /* 地理院の束は建物の束の後＝置き換え（replaces）が先の足しの地名にも効く。LoD2 の束（covers）は建物の束より後＝その足形を棟ごとに外す */, style: equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, buildingsEdge: bldEdge, buildingsAlpha: bldAlpha, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: [TILES_ATTRIBUTION, gsiUrl ? GSI_ATTRIBUTION : null, SRC.plateau ? PLATEAU_ATTRIBUTION : null, ...lod2Attribution(SRC.lod2)].filter(Boolean).join(" · ") },
 			...(terr3 ? {} : { terrain }),
 			zoomMax: 20, chips: false, mesh: false,   // 18 → 20（Kenji 2026-12-05）
 			// 注視点＝中心の地面の高さ（MapLibre の centerClampedToGround）。海面のままだと、z の距離が海面から測られ、標高の高い所（チベット・アンデス）の z18 では
 			// 目が地面の下へ入った（Kenji 2026-12-05「日本以外で z=18 近くになるとカメラが地面に潜る・特に標高の高い地域」）。?cground=0＝海面へ戻す
 			...(Q.get("cground") === "0" ? {} : { centerElevation: "ground" as const }),
-			worldContent: { lang: NAMES === "en" ? "en" : getLang(), minZoom: WORLD_REAL_ZOOM[0] },   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
+			worldContent: { lang: NAMES === "local" ? getLang() : getLang(), minZoom: WORLD_REAL_ZOOM[0] },   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
 			worldBelow: OSM_MINZOOM,                 // z5.5 より下＝世界帯（基底は上の equalTiles.hypso＝EqualTiles の段彩の絵・国境と国名はエンジンの世界帯）・上＝EqualTiles の地図
 			...(dpr > 0 ? { pixelRatio: dpr } : {}),
 			instruments: ["pos", "attr", "scale"], urlHash: true, persistView: false,
@@ -203,7 +215,7 @@ if (card) {
 		const searchEl = document.getElementById("place-search");
 		if (searchEl) void import("./search.ts").then(async ({ loadPlaces, mountSearch }) => {
 			const places = await loadPlaces();
-			mountSearch(searchEl, () => places, (lon, lat, z) => map.flyTo(lon, lat, z), () => NAMES === "en" ? "en" : "local");
+			mountSearch(searchEl, () => places, (lon, lat, z) => map.flyTo(lon, lat, z), () => NAMES === "local" ? "local" : "en");
 			searchEl.hidden = false;
 		}).catch(e => console.warn("[unmap-equaltiles] place search failed", e));
 		// アプリ自体を端末へ（共有の Service Worker・unmap の M4）

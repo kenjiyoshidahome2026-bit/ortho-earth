@@ -37,11 +37,13 @@ import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { hpxPath, cellOf, nestOf, hpxLatMode } from "../src/healpix.ts";
-import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight, hpxWholeTile } from "../src/healpixvt.ts";
+import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight, hpxWholeTile, hpxTilePointLonLat } from "../src/healpixvt.ts";
 import { decodeMVT } from "../src/decode.ts";
 import { openPMTiles } from "./lib/pm-read.mjs";
 import { readChunks, linesSync, stallWatch } from "./lib/read-chunks.mjs";
 import { writeTileList } from "./lib/tile-list.mjs";
+import { topoSimplify } from "./lib/hpx-topo.mjs";
+import { createHpxDem, checkHpxDemIndex } from "../src/elevation/hpxdem.ts";
 import { prepareOsmHeights, osmHeightDir, plateauDir, gsiBuildingHeight } from "./lib/gsi-height.mjs";
 import { prepareOsmNames, osmNameFile } from "./lib/gsi-names.mjs";
 import { classifyGsi, gsiGeomToLonLat, gsiBuildingPart, gsiStitch, gsiFlagOk, gsiZoomFor, gsiTileRange, GSI_DEFAULT_URL, JAPAN_BOX, RIVER_COARSE_ORDER, RIVER_FINE_ORDER } from "./lib/gsi-vt.mjs";
@@ -76,6 +78,15 @@ const LANDUSE_MAX = Math.min(MAX, +opt("landuse-max", 10));
 // 陸（--land=<陸の多角形の .shp＝osmdata.openstreetmap.de の land-polygons-split-4326>）：層 earth・kind＝earth。Norder --land-max（既定 9）まで＝それより細かい段は持たない
 //   （陸だけの真四角のタイルが全球で数千万枚になるのを避ける。読む側は祖先の earth を引き伸ばす。Norder 9 の 1 刻み ≒ 5 m）
 const LAND = opt("land"), LAND_MAX = Math.min(MAX, +opt("land-max", 9));
+// 段飛ばし（2026-12-10・Kenji「OSM は偶数段 N4〜N12 の 1 束・z の切替えは整数のみ」）：--step=2 で minOrder から 2 段おきの段だけを焼く。
+//   目録に levels { step, zoomOffset }（読む側は段 N を z N+zoomOffset 〜 N+zoomOffset+step で使う＝OSM は 1）。--land-max・--landuse-max は束の段に合わせる（8・10）
+const STEP = +opt("step", 1), ZOOM_OFFSET = +opt("zoom-offset", 1), onGrid = k => (k - MIN) % STEP === 0;
+// --topo：面（landuse・water の面・earth）を、最も細かい段より粗い段で「境目を共有したまま」間引く（lib/hpx-topo.mjs）。切る時は間引かず、詰める時にタイルごとに溶かして弧で間引く。
+//   許し：粗い段は 512 px の 1 px（刻み 8）・landuse の最も細かい段（--landuse-max）は 0.25 px（刻み 2）。島と穴は 2×2 px 未満を捨てる
+// --ground-dem=<標高の束の置き場（hpxd のタイルの山＋index.json）> [--ground-order=9]：建物 1 棟ごとに足元の地面の高さ（m・0.5 m 刻み）を属性 ground に焼く
+//   （2026-12-10・Kenji「建物 1 棟に地面の標高を N9 だけから焼き込む」＝描く時の標高引きと、届く順の沈み・浮きを無くす）。基準点＝外周の頂点の平均
+const GROUND_DEM = opt("ground-dem") ? path.resolve(ROOT, opt("ground-dem")) : null, GROUND_ORDER = +opt("ground-order", 9);
+const TOPO = process.argv.includes("--topo"), TOPO_LAYERS = new Set(["landuse", "water", "earth"]);
 if (!(MAX >= MIN && MIN >= 0 && MAX <= 14)) { console.error("--order ≥ --min-order ≥ 0・--order ≤ 14"); process.exit(1); }
 
 /** OSM の layer（立体交差の上下・-5〜5 の整数）を、0 でない時だけ持たせる＝高架・地下の線の高さの手掛かり（描く側が地面の高さに足す） */
@@ -106,11 +117,25 @@ function classifyLanduse(t) {
 }
 // 点の名前（2026-11-30・本人「粗い段の名前」）：place と駅。min＝出し始める段（Norder 5≒z8・9≒z12）。国・州は入れない（低倍率はエンジンの世界帯が出す）
 const PLACE = { city: 5, town: 7, village: 9, suburb: 9, quarter: 10, neighbourhood: 10, hamlet: 11 };
+// 地名ごとの出す z（--place-z・2026-12-10・本人「z ごとに変えて動きを」＋地名は別の束）：種類ごとの z から、人口が多いほど 0.5 刻みで早く（半桁ごとに 0.5・最大 1.5）。
+//   出す段＝その z で読まれる段（levels＝step・zoom-offset）まで下ろす＝タイルの段では裁かず、描く側が属性 minzoom で z ごとに出し入れ（style の metadata "ortho:minzoomKey"）
+const PLACE_Z = { city: [7.5, 1e5], town: [9, 1e4], village: [10.5, 1e3], suburb: [10.5, 1e4], quarter: [13, 0], neighbourhood: [13.5, 0], hamlet: [13.5, 0], station: [13, 0] };
+const PLACE_ZMODE = process.argv.includes("--place-z");
+function placeZ(kind, pop) {
+	const [z0, ref] = PLACE_Z[kind]; let z = z0;
+	if (ref && pop > ref) z -= 0.5 * Math.min(3, Math.floor(2 * Math.log10(pop / ref)));
+	return z;
+}
+const zOrder = z => { const k = Math.floor(z + 1e-9) - ZOOM_OFFSET; return k < MIN ? MIN : MIN + Math.floor((k - MIN) / STEP) * STEP; };   // その z で読まれる段（hpxLevelOrder と同じ）
 function classifyPoint(t) {
 	if (!t.name) return null;
-	const p = { name: t.name }; if (t["name:en"]) p["name:en"] = t["name:en"];
-	if (t.place && PLACE[t.place] !== undefined) { p.kind = t.place; const n = parseInt(String(t.population || "").replace(/[^0-9]/g, ""), 10); if (n > 0) p.population = n; return { layer: "places", min: PLACE[t.place] - (n >= 1e6 ? 1 : 0), props: p, nameFrom: 0 }; }   // 百万都市は 1 段早く
-	if (t.railway === "station" || (t.public_transport === "station" && t.railway)) { p.kind = "station"; if (t.station) p.kind_detail = t.station; return { layer: "places", min: 9, props: p, nameFrom: 0 }; }
+	const p = { name: t.name }; if (t["name:en"]) p["name:en"] = t["name:en"]; if (t.wikidata && /^Q\d+$/.test(t.wikidata)) p.wikidata = t.wikidata;   // 言語ごとの訳の表の鍵（2026-12-11・既定＝英語＋local・他の言語は番号→名前の薄い表）
+	if (t.place && PLACE[t.place] !== undefined) {
+		p.kind = t.place; const n = parseInt(String(t.population || "").replace(/[^0-9]/g, ""), 10); if (n > 0) p.population = n;
+		if (PLACE_ZMODE) { p.minzoom = placeZ(t.place, n > 0 ? n : 0); return { layer: "places", min: zOrder(p.minzoom), props: p, nameFrom: 0 }; }
+		return { layer: "places", min: PLACE[t.place] - (n >= 1e6 ? 1 : 0), props: p, nameFrom: 0 };   // 百万都市は 1 段早く
+	}
+	if (t.railway === "station" || (t.public_transport === "station" && t.railway)) { p.kind = "station"; if (t.station) p.kind_detail = t.station; if (PLACE_ZMODE) { p.minzoom = placeZ("station", 0); return { layer: "places", min: zOrder(p.minzoom), props: p, nameFrom: 0 }; } return { layer: "places", min: 9, props: p, nameFrom: 0 }; }
 	return null;
 }
 function classifyPoly(t) {
@@ -137,6 +162,7 @@ function worker() {
 		if (ONLY && !ONLY.has(cls.layer)) return;
 		let faces = null;
 		for (let k = Math.max(MIN, cls.min), top = cls.max ?? MAX; k <= top; k++) {
+			if (!onGrid(k)) continue;
 			let props = cls.props;
 			if (k < cls.nameFrom && (props.name || props.ref)) { props = { ...props }; delete props.name; delete props.ref; }   // 粗い段は名前を持たない（大きさの節約）
 			if (k === MAX && (WHOLE?.has(cls.layer) || cls.whole) && geom.type === "polygon") {
@@ -145,7 +171,7 @@ function worker() {
 			}
 			faces ??= hpxSplitFaces(geom, 1 / (2 ** MAX * EXT * 4));
 			for (const f of faces) if (FACE < 0 || f.face === FACE) for (const t0 of hpxSliceFace(f, k, EXT)) {
-				const t = k < MAX ? hpxSimplify(t0, 1.5, 8, EXT) : t0;
+				const t = k < MAX && !(TOPO && geom.type === "polygon" && TOPO_LAYERS.has(cls.layer)) ? hpxSimplify(t0, 1.5, 8, EXT) : t0;
 				if (t) { put(t, cls.layer, props); pieces++; }
 			}
 		}
@@ -224,6 +250,9 @@ function worker() {
 		}
 		return { seen, used, bpieces };
 	}
+	let gdem = null;
+	const groundDem = () => gdem ??= createHpxDem({ index: checkHpxDemIndex((j => ({ faces: Array.from({ length: 12 }, (_, face) => ({ face, file: `face${face}.pmtiles` })), ...j }))(JSON.parse(fs.readFileSync(path.join(GROUND_DEM, "index.json"), "utf8")))),   /* 詰める前の束（faces が無い）も読む */ lowMem: true,
+		fetchRaw: async (o, n) => { const f = path.join(GROUND_DEM, hpxPath(o, n, "hpxd")); return fs.existsSync(f) ? new Uint8Array(fs.readFileSync(f)) : null; } });
 	async function pack(files) {   // 1 つの束（働き手ごとのファイルの組）→ タイル。返り＝[相対パス, 大きさ] の列
 		// 記憶を抑える：まず行を文字列のままタイルごとに分け（＝ファイルの大きさ程度）、座標の配列に開くのは 1 タイルずつ（開いた配列は文字列の 20 倍ほど重い＝束ごと開くと全国で 100 GB 級になった・2026-11-27）
 		const by = new Map(), made = [];
@@ -249,6 +278,22 @@ function worker() {
 				let parts = hpxMergeLines(raw.sort(ord), EXT, k < MAX ? 4 : 0);
 				if (k < MAX) parts = hpxSimplify({ order: k, npix: n, type: "line", parts }, 1.5, 0, EXT)?.parts ?? [];
 				if (parts.length) fs_.list.push({ type: "line", parts: parts.sort(ord), props: JSON.parse(props), key: props });
+			}
+			if (GROUND_DEM && tl.get("buildings")) {   // 建物の足元の地面の高さ
+				const dem = groundDem(), ll = [0, 0];
+				for (const f of tl.get("buildings").list) {
+					if (f.type !== "polygon" || !f.parts.length) continue;
+					const r = f.parts[0]; let sx = 0, sy = 0; for (const q of r) { sx += q[0]; sy += q[1]; }
+					hpxTilePointLonLat(k, n, sx / r.length, sy / r.length, EXT, ll);
+					const h = await dem.height(ll[0], ll[1], GROUND_ORDER);
+					if (Number.isFinite(h)) f.props = { ...f.props, ground: Math.round(h * 2) / 2 };
+				}
+			}
+			if (TOPO && k < MAX) {   // 境目を共有したまま間引く（面だけ・線と点はそのまま）
+				const polys = {}, rest = {};
+				for (const L of TOPO_LAYERS) { const fs_ = tl.get(L); if (!fs_) continue; polys[L] = fs_.list.filter(f => f.type === "polygon"); rest[L] = fs_.list.filter(f => f.type !== "polygon"); }
+				const fine = k >= LANDUSE_MAX, r = topoSimplify(polys, { tol: fine ? 2 : EXT / 512, minArea: fine ? 16 : 4 * (EXT / 512) ** 2, extent: EXT });
+				for (const L of Object.keys(polys)) tl.get(L).list = [...r[L], ...rest[L]];
 			}
 			for (const fs_ of tl.values()) fs_.list.sort((a, b) => a.type < b.type ? -1 : a.type > b.type ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : ord(a.parts[0], b.parts[0]) || a.parts.length - b.parts.length);
 			const b = encodeHpxVt(LAYERS.filter(L => tl.get(L)?.list.length).map(L => ({ name: L, extent: EXT, features: tl.get(L).list })));
@@ -369,7 +414,8 @@ async function main() {
 		const pm = await openPMTiles(GSI), box = BOX ?? JAPAN_BOX, st_ = st.mixed, bpieces = []; let bz = 16, bext = 4096;
 		const ks = []; for (let k = MIN; k <= MAX; k++) if (!(ONLY && ONLY.size === 1 && ONLY.has("buildings") && k !== MAX)) ks.push(k);
 		for (const k of ks) {
-			const { z, view } = gsiZoomFor(k), r = gsiTileRange(box, z), jobs = [], inflight = new Set(); let n = 0;
+			// 建物だけの束は段によらず地理院 z16 の z17 の見え方から（2026-12-10・段飛ばしの試し＝建物は Norder 12 の束）
+			const { z, view } = ONLY && ONLY.size === 1 && ONLY.has("buildings") ? { z: 16, view: "hi" } : gsiZoomFor(k), r = gsiTileRange(box, z), jobs = [], inflight = new Set(); let n = 0;
 			for (let x = r.x0; x <= r.x1; x++) for (let y = r.y0; y <= r.y1; y++) {
 				const p = (async () => { const t = await pm.get(z, x, y); if (!t) return; n++; jobs.push(run({ gsi: { k, z, x, y, view, data: t.data } }).then(q => { st_.seen += q.seen; st_.used += q.used; pieces += q.pieces; if (q.bpieces?.length) { bz = z; bext = q.bpieces[0].ext; for (const b of q.bpieces) bpieces.push(b); } tick(); })); })();
 				inflight.add(p); p.finally(() => inflight.delete(p));
@@ -418,7 +464,7 @@ async function main() {
 	// 地理院の束：中身を持つ範囲（Norder 7 のセル）＝描く側は、この中では本体の置き換える層を捨て、本体より細かい段（Norder 13）まで読む
 	const COVER = 7, cover = new Set();
 	if (GSI) for (const rel of written) { const k = +/^Norder(\d+)/.exec(rel)[1], n = +/Npix(\d+)/.exec(rel)[1]; if (k >= COVER) cover.add(Math.floor(n / 4 ** (k - COVER))); }
-	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), source: GSI ? source : `${source}・© OpenStreetMap contributors・ODbL`, ...(GSI ? { replaces: ONLY && ONLY.size === 1 && ONLY.has("buildings") ? ["buildings"] : GSI_REPLACES.filter(L => !ONLY || ONLY.has(L)) } : {})   /* 建物の束も replaces＝buildings＝日本の中（cover）は OSM の建物を出さない（無いと OSM と地理院の建物が重なる・2026-12-05） */, layers: (ONLY ? LAYERS.filter(L => ONLY.has(L)) : LAYERS).filter(L => GSI ? L !== "earth" && L !== "landuse" : L !== "boundaries"), minOrder: MIN, maxOrder: MAX, ...(cover.size ? { cover: { order: COVER, cells: [...cover].sort((a, b) => a - b) } } : {}), extent: EXT, ...writeTileList(OUT, written, opt("tile-list-inline") ? +opt("tile-list-inline") : undefined), bytes }) + "\n");   // 一覧が大きい（100 万枚超）時は tiles.txt へ（lib/tile-list.mjs）
+	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), source: GSI ? source : `${source}・© OpenStreetMap contributors・ODbL`, ...(GSI ? { replaces: ONLY && ONLY.size === 1 && ONLY.has("buildings") ? ["buildings"] : GSI_REPLACES.filter(L => !ONLY || ONLY.has(L)) } : {})   /* 建物の束も replaces＝buildings＝日本の中（cover）は OSM の建物を出さない（無いと OSM と地理院の建物が重なる・2026-12-05） */, layers: (ONLY ? LAYERS.filter(L => ONLY.has(L)) : LAYERS).filter(L => GSI ? L !== "earth" && L !== "landuse" : L !== "boundaries"), minOrder: MIN, maxOrder: MAX, ...(STEP > 1 ? { levels: { step: STEP, zoomOffset: ZOOM_OFFSET } } : {}), ...(cover.size ? { cover: { order: COVER, cells: [...cover].sort((a, b) => a - b) } } : {}), extent: EXT, ...writeTileList(OUT, written, opt("tile-list-inline") ? +opt("tile-list-inline") : undefined), bytes }) + "\n");   // 一覧が大きい（100 万枚超）時は tiles.txt へ（lib/tile-list.mjs）
 	const orders = Object.keys(perOrder).map(Number).sort((a, b) => a - b), tAll = (Date.now() - t0) / 1000;
 	console.log(`\n[hpx-osm] ${written.length} 枚・${(bytes / 1e6).toFixed(1)} MB・500 KB を超えるタイル ${big} 枚・段ごと ${orders.map(k => `N${k}:${perOrder[k]}`).join(" ")}・${tAll.toFixed(0)} 秒（読む・切る ${tRead.toFixed(0)}・詰める ${(tAll - tRead).toFixed(0)}）`);
 	console.log(`  段ごとの大きさ（枚・合計・1 枚の最大）：${orders.map(k => `N${k} ${perOrder[k]} 枚 ${(perBytes[k] / 1e6).toFixed(1)} MB 最大 ${(perMax[k] / 1e3).toFixed(0)} KB`).join("／")}`);

@@ -203,6 +203,8 @@ export function buildLabels({ layers, z, x, y, stateOf = null, proj = null }: La
 		// 層の zoom 域（MapLibre の layer.minzoom ≤ 地図の z < layer.maxzoom）＝ラベルに style の z で焼き込み（minZ/maxZ）、描く側（labels2d の collide）が地図の z で裁く。
 		// タイルの z で裁くと粗いタイルの時に全滅する（demotiles の countries-label＝o16s で 46→0）。旧＝見ていなかった＝OpenFreeMap の label_state（minzoom 5）が z3 で 53 個出て city 名を押し出していた（2026-09-28）
 		const minZ = L.minzoom ?? null, maxZ = L.maxzoom != null ? L.maxzoom - 1e-6 : null;   // maxzoom は排他
+		// 地物ごとの出し始めの z（2026-12-10・EqualTiles の地名の束＝1 枚が 4 つ分の z を持つ＝タイルの z では出し分けられない）：層の metadata "ortho:minzoomKey" が名指す属性を、層の minzoom より遅い時だけ使う（opt-in＝他の束の同名の属性は読まない）
+		const mzKey = L.metadata?.["ortho:minzoomKey"] as string | undefined;
 		// M1.2: 縦書き層も一旦「横書き」で描く（全ラベル可視化）。正しい縦書きは M2。
 		const src = (layers as DecodedTile)[L["source-layer"] as string]; if (!src) continue;
 		const ml = originOfLayer(L) === "ml";   // MapLibre の文書から来た層＝padding の既定 2（MapLibre）・ネイティブの層＝従来の 5（この地図の注記の間合い）
@@ -261,7 +263,7 @@ export function buildLabels({ layers, z, x, y, stateOf = null, proj = null }: La
 				return { lp: 2, path, cum: sp.cum, lc: sp.lc, tz: tzL, upp, ...(proj ? { dn: true } : { tbx: [w[0], e2[1], e2[0], w[1]] }), mw: 0, sp: spacingPx, lg, ma: num(evalExpr(lo["text-max-angle"] ?? 45, ctx), 45), ku: evalExpr(lo["text-keep-upright"] ?? true, ctx) !== false };   // lp 2＝部分を丸ごと（錨は描く側）・tbx＝タイルの枠（西・南・東・北＝錨はこの中だけ）
 			})() : ((): LabelLine => { const sPath = sp.path!, path = new Float64Array(sPath.length); for (let i = 0; i < sPath.length; i += 2) { const q = toLL(sPath[i], sPath[i + 1], src.extent); path[i] = q[0]; path[i + 1] = q[1]; } return { lp: 1, path, ai: sp.ai, mw: 0, ...(spacingPx ? { sp: spacingPx, lg } : {}), ma: num(evalExpr(lo["text-max-angle"] ?? 45, ctx), 45), ku: evalExpr(lo["text-keep-upright"] ?? true, ctx) !== false }; })();   // 線の注記＝折れ線（経緯度）・錨の添字・折り返し無し・max-angle（度）・keep-upright。upright＝点として錨に（sp だけ）
 			const tx = (s: string): string => lay.transform === "uppercase" ? s.toUpperCase() : lay.transform === "lowercase" ? s.toLowerCase() : s;
-			const rec: Label = { anchor: [lon, lat], text: tx(text), size, font: M1_FONT, color, halo, haloW, sort, code: codeKey ? num(f.props[codeKey], 0) : 0, li, minZ, maxZ, ...(szn ? { szn, tz: z, ...(dzA ? { tdz: dzA } : {}) } : {}), ...lay.rec, ...(sec ? { sec: sec.map(q => ({ ...q, t: tx(q.t) })) } : {}), ...(icon ? { icon, ...iconOf(L, lo, ctx) } : {}), ...line };
+			const rec: Label = { anchor: [lon, lat], text: tx(text), size, font: M1_FONT, color, halo, haloW, sort, code: codeKey ? num(f.props[codeKey], 0) : 0, li, minZ: mzKey && typeof f.props[mzKey] === "number" ? Math.max(minZ ?? -Infinity, f.props[mzKey] as number) : minZ, maxZ, ...(szn ? { szn, tz: z, ...(dzA ? { tdz: dzA } : {}) } : {}), ...lay.rec, ...(sec ? { sec: sec.map(q => ({ ...q, t: tx(q.t) })) } : {}), ...(icon ? { icon, ...iconOf(L, lo, ctx) } : {}), ...line };
 			if (rec.wm && !allowsVertical(rec.text)) delete rec.wm;   // 縦書きにできない文字（ラテンだけ）＝横書き
 			rec.key = labelKey(rec);   // 鍵＝文字・記号・錨（ML の層は li も）。文字や錨を変える写しは付け直す
 			out.push(rec);   // minZ/maxZ＝style の z（main が地図の z の目盛りへ寄せる）・lay＝配置の layout（labels2d の箱）・icon＝記号（段 3）   // li＝層の添字（基図の層の出し入れ＝main が外す・段 7）   // 分類コードの属性名は style の申告（無ければ 0＝分類なし）

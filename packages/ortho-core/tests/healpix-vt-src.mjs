@@ -8,6 +8,8 @@ import { writePMTiles } from "../../geopbf/src/convert/pmtiles.ts";
 
 let fails = 0;
 const ok = (cond, msg) => { if (!cond) { console.error("✗", msg); fails++; } else console.log("✓", msg); };
+// 層の名の並び（本体の層の写し「<層>@base」は数えない＝combineHpxVtSources が線の名前の注記のために置く・2026-12-12）
+const lk = t => Object.keys(t).filter(k => !k.endsWith("@base")).sort().join();
 globalThis.self ??= globalThis;
 
 // 東京と那覇と札幌の道 1 本ずつを Norder 6〜9 に焼く（どれも面 1）
@@ -123,10 +125,10 @@ ok(ranges > 2 && cached === 0 && probes === 0, `Range は全部 cache: "no-store
 	const main = fake(4, 12, [1], ["roads", "water"]), plus = fake(5, 10, [1], ["landuse", "places"]);
 	const errs = [], c = combineHpxVtSources(main, plus, e => errs.push(e));
 	const t10 = await c.tile(10, tokyo10), t12 = await c.tile(12, tokyo12);
-	ok(Object.keys(t10).sort().join() === "landuse,places,roads,water" && Object.keys(t12).sort().join() === "roads,water" && !plus.log.includes(`12/${tokyo12}`), "段 10 は両方の層・追加の束の段の外（12）は主だけで、追加の束には取りに行かない");
+	ok(lk(t10) === "landuse,places,roads,water" && lk(t12) === "roads,water" && !plus.log.includes(`12/${tokyo12}`), "段 10 は両方の層・追加の束の段の外（12）は主だけで、追加の束には取りに行かない");
 	ok((await c.index()).maxOrder === 12, "目録は主の束のもの");
 	const bad = combineHpxVtSources(fake(4, 12, [1], ["roads"]), fake(5, 10, [1], ["landuse"], true), e => errs.push(e));
-	ok(Object.keys(await bad.tile(10, tokyo10)).join() === "roads" && errs.length === 1, "追加の束が落ちていても主の束だけで描く（失敗は 1 度だけ知らせる）");
+	ok(lk(await bad.tile(10, tokyo10)) === "roads" && errs.length === 1, "追加の束が落ちていても主の束だけで描く（失敗は 1 度だけ知らせる）");
 	// 足しが読めなかったタイルには印が付く（層の並びには出ない）・読めたタイルには付かない
 	const badT = await bad.tile(10, tokyo10);
 	ok(badT.__partial === true && !Object.keys(badT).includes("__partial") && t10.__partial === undefined && t12.__partial === undefined, "追加の束が読めなかったタイルは __partial（数えない鍵）・読めた／範囲の外のタイルには付かない");
@@ -137,7 +139,7 @@ ok(ranges > 2 && cached === 0 && probes === 0, `Range は全部 cache: "no-store
 	const heal = combineHpxVtSources(fake(4, 12, [1], ["roads"]), flaky, () => {});
 	const h0 = await heal.tile(10, tokyo10); up = true; const h1 = await heal.tile(10, tokyo10);
 	Date.now = () => now() + 2000; const h2 = await heal.tile(10, tokyo10); Date.now = now;
-	ok(h0.__partial && h1.__partial && idx === 2 && !h2.__partial && Object.keys(h2).sort().join() === "landuse,roads", "目録の失敗：すぐには読み直さない・1.5 秒あけて読み直すと足しの層が戻る");
+	ok(h0.__partial && h1.__partial && idx === 2 && !h2.__partial && lk(h2) === "landuse,roads", "目録の失敗：すぐには読み直さない・1.5 秒あけて読み直すと足しの層が戻る");
 }
 // ── 建物だけの取り足し（2026-12-02）：頼んだ層が足しの束に無ければ足しの束は取りに行かない・組み役は建物の層だけを頼む ──
 {
@@ -188,13 +190,13 @@ ok(ranges > 2 && cached === 0 && probes === 0, `Range は全部 cache: "no-store
 	const t10 = lonLatToNest(139.767, 35.681, 10), t12 = lonLatToNest(139.767, 35.681, 12);
 	const base = mk(["earth", "roads", "water"]), plus = mk(["landuse", "places"], 5, 10), bld = mk(["buildings"], 12, 12), c = combineHpxVtSources(base, [plus, bld]);
 	const a12 = await c.tile(12, t12), a10 = await c.tile(10, t10);
-	ok(Object.keys(a12).sort().join() === "buildings,earth,roads,water" && Object.keys(a10).sort().join() === "earth,landuse,places,roads,water", "3 つの束：段 12 は基図＋建物・段 10 は基図＋緑と地名");
+	ok(lk(a12) === "buildings,earth,roads,water" && lk(a10) === "earth,landuse,places,roads,water", "3 つの束：段 12 は基図＋建物・段 10 は基図＋緑と地名");
 	ok(!bld.log.some(l => l.at === `10/${t10}`) && !plus.log.some(l => l.at === `12/${t12}`), "建物の束は段 12 の外へ取りに行かない（引いた所では読まない）");
 	await c.tile(12, t12, null, new Set(["buildings"]));
 	ok(bld.log.at(-1).need === "buildings" && plus.log.length === 1, "建物だけの取り足し：建物の束だけ取る");
 	const down = combineHpxVtSources(mk(["roads"]), [mk(["landuse"], 5, 10), { ...mk(["buildings"], 12, 12), index: async () => { throw new Error("404"); } }], () => {});
 	const d12 = await down.tile(12, t12);
-	ok(d12.__partial && Object.keys(d12).join() === "roads", "建物の束が読めなくても基図は出す（取り直しの印）");
+	ok(d12.__partial && lk(d12) === "roads", "建物の束が読めなくても基図は出す（取り直しの印）");
 	c.seed({ maxOrder: 9 }, 1); c.seed({ maxOrder: 8 }, "extra"); c.seed({ maxOrder: 7 });
 	ok(bld.log.at(-1).seed === 9 && plus.log.at(-1).seed === 8 && base.log.at(-1).seed === 7, "目録の配り分け：数＝何本目の足し・\"extra\"＝1 本目・無し＝本体");
 	// 基図の束に建物の層が無い（目録の layers）＝建物だけの取り足しで基図を取りに行かない

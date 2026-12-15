@@ -1359,7 +1359,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	let lxBuf: GPUBuffer = device.createBuffer({ size: PARAM_SLOT * 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), lxCap = 64, lxCPU = new Float32Array(LX_F32 * 64);
 	const lxKey = new Map<string, number>(); let lxN = 0, lxOver = false;
 	const lxBG = new Map<string, GPUBindGroup>();
-	const lxCam = { zoom: 0, bearing: 0, dpr: 1, cosLat: 1 };
+	const lxCam = { zoom: 0, bearing: 0, dpr: 1, cosLat: 1, camDist: 0 };
 	function lxFrame(cam: CameraPose) {
 		lxKey.clear(); lxN = 0;
 		lxCam.zoom = cam.zoom || 0; lxCam.bearing = cam.bearing || 0; lxCam.dpr = cam.dpr || 1; lxCam.cosLat = Math.cos((cam.center?.[1] || 0) * Math.PI / 180);
@@ -1437,7 +1437,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 			if (m.c) { f[o + 28] = m.c[0]; f[o + 29] = m.c[1]; f[o + 30] = m.c[2]; f[o + 31] = m.c[3]; }
 			f[o + 32] = m.off != null ? 1 : 0; f[o + 33] = m.off ?? 0;
 		}
-		f[o + 34] = pt;
+		f[o + 34] = pt; f[o + 35] = m && m.hw != null ? lxCam.camDist : 0;   // 線幅を奥行きで絞る基準（wgsl の pzO.w）
 	}
 	function lxFill(role: number, key: string, fx: number[] | null, pat: string | null, origin: ArrayLike<number>, pzv: PzV | null = null, pt = 0): GPUBindGroup | null {
 		let p: NonNullable<ReturnType<typeof pats.get>> | undefined;
@@ -3621,7 +3621,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const worldHypsoK = view.worldHypso && (elev.has || hpxHy) ? worldHypsoKOf(cam.zoom, whZ) : 0;   // framek.ts（gl と同式）。EqualTiles の段彩の絵は標高アトラスを待たない
 		if (worldHypsoK > 0) ensureClimTex(view.worldHypso!.clim);
 		worldPal(); writeHpxPal(cam);   // 世界パレット＝knob 参照変化時のみ worldPalBuf へ書込（バインドは常設）
-		lxFrame(cam);   // 層の画面効果の uniform（S-P1）＝このフレームの鍵表を空に（役割の DrawP は下で書く＝lxSlot が写す）
+		lxFrame(cam); lxCam.camDist = st.camDist || 0;   // 層の画面効果の uniform（S-P1）＝このフレームの鍵表を空に（役割の DrawP は下で書く＝lxSlot が写す）
 		device.queue.writeBuffer(paramBuf, 0, packParams({
 			dpr: cam.dpr || 1,   // 地面の材質の等高線の太さ（px）
 			fadeK,

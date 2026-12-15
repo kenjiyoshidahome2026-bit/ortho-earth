@@ -25,7 +25,8 @@ export interface OverlayDeps {
 }
 /** 選択と識別の器（createOverlay の戻り）＝globe.ts が map.overlay に Object.assign する */
 export type OverlayHost = ReturnType<typeof createOverlay>;
-export function createOverlay({ renderer, cam, size, dpr, requestDraw, mapEl = null }: OverlayDeps) {
+export function createOverlay({ renderer, cam, size, dpr: dpr0, requestDraw, mapEl = null }: OverlayDeps) {
+	const dprNow = (): number => cam.dpr || dpr0;   // 描く解像度は変わる（2026-12-16）
 	const identEl = document.createElement("div");
 	identEl.id = "ident";   // スタイルは style.css（容れ物の配下に後置＝DOM順で上）
 	(mapEl || document.body).appendChild(identEl);   // 自分の容れ物（#173＝頁に地図が複数でも）
@@ -60,7 +61,7 @@ export function createOverlay({ renderer, cam, size, dpr, requestDraw, mapEl = n
 		const extOn = !!ext?.active();
 		if (!extOn && !overlayFeatures) return;
 		const st = cameraState(cam, size.w, size.h);
-		const ll = unproject(st, clientX * dpr, clientY * dpr);
+		const ll = unproject(st, clientX * dprNow(), clientY * dprNow());
 		if (!ll) return;
 		if (extOn) { ext!.identify(ll[0], ll[1]); return; }   // 結果は地域パック側が描く
 		const hit = overlayFeatures!.findIndex(f => pointInFeature(ll[0], ll[1], f.geometry));
