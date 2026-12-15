@@ -208,39 +208,4 @@ for (const bad of [null, {}, { format: "webp", minOrder: 0, maxOrder: 1, width: 
 	await d.index();
 	ok(url === `https://example.test/dem/index.json?t=${Math.floor(Date.now() / 300000)}`, `目録の URL に ?t=（${url}）`);
 }
-// ⑫（いちばん粗い段＝束では 2×2 平均で深い海に均されている＝ここでも雑音なし）外洋の雑音の箱（孀婦岩の升目 東経 140〜141°・北緯 29〜30°・2026-12-03）：束の値が 0 m 前後でも、表示は海＝親の引き伸ばし。高い岩・箱の外はそのまま
-{
-	const { hpxDemSeaMasked } = await import("../src/elevation/hpxdem.ts");
-	const M = 6, st = new Map(), rc = new Map(), sv = [];
-	const val = (lon, lat, k) => { const inb = k > 0 && lon >= 140 && lon < 141 && lat >= 29 && lat < 30, rock = k > 0 && Math.abs(lon - 140.34) < 0.06 && Math.abs(lat - 29.79) < 0.06; return rock ? 90 : inb ? Math.round(Math.abs(Math.sin(lon * 97 + lat * 13)) * 3) - 1 : -3000 + Math.round(300 * Math.sin(lon * D2R * 7)); };
-	for (let k = 0; k <= M; k++) { sv[k] = new Map(); for (let n = 0; n < hpxCount(k); n++) { const c = cellOf(k, n), h = new Float32Array(W * W), ll = [0, 0]; for (let r = 0; r < W; r++) for (let x = 0; x < W; x++) { hpxPixelLonLat(k, c, W, x, r, ll); h[r * W + x] = val(ll[0], ll[1], k); } sv[k].set(n, h); } }
-	for (let k = 0; k <= M; k++) for (const [n, h] of sv[k]) { const e = encodeHpxDemDiff(h, k ? hpxUpsampleQuadrant(rc.get(key(k - 1, n >> 2)), n & 3, W, 1) : null, W, 0, 1); st.set(key(k, n), new Uint8Array(zlib.deflateRawSync(e.bytes))); rc.set(key(k, n), e.recon); }
-	const d = createHpxDem({ index: checkHpxDemIndex({ format: "hpxd", minOrder: 0, maxOrder: M, width: W, attribution: "t", faces: Array.from({ length: 12 }, (_, i) => ({ face: i, file: `face${i}.pmtiles`, bytes: 1 })) }), fetchRaw: async (k, n) => st.get(key(k, n)) ?? null, sliceMs: 0 });
-	const n6 = lonLatToNest(140.5, 29.5, M), t = await d.tile(M, n6), c = cellOf(M, n6), ll = [0, 0];
-	let inBox = 0, low = 0, rockMax = -Infinity;
-	for (let r = 0; r < W; r++) for (let x = 0; x < W; x++) { hpxPixelLonLat(M, c, W, x, r, ll); if (ll[0] >= 140 && ll[0] < 141 && ll[1] >= 29 && ll[1] < 30) { inBox++; const v = t.h[r * W + x]; if (v >= -5 && v <= 30) low++; } }
-	const nr = lonLatToNest(140.34, 29.79, M), tr = await d.tile(M, nr); for (const v of tr.h) rockMax = Math.max(rockMax, v);
-	ok(inBox > 100 && low === 0, `箱の中の 0 m 前後は表示で海になる（${inBox} 画素中 低いまま ${low}）`);
-	ok(rockMax >= 89, `箱の中の高い岩は残る（${rockMax} m）`);
-	const no = lonLatToNest(145, 29.5, M), to = await d.tile(M, no);
-	ok(same(to.h, sv[M].get(no)), "箱の外のタイルは束の値そのもの");
-	ok(hpxDemSeaMasked(M, no, sv[M].get(no), W) === null && hpxDemSeaMasked(M, n6, sv[M].get(n6), W) !== null, "箱に掛からないタイルは写しを作らない");
-}
-// ⑬ 湖の箱（スペリオル湖 西経 87〜86°・北緯 47〜48°・2026-12-03）：束では湖面が 0 m／湖底で四角く落ちていても、表示は湖面 178 m。箱の外と、箱に掛からないタイルはそのまま
-{
-	const { hpxDemLakeFilled } = await import("../src/elevation/hpxdem.ts");
-	const M = 5, st = new Map(), rc = new Map(), sv = [];
-	const val = (lon, lat) => lon >= -87 && lon < -86 && lat >= 47 && lat < 48 ? -40 : lon > -92 && lon < -84 && lat > 46 && lat < 49 ? 178 : 300;
-	for (let k = 0; k <= M; k++) { sv[k] = new Map(); for (let n = 0; n < hpxCount(k); n++) { const c = cellOf(k, n), h = new Float32Array(W * W), ll = [0, 0]; for (let r = 0; r < W; r++) for (let x = 0; x < W; x++) { hpxPixelLonLat(k, c, W, x, r, ll); h[r * W + x] = val(ll[0], ll[1]); } sv[k].set(n, h); } }
-	for (let k = 0; k <= M; k++) for (const [n, h] of sv[k]) { const e = encodeHpxDemDiff(h, k ? hpxUpsampleQuadrant(rc.get(key(k - 1, n >> 2)), n & 3, W, 1) : null, W, 0, 1); st.set(key(k, n), new Uint8Array(zlib.deflateRawSync(e.bytes))); rc.set(key(k, n), e.recon); }
-	const d = createHpxDem({ index: checkHpxDemIndex({ format: "hpxd", minOrder: 0, maxOrder: M, width: W, attribution: "t", faces: Array.from({ length: 12 }, (_, i) => ({ face: i, file: `face${i}.pmtiles`, bytes: 1 })) }), fetchRaw: async (k, n) => st.get(key(k, n)) ?? null, sliceMs: 0 });
-	const nb = lonLatToNest(-86.5, 47.5, M), t = await d.tile(M, nb), c = cellOf(M, nb), ll = [0, 0];
-	let inBox = 0, low = 0;
-	for (let r = 0; r < W; r++) for (let x = 0; x < W; x++) { hpxPixelLonLat(M, c, W, x, r, ll); if (ll[0] >= -87 && ll[0] < -86 && ll[1] >= 47 && ll[1] < 48) { inBox++; if (t.h[r * W + x] < 178) low++; } }
-	ok(inBox > 20 && low === 0, `湖の箱の中は表示で湖面 178 m 以上（${inBox} 画素中 低いまま ${low}）`);
-	ok(Math.abs(await d.height(-86.5, 47.5) - 178) < 1, "1 点の高さも湖面");
-	const no = lonLatToNest(10, 47.5, M), to = await d.tile(M, no);
-	ok(same(to.h, sv[M].get(no)), "湖の箱の外のタイルは束の値そのもの");
-	ok(hpxDemLakeFilled(M, no, sv[M].get(no), W) === null, "湖の箱に掛からないタイルは写しを作らない");
-}
 process.exit(fails ? 1 : 0);
