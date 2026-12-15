@@ -43,7 +43,7 @@ export interface RasterLayerOptions { rank?: number; order?: string; opacity?: n
 export interface RasterLayerSet { rank?: number | null; opacity?: number | null; visible?: boolean | null; order?: string; hideFills?: boolean | null; minZoom?: number | null; maxZoom?: number | null; resampling?: string; fadeDuration?: number | null; split?: number | null; sse?: number | null }
 export interface RasterInfo { id: string; kind: string; tileSize: number; minZoom: number; maxZoom: number; bbox: number[] | null; attribution: string | null; name: string | null; tileType: string | null; order: RasterOrder; opacity: number; hideFills: boolean; resampling: RasterResampling; fadeDuration: number }
 export interface RasterPending { total: number; layers: Record<string, number>; fading: boolean }
-export interface RasterLayerStats { id: string; kind: string | null; ready: number; loading: number; empty: number; error: number; selected: number; draws: number; order: RasterOrder; opacity: number; visible: boolean; hideFills: boolean; resampling: RasterResampling; fadeDuration: number; fading: boolean }
+export interface RasterLayerStats { cov?: number[] | null; id: string; kind: string | null; ready: number; loading: number; empty: number; error: number; selected: number; draws: number; order: RasterOrder; opacity: number; visible: boolean; hideFills: boolean; resampling: RasterResampling; fadeDuration: number; fading: boolean }
 export interface RasterStats { layers: RasterLayerStats[]; texBytes: number; meshBytes: number; draws: number; meshes: number; inflight: number; budget: number; fading: boolean }
 export interface RasterUpdateOptions { moving?: boolean; groundR?: number; /** 球の裏面も描く（Cesium の globe.backFaceCulling=false・translucency）＝裏半球のタイルも粗く選ぶ */ backFaces?: boolean; /** 遠景のリフト球（遠景層の最大標高）＝tilecover.selectLOD の farR */ farR?: number }
 export interface RasterOptions { renderer: RasterRenderer; requestDraw?: (() => void) | null; lowMem?: boolean; post?: ((m: unknown) => void) | null; maxTiles?: number; budgetMB?: number | null }
@@ -58,7 +58,7 @@ interface QueueItem { key: string; z: number; x: number; y: number; dist: number
 interface Layer {
 	id: string; spec: RasterSpec; source: RasterSource | null; error: string | null; gen: number; rank: number; order: RasterOrder; opacity: number; visible: boolean; hideFills: boolean; tileBias: number; sse: number; poleCaps: boolean;
 	resampling: RasterResampling; fadeDur: number; split: number; showMin: number; showMax: number; cache: Map<string, Entry>; queue: QueueItem[]; sticky: Set<number> | null; draws: RasterDraw[]; /** EqualTiles の源：前の巡で割ったタイル（selectHpxLOD の sticky） */ hpxSplit?: Set<number> | null;
-	dirty: boolean; camKey: string; selN: number; warned: boolean; fresh: boolean; inView: boolean; info?: RasterInfo;
+	dirty: boolean; camKey: string; selN: number; cov?: number[]; warned: boolean; fresh: boolean; inView: boolean; info?: RasterInfo;
 }
 
 /** the split threshold (on-screen px of one tile) that picks the imagery level Cesium's globe picks (Cesium 1.13x ImageryLayer._createTileImagerySkeletons):
@@ -383,11 +383,13 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 		// 到着フェード（raster-fade-duration・C4）：着いたばかりのタイル（at から fadeDur 未満）は a を 0→1 で描き、その間だけ直下の ready な祖先を先に描く
 		// （until＝祖先を外す時刻）＝MapLibre の親→子クロスフェード。a と until の進行は update が毎フレーム見る（選抜は走らせない）
 		const draws: RasterDraw[] = [], t0 = now();
+		const cov = L.cov = [0, 0, 0];   // 計器（2026-12-15・菱形）：選んだタイルのうち、自前で描けた・祖先で埋めた・何も無い（菱形の穴）の数
 		for (const t of sel) {
 			let z = t.z, x = t.x, y = t.y, e = L.cache.get(keyOf(z, x, y));
 			let d = 0;
 			while (!(e && e.status === "ready") && d < MAX_UP && z > 0) { z--; x >>= 1; y >>= 1; d++; e = L.cache.get(keyOf(z, x, y)); }
-			if (!(e && e.status === "ready")) continue;
+			if (!(e && e.status === "ready")) { cov[2]++; continue; }
+			cov[d ? 1 : 0]++;
 			if (src.hpx) {   // EqualTiles のタイルのまま：格子と基準は 1 枚ごと・極の蓋は要らない（極まで届く）。経度 ±180° を跨ぐ 1 枚は ±360° の写しも出す（地面の窓がどちらの経度で来ても掛かる）
 				const g = hpxGeoOf(t.z, t.x, t.y), hb = g.bounds, hm = meshForHpx(t.z, t.x, t.y), uvT = d ? ancestorUV(t.x, t.y, d) : [0, 0, 1, 1];
 				for (const sh of [0, -360, 360]) if (!sh || (sh < 0 ? hb[2] > 180 + 1e-6 : hb[0] < -180 - 1e-6) || hb[2] + sh > c[0] - 180 + 1e-6 && hb[0] + sh < c[0] + 180 - 1e-6 && (hb[0] + sh < -180 - 1e-6 || hb[2] + sh > 180 + 1e-6)) draws.push({ mesh: hm, tex: e.tex!, nw: [g.nw[0] + sh, g.nw[1]], bounds: [hb[0] + sh, hb[1], hb[2] + sh, hb[3]], uvT, z: t.z, a: 1, at: 0 });
@@ -554,7 +556,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 		for (const L of layers.values()) {
 			let ready = 0, loading = 0, empty = 0, error = 0;
 			for (const e of L.cache.values()) { if (e.status === "ready") ready++; else if (e.status === "loading" || e.status === "queued") loading++; else if (e.status === "empty") empty++; else error++; }
-			out.layers.push({ id: L.id, kind: L.source?.kind || null, ready, loading, empty, error, selected: L.selN, draws: L.draws.length, order: L.order, opacity: L.opacity, visible: L.visible, hideFills: L.hideFills, resampling: L.resampling, fadeDuration: L.fadeDur, fading: L.draws.some(d => d.at || d.until) });
+			out.layers.push({ id: L.id, kind: L.source?.kind || null, ready, loading, empty, error, selected: L.selN, cov: L.cov ?? null, draws: L.draws.length, order: L.order, opacity: L.opacity, visible: L.visible, hideFills: L.hideFills, resampling: L.resampling, fadeDuration: L.fadeDur, fading: L.draws.some(d => d.at || d.until) });
 		}
 		return out;
 	}
