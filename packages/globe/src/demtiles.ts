@@ -6,7 +6,7 @@ import { HPX_FACE_SIDE_M } from "@ortho-earth/core/hpxhypso";
 import { hpxOfXYZ } from "@ortho-earth/core/raster-hpx";
 
 /** DEM の 1 タイル（標高 m・行は北から・n×n） */
-export interface DemTile { h: Float32Array; n: number }
+export interface DemTile { h: Float32Array; n: number; /** EqualTiles の標高：false＝束に無い段（親から引き伸ばした）＝実の細かさは 1 段粗い（陰影の強さの補正に使う・2026-12-16） */ stored?: boolean }
 /** 取得の答え（fetch の Response か、独自の読み口が画像で返した物＝bitmap()・ok でない答えは中身を持たなくてよい）。blob は ok で bitmap の無い時だけ読む */
 export type DemResponse = Pick<Response, "ok"> & { bitmap?: () => Promise<ImageBitmap>; blob?(): Promise<Blob> };
 export type DemFetch = (url: string, init: RequestInit) => Promise<DemResponse>;
@@ -77,7 +77,7 @@ export function createHpxNativeDemTiles(dem: HpxDem, spec0: DemSpecInput | null 
 		const t = hpxOfXYZ(z, x, y);
 		if (!t) return null;
 		const r = await dem.tile(t.order, t.npix);
-		return r ? { h: r.h, n: r.W } : null;   // 控えは読み口の側（地形と分け合う）
+		return r ? { h: r.h, n: r.W, stored: r.stored } : null;   // 控えは読み口の側（地形と分け合う）
 	};
 	return { spec, tile, size: () => 0, hpx: true };
 }
