@@ -67,7 +67,7 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	// 粗い段の注視点タイルは画面からはみ出して測れない（縁が裏・画面外）＝測れる細かい段（maxOrder から粗い方へ）で測って 1 段 2 倍で伸ばす
 	const scr = maxScreenPx > 0 ? Math.max(1, Math.max(W, H) / (cam.dpr || 1) / maxScreenPx) : 1;
 	let refO = -1, refS = 0;
-	if (contentMaxZoom || farRel > 0) for (let o = Math.min(maxOrder, deep); o >= 0 && refO < 0; o--) { const v = sizeOfR(M, o, up(cN, o), W, H, near, radii); if (v > 0) { refO = o; refS = v; } }
+	if (contentMaxZoom || farRel > 0) for (let o = Math.min(maxOrder, deep); o >= 0 && refO < 0; o--) { const v = sizeOfR(M, o, up(cN, o), W, H, near, radii); if (v > 0 && v < Infinity) { refO = o; refS = v; } }   // 無限大（目の足元を跨ぐ）は基準にしない（2026-12-16：基準が無限大＝閾も無限大で割らず、寄って傾けた所で注視点が N8・N10 のまま建物が消えた）
 	const centerSize = (order: number): number => { let v = cs.get(order); if (v === undefined) { v = refO >= 0 ? refS * 2 ** (refO - order) : Infinity; cs.set(order, v); } return v; };
 	const out: HpxTile[] = [], stack: (Node & { sz?: number })[] = roots;
 	let guard = 0;
@@ -80,8 +80,8 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 		if (size < 0 && !t.s?.length) continue;   // 画面に掛からず、標本も入っていない
 		const th = (stride > 1 && farPx > 0 && t.order >= minOrder ? (contentMaxZoom && refO >= 0 ? centerSize(t.order) * 2 ** (contentMaxZoom(t.order) - cam.zoom) * scr : farRel > 0 ? Math.min(farPx, farRel * centerSize(t.order)) : farPx) : tilePx) * (sticky?.has(hpxId(t.order, t.npix)) ? stickyRatio : 1);
 		const by = t.order < minOrder ? 1 : stride;
-		// 縁が全部裏（size < 0）なのに標本が入っている＝画面より大きいタイル（地球全体を見ている時の粗い段）＝割る
-		if (t.order < minOrder || (t.order < (maxOrderAt ? Math.min(maxOrder, maxOrderAt(t.order, t.npix)) : maxOrder) && (size < 0 || size > th) && out.length + stack.length + 4 ** by <= maxTiles)) {
+		// 縁が全部裏（size < 0）なのに標本が入っている＝画面より大きいタイル（地球全体を見ている時の粗い段）＝割る。大きさ 0（縁が全部地平線の向こう＝寄りすぎた目から見た粗い段）で標本が入っている物も割る（2026-12-16：z19.5 の真上で N6 が残った）
+		if (t.order < minOrder || (t.order < (maxOrderAt ? Math.min(maxOrder, maxOrderAt(t.order, t.npix)) : maxOrder) && (size < 0 || size > th || (size === 0 && !!t.s?.length)) && out.length + stack.length + 4 ** by <= maxTiles)) {
 			splitOut?.add(hpxId(t.order, t.npix));
 			const nk = 4 ** by, kids: Node[] = Array.from({ length: nk }, (_, k) => ({ order: t.order + by, npix: t.npix * nk + k, s: [] as number[] }));
 			if (t.s) for (const i of t.s) kids[up(nest[i], t.order + by) - t.npix * nk].s!.push(i);
