@@ -50,14 +50,20 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	for (let i = 0; i < lls.length; i += 2) nest.push(lonLatToNest(lls[i], lls[i + 1], deep));
 	nest.push(lonLatToNest(cam.center[0], cam.center[1], deep));   // 注視点は必ず覆う
 	if (selCss.on) tilePx *= cam.dpr || 1;
+	// 段飛ばしの閾 farPx は CSS の px（2026-12-16・Kenji の Retina＝2 倍では同じ閾が半分の大きさに効き、枚数が上限 400 に当たって手前が割られずに残った）
+	farPx *= cam.dpr || 1;
 	const up = (n: number, order: number): number => Math.floor(n / 4 ** (deep - order));
 	// 根＝基底の 12 面ぜんぶ（標本が入らない面も、縁が画面に掛かれば拾う＝地球が画面に小さく映る時の縁の面）。minOrder より粗い段は必ず割る
 	const roots: Node[] = []; for (let f = 0; f < 12; f++) roots.push({ order: 0, npix: f, s: [] });
 	for (let i = 0; i < nest.length; i++) roots[up(nest[i], 0)].s!.push(i);
-	const out: HpxTile[] = [], stack = roots;
+	const out: HpxTile[] = [], stack: (Node & { sz?: number })[] = roots;
 	let guard = 0;
 	while (stack.length && guard++ < 30000) {
-		const t = stack.pop()!, size = sizeOfR(M, t.order, t.npix, W, H, near, radii);
+		// 画面で大きいタイルから割る（2026-12-16）：枚数の上限（maxTiles）に当たった時、残るのが遠くの小さなタイルになる（旧＝深さ優先＝手前が割られずに粗いまま残った）。
+		//   上限に当たらない時の答えは順によらず同じ
+		let bi = stack.length - 1;
+		if (out.length + stack.length + 16 > maxTiles * 0.5) { let bs = -Infinity; for (let i = 0; i < stack.length; i++) { const n = stack[i]; n.sz ??= sizeOfR(M, n.order, n.npix, W, H, near, radii); const v = n.sz < 0 ? Infinity : n.sz; if (v > bs) { bs = v; bi = i; } } }
+		const t = stack.splice(bi, 1)[0], size = t.sz ?? sizeOfR(M, t.order, t.npix, W, H, near, radii);
 		if (size < 0 && !t.s?.length) continue;   // 画面に掛からず、標本も入っていない
 		const th = (stride > 1 && farPx > 0 && t.order >= minOrder ? farPx : tilePx) * (sticky?.has(hpxId(t.order, t.npix)) ? stickyRatio : 1);
 		const by = t.order < minOrder ? 1 : stride;

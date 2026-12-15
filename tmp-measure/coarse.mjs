@@ -1,6 +1,6 @@
 import { chromium } from "playwright"; import { mkdtempSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path";
 const [url, shot, wait = "20000"] = process.argv.slice(2);
-const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), "eqt-n-")), { channel: "chrome", headless: false, args: ["--enable-gpu", "--use-angle=metal", "--enable-unsafe-webgpu", "--no-first-run"], viewport: { width: 1170, height: 1055 }, deviceScaleFactor: 1 });
+const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), "eqt-n-")), { channel: "chrome", headless: false, args: ["--enable-gpu", "--use-angle=metal", "--enable-unsafe-webgpu", "--no-first-run"], viewport: { width: +(process.env.VW || 1170), height: +(process.env.VH || 1055) }, deviceScaleFactor: +(process.env.DPR || 1) });
 const page = ctx.pages()[0]; const logs = [];
 page.on("console", m => { if (/warn|error/.test(m.type())) logs.push(m.text().slice(0, 160)); });
 await page.goto(url); await page.waitForTimeout(+wait);
