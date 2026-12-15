@@ -86,7 +86,7 @@ export function opfsSource(path: string, open: (path: string) => Promise<Blob> =
 // 先頭＝残した分があればそれですぐ開き、裏で回線の先頭と見比べる（同じなら何もしない）。残していない範囲を回線へ取りに行くのは見比べが済んでから
 // ＝差し替わっていたら pmtiles.js の「版が合わない」（EtagMismatch）を投げて、新しい先頭で開き直させる（古い索引で新しいファイルを読まない）。
 // 数は RC_MAX で頭打ち（古い順に捨てる）
-import { rangeCacheFlag } from "./rangecache-flag.ts";
+import { rangeCacheFlag, rangeMergeFlag } from "./rangecache-flag.ts";
 export const setRangeCache = (on: boolean): void => { rangeCacheFlag.on = on; };
 const RC_NAME = "oj-range-v1", RC_MAX = 1500, RC_TRIM_EVERY = 100;
 /** 残す先（Cache API の要る分だけ）。試験は偽物を渡す */
@@ -198,6 +198,44 @@ export function scheduledSource(inner: Source, src: string, sched: Scheduler = g
  *  既定のままだと、同じ URL への Range は HTTP キャッシュの鍵が同じなので 1 本ずつ順に送られる（同時に頼んでも直列）。206 はもともと端末の Cache API（cachingSource）で持つ＝HTTP キャッシュに頼っていない */
 const noStoreSource = (m: typeof import("pmtiles"), src: string): Source => { const fs = new m.FetchSource(src); (fs as unknown as { chromeWindowsNoCache: boolean }).chromeWindowsNoCache = true; return fs; };
 const parallel = new Set<string>();
+/** まとめ読みの設定（2026-12-15・M1＝LAX につながる端末で 1 枚 200〜500 ms の往復が支配）：同じアーカイブへの読みを短い間（windowMs）だけ溜め、
+ *  BLOCK 境界に揃えた区間で、隣り合う（間が gap 以下）読みを 1 本の Range にまとめる。区間を境界に揃える＝同じ所を見る人どうしでエッジの置き場（?v= の区間）が当たる。
+ *  off＝?hpxmerge=0 相当の戻し口（setPMTilesMerge(false)） */
+const MERGE = { on: true, windowMs: 6, gap: 64 * 1024, block: 32 * 1024, max: 2 * 1024 * 1024 };
+export const setPMTilesMerge = (o: Partial<typeof MERGE>): void => { Object.assign(MERGE, o); };
+type Want = { offset: number; length: number; signal?: AbortSignal; etag?: string; res: (r: { data: ArrayBuffer; etag?: string; cacheControl?: string; expires?: string }) => void; rej: (e: unknown) => void };
+/** inner への getBytes を溜めてまとめる Source（先頭 16 KB＝ヘッダと根の索引はまとめない＝最初の 1 本を待たせない） */
+export function mergingSource(inner: Source): Source {
+	let q: Want[] = [], t: ReturnType<typeof setTimeout> | null = null;
+	const flush = (): void => {
+		t = null; const ws = q.filter(w => !w.signal?.aborted); for (const w of q) if (w.signal?.aborted) w.rej(new DOMException("aborted", "AbortError")); q = [];
+		ws.sort((a, b) => a.offset - b.offset);
+		const B = MERGE.block;
+		let g: Want[] = [], a = 0, b = 0;
+		const go = (g: Want[], a: number, b: number): void => {
+			if (g.length === 1) { const w = g[0]; inner.getBytes(w.offset, w.length, w.signal, w.etag).then(w.res, w.rej); return; }
+			const ac = new AbortController(); let live = g.length;
+			for (const w of g) w.signal?.addEventListener("abort", () => { w.rej(new DOMException("aborted", "AbortError")); if (--live <= 0) ac.abort(); }, { once: true });
+			inner.getBytes(a, b - a, ac.signal, g[0].etag).then(r => {
+				for (const w of g) if (!w.signal?.aborted) w.res({ ...r, data: r.data.slice(w.offset - a, w.offset - a + w.length) });
+			}, e => { for (const w of g) w.rej(e); });
+		};
+		for (const w of ws) {
+			const wa = Math.floor(w.offset / B) * B, wb = Math.ceil((w.offset + w.length) / B) * B;
+			if (g.length && wa <= b + MERGE.gap && Math.max(b, wb) - a <= MERGE.max) { g.push(w); b = Math.max(b, wb); continue; }
+			if (g.length) go(g, a, b);
+			g = [w]; a = wa; b = wb;
+		}
+		if (g.length) go(g, a, b);
+	};
+	return {
+		getKey: () => inner.getKey(),
+		getBytes: (offset, length, signal, etag) => {
+			if (!MERGE.on || !rangeMergeFlag.on || offset < 16384) return inner.getBytes(offset, length, signal, etag);
+			return new Promise((res, rej) => { q.push({ offset, length, signal, etag, res, rej }); t ??= setTimeout(flush, MERGE.windowMs); });
+		},
+	};
+}
 export const pmtilesParallelRanges = (url: string): void => { parallel.add(srcOf(url)); };
 
 // Range で読めない置き場の見分け（2026-11-28・探りの 1 往復をやめた）：以前は開く前に `bytes=0-0` を 1 本送って 206 か 200 かを見ていた＝初めて開く時に 1 往復余分。
@@ -245,7 +283,7 @@ async function openArchive(src: string): Promise<PMTiles> {
 	const dirs = forgetfulDirCache(m);
 	if (src.startsWith(OPFS)) return new m.PMTiles(opfsSource(src.slice(OPFS.length)), dirs);
 	if (parallel.has(src)) {
-		const fs = noStoreSource(m, src);
+		const fs = mergingSource(noStoreSource(m, src));   // まとめ読み（隣のタイルの Range を 1 本に）
 		const st = rangeCacheFlag.on ? await openRangeStore() : null;
 		return new m.PMTiles(st ? cachingSource(src, fs, async () => st, () => new m.EtagMismatch("archive changed")) : fs, dirs);
 	}
