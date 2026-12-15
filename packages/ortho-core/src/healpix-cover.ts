@@ -79,8 +79,13 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 		if (size < 0 && !t.s?.length) continue;   // 画面に掛からず、標本も入っていない
 		const th = (stride > 1 && farPx > 0 && t.order >= minOrder ? (contentMaxZoom ? centerSize(t.order) * 2 ** (contentMaxZoom(t.order) - cam.zoom) * scr : farRel > 0 ? Math.min(farPx, farRel * centerSize(t.order)) : farPx) : tilePx) * (sticky?.has(hpxId(t.order, t.npix)) ? stickyRatio : 1);
 		const by = t.order < minOrder ? 1 : stride;
-		// 縁が全部裏（size < 0）なのに標本が入っている＝画面より大きいタイル（地球全体を見ている時の粗い段）＝割る。大きさ 0（縁が全部地平線の向こう＝寄りすぎた目から見た粗い段）で標本が入っている物も割る（2026-12-16：z19.5 の真上で N6 が残った）
-		if (t.order < minOrder || (t.order < (maxOrderAt ? Math.min(maxOrder, maxOrderAt(t.order, t.npix)) : maxOrder) && (size < 0 || size > th || (size === 0 && !!t.s?.length)) && out.length + stack.length + 4 ** by <= maxTiles)) {
+		// 段飛ばしの content-zoom（2026-12-16）：タイルの大きさは「タイルの見えている所の一番大きな縮尺 × タイルの 1 辺（角）」＝centerSize（z の定義の式）と同じ量で比べる。
+		//   旧＝菱形の一番長い辺の画面の長さ：傾けると斜めの辺が縮んで小さく測れ（72° で約 0.74 倍）、注視点の段が替わる z が遅れた。縮尺で測れば目の足元・画面の外・地平線の向こうの縁も特別扱いは要らない
+		const cz = !!contentMaxZoom && stride > 1 && farPx > 0 && t.order >= minOrder;
+		const ss = cz ? scaleSizeOf(M, t.order, t.npix, t.s, nest.length - 1, lls, cam, W, H, radii) : 0;
+		if (cz && ss < 0) continue;   // 縁の外接枠は画面に掛かるが、タイルのどこも画面に映らない（取らない）
+		const big = cz ? ss > th : size < 0 || size > th;   // 縁が全部裏（size < 0）なのに標本が入っている＝画面より大きいタイル（地球全体を見ている時の粗い段）＝割る
+		if (t.order < minOrder || (t.order < (maxOrderAt ? Math.min(maxOrder, maxOrderAt(t.order, t.npix)) : maxOrder) && big && out.length + stack.length + 4 ** by <= maxTiles)) {
 			splitOut?.add(hpxId(t.order, t.npix));
 			const nk = 4 ** by, kids: Node[] = Array.from({ length: nk }, (_, k) => ({ order: t.order + by, npix: t.npix * nk + k, s: [] as number[] }));
 			if (t.s) for (const i of t.s) kids[up(nest[i], t.order + by) - t.npix * nk].s!.push(i);
@@ -132,6 +137,47 @@ function sizeOfR(M: Memo, order: number, npix: number, W: number, H: number, nea
 	}
 	return best;
 }
+// その経緯度（球 R の上）の地面の縮尺＝画面で一番伸びる向きの伸び（device px / rad）。画面の中に映らなければ -1
+const DEG = Math.PI / 180;
+function scaleAt(st: CameraState, lon: number, lat: number, R: number, W: number, H: number, d: number): number {
+	Q.length = 0; projectInto(st, lon, lat, R, Q);
+	if (Q.length > 3 || Q[2] < 0 || Q[0] < 0 || Q[0] > W || Q[1] < 0 || Q[1] > H) return -1;
+	const x0 = Q[0], y0 = Q[1], c = Math.max(1e-6, Math.cos(lat * DEG));
+	Q.length = 0; projectInto(st, lon + d / c, lat, R, Q); if (Q.length > 3 || Q[2] < 0) return -1;
+	const ax = (Q[0] - x0) / (d * DEG), ay = (Q[1] - y0) / (d * DEG);
+	Q.length = 0; projectInto(st, lon, lat + d, R, Q); if (Q.length > 3 || Q[2] < 0) return -1;
+	const bx = (Q[0] - x0) / (d * DEG), by = (Q[1] - y0) / (d * DEG);
+	const aa = ax * ax + ay * ay, bb = bx * bx + by * by, ab = ax * bx + ay * by, T = aa + bb, D = aa * bb - ab * ab;
+	return Math.sqrt((T + Math.sqrt(Math.max(0, T * T - 4 * D))) / 2);   // JᵀJ の大きい方の固有値の平方根
+}
+// タイルの見えている所の一番大きな縮尺 × タイルの 1 辺（√(π/3)/2^order rad）＝「そのタイルの所の z」を px で表した物（centerSize と同じ量）。
+// 見えている所＝画面の標本のうちタイルに入る物（注視点も）＋画面に映る縁の点＋縁が画面の枠を横切る所。どれも無ければ -1（映っていない）
+function scaleSizeOf(M: Memo, order: number, npix: number, s: number[] | null, ci: number, lls: number[], cam: CameraPose, W: number, H: number, radii: number[]): number {
+	const id = hpxId(order, npix) * 2 + 1;
+	let m = M.sizes.get(-1); if (!m) M.sizes.set(-1, m = new Map());
+	const hit = m.get(id); if (hit !== undefined) return hit;
+	const st = M.st, d = 1e-3 / 2 ** Math.max(0, cam.zoom), b = hpxBoundary(order, npix, 8), n = b.length;
+	let best = -1;
+	const at = (lon: number, lat: number, R: number): void => { const v = scaleAt(st, lon, lat, R, W, H, d); if (v > best) best = v; };
+	const inside = (lon: number, lat: number, R: number): boolean => { Q.length = 0; projectInto(st, lon, lat, R, Q); return Q.length <= 3 && Q[2] >= 0 && Q[0] >= 0 && Q[0] <= W && Q[1] >= 0 && Q[1] <= H; };
+	for (const R of radii) {
+		if (s) for (const i of s) { if (i === ci) at(cam.center[0], cam.center[1], R); else at(lls[2 * i], lls[2 * i + 1], R); }
+		const inn = b.map(p => inside(p[0], p[1], R));
+		for (let i = 0; i < n; i++) {
+			const p = b[i], q = b[(i + 1) % n];
+			if (inn[i]) at(p[0], p[1], R);
+			if (inn[i] === inn[(i + 1) % n]) continue;
+			// 縁が画面の枠を横切る所（二分）＝見えている側の端の点で測る
+			let lo = 0, hi = 1; const ql = q[0] - 360 * Math.round((q[0] - p[0]) / 360);
+			for (let k = 0; k < 14; k++) { const t = (lo + hi) / 2; if (inside(p[0] + (ql - p[0]) * t, p[1] + (q[1] - p[1]) * t, R) === inn[i]) lo = t; else hi = t; }
+			const t = inn[i] ? lo : hi; at(p[0] + (ql - p[0]) * t, p[1] + (q[1] - p[1]) * t, R);
+		}
+	}
+	const v = best < 0 ? -1 : best * Math.sqrt(Math.PI / 3) / 2 ** order;
+	m.set(id, v);
+	return v;
+}
+
 /** タイルの画面上の 1 辺（px）。画面に掛からなければ -1・目の足元を跨げば Infinity（selectHpxLOD の割る判定と同じ物差し） */
 export function hpxTileScreenPx(st: CameraState, t: HpxTile, W: number, H: number, near = false): number { return sizeOf(st, t.order, t.npix, W, H, near); }
 
