@@ -127,8 +127,10 @@ export function anchorWeight(st: { eye: ArrayLike<number> }, a: ArrayLike<number
 export const snapZoom = (z: number, snap: number): number => snap > 0 ? Math.round(z / snap) * snap : z;
 export const HANDLER_NAMES: readonly HandlerName[] = ["scrollZoom", "dragPan", "dragRotate", "keyboard", "doubleClickZoom", "boxZoom", "touchZoomRotate", "touchRotate", "touchPitch", "cooperativeGestures"];
 
-export function createInput({ canvas, cam: cam0, size, dpr, maxPitch, zoomMin = 2, zoomMax = 20, onMove, onGesture = () => {}, onClick = () => {}, onHover = () => {}, blocked, signal, wheelZoom = "linear", tiltDrag = "ortho",
+export function createInput({ canvas, cam: cam0, size, dpr: dpr0, maxPitch, zoomMin = 2, zoomMax = 20, onMove, onGesture = () => {}, onClick = () => {}, onHover = () => {}, blocked, signal, wheelZoom = "linear", tiltDrag = "ortho",
 	handlers = {}, interactive = true, cooperativeGestures = false, zoomSnap = 0, onBoxZoom = () => {}, onBlocked = () => {} }: InputOptions): InputController {
+	// 描く解像度は画面の大きさで変わる（globe の描く画面の上限・setPixelRatio・2026-12-16）＝作った時の値を握らず cam.dpr を読む
+	const dprNow = (): number => cam0.dpr || dpr0;
 	const cam = cam0 as InputCamera;   // 入力は pitch/bearing を数として扱う（globe の cam は常に数・公開の型は CameraPose＝types/input.d.ts と同じ口）
 	// handler の on/off（MapLibre の map.scrollZoom.disable() …）。interactive:false＝全部 off（cooperativeGestures は「協調モード」の旗＝既定 off）
 	const H = Object.fromEntries(HANDLER_NAMES.map(n => [n, n === "cooperativeGestures" ? !!cooperativeGestures : interactive !== false && handlers[n] !== false])) as Record<HandlerName, boolean>;
@@ -227,7 +229,7 @@ export function createInput({ canvas, cam: cam0, size, dpr, maxPitch, zoomMin = 
 	function panBy(fx: number, fy: number, tx: number, ty: number): void {
 		if (globePx() < ORBIT_PX) return orbitBy(fx, fy, tx, ty);   // 太陽系圏＝掴む球が無い→周回（発散するレート方式には入れない）
 		const st = cameraState(cam, size.w, size.h);
-		const a = unproject(st, fx * dpr, fy * dpr), b = unproject(st, tx * dpr, ty * dpr);
+		const a = unproject(st, fx * dprNow(), fy * dprNow()), b = unproject(st, tx * dprNow(), ty * dprNow());
 		if (a && b) rotateGrab(a, b);
 		else {
 			const degPerPx = 360 / (Math.pow(2, cam.zoom) * WORLD_PX);                               // ズームでの1CSSpx当たり経度（概算）
@@ -336,7 +338,7 @@ export function createInput({ canvas, cam: cam0, size, dpr, maxPitch, zoomMin = 
 		const { plan, t0, last } = inertia, k = Math.min(1, (performance.now() - t0) / plan.dur);
 		if (plan.kind === "pan") {
 			const e = plan.v.ease(k), x = plan.v.ax * e, y = plan.v.ay * e;
-			const cx = size.w / dpr / 2, cy = size.h / dpr / 2;
+			const cx = size.w / dprNow() / 2, cy = size.h / dprNow() / 2;
 			panBy(cx, cy, cx + (x - last.x), cy + (y - last.y));
 			last.x = x; last.y = y;
 		} else {
@@ -369,7 +371,7 @@ export function createInput({ canvas, cam: cam0, size, dpr, maxPitch, zoomMin = 
 		if (!b.el || Math.abs(x - b.x0) < 4 || Math.abs(y - b.y0) < 4) { if (b.el) onBoxZoom("cancel", {}); return; }
 		const st = cameraState(cam, size.w, size.h), xs = [Math.min(b.x0, x), Math.max(b.x0, x)], ys = [Math.min(b.y0, y), Math.max(b.y0, y)];
 		const pts = [[xs[0], ys[0]], [xs[1], ys[0]], [xs[0], ys[1]], [xs[1], ys[1]], [(xs[0] + xs[1]) / 2, ys[0]], [(xs[0] + xs[1]) / 2, ys[1]], [xs[0], (ys[0] + ys[1]) / 2], [xs[1], (ys[0] + ys[1]) / 2]]
-			.map(([px, py]) => unproject(st, px * dpr, py * dpr));
+			.map(([px, py]) => unproject(st, px * dprNow(), py * dprNow()));
 		if (pts.some(p => !p)) { onBoxZoom("cancel", {}); return; }   // 球の外（空）を囲んだ＝何もしない
 		const lons = pts.map(p => p![0]), lats = pts.map(p => p![1]);
 		let w = Math.min(...lons), e = Math.max(...lons);
@@ -419,11 +421,11 @@ export function createInput({ canvas, cam: cam0, size, dpr, maxPitch, zoomMin = 
 		const st0 = cameraState(cam, size.w, size.h);
 		// 太陽系圏＝地球が数px以下＝アンカーが立っても「1pxの点を指の位置へ戻す」巨大回転になる（＝暴れる）。
 		// この深さの主役は画面中心の地球＝中心ズームが正しい（「暴れたら大人しい方」の原則をそのまま適用）。
-		const a = globePx() < ORBIT_PX ? null : unproject(st0, px * dpr, py * dpr);
+		const a = globePx() < ORBIT_PX ? null : unproject(st0, px * dprNow(), py * dprNow());
 		mutate();
 		if (a) {
 			const st1 = cameraState(cam, size.w, size.h);
-			const b = unproject(st1, px * dpr, py * dpr);
+			const b = unproject(st1, px * dprNow(), py * dprNow());
 			// アンカー点aを元のカーソル位置へ戻す回転（versor）。不成立（空/地平線の向こう）は中心回転のまま。
 			// 地平線際の錨は弱める（anchorWeight＝視線が地面を掠める角で 0〜1）：深いチルトで地平線近くにカーソルがあると、錨は何 km も先＝
 			// 1 目盛りで注視点が km 単位で飛び、次の目盛りでカーソルが地平線の上に出ると 0（中心ズーム）＝「km 飛ぶ／止まる」が交互のジタバタ（2026-11-25）。
@@ -460,7 +462,7 @@ export function createInput({ canvas, cam: cam0, size, dpr, maxPitch, zoomMin = 
 	let kbdRaf = 0, mod = { shift: false, ctrl: false, meta: false };
 	function kbdFrame(): void {
 		if (!held.size) { kbdRaf = 0; return; }
-		const cx = size.w / dpr / 2, cy = size.h / dpr / 2;   // 画面中心（CSS px）＝パン掴み点・アンカーの退避先
+		const cx = size.w / dprNow() / 2, cy = size.h / dprNow() / 2;   // 画面中心（CSS px）＝パン掴み点・アンカーの退避先
 		const up = held.has("ArrowUp") ? 1 : 0, dn = held.has("ArrowDown") ? 1 : 0, lf = held.has("ArrowLeft") ? 1 : 0, rt = held.has("ArrowRight") ? 1 : 0;
 		if (mod.ctrl || mod.meta) {                                        // チルト（上=起こす／下=倒す）
 			if (up || dn) { cam.pitch = clampPitch(cam.pitch + (up - dn) * KB_PITCH); onMove(); }
@@ -479,7 +481,7 @@ export function createInput({ canvas, cam: cam0, size, dpr, maxPitch, zoomMin = 
 		if (!H.keyboard || isTypingTarget() || blocked?.()) return;   // keyboard off・文字入力中・モーダル表示中(blocked)は地図に奪わせない
 		if ((e.key === "+" || e.key === "=" || e.key === "-" || e.key === "_") && !e.ctrlKey && !e.metaKey) {   // +/−＝1 段（MapLibre の KeyboardHandler・アンカーはマウス位置か画面中心）
 			e.preventDefault(); onGesture();
-			const ax = ptr ? ptr[0] : size.w / dpr / 2, ay = ptr ? ptr[1] : size.h / dpr / 2;
+			const ax = ptr ? ptr[0] : size.w / dprNow() / 2, ay = ptr ? ptr[1] : size.h / dprNow() / 2;
 			zoomEase(ax, ay, cam.zoom + (e.key === "-" || e.key === "_" ? -1 : 1), 300);
 			return;
 		}
