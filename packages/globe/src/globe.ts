@@ -996,14 +996,14 @@ function rebaseGround() {
 	cgroundN++;
 	cam.center = [wrapLon(r.center[0]), r.center[1]]; cam.zoom = r.zoom; cam.pitch = Math.max(0, Math.min(maxPitchCur, r.pitch)); cam.bearing = r.bearing;
 	cam.centerAlt = v; cam.groundAlt = v;
-	requestDraw(); if (!printHold) saveView();
+	requestDraw(); updateUnderground(true); if (!printHold) saveView();   // 目が動いた＝地中の判定を取り直す（下の syncCenterAlt と同じ）
 }
 function syncCenterAlt() {
 	if (CGROUND && centerElevMode === undefined && centerElevFixed == null) return rebaseGround();
 	if (centerElevMode === undefined && centerElevFixed == null) return;
 	if (centerElevMode === "ground" && !noTerr) sampleGroundElev();   // 基図の無い地図（style 無し・基図の門の外）でも中心の地面を引く（基図圏の tiles.update の前でも呼ぶ＝二重は geKey で潰れる）
 	const v = centerElevMode === "ground" && !noTerr ? groundElevM : (centerElevFixed ?? 0);
-	if ((cam.centerAlt || 0) !== v) { cam.centerAlt = v; requestDraw(); }
+	if ((cam.centerAlt || 0) !== v) { cam.centerAlt = v; requestDraw(); updateUnderground(true); }   // 注視点の高さを付け替えた＝目が上下した＝地中の判定を取り直す（2026-12-16：開いた直後、海抜 0 の注視点で測った「潜っている」が、地面に乗せた後も残り、地面の高い所〈エドモントン 670 m・デンバー 1,600 m〉で画面が灰色のままだった）
 	if (centerElevMode === "ground" && !noTerr && (cam.groundAlt || 0) !== v) { cam.groundAlt = v; requestDraw(); }   // 地面に乗せた注視点＝其の下の地面も同じ高さ（画像窓の距離の物差し）
 }
 const GMAX = +(/[?&]gmax=(\d+)/.exec(location.search)?.[1] ?? 0) || null;   // 地形メッシュ格子の天井（perf plan §1 計器 c・?gmax=768＝P4 の上限見積り。既定 null＝1536/lowMem 1024）
