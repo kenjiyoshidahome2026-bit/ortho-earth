@@ -744,7 +744,13 @@ let clear = clearOf(opts.clearColor) ?? (ML_COVER ? [0, 0, 0, 0] : [0.03, 0.04, 
 // 透明を明示した時だけ WebGPU も透かす（既定の透明＝MapLibre の口は WebGPU では白に畳む・gpu/renderer の 2026-08-03 の裁定）
 let clearAlpha = clearOf(opts.clearColor) != null && clear[3] < 1;
 
-let dpr: GlobeLive["dpr"] = (opts.pixelRatio ?? 0) > 0 ? Math.max(0.1, Math.min(4, +opts.pixelRatio!)) : Math.min(2, window.devicePixelRatio || 1);   // opts.pixelRatio＝描く解像度（Cesium の口の resolutionScale）
+let dpr: GlobeLive["dpr"] = (opts.pixelRatio ?? 0) > 0 ? Math.max(0.1, Math.min(4, +opts.pixelRatio!)) : Math.min(2, window.devicePixelRatio || 1);
+// 描く画面の長い辺の上限（device px・2026-12-16 Kenji「最大サイズを設定して、超える画面は SCALE」＝デモの全画面を滑らかに）。超えると dpr を下げて拡大して見せる。
+//   dprWant＝頼まれた解像度（pixelRatio・setPixelRatio）・dpr＝実際に描く解像度。0＝上限なし。?maxpx= が opts より強い
+let dprWant = dpr;
+const MAX_CANVAS_PX = /[?&]maxpx=(\d+)/.test(location.search) ? +/[?&]maxpx=(\d+)/.exec(location.search)![1] : Math.max(0, +(opts.maxCanvasPx ?? 0) || 0);
+const dprFor = (w: number, h: number): number => MAX_CANVAS_PX > 0 && Math.max(w, h) * dprWant > MAX_CANVAS_PX ? Math.max(0.25, MAX_CANVAS_PX / Math.max(w, h)) : dprWant;
+dpr = dprFor(mapEl.clientWidth, mapEl.clientHeight);   // opts.pixelRatio＝描く解像度（Cesium の口の resolutionScale）
 
 // --- render worker：GL を OffscreenCanvas で worker に置く。main は set/draw を postMessage する薄いプロキシ ---
 // transfer 後は main から canvas.width を触れないので、論理サイズ(size)を main が自前で持つ。
@@ -2139,6 +2145,7 @@ dbgHost.__mesh = async (nameOrBase?: string, tiles?: string[]) => {
 
 function resize() {
 	const w = mapEl.clientWidth, h = mapEl.clientHeight;
+	const d = dprFor(w, h); if (d !== dpr) { dpr = d; cam.dpr = d; }
 	size.w = Math.max(1, Math.round(w * dpr)); size.h = Math.max(1, Math.round(h * dpr));   // 下限 1px（起動時と同じ理由）
 	// GL canvas：バッファサイズは worker が持つ（transfer 済）。main は CSS と論理サイズ(size)だけ。
 	canvas.style.width = w + "px"; canvas.style.height = h + "px";
@@ -3387,7 +3394,7 @@ map.setSourceTileLodParams = (maxZoomLevelsOnScreen, tileCountMaxMinimum) => {  
 map.setCameraUpdate = fn => { camUpdateFn = typeof fn === "function" ? fn : null; onMove(); return map; };   // MapLibre の setTransformCameraUpdate＝制約の後に {center, zoom, pitch, bearing, roll, elevation} を書き換える。zoom は内製の目盛り（cam.zoom）＝shim が MapLibre の目盛りに往復する
 map.setMinPitch = deg => { minPitchCur = Math.max(0, Math.min(maxPitchCur, (+deg || 0) * D2R)); if (cam.pitch < minPitchCur) { flightCtl.cancel(); cam.pitch = minPitchCur; onMove(); } return map; };   // 度（MapLibre の口と同じ・setMaxPitch の rad とは違う＝新しい口は度で揃える）
 map.getMinPitch = () => minPitchCur * R2D;
-map.setPixelRatio = r => { r = Math.max(0.1, Math.min(4, +r || 1)); if (r === dpr) return map; dpr = r; cam.dpr = r; resize(); return map; };   // 描く解像度（CSS px あたりの画素）。星空劇場・overlay の内部の dpr は起動時の値のまま
+map.setPixelRatio = r => { r = Math.max(0.1, Math.min(4, +r || 1)); if (r === dprWant) return map; dprWant = r; dpr = dprFor(mapEl.clientWidth, mapEl.clientHeight); cam.dpr = dpr; resize(); return map; };   // 描く解像度（CSS px あたりの画素）。星空劇場・overlay の内部の dpr は起動時の値のまま
 map.getPixelRatio = () => dpr;
 map.setRepaint = on => { repaintAlways = !!on; if (on) requestDraw(); return map; };   // 連続描画（計測用）
 map.getRepaint = () => repaintAlways;
@@ -4207,7 +4214,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 				if (!hpxIndexSent) { hpxIndexSent = true; xs.forEach((x, n) => { if (x) hpxIndex(x, n); }); hpxIndex(i); }
 				return i;
 			} };
-			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({ mergeWait: qNum(/[?&]hpxmerge=(\d+)/, 30), floor: !/[?&]hpxfloor=0/.test(location.search), farPx: /[?&]hpxfar=(\d+)/.test(location.search) ? +/[?&]hpxfar=(\d+)/.exec(location.search)![1] : LOW_MEM ? 800 : 560,   // 段飛ばしの「遠くは一段粗く」の閾（2026-12-16 Kenji「既定は 560・低スペック機用に 800」・旧 1200＝傾けた手前に粗い段が残った）
+			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({ mergeWait: qNum(/[?&]hpxmerge=(\d+)/, 30), floor: !/[?&]hpxfloor=0/.test(location.search), contentZoom: /[?&]hpxcz=1/.test(location.search), ...(/[?&]hpxmax=(\d+)/.test(location.search) ? { maxScreenPx: +/[?&]hpxmax=(\d+)/.exec(location.search)![1] } : {}), zShift: /[?&]hpxzs=(-?[\d.]+)/.test(location.search) ? +/[?&]hpxzs=(-?[\d.]+)/.exec(location.search)![1] : LOW_MEM ? 0.5 : 0, ...(/[?&]hpxrel=([\d.]+)/.test(location.search) ? { farRel: +/[?&]hpxrel=([\d.]+)/.exec(location.search)![1] } : {}), farPx: /[?&]hpxfar=(\d+)/.test(location.search) ? +/[?&]hpxfar=(\d+)/.exec(location.search)![1] : LOW_MEM ? 800 : 560,   // 段飛ばしの「遠くは一段粗く」の閾（2026-12-16 Kenji「既定は 560・低スペック機用に 800」・旧 1200＝傾けた手前に粗い段が残った）
 				source: hpxSrc, li0: v.USER_LI0,
 				concurrency: Math.max(1, Math.min(128, qNum(/[?&]hpxconc=(\d+)/, LOW_MEM ? 8 : 32))),   // 低メモリ端末は 8（2026-12-09・Android 実機 Galaxy Tab A11+：1 枚の受け取りが同時数にほぼ比例して延び〈32 本で 1 枚 1.7〜3.2 秒・8 本で 0.13〜0.17 秒〉、止まってから細かい段が揃うまで スイス z11.5 6.3 → 4.5 秒・チロル z11 3.7 → 3.7 秒。4 本は組み立てが追い付かず遅い）   // 同時に取る枚数（2026-12-03・M1 の実測：16 枚の枠が動かした後ずっと埋まり、新しく要るタイルが p50 0.6 秒待っていた）。?hpxconc=N で比べる
 				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}), ...(EQT?.buildingsRange != null ? hpxBldRange(EQT.buildingsRange) : {}), ...(EQT?.orderMinZoom ? { orderMinZoom: EQT.orderMinZoom } : {}),

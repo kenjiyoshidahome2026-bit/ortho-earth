@@ -62,6 +62,12 @@ export interface HpxVtFlowOptions {
 	floor?: boolean;
 	/** 段飛ばしの束で一段粗くする閾（画面上の px・既定は束の目録の levels.farPx か 1200）。比べる時の差し替え口（?hpxfar=） */
 	farPx?: number;
+	/** 段飛ばしの相対の閾（selectHpxLOD の farRel・?hpxrel=） */
+	farRel?: number;
+	/** 段の中身の z の範囲で割る（既定＝入・globe は ?hpxcz=1 で入れる＝裁定待ち）。zShift＝その z をずらす（正＝少し粗く・低スペック機は +0.5） */
+	contentZoom?: boolean; zShift?: number;
+	/** 段を選ぶ画面の上限（CSS px・長い辺・既定 2048・?hpxmax=） */
+	maxScreenPx?: number;
 	/** 結合の間隔（ms）。届くたびに結合し直さない */
 	mergeWait?: number;
 	/** この段より粗い視点（zoom − 3 の四捨五入が目録の minOrder − coarseSlack 未満）では何も出さない */
@@ -112,7 +118,7 @@ export function hpxOverlap(a: HpxTile, b: HpxTile): boolean {
 
 interface Entry { t: HpxTile; p: TilePayload | null; /** 取得の失敗で空にしてある（本当に空のタイルではない）＝少し後に取り直す */ failed?: boolean; /** 建物を持つ（sink へ預けた後も分かるように） */ hasB?: boolean; /** sink へ預けた鍵 */ key?: string }   // p＝null は「空のタイル」（取りに行った結果、無かった）
 
-export function createHpxVtFlow({ floor = true, farPx: farPxOpt, source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, bldRangeMin = 0, bldRangeMinCap = Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, retryMs = [2000, 6000, 20000, 60000], sink, builder }: HpxVtFlowOptions): HpxVtFlow {
+export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, contentZoom = true, zShift = 0, maxScreenPx = 2048, source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, bldRangeMin = 0, bldRangeMinCap = Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, retryMs = [2000, 6000, 20000, 60000], sink, builder }: HpxVtFlowOptions): HpxVtFlow {
 	let index: HpxVtIndex | null = null, faces: Set<number> | null = null, dead = false;
 	let pose: { cam: CameraPose; W: number; H: number; lift?: { groundR?: number; farR?: number } } | null = null;
 	let want: HpxTile[] = [], shown: HpxTile[] = [], sticky = new Set<number>(), center: [number, number] = [0, 0];
@@ -224,7 +230,7 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, source, style =
 		if (cam.zoom < minZoom || (lv ? lvTop < 0 : Math.round(cam.zoom - 3) < index.minOrder - coarseSlack)) want = [];   // 遠すぎる＝出さない（地球全体を最小の段で埋めに行かない）
 		else if (lv) {   // 段飛ばしの束：段は z だけで決める（整数の z で切替え）・遠景は step 段粗く
 			const split = new Set<number>();
-			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: lvTop, stride: lv.step, farPx: farPxOpt ?? lv.farPx ?? 1200, sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
+			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: lvTop, stride: lv.step, farPx: farPxOpt ?? lv.farPx ?? 1200, farRel, contentMaxZoom: contentZoom ? (o: number) => o + lv.zoomOffset + lv.step - 1e-6 + zShift : null, maxScreenPx, sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));
 			// 段飛ばしでは最も細かい段（建物入り）が topMinZoom より手前の z でも選ばれる（N12＝z13〜15）＝段を下げず、建物だけ描かない（2026-12-10：z14 で建物が立っていた）
 			sticky = split; far = cam.zoom < topMinZoom ? () => true : () => false; rangeDeg = 0;

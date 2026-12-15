@@ -21,6 +21,12 @@ export interface SelectHpxOptions {
 	splitOut?: Set<number> | null;
 	/** 段飛ばし（2026-12-10）：minOrder から先は stride 段ずつ割る（4^stride 枚の子）。割る閾は farPx（既定 tilePx） */
 	stride?: number; farPx?: number;
+	/** 段飛ばしで、注視点のタイル（同じ段）の画面の大きさのこの割合より大きければ割る（farPx と小さい方）＝平らな画面は必ず細かい段まで・遠景だけ粗く（2026-12-16）。0＝使わない */
+	farRel?: number;
+	/** 段飛ばしで、その段の中身が持つ最も大きい z（束の作り＝段 N は z N+1〜N+3）。与えると、タイルの画面の大きさから見た「そのタイルの所の z」がこれを超えたら割る（2026-12-16・画面の大きさ・画素に依らない） */
+	contentMaxZoom?: ((order: number) => number) | null;
+	/** 段を選ぶ画面の大きさの上限（CSS px・長い辺）。超える画面は、この大きさの画面を拡大した時と同じ段を選ぶ＝枚数が画面の広さで青天井にならない（2026-12-16 Kenji「最大サイズ（2K）を設定して超える画面は SCALE」）。0＝上限なし */
+	maxScreenPx?: number;
 	/** 選ぶ枚数の上限（越えたら、それ以上は割らない） */
 	maxTiles?: number;
 	/** 大きさを「タイルの中で一番手前の所の縮尺」で測る（既定 false＝辺の全長）。傾けた視点で、奥のタイル（菱形）の手前へ突き出た隅が粗い段のまま画面の中央へ食い込むのを無くす。
@@ -38,7 +44,7 @@ const Q: number[] = [];   // projectInto の受け（配列＝カメラの後ろ
 /** 視野を覆う HEALPix のタイル（重なりなし・近い所ほど細かい段）。地球が画面に無ければ [] */
 /** 2026-12-07：分割の閾値 tilePx を CSS px で数える（＝×cam.dpr）。MapLibre と同じ数え方。on は globe.ts（main）と renderworker（init）が立てる。?selcss=0＝従来（device px） */
 export const selCss = { on: false };
-export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, maxOrderAt = null, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false, groundR = 1, farR = groundR, stride = 1, farPx = 0 }: SelectHpxOptions = {}): HpxTile[] {
+export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, maxOrderAt = null, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false, groundR = 1, farR = groundR, stride = 1, farPx = 0, farRel = 0, contentMaxZoom = null, maxScreenPx = 0 }: SelectHpxOptions = {}): HpxTile[] {
 	if (!(W > 0 && H > 0)) return [];
 	const M = memoFor(cam, W, H), st = M.st, deep = Math.min(HPX_MAX_ORDER, Math.max(maxOrder, minOrder));
 	// リフト球は目より下の物だけ使う（球が目を呑むと unproject の出口が地球の裏側＝ゴミの標本）
@@ -56,6 +62,13 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	// 根＝基底の 12 面ぜんぶ（標本が入らない面も、縁が画面に掛かれば拾う＝地球が画面に小さく映る時の縁の面）。minOrder より粗い段は必ず割る
 	const roots: Node[] = []; for (let f = 0; f < 12; f++) roots.push({ order: 0, npix: f, s: [] });
 	for (let i = 0; i < nest.length; i++) roots[up(nest[i], 0)].s!.push(i);
+	// 注視点のタイルの画面の大きさ（段ごと・控える）。注視点＝nest の最後
+	const cs = new Map<number, number>(), cN = nest[nest.length - 1];
+	// 粗い段の注視点タイルは画面からはみ出して測れない（縁が裏・画面外）＝測れる細かい段（maxOrder から粗い方へ）で測って 1 段 2 倍で伸ばす
+	const scr = maxScreenPx > 0 ? Math.max(1, Math.max(W, H) / (cam.dpr || 1) / maxScreenPx) : 1;
+	let refO = -1, refS = 0;
+	if (contentMaxZoom || farRel > 0) for (let o = Math.min(maxOrder, deep); o >= 0 && refO < 0; o--) { const v = sizeOfR(M, o, up(cN, o), W, H, near, radii); if (v > 0) { refO = o; refS = v; } }
+	const centerSize = (order: number): number => { let v = cs.get(order); if (v === undefined) { v = refO >= 0 ? refS * 2 ** (refO - order) : Infinity; cs.set(order, v); } return v; };
 	const out: HpxTile[] = [], stack: (Node & { sz?: number })[] = roots;
 	let guard = 0;
 	while (stack.length && guard++ < 30000) {
@@ -65,7 +78,7 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 		if (out.length + stack.length + 16 > maxTiles * 0.5) { let bs = -Infinity; for (let i = 0; i < stack.length; i++) { const n = stack[i]; n.sz ??= sizeOfR(M, n.order, n.npix, W, H, near, radii); const v = n.sz < 0 ? Infinity : n.sz; if (v > bs) { bs = v; bi = i; } } }
 		const t = stack.splice(bi, 1)[0], size = t.sz ?? sizeOfR(M, t.order, t.npix, W, H, near, radii);
 		if (size < 0 && !t.s?.length) continue;   // 画面に掛からず、標本も入っていない
-		const th = (stride > 1 && farPx > 0 && t.order >= minOrder ? farPx : tilePx) * (sticky?.has(hpxId(t.order, t.npix)) ? stickyRatio : 1);
+		const th = (stride > 1 && farPx > 0 && t.order >= minOrder ? (contentMaxZoom && refO >= 0 ? centerSize(t.order) * 2 ** (contentMaxZoom(t.order) - cam.zoom) * scr : farRel > 0 ? Math.min(farPx, farRel * centerSize(t.order)) : farPx) : tilePx) * (sticky?.has(hpxId(t.order, t.npix)) ? stickyRatio : 1);
 		const by = t.order < minOrder ? 1 : stride;
 		// 縁が全部裏（size < 0）なのに標本が入っている＝画面より大きいタイル（地球全体を見ている時の粗い段）＝割る
 		if (t.order < minOrder || (t.order < (maxOrderAt ? Math.min(maxOrder, maxOrderAt(t.order, t.npix)) : maxOrder) && (size < 0 || size > th) && out.length + stack.length + 4 ** by <= maxTiles)) {
