@@ -10,7 +10,18 @@ import type { TileData, DecodedLayer } from "./tileformat.ts";
 import { meshFootprint, dropCoveredFeatures } from "./hpx-cover-mask.ts";
 
 /** 計器（?stoplog・2026-12-09）：解いたタイル → 取るのにかかった通信（ms）・解読（ms）・大きさ（kB・展開後）。束を重ねた時は通信＝長い方・解読＝和 */
-export const hpxTileTime = new WeakMap<object, { net: number; dec: number; kb: number }>();
+export const hpxTileTime = new WeakMap<object, { net: number; dec: number; kb: number; wire?: number; loop?: number }>();
+// 計器（2026-12-15）：「通信」（net）のうち、本当に回線にいた時間（wire＝その間に始まった .pmtiles の要求の、要求→最後のバイトの最長・Resource Timing）と、
+//   この realm の手が塞がっていた時間（loop＝20 ms ごとの見張りの遅れの最大）を分ける。M1 で net 330 ms・M5 で 50 ms の差が、回線か手の塞がりかを見るため
+const wireLog: { s: number; e: number }[] = [];
+const loopLog: { t: number; lag: number }[] = [];
+try {
+	if (typeof PerformanceObserver !== "undefined") new PerformanceObserver(l => { for (const e of l.getEntries() as PerformanceResourceTiming[]) if (/\.pmtiles/.test(e.name)) { wireLog.push({ s: e.startTime, e: e.responseEnd }); if (wireLog.length > 512) wireLog.splice(0, 256); } }).observe({ type: "resource", buffered: false });
+	let last = performance.now();
+	setInterval(() => { const now = performance.now(), lag = now - last - 20; last = now; if (lag > 2) { loopLog.push({ t: now, lag }); if (loopLog.length > 512) loopLog.splice(0, 256); } }, 20);
+} catch { /* 計器が無い環境 */ }
+const wireOf = (t0: number, t1: number): number => { let m = 0; for (const w of wireLog) if (w.s >= t0 - 1 && w.s <= t1) m = Math.max(m, w.e - w.s); return Math.round(m); };
+const loopOf = (t0: number, t1: number): number => { let m = 0; for (const x of loopLog) if (x.t >= t0 && x.t <= t1 + 20) m = Math.max(m, x.lag); return Math.round(m); };
 export const HPX_OSM_DIR = "GIS/hpx/osm";
 /** 目録（index.json）のうち読む分 */
 export interface HpxVtIndex {
@@ -112,10 +123,10 @@ export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn 
 		const { index } = await load(), fmt = index.format ?? "mvt";
 		if (need?.size) { if (index.layers.length && ![...need].some(l => index.layers.includes(l))) return {}; }
 		const t0 = performance.now(), b = await raw(order, npix, signal), t1 = performance.now();
-		if (!b) { const e = { __empty: true as const }; hpxTileTime.set(e, { net: t1 - t0, dec: 0, kb: 0 }); return e; }
+		if (!b) { const e = { __empty: true as const }; hpxTileTime.set(e, { net: t1 - t0, dec: 0, kb: 0, wire: wireOf(t0, t1), loop: loopOf(t0, t1) }); return e; }
 		await loadTileFormat(fmt);
 		const d = decodeTile(b, need, fmt);
-		if (d && typeof d === "object") hpxTileTime.set(d, { net: t1 - t0, dec: performance.now() - t1, kb: b.byteLength / 1024 });
+		if (d && typeof d === "object") hpxTileTime.set(d, { net: t1 - t0, dec: performance.now() - t1, kb: b.byteLength / 1024, wire: wireOf(t0, t1), loop: loopOf(t0, t1) });
 		return d;
 	};
 	return {
@@ -210,7 +221,7 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 		const a = a0;
 		// 計器：束ごとの通信は並行＝長い方、解読は同じ worker で順に＝足し算
 		const tms = [a0, ...bs.map(b => b && b !== FAIL ? b.d : null)].map(d => d && typeof d === "object" ? hpxTileTime.get(d) : undefined).filter(x => !!x);
-		const tm = tms.length ? { net: Math.max(...tms.map(x => x.net)), dec: tms.reduce((s, x) => s + x.dec, 0), kb: tms.reduce((s, x) => s + x.kb, 0) } : null;
+		const tm = tms.length ? { net: Math.max(...tms.map(x => x.net)), dec: tms.reduce((s, x) => s + x.dec, 0), kb: tms.reduce((s, x) => s + x.kb, 0), wire: Math.max(...tms.map(x => x.wire ?? 0)), loop: Math.max(...tms.map(x => x.loop ?? 0)) } : null;
 		let out: TileData = a, partial = false;
 		for (const b of bs) {
 			// 足しが読めなかったタイルには印（数えない鍵＝層の並びには出ない）を付ける＝流れ（healpix-vt-flow）が少し後に取り直す

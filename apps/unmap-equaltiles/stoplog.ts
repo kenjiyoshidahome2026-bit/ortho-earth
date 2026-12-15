@@ -2,7 +2,7 @@
 //   細かい段＝基図の流れ（EqualTiles）が今の視点で欲しいタイルが全部届いた時（粗い段が仮に覆っている所は「まだ」と数える）。落ち着く＝地図の idle
 //   起点＝最後に動いた時刻（settle は止まってから 150 ms 後に来る＝その分を戻す）。「コピー」で全部の記録を JSON で写す
 type StopMap = { on(ev: "settle", cb: () => void): unknown; once(ev: "idle", cb: () => void): unknown; getCenter(): { lng: number; lat: number }; getZoom(): number; getPitch(): number };
-type Tm = { at: number; total: number; fetch?: number; build?: number; bake?: number; net?: number; dec?: number; kb?: number; lag?: number; dem?: number; load?: [number, number, number] };
+type Tm = { at: number; total: number; fetch?: number; build?: number; bake?: number; net?: number; dec?: number; kb?: number; wire?: number; loop?: number; lag?: number; dem?: number; load?: [number, number, number] };
 type Row = { at: string; fine: number | null; settle: number | null; /** 止まってから細かい段が揃うまでに届いた基図の枚数と、1 枚あたりの中央値（ms）：頼んでから届くまで（順番待ち込み）・取る（通信と解読）・組む・高さを焼く（標高） */ n?: number; wait?: number; fetch?: number; build?: number; bake?: number; /** fetch の内訳：通信・解読（ms）と 1 枚の大きさ（kB・展開後）の中央値 */ net?: number; dec?: number; kb?: number; /** worker の振り分け（2026-12-10）：lag＝worker が受け取るまでの待ちの中央値・lag90＝その上位 10%・wait90＝頼んでから届くまでの上位 10%（ms）。skew＝頼んだ時にその worker が最少の worker より多く抱えていた枚数の平均。dem＝タイルの前に標高を読んだ時間の中央値（ms・DEM を先に） */ dem?: number; lag?: number; lag90?: number; wait90?: number; skew?: number };
 export function setupStopLog(map: StopMap): void {
 	const rows: Row[] = [];
@@ -13,7 +13,7 @@ export function setupStopLog(map: StopMap): void {
 	const sum = (r: Row, t0: number, t1: number): void => {
 		const xs = tm.filter(x => x.at >= t0 && x.at <= t1);
 		r.n = xs.length; r.wait = med(xs.map(x => x.total)); r.fetch = med(xs.flatMap(x => x.fetch != null ? [x.fetch] : [])); r.build = med(xs.flatMap(x => x.build != null ? [x.build] : [])); r.bake = med(xs.flatMap(x => x.bake != null ? [x.bake] : [])); r.net = med(xs.flatMap(x => x.net != null ? [x.net] : [])); r.dec = med(xs.flatMap(x => x.dec != null ? [x.dec] : [])); r.kb = med(xs.flatMap(x => x.kb != null ? [x.kb] : []));
-		r.dem = med(xs.flatMap(x => x.dem != null ? [x.dem] : [])); r.lag = med(xs.flatMap(x => x.lag != null ? [x.lag] : [])); r.lag90 = p90(xs.flatMap(x => x.lag != null ? [x.lag] : [])); r.wait90 = p90(xs.map(x => x.total));
+		r.dem = med(xs.flatMap(x => x.dem != null ? [x.dem] : [])); r.lag = med(xs.flatMap(x => x.lag != null ? [x.lag] : [])); r.lag90 = p90(xs.flatMap(x => x.lag != null ? [x.lag] : [])); r.wait90 = p90(xs.map(x => x.total)); (r as Record<string, unknown>).wire = med(xs.flatMap(x => x.wire != null ? [x.wire] : [])); (r as Record<string, unknown>).loop = med(xs.flatMap(x => x.loop != null ? [x.loop] : [])); (r as Record<string, unknown>).loop90 = p90(xs.flatMap(x => x.loop != null ? [x.loop] : []));
 		const sk = xs.flatMap(x => x.load ? [x.load[0] - x.load[1]] : []); r.skew = sk.length ? +(sk.reduce((a, b) => a + b, 0) / sk.length).toFixed(1) : undefined;
 	};
 	const box = document.createElement("div");

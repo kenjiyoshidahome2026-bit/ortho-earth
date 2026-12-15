@@ -81,7 +81,7 @@ export async function bakeBuildingHeights(p: TilePayload, order: number, npix: n
 	b.base = base;
 }
 
-const netDec = (d: unknown): { net?: number; dec?: number; kb?: number } => { const x = d && typeof d === "object" ? hpxTileTime.get(d) : undefined; return x ? { net: x.net, dec: x.dec, kb: x.kb } : {}; };
+const netDec = (d: unknown): { net?: number; dec?: number; kb?: number; wire?: number; loop?: number } => { const x = d && typeof d === "object" ? hpxTileTime.get(d) : undefined; return x ? { net: x.net, dec: x.dec, kb: x.kb, wire: x.wire, loop: x.loop } : {}; };
 
 export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, underlays: readonly (readonly string[])[], ground: HpxGroundBake | null = null, demFirst: HpxDem | null = null, smooth = true): HpxTileBuilder {
 	let demTop: Promise<number> | null = null;
