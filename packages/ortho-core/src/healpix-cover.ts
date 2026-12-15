@@ -3,7 +3,7 @@
 //   ・含む判定は経緯度の矩形ではなく番地で：標本点の最も細かい段の番号を取っておき、「その祖先か」で見る（タイルは菱形＝矩形の重なりでは見られない）
 //   ・大きさは縁をなぞった長さ（表側に見えている辺）の最大＝画面上のタイルの 1 辺の px
 // 地形のリフト球（groundR・farR）は標本と縁の射影で見る（tilecover の selectLOD と同じ考え・2026-12-04）。地平線ぎわの持ち上げ・地下の目はまだ見ない。
-import { cameraState, unproject, projectInto, type CameraPose, type CameraState } from "./camera.ts";
+import { cameraState, unproject, projectInto, WORLD_PX, type CameraPose, type CameraState } from "./camera.ts";
 import { lonLatToNest, hpxBoundary, hpxId, HPX_MAX_ORDER, type HpxTile } from "./healpix.ts";
 
 export interface SelectHpxOptions {
@@ -62,13 +62,12 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	// 根＝基底の 12 面ぜんぶ（標本が入らない面も、縁が画面に掛かれば拾う＝地球が画面に小さく映る時の縁の面）。minOrder より粗い段は必ず割る
 	const roots: Node[] = []; for (let f = 0; f < 12; f++) roots.push({ order: 0, npix: f, s: [] });
 	for (let i = 0; i < nest.length; i++) roots[up(nest[i], 0)].s!.push(i);
-	// 注視点のタイルの画面の大きさ（段ごと・控える）。注視点＝nest の最後
-	const cs = new Map<number, number>(), cN = nest[nest.length - 1];
-	// 粗い段の注視点タイルは画面からはみ出して測れない（縁が裏・画面外）＝測れる細かい段（maxOrder から粗い方へ）で測って 1 段 2 倍で伸ばす
+	// 注視点での段ごとのタイルの画面の 1 辺（device px）＝z の定義から式で出す（2026-12-16 Kenji「場当たり的」）。
+	//   z は正射の縮尺そのもの（camera.ts の radPerDevPx＝2π/(2^z·WORLD_PX·dpr)・緯度によらない）・HEALPix の 1 辺 ≈ √(π/3)/2^order rad。
+	//   旧＝注視点のタイルを画面で測っていた＝目の足元を跨ぐと無限大・画面の外だと測れない、で閾が跳んだ（寄って傾けると割らずに N8・N10 が残り建物が消えた）。
+	//   式なら測れない場面が無い。contentMaxZoom の閾は centerSize(o)·2^(contentMaxZoom(o)−z) で z が打ち消し合う＝「段によらない一定の大きさを超えたら割る」1 本の規則
+	const centerSize = (order: number): number => Math.sqrt(Math.PI / 3) / 2 ** order * 2 ** cam.zoom * WORLD_PX * (cam.dpr || 1) / (2 * Math.PI);
 	const scr = maxScreenPx > 0 ? Math.max(1, Math.max(W, H) / (cam.dpr || 1) / maxScreenPx) : 1;
-	let refO = -1, refS = 0;
-	if (contentMaxZoom || farRel > 0) for (let o = Math.min(maxOrder, deep); o >= 0 && refO < 0; o--) { const v = sizeOfR(M, o, up(cN, o), W, H, near, radii); if (v > 0 && v < Infinity) { refO = o; refS = v; } }   // 無限大（目の足元を跨ぐ）は基準にしない（2026-12-16：基準が無限大＝閾も無限大で割らず、寄って傾けた所で注視点が N8・N10 のまま建物が消えた）
-	const centerSize = (order: number): number => { let v = cs.get(order); if (v === undefined) { v = refO >= 0 ? refS * 2 ** (refO - order) : Infinity; cs.set(order, v); } return v; };
 	const out: HpxTile[] = [], stack: (Node & { sz?: number })[] = roots;
 	let guard = 0;
 	while (stack.length && guard++ < 30000) {
@@ -78,7 +77,7 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 		if (out.length + stack.length + 16 > maxTiles * 0.5) { let bs = -Infinity; for (let i = 0; i < stack.length; i++) { const n = stack[i]; n.sz ??= sizeOfR(M, n.order, n.npix, W, H, near, radii); const v = n.sz < 0 ? Infinity : n.sz; if (v > bs) { bs = v; bi = i; } } }
 		const t = stack.splice(bi, 1)[0], size = t.sz ?? sizeOfR(M, t.order, t.npix, W, H, near, radii);
 		if (size < 0 && !t.s?.length) continue;   // 画面に掛からず、標本も入っていない
-		const th = (stride > 1 && farPx > 0 && t.order >= minOrder ? (contentMaxZoom && refO >= 0 ? centerSize(t.order) * 2 ** (contentMaxZoom(t.order) - cam.zoom) * scr : farRel > 0 ? Math.min(farPx, farRel * centerSize(t.order)) : farPx) : tilePx) * (sticky?.has(hpxId(t.order, t.npix)) ? stickyRatio : 1);
+		const th = (stride > 1 && farPx > 0 && t.order >= minOrder ? (contentMaxZoom ? centerSize(t.order) * 2 ** (contentMaxZoom(t.order) - cam.zoom) * scr : farRel > 0 ? Math.min(farPx, farRel * centerSize(t.order)) : farPx) : tilePx) * (sticky?.has(hpxId(t.order, t.npix)) ? stickyRatio : 1);
 		const by = t.order < minOrder ? 1 : stride;
 		// 縁が全部裏（size < 0）なのに標本が入っている＝画面より大きいタイル（地球全体を見ている時の粗い段）＝割る。大きさ 0（縁が全部地平線の向こう＝寄りすぎた目から見た粗い段）で標本が入っている物も割る（2026-12-16：z19.5 の真上で N6 が残った）
 		if (t.order < minOrder || (t.order < (maxOrderAt ? Math.min(maxOrder, maxOrderAt(t.order, t.npix)) : maxOrder) && (size < 0 || size > th || (size === 0 && !!t.s?.length)) && out.length + stack.length + 4 ** by <= maxTiles)) {
