@@ -64,7 +64,7 @@ export interface HpxVtFlowOptions {
 	farPx?: number;
 	/** 段飛ばしの相対の閾（selectHpxLOD の farRel・?hpxrel=） */
 	farRel?: number;
-	/** 段の中身の z の範囲で割る（既定＝入・globe は ?hpxcz=1 で入れる＝裁定待ち）。zShift＝その z をずらす（正＝少し粗く・低スペック機は +0.5） */
+	/** 段の中身の z の範囲で割る（既定＝入・?hpxcz=0 で切って farPx に戻す・2026-12-16 Kenji 承認）。zShift＝その z をずらす（正＝少し粗く・低スペック機は +0.5） */
 	contentZoom?: boolean; zShift?: number;
 	/** 段を選ぶ画面の上限（CSS px・長い辺・既定 2048・?hpxmax=） */
 	maxScreenPx?: number;
