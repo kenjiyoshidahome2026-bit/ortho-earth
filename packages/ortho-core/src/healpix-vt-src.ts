@@ -18,7 +18,8 @@ const loopLog: { t: number; lag: number }[] = [];
 try {
 	if (typeof PerformanceObserver !== "undefined") new PerformanceObserver(l => { for (const e of l.getEntries() as PerformanceResourceTiming[]) if (/\.pmtiles/.test(e.name)) { wireLog.push({ s: e.startTime, e: e.responseEnd }); if (wireLog.length > 512) wireLog.splice(0, 256); } }).observe({ type: "resource", buffered: false });
 	let last = performance.now();
-	setInterval(() => { const now = performance.now(), lag = now - last - 20; last = now; if (lag > 2) { loopLog.push({ t: now, lag }); if (loopLog.length > 512) loopLog.splice(0, 256); } }, 20);
+	const iv = setInterval(() => { const now = performance.now(), lag = now - last - 20; last = now; if (lag > 2) { loopLog.push({ t: now, lag }); if (loopLog.length > 512) loopLog.splice(0, 256); } }, 20);
+	(iv as { unref?: () => void }).unref?.();   // Node（検定・焼きの台本）でこの見張りだけが残ってプロセスが終わらなかった（2026-12-16・CI の test が 20 分で打ち切り）
 } catch { /* 計器が無い環境 */ }
 const wireOf = (t0: number, t1: number): number => { let m = 0; for (const w of wireLog) if (w.s >= t0 - 1 && w.s <= t1) m = Math.max(m, w.e - w.s); return Math.round(m); };
 const loopOf = (t0: number, t1: number): number => { let m = 0; for (const x of loopLog) if (x.t >= t0 && x.t <= t1 + 20) m = Math.max(m, x.lag); return Math.round(m); };
