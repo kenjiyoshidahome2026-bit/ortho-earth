@@ -196,7 +196,7 @@ fn gndEdge(uv: vec2f) -> f32 {   // 窓内 1・縁 4% で 0 へ・外 0
 //   役割だけのスロット（paramBG）は全部 0＝今までの絵。層ごとの値は renderer の lxBind が別のスロットに詰める
 //   ズーム連続（V-Ph3＝S-P1-2・paintzoom.ts・gl の u_pz/u_pzC/u_pzO と同じ意味・2026-11-01 WebGPU 版）＝pz = (色を差し替える 1, 線幅を差し替える 1, 半幅（CSS px）, floor(z) の半幅（破線の尺）)
 //   pzC = 差し替える色（RGBA・不透明度を掛けた値）  pzO = (ずらしを差し替える 1, 今の z のずらし（CSS px）, paint 表の (b) 類＝描く列が表を読む（1＝色・2＝色と線の半幅）, 画面の中央の距離＝線幅を奥行きで絞る基準（0＝絞らない）)。全部 0＝頂点の値
-struct DrawP { p0: vec4f, p1: vec4f, p2: vec4f, tr: vec4f, lx: vec4f, dashP: vec4f, dashI0: vec4f, dashI1: vec4f, patP: vec4f, pz: vec4f, pzC: vec4f, pzO: vec4f };
+struct DrawP { p0: vec4f, p1: vec4f, p2: vec4f, tr: vec4f, lx: vec4f, dashP: vec4f, dashI0: vec4f, dashI1: vec4f, patP: vec4f, pz: vec4f, pzC: vec4f, pzO: vec4f, lzF: vec4f, lzW: vec4f };
 @group(1) @binding(0) var<uniform> P: DrawP;
 const D2R: f32 = 0.017453292519943295;
 // 層の *-translate（S-P1-4/5）：地面の上でずらす（gl FX_TR の trLL と同式）＝経度だけ cos φ で割る。P.tr.z＝0 で 0
@@ -776,6 +776,12 @@ fn lineEnd(d0in: vec2f, sj: vec2f, d1in: vec2f, hp: f32, start: bool, link: u32)
 	// ズーム連続の線幅を奥行きで絞る（2026-12-12 Kenji「遠くの方がオレンジ色一色に！」）：今の z の幅は画面の中央の距離（P.pzO.w＝camDist）での値＝それより遠い所は距離に反比例して細く、
 	// 焼いた幅（タイルの段の z）より細くはしない。pzO.w＝0（未設定）は従来どおり画面のどこでも同じ px
 	if (P.pz.y > 0.5 && P.pzO.w > 0.0) { hw0 = max(0.15, P.pz.z * clamp(P.pzO.w / max(distance(F.eye, 0.5 * (da + db)), 1e-9), 0.0, 1.0)); }   // 下限は焼いた幅でなく 0.15 px（Kenji「遠くに行っても道の幅が同じことが原因」）
+	// その場所の z で層を出し入れ（2026-12-16 Kenji「タイルのレベルによる差の見た目を小さく」）：lz＝画面の中央の z＋log2(中央までの距離／この線分までの距離)。
+	//   層の minzoom の 1 つ手前から minzoom まで薄く出す＝段の境目で細い道の量が跳ねない。P.lzF＝(始め, 終わり, 今の z, camDist)・y≤x は使わない
+	// 線幅もその場所の z で（2026-12-16 Kenji「道の太さも重要」「太さはチルトで変わってないかも」）：今の z の幅×2^(g×(lz−z))・g＝style の線幅の z 1 つあたりの倍率の log2（描き手が今の z の前後で測る）。
+	//   手前は style の線幅の z の傾きで太く（lz−z は +2 まで）・奥は距離に比例の絞りと style の細い方（下限 0.15 px）。上の距離に比例の絞りを置き換える
+	if (P.lzW.y > 0.5 && P.pzO.w > 0.0) { let lzw = P.lzW.z + log2(P.pzO.w / max(distance(F.eye, 0.5 * (da + db)), 1e-9)); let dz = clamp(lzw - P.lzW.z, -8.0, 2.0); hw0 = max(0.15, P.pz.z * exp2(select(P.lzW.x * dz, min(P.lzW.x * dz, dz), dz < 0.0))); }   // 奥は距離に比例の絞り（2026-12-12「遠くがオレンジ一色」）より太くしない
+	if (P.lzF.y > P.lzF.x) { let lz = P.lzF.z + log2(max(P.lzF.w, 1e-9) / max(distance(F.eye, 0.5 * (da + db)), 1e-9)); col0.a *= smoothstep(P.lzF.x, P.lzF.y, lz); }
 	// 標高変位は地形と同じ距離フェード＝遠景の平ら化に追随（無いと地平線に「漂う点線の鎖」）
 	let dfa = 1.0 - smoothstep(F.params.y * 0.8, F.params.y * 2.0, distance(F.eye, da));
 	let dfb = 1.0 - smoothstep(F.params.y * 0.8, F.params.y * 2.0, distance(F.eye, db));

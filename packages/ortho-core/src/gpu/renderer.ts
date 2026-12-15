@@ -16,7 +16,7 @@ import { pipeSet, lbl, warmPipes, warmPipesBg, pipeLog, pipeMade, pipePending } 
 import { viewRays } from "../camera.ts";
 import { cameraState, lonlatTo3D, ellNormal3D, unproject, betaOf, ellipsoidOn, sphereRayUniforms, anchorUV, floorAnchor, liftedBboxVisible, movedBbox, betaGeo } from "../camera.ts";
 import { csGroundFade, csFogDensity } from "../csatmo.ts";   // Cesium の大気（view.csAtmo）
-import { evalPaintZoomMemo } from "../paintzoom.ts";   // ズーム連続の paint＝層の値を今の z で（gl と同じ memo）
+import { evalPaintZoomMemo, evalPaintZoom } from "../paintzoom.ts";   // ズーム連続の paint＝層の値を今の z で（gl と同じ memo）
 import type { PaintZoom, PzV } from "../paintzoom.ts";
 import { createPtStore, PT_ROW_F32 } from "../painttable-store.ts";   // paint 表の (b) 類＝行の評価（後の式・feature-state）は GL2 と共有の純関数（ここは storage buffer への写しだけ）
 import type { PtRow } from "../painttable-store.ts";
@@ -170,6 +170,7 @@ export interface RenderView {
 	gintSubBudgetMove?: number;   // ?subbudgetmove=N＝運動中だけの細分予算（0＝subBudget と同じ）
 	atmSun?: number; atmScale?: number; atmGround?: number; atmExposure?: number; pbrFill?: number;
 	aoStrength?: number; aoRadius?: number; aoBias?: number; aoPhase?: number;
+	lzWidth?: boolean;   // 線幅と層の出し入れをその場所の z で（2026-12-16・既定 true・globe の ?lzw=0 で切る）
 	dashDz?: number;   // 破線・模様（S-P1-3/4）の段の目盛り＝外来 style の z とエンジンの z の差（globe の STYLE_DZ・既定 1・gl/renderer.ts と同じ）
 	csAtmo?: { ground?: boolean; sky?: boolean; skyHsb?: [number, number, number]; fogDensity?: number } | null;   // Cesium の大気（../csatmo.ts・gl と同じ）
 }
@@ -338,7 +339,7 @@ const FRAME_SLOT = 768;    // frame UBO のスロット境界（実使用528B＝
 const FRAME_F32 = 148;     // 592B/4（末尾 nearBounds/nearP＝近景層・順 1a、fineBounds/fineP＝足元層 2026-10-31）（wgsl.js Frame と厳密対応。詰め順は packFrame 参照。invMvp の枠＝rayF/rayX/rayY/eyeC（#65）・末尾 mesh/farBounds/farP/ellTrig/ellP/cogP/gnd0-3/eyeO/elevOff/sun vec4f 含む）
 const SLOT = { base: 0, main: 1, terrain: 2, bld: 3, terrainFar: 4, user: 5, terrainNear: 6, terrainFine: 7, terrainTile: 8 };   // terrainFine＝足元メッシュパス（farPass=3・2026-10-31）   // terrainNear＝近景メッシュパス（順 1a）   // user＝利用者の vector source の塗りと線（MapLibre 互換 段 8⑤）   // terrain/bld は main と同 origin・fog だけ違うスロット。terrainFar＝遠景メッシュパス（mesh=遠窓・farPass=1）   // terrain/bld は main と同 origin・fog だけ違うスロット。terrainFar＝遠景メッシュパス（mesh=遠窓・farPass=1）
 const PARAM_SLOT = 256;    // DrawP のスロット境界
-const DRAWP_B = 192;       // DrawP（12×vec4＝p0〜p2＋tr/lx/dashP/dashI0/dashI1/patP＋pz/pzC/pzO）の大きさ（wgsl.ts DrawP と対）
+const DRAWP_B = 224;       // DrawP（14×vec4＝…＋lzF（その場所の z の出し入れ）＋lzW（その場所の z の線幅）・2026-12-16・12×vec4＝p0〜p2＋tr/lx/dashP/dashI0/dashI1/patP＋pz/pzC/pzO）の大きさ（wgsl.ts DrawP と対）
 const OVERLAY_LIFT = 3;   // overlay（外部ベクタ線/面）を地形から m 単位で浮かせる＝地形メッシュとの z-fight（境界線の明滅・消失）を断つ。gint drape(2m)と同族＝高ズームで浮きが見えない最小値（15mは上げすぎ・本人指摘2026-08-12）
 const ROLE = { normal: 0, water: 1, seaFb: 2, terrain: 3, bld: 4, contour: 5, mesh: 6, fadeNormal: 7, fadeWater: 8, fadeSeaFb: 9, fadeBld: 10, user: 11 };   // fade*=クロスフェード中の新シーン用（p0.w=α）・user＝利用者の vector の層（基図の濃さに従わない＝p0.w=1・段 8⑤）
 const N_ROLES = 12;
@@ -1360,6 +1361,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	const lxKey = new Map<string, number>(); let lxN = 0, lxOver = false;
 	const lxBG = new Map<string, GPUBindGroup>();
 	const lxCam = { zoom: 0, bearing: 0, dpr: 1, cosLat: 1, camDist: 0 };
+	let lxMz = NaN, lxWg = NaN;   // lxWg＝線幅の z 1 つあたりの倍率の log2（NaN＝その場所の z で太さを変えない）   // 今描く線の層の出し入れの minzoom（エンジンの z・PaintZoom.mz・NaN＝使わない）＝lxPz が lzF に置く
 	function lxFrame(cam: CameraPose) {
 		lxKey.clear(); lxN = 0;
 		lxCam.zoom = cam.zoom || 0; lxCam.bearing = cam.bearing || 0; lxCam.dpr = cam.dpr || 1; lxCam.cosLat = Math.cos((cam.center?.[1] || 0) * Math.PI / 180);
@@ -1428,6 +1430,8 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	const pzMemo = new WeakMap<PaintZoom, PzV>();
 	let pzOver = new Map<number, PaintZoom>();
 	const pzEval = (pz: PaintZoom): PzV => evalPaintZoomMemo(pzMemo, pz, lxCam.zoom, view.dashDz ?? 1);   // paintzoom.ts（gl の setPz と同じ memo）
+	// 線幅の z の傾きを測る（その場所の z の線幅・2026-12-16）。memo は今の z の 1 枠だけ＝ここは控えずに評価する（層ごと 1 回・軽い）
+	const pzEval1 = (pz: PaintZoom, z: number): number | null => { const v = evalPaintZoom(pz, z); return v.hw; };
 	// 層の鍵に足す分（値はフレームの頭で空になる鍵表＝今の z の値で引く）・pt＝表を読む描く列（paint 表の (b) 類）
 	const pzKey = (m: PzV | null, pt: number): string => (m ? `|pz${m.c ? m.c.join(",") : ""}:${m.hw ?? ""}:${m.hwF}:${m.off ?? ""}` : "") + (pt ? `|pt${pt}` : "");
 	function lxPz(o: number, m: PzV | null, pt: number): void {   // DrawP の pz（+24）・pzC（+28）・pzO（+32）＝fill(o) の o は tr の先頭
@@ -1437,7 +1441,9 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 			if (m.c) { f[o + 28] = m.c[0]; f[o + 29] = m.c[1]; f[o + 30] = m.c[2]; f[o + 31] = m.c[3]; }
 			f[o + 32] = m.off != null ? 1 : 0; f[o + 33] = m.off ?? 0;
 		}
-		f[o + 34] = pt; f[o + 35] = m && m.hw != null ? lxCam.camDist : 0;   // 線幅を奥行きで絞る基準（wgsl の pzO.w）
+		f[o + 34] = pt; f[o + 35] = m && m.hw != null ? lxCam.camDist : 0;
+		if (lxMz === lxMz) { f[o + 36] = lxMz - 1; f[o + 37] = lxMz; f[o + 38] = lxCam.zoom; f[o + 39] = lxCam.camDist; }
+		if (lxWg === lxWg) { f[o + 40] = lxWg; f[o + 41] = 1; f[o + 42] = lxCam.zoom; }   // lzW（wgsl）   // lzF（wgsl）＝その場所の z で minzoom の手前 1 から薄く出す   // 線幅を奥行きで絞る基準（wgsl の pzO.w）
 	}
 	function lxFill(role: number, key: string, fx: number[] | null, pat: string | null, origin: ArrayLike<number>, pzv: PzV | null = null, pt = 0): GPUBindGroup | null {
 		let p: NonNullable<ReturnType<typeof pats.get>> | undefined;
@@ -3869,7 +3875,10 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 				if (slot === "base" && mainLinesOn) return;   // 本命の線が出ている間は下地の線を伏せる
 				const role = userSlot ? ROLE.user : useFade ? ROLE.fadeNormal : ROLE.normal;   // 線の接地リフト＝cityLift（fill の通常塗りと同じ）
 				const pz = pzOver.get(d.li) ?? d.pz, pm = pz ? pzEval(pz) : null;   // ズーム連続の色・線幅・ずらし（V-Ph3＝S-P1-2）
-				const bgL = d.lxk || pm ? lxLine(role, (d.lxk ?? "l") + pzKey(pm, 0), d.cj, d.dash, d.fx, 0, d.lt, pm) : paramBG[role];
+				lxMz = view.lzWidth !== false ? d.pz?.mz ?? NaN : NaN;
+				if (view.lzWidth !== false && pz && pm?.hw != null && pm.hw > 0 && lxCam.camDist > 0) { const h0 = pzEval1(pz, lxCam.zoom - 1); lxWg = h0 != null && h0 > 0 ? Math.max(0, Math.min(2, Math.log2(pm.hw / h0))) : NaN; }
+				const bgL = d.lxk || pm ? lxLine(role, (d.lxk ?? "l") + pzKey(pm, 0) + (lxMz === lxMz ? "|mz" + lxMz : "") + (lxWg === lxWg ? "|wg" + lxWg.toFixed(3) : ""), d.cj, d.dash, d.fx, 0, d.lt, pm) : paramBG[role];
+				lxMz = NaN; lxWg = NaN;
 				if (!bgL) return;   // 線の模様の画像がまだ無い層＝描かない（G-4）
 				if (!linePipe) return;   // 進行描き（?warmpipe=3）＝コンパイル中は飛ばす
 				pass.setPipeline(linePipe);
@@ -3917,7 +3926,10 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 				if (slot === "base" && mainLinesOn) return;   // 本命の線が出ている間は下地の線を伏せる
 				if (!md!.lineBG) return;
 				const pz = pzOver.get(e.li) ?? e.pz, pm = pz ? pzEval(pz) : null;   // ズーム連続の色・線幅・ずらし（V-Ph3＝S-P1-2）・pt＝表を読む（paint 表の (b) 類・2＝線の半幅も）
-				const bgL = e.lxk || pm || e.pt ? lxLine(ROLE.normal, (e.lxk ?? "l") + pzKey(pm, e.pt), e.cj, e.dash, e.fx, (e.dash || e.lt?.pat) && pm?.off != null ? pm.off : 0, e.lt, pm, e.pt) : paramBG[ROLE.normal];
+				lxMz = view.lzWidth !== false ? e.pz?.mz ?? NaN : NaN;   // その場所の z（2026-12-16・上の drawOne と同じ）
+				if (view.lzWidth !== false && pz && pm?.hw != null && pm.hw > 0 && lxCam.camDist > 0) { const h0 = pzEval1(pz, lxCam.zoom - 1); lxWg = h0 != null && h0 > 0 ? Math.max(0, Math.min(2, Math.log2(pm.hw / h0))) : NaN; }
+				const bgL = e.lxk || pm || e.pt ? lxLine(ROLE.normal, (e.lxk ?? "l") + pzKey(pm, e.pt) + (lxMz === lxMz ? "|mz" + lxMz : "") + (lxWg === lxWg ? "|wg" + lxWg.toFixed(3) : ""), e.cj, e.dash, e.fx, (e.dash || e.lt?.pat) && pm?.off != null ? pm.off : 0, e.lt, pm, e.pt) : paramBG[ROLE.normal];
+				lxMz = NaN; lxWg = NaN;
 				if (!bgL) return;   // 線の模様の画像がまだ無い層＝描かない（G-4）
 				pass.setPipeline(terrainDepth ? MDX!.lineTest : MDX!.lineOff);
 				pass.setBindGroup(0, bg0[slot]);

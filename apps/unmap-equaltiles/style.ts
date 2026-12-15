@@ -60,6 +60,9 @@ const C = COLORS;
 // 線幅を今の z で毎フレーム決める（ortho:origin＝ml の層だけ、描き手がズーム連続の式で焼いた線幅を上書きする＝paintzoom.ts）。印が無いと幅はタイルの段の z（Norder＋3）で焼いたまま＝z17 から先で太らない
 // 遠くの道は描き手（core の線の VS）が奥行きで細くする（2026-12-12 Kenji「遠くの方がオレンジ色一色に！」・u_pzD／pzO.w）
 const ZOOM_LIVE = { "ortho:origin": "ml" };
+const LZ_FADE = { ...ZOOM_LIVE, "ortho:lzFade": true };
+// 幹線の種別と出し始め（MapLibre の z＝束の ROAD のエンジンの z − 1）
+const MAJOR_FADE: [string, string[], number][] = [["road-major-primary", ["primary"], 5], ["road-major-secondary", ["secondary"], 6], ["road-major-tertiary", ["tertiary", "primary_link"], 7], ["road-major-slink", ["secondary_link"], 8], ["road-major-tlink", ["tertiary_link"], 9]];
 // トンネルの層：線の高さを坑口と坑口の間の直線にする（core の straightenTunnels・Kenji 2026-12-12「トンネル内は直線で描く方がリアリティがあります」）
 const TUNNEL_META = { ...ZOOM_LIVE, "ortho:tunnel": true };
 const TUNNEL = ["to-boolean", ["get", "is_tunnel"]], NOT_TUNNEL = ["!", ["to-boolean", ["get", "is_tunnel"]]];   // 束の中の真偽は true／1 のどちらでも
@@ -153,7 +156,10 @@ export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; s
 		{ id: "rail", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("rail"), NOT_TUNNEL], paint: { "line-color": C.rail, "line-width": W([8, 0.4], [12, 0.9], [15, 1.4], [17, 2.2], [20, 5]) } },
 		{ id: "road-major-casing", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", minzoom: 13, filter: ["all", kindIs("major_road"), NOT_TUNNEL], paint: { "line-color": C.casing, "line-width": W([13, 2.8], [15, 4.6], [17, 9], [18, 10.5], [20, 13.5]) } },
 		{ id: "road-highway-casing", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", minzoom: 11, filter: ["all", kindIs("highway"), NOT_TUNNEL], paint: { "line-color": C.casingHighway, "line-width": W([11, 2.6], [13, 3.8], [15, 5.6], [17, 11], [18, 13], [20, 17]) } },
-		{ id: "road-major", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("major_road"), NOT_TUNNEL], paint: { "line-color": C.major, "line-width": W([7, 0.4], [11, 1.0], [13, 1.8], [15, 3.2], [17, 7], [18, 8.5], [20, 11]) } },
+		// 幹線を道の種別ごとに分けて、束が載せ始める z（bake-healpix-osm.mjs の ROAD・エンジンの z）の 1 つ手前から、その場所の z で薄く出す（2026-12-16 Kenji「段の差の見た目を小さく」）。
+		//   minzoom は MapLibre の目盛り＝エンジンの z − 1。ortho:lzFade＝描き手がその場所の z で minzoom の手前 1 から出す（同じ太さ・色）
+		...MAJOR_FADE.map(([id, kinds, mz]) => ({ id, type: "line", metadata: LZ_FADE, "source-layer": "roads", ...(mz ? { minzoom: mz } : {}), filter: ["all", kindIs("major_road"), ["in", ["get", "kind_detail"], ["literal", kinds]], NOT_TUNNEL], paint: { "line-color": C.major, "line-width": W([7, 0.4], [11, 1.0], [13, 1.8], [15, 3.2], [17, 7], [18, 8.5], [20, 11]) } }) as Layer),
+		{ id: "road-major", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("major_road"), ["!", ["in", ["get", "kind_detail"], ["literal", MAJOR_FADE.flatMap(f => f[1])]]], NOT_TUNNEL], paint: { "line-color": C.major, "line-width": W([7, 0.4], [11, 1.0], [13, 1.8], [15, 3.2], [17, 7], [18, 8.5], [20, 11]) } },
 		{ id: "road-highway", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("highway"), NOT_TUNNEL], paint: { "line-color": C.highway, "line-width": W([7, 0.7], [10, 1.4], [13, 2.6], [15, 4.2], [17, 9], [18, 11], [20, 14]) } },
 		nameLayer("waterway-name", "water@base", 13, ["==", ["geometry-type"], "LineString"], "#5f7f99"),
 		nameLayer("rail-name", "roads@base", 14, kindIs("rail"), "#5d5a63", 11),

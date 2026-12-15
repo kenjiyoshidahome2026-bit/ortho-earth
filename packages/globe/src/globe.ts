@@ -2008,6 +2008,7 @@ renderer.set("view", { clear, clearAlpha, land, atmo, bldColor, showRail: false,
 	// 運動中だけの予算（0＝subbudget と同じ）。4GB 機（LOW_MEM）は既定 200000（本人裁定 2026-11-08：国境線の描画 65〜72→11 ms・z15→z7.6 の区間のコマ数 2.7 倍・
 	// 止まった絵は従来の予算に戻る＝静止画は同じ）。?subbudgetmove=0 で切る。デスクトップは既定 0
 	gintSubBudgetMove: qNum(/[?&]subbudgetmove=(\d+)/, LOW_MEM ? 200000 : 0),
+	lzWidth: !/[?&]lzw=0/.test(location.search),   // 線幅と層の出し入れをその場所の z で（2026-12-16・?lzw=0＝画面の中央の z で全域同じ＝前の見え方）
 	dashDz: STYLE_DZ,   // 破線（core S-P1-3）の段＝外来 style の floor(z)（MapLibre の tileZoom）
 	gintFarPivot: !/[?&]nofarpivot=1/.test(location.search),   // ?nofarpivot=1＝塗り扇の遠方の要（画面カリング）を切る＝旧挙動との見比べ用   // ?nosub=1＝gint 線の地形適応細分を切る（3D ドレープ貫きの切り分け用・?nofar と同じ逃げ道の作法）
 	...(theme.contourColor && { contourColor: theme.contourColor }),
