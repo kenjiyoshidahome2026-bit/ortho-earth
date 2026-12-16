@@ -12,7 +12,7 @@
 import { f32ToF16 } from "../gpu/f16.ts";
 import { cellOf, hpxParent, hpxId, hpxWrap, nestOf, lonLatToNest, lonLatToXYF, xyfToLonLat, nestToLonLat, xyfToLoc, hpxLatMismatch } from "../healpix.ts";
 import { hpxUpsampleQuadrant, hpxUpsampleSub, decodeHpxDemDiff, hpxDemDiffDiv, hpxDemDiffWidth, hpxDemDiffV3 } from "./healpixdemdiff.ts";
-import { hpxSampleAxes, hpxSamplePoint, hpxOrderFor, hpxPhi, hpxZ } from "./healpixread.ts";
+import { hpxSampleAxes, hpxSamplePoint, hpxPhi, hpxZ } from "./healpixread.ts";
 import { hpxCornerGrid, createRtin, rtinErrors, rtinMesh, rtinSkirt, rtinHeightAt } from "./hpxrtin.ts";
 import type { HpxEdges, Rtin, RtinMesh, RtinWindow } from "./hpxrtin.ts";
 
@@ -82,9 +82,32 @@ export function checkHpxDemIndex(j: unknown): HpxDemIndex {
 	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, rootOrder, width: W!, attribution: typeof i.attribution === "string" ? i.attribution : null, made: i.made ?? null, source: i.source ?? null,
 		fine: i.fine && Number.isInteger(i.fine.minOrder) ? { minOrder: i.fine.minOrder!, unit: i.fine.unit ?? 1 } : null, absent: (() => { const a = (i as { absent?: { order?: unknown; cells?: unknown } }).absent; return a && Number.isInteger(a.order) && Array.isArray(a.cells) ? { order: a.order as number, cells: new Set(a.cells as number[]) } : null; })(), step: Number.isInteger((i as { orderStep?: unknown }).orderStep) && (i as { orderStep: number }).orderStep >= 1 ? (i as { orderStep: number }).orderStep : 1, faces: i.faces.map(f => ({ face: f.face, file: f.file, bytes: f.bytes ?? 0 })), bytes: i.bytes ?? i.faces.reduce((s, f) => s + (f.bytes ?? 0), 0) };
 }
-/** メルカトルの z（512 px のタイル）に見合う Norder の目安：Norder k ≒ z − 2.6（赤道・docs/design/healpix.md §1）。1 点の標高の zHint から段を決めるのに使う */
+/** @deprecated 束の定義を見ない目安（Norder k ≒ z − 2.6）。束に在る段は hpxDemOrderFor(index, hpxDemMPerPxOfZoom(z)) で選ぶ（2026-12-16・core の中ではもう使わない） */
 /** 面 1 枚（全球の 1/12）と同じ面積の正方形の辺（m）＝tilegrid.ts と同じ値 */
 const HPX_SIDE0_M = 6371008.8 * Math.sqrt(Math.PI / 3);
+// ── 束の定義から段を選ぶ（2026-12-16 Kenji「DEM の定義をきちっとしないまま、決め打ちで読んでるのがいけない」「奇数だ偶数だとか言ってるのがおかしい」）──
+// 読む側の問いは「1 画素何 m で欲しいか」だけ。答えは目録（minOrder・maxOrder・rootOrder・orderStep・width）から出す＝段飛ばしの束でも、別の作りの束でも、読む側は変えない。
+/** 段 order の 1 画素の大きさ（m・面積の等しい正方形の辺 ÷ 幅 ÷ 2^order） */
+export const hpxDemPixelM = (order: number, width: number): number => HPX_SIDE0_M / (width || 512) / 2 ** order;
+/** 段 order のタイルが束に在るか（目録の定義：minOrder〜rootOrder は全部・その先は rootOrder から orderStep おき・maxOrder まで） */
+export function hpxDemStored(ix: Pick<HpxDemIndex, "minOrder" | "maxOrder" | "rootOrder" | "step">, order: number): boolean {
+	if (order < ix.minOrder || order > ix.maxOrder) return false;
+	const root = ix.rootOrder ?? ix.minOrder, step = ix.step || 1;
+	return order <= root || (order - root) % step === 0;
+}
+/** 1 画素 mPerPx m 以下の細かさを満たす、束に在る段のうち最も粗い段。束の最も細かい段でも足りない＝最も細かい在る段 */
+export function hpxDemOrderFor(ix: Pick<HpxDemIndex, "minOrder" | "maxOrder" | "rootOrder" | "step" | "width">, mPerPx: number): number {
+	let best = ix.minOrder;
+	for (let k = ix.minOrder; k <= ix.maxOrder; k++) { if (!hpxDemStored(ix, k)) continue; best = k; if (hpxDemPixelM(k, ix.width) <= mPerPx) return k; }
+	return best;
+}
+/** 束に在る段のうち、order 以下（粗い側）で最も細かい段＝在る区画が抜けている時の次の候補 */
+export function hpxDemStoredBelow(ix: Pick<HpxDemIndex, "minOrder" | "maxOrder" | "rootOrder" | "step">, order: number): number | null {
+	for (let k = Math.min(order, ix.maxOrder); k >= ix.minOrder; k--) if (hpxDemStored(ix, k)) return k;
+	return null;
+}
+/** メルカトルの z（512 px のタイル・赤道）の 1 画素（m）＝zHint を「何 m で欲しいか」に直す唯一の換算 */
+export const hpxDemMPerPxOfZoom = (z: number): number => 40075016.686 / 512 / 2 ** z;
 /** タイル単位の地面の「許す誤差」（m）＝その段の 1 画素（タイルの辺 ÷ 標高の幅）の errorPx 倍・下限 minErrorM。
  *  地面（hpxground.ts）と、高さを焼く側（hpxbuild.ts）が同じ式を使う＝同じ番地なら同じ三角形の面 */
 export function hpxGroundError(order: number, width: number, errorPx = 1.5, minErrorM = 1): number { return Math.max(minErrorM, HPX_SIDE0_M / 2 ** order / (width || 512) * errorPx); }
@@ -290,9 +313,10 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		const NX = lons.length, NY = lats.length, phi = new Float64Array(NX), z = new Float64Array(NY);
 		for (let i = 0; i < NX; i++) phi[i] = hpxPhi(lons[i]);
 		for (let j = 0; j < NY; j++) z[j] = hpxZ(lats[j]);
-		let order = Math.max(index.minOrder, Math.min(index.maxOrder, o.order ?? hpxOrderFor(o.degPerTexel ?? 360, W, index.minOrder, index.maxOrder)));
+		// 段＝頼まれた段（束に無ければ、それを満たす在る段）か、窓の 1 画素の細かさ（度→m）を満たす在る段
+		let order = o.order != null ? hpxDemOrderFor(index, hpxDemPixelM(Math.max(index.minOrder, Math.min(index.maxOrder, o.order)), W)) : hpxDemOrderFor(index, (o.degPerTexel ?? 360) * M_DEG);
 		// その段が 1 枚も束に無い窓（日本の外の Norder 10・海の細かい段）は、在る段まで粗くする＝引き伸ばしを標本化しない。窓の 5×5 点で確かめる（無いタイルの照会は索引だけ＝中身は取らない）
-		for (; order > index.minOrder; order--) {
+		for (; order > index.minOrder; order = hpxDemStoredBelow(index, order - 1) ?? index.minOrder) {   // 窓に在るタイルが無い＝1 つ粗い「在る段」へ（間の段は見ない）
 			const ids = new Set<number>();
 			for (let j = 0; j < 5; j++) for (let i = 0; i < 5; i++) ids.add(lonLatToNest(lons[Math.round(i * (NX - 1) / 4)], Math.max(-89.999, Math.min(89.999, lats[Math.round(j * (NY - 1) / 4)])), order));
 			const es = await Promise.all([...ids].map(n => entry(order, n, o.signal)));

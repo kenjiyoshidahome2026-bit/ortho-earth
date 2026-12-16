@@ -4,7 +4,7 @@
 // ⑥1 点・窓・メルカトルのタイル・地形のセル（DemSource）・RTIN ⑦控えが小さくても通る ⑧壊れた目録は投げる。
 // node tests/healpix-dem-reader.mjs
 import zlib from "node:zlib";
-const { createHpxDem, checkHpxDemIndex, hpxOrderForZoom } = await import("../src/elevation/hpxdem.ts");
+const { createHpxDem, checkHpxDemIndex, hpxOrderForZoom, hpxDemOrderFor, hpxDemStored, hpxDemStoredBelow, hpxDemPixelM } = await import("../src/elevation/hpxdem.ts");
 const { createHpxDemSource } = await import("../src/elevation/hpxdem-src.ts");
 const { createDemSource } = await import("../src/dem-src.ts");
 const { hpxUpsampleQuadrant, encodeHpxDemDiff } = await import("../src/elevation/healpixdemdiff.ts");
@@ -95,7 +95,7 @@ const srcA = createHpxDemSource({ type: "equaltiles-dem", url: "x" }, { dem });
 const c = await srcA.cell(130, 30, 10, 65);
 ok(c && c.width === 65 && c.height === 65 && c.lng === 130 && c.lat === 30 && c.range === 10 && c.valid === 1 && noNaN(c.data), "地形のセル＝格子点・穴なし");
 ok(Math.abs(c.data[0] - f(130, 40)) < 120 && Math.abs(c.data[64 * 65 + 64] - f(140, 30)) < 120, "セルの向き：row0＝北・col0＝西");
-ok(srcA.covers(0, 0, 10) && Math.abs(await srcA.height(138.7, 35.3) - hf) < 1e-6 && Math.abs(await srcA.height(138.7, 35.3, 3) - hf) > 1e-9, "DemSource：covers・height（zHint で段が変わる）");
+ok(srcA.covers(0, 0, 10) && Math.abs(await srcA.height(138.7, 35.3) - hf) < 1e-6 && Math.abs(await srcA.height(138.7, 35.3, 0) - hf) > 1e-9, "DemSource：covers・height（zHint で段が変わる・z0＝1 画素 78 km を満たす在る段＝試しの束〈幅 16〉では粗い段）");
 const srcB = createHpxDemSource({ type: "equaltiles-dem", url: "x", bounds: [120, 20, 150, 50], maxOrder: TOP }, { dem });
 ok(srcB.covers(130, 30, 10) && !srcB.covers(0, 0, 10) && await srcB.cell(0, 0, 10, 17) === null && Number.isNaN(await srcB.height(2, 48)), "bounds の外は持たない");
 ok(Math.abs(await srcB.height(138.7, 35.3) - await dem.height(138.7, 35.3, TOP)) < 1e-6, "spec.maxOrder＝細かい段を読まない");
@@ -174,6 +174,15 @@ ok(m && m.mesh.nTri > 0 && m.mesh.nTri < m0.mesh.nTri && m0.mesh.nTri <= 2 * (W 
 	ok(gw < gn * 0.35, `patch：勾配（東・北）が元の関数に近い（最大差 ${gw.toExponential(1)}・勾配の大きさ ${gn.toExponential(1)}）`);
 }
 ok(hpxOrderForZoom(12) === 10 && hpxOrderForZoom(11.6) === 9 && hpxOrderForZoom(2) === 0, "hpxOrderForZoom：z12→10・z11.6→9");
+{	// 束の定義から段を選ぶ（2026-12-16）：段飛ばしの束（0/1/3/5/7/9）は在る段だけを返す・細かさを満たす最も粗い段
+	const ix = { minOrder: 0, maxOrder: 9, rootOrder: 1, step: 2, width: 512 };
+	ok([0, 1, 3, 5, 7, 9].every(k => hpxDemStored(ix, k)) && [2, 4, 6, 8, 10].every(k => !hpxDemStored(ix, k)), "hpxDemStored：段飛ばしの束は 0/1/3/5/7/9");
+	ok(hpxDemOrderFor(ix, hpxDemPixelM(4, 512)) === 5 && hpxDemOrderFor(ix, hpxDemPixelM(3, 512)) === 3 && hpxDemOrderFor(ix, hpxDemPixelM(2, 512) * 0.99) === 3, "hpxDemOrderFor：束に無い段は 1 つ細かい在る段へ（粗い方へ落とさない）");
+	ok(hpxDemOrderFor(ix, 1e-3) === 9 && hpxDemOrderFor(ix, 1e9) === 0, "hpxDemOrderFor：範囲の外は最も細かい／最も粗い在る段");
+	ok(hpxDemStoredBelow(ix, 8) === 7 && hpxDemStoredBelow(ix, 2) === 1, "hpxDemStoredBelow：1 つ粗い在る段");
+	const full = { minOrder: 2, maxOrder: 10, rootOrder: 2, step: 1, width: 512 };
+	ok(hpxDemOrderFor(full, hpxDemPixelM(4, 512)) === 4, "hpxDemOrderFor：全部の段を持つ束はその段");
+}
 // ⑦ 小さい控え
 const small = open(FINE, { cacheBytes: 6 * W * W * 4 });
 const cs = await createHpxDemSource({ type: "equaltiles-dem", url: "x" }, { dem: small }).cell(130, 30, 10, 65);
