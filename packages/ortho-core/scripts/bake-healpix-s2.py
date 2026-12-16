@@ -87,13 +87,14 @@ LUT = np.round(255 * np.clip(_x / (_x + 0.2) * 1.2, 0, 1) ** (1 / 1.5)).astype(n
 SNOW = np.array([236, 239, 243], np.float32)
 
 _src_cache = {}
+CACHE = None   # 元のファイルを丸ごと落としておく置き場（--prefetch）
 def ds(url):
     d = _src_cache.get(url)
     if d is None:
         if len(_src_cache) > 64:
             for v in _src_cache.values(): v.close()
             _src_cache.clear()
-        d = _src_cache[url] = rasterio.open("/vsicurl/" + url)
+        d = _src_cache[url] = rasterio.open(url)
     return d
 
 def read_mosaic(idx, kind, row0, col0, h, w, cell):
@@ -109,7 +110,8 @@ def read_mosaic(idx, kind, row0, col0, h, w, cell):
             tr, tc = int(round((90 - (la + cell)) * RES)), int(round((lo + 180) * RES))   # 元のタイルの左上（全球の画素）
             r0, r1 = max(row0, tr), min(row0 + h, tr + cell * RES); c0, c1 = max(col0, tc), min(col0 + w, tc + cell * RES)
             if r0 >= r1 or c0 >= c1: continue
-            d = ds((S2_BUCKET if kind == "s2" else MAP_BUCKET) + key)
+            loc = os.path.join(CACHE, os.path.basename(key)) if CACHE else None
+            d = ds(loc if loc and os.path.exists(loc) else "/vsicurl/" + (S2_BUCKET if kind == "s2" else MAP_BUCKET) + key)
             a = d.read(list(range(1, bands + 1)), window=Window(c0 - tc, r0 - tr, c1 - c0, r1 - r0))
             arr[:, r0 - row0:r1 - row0, c0 - col0:c1 - col0] = a
     return arr
@@ -238,7 +240,8 @@ def unit_box_hit(f, ux, uy, box):
 
 def run_block(args):
     """N5 の区画 1 つ（N8 の区画 8×8）を焼く"""
-    idx, f, bx, by, out, q, fill, box = args
+    global CACHE
+    idx, f, bx, by, out, q, fill, box, CACHE = args
     t0 = time.time(); rels = []
     s = 1 << (UNIT - 5)
     for k in range(s * s):   # 区画の中は番号（Z）順＝隣どうしで元の読みを使い回す
@@ -268,6 +271,36 @@ def block_hit(idx, f, bx, by, box):
             for b in range(int(math.floor(lo_lo / 3) * 3), int(math.ceil(lo_hi)), 3): cells.add(cname(a, b))
     return any(c in idx["map"] for c in cells)
 
+def block_files(idx, f, bx, by, box=None):
+    """N5 の区画が読む元のファイル（S2 の 1°・被覆図の 3°）＝区画の中の N8 の区画ごとの経緯度の箱に掛かる升"""
+    keys = set(); s8 = 1 << (UNIT - 5); t = np.linspace(0, 1, 9)
+    for j in range(s8):
+        for i in range(s8):
+            ux, uy = bx * s8 + i, by * s8 + j
+            if not unit_box_hit(f, ux, uy, box): continue
+            X, Y = np.meshgrid((ux + t) / (1 << UNIT), (uy + t) / (1 << UNIT)); la, lo = xyf2ll(X, Y, f)
+            m = (la < LAT_TOP) & (la > LAT_BOT)
+            if not m.any(): continue
+            c = lo[4, 4]; lo = (lo - c + 180) % 360 - 180 + c
+            la0, la1, lo0, lo1 = la[m].min() - 0.002, min(la[m].max(), LAT_TOP) + 0.002, lo[m].min() - 0.002, lo[m].max() + 0.002
+            for cell, kind in ((1, "s2"), (3, "map")):
+                for a in range(int(math.floor(la0 / cell) * cell), int(math.ceil(la1)), cell):
+                    for b in range(int(math.floor(lo0 / cell) * cell), int(math.ceil(lo1)), cell):
+                        k = idx[kind].get(cname(a, b))
+                        if k: keys.add((S2_BUCKET if kind == "s2" else MAP_BUCKET) + k)
+    return keys
+
+def zorder(bx, by): return morton(bx, by)
+
+def fetch(url, dest):
+    import subprocess
+    tmp = dest + ".part"
+    for attempt in range(5):
+        r = subprocess.run(["curl", "-sS", "-f", "--retry", "5", "-o", tmp, url])
+        if r.returncode == 0: os.replace(tmp, dest); return os.path.getsize(dest)
+        time.sleep(5 * (attempt + 1))
+    raise RuntimeError(f"download failed {url}")
+
 def phase_down(a):
     out = a.out; os.makedirs(out, exist_ok=True)
     idx = load_index(out)
@@ -276,17 +309,52 @@ def phase_down(a):
         for l in open(done_p):
             if l.strip(): done.add(l.split()[0])
     box = tuple(map(float, a.box.split(","))) if a.box else None
-    blocks = [(bx, by) for by in range(32) for bx in range(32) if f"{a.face}/{bx}/{by}" not in done and block_hit(idx, a.face, bx, by, box)]
+    blocks = sorted([(bx, by) for by in range(32) for bx in range(32) if f"{a.face}/{bx}/{by}" not in done and block_hit(idx, a.face, bx, by, box)], key=lambda b: zorder(*b))
     print(f"[s2] face {a.face}: N5 blocks to bake {len(blocks)} (done {len(done)})", flush=True)
-    t0 = time.time(); nb = 0
-    with ProcessPoolExecutor(a.jobs) as ex, open(done_p, "a") as dl, open(os.path.join(out, f"tiles-down-{a.face}.txt"), "a") as tl:
-        futs = [ex.submit(run_block, (idx, a.face, bx, by, out, a.quality, a.fill != "none", box)) for bx, by in blocks]
-        for fu in as_completed(futs):
-            bx, by, rels, dt = fu.result()
-            if rels: tl.write("\n".join(rels) + "\n"); tl.flush()
-            dl.write(f"{a.face}/{bx}/{by} {len(rels)} {dt:.0f}\n"); dl.flush(); nb += 1
-            el = time.time() - t0
-            print(f"[s2] {nb}/{len(blocks)} block {bx},{by} tiles {len(rels)} {dt:.0f}s  elapsed {el/60:.1f} min  eta {el/nb*(len(blocks)-nb)/60:.0f} min", flush=True)
+    cache = os.path.abspath(a.prefetch) if a.prefetch else None
+    need = {b: (block_files(idx, a.face, *b, box) if cache else set()) for b in blocks}
+    ref = {}
+    for b in blocks:
+        for u in need[b]: ref[u] = ref.get(u, 0) + 1
+    if cache:
+        os.makedirs(cache, exist_ok=True)
+        print(f"[s2] prefetch: {len(ref)} source files", flush=True)
+    from concurrent.futures import ThreadPoolExecutor
+    dl = ThreadPoolExecutor(a.downloads) if cache else None
+    dfut = {}; got_bytes = 0
+    def local(u): return os.path.join(cache, os.path.basename(u))
+    def want(u):
+        if u not in dfut:
+            dfut[u] = dl.submit(lambda: os.path.getsize(local(u)) if os.path.exists(local(u)) else fetch(u, local(u)))
+    t0 = time.time(); nb = 0; nxt = 0; running = {}
+    with ProcessPoolExecutor(a.jobs) as ex, open(done_p, "a") as dlog, open(os.path.join(out, f"tiles-down-{a.face}.txt"), "a") as tl:
+        while nb < len(blocks):
+            # 先読み：走っている区画＋次の区画のファイルを、未使用の落とし済みが上限を超えない範囲で頼む
+            k = nxt
+            while cache and k < len(blocks) and k < nxt + a.lookahead:
+                for u in need[blocks[k]]: want(u)
+                k += 1
+            # 揃った区画から走らせる（順番どおり・同時 jobs 個まで）
+            while nxt < len(blocks) and len(running) < a.jobs:
+                b = blocks[nxt]
+                if cache and not all(u in dfut and dfut[u].done() for u in need[b]): break
+                if cache:
+                    for u in need[b]: dfut[u].result()   # 落とせなかったらここで止まる
+                running[ex.submit(run_block, (idx, a.face, b[0], b[1], out, a.quality, a.fill != "none", box, cache))] = b; nxt += 1
+            if not running: time.sleep(1); continue
+            fin = [fu for fu in running if fu.done()]
+            if not fin: time.sleep(1); continue
+            for fu in fin:
+                b = running.pop(fu); bx, by, rels, dt = fu.result()
+                if rels: tl.write("\n".join(rels) + "\n"); tl.flush()
+                dlog.write(f"{a.face}/{bx}/{by} {len(rels)} {dt:.0f}\n"); dlog.flush(); nb += 1
+                for u in need[b]:
+                    ref[u] -= 1
+                    if ref[u] == 0 and os.path.exists(local(u)): os.remove(local(u))
+                el = time.time() - t0
+                dsz = sum(os.path.getsize(os.path.join(cache, x)) for x in os.listdir(cache)) / 1e9 if cache else 0
+                print(f"[s2] {nb}/{len(blocks)} block {bx},{by} tiles {len(rels)} {dt:.0f}s  elapsed {el/60:.1f} min  eta {el/nb*(len(blocks)-nb)/60:.0f} min  cache {dsz:.1f} GB", flush=True)
+    if dl: dl.shutdown()
 
 def phase_up(a):
     """N8 のタイルから N7〜N0 を作り、tiles.txt と index.json を書く"""
@@ -337,5 +405,7 @@ if __name__ == "__main__":
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2)); ap.add_argument("--quality", type=int, default=80)
     ap.add_argument("--fill", default="neighbors", choices=["neighbors", "none"]); ap.add_argument("--box", default=None)
     ap.add_argument("--phase", default="down", choices=["down", "up"])
+    ap.add_argument("--prefetch", default=None, help="元のファイルを丸ごと落とす置き場（使い終わったら消す）")
+    ap.add_argument("--downloads", type=int, default=12); ap.add_argument("--lookahead", type=int, default=24)
     a = ap.parse_args()
     phase_down(a) if a.phase == "down" else phase_up(a)
