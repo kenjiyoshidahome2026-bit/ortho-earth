@@ -2615,6 +2615,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 			case "sky":       sky = data && Array.isArray((data as GLSky).sky) ? data as GLSky : null; break;        // style の sky（B4・MapLibre の setSky）＝簡易の空と霧の色・濃さ
 			case "sea":       sea = { ...sea, ...(data as Partial<typeof sea>) }; break;                                  // data={li, minzoom} 海の点火ゲート
 			case "bldFill":   bldFill = { ...bldFill, ...(data as Partial<typeof bldFill>) }; break;
+			case "overFills": break;   // 重ねる絵の後に描く塗り（style の metadata "ortho:over-raster"）＝WebGPU だけ（2026-12-17）。GL2 は今までどおりの順
 			case "ptOver":    ptStore.setOver(data as [string, PtLayer][] | null); break;
 			case "ptFsLayers": ptStore.setFsLayers(data as [string, string, PtLayer][] | null); break;                               // feature-state を読む基図の層（段 3）＝層 id・source-layer・式
 			case "ptFs":      ptStore.setFs(data as [string | null, string | null, Record<string, unknown> | null][]); break;        // 基図の source の setFeatureState／removeFeatureState（段 3）                                        // setPaintProperty の (b) 類（painttable.ts の paintTableFast）＝層 id → 後の式（全部を置き換える）

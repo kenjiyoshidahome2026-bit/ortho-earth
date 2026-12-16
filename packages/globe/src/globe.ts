@@ -1816,7 +1816,18 @@ const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxI
 // EqualTiles の標高（equaltiles-dem）の頁だけ＝V2（それ以外の地図）には口も送らない（Kenji 2026-12-11「V2 には影響無いように」）。?demworker=0／?groundworker=0 は前からの切り分け（描画のスレッドで読む）
 const DEM_POOL = (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" && !/[?&](demworker|groundworker)=0/.test(location.search);
 if (DEM_POOL) { const port = pipelineDemPort((LOW_MEM ? 32 : 128) * 1048576); renderWorker.postMessage({ type: "groundPorts", ports: [port], n: POOL_WORKERS }, [port]); }   // 描画の worker の地形・地面は 1 本の口で main の共通の列へ
-const setPipelineStyle: GlobeScope["setPipelineStyle"] = (st, keep) => { setPipelineStyle0(st, keep); if (!keep) sendUserAnchors(); sendPtFsLayers(st); };   // 基図の層の添字（li）が動く＝vector の描く層の差し込む位置も配り直す（#123）
+const setPipelineStyle: GlobeScope["setPipelineStyle"] = (st, keep) => { setPipelineStyle0(st, keep); if (!keep) sendUserAnchors(); sendPtFsLayers(st); sendOverFills(st); };
+// 重ねる絵（段彩・陰影・衛星画像）の後にもう一度描く塗り（2026-12-17・湖の水が段彩に染まる件）＝style の層の metadata "ortho:over-raster": true の塗り。
+// 添字（li）は基図の style の層の順＝style が変わるたび（ここ）に送り直す。宣言が無ければ空＝描く順は今までどおり
+// 添字の空間は 2 つ：基図の style（0 から）と EqualTiles（HEALPix）の style（vtops の USER_LI0 から・下の hpx の組み立て）。両方を合わせて送る
+const overFillParts = new Map<string, number[]>();
+const overFillLis = (layers: readonly { type?: string; metadata?: unknown }[], li0 = 0): number[] => {
+	const lis: number[] = [];
+	layers.forEach((L, i) => { if (L.type === "fill" && (L.metadata as Record<string, unknown> | undefined)?.["ortho:over-raster"] === true) lis.push(li0 + i); });
+	return lis;
+};
+const setOverFills = (part: string, lis: number[]): void => { overFillParts.set(part, lis); renderer.set("overFills", { lis: [...overFillParts.values()].flat() }); };
+const sendOverFills = (st: Parameters<GlobeScope["setPipelineStyle"]>[0]): void => setOverFills("base", overFillLis(st.layers));   // 基図の層の添字（li）が動く＝vector の描く層の差し込む位置も配り直す（#123）
 // 基図の feature-state を読む層（paint 表の (b) 類の段 3・md＝GL2・WebGPU（2026-11-01 から））＝描き手が状態の置かれた地物の行を評価し直す（状態は api/style.ts の setFeatureState が "ptFs" で送る）。
 // style が変わるたびに全部を置き換える（表を読まない描き手＝WebGPU は素通しする）
 const sendPtFsLayers = (st: Parameters<GlobeScope["setPipelineStyle"]>[0]): void => {
@@ -4206,7 +4217,8 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			// 組み立ても tile worker で（?hpxwork=0＝main で組む旧の道）。EqualTiles＝置き場の URL・/japan/ の ?hpxvt=only＝日本域の束（api の bucket の GIS/hpx/osm）
 			//   2026-12-02：?hpxvt=only も worker へ（本人「建物を減らすのは最後の手段・worker を含め別の高速化を」＝傾けた時の取り足しで main の長いタスクが出ていた）
 			const flowWork = flowSink && !/[?&]hpxwork=0/.test(location.search);
-			const hpxStyle = (EQT?.style as never) ?? f.hpxOsmTrialStyle({ water: f.baseWaterColor(style as never), only: HPX_ONLY });   // 川・水面の色＝基図の海の色（作った時の基図。テーマを替えても追わない＝試しの間の割り切り）・only＝建物の申告と線に沿う名前を足す
+			const hpxStyle = (EQT?.style as never) ?? f.hpxOsmTrialStyle({ water: f.baseWaterColor(style as never), only: HPX_ONLY });
+			setOverFills("hpx", overFillLis((hpxStyle as { layers?: { type?: string; metadata?: unknown }[] }).layers ?? [], v.USER_LI0));   // EqualTiles の層の添字＝USER_LI0＋style の順（healpix-vt-scene の li0）   // 川・水面の色＝基図の海の色（作った時の基図。テーマを替えても追わない＝試しの間の割り切り）・only＝建物の申告と線に沿う名前を足す
 			if (flowWork) hpxInit({ style: hpxStyle, baseUrl: EQT ? new URL(EQT.url, location.href).href : `https://api.ortho-earth.com/bucket/${f.HPX_OSM_DIR}/`, extraUrl: eqtExtraUrls.length ? eqtExtraUrls : null, li0: v.USER_LI0, underlays: EQT?.underlay ? ([] as { layers: string[] }[]).concat(EQT.underlay).slice(0, 8).map(u => u.layers) : [],
 				// DEM を先に（2026-12-11・Kenji「DEM の読み込みが対応するタイルより先に」「改良ではなく修正」）：1 枚を組む前に、そのタイルの所の標高タイルを同じ worker で読む。タイルが自分の地面より先に出るのは不具合＝切る旗は持たない
 				demFirst: (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" ? { url: new URL((DEM0 as unknown as { url: string }).url, location.href).href, lowMem: LOW_MEM } : null,
