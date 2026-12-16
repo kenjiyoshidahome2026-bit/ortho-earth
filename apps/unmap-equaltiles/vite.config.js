@@ -23,10 +23,11 @@ function offlineManifest() {
 	};
 }
 
-// 緯度の版（core の healpix.ts）：HPX_AUTHALIC=1 を付けて dev／build すると authalic（等積緯度）の束を読む版になる（2026-12-08・焼き直した束を見る用。既定＝今の本番の束＝geodetic）。
+// 緯度の版（core の healpix.ts）：既定＝authalic（等積緯度・2026-12-11 裁定「今後は全て authalic」）。HPX_AUTHALIC=0 で geodetic（前の束）の版。
+// 2026-12-17：既定が geodetic のままで、main の merge のたびに CI（deploy-engine.mjs）が HPX_AUTHALIC 無しで組み、手で出した authalic の頁を古い geodetic の束の頁へ戻していた。
 // 版が束（index.json の lat）と違えば読み口が止める。worker の束にも同じ定数が入る
 export default defineConfig(() => ({
-	define: { __HPX_AUTHALIC__: JSON.stringify(process.env.HPX_AUTHALIC === "1") },
+	define: { __HPX_AUTHALIC__: JSON.stringify(process.env.HPX_AUTHALIC !== "0") },
 	base: "/unmap-equaltiles/",
 	server: { port: 5231, host: true, fs: { allow: [ROOT] } },
 	// 試し焼きを家の中で見る（2026-12-10）：JTRIAL_DATA=http://127.0.0.1:8787 を付けて preview／dev すると /unmap-equaltiles/jtrial/ を手元の置き場へ回す（同じオリジン＝?tiles= の門を通る）
