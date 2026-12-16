@@ -494,5 +494,22 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(next.length > 0 && next.every(far), `空いた枠は行き先が先（次の ${next.length} 枚）`);
 	src.openAll(); flow.destroy();
 }
+// ── 段飛ばしの束（levels）でも建物の円（bldRange）が効く（2026-12-16 Kenji「M1 でビルの表示が遅い」：#1441 の段飛ばしの枝が円を通さず、見えている N12 全部の建物を取っていた） ──
+{
+	const src0 = fakeSource({ minOrder: 4, maxOrder: 12 }); src0.openAll();
+	const src = { ...src0, index: async () => ({ ...(await src0.index()), levels: { step: 2, zoomOffset: 1 } }) };
+	const sink = { put() {}, evict() {}, merge() {} };
+	const run = async r => {
+		const jobs = []; let rng = -1;
+		const builder = async job => { jobs.push(job); return { origin: [139, 35], labels: [], bytes: 1000, hasB: job.kind === "b" }; };
+		const flow = createHpxVtFlow({ source: src, buildings: true, concurrency: 1e6, mergeWait: 5, topMinZoom: 16, zShift: 1.5, farPx: 560, bldRange: r, bldRangeMin: 1.25, bldRangeMinCap: 2, sink, builder, style: { layers: [], schema: { buildings: { layer: "buildings" } } }, onScene: (_s, i) => { rng = i.bldRange; } });
+		const cam = { center: TOKYO, zoom: 18, pitch: 75 * Math.PI / 180, bearing: 0 };
+		flow.update(cam, 1920, 1080); await sleep(5); flow.update(cam, 1920, 1080); await until(() => rng >= 0 && flow.stats().pending === 0, 4000);
+		const top = flow.stats().wanted; flow.destroy();
+		return { b: new Set(jobs.filter(j => j.kind === "b").map(j => j.npix)).size, rng, top };
+	};
+	const a = await run(Infinity), b = await run(5);
+	ok(a.rng === 0 && b.rng > 0 && b.b > 0 && b.b < a.b, `段飛ばしの束の東京 z18・75°：建物を取る N12 ${a.b} 枚 → 円（5 倍）の中 ${b.b} 枚・描き手への円 ${b.rng.toFixed(4)}°`);
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");
