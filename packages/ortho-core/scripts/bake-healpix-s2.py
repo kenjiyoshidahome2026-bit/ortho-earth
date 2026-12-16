@@ -224,7 +224,7 @@ def bake_unit(idx, f, ux, uy, out, q, fill):
                 if order > WMAX: break
                 a = lvl_a[sl]
                 if not (a > 0).any(): continue
-                if order == MAXO and not lvl_land[sl].any(): continue
+                if order + LOGW > 19 and not lvl_land[sl].any(): continue   # 12.4 m より細かい段は陸を含むタイルだけ（水だけは 12.4 m の段まで）
                 c = np.clip(np.rint(lvl_rgb[sl]), 0, 255).astype(np.uint8)
                 nn = npix(order, f, ux * base + ti, uy * base + tj)
                 rel = tile_rel(order, nn)
@@ -452,6 +452,10 @@ def phase_convert512(a):
     made = []
     for i, ((o, pn), kids) in enumerate(sorted(by_parent.items())):
         rgba = np.zeros((512, 512, 4), np.uint8)
+        if o == WMAX and len(kids) < 4:   # 子（N12・256）は水だけの所を書いていない＝その 1/4 は元の山の同じ段（256）を 2 倍に引き伸ばして埋める
+            same = os.path.join(src, tile_rel(o, pn))
+            if os.path.exists(same):
+                rgba[:] = np.asarray(Image.open(same).convert("RGBA").resize((512, 512), Image.BILINEAR))
         for ch, r in kids:
             cx, cy = ch & 1, ch >> 1
             rgba[cy * 256:(cy + 1) * 256, cx * 256:(cx + 1) * 256] = np.asarray(Image.open(os.path.join(src, r)).convert("RGBA"))
