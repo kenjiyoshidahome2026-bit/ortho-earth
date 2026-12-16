@@ -395,11 +395,12 @@ def phase_up(a):
     for p in os.listdir(out):
         if p.startswith("tiles-down-"):
             tiles |= {l.strip() for l in open(os.path.join(out, p)) if l.strip()}
-    finer = [r for r in tiles if int(r.split("/")[0][6:]) > WMAX]   # 前に N12 まで書いた区画の N12＝束に入れず消す
-    for r in finer:
-        try: os.remove(os.path.join(out, r))
-        except FileNotFoundError: pass
-    if finer: print(f"[s2] up: removed {len(finer)} tiles finer than Norder{WMAX}", flush=True)
+    finer = [r for r in tiles if int(r.split("/")[0][6:]) > WMAX]   # 前に N12 まで書いた区画の N12＝束に入れない（消すのは --delete-finer の時だけ・人の住む所を細かくする時に使える）
+    if a.delete_finer:
+        for r in finer:
+            try: os.remove(os.path.join(out, r))
+            except FileNotFoundError: pass
+    if finer: print(f"[s2] up: {'removed' if a.delete_finer else 'left out (kept on disk)'} {len(finer)} tiles finer than Norder{WMAX}", flush=True)
     tiles -= set(finer)
     have = {}
     for rel in tiles:
@@ -472,6 +473,7 @@ if __name__ == "__main__":
     ap.add_argument("--fill", default="neighbors", choices=["neighbors", "none"]); ap.add_argument("--box", default=None)
     ap.add_argument("--phase", default="down", choices=["down", "up", "convert512"])
     ap.add_argument("--tile", type=int, default=None, help="タイルの幅 256／512（既定 256）"); ap.add_argument("--src", default=None, help="convert512 の元（256 px の山）")
+    ap.add_argument("--delete-finer", action="store_true", help="--phase=up で max-order より細かい段のファイルを消す（既定は残す）")
     ap.add_argument("--max-order", type=int, default=None, help="書き出す最も細かい段（既定 11・12 まで）")
     ap.add_argument("--part", default=None, help="i/n：区画を n 等分した i 番目だけ焼く（0 から）")
     ap.add_argument("--prefetch", default=None, help="元のファイルを丸ごと落とす置き場（使い終わったら消す）")
