@@ -1002,7 +1002,10 @@ function syncCenterAlt() {
 	if (CGROUND && centerElevMode === undefined && centerElevFixed == null) return rebaseGround();
 	if (centerElevMode === undefined && centerElevFixed == null) return;
 	if (centerElevMode === "ground" && !noTerr) sampleGroundElev();   // 基図の無い地図（style 無し・基図の門の外）でも中心の地面を引く（基図圏の tiles.update の前でも呼ぶ＝二重は geKey で潰れる）
-	const v = centerElevMode === "ground" && !noTerr ? groundElevM : (centerElevFixed ?? 0);
+	// 地面に乗せる注視点は「描いている地面」の高さ（2026-12-16 Kenji「こうズームでまた陸がない」デンバー z18・真上）：真上（傾き 0.06 rad 未満）は地形を平らに描く（dispPf＝0）のに、
+	//   注視点だけ本当の地面（1,600 m）へ上げていた＝目が平らな地面より 1,600 m 上がり、z18 で目と注視点の間が数百 m の時、遠い側の切り口が平らな地面より手前に来て基図が全部消えた
+	//   （z17.5 で薄れ・z18 で消える・地形を切ると出る・少し傾けると出る）。rebaseGround（?cground=1）と同じく dispPf を掛ける＝傾けていくと地面と注視点が一緒に上がる
+	const v = centerElevMode === "ground" && !noTerr ? groundElevM * dispPf() : (centerElevFixed ?? 0);
 	if ((cam.centerAlt || 0) !== v) { cam.centerAlt = v; requestDraw(); updateUnderground(true); }   // 注視点の高さを付け替えた＝目が上下した＝地中の判定を取り直す（2026-12-16：開いた直後、海抜 0 の注視点で測った「潜っている」が、地面に乗せた後も残り、地面の高い所〈エドモントン 670 m・デンバー 1,600 m〉で画面が灰色のままだった）
 	if (centerElevMode === "ground" && !noTerr && (cam.groundAlt || 0) !== v) { cam.groundAlt = v; requestDraw(); }   // 地面に乗せた注視点＝其の下の地面も同じ高さ（画像窓の距離の物差し）
 }
