@@ -1002,7 +1002,10 @@ function syncCenterAlt() {
 	if (CGROUND && centerElevMode === undefined && centerElevFixed == null) return rebaseGround();
 	if (centerElevMode === undefined && centerElevFixed == null) return;
 	if (centerElevMode === "ground" && !noTerr) sampleGroundElev();   // 基図の無い地図（style 無し・基図の門の外）でも中心の地面を引く（基図圏の tiles.update の前でも呼ぶ＝二重は geKey で潰れる）
-	const v = centerElevMode === "ground" && !noTerr ? groundElevM : (centerElevFixed ?? 0);
+	// 地面に乗せる注視点は「描いている地面」の高さ（2026-12-16 Kenji「こうズームでまた陸がない」デンバー z18・真上）：真上（傾き 0.06 rad 未満）は地形を平らに描く（dispPf＝0）のに、
+	//   注視点だけ本当の地面（1,600 m）へ上げていた＝目が平らな地面より 1,600 m 上がり、z18 で目と注視点の間が数百 m の時、遠い側の切り口が平らな地面より手前に来て基図が全部消えた
+	//   （z17.5 で薄れ・z18 で消える・地形を切ると出る・少し傾けると出る）。rebaseGround（?cground=1）と同じく dispPf を掛ける＝傾けていくと地面と注視点が一緒に上がる
+	const v = centerElevMode === "ground" && !noTerr ? groundElevM * dispPf() : (centerElevFixed ?? 0);
 	if ((cam.centerAlt || 0) !== v) { cam.centerAlt = v; requestDraw(); updateUnderground(true); }   // 注視点の高さを付け替えた＝目が上下した＝地中の判定を取り直す（2026-12-16：開いた直後、海抜 0 の注視点で測った「潜っている」が、地面に乗せた後も残り、地面の高い所〈エドモントン 670 m・デンバー 1,600 m〉で画面が灰色のままだった）
 	if (centerElevMode === "ground" && !noTerr && (cam.groundAlt || 0) !== v) { cam.groundAlt = v; requestDraw(); }   // 地面に乗せた注視点＝其の下の地面も同じ高さ（画像窓の距離の物差し）
 }
@@ -1503,6 +1506,8 @@ let gpuFast = false;        // renderworker からの格付け通知（gpuTier�
 //（fast格付け機でズームがかえってモサつく実害＝ノッチの隙間は静止ではない）。
 let idleCalm = false, calmT: number | null = null;
 let moving = false, settleT: number | null = null;
+// 動いている間は注記を描かない（?lblmove=0・2026-12-16 Kenji「低スペックで、引いた時に密集した文字が残る」）＝止まってから置き直して出す。既定は今のまま
+const LBL_MOVE_OFF = /[?&]lblmove=0/.test(location.search);
 // 移動中は幾何を再結合しない（タイルのポップ＝チラチラ防止）。停止後に再結合。
 // PLATEAU LOD2 データ登録簿：寄ると自動で出す。bbox は自動トリガ用の緩い矩形（実描画は被覆マスクが実フットプリントに沿わせる）。
 // 全国 300 市区町村分は scripts/plateau-catalog-build.mjs で datacatalog API から生成＝public/plateau-sets.json を起動時に fetch。
@@ -1681,6 +1686,7 @@ function updateUnderground(force = false) {   // ~16Hz サンプラ（onMove か
 	const len = Math.hypot(st.eye[0], st.eye[1], st.eye[2]);
 	const [lon, lat] = betaToLonLat(st.eye);   // ★eye は β空間（cameraState が S⁻¹ 済み）＝β→測地緯度の一段だけ。生 asin=地心(−10km)・worldToLonLat=S⁻¹二重(+10km) はどちらも ?ell=1 で直下点が 10km 飛ぶ（8/15・9/21）
 	const eyeAltM = (len - 1) * EARTH_M;   // eye の海抜[m]（軌道は sea-level 球なので len-1 がそのまま高度）
+	const ugPf = dispPf();   // 描いている地面の高さ＝標高 × 傾きのフェード（2026-12-16 デンバー：傾き 8° で地面は 1,600 m の途中まで・注視点もそこ＝本当の標高で測ると「潜った」と誤って全面灰色）
 	const UG_TIMEOUT = Symbol("ug-timeout");
 	// 外来の DEM（setTerrain・Cesium の地形）がある地図は描いている地形と同じ出どころ（heightAt＝外来が先）と誇張で測る。旧＝既定の DTM だけ＝
 	// グランドキャニオンの谷の中・エベレストの際の目（Cesium の公式例 high-dynamic-range ほか）が既定の DTM の山に埋まった扱いで全面灰色（2026-10-29）
@@ -1693,7 +1699,7 @@ function updateUnderground(force = false) {   // ~16Hz サンプラ（onMove か
 			if (ugStale(st.eye)) { ugAgain = true; free(); return; }
 			ugEye = Array.from(st.eye);
 			if (clipFor("terrain") && clipDistanceM(clipFor("terrain")!, lon, lat, eyeAltM) < 0) return done(0, Infinity);   // 断面（#111）＝目が地形の面で切られた側（周りに地面が無い）＝地中でない
-			const d = eyeAltM - (+(h as number) || 0);   // 直下地表からの余裕[m]（d<0=地中）
+			const d = eyeAltM - (+(h as number) || 0) * ugPf;   // 直下の「描いている」地表からの余裕[m]（d<0=地中）
 			const x = Math.max(0, Math.min(1, (UG_FADE_TOP_M - d) / (UG_FADE_TOP_M - UG_FADE_FULL_M)));
 			done(x * x * (3 - 2 * x), d);   // smoothstep
 		})
@@ -1757,7 +1763,7 @@ function onMove() {
 	// 3D では地面アトラスの鍵（焼くスロット）が毎フレーム変わって全窓を焼き直し、中身も「粗い下地の水域あり／なし」で交互＝海岸の水域がちらつく（2 度描き）
 	if (mlLight && mlLight.anchor === "viewport" && cam.bearing !== lightBearingSent) sendLight();   // style の light（viewport の錨＝画面の上）＝方位が変わった時だけ
 	if (mlSky && skyHasExpr(mlSky) && cam.zoom !== skyZoomSent) sendSky();   // style の sky（B4）＝["zoom"] の式を持つ時だけ zoom が変わったら評価し直す
-	renderer.draw(cam, { skipBase: lastSkipBase, skipMain: mainStale(), noTerrain: false, terrainGate: false });   // 入力の瞬間に最新camをworkerへ（全球z<4も標高の塗りは描く）。terrainGate:false＝入力中はアトラス再構築を起こさない（停止時に一回だけ）
+	renderer.draw(cam, { skipBase: lastSkipBase, skipMain: mainStale(), noTerrain: false, terrainGate: false, hideLabels: LBL_MOVE_OFF });   // 入力の瞬間に最新camをworkerへ（全球z<4も標高の塗りは描く）。terrainGate:false＝入力中はアトラス再構築を起こさない（停止時に一回だけ）
 	// 知性の層(gint)は render worker が frame 末尾に同フレーム同カメラで描く（1canvas統合＝泳ぎ・チルト opacity 手当てとも消滅）。
 	clearTimeout(settleT);
 	settleT = setTimeout(function settle() {
@@ -2763,7 +2769,7 @@ function render() {
 	// terrainGate: 標高アトラスの再構築（窓選定108unproject＋staging＋セルfetch）は重い＝移動中は一切行わず、
 	// 停止時に一回だけ綺麗に作り直す（staging が旧アトラスを見せたまま静かに差し替える）。移動中の遅れは
 	// 縁フェードと R90/旧窓の残像が受け持つ＝「無理せず、描画終了時に綺麗に描く」方針。
-	renderer.draw(cam, { skipBase, skipMain: mainStale(), noTerrain: false, terrainGate: !moving });     // 先に最新camをworkerへ（全球でも標高の塗りは生かす）。印刷撮影中も標高アトラスは生かす＝真俯瞰(pitch0)で地形サーフェスは自然に平ら(elevScaleEff=0)なまま等高線だけ敷ける。海岸線は render worker が従属で追随
+	renderer.draw(cam, { skipBase, skipMain: mainStale(), noTerrain: false, terrainGate: !moving, hideLabels: LBL_MOVE_OFF && moving });     // 先に最新camをworkerへ（全球でも標高の塗りは生かす）。印刷撮影中も標高アトラスは生かす＝真俯瞰(pitch0)で地形サーフェスは自然に平ら(elevScaleEff=0)なまま等高線だけ敷ける。海岸線は render worker が従属で追随
 	// 全球ビュー（z<4）：基図(GSI)の詳細は不要＝タイル/結合/地形を止め、基図シーンを空に＝海岸線(gint)だけの軽い地球。
 	// これで pan 中も main の毎フレーム負荷（tiles.update/merge/terrain）が消える。
 	// 星空劇場（.world＝z<5）：逆相家具（日時計）の点灯と、紙の計器（#scale/#hint）の退場だけ。
