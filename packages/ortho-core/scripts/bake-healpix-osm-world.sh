@@ -25,6 +25,7 @@ if [ "${PLUS:-0}" = 1 ]; then O=bake-out/hpx/world-plus; FACES=faces-plus; EXPOR
 #   HPX_OUT＝ログ・タイルの山・束（pm/）の置き場（既定 bake-out/hpx/world か world-plus）
 #   HPX_EXPORT＝osmium export の設定（既定 $W/export.json か export-plus.json）・HPX_LAND＝陸の多角形の .shp・HPX_NAME＝束の名前の頭
 #   HPX_EXTRA＝焼き手へ足す引数（空白区切り・例 "--whole=buildings"）
+#     基図（主の束）は必ず HPX_EXTRA に "--ground-dem=<標高の置き場> --ground-order=9" を渡す（2026-12-17）＝トンネルの坑口の地面の高さ（属性 tun）。無いと坑口が付かない（焼き手が知らせる）
 #   別の worktree から回す時は、元データ（HPX_LAND など）を絶対パスで渡す（既定は repo の根からの相対＝その worktree の中を探す）
 # HPX_AUTHALIC=1（等積緯度）の時は HPX_FACES_DIR と HPX_OUT が要る＝geodetic の面の窓・geodetic の置き場と混ぜない
 FD=${HPX_FACES_DIR:-$W/$FACES}; EX=${HPX_EXPORT:-$W/$EXPORT}; NAME=${HPX_NAME:-$NAME}; EXTRA+=(${=HPX_EXTRA:-})

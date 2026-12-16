@@ -238,6 +238,7 @@ import type { PaintZoom } from "./paintzoom.ts";
 import { tileLocalToLonLat } from "./tile.ts";
 import { polygons, signedArea } from "./decode.ts";   // フラットgeom({coords,ends})→[flat, holes]（buildings と共用）
 import { SEA_FB_BASE } from "./scene.ts";
+import { parseTunnelPortals, writeTunnelHab } from "./tunnel.ts";   // トンネルの坑口から線の高さ（2026-12-17）
 
 // 組み立ての出力の伸びる型付き配列（層ごとに reset・最後に out() で必要な長さだけ写す）。旧＝JS の数の配列へ push して最後に Float32Array(配列)＝
 // 伸びるたびの付け替え・倍精度の箱・2 度目の写しが組み立ての GC の大半だった。Float32Array へ直に書く丸めは Float32Array(配列) と同じ（ビット同値）。
@@ -678,7 +679,12 @@ function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, si
 			const lg = eo && !dashPat && !lp ? lineGradientOf(L, zL, eo, pale) : null, lt = lp ?? lg;
 			const ctx: ExprContext = { zoom: zL, props: null, geom: null, vars: {}, origin: eo, state: undefined, feat: null, tile: geoTile(extent) };   // feature 間で使い回す（compile 済み evalExpr は ctx を保持しない＝安全）
 			const ptL = eo && !lg ? layerPaintTable("line", L.paint, eo) : null, pt = ptL && !(ptL.fs && stateOf) ? new PtRows(ptL, B.rid) : null;   // paint 表の (b) 類＝線分ごとの行（同上）・色の語を進みに使う層は持たない
+			// トンネルの層（metadata の "ortho:tunnel"）：地物が坑口（属性 tun）を持てば、その線分の高さを坑口と坑口を結ぶ直線にする（tunnel.ts・2026-12-17）
+			const tunL = !!L.metadata?.["ortho:tunnel"], tunR: [number, number, Float64Array][] = [];
+			let tunS = 0, tunP: Float64Array | null = null;
+			const tunEnd = (): void => { if (tunP && half.n > tunS) tunR.push([tunS, half.n, tunP]); tunP = null; };
 			for (const f of feats) {
+				if (tunL) { tunEnd(); tunS = half.n; tunP = parseTunnelPortals(f.props?.tun); }
 				ctx.props = f.props; ctx.geom = f.type; ctx.state = undefined; ctx.feat = f;   // filter は filterSortFeatures で済んでいる。feat＝distance（C2）
 				if (stateOf) ctx.state = stateOf(f);   // filter の後＝paint だけが読む
 				if (pt) pt.feat(f, half.n);
@@ -780,8 +786,10 @@ function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, si
 				}
 				}   // side
 			}
+			if (tunL) tunEnd();
 			if (half.n) {
 				const op: LineOp = { kind: "line", li, id: L.id, P1: P1.out(), P2: P2.out(), col: col.out(), half: half.out() };
+				if (tunR.length) { const hab = new Float32Array(half.n * 2); for (const [s0, s1, pp] of tunR) writeTunnelHab(hab, op.P1, op.P2, origin, s0, s1, pp); op.hab = hab; }   // 坑口の無い地物の線分は 0＝描く側が地面の標高を引く
 				if (off) { let any = uOff; for (let i = 0; !any && i < off.n; i += 3) if (off.a[i]) any = true; if (any) op.off = off.out(); }   // [off, tS, tE]×線分。ずらしが全部 0（式が今の z で 0）なら持たない（層で 1 つの値の層は持つ＝他の z で 0 でない）
 				if (jf) { op.jf = jf.out(); op.cj = cj; }
 				if (dist) { op.dist = dist.out(); if (gpuDash) { op.dash = gpuDash; op.dz = z; } }   // line-pattern（G-4）は距離だけ
