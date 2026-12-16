@@ -31,10 +31,14 @@ from rasterio.windows import Window
 S2_BUCKET = "https://esa-worldcover-s2.s3.eu-central-1.amazonaws.com/"
 MAP_BUCKET = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/"
 RES = 12000                      # 元の 1 度あたりの画素（0.3 秒角）
-MAXO, W, UNIT = 12, 256, 8       # 標本化の段（N12＝6.2 m で取り 2×2 平均で下ろす）・タイル幅・区画の段
+# タイルの幅 W（256／512・環境変数 S2_TILE で子プロセスへ）。標本化は画素の段 20（6.2 m）で固定し、2×2 平均で下ろす。
+# 段 MAXO＝標本化の画素がちょうどタイル幅になる段（256 なら 12・512 なら 11）。UNIT＝作業の区画（N8 の 1 セル＝4096 画素四方）
+PXO = 20
+W = int(os.environ.get("S2_TILE", "256")); LOGW = W.bit_length() - 1
+MAXO, UNIT = PXO - LOGW, 8
 # 書き出す最も細かい段（Kenji 2026-12-17 カード「全部 N11 止まり」＝Sentinel-2 の 10 m は N11 の 12.4 m でほぼ元の細かさ。
 # N12 は引き伸ばしだけ＝読む側で引き伸ばす）。標本化は N12 のまま（前に焼いた区画と同じ作り＝継ぎ目を出さない）。子プロセスへは環境変数で渡す
-WMAX = int(os.environ.get("S2_WRITE_MAX", "11"))
+WMAX = int(os.environ.get("S2_WRITE_MAX", str(19 - LOGW)))   # 既定＝画素 12.4 m の段（256 なら N11・512 なら N10）
 LAT_TOP, LAT_BOT = 82.8, -60.0   # 元の範囲（北緯 82.75° まで・南緯 60° まで）
 ATTR = "ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"
 
@@ -160,7 +164,7 @@ def unit_lonlat(f, ux, uy, n, K, S=16):
 
 def bake_unit(idx, f, ux, uy, out, q, fill):
     """N8 の区画 1 つ → N12〜N8 のタイル。返り値＝書いたタイルの相対パスの列"""
-    n = (1 << (MAXO - UNIT)) * W; K = MAXO + 8
+    n = (1 << (MAXO - UNIT)) * W; K = PXO
     lat, lon = unit_lonlat(f, ux, uy, n, K)      # [行＝iy, 列＝ix]・経度は区画の中で続けた値（日付変更線をまたいでも）
     inr = (lat < LAT_TOP) & (lat > LAT_BOT)
     if not inr.any(): return []
@@ -427,23 +431,57 @@ def phase_up(a):
     by = sum(os.path.getsize(os.path.join(out, r)) for r in tl)
     json.dump({"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "lat": "authalic",
                "source": "EqualTiles imagery from ESA WorldCover 2021 Sentinel-2 RGB composite", "attribution": ATTR,
-               "license": "CC-BY-4.0", "kind": "raster", "format": "webp", "width": W, "quality": a.quality,
+               "license": "CC-BY-4.0", "kind": "raster", "format": "webp", "width": W, "pixelOrder": WMAX + LOGW, "quality": a.quality,
                "minOrder": 0, "maxOrder": WMAX, "landMaxOrder": WMAX, "waterMaxOrder": WMAX if WMAX < MAXO else MAXO - 1,
                "orders": orders, "bytes": by, "tiles": len(tl), "tileList": "tiles.txt"},
               open(os.path.join(out, "index.json"), "w"), ensure_ascii=False)
     print(f"[s2] index.json: {len(tl)} tiles {by/1e9:.2f} GB", flush=True)
+
+def phase_convert512(a):
+    """256 px で焼いた山（--from）を 512 px の山（--out）に組み直す：512 の段 k＝256 の段 k+1 の 2×2。焼き直し無し（WebP の再圧縮 1 回）"""
+    src, out = a.src, a.out
+    rels = set()
+    for p in os.listdir(src):
+        if p.startswith("tiles-down-"): rels |= {l.strip() for l in open(os.path.join(src, p)) if l.strip()}
+    by_parent = {}
+    for r in rels:
+        o = int(r.split("/")[0][6:]); n = int(re.search(r"Npix(\d+)", r).group(1))
+        if UNIT + 1 <= o <= WMAX + 1: by_parent.setdefault((o - 1, n // 4), []).append((n & 3, r))
+    os.makedirs(out, exist_ok=True)
+    made = []
+    for i, ((o, pn), kids) in enumerate(sorted(by_parent.items())):
+        rgba = np.zeros((512, 512, 4), np.uint8)
+        for ch, r in kids:
+            cx, cy = ch & 1, ch >> 1
+            rgba[cy * 256:(cy + 1) * 256, cx * 256:(cx + 1) * 256] = np.asarray(Image.open(os.path.join(src, r)).convert("RGBA"))
+        rel = tile_rel(o, pn)
+        save_webp(os.path.join(out, rel), np.ascontiguousarray(rgba[..., :3]), rgba[..., 3], a.quality)
+        made.append(rel)
+        if i % 20000 == 0: print(f"[s2] convert512 {i}/{len(by_parent)}", flush=True)
+    with open(os.path.join(out, f"tiles-down-{a.face}.txt"), "a") as fh: fh.write("\n".join(made) + "\n")
+    if os.path.exists(os.path.join(src, "done.txt")):
+        import shutil; shutil.copy(os.path.join(src, "done.txt"), os.path.join(out, "done.txt"))
+    if os.path.exists(os.path.join(src, "sources.json")):
+        import shutil; shutil.copy(os.path.join(src, "sources.json"), os.path.join(out, "sources.json"))
+    print(f"[s2] convert512: {len(made)} tiles of 512 px from {len(rels)} of 256 px (done.txt copied)", flush=True)
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--face", type=int, default=0); ap.add_argument("--out", required=True)
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2)); ap.add_argument("--quality", type=int, default=80)
     ap.add_argument("--fill", default="neighbors", choices=["neighbors", "none"]); ap.add_argument("--box", default=None)
-    ap.add_argument("--phase", default="down", choices=["down", "up"])
+    ap.add_argument("--phase", default="down", choices=["down", "up", "convert512"])
+    ap.add_argument("--tile", type=int, default=None, help="タイルの幅 256／512（既定 256）"); ap.add_argument("--src", default=None, help="convert512 の元（256 px の山）")
     ap.add_argument("--max-order", type=int, default=None, help="書き出す最も細かい段（既定 11・12 まで）")
     ap.add_argument("--part", default=None, help="i/n：区画を n 等分した i 番目だけ焼く（0 から）")
     ap.add_argument("--prefetch", default=None, help="元のファイルを丸ごと落とす置き場（使い終わったら消す）")
     ap.add_argument("--downloads", type=int, default=12); ap.add_argument("--lookahead", type=int, default=24)
     a = ap.parse_args()
+    if a.phase == "convert512": a.tile = 512
+    if a.tile and a.tile != W:   # 幅は定数の組み立てに効く＝環境変数を付けて自分を起こし直す（子プロセスにも届く）
+        os.environ["S2_TILE"] = str(a.tile)
+        if a.max_order is not None: os.environ["S2_WRITE_MAX"] = str(a.max_order)
+        os.execv(sys.executable, [sys.executable] + sys.argv)
     if a.max_order is not None:
         os.environ["S2_WRITE_MAX"] = str(a.max_order); WMAX = a.max_order
-    phase_down(a) if a.phase == "down" else phase_up(a)
+    {"down": phase_down, "up": phase_up, "convert512": phase_convert512}[a.phase](a)
