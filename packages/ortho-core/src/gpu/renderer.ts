@@ -1445,11 +1445,13 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 		if (lxMz === lxMz) { f[o + 36] = lxMz - 1; f[o + 37] = lxMz; f[o + 38] = lxCam.zoom; f[o + 39] = lxCam.camDist; }
 		if (lxWg === lxWg) { f[o + 40] = lxWg; f[o + 41] = 1; f[o + 42] = lxCam.zoom; }   // lzW（wgsl）   // lzF（wgsl）＝その場所の z で minzoom の手前 1 から薄く出す   // 線幅を奥行きで絞る基準（wgsl の pzO.w）
 	}
-	function lxFill(role: number, key: string, fx: number[] | null, pat: string | null, origin: ArrayLike<number>, pzv: PzV | null = null, pt = 0): GPUBindGroup | null {
+	// noGnd＝地面アトラス（2D のラスタ重ね）を混ぜない（p0.z＝1・overFills の層）
+	function lxFill(role: number, key: string, fx: number[] | null, pat: string | null, origin: ArrayLike<number>, pzv: PzV | null = null, pt = 0, noGnd = false): GPUBindGroup | null {
 		let p: NonNullable<ReturnType<typeof pats.get>> | undefined;
 		if (pat) { p = patOf(pat) ?? undefined; if (!p) return null; }
-		const k = pat ? `${key}|${origin[0]},${origin[1]}` : key;   // 模様の位相はシーン原点に依る
+		const k = (pat ? `${key}|${origin[0]},${origin[1]}` : key) + (noGnd ? "|ng" : "");   // 模様の位相はシーン原点に依る
 		return lxSlot(role, k, pat || "", p ? p.view! : patDummyView, o => {
+			if (noGnd) lxCPU[o - 12 + 2] = 1;   // p0.z（lxSlot が役割の p0〜p2 を写した後・o は p0 から 12 語先）
 			lxFx(o, fx, false); lxPz(o, pzv, pt);
 			if (!p) return;
 			const dz = view.dashDz ?? 1, fz = Math.floor(lxCam.zoom - dz) + dz, n = 256 * 2 ** fz, W = p.bm.width / p.pr, H = p.bm.height / p.pr;
@@ -1763,6 +1765,11 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 		return wpal!;
 	};
 	let sea: { li: number; minzoom: number; li2?: number } = { li: -1, minzoom: Infinity };
+	// 重ねる絵（ラスタの over＝段彩・陰影・衛星画像）の後にもう一度描く塗りの層（style の層の添字）。2026-12-17 Kenji「core を変えるべき」：
+	// 段彩は基図の面を全部描いた上に重ねる＝湖の水も湖面の標高の色に染まっていた（ビクトリア湖 1,134 m が灰色）。style の層の metadata
+	// "ortho:over-raster": true で宣言した塗りだけ、重ねる絵の上に出す。道は 2 つ：地面へ焼く時（3D・アトラスとタイル単位）＝over の絵の後へ回す／
+	// 画面へ直に描く時（2D）＝塗りの色に地面アトラスを混ぜない（FILL_WGSL の p0.z・lxFill の noGnd）。空＝今までどおり
+	let overFills: Set<number> = new Set(), overFillsKey = "";
 	// 利用者の vector の層の差し込み（#123）＝ranges [[liLo, liHi, anchor]…]：user の枠の li がその範囲の op は、基図の li が anchor 以上の項の前に描く（表に無い＝今どおり基図の上）。rev＝アトラスの鍵
 	let userAnchor: { ranges: number[][]; rev: number } = { ranges: [], rev: 0 };
 	// 描画ごとの差し込みの計画（GL の userAnchorPlan と同じ）：host＝差し込む基図の枠（無ければ null＝全部最後）・anchors＝境の li（昇順）・anchorOf(user の li)＝境か Infinity
@@ -2370,8 +2377,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const foot = wantFills ? footMasks(cam) : [];
 		// タイル単位の地面の色の絵（bakeGroundCols）が読む中身と鍵。窓に依らない＝窓が動いても焼き直さない。gint の面（hook）と左右の分割は窓へしか焼けない＝その間は地面アトラスから
 		gndTileJob = { rasterOn, wantFills, seaOff, baseA, userIn, baseSlots, ok: !gnd.split && !hook,
-			sig: `${rasterOn ? rasterDraws!.rev : -1}|${wantFills ? sceneRev + ":" + baseSlots.join("") : -1}|${seaOff}|${baseA}|${bldFill.li}` + (userIn ? `|u${sceneRev}:${userAnchor.rev}` : "") };   // 間引きの足元（建物メッシュを間引いている間だけ）＝点く・消える・区が替わると焼き直す
-		const key = windowsKey(wins) + `|${rasterOn ? rasterDraws!.rev : -1}|${wantFills ? sceneRev + ":" + baseSlots.join("") : -1}|${seaOff}|${baseA}|${bldFill.li}|${hook ? (groundSig ? groundSig() : "") : -1}` + (userIn ? `|u${sceneRev}:${userAnchor.rev}` : "") + (foot.length ? `|f${foot.map(m => m.ward + ":" + m.rev).join(",")}` : "");   // userAnchor.rev＝差し込む位置が変わった（#123）
+			sig: `${rasterOn ? rasterDraws!.rev : -1}|${wantFills ? sceneRev + ":" + baseSlots.join("") : -1}|${seaOff}|${baseA}|${bldFill.li}|o${overFillsKey}` + (userIn ? `|u${sceneRev}:${userAnchor.rev}` : "") };   // 間引きの足元（建物メッシュを間引いている間だけ）＝点く・消える・区が替わると焼き直す
+		const key = windowsKey(wins) + `|${rasterOn ? rasterDraws!.rev : -1}|${wantFills ? sceneRev + ":" + baseSlots.join("") : -1}|${seaOff}|${baseA}|${bldFill.li}|o${overFillsKey}|${hook ? (groundSig ? groundSig() : "") : -1}` + (userIn ? `|u${sceneRev}:${userAnchor.rev}` : "") + (foot.length ? `|f${foot.map(m => m.ward + ":" + m.rev).join(",")}` : "");   // userAnchor.rev＝差し込む位置が変わった（#123）
 		if (key === gnd.key) { if (gnd.split) writeGndP(); return null; }   // 分割の位置（scene.splitPosition）・画面の幅は鍵に入らない＝分割中は毎フレーム書く（80 B）
 		// 動いている間の焼き直しの間引き（?gndhold=MS）：窓の鍵（zoom 1/4 段・中心の snap）が変わっても、前の焼きから MS 未満なら今のアトラスで描き続ける
 		// ＝窓が少し古い（縮尺が 1/4 段ずれる）だけ＝FS は画素を含む一番細かい窓を選ぶので絵は粗くなるだけ。静定（moving=false）の品質フレームで必ず焼く
@@ -2519,7 +2526,9 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 					}
 				};
 				// 塗りを焼く（基図の塗り＋利用者の塗り・差し込みの計画どおり）
-				const drawFills = () => {
+				// ph＝0：over の絵の前（overFills の層を除く）・1：over の絵の後（overFills の層だけ・利用者の塗りは描かない）
+				const skipOver = (li: number, user: boolean, ph: number): boolean => ph === 1 ? (user || !overFills.has(li)) : (!user && overFills.has(li));
+				const drawFills = (ph = 0) => {
 					if (!fills.length) return;
 					pass.setPipeline(atlasFillPipe!);
 					pass.setBindGroup(1, paramBG[ROLE.normal]);
@@ -2532,7 +2541,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 							pass.setBindGroup(3, ptBG());   // paint 表の (b) 類
 							pass.setVertexBuffer(0, md!.fillV.buf!); pass.setIndexBuffer(md!.fillI.buf!, "uint32");
 							for (const e of scene.md.layers) {
-								if (e.kind !== "fill" || !(pick ? pick(e) : e.li >= lo && e.li < hi) || e.pat) continue;   // 模様の塗り（S-P1-4/5）は 3D の地面アトラスには焼かない（ATLAS_FILL_WGSL は模様を読まない＝残る差・GL2 は焼く）
+								if (e.kind !== "fill" || !(pick ? pick(e) : e.li >= lo && e.li < hi) || e.pat || skipOver(e.li, user, ph)) continue;   // 模様の塗り（S-P1-4/5）は 3D の地面アトラスには焼かない（ATLAS_FILL_WGSL は模様を読まない＝残る差・GL2 は焼く）
 								const seaFB = seaFbReal(e.li) != null, waterC = e.li === sea.li || e.li === sea.li2;
 								if ((seaFB ? 1 : 0) !== gate) continue;
 								if (!user && (seaFB || waterC) && seaOff) continue;
@@ -2546,7 +2555,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 							continue;
 						}
 						for (const d of scene.draws) {
-							if (d.kind !== "fill" || !(pick ? pick(d) : d.li >= lo && d.li < hi)) continue;   // 範囲・利用者の群（#123）
+							if (d.kind !== "fill" || !(pick ? pick(d) : d.li >= lo && d.li < hi) || skipOver(d.li, user, ph)) continue;   // 範囲・利用者の群（#123）・over の後へ回す層
 							const seaFB = seaFbReal(d.li) != null, waterC = d.li === sea.li || d.li === sea.li2;
 							if ((seaFB ? 1 : 0) !== gate) continue;   // ゲート別に 2 周（uniform は dynamic offset＝ドロー毎の書換不要）
 							if (!user && (seaFB || waterC) && seaOff) continue;   // 海の点火ゲート（直描きと同じ）
@@ -2587,9 +2596,10 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 					}
 				};
 				drawTiles("under");
-				drawFills();
+				drawFills(0);
 				drawFoot();
 				drawTiles("over");
+				if (overFills.size) drawFills(1);   // 宣言した塗り（水など）を段彩・陰影の上へ
 				if (hook) {   // gint の面（ラスタ重ね（over）の上＝直描き（地形無し）で画面に描く時と同じ重なり。旧＝over の下＝Cesium の画像が GeoJSON の塗りを覆い傾けると消えた・2026-11-09）＝pass を切り、gint が自分の pass（stencil 付き）を同じエンコーダへ足す
 					pass.end();
 					try { gnd.faces += hook(cam, { enc, view: a.view0, size: a.size, win: a.win, index, ...(side ? { vp: [vx, vw] } : {}) }) | 0; } catch (e) { console.error("[gpu] ground hook", (e as Error)?.message); }
@@ -2702,44 +2712,50 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 					pass.setIndexBuffer(r.d.mesh.bIdx, "uint16"); pass.drawIndexed(r.d.mesh.count);
 				}
 			};
-			drawTiles("under");
-			for (const { slot, gate, at, user } of fills) {
-				const scene = scenes[slot], oL = scene.origin[0] - g.cLon, oB = scene.origin[1];
-				pass.setBindGroup(0, bg0Atl[slot]);
-				pass.setBindGroup(2, tileAtlBG, [at * RAS_SLOT]);
-				if (scene.md) {
-					pass.setPipeline(fillTilePipeMD!);
-					pass.setBindGroup(3, ptBG());
-					pass.setVertexBuffer(0, md!.fillV.buf!); pass.setIndexBuffer(md!.fillI.buf!, "uint32");
-					for (const e of scene.md.layers) {
-						if (e.kind !== "fill" || e.pat) continue;
-						const seaFB = seaFbReal(e.li) != null, waterC = e.li === sea.li || e.li === sea.li2;
+			// ph＝0：over の絵の前（overFills の層を除く）・1：over の絵の後（overFills の層だけ）＝アトラスの drawFills と同じ分け方
+			const skipOverT = (li: number, user: boolean, ph: number): boolean => ph === 1 ? (user || !overFills.has(li)) : (!user && overFills.has(li));
+			const drawFillsT = (ph: number): void => {
+				for (const { slot, gate, at, user } of fills) {
+					const scene = scenes[slot], oL = scene.origin[0] - g.cLon, oB = scene.origin[1];
+					pass.setBindGroup(0, bg0Atl[slot]);
+					pass.setBindGroup(2, tileAtlBG, [at * RAS_SLOT]);
+					if (scene.md) {
+						pass.setPipeline(fillTilePipeMD!);
+						pass.setBindGroup(3, ptBG());
+						pass.setVertexBuffer(0, md!.fillV.buf!); pass.setIndexBuffer(md!.fillI.buf!, "uint32");
+						for (const e of scene.md.layers) {
+							if (e.kind !== "fill" || e.pat || skipOverT(e.li, user, ph)) continue;
+							const seaFB = seaFbReal(e.li) != null, waterC = e.li === sea.li || e.li === sea.li2;
+							if ((seaFB ? 1 : 0) !== gate) continue;
+							if (!user && (seaFB || waterC) && seaOff) continue;
+							if (bldFill.li >= 0 && e.li === bldFill.li) continue;
+							pass.setBindGroup(1, e.pt ? ptAtlBG[e.pt - 1] : paramBG[ROLE.normal]);
+							pass.setVertexBuffer(1, scene.md.orgBuf, e.orgOff);
+							const bb = e.bbs;
+							for (let j = 0; j < e.counts.length; j++) {
+								if (bb && !bbHits(g, oL + bb[j * 4], oB + bb[j * 4 + 1], oL + bb[j * 4 + 2], oB + bb[j * 4 + 3], 0.01)) continue;   // このタイルに掛からない束
+								pass.drawIndexed(e.counts[j], 1, e.offsets![j] >> 2, 0, j);
+							}
+						}
+						continue;
+					}
+					pass.setPipeline(fillTilePipe!);
+					pass.setBindGroup(1, paramBG[ROLE.normal]);
+					for (const d of scene.draws) {
+						if (d.kind !== "fill" || skipOverT(d.li, user, ph)) continue;
+						const seaFB = seaFbReal(d.li) != null, waterC = d.li === sea.li || d.li === sea.li2;
 						if ((seaFB ? 1 : 0) !== gate) continue;
 						if (!user && (seaFB || waterC) && seaOff) continue;
-						if (bldFill.li >= 0 && e.li === bldFill.li) continue;
-						pass.setBindGroup(1, e.pt ? ptAtlBG[e.pt - 1] : paramBG[ROLE.normal]);
-						pass.setVertexBuffer(1, scene.md.orgBuf, e.orgOff);
-						const bb = e.bbs;
-						for (let j = 0; j < e.counts.length; j++) {
-							if (bb && !bbHits(g, oL + bb[j * 4], oB + bb[j * 4 + 1], oL + bb[j * 4 + 2], oB + bb[j * 4 + 3], 0.01)) continue;   // このタイルに掛からない束
-							pass.drawIndexed(e.counts[j], 1, e.offsets![j] >> 2, 0, j);
-						}
+						if (bldFill.li >= 0 && d.li === bldFill.li) continue;
+						pass.setVertexBuffer(0, d.bPos); pass.setVertexBuffer(1, d.bCol);
+						if (d.bIdx) { pass.setIndexBuffer(d.bIdx, "uint32"); pass.drawIndexed(d.count); } else pass.draw(d.count);
 					}
-					continue;
 				}
-				pass.setPipeline(fillTilePipe!);
-				pass.setBindGroup(1, paramBG[ROLE.normal]);
-				for (const d of scene.draws) {
-					if (d.kind !== "fill") continue;
-					const seaFB = seaFbReal(d.li) != null, waterC = d.li === sea.li || d.li === sea.li2;
-					if ((seaFB ? 1 : 0) !== gate) continue;
-					if (!user && (seaFB || waterC) && seaOff) continue;
-					if (bldFill.li >= 0 && d.li === bldFill.li) continue;
-					pass.setVertexBuffer(0, d.bPos); pass.setVertexBuffer(1, d.bCol);
-					if (d.bIdx) { pass.setIndexBuffer(d.bIdx, "uint32"); pass.drawIndexed(d.count); } else pass.draw(d.count);
-				}
-			}
+			};
+			drawTiles("under");
+			drawFillsT(0);
 			drawTiles("over");
+			if (overFills.size) drawFillsT(1);   // 宣言した塗り（水など）を段彩・陰影の上へ
 			pass.end();
 			if (levels > 1) genMips(t.col.tex, levels, enc);
 			t.col.sig = sig;
@@ -3859,7 +3875,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 				const roof = R && !C && d.li === bldFill.li;   // 影の間の真俯瞰＝建物の塗りは屋根＝影を受けない（地面の高さに描くと自分の屋根の影に沈む）
 				const role = userSlot ? ROLE.user : useFade ? (seaFB ? ROLE.fadeSeaFb : waterC ? ROLE.fadeWater : ROLE.fadeNormal) : (seaFB ? ROLE.seaFb : waterC ? ROLE.water : ROLE.normal);
 				const pz = pzOver.get(d.li) ?? d.pz, pm = pz ? pzEval(pz) : null;   // ズーム連続の色（V-Ph3＝S-P1-2）
-				const bg1 = d.lxk || pm ? lxFill(role, (d.lxk ?? "f") + pzKey(pm, 0), d.fx, d.pat, scenes[slot].origin, pm) : paramBG[role];
+				const ng = !userSlot && overFills.has(d.li);   // 段彩・陰影を混ぜない塗り（overFills）
+				const bg1 = d.lxk || pm || ng ? lxFill(role, (d.lxk ?? "f") + pzKey(pm, 0), d.fx, d.pat, scenes[slot].origin, pm, 0, ng) : paramBG[role];
 				if (!bg1) return;   // 模様の画像がまだ無い層＝描かない（MapLibre・GL2 と同じ）
 				const fp = roof ? (terrainDepth ? P.fillTest : P.fillOff) : fillPipe; if (!fp) return;   // 進行描き（?warmpipe=3）＝コンパイル中の層は飛ばす
 				pass.setPipeline(fp);   // 直描きは 2D だけ（3D の塗りは地面アトラス側）
@@ -3909,7 +3926,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 				const PM = roof ? mdPipeSet("p", S) : MDX!;
 				const role = seaFB ? ROLE.seaFb : waterC ? ROLE.water : ROLE.normal;
 				const pz = pzOver.get(e.li) ?? e.pz, pm = pz ? pzEval(pz) : null;   // ズーム連続の色（V-Ph3＝S-P1-2）・pt＝表を読む（paint 表の (b) 類）
-				const bg1 = e.lxk || pm || e.pt ? lxFill(role, (e.lxk ?? "f") + pzKey(pm, e.pt), e.fx, e.pat || null, scenes[slot].origin, pm, e.pt) : paramBG[role];
+				const ng = slot !== "user" && overFills.has(e.li);   // 段彩・陰影を混ぜない塗り（overFills）
+				const bg1 = e.lxk || pm || e.pt || ng ? lxFill(role, (e.lxk ?? "f") + pzKey(pm, e.pt), e.fx, e.pat || null, scenes[slot].origin, pm, e.pt, ng) : paramBG[role];
 				if (!bg1) return;   // 模様の画像がまだ無い層＝描かない
 				pass.setPipeline(terrainDepth ? PM.fillTest : PM.fillOff);
 				pass.setBindGroup(0, bg0[slot]);
@@ -4531,6 +4549,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			case "meshLight": meshLight = data && Array.isArray((data as NonNullable<typeof meshLight>).dir) && (data as NonNullable<typeof meshLight>).sh ? data as NonNullable<typeof meshLight> : null; break;   // Cesium の模型の照明（@ortho-earth/cesium の setMeshLighting）
 			case "light":   light = data && Array.isArray((data as NonNullable<typeof light>).dir) ? data as NonNullable<typeof light> : null; break;   // style の light（B3・MapLibre の setLight）＝メッシュの陰影（PB の sl0/sl1・gl は u_light*）。fx.pbr の経路は太陽＋環境光のまま（#46 段 2）
 			case "sea":     sea = { ...sea, ...(data as Partial<typeof sea>) }; break;
+			case "overFills": { const lis = ((data as { lis?: number[] } | null)?.lis ?? []).filter(Number.isInteger); overFills = new Set(lis); overFillsKey = lis.join(","); break; }   // 重ねる絵の後に描く塗り（上の overFills）
 			case "shadow":  shadow = { ...shadow, ...(data as Partial<typeof shadow>) }; if (!shadow.on) shadowFree(); break;   // 建物の影（{on, time?, darkness?}）＝消灯で資源を返す
 			case "clip":    clip = normClip(data as Parameters<typeof normClip>[0]); if (!clip) clipFree(); break;   // 断面（#111）＝群か群の配列（{vertical, horizontal, box, planes, param, targets, cap, edge}・clip.js normClip）＝消して資源を返す
 			case "post":    post = (data as PostFrameOptions | null) || null; break;

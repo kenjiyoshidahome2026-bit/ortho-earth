@@ -3,6 +3,8 @@
 // zoom は Norder＋3 で評価される（Norder 12＝z15）。色は unmap（Protomaps v4 の style）と同じ静かな色域。破線を使わない。
 // landuse と places は追加の束（osm-world-plus）にある。無ければその層が描かれないだけ。行政界は焼きに無い＝低倍率の国名と都市名はエンジンの標準の地球（worldContent）が出す。
 // unmap（apps/unmap/style.ts）と同じ値。アプリは他のアプリの src を読まない＝写してある
+/** 水の面を段彩・陰影の上に描く（core の描き手が style の metadata "ortho:over-raster" を読む・2026-12-17）。?waterover=0＝前（段彩が湖を染める） */
+const OVER_RASTER_WATER = typeof location === "undefined" || new URLSearchParams(location.search).get("waterover") !== "0";
 export const COLORS = {
 	earth: "#f2efe8", water: "#b2cad9", building: "#dcd6cd",
 	forest: "#d9e6cf", grass: "#e6ecd6", park: "#d6e6c8",
@@ -141,7 +143,7 @@ export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; s
 		{ id: "landuse-grass", type: "fill", "source-layer": "landuse", filter: kindIs("grass", "golf_course", "cemetery"), paint: { "fill-color": C.grass } },
 		{ id: "landuse-forest", type: "fill", "source-layer": "landuse", filter: kindIs("forest"), paint: { "fill-color": C.forest } },
 		{ id: "landuse-park", type: "fill", "source-layer": "landuse", filter: kindIs("park"), paint: { "fill-color": C.park } },
-		{ id: "water", type: "fill", "source-layer": "water", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": C.water } },
+		{ id: "water", type: "fill", "source-layer": "water", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": C.water }, ...(OVER_RASTER_WATER ? { metadata: { "ortho:over-raster": true } } : {}) },   // 水は段彩・陰影の上（湖が湖面の標高の色に染まらない・2026-12-17・?waterover=0 で前）
 		{ id: "waterway", type: "line", "source-layer": "water", filter: ["==", ["geometry-type"], "LineString"], paint: { "line-color": "#9dbbd0", "line-width": W([9, 0.5], [12, 1.0], [15, 1.8]) } },
 		// 建物の足形の塗りは置かない（2026-12-05）：塗りは地面の絵に焼き込まれ、z19〜20 で拡大すると壁の根元にギザギザの段が出た（Kenji のスクショ）。
 		//   建物は下の schema（押し出し）だけで描く＝z15〜16 の足形も押し出しの屋根を平らにした物（BUILDINGS_HEIGHT_ZOOM）。地面の絵に建物を焼く手間も無くなる

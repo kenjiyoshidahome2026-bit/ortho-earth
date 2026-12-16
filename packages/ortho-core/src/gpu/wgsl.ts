@@ -643,6 +643,8 @@ fn fillColor(in0: FillOut) -> vec4f {
 	let pt = textureSample(patTex, patSamp, fract((P.patP.xy + in.pat) * P.patP.zw));
 	if (P.patP.z > 0.0) { af *= pt.a; in.color = vec4f(select(vec3f(0.0), pt.rgb / max(pt.a, 1e-6), pt.a > 0.0), in.color.a); }
 	if (af <= 0.003) { discard; }
+	// p0.z＝1：地面アトラス（2D のラスタ重ね＝段彩・陰影・衛星画像）を混ぜない塗り（style の metadata "ortho:over-raster"・水が湖面の標高の色に染まらない・2026-12-17）。P は uniform＝一様な分岐
+	if (P.p0.z > 0.5) { return vec4f(mix(cogTexMix0(in.color.rgb, in.cuv), F.fogColor, in.fog) * af, af); }
 	return vec4f(mix(gndMix0(cogTexMix0(in.color.rgb, in.cuv), in.guv0, in.guv1, in.guv2, in.guv3, in.pos.x), F.fogColor, in.fog) * af, af);   // ユーザ COG／地面アトラス（2D のラスタ重ね）＝塗りの上・線/建物/ラベルの下
 }
 @fragment fn fs(in: FillOut) -> @location(0) vec4f {
@@ -2398,6 +2400,7 @@ export const FILL_SH_WGSL = deriveWgsl(FILL_WGSL, [
 	["\t@location(9) guv3: vec2f,\n};", "\t@location(9) guv3: vec2f,\n\t@location(10) sc: vec4f,\n};"],
 	["\to.pos = p;\n\to.color = a_color;", "\to.pos = p;\n\to.sc = shClip(rel + (F.originPt - SH.anchor.xyz));\n\to.color = a_color;"],
 	["mix(gndMix0(cogTexMix0(in.color.rgb, in.cuv), in.guv0, in.guv1, in.guv2, in.guv3, in.pos.x), F.fogColor, in.fog)", "mix(shShade(gndMix0(cogTexMix0(in.color.rgb, in.cuv), in.guv0, in.guv1, in.guv2, in.guv3, in.pos.x), in.sc), F.fogColor, in.fog)"],
+	["mix(cogTexMix0(in.color.rgb, in.cuv), F.fogColor, in.fog) * af, af); }", "mix(shShade(cogTexMix0(in.color.rgb, in.cuv), in.sc), F.fogColor, in.fog) * af, af); }"],
 ], "FILL_SH_WGSL") + SHADOW_WGSL(2);
 export const LINE_SH_WGSL = deriveWgsl(LINE_WGSL, [
 	["\t@location(6) fog: f32,\n};", "\t@location(6) fog: f32,\n\t@location(7) sc: vec4f,\n};"],
