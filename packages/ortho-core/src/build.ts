@@ -655,7 +655,9 @@ function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, si
 			const offExpr = L.paint?.["line-offset"] === 0 ? null : L.paint?.["line-offset"], off = offExpr != null || gapExpr != null ? B.off : null; if (off) off.n = 0;   // 0＝ずらさない層（端と継ぎも効く）
 			// ズーム連続（V-Ph3＝S-P1-2）＝描き手が今の z で色・線幅・ずらしを差し替える。uOff＝ずらしが層で 1 つの値（paintzoom.ts）＝描き手が uniform で置く
 			// ＝今の z で 0 でも角の継ぎ（tS/tE）を持つ・シェーダの破線と並べる（GL2 の線分プールの語 6 が空く）
-			const pzL = eo ? layerPaintZoom("line", L.paint, eo) : null, uOff = !!(off && pzL?.of != null);
+			const pzL = eo ? layerPaintZoom("line", L.paint, eo) : null;
+			if (pzL && L.minzoom != null && L.metadata?.["ortho:lzFade"]) pzL.mz = L.minzoom;   // その場所の z で出し入れ（2026-12-16）＝minzoom は入口でエンジンの z に直っている（描き手の z と同じ目盛り）
+			const uOff = !!(off && pzL?.of != null);
 			// 端と継ぎ（S-P1-1）：丸でない層だけ線分に隣の点 [P0, P3] を添える。ずらす層（line-offset・line-gap-width）は今は丸のまま（角の継ぎは miterSlides）
 			const cj = lineCapJoin(L.layout, zL, eo), jf = !off && cj & 15 ? B.jf : null; if (jf) jf.n = 0;
 			// line-dasharray [線, 間隔, …]：走行距離の位相を保って線分を刻む。

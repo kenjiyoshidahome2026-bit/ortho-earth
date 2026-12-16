@@ -14,6 +14,7 @@ import { HPX_FACE_SIDE_M } from "@ortho-earth/core/hpxhypso";
 import type { ReliefBake } from "./relief-bake.ts";
 /** Norder → 幅 512 の 1 枚が同じ実寸になるメルカトルの z（＝Norder ＋ log2(赤道の全周 ÷ 面の辺)≒ ＋2.62） */
 const HPX_Z_OFF = Math.log2(40075016.686 / HPX_FACE_SIDE_M);
+const SHADE_FIX = !(typeof location !== "undefined" && /[?&]shadefix=0/.test(location.search));
 
 import { pm, heightAt, shadeTile } from "./relief-pure.ts";
 import type { HillshadeParams, ShadeInput } from "./relief-pure.ts";
@@ -100,7 +101,9 @@ export function createHillshadeProvider({ dem, paint = {}, fetchFn = (u, init) =
 				const t = await tile(z, x, y);
 				if (!acs.has(id)) return;
 				if (!t) { stats.empty++; port.postMessage({ id, bitmap: null }); return; }
-				const zEq = z + HPX_Z_OFF + Math.log2(512 / t.n);
+				// 陰影の強さの z（MapLibre の補正＝z が低いほど勾配を強める）は標高の実の細かさで（2026-12-16 Kenji「山の色がコロコロ変わらないように」）：
+				//   束に無い段（親から引き伸ばした・標高の束は奇数段だけ）は 1 段粗い所の z で＝引き伸ばしで緩んだ斜面を強め、段が替わっても濃さが跳ねない。?shadefix=0 で前
+				const zEq = z + HPX_Z_OFF + Math.log2(512 / t.n) - (t.stored === false && SHADE_FIX ? 1 : 0);
 				let bitmap: ImageBitmap | null | undefined;
 				// 絵づくりは worker で（bake・2026-12-03）＝勾配の直し（画素ごとの三角関数）と陰の色でメインスレッドを止めない。worker が使えなければその場で作る
 				if (bake) try { bitmap = await bake({ kind: "shade", z, x, y, n: t.n, zEq, p }, t.h); stats.worker = (stats.worker || 0) + 1; } catch { bitmap = undefined; }
