@@ -31,7 +31,10 @@ from rasterio.windows import Window
 S2_BUCKET = "https://esa-worldcover-s2.s3.eu-central-1.amazonaws.com/"
 MAP_BUCKET = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/"
 RES = 12000                      # 元の 1 度あたりの画素（0.3 秒角）
-MAXO, W, UNIT = 12, 256, 8       # 最も細かい段・タイル幅・区画の段
+MAXO, W, UNIT = 12, 256, 8       # 標本化の段（N12＝6.2 m で取り 2×2 平均で下ろす）・タイル幅・区画の段
+# 書き出す最も細かい段（Kenji 2026-12-17 カード「全部 N11 止まり」＝Sentinel-2 の 10 m は N11 の 12.4 m でほぼ元の細かさ。
+# N12 は引き伸ばしだけ＝読む側で引き伸ばす）。標本化は N12 のまま（前に焼いた区画と同じ作り＝継ぎ目を出さない）。子プロセスへは環境変数で渡す
+WMAX = int(os.environ.get("S2_WRITE_MAX", "11"))
 LAT_TOP, LAT_BOT = 82.8, -60.0   # 元の範囲（北緯 82.75° まで・南緯 60° まで）
 ATTR = "ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium"
 
@@ -207,13 +210,14 @@ def bake_unit(idx, f, ux, uy, out, q, fill):
     alpha = np.where(has, 255, 0).astype(np.float32)
     if not has.any(): return []
     written = []
-    # N12：陸を含むタイルだけ書く（水だけは N11 まで）
+    # WMAX より細かい段は作るが書かない。WMAX が MAXO（12）の時だけ、N12 は陸を含むタイルだけ書く（水だけは N11 まで）
     lvl_rgb, lvl_a, lvl_land = rgb, alpha, land
     for order in range(MAXO, UNIT - 1, -1):
         m = lvl_a.shape[0] // W; base = 1 << (order - UNIT)
         for tj in range(m):
             for ti in range(m):
                 sl = (slice(tj * W, (tj + 1) * W), slice(ti * W, (ti + 1) * W))
+                if order > WMAX: break
                 a = lvl_a[sl]
                 if not (a > 0).any(): continue
                 if order == MAXO and not lvl_land[sl].any(): continue
@@ -387,6 +391,12 @@ def phase_up(a):
     for p in os.listdir(out):
         if p.startswith("tiles-down-"):
             tiles |= {l.strip() for l in open(os.path.join(out, p)) if l.strip()}
+    finer = [r for r in tiles if int(r.split("/")[0][6:]) > WMAX]   # 前に N12 まで書いた区画の N12＝束に入れず消す
+    for r in finer:
+        try: os.remove(os.path.join(out, r))
+        except FileNotFoundError: pass
+    if finer: print(f"[s2] up: removed {len(finer)} tiles finer than Norder{WMAX}", flush=True)
+    tiles -= set(finer)
     have = {}
     for rel in tiles:
         m = re.match(r"Norder(\d+)/Dir\d+/Npix(\d+)\.webp", rel)
@@ -418,7 +428,7 @@ def phase_up(a):
     json.dump({"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "lat": "authalic",
                "source": "EqualTiles imagery from ESA WorldCover 2021 Sentinel-2 RGB composite", "attribution": ATTR,
                "license": "CC-BY-4.0", "kind": "raster", "format": "webp", "width": W, "quality": a.quality,
-               "minOrder": 0, "maxOrder": MAXO, "landMaxOrder": MAXO, "waterMaxOrder": MAXO - 1,
+               "minOrder": 0, "maxOrder": WMAX, "landMaxOrder": WMAX, "waterMaxOrder": WMAX if WMAX < MAXO else MAXO - 1,
                "orders": orders, "bytes": by, "tiles": len(tl), "tileList": "tiles.txt"},
               open(os.path.join(out, "index.json"), "w"), ensure_ascii=False)
     print(f"[s2] index.json: {len(tl)} tiles {by/1e9:.2f} GB", flush=True)
@@ -429,8 +439,11 @@ if __name__ == "__main__":
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2)); ap.add_argument("--quality", type=int, default=80)
     ap.add_argument("--fill", default="neighbors", choices=["neighbors", "none"]); ap.add_argument("--box", default=None)
     ap.add_argument("--phase", default="down", choices=["down", "up"])
+    ap.add_argument("--max-order", type=int, default=None, help="書き出す最も細かい段（既定 11・12 まで）")
     ap.add_argument("--part", default=None, help="i/n：区画を n 等分した i 番目だけ焼く（0 から）")
     ap.add_argument("--prefetch", default=None, help="元のファイルを丸ごと落とす置き場（使い終わったら消す）")
     ap.add_argument("--downloads", type=int, default=12); ap.add_argument("--lookahead", type=int, default=24)
     a = ap.parse_args()
+    if a.max_order is not None:
+        os.environ["S2_WRITE_MAX"] = str(a.max_order); WMAX = a.max_order
     phase_down(a) if a.phase == "down" else phase_up(a)
