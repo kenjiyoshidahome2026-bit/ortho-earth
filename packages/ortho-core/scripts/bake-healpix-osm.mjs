@@ -42,6 +42,7 @@ import { decodeMVT } from "../src/decode.ts";
 import { openPMTiles } from "./lib/pm-read.mjs";
 import { readChunks, linesSync, stallWatch } from "./lib/read-chunks.mjs";
 import { writeTileList } from "./lib/tile-list.mjs";
+import { tunnelPortals, tunnelAttr } from "./lib/tunnel-portals.mjs";
 import { topoSimplify } from "./lib/hpx-topo.mjs";
 import { createHpxDem, checkHpxDemIndex } from "../src/elevation/hpxdem.ts";
 import { prepareOsmHeights, osmHeightDir, plateauDir, gsiBuildingHeight } from "./lib/gsi-height.mjs";
@@ -87,7 +88,15 @@ const STEP = +opt("step", 1), ZOOM_OFFSET = +opt("zoom-offset", 1), onGrid = k =
 //   （2026-12-10・Kenji「建物 1 棟に地面の標高を N9 だけから焼き込む」＝描く時の標高引きと、届く順の沈み・浮きを無くす）。基準点＝外周の頂点の平均
 const GROUND_DEM = opt("ground-dem") ? path.resolve(ROOT, opt("ground-dem")) : null, GROUND_ORDER = +opt("ground-order", 9);
 const TOPO = process.argv.includes("--topo"), TOPO_LAYERS = new Set(["landuse", "water", "earth"]);
+// トンネルの坑口（2026-12-17・Kenji 2026-12-15 の決定＝次回の基図の焼きで必須）：roads 層のトンネル（is_tunnel）の way は働き手が切らずに親へ返し、親が全部を読み終えてから
+//   端と端でつないで 1 本のトンネルにまとめ、坑口（まとまりの端）とその地面の高さ（--ground-dem の Norder --ground-order）を属性 tun に付けて切る（lib/tunnel-portals.mjs）。
+//   描く側はトンネルの線の高さを坑口と坑口を結ぶ直線にする（packages/ortho-core/src/tunnel.ts）。--ground-dem が無い時は坑口を付けない（知らせる）。--no-tunnel-portals で前のまま
+const TUNNELS = !process.argv.includes("--no-tunnel-portals");
 if (!(MAX >= MIN && MIN >= 0 && MAX <= 14)) { console.error("--order ≥ --min-order ≥ 0・--order ≤ 14"); process.exit(1); }
+
+let gdem = null;
+const groundDem = () => gdem ??= createHpxDem({ index: checkHpxDemIndex((j => ({ faces: Array.from({ length: 12 }, (_, face) => ({ face, file: `face${face}.pmtiles` })), ...j }))(JSON.parse(fs.readFileSync(path.join(GROUND_DEM, "index.json"), "utf8")))),   /* 詰める前の束（faces が無い）も読む */ lowMem: true,
+	fetchRaw: async (o, n) => { const f = path.join(GROUND_DEM, hpxPath(o, n, "hpxd")); return fs.existsSync(f) ? new Uint8Array(fs.readFileSync(f)) : null; } });
 
 /** OSM の layer（立体交差の上下・-5〜5 の整数）を、0 でない時だけ持たせる＝高架・地下の線の高さの手掛かり（描く側が地面の高さに足す） */
 function osmLayer(t, p) { const l = parseInt(String(t.layer ?? ""), 10); if (l && l >= -5 && l <= 5) p.layer = l; }
@@ -150,6 +159,7 @@ function classifyPoly(t) {
 // 仮の束：タイルの行（"order/npix \t 層 \t 種別 \t 属性 \t 座標"）を、祖先の束ごとのファイルへ（粗い段＝top・Norder 6〜7＝Norder 6 の祖先・それより細かい段＝Norder 8 の祖先）。開いたままの口は持たない。
 function worker() {
 	const ID = workerData.id, buf = new Map(), CODE = { point: "n", line: "l", polygon: "a" }, TYPE = { n: "point", l: "line", a: "polygon" }; let buffered = 0, pieces = 0;
+	const held = [];   // 親へ返すトンネルの way（坑口を決めてから切る）
 	const flush = () => { for (const [k, a] of buf) fs.appendFileSync(path.join(TMP, `${k}.w${ID}.tsv`), a.join("")); buf.clear(); buffered = 0; };
 	const anc = (t, lv) => { const c = cellOf(t.order, t.npix); return nestOf(lv, c.face, c.ix >> (t.order - lv), c.iy >> (t.order - lv)); };
 	function put(t, layer, props) {
@@ -211,7 +221,9 @@ function worker() {
 			if (kind === "mixed" ? g.type === "LineString" || g.type === "MultiLineString" : kind === "lines") {
 				const cls = classifyLine(t); if (!cls) continue;
 				const coords = g.type === "LineString" ? [g.coordinates] : g.type === "MultiLineString" ? g.coordinates : null; if (!coords) continue;
-				used++; emit({ type: "line", coords }, cls);
+				used++;
+				if (TUNNELS && cls.layer === "roads" && cls.props.is_tunnel && (!ONLY || ONLY.has("roads"))) { held.push({ parts: coords, cls }); continue; }   // 坑口は親が全部を見てから
+				emit({ type: "line", coords }, cls);
 			} else {
 				const cls = kind === "land" ? { layer: "earth", min: MIN, max: LAND_MAX, props: { kind: "earth" }, nameFrom: 99 } : classifyPoly(t); if (!cls) continue;
 				const polys = g.type === "Polygon" ? [g.coordinates] : g.type === "MultiPolygon" ? g.coordinates : null; if (!polys) continue;
@@ -250,9 +262,6 @@ function worker() {
 		}
 		return { seen, used, bpieces };
 	}
-	let gdem = null;
-	const groundDem = () => gdem ??= createHpxDem({ index: checkHpxDemIndex((j => ({ faces: Array.from({ length: 12 }, (_, face) => ({ face, file: `face${face}.pmtiles` })), ...j }))(JSON.parse(fs.readFileSync(path.join(GROUND_DEM, "index.json"), "utf8")))),   /* 詰める前の束（faces が無い）も読む */ lowMem: true,
-		fetchRaw: async (o, n) => { const f = path.join(GROUND_DEM, hpxPath(o, n, "hpxd")); return fs.existsSync(f) ? new Uint8Array(fs.readFileSync(f)) : null; } });
 	async function pack(files) {   // 1 つの束（働き手ごとのファイルの組）→ タイル。返り＝[相対パス, 大きさ] の列
 		// 記憶を抑える：まず行を文字列のままタイルごとに分け（＝ファイルの大きさ程度）、座標の配列に開くのは 1 タイルずつ（開いた配列は文字列の 20 倍ほど重い＝束ごと開くと全国で 100 GB 級になった・2026-11-27）
 		const by = new Map(), made = [];
@@ -304,7 +313,8 @@ function worker() {
 	}
 	parentPort.on("message", m => {
 		if (m.raw) m.rows = Buffer.from(m.raw.buffer, m.raw.byteOffset, m.raw.byteLength).toString("utf8").split("\n");   // 生の塊（行の切れ目で終わる）＝行に割るのは働き手
-		if (m.rows) { const p0 = pieces, used = cut(m.kind, m.rows, m.cols); parentPort.postMessage({ cut: 1, seen: m.rows.length, used, pieces: pieces - p0 }); }
+		if (m.rows) { const p0 = pieces, used = cut(m.kind, m.rows, m.cols); parentPort.postMessage({ cut: 1, seen: m.rows.length, used, pieces: pieces - p0, tunnels: held.splice(0) }); }
+		else if (m.tlines) { const p0 = pieces; for (const t of m.tlines) emit({ type: "line", coords: t.parts }, t.cls); parentPort.postMessage({ cut: 1, seen: 0, used: 0, pieces: pieces - p0 }); }   // 坑口を付けたトンネル
 		else if (m.gsi) { const p0 = pieces, r = cutGsi(m.gsi); parentPort.postMessage({ cut: 1, seen: r.seen, used: r.used, pieces: pieces - p0, bpieces: r.bpieces }); }
 		else if (m.bgroups) { const p0 = pieces; for (const g of m.bgroups) emit({ type: "polygon", coords: g.coords }, { layer: "buildings", min: MAX, max: MAX, props: withHeight(g.props, g.coords), nameFrom: 0, whole: true }); parentPort.postMessage({ cut: 1, seen: 0, used: 0, pieces: pieces - p0 }); }
 		else if (m.flush) { flush(); parentPort.postMessage({ flushed: 1 }); }
@@ -359,6 +369,30 @@ async function main() {
 	const st = { lines: { seen: 0, used: 0 }, multipolygons: { seen: 0, used: 0 }, land: { seen: 0, used: 0 }, mixed: { seen: 0, used: 0 }, points: { seen: 0, used: 0 } }; let pieces = 0, lastTick = 0;
 	const stopWatch = stallWatch(() => st.lines.seen + st.multipolygons.seen + st.land.seen + st.mixed.seen + st.points.seen + pieces, +opt("stall-warn", 600), "読む・切る");   // --stall-warn=<秒>（既定 600・0 で無し）
 	const tick = force => { const now = Date.now(); if (!force && now - lastTick < 2000) return; lastTick = now; process.stdout.write(`\r線 ${st.lines.seen} 件（採った ${st.lines.used}）・面 ${st.multipolygons.seen} 件（採った ${st.multipolygons.used}）・混ざり ${st.mixed.seen} 件（採った ${st.mixed.used}）・陸 ${st.land.seen} 件・タイルの切れ ${pieces}・${((now - t0) / 1000).toFixed(0)} 秒   `); };
+	const tunnelWays = [];
+	const keepTunnels = r => { if (r.tunnels?.length) for (const t of r.tunnels) tunnelWays.push(t); };
+	// トンネル：つないで坑口を決め、坑口の地面の高さを引いて属性 tun を付け、働き手に切らせる
+	async function feedTunnels() {
+		if (!tunnelWays.length) return;
+		const t1 = Date.now(), ps = tunnelPortals(tunnelWays.map(w => ({ parts: w.parts, group: w.cls.props.kind === "rail" ? "r" : "h" })));
+		const hs = new Map(); let withTun = 0;
+		if (!GROUND_DEM) console.warn(`\n  トンネル ${tunnelWays.length} 本：--ground-dem が無い＝坑口を付けない（描く側は地面に沿わせる）`);
+		const jobs = []; let batch = [];
+		for (let i = 0; i < tunnelWays.length; i++) {
+			const w = tunnelWays[i], p = ps[i];
+			if (GROUND_DEM && p) {
+				const h = [];
+				for (const q of p) { const k = q[0] + "," + q[1]; let v = hs.get(k); if (v === undefined) { v = await groundDem().height(q[0], q[1], GROUND_ORDER); hs.set(k, v); } h.push(v); }
+				if (h.every(Number.isFinite)) { w.cls = { ...w.cls, props: { ...w.cls.props, tun: tunnelAttr(p, h) } }; withTun++; }
+			}
+			batch.push(w);
+			if (batch.length >= 2000) { jobs.push(run({ tlines: batch }).then(r => { pieces += r.pieces; tick(); })); batch = []; const r = room(); if (r) await r; }
+		}
+		if (batch.length) jobs.push(run({ tlines: batch }).then(r => { pieces += r.pieces; tick(); }));
+		await allOf(jobs);
+		console.log(`\n  トンネル：way ${tunnelWays.length} 本・坑口を付けた ${withTun} 本・坑口 ${hs.size} 点・${((Date.now() - t1) / 1000).toFixed(0)} 秒`);
+		tunnelWays.length = 0;
+	}
 	async function feed(layer, file, want) {
 		let input, ogr = null;
 		if (file) input = Readable.from(readChunks(file));   // FIFO は同期読み（lib/read-chunks.mjs）
@@ -378,7 +412,7 @@ async function main() {
 		const jobs = []; let rows = [], cols, first = true, pend = null;
 		if (layer === "mixed") {   // 行に割らずに塊のまま配る（親の readline が詰まりになった＝ヨーロッパの試し焼き・2026-11-29）。塊は改行で終わる所で切る
 			let parts = [], size = 0, tail = null;
-			const sendRaw = () => { const raw = Buffer.concat(parts, size); parts = []; size = 0; jobs.push(run({ kind: layer, raw }).then(r => { st[layer].seen += r.seen; st[layer].used += r.used; pieces += r.pieces; tick(); })); };
+			const sendRaw = () => { const raw = Buffer.concat(parts, size); parts = []; size = 0; jobs.push(run({ kind: layer, raw }).then(r => { st[layer].seen += r.seen; st[layer].used += r.used; pieces += r.pieces; keepTunnels(r); tick(); })); };
 			for await (const chunk of file ? readChunks(file) : input) {
 				const i = chunk.lastIndexOf(10);
 				if (i < 0) { tail = tail ? Buffer.concat([tail, chunk]) : chunk; continue; }
@@ -391,7 +425,7 @@ async function main() {
 			if (size) sendRaw();
 			await allOf(jobs); return;
 		}
-		const send = () => { const n = rows; rows = []; jobs.push(run({ kind: layer, rows: n, cols }).then(r => { st[layer].seen += r.seen; st[layer].used += r.used; pieces += r.pieces; tick(); })); };
+		const send = () => { const n = rows; rows = []; jobs.push(run({ kind: layer, rows: n, cols }).then(r => { st[layer].seen += r.seen; st[layer].used += r.used; pieces += r.pieces; keepTunnels(r); tick(); })); };
 		for await (let s of readline.createInterface({ input, crlfDelay: Infinity })) {
 			if (first) { first = false; if (/^"?WKT"?,/.test(s)) { cols = s.split(",").map(c => c.replace(/^"|"$/g, "")); continue; } }   // 1 行目が列名なら CSV（そうでなければ GeoJSONSeq）
 			if (cols) {   // 引用符の中の改行で行が割れていたら、次の行とつなぐ（引用符の数が奇数＝まだ中）
@@ -440,6 +474,7 @@ async function main() {
 	if (!PACK_ONLY && !GSI) await fpt();
 	if (MIXED && !PACK_ONLY) await feed("mixed", MIXED, []);
 	if (LAND && !PACK_ONLY && (!ONLY || ONLY.has("earth"))) await feed("land", null, []);
+	if (!PACK_ONLY) await feedTunnels();
 	if (!PACK_ONLY) { idle.length = 0; await Promise.all(ws.map(w => new Promise(done => { w.job = { done }; w.postMessage({ flush: 1 }); })));   // 全員の残りを書き出す（1 人ずつ名指しで＝返事で空きに戻る）
 	}
 	stopWatch(); tick(true);

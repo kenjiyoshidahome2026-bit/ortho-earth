@@ -33,12 +33,15 @@ export async function bakeLineHeights(p: TilePayload, order: number, npix: numbe
 	const hs = await g.dem.surfaceHeights(order, npix, lons, lats, hpxGroundError(order, width, g.errorPx, g.minErrorM), { maxOrder: g.maxOrder ?? null });
 	if (!hs) return;
 	k = 0;
+	const pre = new Map<object, Float32Array>();   // 坑口から決めた高さ（build.ts の tun・2026-12-17）は地面で上書きしない＝トンネル全体を結ぶ直線のまま
 	for (const op of lines) if (op.kind === "line") {
+		if (op.hab) pre.set(op, op.hab);
 		const hab = new Float32Array(op.half.length * 2);
 		for (let i = 0; i < hab.length; i++) { const h = hs[k++]; hab[i] = Number.isFinite(h) ? h + HAB_BIAS : 0; }
 		op.hab = hab;
 	}
 	if (tunnels?.size) straightenTunnels(lines, tunnels, Math.cos(oy * Math.PI / 180));
+	for (const [op, h0] of pre) { const h = (op as { hab: Float32Array }).hab; for (let i = 0; i < h0.length; i++) if (h0[i] > 0) h[i] = h0[i]; }
 }
 
 /** トンネルの線（tunnels＝その層の li）を地面に沿わせず、坑口と坑口の間を直線（長さに比例）で結ぶ（2026-12-12・Kenji「トンネル内は直線で描く方がリアリティがあります」）。
