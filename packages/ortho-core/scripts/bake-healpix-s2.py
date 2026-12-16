@@ -15,6 +15,7 @@
 #   python3 packages/ortho-core/scripts/bake-healpix-s2.py --face=0 --out=bake-out/hpx/s2-2021 --jobs=10           # N12〜N8（重い）
 #   python3 packages/ortho-core/scripts/bake-healpix-s2.py --face=0 --out=bake-out/hpx/s2-2021 --phase=up           # N7〜N0 ＋ tiles.txt・index.json
 #   … --box=lon0,lat0,lon1,lat1  で範囲を絞った試し焼き
+#   途中で止める：touch <out>/STOP（走っている区画を焼き終えて終わる・落とし途中の元は .part の続きから）→ 同じコマンドで続きから
 import argparse, io, json, math, os, re, sys, time, urllib.parse, urllib.request
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
@@ -296,10 +297,14 @@ def fetch(url, dest):
     import subprocess
     tmp = dest + ".part"
     for attempt in range(5):
-        r = subprocess.run(["curl", "-sS", "-f", "--retry", "5", "-o", tmp, url])
+        # -C -：途中まで落ちた .part の続きから（回線の切り替え・止めて再開でも初めからやり直さない）。3 回目からは初めから
+        if attempt >= 2 and os.path.exists(tmp): os.remove(tmp)
+        r = subprocess.run(["curl", "-sS", "-f", "-C", "-", "--retry", "8", "--retry-all-errors", "--retry-delay", "5", "-o", tmp, url])
         if r.returncode == 0: os.replace(tmp, dest); return os.path.getsize(dest)
         time.sleep(5 * (attempt + 1))
     raise RuntimeError(f"download failed {url}")
+
+T_START = time.time()   # これより前の STOP は前の回の残り
 
 def phase_down(a):
     out = a.out; os.makedirs(out, exist_ok=True)
@@ -321,7 +326,14 @@ def phase_down(a):
         for u in need[b]: ref[u] = ref.get(u, 0) + 1
     if cache:
         os.makedirs(cache, exist_ok=True)
+        keep = {os.path.basename(u) for u in ref}   # 止めて再開した時：もう使わない落とし済みを片付ける（使う物と .part は残して続きから）
+        for x in os.listdir(cache):
+            if x.removesuffix(".part") not in keep: os.remove(os.path.join(cache, x))
         print(f"[s2] prefetch: {len(ref)} source files", flush=True)
+    # 途中で止める：<out>/STOP を置くと、新しい区画と新しい落としを始めず、走っている区画を焼き終えてから終わる（同じコマンドで続きから）
+    stop_p = os.path.join(out, "STOP")
+    if os.path.exists(stop_p) and os.path.getmtime(stop_p) < T_START: os.remove(stop_p); print("[s2] removed an old STOP file", flush=True)
+    stopping = False
     from concurrent.futures import ThreadPoolExecutor
     dl = ThreadPoolExecutor(a.downloads) if cache else None
     dfut = {}; got_bytes = 0
@@ -332,13 +344,19 @@ def phase_down(a):
     t0 = time.time(); nb = 0; nxt = 0; running = {}
     with ProcessPoolExecutor(a.jobs) as ex, open(done_p, "a") as dlog, open(os.path.join(out, f"tiles-down-{a.face}.txt"), "a") as tl:
         while nb < len(blocks):
+            if not stopping and os.path.exists(stop_p):
+                stopping = True
+                if dl:
+                    for fu in dfut.values(): fu.cancel()   # まだ始まっていない落としは取り消す（落としている最中の物は .part の続きで再開）
+                print(f"[s2] STOP: finishing {len(running)} running blocks, then exit", flush=True)
+            if stopping and not running: break
             # 先読み：走っている区画＋次の区画のファイルを、未使用の落とし済みが上限を超えない範囲で頼む
             k = nxt
-            while cache and k < len(blocks) and k < nxt + a.lookahead:
+            while cache and not stopping and k < len(blocks) and k < nxt + a.lookahead:
                 for u in need[blocks[k]]: want(u)
                 k += 1
             # 揃った区画から走らせる（順番どおり・同時 jobs 個まで）
-            while nxt < len(blocks) and len(running) < a.jobs:
+            while not stopping and nxt < len(blocks) and len(running) < a.jobs:
                 b = blocks[nxt]
                 if cache and not all(u in dfut and dfut[u].done() for u in need[b]): break
                 if cache:
@@ -357,7 +375,10 @@ def phase_down(a):
                 el = time.time() - t0
                 dsz = sum(os.path.getsize(os.path.join(cache, x)) for x in os.listdir(cache)) / 1e9 if cache else 0
                 print(f"[s2] {nb}/{len(blocks)} block {bx},{by} tiles {len(rels)} {dt:.0f}s  elapsed {el/60:.1f} min  eta {el/nb*(len(blocks)-nb)/60:.0f} min  cache {dsz:.1f} GB", flush=True)
-    if dl: dl.shutdown()
+    if dl: dl.shutdown(cancel_futures=True)
+    if stopping:
+        os.remove(stop_p) if os.path.exists(stop_p) else None
+        print(f"[s2] stopped: {nb}/{len(blocks)} blocks this run. Run the same command to continue.", flush=True)
 
 def phase_up(a):
     """N8 のタイルから N7〜N0 を作り、tiles.txt と index.json を書く"""
