@@ -309,7 +309,10 @@ def phase_down(a):
         for l in open(done_p):
             if l.strip(): done.add(l.split()[0])
     box = tuple(map(float, a.box.split(","))) if a.box else None
-    blocks = sorted([(bx, by) for by in range(32) for bx in range(32) if f"{a.face}/{bx}/{by}" not in done and block_hit(idx, a.face, bx, by, box)], key=lambda b: zorder(*b))
+    allb = sorted([(bx, by) for by in range(32) for bx in range(32) if block_hit(idx, a.face, bx, by, box)], key=lambda b: zorder(*b))
+    if a.part:   # 機械を分けて焼く：Z 順に並べた区画を n 等分した i 番目（続きの区画＝元のファイルの重なりが少ない）
+        pi, pn = map(int, a.part.split("/")); L = len(allb); allb = allb[pi * L // pn:(pi + 1) * L // pn]
+    blocks = [b for b in allb if f"{a.face}/{b[0]}/{b[1]}" not in done]
     print(f"[s2] face {a.face}: N5 blocks to bake {len(blocks)} (done {len(done)})", flush=True)
     cache = os.path.abspath(a.prefetch) if a.prefetch else None
     need = {b: (block_files(idx, a.face, *b, box) if cache else set()) for b in blocks}
@@ -405,6 +408,7 @@ if __name__ == "__main__":
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2)); ap.add_argument("--quality", type=int, default=80)
     ap.add_argument("--fill", default="neighbors", choices=["neighbors", "none"]); ap.add_argument("--box", default=None)
     ap.add_argument("--phase", default="down", choices=["down", "up"])
+    ap.add_argument("--part", default=None, help="i/n：区画を n 等分した i 番目だけ焼く（0 から）")
     ap.add_argument("--prefetch", default=None, help="元のファイルを丸ごと落とす置き場（使い終わったら消す）")
     ap.add_argument("--downloads", type=int, default=12); ap.add_argument("--lookahead", type=int, default=24)
     a = ap.parse_args()
