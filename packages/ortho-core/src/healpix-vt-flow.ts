@@ -220,6 +220,12 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 	const underCover = (): UT[] => underOf(floor ? [...shown, ...want] : [...shown, ...failedWant()]);
 
 	/** 見える範囲のタイルを選ぶ（今の視点・飛行の行き先の両方に使う）。state は変えない */
+	// 建物を出す円の半径（度）：物差し＝画面の右端の中点が落ちる地面までの距離（傾けても縮まない向き）× 対角/幅 × bldRange。
+	//   下限＝最も細かい段の 1 辺 × bldRangeMin（寄った視点で広げる）・ただし画面の範囲の bldRangeMinCap 倍まで
+	function bldRangeDeg(cam: CameraPose, W: number, H: number, c: [number, number], maxOrder: number): number {
+		const st = cameraState(cam, W, H), e = unproject(st, W, H / 2), r0 = e ? arcDeg(c, e) : Infinity, rs = bldRange * r0 * Math.hypot(W, H) / W, rMin = bldRangeMin * 58.6 / 2 ** maxOrder;
+		return Math.max(rs, Math.min(rMin, bldRangeMinCap * rs));
+	}
 	function choose(cam: CameraPose, W: number, H: number, lift: { groundR?: number; farR?: number }, stk: Set<number>): { want: HpxTile[]; split: Set<number>; far: (t: HpxTile) => boolean; rangeDeg: number; center: [number, number] } {
 		let want: HpxTile[] = [], sticky = stk, far: (t: HpxTile) => boolean = () => false, rangeDeg = 0, center: [number, number];
 		if (!index || !faces) return { want, split: sticky, far, rangeDeg, center: [cam.center[0], cam.center[1]] };
@@ -234,6 +240,12 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));
 			// 段飛ばしでは最も細かい段（建物入り）が topMinZoom より手前の z でも選ばれる（N12＝z13〜15）＝段を下げず、建物だけ描かない（2026-12-10：z14 で建物が立っていた）
 			sticky = split; far = cam.zoom < topMinZoom ? () => true : () => false; rangeDeg = 0;
+			// 建物を出す円（bldRange）を段飛ばしの束にも（2026-12-16 Kenji「M1 でビルの表示が遅い」）：#1441 でこの枝を足した時に円を通さず、
+			//   見えている N12 全部の建物を取っていた（東京 z18・75° で 47 枚・z19・75° で 61 枚＝円の中は 11 枚・6 枚）。段は粗くしない（建物だけ外す）
+			if (bldRange < Infinity && cam.zoom >= topMinZoom) {
+				const range = bldRangeDeg(cam, W, H, center, index.maxOrder);
+				if (range < Infinity) { rangeDeg = range; far = (t: HpxTile) => arcDeg(center, nestToLonLat(t.order, t.npix) as number[]) - 41.5 / 2 ** t.order > range; }
+			}
 		} else {
 			const split = new Set<number>();
 			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: capOrder(cam.zoom, deep ? Math.max(top0, deep.maxOrder) : top0), ...(deep ? { maxOrderAt: (o: number, n: number) => o < deep.coverOrder ? capOrder(cam.zoom, Math.max(top0, deep.maxOrder)) : capOrder(cam.zoom, hpxInDeep(deep, o, n) ? deep.maxOrder : top0) } : {}), sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
@@ -242,7 +254,7 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 			far = () => false; rangeDeg = 0;
 			if (bldRange < Infinity && want.some(t => t.order === topAt(t)) && index.maxOrder > index.minOrder) {
 				// 物差し＝画面の右端の中点が落ちる地面までの距離（傾けても縮まない向き）× 対角/幅
-				const st = cameraState(cam, W, H), e = unproject(st, W, H / 2), r0 = e ? arcDeg(center, e) : Infinity, rs = bldRange * r0 * Math.hypot(W, H) / W, rMin = bldRangeMin * 58.6 / 2 ** index.maxOrder, range = Math.max(rs, Math.min(rMin, bldRangeMinCap * rs)), rangeT = Math.max(rs, rMin);   // 下限＝最も細かい段の 1 辺 × bldRangeMin（寄った視点で広げる）・ただし画面の範囲の bldRangeMinCap 倍まで
+				const st = cameraState(cam, W, H), e = unproject(st, W, H / 2), r0 = e ? arcDeg(center, e) : Infinity, rs = bldRange * r0 * Math.hypot(W, H) / W, rMin = bldRangeMin * 58.6 / 2 ** index.maxOrder, range = bldRangeDeg(cam, W, H, center, index.maxOrder), rangeT = Math.max(rs, rMin);
 				if (range < Infinity) {
 					rangeDeg = range;
 					const farAt = (r: number) => (t: HpxTile) => arcDeg(center, nestToLonLat(t.order, t.npix) as number[]) - 41.5 / 2 ** t.order > r;   // タイルの中心までの角距離 − 半分の対角（1 辺 ≈ 58.6°/2^order）
