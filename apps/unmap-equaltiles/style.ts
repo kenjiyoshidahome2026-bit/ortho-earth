@@ -145,11 +145,12 @@ export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; s
 		{ id: "landuse-grass", type: "fill", "source-layer": "landuse", filter: kindIs("grass", "golf_course", "cemetery"), paint: { "fill-color": C.grass } },
 		{ id: "landuse-forest", type: "fill", "source-layer": "landuse", filter: kindIs("forest"), paint: { "fill-color": C.forest } },
 		{ id: "landuse-park", type: "fill", "source-layer": "landuse", filter: kindIs("park"), paint: { "fill-color": C.park } },
-		{ id: "water", type: "fill", "source-layer": "water", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": C.water }, ...(OVER_RASTER_WATER ? { metadata: { "ortho:over-raster": true } } : {}) },   // 水は段彩・陰影の上（湖が湖面の標高の色に染まらない・2026-12-17・?waterover=0 で前）
+		// 川の線は湖の塗り（water）の下（2026-12-17 Kenji「湖の中にある川の中央線は消してもいい」）＝湖を貫く川の芯は湖の塗りに隠れる。
 		// 川の線は種別ごとに、焼きが決めた段（bake-healpix-osm.mjs の WATERWAY：川 7・運河 9・小川と水路 11）＋3 の z から（2026-12-17 Kenji「この z では大きな川だけ」）。
 		//   12/16 の焼き直しで、段飛ばしの束の始まりの段を「次の段へ繰り上げ」から「前の段へ繰り下げ」にした（湖を Norder 4 に入れるため）＝川が 1 段粗い Norder 6 にも入り、四国・中国を引いた z で細い川が網になった。
 		//   minzoom はタイルの段の z（Norder＋3）で効く＝Norder 6（z9）のタイルからは落ち、川は Norder 8 のタイルから＝前の束と同じ見え方。焼き直しは要らない
 		...WATERWAY_FROM.map(([id, kinds, mz]) => ({ id, type: "line" as const, "source-layer": "water", minzoom: mz, filter: ["all", ["==", ["geometry-type"], "LineString"], kindIs(...kinds)], paint: { "line-color": "#9dbbd0", "line-width": W([9, 0.5], [12, 1.0], [15, 1.8]) } })),
+		{ id: "water", type: "fill", "source-layer": "water", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": C.water }, ...(OVER_RASTER_WATER ? { metadata: { "ortho:over-raster": true } } : {}) },   // 水は段彩・陰影の上（湖が湖面の標高の色に染まらない・2026-12-17・?waterover=0 で前）
 		// 建物の足形の塗りは置かない（2026-12-05）：塗りは地面の絵に焼き込まれ、z19〜20 で拡大すると壁の根元にギザギザの段が出た（Kenji のスクショ）。
 		//   建物は下の schema（押し出し）だけで描く＝z15〜16 の足形も押し出しの屋根を平らにした物（BUILDINGS_HEIGHT_ZOOM）。地面の絵に建物を焼く手間も無くなる
 		// 道（2026-12-12・Kenji「道のデータをもう少し綺麗に見えるよう、トンネルのデータを含めて」）：
