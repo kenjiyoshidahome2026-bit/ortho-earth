@@ -112,7 +112,7 @@ interface OverlayRec { canvas: OffscreenCanvas; mod: OverlayModule | null; queue
 /** pick の答えの 1 件（モジュールが返した物に name を足す） */
 type OverlayHit = { distance?: number; [k: string]: unknown };
 /** draw の opts（main が描くたびに送る）・overlayAdd の opts */
-type RwOpts = { depth?: boolean; noTerrain?: boolean; terrainGate?: boolean; skipMain?: boolean; [k: string]: unknown };
+type RwOpts = { depth?: boolean; noTerrain?: boolean; terrainGate?: boolean; skipMain?: boolean; hideLabels?: boolean; [k: string]: unknown };
 /** main → render worker の 1 通（type ごとに使う欄だけ・set の data は cmd ごとに形が違う＝使う所で読む） */
 interface RwMsg {
 	type: string; cmd?: string; data?: unknown; prop?: string; layer?: string | null; name?: string; id?: number;
@@ -904,6 +904,7 @@ function drawLabels(): boolean {
 	if (!labelLayer || !cam) return false;
 	if (labelsWait) return false;   // 書体が開くまで注記は描かない（canvas は空のまま）
 	if (textSink) { const sp = textInPass && (cam.pitch || 0) < 0.02 ? renderer?.textSplit?.() ?? -1 : -1; textSink.mid = sp >= 0 ? (li => li < sp) : null; }
+	if (opts?.hideLabels) { labelLayer.clear(); return false; }   // 動いている間は注記を描かない（?lblmove=0）＝止まった次のフレームで置き直す
 	const animating = opts?.skipMain ? (labelLayer.clear(), false) : labelLayer.draw(cam);
 	if (!opts?.skipMain) { const ls = labelLayer.stats(); labEma = labEma ? labEma * 0.9 + ls.drawMs * 0.1 : ls.drawMs; labCollide = ls.collideMs; labN = ls.labels; labGlyphs = ls.glyphs;
 		const lw = labWin; lw.f++; lw.loop += ls.loopMs; lw.line += ls.lineMs; lw.end += ls.endMs; lw.cands = ls.cands;
