@@ -177,8 +177,8 @@ export function nightifyStyle<S extends { layers: Layer[] }>(style: S): S {
 
 // ---- 全球の雲の層（2026-12-18 Kenji「雲は全球入れていいんじゃない？」）：夜の灯とは別の raster の層（同じ雲量の束）。
 //   昼＝白い雲（濃い所で DAY_OP）・夜＝暗い青灰色（濃い所で op＝?cloudop）。mode：day＝全部昼・night＝全部夜・sun＝太陽高度で混ぜる（薄明 0°〜−12°）。
-//   寄ると ?cloudz=a,b（既定 3.5,5）で消える。北極の撮っていない所は雲なし
-export let CLOUD_FULL = 3.5, CLOUD_END = 5;
+//   寄ると ?cloudz=a,b（既定 2.5,3.5）で消える。北極の撮っていない所は雲なし
+export let CLOUD_FULL = 2.5, CLOUD_END = 3.5;   // 12/18 Kenji「雲も夜と同じ(2.5〜3.5)でいいんじゃ」（前 3.5,5）
 export function setCloudZoom(a: number, b: number): void { if (Number.isFinite(a) && Number.isFinite(b) && b > a) { CLOUD_FULL = a; CLOUD_END = b; } }
 const DAY_RGB = [250, 251, 253], DAY_OP = 0.82, CLOUD_ATTR = "Clouds: NASA GIBS / Suomi NPP VIIRS 2016-09-20";
 function cloudPort(base: string, mode: "day" | "night" | "sun", nightOp: number, sun?: SunAt): MessagePort {
