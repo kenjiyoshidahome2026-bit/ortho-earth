@@ -3,7 +3,7 @@
 //   どちらも installer が読む分だけを構造で書く（globe.js が持つ他のメンバーは書かない）。installer ごとの deps／live は install.ts が Pick で選ぶ。
 //   batch 3（globe.js → globe.ts）ではここが createGlobe の中の変数の注釈の元になる。
 import type { MLLayer, parseViewHash, resolveVectorSource, sourceFeatures, splitMapLibreStyle } from "@ortho-earth/core";
-import type { DemSource } from "@ortho-earth/core";
+import type { DemSource, HpxDem } from "@ortho-earth/core";
 import type { FlightController, InputController } from "@ortho-earth/core";
 import type { CameraPose } from "@ortho-earth/core/camera";
 import type { Clock } from "@ortho-earth/ephem/clock";
@@ -590,6 +590,8 @@ export interface GlobeLive {
 	EXT: ExtStyle | null;
 	demSpec: TerrainSpec | null;
 	demMain: DemSource | null;
+	/** EqualTiles の標高の読み手（共通の worker の窓口）＝setTerrain の equaltiles-dem も main で復号しない */
+	hpxDemOf: (url: string) => HpxDem;
 	geGen: number; geBusy: boolean; geKey: string;
 	elevGen: number;
 	noTerr: boolean;

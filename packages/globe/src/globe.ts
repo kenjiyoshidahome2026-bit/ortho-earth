@@ -1820,7 +1820,7 @@ const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxI
 // tile worker への口（1 本に 1 つ）と混み具合（基図の 1 枚と標高の頼みの合計・SharedArrayBuffer）を渡す＝空いた worker が次を作る。控えの予算は今の ground worker の合計と同じ（192 MB・低メモリ 64 MB）を本数で割る。
 // EqualTiles の標高（equaltiles-dem）の頁だけ＝V2（それ以外の地図）には口も送らない（Kenji 2026-12-11「V2 には影響無いように」）。?demworker=0／?groundworker=0 は前からの切り分け（描画のスレッドで読む）
 const DEM_POOL = (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" && !/[?&](demworker|groundworker)=0/.test(location.search);
-if (DEM_POOL) { const port = pipelineDemPort((LOW_MEM ? 32 : 128) * 1048576); renderWorker.postMessage({ type: "groundPorts", ports: [port], n: POOL_WORKERS }, [port]); }   // 描画の worker の地形・地面は 1 本の口で main の共通の列へ
+if (DEM_POOL) { const port = pipelineDemPort(qNum(/[?&]dempoolmb=(\d+)/, LOW_MEM ? 32 : 128) * 1048576); renderWorker.postMessage({ type: "groundPorts", ports: [port], n: POOL_WORKERS }, [port]); }   // 描画の worker の地形・地面は 1 本の口で main の共通の列へ
 const setPipelineStyle: GlobeScope["setPipelineStyle"] = (st, keep) => { setPipelineStyle0(st, keep); if (!keep) sendUserAnchors(); sendPtFsLayers(st); sendOverFills(st); };
 // 重ねる絵（段彩・陰影・衛星画像）の後にもう一度描く塗り（2026-12-17・湖の水が段彩に染まる件）＝style の層の metadata "ortho:over-raster": true の塗り。
 // 添字（li）は基図の style の層の順＝style が変わるたび（ここ）に送り直す。宣言が無ければ空＝描く順は今までどおり
@@ -3091,7 +3091,10 @@ const map = { cam, renderer, mapEl, destroy, clock,   // flyTo は installCamera
 // 表示中の地形変位と同式（TERR_EXAG/EARTH_M × pitchフェード＝renderer elevScaleEff と同形・cityFlatは撤去済み）。
 // 標高は heightAt を100m格子でメモ（非同期＝到着まで0m、次フレームで乗る。キーはマーカー/pop地点のみ＝有界）。
 // 外来の標高タイル（#36）＝1 点の標高は main で DEM の最大ズームを直に読む（範囲外・無効は既定の標高へ）
-let demMain: GlobeLive["demMain"] = DEM0 ? createDemSource(DEM0 as Parameters<typeof createDemSource>[0]) : null, demSpec: GlobeLive["demSpec"] = DEM0;
+// EqualTiles の標高の読み手（url ごとに 1 つ・陰影・段彩・1 点の標高で共用）＝共通の worker の窓口（shadeHpxDem）
+const shadeDems = new Map<string, ReturnType<typeof sharedHpxDem>>();
+// 1 点の標高（地中判定・中心の高さ・elevOf）も worker の窓口で読む（2026-12-17・Android 実機：main が標高タイルの復号で止まり、止まってから落ち着くまで 8〜18 秒。Mac mini でも main の 2.8 秒）
+let demMain: GlobeLive["demMain"] = DEM0 ? createDemSource(DEM0 as Parameters<typeof createDemSource>[0], { hpxDem: shadeHpxDem }) : null, demSpec: GlobeLive["demSpec"] = DEM0;
 const demFirst: GlobeScope["demFirst"] = (lon, lat, fallback) => demMain ? demMain.height(lon, lat, Math.floor(cam.zoom - (ML_COVER?.dz ?? ML_DZ))).then(v => (v === v ? v : fallback())).catch(fallback) : fallback();   // z の当たり＝今の視点の MapLibre の z（512px のタイル）＝maxzoom 22 の source でも見えている段から引く（無ければ親へ）
 // 1 点の標高＝描いている地形と同じ出どころ（外来の DEM が先・無い所は既定の DTM をタイル着荷まで待つ）。map.getHeight と DOM オーバーレイの持ち上げ（elevOf）が共用
 //（旧・elevOf は既定の DTM だけを待たずに引いていた＝setTerrain の DEM ではマーカー/pop/計測/足跡がチルトで描いた地形とずれ、別タイルの読込中に引いた点は 0m のままメモに残った・2026-09-27）
@@ -3529,6 +3532,7 @@ installTerrain(map, {
 	get mlSources() { return mlSources; },
 	get EXT() { return EXT; },
 	get demSpec() { return demSpec; }, set demSpec(v) { demSpec = v; },
+	hpxDemOf: shadeHpxDem,
 	get demMain() { return demMain; }, set demMain(v) { demMain = v; setTimeout(() => updateUnderground(true), 0); },   // a new DEM (setTerrain): measure the eye against it (an answer from the default DTM before it came can be tens of metres off: Cesium World Terrain is ellipsoidal)
 	get geGen() { return geGen; }, set geGen(v) { geGen = v; },
 	get geBusy() { return geBusy; }, set geBusy(v) { geBusy = v; },
@@ -4483,7 +4487,6 @@ const HPX_RELIEF = !/[?&]hpxrelief=0/.test(location.search);
 // 陰影・段彩の絵づくりは worker で（relief-bake.ts・2026-12-03）＝低級機でメインスレッドを止めない。?reliefworker=0 でその場（メインスレッド）へ戻す＝切り分け用
 let reliefBakeH: ReturnType<typeof createReliefBake> | null = null;
 function reliefBake(): ReturnType<typeof createReliefBake> | null { return /[?&]reliefworker=0/.test(location.search) ? null : reliefBakeH ??= createReliefBake(hostWorker); }
-const shadeDems = new Map<string, ReturnType<typeof sharedHpxDem>>();
 function shadeHpxDem(url0: string) {
 	const url = new URL(url0, location.href).href.replace(/\/?$/, "/");
 	if (/[?&](demworker|groundworker)=0/.test(location.search)) return sharedHpxDem(url, { lowMem: LOW_MEM });

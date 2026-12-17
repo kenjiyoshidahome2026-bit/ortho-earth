@@ -12,7 +12,7 @@ import type { Label } from "./labels.ts";
 /** hpxBuild の答え（幾何は scene worker にある） */
 export interface HpxBuilt { origin: number[]; labels: Label[]; bytes: number; hasB: boolean; partial?: boolean }
 import { createTileQueue } from "./tilequeue.ts";
-import { nestToLonLat } from "./healpix.ts";
+import { lonLatToNest, nestToLonLat } from "./healpix.ts";
 import { hpxGroundTransfer, hpxGroundWhere, type HpxGroundRequest, type HpxGroundResponse } from "./hpxground-serve.ts";
 import type { Style } from "./build.ts";
 import type { RequestFn } from "./query.ts";
@@ -324,10 +324,12 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 			if (m.type === "init") { const { cacheBytes: _c, ...im } = m; void _c; const k = JSON.stringify(im); if (!inits.has(k)) { inits.set(k, im); for (const l of ls) l.postMessage(im); } return; }
 			const where = hpxGroundWhere(m), theirId = m.id;
 			const home = m.type === "patch" ? demHome(m.order, m.npix) : m.type === "call" && m.method === "tile" ? demHome(m.args[0] as number, m.args[1] as number) : undefined;   // 標高の番地の要る頼み＝持ち場の worker へ
+			// 1 点の高さ・メルカトルの 1 枚（陰影）も、その場所の持ち場へ（2026-12-17：どの worker へも回すと、同じ標高タイルとその祖先を 4 本がそれぞれ復号した）
+			const homeAt = home ?? (m.type === "call" && m.method !== "sample" && where && Number.isFinite(where.lon) && Number.isFinite(where.lat) ? demHome(DEM_HOME_L, lonLatToNest(where.lon, where.lat, DEM_HOME_L)) : undefined);
 			poolAdd({ lon: where?.lon ?? NaN, lat: where?.lat ?? NaN, r: where?.r ?? 0 }, wi => {
 				const mid = ++demSeq; demWait.set(mid, { cb: r => port.postMessage({ ...r, id: theirId }, hpxGroundTransfer(r)), wi });
 				ls[wi].postMessage({ ...m, id: mid });
-			}, home);
+			}, homeAt);
 		};
 		return ch.port2;
 	};

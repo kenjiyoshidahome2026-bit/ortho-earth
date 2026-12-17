@@ -70,7 +70,7 @@ export function installTerrain(map: Installing<TerrainApi>, live: TerrainLive, {
 	let cogDem: { close(): void } | null = null;   // 標高の COG（setTerrain の type:"cog"）＝差し替え・外す時に閉じる
 	function setDem(spec: TerrainSpec | null, load: DemLoad | null = null): GlobeMap {   // 標高のソースを差し替える（raster-dem も quantized-mesh も同じ 4 つの口＝core createDemSource が振り分ける）
 		live.demSpec = spec;
-		live.demMain = live.demSpec ? createDemSource(live.demSpec, { load }) : null;
+		live.demMain = live.demSpec ? createDemSource(live.demSpec, { load, hpxDem: live.hpxDemOf }) : null;
 		demChan?.port1.close(); demChan = null;
 		if (spec && load) {
 			const ch = demChan = new MessageChannel();
