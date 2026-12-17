@@ -145,6 +145,6 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 	return {
 		update,
 		clear() { dead = true; for (const k of [...ready.keys()]) drop(k); pending.clear(); shown = []; renderer.set("groundShow", null); },
-		stats: () => ({ back: back.length, missing: want.filter(w => !ready.has(keyOf(w))).length, gaps: want.filter(w => !ready.has(keyOf(w)) && !shown.some(s => overlaps(s, w))).length, want: want.length, shown: shown.length, ready: ready.size, pending: pending.size, built, tris: shown.reduce((s, i) => s + i.tris, 0), bytes, lastMs }),
+		stats: () => ({ back: back.length, missing: want.filter(w => !ready.has(keyOf(w))).length, gaps: want.filter(w => !ready.has(keyOf(w)) && !shown.some(s => overlaps(s, w))).length, want: want.length, shown: shown.length, ready: ready.size, pending: pending.size, built, tris: shown.reduce((s, i) => s + i.tris, 0), bytes, lastMs, tiles: shown.map(i => [i.order, i.npix, i.tris]) }),
 	};
 }

@@ -241,7 +241,7 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 		if (cam.zoom < minZoom || (lv ? lvTop < 0 : Math.round(cam.zoom - 3) < index.minOrder - coarseSlack)) want = [];   // 遠すぎる＝出さない（地球全体を最小の段で埋めに行かない）
 		else if (lv) {   // 段飛ばしの束：段は z だけで決める（整数の z で切替え）・遠景は step 段粗く
 			const split = new Set<number>();
-			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: lvTop, stride: lv.step, farPx: farPxOpt ?? lv.farPx ?? 1200, farRel, contentMaxZoom: contentZoom ? (o: number) => o + lv.zoomOffset + lv.step - 1e-6 + zShift : null, maxScreenPx, sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
+			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: lvTop, stride: lv.step, farPx: farPxOpt ?? lv.farPx ?? 1200, farRel, contentMaxZoom: contentZoom ? (o: number) => o + lv.zoomOffset + lv.step - 1e-6 + zShift : null, maxScreenPx, zOrder: (z: number) => Math.max(index!.minOrder, hpxLevelOrder(lv, index!.minOrder, index!.maxOrder, z)), sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));
 			// 段飛ばしでは最も細かい段（建物入り）が topMinZoom より手前の z でも選ばれる（N12＝z13〜15）＝段を下げず、建物だけ描かない（2026-12-10：z14 で建物が立っていた）
 			sticky = split; far = cam.zoom < topMinZoom ? () => true : () => false; rangeDeg = 0;
