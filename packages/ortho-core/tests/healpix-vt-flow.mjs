@@ -483,6 +483,29 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	ok(src.log.length === n1 && flow.stats().pending === 0, `着いたら控えから出る（取り直し ${src.log.length - n1}）`);
 	flow.destroy();
 }
+// 飛んでいる間は途中の視点のタイルを出さない（2026-12-17・公開の頁で基図の要求の 23〜26% を出した後に取り消していた＝ほぼ全部が飛行の途中）。
+// 行き先は取る・着いたら（prefetch(null)）止めていた分を取る
+{
+	const src = fakeSource(), OSAKA = [135.5, 34.69], MID = [137.6, 35.2];
+	const flow = createHpxVtFlow({ source: src, concurrency: 1e6, mergeWait: 1, onScene: () => {} });
+	flow.update(camAt(11), W, H); await sleep(5); src.openAll(); await until(() => flow.stats().fetching === 0);
+	const n0 = src.log.length;
+	flow.prefetch(camAt(11, OSAKA), W, H, {}, true); await sleep(5);
+	const near = (l, c) => Math.hypot(nestToLonLat(l.order, l.npix)[0] - c[0], nestToLonLat(l.order, l.npix)[1] - c[1]) < 2;
+	const n1 = src.log.length;
+	flow.update(camAt(11, MID), W, H); await sleep(5); flow.update(camAt(11, MID), W, H); await sleep(5);
+	const mid = src.log.slice(n1).filter(l => near(l, MID));
+	ok(n1 > n0 && src.log.slice(n0, n1).every(l => near(l, OSAKA)) && mid.length === 0, `飛行の途中の視点は出さない（行き先 ${n1 - n0}・途中 ${mid.length}）`);
+	src.openAll(); await until(() => flow.stats().fetching === 0);
+	flow.prefetch(null); flow.update(camAt(11, OSAKA), W, H); await sleep(5);
+	await until(() => flow.stats().pending === 0);
+	ok(flow.stats().pending === 0, "着いたら出る");
+	// 引きずりの先読み（flight＝false）は途中も今までどおり出す
+	const n2 = src.log.length;
+	flow.prefetch(camAt(11, TOKYO), W, H); flow.update(camAt(11, MID), W, H); await sleep(5);
+	ok(src.log.slice(n2).some(l => near(l, MID)), "引きずりの先読みでは途中も出す");
+	src.openAll(); flow.destroy();
+}
 // 空いた枠は行き先が先（2026-12-11 実測：後回しだと飛行中ずっと枠が来なかった）
 {
 	const src = fakeSource(), OSAKA = [135.5, 34.69];

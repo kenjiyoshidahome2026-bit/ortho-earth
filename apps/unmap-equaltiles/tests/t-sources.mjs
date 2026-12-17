@@ -14,14 +14,15 @@ ok("PLATEAU の束：既定で読む・?plateau=0 で読まない・?plateau=<UR
 ok("ローエンド機：PLATEAU なし・地理院の建物は足形を外す前の束・?plateau= を付ければ読む", sourcesFrom(P, { low: true }).plateau === null && sourcesFrom(P, { low: true }).gsiBld === DEFAULT_GSI_BUILDINGS_FULL && sourcesFrom(P).gsiBld === DEFAULT_GSI_BUILDINGS && sourcesFrom(P + "?plateau=1", { low: true }).plateau === DEFAULT_PLATEAU && sourcesFrom(P + "?plateau=0").gsiBld === DEFAULT_GSI_BUILDINGS_FULL);
 ok("localhost の http は可", sourcesFrom("http://localhost:5231/unmap-equaltiles/?tiles=http://localhost:8080/t/").tiles === "http://localhost:8080/t/");
 const idx = { minOrder: 4, maxOrder: 12, extent: 4096, layers: ["earth", "water", "roads", "buildings"], made: "2026-11-29", faces: [{ face: 0, file: "face0.pmtiles", tiles: 1, bytes: 1e9 }, { face: 1, file: "face1.pmtiles", tiles: 1, bytes: 2e9 }] };
-const r1 = await probeTiles("https://x/", async u => new Response(JSON.stringify(idx)));
+const r1 = await probeTiles("https://x1/", async u => new Response(JSON.stringify(idx)));
 ok("目録を読む", r1.ok && r1.faces === 2 && r1.minOrder === 4 && r1.maxOrder === 12 && r1.bytes === 3e9);
 const gz = new Uint8Array(await new Response(new Blob([JSON.stringify(idx)]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
-const r2 = await probeTiles("https://x/", async () => new Response(gz));
+const r2 = await probeTiles("https://x2/", async () => new Response(gz));
 ok("gzip のまま届いた目録も読む", r2.ok && r2.faces === 2);
-ok("404＝NG と理由", !(await probeTiles("https://x/", async () => new Response("", { status: 404 }))).ok);
-ok("目録でない JSON＝NG", !(await probeTiles("https://x/", async () => new Response("{}"))).ok);
-ok("回線の失敗＝NG", !(await probeTiles("https://x/", async () => { throw new TypeError("x"); })).ok);
+ok("404＝NG と理由", !(await probeTiles("https://x3/", async () => new Response("", { status: 404 }))).ok);
+ok("目録でない JSON＝NG", !(await probeTiles("https://x4/", async () => new Response("{}"))).ok);
+// 目録の読みは同じ 5 分の窓の URL を 1 本だけ取って分け合う（地図の読み口と同じ・2026-12-17）＝試しは置き場を別にする
+ok("回線の失敗＝NG", !(await probeTiles("https://x5/", async () => { throw new TypeError("x"); })).ok);
 // 標高：既定＝EqualTiles の束。?gel=1（または ?gel=<url>）で GEL へ戻す。?demtiles= で差し替え
 ok("標高：既定は EqualTiles の束", sourcesFrom(P).dem === DEFAULT_DEM && DEFAULT_DEM.endsWith("/dem-world/"));
 ok("標高：?gel=1 で GEL へ戻す", sourcesFrom(P + "?gel=1").dem === null && sourcesFrom(P + "?gel=https://example.org/g.pmtiles").dem === null);
@@ -30,7 +31,7 @@ const tr = equalTilesTerrain("https://x/d/"), tr2 = equalTilesTerrain("https://x
 ok("地形の指定＝equaltiles-dem・既定の出典", tr.source.type === "equaltiles-dem" && tr.source.url === "https://x/d/" && tr.source.attribution === DEM_ATTRIBUTION);
 ok("目録の出典が在ればそれを出す", tr2.source.attribution === "abc");
 const didx = { format: "hpxd", minOrder: 2, maxOrder: 10, width: 512, attribution: "src", faces: [{ face: 0, file: "face0.pmtiles", bytes: 5 }] };
-const r3 = await probeTiles("https://x/", async () => new Response(JSON.stringify(didx)));
+const r3 = await probeTiles("https://x6/", async () => new Response(JSON.stringify(didx)));
 ok("標高の目録を読む（段と出典）", r3.ok && r3.minOrder === 2 && r3.maxOrder === 10 && r3.attribution === "src");
 // LoD2 の束（3D BAG など・2026-12-09）：?lod2= で読む・?lod2=0 で読まない・出典は置き場の名前で
 {
@@ -39,5 +40,10 @@ ok("標高の目録を読む（段と出典）", r3.ok && r3.minOrder === 2 && r
 	ok("既定でオランダ・スイス・ルクセンブルク・エストニアを読む・ローエンド機は読まない", sourcesFrom("https://unmap.ortho-earth.com/").lod2.length === 4 && sourcesFrom("https://unmap.ortho-earth.com/", { low: true }).lod2.length === 0 && lod2Attribution(sourcesFrom("https://unmap.ortho-earth.com/").lod2).length === 4);
 	ok("エストニアの出典はライセンスへのリンク付き", lod2Attribution(["https://tiles.equaltiles.org/lod2-ee-maaruum/"])[0].includes("opendata-licence"));
 	ok("LoD2 の出典", lod2Attribution(a.lod2).length === 2 && /3DBAG/.test(lod2Attribution(a.lod2)[0]));
+}
+{	// 札の目録の読みは、同じ置き場を何度呼んでも 1 本（地図の読み口と分け合う）
+	let n = 0; const f = async () => { n++; return new Response(JSON.stringify(idx)); };
+	const [a, b] = await Promise.all([probeTiles("https://share/", f), probeTiles("https://share/", f)]);
+	ok("同じ置き場の目録は 1 本だけ取る", a.ok && b.ok && n === 1, `n=${n}`);
 }
 process.exit(fail ? 1 : 0);

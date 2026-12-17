@@ -4,7 +4,8 @@
 import { encodeHpxVt, hpxTileGeoms, hpxFaceWindow } from "../src/healpixvt.ts";
 import { cellOf, lonLatToNest, hpxParent } from "../src/healpix.ts";
 import { createHpxVtSource } from "../src/healpix-vt-src.ts";
-import { withHpxLocal } from "../src/hpx-local.ts";
+import { withHpxLocal, readHpxIndex, forgetHpxIndexReads } from "../src/hpx-local.ts";
+import { awaitHpxIndex, seedHpxIndex } from "../src/hpx-index-seed.ts";
 import { openExtractSource, planExtract, writeExtract, hpxCellRanges, tileZxy } from "../src/pmtiles-extract.ts";
 import { writePMTiles } from "../../geopbf/src/convert/pmtiles.ts";
 
@@ -65,7 +66,7 @@ const tokyo9 = lonLatToNest(139.74, 35.68, 9), naha9 = lonLatToNest(127.69, 26.2
 	ok(has(await s.tile(9, naha9)) && netTiles > n0, "回線あり：那覇（端末に無い＝ネット）");
 }
 {
-	online = false;
+	online = false; forgetHpxIndexReads();   // 回線の無い新しい頁（読んだ目録の控えは無い）
 	const s = createHpxVtSource({ baseUrl: withHpxLocal(BASE, { ...local, online: true }) });
 	ok((await s.index()).maxOrder === 9, "回線なし：目録は端末の写し");
 	ok(has(await s.tile(9, tokyo9)) && has(await s.tile(6, hpxParent(hpxParent(hpxParent(tokyo9))))), "回線なし：東京の Norder 9 と祖先の Norder 6 が描ける");
@@ -74,9 +75,29 @@ const tokyo9 = lonLatToNest(139.74, 35.68, 9), naha9 = lonLatToNest(127.69, 26.2
 	ok(await plain.index().then(() => false, () => true), "回線なし：印の無い読み口は目録も取れない（今まで通り）");
 }
 {
-	online = false;
+	online = false; forgetHpxIndexReads();   // 回線の無い新しい頁（読んだ目録の控えは無い）
 	const s = createHpxVtSource({ baseUrl: withHpxLocal(BASE, { ...local, online: false }) });
 	ok(has(await s.tile(9, tokyo9)) && (await s.tile(9, naha9)).__empty, "?online=0：端末の物だけ（那覇は空）");
+}
+{	// 目録は 1 つのスレッドで置き場ごとに 1 回（2026-12-17・公開の頁で束ごとに 6 回取っていた）
+	const J = { minOrder: 4, maxOrder: 12, faces: [] };
+	let n = 0; const f = async () => { n++; return new Response(JSON.stringify(J)); };
+	const [a, b] = await Promise.all([readHpxIndex("https://one.example/b/", null, f), readHpxIndex("https://one.example/b", null, f)]);
+	ok(n === 1 && a.maxOrder === 12 && b.maxOrder === 12, `同じ置き場（末尾の / の有無も）の読みは 1 本（n=${n}）`);
+	let m = 0; const g = async () => { m++; return new Response("", { status: 503 }); };
+	await readHpxIndex("https://two.example/", null, g).catch(() => {}); await readHpxIndex("https://two.example/", null, g).catch(() => {});
+	ok(m === 2, "読めなかった目録は覚えない（次の読みで取り直す）");
+	// worker：main が「渡す」と告げた置き場は取りに出ずに待ち、渡された物を使う
+	let w = 0; const h = async () => { w++; return new Response(JSON.stringify(J)); };
+	awaitHpxIndex("https://three.example/x/");
+	const p = readHpxIndex("https://three.example/x/", null, h);
+	await new Promise(r => setTimeout(r, 20));
+	seedHpxIndex("https://three.example/x/", { ...J, maxOrder: 9 });
+	ok((await p).maxOrder === 9 && w === 0, "告げられた置き場は取りに出ず、渡された目録を使う");
+	awaitHpxIndex("https://four.example/");
+	const q = readHpxIndex("https://four.example/", null, h);
+	seedHpxIndex("https://four.example/", null);
+	ok((await q).maxOrder === 12 && w === 1, "渡せなかった（null）時は自分で取る");
 }
 if (fails) { console.error(`\n✗ ${fails} 件失敗`); process.exit(1); }
 console.log("\n✓ hpx-local 全 PASS");
