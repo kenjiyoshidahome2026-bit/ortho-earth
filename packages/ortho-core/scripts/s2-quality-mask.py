@@ -240,10 +240,14 @@ def phase_apply(a):
     jobs = [(dst, r, qof(r), a.face, land, a.land_cache) for r in sorted(alltiles, key=key)
             if int(r.split("/")[0][6:]) <= O and (land or qof(r) is not None)]   # N12（前に焼いた分）は束に入れない＝触らない
     gone, tot, nw = set(), 0, 0
-    with ProcessPoolExecutor(a.jobs, max_tasks_per_child=2000) as ex:
-        for rel, sz in ex.map(_job, jobs, chunksize=64):
+    # multiprocessing.Pool（maxtasksperchild で働き手を入れ替える）。ProcessPoolExecutor の max_tasks_per_child は
+    # 働き手の入れ替えの時に親が止まったまま戻らないことがある（2026-12-17 23:31 に面0・面1 が 2 時間止まった）
+    import multiprocessing as mp
+    with mp.get_context("spawn").Pool(a.jobs, maxtasksperchild=2000) as pool:
+        for i, (rel, sz) in enumerate(pool.imap_unordered(_job, jobs, chunksize=64), 1):
             if sz < 0: gone.add(rel)
             elif sz > 0: tot += sz; nw += 1
+            if i % 100000 == 0: print(f"[q]   apply {i}/{len(jobs)}  {time.time() - t0:.0f}s", flush=True)
     if gone:
         with open(down + ".tmp", "w") as fh: fh.write("".join(r + "\n" for r in alltiles if r not in gone))
         os.replace(down + ".tmp", down)
