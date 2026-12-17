@@ -6,7 +6,7 @@
 //     ・出来た欲しいタイルは、出し続けているタイルと重ならない物だけ出す
 //   まだ 1 枚も出来ていない間は何も出さない＝描き手は今までの地形（標高アトラス）のまま。
 import type { CameraPose } from "./camera.ts";
-import { selectHpxLOD } from "./healpix-cover.ts";
+import { selectHpxLOD, tiltLod } from "./healpix-cover.ts";
 import { hpxSortFromCenter, type HpxTile } from "./healpix.ts";
 import { hpxGroundError, type HpxDem, type HpxGroundPatch } from "./elevation/hpxdem.ts";
 
@@ -48,6 +48,8 @@ const keyOf = (t: HpxTile): string => `${t.order}/${t.npix}`;
 /** 番地が重なる（粗い方が細かい方の祖先・同じ番地も） */
 const overlaps = (a: HpxTile, b: HpxTile): boolean => a.order <= b.order ? Math.floor(b.npix / 4 ** (b.order - a.order)) === a.npix : Math.floor(a.npix / 4 ** (a.order - b.order)) === b.npix;
 
+/** 視点の z（画面左下の z）→ 地面の段：タイルの z＝段＋3 の約束で、z の整数部 − 3（z12.x＝N9）。tiltLod の A の上限（これより細かい段を取らない）に使う（2026-12-17 Kenji「左下に出てくる z より細かい z は使わない」） */
+export const GROUND_Z_ORDER = (zoom: number): number => Math.max(0, Math.floor(zoom + 1e-9) - 3 + tiltLod.gUp);   // gUp（?gup=）＝試し：左下の z に対応させる段を細かく
 export function createHpxGround(o: HpxGroundOptions): HpxGround {
 	const { dem, renderer, requestDraw = () => {}, errorPx, minErrorM, minZoom = 9, extraOrders = 2, concurrency = 2, cacheMax = 160, under = 30, underMax = 400, skirtM = 80 } = o;
 	const cacheBytes = (o.cacheMB ?? 96) << 20;
@@ -125,7 +127,7 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 		if (!(cam.zoom >= minZoom)) want = [];
 		else {
 			const split = new Set<number>();
-			want = selectHpxLOD(cam, W, H, { maxTiles: 96, ...o.select, minOrder: index.minOrder, maxOrder: Math.min(o.maxOrder ?? index.maxOrder, index.maxOrder) + extraOrders, sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 });
+			want = selectHpxLOD(cam, W, H, { maxTiles: 96, ...o.select, zOrder: GROUND_Z_ORDER, minOrder: index.minOrder, maxOrder: Math.min(o.maxOrder ?? index.maxOrder, index.maxOrder) + extraOrders, sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 });
 			sticky = split;
 			hpxSortFromCenter(want, [cam.center[0], cam.center[1]]);   // 作る順＝地図の中心から（2026-12-10 Kenji・基図と同じ）
 		}

@@ -161,7 +161,9 @@ if (card) {
 		});
 		dismissBoot();
 		// ズームで傾きの上限（試し ?tiltcap=1・値は style.ts の TILT_CAP_BY_ZOOM）
-		if (Q.get("tiltcap") === "1") map.setCameraUpdate(v => ({ pitch: Math.min(v.pitch, tiltCapAt(v.zoom)) }));   // setConstrain は中心とズームしか見ない＝傾きは setCameraUpdate
+		// 頼まれた傾き（want）と、今の z で許す傾き（eff）を分けて持つ＝引いて上限で下がった傾きが、寄ると頼まれた値まで戻る（2026-12-17 Kenji「傾きの上限はバグってる」：
+		//   旧＝上限で切った値をそのまま地図の傾きにしていた＝z11 で 52.5° に下がると z13 へ寄っても 52.5° のまま戻らなかった）。傾きが前に返した eff からも、前に渡された値からも動いた時だけ「頼まれた」とみなす（easeTo は毎こま同じ傾きを渡し直す）
+		if (Q.get("tiltcap") === "1") { let want = NaN, eff = NaN, lastIn = NaN; map.setCameraUpdate(v => { if (!(Math.abs(v.pitch - eff) < 0.01) && !(Math.abs(v.pitch - lastIn) < 0.01)) want = v.pitch; lastIn = v.pitch; eff = Math.min(want, tiltCapAt(v.zoom)); return { pitch: eff }; }); }
 		// 段彩と陰影は同じ標高の源（relief-dem）を共有する＝標高のタイルは 1 回だけ取る。段彩が下・陰影が上
 		if (shade > 0 || hypso > 0) void Promise.resolve().then(() => {
 			// EqualTiles の標高は配信の下限 z5＝画像タイル層が先に取る粗い祖先（3 段上）を z5 で止める（2026-12-03・実機：z15→z6 に引くと、祖先の z3〜4 の材料が

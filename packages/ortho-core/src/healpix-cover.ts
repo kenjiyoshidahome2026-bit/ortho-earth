@@ -4,7 +4,7 @@
 //   ・大きさは縁をなぞった長さ（表側に見えている辺）の最大＝画面上のタイルの 1 辺の px
 // 地形のリフト球（groundR・farR）は標本と縁の射影で見る（tilecover の selectLOD と同じ考え・2026-12-04）。地平線ぎわの持ち上げ・地下の目はまだ見ない。
 import { cameraState, unproject, projectInto, lonlatTo3D, WORLD_PX, type CameraPose, type CameraState } from "./camera.ts";
-import { lonLatToNest, hpxBoundary, hpxCorners, nestToLonLat, hpxId, HPX_MAX_ORDER, type HpxTile } from "./healpix.ts";
+import { lonLatToNest, hpxBoundary, nestToLonLat, hpxId, HPX_MAX_ORDER, type HpxTile } from "./healpix.ts";
 
 export interface SelectHpxOptions {
 	/** 段の範囲（目録の minOrder／maxOrder） */
@@ -49,9 +49,10 @@ export const selCss = { on: false };
 /** 中ズームで傾けた時の段の緩和（2026-12-17 Kenji「中間ズームでチルトが大きい場合の緩和策・特に遠景」・試し）。main と描画 worker の両方で同じ値を立てる（globe.ts の ?tlA・?tlB・?tlC）。
  *  a：手前を注視点の z の段より細かくしない。
  *  b：目からの距離が注視点の b0 倍を越えた所から、距離が 2 倍で z を 1 つ下げた段まで（落とすのは b 段まで・0＝使わない）。
- *  c：傾きが cPitch° 以上の時、目からの距離が目の高さの cK 倍より先は最も粗い段（0＝使わない） */
-export const tiltLod = { a: false, b: 0, b0: 1, c: false, cPitch: 60, cK: 8, nearZ: 0 };   // nearZ：A の上限を、注視点より近い所（目から b0 倍以内）だけ z を nearZ 上げた段に（2026-12-17 Kenji「柔らかくなりすぎ・z を少し上げると回復」・試し ?tlZ=）
-const tiltOn = (): boolean => tiltLod.a || tiltLod.b > 0 || tiltLod.c;
+ *  c：傾きが cPitch° 以上の時、目からの距離が目の高さの cK 倍より先は最も粗い段（0＝使わない）。
+ *  zMax：これ以上の z では使わない（中ズームの緩和・寄った視点は基本の z のまま。2026-12-17 エジプト z18.88・75° で建物と道が消えた） */
+export const tiltLod = { a: false, b: 0, b0: 1, c: false, cPitch: 60, cK: 8, zMax: 15, gUp: 0 };
+const tiltOn = (zoom: number): boolean => (tiltLod.a || tiltLod.b > 0 || tiltLod.c) && zoom < tiltLod.zMax;
 export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, maxOrderAt = null, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false, groundR = 1, farR = groundR, stride = 1, farPx = 0, farRel = 0, contentMaxZoom = null, maxScreenPx = 0, zOrder = null }: SelectHpxOptions = {}): HpxTile[] {
 	if (!(W > 0 && H > 0)) return [];
 	const M = memoFor(cam, W, H), st = M.st, deep = Math.min(HPX_MAX_ORDER, Math.max(maxOrder, minOrder));
@@ -77,17 +78,26 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	const centerSize = (order: number): number => Math.sqrt(Math.PI / 3) / 2 ** order * 2 ** cam.zoom * WORLD_PX * (cam.dpr || 1) / (2 * Math.PI);
 	// 中ズームの傾きの緩和（tiltLod）：タイルの一番目に近い所（隅と中心）までの目からの距離で、そのタイルに許す最も細かい段を決める
 	const zOrd = zOrder ?? ((z: number): number => { let o = minOrder; const c = (oo: number) => Math.sqrt(Math.PI / 3) / 2 ** oo * 2 ** z * WORLD_PX * (cam.dpr || 1) / (2 * Math.PI); while (o < deep && c(o) > tilePx) o++; return o; });
-	const tl = tiltOn() ? (() => {
+	const tl = tiltOn(cam.zoom) ? (() => {
 		const E = st.eye, D0 = st.camDist, h = D0 * Math.cos(cam.pitch || 0), oc = zOrd(cam.zoom), deg = (cam.pitch || 0) * 180 / Math.PI;
-		const dist = (order: number, npix: number): number => { let m = Infinity; for (const [lo, la] of [...hpxCorners(order, npix), nestToLonLat(order, npix) as [number, number]]) { const p = lonlatTo3D(lo, la); m = Math.min(m, Math.hypot(p[0] - E[0], p[1] - E[1], p[2] - E[2])); } return m; };
-		return (order: number, npix: number): number => {
-			const d = dist(order, npix);
-			let cap = tiltLod.a ? (tiltLod.nearZ > 0 && d <= tiltLod.b0 * D0 ? zOrd(cam.zoom + tiltLod.nearZ) : oc) : Infinity;
-			if (!(tiltLod.b > 0) && !tiltLod.c) return cap;
+		// 目からタイルの一番近い所までの距離：目の真下がタイルの中なら目の高さ、外なら縁（辺を刻んだ点）と中心のうち一番近い所
+		//   （角と中心だけで測ると、目より大きいタイル＝寄った視点では、真下のタイルまで「遠い」と出て粗い段に落ちた・2026-12-17 エジプト z18.88）
+		const foot = (() => { const r = Math.hypot(E[0], E[1], E[2]); return { lon: Math.atan2(E[2], E[0]) * 180 / Math.PI, lat: Math.asin(E[1] / r) * 180 / Math.PI, h: r - 1 }; })();
+		const at = (lo: number, la: number): number => { const p = lonlatTo3D(lo, la); return Math.hypot(p[0] - E[0], p[1] - E[1], p[2] - E[2]); };
+		const dist = (order: number, npix: number): number => {
+			if (lonLatToNest(foot.lon, foot.lat, order) === npix) return Math.max(foot.h, 0);
+			let m = at(...(nestToLonLat(order, npix) as [number, number])); for (const [lo, la] of hpxBoundary(order, npix, 8)) m = Math.min(m, at(lo, la)); return m;
+		};
+		// 戻り値：[そのタイルに許す最も細かい段, 手前（目から注視点までの距離 b0 倍以内）か]。A では手前を全部その段に揃える（大きさで割り止めない）
+		return (order: number, npix: number): [number, boolean] => {
+			const d = dist(order, npix), near = d <= tiltLod.b0 * D0;
+			// A は段の z を渡す呼び手（基図・地面）だけ。陰影などのラスターは A を掛けず B・C（遠く）だけ＝手前の陰影は旗なしと同じ細かさ（2026-12-17：A で陰影のラスターまで中央の段に止まり、近景の陰影が柔らかくなった）
+			let cap = tiltLod.a && zOrder ? oc : Infinity;
+			if (!(tiltLod.b > 0) && !tiltLod.c) return [cap, near];
 			// C＝傾き cPitch 以上で、目の高さの cK 倍より先（タイルの一番近い所で測る）は B の一番粗い段（中央の段 − b、b 無しなら −2）まで
 			if (tiltLod.c && deg >= tiltLod.cPitch && d > tiltLod.cK * h) cap = Math.min(cap, Math.max(minOrder, oc - (tiltLod.b > 0 ? tiltLod.b : 2)));
 			if (tiltLod.b > 0 && d > tiltLod.b0 * D0) cap = Math.min(cap, Math.max(oc - tiltLod.b, zOrd(cam.zoom - Math.log2(d / (tiltLod.b0 * D0)))));
-			return cap;
+			return [cap, near];
 		};
 	})() : null;
 	const scr = maxScreenPx > 0 ? Math.max(1, Math.max(W, H) / (cam.dpr || 1) / maxScreenPx) : 1;
@@ -103,7 +113,8 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 		const th = (stride > 1 && farPx > 0 && t.order >= minOrder ? (contentMaxZoom ? centerSize(t.order) * 2 ** (contentMaxZoom(t.order) - cam.zoom) * scr : farRel > 0 ? Math.min(farPx, farRel * centerSize(t.order)) : farPx) : tilePx) * (sticky?.has(hpxId(t.order, t.npix)) ? stickyRatio : 1);
 		const by = t.order < minOrder ? 1 : stride;
 		// 縁が全部裏（size < 0）なのに標本が入っている＝画面より大きいタイル（地球全体を見ている時の粗い段）＝割る。大きさ 0（縁が全部地平線の向こう＝寄りすぎた目から見た粗い段）で標本が入っている物も割る（2026-12-16：z19.5 の真上で N6 が残った）
-		if (t.order < minOrder || ((!tl || t.order < tl(t.order, t.npix)) && t.order < (maxOrderAt ? Math.min(maxOrder, maxOrderAt(t.order, t.npix)) : maxOrder) && (size < 0 || size > th || (size === 0 && !!t.s?.length)) && out.length + stack.length + 4 ** by <= maxTiles)) {
+		const tlr = tl && t.order >= minOrder ? tl(t.order, t.npix) : null;
+		if (t.order < minOrder || ((!tlr || t.order < tlr[0]) && t.order < (maxOrderAt ? Math.min(maxOrder, maxOrderAt(t.order, t.npix)) : maxOrder) && (size < 0 || size > th || (size === 0 && !!t.s?.length)) && out.length + stack.length + 4 ** by <= maxTiles)) {
 			splitOut?.add(hpxId(t.order, t.npix));
 			const nk = 4 ** by, kids: Node[] = Array.from({ length: nk }, (_, k) => ({ order: t.order + by, npix: t.npix * nk + k, s: [] as number[] }));
 			if (t.s) for (const i of t.s) kids[up(nest[i], t.order + by) - t.npix * nk].s!.push(i);

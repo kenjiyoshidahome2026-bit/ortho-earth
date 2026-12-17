@@ -98,15 +98,30 @@ for (const [name, cam] of cams) {
 	}
 	ok(tot > 100 && miss === 0, `低い目で地平線の手前の地面に抜けが無い（${miss}/${tot} 点）`);
 }
-{	// 中ズームで傾けた時の段の緩和（tiltLod・試し ?tilt=1）：既定は切＝選びは今まで通り・A は注視点の段より細かくしない・B/C は奥ほど粗く・nearz は手前だけ細かく
+{	// 中ズームで傾けた時の段の緩和（tiltLod・試し ?tilt=1）：既定は切＝選びは今まで通り・A は注視点の段より細かくしない・B/C は奥ほど粗く
 	const cam = { center: [7.75, 46.02], zoom: 12, pitch: 75 * Math.PI / 180, bearing: 0, dpr: 1 };
-	const sel = o => { Object.assign(tiltLod, { a: false, b: 0, b0: 1, c: false, cPitch: 60, cK: 8, nearZ: 0 }, o); const r = selectHpxLOD(cam, W, H, OPT); Object.assign(tiltLod, { a: false, b: 0, c: false, nearZ: 0 }); return r; };
+	const sel = o => { Object.assign(tiltLod, { a: false, b: 0, b0: 1, c: false, cPitch: 60, cK: 8 }, o); const r = selectHpxLOD(cam, W, H, { ...OPT, zOrder: ZO }); Object.assign(tiltLod, { a: false, b: 0, c: false }); return r; };
+	const ZO = z => { let o = 0; while (Math.sqrt(Math.PI / 3) / 2 ** o * 2 ** z * 512 / (2 * Math.PI) > OPT.tilePx) o++; return o; };   // 段の z（基図・地面が渡す）
+	const rasterA = (() => { Object.assign(tiltLod, { a: true }); const r = selectHpxLOD(cam, W, H, OPT); tiltLod.a = false; return r; })();
 	const key = l => l.map(t => hpxId(t.order, t.npix)).sort().join();
-	const off = sel({}), plain = selectHpxLOD(cam, W, H, OPT), abc = sel({ a: true, b: 2, c: true }), near = sel({ a: true, b: 2, c: true, nearZ: 1 });
+	const off = sel({}), plain = selectHpxLOD(cam, W, H, { ...OPT, zOrder: ZO }), abc = sel({ a: true, b: 2, c: true });
 	const top = l => Math.max(...l.map(t => t.order)), oc = (() => { let o = 0; while (Math.sqrt(Math.PI / 3) / 2 ** o * 2 ** cam.zoom * 512 / (2 * Math.PI) > OPT.tilePx) o++; return o; })();
 	ok(key(off) === key(plain), "tiltLod が切＝選びは今まで通り");
 	ok(top(abc) <= oc && top(plain) > oc, `A：注視点の段（N${oc}）より細かくしない（切 N${top(plain)}→ N${top(abc)}）`);
+	ok(key(rasterA) === key(selectHpxLOD(cam, W, H, OPT)), "A は段の z を渡さない呼び手（陰影などのラスター）には掛けない");
 	ok(abc.length < plain.length, `A・B・C で枚数が減る（${plain.length} → ${abc.length}）`);
-	ok(top(near) > top(abc) && near.length > abc.length, `nearz：手前だけ 1 段細かく（N${top(abc)}→N${top(near)}・${abc.length}→${near.length} 枚）`);
+}
+{	// 寄った視点（z15 以上）では tiltLod を使わない＝基本の z のまま（2026-12-17 エジプト z18.88・75°・方位 70 で N12 が消え、建物と細い道が消えた）
+	const cam = { center: [32.65762, 26.18234], zoom: 18.88, pitch: 75 * Math.PI / 180, bearing: 70 * Math.PI / 180, dpr: 1 };
+	const key = l => l.map(t => hpxId(t.order, t.npix)).sort().join();
+	const plain = selectHpxLOD(cam, W, H, OPT);
+	Object.assign(tiltLod, { a: true, b: 2, c: true, zMax: 15 }); const on = selectHpxLOD(cam, W, H, OPT);
+	Object.assign(tiltLod, { zMax: 99 }); const forced = selectHpxLOD(cam, W, H, OPT);
+	Object.assign(tiltLod, { a: false, b: 0, c: false, zMax: 15 });
+	ok(key(on) === key(plain), "z15 以上では傾きの緩和を使わない（選びは今まで通り）");
+	// 上限を外しても、目の真下を含むタイルは粗くしない（距離は縁と真下で測る・角と中心だけだと寄った時に真下が「遠い」と出た）
+	const foot = (() => { const st = cameraState(cam, W, H), E = st.eye, r = Math.hypot(...E); return [Math.atan2(E[2], E[0]) * 180 / Math.PI, Math.asin(E[1] / r) * 180 / Math.PI]; })();
+	const under = l => l.find(t => lonLatToNest(foot[0], foot[1], t.order) === t.npix)?.order;
+	ok(under(forced) === under(plain), `目の真下のタイルの段は同じ（N${under(plain)} → N${under(forced)}）`);
 }
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);
