@@ -60,6 +60,8 @@ export interface ParquetColumn {
 export interface WriteParquetInput { schema: SchemaElement[]; columns: ParquetColumn[]; numRows: number }
 export interface WriteParquetOptions {
 	rowGroupSize?: number;
+	/** 行のまとまりの大きさを 1 つずつ（和＝numRows）。与えると rowGroupSize より勝つ（HEALPix の番号順でセルの境で切る・toGeoParquet の order "healpix"） */
+	rowGroups?: ArrayLike<number>;
 	codec?: CodecName;
 	/** zstd の圧縮レベル */
 	level?: number;
@@ -192,8 +194,11 @@ export async function writeParquet({ schema, columns, numRows }: WriteParquetInp
 	interface Chunk { col: ParquetColumn; pageOff: number; dictOff: number | null; unc: number; cmp: number; n: number; nulls: number; st: Stats | null }
 	interface RowGroup { chunks: Chunk[]; n: number; totalBytes: number; totalComp: number }
 	const rowGroups: RowGroup[] = [];
-	for (let r0 = 0; r0 < numRows; r0 += rowGroupSize) {
-		const n = Math.min(rowGroupSize, numRows - r0), chunks: Chunk[] = [];
+	const sizes: number[] = [];
+	if (opts.rowGroups) { let t = 0; for (let i = 0; i < opts.rowGroups.length; i++) { const k = opts.rowGroups[i]; if (k > 0) { sizes.push(k); t += k; } } if (t !== numRows) throw new Error(`parquet: rowGroups add up to ${t}, not ${numRows}`); }
+	else for (let r0 = 0; r0 < numRows; r0 += rowGroupSize) sizes.push(Math.min(rowGroupSize, numRows - r0));
+	for (let gi = 0, r0 = 0; gi < sizes.length; r0 += sizes[gi++]) {
+		const n = sizes[gi], chunks: Chunk[] = [];
 		let totalBytes = 0, totalComp = 0;
 		for (const col of columns) {
 			const levels = new Uint8Array(n), vals: PVal[] = [], src = col.values;
