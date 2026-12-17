@@ -1,11 +1,11 @@
 // 地図⇔写真のスライダー（試し・2026-12-17 Kenji「航空写真とストリートが、切り替えではなく、スライド等でシームレスにかければ面白い」）。
 // ?s2=<束の置き場>（既定 /local/s2＝face{f}.pmtiles を面ごとに）で出る。写真は EqualTiles のタイルのまま貼る画像の層（port の源・hpx）。
 //   写真は塗り・陰影の上（order "over"）・道・線・名前の下＝写真の不透明度 t を上げると、陸・森・畑の塗りが写真に置き換わり、道と名前は最後まで残る。
-//   自動＝引くと写真・寄ると地図（z AUTO_FAR で 1・AUTO_NEAR で 0）。
+//   自動＝引くと写真・寄ると地図（z6 で 1・z10 で 0）。
 import { PMTiles } from "pmtiles";
 
 const ATTR = "Sentinel-2 cloudless: ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium";
-const AUTO_FAR = 7, AUTO_NEAR = 13;
+const AUTO_FAR = 6, AUTO_NEAR = 10;   // 12/17 Kenji「もっと早めにOSMに切り替わっていいかも」（前 7〜13）
 
 /** EqualTiles の番地（z＝Norder・x＝面×2^z＋ix・y＝iy）で頼まれ、面ごとの PMTiles（z＝Norder・x＝ix・y＝iy）から WebP を返す口 */
 function s2Port(base: string): MessagePort {
