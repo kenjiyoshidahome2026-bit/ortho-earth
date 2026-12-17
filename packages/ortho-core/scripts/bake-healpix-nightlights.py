@@ -7,7 +7,7 @@
 #       灰色版 BlackMarble_2016_3km_gray_geo.tif（imagerecords/144000/144897/）＝色を描く側で付ける時の元
 #   出力：<out>/Norder{k}/Dir{d}/Npix{n}.webp（256 px・列＝面の ix・行＝面の iy・行 0 が南＝SPEC 5 節）＋ tiles.txt ＋ index.json
 #         → pack-healpix-pmtiles.mjs（HPX_AUTHALIC=1）で face{f}.pmtiles に束ねる。
-#   作り：最も細かい段（既定 N3・1 画素 約 3 km）を元から双一次で標本化し、粗い段は子の 2×2 平均。海も含め全タイル不透明。
+#   作り：最も細かい段（既定 N3・1 画素 約 3 km）を元から双一次で標本化し、粗い段は子の 2×2 の冪平均（--pool-power・既定 3＝点の灯を薄めない）。海も含め全タイル不透明。
 #
 # 使い方：
 #   python3 packages/ortho-core/scripts/bake-healpix-nightlights.py --src=BlackMarble_2016_3km_geo.tif --out=bake-out/hpx/nightlights-2016
@@ -72,6 +72,8 @@ def main():
     ap.add_argument("--src", required=True); ap.add_argument("--out", required=True)
     ap.add_argument("--max-order", type=int, default=3); ap.add_argument("--quality", type=int, default=85)
     ap.add_argument("--gray", action="store_true")
+    # 粗い段の作り方：子の 2×2 の冪平均（p=1 は普通の平均）。点の灯がただの平均で薄まって消えるので既定 3（2026-12-18 デモで確かめた）
+    ap.add_argument("--pool-power", type=float, default=3.0)
     a = ap.parse_args()
     img, t = load(a.src, a.gray)
     K = a.max_order; n = (1 << K) * W
@@ -87,7 +89,7 @@ def main():
                 for ix in range(m):
                     rel = tile_rel(order, npix(order, f, ix, iy))
                     save(a.out, rel, lvl[iy * W:(iy + 1) * W, ix * W:(ix + 1) * W], a.quality); tiles.append(rel)
-            if order: hh = lvl.shape[0] // 2; lvl = lvl.reshape(hh, 2, hh, 2, 3).mean((1, 3))
+            if order: hh = lvl.shape[0] // 2; lvl = (np.maximum(lvl, 0) ** a.pool_power).reshape(hh, 2, hh, 2, 3).mean((1, 3)) ** (1 / a.pool_power)
         print(f"[night] face {f} done", flush=True)
     tiles.sort()
     with open(os.path.join(a.out, "tiles.txt"), "w") as fh: fh.write("\n".join(tiles) + "\n")
