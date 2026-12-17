@@ -3,6 +3,7 @@
 //   写真は塗り・陰影の上（order "over"）・道・線・名前の下＝写真の不透明度 t を上げると、陸・森・畑の塗りが写真に置き換わり、道と名前は最後まで残る。
 //   自動＝引くと写真・寄ると地図（z6 で 1・z10 で 0）。
 import { PMTiles } from "pmtiles";
+import { NIGHT_END, NIGHT_FULL, rasterDprBias } from "./night.ts";   // ?s2dpr=1＝写真も device px で段を選ぶ（試し・枚数は約 4 倍）
 
 const ATTR = "Sentinel-2 cloudless: ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium";
 /** 写真の時の海の段彩（引いた地球の写実の海を 1500 m 深い側へずらした色＝hpxhypso の REAL_SEA と同じ並び）。陸（標高 0 以上）は透明 */
@@ -58,11 +59,15 @@ async function addBorders(map: BlendMap): Promise<void> {
 	let pbf = await geopbf(NAME).catch(() => null);
 	if (!pbf?.unPackGint) pbf = await geopbf(`https://naturalearth.s3.amazonaws.com/10m_cultural/${NAME}.zip`, { name: NAME }).catch(e => { console.warn("[s2] borders", e); return null; });
 	if (!pbf) return;
-	const t = new Float32Array(256 * 4); t.set([1, 1, 1, 0.75]); t.set([1, 1, 1, 0.75], 4);
-	map.addGint(pbf as never, { order: -10, interactive: false, maxZoom: 9, style: { styleTable: t, lineWidth: 0.8 } });
+	const table = (a: number): Float32Array => { const t = new Float32Array(256 * 4); t.set([1, 1, 1, a]); t.set([1, 1, 1, a], 4); return t; };
+	// 夜の灯（?night 系）の間は描かない（12/18 Kenji「夜付きでは国境線を消しましょう」）：夜が薄れる nightz の a〜b で一緒に出てくる
+	const night = /[?&]night(=|&|$)/.test(location.search), alphaAt = (z: number): number => night ? 0.75 * Math.max(0, Math.min(1, (z - NIGHT_FULL) / (NIGHT_END - NIGHT_FULL))) : 0.75;
+	let a = alphaAt(map.cam.zoom);
+	const h = map.addGint(pbf as never, { order: -10, interactive: false, maxZoom: 9, style: { styleTable: table(a), lineWidth: 0.8 } }) as { style(s: object): void } | null;
+	if (h && night) map.onFrame(() => { const v = alphaAt(map.cam.zoom); if (Math.abs(v - a) < 0.01 && !(v === 0 && a > 0) && !(v === 0.75 && a < 0.75)) return; a = v; h.style({ styleTable: table(v), lineWidth: 0.8 }); });
 }
 export async function mountS2Blend(map: BlendMap, base: string, start: number, maxOrder = 11): Promise<void> {
-	await map.raster.add("s2", { port: s2Port(base.replace(/\/+$/, ""), maxOrder) }, { order: "over", opacity: start, visible: start > 0, rank: 1000, poleCaps: false });
+	await map.raster.add("s2", { port: s2Port(base.replace(/\/+$/, ""), maxOrder) }, { order: "over", opacity: start, visible: start > 0, rank: 1000, poleCaps: false, ...(/[?&]s2dpr=1/.test(location.search) ? rasterDprBias() : {}) });
 	const box = document.createElement("div");
 	box.id = "s2-blend";
 	box.style.cssText = "position:absolute;left:50%;bottom:28px;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:10px;padding:8px 14px;border-radius:20px;background:rgba(255,255,255,.88);box-shadow:0 1px 6px rgba(0,0,0,.25);font:13px system-ui,sans-serif;color:#222;user-select:none";

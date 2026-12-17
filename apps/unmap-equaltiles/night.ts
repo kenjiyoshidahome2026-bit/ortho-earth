@@ -108,13 +108,22 @@ interface NightMap {
 	mapEl: unknown;
 }
 
+/** 画像の層の段を device px で選ぶ（12/18 Kenji「dpr を合わさないとボケますね」）。エンジンはタイルの割りを CSS px で数える（selCss・既定）＝
+ *  Retina（dpr 2）では 256 px のタイルが画面の 512 device px まで伸びてから割れる＝画像は 1 device px あたり 0.5〜1 画素しか無くボケる。
+ *  ベクタは描き直すので CSS px で十分だが、画像は tileBias＝1/dpr で打ち消して device px で数える（枚数は約 4 倍）。?rasterdpr=0＝しない */
+export function rasterDprBias(): { tileBias?: number } {
+	if (/[?&]rasterdpr=0/.test(location.search)) return {};
+	const d = Math.min(2, globalThis.devicePixelRatio || 1);   // エンジンの既定の描く解像度と同じ上限
+	return d > 1 ? { tileBias: 1 / d } : {};
+}
+
 /** 夜の灯の層を足し、z で不透明度を動かす */
 export async function mountNight(map: NightMap, base: string, gray: boolean, sunMs: number | null = null): Promise<void> {
 	let sun: SunAt | undefined;
 	if (sunMs != null) { const { sunSubpoint } = await import("@ortho-earth/ephem/sun"); const [lon, lat] = sunSubpoint(sunMs); sun = { lon, lat }; }
 	const op = (): number => Math.max(0, Math.min(1, (NIGHT_END - map.cam.zoom) / (NIGHT_END - NIGHT_FULL)));
 	let o = op();
-	await map.raster.add("night", { port: nightPort(base.replace(/\/+$/, ""), gray, sun) }, { order: "over", opacity: o, visible: o > 0.001, rank: 1001, poleCaps: false, hideFills: false });
+	await map.raster.add("night", { port: nightPort(base.replace(/\/+$/, ""), gray, sun) }, { order: "over", opacity: o, visible: o > 0.001, rank: 1001, poleCaps: false, hideFills: false, ...rasterDprBias() });
 	const tag = document.createElement("div");
 	tag.style.cssText = "position:absolute;left:8px;bottom:8px;z-index:20;padding:2px 8px;border-radius:8px;background:rgba(0,0,0,.55);color:#eee;font:11px ui-monospace,monospace;pointer-events:none";
 	(map.mapEl as HTMLElement).append(tag);
