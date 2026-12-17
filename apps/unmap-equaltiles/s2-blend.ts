@@ -8,13 +8,13 @@ const ATTR = "Sentinel-2 cloudless: ESA WorldCover project 2021 / Contains modif
 const AUTO_FAR = 6, AUTO_NEAR = 10;   // 12/17 Kenji「もっと早めにOSMに切り替わっていいかも」（前 7〜13）
 
 /** EqualTiles の番地（z＝Norder・x＝面×2^z＋ix・y＝iy）で頼まれ、面ごとの PMTiles（z＝Norder・x＝ix・y＝iy）から WebP を返す口 */
-function s2Port(base: string): MessagePort {
+function s2Port(base: string, maxOrder: number): MessagePort {
 	const ch = new MessageChannel(), port = ch.port1, arch = new Map<number, PMTiles | null>(), live = new Set<number>();
 	const face = (f: number): PMTiles | null => {
 		if (!arch.has(f)) arch.set(f, new PMTiles(`${base}/face${f}.pmtiles`));
 		return arch.get(f)!;
 	};
-	port.postMessage({ type: "info", info: { hpx: true, tileSize: 256, minZoom: 0, maxZoom: 11, bbox: null, attribution: ATTR, name: "Sentinel-2 2021" } });
+	port.postMessage({ type: "info", info: { hpx: true, tileSize: 256, minZoom: 0, maxZoom: maxOrder, bbox: null, attribution: ATTR, name: "Sentinel-2 2021" } });
 	port.onmessage = async e => {
 		const { id, z, x, y, abort } = (e.data || {}) as { id: number; z: number; x: number; y: number; abort?: boolean };
 		if (abort) { live.delete(id); return; }
@@ -42,8 +42,8 @@ interface BlendMap {
 	mapEl: unknown;
 }
 
-export async function mountS2Blend(map: BlendMap, base: string, start: number): Promise<void> {
-	await map.raster.add("s2", { port: s2Port(base.replace(/\/+$/, "")) }, { order: "over", opacity: start, visible: start > 0, rank: 1000, poleCaps: false });
+export async function mountS2Blend(map: BlendMap, base: string, start: number, maxOrder = 11): Promise<void> {
+	await map.raster.add("s2", { port: s2Port(base.replace(/\/+$/, ""), maxOrder) }, { order: "over", opacity: start, visible: start > 0, rank: 1000, poleCaps: false });
 	const box = document.createElement("div");
 	box.id = "s2-blend";
 	box.style.cssText = "position:absolute;left:50%;bottom:28px;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:10px;padding:8px 14px;border-radius:20px;background:rgba(255,255,255,.88);box-shadow:0 1px 6px rgba(0,0,0,.25);font:13px system-ui,sans-serif;color:#222;user-select:none";

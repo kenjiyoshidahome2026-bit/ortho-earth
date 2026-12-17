@@ -160,8 +160,8 @@ if (card) {
 			debugGlobals: Q.get("debug") === "1" || Q.has("stoplog"),
 		});
 		dismissBoot();
-		// 地図⇔写真のスライダー（試し・?s2＝/local/s2・?s2=<置き場>・?s2t=0..1＝始めの濃さ）
-		if (Q.has("s2")) void import("./s2-blend.ts").then(m => m.mountS2Blend(map as never, Q.get("s2") || `${import.meta.env.BASE_URL}local/s2`, Math.max(0, Math.min(1, +(Q.get("s2t") ?? 0.5) || 0)))).catch(e => console.error("[unmap-equaltiles] s2 blend failed", e));
+		// 地図⇔写真のスライダー（試し・?s2＝/local/s2・?s2=<置き場>・?s2t=0..1＝始めの濃さ・?s2max=9＝写真を Norder 9 で止める＝軽い版の見え方）
+		if (Q.has("s2")) void import("./s2-blend.ts").then(m => m.mountS2Blend(map as never, Q.get("s2") || `${import.meta.env.BASE_URL}local/s2`, Math.max(0, Math.min(1, +(Q.get("s2t") ?? 0.5) || 0)), Math.max(0, Math.min(11, +(Q.get("s2max") ?? 11) | 0)))).catch(e => console.error("[unmap-equaltiles] s2 blend failed", e));
 		// ズームで傾きの上限（試し ?tiltcap=1・値は style.ts の TILT_CAP_BY_ZOOM）
 		// 頼まれた傾き（want）と、今の z で許す傾き（eff）を分けて持つ＝引いて上限で下がった傾きが、寄ると頼まれた値まで戻る（2026-12-17 Kenji「傾きの上限はバグってる」：
 		//   旧＝上限で切った値をそのまま地図の傾きにしていた＝z11 で 52.5° に下がると z13 へ寄っても 52.5° のまま戻らなかった）。傾きが前に返した eff からも、前に渡された値からも動いた時だけ「頼まれた」とみなす（easeTo は毎こま同じ傾きを渡し直す）
