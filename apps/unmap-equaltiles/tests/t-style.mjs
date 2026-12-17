@@ -15,7 +15,8 @@ for (const v of ["earth", "landuse", "water", "roads", "places"]) ok(`層 ${v} �
 ok("建物の足形の塗りは置かない（地面の絵に焼くと寄った時にギザギザ）＝押し出しだけ", !st.layers.some(L => L["source-layer"] === "buildings"));
 ok("陸が最初（下）", st.layers[0]["source-layer"] === "earth" && st.layers[0].type === "fill");
 ok("線に沿う名前は傾けても画面に立てる（地面に寝かせると奥の字が潰れる）", st.layers.filter(L => L.layout?.["symbol-placement"] === "line").every(L => L.layout["text-pitch-alignment"] === "viewport"));
-ok("破線を使わない（地図の掟）", !st.layers.some(L => L.paint?.["line-dasharray"]));
+// 破線を使わない（地図の掟）。例外＝トンネルの点線（2026-12-18・Kenji「トンネル内は道を点線で描くつもり」）
+ok("破線を使わない（地図の掟）・トンネルだけ点線", !st.layers.some(L => L.paint?.["line-dasharray"] && !L.metadata?.["ortho:tunnel"]) && ["road-tunnel", "rail-tunnel"].every(id => st.layers.find(L => L.id === id)?.paint?.["line-dasharray"]));
 ok("建物の押し出しの申告", st.schema.buildings.layer === "buildings");
 ok("細い道は z14 のタイル（Norder 11）から・太い道は段を問わない", st.layers.find(L => L.id === "road-minor").minzoom === 14 && st.layers.find(L => L.id === "road-major").minzoom == null);
 // 細い道の出し始め（2026-12-17・Kenji のカード：住宅街 z14・service z15・小道 z16）：視点の z で描く一覧から外す・奥の Norder 10 のタイル（z13）には載せない
