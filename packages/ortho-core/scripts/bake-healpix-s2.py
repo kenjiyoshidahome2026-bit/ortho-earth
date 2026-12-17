@@ -353,7 +353,7 @@ def phase_down(a):
         if u not in dfut:
             dfut[u] = dl.submit(lambda: os.path.getsize(local(u)) if os.path.exists(local(u)) else fetch(u, local(u)))
     t0 = time.time(); nb = 0; nxt = 0; running = {}
-    with ProcessPoolExecutor(a.jobs) as ex, open(done_p, "a") as dlog, open(os.path.join(out, f"tiles-down-{a.face}.txt"), "a") as tl:
+    with ProcessPoolExecutor(a.jobs, max_tasks_per_child=1) as ex, open(done_p, "a") as dlog, open(os.path.join(out, f"tiles-down-{a.face}.txt"), "a") as tl:
         while nb < len(blocks):
             if not stopping and os.path.exists(stop_p):
                 stopping = True
