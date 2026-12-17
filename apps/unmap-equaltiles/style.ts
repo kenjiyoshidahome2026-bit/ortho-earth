@@ -81,6 +81,7 @@ const MAJOR_FADE: [string, string[], number][] = [["road-major-primary", ["prima
 /** 川の線の層と出し始める z（タイルの段の z＝Norder＋3）。焼きの WATERWAY の段＋3 */
 const WATERWAY_FROM: [string, string[], number][] = [["waterway", ["river"], 10], ["waterway-canal", ["canal"], 12], ["waterway-stream", ["stream"], 14]];
 const TUNNEL_META = { ...ZOOM_LIVE, "ortho:tunnel": true };
+const TUNNEL_DOTS = ["literal", [1, 1.6]];   // トンネルの点線（線の太さの倍数：線 1・間 1.6）
 const TUNNEL = ["to-boolean", ["get", "is_tunnel"]], NOT_TUNNEL = ["!", ["to-boolean", ["get", "is_tunnel"]]];   // 束の中の真偽は true／1 のどちらでも
 /** 海＝下地の色。EqualTiles は海を面で持たない（陸 earth の外が海） */
 export const SEA = C.water;
@@ -166,14 +167,15 @@ export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; s
 		// 建物の足形の塗りは置かない（2026-12-05）：塗りは地面の絵に焼き込まれ、z19〜20 で拡大すると壁の根元にギザギザの段が出た（Kenji のスクショ）。
 		//   建物は下の schema（押し出し）だけで描く＝z15〜16 の足形も押し出しの屋根を平らにした物（BUILDINGS_HEIGHT_ZOOM）。地面の絵に建物を焼く手間も無くなる
 		// 道（2026-12-12・Kenji「道のデータをもう少し綺麗に見えるよう、トンネルのデータを含めて」）：
-		//   ①トンネル（is_tunnel）は地上の道の下に、薄く（不透明度 0.35・縁なし）描く＝山を抜ける線が地上の道に見えない。破線にはしない（紙の遺物）
+		//   ①トンネル（is_tunnel）は地上の道の下に、薄く（縁なし）描く＝山を抜ける線が地上の道に見えない。
+		//     点線にする（2026-12-18・Kenji「トンネル内は道を点線で描くつもり」＝前の「破線にはしない」を替えた）：模様は線の太さの倍数＝TUNNEL_DOTS
 		//   ②幅は z15 で止めず z20 まで太らせる（寄った時に線が細い糸にならない）③幹線と高速には縁（少し濃い色・1 px 広い）を下に敷く
-		{ id: "road-tunnel", type: "line", metadata: TUNNEL_META, "source-layer": "roads", minzoom: 12, filter: ["all", kindIs("highway", "major_road", "minor_road"), TUNNEL], paint: { "line-color": C.major, "line-opacity": 0.35, "line-width": W([12, 0.8], [15, 2.4], [17, 5], [18, 6.5], [20, 9]) } },
+		{ id: "road-tunnel", type: "line", metadata: TUNNEL_META, "source-layer": "roads", minzoom: 12, filter: ["all", kindIs("highway", "major_road", "minor_road"), TUNNEL], paint: { "line-dasharray": TUNNEL_DOTS, "line-color": C.major, "line-opacity": 0.6, "line-width": W([12, 0.8], [15, 2.4], [17, 5], [18, 6.5], [20, 9]) } },
 		{ id: "road-path", type: "line", metadata: fineMeta(FINE_ROAD_VIEW_ZOOM.path), "source-layer": "roads", minzoom: MINOR_MINZOOM, filter: ["all", kindIs("path"), NOT_TUNNEL], paint: { "line-color": C.path, "line-width": W([14, 0.5], [15, 0.9], [17, 1.6], [20, 4]) } },
 		// 細い道（住宅地の道）は Norder 11 のタイル（＝z14 相当）から：焼きは Norder 10 から持つが、その段は平らな視点で z12.7・傾けると z11 台から選ばれ、市街が細い線で埋まった（本人 2026-11-30「z=12 あたりで細かい道路を出しすぎ」）
 		{ id: "road-service", type: "line", metadata: fineMeta(FINE_ROAD_VIEW_ZOOM.service), "source-layer": "roads", minzoom: MINOR_MINZOOM, filter: ["all", kindIs("minor_road"), ["in", ["get", "kind_detail"], ["literal", SERVICE_KINDS]], NOT_TUNNEL], paint: { "line-color": C.minor, "line-width": W([12, 0.5], [14, 1.0], [15, 1.8], [17, 4], [18, 5], [20, 7]) } },
 		{ id: "road-minor", type: "line", metadata: fineMeta(FINE_ROAD_VIEW_ZOOM.minor), "source-layer": "roads", minzoom: MINOR_MINZOOM, filter: ["all", kindIs("minor_road"), ["!", ["in", ["get", "kind_detail"], ["literal", SERVICE_KINDS]]], NOT_TUNNEL], paint: { "line-color": C.minor, "line-width": W([12, 0.5], [14, 1.0], [15, 1.8], [17, 4], [18, 5], [20, 7]) } },
-		{ id: "rail-tunnel", type: "line", metadata: TUNNEL_META, "source-layer": "roads", minzoom: 12, filter: ["all", kindIs("rail"), TUNNEL], paint: { "line-color": C.rail, "line-opacity": 0.3, "line-width": W([12, 0.8], [15, 1.4], [17, 2.2], [20, 5]) } },
+		{ id: "rail-tunnel", type: "line", metadata: TUNNEL_META, "source-layer": "roads", minzoom: 12, filter: ["all", kindIs("rail"), TUNNEL], paint: { "line-dasharray": TUNNEL_DOTS, "line-color": C.rail, "line-opacity": 0.5, "line-width": W([12, 0.8], [15, 1.4], [17, 2.2], [20, 5]) } },
 		{ id: "rail", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("rail"), NOT_TUNNEL], paint: { "line-color": C.rail, "line-width": W([8, 0.4], [12, 0.9], [15, 1.4], [17, 2.2], [20, 5]) } },
 		{ id: "road-major-casing", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", minzoom: 13, filter: ["all", kindIs("major_road"), NOT_TUNNEL], paint: { "line-color": C.casing, "line-width": W([13, 2.8], [15, 4.6], [17, 9], [18, 10.5], [20, 13.5]) } },
 		{ id: "road-highway-casing", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", minzoom: 11, filter: ["all", kindIs("highway"), NOT_TUNNEL], paint: { "line-color": C.casingHighway, "line-width": W([11, 2.6], [13, 3.8], [15, 5.6], [17, 11], [18, 13], [20, 17]) } },
