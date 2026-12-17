@@ -17,17 +17,27 @@
 // 依存なし＝焼き手（scripts/encode-healpix-demdiff.mjs）・読む側・検定（tests/healpix-demdiff.mjs）が使う。
 
 /** 親（W×W・復号した値・NaN＝無効）の象限 i（NESTED の順＝列 (i&1)・行 (i>>1)）を 2 倍に引き伸ばした予測（1/div m に丸める・既定＝整数 m・NaN＝親が無い） */
-export function hpxUpsampleQuadrant(parent: ArrayLike<number> | null | undefined, i: number, W: number, div = 1): Float32Array {
+// extend＝親の縁の外の半画素は、縁の 2 画素の傾きのまま延ばす（表示用・2026-12-17）。既定（偽）は縁の値で止める＝符号化の予測と同じ（変えると束が読めない）。
+//   止めると、親の縁に接する子の 1 列目の傾きが半分になり、引き伸ばしたタイル（束に無い段）の陰影の縁に白い細線が出た（富士山の東斜面・Kenji 2026-12-17）
+export function hpxUpsampleQuadrant(parent: ArrayLike<number> | null | undefined, i: number, W: number, div = 1, extend = false): Float32Array {
 	const out = new Float32Array(W * W);
 	if (!parent) return out.fill(NaN);
 	const ox = (i & 1) * (W >> 1), oy = (i >> 1) * (W >> 1), M = W - 1;
+	const lo = extend ? -1 : 0, hi = extend ? M + 1 : M;   // extend＝縁の外へ延ばす分だけ位置を止めない（下の x0・y0 は 0〜M−1 に収める）
 	for (let y = 0; y < W; y++) {
-		const py = Math.min(M, Math.max(0, oy + (y + 0.5) / 2 - 0.5)), y0 = Math.floor(py), y1 = Math.min(M, y0 + 1), fy = py - y0;
+		const py = Math.min(hi, Math.max(lo, oy + (y + 0.5) / 2 - 0.5)), y0 = extend ? Math.min(M - 1, Math.max(0, Math.floor(py))) : Math.floor(py), y1 = Math.min(M, y0 + 1), fy = py - y0;
 		for (let x = 0; x < W; x++) {
-			const px = Math.min(M, Math.max(0, ox + (x + 0.5) / 2 - 0.5)), x0 = Math.floor(px), x1 = Math.min(M, x0 + 1), fx = px - x0;
+			const px = Math.min(hi, Math.max(lo, ox + (x + 0.5) / 2 - 0.5)), x0 = extend ? Math.min(M - 1, Math.max(0, Math.floor(px))) : Math.floor(px), x1 = Math.min(M, x0 + 1), fx = px - x0;
 			const a = parent[y0 * W + x0], b = parent[y0 * W + x1], c = parent[y1 * W + x0], d = parent[y1 * W + x1];
 			let v: number;
 			if (a === a && b === b && c === c && d === d) { const t = a + (b - a) * fx, u = c + (d - c) * fx; v = t + (u - t) * fy; }
+			else if (extend && (fx < 0 || fx > 1 || fy < 0 || fy > 1)) {   // 延ばす所に無効な画素＝延ばさずに縁で止めた値（重みが負にならない）
+				const cx = Math.min(1, Math.max(0, fx)), cy = Math.min(1, Math.max(0, fy));
+				const pick = (q: number, r: number) => parent[(r ? y1 : y0) * W + (q ? x1 : x0)];
+				let s = 0, w = 0;
+				for (const [q, r, k] of [[0, 0, (1 - cx) * (1 - cy)], [1, 0, cx * (1 - cy)], [0, 1, (1 - cx) * cy], [1, 1, cx * cy]] as const) { const p = pick(q, r); if (p === p) { s += p * k; w += k; } }
+				v = w > 1e-9 ? s / w : NaN;
+			}
 			else {
 				let s = 0, w = 0;
 				if (a === a) { const k = (1 - fx) * (1 - fy); s += a * k; w += k; }
