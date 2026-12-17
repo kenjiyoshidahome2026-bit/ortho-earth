@@ -128,12 +128,12 @@ export function hpxHypsoRealFace(face: number, h: ArrayLike<number>, W: number, 
 		const i = row * W + col, v0 = h[i], v = v0 === v0 ? v0 : -1, p = i * 4;
 		xyfToLonLat(face, (col + 0.5) / W, (row + 0.5) / W, ll); climAt(r.clim, ll[0], ll[1], cl);
 		const land = v > 0 || (ll[1] < -60 && cl[1] > 0.9 && v > -1200);
-		if (land) realLand(Math.max(v, 1), cl[0], cl[1], ll[1], c); else realSea(v, c);
+		if (land) realLand(Math.max(v, 1), cl[0], cl[1], ll[1], c); else realSea(r.photo ? 0 : v, c);   // 写真の時は海を 0 m の色 1 色（写真の層の海と同じ・2026-12-17 Kenji「写真になれば、0m」）
 		let k = 1;
 		if (sh > 0) {   // 面の y の向き（北西寄り）からの光。海の底も薄く（海嶺・海溝が読める程度）
 			const r0 = row > 0 ? row - 1 : row, r1 = row < W - 1 ? row + 1 : row, c0 = col > 0 ? col - 1 : col, c1 = col < W - 1 ? col + 1 : col;
 			const sl = ((h[r1 * W + col] - h[r0 * W + col]) / (r1 - r0 || 1) + 0.5 * (h[row * W + c0] - h[row * W + c1]) / (c1 - c0 || 1)) / tm;
-			k = sl === sl ? Math.max(0.6, Math.min(1.15, 1 - sh * (land ? 3.0 : 1.2) * sl)) : 1;
+			k = sl === sl && (land || !r.photo) ? Math.max(0.6, Math.min(1.15, 1 - sh * (land ? 3.0 : 1.2) * sl)) : 1;
 		}
 		out[p] = Math.max(0, Math.min(255, Math.round(c[0] * k * 255))); out[p + 1] = Math.max(0, Math.min(255, Math.round(c[1] * k * 255))); out[p + 2] = Math.max(0, Math.min(255, Math.round(c[2] * k * 255))); out[p + 3] = 255;
 		const ph = r.photo?.[face];
