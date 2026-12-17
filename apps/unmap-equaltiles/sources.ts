@@ -4,6 +4,7 @@
 // 地形と陰影＝EqualTiles の標高（2026-12-02・同じ等面積タイルの「親との差」hpxd・基底 12 面ごとの PMTiles・Norder 2〜9・日本は束によって 10 まで）。?demtiles=<置き場の URL> で差し替える。
 //   ?gel=1（または ?gel=<pmtiles の URL>）＝前の GEL（Smart Maps Global Elevation Tiles・メルカトルのラスタ）へ戻す＝見比べ用。
 // アプリは他のアプリの src を読まない（verify:app-imports）＝unmap と同じ小さな関数はここに写す
+import { readHpxIndex } from "@ortho-earth/core/hpx-local";
 export const DEFAULT_GEL = "https://data.source.coop/smartmaps/gel/gel.pmtiles";
 export const GEL_ATTRIBUTION = '<a href="https://source.coop/smartmaps/gel" target="_blank">Smart Maps GEL (NASADEM, Global Map) CC0</a>';
 /** URL の門：https だけ（localhost と同じオリジンの http は可）。ダメなら null＝既定へ */
@@ -120,12 +121,10 @@ export interface TilesProbe { ok: boolean; reason?: string; minOrder?: number; m
 export async function probeTiles(base: string, fetchFn: typeof fetch = fetch): Promise<TilesProbe> {
 	const t0 = performance.now(), ms = () => Math.round(performance.now() - t0);
 	try {
-		const r = await fetchFn(base + "index.json", { credentials: "omit", signal: AbortSignal.timeout(15000) });
-		if (!r.ok) return { ok: false, reason: `index.json HTTP ${r.status}`, ms: ms() };
-		let b = new Uint8Array(await r.arrayBuffer());
-		if (b[0] === 0x1f && b[1] === 0x8b) b = new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-		const j = JSON.parse(new TextDecoder().decode(b)) as { minOrder?: number; maxOrder?: number; made?: string; attribution?: unknown; faces?: { bytes?: number }[] };
+		// 地図の読み口と同じ読み（同じ 5 分の窓の URL を 1 本だけ取って分け合う・2026-12-17：札が別の URL で同じ目録を取り直していた）
+		const timeout = AbortSignal.timeout(15000);
+		const j = await readHpxIndex(base, null, (u, init) => fetchFn(u, { ...init, credentials: "omit", signal: timeout }), "index.json") as { minOrder?: number; maxOrder?: number; made?: string; attribution?: unknown; faces?: { bytes?: number }[] };
 		if (!Number.isInteger(j.minOrder) || !Number.isInteger(j.maxOrder) || !Array.isArray(j.faces)) return { ok: false, reason: "index.json is not an EqualTiles index", ms: ms() };
 		return { ok: true, minOrder: j.minOrder, maxOrder: j.maxOrder, faces: j.faces.length, bytes: j.faces.reduce((s, f) => s + (f.bytes ?? 0), 0), made: j.made, ...(typeof j.attribution === "string" ? { attribution: j.attribution } : {}), ms: ms() };
-	} catch (e) { return { ok: false, reason: `network or CORS (${(e as Error).name})`, ms: ms() }; }
+	} catch (e) { const h = /index HTTP (\d+)/.exec(String((e as Error)?.message ?? "")); return { ok: false, reason: h ? `index.json HTTP ${h[1]}` : `network or CORS (${(e as Error).name})`, ms: ms() }; }
 }

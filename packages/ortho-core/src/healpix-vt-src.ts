@@ -27,6 +27,8 @@ export const HPX_OSM_DIR = "GIS/hpx/osm";
 /** 目録（index.json）のうち読む分 */
 export interface HpxVtIndex {
 	minOrder: number; maxOrder: number; extent: number; layers: string[]; faces: { face: number; file: string; tiles: number; bytes: number }[]; made?: string; source?: string;
+	/** 緯度の版（"authalic"／無し＝geodetic）。worker へ配った目録でも確かめ直せるように残す */
+	lat?: string;
 	/** 足しの束がタイルを持つ所では、本体のこの名前の層を捨てて足しの層を使う（2026-12-05・地理院の束＝日本の中だけ roads・water・places・boundaries を置き換える） */
 	replaces?: string[];
 	/** 束が中身を持つ範囲＝その段（order）のセルの番号（cells）。replaces の束はこの中では、タイルが無くても本体の層を捨てる（建物の束＝最も細かい段だけでも、日本の中は OSM の建物を出さない） */
@@ -82,7 +84,7 @@ export function checkHpxVtIndex(j: unknown): HpxVtIndex {
 	if (!i || !Number.isInteger(i.minOrder) || !Number.isInteger(i.maxOrder) || i.minOrder! > i.maxOrder! || !Array.isArray(i.faces)) throw new Error("hpx-vt: bad index.json");
 	for (const f of i.faces) if (!Number.isInteger(f?.face) || f.face < 0 || f.face > 11 || !/^[\w.-]+\.pmtiles$/.test(f.file ?? "")) throw new Error("hpx-vt: bad face entry in index.json");
 	const lm = hpxLatMismatch((i as { lat?: unknown }).lat); if (lm) throw new Error("hpx-vt: " + lm);   // 緯度の版（geodetic／authalic）が違う束は読まない＝最大 14 km ずれた地図を黙って出さない
-	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source, ...(i.format === "mlt" ? { format: "mlt" as const } : {}), ...(Array.isArray(i.replaces) && i.replaces.length ? { replaces: i.replaces.filter(l => typeof l === "string") } : {}),
+	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source, ...(typeof i.lat === "string" ? { lat: i.lat } : {}), ...(i.format === "mlt" ? { format: "mlt" as const } : {}), ...(Array.isArray(i.replaces) && i.replaces.length ? { replaces: i.replaces.filter(l => typeof l === "string") } : {}),
 		...(Array.isArray(i.covers) && i.covers.length ? { covers: i.covers.filter(l => typeof l === "string") } : {}),
 		...(i.levels && Number.isInteger(i.levels.step) && i.levels.step >= 1 && Number.isFinite(i.levels.zoomOffset) ? { levels: { step: i.levels.step, zoomOffset: i.levels.zoomOffset, ...(Number.isFinite(i.levels.farPx) ? { farPx: i.levels.farPx } : {}) } } : {}),
 		...(i.cover && Number.isInteger(i.cover.order) && Array.isArray(i.cover.cells) ? { cover: { order: i.cover.order, cells: i.cover.cells.filter(Number.isInteger) } } : {}) };

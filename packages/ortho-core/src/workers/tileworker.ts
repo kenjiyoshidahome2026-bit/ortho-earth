@@ -12,6 +12,7 @@ import { tileOutsideCoverage } from "../tile.ts";
 import { decodeCostOf } from "../tileformat.ts";
 import { rangeCacheFlag, rangeMergeFlag } from "../rangecache-flag.ts";
 import { setEllipsoid } from "../camera.ts";
+import { awaitHpxIndex, seedHpxIndex } from "../hpx-index-seed.ts";
 import type { Style } from "../build.ts";
 import type { TileData } from "../decode.ts";
 import type { TileGeomMessage, TileRequest, TileResponse } from "../worker-msg.ts";
@@ -41,7 +42,8 @@ self.onmessage = async (e: MessageEvent<TileRequest>) => {
 		return;
 	}
 	if (m.type === "abort") { const a = aborts.get(m.id); if (a) a.abort(); return; }
-	if (m.type === "hpxInit") { hpx = groundSetup().then(() => import("../hpxbuild.ts")).then(h => h.createHpxBuilder(m)); hpx.catch(() => {}); return; }   // EqualTiles の組み役（読み口ごと動的 import＝使う頁だけが読む）
+	if (m.type === "hpxIndexSeed") { seedHpxIndex(m.base, m.json); return; }   // main が読んだ目録（下の hpxInit で告げた置き場）
+	if (m.type === "hpxInit") { for (const b of m.seedIndex ?? []) awaitHpxIndex(b); hpx = groundSetup().then(() => import("../hpxbuild.ts")).then(h => h.createHpxBuilder(m)); hpx.catch(() => {}); return; }   // EqualTiles の組み役（読み口ごと動的 import＝使う頁だけが読む）
 	if (m.type === "hpxIndex") { hpx?.then(b => b.seed?.(m.index, m.which), () => {}); return; }   // main が読んだ目録（hpx の仕事より先に着く＝先に then が走る）
 	if (m.type === "hpx") {   // EqualTiles の 1 枚：取る→解く→組む。幾何は scene worker へ直送・main には原点と注記だけ
 		const ac = new AbortController(); aborts.set(m.id, ac);

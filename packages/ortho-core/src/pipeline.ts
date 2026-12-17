@@ -250,7 +250,14 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 			const im: HpxGroundRequest = { type: "init", url: demFirst.url, lowMem: !!demFirst.lowMem };
 			const k = JSON.stringify(im); if (!inits.has(k)) { inits.set(k, im); if (lanes) for (const l of lanes) l.postMessage(im); }
 		}
-		for (const w of tileWorkers) w.postMessage({ type: "hpxInit", ...rest } satisfies TileRequest);
+		// 目録は main が 1 度読んで worker へ渡す（基図・足しの束・標高の置き場とも）：先に「渡す」と告げてから読む＝worker は取りに出ずに待つ（hpx-index-seed.ts）。
+		//   読めなければ null を渡す＝worker が自分で取る。端末の切り出し（# の印）の置き場は worker が自分で読む
+		const here = typeof location !== "undefined" ? location.href : undefined;
+		const seedIndex = [...new Set([rest.baseUrl, ...([] as string[]).concat(rest.extraUrl ?? []), demFirst?.url, rest.ground?.url]
+			.filter((u): u is string => !!u && !u.includes("#")).map(u => { try { return new URL(u, here).href.replace(/\/?$/, "/"); } catch { return ""; } }).filter(Boolean))];
+		for (const w of tileWorkers) w.postMessage({ type: "hpxInit", ...rest, seedIndex } satisfies TileRequest);
+		const give = (base: string, json: unknown): void => { for (const w of tileWorkers) w.postMessage({ type: "hpxIndexSeed", base, json } satisfies TileRequest); };
+		if (seedIndex.length) void import("./hpx-local.ts").then(h => { for (const b of seedIndex) h.readHpxIndex(b, null, (u, i) => fetch(u, i)).then(j => give(b, j), () => give(b, null)); }, () => { for (const b of seedIndex) give(b, null); });
 	};
 	const demAsk = (m: HpxGroundRequest & { id: number }, where: { lon: number; lat: number; r: number }, pin?: number): Promise<HpxGroundResponse> => new Promise(res => {
 		const ls = laneOf();

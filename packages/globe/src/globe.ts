@@ -1485,7 +1485,7 @@ const TILE_MINZOOM: GlobeScope["TILE_MINZOOM"] = BASE_SOURCE.tileMinZoom ?? BASE
 //   opts.equalTiles（EQT・上で読む）＝同じ経路をアプリの申告で点ける。URL の旗より優先
 const HPX_ONLY = !!EQT || /[?&]hpxvt=only(?:&|$)/.test(location.search);
 let hpxQuery: GlobeLive["hpxQuery"] = null;   // EqualTiles への点の問い合わせ（map.queryRenderedFeatures・2026-12-08）
-let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN, hpxBldFade: number[] | null = null, hpxBldH = NaN, hpxReselect: (() => void) | null = null, hpxAhead: ((d: { lon: number; lat: number; zoom: number; pitch: number; bearing: number; roll?: number } | null) => void) | null = null, hpxDest: { lon: number; lat: number; zoom: number; pitch: number; bearing: number; roll?: number } | null = null, hpxSelKey = "";   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
+let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN, hpxBldFade: number[] | null = null, hpxBldH = NaN, hpxReselect: (() => void) | null = null, hpxAhead: ((d: { lon: number; lat: number; zoom: number; pitch: number; bearing: number; roll?: number } | null, flight?: boolean) => void) | null = null, hpxDest: { lon: number; lat: number; zoom: number; pitch: number; bearing: number; roll?: number } | null = null, hpxSelKey = "";   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
 const STARSKY_Z = 5;                       // 星空劇場（星・星座クリック・惑星）の圏＝renderer の worldFade(z<5) と同期
 // 静止時の詳細化＝主層の分割閾を下げる（既定560→この値）。近景ほど画面上のタイルが大きい＝真っ先に
 // 閾を越えて割れる＝チルトで「手前だけズームが上がる」（遠景は小さく閾に届かず据置＝奥のPLATEAUと詳細が拮抗）。
@@ -2374,7 +2374,7 @@ let nowPin: number | null = null; const animNow: GlobeScope["animNow"] = () => n
 const reduceMq = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 let reduceMotionOpt = typeof opts.reduceMotion === "boolean" ? opts.reduceMotion : null;
 const reduceMotionOn: GlobeScope["reduceMotionOn"] = () => reduceMotionOpt ?? !!reduceMq?.matches;
-const flightCtl: GlobeScope["flightCtl"] = createFlight({ onPlan: d => { hpxDest = hpxAhead ? d : null; hpxAhead?.(d); }, now: animNow, stepMax: () => nowPin != null ? Infinity : 35, cam, viewW: () => size.w, maxPitch: maxPitchCur, minZoom: zoomMinCur, onMove, onFlying: f => {   // 飛行床＝カメラ実床（太陽系圏へ台本から飛べる・?nosolar時は1）
+const flightCtl: GlobeScope["flightCtl"] = createFlight({ onPlan: d => { hpxDest = hpxAhead ? d : null; hpxAhead?.(d, true); }, now: animNow, stepMax: () => nowPin != null ? Infinity : 35, cam, viewW: () => size.w, maxPitch: maxPitchCur, minZoom: zoomMinCur, onMove, onFlying: f => {   // 飛行床＝カメラ実床（太陽系圏へ台本から飛べる・?nosolar時は1）
 	flying = f;
 	if (f) input.stop();   // 飛行が始まったら慣性・ズームの滑りは止める（A2）
 	if (!f && gint.suppressAdmin0) { gint.suppressAdmin0 = false; gint.updateGintSlot(); }   // 着地＝抑制解除→再評価（着地が低ズームなら海岸線が戻る）
@@ -4276,11 +4276,12 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 				if (Math.abs(dLon) + Math.abs(dLat) < 1e-9 && Math.abs(dZ) < 1e-6) { hpxAhead(null); return; }
 				hpxAhead({ lon: ((c.lon + dLon * k + 540) % 360) - 180, lat: Math.max(-85, Math.min(85, c.lat + dLat * k)), zoom: c.zoom + dZ * k, pitch: cam.pitch, bearing: cam.bearing, roll: cam.roll });
 			};
-			const run = () => { t = 0; const now = last = performance.now(); flow.update(cam, size.w, size.h, { groundR: groundRNow() }); if (hpxDest) { pc = null; hpxAhead?.(hpxDest); } else lookAhead(now); };   // 行き先は今の地面の高さ・段の粘りで選び直す（着いた時の選びに寄せる）
+			const run = () => { t = 0; const now = last = performance.now(); flow.update(cam, size.w, size.h, { groundR: groundRNow() }); if (hpxDest) { pc = null; hpxAhead?.(hpxDest, true); } else lookAhead(now); };   // 行き先は今の地面の高さ・段の粘りで選び直す（着いた時の選びに寄せる）
 			const onMove = () => { if (t) return; const wait = HPX_MOVE_MS - (performance.now() - last); wait <= 0 ? run() : (t = window.setTimeout(run, wait)); };
 			map.on("move", onMove); map.on("settle", onMove); run(); hpxReselect = onMove;
 			// 飛行の行き先を飛んでいる間に読む（2026-12-11・Cesium は飛行中に読み終える）：行き先の視点で選んで控えへ。着いたら控えから出る
-			hpxAhead = d => flow.prefetch(d ? { ...cam, center: [d.lon, d.lat], zoom: d.zoom, pitch: d.pitch, bearing: d.bearing, roll: d.roll ?? cam.roll } : null, size.w, size.h, { groundR: groundRNow() });
+			// flight＝行き先の決まった飛行（onPlan）＝飛んでいる間は途中の視点のタイルを出さない（healpix-vt-flow の flying）。引きずりの先読みは false
+			hpxAhead = (d, flight = false) => flow.prefetch(d ? { ...cam, center: [d.lon, d.lat], zoom: d.zoom, pitch: d.pitch, bearing: d.bearing, roll: d.roll ?? cam.roll } : null, size.w, size.h, { groundR: groundRNow() }, flight);
 			ownDestroy.push(() => { hpxReselect = null; hpxAhead = null; hpxQuery = null; clearTimeout(t); flow.destroy(); });
 		}).catch(e => console.warn("[hpxvt] failed", (e as Error)?.message ?? e));
 	} else if (m) {

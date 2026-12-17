@@ -104,8 +104,9 @@ export interface HpxVtFlow {
 	/** 視点が変わったら呼ぶ（間引きは呼び手） */
 	/** lift＝地形のリフト球（selectHpxLOD の groundR・farR） */
 	update(cam: CameraPose, W: number, H: number, lift?: { groundR?: number; farR?: number }): void;
-	/** 飛行の行き先を先に読む（着いた時に控えから出す）。null で止める */
-	prefetch(cam: CameraPose | null, W?: number, H?: number, lift?: { groundR?: number; farR?: number }): void;
+	/** 行き先を先に読む（着いた時に控えから出す）。null で止める。flight＝飛行（flyTo・easeTo の行き先）＝飛んでいる間は
+	 *  途中の視点のタイルを新しく出さない（今出ている物と行き先だけ）。引きずりの先読み（速さから予測した視点）は false */
+	prefetch(cam: CameraPose | null, W?: number, H?: number, lift?: { groundR?: number; farR?: number }, flight?: boolean): void;
 	stats(): HpxVtFlowInfo & { /** 計器：欲しい面積のうち基図が空いている割合 */ blank: number; /** 計器：届いたが下敷き待ちの欲しいタイル */ waitUnder: number; /** 計器：取っている下敷き */ uFetching: number; bldFill: number; cached: number; /** 持っている組み立て済みタイルの幾何（MB・下敷きと建物の取り足しも） */ cachedMB: number; fetching: number; fetched: number; aborted: number; merges: number; tiles: HpxTile[] };
 	destroy(): void;
 }
@@ -168,6 +169,9 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 	const inflight = new Map<number, AbortController>();
 	// 飛行の行き先のタイル（2026-12-11・Cesium は飛んでいる間に行き先を読み終える）：今の欲しい分の後に、空いた枠で読んで控えに入れる。止めない・捨てない
 	let ahead: HpxTile[] = [], aheadIds = new Set<number>();
+	// 飛んでいる間（行き先が決まった飛行）＝途中の視点のタイルは出さない（2026-12-17・公開の頁の実測：基図の要求の 23〜26% を出した後に取り消していて、
+	//   ほぼ全部が飛行の途中・中央 0.1〜0.18 秒で視野から外れた物。大きく飛ぶ停止に集中＝途中の段・通り過ぎる所）。着いた時の分は行き先の先読み（ahead）が取る
+	let flying = false;
 	let bshown: HpxTile[] = [];
 	// 下敷き（underlay）：祖先 → 組み立て済み。普通のタイルとは中身が違う（層を絞ってある）＝別に持つ。鍵＝hpxId×8＋下敷きの番号
 	const specs = underlay ? ([] as HpxUnderlay[]).concat(underlay).slice(0, 8) : [];
@@ -328,6 +332,7 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 			}, e => { if (!ac.signal.aborted) onError(e, t); })   // 行き先の失敗は持たない（着いてから普通に取り直す）
 				.finally(() => { if (inflight.get(id) === ac) inflight.delete(id); if (!dead) { pump(); settle(); } });
 		}
+		if (flying) return;   // 飛行の途中の視点は出さない（今出ている物の下敷きと行き先だけ）
 		const jobs = [...want.map(t => ({ t, b: false })), ...extra.map(t => ({ t, b: true }))];   // 普通の取得が先・取り足しは後
 		for (const { t, b } of jobs) {
 			if (inflight.size >= concurrency) break;
@@ -344,9 +349,10 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 		}
 	}
 	/** 飛行の行き先を先に読む（null で止める）。行き先の視点で選び、控えに入れるだけ（出すのは着いてから） */
-	function prefetch(cam: CameraPose | null, W = 0, H = 0, lift: { groundR?: number; farR?: number } = {}): void {
+	function prefetch(cam: CameraPose | null, W = 0, H = 0, lift: { groundR?: number; farR?: number } = {}, flight = false): void {
 		if (dead) return;
-		if (!cam || !index) { ahead = []; aheadIds = new Set(); return; }
+		const was = flying; flying = !!cam && flight;
+		if (!cam || !index) { ahead = []; aheadIds = new Set(); if (was && !flying) pump(); return; }
 		const wantIds = new Set(want.map(t => hpxId(t.order, t.npix)));
 		ahead = choose(cam, W, H, lift, sticky).want.filter(t => !wantIds.has(hpxId(t.order, t.npix)));
 		aheadIds = new Set(ahead.map(t => hpxId(t.order, t.npix)));
