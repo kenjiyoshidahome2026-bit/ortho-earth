@@ -40,6 +40,7 @@ import { hpxPath, cellOf, nestOf, hpxLatMode } from "../src/healpix.ts";
 import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight, hpxWholeTile, hpxTilePointLonLat } from "../src/healpixvt.ts";
 import { decodeMVT } from "../src/decode.ts";
 import { openPMTiles } from "./lib/pm-read.mjs";
+import { postBaseTile, newPostStats } from "./lib/base-post.mjs";
 import { readChunks, linesSync, stallWatch } from "./lib/read-chunks.mjs";
 import { writeTileList } from "./lib/tile-list.mjs";
 import { tunnelPortals, tunnelAttr } from "./lib/tunnel-portals.mjs";
@@ -54,6 +55,7 @@ const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.l
 const MAX = +opt("order", 12), MIN = +opt("min-order", 4), EXT = +opt("extent", 4096);
 const OUT = path.resolve(ROOT, opt("out", "bake-out/hpx/osm")), TMP = opt("tmp") ? path.resolve(ROOT, opt("tmp")) : OUT + "-tmp", OSM = path.join(ROOT, "bake-out/osm");
 const BOX = opt("box")?.split(",").map(Number), LINES = opt("lines"), POLYS = opt("polys"), MIXED = opt("mixed");   // --mixed＝線と面が混ざった GeoJSONSeq（osmium export の出力・FIFO でもよい）＝形で線か面かを決める
+const CELL = opt("cell")?.split("/").map(Number) ?? null;   // --cell=<k>/<npix>：その区画（Norder k の 1 マス）の中のタイルだけ出す（2026-12-13・全球の建物を区画ごとに「読む→焼く→消す」で回す。建物は重心のタイル＝区画の境で二重にならない）
 const FACE = opt("face") === undefined ? -1 : +opt("face");   // --face=<0..11>：その面のタイルだけ出す（全球＝面の窓で切り出した PBF を 1 面ずつ焼く。窓は隣の面にはみ出すので、はみ出した分は捨てる）
 const JOBS = Math.max(1, +opt("jobs", Math.max(1, Math.min(12, os.availableParallelism() - 1))));
 const GEOFABRIK = "https://download.geofabrik.de/asia/japan-latest.osm.pbf";
@@ -82,11 +84,20 @@ const LAND = opt("land"), LAND_MAX = Math.min(MAX, +opt("land-max", 9));
 // 段飛ばし（2026-12-10・Kenji「OSM は偶数段 N4〜N12 の 1 束・z の切替えは整数のみ」）：--step=2 で minOrder から 2 段おきの段だけを焼く。
 //   目録に levels { step, zoomOffset }（読む側は段 N を z N+zoomOffset 〜 N+zoomOffset+step で使う＝OSM は 1）。--land-max・--landuse-max は束の段に合わせる（8・10）
 const STEP = +opt("step", 1), ZOOM_OFFSET = +opt("zoom-offset", 1), onGrid = k => (k - MIN) % STEP === 0;
+// 出し始めの段を束に在る段へ切り下げる（2026-12-16 Kenji「他も調べてちゃんと治しましょう」）：出し始めの段（ROAD・WATERWAY・GREEN・水の面…）は全部の段を焼く前提の値。
+//   段飛ばしでは奇数の段の物が次の在る段まで入らず、z で 2 つ遅れていた（湖の面 5→6＝段 4 では五大湖・カスピ海が陸・川 7→8 など）。在る段のうち、その段以下で最も細かい段から出す
+const snapMin = m => m <= MIN ? MIN : MIN + Math.floor((m - MIN) / STEP) * STEP;
+// --roads-thin（2026-12-17・面 1 の後処理で試して Kenji OK・lib/base-post.mjs）：道を軽くし、湖の中の川の線を切る。
+//   道の出し始めは在る段へ切り上げる（出始めが奇数段の道は上の段から＝N11 の service・小道は N12）・細い道（minor_road）と小道（path）は最も細かい段だけ。
+//   詰める時：道は各段を見せる最も細かい z の 1 px（刻み --road-tol=6）で間引き、2 px（--road-min-len=12）未満の切れ端を捨てる（N12 も）。川の線は同じタイルの水の面の中を切り捨てる
+const ROADS_THIN = process.argv.includes("--roads-thin"), ROAD_TOL = +opt("road-tol", 6), ROAD_MIN_LEN = +opt("road-min-len", 12);
+const ceilMin = m => m <= MIN ? MIN : MIN + Math.ceil((m - MIN) / STEP) * STEP;
+const startOf = cls => !ROADS_THIN || cls.layer !== "roads" ? snapMin(cls.min) : cls.props?.kind === "minor_road" || cls.props?.kind === "path" ? MAX : Math.min(MAX, ceilMin(cls.min));
 // --topo：面（landuse・water の面・earth）を、最も細かい段より粗い段で「境目を共有したまま」間引く（lib/hpx-topo.mjs）。切る時は間引かず、詰める時にタイルごとに溶かして弧で間引く。
 //   許し：粗い段は 512 px の 1 px（刻み 8）・landuse の最も細かい段（--landuse-max）は 0.25 px（刻み 2）。島と穴は 2×2 px 未満を捨てる
 // --ground-dem=<標高の束の置き場（hpxd のタイルの山＋index.json）> [--ground-order=9]：建物 1 棟ごとに足元の地面の高さ（m・0.5 m 刻み）を属性 ground に焼く
 //   （2026-12-10・Kenji「建物 1 棟に地面の標高を N9 だけから焼き込む」＝描く時の標高引きと、届く順の沈み・浮きを無くす）。基準点＝外周の頂点の平均
-const GROUND_DEM = opt("ground-dem") ? path.resolve(ROOT, opt("ground-dem")) : null, GROUND_ORDER = +opt("ground-order", 9);
+const GROUND_DEM = opt("ground-dem") ? path.resolve(ROOT, opt("ground-dem")) : null, GROUND_ORDER = +opt("ground-order", 9), GROUND_STEP = +opt("ground-step", 0.5);   // --ground-step=1：低スペック用の束（2026-12-13 Kenji「基底は１mで大丈夫」）
 const TOPO = process.argv.includes("--topo"), TOPO_LAYERS = new Set(["landuse", "water", "earth"]);
 // トンネルの坑口（2026-12-17・Kenji 2026-12-15 の決定＝次回の基図の焼きで必須）：roads 層のトンネル（is_tunnel）の way は働き手が切らずに親へ返し、親が全部を読み終えてから
 //   端と端でつないで 1 本のトンネルにまとめ、坑口（まとまりの端）とその地面の高さ（--ground-dem の Norder --ground-order）を属性 tun に付けて切る（lib/tunnel-portals.mjs）。
@@ -94,9 +105,13 @@ const TOPO = process.argv.includes("--topo"), TOPO_LAYERS = new Set(["landuse", 
 const TUNNELS = !process.argv.includes("--no-tunnel-portals");
 if (!(MAX >= MIN && MIN >= 0 && MAX <= 14)) { console.error("--order ≥ --min-order ≥ 0・--order ≤ 14"); process.exit(1); }
 
-let gdem = null;
+let gdem = null; const gpm = [];
 const groundDem = () => gdem ??= createHpxDem({ index: checkHpxDemIndex((j => ({ faces: Array.from({ length: 12 }, (_, face) => ({ face, file: `face${face}.pmtiles` })), ...j }))(JSON.parse(fs.readFileSync(path.join(GROUND_DEM, "index.json"), "utf8")))),   /* 詰める前の束（faces が無い）も読む */ lowMem: true,
-	fetchRaw: async (o, n) => { const f = path.join(GROUND_DEM, hpxPath(o, n, "hpxd")); return fs.existsSync(f) ? new Uint8Array(fs.readFileSync(f)) : null; } });
+	fetchRaw: async (o, n) => {
+		// 面ごとの PMTiles（face{f}.pmtiles・束ねた標高）があればそこから（2026-12-13・タイルの山を消した後でも焼ける）。無ければタイルの山
+		const c = cellOf(o, n), pf = path.join(GROUND_DEM, `face${c.face}.pmtiles`);
+		if (fs.existsSync(pf)) { const pm = await (gpm[c.face] ??= openPMTiles(pf)); const t = await pm.get(o, c.ix, c.iy); return t ? new Uint8Array(t.data) : null; }
+		const f = path.join(GROUND_DEM, hpxPath(o, n, "hpxd")); return fs.existsSync(f) ? new Uint8Array(fs.readFileSync(f)) : null; } });
 
 /** OSM の layer（立体交差の上下・-5〜5 の整数）を、0 でない時だけ持たせる＝高架・地下の線の高さの手掛かり（描く側が地面の高さに足す） */
 function osmLayer(t, p) { const l = parseInt(String(t.layer ?? ""), 10); if (l && l >= -5 && l <= 5) p.layer = l; }
@@ -163,6 +178,7 @@ function worker() {
 	const flush = () => { for (const [k, a] of buf) fs.appendFileSync(path.join(TMP, `${k}.w${ID}.tsv`), a.join("")); buf.clear(); buffered = 0; };
 	const anc = (t, lv) => { const c = cellOf(t.order, t.npix); return nestOf(lv, c.face, c.ix >> (t.order - lv), c.iy >> (t.order - lv)); };
 	function put(t, layer, props) {
+		if (CELL && (t.order < CELL[0] || Math.floor(t.npix / 4 ** (t.order - CELL[0])) !== CELL[1])) return;   // --cell の外
 		const key = t.order < 6 ? "top" : t.order < 8 ? `a${anc(t, 6)}` : `b${anc(t, 8)}`;
 		const line = `${t.order}/${t.npix}\t${layer}\t${CODE[t.type]}\t${JSON.stringify(props)}\t${t.parts.map(p => p.map(q => q[0] + " " + q[1]).join(" ")).join(";")}\n`;
 		(buf.get(key) ?? buf.set(key, []).get(key)).push(line); buffered += line.length;
@@ -171,7 +187,7 @@ function worker() {
 	function emit(geom, cls) {
 		if (ONLY && !ONLY.has(cls.layer)) return;
 		let faces = null;
-		for (let k = Math.max(MIN, cls.min), top = cls.max ?? MAX; k <= top; k++) {
+		for (let k = startOf(cls), top = cls.max ?? MAX; k <= top; k++) {
 			if (!onGrid(k)) continue;
 			let props = cls.props;
 			if (k < cls.nameFrom && (props.name || props.ref)) { props = { ...props }; delete props.name; delete props.ref; }   // 粗い段は名前を持たない（大きさの節約）
@@ -242,7 +258,7 @@ function worker() {
 			seen++;
 			if (!gsiFlagOk(f.props, view, L)) continue;
 			const c = classifyGsi(L, f.props, f.type); if (!c) continue;
-			if (c.layer === "buildings" ? k !== MAX : k < c.min) continue;
+			if (c.layer === "buildings" ? k !== MAX : k < snapMin(c.min)) continue;
 			if (ONLY && !ONLY.has(c.layer)) continue;
 			if (c.layer === "buildings") {   // 割らない：枠の中の建物はそのまま・枠をまたぐ建物は欠片にして親へ（全部読んだ後に gsiStitch でつなぐ）
 				const b = gsiBuildingPart(f, z, x, y, lay.extent); if (!b) continue;
@@ -262,6 +278,7 @@ function worker() {
 		}
 		return { seen, used, bpieces };
 	}
+	const postStats = newPostStats(); let postLogged = 0;   // --roads-thin の数（働き手ごと・20 万タイルごとに 1 行）
 	async function pack(files) {   // 1 つの束（働き手ごとのファイルの組）→ タイル。返り＝[相対パス, 大きさ] の列
 		// 記憶を抑える：まず行を文字列のままタイルごとに分け（＝ファイルの大きさ程度）、座標の配列に開くのは 1 タイルずつ（開いた配列は文字列の 20 倍ほど重い＝束ごと開くと全国で 100 GB 級になった・2026-11-27）
 		const by = new Map(), made = [];
@@ -295,7 +312,7 @@ function worker() {
 					const r = f.parts[0]; let sx = 0, sy = 0; for (const q of r) { sx += q[0]; sy += q[1]; }
 					hpxTilePointLonLat(k, n, sx / r.length, sy / r.length, EXT, ll);
 					const h = await dem.height(ll[0], ll[1], GROUND_ORDER);
-					if (Number.isFinite(h)) f.props = { ...f.props, ground: Math.round(h * 2) / 2 };
+					if (Number.isFinite(h)) f.props = { ...f.props, ground: Math.round(h / GROUND_STEP) * GROUND_STEP };
 				}
 			}
 			if (TOPO && k < MAX) {   // 境目を共有したまま間引く（面だけ・線と点はそのまま）
@@ -303,6 +320,10 @@ function worker() {
 				for (const L of TOPO_LAYERS) { const fs_ = tl.get(L); if (!fs_) continue; polys[L] = fs_.list.filter(f => f.type === "polygon"); rest[L] = fs_.list.filter(f => f.type !== "polygon"); }
 				const fine = k >= LANDUSE_MAX, r = topoSimplify(polys, { tol: fine ? 2 : EXT / 512, minArea: fine ? 16 : 4 * (EXT / 512) ** 2, extent: EXT });
 				for (const L of Object.keys(polys)) tl.get(L).list = [...r[L], ...rest[L]];
+			}
+			if (ROADS_THIN) {   // 道を軽く・湖の中の川の線を切る（lib/base-post.mjs）
+				const lay = new Map([...tl].map(([L, v]) => [L, v.list])), r = postBaseTile(k, lay, { ext: EXT, fine: MAX, tol: ROAD_TOL, minLen: ROAD_MIN_LEN, stats: postStats });
+				for (const [L, v] of tl) v.list = r[L] ?? [];
 			}
 			for (const fs_ of tl.values()) fs_.list.sort((a, b) => a.type < b.type ? -1 : a.type > b.type ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : ord(a.parts[0], b.parts[0]) || a.parts.length - b.parts.length);
 			const b = encodeHpxVt(LAYERS.filter(L => tl.get(L)?.list.length).map(L => ({ name: L, extent: EXT, features: tl.get(L).list })));
@@ -318,7 +339,7 @@ function worker() {
 		else if (m.gsi) { const p0 = pieces, r = cutGsi(m.gsi); parentPort.postMessage({ cut: 1, seen: r.seen, used: r.used, pieces: pieces - p0, bpieces: r.bpieces }); }
 		else if (m.bgroups) { const p0 = pieces; for (const g of m.bgroups) emit({ type: "polygon", coords: g.coords }, { layer: "buildings", min: MAX, max: MAX, props: withHeight(g.props, g.coords), nameFrom: 0, whole: true }); parentPort.postMessage({ cut: 1, seen: 0, used: 0, pieces: pieces - p0 }); }
 		else if (m.flush) { flush(); parentPort.postMessage({ flushed: 1 }); }
-		else if (m.files) pack(m.files).then(packed => parentPort.postMessage({ packed }));
+		else if (m.files) pack(m.files).then(packed => { if (ROADS_THIN && postStats.tiles - postLogged >= 200000) { postLogged = postStats.tiles; console.log(`  [roads-thin w${ID}] ${JSON.stringify(postStats)}`); } parentPort.postMessage({ packed }); });
 	});
 }
 

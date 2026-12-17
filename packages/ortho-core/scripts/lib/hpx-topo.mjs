@@ -9,13 +9,37 @@ const area2 = r => { let a = 0; for (let i = 0, n = r.length; i < n; i++) { cons
 
 /** 輪の列（外周と穴が混ざる・外周の向き＝最初の輪の向き）→ 多角形の列（[外周, 穴…]）。穴はそれを含む外周へ（先に来た外周の後ろの穴は直前の外周へ＝OSM の切り方の並び） */
 function polysOf(parts, outerSign) {
-	const out = [];
+	const out = [], holes = [];
 	for (const r of parts) {
 		if (r.length < 3) continue;
 		if (Math.sign(area2(r)) === outerSign || !out.length) out.push([r]);
-		else out[out.length - 1].push(r);
+		else holes.push([r, out.length - 1]);
+	}
+	// 穴は、それを含む外周（含むものが幾つもあれば一番小さい外周）へ付ける。含む外周が無い時だけ直前の外周へ（2026-12-17 Kenji：粗い段のヒューロン湖でマニトゥーリン島が消えた。
+	//   湖を溶かし合わせる前のタイルの切れでは、島の穴の直前に別の外周（同じ湖の切れ端）が来ることがあり、穴がその外周に付いて union で捨てられ、島が湖に塗りつぶされた）
+	for (const [h, prev] of holes) {
+		let best = -1, bestA = Infinity;
+		for (let i = 0; i < out.length; i++) {
+			const o = out[i][0], A = Math.abs(area2(o));
+			if (A < bestA && ringHas(o, h)) { best = i; bestA = A; }
+		}
+		out[best >= 0 ? best : prev].push(h);
 	}
 	return out;
+}
+/** 輪 h が輪 o の中か（h の頂点の多数決＝o と頂点や辺を分け合う輪でも決まる） */
+function ringHas(o, h) {
+	let inn = 0, outn = 0;
+	for (let k = 0, step = Math.max(1, Math.floor(h.length / 8)); k < h.length && inn + outn < 9; k += step) {
+		const [x, y] = h[k]; let w = false, on = false;
+		for (let i = 0, j = o.length - 1; i < o.length; j = i++) {
+			const xi = o[i][0], yi = o[i][1], xj = o[j][0], yj = o[j][1];
+			if (xi === x && yi === y) { on = true; break; }
+			if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) w = !w;
+		}
+		if (!on) { if (w) inn++; else outn++; }
+	}
+	return inn > outn;
 }
 const close = r => (r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1] ? r : [...r, r[0]]);
 
