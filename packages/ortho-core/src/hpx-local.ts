@@ -5,6 +5,7 @@
 //   目録＝オンラインを先に取り、取れない時（機内モード）は端末の写しを読む。
 // 置き場の後ろに "/" を足す呼び手（replace(/\/?$/, "/")）がいても読めるように、JSON の後ろの余りは捨てる。
 import { compositePMTilesUrl, opfsPMTilesUrl } from "./pmtiles-src.ts";
+import { seededHpxIndex } from "./hpx-index-seed.ts";
 
 export interface HpxLocal {
 	/** 目録（index.json）の写しの OPFS の道。回線が無い時に読む */
@@ -60,15 +61,28 @@ async function opfsBytes(path: string): Promise<Uint8Array> {
 }
 const gunzipMaybe = async (b: Uint8Array): Promise<Uint8Array> => b[0] === 0x1f && b[1] === 0x8b ? new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()) : b;
 
+// 目録は 1 つのスレッドで置き場ごとに 1 回だけ取る（2026-12-17・公開の頁の実測：束ごとに 6 回＝頁 2・tile worker 4）。
+//   頁の中＝同じ 5 分の窓の読みは 1 本の約束を分け合う（札の probeTiles・地図の読み口・標高の読み口）。worker＝main から渡される（hpx-index-seed.ts）
+const reads = new Map<string, Promise<unknown>>();
+/** 読んだ目録の控えを忘れる（試験で「新しい頁」を作る口） */
+export function forgetHpxIndexReads(): void { reads.clear(); }
 /** 目録（index.json）の中身。オンラインを先に（5 分ごとに変わる印 ?t= 付き・置き場の JSON は gzip のまま届く事がある＝自分で解く）、取れなければ端末の写し */
 export async function readHpxIndex(base: string, local: HpxLocal | null, fetchFn: (url: string, init?: RequestInit) => Promise<Response>, label = "hpx"): Promise<unknown> {
 	let err: unknown = null;
 	if (local?.online !== false) {
-		try {
-			const res = await fetchFn(`${base}index.json?t=${Math.floor(Date.now() / 300000)}`, { cache: "no-cache" });
-			if (!res.ok) throw new Error(`${label} index HTTP ${res.status}`);
-			return JSON.parse(new TextDecoder().decode(await gunzipMaybe(new Uint8Array(await res.arrayBuffer()))));
-		} catch (e) { err = e; if (!local?.index) throw e; }
+		const sd = await seededHpxIndex(base);
+		if (sd != null) return sd;
+		const url = `${slash(base)}index.json?t=${Math.floor(Date.now() / 300000)}`;
+		let r = reads.get(url);
+		if (!r) {
+			reads.set(url, r = (async () => {
+				const res = await fetchFn(url, { cache: "no-cache" });
+				if (!res.ok) throw new Error(`${label} index HTTP ${res.status}`);
+				return JSON.parse(new TextDecoder().decode(await gunzipMaybe(new Uint8Array(await res.arrayBuffer()))));
+			})());
+			r.catch(() => { if (reads.get(url) === r) reads.delete(url); });   // 失敗は覚えない＝次の読みで取り直す
+		}
+		try { return await r; } catch (e) { err = e; if (!local?.index) throw e; }
 	}
 	if (local?.index) return JSON.parse(new TextDecoder().decode(await gunzipMaybe(await opfsBytes(local.index))));
 	throw err ?? new Error(`${label}: no index`);
