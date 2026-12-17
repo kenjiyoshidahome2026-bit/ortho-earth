@@ -155,18 +155,23 @@ def phase_apply(a):
     t0 = time.time()
     subprocess.run(["cp", "-Rc", src, dst], check=True)
     rels = [l.strip() for l in open(os.path.join(src, "q50.txt")) if l.strip()]
+    jobs = [(os.path.join(dst, r), a.q) for r in rels]
+    if a.q_keep < 80:   # 予算（全球 100 GB）に収めるため、残す側の N11 も質を下げる
+        low = set(rels)
+        rest = sorted({l.strip() for l in open(os.path.join(src, f"tiles-down-{a.face}.txt")) if l.startswith(f"Norder{O}/")} - low)
+        jobs += [(os.path.join(dst, r), a.q_keep) for r in rest]
     with ProcessPoolExecutor(a.jobs) as ex:
-        tot = sum(ex.map(_requal, [(os.path.join(dst, r), a.q) for r in rels], chunksize=256))
+        tot = sum(ex.map(_requal, jobs, chunksize=256))
     ij = os.path.join(dst, "index.json")
     if os.path.exists(ij):
-        d = json.load(open(ij)); d["quality"] = f"{a.q} for empty flat Norder{O} tiles (q50.txt), 80 elsewhere"; json.dump(d, open(ij, "w"), ensure_ascii=False)
-    print(f"[q] apply: {len(rels)} tiles rewritten at q{a.q} = {tot/1e9:.2f} GB  {time.time() - t0:.0f}s  → {dst}", flush=True)
+        d = json.load(open(ij)); d["quality"] = f"{a.q} for empty flat Norder{O} tiles (q50.txt), {a.q_keep} for other Norder{O} tiles, 80 for Norder 0-{O - 1}"; json.dump(d, open(ij, "w"), ensure_ascii=False)
+    print(f"[q] apply: {len(jobs)} tiles rewritten at q{a.q} = {tot/1e9:.2f} GB  {time.time() - t0:.0f}s  → {dst}", flush=True)
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--face", type=int, required=True); ap.add_argument("--out", required=True)
     ap.add_argument("--phase", choices=["mask", "apply"], required=True); ap.add_argument("--dst", default=None)
-    ap.add_argument("--relief", type=float, default=150); ap.add_argument("--q", type=int, default=50)
+    ap.add_argument("--relief", type=float, default=300); ap.add_argument("--q", type=int, default=50); ap.add_argument("--q-keep", type=int, default=80)
     ap.add_argument("--jobs", type=int, default=6); ap.add_argument("--tt-cache", default=os.path.expanduser("~/gis-hub/s2/terrain-z8"))
     a = ap.parse_args()
     phase_mask(a) if a.phase == "mask" else phase_apply(a)
