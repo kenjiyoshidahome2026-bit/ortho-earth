@@ -15,7 +15,9 @@ import type { ExprContext, ExprOrigin } from "./expr.ts";
 /** 層の差し替えの式（op と描く列に添える）。o＝式の出自・c／a＝色と不透明度（c を持つ時だけ色を差し替える）・w＝線幅・of＝line-offset */
 export interface PaintZoom { o: ExprOrigin; c?: unknown; a?: unknown; w?: unknown; of?: unknown;
 	/** その場所の z で出し入れする minzoom（エンジンの z・層の metadata "ortho:lzFade"・2026-12-16）。描き手が minzoom の手前 1 から薄く出す */
-	mz?: number }
+	mz?: number;
+	/** 視点の z（エンジンの z）がこれより小さい間は描かない（層の metadata "ortho:viewMinzoom"・2026-12-17）＝描く一覧から外す（シェーダで細くも薄くもしない） */
+	vz?: number }
 
 // 地物に依らず、実行時の状態（global-state・カメラ・描く所の値）も読まない
 const free = (e: unknown): boolean => {
