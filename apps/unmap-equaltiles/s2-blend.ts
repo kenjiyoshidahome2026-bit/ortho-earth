@@ -7,7 +7,7 @@ import { xyfToLonLat } from "@ortho-earth/core/healpix";
 
 const ATTR = "Sentinel-2 cloudless: ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium";
 /** 写真の時の海＝0 m の色 1 色（引いた地球の写実の浅い海と同じ・2026-12-17 Kenji「写真になれば、0m」）。写真の透明な所（海）と、写真の範囲（南緯 60°〜北緯 82.75°）で束に無いタイル（全部が海）をこの色で塗る */
-const SEA0 = "rgb(43,110,158)", LAT_N = 82.75, LAT_S = -60;
+const SEA0 = "rgb(12,44,98)"   /* 引いた地球の写実の海の深さ 2500 m の色（hpxhypso の REAL_SEA）＝同日「海の色がビビッド過ぎる、もっと深く」 */, LAT_N = 82.75, LAT_S = -60;
 /** 写真がいっぱいの間は、地図の面（陸・土地利用・水）を描かない（同「地帯や湖も要らなくなる」）。戻す閾は少し下 */
 const FILLS = ["earth", "landuse-grass", "landuse-forest", "landuse-park", "water"], HIDE_AT = 0.98, SHOW_AT = 0.95;
 const AUTO_FAR = 6, AUTO_NEAR = 10;   // 12/17 Kenji「もっと早めにOSMに切り替わっていいかも」（前 7〜13）
