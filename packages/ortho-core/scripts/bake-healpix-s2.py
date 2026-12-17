@@ -371,7 +371,12 @@ def phase_down(a):
                 b = blocks[nxt]
                 if cache and not all(u in dfut and dfut[u].done() for u in need[b]): break
                 if cache:
-                    for u in need[b]: dfut[u].result()   # 落とせなかったらここで止まる
+                    bad = [u for u in need[b] if dfut[u].exception() is not None]
+                    if bad:   # 落とせなかった（回線断など）＝止まらずに落とし直す（2026-12-18 回線断で面2 が止まった）
+                        for u in bad: print(f"[s2] download failed, retrying in 60 s: {os.path.basename(u)}", flush=True); del dfut[u]
+                        time.sleep(60)
+                        for u in bad: want(u)
+                        break
                 running[ex.submit(run_block, (idx, a.face, b[0], b[1], out, a.quality, a.fill != "none", box, cache))] = b; nxt += 1
             if not running: time.sleep(1); continue
             fin = [fu for fu in running if fu.done()]
