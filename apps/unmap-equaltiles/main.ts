@@ -24,7 +24,9 @@ import { BUILDINGS_ALPHA, BUILDINGS_EDGE, BUILDINGS_HEIGHT_ZOOM, BUILDINGS_MINZO
 const SRC = sourcesFrom(location.href, { low: /[?&]lowmem=1/.test(location.search) || (!/[?&]lowmem=0/.test(location.search) && lowMem(navigator)) });   // ローエンド機は PLATEAU なし（globe の LOW_MEM と同じ判定）
 const Q = new URLSearchParams(location.search);
 /** 写真（Sentinel-2 の EqualTiles）の置き場＝?s2（既定 /local/s2）。在れば引いた地球も写真から作り、写真の層へ途切れずに渡す（2026-12-17 Kenji「z<2も写真から作ってスムーズに繋げよう」） */
-const S2_BASE = Q.has("s2") ? new URL((Q.get("s2") || `${import.meta.env.BASE_URL}local/s2`).replace(/\/+$/, ""), location.href).href : null;
+// ?s2＝R2 の軽い版（Norder 0〜9・上がった面だけ・目録 index.json の faces）・?s2=local＝手元の束（/local/s2）・?s2=<置き場の URL>（2026-12-18）
+const S2_R2 = "https://tiles.equaltiles.org/jtrial/world/sentinel2";
+const S2_BASE = Q.has("s2") ? new URL((Q.get("s2") === "local" ? `${import.meta.env.BASE_URL}local/s2` : Q.get("s2") || S2_R2).replace(/\/+$/, ""), location.href).href : null;
 /** 夜の地球（試し・?night＝灰色版を描く側で塗る（既定）・?night=color＝色版・?nightz=a,b＝切り替えの z・既定 2.5,3.5）。束の置き場 ?nightsrc=（既定 /local/night/<color|gray>） */
 // 既定＝灰色版（12/18 Kenji「灰色版で z=2.5〜3.5 切り替わりを既定にしてよさそう」）。色版は ?night=color（color-sun）
 const NIGHT_Q = Q.get("night") ?? "", NIGHT = Q.has("night") ? (/^color/.test(NIGHT_Q) ? "color" : "gray") : null;

@@ -13,10 +13,23 @@ const FILLS = ["earth", "landuse-grass", "landuse-forest", "landuse-park", "wate
 const AUTO_FAR = 6, AUTO_NEAR = 10;   // 12/17 Kenji「もっと早めにOSMに切り替わっていいかも」（前 7〜13）
 
 /** EqualTiles の番地（z＝Norder・x＝面×2^z＋ix・y＝iy）で頼まれ、面ごとの PMTiles（z＝Norder・x＝ix・y＝iy）から WebP を返す口 */
-function s2Port(base: string, maxOrder: number): MessagePort {
+/** 置き場の目録（index.json・R2 は gzip のまま返る＝頭の 1f8b を見て解く）。faces＝上がっている面・maxOrder＝束の最も細かい段。読めない（手元の置き場）＝null＝全部の面を聞く */
+export async function s2Index(base: string): Promise<{ faces: Set<number>; maxOrder: number } | null> {
+	try {
+		const r = await fetch(`${base.replace(/\/+$/, "")}/index.json?t=${Date.now()}`, { cache: "no-store" });   // 面が上がれば頁を開き直すだけで写真になる（キャッシュ避け）
+		if (!r.ok) return null;
+		let b = new Uint8Array(await r.arrayBuffer());
+		if (b[0] === 0x1f && b[1] === 0x8b) b = new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+		const j = JSON.parse(new TextDecoder().decode(b)) as { faces?: { face: number }[]; maxOrder?: number };
+		if (!Array.isArray(j.faces)) return null;
+		return { faces: new Set(j.faces.map(f => f.face)), maxOrder: Number.isFinite(j.maxOrder) ? j.maxOrder! : 11 };
+	} catch { return null; }
+}
+
+function s2Port(base: string, maxOrder: number, faces: Set<number> | null = null): MessagePort {
 	const ch = new MessageChannel(), port = ch.port1, arch = new Map<number, PMTiles | null>(), live = new Set<number>();
 	const face = (f: number): PMTiles | null => {
-		if (!arch.has(f)) arch.set(f, new PMTiles(`${base}/face${f}.pmtiles`));
+		if (!arch.has(f)) arch.set(f, faces && !faces.has(f) ? null : new PMTiles(`${base}/face${f}.pmtiles`));   // 目録に無い面は聞かない＝透明（下は今の写実の色）
 		return arch.get(f)!;
 	};
 	port.postMessage({ type: "info", info: { hpx: true, tileSize: 256, minZoom: 0, maxZoom: maxOrder, bbox: null, attribution: ATTR, name: "Sentinel-2 2021" } });
@@ -67,7 +80,9 @@ async function addBorders(map: BlendMap): Promise<void> {
 	if (h && night) map.onFrame(() => { const v = alphaAt(map.cam.zoom); if (Math.abs(v - a) < 0.01 && !(v === 0 && a > 0) && !(v === 0.75 && a < 0.75)) return; a = v; h.style({ styleTable: table(v), lineWidth: 0.8 }); });
 }
 export async function mountS2Blend(map: BlendMap, base: string, start: number, maxOrder = 11): Promise<void> {
-	await map.raster.add("s2", { port: s2Port(base.replace(/\/+$/, ""), maxOrder) }, { order: "over", opacity: start, visible: start > 0, rank: 1000, poleCaps: false, ...(/[?&]s2dpr=1/.test(location.search) ? rasterDprBias() : {}) });
+	const idx = await s2Index(base);
+	if (idx) console.log(`[s2] ${base}: faces ${[...idx.faces].join(",")} · Norder ≤ ${idx.maxOrder}`);
+	await map.raster.add("s2", { port: s2Port(base.replace(/\/+$/, ""), Math.min(maxOrder, idx?.maxOrder ?? maxOrder), idx?.faces ?? null) }, { order: "over", opacity: start, visible: start > 0, rank: 1000, poleCaps: false, ...(/[?&]s2dpr=1/.test(location.search) ? rasterDprBias() : {}) });
 	const box = document.createElement("div");
 	box.id = "s2-blend";
 	box.style.cssText = "position:absolute;left:50%;bottom:28px;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:10px;padding:8px 14px;border-radius:20px;background:rgba(255,255,255,.88);box-shadow:0 1px 6px rgba(0,0,0,.25);font:13px system-ui,sans-serif;color:#222;user-select:none";
