@@ -3891,6 +3891,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			} else {
 				if (slot === "base" && mainLinesOn) return;   // 本命の線が出ている間は下地の線を伏せる
 				const role = userSlot ? ROLE.user : useFade ? ROLE.fadeNormal : ROLE.normal;   // 線の接地リフト＝cityLift（fill の通常塗りと同じ）
+				if (d.pz?.vz != null && cam.zoom < d.pz.vz) return;   // 視点の z より細かい道＝描かない（2026-12-17）
 				const pz = pzOver.get(d.li) ?? d.pz, pm = pz ? pzEval(pz) : null;   // ズーム連続の色・線幅・ずらし（V-Ph3＝S-P1-2）
 				lxMz = view.lzWidth !== false ? d.pz?.mz ?? NaN : NaN;
 				if (view.lzWidth !== false && pz && pm?.hw != null && pm.hw > 0 && lxCam.camDist > 0) { const h0 = pzEval1(pz, lxCam.zoom - 1); lxWg = h0 != null && h0 > 0 ? Math.max(0, Math.min(2, Math.log2(pm.hw / h0))) : NaN; }
@@ -3943,6 +3944,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			} else {
 				if (slot === "base" && mainLinesOn) return;   // 本命の線が出ている間は下地の線を伏せる
 				if (!md!.lineBG) return;
+				if (e.pz?.vz != null && cam.zoom < e.pz.vz) return;   // 視点の z より細かい道＝描かない（2026-12-17・上の drawOne と同じ）
 				const pz = pzOver.get(e.li) ?? e.pz, pm = pz ? pzEval(pz) : null;   // ズーム連続の色・線幅・ずらし（V-Ph3＝S-P1-2）・pt＝表を読む（paint 表の (b) 類・2＝線の半幅も）
 				lxMz = view.lzWidth !== false ? e.pz?.mz ?? NaN : NaN;   // その場所の z（2026-12-16・上の drawOne と同じ）
 				if (view.lzWidth !== false && pz && pm?.hw != null && pm.hw > 0 && lxCam.camDist > 0) { const h0 = pzEval1(pz, lxCam.zoom - 1); lxWg = h0 != null && h0 > 0 ? Math.max(0, Math.min(2, Math.log2(pm.hw / h0))) : NaN; }

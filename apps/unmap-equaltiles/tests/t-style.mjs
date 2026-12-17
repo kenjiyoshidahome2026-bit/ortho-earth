@@ -1,6 +1,7 @@
 // EqualTiles の style：焼いた層だけを読む・破線なし・下地の style がエンジンの読み替えで落ちない
 import { splitMapLibreStyle, validateMLStyle } from "../../../packages/ortho-core/src/mlstyle.ts";
-import { equalTilesStyle, backdropStyle, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, MINOR_VIEW_ZOOM, BUILDINGS_MINZOOM } from "../style.ts";
+import { equalTilesStyle, backdropStyle, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, MINOR_VIEW_ZOOM, BUILDINGS_MINZOOM, FINE_ROAD_VIEW_ZOOM } from "../style.ts";
+import { buildTileDrawList } from "../../../packages/ortho-core/src/build.ts";
 import { reliefRamp, reliefAt } from "../../../packages/globe/src/colorrelief.ts";
 let fail = 0;
 const ok = (name, cond, note = "") => { if (!cond) fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${note ? "  " + note : ""}`); };
@@ -17,6 +18,18 @@ ok("線に沿う名前は傾けても画面に立てる（地面に寝かせる�
 ok("破線を使わない（地図の掟）", !st.layers.some(L => L.paint?.["line-dasharray"]));
 ok("建物の押し出しの申告", st.schema.buildings.layer === "buildings");
 ok("細い道は z14 のタイル（Norder 11）から・太い道は段を問わない", st.layers.find(L => L.id === "road-minor").minzoom === 14 && st.layers.find(L => L.id === "road-major").minzoom == null);
+// 細い道の出し始め（2026-12-17・Kenji のカード：住宅街 z14・service z15・小道 z16）：視点の z で描く一覧から外す・奥の Norder 10 のタイル（z13）には載せない
+const vmz = id => st.layers.find(L => L.id === id)?.metadata?.["ortho:viewMinzoom"];
+ok("細い道の出し始めの視点の z＝住宅街 14・service 15・小道 16", FINE_ROAD_VIEW_ZOOM.minor === 14 && FINE_ROAD_VIEW_ZOOM.service === 15 && FINE_ROAD_VIEW_ZOOM.path === 16 && vmz("road-minor") === 14 && vmz("road-service") === 15 && vmz("road-path") === 16);
+ok("住宅街・service・小道は Norder 10 のタイル（z13）に載せない", ["road-minor", "road-service", "road-path"].every(id => st.layers.find(L => L.id === id).minzoom === 14));
+{
+	const line = (kind, kd) => ({ type: "LineString", props: { kind, kind_detail: kd }, geom: { coords: new Int32Array([0, 0, 2000, 0, 4000, 100]), ends: [6] } });
+	const layers = { roads: { extent: 4096, features: [line("minor_road", "residential"), line("minor_road", "service"), line("path", "footway"), line("major_road", "primary")] } };
+	const ids = z => { const dl = buildTileDrawList({ layers, z, x: 0, y: 0 }, st, [0, 0]); return (dl.ops ?? dl).filter(o => o.kind === "line").map(o => [o.id, o.pz?.vz]); };
+	const z15 = new Map(ids(15)), z13 = new Map(ids(13));
+	ok("組み立て：細い道の線に視点の z（pz.vz）が付く", z15.get("road-minor") === 14 && z15.get("road-service") === 15 && z15.get("road-path") === 16 && z15.has("road-major-primary") && z15.get("road-major-primary") == null, JSON.stringify([...z15]));
+	ok("組み立て：z13 のタイルには細い道が無い（太い道は残る）", !z13.has("road-minor") && !z13.has("road-service") && !z13.has("road-path") && z13.has("road-major-primary"), JSON.stringify([...z13]));
+}
 const bd = backdropStyle(), issues = validateMLStyle(bd);
 ok("下地の style：spec の警告なし", issues.length === 0, issues.map(i => i.message).join("; "));
 ok("下地の style：落ちる層なし", splitMapLibreStyle(bd).skipped.length === 0);

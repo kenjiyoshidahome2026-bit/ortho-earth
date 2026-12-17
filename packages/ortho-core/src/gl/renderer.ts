@@ -2271,6 +2271,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 						if (e.pt) dbgC!.pt += e.counts.length;   // 表を読んだ描く列（paint 表の (b) 類・t-painttable）
 					} else {
 						if (slot === "base" && mainLinesOn) continue;   // 本命の線が出ている間は下地の線を伏せる
+						if (e.pz?.vz != null && cam.zoom < e.pz.vz) continue;   // 視点の z より細かい道＝描かない（2026-12-17・gpu/renderer.ts と同じ）
 						if (curProgM !== md!.lineProg) { gl.useProgram(md!.lineProg); gl.bindVertexArray(emptyVAO); curProgM = md!.lineProg; }
 						gl.uniform2fv(loc(gl, md!.lineProg, "u_tileOff"), e.origins);
 						gl.uniform1f(loc(gl, md!.lineProg, "u_cj"), e.cj || 0);   // 端と継ぎ（S-P1-1）
@@ -2323,6 +2324,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 					if (slot === "base") dbgC!.baseFill++; else dbgC!.mainFill++;
 				} else {
 					if (slot === "base" && mainLinesOn) continue;   // 本命の線が出ている間は下地の線を伏せる
+					if (d.pz?.vz != null && cam.zoom < d.pz.vz) continue;   // 視点の z より細かい道＝描かない（2026-12-17）
 					if (curProg !== lineProg) { gl.useProgram(lineProg); curProg = lineProg; }
 					gl.uniform1f(lineL("u_cj"), d.cj);   // 端と継ぎ（S-P1-1）
 					setDash(lineL("u_dashP"), lineL("u_dashI"), d.dash, cam);   // 破線（S-P1-3）
