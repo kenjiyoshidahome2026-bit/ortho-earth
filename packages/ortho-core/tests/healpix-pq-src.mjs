@@ -76,6 +76,7 @@ ok(runs.int === runs.wkb, "整数の列と WKB で同じ結果");
 // 目録（.hpxidx）で読むと footer で読むのと同じ地物・同じ座標（属性は目録の列＝height だけ）
 ok(runs.idx === runs.int && runs.wkbidx === runs.wkb, "目録で読んでも footer で読んだのと同じ地物と座標");
 ok(gi.hpxIdx.length < 4096, `目録は小さい（${gi.hpxIdx.length} B）`);
+ok(hits["idx.parquet.hpxidx"] === 1 && hits["wkbidx.parquet.hpxidx"] === 1, `小さな目録は 1 回の要求で全部（葉を取り直さない・${hits["idx.parquet.hpxidx"]} 回）`);
 ok(hits["idx.parquet"] > 0 && !tails["idx.parquet"] && !tails["wkbidx.parquet"] && tails["int.parquet"] > 0, "目録で読む時は本体の footer（末尾）を一度も読まない");
 await createHpxParquetSource(base + "str.parquet").index().then(() => ok(false, "STR 順の束は断る"), e => ok(/not a HEALPix/.test(e.message), "STR 順の束は断る（番号の目録が無い）"));
 srv.close();

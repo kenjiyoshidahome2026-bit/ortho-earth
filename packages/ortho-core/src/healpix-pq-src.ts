@@ -65,7 +65,9 @@ export function createHpxParquetSource(url0: string, o: HpxParquetSourceOptions 
 		if (head.length < 4 || String.fromCharCode(head[0], head[1], head[2], head[3]) !== "HPXI") return null;
 		let h = readHpxIdxHeader(head);
 		if ("need" in h) { const r2 = await fetch(url + ".hpxidx", { headers: { Range: `bytes=0-${h.need - 1}` } }); head = new Uint8Array(await r2.arrayBuffer()); h = readHpxIdxHeader(head); if ("need" in h) throw new Error("hpx-parquet: short .hpxidx"); }
-		const { header: H, bodyStart } = h, whole = r.status === 200 ? head : null;
+		// 頭の 1 回で末尾まで来ていれば（200・または 64 KB の範囲より短い＝ファイルの終わり）葉も手元にある＝取り直さない
+		const total = Number(/\/(\d+)$/.exec(r.headers.get("content-range") ?? "")?.[1] ?? NaN);
+		const { header: H, bodyStart } = h, whole = r.status === 200 || head.length < 65536 || head.length >= total ? head : null;
 		const leaves = new Map<number, Promise<HpxIdxGroup[]>>();
 		const leaf = (i: number): Promise<HpxIdxGroup[]> => {
 			let p = leaves.get(i);
