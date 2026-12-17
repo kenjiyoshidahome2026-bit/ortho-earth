@@ -163,8 +163,8 @@ if (card) {
 			// 注視点＝中心の地面の高さ（MapLibre の centerClampedToGround）。海面のままだと、z の距離が海面から測られ、標高の高い所（チベット・アンデス）の z18 では
 			// 目が地面の下へ入った（Kenji 2026-12-05「日本以外で z=18 近くになるとカメラが地面に潜る・特に標高の高い地域」）。?cground=0＝海面へ戻す
 			...(Q.get("cground") === "0" ? {} : { centerElevation: "ground" as const }),
-			worldContent: { lang: NAMES === "local" ? getLang() : getLang(), minZoom: WORLD_REAL_ZOOM[0] },   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
-			...(NIGHT ? { night: false } : {}),   // 夜の灯（?night）の時はエンジンの夜面（太陽の夜半球を夜紺で減光・z<5）を描かない＝灯が二重に暗くなる（東アジアの夜に東京が沈んだ・12/18）
+			worldContent: { lang: NAMES === "local" ? getLang() : getLang(), minZoom: WORLD_REAL_ZOOM[0], ...(NIGHT ? { groups: ["base", "detail"] as ("base" | "detail")[] } : {}) },   // 夜の時は湖の岸線の群を読まない   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
+			...(NIGHT ? { night: false, worldFill: false, ...(Q.get("worldlines") === "1" ? {} : { worldLines: false }) } : {}),   // worldFill:false＝世界帯の湖の塗り・海面下の陸の塗りを読まない（夜の上に湖と干潟の斑が乗った・12/18 Kenji「湖は要りません」「水面下も不要」）・worldLines:false＝世界帯の河川（湖の中心線＝バイカル湖の水色の輪郭もここ）を読まない・?worldlines=1 で読む   // 夜の灯（?night）の時はエンジンの夜面（太陽の夜半球を夜紺で減光・z<5）を描かない＝灯が二重に暗くなる（東アジアの夜に東京が沈んだ・12/18）
 			...(S2_BASE ? { coastline: false } : {}),   // 写真の時は世界の海岸線（NE の線・z<9）を描かない＝陸と海の境は写真と海の段彩が見せる（2026-12-17 Kenji「写真なら、海岸線不要」）
 			worldBelow: OSM_MINZOOM,                 // z5.5 より下＝世界帯（基底は上の equalTiles.hypso＝EqualTiles の段彩の絵・国境と国名はエンジンの世界帯）・上＝EqualTiles の地図
 			...(dpr > 0 ? { pixelRatio: dpr } : {}),
