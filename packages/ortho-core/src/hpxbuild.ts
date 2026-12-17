@@ -9,7 +9,7 @@ import type { Style } from "./build.ts";
 import { neededSourceLayers } from "./decode.ts";
 import type { DecodedTile } from "./tileformat.ts";
 import { HAB_BIAS } from "./scene.ts";
-import { buildingsMeshLayers, type BuildingsSchema } from "./buildings.ts";
+import { buildingsMeshLayers, tallFirst, type BuildingsSchema } from "./buildings.ts";
 import { sharedHpxDem, hpxGroundError, type HpxDem } from "./elevation/hpxdem.ts";
 
 export type HpxBuildKind = "e" | "b" | "u";
@@ -143,6 +143,7 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 		const p = buildHpxTilePayload(frame, t, kind === "b" ? bstyle : style, kind === "b" ? undefined : { fillCells: 2 ** Math.max(0, 9 - order) });
 		if (li0) { for (const op of p.dl.ops) op.li += li0; for (const L of p.labels) L.li += li0; }   // 注記の li も同じ帯へ（層の位置に描く字の判定が塗り・線の li と比べる）
 		if (partial) p.partial = true;
+		if (p.buildings) p.buildings = tallFirst(p.buildings);   // 高い建物を先に（奥のタイルは先頭の tallN 頂点だけ描く・2026-12-18 Kenji「それも高い建物のみ」）
 		const t2 = performance.now();
 		if (ground && kind === "e") await bakeLineHeights(p, order, npix, ground, tunnelLi).catch(e => console.warn("[equalTiles] line height bake failed", (e as Error)?.message ?? e));   // 焼けなくても線は出す
 		if (ground && p.buildings) await bakeBuildingHeights(p, order, npix, ground).catch(e => console.warn("[equalTiles] building height bake failed", (e as Error)?.message ?? e));   // 建物だけの子（b）も

@@ -102,7 +102,7 @@ export interface HpxVtFlowOptions {
 export interface HpxVtSink {
 	put(key: string, ops: DrawOp[], buildings: BuildingsGeom | null): void;
 	evict(keys: string[]): void;
-	merge(order: { key: string; origin: number[]; bld?: "no" | "only"; skip?: number[] }[], origin: number[]): void;
+	merge(order: { key: string; origin: number[]; bld?: "no" | "only"; skip?: number[]; tall?: boolean }[], origin: number[]): void;
 }
 /** 下敷き：layers を maxOrder の段までしか持たない（陸 earth＝9・緑 landuse＝10）。複数を並べてよい（最大 8） */
 export interface HpxUnderlay { layers: string[]; maxOrder: number }
@@ -426,11 +426,11 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 		if (!list.length) { if (hadScene) { hadScene = false; sink?.merge([], center); onScene(null, info(), []); } return; }
 		// 結合の鍵は "z/x/y" で読まれる（子孫に覆われるタイルの線を伏せる判定）＝全部同じ z・別々の x にして「覆われない」にする（重なりは上で除いてある）
 		const blist = bshown.map(t => bcache.get(-1 - hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p && !!e.hasB);
-		const skipOf = (e: Entry) => (e.t && roadFar(e.t) ? { skip: roadLi } : {});   // 道を描かない遠さのタイル（roadsInView）
-		const order = [...list.map((e, i) => ({ key: `0/${i}/0`, origin: e.p!.origin, ...(buildings && !(e.hasB && far(e.t)) ? {} : { bld: "no" as const }), ...skipOf(e) })), ...blist.map((e, i) => ({ key: `0/${list.length + i}/0`, origin: e.p!.origin, bld: "only" as const }))];
+		const skipOf = (e: Entry) => (e.t && roadFar(e.t) ? { skip: roadLi, tall: true } : {});   // 道を描かない遠さのタイル（roadsInView）＝道を外し、建物は高い物だけ（2026-12-18 Kenji「描くなら建物のみ」「それも高い建物のみ」）
+		const order = [...list.map((e, i) => ({ key: `0/${i}/0`, origin: e.p!.origin, ...(buildings && !(e.hasB && far(e.t)) ? {} : { bld: "no" as const }), ...skipOf(e) })), ...blist.map((e, i) => ({ key: `0/${list.length + i}/0`, origin: e.p!.origin, bld: "only" as const, ...skipOf(e) }))];
 		if (sink) {   // 結合は預け先（タイルごとの幾何は渡してある＝ここは並びを伝えるだけ）
 			// 範囲の外のタイルは建物を描かない（近い兄弟がいて最も細かい段のまま残ったタイル＝幾何は預けてあるが並びで外す）
-			sink.merge([...list.map(e => ({ key: e.key!, origin: e.p!.origin, ...(buildings && !(e.hasB && far(e.t)) ? {} : { bld: "no" as const }), ...skipOf(e) })), ...blist.map(e => ({ key: e.key!, origin: e.p!.origin, bld: "only" as const }))], center);
+			sink.merge([...list.map(e => ({ key: e.key!, origin: e.p!.origin, ...(buildings && !(e.hasB && far(e.t)) ? {} : { bld: "no" as const }), ...skipOf(e) })), ...blist.map(e => ({ key: e.key!, origin: e.p!.origin, bld: "only" as const, ...skipOf(e) }))], center);
 			merges++; hadScene = true;
 			onScene(null, info(), labelsOf(top));
 			return;

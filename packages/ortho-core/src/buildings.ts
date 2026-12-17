@@ -180,6 +180,28 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 	return { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2) };
 }
 
+/** 高い建物とみなす高さ（m・2026-12-18 Kenji「それも高い建物のみ」＝道を描かない奥では高い建物だけ） */
+export const TALL_BUILDING_M = 30;
+/** 高い建物（上端 − 下端が TALL_BUILDING_M 以上）の頂点を先に並べ替え、その頂点数を tallN に書く＝描く側は奥のタイルで先頭の tallN 頂点だけ描ける。
+ *  1 棟＝基準点（anchor）が同じ続きの頂点。全部高い・全部低い時は写さない。EqualTiles の組み立て（hpxbuild.ts）だけが呼ぶ＝buildBuildings の出力は前のまま */
+export function tallFirst(g: BuildingsGeom): BuildingsGeom {
+	const n = g.shade.length, P = g.pos, A = g.anchor, k = EARTH_M() / EXAG, runs: [number, number, boolean][] = [];
+	let tallV = 0;
+	for (let i = 0; i < n;) {
+		let j = i + 1, lo = P[i * 3 + 2], hi = lo;
+		while (j < n && A[j * 2] === A[i * 2] && A[j * 2 + 1] === A[i * 2 + 1]) { const z = P[j * 3 + 2]; if (z < lo) lo = z; else if (z > hi) hi = z; j++; }
+		const tall = (hi - lo) * k >= TALL_BUILDING_M; if (tall) tallV += j - i;
+		runs.push([i, j, tall]); i = j;
+	}
+	if (tallV === 0 || tallV === n) return { ...g, tallN: tallV };
+	const pos = new Float32Array(n * 3), shade = new Float32Array(n), anchor = new Float32Array(n * 2), base = g.base ? new Float32Array(n) : null;
+	let o = 0;
+	for (const pass of [true, false]) for (const [i, j, t] of runs) if (t === pass) {
+		pos.set(P.subarray(i * 3, j * 3), o * 3); shade.set(g.shade.subarray(i, j), o); anchor.set(A.subarray(i * 2, j * 2), o * 2); if (base) base.set(g.base!.subarray(i, j), o); o += j - i;
+	}
+	return base ? { pos, shade, anchor, base, tallN: tallV } : { pos, shade, anchor, tallN: tallV };
+}
+
 // ドロップGIS/moj筆のジオメトリを地形に沿わせて描く（fillなし）＝各頂点を「自分の標高」に落とす。ポリゴン/線/点の全型。
 // ★anchor をその頂点自身の位置にする＝BUILDING_VS の base=elev(anchor) が各点の実標高になり、辺/点が地形に沿う（平屋根の単一標高と対照）。
 //   線（ポリゴン境界＋LineString）＝GL_LINES で辺ごと端点2つ。点（Point）＝GL_POINTS。liftM=地形へ微上げして潜り/z-fight を避ける。
