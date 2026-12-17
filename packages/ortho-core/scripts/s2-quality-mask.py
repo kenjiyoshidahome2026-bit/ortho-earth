@@ -11,7 +11,7 @@
 #   --phase=mask    ：<out>/q50.txt（質を下げる N11 の相対パス）と数を書く
 #   --phase=apply   ：<out> を <dst> に APFS の複製（cp -c）で写し、q50.txt のタイルだけ <dst> で質を下げて書き直す（<out> は触らない）
 #   使い方：python3 s2-quality-mask.py --face=1 --out=face1 --phase=mask ; … --phase=apply --dst=face1-q
-import argparse, io, json, math, os, sys, time, subprocess, urllib.request
+import argparse, io, json, math, os, re, sys, time, subprocess, urllib.request
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import numpy as np
 from PIL import Image
@@ -149,29 +149,121 @@ def _requal(args):
     os.replace(tmp, p)   # p は複製側（cp -c の写し）＝書き直すと元とは別のブロックになる
     return os.path.getsize(p)
 
+# ---- 海を透明に（本人 12/17「是非、お願いします」）：元の合成は 1° の升の中だけ海も写っている＝升の縁で写真の海と地図の海が四角く切り替わった。
+# OSM の陸（land polygons・海岸線から作った物＝湖は陸の側）の外を透明にする。升ごとに陸を 1/720°（約 140 m）で塗って「全部陸／全部海／混じり」を分け、
+# 混じりの升だけ 1/7200°（約 15 m）で塗って画素ごとに引く。どちらも置き場（--land-cache）に控える。全部が海になったタイルは消す。
+CELL_LO, CELL_HI = 720, 7200
+_cells = {}   # (lat0, lon0) → 0（海）・1（陸）・bool 配列（混じり）
+
+def _raster(land, lat0, lon0, n, path):
+    tmp = path + f".{os.getpid()}.tif"
+    subprocess.run(["gdal_rasterize", "-q", "-burn", "1", "-ot", "Byte", "-te", str(lon0), str(lat0), str(lon0 + 1), str(lat0 + 1), "-ts", str(n), str(n), "-l", "land", land, tmp], check=True)
+    import rasterio
+    with rasterio.open(tmp) as r: arr = r.read(1).astype(bool)
+    os.remove(tmp)
+    return arr
+
+def _cell(land, cache, lat0, lon0):
+    k = (lat0, lon0)
+    if k in _cells: return _cells[k]
+    p = os.path.join(cache, f"{lat0:+03d}{lon0:+04d}")
+    if os.path.exists(p + ".cls"): cls = open(p + ".cls").read().strip()
+    else:
+        lo = _raster(land, lat0, lon0, CELL_LO, p)
+        cls = "1" if lo.all() else "0" if not lo.any() else "m"
+        open(p + ".cls.tmp", "w").write(cls); os.replace(p + ".cls.tmp", p + ".cls")
+    if cls == "m":
+        if os.path.exists(p + ".npz"): v = np.unpackbits(np.load(p + ".npz")["b"])[:CELL_HI * CELL_HI].reshape(CELL_HI, CELL_HI).astype(bool)
+        else:
+            v = _raster(land, lat0, lon0, CELL_HI, p)
+            np.savez_compressed(p + f".{os.getpid()}.npz", b=np.packbits(v)); os.replace(p + f".{os.getpid()}.npz", p + ".npz")
+        if sum(1 for x in _cells.values() if isinstance(x, np.ndarray)) >= 6:   # 混じりの升は 6 個まで手元に（1 個 52 MB）
+            for kk in [kk for kk, x in _cells.items() if isinstance(x, np.ndarray)][:3]: del _cells[kk]
+    else: v = int(cls)
+    _cells[k] = v
+    return v
+
+def _landmask(land, cache, f, order, ix, iy):
+    """タイルの画素ごとの陸（bool 256×256・行＝iy・列＝ix）。全部陸なら None"""
+    xs = (ix + (np.arange(17) * 16 + 0.5) / 256) / (1 << order); ys = (iy + (np.arange(17) * 16 + 0.5) / 256) / (1 << order)
+    X, Y = np.meshgrid(xs, ys); la, lo = B.xyf2ll(X, Y, f); lo = (lo + 180) % 360 - 180
+    cs = [_cell(land, cache, int(a_), int(o_)) for a_, o_ in {(math.floor(a_), math.floor(o_)) for a_, o_ in zip(la.ravel().tolist(), lo.ravel().tolist())}]
+    if all(isinstance(v, int) and v == 1 for v in cs): return None
+    la, lo = B.unit_lonlat(f, ix, iy, 256, order + 8); lo = (lo + 180) % 360 - 180
+    a0, o0 = np.floor(la).astype(int), np.floor(lo).astype(int)
+    m = np.zeros(la.shape, bool)
+    for a_, o_ in set(zip(a0.ravel().tolist(), o0.ravel().tolist())):
+        sel = (a0 == a_) & (o0 == o_); v = _cell(land, cache, a_, o_)
+        if isinstance(v, np.ndarray):
+            r = np.clip(((a_ + 1 - la[sel]) * CELL_HI).astype(int), 0, CELL_HI - 1); c = np.clip(((lo[sel] - o_) * CELL_HI).astype(int), 0, CELL_HI - 1)
+            m[sel] = v[r, c]
+        else: m[sel] = bool(v)
+    return m
+
+def _job(args):
+    """1 枚：海を透明に（--land の時）・質を変える（q が None でなければ）。返り値＝(相対パス, 大きさ・消したら -1・触らなければ 0)"""
+    dst, rel, q, f, land, cache = args
+    p = os.path.join(dst, rel)
+    m = None
+    if land:
+        mm = re.match(r"Norder(\d+)/Dir\d+/Npix(\d+)\.webp", rel); order, n = int(mm.group(1)), int(mm.group(2)) - f * 4 ** int(mm.group(1))
+        ix = iy = 0
+        for k in range(order): ix |= ((n >> (2 * k)) & 1) << k; iy |= ((n >> (2 * k + 1)) & 1) << k
+        m = _landmask(land, cache, f, order, ix, iy)
+        if m is not None and not m.any(): os.remove(p); return rel, -1
+    if m is None and q is None: return rel, 0
+    im = Image.open(p); im.load()
+    if m is not None:
+        a = np.asarray(im.convert("RGBA")).copy(); a[..., 3] = np.where(m, a[..., 3], 0)
+        if not a[..., 3].any(): os.remove(p); return rel, -1
+        im = Image.fromarray(a, "RGBA")
+    tmp = p + ".tmp"
+    if im.mode == "RGBA" and (np.asarray(im)[..., 3] < 255).any(): im.save(tmp, "WEBP", quality=q or 80, method=4, exact=False)
+    else: im.convert("RGB").save(tmp, "WEBP", quality=q or 80, method=4)
+    os.replace(tmp, p)   # p は複製側（cp -c の写し）＝書き直すと元とは別のブロックになる
+    return rel, os.path.getsize(p)
+
 def phase_apply(a):
     src, dst = os.path.abspath(a.out), os.path.abspath(a.dst)
     if os.path.exists(dst): raise SystemExit(f"{dst} が既にある")
     t0 = time.time()
     subprocess.run(["cp", "-Rc", src, dst], check=True)
-    rels = [l.strip() for l in open(os.path.join(src, "q50.txt")) if l.strip()]
-    jobs = [(os.path.join(dst, r), a.q) for r in rels]
-    if a.q_keep < 80:   # 予算（全球 100 GB）に収めるため、残す側の N11 も質を下げる
-        low = set(rels)
-        rest = sorted({l.strip() for l in open(os.path.join(src, f"tiles-down-{a.face}.txt")) if l.startswith(f"Norder{O}/")} - low)
-        jobs += [(os.path.join(dst, r), a.q_keep) for r in rest]
-    with ProcessPoolExecutor(a.jobs) as ex:
-        tot = sum(ex.map(_requal, jobs, chunksize=256))
-    ij = os.path.join(dst, "index.json")
-    if os.path.exists(ij):
-        d = json.load(open(ij)); d["quality"] = f"{a.q} for empty flat Norder{O} tiles (q50.txt), {a.q_keep} for other Norder{O} tiles, 80 for Norder 0-{O - 1}"; json.dump(d, open(ij, "w"), ensure_ascii=False)
-    print(f"[q] apply: {len(jobs)} tiles rewritten at q{a.q} = {tot/1e9:.2f} GB  {time.time() - t0:.0f}s  → {dst}", flush=True)
+    low = {l.strip() for l in open(os.path.join(src, "q50.txt")) if l.strip()}
+    down = os.path.join(dst, f"tiles-down-{a.face}.txt")
+    alltiles = [l.strip() for l in open(down) if l.strip()]
+    def qof(r):
+        if not r.startswith(f"Norder{O}/"): return None
+        return a.q if r in low else (a.q_keep if a.q_keep < 80 else None)
+    key = lambda r: (int(r.split("/")[0][6:]), int(r.rsplit("Npix", 1)[1][:-5]))   # 段・番号の順＝近い所が続く（升の控えが効く）
+    land = os.path.abspath(a.land) if a.land else None
+    if land: os.makedirs(a.land_cache, exist_ok=True)
+    jobs = [(dst, r, qof(r), a.face, land, a.land_cache) for r in sorted(alltiles, key=key)
+            if int(r.split("/")[0][6:]) <= O and (land or qof(r) is not None)]   # N12（前に焼いた分）は束に入れない＝触らない
+    gone, tot, nw = set(), 0, 0
+    with ProcessPoolExecutor(a.jobs, max_tasks_per_child=2000) as ex:
+        for rel, sz in ex.map(_job, jobs, chunksize=64):
+            if sz < 0: gone.add(rel)
+            elif sz > 0: tot += sz; nw += 1
+    if gone:
+        with open(down + ".tmp", "w") as fh: fh.write("".join(r + "\n" for r in alltiles if r not in gone))
+        os.replace(down + ".tmp", down)
+    note = f"{a.q} for empty flat Norder{O} tiles (q50.txt), {a.q_keep} for other Norder{O} tiles, 80 for Norder 0-{O - 1}" + ("; sea outside OSM land polygons is transparent" if land else "")
+    open(os.path.join(dst, "quality.txt"), "w").write(note + "\n")
+    print(f"[q] apply: {nw} tiles rewritten ({tot/1e9:.2f} GB), {len(gone)} all-sea tiles removed  {time.time() - t0:.0f}s  → {dst}", flush=True)
+
+def phase_note(a):
+    """up が index.json を書き直した後に、質の書き添えを戻す"""
+    ij = os.path.join(a.out, "index.json"); qt = os.path.join(a.out, "quality.txt")
+    d = json.load(open(ij)); d["quality"] = open(qt).read().strip(); json.dump(d, open(ij, "w"), ensure_ascii=False)
+    print(f"[q] note: {d['quality']}", flush=True)
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--face", type=int, required=True); ap.add_argument("--out", required=True)
-    ap.add_argument("--phase", choices=["mask", "apply"], required=True); ap.add_argument("--dst", default=None)
+    ap.add_argument("--phase", choices=["mask", "apply", "note"], required=True); ap.add_argument("--dst", default=None)
     ap.add_argument("--relief", type=float, default=300); ap.add_argument("--q", type=int, default=50); ap.add_argument("--q-keep", type=int, default=80)
     ap.add_argument("--jobs", type=int, default=6); ap.add_argument("--tt-cache", default=os.path.expanduser("~/gis-hub/s2/terrain-z8"))
+    ap.add_argument("--land", default=None, help="OSM の陸（GeoPackage・層 land）＝この外を透明に")
+    ap.add_argument("--land-cache", default=os.path.expanduser("~/gis-hub/s2/land/cells"))
     a = ap.parse_args()
-    phase_mask(a) if a.phase == "mask" else phase_apply(a)
+    {"mask": phase_mask, "apply": phase_apply, "note": phase_note}[a.phase](a)
