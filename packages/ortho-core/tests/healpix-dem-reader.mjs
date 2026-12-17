@@ -61,14 +61,18 @@ ok(new Set(reads).size === reads.length, `同じタイルを 2 度取らない�
 reads.length = 0;
 const g = P_GONE * 4 + 2, tg = await dem.tile(TOP, g), pg = await dem.tile(TOP - 1, P_GONE);
 ok(tg && !tg.stored && noNaN(tg.h), "束に無いタイル＝親の引き伸ばしで返る");
-{ let worst = 0; const up = hpxUpsampleQuadrant(pg.h, 2, W, 64); for (let i = 0; i < up.length; i++) worst = Math.max(worst, Math.abs(up[i] - tg.h[i])); ok(worst === 0, "引き伸ばし＝親の象限（滑らかな丸め）"); }
+{ let worst = 0; const up = hpxUpsampleQuadrant(pg.h, 2, W, 64, true); for (let i = 0; i < up.length; i++) worst = Math.max(worst, Math.abs(up[i] - tg.h[i])); ok(worst === 0, "引き伸ばし＝親の象限（滑らかな丸め）"); }
+{ // 縁：表示用の引き伸ばし（extend）は親の縁の傾きをそのまま延ばす＝傾き一定の親なら子の縁の 1 列目も同じ傾き（止めると半分になり、陰影の縁に白い細線・2026-12-17）
+	const ramp = new Float32Array(W * W); for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) ramp[y * W + x] = 4 * x + 2 * y;
+	const ex = hpxUpsampleQuadrant(ramp, 0, W, 64, true), cl = hpxUpsampleQuadrant(ramp, 0, W, 64);
+	ok(ex[1] - ex[0] === 2 && ex[W] - ex[0] === 1 && cl[1] - cl[0] === 1, `縁の傾き：延ばす ${ex[1] - ex[0]}・止める ${cl[1] - cl[0]}（内側は 2）`); }
 const before = reads.length; await dem.tile(FINE, g * 4 + 1);
 ok(reads.length === before, "無い親の下の子は取りに行かない");
 ok(await dem.finestOrder(-60, -10) === TOP - 1, "finestOrder＝束に在る最も細かい段（省かれた所は親の段）");
 // ③ 穴
 const th = await dem.tile(TOP, P_HOLE), ph = await dem.tile(TOP - 1, P_HOLE >> 2);
 ok(th.stored && noNaN(th.h), "無い画素（NaN）は埋まって返る");
-{ const up = hpxUpsampleQuadrant(ph.h, P_HOLE & 3, W, 64); ok(th.h[0] === up[0] && th.h[5 * W + 5] === up[5 * W + 5] && th.h[10 * W + 10] === src[TOP].get(P_HOLE)[10 * W + 10], "埋めた値＝親の引き伸ばし・在る画素は元のまま"); }
+{ const up = hpxUpsampleQuadrant(ph.h, P_HOLE & 3, W, 64, true); ok(th.h[0] === up[0] && th.h[5 * W + 5] === up[5 * W + 5] && th.h[10 * W + 10] === src[TOP].get(P_HOLE)[10 * W + 10], "埋めた値＝親の引き伸ばし・在る画素は元のまま"); }
 // ④ 細かい段（版 2）
 const tf = await dem.tile(FINE, P_FINE * 4 + 1);
 ok(tf.stored && same(tf.h, src[FINE].get(P_FINE * 4 + 1)), "段 4（0.25 m 刻み・版 2）＝元の値そのもの");
