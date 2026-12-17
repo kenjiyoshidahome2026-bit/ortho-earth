@@ -196,7 +196,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		if (!dirs.length) return raw;
 		const pf = fullOf(e.parent);
 		if (!pf) return raw;
-		const up = hpxUpsampleQuadrant(pf, e.npix & 3, W, SMOOTH_DIV), D = W / 2, out = new Float32Array(W * W);
+		const up = hpxUpsampleQuadrant(pf, e.npix & 3, W, SMOOTH_DIV, true), D = W / 2, out = new Float32Array(W * W);
 		for (let r = 0; r < W; r++) for (let q = 0; q < W; q++) {
 			let w = 1;
 			for (const [dx, dy] of dirs) {   // その方向の縁（角）からの距離（画素）：列＝ix・行＝iy
@@ -223,7 +223,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			if (f !== raw) { const add = f.byteLength; e.size += add; cacheBytes += done.get(hpxId(e.order, e.npix)) === e ? add : 0; }
 			return e.full = f;
 		}
-		const pf = e.parent ? fullOf(e.parent) : null, up = pf ? hpxUpsampleQuadrant(pf, e.npix & 3, W, SMOOTH_DIV) : null;
+		const pf = e.parent ? fullOf(e.parent) : null, up = pf ? hpxUpsampleQuadrant(pf, e.npix & 3, W, SMOOTH_DIV, true) : null;
 		if (!raw && !up) return e.full = null;
 		const out = up ?? new Float32Array(W * W);
 		if (raw) for (let i = 0; i < out.length; i++) { const v = raw[i]; if (v === v) out[i] = v; else if (!up) out[i] = 0; }
