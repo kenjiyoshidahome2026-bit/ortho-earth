@@ -11,6 +11,7 @@
 #
 # 使い方：
 #   python3 packages/ortho-core/scripts/bake-healpix-nightlights.py --src=BlackMarble_2016_3km_geo.tif --out=bake-out/hpx/nightlights-2016
+#   … --fill-lakes=ne_10m_lakes.shp（湖を周りの陸で埋める・色版）
 #   … --max-order=3 --quality=85 --gray（灰色 1 帯の元を 3 帯に広げて書く）
 import argparse, json, os, time
 import numpy as np
@@ -42,7 +43,35 @@ def morton(ix, iy):
 def npix(order, f, ix, iy): return f * 4 ** order + morton(ix, iy)
 def tile_rel(order, n): return f"Norder{order}/Dir{n // 10000 * 10000}/Npix{n}.webp"
 
-def load(src, gray):
+def lake_mask(src, vec, grow=1):
+    """湖の形（ベクタ・GDAL が読める物）を元の格子に焼いた 0/1。岸のにじみを含めて grow 画素ふくらませる"""
+    import subprocess, tempfile
+    with rasterio.open(src) as d: w, h, b = d.width, d.height, d.bounds
+    with tempfile.TemporaryDirectory() as td:
+        out = os.path.join(td, "m.tif")
+        subprocess.run(["gdal_rasterize", "-q", "-burn", "1", "-ot", "Byte", "-ts", str(w), str(h), "-te", str(b.left), str(b.bottom), str(b.right), str(b.top), vec, out], check=True)
+        with rasterio.open(out) as d: m = d.read(1) > 0
+    for _ in range(grow):
+        g = m.copy(); g[1:] |= m[:-1]; g[:-1] |= m[1:]; g[:, 1:] |= m[:, :-1]; g[:, :-1] |= m[:, 1:]; m = g
+    return m
+
+def fill_holes(img, hole):
+    """穴（湖）の画素を周りの画素で埋める（押し引きのピラミッド＝穴の外の値を粗い段で平均して、細かい段へ引き戻す）"""
+    H, W0 = hole.shape
+    lv = [(np.where(hole[..., None], 0, img).astype(np.float32), (~hole).astype(np.float32))]
+    while min(lv[-1][1].shape) > 1:
+        v, w = lv[-1]; h2, w2 = (v.shape[0] + 1) // 2 * 2, (v.shape[1] + 1) // 2 * 2
+        v = np.pad(v * w[..., None], ((0, h2 - v.shape[0]), (0, w2 - v.shape[1]), (0, 0))); w = np.pad(w, ((0, h2 - w.shape[0]), (0, w2 - w.shape[1])))
+        sw = w.reshape(h2 // 2, 2, w2 // 2, 2).sum((1, 3)); sv = v.reshape(h2 // 2, 2, w2 // 2, 2, -1).sum((1, 3))
+        lv.append((sv / np.maximum(sw, 1e-9)[..., None], np.minimum(sw, 1.0)))
+    up = lv[-1][0]
+    for v, w in reversed(lv[:-1]):
+        u = np.repeat(np.repeat(up, 2, 0), 2, 1)[:v.shape[0], :v.shape[1]]
+        up = v * w[..., None] + u * (1 - w[..., None])
+    out = img.copy(); out[hole] = up[hole]
+    return out
+
+def load(src, gray, lakes=None):
     with rasterio.open(src) as d:
         a = d.read()
         t = d.transform
@@ -50,6 +79,8 @@ def load(src, gray):
     else: a = np.repeat(a[:1], 3, 0)
     # 格子：左上 (t.c, t.f)・画素の幅 t.a（度）・高さ -t.e。経度は ±180 をまたいで 1 列ずつ足して継ぎ目なく補う
     img = np.moveaxis(a, 0, -1).astype(np.float32)
+    if lakes:   # 湖を周りの陸の明るさで埋める（2026-12-18 Kenji「湖は要りません」＝雪の陸の中で凍った湖（バイカル湖）が暗く写る）
+        m = lake_mask(src, lakes); img = fill_holes(img, m); print(f"[night] lakes filled: {int(m.sum())} px", flush=True)
     img = np.concatenate([img[:, -1:], img, img[:, :1]], 1)
     return img, t
 
@@ -74,8 +105,9 @@ def main():
     ap.add_argument("--gray", action="store_true")
     # 粗い段の作り方：子の 2×2 の冪平均（p=1 は普通の平均）。点の灯がただの平均で薄まって消えるので既定 3（2026-12-18 デモで確かめた）
     ap.add_argument("--pool-power", type=float, default=3.0)
+    ap.add_argument("--fill-lakes", default=None, help="湖の形（GDAL が読めるベクタ・例 ne_10m_lakes.shp）の中を周りの陸の明るさで埋める（gdal_rasterize が要る）")
     a = ap.parse_args()
-    img, t = load(a.src, a.gray)
+    img, t = load(a.src, a.gray, a.fill_lakes)
     K = a.max_order; n = (1 << K) * W
     tiles = []
     c = (np.arange(n) + 0.5) / n
@@ -99,7 +131,7 @@ def main():
     json.dump({"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "lat": "authalic",
                "source": f"EqualTiles night lights from NASA Black Marble 2016 ({'grayscale' if a.gray else 'color'}, 3 km)",
                "attribution": "NASA Earth Observatory / Black Marble 2016 (Suomi NPP VIIRS)", "license": "public domain (NASA)",
-               "kind": "raster", "format": "webp", "width": W, "quality": a.quality, "minOrder": 0, "maxOrder": K,
+               "kind": "raster", "format": "webp", "width": W, "quality": a.quality, "fillLakes": os.path.basename(a.fill_lakes) if a.fill_lakes else None, "minOrder": 0, "maxOrder": K,
                "orders": orders, "bytes": by, "tiles": len(tiles), "tileList": "tiles.txt"},
               open(os.path.join(a.out, "index.json"), "w"), ensure_ascii=False)
     print(f"[night] {len(tiles)} tiles {by / 1e6:.1f} MB", flush=True)
