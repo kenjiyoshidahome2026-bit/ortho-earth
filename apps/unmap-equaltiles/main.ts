@@ -62,7 +62,7 @@ if (card) {
 		rows.plus = r.ok ? `Green &amp; places: <b class="ok">OK</b> · Norder ${r.minOrder}–${r.maxOrder} · ${(r.bytes! / 1e9).toFixed(2)} GB · ${r.ms} ms` : `Green &amp; places: <b class="ng">not yet</b> · ${esc(r.reason || "")}`;
 		paint();
 	});
-	if (SRC.bld) void probeTiles(SRC.bld).then(r => {   // 建物の束（2026-12-05 に基図から分けた）。無くても基図だけで描く
+	if (SRC.bld && !/\.(geo)?parquet\/?$/i.test(SRC.bld)) void probeTiles(SRC.bld).then(r => {   // 建物の束（2026-12-05 に基図から分けた）。無くても基図だけで描く。HEALPix 順の GeoParquet（?bldtiles=….parquet・2026-12-17）は index.json を持たない＝札の確かめをしない
 		rows.bld = r.ok ? `Buildings: <b class="ok">OK</b> · Norder ${r.minOrder}–${r.maxOrder} · ${(r.bytes! / 1e9).toFixed(2)} GB · ${r.ms} ms` : `Buildings: <b class="ng">not yet</b> · ${esc(r.reason || "")}`;
 		paint();
 	});
