@@ -36,7 +36,22 @@ const gainLut = (z: number): Uint8Array => {
 	return t;
 };
 
-async function tint(bm: ImageBitmap, z: number, gray: boolean): Promise<ImageBitmap> {
+// ---- 昼夜（?night=sun・gray-sun・12/18 Kenji「おっと地球全体が夜ですね？」）：太陽の高さで画素ごとに夜の灯の濃さを決める（昼の側は透明＝下の写真＋地図）。
+// 太陽直下点はエンジンの夜面と同じ ephem/sun の sunSubpoint。薄明＝太陽高度 TWI[0]°（灯 0）〜 TWI[1]°（灯いっぱい）の間を smoothstep
+const TWI = [0, -12];
+// HEALPix の面内座標 → 経緯度（等積緯度）＝bake-healpix-nightlights.py の xyf2ll と同じ
+const JRLL = [2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4], JPLL = [1, 3, 5, 7, 0, 2, 4, 6, 1, 3, 5, 7];
+const AUTH_INV = [0.0022392089963541137, 0.000002883197804937909, 5.086220665351937e-9, 1.0201876552175052e-11];
+function xyf2ll(x: number, y: number, f: number): [number, number] {
+	const jr = JRLL[f] - x - y, nr = jr < 1 ? jr : jr > 3 ? 4 - jr : 1;
+	const zc = jr < 1 ? 1 - nr * nr / 3 : jr > 3 ? nr * nr / 3 - 1 : (2 - jr) * 2 / 3;
+	const t = (((JPLL[f] * nr + x - y) % 8) + 8) % 8, phi = nr < 1e-15 ? 0 : Math.PI / 4 * t / nr;
+	const xi = Math.asin(Math.max(-1, Math.min(1, zc)));
+	return [xi + AUTH_INV[0] * Math.sin(2 * xi) + AUTH_INV[1] * Math.sin(4 * xi) + AUTH_INV[2] * Math.sin(6 * xi) + AUTH_INV[3] * Math.sin(8 * xi), phi];   // [緯度, 経度]（rad）
+}
+export interface SunAt { lon: number; lat: number }   // 太陽直下点（rad）
+
+async function tint(bm: ImageBitmap, z: number, gray: boolean, tile?: { f: number; ix: number; iy: number }, sun?: SunAt): Promise<ImageBitmap> {
 	const G = gainLut(z);
 	const cv = new OffscreenCanvas(bm.width, bm.height), cx = cv.getContext("2d", { willReadFrequently: true })!;
 	cx.drawImage(bm, 0, 0); bm.close();
@@ -46,12 +61,22 @@ async function tint(bm: ImageBitmap, z: number, gray: boolean): Promise<ImageBit
 		const r = d[i], g = d[i + 1], b = d[i + 2], w = Math.max(0, Math.min(1, (r - b) / 32));
 		if (w > 0) { d[i] = r + (G[r] - r) * w; d[i + 1] = g + (G[g] - g) * w; d[i + 2] = b + (G[b] - b) * w; }
 	}
+	if (sun && tile) {   // 昼の側を透明に（灯の濃さ＝太陽高度の smoothstep）
+		const W = cv.width, n = W * 2 ** z, sd = Math.sin(sun.lat), cdl = Math.cos(sun.lat);
+		const s0 = Math.sin(TWI[0] * Math.PI / 180), s1 = Math.sin(TWI[1] * Math.PI / 180);
+		for (let r = 0; r < W; r++) for (let c = 0; c < W; c++) {
+			const [la, lo] = xyf2ll((tile.ix * W + c + 0.5) / n, (tile.iy * W + r + 0.5) / n, tile.f);
+			const sa = Math.sin(la) * sd + Math.cos(la) * cdl * Math.cos(lo - sun.lon);   // sin(太陽高度)
+			const k = Math.max(0, Math.min(1, (sa - s0) / (s1 - s0))), a = k * k * (3 - 2 * k);
+			d[(r * W + c) * 4 + 3] = Math.round(a * 255);
+		}
+	}
 	cx.putImageData(im, 0, 0);
-	return createImageBitmap(cv);
+	return createImageBitmap(cv, { premultiplyAlpha: "none" });
 }
 
 /** EqualTiles の番地（z＝Norder・x＝面×2^z＋ix・y＝iy）で頼まれ、面ごとの PMTiles から WebP を返す口（s2-blend の写真の口と同じ作り） */
-function nightPort(base: string, gray: boolean): MessagePort {
+function nightPort(base: string, gray: boolean, sun?: SunAt): MessagePort {
 	const ch = new MessageChannel(), port = ch.port1, arch = new Map<number, PMTiles>(), live = new Set<number>();
 	const face = (f: number): PMTiles => { if (!arch.has(f)) arch.set(f, new PMTiles(`${base}/face${f}.pmtiles`)); return arch.get(f)!; };
 	port.postMessage({ type: "info", info: { hpx: true, tileSize: 256, minZoom: 0, maxZoom: MAX_ORDER, bbox: null, attribution: ATTR, name: "Black Marble 2016" } });
@@ -66,7 +91,7 @@ function nightPort(base: string, gray: boolean): MessagePort {
 			if (DEBUG) console.log(`[night] z${z} f${f} ix${ix} y${y} ${r ? r.data.byteLength : 'null'}`);
 			if (!r) { port.postMessage({ id, bitmap: null }); return; }
 			let bitmap = await createImageBitmap(new Blob([r.data], { type: "image/webp" }), { premultiplyAlpha: "none" });
-			if (gray || GAIN_K > 0) bitmap = await tint(bitmap, z, gray);
+			if (gray || GAIN_K > 0 || sun) bitmap = await tint(bitmap, z, gray, { f, ix, iy: y }, sun);
 			port.postMessage({ id, bitmap }, [bitmap]);
 		} catch {
 			live.delete(id);
@@ -84,15 +109,17 @@ interface NightMap {
 }
 
 /** 夜の灯の層を足し、z で不透明度を動かす */
-export async function mountNight(map: NightMap, base: string, gray: boolean): Promise<void> {
+export async function mountNight(map: NightMap, base: string, gray: boolean, sunMs: number | null = null): Promise<void> {
+	let sun: SunAt | undefined;
+	if (sunMs != null) { const { sunSubpoint } = await import("@ortho-earth/ephem/sun"); const [lon, lat] = sunSubpoint(sunMs); sun = { lon, lat }; }
 	const op = (): number => Math.max(0, Math.min(1, (NIGHT_END - map.cam.zoom) / (NIGHT_END - NIGHT_FULL)));
 	let o = op();
-	await map.raster.add("night", { port: nightPort(base.replace(/\/+$/, ""), gray) }, { order: "over", opacity: o, visible: o > 0.001, rank: 1001, poleCaps: false, hideFills: false });
+	await map.raster.add("night", { port: nightPort(base.replace(/\/+$/, ""), gray, sun) }, { order: "over", opacity: o, visible: o > 0.001, rank: 1001, poleCaps: false, hideFills: false });
 	const tag = document.createElement("div");
 	tag.style.cssText = "position:absolute;left:8px;bottom:8px;z-index:20;padding:2px 8px;border-radius:8px;background:rgba(0,0,0,.55);color:#eee;font:11px ui-monospace,monospace;pointer-events:none";
 	(map.mapEl as HTMLElement).append(tag);
 	let zs = "";
-	map.onFrame(() => { const t = `z ${map.cam.zoom.toFixed(2)} · nightz ${NIGHT_FULL},${NIGHT_END}${gray ? " · gray" : ""}`; if (t !== zs) { zs = t; tag.textContent = t; } });
+	map.onFrame(() => { const t = `z ${map.cam.zoom.toFixed(2)} · nightz ${NIGHT_FULL},${NIGHT_END}${gray ? " · gray" : ""}${sunMs != null ? ` · sun ${new Date(sunMs).toISOString().slice(0, 16)}Z` : ""}`; if (t !== zs) { zs = t; tag.textContent = t; } });
 	(globalThis as Record<string, unknown>).__night = { set: (v: number) => { map.raster.set("night", { opacity: v, visible: v > 0.001 }); } };
 	map.onFrame(() => { const v = op(); if (Math.abs(v - o) < 0.002) return; o = v; map.raster.set("night", { opacity: v, visible: v > 0.001 }); });
 }
