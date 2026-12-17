@@ -25,9 +25,10 @@ const SRC = sourcesFrom(location.href, { low: /[?&]lowmem=1/.test(location.searc
 const Q = new URLSearchParams(location.search);
 /** 写真（Sentinel-2 の EqualTiles）の置き場＝?s2（既定 /local/s2）。在れば引いた地球も写真から作り、写真の層へ途切れずに渡す（2026-12-17 Kenji「z<2も写真から作ってスムーズに繋げよう」） */
 const S2_BASE = Q.has("s2") ? new URL((Q.get("s2") || `${import.meta.env.BASE_URL}local/s2`).replace(/\/+$/, ""), location.href).href : null;
-/** 夜の地球（試し・?night＝色版・?night=gray＝灰色版を描く側で塗る・?nightz=a,b＝切り替えの z・既定 2,3）。束の置き場 ?nightsrc=（既定 /local/night/<color|gray>） */
-const NIGHT_Q = Q.get("night") ?? "", NIGHT = Q.has("night") ? (/^gray/.test(NIGHT_Q) ? "gray" : "color") : null;
-/** ?night=sun／gray-sun＝本物の昼夜（夜の側だけ灯・昼の側は写真＋地図・薄明でなめらかに）。時刻＝今・?t=2026-12-18T12:00Z で上書き */
+/** 夜の地球（試し・?night＝灰色版を描く側で塗る（既定）・?night=color＝色版・?nightz=a,b＝切り替えの z・既定 2.5,3.5）。束の置き場 ?nightsrc=（既定 /local/night/<color|gray>） */
+// 既定＝灰色版（12/18 Kenji「灰色版で z=2.5〜3.5 切り替わりを既定にしてよさそう」）。色版は ?night=color（color-sun）
+const NIGHT_Q = Q.get("night") ?? "", NIGHT = Q.has("night") ? (/^color/.test(NIGHT_Q) ? "color" : "gray") : null;
+/** ?night=sun（＝gray-sun）／color-sun＝本物の昼夜（夜の側だけ灯・昼の側は写真＋地図・薄明でなめらかに）。時刻＝今・?t=2026-12-18T12:00Z で上書き */
 const NIGHT_SUN_MS = NIGHT && /sun$/.test(NIGHT_Q) ? (Q.get("t") && Number.isFinite(Date.parse(Q.get("t")!)) ? Date.parse(Q.get("t")!) : Date.now()) : null;
 if (NIGHT && Q.has("nightgain")) setNightGain(+Q.get("nightgain")!);   // ?nightgain=0＝持ち上げなし・1＝既定・2＝倍の倍
 if (NIGHT && Q.get("nightz")) { const [a, b] = Q.get("nightz")!.split(",").map(Number); setNightZoom(a, b); }

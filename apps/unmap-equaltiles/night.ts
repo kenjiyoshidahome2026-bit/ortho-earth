@@ -5,8 +5,8 @@
 //   夜の間、道・川・鉄道・地名は暗い背景に合う控えめな色（薄い灰〜白）へ。色は z で補間＝NIGHT_END で昼の色に戻る（nightifyStyle）。
 import { PMTiles } from "pmtiles";
 
-/** 切り替えの範囲（?nightz=a,b・既定 2,3＝Kenji 12/18「z=2〜3 で切り替えて構いません。3〜4 がいいか 4〜6 ぐらいがいいか試せるといい」） */
-export let NIGHT_FULL = 2, NIGHT_END = 3;
+/** 切り替えの範囲（?nightz=a,b・前の既定 2,3＝Kenji 12/18「z=2〜3 で切り替えて構いません。3〜4 がいいか 4〜6 ぐらいがいいか試せるといい」） */
+export let NIGHT_FULL = 2.5, NIGHT_END = 3.5;   // 12/18 Kenji「z=2.5〜3.5 切り替わりを既定に」（前 2,3）
 export function setNightZoom(a: number, b: number): void { if (Number.isFinite(a) && Number.isFinite(b) && b > a) { NIGHT_FULL = a; NIGHT_END = b; } }
 const ATTR = "NASA Earth Observatory / Black Marble 2016 (Suomi NPP VIIRS)";
 const MAX_ORDER = 4;
@@ -128,7 +128,7 @@ export async function mountNight(map: NightMap, base: string, gray: boolean, sun
 	tag.style.cssText = "position:absolute;left:8px;bottom:8px;z-index:20;padding:2px 8px;border-radius:8px;background:rgba(0,0,0,.55);color:#eee;font:11px ui-monospace,monospace;pointer-events:none";
 	(map.mapEl as HTMLElement).append(tag);
 	let zs = "";
-	map.onFrame(() => { const t = `z ${map.cam.zoom.toFixed(2)} · nightz ${NIGHT_FULL},${NIGHT_END}${gray ? " · gray" : ""}${sunMs != null ? ` · sun ${new Date(sunMs).toISOString().slice(0, 16)}Z` : ""}`; if (t !== zs) { zs = t; tag.textContent = t; } });
+	map.onFrame(() => { const t = `z ${map.cam.zoom.toFixed(2)} · nightz ${NIGHT_FULL},${NIGHT_END}${gray ? " · gray" : " · color"}${sunMs != null ? ` · sun ${new Date(sunMs).toISOString().slice(0, 16)}Z` : ""}`; if (t !== zs) { zs = t; tag.textContent = t; } });
 	(globalThis as Record<string, unknown>).__night = { set: (v: number) => { map.raster.set("night", { opacity: v, visible: v > 0.001 }); } };
 	map.onFrame(() => { const v = op(); if (Math.abs(v - o) < 0.002) return; o = v; map.raster.set("night", { opacity: v, visible: v > 0.001 }); });
 }
