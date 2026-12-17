@@ -446,7 +446,7 @@ async function bootWebGL(m: RwMsg) {
 // 標高アトラスの部品（init の材料と DEM から）。起動時か、terrain:false の地図に初めて DEM が来た時（terrLazyInit）に作る
 let terrLazyInit: RwMsg | null = null, demRemoteN = 0;
 // タイル単位の地面（2026-12-02・docs/design/healpix.md §8）：標高の源が EqualTiles（type equaltiles-dem）で WebGPU の時だけ。地形（標高アトラス）と同じ読み口（sharedHpxDem）を使う＝同じタイルを 2 度取らない。
-// 高さを頂点に焼いた RTIN を、ベクタのタイルと同じ番地で描く。今は確かめ用の旗（?ground=tiles）で入れる
+// 高さを頂点に焼いた RTIN を、ベクタのタイルと同じ番地で描く。既定（2026-12-17・旧＝確かめ用の旗 ?ground=tiles）
 // 共通の worker（2026-12-10/11・Kenji「DEM も共通の worker で」「本来のプール」）：頁の main が共通の列への口（1 本）と worker の本数を "groundPorts" で渡す。
 // 届いていれば標高の窓口は別の ground worker を作らず、この口へ頼む（1 組だけ＝最初の窓口が使う。2 つ目からは今までどおり ground worker）
 let poolPorts: { ports: MessagePort[]; n: number } | null = null, poolN = 0;
