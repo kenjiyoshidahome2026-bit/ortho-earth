@@ -51,7 +51,7 @@ export const selCss = { on: false };
  *  b：目からの距離が注視点の b0 倍を越えた所から、距離が 2 倍で z を 1 つ下げた段まで（落とすのは b 段まで・0＝使わない）。
  *  c：傾きが cPitch° 以上の時、目からの距離が目の高さの cK 倍より先は最も粗い段（0＝使わない）。
  *  zMax：これ以上の z では使わない（中ズームの緩和・寄った視点は基本の z のまま。2026-12-17 エジプト z18.88・75° で建物と道が消えた） */
-export const tiltLod = { a: false, b: 0, b0: 1, c: false, cPitch: 60, cK: 8, nearZ: 0, zMax: 15 };   // nearZ：A の上限を、注視点より近い所（目から b0 倍以内）だけ z を nearZ 上げた段に（2026-12-17 Kenji「柔らかくなりすぎ・z を少し上げると回復」・試し ?tlZ=）
+export const tiltLod = { a: false, b: 0, b0: 1, c: false, cPitch: 60, cK: 8, zMax: 15, gUp: 0 };
 const tiltOn = (zoom: number): boolean => (tiltLod.a || tiltLod.b > 0 || tiltLod.c) && zoom < tiltLod.zMax;
 export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, maxOrderAt = null, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false, groundR = 1, farR = groundR, stride = 1, farPx = 0, farRel = 0, contentMaxZoom = null, maxScreenPx = 0, zOrder = null }: SelectHpxOptions = {}): HpxTile[] {
 	if (!(W > 0 && H > 0)) return [];
@@ -88,14 +88,16 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 			if (lonLatToNest(foot.lon, foot.lat, order) === npix) return Math.max(foot.h, 0);
 			let m = at(...(nestToLonLat(order, npix) as [number, number])); for (const [lo, la] of hpxBoundary(order, npix, 8)) m = Math.min(m, at(lo, la)); return m;
 		};
-		return (order: number, npix: number): number => {
-			const d = dist(order, npix);
-			let cap = tiltLod.a ? (tiltLod.nearZ > 0 && d <= tiltLod.b0 * D0 ? zOrd(cam.zoom + tiltLod.nearZ) : oc) : Infinity;
-			if (!(tiltLod.b > 0) && !tiltLod.c) return cap;
+		// 戻り値：[そのタイルに許す最も細かい段, 手前（目から注視点までの距離 b0 倍以内）か]。A では手前を全部その段に揃える（大きさで割り止めない）
+		return (order: number, npix: number): [number, boolean] => {
+			const d = dist(order, npix), near = d <= tiltLod.b0 * D0;
+			// A は段の z を渡す呼び手（基図・地面）だけ。陰影などのラスターは A を掛けず B・C（遠く）だけ＝手前の陰影は旗なしと同じ細かさ（2026-12-17：A で陰影のラスターまで中央の段に止まり、近景の陰影が柔らかくなった）
+			let cap = tiltLod.a && zOrder ? oc : Infinity;
+			if (!(tiltLod.b > 0) && !tiltLod.c) return [cap, near];
 			// C＝傾き cPitch 以上で、目の高さの cK 倍より先（タイルの一番近い所で測る）は B の一番粗い段（中央の段 − b、b 無しなら −2）まで
 			if (tiltLod.c && deg >= tiltLod.cPitch && d > tiltLod.cK * h) cap = Math.min(cap, Math.max(minOrder, oc - (tiltLod.b > 0 ? tiltLod.b : 2)));
 			if (tiltLod.b > 0 && d > tiltLod.b0 * D0) cap = Math.min(cap, Math.max(oc - tiltLod.b, zOrd(cam.zoom - Math.log2(d / (tiltLod.b0 * D0)))));
-			return cap;
+			return [cap, near];
 		};
 	})() : null;
 	const scr = maxScreenPx > 0 ? Math.max(1, Math.max(W, H) / (cam.dpr || 1) / maxScreenPx) : 1;
@@ -111,7 +113,8 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 		const th = (stride > 1 && farPx > 0 && t.order >= minOrder ? (contentMaxZoom ? centerSize(t.order) * 2 ** (contentMaxZoom(t.order) - cam.zoom) * scr : farRel > 0 ? Math.min(farPx, farRel * centerSize(t.order)) : farPx) : tilePx) * (sticky?.has(hpxId(t.order, t.npix)) ? stickyRatio : 1);
 		const by = t.order < minOrder ? 1 : stride;
 		// 縁が全部裏（size < 0）なのに標本が入っている＝画面より大きいタイル（地球全体を見ている時の粗い段）＝割る。大きさ 0（縁が全部地平線の向こう＝寄りすぎた目から見た粗い段）で標本が入っている物も割る（2026-12-16：z19.5 の真上で N6 が残った）
-		if (t.order < minOrder || ((!tl || t.order < tl(t.order, t.npix)) && t.order < (maxOrderAt ? Math.min(maxOrder, maxOrderAt(t.order, t.npix)) : maxOrder) && (size < 0 || size > th || (size === 0 && !!t.s?.length)) && out.length + stack.length + 4 ** by <= maxTiles)) {
+		const tlr = tl && t.order >= minOrder ? tl(t.order, t.npix) : null;
+		if (t.order < minOrder || ((!tlr || t.order < tlr[0]) && t.order < (maxOrderAt ? Math.min(maxOrder, maxOrderAt(t.order, t.npix)) : maxOrder) && (size < 0 || size > th || (size === 0 && !!t.s?.length)) && out.length + stack.length + 4 ** by <= maxTiles)) {
 			splitOut?.add(hpxId(t.order, t.npix));
 			const nk = 4 ** by, kids: Node[] = Array.from({ length: nk }, (_, k) => ({ order: t.order + by, npix: t.npix * nk + k, s: [] as number[] }));
 			if (t.s) for (const i of t.s) kids[up(nest[i], t.order + by) - t.npix * nk].s!.push(i);
