@@ -52,6 +52,12 @@ export interface HpxVtFlowOptions {
 	/** 下限（bldRangeMin）の頭打ち：画面の物差しの範囲のこの倍まで（既定＝頭打ちなし）。下限はタイルの枚数で決まる＝z16 と z20 で同じ半径約 3 km（M5 で 2 枚分）＝z18〜20 では画面の何倍も先まで建物を立てていた（Kenji 2026-12-05「高ズーム領域の建物表示がどうも重たい」）。
 	 *  2 なら z16 は今のまま（下限が画面の範囲の 2 倍に届かない）・それより寄るほど下限が画面に合わせて縮む */
 	bldRangeMinCap?: number;
+	/** 道は「傾き 0 で同じ注視点・同じ z の画面に入る範囲」だけ描く（2026-12-18 Kenji「チルト０で見える道以外、道は書かない」・既定 false）。
+	 *  その範囲（注視点から真上の画面の隅までの地面の距離）より遠いタイルは roads 層（source-layer "roads"）の線・塗り・注記を結合から外し、
+	 *  建物の円（bldRange）の外でもあれば最も細かい段まで割らない（1 段粗い段で止める）＝奥の道を取らない・組まない・描かない */
+	roadsInView?: boolean;
+	/** roadsInView の範囲の倍率（既定 1.5・2026-12-18 Kenji「せめて１.５倍まで」） */
+	roadsInViewScale?: number;
 	/** 同時に取る本数（既定 16・globe は 32＝?hpxconc。束の Range は no-store で引く＝HTTP/2・3 の 1 接続に同時に乗る。本番の実測で 16 本は 1 本分とほぼ同じ時間） */
 	concurrency?: number;
 	/** 持っておく組み立て済みタイルの上限（出している分は数えずに残す） */
@@ -96,7 +102,7 @@ export interface HpxVtFlowOptions {
 export interface HpxVtSink {
 	put(key: string, ops: DrawOp[], buildings: BuildingsGeom | null): void;
 	evict(keys: string[]): void;
-	merge(order: { key: string; origin: number[]; bld?: "no" | "only" }[], origin: number[]): void;
+	merge(order: { key: string; origin: number[]; bld?: "no" | "only"; skip?: number[] }[], origin: number[]): void;
 }
 /** 下敷き：layers を maxOrder の段までしか持たない（陸 earth＝9・緑 landuse＝10）。複数を並べてよい（最大 8） */
 export interface HpxUnderlay { layers: string[]; maxOrder: number }
@@ -120,7 +126,7 @@ export function hpxOverlap(a: HpxTile, b: HpxTile): boolean {
 
 interface Entry { t: HpxTile; p: TilePayload | null; /** 取得の失敗で空にしてある（本当に空のタイルではない）＝少し後に取り直す */ failed?: boolean; /** 建物を持つ（sink へ預けた後も分かるように） */ hasB?: boolean; /** sink へ預けた鍵 */ key?: string }   // p＝null は「空のタイル」（取りに行った結果、無かった）
 
-export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, contentZoom = true, zShift = 0, maxScreenPx = 2048, source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, bldRangeMin = 0, bldRangeMinCap = Infinity, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, retryMs = [2000, 6000, 20000, 60000], sink, builder }: HpxVtFlowOptions): HpxVtFlow {
+export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, contentZoom = true, zShift = 0, maxScreenPx = 2048, source, style = HPX_OSM_TRIAL_STYLE, li0 = 0, onScene, buildings = false, bldFillRatio = 0.65, topMinZoom = -Infinity, orderMinZoom, bldRange = Infinity, bldRangeMin = 0, bldRangeMinCap = Infinity, roadsInView = false, roadsInViewScale = 1.5, underlay, minZoom = -Infinity, concurrency = 16, cacheMax = 256, cacheMB = 96, mergeWait = 120, coarseSlack = 1, select = {}, onError = () => {}, retryMs = [2000, 6000, 20000, 60000], sink, builder }: HpxVtFlowOptions): HpxVtFlow {
 	let index: HpxVtIndex | null = null, faces: Set<number> | null = null, dead = false;
 	let pose: { cam: CameraPose; W: number; H: number; lift?: { groundR?: number; farR?: number } } | null = null;
 	let want: HpxTile[] = [], shown: HpxTile[] = [], sticky = new Set<number>(), center: [number, number] = [0, 0];
@@ -166,6 +172,8 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 	}
 	let far: (t: HpxTile) => boolean = () => false;        // 建物を出す範囲（bldRange）の外か
 	let rangeDeg = 0;                                       // その範囲（度・0＝限らない）
+	let roadFar: (t: HpxTile) => boolean = () => false;    // 道を描かない遠さか（roadsInView）
+	const roadLi = style.layers.flatMap((L, i) => (L as { "source-layer"?: string })["source-layer"] === "roads" ? [i + li0] : []);
 	let extra: HpxTile[] = [];                              // 取り足す建物だけの子（最も細かい段）
 	const inflight = new Map<number, AbortController>();
 	// 飛行の行き先のタイル（2026-12-11・Cesium は飛んでいる間に行き先を読み終える）：今の欲しい分の後に、空いた枠で読んで控えに入れる。止めない・捨てない
@@ -231,9 +239,9 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 		const st = cameraState(cam, W, H), e = unproject(st, W, H / 2), r0 = e ? arcDeg(c, e) : Infinity, rs = bldRange * r0 * Math.hypot(W, H) / W, rMin = bldRangeMin * 58.6 / 2 ** maxOrder;
 		return Math.max(rs, Math.min(rMin, bldRangeMinCap * rs));
 	}
-	function choose(cam: CameraPose, W: number, H: number, lift: { groundR?: number; farR?: number }, stk: Set<number>): { want: HpxTile[]; split: Set<number>; far: (t: HpxTile) => boolean; rangeDeg: number; center: [number, number] } {
-		let want: HpxTile[] = [], sticky = stk, far: (t: HpxTile) => boolean = () => false, rangeDeg = 0, center: [number, number];
-		if (!index || !faces) return { want, split: sticky, far, rangeDeg, center: [cam.center[0], cam.center[1]] };
+	function choose(cam: CameraPose, W: number, H: number, lift: { groundR?: number; farR?: number }, stk: Set<number>): { want: HpxTile[]; split: Set<number>; far: (t: HpxTile) => boolean; rangeDeg: number; center: [number, number]; roadFar: (t: HpxTile) => boolean } {
+		let want: HpxTile[] = [], sticky = stk, far: (t: HpxTile) => boolean = () => false, rangeDeg = 0, center: [number, number], roadFar: (t: HpxTile) => boolean = () => false;
+		if (!index || !faces) return { want, split: sticky, far, rangeDeg, center: [cam.center[0], cam.center[1]], roadFar };
 		// 最も細かい段はタイルごと（2026-12-05・日本だけ Norder 13）：目録の deep の範囲の中は deep.maxOrder・外は maxOrder
 		const deep = index.deep ?? null, top0 = index.maxOrder;
 		center = [cam.center[0], cam.center[1]];
@@ -241,7 +249,18 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 		if (cam.zoom < minZoom || (lv ? lvTop < 0 : Math.round(cam.zoom - 3) < index.minOrder - coarseSlack)) want = [];   // 遠すぎる＝出さない（地球全体を最小の段で埋めに行かない）
 		else if (lv) {   // 段飛ばしの束：段は z だけで決める（整数の z で切替え）・遠景は step 段粗く
 			const split = new Set<number>();
-			want = selectHpxLOD(cam, W, H, { ...select, minOrder: index.minOrder, maxOrder: lvTop, stride: lv.step, farPx: farPxOpt ?? lv.farPx ?? 1200, farRel, contentMaxZoom: contentZoom ? (o: number) => o + lv.zoomOffset + lv.step - 1e-6 + zShift : null, maxScreenPx, zOrder: (z: number) => Math.max(index!.minOrder, hpxLevelOrder(lv, index!.minOrder, index!.maxOrder, z)), sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
+			// 道を描く範囲（roadsInView）：傾き 0 の同じ視点の画面の隅が落ちる地面までの角距離。それより遠いタイルは道を外し、建物の円の外でもあれば最も細かい段まで割らない
+			let capAt: ((o: number, n: number) => number) | null = null;
+			if (roadsInView && (cam.pitch ?? 0) > 1e-3 && roadLi.length) {
+				const st0 = cameraState({ ...cam, pitch: 0 }, W, H), q = unproject(st0, 0, 0), foot = q ? roadsInViewScale * arcDeg(center, q) : Infinity;   // その 1.5 倍まで（Kenji「せめて１.５倍まで」）
+				if (foot < Infinity) {
+					const gap = (o: number, n: number) => arcDeg(center, nestToLonLat(o, n) as number[]) - 41.5 / 2 ** o;   // タイルの一番近い所までの角距離（中心 − 半分の対角）
+					const keep = Math.max(foot, buildings && bldRange < Infinity && cam.zoom >= topMinZoom ? bldRangeDeg(cam, W, H, center, index.maxOrder) : 0), coarse = Math.max(index.minOrder, lvTop - lv.step);
+					roadFar = t => gap(t.order, t.npix) > foot;
+					capAt = (o, n) => o >= coarse && gap(o, n) > keep ? coarse : lvTop;
+				}
+			}
+			want = selectHpxLOD(cam, W, H, { ...select, ...(capAt ? { maxOrderAt: capAt } : {}), minOrder: index.minOrder, maxOrder: lvTop, stride: lv.step, farPx: farPxOpt ?? lv.farPx ?? 1200, farRel, contentMaxZoom: contentZoom ? (o: number) => o + lv.zoomOffset + lv.step - 1e-6 + zShift : null, maxScreenPx, zOrder: (z: number) => Math.max(index!.minOrder, hpxLevelOrder(lv, index!.minOrder, index!.maxOrder, z)), sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));
 			// 段飛ばしでは最も細かい段（建物入り）が topMinZoom より手前の z でも選ばれる（N12＝z13〜15）＝段を下げず、建物だけ描かない（2026-12-10：z14 で建物が立っていた）
 			sticky = split; far = cam.zoom < topMinZoom ? () => true : () => false; rangeDeg = 0;
@@ -284,7 +303,7 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 			// 取る順＝地図の中心に近い順（2026-12-10 Kenji「中心からだと綺麗」「上げる順番が最重要」・手前も中心の下にある＝奥は後になる）
 			hpxSortFromCenter(want, center);
 		}
-		return { want, split: sticky, far, rangeDeg, center: center! };
+		return { want, split: sticky, far, rangeDeg, center: center!, roadFar };
 	}
 
 	function update(cam: CameraPose, W: number, H: number, lift: { groundR?: number; farR?: number } = {}): void {
@@ -292,7 +311,7 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 		pose = { cam, W, H, lift };
 		if (!index || !faces) return;
 		const c = choose(cam, W, H, lift, sticky);
-		want = c.want; sticky = c.split; far = c.far; rangeDeg = c.rangeDeg; center = c.center;
+		want = c.want; sticky = c.split; far = c.far; rangeDeg = c.rangeDeg; center = c.center; roadFar = c.roadFar;
 		// 建物の取り足し：最も細かい段の 1 つ粗い段で、画面に大きく映るタイルの子
 		extra = [];
 		if (buildings && bldFillRatio > 0 && cam.zoom >= topMinZoom && style.schema?.buildings && want.length) {
@@ -399,24 +418,27 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 	};
 	const info = (): HpxVtFlowInfo => ({ shown: shown.length, wanted: want.length, pending: want.filter(t => !(ready(t) && underReady(t))).length, orders: [...new Set(shown.map(t => t.order))].sort((a, b) => a - b), bldRange: rangeDeg });
 
+	// 注記：道を描かない遠さのタイルは道の名前も出さない（roadsInView）
+	const labelsOf = (top: Entry[]) => top.flatMap(e => e.t && roadFar(e.t) ? e.p!.labels.filter(L => !roadLi.includes(L.li)) : e.p!.labels);
 	function merge(): void {
 		const top = shown.map(t => cache.get(hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p);
 		const list = [...underCover().map(u => ucache.get(uid(u))).filter((e): e is Entry => !!e && !!e.p), ...top];   // 下敷きを先に（層の順は li が決める＝並びは念のため）
 		if (!list.length) { if (hadScene) { hadScene = false; sink?.merge([], center); onScene(null, info(), []); } return; }
 		// 結合の鍵は "z/x/y" で読まれる（子孫に覆われるタイルの線を伏せる判定）＝全部同じ z・別々の x にして「覆われない」にする（重なりは上で除いてある）
 		const blist = bshown.map(t => bcache.get(-1 - hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p && !!e.hasB);
-		const order = [...list.map((e, i) => ({ key: `0/${i}/0`, origin: e.p!.origin, ...(buildings && !(e.hasB && far(e.t)) ? {} : { bld: "no" as const }) })), ...blist.map((e, i) => ({ key: `0/${list.length + i}/0`, origin: e.p!.origin, bld: "only" as const }))];
+		const skipOf = (e: Entry) => (e.t && roadFar(e.t) ? { skip: roadLi } : {});   // 道を描かない遠さのタイル（roadsInView）
+		const order = [...list.map((e, i) => ({ key: `0/${i}/0`, origin: e.p!.origin, ...(buildings && !(e.hasB && far(e.t)) ? {} : { bld: "no" as const }), ...skipOf(e) })), ...blist.map((e, i) => ({ key: `0/${list.length + i}/0`, origin: e.p!.origin, bld: "only" as const }))];
 		if (sink) {   // 結合は預け先（タイルごとの幾何は渡してある＝ここは並びを伝えるだけ）
 			// 範囲の外のタイルは建物を描かない（近い兄弟がいて最も細かい段のまま残ったタイル＝幾何は預けてあるが並びで外す）
-			sink.merge([...list.map(e => ({ key: e.key!, origin: e.p!.origin, ...(buildings && !(e.hasB && far(e.t)) ? {} : { bld: "no" as const }) })), ...blist.map(e => ({ key: e.key!, origin: e.p!.origin, bld: "only" as const }))], center);
+			sink.merge([...list.map(e => ({ key: e.key!, origin: e.p!.origin, ...(buildings && !(e.hasB && far(e.t)) ? {} : { bld: "no" as const }), ...skipOf(e) })), ...blist.map(e => ({ key: e.key!, origin: e.p!.origin, bld: "only" as const }))], center);
 			merges++; hadScene = true;
-			onScene(null, info(), top.flatMap(e => e.p!.labels));
+			onScene(null, info(), labelsOf(top));
 			return;
 		}
 		const byKey = new Map([...list, ...blist].map((e, i) => [`0/${i}/0`, e.p!]));
 		const scene = mergeTiles(order, k => { const p = byKey.get(k); return p ? { ops: p.dl.ops, buildings: buildings ? p.buildings : null } : null; }, { origin: center });
 		merges++; hadScene = true;
-		onScene(scene, info(), top.flatMap(e => e.p!.labels));
+		onScene(scene, info(), labelsOf(top));
 	}
 
 	return {

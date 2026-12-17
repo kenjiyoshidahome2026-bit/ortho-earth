@@ -36,7 +36,8 @@ export interface BuildingsGeom { pos: Float32Array; shade: Float32Array; anchor:
 /** geomOf(key) が返すタイルの幾何 */
 export interface TileGeom { ops?: DrawOp[] | null; buildings?: BuildingsGeom | null }
 /** order の 1 件＝タイル鍵と、その ops の原点（経緯度） */
-export interface MergeOrderItem { key: string; origin: ArrayLike<number>; /** 建物の役（tilemanager OrderItem.bld）："only"＝建物だけ・"no"＝線・塗りだけ */ bld?: "no" | "only" }
+export interface MergeOrderItem { key: string; origin: ArrayLike<number>; /** 建物の役（tilemanager OrderItem.bld）："only"＝建物だけ・"no"＝線・塗りだけ */ bld?: "no" | "only";
+	/** このタイルでは描かない層（li）。真上から見た時の画面の外の道（2026-12-18 Kenji「チルト０で見える道以外、道は書かない」・healpix-vt-flow の roadsInView） */ skip?: readonly number[] }
 export interface MergeOptions { origin?: ArrayLike<number> | null; hidden?: Set<number> | null }
 export interface MergedScene { origin: ArrayLike<number>; layers: DrawOp[]; buildings: BuildingsGeom | null }
 
@@ -71,11 +72,12 @@ export function mergeTiles(order: readonly MergeOrderItem[], geomOf: (key: strin
 	const lineOff = coveredTiles(order);   // 子孫に覆われる下敷きタイル＝線を伏せる（上のコメント参照）
 	const tileOps: { ox: number; oy: number; ops: DrawOp[]; noLine: boolean }[] = [];
 	const size = new Map<number, SizeEntry>();
-	for (const { key, origin: to, bld } of order) {
+	for (const { key, origin: to, bld, skip } of order) {
 		if (bld === "only") continue;   // 建物だけの親（keepFine の子孫代打）＝線・塗りは子孫が持つ
 		const g = geomOf(key); if (!g || !g.ops) continue;
-		tileOps.push({ ox: to[0] - origin[0], oy: to[1] - origin[1], ops: g.ops, noLine: lineOff.has(key) });
-		for (const op of g.ops) {
+		const ops = skip?.length ? g.ops.filter(op => !skip.includes(op.li)) : g.ops;   // 描かない層（skip）は数えもしない
+		tileOps.push({ ox: to[0] - origin[0], oy: to[1] - origin[1], ops, noLine: lineOff.has(key) });
+		for (const op of ops) {
 			if (hidden.has(seaFbReal(op.li) ?? op.li)) continue;   // フォールバック水域は実liでチップ消灯判定
 			if (op.kind === "line" && lineOff.has(key)) continue;
 			let e = size.get(op.li); if (!e) { e = { kind: op.kind, fillN: 0, idxN: 0, lineN: 0 }; size.set(op.li, e); }

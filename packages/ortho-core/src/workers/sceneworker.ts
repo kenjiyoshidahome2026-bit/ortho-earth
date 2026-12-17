@@ -282,6 +282,7 @@ function composeMD(m: MergeRequest): { origin: number[]; layers: SceneDrawLayer[
 		const ox = o.origin[0] - origin[0], oy = o.origin[1] - origin[1];
 		if (o.bld !== "only") for (const s of rec.subs) {   // "only"＝建物だけの親（keepFine の子孫代打・tilemanager）＝線・塗りは子孫が持つ
 			if (hidden && hidden.has(seaFbReal(s.li) ?? s.li)) continue;   // フォールバック水域は実liでチップ消灯判定
+			if (o.skip?.includes(s.li)) continue;   // このタイルでは描かない層（mergeTiles と同じ）
 			if (s.kind === "line" && noLine) continue;
 			let e = byLi.get(s.li); if (!e) byLi.set(s.li, e = { kind: s.kind, items: [] });
 			if (s.kind === "line" && s.cj) e.cj ??= s.cj;   // 端と継ぎ（S-P1-1）＝層の種類（最初に持つタイルの値・mergeTiles と同じ）
