@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- 物差し（2026-12-17・スレッド「GeoPBF を HEALPix Parquet で速く描く」）：大きな GeoParquet を列チャンク層（map.addColumnar）で開き、
+     今の視野のチャンクが出そろうまでの時間を測る。?f=<parquet の URL>（Range が効く配信）・?v=<#z/lat/lon>（既定 #13/35.681/139.767＝東京駅）・
+     ?columnargl=1＝本体が WebGPU でも WebGL2 の描き手。STR 版／HEALPix 版・WKB／整数の列（geom_int）を同じ頁で見比べる。結果は title と window.__hpxpq。 -->
+<html lang="ja"><head><meta charset="utf-8"><style>html,body{margin:0;background:#0b1021}#map{width:1280px;height:800px}</style><title>t-hpxparquet</title></head>
+<body><div id="map"></div>
+<script type="module">
+const Q = new URLSearchParams(location.search);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+try {
+	const F = Q.get("f"); if (!F) throw new Error("?f= is required");
+	const { createGlobe } = await import("@ortho-earth/globe");
+	const map = await createGlobe({ target: "#map", view: Q.get("v") || "#13/35.681/139.767", chips: false, persistView: false, mesh: false, debugGlobals: true });
+	await new Promise(r => map.on("load", r));
+	await sleep(1500);
+	const url = new URL(F, location.href).href;
+	const wire = () => performance.getEntriesByType("resource").filter(e => e.name.startsWith(url)).reduce((a, e) => ({ n: a.n + 1, kb: a.kb + (e.transferSize || e.encodedBodySize || 0) / 1e3 }), { n: 0, kb: 0 });
+	const t0 = performance.now();
+	const h = await map.addColumnar(url, { fit: false, perf: true, budgetBytes: 2e9, paint: { "fill-color": "#e07040", "fill-opacity": 0.8, "line-color": "#202020", "line-width": 0.5 } });
+	const tOpen = performance.now() - t0;
+	let last = -1, lastAt = performance.now(), firstAt = 0;
+	for (;;) {   // 出そろい＝読み込んだ数が 2 秒変わらない
+		await sleep(50);
+		const n = h.loaded;
+		if (n > 0 && !firstAt) firstAt = performance.now() - t0;
+		if (n !== last) { last = n; lastAt = performance.now(); }
+		else if (n > 0 && performance.now() - lastAt > 2000) break;
+		if (performance.now() - t0 > 120000) break;
+	}
+	const allMs = lastAt - t0;
+	for (let i = 0; i < 40 && h.stats.frameMs == null; i++) { map.jumpTo({ center: [map.cam.center[0] + (i % 2 ? 1e-6 : -1e-6), map.cam.center[1]] }); await sleep(100); }
+	const L = [...h.layers.values()];
+	const r = { f: F.split("/").pop(), kind: h.meta.kind, backend: map.backend ?? null, openMs: Math.round(tOpen), firstMs: Math.round(firstAt), allMs: Math.round(allMs), chunks: h.loaded, rows: L.reduce((a, x) => a + x.n, 0),
+		readMs: Math.round(L.reduce((a, x) => a + x.msRead, 0)), buildMs: Math.round(L.reduce((a, x) => a + x.msBuild, 0)), wire: wire(), frameMs: h.stats.frameMs == null ? null : +h.stats.frameMs.toFixed(2), errors: h.stats.errors };
+	window.__hpxpq = r;
+	console.log("[t-hpxparquet]", JSON.stringify(r));
+	document.title = (r.errors.length ? "FAIL " : "PASS ") + JSON.stringify(r);
+} catch (e) { document.title = "FAIL " + (e && e.stack || e); }
+</script>
+</body></html>
