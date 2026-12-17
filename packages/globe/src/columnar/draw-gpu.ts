@@ -102,6 +102,7 @@ export function create() {
 	let ubuf: GPUBuffer | null = null, uCap = 0, bg0: GPUBindGroup | null = null, bg0Tex: GPUTexture | null = null, dummyTex: GPUTexture | null = null;
 	let msaa: GPUTexture | null = null, msaaW = 0, msaaH = 0;
 	const probes: unknown[] = [];   // 検定用の画素の取り寄せ（次の frame の後で読む・draw-gl.ts と同じ形＝premultiplied RGBA・下の行から）
+	let lost = false;
 	let visible = true, perf = false, pfN = 0, pfMs = 0, drape = true, wantDepth = true, rAx = 1;
 	const chunks = new Map<number, GChunk>();
 	const R2D = 180 / Math.PI, RESAMPLE_PER_FRAME = 60_000, RESAMPLE_EVERY_MS = 2000, SAMPLES = 4, DEPTH_EPS = 2e-6;
@@ -110,7 +111,9 @@ export function create() {
 		host = h; canvas = cv;
 		const dev = h?.gpuDevice?.() ?? null;
 		if (!dev) throw new Error("columnar (WebGPU): the globe is not drawn with WebGPU (no shared GPUDevice)");
-		device = dev;
+		device = dev; lost = false;
+		// 共有の device が失われたら（本体は立て直しで作り直す）この層は以後何もしない・errors に上げる
+		dev.lost.then(info => { lost = true; host?.post?.({ type: "error", where: "device", error: "GPU device lost: " + String(info?.message || info?.reason || "") }); });
 		ctx = cv.getContext("webgpu") as GPUCanvasContext;
 		if (!ctx) throw new Error("columnar (WebGPU): no webgpu context on the overlay canvas");
 		format = (navigator as unknown as { gpu: GPU }).gpu.getPreferredCanvasFormat();
@@ -180,8 +183,14 @@ export function create() {
 		chunks.set(d.g, C);
 	}
 	function message(d: Msg) {
-		if (!device) return;
-		try { message1(d); } catch (e) { console.error("[columnar overlay webgpu]", d.type, (e as Error)?.message || e); host?.post?.({ type: "error", where: d.type, error: String((e as Error)?.message || e) }); }
+		if (!device || lost) return;
+		const fail = (e: unknown) => { const m = String((e as Error)?.message || e); console.error("[columnar overlay webgpu]", d.type, m); host?.post?.({ type: "error", where: d.type, error: m }); };
+		// WebGPU の検証・メモリーの失敗は投げずに後から届く＝この層の仕事だけを囲って拾い、層の errors へ上げる（2026-12-17・M1 で device を立て直した後に createBuffer が黙って失敗した）
+		device.pushErrorScope("out-of-memory"); device.pushErrorScope("validation");
+		try { message1(d); } catch (e) { fail(e); }
+		const dv = device;
+		dv.popErrorScope().then(e => { if (e) fail(e); }).catch(() => {});
+		dv.popErrorScope().then(e => { if (e) fail(e); }).catch(() => {});
 	}
 	function message1(d: Msg) {
 		if (d.type === "chunk") upload(d);
@@ -217,7 +226,7 @@ export function create() {
 		return more;
 	}
 	function frame(cam: CameraPose, s: CameraState, { w, h }: OverlaySize, api: OverlayApi) {
-		if (!device) return false;
+		if (!device || lost) return false;
 		const t0 = perf ? performance.now() : 0;
 		if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
 		if (!msaa || msaaW !== w || msaaH !== h) { msaa?.destroy(); msaa = device.createTexture({ size: [w, h], format, sampleCount: SAMPLES, usage: TU.RENDER_ATTACHMENT }); msaaW = w; msaaH = h; }
