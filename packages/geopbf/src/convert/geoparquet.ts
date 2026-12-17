@@ -12,7 +12,7 @@ import { createEngine, cpuEngine } from "./engine.ts";
 import { writeParquet, PT, REP } from "./parquet.ts";
 import type { CodecName, ParquetColumn, ParquetValue, SchemaElement, LogicalName, WriteParquetOptions } from "./parquet.ts";
 import { spatialOrder } from "./spatial-order.ts";
-import { hpxNest, hpxLevelOf, hpxRowGroups, accumulateRep, HPX_KEY_ORDER, HPX_META_KEY } from "./hpx.ts";
+import { hpxNest, hpxToFace, hpxLevelOf, hpxRowGroups, accumulateRep, HPX_KEY_ORDER, HPX_META_KEY } from "./hpx.ts";
 import type { HpxLat, HpxParquetMeta } from "./hpx.ts";
 import { encodeIntGeom } from "./geomint.ts";
 import type { SpatialOrderKind } from "./spatial-order.ts";
@@ -168,6 +168,9 @@ export interface ToGeoParquetOptions extends AttrOptions {
 	 *  rows＝行のまとまりの目安の行数（既定 8192・セルの境でだけ切る）・keyColumn／levelColumn＝列の名前（既定 "hpx"／"hpx_level"） */
 	/** 描く用の整数の幾何の列（convert/geomint.ts）を足す。precision＝度の小数の桁（既定＝GeoPBF の精度・それより粗くすると丸める）・column＝列の名前（既定 "geom_int"）*/
 	intGeometry?: boolean | { precision?: number; column?: string };
+	/** 描く用の HEALPix の面座標の整数の列（試作・2026-12-17）。1 行＝varint 面の番号（代表点の面）＋geomint と同じ形（座標＝面の座標×2^bits の整数・面の外へもはみ出す）。
+	 *  入力・元の値は緯度経度のまま（WKB の列）で、これは内部の描画用。bits 既定 30（面の一辺 約 4,000 km/2^30＝約 4 mm）・lat 既定 authalic・column 既定 "geom_hpx" */
+	hpxGeometry?: boolean | { bits?: number; lat?: HpxLat; column?: string };
 	healpix?: { lat?: HpxLat; maxLevel?: number; rows?: number; keyColumn?: string; levelColumn?: string };
 }
 export interface ToGeoParquetStats {
@@ -178,7 +181,7 @@ export interface ToGeoParquetStats {
 	order?: string;
 	codec?: CodecName;
 	bytes?: number;
-	ms: { intGeometry?: number; healpix?: number; decode?: number; kernels?: number; wkb?: number; transpose?: number; parquet?: number; total?: number };
+	ms: { intGeometry?: number; hpxGeometry?: number; healpix?: number; decode?: number; kernels?: number; wkb?: number; transpose?: number; parquet?: number; total?: number };
 }
 export interface GeoParquetGeo { version: string; primary_column: string; columns: Record<string, GeoColumnMeta> }
 export interface ToGeoParquetResult { buffer: Uint8Array; stats: ToGeoParquetStats; geo: GeoParquetGeo }
@@ -282,7 +285,7 @@ export async function toGeoParquet(pbf: GeoPBFBase, opts: ToGeoParquetOptions = 
 	}
 	stats.ms.transpose = now() - tt;
 	let intMeta: { version: 1; column: string; precision: number } | null = null;
-	const schema: SchemaElement[] = [{ name: "schema", numChildren: props.length + 1 + (withBbox ? 1 : 0) + (hpx ? 2 : 0) + (opts.intGeometry ? 1 : 0) }];
+	const schema: SchemaElement[] = [{ name: "schema", numChildren: props.length + 1 + (withBbox ? 1 : 0) + (hpx ? 2 : 0) + (opts.intGeometry ? 1 : 0) + (opts.hpxGeometry ? 1 : 0) }];
 	const columns: ParquetColumn[] = [];
 	props.forEach((c, ci) => { schema.push({ name: c.name, type: c.type, repetition: REP.OPTIONAL, logical: c.logical }); columns.push({ path: [c.name], type: c.type, values: colVals[ci] }); });
 	schema.push({ name: gname, type: PT.BYTE_ARRAY, repetition: REP.OPTIONAL });
@@ -299,6 +302,31 @@ export async function toGeoParquet(pbf: GeoPBFBase, opts: ToGeoParquetOptions = 
 		columns.push({ path: [col], type: PT.BYTE_ARRAY, values: vals, stats: false, dict: false });
 		intMeta = { version: 1, column: col, precision: prec };
 		stats.ms.intGeometry = now() - ti;
+	}
+	let hpxGeomMeta: object | null = null;
+	if (opts.hpxGeometry) {
+		const HG = typeof opts.hpxGeometry === "object" ? opts.hpxGeometry : {}, bits = HG.bits ?? 30, latMode: HpxLat = HG.lat ?? opts.healpix?.lat ?? "authalic", col = HG.column ?? "geom_hpx";
+		const ti = now(), order0 = perm ?? Array.from({ length: N }, (_, i) => i), S = 2 ** bits, acc = new Float64Array(6), f2 = [0, 0];
+		const vals = order0.map(j => {
+			const pl = plans[j]; if (!pl.count) return null;
+			acc.fill(0);
+			for (const it of pl.items) accumulateRep(it.type, it.lens, ivA, it.off, it.n, acc);
+			const rx = acc[2] > 0 ? acc[0] / acc[2] : acc[3] / acc[5], ry = acc[2] > 0 ? acc[1] / acc[2] : acc[4] / acc[5];
+			const face = Math.floor(hpxNest(rx / D, ry / D, 0, latMode));
+			let tot = 0; for (const it of pl.items) tot += it.n;
+			const fxy = new Int32Array(tot * 2), items: { type: number; lens: number[]; n: number; off: number }[] = [];
+			let o = 0;
+			for (const it of pl.items) {
+				items.push({ type: it.type, lens: it.lens, n: it.n, off: o });
+				for (let v = it.off; v < it.off + it.n; v++, o++) { hpxToFace(face, ivA[v * 2] / D, ivA[v * 2 + 1] / D, latMode, f2); fxy[o * 2] = Math.round(f2[0] * S); fxy[o * 2 + 1] = Math.round(f2[1] * S); }
+			}
+			const body = encodeIntGeom(items as never, fxy, 1), u = new Uint8Array(body.length + 1);
+			u[0] = face; u.set(body, 1); return u;
+		});
+		schema.push({ name: col, type: PT.BYTE_ARRAY, repetition: REP.OPTIONAL });
+		columns.push({ path: [col], type: PT.BYTE_ARRAY, values: vals, stats: false, dict: false });
+		hpxGeomMeta = { version: 1, column: col, bits, lat: latMode };
+		stats.ms.hpxGeometry = now() - ti;
 	}
 	if (hpx) {
 		const h = hpx, P = perm!;
@@ -317,6 +345,7 @@ export async function toGeoParquet(pbf: GeoPBFBase, opts: ToGeoParquetOptions = 
 	for (const k in meta) { const v = meta[k]; if (v) keyValue["geopbf:" + k] = v; }
 	if (hpx) keyValue[HPX_META_KEY] = JSON.stringify(hpx.meta);
 	if (intMeta) keyValue["geopbf:geom_int"] = JSON.stringify(intMeta);
+	if (hpxGeomMeta) keyValue["geopbf:geom_hpx"] = JSON.stringify(hpxGeomMeta);
 	const t3 = now();
 	// コーデック既定: Node（zstd あり）は zstd＝WKB の double 列で gzip の半分以下・同じ時間。ブラウザは gzip
 	const codec: CodecName = opts.codec ?? (await hasZstd() ? "zstd" : "gzip");

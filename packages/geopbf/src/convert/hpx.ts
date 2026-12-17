@@ -130,4 +130,21 @@ export function hpxRanges(cells: readonly number[], order: number): [number, num
 	for (const c of cells) { const [lo, hi] = hpxTileKeys(order, c); const last = out[out.length - 1]; if (last && last[1] + 1 >= lo) last[1] = Math.max(last[1], hi); else out.push([lo, hi]); }
 	return out;
 }
+/** 経緯度 → 面 face の座標 (x, y)（面の一辺＝1）。面の外へはみ出してよい（面の境をまたぐ地物を切らずに持つ・ortho-core healpixvt.ts の toFace と同じ式・逆は healpix.ts の xyfToLoc）。
+ *  面座標の整数の列（geom_hpx・2026-12-17 Kenji「HEALPix-NESTED に緯度経度を焼くのは？」「入力 GeoJSON/GeoPBF で内部持ちなら問題ない」）に使う */
+export function hpxToFace(face: number, lon: number, lat: number, latMode: HpxLat = "authalic", out: number[] = [0, 0]): number[] {
+	const k = face & 3, la = lat * D2R, z = Math.sin(latMode === "authalic" ? authalic(la) : la);
+	let tt = lon / 90;
+	// 経度の巻き：面の中心の経度から ±180° に収める（面 k の中心＝赤道の面は 90k・冠の面は 90k+45）
+	const c = face >= 4 && face < 8 ? k : k + 0.5;
+	while (tt - c > 2) tt -= 4; while (tt - c < -2) tt += 4;
+	if (face >= 4 && face < 8 || Math.abs(z) <= 2 / 3) {
+		const jP = 0.5 + tt - 0.75 * z, jM = 0.5 + tt + 0.75 * z;
+		if (face < 4) { out[0] = jM - (k + 1); out[1] = 1 - (jP - k); } else if (face < 8) { out[0] = jM - k; out[1] = 1 - (jP - k); } else { out[0] = jM - k; out[1] = k + 2 - jP; }
+		return out;
+	}
+	const tp = tt - k, tmp = Math.sqrt(3 * (1 - Math.abs(z)));
+	if (face < 4) { out[0] = 1 - (1 - tp) * tmp; out[1] = 1 - tp * tmp; } else { out[0] = tp * tmp; out[1] = (1 - tp) * tmp; }
+	return out;
+}
 export { KEY_PER_FACE };
