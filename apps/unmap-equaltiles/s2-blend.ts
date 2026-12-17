@@ -1,0 +1,65 @@
+// 地図⇔写真のスライダー（試し・2026-12-17 Kenji「航空写真とストリートが、切り替えではなく、スライド等でシームレスにかければ面白い」）。
+// ?s2=<束の置き場>（既定 /local/s2＝face{f}.pmtiles を面ごとに）で出る。写真は EqualTiles のタイルのまま貼る画像の層（port の源・hpx）。
+//   写真は塗り・陰影の上（order "over"）・道・線・名前の下＝写真の不透明度 t を上げると、陸・森・畑の塗りが写真に置き換わり、道と名前は最後まで残る。
+//   自動＝引くと写真・寄ると地図（z AUTO_FAR で 1・AUTO_NEAR で 0）。
+import { PMTiles } from "pmtiles";
+
+const ATTR = "Sentinel-2 cloudless: ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium";
+const AUTO_FAR = 7, AUTO_NEAR = 13;
+
+/** EqualTiles の番地（z＝Norder・x＝面×2^z＋ix・y＝iy）で頼まれ、面ごとの PMTiles（z＝Norder・x＝ix・y＝iy）から WebP を返す口 */
+function s2Port(base: string): MessagePort {
+	const ch = new MessageChannel(), port = ch.port1, arch = new Map<number, PMTiles | null>(), live = new Set<number>();
+	const face = (f: number): PMTiles | null => {
+		if (!arch.has(f)) arch.set(f, new PMTiles(`${base}/face${f}.pmtiles`));
+		return arch.get(f)!;
+	};
+	port.postMessage({ type: "info", info: { hpx: true, tileSize: 256, minZoom: 0, maxZoom: 11, bbox: null, attribution: ATTR, name: "Sentinel-2 2021" } });
+	port.onmessage = async e => {
+		const { id, z, x, y, abort } = (e.data || {}) as { id: number; z: number; x: number; y: number; abort?: boolean };
+		if (abort) { live.delete(id); return; }
+		live.add(id);
+		const n = 2 ** z, f = Math.floor(x / n), ix = x - f * n;
+		try {
+			const pm = face(f), r = pm ? await pm.getZxy(z, ix, y) : undefined;
+			if (!live.delete(id)) return;
+			if (!r) { port.postMessage({ id, bitmap: null }); return; }
+			const bitmap = await createImageBitmap(new Blob([r.data], { type: "image/webp" }), { premultiplyAlpha: "none" });
+			port.postMessage({ id, bitmap }, [bitmap]);
+		} catch (err) {
+			live.delete(id);
+			if (/404|Bad response|Wrong magic/i.test(String(err))) arch.set(f, null);   // その面の束がまだ無い＝以後は聞かない
+			port.postMessage({ id, bitmap: null });
+		}
+	};
+	return ch.port2;
+}
+
+interface BlendMap {
+	raster: { add(id: string, spec: { port: MessagePort }, opts: Record<string, unknown>): Promise<unknown>; set(id: string, opts: Record<string, unknown>): boolean };
+	cam: { zoom: number };
+	onFrame(cb: () => void): () => void;
+	mapEl: unknown;
+}
+
+export async function mountS2Blend(map: BlendMap, base: string, start: number): Promise<void> {
+	await map.raster.add("s2", { port: s2Port(base.replace(/\/+$/, "")) }, { order: "over", opacity: start, visible: start > 0, rank: 1000, poleCaps: false });
+	const box = document.createElement("div");
+	box.id = "s2-blend";
+	box.style.cssText = "position:absolute;left:50%;bottom:28px;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:10px;padding:8px 14px;border-radius:20px;background:rgba(255,255,255,.88);box-shadow:0 1px 6px rgba(0,0,0,.25);font:13px system-ui,sans-serif;color:#222;user-select:none";
+	box.innerHTML = `<span>Map</span><input id="s2-t" type="range" min="0" max="100" step="1" style="width:220px"><span>Photo</span>`
+		+ `<label style="margin-left:8px;display:flex;align-items:center;gap:4px"><input id="s2-auto" type="checkbox">Auto</label>`;
+	(map.mapEl as HTMLElement).append(box);
+	const slider = box.querySelector<HTMLInputElement>("#s2-t")!, auto = box.querySelector<HTMLInputElement>("#s2-auto")!;
+	let t = -1;
+	const apply = (v: number): void => {
+		v = Math.max(0, Math.min(1, v));
+		if (Math.abs(v - t) < 0.002) return;
+		t = v; slider.value = String(Math.round(v * 100));
+		map.raster.set("s2", { opacity: v, visible: v > 0.001 });
+	};
+	apply(start);
+	slider.addEventListener("input", () => { auto.checked = false; apply(+slider.value / 100); });
+	map.onFrame(() => { if (auto.checked) apply((AUTO_NEAR - map.cam.zoom) / (AUTO_NEAR - AUTO_FAR)); });
+	(globalThis as Record<string, unknown>).__s2 = { set: (v: number) => { auto.checked = false; apply(v); }, auto: (on = true) => { auto.checked = on; } };
+}

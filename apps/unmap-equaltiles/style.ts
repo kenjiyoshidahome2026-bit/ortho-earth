@@ -4,7 +4,7 @@
 // landuse と places は追加の束（osm-world-plus）にある。無ければその層が描かれないだけ。行政界は焼きに無い＝低倍率の国名と都市名はエンジンの標準の地球（worldContent）が出す。
 // unmap（apps/unmap/style.ts）と同じ値。アプリは他のアプリの src を読まない＝写してある
 /** 水の面を段彩・陰影の上に描く（core の描き手が style の metadata "ortho:over-raster" を読む・2026-12-17）。?waterover=0＝前（段彩が湖を染める） */
-const OVER_RASTER_WATER = typeof location === "undefined" || new URLSearchParams(location.search).get("waterover") !== "0";
+const OVER_RASTER_WATER = typeof location === "undefined" || (new URLSearchParams(location.search).get("waterover") ?? (new URLSearchParams(location.search).has("s2") ? "0" : null)) !== "0";   // ?s2（写真のスライダー）では水も写真の下
 export const COLORS = {
 	earth: "#f2efe8", water: "#b2cad9", building: "#dcd6cd",
 	forest: "#d9e6cf", grass: "#e6ecd6", park: "#d6e6c8",
