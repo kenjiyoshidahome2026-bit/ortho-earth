@@ -85,6 +85,8 @@
 		"./tilesource": "./src/convert/tilesource.ts",
 		"./geoparquet": "./src/convert/geoparquet.ts",
 		"./spatial-order": "./src/convert/spatial-order.ts",
+		"./hpx": "./src/convert/hpx.ts",
+		"./geomint": "./src/convert/geomint.ts",
 		"./parquet": "./src/parquet.ts",
 		"./gpkg": "./src/convert/gpkg.ts",
 		"./fgb": "./src/convert/fgb.ts",
