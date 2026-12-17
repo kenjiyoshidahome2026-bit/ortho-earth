@@ -15,9 +15,6 @@ import type { ReliefBake } from "./relief-bake.ts";
 /** Norder → 幅 512 の 1 枚が同じ実寸になるメルカトルの z（＝Norder ＋ log2(赤道の全周 ÷ 面の辺)≒ ＋2.62） */
 const HPX_Z_OFF = Math.log2(40075016.686 / HPX_FACE_SIDE_M);
 const SHADE_FIX = !(typeof location !== "undefined" && /[?&]shadefix=0/.test(location.search));
-// 陰影の強さは全タイル同じ（2026-12-17 Kenji カード「段による強さの補正をやめる」）：段ごとの補正（zEq＝タイルの段）は、隣り合うタイルの段が違うと境で強さが跳ぶ
-//   （束は奇数段だけ＝段 8〈段 7 の引き伸ばし〉と段 9 の境で 2^(0.3·2)＝1.52 倍・富士山の東斜面の継ぎ目）。強さの z は束の目録の最も細かい段に揃える。?shadeflat=0 で前（段ごと）
-const SHADE_FLAT = !(typeof location !== "undefined" && /[?&]shadeflat=0/.test(location.search));
 
 import { pm, heightAt, shadeTile } from "./relief-pure.ts";
 import type { HillshadeParams, ShadeInput } from "./relief-pure.ts";
@@ -106,9 +103,7 @@ export function createHillshadeProvider({ dem, paint = {}, fetchFn = (u, init) =
 				if (!t) { stats.empty++; port.postMessage({ id, bitmap: null }); return; }
 				// 陰影の強さの z（MapLibre の補正＝z が低いほど勾配を強める）は標高の実の細かさで（2026-12-16 Kenji「山の色がコロコロ変わらないように」）：
 				//   束に無い段（親から引き伸ばした・標高の束は奇数段だけ）は 1 段粗い所の z で＝引き伸ばしで緩んだ斜面を強め、段が替わっても濃さが跳ねない。?shadefix=0 で前
-				const ref = SHADE_FLAT && store.finestOrder ? await store.finestOrder() : null;
-				if (!acs.has(id)) return;
-				const zEq = (ref ?? z - (t.stored === false && SHADE_FIX ? 1 : 0)) + HPX_Z_OFF + Math.log2(512 / t.n);
+				const zEq = z + HPX_Z_OFF + Math.log2(512 / t.n) - (t.stored === false && SHADE_FIX ? 1 : 0);
 				let bitmap: ImageBitmap | null | undefined;
 				// 絵づくりは worker で（bake・2026-12-03）＝勾配の直し（画素ごとの三角関数）と陰の色でメインスレッドを止めない。worker が使えなければその場で作る
 				if (bake) try { bitmap = await bake({ kind: "shade", z, x, y, n: t.n, zEq, p }, t.h); stats.worker = (stats.worker || 0) + 1; } catch { bitmap = undefined; }

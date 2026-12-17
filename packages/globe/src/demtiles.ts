@@ -11,7 +11,7 @@ export interface DemTile { h: Float32Array; n: number; /** EqualTiles の標高�
 export type DemResponse = Pick<Response, "ok"> & { bitmap?: () => Promise<ImageBitmap>; blob?(): Promise<Blob> };
 export type DemFetch = (url: string, init: RequestInit) => Promise<DemResponse>;
 /** DEM の在庫（createDemTiles の戻り） */
-export interface DemTiles { spec: DemSpec; tile(z: number, x: number, y: number): Promise<DemTile | null>; size(): number; /** EqualTiles の番地の在庫（createHpxNativeDemTiles）＝z＝Norder・x＝面×2^z＋ix・y＝iy・絵は列 ix・行 iy。spec の minzoom／maxzoom も Norder */ hpx?: boolean; /** 束の目録の最も細かい段（EqualTiles の番地の在庫だけ）＝陰影を全タイル同じ強さで焼く基準（2026-12-17） */ finestOrder?: () => Promise<number | null> }
+export interface DemTiles { spec: DemSpec; tile(z: number, x: number, y: number): Promise<DemTile | null>; size(): number; /** EqualTiles の番地の在庫（createHpxNativeDemTiles）＝z＝Norder・x＝面×2^z＋ix・y＝iy・絵は列 ix・行 iy。spec の minzoom／maxzoom も Norder */ hpx?: boolean }
 
 export function createDemTiles(dem: DemSpecInput | null | undefined, { fetchFn = (u, init) => fetch(u, init), cap = 128 }: { fetchFn?: DemFetch; cap?: number } = {}): DemTiles {
 	const spec = normalizeDemSpec(dem);
@@ -79,5 +79,5 @@ export function createHpxNativeDemTiles(dem: HpxDem, spec0: DemSpecInput | null 
 		const r = await dem.tile(t.order, t.npix);
 		return r ? { h: r.h, n: r.W, stored: r.stored } : null;   // 控えは読み口の側（地形と分け合う）
 	};
-	return { spec, tile, size: () => 0, hpx: true, finestOrder: () => dem.index().then(i => i.maxOrder, () => null) };
+	return { spec, tile, size: () => 0, hpx: true };
 }
