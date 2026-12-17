@@ -4208,7 +4208,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			const main = f.createHpxVtSource({ baseUrl: new URL(EQT!.url, location.href).href });
 			if (!eqtExtraUrls.length) return main;
 			// 足しの束の目録も頁の頭で読み始める（tile worker へ配る分・下の hpxIndex）。読めなければ null＝worker が自分で読む
-			const extras = eqtExtraUrls.map(u => f.createHpxVtSource({ baseUrl: u }));
+			const extras = eqtExtraUrls.map(u => f.isHpxParquetUrl(u) ? f.createHpxParquetSource(u) : f.createHpxVtSource({ baseUrl: u }));   // HEALPix 順の GeoParquet も足しの束に（core の healpix-pq-src.ts）
 			hpxExtraIndex = Promise.all(extras.map(x => x.index().catch(() => null)));
 			return f.combineHpxVtSources(main, extras, e => console.warn("[equalTiles] extra failed", (e as Error)?.message ?? e));
 		};

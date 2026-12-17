@@ -21,6 +21,7 @@ import { HPX_OSM_TRIAL_STYLE } from "./healpix-vt-scene.ts";
 import type { Style } from "./build.ts";
 import type { Label } from "./labels.ts";
 export { createHpxVtSource, combineHpxVtSources, HPX_OSM_DIR } from "./healpix-vt-src.ts";
+export { createHpxParquetSource, isHpxParquetUrl } from "./healpix-pq-src.ts";
 export { hpxSceneBuffers, hpxOsmTrialStyle, baseWaterColor } from "./healpix-vt-scene.ts";
 
 export interface HpxVtFlowOptions {
