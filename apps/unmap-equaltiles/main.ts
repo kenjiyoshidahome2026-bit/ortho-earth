@@ -18,12 +18,18 @@ import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, GSI_ATTRIBUTION, 
 import { NAME_LANGS, NAME_LANG_LABEL, isNameLang } from "./style.ts";
 import type { NameLang } from "./style.ts";
 import { setNameLang, tiltCapAt } from "./style.ts";
+import { mountNight, nightifyStyle, setNightGain, setNightZoom } from "./night.ts";
 import { BUILDINGS_ALPHA, BUILDINGS_EDGE, BUILDINGS_HEIGHT_ZOOM, BUILDINGS_MINZOOM, BUILDINGS_RANGE, COLORS, MINOR_ORDER, MINOR_VIEW_ZOOM, SEA, SEA_HYPSO_COLOR, WORLD_REAL_ZOOM, WORLD_SHADE, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href, { low: /[?&]lowmem=1/.test(location.search) || (!/[?&]lowmem=0/.test(location.search) && lowMem(navigator)) });   // ローエンド機は PLATEAU なし（globe の LOW_MEM と同じ判定）
 const Q = new URLSearchParams(location.search);
 /** 写真（Sentinel-2 の EqualTiles）の置き場＝?s2（既定 /local/s2）。在れば引いた地球も写真から作り、写真の層へ途切れずに渡す（2026-12-17 Kenji「z<2も写真から作ってスムーズに繋げよう」） */
 const S2_BASE = Q.has("s2") ? new URL((Q.get("s2") || `${import.meta.env.BASE_URL}local/s2`).replace(/\/+$/, ""), location.href).href : null;
+/** 夜の地球（試し・?night＝色版・?night=gray＝灰色版を描く側で塗る・?nightz=a,b＝切り替えの z・既定 2,3）。束の置き場 ?nightsrc=（既定 /local/night/<color|gray>） */
+const NIGHT = Q.has("night") ? (Q.get("night") === "gray" ? "gray" : "color") : null;
+if (NIGHT && Q.has("nightgain")) setNightGain(+Q.get("nightgain")!);   // ?nightgain=0＝持ち上げなし・1＝既定・2＝倍の倍
+if (NIGHT && Q.get("nightz")) { const [a, b] = Q.get("nightz")!.split(",").map(Number); setNightZoom(a, b); }
+const NIGHT_BASE = NIGHT ? new URL((Q.get("nightsrc") || `${import.meta.env.BASE_URL}local/night/${NIGHT}`).replace(/\/+$/, ""), location.href).href : null;
 const ONLINE = Q.get("online") !== "0";
 // 地名の言語（現地語か英語＝束は name と name:en だけ）。?names= → 覚えた物 → 現地語。替えたら覚えて読み直す（EqualTiles の層は起動時に組む）
 const NAMES_KEY = "unmap-eqt.names";
@@ -149,13 +155,14 @@ if (card) {
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(/^#[0-9a-f]{6}$/i.test(Q.get("bgdebug") ?? "") ? Q.get("bgdebug")! : undefined),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
-			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: S2_BASE ? { zoom: [OSM_MINZOOM - 0.5, OSM_MINZOOM] as [number, number], photo: `${S2_BASE}/face{f}.pmtiles` } : { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || bldUrl || gsiUrl || SRC.plateau || SRC.lod2.length ? { extraUrl: [plusUrl, bldUrl, gsiUrl, gsiBldUrl, SRC.plateau, ...SRC.lod2].filter((u): u is string => !!u) } : {})   /* 地理院の束は建物の束の後＝置き換え（replaces）が先の足しの地名にも効く。LoD2 の束（covers）は建物の束より後＝その足形を棟ごとに外す */, style: equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, buildingsEdge: bldEdge, buildingsAlpha: bldAlpha, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: [TILES_ATTRIBUTION, gsiUrl ? GSI_ATTRIBUTION : null, SRC.plateau ? PLATEAU_ATTRIBUTION : null, ...lod2Attribution(SRC.lod2)].filter(Boolean).join(" · ") },
+			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: S2_BASE ? { zoom: [OSM_MINZOOM - 0.5, OSM_MINZOOM] as [number, number], photo: `${S2_BASE}/face{f}.pmtiles` } : { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || bldUrl || gsiUrl || SRC.plateau || SRC.lod2.length ? { extraUrl: [plusUrl, bldUrl, gsiUrl, gsiBldUrl, SRC.plateau, ...SRC.lod2].filter((u): u is string => !!u) } : {})   /* 地理院の束は建物の束の後＝置き換え（replaces）が先の足しの地名にも効く。LoD2 の束（covers）は建物の束より後＝その足形を棟ごとに外す */, style: NIGHT ? nightifyStyle(equalTilesStyle(NAMES)) : equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, buildingsEdge: bldEdge, buildingsAlpha: bldAlpha, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: [TILES_ATTRIBUTION, gsiUrl ? GSI_ATTRIBUTION : null, SRC.plateau ? PLATEAU_ATTRIBUTION : null, ...lod2Attribution(SRC.lod2)].filter(Boolean).join(" · ") },
 			...(terr3 ? {} : { terrain }),
 			zoomMax: 20, chips: false, mesh: false,   // 18 → 20（Kenji 2026-12-05）
 			// 注視点＝中心の地面の高さ（MapLibre の centerClampedToGround）。海面のままだと、z の距離が海面から測られ、標高の高い所（チベット・アンデス）の z18 では
 			// 目が地面の下へ入った（Kenji 2026-12-05「日本以外で z=18 近くになるとカメラが地面に潜る・特に標高の高い地域」）。?cground=0＝海面へ戻す
 			...(Q.get("cground") === "0" ? {} : { centerElevation: "ground" as const }),
 			worldContent: { lang: NAMES === "local" ? getLang() : getLang(), minZoom: WORLD_REAL_ZOOM[0] },   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
+			...(NIGHT ? { night: false } : {}),   // 夜の灯（?night）の時はエンジンの夜面（太陽の夜半球を夜紺で減光・z<5）を描かない＝灯が二重に暗くなる（東アジアの夜に東京が沈んだ・12/18）
 			...(S2_BASE ? { coastline: false } : {}),   // 写真の時は世界の海岸線（NE の線・z<9）を描かない＝陸と海の境は写真と海の段彩が見せる（2026-12-17 Kenji「写真なら、海岸線不要」）
 			worldBelow: OSM_MINZOOM,                 // z5.5 より下＝世界帯（基底は上の equalTiles.hypso＝EqualTiles の段彩の絵・国境と国名はエンジンの世界帯）・上＝EqualTiles の地図
 			...(dpr > 0 ? { pixelRatio: dpr } : {}),
@@ -165,6 +172,7 @@ if (card) {
 		dismissBoot();
 		// 地図⇔写真のスライダー（試し・?s2＝/local/s2・?s2=<置き場>・?s2t=0..1＝始めの濃さ・?s2max=9＝写真を Norder 9 で止める＝軽い版の見え方）
 		if (Q.has("s2")) void import("./s2-blend.ts").then(m => m.mountS2Blend(map as never, S2_BASE!, Math.max(0, Math.min(1, +(Q.get("s2t") ?? 0.5) || 0)), Math.max(0, Math.min(11, +(Q.get("s2max") ?? 11) | 0)))).catch(e => console.error("[unmap-equaltiles] s2 blend failed", e));
+		if (NIGHT_BASE) void mountNight(map as never, NIGHT_BASE, NIGHT === "gray").catch(e => console.error("[unmap-equaltiles] night failed", e));
 		// ズームで傾きの上限（試し ?tiltcap=1・値は style.ts の TILT_CAP_BY_ZOOM）
 		// 頼まれた傾き（want）と、今の z で許す傾き（eff）を分けて持つ＝引いて上限で下がった傾きが、寄ると頼まれた値まで戻る（2026-12-17 Kenji「傾きの上限はバグってる」：
 		//   旧＝上限で切った値をそのまま地図の傾きにしていた＝z11 で 52.5° に下がると z13 へ寄っても 52.5° のまま戻らなかった）。傾きが前に返した eff からも、前に渡された値からも動いた時だけ「頼まれた」とみなす（easeTo は毎こま同じ傾きを渡し直す）

@@ -1,0 +1,117 @@
+// 夜の地球（試し・2026-12-18 Kenji「z<8 ぐらいでサンプルを作ってみてください」「Black Marble で十分かも」）。?nightz=a,b で切り替えの z。
+// ?night（色版）／?night=gray（灰色版を描く側で暖かい灯の色に塗る）で出る。束＝NASA Black Marble 2016（3 km）を EqualTiles の N0〜N4 に焼いた
+// face{f}.pmtiles（既定 /local/night/color・/local/night/gray）。N4 より寄った所は読む側で引き伸ばす。
+//   z<NIGHT_FULL は夜の灯だけ（写真・地図の面を覆う・order over）→ NIGHT_FULL〜NIGHT_END で普通の地球（写真＋地図）へなめらかに移り、NIGHT_END より寄ると 0。
+//   夜の間、道・川・鉄道・地名は暗い背景に合う控えめな色（薄い灰〜白）へ。色は z で補間＝NIGHT_END で昼の色に戻る（nightifyStyle）。
+import { PMTiles } from "pmtiles";
+
+/** 切り替えの範囲（?nightz=a,b・既定 2,3＝Kenji 12/18「z=2〜3 で切り替えて構いません。3〜4 がいいか 4〜6 ぐらいがいいか試せるといい」） */
+export let NIGHT_FULL = 2, NIGHT_END = 3;
+export function setNightZoom(a: number, b: number): void { if (Number.isFinite(a) && Number.isFinite(b) && b > a) { NIGHT_FULL = a; NIGHT_END = b; } }
+const ATTR = "NASA Earth Observatory / Black Marble 2016 (Suomi NPP VIIRS)";
+const MAX_ORDER = 4;
+const DEBUG = typeof location !== "undefined" && /[?&]nightdebug/.test(location.search);
+
+/** 灰色版の色付け：暗い所＝黒に近い紺、明るい所＝橙→白（0〜255 の明るさ → RGB） */
+const RAMP: [number, [number, number, number]][] = [[0, [3, 6, 16]], [10, [6, 10, 26]], [40, [70, 34, 10]], [90, [190, 92, 20]], [150, [250, 160, 50]], [210, [255, 220, 140]], [255, [255, 252, 235]]];
+const LUT = (() => {
+	const t = new Uint8Array(256 * 3);
+	for (let v = 0; v < 256; v++) {
+		let i = 1; while (i < RAMP.length - 1 && v > RAMP[i][0]) i++;
+		const [a, ca] = RAMP[i - 1], [b, cb] = RAMP[i], k = Math.max(0, Math.min(1, (v - a) / (b - a)));
+		for (let c = 0; c < 3; c++) t[v * 3 + c] = Math.round(ca[c] + (cb[c] - ca[c]) * k);
+	}
+	return t;
+})();
+
+/** 引いた段の灯の持ち上げ：粗い段は子の平均＝点の灯が薄まる（z3.5 で 1 画素 約 20 km・焼きの冪平均 --pool-power=3 に足して、GPU の縮小でも薄まる分）。暗い所（海・陸の地色 ≲24）は動かさず、その上だけ倍にする。
+ *  段ごとの倍率（Norder 0..4）。?nightgain=0 で持ち上げなし（k＝倍率の増し分に掛ける） */
+const GAIN = [1.8, 1.6, 1.4, 1.2, 1.0];
+let GAIN_K = 1;
+export function setNightGain(k: number): void { if (Number.isFinite(k) && k >= 0) GAIN_K = k; }
+const FLOOR = 24;
+const gainLut = (z: number): Uint8Array => {
+	const g = 1 + (GAIN[Math.min(z, GAIN.length - 1)] - 1) * GAIN_K, t = new Uint8Array(256);
+	for (let v = 0; v < 256; v++) t[v] = Math.min(255, Math.round(v <= FLOOR ? v : FLOOR + (v - FLOOR) * g));
+	return t;
+};
+
+async function tint(bm: ImageBitmap, z: number, gray: boolean): Promise<ImageBitmap> {
+	const G = gainLut(z);
+	const cv = new OffscreenCanvas(bm.width, bm.height), cx = cv.getContext("2d", { willReadFrequently: true })!;
+	cx.drawImage(bm, 0, 0); bm.close();
+	const im = cx.getImageData(0, 0, cv.width, cv.height), d = im.data;
+	if (gray) for (let i = 0; i < d.length; i += 4) { const v = G[d[i]] * 3; d[i] = LUT[v]; d[i + 1] = LUT[v + 1]; d[i + 2] = LUT[v + 2]; d[i + 3] = 255; }
+	else for (let i = 0; i < d.length; i += 4) {   // 色版：暖かい灯（赤 > 青）だけ持ち上げる＝雪や氷（青白い月明かり）は持ち上げない
+		const r = d[i], g = d[i + 1], b = d[i + 2], w = Math.max(0, Math.min(1, (r - b) / 32));
+		if (w > 0) { d[i] = r + (G[r] - r) * w; d[i + 1] = g + (G[g] - g) * w; d[i + 2] = b + (G[b] - b) * w; }
+	}
+	cx.putImageData(im, 0, 0);
+	return createImageBitmap(cv);
+}
+
+/** EqualTiles の番地（z＝Norder・x＝面×2^z＋ix・y＝iy）で頼まれ、面ごとの PMTiles から WebP を返す口（s2-blend の写真の口と同じ作り） */
+function nightPort(base: string, gray: boolean): MessagePort {
+	const ch = new MessageChannel(), port = ch.port1, arch = new Map<number, PMTiles>(), live = new Set<number>();
+	const face = (f: number): PMTiles => { if (!arch.has(f)) arch.set(f, new PMTiles(`${base}/face${f}.pmtiles`)); return arch.get(f)!; };
+	port.postMessage({ type: "info", info: { hpx: true, tileSize: 256, minZoom: 0, maxZoom: MAX_ORDER, bbox: null, attribution: ATTR, name: "Black Marble 2016" } });
+	port.onmessage = async e => {
+		const { id, z, x, y, abort } = (e.data || {}) as { id: number; z: number; x: number; y: number; abort?: boolean };
+		if (abort) { live.delete(id); return; }
+		live.add(id);
+		const n = 2 ** z, f = Math.floor(x / n), ix = x - f * n;
+		try {
+			const r = await face(f).getZxy(z, ix, y);
+			if (!live.delete(id)) return;
+			if (DEBUG) console.log(`[night] z${z} f${f} ix${ix} y${y} ${r ? r.data.byteLength : 'null'}`);
+			if (!r) { port.postMessage({ id, bitmap: null }); return; }
+			let bitmap = await createImageBitmap(new Blob([r.data], { type: "image/webp" }), { premultiplyAlpha: "none" });
+			if (gray || GAIN_K > 0) bitmap = await tint(bitmap, z, gray);
+			port.postMessage({ id, bitmap }, [bitmap]);
+		} catch {
+			live.delete(id);
+			port.postMessage({ id, bitmap: null });
+		}
+	};
+	return ch.port2;
+}
+
+interface NightMap {
+	raster: { add(id: string, spec: { port: MessagePort }, opts: Record<string, unknown>): Promise<unknown>; set(id: string, opts: Record<string, unknown>): boolean };
+	cam: { zoom: number };
+	onFrame(cb: () => void): () => void;
+	mapEl: unknown;
+}
+
+/** 夜の灯の層を足し、z で不透明度を動かす */
+export async function mountNight(map: NightMap, base: string, gray: boolean): Promise<void> {
+	const op = (): number => Math.max(0, Math.min(1, (NIGHT_END - map.cam.zoom) / (NIGHT_END - NIGHT_FULL)));
+	let o = op();
+	await map.raster.add("night", { port: nightPort(base.replace(/\/+$/, ""), gray) }, { order: "over", opacity: o, visible: o > 0.001, rank: 1001, poleCaps: false, hideFills: false });
+	const tag = document.createElement("div");
+	tag.style.cssText = "position:absolute;left:8px;bottom:8px;z-index:20;padding:2px 8px;border-radius:8px;background:rgba(0,0,0,.55);color:#eee;font:11px ui-monospace,monospace;pointer-events:none";
+	(map.mapEl as HTMLElement).append(tag);
+	let zs = "";
+	map.onFrame(() => { const t = `z ${map.cam.zoom.toFixed(2)} · nightz ${NIGHT_FULL},${NIGHT_END}${gray ? " · gray" : ""}`; if (t !== zs) { zs = t; tag.textContent = t; } });
+	(globalThis as Record<string, unknown>).__night = { set: (v: number) => { map.raster.set("night", { opacity: v, visible: v > 0.001 }); } };
+	map.onFrame(() => { const v = op(); if (Math.abs(v - o) < 0.002) return; o = v; map.raster.set("night", { opacity: v, visible: v > 0.001 }); });
+}
+
+/** 夜の間の線と字の色（薄い灰〜白・控えめ）。昼の色へは NIGHT_FULL〜NIGHT_END で z の補間 */
+const NIGHT_LINE: Record<string, string> = { road: "rgba(230,225,215,0.45)", highway: "rgba(255,225,180,0.6)", rail: "rgba(210,210,225,0.4)", water: "rgba(140,175,215,0.55)" };
+const NIGHT_TEXT = "#e8e6e0", NIGHT_HALO = "rgba(0,0,0,0.75)";
+type Layer = Record<string, unknown> & { id: string; type: string; paint?: Record<string, unknown> };
+const zmix = (night: string, day: unknown): unknown[] => ["interpolate", ["linear"], ["zoom"], NIGHT_FULL, night, NIGHT_END, day];
+export function nightifyStyle<S extends { layers: Layer[] }>(style: S): S {
+	for (const L of style.layers) {
+		const p = L.paint; if (!p) continue;
+		if (L.type === "line" && typeof p["line-color"] === "string") {
+			const id = L.id, c = /water|river|canal|stream/.test(id) ? NIGHT_LINE.water : /highway/.test(id) ? NIGHT_LINE.highway : /rail/.test(id) ? NIGHT_LINE.rail : NIGHT_LINE.road;
+			p["line-color"] = zmix(c, p["line-color"]);
+		} else if (L.type === "symbol") {
+			if (typeof p["text-color"] === "string") p["text-color"] = zmix(NIGHT_TEXT, p["text-color"]);
+			if (typeof p["text-halo-color"] === "string") p["text-halo-color"] = zmix(NIGHT_HALO, p["text-halo-color"]);
+		}
+	}
+	return style;
+}
