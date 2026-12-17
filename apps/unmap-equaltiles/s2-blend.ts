@@ -43,12 +43,24 @@ interface BlendMap {
 	raster: { add(id: string, spec: { port: MessagePort }, opts: Record<string, unknown>): Promise<unknown>; set(id: string, opts: Record<string, unknown>): boolean };
 	cam: { zoom: number };
 	setLayoutProperty(id: string, name: string, value: unknown): unknown;
+	addGint(pbf: never, opts?: object): unknown;
 	setPaintProperty(id: string, name: string, value: unknown, o?: { transition?: boolean }): unknown;
 	getLayer(id: string): unknown;
 	onFrame(cb: () => void): () => void;
 	mapEl: unknown;
 }
 
+/** 写真の時の国境（海岸線は描かない＝写真と海の段彩が見せる・2026-12-17 Kenji「写真なら、海岸線不要」「国境線は必要」）。
+ *  エンジンの世界の線（admin0）は国の面の辺＝海岸線と国境が同じ線なので切って、陸の国境だけの線（NE admin_0_boundary_lines_land）を足す */
+async function addBorders(map: BlendMap): Promise<void> {
+	const { geopbf } = await import("geopbf");
+	const NAME = "ne_10m_admin_0_boundary_lines_land";
+	let pbf = await geopbf(NAME).catch(() => null);
+	if (!pbf?.unPackGint) pbf = await geopbf(`https://naturalearth.s3.amazonaws.com/10m_cultural/${NAME}.zip`, { name: NAME }).catch(e => { console.warn("[s2] borders", e); return null; });
+	if (!pbf) return;
+	const t = new Float32Array(256 * 4); t.set([1, 1, 1, 0.75]); t.set([1, 1, 1, 0.75], 4);
+	map.addGint(pbf as never, { order: -10, interactive: false, maxZoom: 9, style: { styleTable: t, lineWidth: 0.8 } });
+}
 export async function mountS2Blend(map: BlendMap, base: string, start: number, maxOrder = 11): Promise<void> {
 	await map.raster.add("s2", { port: s2Port(base.replace(/\/+$/, ""), maxOrder) }, { order: "over", opacity: start, visible: start > 0, rank: 1000, poleCaps: false });
 	const box = document.createElement("div");
@@ -69,6 +81,7 @@ export async function mountS2Blend(map: BlendMap, base: string, start: number, m
 		if (hide !== fillsHidden) { fillsHidden = hide; for (const id of FILLS) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", hide ? "none" : "visible"); }
 	};
 	apply(start);
+	void addBorders(map);
 	slider.addEventListener("input", () => { auto.checked = false; apply(+slider.value / 100); });
 	map.onFrame(() => { if (auto.checked) apply((AUTO_NEAR - map.cam.zoom) / (AUTO_NEAR - AUTO_FAR)); });
 	(globalThis as Record<string, unknown>).__s2 = { set: (v: number) => { auto.checked = false; apply(v); }, auto: (on = true) => { auto.checked = on; }, refresh: () => { const v = t; t = -1; apply(v); } };
