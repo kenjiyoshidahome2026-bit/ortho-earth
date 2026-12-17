@@ -33,29 +33,33 @@ export function encodeIntGeom(items: IntGeomItem[], xy: Int32Array, div = 1): Ui
 export interface IntGeomSink { beginFeature(row: number, type: number): void; point(x: number, y: number): void; beginPart(kind: number): void; vertex(x: number, y: number): void; endPart(): void; endFeature(): void }
 const KIND = { POINT: 0, LINE: 1, OUTER: 2, HOLE: 3 };
 /** u8 を解いて sink へ（座標は整数×scale＝度）。型は 1 要素ならその型・複数なら GeometryCollection(6) */
+let PK = new Int32Array(256);   // 部分の (種類, 頂点数) の控え（使い回し）
 export function decodeIntGeom(u8: Uint8Array, row: number, scale: number, sink: IntGeomSink): boolean {
 	let p = 0;
-	const uv = (): number => { let v = 0, m = 1, b: number; do { b = u8[p++]; v += (b & 0x7f) * m; m *= 128; } while (b & 0x80); return v; };
-	const sv = (): number => { const v = uv(); return v % 2 ? -(v + 1) / 2 : v / 2; };
+	const uv = (): number => { let b = u8[p++]; if (b < 0x80) return b; let v = b & 0x7f, m = 128; do { b = u8[p++]; v += (b & 0x7f) * m; m *= 128; } while (b & 0x80); return v; };
 	const ni = uv(); if (!ni) return false;
-	const plan: { type: number; parts: { kind: number; n: number }[] }[] = [];
+	let np = 0, type0 = 6;
+	const put = (kind: number, n: number): void => { if (np * 2 + 2 > PK.length) { const b = new Int32Array(PK.length * 2); b.set(PK); PK = b; } PK[np * 2] = kind; PK[np * 2 + 1] = n; np++; };
 	for (let i = 0; i < ni; i++) {
-		const t = uv(), parts: { kind: number; n: number }[] = [];
-		if (t === 0) parts.push({ kind: KIND.POINT, n: 1 });
-		else if (t === 1) { const n = uv(); for (let k = 0; k < n; k++) parts.push({ kind: KIND.POINT, n: 1 }); }
-		else if (t === 2) parts.push({ kind: KIND.LINE, n: uv() });
-		else if (t === 3) { const n = uv(); for (let k = 0; k < n; k++) parts.push({ kind: KIND.LINE, n: uv() }); }
-		else if (t === 4) { const n = uv(); for (let k = 0; k < n; k++) parts.push({ kind: k ? KIND.HOLE : KIND.OUTER, n: uv() }); }
-		else if (t === 5) { const np = uv(); for (let a = 0; a < np; a++) { const nr = uv(); for (let k = 0; k < nr; k++) parts.push({ kind: k ? KIND.HOLE : KIND.OUTER, n: uv() }); } }
-		plan.push({ type: t, parts });
+		const t = uv(); if (i === 0) type0 = t;
+		if (t === 0) put(KIND.POINT, 1);
+		else if (t === 1) { const n = uv(); for (let k = 0; k < n; k++) put(KIND.POINT, 1); }
+		else if (t === 2) put(KIND.LINE, uv());
+		else if (t === 3) { const n = uv(); for (let k = 0; k < n; k++) put(KIND.LINE, uv()); }
+		else if (t === 4) { const n = uv(); for (let k = 0; k < n; k++) put(k ? KIND.HOLE : KIND.OUTER, uv()); }
+		else if (t === 5) { const n = uv(); for (let a = 0; a < n; a++) { const nr = uv(); for (let k = 0; k < nr; k++) put(k ? KIND.HOLE : KIND.OUTER, uv()); } }
 	}
-	sink.beginFeature(row, ni === 1 ? plan[0].type : 6);
+	sink.beginFeature(row, ni === 1 ? type0 : 6);
 	let x = 0, y = 0;
-	for (const it of plan) for (const pt of it.parts) {
-		if (pt.kind === KIND.POINT) { x += sv(); y += sv(); sink.point(x * scale, y * scale); continue; }
-		sink.beginPart(pt.kind);
-		for (let k = 0; k < pt.n; k++) { x += sv(); y += sv(); sink.vertex(x * scale, y * scale); }
-		sink.endPart();
+	for (let q = 0; q < np; q++) {
+		const kind = PK[q * 2], n = PK[q * 2 + 1];
+		if (kind !== KIND.POINT) sink.beginPart(kind);
+		for (let k = 0; k < n; k++) {
+			let b = u8[p++], v = b & 0x7f, m = 128; while (b & 0x80) { b = u8[p++]; v += (b & 0x7f) * m; m *= 128; } x += (v & 1) ? -(v + 1) / 2 : v / 2;
+			b = u8[p++]; v = b & 0x7f; m = 128; while (b & 0x80) { b = u8[p++]; v += (b & 0x7f) * m; m *= 128; } y += (v & 1) ? -(v + 1) / 2 : v / 2;
+			if (kind === KIND.POINT) sink.point(x * scale, y * scale); else sink.vertex(x * scale, y * scale);
+		}
+		if (kind !== KIND.POINT) sink.endPart();
 	}
 	sink.endFeature();
 	return true;
