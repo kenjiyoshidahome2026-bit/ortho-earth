@@ -2,11 +2,13 @@
 // 基図の流れ（healpix-vt-flow・tile worker・共有の取り出し）に「足しの束」として乗る＝タイルの選び方・取る順・捨て方・組み立て・描き方は基図と全く同じ。
 // 1 枚のタイル（order, npix）＝そのタイルの番号の範囲 [a, z]（Norder 24 の鍵の連続した範囲）に代表点が入る行。大きさの段ごとに番号順なので、段ごとに 1 つの範囲を行のまとまりの統計で引く。
 // 地物は切らない（建物の束と同じ「代表点のタイルに丸ごと」）。座標はそのタイルの刻み（extent）のまま、タイルの外へもはみ出す（面の座標の続き）。
+// 目録：横に <url>.hpxidx（geopbf の buildHpxIdx）があればそれだけを読む（footer を読まない＝全球の束でも開くのは数 KB）。無ければ footer。
 // 幾何は描く用の整数の列（geopbf:geom_int）があればそれを、無ければ WKB を読む。属性は幾何と番号の列以外を全部（BigInt は数へ）。
 import { openParquet, setZstdDecoder } from "geopbf/parquet";
 import { hpxTileKeys, hpxToFace, HPX_META_KEY, type HpxParquetMeta } from "geopbf/hpx";
 import { decodeIntGeom } from "geopbf/geomint";
 import { parseWkb } from "geopbf/wkb";
+import { readHpxIdxHeader, decodeHpxIdxLeaf, decodeHpxIdxChunk, type HpxIdxGroup } from "geopbf/hpxidx";
 import { cellOf } from "./healpix.ts";
 import type { HpxVtSource, HpxVtIndex, HpxVtTile } from "./healpix-vt-src.ts";
 import type { TileData, DecodedFeature, DecodedGeomType } from "./tileformat.ts";
@@ -25,6 +27,8 @@ export interface HpxParquetSourceOptions {
 	extent?: number;
 	/** 行のまとまりの控え（既定 48 まとまり）＝隣のタイルが同じまとまりを読み直さない */
 	cacheGroups?: number;
+	/** 横の目録（.hpxidx）を探さず footer で読む（比べる時） */
+	footer?: boolean;
 }
 interface RG { key: Float64Array; geom: (Uint8Array | null)[]; props: Record<string, unknown[]>; }
 type ParquetFile = Awaited<ReturnType<typeof openParquet>>;
@@ -33,10 +37,79 @@ const SKIP = new Set(["bbox", "xmin", "ymin", "xmax", "ymax"]);
 export function createHpxParquetSource(url0: string, o: HpxParquetSourceOptions = {}): HpxVtSource {
 	const url = url0.replace(/\/(?=[?#]|$)/, "");
 	const layer = o.layer ?? "buildings", order = o.order ?? 12, extent = o.extent ?? 4096, cap = o.cacheGroups ?? 48;
-	let opened: Promise<{ pq: ParquetFile; meta: HpxParquetMeta; index: HpxVtIndex; geomCol: string; intPrec: number | null; propCols: string[] }> | null = null;
-	const open = () => opened ??= (async () => {
-		ensureZstd();
-		const pq = await openParquet(url);
+	// 読み方は 2 通り（どちらも「番号の範囲 [a, z] に触れる行のまとまり」を返す）：
+	//   ・横に描く用の小さな目録（<url>.hpxidx・geopbf の buildHpxIdx）があれば、それだけを読む＝footer を読まない（全球で footer は数十〜数百 MB）。属性は目録の列（height など）だけ
+	//   ・無ければ footer を読み、行のまとまりの統計で選ぶ（東京の 1 本程度まで）
+	interface Back { index: HpxVtIndex; intPrec: number | null; lat: "authalic" | "geodetic"; groups(a: number, z: number): Promise<RG[]> }
+	const cache = new Map<string, Promise<RG>>();
+	const remember = (k: string, make: () => Promise<RG>): Promise<RG> => {
+		let p = cache.get(k);
+		if (p) { cache.delete(k); cache.set(k, p); return p; }
+		p = make(); p.catch(() => cache.delete(k)); cache.set(k, p);
+		while (cache.size > cap) cache.delete(cache.keys().next().value!);
+		return p;
+	};
+	const facesOf = (ranges: [number, number][], keyOrder: number) => { const f = new Set<number>(); for (const [lo, hi] of ranges) for (let x = Math.floor(lo / 4 ** keyOrder); x <= Math.floor(hi / 4 ** keyOrder); x++) f.add(x); return [...f].sort((p, q) => p - q).map(face => ({ face, file: "", tiles: 0, bytes: 0 })); };
+	const indexOf = (faces: HpxVtIndex["faces"], lat: string, extra: object): HpxVtIndex => ({ minOrder: order, maxOrder: order, extent, layers: [layer], faces, ...(lat === "authalic" ? { lat: "authalic" } : {}), source: url, ...extra });
+	const range = async (from: number, len: number): Promise<Uint8Array> => {
+		const r = await fetch(url + "", { headers: { Range: `bytes=${from}-${from + len - 1}` } });
+		if (r.status !== 206 && !(r.status === 200 && from === 0)) throw new Error(`hpx-parquet: HTTP ${r.status} for a range`);
+		const u = new Uint8Array(await r.arrayBuffer());
+		return r.status === 200 ? u.subarray(from, from + len) : u;
+	};
+	const fromIdx = async (): Promise<Back | null> => {
+		let r: Response;
+		try { r = await fetch(url + ".hpxidx", { headers: { Range: "bytes=0-65535" } }); } catch { return null; }
+		if (r.status !== 200 && r.status !== 206) return null;
+		let head = new Uint8Array(await r.arrayBuffer());
+		if (head.length < 4 || String.fromCharCode(head[0], head[1], head[2], head[3]) !== "HPXI") return null;
+		let h = readHpxIdxHeader(head);
+		if ("need" in h) { const r2 = await fetch(url + ".hpxidx", { headers: { Range: `bytes=0-${h.need - 1}` } }); head = new Uint8Array(await r2.arrayBuffer()); h = readHpxIdxHeader(head); if ("need" in h) throw new Error("hpx-parquet: short .hpxidx"); }
+		const { header: H, bodyStart } = h, whole = r.status === 200 ? head : null;
+		const leaves = new Map<number, Promise<HpxIdxGroup[]>>();
+		const leaf = (i: number): Promise<HpxIdxGroup[]> => {
+			let p = leaves.get(i);
+			if (!p) {
+				const b = H.blocks[i], at = bodyStart + b[3];
+				p = (whole && whole.length >= at + b[4] ? Promise.resolve(whole.subarray(at, at + b[4])) : fetch(url + ".hpxidx", { headers: { Range: `bytes=${at}-${at + b[4] - 1}` } }).then(async x => { if (x.status !== 206 && x.status !== 200) throw new Error(`hpx-parquet: .hpxidx HTTP ${x.status}`); const u = new Uint8Array(await x.arrayBuffer()); return x.status === 200 ? u.subarray(at, at + b[4]) : u; }))
+					.then(u => decodeHpxIdxLeaf(u, b, H.columns.length));
+				p.catch(() => leaves.delete(i)); leaves.set(i, p);
+			}
+			return p;
+		};
+		const kCol = H.columns.findIndex(c => c.name === H.key), gCol = H.geom ? H.columns.findIndex(c => c.name === H.geom!.column) : -1;
+		if (kCol < 0 || gCol < 0) throw new Error("hpx-parquet: .hpxidx lacks the key or geometry column");
+		const pCols = H.columns.map((c, k) => k).filter(k => k !== kCol && k !== gCol);
+		const readGroup = (g: HpxIdxGroup) => remember("i" + g.chunks[0][0], async () => {
+			// 近いチャンク（間 64 KB 未満）は 1 本の要求に
+			const order0 = g.chunks.map((c, k) => k).sort((p, q) => g.chunks[p][0] - g.chunks[q][0]);
+			const bufs: Uint8Array[] = new Array(g.chunks.length);
+			for (let i = 0; i < order0.length;) {
+				let j = i, end = g.chunks[order0[i]][0] + g.chunks[order0[i]][1];
+				while (j + 1 < order0.length && g.chunks[order0[j + 1]][0] - end < 65536) { j++; end = Math.max(end, g.chunks[order0[j]][0] + g.chunks[order0[j]][1]); }
+				const from = g.chunks[order0[i]][0], u = await range(from, end - from);
+				for (let k = i; k <= j; k++) { const c = g.chunks[order0[k]]; bufs[order0[k]] = u.subarray(c[0] - from, c[0] - from + c[1]); }
+				i = j + 1;
+			}
+			const vals = await Promise.all(H.columns.map((c, k) => decodeHpxIdxChunk(bufs[k], c, g.chunks[k], g.rows)));
+			const kv = vals[kCol], key = new Float64Array(g.rows);
+			for (let i = 0; i < g.rows; i++) key[i] = kv[i] == null ? -1 : Number(kv[i]);
+			const props: Record<string, unknown[]> = {}; for (const k of pCols) props[H.columns[k].name] = vals[k];
+			return { key, geom: vals[gCol] as (Uint8Array | null)[], props };
+		});
+		return {
+			index: indexOf(facesOf(H.blocks.map(b => [b[1], b[2]]), H.keyOrder), H.lat, {}),
+			intPrec: H.geom!.encoding === "int" ? H.geom!.precision ?? 7 : null, lat: H.lat === "geodetic" ? "geodetic" : "authalic",
+			async groups(a, z) {
+				const hit: Promise<HpxIdxGroup[]>[] = [];
+				H.blocks.forEach((b, i) => { if (b[1] <= z && b[2] >= a) hit.push(leaf(i)); });
+				const gs = (await Promise.all(hit)).flat().filter(g => g.kmin <= z && g.kmax >= a);
+				return Promise.all(gs.map(readGroup));
+			},
+		};
+	};
+	const fromFooter = async (): Promise<Back> => {
+		const pq: ParquetFile = await openParquet(url);
 		const mv = pq.keyValue[HPX_META_KEY];
 		if (!mv) throw new Error("hpx-parquet: not a HEALPix-ordered GeoParquet (no " + HPX_META_KEY + ")");
 		const meta = JSON.parse(mv) as HpxParquetMeta;
@@ -45,30 +118,27 @@ export function createHpxParquetSource(url0: string, o: HpxParquetSourceOptions 
 		try { const v = pq.keyValue["geopbf:geom_int"]; if (v) { const j = JSON.parse(v); if (j?.version === 1 && pq.columns.some(c => c.name === j.column && !c.unsupported)) { geomCol = j.column; intPrec = +j.precision; } } } catch { /* WKB で読む */ }
 		const drop = new Set([pq.geometry?.name ?? "geometry", meta.key, meta.level, "geom_int", "geom_hpx", geomCol]);
 		const propCols = pq.columns.filter(c => !c.unsupported && !drop.has(c.name) && !SKIP.has(c.name) && c.path.length === 1).map(c => c.name);
-		const faces = new Set<number>();
-		for (const rg of pq.rowGroups) { const s = rg.stats[meta.key]; if (s && typeof s.min === "number" && typeof s.max === "number") for (let f = Math.floor(s.min / 4 ** meta.keyOrder); f <= Math.floor(s.max / 4 ** meta.keyOrder); f++) faces.add(f); }
-		const index: HpxVtIndex = { minOrder: order, maxOrder: order, extent, layers: [layer], faces: [...faces].sort((a, b) => a - b).map(face => ({ face, file: "", tiles: 0, bytes: 0 })), ...(meta.lat === "authalic" ? { lat: "authalic" } : {}), source: url };
-		return { pq, meta, index, geomCol, intPrec, propCols };
-	})().catch(e => { opened = null; throw e; });
-
-	const cache = new Map<number, Promise<RG>>();
-	const group = (g: number): Promise<RG> => {
-		let p = cache.get(g);
-		if (p) { cache.delete(g); cache.set(g, p); return p; }
-		p = (async () => {
-			const { pq, meta, geomCol, propCols } = await open();
+		const ranges: [number, number][] = [];
+		for (const rg of pq.rowGroups) { const st = rg.stats[meta.key]; if (st && typeof st.min === "number" && typeof st.max === "number" && st.min >= 0) ranges.push([st.min, st.max]); }
+		const readGroup = (g: number) => remember("f" + g, async () => {
 			const m = await pq.readRowGroup(g, { columns: [meta.key, geomCol, ...propCols] });
 			const k = m.get(meta.key) ?? [], key = new Float64Array(k.length);
 			for (let i = 0; i < k.length; i++) key[i] = k[i] == null ? -1 : Number(k[i]);
 			const props: Record<string, unknown[]> = {};
 			for (const c of propCols) { const v = m.get(c); if (v) props[c] = v as unknown[]; }
 			return { key, geom: (m.get(geomCol) ?? []) as (Uint8Array | null)[], props };
-		})();
-		p.catch(() => cache.delete(g));
-		cache.set(g, p);
-		while (cache.size > cap) cache.delete(cache.keys().next().value!);
-		return p;
+		});
+		return {
+			index: indexOf(facesOf(ranges, meta.keyOrder), meta.lat, {}), intPrec, lat: meta.lat === "geodetic" ? "geodetic" : "authalic",
+			async groups(a, z) {
+				const hits: number[] = [];
+				for (const L of meta.levels) for (let g = L.rowGroups[0]; g < L.rowGroups[1]; g++) { const st = pq.rowGroups[g].stats[meta.key]; if (st && (st.min as number) <= z && (st.max as number) >= a) hits.push(g); }
+				return Promise.all(hits.map(readGroup));
+			},
+		};
 	};
+	let opened: Promise<Back> | null = null;
+	const open = () => opened ??= (async () => { ensureZstd(); return o.footer ? fromFooter() : (await fromIdx()) ?? fromFooter(); })().catch(e => { opened = null; throw e; });
 
 	// 1 行 → タイルの刻みの図形（y 上向き＝iy の向き・輪は閉じの点つき・外周は正の面積・穴は負）
 	const cell = { face: 0, ix: 0, iy: 0 }, f2 = [0, 0];
@@ -126,17 +196,14 @@ export function createHpxParquetSource(url0: string, o: HpxParquetSourceOptions 
 	const tile = async (tOrder: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<TileData> => {
 		if (tOrder !== order) return { __empty: true };
 		if (need && !need.has(layer)) return { __empty: true };
-		const { pq, meta, intPrec } = await open();
+		const B = await open();
 		const [a, z] = hpxTileKeys(tOrder, npix);
-		const hits: number[] = [];
-		for (const L of meta.levels) for (let g = L.rowGroups[0]; g < L.rowGroups[1]; g++) { const s = pq.rowGroups[g].stats[meta.key]; if (s && (s.min as number) <= z && (s.max as number) >= a) hits.push(g); }
-		if (!hits.length) return { __empty: true };
-		const groups = await Promise.all(hits.map(group));
+		const groups = await B.groups(a, z);
 		if (signal?.aborted) throw new DOMException("aborted", "AbortError");
 		const rows: { g: RG; r: number }[] = [];
 		for (const g of groups) for (let r = 0; r < g.key.length; r++) { const k = g.key[r]; if (k >= a && k <= z) rows.push({ g, r }); }
 		if (!rows.length) return { __empty: true };
-		const features = toTile(rows, tOrder, npix, intPrec, meta.lat === "geodetic" ? "geodetic" : "authalic");
+		const features = toTile(rows, tOrder, npix, B.intPrec, B.lat);
 		return features.length ? { [layer]: { extent, features } } : { __empty: true };
 	};
 	return {

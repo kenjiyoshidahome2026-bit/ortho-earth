@@ -88,6 +88,7 @@
 		"./hpx": "./src/convert/hpx.ts",
 		"./geomint": "./src/convert/geomint.ts",
 		"./wkb": "./src/convert/wkb.ts",
+		"./hpxidx": "./src/convert/hpxidx.ts",
 		"./parquet": "./src/parquet.ts",
 		"./gpkg": "./src/convert/gpkg.ts",
 		"./fgb": "./src/convert/fgb.ts",

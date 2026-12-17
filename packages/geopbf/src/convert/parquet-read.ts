@@ -316,10 +316,10 @@ const spec: Record<number, FieldReader> = {
 	5: (r) => r.list((r) => r.struct({ 1: str, 2: str })),
 	6: str,
 };
-interface FooterRowGroup { numRows: number; chunks: TStruct[] }
-interface Footer { numRows: number; keyValue: Record<string, string | null>; created: string; leaves: Leaf[]; columns: ParquetColumnInfo[]; rowGroups: FooterRowGroup[]; leafIndex: Map<string, number> }
+export interface FooterRowGroup { numRows: number; chunks: TStruct[] }
+export interface Footer { numRows: number; keyValue: Record<string, string | null>; created: string; leaves: Leaf[]; columns: ParquetColumnInfo[]; rowGroups: FooterRowGroup[]; leafIndex: Map<string, number> }
 // FileMetaData のバイト列 → スキーマの葉・列定義・row group（チャンクの生メタ付き）
-function parseFooter(foot: Uint8Array): Footer {
+export function parseFooter(foot: Uint8Array): Footer {
 	const meta = new TReader(foot, 0).struct(spec);
 	const schema = meta[2] as TStruct[], numRows = (meta[3] as number | undefined) ?? 0, rgs = (meta[4] as TStruct[] | undefined) ?? [], created = (meta[6] as string | undefined) ?? "";
 	const keyValue: Record<string, string | null> = {}; for (const kv of (meta[5] as TStruct[] | undefined) ?? []) keyValue[kv[1] as string] = (kv[2] as string | undefined) ?? null;
@@ -362,7 +362,7 @@ function statValue(leaf: Leaf, b: unknown): unknown {
 const chunkSpan = (cm: TStruct): ByteRange => { const from = cm[11] !== undefined ? Math.min(cm[11] as number, cm[9] as number) : cm[9] as number; return { from, len: (cm[7] as number | undefined) ?? 0 }; };
 
 // 列チャンク 1 本（buf＝chunkSpan の範囲のバイト列）→ 値の配列（rows 行・null 込み）
-async function decodeChunk(buf: Uint8Array, cm: TStruct, leaf: Leaf, rows: number): Promise<unknown[]> {
+export async function decodeChunk(buf: Uint8Array, cm: TStruct, leaf: Leaf, rows: number): Promise<unknown[]> {
 	const values: unknown[] = new Array(rows);
 	const codec = (cm[4] as number | undefined) ?? 0, numValues = (cm[5] as number | undefined) ?? 0;
 	const { from } = chunkSpan(cm);
