@@ -128,7 +128,7 @@ export function hpxHypsoRealFace(face: number, h: ArrayLike<number>, W: number, 
 		const i = row * W + col, v0 = h[i], v = v0 === v0 ? v0 : -1, p = i * 4;
 		xyfToLonLat(face, (col + 0.5) / W, (row + 0.5) / W, ll); climAt(r.clim, ll[0], ll[1], cl);
 		const land = v > 0 || (ll[1] < -60 && cl[1] > 0.9 && v > -1200);
-		if (land) realLand(Math.max(v, 1), cl[0], cl[1], ll[1], c); else realSea(r.photo ? -2500 : v, c);   // 写真の時は海を 1 色（深さ 2500 m の色＝落ち着いた深い青・同日「もっと深く」）（写真の層の海と同じ・2026-12-17 Kenji「写真になれば、0m」）
+		if (land) realLand(Math.max(v, 1), cl[0], cl[1], ll[1], c); else realSea(r.photo ? Math.min(v, 0) - 1500 : v, c);   // 写真の時は海を 1500 m 深い側へずらした段彩（浅い所も落ち着いた紺・同日「もっと深く」「海に段彩欲しい」）（写真の層の海と同じ・2026-12-17 Kenji「写真になれば、0m」）
 		let k = 1;
 		if (sh > 0) {   // 面の y の向き（北西寄り）からの光。海の底も薄く（海嶺・海溝が読める程度）
 			const r0 = row > 0 ? row - 1 : row, r1 = row < W - 1 ? row + 1 : row, c0 = col > 0 ? col - 1 : col, c1 = col < W - 1 ? col + 1 : col;
