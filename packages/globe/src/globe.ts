@@ -1095,7 +1095,7 @@ const HPX_HYPSO = EQT?.hypso?.url && gpuBackend && WORLD_VT && !/[?&]hpxworld=0/
 	const h = EQT.hypso!, R = reliefRamp(h.color), rgb = (c: unknown, d: number[]) => { const k = reliefRamp(["interpolate", ["linear"], ["elevation"], 0, c, 1, c]).rgba; return k[3] > 0 ? [k[0] / k[3], k[1] / k[3], k[2] / k[3]] : d; };
 	return { url: h.url, ramp: { elev: Array.from(R.elev), rgba: Array.from(R.rgba), n: R.n }, land: rgb(h.land ?? "#f2efe8", [0.95, 0.94, 0.91]), sea: rgb(h.sea ?? "#b2cad9", [0.7, 0.79, 0.85]), opacity: Math.max(0, Math.min(1, h.opacity ?? 1)), shade: Math.max(0, h.shade ?? 0),
 		...(h.seaColor ? (S => ({ seaRamp: { elev: Array.from(S.elev), rgba: Array.from(S.rgba), n: S.n } }))(reliefRamp(h.seaColor)) : {}),   // 海の段彩（深さの段・2026-12-03）
-		...(h.real && !/[?&]hpxreal=0/.test(location.search) ? { real: { clim: CLIM_URL, ...(typeof h.real === "object" ? { shade: h.real.shade, zoom: h.real.zoom } : {}) } } : {}) };   // 写実の色（引いた地球）＝?hpxreal=0 で切る
+		...(h.real && !/[?&]hpxreal=0/.test(location.search) ? { real: { clim: CLIM_URL, ...(typeof h.real === "object" ? { shade: h.real.shade, zoom: h.real.zoom, photo: h.real.photo ?? null } : {}) } } : {}) };   // 写実の色（引いた地球）＝?hpxreal=0 で切る
 })() : null;
 selCss.on = !/[?&]selcss=0/.test(location.search);   // 2026-12-07 物差し（M1・dpr2・MLT 基図・3 回の中央値）：東京 GPU 28.8→22.5 ms・カクつき 110→57 回・CPU 87.5→62.3 s／アルプス CPU 74.0→50.2 s。絵は同じ範囲を覆う。?selcss=0＝従来の device px
 // 中ズームで傾けた時の段の緩和（2026-12-17・試し・既定は切）：?tilt=1＝本命一式（地面をタイルで＋A・B・C）。1 つずつは ?tilt=abc の文字・?tlB=段・?tlB0=倍・?tlCK=倍・?tlCP=度。

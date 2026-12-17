@@ -32,6 +32,8 @@ export interface HpxHypsoReal {
 	clim?: HpxClim | null;
 	/** 陰影の強さ（既定 1） */
 	shade?: number;
+	/** 写真（面ごとの RGBA・W×W・行＝面の y・列＝面の x＝h と同じ並び）。在る面は写真の α で写実の色の上に重ねる（透明＝海・写真の無い所は写実の色のまま・2026-12-17 Kenji「z<2も写真から作ってスムーズに繋げよう」） */
+	photo?: ArrayLike<ArrayLike<number> | null | undefined> | null;
 }
 export interface HpxHypsoAtlas {
 	/** 全体の幅と高さ（画素）＝4·cell × rows·cell */
@@ -134,6 +136,8 @@ export function hpxHypsoRealFace(face: number, h: ArrayLike<number>, W: number, 
 			k = sl === sl ? Math.max(0.6, Math.min(1.15, 1 - sh * (land ? 3.0 : 1.2) * sl)) : 1;
 		}
 		out[p] = Math.max(0, Math.min(255, Math.round(c[0] * k * 255))); out[p + 1] = Math.max(0, Math.min(255, Math.round(c[1] * k * 255))); out[p + 2] = Math.max(0, Math.min(255, Math.round(c[2] * k * 255))); out[p + 3] = 255;
+		const ph = r.photo?.[face];
+		if (ph && ph[p + 3] > 0) { const a = ph[p + 3] / 255; for (let j = 0; j < 3; j++) out[p + j] = Math.round(ph[p + j] * a + out[p + j] * (1 - a)); }
 	}
 	return out;
 }

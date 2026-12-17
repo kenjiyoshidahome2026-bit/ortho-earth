@@ -46,6 +46,7 @@
 		"./geojson": "./src/geojson.ts",
 		"./viewurl": "./src/viewurl.ts",
 		"./pmtiles-extract": "./src/pmtiles-extract.ts",
+		"./pmtiles-src": "./src/pmtiles-src.ts",
 		"./opfs-store": "./src/opfs-store.ts",
 		"./decode": "./src/decode.ts",
 		"./geojsonvt": "./src/geojsonvt.ts",

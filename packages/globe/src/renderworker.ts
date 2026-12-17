@@ -120,7 +120,7 @@ interface RwMsg {
 	perf?: boolean; resFix?: number; glyphMs?: number; glyphDb?: boolean; fontWarm?: number; stay?: boolean; lowMem?: boolean; demConc?: number; rangeCache?: boolean; gintTier?: number; drawStat?: boolean; gintBack?: boolean; gintDbg?: string; lineDbg?: string; gintLodMove?: number; meshChunk?: boolean; meshLod?: number; meshLodZ?: number; meshLodZ0?: number; meshRange?: number; meshShed?: number; meshShedMax?: number; meshShedMs?: number; meshCull?: number; meshSort?: number; resMin?: number; moveRes?: number; meshLiteMove?: number; meshLiteFs?: number; meshFast?: boolean; meshFastCull?: number; depthRZ?: boolean; elevCheap?: boolean; bakeLift?: boolean; nearClip?: number; clipK?: number; clipKGl?: number; mem?: boolean; noBld?: boolean; drawHud?: boolean; gpu?: boolean; power?: GpuPowerPreference;
 	gpuKnown?: boolean;   // この端末は以前 WebGPU で描けた（main の oj.gpuOk）＝adapter 取得を粘る
 	noTQ?: boolean; noFade?: boolean; noLx?: boolean; noPt?: boolean; msaa1?: boolean; msaa4?: boolean; fx?: unknown; noFragDepth?: boolean; gndFast?: boolean; quad4?: boolean; cpuElev?: boolean; gpuLog?: boolean; gintBoth?: boolean; terrLod?: boolean; terrSync?: boolean; shedFoot?: boolean;
-	noGint?: boolean; noGintSB?: boolean; noMultiDraw?: boolean; terrainExag?: number; earthM?: number; apiUrl?: string; noMixed?: boolean; noFarTerr?: boolean; hpxTerr?: number; hpxFloor?: boolean; /** 引いた世界の基底を EqualTiles の標高の段彩の絵にする（globe の opts.equalTiles.hypso） */ hpxHypso?: (Pick<HpxHypsoOptions, "ramp" | "land" | "sea" | "seaRamp" | "opacity" | "shade"> & { url: string; /** 写実の色の絵も作る＝引いた地球は写実の色・zoom[0]〜zoom[1] で地図の色へ。clim＝気候場の絵の URL */ real?: { clim?: string | null; shade?: number; zoom?: [number, number] } | null }) | null; groundTiles?: boolean; /** タイル単位の地面の色をタイルごとの絵に焼く（?groundcol=0＝地面アトラスから） */ groundCol?: boolean; /** ?groundatlas=1＝タイルの地面が覆っていてもアトラスの地形を描く（比べる用） */ groundAtlas?: boolean; groundErr?: number; groundWorkers?: number; demWorker?: boolean; /** 標高の頼みを基図の tile worker で（共通の worker・2026-12-10）：groundPorts の口と混み具合 */ ports?: MessagePort[]; n?: number; /** タイル単位の地面を出す下限の zoom（既定 6.5＝それより引くと基底 12 面の段彩の絵）。groundBack＝1 段引いた視点の物を先に作る（?groundback=0 で止める） */ groundMinZ?: number; groundBack?: boolean; noNearTerr?: boolean; r01Zoom?: number; gmax?: number;
+	noGint?: boolean; noGintSB?: boolean; noMultiDraw?: boolean; terrainExag?: number; earthM?: number; apiUrl?: string; noMixed?: boolean; noFarTerr?: boolean; hpxTerr?: number; hpxFloor?: boolean; /** 引いた世界の基底を EqualTiles の標高の段彩の絵にする（globe の opts.equalTiles.hypso） */ hpxHypso?: (Pick<HpxHypsoOptions, "ramp" | "land" | "sea" | "seaRamp" | "opacity" | "shade"> & { url: string; /** 写実の色の絵も作る＝引いた地球は写実の色・zoom[0]〜zoom[1] で地図の色へ。clim＝気候場の絵の URL */ real?: { clim?: string | null; shade?: number; zoom?: [number, number]; /** 写真の面ごとの PMTiles（{f}＝面の番号・EqualTiles の画像の束）＝引いた地球の写実の色を写真で上書き */ photo?: string | null } | null }) | null; groundTiles?: boolean; /** タイル単位の地面の色をタイルごとの絵に焼く（?groundcol=0＝地面アトラスから） */ groundCol?: boolean; /** ?groundatlas=1＝タイルの地面が覆っていてもアトラスの地形を描く（比べる用） */ groundAtlas?: boolean; groundErr?: number; groundWorkers?: number; demWorker?: boolean; /** 標高の頼みを基図の tile worker で（共通の worker・2026-12-10）：groundPorts の口と混み具合 */ ports?: MessagePort[]; n?: number; /** タイル単位の地面を出す下限の zoom（既定 6.5＝それより引くと基底 12 面の段彩の絵）。groundBack＝1 段引いた視点の物を先に作る（?groundback=0 で止める） */ groundMinZ?: number; groundBack?: boolean; noNearTerr?: boolean; r01Zoom?: number; gmax?: number;
 	dem?: TerrainOptions["dem"]; dtm?: TerrainOptions["dtm"]; noTerr?: boolean; terrLazy?: boolean;
 	meshDrain?: number;   // ?meshdrain=MS＝建物メッシュの小片を 1 フレームに時間予算 MS ms ぶん（＋フレームの合間も timer で）当てる。0＝従来の 1 フレーム 1 個
 	warmPar?: number;   // ?warmpar=N＝warmpipe=3 で同時にコンパイルする本数（0＝全部一度に・既定 0・renderer.ts）
@@ -500,6 +500,25 @@ function answerHpxHypso(id: number): void {
 // 開いた直後の 0.5〜1 秒、海だけの灰色の玉が出ていた。待つのは最初の 1 回だけ・最長 HYPSO_HOLD_MS（取れなくても出す）
 const HYPSO_HOLD_MS = 4000;
 let hypsoHoldUntil = 0;
+/** 面ごとの写真（EqualTiles の画像の束・{f}＝面）を W×W の RGBA に組む。Norder k＝log2(W/256) の 4^k 枚を並べる（W < 256 なら Norder 0 を縮める）。無い面は null */
+async function hpxPhotoFaces(tpl: string, W: number): Promise<Array<Uint8ClampedArray | null>> {
+	const { fetchPMTilesAt } = await import("@ortho-earth/core/pmtiles-src");
+	const k = Math.max(0, Math.round(Math.log2(W / 256))), n = 1 << k, T = W / n;
+	return Promise.all(Array.from({ length: 12 }, async (_, f) => {
+		const url = "pmtiles://" + tpl.replace("{f}", String(f));
+		const cv = new OffscreenCanvas(W, W), cx = cv.getContext("2d", { willReadFrequently: true })!;
+		let any = false;
+		try {
+			await Promise.all(Array.from({ length: n * n }, async (_, i) => {
+				const ix = i % n, iy = (i / n) | 0, b = await fetchPMTilesAt(url, k, ix, iy);
+				if (!b) return;
+				const bm = await createImageBitmap(new Blob([b as BlobPart], { type: "image/webp" }), { premultiplyAlpha: "none" });
+				cx.drawImage(bm, ix * T, iy * T, T, T); bm.close(); any = true;
+			}));
+		} catch { return null; }   // その面の束が無い（まだ焼けていない）
+		return any ? cx.getImageData(0, 0, W, W).data : null;
+	}));
+}
 function startHpxHypso(o: NonNullable<RwMsg["hpxHypso"]>, lowMem: boolean) {
 	const r = renderer!, opt: HpxHypsoOptions = { ramp: o.ramp, land: o.land, sea: o.sea, seaRamp: o.seaRamp, opacity: o.opacity, shade: o.shade };
 	hpxHypsoPic = undefined;
@@ -526,8 +545,15 @@ function startHpxHypso(o: NonNullable<RwMsg["hpxHypso"]>, lowMem: boolean) {
 			: await Promise.all(Array.from({ length: 12 }, async (_, f) => { const ch = await Promise.all([0, 1, 2, 3].map(i => dem.tile(1, f * 4 + i))), W1 = ch.find(c => c)?.W; const h = W1 ? hpxParentDem(ch.map(c => c && c.W === W1 ? c.h : null), W1) : null; return h ? { h, W: W1! } : null; }));
 		const W = tiles.find(t => t)?.W;
 		if (!W) throw new Error("no Norder 0 tile");
-		give(buildHpxHypsoAtlas(tiles.map(t => t && t.W === W ? t.h : null), W, o.real ? { ...opt, real: { clim: await clim, shade: o.real.shade } } : opt));
+		const hs = tiles.map(t => t && t.W === W ? t.h : null), cl = await clim;
+		give(buildHpxHypsoAtlas(hs, W, o.real ? { ...opt, real: { clim: cl, shade: o.real.shade } } : opt));
 		console.log(`[hpxHypso] world base = EqualTiles hypso (Norder 0 · ${tiles.filter(t => t).length}/12 faces · ${W}px${o.real ? " · real colours" : ""})`);
+		// 写真（2026-12-17）：面ごとに W×W の写真を組んで、写実の色の上に重ねた絵へ差し替える。取れなければ写実の色のまま
+		if (o.real?.photo) void hpxPhotoFaces(o.real.photo, W).then(photo => {
+			if (renderer !== r || !photo.some(p => p)) return;
+			give(buildHpxHypsoAtlas(hs, W, { ...opt, real: { clim: cl, shade: o.real!.shade, photo } }));
+			console.log(`[hpxHypso] world base: photo on ${photo.filter(p => p).length}/12 faces`);
+		}).catch(e => console.warn("[hpxHypso] photo not loaded", (e as Error)?.message ?? e));
 	};
 	const run = (): void => { load().catch(e => { if (++tries <= 3) setTimeout(run, 2000 * tries); else { console.warn("[hpxHypso] failed — using the standard world hypso", (e as Error)?.message ?? e); give(null); } }); };
 	run();
