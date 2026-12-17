@@ -317,6 +317,12 @@ ok(expandTemplate("https://h/{q}.jpg", 0, 0, 0) === "https://h/0.jpg", "quadkey 
 	ok(windowsKey(groundWindows(tiny, 800, 600)) === k0, "snap: tiny pan keeps the key");
 	ok(windowsKey(groundWindows(big, 800, 600)) !== k0, "snap: half-window pan changes the key");
 	ok(windowsKey(groundWindows({ ...cam0, zoom: 14.6 }, 800, 600)) === k0, "zoom quantized to 1/4 steps (14.5→14.6 same key)");
+	// 引いた地球（窓が 1 周以上）：窓はちょうど −180…180（シェーダが経度を畳む範囲）。旧＝視点の経度を中心に 1 周より広い窓（中心 175° z3 で −56…394）＝
+	// 畳んだ経度が窓の外＝日付変更線の向こうの画像層が窓の端の画素で横に引き延ばされた（2026-12-18）
+	for (const lon of [175, 180, -175, 0]) {
+		const wW = groundWindows({ ...cam0, center: [lon, -20], zoom: 3 }, 1280, 800), wide = wW.filter(w => span(w) >= 359.6);
+		ok(wide.length > 0 && wide.every(w => w[0] === -180 && w[2] === 180), `world zoom, centre ${lon}°: windows a turn wide are −180…180 (${wW.map(w => w[0] + "…" + w[2]).join(", ")})`);
+	}
 	// 宙の注視点（centerAlt）：窓は目から地面までの距離で取る（注視点の zoom のまま＝数 m 四方の窓＝地面が下地の色だった）
 	const camA = { ...cam0, zoom: 24, centerAlt: 100000 }, wA = groundWindows(camA, 800, 600), wZ = groundWindows({ ...cam0, zoom: 24 }, 800, 600);
 	ok(span(wA[0]) > span(wZ[0]) * 1000, `aloft: windows sized by the eye's distance to the ground (${span(wA[0]).toFixed(4)}° vs ${span(wZ[0]).toFixed(7)}°)`);
