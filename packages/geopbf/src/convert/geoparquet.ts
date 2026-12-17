@@ -15,6 +15,7 @@ import { spatialOrder } from "./spatial-order.ts";
 import { hpxNest, hpxToFace, hpxLevelOf, hpxRowGroups, accumulateRep, HPX_KEY_ORDER, HPX_META_KEY } from "./hpx.ts";
 import type { HpxLat, HpxParquetMeta } from "./hpx.ts";
 import { encodeIntGeom } from "./geomint.ts";
+import { buildHpxIdx } from "./hpxidx.ts";
 import type { SpatialOrderKind } from "./spatial-order.ts";
 import { attrFilter } from "./attrs.ts";
 import type { AttrOptions, KeepFn, GeomCtx } from "./types.ts";
@@ -171,6 +172,8 @@ export interface ToGeoParquetOptions extends AttrOptions {
 	/** 描く用の HEALPix の面座標の整数の列（試作・2026-12-17）。1 行＝varint 面の番号（代表点の面）＋geomint と同じ形（座標＝面の座標×2^bits の整数・面の外へもはみ出す）。
 	 *  入力・元の値は緯度経度のまま（WKB の列）で、これは内部の描画用。bits 既定 30（面の一辺 約 4,000 km/2^30＝約 4 mm）・lat 既定 authalic・column 既定 "geom_hpx" */
 	hpxGeometry?: boolean | { bits?: number; lat?: HpxLat; column?: string };
+	/** order "healpix" の時、横に置く描く用の小さな目録（.hpxidx）も作る（結果の hpxIdx）。columns＝描く列（既定＝番号・整数の幾何か WKB・height） */
+	hpxIndex?: boolean | { columns?: string[]; leafGroups?: number };
 	healpix?: { lat?: HpxLat; maxLevel?: number; rows?: number; keyColumn?: string; levelColumn?: string };
 }
 export interface ToGeoParquetStats {
@@ -184,7 +187,7 @@ export interface ToGeoParquetStats {
 	ms: { intGeometry?: number; hpxGeometry?: number; healpix?: number; decode?: number; kernels?: number; wkb?: number; transpose?: number; parquet?: number; total?: number };
 }
 export interface GeoParquetGeo { version: string; primary_column: string; columns: Record<string, GeoColumnMeta> }
-export interface ToGeoParquetResult { buffer: Uint8Array; stats: ToGeoParquetStats; geo: GeoParquetGeo }
+export interface ToGeoParquetResult { buffer: Uint8Array; stats: ToGeoParquetStats; geo: GeoParquetGeo; /** order "healpix" と hpxIndex の時：横に置く描く用の小さな目録（.hpxidx・convert/hpxidx.ts） */ hpxIdx?: Uint8Array }
 
 // opts: { gpu, codec: "zstd"|"gzip"|"none"（既定＝Node は zstd・ブラウザは gzip）, level（zstd・既定 9）, pageSize, rowGroupSize, compress,
 //         geometryName="geometry", bboxColumn=true|"auto"|false, order="str"|"hilbert"|"morton"|"none", include/exclude/excludeAll }
@@ -352,7 +355,8 @@ export async function toGeoParquet(pbf: GeoPBFBase, opts: ToGeoParquetOptions = 
 	const buffer = await writeParquet({ schema, columns, numRows: pbf.length }, { rowGroupSize, ...(hpx ? { rowGroups: hpx.groups } : {}), codec, level: opts.level, pageSize: opts.pageSize, keyValue, createdBy: "geopbf", compress: opts.compress });
 	stats.order = order; stats.codec = codec;
 	stats.ms.parquet = now() - t3; stats.ms.total = now() - t0; stats.bytes = buffer.length;
-	return { buffer, stats, geo };
+	const hpxIdx = hpx && opts.hpxIndex ? buildHpxIdx({ file: buffer }, typeof opts.hpxIndex === "object" ? opts.hpxIndex : {}) : undefined;
+	return { buffer, stats, geo, ...(hpxIdx ? { hpxIdx } : {}) };
 }
 
 

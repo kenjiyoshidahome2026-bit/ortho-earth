@@ -254,7 +254,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 		//   読めなければ null を渡す＝worker が自分で取る。端末の切り出し（# の印）の置き場は worker が自分で読む
 		const here = typeof location !== "undefined" ? location.href : undefined;
 		const seedIndex = [...new Set([rest.baseUrl, ...([] as string[]).concat(rest.extraUrl ?? []), demFirst?.url, rest.ground?.url]
-			.filter((u): u is string => !!u && !u.includes("#")).map(u => { try { return new URL(u, here).href.replace(/\/?$/, "/"); } catch { return ""; } }).filter(Boolean))];
+			.filter((u): u is string => !!u && !u.includes("#") && !/\.(geo)?parquet\/?([?#]|$)/i.test(u)).map(u =>   /* HEALPix 順の GeoParquet（healpix-pq-src）は index.json を持たない＝配らない */ { try { return new URL(u, here).href.replace(/\/?$/, "/"); } catch { return ""; } }).filter(Boolean))];
 		for (const w of tileWorkers) w.postMessage({ type: "hpxInit", ...rest, seedIndex } satisfies TileRequest);
 		const give = (base: string, json: unknown): void => { for (const w of tileWorkers) w.postMessage({ type: "hpxIndexSeed", base, json } satisfies TileRequest); };
 		if (seedIndex.length) void import("./hpx-local.ts").then(h => { for (const b of seedIndex) h.readHpxIndex(b, null, (u, i) => fetch(u, i)).then(j => give(b, j), () => give(b, null)); }, () => { for (const b of seedIndex) give(b, null); });

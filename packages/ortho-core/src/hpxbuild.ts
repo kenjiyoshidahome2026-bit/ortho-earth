@@ -4,6 +4,7 @@ import { smoothTile } from "./hpxsmooth.ts";
 import { hpxToTileFrame } from "./tilegrid.ts";
 import { buildHpxTilePayload, type TilePayload } from "./tilepayload.ts";
 import { createHpxVtSource, combineHpxVtSources, HPX_PARTIAL, hpxTileTime, type HpxVtSource, type HpxVtIndex } from "./healpix-vt-src.ts";
+import { createHpxParquetSource, isHpxParquetUrl } from "./healpix-pq-src.ts";
 import type { Style } from "./build.ts";
 import { neededSourceLayers } from "./decode.ts";
 import type { DecodedTile } from "./tileformat.ts";
@@ -153,7 +154,7 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 /** worker の中で：設定から読み口と組み役を作る */
 export function createHpxBuilder(init: HpxBuildInit): HpxTileBuilder {
 	const main = createHpxVtSource({ baseUrl: init.baseUrl });
-	const extras = ([] as string[]).concat(init.extraUrl ?? []).map(u => createHpxVtSource({ baseUrl: u }));
+	const extras = ([] as string[]).concat(init.extraUrl ?? []).map(u => isHpxParquetUrl(u) ? createHpxParquetSource(u) : createHpxVtSource({ baseUrl: u }));   // HEALPix 順の GeoParquet も足しの束に（healpix-pq-src.ts）
 	const source = extras.length ? combineHpxVtSources(main, extras, e => console.warn("[equalTiles] extra failed", (e as Error)?.message ?? e)) : main;
 	const g = init.ground?.url ? { dem: sharedHpxDem(typeof location !== "undefined" ? new URL(init.ground.url, location.href).href : init.ground.url, { lowMem: !!init.ground.lowMem }), errorPx: init.ground.errorPx, minErrorM: init.ground.minErrorM, maxOrder: init.ground.maxOrder ?? null } : null;
 	const df = init.demFirst?.url ? sharedHpxDem(init.demFirst.url, { lowMem: !!init.demFirst.lowMem }) : null;   // 標高の頼みの口（共通の worker）と同じ読み口・同じ控え
