@@ -18,7 +18,7 @@ const UNDER_REACH_DEG = 9;   // tilecover の UNDER_REACH（0.16 地球半径）
 const lonWiden = (cy: number): number => { const c = Math.cos(Math.min(89.999, Math.abs(cy)) * Math.PI / 180); return Math.pow(2, Math.max(0, Math.floor(Math.log2(1 / c) + 1e-9))); };
 const snapWin = (cx: number, cy: number, hw0: number, hh: number): GroundWindow => {
 	const hw = hw0 >= 180 ? hw0 : hw0 * lonWiden(cy), sy = Math.round(cy / (hw0 / 4)) * (hw0 / 4);
-	if (hw0 < 180 && (hw >= 180 || hw > hw0 && (sy - hh <= -90 || sy + hh >= 90))) return [-180, Math.max(-90, sy - hh), 180, Math.min(90, sy + hh)];
+	if (hw >= 180 || hw > hw0 && (sy - hh <= -90 || sy + hh >= 90)) return [-180, Math.max(-90, sy - hh), 180, Math.min(90, sy + hh)];   // 元から 1 周より広い窓（引いた地球）も −180…180 に（旧＝視点の経度を中心に 1 周より広い窓＝シェーダが −180…180 へ畳んだ経度が窓の外＝日付変更線の向こうの画像層が窓の端の画素で横に引き延ばされた・2026-12-18）
 	const step = hw / 4, sx = Math.round(cx / step) * step;
 	return [sx - hw, Math.max(-90, sy - hh), sx + hw, Math.min(90, sy + hh)];   // 極まで（画像層の極の蓋＝raster.ts buildPoleCapMesh が乗る）
 };
