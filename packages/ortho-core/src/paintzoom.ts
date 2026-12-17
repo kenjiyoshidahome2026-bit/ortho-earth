@@ -17,7 +17,9 @@ export interface PaintZoom { o: ExprOrigin; c?: unknown; a?: unknown; w?: unknow
 	/** その場所の z で出し入れする minzoom（エンジンの z・層の metadata "ortho:lzFade"・2026-12-16）。描き手が minzoom の手前 1 から薄く出す */
 	mz?: number;
 	/** 視点の z（エンジンの z）がこれより小さい間は描かない（層の metadata "ortho:viewMinzoom"・2026-12-17）＝描く一覧から外す（シェーダで細くも薄くもしない） */
-	vz?: number }
+	vz?: number;
+	/** vz を傾きで早める [傾き 0° で早める z, 何度で 0 に戻るか]（層の metadata "ortho:viewMinzoomTilt"・2026-12-17・試し） */
+	vzt?: [number, number] }
 
 // 地物に依らず、実行時の状態（global-state・カメラ・描く所の値）も読まない
 const free = (e: unknown): boolean => {
@@ -44,6 +46,13 @@ export function layerPaintZoom(type: "fill" | "line", paint: Record<string, unkn
 }
 
 /** 今の z（外来の style の目盛り）で評価。c＝RGBA（0〜1・不透明度を掛けた値）｜null・hw＝半幅（CSS px）｜null・off＝ずらし（CSS px・右が正）｜null */
+/** 視点の z がこれ未満なら描かない（pz.vz・傾きで早める pz.vzt を掛けた後・0.5 刻み）。NaN＝いつも描く。pitch はラジアン */
+export function viewMinzoomOf(pz: PaintZoom | null | undefined, pitch: number): number {
+	if (pz?.vz == null) return NaN;
+	if (!pz.vzt) return pz.vz;
+	const deg = (pitch || 0) * 180 / Math.PI, k = Math.max(0, 1 - deg / pz.vzt[1]);
+	return Math.round((pz.vz - pz.vzt[0] * k) * 2) / 2;
+}
 export function evalPaintZoom(pz: PaintZoom, zoom: number): { c: number[] | null; hw: number | null; off: number | null } {
 	const ctx: ExprContext = { zoom, props: {}, geom: null, vars: {}, origin: pz.o };
 	let c: number[] | null = null, hw: number | null = null, off: number | null = null;

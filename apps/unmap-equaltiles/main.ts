@@ -17,7 +17,7 @@ import { savedCells, cellsCenter, AREA_ORDER } from "./area-cells.ts";
 import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, GSI_ATTRIBUTION, PLATEAU_ATTRIBUTION, lod2Attribution, equalTilesTerrain, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
 import { NAME_LANGS, NAME_LANG_LABEL, isNameLang } from "./style.ts";
 import type { NameLang } from "./style.ts";
-import { setNameLang } from "./style.ts";
+import { setNameLang, tiltCapAt } from "./style.ts";
 import { BUILDINGS_ALPHA, BUILDINGS_EDGE, BUILDINGS_HEIGHT_ZOOM, BUILDINGS_MINZOOM, BUILDINGS_RANGE, COLORS, MINOR_ORDER, MINOR_VIEW_ZOOM, SEA, SEA_HYPSO_COLOR, WORLD_REAL_ZOOM, WORLD_SHADE, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href, { low: /[?&]lowmem=1/.test(location.search) || (!/[?&]lowmem=0/.test(location.search) && lowMem(navigator)) });   // ローエンド機は PLATEAU なし（globe の LOW_MEM と同じ判定）
@@ -160,6 +160,8 @@ if (card) {
 			debugGlobals: Q.get("debug") === "1" || Q.has("stoplog"),
 		});
 		dismissBoot();
+		// ズームで傾きの上限（試し ?tiltcap=1・値は style.ts の TILT_CAP_BY_ZOOM）
+		if (Q.get("tiltcap") === "1") map.setCameraUpdate(v => ({ pitch: Math.min(v.pitch, tiltCapAt(v.zoom)) }));   // setConstrain は中心とズームしか見ない＝傾きは setCameraUpdate
 		// 段彩と陰影は同じ標高の源（relief-dem）を共有する＝標高のタイルは 1 回だけ取る。段彩が下・陰影が上
 		if (shade > 0 || hypso > 0) void Promise.resolve().then(() => {
 			// EqualTiles の標高は配信の下限 z5＝画像タイル層が先に取る粗い祖先（3 段上）を z5 で止める（2026-12-03・実機：z15→z6 に引くと、祖先の z3〜4 の材料が

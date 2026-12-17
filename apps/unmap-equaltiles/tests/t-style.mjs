@@ -1,6 +1,6 @@
 // EqualTiles の style：焼いた層だけを読む・破線なし・下地の style がエンジンの読み替えで落ちない
 import { splitMapLibreStyle, validateMLStyle } from "../../../packages/ortho-core/src/mlstyle.ts";
-import { equalTilesStyle, backdropStyle, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, MINOR_VIEW_ZOOM, BUILDINGS_MINZOOM, FINE_ROAD_VIEW_ZOOM } from "../style.ts";
+import { equalTilesStyle, backdropStyle, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, MINOR_VIEW_ZOOM, BUILDINGS_MINZOOM, FINE_ROAD_VIEW_ZOOM, tiltCapAt } from "../style.ts";
 import { buildTileDrawList } from "../../../packages/ortho-core/src/build.ts";
 import { reliefRamp, reliefAt } from "../../../packages/globe/src/colorrelief.ts";
 let fail = 0;
@@ -53,4 +53,6 @@ ok("段彩の不透明度は 0〜1", HYPSO > 0 && HYPSO <= 1);
 	ok("地名：英語は name:en → name", en.length === loc.length && en.every(t => t === '["coalesce",["get","name:en"],["get","name"]]'));
 	ok("地名：英語の後に作っても現地語へ戻る", txt(equalTilesStyle("local")).every(t => t === '["get","name"]'));
 }
+ok("傾きの上限（試し ?tiltcap=1）：z10 45°・z12 60°・z14 75°・間は線形・外は端の値", tiltCapAt(8) === 45 && tiltCapAt(11) === 52.5 && tiltCapAt(12) === 60 && tiltCapAt(13) === 67.5 && tiltCapAt(18) === 75);
+ok("既定（旗なし）は細い道を傾きで早めない", !equalTilesStyle().layers.some(l => l.metadata?.["ortho:viewMinzoomTilt"]));
 process.exit(fail ? 1 : 0);

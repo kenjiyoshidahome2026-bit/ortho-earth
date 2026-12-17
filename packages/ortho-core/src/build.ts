@@ -658,7 +658,7 @@ function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, si
 			// ＝今の z で 0 でも角の継ぎ（tS/tE）を持つ・シェーダの破線と並べる（GL2 の線分プールの語 6 が空く）
 			const pzL = eo ? layerPaintZoom("line", L.paint, eo) : null;
 			if (pzL && L.minzoom != null && L.metadata?.["ortho:lzFade"]) pzL.mz = L.minzoom;
-			const vz = L.metadata?.["ortho:viewMinzoom"]; if (pzL && typeof vz === "number") pzL.vz = vz;   // 視点の z で描く一覧から外す（2026-12-17）   // その場所の z で出し入れ（2026-12-16）＝minzoom は入口でエンジンの z に直っている（描き手の z と同じ目盛り）
+			const vz = L.metadata?.["ortho:viewMinzoom"]; if (pzL && typeof vz === "number") { pzL.vz = vz; const vt = L.metadata?.["ortho:viewMinzoomTilt"]; if (Array.isArray(vt)) pzL.vzt = [+vt[0], +vt[1]]; }   // 視点の z で描く一覧から外す（2026-12-17）   // その場所の z で出し入れ（2026-12-16）＝minzoom は入口でエンジンの z に直っている（描き手の z と同じ目盛り）
 			const uOff = !!(off && pzL?.of != null);
 			// 端と継ぎ（S-P1-1）：丸でない層だけ線分に隣の点 [P0, P3] を添える。ずらす層（line-offset・line-gap-width）は今は丸のまま（角の継ぎは miterSlides）
 			const cj = lineCapJoin(L.layout, zL, eo), jf = !off && cj & 15 ? B.jf : null; if (jf) jf.n = 0;

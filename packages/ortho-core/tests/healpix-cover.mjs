@@ -1,6 +1,6 @@
 // t-healpix-cover: HEALPix のタイル選び（src/healpix-cover.ts）の検定。
 // 守るもの：選んだタイルは重ならない（祖先と子孫が同居しない）／画面に映る地面の点はどれかのタイルに入る（抜け無し）／近い所ほど細かい段／枚数がメルカトルの選抜と同じ桁／sticky でばたつかない
-import { selectHpxLOD } from "../src/healpix-cover.ts";
+import { selectHpxLOD, tiltLod } from "../src/healpix-cover.ts";
 import { selectLOD } from "../src/tilecover.ts";
 import { cameraState, unproject } from "../src/camera.ts";
 import { lonLatToNest, hpxId } from "../src/healpix.ts";
@@ -97,5 +97,16 @@ for (const [name, cam] of cams) {
 		for (let y = 0; y <= H * 0.4; y += 0.5) for (let x = 0; x <= W; x += 40) { const ll = unproject(st, x, y); if (!ll) continue; tot++; if (!sel.some(t => lonLatToNest(ll[0], ll[1], t.order) === t.npix)) miss++; }
 	}
 	ok(tot > 100 && miss === 0, `低い目で地平線の手前の地面に抜けが無い（${miss}/${tot} 点）`);
+}
+{	// 中ズームで傾けた時の段の緩和（tiltLod・試し ?tilt=1）：既定は切＝選びは今まで通り・A は注視点の段より細かくしない・B/C は奥ほど粗く・nearz は手前だけ細かく
+	const cam = { center: [7.75, 46.02], zoom: 12, pitch: 75 * Math.PI / 180, bearing: 0, dpr: 1 };
+	const sel = o => { Object.assign(tiltLod, { a: false, b: 0, b0: 1, c: false, cPitch: 60, cK: 8, nearZ: 0 }, o); const r = selectHpxLOD(cam, W, H, OPT); Object.assign(tiltLod, { a: false, b: 0, c: false, nearZ: 0 }); return r; };
+	const key = l => l.map(t => hpxId(t.order, t.npix)).sort().join();
+	const off = sel({}), plain = selectHpxLOD(cam, W, H, OPT), abc = sel({ a: true, b: 2, c: true }), near = sel({ a: true, b: 2, c: true, nearZ: 1 });
+	const top = l => Math.max(...l.map(t => t.order)), oc = (() => { let o = 0; while (Math.sqrt(Math.PI / 3) / 2 ** o * 2 ** cam.zoom * 512 / (2 * Math.PI) > OPT.tilePx) o++; return o; })();
+	ok(key(off) === key(plain), "tiltLod が切＝選びは今まで通り");
+	ok(top(abc) <= oc && top(plain) > oc, `A：注視点の段（N${oc}）より細かくしない（切 N${top(plain)}→ N${top(abc)}）`);
+	ok(abc.length < plain.length, `A・B・C で枚数が減る（${plain.length} → ${abc.length}）`);
+	ok(top(near) > top(abc) && near.length > abc.length, `nearz：手前だけ 1 段細かく（N${top(abc)}→N${top(near)}・${abc.length}→${near.length} 枚）`);
 }
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);

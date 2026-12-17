@@ -61,6 +61,14 @@ export const MINOR_ORDER = 11, MINOR_VIEW_ZOOM = 13.5;
  *  タイルの段では Norder 12 のタイルだけが持つ（下の minzoom＝MINOR_MINZOOM で Norder 10 のタイルから外す）・視点の z がこれ未満の間は描く一覧から外す */
 export const FINE_ROAD_VIEW_ZOOM = { minor: 14, service: 15, path: 16 };
 const SERVICE_KINDS = ["service", "pedestrian"];
+/** 傾きの浅い視点では細い道を早めに出す（2026-12-17 Kenji「チルトがない場合は少し細かい道を書いてもそんなに問題ない」・試し ?tlD=1）：
+ *  傾き 0° で FINE_ROAD_VIEW_ZOOM より early 早く、upTo° までに今の値へ戻す（間は線形・0.5 刻みに丸める）。描き手が層ごとに読む（metadata "ortho:viewMinzoomTilt"） */
+export const FINE_ROAD_TILT = { early: 1, upTo: 30 };
+/** ズームで傾きの上限を決める（2026-12-17 Kenji「Apple Map は中間ズームで深いチルトを許していない」・試し ?tiltcap=1）：[z, 度] の間は線形・外は端の値 */
+export const TILT_CAP_BY_ZOOM: [number, number][] = [[10, 45], [12, 60], [14, 75]];
+export const tiltCapAt = (z: number): number => { const T = TILT_CAP_BY_ZOOM; if (z <= T[0][0]) return T[0][1]; for (let i = 1; i < T.length; i++) if (z <= T[i][0]) return T[i - 1][1] + (T[i][1] - T[i - 1][1]) * (z - T[i - 1][0]) / (T[i][0] - T[i - 1][0]); return T[T.length - 1][1]; };
+const TILT_ROADS = typeof location !== "undefined" && /[?&]tlD=1/.test(location.search);
+const fineMeta = (vz: number): Record<string, unknown> => ({ ...ZOOM_LIVE, "ortho:viewMinzoom": vz, ...(TILT_ROADS ? { "ortho:viewMinzoomTilt": [FINE_ROAD_TILT.early, FINE_ROAD_TILT.upTo] } : {}) });
 const kindIs = (...k: string[]): unknown[] => k.length === 1 ? ["==", ["get", "kind"], k[0]] : ["in", ["get", "kind"], ["literal", k]];
 const C = COLORS;
 // 線幅を今の z で毎フレーム決める（ortho:origin＝ml の層だけ、描き手がズーム連続の式で焼いた線幅を上書きする＝paintzoom.ts）。印が無いと幅はタイルの段の z（Norder＋3）で焼いたまま＝z17 から先で太らない
@@ -161,10 +169,10 @@ export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; s
 		//   ①トンネル（is_tunnel）は地上の道の下に、薄く（不透明度 0.35・縁なし）描く＝山を抜ける線が地上の道に見えない。破線にはしない（紙の遺物）
 		//   ②幅は z15 で止めず z20 まで太らせる（寄った時に線が細い糸にならない）③幹線と高速には縁（少し濃い色・1 px 広い）を下に敷く
 		{ id: "road-tunnel", type: "line", metadata: TUNNEL_META, "source-layer": "roads", minzoom: 12, filter: ["all", kindIs("highway", "major_road", "minor_road"), TUNNEL], paint: { "line-color": C.major, "line-opacity": 0.35, "line-width": W([12, 0.8], [15, 2.4], [17, 5], [18, 6.5], [20, 9]) } },
-		{ id: "road-path", type: "line", metadata: { ...ZOOM_LIVE, "ortho:viewMinzoom": FINE_ROAD_VIEW_ZOOM.path }, "source-layer": "roads", minzoom: MINOR_MINZOOM, filter: ["all", kindIs("path"), NOT_TUNNEL], paint: { "line-color": C.path, "line-width": W([14, 0.5], [15, 0.9], [17, 1.6], [20, 4]) } },
+		{ id: "road-path", type: "line", metadata: fineMeta(FINE_ROAD_VIEW_ZOOM.path), "source-layer": "roads", minzoom: MINOR_MINZOOM, filter: ["all", kindIs("path"), NOT_TUNNEL], paint: { "line-color": C.path, "line-width": W([14, 0.5], [15, 0.9], [17, 1.6], [20, 4]) } },
 		// 細い道（住宅地の道）は Norder 11 のタイル（＝z14 相当）から：焼きは Norder 10 から持つが、その段は平らな視点で z12.7・傾けると z11 台から選ばれ、市街が細い線で埋まった（本人 2026-11-30「z=12 あたりで細かい道路を出しすぎ」）
-		{ id: "road-service", type: "line", metadata: { ...ZOOM_LIVE, "ortho:viewMinzoom": FINE_ROAD_VIEW_ZOOM.service }, "source-layer": "roads", minzoom: MINOR_MINZOOM, filter: ["all", kindIs("minor_road"), ["in", ["get", "kind_detail"], ["literal", SERVICE_KINDS]], NOT_TUNNEL], paint: { "line-color": C.minor, "line-width": W([12, 0.5], [14, 1.0], [15, 1.8], [17, 4], [18, 5], [20, 7]) } },
-		{ id: "road-minor", type: "line", metadata: { ...ZOOM_LIVE, "ortho:viewMinzoom": FINE_ROAD_VIEW_ZOOM.minor }, "source-layer": "roads", minzoom: MINOR_MINZOOM, filter: ["all", kindIs("minor_road"), ["!", ["in", ["get", "kind_detail"], ["literal", SERVICE_KINDS]]], NOT_TUNNEL], paint: { "line-color": C.minor, "line-width": W([12, 0.5], [14, 1.0], [15, 1.8], [17, 4], [18, 5], [20, 7]) } },
+		{ id: "road-service", type: "line", metadata: fineMeta(FINE_ROAD_VIEW_ZOOM.service), "source-layer": "roads", minzoom: MINOR_MINZOOM, filter: ["all", kindIs("minor_road"), ["in", ["get", "kind_detail"], ["literal", SERVICE_KINDS]], NOT_TUNNEL], paint: { "line-color": C.minor, "line-width": W([12, 0.5], [14, 1.0], [15, 1.8], [17, 4], [18, 5], [20, 7]) } },
+		{ id: "road-minor", type: "line", metadata: fineMeta(FINE_ROAD_VIEW_ZOOM.minor), "source-layer": "roads", minzoom: MINOR_MINZOOM, filter: ["all", kindIs("minor_road"), ["!", ["in", ["get", "kind_detail"], ["literal", SERVICE_KINDS]]], NOT_TUNNEL], paint: { "line-color": C.minor, "line-width": W([12, 0.5], [14, 1.0], [15, 1.8], [17, 4], [18, 5], [20, 7]) } },
 		{ id: "rail-tunnel", type: "line", metadata: TUNNEL_META, "source-layer": "roads", minzoom: 12, filter: ["all", kindIs("rail"), TUNNEL], paint: { "line-color": C.rail, "line-opacity": 0.3, "line-width": W([12, 0.8], [15, 1.4], [17, 2.2], [20, 5]) } },
 		{ id: "rail", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("rail"), NOT_TUNNEL], paint: { "line-color": C.rail, "line-width": W([8, 0.4], [12, 0.9], [15, 1.4], [17, 2.2], [20, 5]) } },
 		{ id: "road-major-casing", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", minzoom: 13, filter: ["all", kindIs("major_road"), NOT_TUNNEL], paint: { "line-color": C.casing, "line-width": W([13, 2.8], [15, 4.6], [17, 9], [18, 10.5], [20, 13.5]) } },

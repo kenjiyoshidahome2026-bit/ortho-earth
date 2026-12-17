@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { buildTileDrawList, paintFast } from "../src/build.ts";
 import { mergeTiles, chopDash } from "../src/scene.ts";
 import { normalizeMLLayer } from "../src/mlstyle.ts";
-import { layerPaintZoom, evalPaintZoom } from "../src/paintzoom.ts";
+import { layerPaintZoom, evalPaintZoom, viewMinzoomOf } from "../src/paintzoom.ts";
 import { readFileSync } from "node:fs";
 import { LINE_VS, LINE_MD_VS, FILL_VS, FILL_MD_VS } from "../src/gl/glsl.ts";
 let n = 0;
@@ -136,5 +136,13 @@ t("setPaintProperty の速い道：地物に依らない新しい値だけ・形
 	assert.equal(F("symbol", {}, { "text-color": "#f00" }, "text-color"), null);
 	const src = f => readFileSync(new URL(f, import.meta.url), "utf8");
 	assert.equal(src("../src/gl/renderer.ts").match(/setPz\((md!\.)?(fill|line)Prog, pzOver\.get\((e|d)\.li\) \?\? (e|d)\.pz, cam\);/g).length, 4);   // 層の上書きを先に読む
+});
+t("視点の z の出し始め（vz）を傾きで早める（vzt・試し ?tlD=1）", () => {
+	const D = Math.PI / 180;
+	assert.ok(Number.isNaN(viewMinzoomOf(null, 0)) && Number.isNaN(viewMinzoomOf({}, 0)));   // vz 無し＝いつも描く
+	assert.equal(viewMinzoomOf({ vz: 15 }, 0), 15);   // vzt 無し＝今まで通り
+	assert.equal(viewMinzoomOf({ vz: 15, vzt: [1, 30] }, 0), 14);   // 真上＝1 早い
+	assert.equal(viewMinzoomOf({ vz: 15, vzt: [1, 30] }, 15 * D), 14.5);   // 半ば＝0.5 刻み
+	assert.equal(viewMinzoomOf({ vz: 15, vzt: [1, 30] }, 45 * D), 15);   // 30° 以上＝今の値
 });
 console.log(`paintzoom: ${n} PASS`);
