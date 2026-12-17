@@ -75,11 +75,11 @@ async function tint(bm: ImageBitmap, z: number, gray: boolean, tile?: { f: numbe
 	if (cloud) {
 		const W = cv.width, bl = new OffscreenCanvas(W, W), bx = bl.getContext("2d", { willReadFrequently: true })!;
 		cx.putImageData(im, 0, 0); bx.filter = `blur(${Math.max(1.5, 4 - z * 0.5)}px)`; bx.drawImage(cv, 0, 0);   // 雲の下で滲む灯（引いた段ほど 1 画素が広い＝ぼかしは小さく）
-		const B = bx.getImageData(0, 0, W, W).data, C = cloud.data, op = cloud.op;
+		const B = bx.getImageData(0, 0, W, W).data, C = cloud.data;
 		for (let i = 0; i < d.length; i += 4) {
 			const c = C[i] / 255; if (c <= 0.004) continue;
-			const dim = 1 - 0.45 * c, a = c * op;
-			for (let k = 0; k < 3; k++) { const l = (d[i + k] * (1 - c) + B[i + k] * c) * dim; d[i + k] = l + (CLOUD_RGB[k] - l) * a; }
+			const dim = 1 - 0.45 * c;
+			for (let k = 0; k < 3; k++) d[i + k] = (d[i + k] * (1 - c) + B[i + k] * c) * dim;   // 雲の色そのものは別の層（mountClouds）
 		}
 	}
 	if (sun && tile) {   // 昼の側を透明に（灯の濃さ＝太陽高度の smoothstep）
@@ -101,7 +101,7 @@ function nightPort(base: string, gray: boolean, sun?: SunAt, clouds?: CloudOpts 
 	const ch = new MessageChannel(), port = ch.port1, arch = new Map<number, PMTiles>(), live = new Set<number>();
 	const face = (f: number): PMTiles => { if (!arch.has(f)) arch.set(f, new PMTiles(`${base}/face${f}.pmtiles`)); return arch.get(f)!; };
 	const carch = new Map<number, PMTiles>(), cface = (f: number): PMTiles => { if (!carch.has(f)) carch.set(f, new PMTiles(`${clouds!.base}/face${f}.pmtiles`)); return carch.get(f)!; };
-	port.postMessage({ type: "info", info: { hpx: true, tileSize: 256, minZoom: 0, maxZoom: MAX_ORDER, bbox: null, attribution: clouds ? `${ATTR} · Clouds: NASA GIBS / Suomi NPP VIIRS 2016-09-20` : ATTR, name: "Black Marble 2016" } });
+	port.postMessage({ type: "info", info: { hpx: true, tileSize: 256, minZoom: 0, maxZoom: MAX_ORDER, bbox: null, attribution: ATTR, name: "Black Marble 2016" } });
 	port.onmessage = async e => {
 		const { id, z, x, y, abort } = (e.data || {}) as { id: number; z: number; x: number; y: number; abort?: boolean };
 		if (abort) { live.delete(id); return; }
@@ -173,4 +173,54 @@ export function nightifyStyle<S extends { layers: Layer[] }>(style: S): S {
 		}
 	}
 	return style;
+}
+
+// ---- 全球の雲の層（2026-12-18 Kenji「雲は全球入れていいんじゃない？」）：夜の灯とは別の raster の層（同じ雲量の束）。
+//   昼＝白い雲（濃い所で DAY_OP）・夜＝暗い青灰色（濃い所で op＝?cloudop）。mode：day＝全部昼・night＝全部夜・sun＝太陽高度で混ぜる（薄明 0°〜−12°）。
+//   寄ると ?cloudz=a,b（既定 3.5,5）で消える。北極の撮っていない所は雲なし
+export let CLOUD_FULL = 3.5, CLOUD_END = 5;
+export function setCloudZoom(a: number, b: number): void { if (Number.isFinite(a) && Number.isFinite(b) && b > a) { CLOUD_FULL = a; CLOUD_END = b; } }
+const DAY_RGB = [250, 251, 253], DAY_OP = 0.82, CLOUD_ATTR = "Clouds: NASA GIBS / Suomi NPP VIIRS 2016-09-20";
+function cloudPort(base: string, mode: "day" | "night" | "sun", nightOp: number, sun?: SunAt): MessagePort {
+	const ch = new MessageChannel(), port = ch.port1, arch = new Map<number, PMTiles>(), live = new Set<number>();
+	const face = (f: number): PMTiles => { if (!arch.has(f)) arch.set(f, new PMTiles(`${base}/face${f}.pmtiles`)); return arch.get(f)!; };
+	port.postMessage({ type: "info", info: { hpx: true, tileSize: 256, minZoom: 0, maxZoom: MAX_ORDER, bbox: null, attribution: CLOUD_ATTR, name: "Clouds" } });
+	const s0 = Math.sin(TWI[0] * Math.PI / 180), s1 = Math.sin(TWI[1] * Math.PI / 180);
+	port.onmessage = async e => {
+		const { id, z, x, y, abort } = (e.data || {}) as { id: number; z: number; x: number; y: number; abort?: boolean };
+		if (abort) { live.delete(id); return; }
+		live.add(id);
+		const n = 2 ** z, f = Math.floor(x / n), ix = x - f * n;
+		try {
+			const r = await face(f).getZxy(z, ix, y);
+			if (!live.has(id)) return;
+			if (!r) { live.delete(id); port.postMessage({ id, bitmap: null }); return; }
+			const W = 256, C = await decodeData(r.data, W), cv = new OffscreenCanvas(W, W), cx = cv.getContext("2d")!, im = cx.createImageData(W, W), d = im.data;
+			const N = W * n, sd = sun ? Math.sin(sun.lat) : 0, cdl = sun ? Math.cos(sun.lat) : 0;
+			for (let row = 0; row < W; row++) for (let col = 0; col < W; col++) {
+				const i = (row * W + col) * 4, c = C[i] / 255; if (c <= 0.004) continue;
+				let nw = mode === "night" ? 1 : 0;
+				if (mode === "sun" && sun) {
+					const [la, lo] = xyf2ll((ix * W + col + 0.5) / N, (y * W + row + 0.5) / N, f);
+					const sa = Math.sin(la) * sd + Math.cos(la) * cdl * Math.cos(lo - sun.lon), k = Math.max(0, Math.min(1, (sa - s0) / (s1 - s0)));
+					nw = k * k * (3 - 2 * k);
+				}
+				for (let k = 0; k < 3; k++) d[i + k] = DAY_RGB[k] + (CLOUD_RGB[k] - DAY_RGB[k]) * nw;
+				d[i + 3] = Math.round(255 * c * (DAY_OP + (nightOp - DAY_OP) * nw));
+			}
+			cx.putImageData(im, 0, 0);
+			const bitmap = await createImageBitmap(cv, { premultiplyAlpha: "none" });
+			if (!live.delete(id)) { bitmap.close(); return; }
+			port.postMessage({ id, bitmap }, [bitmap]);
+		} catch { live.delete(id); port.postMessage({ id, bitmap: null }); }
+	};
+	return ch.port2;
+}
+export async function mountClouds(map: NightMap, base: string, mode: "day" | "night" | "sun", nightOp: number, sunMs: number | null = null): Promise<void> {
+	let sun: SunAt | undefined;
+	if (mode === "sun" && sunMs != null) { const { sunSubpoint } = await import("@ortho-earth/ephem/sun"); const [lon, lat] = sunSubpoint(sunMs); sun = { lon, lat }; }
+	const op = (): number => Math.max(0, Math.min(1, (CLOUD_END - map.cam.zoom) / (CLOUD_END - CLOUD_FULL)));
+	let o = op();
+	await map.raster.add("clouds", { port: cloudPort(base.replace(/\/+$/, ""), mode, nightOp, sun) }, { order: "over", opacity: o, visible: o > 0.001, rank: 1002, poleCaps: false, hideFills: false, ...rasterDprBias() });
+	map.onFrame(() => { const v = op(); if (Math.abs(v - o) < 0.002) return; o = v; map.raster.set("clouds", { opacity: v, visible: v > 0.001 }); });
 }

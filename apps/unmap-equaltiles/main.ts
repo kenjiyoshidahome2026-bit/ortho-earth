@@ -18,7 +18,7 @@ import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, GSI_ATTRIBUTION, 
 import { NAME_LANGS, NAME_LANG_LABEL, isNameLang } from "./style.ts";
 import type { NameLang } from "./style.ts";
 import { setNameLang, tiltCapAt } from "./style.ts";
-import { mountNight, nightifyStyle, setNightGain, setNightZoom } from "./night.ts";
+import { mountClouds, mountNight, nightifyStyle, setCloudZoom, setNightGain, setNightZoom } from "./night.ts";
 import { BUILDINGS_ALPHA, BUILDINGS_EDGE, BUILDINGS_HEIGHT_ZOOM, BUILDINGS_MINZOOM, BUILDINGS_RANGE, COLORS, MINOR_ORDER, MINOR_VIEW_ZOOM, SEA, SEA_HYPSO_COLOR, WORLD_REAL_ZOOM, WORLD_SHADE, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href, { low: /[?&]lowmem=1/.test(location.search) || (!/[?&]lowmem=0/.test(location.search) && lowMem(navigator)) });   // ローエンド機は PLATEAU なし（globe の LOW_MEM と同じ判定）
@@ -33,11 +33,13 @@ const NIGHT_Q = Q.get("night") ?? "", NIGHT = Q.has("night") ? (/^color/.test(NI
 /** ?night=sun（＝gray-sun）／color-sun＝本物の昼夜（夜の側だけ灯・昼の側は写真＋地図・薄明でなめらかに）。時刻＝今・?t=2026-12-18T12:00Z で上書き */
 const NIGHT_SUN_MS = NIGHT && /sun$/.test(NIGHT_Q) ? (Q.get("t") && Number.isFinite(Date.parse(Q.get("t")!)) ? Date.parse(Q.get("t")!) : Date.now()) : null;
 if (NIGHT && Q.has("nightgain")) setNightGain(+Q.get("nightgain")!);   // ?nightgain=0＝持ち上げなし・1＝既定・2＝倍の倍
+if (Q.get("cloudz")) { const [a, b] = Q.get("cloudz")!.split(",").map(Number); setCloudZoom(a, b); }
 if (NIGHT && Q.get("nightz")) { const [a, b] = Q.get("nightz")!.split(",").map(Number); setNightZoom(a, b); }
 const NIGHT_BASE = NIGHT ? new URL((Q.get("nightsrc") || `${import.meta.env.BASE_URL}local/night/${NIGHT}`).replace(/\/+$/, ""), location.href).href : null;
 /** 夜の間の月明かりの雲（2026-12-18 Kenji「夜になってるシーンは雲でも入れてみますか？」）：NASA GIBS の VIIRS 真の色（2016-09-20）から、雲のない地表（Blue Marble NG）より白い所を雲として抜いた雲量。
  *  ?clouds=0＝切る・?cloudop=0..1＝濃い雲の濃さ（既定 0.4）・?cloudsrc=＝置き場（既定 /local/night/clouds） */
-const NIGHT_CLOUDS = NIGHT && Q.get("clouds") !== "0" ? { base: new URL((Q.get("cloudsrc") || `${import.meta.env.BASE_URL}local/night/clouds`).replace(/\/+$/, ""), location.href).href, op: Math.max(0, Math.min(1, +(Q.get("cloudop") ?? 0.4) || 0)) } : null;
+const CLOUDS_ON = Q.get("clouds") !== "0" && (Q.has("night") || Q.has("s2"));   // 全球の雲（12/18 Kenji「雲は全球入れていいんじゃない？」）＝?night でも ?s2 だけでも
+const NIGHT_CLOUDS = CLOUDS_ON ? { base: new URL((Q.get("cloudsrc") || `${import.meta.env.BASE_URL}local/night/clouds`).replace(/\/+$/, ""), location.href).href, op: Math.max(0, Math.min(1, +(Q.get("cloudop") ?? 0.4) || 0)) } : null;
 const ONLINE = Q.get("online") !== "0";
 // 地名の言語（現地語か英語＝束は name と name:en だけ）。?names= → 覚えた物 → 現地語。替えたら覚えて読み直す（EqualTiles の層は起動時に組む）
 const NAMES_KEY = "unmap-eqt.names";
@@ -180,7 +182,8 @@ if (card) {
 		dismissBoot();
 		// 地図⇔写真のスライダー（試し・?s2＝/local/s2・?s2=<置き場>・?s2t=0..1＝始めの濃さ・?s2max=9＝写真を Norder 9 で止める＝軽い版の見え方）
 		if (Q.has("s2")) void import("./s2-blend.ts").then(m => m.mountS2Blend(map as never, S2_BASE!, Math.max(0, Math.min(1, +(Q.get("s2t") ?? 0.5) || 0)), Math.max(0, Math.min(11, +(Q.get("s2max") ?? 11) | 0)))).catch(e => console.error("[unmap-equaltiles] s2 blend failed", e));
-		if (NIGHT_BASE) void mountNight(map as never, NIGHT_BASE, NIGHT === "gray", NIGHT_SUN_MS, NIGHT_CLOUDS).catch(e => console.error("[unmap-equaltiles] night failed", e));
+		if (NIGHT_BASE) void mountNight(map as never, NIGHT_BASE, NIGHT === "gray", NIGHT_SUN_MS, NIGHT ? NIGHT_CLOUDS : null).catch(e => console.error("[unmap-equaltiles] night failed", e));
+		if (NIGHT_CLOUDS) void mountClouds(map as never, NIGHT_CLOUDS.base, !NIGHT ? "day" : NIGHT_SUN_MS != null ? "sun" : "night", NIGHT_CLOUDS.op, NIGHT_SUN_MS).catch(e => console.warn("[clouds]", e));
 		// ズームで傾きの上限（試し ?tiltcap=1・値は style.ts の TILT_CAP_BY_ZOOM）
 		// 頼まれた傾き（want）と、今の z で許す傾き（eff）を分けて持つ＝引いて上限で下がった傾きが、寄ると頼まれた値まで戻る（2026-12-17 Kenji「傾きの上限はバグってる」：
 		//   旧＝上限で切った値をそのまま地図の傾きにしていた＝z11 で 52.5° に下がると z13 へ寄っても 52.5° のまま戻らなかった）。傾きが前に返した eff からも、前に渡された値からも動いた時だけ「頼まれた」とみなす（easeTo は毎こま同じ傾きを渡し直す）
