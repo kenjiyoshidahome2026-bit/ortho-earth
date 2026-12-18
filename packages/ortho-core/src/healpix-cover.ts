@@ -34,6 +34,8 @@ export interface SelectHpxOptions {
 	near?: boolean;
 	/** 視点の z → その z で注視点に選ぶ最も細かい段（段飛ばしの束＝hpxLevelOrder）。無い時は tilePx と画面の式から出す（tiltLod の A・B・C が使う） */
 	zOrder?: ((zoom: number) => number) | null;
+	/** 奥ほど粗く（tiltLod の B と同じ式を、旗によらずこの呼び手だけに掛ける）：目からの距離が注視点までの距離の b0 倍を超えたら、距離が倍になるごとに 1 段粗く、最大 b 段（2026-12-19 Kenji「奥の DEM タイルは粗く」＝地面だけ） */
+	farLod?: { b: number; b0?: number } | null;
 	/** 地形のリフト球の半径（既定 1＝海面）。注視点の地面の高さ＝高い地面（南極の氷 3 km）は海面の球より手前・上に映る＝海面で測ると画面の下端の
 	 *  タイルが「画面の外」として落ち、下端に地面の抜け（灰色の三角）が出た（2026-12-04 実機）。標本と縁を海面とこの球の両方で測って合わせる */
 	groundR?: number;
@@ -53,7 +55,7 @@ export const selCss = { on: false };
  *  zMax：これ以上の z では使わない（中ズームの緩和・寄った視点は基本の z のまま。2026-12-17 エジプト z18.88・75° で建物と道が消えた） */
 export const tiltLod = { a: false, b: 0, b0: 1, c: false, cPitch: 60, cK: 8, zMax: 15, gUp: 0 };
 const tiltOn = (zoom: number): boolean => (tiltLod.a || tiltLod.b > 0 || tiltLod.c) && zoom < tiltLod.zMax;
-export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, maxOrderAt = null, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false, groundR = 1, farR = groundR, stride = 1, farPx = 0, farRel = 0, contentMaxZoom = null, maxScreenPx = 0, zOrder = null }: SelectHpxOptions = {}): HpxTile[] {
+export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, maxOrderAt = null, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false, groundR = 1, farR = groundR, stride = 1, farPx = 0, farRel = 0, contentMaxZoom = null, maxScreenPx = 0, zOrder = null, farLod = null }: SelectHpxOptions = {}): HpxTile[] {
 	if (!(W > 0 && H > 0)) return [];
 	const M = memoFor(cam, W, H), st = M.st, deep = Math.min(HPX_MAX_ORDER, Math.max(maxOrder, minOrder));
 	// リフト球は目より下の物だけ使う（球が目を呑むと unproject の出口が地球の裏側＝ゴミの標本）
@@ -78,7 +80,8 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	const centerSize = (order: number): number => Math.sqrt(Math.PI / 3) / 2 ** order * 2 ** cam.zoom * WORLD_PX * (cam.dpr || 1) / (2 * Math.PI);
 	// 中ズームの傾きの緩和（tiltLod）：タイルの一番目に近い所（隅と中心）までの目からの距離で、そのタイルに許す最も細かい段を決める
 	const zOrd = zOrder ?? ((z: number): number => { let o = minOrder; const c = (oo: number) => Math.sqrt(Math.PI / 3) / 2 ** oo * 2 ** z * WORLD_PX * (cam.dpr || 1) / (2 * Math.PI); while (o < deep && c(o) > tilePx) o++; return o; });
-	const tl = tiltOn(cam.zoom) ? (() => {
+	const fB = farLod && farLod.b > 0 ? farLod.b : tiltLod.b, fB0 = farLod && farLod.b > 0 ? farLod.b0 ?? 1 : tiltLod.b0;
+	const tl = tiltOn(cam.zoom) || fB > tiltLod.b ? (() => {
 		const E = st.eye, D0 = st.camDist, h = D0 * Math.cos(cam.pitch || 0), oc = zOrd(cam.zoom), deg = (cam.pitch || 0) * 180 / Math.PI;
 		// 目からタイルの一番近い所までの距離：目の真下がタイルの中なら目の高さ、外なら縁（辺を刻んだ点）と中心のうち一番近い所
 		//   （角と中心だけで測ると、目より大きいタイル＝寄った視点では、真下のタイルまで「遠い」と出て粗い段に落ちた・2026-12-17 エジプト z18.88）
@@ -90,13 +93,13 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 		};
 		// 戻り値：[そのタイルに許す最も細かい段, 手前（目から注視点までの距離 b0 倍以内）か]。A では手前を全部その段に揃える（大きさで割り止めない）
 		return (order: number, npix: number): [number, boolean] => {
-			const d = dist(order, npix), near = d <= tiltLod.b0 * D0;
+			const d = dist(order, npix), near = d <= fB0 * D0;
 			// A は段の z を渡す呼び手（基図・地面）だけ。陰影などのラスターは A を掛けず B・C（遠く）だけ＝手前の陰影は旗なしと同じ細かさ（2026-12-17：A で陰影のラスターまで中央の段に止まり、近景の陰影が柔らかくなった）
 			let cap = tiltLod.a && zOrder ? oc : Infinity;
-			if (!(tiltLod.b > 0) && !tiltLod.c) return [cap, near];
+			if (!(fB > 0) && !tiltLod.c) return [cap, near];
 			// C＝傾き cPitch 以上で、目の高さの cK 倍より先（タイルの一番近い所で測る）は B の一番粗い段（中央の段 − b、b 無しなら −2）まで
-			if (tiltLod.c && deg >= tiltLod.cPitch && d > tiltLod.cK * h) cap = Math.min(cap, Math.max(minOrder, oc - (tiltLod.b > 0 ? tiltLod.b : 2)));
-			if (tiltLod.b > 0 && d > tiltLod.b0 * D0) cap = Math.min(cap, Math.max(oc - tiltLod.b, zOrd(cam.zoom - Math.log2(d / (tiltLod.b0 * D0)))));
+			if (tiltLod.c && deg >= tiltLod.cPitch && d > tiltLod.cK * h) cap = Math.min(cap, Math.max(minOrder, oc - (fB > 0 ? fB : 2)));
+			if (fB > 0 && d > fB0 * D0) cap = Math.min(cap, Math.max(oc - fB, zOrd(cam.zoom - Math.log2(d / (fB0 * D0)))));
 			return [cap, near];
 		};
 	})() : null;

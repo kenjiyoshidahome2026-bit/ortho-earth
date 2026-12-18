@@ -53,6 +53,8 @@ const overlaps = (a: HpxTile, b: HpxTile): boolean => a.order <= b.order ? Math.
 
 /** 視点の z（画面左下の z）→ 地面の段：タイルの z＝段＋3 の約束で、z の整数部 − 3（z12.x＝N9）。tiltLod の A の上限（これより細かい段を取らない）に使う（2026-12-17 Kenji「左下に出てくる z より細かい z は使わない」） */
 export const GROUND_Z_ORDER = (zoom: number): number => Math.max(0, Math.floor(zoom + 1e-9) - 3 + tiltLod.gUp);   // gUp（?gup=）＝試し：左下の z に対応させる段を細かく
+/** 地面（標高）は奥ほど粗く：注視点より遠い所は、距離が倍になるごとに 1 段、最大 3 段粗く（2026-12-19 Kenji「奥の DEM タイルは粗く」・基図は変えない） */
+export const GROUND_FAR = { b: 3, b0: 1 };
 export function createHpxGround(o: HpxGroundOptions): HpxGround {
 	const { dem, renderer, requestDraw = () => {}, errorPx, minErrorM, minZoom = 9, extraOrders = 2, concurrency = 2, cacheMax = 160, under = 30, underMax = 400, skirtM = 80 } = o;
 	const cacheBytes = (o.cacheMB ?? 96) << 20;
@@ -132,7 +134,7 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 		if (!(cam.zoom >= minZoom)) want = [];
 		else {
 			const split = new Set<number>();
-			want = selectHpxLOD(cam, W, H, { maxTiles: 96, ...o.select, zOrder: GROUND_Z_ORDER, minOrder: index.minOrder, maxOrder: Math.min(o.maxOrder ?? index.maxOrder, index.maxOrder) + extraOrders, sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 });
+			want = selectHpxLOD(cam, W, H, { maxTiles: 96, ...o.select, zOrder: GROUND_Z_ORDER, farLod: GROUND_FAR, minOrder: index.minOrder, maxOrder: Math.min(o.maxOrder ?? index.maxOrder, index.maxOrder) + extraOrders, sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 });
 			sticky = split;
 			hpxSortFromCenter(want, [cam.center[0], cam.center[1]]);   // 作る順＝地図の中心から（2026-12-10 Kenji・基図と同じ）
 		}
@@ -142,7 +144,7 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 		if (still && o.prefetchParents !== false && want.length) {
 			// 1 段引いた視点で選ばれる物＝引いた時に欲しくなる物（広がる外側も含む）。親だけでは、引いて新しく見える所が作り待ちになった
 			const seen = new Set(want.map(keyOf));
-			const out = selectHpxLOD({ ...cam, zoom: cam.zoom - 1 }, W, H, { maxTiles: 96, ...o.select, minOrder: index.minOrder, maxOrder: Math.min(o.maxOrder ?? index.maxOrder, index.maxOrder) + extraOrders, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 });
+			const out = selectHpxLOD({ ...cam, zoom: cam.zoom - 1 }, W, H, { maxTiles: 96, ...o.select, farLod: GROUND_FAR, minOrder: index.minOrder, maxOrder: Math.min(o.maxOrder ?? index.maxOrder, index.maxOrder) + extraOrders, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 });
 			for (const p of out) { const k = keyOf(p); if (!seen.has(k)) { seen.add(k); back.push(p); } }
 		}
 		const now = performance.now(), wantKeys = new Set([...want, ...back].map(keyOf));
