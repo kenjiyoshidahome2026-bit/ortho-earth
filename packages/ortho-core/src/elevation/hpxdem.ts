@@ -487,13 +487,14 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			const edges: HpxEdges = { top: row(y0 - 1), bottom: row(y0 + W), left: col(x0 - 1), right: col(x0 + W), topLeft: at(x0 - 1, y0 - 1), topRight: at(x0 + W, y0 - 1), bottomLeft: at(x0 - 1, y0 + W), bottomRight: at(x0 + W, y0 + W) };
 			const h = hpxCornerGrid(th, W, edges, NaN);
 			// 外側の 1 周の角＝その角を囲む 4 画素（隣のタイルの 2 列目まで）の、在る物の平均（hpxCornerGrid の縁と同じ作り方）
-			const ring = new Float32Array(4 * (W + 3)), corner = (cx: number, cy: number): number => {
-				let s = 0, n = 0;
-				for (let dy = -1; dy <= 0; dy++) for (let dx = -1; dx <= 0; dx++) { const v = at(x0 + cx + dx, y0 + cy + dy); if (v === v) { s += v; n++; } }
-				return n ? s / n : NaN;
-			};
-			for (let i = -1; i <= W + 1; i++) { ring[i + 1] = corner(i, -1); ring[(W + 3) + i + 1] = corner(i, W + 1); }
-			for (let j = 0; j <= W; j++) { ring[2 * (W + 3) + j] = corner(-1, j); ring[3 * (W + 3) + j] = corner(W + 1, j); }
+			//   画素は 1 度ずつ引く（縁ごとに 2 列・角を 4 画素ずつ引くと同じ画素を 4 回引いた）
+			const ring = new Float32Array(4 * (W + 3)), L = W + 4;
+			const avg4 = (a: number, b: number, c: number, d: number): number => { let s = 0, n = 0; if (a === a) { s += a; n++; } if (b === b) { s += b; n++; } if (c === c) { s += c; n++; } if (d === d) { s += d; n++; } return n ? s / n : NaN; };
+			const strip = (fix: number, horiz: boolean): Float32Array => { const o = new Float32Array(L); for (let k = 0; k < L; k++) o[k] = horiz ? at(x0 - 2 + k, y0 + fix) : at(x0 + fix, y0 - 2 + k); return o; };
+			const t0 = strip(-2, true), t1 = strip(-1, true), b0 = strip(W, true), b1 = strip(W + 1, true), l0 = strip(-2, false), l1 = strip(-1, false), r0 = strip(W, false), r1 = strip(W + 1, false);
+			// 角 (i, j) は画素 (i−1〜i, j−1〜j) の平均。strip の番号 k＝座標＋2
+			for (let i = -1; i <= W + 1; i++) { ring[i + 1] = avg4(t0[i + 1], t0[i + 2], t1[i + 1], t1[i + 2]); ring[(W + 3) + i + 1] = avg4(b0[i + 1], b0[i + 2], b1[i + 1], b1[i + 2]); }
+			for (let j = 0; j <= W; j++) { ring[2 * (W + 3) + j] = avg4(l0[j + 1], l0[j + 2], l1[j + 1], l1[j + 2]); ring[3 * (W + 3) + j] = avg4(r0[j + 1], r0[j + 2], r1[j + 1], r1[j + 2]); }
 			let holes = false; for (let i = 0; i < h.length; i++) if (h[i] !== h[i]) { holes = true; break; }
 			const anc = holes ? await ancOf(order, npix) : null;
 			let r = rtins.get(W + 1); if (!r) rtins.set(W + 1, r = createRtin(W + 1));
