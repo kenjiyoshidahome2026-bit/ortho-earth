@@ -2,7 +2,7 @@
 // order の各タイルの geometry(ops/buildings) を style層(li)ごとに1バッファへ結合し、共通 origin へ再ベース。
 // geomOf(key) → { ops, buildings } | null（geometry の供給元。cache でも worker の Map でも）。
 
-import { ctlLLArray } from "./tilelocal.ts";
+import { ctlLLArray, ctlLL } from "./tilelocal.ts";
 import type { PaintZoom } from "./paintzoom.ts";
 
 /** 塗りの op（build.ts が作る・タイル単体は idx が Uint16・結合後は Uint32） */
@@ -35,7 +35,8 @@ export function bldAnchorBaked(b: BuildingsGeom): Float32Array {
 export type DrawOp = FillOp | LineOp;
 /** 建物の押し出し（buildings.ts）＝xyz（z＝高さ m）・面の陰影・足元の xy */
 export interface BuildingsGeom { pos: Float32Array; shade: Float32Array; anchor: Float32Array; /** 頂点ごとの焼いた足元の高さ（m＋HAB_BIAS・0＝焼いていない＝描く側が基準点の標高を引く）。タイル単位の地面と同じ面から（hpxbuild.ts）。WebGPU の描き手だけが読む */ base?: Float32Array | null;
-	/** 先頭から何頂点が高い建物か（buildings.ts tallFirst・並べ替え済み）。無い＝全部を高い建物として扱う */ tallN?: number }
+	/** 先頭から何頂点が高い建物か（buildings.ts tallFirst・並べ替え済み）。無い＝全部を高い建物として扱う */ tallN?: number;
+	/** 在れば pos の xy と anchor はタイルの中の座標（tilelocal.ts の位置の格子・GPU が経緯度へ直す） */ ctl?: Float32Array }
 /** geomOf(key) が返すタイルの幾何 */
 export interface TileGeom { ops?: DrawOp[] | null; buildings?: BuildingsGeom | null }
 /** order の 1 件＝タイル鍵と、その ops の原点（経緯度） */
@@ -139,8 +140,14 @@ export function mergeTiles(order: readonly MergeOrderItem[], geomOf: (key: strin
 			const g = geomOf(key); if (!g || !g.buildings) continue;
 			const nv = bVerts(g.buildings, tall); if (!nv) continue;
 			const ox = to[0] - origin[0], oy = to[1] - origin[1], bp = g.buildings.pos, ba = g.buildings.anchor;
-			for (let i = 0; i < nv * 3; i += 3) { pos[pi++] = bp[i] + ox; pos[pi++] = bp[i + 1] + oy; pos[pi++] = bp[i + 2]; }
-			for (let i = 0; i < nv * 2; i += 2) { anchor[ai++] = ba[i] + ox; anchor[ai++] = ba[i + 1] + oy; }
+			const C = g.buildings.ctl, t = [0, 0];   // タイルの中の座標（tilelocal.ts）は位置の格子で経緯度の差へ
+			if (C) {
+				for (let i = 0; i < nv * 3; i += 3) { ctlLL(C, bp[i], bp[i + 1], t, 0); pos[pi++] = t[0] + ox; pos[pi++] = t[1] + oy; pos[pi++] = bp[i + 2]; }
+				for (let i = 0; i < nv * 2; i += 2) { ctlLL(C, ba[i], ba[i + 1], t, 0); anchor[ai++] = t[0] + ox; anchor[ai++] = t[1] + oy; }
+			} else {
+				for (let i = 0; i < nv * 3; i += 3) { pos[pi++] = bp[i] + ox; pos[pi++] = bp[i + 1] + oy; pos[pi++] = bp[i + 2]; }
+				for (let i = 0; i < nv * 2; i += 2) { anchor[ai++] = ba[i] + ox; anchor[ai++] = ba[i + 1] + oy; }
+			}
 			if (g.buildings.base && g.buildings.base.length === g.buildings.shade.length) (base ??= new Float32Array(bN / 3)).set(g.buildings.base.subarray(0, nv), si);
 			shade.set(g.buildings.shade.subarray(0, nv), si); si += nv;
 		}
@@ -161,7 +168,7 @@ export function opBuffers(ops: readonly DrawOp[], buildings?: BuildingsGeom | nu
 		else { bufs.push(op.P1.buffer, op.P2.buffer, op.col.buffer, op.half.buffer); if (op.off) bufs.push(op.off.buffer); if (op.hab) bufs.push(op.hab.buffer); if (op.jf) bufs.push(op.jf.buffer); if (op.dist) bufs.push(op.dist.buffer); }
 		if (op.pt) { bufs.push(op.pt.rid.buffer, op.pt.cols.buffer); if (op.pt.hw) bufs.push(op.pt.hw.buffer); }
 	}
-	if (buildings) { bufs.push(buildings.pos.buffer, buildings.shade.buffer, buildings.anchor.buffer); if (buildings.base) bufs.push(buildings.base.buffer); }
+	if (buildings) { bufs.push(buildings.pos.buffer, buildings.shade.buffer, buildings.anchor.buffer); if (buildings.base) bufs.push(buildings.base.buffer); if (buildings.ctl && !bufs.includes(buildings.ctl.buffer)) bufs.push(buildings.ctl.buffer); }
 	return bufs;
 }
 

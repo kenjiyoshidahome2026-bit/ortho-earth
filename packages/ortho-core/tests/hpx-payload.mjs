@@ -47,7 +47,7 @@ ok(tiles.has(home) && tiles.get(home).water && tiles.size >= 3, `試料：N12 �
 const payloads = new Map();
 for (const npix of tiles.keys()) payloads.set(npix, buildHpxTilePayload(hpxToTileFrame(decodeMVT(mvtOf(npix))), { order: ORDER, npix }, style, { bldMinZ: 14 }));
 // 頂点はタイルの中の座標（tilelocal.ts・GPU が位置の格子で経緯度の差へ直す）＝この検定は同じ式で経緯度の差へ戻してから見る
-const { ctlLLArray } = await import("../src/tilelocal.ts");
+const { ctlLLArray, ctlLL } = await import("../src/tilelocal.ts");
 const localN = [...payloads.values()].filter(p => p.dl.ops.length && p.dl.ops.every(o => o.ctl)).length;
 for (const p of payloads.values()) for (const o of p.dl.ops) if (o.ctl) { if (o.kind === "fill") o.pos = ctlLLArray(o.ctl, o.pos); else { o.P1 = ctlLLArray(o.ctl, o.P1); o.P2 = ctlLLArray(o.ctl, o.P2); } delete o.ctl; }
 ok(localN === [...payloads.values()].filter(p => p.dl.ops.length).length && localN > 0, `どのタイルの op も位置の格子を持つ（${localN} 枚）`);
@@ -84,6 +84,14 @@ const tri = (pos, idx) => { let a = 0; for (let i = 0; i < idx.length; i += 3) {
 	ok(bM && bH && bH.pos.length === bM.pos.length && bH.pos.length > 0, `建物が立つ（頂点 ${bH?.pos.length / 3} 個＝メルカトルの経路と同じ数）`);
 	let same = bM && bH && bH.shade.length === bM.shade.length; const sort = a => [...a].map(v => Math.round(v * 20)).sort((p, q) => p - q).join();
 	ok(same && sort(bH.shade) === sort(bM.shade), "建物の面の陰影の内訳がメルカトルの経路と同じ（壁の表裏が揃っている）");
+	// 建物の頂点はタイルの中の座標（tilelocal.ts）＝位置の格子で経緯度へ直すと元の家の矩形の上（1 cm）・足元も矩形の角
+	const pH = [...payloads.values()].find(p => p.buildings), b = pH.buildings, t = [0, 0];
+	let off = 0; for (let i = 0; i < b.shade.length; i++) {
+		ctlLL(b.ctl, b.pos[i * 3], b.pos[i * 3 + 1], t, 0); const lon = pH.origin[0] + t[0], lat = pH.origin[1] + t[1];
+		const dx = Math.min(Math.abs(lon - (C[0] + 0.003)), Math.abs(lon - (C[0] + 0.0032))), dy = Math.min(Math.abs(lat - (C[1] + 0.003)), Math.abs(lat - (C[1] + 0.0032)));
+		if (dx * 111320 * Math.cos(C[1] * Math.PI / 180) > 0.4 && dy * 111320 > 0.4 || lon < C[0] + 0.003 - 4e-6 || lon > C[0] + 0.0032 + 4e-6) off++;
+	}
+	ok(!!b.ctl && off === 0, `建物の頂点 ${b.shade.length} 個はタイルの中の座標・格子で直すと家の矩形の辺の上（0.4 m＝焼いた刻みの中）`);
 }
 // (5) 継ぎ目：隣のタイルの線の端点が、経緯度で一致する
 {

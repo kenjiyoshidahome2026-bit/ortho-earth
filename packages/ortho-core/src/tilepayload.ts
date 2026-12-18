@@ -1,7 +1,7 @@
 // デコード済みタイル 1 枚 → 描画の荷（描画 op 列・図郭外の水域・ラベル・建物）。tile worker と main の既定経路（tilemanager）の共通の組み立て。
 // 旧＝同じ手順（境界→drawlist→emptySea→labels→buildings→実バイト）が tileworker.js と tilemanager.js に 2 通り書かれていた。
 // worker からも読む＝index.ts（pipeline＝worker 生成を含む）を引かない（tileworker のコメント参照）
-import { buildTileDrawList, buildEmptySeaOps } from "./build.ts";
+import { buildTileDrawList, buildEmptySeaOps, hpxTileCtl } from "./build.ts";
 import { buildLabels, labelsBytes } from "./labels.ts";
 import { buildBuildings } from "./buildings.ts";
 import { tileBounds } from "./tile.ts";
@@ -49,7 +49,7 @@ export function buildHpxTilePayload(layers: TileData, t: HpxTile, style: Style, 
 	const subLenM = opts?.drape === false ? Infinity : n && n > 0 ? Math.max(700, proj.sideM / n) : undefined;   // 等積＝緯度に依らない
 	const dl = buildTileDrawList({ layers, z, x: 0, y: 0, proj, subLenM, simpTol: opts?.lineSimp || 0, fillCells: opts?.fillCells || 0, local: true }, style, origin);   // 頂点はタイルの中の座標（GPU が経緯度へ・tilelocal.ts）
 	const { labels } = buildLabels({ layers, z, x: 0, y: 0, proj }, style);
-	const buildings = buildBuildings({ layers, z, x: 0, y: 0, proj }, origin, style.schema, opts?.bldMinZ ?? 14);
+	const buildings = buildBuildings({ layers, z, x: 0, y: 0, proj, ctl: dl.ops.find(o => o.ctl)?.ctl ?? hpxTileCtl(proj, origin) }, origin, style.schema, opts?.bldMinZ ?? 14);   // 建物も同じ位置の格子（基図の op と共有）
 	let bytes = 0; for (const b of opBuffers(dl.ops, buildings)) bytes += b.byteLength;
 	bytes += labelsBytes(labels);
 	return { origin, dl, labels, buildings, z, bytes };

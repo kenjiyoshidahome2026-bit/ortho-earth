@@ -3047,3 +3047,9 @@ export const mdBldWgsl = (src: string, label: string): string => deriveWgsl(src,
 	["@vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_shade: f32, @location(2) a_anchor: vec2f) -> BldOut {\n\tvar o: BldOut;\n",
 	 "@vertex fn vs(@location(0) a_pos0: vec3f, @location(1) a_shade: f32, @location(2) a_anchor0: vec2f, @location(3) a_tile: vec2f) -> BldOut {\n\tvar o: BldOut;\n\tlet a_pos = vec3f(a_tile + a_pos0.xy, a_pos0.z); let a_anchor = select(a_tile + a_anchor0, a_anchor0, a_anchor0.x > 1000.0);   // タイル原点差（小）を先に足す（焼いた足元の高さの列は足さない）\n"],
 ], label);
+// 建物の頂点がタイルの中の座標（tilelocal.ts・2026-12-18）の束＝md の派生にもう一段：頂点 20B＝[u16×2, 高さ, 陰影, 基準点 u16×2, 焼いた足元の高さ（0＝無し）]・origins は [ox, oy, 位置の格子の番号]。
+// 位置の格子は group(2)（覆いのマスク）の binding 6（頂点から読む）
+export const mdBldQWgsl = (src: string, label: string): string => deriveWgsl(mdBldWgsl(src, label), [
+	["@vertex fn vs(@location(0) a_pos0: vec3f, @location(1) a_shade: f32, @location(2) a_anchor0: vec2f, @location(3) a_tile: vec2f) -> BldOut {\n\tvar o: BldOut;\n",
+	 `@group(2) @binding(6) var<storage, read> CTL: array<vec2f>;   // 位置の格子（タイルごと）\n${TILE_LOCAL_WGSL}@vertex fn vs(@location(0) a_q: u32, @location(1) a_z: f32, @location(2) a_shade: f32, @location(3) a_aq: u32, @location(4) a_base: f32, @location(5) a_tile3: vec3f) -> BldOut {\n\tvar o: BldOut;\n\tlet a_tile = a_tile3.xy; let tlBase = u32(a_tile3.z) * TL_N2;\n\tlet a_pos0 = vec3f(tileLL(a_q, tlBase), a_z); let a_anchor0 = select(tileLL(a_aq, tlBase), vec2f(a_base, 0.0), a_base > 1.0);   // 焼いた足元の高さは基準点の列で渡す（scene.ts bldAnchorBaked と同じ読み方）\n`],
+], label + "_Q");
