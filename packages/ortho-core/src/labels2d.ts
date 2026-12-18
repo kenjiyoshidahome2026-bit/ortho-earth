@@ -4,7 +4,7 @@
 // 向き（段 5）＝text-rotate・rotation-alignment map・pitch-alignment map＝錨での地面の基底から transform を組む（orient）。線の字は上向きを地面の直角へ。
 // 線に沿う注記（symbol-placement line・段 4）も同じ経路＝折れ線を毎フレーム投影して字を線に沿わせる（lineLayout）・字ごとの箱で衝突。
 // 記号（icon-image・段 3）も同じ経路＝記号帳（setImage）を名前で引き、文字の箱と一緒に裁く（icon-text-fit・text/icon-optional・icon-allow-overlap/ignore-placement・icon-padding）。
-import { cameraState, projectInto, unproject, distTo, worldRadiusM } from "./camera.ts";
+import { cameraState, projectInto, projectIntoU, unproject, distToU, anchorUnitOf, worldRadiusM } from "./camera.ts";
 import { parseRGBA } from "./color.ts";
 import { canvas2d, canvasMetrics, createCanvasSink, css } from "./textsink.ts";   // 描画命令の受け口と字の寸法の口（テキスト GPU 化 T-P0）
 import { clipDistanceM } from "./clip.ts";   // 断面（#111 段 3）＝切られた側に錨がある注記は出さない
@@ -25,8 +25,11 @@ export type Color = readonly number[];
 /** 2×2 の変換（列＝東・南の向き）＝ctx.transform(a, b, c, d, 0, 0) */
 export interface Mat2 { a: number; b: number; c: number; d: number }
 /** 注記 1 件（labels.ts の Label＋利用者層・描く側の覚え）。描く側が足す鍵は __ で始まる（ラベルごとの覚え）。 */
+/** 注記の錨の u・m（毎フレーム sin・cos を引き直さない・同じ値） */
+const uOf = (L: Label2D): Float64Array => (L.__u = anchorUnitOf(L.anchor[0], L.anchor[1], L.__u));
 export interface Label2D extends Omit<Partial<Label>, "anchor" | "text" | "path" | "cum" | "sec"> {
 	anchor: [number, number];
+	/** 錨の単位球の点と測地法線（camera.ts anchorUnitOf・錨が変われば作り直す） */ __u?: Float64Array;
 	text: string;
 	/** 縁の幅（px）＝基図は labels.ts・利用者層は既定 2 */
 	haloW: number;
@@ -270,7 +273,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 	const radiusOf = (L: Label2D, eScale: number, st: CameraState, fogF: number) => {
 		const e = elevOf(L);
 		if (!e || !eScale) return 1;
-		const d = distTo(L.anchor[0], L.anchor[1], st.eye);
+		const d = distToU(uOf(L), st.eye);
 		const t = Math.max(0, Math.min(1, (d - fogF * 0.8) / (fogF * 1.2)));
 		return 1 + e * eScale * (1 - t * t * (3 - 2 * t));
 	};
@@ -431,7 +434,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		const paMap = L.ra !== "viewport-glyph" && (L.pa ?? "auto") !== "viewport";
 		let M: Mat2 | null = null, det = 0, smax = 1;
 		if (paMap && chars.length) {
-			projectInto(st, L.anchor[0], L.anchor[1], r, PJ);
+			projectIntoU(st, uOf(L), L.anchor[0], L.anchor[1], r, PJ);
 			if (PJ[2] >= 0) { M = groundBasis(st, L.anchor[0], L.anchor[1], r, PJ[0] / dpr, PJ[1] / dpr, dpr, zoom); det = M ? M.a * M.d - M.b * M.c : 0; if (det > 1e-9) smax = sigMax(M!) || 1; else M = null; }
 		}
 		// 画面の向き (dx, dy)（単位）へ地面で 1 進んだ時の画面の長さ（一番伸びている向きを 1 に正規化＝奥へ向かう線は cos(pitch) に縮む）。
@@ -615,9 +618,9 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 			if ((L.minZ != null && zoomV < L.minZ - 1e-3) || (L.maxZ != null && zoomV > L.maxZ + 1e-3)) { const key = L.k ?? ("li" + L.li); const e = dbg.outOfZoom[key] ??= { n: 0, minZ: L.minZ, maxZ: L.maxZ }; e.n++; continue; }   // 層の zoom 域で裁く（利用者層＝meta・基図＝labels.js の minZ/maxZ）。1e-3＝整数の境（MapLibre の zoom 3＝こちらの換算で 2.999998）を落とさない   // 傾けたら測量点(真俯瞰の作法)は当選集合から外す＝以降フェードアウト（等高線と対称）
 			// 遠くで消える注記（距離のフェードが 3% 未満）は組まずに捨てる（2026-12-05・Kenji「無駄に遠くの方を描いてない？わざわざ薄くして」）：
 			//   今までは消える所の注記まで衝突判定で組み（線に沿う注記は字ごとの投影）、場所を取り、毎フレーム組み直してから描く時に捨てていた
-			if (LAB_CULL && distTo(L.anchor[0], L.anchor[1], st.eye) > (L.lp ? farCutL : farCut)) { if (L.lp) { const dl = dbg.line!; dl.n++; dl.off++; } else ptDbg(L, "off"); continue; }
+			if (LAB_CULL && distToU(uOf(L), st.eye) > (L.lp ? farCutL : farCut)) { if (L.lp) { const dl = dbg.line!; dl.n++; dl.off++; } else ptDbg(L, "off"); continue; }
 			cands++;
-			const rad = radiusOf(L, eScale, st, fogF); projectInto(st, L.anchor[0], L.anchor[1], rad, PJ);
+			const rad = radiusOf(L, eScale, st, fogF); projectIntoU(st, uOf(L), L.anchor[0], L.anchor[1], rad, PJ);
 			const dx = PJ[0], dy = PJ[1], front = PJ[2];
 			if (clipPl && clipDistanceM(clipPl, L.anchor[0], L.anchor[1], (rad - 1) * worldRadiusM()) < 0) continue;   // 断面で切られた側（#111 段 3）
 			if (front < 0) { if (!L.lp) ptDbg(L, "back", () => [String(L.text).slice(0, 20), +L.anchor[0].toFixed(2), +L.anchor[1].toFixed(2), +front.toFixed(3), +rad.toFixed(4)]); continue; }
@@ -839,7 +842,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		sink.begin(W, H, dpr);
 
 		const cutP = st.camDist * LAB_FAR, cutL = st.camDist * lineCut(cam.pitch || 0), band = st.camDist * LAB_BAND, eye = st.eye;   // 遠くの切り際（点・線）
-		const distOp = (lon: number, lat: number, line = false) => { const d = distTo(lon, lat, eye); return Math.max(0, Math.min(1, ((line ? cutL : cutP) - d) / band)); };
+		const distOp = (L: Label2D, line = false) => { const d = distToU(uOf(L), eye); return Math.max(0, Math.min(1, ((line ? cutL : cutP) - d) / band)); };
 
 		let animating = false;
 		nDrawn = 0;
@@ -848,7 +851,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		let order = [...winners.keys()];
 		if (zoAny) {
 			const groups = new Map<string, { s: number[]; it: [string, number][] }>();
-			order.forEach((k, i) => { const L = winners.get(k)!; if (!zoY(L)) return; const g = L.k ?? ("li" + L.li), e = groups.get(g) ?? (groups.set(g, { s: [], it: [] }), groups.get(g)!); projectInto(st, L.anchor[0], L.anchor[1], radiusOf(L, eScale, st, fogF), PJ); e.s.push(i); e.it.push([k, PJ[1]]); });
+			order.forEach((k, i) => { const L = winners.get(k)!; if (!zoY(L)) return; const g = L.k ?? ("li" + L.li), e = groups.get(g) ?? (groups.set(g, { s: [], it: [] }), groups.get(g)!); projectIntoU(st, uOf(L), L.anchor[0], L.anchor[1], radiusOf(L, eScale, st, fogF), PJ); e.s.push(i); e.it.push([k, PJ[1]]); });
 			for (const e of groups.values()) { e.it.sort((a, b) => a[1] - b[1]); e.s.forEach((slot, j) => { order[slot] = e.it[j][0]; }); }
 		}
 		lineMs = 0; const tl0 = nowMs();
@@ -866,10 +869,10 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 			let op = fades.get(k) ?? 0; op = target ? Math.min(1, op + step) : Math.max(0, op - step);
 			if (op === target) { if (!op) { fades.delete(k); if (!winners.has(k) && !labelByKey.has(k) && L.par && L.par.__kids?.list.indexOf(L)! < 0) kidByKey.delete(k); return; } } else animating = true;   // 消え終わった古い子（lp 2）は鍵の表から外す
 			fades.set(k, op);
-			const rad = radiusOf(L, eScale, st, fogF); projectInto(st, L.anchor[0], L.anchor[1], rad, PJ);   // ライブ投影（標高込み）
+			const rad = radiusOf(L, eScale, st, fogF); projectIntoU(st, uOf(L), L.anchor[0], L.anchor[1], rad, PJ);   // ライブ投影（標高込み）
 			const dx = PJ[0], dy = PJ[1], front = PJ[2];
 			if (front < 0) return;
-			const dop = op * distOp(L.anchor[0], L.anchor[1], !!L.lp), o = dop * (L.op ?? 1);   // dop＝フェード×距離（文字と記号で共有＝lonlatTo3D を 1 回だけ）
+			const dop = op * distOp(L, !!L.lp), o = dop * (L.op ?? 1);   // dop＝フェード×距離（文字と記号で共有＝lonlatTo3D を 1 回だけ）
 			if (o <= 0.01) return;
 			nDrawn++;
 			sink.layer?.(L.li ?? null, L.k != null);   // 層の位置に描くか（T-P2）＝字も記号も標識も同じ列（T-P3）・利用者の層は最前面のまま
