@@ -8,6 +8,7 @@ import { polygons } from "./decode.ts";   // フラットgeom({coords,ends})→[
 import type { TileXYZ } from "./tile.ts";
 import type { DecodedTile, DecodedGeom, TileData } from "./tileformat.ts";
 import { HAB_BIAS, type BuildingsGeom } from "./scene.ts";
+import { TILE_CTL_K } from "./tilelocal.ts";
 
 import { worldRadiusM } from "./camera.ts";
 const EARTH_M = (): number => worldRadiusM();   // 単位球スケール換算（球6371000／楕円体a＝camera.js のノブに追随）
@@ -47,14 +48,14 @@ export const buildingsMeshLayer = (B: BuildingsSchema): string => B.meshLayer ||
 /** メッシュの層を全部（建物と橋梁） */
 export const buildingsMeshLayers = (B: BuildingsSchema): readonly string[] => B.meshLayers ?? [buildingsMeshLayer(B), "bridges3d"];
 export interface BuildingsSchemaHolder { buildings?: BuildingsSchema | null; [k: string]: unknown }
-export interface BuildingsTile extends TileXYZ { layers: TileData; /** メルカトルでないタイル（HEALPix）。省けばメルカトル */ proj?: TileProj | null }
+export interface BuildingsTile extends TileXYZ { layers: TileData; /** メルカトルでないタイル（HEALPix）。省けばメルカトル */ proj?: TileProj | null; /** 頂点をタイルの中の座標で書く（tilelocal.ts の位置の格子・HEALPix の極に触れないタイル）＝GPU が経緯度へ直す */ ctl?: Float32Array | null }
 
 // 建物の押し出し。**どの層のどの属性が建物の種別と階層を表すかは style が申告する**（style.schema.buildings）。
 // エンジンはソースの名乗り方を知らない＝申告の無いソース（?pm= の任意アーカイブ等）では建物を出さない。
 //   schema.buildings = { layer, levelKey, codeKey, heightByCode:{コード:高さm}, defaultHeight }
 //   1 棟ごとの高さを持つソース（OSM の EqualTiles）は heightKey（m）・minHeightKey（浮いている部分の下端 m）も申告できる
 // 地理院 optimal_bvmap の申告は apps/ortho-japan/style-mono.js（3101 普通/3102 堅ろう/3103 高層/3111 無壁舎 など・2026-09-17）。
-export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, origin: readonly number[], schema: BuildingsSchemaHolder | null = null, minZ = 14): BuildingsGeom | null {   // minZ＝立ち上げ始めるタイルの z（既定 14・非力な端末は上げる＝斜めの遠景の建物を平らに）
+export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: BuildingsTile, origin: readonly number[], schema: BuildingsSchemaHolder | null = null, minZ = 14): BuildingsGeom | null {   // minZ＝立ち上げ始めるタイルの z（既定 14・非力な端末は上げる＝斜めの遠景の建物を平らに）
 	const B = schema && schema.buildings;
 	if (!B) return null;                     // 語彙の申告が無いソース＝建物は立てない
 	// 足形の層と、メッシュの層（在れば）。メッシュの地物は足形の層に入っていてもよい（mesh の印で見分ける）
@@ -75,7 +76,19 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 	let ax = 0, ay = 0;
 	const vtx = (x: number, y: number, z: number, sh: number): void => { const i = nV++; pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z; shade[i] = sh; anchor[i * 2] = ax; anchor[i * 2 + 1] = ay; if (gnd && !base) base = new Float32Array(cap); if (base) base[i] = gnd; };
 	let src = srcs[0], pjF = proj ? proj.toLonLat(src.extent, 0, 0) : null; const tmp = [0, 0];
-	let ll = new Float64Array(256);   // 輪の頂点の経緯度（原点からの差）・使い回し
+	let ll = new Float64Array(256);   // 輪の頂点の経緯度（原点からの差）・使い回し＝ctl の時はタイルの中の座標 (u, w)
+	// ctl（タイルの中の座標・2026-12-18）：頂点ごとに経緯度へ直さない。m への換算（陰影の法線・角の判定）はタイルの中ほどの格子の傾き（1 次）で：1 棟の中の向きと長さだけに使う
+	const local = !!(ctl && proj);
+	let J00 = 0, J01 = 0, J10 = 0, J11 = 0;   // (du, dw) → (東 m, 北 m)
+	if (local) { const N = TILE_CTL_K + 1, c = TILE_CTL_K >> 1, at = (a: number, b: number, k: number): number => ctl![(b * N + a) * 2 + k], kk = TILE_CTL_K / 2;
+		const ky = 111320, kxm = ky * Math.cos((oy + at(c, c, 1)) * Math.PI / 180);
+		J00 = (at(c + 1, c, 0) - at(c - 1, c, 0)) * kk * kxm; J10 = (at(c + 1, c, 1) - at(c - 1, c, 1)) * kk * ky;
+		J01 = (at(c, c + 1, 0) - at(c, c - 1, 0)) * kk * kxm; J11 = (at(c, c + 1, 1) - at(c, c - 1, 1)) * kk * ky; }
+	const llAt = (px: number, py: number): void => {   // tmp ← 原点からの経緯度の差（local＝タイルの中の座標）
+		if (local) { tmp[0] = px / src.extent; tmp[1] = 1 - py / src.extent; return; }
+		if (pjF) { pjF(px, py, tmp, 0); } else { const q = tileLocalToLonLat(x, y, z, px, py, src.extent); tmp[0] = q[0]; tmp[1] = q[1]; }
+		tmp[0] -= ox; tmp[1] -= oy;
+	};
 
 	// 3 次元のメッシュの建物（MLT の mlt-mesh・PLATEAU LOD2・2026-12-06）：三角形をそのまま頂点の列へ（押し出さない）。
 	//   基準点＝全頂点の平均（1 棟で 1 つの足元の高さ）。陰影は三角形の向きから：水平な屋根 1.0・鉛直な壁 0.76 を基準に、面の向きで ±MESH_SUN（勾配屋根と壁の面が見分けられる・棟ごとに巻きを揃えてから＝下の vol）
@@ -89,16 +102,13 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 		if (ll.length < nv * 2) ll = new Float64Array(Math.max(nv * 2, ll.length * 2));
 		if (mm.length < nv * 3) mm = new Float64Array(Math.max(nv * 3, mm.length * 2));
 		let sx = 0, sy = 0;
-		for (let i = 0; i < nv; i++) {
-			if (pjF) pjF(c[i * 2], c[i * 2 + 1], tmp, 0);
-			else { const q = tileLocalToLonLat(x, y, z, c[i * 2], c[i * 2 + 1], src.extent); tmp[0] = q[0]; tmp[1] = q[1]; }
-			sx += ll[i * 2] = tmp[0] - ox; sy += ll[i * 2 + 1] = tmp[1] - oy;
-		}
+		for (let i = 0; i < nv; i++) { llAt(c[i * 2], c[i * 2 + 1]); sx += ll[i * 2] = tmp[0]; sy += ll[i * 2 + 1] = tmp[1]; }
 		const bx = sx / nv, by = sy / nv, fbx = Math.fround(bx), fby = Math.fround(by);
-		const my = 111320, mx = my * Math.cos((oy + by) * Math.PI / 180);   // 度 → m（1 棟の中＝平面で足りる）
+		const my = 111320, mx = my * Math.cos((oy + by) * Math.PI / 180);   // 度 → m（1 棟の中＝平面で足りる）・local＝格子の傾き
+		const m00 = local ? J00 : mx, m01 = local ? J01 : 0, m10 = local ? J10 : 0, m11 = local ? J11 : my;
 		let sz = 0; for (let i = 0; i < nv; i++) sz += mz[i];
 		const cz = sz / nv * zu;
-		for (let i = 0; i < nv; i++) { mm[i * 3] = (ll[i * 2] - bx) * mx; mm[i * 3 + 1] = (ll[i * 2 + 1] - by) * my; mm[i * 3 + 2] = mz[i] * zu - cz; }   // 棟の重心からの m（法線も体積も原点に依らない）
+		for (let i = 0; i < nv; i++) { const dx = ll[i * 2] - bx, dy = ll[i * 2 + 1] - by; mm[i * 3] = m00 * dx + m01 * dy; mm[i * 3 + 1] = m10 * dx + m11 * dy; mm[i * 3 + 2] = mz[i] * zu - cz; }   // 棟の重心からの m（法線も体積も原点に依らない）
 		// 光の向きの分は三角形の巻き（u×v）のまま書き、裏から見えた面はシェーダが符号を変える（meshShade・2026-12-07）＝巻きが外向きか内向きか、
 		//   1 棟の中で混ざっているか、閉じていない面か（中庭の壁の筒・1 枚だけの壁）に依らず、見えている側の面の向きで光が当たる。
 		//   旧＝棟ごとの符号付きの体積で向きを決めていた（2026-12-06）→ 三角形ごとの union-find（#1383）→ どちらも中庭の筒や 1 枚の壁で誤った
@@ -137,11 +147,7 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 		for (const [flat, holes] of polygons(f.geom!)) {
 			const nv = flat.length / 2;
 			if (ll.length < nv * 2) ll = new Float64Array(Math.max(nv * 2, ll.length * 2));
-			for (let i = 0; i < nv; i++) {
-				if (pjF) pjF(flat[i * 2], flat[i * 2 + 1], tmp, 0);
-				else { const q = tileLocalToLonLat(x, y, z, flat[i * 2], flat[i * 2 + 1], src.extent); tmp[0] = q[0]; tmp[1] = q[1]; }
-				ll[i * 2] = tmp[0] - ox; ll[i * 2 + 1] = tmp[1] - oy;
-			}
+			for (let i = 0; i < nv; i++) { llAt(flat[i * 2], flat[i * 2 + 1]); ll[i * 2] = tmp[0]; ll[i * 2 + 1] = tmp[1]; }
 			ax = ll[0]; ay = ll[1];   // 建物の基準点：一棟の全頂点で単一標高＝垂直プリズム（屋根水平）
 			const tris = earcut(flat, holes, 2), nt = tris.length;
 			reserve(nt * (h0 > 0 ? 2 : 1) + nv * 6);
@@ -149,15 +155,17 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 			for (let k = 0; k < nt; k++) { const j = tris[k] * 2; vtx(ll[j], ll[j + 1], h, ROOF); }
 			if (h0 > 0) for (let k = 0; k < nt; k++) { const j = tris[k] * 2; vtx(ll[j], ll[j + 1], h0, WALL); }   // 浮いている部分の底
 			// 壁（各リングの辺ごとに地上0→上h の quad）
-			const nr = (holes ? holes.length : 0) + 1, kx = Math.cos((oy + ll[1]) * Math.PI / 180);   // 角の判定は経度を緯度で縮めて
+			const nr = (holes ? holes.length : 0) + 1, kx = 111320 * Math.cos((oy + ll[1]) * Math.PI / 180);   // 角の判定は m で（経度を緯度で縮めて・local＝格子の傾き）
+			const m00 = local ? J00 : kx, m01 = local ? J01 : 0, m10 = local ? J10 : 0, m11 = local ? J11 : 111320;
 			// 輪の頂点 i が角か（前の辺と次の辺の向きの差が CORNER_DEG を超える）。閉じた輪の最後の点＝最初の点の重複は 0 長の辺＝前後を飛ばして見る
 			const corner = (i: number, a: number, b: number): number => {
 				const n = b - a; if (n < 3) return 1;
 				let p = i; for (let t = 0; t < n; t++) { p = p > a ? p - 1 : b - 1; if (ll[p * 2] !== ll[i * 2] || ll[p * 2 + 1] !== ll[i * 2 + 1]) break; }
 				let q = i; for (let t = 0; t < n; t++) { q = q + 1 < b ? q + 1 : a; if (ll[q * 2] !== ll[i * 2] || ll[q * 2 + 1] !== ll[i * 2 + 1]) break; }
-				const ux = (ll[i * 2] - ll[p * 2]) * kx, uy = ll[i * 2 + 1] - ll[p * 2 + 1], wx = (ll[q * 2] - ll[i * 2]) * kx, wy = ll[q * 2 + 1] - ll[i * 2 + 1];
+				const dux = ll[i * 2] - ll[p * 2], duy = ll[i * 2 + 1] - ll[p * 2 + 1], dwx = ll[q * 2] - ll[i * 2], dwy = ll[q * 2 + 1] - ll[i * 2 + 1];
+				const ux = m00 * dux + m01 * duy, uy = m10 * dux + m11 * duy, wx = m00 * dwx + m01 * dwy, wy = m10 * dwx + m11 * dwy;
 				const lu = Math.hypot(ux, uy), lw = Math.hypot(wx, wy); if (!(lu > 0) || !(lw > 0)) return 1;
-				if (Math.min(lu, lw) * 111320 < CORNER_MIN_M) return 0;   // 短い辺の折れ（地理院の外形の細かい階段）は角にしない＝縦の帯にならない
+				if (Math.min(lu, lw) < CORNER_MIN_M) return 0;   // 短い辺の折れ（地理院の外形の細かい階段）は角にしない＝縦の帯にならない
 				return (ux * wx + uy * wy) / (lu * lw) < CORNER_COS ? 1 : 0;
 			};
 			for (let r = 0; r < nr; r++) {
@@ -174,11 +182,22 @@ export function buildBuildings({ layers, z, x, y, proj = null }: BuildingsTile, 
 	}
 	}
 	if (!nV) return null;
+	if (local && !(tileLocalFits2(pos, nV, 3) && tileLocalFits2(anchor, nV, 2))) {   // タイルの外へ大きくはみ出す棟＝16 bit に載らない＝このタイルは経緯度の差のまま（本来の写しで）
+		const ex = proj!.toLonLat(4096, ox, oy), t = new Float64Array(2);
+		for (let i = 0; i < nV; i++) { ex(pos[i * 3] * 4096, (1 - pos[i * 3 + 1]) * 4096, t, 0); pos[i * 3] = t[0]; pos[i * 3 + 1] = t[1]; ex(anchor[i * 2] * 4096, (1 - anchor[i * 2 + 1]) * 4096, t, 0); anchor[i * 2] = t[0]; anchor[i * 2 + 1] = t[1]; }
+		return finish(null);
+	}
+	return finish(local ? ctl : null);
+	function finish(ctlOut: Float32Array | null): BuildingsGeom {
 	const bz = base as Float32Array | null;   // 閉じた関数の中で作る＝TS には見えない
-	if (bz) return { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2), base: bz.slice(0, nV) };   // 焼いた地面（groundKey）がある
-	if (nV === cap) return { pos, shade, anchor };   // ちょうどの大きさで確保した時（メッシュだけの層）は写さない
-	return { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2) };
+	const c = ctlOut ? { ctl: ctlOut } : {};
+	if (bz) return { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2), base: bz.slice(0, nV), ...c };   // 焼いた地面（groundKey）がある
+	if (nV === cap) return { pos, shade, anchor, ...c };   // ちょうどの大きさで確保した時（メッシュだけの層）は写さない
+	return { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2), ...c };
+	}
 }
+/** 列の先頭 n 組（組の長さ k）の xy が [-1, 3) に収まるか */
+function tileLocalFits2(a: Float32Array, n: number, k: number): boolean { for (let i = 0; i < n; i++) { const u = a[i * k], w = a[i * k + 1]; if (!(u >= -1 && u < 2.9999) || !(w >= -1 && w < 2.9999)) return false; } return true; }
 
 /** 高い建物とみなす高さ（m・2026-12-18 Kenji「それも高い建物のみ」＝道を描かない奥では高い建物だけ） */
 export const TALL_BUILDING_M = 30;
@@ -199,7 +218,8 @@ export function tallFirst(g: BuildingsGeom): BuildingsGeom {
 	for (const pass of [true, false]) for (const [i, j, t] of runs) if (t === pass) {
 		pos.set(P.subarray(i * 3, j * 3), o * 3); shade.set(g.shade.subarray(i, j), o); anchor.set(A.subarray(i * 2, j * 2), o * 2); if (base) base.set(g.base!.subarray(i, j), o); o += j - i;
 	}
-	return base ? { pos, shade, anchor, base, tallN: tallV } : { pos, shade, anchor, tallN: tallV };
+	const c = g.ctl ? { ctl: g.ctl } : {};
+	return base ? { pos, shade, anchor, base, tallN: tallV, ...c } : { pos, shade, anchor, tallN: tallV, ...c };
 }
 
 // ドロップGIS/moj筆のジオメトリを地形に沿わせて描く（fillなし）＝各頂点を「自分の標高」に落とす。ポリゴン/線/点の全型。

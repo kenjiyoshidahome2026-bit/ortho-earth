@@ -2,7 +2,7 @@
 // kind：e＝普通のタイル（塗り・線・注記・建物）／b＝建物だけの子（取り足し）／u＝下敷き（層を絞った祖先・塗りを細分する・注記と建物は無し）
 import { smoothTile } from "./hpxsmooth.ts";
 import { hpxToTileFrame } from "./tilegrid.ts";
-import { ctlLLArray } from "./tilelocal.ts";
+import { ctlLLArray, ctlLL } from "./tilelocal.ts";
 import { buildHpxTilePayload, type TilePayload } from "./tilepayload.ts";
 import { createHpxVtSource, combineHpxVtSources, HPX_PARTIAL, hpxTileTime, type HpxVtSource, type HpxVtIndex } from "./healpix-vt-src.ts";
 import { createHpxParquetSource, isHpxParquetUrl } from "./healpix-pq-src.ts";
@@ -84,7 +84,8 @@ export function straightenTunnels(lines: TilePayload["dl"]["ops"], tunnels: Read
 export async function bakeBuildingHeights(p: TilePayload, order: number, npix: number, g: HpxGroundBake): Promise<void> {
 	const b = p.buildings; if (!b || !b.shade.length) return;
 	const n = b.shade.length, a = b.anchor, ox = p.origin[0], oy = p.origin[1], run = new Uint32Array(n), lons: number[] = [], lats: number[] = [];
-	for (let i = 0; i < n; i++) { if (i === 0 || a[2 * i] !== a[2 * i - 2] || a[2 * i + 1] !== a[2 * i - 1]) { lons.push(ox + a[2 * i]); lats.push(oy + a[2 * i + 1]); } run[i] = lons.length - 1; }
+	const C = b.ctl, t = [0, 0];   // タイルの中の座標（tilelocal.ts）は位置の格子で経緯度の差へ
+	for (let i = 0; i < n; i++) { if (i === 0 || a[2 * i] !== a[2 * i - 2] || a[2 * i + 1] !== a[2 * i - 1]) { if (C) ctlLL(C, a[2 * i], a[2 * i + 1], t, 0); else { t[0] = a[2 * i]; t[1] = a[2 * i + 1]; } lons.push(ox + t[0]); lats.push(oy + t[1]); } run[i] = lons.length - 1; }
 	const width = (await g.dem.index()).width;
 	const hs = await (g.heights ?? g.dem).surfaceHeights(order, npix, lons, lats, hpxGroundError(order, width, g.errorPx, g.minErrorM), { maxOrder: g.maxOrder ?? null });
 	if (!hs) return;

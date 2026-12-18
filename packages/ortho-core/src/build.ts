@@ -22,6 +22,12 @@ export type StateOf = (f: DecodedFeature) => Record<string, unknown> | null | un
 /** buildTileDrawList の入力＝解読済みの層と タイル座標 */
 export interface BuildTile extends TileXYZ { /** メルカトルでないタイル（HEALPix）の番地の計算。省けばメルカトル＝z/x/y。在る時は z＝style の zoom・x, y は使わない */ proj?: TileProj | null; layers: TileData; subLenM?: number; stateOf?: StateOf | null; /** 線の間引きの許容（タイル単位・extent 4096 換算・0＝間引かない） */ simpTol?: number; /** 塗りを 1 辺 fillCells マスの格子で細分する（省けば z≤6 だけ）。細かい視点の下に敷く粗いタイルの塗り＝弦が球の内側に沈む（Norder 9 の 1 枚 12.7 km＝3〜6 m） */ fillCells?: number; /** 頂点をタイルの中の座標で書き、位置の格子（DrawList.ctl）を添える（proj の時だけ・極に触れるタイルは除く）＝WebGPU だけが読める形 */ local?: boolean }
 export interface DrawList { ops: DrawOp[] }
+/** HEALPix のタイルの位置の格子（tilelocal.ts・原点からの経緯度の差）。極に触れるタイルは null（極は経度が定まらない＝経緯度の差のまま） */
+export function hpxTileCtl(proj: TileProj, origin: readonly number[]): Float32Array | null {
+	const c = tileCtl(proj.toLonLat(4096, origin[0], origin[1]), 4096);
+	for (let i = 1; i < c.length; i += 2) if (Math.abs(c[i] + origin[1]) > 90 - 1e-7) return null;
+	return c;
+}
 
 // 一番上（pole=1）／下（pole=-1）の行のタイル：上端（py≤0）／下端（py≥extent）に沿う「境界の辺」（1 つの三角形にしか属さない辺）から、極の 1 頂点へ扇を張る。
 // 極の頂点はタイル座標では表せない＝末尾に置き、呼び手が経緯度（緯度 ±90）を直に書く。境界の辺が無ければ何もしない（配列はそのまま返す）
@@ -481,7 +487,7 @@ function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, si
 	// 頂点をタイルの中の座標で（tilelocal.ts・2026-12-18）：位置の格子（(K+1)² 点）だけを f64 で計算し、頂点は (px / extent, 1 − py / extent) のまま＝経緯度へは GPU が直す。
 	// 極に触れるタイル（HEALPix の極の隅）は今まで通り（極の頂点を経緯度で写す＝下の poleV）
 	let ctl: Float32Array | null = null;
-	if (local && proj) { const c = tileCtl(proj.toLonLat(4096, ox, oy), 4096); let pole = false; for (let i = 1; i < c.length; i += 2) if (Math.abs(c[i] + oy) > 90 - 1e-7) { pole = true; break; } if (!pole) ctl = c; }
+	if (local && proj) ctl = hpxTileCtl(proj, [ox, oy]);
 	const llInto = ctl ? (px: number, py: number, extent: number, out: Float64Array, oi: number): void => { out[oi] = px / extent; out[oi + 1] = 1 - py / extent; }
 		: !proj ? llMerc : (px: number, py: number, extent: number, out: Float64Array, oi: number): void => {
 		if (pjE !== extent || !pjF) { pjE = extent; pjF = proj.toLonLat(extent, ox, oy); }
