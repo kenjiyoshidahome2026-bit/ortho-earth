@@ -249,7 +249,8 @@ interface ElevState { bounds: number[]; scale: number; has: number; exag?: numbe
 /** 地面の 1 枚（hpxground → set("groundTile")）：hq＝geoN² の角の標高（16 bit・m＝hBase＋hStep·q）＝共通の標高の束（gHArr）の 1 層へ。ctl＝ctlN² の面の座標の格子点の (経度の差, 緯度の差)。
  *  頂点は、どのタイルも同じ揃った格子の網（rtinGridMesh(geoN)）を VS が標高の束と ctl から張る。tex＝同じ角の色と陰影の絵（rgba16float・標高・勾配 東・北）・skirt＝縁に壁を垂らす・skirtM＝その深さ（m） */
 export interface GroundPatchData { origin: ArrayLike<number>; hq: Uint16Array; hBase: number; hStep: number; geoN: number; ctl: Float32Array; ctlN: number; skirt: boolean; tex?: Uint16Array; texN?: number; skirtM?: number;
-	/** 陰影・段彩の材料（標高の束の格子をそのままの細かさで・16 bit）と、その段 */ hf?: Uint16Array; hfN?: number; hfBase?: number; hfStep?: number; demOrder?: number }
+	/** 陰影・段彩の材料（標高の束の格子をそのままの細かさで・16 bit）と、その段 */ hf?: Uint16Array; hfN?: number; hfBase?: number; hfStep?: number; demOrder?: number;
+	/** hf の穴（65535）の所の高さ＝束に在る祖先の格子（hfAN²・16 bit） */ hfA?: Uint16Array; hfAN?: number; hfABase?: number; hfAStep?: number }
 /** 地面の色の絵に GPU で焼く陰影・段彩の層（set("groundRelief")）。ramp＝段彩の段（標高・事前乗算の色）・shade＝陰影（standard の式の値・色は事前乗算） */
 export interface GroundReliefLayer { id: string; kind: "hypso" | "shade"; opacity: number; ramp?: { elev: number[]; rgba: number[] }; shade?: { I: number; az: number; S: number[]; H: number[]; A: number[] } }
 interface FarState { bounds: number[]; has: number; edgeFade: number; maxElev?: number }   // maxElev＝遠景層の最大標高（m・terrain.ts の elevFarMax）＝地面アトラスの地平線窓を伸ばす
@@ -2672,11 +2673,13 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 	const texIdOf = (o: object): number => { let i = texIds.get(o); if (i == null) texIds.set(o, i = ++texIdN); return i; };
 	// ── 陰影と段彩を GPU で焼く（2026-12-18 Kenji「GO」）：地面の 1 枚の標高（hf）から、画像タイル（relief の worker が CPU で描いた絵）の代わりに ──
 	const bglRelU = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { hasDynamicOffset: true } }] });
-	const bglRelT = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "uint" } }, { binding: 1, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } }] });
+	const bglRelT = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "uint" } }, { binding: 1, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, texture: { sampleType: "unfilterable-float" } }, { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "uint" } }] });
+	// 穴の無い地面の「祖先の格子」の代わり（1 画素・読まない）
+	const relDummyA = device.createTexture({ size: [1, 1], format: "r16uint", usage: GPUTextureUsage.TEXTURE_BINDING }), relDummyAView = relDummyA.createView();
 	const bglRelR = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: {} }] });
 	const REL_SLOT = 256, REL_U = 2048, REL_RAMP = 16 + 16 * 16 + 64 * 16;
 	const relUBuf = device.createBuffer({ size: REL_SLOT * REL_U, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), relUCPU = new Float32Array(REL_SLOT / 4 * REL_U);
-	const relUBG = device.createBindGroup({ layout: bglRelU, entries: [{ binding: 0, resource: { buffer: relUBuf, offset: 0, size: 128 } }] });
+	const relUBG = device.createBindGroup({ layout: bglRelU, entries: [{ binding: 0, resource: { buffer: relUBuf, offset: 0, size: 144 } }] });
 	const relDummyRamp = device.createBuffer({ size: REL_RAMP, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 	const relDummyBG = device.createBindGroup({ layout: bglRelR, entries: [{ binding: 0, resource: { buffer: relDummyRamp } }] });
 	let relPipe: GPURenderPipeline | null = null;
@@ -2709,7 +2712,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 				if (!(L.opacity > 0) || (L.kind === "shade" && !sh)) continue;
 				if (n >= REL_U) { console.warn(`[gpu] relief draws exceed ${REL_U} = truncated`); return out; }
 				const o = n * (REL_SLOT / 4), u = relUCPU;
-				u.fill(0, o, o + 32);
+				u.fill(0, o, o + 36);
 				u[o] = t.hfN; u[o + 1] = t.hfBase; u[o + 2] = t.hfStep; u[o + 3] = t.cn;
 				u[o + 4] = t.origin[1]; u[o + 5] = gk; u[o + 6] = L.kind === "shade" ? 1 : 0; u[o + 7] = L.opacity;
 				if (sh) {
@@ -2719,6 +2722,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 					for (let k = 0; k < 4; k++) { u[o + 16 + k] = sh.S[k]; u[o + 20 + k] = sh.H[k]; u[o + 24 + k] = sh.A[k]; }
 				}
 				u[o + 28] = dl + a.win[2] / 2; u[o + 29] = t.origin[1] - a.win[1]; u[o + 30] = 1 / a.win[2]; u[o + 31] = 1 / a.win[3];
+				u[o + 32] = t.hfAN; u[o + 33] = t.hfABase; u[o + 34] = t.hfAStep;   // 穴の所＝祖先の格子（hfAN＝0＝穴なし）
 				out.push({ t, bg: r.bg, slot: n }); n++;
 			}
 		}
@@ -3292,7 +3296,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		a[o + 8] = g ? g.color[0] : 1; a[o + 9] = g ? g.color[1] : 1; a[o + 10] = g ? g.color[2] : 1; a[o + 11] = 0;
 	}
 	// ── タイル単位の地面（EqualTiles の標高の RTIN・2026-12-02）──：1 枚＝頂点（24 B）と index。出す集合と「アトラスの地形を下げる量」は setGroundShow。
-	interface GroundTile { cn: number; hf: GPUTexture | null; hfN: number; hfBase: number; hfStep: number; demOrder: number; relBG: GPUBindGroup | null; hl: number; hBase: number; hStep: number; face: number; ix: number; iy: number; order: number; nc: number; pt: GPUTexture; ptView: GPUTextureView; mesh: GroundGrid; skirtM: number; tex: GPUTexture; texView: GPUTextureView; bg: GPUBindGroup; count: number; origin: number[]; bytes: number; geo: GroundTileGeo; col: GroundCol | null }
+	interface GroundTile { cn: number; hf: GPUTexture | null; hfN: number; hfBase: number; hfStep: number; hfA: GPUTexture | null; hfAN: number; hfABase: number; hfAStep: number; demOrder: number; relBG: GPUBindGroup | null; hl: number; hBase: number; hStep: number; face: number; ix: number; iy: number; order: number; nc: number; pt: GPUTexture; ptView: GPUTextureView; mesh: GroundGrid; skirtM: number; tex: GPUTexture; texView: GPUTextureView; bg: GPUBindGroup; count: number; origin: number[]; bytes: number; geo: GroundTileGeo; col: GroundCol | null }
 	/** 揃った格子の網（一辺の角の数 n ごとに 1 つ・全部のタイルで使い回す）：頂点＝(角の i, j, スカート 0/1) */
 	interface GroundGrid { vbo: GPUBuffer; ibo: GPUBuffer; count: number }
 	const groundGrids = new Map<string, GroundGrid>();
@@ -3315,7 +3319,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 	let groundShow: GroundTile[] = [], groundUnderM = 0, groundUnder = 0, groundInst: GPUBuffer | null = null, groundInstCPU = new Float32Array(0), groundBytes = 0, groundDrawn = 0;
 	function setGroundTile(d: { key: string; patch: GroundPatchData | null }) {
 		const old = groundTiles.get(d.key);
-		if (old) { old.pt.destroy(); old.tex.destroy(); old.hf?.destroy(); if (old.hl >= 0) gHFree.push(old.hl); groundColFree(old); groundBytes -= old.bytes; groundTiles.delete(d.key); groundShow = groundShow.filter(t => t !== old); gHIndex(); }   // 層を返したら表からも外す（次のタイルが同じ層を使う）
+		if (old) { old.pt.destroy(); old.tex.destroy(); old.hf?.destroy(); old.hfA?.destroy(); if (old.hl >= 0) gHFree.push(old.hl); groundColFree(old); groundBytes -= old.bytes; groundTiles.delete(d.key); groundShow = groundShow.filter(t => t !== old); gHIndex(); }   // 層を返したら表からも外す（次のタイルが同じ層を使う）
 		const p = d.patch; if (!p || !p.hq || !p.geoN || !p.ctl) return;
 		const gn = p.geoN, hl = gn <= GH_N ? gHFree.pop() ?? -1 : -1;
 		if (hl < 0) { console.warn("[ground] no free height layer", d.key); return; }   // 束の層が尽きた（cacheMax を超える枚数）＝このタイルは出さない
@@ -3336,6 +3340,15 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			hf = device.createTexture({ size: [hn, hn], format: "r16uint", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
 			device.queue.writeTexture({ texture: hf }, hb.buffer, { offset: hb.byteOffset, bytesPerRow: rowH, rowsPerImage: hn }, [hn, hn]);
 		}
+		// 穴（海など）の所の高さ＝束に在る祖先の格子（r16uint・hfAN²）。CPU で穴を埋めない（2026-12-18）
+		const an = hn && p.hfA && p.hfAN && p.hfA.length >= p.hfAN * p.hfAN ? p.hfAN : 0;
+		let hfA: GPUTexture | null = null;
+		if (an) {
+			const rowA = Math.ceil(an * 2 / 256) * 256;
+			let ab: Uint16Array = p.hfA!; if (rowA !== an * 2) { ab = new Uint16Array(rowA / 2 * an); for (let r = 0; r < an; r++) ab.set(p.hfA!.subarray(r * an, (r + 1) * an), r * rowA / 2); }
+			hfA = device.createTexture({ size: [an, an], format: "r16uint", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+			device.queue.writeTexture({ texture: hfA }, ab.buffer, { offset: ab.byteOffset, bytesPerRow: rowA, rowsPerImage: an }, [an, an]);
+		}
 		// 色と陰影の絵（無い＝平らな 1 画素＝標高 0・勾配 0）
 		const tn = p.tex && p.texN && p.tex.length >= p.texN * p.texN * 4 ? p.texN : 1, tdata = tn > 1 ? p.tex! : new Uint16Array(4);
 		const tex = device.createTexture({ size: [tn, tn], format: "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -3343,9 +3356,9 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		let tbuf: Uint16Array = tdata; if (rowB !== tn * 8) { tbuf = new Uint16Array(rowB / 2 * tn); for (let r = 0; r < tn; r++) tbuf.set(tdata.subarray(r * tn * 4, (r + 1) * tn * 4), r * rowB / 2); }
 		device.queue.writeTexture({ texture: tex }, tbuf.buffer, { offset: tbuf.byteOffset, bytesPerRow: rowB, rowsPerImage: tn }, [tn, tn]);
 		const mesh = groundGridOf(gn, p.skirt), [ko, kn] = d.key.split("/").map(Number), cl = cellOf(ko, kn);
-		const bytes = gn * gn * 2 + cn * cn * 8 + tn * tn * 8 + hn * hn * 2; groundBytes += bytes;
-		const ptView = pt.createView(), relBG = hf ? device.createBindGroup({ layout: bglRelT, entries: [{ binding: 0, resource: hf.createView() }, { binding: 1, resource: ptView }] }) : null;
-		const t: GroundTile = { cn, hf, hfN: hn, hfBase: p.hfBase ?? 0, hfStep: p.hfStep ?? 1, demOrder: p.demOrder ?? ko, relBG, hl, hBase: p.hBase, hStep: p.hStep, face: cl.face, ix: cl.ix, iy: cl.iy, order: ko, nc: gn, pt, ptView, mesh, skirtM: p.skirtM ?? 60, tex, texView: tex.createView(), bg: null as unknown as GPUBindGroup, count: mesh.count, origin: [p.origin[0], p.origin[1]], bytes, geo: groundTileGeo(ko, kn), col: null };
+		const bytes = gn * gn * 2 + cn * cn * 8 + tn * tn * 8 + hn * hn * 2 + an * an * 2; groundBytes += bytes;
+		const ptView = pt.createView(), relBG = hf ? device.createBindGroup({ layout: bglRelT, entries: [{ binding: 0, resource: hf.createView() }, { binding: 1, resource: ptView }, { binding: 2, resource: hfA ? hfA.createView() : relDummyAView }] }) : null;
+		const t: GroundTile = { cn, hf, hfN: hn, hfBase: p.hfBase ?? 0, hfStep: p.hfStep ?? 1, hfA, hfAN: an, hfABase: p.hfABase ?? 0, hfAStep: p.hfAStep ?? 1, demOrder: p.demOrder ?? ko, relBG, hl, hBase: p.hBase, hStep: p.hStep, face: cl.face, ix: cl.ix, iy: cl.iy, order: ko, nc: gn, pt, ptView, mesh, skirtM: p.skirtM ?? 60, tex, texView: tex.createView(), bg: null as unknown as GPUBindGroup, count: mesh.count, origin: [p.origin[0], p.origin[1]], bytes, geo: groundTileGeo(ko, kn), col: null };
 		groundTileBG(t);
 		groundTiles.set(d.key, t);
 	}

@@ -2369,10 +2369,11 @@ ${hpxLatWgsl("hpxLatT")}fn hpxTileUV(ll: vec2f, face: f32, n: f32, i0: vec2f) ->
 // R.a＝(hfN, hfBase, hfStep, ctlN)・R.b＝(原点の緯度, 勾配の倍率 gk, 種類 0＝段彩／1＝陰影, 不透明度)・R.c＝(強さ I, k, ln(base), pb)・R.d＝(maxV, 方位 az0, 0, 0)・R.S／H／A＝事前乗算の影・光・縁の色
 // R.w＝(タイルの原点 − 窓の南西隅：経度, 緯度, 1/窓の幅, 1/窓の高さ)
 export const RELIEF_TILE_WGSL = /* wgsl */`
-struct RP { a: vec4f, b: vec4f, c: vec4f, d: vec4f, S: vec4f, H: vec4f, A: vec4f, w: vec4f };
+struct RP { a: vec4f, b: vec4f, c: vec4f, d: vec4f, S: vec4f, H: vec4f, A: vec4f, w: vec4f, e: vec4f };
 @group(0) @binding(0) var<uniform> R: RP;
 @group(1) @binding(0) var hfT: texture_2d<u32>;
 @group(1) @binding(1) var ctlT: texture_2d<f32>;
+@group(1) @binding(2) var anT: texture_2d<u32>;
 struct Ramp { n: vec4f, e: array<vec4f, 16>, c: array<vec4f, 64> };
 @group(2) @binding(0) var<uniform> RM: Ramp;
 struct ROut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
@@ -2384,9 +2385,19 @@ struct ROut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 	o.uv = a_ij.xy / (R.a.w - 1.0);
 	return o;
 }
-fn hAt(i: i32, j: i32) -> f32 {
-	let m = i32(R.a.x) - 1;
-	return R.a.y + R.a.z * f32(textureLoad(hfT, vec2i(clamp(i, 0, m), clamp(j, 0, m)), 0).r);
+// 穴（65535＝海など、束の値が無い画素）は、束に在る祖先の格子（anT・R.e＝(一辺, 基準, 刻み, 0)）を同じ位置で双一次に（2026-12-18・CPU で穴を埋めない）
+fn aAt(i: i32, j: i32) -> f32 { let m = i32(R.e.x) - 1; return R.e.y + R.e.z * f32(textureLoad(anT, vec2i(clamp(i, 0, m), clamp(j, 0, m)), 0).r); }
+fn ancAt(i: i32, j: i32) -> f32 {
+	if (R.e.x < 1.5) { return 0.0; }
+	let k = (R.e.x - 1.0) / (R.a.x - 1.0); let x = f32(i) * k; let y = f32(j) * k; let am = R.e.x - 1.0;
+	let a = i32(min(floor(x), am - 1.0)); let b = i32(min(floor(y), am - 1.0)); let fx = x - f32(a); let fy = y - f32(b);
+	return mix(mix(aAt(a, b), aAt(a + 1, b), fx), mix(aAt(a, b + 1), aAt(a + 1, b + 1), fx), fy);
+}
+fn hAt(i0: i32, j0: i32) -> f32 {
+	let m = i32(R.a.x) - 1; let i = clamp(i0, 0, m); let j = clamp(j0, 0, m);
+	let q = textureLoad(hfT, vec2i(i, j), 0).r;
+	if (q == 65535u) { return ancAt(i, j); }
+	return R.a.y + R.a.z * f32(q);
 }
 fn hBil(x: f32, y: f32) -> f32 {
 	let m = R.a.x - 1.0; let cx = clamp(x, 0.0, m); let cy = clamp(y, 0.0, m);
