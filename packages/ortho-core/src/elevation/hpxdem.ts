@@ -159,7 +159,7 @@ const inflateRaw = async (b: Uint8Array): Promise<Uint8Array> => new Uint8Array(
 const SMOOTH_DIV = 64;
 
 // 控えの 1 枚：raw＝復号した値（NaN＝無い画素・予測の元＝符号化と同じ物）・full＝無い画素を親で埋めた物（表示・標本化用。NaN が無ければ raw と同じ配列）
-interface Entry { order: number; npix: number; stored: boolean; raw: Float32Array | null; full: Float32Array | null | undefined; parent: Entry | null; size: number }
+interface Entry { order: number; npix: number; stored: boolean; raw: Float32Array | null; full: Float32Array | null | undefined; parent: Entry | null; size: number; /** 持ち場の worker から借りた（自分では復号していない） */ lent?: true }
 
 export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	const { baseUrl, fetchFn = (u: string, init?: RequestInit) => fetch(u, init), lowMem = false, sliceMs = 20 } = opts;
@@ -194,7 +194,14 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	let cacheBytes = 0, fetched = 0, missing = 0, failed = 0, bytesIn = 0, W = 0, topOrder = 0;
 	let ABS: { order: number; cells: Set<number> } | null = null;   // 細かい段を抜いた区画（目録の absent）
 	const touch = (id: number): void => { const e = done.get(id); if (e !== undefined) { done.delete(id); done.set(id, e); } };
-	const evict = (keep: number): void => { for (const [k, e] of done) { if (cacheBytes <= BUDGET || k === keep) break; done.delete(k); pend.delete(k); cacheBytes -= e?.size ?? 0; } };
+	// 追い出し（2026-12-18・M1 の引き寄せ 1 回で復号 380 回・違うタイル 270 枚＝3 割が復号し直し）：借りた物を先に出す。借りた物は持ち場に聞き直せば済む（復号は要らない）が、
+	// 自分が持ち場の物を出すと、自分も仲間も次に頼んだ時にもう一度復号する。どちらも古い順
+	const drop = (k: number, e: Entry | null): void => { done.delete(k); pend.delete(k); cacheBytes -= e?.size ?? 0; };
+	const evict = (keep: number): void => {
+		if (cacheBytes <= BUDGET) return;
+		for (const [k, e] of done) { if (cacheBytes <= BUDGET) return; if (k !== keep && e?.lent) drop(k, e); }
+		for (const [k, e] of done) { if (cacheBytes <= BUDGET || k === keep) break; drop(k, e); }
+	};
 	const rawOf = (e: Entry): Float32Array | null => e.raw ?? (e.parent ? (e.raw = hpxUpsampleQuadrant(rawOf(e.parent), e.npix & 3, W, 1)) : null);   // 無いタイルの予測の元＝整数 m の引き伸ばし（符号化の検定と同じ）
 	// 細かい段の境をぼかす（2026-12-12 Kenji「データの問題ではなく、書き手の問題」）：束に在る最も細かい段のタイルで、隣（同じ面の 8 方向）が抜いた区画なら、
 	// その縁から内へ半タイルかけて、親の引き伸ばし（隣と同じなめらかさ）から自分の値へ移る＝区画の境で細かさが急に切り替わって菱形に見えない。
@@ -265,7 +272,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 				let par: Entry | null = null;
 				if (order > rootO) par = await entry(order - 1, hpxParent(npix), signal);   // 自分で復号した時と同じ親（間の段の引き伸ばし・穴埋めと縁のぼかしが使う）
 				else if (order > index.minOrder) { let holes = false; for (let i = 0; !holes && i < lent.length; i++) if (lent[i] !== lent[i]) holes = true; if (holes) par = await entry(order - 1, hpxParent(npix), signal).catch(() => null); }
-				return { order, npix, stored: true, raw: lent, full: undefined, parent: par, size: lent.byteLength + 64 };
+				return { order, npix, stored: true, raw: lent, full: undefined, parent: par, size: lent.byteLength + 64, lent: true };
 			}
 			// 起点（rootOrder）以下の段は予測なし＝親が要るのは、穴を埋める時と、束に無いタイルを引き伸ばす時だけ。先に自分を取り、要る時だけ親を取る
 			// （2026-12-02・実機：z6 の 1 枚で見渡し用の Norder 0・1〈1 枚 350〜380 KB〉を差の親として毎回取っていた＝引く時 8 MB）
