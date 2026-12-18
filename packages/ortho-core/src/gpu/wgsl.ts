@@ -2435,10 +2435,13 @@ fn rampAt(h: f32) -> vec4f {
 	// 勾配（東・北 m/m）：格子 1 歩の中央差分（縁は片側）を、1 歩が東・北へ進む m（位置の格子の差）で直す
 	let x0 = max(x - 1.0, 0.0); let x1 = min(x + 1.0, m); let y0 = max(y - 1.0, 0.0); let y1 = min(y + 1.0, m);
 	let hx = (hBil(x1, y) - hBil(x0, y)) / max(x1 - x0, 1e-6); let hy = (hBil(x, y1) - hBil(x, y0)) / max(y1 - y0, 1e-6);
-	let du = 1.0 / m;
-	let pA = posAt(u - du, v); let pB = posAt(u + du, v); let pP = posAt(u, v - du); let pQ = posAt(u, v + du);
+	// 1 歩の東・北の m は、高さの差を取ったのと同じ区間（縁で片側に縮んだ x0〜x1・y0〜y1）の位置の差を、その歩数で割る。
+	//   前は位置だけ ±1 歩（縁で 0〜1 に切られて最大 1 歩）を 2 歩とみなして半分にしていた＝縁の 1 升は 1 歩の m を最大半分に見て、傾きを最大 2 倍に描いた
+	//   ＝標高のタイルの境目ごとに陰影の濃い帯が出た（2026-12-19 Kenji「また境界が見えてきました」・#1468 から）
+	let pA = posAt(x0 / m, v); let pB = posAt(x1 / m, v); let pP = posAt(u, y0 / m); let pQ = posAt(u, y1 / m);
+	let kx = 1.0 / max(x1 - x0, 1e-6); let ky = 1.0 / max(y1 - y0, 1e-6);
 	let cl = max(1e-6, cos((R.b.x + (pA.y + pB.y) * 0.5) * 0.017453292519943295)); let MD = 111319.49079327357;
-	let ex = (pB.x - pA.x) * cl * MD * 0.5; let nx = (pB.y - pA.y) * MD * 0.5; let ey = (pQ.x - pP.x) * cl * MD * 0.5; let ny = (pQ.y - pP.y) * MD * 0.5;
+	let ex = (pB.x - pA.x) * cl * MD * kx; let nx = (pB.y - pA.y) * MD * kx; let ey = (pQ.x - pP.x) * cl * MD * ky; let ny = (pQ.y - pP.y) * MD * ky;
 	let det = ex * ny - ey * nx;
 	var gE = 0.0; var gN = 0.0;
 	if (abs(det) > 1e-9) { gE = (hx * ny - hy * nx) / det; gN = (hy * ex - hx * ey) / det; }
