@@ -24,11 +24,25 @@ export function hpxCornerGrid(px: ArrayLike<number>, W: number, edges: HpxEdges 
 		if (y >= W) return x < 0 ? num(e.bottomLeft) : x >= W ? num(e.bottomRight) : e.bottom ? e.bottom[x] : NaN;
 		return x < 0 ? (e.left ? e.left[y] : NaN) : (e.right ? e.right[y] : NaN);
 	};
-	for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) {
+	// 内側の角（4 画素とも px の中）は直に読む＝足す順は縁と同じ（左上・右上・左下・右下）＝同じ値（2026-12-18・M1 の worker で 8%）
+	for (let y = 1; y < W; y++) {
+		const r0 = (y - 1) * W, r1 = y * W, o = y * G;
+		for (let x = 1; x < W; x++) {
+			const a = px[r0 + x - 1], b = px[r0 + x], c = px[r1 + x - 1], d = px[r1 + x];
+			if (a === a && b === b && c === c && d === d) { out[o + x] = (((0 + a) + b) + c + d) / 4; continue; }
+			let s = 0, n = 0;
+			if (a === a) { s += a; n++; } if (b === b) { s += b; n++; } if (c === c) { s += c; n++; } if (d === d) { s += d; n++; }
+			out[o + x] = n ? s / n : fill;
+		}
+	}
+	// 縁の角（隣のタイルの画素を使う）
+	const edge = (x: number, y: number): void => {
 		let s = 0, n = 0;
 		for (let dy = -1; dy <= 0; dy++) for (let dx = -1; dx <= 0; dx++) { const v = at(x + dx, y + dy); if (v === v) { s += v; n++; } }
 		out[y * G + x] = n ? s / n : fill;
-	}
+	};
+	for (let x = 0; x < G; x++) { edge(x, 0); edge(x, W); }
+	for (let y = 1; y < W; y++) { edge(0, y); edge(W, y); }
 	return out;
 }
 const num = (v: number | null | undefined): number => (v == null ? NaN : v);

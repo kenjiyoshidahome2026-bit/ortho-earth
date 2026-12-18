@@ -165,7 +165,7 @@ const inflateRaw = async (b: Uint8Array): Promise<Uint8Array> => new Uint8Array(
 const SMOOTH_DIV = 64;
 
 // 控えの 1 枚：raw＝復号した値（NaN＝無い画素・予測の元＝符号化と同じ物）・full＝無い画素を親で埋めた物（表示・標本化用。NaN が無ければ raw と同じ配列）
-interface Entry { order: number; npix: number; stored: boolean; raw: Float32Array | null; full: Float32Array | null | undefined; parent: Entry | null; size: number; /** 持ち場の worker から借りた（自分では復号していない） */ lent?: true }
+interface Entry { order: number; npix: number; stored: boolean; raw: Float32Array | null; full: Float32Array | null | undefined; parent: Entry | null; size: number; /** 持ち場の worker から借りた（自分では復号していない） */ lent?: true; /** raw に穴（NaN）がある（一度だけ調べる） */ holes?: boolean }
 
 export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	const { baseUrl, fetchFn = (u: string, init?: RequestInit) => fetch(u, init), lowMem = false, sliceMs = 20 } = opts;
@@ -331,8 +331,8 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	// 地面の材料：束に在るタイルは埋める前の値（穴＝NaN。穴が無ければ fullOf と同じ物＝縁のぼかし込み）。束に無いタイルは今までどおり埋めた物
 	const pxOf = (e: Entry): Float32Array | null => {
 		if (!e.stored || !e.raw) return fullOf(e);
-		const r = e.raw; for (let i = 0; i < r.length; i++) if (r[i] !== r[i]) return r;
-		return fullOf(e);
+		if (e.holes === undefined) { const r = e.raw; let h = false; for (let i = 0; i < r.length; i++) if (r[i] !== r[i]) { h = true; break; } e.holes = h; }
+		return e.holes ? e.raw : fullOf(e);
 	};
 	// 穴の所の高さ：束に在る祖先（埋めた物）を、このタイルの角の座標 (X, Y)（0〜W）で双一次に。祖先が無ければ 0（fullOf の埋め方と同じ）
 	async function ancOf(order: number, npix: number): Promise<(X: number, Y: number) => number> {
@@ -570,12 +570,14 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		const tex = new Float32Array(N1 * N1 * 4); let hMin = Infinity, hMax = -Infinity;
 		for (let r = 0; r < N1 * N1; r++) { const h = cc.hc[r]; tex[r * 4] = h; if (h < hMin) hMin = h; if (h > hMax) hMax = h; }
 		// 勾配（東・北 m/m）：隣の角との中央差分（縁は片側）を、角 → 地面（m）の写像の逆で直す（面の格子は経緯度に対して斜め・極の面では回る）
-		const A = [0, 0], B = [0, 0], P = [0, 0], Q = [0, 0];
+		// 角の位置は 1 度ずつ求めて表に（前は角ごとに隣 4 つを求め直していた＝同じ値を 4 回）
+		const PX = new Float64Array(N1 * N1), PY = new Float64Array(N1 * N1), T = [0, 0];
+		for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) { posAt(i, j, T); PX[j * N1 + i] = T[0]; PY[j * N1 + i] = T[1]; }
 		for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) {
 			const r = j * N1 + i, i0 = i > 0 ? i - 1 : i, i1 = i < S ? i + 1 : i, j0 = j > 0 ? j - 1 : j, j1 = j < S ? j + 1 : j;
-			posAt(i0, j, A); posAt(i1, j, B); posAt(i, j0, P); posAt(i, j1, Q);
-			const cl = Math.max(1e-6, Math.cos((org[1] + (A[1] + B[1]) / 2) * D2R));
-			const ex = (B[0] - A[0]) * cl * M_DEG, nx = (B[1] - A[1]) * M_DEG, ey = (Q[0] - P[0]) * cl * M_DEG, ny = (Q[1] - P[1]) * M_DEG;
+			const a = j * N1 + i0, b = j * N1 + i1, pp = j0 * N1 + i, q = j1 * N1 + i;
+			const cl = Math.max(1e-6, Math.cos((org[1] + (PY[a] + PY[b]) / 2) * D2R));
+			const ex = (PX[b] - PX[a]) * cl * M_DEG, nx = (PY[b] - PY[a]) * M_DEG, ey = (PX[q] - PX[pp]) * cl * M_DEG, ny = (PY[q] - PY[pp]) * M_DEG;
 			const hx = tex[(j * N1 + i1) * 4] - tex[(j * N1 + i0) * 4], hy = tex[(j1 * N1 + i) * 4] - tex[(j0 * N1 + i) * 4], det = ex * ny - ey * nx;
 			if (Math.abs(det) > 1e-9) { tex[r * 4 + 1] = (hx * ny - hy * nx) / det; tex[r * 4 + 2] = (hy * ex - hx * ey) / det; }
 		}
