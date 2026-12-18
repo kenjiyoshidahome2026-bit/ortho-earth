@@ -171,7 +171,7 @@ def _cell(land, cache, lat0, lon0):
     else:
         lo = _raster(land, lat0, lon0, CELL_LO, p)
         cls = "1" if lo.all() else "0" if not lo.any() else "m"
-        open(p + ".cls.tmp", "w").write(cls); os.replace(p + ".cls.tmp", p + ".cls")
+        t = p + f".{os.getpid()}.cls.tmp"; open(t, "w").write(cls); os.replace(t, p + ".cls")   # 一時名は worker ごと（同じ升を 2 つの worker が同時に作ると取り合った・12/19 面5）
     if cls == "m":
         if os.path.exists(p + ".npz"): v = np.unpackbits(np.load(p + ".npz")["b"])[:CELL_HI * CELL_HI].reshape(CELL_HI, CELL_HI).astype(bool)
         else:
