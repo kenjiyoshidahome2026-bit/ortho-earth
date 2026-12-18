@@ -41,7 +41,11 @@ export function hpxLatMismatch(lat: unknown): string | null {
 export const HPX_AUTH_FWD: readonly number[] = [-0.0022392098386785, 0.0000021308606512693746, -2.5592576170105476e-9, 3.3701305628530044e-12];
 /** φ − ξ＝Σ HPX_AUTH_INV[k]·sin(2(k+1)ξ)（rad） */
 export const HPX_AUTH_INV: readonly number[] = [0.0022392089963541137, 0.000002883197804937909, 5.086220665351937e-9, 1.0201876552175052e-11];
-const ser = (c: readonly number[], a: number): number => a + c[0] * Math.sin(2 * a) + c[1] * Math.sin(4 * a) + c[2] * Math.sin(6 * a) + c[3] * Math.sin(8 * a);
+// sin 2a・4a・6a・8a を sin 2a と cos 2a の 2 回から倍角で（2026-12-18・M1 の worker で 3.6%＝基図の頂点ごとに 4 回 sin を引いていた。差は 1e-16 rad ほど）
+const ser = (c: readonly number[], a: number): number => {
+	const s2 = Math.sin(2 * a), c2 = Math.cos(2 * a), s4 = 2 * s2 * c2, c4 = 1 - 2 * s2 * s2, s6 = s4 * c2 + c4 * s2, s8 = 2 * s4 * c4;
+	return a + c[0] * s2 + c[1] * s4 + c[2] * s6 + c[3] * s8;
+};
 /** 測地緯度（度）→ 等積緯度（度）。版によらない */
 export const authalicLat = (lat: number): number => ser(HPX_AUTH_FWD, lat * D2R) * R2D;
 /** 等積緯度（度）→ 測地緯度（度）。版によらない */
