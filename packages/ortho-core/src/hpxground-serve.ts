@@ -5,7 +5,7 @@ export { setSharedHpxDemBudget, setHpxDemPeers, hpxDemHome } from "./elevation/h
 import { nestToLonLat } from "./healpix.ts";
 
 /** hpxground.ts が読み手に求める口（読み手そのもの・この窓口のどちらも満たす） */
-export type HpxGroundDem = Pick<HpxDem, "index" | "patch">;
+export type HpxGroundDem = Pick<HpxDem, "index" | "patch"> & Partial<Pick<HpxDem, "groundFirm">>;
 /** worker の中の読み手：地面の口に加えて、call で呼ばれる口（在る物だけ） */
 export type HpxServedDem = HpxGroundDem & Partial<Pick<HpxDem, HpxRemoteCall>>;
 export type HpxGroundRequest =
@@ -17,7 +17,7 @@ export type HpxGroundRequest =
 	/** 別のスレッド（頁の main）への口を足す＝その port に届く頼みにも、この worker の同じ読み口・同じ控えで答える（2026-12-02・陰影の材料を main から出す） */
 	| { type: "port"; port: MessagePort };
 /** worker 越しに呼べる読み手の口（答えが structured clone できる物だけ） */
-export const HPX_REMOTE_CALLS = ["sample", "height", "finestOrder", "mercatorTile", "surfaceHeight", "surfaceHeights", "tile", "stats"] as const;
+export const HPX_REMOTE_CALLS = ["sample", "height", "finestOrder", "mercatorTile", "surfaceHeight", "surfaceHeights", "groundHeights", "groundFirm", "tile", "stats"] as const;
 export type HpxRemoteCall = typeof HPX_REMOTE_CALLS[number];
 export type HpxGroundResponse = { id: number; ok: true; index?: HpxDemIndex; patch?: HpxGroundPatch | null; value?: unknown } | { id: number; ok: false; error: string };
 /** worker の形（試験は偽物を渡す） */
@@ -85,7 +85,7 @@ export function hpxGroundWhere(m: HpxGroundRequest): { lon: number; lat: number;
 	const mid = (v: unknown): number => { const x = v as ArrayLike<number>; return x && x.length ? (Number(x[0]) + Number(x[x.length - 1])) / 2 : NaN; };
 	let w: { lon: number; lat: number; r: number } | null = null;
 	switch (m.method) {
-		case "tile": case "surfaceHeights": w = tileAt(n(0), n(1)); break;
+		case "tile": case "surfaceHeights": case "groundHeights": case "groundFirm": w = tileAt(n(0), n(1)); break;
 		case "height": case "surfaceHeight": case "finestOrder": w = { lon: n(0), lat: n(1), r: 0 }; break;
 		case "sample": { const lo = a[0] as ArrayLike<number>, la = a[1] as ArrayLike<number>; w = { lon: mid(lo), lat: mid(la), r: lo && la && lo.length && la.length ? Math.max(Math.abs(Number(lo[lo.length - 1]) - Number(lo[0])), Math.abs(Number(la[la.length - 1]) - Number(la[0]))) / 2 : 0 }; break; }
 		case "mercatorTile": { const z = n(0), x = n(1), y = n(2), k = 2 ** z, lon = (x + 0.5) / k * 360 - 180, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + 0.5) / k))) * 180 / Math.PI; w = { lon, lat, r: 180 / k }; break; }

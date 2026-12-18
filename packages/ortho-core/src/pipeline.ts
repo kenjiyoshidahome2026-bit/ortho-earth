@@ -332,7 +332,8 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 			const where = hpxGroundWhere(m), theirId = m.id;
 			// 線・建物の高さ（基図の組み役から・2026-12-18）：その地面を持つ持ち場の worker へ直に渡す＝地形と同じ控えの地面を使う（別の worker で隣の標高まで読み直して作り直さない）。
 			// 列の枠は使わない：頼み手（基図の 1 枚）が枠を持ったまま待つ＝枠で待たせると、互いの枠を待って止まりうる
-			if (m.type === "call" && m.method === "surfaceHeights") {
+			// groundFirm（本当の地面を待つ）も同じ：隣のタイルが着くまで答えない＝枠を持たせない
+			if (m.type === "call" && (m.method === "surfaceHeights" || m.method === "groundHeights" || m.method === "groundFirm")) {
 				const wi = demHome(m.args[0] as number, m.args[1] as number), mid = ++demSeq;
 				demWait.set(mid, { cb: r => port.postMessage({ ...r, id: theirId }, hpxGroundTransfer(r)), wi, free: true });
 				ls[wi].postMessage({ ...m, id: mid });

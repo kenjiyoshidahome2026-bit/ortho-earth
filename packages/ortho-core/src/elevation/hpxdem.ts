@@ -39,7 +39,7 @@ export interface HpxDemTile { order: number; npix: number; h: Float32Array; stor
 export interface HpxDemMesh { order: number; npix: number; W: number; h: Float32Array; err: Float32Array; mesh: RtinMesh & { skirt?: Uint8Array; nSkirtTri?: number }; maxError: number }
 /** 地面の 1 枚：origin＝タイルの中心（[経度, 緯度]・ベクタのタイルの原点と同じ）・pos＝頂点ごとの (経度の差, 緯度の差, 標高 m)・grad＝頂点ごとの勾配（東, 北・m/m＝陰影用）・
  *  skirt＝垂らす頂点の印・idx＝三角形（前の nTri 枚が地面・後ろの nSkirtTri 枚がスカート）・demOrder＝使った標高の段 */
-export interface HpxGroundPatch { order: number; npix: number; demOrder: number; origin: [number, number]; pos: Float32Array; grad: Float32Array; /** 頂点の、色と陰影の絵（tex）の上の位置（0〜1） */ uv: Float32Array; skirt: Uint8Array; idx: Uint32Array; nTri: number; nSkirtTri: number; hMin: number; hMax: number; maxError: number; /** 色と陰影の絵：texN² の角・rgba16float の生の値（標高 m・勾配 東・北・0） */ tex: Uint16Array; texN: number }
+export interface HpxGroundPatch { order: number; npix: number; demOrder: number; origin: [number, number]; pos: Float32Array; grad: Float32Array; /** 頂点の、色と陰影の絵（tex）の上の位置（0〜1） */ uv: Float32Array; skirt: Uint8Array; idx: Uint32Array; nTri: number; nSkirtTri: number; hMin: number; hMax: number; maxError: number; /** 色と陰影の絵：texN² の角・rgba16float の生の値（標高 m・勾配 東・北・0） */ tex: Uint16Array; texN: number; /** 仮の地面（隣のタイルを待たずに縁を外挿）から作った＝groundFirm を待って作り直す */ soft?: boolean }
 export interface HpxDemStats { tiles: number; fetched: number; missing: number; failed: number; bytesIn: number; cacheBytes: number }
 export interface HpxDem {
 	/** 束に在るタイルの復号した値そのもの（無い＝null）。worker の間で復号済みを貸す口（setHpxDemPeers）が使う */
@@ -69,6 +69,10 @@ export interface HpxDem {
 	/** 番地 (order, npix) のタイルに乗る点の束の、描かれる地面の上の高さ（m）＝そのタイルの patch の三角形と同じ値。標高の無い番地は null。
 	 *  ベクタのタイルを作る時に、線の端点・建物の基準点へ高さを焼くための口（地面は 1 度だけ引く・タイルの外の点は縁へ寄せる） */
 	surfaceHeights(order: number, npix: number, lons: ArrayLike<number>, lats: ArrayLike<number>, maxError: number, opts?: { maxOrder?: number | null }): Promise<Float32Array | null>;
+	/** surfaceHeights と同じ高さ＋仮の地面（隣のタイルを待たずに縁を外挿した物）から引いたか。soft の時は groundFirm を待って引き直す */
+	groundHeights?(order: number, npix: number, lons: ArrayLike<number>, lats: ArrayLike<number>, maxError: number, opts?: { maxOrder?: number | null }): Promise<{ h: Float32Array; soft: boolean } | null>;
+	/** 番地の地面が本当の地面（隣が着いて作り直した物）になったら終わる */
+	groundFirm?(order: number, npix: number, maxOrder?: number | null): Promise<void>;
 	patch(order: number, npix: number, maxError: number, opts?: { maxOrder?: number | null; skirt?: boolean; /** 色と陰影の絵の一辺（既定 128） */ texSize?: number }): Promise<HpxGroundPatch | null>;
 	stats(): HpxDemStats; clear(): void;
 }
@@ -347,7 +351,9 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 				for (let pass = 0; ; pass++) {
 					hpxSampleAxes(get, order, W, phi, z, !!o.sea, data, j0, j1);
 					if (!need.size) break;
-					if (pass >= 3) throw new Error("hpx-dem: tiles did not arrive for this window");
+					// 要るタイルは回るたびに見つかる（1 枚が届くと、その縁の先の隣が要ると分かる）＝窓が触るタイルは限りがあるので、回数は余裕を持って止める。
+					//   3 回では、控えが空の時に 3 回目でまだ 2 枚見つかる窓があった（2026-12-18・アルプス z11.5：地面が隣を待たなくなり、隣が先に控えへ入らなくなって表に出た）
+					if (pass >= 8) throw new Error("hpx-dem: tiles did not arrive for this window");
 					// 届いた物はこの窓が終わるまで手元に持つ（控えが小さいと、取った直後に LRU から落ちる）
 					await Promise.all([...need].map(async n => { held.set(n, await entry(order, n, o.signal)); }));
 					need.clear();
@@ -402,7 +408,10 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	}
 	const rtins = new Map<number, Rtin>();
 	// 地面の面（1 枚）：角の格子と頂点ごとの誤差。メッシュ（mesh）と面の高さ（surfaceHeight）が同じ物を使う＝乗せる物が描く地面とずれない。作るのが重い（誤差は三角形の中を全部見る）ので控える
-	interface Ground { h: Float32Array; err: Float32Array }
+	// soft＝隣のタイルがまだ無く、縁の外側の 1 画素を自分の画素から外挿して作った仮の地面。firm＝隣が着いて作り直した本当の地面（着いたら控えも差し替わる）。
+	// 2026-12-18：引く（ズームアウト）と粗い段の地面が次々に要る＝1 枚ごとに隣の 8 枚の取得と復号を待っていた（M1 の実測：中央 0.35〜0.74 秒・遅い 1 割は 1.2〜1.8 秒）。
+	// 隣が要るのは縁の 1 画素だけ＝内側は仮も本当も同じ値。Kenji「隣が来るまでは外挿で計算し、着いてから差し替える」
+	interface Ground { h: Float32Array; err: Float32Array; soft?: boolean; firm?: Promise<Ground | null> }
 	const grounds = new Map<string, Promise<Ground | null>>(), GROUNDS = lowMem ? 8 : 48;   // 24 → 48（2026-12-18）：地平線の入る画面は 1 画面で 20〜35 枚の地面を使う＝24 では、先読みの分に押されて今の画面の地面を作り直していた
 	function ground(order: number, npix: number, exact = true): Promise<Ground | null> {
 		const key = `${order}/${npix}/${exact ? 1 : 0}`, hit = grounds.get(key);
@@ -420,15 +429,38 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			const x0 = c.ix * W, y0 = c.iy * W, spots: [number, number][] = [];
 			for (let i = -1; i <= W; i++) spots.push([x0 + i, y0 - 1], [x0 + i, y0 + W], [x0 - 1, y0 + i], [x0 + W, y0 + i]);
 			const need = new Set<number>(); for (const [X, Y] of spots) { const w = where(X, Y); if (w && w[0] !== npix) need.add(w[0]); }
-			const nb = new Map<number, Float32Array | null>();
-			await Promise.all([...need].map(async n => { nb.set(n, (await tile(order, n).catch(() => null))?.h ?? null); }));
-			const at = (X: number, Y: number): number => { const w = where(X, Y); if (!w) return NaN; const h = w[0] === npix ? t.h : nb.get(w[0]); return h ? h[w[1]] : NaN; };
-			const row = (Y: number): Float32Array => Float32Array.from({ length: W }, (_, i) => at(x0 + i, Y)), col = (X: number): Float32Array => Float32Array.from({ length: W }, (_, i) => at(X, y0 + i));
-			const edges: HpxEdges = { top: row(y0 - 1), bottom: row(y0 + W), left: col(x0 - 1), right: col(x0 + W), topLeft: at(x0 - 1, y0 - 1), topRight: at(x0 + W, y0 - 1), bottomLeft: at(x0 - 1, y0 + W), bottomRight: at(x0 + W, y0 + W) };
-			const h = hpxCornerGrid(t.h, W, edges, 0);
 			let r = rtins.get(W + 1); if (!r) rtins.set(W + 1, r = createRtin(W + 1));
-			const tg = hpxTangentGrid(h, W, c.face, c.ix, c.iy, 2 ** order);
-			return { h, err: rtinErrors(r, tg.h, { exact, x: tg.x, y: tg.y }) };
+			const rt = r;
+			const make = (nb: Map<number, Float32Array | null> | null): Ground => {
+				// nb＝隣のタイルの画素（無い隣は自分の画素だけで角を作る）。null＝隣を待たない仮の地面：縁の外側は自分の 2 画素から直線で外挿
+				const own = (X: number, Y: number): number => t.h[(Y - y0) * W + (X - x0)];
+				const ext = (X: number, Y: number): number => {
+					const cx = Math.min(x0 + W - 1, Math.max(x0, X)), cy = Math.min(y0 + W - 1, Math.max(y0, Y));   // 縁の画素
+					const ix = cx + (X < x0 ? 1 : X >= x0 + W ? -1 : 0), iy = cy + (Y < y0 ? 1 : Y >= y0 + W ? -1 : 0);   // その 1 つ内側
+					const a = own(cx, cy), b = own(ix, iy);
+					return a === a ? (b === b ? 2 * a - b : a) : NaN;
+				};
+				const at = nb ? (X: number, Y: number): number => { const w = where(X, Y); if (!w) return NaN; const h = w[0] === npix ? t.h : nb.get(w[0]); return h ? h[w[1]] : NaN; }
+					: (X: number, Y: number): number => where(X, Y) ? ext(X, Y) : NaN;
+				const row = (Y: number): Float32Array => Float32Array.from({ length: W }, (_, i) => at(x0 + i, Y)), col = (X: number): Float32Array => Float32Array.from({ length: W }, (_, i) => at(X, y0 + i));
+				const edges: HpxEdges = { top: row(y0 - 1), bottom: row(y0 + W), left: col(x0 - 1), right: col(x0 + W), topLeft: at(x0 - 1, y0 - 1), topRight: at(x0 + W, y0 - 1), bottomLeft: at(x0 - 1, y0 + W), bottomRight: at(x0 + W, y0 + W) };
+				const h = hpxCornerGrid(t.h, W, edges, 0);
+				const tg = hpxTangentGrid(h, W, c.face, c.ix, c.iy, 2 ** order);
+				return { h, err: rtinErrors(rt, tg.h, { exact, x: tg.x, y: tg.y }) };
+			};
+			// 隣がもう手元に在る（復号済み）＝待たずに本当の地面
+			const have = new Map<number, Float32Array | null>(); let all = true;
+			for (const n of need) { const e = tileSync(order, n); if (e === undefined) { all = false; break; } have.set(n, e ? e.h : null); }
+			if (all) return make(have);
+			const firm = (async (): Promise<Ground | null> => {
+				const nb = new Map<number, Float32Array | null>();
+				await Promise.all([...need].map(async n => { nb.set(n, (await tile(order, n).catch(() => null))?.h ?? null); }));
+				const g = make(nb);
+				if (grounds.has(key)) grounds.set(key, Promise.resolve(g));   // 控えを本当の地面に差し替える（押し出された後なら入れない）
+				return g;
+			})();
+			firm.catch(() => {});
+			return { ...make(null), soft: true, firm };
 		})();
 		grounds.set(key, p);
 		p.catch(() => { if (grounds.get(key) === p) grounds.delete(key); });
@@ -468,6 +500,15 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	// 番地 (order, npix) のタイルに乗る点の束の高さ＝ベクタのタイル 1 枚の線の端点・建物の基準点を、そのタイルの地面（patch と同じ三角形）へ焼く口。
 	// 地面は 1 度だけ引く。タイルの外へ少しはみ出た点（切り代）は、タイルの縁へ寄せて引く＝隣のタイルの地面と縁で同じ値。
 	async function surfaceHeights(order: number, npix: number, lons: ArrayLike<number>, lats: ArrayLike<number>, maxError: number, o: { maxOrder?: number | null } = {}): Promise<Float32Array | null> {
+		return (await groundHeights(order, npix, lons, lats, maxError, o))?.h ?? null;
+	}
+	// 番地 (order, npix) の地面が本当の地面（隣が着いた後）になったら終わる。もう本当の地面なら、すぐ
+	async function groundFirm(order: number, npix: number, maxOrder: number | null = null): Promise<void> {
+		const at = await groundOf(order, npix, maxOrder);
+		if (at?.g.soft) await at.g.firm;
+	}
+	// surfaceHeights と同じ高さに、仮の地面から引いたか（soft）を付けて返す＝呼び手は groundFirm を待って引き直す
+	async function groundHeights(order: number, npix: number, lons: ArrayLike<number>, lats: ArrayLike<number>, maxError: number, o: { maxOrder?: number | null } = {}): Promise<{ h: Float32Array; soft: boolean } | null> {
 		const at = await groundOf(order, npix, o.maxOrder ?? null);
 		if (!at) return null;
 		const c = cellOf(at.k, at.anc), n = Math.min(lons.length, lats.length), out = new Float32Array(n), side = W * 2 ** at.k;
@@ -477,7 +518,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			const x = Math.min(x0 + size, Math.max(x0, px[0] - c.ix * W)), y = Math.min(y0 + size, Math.max(y0, px[1] - c.iy * W));
 			out[i] = rtinHeightAt(at.g.h, at.g.err, W + 1, maxError, x, y, max);
 		}
-		return out;
+		return { h: out, soft: !!at.g.soft };
 	}
 	async function patch(order: number, npix: number, maxError: number, o: { maxOrder?: number | null; skirt?: boolean; texSize?: number } = {}): Promise<HpxGroundPatch | null> {
 		const at = await groundOf(order, npix, o.maxOrder ?? null);
@@ -547,11 +588,11 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 				}
 			}
 		}
-		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], pos: P, grad: GR, uv: UV, skirt: SK, idx: TRI, nTri: m.nTri - m.nSkirtTri, nSkirtTri: m.nSkirtTri, hMin, hMax, maxError, tex: f32ToF16(tex), texN: N1 };
+		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], pos: P, grad: GR, uv: UV, skirt: SK, idx: TRI, nTri: m.nTri - m.nSkirtTri, nSkirtTri: m.nSkirtTri, hMin, hMax, maxError, tex: f32ToF16(tex), texN: N1, ...(g.soft ? { soft: true } : {}) };
 	}
 	return {
 		rawTile: async (order, npix) => { const e = await entry(order, npix); return e && e.stored ? e.raw : null; },
-		index: async () => (await load()).index, tile, tileSync, finestOrder, sample, height, heightSync, mercatorTile, mesh, surfaceHeight, surfaceHeights, patch,
+		index: async () => (await load()).index, tile, tileSync, finestOrder, sample, height, heightSync, mercatorTile, mesh, surfaceHeight, surfaceHeights, groundHeights, groundFirm, patch,
 		stats: () => ({ tiles: done.size, fetched, missing, failed, bytesIn, cacheBytes }),
 		clear() { pend.clear(); done.clear(); grounds.clear(); cacheBytes = 0; },
 	};
