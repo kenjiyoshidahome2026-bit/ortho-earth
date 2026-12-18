@@ -88,7 +88,10 @@ export const SEA = C.water;
 
 /** エンジンへ基図として渡す style＝下地（海の色）だけ。地図の中身は equalTiles の流れが描く */
 /** 下地（海の色）。bg＝下地の色の差し替え（計測用の ?bgdebug=＝基図が描かれていない所を目立つ色にして画素で数える・2026-12-15） */
-export const backdropStyle = (bg: string = SEA): Record<string, unknown> => ({ version: 8, name: "UNMAP on EqualTiles (backdrop)", sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": bg } }] });
+// 地面の霧（2026-12-18 Kenji「少しフォグを入れてもいい」）：傾けた奥は道も川も描かない（roadsInView）＝地面の色だけになる所を霧で和らげる。
+// fog-ground-blend＝MapLibre の sky の鍵（0＝霧なし・0.5＝エンジンの従来・1＝近くから）。?fog=0〜1 で見比べ
+const FOG_GROUND = (() => { const v = typeof location !== "undefined" ? Number(new URLSearchParams(location.search).get("fog")) : NaN; return Number.isFinite(v) && v >= 0 && v <= 1 && typeof location !== "undefined" && new URLSearchParams(location.search).has("fog") ? v : 0.7; })();
+export const backdropStyle = (bg: string = SEA): Record<string, unknown> => ({ version: 8, name: "UNMAP on EqualTiles (backdrop)", sources: {}, sky: { "fog-ground-blend": FOG_GROUND }, layers: [{ id: "background", type: "background", paint: { "background-color": bg } }] });
 
 /** 線に沿う名前（道・鉄道・川）。名前は焼きで Norder 9〜10（z12〜13）から持つ。
  *  text-writing-mode に vertical＝縦に近い線（南北の道）の和文は縦書きで上から下へ（横書きのままだと読む向きが上向き・下向きに混ざった・2026-12-02）。
