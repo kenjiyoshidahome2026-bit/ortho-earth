@@ -21,19 +21,29 @@ export interface HpxBuildInit { style: Style; baseUrl: string; /** 足しの束�
 /** 高さを焼く元：EqualTiles の標高の置き場と、地面（hpxground.ts）と同じ誤差の決め方＝同じ番地なら同じ三角形の面になる */
 export interface HpxBuildGround { url: string; errorPx?: number; minErrorM?: number; maxOrder?: number | null; lowMem?: boolean }
 /** 焼く役（読み手と誤差）。試験は dem を直に渡す */
-export interface HpxGroundBake { dem: HpxDem; /** 高さを引く口（無ければ dem）：標高の共通の列の持ち場の worker＝地形と同じ控えの地面（2026-12-18） */ heights?: Pick<HpxDem, "surfaceHeights">; errorPx?: number; minErrorM?: number; maxOrder?: number | null }
+export interface HpxGroundBake { dem: HpxDem; /** 高さを引く口（無ければ dem）：標高の共通の列の持ち場の worker＝地形と同じ控えの地面（2026-12-18） */ heights?: Pick<HpxDem, "surfaceHeights" | "groundHeights">; errorPx?: number; minErrorM?: number; maxOrder?: number | null }
+
+/** 高さを引く：仮の地面（隣の標高タイルを待たずに縁を外挿した物）から引いたら soft＝呼び手がタイルに印を付け、後で組み直す */
+async function heightsOf(g: HpxGroundBake, order: number, npix: number, lons: ArrayLike<number>, lats: ArrayLike<number>, width: number): Promise<{ h: Float32Array; soft: boolean } | null> {
+	const src = g.heights ?? g.dem, err = hpxGroundError(order, width, g.errorPx, g.minErrorM), o = { maxOrder: g.maxOrder ?? null };
+	if (src.groundHeights) return src.groundHeights(order, npix, lons, lats, err, o);
+	const h = await src.surfaceHeights(order, npix, lons, lats, err, o);
+	return h ? { h, soft: false } : null;
+}
 
 /** 線の端点へ、番地 (order, npix) の地面（RTIN の面）の高さを焼く＝op.hab（m＋HAB_BIAS）。標高の無い番地・失敗は焼かない（描く側が今までどおり標高を引く） */
-export async function bakeLineHeights(p: TilePayload, order: number, npix: number, g: HpxGroundBake, tunnels?: ReadonlySet<number>): Promise<void> {
+/** 返り値＝仮の地面から焼いた（後で焼き直す） */
+export async function bakeLineHeights(p: TilePayload, order: number, npix: number, g: HpxGroundBake, tunnels?: ReadonlySet<number>): Promise<boolean> {
 	const lines = p.dl.ops.filter(op => op.kind === "line" && op.half.length);
-	if (!lines.length) return;
+	if (!lines.length) return false;
 	let n = 0; for (const op of lines) if (op.kind === "line") n += op.half.length;
 	const lons = new Float64Array(n * 2), lats = new Float64Array(n * 2), ox = p.origin[0], oy = p.origin[1];
 	let k = 0;
 	for (const op of lines) if (op.kind === "line") for (let i = 0; i < op.half.length; i++) { lons[k] = ox + op.P1[2 * i]; lats[k++] = oy + op.P1[2 * i + 1]; lons[k] = ox + op.P2[2 * i]; lats[k++] = oy + op.P2[2 * i + 1]; }
 	const width = (await g.dem.index()).width;
-	const hs = await (g.heights ?? g.dem).surfaceHeights(order, npix, lons, lats, hpxGroundError(order, width, g.errorPx, g.minErrorM), { maxOrder: g.maxOrder ?? null });
-	if (!hs) return;
+	const got = await heightsOf(g, order, npix, lons, lats, width);
+	if (!got) return false;
+	const hs = got.h;
 	k = 0;
 	const pre = new Map<object, Float32Array>();   // 坑口から決めた高さ（build.ts の tun・2026-12-17）は地面で上書きしない＝トンネル全体を結ぶ直線のまま
 	for (const op of lines) if (op.kind === "line") {
@@ -44,6 +54,7 @@ export async function bakeLineHeights(p: TilePayload, order: number, npix: numbe
 	}
 	if (tunnels?.size) straightenTunnels(lines, tunnels, Math.cos(oy * Math.PI / 180));
 	for (const [op, h0] of pre) { const h = (op as { hab: Float32Array }).hab; for (let i = 0; i < h0.length; i++) if (h0[i] > 0) h[i] = h0[i]; }
+	return got.soft;
 }
 
 /** トンネルの線（tunnels＝その層の li）を地面に沿わせず、坑口と坑口の間を直線（長さに比例）で結ぶ（2026-12-12・Kenji「トンネル内は直線で描く方がリアリティがあります」）。
@@ -74,16 +85,18 @@ export function straightenTunnels(lines: TilePayload["dl"]["ops"], tunnels: Read
 }
 
 /** 建物の足元（1 棟＝1 つの基準点）へ、番地 (order, npix) の地面の高さを焼く＝buildings.base（頂点ごと・m＋HAB_BIAS）。同じ基準点が続く頂点は 1 度だけ引く */
-export async function bakeBuildingHeights(p: TilePayload, order: number, npix: number, g: HpxGroundBake): Promise<void> {
-	const b = p.buildings; if (!b || !b.shade.length) return;
+export async function bakeBuildingHeights(p: TilePayload, order: number, npix: number, g: HpxGroundBake): Promise<boolean> {
+	const b = p.buildings; if (!b || !b.shade.length) return false;
 	const n = b.shade.length, a = b.anchor, ox = p.origin[0], oy = p.origin[1], run = new Uint32Array(n), lons: number[] = [], lats: number[] = [];
 	for (let i = 0; i < n; i++) { if (i === 0 || a[2 * i] !== a[2 * i - 2] || a[2 * i + 1] !== a[2 * i - 1]) { lons.push(ox + a[2 * i]); lats.push(oy + a[2 * i + 1]); } run[i] = lons.length - 1; }
 	const width = (await g.dem.index()).width;
-	const hs = await (g.heights ?? g.dem).surfaceHeights(order, npix, lons, lats, hpxGroundError(order, width, g.errorPx, g.minErrorM), { maxOrder: g.maxOrder ?? null });
-	if (!hs) return;
+	const got = await heightsOf(g, order, npix, lons, lats, width);
+	if (!got) return false;
+	const hs = got.h;
 	const base = new Float32Array(n);
 	for (let i = 0; i < n; i++) { const h = hs[run[i]]; base[i] = Number.isFinite(h) ? h + HAB_BIAS : 0; }
 	b.base = base;
+	return got.soft;
 }
 
 const netDec = (d: unknown): { net?: number; dec?: number; kb?: number; wire?: number; loop?: number } => { const x = d && typeof d === "object" ? hpxTileTime.get(d) : undefined; return x ? { net: x.net, dec: x.dec, kb: x.kb, wire: x.wire, loop: x.loop } : {}; };
@@ -147,8 +160,11 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 		if (p.buildings) p.buildings = tallFirst(p.buildings);   // 高い建物を先に（奥のタイルは先頭の tallN 頂点だけ描く・2026-12-18 Kenji「それも高い建物のみ」）
 		const t2 = performance.now();
 		// 道を描かない奥のタイル（flat・healpix-vt-flow の roadsInView）は線の高さを焼かない（2026-12-18 実測：焼くが worker の時間の 9 割・東村山 75° で 191 枚 62 秒）
-		if (ground && kind === "e" && !flat) await bakeLineHeights(p, order, npix, ground, tunnelLi).catch(e => console.warn("[equalTiles] line height bake failed", (e as Error)?.message ?? e));   // 焼けなくても線は出す
-		if (ground && p.buildings) await bakeBuildingHeights(p, order, npix, ground).catch(e => console.warn("[equalTiles] building height bake failed", (e as Error)?.message ?? e));   // 建物だけの子（b）も
+		// 仮の地面（隣の標高タイルを待たずに縁を外挿）から焼いた 1 枚は partial の印＝出し続けて、待ちの後に組み直して差し替える（足しの束だけ読めなかった時と同じ道・2026-12-18）
+		let soft = false;
+		if (ground && kind === "e" && !flat) soft = await bakeLineHeights(p, order, npix, ground, tunnelLi).catch(e => { console.warn("[equalTiles] line height bake failed", (e as Error)?.message ?? e); return false; });   // 焼けなくても線は出す
+		if (ground && p.buildings) soft = await bakeBuildingHeights(p, order, npix, ground).catch(e => { console.warn("[equalTiles] building height bake failed", (e as Error)?.message ?? e); return false; }) || soft;   // 建物だけの子（b）も
+		if (soft) p.partial = true;
 		p.t = { fetch: t1 - t0, build: t2 - t1, bake: performance.now() - t2, ...netDec(data), ...(demFirst ? { dem: demMs } : {}) };
 		return p;
 	};
@@ -157,17 +173,19 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 /** worker の中で：設定から読み口と組み役を作る */
 /** 標高の共通の列へ高さだけを頼む口（port の上の小さな呼び手）。hpxground-remote は使わない＝そちらは ground worker を作る口（builtinWorkers）を引き込み、
  *  tile worker → ground worker → tile worker の worker の輪になって vite の build が通らない（2026-12-18・Cloudflare Pages で落ちた） */
-function portHeights(port: MessagePort, url: string, lowMem: boolean): Pick<HpxDem, "surfaceHeights"> {
-	const wait = new Map<number, { ok: (v: Float32Array | null) => void; ng: (e: Error) => void }>();
+function portHeights(port: MessagePort, url: string, lowMem: boolean): Pick<HpxDem, "surfaceHeights" | "groundHeights"> {
+	const wait = new Map<number, { ok: (v: never) => void; ng: (e: Error) => void }>();
 	let seq = 0;
-	port.onmessage = (e: MessageEvent<HpxGroundResponse>) => { const r = e.data, p = wait.get(r.id); if (!p) return; wait.delete(r.id); if (r.ok) p.ok((r.value as Float32Array | null) ?? null); else p.ng(new Error(r.error)); };
+	port.onmessage = (e: MessageEvent<HpxGroundResponse>) => { const r = e.data, p = wait.get(r.id); if (!p) return; wait.delete(r.id); if (r.ok) p.ok((r.value ?? null) as never); else p.ng(new Error(r.error)); };
 	port.postMessage({ type: "init", url, lowMem } satisfies HpxGroundRequest);   // 列の init と同じ形＝同じ読み口（列が重ねて送らない）
+	const ask = <T>(method: "surfaceHeights" | "groundHeights", order: number, npix: number, lons: ArrayLike<number>, lats: ArrayLike<number>, maxError: number, opts?: { maxOrder?: number | null }): Promise<T> => new Promise((ok, ng) => {
+		const id = ++seq; wait.set(id, { ok: ok as (v: never) => void, ng });
+		const lo = Float64Array.from(lons), la = Float64Array.from(lats);
+		port.postMessage({ type: "call", id, method, args: [order, npix, lo, la, maxError, opts ?? {}] } satisfies HpxGroundRequest, [lo.buffer, la.buffer]);
+	});
 	return {
-		surfaceHeights: (order, npix, lons, lats, maxError, opts) => new Promise((ok, ng) => {
-			const id = ++seq; wait.set(id, { ok, ng });
-			const lo = Float64Array.from(lons), la = Float64Array.from(lats);
-			port.postMessage({ type: "call", id, method: "surfaceHeights", args: [order, npix, lo, la, maxError, opts ?? {}] } satisfies HpxGroundRequest, [lo.buffer, la.buffer]);
-		}),
+		surfaceHeights: (order, npix, lons, lats, maxError, opts) => ask("surfaceHeights", order, npix, lons, lats, maxError, opts),
+		groundHeights: (order, npix, lons, lats, maxError, opts) => ask("groundHeights", order, npix, lons, lats, maxError, opts),
 	};
 }
 export function createHpxBuilder(init: HpxBuildInit, /** 高さを頼む口（標高の共通の列・tile worker の hpxDemClient） */ demClient?: MessagePort | null): HpxTileBuilder {

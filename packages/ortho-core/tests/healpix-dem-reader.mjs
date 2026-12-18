@@ -166,7 +166,8 @@ ok(m && m.mesh.nTri > 0 && m.mesh.nTri < m0.mesh.nTri && m0.mesh.nTri <= 2 * (W 
 	const gone = await dem.patch(TOP, P_GONE * 4 + 2, 5);
 	ok(gone && gone.demOrder === TOP - 1, "patch：束に無いタイル＝親の窓");
 	// 縁：隣のタイル（同じ段）と、縁の上の頂点の高さが同じ（誤差 0＝全部の格子点が頂点）
-	const edgeH = async npix => { const p = await dem.patch(TOP, npix, 0, { skirt: false }), m = new Map(); for (let v = 0; v < p.pos.length / 3; v++) m.set(`${(p.origin[0] + p.pos[3 * v]).toFixed(6)},${(p.origin[1] + p.pos[3 * v + 1]).toFixed(6)}`, p.pos[3 * v + 2]); return m; };
+	// 隣がまだ手元に無い 1 枚目は仮の地面（縁を外挿・soft）＝本当の地面（groundFirm の後）で比べる（2026-12-18）
+	const edgeH = async npix => { await dem.groundFirm(TOP, npix); const p = await dem.patch(TOP, npix, 0, { skirt: false }), m = new Map(); for (let v = 0; v < p.pos.length / 3; v++) m.set(`${(p.origin[0] + p.pos[3 * v]).toFixed(6)},${(p.origin[1] + p.pos[3 * v + 1]).toFixed(6)}`, p.pos[3 * v + 2]); return m; };
 	const A = await edgeH(n3); let shared = 0, diff = 0;
 	for (const nb of hpxNeighbors(TOP, n3)) { const B = await edgeH(nb); for (const [k, h] of B) if (A.has(k)) { shared++; diff = Math.max(diff, Math.abs(A.get(k) - h)); } }
 	ok(shared >= 4 * W && diff < 1e-3, `patch：隣と分け合う縁の頂点 ${shared} 個の高さが一致（差 ${diff.toExponential(1)} m）`);
