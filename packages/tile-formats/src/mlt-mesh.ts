@@ -29,8 +29,10 @@ function stream(out: W, phys: number, logical: number, llt1: number, count: numb
 	out.byte((phys << 4) | logical); out.byte((llt1 << 5) | VARINT); out.varint(count); out.varint(body.n); out.bytes(body.b.subarray(0, body.n));
 }
 
-/** メッシュの列 → MLT の層 1 つ（そのままタイルに連結できる・属性の列は無し） */
-export function encodeMltMeshLayer(name: string, extent: number, meshes: readonly MltMesh[]): Uint8Array {
+/** メッシュの列 → MLT の層 1 つ（そのままタイルに連結できる）。ground（棟ごとの足元の地面の海抜 m）を渡すと属性の列 ground（FLOAT・null なし）を足す
+ *  （2026-12-13 Kenji 裁定 A：LoD2 も Overture の建物と同じく地面の高さを持つ＝標高の束なしで立つ）。z は今どおり足元から */
+export function encodeMltMeshLayer(name: string, extent: number, meshes: readonly MltMesh[], ground?: ArrayLike<number> | null): Uint8Array {
+	if (ground && ground.length !== meshes.length) throw new Error("mlt-mesh: ground length");
 	const types = new W(), parts = new W(), rings = new W(), ntri = new W(), index = new W(), vert = new W();
 	let N = 0, nIdx = 0, px = 0, py = 0;
 	for (const m of meshes) {
@@ -54,8 +56,13 @@ export function encodeMltMeshLayer(name: string, extent: number, meshes: readonl
 	stream(col, OFFSET, O_INDEX, 0, nIdx, index);
 	stream(col, DATA, D_VERTEX, CW_DELTA, 2 * N + 2 * Math.ceil(N / 2), vert);
 	const nameB = new TextEncoder().encode(name), body = new W();
-	body.varint(1); body.varint(nameB.length); body.bytes(nameB); body.varint(extent); body.varint(1); body.varint(4);   // タグ 1・列 1 つ＝幾何（型の番号 4）
+	body.varint(1); body.varint(nameB.length); body.bytes(nameB); body.varint(extent); body.varint(ground ? 2 : 1); body.varint(4);   // タグ 1・列＝幾何（型の番号 4）
+	if (ground) { const gn = new TextEncoder().encode("ground"); body.varint(10 + 7 * 2); body.varint(gn.length); body.bytes(gn); }   // FLOAT（7）・null なし＝SCALAR_BASE 10 + 7·2・名前つき
 	body.bytes(col.b.subarray(0, col.n));
+	if (ground) {   // 浮動小数の列：ストリームの頭（DATA・論理なし・技なし）＋ float32 LE（FLOAT は列の数のストリーム数を持たない）
+		const f = new Float32Array(meshes.length); for (let i = 0; i < f.length; i++) f[i] = ground[i];
+		const fb = new Uint8Array(f.buffer); body.byte(DATA << 4); body.byte(0); body.varint(f.length); body.varint(fb.length); body.bytes(fb);
+	}
 	const o = new W(); o.varint(body.n); o.bytes(body.b.subarray(0, body.n));
 	return o.out();
 }
