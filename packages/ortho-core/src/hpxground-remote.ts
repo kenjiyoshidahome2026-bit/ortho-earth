@@ -56,7 +56,6 @@ export function remoteHpxGroundDem(spawn: (i: number) => HpxGroundWorkerLike | n
 		index: () => indexP ??= ask({ type: "index" }).then(r => r.index!, e => { indexP = null; throw e; }),
 		patch: (order, npix, maxError, opts = {}) => ask({ type: "patch", order, npix, maxError, maxOrder: opts.maxOrder ?? null, ...(opts.skirt === false ? { skirt: false } : {}) }, hpxShard(order, npix)).then(r => r.patch ?? null),
 		call: <T>(method: HpxRemoteCall, args: unknown[]) => ask({ type: "call", method, args }).then(r => r.value as T),
-		groundFirm: (order, npix, maxOrder = null) => ask({ type: "call", method: "groundFirm", args: [order, npix, maxOrder] }, hpxShard(order, npix)).then(() => {}),
 		attach(port) { const l = lanes[rr++ % lanes.length]; l.w.postMessage({ type: "port", port }, [port]); },
 		dispose() { dead = true; for (const l of lanes) { failLane(l, "disposed"); try { l.w.terminate?.(); } catch { /* 止まっている */ } } lanes.length = 0; },
 	};
@@ -88,7 +87,7 @@ export function hpxDemOfRemote(r: HpxGroundRemote): HpxDem & { readonly remote: 
 			ask: (k: string, f: () => Promise<T>): Promise<T> => {
 				const e = have.get(k); if (e) { have.delete(k); have.set(k, e); return Promise.resolve(e.v); }
 				let p = going.get(k);
-				if (!p) { p = f().then(v => { going.delete(k); if (v != null && !(v as { soft?: boolean }).soft) put(k, v); return v; }, err => { going.delete(k); throw err; }); going.set(k, p); }   // 仮の地面（soft）は控えない＝本当の地面を頼み直せる
+				if (!p) { p = f().then(v => { going.delete(k); if (v != null) put(k, v); return v; }, err => { going.delete(k); throw err; }); going.set(k, p); }
 				return p;
 			},
 		};
@@ -108,8 +107,6 @@ export function hpxDemOfRemote(r: HpxGroundRemote): HpxDem & { readonly remote: 
 		mesh: () => Promise.reject(new Error("hpx-dem: mesh is not available through the worker")),
 		surfaceHeight: (lon, lat, maxError, opts) => r.call("surfaceHeight", [lon, lat, maxError, opts]),
 		surfaceHeights: (order, npix, lons, lats, maxError, opts) => r.call("surfaceHeights", [order, npix, lons, lats, maxError, opts]),
-		groundHeights: (order, npix, lons, lats, maxError, opts) => r.call("groundHeights", [order, npix, lons, lats, maxError, opts]),
-		groundFirm: (order, npix, maxOrder = null) => r.call("groundFirm", [order, npix, maxOrder]),
 		stats: () => { r.call<typeof last>("stats", []).then(s => { last = s; }, () => {}); return last; },   // 1 つ前に聞いた値（計器用）
 		clear: () => {},
 	};
