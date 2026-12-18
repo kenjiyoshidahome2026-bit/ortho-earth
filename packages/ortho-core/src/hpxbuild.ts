@@ -11,6 +11,8 @@ import type { DecodedTile } from "./tileformat.ts";
 import { HAB_BIAS } from "./scene.ts";
 import { buildingsMeshLayers, tallFirst, type BuildingsSchema } from "./buildings.ts";
 import { sharedHpxDem, hpxGroundError, type HpxDem } from "./elevation/hpxdem.ts";
+import { remoteHpxGroundDem, hpxDemOfRemote } from "./hpxground-remote.ts";
+import { hpxGroundPortLike } from "./hpxground-serve.ts";
 
 export type HpxBuildKind = "e" | "b" | "u";
 /** 組み役：無いタイル（空）は null */
@@ -20,7 +22,7 @@ export interface HpxBuildInit { style: Style; baseUrl: string; /** 足しの束�
 /** 高さを焼く元：EqualTiles の標高の置き場と、地面（hpxground.ts）と同じ誤差の決め方＝同じ番地なら同じ三角形の面になる */
 export interface HpxBuildGround { url: string; errorPx?: number; minErrorM?: number; maxOrder?: number | null; lowMem?: boolean }
 /** 焼く役（読み手と誤差）。試験は dem を直に渡す */
-export interface HpxGroundBake { dem: HpxDem; errorPx?: number; minErrorM?: number; maxOrder?: number | null }
+export interface HpxGroundBake { dem: HpxDem; /** 高さを引く口（無ければ dem）：標高の共通の列の持ち場の worker＝地形と同じ控えの地面（2026-12-18） */ heights?: HpxDem; errorPx?: number; minErrorM?: number; maxOrder?: number | null }
 
 /** 線の端点へ、番地 (order, npix) の地面（RTIN の面）の高さを焼く＝op.hab（m＋HAB_BIAS）。標高の無い番地・失敗は焼かない（描く側が今までどおり標高を引く） */
 export async function bakeLineHeights(p: TilePayload, order: number, npix: number, g: HpxGroundBake, tunnels?: ReadonlySet<number>): Promise<void> {
@@ -31,7 +33,7 @@ export async function bakeLineHeights(p: TilePayload, order: number, npix: numbe
 	let k = 0;
 	for (const op of lines) if (op.kind === "line") for (let i = 0; i < op.half.length; i++) { lons[k] = ox + op.P1[2 * i]; lats[k++] = oy + op.P1[2 * i + 1]; lons[k] = ox + op.P2[2 * i]; lats[k++] = oy + op.P2[2 * i + 1]; }
 	const width = (await g.dem.index()).width;
-	const hs = await g.dem.surfaceHeights(order, npix, lons, lats, hpxGroundError(order, width, g.errorPx, g.minErrorM), { maxOrder: g.maxOrder ?? null });
+	const hs = await (g.heights ?? g.dem).surfaceHeights(order, npix, lons, lats, hpxGroundError(order, width, g.errorPx, g.minErrorM), { maxOrder: g.maxOrder ?? null });
 	if (!hs) return;
 	k = 0;
 	const pre = new Map<object, Float32Array>();   // 坑口から決めた高さ（build.ts の tun・2026-12-17）は地面で上書きしない＝トンネル全体を結ぶ直線のまま
@@ -78,7 +80,7 @@ export async function bakeBuildingHeights(p: TilePayload, order: number, npix: n
 	const n = b.shade.length, a = b.anchor, ox = p.origin[0], oy = p.origin[1], run = new Uint32Array(n), lons: number[] = [], lats: number[] = [];
 	for (let i = 0; i < n; i++) { if (i === 0 || a[2 * i] !== a[2 * i - 2] || a[2 * i + 1] !== a[2 * i - 1]) { lons.push(ox + a[2 * i]); lats.push(oy + a[2 * i + 1]); } run[i] = lons.length - 1; }
 	const width = (await g.dem.index()).width;
-	const hs = await g.dem.surfaceHeights(order, npix, lons, lats, hpxGroundError(order, width, g.errorPx, g.minErrorM), { maxOrder: g.maxOrder ?? null });
+	const hs = await (g.heights ?? g.dem).surfaceHeights(order, npix, lons, lats, hpxGroundError(order, width, g.errorPx, g.minErrorM), { maxOrder: g.maxOrder ?? null });
 	if (!hs) return;
 	const base = new Float32Array(n);
 	for (let i = 0; i < n; i++) { const h = hs[run[i]]; base[i] = Number.isFinite(h) ? h + HAB_BIAS : 0; }
@@ -154,11 +156,15 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 	return build;
 }
 /** worker の中で：設定から読み口と組み役を作る */
-export function createHpxBuilder(init: HpxBuildInit): HpxTileBuilder {
+export function createHpxBuilder(init: HpxBuildInit, /** 高さを頼む口（標高の共通の列・tile worker の hpxDemClient） */ demClient?: MessagePort | null): HpxTileBuilder {
 	const main = createHpxVtSource({ baseUrl: init.baseUrl });
 	const extras = ([] as string[]).concat(init.extraUrl ?? []).map(u => isHpxParquetUrl(u) ? createHpxParquetSource(u) : createHpxVtSource({ baseUrl: u }));   // HEALPix 順の GeoParquet も足しの束に（healpix-pq-src.ts）
 	const source = extras.length ? combineHpxVtSources(main, extras, e => console.warn("[equalTiles] extra failed", (e as Error)?.message ?? e)) : main;
 	const g = init.ground?.url ? { dem: sharedHpxDem(typeof location !== "undefined" ? new URL(init.ground.url, location.href).href : init.ground.url, { lowMem: !!init.ground.lowMem }), errorPx: init.ground.errorPx, minErrorM: init.ground.minErrorM, maxOrder: init.ground.maxOrder ?? null } : null;
+	if (g && demClient) {   // 高さは標高の共通の列へ（持ち場の worker が地形と同じ控えの地面で答える）。読み口の名は列の init と同じ形（demFirst と同じ置き場なら同じ読み口）
+		const r = remoteHpxGroundDem(() => hpxGroundPortLike(demClient), typeof location !== "undefined" ? new URL(init.ground!.url, location.href).href : init.ground!.url, { lowMem: !!init.ground!.lowMem, workers: 1 });
+		if (r) (g as HpxGroundBake).heights = hpxDemOfRemote(r);
+	}
 	const df = init.demFirst?.url ? sharedHpxDem(init.demFirst.url, { lowMem: !!init.demFirst.lowMem }) : null;   // 標高の頼みの口（共通の worker）と同じ読み口・同じ控え
 	const b = hpxTileBuilder(source, init.style, init.li0, init.underlays, g, df);
 	b.seed = (index, which) => source.seed?.(index, which);
