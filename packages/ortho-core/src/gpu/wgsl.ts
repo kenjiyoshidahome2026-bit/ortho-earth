@@ -1,4 +1,5 @@
 import { CS_ATMO_WGSL } from "../csatmo.ts";
+import { TILE_LOCAL_WGSL } from "../tilelocal.ts";
 import { hpxLatWgsl } from "../healpix.ts";
 import { csWgsl, type CsSpec } from "../csshader.ts";
 // WebGPU(WGSL) シェーダ＝gl/glsl.js の忠実移植。
@@ -3025,6 +3026,23 @@ export const lineXWgsl = (src: string, label: string): string => deriveWgsl(src,
 	 "\t@location(3) col: vec4f, @location(4) halfPx: f32, @location(5) offT: vec3f, @location(9) hab: vec2f,\n\t@location(6) p0: vec2f, @location(7) p3: vec2f, @location(8) jd: vec2f,\n) -> LineOut {\n\tvar o: LineOut;\n"],
 	[LINEX_ANCHOR, "\tvar q0 = p0; var q3 = p3; var jf0 = u32(jd.x); var dist0 = jd.y;   // 端と継ぎ（S-P1-1）・破線（S-P1-3）＝属性から\n"],
 ], label);
+// 頂点がタイルの中の座標（tilelocal.ts・EqualTiles・2026-12-18）の束＝md の派生にもう一段掛ける：頂点は 1 語（u16×2）・origins は [ox, oy, 位置の格子の番号]。
+// 経緯度の差（タイルの原点から）は CTL（タイルごとの (K+1)² 点）を逆対角の三角形で補って出す＝CPU は頂点ごとに経緯度を計算しない
+export const mdFillQWgsl = (src: string, out: "FillOut" | "AFOut", label: string): string => deriveWgsl(mdFillWgsl(src, out, label), [
+	["@group(3) @binding(0) var<storage, read> PT: array<vec4f>;",
+	 `@group(3) @binding(0) var<storage, read> PT: array<vec4f>;\n@group(3) @binding(1) var<storage, read> CTL: array<vec2f>;   // 位置の格子（タイルごと）\n${TILE_LOCAL_WGSL}`],
+	[`@vertex fn vs(@location(0) a_delta0: vec2f, @location(1) a_color: vec4f, @location(2) a_tile: vec2f) -> ${out} {\n\tvar o: ${out};\n\tlet a_delta = a_tile + a_delta0;`,
+	 `@vertex fn vs(@location(0) a_q: u32, @location(1) a_color: vec4f, @location(2) a_tile3: vec3f) -> ${out} {\n\tvar o: ${out};\n\tlet a_tile = a_tile3.xy;\n\tlet a_delta = a_tile + tileLL(a_q, u32(a_tile3.z) * TL_N2);`],
+], label + "_Q");
+export const mdLineQWgsl = (src: string, label: string): string => deriveWgsl(mdLineWgsl(src, label), [
+	["@group(3) @binding(0) var<storage, read> SEG: array<vec4u>;",
+	 `@group(3) @binding(0) var<storage, read> SEGQ: array<u32>;   // 線分プール（6 語/線分＝[p1, p2（u16×2）, 色, 半幅, 6, 7]）\n@group(3) @binding(3) var<storage, read> CTL: array<vec2f>;   // 位置の格子（タイルごと）\n${TILE_LOCAL_WGSL}`],
+	["@location(0) a_tile: vec2f) -> LineOut {\n\tvar o: LineOut;\n", "@location(0) a_tile3: vec3f) -> LineOut {\n\tvar o: LineOut;\n\tlet a_tile = a_tile3.xy; let tlBase = u32(a_tile3.z) * TL_N2;\n"],
+	["let A = SEG[seg * 2u]; let B = SEG[seg * 2u + 1u];", "let s6 = seg * 6u; let B = vec4u(SEGQ[s6 + 2u], SEGQ[s6 + 3u], SEGQ[s6 + 4u], SEGQ[s6 + 5u]);"],
+	["let p1 = bitcast<vec2f>(A.xy) + a_tile; let p2 = bitcast<vec2f>(A.zw) + a_tile;", "let p1 = tileLL(SEGQ[s6], tlBase) + a_tile; let p2 = tileLL(SEGQ[s6 + 1u], tlBase) + a_tile;"],
+	["let Pv = SEG[seg * 2u - 2u]; q0 = bitcast<vec2f>(Pv.xy) + a_tile;", "q0 = tileLL(SEGQ[s6 - 6u], tlBase) + a_tile;"],
+	["let Nv = SEG[seg * 2u + 2u]; q3 = bitcast<vec2f>(Nv.zw) + a_tile;", "q3 = tileLL(SEGQ[s6 + 7u], tlBase) + a_tile;"],
+], label + "_Q");
 export const mdBldWgsl = (src: string, label: string): string => deriveWgsl(src, [
 	["@vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_shade: f32, @location(2) a_anchor: vec2f) -> BldOut {\n\tvar o: BldOut;\n",
 	 "@vertex fn vs(@location(0) a_pos0: vec3f, @location(1) a_shade: f32, @location(2) a_anchor0: vec2f, @location(3) a_tile: vec2f) -> BldOut {\n\tvar o: BldOut;\n\tlet a_pos = vec3f(a_tile + a_pos0.xy, a_pos0.z); let a_anchor = select(a_tile + a_anchor0, a_anchor0, a_anchor0.x > 1000.0);   // タイル原点差（小）を先に足す（焼いた足元の高さの列は足さない）\n"],

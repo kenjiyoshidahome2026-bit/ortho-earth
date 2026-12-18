@@ -8,6 +8,7 @@
 // - fallback（WEBGL_multi_draw 非対応 or ?nomd=1）：従来どおり mergeTiles で結合した scene を送る。
 import { mergeTiles, coveredTiles, seaFbReal, opBuffers, chopDash, bldAnchorBaked } from "../scene.ts";   // index直引きはworker循環になる（tileworker側コメント参照）
 import { PT_MAX_ROWS } from "../painttable.ts";
+import { quantTileLocal, ctlBBox, ctlLLArray } from "../tilelocal.ts";
 import type { LineTex, MergedScene, PtOp, TileGeom } from "../scene.ts";
 import type { PaintZoom } from "../paintzoom.ts";
 import type { RenderModeMessage, SceneDrawBld, SceneDrawLayer, ScenePoolName, ScenePortMessage, SceneRequest, SceneResponse, TileGeomMessage } from "../worker-msg.ts";
@@ -18,7 +19,8 @@ interface Pool { name: ScenePoolName; cap: number; used: number; free: Block[] }
 /** li 毎の描画レンジ（fill＝index のレンジ・line＝線分のレンジ） */
 type Sub = { li: number; kind: "fill"; idxOff: number; idxN: number; fx?: number[]; pat?: string; pz?: PaintZoom; pt?: number; /** 外接 [西, 南, 東, 北]（タイルの原点からの度）＝地面のタイルの絵へ焼く時に掛からない束を外す */ bb: number[] } | { li: number; kind: "line"; segOff: number; segN: number; cj: number; dash?: number[]; fx?: number[]; pz?: PaintZoom; pt?: number; lt?: LineTex };   // lt＝line-gradient の見本（G-3）   // pt＝表を読む（1＝色・2＝色と線の半幅＝段 2b）
 /** GPU 常駐タイルのレコード */
-interface Rec { key: string; fv: Block; fi: Block; ls: Block; bv: Block; subs: Sub[]; rows?: Uint32Array[]; /** 先頭の高い建物の頂点数（BuildingsGeom.tallN・幾何は上げた後に手放す＝ここに写す） */ tallN?: number }   // rows＝参照する表の通しの行（paint 表の (b) 類・解放で数を減らす）
+/** q＝頂点がタイルの中の座標（tilelocal.ts）のタイル＝塗りは fillQ（8B）・線は lineQ（24B）・位置の格子は ctl（1 枚＝1 単位）へ（fv・ls は空） */
+interface Rec { key: string; fv: Block; fi: Block; ls: Block; bv: Block; q: boolean; ct: Block; subs: Sub[]; rows?: Uint32Array[]; /** 先頭の高い建物の頂点数（BuildingsGeom.tallN・幾何は上げた後に手放す＝ここに写す） */ tallN?: number }   // rows＝参照する表の通しの行（paint 表の (b) 類・解放で数を減らす）
 interface MD { maxDraws: number; pools: Record<ScenePoolName, Pool>; res: Map<string, Rec>; lastRef: Record<string, Set<Rec>>; pendingFree: Rec[] }
 type MergeRequest = Extract<SceneRequest, { type: "merge" }>;
 type UpMessage = Extract<ScenePortMessage, { type: "up" }>;
@@ -110,11 +112,11 @@ let failNext = false;
 // draw list がまだ参照し得る間は pendingFree に留め、次の composition 後に解放する
 // ＝「表示中シーンの足元を掘る」ゴミ描画を構造的に防ぐ（merge ack 設計と同族の教訓）。
 let md: MD | null = null;
-const POOL_FLOOR: Record<ScenePoolName, number> = { fillV: 1 << 17, fillI: 1 << 18, line: 1 << 16, bldV: 1 << 15 };   // 初期成長の下限（頂点/index/線分/建物頂点）
+const POOL_FLOOR: Record<ScenePoolName, number> = { fillV: 1 << 17, fillI: 1 << 18, line: 1 << 16, bldV: 1 << 15, fillQ: 1 << 17, lineQ: 1 << 16, ctl: 256 };   // 初期成長の下限（頂点/index/線分/建物頂点）
 function createMD(maxDraws: number): MD {
 	return {
 		maxDraws,
-		pools: { fillV: mkPool("fillV"), fillI: mkPool("fillI"), line: mkPool("line"), bldV: mkPool("bldV") },
+		pools: { fillV: mkPool("fillV"), fillI: mkPool("fillI"), line: mkPool("line"), bldV: mkPool("bldV"), fillQ: mkPool("fillQ"), lineQ: mkPool("lineQ"), ctl: mkPool("ctl") },
 		res: new Map(), lastRef: {}, pendingFree: [],
 	};
 }
@@ -158,9 +160,10 @@ function alloc2(p: Pool, n: number): Block {
 function freeRec(rec: Rec): void {
 	const md_ = md!;
 	ptRelease(rec);
-	prelease(md_.pools.fillV, rec.fv.off, rec.fv.n);
+	prelease(rec.q ? md_.pools.fillQ : md_.pools.fillV, rec.fv.off, rec.fv.n);
 	prelease(md_.pools.fillI, rec.fi.off, rec.fi.n);
-	prelease(md_.pools.line, rec.ls.off, rec.ls.n);
+	prelease(rec.q ? md_.pools.lineQ : md_.pools.line, rec.ls.off, rec.ls.n);
+	prelease(md_.pools.ctl, rec.ct.off, rec.ct.n);
 	prelease(md_.pools.bldV, rec.bv.off, rec.bv.n);
 }
 const recReferenced = (rec: Rec): boolean => Object.values(md!.lastRef).some(s => s.has(rec));
@@ -186,15 +189,41 @@ function ensureUploaded(key: string, origin: ArrayLike<number>): Rec | null {
 	if (rec) return rec;
 	const g = geom.get(key);
 	if (!g || !g.ops) return null;
-	if (!mdDash && g.ops.some(op => op.kind === "line" && op.dist)) g.ops = g.ops.map(op => op.kind === "line" ? chopDash(op, origin) : op);   // 破線を読めない md（WebGPU）＝刻んだ片で常駐（origin は緯度の尺だけ＝タイル原点で足りる）
+	if (!mdDash && g.ops.some(op => op.kind === "line" && op.dist)) {   // 刻む（chopDash）は経緯度の差で長さを測る＝タイルの中の座標のタイルは先に経緯度の差へ（?nolx=1 の調べ道だけ）
+		if (g.ops.some(op => op.ctl)) g.ops = g.ops.map(op => !op.ctl ? op : op.kind === "fill" ? { ...op, pos: ctlLLArray(op.ctl, op.pos), ctl: undefined } : { ...op, P1: ctlLLArray(op.ctl, op.P1), P2: ctlLLArray(op.ctl, op.P2), ctl: undefined });
+		g.ops = g.ops.map(op => op.kind === "line" ? chopDash(op, origin) : op);
+	}   // 破線を読めない md（WebGPU）＝刻んだ片で常駐（origin は緯度の尺だけ＝タイル原点で足りる）
 	let fv = 0, fi = 0, ls = 0;
 	for (const op of g.ops) { if (op.kind === "fill") { fv += op.pos.length >> 1; fi += op.idx.length; } else ls += op.half.length; }
 	const bv = g.buildings ? g.buildings.pos.length / 3 : 0;
-	rec = { key, fv: alloc2(md_.pools.fillV, fv), fi: alloc2(md_.pools.fillI, fi), ls: alloc2(md_.pools.line, ls), bv: alloc2(md_.pools.bldV, bv), subs: [], ...(g.buildings?.tallN != null ? { tallN: g.buildings.tallN } : {}) };
+	const ctl = g.ops.find(op => op.ctl)?.ctl ?? null, q = !!ctl;   // タイルの中の座標（tilelocal.ts）＝同じタイルの op は全部（build.ts が全部に添える）
+	rec = { key, fv: alloc2(q ? md_.pools.fillQ : md_.pools.fillV, fv), fi: alloc2(md_.pools.fillI, fi), ls: alloc2(q ? md_.pools.lineQ : md_.pools.line, ls), bv: alloc2(md_.pools.bldV, bv), q, ct: alloc2(md_.pools.ctl, q ? 1 : 0), subs: [], ...(g.buildings?.tallN != null ? { tallN: g.buildings.tallN } : {}) };
 	const up: UpMessage = { type: "up", key }, transfer: Transferable[] = [];   // key は診断用（renderer は使わない）
 	const rows: PtRowMsg[] = [];   // 新しい表の行・色が変わった行（paint 表の (b) 類）
 	const ptOf = (op: { id?: string; pt?: PtOp }): Uint32Array | null => { const gr = ptOn && op.pt && op.id ? ptGlobal(op.id, op.pt, rows) : null; if (gr) (rec!.rows ??= []).push(gr); return gr; };   // 参照する行を数える（解放で減らす）
-	if (fv) {
+	if (q) { up.ctl = { base: rec.ct.off, arr: new Float32Array(ctl!) }; transfer.push(up.ctl.arr.buffer); }
+	if (fv && q) {   // 8B＝[タイルの中の座標（u16×2）, RGBA8]
+		const ab = new ArrayBuffer(fv * 8), w32 = new Uint32Array(ab);
+		const idx = new Uint32Array(fi);
+		let vc = 0, ic = 0;
+		for (const op of g.ops) {
+			if (op.kind !== "fill") continue;
+			const n = op.pos.length >> 1, P = op.pos, c32 = u32of(op.col), gr = ptOf(op), rid = op.pt?.rid;
+			let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+			for (let i = 0, o = vc * 2; i < n; i++, o += 2) {
+				const u = P[i * 2], w = P[i * 2 + 1];
+				w32[o] = quantTileLocal(u, w); w32[o + 1] = gr ? gr[rid![i]] : c32[i];
+				if (u < bx0) bx0 = u; if (u > bx1) bx1 = u; if (w < by0) by0 = w; if (w > by1) by1 = w;
+			}
+			const base = rec.fv.off + vc;
+			for (let i = 0; i < op.idx.length; i++) idx[ic + i] = op.idx[i] + base;
+			rec.subs.push({ li: op.li, kind: "fill", idxOff: rec.fi.off + ic, idxN: op.idx.length, bb: n ? ctlBBox(ctl!, bx0, by0, bx1, by1) : [0, 0, 0, 0], ...(op.fx ? { fx: op.fx } : {}), ...(op.pat ? { pat: op.pat } : {}), ...(op.pz ? { pz: op.pz } : {}), ...(gr ? { pt: 1 } : {}) });
+			vc += n; ic += op.idx.length;
+		}
+		up.fillQ = { base: rec.fv.off, buf: ab };
+		up.idx = { base: rec.fi.off, arr: idx };
+		transfer.push(ab, idx.buffer);
+	} else if (fv) {
 		const ab = new ArrayBuffer(fv * 12), w32 = new Uint32Array(ab);   // 12B＝[x, y（float の bit）, RGBA8]＝語ごとに写す（旧＝色をバイトずつ）
 		const idx = new Uint32Array(fi);
 		let vc = 0, ic = 0;
@@ -217,7 +246,7 @@ function ensureUploaded(key: string, origin: ArrayLike<number>): Rec | null {
 		transfer.push(ab, idx.buffer);
 	}
 	if (ls) {
-		const seg = new Uint32Array(ls * 8);
+		const SW = q ? 6 : 8, seg = new Uint32Array(ls * SW);   // 線分の語：経緯度の差＝8 語 [p1.xy, p2.xy, 色, 半幅, 6, 7]・タイルの中の座標（q）＝6 語 [p1（u16×2）, p2, 色, 半幅, 6, 7]
 		let segH: Float32Array<ArrayBuffer> | null = null;   // 焼いた高さ（hab）を持つ線が 1 本でもあれば、線分と同じ並びで（WebGPU の描き手だけが読む）
 		let sc = 0;
 		for (const op of g.ops) {
@@ -226,9 +255,9 @@ function ensureUploaded(key: string, origin: ArrayLike<number>): Rec | null {
 			const gr = ptOf(op), rid = op.pt?.rid;   // 通しの行（paint 表の (b) 類）
 			if (op.hab && op.hab.length === n * 2) (segH ??= new Float32Array(ls * 2)).set(op.hab, sc * 2);
 			for (let i = 0; i < n; i++) {
-				const o = (sc + i) * 8;
-				seg[o] = a1[i * 2]; seg[o + 1] = a1[i * 2 + 1];
-				seg[o + 2] = a2[i * 2]; seg[o + 3] = a2[i * 2 + 1];
+				let o = (sc + i) * SW;
+				if (q) { seg[o] = quantTileLocal(op.P1[i * 2], op.P1[i * 2 + 1]); seg[o + 1] = quantTileLocal(op.P2[i * 2], op.P2[i * 2 + 1]); o -= 2; }   // 以下の語は 2 つ前へ詰める
+				else { seg[o] = a1[i * 2]; seg[o + 1] = a1[i * 2 + 1]; seg[o + 2] = a2[i * 2]; seg[o + 3] = a2[i * 2 + 1]; }
 				seg[o + 4] = gr ? gr[rid![i]] : c32[i];   // RGBA8（リトルエンディアン＝旧の r | g<<8 | b<<16 | a<<24 と同じ語）・表を読む列は通しの行（paint 表の (b) 類）
 				seg[o + 5] = jf ? (h32[i] & ~15 | jf[i]) >>> 0 : h32[i];   // 端と継ぎ（S-P1-1）の旗は半幅の下位 4 bit（相対 2e-6＝見分けられない・シェーダが外す）
 				// line-offset（#49）＝空いていた 2 語：[bits(off px), snorm16×2(tS/2, tE/2)]（角の継ぎ・|t|≤2）
@@ -240,7 +269,7 @@ function ensureUploaded(key: string, origin: ArrayLike<number>): Rec | null {
 			rec.subs.push({ li: op.li, kind: "line", segOff: rec.ls.off + sc, segN: n, cj: op.jf ? op.cj ?? 0 : 0, ...(op.dist ? { dash: op.dash } : {}), ...(op.fx ? { fx: op.fx } : {}), ...(op.pz ? { pz: op.pz } : {}), ...(gr ? { pt: op.pt!.hw ? 2 : 1 } : {}), ...(op.lt ? { lt: op.lt } : {}) });
 			sc += n;
 		}
-		up.line = { base: rec.ls.off, arr: seg };
+		if (q) up.lineQ = { base: rec.ls.off, arr: seg }; else up.line = { base: rec.ls.off, arr: seg };
 		transfer.push(seg.buffer);
 		if (segH) { up.lineH = segH; transfer.push(segH.buffer); }
 	}
@@ -273,7 +302,7 @@ function composeMD(m: MergeRequest): { origin: number[]; layers: SceneDrawLayer[
 	const origin = m.origin || (m.order.length ? m.order[0].origin : [0, 0]);
 	const hidden = m.hidden ? new Set(m.hidden) : null;
 	const lineOff = coveredTiles(m.order);   // 下敷きタイル（blanket/祖先fallback）＝線を伏せる（mergeTiles と同じゲート）
-	const byLi = new Map<number, { kind: "fill" | "line"; items: number[][]; cj?: number; dash?: number[]; fx?: number[]; pat?: string; pz?: PaintZoom; lt?: LineTex }>(), bldItems: number[][] = [], refs = new Set<Rec>();
+	const byLi = new Map<number, { kind: "fill" | "line"; q: boolean; items: number[][]; cj?: number; dash?: number[]; fx?: number[]; pat?: string; pz?: PaintZoom; lt?: LineTex }>(), bldItems: number[][] = [], refs = new Set<Rec>();
 	for (const o of m.order) {
 		const rec = ensureUploaded(o.key, o.origin);
 		if (!rec) continue;
@@ -284,32 +313,34 @@ function composeMD(m: MergeRequest): { origin: number[]; layers: SceneDrawLayer[
 			if (hidden && hidden.has(seaFbReal(s.li) ?? s.li)) continue;   // フォールバック水域は実liでチップ消灯判定
 			if (o.skip?.includes(s.li)) continue;   // このタイルでは描かない層（mergeTiles と同じ）
 			if (s.kind === "line" && noLine) continue;
-			let e = byLi.get(s.li); if (!e) byLi.set(s.li, e = { kind: s.kind, items: [] });
+			const bk = s.li * 2 + (rec.q ? 1 : 0);   // タイルの中の座標のタイル（q）は別の束（頂点の形が違う＝描くパイプラインが違う）・同じ層の中で q でない束の後
+			let e = byLi.get(bk); if (!e) byLi.set(bk, e = { kind: s.kind, q: rec.q, items: [] });
 			if (s.kind === "line" && s.cj) e.cj ??= s.cj;   // 端と継ぎ（S-P1-1）＝層の種類（最初に持つタイルの値・mergeTiles と同じ）
 			if (s.kind === "line" && s.dash) e.dash ??= s.dash;   // 破線（S-P1-3）の模様（同上）
 			if (s.fx) e.fx ??= s.fx;   // 層の画面効果（S-P1-4/5・同上）
 			if (s.pz) e.pz ??= s.pz;   // ズーム連続の式（V-Ph3＝S-P1-2・同上）
 			if (s.kind === "fill" && s.pat) e.pat ??= s.pat;   // fill-pattern の名前（同上）
 			if (s.kind === "line" && s.lt) e.lt ??= s.lt;   // line-gradient の見本（G-3・同上）
-			e.items.push(s.kind === "fill" ? [s.idxOff * 4, s.idxN, ox, oy, s.pt ?? 0, ox + s.bb[0], oy + s.bb[1], ox + s.bb[2], oy + s.bb[3]] : [s.segOff * 6, s.segN * 6, ox, oy, s.pt ?? 0]);   // fill=byteオフセット / line=先頭頂点番号(6頂点/線分)・5 つ目＝表を読む（paint 表の (b) 類・1＝色・2＝色と線の半幅）
+			e.items.push(s.kind === "fill" ? [s.idxOff * 4, s.idxN, ox, oy, s.pt ?? 0, ox + s.bb[0], oy + s.bb[1], ox + s.bb[2], oy + s.bb[3], rec.ct.off] : [s.segOff * 6, s.segN * 6, ox, oy, s.pt ?? 0, 0, 0, 0, 0, rec.ct.off]);   // 10 番目＝位置の格子の番号（q の束だけが読む）   // fill=byteオフセット / line=先頭頂点番号(6頂点/線分)・5 つ目＝表を読む（paint 表の (b) 類・1＝色・2＝色と線の半幅）
 		}
 		const bn = o.tall ? rec.tallN ?? rec.bv.n : rec.bv.n;   // tall＝並べ替えてある先頭の高い建物だけ（buildings.ts tallFirst）
 		if (bn && o.bld !== "no") bldItems.push([rec.bv.off, bn, ox, oy]);
 	}
-	const pack = (items: number[][], kind: Packed["kind"], li?: number, cj?: number, dash?: number[], fx?: number[], pat?: string, pz?: PaintZoom, lt?: LineTex): Packed[] => {
+	const pack = (items: number[][], kind: Packed["kind"], li?: number, cj?: number, dash?: number[], fx?: number[], pat?: string, pz?: PaintZoom, lt?: LineTex, q = false): Packed[] => {
 		const out: Packed[] = [];
 		for (let c = 0, n = 0; c < items.length; c += n) {   // u_tileOff[] の配列長でチャンク分割・表を読む／読まないの切り替わりでも分ける（順は変えない）
 			n = 1;
 			while (n < md!.maxDraws && c + n < items.length && items[c + n][4] === items[c][4]) n++;
 			const pt = items[c][4];
-			const counts = new Int32Array(n), offs = new Int32Array(n), origins = new Float32Array(n * 2), bbs = kind === "fill" ? new Float32Array(n * 4) : null;   // bbs＝塗りの束の外接（シーンの原点からの度）
-			for (let j = 0; j < n; j++) { const it = items[c + j]; offs[j] = it[0]; counts[j] = it[1]; origins[j * 2] = it[2]; origins[j * 2 + 1] = it[3]; if (bbs) { bbs[j * 4] = it[5]; bbs[j * 4 + 1] = it[6]; bbs[j * 4 + 2] = it[7]; bbs[j * 4 + 3] = it[8]; } }
+			const OS = q ? 3 : 2;   // origins の 1 draw の値の数：q＝[ox, oy, 位置の格子の番号]
+			const counts = new Int32Array(n), offs = new Int32Array(n), origins = new Float32Array(n * OS), bbs = kind === "fill" ? new Float32Array(n * 4) : null;   // bbs＝塗りの束の外接（シーンの原点からの度）
+			for (let j = 0; j < n; j++) { const it = items[c + j]; offs[j] = it[0]; counts[j] = it[1]; origins[j * OS] = it[2]; origins[j * OS + 1] = it[3]; if (q) origins[j * OS + 2] = it[9]; if (bbs) { bbs[j * 4] = it[5]; bbs[j * 4 + 1] = it[6]; bbs[j * 4 + 2] = it[7]; bbs[j * 4 + 3] = it[8]; } }
 			out.push(kind === "line" ? { kind, li, firsts: offs, counts, origins, ...(cj ? { cj } : {}), ...(dash ? { dash } : {}), ...(fx ? { fx } : {}), ...(pz ? { pz } : {}), ...(pt ? { pt } : {}), ...(lt ? { lt } : {}) } : { kind, li, offsets: offs, counts, origins, ...(bbs ? { bbs } : {}), ...(fx ? { fx } : {}), ...(pat ? { pat } : {}), ...(pz ? { pz } : {}), ...(pt ? { pt } : {}) });
 		}
 		return out;
 	};
 	const layers: SceneDrawLayer[] = [];
-	for (const li of [...byLi.keys()].sort((a, b) => a - b)) { const e = byLi.get(li)!; layers.push(...pack(e.items, e.kind, li, e.cj, e.dash, e.fx, e.pat, e.pz, e.lt) as SceneDrawLayer[]); }
+	for (const bk of [...byLi.keys()].sort((a, b) => a - b)) { const e = byLi.get(bk)!; layers.push(...(pack(e.items, e.kind, bk >> 1, e.cj, e.dash, e.fx, e.pat, e.pz, e.lt, e.q).map(x => e.q ? { ...x, q: 1 } : x)) as SceneDrawLayer[]); }   // 鍵＝li×2＋q
 	const bld = bldItems.length ? pack(bldItems, "bld").map(({ firsts, offsets, counts, origins }) => ({ firsts: (firsts || offsets)!, counts, origins })) : null;
 	return { origin, layers, bld, refs };
 }

@@ -103,7 +103,8 @@ t("md の能力表明：GL2 と WebGPU は語 6 の距離を読む（mdDash）�
 	assert.match(src("../src/gpu/renderer.ts"), /mdDash: !NO_LX,/);   // 2026-10-22＝WebGPU もシェーダの破線（?nolx=1 の時だけ名乗らない＝旧の刻む道）
 	const sw = src("../src/workers/sceneworker.ts");
 	assert.match(sw, /mdDash = !!d\.mdDash;/);
-	assert.match(sw, /if \(!mdDash && g\.ops\.some\(op => op\.kind === "line" && op\.dist\)\) g\.ops = g\.ops\.map\(op => op\.kind === "line" \? chopDash\(op, origin\) : op\);/);
+	assert.match(sw, /if \(!mdDash && g\.ops\.some\(op => op\.kind === "line" && op\.dist\)\) \{/);
+	assert.match(sw, /g\.ops = g\.ops\.map\(op => op\.kind === "line" \? chopDash\(op, origin\) : op\);/);   // タイルの中の座標（tilelocal.ts）のタイルは先に経緯度の差へ戻してから刻む
 	assert.match(src("../../globe/src/renderworker.ts"), /mdDash: !!renderer!\.mdDash/);
 	const c = chopDash(opOf(L3, D), [139.7, 35.7]);   // 刻んだ片は dist も dash も持たない＝プールの語 6 は 0（ずらし 0）・描く列に dash は付かない
 	assert.ok(c.half.length > 2 && !c.dist && !c.dash);

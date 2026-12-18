@@ -35,7 +35,8 @@ import { elevCheapWgsl, lineDbgWgsl, FILL_WGSL, LINE_WGSL, GLOBE_WGSL, TERRAIN_W
 	TERRAIN_SH_CLIP_WGSL, MESH_SH_CLIP_WGSL, MESH_TEX_SH_CLIP_WGSL, FILL_SH_CLIP_WGSL, LINE_SH_CLIP_WGSL, BUILDING_SH_CLIP_WGSL, GLOBE_SH_CLIP_WGSL,
 	TERRAIN_CAST_CLIP_WGSL, MESH_CAST_CLIP_WGSL, MESH_TEX_CAST_CLIP_WGSL, BUILDING_CAST_CLIP_WGSL, CLIP_CAP_WGSL, OVERLAY_CLIP_WGSL } from "./wgsl.ts";
 import { gndMixSlow, ELEV_RESAMPLE_WGSL, fragDepthWgsl, rzWgsl, RZ_NEAR, meshCustomWGSL, ATLAS_FOOT_WGSL, MESH_TEX_FAST_WGSL } from "./wgsl.ts";
-import { mdFillWgsl, mdLineWgsl, mdBldWgsl, lineXWgsl, RASTER_TILE_WGSL, ATLAS_FILL_TILE_WGSL, RELIEF_TILE_WGSL } from "./wgsl.ts";
+import { TILE_CTL_BYTES } from "../tilelocal.ts";
+import { mdFillWgsl, mdLineWgsl, mdFillQWgsl, mdLineQWgsl, mdBldWgsl, lineXWgsl, RASTER_TILE_WGSL, ATLAS_FILL_TILE_WGSL, RELIEF_TILE_WGSL } from "./wgsl.ts";
 import { HPX_FACE_SIDE_M } from "../hpxhypso.ts";
 import { groundTileGeo, bbHits, type GroundTileGeo } from "../ground-tile-col.ts";   // 地面の色をタイルごとの絵に焼く（面の座標の外接・束の選び）   // タイル GPU 常駐プールの派生（vt perf plan §4 step A）   // ?gndfast=0（perf plan P6 の逃げ道）＝gndMix0 を旧順序へ機械変換／標高セルの GPU 再標本化（P1 step 1）
 import { f32ToF16, f16ToF32 } from "./f16.ts";   // 標高セルの f16 変換（Float16Array の native 変換・perf plan P1 step 0）・読み戻し（検定）
@@ -324,13 +325,13 @@ type SceneDraw = FillDraw | LineDraw;
 interface SceneBld { bufs: GPUBuffer[]; bPos: GPUBuffer; bSh: GPUBuffer; bAnc: GPUBuffer; count: number }
 interface SceneSlot { origin: number[]; draws: SceneDraw[]; bld: SceneBld | null; fadePrev?: { draws: SceneDraw[]; bld: SceneBld | null } | null; fadeT0?: number; md?: MDScene | null }
 /** タイル GPU 常駐プールのシーン（scene worker の dl＝プール内レンジの列・vt perf plan §4）。orgOff＝origins（タイル原点−シーン原点）の頂点バッファ内 byte 位置 */
-interface MDLayer { kind: "fill" | "line"; li: number; counts: Int32Array; offsets?: Int32Array; firsts?: Int32Array; orgOff: number; /** 塗りの束ごとの外接（シーンの原点からの度・地面のタイルの絵へ焼く時の間引き） */ bbs?: Float32Array | null; pat?: string; cj: number; dash: DashU | null; fx: number[] | null; lxk: string | null; pz: PaintZoom | null; pt: number; lt: LineTex | null }   // pz＝ズーム連続の式（V-Ph3）・pt＝表を読む描く列（paint 表の (b) 類・1＝色・2＝色と線の半幅）
+interface MDLayer { kind: "fill" | "line"; li: number; /** 頂点がタイルの中の座標（tilelocal.ts）の束＝fillQ・lineQ のプール・origins は 3 値（ox, oy, 位置の格子の番号） */ q: boolean; counts: Int32Array; offsets?: Int32Array; firsts?: Int32Array; orgOff: number; /** 塗りの束ごとの外接（シーンの原点からの度・地面のタイルの絵へ焼く時の間引き） */ bbs?: Float32Array | null; pat?: string; cj: number; dash: DashU | null; fx: number[] | null; lxk: string | null; pz: PaintZoom | null; pt: number; lt: LineTex | null }   // pz＝ズーム連続の式（V-Ph3）・pt＝表を読む描く列（paint 表の (b) 類・1＝色・2＝色と線の半幅）
 interface MDBldRun { counts: Int32Array; firsts: Int32Array; orgOff: number }
 interface MDScene { layers: MDLayer[]; bld: MDBldRun[] | null; orgBuf: GPUBuffer }
 interface MDPool { buf: GPUBuffer | null; bytes: number }
-interface MDUpload { fill?: { base: number; buf: ArrayBuffer } | null; bld?: { base: number; arr: Float32Array } | null; idx?: { base: number; arr: Uint32Array } | null; line?: { base: number; arr: Uint32Array } | null; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分） */ lineH?: Float32Array | null; rows?: PtRow[] }   // rows＝paint 表の (b) 類の行（scene worker の ptGlobal）
-interface MDSceneMsg { slot: string; origin: number[]; layers: { kind: "fill" | "line"; li: number; counts: Int32Array; bbs?: Float32Array; offsets?: Int32Array; firsts?: Int32Array; origins: Float32Array; pat?: string; cj?: number; dash?: number[]; fx?: number[]; pz?: PaintZoom; pt?: number; lt?: LineTex }[]; bld: { counts: Int32Array; firsts: Int32Array; origins: Float32Array }[] | null }
-interface MDPipes { fillOff: GPURenderPipeline; fillTest: GPURenderPipeline; lineOff: GPURenderPipeline; lineTest: GPURenderPipeline; bld: GPURenderPipeline; bldPre: GPURenderPipeline }
+interface MDUpload { fill?: { base: number; buf: ArrayBuffer } | null; fillQ?: { base: number; buf: ArrayBuffer } | null; lineQ?: { base: number; arr: Uint32Array } | null; ctl?: { base: number; arr: Float32Array } | null; bld?: { base: number; arr: Float32Array } | null; idx?: { base: number; arr: Uint32Array } | null; line?: { base: number; arr: Uint32Array } | null; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分） */ lineH?: Float32Array | null; rows?: PtRow[] }   // rows＝paint 表の (b) 類の行（scene worker の ptGlobal）
+interface MDSceneMsg { slot: string; origin: number[]; layers: { kind: "fill" | "line"; li: number; q?: 1; counts: Int32Array; bbs?: Float32Array; offsets?: Int32Array; firsts?: Int32Array; origins: Float32Array; pat?: string; cj?: number; dash?: number[]; fx?: number[]; pz?: PaintZoom; pt?: number; lt?: LineTex }[]; bld: { counts: Int32Array; firsts: Int32Array; origins: Float32Array }[] | null }
+interface MDPipes { fillOff: GPURenderPipeline; fillTest: GPURenderPipeline; lineOff: GPURenderPipeline; lineTest: GPURenderPipeline; fillQOff: GPURenderPipeline; fillQTest: GPURenderPipeline; lineQOff: GPURenderPipeline; lineQTest: GPURenderPipeline; bld: GPURenderPipeline; bldPre: GPURenderPipeline }
 type DrawSrc = SceneDraw[] | MDScene;
 /** set("scene") の入力（classic merge のシーン） */
 export interface SceneData { origin: number[]; layers?: (DrawOp | null)[] | null; buildings?: BuildingsGeom | null; noFade?: boolean }
@@ -2346,6 +2347,24 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 	let rasterDraws: RasterDraws | null = null, memRaster = 0, sceneRev = 0;
 	let rasAtlasPipe: GPURenderPipeline | null = null, atlasFillPipe: GPURenderPipeline | null = null, atlasFillPipeMD: GPURenderPipeline | null = null;   // MD＝md シーンの塗り（頂点はプール＋origins）
 	let atlasFootPipe: GPURenderPipeline | null = null, atlasFootPipeMD: GPURenderPipeline | null = null;   // 間引きの足元（classic／md）
+	// 地面の絵へ焼く md の塗り（3 か所）の「タイルの中の座標」の版（tilelocal.ts）＝同じシェーダに mdFillQWgsl・group(3) は paint 表＋位置の格子・頂点は fillQ
+	const atlQPipes = new Map<string, GPURenderPipeline>();
+	const atlQPipe = (key: string, src: string, g2: GPUBindGroupLayout): GPURenderPipeline => {
+		let p = atlQPipes.get(key);
+		if (!p) { const mod = mkMod(mdFillQWgsl(src, "AFOut", key), key); atlQPipes.set(key, p = device.createRenderPipeline({ label: key, layout: device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, g2, bglPtQ] }), vertex: { module: mod, entryPoint: "vs", buffers: MD_FILLQ_BUFS },
+			fragment: { module: mod, entryPoint: "fs", targets: [{ format: "rgba8unorm", blend: BLEND }] }, primitive: { topology: "triangle-list" } })); }
+		return p;
+	};
+	/** md の塗りの束ごとに、頂点の形（q）が変わる時だけパイプライン・group(3)・頂点バッファを替える（false を返したら描かない＝位置の格子がまだ無い） */
+	const atlUse = (pass: GPURenderPassEncoder, st: { q: boolean | null }, q: boolean, plain: GPURenderPipeline, qp: () => GPURenderPipeline): boolean => {
+		if (st.q === q) return true;
+		if (q && !md!.ptQBG) return false;
+		st.q = q;
+		pass.setPipeline(q ? qp() : plain);
+		pass.setBindGroup(3, q ? md!.ptQBG! : ptBG());
+		pass.setVertexBuffer(0, q ? md!.fillQ.buf! : md!.fillV.buf!);
+		return true;
+	};
 	const atlBuf = device.createBuffer({ size: RAS_SLOT * 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // AtlP：窓 4×スロット 3（base/main/user）×ゲート 2＝24 枠
 	const atlBG = device.createBindGroup({ layout: bglRasP, entries: [{ binding: 0, resource: { buffer: atlBuf, offset: 0, size: 32 } }] });
 	const atlCPU = new Float32Array(RAS_SLOT / 4 * 48);   // 48＝24 枠 × 2（経度 ±180° を越える窓は 1 周ずらした写しも焼く）
@@ -2571,12 +2590,14 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 							pass.setPipeline(atlasFillPipeMD!);
 							pass.setBindGroup(3, ptBG());   // paint 表の (b) 類
 							pass.setVertexBuffer(0, md!.fillV.buf!); pass.setIndexBuffer(md!.fillI.buf!, "uint32");
+							const st = { q: false as boolean | null };
 							for (const e of scene.md.layers) {
 								if (e.kind !== "fill" || !(pick ? pick(e) : e.li >= lo && e.li < hi) || e.pat || skipOver(e.li, user, ph)) continue;   // 模様の塗り（S-P1-4/5）は 3D の地面アトラスには焼かない（ATLAS_FILL_WGSL は模様を読まない＝残る差・GL2 は焼く）
 								const seaFB = seaFbReal(e.li) != null, waterC = e.li === sea.li || e.li === sea.li2;
 								if ((seaFB ? 1 : 0) !== gate) continue;
 								if (!user && (seaFB || waterC) && seaOff) continue;
 								if (bldFill.li >= 0 && e.li === bldFill.li) continue;
+								if (!atlUse(pass, st, e.q, atlasFillPipeMD!, () => atlQPipe("ATLAS_FILL_MD_Q", ATLAS_FILL_WGSL, bglRasP))) continue;
 								pass.setBindGroup(1, e.pt ? ptAtlBG[e.pt - 1] : paramBG[ROLE.normal]);   // 表を読む描く列（gl の u_pt と対・アトラスはズーム連続の色を差し替えない＝GL2 と同じ）
 								pass.setVertexBuffer(1, scene.md.orgBuf, e.orgOff);
 								for (let j = 0; j < e.counts.length; j++) pass.drawIndexed(e.counts[j], 1, e.offsets![j] >> 2, 0, j);
@@ -2611,8 +2632,10 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 							if (!atlasFootPipeMD) continue;
 							pass.setPipeline(atlasFootPipeMD); pass.setBindGroup(3, ptBG());
 							pass.setVertexBuffer(0, md!.fillV.buf!); pass.setIndexBuffer(md!.fillI.buf!, "uint32");
+							const st = { q: false as boolean | null };
 							for (const e of scene.md.layers) {
 								if (e.kind !== "fill" || e.li !== bldFill.li) continue;
+								if (!atlUse(pass, st, e.q, atlasFootPipeMD, () => atlQPipe("ATLAS_FOOT_MD_Q", ATLAS_FOOT_WGSL, bglAtlFoot))) continue;
 								pass.setVertexBuffer(1, scene.md.orgBuf, e.orgOff);
 								for (let j = 0; j < e.counts.length; j++) pass.drawIndexed(e.counts[j], 1, e.offsets![j] >> 2, 0, j);
 							}
@@ -2827,12 +2850,14 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 						pass.setPipeline(fillTilePipeMD!);
 						pass.setBindGroup(3, ptBG());
 						pass.setVertexBuffer(0, md!.fillV.buf!); pass.setIndexBuffer(md!.fillI.buf!, "uint32");
+						const st = { q: false as boolean | null };
 						for (const e of scene.md.layers) {
 							if (e.kind !== "fill" || e.pat || skipOverT(e.li, user, ph)) continue;
 							const seaFB = seaFbReal(e.li) != null, waterC = e.li === sea.li || e.li === sea.li2;
 							if ((seaFB ? 1 : 0) !== gate) continue;
 							if (!user && (seaFB || waterC) && seaOff) continue;
 							if (bldFill.li >= 0 && e.li === bldFill.li) continue;
+							if (!atlUse(pass, st, e.q, fillTilePipeMD!, () => atlQPipe("ATLAS_FILL_TILE_MD_Q", ATLAS_FILL_TILE_WGSL, bglRasP))) continue;
 							pass.setBindGroup(1, e.pt ? ptAtlBG[e.pt - 1] : paramBG[ROLE.normal]);
 							pass.setVertexBuffer(1, scene.md.orgBuf, e.orgOff);
 							const bb = e.bbs;
@@ -3083,11 +3108,18 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		bldV: { buf: null, bytes: 0 } as MDPool,    // 建物頂点 24B: pos f32×3 + shade f32 + anchor f32×2
 		line: { buf: null, bytes: 0 } as MDPool,    // 線分 32B＝8×u32（storage）
 		lineH: { buf: null, bytes: 0 } as MDPool,   // 線分ごとの焼いた高さ 8B＝f32×2（storage・線分プールと同じ番号・0＝焼いていない＝hpxbuild.ts の bakeLineHeights）
-		lineBG: null as GPUBindGroup | null, lineOver: false,
+		fillQ: { buf: null, bytes: 0 } as MDPool,   // タイルの中の座標の頂点 8B: u16×2 + col u8×4（tilelocal.ts）
+		lineQ: { buf: null, bytes: 0 } as MDPool,   // タイルの中の座標の線分 24B＝6×u32（storage）
+		lineHQ: { buf: null, bytes: 0 } as MDPool,  // lineQ の線分ごとの焼いた高さ（lineH と同じ）
+		ctl: { buf: null, bytes: 0 } as MDPool,     // 位置の格子（タイルごと (K+1)² の vec2f・storage）
+		lineBG: null as GPUBindGroup | null, lineOver: false, lineQBG: null as GPUBindGroup | null, ptQBG: null as GPUBindGroup | null,
 	};
 	let memPool = 0, mdSceneRev = 0;   // プール 4 本の確保量（?hud=1 の台帳）・dl の版（影を落とす側の鍵）
 	const bglSeg = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }, { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }, { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }] });   // 線分プール＋paint 表＋焼いた高さ
-	const bglPt = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }] });   // 塗りの md の派生＝group(3) に paint 表だけ
+	const bglPt = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }] });
+	const roS = (binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } });
+	const bglPtQ = device.createBindGroupLayout({ entries: [roS(0), roS(1)] });   // タイルの中の座標の塗り＝paint 表＋位置の格子
+	const bglSegQ = device.createBindGroupLayout({ entries: [roS(0), roS(1), roS(2), roS(3)] });   // タイルの中の座標の線＝線分プール＋paint 表＋焼いた高さ＋位置の格子   // 塗りの md の派生＝group(3) に paint 表だけ
 	const bglEmpty = device.createBindGroupLayout({ entries: [] });   // 線の MD 派生＝group(3) に線分プール・素の派生では group(2) が空
 	const emptyBG = device.createBindGroup({ layout: bglEmpty, entries: [] });
 	const MD_FILL_BUFS: GPUVertexBufferLayout[] = [
@@ -3099,13 +3131,23 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		{ arrayStride: 24, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32" }, { shaderLocation: 2, offset: 16, format: "float32x2" }] },   // bldV（24B interleave）
 		{ arrayStride: 8, stepMode: "instance", attributes: [{ shaderLocation: 3, offset: 0, format: "float32x2" }] },
 	];
-	const MD_STRIDE: Record<string, number> = { fillV: 12, fillI: 4, bldV: 24, line: 32, lineH: 8 };
-	const MD_USAGE: Record<string, number> = { fillV: GPUBufferUsage.VERTEX, fillI: GPUBufferUsage.INDEX, bldV: GPUBufferUsage.VERTEX, line: GPUBufferUsage.STORAGE, lineH: GPUBufferUsage.STORAGE };
+	const MD_FILLQ_BUFS: GPUVertexBufferLayout[] = [
+		{ arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "uint32" }, { shaderLocation: 1, offset: 4, format: "unorm8x4" }] },   // fillQ（8B＝タイルの中の座標 u16×2・色）
+		{ arrayStride: 12, stepMode: "instance", attributes: [{ shaderLocation: 2, offset: 0, format: "float32x3" }] },   // [ox, oy, 位置の格子の番号]
+	];
+	const MD_LINEQ_BUFS: GPUVertexBufferLayout[] = [{ arrayStride: 12, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] }];
+	const MD_STRIDE: Record<string, number> = { fillV: 12, fillI: 4, bldV: 24, line: 32, lineH: 8, fillQ: 8, lineQ: 24, lineHQ: 8, ctl: TILE_CTL_BYTES };
+	const MD_USAGE: Record<string, number> = { fillV: GPUBufferUsage.VERTEX, fillI: GPUBufferUsage.INDEX, bldV: GPUBufferUsage.VERTEX, line: GPUBufferUsage.STORAGE, lineH: GPUBufferUsage.STORAGE, fillQ: GPUBufferUsage.VERTEX, lineQ: GPUBufferUsage.STORAGE, lineHQ: GPUBufferUsage.STORAGE, ctl: GPUBufferUsage.STORAGE };
 	function mdLineBG(): void {   // 線分プールの束縛（成長で作り直す）。binding 上限（既定 128MB＝4M 線分）を超える分は描けない＝警告だけ（テクスチャ退避は後段）
 		const lim = device.limits.maxStorageBufferBindingSize, p = md!.line, ph = md!.lineH;
 		if (!p.buf || !ph.buf) return;
 		if (p.bytes > lim && !md!.lineOver) { md!.lineOver = true; console.warn(`[gpu] md line pool ${p.bytes >> 20}MB exceeds maxStorageBufferBindingSize ${lim >> 20}MB = segments beyond the limit are not drawn`); }
 		md!.lineBG = device.createBindGroup({ layout: bglSeg, entries: [{ binding: 0, resource: { buffer: p.buf!, offset: 0, size: Math.min(p.bytes, lim) } }, { binding: 1, resource: { buffer: pt.buf } }, { binding: 2, resource: { buffer: ph.buf, offset: 0, size: Math.min(ph.bytes, lim) } }] });
+	}
+	function mdQBG(): void {   // タイルの中の座標の束縛（線分プール・高さ・位置の格子・paint 表のどれかが伸びたら作り直す）
+		const lim = device.limits.maxStorageBufferBindingSize, m = md!, c = m.ctl;
+		m.ptQBG = c.buf ? device.createBindGroup({ layout: bglPtQ, entries: [{ binding: 0, resource: { buffer: pt.buf } }, { binding: 1, resource: { buffer: c.buf, offset: 0, size: Math.min(c.bytes, lim) } }] }) : null;
+		m.lineQBG = c.buf && m.lineQ.buf && m.lineHQ.buf ? device.createBindGroup({ layout: bglSegQ, entries: [{ binding: 0, resource: { buffer: m.lineQ.buf, offset: 0, size: Math.min(m.lineQ.bytes, lim) } }, { binding: 1, resource: { buffer: pt.buf } }, { binding: 2, resource: { buffer: m.lineHQ.buf, offset: 0, size: Math.min(m.lineHQ.bytes, lim) } }, { binding: 3, resource: { buffer: c.buf, offset: 0, size: Math.min(c.bytes, lim) } }] }) : null;
 	}
 	// paint 表の (b) 類（painttable-store.ts・vt perf plan §5・GL2 の RGBA32F と対）：行の値（2 語＝色・線の半幅）を storage buffer に。行は scene worker が常駐の荷（mdUp の rows）に添える＝塊より先に着く。
 	// 書き換えは描く前に一度（汚れた行の範囲＝ptFlush・地面アトラスの前）。伸びた時は作り直して全部＝表を掴む束縛（塗り＝ptBG・線＝lineBG）も作り直す
@@ -3119,6 +3161,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			pt.buf = device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); pt.bytes = data.byteLength; pt.bg = null;
 			device.queue.writeBuffer(pt.buf, 0, data);
 			if (md && md.line.buf) mdLineBG();
+			if (md) mdQBG();
 			return;
 		}
 		device.queue.writeBuffer(pt.buf, dirty[0] * B, data.buffer, dirty[0] * B, (dirty[1] - dirty[0] + 1) * B);
@@ -3142,13 +3185,19 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		p.buf = nb; p.bytes = bytes;
 		if (pool === "line") mdGrow("lineH", units);   // 焼いた高さの列は線分プールと同じ本数（作りたては 0＝焼いていない）
 		if (pool === "lineH") mdLineBG();
+		if (pool === "lineQ") mdGrow("lineHQ", units);
+		if (pool === "lineHQ" || pool === "ctl") mdQBG();
 	}
 	function mdUpload(u: MDUpload): void {   // タイル 1 枚分のブロック転送＝writeBuffer（queue 順）。base は要素単位
 		if (u.fill && md!.fillV.buf) device.queue.writeBuffer(md!.fillV.buf, u.fill.base * 12, u.fill.buf);
 		if (u.idx && md!.fillI.buf) device.queue.writeBuffer(md!.fillI.buf, u.idx.base * 4, u.idx.arr);
 		if (u.line && md!.line.buf) device.queue.writeBuffer(md!.line.buf, u.line.base * 32, u.line.arr);
-		if (u.line && md!.lineH.buf) device.queue.writeBuffer(md!.lineH.buf, u.line.base * 8, u.lineH && u.lineH.length === u.line.arr.length >> 2 ? u.lineH : new Float32Array(u.line.arr.length >> 2));   // 焼いていないタイルは 0 で埋める（前にその場所を使ったタイルの高さを残さない）
+		if (u.line && !u.lineQ && md!.lineH.buf) device.queue.writeBuffer(md!.lineH.buf, u.line.base * 8, u.lineH && u.lineH.length === u.line.arr.length >> 2 ? u.lineH : new Float32Array(u.line.arr.length >> 2));   // 焼いていないタイルは 0 で埋める（前にその場所を使ったタイルの高さを残さない）
 		if (u.bld && md!.bldV.buf) device.queue.writeBuffer(md!.bldV.buf, u.bld.base * 24, u.bld.arr);
+		if (u.fillQ && md!.fillQ.buf) device.queue.writeBuffer(md!.fillQ.buf, u.fillQ.base * 8, u.fillQ.buf);
+		if (u.lineQ && md!.lineQ.buf) device.queue.writeBuffer(md!.lineQ.buf, u.lineQ.base * 24, u.lineQ.arr);
+		if (u.lineQ && md!.lineHQ.buf) device.queue.writeBuffer(md!.lineHQ.buf, u.lineQ.base * 8, u.lineH && u.lineH.length === u.lineQ.arr.length / 3 ? u.lineH : new Float32Array(u.lineQ.arr.length / 3));
+		if (u.ctl && md!.ctl.buf) device.queue.writeBuffer(md!.ctl.buf, u.ctl.base * TILE_CTL_BYTES, u.ctl.arr);
 		if (u.rows) ptStore.rows(u.rows);   // paint 表の (b) 類の行（塊より先）
 	}
 	function mdScene(m: MDSceneMsg): void {   // draw list 差し替え＝GPU 転送は origins（8B×draw 数）だけ。layers は li 昇順＝painter 順
@@ -3159,12 +3208,15 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		let n = 0;
 		for (const L of m.layers) n += L.counts.length;
 		if (m.bld) for (const e of m.bld) n += e.counts.length;
-		const org = new Float32Array(Math.max(2, n * 2));
+		let nf = 0;
+		for (const L of m.layers) nf += L.origins.length;
+		if (m.bld) for (const e of m.bld) nf += e.origins.length;
+		const org = new Float32Array(Math.max(3, nf));   // origins の値（束ごとに 2 値/draw・タイルの中の座標の束は 3 値/draw）
 		let at = 0;
-		const put = (o: Float32Array): number => { const off = at * 8; org.set(o, at * 2); at += o.length >> 1; return off; };
+		const put = (o: Float32Array): number => { const off = at * 4; org.set(o, at); at += o.length; return off; };
 		const layers: MDLayer[] = m.layers.map(L => {
 			const cj = L.cj || 0, dash = L.kind === "line" ? dashU(L.dash, cj) : null, fx = L.fx || null;
-			return { kind: L.kind, li: L.li, counts: L.counts, offsets: L.offsets, firsts: L.firsts, orgOff: put(L.origins), bbs: L.bbs || null, ...(L.pat ? { pat: L.pat } : {}), cj, dash, fx,
+			return { kind: L.kind, li: L.li, q: !!L.q, counts: L.counts, offsets: L.offsets, firsts: L.firsts, orgOff: put(L.origins), bbs: L.bbs || null, ...(L.pat ? { pat: L.pat } : {}), cj, dash, fx,
 				lxk: L.kind === "fill" ? fillLxk(fx, L.pat) : lineLxk(cj, L.dash, fx, L.lt), pz: L.pz || null, pt: L.pt || 0, lt: L.lt || null };
 		});
 		const bld = m.bld ? m.bld.map(e => ({ counts: e.counts, firsts: e.firsts, orgOff: put(e.origins) })) : null;
@@ -3194,10 +3246,14 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const mf = mdMod(`fill${src.lbl}`, mdFillWgsl(src.fill, "FillOut", `FILL_MD${src.lbl}`), `fill${src.lbl}`);
 		const ml = mdMod(`line${src.lbl}`, mdLineWgsl(src.line, `LINE_MD${src.lbl}`), `line${src.lbl}`);
 		const mb = mdMod(`bld${src.lbl}`, mdBldWgsl(src.bld, `BUILDING_MD${src.lbl}`), `building${src.lbl}`);
+		const layFillQ = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, g2, bglPtQ] }), layLineQ = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1, g2, bglSegQ] });
+		const mfq = (): GPUShaderModule => mdMod(`fillQ${src.lbl}`, mdFillQWgsl(src.fill, "FillOut", `FILL_MD${src.lbl}`), `fill${src.lbl}`);
+		const mlq = (): GPUShaderModule => mdMod(`lineQ${src.lbl}`, mdLineQWgsl(src.line, `LINE_MD${src.lbl}`), `line${src.lbl}`);
 		const ms = { count: sc };
 		const pipe = (mod: GPUShaderModule, bufs: GPUVertexBufferLayout[], ds: GPUDepthStencilState, lay: GPUPipelineLayout, tgt = target) => device.createRenderPipeline({ label: lbl(), layout: lay, vertex: { module: mod, entryPoint: "vs", buffers: bufs },
 			fragment: { module: mod, entryPoint: "fs", targets: [tgt] }, primitive: { topology: "triangle-list", cullMode: "none" }, depthStencil: ds, multisample: ms });
-		p = pipeSet(`md${sc}x`, LAZY, { fillOff: () => pipe(mf, MD_FILL_BUFS, dsOff, layFill), fillTest: () => pipe(mf, MD_FILL_BUFS, dsTest, layFill), lineOff: () => pipe(ml, MD_LINE_BUFS, dsOff, layLine), lineTest: () => pipe(ml, MD_LINE_BUFS, dsTest, layLine), bld: () => pipe(mb, MD_BLD_BUFS, dsWriteBld, layBld), bldPre: () => pipe(mb, MD_BLD_BUFS, dsWriteBld, layBld, { format, writeMask: 0 }) });   // bldPre＝半透明の建物の奥行きだけ先に（色を書かない）
+		p = pipeSet(`md${sc}x`, LAZY, { fillOff: () => pipe(mf, MD_FILL_BUFS, dsOff, layFill), fillTest: () => pipe(mf, MD_FILL_BUFS, dsTest, layFill), lineOff: () => pipe(ml, MD_LINE_BUFS, dsOff, layLine), lineTest: () => pipe(ml, MD_LINE_BUFS, dsTest, layLine),
+			fillQOff: () => pipe(mfq(), MD_FILLQ_BUFS, dsOff, layFillQ), fillQTest: () => pipe(mfq(), MD_FILLQ_BUFS, dsTest, layFillQ), lineQOff: () => pipe(mlq(), MD_LINEQ_BUFS, dsOff, layLineQ), lineQTest: () => pipe(mlq(), MD_LINEQ_BUFS, dsTest, layLineQ), bld: () => pipe(mb, MD_BLD_BUFS, dsWriteBld, layBld), bldPre: () => pipe(mb, MD_BLD_BUFS, dsWriteBld, layBld, { format, writeMask: 0 }) });   // bldPre＝半透明の建物の奥行きだけ先に（色を書かない）
 		mdPipeCache.set(key, p);
 		return p;
 	}
@@ -4101,12 +4157,13 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 				const ng = slot !== "user" && overFills.has(e.li);   // 段彩・陰影を混ぜない塗り（overFills）
 				const bg1 = e.lxk || pm || e.pt || ng ? lxFill(role, (e.lxk ?? "f") + pzKey(pm, e.pt), e.fx, e.pat || null, scenes[slot].origin, pm, e.pt, ng) : paramBG[role];
 				if (!bg1) return;   // 模様の画像がまだ無い層＝描かない
-				pass.setPipeline(terrainDepth ? PM.fillTest : PM.fillOff);
+				if (e.q && !md!.ptQBG) return;
+				pass.setPipeline(e.q ? (terrainDepth ? PM.fillQTest : PM.fillQOff) : terrainDepth ? PM.fillTest : PM.fillOff);
 				pass.setBindGroup(0, bg0[slot]);
 				pass.setBindGroup(1, bg1);
 				pass.setBindGroup(2, (roof ? null : grp(slot)) || emptyBG);   // 屋根（素の派生）は group(2) が空
-				pass.setBindGroup(3, ptBG());   // paint 表の (b) 類
-				pass.setVertexBuffer(0, md!.fillV.buf!); pass.setVertexBuffer(1, orgBuf, e.orgOff);
+				pass.setBindGroup(3, e.q ? md!.ptQBG! : ptBG());   // paint 表の (b) 類（タイルの中の座標の束は＋位置の格子）
+				pass.setVertexBuffer(0, e.q ? md!.fillQ.buf! : md!.fillV.buf!); pass.setVertexBuffer(1, orgBuf, e.orgOff);
 				pass.setIndexBuffer(md!.fillI.buf!, "uint32");
 				const c = e.counts, o = e.offsets!;
 				for (let j = 0; j < c.length; j++) pass.drawIndexed(c[j], 1, o[j] >> 2, 0, j);   // offsets＝byte（scene worker）→ firstIndex・index 値はプール絶対＝baseVertex 0
@@ -4114,7 +4171,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 				if (e.pt) dbg!.pt += c.length;   // 表を読んだ描く列（paint 表の (b) 類・t-painttable）
 			} else {
 				if (slot === "base" && mainLinesOn) return;   // 本命の線が出ている間は下地の線を伏せる
-				if (!md!.lineBG) return;
+				if (!(e.q ? md!.lineQBG : md!.lineBG)) return;
 				if (cam.zoom < viewMinzoomOf(e.pz, cam.pitch || 0)) return;   // 視点の z より細かい道＝描かない（2026-12-17・上の drawOne と同じ）
 				const pz = pzOver.get(e.li) ?? e.pz, pm = pz ? pzEval(pz) : null;   // ズーム連続の色・線幅・ずらし（V-Ph3＝S-P1-2）・pt＝表を読む（paint 表の (b) 類・2＝線の半幅も）
 				lxMz = view.lzWidth !== false ? e.pz?.mz ?? NaN : NaN;   // その場所の z（2026-12-16・上の drawOne と同じ）
@@ -4122,11 +4179,11 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 				const bgL = e.lxk || pm || e.pt ? lxLine(ROLE.normal, (e.lxk ?? "l") + pzKey(pm, e.pt) + (lxMz === lxMz ? "|mz" + lxMz : "") + (lxWg === lxWg ? "|wg" + lxWg.toFixed(3) : ""), e.cj, e.dash, e.fx, (e.dash || e.lt?.pat) && pm?.off != null ? pm.off : 0, e.lt, pm, e.pt) : paramBG[ROLE.normal];
 				lxMz = NaN; lxWg = NaN;
 				if (!bgL) return;   // 線の模様の画像がまだ無い層＝描かない（G-4）
-				pass.setPipeline(terrainDepth ? MDX!.lineTest : MDX!.lineOff);
+				pass.setPipeline(e.q ? (terrainDepth ? MDX!.lineQTest : MDX!.lineQOff) : terrainDepth ? MDX!.lineTest : MDX!.lineOff);
 				pass.setBindGroup(0, bg0[slot]);
 				pass.setBindGroup(1, bgL);
 				pass.setBindGroup(2, grp(slot) || emptyBG);
-				pass.setBindGroup(3, md!.lineBG);
+				pass.setBindGroup(3, e.q ? md!.lineQBG! : md!.lineBG!);
 				pass.setVertexBuffer(0, orgBuf, e.orgOff);
 				const c = e.counts, f = e.firsts!;
 				for (let j = 0; j < c.length; j++) pass.draw(c[j], 1, f[j], j);   // firsts＝先頭頂点番号（6 頂点/線分）
