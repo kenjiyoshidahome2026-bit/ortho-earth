@@ -6,7 +6,7 @@ const W = await import("../src/gpu/wgsl.ts");
 let fails = 0; const ok = (c, m) => { if (!c) { console.error("✗", m); fails++; } else console.log("✓", m); };
 const s = W.terrTileWgsl();
 const vs = s.slice(s.indexOf("@vertex fn vs("), s.indexOf("@fragment fn fs(")), fs = s.slice(s.indexOf("@fragment fn fs("));
-ok(vs.includes("@location(0) a_ij: vec3f, @location(2) a_tile: vec4f") && vs.includes("textureLoad(gPosTex, ij, 0)") && vs.includes("textureLoad(gTileTex, ij, 0)"), "頂点の入力＝共有の格子の角 (i, j, スカート)・タイルの原点の差とスカートの深さ。位置・高さ・勾配は絵から読む（CPU は網を作らない）");
+ok(vs.includes("@location(0) a_ij: vec3f, @location(2) a_tile: vec4f, @location(3) a_q: vec4f") && vs.includes("groundQ(u32(a_q.y), ij, a_tile.w, a_q.x)") && vs.includes("textureLoad(gCtl, c0, 0)") && vs.includes("textureLoad(gTileTex, ij, 0)"), "頂点の入力＝共有の格子の角 (i, j, スカート)・タイルの原点の差・スカート・標高の刻み。標高は 16 bit の束・位置は位置の格子・勾配は絵から読む（CPU は網も角ごとの経緯度も作らない）");
 const code = t => t.replace(/\/\/.*$/gm, "");   // 注釈は除く
 ok(!/\belev\w*\(/.test(code(vs)) && !/\belev\w*\(/.test(code(fs)), "vs・fs とも標高テクスチャを引かない");
 ok(fs.includes("let h0 = gT.r;") && fs.includes("gT.g * d") && fs.includes("gT.b * d") && fs.includes("gmEN = gT.gb;"), "陰影と材質はタイルの絵（画素ごと）の高さと勾配から");

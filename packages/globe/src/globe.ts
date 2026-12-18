@@ -67,7 +67,7 @@ import { escHtml, propLines } from "./html-safe.ts";   // ホバー tip の既�
 import { sanitizeHTML } from "geopbf/sanitize";   // ?pm= のアーカイブが宣言する出典 HTML は非信頼入力＝出力境界で消毒   // tile/scene worker のスポーンごとエンジン側
 import { createGintLayers } from "./gint/layers.ts";
 import { createWorldContent } from "./gint/worldcontent.ts";
-import { createHillshadeProvider } from "./hillshade.ts";
+import { createHillshadeProvider, hillshadeParams, pm as premul } from "./hillshade.ts";
 import { createReliefBake } from "./relief-bake.ts";
 import { createColorReliefProvider, reliefRamp } from "./colorrelief.ts";
 import { createDemTiles, createHpxDemTiles, createHpxNativeDemTiles } from "./demtiles.ts";   // raster-dem のタイルの在庫＝source ごとに 1 つ（hillshade と color-relief が共有・#114 段 3）   // MapLibre の color-relief 層（標高の段彩・#114）＝hillshade と同じ port プロバイダ
@@ -4447,6 +4447,24 @@ const mountLayerRaw = async (v: UserLayerRec) => {
 		if (eqt) ds = { ...sp, url: new URL(sp.url!, location.href).href.replace(/\/?$/, "/"), tiles: ["equaltiles-dem://{z}/{x}/{y}"], encoding: "mapbox", tileSize: sp.tileSize ?? 512, minzoom: sp.minzoom ?? 3, maxzoom: sp.maxzoom ?? 13 };
 		else if (!sp.tiles?.length && sp.url) { const r = await resolveVectorSource(sp, location.href, { fetchFn: ((u, init) => requester.fetch(u as string, "Source", init)) as typeof fetch }); ds = { ...sp, tiles: r.tiles, minzoom: sp.minzoom ?? r.minzoom, maxzoom: sp.maxzoom ?? r.maxzoom, bounds: sp.bounds ?? r.bounds, attribution: sp.attribution ?? r.attribution, encoding: sp.encoding ?? r.demEncoding ?? undefined, tileSize: sp.tileSize ?? r.tileSize ?? undefined }; }   // encoding/tileSize も TileJSON から（setTerrain と同じ）
 		ds = { ...ds, tiles: (ds.tiles || []).map(u => /^[a-z][\w+.-]*:/i.test(u) ? u : new URL(u, location.href).href.replace(/%7B/gi, "{").replace(/%7D/gi, "}")), encoding: ds.encoding ?? "mapbox", maxzoom: ds.maxzoom ?? 22, tileSize: ds.tileSize ?? 512 };   // MapLibre の raster-dem の既定（encoding mapbox・tileSize 512・maxzoom 22）。⚠この地図の既定は terrarium＝ここで揃えないと勾配が 25 分の 1（3 巡目の轍）
+		// 地面のタイル（groundMinZ より寄った所）は、陰影・段彩を GPU が地面の 1 枚の標高から焼く（2026-12-18 Kenji「GO」）＝relief の worker（CPU）で絵を描かない。
+		// 画像タイル層はそれより引いた所（地面のタイルが無い）だけ。陰影の式は standard だけ GPU（ほかは今までどおり画像タイル）
+		const hpxGpu = eqt && HPX_RELIEF && GROUND_RELIEF;
+		let gpuOn = false;
+		if (hpxGpu && kind === "colorrelief") {
+			const R = reliefRamp(layer.paint?.["color-relief-color"], MAP_GS);
+			groundReliefs.set(layer.id, { id: layer.id, kind: "hypso", opacity: reliefOpacity(layer), ramp: { elev: [...R.elev], rgba: [...R.rgba] }, rank: mlOrderOf(layer.id) }); gpuOn = true;
+		}
+		if (hpxGpu && kind === "hillshade") {
+			const num0 = (x: unknown) => evalExpr(x, { zoom: cam.zoom, props: {}, geom: null, vars: {}, gs: MAP_GS, origin: "ml" });
+			const hp = hillshadeParams(Object.fromEntries(Object.entries(layer.paint || {}).map(([k, x]) => [k, Array.isArray(x) && KNOWN_OPS.has(x[0]) ? num0(x) : x])));
+			if (hp.method === "standard") { groundReliefs.set(layer.id, { id: layer.id, kind: "shade", opacity: 1, shade: { I: hp.exaggeration, az: hp.direction * Math.PI / 180, S: premul(hp.shadow), H: premul(hp.highlight), A: premul(hp.accent) }, rank: mlOrderOf(layer.id) }); gpuOn = true; }
+		}
+		if (gpuOn) {
+			sendGroundRelief();
+			if ((layer.minzoom ?? 0) >= GROUND_MIN_Z) return null;   // 地面のタイルの所だけに出る層＝画像タイルは要らない
+			ro.maxZoom = Math.min(ro.maxZoom ?? Infinity, GROUND_MIN_Z - 1e-6);
+		}
 		if (kind === "colorrelief") {
 			v.cr?.close();
 			v.cr = createColorReliefProvider({ gs: MAP_GS, dem: ds, color: layer.paint?.["color-relief-color"], name: layer.id, attribution: ds.attribution ?? null, ...(eqt ? { settleMs: EQT_SETTLE_MS } : {}), bake: reliefBake(), tiles: demTilesFor(srcId(layer), ds, layer.id) });
@@ -4490,6 +4508,12 @@ const EQT_SETTLE_MS = /[?&]demsettle=(\d+)/.test(location.search) ? Number(/[?&]
 const HPX_RELIEF = !/[?&]hpxrelief=0/.test(location.search);
 // 陰影・段彩の絵づくりは worker で（relief-bake.ts・2026-12-03）＝低級機でメインスレッドを止めない。?reliefworker=0 でその場（メインスレッド）へ戻す＝切り分け用
 let reliefBakeH: ReturnType<typeof createReliefBake> | null = null;
+// 地面のタイルの陰影・段彩を GPU で（2026-12-18）：層 id → 描き手へ渡す形（rank＝重ね順）。地面のタイルが出る z（render worker の groundMinZ と同じ既定）
+const GROUND_RELIEF = true;
+const GROUND_MIN_Z = /[?&]groundminz=([\d.]+)/.test(location.search) ? Number(/[?&]groundminz=([\d.]+)/.exec(location.search)![1]) : 6.5;
+type GroundReliefLayer = { id: string; kind: "hypso" | "shade"; opacity: number; ramp?: { elev: number[]; rgba: number[] }; shade?: { I: number; az: number; S: number[]; H: number[]; A: number[] } };   // core の gpu/renderer.ts と同じ形
+const groundReliefs = new Map<string, GroundReliefLayer & { rank: number }>();
+const sendGroundRelief = (): void => { renderer.set("groundRelief", [...groundReliefs.values()].sort((a, b) => a.rank - b.rank).map(({ rank: _r, ...L }) => L)); requestDraw(); };
 function reliefBake(): ReturnType<typeof createReliefBake> | null { return /[?&]reliefworker=0/.test(location.search) ? null : reliefBakeH ??= createReliefBake(hostWorker); }
 const shadeDems = new Map<string, ReturnType<typeof sharedHpxDem>>();
 function shadeHpxDem(url0: string) {
@@ -4525,8 +4549,8 @@ const unmountLayer: GlobeScope["unmountLayer"] = v => {
 	const { layer, kind } = v, id = layer.id, sid = srcId(layer);
 	if (kind === "raster") map.raster.remove(id);
 	else if (kind === "custom") { if (v.ov) { v.ov.remove(); v.ov = null; } else customCtl?.remove(id); }
-	else if (kind === "hillshade") { map.raster.remove(id); v.hs?.close(); v.hs = null; demTilesDrop(id); }
-	else if (kind === "colorrelief") { map.raster.remove(id); v.cr?.close(); v.cr = null; demTilesDrop(id); }
+	else if (kind === "hillshade") { map.raster.remove(id); v.hs?.close(); v.hs = null; demTilesDrop(id); if (groundReliefs.delete(id)) sendGroundRelief(); }
+	else if (kind === "colorrelief") { map.raster.remove(id); v.cr?.close(); v.cr = null; demTilesDrop(id); if (groundReliefs.delete(id)) sendGroundRelief(); }
 	else if (kind === "extrude") modelCtl?.clearExtrude(id);
 	else if (kind === "vtextrude") { vtxCtl?.remove(id); vecAttrDrop(v, sid); }
 	else if (kind === "vtdraw") { vtdCtl?.remove(id); patItems.delete(id); if (layer.type === "heatmap") aggCtl?.clear("heatmap", id); vecAttrDrop(v, sid); sendUserAnchors(); }
@@ -4536,7 +4560,11 @@ const unmountLayer: GlobeScope["unmountLayer"] = v => {
 	else if (kind === "pattern") { patOv?.post({ type: "removeLayer", id }); patItems.delete(id); }
 };
 map.on("settle", () => {   // 押し出し・模様は一度きりの評価＝止まるたびに zoom の鍵を見て、変わった層だけ描き直す（段 5）
-	for (const v of mlLayers.values()) if (v.kind === "colorrelief" && mlVisible(v) && Array.isArray(v.layer.paint?.["color-relief-opacity"])) map.raster.set(v.layer.id, { opacity: reliefOpacity(v.layer) });
+	for (const v of mlLayers.values()) if (v.kind === "colorrelief" && mlVisible(v) && Array.isArray(v.layer.paint?.["color-relief-opacity"])) {
+		map.raster.set(v.layer.id, { opacity: reliefOpacity(v.layer) });
+		const g = groundReliefs.get(v.layer.id), op = reliefOpacity(v.layer);
+		if (g && g.opacity !== op) { g.opacity = op; sendGroundRelief(); }
+	}
 	for (const v of mlLayers.values()) if ((v.kind === "extrude" || v.kind === "pattern") && mlVisible(v)) { const L = drawLayerOf(v); if (mlZoomKeys.get(L.id) !== zoomKeyOf(L, cam.zoom, v.kind === "extrude")) mountLayer(v); }
 });
 const reorderLayers: GlobeScope["reorderLayers"] = () => {   // 登録順を各描き方の重ね順へ

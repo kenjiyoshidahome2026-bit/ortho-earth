@@ -117,6 +117,8 @@ ${RAY}
 @group(0) @binding(13) var csEnvTex: texture_cube<f32>;   // the model's specular environment (Cesium ImageBasedLighting.specularEnvironmentMaps, a prefiltered cube, mip = roughness; a dummy cube when none)
 @group(0) @binding(14) var csEnvSamp: sampler;
 @group(0) @binding(12) var nearElevTex: texture_2d<f32>;   // 近景層（elev() が静的参照＝bgl0/bglOvFrame の全レイアウトに必須・未使用は dummy）
+@group(0) @binding(15) var gHArr: texture_2d_array<u32>;   // タイル単位の地面の標高（1 枚＝1 層・角 n² の左上・16 bit＝hBase＋hStep·q）＝地形の頂点と線が同じ面の高さを GPU で読む（2026-12-18）
+@group(0) @binding(16) var<storage, read> gHIdx: array<vec4u>;   // 出ている地面のタイルの表（[0]＝(段の bit, 表の大きさ)・以後 2 語組＝(段|面<<8|1<<16, ix, iy, 層|n<<16)・(hBase, hStep の f32 の bit) の開番地の hash）
 // ユーザ COG（等経緯度整列 RGBA・geopbf/cog が warp 済み）。FRAME を含む全モジュールが宣言＝bgl0 が常に充足
 // （未使用モジュールでは宣言だけ＝コスト無し）。bbox=[west,south,spanLon,spanLat] 絶対deg・p.x=has・行0=北＝v反転。
 @group(0) @binding(4) var cogTex0: texture_2d<f32>;
@@ -539,6 +541,59 @@ fn elevL(ll: vec2f) -> f32 {
 	if (F.fineP.z > 0.5) { return elevQ1(ll); }
 	return elevQ(ll);
 }
+// 経緯度（度）→ HEALPix の (面, x, y)（healpix.ts の lonLatToXYF と同じ式・f32・極の際は √6·sin(余緯度/2)）
+${hpxLatWgsl("hpxLatG")}fn hpxXYF(ll: vec2f) -> vec3f {
+	let lat = hpxLatG(clamp(ll.y, -90.0, 90.0)); let z = sin(lat * 0.017453292519943295);
+	var tt = ll.x / 90.0; tt = tt - 4.0 * floor(tt / 4.0);
+	var f: f32; var x: f32; var y: f32;
+	if (abs(z) <= 0.6666667) {
+		let jP = 0.5 + tt - 0.75 * z; let jM = 0.5 + tt + 0.75 * z; let ifp = floor(jP); let ifm = floor(jM);
+		f = select(select(ifm + 8.0, ifp, ifp < ifm), ifp + 4.0, ifp == ifm); f = select(f, f - 4.0, ifp == ifm && ifp >= 4.0);
+		x = jM - ifm; y = 1.0 - (jP - ifp);
+	} else {
+		let ntt = min(3.0, floor(tt)); let tp = tt - ntt;
+		let tmp = 2.449489742783178 * sin((90.0 - abs(lat)) * 0.008726646259971648);
+		let jP = tp * tmp; let jM = (1.0 - tp) * tmp;
+		if (z > 0.0) { f = ntt; x = 1.0 - jM; y = 1.0 - jP; } else { f = ntt + 8.0; x = jP; y = jM; }
+	}
+	return vec3f(f, clamp(x, 0.0, 0.99999994), clamp(y, 0.0, 0.99999994));
+}
+// 地面の 1 枚（層 L・角 nc²）の角 (i, j) の標高 m（16 bit＝b＋st·q）
+fn groundQ(L: u32, c: vec2i, b: f32, st: f32) -> f32 { return b + st * f32(textureLoad(gHArr, c, i32(L), 0).r); }
+// 同じ 1 枚の (u, v)（0〜1）の高さ＝描いている格子と同じ三角形（セル (i, j) の対角は i＋j が偶数なら (0,0)-(1,1)）
+fn groundTri(L: u32, nc: u32, u: f32, v: f32, b: f32, st: f32) -> f32 {
+	let S = f32(nc - 1u); let gx = clamp(u, 0.0, 1.0) * S; let gy = clamp(v, 0.0, 1.0) * S;
+	let i = min(floor(gx), S - 1.0); let j = min(floor(gy), S - 1.0); let fx = gx - i; let fy = gy - j;
+	let c = vec2i(i32(i), i32(j));
+	let h00 = groundQ(L, c, b, st); let h10 = groundQ(L, c + vec2i(1, 0), b, st);
+	let h01 = groundQ(L, c + vec2i(0, 1), b, st); let h11 = groundQ(L, c + vec2i(1, 1), b, st);
+	if (((c.x + c.y) & 1) == 0) {
+		if (fx >= fy) { return h00 + fx * (h10 - h00) + fy * (h11 - h10); }
+		return h00 + fy * (h01 - h00) + fx * (h11 - h01);
+	}
+	if (fx + fy <= 1.0) { return h00 + fx * (h10 - h00) + fy * (h01 - h00); }
+	return h11 + (1.0 - fx) * (h01 - h11) + (1.0 - fy) * (h10 - h11);
+}
+// その点を覆う、出ている地面のタイルの面の高さ＝(高さ m, 在る 1/無い 0)。細かい段から順に表を引く
+fn groundAt(ll: vec2f) -> vec2f {
+	let hd = gHIdx[0]; if (hd.x == 0u || hd.y == 0u) { return vec2f(0.0, 0.0); }
+	let q = hpxXYF(ll); let f = u32(q.x); let msk = hd.y - 1u;
+	for (var o = 20; o >= 0; o--) {
+		if ((hd.x & (1u << u32(o))) == 0u) { continue; }
+		let n = f32(1u << u32(o)); let px = q.y * n; let py = q.z * n;
+		let ix = u32(min(floor(px), n - 1.0)); let iy = u32(min(floor(py), n - 1.0)); let key = u32(o) | (f << 8u) | 65536u;
+		var s = ((ix * 2654435761u) ^ (iy * 2246822519u) ^ (key * 3266489917u)) & msk;
+		for (var k = 0u; k < 32u; k++) {
+			let e = gHIdx[1u + 2u * s];
+			if (e.x == 0u) { break; }
+			if (e.x == key && e.y == ix && e.z == iy) { let q = gHIdx[2u + 2u * s]; return vec2f(groundTri(e.w & 65535u, e.w >> 16u, px - f32(ix), py - f32(iy), bitcast<f32>(q.x), bitcast<f32>(q.y)), 1.0); }
+			s = (s + 1u) & msk;
+		}
+	}
+	return vec2f(0.0, 0.0);
+}
+// 線の頂点の標高：出ている地面のタイル（GPU が読む面）＞ 標高アトラス
+fn elevLine(ll: vec2f) -> f32 { let g = groundAt(ll); if (g.y > 0.5) { return g.x; } return elevL(ll); }
 `;
 
 // ?gndfast=0 の逃げ道（perf plan P6）＝gndMix0 を旧順序（4 本標本化してから GD0.p.x で捨てる）へ機械変換する。renderer の mkMod が rOpts.gndFast===false の時だけ通す。
@@ -791,7 +846,7 @@ fn lineEnd(d0in: vec2f, sj: vec2f, d1in: vec2f, hp: f32, start: bool, link: u32)
 	let liftP = max(P.p0.y, 0.0); let liftZ = abs(P.p0.y);
 	// 端点の標高：焼いてあれば（hab＝m＋20000・0＝焼いていない）それを使う＝タイル単位の地面（EqualTiles の標高の RTIN）と同じ面・標高テクスチャを引かない
 	var elA: f32; var elB: f32;   // 下の深度の余白でも使う（elevQr）
-	if (hab.x > 1.0 && hab.y > 1.0) { elA = hab.x - 20000.0; elB = hab.y - 20000.0; } else { elA = elevL(la1); elB = elevL(la2); }
+	if (hab.x > 1.0 && hab.y > 1.0) { elA = hab.x - 20000.0; elB = hab.y - 20000.0; } else { elA = elevLine(la1); elB = elevLine(la2); }   // 焼いていない線（トンネル以外）＝GPU が地面のタイルから読む
 	let ha = (elA + liftP) * F.elevP.x * dfa;   // 案A（F.fineP.z＝?lineelev で軽い版）
 	let hb = (elB + liftP) * F.elevP.x * dfb;
 	let relWa = rela + ha * liftDir(la1, da); let relWb = relb + hb * liftDir(la2, db);   // 楕円体＝測地法線
@@ -1155,15 +1210,18 @@ export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 @group(3) @binding(1) var gTileSamp: sampler;
 @group(3) @binding(2) var gColTex: texture_2d<f32>;   // 地面の色（タイルごとに焼いた絵・前乗算）。1×1＝まだ焼いていない＝地面アトラスから引く
 @group(3) @binding(3) var gColSamp: sampler;
-@group(3) @binding(4) var gPosTex: texture_2d<f32>;   // 位置と高さの絵（角ごと・(経度の差, 緯度の差, 標高 m)・タイルの原点から）
-// 頂点＝どのタイルも同じ揃った格子の角 (i, j, スカート 0/1)。位置・高さ・勾配はこのタイルの絵から読む＝CPU は網を作らない（2026-12-18 Kenji）
-@vertex fn vs(@location(0) a_ij: vec3f, @location(2) a_tile: vec4f) -> TerrOut {
+@group(3) @binding(4) var gCtl: texture_2d<f32>;   // 位置の格子（面の座標の粗い格子点の (経度の差, 緯度の差)・タイルの原点から・CPU が f64 で数十点）
+// 頂点＝どのタイルも同じ揃った格子の角 (i, j, スカート 0/1)。標高は共通の束（16 bit）・位置は位置の格子の双一次・勾配はこのタイルの絵＝CPU は網も角ごとの経緯度も作らない（2026-12-18 Kenji）
+@vertex fn vs(@location(0) a_ij: vec3f, @location(2) a_tile: vec4f, @location(3) a_q: vec4f) -> TerrOut {
 	var o: TerrOut;
 	let ij = vec2i(i32(a_ij.x), i32(a_ij.y));
-	let g = textureLoad(gPosTex, ij, 0);
 	let gs = textureLoad(gTileTex, ij, 0);
-	let nC = f32(textureDimensions(gPosTex, 0).x) - 1.0;
+	let nC = f32(textureDimensions(gTileTex, 0).x) - 1.0;
 	o.tuv = a_ij.xy / nC;
+	let cN = f32(textureDimensions(gCtl, 0).x) - 1.0;
+	let cu = o.tuv * cN; let c0 = vec2i(min(floor(cu), vec2f(cN - 1.0))); let cf = cu - vec2f(c0);
+	let gxy = mix(mix(textureLoad(gCtl, c0, 0).xy, textureLoad(gCtl, c0 + vec2i(1, 0), 0).xy, cf.x), mix(textureLoad(gCtl, c0 + vec2i(0, 1), 0).xy, textureLoad(gCtl, c0 + vec2i(1, 1), 0).xy, cf.x), cf.y);
+	let g = vec3f(gxy, groundQ(u32(a_q.y), ij, a_tile.w, a_q.x));
 	let dDeg = a_tile.xy + g.xy;             // フレームの原点からの差（deg）
 	let a_ll = F.origin + dDeg;
 	let rel = deltaToRel(dDeg);
@@ -2303,6 +2361,84 @@ ${hpxLatWgsl("hpxLatT")}fn hpxTileUV(ll: vec2f, face: f32, n: f32, i0: vec2f) ->
 		x = jM - ifm; y = 1.0 - (jP - ifp);
 	}
 	return vec3f(x * n - i0.x, y * n - i0.y, select(0.0, 1.0, ok));
+}
+`;
+// 陰影と段彩を地面アトラス（経緯度の窓）へ GPU で焼く（2026-12-18 Kenji「GO」：relief の worker〈CPU〉で 512 画素の絵を描かない）。
+// 地面のタイル 1 枚ごとに、位置の格子（ctl）の升を窓の上へ置き（VS）、FS がそのタイルの標高（hf・標高の束の格子そのままの細かさ・16 bit）から陰影と段彩を出す。
+// 式は relief-pure.ts の shadeGradStd（standard）と reliefTile と同じ。
+// R.a＝(hfN, hfBase, hfStep, ctlN)・R.b＝(原点の緯度, 勾配の倍率 gk, 種類 0＝段彩／1＝陰影, 不透明度)・R.c＝(強さ I, k, ln(base), pb)・R.d＝(maxV, 方位 az0, 0, 0)・R.S／H／A＝事前乗算の影・光・縁の色
+// R.w＝(タイルの原点 − 窓の南西隅：経度, 緯度, 1/窓の幅, 1/窓の高さ)
+export const RELIEF_TILE_WGSL = /* wgsl */`
+struct RP { a: vec4f, b: vec4f, c: vec4f, d: vec4f, S: vec4f, H: vec4f, A: vec4f, w: vec4f };
+@group(0) @binding(0) var<uniform> R: RP;
+@group(1) @binding(0) var hfT: texture_2d<u32>;
+@group(1) @binding(1) var ctlT: texture_2d<f32>;
+struct Ramp { n: vec4f, e: array<vec4f, 16>, c: array<vec4f, 64> };
+@group(2) @binding(0) var<uniform> RM: Ramp;
+struct ROut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+@vertex fn vs(@location(0) a_ij: vec3f) -> ROut {
+	var o: ROut;
+	let ll = textureLoad(ctlT, vec2i(a_ij.xy + 0.5), 0).xy;
+	let p = (R.w.xy + ll) * R.w.zw;
+	o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+	o.uv = a_ij.xy / (R.a.w - 1.0);
+	return o;
+}
+fn hAt(i: i32, j: i32) -> f32 {
+	let m = i32(R.a.x) - 1;
+	return R.a.y + R.a.z * f32(textureLoad(hfT, vec2i(clamp(i, 0, m), clamp(j, 0, m)), 0).r);
+}
+fn hBil(x: f32, y: f32) -> f32 {
+	let m = R.a.x - 1.0; let cx = clamp(x, 0.0, m); let cy = clamp(y, 0.0, m);
+	let i = i32(min(floor(cx), m - 1.0)); let j = i32(min(floor(cy), m - 1.0)); let fx = cx - f32(i); let fy = cy - f32(j);
+	return mix(mix(hAt(i, j), hAt(i + 1, j), fx), mix(hAt(i, j + 1), hAt(i + 1, j + 1), fx), fy);
+}
+// 位置の格子（経緯度の原点からの差・度）を (u, v)（0〜1）で双一次に
+fn posAt(u: f32, v: f32) -> vec2f {
+	let cs = R.a.w - 1.0; let x = clamp(u, 0.0, 1.0) * cs; let y = clamp(v, 0.0, 1.0) * cs;
+	let i = i32(min(floor(x), cs - 1.0)); let j = i32(min(floor(y), cs - 1.0)); let fx = x - f32(i); let fy = y - f32(j);
+	let p00 = textureLoad(ctlT, vec2i(i, j), 0).xy; let p10 = textureLoad(ctlT, vec2i(i + 1, j), 0).xy;
+	let p01 = textureLoad(ctlT, vec2i(i, j + 1), 0).xy; let p11 = textureLoad(ctlT, vec2i(i + 1, j + 1), 0).xy;
+	return mix(mix(p00, p10, fx), mix(p01, p11, fx), fy);
+}
+fn rampAt(h: f32) -> vec4f {
+	let n = i32(RM.n.x);
+	if (h <= RM.e[0].x) { return RM.c[0]; }
+	if (h >= RM.e[(n - 1) / 4][(n - 1) % 4]) { return RM.c[n - 1]; }
+	var l = 0;
+	for (var k = 1; k < n; k++) { if (h >= RM.e[k / 4][k % 4]) { l = k; } else { break; } }
+	let e0 = RM.e[l / 4][l % 4]; let e1 = RM.e[(l + 1) / 4][(l + 1) % 4];
+	return mix(RM.c[l], RM.c[l + 1], (h - e0) / (e1 - e0));
+}
+@fragment fn fs(in: ROut) -> @location(0) vec4f {
+	let u = in.uv.x; let v = in.uv.y; let m = R.a.x - 1.0;
+	let x = u * m; let y = v * m;
+	if (R.b.z < 0.5) { return rampAt(hBil(x, y)) * R.b.w; }
+	// 勾配（東・北 m/m）：格子 1 歩の中央差分（縁は片側）を、1 歩が東・北へ進む m（位置の格子の差）で直す
+	let x0 = max(x - 1.0, 0.0); let x1 = min(x + 1.0, m); let y0 = max(y - 1.0, 0.0); let y1 = min(y + 1.0, m);
+	let hx = (hBil(x1, y) - hBil(x0, y)) / max(x1 - x0, 1e-6); let hy = (hBil(x, y1) - hBil(x, y0)) / max(y1 - y0, 1e-6);
+	let du = 1.0 / m;
+	let pA = posAt(u - du, v); let pB = posAt(u + du, v); let pP = posAt(u, v - du); let pQ = posAt(u, v + du);
+	let cl = max(1e-6, cos((R.b.x + (pA.y + pB.y) * 0.5) * 0.017453292519943295)); let MD = 111319.49079327357;
+	let ex = (pB.x - pA.x) * cl * MD * 0.5; let nx = (pB.y - pA.y) * MD * 0.5; let ey = (pQ.x - pP.x) * cl * MD * 0.5; let ny = (pQ.y - pP.y) * MD * 0.5;
+	let det = ex * ny - ey * nx;
+	var gE = 0.0; var gN = 0.0;
+	if (abs(det) > 1e-9) { gE = (hx * ny - hy * nx) / det; gN = (hy * ex - hx * ey) / det; }
+	let dx = clamp(gE * R.b.y, -4.0, 4.0); let dy = clamp(-gN * R.b.y, -4.0, 4.0);
+	let t = 0.625 * sqrt(dx * dx + dy * dy);
+	var sinS: f32; var cosS: f32;
+	if (abs(R.c.x - 0.5) < 1e-6) { cosS = 1.0 / sqrt(1.0 + t * t); sinS = t * cosS; }
+	else { let sc = ((exp(R.c.z * atan(t)) - 1.0) / R.c.w) * R.d.x; sinS = sin(sc); cosS = cos(sc); }
+	let PI = 3.141592653589793;
+	let accentK = (1.0 - cosS) * R.c.y; let sk = sinS * R.c.y;
+	var aspect = PI * 0.5 * select(-1.0, 1.0, dy > 0.0);
+	if (dx != 0.0) { aspect = atan2(dy, -dx); }
+	let uu = (aspect + R.d.y + PI) / PI + 0.5; let shade = abs(uu - 2.0 * floor(uu * 0.5) - 1.0);
+	let sa = (R.S.a + (R.H.a - R.S.a) * shade) * sk; let ak = accentK * (1.0 - sa);
+	let oa = clamp(R.A.a * ak + sa, 0.0, 1.0);
+	let rgb = R.A.rgb * ak + (R.S.rgb + (R.H.rgb - R.S.rgb) * shade) * sk;
+	if (oa <= 1e-6) { return vec4f(0.0); }
+	return vec4f(rgb / max(R.A.a * ak + sa, 1e-6) * oa, oa) * R.b.w;
 }
 `;
 // 画像タイル層をタイルの絵へ（RASTER_ATLAS の派生）：A.off.xy＝d.nw −（面の中心の経度, 0）・A.off.z＝面・A.off.w＝2^order・A.p.yz＝(ix, iy)

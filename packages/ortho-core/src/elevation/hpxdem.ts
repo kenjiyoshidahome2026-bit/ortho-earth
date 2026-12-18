@@ -37,11 +37,22 @@ export interface HpxDemOptions {
 export interface HpxDemTile { order: number; npix: number; h: Float32Array; stored: boolean; W: number }
 /** RTIN のメッシュ（1 枚）：h＝(W+1)² の角の格子（m・縁は隣のタイルと同じ値）・mesh＝三角形（格子の座標）・err＝頂点ごとの誤差（rtinHeightAt がそのまま使う） */
 export interface HpxDemMesh { order: number; npix: number; W: number; h: Float32Array; err: Float32Array; mesh: RtinMesh & { skirt?: Uint8Array; nSkirtTri?: number }; maxError: number }
-/** 地面の 1 枚（2026-12-18 Kenji「地形の網を CPU で一切作らず、GPU が標高の絵から直に高さを読む」）：網は作らない。
- *  geo＝geoN² の角ごとの (経度の差, 緯度の差, 標高 m, 0)（f32・origin からの差）＝描く側は、どのタイルも同じ揃った格子の網（rtinGridMesh(geoN)）の頂点をこの絵から読む。
- *  tex＝同じ角の色と陰影の絵（rgba16float の生の値：標高 m・勾配 東・北・0）。面の高さ（道・建物を乗せる）は surfaceHeights が同じ格子の同じ三角形から返す。
+/** 地面の 1 枚（2026-12-18 Kenji「地形の網を CPU で一切作らず、GPU が標高の絵から直に高さを読む」「HEALPix だから全て量子化しやすい」）：網は作らない。
+ *  hq＝geoN² の角の標高（16 bit の整数・標高 m＝hBase＋hStep·hq）＝描く側は、どのタイルも同じ揃った格子の網（rtinGridMesh(geoN)）の頂点の高さをこれから読む。
+ *  ctl＝ctlN² の面の座標の格子点の (経度の差, 緯度の差)（f32・origin から・f64 で計算）＝頂点の位置は GPU がこれを補って面の座標 (i, j) から出す（角ごとの経緯度は持たない）。
+ *  tex＝角の色と陰影の絵（rgba16float の生の値：標高 m・勾配 東・北）。面の高さ（道・建物を乗せる）は surfaceHeights が同じ格子の同じ三角形から返す。
  *  origin＝タイルの中心（[経度, 緯度]・ベクタのタイルの原点と同じ）・demOrder＝使った標高の段・nTri＝格子の三角形の数（スカートを除く） */
-export interface HpxGroundPatch { order: number; npix: number; demOrder: number; origin: [number, number]; geo: Float32Array; geoN: number; skirt: boolean; nTri: number; hMin: number; hMax: number; maxError: number; tex: Uint16Array; texN: number }
+export interface HpxGroundPatch { order: number; npix: number; demOrder: number; origin: [number, number]; hq: Uint16Array; hBase: number; hStep: number; geoN: number; ctl: Float32Array; ctlN: number; skirt: boolean; nTri: number; hMin: number; hMax: number;
+	/** 陰影・段彩の材料（2026-12-18 Kenji「GO」）：標高の束の格子をそのままの細かさで（タイルの窓の (size+1)²・16 bit・hfBase＋hfStep·q）。GPU が地面の色の絵を焼く時に陰影と段彩をここから描く */
+	hf: Uint16Array; hfN: number; hfBase: number; hfStep: number; maxError: number; tex: Uint16Array; texN: number }
+/** 角の標高の量子化（16 bit）：hStep＝範囲 /65535（細かすぎる時は 1 mm）＝hBase＋hStep·q が元の値から hStep/2 以内 */
+export function hpxQuantHeights(h: ArrayLike<number>, hMin: number, hMax: number): { hq: Uint16Array; hBase: number; hStep: number } {
+	const hStep = Math.max(1e-3, (hMax - hMin) / 65535), hq = new Uint16Array(h.length);
+	for (let i = 0; i < h.length; i++) hq[i] = Math.max(0, Math.min(65535, Math.round((h[i] - hMin) / hStep)));
+	return { hq, hBase: hMin, hStep };
+}
+/** 位置の格子（ctl）の点の数の一辺＝面の座標の (S/16) 角おき＋1（S＝角の格子の一辺の升の数）。GPU は角 (i, j) を ctl の升の中で双一次に補う */
+export const hpxCtlN = (S: number): number => Math.min(S, 16) + 1;
 export interface HpxDemStats { tiles: number; fetched: number; missing: number; failed: number; bytesIn: number; cacheBytes: number }
 export interface HpxDem {
 	/** 束に在るタイルの復号した値そのもの（無い＝null）。worker の間で復号済みを貸す口（setHpxDemPeers）が使う */
@@ -148,7 +159,7 @@ const inflateRaw = async (b: Uint8Array): Promise<Uint8Array> => new Uint8Array(
 const SMOOTH_DIV = 64;
 
 // 控えの 1 枚：raw＝復号した値（NaN＝無い画素・予測の元＝符号化と同じ物）・full＝無い画素を親で埋めた物（表示・標本化用。NaN が無ければ raw と同じ配列）
-interface Entry { order: number; npix: number; stored: boolean; raw: Float32Array | null; full: Float32Array | null | undefined; parent: Entry | null; size: number }
+interface Entry { order: number; npix: number; stored: boolean; raw: Float32Array | null; full: Float32Array | null | undefined; parent: Entry | null; size: number; /** 持ち場の worker から借りた（自分では復号していない） */ lent?: true }
 
 export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	const { baseUrl, fetchFn = (u: string, init?: RequestInit) => fetch(u, init), lowMem = false, sliceMs = 20 } = opts;
@@ -183,7 +194,14 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	let cacheBytes = 0, fetched = 0, missing = 0, failed = 0, bytesIn = 0, W = 0, topOrder = 0;
 	let ABS: { order: number; cells: Set<number> } | null = null;   // 細かい段を抜いた区画（目録の absent）
 	const touch = (id: number): void => { const e = done.get(id); if (e !== undefined) { done.delete(id); done.set(id, e); } };
-	const evict = (keep: number): void => { for (const [k, e] of done) { if (cacheBytes <= BUDGET || k === keep) break; done.delete(k); pend.delete(k); cacheBytes -= e?.size ?? 0; } };
+	// 追い出し（2026-12-18・M1 の引き寄せ 1 回で復号 380 回・違うタイル 270 枚＝3 割が復号し直し）：借りた物を先に出す。借りた物は持ち場に聞き直せば済む（復号は要らない）が、
+	// 自分が持ち場の物を出すと、自分も仲間も次に頼んだ時にもう一度復号する。どちらも古い順
+	const drop = (k: number, e: Entry | null): void => { done.delete(k); pend.delete(k); cacheBytes -= e?.size ?? 0; };
+	const evict = (keep: number): void => {
+		if (cacheBytes <= BUDGET) return;
+		for (const [k, e] of done) { if (cacheBytes <= BUDGET) return; if (k !== keep && e?.lent) drop(k, e); }
+		for (const [k, e] of done) { if (cacheBytes <= BUDGET || k === keep) break; drop(k, e); }
+	};
 	const rawOf = (e: Entry): Float32Array | null => e.raw ?? (e.parent ? (e.raw = hpxUpsampleQuadrant(rawOf(e.parent), e.npix & 3, W, 1)) : null);   // 無いタイルの予測の元＝整数 m の引き伸ばし（符号化の検定と同じ）
 	// 細かい段の境をぼかす（2026-12-12 Kenji「データの問題ではなく、書き手の問題」）：束に在る最も細かい段のタイルで、隣（同じ面の 8 方向）が抜いた区画なら、
 	// その縁から内へ半タイルかけて、親の引き伸ばし（隣と同じなめらかさ）から自分の値へ移る＝区画の境で細かさが急に切り替わって菱形に見えない。
@@ -254,7 +272,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 				let par: Entry | null = null;
 				if (order > rootO) par = await entry(order - 1, hpxParent(npix), signal);   // 自分で復号した時と同じ親（間の段の引き伸ばし・穴埋めと縁のぼかしが使う）
 				else if (order > index.minOrder) { let holes = false; for (let i = 0; !holes && i < lent.length; i++) if (lent[i] !== lent[i]) holes = true; if (holes) par = await entry(order - 1, hpxParent(npix), signal).catch(() => null); }
-				return { order, npix, stored: true, raw: lent, full: undefined, parent: par, size: lent.byteLength + 64 };
+				return { order, npix, stored: true, raw: lent, full: undefined, parent: par, size: lent.byteLength + 64, lent: true };
 			}
 			// 起点（rootOrder）以下の段は予測なし＝親が要るのは、穴を埋める時と、束に無いタイルを引き伸ばす時だけ。先に自分を取り、要る時だけ親を取る
 			// （2026-12-02・実機：z6 の 1 枚で見渡し用の Norder 0・1〈1 枚 350〜380 KB〉を差の親として毎回取っていた＝引く時 8 MB）
@@ -500,26 +518,41 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	async function patch(order: number, npix: number, maxError: number, o: { maxOrder?: number | null; skirt?: boolean; texSize?: number } = {}): Promise<HpxGroundPatch | null> {
 		const at = await groundOf(order, npix, o.maxOrder ?? null);
 		if (!at) return null;
-		// 網は作らない：角ごとの位置と高さの絵（geo）と色と陰影の絵（tex）だけ。描く側が、どのタイルも同じ揃った格子の網（rtinGridMesh）をこの絵から張る（2026-12-18）
+		// 網も角ごとの経緯度も作らない：角の標高（16 bit）と、面の座標の粗い格子の位置（ctl・f64 で数十点）と、色と陰影の絵（tex）だけ（2026-12-18）
 		// 角の数は道・建物の高さ（cornersOf）と同じ＝描く三角形と乗せる高さがぴったり合う
 		const cc = cornersOf(at), N1 = cc.n, S = N1 - 1, c = cellOf(at.k, at.anc), n = 2 ** at.k, org = nestToLonLat(order, npix), ll = [0, 0];
-		const geo = new Float32Array(N1 * N1 * 4), tex = new Float32Array(N1 * N1 * 4), LX = new Float64Array(N1 * N1), LY = new Float64Array(N1 * N1);
-		let hMin = Infinity, hMax = -Infinity;
-		for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) {
-			const gx = cc.x0 + i * cc.step, gy = cc.y0 + j * cc.step, r = j * N1 + i, h = cc.hc[r];
+		const C = hpxCtlN(S), CS = C - 1, ctl = new Float32Array(C * C * 2), CX = new Float64Array(C * C), CY = new Float64Array(C * C);
+		for (let b = 0; b < C; b++) for (let a = 0; a < C; a++) {
+			const gx = cc.x0 + (a / CS) * S * cc.step, gy = cc.y0 + (b / CS) * S * cc.step, r = b * C + a;
 			xyfToLonLat(c.face, Math.min(1, Math.max(0, (c.ix + gx / W) / n)), Math.min(1, Math.max(0, (c.iy + gy / W) / n)), ll);
-			LX[r] = ll[0]; LY[r] = ll[1];
-			geo[r * 4] = wrap180(ll[0] - org[0]); geo[r * 4 + 1] = ll[1] - org[1]; geo[r * 4 + 2] = h;
-			tex[r * 4] = h; if (h < hMin) hMin = h; if (h > hMax) hMax = h;
+			CX[r] = wrap180(ll[0] - org[0]); CY[r] = ll[1] - org[1]; ctl[r * 2] = CX[r]; ctl[r * 2 + 1] = CY[r];
 		}
+		// 角の位置（勾配の向きだけに使う）＝ctl の双一次（GPU と同じ補い方）
+		const posAt = (i: number, j: number, out: number[]): void => {
+			const u = (i / S) * CS, v = (j / S) * CS, a = Math.min(CS - 1, Math.floor(u)), b = Math.min(CS - 1, Math.floor(v)), fu = u - a, fv = v - b, r = b * C + a;
+			out[0] = (CX[r] * (1 - fu) + CX[r + 1] * fu) * (1 - fv) + (CX[r + C] * (1 - fu) + CX[r + C + 1] * fu) * fv;
+			out[1] = (CY[r] * (1 - fu) + CY[r + 1] * fu) * (1 - fv) + (CY[r + C] * (1 - fu) + CY[r + C + 1] * fu) * fv;
+		};
+		const tex = new Float32Array(N1 * N1 * 4); let hMin = Infinity, hMax = -Infinity;
+		for (let r = 0; r < N1 * N1; r++) { const h = cc.hc[r]; tex[r * 4] = h; if (h < hMin) hMin = h; if (h > hMax) hMax = h; }
 		// 勾配（東・北 m/m）：隣の角との中央差分（縁は片側）を、角 → 地面（m）の写像の逆で直す（面の格子は経緯度に対して斜め・極の面では回る）
+		const A = [0, 0], B = [0, 0], P = [0, 0], Q = [0, 0];
 		for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) {
-			const r = j * N1 + i, ia = r - (i > 0 ? 1 : 0), ib = r + (i < S ? 1 : 0), ja = r - (j > 0 ? N1 : 0), jb = r + (j < S ? N1 : 0), cl = Math.max(1e-6, Math.cos(LY[r] * D2R));
-			const ex = wrap180(LX[ib] - LX[ia]) * cl * M_DEG, nx = (LY[ib] - LY[ia]) * M_DEG, ey = wrap180(LX[jb] - LX[ja]) * cl * M_DEG, ny = (LY[jb] - LY[ja]) * M_DEG;
-			const hx = tex[ib * 4] - tex[ia * 4], hy = tex[jb * 4] - tex[ja * 4], det = ex * ny - ey * nx;
+			const r = j * N1 + i, i0 = i > 0 ? i - 1 : i, i1 = i < S ? i + 1 : i, j0 = j > 0 ? j - 1 : j, j1 = j < S ? j + 1 : j;
+			posAt(i0, j, A); posAt(i1, j, B); posAt(i, j0, P); posAt(i, j1, Q);
+			const cl = Math.max(1e-6, Math.cos((org[1] + (A[1] + B[1]) / 2) * D2R));
+			const ex = (B[0] - A[0]) * cl * M_DEG, nx = (B[1] - A[1]) * M_DEG, ey = (Q[0] - P[0]) * cl * M_DEG, ny = (Q[1] - P[1]) * M_DEG;
+			const hx = tex[(j * N1 + i1) * 4] - tex[(j * N1 + i0) * 4], hy = tex[(j1 * N1 + i) * 4] - tex[(j0 * N1 + i) * 4], det = ex * ny - ey * nx;
 			if (Math.abs(det) > 1e-9) { tex[r * 4 + 1] = (hx * ny - hy * nx) / det; tex[r * 4 + 2] = (hy * ex - hx * ey) / det; }
 		}
-		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], geo, geoN: N1, skirt: o.skirt !== false, nTri: 2 * S * S, hMin, hMax, maxError, tex: f32ToF16(tex), texN: N1 };
+		const q = hpxQuantHeights(cc.hc, hMin, hMax);
+		// 陰影・段彩の材料：標高の束の格子（W+1 角）のこのタイルの窓をそのままの細かさで（角の格子は 128 升まで間引いている＝細かい陰影はこちらから）
+		const fx0 = at.win ? at.win.x0 : 0, fy0 = at.win ? at.win.y0 : 0, fs = at.win ? at.win.size : W, FN = fs + 1, G = W + 1, gh = at.g.h, hfF = new Float32Array(FN * FN);
+		let fMin = Infinity, fMax = -Infinity;
+		for (let j = 0; j < FN; j++) { const r0 = (fy0 + j) * G + fx0, o0 = j * FN; for (let i = 0; i < FN; i++) { const v = gh[r0 + i]; hfF[o0 + i] = v; if (v < fMin) fMin = v; if (v > fMax) fMax = v; } }
+		const fq = hpxQuantHeights(hfF, fMin, fMax);
+		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], hq: q.hq, hBase: q.hBase, hStep: q.hStep, geoN: N1, ctl, ctlN: C, skirt: o.skirt !== false, nTri: 2 * S * S, hMin, hMax, maxError, tex: f32ToF16(tex), texN: N1,
+			hf: fq.hq, hfN: FN, hfBase: fq.hBase, hfStep: fq.hStep };
 	}
 	return {
 		rawTile: async (order, npix) => { const e = await entry(order, npix); return e && e.stored ? e.raw : null; },

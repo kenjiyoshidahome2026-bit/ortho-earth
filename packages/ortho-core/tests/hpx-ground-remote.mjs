@@ -8,7 +8,7 @@ const { createHpxDemSource } = await import("../src/elevation/hpxdem-src.ts");
 const { createHpxGround } = await import("../src/hpxground.ts");
 let fails = 0; const ok = (c, m) => { if (!c) { console.error("✗", m); fails++; } else console.log("✓", m); };
 const tick = () => new Promise(r => setTimeout(r, 0));
-const patchOf = (order, npix, err) => ({ order, npix, demOrder: Math.min(order, 9), origin: [1, 2], geo: new Float32Array([order, npix, err, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), geoN: 2, skirt: true, tex: new Uint16Array(16), texN: 2, nTri: 2, hMin: 0, hMax: 1, maxError: err });
+const patchOf = (order, npix, err) => ({ order, npix, demOrder: Math.min(order, 9), origin: [1, 2], hq: new Uint16Array(4), hBase: 0, hStep: 1, geoN: 2, ctl: new Float32Array([order, npix, err, 0, 0, 0, 0, 0]), ctlN: 2, skirt: true, tex: new Uint16Array(16), texN: 2, nTri: 2, hMin: 0, hMax: 1, maxError: err });
 function mk(o = {}) {
 	const made = [], gate = { open: true, waiters: [] };
 	const spawn = () => {
@@ -33,9 +33,9 @@ function mk(o = {}) {
 	ok(m.r && m.r.workers === 2 && m.made.every(w => w.got[0].type === "init" && w.url === "https://example.test/dem/"), "worker 2 本・初めに置き場を伝える");
 	const i = await m.r.index(); ok(i.width === 512 && i.maxOrder === 9, "index が返る");
 	const p = await m.r.patch(9, 1234, 7.5, { maxOrder: 9 });
-	ok(p && p.order === 9 && p.npix === 1234 && p.geo[0] === 9 && p.geo[1] === 1234 && p.geo[2] === 7.5 && p.geoN === 2 && p.origin[0] === 1, "patch＝読み手と同じ答え");
+	ok(p && p.order === 9 && p.npix === 1234 && p.ctl[0] === 9 && p.ctl[1] === 1234 && p.ctl[2] === 7.5 && p.geoN === 2 && p.origin[0] === 1, "patch＝読み手と同じ答え");
 	const t = m.made.flatMap(w => w.transfers).find(t => t.length);
-	ok(t && t.length === 2, "配列 2 本（位置と高さの絵・色と陰影の絵）は transfer で渡す（写しを作らない）");
+	ok(t && t.length === 3, "配列 3 本（標高 16 bit・位置の格子・色と陰影の絵）は transfer で渡す（写しを作らない）");
 	m.gate.open = false;
 	// 地面の 1 枚は番地で worker を決める（2026-12-03・3 段上の祖先が同じ＝同じ worker の控え）：1〜4 は同じ祖先・64 枚ずつずらすと交互
 	const ps = [m.r.patch(9, 1, 1), m.r.patch(9, 2, 1), m.r.patch(9, 3, 1), m.r.patch(9, 4, 1), m.r.patch(9, 64, 1), m.r.patch(9, 128, 1), m.r.patch(9, 192, 1)];
@@ -81,7 +81,7 @@ ok(mk({ noWorker: true }).r === null, "worker を作れなければ null");
 	const cam = { center: [138.7, 35.3], zoom: 11, pitch: 0, bearing: 0 };
 	for (let i = 0; i < 60; i++) { g.update(cam, 1280, 800); await tick(); }
 	const s = g.stats();
-	ok(show && show.keys.length === s.want && s.pending === 0 && show.keys.every(k => tiles.get(k)?.geo.length === 16), `createHpxGround がそのまま使える（${show?.keys.length} 枚）`);
+	ok(show && show.keys.length === s.want && s.pending === 0 && show.keys.every(k => tiles.get(k)?.ctl.length === 8), `createHpxGround がそのまま使える（${show?.keys.length} 枚）`);
 }
 {
 	// 読み手の口を worker で呼ぶ（標高アトラスの標本化・1 点の標高）
