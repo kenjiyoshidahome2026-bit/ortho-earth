@@ -20,7 +20,7 @@ import { ELEV_RESAMPLE_VS, ELEV_RESAMPLE_FS } from "./glsl.ts";   // 標高セ�
 import { packResampleParams, cpuResampleCell, RESAMPLE_U32 } from "../elevcell.ts";   // 標高セルの再標本化の係数と CPU 退避（段階 3・gpu と共通）
 import { dashU, userAnchorPlan as planUserAnchor, hiFillOf, worldFanRuns, packCapQuads } from "../drawshared.ts";   // 描き手の共通の小物（段階 3・gpu と共通）
 import type { DashU, UserAnchorPlan } from "../drawshared.ts";
-import { fogKOf, fogFollow, fogNearOf, fogFarOf, terrainFogNearOf, fogFarCapOf, pitchFogK, pitchElevK, cityKOf, worldHypsoKOf, graticuleKOf, worldFadeOf, nightAlphaOf, skyKOf, logCoefOf, mppxOf } from "../framek.ts";   // フレームの係数（段階 3・gpu と同式の正本）
+import { fogKOf, fogFollow, fogNearOf, tiltFogNearK, fogFarOf, terrainFogNearOf, fogFarCapOf, pitchFogK, pitchElevK, cityKOf, worldHypsoKOf, graticuleKOf, worldFadeOf, nightAlphaOf, skyKOf, logCoefOf, mppxOf } from "../framek.ts";   // フレームの係数（段階 3・gpu と同式の正本）
 import { meshLodCount, setMeshLodScale, setMeshRange, setMeshLodZoom, meshLodMppx, liftGroundROf, pickMeshMasks, orMaskBytes, maskRows } from "../meshcull.ts";   // メッシュの束の選び（段階 3・gpu と共通）
 import { terrainGridUV, terrainMeshSliced } from "../terrainlod.ts";
 import { evalPaintZoomMemo, viewMinzoomOf } from "../paintzoom.ts";   // ズーム連続（V-Ph3＝S-P1-2）＝層の色・線幅を今の z で
@@ -67,6 +67,8 @@ type GLCamState = CameraState & { mvp32: Float32Array; fogDist?: number };
 interface GLView {
 	clear: number[] | null; land: number[] | null; atmo: number[] | null; bldColor: number[] | null;
 	fog?: boolean; sea?: number[] | null; baseAlpha?: number; globeAlpha?: number;
+	/** 大きく傾けた時（55°→75°）に霧の近端を手前へ寄せる割合 0..1（framek.ts の tiltFogNearK・gpu と同じ）。無し＝寄せない */
+	fogTilt?: number;
 	/** 模型（建物メッシュ・3D Tiles）を地形の深度で隠さない（Cesium の globe.depthTestAgainstTerrain=false＝既定）。地形の深度を読む物（深度の書き出し口・面の貼り付け）が無いフレームだけ効く */
 	globeBack?: boolean;   // 球の裏面を描く（断面で切った手前の面の向こう・Cesium の globe.backFaceCulling=false）
 	globeDepth?: boolean;   // 球の床が深度を書く（不透明な地面だけ）＝地中の模型が陸に隠れる（Cesium の globe.translucency・色の穴）
@@ -939,6 +941,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 	// style の sky（B4）＝{ sky, horizon, fog:[r,g,b], groundBlend, horizonFogBlend, skyHorizonBlend, atmosphereBlend }｜null（従来＝宇宙へ抜けるリム光・霧は land 色）
 	// 霧：sky の fog-color が霧の色（基図・建物・地形の遠山ブルーも）。fog-ground-blend＝濃さ（0＝霧なし・0.5＝従来の距離・1＝半分の距離から）＝view.fog:false より優先
 	let sky: GLSky | null = null;
+	let tiltNearK = 1;   // 大きく傾けた時の霧の近端の係数（フレームの頭で決める＝framek.ts の tiltFogNearK）
 	const fogK = (): number => fogKOf(sky, view.fog === false);   // view.fog:false＝霧を焚かない（framek.ts＝gpu と同式）
 	const fogColorOf = (c: ArrayLike<number>): ArrayLike<number> => (sky ? sky.fog : c);
 	function setView(v: Partial<GLView>): void { view = { ...view, ...v }; }
@@ -1817,7 +1820,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 		gl.uniform1f(loc(gl, prog, "u_ell"), _ell ? 1 : 0);
 		gl.uniform2f(loc(gl, prog, "u_viewport"), canvas.width, canvas.height);
 		gl.uniform1f(loc(gl, prog, "u_lineDpr"), lastDpr);   // the mesh VS's line ribbons (CSS px → device px)
-		gl.uniform1f(loc(gl, prog, "u_fogNear"), fogNearOf(st.fogDist || st.camDist, fogK()));
+		gl.uniform1f(loc(gl, prog, "u_fogNear"), fogNearOf(st.fogDist || st.camDist, fogK()) * tiltNearK);
 		gl.uniform1f(loc(gl, prog, "u_fogFar"), fogFarOf(st.fogDist || st.camDist, fogK())); pzCamDist = st.camDist || 0;
 		fog = fogColorOf(fog);
 		gl.uniform3f(loc(gl, prog, "u_fogColor"), fog[0], fog[1], fog[2]);
@@ -1846,6 +1849,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 	}
 
 	function draw(cam: CameraPose, opts?: GLDrawOptions | null): boolean {
+		tiltNearK = tiltFogNearK(cam.pitch, view.fogTilt);
 		gl.viewport(0, 0, canvas.width, canvas.height);
 		dbgC = { baseFill: 0, baseLine: 0, mainFill: 0, mainLine: 0, pt: 0, ptw: 0, skipMain: !!(opts && opts.skipMain), skipBase: !!(opts && opts.skipBase), zoom: +(cam.zoom || 0).toFixed(1), terrainDepth: false };   // ?drawhud=1（gpu/renderer.js dbg と同形）
 		const st = cameraState(cam, canvas.width, canvas.height) as GLCamState;
@@ -2084,7 +2088,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 			gl.uniform3f(loc(gl, terrainProg, "u_fogColor"), dc[0], dc[1], dc[2]);
 			// 視程の下限（50km/165km）はチルト連動：真俯瞰では0＝純camDist比例（見下ろす平面地図の縁が
 			// 青く染まるのを防ぐ）。傾けるほど（20°→46°）横に大気を見通す＝実距離の視程が効く。
-			gl.uniform1f(loc(gl, terrainProg, "u_fogNear"), terrainFogNearOf(st.fogDist!, pfFog, fogK()));
+			gl.uniform1f(loc(gl, terrainProg, "u_fogNear"), terrainFogNearOf(st.fogDist!, pfFog, fogK()) * tiltNearK);
 			gl.uniform1f(loc(gl, terrainProg, "u_fogFar"), fogFarCapOf(st.fogDist!, pfFog, fogK()));
 			gl.uniform3f(loc(gl, terrainProg, "u_land"), land[0], land[1], land[2]);
 			gl.uniform1f(loc(gl, terrainProg, "u_landA"), land[3] ?? 1);   // 床の不透明度（B5）
@@ -2138,7 +2142,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 			if (clipFr && clipFr.tp.terrain.length && clip!.style.capOn) {   // 地形の蓋（断面）＝地形と同じ深度の流儀・polygonOffset は外す（蓋は地形の手前で勝つ）
 				if (terrainDepth) gl.disable(gl.POLYGON_OFFSET_FILL);
 				gl.depthMask(true);
-				const fogT = { near: terrainFogNearOf(st.fogDist!, pfFog, fogK()), far: fogFarCapOf(st.fogDist!, pfFog, fogK()), color: fogColorOf(view.distColor || [0.63, 0.72, 0.83]) };
+				const fogT = { near: terrainFogNearOf(st.fogDist!, pfFog, fogK()) * tiltNearK, far: fogFarCapOf(st.fogDist!, pfFog, fogK()), color: fogColorOf(view.distColor || [0.63, 0.72, 0.83]) };
 				drawCaps(st, clipFr.tp.terrain, terrOrigin, terrain!.mesh, cam.center, false, fogT, land);
 				if (far.has && farTex) drawCaps(st, clipFr.tp.terrain, terrOrigin, far.bounds, cam.center, true, fogT, land);
 			}

@@ -173,7 +173,8 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 	let far: (t: HpxTile) => boolean = () => false;        // 建物を出す範囲（bldRange）の外か
 	let rangeDeg = 0;                                       // その範囲（度・0＝限らない）
 	let roadFar: (t: HpxTile) => boolean = () => false;    // 道を描かない遠さか（roadsInView）
-	const roadLi = style.layers.flatMap((L, i) => (L as { "source-layer"?: string })["source-layer"] === "roads" ? [i + li0] : []);
+	// 奥（roadsInView）で外す層：道と、川の線（水の線＝source-layer water の line）。地面の塗り（陸・土地利用・水面）は残す（2026-12-18 Kenji「川はいらない。だけどグランドカバーは必要」）
+	const roadLi = style.layers.flatMap((L, i) => { const sl = (L as { "source-layer"?: string })["source-layer"]; return sl === "roads" || (sl === "water" && L.type === "line") ? [i + li0] : []; });
 	let extra: HpxTile[] = [];                              // 取り足す建物だけの子（最も細かい段）
 	const inflight = new Map<number, AbortController>();
 	// 飛行の行き先のタイル（2026-12-11・Cesium は飛んでいる間に行き先を読み終える）：今の欲しい分の後に、空いた枠で読んで控えに入れる。止めない・捨てない
@@ -420,7 +421,9 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 	const info = (): HpxVtFlowInfo => ({ shown: shown.length, wanted: want.length, pending: want.filter(t => !(ready(t) && underReady(t))).length, orders: [...new Set(shown.map(t => t.order))].sort((a, b) => a - b), bldRange: rangeDeg });
 
 	// 注記：道を描かない遠さのタイルは道の名前も出さない（roadsInView）
-	const labelsOf = (top: Entry[]) => top.flatMap(e => e.t && roadFar(e.t) ? e.p!.labels.filter(L => !roadLi.includes(L.li)) : e.p!.labels);
+	// 川の線を外す奥では、川の名前（水の symbol 層）も出さない（2026-12-18 Kenji「チルトが大きい時、遠景の水路も不要です」）
+	const farNameLi = new Set([...roadLi, ...style.layers.flatMap((L, i) => (L as { "source-layer"?: string })["source-layer"] === "water" && L.type === "symbol" ? [i + li0] : [])]);
+	const labelsOf = (top: Entry[]) => top.flatMap(e => e.t && roadFar(e.t) ? e.p!.labels.filter(L => !farNameLi.has(L.li)) : e.p!.labels);
 	function merge(): void {
 		const top = shown.map(t => cache.get(hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p);
 		const list = [...underCover().map(u => ucache.get(uid(u))).filter((e): e is Entry => !!e && !!e.p), ...top];   // 下敷きを先に（層の順は li が決める＝並びは念のため）
