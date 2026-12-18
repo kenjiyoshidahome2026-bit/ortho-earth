@@ -129,6 +129,8 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 			let p = n * 3, q = n * 2;
 			P[p] = ll[i0 * 2]; P[p + 1] = ll[i0 * 2 + 1]; P[p + 2] = mz[i0] * zk; P[p + 3] = ll[i1 * 2]; P[p + 4] = ll[i1 * 2 + 1]; P[p + 5] = mz[i1] * zk; P[p + 6] = ll[i2 * 2]; P[p + 7] = ll[i2 * 2 + 1]; P[p + 8] = mz[i2] * zk;
 			S[n] = sh; S[n + 1] = sh; S[n + 2] = sh;
+			if (gnd && !base) base = new Float32Array(cap);
+			if (base) { base[n] = gnd; base[n + 1] = gnd; base[n + 2] = gnd; }
 			A[q] = fbx; A[q + 1] = fby; A[q + 2] = fbx; A[q + 3] = fby; A[q + 4] = fbx; A[q + 5] = fby;
 			n += 3;
 		}
@@ -138,7 +140,8 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 	for (const L of srcs) { src = L; if (L !== srcs[0]) pjF = proj ? proj.toLonLat(L.extent, 0, 0) : null;
 	for (const f of src.features) {
 		gnd = 0;
-		if (f.geom?.mesh) { meshFeature(f.geom as DecodedGeom & { mesh: NonNullable<DecodedGeom["mesh"]> }); continue; }   // 3 次元のメッシュ（PLATEAU LOD2）＝三角形をそのまま
+		if (f.geom?.mesh) { const gm = B.groundKey ? f.props[B.groundKey] : undefined; gnd = typeof gm === "number" && Number.isFinite(gm) ? gm + HAB_BIAS : 0;   // LoD2 のメッシュも棟ごとの地面（ground の列・2026-12-13 Kenji 裁定 A）＝標高の束なしで立つ
+			meshFeature(f.geom as DecodedGeom & { mesh: NonNullable<DecodedGeom["mesh"]> }); continue; }   // 3 次元のメッシュ（PLATEAU LOD2）＝三角形をそのまま
 		if (B.levelKey && f.props[B.levelKey] !== 0) continue;        // 地上レベルのみ（階層の属性は申告側が指名）
 		const hk = B.heightKey ? +(f.props[B.heightKey] as number) : NaN, bk = B.minHeightKey ? +(f.props[B.minHeightKey] as number) : NaN;
 		const hM = hk > 0 ? hk : (B.heightByCode && B.heightByCode[f.props[B.codeKey as string] as string]) || B.defaultHeight || 10;
