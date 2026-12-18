@@ -44,12 +44,18 @@ export interface HpxDemMesh { order: number; npix: number; W: number; h: Float32
  *  origin＝タイルの中心（[経度, 緯度]・ベクタのタイルの原点と同じ）・demOrder＝使った標高の段・nTri＝格子の三角形の数（スカートを除く） */
 export interface HpxGroundPatch { order: number; npix: number; demOrder: number; origin: [number, number]; hq: Uint16Array; hBase: number; hStep: number; geoN: number; ctl: Float32Array; ctlN: number; skirt: boolean; nTri: number; hMin: number; hMax: number;
 	/** 陰影・段彩の材料（2026-12-18 Kenji「GO」）：標高の束の格子をそのままの細かさで（タイルの窓の (size+1)²・16 bit・hfBase＋hfStep·q）。GPU が地面の色の絵を焼く時に陰影と段彩をここから描く */
-	hf: Uint16Array; hfN: number; hfBase: number; hfStep: number; maxError: number; tex: Uint16Array; texN: number }
+	hf: Uint16Array; hfN: number; hfBase: number; hfStep: number; maxError: number; tex: Uint16Array; texN: number;
+	/** hf の穴（値 65535＝海などの無い画素）の所の高さ（2026-12-18 Kenji「その通り！」）：束に在る祖先の、この窓の格子（hfAN²・16 bit）。穴が無い＝無し。
+	 *  GPU は穴の画素だけ、ここを双一次に読む（hf の格子 (i, j) ↔ 祖先の格子 (i, j)·(hfAN−1)/(hfN−1)） */
+	hfA?: Uint16Array; hfAN?: number; hfABase?: number; hfAStep?: number }
 /** 角の標高の量子化（16 bit）：hStep＝範囲 /65535（細かすぎる時は 1 mm）＝hBase＋hStep·q が元の値から hStep/2 以内 */
-export function hpxQuantHeights(h: ArrayLike<number>, hMin: number, hMax: number): { hq: Uint16Array; hBase: number; hStep: number } {
-	const hStep = Math.max(1e-3, (hMax - hMin) / 65535), hq = new Uint16Array(h.length);
-	for (let i = 0; i < h.length; i++) hq[i] = Math.max(0, Math.min(65535, Math.round((h[i] - hMin) / hStep)));
-	return { hq, hBase: hMin, hStep };
+export function hpxQuantHeights(h: ArrayLike<number>, hMin: number, hMax: number): { hq: Uint16Array; hBase: number; hStep: number; holes: boolean } {
+	// NaN（穴）＝65535。穴がある時は値を 0〜65534 に収める（穴が無ければ今までどおり 0〜65535）
+	let holes = false; for (let i = 0; i < h.length; i++) if (h[i] !== h[i]) { holes = true; break; }
+	const top = holes ? 65534 : 65535, hStep = Math.max(1e-3, (hMax - hMin) / top), hq = new Uint16Array(h.length);
+	if (!(hMin <= hMax)) { hq.fill(holes ? 65535 : 0); return { hq, hBase: 0, hStep, holes }; }
+	for (let i = 0; i < h.length; i++) { const v = h[i]; hq[i] = v !== v ? 65535 : Math.max(0, Math.min(top, Math.round((v - hMin) / hStep))); }
+	return { hq, hBase: hMin, hStep, holes };
 }
 /** 位置の格子（ctl）の点の数の一辺＝面の座標の (S/16) 角おき＋1（S＝角の格子の一辺の升の数）。GPU は角 (i, j) を ctl の升の中で双一次に補う */
 export const hpxCtlN = (S: number): number => Math.min(S, 16) + 1;
@@ -322,6 +328,26 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		p.then(e => { if (pend.get(id) !== p) return; done.set(id, e); cacheBytes += e?.size ?? 0; evict(id); }, () => { failed++; if (pend.get(id) === p) pend.delete(id); });   // 失敗は覚えない＝次の頼みで取り直す
 		return p;
 	}
+	// 地面の材料：束に在るタイルは埋める前の値（穴＝NaN。穴が無ければ fullOf と同じ物＝縁のぼかし込み）。束に無いタイルは今までどおり埋めた物
+	const pxOf = (e: Entry): Float32Array | null => {
+		if (!e.stored || !e.raw) return fullOf(e);
+		const r = e.raw; for (let i = 0; i < r.length; i++) if (r[i] !== r[i]) return r;
+		return fullOf(e);
+	};
+	// 穴の所の高さ：束に在る祖先（埋めた物）を、このタイルの角の座標 (X, Y)（0〜W）で双一次に。祖先が無ければ 0（fullOf の埋め方と同じ）
+	async function ancOf(order: number, npix: number): Promise<(X: number, Y: number) => number> {
+		const { index } = await load();
+		let a = order > index.minOrder ? await entry(order - 1, hpxParent(npix)).catch(() => null) : null;
+		while (a && !a.stored) a = a.parent;
+		const h = a ? fullOf(a) : null;
+		if (!a || !h) return () => 0;
+		const s = 2 ** (order - a.order), c = cellOf(order, npix), ax = (c.ix % s) * (W / s), ay = (c.iy % s) * (W / s), M = W - 1;
+		return (X: number, Y: number): number => {
+			const u = Math.min(M, Math.max(0, ax + X / s - 0.5)), v = Math.min(M, Math.max(0, ay + Y / s - 0.5));
+			const x0 = Math.min(M - 1, Math.floor(u)), y0 = Math.min(M - 1, Math.floor(v)), fx = u - x0, fy = v - y0, r = y0 * W + x0;
+			return (h[r] * (1 - fx) + h[r + 1] * fx) * (1 - fy) + (h[r + W] * (1 - fx) + h[r + W + 1] * fx) * fy;
+		};
+	}
 	const out = (e: Entry | null): HpxDemTile | null => { if (!e) return null; const h = fullOf(e); return h ? { order: e.order, npix: e.npix, h, stored: e.stored, W } : null; };
 	const tile = async (order: number, npix: number, signal?: AbortSignal | null): Promise<HpxDemTile | null> => out(await entry(order, npix, signal));
 	const tileSync = (order: number, npix: number): HpxDemTile | null | undefined => { const id = hpxId(order, npix), e = done.get(id); if (e === undefined) return undefined; touch(id); return out(e); };
@@ -423,14 +449,16 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	const rtins = new Map<number, Rtin>();
 	// 地面の面（1 枚）：角の格子と頂点ごとの誤差。メッシュ（mesh）と面の高さ（surfaceHeight）が同じ物を使う＝乗せる物が描く地面とずれない。作るのが重い（誤差は三角形の中を全部見る）ので控える
 	// 地面の面：角の格子（h）。誤差表（err）は mesh() が頼まれた時だけ作る＝地面の 1 枚（patch）は誤差表も網も使わない（揃った格子を GPU が張る・2026-12-18）
-	interface Ground { h: Float32Array; err: () => Float32Array }
+	// h＝角の格子（W+1 角・NaN＝周りの 4 画素が全部穴）。anc＝穴の所の高さ（束に在る祖先を角の座標 X, Y〈0〜W〉で双一次）・穴が無い＝null。
+	// 穴を CPU で埋めない（2026-12-18 Kenji「その通り！」）：前は穴のあるタイル（海岸＝画素の 4〜10 割が海）ごとに、束に無い段を 1 枚丸ごと 2 回引き伸ばしていた
+	interface Ground { h: Float32Array; anc: ((X: number, Y: number) => number) | null; err: () => Float32Array }
 	const grounds = new Map<string, Promise<Ground | null>>(), GROUNDS = lowMem ? 8 : 48;   // 24 → 48（2026-12-18）：地平線の入る画面は 1 画面で 20〜35 枚の地面を使う＝24 では、先読みの分に押されて今の画面の地面を作り直していた
 	function ground(order: number, npix: number, exact = true): Promise<Ground | null> {
 		const key = `${order}/${npix}/${exact ? 1 : 0}`, hit = grounds.get(key);
 		if (hit) { grounds.delete(key); grounds.set(key, hit); return hit; }
 		const p = (async (): Promise<Ground | null> => {
-			const t = await tile(order, npix);
-			if (!t) return null;
+			const te = await entry(order, npix), th = te ? pxOf(te) : null;
+			if (!th) return null;
 			// 縁の外側の 1 画素＝隣のタイル（面をまたぐ時は向きが回る＝画素の番地で hpxWrap）。隣が無ければ自分の画素だけで角を作る
 			const c = cellOf(order, npix), F = W * 2 ** order, pOrder = order + Math.log2(W), cell = { face: 0, ix: 0, iy: 0 };
 			const where = (X: number, Y: number): [number, number] | null => {
@@ -442,14 +470,18 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			for (let i = -1; i <= W; i++) spots.push([x0 + i, y0 - 1], [x0 + i, y0 + W], [x0 - 1, y0 + i], [x0 + W, y0 + i]);
 			const need = new Set<number>(); for (const [X, Y] of spots) { const w = where(X, Y); if (w && w[0] !== npix) need.add(w[0]); }
 			const nb = new Map<number, Float32Array | null>();
-			await Promise.all([...need].map(async n => { nb.set(n, (await tile(order, n).catch(() => null))?.h ?? null); }));
-			const at = (X: number, Y: number): number => { const w = where(X, Y); if (!w) return NaN; const h = w[0] === npix ? t.h : nb.get(w[0]); return h ? h[w[1]] : NaN; };
+			await Promise.all([...need].map(async n => { const e = await entry(order, n).catch(() => null); nb.set(n, e ? pxOf(e) : null); }));
+			const at = (X: number, Y: number): number => { const w = where(X, Y); if (!w) return NaN; const h = w[0] === npix ? th : nb.get(w[0]); return h ? h[w[1]] : NaN; };
 			const row = (Y: number): Float32Array => Float32Array.from({ length: W }, (_, i) => at(x0 + i, Y)), col = (X: number): Float32Array => Float32Array.from({ length: W }, (_, i) => at(X, y0 + i));
 			const edges: HpxEdges = { top: row(y0 - 1), bottom: row(y0 + W), left: col(x0 - 1), right: col(x0 + W), topLeft: at(x0 - 1, y0 - 1), topRight: at(x0 + W, y0 - 1), bottomLeft: at(x0 - 1, y0 + W), bottomRight: at(x0 + W, y0 + W) };
-			const h = hpxCornerGrid(t.h, W, edges, 0);
+			const h = hpxCornerGrid(th, W, edges, NaN);
+			let holes = false; for (let i = 0; i < h.length; i++) if (h[i] !== h[i]) { holes = true; break; }
+			const anc = holes ? await ancOf(order, npix) : null;
 			let r = rtins.get(W + 1); if (!r) rtins.set(W + 1, r = createRtin(W + 1));
 			let err: Float32Array | null = null;
-			return { h, err: () => err ??= (() => { const tg = hpxTangentGrid(h, W, c.face, c.ix, c.iy, 2 ** order); return rtinErrors(r!, tg.h, { exact, x: tg.x, y: tg.y }); })() };
+			// 網（mesh・試験と古い口）は穴を祖先で埋めた角で
+			const filled = (): Float32Array => { if (!anc) return h; const f = Float32Array.from(h), G = W + 1; for (let i = 0; i < f.length; i++) if (f[i] !== f[i]) f[i] = anc(i % G, Math.floor(i / G)); return f; };
+			return { h, anc, err: () => err ??= (() => { const tg = hpxTangentGrid(filled(), W, c.face, c.ix, c.iy, 2 ** order); return rtinErrors(r!, tg.h, { exact, x: tg.x, y: tg.y }); })() };
 		})();
 		grounds.set(key, p);
 		p.catch(() => { if (grounds.get(key) === p) grounds.delete(key); });
@@ -460,7 +492,8 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		const g = await ground(order, npix, o.exact !== false);
 		if (!g) return null;
 		const err = g.err(), m = rtinMesh(rtins.get(W + 1)!, err, maxError);
-		return { order, npix, W, h: g.h, err, mesh: o.skirt === false ? m : rtinSkirt(m, W + 1), maxError };
+		let h = g.h; if (g.anc) { h = Float32Array.from(h); const G = W + 1; for (let i = 0; i < h.length; i++) if (h[i] !== h[i]) h[i] = g.anc(i % G, Math.floor(i / G)); }
+		return { order, npix, W, h, err, mesh: o.skirt === false ? m : rtinSkirt(m, W + 1), maxError };
 	}
 	// 番地 (order, npix) の地面が乗る「束に在るタイル」：自分か、在る所まで上がった祖先。祖先なら、その中の窓（一辺 W >> d）を切り出す
 	async function groundOf(order: number, npix: number, maxOrder: number | null): Promise<{ k: number; anc: number; win: RtinWindow | null; g: Ground } | null> {
@@ -485,7 +518,8 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		if (hit) { corners.delete(key); corners.set(key, hit); return hit; }
 		const S = Math.min(GRID, size), n = S + 1, step = size / S, hc = new Float32Array(n * n), G = W + 1, h = at.g.h;
 		for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const gx = x0 + i * step, gy = y0 + j * step, xi = Math.floor(gx), yi = Math.floor(gy), fx = gx - xi, fy = gy - yi, r = yi * G + xi;
-			hc[j * n + i] = fx || fy ? (h[r] * (1 - fx) + (fx ? h[r + 1] * fx : 0)) * (1 - fy) + (fy ? (h[r + G] * (1 - fx) + (fx ? h[r + G + 1] * fx : 0)) * fy : 0) : h[r]; }
+			const v = fx || fy ? (h[r] * (1 - fx) + (fx ? h[r + 1] * fx : 0)) * (1 - fy) + (fy ? (h[r + G] * (1 - fx) + (fx ? h[r + G + 1] * fx : 0)) * fy : 0) : h[r];
+			hc[j * n + i] = v === v ? v : at.g.anc ? at.g.anc(gx, gy) : 0; }   // 穴（海など）＝祖先の高さ
 		const c = { hc, n, step, x0, y0 }; corners.set(key, c);
 		for (const k of corners.keys()) { if (corners.size <= 96) break; corners.delete(k); }
 		return c;
@@ -551,8 +585,16 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		let fMin = Infinity, fMax = -Infinity;
 		for (let j = 0; j < FN; j++) { const r0 = (fy0 + j) * G + fx0, o0 = j * FN; for (let i = 0; i < FN; i++) { const v = gh[r0 + i]; hfF[o0 + i] = v; if (v < fMin) fMin = v; if (v > fMax) fMax = v; } }
 		const fq = hpxQuantHeights(hfF, fMin, fMax);
+		// hf の穴の所＝祖先の格子（この窓を祖先の 1 画素ほどの細かさで）。GPU が穴の画素だけ読む
+		let hfA: Uint16Array | undefined, hfAN = 0, hfABase = 0, hfAStep = 1;
+		if (fq.holes && at.g.anc) {
+			const sA = 2 ** (at.k - Math.max(0, at.k - 2)); hfAN = Math.max(2, Math.ceil(fs / sA) + 1);
+			const af = new Float32Array(hfAN * hfAN), st = fs / (hfAN - 1); let aMin = Infinity, aMax = -Infinity;
+			for (let b = 0; b < hfAN; b++) for (let a = 0; a < hfAN; a++) { const v = at.g.anc(fx0 + a * st, fy0 + b * st); af[b * hfAN + a] = v; if (v < aMin) aMin = v; if (v > aMax) aMax = v; }
+			const aq = hpxQuantHeights(af, aMin, aMax); hfA = aq.hq; hfABase = aq.hBase; hfAStep = aq.hStep;
+		}
 		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], hq: q.hq, hBase: q.hBase, hStep: q.hStep, geoN: N1, ctl, ctlN: C, skirt: o.skirt !== false, nTri: 2 * S * S, hMin, hMax, maxError, tex: f32ToF16(tex), texN: N1,
-			hf: fq.hq, hfN: FN, hfBase: fq.hBase, hfStep: fq.hStep };
+			hf: fq.hq, hfN: FN, hfBase: fq.hBase, hfStep: fq.hStep, ...(hfA ? { hfA, hfAN, hfABase, hfAStep } : {}) };
 	}
 	return {
 		rawTile: async (order, npix) => { const e = await entry(order, npix); return e && e.stored ? e.raw : null; },
