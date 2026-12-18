@@ -379,6 +379,12 @@ export function unit3Into<T extends { [i: number]: number }>(lon: number, lat: n
 	out[0] = cb * Math.cos(a); out[1] = sb; out[2] = cb * Math.sin(a);
 	return out;
 }
+// ellNormal3D の割り当てなし版（out[0..2]・同じ式）
+export function ellNormalInto<T extends { [i: number]: number }>(lon: number, lat: number, out: T): T {
+	const a = lon * D2R, b = lat * D2R, cb = Math.cos(b);
+	out[0] = cb * Math.cos(a); out[1] = Math.sin(b) / R_AX; out[2] = cb * Math.sin(a);
+	return out;
+}
 // 単位球の点（lonlatTo3D）と目の内積−1＝front（割り当てなし・同じ式）
 export function frontOf(lon: number, lat: number, E: ArrayLike<number>): number {
 	const a = lon * D2R, b = lat * D2R;
