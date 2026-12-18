@@ -7,7 +7,7 @@
 //   まだ 1 枚も出来ていない間は何も出さない＝描き手は今までの地形（標高アトラス）のまま。
 import type { CameraPose } from "./camera.ts";
 import { selectHpxLOD, tiltLod } from "./healpix-cover.ts";
-import { hpxSortFromCenter, type HpxTile } from "./healpix.ts";
+import { hpxSortFromCenter, lonLatToXYF, nestOf, type HpxTile, type HpxXYF } from "./healpix.ts";
 import { hpxGroundError, type HpxDem, type HpxGroundPatch } from "./elevation/hpxdem.ts";
 
 
@@ -44,9 +44,9 @@ export interface HpxGroundOptions {
 	onError?: (e: unknown, t: HpxTile) => void;
 }
 export interface HpxGroundStats { /** 先に作る親の枚数 */ back: number; /** 欲しいのにまだ出来ていない枚数・そのうち何も出していない（下げたアトラスが見える）枚数 */ missing: number; gaps: number; want: number; shown: number; ready: number; pending: number; built: number; tris: number; bytes: number; lastMs: number }
-export interface HpxGround { /** lift＝地形のリフト球（selectHpxLOD の groundR・farR） */ update(cam: CameraPose, W: number, H: number, lift?: { groundR?: number; farR?: number }): void; clear(): void; stats(): HpxGroundStats }
+export interface HpxGround { /** lift＝地形のリフト球（selectHpxLOD の groundR・farR） */ update(cam: CameraPose, W: number, H: number, lift?: { groundR?: number; farR?: number }): void; /** 出来ている地面のタイルの高さ（m・描く地面の角の高さの一次補間・細かい段から）。どれも無ければ null */ heightAt(lon: number, lat: number): number | null; clear(): void; stats(): HpxGroundStats }
 
-interface Item { key: string; order: number; npix: number; bytes: number; tris: number; used: number }
+interface Item { key: string; order: number; npix: number; bytes: number; tris: number; used: number; hq: Uint16Array; hBase: number; hStep: number; n: number }
 const keyOf = (t: HpxTile): string => `${t.order}/${t.npix}`;
 /** 番地が重なる（粗い方が細かい方の祖先・同じ番地も） */
 const overlaps = (a: HpxTile, b: HpxTile): boolean => a.order <= b.order ? Math.floor(b.npix / 4 ** (b.order - a.order)) === a.npix : Math.floor(a.npix / 4 ** (a.order - b.order)) === b.npix;
@@ -83,7 +83,7 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 	function give(k: string, t: HpxTile, p: HpxGroundPatch): void {
 		const b = p.hq.byteLength + p.ctl.byteLength + (p.tex?.byteLength ?? 0);
 		renderer.set("groundTile", { key: k, patch: { origin: p.origin, hq: p.hq, hBase: p.hBase, hStep: p.hStep, geoN: p.geoN, ctl: p.ctl, ctlN: p.ctlN, skirt: p.skirt, tex: p.tex, texN: p.texN, skirtM, hf: p.hf, hfN: p.hfN, hfBase: p.hfBase, hfStep: p.hfStep, demOrder: p.demOrder, hfA: p.hfA, hfAN: p.hfAN, hfABase: p.hfABase, hfAStep: p.hfAStep } });
-		ready.set(k, { key: k, order: t.order, npix: t.npix, bytes: b, tris: p.nTri, used: ++tick }); bytes += b;
+		ready.set(k, { key: k, order: t.order, npix: t.npix, bytes: b, tris: p.nTri, used: ++tick, hq: p.hq, hBase: p.hBase, hStep: p.hStep, n: p.geoN }); bytes += b;
 	}
 	function drop(k: string): void { const it = ready.get(k); if (!it) return; ready.delete(k); bytes -= it.bytes; renderer.set("groundTile", { key: k, patch: null }); }
 	function choose(): void {
@@ -153,8 +153,25 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 		pump();
 		choose();
 	}
+	// 注記・持ち上げの高さ＝描いている地面と同じ角の高さ（2026-12-19・旧＝経緯度の標高アトラスの近景を別に読んでいた＝同じ標高を 2 度読み・地面と食い違う）
+	const xyf: HpxXYF = { face: 0, x: 0, y: 0 };
+	let orders: number[] = [], ordersN = -1;
+	function heightAt(lon: number, lat: number): number | null {
+		if (!ready.size) return null;
+		if (ordersN !== ready.size) { const os = new Set<number>(); for (const it of ready.values()) os.add(it.order); orders = [...os].sort((a, b) => b - a); ordersN = ready.size; }
+		lonLatToXYF(lon, lat, xyf);
+		for (const order of orders) {
+			const m = 2 ** order, fx = xyf.x * m, fy = xyf.y * m, ix = Math.min(m - 1, Math.floor(fx)), iy = Math.min(m - 1, Math.floor(fy));
+			const it = ready.get(`${order}/${nestOf(order, xyf.face, ix, iy)}`);
+			if (!it) continue;
+			const S = it.n - 1, u = Math.min(S, Math.max(0, (fx - ix) * S)), v = Math.min(S, Math.max(0, (fy - iy) * S)), i = Math.min(S - 1, Math.floor(u)), j = Math.min(S - 1, Math.floor(v)), a = u - i, c = v - j, r = j * it.n + i, q = it.hq;
+			const h = (x: number): number => it.hBase + it.hStep * x;
+			return (h(q[r]) * (1 - a) + h(q[r + 1]) * a) * (1 - c) + (h(q[r + it.n]) * (1 - a) + h(q[r + it.n + 1]) * a) * c;
+		}
+		return null;
+	}
 	return {
-		update,
+		update, heightAt,
 		clear() { dead = true; if (backT) clearTimeout(backT); for (const k of [...ready.keys()]) drop(k); pending.clear(); shown = []; renderer.set("groundShow", null); },
 		stats: () => ({ back: back.length, missing: want.filter(w => !ready.has(keyOf(w))).length, gaps: want.filter(w => !ready.has(keyOf(w)) && !shown.some(s => overlaps(s, w))).length, want: want.length, shown: shown.length, ready: ready.size, pending: pending.size, built, tris: shown.reduce((s, i) => s + i.tris, 0), bytes, lastMs, tiles: shown.map(i => [i.order, i.npix, i.tris]) }),
 	};

@@ -467,7 +467,7 @@ function syncGround(dem: unknown) {
 	const sharedRemote = url ? (sharedHpxDem(url, { lowMem: groundLowMem }) as { remote?: HpxGroundRemote }).remote ?? null : null;
 	if (url && groundWorkers > 0 && !sharedRemote) { const g = groundSpawner(groundWorkers); groundRemote = remoteHpxGroundDem(g.spawn, new URL(url, self.location.href).href, { lowMem: groundLowMem, workers: g.workers }); }
 	const gr = sharedRemote ?? groundRemote; groundLanes = poolN || (gr?.workers ?? 0);   // 共通の列の時は worker の本数（同時に頼む数の目安）
-	if (url) ground = createHpxGround({ dem: gr ?? sharedHpxDem(url, { lowMem: groundLowMem }), ...(gr ? { concurrency: groundLanes * 2 } : {}), minZoom: groundMinZ, prefetchParents: groundBack, prefetchWaitMs: 400, renderer: renderer!, requestDraw: () => { dirty = true; kick(); }, ...(groundErr > 0 ? { errorPx: groundErr } : {}), maxOrder: Number.isInteger(d!.maxOrder) ? d!.maxOrder : null, onError: e => console.warn("[ground] patch failed", (e as Error)?.message ?? e) });
+	if (url) ground = createHpxGround({ dem: gr ?? sharedHpxDem(url, { lowMem: groundLowMem }), ...(gr ? { concurrency: groundLanes * 2 } : {}), minZoom: groundMinZ, prefetchParents: groundBack, prefetchWaitMs: 400, renderer: renderer!, requestDraw: () => { dirty = true; kick(); reElevLabelsSoon(); }, ...(groundErr > 0 ? { errorPx: groundErr } : {}), maxOrder: Number.isInteger(d!.maxOrder) ? d!.maxOrder : null, onError: e => console.warn("[ground] patch failed", (e as Error)?.message ?? e) });
 	dirty = true;
 }
 // 注記の標高の付け直し：注記は届いた時に 1 度だけ標高を引く（applyLabels・vtLabels）＝地形のセルが後から届くと、標高 0／粗い段のまま置かれて道の名が道から外れた
@@ -476,7 +476,7 @@ let labelElevT: ReturnType<typeof setTimeout> | null = null;
 function reElevLabelsSoon() {
 	if (labelElevT !== null) return;
 	labelElevT = setTimeout(() => { labelElevT = null; if (!(cam && terrain && labelLayer)) return; let ch = false;   // 変わった時だけ描き直す（変わらないのに描くと、描画 → 地形の描き直しの頼み → 付け直し…と回り続ける）
-		labelLayer.setElev(L => { const h = terrain!.sampleElev(L.anchor[0], L.anchor[1], cam!); if (Math.abs(h - (L.elev || 0)) > 0.5) ch = true; return h; });
+		labelLayer.setElev(L => { const h = elevAt(L.anchor[0], L.anchor[1], cam!); if (Math.abs(h - (L.elev || 0)) > 0.5) ch = true; return h; });
 		if (ch) { dirty = true; kick(); } }, 500);
 }
 // 引いた世界（世界帯）の基底＝EqualTiles の標高（HEALPix）の段彩の絵（2026-12-03・docs/design/healpix.md §9）。
@@ -538,6 +538,7 @@ const makeTerrain = (m: RwMsg, dem: TerrainOptions["dem"] | undefined): RwTerrai
 	gMax: m.gmax || null,   // 計器 c（perf plan §1）＝?gmax=N＝地形メッシュ格子の天井（P4 の上限見積り）
 	dem: dem || null,   // 外来の標高タイル（raster-dem・#36）＝R01 のセルを上書き（main の map.setTerrain・?dem=）
 	dtm: m.dtm || null,   // 裸地標高(DTM)の申告＝main が packages/jp/src/dtm.ts から渡す（接地リフトと失効判定の根拠）
+	groundTiles: zoom => !!ground && zoom >= groundMinZ,   // 地面をタイルごとに描いている間、アトラスは粗い段だけ（近景は地面のタイルが担う）
 	onPending: (count, range, stat) => postMessage({ type: "elevPending", count, range, stat }),   // stat＝ローダ状態の自己申告（沈黙死の可視化）
 });
 // 頁の main の EqualTiles の標高の口（陰影・段彩の材料＝mercatorTile）を、地形と同じ ground worker の同じ控えへつなぐ（2026-12-02・実機：main の標高の時間のほぼ全部が陰影の材料作り＝開く時 6.6 秒・動かす間 3.6 秒〈CPU 4 倍絞り〉）。
@@ -759,7 +760,7 @@ const dispatch = (e: { data: RwMsg }) => {
 			}
 			else if (m.cmd === "gintVis") { gTgt(m)?.setVisible(m.data); if (m.layer != null) labelLayer?.setUserVisible(m.layer, !!m.data); } // 表示切替（層指名＝ラベルも連動）
 			else if (m.cmd === "vtLabelOrder") labelLayer?.setUserOrder(m.data as string[] | null);   // 利用者の注記の組の順（vector の描く層と geojson の層を MapLibre の層の順で比べる・T-P3）
-			else if (m.cmd === "vtLabels") { const list = (m.data as UserLabelsMsg)?.list ?? null; if (list) for (const L of list) L.elev = terrain && cam ? terrain.sampleElev(L.anchor[0], L.anchor[1], cam) : 0; labelLayer?.setUserLabels(m.layer!, list, (m.data as UserLabelsMsg) ?? {}); }   // vector source の注記（段 8⑤）＝基図の注記と同じく標高を付けて同じ衝突へ（gintLabels は触らない）
+			else if (m.cmd === "vtLabels") { const list = (m.data as UserLabelsMsg)?.list ?? null; if (list) for (const L of list) L.elev = terrain && cam ? elevAt(L.anchor[0], L.anchor[1], cam) : 0; labelLayer?.setUserLabels(m.layer!, list, (m.data as UserLabelsMsg) ?? {}); }   // vector source の注記（段 8⑤）＝基図の注記と同じく標高を付けて同じ衝突へ（gintLabels は触らない）
 			else if (m.cmd === "labels") { const r = labelReceiver(m.data as Parameters<typeof labelReceiver>[0]); pendingLabels = r.list; if (r.missing) postMessage({ type: "labelsResync" }); applyLabels(); }   // ラベル集合の更新（差分→集合。持たない番号＝main に全部送り直してもらう）（標高は cam が揃ってから付与）
 			else if (m.cmd === "labelImage") { renderer?.set("patImage", m.data); if ((m.data as LabelImageMsg)?.bitmap) labelLayer?.setImage((m.data as LabelImageMsg)!.name, m.data as LabelImageInput); else labelLayer?.removeImage((m.data as LabelImageMsg)?.name as string); }   // 記号帳の写し（addImage / sprite）＝基図と vector の symbol 層の icon-image（段 3）。bitmap null＝外す
 			else if (m.cmd === "skyLabels") { if (labelLayer) labelLayer.setSky(m.data as SkyLabels | null); }   // 星空劇場の注記（星座名・メシエ）＝ラベルcanvasへ
@@ -795,7 +796,7 @@ const dispatch = (e: { data: RwMsg }) => {
 				else terrain?.setDem((m.data || null) as Parameters<Terrain["setDem"]>[0]);
 				syncGround(m.data);
 				lastEnsure = null; dirty = true; armRaf();   // 窓を作り直す（世代が進んだ）：ensureIfMoved はカメラが動いた時だけ ensure を呼ぶ＝静止したまま setTerrain(null)／差し替えをすると、新しい世代の窓が二度と作られず古い DEM の山が残った（t-qmesh renderedSea・2026-11-05）
-				if (cam) labelLayer?.setElev(L => terrain ? terrain.sampleElev(L.anchor[0], L.anchor[1], cam!) : 0);   // 先に届いていた注記（基図・vector）へ標高を付け直す＝注記が地形より先に来ると標高 0 のまま置かれ、傾けた絵で位置がずれる（段 3 で sprite の読み込みが setTerrain を遅らせて露見・2026-09-28）
+				if (cam) labelLayer?.setElev(L => terrain ? elevAt(L.anchor[0], L.anchor[1], cam!) : 0);   // 先に届いていた注記（基図・vector）へ標高を付け直す＝注記が地形より先に来ると標高 0 のまま置かれ、傾けた絵で位置がずれる（段 3 で sprite の読み込みが setTerrain を遅らせて露見・2026-09-28）
 			}
 			else if (m.cmd === "terrainExag") {   // 地形の誇張（setTerrain の exaggeration・既定 1）＝地形・持ち上げ・注記・オーバーレイを同じ倍率に
 				const k = Number.isFinite(+(m.data as number)) && +(m.data as number) > 0 ? +(m.data as number) : 1;
@@ -1031,7 +1032,7 @@ const labelReceiver = createLabelReceiver<Label2D>();
 function applyLabels() {
 	if (!labelLayer || !cam) return;
 	const list = pendingLabels!; pendingLabels = null;
-	for (const L of list) L.elev = terrain ? terrain.sampleElev(L.anchor[0], L.anchor[1], cam) : 0;   // terrain 無し（?noterr=1／webgpu 初期フェーズ）は平面
+	for (const L of list) L.elev = terrain ? elevAt(L.anchor[0], L.anchor[1], cam) : 0;   // terrain 無し（?noterr=1／webgpu 初期フェーズ）は平面
 	labelLayer.setLabels(list);
 }
 
@@ -1355,10 +1356,12 @@ let lastEnsure: { lon: number; lat: number; zoom: number; pitch: number; bearing
 // 標高ゼロの帯＋窓の縁の壁（スリット）になる（実測: res×0.55 で実視野の3.4%が窓外。res復帰で直る＝
 // 「リロードすると綺麗」の正体）。draw と同じ glCam を受け取り、描画と窓計算の視野を常に一致させる。
 // 地形リフト球の半径（overlayFrame の lift と同式）：チルト×高標高地で「手前くさび欠け」を作らない選抜のため
+// 注記・持ち上げの高さ：描いている地面のタイルから（無い所だけアトラス）＝地形と同じ面（2026-12-19・アトラスは地面のある所では粗い段だけ）
+function elevAt(lon: number, lat: number, c: CameraPose): number { return ground?.heightAt(lon, lat) ?? (terrain ? terrain.sampleElev(lon, lat, c) : 0); }
 function groundRNow(c: CameraPose) {
 	const pt = Math.max(0, Math.min(1, ((c.pitch || 0) - 0.06) / 0.14)), pf = pt * pt * (3 - 2 * pt);
 	if (!(pf > 0) || !terrain) return 1;
-	const h = terrain.sampleElev ? (terrain.sampleElev(c.center[0], c.center[1], c) || 0) : 0;
+	const h = elevAt(c.center[0], c.center[1], c) || 0;
 	return 1 + Math.max(0, h) * pf * elevBase;
 }
 // 遠景のリフト球＝遠景層（far）の最大標高：持ち上がった遠景は海面球の地平線より先まで映る＝その先のタイルも画像の選抜に入れる（旧＝中心の標高だけ＝地平線の手前に下地色の帯・2026-10-27）

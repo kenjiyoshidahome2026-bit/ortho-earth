@@ -33,6 +33,8 @@ export interface TerrainOptions {
 	/** 全球の床（R90 の固定窓 4×2＝全球ハイプソと z<8 の遠景の床）を HEALPix の標高タイル（Norder 0〜2）から埋める（既定は全球アトラス WORLD_ATLAS）。
 	 *  取れない時は従来の全球アトラスへ落ちる。源を直に渡すのは検定用（EqualTiles の頁＝opts.equalTiles.elevation・?hpxfloor=1） */
 	hpxFloor?: boolean | HpxElevSource | null;
+	/** 地面をタイルごとに描いている（hpxground）＝その間アトラスは粗い段（R10・R90）だけ＝近景（R01・混成・足元）は地面のタイルが担う（2026-12-19） */
+	groundTiles?: ((zoom: number) => boolean) | null;
 }
 /** 視野を覆うセル窓（range 刻みの原点セルと枚数・cellRes＝1 セルの texel） */
 export interface CellWindow { range: number; originCX: number; originCY: number; cellsX: number; cellsY: number; cellRes: number; wanted?: Set<string> | null }
@@ -64,7 +66,7 @@ export function clipToDTM(box: number[] | null | undefined, dtm: number[] | null
 // 未申告＝保証なし＝接地リフトをしない（建物は海面高に置く）。地域の知識はアプリが持つ（2026-09-17）。
 // dem＝外来の標高タイル（raster-dem の spec・#36）。R01・R10 のセルを上書きする（DEM が有効な画素だけ・無い所は altpbf の標高のまま）。
 //   dem.dtm＝true（裸地の申告）なら、地域の申告が無い所ではその範囲で接地リフトしてよい。setDem(spec|null) で生き替え。
-export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onPending, lowMem = false, noMixed = false, noFar = false, noNear = false, r01Zoom = 13, dtm = null, dem = null, gMax = null, tileLoader = null, hpx = null, hpxFloor = null }: TerrainOptions): Terrain {   // gMax＝地形メッシュ格子の天井（?gmax=・perf plan §1 計器 c・null＝既定 1536/lowMem 1024）
+export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onPending, lowMem = false, noMixed = false, noFar = false, noNear = false, r01Zoom = 13, dtm = null, dem = null, gMax = null, tileLoader = null, hpx = null, hpxFloor = null, groundTiles = null }: TerrainOptions): Terrain {   // gMax＝地形メッシュ格子の天井（?gmax=・perf plan §1 計器 c・null＝既定 1536/lowMem 1024）
 	const dtmDecl = dtm || null;
 	const hpxSrc: HpxElevSource | null = hpx === true || hpx === 2 ? createHpxElevSource({ apiUrl, lowMem, skipAbove: hpx === 2 ? null : 4 }) : hpx || null;
 	if (hpxSrc) console.log(`[terrain] hpx=${hpx === 2 ? 2 : 1} (R10 cells from HEALPix elevation tiles)`);
@@ -562,8 +564,11 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 		// +1GBスパイクが富士3Dで iOSタブ予算(~1.4GB)を突破していた（80170b8）。→ アトラスR16F化（2B/texel＝半減）＋
 		// iOS 4GB実機で peak 84MB・完走を実測して安全確認＝lowMemでも既定ON（全端末で近景R01）。
 		// 逃げ道＝?nor01=1（過渡デコードで落ちる端末が出たら無効化＝全面R10へ）。
-		const mixed = !noMixed && (cam.pitch || 0) > 0.9 && cam.zoom >= r01Zoom - 1.5 && cam.zoom < r01Zoom + 1;   // 段は r01Zoom（既定 13）基準＝11.5〜14
-		const range = mixed ? 1 : selectRange(cam);
+		// 地面をタイルごとに描いている間は粗い段だけ：近景（R01・混成・足元）は地面のタイルと同じ標高を別に読み直していた（2026-12-19 タブで止まってから標高待ち 9〜15 秒の大半）。
+		//   アトラスは地面のタイルがまだ無い所の下敷き・遠景・引いた視点の地形だけ
+		const gt = !!groundTiles?.(cam.zoom);
+		const mixed = !gt && !noMixed && (cam.pitch || 0) > 0.9 && cam.zoom >= r01Zoom - 1.5 && cam.zoom < r01Zoom + 1;   // 段は r01Zoom（既定 13）基準＝11.5〜14
+		const range = mixed ? 1 : gt ? Math.max(10, selectRange(cam)) : selectRange(cam);
 		const r = viewCellRange(cam, size, range, mixed);
 		const key = [demGen, mixed ? "M" : range, r.originCX, r.originCY, r.cellsX, r.cellsY, r.cellRes].join(",");
 		if (key !== atlasKey) {
