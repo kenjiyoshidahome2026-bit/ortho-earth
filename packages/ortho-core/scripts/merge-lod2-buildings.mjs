@@ -7,6 +7,7 @@
 //
 //   HPX_AUTHALIC=1 node packages/ortho-core/scripts/merge-lod2-buildings.mjs --base=<Overture の face{f}.pmtiles> --face=<f> --lod2=<束の置き場,…（index.json と face*.pmtiles）>
 //        --part=<差分の置き場の頭（<頭>.json・.spool・.conv.pmtiles）> [--min-area=0.7] [--mlt=~/.cargo/bin/mlt] [--ground-dem=<標高の束>] [--compete=<--lod2 の 1 つ＝三角形の多い方の勝ち>]
+//        [--areas=<区画の番号,…>] [--at=<経度,緯度;…>]＝12×64 の区画だけ統合し直す（lib/areas.mjs）。この時は assemble-face.mjs に --into=<今の統合済みの面の束> が要る（区画の外はそこから写す）
 //   出力＝元の束から変わるタイルだけ（lib/face-part.mjs）。assemble-face.mjs --base=<同じ --base> --parts=<頭,…> --out=<束> で面の束を直に組む（2026-12-19・タイルの山を作らない）。
 import fs from "node:fs";
 import path from "node:path";
@@ -14,6 +15,7 @@ import os from "node:os";
 import { register } from "node:module";
 import { openPMTiles } from "./lib/pm-read.mjs";
 import { createPart, HEAD_NONE, HEAD_BASE, HEAD_CONV } from "./lib/face-part.mjs";
+import { parseAreas, areaOf } from "./lib/areas.mjs";
 import { outerRing, mvtPolygons } from "./lib/mlt-poly.mjs";
 import { repPoint, footIndex, coveredFraction } from "./drop-covered-buildings.mjs";
 import { tileIdToZxy } from "../../geopbf/src/convert/pmtiles.ts";
@@ -42,6 +44,8 @@ function blocks(buf) { const out = [], p = { i: 0 }; while (p.i < buf.length) { 
 // ── LoD2 の束：升 → [{ pm, z, x, y }] ──
 const lod = new Map();   // npix → [{ pm, z, x, y }]
 let EP = 0, P = 12;
+let AREAS; try { AREAS = parseAreas(opt("areas"), opt("at"), FACE); } catch (e) { console.error(e.message); process.exit(2); }   // 12×64 の区画（無ければ面の全部）
+const inArea = n => !AREAS || AREAS.has(P, n), nearArea = n => !AREAS || AREAS.near(P, n);
 for (const dir of LOD2) {
 	const j = JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8")); const m = hpxLatMismatch(j.lat); if (m) { console.error(`[merge-lod2] ${dir}：${m}`); process.exit(1); }
 	if (EP && j.extent !== EP) { console.error("[merge-lod2] LoD2 の束の extent が揃っていない"); process.exit(1); } EP = j.extent;
@@ -86,7 +90,7 @@ const COMP = opt("compete") ? path.basename(opt("compete")) : null, drop = new M
 const dropAdd = (n, k) => { let s = drop.get(n); if (!s) drop.set(n, s = new Set()); s.add(k); };
 if (COMP) {
 	for (const [n, arr] of lod) {
-		if (!arr.some(e => e.src === COMP)) continue;
+		if (!arr.some(e => e.src === COMP) || !nearArea(n)) continue;   // 区画の中の棟に効くのは、区画の中と隣の升の競い合いだけ
 		const { z, x, y } = arr[0], rs = await lodTiles(n);
 		const nat = [];   // 隣も含めた国の LoD2 の棟：{ n, key, px, py, nt }
 		for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
@@ -110,7 +114,7 @@ if (COMP) {
 }
 
 // ── 面のタイルを回す ──
-const base = await openPMTiles(BASE), idsAll = await base.list(), idsT = TAKE ? idsAll.slice(TAKE[0], TAKE[1]) : idsAll;
+const base = await openPMTiles(BASE), idsAll = await base.list(), idsA = AREAS ? idsAll.filter(id => { const [z, x, y] = tileIdToZxy(id); return AREAS.has(z, nestOf(z, FACE, x, y)); }) : idsAll, idsT = TAKE ? idsA.slice(TAKE[0], TAKE[1]) : idsA;
 const ids = idsT.slice(Math.floor(idsT.length * SH_I / SH_N), Math.floor(idsT.length * (SH_I + 1) / SH_N));
 console.log(`[merge-lod2] 分け ${SH_I}/${SH_N}：タイル ${ids.length} / ${idsAll.length}`);
 const seenAll = new Set(idsAll.map(id => { const [z, x, y] = tileIdToZxy(id); return nestOf(z, FACE, x, y); }));   // LoD2 だけの升＝どの分けの Overture にも無い升
@@ -152,11 +156,15 @@ for (const id of ids) {
 }
 // LoD2 だけの升（Overture の棟が無い）
 let nOnly = 0;
-if (!TAKE) for (const n of lod.keys()) { if (seenAll.has(n) || n % SH_N !== SH_I) continue; const rs = await lodTiles(n); const add = rs ? await lodBlocks(n, rs) : []; if (add.length) { part.put(n, HEAD_NONE, add); nOnly++; } }
+if (!TAKE) for (const n of lod.keys()) { if (seenAll.has(n) || n % SH_N !== SH_I || !inArea(n)) continue; const rs = await lodTiles(n); const add = rs ? await lodBlocks(n, rs) : []; if (add.length) { part.put(n, HEAD_NONE, add); nOnly++; } }
 console.log(`[merge-lod2] 面 ${FACE}：Overture ${nTiles} 枚・LoD2 と重なる升 ${nTouched}・外した ${nDrop} 棟（うち面積で ${nArea}）・組み直し ${nRe} 枚・LoD2 だけの升 ${nOnly}・国境で 2 束が重なった升 ${mixed}・地面の高さを付けた棟 ${nGround}・競って外した棟 ${nLost}・${sec()} 秒`);
 // 組み直した升を MLT に戻して LoD2 を足す
 const conv = await part.convert(MLT);
 for (const [n, add] of tail) { const c = cellOf(P, n); if (!conv.getTile(P, c.ix, c.iy)) { console.error(`[merge-lod2] 組み直した升 ${n} が mlt convert の後に無い`); process.exit(1); } part.put(n, HEAD_CONV, add); }
 conv?.close();
-const fin = part.finish({ layers: [LAYER, MLAYER], extent: EG, format: "mlt", lat: "authalic" });
+if (AREAS) {   // 区画の縁の LoD2 は、隣の区画の Overture の棟も外しうる＝LoD2 を差し替えた時は隣の区画も一緒に
+	const edge = new Set(); for (const n of lod.keys()) { if (inArea(n)) continue; if (nearArea(n)) edge.add(areaOf(P, n)); }
+	console.log(`[merge-lod2] 区画 ${AREAS.list.join(",")} だけ${edge.size ? `・縁で LoD2 が続く隣の区画 ${[...edge].sort((a, b) => a - b).join(",")}（LoD2 を差し替えたなら一緒に回す）` : ""}`);
+}
+const fin = part.finish({ layers: [LAYER, MLAYER], extent: EG, format: "mlt", lat: "authalic", ...(AREAS ? { areas: AREAS.list, replace: true } : {}) });   // replace＝元（Overture）の束への差分＝区画の外は統合済みの束から写す（assemble --into）
 console.log(`[merge-lod2] 済み：差分 ${fin.items} 升（組み直し ${nRe}・spool ${(fin.spoolBytes / 1e6).toFixed(1)} MB）・${sec()} 秒`);
