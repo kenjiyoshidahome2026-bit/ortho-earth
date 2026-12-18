@@ -120,8 +120,11 @@ ok(m && m.mesh.nTri > 0 && m.mesh.nTri < m0.mesh.nTri && m0.mesh.nTri <= 2 * (W 
 	const { nestToLonLat, hpxNeighbors } = await import("../src/healpix.ts");
 	// 地面の 1 枚は網を持たない（2026-12-18）：描く側と同じく、共有の揃った格子（rtinGridMesh）を位置と高さの絵（geo）で張って、頂点の並びに直して確かめる
 	const { rtinGridMesh } = await import("../src/elevation/hpxrtin.ts"), { f16ToF32: h16 } = await import("../src/gpu/f16.ts");
+	// 位置＝位置の格子（ctl）の双一次・標高＝hBase＋hStep·hq（描く側の VS と同じ式）
+	const ctlAt = (p, u, v) => { const C = p.ctlN, CS = C - 1, cu = u * CS, cv = v * CS, a = Math.min(CS - 1, Math.floor(cu)), b = Math.min(CS - 1, Math.floor(cv)), fu = cu - a, fv = cv - b, r = b * C + a, L = k => p.ctl[2 * r + k], R = k => p.ctl[2 * (r + 1) + k], D = k => p.ctl[2 * (r + C) + k], E = k => p.ctl[2 * (r + C + 1) + k];
+		return [0, 1].map(k => (L(k) * (1 - fu) + R(k) * fu) * (1 - fv) + (D(k) * (1 - fu) + E(k) * fu) * fv); };
 	const expand = p => { if (!p) return p; const n = p.geoN, m = rtinGridMesh(n, p.skirt), nv = m.nVert, pos = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), grad = new Float32Array(nv * 2);
-		for (let v = 0; v < nv; v++) { const i = m.xy[2 * v], j = m.xy[2 * v + 1], r = (j * n + i) * 4; pos[3 * v] = p.geo[r]; pos[3 * v + 1] = p.geo[r + 1]; pos[3 * v + 2] = p.geo[r + 2]; uv[2 * v] = i / (n - 1); uv[2 * v + 1] = j / (n - 1); grad[2 * v] = h16(p.tex[r + 1]); grad[2 * v + 1] = h16(p.tex[r + 2]); }
+		for (let v = 0; v < nv; v++) { const i = m.xy[2 * v], j = m.xy[2 * v + 1], r = (j * n + i) * 4, xy = ctlAt(p, i / (n - 1), j / (n - 1)); pos[3 * v] = xy[0]; pos[3 * v + 1] = xy[1]; pos[3 * v + 2] = p.hBase + p.hStep * p.hq[j * n + i]; uv[2 * v] = i / (n - 1); uv[2 * v + 1] = j / (n - 1); grad[2 * v] = h16(p.tex[r + 1]); grad[2 * v + 1] = h16(p.tex[r + 2]); }
 		const nT = m.tri.length / 3; return { ...p, pos, uv, grad, idx: m.tri, skirt: m.skirt, nTri: nT - m.nSkirtTri, nSkirtTri: m.nSkirtTri }; };
 	const patchX = async (...a) => expand(await dem.patch(...a));
 	const bary = (P, w) => [0, 1, 2].map(i => w[0] * P[0][i] + w[1] * P[1][i] + w[2] * P[2][i]);
@@ -172,10 +175,10 @@ ok(m && m.mesh.nTri > 0 && m.mesh.nTri < m0.mesh.nTri && m0.mesh.nTri <= 2 * (W 
 	const gone = await patchX(TOP, P_GONE * 4 + 2, 5);
 	ok(gone && gone.demOrder === TOP - 1, "patch：束に無いタイル＝親の窓");
 	// 縁：隣のタイル（同じ段）と、縁の上の頂点の高さが同じ（誤差 0＝全部の格子点が頂点）
-	const edgeH = async npix => { const p = await patchX(TOP, npix, 0, { skirt: false }), m = new Map(); for (let v = 0; v < p.pos.length / 3; v++) m.set(`${(p.origin[0] + p.pos[3 * v]).toFixed(6)},${(p.origin[1] + p.pos[3 * v + 1]).toFixed(6)}`, p.pos[3 * v + 2]); return m; };
+	let stepMax = 0; const edgeH = async npix => { const p = await patchX(TOP, npix, 0, { skirt: false }), m = new Map(); stepMax = Math.max(stepMax, p.hStep); for (let v = 0; v < p.pos.length / 3; v++) m.set(`${(p.origin[0] + p.pos[3 * v]).toFixed(6)},${(p.origin[1] + p.pos[3 * v + 1]).toFixed(6)}`, p.pos[3 * v + 2]); return m; };
 	const A = await edgeH(n3); let shared = 0, diff = 0;
 	for (const nb of hpxNeighbors(TOP, n3)) { const B = await edgeH(nb); for (const [k, h] of B) if (A.has(k)) { shared++; diff = Math.max(diff, Math.abs(A.get(k) - h)); } }
-	ok(shared >= 4 * W && diff < 1e-3, `patch：隣と分け合う縁の頂点 ${shared} 個の高さが一致（差 ${diff.toExponential(1)} m）`);
+	ok(shared >= 4 * W && diff <= stepMax + 1e-6, `patch：隣と分け合う縁の頂点 ${shared} 個の高さが一致（16 bit の刻みの内・差 ${diff.toExponential(1)} m・刻み ${stepMax.toExponential(1)} m）`);
 	// 勾配：東・北の向き。元の関数の勾配に近い
 	const p = a.p; let gw = 0, gn = 0;
 	for (let v = 0; v < p.pos.length / 3; v++) { if (p.skirt[v]) continue; const lon = p.origin[0] + p.pos[3 * v], lat = p.origin[1] + p.pos[3 * v + 1], e = 0.05, cl = Math.cos(lat * D2R);

@@ -117,8 +117,8 @@ ${RAY}
 @group(0) @binding(13) var csEnvTex: texture_cube<f32>;   // the model's specular environment (Cesium ImageBasedLighting.specularEnvironmentMaps, a prefiltered cube, mip = roughness; a dummy cube when none)
 @group(0) @binding(14) var csEnvSamp: sampler;
 @group(0) @binding(12) var nearElevTex: texture_2d<f32>;   // 近景層（elev() が静的参照＝bgl0/bglOvFrame の全レイアウトに必須・未使用は dummy）
-@group(0) @binding(15) var gHArr: texture_2d_array<f32>;   // タイル単位の地面の高さ（1 枚＝1 層・角 n² の左上を使う・r32float）＝線が地形と同じ面の高さを GPU で読む（2026-12-18）
-@group(0) @binding(16) var<storage, read> gHIdx: array<vec4u>;   // 出ている地面のタイルの表（[0]＝(段の bit, 表の大きさ)・以後＝(段|面<<8|1<<16, ix, iy, 層|n<<16) の開番地の hash）
+@group(0) @binding(15) var gHArr: texture_2d_array<u32>;   // タイル単位の地面の標高（1 枚＝1 層・角 n² の左上・16 bit＝hBase＋hStep·q）＝地形の頂点と線が同じ面の高さを GPU で読む（2026-12-18）
+@group(0) @binding(16) var<storage, read> gHIdx: array<vec4u>;   // 出ている地面のタイルの表（[0]＝(段の bit, 表の大きさ)・以後 2 語組＝(段|面<<8|1<<16, ix, iy, 層|n<<16)・(hBase, hStep の f32 の bit) の開番地の hash）
 // ユーザ COG（等経緯度整列 RGBA・geopbf/cog が warp 済み）。FRAME を含む全モジュールが宣言＝bgl0 が常に充足
 // （未使用モジュールでは宣言だけ＝コスト無し）。bbox=[west,south,spanLon,spanLat] 絶対deg・p.x=has・行0=北＝v反転。
 @group(0) @binding(4) var cogTex0: texture_2d<f32>;
@@ -558,13 +558,15 @@ ${hpxLatWgsl("hpxLatG")}fn hpxXYF(ll: vec2f) -> vec3f {
 	}
 	return vec3f(f, clamp(x, 0.0, 0.99999994), clamp(y, 0.0, 0.99999994));
 }
-// 地面の 1 枚（層 L・角 nc²）の (u, v)（0〜1）の高さ＝描いている格子と同じ三角形（セル (i, j) の対角は i＋j が偶数なら (0,0)-(1,1)）
-fn groundTri(L: u32, nc: u32, u: f32, v: f32) -> f32 {
+// 地面の 1 枚（層 L・角 nc²）の角 (i, j) の標高 m（16 bit＝b＋st·q）
+fn groundQ(L: u32, c: vec2i, b: f32, st: f32) -> f32 { return b + st * f32(textureLoad(gHArr, c, i32(L), 0).r); }
+// 同じ 1 枚の (u, v)（0〜1）の高さ＝描いている格子と同じ三角形（セル (i, j) の対角は i＋j が偶数なら (0,0)-(1,1)）
+fn groundTri(L: u32, nc: u32, u: f32, v: f32, b: f32, st: f32) -> f32 {
 	let S = f32(nc - 1u); let gx = clamp(u, 0.0, 1.0) * S; let gy = clamp(v, 0.0, 1.0) * S;
 	let i = min(floor(gx), S - 1.0); let j = min(floor(gy), S - 1.0); let fx = gx - i; let fy = gy - j;
 	let c = vec2i(i32(i), i32(j));
-	let h00 = textureLoad(gHArr, c, i32(L), 0).r; let h10 = textureLoad(gHArr, c + vec2i(1, 0), i32(L), 0).r;
-	let h01 = textureLoad(gHArr, c + vec2i(0, 1), i32(L), 0).r; let h11 = textureLoad(gHArr, c + vec2i(1, 1), i32(L), 0).r;
+	let h00 = groundQ(L, c, b, st); let h10 = groundQ(L, c + vec2i(1, 0), b, st);
+	let h01 = groundQ(L, c + vec2i(0, 1), b, st); let h11 = groundQ(L, c + vec2i(1, 1), b, st);
 	if (((c.x + c.y) & 1) == 0) {
 		if (fx >= fy) { return h00 + fx * (h10 - h00) + fy * (h11 - h10); }
 		return h00 + fy * (h01 - h00) + fx * (h11 - h01);
@@ -582,9 +584,9 @@ fn groundAt(ll: vec2f) -> vec2f {
 		let ix = u32(min(floor(px), n - 1.0)); let iy = u32(min(floor(py), n - 1.0)); let key = u32(o) | (f << 8u) | 65536u;
 		var s = ((ix * 2654435761u) ^ (iy * 2246822519u) ^ (key * 3266489917u)) & msk;
 		for (var k = 0u; k < 32u; k++) {
-			let e = gHIdx[1u + s];
+			let e = gHIdx[1u + 2u * s];
 			if (e.x == 0u) { break; }
-			if (e.x == key && e.y == ix && e.z == iy) { return vec2f(groundTri(e.w & 65535u, e.w >> 16u, px - f32(ix), py - f32(iy)), 1.0); }
+			if (e.x == key && e.y == ix && e.z == iy) { let q = gHIdx[2u + 2u * s]; return vec2f(groundTri(e.w & 65535u, e.w >> 16u, px - f32(ix), py - f32(iy), bitcast<f32>(q.x), bitcast<f32>(q.y)), 1.0); }
 			s = (s + 1u) & msk;
 		}
 	}
@@ -1208,15 +1210,18 @@ export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 @group(3) @binding(1) var gTileSamp: sampler;
 @group(3) @binding(2) var gColTex: texture_2d<f32>;   // 地面の色（タイルごとに焼いた絵・前乗算）。1×1＝まだ焼いていない＝地面アトラスから引く
 @group(3) @binding(3) var gColSamp: sampler;
-@group(3) @binding(4) var gPosTex: texture_2d<f32>;   // 位置と高さの絵（角ごと・(経度の差, 緯度の差, 標高 m)・タイルの原点から）
-// 頂点＝どのタイルも同じ揃った格子の角 (i, j, スカート 0/1)。位置・高さ・勾配はこのタイルの絵から読む＝CPU は網を作らない（2026-12-18 Kenji）
-@vertex fn vs(@location(0) a_ij: vec3f, @location(2) a_tile: vec4f) -> TerrOut {
+@group(3) @binding(4) var gCtl: texture_2d<f32>;   // 位置の格子（面の座標の粗い格子点の (経度の差, 緯度の差)・タイルの原点から・CPU が f64 で数十点）
+// 頂点＝どのタイルも同じ揃った格子の角 (i, j, スカート 0/1)。標高は共通の束（16 bit）・位置は位置の格子の双一次・勾配はこのタイルの絵＝CPU は網も角ごとの経緯度も作らない（2026-12-18 Kenji）
+@vertex fn vs(@location(0) a_ij: vec3f, @location(2) a_tile: vec4f, @location(3) a_q: vec4f) -> TerrOut {
 	var o: TerrOut;
 	let ij = vec2i(i32(a_ij.x), i32(a_ij.y));
-	let g = textureLoad(gPosTex, ij, 0);
 	let gs = textureLoad(gTileTex, ij, 0);
-	let nC = f32(textureDimensions(gPosTex, 0).x) - 1.0;
+	let nC = f32(textureDimensions(gTileTex, 0).x) - 1.0;
 	o.tuv = a_ij.xy / nC;
+	let cN = f32(textureDimensions(gCtl, 0).x) - 1.0;
+	let cu = o.tuv * cN; let c0 = vec2i(min(floor(cu), vec2f(cN - 1.0))); let cf = cu - vec2f(c0);
+	let gxy = mix(mix(textureLoad(gCtl, c0, 0).xy, textureLoad(gCtl, c0 + vec2i(1, 0), 0).xy, cf.x), mix(textureLoad(gCtl, c0 + vec2i(0, 1), 0).xy, textureLoad(gCtl, c0 + vec2i(1, 1), 0).xy, cf.x), cf.y);
+	let g = vec3f(gxy, groundQ(u32(a_q.y), ij, a_tile.w, a_q.x));
 	let dDeg = a_tile.xy + g.xy;             // フレームの原点からの差（deg）
 	let a_ll = F.origin + dDeg;
 	let rel = deltaToRel(dDeg);

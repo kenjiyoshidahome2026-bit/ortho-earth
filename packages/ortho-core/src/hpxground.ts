@@ -79,8 +79,8 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 		}
 	}
 	function give(k: string, t: HpxTile, p: HpxGroundPatch): void {
-		const b = p.geo.byteLength + (p.tex?.byteLength ?? 0);
-		renderer.set("groundTile", { key: k, patch: { origin: p.origin, geo: p.geo, geoN: p.geoN, skirt: p.skirt, tex: p.tex, texN: p.texN, skirtM } });
+		const b = p.hq.byteLength + p.ctl.byteLength + (p.tex?.byteLength ?? 0);
+		renderer.set("groundTile", { key: k, patch: { origin: p.origin, hq: p.hq, hBase: p.hBase, hStep: p.hStep, geoN: p.geoN, ctl: p.ctl, ctlN: p.ctlN, skirt: p.skirt, tex: p.tex, texN: p.texN, skirtM } });
 		ready.set(k, { key: k, order: t.order, npix: t.npix, bytes: b, tris: p.nTri, used: ++tick }); bytes += b;
 	}
 	function drop(k: string): void { const it = ready.get(k); if (!it) return; ready.delete(k); bytes -= it.bytes; renderer.set("groundTile", { key: k, patch: null }); }
