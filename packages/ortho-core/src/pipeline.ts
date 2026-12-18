@@ -86,7 +86,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	};
 	function requestMerge(slot: unknown, order: readonly OrderItem[], origin: unknown, hidden: Set<number> | null | undefined, sig: unknown): void {
 		// 要求だけ main が出す（何を結合するか）。結果は render worker へ直行（merge同期＝要求順＝最後が最新）。
-		sceneWorker.postMessage({ type: "merge", slot: slot as string, sig, order: order.map(o => (o.bld ? { key: o.key, origin: o.origin!, z: o.z, bld: o.bld } : { key: o.key, origin: o.origin!, z: o.z })), origin: origin as number[] | null, hidden: hidden && hidden.size ? [...hidden] : null } satisfies SceneRequest);
+		sceneWorker.postMessage({ type: "merge", slot: slot as string, sig, order: order.map(o => ({ key: o.key, origin: o.origin!, z: o.z, ...(o.bld ? { bld: o.bld } : {}), ...(o.skip?.length ? { skip: [...o.skip] } : {}), ...(o.tall ? { tall: true } : {}) })), origin: origin as number[] | null, hidden: hidden && hidden.size ? [...hidden] : null } satisfies SceneRequest);
 	}
 	requestMerge.debugFail = (): void => sceneWorker.postMessage({ type: "debugFailNext" } satisfies SceneRequest);   // テスト用：次の merge を故意に失敗させる
 	requestMerge.stats = (): void => sceneWorker.postMessage({ type: "stats" } satisfies SceneRequest);   // 観測用：GPU常駐プールの占有を scene worker が console に出す
@@ -255,6 +255,9 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 		const here = typeof location !== "undefined" ? location.href : undefined;
 		const seedIndex = [...new Set([rest.baseUrl, ...([] as string[]).concat(rest.extraUrl ?? []), demFirst?.url, rest.ground?.url]
 			.filter((u): u is string => !!u && !u.includes("#") && !/\.(geo)?parquet\/?([?#]|$)/i.test(u)).map(u =>   /* HEALPix 順の GeoParquet（healpix-pq-src）は index.json を持たない＝配らない */ { try { return new URL(u, here).href.replace(/\/?$/, "/"); } catch { return ""; } }).filter(Boolean))];
+		// 線・建物の高さを引く口（2026-12-18・東村山 75° の実測：焼くの 9 割が、worker ごとに隣の標高まで読み直して地面を作り直す待ち）：標高の共通の列がある頁（lanes）だけ、
+		// 組み役に頼み手の口を渡す＝高さは地面の持ち場の worker が、地形と同じ控えの地面で答える。?lineh=0 で前の形（自分の worker で作る）
+		if (lanes && rest.ground?.url && !(typeof location !== "undefined" && /[?&]lineh=0/.test(location.search))) for (const w of tileWorkers) { const port = demPort(); w.postMessage({ type: "hpxDemClient", port } satisfies TileRequest, [port]); }
 		for (const w of tileWorkers) w.postMessage({ type: "hpxInit", ...rest, seedIndex } satisfies TileRequest);
 		const give = (base: string, json: unknown): void => { for (const w of tileWorkers) w.postMessage({ type: "hpxIndexSeed", base, json } satisfies TileRequest); };
 		if (seedIndex.length) void import("./hpx-local.ts").then(h => { for (const b of seedIndex) h.readHpxIndex(b, null, (u, i) => fetch(u, i)).then(j => give(b, j), () => give(b, null)); }, () => { for (const b of seedIndex) give(b, null); });
@@ -281,14 +284,14 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 		});
 	};
 	const hpxIndex = (index: import("./healpix-vt-src.ts").HpxVtIndex, which?: "extra" | number): void => { for (const w of tileWorkers) w.postMessage({ type: "hpxIndex", index, ...(which != null ? { which } : {}) } satisfies TileRequest); };
-	const hpxBuild = (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string; buildings: boolean }, signal: AbortSignal): Promise<HpxBuilt | null> => new Promise<HpxBuilt | null>((resolve, reject) => {
+	const hpxBuild = (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string; buildings: boolean; flat?: boolean }, signal: AbortSignal): Promise<HpxBuilt | null> => new Promise<HpxBuilt | null>((resolve, reject) => {
 		if (signal.aborted) { reject(new Error("aborted")); return; }
 		const ll = nestToLonLat(job.order, job.npix) as [number, number], tq = performance.now();
 		let id = 0, wi = -1, qk = "", gone = false;
 		const start = (): void => { if (gone) return; qk = poolAdd({ lon: ll[0], lat: ll[1], r: 29.3 / 2 ** job.order }, k => {   // 縁までの距離（傾けた奥の粗い大きなタイルは中心が遠くても手前の縁は近い・Kenji 2026-12-11）
 			wi = k; id = ++reqId; const w = tileWorkers[k];
 			pending.set(id, { resolve: resolve as never, reject, key: job.key, w, slot: k, noUrl: true, hpx: true, t0: tq, wi: k, ...(demP ? { dem: demP } : {}) });
-			w.postMessage({ type: "hpx", id, order: job.order, npix: job.npix, kind: job.kind, s: job.s, buildings: job.buildings, ta: performance.timeOrigin + performance.now() } satisfies TileRequest);
+			w.postMessage({ type: "hpx", id, order: job.order, npix: job.npix, kind: job.kind, s: job.s, buildings: job.buildings, ...(job.flat ? { flat: true } : {}), ta: performance.timeOrigin + performance.now() } satisfies TileRequest);
 		}); };
 		// 取るのは同時に（DEM を待ってから取ると往復が 2 回分になる・1425 の初版で止まってから 1 秒あまり何も出なかった）。出すのは DEM が揃ってから＝上がる順は DEM が先
 		const demP = job.kind === "b" ? undefined : demBefore(job.order, job.npix, ll);   // 建物だけの取り足しは DEM を待たない（Kenji 2026-12-11「建物を読む時、dem が不要」）
@@ -303,14 +306,14 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	// worker 側の口（1 本に 1 つ）は最初に頼まれた時に作る。控えの予算は全体を本数で割って各 worker へ（init の cacheBytes は外す＝各 worker の予算を使う）
 	let lanes: MessagePort[] | null = null, groundBudget = 0, demSeq = 0;
 	const inits = new Map<string, HpxGroundRequest>();
-	const demWait = new Map<number, { cb: (r: HpxGroundResponse) => void; wi: number }>();
+	const demWait = new Map<number, { cb: (r: HpxGroundResponse) => void; wi: number; /** 列の枠を使わずに直に渡した頼み（線の高さ）＝答えで枠を返さない */ free?: boolean }>();
 	const laneOf = (): MessagePort[] => lanes ??= tileWorkers.map((w, i) => {
 		const ch = new MessageChannel();
 		w.postMessage({ type: "groundPort", port: ch.port1, ...(groundBudget ? { cacheBytes: Math.round(groundBudget / NW) } : {}) } satisfies TileRequest, [ch.port1]);
 		for (const m of inits.values()) ch.port2.postMessage(m);
 		ch.port2.onmessage = (e: MessageEvent<HpxGroundResponse>) => {
 			const r = e.data, q = demWait.get(r.id); if (!q) return;
-			demWait.delete(r.id); poolDone(i);
+			demWait.delete(r.id); if (!q.free) poolDone(i);
 			q.cb(r);
 		};
 		return ch.port2;
@@ -323,6 +326,14 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 			if (m.type === "port") return;
 			if (m.type === "init") { const { cacheBytes: _c, ...im } = m; void _c; const k = JSON.stringify(im); if (!inits.has(k)) { inits.set(k, im); for (const l of ls) l.postMessage(im); } return; }
 			const where = hpxGroundWhere(m), theirId = m.id;
+			// 線・建物の高さ（基図の組み役から・2026-12-18）：その地面を持つ持ち場の worker へ直に渡す＝地形と同じ控えの地面を使う（別の worker で隣の標高まで読み直して作り直さない）。
+			// 列の枠は使わない：頼み手（基図の 1 枚）が枠を持ったまま待つ＝枠で待たせると、互いの枠を待って止まりうる
+			if (m.type === "call" && m.method === "surfaceHeights") {
+				const wi = demHome(m.args[0] as number, m.args[1] as number), mid = ++demSeq;
+				demWait.set(mid, { cb: r => port.postMessage({ ...r, id: theirId }, hpxGroundTransfer(r)), wi, free: true });
+				ls[wi].postMessage({ ...m, id: mid });
+				return;
+			}
 			const home = m.type === "patch" ? demHome(m.order, m.npix) : m.type === "call" && m.method === "tile" ? demHome(m.args[0] as number, m.args[1] as number) : undefined;   // 標高の番地の要る頼み＝持ち場の worker へ
 			poolAdd({ lon: where?.lon ?? NaN, lat: where?.lat ?? NaN, r: where?.r ?? 0 }, wi => {
 				const mid = ++demSeq; demWait.set(mid, { cb: r => port.postMessage({ ...r, id: theirId }, hpxGroundTransfer(r)), wi });

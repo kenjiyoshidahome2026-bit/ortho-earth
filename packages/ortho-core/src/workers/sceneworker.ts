@@ -18,7 +18,7 @@ interface Pool { name: ScenePoolName; cap: number; used: number; free: Block[] }
 /** li 毎の描画レンジ（fill＝index のレンジ・line＝線分のレンジ） */
 type Sub = { li: number; kind: "fill"; idxOff: number; idxN: number; fx?: number[]; pat?: string; pz?: PaintZoom; pt?: number; /** 外接 [西, 南, 東, 北]（タイルの原点からの度）＝地面のタイルの絵へ焼く時に掛からない束を外す */ bb: number[] } | { li: number; kind: "line"; segOff: number; segN: number; cj: number; dash?: number[]; fx?: number[]; pz?: PaintZoom; pt?: number; lt?: LineTex };   // lt＝line-gradient の見本（G-3）   // pt＝表を読む（1＝色・2＝色と線の半幅＝段 2b）
 /** GPU 常駐タイルのレコード */
-interface Rec { key: string; fv: Block; fi: Block; ls: Block; bv: Block; subs: Sub[]; rows?: Uint32Array[] }   // rows＝参照する表の通しの行（paint 表の (b) 類・解放で数を減らす）
+interface Rec { key: string; fv: Block; fi: Block; ls: Block; bv: Block; subs: Sub[]; rows?: Uint32Array[]; /** 先頭の高い建物の頂点数（BuildingsGeom.tallN・幾何は上げた後に手放す＝ここに写す） */ tallN?: number }   // rows＝参照する表の通しの行（paint 表の (b) 類・解放で数を減らす）
 interface MD { maxDraws: number; pools: Record<ScenePoolName, Pool>; res: Map<string, Rec>; lastRef: Record<string, Set<Rec>>; pendingFree: Rec[] }
 type MergeRequest = Extract<SceneRequest, { type: "merge" }>;
 type UpMessage = Extract<ScenePortMessage, { type: "up" }>;
@@ -190,7 +190,7 @@ function ensureUploaded(key: string, origin: ArrayLike<number>): Rec | null {
 	let fv = 0, fi = 0, ls = 0;
 	for (const op of g.ops) { if (op.kind === "fill") { fv += op.pos.length >> 1; fi += op.idx.length; } else ls += op.half.length; }
 	const bv = g.buildings ? g.buildings.pos.length / 3 : 0;
-	rec = { key, fv: alloc2(md_.pools.fillV, fv), fi: alloc2(md_.pools.fillI, fi), ls: alloc2(md_.pools.line, ls), bv: alloc2(md_.pools.bldV, bv), subs: [] };
+	rec = { key, fv: alloc2(md_.pools.fillV, fv), fi: alloc2(md_.pools.fillI, fi), ls: alloc2(md_.pools.line, ls), bv: alloc2(md_.pools.bldV, bv), subs: [], ...(g.buildings?.tallN != null ? { tallN: g.buildings.tallN } : {}) };
 	const up: UpMessage = { type: "up", key }, transfer: Transferable[] = [];   // key は診断用（renderer は使わない）
 	const rows: PtRowMsg[] = [];   // 新しい表の行・色が変わった行（paint 表の (b) 類）
 	const ptOf = (op: { id?: string; pt?: PtOp }): Uint32Array | null => { const gr = ptOn && op.pt && op.id ? ptGlobal(op.id, op.pt, rows) : null; if (gr) (rec!.rows ??= []).push(gr); return gr; };   // 参照する行を数える（解放で減らす）
@@ -282,6 +282,7 @@ function composeMD(m: MergeRequest): { origin: number[]; layers: SceneDrawLayer[
 		const ox = o.origin[0] - origin[0], oy = o.origin[1] - origin[1];
 		if (o.bld !== "only") for (const s of rec.subs) {   // "only"＝建物だけの親（keepFine の子孫代打・tilemanager）＝線・塗りは子孫が持つ
 			if (hidden && hidden.has(seaFbReal(s.li) ?? s.li)) continue;   // フォールバック水域は実liでチップ消灯判定
+			if (o.skip?.includes(s.li)) continue;   // このタイルでは描かない層（mergeTiles と同じ）
 			if (s.kind === "line" && noLine) continue;
 			let e = byLi.get(s.li); if (!e) byLi.set(s.li, e = { kind: s.kind, items: [] });
 			if (s.kind === "line" && s.cj) e.cj ??= s.cj;   // 端と継ぎ（S-P1-1）＝層の種類（最初に持つタイルの値・mergeTiles と同じ）
@@ -292,7 +293,8 @@ function composeMD(m: MergeRequest): { origin: number[]; layers: SceneDrawLayer[
 			if (s.kind === "line" && s.lt) e.lt ??= s.lt;   // line-gradient の見本（G-3・同上）
 			e.items.push(s.kind === "fill" ? [s.idxOff * 4, s.idxN, ox, oy, s.pt ?? 0, ox + s.bb[0], oy + s.bb[1], ox + s.bb[2], oy + s.bb[3]] : [s.segOff * 6, s.segN * 6, ox, oy, s.pt ?? 0]);   // fill=byteオフセット / line=先頭頂点番号(6頂点/線分)・5 つ目＝表を読む（paint 表の (b) 類・1＝色・2＝色と線の半幅）
 		}
-		if (rec.bv.n && o.bld !== "no") bldItems.push([rec.bv.off, rec.bv.n, ox, oy]);   // "no"＝建物は親が持つ
+		const bn = o.tall ? rec.tallN ?? rec.bv.n : rec.bv.n;   // tall＝並べ替えてある先頭の高い建物だけ（buildings.ts tallFirst）
+		if (bn && o.bld !== "no") bldItems.push([rec.bv.off, bn, ox, oy]);
 	}
 	const pack = (items: number[][], kind: Packed["kind"], li?: number, cj?: number, dash?: number[], fx?: number[], pat?: string, pz?: PaintZoom, lt?: LineTex): Packed[] => {
 		const out: Packed[] = [];

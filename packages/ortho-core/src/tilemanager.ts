@@ -35,7 +35,7 @@ export interface TileManagerOptions {
 }
 /** 描く順の 1 件（ready なタイル） */
 /** bld＝建物の役（keepFine の子孫代打・2026-11-05）："no"＝線・塗りだけ（建物は親が持つ）／"only"＝建物だけ（線・塗りは子孫が持つ）／無し＝従来どおり両方 */
-export interface OrderItem { key: string; origin: number[] | null; z: number; bld?: "no" | "only" }
+export interface OrderItem { key: string; origin: number[] | null; z: number; bld?: "no" | "only"; /** このタイルでは描かない層（li）＝scene.ts MergeOrderItem.skip */ skip?: readonly number[]; /** 建物は高い物だけ＝MergeOrderItem.tall */ tall?: boolean }
 /** update の中で使う枠＝TileXYZ＋建物の役（ready() が OrderItem へ写す） */
 interface SelTile extends TileXYZ { bld?: "no" | "only" }
 /** bldRange＝注視点（cam.center）から N km より遠い枠は建物を立てない（bld:"no"・"only" の枠は外す）＝0/無指定＝従来。LOW_MEM の斜め遠景で押し出し建物の頂点が GPU を詰まらせる対策（2026-11-06） */

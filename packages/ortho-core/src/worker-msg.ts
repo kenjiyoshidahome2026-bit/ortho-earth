@@ -27,11 +27,13 @@ export interface TileHpxIndexSeedRequest { type: "hpxIndexSeed"; base: string; j
 /** main が読んだ EqualTiles の目録（index.json の中身）を配る＝worker ごとに取り直さない。which＝足しの束 */
 export interface TileHpxIndexRequest { type: "hpxIndex"; index: import("./healpix-vt-src.ts").HpxVtIndex; which?: "extra" | number }
 /** main → tile worker：EqualTiles のタイル 1 枚（kind＝e 普通・b 建物だけ・u 下敷き＝s 番目）。buildings＝建物の幾何も預ける */
-export interface TileHpxRequest { type: "hpx"; id: number; order: number; npix: number; kind: HpxBuildKind; s: number; buildings: boolean; /** 頼んだ時刻（performance.timeOrigin＋now・ms）＝worker が受け取るまでの待ち（lag）を測る */ ta?: number }
+export interface TileHpxRequest { type: "hpx"; id: number; order: number; npix: number; kind: HpxBuildKind; s: number; buildings: boolean; /** 線の高さを焼かない（HpxTileBuilder の flat） */ flat?: boolean; /** 頼んだ時刻（performance.timeOrigin＋now・ms）＝worker が受け取るまでの待ち（lag）を測る */ ta?: number }
 /** main → tile worker：標高（DEM）の頼みの口（2026-12-10・Kenji「DEM も共通の worker で」）。この port に届く hpxground-remote の頼みに、この worker の読み口（基図の高さ焼きと同じ控え）で答える。
  *  cacheBytes＝この worker の標高の控えの予算（全体を worker の本数で割った分・最初の 1 回だけ効く） */
 export interface TileGroundPortRequest { type: "groundPort"; port: MessagePort; cacheBytes?: number }
-export type TileRequest = TileInitRequest | TileSetStyleRequest | TileAbortRequest | TileBuildRequest | TileHpxInitRequest | TileHpxIndexRequest | TileHpxIndexSeedRequest | TileHpxRequest | TileGroundPortRequest;
+export type TileRequest = TileInitRequest | TileSetStyleRequest | TileAbortRequest | TileBuildRequest | TileHpxInitRequest | TileHpxIndexRequest | TileHpxIndexSeedRequest | TileHpxRequest | TileGroundPortRequest | TileHpxDemClientRequest;
+/** 基図の組み役が線・建物の高さを頼む口（main の標高の共通の列へ・2026-12-18） */
+export interface TileHpxDemClientRequest { type: "hpxDemClient"; port: MessagePort }
 /** タイル 1 枚の worker 内の時間（ms・計器 e＝`docs/notes/vt-perf-plan.md` §2）：fetch＝取得＋復号（fetchMVT）・build＝組み立て（buildTilePayload）。main が要求→応答の往復から待ち時間を引き算する */
 export interface TileTimings { fetch: number; build: number; /** EqualTiles：線・建物へ地面の高さを焼いた分（ms・標高の取り寄せ込み） */ bake?: number; /** EqualTiles：fetch のうち通信（ms・束を重ねた時は長い方） */ net?: number; /** 同・解読（ms） */ dec?: number; /** fetch のうち解読の分（ms） */ decode?: number; /** 解読器に渡した大きさ（kB・PMTiles は展開後） */ kb?: number; /** EqualTiles：main が頼んでから worker が受け取るまで（ms）＝その worker が他の仕事で塞がっていた待ち */ lag?: number; /** EqualTiles：タイルの前に標高タイルを読んだ時間（ms・DEM を先に） */ dem?: number }
 /** tile worker → main：成功＝描画の荷（op 列・建物の typed array は transfer）。t＝worker 内の時間（計器 e） */
@@ -45,7 +47,7 @@ export type TileResponse = TileOkResponse | TileErrorResponse;
 
 // ── ortho:scene（workers/sceneworker.ts）＝タイル geometry の保持と結合
 /** merge の order の 1 件（tilemanager の OrderItem のうち scene worker が読む分） */
-export interface SceneOrderItem { key: string; origin: number[]; z?: number; /** 建物の役（tilemanager OrderItem.bld） */ bld?: "no" | "only" }
+export interface SceneOrderItem { key: string; origin: number[]; z?: number; /** 建物の役（tilemanager OrderItem.bld） */ bld?: "no" | "only"; /** このタイルでは描かない層（li）＝scene.ts MergeOrderItem.skip */ skip?: number[]; /** 建物は高い物だけ＝MergeOrderItem.tall */ tall?: boolean }
 export type SceneRequest =
 	| { type: "relayCtl"; msg: unknown }   // iOS轍の中継（page→scene worker→renderPort→render worker）。msg.port があれば転送
 	| { type: "connect"; port: MessagePort }   // render worker への直結ポート

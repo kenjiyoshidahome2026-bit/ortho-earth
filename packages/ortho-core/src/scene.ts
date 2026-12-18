@@ -32,11 +32,14 @@ export function bldAnchorBaked(b: BuildingsGeom): Float32Array {
 }
 export type DrawOp = FillOp | LineOp;
 /** 建物の押し出し（buildings.ts）＝xyz（z＝高さ m）・面の陰影・足元の xy */
-export interface BuildingsGeom { pos: Float32Array; shade: Float32Array; anchor: Float32Array; /** 頂点ごとの焼いた足元の高さ（m＋HAB_BIAS・0＝焼いていない＝描く側が基準点の標高を引く）。タイル単位の地面と同じ面から（hpxbuild.ts）。WebGPU の描き手だけが読む */ base?: Float32Array | null }
+export interface BuildingsGeom { pos: Float32Array; shade: Float32Array; anchor: Float32Array; /** 頂点ごとの焼いた足元の高さ（m＋HAB_BIAS・0＝焼いていない＝描く側が基準点の標高を引く）。タイル単位の地面と同じ面から（hpxbuild.ts）。WebGPU の描き手だけが読む */ base?: Float32Array | null;
+	/** 先頭から何頂点が高い建物か（buildings.ts tallFirst・並べ替え済み）。無い＝全部を高い建物として扱う */ tallN?: number }
 /** geomOf(key) が返すタイルの幾何 */
 export interface TileGeom { ops?: DrawOp[] | null; buildings?: BuildingsGeom | null }
 /** order の 1 件＝タイル鍵と、その ops の原点（経緯度） */
-export interface MergeOrderItem { key: string; origin: ArrayLike<number>; /** 建物の役（tilemanager OrderItem.bld）："only"＝建物だけ・"no"＝線・塗りだけ */ bld?: "no" | "only" }
+export interface MergeOrderItem { key: string; origin: ArrayLike<number>; /** 建物の役（tilemanager OrderItem.bld）："only"＝建物だけ・"no"＝線・塗りだけ */ bld?: "no" | "only";
+	/** 建物は高い物だけ（BuildingsGeom.tallN の先頭の頂点）。道を描かない奥（healpix-vt-flow の roadsInView） */ tall?: boolean;
+	/** このタイルでは描かない層（li）。真上から見た時の画面の外の道（2026-12-18 Kenji「チルト０で見える道以外、道は書かない」・healpix-vt-flow の roadsInView） */ skip?: readonly number[] }
 export interface MergeOptions { origin?: ArrayLike<number> | null; hidden?: Set<number> | null }
 export interface MergedScene { origin: ArrayLike<number>; layers: DrawOp[]; buildings: BuildingsGeom | null }
 
@@ -71,11 +74,12 @@ export function mergeTiles(order: readonly MergeOrderItem[], geomOf: (key: strin
 	const lineOff = coveredTiles(order);   // 子孫に覆われる下敷きタイル＝線を伏せる（上のコメント参照）
 	const tileOps: { ox: number; oy: number; ops: DrawOp[]; noLine: boolean }[] = [];
 	const size = new Map<number, SizeEntry>();
-	for (const { key, origin: to, bld } of order) {
+	for (const { key, origin: to, bld, skip } of order) {
 		if (bld === "only") continue;   // 建物だけの親（keepFine の子孫代打）＝線・塗りは子孫が持つ
 		const g = geomOf(key); if (!g || !g.ops) continue;
-		tileOps.push({ ox: to[0] - origin[0], oy: to[1] - origin[1], ops: g.ops, noLine: lineOff.has(key) });
-		for (const op of g.ops) {
+		const ops = skip?.length ? g.ops.filter(op => !skip.includes(op.li)) : g.ops;   // 描かない層（skip）は数えもしない
+		tileOps.push({ ox: to[0] - origin[0], oy: to[1] - origin[1], ops, noLine: lineOff.has(key) });
+		for (const op of ops) {
 			if (hidden.has(seaFbReal(op.li) ?? op.li)) continue;   // フォールバック水域は実liでチップ消灯判定
 			if (op.kind === "line" && lineOff.has(key)) continue;
 			let e = size.get(op.li); if (!e) { e = { kind: op.kind, fillN: 0, idxN: 0, lineN: 0 }; size.set(op.li, e); }
@@ -122,19 +126,21 @@ export function mergeTiles(order: readonly MergeOrderItem[], geomOf: (key: strin
 
 	// 建物：全タイルから結合。xy を原点へ再ベース、z(高さ)はそのまま。
 	let bN = 0;
-	for (const { key, bld } of order) { if (bld === "no") continue; const g = geomOf(key); if (g && g.buildings) bN += g.buildings.pos.length; }   // "no"＝建物は親が持つ（keepFine の子孫代打）
+	const bVerts = (b: BuildingsGeom, tall?: boolean): number => tall && b.tallN != null ? b.tallN : b.shade.length;   // tall＝先頭の高い建物の頂点だけ
+	for (const { key, bld, tall } of order) { if (bld === "no") continue; const g = geomOf(key); if (g && g.buildings) bN += bVerts(g.buildings, tall) * 3; }   // "no"＝建物は親が持つ（keepFine の子孫代打）
 	let buildings: BuildingsGeom | null = null;
 	if (bN) {
 		const pos = new Float32Array(bN), shade = new Float32Array(bN / 3), anchor = new Float32Array(bN / 3 * 2);
 		let pi = 0, si = 0, ai = 0, base: Float32Array | null = null;   // base＝焼いた足元の高さ（持つタイルが 1 枚でもあれば・持たないタイルの分は 0）
-		for (const { key, origin: to, bld } of order) {
+		for (const { key, origin: to, bld, tall } of order) {
 			if (bld === "no") continue;
 			const g = geomOf(key); if (!g || !g.buildings) continue;
+			const nv = bVerts(g.buildings, tall); if (!nv) continue;
 			const ox = to[0] - origin[0], oy = to[1] - origin[1], bp = g.buildings.pos, ba = g.buildings.anchor;
-			for (let i = 0; i < bp.length; i += 3) { pos[pi++] = bp[i] + ox; pos[pi++] = bp[i + 1] + oy; pos[pi++] = bp[i + 2]; }
-			for (let i = 0; i < ba.length; i += 2) { anchor[ai++] = ba[i] + ox; anchor[ai++] = ba[i + 1] + oy; }
-			if (g.buildings.base && g.buildings.base.length === g.buildings.shade.length) (base ??= new Float32Array(bN / 3)).set(g.buildings.base, si);
-			shade.set(g.buildings.shade, si); si += g.buildings.shade.length;
+			for (let i = 0; i < nv * 3; i += 3) { pos[pi++] = bp[i] + ox; pos[pi++] = bp[i + 1] + oy; pos[pi++] = bp[i + 2]; }
+			for (let i = 0; i < nv * 2; i += 2) { anchor[ai++] = ba[i] + ox; anchor[ai++] = ba[i + 1] + oy; }
+			if (g.buildings.base && g.buildings.base.length === g.buildings.shade.length) (base ??= new Float32Array(bN / 3)).set(g.buildings.base.subarray(0, nv), si);
+			shade.set(g.buildings.shade.subarray(0, nv), si); si += nv;
 		}
 		buildings = base ? { pos, shade, anchor, base } : { pos, shade, anchor };
 	}
