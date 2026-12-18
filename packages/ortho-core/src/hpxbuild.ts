@@ -25,18 +25,21 @@ export interface HpxGroundBake { dem: HpxDem; /** 高さを引く口（無けれ
 
 /** 線の端点へ、番地 (order, npix) の地面（RTIN の面）の高さを焼く＝op.hab（m＋HAB_BIAS）。標高の無い番地・失敗は焼かない（描く側が今までどおり標高を引く） */
 export async function bakeLineHeights(p: TilePayload, order: number, npix: number, g: HpxGroundBake, tunnels?: ReadonlySet<number>): Promise<void> {
+	// 線の高さは GPU が地面のタイルから読む（2026-12-18 Kenji「CPU に依存しない」）＝ここで焼くのはトンネルの線だけ（坑口と坑口を直線で結ぶ・straightenTunnels）。
+	// トンネルの無いタイルは標高を待たずにそのまま出す
 	const lines = p.dl.ops.filter(op => op.kind === "line" && op.half.length);
-	if (!lines.length) return;
-	let n = 0; for (const op of lines) if (op.kind === "line") n += op.half.length;
+	const tun = tunnels?.size ? lines.filter(op => op.kind === "line" && tunnels.has(op.li)) : [];
+	if (!tun.length) return;
+	let n = 0; for (const op of tun) if (op.kind === "line") n += op.half.length;
 	const lons = new Float64Array(n * 2), lats = new Float64Array(n * 2), ox = p.origin[0], oy = p.origin[1];
 	let k = 0;
-	for (const op of lines) if (op.kind === "line") for (let i = 0; i < op.half.length; i++) { lons[k] = ox + op.P1[2 * i]; lats[k++] = oy + op.P1[2 * i + 1]; lons[k] = ox + op.P2[2 * i]; lats[k++] = oy + op.P2[2 * i + 1]; }
+	for (const op of tun) if (op.kind === "line") for (let i = 0; i < op.half.length; i++) { lons[k] = ox + op.P1[2 * i]; lats[k++] = oy + op.P1[2 * i + 1]; lons[k] = ox + op.P2[2 * i]; lats[k++] = oy + op.P2[2 * i + 1]; }
 	const width = (await g.dem.index()).width;
 	const hs = await (g.heights ?? g.dem).surfaceHeights(order, npix, lons, lats, hpxGroundError(order, width, g.errorPx, g.minErrorM), { maxOrder: g.maxOrder ?? null });
 	if (!hs) return;
 	k = 0;
 	const pre = new Map<object, Float32Array>();   // 坑口から決めた高さ（build.ts の tun・2026-12-17）は地面で上書きしない＝トンネル全体を結ぶ直線のまま
-	for (const op of lines) if (op.kind === "line") {
+	for (const op of tun) if (op.kind === "line") {
 		if (op.hab) pre.set(op, op.hab);
 		const hab = new Float32Array(op.half.length * 2);
 		for (let i = 0; i < hab.length; i++) { const h = hs[k++]; hab[i] = Number.isFinite(h) ? h + HAB_BIAS : 0; }

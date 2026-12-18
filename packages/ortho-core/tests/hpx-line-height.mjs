@@ -15,13 +15,15 @@ const dem = { index: async () => ({ minOrder: 2, maxOrder: 9, width: 512 }),
 	surfaceHeights: async (order, npix, lons, lats, err, o) => { calls.push({ order, npix, err, o, n: lons.length }); const out = new Float32Array(lons.length); for (let i = 0; i < out.length; i++) out[i] = i === 3 ? NaN : lons[i] * 10 + lats[i]; return out; } };
 {
 	const p = payload([139, 35]);
+	// 線の高さは GPU が地面のタイルから読む（2026-12-18）＝トンネルの無いタイルは引かない（標高を待たない）
 	await bakeLineHeights(p, 11, 1234, { dem, maxOrder: 9 });
+	ok(calls.length === 0 && p.dl.ops.every(op => !op.hab), "トンネルの無いタイルは地面を引かない＝標高を待たずに出す");
+	await bakeLineHeights(p, 11, 1234, { dem, maxOrder: 9 }, new Set([1, 2]));
 	const [f, a, b] = p.dl.ops;
-	ok(calls.length === 1 && calls[0].n === 6 && calls[0].order === 11 && calls[0].npix === 1234 && calls[0].o.maxOrder === 9, "地面は 1 度だけ引く（線分 3 本＝端点 6 つ）");
+	ok(calls.length === 1 && calls[0].n === 6 && calls[0].order === 11 && calls[0].npix === 1234 && calls[0].o.maxOrder === 9, "トンネルの線だけ地面を 1 度だけ引く（線分 3 本＝端点 6 つ）");
 	ok(calls[0].err === hpxGroundError(11, 512), `誤差は地面と同じ式（段 11＝${calls[0].err.toFixed(2)} m）`);
 	ok(!f.hab && a.hab.length === 4 && b.hab.length === 2, "線の op だけに hab（線分ごとに 2 値）");
-	ok(Math.abs(a.hab[0] - (1390 + 35 + HAB_BIAS)) < 0.01 && Math.abs(a.hab[1] - (1390.1 + 35 + HAB_BIAS)) < 0.01, "値＝端点の地面の高さ＋HAB_BIAS（P1・P2 の順）");
-	ok(a.hab[3] === 0, "NaN の点は 0（焼いていない）");
+	ok([...a.hab, ...b.hab].every(h => h > HAB_BIAS + 1000), "トンネルの線＝地面の高さ＋HAB_BIAS から坑口の無い鎖は最も低い所で水平（値の細部は hpx-tunnel.mjs）");
 	ok(opBuffers(p.dl.ops).includes(a.hab.buffer), "worker から運ぶ束に hab が入る");
 	// 結合：焼いたタイルと焼いていないタイル
 	const q = payload([139.1, 35]);
@@ -31,7 +33,7 @@ const dem = { index: async () => ({ minOrder: 2, maxOrder: 9, width: 512 }),
 }
 {
 	const p = payload([0, 0]);
-	await bakeLineHeights(p, 11, 1, { dem: { ...dem, surfaceHeights: async () => null } });
+	await bakeLineHeights(p, 11, 1, { dem: { ...dem, surfaceHeights: async () => null } }, new Set([1, 2]));
 	ok(p.dl.ops.every(op => !op.hab), "標高の無い番地は焼かない（描く側が標高を引く）");
 }
 {
@@ -39,7 +41,7 @@ const dem = { index: async () => ({ minOrder: 2, maxOrder: 9, width: 512 }),
 	const base = W.LINE_WGSL, x = W.lineXWgsl(W.LINE_WGSL, "t"), md = W.mdLineWgsl(W.LINE_WGSL, "t");
 	ok(base.includes("@location(9) hab: vec2f") && x.includes("@location(9) hab: vec2f"), "基の線・classic（X）は属性 9 で hab を受ける");
 	ok(md.includes("@group(3) @binding(2) var<storage, read> HAB: array<vec2f>") && md.includes("let hab = HAB[seg];") && !md.includes("@location(9)"), "md は線分プールと同じ番号の列から hab を引く");
-	for (const [n, s] of [["基", base], ["X", x], ["md", md]]) ok(code(s).includes("if (hab.x > 1.0 && hab.y > 1.0) { elA = hab.x - 20000.0; elB = hab.y - 20000.0; } else { elA = elevL(la1); elB = elevL(la2); }"), `${n}：焼いてあれば標高テクスチャを引かない`);
+	for (const [n, s] of [["基", base], ["X", x], ["md", md]]) ok(code(s).includes("if (hab.x > 1.0 && hab.y > 1.0) { elA = hab.x - 20000.0; elB = hab.y - 20000.0; } else { elA = elevLine(la1); elB = elevLine(la2); }") && code(s).includes("fn groundAt(ll: vec2f) -> vec2f"), `${n}：焼いてあれば標高テクスチャを引かない`);
 	ok(HAB_BIAS === 20000, "シェーダの 20000 と HAB_BIAS が同じ");
 	ok(typeof W.LINE_SH_WGSL === "string" && typeof W.LINE_CLIP_WGSL === "string" && W.LINE_CLIP_WGSL.includes("hab"), "影・断面の派生もそのまま掛かる");
 }

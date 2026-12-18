@@ -117,6 +117,8 @@ ${RAY}
 @group(0) @binding(13) var csEnvTex: texture_cube<f32>;   // the model's specular environment (Cesium ImageBasedLighting.specularEnvironmentMaps, a prefiltered cube, mip = roughness; a dummy cube when none)
 @group(0) @binding(14) var csEnvSamp: sampler;
 @group(0) @binding(12) var nearElevTex: texture_2d<f32>;   // 近景層（elev() が静的参照＝bgl0/bglOvFrame の全レイアウトに必須・未使用は dummy）
+@group(0) @binding(15) var gHArr: texture_2d_array<f32>;   // タイル単位の地面の高さ（1 枚＝1 層・角 n² の左上を使う・r32float）＝線が地形と同じ面の高さを GPU で読む（2026-12-18）
+@group(0) @binding(16) var<storage, read> gHIdx: array<vec4u>;   // 出ている地面のタイルの表（[0]＝(段の bit, 表の大きさ)・以後＝(段|面<<8|1<<16, ix, iy, 層|n<<16) の開番地の hash）
 // ユーザ COG（等経緯度整列 RGBA・geopbf/cog が warp 済み）。FRAME を含む全モジュールが宣言＝bgl0 が常に充足
 // （未使用モジュールでは宣言だけ＝コスト無し）。bbox=[west,south,spanLon,spanLat] 絶対deg・p.x=has・行0=北＝v反転。
 @group(0) @binding(4) var cogTex0: texture_2d<f32>;
@@ -539,6 +541,57 @@ fn elevL(ll: vec2f) -> f32 {
 	if (F.fineP.z > 0.5) { return elevQ1(ll); }
 	return elevQ(ll);
 }
+// 経緯度（度）→ HEALPix の (面, x, y)（healpix.ts の lonLatToXYF と同じ式・f32・極の際は √6·sin(余緯度/2)）
+${hpxLatWgsl("hpxLatG")}fn hpxXYF(ll: vec2f) -> vec3f {
+	let lat = hpxLatG(clamp(ll.y, -90.0, 90.0)); let z = sin(lat * 0.017453292519943295);
+	var tt = ll.x / 90.0; tt = tt - 4.0 * floor(tt / 4.0);
+	var f: f32; var x: f32; var y: f32;
+	if (abs(z) <= 0.6666667) {
+		let jP = 0.5 + tt - 0.75 * z; let jM = 0.5 + tt + 0.75 * z; let ifp = floor(jP); let ifm = floor(jM);
+		f = select(select(ifm + 8.0, ifp, ifp < ifm), ifp + 4.0, ifp == ifm); f = select(f, f - 4.0, ifp == ifm && ifp >= 4.0);
+		x = jM - ifm; y = 1.0 - (jP - ifp);
+	} else {
+		let ntt = min(3.0, floor(tt)); let tp = tt - ntt;
+		let tmp = 2.449489742783178 * sin((90.0 - abs(lat)) * 0.008726646259971648);
+		let jP = tp * tmp; let jM = (1.0 - tp) * tmp;
+		if (z > 0.0) { f = ntt; x = 1.0 - jM; y = 1.0 - jP; } else { f = ntt + 8.0; x = jP; y = jM; }
+	}
+	return vec3f(f, clamp(x, 0.0, 0.99999994), clamp(y, 0.0, 0.99999994));
+}
+// 地面の 1 枚（層 L・角 nc²）の (u, v)（0〜1）の高さ＝描いている格子と同じ三角形（セル (i, j) の対角は i＋j が偶数なら (0,0)-(1,1)）
+fn groundTri(L: u32, nc: u32, u: f32, v: f32) -> f32 {
+	let S = f32(nc - 1u); let gx = clamp(u, 0.0, 1.0) * S; let gy = clamp(v, 0.0, 1.0) * S;
+	let i = min(floor(gx), S - 1.0); let j = min(floor(gy), S - 1.0); let fx = gx - i; let fy = gy - j;
+	let c = vec2i(i32(i), i32(j));
+	let h00 = textureLoad(gHArr, c, i32(L), 0).r; let h10 = textureLoad(gHArr, c + vec2i(1, 0), i32(L), 0).r;
+	let h01 = textureLoad(gHArr, c + vec2i(0, 1), i32(L), 0).r; let h11 = textureLoad(gHArr, c + vec2i(1, 1), i32(L), 0).r;
+	if (((c.x + c.y) & 1) == 0) {
+		if (fx >= fy) { return h00 + fx * (h10 - h00) + fy * (h11 - h10); }
+		return h00 + fy * (h01 - h00) + fx * (h11 - h01);
+	}
+	if (fx + fy <= 1.0) { return h00 + fx * (h10 - h00) + fy * (h01 - h00); }
+	return h11 + (1.0 - fx) * (h01 - h11) + (1.0 - fy) * (h10 - h11);
+}
+// その点を覆う、出ている地面のタイルの面の高さ＝(高さ m, 在る 1/無い 0)。細かい段から順に表を引く
+fn groundAt(ll: vec2f) -> vec2f {
+	let hd = gHIdx[0]; if (hd.x == 0u || hd.y == 0u) { return vec2f(0.0, 0.0); }
+	let q = hpxXYF(ll); let f = u32(q.x); let msk = hd.y - 1u;
+	for (var o = 20; o >= 0; o--) {
+		if ((hd.x & (1u << u32(o))) == 0u) { continue; }
+		let n = f32(1u << u32(o)); let px = q.y * n; let py = q.z * n;
+		let ix = u32(min(floor(px), n - 1.0)); let iy = u32(min(floor(py), n - 1.0)); let key = u32(o) | (f << 8u) | 65536u;
+		var s = ((ix * 2654435761u) ^ (iy * 2246822519u) ^ (key * 3266489917u)) & msk;
+		for (var k = 0u; k < 32u; k++) {
+			let e = gHIdx[1u + s];
+			if (e.x == 0u) { break; }
+			if (e.x == key && e.y == ix && e.z == iy) { return vec2f(groundTri(e.w & 65535u, e.w >> 16u, px - f32(ix), py - f32(iy)), 1.0); }
+			s = (s + 1u) & msk;
+		}
+	}
+	return vec2f(0.0, 0.0);
+}
+// 線の頂点の標高：出ている地面のタイル（GPU が読む面）＞ 標高アトラス
+fn elevLine(ll: vec2f) -> f32 { let g = groundAt(ll); if (g.y > 0.5) { return g.x; } return elevL(ll); }
 `;
 
 // ?gndfast=0 の逃げ道（perf plan P6）＝gndMix0 を旧順序（4 本標本化してから GD0.p.x で捨てる）へ機械変換する。renderer の mkMod が rOpts.gndFast===false の時だけ通す。
@@ -791,7 +844,7 @@ fn lineEnd(d0in: vec2f, sj: vec2f, d1in: vec2f, hp: f32, start: bool, link: u32)
 	let liftP = max(P.p0.y, 0.0); let liftZ = abs(P.p0.y);
 	// 端点の標高：焼いてあれば（hab＝m＋20000・0＝焼いていない）それを使う＝タイル単位の地面（EqualTiles の標高の RTIN）と同じ面・標高テクスチャを引かない
 	var elA: f32; var elB: f32;   // 下の深度の余白でも使う（elevQr）
-	if (hab.x > 1.0 && hab.y > 1.0) { elA = hab.x - 20000.0; elB = hab.y - 20000.0; } else { elA = elevL(la1); elB = elevL(la2); }
+	if (hab.x > 1.0 && hab.y > 1.0) { elA = hab.x - 20000.0; elB = hab.y - 20000.0; } else { elA = elevLine(la1); elB = elevLine(la2); }   // 焼いていない線（トンネル以外）＝GPU が地面のタイルから読む
 	let ha = (elA + liftP) * F.elevP.x * dfa;   // 案A（F.fineP.z＝?lineelev で軽い版）
 	let hb = (elB + liftP) * F.elevP.x * dfb;
 	let relWa = rela + ha * liftDir(la1, da); let relWb = relb + hb * liftDir(la2, db);   // 楕円体＝測地法線
