@@ -182,7 +182,9 @@ function decodeV4(bytes: Uint8Array, pred: ArrayLike<number> | null): Float32Arr
 	const M = 9, unit = 2 ** ((bytes[7] << 24) >> 24), hasMask = (bytes[3] & 1) === 1, step = 2 * bytes[4] + 1, W = bytes[5] | (bytes[6] << 8), n = W * W;
 	const out = new Float32Array(n).fill(NaN), rr = new Float64Array(n).fill(NaN), H = M + (hasMask ? n >> 3 : 0), L = bytes.length;
 	if (H + 4 > L) throw new Error("decodeHpxDemDiff: truncated payload");
-	const NT = V4T.length, thr = new Float64Array(NT); for (let j = 0; j < NT; j++) thr[j] = step * V4T[j];
+	// 文脈の段（v4ctx）を勾配 g ごとの表に＝g が最後のしきいより大きければ最上段（2026-12-18・同じ値）
+	const NT = V4T.length, GL = Math.ceil(step * V4T[NT - 1] / 10) + 1, ctxT = new Uint8Array(GL);
+	for (let g = 1; g < GL; g++) { let k = 1; for (let j = 0; j < NT && 10 * g >= step * V4T[j]; j++) k++; ctxT[g] = k; }
 	const f = new Uint32Array(V4K * V4S).fill(1), tt = new Uint32Array(V4K).fill(V4S);
 	let low = 0, range = 0xffffffff, code = 0, p = H;
 	for (let k = 0; k < 4; k++) code = ((code << 8) | (p < L ? bytes[p++] : (p++, 0))) >>> 0;
@@ -212,7 +214,7 @@ function decodeV4(bytes: Uint8Array, pred: ArrayLike<number> | null): Float32Arr
 			// 文脈の段（v4ctx）
 			const g = Math.abs(D - B) + Math.abs(B - C) + Math.abs(C - A);
 			let cx = 0;
-			if (g !== 0) { const g10 = 10 * g; cx = 1; while (cx <= NT && g10 >= thr[cx - 1]) cx++; }
+			if (g !== 0) cx = g < GL ? ctxT[g] : NT + 1;
 			// 記号（v4decSym・RcDec.freq/dec・V4Model.bump）
 			const o = cx * V4S, tot = tt[cx];
 			range = Math.floor(range / tot);
@@ -228,9 +230,10 @@ function decodeV4(bytes: Uint8Array, pred: ArrayLike<number> | null): Float32Arr
 				// 逃がし：指数ゴロム（1 ビットずつ・確率 1/2）
 				let nb = 0, v = 1;
 				for (let phase = 0; ; ) {
-					range = Math.floor(range / 2);
-					let bit = Math.floor(((code - low) >>> 0) / range); if (bit >= 2) bit = 1;
-					low = (low + bit * range) >>> 0; range = (range * 1) >>> 0;
+					// 確率 1/2 の 1 ビット：range/2 は右へ 1 つずらすのと同じ・floor((code−low)/range) は 0 か 1（2 以上は 1 に丸めていた）＝比べるだけ
+					range >>>= 1;
+					const bit = ((code - low) >>> 0) >= range ? 1 : 0;
+					if (bit) low = (low + range) >>> 0;
 					for (;;) { if (((low ^ ((low + range) >>> 0)) >>> 0) >= RC_TOP) { if (range >= RC_BOT) break; range = (-low) & (RC_BOT - 1); } code = ((code << 8) | (p < L ? bytes[p++] : (p++, 0))) >>> 0; low = (low << 8) >>> 0; range = (range << 8) >>> 0; }
 					if (phase === 0) { if (bit) { phase = 1; if (nb === 0) break; continue; } if (++nb > 30) throw new Error("decodeHpxDemDiff: bad escape"); }
 					else { v = v * 2 + bit; if (++phase > nb) break; }
