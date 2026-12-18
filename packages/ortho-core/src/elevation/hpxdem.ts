@@ -48,11 +48,12 @@ export interface HpxGroundPatch { order: number; npix: number; demOrder: number;
 	/** hf の穴（値 65535＝海などの無い画素）の所の高さ（2026-12-18 Kenji「その通り！」）：束に在る祖先の、この窓の格子（hfAN²・16 bit）。穴が無い＝無し。
 	 *  GPU は穴の画素だけ、ここを双一次に読む（hf の格子 (i, j) ↔ 祖先の格子 (i, j)·(hfAN−1)/(hfN−1)） */
 	hfA?: Uint16Array; hfAN?: number; hfABase?: number; hfAStep?: number }
-/** 角の標高の量子化（16 bit）：hStep＝範囲 /65535（細かすぎる時は 1 mm）＝hBase＋hStep·q が元の値から hStep/2 以内 */
+/** 角の標高の量子化（16 bit）：hStep＝範囲 /65534（細かすぎる時は 1 mm）＝hBase＋hStep·q が元の値から hStep/2 以内 */
 export function hpxQuantHeights(h: ArrayLike<number>, hMin: number, hMax: number): { hq: Uint16Array; hBase: number; hStep: number; holes: boolean } {
-	// NaN（穴）＝65535。穴がある時は値を 0〜65534 に収める（穴が無ければ今までどおり 0〜65535）
+	// NaN（穴）＝65535。値は穴の有る無しによらず 0〜65534 に収める（2026-12-19）：GPU の陰影は 65535 を穴と読む＝前は穴の無いタイルの
+	//   一番高い画素が 65535 になり、陰影がそこを祖先の高さ（祖先の格子が無いので 0 m）で引いて、どのタイルにも峰に暗い染みが出た（木曽・Kenji のスクショ）
 	let holes = false; for (let i = 0; i < h.length; i++) if (h[i] !== h[i]) { holes = true; break; }
-	const top = holes ? 65534 : 65535, hStep = Math.max(1e-3, (hMax - hMin) / top), hq = new Uint16Array(h.length);
+	const top = 65534, hStep = Math.max(1e-3, (hMax - hMin) / top), hq = new Uint16Array(h.length);
 	if (!(hMin <= hMax)) { hq.fill(holes ? 65535 : 0); return { hq, hBase: 0, hStep, holes }; }
 	for (let i = 0; i < h.length; i++) { const v = h[i]; hq[i] = v !== v ? 65535 : Math.max(0, Math.min(top, Math.round((v - hMin) / hStep))); }
 	return { hq, hBase: hMin, hStep, holes };
