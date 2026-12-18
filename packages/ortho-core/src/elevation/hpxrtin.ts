@@ -66,7 +66,7 @@ export function rtinErrors(r: Rtin, h: ArrayLike<number>, opts: { exact?: boolea
 		const mx = (ax + bx) >> 1, my = (ay + by) >> 1, cx = mx + my - ay, cy = my + ax - mx, mi = my * G + mx;
 		const ia = ay * G + ax, ib = by * G + bx;
 		// 水平のずれは斜辺の中点だけで測る（滑らかな写像＝中点で足りる・格子点を全部見ると 2〜3 倍遅かった）。縁の隙間は割れ目として見えるので重く（HORIZ_K 倍）
-		const hz = X && Y ? HORIZ_K * Math.hypot((X[ia] + X[ib]) / 2 - X[mi], (Y[ia] + Y[ib]) / 2 - Y[mi]) : 0;
+		let hz = 0; if (X && Y) { const dx = (X[ia] + X[ib]) / 2 - X[mi], dy = (Y[ia] + Y[ib]) / 2 - Y[mi]; hz = HORIZ_K * Math.sqrt(dx * dx + dy * dy); }   // Math.hypot は遅い（52 万回で 20 ms 余り）
 		let e = Math.max(err[mi], hz, exact ? triDev(h, G, ax, ay, bx, by, cx, cy) : Math.abs((h[ia] + h[ib]) / 2 - h[mi]));
 		if (i < nParent) e = Math.max(e, err[((ay + cy) >> 1) * G + ((ax + cx) >> 1)], err[((by + cy) >> 1) * G + ((bx + cx) >> 1)]);
 		err[mi] = e;
@@ -75,15 +75,30 @@ export function rtinErrors(r: Rtin, h: ArrayLike<number>, opts: { exact?: boolea
 }
 /** 三角形 abc（格子の座標）の中の格子点の、3 頂点の平面からのずれの最大（m） */
 function triDev(h: ArrayLike<number>, G: number, ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
-	const ha = h[ay * G + ax], hb = h[by * G + bx], hc = h[cy * G + cx];
+	// 3 頂点の平面＝ha + gx·(x − ax) + gy·(y − ay)。行ごとに三角形の中の x の範囲だけを歩き、平面の値は gx を足して進める
+	// （2026-12-18：前は外接の四角を全部歩いて 1 点ごとに重心座標を割り算で求めていた＝地面 1 枚の誤差表に M1 で 90〜130 ms。三角形の辺の傾きは 0・±1・縦だけ＝範囲の端は整数）
+	const ha = h[ay * G + ax], ub = h[by * G + bx] - ha, uc = h[cy * G + cx] - ha;
+	// いちばん小さい 2 段（三角形の 4 分の 3）は、中の格子点が辺の中点だけ＝直に比べる
+	const sx = bx - ax, sy = by - ay;
+	if (sx * sx + sy * sy === 4) return Math.abs(ha + ub / 2 - h[((ay + by) >> 1) * G + ((ax + bx) >> 1)]);   // 斜辺の長さ 2：中の点は斜辺の中点だけ
+	if (sx * sx + sy * sy === 8) {   // 斜辺が (±2, ±2)：斜辺と 2 本の脚の中点
+		const e0 = Math.abs(ha + ub / 2 - h[((ay + by) >> 1) * G + ((ax + bx) >> 1)]), e1 = Math.abs(ha + uc / 2 - h[((ay + cy) >> 1) * G + ((ax + cx) >> 1)]), e2 = Math.abs(ha + (ub + uc) / 2 - h[((by + cy) >> 1) * G + ((bx + cx) >> 1)]);
+		return e0 > e1 ? (e0 > e2 ? e0 : e2) : (e1 > e2 ? e1 : e2);
+	}
 	const d = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);   // 符号付きの面積の 2 倍（直角二等辺＝0 にはならない）
-	const x0 = Math.min(ax, bx, cx), x1 = Math.max(ax, bx, cx), y0 = Math.min(ay, by, cy), y1 = Math.max(ay, by, cy);
+	const gx = (ub * (cy - ay) - uc * (by - ay)) / d, gy = (uc * (bx - ax) - ub * (cx - ax)) / d;
+	const y0 = Math.min(ay, by, cy), y1 = Math.max(ay, by, cy);
 	let worst = 0;
-	for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-		const wb = ((x - ax) * (cy - ay) - (cx - ax) * (y - ay)) / d, wc = ((bx - ax) * (y - ay) - (x - ax) * (by - ay)) / d, wa = 1 - wb - wc;
-		if (wa < -1e-9 || wb < -1e-9 || wc < -1e-9) continue;
-		const dv = Math.abs(wa * ha + wb * hb + wc * hc - h[y * G + x]);
-		if (dv > worst) worst = dv;
+	for (let y = y0; y <= y1; y++) {
+		let xl = 65536, xr = -1, x: number;
+		if (ay === by) { if (y === ay) { if (ax < bx) { xl = ax; xr = bx; } else { xl = bx; xr = ax; } } }
+		else if ((y - ay) * (y - by) <= 0) { x = ax + (y - ay) * (bx - ax) / (by - ay); if (x < xl) xl = x; if (x > xr) xr = x; }
+		if (by === cy) { if (y === by) { if (bx < xl) xl = bx; if (cx < xl) xl = cx; if (bx > xr) xr = bx; if (cx > xr) xr = cx; } }
+		else if ((y - by) * (y - cy) <= 0) { x = bx + (y - by) * (cx - bx) / (cy - by); if (x < xl) xl = x; if (x > xr) xr = x; }
+		if (cy === ay) { if (y === cy) { if (cx < xl) xl = cx; if (ax < xl) xl = ax; if (cx > xr) xr = cx; if (ax > xr) xr = ax; } }
+		else if ((y - cy) * (y - ay) <= 0) { x = cx + (y - cy) * (ax - cx) / (ay - cy); if (x < xl) xl = x; if (x > xr) xr = x; }
+		let p = ha + gx * (xl - ax) + gy * (y - ay);
+		for (let i = y * G + xl, e = y * G + xr; i <= e; i++, p += gx) { const dv = Math.abs(p - h[i]); if (dv > worst) worst = dv; }
 	}
 	return worst;
 }
