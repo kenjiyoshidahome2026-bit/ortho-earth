@@ -1155,14 +1155,21 @@ export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 @group(3) @binding(1) var gTileSamp: sampler;
 @group(3) @binding(2) var gColTex: texture_2d<f32>;   // 地面の色（タイルごとに焼いた絵・前乗算）。1×1＝まだ焼いていない＝地面アトラスから引く
 @group(3) @binding(3) var gColSamp: sampler;
-@vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_gs: vec3f, @location(2) a_tile: vec2f, @location(3) a_tuv: vec2f) -> TerrOut {
+@group(3) @binding(4) var gPosTex: texture_2d<f32>;   // 位置と高さの絵（角ごと・(経度の差, 緯度の差, 標高 m)・タイルの原点から）
+// 頂点＝どのタイルも同じ揃った格子の角 (i, j, スカート 0/1)。位置・高さ・勾配はこのタイルの絵から読む＝CPU は網を作らない（2026-12-18 Kenji）
+@vertex fn vs(@location(0) a_ij: vec3f, @location(2) a_tile: vec4f) -> TerrOut {
 	var o: TerrOut;
-	o.tuv = a_tuv;
-	let dDeg = a_tile + a_pos.xy;             // フレームの原点からの差（deg）
+	let ij = vec2i(i32(a_ij.x), i32(a_ij.y));
+	let g = textureLoad(gPosTex, ij, 0);
+	let gs = textureLoad(gTileTex, ij, 0);
+	let nC = f32(textureDimensions(gPosTex, 0).x) - 1.0;
+	o.tuv = a_ij.xy / nC;
+	let dDeg = a_tile.xy + g.xy;             // フレームの原点からの差（deg）
 	let a_ll = F.origin + dDeg;
 	let rel = deltaToRel(dDeg);
 	let dir = F.originPt + rel;
-	let h = a_pos.z;
+	let h = g.z;
+	let a_gs = vec3f(gs.g, gs.b, a_ij.z * a_tile.z);   // 勾配（東・北）・スカートの深さ（m）
 	o.h = h;
 	o.ll = a_ll;
 	o.grad = a_gs.xy;

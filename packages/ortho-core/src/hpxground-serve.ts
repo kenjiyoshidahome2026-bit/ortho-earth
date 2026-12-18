@@ -47,7 +47,7 @@ export function serveHpxGround(post: (m: HpxGroundResponse, transfer: ArrayBuffe
 		}
 		dem.patch(m.order, m.npix, m.maxError, { maxOrder: m.maxOrder ?? null, ...(m.skirt === false ? { skirt: false } : {}) }).then(p => {
 			if (!p) { post({ id, ok: true, patch: null }, []); return; }
-			post({ id, ok: true, patch: p }, [p.pos.buffer, p.grad.buffer, p.uv?.buffer, p.skirt.buffer, p.idx.buffer, p.tex?.buffer].filter((b): b is ArrayBuffer => b instanceof ArrayBuffer));
+			post({ id, ok: true, patch: p }, [p.geo.buffer, p.tex?.buffer].filter((b): b is ArrayBuffer => b instanceof ArrayBuffer));
 		}, fail);
 	};
 }
@@ -73,7 +73,7 @@ function buffersOf(v: unknown): ArrayBuffer[] {
 /** 答えの配列（transfer の一覧）：地面の 1 枚・呼んだ口の答え（共通の列が答えを頼み手へ渡し直す時・2026-12-11） */
 export function hpxGroundTransfer(r: HpxGroundResponse): ArrayBuffer[] {
 	if (!r.ok) return [];
-	if (r.patch) { const p = r.patch; return [p.pos.buffer, p.grad.buffer, p.uv?.buffer, p.skirt.buffer, p.idx.buffer, p.tex?.buffer].filter((b): b is ArrayBuffer => b instanceof ArrayBuffer); }
+	if (r.patch) { const p = r.patch; return [p.geo.buffer, p.tex?.buffer].filter((b): b is ArrayBuffer => b instanceof ArrayBuffer); }
 	return r.value !== undefined ? buffersOf(r.value) : [];
 }
 /** 頼みの場所（共通の列の並び＝地図の中心に近い順・2026-12-11）：経緯度と、その頼みが覆う広さ（度・半径の目安）。場所の無い頼み（目録・統計）は null＝すぐ出す */

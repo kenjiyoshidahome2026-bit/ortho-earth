@@ -9,7 +9,7 @@ const mk = (extra = {}) => {
 	const gate = { open: true, waiters: [] }, calls = [], tiles = new Map(); let show = null, patches = 0;
 	const dem = { index: async () => ({ minOrder: 2, maxOrder: 9, width: 512 }),
 		patch: async (order, npix, err) => { patches++; calls.push({ order, npix, err }); if (!gate.open) await new Promise(r => gate.waiters.push(r)); if (extra.none?.(order, npix)) return null;
-			return { order, npix, demOrder: Math.min(order, 9), origin: [0, 0], pos: new Float32Array(9), grad: new Float32Array(6), skirt: new Uint8Array(3), idx: new Uint32Array(3), nTri: 1, nSkirtTri: 0, hMin: 0, hMax: 1, maxError: err }; } };
+			return { order, npix, demOrder: Math.min(order, 9), origin: [0, 0], geo: new Float32Array(16), geoN: 2, skirt: true, tex: new Uint16Array(16), texN: 2, nTri: 2, hMin: 0, hMax: 1, maxError: err }; } };
 	const renderer = { set(cmd, d) { if (cmd === "groundTile") { if (d.patch) tiles.set(d.key, d.patch); else tiles.delete(d.key); } else if (cmd === "groundShow") show = d; } };
 	const g = createHpxGround({ dem, renderer, ...extra.opts });
 	return { g, gate, calls, tiles, get show() { return show; }, get patches() { return patches; }, open() { gate.open = true; for (const r of gate.waiters.splice(0)) r(); } };
