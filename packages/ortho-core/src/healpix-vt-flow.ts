@@ -173,7 +173,8 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 	let far: (t: HpxTile) => boolean = () => false;        // 建物を出す範囲（bldRange）の外か
 	let rangeDeg = 0;                                       // その範囲（度・0＝限らない）
 	let roadFar: (t: HpxTile) => boolean = () => false;    // 道を描かない遠さか（roadsInView）
-	const roadLi = style.layers.flatMap((L, i) => (L as { "source-layer"?: string })["source-layer"] === "roads" ? [i + li0] : []);
+	// 奥（roadsInView）で外す層：道と、川の線（水の線＝source-layer water の line）。地面の塗り（陸・土地利用・水面）は残す（2026-12-18 Kenji「川はいらない。だけどグランドカバーは必要」）
+	const roadLi = style.layers.flatMap((L, i) => { const sl = (L as { "source-layer"?: string })["source-layer"]; return sl === "roads" || (sl === "water" && L.type === "line") ? [i + li0] : []; });
 	let extra: HpxTile[] = [];                              // 取り足す建物だけの子（最も細かい段）
 	const inflight = new Map<number, AbortController>();
 	// 飛行の行き先のタイル（2026-12-11・Cesium は飛んでいる間に行き先を読み終える）：今の欲しい分の後に、空いた枠で読んで控えに入れる。止めない・捨てない
