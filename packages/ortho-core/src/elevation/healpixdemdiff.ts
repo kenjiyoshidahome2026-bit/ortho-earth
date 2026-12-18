@@ -127,23 +127,10 @@ class RcEnc { low = 0; range = 0xffffffff; out: number[] = [];
 	enc(cum: number, freq: number, tot: number): void { this.range = Math.floor(this.range / tot); this.low = (this.low + cum * this.range) >>> 0; this.range = (this.range * freq) >>> 0; this.norm(); }
 	norm(): void { for (;;) { if (((this.low ^ ((this.low + this.range) >>> 0)) >>> 0) >= RC_TOP) { if (this.range >= RC_BOT) break; this.range = (-this.low) & (RC_BOT - 1); } this.out.push(this.low >>> 24); this.low = (this.low << 8) >>> 0; this.range = (this.range << 8) >>> 0; } }
 	finish(): void { for (let i = 0; i < 4; i++) { this.out.push(this.low >>> 24); this.low = (this.low << 8) >>> 0; } } }
-class RcDec { low = 0; range = 0xffffffff; code = 0; b: Uint8Array; p: number; constructor(b: Uint8Array, p: number) { this.b = b; this.p = p; for (let i = 0; i < 4; i++) this.code = ((this.code << 8) | this.byte()) >>> 0; }
-	byte(): number { return this.p < this.b.length ? this.b[this.p++] : (this.p++, 0); }
-	freq(tot: number): number { this.range = Math.floor(this.range / tot); const v = Math.floor(((this.code - this.low) >>> 0) / this.range); return v < tot ? v : tot - 1; }
-	dec(cum: number, freq: number): void { this.low = (this.low + cum * this.range) >>> 0; this.range = (this.range * freq) >>> 0;
-		for (;;) { if (((this.low ^ ((this.low + this.range) >>> 0)) >>> 0) >= RC_TOP) { if (this.range >= RC_BOT) break; this.range = (-this.low) & (RC_BOT - 1); } this.code = ((this.code << 8) | this.byte()) >>> 0; this.low = (this.low << 8) >>> 0; this.range = (this.range << 8) >>> 0; } } }
 function v4encSym(rc: RcEnc, m: V4Model, c: number, z: number): void {
 	const s = z < V4ESC ? z : V4ESC, o = c * V4S; let cum = 0; for (let i = 0; i < s; i++) cum += m.f[o + i];
 	rc.enc(cum, m.f[o + s], m.t[c]); m.bump(c, s);
 	if (s === V4ESC) { const v = z - V4ESC + 1; let nb = 0; while ((v >>> (nb + 1)) > 0) nb++; for (let i = 0; i < nb; i++) rc.enc(0, 1, 2); rc.enc(1, 1, 2); for (let i = nb - 1; i >= 0; i--) rc.enc((v >>> i) & 1, 1, 2); }
-}
-function v4decSym(rc: RcDec, m: V4Model, c: number): number {
-	const o = c * V4S, f = rc.freq(m.t[c]); let s = 0, cum = 0; while (s < V4ESC && cum + m.f[o + s] <= f) { cum += m.f[o + s]; s++; }
-	rc.dec(cum, m.f[o + s]); m.bump(c, s);
-	if (s < V4ESC) return s;
-	let nb = 0; for (;;) { const b = rc.freq(2); rc.dec(b, 1); if (b) break; if (++nb > 30) throw new Error("decodeHpxDemDiff: bad escape"); }
-	let v = 1; for (let i = 0; i < nb; i++) { const b = rc.freq(2); rc.dec(b, 1); v = v * 2 + b; }
-	return v - 1 + V4ESC;
 }
 /** 版 4 の 1 画素：rr（残差の場・刻みの単位の整数・NaN＝無効）の左・上などから予測と文脈を出す */
 function v4at(rr: Float64Array, x: number, y: number, W: number): [number, number] {
@@ -177,18 +164,72 @@ export function encodeHpxDemDiff4(h: ArrayLike<number>, pred: ArrayLike<number> 
 	return { bytes, recon };
 }
 
+// 復号（2026-12-18・M1 で止めてから揃うまでの worker の 6 割がここ）：符号化と同じ整数の演算をそのまま、1 つの関数の中に並べた形。
+// 画素ごとの配列（v4at の戻り）・関数の呼び出し（v4ctx・v4gap・RcDec・V4Model）を作らない＝値は前の形とビットまで同じ（tests/healpix-demdiff-v4.mjs）
 function decodeV4(bytes: Uint8Array, pred: ArrayLike<number> | null): Float32Array {
 	const M = 9, unit = 2 ** ((bytes[7] << 24) >> 24), hasMask = (bytes[3] & 1) === 1, step = 2 * bytes[4] + 1, W = bytes[5] | (bytes[6] << 8), n = W * W;
-	const out = new Float32Array(n).fill(NaN), rr = new Float64Array(n).fill(NaN), H = M + (hasMask ? n >> 3 : 0);
-	if (H + 4 > bytes.length) throw new Error("decodeHpxDemDiff: truncated payload");
-	const rc = new RcDec(bytes, H), m = new V4Model();
-	for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
-		const i = y * W + x; if (hasMask && !(bytes[M + (i >> 3)] & (1 << (i & 7)))) continue;
-		const [p, g] = v4at(rr, x, y, W), z = v4decSym(rc, m, v4ctx(g, step)), q = z & 1 ? -(z + 1) / 2 : z / 2;
-		const pr = pred ? pred[i] : NaN, bu = pr === pr ? Math.round(pr / unit) : 0;
-		rr[i] = p + q * step; out[i] = (bu + rr[i]) * unit;
+	const out = new Float32Array(n).fill(NaN), rr = new Float64Array(n).fill(NaN), H = M + (hasMask ? n >> 3 : 0), L = bytes.length;
+	if (H + 4 > L) throw new Error("decodeHpxDemDiff: truncated payload");
+	const NT = V4T.length, thr = new Float64Array(NT); for (let j = 0; j < NT; j++) thr[j] = step * V4T[j];
+	const f = new Uint32Array(V4K * V4S).fill(1), tt = new Uint32Array(V4K).fill(V4S);
+	let low = 0, range = 0xffffffff, code = 0, p = H;
+	for (let k = 0; k < 4; k++) code = ((code << 8) | (p < L ? bytes[p++] : (p++, 0))) >>> 0;
+	for (let y = 0; y < W; y++) {
+		const row = y * W, inner = !hasMask && y > 1;
+		for (let x = 0; x < W; x++) {
+			const i = row + x;
+			if (hasMask && !(bytes[M + (i >> 3)] & (1 << (i & 7)))) continue;
+			// 隣（左 a・上 b・左上 c・右上 d・左 2 つ aa・上 2 つ bb・右上の上 bd）＝v4at と同じ代わりの値
+			let A: number, B: number, C: number, D: number, AA: number, BB: number, BD: number;
+			if (inner && x > 1 && x < W - 1) { A = rr[i - 1]; B = rr[i - W]; C = rr[i - W - 1]; D = rr[i - W + 1]; AA = rr[i - 2]; BB = rr[i - 2 * W]; BD = rr[i - 2 * W + 1]; }   // マスク無しの内側＝隣は全部在る
+			else {
+				const a = x > 0 ? rr[i - 1] : NaN, b = y > 0 ? rr[i - W] : NaN, c = x > 0 && y > 0 ? rr[i - W - 1] : NaN, d = y > 0 && x < W - 1 ? rr[i - W + 1] : NaN;
+				const aa = x > 1 ? rr[i - 2] : NaN, bb = y > 1 ? rr[i - 2 * W] : NaN, bd = y > 1 && x < W - 1 ? rr[i - 2 * W + 1] : NaN;
+				A = a === a ? a : b === b ? b : 0; B = b === b ? b : A; C = c === c ? c : A; D = d === d ? d : B; AA = aa === aa ? aa : A; BB = bb === bb ? bb : B; BD = bd === bd ? bd : D;
+			}
+			// 予測（v4gap）
+			const dh = Math.abs(A - AA) + Math.abs(B - C) + Math.abs(B - D), dv = Math.abs(A - C) + Math.abs(B - BB) + Math.abs(D - BD);
+			let pr: number;
+			if (dv - dh > 80) pr = A;
+			else if (dh - dv > 80) pr = B;
+			else {
+				let q = (A + B) / 2 + (D - C) / 4;
+				if (dv - dh > 32) q = (q + A) / 2; else if (dv - dh > 8) q = (3 * q + A) / 4; else if (dh - dv > 32) q = (q + B) / 2; else if (dh - dv > 8) q = (3 * q + B) / 4;
+				pr = Math.round(q);
+			}
+			// 文脈の段（v4ctx）
+			const g = Math.abs(D - B) + Math.abs(B - C) + Math.abs(C - A);
+			let cx = 0;
+			if (g !== 0) { const g10 = 10 * g; cx = 1; while (cx <= NT && g10 >= thr[cx - 1]) cx++; }
+			// 記号（v4decSym・RcDec.freq/dec・V4Model.bump）
+			const o = cx * V4S, tot = tt[cx];
+			range = Math.floor(range / tot);
+			let fv = Math.floor(((code - low) >>> 0) / range); if (fv >= tot) fv = tot - 1;
+			let s = 0, cum = 0;
+			while (s < V4ESC && cum + f[o + s] <= fv) { cum += f[o + s]; s++; }
+			low = (low + cum * range) >>> 0; range = (range * f[o + s]) >>> 0;
+			for (;;) { if (((low ^ ((low + range) >>> 0)) >>> 0) >= RC_TOP) { if (range >= RC_BOT) break; range = (-low) & (RC_BOT - 1); } code = ((code << 8) | (p < L ? bytes[p++] : (p++, 0))) >>> 0; low = (low << 8) >>> 0; range = (range << 8) >>> 0; }
+			f[o + s] += V4INC; tt[cx] += V4INC;
+			if (tt[cx] > V4MAX) { let t = 0; for (let k = 0; k < V4S; k++) { const v = (f[o + k] + 1) >>> 1; f[o + k] = v; t += v; } tt[cx] = t; }
+			let z = s;
+			if (s === V4ESC) {
+				// 逃がし：指数ゴロム（1 ビットずつ・確率 1/2）
+				let nb = 0, v = 1;
+				for (let phase = 0; ; ) {
+					range = Math.floor(range / 2);
+					let bit = Math.floor(((code - low) >>> 0) / range); if (bit >= 2) bit = 1;
+					low = (low + bit * range) >>> 0; range = (range * 1) >>> 0;
+					for (;;) { if (((low ^ ((low + range) >>> 0)) >>> 0) >= RC_TOP) { if (range >= RC_BOT) break; range = (-low) & (RC_BOT - 1); } code = ((code << 8) | (p < L ? bytes[p++] : (p++, 0))) >>> 0; low = (low << 8) >>> 0; range = (range << 8) >>> 0; }
+					if (phase === 0) { if (bit) { phase = 1; if (nb === 0) break; continue; } if (++nb > 30) throw new Error("decodeHpxDemDiff: bad escape"); }
+					else { v = v * 2 + bit; if (++phase > nb) break; }
+				}
+				z = v - 1 + V4ESC;
+			}
+			const q = z & 1 ? -(z + 1) / 2 : z / 2, pv = pred ? pred[i] : NaN, bu = pv === pv ? Math.round(pv / unit) : 0;
+			rr[i] = pr + q * step; out[i] = (bu + rr[i]) * unit;
+		}
 	}
-	if (rc.p > bytes.length + 4) throw new Error("decodeHpxDemDiff: truncated payload");
+	if (p > L + 4) throw new Error("decodeHpxDemDiff: truncated payload");
 	return out;
 }
 
