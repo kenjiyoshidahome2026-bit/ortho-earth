@@ -13,7 +13,7 @@ import { f32ToF16 } from "../gpu/f16.ts";
 import { cellOf, hpxParent, hpxId, hpxWrap, nestOf, lonLatToNest, lonLatToXYF, xyfToLonLat, nestToLonLat, xyfToLoc, hpxLatMismatch } from "../healpix.ts";
 import { hpxUpsampleQuadrant, hpxUpsampleSub, decodeHpxDemDiff, hpxDemDiffDiv, hpxDemDiffWidth, hpxDemDiffV3 } from "./healpixdemdiff.ts";
 import { hpxSampleAxes, hpxSamplePoint, hpxPhi, hpxZ } from "./healpixread.ts";
-import { hpxCornerGrid, createRtin, rtinErrors, rtinMesh, rtinSkirt, rtinHeightAt } from "./hpxrtin.ts";
+import { hpxCornerGrid, createRtin, rtinErrors, rtinMesh, rtinSkirt, rtinHeightAt, rtinGridHeightAt } from "./hpxrtin.ts";
 import type { HpxEdges, Rtin, RtinMesh, RtinWindow } from "./hpxrtin.ts";
 
 /** 目録（index.json）のうち読む分 */
@@ -37,9 +37,11 @@ export interface HpxDemOptions {
 export interface HpxDemTile { order: number; npix: number; h: Float32Array; stored: boolean; W: number }
 /** RTIN のメッシュ（1 枚）：h＝(W+1)² の角の格子（m・縁は隣のタイルと同じ値）・mesh＝三角形（格子の座標）・err＝頂点ごとの誤差（rtinHeightAt がそのまま使う） */
 export interface HpxDemMesh { order: number; npix: number; W: number; h: Float32Array; err: Float32Array; mesh: RtinMesh & { skirt?: Uint8Array; nSkirtTri?: number }; maxError: number }
-/** 地面の 1 枚：origin＝タイルの中心（[経度, 緯度]・ベクタのタイルの原点と同じ）・pos＝頂点ごとの (経度の差, 緯度の差, 標高 m)・grad＝頂点ごとの勾配（東, 北・m/m＝陰影用）・
- *  skirt＝垂らす頂点の印・idx＝三角形（前の nTri 枚が地面・後ろの nSkirtTri 枚がスカート）・demOrder＝使った標高の段 */
-export interface HpxGroundPatch { order: number; npix: number; demOrder: number; origin: [number, number]; pos: Float32Array; grad: Float32Array; /** 頂点の、色と陰影の絵（tex）の上の位置（0〜1） */ uv: Float32Array; skirt: Uint8Array; idx: Uint32Array; nTri: number; nSkirtTri: number; hMin: number; hMax: number; maxError: number; /** 色と陰影の絵：texN² の角・rgba16float の生の値（標高 m・勾配 東・北・0） */ tex: Uint16Array; texN: number }
+/** 地面の 1 枚（2026-12-18 Kenji「地形の網を CPU で一切作らず、GPU が標高の絵から直に高さを読む」）：網は作らない。
+ *  geo＝geoN² の角ごとの (経度の差, 緯度の差, 標高 m, 0)（f32・origin からの差）＝描く側は、どのタイルも同じ揃った格子の網（rtinGridMesh(geoN)）の頂点をこの絵から読む。
+ *  tex＝同じ角の色と陰影の絵（rgba16float の生の値：標高 m・勾配 東・北・0）。面の高さ（道・建物を乗せる）は surfaceHeights が同じ格子の同じ三角形から返す。
+ *  origin＝タイルの中心（[経度, 緯度]・ベクタのタイルの原点と同じ）・demOrder＝使った標高の段・nTri＝格子の三角形の数（スカートを除く） */
+export interface HpxGroundPatch { order: number; npix: number; demOrder: number; origin: [number, number]; geo: Float32Array; geoN: number; skirt: boolean; nTri: number; hMin: number; hMax: number; maxError: number; tex: Uint16Array; texN: number }
 export interface HpxDemStats { tiles: number; fetched: number; missing: number; failed: number; bytesIn: number; cacheBytes: number }
 export interface HpxDem {
 	/** 束に在るタイルの復号した値そのもの（無い＝null）。worker の間で復号済みを貸す口（setHpxDemPeers）が使う */
@@ -402,7 +404,8 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	}
 	const rtins = new Map<number, Rtin>();
 	// 地面の面（1 枚）：角の格子と頂点ごとの誤差。メッシュ（mesh）と面の高さ（surfaceHeight）が同じ物を使う＝乗せる物が描く地面とずれない。作るのが重い（誤差は三角形の中を全部見る）ので控える
-	interface Ground { h: Float32Array; err: Float32Array }
+	// 地面の面：角の格子（h）。誤差表（err）は mesh() が頼まれた時だけ作る＝地面の 1 枚（patch）は誤差表も網も使わない（揃った格子を GPU が張る・2026-12-18）
+	interface Ground { h: Float32Array; err: () => Float32Array }
 	const grounds = new Map<string, Promise<Ground | null>>(), GROUNDS = lowMem ? 8 : 48;   // 24 → 48（2026-12-18）：地平線の入る画面は 1 画面で 20〜35 枚の地面を使う＝24 では、先読みの分に押されて今の画面の地面を作り直していた
 	function ground(order: number, npix: number, exact = true): Promise<Ground | null> {
 		const key = `${order}/${npix}/${exact ? 1 : 0}`, hit = grounds.get(key);
@@ -427,8 +430,8 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			const edges: HpxEdges = { top: row(y0 - 1), bottom: row(y0 + W), left: col(x0 - 1), right: col(x0 + W), topLeft: at(x0 - 1, y0 - 1), topRight: at(x0 + W, y0 - 1), bottomLeft: at(x0 - 1, y0 + W), bottomRight: at(x0 + W, y0 + W) };
 			const h = hpxCornerGrid(t.h, W, edges, 0);
 			let r = rtins.get(W + 1); if (!r) rtins.set(W + 1, r = createRtin(W + 1));
-			const tg = hpxTangentGrid(h, W, c.face, c.ix, c.iy, 2 ** order);
-			return { h, err: rtinErrors(r, tg.h, { exact, x: tg.x, y: tg.y }) };
+			let err: Float32Array | null = null;
+			return { h, err: () => err ??= (() => { const tg = hpxTangentGrid(h, W, c.face, c.ix, c.iy, 2 ** order); return rtinErrors(r!, tg.h, { exact, x: tg.x, y: tg.y }); })() };
 		})();
 		grounds.set(key, p);
 		p.catch(() => { if (grounds.get(key) === p) grounds.delete(key); });
@@ -438,8 +441,8 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	async function mesh(order: number, npix: number, maxError: number, o: { skirt?: boolean; exact?: boolean } = {}): Promise<HpxDemMesh | null> {
 		const g = await ground(order, npix, o.exact !== false);
 		if (!g) return null;
-		const m = rtinMesh(rtins.get(W + 1)!, g.err, maxError);
-		return { order, npix, W, h: g.h, err: g.err, mesh: o.skirt === false ? m : rtinSkirt(m, W + 1), maxError };
+		const err = g.err(), m = rtinMesh(rtins.get(W + 1)!, err, maxError);
+		return { order, npix, W, h: g.h, err, mesh: o.skirt === false ? m : rtinSkirt(m, W + 1), maxError };
 	}
 	// 番地 (order, npix) の地面が乗る「束に在るタイル」：自分か、在る所まで上がった祖先。祖先なら、その中の窓（一辺 W >> d）を切り出す
 	async function groundOf(order: number, npix: number, maxOrder: number | null): Promise<{ k: number; anc: number; win: RtinWindow | null; g: Ground } | null> {
@@ -457,13 +460,27 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		const c = cellOf(order, npix), size = W >> d;
 		return { k, anc, win: d ? { x0: (c.ix % 2 ** d) * size, y0: (c.iy % 2 ** d) * size, size } : null, g };
 	}
+	// 地面の 1 枚の角の高さ（geoN² ＝描く側の格子の頂点と同じ値）。窓ごとに控える＝道・建物の高さ（surfaceHeights）を何度引いても作り直さない
+	const GRID = 128, corners = new Map<string, { hc: Float32Array; n: number; step: number; x0: number; y0: number }>();
+	function cornersOf(at: { k: number; anc: number; win: RtinWindow | null; g: Ground }): { hc: Float32Array; n: number; step: number; x0: number; y0: number } {
+		const x0 = at.win ? at.win.x0 : 0, y0 = at.win ? at.win.y0 : 0, size = at.win ? at.win.size : W, key = `${at.k}/${at.anc}/${x0}/${y0}/${size}`, hit = corners.get(key);
+		if (hit) { corners.delete(key); corners.set(key, hit); return hit; }
+		const S = Math.min(GRID, size), n = S + 1, step = size / S, hc = new Float32Array(n * n), G = W + 1, h = at.g.h;
+		for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const gx = x0 + i * step, gy = y0 + j * step, xi = Math.floor(gx), yi = Math.floor(gy), fx = gx - xi, fy = gy - yi, r = yi * G + xi;
+			hc[j * n + i] = fx || fy ? (h[r] * (1 - fx) + (fx ? h[r + 1] * fx : 0)) * (1 - fy) + (fy ? (h[r + G] * (1 - fx) + (fx ? h[r + G + 1] * fx : 0)) * fy : 0) : h[r]; }
+		const c = { hc, n, step, x0, y0 }; corners.set(key, c);
+		for (const k of corners.keys()) { if (corners.size <= 96) break; corners.delete(k); }
+		return c;
+	}
 	async function surfaceHeight(lon: number, lat: number, maxError: number, o: { order?: number | null; maxOrder?: number | null } = {}): Promise<number> {
 		const { index } = await load();
 		const order = o.order ?? Math.min(index.maxOrder, o.maxOrder ?? index.maxOrder);
 		const at = await groundOf(order, lonLatToNest(lon, lat, order), o.maxOrder ?? null);
 		if (!at) return NaN;
 		const c = cellOf(at.k, at.anc), px = pointXY(lon, lat, W * 2 ** at.k);
-		return rtinHeightAt(at.g.h, at.g.err, W + 1, maxError, px[0] - c.ix * W, px[1] - c.iy * W, at.win ? at.win.size : Infinity);
+		const cc = cornersOf(at), mx = (at.win ? at.win.size : W);
+		const x = Math.min(mx, Math.max(0, px[0] - c.ix * W - cc.x0)), y = Math.min(mx, Math.max(0, px[1] - c.iy * W - cc.y0));
+		void maxError; return rtinGridHeightAt(cc.hc, cc.n, x / cc.step, y / cc.step);
 	}
 	// 番地 (order, npix) のタイルに乗る点の束の高さ＝ベクタのタイル 1 枚の線の端点・建物の基準点を、そのタイルの地面（patch と同じ三角形）へ焼く口。
 	// 地面は 1 度だけ引く。タイルの外へ少しはみ出た点（切り代）は、タイルの縁へ寄せて引く＝隣のタイルの地面と縁で同じ値。
@@ -471,83 +488,38 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		const at = await groundOf(order, npix, o.maxOrder ?? null);
 		if (!at) return null;
 		const c = cellOf(at.k, at.anc), n = Math.min(lons.length, lats.length), out = new Float32Array(n), side = W * 2 ** at.k;
+		const cc = cornersOf(at); void maxError;
 		const x0 = at.win ? at.win.x0 : 0, y0 = at.win ? at.win.y0 : 0, size = at.win ? at.win.size : W, max = at.win ? at.win.size : Infinity;
 		for (let i = 0; i < n; i++) {
 			const px = pointXY(lons[i], lats[i], side);
 			const x = Math.min(x0 + size, Math.max(x0, px[0] - c.ix * W)), y = Math.min(y0 + size, Math.max(y0, px[1] - c.iy * W));
-			out[i] = rtinHeightAt(at.g.h, at.g.err, W + 1, maxError, x, y, max);
+			out[i] = rtinGridHeightAt(cc.hc, cc.n, (x - x0) / cc.step, (y - y0) / cc.step);
 		}
 		return out;
 	}
 	async function patch(order: number, npix: number, maxError: number, o: { maxOrder?: number | null; skirt?: boolean; texSize?: number } = {}): Promise<HpxGroundPatch | null> {
 		const at = await groundOf(order, npix, o.maxOrder ?? null);
 		if (!at) return null;
-		const G = W + 1, { g, win } = at, m0 = rtinMesh(rtins.get(G)!, g.err, maxError, win), m = o.skirt === false ? { ...m0, skirt: new Uint8Array(m0.nVert), nSkirtTri: 0 } : rtinSkirt(m0, G, win);
-		const c = cellOf(at.k, at.anc), n = 2 ** at.k, org = nestToLonLat(order, npix), ll = [0, 0], q = [0, 0], gr = [0, 0];
-		const x0 = win ? win.x0 : 0, y0 = win ? win.y0 : 0, size = win ? win.size : W;
-		const pos = new Float32Array(m.nVert * 3), grad = new Float32Array(m.nVert * 2), uv = new Float32Array(m.nVert * 2);
-		const at2 = (gx: number, gy: number, out: number[]): void => { xyfToLonLat(c.face, Math.min(1, Math.max(0, (c.ix + gx / W) / n)), Math.min(1, Math.max(0, (c.iy + gy / W) / n)), out); };
-		// 角の格子の高さ（端数の位置は双一次）
-		const hAt = (x: number, y: number): number => {
-			x = Math.min(W, Math.max(0, x)); y = Math.min(W, Math.max(0, y));
-			const xi = Math.min(W - 1, Math.floor(x)), yi = Math.min(W - 1, Math.floor(y)), fx = x - xi, fy = y - yi, r = yi * G + xi;
-			return (g.h[r] * (1 - fx) + g.h[r + 1] * fx) * (1 - fy) + (g.h[r + G] * (1 - fx) + g.h[r + G + 1] * fx) * fy;
-		};
-		// 勾配（東・北 m/m）：格子の中央差分（歩幅 st 画素）を、格子 → 地面（m）の写像の逆で直す（面の格子は経緯度に対して斜め・極の面では回る）。ll＝その点の経緯度（at2 済み）
-		const gradAt = (gx: number, gy: number, st: number, out: number[]): void => {
-			const xa = Math.max(0, gx - st), xb = Math.min(W, gx + st), ya = Math.max(0, gy - st), yb = Math.min(W, gy + st), cl = Math.max(1e-6, Math.cos(ll[1] * D2R));
-			at2(xa, gy, q); const ex0 = wrap180(q[0] - ll[0]) * cl, ny0 = q[1] - ll[1];
-			at2(xb, gy, q); const ex = (wrap180(q[0] - ll[0]) * cl - ex0) * M_DEG, nx = (q[1] - ll[1] - ny0) * M_DEG;
-			at2(gx, ya, q); const ey0 = wrap180(q[0] - ll[0]) * cl, ny1 = q[1] - ll[1];
-			at2(gx, yb, q); const ey = (wrap180(q[0] - ll[0]) * cl - ey0) * M_DEG, ny = (q[1] - ll[1] - ny1) * M_DEG;
-			const hx = hAt(xb, gy) - hAt(xa, gy), hy = hAt(gx, yb) - hAt(gx, ya), det = ex * ny - ey * nx;
-			if (Math.abs(det) > 1e-9) { out[0] = (hx * ny - hy * nx) / det; out[1] = (hy * ex - hx * ey) / det; } else { out[0] = 0; out[1] = 0; }
-		};
+		// 網は作らない：角ごとの位置と高さの絵（geo）と色と陰影の絵（tex）だけ。描く側が、どのタイルも同じ揃った格子の網（rtinGridMesh）をこの絵から張る（2026-12-18）
+		// 角の数は道・建物の高さ（cornersOf）と同じ＝描く三角形と乗せる高さがぴったり合う
+		const cc = cornersOf(at), N1 = cc.n, S = N1 - 1, c = cellOf(at.k, at.anc), n = 2 ** at.k, org = nestToLonLat(order, npix), ll = [0, 0];
+		const geo = new Float32Array(N1 * N1 * 4), tex = new Float32Array(N1 * N1 * 4), LX = new Float64Array(N1 * N1), LY = new Float64Array(N1 * N1);
 		let hMin = Infinity, hMax = -Infinity;
-		for (let v = 0; v < m.nVert; v++) {
-			const gx = m.xy[2 * v], gy = m.xy[2 * v + 1], h = g.h[gy * G + gx];
-			at2(gx, gy, ll);
-			pos[3 * v] = wrap180(ll[0] - org[0]); pos[3 * v + 1] = ll[1] - org[1]; pos[3 * v + 2] = h;
-			uv[2 * v] = (gx - x0) / size; uv[2 * v + 1] = (gy - y0) / size;
-			if (h < hMin) hMin = h; if (h > hMax) hMax = h;
-			gradAt(gx, gy, 1, gr); grad[2 * v] = gr[0]; grad[2 * v + 1] = gr[1];
+		for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) {
+			const gx = cc.x0 + i * cc.step, gy = cc.y0 + j * cc.step, r = j * N1 + i, h = cc.hc[r];
+			xyfToLonLat(c.face, Math.min(1, Math.max(0, (c.ix + gx / W) / n)), Math.min(1, Math.max(0, (c.iy + gy / W) / n)), ll);
+			LX[r] = ll[0]; LY[r] = ll[1];
+			geo[r * 4] = wrap180(ll[0] - org[0]); geo[r * 4 + 1] = ll[1] - org[1]; geo[r * 4 + 2] = h;
+			tex[r * 4] = h; if (h < hMin) hMin = h; if (h > hMax) hMax = h;
 		}
-		// 色と陰影の絵（rgba16float・(S+1)² の角）：r＝標高 m・g, b＝勾配（東・北）。三角形が粗い引いた視点でも、海岸と陰影は画素ごとにこの絵から引く（描く側の地面の FS）
-		// 角ごとの経緯度と高さを 1 度だけ求め、勾配は隣の角との中央差分（縁は片側）＝経緯度の計算は角の数だけ
-		const S = Math.max(1, Math.min(o.texSize ?? 128, size)), N1 = S + 1, step = size / S, tex = new Float32Array(N1 * N1 * 4), LX = new Float64Array(N1 * N1), LY = new Float64Array(N1 * N1);
-		for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) { const gx = x0 + i * step, gy = y0 + j * step, r = j * N1 + i; at2(gx, gy, ll); LX[r] = ll[0]; LY[r] = ll[1]; tex[r * 4] = hAt(gx, gy); }
+		// 勾配（東・北 m/m）：隣の角との中央差分（縁は片側）を、角 → 地面（m）の写像の逆で直す（面の格子は経緯度に対して斜め・極の面では回る）
 		for (let j = 0; j < N1; j++) for (let i = 0; i < N1; i++) {
 			const r = j * N1 + i, ia = r - (i > 0 ? 1 : 0), ib = r + (i < S ? 1 : 0), ja = r - (j > 0 ? N1 : 0), jb = r + (j < S ? N1 : 0), cl = Math.max(1e-6, Math.cos(LY[r] * D2R));
 			const ex = wrap180(LX[ib] - LX[ia]) * cl * M_DEG, nx = (LY[ib] - LY[ia]) * M_DEG, ey = wrap180(LX[jb] - LX[ja]) * cl * M_DEG, ny = (LY[jb] - LY[ja]) * M_DEG;
 			const hx = tex[ib * 4] - tex[ia * 4], hy = tex[jb * 4] - tex[ja * 4], det = ex * ny - ey * nx;
 			if (Math.abs(det) > 1e-9) { tex[r * 4 + 1] = (hx * ny - hy * nx) / det; tex[r * 4 + 2] = (hy * ex - hx * ey) / det; }
 		}
-		// 極の頂点（極の隅のタイルだけ）：極は 1 点でも、経緯度の平面では線＝頂点の経度が 1 つだと、極に触れる三角形の中で経度（＝地面の絵の上の位置）が正しく補間されない
-		// （実機：極点の真上に三角形 1 枚ぶんの丸いにじみ）。極に触れる三角形ごとに極の頂点を写し、経度を残りの頂点の平均にする（raster-hpx.ts の極の扇と同じ考え）
-		let P = pos, GR = grad, UV = uv, SK = m.skirt, TRI = m.tri;
-		{
-			const isPole = (v: number): boolean => Math.abs(org[1] + pos[3 * v + 1]) > 90 - 1e-7, add: number[] = [];
-			let tri: typeof m.tri | null = null;
-			for (let t = 0; t < m.nTri; t++) for (let k = 0; k < 3; k++) {
-				const v = m.tri[3 * t + k];
-				if (!isPole(v)) continue;
-				const a = m.tri[3 * t + (k + 1) % 3], b = m.tri[3 * t + (k + 2) % 3], pa = isPole(a), pb = isPole(b);
-				if (pa && pb) continue;
-				tri ??= m.tri.slice() as typeof m.tri;
-				tri[3 * t + k] = m.nVert + add.length / 2;
-				add.push(v, pa ? pos[3 * b] : pb ? pos[3 * a] : (pos[3 * a] + pos[3 * b]) / 2);
-			}
-			if (tri) {
-				const nV = m.nVert + add.length / 2;
-				P = new Float32Array(nV * 3); P.set(pos); GR = new Float32Array(nV * 2); GR.set(grad); UV = new Float32Array(nV * 2); UV.set(uv); SK = new Uint8Array(nV); SK.set(m.skirt); TRI = tri;
-				for (let i = 0; i < add.length; i += 2) {
-					const v = add[i], w = m.nVert + i / 2;
-					P[3 * w] = add[i + 1]; P[3 * w + 1] = pos[3 * v + 1]; P[3 * w + 2] = pos[3 * v + 2];
-					GR[2 * w] = grad[2 * v]; GR[2 * w + 1] = grad[2 * v + 1]; UV[2 * w] = uv[2 * v]; UV[2 * w + 1] = uv[2 * v + 1]; SK[w] = m.skirt[v];
-				}
-			}
-		}
-		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], pos: P, grad: GR, uv: UV, skirt: SK, idx: TRI, nTri: m.nTri - m.nSkirtTri, nSkirtTri: m.nSkirtTri, hMin, hMax, maxError, tex: f32ToF16(tex), texN: N1 };
+		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], geo, geoN: N1, skirt: o.skirt !== false, nTri: 2 * S * S, hMin, hMax, maxError, tex: f32ToF16(tex), texN: N1 };
 	}
 	return {
 		rawTile: async (order, npix) => { const e = await entry(order, npix); return e && e.stored ? e.raw : null; },

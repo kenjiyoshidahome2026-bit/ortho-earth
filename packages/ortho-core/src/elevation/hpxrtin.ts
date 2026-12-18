@@ -56,6 +56,19 @@ export function createRtin(G: number): Rtin {
 /** 各頂点の誤差（m）＝その頂点（斜辺の中点）を省いた時、斜辺を共有する 2 枚の三角形の中のずれの最大・子の誤差も含む（＝親を省けば子も省く＝割れない）。
  *  exact（既定）＝三角形の中の格子点を全部見て、3 頂点の平面とのずれの最大を取る＝格子のどの点でもメッシュとの差が maxError 以内を保証。
  *  exact:false＝MARTINI の元の速い見積もり（中点と斜辺の両端の平均の差だけ・保証はない） */
+/** 大きさだけの「誤差」：三角形の斜辺の縦横の大きい方（格子の刻み）。rtinMesh(r, これ, c) は、一辺 c の正方形を対角で 2 つに割った揃った格子になる
+ *  （どの標高にも依らない＝格子の大きさごとに 1 度だけ作れば、どのタイルにも使える・rtinHeightAt も同じ格子の面を返す・2026-12-18 Kenji「最初からテッセレーション」） */
+export function rtinSizeErrors(r: Rtin): Float32Array {
+	const { G, coords, nTri, nParent } = r, err = new Float32Array(G * G);
+	for (let i = nTri - 1; i >= 0; i--) {
+		const k = i * 4, ax = coords[k], ay = coords[k + 1], bx = coords[k + 2], by = coords[k + 3];
+		const mx = (ax + bx) >> 1, my = (ay + by) >> 1, cx = mx + my - ay, cy = my + ax - mx, mi = my * G + mx;
+		let e = Math.max(err[mi], Math.abs(bx - ax), Math.abs(by - ay));
+		if (i < nParent) e = Math.max(e, err[((ay + cy) >> 1) * G + ((ax + cx) >> 1)], err[((by + cy) >> 1) * G + ((bx + cx) >> 1)]);
+		err[mi] = e;
+	}
+	return err;
+}
 /** 水平のずれ（曲がった縁の弦の食い違い）の重み。隣と段が違う縁では T 字の隙間として見える＝高さのずれより重く数える */
 export const HORIZ_K = 4;
 export function rtinErrors(r: Rtin, h: ArrayLike<number>, opts: { exact?: boolean; /** 格子点の水平の位置（m・接平面の東・北）。渡すと、ずれを水平も込みの 3 次元の距離で測る（曲がった縁の弦の食い違い＝隣と段が違う縁の T 字の隙間） */ x?: ArrayLike<number>; y?: ArrayLike<number> } = {}): Float32Array {
@@ -205,3 +218,15 @@ export function hpxTileMesh(px: ArrayLike<number>, W: number, maxError: number, 
 	const m = rtinMesh(r, rtinErrors(r, h, { exact: opts.exact }), maxError);
 	return { h, mesh: opts.skirt === false ? m : rtinSkirt(m, W + 1) };
 }
+
+/** 揃った格子の網（n＝一辺の角の数＝2 の冪＋1）：どのタイルも同じ 1 枚（GPU が「位置と高さの絵」から頂点を読む・2026-12-18 Kenji「地形の網を CPU で作らない」）。
+ *  三角形は rtinMesh(createRtin(n), rtinSizeErrors(…), 0.5)＝rtinGridHeightAt と同じ面。skirt＝縁に垂らす壁を足す（頂点の skirt＝1） */
+const gridMeshes = new Map<string, RtinMesh & { skirt: Uint8Array; nSkirtTri: number }>(), gridErrs = new Map<number, { r: Rtin; err: Float32Array }>();
+function gridErr(n: number): { r: Rtin; err: Float32Array } { let g = gridErrs.get(n); if (!g) { const r = createRtin(n); gridErrs.set(n, g = { r, err: rtinSizeErrors(r) }); } return g; }
+export function rtinGridMesh(n: number, skirt = true): RtinMesh & { skirt: Uint8Array; nSkirtTri: number } {
+	const key = `${n}/${skirt ? 1 : 0}`; let m = gridMeshes.get(key);
+	if (!m) { const { r, err } = gridErr(n), m0 = rtinMesh(r, err, 0.5); m = skirt ? rtinSkirt(m0, n) : { ...m0, skirt: new Uint8Array(m0.nVert), nSkirtTri: 0 }; gridMeshes.set(key, m); }
+	return m;
+}
+/** 揃った格子の網（rtinGridMesh）の面の高さ：hc＝n² の角の高さ・(x, y)＝角の座標（0..n−1・小数可） */
+export function rtinGridHeightAt(hc: ArrayLike<number>, n: number, x: number, y: number): number { return rtinHeightAt(hc, gridErr(n).err, n, 0.5, x, y); }

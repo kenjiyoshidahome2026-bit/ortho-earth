@@ -118,9 +118,15 @@ ok(m && m.mesh.nTri > 0 && m.mesh.nTri < m0.mesh.nTri && m0.mesh.nTri <= 2 * (W 
 // 地面の 1 枚（patch）＝ベクタのタイルと同じ番地：頂点の高さ＝角の格子・surfaceHeight が三角形の面と一致・束より細かい番地は祖先の窓・縁は隣と同じ高さ
 {
 	const { nestToLonLat, hpxNeighbors } = await import("../src/healpix.ts");
+	// 地面の 1 枚は網を持たない（2026-12-18）：描く側と同じく、共有の揃った格子（rtinGridMesh）を位置と高さの絵（geo）で張って、頂点の並びに直して確かめる
+	const { rtinGridMesh } = await import("../src/elevation/hpxrtin.ts"), { f16ToF32: h16 } = await import("../src/gpu/f16.ts");
+	const expand = p => { if (!p) return p; const n = p.geoN, m = rtinGridMesh(n, p.skirt), nv = m.nVert, pos = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), grad = new Float32Array(nv * 2);
+		for (let v = 0; v < nv; v++) { const i = m.xy[2 * v], j = m.xy[2 * v + 1], r = (j * n + i) * 4; pos[3 * v] = p.geo[r]; pos[3 * v + 1] = p.geo[r + 1]; pos[3 * v + 2] = p.geo[r + 2]; uv[2 * v] = i / (n - 1); uv[2 * v + 1] = j / (n - 1); grad[2 * v] = h16(p.tex[r + 1]); grad[2 * v + 1] = h16(p.tex[r + 2]); }
+		const nT = m.tri.length / 3; return { ...p, pos, uv, grad, idx: m.tri, skirt: m.skirt, nTri: nT - m.nSkirtTri, nSkirtTri: m.nSkirtTri }; };
+	const patchX = async (...a) => expand(await dem.patch(...a));
 	const bary = (P, w) => [0, 1, 2].map(i => w[0] * P[0][i] + w[1] * P[1][i] + w[2] * P[2][i]);
 	const check = async (order, npix, me, o = {}) => {
-		const p = await dem.patch(order, npix, me, o); let worst = 0, inside = true;
+		const p = await patchX(order, npix, me, o); let worst = 0, inside = true;
 		for (let t = 0; t < p.nTri; t++) {
 			const P = [0, 1, 2].map(j => { const v = p.idx[t * 3 + j]; return [p.origin[0] + p.pos[3 * v], p.origin[1] + p.pos[3 * v + 1], p.pos[3 * v + 2]]; });
 			const c = bary(P, [0.5, 0.3, 0.2]);
@@ -154,7 +160,7 @@ ok(m && m.mesh.nTri > 0 && m.mesh.nTri < m0.mesh.nTri && m0.mesh.nTri <= 2 * (W 
 	// 点の束（surfaceHeights）＝タイル 1 枚ぶんをまとめて：1 点ずつの surfaceHeight と同じ値・標高の無い番地は null
 	{
 		for (const [order, npix] of [[TOP, n3], [TOP + 2, deep]]) {
-			const p = await dem.patch(order, npix, 5), lons = [], lats = [];
+			const p = await patchX(order, npix, 5), lons = [], lats = [];
 			for (let t = 0; t < Math.min(p.nTri, 40); t++) { const P = [0, 1, 2].map(j => { const v = p.idx[t * 3 + j]; return [p.origin[0] + p.pos[3 * v], p.origin[1] + p.pos[3 * v + 1]]; }); lons.push((P[0][0] + P[1][0] + P[2][0]) / 3); lats.push((P[0][1] + P[1][1] + P[2][1]) / 3); }
 			const hs = await dem.surfaceHeights(order, npix, lons, lats, 5); let worst = 0;
 			for (let i = 0; i < lons.length; i++) worst = Math.max(worst, Math.abs(hs[i] - await dem.surfaceHeight(lons[i], lats[i], 5, { order })));
@@ -163,10 +169,10 @@ ok(m && m.mesh.nTri > 0 && m.mesh.nTri < m0.mesh.nTri && m0.mesh.nTri <= 2 * (W 
 	}
 	const fj = P_FINE * 4 + 1, cF = await check(FINE, fj, 0.25), cC = await check(FINE, fj, 0.25, { maxOrder: TOP });
 	ok(cF.p.demOrder === FINE && cC.p.demOrder === TOP && cF.worst < 0.2 && cC.worst < 0.2, `patch：細かい段が在る所はその段・maxOrder で抑えると祖先の窓（${cF.p.demOrder}/${cC.p.demOrder}・差 ${cF.worst.toExponential(1)}/${cC.worst.toExponential(1)}）`);
-	const gone = await dem.patch(TOP, P_GONE * 4 + 2, 5);
+	const gone = await patchX(TOP, P_GONE * 4 + 2, 5);
 	ok(gone && gone.demOrder === TOP - 1, "patch：束に無いタイル＝親の窓");
 	// 縁：隣のタイル（同じ段）と、縁の上の頂点の高さが同じ（誤差 0＝全部の格子点が頂点）
-	const edgeH = async npix => { const p = await dem.patch(TOP, npix, 0, { skirt: false }), m = new Map(); for (let v = 0; v < p.pos.length / 3; v++) m.set(`${(p.origin[0] + p.pos[3 * v]).toFixed(6)},${(p.origin[1] + p.pos[3 * v + 1]).toFixed(6)}`, p.pos[3 * v + 2]); return m; };
+	const edgeH = async npix => { const p = await patchX(TOP, npix, 0, { skirt: false }), m = new Map(); for (let v = 0; v < p.pos.length / 3; v++) m.set(`${(p.origin[0] + p.pos[3 * v]).toFixed(6)},${(p.origin[1] + p.pos[3 * v + 1]).toFixed(6)}`, p.pos[3 * v + 2]); return m; };
 	const A = await edgeH(n3); let shared = 0, diff = 0;
 	for (const nb of hpxNeighbors(TOP, n3)) { const B = await edgeH(nb); for (const [k, h] of B) if (A.has(k)) { shared++; diff = Math.max(diff, Math.abs(A.get(k) - h)); } }
 	ok(shared >= 4 * W && diff < 1e-3, `patch：隣と分け合う縁の頂点 ${shared} 個の高さが一致（差 ${diff.toExponential(1)} m）`);
