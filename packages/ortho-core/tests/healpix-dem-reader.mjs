@@ -146,8 +146,10 @@ ok(m && m.mesh.nTri > 0 && m.mesh.nTri < m0.mesh.nTri && m0.mesh.nTri <= 2 * (W 
 	// 陰影・段彩の材料（hf）：標高の束の格子をそのままの細かさで（窓の一辺＋1）・角の格子（hq）は hf を間引いた点＝同じ高さ（16 bit の刻みの内）
 	for (const [p, name, F] of [[a.p, "段 3", W + 1], [b.p, "祖先の窓", (W >> 2) + 1]]) {
 		const S = p.geoN - 1, st = (F - 1) / S; let worst = 0;
-		for (let j = 0; j <= S; j++) for (let i = 0; i <= S; i++) worst = Math.max(worst, Math.abs((p.hfBase + p.hfStep * p.hf[(j * st) * F + i * st]) - (p.hBase + p.hStep * p.hq[j * p.geoN + i])));
-		ok(p.hfN === F && p.hf.length === F * F && Number.isInteger(st) && worst <= p.hfStep + p.hStep, `patch の hf（${name}）：${F}²・角の格子と同じ高さ（差 ${worst.toExponential(1)}）`);
+		// hf は外側に 1 周足した (F+2)²（窓の角 (i, j)＝hf の (i+1, j+1)）
+		for (let j = 0; j <= S; j++) for (let i = 0; i <= S; i++) worst = Math.max(worst, Math.abs((p.hfBase + p.hfStep * p.hf[(j * st + 1) * (F + 2) + i * st + 1]) - (p.hBase + p.hStep * p.hq[j * p.geoN + i])));
+		let ringOk = true; for (let k = 0; k < F + 2; k++) for (const r of [k, (F + 1) * (F + 2) + k, k * (F + 2), k * (F + 2) + F + 1]) if (!(p.hf[r] < 65535)) ringOk = false;
+		ok(p.hfN === F && p.hf.length === (F + 2) * (F + 2) && Number.isInteger(st) && worst <= p.hfStep + p.hStep && ringOk, `patch の hf（${name}）：(${F}+2)²・角の格子と同じ高さ（差 ${worst.toExponential(1)}）・外の 1 周に穴なし`);
 	}
 	// 色と陰影の絵（tex）：角の格子の高さ（f16）・頂点の uv の所の値＝頂点の高さ・勾配も頂点と同じ向き
 	{

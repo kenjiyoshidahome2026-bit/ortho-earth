@@ -3452,13 +3452,14 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const pt = device.createTexture({ size: [cn, cn], format: "rg32float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
 		device.queue.writeTexture({ texture: pt }, cbuf.buffer, { offset: cbuf.byteOffset, bytesPerRow: rowC, rowsPerImage: cn }, [cn, cn]);
 		// 陰影・段彩の材料（r16uint・hfN²）＝地面の色の絵を焼く時に GPU が陰影と段彩を描く（bakeGroundCols）
-		const hn = p.hf && p.hfN && p.hf.length >= p.hfN * p.hfN ? p.hfN : 0;
+		// hf は外側に 1 周足した (hfN+2)²（隣のタイルの角＝縁でも中央差分の勾配・2026-12-19）。hfN＝窓の一辺の角の数（GPU の R.a.x）
+		const hn = p.hf && p.hfN && p.hf.length >= (p.hfN + 2) * (p.hfN + 2) ? p.hfN : 0, hp = hn + 2;
 		let hf: GPUTexture | null = null;
 		if (hn) {
-			const rowH = Math.ceil(hn * 2 / 256) * 256;
-			let hb: Uint16Array = p.hf!; if (rowH !== hn * 2) { hb = new Uint16Array(rowH / 2 * hn); for (let r = 0; r < hn; r++) hb.set(p.hf!.subarray(r * hn, (r + 1) * hn), r * rowH / 2); }
-			hf = device.createTexture({ size: [hn, hn], format: "r16uint", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-			device.queue.writeTexture({ texture: hf }, hb.buffer, { offset: hb.byteOffset, bytesPerRow: rowH, rowsPerImage: hn }, [hn, hn]);
+			const rowH = Math.ceil(hp * 2 / 256) * 256;
+			let hb: Uint16Array = p.hf!; if (rowH !== hp * 2) { hb = new Uint16Array(rowH / 2 * hp); for (let r = 0; r < hp; r++) hb.set(p.hf!.subarray(r * hp, (r + 1) * hp), r * rowH / 2); }
+			hf = device.createTexture({ size: [hp, hp], format: "r16uint", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+			device.queue.writeTexture({ texture: hf }, hb.buffer, { offset: hb.byteOffset, bytesPerRow: rowH, rowsPerImage: hp }, [hp, hp]);
 		}
 		// 穴（海など）の所の高さ＝束に在る祖先の格子（r16uint・hfAN²）。CPU で穴を埋めない（2026-12-18）
 		const an = hn && p.hfA && p.hfAN && p.hfA.length >= p.hfAN * p.hfAN ? p.hfAN : 0;
@@ -3476,7 +3477,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		let tbuf: Uint16Array = tdata; if (rowB !== tn * 8) { tbuf = new Uint16Array(rowB / 2 * tn); for (let r = 0; r < tn; r++) tbuf.set(tdata.subarray(r * tn * 4, (r + 1) * tn * 4), r * rowB / 2); }
 		device.queue.writeTexture({ texture: tex }, tbuf.buffer, { offset: tbuf.byteOffset, bytesPerRow: rowB, rowsPerImage: tn }, [tn, tn]);
 		const mesh = groundGridOf(gn, p.skirt), [ko, kn] = d.key.split("/").map(Number), cl = cellOf(ko, kn);
-		const bytes = gn * gn * 2 + cn * cn * 8 + tn * tn * 8 + hn * hn * 2 + an * an * 2; groundBytes += bytes;
+		const bytes = gn * gn * 2 + cn * cn * 8 + tn * tn * 8 + (hn ? hp * hp * 2 : 0) + an * an * 2; groundBytes += bytes;
 		const ptView = pt.createView(), relBG = hf ? device.createBindGroup({ layout: bglRelT, entries: [{ binding: 0, resource: hf.createView() }, { binding: 1, resource: ptView }, { binding: 2, resource: hfA ? hfA.createView() : relDummyAView }] }) : null;
 		const t: GroundTile = { cn, hf, hfN: hn, hfBase: p.hfBase ?? 0, hfStep: p.hfStep ?? 1, hfA, hfAN: an, hfABase: p.hfABase ?? 0, hfAStep: p.hfAStep ?? 1, demOrder: p.demOrder ?? ko, relBG, hl, hBase: p.hBase, hStep: p.hStep, face: cl.face, ix: cl.ix, iy: cl.iy, order: ko, nc: gn, pt, ptView, mesh, skirtM: p.skirtM ?? 60, tex, texView: tex.createView(), bg: null as unknown as GPUBindGroup, count: mesh.count, origin: [p.origin[0], p.origin[1]], bytes, geo: groundTileGeo(ko, kn), col: null };
 		groundTileBG(t);
