@@ -13,6 +13,8 @@ export default {
 		h.set("X-Content-Type-Options", "nosniff");
 		h.set("Referrer-Policy", "strict-origin-when-cross-origin");
 		h.set("X-Robots-Tag", "noindex, nofollow");
+		// 部品（/assets/）は名前に中身の印が入る＝同じ名前の中身は変わらない。既定は max-age=0（使うたびにサーバーへ確かめ直す）で、worker が部品を 1 段読むたびに 1 往復かかっていた（2026-12-18）
+		if (res.status === 200 && url.pathname.startsWith("/unmap-equaltiles/assets/")) h.set("Cache-Control", "public, max-age=31536000, immutable");
 		return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
 	},
 };

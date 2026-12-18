@@ -77,8 +77,12 @@ if (card) {
 }
 
 (async () => {
+	// 地球儀の本体と保存の続きは、言葉の表・端末の一覧を待たずに先に読み始める（2026-12-18）：1 つずつ待って順に読むと、本体を読み始めるのが開いて約 2 秒後だった
+	const globeP = import("@ortho-earth/globe"), saveRunP = import("./save-run.ts");
+	globeP.catch(() => {}); saveRunP.catch(() => {});   // 失敗は下の await で受ける
 	const { setLang, getLang, isRTL } = await import("@ortho-earth/globe/i18n.js");
 	await setLang();
+	const localP: Promise<LocalState> = listLocal().catch(e => { console.warn("[unmap-equaltiles] cannot list local files", e); return { files: { osm: [], plus: [], dem: [], bld: [] }, areas: [], hasIndex: { osm: false, plus: false, dem: false, bld: false } }; });   // 地名の表と一緒に（待つのは下）
 	document.documentElement.lang = getLang(); document.documentElement.dir = isRTL() ? "rtl" : "ltr";
 	// 地名の言語の表（地名の束の names/<lang>.json・wikidata → 名前）。無い・読めない＝表なし（土地の名前か英語）
 	if (getLang() !== "en" && NAMES !== "local" && SRC.plus) {
@@ -92,7 +96,7 @@ if (card) {
 		setNameLang(getLang(), tab);
 	} else setNameLang(getLang(), null);
 	// 端末に保存したセル（OPFS）＝束ごとに面の道を集め、読み口の URL に印を付ける
-	const local: LocalState = await listLocal().catch(e => { console.warn("[unmap-equaltiles] cannot list local files", e); return { files: { osm: [], plus: [], dem: [], bld: [] }, areas: [], hasIndex: { osm: false, plus: false, dem: false, bld: false } }; });
+	const local: LocalState = await localP;
 	const tilesUrl = localUrl(SRC.tiles, "osm", local, ONLINE), plusUrl = SRC.plus ? localUrl(SRC.plus, "plus", local, ONLINE) : null, bldUrl = SRC.bld ? localUrl(SRC.bld, "bld", local, ONLINE) : null, gsiUrl = SRC.gsi, gsiBldUrl = SRC.gsiBld   /* 端末への保存はまだ（地理院の束は R2 に置いた後）*/, demUrl = SRC.dem ? localUrl(SRC.dem, "dem", local, ONLINE) : null;
 	const panel = card?.querySelector(".local") as HTMLElement | null;
 	let justSaved: string | null = null;
@@ -100,7 +104,7 @@ if (card) {
 	if (justSaved) showCard(true);
 	// 閉じて始めるので、続きの保存がある・束が新しくなった時は札を開いて知らせる
 	let openPicker: ((start: "here" | "view") => void) | null = null, showCells: ((cells: number[]) => void) | null = null;   // 地球儀ができてから結ぶ
-	const { pendingSave, discardSave, runSave } = await import("./save-run.ts");
+	const { pendingSave, discardSave, runSave } = await saveRunP;
 	const pending = await pendingSave().catch(() => null);
 	let update: { count: number; run(): void } | null = null;   // 束が新しくなった範囲（版の確かめ）
 	const mountPanel = () => panel && mountLocalPanel(panel, local, {
@@ -137,7 +141,7 @@ if (card) {
 	const bldEdge = q01("bldedge", BUILDINGS_EDGE), bldAlpha = q01("bldop", BUILDINGS_ALPHA);   // ?bldedge=0..1＝建物の輪郭線の濃さ・?bldop=0..1＝建物の不透明度（Kenji 2026-12-05「建物のエッジを効かせてオパシティを下げるのもあり」・まず URL で試す）
 	const shade = +(Q.get("shade") ?? SHADE), hypsoQ = Q.get("hypso"), hypso = hypsoQ != null && hypsoQ !== "" && Number.isFinite(+hypsoQ) ? Math.min(1, +hypsoQ) : HYPSO;
 	try {
-		const { createGlobe } = await import("@ortho-earth/globe");
+		const { createGlobe } = await globeP;
 		// 出典は束の目録の文（日本が地理院の版か GEL の版かで変わる）。目録が 2.5 秒で来なければ決まった文で始める
 		const demAttr = demProbe ? await Promise.race([demProbe.then(r => r.attribution ?? null), new Promise<null>(ok => setTimeout(ok, 2500, null))]) : null;
 		// ?terr=r3＝地形だけ前の 3 水準（R90/R10/R01・エンジンの既定の標高）へ戻す＝見比べ用（2026-12-09）。段彩と陰影は EqualTiles のまま
