@@ -19,7 +19,7 @@ import type { TileGeomMessage, TileRequest, TileResponse } from "../worker-msg.t
 
 let style: Style | null = null, need: Set<string> | null = null, coverage: number[] | null = null, encoding = "mvt", drape = true, noLabels = false, bldMinZ = 14, lineSub = 0, lineSimp = 0, lineSimpMaxZ = 99;   // need＝styleが参照する source-layer 集合（未参照層は decode 省略）。coverage＝配信圏 bbox。encoding＝タイルの形式（mvt｜mlt・#88）。drape＝線の細分（地形の有無・§3.2）
 let geomPort: MessagePort | null = null;   // scene worker への直送口（init で main から）＝geometry を main に通さない（Android の main 停止＝大きな荷の受け取り・2026-11-04）
-let hpx: Promise<import("../hpxbuild.ts").HpxTileBuilder> | null = null, demClient: MessagePort | null = null;   // demClient＝線・建物の高さを頼む口（hpxDemClient）   // EqualTiles の組み役（hpxInit で）
+let hpx: Promise<import("../hpxbuild.ts").HpxTileBuilder> | null = null;   // EqualTiles の組み役（hpxInit で）
 let groundBudget = 0, groundReady: Promise<void> | null = null;   // 標高の口の控えの予算と支度（予算を決めた）＝基図の組み役もこれを待ってから読み口を作る（同じ読み口・同じ控え）
 let demPeers: { me: number; ports: (MessagePort | null)[] } | null = null;   // 標高の復号済みを貸し借りする仲間（demPeers）＝読み口を作る前に渡す
 const groundSetup = (): Promise<void> => groundReady ??= groundBudget || demPeers ? import("../hpxground-serve.ts").then(h => { if (groundBudget) h.setSharedHpxDemBudget(groundBudget); if (demPeers) h.setHpxDemPeers(demPeers.me, demPeers.ports); }, () => {}) : Promise.resolve();
@@ -43,17 +43,16 @@ self.onmessage = async (e: MessageEvent<TileRequest>) => {
 		return;
 	}
 	if (m.type === "demPeers") { demPeers = { me: m.me, ports: m.ports }; return; }
-	if (m.type === "hpxDemClient") { demClient = m.port; return; }
 	if (m.type === "abort") { const a = aborts.get(m.id); if (a) a.abort(); return; }
 	if (m.type === "hpxIndexSeed") { seedHpxIndex(m.base, m.json); return; }   // main が読んだ目録（下の hpxInit で告げた置き場）
-	if (m.type === "hpxInit") { for (const b of m.seedIndex ?? []) awaitHpxIndex(b); hpx = groundSetup().then(() => import("../hpxbuild.ts")).then(h => h.createHpxBuilder(m, demClient)); hpx.catch(() => {}); return; }   // EqualTiles の組み役（読み口ごと動的 import＝使う頁だけが読む）
+	if (m.type === "hpxInit") { for (const b of m.seedIndex ?? []) awaitHpxIndex(b); hpx = groundSetup().then(() => import("../hpxbuild.ts")).then(h => h.createHpxBuilder(m)); hpx.catch(() => {}); return; }   // EqualTiles の組み役（読み口ごと動的 import＝使う頁だけが読む）
 	if (m.type === "hpxIndex") { hpx?.then(b => b.seed?.(m.index, m.which), () => {}); return; }   // main が読んだ目録（hpx の仕事より先に着く＝先に then が走る）
 	if (m.type === "hpx") {   // EqualTiles の 1 枚：取る→解く→組む。幾何は scene worker へ直送・main には原点と注記だけ
 		const ac = new AbortController(); aborts.set(m.id, ac);
 		const lag = m.ta != null ? Math.max(0, performance.timeOrigin + performance.now() - m.ta) : undefined;   // 受け取るまでの待ち＝この worker の手が塞がっていた分
 		try {
 			if (!hpx) throw new Error("hpx: not initialised");
-			const p = await (await hpx)(m.order, m.npix, m.kind, m.s, ac.signal, !!m.flat);
+			const p = await (await hpx)(m.order, m.npix, m.kind, m.s, ac.signal);
 			if (ac.signal.aborted) throw new Error("aborted");
 			if (!p) { self.postMessage({ id: m.id, ok: true, empty: true, origin: [0, 0], labels: [], z: m.order + 3, bytes: 0 } satisfies TileResponse); return; }
 			const hasB = !!p.buildings, buildings = m.buildings && m.kind !== "u" ? p.buildings : null;

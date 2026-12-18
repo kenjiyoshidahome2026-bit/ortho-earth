@@ -1,12 +1,10 @@
 // t-hpx-tunnel: トンネルを坑口と坑口を結ぶ直線の高さで描く（2026-12-17・Kenji「入口と出口を標高差を少なく結んでほしい」）。
 // 守るもの＝①焼き：トンネルの way を端と端でつなぎ、まとまりの端を坑口にする（道と鉄道は別・9 つ以上は way ごと） ②属性 tun の形
 // ③読む側：点を坑口 A→B へ投影した高さ（縁で切れても同じ点は同じ高さ）・坑口 3 つ以上は近い 2 つ ④build.ts：トンネルの層の線分に hab（m＋HAB_BIAS）・坑口の無い地物は 0
-// ⑤bakeLineHeights（?ground=tiles）が坑口の高さを地面で上書きしない
 // node tests/hpx-tunnel.mjs
 const { tunnelPortals, tunnelAttr } = await import("../scripts/lib/tunnel-portals.mjs");
 const { parseTunnelPortals, tunnelHeightAt } = await import("../src/tunnel.ts");
 const { buildTileDrawList } = await import("../src/build.ts");
-const { bakeLineHeights } = await import("../src/hpxbuild.ts");
 const { HAB_BIAS } = await import("../src/scene.ts");
 let fails = 0; const ok = (c, m) => { if (!c) { console.error("✗", m); fails++; } else console.log("✓", m); };
 const near = (a, b, e = 1e-3) => Math.abs(a - b) < e;
@@ -73,12 +71,6 @@ const near = (a, b, e = 1e-3) => Math.abs(a - b) < e;
 	ok(good > 0 && bad === 0, `坑口のある地物＝坑口の間の直線の高さ＋HAB_BIAS（${good} 本）`);
 	ok(zero > 0, "坑口の無い地物の線分は 0（地面の標高を引く）");
 	ok(r && !r.hab, "トンネルでない層は hab を持たない");
-	// bakeLineHeights（?ground=tiles）は坑口の高さを残す
-	const before = Float32Array.from(t.hab);
-	await bakeLineHeights(p, ORDER, home, { dem: { index: async () => ({ width: 512 }), surfaceHeights: async (o, n, lons) => new Float32Array(lons.length).fill(3000) } }, new Set([t.li]));
-	let kept = true, filled = true; for (let i = 0; i < before.length; i++) { if (before[i] > 0 && t.hab[i] !== before[i]) kept = false; if (before[i] === 0 && !(t.hab[i] > 0)) filled = false; }
-	ok(kept, "地面の高さを焼いても坑口から決めた高さは残る");
-	ok(filled, "坑口の無い線分も高さが付く（ほかの線と同じ）");
 }
 {
 	// 焼き（bake-healpix-osm.mjs）の通し：way 3 本に割れた道のトンネル＋地上の道を流し、坑口の地面の高さ（--ground-dem）を tun に付けて切るか

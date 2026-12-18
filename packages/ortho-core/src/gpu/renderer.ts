@@ -3127,7 +3127,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		fillI: { buf: null, bytes: 0 } as MDPool,   // index u32（値はプール絶対頂点番号＝upload 時に再ベース済み）
 		bldV: { buf: null, bytes: 0 } as MDPool,    // 建物頂点 24B: pos f32×3 + shade f32 + anchor f32×2
 		line: { buf: null, bytes: 0 } as MDPool,    // 線分 32B＝8×u32（storage）
-		lineH: { buf: null, bytes: 0 } as MDPool,   // 線分ごとの焼いた高さ 8B＝f32×2（storage・線分プールと同じ番号・0＝焼いていない＝hpxbuild.ts の bakeLineHeights）
+		lineH: { buf: null, bytes: 0 } as MDPool,   // 線分ごとの焼いた高さ 8B＝f32×2（storage・線分プールと同じ番号・0＝焼いていない＝tunnel.ts の writeTunnelHab）
 		fillQ: { buf: null, bytes: 0 } as MDPool,   // タイルの中の座標の頂点 8B: u16×2 + col u8×4（tilelocal.ts）
 		lineQ: { buf: null, bytes: 0 } as MDPool,   // タイルの中の座標の線分 24B＝6×u32（storage）
 		lineHQ: { buf: null, bytes: 0 } as MDPool,  // lineQ の線分ごとの焼いた高さ（lineH と同じ）

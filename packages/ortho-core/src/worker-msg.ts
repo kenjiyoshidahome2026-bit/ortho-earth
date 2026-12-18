@@ -27,17 +27,15 @@ export interface TileHpxIndexSeedRequest { type: "hpxIndexSeed"; base: string; j
 /** main が読んだ EqualTiles の目録（index.json の中身）を配る＝worker ごとに取り直さない。which＝足しの束 */
 export interface TileHpxIndexRequest { type: "hpxIndex"; index: import("./healpix-vt-src.ts").HpxVtIndex; which?: "extra" | number }
 /** main → tile worker：EqualTiles のタイル 1 枚（kind＝e 普通・b 建物だけ・u 下敷き＝s 番目）。buildings＝建物の幾何も預ける */
-export interface TileHpxRequest { type: "hpx"; id: number; order: number; npix: number; kind: HpxBuildKind; s: number; buildings: boolean; /** 線の高さを焼かない（HpxTileBuilder の flat） */ flat?: boolean; /** 頼んだ時刻（performance.timeOrigin＋now・ms）＝worker が受け取るまでの待ち（lag）を測る */ ta?: number }
+export interface TileHpxRequest { type: "hpx"; id: number; order: number; npix: number; kind: HpxBuildKind; s: number; buildings: boolean; /** 頼んだ時刻（performance.timeOrigin＋now・ms）＝worker が受け取るまでの待ち（lag）を測る */ ta?: number }
 /** main → tile worker：標高（DEM）の頼みの口（2026-12-10・Kenji「DEM も共通の worker で」）。この port に届く hpxground-remote の頼みに、この worker の読み口（基図の高さ焼きと同じ控え）で答える。
  *  cacheBytes＝この worker の標高の控えの予算（全体を worker の本数で割った分・最初の 1 回だけ効く） */
 export interface TileGroundPortRequest { type: "groundPort"; port: MessagePort; cacheBytes?: number }
-export type TileRequest = TileInitRequest | TileSetStyleRequest | TileAbortRequest | TileBuildRequest | TileHpxInitRequest | TileHpxIndexRequest | TileHpxIndexSeedRequest | TileHpxRequest | TileGroundPortRequest | TileHpxDemClientRequest | TileDemPeersRequest;
-/** 基図の組み役が線・建物の高さを頼む口（main の標高の共通の列へ・2026-12-18） */
-export interface TileHpxDemClientRequest { type: "hpxDemClient"; port: MessagePort }
+export type TileRequest = TileInitRequest | TileSetStyleRequest | TileAbortRequest | TileBuildRequest | TileHpxInitRequest | TileHpxIndexRequest | TileHpxIndexSeedRequest | TileHpxRequest | TileGroundPortRequest | TileDemPeersRequest;
 /** 標高の復号済みを worker の間で貸し借りする口（2026-12-18）：me＝この worker の番号・ports＝仲間への口（番号順・自分の所は null） */
 export interface TileDemPeersRequest { type: "demPeers"; me: number; ports: (MessagePort | null)[] }
 /** タイル 1 枚の worker 内の時間（ms・計器 e＝`docs/notes/vt-perf-plan.md` §2）：fetch＝取得＋復号（fetchMVT）・build＝組み立て（buildTilePayload）。main が要求→応答の往復から待ち時間を引き算する */
-export interface TileTimings { fetch: number; build: number; /** EqualTiles：線・建物へ地面の高さを焼いた分（ms・標高の取り寄せ込み） */ bake?: number; /** EqualTiles：fetch のうち通信（ms・束を重ねた時は長い方） */ net?: number; /** 同・解読（ms） */ dec?: number; /** fetch のうち解読の分（ms） */ decode?: number; /** 解読器に渡した大きさ（kB・PMTiles は展開後） */ kb?: number; /** EqualTiles：main が頼んでから worker が受け取るまで（ms）＝その worker が他の仕事で塞がっていた待ち */ lag?: number; /** EqualTiles：タイルの前に標高タイルを読んだ時間（ms・DEM を先に） */ dem?: number }
+export interface TileTimings { fetch: number; build: number; /** EqualTiles：fetch のうち通信（ms・束を重ねた時は長い方） */ net?: number; /** 同・解読（ms） */ dec?: number; /** fetch のうち解読の分（ms） */ decode?: number; /** 解読器に渡した大きさ（kB・PMTiles は展開後） */ kb?: number; /** EqualTiles：main が頼んでから worker が受け取るまで（ms）＝その worker が他の仕事で塞がっていた待ち */ lag?: number; /** EqualTiles：タイルの前に標高タイルを読んだ時間（ms・DEM を先に） */ dem?: number }
 /** tile worker → main：成功＝描画の荷（op 列・建物の typed array は transfer）。t＝worker 内の時間（計器 e） */
 /** dl・buildings＝scenePort の無い旧経路だけ main に来る。direct＝geometry は scenePort で scene worker へ直送済み（main は commit を送るだけ・2026-11-04） */
 export interface TileOkResponse extends Omit<TilePayload, "dl" | "buildings"> { id: number; ok: true; error?: undefined; t?: TileTimings; dl?: TilePayload["dl"]; buildings?: BuildingsGeom | null; direct?: boolean; /** "hpx" の答え：空のタイル（幾何は送っていない）・建物を持つ */ empty?: boolean; hasB?: boolean }
@@ -73,7 +71,7 @@ export interface SceneDrawBld { firsts: Int32Array<ArrayBuffer>; counts: Int32Ar
 /** scene worker → render worker（直結ポート・FIFO＝grow → up → dl の順が崩れない） */
 export type ScenePortMessage =
 	| { type: "grow"; pool: ScenePoolName; units: number }
-	| { type: "up"; key: string; fill?: { base: number; buf: ArrayBuffer }; /** タイルの中の座標のタイル（tilelocal.ts）：塗りの頂点（8B）・線分（6 語）・位置の格子（(K+1)²×2 の f32） */ fillQ?: { base: number; buf: ArrayBuffer }; bldQ?: { base: number; buf: ArrayBuffer }; lineQ?: { base: number; arr: Uint32Array<ArrayBuffer> }; ctl?: { base: number; arr: Float32Array<ArrayBuffer> }; idx?: { base: number; arr: Uint32Array<ArrayBuffer> }; line?: { base: number; arr: Uint32Array<ArrayBuffer> }; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分・hpxbuild.ts の bakeLineHeights） */ lineH?: Float32Array<ArrayBuffer>; bld?: { base: number; arr: Float32Array<ArrayBuffer> }; rows?: [number, string, string[], unknown[], number, number?][] }   // rows＝新しい表の行・色か半幅が変わった行 [通しの行, 層 id, 鍵の名, 組, 焼いた色（RGBA8 の語）, 焼いた線の半幅（表に置ける線幅の層＝段 2b）]（paint 表の (b) 類）
+	| { type: "up"; key: string; fill?: { base: number; buf: ArrayBuffer }; /** タイルの中の座標のタイル（tilelocal.ts）：塗りの頂点（8B）・線分（6 語）・位置の格子（(K+1)²×2 の f32） */ fillQ?: { base: number; buf: ArrayBuffer }; bldQ?: { base: number; buf: ArrayBuffer }; lineQ?: { base: number; arr: Uint32Array<ArrayBuffer> }; ctl?: { base: number; arr: Float32Array<ArrayBuffer> }; idx?: { base: number; arr: Uint32Array<ArrayBuffer> }; line?: { base: number; arr: Uint32Array<ArrayBuffer> }; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分・トンネルだけ・tunnel.ts） */ lineH?: Float32Array<ArrayBuffer>; bld?: { base: number; arr: Float32Array<ArrayBuffer> }; rows?: [number, string, string[], unknown[], number, number?][] }   // rows＝新しい表の行・色か半幅が変わった行 [通しの行, 層 id, 鍵の名, 組, 焼いた色（RGBA8 の語）, 焼いた線の半幅（表に置ける線幅の層＝段 2b）]（paint 表の (b) 類）
 	| { type: "dl"; slot: string; sig: unknown; origin: number[]; layers: SceneDrawLayer[]; bld: SceneDrawBld[] | null }
 	| { type: "scene"; slot: string; scene: MergedScene }
 	| { type: "relayCtl"; msg: unknown };
