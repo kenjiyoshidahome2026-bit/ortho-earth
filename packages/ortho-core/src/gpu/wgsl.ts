@@ -71,6 +71,12 @@ fn gndUV0(uv: vec2f, fx: f32, sp: f32) -> vec2f {
 	return t;
 }
 `;
+/** 位置の格子（ctl）の升を逆対角で割った三角形の一次（hpxCtlTri と同じ・hpxdem.ts の説明） */
+const CTL_TRI_WGSL = /* wgsl */`fn ctlTri(p00: vec2f, p10: vec2f, p01: vec2f, p11: vec2f, f: vec2f) -> vec2f {
+	if (f.x + f.y <= 1.0) { return p00 + f.x * (p10 - p00) + f.y * (p01 - p00); }
+	return p11 + (1.0 - f.x) * (p01 - p11) + (1.0 - f.y) * (p10 - p11);
+}
+`;
 export const FRAME = /* wgsl */`
 struct Frame {
 	mvp: mat4x4f,
@@ -1206,12 +1212,12 @@ fn terrMpp(ll: vec2f) -> f32 { return fwidth(ll.y) * 111320.0; }
 export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 	const iVs = src.indexOf("@vertex fn vs(@location(0) a_uv: vec2f) -> TerrOut {"), iFs = src.indexOf("@fragment fn fs(in: TerrOut)");
 	if (iVs < 0 || iFs < iVs) throw new Error("terrTileWgsl: vs/fs not found");
-	const vs = `@group(3) @binding(0) var gTileTex: texture_2d<f32>;   // 色と陰影の絵（タイルごと・r＝標高 m・g, b＝勾配 東・北）
+	const vs = `${CTL_TRI_WGSL}@group(3) @binding(0) var gTileTex: texture_2d<f32>;   // 色と陰影の絵（タイルごと・r＝標高 m・g, b＝勾配 東・北）
 @group(3) @binding(1) var gTileSamp: sampler;
 @group(3) @binding(2) var gColTex: texture_2d<f32>;   // 地面の色（タイルごとに焼いた絵・前乗算）。1×1＝まだ焼いていない＝地面アトラスから引く
 @group(3) @binding(3) var gColSamp: sampler;
 @group(3) @binding(4) var gCtl: texture_2d<f32>;   // 位置の格子（面の座標の粗い格子点の (経度の差, 緯度の差)・タイルの原点から・CPU が f64 で数十点）
-// 頂点＝どのタイルも同じ揃った格子の角 (i, j, スカート 0/1)。標高は共通の束（16 bit）・位置は位置の格子の双一次・勾配はこのタイルの絵＝CPU は網も角ごとの経緯度も作らない（2026-12-18 Kenji）
+// 頂点＝どのタイルも同じ揃った格子の角 (i, j, スカート 0/1)。標高は共通の束（16 bit）・位置は位置の格子の逆対角の三角形（ctlTri）・勾配はこのタイルの絵＝CPU は網も角ごとの経緯度も作らない（2026-12-18 Kenji）
 @vertex fn vs(@location(0) a_ij: vec3f, @location(2) a_tile: vec4f, @location(3) a_q: vec4f) -> TerrOut {
 	var o: TerrOut;
 	let ij = vec2i(i32(a_ij.x), i32(a_ij.y));
@@ -1220,7 +1226,7 @@ export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 	o.tuv = a_ij.xy / nC;
 	let cN = f32(textureDimensions(gCtl, 0).x) - 1.0;
 	let cu = o.tuv * cN; let c0 = vec2i(min(floor(cu), vec2f(cN - 1.0))); let cf = cu - vec2f(c0);
-	let gxy = mix(mix(textureLoad(gCtl, c0, 0).xy, textureLoad(gCtl, c0 + vec2i(1, 0), 0).xy, cf.x), mix(textureLoad(gCtl, c0 + vec2i(0, 1), 0).xy, textureLoad(gCtl, c0 + vec2i(1, 1), 0).xy, cf.x), cf.y);
+	let gxy = ctlTri(textureLoad(gCtl, c0, 0).xy, textureLoad(gCtl, c0 + vec2i(1, 0), 0).xy, textureLoad(gCtl, c0 + vec2i(0, 1), 0).xy, textureLoad(gCtl, c0 + vec2i(1, 1), 0).xy, cf);   // 逆対角の三角形（hpxCtlTri と同じ）
 	let g = vec3f(gxy, groundQ(u32(a_q.y), ij, a_tile.w, a_q.x));
 	let dDeg = a_tile.xy + g.xy;             // フレームの原点からの差（deg）
 	let a_ll = F.origin + dDeg;
@@ -2368,7 +2374,7 @@ ${hpxLatWgsl("hpxLatT")}fn hpxTileUV(ll: vec2f, face: f32, n: f32, i0: vec2f) ->
 // 式は relief-pure.ts の shadeGradStd（standard）と reliefTile と同じ。
 // R.a＝(hfN, hfBase, hfStep, ctlN)・R.b＝(原点の緯度, 勾配の倍率 gk, 種類 0＝段彩／1＝陰影, 不透明度)・R.c＝(強さ I, k, ln(base), pb)・R.d＝(maxV, 方位 az0, 0, 0)・R.S／H／A＝事前乗算の影・光・縁の色
 // R.w＝(タイルの原点 − 窓の南西隅：経度, 緯度, 1/窓の幅, 1/窓の高さ)
-export const RELIEF_TILE_WGSL = /* wgsl */`
+export const RELIEF_TILE_WGSL = /* wgsl */`${CTL_TRI_WGSL}
 struct RP { a: vec4f, b: vec4f, c: vec4f, d: vec4f, S: vec4f, H: vec4f, A: vec4f, w: vec4f, e: vec4f };
 @group(0) @binding(0) var<uniform> R: RP;
 @group(1) @binding(0) var hfT: texture_2d<u32>;
@@ -2404,13 +2410,13 @@ fn hBil(x: f32, y: f32) -> f32 {
 	let i = i32(min(floor(cx), m - 1.0)); let j = i32(min(floor(cy), m - 1.0)); let fx = cx - f32(i); let fy = cy - f32(j);
 	return mix(mix(hAt(i, j), hAt(i + 1, j), fx), mix(hAt(i, j + 1), hAt(i + 1, j + 1), fx), fy);
 }
-// 位置の格子（経緯度の原点からの差・度）を (u, v)（0〜1）で双一次に
+// 位置の格子（経緯度の原点からの差・度）を (u, v)（0〜1）で補う（逆対角の三角形・ctlTri）
 fn posAt(u: f32, v: f32) -> vec2f {
 	let cs = R.a.w - 1.0; let x = clamp(u, 0.0, 1.0) * cs; let y = clamp(v, 0.0, 1.0) * cs;
 	let i = i32(min(floor(x), cs - 1.0)); let j = i32(min(floor(y), cs - 1.0)); let fx = x - f32(i); let fy = y - f32(j);
 	let p00 = textureLoad(ctlT, vec2i(i, j), 0).xy; let p10 = textureLoad(ctlT, vec2i(i + 1, j), 0).xy;
 	let p01 = textureLoad(ctlT, vec2i(i, j + 1), 0).xy; let p11 = textureLoad(ctlT, vec2i(i + 1, j + 1), 0).xy;
-	return mix(mix(p00, p10, fx), mix(p01, p11, fx), fy);
+	return ctlTri(p00, p10, p01, p11, vec2f(fx, fy));
 }
 fn rampAt(h: f32) -> vec4f {
 	let n = i32(RM.n.x);
