@@ -4,7 +4,7 @@
 // 三角形の分割（a-c-b / b-c-d）と巻きは従来と同一＝絵は不変（描かないのは「全画素が discard される／画面外」のチャンクだけ）。
 // 地平線の判定＝TERRAIN FS の `front < -0.0015 → discard`（front = dot(dir, eye) − 1・dir は半径 1 の球点＝標高に依らない）を頂点側で先取り：
 // チャンクの全標本点の front がその閾値を下回れば描いても全画素が捨てられる＝刈って厳密に同じ絵。
-import { lonlatTo3D, projectClip, type CameraState } from "./camera.ts";
+import { unit3Into, projectClipInto, frontOf, type CameraState } from "./camera.ts";
 
 const TERR_CH = 16;   // 一辺のチャンク数（16×16＝256・G=1536 で 96 quad/辺）
 export const TERR_HMAX_M = 9000;   // 視錐台判定に使う標高の上限（m・全球＝エベレスト級）。保守的なほど刈りが甘いだけ＝絵は変わない
@@ -50,20 +50,23 @@ const wrapNear = (lon: number, ref: number): number => lon + 360 * Math.round((r
 // 1 チャンクの可視判定。箱＝経緯度 [l0,l1]×[b0,b1]・半径 [1, rMax]。標本点＝4 隅＋辺の中点＋中心（球面の膨らみ）＋カメラ直下点を箱へ clamp した点（front 最大の候補）。
 // 1) 全標本点が地平線の閾値以下（箱の大きさぶんの余裕込み）＝不可視。2) 全標本点がカメラ背後（w≤0）＝不可視。3) 標本点（海面と rMax）が全て同じ視錐台面の外＝不可視。
 // 背後と前方が混在する箱は判定しない（描く）＝保守側。eps＝面をわずかに外へ（標本の間の膨らみ・f32 の丸め）。
+const CV_L = new Float64Array(10), CV_B = new Float64Array(10), CV_C = new Float64Array(4);
 export function chunkVisible(l0: number, l1: number, b0: number, b1: number, st: CameraState, rMax: number, sub: ArrayLike<number>): boolean {
 	const E = st.eye;
 	const lm = (l0 + l1) / 2, bm = (b0 + b1) / 2;
 	const cl = Math.min(l1, Math.max(l0, wrapNear(sub[0], lm))), cb = Math.min(b1, Math.max(b0, sub[1]));
-	const pts = [[l0, b0], [l1, b0], [l0, b1], [l1, b1], [lm, b0], [lm, b1], [l0, bm], [l1, bm], [lm, bm], [cl, cb]];
+	const PL = CV_L, PB = CV_B;   // 標本点（作業域・割り当てなし＝毎フレーム数千チャンク）
+	PL[0] = l0; PB[0] = b0; PL[1] = l1; PB[1] = b0; PL[2] = l0; PB[2] = b1; PL[3] = l1; PB[3] = b1; PL[4] = lm; PB[4] = b0; PL[5] = lm; PB[5] = b1; PL[6] = l0; PB[6] = bm; PL[7] = l1; PB[7] = bm; PL[8] = lm; PB[8] = bm; PL[9] = cl; PB[9] = cb;
 	// 地平線：front の最大を標本点で近似＝角距離 δ（箱の対角程度）の欠け |E|(1−cos δ) ≈ |E|δ²/2 を余裕に足す
 	const spanRad = Math.hypot(l1 - l0, b1 - b0) * Math.PI / 180;
 	const margin = sub[2] * spanRad * spanRad / 2;
 	let maxFront = -Infinity;
-	for (const [lo, la] of pts) { const u = lonlatTo3D(lo, la); const f = u[0] * E[0] + u[1] * E[1] + u[2] * E[2] - 1; if (f > maxFront) maxFront = f; }
+	for (let k = 0; k < 10; k++) { const f = frontOf(PL[k], PB[k], E); if (f > maxFront) maxFront = f; }
 	if (maxFront < -0.0015 - margin) return false;
 	let outL = true, outR = true, outB = true, outT = true, behind = 0, n = 0;
-	for (const [lo, la] of pts) for (const rad of [1, rMax]) {
-		const c = projectClip(st, lo, la, rad); n++;
+	const c = CV_C;
+	for (let k = 0; k < 10; k++) for (let r = 0; r < 2; r++) {
+		projectClipInto(st, PL[k], PB[k], r === 0 ? 1 : rMax, c); n++;
 		if (c[3] <= 1e-9) { behind++; continue; }
 		const w = c[3] * 1.02;
 		if (c[0] >= -w) outL = false; if (c[0] <= w) outR = false; if (c[1] >= -w) outB = false; if (c[1] <= w) outT = false;
@@ -100,10 +103,12 @@ export function shadowChunkRuns(chunks: TerrainChunk[], mesh: ArrayLike<number>,
 	for (const c of chunks) {
 		const l0 = oLng + sLng * c.u0, l1 = oLng + sLng * c.u1, b0 = oLat + sLat * c.v0, b1 = oLat + sLat * c.v1, lm = (l0 + l1) / 2, bm = (b0 + b1) / 2;
 		let outL = true, outR = true, outB = true, outT = true;
-		for (const [lo, la] of [[l0, b0], [l1, b0], [l0, b1], [l1, b1], [lm, b0], [lm, b1], [l0, bm], [l1, bm], [lm, bm]]) {
-			const u = lonlatTo3D(lo, la);
-			for (const r of [1, rMax]) {
-				const X = u[0] * r, Y = u[1] * r, Z = u[2] * r;
+		const PL = CV_L, PB = CV_B, U = CV_C;   // 作業域（chunkVisible と同じ・割り当てなし）
+		PL[0] = l0; PB[0] = b0; PL[1] = l1; PB[1] = b0; PL[2] = l0; PB[2] = b1; PL[3] = l1; PB[3] = b1; PL[4] = lm; PB[4] = b0; PL[5] = lm; PB[5] = b1; PL[6] = l0; PB[6] = bm; PL[7] = l1; PB[7] = bm; PL[8] = lm; PB[8] = bm;
+		for (let k = 0; k < 9; k++) {
+			unit3Into(PL[k], PB[k], U);
+			for (let q = 0; q < 2; q++) { const r = q === 0 ? 1 : rMax;
+				const X = U[0] * r, Y = U[1] * r, Z = U[2] * r;
 				const x = m[0] * X + m[4] * Y + m[8] * Z + m[12], y = m[1] * X + m[5] * Y + m[9] * Z + m[13];
 				if (x >= -M) outL = false; if (x <= M) outR = false; if (y >= -M) outB = false; if (y <= M) outT = false;
 			}
