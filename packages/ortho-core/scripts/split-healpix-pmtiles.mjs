@@ -51,6 +51,22 @@ export function mvtLayers(buf) {
 	return out;
 }
 
+/** MLT（PMTiles の tile type 6）のタイル → 層ごとの { name, bytes }（2026-12-12・新版の基図は MLT）。MLT のタイルは [長さ][タグ][層名の長さ][層名]… のブロックの並び
+ *  ＝MVT と同じく頭だけ見て丸ごと写せる（解読も符号化もしない）。タグ 1・2 が層（埋め込みメタ付き）・他のブロックは name null で基図側に残す */
+export function mltLayers(buf) {
+	const out = [], p = { i: 0 };
+	while (p.i < buf.length) {
+		const start = p.i, len = varint(buf, p), body = p.i, end = body + len;
+		if (end > buf.length) throw new Error(`mlt: block overruns tile (${end} > ${buf.length})`);
+		const q = { i: body }, tag = varint(buf, q);
+		let name = null;
+		if (tag === 1 || tag === 2) { const l = varint(buf, q); name = Buffer.from(buf.buffer, buf.byteOffset + q.i, l).toString("utf8"); }
+		out.push({ name, bytes: buf.subarray(start, end) }); p.i = end;
+	}
+	return out;
+}
+let layersOf = mvtLayers;   // 入力の束の tile type で決める（splitFace の頭）
+
 // ── PMTiles を読む（索引を順に辿る）──
 function readAt(fd, off, len) { const b = Buffer.alloc(len); let got = 0; while (got < len) { const n = fs.readSync(fd, b, got, len - got, off + got); if (!n) throw new Error("短い読み"); got += n; } return b; }
 export function openPm(file) {
@@ -138,6 +154,7 @@ function readIndex(dir, face) {
 
 export async function splitFace(face) {
 	const src = path.join(IN, `face${face}.pmtiles`), idx = readIndex(IN, face), r = openPm(src);
+	layersOf = r.header[99] === 6 ? mltLayers : mvtLayers;   // tile type：1＝MVT・6＝MLT
 	const bw = createWriter(path.join(BASE, `face${face}.pmtiles`)), ow = createWriter(path.join(OUT, `face${face}.pmtiles`));
 	const byOffset = new Map();   // 元の中身（offset）→ { base: [key, gz] | null, take: [key, gz] | null }＝同じ中身を何度も分けない
 	let seen = 0, split = 0, rawTake = 0;
@@ -146,7 +163,7 @@ export async function splitFace(face) {
 		// まだ分けていない中身を読んで、層を分けて縮める（gzip は libuv の働き手で並ぶ）
 		const todo = [...new Set(pending.filter(e => !byOffset.has(e.offset)).map(e => e.offset))].map(off => pending.find(e => e.offset === off));
 		await Promise.all(todo.map(async e => {
-			const comp = r.readData(e.offset, e.length), raw = zlib.gunzipSync(comp), ls = mvtLayers(raw);
+			const comp = r.readData(e.offset, e.length), raw = zlib.gunzipSync(comp), ls = layersOf(raw);
 			const take = ls.filter(l => l.name !== null && TAKE.has(l.name)), keep = ls.filter(l => !(l.name !== null && TAKE.has(l.name)));
 			const key = b => crypto.createHash("sha1").update(b).digest("base64") + b.length;
 			if (!take.length) { byOffset.set(e.offset, { base: [key(raw), comp], take: null }); return; }
@@ -173,7 +190,7 @@ export async function splitFace(face) {
 	const meta = r.metadata, vl = meta.vector_layers ?? [];
 	const bm = await bw.finish(r.header, { ...meta, name: `${meta.name ?? "EqualTiles"} (without ${[...TAKE].join(",")})`, vector_layers: vl.filter(l => !TAKE.has(l.id)) });
 	const om = await ow.finish(r.header, { ...meta, name: `${meta.name ?? "EqualTiles"} (${[...TAKE].join(",")})`, vector_layers: vl.filter(l => TAKE.has(l.id)) });
-	const made = new Date().toISOString(), common = { made, lat: idx.lat ?? "geodetic", source: idx.source, attribution: idx.attribution, extent: idx.extent };
+	const made = new Date().toISOString(), common = { made, lat: idx.lat ?? "geodetic", source: idx.source, attribution: idx.attribution, extent: idx.extent, ...(idx.format ? { format: idx.format } : {}), ...(idx.levels ? { levels: idx.levels } : {}) };   // 形式と段の持ち方も写す（落とすと読み手が MVT と思って何も描かない・2026-12-13）
 	const write = (dir, m, layers) => m && fs.writeFileSync(path.join(dir, `index-face${face}.json`), JSON.stringify({ ...common, layers, minOrder: m.zmin, maxOrder: m.zmax, faces: [{ face, file: `face${face}.pmtiles`, tiles: m.tiles, bytes: m.bytes }], tiles: m.tiles, bytes: m.bytes }) + "\n");
 	write(BASE, bm, keepLayers); write(OUT, om, takeLayers);
 	if (!om) fs.writeFileSync(path.join(OUT, `face${face}.none`), "");   // 抜く層の無い面＝束を作らない（済みの印だけ）
@@ -193,9 +210,9 @@ function verify(face, r, total) {
 	const sig = ls => ls.map(l => l.bytes.toString("base64")).sort().join("|");
 	for (const id of pick) {
 		const [z, x, y] = tileIdToZxy(id), orig = r.getTile(z, x, y), bt = b?.getTile(z, x, y) ?? null, ot = o?.getTile(z, x, y) ?? null;
-		const ol = ot ? mvtLayers(ot) : [], bl = bt ? mvtLayers(bt) : [];
+		const ol = ot ? layersOf(ot) : [], bl = bt ? layersOf(bt) : [];
 		if (ol.length) withTake++;
-		const ok = orig && sig(mvtLayers(orig)) === sig([...bl, ...ol]) && ol.every(l => TAKE.has(l.name)) && bl.every(l => !TAKE.has(l.name));
+		const ok = orig && sig(layersOf(orig)) === sig([...bl, ...ol]) && ol.every(l => TAKE.has(l.name)) && bl.every(l => !TAKE.has(l.name));
 		if (!ok) { bad++; if (bad < 4) console.error(`    ✗ 面 ${face} の ${z}/${x}/${y} が合わない`); }
 	}
 	console.log(`    読み戻し：${pick.length} 枚（うち ${[...TAKE]} あり ${withTake}）中 違い ${bad}（元 ${total} 枚）`);
@@ -207,7 +224,7 @@ function combine(dir) {
 	const parts = fs.readdirSync(dir).filter(n => /^index-face\d+\.json$/.test(n)).map(n => JSON.parse(fs.readFileSync(path.join(dir, n), "utf8"))).sort((a, b) => a.faces[0].face - b.faces[0].face);
 	if (!parts.length) return;
 	const faces = parts.flatMap(p => p.faces), tiles = faces.reduce((s, f) => s + f.tiles, 0), bytes = faces.reduce((s, f) => s + f.bytes, 0);
-	const j = { made: new Date().toISOString(), lat: parts[0].lat ?? "geodetic", source: parts[0].source, attribution: parts[0].attribution, layers: parts[0].layers, minOrder: Math.min(...parts.map(p => p.minOrder)), maxOrder: Math.max(...parts.map(p => p.maxOrder)), extent: parts[0].extent, faces, tiles, bytes };
+	const j = { made: new Date().toISOString(), lat: parts[0].lat ?? "geodetic", source: parts[0].source, attribution: parts[0].attribution, ...(parts[0].format ? { format: parts[0].format } : {}), ...(parts[0].levels ? { levels: parts[0].levels } : {}), layers: parts[0].layers, minOrder: Math.min(...parts.map(p => p.minOrder)), maxOrder: Math.max(...parts.map(p => p.maxOrder)), extent: parts[0].extent, faces, tiles, bytes };
 	fs.writeFileSync(path.join(dir, "index.json"), JSON.stringify(j) + "\n");
 	console.log(`[split] ${path.relative(ROOT, dir)}/index.json：面 ${faces.map(f => f.face).join(",")}・${(bytes / 1e9).toFixed(2)} GB・Norder ${j.minOrder}..${j.maxOrder}`);
 }
