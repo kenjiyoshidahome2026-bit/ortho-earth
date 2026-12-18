@@ -58,8 +58,11 @@ const tiltOn = (zoom: number): boolean => (tiltLod.a || tiltLod.b > 0 || tiltLod
 export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder = 0, maxOrder = 12, maxOrderAt = null, tilePx = 560, grid = 10, sticky = null, stickyRatio = 0.8, splitOut = null, maxTiles = 400, near = false, groundR = 1, farR = groundR, stride = 1, farPx = 0, farRel = 0, contentMaxZoom = null, maxScreenPx = 0, zOrder = null, farLod = null }: SelectHpxOptions = {}): HpxTile[] {
 	if (!(W > 0 && H > 0)) return [];
 	const M = memoFor(cam, W, H), st = M.st, deep = Math.min(HPX_MAX_ORDER, Math.max(maxOrder, minOrder));
-	// リフト球は目より下の物だけ使う（球が目を呑むと unproject の出口が地球の裏側＝ゴミの標本）
-	const eyeR = Math.hypot(st.eye[0], st.eye[1], st.eye[2]), radii = [1, ...[groundR, farR].filter((r, i, a) => r > 1 && r < eyeR && a.indexOf(r) === i)];
+	// リフト球は目より下の物だけ使う（球が目を呑むと unproject の出口が地球の裏側＝ゴミの標本）。
+	//   ただし目より高い遠景の球（farR）は捨てずに目の 30 m 下へ寄せる（2026-12-19 木曽・Kenji のスクショ）：前は捨てていた＝球は海面と注視点の高さだけになり、
+	//   注視点（1,393 m）より高い手前の山（1,660 m）の地面が選ばれず、画面の下端に穴が開いて奥のタイルのスカートが縞の壁に見えた。
+	//   目の下の球は手前の高い地面をどこでも拾う（画面に掛かるタイルだけ・増えるのは数枚）
+	const eyeR = Math.hypot(st.eye[0], st.eye[1], st.eye[2]), topR = Math.min(farR, eyeR - 30 / 6371008.8), radii = [1, ...[groundR, topR].filter((r, i, a) => r > 1 && r < eyeR && a.indexOf(r) === i)];
 	// 標本：画面の格子の点を地球へ落とし、最も細かい段の番号にしておく（どのタイルの中か＝祖先かどうか、で分かる）。経緯度は同じカメラの間で使い回す
 	const sk = grid + "|" + radii.join(","); let lls = M.samples.get(sk);
 	if (!lls) { lls = sampleLonLats(st, W, H, grid, radii); M.samples.set(sk, lls); }
