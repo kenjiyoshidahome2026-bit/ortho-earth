@@ -379,6 +379,42 @@ export function unit3Into<T extends { [i: number]: number }>(lon: number, lat: n
 	out[0] = cb * Math.cos(a); out[1] = sb; out[2] = cb * Math.sin(a);
 	return out;
 }
+// ellNormal3D の割り当てなし版（out[0..2]・同じ式）
+export function ellNormalInto<T extends { [i: number]: number }>(lon: number, lat: number, out: T): T {
+	const a = lon * D2R, b = lat * D2R, cb = Math.cos(b);
+	out[0] = cb * Math.cos(a); out[1] = Math.sin(b) / R_AX; out[2] = cb * Math.sin(a);
+	return out;
+}
+// 錨の単位球の点 u と測地法線 m（ellNormal3D）を out[0..5] へ（注記の錨ごとに 1 度だけ作る・2026-12-19 M1：毎フレーム注記ごとに sin・cos を 2〜4 回引き直していた）。
+// out[6..8]＝作った時の (lon, lat, 楕円体か)＝錨が変わったら作り直す（anchorUnitOf）
+export function anchorUnitOf(lon: number, lat: number, U: Float64Array | undefined): Float64Array {
+	const ell = R_AX !== 1 ? 1 : 0;
+	if (U && U[6] === lon && U[7] === lat && U[8] === ell) return U;
+	const o = U ?? new Float64Array(9);
+	unit3Into(lon, lat, o); const a = lon * D2R, b = lat * D2R, cb = Math.cos(b); o[3] = cb * Math.cos(a); o[4] = Math.sin(b) / R_AX; o[5] = cb * Math.sin(a);
+	o[6] = lon; o[7] = lat; o[8] = ell;
+	return o;
+}
+// distTo の u を先に作った版（同じ式）
+export function distToU(U: ArrayLike<number>, p: ArrayLike<number>): number { return Math.hypot(U[0] - p[0], U[1] - p[1], U[2] - p[2]); }
+// projectInto の u・m を先に作った版（同じ式・同じ順＝ビット同値）。写らない点は従来の遅い枝（projectClamped）へ
+export function projectIntoU<T extends { [i: number]: number }>(state: CameraState, U: ArrayLike<number>, lon: number, lat: number, radius: number, out: T): T {
+	const u0 = U[0], u1 = U[1], u2 = U[2];
+	let w0 = u0, w1 = u1, w2 = u2;
+	if (radius !== 1) {
+		if (R_AX === 1) { w0 = u0 * radius; w1 = u1 * radius; w2 = u2 * radius; }
+		else { w0 = u0 + (radius - 1) * U[3]; w1 = u1 + (radius - 1) * U[4]; w2 = u2 + (radius - 1) * U[5]; }
+	}
+	const m = state.mvp, E = state.eye;
+	const c3 = m[3] * w0 + m[7] * w1 + m[11] * w2 + m[15] * 1;
+	const frontHemi = u0 * E[0] + u1 * E[1] + u2 * E[2] - radius;
+	if (c3 <= 1e-10 || frontHemi < 0) return projectInto(state, lon, lat, radius, out);
+	const c0 = m[0] * w0 + m[4] * w1 + m[8] * w2 + m[12] * 1, c1 = m[1] * w0 + m[5] * w1 + m[9] * w2 + m[13] * 1;
+	out[0] = (c0 / c3 * 0.5 + 0.5) * state.W;
+	out[1] = (1 - (c1 / c3 * 0.5 + 0.5)) * state.H;
+	out[2] = frontHemi;
+	return out;
+}
 // 単位球の点（lonlatTo3D）と目の内積−1＝front（割り当てなし・同じ式）
 export function frontOf(lon: number, lat: number, E: ArrayLike<number>): number {
 	const a = lon * D2R, b = lat * D2R;
