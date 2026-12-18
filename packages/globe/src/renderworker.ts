@@ -1414,7 +1414,9 @@ function frame() {
 			// cell size changes continuously), and still only when the view moved past ensureIfMoved's tolerance
 			const terrC0 = cpuNow();   // 地形の窓（標高アトラス）＋画像タイルの選抜＝HUD の terrain
 			if (terrain && !opts?.noTerrain && (opts?.terrainGate !== false || !lastEnsure || (lastFrameRun - lastEnsureT > 1000 && Math.abs(glCam.zoom - lastEnsure.zoom) < 0.12))) { lastEnsureT = lastFrameRun; ensureIfMoved(glCam); }
-			if (ground) { if (opts?.noTerrain || (glCam.pitch || 0) <= 0.06) ground.update({ ...glCam, zoom: 0 }, canvas!.width, canvas!.height);   // 真上（傾き 0.06 rad 以下）は地形を描かない（標高の倍率 0）＝作らない（旧＝作り続けて z6.5 で 13〜19 MB を持ったままだった）
+			// 真上（傾き 0.06 rad 以下）も地面のタイルは作る（2026-12-18）：地形は描かない（標高の倍率 0）が、陰影・段彩を GPU がタイルの標高から焼く材料になる
+			//   （旧＝作らなかった＝真上の陰影・段彩は relief の worker〈CPU〉が 512 画素の絵を描いていた）。全球ビュー（noTerrain）だけは作らない
+			if (ground) { if (opts?.noTerrain) ground.update({ ...glCam, zoom: 0 }, canvas!.width, canvas!.height);
 				 else ground.update(glCam, canvas!.width, canvas!.height, { groundR: groundRNow(glCam), farR: farRNow(glCam) }); }   // タイル単位の地面＝視点から選んで足りない分を作る（全球ビューでは出さない）
 			// 画像タイル層：カメラ不変・在庫不変なら選抜は走らない（raster.js が camKey で判定）。groundR＝地形リフト球（塗りの選抜と同じ流儀）
 			if (raster) raster.update(glCam, canvas!.width, canvas!.height, { groundR: groundRNow(glCam), farR: farRNow(glCam), backFaces: globeBackW, moving: opts?.terrainGate === false || lastFrameRun - lastCamMoveT < RES_SETTLE_MS });   // moving＝入力中/飛行中/静定前＝取得の並列を絞る（着地で戻す）
