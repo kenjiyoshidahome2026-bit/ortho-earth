@@ -5,6 +5,7 @@
 //     統合済みの束のメッシュの層（buildings3d・この升と 8 つの隣）の足元に代表点が入るか、足形の --min-area 以上が入る棟を外して書き直す（merge-lod2-buildings と同じ決め）
 //   ・メッシュの層ほか、buildings 以外のブロックはバイト列のまま。壊れていないタイルもバイト列のまま
 //   HPX_AUTHALIC=1 node repair-merged-overture.mjs --base=<統合済みの face{f}.pmtiles> --face=<f> --fresh=<焼き直しのタイルの山> --part=<差分の置き場の頭> [--list-only=<壊れた升の一覧 JSON>]
+//        [--areas=<区画の番号,…>] [--at=<経度,緯度;…>]＝12×64 の区画の中だけ探して直す（lib/areas.mjs・区画の外の升は読まない＝速い）
 //   出力＝直したタイルだけ（lib/face-part.mjs）→ assemble-face.mjs --base=<同じ --base> --parts=<頭> --out=<束> で面の束を直に組む（2026-12-19・タイルの山を作らない）
 import fs from "node:fs";
 import path from "node:path";
@@ -12,6 +13,7 @@ import os from "node:os";
 import { register } from "node:module";
 import { openPMTiles } from "./lib/pm-read.mjs";
 import { createPart, HEAD_NONE, HEAD_CONV } from "./lib/face-part.mjs";
+import { parseAreas } from "./lib/areas.mjs";
 import { outerRing, mvtPolygons } from "./lib/mlt-poly.mjs";
 import { repPoint, footIndex, coveredFraction } from "./drop-covered-buildings.mjs";
 import { tileIdToZxy } from "../../geopbf/src/convert/pmtiles.ts";
@@ -29,13 +31,15 @@ const varint = (b, p) => { let v = 0, m = 1, x; do { x = b[p.i++]; v += (x & 0x7
 function blocks(buf) { const out = [], p = { i: 0 }; while (p.i < buf.length) { const st = p.i, len = varint(buf, p), en = p.i + len, q = { i: p.i }, tag = varint(buf, q); let name = null; if (tag === 1 || tag === 2) { const l = varint(buf, q); name = Buffer.from(buf.buffer, buf.byteOffset + q.i, l).toString("utf8"); } out.push({ name, bytes: buf.subarray(st, en) }); p.i = en; } return out; }
 const broken = raw => { const b = blocks(raw).find(x => x.name === LAYER); if (!b) return false; const L = decodeMLT(b.bytes)[LAYER]; for (const f of L?.features ?? []) { let s = 0; for (const v of f.geom.coords) { s += Math.abs(v); if (s) break; } if (!s) return true; } return false; };
 
-const base = await openPMTiles(BASE), ids = await base.list();
+const base = await openPMTiles(BASE), idsAll = await base.list();
+let AREAS; try { AREAS = parseAreas(opt("areas"), opt("at"), FACE); } catch (e) { console.error(e.message); process.exit(2); }   // 12×64 の区画（無ければ面の全部）
+const ids = AREAS ? idsAll.filter(id => { const [z, x, y] = tileIdToZxy(id); return AREAS.near(z, nestOf(z, FACE, x, y)); }) : idsAll;   // 区画とその縁の隣（メッシュの升を見るため）
 // 1) 壊れたタイルを数える（メッシュの層を持つ升と 8 つの隣だけ見る＝書き直されたのはそこだけ）
 const meshCells = new Map(); let P = 12;
 for (const id of ids) { const [z, x, y] = tileIdToZxy(id); P = z; const t = await base.get(z, x, y); if (!t) continue; const bl = blocks(new Uint8Array(t.data)); if (bl.some(b => b.name === MLAYER)) meshCells.set(nestOf(z, FACE, x, y), [z, x, y]); }
-const cand = new Map(); for (const [, [z, x, y]] of meshCells) for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= 2 ** z || ny >= 2 ** z) continue; cand.set(nestOf(z, FACE, nx, ny), [z, nx, ny]); }
+const cand = new Map(); for (const [, [z, x, y]] of meshCells) for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= 2 ** z || ny >= 2 ** z) continue; const nn = nestOf(z, FACE, nx, ny); if (!AREAS || AREAS.has(z, nn)) cand.set(nn, [z, nx, ny]); }
 const bad = new Set(); for (const [n, [z, x, y]] of cand) { const t = await base.get(z, x, y); if (t && broken(new Uint8Array(t.data))) bad.add(n); }
-console.log(`[repair] 面 ${FACE}：メッシュの升 ${meshCells.size}・見た升 ${cand.size}・壊れた升 ${bad.size}・${sec()} 秒`);
+console.log(`[repair] 面 ${FACE}${AREAS ? `（区画 ${AREAS.list.join(",")} だけ）` : ""}：メッシュの升 ${meshCells.size}・見た升 ${cand.size}・壊れた升 ${bad.size}・${sec()} 秒`);
 if (LIST) { fs.writeFileSync(LIST, JSON.stringify([...bad].sort((a, b) => a - b))); process.exit(0); }
 
 // 2) 直す
@@ -75,5 +79,5 @@ for (const id of ids) {
 const conv = await part.convert(MLT);
 for (const [n, rest] of tail) { const c = cellOf(P, n), b = conv.getTile(P, c.ix, c.iy); if (!b || broken(new Uint8Array(b))) { console.error(`[repair] 直したのにまだ 0 の升（か無い）${n}`); process.exit(1); } part.put(n, HEAD_CONV, rest); }
 conv?.close();
-const fin = part.finish({ layers: [LAYER, MLAYER, "bridges3d"], extent: EG, format: "mlt", lat: "authalic" });
+const fin = part.finish({ layers: [LAYER, MLAYER, "bridges3d"], extent: EG, format: "mlt", lat: "authalic", ...(AREAS ? { areas: AREAS.list } : {}) });
 console.log(`[repair] 面 ${FACE}：直した升 ${nFix}（残した Overture ${nKeep} 棟・外した ${nDrop} 棟）・焼き直しに無い升 ${nNoFresh}・差分 ${fin.items} 升（spool ${(fin.spoolBytes / 1e6).toFixed(1)} MB）・${sec()} 秒`);
