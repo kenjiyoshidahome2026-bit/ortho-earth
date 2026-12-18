@@ -31,9 +31,11 @@ export interface TileHpxRequest { type: "hpx"; id: number; order: number; npix: 
 /** main → tile worker：標高（DEM）の頼みの口（2026-12-10・Kenji「DEM も共通の worker で」）。この port に届く hpxground-remote の頼みに、この worker の読み口（基図の高さ焼きと同じ控え）で答える。
  *  cacheBytes＝この worker の標高の控えの予算（全体を worker の本数で割った分・最初の 1 回だけ効く） */
 export interface TileGroundPortRequest { type: "groundPort"; port: MessagePort; cacheBytes?: number }
-export type TileRequest = TileInitRequest | TileSetStyleRequest | TileAbortRequest | TileBuildRequest | TileHpxInitRequest | TileHpxIndexRequest | TileHpxIndexSeedRequest | TileHpxRequest | TileGroundPortRequest | TileHpxDemClientRequest;
+export type TileRequest = TileInitRequest | TileSetStyleRequest | TileAbortRequest | TileBuildRequest | TileHpxInitRequest | TileHpxIndexRequest | TileHpxIndexSeedRequest | TileHpxRequest | TileGroundPortRequest | TileHpxDemClientRequest | TileDemPeersRequest;
 /** 基図の組み役が線・建物の高さを頼む口（main の標高の共通の列へ・2026-12-18） */
 export interface TileHpxDemClientRequest { type: "hpxDemClient"; port: MessagePort }
+/** 標高の復号済みを worker の間で貸し借りする口（2026-12-18）：me＝この worker の番号・ports＝仲間への口（番号順・自分の所は null） */
+export interface TileDemPeersRequest { type: "demPeers"; me: number; ports: (MessagePort | null)[] }
 /** タイル 1 枚の worker 内の時間（ms・計器 e＝`docs/notes/vt-perf-plan.md` §2）：fetch＝取得＋復号（fetchMVT）・build＝組み立て（buildTilePayload）。main が要求→応答の往復から待ち時間を引き算する */
 export interface TileTimings { fetch: number; build: number; /** EqualTiles：線・建物へ地面の高さを焼いた分（ms・標高の取り寄せ込み） */ bake?: number; /** EqualTiles：fetch のうち通信（ms・束を重ねた時は長い方） */ net?: number; /** 同・解読（ms） */ dec?: number; /** fetch のうち解読の分（ms） */ decode?: number; /** 解読器に渡した大きさ（kB・PMTiles は展開後） */ kb?: number; /** EqualTiles：main が頼んでから worker が受け取るまで（ms）＝その worker が他の仕事で塞がっていた待ち */ lag?: number; /** EqualTiles：タイルの前に標高タイルを読んだ時間（ms・DEM を先に） */ dem?: number }
 /** tile worker → main：成功＝描画の荷（op 列・建物の typed array は transfer）。t＝worker 内の時間（計器 e） */

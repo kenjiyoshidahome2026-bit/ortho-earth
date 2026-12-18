@@ -1,7 +1,7 @@
 // 標高（DEM）の頼みに答える側（hpxground-remote.ts から分けた・2026-12-10）：worker の中で読み口を持ち、port に届く頼みに答える。
 // worker を作る口（builtinWorkers）を引かない＝tile worker から読んでも vite が「循環 worker」と見ない（共通の worker・tileworker.ts の groundPort）
 import { sharedHpxDem, type HpxDem, type HpxDemIndex, type HpxGroundPatch } from "./elevation/hpxdem.ts";
-export { setSharedHpxDemBudget } from "./elevation/hpxdem.ts";   // tile worker の控えの予算（hpxdem を直に動的 import すると、束ね方で render worker の塊が付いて来て tile worker の onmessage を奪った・2026-12-15）
+export { setSharedHpxDemBudget, setHpxDemPeers, hpxDemHome } from "./elevation/hpxdem.ts";   // tile worker の控えの予算（hpxdem を直に動的 import すると、束ね方で render worker の塊が付いて来て tile worker の onmessage を奪った・2026-12-15）
 import { nestToLonLat } from "./healpix.ts";
 
 /** hpxground.ts が読み手に求める口（読み手そのもの・この窓口のどちらも満たす） */

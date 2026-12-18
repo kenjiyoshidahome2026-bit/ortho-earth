@@ -30,6 +30,8 @@ export interface HpxDemOptions {
 	cacheBytes?: number; lowMem?: boolean;
 	/** 窓を埋める時、続けて計算してよい時間（ms・既定 20・0＝手放さない）。超えたらスレッドを手放す */
 	sliceMs?: number;
+	/** 復号済みを worker の間で分け合う時の、この読み口の名前（置き場の URL・sharedHpxDem が付ける）。setHpxDemPeers で仲間が居る時だけ効く */
+	shareKey?: string;
 }
 /** 1 枚（番地で引いた答え）：h＝W×W（m・行優先・列＝ix・行＝iy・無い画素は埋め済み）・stored＝束に在った（偽＝親の引き伸ばし）・order/npix＝頼んだ番地 */
 export interface HpxDemTile { order: number; npix: number; h: Float32Array; stored: boolean; W: number }
@@ -40,6 +42,8 @@ export interface HpxDemMesh { order: number; npix: number; W: number; h: Float32
 export interface HpxGroundPatch { order: number; npix: number; demOrder: number; origin: [number, number]; pos: Float32Array; grad: Float32Array; /** 頂点の、色と陰影の絵（tex）の上の位置（0〜1） */ uv: Float32Array; skirt: Uint8Array; idx: Uint32Array; nTri: number; nSkirtTri: number; hMin: number; hMax: number; maxError: number; /** 色と陰影の絵：texN² の角・rgba16float の生の値（標高 m・勾配 東・北・0） */ tex: Uint16Array; texN: number }
 export interface HpxDemStats { tiles: number; fetched: number; missing: number; failed: number; bytesIn: number; cacheBytes: number }
 export interface HpxDem {
+	/** 束に在るタイルの復号した値そのもの（無い＝null）。worker の間で復号済みを貸す口（setHpxDemPeers）が使う */
+	rawTile?(order: number, npix: number): Promise<Float32Array | null>;
 	index(): Promise<HpxDemIndex>;
 	/** 番地で 1 枚。段が範囲の外・どの祖先にも無い＝null。束に無いタイルは親の引き伸ばし（stored＝false） */
 	tile(order: number, npix: number, signal?: AbortSignal | null): Promise<HpxDemTile | null>;
@@ -240,6 +244,16 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			const { index, raw } = await load();
 			W ||= index.width; topOrder = index.maxOrder; ABS = index.absent;
 			if (order < index.minOrder) return null;
+			// 持ち場が別の worker のタイルは、そこが復号した物を借りる（自分では取らない・復号しない）。借りられなければ（仲間が居ない・答えが来ない）下の自分で読む道へ
+			const stepO = index.step ?? 1, rootO0 = index.rootOrder ?? index.minOrder, canOwn = order <= index.maxOrder && (order <= rootO0 || (order - rootO0) % stepO === 0);   // 束に在りうる段だけ頼む（間の段は引き伸ばし＝どの worker にも無い）
+			const lent = opts.shareKey && canOwn ? await borrowHpxDem(opts.shareKey, order, npix) : undefined;
+			if (lent) {
+				const rootO = index.rootOrder ?? index.minOrder;
+				let par: Entry | null = null;
+				if (order > rootO) par = await entry(order - 1, hpxParent(npix), signal);   // 自分で復号した時と同じ親（間の段の引き伸ばし・穴埋めと縁のぼかしが使う）
+				else if (order > index.minOrder) { let holes = false; for (let i = 0; !holes && i < lent.length; i++) if (lent[i] !== lent[i]) holes = true; if (holes) par = await entry(order - 1, hpxParent(npix), signal).catch(() => null); }
+				return { order, npix, stored: true, raw: lent, full: undefined, parent: par, size: lent.byteLength + 64 };
+			}
 			// 起点（rootOrder）以下の段は予測なし＝親が要るのは、穴を埋める時と、束に無いタイルを引き伸ばす時だけ。先に自分を取り、要る時だけ親を取る
 			// （2026-12-02・実機：z6 の 1 枚で見渡し用の Norder 0・1〈1 枚 350〜380 KB〉を差の親として毎回取っていた＝引く時 8 MB）
 			const root = index.rootOrder ?? index.minOrder;
@@ -249,7 +263,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 					bytesIn += own.length;
 					const b0 = await inflateRaw(own);
 					if (hpxDemDiffWidth(b0) !== W) throw new Error(`hpx-dem: Norder${order}/Npix${npix} is ${hpxDemDiffWidth(b0)} px wide (${W} expected)`);
-					const r0 = decodeHpxDemDiff(b0, null);
+					const r0 = lendable(decodeHpxDemDiff(b0, null));
 					let holes = false; for (let i = 0; !holes && i < r0.length; i++) if (r0[i] !== r0[i]) holes = true;
 					const par = holes ? await entry(order - 1, hpxParent(npix), signal).catch(() => null) : null;
 					return { order, npix, stored: true, raw: r0, full: undefined, parent: par, size: r0.byteLength + 64 };
@@ -281,7 +295,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			if (hpxDemDiffWidth(b) !== W) throw new Error(`hpx-dem: Norder${order}/Npix${npix} is ${hpxDemDiffWidth(b)} px wide (${W} expected)`);
 			// 起点（rootOrder）以下の段は予測なし＝高さそのもの（見渡し用の Norder 0・1 と起点）。親を予測に使うのは起点より細かい段だけ（2026-12-02・起点を見ずに Norder 0 から差を足して標高が 2〜3 倍になっていた）
 			const v3 = hpxDemDiffV3(b), predict = parent && order > (index.rootOrder ?? index.minOrder);
-			const r = decodeHpxDemDiff(b, !predict ? null : v3 ? hpxUpsampleSub(gp && gp.order === order - v3.gap ? rawOf(gp) : null, npix & (4 ** v3.gap - 1), v3.gap, W, v3.unit) : hpxUpsampleQuadrant(rawOf(parent!), npix & 3, W, hpxDemDiffDiv(b)));
+			const r = lendable(decodeHpxDemDiff(b, !predict ? null : v3 ? hpxUpsampleSub(gp && gp.order === order - v3.gap ? rawOf(gp) : null, npix & (4 ** v3.gap - 1), v3.gap, W, v3.unit) : hpxUpsampleQuadrant(rawOf(parent!), npix & 3, W, hpxDemDiffDiv(b))));
 			return { order, npix, stored: true, raw: r, full: undefined, parent, size: r.byteLength + 64 };
 		})();
 		pend.set(id, p);
@@ -389,7 +403,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	const rtins = new Map<number, Rtin>();
 	// 地面の面（1 枚）：角の格子と頂点ごとの誤差。メッシュ（mesh）と面の高さ（surfaceHeight）が同じ物を使う＝乗せる物が描く地面とずれない。作るのが重い（誤差は三角形の中を全部見る）ので控える
 	interface Ground { h: Float32Array; err: Float32Array }
-	const grounds = new Map<string, Promise<Ground | null>>(), GROUNDS = lowMem ? 8 : 24;
+	const grounds = new Map<string, Promise<Ground | null>>(), GROUNDS = lowMem ? 8 : 48;   // 24 → 48（2026-12-18）：地平線の入る画面は 1 画面で 20〜35 枚の地面を使う＝24 では、先読みの分に押されて今の画面の地面を作り直していた
 	function ground(order: number, npix: number, exact = true): Promise<Ground | null> {
 		const key = `${order}/${npix}/${exact ? 1 : 0}`, hit = grounds.get(key);
 		if (hit) { grounds.delete(key); grounds.set(key, hit); return hit; }
@@ -536,11 +550,61 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], pos: P, grad: GR, uv: UV, skirt: SK, idx: TRI, nTri: m.nTri - m.nSkirtTri, nSkirtTri: m.nSkirtTri, hMin, hMax, maxError, tex: f32ToF16(tex), texN: N1 };
 	}
 	return {
+		rawTile: async (order, npix) => { const e = await entry(order, npix); return e && e.stored ? e.raw : null; },
 		index: async () => (await load()).index, tile, tileSync, finestOrder, sample, height, heightSync, mercatorTile, mesh, surfaceHeight, surfaceHeights, patch,
 		stats: () => ({ tiles: done.size, fetched, missing, failed, bytesIn, cacheBytes }),
 		clear() { pend.clear(); done.clear(); grounds.clear(); cacheBytes = 0; },
 	};
 }
+// ── 復号済みを worker の間で分け合う（2026-12-18・東村山 z16.7・75° の実測：通しで 529 回の復号のうち違うタイルは 169 枚＝7 割がやり直し。
+//    控えを無限にしても初回は 152 回／96 枚＝4 本の worker がそれぞれ親の段〔N3・N5・N7〕と隣のタイルを自分で復号していた）──
+// 決まり：標高タイル 1 枚の「持ち場」は番地で決まる 1 本（hpxDemHome・共通の列の振り分けと同じ式）。復号するのは持ち場だけ。ほかの worker は持ち場に頼んで、復号した値を借りる。
+// 借りる物＝復号した値そのもの（SharedArrayBuffer が使える頁では同じメモリー・使えなければ写し＝それでも 1 枚 30 ms の復号より 2 桁軽い）。
+// 持ち場が答えない（止まった・15 秒）時は自分で読む＝前の動きに戻るだけ。
+/** 持ち場の決め方：Norder 7 の祖先の番地（それより粗い段はその番地）を散らして worker の番号に（2026-12-11・5 だと見える範囲の標高が 1〜2 本に寄って詰まった） */
+const DEM_HOME_L = 7;
+export function hpxDemHome(order: number, npix: number, n: number): number {
+	const a = order >= DEM_HOME_L ? Math.floor(npix / 4 ** (order - DEM_HOME_L)) : npix * 4 ** (DEM_HOME_L - order);
+	// 散らし方（2026-12-18）：前の「a × 2654435761 の下位」は、粗い段（a が 256 の倍数）が全部 0 番の worker に落ちた＝上位まで混ぜる
+	let h = Math.imul((a % 4294967296) ^ Math.floor(a / 4294967296), 0x9E3779B1); h ^= h >>> 16; h = Math.imul(h, 0x85EBCA6B); h ^= h >>> 13;
+	return (h >>> 0) % n;
+}
+interface PeerWant { t: "want"; rid: number; key: string; order: number; npix: number }
+interface PeerHave { t: "have"; rid: number; raw: Float32Array | null; err?: true }
+let peers: { me: number; ports: (MessagePort | null)[] } | null = null, peerSeq = 0;
+const peerWait = new Map<number, (raw: Float32Array | null | undefined) => void>();
+/** この worker の番号（me）と、仲間の worker への口（番号順・自分の所は null）を渡す。共通の列（pipeline.ts）が worker ごとに 1 度呼ぶ */
+export function setHpxDemPeers(me: number, ports: (MessagePort | null)[]): void {
+	peers = { me, ports };
+	for (const port of ports) if (port) port.onmessage = (e: MessageEvent<PeerWant | PeerHave>) => {
+		const m = e.data;
+		if (m.t === "have") { const w = peerWait.get(m.rid); if (w) { peerWait.delete(m.rid); w(m.err ? undefined : m.raw); } return; }
+		const d = sharedHpxDem(m.key);
+		(d.rawTile ? d.rawTile(m.order, m.npix) : Promise.reject(new Error("no rawTile"))).then(
+			raw => port.postMessage({ t: "have", rid: m.rid, raw } satisfies PeerHave),
+			() => port.postMessage({ t: "have", rid: m.rid, raw: null, err: true } satisfies PeerHave));
+	};
+}
+/** 持ち場が別の worker なら、そこから借りる。Float32Array＝借りた・null＝束に無い（持ち場が確かめた）・undefined＝借りられない（自分が持ち場・仲間が居ない・答えが来ない） */
+function borrowHpxDem(key: string, order: number, npix: number): Promise<Float32Array | null | undefined> {
+	const p = peers;
+	if (!p || p.ports.length < 2) return Promise.resolve(undefined);
+	const home = hpxDemHome(order, npix, p.ports.length), port = home === p.me ? null : p.ports[home];
+	if (!port) return Promise.resolve(undefined);
+	return new Promise(res => {
+		const rid = ++peerSeq, timer = setTimeout(() => { if (peerWait.delete(rid)) res(undefined); }, 15000);
+		peerWait.set(rid, raw => { clearTimeout(timer); res(raw); });
+		port.postMessage({ t: "want", rid, key, order, npix } satisfies PeerWant);
+	});
+}
+/** 復号した値を、貸せる形に（仲間が居て SharedArrayBuffer が使える時だけ、共有のメモリーへ移す＝貸しても写しが増えない） */
+function lendable(r: Float32Array): Float32Array {
+	if (!peers || peers.ports.length < 2 || typeof SharedArrayBuffer === "undefined" || !(globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated) return r;
+	const s = new Float32Array(new SharedArrayBuffer(r.byteLength)) as unknown as Float32Array;
+	s.set(r);
+	return s;
+}
+
 // 経緯度 → 面の中の画素の座標（F＝面の一辺の画素数）
 const _xyf = { face: 0, x: 0, y: 0 };
 function pointXY(lon: number, lat: number, F: number): [number, number] { lonLatToXYF(lon, lat, _xyf); return [_xyf.x * F, _xyf.y * F]; }
@@ -557,7 +621,7 @@ export function setSharedHpxDemBudget(bytes: number | null): void { sharedBudget
 export function sharedHpxDem(baseUrl: string, opts: Omit<HpxDemOptions, "baseUrl"> = {}): HpxDem {
 	const k = baseUrl.replace(/\/?$/, "/");
 	let d = shared.get(k);
-	if (!d) { const o = opts.cacheBytes == null && sharedBudget != null ? { ...opts, cacheBytes: sharedBudget } : opts; shared.set(k, d = sharedFactory?.(k, o) ?? createHpxDem({ ...o, baseUrl: k })); }
+	if (!d) { const o = opts.cacheBytes == null && sharedBudget != null ? { ...opts, cacheBytes: sharedBudget } : opts; shared.set(k, d = sharedFactory?.(k, o) ?? createHpxDem({ ...o, baseUrl: k, shareKey: k })); }
 	return d;
 }
 // 段飛ばしの束（minOrder 1）で Norder 0 の絵を子 4 枚の平均から組む口（引いた世界の段彩・2026-12-11）

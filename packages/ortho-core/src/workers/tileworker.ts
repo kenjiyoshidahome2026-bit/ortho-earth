@@ -21,7 +21,8 @@ let style: Style | null = null, need: Set<string> | null = null, coverage: numbe
 let geomPort: MessagePort | null = null;   // scene worker への直送口（init で main から）＝geometry を main に通さない（Android の main 停止＝大きな荷の受け取り・2026-11-04）
 let hpx: Promise<import("../hpxbuild.ts").HpxTileBuilder> | null = null, demClient: MessagePort | null = null;   // demClient＝線・建物の高さを頼む口（hpxDemClient）   // EqualTiles の組み役（hpxInit で）
 let groundBudget = 0, groundReady: Promise<void> | null = null;   // 標高の口の控えの予算と支度（予算を決めた）＝基図の組み役もこれを待ってから読み口を作る（同じ読み口・同じ控え）
-const groundSetup = (): Promise<void> => groundReady ??= groundBudget ? import("../hpxground-serve.ts").then(h => h.setSharedHpxDemBudget(groundBudget), () => {}) : Promise.resolve();
+let demPeers: { me: number; ports: (MessagePort | null)[] } | null = null;   // 標高の復号済みを貸し借りする仲間（demPeers）＝読み口を作る前に渡す
+const groundSetup = (): Promise<void> => groundReady ??= groundBudget || demPeers ? import("../hpxground-serve.ts").then(h => { if (groundBudget) h.setSharedHpxDemBudget(groundBudget); if (demPeers) h.setHpxDemPeers(demPeers.me, demPeers.ports); }, () => {}) : Promise.resolve();
 const aborts = new Map<number, AbortController>();   // id → AbortController（in-flight のみ保持）
 
 self.onmessage = async (e: MessageEvent<TileRequest>) => {
@@ -41,6 +42,7 @@ self.onmessage = async (e: MessageEvent<TileRequest>) => {
 		};
 		return;
 	}
+	if (m.type === "demPeers") { demPeers = { me: m.me, ports: m.ports }; return; }
 	if (m.type === "hpxDemClient") { demClient = m.port; return; }
 	if (m.type === "abort") { const a = aborts.get(m.id); if (a) a.abort(); return; }
 	if (m.type === "hpxIndexSeed") { seedHpxIndex(m.base, m.json); return; }   // main が読んだ目録（下の hpxInit で告げた置き場）
