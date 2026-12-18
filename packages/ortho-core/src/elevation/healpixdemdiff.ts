@@ -24,18 +24,27 @@ export function hpxUpsampleQuadrant(parent: ArrayLike<number> | null | undefined
 	if (!parent) return out.fill(NaN);
 	const ox = (i & 1) * (W >> 1), oy = (i >> 1) * (W >> 1), M = W - 1;
 	const lo = extend ? -1 : 0, hi = extend ? M + 1 : M;   // extend＝縁の外へ延ばす分だけ位置を止めない（下の x0・y0 は 0〜M−1 に収める）
+	// 列ごとの位置（x0・x1・fx）は行によらない＝先に 1 度だけ求める（2026-12-18・M1 の worker で 1 割。値は前と同じ式＝同じ値）
+	const X0 = new Int32Array(W), X1 = new Int32Array(W), FX = new Float64Array(W);
+	for (let x = 0; x < W; x++) {
+		const px = Math.min(hi, Math.max(lo, ox + (x + 0.5) / 2 - 0.5)), x0 = extend ? Math.min(M - 1, Math.max(0, Math.floor(px))) : Math.floor(px);
+		X0[x] = x0; X1[x] = Math.min(M, x0 + 1); FX[x] = px - x0;
+	}
 	for (let y = 0; y < W; y++) {
 		const py = Math.min(hi, Math.max(lo, oy + (y + 0.5) / 2 - 0.5)), y0 = extend ? Math.min(M - 1, Math.max(0, Math.floor(py))) : Math.floor(py), y1 = Math.min(M, y0 + 1), fy = py - y0;
+		const r0 = y0 * W, r1 = y1 * W, row = y * W;
 		for (let x = 0; x < W; x++) {
-			const px = Math.min(hi, Math.max(lo, ox + (x + 0.5) / 2 - 0.5)), x0 = extend ? Math.min(M - 1, Math.max(0, Math.floor(px))) : Math.floor(px), x1 = Math.min(M, x0 + 1), fx = px - x0;
-			const a = parent[y0 * W + x0], b = parent[y0 * W + x1], c = parent[y1 * W + x0], d = parent[y1 * W + x1];
+			const x0 = X0[x], x1 = X1[x], fx = FX[x];
+			const a = parent[r0 + x0], b = parent[r0 + x1], c = parent[r1 + x0], d = parent[r1 + x1];
 			let v: number;
 			if (a === a && b === b && c === c && d === d) { const t = a + (b - a) * fx, u = c + (d - c) * fx; v = t + (u - t) * fy; }
 			else if (extend && (fx < 0 || fx > 1 || fy < 0 || fy > 1)) {   // 延ばす所に無効な画素＝延ばさずに縁で止めた値（重みが負にならない）
 				const cx = Math.min(1, Math.max(0, fx)), cy = Math.min(1, Math.max(0, fy));
-				const pick = (q: number, r: number) => parent[(r ? y1 : y0) * W + (q ? x1 : x0)];
-				let s = 0, w = 0;
-				for (const [q, r, k] of [[0, 0, (1 - cx) * (1 - cy)], [1, 0, cx * (1 - cy)], [0, 1, (1 - cx) * cy], [1, 1, cx * cy]] as const) { const p = pick(q, r); if (p === p) { s += p * k; w += k; } }
+				let s = 0, w = 0, k: number;
+				k = (1 - cx) * (1 - cy); if (a === a) { s += a * k; w += k; }
+				k = cx * (1 - cy); if (b === b) { s += b * k; w += k; }
+				k = (1 - cx) * cy; if (c === c) { s += c * k; w += k; }
+				k = cx * cy; if (d === d) { s += d * k; w += k; }
 				v = w > 1e-9 ? s / w : NaN;
 			}
 			else {
@@ -46,7 +55,7 @@ export function hpxUpsampleQuadrant(parent: ArrayLike<number> | null | undefined
 				if (d === d) { const k = fx * fy; s += d * k; w += k; }
 				v = w > 1e-9 ? s / w : NaN;
 			}
-			out[y * W + x] = v === v ? (div === 1 ? Math.round(v) : Math.round(v * div) / div) : NaN;
+			out[row + x] = v === v ? (div === 1 ? Math.round(v) : Math.round(v * div) / div) : NaN;
 		}
 	}
 	return out;
@@ -58,11 +67,14 @@ export function hpxUpsampleSub(parent: ArrayLike<number> | null | undefined, sub
 	if (!parent) return out.fill(NaN);
 	const S = 2 ** gap, M = W - 1; let ox = 0, oy = 0;
 	for (let j = 0; j < gap; j++) { const i = (sub >> (2 * (gap - 1 - j))) & 3, w = W / 2 ** (j + 1); ox += (i & 1) * w; oy += (i >> 1) * w; }
+	// 列ごとの位置は行によらない＝先に 1 度だけ（hpxUpsampleQuadrant と同じ・値は前と同じ式）
+	const X0 = new Int32Array(W), X1 = new Int32Array(W), FX = new Float64Array(W);
+	for (let x = 0; x < W; x++) { const px = Math.min(M, Math.max(0, ox + (x + 0.5) / S - 0.5)), x0 = Math.floor(px); X0[x] = x0; X1[x] = Math.min(M, x0 + 1); FX[x] = px - x0; }
 	for (let y = 0; y < W; y++) {
-		const py = Math.min(M, Math.max(0, oy + (y + 0.5) / S - 0.5)), y0 = Math.floor(py), y1 = Math.min(M, y0 + 1), fy = py - y0;
+		const py = Math.min(M, Math.max(0, oy + (y + 0.5) / S - 0.5)), y0 = Math.floor(py), y1 = Math.min(M, y0 + 1), fy = py - y0, r0 = y0 * W, r1 = y1 * W;
 		for (let x = 0; x < W; x++) {
-			const px = Math.min(M, Math.max(0, ox + (x + 0.5) / S - 0.5)), x0 = Math.floor(px), x1 = Math.min(M, x0 + 1), fx = px - x0;
-			const a = parent[y0 * W + x0], b = parent[y0 * W + x1], c = parent[y1 * W + x0], d = parent[y1 * W + x1];
+			const x0 = X0[x], x1 = X1[x], fx = FX[x];
+			const a = parent[r0 + x0], b = parent[r0 + x1], c = parent[r1 + x0], d = parent[r1 + x1];
 			let v: number;
 			if (a === a && b === b && c === c && d === d) { const t = a + (b - a) * fx, u = c + (d - c) * fx; v = t + (u - t) * fy; }
 			else {
