@@ -46,6 +46,11 @@ ok(tiles.has(home) && tiles.get(home).water && tiles.size >= 3, `試料：N12 �
 // 組み立て
 const payloads = new Map();
 for (const npix of tiles.keys()) payloads.set(npix, buildHpxTilePayload(hpxToTileFrame(decodeMVT(mvtOf(npix))), { order: ORDER, npix }, style, { bldMinZ: 14 }));
+// 頂点はタイルの中の座標（tilelocal.ts・GPU が位置の格子で経緯度の差へ直す）＝この検定は同じ式で経緯度の差へ戻してから見る
+const { ctlLLArray } = await import("../src/tilelocal.ts");
+const localN = [...payloads.values()].filter(p => p.dl.ops.length && p.dl.ops.every(o => o.ctl)).length;
+for (const p of payloads.values()) for (const o of p.dl.ops) if (o.ctl) { if (o.kind === "fill") o.pos = ctlLLArray(o.ctl, o.pos); else { o.P1 = ctlLLArray(o.ctl, o.P1); o.P2 = ctlLLArray(o.ctl, o.P2); } delete o.ctl; }
+ok(localN === [...payloads.values()].filter(p => p.dl.ops.length).length && localN > 0, `どのタイルの op も位置の格子を持つ（${localN} 枚）`);
 const P = payloads.get(home), fill = P.dl.ops.find(o => o.kind === "fill"), line = P.dl.ops.find(o => o.kind === "line");
 const tri = (pos, idx) => { let a = 0; for (let i = 0; i < idx.length; i += 3) { const p = idx[i] * 2, q = idx[i + 1] * 2, r = idx[i + 2] * 2; a += ((pos[q] - pos[p]) * (pos[r + 1] - pos[p + 1]) - (pos[r] - pos[p]) * (pos[q + 1] - pos[p + 1])) / 2; } return a; };
 

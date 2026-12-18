@@ -47,7 +47,7 @@ export function buildTilePayload(layers: TileData, { z, x, y }: TileXYZ, style: 
 export function buildHpxTilePayload(layers: TileData, t: HpxTile, style: Style, opts?: PayloadOptions): TilePayload {
 	const proj = hpxTileProj(t), origin = healpixGrid.origin(t), z = healpixGrid.styleZoom(t), n = opts?.lineSub;
 	const subLenM = opts?.drape === false ? Infinity : n && n > 0 ? Math.max(700, proj.sideM / n) : undefined;   // 等積＝緯度に依らない
-	const dl = buildTileDrawList({ layers, z, x: 0, y: 0, proj, subLenM, simpTol: opts?.lineSimp || 0, fillCells: opts?.fillCells || 0 }, style, origin);
+	const dl = buildTileDrawList({ layers, z, x: 0, y: 0, proj, subLenM, simpTol: opts?.lineSimp || 0, fillCells: opts?.fillCells || 0, local: true }, style, origin);   // 頂点はタイルの中の座標（GPU が経緯度へ・tilelocal.ts）
 	const { labels } = buildLabels({ layers, z, x: 0, y: 0, proj }, style);
 	const buildings = buildBuildings({ layers, z, x: 0, y: 0, proj }, origin, style.schema, opts?.bldMinZ ?? 14);
 	let bytes = 0; for (const b of opBuffers(dl.ops, buildings)) bytes += b.byteLength;

@@ -2,6 +2,7 @@
 // kind：e＝普通のタイル（塗り・線・注記・建物）／b＝建物だけの子（取り足し）／u＝下敷き（層を絞った祖先・塗りを細分する・注記と建物は無し）
 import { smoothTile } from "./hpxsmooth.ts";
 import { hpxToTileFrame } from "./tilegrid.ts";
+import { ctlLLArray } from "./tilelocal.ts";
 import { buildHpxTilePayload, type TilePayload } from "./tilepayload.ts";
 import { createHpxVtSource, combineHpxVtSources, HPX_PARTIAL, hpxTileTime, type HpxVtSource, type HpxVtIndex } from "./healpix-vt-src.ts";
 import { createHpxParquetSource, isHpxParquetUrl } from "./healpix-pq-src.ts";
@@ -33,7 +34,10 @@ export async function bakeLineHeights(p: TilePayload, order: number, npix: numbe
 	let n = 0; for (const op of tun) if (op.kind === "line") n += op.half.length;
 	const lons = new Float64Array(n * 2), lats = new Float64Array(n * 2), ox = p.origin[0], oy = p.origin[1];
 	let k = 0;
-	for (const op of tun) if (op.kind === "line") for (let i = 0; i < op.half.length; i++) { lons[k] = ox + op.P1[2 * i]; lats[k++] = oy + op.P1[2 * i + 1]; lons[k] = ox + op.P2[2 * i]; lats[k++] = oy + op.P2[2 * i + 1]; }
+	for (const op of tun) if (op.kind === "line") {
+		const A = op.ctl ? ctlLLArray(op.ctl, op.P1) : op.P1, B = op.ctl ? ctlLLArray(op.ctl, op.P2) : op.P2;   // タイルの中の座標（tilelocal.ts）は位置の格子で経緯度の差へ
+		for (let i = 0; i < op.half.length; i++) { lons[k] = ox + A[2 * i]; lats[k++] = oy + A[2 * i + 1]; lons[k] = ox + B[2 * i]; lats[k++] = oy + B[2 * i + 1]; }
+	}
 	const width = (await g.dem.index()).width;
 	const hs = await (g.heights ?? g.dem).surfaceHeights(order, npix, lons, lats, hpxGroundError(order, width, g.errorPx, g.minErrorM), { maxOrder: g.maxOrder ?? null });
 	if (!hs) return;
@@ -45,7 +49,7 @@ export async function bakeLineHeights(p: TilePayload, order: number, npix: numbe
 		for (let i = 0; i < hab.length; i++) { const h = hs[k++]; hab[i] = Number.isFinite(h) ? h + HAB_BIAS : 0; }
 		op.hab = hab;
 	}
-	if (tunnels?.size) straightenTunnels(lines, tunnels, Math.cos(oy * Math.PI / 180));
+	if (tunnels?.size) straightenTunnels(lines, tunnels, lines.some(op => op.ctl) ? 1 : Math.cos(oy * Math.PI / 180));   // タイルの中の座標は東西と南北がほぼ同じ縮尺
 	for (const [op, h0] of pre) { const h = (op as { hab: Float32Array }).hab; for (let i = 0; i < h0.length; i++) if (h0[i] > 0) h[i] = h0[i]; }
 }
 

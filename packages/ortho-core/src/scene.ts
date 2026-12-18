@@ -2,6 +2,7 @@
 // order の各タイルの geometry(ops/buildings) を style層(li)ごとに1バッファへ結合し、共通 origin へ再ベース。
 // geomOf(key) → { ops, buildings } | null（geometry の供給元。cache でも worker の Map でも）。
 
+import { ctlLLArray } from "./tilelocal.ts";
 import type { PaintZoom } from "./paintzoom.ts";
 
 /** 塗りの op（build.ts が作る・タイル単体は idx が Uint16・結合後は Uint32） */
@@ -10,7 +11,8 @@ import type { PaintZoom } from "./paintzoom.ts";
 // pz＝ズーム連続の差し替えの式（V-Ph3＝S-P1-2・paintzoom.ts の layerPaintZoom）・持つ層だけ
 /** paint 表の (b) 類（painttable.ts）＝keys＝鍵の名・rows＝タイルの中の行の組・cols＝行の焼いた色（RGBA8 の語）・rid＝頂点（塗り）／線分（線）ごとの行 */
 export interface PtOp { keys: string[]; rows: unknown[][]; cols: Uint32Array; hw?: Float32Array; rid: Uint16Array }   // hw＝行の線の半幅（表に置ける線幅の層＝段 2b）
-export interface FillOp { kind: "fill"; li: number; id?: string; pos: Float32Array; col: Uint8Array; idx: Uint16Array | Uint32Array; fx?: number[]; pat?: string; pz?: PaintZoom; pt?: PtOp }
+/** ctl＝頂点（pos・P1・P2）がタイルの中の座標（tilelocal.ts・(u, w)）の時の位置の格子（同じタイルの op は同じ配列）。無い＝頂点は経緯度の差（原点から） */
+export interface FillOp { kind: "fill"; li: number; id?: string; ctl?: Float32Array; pos: Float32Array; col: Uint8Array; idx: Uint16Array | Uint32Array; fx?: number[]; pat?: string; pz?: PaintZoom; pt?: PtOp }
 /** 線の op（off＝line-offset の [off, tS, tE]×線分・持つ層だけ） */
 // jf＝線の端と継ぎ（S-P1-1・2026-10-22）：線分ごとの旗（build.ts の JF_*＝始点を前の線分と継ぐ・終点を次の線分と継ぐ・閉じた環の継ぎ目）。
 // 継ぐ相手は並びのすぐ前後の線分＝線分レコード（P1・P2）から読む（隣の点を別に持たない）。cj＝層の端と継ぎの種類（build.ts の lineCapJoin）。
@@ -19,7 +21,7 @@ export interface FillOp { kind: "fill"; li: number; id?: string; pos: Float32Arr
 // lt＝線の色を画素で引く見本（G-3 line-gradient・2026-10-22）＝lut（RGBA8×build.ts の LG_N 段・進み 0..1）。持つ層の col は色でなく線分の始点・終点の進み（unorm16×2）。key＝描き手のテクスチャの覚えの鍵
 // lt.pat＝line-pattern（G-4・2026-10-22）の画像の名前（層で一度）・o＝層の line-opacity。col は色のまま（模様を描けない道＝色の線）。線に沿う位相は dist（破線と同じ語・dash を持たない）
 export interface LineTex { key: string; lut?: Uint8Array; pat?: string; o?: number }
-export interface LineOp { kind: "line"; li: number; id?: string; P1: Float32Array; P2: Float32Array; col: Uint8Array; half: Float32Array; off?: Float32Array | null; /** 端点 2 つの焼いた高さ（m＋HAB_BIAS・0＝焼いていない＝描く側が標高を引く）×線分。タイル単位の地面（EqualTiles の標高）と同じ面から焼く（hpxbuild.ts） */ hab?: Float32Array | null; jf?: Uint8Array | null; cj?: number; dist?: Float32Array | null; dash?: number[]; dz?: number; fx?: number[]; pz?: PaintZoom; pt?: PtOp; lt?: LineTex }
+export interface LineOp { kind: "line"; li: number; id?: string; ctl?: Float32Array; P1: Float32Array; P2: Float32Array; col: Uint8Array; half: Float32Array; off?: Float32Array | null; /** 端点 2 つの焼いた高さ（m＋HAB_BIAS・0＝焼いていない＝描く側が標高を引く）×線分。タイル単位の地面（EqualTiles の標高）と同じ面から焼く（hpxbuild.ts） */ hab?: Float32Array | null; jf?: Uint8Array | null; cj?: number; dist?: Float32Array | null; dash?: number[]; dz?: number; fx?: number[]; pz?: PaintZoom; pt?: PtOp; lt?: LineTex }
 /** 焼いた高さ（LineOp.hab）に足してある値＝0 を「焼いていない」の印にするため（−20000 m より低い地面は無い） */
 export const HAB_BIAS = 20000;
 /** 焼いた足元の高さを持つ建物の頂点の「基準点」の列＝[高さ（m＋HAB_BIAS）, 0]（WebGPU の描き手へ渡す形）。基準点（経緯度の差・|値| は小さい）と値の大きさで見分ける（シェーダは x > 1000）。
@@ -104,12 +106,12 @@ export function mergeTiles(order: readonly MergeOrderItem[], geomOf: (key: strin
 			if (op.kind === "fill") {
 				const m = buf.get(op.li) as FillAcc;
 				const base = m.pi >> 1;   // このタイル分の頂点オフセット（index 再ベース用）
-				const p = op.pos; let pi = m.pi; for (let i = 0; i < p.length; i += 2) { m.pos[pi++] = p[i] + ox; m.pos[pi++] = p[i + 1] + oy; } m.pi = pi;
+				const p = op.ctl ? ctlLLArray(op.ctl, op.pos) : op.pos; let pi = m.pi; for (let i = 0; i < p.length; i += 2) { m.pos[pi++] = p[i] + ox; m.pos[pi++] = p[i + 1] + oy; } m.pi = pi;   // タイルの中の座標（tilelocal.ts）は位置の格子で経緯度の差へ
 				m.col.set(op.col, m.ci); m.ci += op.col.length;
 				const ix = op.idx; let ii = m.ii; for (let i = 0; i < ix.length; i++) m.idx[ii++] = ix[i] + base; m.ii = ii;
 			} else {
 				const m = buf.get(op.li) as LineAcc;
-				const P1 = op.P1, P2 = op.P2; let pi = m.pi;
+				const P1 = op.ctl ? ctlLLArray(op.ctl, op.P1) : op.P1, P2 = op.ctl ? ctlLLArray(op.ctl, op.P2) : op.P2; let pi = m.pi;
 				for (let i = 0; i < P1.length; i += 2) { m.P1[pi] = P1[i] + ox; m.P1[pi + 1] = P1[i + 1] + oy; m.P2[pi] = P2[i] + ox; m.P2[pi + 1] = P2[i + 1] + oy; pi += 2; } m.pi = pi;
 				m.col.set(op.col, m.ci); m.ci += op.col.length;
 				if (m.off && op.off) m.off.set(op.off, m.hi * 3);
@@ -152,7 +154,9 @@ const EMPTY = new Set<number>();
 // op＝fill { pos, col, idx } ／ line { P1, P2, col, half, off?, jf?, dist? }・シーン（結合後の layers）も同じ形
 export function opBuffers(ops: readonly DrawOp[], buildings?: BuildingsGeom | null): ArrayBufferLike[] {
 	const bufs: ArrayBufferLike[] = [];
+	let ctl: ArrayBufferLike | null = null;   // 位置の格子（同じタイルの op で共有＝1 度だけ）
 	for (const op of ops) {
+		if (op.ctl && op.ctl.buffer !== ctl) { ctl = op.ctl.buffer; if (!bufs.includes(ctl)) bufs.push(ctl); }
 		if (op.kind === "fill") bufs.push(op.pos.buffer, op.col.buffer, op.idx.buffer);
 		else { bufs.push(op.P1.buffer, op.P2.buffer, op.col.buffer, op.half.buffer); if (op.off) bufs.push(op.off.buffer); if (op.hab) bufs.push(op.hab.buffer); if (op.jf) bufs.push(op.jf.buffer); if (op.dist) bufs.push(op.dist.buffer); }
 		if (op.pt) { bufs.push(op.pt.rid.buffer, op.pt.cols.buffer); if (op.pt.hw) bufs.push(op.pt.hw.buffer); }

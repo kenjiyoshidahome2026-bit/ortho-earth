@@ -1219,7 +1219,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 	function mdScene(m: MDSceneMsg): void {
 		sceneRev++;   // 地面アトラス（3D の塗り）の再合成の鍵
 		disposeSlot(m.slot);
-		scenes[m.slot] = { origin: m.origin, draws: [], bld: null, md: { layers: m.layers, bld: m.bld } };
+		scenes[m.slot] = { origin: m.origin, draws: [], bld: null, md: { layers: m.layers.filter(L => !(L as { q?: 1 }).q), bld: m.bld } };   // q＝頂点がタイルの中の座標の束（EqualTiles・WebGPU だけ＝V3 は WebGPU のみ・2026-12-02）
 	}
 	const sceneHasDraws = (s: GLScene): boolean => s.draws.length > 0 || !!(s.md && s.md.layers.length);
 

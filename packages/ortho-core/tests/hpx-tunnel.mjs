@@ -62,10 +62,13 @@ const near = (a, b, e = 1e-3) => Math.abs(a - b) < e;
 	ok(t && t.hab && t.hab.length === t.half.length * 2, "トンネルの層に hab（線分ごとに 2 値）");
 	const [ox, oy] = p.origin, want = (lon, lat) => tunnelHeightAt(lon, lat, parseTunnelPortals(`${A[0]},${A[1]},1000;${B[0]},${B[1]},500`));
 	let good = 0, zero = 0, bad = 0;
+	const { ctlLLArray } = await import("../src/tilelocal.ts");
+	ok(!!t.ctl, "HEALPix のタイルの頂点はタイルの中の座標（位置の格子を添える・tilelocal.ts）");
+	const T1 = t.ctl ? ctlLLArray(t.ctl, t.P1) : t.P1, T2 = t.ctl ? ctlLLArray(t.ctl, t.P2) : t.P2;   // 経緯度の差へ
 	for (let i = 0; i < t.half.length; i++) {
 		if (t.hab[2 * i] === 0) { zero++; continue; }
 		const h1 = t.hab[2 * i] - HAB_BIAS, h2 = t.hab[2 * i + 1] - HAB_BIAS;
-		if (near(h1, want(ox + t.P1[2 * i], oy + t.P1[2 * i + 1]), 0.5) && near(h2, want(ox + t.P2[2 * i], oy + t.P2[2 * i + 1]), 0.5) && h1 >= 500 && h1 <= 1000) good++; else bad++;
+		if (near(h1, want(ox + T1[2 * i], oy + T1[2 * i + 1]), 0.5) && near(h2, want(ox + T2[2 * i], oy + T2[2 * i + 1]), 0.5) && h1 >= 500 && h1 <= 1000) good++; else bad++;
 	}
 	ok(good > 0 && bad === 0, `坑口のある地物＝坑口の間の直線の高さ＋HAB_BIAS（${good} 本）`);
 	ok(zero > 0, "坑口の無い地物の線分は 0（地面の標高を引く）");

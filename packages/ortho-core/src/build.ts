@@ -20,7 +20,7 @@ export interface Style { layers: StyleLayer[]; emptySea?: string | null; schema?
 /** 地物 → その feature-state（#109） */
 export type StateOf = (f: DecodedFeature) => Record<string, unknown> | null | undefined;
 /** buildTileDrawList の入力＝解読済みの層と タイル座標 */
-export interface BuildTile extends TileXYZ { /** メルカトルでないタイル（HEALPix）の番地の計算。省けばメルカトル＝z/x/y。在る時は z＝style の zoom・x, y は使わない */ proj?: TileProj | null; layers: TileData; subLenM?: number; stateOf?: StateOf | null; /** 線の間引きの許容（タイル単位・extent 4096 換算・0＝間引かない） */ simpTol?: number; /** 塗りを 1 辺 fillCells マスの格子で細分する（省けば z≤6 だけ）。細かい視点の下に敷く粗いタイルの塗り＝弦が球の内側に沈む（Norder 9 の 1 枚 12.7 km＝3〜6 m） */ fillCells?: number }
+export interface BuildTile extends TileXYZ { /** メルカトルでないタイル（HEALPix）の番地の計算。省けばメルカトル＝z/x/y。在る時は z＝style の zoom・x, y は使わない */ proj?: TileProj | null; layers: TileData; subLenM?: number; stateOf?: StateOf | null; /** 線の間引きの許容（タイル単位・extent 4096 換算・0＝間引かない） */ simpTol?: number; /** 塗りを 1 辺 fillCells マスの格子で細分する（省けば z≤6 だけ）。細かい視点の下に敷く粗いタイルの塗り＝弦が球の内側に沈む（Norder 9 の 1 枚 12.7 km＝3〜6 m） */ fillCells?: number; /** 頂点をタイルの中の座標で書き、位置の格子（DrawList.ctl）を添える（proj の時だけ・極に触れるタイルは除く）＝WebGPU だけが読める形 */ local?: boolean }
 export interface DrawList { ops: DrawOp[] }
 
 // 一番上（pole=1）／下（pole=-1）の行のタイル：上端（py≤0）／下端（py≥extent）に沿う「境界の辺」（1 つの三角形にしか属さない辺）から、極の 1 頂点へ扇を張る。
@@ -238,7 +238,8 @@ import type { PaintZoom } from "./paintzoom.ts";
 import { tileLocalToLonLat } from "./tile.ts";
 import { polygons, signedArea } from "./decode.ts";   // フラットgeom({coords,ends})→[flat, holes]（buildings と共用）
 import { SEA_FB_BASE } from "./scene.ts";
-import { parseTunnelPortals, writeTunnelHab } from "./tunnel.ts";   // トンネルの坑口から線の高さ（2026-12-17）
+import { parseTunnelPortals, writeTunnelHab } from "./tunnel.ts";
+import { tileCtl, ctlLLArray } from "./tilelocal.ts";   // 基図の頂点をタイルの中の座標で（GPU が経緯度へ直す）   // トンネルの坑口から線の高さ（2026-12-17）
 
 // 組み立ての出力の伸びる型付き配列（層ごとに reset・最後に out() で必要な長さだけ写す）。旧＝JS の数の配列へ push して最後に Float32Array(配列)＝
 // 伸びるたびの付け替え・倍精度の箱・2 度目の写しが組み立ての GC の大半だった。Float32Array へ直に書く丸めは Float32Array(配列) と同じ（ビット同値）。
@@ -452,7 +453,7 @@ function linkSegs(g: LineSegs): void {
 	close(first, last);
 	g.pv = pv; g.nx = nx;
 }
-function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, simpTol = 0, proj = null, fillCells = 0 }: BuildTile, style: Style, origin: readonly number[], pale: (c: unknown) => unknown, B: Bufs): DrawList {
+function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, simpTol = 0, proj = null, fillCells = 0, local = false }: BuildTile, style: Style, origin: readonly number[], pale: (c: unknown) => unknown, B: Bufs): DrawList {
 	const [ox, oy] = origin;
 	const ops: DrawOp[] = [];   // { kind:'fill'|'line', li, ... } を style層順に（li=style層index、跨ぎバッチ結合用）
 	// タイルローカル(0..extent) → 経緯度(原点相対) を out[oi],out[oi+1] へ直書き。x,y,n はタイル内で不変なので
@@ -477,7 +478,12 @@ function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, si
 	};
 	// メルカトルでないタイル（proj）＝写し手を層の extent ごとに 1 回作って使う。無ければ上のメルカトルの式そのもの（同じ関数＝今と同じ値）
 	let pjE = 0, pjF: ((px: number, py: number, out: { [i: number]: number }, oi: number) => void) | null = null;
-	const llInto = !proj ? llMerc : (px: number, py: number, extent: number, out: Float64Array, oi: number): void => {
+	// 頂点をタイルの中の座標で（tilelocal.ts・2026-12-18）：位置の格子（(K+1)² 点）だけを f64 で計算し、頂点は (px / extent, 1 − py / extent) のまま＝経緯度へは GPU が直す。
+	// 極に触れるタイル（HEALPix の極の隅）は今まで通り（極の頂点を経緯度で写す＝下の poleV）
+	let ctl: Float32Array | null = null;
+	if (local && proj) { const c = tileCtl(proj.toLonLat(4096, ox, oy), 4096); let pole = false; for (let i = 1; i < c.length; i += 2) if (Math.abs(c[i] + oy) > 90 - 1e-7) { pole = true; break; } if (!pole) ctl = c; }
+	const llInto = ctl ? (px: number, py: number, extent: number, out: Float64Array, oi: number): void => { out[oi] = px / extent; out[oi + 1] = 1 - py / extent; }
+		: !proj ? llMerc : (px: number, py: number, extent: number, out: Float64Array, oi: number): void => {
 		if (pjE !== extent || !pjF) { pjE = extent; pjF = proj.toLonLat(extent, ox, oy); }
 		pjF(px, py, out, oi);
 	};
@@ -523,7 +529,7 @@ function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, si
 			if (poleAt && flat.length > flat1.length) { const i = flat.length - 2; llBuf[i] = ((x + 0.5) / nTiles) * 360 - 180 - ox; llBuf[i + 1] = 90 * poleAt - oy; }   // 極の頂点（最後の 1 個）＝経緯度を直に
 			// 極の頂点（HEALPix の極の隅のタイルだけ）：極は 1 点でも経緯度の平面では線＝頂点の経度が 1 つだと、極に触れる三角形が斜めになり、緯度 ±90° の辺との間が焼かれない
 			// （地面の絵は経緯度の平面で焼く＝極点に渦巻き形の塗りの抜け・2026-12-03 実機「南極点のハート」）。極に触れる三角形ごとに極の頂点を写す（下）
-			if (proj) {
+			if (proj && !ctl) {
 				const nV = flat.length >> 1, isPole = (v: number): boolean => Math.abs(llBuf[2 * v + 1] + oy) > 90 - 1e-7;
 				let any = false;
 				for (let v = 0; v < nV; v++) if (isPole(v)) { any = true; break; }
@@ -790,7 +796,7 @@ function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, si
 			if (tunL) tunEnd();
 			if (half.n) {
 				const op: LineOp = { kind: "line", li, id: L.id, P1: P1.out(), P2: P2.out(), col: col.out(), half: half.out() };
-				if (tunR.length) { const hab = new Float32Array(half.n * 2); for (const [s0, s1, pp] of tunR) writeTunnelHab(hab, op.P1, op.P2, origin, s0, s1, pp); op.hab = hab; }   // 坑口の無い地物の線分は 0＝描く側が地面の標高を引く
+				if (tunR.length) { const hab = new Float32Array(half.n * 2); const T1 = ctl ? ctlLLArray(ctl, op.P1) : op.P1, T2 = ctl ? ctlLLArray(ctl, op.P2) : op.P2; for (const [s0, s1, pp] of tunR) writeTunnelHab(hab, T1, T2, origin, s0, s1, pp); op.hab = hab; }   // 坑口の無い地物の線分は 0＝描く側が地面の標高を引く
 				if (off) { let any = uOff; for (let i = 0; !any && i < off.n; i += 3) if (off.a[i]) any = true; if (any) op.off = off.out(); }   // [off, tS, tE]×線分。ずらしが全部 0（式が今の z で 0）なら持たない（層で 1 つの値の層は持つ＝他の z で 0 でない）
 				if (jf) { op.jf = jf.out(); op.cj = cj; }
 				if (dist) { op.dist = dist.out(); if (gpuDash) { op.dash = gpuDash; op.dz = z; } }   // line-pattern（G-4）は距離だけ
@@ -802,6 +808,7 @@ function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, si
 			}
 		}
 	}
+	if (ctl) for (const op of ops) op.ctl = ctl;   // 頂点はタイルの中の座標＝位置の格子を op に添える（同じ配列を共有・op 列だけが運ばれる道でも離れない）
 	return { ops };
 }
 
