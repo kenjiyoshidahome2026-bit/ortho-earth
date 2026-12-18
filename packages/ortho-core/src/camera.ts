@@ -354,6 +354,38 @@ export function projectClip(state: CameraState, lon: number, lat: number, radius
 	const w = liftedPos(lonlatTo3D(lon, lat), lon, lat, radius);
 	return mat.transform(state.mvp, [w[0], w[1], w[2], 1]);
 }
+// projectClip の割り当てなし版：out[0..3] に clip 座標を書く（地形のチャンクの可視判定＝毎フレーム数千点・2026-12-19 M1：render worker の確保の 3 割）。
+// lonlatTo3D・liftedPos・ellNormal3D・mat.transform と同じ式・同じ順＝ビット同値
+export function projectClipInto<T extends { [i: number]: number }>(state: CameraState, lon: number, lat: number, radius: number, out: T): T {
+	const a = lon * D2R, b = lat * D2R;
+	let sb = Math.sin(b), cb = Math.cos(b);
+	if (R_AX !== 1) { const w = Math.hypot(cb, R_AX * sb); sb = R_AX * sb / w; cb = cb / w; }
+	const u0 = cb * Math.cos(a), u1 = sb, u2 = cb * Math.sin(a);
+	let w0 = u0, w1 = u1, w2 = u2;
+	if (radius !== 1) {
+		if (R_AX === 1) { w0 = u0 * radius; w1 = u1 * radius; w2 = u2 * radius; }
+		else { const cg = Math.cos(b), m0 = cg * Math.cos(a), m1 = Math.sin(b) / R_AX, m2 = cg * Math.sin(a); w0 = u0 + (radius - 1) * m0; w1 = u1 + (radius - 1) * m1; w2 = u2 + (radius - 1) * m2; }
+	}
+	const m = state.mvp;
+	out[0] = m[0] * w0 + m[4] * w1 + m[8] * w2 + m[12] * 1; out[1] = m[1] * w0 + m[5] * w1 + m[9] * w2 + m[13] * 1;
+	out[2] = m[2] * w0 + m[6] * w1 + m[10] * w2 + m[14] * 1; out[3] = m[3] * w0 + m[7] * w1 + m[11] * w2 + m[15] * 1;
+	return out;
+}
+// lonlatTo3D の割り当てなし版（out[0..2]・同じ式）
+export function unit3Into<T extends { [i: number]: number }>(lon: number, lat: number, out: T): T {
+	const a = lon * D2R, b = lat * D2R;
+	let sb = Math.sin(b), cb = Math.cos(b);
+	if (R_AX !== 1) { const w = Math.hypot(cb, R_AX * sb); sb = R_AX * sb / w; cb = cb / w; }
+	out[0] = cb * Math.cos(a); out[1] = sb; out[2] = cb * Math.sin(a);
+	return out;
+}
+// 単位球の点（lonlatTo3D）と目の内積−1＝front（割り当てなし・同じ式）
+export function frontOf(lon: number, lat: number, E: ArrayLike<number>): number {
+	const a = lon * D2R, b = lat * D2R;
+	let sb = Math.sin(b), cb = Math.cos(b);
+	if (R_AX !== 1) { const w = Math.hypot(cb, R_AX * sb); sb = R_AX * sb / w; cb = cb / w; }
+	return cb * Math.cos(a) * E[0] + sb * E[1] + cb * Math.sin(a) * E[2] - 1;
+}
 // 経緯度 → [screenX, screenY(devicePx), front]。front>0 で手前半球かつカメラ前方。
 export function project(state: CameraState, lon: number, lat: number, radius = 1): number[] { return projectInto(state, lon, lat, radius, new Array<number>(3)); }
 // project の結果を device px → CSS px へ（÷dpr）。写らない点の同次座標（r[3..5]）も運ぶ＝塗りの経路が近平面で切れる（hw は割らない＝比が画面座標）
