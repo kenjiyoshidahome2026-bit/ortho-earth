@@ -77,7 +77,7 @@ const ZOOM_LIVE = { "ortho:origin": "ml" };
 const LZ_FADE = { ...ZOOM_LIVE, "ortho:lzFade": true };
 // 幹線の種別と出し始め（MapLibre の z＝束の ROAD のエンジンの z − 1）
 const MAJOR_FADE: [string, string[], number][] = [["road-major-primary", ["primary"], 5], ["road-major-secondary", ["secondary"], 6], ["road-major-tertiary", ["tertiary", "primary_link"], 7], ["road-major-slink", ["secondary_link"], 8], ["road-major-tlink", ["tertiary_link"], 9]];
-// トンネルの層：線の高さを坑口と坑口の間の直線にする（core の straightenTunnels・Kenji 2026-12-12「トンネル内は直線で描く方がリアリティがあります」）
+// トンネルの層：線の高さを坑口と坑口の間の直線にする（坑口の高さは束に焼いてある・core の tunnel.ts・Kenji 2026-12-12「トンネル内は直線で描く方がリアリティがあります」）
 /** 川の線の層と出し始める z（タイルの段の z＝Norder＋3）。焼きの WATERWAY の段＋3 */
 const WATERWAY_FROM: [string, string[], number][] = [["waterway", ["river"], 10], ["waterway-canal", ["canal"], 12], ["waterway-stream", ["stream"], 14]];
 const TUNNEL_META = { ...ZOOM_LIVE, "ortho:tunnel": true };

@@ -1,40 +1,20 @@
-// t-hpx-line-height: 線の端点へ地面の高さを焼く道（hpxbuild.ts の bakeLineHeights → scene.ts の hab → 描き手）。
-// 守るもの＝①焼いた値＝番地の地面（surfaceHeights）＋HAB_BIAS・地面と同じ誤差の式 ②標高の無い番地・NaN は 0（焼いていない）
-// ③結合（mergeTiles）で hab が線分の並びのまま運ばれ、焼いていないタイルの分は 0 ④シェーダ：基の線・classic（X）・md の 3 つとも hab を読む
+// t-hpx-line-height: 線の端点の焼いた高さ（op.hab＝今はトンネルだけ・ほかの線は GPU が地面を読む）を運ぶ道（scene.ts → 描き手）と、建物の焼いた足元。
+// 守るもの＝①結合（mergeTiles）で hab が線分の並びのまま運ばれ、焼いていないタイルの分は 0 ②シェーダ：基の線・classic（X）・md の 3 つとも hab を読む
 // node tests/hpx-line-height.mjs
-const { bakeLineHeights, straightenTunnels } = await import("../src/hpxbuild.ts");
 const { mergeTiles, opBuffers, HAB_BIAS, bldAnchorBaked } = await import("../src/scene.ts");
-const { hpxGroundError } = await import("../src/elevation/hpxdem.ts");
 const W = await import("../src/gpu/wgsl.ts");
 let fails = 0; const ok = (c, m) => { if (!c) { console.error("✗", m); fails++; } else console.log("✓", m); };
 const line = (li, pts) => { const n = pts.length - 1, P1 = new Float32Array(n * 2), P2 = new Float32Array(n * 2); for (let i = 0; i < n; i++) { P1.set(pts[i], i * 2); P2.set(pts[i + 1], i * 2); } return { kind: "line", li, P1, P2, col: new Uint8Array(n * 4), half: new Float32Array(n).fill(1) }; };
 const fill = li => ({ kind: "fill", li, pos: new Float32Array(6), col: new Uint8Array(12), idx: new Uint32Array([0, 1, 2]) });
 const payload = origin => ({ origin, dl: { ops: [fill(0), line(1, [[0, 0], [0.01, 0], [0.01, 0.02]]), line(2, [[-0.01, 0], [0, 0.01]])] }, labels: [], buildings: null, z: 12, bytes: 0 });
-const calls = [];
-const dem = { index: async () => ({ minOrder: 2, maxOrder: 9, width: 512 }),
-	surfaceHeights: async (order, npix, lons, lats, err, o) => { calls.push({ order, npix, err, o, n: lons.length }); const out = new Float32Array(lons.length); for (let i = 0; i < out.length; i++) out[i] = i === 3 ? NaN : lons[i] * 10 + lats[i]; return out; } };
 {
-	const p = payload([139, 35]);
-	// 線の高さは GPU が地面のタイルから読む（2026-12-18）＝トンネルの無いタイルは引かない（標高を待たない）
-	await bakeLineHeights(p, 11, 1234, { dem, maxOrder: 9 });
-	ok(calls.length === 0 && p.dl.ops.every(op => !op.hab), "トンネルの無いタイルは地面を引かない＝標高を待たずに出す");
-	await bakeLineHeights(p, 11, 1234, { dem, maxOrder: 9 }, new Set([1, 2]));
-	const [f, a, b] = p.dl.ops;
-	ok(calls.length === 1 && calls[0].n === 6 && calls[0].order === 11 && calls[0].npix === 1234 && calls[0].o.maxOrder === 9, "トンネルの線だけ地面を 1 度だけ引く（線分 3 本＝端点 6 つ）");
-	ok(calls[0].err === hpxGroundError(11, 512), `誤差は地面と同じ式（段 11＝${calls[0].err.toFixed(2)} m）`);
-	ok(!f.hab && a.hab.length === 4 && b.hab.length === 2, "線の op だけに hab（線分ごとに 2 値）");
-	ok([...a.hab, ...b.hab].every(h => h > HAB_BIAS + 1000), "トンネルの線＝地面の高さ＋HAB_BIAS から坑口の無い鎖は最も低い所で水平（値の細部は hpx-tunnel.mjs）");
+	// 結合：高さを焼いたタイル（トンネル＝build.ts の writeTunnelHab）と焼いていないタイル
+	const p = payload([139, 35]), q = payload([139.1, 35]), a = p.dl.ops[1];
+	a.hab = Float32Array.from([500, 510, 510, 520].map(h => h + HAB_BIAS));
 	ok(opBuffers(p.dl.ops).includes(a.hab.buffer), "worker から運ぶ束に hab が入る");
-	// 結合：焼いたタイルと焼いていないタイル
-	const q = payload([139.1, 35]);
 	const sc = mergeTiles([{ key: "0/0/0", origin: p.origin }, { key: "0/1/0", origin: q.origin }], k => ({ ops: (k === "0/0/0" ? p : q).dl.ops, buildings: null }), { origin: [139, 35] });
 	const L = sc.layers.find(l => l.kind === "line" && l.li === 1);
 	ok(L.hab && L.hab.length === L.half.length * 2 && L.hab[0] === a.hab[0] && L.hab[4] === 0 && L.hab[7] === 0, "結合：hab は線分の並びのまま・焼いていないタイルの分は 0");
-}
-{
-	const p = payload([0, 0]);
-	await bakeLineHeights(p, 11, 1, { dem: { ...dem, surfaceHeights: async () => null } }, new Set([1, 2]));
-	ok(p.dl.ops.every(op => !op.hab), "標高の無い番地は焼かない（描く側が標高を引く）");
 }
 {
 	const code = t => t.replace(/\/\/.*$/gm, "");
@@ -64,23 +44,5 @@ const dem = { index: async () => ({ minOrder: 2, maxOrder: 9, width: 512 }),
 	for (const [n, s] of [["基", W.BUILDING_WGSL], ["影を受ける", W.BUILDING_SH_WGSL], ["影を落とす", W.BUILDING_CAST_WGSL], ["断面", W.BUILDING_CLIP_WGSL], ["md", W.mdBldWgsl(W.BUILDING_WGSL, "t")]])
 		ok(code(s).includes("if (a_anchor.x > 1000.0) { base = (a_anchor.x - 20000.0) * F.elevP.x; }"), `建物のシェーダ（${n}）：焼いてあれば標高テクスチャを引かない`);
 	ok(W.mdBldWgsl(W.BUILDING_WGSL, "t").includes("select(a_tile + a_anchor0, a_anchor0, a_anchor0.x > 1000.0)"), "md：焼いた高さの列にはタイルの原点の差を足さない");
-}
-{
-	// トンネル（2026-12-12）：坑口と坑口の間は直線・坑口が 1 つなら水平・坑口が無ければ鎖の上の最も低い所で水平・地上の線はそのまま
-	const mk = (li, pts, hs) => { const o = line(li, pts); o.hab = Float32Array.from(hs); return o; };
-	const road = mk(1, [[-0.01, 0], [0, 0]], [500, 500]), road2 = mk(1, [[0.03, 0], [0.04, 0]], [700, 700]);
-	const tun = mk(9, [[0, 0], [0.01, 0], [0.03, 0]], [500, 900, 900, 700]);   // 両端が坑口（地上の道とつながる）・中は山の上 900
-	straightenTunnels([road, road2, tun], new Set([9]));
-	ok(Math.abs(tun.hab[0] - 500) < 1e-3 && Math.abs(tun.hab[3] - 700) < 1e-3 && Math.abs(tun.hab[1] - (500 + 200 / 3)) < 1e-2 && tun.hab[1] === tun.hab[2], "両端が坑口：長さに比例した直線（山の上の 900 を通らない）");
-	ok(road.hab[0] === 500 && road2.hab[1] === 700, "地上の線はそのまま");
-	const one = mk(9, [[0, 0], [0.01, 0], [0.02, 0.01]], [500, 900, 900, 950]);   // 片方だけ坑口（右はタイルの縁で切れた）
-	straightenTunnels([road, one], new Set([9]));
-	ok([...one.hab].every(h => Math.abs(h - 500) < 1e-3), "坑口が 1 つ：その高さで水平");
-	const none = mk(9, [[0.1, 0.1], [0.11, 0.1]], [1200, 800]);
-	straightenTunnels([road, none], new Set([9]));
-	ok(none.hab[0] === 800 && none.hab[1] === 800, "坑口が無い：鎖の上の最も低い所で水平");
-	const raw = mk(9, [[0, 0], [0.01, 0]], [0, 0]);
-	straightenTunnels([road, raw], new Set([9]));
-	ok(raw.hab[0] === 0 && raw.hab[1] === 0, "地面を焼けなかった鎖はそのまま（0＝描く側が引く）");
 }
 process.exit(fails ? 1 : 0);
