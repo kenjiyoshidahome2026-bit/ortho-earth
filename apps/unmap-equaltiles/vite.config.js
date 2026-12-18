@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
-import { readdirSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { crossOriginIsolation, noChunkOptimization, engineAliases, bootScreen } from "../../packages/globe/scripts/lib/vite-app.mjs";   // アプリ共通の決まり
 
@@ -23,6 +23,31 @@ function offlineManifest() {
 	};
 }
 
+// 起動に要る部品を HTML から先に頼む（2026-12-18）。初めて開く時、部品（JS）は読む側が読み終わるたびに次の段を頼む＝本番の実測（東村山 75°・M1）で、
+//   タイルを作る worker の部品が揃うのが開いて 5.8 秒後・基図の最初の要求もその時だった（1 段＝1 往復 約 0.19 秒が 20 段あまり）。
+//   起動で実際に読まれる 137 本・2.6 MB（ruler/measure/startset.mjs で録った）の「他から静的に読まれない物」を種にし、静的 import をたどった全部を modulepreload に並べる
+//   ＝最初の 1 段で全部頼む。worker の中の読み込みは HTTP の控えから出る（/assets/ は名前に中身の印が入る＝deploy-worker.js が「変わらない」と返す）。
+//   種は名前の頭（印の前）。一致が無い種は組む時に知らせる（部品の名前が変わった＝先読みが抜けるだけで、動きは変わらない）
+const PRELOAD_SEEDS = ["i18n", "save-run", "globe", "worker", "hpx-local", "healpix-vt-flow", "vtops", "sceneworker", "tileworker", "renderworker", "gint", "pbf", "pmtiles-src", "esm", "hpxground-serve", "hpxbuild", "backend", "mlt", "relief-worker", "search", "pick", "app-pack", "hud"];
+function preloadStartup() {
+	return {
+		name: "unmap-equaltiles-preload-startup", apply: "build",
+		closeBundle() {
+			const dir = resolve(OUT, "assets"), all = readdirSync(dir).filter(f => f.endsWith(".js"));
+			const stem = f => f.replace(/-[A-Za-z0-9_-]{8}\.js$/, "");
+			const deps = f => [...readFileSync(resolve(dir, f), "utf8").matchAll(/(?:from|import)\s*["']\.\/([^"']+\.js)["']/g)].map(m => m[1]).filter(d => all.includes(d));
+			const want = new Set(), todo = [];
+			for (const s of PRELOAD_SEEDS) { const fs = all.filter(f => stem(f) === s); if (!fs.length) console.warn(`[preload] no chunk named ${s}-*.js`); todo.push(...fs); }
+			while (todo.length) { const f = todo.pop(); if (want.has(f)) continue; want.add(f); todo.push(...deps(f)); }
+			const html = resolve(OUT, "index.html"), src = readFileSync(html, "utf8");
+			const had = new Set([...src.matchAll(/assets\/([^"']+\.js)/g)].map(m => m[1]));
+			const links = [...want].filter(f => !had.has(f)).sort().map(f => `<link rel="modulepreload" crossorigin href="/unmap-equaltiles/assets/${f}">`).join("\n");
+			writeFileSync(html, src.replace("</head>", links + "\n</head>"));
+			console.log(`[preload] ${want.size} chunks for start-up`);
+		},
+	};
+}
+
 // 緯度の版（core の healpix.ts）：既定＝authalic（等積緯度・2026-12-11 裁定「今後は全て authalic」）。HPX_AUTHALIC=0 で geodetic（前の束）の版。
 // 2026-12-17：既定が geodetic のままで、main の merge のたびに CI（deploy-engine.mjs）が HPX_AUTHALIC 無しで組み、手で出した authalic の頁を古い geodetic の束の頁へ戻していた。
 // 版が束（index.json の lat）と違えば読み口が止める。worker の束にも同じ定数が入る
@@ -38,5 +63,5 @@ export default defineConfig(() => ({
 	} },
 	resolve: { alias: engineAliases(ROOT) },
 	worker: { format: "es", rolldownOptions: noChunkOptimization },
-	plugins: [crossOriginIsolation(), bootScreen, offlineManifest()],
+	plugins: [crossOriginIsolation(), bootScreen, preloadStartup(), offlineManifest()],
 }));

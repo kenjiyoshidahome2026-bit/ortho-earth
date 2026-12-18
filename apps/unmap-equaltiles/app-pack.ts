@@ -15,6 +15,7 @@ const readRec = (): string | null => { try { return localStorage.getItem(REC_KEY
 const writeRec = (b: string) => { try { localStorage.setItem(REC_KEY, b); } catch { /* 覚えられない端末＝毎回確かめるだけ */ } };
 const swNotify = () => { try { navigator.serviceWorker?.controller?.postMessage({ type: "oj-pack" }); } catch { /* SW 無し */ } };
 
+const PACK_AFTER_MS = 15000;
 /** SW を登録して、版が変わっていればアプリを詰める。onState＝札の表示 */
 export async function setupAppPack(onState: (s: AppPackState) => void): Promise<void> {
 	if (!canPack()) { onState({ state: "unsupported" }); return; }
@@ -29,6 +30,8 @@ export async function setupAppPack(onState: (s: AppPackState) => void): Promise<
 	setTimeout(() => void packWorld(), 20000);   // 標準の地球のデータ（起動して 20 秒＝低倍率の描画が取りに行った後）
 	setTimeout(() => void packWorld(), 120000);  // 寄った時に読む分（国境・都市の細部 ne-cultural-detail ほか）も拾う
 	if (packed && man.build === have) return;
+	// 詰めるのは最初の画面が出てから（2026-12-18）：開いてすぐ始めると、全部の部品（約 390 本）の取り寄せが、起動に要る部品とタイルの worker の読み込みに割り込んだ
+	await new Promise(ok => setTimeout(ok, PACK_AFTER_MS));
 	try { await packApp(man, (done, total) => onState({ state: "saving", done, total })); writeRec(man.build); swNotify(); onState({ state: "saved", build: man.build }); }
 	catch (e) { onState({ state: "error", message: (e as Error).message }); }
 }
