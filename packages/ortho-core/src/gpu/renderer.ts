@@ -41,7 +41,7 @@ import { f32ToF16, f16ToF32 } from "./f16.ts";   // 標高セルの f16 変換�
 import { packResampleParams, cpuResampleCell } from "../elevcell.ts";   // 標高セルの再標本化の係数と CPU 退避（段階 3・gl と共通）
 import { dashU, userAnchorPlan as planUserAnchor, hiFillOf, worldFanRuns, packCapQuads } from "../drawshared.ts";   // 描き手の共通の小物（段階 3・gl と共通）
 import type { DashU, UserAnchorPlan } from "../drawshared.ts";
-import { fogKOf, fogFollow, fogNearOf, fogFarOf, terrainFogNearOf, fogFarCapOf, pitchFogK, pitchElevK, cityKOf, worldHypsoKOf, graticuleKOf, worldFadeOf, nightAlphaOf, skyKOf, logCoefOf, mppxOf } from "../framek.ts";   // フレームの係数（段階 3・gl と同式の正本）
+import { fogKOf, fogFollow, tiltFogNearK, fogNearOf, fogFarOf, terrainFogNearOf, fogFarCapOf, pitchFogK, pitchElevK, cityKOf, worldHypsoKOf, graticuleKOf, worldFadeOf, nightAlphaOf, skyKOf, logCoefOf, mppxOf } from "../framek.ts";   // フレームの係数（段階 3・gl と同式の正本）
 import { meshLodCount, setMeshLodScale, setMeshRange, setMeshLodZoom, meshLodMppx, meshShed, meshLiteAt, liftGroundROf, pickMeshMasks, orMaskBytes, maskRows } from "../meshcull.ts";   // メッシュの束の選び（段階 3・gl と共通）
 import { terrainGridUV, terrainMeshSliced } from "../terrainlod.ts";
 import { buildChunkIndex, visibleChunkRuns, shadowChunkRuns, TERR_HMAX_M } from "../terrainlod.ts";   // 地形メッシュのチャンク主導 index と視錐台/地平線カリング（perf plan P4 step B）
@@ -149,6 +149,8 @@ export interface RenderFx { atmosphere: boolean; pbr: boolean; ao: boolean }
 export interface RenderView {
 	clear?: number[] | null; /** clear の α を合成に使う（利用者が clearColor に透明を明示した時だけ＝下の canvas が透ける・Cesium の facade の星空） */ clearAlpha?: boolean; land?: number[] | null; atmo?: number[] | null; bldColor?: number[] | null; sea?: number[] | null;
 	/** 建物を出す範囲の縁（WebGPU だけ）：主のシーンの原点から [r0, r1] 度で高さを 0 へ縮め、r1 の外は描かない（EqualTiles の流れの bldRange）。null＝切 */
+	/** 大きく傾けた時（55°→75°）に霧の近端を手前へ寄せる割合 0..1（framek.ts の tiltFogNearK）。無し＝寄せない */
+	fogTilt?: number;
 	bldFade?: number[] | null;
 	/** 建物を立てる高さの下限［m］（WebGPU だけ・EqualTiles の buildingsHeightZoom）：これより低い建物は足形だけ（平ら）＝寄るほど下限が下がり低い建物も立つ（Kenji 2026-12-05「建物の高さで判断して建てる方がいい」）。
 	 *  建物の円（bldFade）の縁へ向かって下限が 300 m 上がる＝縁は高い建物だけ。指定あり＝真上でも足形を描く。未指定＝下限なし（従来） */
@@ -3479,6 +3481,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const fogAnimating = fogDist !== st.camDist;
 		// 視程下限のチルト係数／真俯瞰では標高オフ・傾けるほどフェードイン（gl/renderer.js と同式）
 		const pfFog = pitchFogK(cam.pitch), pf = pitchElevK(cam.pitch);
+		const nearK = tiltFogNearK(cam.pitch, view.fogTilt);   // 大きく傾けた時だけ霧の近端を手前へ（基図・地形。遠端は同じ＝山は残る）
 		elevScaleEff = elev.scale * pf;
 		// 透明な床・宇宙（B5＝background 層の無い MapLibre の地図）は WebGPU では白に畳む＝canvas は alphaMode:"opaque"（上の 2026-08-03 の裁定）で α を合成に使わない
 		const solid = (c: number[] | null | undefined) => (c && c[3] < 1 ? [c[0] * c[3] + (1 - c[3]), c[1] * c[3] + (1 - c[3]), c[2] * c[3] + (1 - c[3]), 1] : c);
@@ -3540,26 +3543,26 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const groundOn = terrainActive && groundShow.length > 0 && !flat2d;   // タイル単位の地面を描く
 		groundUnder = groundOn ? groundUnderM * elevScaleEff : 0;   // アトラスの地形を下げる量（単位球・packFrame が mesh のあるスロットの錨に掛ける）
 		// Frame 4スロット：base/main=fill/line（fogFar=cap）、terrain=遠山ブルー、bld=既定fog(2.5×/14×)
-		device.queue.writeBuffer(frameBuf, SLOT.base * FRAME_SLOT, packFrame(st, scenes.base.origin || [0, 0], fogNearOf(st.fogDist, fogK()), fogFarCap, fogColorOf(land), logCoef, dpr));
-		device.queue.writeBuffer(frameBuf, SLOT.main * FRAME_SLOT, packFrame(st, mainOrigin, fogNearOf(st.fogDist, fogK()), fogFarCap, fogColorOf(land), logCoef, dpr));
+		device.queue.writeBuffer(frameBuf, SLOT.base * FRAME_SLOT, packFrame(st, scenes.base.origin || [0, 0], fogNearOf(st.fogDist, fogK()) * nearK, fogFarCap, fogColorOf(land), logCoef, dpr));
+		device.queue.writeBuffer(frameBuf, SLOT.main * FRAME_SLOT, packFrame(st, mainOrigin, fogNearOf(st.fogDist, fogK()) * nearK, fogFarCap, fogColorOf(land), logCoef, dpr));
 		const dc = view.distColor || [0.63, 0.72, 0.83];   // 空気遠近法＝遠くの山は青く霞む
-		device.queue.writeBuffer(frameBuf, SLOT.terrain * FRAME_SLOT, packFrame(st, terrOrigin, terrainFogNearOf(st.fogDist, pfFog, fogK()), fogFarCap, fogColorOf(dc), logCoef, dpr, terrain ? terrain.mesh : null));
+		device.queue.writeBuffer(frameBuf, SLOT.terrain * FRAME_SLOT, packFrame(st, terrOrigin, terrainFogNearOf(st.fogDist, pfFog, fogK()) * nearK, fogFarCap, fogColorOf(dc), logCoef, dpr, terrain ? terrain.mesh : null));
 		const farActive = terrainActive && far.has && !!farTexObj;   // 遠景メッシュパス（terrain slot と同 fog・mesh=遠窓・farPass=1）
-		if (farActive) device.queue.writeBuffer(frameBuf, SLOT.terrainFar * FRAME_SLOT, packFrame(st, terrOrigin, terrainFogNearOf(st.fogDist, pfFog, fogK()), fogFarCap, fogColorOf(dc), logCoef, dpr, far.bounds, 1));
+		if (farActive) device.queue.writeBuffer(frameBuf, SLOT.terrainFar * FRAME_SLOT, packFrame(st, terrOrigin, terrainFogNearOf(st.fogDist, pfFog, fogK()) * nearK, fogFarCap, fogColorOf(dc), logCoef, dpr, far.bounds, 1));
 		// 地形チャンクの可視区間（P4 step B）＝近窓・遠窓それぞれ（同じ単位格子・別の窓）。カメラの行列が同じ静止フレームでも安い（256 箱×20 点）
 		const nearRuns = terrainActive ? terrRuns(terrain!.mesh, st, "near") : null;
 		const farRuns = farActive ? terrRuns(far.bounds, st, "far") : null;
 		if (!farActive) { terrStat.far.drawn = 0; terrStat.far.of = 0; }
 		const nearActive = terrainActive && near.has && !!nearTexObj;   // 近景メッシュパス（順 1a・terrain slot と同 fog・mesh=近景窓・farPass=2）
-		if (nearActive) device.queue.writeBuffer(frameBuf, SLOT.terrainNear * FRAME_SLOT, packFrame(st, terrOrigin, terrainFogNearOf(st.fogDist, pfFog, fogK()), fogFarCap, fogColorOf(dc), logCoef, dpr, near.bounds, 2));
+		if (nearActive) device.queue.writeBuffer(frameBuf, SLOT.terrainNear * FRAME_SLOT, packFrame(st, terrOrigin, terrainFogNearOf(st.fogDist, pfFog, fogK()) * nearK, fogFarCap, fogColorOf(dc), logCoef, dpr, near.bounds, 2));
 		const nearRunsF = nearActive ? terrRuns(near.bounds, st, "fine") : null;
 		if (!nearActive) { terrStat.fine.drawn = 0; terrStat.fine.of = 0; }
 		const fineActive = nearActive && fine.has;   // 足元メッシュパス（mesh=足元層の窓・farPass=3）
-		if (fineActive) device.queue.writeBuffer(frameBuf, SLOT.terrainFine * FRAME_SLOT, packFrame(st, terrOrigin, terrainFogNearOf(st.fogDist, pfFog, fogK()), fogFarCap, fogColorOf(dc), logCoef, dpr, fine.bounds, 3));
+		if (fineActive) device.queue.writeBuffer(frameBuf, SLOT.terrainFine * FRAME_SLOT, packFrame(st, terrOrigin, terrainFogNearOf(st.fogDist, pfFog, fogK()) * nearK, fogFarCap, fogColorOf(dc), logCoef, dpr, fine.bounds, 3));
 		const fineRuns = fineActive ? terrRuns(fine.bounds, st, "foot") : null;
 		if (!fineActive) { terrStat.foot.drawn = 0; terrStat.foot.of = 0; }
 		if (groundOn) {   // タイル単位の地面の Frame＝地形と同じ錨・霧。mesh 無し＝uv 係数は原点からの差の形・farP.z＝4（窓の切り分け無し）
-			device.queue.writeBuffer(frameBuf, SLOT.terrainTile * FRAME_SLOT, packFrame(st, terrOrigin, terrainFogNearOf(st.fogDist, pfFog, fogK()), fogFarCap, fogColorOf(dc), logCoef, dpr, null, 4));
+			device.queue.writeBuffer(frameBuf, SLOT.terrainTile * FRAME_SLOT, packFrame(st, terrOrigin, terrainFogNearOf(st.fogDist, pfFog, fogK()) * nearK, fogFarCap, fogColorOf(dc), logCoef, dpr, null, 4));
 			// 1 枚ごとの「タイルの原点 − 錨」（f64 で引いて f32 へ・経度は ±180 に畳む）
 			const n = groundShow.length;
 			if (groundInstCPU.length < n * 2) { groundInstCPU = new Float32Array(Math.max(64, n * 2) * 2); groundInst?.destroy(); groundInst = device.createBuffer({ size: groundInstCPU.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); }
@@ -3573,7 +3576,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			fb[146] = view.bldMinH === undefined ? 0 : (cam.pitch || 0) < 0.02 ? 1 : Math.max(0, view.bldMinH) / 6371000;   // 建物の枠の fineP.z＝立てる高さの下限（単位球）・真上は全部平ら（1＝6371 km）   // 真上＝平らな足形（bldHeight を渡す時だけ真上でも描く・下の bldOn）＝fineP.z＝高さの倍率（建物の VS は elevL を引かない＝線の ?lineelev の欄を借りる）
 			device.queue.writeBuffer(frameBuf, SLOT.bld * FRAME_SLOT, fb);
 		}
-		if (userOn) device.queue.writeBuffer(frameBuf, SLOT.user * FRAME_SLOT, packFrame(st, scenes.user.origin || [0, 0], fogNearOf(st.fogDist, fogK()), fogFarCap, fogColorOf(land), logCoef, dpr));   // base/main と同じ fog
+		if (userOn) device.queue.writeBuffer(frameBuf, SLOT.user * FRAME_SLOT, packFrame(st, scenes.user.origin || [0, 0], fogNearOf(st.fogDist, fogK()) * nearK, fogFarCap, fogColorOf(land), logCoef, dpr));   // base/main と同じ fog
 		if (shWin) {   // 影：太陽の正射影の Frame（落とす側・段ごと）と ShadowP（受け手）
 			shadowRes();
 			const wins: ShadowWindow[] = [shWin, ...shCas];   // 層 i の窓（層 0＝基の窓）

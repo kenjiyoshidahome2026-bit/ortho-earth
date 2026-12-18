@@ -421,7 +421,9 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 	const info = (): HpxVtFlowInfo => ({ shown: shown.length, wanted: want.length, pending: want.filter(t => !(ready(t) && underReady(t))).length, orders: [...new Set(shown.map(t => t.order))].sort((a, b) => a - b), bldRange: rangeDeg });
 
 	// 注記：道を描かない遠さのタイルは道の名前も出さない（roadsInView）
-	const labelsOf = (top: Entry[]) => top.flatMap(e => e.t && roadFar(e.t) ? e.p!.labels.filter(L => !roadLi.includes(L.li)) : e.p!.labels);
+	// 川の線を外す奥では、川の名前（水の symbol 層）も出さない（2026-12-18 Kenji「チルトが大きい時、遠景の水路も不要です」）
+	const farNameLi = new Set([...roadLi, ...style.layers.flatMap((L, i) => (L as { "source-layer"?: string })["source-layer"] === "water" && L.type === "symbol" ? [i + li0] : [])]);
+	const labelsOf = (top: Entry[]) => top.flatMap(e => e.t && roadFar(e.t) ? e.p!.labels.filter(L => !farNameLi.has(L.li)) : e.p!.labels);
 	function merge(): void {
 		const top = shown.map(t => cache.get(hpxId(t.order, t.npix))).filter((e): e is Entry => !!e && !!e.p);
 		const list = [...underCover().map(u => ucache.get(uid(u))).filter((e): e is Entry => !!e && !!e.p), ...top];   // 下敷きを先に（層の順は li が決める＝並びは念のため）

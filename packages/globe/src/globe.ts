@@ -1489,6 +1489,8 @@ const TILE_MINZOOM: GlobeScope["TILE_MINZOOM"] = BASE_SOURCE.tileMinZoom ?? BASE
 // ?hpxvt=only（2026-11-29 本人裁定「基図を隠して HEALPix だけ」）：HEALPix の OSM を基図と同じ "main" の枠へ流し、基図の主層（細かいタイルの結合と注記）は出さない。
 //   基図の粗い下地（base）は塗りだけ残す（陸と海の色＝日本域の焼きに陸の多角形が無いため）。建物は main の枠の押し出しで立ち、注記は基図と同じ受け口（labels）へ。旗が無ければ何も変わらない
 //   opts.equalTiles（EQT・上で読む）＝同じ経路をアプリの申告で点ける。URL の旗より優先
+/** 大きく傾けた時（55°→75°）に霧の近端を手前へ寄せる割合（framek.ts の tiltFogNearK） */
+const HPX_FOG_TILT = 0.5;
 const HPX_ONLY = !!EQT || /[?&]hpxvt=only(?:&|$)/.test(location.search);
 let hpxQuery: GlobeLive["hpxQuery"] = null;   // EqualTiles への点の問い合わせ（map.queryRenderedFeatures・2026-12-08）
 let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN, hpxBldFade: number[] | null = null, hpxBldH = NaN, hpxReselect: (() => void) | null = null, hpxAhead: ((d: { lon: number; lat: number; zoom: number; pitch: number; bearing: number; roll?: number } | null, flight?: boolean) => void) | null = null, hpxDest: { lon: number; lat: number; zoom: number; pitch: number; bearing: number; roll?: number } | null = null, hpxSelKey = "";   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
@@ -4243,6 +4245,8 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			} };
 			// 段の切り替えの粗さ zShift（2026-12-16 Kenji）：既定 1.5「絵はきれい。速い」・低スペック機は 2.0「低スペックは 2.0 で OK」。?hpxzs= で比べる
 			// 道は傾き 0 の画面に入る範囲だけ（2026-12-18 Kenji「チルト０で見える道以外、道は書かない」）：EqualTiles の基図だけ・?roadfoot=0 で前のまま
+			// 道と川の線を外す奥（roadsInView）は、大きく傾けた時に霧を手前から焚く（近端を 0.5 倍へ・遠端は同じ＝山は残る。2026-12-18 Kenji「その分フォグをかけてください」）
+			if (EQT && !/[?&]roadfoot=0/.test(location.search)) renderer.set("view", { fogTilt: HPX_FOG_TILT });
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({ roadsInView: !!EQT && !/[?&]roadfoot=0/.test(location.search), mergeWait: qNum(/[?&]hpxmerge=(\d+)/, 30), floor: !/[?&]hpxfloor=0/.test(location.search), contentZoom: !/[?&]hpxcz=0/.test(location.search), ...(/[?&]hpxmax=(\d+)/.test(location.search) ? { maxScreenPx: +/[?&]hpxmax=(\d+)/.exec(location.search)![1] } : {}), zShift: /[?&]hpxzs=(-?[\d.]+)/.test(location.search) ? +/[?&]hpxzs=(-?[\d.]+)/.exec(location.search)![1] : LOW_MEM ? 2 : 1.5, ...(/[?&]hpxrel=([\d.]+)/.test(location.search) ? { farRel: +/[?&]hpxrel=([\d.]+)/.exec(location.search)![1] } : {}), farPx: /[?&]hpxfar=(\d+)/.test(location.search) ? +/[?&]hpxfar=(\d+)/.exec(location.search)![1] : LOW_MEM ? 800 : 560,   // 段飛ばしの「遠くは一段粗く」の閾（2026-12-16 Kenji「既定は 560・低スペック機用に 800」・旧 1200＝傾けた手前に粗い段が残った）   // zShift 既定 1.5（2026-12-16 Kenji「表示タイル数が増え遅くメモリーが増える・切り替えを少し荒く」→ 0.5・1・1.5 を見比べて 1.5 に。低スペック機も同じ 1.5〈旧＝低スペック機だけ 0.5・他は 0〉。東京 z17 75° は 240→103 枚・平らな z9.5 の注視点は N8→N6）
 				source: hpxSrc, li0: v.USER_LI0,
 				concurrency: Math.max(1, Math.min(128, qNum(/[?&]hpxconc=(\d+)/, LOW_MEM ? 8 : 32))),   // 低メモリ端末は 8（2026-12-09・Android 実機 Galaxy Tab A11+：1 枚の受け取りが同時数にほぼ比例して延び〈32 本で 1 枚 1.7〜3.2 秒・8 本で 0.13〜0.17 秒〉、止まってから細かい段が揃うまで スイス z11.5 6.3 → 4.5 秒・チロル z11 3.7 → 3.7 秒。4 本は組み立てが追い付かず遅い）   // 同時に取る枚数（2026-12-03・M1 の実測：16 枚の枠が動かした後ずっと埋まり、新しく要るタイルが p50 0.6 秒待っていた）。?hpxconc=N で比べる

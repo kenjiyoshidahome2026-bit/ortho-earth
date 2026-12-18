@@ -14,6 +14,14 @@ export function fogFollow(prev: number, lastCamDist: number, camDist: number, fo
 	if (Math.abs(camDist - d) < camDist * 0.002) d = camDist;
 	return d;
 }
+/** 大きく傾けた時に霧の近端を手前へ寄せる係数（view.fogTilt＝寄せる割合 0..1・傾き 55°→75° で効き始めて全開）。遠端は動かさない＝霧が濃くなるのは間の帯だけで、
+ *  遠端の手前の山は消えない（2026-12-18・Kenji「チルトが大きい時、遠景の水路も不要です。その分フォグをかけてください」「山は絶対残す」。
+ *  fog-ground-blend を 0.5→0.7 にすると遠端も 0.71 倍に寄って奥の山が白く飛んだ） */
+export function tiltFogNearK(pitch: number | undefined, amount: number | undefined): number {
+	if (!amount) return 1;
+	const t = Math.max(0, Math.min(1, ((pitch || 0) - 0.96) / 0.35));
+	return 1 - Math.max(0, Math.min(1, amount)) * t * t * (3 - 2 * t);
+}
 /** 基図・建物・overlay の霧の近端／遠端 */
 export const fogNearOf = (fogDist: number, fogK: number): number => fogDist * 2.5 * fogK;
 export const fogFarOf = (fogDist: number, fogK: number): number => fogDist * 14.0 * fogK;
