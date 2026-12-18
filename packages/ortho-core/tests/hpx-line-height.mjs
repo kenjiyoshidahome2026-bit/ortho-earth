@@ -2,7 +2,7 @@
 // 守るもの＝①焼いた値＝番地の地面（surfaceHeights）＋HAB_BIAS・地面と同じ誤差の式 ②標高の無い番地・NaN は 0（焼いていない）
 // ③結合（mergeTiles）で hab が線分の並びのまま運ばれ、焼いていないタイルの分は 0 ④シェーダ：基の線・classic（X）・md の 3 つとも hab を読む
 // node tests/hpx-line-height.mjs
-const { bakeLineHeights, bakeBuildingHeights, straightenTunnels } = await import("../src/hpxbuild.ts");
+const { bakeLineHeights, straightenTunnels } = await import("../src/hpxbuild.ts");
 const { mergeTiles, opBuffers, HAB_BIAS, bldAnchorBaked } = await import("../src/scene.ts");
 const { hpxGroundError } = await import("../src/elevation/hpxdem.ts");
 const W = await import("../src/gpu/wgsl.ts");
@@ -45,15 +45,12 @@ const dem = { index: async () => ({ minOrder: 2, maxOrder: 9, width: 512 }),
 	ok(HAB_BIAS === 20000, "シェーダの 20000 と HAB_BIAS が同じ");
 	ok(typeof W.LINE_SH_WGSL === "string" && typeof W.LINE_CLIP_WGSL === "string" && W.LINE_CLIP_WGSL.includes("hab"), "影・断面の派生もそのまま掛かる");
 }
-// 建物：足元（1 棟＝1 つの基準点）の高さを焼く＝buildings.base（頂点ごと）。同じ基準点が続く頂点は 1 度だけ引く。描き手へは基準点の列で渡す（x > 1000＝焼いた高さ）
+// 建物：足元は束に焼いた地面（buildings.base・頂点ごと・m＋HAB_BIAS）。描き手へは基準点の列で渡す（x > 1000＝焼いた高さ）
 {
 	const bld = () => ({ pos: new Float32Array(15), shade: new Float32Array(5).fill(1), anchor: new Float32Array([0.01, 0.02, 0.01, 0.02, 0.01, 0.02, 0.03, 0, 0.03, 0]) });
 	const p = { origin: [139, 35], dl: { ops: [] }, labels: [], buildings: bld(), z: 15, bytes: 0 };
-	calls.length = 0;
-	await bakeBuildingHeights(p, 12, 77, { dem });
-	ok(calls.length === 1 && calls[0].n === 2 && calls[0].order === 12 && calls[0].npix === 77, "建物：基準点は棟ごとに 1 度だけ引く（5 頂点＝2 棟）");
+	p.buildings.base = new Float32Array([1425.1, 1425.1, 1425.1, 1425.3, 1425.3].map(h => h + HAB_BIAS));
 	const b = p.buildings.base;
-	ok(b.length === 5 && Math.abs(b[0] - (1390.1 + 35.02 + HAB_BIAS)) < 0.01 && b[0] === b[2] && Math.abs(b[3] - (1390.3 + 35 + HAB_BIAS)) < 0.01, "建物：base＝足元の地面の高さ＋HAB_BIAS（頂点ごと）");
 	const an = bldAnchorBaked(p.buildings);
 	ok(an !== p.buildings.anchor && Math.abs(an[0] - b[0]) < 1e-3 && an[1] === 0 && an[6] === b[3] && p.buildings.anchor[0] === Math.fround(0.01), "描き手へ渡す基準点の列＝[高さ, 0]（元の基準点は書き換えない）");
 	const q = { origin: [139.1, 35], buildings: bld() };
