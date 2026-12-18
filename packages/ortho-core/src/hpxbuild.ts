@@ -2,7 +2,7 @@
 // kind：e＝普通のタイル（塗り・線・注記・建物）／b＝建物だけの子（取り足し）／u＝下敷き（層を絞った祖先・塗りを細分する・注記と建物は無し）
 import { smoothTile } from "./hpxsmooth.ts";
 import { hpxToTileFrame } from "./tilegrid.ts";
-import { ctlLLArray, ctlLL } from "./tilelocal.ts";
+import { ctlLLArray } from "./tilelocal.ts";
 import { buildHpxTilePayload, type TilePayload } from "./tilepayload.ts";
 import { createHpxVtSource, combineHpxVtSources, HPX_PARTIAL, hpxTileTime, type HpxVtSource, type HpxVtIndex } from "./healpix-vt-src.ts";
 import { createHpxParquetSource, isHpxParquetUrl } from "./healpix-pq-src.ts";
@@ -80,20 +80,6 @@ export function straightenTunnels(lines: TilePayload["dl"]["ops"], tunnels: Read
 	}
 }
 
-/** 建物の足元（1 棟＝1 つの基準点）へ、番地 (order, npix) の地面の高さを焼く＝buildings.base（頂点ごと・m＋HAB_BIAS）。同じ基準点が続く頂点は 1 度だけ引く */
-export async function bakeBuildingHeights(p: TilePayload, order: number, npix: number, g: HpxGroundBake): Promise<void> {
-	const b = p.buildings; if (!b || !b.shade.length) return;
-	const n = b.shade.length, a = b.anchor, ox = p.origin[0], oy = p.origin[1], run = new Uint32Array(n), lons: number[] = [], lats: number[] = [];
-	const C = b.ctl, t = [0, 0];   // タイルの中の座標（tilelocal.ts）は位置の格子で経緯度の差へ
-	for (let i = 0; i < n; i++) { if (i === 0 || a[2 * i] !== a[2 * i - 2] || a[2 * i + 1] !== a[2 * i - 1]) { if (C) ctlLL(C, a[2 * i], a[2 * i + 1], t, 0); else { t[0] = a[2 * i]; t[1] = a[2 * i + 1]; } lons.push(ox + t[0]); lats.push(oy + t[1]); } run[i] = lons.length - 1; }
-	const width = (await g.dem.index()).width;
-	const hs = await (g.heights ?? g.dem).surfaceHeights(order, npix, lons, lats, hpxGroundError(order, width, g.errorPx, g.minErrorM), { maxOrder: g.maxOrder ?? null });
-	if (!hs) return;
-	const base = new Float32Array(n);
-	for (let i = 0; i < n; i++) { const h = hs[run[i]]; base[i] = Number.isFinite(h) ? h + HAB_BIAS : 0; }
-	b.base = base;
-}
-
 const netDec = (d: unknown): { net?: number; dec?: number; kb?: number; wire?: number; loop?: number } => { const x = d && typeof d === "object" ? hpxTileTime.get(d) : undefined; return x ? { net: x.net, dec: x.dec, kb: x.kb, wire: x.wire, loop: x.loop } : {}; };
 
 export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, underlays: readonly (readonly string[])[], ground: HpxGroundBake | null = null, demFirst: HpxDem | null = null, smooth = true): HpxTileBuilder {
@@ -156,7 +142,7 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 		const t2 = performance.now();
 		// 道を描かない奥のタイル（flat・healpix-vt-flow の roadsInView）は線の高さを焼かない（2026-12-18 実測：焼くが worker の時間の 9 割・東村山 75° で 191 枚 62 秒）
 		if (ground && kind === "e" && !flat) await bakeLineHeights(p, order, npix, ground, tunnelLi).catch(e => console.warn("[equalTiles] line height bake failed", (e as Error)?.message ?? e));   // 焼けなくても線は出す
-		if (ground && p.buildings) await bakeBuildingHeights(p, order, npix, ground).catch(e => console.warn("[equalTiles] building height bake failed", (e as Error)?.message ?? e));   // 建物だけの子（b）も
+		// 建物の足元は束に焼いた地面（groundKey・2026-12-17 の DEM で焼き直し済み・全棟）をそのまま使う＝読み手で DEM から引き直さない（Kenji 12-12・12-18）
 		p.t = { fetch: t1 - t0, build: t2 - t1, bake: performance.now() - t2, ...netDec(data), ...(demFirst ? { dem: demMs } : {}) };
 		return p;
 	};
