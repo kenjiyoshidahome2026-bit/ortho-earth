@@ -1821,8 +1821,9 @@ const { relayCtl: pipelineRelay, tiles, requestMerge, scenePut, sceneEvict, hpxI
 // tile worker への口（1 本に 1 つ）と混み具合（基図の 1 枚と標高の頼みの合計・SharedArrayBuffer）を渡す＝空いた worker が次を作る。控えの予算は今の ground worker の合計と同じ（192 MB・低メモリ 64 MB）を本数で割る。
 // EqualTiles の標高（equaltiles-dem）の頁だけ＝V2（それ以外の地図）には口も送らない（Kenji 2026-12-11「V2 には影響無いように」）。?demworker=0／?groundworker=0 は前からの切り分け（描画のスレッドで読む）
 const DEM_POOL = (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" && !/[?&](demworker|groundworker)=0/.test(location.search);
+// 標高の控え 128 → 384 MB（低メモリ以外・2026-12-18）：地平線の入る画面（東村山 z16.7・75°）は 1 画面で標高タイル約 90 枚（1 枚 1〜2 MB）＝1 本 32 MB では読むそばから捨て、戻るたびに復号し直していた。
 // 低メモリの標高の控え 32 → 64 MB（2026-12-17・地形をタイルごとにした後：標高タイル 1 枚 1 MB に 1 本 8 MB＝同じタイルを約 4 回ずつ復号していた。Mac mini のチロル＋スイスの落ち着くまで 46〜51 → 39〜43 秒）
-if (DEM_POOL) { const port = pipelineDemPort((LOW_MEM ? 64 : 128) * 1048576); renderWorker.postMessage({ type: "groundPorts", ports: [port], n: POOL_WORKERS }, [port]); }   // 描画の worker の地形・地面は 1 本の口で main の共通の列へ
+if (DEM_POOL) { const port = pipelineDemPort((LOW_MEM ? 64 : 384) * 1048576); renderWorker.postMessage({ type: "groundPorts", ports: [port], n: POOL_WORKERS }, [port]); }   // 描画の worker の地形・地面は 1 本の口で main の共通の列へ
 const setPipelineStyle: GlobeScope["setPipelineStyle"] = (st, keep) => { setPipelineStyle0(st, keep); if (!keep) sendUserAnchors(); sendPtFsLayers(st); sendOverFills(st); };
 // 重ねる絵（段彩・陰影・衛星画像）の後にもう一度描く塗り（2026-12-17・湖の水が段彩に染まる件）＝style の層の metadata "ortho:over-raster": true の塗り。
 // 添字（li）は基図の style の層の順＝style が変わるたび（ここ）に送り直す。宣言が無ければ空＝描く順は今までどおり

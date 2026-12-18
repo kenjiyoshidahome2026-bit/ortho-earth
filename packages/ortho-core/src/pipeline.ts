@@ -13,7 +13,7 @@ import type { Label } from "./labels.ts";
 export interface HpxBuilt { origin: number[]; labels: Label[]; bytes: number; hasB: boolean; partial?: boolean }
 import { createTileQueue } from "./tilequeue.ts";
 import { nestToLonLat } from "./healpix.ts";
-import { hpxGroundTransfer, hpxGroundWhere, type HpxGroundRequest, type HpxGroundResponse } from "./hpxground-serve.ts";
+import { hpxGroundTransfer, hpxGroundWhere, hpxDemHome, type HpxGroundRequest, type HpxGroundResponse } from "./hpxground-serve.ts";
 import type { Style } from "./build.ts";
 import type { RequestFn } from "./query.ts";
 import type { WorkerFactory } from "./workerFactory.ts";
@@ -227,11 +227,8 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	};
 	// 標高タイルの持ち場（2026-12-11・Kenji「読めているタイルは、ちゃんと保持して」）：同じ所の標高は、いつも同じ worker が読んで控えに持つ。
 	// 決め方＝Norder 7 の祖先（5 だと見える範囲の DEM が 1〜2 本に寄って詰まった）（それより粗い段はその番地）で worker を決める＝細かい段の頼み（地面の patch・アトラスの tile）とその祖先の DEM が同じ worker に落ちる
-	const DEM_HOME_L = 7;
-	const demHome = (order: number, npix: number): number => {
-		const a = order >= DEM_HOME_L ? Math.floor(npix / 4 ** (order - DEM_HOME_L)) : npix * 4 ** (DEM_HOME_L - order);
-		return ((a * 2654435761) >>> 0) % NW;
-	};
+	// 式は hpxdem.ts の hpxDemHome（worker の中の「持ち場だけが復号する」決まりと同じ式でなければならない）
+	const demHome = (order: number, npix: number): number => hpxDemHome(order, npix, NW);
 	const poolDone = (slot: number): void => { queue?.done(slot); };
 	/** 地図の中心（急ぐ順の基準）。動くたびに呼ぶ＝待っている EqualTiles・標高の頼みの距離を付け直す */
 	const setPoolCenter = (lon: number, lat: number): void => {
@@ -307,7 +304,14 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	let lanes: MessagePort[] | null = null, groundBudget = 0, demSeq = 0;
 	const inits = new Map<string, HpxGroundRequest>();
 	const demWait = new Map<number, { cb: (r: HpxGroundResponse) => void; wi: number; /** 列の枠を使わずに直に渡した頼み（線の高さ）＝答えで枠を返さない */ free?: boolean }>();
-	const laneOf = (): MessagePort[] => lanes ??= tileWorkers.map((w, i) => {
+	// 復号済みの貸し借りの口（2026-12-18）：worker の組ごとに 1 本。標高の口より先に渡す＝読み口が出来る時には仲間が居る
+	const meshPeers = (): void => {
+		if (NW < 2) return;
+		const ports: (MessagePort | null)[][] = tileWorkers.map(() => tileWorkers.map(() => null));
+		for (let i = 0; i < NW; i++) for (let j = i + 1; j < NW; j++) { const ch = new MessageChannel(); ports[i][j] = ch.port1; ports[j][i] = ch.port2; }
+		tileWorkers.forEach((w, i) => w.postMessage({ type: "demPeers", me: i, ports: ports[i] } satisfies TileRequest, ports[i].filter((p): p is MessagePort => !!p)));
+	};
+	const laneOf = (): MessagePort[] => lanes ??= (meshPeers(), tileWorkers).map((w, i) => {
 		const ch = new MessageChannel();
 		w.postMessage({ type: "groundPort", port: ch.port1, ...(groundBudget ? { cacheBytes: Math.round(groundBudget / NW) } : {}) } satisfies TileRequest, [ch.port1]);
 		for (const m of inits.values()) ch.port2.postMessage(m);

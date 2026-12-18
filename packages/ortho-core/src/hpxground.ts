@@ -37,6 +37,9 @@ export interface HpxGroundOptions {
 	/** selectHpxLOD へ渡す（ベクタの流れと同じ値にすると同じ番地が選ばれる） */
 	/** 欲しいタイルを全部始めたら、1 段引いた視点で選ばれる物も作っておく（既定 true）＝引いた時に既に在り、作り待ちの間に下げたアトラスの四角が出ない（2026-12-04 実機・z9 を跨いで引く途中の淡い四角） */
 	prefetchParents?: boolean;
+	/** 先に作る分（prefetchParents）は、視点がこの時間（ms）止まってから作る（既定 0＝すぐ）。動いている間は欲しい物だけ＝先読みが毎コマ入れ替わって今の画面の分と worker を取り合わない
+	 *  （2026-12-18 実測・東村山 z16.7・75° を 4 秒回す：先読み込みで worker の CPU 5.1 秒・無しで 3.9 秒。傾けた画面は 1 段引いた時の物が今の画面と同じだけある） */
+	prefetchWaitMs?: number;
 	select?: { tilePx?: number; grid?: number; maxTiles?: number; stickyRatio?: number };
 	onError?: (e: unknown, t: HpxTile) => void;
 }
@@ -53,6 +56,7 @@ export const GROUND_Z_ORDER = (zoom: number): number => Math.max(0, Math.floor(z
 export function createHpxGround(o: HpxGroundOptions): HpxGround {
 	const { dem, renderer, requestDraw = () => {}, errorPx, minErrorM, minZoom = 9, extraOrders = 2, concurrency = 2, cacheMax = 160, under = 30, underMax = 400, skirtM = 80 } = o;
 	const cacheBytes = (o.cacheMB ?? 96) << 20;
+	const backWait = Math.max(0, o.prefetchWaitMs ?? 0); let lastMove = 0, backT: ReturnType<typeof setTimeout> | null = null;
 	const ready = new Map<string, Item>(), pending = new Map<string, HpxTile>(), started = new Set<string>(), failed = new Map<string, number>();
 	let index: { minOrder: number; maxOrder: number; width: number } | null = null, indexP: Promise<void> | null = null, dead = false;
 	let want: HpxTile[] = [], back: HpxTile[] = [], shown: Item[] = [], shownKey = "", camKey = "", sticky: Set<number> | null = null, tick = 0, running = 0, built = 0, lastMs = 0, bytes = 0, changed = true;
@@ -123,6 +127,7 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 		if (!index) { indexP ??= dem.index().then(i => { index = i; changed = true; requestDraw(); }, () => { indexP = null; }); return; }
 		const ck = `${cam.center[0]},${cam.center[1]},${cam.zoom},${cam.pitch || 0},${cam.bearing || 0},${W},${H},${(lift.groundR ?? 1).toFixed(7)},${(lift.farR ?? 1).toFixed(7)}`;
 		if (ck === camKey && !changed) return;
+		if (ck !== camKey) lastMove = performance.now();
 		camKey = ck; changed = false;
 		if (!(cam.zoom >= minZoom)) want = [];
 		else {
@@ -132,7 +137,9 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 			hpxSortFromCenter(want, [cam.center[0], cam.center[1]]);   // 作る順＝地図の中心から（2026-12-10 Kenji・基図と同じ）
 		}
 		back = [];
-		if (o.prefetchParents !== false && want.length) {
+		const still = backWait <= 0 || performance.now() - lastMove >= backWait;
+		if (!still && o.prefetchParents !== false && want.length) { if (backT) clearTimeout(backT); backT = setTimeout(() => { backT = null; if (!dead) { changed = true; requestDraw(); } }, backWait + 16); }   // 止まったら選び直す
+		if (still && o.prefetchParents !== false && want.length) {
 			// 1 段引いた視点で選ばれる物＝引いた時に欲しくなる物（広がる外側も含む）。親だけでは、引いて新しく見える所が作り待ちになった
 			const seen = new Set(want.map(keyOf));
 			const out = selectHpxLOD({ ...cam, zoom: cam.zoom - 1 }, W, H, { maxTiles: 96, ...o.select, minOrder: index.minOrder, maxOrder: Math.min(o.maxOrder ?? index.maxOrder, index.maxOrder) + extraOrders, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 });
@@ -146,7 +153,7 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 	}
 	return {
 		update,
-		clear() { dead = true; for (const k of [...ready.keys()]) drop(k); pending.clear(); shown = []; renderer.set("groundShow", null); },
+		clear() { dead = true; if (backT) clearTimeout(backT); for (const k of [...ready.keys()]) drop(k); pending.clear(); shown = []; renderer.set("groundShow", null); },
 		stats: () => ({ back: back.length, missing: want.filter(w => !ready.has(keyOf(w))).length, gaps: want.filter(w => !ready.has(keyOf(w)) && !shown.some(s => overlaps(s, w))).length, want: want.length, shown: shown.length, ready: ready.size, pending: pending.size, built, tris: shown.reduce((s, i) => s + i.tris, 0), bytes, lastMs, tiles: shown.map(i => [i.order, i.npix, i.tris]) }),
 	};
 }
