@@ -2400,15 +2400,16 @@ fn ancAt(i: i32, j: i32) -> f32 {
 	let a = i32(min(floor(x), am - 1.0)); let b = i32(min(floor(y), am - 1.0)); let fx = x - f32(a); let fy = y - f32(b);
 	return mix(mix(aAt(a, b), aAt(a + 1, b), fx), mix(aAt(a, b + 1), aAt(a + 1, b + 1), fx), fy);
 }
+// hfT は外側に 1 周足した (hfN+2)²（隣のタイルの角・2026-12-19）＝角 (i, j) は hfT の (i+1, j+1)・i, j は −1〜hfN まで読める
 fn hAt(i0: i32, j0: i32) -> f32 {
-	let m = i32(R.a.x) - 1; let i = clamp(i0, 0, m); let j = clamp(j0, 0, m);
-	let q = textureLoad(hfT, vec2i(i, j), 0).r;
+	let m = i32(R.a.x); let i = clamp(i0, -1, m); let j = clamp(j0, -1, m);
+	let q = textureLoad(hfT, vec2i(i + 1, j + 1), 0).r;
 	if (q == 65535u) { return ancAt(i, j); }
 	return R.a.y + R.a.z * f32(q);
 }
 fn hBil(x: f32, y: f32) -> f32 {
-	let m = R.a.x - 1.0; let cx = clamp(x, 0.0, m); let cy = clamp(y, 0.0, m);
-	let i = i32(min(floor(cx), m - 1.0)); let j = i32(min(floor(cy), m - 1.0)); let fx = cx - f32(i); let fy = cy - f32(j);
+	let m = R.a.x - 1.0; let cx = clamp(x, -1.0, m + 1.0); let cy = clamp(y, -1.0, m + 1.0);
+	let i = i32(min(floor(cx), m)); let j = i32(min(floor(cy), m)); let fx = cx - f32(i); let fy = cy - f32(j);
 	return mix(mix(hAt(i, j), hAt(i + 1, j), fx), mix(hAt(i, j + 1), hAt(i + 1, j + 1), fx), fy);
 }
 // 位置の格子（経緯度の原点からの差・度）を (u, v)（0〜1）で補う（逆対角の三角形・ctlTri）
@@ -2432,9 +2433,11 @@ fn rampAt(h: f32) -> vec4f {
 	let u = in.uv.x; let v = in.uv.y; let m = R.a.x - 1.0;
 	let x = u * m; let y = v * m;
 	if (R.b.z < 0.5) { return rampAt(hBil(x, y)) * R.b.w; }
-	// 勾配（東・北 m/m）：格子 1 歩の中央差分（縁は片側）を、1 歩が東・北へ進む m（位置の格子の差）で直す
+	// 勾配（東・北 m/m）：格子 1 歩の中央差分を、1 歩が東・北へ進む m（位置の格子の差）で直す。
+	//   高さは縁でも ±1 歩（外の 1 周＝隣のタイルの角・2026-12-19 Kenji「隣のタイルの 1 列を使って勾配を中央差分に」）＝前は縁で片側の差分＝傾きの取り方が境で変わり筋に見えた。
+	//   位置の格子はタイルの中だけ（縁で 0〜1 に切る）＝1 歩の m は切った区間の差をその歩数で割る（1 歩の長さは縁の前後でほぼ同じ）
+	let hx = (hBil(x + 1.0, y) - hBil(x - 1.0, y)) * 0.5; let hy = (hBil(x, y + 1.0) - hBil(x, y - 1.0)) * 0.5;
 	let x0 = max(x - 1.0, 0.0); let x1 = min(x + 1.0, m); let y0 = max(y - 1.0, 0.0); let y1 = min(y + 1.0, m);
-	let hx = (hBil(x1, y) - hBil(x0, y)) / max(x1 - x0, 1e-6); let hy = (hBil(x, y1) - hBil(x, y0)) / max(y1 - y0, 1e-6);
 	// 1 歩の東・北の m は、高さの差を取ったのと同じ区間（縁で片側に縮んだ x0〜x1・y0〜y1）の位置の差を、その歩数で割る。
 	//   前は位置だけ ±1 歩（縁で 0〜1 に切られて最大 1 歩）を 2 歩とみなして半分にしていた＝縁の 1 升は 1 歩の m を最大半分に見て、傾きを最大 2 倍に描いた
 	//   ＝標高のタイルの境目ごとに陰影の濃い帯が出た（2026-12-19 Kenji「また境界が見えてきました」・#1468 から）
