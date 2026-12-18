@@ -96,7 +96,7 @@ export interface HpxVtFlowOptions {
 	sink?: HpxVtSink;
 	/** タイルの「取る→解く→組む」を外（globe＝core の tile worker）に任せる。sink と組で使う：組み役が幾何を key の名で預け先に置き、ここへは原点・注記・バイト数だけ返す（空のタイルは null）。
 	 *  旧＝main で 1 枚ずつ組んだ＝傾けた東京のパンで CPU を 4 倍絞ると 10 秒のうち約 3 秒が MVT の読み取りと建物の押し出し（#1262 の後の実測） */
-	builder?: (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string }, signal: AbortSignal) => Promise<{ origin: number[]; labels: Label[]; bytes: number; hasB: boolean; partial?: boolean } | null>;
+	builder?: (job: { order: number; npix: number; kind: HpxBuildKind; s: number; key: string; /** 線の高さを焼かない（道を描かない奥） */ flat?: boolean }, signal: AbortSignal) => Promise<{ origin: number[]; labels: Label[]; bytes: number; hasB: boolean; partial?: boolean } | null>;
 }
 /** 幾何の預け先。key は "0/…/0"（core の結合が z/x/y として読む＝z 0 は「覆われない」）。put の配列は渡した後は使えない（transfer） */
 export interface HpxVtSink {
@@ -191,9 +191,10 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 	const local = hpxTileBuilder(source, style, li0, specs.map(u => u.layers));
 	/** 1 枚を用意する：builder があれば外で組む（幾何は key の名でもう預け先にある）・無ければここで組む */
 	const load = (t: HpxTile, kind: HpxBuildKind, s: number, id: number, signal: AbortSignal): Promise<{ p: TilePayload | null; hasB: boolean; key?: string; partial?: boolean }> => {
-		if (!(sink && builder)) return local(t.order, t.npix, kind, s, signal).then(p => ({ p, hasB: !!p?.buildings, partial: !!p?.partial }));
+		const flat = kind === "e" && roadFar(t);   // 道を描かない奥（roadsInView）＝線の高さを焼かない。後で手前に来ても描く側が標高を引く
+		if (!(sink && builder)) return local(t.order, t.npix, kind, s, signal, flat).then(p => ({ p, hasB: !!p?.buildings, partial: !!p?.partial }));
 		const key = keyOf(kind, id, t);
-		return builder({ order: t.order, npix: t.npix, kind, s, key }, signal).then(r => r ? { p: { origin: r.origin, dl: { ops: [] }, labels: r.labels, buildings: null, z: t.order + 3, bytes: r.bytes }, hasB: r.hasB, key, partial: !!r.partial } : { p: null, hasB: false });
+		return builder({ order: t.order, npix: t.npix, kind, s, key, ...(flat ? { flat } : {}) }, signal).then(r => r ? { p: { origin: r.origin, dl: { ops: [] }, labels: r.labels, buildings: null, z: t.order + 3, bytes: r.bytes }, hasB: r.hasB, key, partial: !!r.partial } : { p: null, hasB: false });
 	};
 	/** 用意できたタイルを持つ：sink があれば幾何を預けて手元は空にする（原点・注記・バイト数は残す）。r.key＝もう預けてある */
 	const stash = (store: Map<number, Entry>, id: number, t: HpxTile, r: { p: TilePayload | null; hasB: boolean; key?: string }, kind: HpxBuildKind): void => {

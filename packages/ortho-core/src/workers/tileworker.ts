@@ -50,7 +50,7 @@ self.onmessage = async (e: MessageEvent<TileRequest>) => {
 		const lag = m.ta != null ? Math.max(0, performance.timeOrigin + performance.now() - m.ta) : undefined;   // 受け取るまでの待ち＝この worker の手が塞がっていた分
 		try {
 			if (!hpx) throw new Error("hpx: not initialised");
-			const p = await (await hpx)(m.order, m.npix, m.kind, m.s, ac.signal);
+			const p = await (await hpx)(m.order, m.npix, m.kind, m.s, ac.signal, !!m.flat);
 			if (ac.signal.aborted) throw new Error("aborted");
 			if (!p) { self.postMessage({ id: m.id, ok: true, empty: true, origin: [0, 0], labels: [], z: m.order + 3, bytes: 0 } satisfies TileResponse); return; }
 			const hasB = !!p.buildings, buildings = m.buildings && m.kind !== "u" ? p.buildings : null;

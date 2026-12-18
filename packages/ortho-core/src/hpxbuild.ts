@@ -14,7 +14,7 @@ import { sharedHpxDem, hpxGroundError, type HpxDem } from "./elevation/hpxdem.ts
 
 export type HpxBuildKind = "e" | "b" | "u";
 /** 組み役：無いタイル（空）は null */
-export type HpxTileBuilder = ((order: number, npix: number, kind: HpxBuildKind, s: number, signal?: AbortSignal | null) => Promise<TilePayload | null>) & { /** main が読んだ目録を渡す（createHpxBuilder の組み役だけ） */ seed?: (index: HpxVtIndex, which?: "extra" | number) => void };
+export type HpxTileBuilder = ((order: number, npix: number, kind: HpxBuildKind, s: number, signal?: AbortSignal | null, /** 線の高さを焼かない（描かない奥・描く側は焼いていない線の標高を自分で引く） */ flat?: boolean) => Promise<TilePayload | null>) & { /** main が読んだ目録を渡す（createHpxBuilder の組み役だけ） */ seed?: (index: HpxVtIndex, which?: "extra" | number) => void };
 /** worker へ運ぶ設定（structured clone できる物だけ） */
 export interface HpxBuildInit { style: Style; baseUrl: string; /** 足しの束（緑と地名・建物など）。いくつでも */ extraUrl?: string | string[] | null; li0: number; /** 下敷きごとの層の名前 */ underlays: string[][]; /** 線の端点へ地面の高さを焼く（タイル単位の地面＝?ground=tiles の時だけ渡す） */ ground?: HpxBuildGround | null; /** DEM を先に（2026-12-11 Kenji）：1 枚を取る前に、そのタイルの所の標高タイル（束の最も細かい段まで）を読む＝地形と同じ worker の控えに入る */ demFirst?: { url: string; lowMem?: boolean } | null }
 /** 高さを焼く元：EqualTiles の標高の置き場と、地面（hpxground.ts）と同じ誤差の決め方＝同じ番地なら同じ三角形の面になる */
@@ -117,7 +117,7 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 	})().catch(() => { eneedP = null; return undefined; });
 	// トンネルの層（metadata の "ortho:tunnel"）＝線の高さを坑口の間の直線にする（straightenTunnels）
 	const tunnelLi = new Set(style.layers.flatMap((L, i) => (L as { metadata?: Record<string, unknown> }).metadata?.["ortho:tunnel"] ? [i + li0] : []));
-	const build: HpxTileBuilder = async (order, npix, kind, s, signal) => {
+	const build: HpxTileBuilder = async (order, npix, kind, s, signal, flat) => {
 		const demMs = await demBefore(order, npix, signal);
 		if (signal?.aborted) throw new Error("aborted");
 		const t0 = performance.now();
@@ -145,7 +145,8 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 		if (partial) p.partial = true;
 		if (p.buildings) p.buildings = tallFirst(p.buildings);   // 高い建物を先に（奥のタイルは先頭の tallN 頂点だけ描く・2026-12-18 Kenji「それも高い建物のみ」）
 		const t2 = performance.now();
-		if (ground && kind === "e") await bakeLineHeights(p, order, npix, ground, tunnelLi).catch(e => console.warn("[equalTiles] line height bake failed", (e as Error)?.message ?? e));   // 焼けなくても線は出す
+		// 道を描かない奥のタイル（flat・healpix-vt-flow の roadsInView）は線の高さを焼かない（2026-12-18 実測：焼くが worker の時間の 9 割・東村山 75° で 191 枚 62 秒）
+		if (ground && kind === "e" && !flat) await bakeLineHeights(p, order, npix, ground, tunnelLi).catch(e => console.warn("[equalTiles] line height bake failed", (e as Error)?.message ?? e));   // 焼けなくても線は出す
 		if (ground && p.buildings) await bakeBuildingHeights(p, order, npix, ground).catch(e => console.warn("[equalTiles] building height bake failed", (e as Error)?.message ?? e));   // 建物だけの子（b）も
 		p.t = { fetch: t1 - t0, build: t2 - t1, bake: performance.now() - t2, ...netDec(data), ...(demFirst ? { dem: demMs } : {}) };
 		return p;

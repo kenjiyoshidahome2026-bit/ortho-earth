@@ -27,7 +27,7 @@ export interface TileHpxIndexSeedRequest { type: "hpxIndexSeed"; base: string; j
 /** main が読んだ EqualTiles の目録（index.json の中身）を配る＝worker ごとに取り直さない。which＝足しの束 */
 export interface TileHpxIndexRequest { type: "hpxIndex"; index: import("./healpix-vt-src.ts").HpxVtIndex; which?: "extra" | number }
 /** main → tile worker：EqualTiles のタイル 1 枚（kind＝e 普通・b 建物だけ・u 下敷き＝s 番目）。buildings＝建物の幾何も預ける */
-export interface TileHpxRequest { type: "hpx"; id: number; order: number; npix: number; kind: HpxBuildKind; s: number; buildings: boolean; /** 頼んだ時刻（performance.timeOrigin＋now・ms）＝worker が受け取るまでの待ち（lag）を測る */ ta?: number }
+export interface TileHpxRequest { type: "hpx"; id: number; order: number; npix: number; kind: HpxBuildKind; s: number; buildings: boolean; /** 線の高さを焼かない（HpxTileBuilder の flat） */ flat?: boolean; /** 頼んだ時刻（performance.timeOrigin＋now・ms）＝worker が受け取るまでの待ち（lag）を測る */ ta?: number }
 /** main → tile worker：標高（DEM）の頼みの口（2026-12-10・Kenji「DEM も共通の worker で」）。この port に届く hpxground-remote の頼みに、この worker の読み口（基図の高さ焼きと同じ控え）で答える。
  *  cacheBytes＝この worker の標高の控えの予算（全体を worker の本数で割った分・最初の 1 回だけ効く） */
 export interface TileGroundPortRequest { type: "groundPort"; port: MessagePort; cacheBytes?: number }
