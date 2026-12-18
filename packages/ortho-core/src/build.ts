@@ -239,7 +239,7 @@ import { tileLocalToLonLat } from "./tile.ts";
 import { polygons, signedArea } from "./decode.ts";   // フラットgeom({coords,ends})→[flat, holes]（buildings と共用）
 import { SEA_FB_BASE } from "./scene.ts";
 import { parseTunnelPortals, writeTunnelHab } from "./tunnel.ts";
-import { tileCtl, ctlLLArray } from "./tilelocal.ts";   // 基図の頂点をタイルの中の座標で（GPU が経緯度へ直す）   // トンネルの坑口から線の高さ（2026-12-17）
+import { tileCtl, ctlLLArray, tileLocalFits } from "./tilelocal.ts";   // 基図の頂点をタイルの中の座標で（GPU が経緯度へ直す）   // トンネルの坑口から線の高さ（2026-12-17）
 
 // 組み立ての出力の伸びる型付き配列（層ごとに reset・最後に out() で必要な長さだけ写す）。旧＝JS の数の配列へ push して最後に Float32Array(配列)＝
 // 伸びるたびの付け替え・倍精度の箱・2 度目の写しが組み立ての GC の大半だった。Float32Array へ直に書く丸めは Float32Array(配列) と同じ（ビット同値）。
@@ -807,6 +807,12 @@ function buildTileDrawList1({ layers, z, x, y, subLenM = 700, stateOf = null, si
 				ops.push(op);
 			}
 		}
+	}
+	if (ctl && !ops.every(op => op.kind === "fill" ? tileLocalFits(op.pos) : tileLocalFits(op.P1) && tileLocalFits(op.P2))) {   // タイルの外へ大きくはみ出す形（丸ごとの多角形・hpxWholeTile）＝16 bit に載らない＝このタイルは経緯度の差のまま（同じ格子で直す）
+		const ex = proj!.toLonLat(4096, ox, oy), t = new Float64Array(2);   // 本来の写し（格子の外挿でなく）＝稀なタイルだけ
+		const exact = (a: Float32Array): Float32Array => { const o = new Float32Array(a.length); for (let i = 0; i < a.length; i += 2) { ex(a[i] * 4096, (1 - a[i + 1]) * 4096, t, 0); o[i] = t[0]; o[i + 1] = t[1]; } return o; };
+		for (const op of ops) if (op.kind === "fill") op.pos = exact(op.pos); else { op.P1 = exact(op.P1); op.P2 = exact(op.P2); }
+		ctl = null;
 	}
 	if (ctl) for (const op of ops) op.ctl = ctl;   // 頂点はタイルの中の座標＝位置の格子を op に添える（同じ配列を共有・op 列だけが運ばれる道でも離れない）
 	return { ops };

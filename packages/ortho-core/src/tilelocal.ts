@@ -3,14 +3,15 @@
 // タイルごとに 1 枚、位置の格子（ctl・(K+1)² 点の「タイルの原点からの経緯度の差」・CPU が f64 で）を添える。
 // 描く側（WebGPU）は頂点の整数を格子の升の中で補って経緯度の差に直す。地面の 1 枚（hpxdem.ts の ctl）と同じ考え方・同じ補い方。
 //
-// 座標：t＝(u, w)＝(px / extent, 1 − py / extent)＝面の向き（hpxToTileFrame が裏返した y を戻す）。タイルの外（MVT の余白）も [−1, 2) まで持つ。
+// 座標：t＝(u, w)＝(px / extent, 1 − py / extent)＝面の向き（hpxToTileFrame が裏返した y を戻す）。タイルの外（MVT の余白・丸ごとの多角形）も [−1, 3) まで持つ（収まらないタイルは経緯度の差のまま＝build.ts）。
 // 補い方：升を逆対角（(1,0)–(0,1)）で 2 つの三角形に割って一次。極の面では赤道域と極域の境（等積緯度 asin(2/3)≒ 測地 41.94°）が面の逆対角（x＋y＝1）を通り、
 // 写像の傾きがそこで折れる＝境は格子点を通る逆対角の線＝三角形の辺に乗る（双一次だとタイル幅の 0.85% ずれる）。K＝16 で、境の上でも order 6 で 1.8 m・order 8 で 11 cm・order 10 で 1 cm。
-// 量子化：u16 ＝ round((t + 1) / 3 × 65535)＝タイル幅の 1/21845（order 14 のタイル≒ 400 m で 2 cm）。
+// 量子化：u16 ＝ (t + 1) × 16384＝タイル幅の 1/16384＝元の刻み（extent 4096）の 1/4＝元の整数の座標は誤差 0。細分・切り口の点だけ丸める（order 12 のタイル≒ 1.6 km で ±5 cm 以下）。
+// 隣のタイルと共有する縁の点：縁の上の格子は両側で同じ点・縁に沿っては一次＝同じ所に描かれる（f32 の桁まで）
 
 /** 位置の格子の升の数（一辺）。点は (K+1)² */
 export const TILE_CTL_K = 16;
-const QK = 65535 / 3;
+const QK = 16384;   // 1 単位＝タイル幅の 1/16384＝4096 の刻みの 1/4（元の整数の座標はそのまま載る＝丸めの誤差 0）・範囲 [-1, 3)
 
 /** 升を逆対角で割った三角形の一次。p00＝(a, b)・p10＝(a＋1, b)・p01＝(a, b＋1)・p11＝(a＋1, b＋1)、(fx, fy)＝升の中の位置（外へはみ出せば同じ三角形で延ばす） */
 export function ctlTriLerp(p00: number, p10: number, p01: number, p11: number, fx: number, fy: number): number {
@@ -43,6 +44,8 @@ export function ctlLLArray(ctl: ArrayLike<number>, p: ArrayLike<number>, K = TIL
 }
 
 /** (u, w) → 1 語（下位 16 bit＝u・上位＝w） */
+/** 座標の列がタイルの中の座標の範囲 [-1, 3) に収まるか（タイルの外へ大きくはみ出す丸ごとの多角形＝hpxWholeTile は収まらない時がある＝そのタイルは経緯度の差のまま） */
+export const tileLocalFits = (a: ArrayLike<number>): boolean => { for (let i = 0; i < a.length; i++) { const v = a[i]; if (!(v >= -1 && v < 3 - 1 / QK)) return false; } return true; };
 export const quantTileLocal = (u: number, w: number): number => {
 	const qu = Math.round((u + 1) * QK), qw = Math.round((w + 1) * QK);
 	return ((qu < 0 ? 0 : qu > 65535 ? 65535 : qu) | ((qw < 0 ? 0 : qw > 65535 ? 65535 : qw) << 16)) >>> 0;
@@ -70,7 +73,7 @@ fn tlTri(p00: vec2f, p10: vec2f, p01: vec2f, p11: vec2f, f: vec2f) -> vec2f {
 	return p11 + (1.0 - f.x) * (p01 - p11) + (1.0 - f.y) * (p10 - p11);
 }
 fn tileLL(q: u32, base: u32) -> vec2f {
-	let t = vec2f(f32(q & 0xffffu), f32(q >> 16u)) * (3.0 / 65535.0) - 1.0;
+	let t = vec2f(f32(q & 0xffffu), f32(q >> 16u)) * (1.0 / 16384.0) - 1.0;
 	let x = t * TL_K;
 	let c = clamp(floor(x), vec2f(0.0), vec2f(TL_K - 1.0));
 	let f = x - c;

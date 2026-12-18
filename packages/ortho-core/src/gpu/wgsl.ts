@@ -3031,11 +3031,11 @@ export const mdFillQWgsl = (src: string, out: "FillOut" | "AFOut", label: string
 export const mdLineQWgsl = (src: string, label: string): string => deriveWgsl(mdLineWgsl(src, label), [
 	["@group(3) @binding(0) var<storage, read> SEG: array<vec4u>;",
 	 `@group(3) @binding(0) var<storage, read> SEGQ: array<u32>;   // 線分プール（6 語/線分＝[p1, p2（u16×2）, 色, 半幅, 6, 7]）\n@group(3) @binding(3) var<storage, read> CTL: array<vec2f>;   // 位置の格子（タイルごと）\n${TILE_LOCAL_WGSL}`],
-	["@location(0) a_tile: vec2f) -> LineOut {\n\tvar o: LineOut;\n", "@location(0) a_tile3: vec3f) -> LineOut {\n\tvar o: LineOut;\n\tlet a_tile = a_tile3.xy; let cb = u32(a_tile3.z) * TL_N2;\n"],
+	["@location(0) a_tile: vec2f) -> LineOut {\n\tvar o: LineOut;\n", "@location(0) a_tile3: vec3f) -> LineOut {\n\tvar o: LineOut;\n\tlet a_tile = a_tile3.xy; let tlBase = u32(a_tile3.z) * TL_N2;\n"],
 	["let A = SEG[seg * 2u]; let B = SEG[seg * 2u + 1u];", "let s6 = seg * 6u; let B = vec4u(SEGQ[s6 + 2u], SEGQ[s6 + 3u], SEGQ[s6 + 4u], SEGQ[s6 + 5u]);"],
-	["let p1 = bitcast<vec2f>(A.xy) + a_tile; let p2 = bitcast<vec2f>(A.zw) + a_tile;", "let p1 = tileLL(SEGQ[s6], cb) + a_tile; let p2 = tileLL(SEGQ[s6 + 1u], cb) + a_tile;"],
-	["let Pv = SEG[seg * 2u - 2u]; q0 = bitcast<vec2f>(Pv.xy) + a_tile;", "q0 = tileLL(SEGQ[s6 - 6u], cb) + a_tile;"],
-	["let Nv = SEG[seg * 2u + 2u]; q3 = bitcast<vec2f>(Nv.zw) + a_tile;", "q3 = tileLL(SEGQ[s6 + 7u], cb) + a_tile;"],
+	["let p1 = bitcast<vec2f>(A.xy) + a_tile; let p2 = bitcast<vec2f>(A.zw) + a_tile;", "let p1 = tileLL(SEGQ[s6], tlBase) + a_tile; let p2 = tileLL(SEGQ[s6 + 1u], tlBase) + a_tile;"],
+	["let Pv = SEG[seg * 2u - 2u]; q0 = bitcast<vec2f>(Pv.xy) + a_tile;", "q0 = tileLL(SEGQ[s6 - 6u], tlBase) + a_tile;"],
+	["let Nv = SEG[seg * 2u + 2u]; q3 = bitcast<vec2f>(Nv.zw) + a_tile;", "q3 = tileLL(SEGQ[s6 + 7u], tlBase) + a_tile;"],
 ], label + "_Q");
 export const mdBldWgsl = (src: string, label: string): string => deriveWgsl(src, [
 	["@vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_shade: f32, @location(2) a_anchor: vec2f) -> BldOut {\n\tvar o: BldOut;\n",
