@@ -57,7 +57,14 @@ export function hpxQuantHeights(h: ArrayLike<number>, hMin: number, hMax: number
 	for (let i = 0; i < h.length; i++) { const v = h[i]; hq[i] = v !== v ? 65535 : Math.max(0, Math.min(top, Math.round((v - hMin) / hStep))); }
 	return { hq, hBase: hMin, hStep, holes };
 }
-/** 位置の格子（ctl）の点の数の一辺＝面の座標の (S/16) 角おき＋1（S＝角の格子の一辺の升の数）。GPU は角 (i, j) を ctl の升の中で双一次に補う */
+/** 位置の格子（ctl）の升の中の補い方：升を逆対角（(1,0)–(0,1)）で 2 つの三角形に割って一次（2026-12-18）。
+ *  極の面（0–3・8–11）では、赤道域と極域の境（等積緯度 asin(2/3)≒ 測地 41.94°）が面の座標の逆対角（x＋y＝1）を通り、写像の傾きがそこで折れる。
+ *  境は格子点を通る逆対角の線に乗る＝三角形の辺に重なる＝折れを跨いで補わない。双一次だとこの升の中で最大 55 m（order 10）〜 220 m（order 8）ずれた（三角形なら 1 cm・11 cm）。
+ *  p00＝(a, b)・p10＝(a＋1, b)・p01＝(a, b＋1)・p11＝(a＋1, b＋1)、(fx, fy)＝升の中の位置（0〜1） */
+export function hpxCtlTri(p00: number, p10: number, p01: number, p11: number, fx: number, fy: number): number {
+	return fx + fy <= 1 ? p00 + fx * (p10 - p00) + fy * (p01 - p00) : p11 + (1 - fx) * (p01 - p11) + (1 - fy) * (p10 - p11);
+}
+/** 位置の格子（ctl）の点の数の一辺＝面の座標の (S/16) 角おき＋1（S＝角の格子の一辺の升の数）。GPU は角 (i, j) を ctl の升の中で逆対角の三角形で補う（hpxCtlTri） */
 export const hpxCtlN = (S: number): number => Math.min(S, 16) + 1;
 export interface HpxDemStats { tiles: number; fetched: number; missing: number; failed: number; bytesIn: number; cacheBytes: number }
 export interface HpxDem {
@@ -561,11 +568,11 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			xyfToLonLat(c.face, Math.min(1, Math.max(0, (c.ix + gx / W) / n)), Math.min(1, Math.max(0, (c.iy + gy / W) / n)), ll);
 			CX[r] = wrap180(ll[0] - org[0]); CY[r] = ll[1] - org[1]; ctl[r * 2] = CX[r]; ctl[r * 2 + 1] = CY[r];
 		}
-		// 角の位置（勾配の向きだけに使う）＝ctl の双一次（GPU と同じ補い方）
+		// 角の位置（勾配の向きだけに使う）＝ctl の升を逆対角で割った三角形の一次（GPU と同じ補い方・hpxCtlTri）
 		const posAt = (i: number, j: number, out: number[]): void => {
-			const u = (i / S) * CS, v = (j / S) * CS, a = Math.min(CS - 1, Math.floor(u)), b = Math.min(CS - 1, Math.floor(v)), fu = u - a, fv = v - b, r = b * C + a;
-			out[0] = (CX[r] * (1 - fu) + CX[r + 1] * fu) * (1 - fv) + (CX[r + C] * (1 - fu) + CX[r + C + 1] * fu) * fv;
-			out[1] = (CY[r] * (1 - fu) + CY[r + 1] * fu) * (1 - fv) + (CY[r + C] * (1 - fu) + CY[r + C + 1] * fu) * fv;
+			const u = (i / S) * CS, v = (j / S) * CS, a = Math.min(CS - 1, Math.floor(u)), b = Math.min(CS - 1, Math.floor(v)), r = b * C + a;
+			out[0] = hpxCtlTri(CX[r], CX[r + 1], CX[r + C], CX[r + C + 1], u - a, v - b);
+			out[1] = hpxCtlTri(CY[r], CY[r + 1], CY[r + C], CY[r + C + 1], u - a, v - b);
 		};
 		const tex = new Float32Array(N1 * N1 * 4); let hMin = Infinity, hMax = -Infinity;
 		for (let r = 0; r < N1 * N1; r++) { const h = cc.hc[r]; tex[r * 4] = h; if (h < hMin) hMin = h; if (h > hMax) hMax = h; }

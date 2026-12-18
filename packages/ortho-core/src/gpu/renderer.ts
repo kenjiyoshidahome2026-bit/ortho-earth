@@ -2635,9 +2635,9 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 					pass.setPipeline(reliefPipe());
 					let last: GroundTile | null = null;
 					for (const { t, bg, slot } of rel) {
-						if (t !== last) { const g = groundGridOf(t.cn, false); pass.setBindGroup(1, t.relBG!); pass.setVertexBuffer(0, g.vbo); pass.setIndexBuffer(g.ibo, "uint32"); last = t; }
+						if (t !== last) { const g = ctlGridOf(t.cn); pass.setBindGroup(1, t.relBG!); pass.setVertexBuffer(0, g.vbo); pass.setIndexBuffer(g.ibo, "uint32"); last = t; }
 						pass.setBindGroup(0, relUBG, [slot * REL_SLOT]); pass.setBindGroup(2, bg);
-						pass.drawIndexed(groundGridOf(t.cn, false).count);
+						pass.drawIndexed(ctlGridOf(t.cn).count);
 					}
 				}
 				if (overFills.size) drawFills(1);   // 宣言した塗り（水など）を段彩・陰影の上へ
@@ -3310,6 +3310,20 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		groundGrids.set(key, g = { vbo, ibo, count: m.tri.length });
 		return g;
 	}
+	/** 位置の格子（ctl）の升の網：升ごとに逆対角（(1,0)–(0,1)）で割った 2 つの三角形（hpxCtlTri と同じ割り方）。
+	 *  陰影と段彩を窓へ描く時、窓の上の位置は三角形の中で一次に補われる＝割る向きが補い方と揃わないと、赤道域と極域の境（41.94°）を跨ぐ升でずれる */
+	const ctlGrids = new Map<number, GroundGrid>();
+	function ctlGridOf(n: number): GroundGrid {
+		let g = ctlGrids.get(n); if (g) return g;
+		const v = new Float32Array(n * n * 3), t = new Uint32Array((n - 1) * (n - 1) * 6);
+		for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = (j * n + i) * 3; v[k] = i; v[k + 1] = j; }
+		let o = 0;
+		for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) { const a = j * n + i, b = a + 1, c = a + n, d = c + 1; t[o++] = a; t[o++] = b; t[o++] = c; t[o++] = d; t[o++] = c; t[o++] = b; }
+		const vbo = device.createBuffer({ size: v.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }), ibo = device.createBuffer({ size: t.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+		device.queue.writeBuffer(vbo, 0, v); device.queue.writeBuffer(ibo, 0, t);
+		ctlGrids.set(n, g = { vbo, ibo, count: t.length });
+		return g;
+	}
 	/** 地面の色（タイルごとに焼いた絵）。sig＝焼いた時の中身の鍵（変われば焼き直し） */
 	interface GroundCol { tex: GPUTexture; view0: GPUTextureView; size: number; levels: number; sig: string }
 	const groundTiles = new Map<string, GroundTile>();
@@ -3326,7 +3340,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		// 標高（16 bit）を共通の束の 1 層へ＝地形の頂点と線の両方がここから読む（2026-12-18）
 		gHRow.fill(0); for (let j = 0; j < gn; j++) gHRow.set(p.hq.subarray(j * gn, (j + 1) * gn), j * 256);
 		device.queue.writeTexture({ texture: gHArr, origin: { x: 0, y: 0, z: hl } }, gHRow.buffer, { offset: 0, bytesPerRow: 512, rowsPerImage: GH_N }, [GH_N, GH_N, 1]);
-		// 位置の格子（rg32float・ctlN²）＝VS が角 (i, j) をこの升の中で双一次に補う
+		// 位置の格子（rg32float・ctlN²）＝VS が角 (i, j) をこの升の中で補う（逆対角の三角形・hpxCtlTri）
 		const cn = p.ctlN, rowC = Math.ceil(cn * 8 / 256) * 256;
 		let cbuf: Float32Array = p.ctl; if (rowC !== cn * 8) { cbuf = new Float32Array(rowC / 4 * cn); for (let r = 0; r < cn; r++) cbuf.set(p.ctl.subarray(r * cn * 2, (r + 1) * cn * 2), r * rowC / 4); }
 		const pt = device.createTexture({ size: [cn, cn], format: "rg32float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
