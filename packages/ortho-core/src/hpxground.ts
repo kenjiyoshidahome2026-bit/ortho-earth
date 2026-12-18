@@ -13,7 +13,7 @@ import { hpxGroundError, type HpxDem, type HpxGroundPatch } from "./elevation/hp
 
 export interface HpxGroundOptions {
 	/** 標高の読み手（index と patch だけ使う）。別の worker で作る窓口（hpxground-remote.ts の remoteHpxGroundDem）でもよい */
-	dem: Pick<HpxDem, "index" | "patch"> & Partial<Pick<HpxDem, "groundFirm">>;
+	dem: Pick<HpxDem, "index" | "patch">;
 	/** 描き手（gpu/renderer.ts の set）。groundTile＝{ key, patch | null }・groundShow＝{ keys, under, full } | null（full＝欲しいタイルを穴なく覆っている） */
 	renderer: { set(cmd: string, data?: unknown): void };
 	/** 出す集合が変わった＝描き直しを頼む */
@@ -75,21 +75,8 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 				if (!p) { failed.set(k, Infinity); return; }   // そこに標高が無い＝頼み直さない
 				give(k, tile, p);
 				lastMs = performance.now() - t0; built++;
-				if (p.soft) firmUp(k, tile);
 			}, e => { pending.delete(k); failed.set(k, performance.now() + 5000); o.onError?.(e, tile); }).finally(() => { started.delete(k); running--; changed = true; requestDraw(); pump(); });
 		}
-	}
-	// 仮の地面（隣の標高タイルを待たずに縁を外挿した物）で出した 1 枚：本当の地面が出来たら作り直して差し替える（2026-12-18・Kenji「着いてから差し替える」）
-	function firmUp(k: string, t: HpxTile): void {
-		if (!dem.groundFirm) return;
-		dem.groundFirm(t.order, t.npix, o.maxOrder ?? null).then(() => dead || !ready.has(k) ? null : dem.patch(t.order, t.npix, errorOf(t.order), { maxOrder: o.maxOrder ?? null })).then(p => {
-			if (dead || !p || !ready.has(k)) return;   // その間に捨てられた＝次に要る時は本当の地面で作られる
-			const used = ready.get(k)!.used;
-			bytes -= ready.get(k)!.bytes; ready.delete(k);
-			give(k, t, p); ready.get(k)!.used = used;
-			shownKey = ""; changed = true; requestDraw();   // 描く側は同じ鍵の前の 1 枚を捨てて作り直す＝出す並びを送り直す
-			if (p.soft) firmUp(k, t);   // 押し出されて仮で作り直された時
-		}, () => {});
 	}
 	function give(k: string, t: HpxTile, p: HpxGroundPatch): void {
 		const b = p.pos.byteLength * 2 + p.idx.byteLength + (p.uv?.byteLength ?? 0) + (p.tex?.byteLength ?? 0);
