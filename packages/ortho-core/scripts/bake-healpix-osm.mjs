@@ -36,7 +36,7 @@ import { Readable } from "node:stream";
 import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
-import { hpxPath, cellOf, nestOf, hpxLatMode } from "../src/healpix.ts";
+import { hpxPath, cellOf, nestOf, hpxLatMode, lonLatToNest } from "../src/healpix.ts";
 import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight, hpxWholeTile, hpxTilePointLonLat } from "../src/healpixvt.ts";
 import { decodeMVT } from "../src/decode.ts";
 import { openPMTiles } from "./lib/pm-read.mjs";
@@ -398,6 +398,15 @@ async function main() {
 		const t1 = Date.now(), ps = tunnelPortals(tunnelWays.map(w => ({ parts: w.parts, group: w.cls.props.kind === "rail" ? "r" : "h" })));
 		const hs = new Map(); let withTun = 0;
 		if (!GROUND_DEM) console.warn(`\n  トンネル ${tunnelWays.length} 本：--ground-dem が無い＝坑口を付けない（描く側は地面に沿わせる）`);
+		// 坑口の高さは先にまとめて引く（2026-12-18）：点を標高タイル（Norder GROUND_ORDER）の順に並べ、同じタイルの点を続けて引く＝各タイルを 1 度だけ読む。
+		// 前は way の順に 1 点ずつ待った＝点の順がバラバラで標高の控えを読み捨て続け、約 60 点/秒（坑口 51 万点で 2.4 時間・面 0 のアルプスで何時間も止まった）
+		if (GROUND_DEM) {
+			const pts = new Map();
+			for (const p of ps) if (p) for (const q of p) { const k = q[0] + "," + q[1]; if (!pts.has(k)) pts.set(k, [q[0], q[1], lonLatToNest(q[0], q[1], GROUND_ORDER)]); }
+			const order = [...pts].sort((a, b) => a[1][2] - b[1][2]), dem = groundDem(), LANES = 8;
+			let next = 0;
+			await Promise.all(Array.from({ length: LANES }, async () => { while (next < order.length) { const [k, [lon, lat]] = order[next++]; hs.set(k, await dem.height(lon, lat, GROUND_ORDER)); } }));
+		}
 		const jobs = []; let batch = [];
 		for (let i = 0; i < tunnelWays.length; i++) {
 			const w = tunnelWays[i], p = ps[i];
