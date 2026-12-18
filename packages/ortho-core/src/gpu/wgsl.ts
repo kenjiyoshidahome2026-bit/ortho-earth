@@ -2363,6 +2363,84 @@ ${hpxLatWgsl("hpxLatT")}fn hpxTileUV(ll: vec2f, face: f32, n: f32, i0: vec2f) ->
 	return vec3f(x * n - i0.x, y * n - i0.y, select(0.0, 1.0, ok));
 }
 `;
+// 陰影と段彩を地面アトラス（経緯度の窓）へ GPU で焼く（2026-12-18 Kenji「GO」：relief の worker〈CPU〉で 512 画素の絵を描かない）。
+// 地面のタイル 1 枚ごとに、位置の格子（ctl）の升を窓の上へ置き（VS）、FS がそのタイルの標高（hf・標高の束の格子そのままの細かさ・16 bit）から陰影と段彩を出す。
+// 式は relief-pure.ts の shadeGradStd（standard）と reliefTile と同じ。
+// R.a＝(hfN, hfBase, hfStep, ctlN)・R.b＝(原点の緯度, 勾配の倍率 gk, 種類 0＝段彩／1＝陰影, 不透明度)・R.c＝(強さ I, k, ln(base), pb)・R.d＝(maxV, 方位 az0, 0, 0)・R.S／H／A＝事前乗算の影・光・縁の色
+// R.w＝(タイルの原点 − 窓の南西隅：経度, 緯度, 1/窓の幅, 1/窓の高さ)
+export const RELIEF_TILE_WGSL = /* wgsl */`
+struct RP { a: vec4f, b: vec4f, c: vec4f, d: vec4f, S: vec4f, H: vec4f, A: vec4f, w: vec4f };
+@group(0) @binding(0) var<uniform> R: RP;
+@group(1) @binding(0) var hfT: texture_2d<u32>;
+@group(1) @binding(1) var ctlT: texture_2d<f32>;
+struct Ramp { n: vec4f, e: array<vec4f, 16>, c: array<vec4f, 64> };
+@group(2) @binding(0) var<uniform> RM: Ramp;
+struct ROut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+@vertex fn vs(@location(0) a_ij: vec3f) -> ROut {
+	var o: ROut;
+	let ll = textureLoad(ctlT, vec2i(a_ij.xy + 0.5), 0).xy;
+	let p = (R.w.xy + ll) * R.w.zw;
+	o.pos = vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+	o.uv = a_ij.xy / (R.a.w - 1.0);
+	return o;
+}
+fn hAt(i: i32, j: i32) -> f32 {
+	let m = i32(R.a.x) - 1;
+	return R.a.y + R.a.z * f32(textureLoad(hfT, vec2i(clamp(i, 0, m), clamp(j, 0, m)), 0).r);
+}
+fn hBil(x: f32, y: f32) -> f32 {
+	let m = R.a.x - 1.0; let cx = clamp(x, 0.0, m); let cy = clamp(y, 0.0, m);
+	let i = i32(min(floor(cx), m - 1.0)); let j = i32(min(floor(cy), m - 1.0)); let fx = cx - f32(i); let fy = cy - f32(j);
+	return mix(mix(hAt(i, j), hAt(i + 1, j), fx), mix(hAt(i, j + 1), hAt(i + 1, j + 1), fx), fy);
+}
+// 位置の格子（経緯度の原点からの差・度）を (u, v)（0〜1）で双一次に
+fn posAt(u: f32, v: f32) -> vec2f {
+	let cs = R.a.w - 1.0; let x = clamp(u, 0.0, 1.0) * cs; let y = clamp(v, 0.0, 1.0) * cs;
+	let i = i32(min(floor(x), cs - 1.0)); let j = i32(min(floor(y), cs - 1.0)); let fx = x - f32(i); let fy = y - f32(j);
+	let p00 = textureLoad(ctlT, vec2i(i, j), 0).xy; let p10 = textureLoad(ctlT, vec2i(i + 1, j), 0).xy;
+	let p01 = textureLoad(ctlT, vec2i(i, j + 1), 0).xy; let p11 = textureLoad(ctlT, vec2i(i + 1, j + 1), 0).xy;
+	return mix(mix(p00, p10, fx), mix(p01, p11, fx), fy);
+}
+fn rampAt(h: f32) -> vec4f {
+	let n = i32(RM.n.x);
+	if (h <= RM.e[0].x) { return RM.c[0]; }
+	if (h >= RM.e[(n - 1) / 4][(n - 1) % 4]) { return RM.c[n - 1]; }
+	var l = 0;
+	for (var k = 1; k < n; k++) { if (h >= RM.e[k / 4][k % 4]) { l = k; } else { break; } }
+	let e0 = RM.e[l / 4][l % 4]; let e1 = RM.e[(l + 1) / 4][(l + 1) % 4];
+	return mix(RM.c[l], RM.c[l + 1], (h - e0) / (e1 - e0));
+}
+@fragment fn fs(in: ROut) -> @location(0) vec4f {
+	let u = in.uv.x; let v = in.uv.y; let m = R.a.x - 1.0;
+	let x = u * m; let y = v * m;
+	if (R.b.z < 0.5) { return rampAt(hBil(x, y)) * R.b.w; }
+	// 勾配（東・北 m/m）：格子 1 歩の中央差分（縁は片側）を、1 歩が東・北へ進む m（位置の格子の差）で直す
+	let x0 = max(x - 1.0, 0.0); let x1 = min(x + 1.0, m); let y0 = max(y - 1.0, 0.0); let y1 = min(y + 1.0, m);
+	let hx = (hBil(x1, y) - hBil(x0, y)) / max(x1 - x0, 1e-6); let hy = (hBil(x, y1) - hBil(x, y0)) / max(y1 - y0, 1e-6);
+	let du = 1.0 / m;
+	let pA = posAt(u - du, v); let pB = posAt(u + du, v); let pP = posAt(u, v - du); let pQ = posAt(u, v + du);
+	let cl = max(1e-6, cos((R.b.x + (pA.y + pB.y) * 0.5) * 0.017453292519943295)); let MD = 111319.49079327357;
+	let ex = (pB.x - pA.x) * cl * MD * 0.5; let nx = (pB.y - pA.y) * MD * 0.5; let ey = (pQ.x - pP.x) * cl * MD * 0.5; let ny = (pQ.y - pP.y) * MD * 0.5;
+	let det = ex * ny - ey * nx;
+	var gE = 0.0; var gN = 0.0;
+	if (abs(det) > 1e-9) { gE = (hx * ny - hy * nx) / det; gN = (hy * ex - hx * ey) / det; }
+	let dx = clamp(gE * R.b.y, -4.0, 4.0); let dy = clamp(-gN * R.b.y, -4.0, 4.0);
+	let t = 0.625 * sqrt(dx * dx + dy * dy);
+	var sinS: f32; var cosS: f32;
+	if (abs(R.c.x - 0.5) < 1e-6) { cosS = 1.0 / sqrt(1.0 + t * t); sinS = t * cosS; }
+	else { let sc = ((exp(R.c.z * atan(t)) - 1.0) / R.c.w) * R.d.x; sinS = sin(sc); cosS = cos(sc); }
+	let PI = 3.141592653589793;
+	let accentK = (1.0 - cosS) * R.c.y; let sk = sinS * R.c.y;
+	var aspect = PI * 0.5 * select(-1.0, 1.0, dy > 0.0);
+	if (dx != 0.0) { aspect = atan2(dy, -dx); }
+	let uu = (aspect + R.d.y + PI) / PI + 0.5; let shade = abs(uu - 2.0 * floor(uu * 0.5) - 1.0);
+	let sa = (R.S.a + (R.H.a - R.S.a) * shade) * sk; let ak = accentK * (1.0 - sa);
+	let oa = clamp(R.A.a * ak + sa, 0.0, 1.0);
+	let rgb = R.A.rgb * ak + (R.S.rgb + (R.H.rgb - R.S.rgb) * shade) * sk;
+	if (oa <= 1e-6) { return vec4f(0.0); }
+	return vec4f(rgb / max(R.A.a * ak + sa, 1e-6) * oa, oa) * R.b.w;
+}
+`;
 // 画像タイル層をタイルの絵へ（RASTER_ATLAS の派生）：A.off.xy＝d.nw −（面の中心の経度, 0）・A.off.z＝面・A.off.w＝2^order・A.p.yz＝(ix, iy)
 export const RASTER_TILE_WGSL = deriveWgsl(RASTER_ATLAS_WGSL, [
 	["struct AOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };", HPX_TILE_UV_WGSL + "struct AOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) hv: f32 };"],

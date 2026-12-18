@@ -42,7 +42,9 @@ export interface HpxDemMesh { order: number; npix: number; W: number; h: Float32
  *  ctl＝ctlN² の面の座標の格子点の (経度の差, 緯度の差)（f32・origin から・f64 で計算）＝頂点の位置は GPU がこれを補って面の座標 (i, j) から出す（角ごとの経緯度は持たない）。
  *  tex＝角の色と陰影の絵（rgba16float の生の値：標高 m・勾配 東・北）。面の高さ（道・建物を乗せる）は surfaceHeights が同じ格子の同じ三角形から返す。
  *  origin＝タイルの中心（[経度, 緯度]・ベクタのタイルの原点と同じ）・demOrder＝使った標高の段・nTri＝格子の三角形の数（スカートを除く） */
-export interface HpxGroundPatch { order: number; npix: number; demOrder: number; origin: [number, number]; hq: Uint16Array; hBase: number; hStep: number; geoN: number; ctl: Float32Array; ctlN: number; skirt: boolean; nTri: number; hMin: number; hMax: number; maxError: number; tex: Uint16Array; texN: number }
+export interface HpxGroundPatch { order: number; npix: number; demOrder: number; origin: [number, number]; hq: Uint16Array; hBase: number; hStep: number; geoN: number; ctl: Float32Array; ctlN: number; skirt: boolean; nTri: number; hMin: number; hMax: number;
+	/** 陰影・段彩の材料（2026-12-18 Kenji「GO」）：標高の束の格子をそのままの細かさで（タイルの窓の (size+1)²・16 bit・hfBase＋hfStep·q）。GPU が地面の色の絵を焼く時に陰影と段彩をここから描く */
+	hf: Uint16Array; hfN: number; hfBase: number; hfStep: number; maxError: number; tex: Uint16Array; texN: number }
 /** 角の標高の量子化（16 bit）：hStep＝範囲 /65535（細かすぎる時は 1 mm）＝hBase＋hStep·q が元の値から hStep/2 以内 */
 export function hpxQuantHeights(h: ArrayLike<number>, hMin: number, hMax: number): { hq: Uint16Array; hBase: number; hStep: number } {
 	const hStep = Math.max(1e-3, (hMax - hMin) / 65535), hq = new Uint16Array(h.length);
@@ -537,7 +539,13 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			if (Math.abs(det) > 1e-9) { tex[r * 4 + 1] = (hx * ny - hy * nx) / det; tex[r * 4 + 2] = (hy * ex - hx * ey) / det; }
 		}
 		const q = hpxQuantHeights(cc.hc, hMin, hMax);
-		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], hq: q.hq, hBase: q.hBase, hStep: q.hStep, geoN: N1, ctl, ctlN: C, skirt: o.skirt !== false, nTri: 2 * S * S, hMin, hMax, maxError, tex: f32ToF16(tex), texN: N1 };
+		// 陰影・段彩の材料：標高の束の格子（W+1 角）のこのタイルの窓をそのままの細かさで（角の格子は 128 升まで間引いている＝細かい陰影はこちらから）
+		const fx0 = at.win ? at.win.x0 : 0, fy0 = at.win ? at.win.y0 : 0, fs = at.win ? at.win.size : W, FN = fs + 1, G = W + 1, gh = at.g.h, hfF = new Float32Array(FN * FN);
+		let fMin = Infinity, fMax = -Infinity;
+		for (let j = 0; j < FN; j++) { const r0 = (fy0 + j) * G + fx0, o0 = j * FN; for (let i = 0; i < FN; i++) { const v = gh[r0 + i]; hfF[o0 + i] = v; if (v < fMin) fMin = v; if (v > fMax) fMax = v; } }
+		const fq = hpxQuantHeights(hfF, fMin, fMax);
+		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], hq: q.hq, hBase: q.hBase, hStep: q.hStep, geoN: N1, ctl, ctlN: C, skirt: o.skirt !== false, nTri: 2 * S * S, hMin, hMax, maxError, tex: f32ToF16(tex), texN: N1,
+			hf: fq.hq, hfN: FN, hfBase: fq.hBase, hfStep: fq.hStep };
 	}
 	return {
 		rawTile: async (order, npix) => { const e = await entry(order, npix); return e && e.stored ? e.raw : null; },

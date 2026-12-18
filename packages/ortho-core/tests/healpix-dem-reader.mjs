@@ -143,6 +143,12 @@ ok(m && m.mesh.nTri > 0 && m.mesh.nTri < m0.mesh.nTri && m0.mesh.nTri <= 2 * (W 
 	const o0 = nestToLonLat(TOP, n3); ok(a.p.origin[0] === o0[0] && a.p.origin[1] === o0[1], "patch：原点＝タイルの中心（ベクタのタイルと同じ）");
 	const deep = n3 * 16 + 7, b = await check(TOP + 2, deep, 5);
 	ok(b.p.demOrder === TOP && b.p.order === TOP + 2 && b.inside && b.worst < 0.02 && b.p.nTri >= 2, `patch（束より 2 段細かい番地）：祖先の窓・${b.p.nTri} 枚・surfaceHeight（order 指定）と一致（差 ${b.worst.toExponential(1)} m）`);
+	// 陰影・段彩の材料（hf）：標高の束の格子をそのままの細かさで（窓の一辺＋1）・角の格子（hq）は hf を間引いた点＝同じ高さ（16 bit の刻みの内）
+	for (const [p, name, F] of [[a.p, "段 3", W + 1], [b.p, "祖先の窓", (W >> 2) + 1]]) {
+		const S = p.geoN - 1, st = (F - 1) / S; let worst = 0;
+		for (let j = 0; j <= S; j++) for (let i = 0; i <= S; i++) worst = Math.max(worst, Math.abs((p.hfBase + p.hfStep * p.hf[(j * st) * F + i * st]) - (p.hBase + p.hStep * p.hq[j * p.geoN + i])));
+		ok(p.hfN === F && p.hf.length === F * F && Number.isInteger(st) && worst <= p.hfStep + p.hStep, `patch の hf（${name}）：${F}²・角の格子と同じ高さ（差 ${worst.toExponential(1)}）`);
+	}
 	// 色と陰影の絵（tex）：角の格子の高さ（f16）・頂点の uv の所の値＝頂点の高さ・勾配も頂点と同じ向き
 	{
 		const { f16ToF32 } = await import("../src/gpu/f16.ts");
