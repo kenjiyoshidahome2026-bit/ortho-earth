@@ -37,6 +37,7 @@ import { elevCheapWgsl, lineDbgWgsl, FILL_WGSL, LINE_WGSL, GLOBE_WGSL, TERRAIN_W
 import { gndMixSlow, ELEV_RESAMPLE_WGSL, fragDepthWgsl, rzWgsl, RZ_NEAR, meshCustomWGSL, ATLAS_FOOT_WGSL, MESH_TEX_FAST_WGSL } from "./wgsl.ts";
 import { TILE_CTL_BYTES } from "../tilelocal.ts";
 import { mdFillWgsl, mdLineWgsl, mdFillQWgsl, mdLineQWgsl, mdBldWgsl, mdBldQWgsl, lineXWgsl, RASTER_TILE_WGSL, ATLAS_FILL_TILE_WGSL, RELIEF_TILE_WGSL } from "./wgsl.ts";
+import { createLineCs } from "./linecs.ts";   // 基図の線＝線分ごとに 1 回だけ計算する計算パス（2026-12-20）
 import { HPX_FACE_SIDE_M } from "../hpxhypso.ts";
 import { groundTileGeo, bbHits, type GroundTileGeo } from "../ground-tile-col.ts";   // 地面の色をタイルごとの絵に焼く（面の座標の外接・束の選び）   // タイル GPU 常駐プールの派生（vt perf plan §4 step A）   // ?gndfast=0（perf plan P6 の逃げ道）＝gndMix0 を旧順序へ機械変換／標高セルの GPU 再標本化（P1 step 1）
 import { f32ToF16, f16ToF32 } from "./f16.ts";   // 標高セルの f16 変換（Float16Array の native 変換・perf plan P1 step 0）・読み戻し（検定）
@@ -325,7 +326,7 @@ type SceneDraw = FillDraw | LineDraw;
 interface SceneBld { bufs: GPUBuffer[]; bPos: GPUBuffer; bSh: GPUBuffer; bAnc: GPUBuffer; count: number }
 interface SceneSlot { origin: number[]; draws: SceneDraw[]; bld: SceneBld | null; fadePrev?: { draws: SceneDraw[]; bld: SceneBld | null } | null; fadeT0?: number; md?: MDScene | null }
 /** タイル GPU 常駐プールのシーン（scene worker の dl＝プール内レンジの列・vt perf plan §4）。orgOff＝origins（タイル原点−シーン原点）の頂点バッファ内 byte 位置 */
-interface MDLayer { kind: "fill" | "line"; li: number; /** 頂点がタイルの中の座標（tilelocal.ts）の束＝fillQ・lineQ のプール・origins は 3 値（ox, oy, 位置の格子の番号） */ q: boolean; counts: Int32Array; offsets?: Int32Array; firsts?: Int32Array; orgOff: number; /** 塗りの束ごとの外接（シーンの原点からの度・地面のタイルの絵へ焼く時の間引き） */ bbs?: Float32Array | null; pat?: string; cj: number; dash: DashU | null; fx: number[] | null; lxk: string | null; pz: PaintZoom | null; pt: number; lt: LineTex | null }   // pz＝ズーム連続の式（V-Ph3）・pt＝表を読む描く列（paint 表の (b) 類・1＝色・2＝色と線の半幅）
+interface MDLayer { kind: "fill" | "line"; li: number; /** 頂点がタイルの中の座標（tilelocal.ts）の束＝fillQ・lineQ のプール・origins は 3 値（ox, oy, 位置の格子の番号） */ q: boolean; counts: Int32Array; offsets?: Int32Array; firsts?: Int32Array; orgOff: number; /** 計算パスで描く線（linecs.ts）の origins の値 */ org: Float32Array | null; /** 塗りの束ごとの外接（シーンの原点からの度・地面のタイルの絵へ焼く時の間引き） */ bbs?: Float32Array | null; pat?: string; cj: number; dash: DashU | null; fx: number[] | null; lxk: string | null; pz: PaintZoom | null; pt: number; lt: LineTex | null }   // pz＝ズーム連続の式（V-Ph3）・pt＝表を読む描く列（paint 表の (b) 類・1＝色・2＝色と線の半幅）
 interface MDBldRun { counts: Int32Array; firsts: Int32Array; orgOff: number; /** 頂点がタイルの中の座標（bldQ） */ q: boolean }
 interface MDScene { layers: MDLayer[]; bld: MDBldRun[] | null; orgBuf: GPUBuffer }
 interface MDPool { buf: GPUBuffer | null; bytes: number }
@@ -577,14 +578,14 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	const alphaOneMod = device.createShaderModule({ label: "alphaOne", code: `@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return vec4f(p * 2.0 - 1.0, 0.0, 1.0); }
 @fragment fn fs() -> @location(0) vec4f { return vec4f(0.0, 0.0, 0.0, 1.0); }` });
 	const targetA: GPUColorTargetState = { format, blend: { color: { srcFactor: "one", dstFactor: "zero", operation: "add" }, alpha: { srcFactor: "one", dstFactor: "zero", operation: "add" } } };
-	const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+	const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, VC = GPUShaderStage.VERTEX | GPUShaderStage.COMPUTE, VFC = VF | GPUShaderStage.COMPUTE;   // C＝線の計算パス（linecs.ts）が読む物
 
 	// 共有レイアウト：group(0)=Frame＋標高（テクスチャは VS でも引く＝ドレープ）、group(1)=DrawP（役割別）
 	const bgl0 = device.createBindGroupLayout({ entries: [
-		{ binding: 0, visibility: VF, buffer: {} },
-		{ binding: 1, visibility: VF, texture: { sampleType: "float" } },
-		{ binding: 2, visibility: VF, sampler: { type: "filtering" } },
-		{ binding: 3, visibility: VF, texture: { sampleType: "float" } },   // 遠景層（far）アトラス。elev() が静的参照＝FRAME を含む全モジュールのレイアウトに必須
+		{ binding: 0, visibility: VFC, buffer: {} },
+		{ binding: 1, visibility: VFC, texture: { sampleType: "float" } },
+		{ binding: 2, visibility: VFC, sampler: { type: "filtering" } },
+		{ binding: 3, visibility: VFC, texture: { sampleType: "float" } },   // 遠景層（far）アトラス。elev() が静的参照＝FRAME を含む全モジュールのレイアウトに必須
 		{ binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },   // ユーザ COG（FRAME 全モジュール宣言＝未使用は dummy）
 		{ binding: 5, visibility: GPUShaderStage.FRAGMENT, buffer: {} },                          // Cog0P（bbox+has）
 		{ binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },   // 地面アトラス 近窓（未使用は dummy）
@@ -593,15 +594,15 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 		{ binding: 9, visibility: GPUShaderStage.FRAGMENT, buffer: {} },                          // GndP（窓 bbox×3＋有効数）
 		{ binding: 10, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },     // アトラスのサンプラ（mips・異方性・clamp）
 		{ binding: 11, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },  // 同・4 段目（前景あり時）
-		{ binding: 12, visibility: VF, texture: { sampleType: "float" } },   // 近景層（near）アトラス（順 1a）。elev() が静的参照＝far と同じく全レイアウトに必須
+		{ binding: 12, visibility: VFC, texture: { sampleType: "float" } },   // 近景層（near）アトラス（順 1a）。elev() が静的参照＝far と同じく全レイアウトに必須
 		{ binding: 13, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "cube" } },   // Cesium の模型の鏡面の環境（setMeshEnvironmentMap・csLit だけが引く・無ければ dummy の立方体）
 		{ binding: 14, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
-		{ binding: 15, visibility: GPUShaderStage.VERTEX, texture: { sampleType: "uint", viewDimension: "2d-array" } },   // 地面のタイルの高さ（線が GPU で読む・groundAt）
-		{ binding: 16, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } },   // 出ている地面のタイルの表（hash）
+		{ binding: 15, visibility: VC, texture: { sampleType: "uint", viewDimension: "2d-array" } },   // 地面のタイルの高さ（線が GPU で読む・groundAt）
+		{ binding: 16, visibility: VC, buffer: { type: "read-only-storage" } },   // 出ている地面のタイルの表（hash）
 	] });
 	// group(1)＝DrawP＋塗りの模様（S-P1-4/5・FILL_WGSL だけが binding 1/2 を宣言＝他のシェーダは余分な束縛を無視する）
 	const PAT_ENTRIES: GPUBindGroupLayoutEntry[] = [{ binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } }, { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } }];
-	const bgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }, ...PAT_ENTRIES] });
+	const bgl1 = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VFC, buffer: {} }, ...PAT_ENTRIES] });
 	const layout = device.createPipelineLayout({ bindGroupLayouts: [bgl0, bgl1] });
 	// building group(2)＝メッシュ被覆マスク（count+bbox UBO＋4テクスチャ＋sampler）。メッシュ無しでも count=0 で素通し
 	const bglMask = device.createBindGroupLayout({ entries: [
@@ -3140,7 +3141,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 	const bglPt = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }] });
 	const roS = (binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } });
 	const bglPtQ = device.createBindGroupLayout({ entries: [roS(0), roS(1)] });   // タイルの中の座標の塗り＝paint 表＋位置の格子
-	const bglSegQ = device.createBindGroupLayout({ entries: [roS(0), roS(1), roS(2), roS(3)] });   // タイルの中の座標の線＝線分プール＋paint 表＋焼いた高さ＋位置の格子   // 塗りの md の派生＝group(3) に paint 表だけ
+	const bglSegQ = device.createBindGroupLayout({ entries: [0, 1, 2, 3].map(b => ({ ...roS(b), visibility: VC })) });   // タイルの中の座標の線＝線分プール＋paint 表＋焼いた高さ＋位置の格子   // 塗りの md の派生＝group(3) に paint 表だけ
 	const bglEmpty = device.createBindGroupLayout({ entries: [] });   // 線の MD 派生＝group(3) に線分プール・素の派生では group(2) が空
 	const emptyBG = device.createBindGroup({ layout: bglEmpty, entries: [] });
 	const MD_FILL_BUFS: GPUVertexBufferLayout[] = [
@@ -3242,7 +3243,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const put = (o: Float32Array): number => { const off = at * 4; org.set(o, at); at += o.length; return off; };
 		const layers: MDLayer[] = m.layers.map(L => {
 			const cj = L.cj || 0, dash = L.kind === "line" ? dashU(L.dash, cj) : null, fx = L.fx || null;
-			return { kind: L.kind, li: L.li, q: !!L.q, counts: L.counts, offsets: L.offsets, firsts: L.firsts, orgOff: put(L.origins), bbs: L.bbs || null, ...(L.pat ? { pat: L.pat } : {}), cj, dash, fx,
+			return { kind: L.kind, li: L.li, q: !!L.q, counts: L.counts, offsets: L.offsets, firsts: L.firsts, orgOff: put(L.origins), org: L.q && L.kind === "line" ? L.origins : null, bbs: L.bbs || null, ...(L.pat ? { pat: L.pat } : {}), cj, dash, fx,
 				lxk: L.kind === "fill" ? fillLxk(fx, L.pat) : lineLxk(cj, L.dash, fx, L.lt), pz: L.pz || null, pt: L.pt || 0, lt: L.lt || null };
 		});
 		const bld = m.bld ? m.bld.map(e => ({ counts: e.counts, firsts: e.firsts, orgOff: put(e.origins), q: !!e.q })) : null;
@@ -3260,6 +3261,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 	// label は本体と同じ名（fragDepthWgsl の対象判定＝building 系だけ）
 	const mdPipeCache = new Map<string, MDPipes>(), mdModCache = new Map<string, GPUShaderModule>();
 	const mdMod = (key: string, src: string, label: string): GPUShaderModule => { let m = mdModCache.get(key); if (!m) mdModCache.set(key, m = mkMod(src, label)); return m; };
+	const lineCs = createLineCs({ device, lineSrc: rOpts.lineDbg ? lineDbgWgsl(LINE_WGSL, rOpts.lineDbg) : LINE_WGSL, mkMod, target, bgl0, bgl1, bglSegQ, depth: test => test ? dsTest : dsOff, timestamps: () => passTS("map") });   // 時刻は主パスと同じ札＝動的解像度と GPU の格付けが計算パスの分も数える
 	function mdPipeSet(variant: "p" | "r" | "c" | "cr", sc: number): MDPipes {
 		const key = `${variant}:${sc}`;
 		let p = mdPipeCache.get(key); if (p) return p;
@@ -4200,6 +4202,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		};
 		// MD シーン（タイル GPU 常駐プール）の 1 束＝li ごと・タイルごとに draw(count, 1, first, firstInstance=j)。ゲートは drawOne と同一（分岐ロジックを揃える）
 		const MDX = md ? mdPipeSet(CR ? "cr" : C ? "c" : R ? "r" : "p", S) : null;
+		const lineHidden = (pz: PaintZoom | null): boolean => cam.zoom < viewMinzoomOf(pz, cam.pitch || 0);   // 描く側と受け皿を数える側（lineCs.begin）が同じ門を使う（下限の無い層は NaN＝隠さない）
 		const drawMDLayer = (slot: string, e: MDLayer, orgBuf: GPUBuffer) => {
 			if (e.kind === "fill") {
 				if (rasterHide || (NO_LX && e.pat)) return;   // ラスタ基図＝塗りを伏せる・?nolx=1＝模様の塗りは描かない（旧）
@@ -4228,13 +4231,19 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			} else {
 				if (slot === "base" && mainLinesOn) return;   // 本命の線が出ている間は下地の線を伏せる
 				if (!(e.q ? md!.lineQBG : md!.lineBG)) return;
-				if (cam.zoom < viewMinzoomOf(e.pz, cam.pitch || 0)) return;   // 視点の z より細かい道＝描かない（2026-12-17・上の drawOne と同じ）
+				if (lineHidden(e.pz)) return;   // 視点の z より細かい道＝描かない（2026-12-17・上の drawOne と同じ）
 				const pz = pzOver.get(e.li) ?? e.pz, pm = pz ? pzEval(pz) : null;   // ズーム連続の色・線幅・ずらし（V-Ph3＝S-P1-2）・pt＝表を読む（paint 表の (b) 類・2＝線の半幅も）
 				lxMz = view.lzWidth !== false ? e.pz?.mz ?? NaN : NaN;   // その場所の z（2026-12-16・上の drawOne と同じ）
 				if (view.lzWidth !== false && pz && pm?.hw != null && pm.hw > 0 && lxCam.camDist > 0) { const h0 = pzEval1(pz, lxCam.zoom - 1); lxWg = h0 != null && h0 > 0 ? Math.max(0, Math.min(2, Math.log2(pm.hw / h0))) : NaN; }
 				const bgL = e.lxk || pm || e.pt ? lxLine(ROLE.normal, (e.lxk ?? "l") + pzKey(pm, e.pt) + (lxMz === lxMz ? "|mz" + lxMz : "") + (lxWg === lxWg ? "|wg" + lxWg.toFixed(3) : ""), e.cj, e.dash, e.fx, (e.dash || e.lt?.pat) && pm?.off != null ? pm.off : 0, e.lt, pm, e.pt) : paramBG[ROLE.normal];
 				lxMz = NaN; lxWg = NaN;
 				if (!bgL) return;   // 線の模様の画像がまだ無い層＝描かない（G-4）
+				if (e.org && PX === P && lineCs.draw(pass, { counts: e.counts, firsts: e.firsts!, org: e.org }, bg0[slot], bgL, md!.lineQBG!, !!terrainDepth, S)) {   // 線分ごとに 1 回の計算（素の束だけ・影と断面の派生は下の従来の道）
+					if (slot === "base") dbg!.baseLine += e.counts.length; else dbg!.mainLine += e.counts.length;
+					if (e.pt) dbg!.pt += e.counts.length;
+					if (e.pt === 2) dbg!.ptw += e.counts.length;
+					return;
+				}
 				pass.setPipeline(e.q ? (terrainDepth ? MDX!.lineQTest : MDX!.lineQOff) : terrainDepth ? MDX!.lineTest : MDX!.lineOff);
 				pass.setBindGroup(0, bg0[slot]);
 				pass.setBindGroup(1, bgL);
@@ -4258,6 +4267,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		// 層の位置に描く注記の字（テキスト GPU 化 T-P2）＝最後に描く基図の枠の最後のパスで、その注記の層 a より前の層を描いた後・後ろの層の前に（差し込み #123 と同じ割り方）
 		const tAnch = textMid ? textMid.midAnchors() : [], tHost = tAnch.length ? [...slots].reverse().find(sl => sl !== "user" && sceneHas(scenes[sl])) ?? null : null;
 		const tAt: MidTarget = { format, samples: S, depth: DEPTH, W, H, dpr };
+		// 線の計算パスの受け皿＝このコマで描く線の数に合わせる（描かない層は drawMDLayer と同じ門で数えない）
+		lineCs.begin(PX !== P ? [] : slots.filter(sl => sl !== "base" || !mainLinesOn).flatMap(sl => scenes[sl].md?.layers.filter(e => e.org && !lineHidden(e.pz)).map(e => ({ counts: e.counts, firsts: e.firsts!, org: e.org! })) ?? []));
 		let uaDone = false;
 		for (const slot of slots) {
 			if (slot === "user") { runSlot("user", scenes.user.draws, false, -Infinity, Infinity, uaDone ? d => ua.anchorOf(d.li) === Infinity : null); continue; }
@@ -4620,7 +4631,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			st = tq.staging.find(s => !s.busy) || null;   // 空きが無い＝そのフレームは計測を落とす（結果詰まりで本業を止めない）
 			if (st) { st.busy = true; st.spans = tq.spans.slice(); st.n = tq.idx; frame.enc.copyBufferToBuffer(tq.resolve, 0, st.buf, 0, tq.idx * 8); }
 		}
-		device.queue.submit([frame.enc.finish()]);
+		device.queue.submit([...lineCs.finish(), frame.enc.finish()]);
 		{ const t = performance.now(); gpuInFlight.push(t); const done = () => { const i = gpuInFlight.indexOf(t); if (i >= 0) gpuInFlight.splice(i, 1); }; device.queue.onSubmittedWorkDone().then(done, done); }
 		frame = null;
 		if (plRetired.length) { const r = plRetired.splice(0); device.queue.onSubmittedWorkDone().then(() => { for (const b of r) b.destroy(); }).catch(() => {}); }   // 広げる前の PB の受け皿
@@ -4933,6 +4944,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		}
 	}
 	function dispose() {
+		lineCs.dispose();
 		classify.dispose();
 		frame = null; gctx = null;
 		shadowFree(); clipFree();
@@ -4986,7 +4998,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		fx: FX,   // 描画の質の旗（#46）＝atmosphere/pbr/ao の実効値（計器・検定が読む）
 		// ?mem=1 台帳のGPU固定常駐（自前確保分の概算バイト）：標高アトラス（近/舞台裏/遠）＋地形メッシュ＋MSAAターゲット
 		accumulating: () => accMore,   // 静止の積み上げ（2026-11-01）＝まだ続きのフレームが要る（worker は 4x のまま次を描く・遷移扱いにしない）
-		memEstimate: () => ({ atlas: memAtlas + memStage + memFar, mesh: memMesh, msaa: memMsaa, raster: memRaster + gnd.bytes, depthOut: dOut ? dOut.bytes() : 0, ao: ao ? ao.bytes() : 0, ssr: ssr ? ssr.bytes() : 0, sceneFx: sceneFx ? sceneFx.bytes() : 0, pool: memPool }),   // pool＝タイル GPU 常駐プール 4 本（vt perf plan §4）
+		memEstimate: () => ({ atlas: memAtlas + memStage + memFar, mesh: memMesh, msaa: memMsaa, raster: memRaster + gnd.bytes, depthOut: dOut ? dOut.bytes() : 0, ao: ao ? ao.bytes() : 0, ssr: ssr ? ssr.bytes() : 0, sceneFx: sceneFx ? sceneFx.bytes() : 0, pool: memPool + lineCs.bytes() }),   // pool＝タイル GPU 常駐プール 4 本（vt perf plan §4）
 		depthOut,   // シーンの深度をオーバーレイへ（#47）
 		// 地面の GPU 資源をオーバーレイへ（共通化 段 3・2026-11-24）：点群などが本体の地面アトラス（ラスタ層を合成した前乗算 RGBA・細かい順の窓）と標高アトラス（r16float・m）を
 		// 同じ GPUDevice のまま標本化する。窓＝[W, S, spanLon, spanLat]（度）・アトラスの v は北が 0（gndUV0 と同じ＝t.y＝1−(lat−S)/spanLat）・split＝左右に 2 枚（左半分を使う）。
