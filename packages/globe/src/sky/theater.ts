@@ -34,7 +34,7 @@ export interface SkyTheater {
 	readonly constelVisible: boolean;
 }
 /** 天球の注記の 1 件（天球の単位ベクトル・名前） */
-interface SkyLabel { cel: number[]; name: string; type?: string }
+interface SkyLabel { cel: number[]; name: string; type?: string; dist?: number }   // dist＝実位置（engine 単位・地心）＝月だけ
 /** 星表・星座線・メシエの地物（geopbf の geojson） */
 interface SkyFeature { id?: string | number; properties?: { name?: string; id?: string; type?: string; mag?: number; bv?: number } | null; geometry: { type: string; coordinates: unknown } }
 
@@ -94,8 +94,11 @@ function updatePlanets(): void {
 	// 月＝満ち欠けの円盤（ラベルcanvas・欠け側は赤黒）。輝面比 k=(1-cosψ)/2（ψ=太陽との離角。月距離≪太陽距離の近似）
 	const mCel = celVec(moon.ra, moon.dec), sCel = celVec(sun.ra, sun.dec);
 	const k = (1 - (mCel[0] * sCel[0] + mCel[1] * sCel[1] + mCel[2] * sCel[2])) / 2;
-	renderer.set("skyMoon", { cel: mCel, sunCel: sCel, k });
-	planetLabels = [...ps, moon].map(p => ({ cel: celVec(p.ra, p.dec), name: skyNames?.body(PLANET_ID[p.name]) || p.name }));   // 名前は UI の言語（planets.js は日本語名で返す）
+	// dist＝地心からの距離（engine 単位＝地球半径 6371 km）。月だけは天球（無限遠）でなく実際の位置に置く（本人 2026-12-20
+	// 「軌道表示の方が正しい」）＝地球を遠くから見るカメラでは視差が大きい（z1 で目は地心から約 11 地球半径）＝太陽系圏の月と同じ点に乗る
+	const mDist = moon.dist * 6378.14 / 6371;
+	renderer.set("skyMoon", { cel: mCel, sunCel: sCel, k, dist: mDist });
+	planetLabels = [...ps, moon].map(p => ({ cel: celVec(p.ra, p.dec), name: skyNames?.body(PLANET_ID[p.name]) || p.name, ...(p === moon ? { dist: mDist } : {}) }));   // 名前は UI の言語（planets.js は日本語名で返す）
 	if (skyLabels) {
 		skyLabels.planets = planetLabels;
 		if (constelVisible) renderer.set("skyLabels", skyLabels);
