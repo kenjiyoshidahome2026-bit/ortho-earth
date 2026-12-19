@@ -3,7 +3,7 @@
 
 建物の束（Overture の足形の層 buildings）は高さだけを持ち、roof_shape を捨てている＝ギザのピラミッドが高さ 139 m の箱になる。
 そこで屋根の形の付いた棟だけを S3DB の部位（building:part=yes）として書き出し、名所の S3DB と同じ道でメッシュの束にして統合する：
-  python3 overture-roofs.py --box=31.0,29.8,31.3,30.1 --out=roofs.geojsonl [--shapes=pyramidal,cone,dome,onion] [--release=2026-11-18.0]
+  python3 overture-roofs.py --box=31.0,29.8,31.3,30.1 --out=roofs.geojsonl [--shapes=pyramidal,cone,dome,onion] [--min-height=5] [--release=2026-11-18.0]
   node packages/ortho-core/scripts/lod2/s3db-world.mjs --in=roofs.geojsonl --out=tri --split=1
   node packages/ortho-core/scripts/mesh3d-equaltiles.mjs --in=tri/tri-0.geojsonl --out=mesh --id=id   →  pack-healpix-pmtiles.mjs  →  merge-lod2-incremental.mjs --at=…
 Overture の building は部位（building_part）を含まない＝名所の S3DB（OSM の building:part）とは別の棟。
@@ -21,6 +21,7 @@ def opt(k, d=None):
 
 box = [float(v) for v in opt("box", "-180,-90,180,90").split(",")]
 out = opt("out"); release = opt("release", "2026-11-18.0"); shapes = opt("shapes", "pyramidal,cone,dome,onion").split(",")
+min_h = float(opt("min-height", "0"))   # これより低い棟は外す（m・高さの無い棟は 3 m とみなす＝s3db-world の既定）。紅海の浜の日傘（玉ねぎ形・2 m）など
 if not out: print("--out= が要ります", file=sys.stderr); sys.exit(2)
 kw = dict(anonymous=True, region="us-west-2")
 proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
@@ -38,6 +39,8 @@ with (sys.stdout if out == "-" else open(out, "w")) as f:
         for i, r in enumerate(b.to_pylist()):
             bb = r["bbox"]; cx, cy = (bb["xmin"] + bb["xmax"]) / 2, (bb["ymin"] + bb["ymax"]) / 2
             if not (w <= cx < e and s <= cy < n) or gj[i] is None or ('"Polygon"' not in gj[i] and '"MultiPolygon"' not in gj[i]): continue
+            h = r["height"] or ((r["num_floors"] or 0) * 3) or 3
+            if h < min_h: continue
             p = {"building:part": "yes", "roof:shape": r["roof_shape"]}
             if r["height"]: p["height"] = round(r["height"], 2)
             elif r["num_floors"]: p["building:levels"] = r["num_floors"]
