@@ -44,9 +44,9 @@ export interface HpxGroundOptions {
 	onError?: (e: unknown, t: HpxTile) => void;
 }
 export interface HpxGroundStats { /** 先に作る親の枚数 */ back: number; /** 欲しいのにまだ出来ていない枚数・そのうち何も出していない（下げたアトラスが見える）枚数 */ missing: number; gaps: number; want: number; shown: number; ready: number; pending: number; built: number; tris: number; bytes: number; lastMs: number }
-export interface HpxGround { /** lift＝地形のリフト球（selectHpxLOD の groundR・farR） */ update(cam: CameraPose, W: number, H: number, lift?: { groundR?: number; farR?: number }): void; /** 出来ている地面のタイルの高さ（m・描く地面の角の高さの一次補間・細かい段から）。どれも無ければ null */ heightAt(lon: number, lat: number): number | null; clear(): void; stats(): HpxGroundStats }
+export interface HpxGround { /** lift＝地形のリフト球（selectHpxLOD の groundR・farR） */ update(cam: CameraPose, W: number, H: number, lift?: { groundR?: number; farR?: number }): void; /** 出来ている地面のタイルの高さ（m・描く地面の角の高さの一次補間・細かい段から）。どれも無ければ null */ heightAt(lon: number, lat: number): number | null; /** 出している地面のタイルの最大の高さ（m・無ければ 0）＝遠景のリフト球（farR）の元 */ maxElev(): number; clear(): void; stats(): HpxGroundStats }
 
-interface Item { key: string; order: number; npix: number; bytes: number; tris: number; used: number; hq: Uint16Array; hBase: number; hStep: number; n: number }
+interface Item { key: string; order: number; npix: number; bytes: number; tris: number; used: number; hq: Uint16Array; hBase: number; hStep: number; n: number; hMax: number }
 const keyOf = (t: HpxTile): string => `${t.order}/${t.npix}`;
 /** 番地が重なる（粗い方が細かい方の祖先・同じ番地も） */
 const overlaps = (a: HpxTile, b: HpxTile): boolean => a.order <= b.order ? Math.floor(b.npix / 4 ** (b.order - a.order)) === a.npix : Math.floor(a.npix / 4 ** (a.order - b.order)) === b.npix;
@@ -83,7 +83,7 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 	function give(k: string, t: HpxTile, p: HpxGroundPatch): void {
 		const b = p.hq.byteLength + p.ctl.byteLength + (p.tex?.byteLength ?? 0);
 		renderer.set("groundTile", { key: k, patch: { origin: p.origin, hq: p.hq, hBase: p.hBase, hStep: p.hStep, geoN: p.geoN, ctl: p.ctl, ctlN: p.ctlN, skirt: p.skirt, tex: p.tex, texN: p.texN, skirtM, hf: p.hf, hfN: p.hfN, hfBase: p.hfBase, hfStep: p.hfStep, demOrder: p.demOrder, hfA: p.hfA, hfAN: p.hfAN, hfABase: p.hfABase, hfAStep: p.hfAStep } });
-		ready.set(k, { key: k, order: t.order, npix: t.npix, bytes: b, tris: p.nTri, used: ++tick, hq: p.hq, hBase: p.hBase, hStep: p.hStep, n: p.geoN }); bytes += b;
+		ready.set(k, { key: k, order: t.order, npix: t.npix, bytes: b, tris: p.nTri, used: ++tick, hq: p.hq, hBase: p.hBase, hStep: p.hStep, n: p.geoN, hMax: p.hMax }); bytes += b;
 	}
 	function drop(k: string): void { const it = ready.get(k); if (!it) return; ready.delete(k); bytes -= it.bytes; renderer.set("groundTile", { key: k, patch: null }); }
 	function choose(): void {
@@ -172,6 +172,7 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 	}
 	return {
 		update, heightAt,
+		maxElev() { let m = 0; for (const it of shown) if (it.hMax > m) m = it.hMax; return m; },
 		clear() { dead = true; if (backT) clearTimeout(backT); for (const k of [...ready.keys()]) drop(k); pending.clear(); shown = []; renderer.set("groundShow", null); },
 		stats: () => ({ back: back.length, missing: want.filter(w => !ready.has(keyOf(w))).length, gaps: want.filter(w => !ready.has(keyOf(w)) && !shown.some(s => overlaps(s, w))).length, want: want.length, shown: shown.length, ready: ready.size, pending: pending.size, built, tris: shown.reduce((s, i) => s + i.tris, 0), bytes, lastMs, tiles: shown.map(i => [i.order, i.npix, i.tris]) }),
 	};
