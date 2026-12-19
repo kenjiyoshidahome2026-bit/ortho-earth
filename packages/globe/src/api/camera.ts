@@ -139,7 +139,10 @@ export function installCamera(map: Installing<CameraApi, "__clouds">, live: Came
 	// 注視点の高さの実行時変更（MapLibre 同名・A3）：clamped＝地形の上の中心点（opts.centerElevation:"ground"）／false＝固定値（setCenterElevation・jumpTo({elevation})）
 	map.setCenterClampedToGround = b => { live.centerElevMode = b ? "ground" : (live.centerElevFixed ?? 0); if (!b && live.centerElevFixed == null) live.centerElevFixed = 0; syncCenterAlt(); onMove(); return map; };
 	map.getCenterClampedToGround = () => live.centerElevMode === "ground";
-	map.setCenterElevation = m => { live.centerElevFixed = Number.isFinite(+m) ? +m : 0; if (live.centerElevMode !== "ground") live.centerElevMode = live.centerElevFixed; syncCenterAlt(); onMove(); return map; };
+	map.setCenterElevation = m => { live.centerElevFixed = Number.isFinite(+m) ? +m : 0; if (live.centerElevMode !== "ground" && live.centerElevMode !== "hold") live.centerElevMode = live.centerElevFixed; syncCenterAlt(); onMove(); return map; };   // "hold"＝止める基準の高さを付け直す
+	// 標高に左右されないカメラ（opts.centerElevation:"hold"・2026-12-19）の実行時の切り替え：true＝今の中心の地面の高さで止める（次の地面の答えで決まる）・false＝地面に乗せる（"ground"）
+	map.setCenterHold = b => { live.centerElevMode = b ? "hold" : "ground"; if (b) live.centerElevFixed = null; syncCenterAlt(); onMove(); return map; };
+	map.getCenterHold = () => live.centerElevMode === "hold";
 	map.getCenterElevation = () => cam.centerAlt || 0;
 	map.getCameraTargetElevation = () => cam.centerAlt || 0;
 	// 可動域の自作（MapLibre の setTransformConstrain 相当・A3）：fn({ center:[lon,lat], zoom, pitch, bearing, roll }) → { center?, zoom? } か null。角は度・zoom はエンジンの z（旗つきの地図でも＝"engine"）。毎移動 clamp の前に通す

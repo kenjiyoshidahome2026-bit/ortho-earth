@@ -350,7 +350,11 @@ export interface CameraApi {
 	/** 注視点の高さの実行時変更（MapLibre 同名・1.16.0〜）。true＝地形の上の中心点（opts.centerElevation:"ground"）・false＝固定値（setCenterElevation／jumpTo({elevation})） */
 	setCenterClampedToGround(clamped: boolean): GlobeMap;   // api/camera.ts:132
 	getCenterClampedToGround(): boolean;   // api/camera.ts:133
+	/** 固定の注視点の高さ［m］。"hold" の時は止める基準（本当の標高）を付け直す */
 	setCenterElevation(meters: number): GlobeMap;   // api/camera.ts:134
+	/** 標高に左右されないカメラ（opts.centerElevation:"hold"）。true＝今の中心の地面の高さを基準に止め、以後パン・ズームで地形が変わっても目が上下しない・false＝地面に乗せる（"ground"） */
+	setCenterHold(hold: boolean): GlobeMap;
+	getCenterHold(): boolean;
 	/** 今の注視点の高さ［m］（map.cam.centerAlt） */
 	getCenterElevation(): number;   // api/camera.ts:135
 	getCameraTargetElevation(): number;   // api/camera.ts:136
