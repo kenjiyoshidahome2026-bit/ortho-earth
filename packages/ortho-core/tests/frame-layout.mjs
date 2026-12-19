@@ -24,7 +24,7 @@ function layout(src, name) {
 }
 const F = layout(TERRAIN_WGSL, "Frame");
 // packFrame の詰め順（f[...]）
-const FRAME_AT = { mvp: 0, rayF: 16, clipT: 32, trig: 36, originPt: 40, eye: 44, origin: 48, viewport: 50, fogColor: 52, params: 56,
+const FRAME_AT = { mvp: 0, rayF: 16, clipT: 32, trig: 36, originPt: 40, eye: 44, origin: 48, viewport: 50, fogColor: 52, farLow: 55, params: 56,
 	elevBounds: 60, elevP: 64, mesh: 68, farBounds: 72, farP: 76, ellTrig: 80, ellP: 84, cogP: 88, gnd0: 92, gnd3: 104, eyeO: 108, elevOff: 112,
 	sun: 116, cg: 120, cgP: 124, cgC: 128, nearBounds: 132, nearP: 136, fineBounds: 140, fineP: 144 };
 for (const [k, v] of Object.entries(FRAME_AT)) assert.equal(F.off[k], v, `Frame.${k} は f[${v}]（packFrame）`);
@@ -32,7 +32,7 @@ assert.equal(F.f32, 148, "Frame の大きさ＝FRAME_F32");
 const G = layout(GLOBE_WGSL, "Globe");
 // globe の g[]（gpu/renderer.ts）
 const GLOBE_AT = { rayF: 0, land: 16, atmo: 20, elevBounds: 24, whP: 28, seaC: 32, farBounds: 36, farP: 40, misc: 44, sun: 48, anc: 52, anc2: 56, eyeO: 60,
-	atmP: 64, cogOff: 68, gndOff0: 72, gndOff3: 84, elevOff: 88, cg: 92, cgP: 96, cgC: 100, gm: 104, gmC: 108, gmP: 112, ugC: 116, ugNF: 120, csHsb: 124 };   // csHsb＝空の大気の HSB（g[124..126]）・gm*＝地面の材質（packGroundMat(g, 104)）・ug*＝地下から見た球の裏面（g.set(…, 116)）
+	atmP: 64, cogOff: 68, gndOff0: 72, gndOff3: 84, elevOff: 88, cg: 92, cgP: 96, cgC: 100, gm: 104, gmC: 108, gmP: 112, ugC: 116, ugNF: 120, csHsb: 124, farLow: 128, farFog: 132 };   // csHsb＝空の大気の HSB（g[124..126]）・gm*＝地面の材質（packGroundMat(g, 104)）・ug*＝地下から見た球の裏面（g.set(…, 116)）
 for (const [k, v] of Object.entries(GLOBE_AT)) assert.equal(G.off[k], v, `Globe.${k} は g[${v}]`);
-assert.equal(G.f32, 128, "Globe の大きさ＝g の Float32Array(128)");
+assert.equal(G.f32, 136, "Globe の大きさ＝g の Float32Array(136)");
 console.log("✓ frame-layout 全項目 PASS");

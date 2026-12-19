@@ -92,6 +92,7 @@ struct Frame {
 	origin: vec2f,     // シーン原点 lon/lat (deg)
 	viewport: vec2f,   // canvas 幅高 (device px)
 	fogColor: vec3f,   // 霞む先の色（fill/line/bld=land基色・terrain=遠山ブルー）
+	farLow: f32,       // 遠い平野の白い紙色を目立たせない量 0..1（farLowland・fogColor の詰め物の位置＝後ろの欄は動かない）
 	params: vec4f,     // fogNear, fogFar, logCoef, dpr
 	elevBounds: vec4f, // originLng, originLat, spanLng, spanLat（アトラス被覆）
 	elevP: vec4f,      // elevScaleEff((誇張/半径)×pitchフェード), hasElev(0/1), edgeFade(deg), 負の標高をそのまま描く(0/1＝低地フェード無し)
@@ -1067,6 +1068,14 @@ fn worldHypsoColor(e: f32, ll: vec2f, clim: vec2f, hasClim: f32) -> vec3f {
 fn climUV(ll: vec2f) -> vec2f { return vec2f(fract(ll.x / 360.0 + 0.5), 0.5 - ll.y / 180.0); }   // 経度は一周で折り返す（原点相対の経度は ±180 を越えうる）
 `;
 
+// 遠い平野（2026-12-19 Kenji「もう少し狭く、少し色をつけ、フォグをかけ、目立たないように」）：道を描かない奥の平野は紙の色（ほぼ白）だけになり、青い海と緑の山の間で白い帯に見えた。
+// 紙の色の画素だけを、霧が掛かり始める所から淡い緑へ寄せる（farLowland）。水は色で、山は高さで外す＝山は今までどおり残る。
+// 地形（TERRAIN_WGSL とタイルの地面）と球の床（GLOBE_WGSL＝低地で地形が透ける所）が同じ式を使う＝境目が出ない。球の床には地形の霧が無かったので、床だけここで霧も掛ける（半分まで＝陸が海に見えない）。k＝0 は恒等
+const FAR_LOW_WGSL = /* wgsl */`
+fn farLowland(c: vec3f, fog: f32, k: f32) -> vec3f {
+	return mix(c, vec3f(0.78, 0.84, 0.73), 0.75 * k * smoothstep(0.73, 0.84, min(c.r, min(c.g, c.b))) * smoothstep(0.0, 0.35, fog));
+}`;
+
 export const TERRAIN_WGSL = /* wgsl */`
 ${FRAME}
 // 地面の照明（setGroundLighting・Cesium の globe.enableLighting・2026-10-26）：経緯度（deg）の点の東・北・上（世界軸＝ECEF の (x, z, y)）での lambert。
@@ -1082,6 +1091,7 @@ fn cgLambert(ll: vec2f, gEN: vec2f, cg: vec4f, cgP: vec4f) -> f32 {
 ${WORLD_HYPSO_WGSL}
 ${CS_ATMO_WGSL}
 // 気候場（全球ハイプソの cross-blend）＝terrain 専用 group(2)。未着は dummy（hasClim=P.p2.z=0 で不使用）
+${FAR_LOW_WGSL}
 @group(2) @binding(0) var climTex: texture_2d<f32>;
 @group(2) @binding(1) var climSamp: sampler;
 @group(2) @binding(3) var gmRamp: texture_2d<f32>;   // 地面の材質のランプ（n×1・無ければ dummy＝P.tr.x=0 で不使用）
@@ -1199,6 +1209,7 @@ fn terrMpp(ll: vec2f) -> f32 { return fwidth(ll.y) * 111320.0; }
 	let tS = smoothstep(1.0, 100.0, in.h);
 	var colBase = gndMix0(cogTexMix0(landC * mix(1.0, shade, min(tS / t, 1.0)), in.cuv), in.guv0, in.guv1, in.guv2, in.guv3, in.pos.x);
 	if (P.tr.x > 0.5) { let m = gmColor(h0, gmEN, gmDh, P.tr, P.lx, P.dashP); colBase = mix(colBase, m.rgb, m.a); }   // 地面の材質（Cesium の globe.material）＝画像の上・照明の下
+	colBase = farLowland(colBase, in.fog, F.farLow * (1.0 - smoothstep(100.0, 400.0, h0)));
 	if (F.cg.w > 0.5) { colBase *= F.cgC.rgb * cgK; }   // ユーザ COG／地面アトラス（ラスタ＋3D の塗り）＝陰影の上・フォグの下
 	var col = mix(colBase, F.fogColor, in.fog);
 	col = mix(col, in.csFog.rgb, in.csFog.a);   // Cesium の霧（800 km より下・globe の csFogL と同じ式）
@@ -1742,6 +1753,8 @@ struct Globe {
 	ugC: vec4f,          // 地下から見た球の裏面（Cesium の globe.undergroundColor）：rgb＋α・α<0＝切
 	ugNF: vec4f,         // その α の距離 (near, nearValue, far, farValue)・距離は世界単位
 	csHsb: vec4f,        // xyz＝空の大気の色相・彩度・明るさのずらし（Cesium の skyAtmosphere.hueShift…・csHsbShift）
+	farLow: vec4f,       // 遠い平野（farLowland）：rgb＝地形の霧の色・w＝量 0..1（Frame.farLow と同じ値）
+	farFog: vec4f,       // 同：(地形の霧の近端, 遠端)
 };
 @group(0) @binding(0) var<uniform> G: Globe;
 // 地面の照明（setGroundLighting・Cesium の globe.enableLighting・2026-10-26）：経緯度（deg）の点の東・北・上（世界軸＝ECEF の (x, z, y)）での lambert。
@@ -1756,6 +1769,7 @@ fn cgLambert(ll: vec2f, gEN: vec2f, cg: vec4f, cgP: vec4f) -> f32 {
 }
 ${CS_ATMO_WGSL}
 ${RAY}
+${FAR_LOW_WGSL}
 // 全球ハイプソ：標高（R90全球窓）＋気候場。未着/K=0 は dummy（whP が使用をゲート）
 @group(0) @binding(1) var gElevTex: texture_2d<f32>;
 @group(0) @binding(2) var gSamp: sampler;
@@ -2042,6 +2056,10 @@ fn globeColor(in: GOut) -> vec4f {
 		let m = gGmColor(e, gEN, gmDe, G.gm, G.gmC, G.gmP); if (ba < 1.0) { base = (base * ba * (1.0 - m.a) + m.rgb * m.a) / max(ba * (1.0 - m.a) + m.a, 1e-4); ba = max(ba, m.a); } else { base = mix(base, m.rgb, m.a); }   // 標高の画素差は冒頭で（一様な制御の流れ）
 	}
 	if (G.cg.w > 0.5) { base *= G.cgC.rgb * cgLambert(ll, vec2f(0.0), vec4f(G.cg.xyz, 2.0), G.cgP); }   // 地面の照明（Cesium の globe.enableLighting）：遠景球は楕円体の上向きで
+	if (G.farLow.w > 0.0) {   // 遠い平野：地形と同じ霧の近端・遠端・色で。紙の色の画素だけ、地形の霧（1 回目の fog）も同じに掛ける
+		let ff = clamp((distance(A, Pt) - G.farFog.x) / max(G.farFog.y - G.farFog.x, 1e-6), 0.0, 1.0);
+		base = mix(farLowland(base, ff, G.farLow.w), G.farLow.rgb, 0.5 * ff * G.farLow.w * smoothstep(0.73, 0.84, min(base.r, min(base.g, base.b))));   // 半分まで＝陸が海に見えない
+	}
 	let col = atmGround(base, A, Pt, normalize(A - Pt), G.sun.w);   // 空気遠近＝従来の霞か大気散乱（#46 段 1・G.sun.w）
 	var colC = col;
 	if (G.misc.z > 0.5) { let night = select(-1.0, G.cgP.w, G.cg.w > 0.5); colC = csFogL(csGroundL(base, A * CS_R, Pt * CS_R, G.misc.y, G.cg.xyz, night), A * CS_R, Pt * CS_R, G.farP.z, G.cg.xyz, night); }   // Cesium の地面の大気（遠くから）と霧（800 km より下・farP.z＝濃さ）＝従来の霞の代わり
