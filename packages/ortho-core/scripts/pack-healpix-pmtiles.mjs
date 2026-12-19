@@ -14,7 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { cellOf, hpxLatMismatch, hpxLatMode } from "../src/healpix.ts";
+import { cellOf, hpxLatMismatch, hpxLatMode, hpxEllipsoid } from "../src/healpix.ts";
 import { execFileSync } from "node:child_process";
 import { readTileList } from "./lib/tile-list.mjs";
 import { zxyToTileId } from "../../geopbf/src/convert/pmtiles.ts";
@@ -107,5 +107,5 @@ function toMlt(face, mvtPath, mltPath, list) {
 	return size;
 }
 const bytes = made.reduce((s, m) => s + m.bytes, 0);
-fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), source: idx.source, attribution: ATTR || undefined, layers: idx.layers, replaces: Array.isArray(idx.replaces) && idx.replaces.length ? idx.replaces : undefined, cover: idx.cover ?? undefined, covers: Array.isArray(idx.covers) && idx.covers.length ? idx.covers : undefined, levels: idx.levels ?? undefined, orderStep: idx.orderStep ?? undefined, units: idx.units ?? undefined   /* 下の束の足形を棟ごとに外す層（mesh3d-equaltiles・写さないと読む側が外さない） */, ...(!RASTER && (MLT || idx.format === "mlt") ? { format: "mlt" } : {}), minOrder: idx.minOrder, rootOrder: idx.rootOrder ?? undefined, maxOrder: idx.maxOrder, extent: idx.extent, ...(RASTER ? { kind: idx.kind, format: idx.format, encoding: idx.encoding, width: idx.width, step: idx.step, tol: idx.tol, fine: idx.fine ?? undefined, box: idx.box ?? undefined, from: idx.from } : {}), faces: made, tiles: TILES.length, bytes }) + "\n");
+fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), ellipsoid: hpxEllipsoid(), source: idx.source, attribution: ATTR || undefined, layers: idx.layers, replaces: Array.isArray(idx.replaces) && idx.replaces.length ? idx.replaces : undefined, cover: idx.cover ?? undefined, covers: Array.isArray(idx.covers) && idx.covers.length ? idx.covers : undefined, levels: idx.levels ?? undefined, orderStep: idx.orderStep ?? undefined, units: idx.units ?? undefined   /* 下の束の足形を棟ごとに外す層（mesh3d-equaltiles・写さないと読む側が外さない） */, ...(!RASTER && (MLT || idx.format === "mlt") ? { format: "mlt" } : {}), minOrder: idx.minOrder, rootOrder: idx.rootOrder ?? undefined, maxOrder: idx.maxOrder, extent: idx.extent, ...(RASTER ? { kind: idx.kind, format: idx.format, encoding: idx.encoding, width: idx.width, step: idx.step, tol: idx.tol, fine: idx.fine ?? undefined, box: idx.box ?? undefined, from: idx.from } : {}), faces: made, tiles: TILES.length, bytes }) + "\n");
 console.log(`[hpx-pm] ${made.length} 個・${(bytes / 1e6).toFixed(1)} MB（元 ${((idx.bytes ?? 0) / 1e6).toFixed(1)} MB・${TILES.length} 枚）・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);

@@ -21,7 +21,7 @@ import { createFaceWriter, openPm } from "./lib/pm-face-writer.mjs";
 import { openPart } from "./lib/face-part.mjs";
 import { areaSet } from "./lib/areas.mjs";
 import { tileIdToZxy, zxyToTileId } from "../../geopbf/src/convert/pmtiles.ts";
-import { nestOf, cellOf, hpxLatMode } from "../src/healpix.ts";
+import { nestOf, cellOf, hpxLatMode, hpxEllipsoid } from "../src/healpix.ts";
 
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const BASE = opt("base"), FACE = +opt("face"), PARTS = (opt("parts") ?? "").split(",").filter(Boolean), OUT = opt("out"), INTO = opt("into"), VERIFY = +opt("verify", 2000);
@@ -103,5 +103,5 @@ if (VERIFY > 0) {
 	if (bad || ghosts || cnt !== all.length) { console.error("読み戻しが合わない＝止める"); process.exit(1); }
 }
 for (const p of parts) p.close(); base.close(); into?.close();
-fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), attribution: ATTR || undefined, layers: idx.layers, format: "mlt", minOrder: order, maxOrder: order, extent: idx.extent, faces: [{ face: FACE, file, tiles: R.tiles, bytes: R.bytes }], tiles: R.tiles, bytes: R.bytes }) + "\n");
+fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), ellipsoid: hpxEllipsoid(), attribution: ATTR || undefined, layers: idx.layers, format: "mlt", minOrder: order, maxOrder: order, extent: idx.extent, faces: [{ face: FACE, file, tiles: R.tiles, bytes: R.bytes }], tiles: R.tiles, bytes: R.bytes }) + "\n");
 console.log(`[assemble] 済み：${R.tiles} 枚・${(R.bytes / 1e6).toFixed(1)} MB・${sec()} 秒`);

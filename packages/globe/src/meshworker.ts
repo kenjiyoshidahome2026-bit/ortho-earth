@@ -13,6 +13,7 @@ import { opfsStore } from "./meshfs.ts";
 import type { LeafTile, MeshOut } from "./meshdecode.ts";
 import type { PlqMesh } from "./meshq.ts";
 import type { LoadedBatch, OpfsStore } from "./meshfs.ts";
+import { ELL_AXIS_RATIO } from "@ortho-earth/core/ellipsoid";   // 地図の楕円体の b/a（既定 WGS84・GRS80 も選べる）
 
 /** 区のバッチ（デコード結果・焼きの復元・保存からの読み戻し）＝ヘッダだけの読み（headerOnly）は本体（pos/nrm/idx）を持たない */
 type Batch = LoadedBatch;
@@ -41,7 +42,7 @@ const EARTH_M = 6371000;   // main.js の EARTH_M と同値（建物の接地計
 // このworkerは「β単位球上の点＋測地法線リフト」を直接組む（旧・球への潰し直しが不要＝ECEF→測地の厳密解を
 // そのまま活かす）。キャッシュ（IDB/OPFS/#far）は post-transform 座標を焼くため保存キーを分ける（storeKey＝`${base}#ell`）＝両モード並存。
 let ELL = false, EARTH_W = EARTH_M;                    // EARTH_W＝m→世界単位の換算半径（球6371000／楕円体a=6378137）
-const ELL_RAX = 1 - 1 / 298.257223563;                 // b/a
+const ELL_RAX = ELL_AXIS_RATIO;                 // b/a
 const geoLatOf = (beta: number) => Math.atan2(Math.sin(beta), ELL_RAX * Math.cos(beta));   // β→測地（rad）。ELL時のみ通す
 // バッチ/並行度は低メモリ端末で縮小（init lowMem で上書き）：デコードの過渡メモリ（Float64座標+BigInt dedup+
 // glTFバッファ）はバッチ規模にほぼ比例＝64タイル/並行8はデスクトップ実測~2.5GB/区で、iOSのタブ予算(~1.4GB)を

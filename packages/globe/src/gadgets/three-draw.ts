@@ -26,6 +26,7 @@ import type { OverlayFrameApi } from "../../globe.d.ts";
 import { createThreeLoader, addonsBaseOf } from "./three-resolve.ts";
 import { createDepthPrepass, toWebGPUDepth, readCanvasPixels } from "./three-webgpu.ts";
 import type { ThreeGPU } from "./three-webgpu.ts";
+import { ELL_AXIS_RATIO } from "@ortho-earth/core/ellipsoid";   // 地図の楕円体の b/a（既定 WGS84・GRS80 も選べる）
 
 // three.js は利用者が URL で持ち込む（repo の依存にしない）＝型も持たない。ここで使う分だけを構造で書く
 interface TMatrix4 { fromArray(a: ArrayLike<number>): TMatrix4; clone(): TMatrix4; invert(): TMatrix4; multiply(m: TMatrix4): TMatrix4; copy(m: TMatrix4): TMatrix4; decompose(position: TVector3, quaternion: unknown, scale: unknown): TMatrix4 }
@@ -84,7 +85,7 @@ export function create() {
 
 	// ENU（m）→ world（β 単位球）の行列（列優先・THREE.Matrix4 の set は行優先なので fromArray で入れる）
 	function buildM([lon, lat, h = 0]: number[]) {
-		const a = lon * D2R, b = lat * D2R, rAx = ellipsoidOn() ? 1 - 1 / 298.257223563 : 1, K = 1 / worldRadiusM();
+		const a = lon * D2R, b = lat * D2R, rAx = ellipsoidOn() ? ELL_AXIS_RATIO : 1, K = 1 / worldRadiusM();
 		const T = lonlatTo3D(lon, lat);
 		const E = [-Math.sin(a), 0, Math.cos(a)], N = [-Math.sin(b) * Math.cos(a), Math.cos(b) / rAx, -Math.sin(b) * Math.sin(a)], U = [Math.cos(b) * Math.cos(a), Math.sin(b) / rAx, Math.cos(b) * Math.sin(a)];
 		const o = [T[0] + U[0] * h * K, T[1] + U[1] * h * K, T[2] + U[2] * h * K];
@@ -93,14 +94,14 @@ export function create() {
 		return m;
 	}
 	function lnglatToLocal(lon: number, lat: number, h = 0) {
-		const a = lon * D2R, b = lat * D2R, rAx = ellipsoidOn() ? 1 - 1 / 298.257223563 : 1, K = 1 / worldRadiusM();
+		const a = lon * D2R, b = lat * D2R, rAx = ellipsoidOn() ? ELL_AXIS_RATIO : 1, K = 1 / worldRadiusM();
 		const p = lonlatTo3D(lon, lat), U = [Math.cos(b) * Math.cos(a), Math.sin(b) / rAx, Math.cos(b) * Math.sin(a)];
 		return new THREE!.Vector3(p[0] + U[0] * h * K, p[1] + U[1] * h * K, p[2] + U[2] * h * K).applyMatrix4(Minv!);
 	}
 	// world（β 単位球）→ 経緯度・高さ。β の y に rAx を掛けると本物の楕円体（a＝1・b＝rAx）＝測地の逆算（反復）。旧＝β 球の動径で高さを取っていた＝楕円体で
 	// 上 1km が 1.1m 高く・北へ 3m ずれた（t-three の enu・verify:webgpu は楕円体が既定・2026-10-18）。球（rAx＝1）は動径と同じ
 	function localToLnglat(v: TVector3) {
-		const p = v.clone().applyMatrix4(M!), rAx = ellipsoidOn() ? 1 - 1 / 298.257223563 : 1;
+		const p = v.clone().applyMatrix4(M!), rAx = ellipsoidOn() ? ELL_AXIS_RATIO : 1;
 		const X = p.x, Y = p.y * rAx, Z = p.z, q = Math.hypot(X, Z), e2 = 1 - rAx * rAx;
 		let lat = Math.atan2(Y, q * (1 - e2)), h = 0;
 		for (let i = 0; i < 5; i++) { const s = Math.sin(lat), N = 1 / Math.sqrt(1 - e2 * s * s); h = Math.abs(Math.cos(lat)) > 1e-9 ? q / Math.cos(lat) - N : Math.abs(Y) - N * (1 - e2); lat = Math.atan2(Y, q * (1 - e2 * N / (N + h))); }

@@ -3,6 +3,7 @@
 import { cameraState, lonlatTo3D, ellipsoidOn } from "@ortho-earth/core/camera";   // camera の口だけ（render worker も読む＝core の根（DOM の input 等）を worker へ引かない）
 import { m4mul as mul } from "../matrix.ts";
 import type { CameraPose } from "@ortho-earth/core/camera";
+import { ELL_AXIS_RATIO } from "@ortho-earth/core/ellipsoid";   // 地図の楕円体の b/a（既定 WGS84・GRS80 も選べる）
 
 const PI = Math.PI, D2R = PI / 180, EARTH_R_ML = 6371008.8;   // MapLibre の地球の半径（MercatorCoordinate と同じ）
 const mercX = (lng: number) => (180 + lng) / 360;
@@ -88,7 +89,7 @@ export function makeCustomArgs(camUse: CameraPose, w: number, h: number, { earth
 	const [lon, lat] = camUse.center, a = lon * D2R, b = lat * D2R;
 	const T = lonlatTo3D(lon, lat);                                                        // 中心（単位球・楕円体なら β 単位球）
 	// 東・北・上（測地）の β 空間像＝S⁻¹·n（楕円体表示＝y だけ 1/rAx・#43）。球（rAx＝1）は従来の式と同値
-	const rAx = ellipsoidOn() ? 1 - 1 / 298.257223563 : 1;
+	const rAx = ellipsoidOn() ? ELL_AXIS_RATIO : 1;
 	const E = [-Math.sin(a), 0, Math.cos(a)], N = [-Math.sin(b) * Math.cos(a), Math.cos(b) / rAx, -Math.sin(b) * Math.sin(a)], U = [Math.cos(b) * Math.cos(a), Math.sin(b) / rAx, Math.cos(b) * Math.sin(a)];
 	const K = 2 * PI * EARTH_R_ML * Math.cos(b) / earthM;                                  // メルカトル 1 単位 → 単位球の長さ（中心緯度・等角＝東西南北同じ）
 	const x0 = mercX(lon), y0 = mercY(lat);

@@ -49,6 +49,7 @@ export type { WorkerRole, WorkerFactory } from "./workerFactory.ts";
 export { createTerrain } from "./terrain.ts";
 export type { Terrain, TerrainOptions } from "./terrain.ts";
 export { geodesicDistance, geodesicArea, primeVerticalRadius, meridionalRadius, AUTHALIC_R, WGS84 } from "./geodesic.ts";
+export { ELLIPSOID, ELLIPSOIDS, ELL_AXIS_RATIO, ellipsoidName, parseEllipsoidName, type Ellipsoid, type EllipsoidName } from "./ellipsoid.ts";   // 地図の楕円体（既定 WGS84・GRS80 も選べる・2026-12-20）
 export { WORLD_PAL_DEFAULT } from "./worldpal.ts";
 export { pmtilesInfo, isRasterTileType, fetchPMTilesRaw, opfsPMTilesUrl, compositePMTilesUrl, compositeMembers, finalMember } from "./pmtiles-src.ts";   // isRasterTileType＝?pm= のアーカイブがラスタ（png/jpeg/webp/avif）か＝画像タイル層へ回す判定   // PMTiles アーカイブの自己申告（bbox/ズーム域/層名）＝範囲制御の正本。消費者が bbox を手で持たないための口
 export type { PMTilesInfo } from "./pmtiles-src.ts";

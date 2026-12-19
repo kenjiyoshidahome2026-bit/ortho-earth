@@ -52,7 +52,8 @@ function preloadStartup() {
 // 2026-12-17：既定が geodetic のままで、main の merge のたびに CI（deploy-engine.mjs）が HPX_AUTHALIC 無しで組み、手で出した authalic の頁を古い geodetic の束の頁へ戻していた。
 // 版が束（index.json の lat）と違えば読み口が止める。worker の束にも同じ定数が入る
 export default defineConfig(() => ({
-	define: { __HPX_AUTHALIC__: JSON.stringify(process.env.HPX_AUTHALIC !== "0") },
+	// 地図の楕円体（core の ellipsoid.ts）：既定 WGS84・ORTHO_ELLIPSOID=GRS80 で GRS80（2026-12-20・束はどちらで読んでも同じ＝差 0.07 mm）
+	define: { __HPX_AUTHALIC__: JSON.stringify(process.env.HPX_AUTHALIC !== "0"), __ORTHO_ELLIPSOID__: JSON.stringify(process.env.ORTHO_ELLIPSOID || "WGS84") },
 	base: "/unmap-equaltiles/",
 	server: { port: 5231, host: true, fs: { allow: [ROOT] } },
 	// 試し焼きを家の中で見る（2026-12-10）：JTRIAL_DATA=http://127.0.0.1:8787 を付けて preview／dev すると /unmap-equaltiles/jtrial/ を手元の置き場へ回す（同じオリジン＝?tiles= の門を通る）

@@ -21,7 +21,10 @@ import rasterio
 W = 256
 # ---- HEALPix（面内の座標 → 経緯度・等積緯度）。bake-healpix-s2.py・packages/ortho-core/src/healpix.ts の HPX_AUTH_INV と同じ
 JRLL = np.array([2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4]); JPLL = np.array([1, 3, 5, 7, 0, 2, 4, 6, 1, 3, 5, 7])
-AUTH_INV = (0.0022392089963541137, 0.000002883197804937909, 5.086220665351937e-9, 1.0201876552175052e-11)
+# 地図の楕円体（healpix.ts・ellipsoid.ts と同じ）：既定 WGS84・ORTHO_ELLIPSOID=GRS80 で GRS80（差は地面で 0.07 mm）
+ELLIPSOID = (os.environ.get("ORTHO_ELLIPSOID") or "WGS84").upper().replace(" ", "")
+AUTH_INV = {"WGS84": (0.0022392089963541137, 0.000002883197804937909, 5.086220665351937e-9, 1.0201876552175052e-11),
+            "GRS80": (0.0022392090073499824, 2.883197833177681e-6, 5.086220814938956e-9, 1.0201812520745118e-11)}[ELLIPSOID]
 
 def xyf2ll(x, y, f):
     jr = JRLL[f] - x - y
@@ -128,7 +131,7 @@ def main():
     orders = {}
     for r in tiles: k = int(r.split("/")[0][6:]); orders[k] = orders.get(k, 0) + 1
     by = sum(os.path.getsize(os.path.join(a.out, r)) for r in tiles)
-    json.dump({"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "lat": "authalic",
+    json.dump({"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "lat": "authalic", "ellipsoid": ELLIPSOID,
                "source": f"EqualTiles night lights from NASA Black Marble 2016 ({'grayscale' if a.gray else 'color'}, 3 km)",
                "attribution": "NASA Earth Observatory / Black Marble 2016 (Suomi NPP VIIRS)", "license": "public domain (NASA)",
                "kind": "raster", "format": "webp", "width": W, "quality": a.quality, "fillLakes": os.path.basename(a.fill_lakes) if a.fill_lakes else None, "minOrder": 0, "maxOrder": K,

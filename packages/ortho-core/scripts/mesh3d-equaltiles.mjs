@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import earcut from "earcut";
 import { meshToHpxTiles } from "./lib/mesh-tiles.mjs";
 import { encodeMltMeshLayer, Z_UNIT_M } from "../../tile-formats/src/mlt-mesh.ts";
-import { hpxPath, hpxLatMode } from "../src/healpix.ts";
+import { hpxPath, hpxLatMode, hpxEllipsoid } from "../src/healpix.ts";
 register("../../tile-formats/src/node-hook.mjs", import.meta.url);
 const { decodeMLT } = await import("../../tile-formats/src/mlt.ts");
 
@@ -142,7 +142,7 @@ async function main() {
 	}
 	const st = fs.readdirSync(PARTS).filter(f => /^stats-.*\.json$/.test(f)).map(f => JSON.parse(fs.readFileSync(path.join(PARTS, f), "utf8")));
 	const sum = k => st.reduce((s, x) => s + (x[k] ?? 0), 0);
-	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), source: String(arg("source", "LoD2 buildings")), attribution: arg("attribution") ? String(arg("attribution")) : undefined,
+	fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), ellipsoid: hpxEllipsoid(), source: String(arg("source", "LoD2 buildings")), attribution: arg("attribution") ? String(arg("attribution")) : undefined,
 		format: "mlt", layers: [LAYER], covers: ["buildings"], minOrder: ORDER, maxOrder: ORDER, extent: EXTENT, zUnit: Z_UNIT_M, buildings: sum("buildings"), triangles: sum("tris"), tiles: list, bytes }) + "\n");
 	console.log(`済み（${((Date.now() - t0) / 1000).toFixed(0)} 秒）：${list.length} 枚（欠片をまとめた ${merged}）・${(bytes / 1e6).toFixed(2)} MB（gzip 前）・一番大きいタイル ${maxT} ${(maxB / 1e6).toFixed(2)} MB・${sum("buildings")} 棟・三角形 ${sum("tris")}`);
 }
