@@ -3,7 +3,7 @@
      ①山頂で起動（傾き 60°）→ 最初の地面の答え（≈3000m）で注視点の基準が止まる
      ②円錐の外（海面 0m）へ jumpTo → 注視点の高さは 3000m のまま（"ground" なら 0 へ落ちる）
      ③setCenterHold(false)＝地面に乗せる（"ground"）→ 0 へ・④setCenterHold(true) で今の地面（0m）で止め直す → 山頂へ戻っても 0 のまま
-     ⑤setCenterElevation(1000)＝基準の付け直し（hold のまま）・⑥真上（傾き 0）は地面を平らに描く＝注視点も 0。実時間。 -->
+     ④' 寄って潜りかけたら基準を押し上げる（下げない）・⑤setCenterElevation(1000)＝基準の付け直し（hold のまま）・⑥真上（傾き 0）は地面を平らに描く＝注視点も 0。実時間。 -->
 <html lang="ja"><head><meta charset="utf-8"><style>html,body{margin:0;background:#0b1021}#map{width:960px;height:600px}</style><title>t-centerhold</title></head>
 <body><div id="map"></div>
 <script type="module">
@@ -32,6 +32,15 @@ try {
 	map.jumpTo({ center: [150.5, 30.5] });   // 山頂へ戻る
 	await sleep(1500);
 	ok("rehold", el() < 5 && map.getCenterHold(), el().toFixed(0));
+	// ④' 潜り止め：基準 0m のまま山頂へ寄る（z16・60°＝目は基準から ~数百 m＝山頂 3000m の中）→ 目が地面の 30m 上まで押し上がる（基準は上がるだけ）
+	map.jumpTo({ zoom: 16 });
+	const clear = async () => { const e = map.view.eye; return e.altM - await map.getHeight(e.lon, e.lat); };   // 目の真下の地面からの余裕［m］
+	let c0 = await clear(); const t0 = performance.now(); while (performance.now() - t0 < 8000 && c0 < 20) { await sleep(100); c0 = await clear(); }
+	ok("noDive", c0 >= 20 && el() > 1000 && map.getCenterHold(), `clear ${c0.toFixed(0)} eye ${map.view.eye.altM.toFixed(0)} centre ${el().toFixed(0)}`);
+	const pushed = el();
+	map.jumpTo({ center: [150.95, 30.95] }); await sleep(1500);   // 低い所へ＝下げない
+	ok("noDrop", Math.abs(el() - pushed) < 1, `${pushed.toFixed(0)} → ${el().toFixed(0)}`);
+	map.jumpTo({ zoom: 12 });
 	map.setCenterElevation(1000);
 	await sleep(200);
 	ok("setRef", Math.abs(el() - 1000) < 1 && map.getCenterHold(), el().toFixed(0));

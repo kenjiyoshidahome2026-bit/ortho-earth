@@ -1699,6 +1699,7 @@ let ugT = 0, ugBusy = false, ugAgain = false, ugLastD = Infinity, ugEye: number[
 const ugEyeNow = () => cameraState(cam, size.w, size.h).eye;
 const ugStale = (e: ArrayLike<number> | null) => { if (!e) return true; const n = ugEyeNow(); return Math.hypot(n[0] - e[0], n[1] - e[1], n[2] - e[2]) * EARTH_M > 0.5; };   // ugLastD＝直近サンプルの eye直下地表からの余裕[m]（静止時コミット用。Infinity=地上/不明）
 const UG_FADE_TOP_M = 20, UG_FADE_FULL_M = -15, UG_WAIT_MS = 20000;
+const HOLD_CLEAR_M = 30;   // "hold" の目が地面に近づける下限［m］（これを切ると基準を押し上げる）
 function updateUnderground(force = false) {   // ~16Hz サンプラ（onMove から）：eye直下の地表との高低差→オーバーレイ不透明度。force＝スロットル無視（起動/settle/到着）
 	if (ugBusy && force) ugAgain = true;
 	if ((!getHeight && !demMain) || ugBusy || (!force && performance.now() - ugT < 60)) return;
@@ -1727,6 +1728,12 @@ function updateUnderground(force = false) {   // ~16Hz サンプラ（onMove か
 			ugEye = Array.from(st.eye);
 			if (clipFor("terrain") && clipDistanceM(clipFor("terrain")!, lon, lat, eyeAltM) < 0) return done(0, Infinity);   // 断面（#111）＝目が地形の面で切られた側（周りに地面が無い）＝地中でない
 			const d = eyeAltM - (+(h as number) || 0) * ugPf;   // 直下の「描いている」地表からの余裕[m]（d<0=地中）
+			// "hold"（標高に左右されないカメラ）の潜り止め（Kenji 2026-12-20「山等に潜るのを防ぐ方法は」）：目の真下の描いている地面まで HOLD_CLEAR_M を切ったら、
+			// 足りない分だけ止めた基準を押し上げる（注視点が上がる＝目も同じだけ上がる）。上げるだけで下げない＝普段のパン・ズームでは目は上下しない
+			if (centerElevMode === "hold" && d < HOLD_CLEAR_M && ugPf > 0 && centerElevFixed != null) {
+				centerElevFixed += (HOLD_CLEAR_M - d) / ugPf; syncCenterAlt();   // 上げた目で測り直す（syncCenterAlt の updateUnderground＝ugAgain）
+				return done(0, HOLD_CLEAR_M);
+			}
 			const x = Math.max(0, Math.min(1, (UG_FADE_TOP_M - d) / (UG_FADE_TOP_M - UG_FADE_FULL_M)));
 			done(x * x * (3 - 2 * x), d);   // smoothstep
 		})
