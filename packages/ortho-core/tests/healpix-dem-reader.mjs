@@ -238,4 +238,14 @@ for (const bad of [null, {}, { format: "webp", minOrder: 0, maxOrder: 1, width: 
 	await d.index();
 	ok(url === `https://example.test/dem/index.json?t=${Math.floor(Date.now() / 300000)}`, `目録の URL に ?t=（${url}）`);
 }
+// ⑫ 窓が触れるタイルは最初にまとめて頼む（2026-12-19・行の束ごとに 1 枚ずつ往復を待たない）：取得を波ごとに止め、細かい段が 1 つの波で出そろうこと
+{
+	let waves = 0, at = new Set(), pend = [], timer = null;
+	const raw = (k, n) => new Promise(r => { if (k === TOP) at.add(waves); pend.push(() => r(store.get(key(k, n)) ?? null)); timer ??= setTimeout(() => { timer = null; waves++; const p = pend; pend = []; for (const g of p) g(); }, 5); });
+	const d = createHpxDem({ index: index(TOP), fetchRaw: raw, sliceMs: 0 }), N = 129, ax = (a, w) => Float64Array.from({ length: N }, (_, i) => a + i / (N - 1) * w);
+	for (const [lon, lat, span] of [[0, 50, 10], [10, 50, 10], [-180, 85, 40], [40, 20, 60]]) {
+		at = new Set(); const lo = ax(lon, span), la = ax(lat, -Math.min(span, 30)), a = await d.sample(lo, la, { order: TOP, sea: true });
+		ok(a.order === TOP && at.size <= 1, `窓 ${lon},${lat} 幅 ${span}°＝段 ${TOP} の取得は 1 往復（${at.size}）`);
+	}
+}
 process.exit(fails ? 1 : 0);
