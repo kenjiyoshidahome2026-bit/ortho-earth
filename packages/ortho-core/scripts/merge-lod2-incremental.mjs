@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { gunzipSync } from "node:zlib";
 import { register } from "node:module";
 import { openPMTiles } from "./lib/pm-read.mjs";
 import { createPart, HEAD_NONE, HEAD_CONV } from "./lib/face-part.mjs";
@@ -93,10 +94,12 @@ for (const [n, arr] of lod) {
 }
 console.log(`[merge-inc] 競う：新しい棟が勝った ${nWinNew}・既にある棟が勝った ${nWinOld}・${sec()} 秒`);
 
-// 地面の高さ
-const gpm = [];
-const dem = createHpxDem({ index: checkHpxDemIndex(JSON.parse(fs.readFileSync(path.join(GROUND_DEM, "index.json"), "utf8"))), lowMem: true,
-	fetchRaw: async (o, n) => { const c = cellOf(o, n); const pm = await (gpm[c.face] ??= openPMTiles(path.join(GROUND_DEM, `face${c.face}.pmtiles`))); const t = await pm.get(o, c.ix, c.iy); return t ? new Uint8Array(t.data) : null; } });
+// 地面の高さ（標高の束は手元の置き場か https の置き場＝Range で要るタイルだけ読む）
+const gpm = [], DEM_URL = /^https?:\/\//.test(GROUND_DEM);
+const demFile = f => DEM_URL ? GROUND_DEM.replace(/\/?$/, "/") + f : path.join(GROUND_DEM, f);
+const demIndex = async () => { if (!DEM_URL) return JSON.parse(fs.readFileSync(demFile("index.json"), "utf8")); const r = await fetch(demFile("index.json")); if (!r.ok) throw new Error(`標高の束の目録：HTTP ${r.status}`); const b = Buffer.from(await r.arrayBuffer()); return JSON.parse((b[0] === 0x1f && b[1] === 0x8b ? gunzipSync(b) : b).toString("utf8")); };   // バケットの JSON は gzip のまま届く
+const dem = createHpxDem({ index: checkHpxDemIndex(await demIndex()), lowMem: true,
+	fetchRaw: async (o, n) => { const c = cellOf(o, n); const pm = await (gpm[c.face] ??= openPMTiles(demFile(`face${c.face}.pmtiles`))); const t = await pm.get(o, c.ix, c.iy); return t ? new Uint8Array(t.data) : null; } });
 let nGround = 0, nLostOld = 0, nLostNew = 0;
 const ll = [0, 0];
 async function meshLayer(n, name, ext, meshes) {
