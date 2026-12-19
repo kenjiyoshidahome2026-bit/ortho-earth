@@ -12,8 +12,8 @@ export const COLORS = {
 	casing: "#bfae8e", casingHighway: "#c98c55",
 	label: "#3b3a40", halo: "#ffffff",
 };
-/** 標高の陰影（hillshade 層）の強さと色 */
-export const SHADE = 0.3;
+/** 標高の陰影（hillshade 層）の強さと色。0.3 → 0.45（2026-12-19 Kenji「山陰はしっかり出したい」）。?shade= で比べられる */
+export const SHADE = 0.45;
 export const SHADE_COLORS = { shadow: "rgba(74,66,56,0.7)", highlight: "rgba(255,255,255,0.4)", accent: "rgba(58,52,44,0.7)" };
 /** 段彩（color-relief 層）：EqualTiles の標高（HEALPix）から標高の段で陸を淡く塗る（2026-12-02・本人「ハイプソを HEALPix から作りましょう」）。
  *  海（標高 0 以下）は透明＝水の色と海岸線は OSM のまま。色は陸 #f2efe8 と緑の面に馴染む淡い色域。HYPSO＝層の不透明度（?hypso=0..1・0 で出さない） */
