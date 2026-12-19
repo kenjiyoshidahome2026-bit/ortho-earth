@@ -3499,9 +3499,13 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		gHIdxCPU[0] = bits >>> 0; gHIdxCPU[1] = GH_TAB;
 		device.queue.writeBuffer(gHIdxBuf, 0, gHIdxCPU);
 	}
+	// gShowRev＝陰影・段彩を焼く地面のタイルの集合が変わった印（地面アトラスの鍵に入る）。並び（中心から近い順）だけが変わった時は上げない：
+	// 動いている間は一覧が 10 秒に約 460 回届くが、タイルが入れ替わったのは約 170 回＝残りは並び替えだけで、そのたびにアトラスを丸ごと焼き直していた（2026-12-20・M1 アルプス 60° で 47→55 回/秒）
+	let gShowSet = "";
 	function setGroundShow(d: { keys: string[]; under?: number; full?: boolean } | null) {
-		gShowRev++;
 		groundShow = d ? d.keys.map(k => groundTiles.get(k)).filter((t): t is GroundTile => !!t) : [];
+		const set = groundShow.map(t => texIdOf(t)).sort((a, b) => a - b).join(",");   // 同じ番地でも作り直したタイルは別の物＝別の印
+		if (set !== gShowSet) { gShowSet = set; gShowRev++; }
 		groundFull = !!d?.full && !!d && groundShow.length === d.keys.length;   // 描き手に無い番地が混ざれば覆っていない
 		groundUnderM = d && groundShow.length ? d.under ?? 40 : 0;
 		gHIndex();
