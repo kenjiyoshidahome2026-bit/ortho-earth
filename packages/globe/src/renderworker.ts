@@ -1365,10 +1365,13 @@ function groundRNow(c: CameraPose) {
 	return 1 + Math.max(0, h) * pf * elevBase;
 }
 // 遠景のリフト球＝遠景層（far）の最大標高：持ち上がった遠景は海面球の地平線より先まで映る＝その先のタイルも画像の選抜に入れる（旧＝中心の標高だけ＝地平線の手前に下地色の帯・2026-10-27）
+// タイル単位の地面（EqualTiles）を出している時は、出しているタイルの最大の高さも入れる：その時は遠景層を読まない（farMaxElev＝0）＝球が海面と注視点の高さだけになり、
+// 注視点より高い手前の山（草津 z13.55・75°・画面の下端）のタイルが「画面の外」として選ばれず、最後のタイルのスカートが壁に見えた（2026-12-19 Kenji のスクショ・縦長でも横長でも）
 function farRNow(c: CameraPose) {
 	const pt = Math.max(0, Math.min(1, ((c.pitch || 0) - 0.06) / 0.14)), pf = pt * pt * (3 - 2 * pt);
-	if (!(pf > 0) || !terrain || !terrain.farMaxElev) return 1;
-	return 1 + Math.max(0, terrain.farMaxElev()) * pf * elevBase;
+	if (!(pf > 0)) return 1;
+	const h = Math.max(terrain?.farMaxElev ? terrain.farMaxElev() : 0, ground ? ground.maxElev() : 0);
+	return h > 0 ? 1 + h * pf * elevBase : 1;
 }
 function ensureIfMoved(c: CameraPose) {
 	const tol = 72 / Math.pow(2, c.zoom);   // 視野スパンの~10%相当(deg)（256px世界のz）
