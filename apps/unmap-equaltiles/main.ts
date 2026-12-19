@@ -23,6 +23,9 @@ import { BUILDINGS_ALPHA, BUILDINGS_EDGE, BUILDINGS_HEIGHT_ZOOM, BUILDINGS_MINZO
 const SRC = sourcesFrom(location.href, { low: /[?&]lowmem=1/.test(location.search) || (!/[?&]lowmem=0/.test(location.search) && lowMem(navigator)) });   // ローエンド機は PLATEAU なし（globe の LOW_MEM と同じ判定）
 const Q = new URLSearchParams(location.search);
 const ONLINE = Q.get("online") !== "0";
+declare const __HPX_AUTHALIC__: boolean | undefined;
+/** 注視点の高さの流儀（?cground=ground／hold・無ければ V3 の組みは hold、旧版は ground） */
+const centerElevationMode = (q: string | null): "ground" | "hold" => q === "ground" || q === "hold" ? q : typeof __HPX_AUTHALIC__ !== "undefined" && __HPX_AUTHALIC__ ? "hold" : "ground";
 // 地名の言語（現地語か英語＝束は name と name:en だけ）。?names= → 覚えた物 → 現地語。替えたら覚えて読み直す（EqualTiles の層は起動時に組む）
 const NAMES_KEY = "unmap-eqt.names";
 const savedNames = (): string | null => { try { return localStorage.getItem(NAMES_KEY); } catch { return null; } };
@@ -156,8 +159,9 @@ if (card) {
 			zoomMax: 20, chips: false, mesh: false,   // 18 → 20（Kenji 2026-12-05）
 			// 注視点＝中心の地面の高さ（MapLibre の centerClampedToGround）。海面のままだと、z の距離が海面から測られ、標高の高い所（チベット・アンデス）の z18 では
 			// 目が地面の下へ入った（Kenji 2026-12-05「日本以外で z=18 近くになるとカメラが地面に潜る・特に標高の高い地域」）。?cground=0＝海面へ戻す
-			// ?cground=hold＝標高に左右されないカメラ（2026-12-19 Kenji）：最初の中心の地面の高さで基準を止め、以後パン・ズームで山の上を動いても目が上下しない
-			...(Q.get("cground") === "0" ? {} : { centerElevation: Q.get("cground") === "hold" ? "hold" as const : "ground" as const }),
+			// "hold"＝標高に左右されないカメラ（2026-12-19 Kenji）：最初の中心の地面の高さで基準を止め、以後パン・ズームで山の上を動いても目が上下しない（地面に 30 m まで近づくと基準を押し上げる＝潜らない）。
+			// 既定：V3（__HPX_AUTHALIC__ の組み）は "hold"（Kenji 2026-12-20「こっちの方が絶対いいです。既定にしてください」）・旧版の組みは "ground"。?cground=ground／hold で切り替え・?cground=0＝海面
+			...(Q.get("cground") === "0" ? {} : { centerElevation: centerElevationMode(Q.get("cground")) }),
 			worldContent: { lang: NAMES === "local" ? getLang() : getLang(), minZoom: WORLD_REAL_ZOOM[0] },   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
 			worldBelow: OSM_MINZOOM,                 // z5.5 より下＝世界帯（基底は上の equalTiles.hypso＝EqualTiles の段彩の絵・国境と国名はエンジンの世界帯）・上＝EqualTiles の地図
 			...(dpr > 0 ? { pixelRatio: dpr } : {}),
