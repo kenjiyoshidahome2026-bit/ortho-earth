@@ -4,6 +4,13 @@ import earcut from "earcut";
 import pc from "polygon-clipping";
 
 export const area = r => { let a = 0; for (let i = 0, j = r.length - 1; i < r.length; j = i++) a += (r[j][0] - r[i][0]) * (r[j][1] + r[i][1]); return a / 2; };
+/** 面の重心（面積の重み・m）。頂点の平均は、頂点が片側に多い足形（ギザのピラミッド＝角に点が寄る OSM の way）で頂点が 20〜40 m ずれた（Kenji 2026-12-19「中心がずれている」） */
+export function centroid(r) {
+	let a = 0, sx = 0, sy = 0;
+	for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const k = r[j][0] * r[i][1] - r[i][0] * r[j][1]; a += k; sx += (r[j][0] + r[i][0]) * k; sy += (r[j][1] + r[i][1]) * k; }
+	if (Math.abs(a) < 1e-9) return [r.reduce((s, q) => s + q[0], 0) / r.length, r.reduce((s, q) => s + q[1], 0) / r.length];
+	return [sx / (3 * a), sy / (3 * a)];
+}
 export const open = r => (r.length > 1 && r[0][0] === r.at(-1)[0] && r[0][1] === r.at(-1)[1] ? r.slice(0, -1) : r);
 /** 平面 z = a·x + b·y + c の列の下側の包みで屋根を張る。poly＝[[外周], [穴]…]（m・閉じない） */
 export function roofPlanes(poly, planes, push) {
@@ -67,9 +74,9 @@ export function partMesh(rings, p, tri) {
 	}
 	// 屋根
 	if (planes) roofPlanes(rings, planes, tri);
-	else if (sk === "pyramidal") { const cx = outer.reduce((s, q) => s + q[0], 0) / outer.length, cy = outer.reduce((s, q) => s + q[1], 0) / outer.length; for (let i = 0; i < outer.length; i++) { const a = outer[i], b = outer[(i + 1) % outer.length]; tri([...a, eave], [...b, eave], [cx, cy, top]); } }
+	else if (sk === "pyramidal") { const [cx, cy] = centroid(outer); for (let i = 0; i < outer.length; i++) { const a = outer[i], b = outer[(i + 1) % outer.length]; tri([...a, eave], [...b, eave], [cx, cy, top]); } }
 	else if (sk === "dome") {   // 外周を中心へ縮めた輪を重ねる（onion は一度ふくらむ）
-		const cx = outer.reduce((s, q) => s + q[0], 0) / outer.length, cy = outer.reduce((s, q) => s + q[1], 0) / outer.length, S = 6, onion = shape === "onion";
+		const [cx, cy] = centroid(outer), S = 6, onion = shape === "onion";
 		const ring = s => { const t = s / S, sc = onion ? (t < 0.4 ? 1 + 0.25 * Math.sin(t / 0.4 * Math.PI / 2) : 1.25 * Math.cos((t - 0.4) / 0.6 * Math.PI / 2)) : Math.cos(t * Math.PI / 2), z = eave + rh * (onion ? t : Math.sin(t * Math.PI / 2)); return outer.map(q => [cx + (q[0] - cx) * sc, cy + (q[1] - cy) * sc, z]); };
 		let prev = ring(0); for (let s = 1; s <= S; s++) { const cur = ring(s); for (let i = 0; i < outer.length; i++) { const j = (i + 1) % outer.length; tri(prev[i], prev[j], cur[j]); tri(prev[i], cur[j], cur[i]); } prev = cur; }
 	}

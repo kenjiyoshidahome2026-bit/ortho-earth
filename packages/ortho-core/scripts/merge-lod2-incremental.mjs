@@ -3,6 +3,7 @@
 //   ・新しい束の升とその 8 つの隣（＝触る升）だけを組み直す。ほかの升はバイト列のまま写す
 //   ・Overture の層 buildings：新しい束の足元に代表点が入るか、足形の --min-area 以上が入る棟を外す（merge-lod2-buildings と同じ決め）
 //   ・メッシュの層（buildings3d ほか）：統合済みの束に既にある棟（国の LoD2・名所の S3DB）と新しい棟が重なる所は、棟ごとに三角形の多い方を残す
+//     （新しい棟の中心が、中心の外れた既存の立体に乗る時は既にある方を残す）
 //     （merge-lod2-buildings の --compete と同じ決め。既にある方を「競う束」として扱う）。新しい束どうし（国境）は両方残す
 //   ・組み直すメッシュの層には ground を付け直す（標高の束・N9・頂点の平均・0.5 m 刻み＝merge-lod2-buildings と同じ式なので、既にある棟の値は変わらない）
 //   ・ほかの層（bridges3d など新しい束に無い層）はバイト列のまま
@@ -13,6 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { gunzipSync } from "node:zlib";
 import { register } from "node:module";
 import { openPMTiles } from "./lib/pm-read.mjs";
 import { createPart, HEAD_NONE, HEAD_CONV } from "./lib/face-part.mjs";
@@ -38,6 +40,9 @@ const varint = (b, p) => { let v = 0, m = 1, x; do { x = b[p.i++]; v += (x & 0x7
 function blocks(buf) { const out = [], p = { i: 0 }; while (p.i < buf.length) { const st = p.i, len = varint(buf, p), en = p.i + len, q = { i: p.i }, tag = varint(buf, q); let name = null; if (tag === 1 || tag === 2) { const l = varint(buf, q); name = Buffer.from(buf.buffer, buf.byteOffset + q.i, l).toString("utf8"); } out.push({ name, bytes: buf.subarray(st, en) }); p.i = en; } return out; }
 const meshesOf = L => { const a = []; for (const f of L?.features ?? []) if (f.geom.mesh) a.push({ xy: f.geom.coords, z: f.geom.mesh.z, tris: f.geom.mesh.tris }); return a; };
 const center = xy => { const nv = xy.length / 2; let sx = 0, sy = 0; for (let k = 0; k < nv; k++) { sx += xy[2 * k]; sy += xy[2 * k + 1]; } return [sx / nv, sy / nv]; };
+
+/** 点が立体の真上にあるか（上から見てどれかの三角形の中。つぶれた三角形＝壁は数えない） */
+const onMesh = ({ xy, tris }, x, y) => { for (let i = 0; i < tris.length; i += 3) { const s = (p, q) => (xy[2 * q] - xy[2 * p]) * (y - xy[2 * p + 1]) - (xy[2 * q + 1] - xy[2 * p + 1]) * (x - xy[2 * p]), a = s(tris[i], tris[i + 1]), b = s(tris[i + 1], tris[i + 2]), c = s(tris[i + 2], tris[i]); if ((a > 0 && b > 0 && c > 0) || (a < 0 && b < 0 && c < 0)) return true; } return false; };
 
 // ── 新しい束：升 → [{ pm, z, x, y, src }] ──
 const lod = new Map(); let EP = 0, P = 12;
@@ -70,7 +75,7 @@ if (AREAS) {
 console.log(`[merge-inc] 触る升 ${touched.size}${AREAS ? `（区画 ${AREAS.list.join(",")} だけ）` : ""}・${sec()} 秒`);
 
 // ── 競う：既にある棟（base の buildings3d）と新しい棟（buildings3d）、三角形の多い方の勝ち ──
-const drop = new Map(); let nWinNew = 0, nWinOld = 0;
+const drop = new Map(); let nWinNew = 0, nWinOld = 0, nOnOld = 0; const onOld = new Map();   // onOld：升 → 既にある立体に乗るので外した新しい棟（足元の足形も外さない＝その場所は前のまま）
 const dropAdd = (n, k) => { let s = drop.get(n); if (!s) drop.set(n, s = new Set()); s.add(k); };
 for (const [n, arr] of lod) {
 	if (!nearArea(n)) continue;   // 区画の中の棟に効くのは、区画の中と隣の升の競い合いだけ
@@ -79,7 +84,7 @@ for (const [n, arr] of lod) {
 	for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
 		const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= 2 ** z || ny >= 2 ** z) continue;
 		const b = await baseTile(z, nx, ny), L = b?.tile[MLAYER]; if (!L) continue; const nn = nestOf(z, FACE, nx, ny);
-		meshesOf(L).forEach((m, i) => { const [px, py] = center(m.xy); old.push({ n: nn, key: `base|${MLAYER}|${i}`, px: px + dx * EP, py: py + dy * EP, nt: m.tris.length / 3 }); });
+		meshesOf(L).forEach((m, i) => { const [px, py] = center(m.xy); old.push({ n: nn, key: `base|${MLAYER}|${i}`, px: px + dx * EP, py: py + dy * EP, nt: m.tris.length / 3, m, ox: dx * EP, oy: dy * EP }); });
 	}
 	if (!old.length) continue;
 	for (const r of rs) meshesOf(r.tile[MLAYER]).forEach((m, i) => {
@@ -87,16 +92,22 @@ for (const [n, arr] of lod) {
 		for (let k = 0; k < tr.length; k++) { const a = c[tr[k] * 2], b = c[tr[k] * 2 + 1]; T[2 * k] = a; T[2 * k + 1] = b; lo = Math.min(lo, a, b); hi = Math.max(hi, a, b); }
 		const hit = footIndex(T, lo, hi + 1, 16), mine = []; let sum = 0;
 		for (const q of old) if (q.px >= lo && q.px <= hi && q.py >= lo && q.py <= hi && hit(q.px, q.py)) { mine.push(q); sum += q.nt; }
+		// 中心が新しい棟の外にある既存の立体（宮殿と一続きの時計塔など）は上の競い合いに出てこない。新しい棟の中心がその立体に乗るなら、既にある方を残す
+		//   （2026-12-19：細かいビッグ・ベンに、Overture の単純な角柱が重なった）。中心が中にある棟とは、これまでどおり三角形の数で競う
+		const [cx, cy] = center(c);
+		if (old.some(q => !mine.includes(q) && onMesh(q.m, cx - q.ox, cy - q.oy))) { const k = `${r.src}|${MLAYER}|${i}`; dropAdd(n, k); let s = onOld.get(n); if (!s) onOld.set(n, s = new Set()); s.add(k); nOnOld++; return; }
 		if (!mine.length) return;
 		if (tr.length / 3 > sum) { for (const q of mine) dropAdd(q.n, q.key); nWinNew++; } else { dropAdd(n, `${r.src}|${MLAYER}|${i}`); nWinOld++; }
 	});
 }
-console.log(`[merge-inc] 競う：新しい棟が勝った ${nWinNew}・既にある棟が勝った ${nWinOld}・${sec()} 秒`);
+console.log(`[merge-inc] 競う：新しい棟が勝った ${nWinNew}・既にある棟が勝った ${nWinOld}・既にある立体に乗るので外した新しい棟 ${nOnOld}・${sec()} 秒`);
 
-// 地面の高さ
-const gpm = [];
-const dem = createHpxDem({ index: checkHpxDemIndex(JSON.parse(fs.readFileSync(path.join(GROUND_DEM, "index.json"), "utf8"))), lowMem: true,
-	fetchRaw: async (o, n) => { const c = cellOf(o, n); const pm = await (gpm[c.face] ??= openPMTiles(path.join(GROUND_DEM, `face${c.face}.pmtiles`))); const t = await pm.get(o, c.ix, c.iy); return t ? new Uint8Array(t.data) : null; } });
+// 地面の高さ（標高の束は手元の置き場か https の置き場＝Range で要るタイルだけ読む）
+const gpm = [], DEM_URL = /^https?:\/\//.test(GROUND_DEM);
+const demFile = f => DEM_URL ? GROUND_DEM.replace(/\/?$/, "/") + f : path.join(GROUND_DEM, f);
+const demIndex = async () => { if (!DEM_URL) return JSON.parse(fs.readFileSync(demFile("index.json"), "utf8")); const r = await fetch(demFile("index.json")); if (!r.ok) throw new Error(`標高の束の目録：HTTP ${r.status}`); const b = Buffer.from(await r.arrayBuffer()); return JSON.parse((b[0] === 0x1f && b[1] === 0x8b ? gunzipSync(b) : b).toString("utf8")); };   // バケットの JSON は gzip のまま届く
+const dem = createHpxDem({ index: checkHpxDemIndex(await demIndex()), lowMem: true,
+	fetchRaw: async (o, n) => { const c = cellOf(o, n); const pm = await (gpm[c.face] ??= openPMTiles(demFile(`face${c.face}.pmtiles`))); const t = await pm.get(o, c.ix, c.iy); return t ? new Uint8Array(t.data) : null; } });
 let nGround = 0, nLostOld = 0, nLostNew = 0;
 const ll = [0, 0];
 async function meshLayer(n, name, ext, meshes) {
@@ -147,8 +158,8 @@ for (const id of ids) {
 	const tris = [];
 	for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
 		const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= 2 ** z || ny >= 2 ** z) continue;
-		const rs = await newTiles(nestOf(z, FACE, nx, ny)); if (!rs) continue;
-		for (const r of rs) for (const m of meshesOf(r.tile[MLAYER])) for (let i = 0; i < m.tris.length; i++) tris.push(m.xy[m.tris[i] * 2] + dx * EP, m.xy[m.tris[i] * 2 + 1] + dy * EP);
+		const nn = nestOf(z, FACE, nx, ny), rs = await newTiles(nn), off = onOld.get(nn); if (!rs) continue;
+		for (const r of rs) for (const [j, m] of meshesOf(r.tile[MLAYER]).entries()) if (!off?.has(`${r.src}|${MLAYER}|${j}`)) for (let i = 0; i < m.tris.length; i++) tris.push(m.xy[m.tris[i] * 2] + dx * EP, m.xy[m.tris[i] * 2 + 1] + dy * EP);
 	}
 	const L = tile[LAYER]; EG = L?.extent ?? EG;
 	let feats = null;
