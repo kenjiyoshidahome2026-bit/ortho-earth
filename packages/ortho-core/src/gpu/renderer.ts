@@ -805,7 +805,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 			// タイル単位の地面（EqualTiles の標高の RTIN・setGroundTile）＝頂点 (dlon, dlat, h)・(勾配 2, スカート)＋インスタンスごとのタイルの原点の差。モジュールは使う時に作る
 			terrTile: () => pipe(terrTileMod ??= mkMod(terrTileWgsl(TERRAIN_WGSL), "terrain"), [
 				{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },   // 揃った格子の角 (i, j, スカート)
-				{ arrayStride: 32, stepMode: "instance", attributes: [{ shaderLocation: 2, offset: 0, format: "float32x4" }, { shaderLocation: 3, offset: 16, format: "float32x4" }] },   // (タイルの原点 − 錨 2, スカートの深さ m, hBase)・(hStep, 標高の束の層, 0, 0)
+				{ arrayStride: 32, stepMode: "instance", attributes: [{ shaderLocation: 2, offset: 0, format: "float32x4" }, { shaderLocation: 3, offset: 16, format: "float32x4" }] },   // (タイルの原点 − 錨 2, スカートの深さ m, hBase)・(hStep, 標高の束の層, 段＝縁を粗い隣へ合わせる, 0)
 			], dsTerrain, "fs", terrTileLayout),
 			bld: () => pipe(bldMod, [
 				{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },   // a_pos (dlon,dlat,hWorld)
@@ -3841,7 +3841,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			// 1 枚ごとの「タイルの原点 − 錨」（f64 で引いて f32 へ・経度は ±180 に畳む）
 			const n = groundShow.length;
 			if (groundInstCPU.length < n * 8) { groundInstCPU = new Float32Array(Math.max(64, n * 2) * 8); groundInst?.destroy(); groundInst = device.createBuffer({ size: groundInstCPU.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); }
-			for (let i = 0; i < n; i++) { let dl = groundShow[i].origin[0] - terrOrigin[0]; if (dl > 180) dl -= 360; else if (dl < -180) dl += 360; const g = groundShow[i], o = 8 * i; groundInstCPU[o] = dl; groundInstCPU[o + 1] = g.origin[1] - terrOrigin[1]; groundInstCPU[o + 2] = g.skirtM; groundInstCPU[o + 3] = g.hBase; groundInstCPU[o + 4] = g.hStep; groundInstCPU[o + 5] = g.hl; groundInstCPU[o + 6] = 0; groundInstCPU[o + 7] = 0; }
+			for (let i = 0; i < n; i++) { let dl = groundShow[i].origin[0] - terrOrigin[0]; if (dl > 180) dl -= 360; else if (dl < -180) dl += 360; const g = groundShow[i], o = 8 * i; groundInstCPU[o] = dl; groundInstCPU[o + 1] = g.origin[1] - terrOrigin[1]; groundInstCPU[o + 2] = g.skirtM; groundInstCPU[o + 3] = g.hBase; groundInstCPU[o + 4] = g.hStep; groundInstCPU[o + 5] = g.hl; groundInstCPU[o + 6] = g.order; groundInstCPU[o + 7] = 0; }
 			device.queue.writeBuffer(groundInst!, 0, groundInstCPU.buffer, 0, n * 32);
 		}
 		{   // 建物の枠：建物を出す範囲の縁（view.bldFade＝[r0, r1] 度・主のシーンの原点から）＝nearP.z・fineP.w（建物の VS だけが読む・0＝切）
