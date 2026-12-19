@@ -5,7 +5,7 @@
 //   ・メッシュの層（buildings3d ほか）：統合済みの束に既にある棟（国の LoD2・名所の S3DB）と新しい棟が重なる所は、棟ごとに三角形の多い方を残す
 //     （新しい棟の中心が、中心の外れた既存の立体に乗る時は既にある方を残す）
 //     （merge-lod2-buildings の --compete と同じ決め。既にある方を「競う束」として扱う）。新しい束どうし（国境）は両方残す
-//   ・組み直すメッシュの層には ground を付け直す（標高の束・N9・頂点の平均・0.5 m 刻み＝merge-lod2-buildings と同じ式なので、既にある棟の値は変わらない）
+//   ・組み直すメッシュの層の ground：既に持っている棟はその値のまま。無い棟は標高の束から付ける（N9・頂点の平均・0.5 m 刻み＝merge-lod2-buildings と同じ式）
 //   ・ほかの層（bridges3d など新しい束に無い層）はバイト列のまま
 //   HPX_AUTHALIC=1 node merge-lod2-incremental.mjs --base=<統合済みの face{f}.pmtiles> --face=<f> --lod2=<新しい束の置き場,…> --ground-dem=<標高の束> --part=<差分の置き場の頭>
 //        [--min-area=0.7] [--mlt=~/.cargo/bin/mlt]
@@ -38,7 +38,7 @@ const t0 = Date.now(), sec = () => ((Date.now() - t0) / 1000).toFixed(0);
 
 const varint = (b, p) => { let v = 0, m = 1, x; do { x = b[p.i++]; v += (x & 0x7f) * m; m *= 128; } while (x & 0x80); return v; };
 function blocks(buf) { const out = [], p = { i: 0 }; while (p.i < buf.length) { const st = p.i, len = varint(buf, p), en = p.i + len, q = { i: p.i }, tag = varint(buf, q); let name = null; if (tag === 1 || tag === 2) { const l = varint(buf, q); name = Buffer.from(buf.buffer, buf.byteOffset + q.i, l).toString("utf8"); } out.push({ name, bytes: buf.subarray(st, en) }); p.i = en; } return out; }
-const meshesOf = L => { const a = []; for (const f of L?.features ?? []) if (f.geom.mesh) a.push({ xy: f.geom.coords, z: f.geom.mesh.z, tris: f.geom.mesh.tris }); return a; };
+const meshesOf = L => { const a = []; for (const f of L?.features ?? []) if (f.geom.mesh) a.push({ xy: f.geom.coords, z: f.geom.mesh.z, tris: f.geom.mesh.tris, g: f.props?.ground }); return a; };
 const center = xy => { const nv = xy.length / 2; let sx = 0, sy = 0; for (let k = 0; k < nv; k++) { sx += xy[2 * k]; sy += xy[2 * k + 1]; } return [sx / nv, sy / nv]; };
 
 /** 点が立体の真上にあるか（上から見てどれかの三角形の中。つぶれた三角形＝壁は数えない） */
@@ -108,11 +108,12 @@ const demFile = f => DEM_URL ? GROUND_DEM.replace(/\/?$/, "/") + f : path.join(G
 const demIndex = async () => { if (!DEM_URL) return JSON.parse(fs.readFileSync(demFile("index.json"), "utf8")); const r = await fetch(demFile("index.json")); if (!r.ok) throw new Error(`標高の束の目録：HTTP ${r.status}`); const b = Buffer.from(await r.arrayBuffer()); return JSON.parse((b[0] === 0x1f && b[1] === 0x8b ? gunzipSync(b) : b).toString("utf8")); };   // バケットの JSON は gzip のまま届く
 const dem = createHpxDem({ index: checkHpxDemIndex(await demIndex()), lowMem: true,
 	fetchRaw: async (o, n) => { const c = cellOf(o, n); const pm = await (gpm[c.face] ??= openPMTiles(demFile(`face${c.face}.pmtiles`))); const t = await pm.get(o, c.ix, c.iy); return t ? new Uint8Array(t.data) : null; } });
-let nGround = 0, nLostOld = 0, nLostNew = 0;
+let nGround = 0, nKept = 0, nLostOld = 0, nLostNew = 0;
 const ll = [0, 0];
 async function meshLayer(n, name, ext, meshes) {
 	const g = new Float64Array(meshes.length);
-	for (let i = 0; i < meshes.length; i++) { const [cx, cy] = center(meshes[i].xy); hpxTilePointLonLat(P, n, cx, cy, ext, ll); const h = await dem.height(ll[0], ll[1], 9); g[i] = Number.isFinite(h) ? Math.round(h * 2) / 2 : 0; nGround++; }
+	// 足元の高さを既に持つ立体はその値のまま：統合済みの棟（今の R2 版が正）と、自分で足元を決めた新しい棟（長城＝裾が平均の地面より下・osm-walls.mjs）。無い棟だけ標高から付ける
+	for (let i = 0; i < meshes.length; i++) { if (typeof meshes[i].g === "number" && Number.isFinite(meshes[i].g)) { g[i] = meshes[i].g; nKept++; continue; } const [cx, cy] = center(meshes[i].xy); hpxTilePointLonLat(P, n, cx, cy, ext, ll); const h = await dem.height(ll[0], ll[1], 9); g[i] = Number.isFinite(h) ? Math.round(h * 2) / 2 : 0; nGround++; }
 	return encodeMltMeshLayer(name, ext, meshes, g);
 }
 
@@ -186,7 +187,7 @@ for (const [n, arr] of lod) {
 	const add = []; for (const [nm, e] of by) { add.push(await meshLayer(n, nm, e.ext, e.ms)); layers.add(nm); }
 	if (add.length) { part.put(n, HEAD_NONE, add); nOnly++; }
 }
-console.log(`[merge-inc] 面 ${FACE}：元 ${nTiles} 枚（写した ${nCopy}・触った ${nTouch}）・外した Overture ${nDrop} 棟（うち面積で ${nArea}）・組み直し ${nRe} 枚・新しい束だけの升 ${nOnly}・競って外した 既にある ${nLostOld}／新しい ${nLostNew}・地面の高さ ${nGround}・${sec()} 秒`);
+console.log(`[merge-inc] 面 ${FACE}：元 ${nTiles} 枚（写した ${nCopy}・触った ${nTouch}）・外した Overture ${nDrop} 棟（うち面積で ${nArea}）・組み直し ${nRe} 枚・新しい束だけの升 ${nOnly}・競って外した 既にある ${nLostOld}／新しい ${nLostNew}・地面の高さ ${nGround}（持っていた値のまま ${nKept}）・${sec()} 秒`);
 const conv = await part.convert(MLT);
 for (const [n, rest] of tail) { const c = cellOf(P, n); if (!conv.getTile(P, c.ix, c.iy)) { console.error(`[merge-inc] 組み直した升 ${n} が mlt convert の後に無い`); process.exit(1); } part.put(n, HEAD_CONV, rest); }
 conv?.close();
