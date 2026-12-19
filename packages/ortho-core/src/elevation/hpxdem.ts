@@ -384,18 +384,30 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		for (let j = 0; j < NY; j++) z[j] = hpxZ(lats[j]);
 		// 段＝頼まれた段（束に無ければ、それを満たす在る段）か、窓の 1 画素の細かさ（度→m）を満たす在る段
 		let order = o.order != null ? hpxDemOrderFor(index, hpxDemPixelM(Math.max(index.minOrder, Math.min(index.maxOrder, o.order)), W)) : hpxDemOrderFor(index, (o.degPerTexel ?? 360) * M_DEG);
+		// 窓が触れるタイルは、ここで全部まとめて頼む（2026-12-19）：行の束ごとに「足りない物を見つけて取る」だけだと、上から順に 1 枚ずつ往復を待つ
+		//   （10° のセル 1 枚で 3〜4 往復＝往復 0.3 秒の回線で 2〜3 秒）。点の間隔はタイルの 1/4 以下・拾い漏れた物は下の標本化が取る
+		const held = new Map<number, Entry | null>();
+		const touched = (k: number): Set<number> => {
+			const tileDeg = 58.6 / 2 ** k, ids = new Set<number>();
+			const pick = (a: ArrayLike<number>, deg: ArrayLike<number>): Float64Array => { const L = a.length, n = Math.min(L, Math.max(5, Math.ceil(Math.abs(deg[L - 1] - deg[0]) / tileDeg * 4) + 1)); return Float64Array.from({ length: n }, (_, i) => a[n > 1 ? Math.round(i * (L - 1) / (n - 1)) : 0]); };
+			hpxSampleAxes(npix => { ids.add(npix); return null; }, k, W, pick(phi, lons), pick(z, lats), true);
+			return ids;
+		};
+		const fetchAll = (k: number): Promise<unknown> => Promise.all([...touched(k)].map(async n => { held.set(n, await entry(k, n, o.signal)); }));
 		// その段が 1 枚も束に無い窓（日本の外の Norder 10・海の細かい段）は、在る段まで粗くする＝引き伸ばしを標本化しない。窓の 5×5 点で確かめる（無いタイルの照会は索引だけ＝中身は取らない）
 		for (; order > index.minOrder; order = hpxDemStoredBelow(index, order - 1) ?? index.minOrder) {   // 窓に在るタイルが無い＝1 つ粗い「在る段」へ（間の段は見ない）
 			const ids = new Set<number>();
 			for (let j = 0; j < 5; j++) for (let i = 0; i < 5; i++) ids.add(lonLatToNest(lons[Math.round(i * (NX - 1) / 4)], Math.max(-89.999, Math.min(89.999, lats[Math.round(j * (NY - 1) / 4)])), order));
-			const es = await Promise.all([...ids].map(n => entry(order, n, o.signal)));
+			held.clear();
+			const [es] = await Promise.all([Promise.all([...ids].map(n => entry(order, n, o.signal))), fetchAll(order)]);
 			if (es.some(e => e?.stored)) break;
 		}
+		if (order <= index.minOrder) { held.clear(); await fetchAll(order); }
 		// 標本化は 1 つずつ（並べると全部が最後に揃う＝手前のセルも遅れる）。行の束ごとに時間を見て、sliceMs を超えたらスレッドを手放す（render worker＝描画と同じスレッド）
 		const data = new Float32Array(NX * NY), ROWS = 16;
 		const run = async (): Promise<void> => {
 			let t0 = performance.now(), budget = sliceMs;
-			const held = new Map<number, Entry | null>(), need = new Set<number>(), shared = getter(order, need);
+			const need = new Set<number>(), shared = getter(order, need);
 			const get = (npix: number): ArrayLike<number> | null | undefined => { const e = held.get(npix); return e !== undefined ? (e ? fullOf(e) : null) : shared(npix); };
 			for (let j0 = 0; j0 < NY; j0 += ROWS) {
 				const j1 = Math.min(NY, j0 + ROWS);
