@@ -519,6 +519,13 @@ fn elevQr(ll: vec2f, prev: f32) -> f32 {
 	if (F.fineP.z < 0.5) { return prev; }
 	return elevQ(ll);
 }
+// 深度の余白のたるみを測る中点の標高＝両端（elevQr）と同じ面から引く（2026-12-19 Kenji「山の向こうの川が透けて見える」）。
+// #1473 で両端は地面タイル（elevLine）になったが中点は標高アトラス（elevQ）のままだった＝別の面どうしの差が谷底の線に偽のたるみ（50 m 超）を作り、
+// lineGroundW がそれを手前へ広げて線が尾根より前に出ていた
+fn elevQm(ll: vec2f) -> f32 {
+	if (F.fineP.z < 0.5) { return elevLine(ll); }
+	return elevQ(ll);
+}
 // 線・overlay 塗りの標高の軽い版（F.fineP.z＝?lineelev・2026-11-07）：1＝elevQ と同じ格子量子化だが 4 隅を elev1（主アトラス 1 標本）で引く＝標本 16→4、
 // 2＝elev1 そのまま＝標本 1（格子に乗らない＝線が地形の三角形の間で浮き沈みし得る）。0＝elevQ（従来）。
 // 動機：Galaxy の滑走（京都→日本）で、線・塗りの頂点ごとの標高読み（elevQ＝elev×4＝近・遠・近景・足元で最大 16 標本）が地図の描画 125 ms のうち約 50 ms。
@@ -906,7 +913,7 @@ fn lineEnd(d0in: vec2f, sj: vec2f, d1in: vec2f, hp: f32, start: bool, link: u32)
 		// 標本 12×3 が足され、2026-11-07 Mali 実機で #997 公開後に基図 59 枚の最初の描画が 3.9 秒の GPU 待ちに戻った（bldrange=1.5 でも）。
 		// 深度の余白は数 m 単位の話＝格子量子化（elevQ）でなく 1 標本でも縁の波打ちは抑えられる。?elevcheap=0 で従来（全機種の既定）
 		var ga = 0.0; var gb = 0.0; var gm = 0.0;
-		if (F.ellP.z > 0.5) { ga = elev1(la1); gb = elev1(la2); gm = elev1((la1 + la2) * 0.5); } else { ga = elevQr(la1, elA); gb = elevQr(la2, elB); gm = elevQ((la1 + la2) * 0.5); }
+		if (F.ellP.z > 0.5) { ga = elev1(la1); gb = elev1(la2); gm = elev1((la1 + la2) * 0.5); } else { ga = elevQr(la1, elA); gb = elevQr(la2, elB); gm = elevQm((la1 + la2) * 0.5); }
 		let dz = 2.0 * liftZ - liftP + max(0.0, gm - 0.5 * (ga + gb));   // 地面から 2|lift|＋たるみ（位置のリフトの分は差し引く＝基図の深度は従来と同じ高さ）
 		relDa = relWa + (dz * F.elevP.x * dfa) * liftDir(la1, da); relDb = relWb + (dz * F.elevP.x * dfb) * liftDir(la2, db);
 		cda = F.clipT + F.mvp * vec4f(relDa, 0.0); cdb = F.clipT + F.mvp * vec4f(relDb, 0.0);
