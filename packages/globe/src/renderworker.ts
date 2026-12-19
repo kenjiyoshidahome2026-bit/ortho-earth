@@ -1367,6 +1367,7 @@ function groundRNow(c: CameraPose) {
 // 遠景のリフト球＝遠景層（far）の最大標高：持ち上がった遠景は海面球の地平線より先まで映る＝その先のタイルも画像の選抜に入れる（旧＝中心の標高だけ＝地平線の手前に下地色の帯・2026-10-27）
 // タイル単位の地面（EqualTiles）を出している時は、出しているタイルの最大の高さも入れる：その時は遠景層を読まない（farMaxElev＝0）＝球が海面と注視点の高さだけになり、
 // 注視点より高い手前の山（草津 z13.55・75°・画面の下端）のタイルが「画面の外」として選ばれず、最後のタイルのスカートが壁に見えた（2026-12-19 Kenji のスクショ・縦長でも横長でも）
+let groundTopSent = 0;
 function farRNow(c: CameraPose) {
 	const pt = Math.max(0, Math.min(1, ((c.pitch || 0) - 0.06) / 0.14)), pf = pt * pt * (3 - 2 * pt);
 	if (!(pf > 0)) return 1;
@@ -1423,7 +1424,9 @@ function frame() {
 			// 真上（傾き 0.06 rad 以下）も地面のタイルは作る（2026-12-18）：地形は描かない（標高の倍率 0）が、陰影・段彩を GPU がタイルの標高から焼く材料になる
 			//   （旧＝作らなかった＝真上の陰影・段彩は relief の worker〈CPU〉が 512 画素の絵を描いていた）。全球ビュー（noTerrain）だけは作らない
 			if (ground) { if (opts?.noTerrain) ground.update({ ...glCam, zoom: 0 }, canvas!.width, canvas!.height);
-				 else ground.update(glCam, canvas!.width, canvas!.height, { groundR: groundRNow(glCam), farR: farRNow(glCam) }); }   // タイル単位の地面＝視点から選んで足りない分を作る（全球ビューでは出さない）
+				 else ground.update(glCam, canvas!.width, canvas!.height, { groundR: groundRNow(glCam), farR: farRNow(glCam) });
+				// 出している地面の最大の高さ（50 m に切り上げ・変わった時だけ）を main へ＝基図のタイル選びの遠景のリフト球（farR）にも使う（2026-12-19 草津の手前の山で道が途切れた）
+				const gt = Math.ceil(ground.maxElev() / 50) * 50; if (gt !== groundTopSent) { groundTopSent = gt; postMessage({ type: "groundTop", m: gt }); } }   // タイル単位の地面＝視点から選んで足りない分を作る（全球ビューでは出さない）
 			// 画像タイル層：カメラ不変・在庫不変なら選抜は走らない（raster.js が camKey で判定）。groundR＝地形リフト球（塗りの選抜と同じ流儀）
 			if (raster) raster.update(glCam, canvas!.width, canvas!.height, { groundR: groundRNow(glCam), farR: farRNow(glCam), backFaces: globeBackW, moving: opts?.terrainGate === false || lastFrameRun - lastCamMoveT < RES_SETTLE_MS });   // moving＝入力中/飛行中/静定前＝取得の並列を絞る（着地で戻す）
 			if (memOn) cpuAcc.terr = performance.now() - terrC0;

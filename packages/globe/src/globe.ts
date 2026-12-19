@@ -1365,6 +1365,7 @@ renderWorker.onmessage = e => {
 	}
 	if (d.type === "gpuTier") { gpuFast = d.fast; return; }   // GPU格付け（renderworker tuneRes）＝静止時の手前詳細化の可否
 	if (d.type === "contextlost") return onGpuLost("context-lost", d.why || "");   // GPU の喪失＝梯子（上の onGpuLost）
+	if (d.type === "groundTop") { if (d.m !== groundTopM) { groundTopM = d.m; hpxReselect?.(); } return; }   // 出している地面タイルの最大の高さ（render worker の HpxGround.maxElev）＝基図の選びの farR
 	if (d.type === "terrStats") { console.log("[terr]", JSON.stringify(d.data)); return; }   // __terr()の返答＝コンソールに1行
 	if (d.type === "rasterInfo") return onRasterInfo(d.id, d.info);       // 画像タイル層：ソースの自己申告が届いた（bbox/zoom 域/出典）
 	if (d.type === "rasterError") return onRasterError(d.id, d.error);   // 同・開けなかった/取得が続けて失敗
@@ -1745,7 +1746,12 @@ function sampleGroundElev() {
 function mlZoomOf(tileSize = 512, round = false) {
 	return ML_COVER ? mlTileZoomOf(cam, size.h / dpr, { ...ML_COVER, terrain: !noTerr }, { tileSize, round }) : null;
 }
-const groundRNow = () => {
+// 出している地面タイル（EqualTiles）の最大の高さ m（render worker が送る・誇張なし）。遠景のリフト球（farRNow）の元＝注視点より高い手前の山の基図のタイルも選ぶ
+//（2026-12-19 草津 z13.55・75°：注視点の高さの球だけでは画面の下端の山のタイルが「画面の外」になり、道と川が途中で切れた。地面のタイルも同じ理由で抜けて壁が出ていた）
+let groundTopM = 0;
+const farRNow = () => liftRNow(Math.max(groundElevM, groundTopM * TERR_EXAG));
+const groundRNow = () => liftRNow(groundElevM);
+const liftRNow = (groundElevM: number) => {
 	const pt = Math.max(0, Math.min(1, ((cam.pitch || 0) - 0.06) / 0.14)), pf = pt * pt * (3 - 2 * pt);
 	if (noTerr || pf <= 0 || groundElevM <= 0) return 1;   // 真俯瞰 or 海面＝従来挙動・地形を描かない地図も海面（描く側と同じ＝持ち上げの pf と揃える）
 	// リフト量は eye の下に留める（-30m マージン）：球が eye を呑むと unproject の出口が地球の裏側＝
@@ -4288,12 +4294,12 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 				if (Math.abs(dLon) + Math.abs(dLat) < 1e-9 && Math.abs(dZ) < 1e-6) { hpxAhead(null); return; }
 				hpxAhead({ lon: ((c.lon + dLon * k + 540) % 360) - 180, lat: Math.max(-85, Math.min(85, c.lat + dLat * k)), zoom: c.zoom + dZ * k, pitch: cam.pitch, bearing: cam.bearing, roll: cam.roll });
 			};
-			const run = () => { t = 0; const now = last = performance.now(); flow.update(cam, size.w, size.h, { groundR: groundRNow() }); if (hpxDest) { pc = null; hpxAhead?.(hpxDest, true); } else lookAhead(now); };   // 行き先は今の地面の高さ・段の粘りで選び直す（着いた時の選びに寄せる）
+			const run = () => { t = 0; const now = last = performance.now(); flow.update(cam, size.w, size.h, { groundR: groundRNow(), farR: farRNow() }); if (hpxDest) { pc = null; hpxAhead?.(hpxDest, true); } else lookAhead(now); };   // 行き先は今の地面の高さ・段の粘りで選び直す（着いた時の選びに寄せる）
 			const onMove = () => { if (t) return; const wait = HPX_MOVE_MS - (performance.now() - last); wait <= 0 ? run() : (t = window.setTimeout(run, wait)); };
 			map.on("move", onMove); map.on("settle", onMove); run(); hpxReselect = onMove;
 			// 飛行の行き先を飛んでいる間に読む（2026-12-11・Cesium は飛行中に読み終える）：行き先の視点で選んで控えへ。着いたら控えから出る
 			// flight＝行き先の決まった飛行（onPlan）＝飛んでいる間は途中の視点のタイルを出さない（healpix-vt-flow の flying）。引きずりの先読みは false
-			hpxAhead = (d, flight = false) => flow.prefetch(d ? { ...cam, center: [d.lon, d.lat], zoom: d.zoom, pitch: d.pitch, bearing: d.bearing, roll: d.roll ?? cam.roll } : null, size.w, size.h, { groundR: groundRNow() }, flight);
+			hpxAhead = (d, flight = false) => flow.prefetch(d ? { ...cam, center: [d.lon, d.lat], zoom: d.zoom, pitch: d.pitch, bearing: d.bearing, roll: d.roll ?? cam.roll } : null, size.w, size.h, { groundR: groundRNow(), farR: farRNow() }, flight);
 			ownDestroy.push(() => { hpxReselect = null; hpxAhead = null; hpxQuery = null; clearTimeout(t); flow.destroy(); });
 		}).catch(e => console.warn("[hpxvt] failed", (e as Error)?.message ?? e));
 	} else if (m) {
