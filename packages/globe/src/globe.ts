@@ -153,8 +153,8 @@ let URL_OWNER: object | null = null;
 let aliveHooked = false;   // 起動の印（boot/gpufail.ts crashMarker）を普通の離脱で下ろす耳＝頁に 1 本
 /** createGlobe の opts＝公開の OrthoJapanOptions＋MapLibre の口（src/maplibre/map.js）が渡す内部の物 */
 interface HostOptions extends GlobeOptions {
-	/** 注視点の高さ（"ground"＝地形の上の中心点・数＝固定［m］・A3） */
-	centerElevation?: "ground" | number;
+	/** 注視点の高さ（"ground"＝地形の上の中心点・"hold"＝最初の地面の高さで止めて以後は地形に従わない・数＝固定［m］・A3） */
+	centerElevation?: "ground" | "hold" | number;
 	/** 内製の大気を点ける（MapLibre の目盛りの既定は透明の縁） */
 	atmosphere?: boolean;
 	/** false＝霧を焚かない（MapLibre の口の既定） */
@@ -978,7 +978,7 @@ let noTerr: GlobeLive["noTerr"] = /[?&]noterr=1/.test(location.search) || opts.t
 const LINESUB = /[?&]linesub=1/.test(location.search);   // vt perf plan §3.2 の逃げ道＝地形の無い地図でも線を 700m ごとに細分する（旧挙動）
 // 注視点の高さ（opts.centerElevation）："ground"＝地形がある間は中心の地面の標高（MapLibre の centerClampedToGround＝既定）・数＝固定［m］（centerClampedToGround:false＋elevation）・
 // 無指定＝従来（海面・内製の既定）。cam.centerAlt へ毎フレーム写す（core cameraState が注視点を持ち上げる）。jumpTo({ elevation }) は固定値を上書き（2026-09-30）
-let centerElevMode: GlobeLive["centerElevMode"] = opts.centerElevation === "ground" || Number.isFinite(opts.centerElevation) ? opts.centerElevation : undefined;   // 実行時に map.setCenterClampedToGround／setCenterElevation で変わる（A3・2026-10-12）
+let centerElevMode: GlobeLive["centerElevMode"] = opts.centerElevation === "ground" || opts.centerElevation === "hold" || Number.isFinite(opts.centerElevation) ? opts.centerElevation : undefined;   // 実行時に map.setCenterClampedToGround／setCenterElevation で変わる（A3・2026-10-12）
 let centerElevFixed: GlobeLive["centerElevFixed"] = Number.isFinite(centerElevMode) ? centerElevMode as number : null;
 // ?cground=1（試験用ノブ・2026-11-25・既定は変えない）＝内製の地図（centerElevation 無指定）でも、止まるたびに注視点を「画面の中心に見えている地面」へ付け替える。
 // 目と視線はそのまま（core rebaseCenterAlt＝絵は変わらない）・center と zoom が地面基準になる＝次のズーム・回転の中心が地面の上。
@@ -998,9 +998,27 @@ function rebaseGround() {
 	cam.centerAlt = v; cam.groundAlt = v;
 	requestDraw(); updateUnderground(true); if (!printHold) saveView();   // 目が動いた＝地中の判定を取り直す（下の syncCenterAlt と同じ）
 }
+// "hold"＝標高に左右されないカメラ（Kenji 2026-12-19「標高の影響を受けないカメラの視点を別オプションとして」）：注視点の基準の高さを最初に引けた中心の地面の高さ
+// （centerElevFixed・本当の標高 m）で止め、以後はパン・ズーム・回転・飛行で地形を引き直しても目は上下しない（"ground" は中心の地面へ毎回付け替える＝山の上を動かすと目が上下する）。
+// 基準を一度で止めるので、高地（チベット）で始めれば z18 でも潜らない（海面 0 m 固定＝?cground=0 との違い）。真上は地面を平らに描く＝基準 × dispPf（傾きだけの関数）を注視点に。
+// 地面の高さは引き続ける（groundElevM＝タイルの選抜のリフト球・地中の判定の物差し）。基準の付け直し＝map.setCenterElevation(m)・jumpTo({ elevation })・setCenterHold(true)
+function holdRef(): number | null {
+	if (centerElevFixed == null && !noTerr && geKey !== "" && !geBusy) centerElevFixed = groundElevM;   // 最初の答え＝今の中心の地面の高さで止める
+	return noTerr ? 0 : centerElevFixed;
+}
 function syncCenterAlt() {
 	if (CGROUND && centerElevMode === undefined && centerElevFixed == null) return rebaseGround();
 	if (centerElevMode === undefined && centerElevFixed == null) return;
+	if (centerElevMode === "hold") {
+		if (!noTerr) sampleGroundElev();
+		const ref = holdRef();
+		if (ref == null) return;   // 地面の答えがまだ＝海面のまま待つ（"ground" と同じ待ち方）
+		const v = ref * dispPf();
+		if ((cam.centerAlt || 0) !== v) { cam.centerAlt = v; requestDraw(); updateUnderground(true); }
+		const g = noTerr ? 0 : groundElevM * dispPf();   // 其の下の地面（画像窓の距離の物差し）は本当の地面のまま
+		if ((cam.groundAlt || 0) !== g) { cam.groundAlt = g; requestDraw(); }
+		return;
+	}
 	if (centerElevMode === "ground" && !noTerr) sampleGroundElev();   // 基図の無い地図（style 無し・基図の門の外）でも中心の地面を引く（基図圏の tiles.update の前でも呼ぶ＝二重は geKey で潰れる）
 	// 地面に乗せる注視点は「描いている地面」の高さ（2026-12-16 Kenji「こうズームでまた陸がない」デンバー z18・真上）：真上（傾き 0.06 rad 未満）は地形を平らに描く（dispPf＝0）のに、
 	//   注視点だけ本当の地面（1,600 m）へ上げていた＝目が平らな地面より 1,600 m 上がり、z18 で目と注視点の間が数百 m の時、遠い側の切り口が平らな地面より手前に来て基図が全部消えた
@@ -2993,7 +3011,7 @@ dbgHost.__idleWhy = () => ({ rasterFading, mapLoaded, moving, geBusy, groundElev
 function idleBlockers(): string[] {
 	const b: string[] = [];
 	if (!mapLoaded) b.push("load"); if (moving) b.push("moving"); if (flightCtl.active) b.push("flight"); if (needsDraw) b.push("needsDraw");
-	if (!(coverOk || noVecBase())) b.push("cover"); if (elevBusy) b.push(`elev ${elevN}`); if (centerElevMode === "ground" && !noTerr && geBusy) b.push("groundElev");
+	if (!(coverOk || noVecBase())) b.push("cover"); if (elevBusy) b.push(`elev ${elevN}`); if ((centerElevMode === "ground" || centerElevMode === "hold") && !noTerr && geBusy) b.push("groundElev");
 	const ml = meshMgr.visibleLoading().length; if (ml) b.push(`mesh ${ml}`);
 	if (rasterPendTotal) b.push(`raster ${rasterPendTotal} (${[...rasterPend].filter(([, n]) => n > 0).map(([k, n]) => `${k}:${n}`).join(" ")})`); if (rasterFading) b.push("rasterFade");
 	if (extExtras.mounting) b.push("extMount");
@@ -3011,7 +3029,7 @@ function checkIdle(now: number) {
 		if (stall) idleHist.set("main stalled", (idleHist.get("main stalled") || 0) + stall);
 		for (const k of b) idleHist.set(k.replace(/ .*/, ""), (idleHist.get(k.replace(/ .*/, "")) || 0) + part);
 	}
-	const quiet = mapLoaded && !moving && !flightCtl.active && !needsDraw && (coverOk || noVecBase()) && !elevBusy && !(centerElevMode === "ground" && !noTerr && geBusy) && !meshMgr.visibleLoading().length && !rasterPendTotal && !rasterFading && !extExtras.mounting
+	const quiet = mapLoaded && !moving && !flightCtl.active && !needsDraw && (coverOk || noVecBase()) && !elevBusy && !((centerElevMode === "ground" || centerElevMode === "hold") && !noTerr && geBusy) && !meshMgr.visibleLoading().length && !rasterPendTotal && !rasterFading && !extExtras.mounting
 		&& [...mlSources.keys()].every(id => map.isSourceLoaded(id)) && (!EXT || Object.keys(EXT.ms.sources || {}).every(id => map.isSourceLoaded(id)));
 	if (!quiet) { idleState = 0; return; }
 	if (idleState === 0) { idleState = 1; idleSince = now; return; }
@@ -3453,7 +3471,7 @@ function drawDebug() {
 map.setDebug = (o = {}) => { for (const k of ["tileBoundaries", "padding"] as const) if (k in o) dbgState[k] = !!o[k]; if (!dbgState.tileBoundaries && !dbgState.padding) { if (dbgCanvas) dbgCtx().clearRect(0, 0, size.w, size.h); } else requestDraw(); return map; };
 map.getDebug = () => ({ ...dbgState });
 // 見えているタイルが全部載ったか（MapLibre の areTilesLoaded・2026-10-25）＝idle の材料のうち読み込みだけ（動き・描き直し・時計の再生は問わない＝時計が回る頁でも答える）
-map.areTilesLoaded = () => mapLoaded && (coverOk || noVecBase()) && !elevBusy && !(centerElevMode === "ground" && !noTerr && geBusy) && !meshMgr.visibleLoading().length && !rasterPendTotal && !rasterFading && !extExtras.mounting
+map.areTilesLoaded = () => mapLoaded && (coverOk || noVecBase()) && !elevBusy && !((centerElevMode === "ground" || centerElevMode === "hold") && !noTerr && geBusy) && !meshMgr.visibleLoading().length && !rasterPendTotal && !rasterFading && !extExtras.mounting
 	&& [...mlSources.keys()].every(id => map.isSourceLoaded(id)) && (!EXT || Object.keys(EXT.ms.sources || {}).every(id => map.isSourceLoaded(id)));
 map.setClearColor = c => { clear = clearOf(c) ?? (ML_COVER ? [0, 0, 0, 0] : [0.03, 0.04, 0.07, 1]); clearAlpha = clearOf(c) != null && clear[3] < 1; renderer.set("view", { clear, clearAlpha }); requestDraw(); return map; };
 // 球の不透明度（1.17.0〜・2026-10-26）：0＝地面を描かない（3D Tiles だけの眺め・Cesium の globe:false）・0〜1＝半透明（Cesium の globe.translucency）。表示パネル「基図」のつまみと同じ経路（globe/terrain/湖/夜面/塗り）

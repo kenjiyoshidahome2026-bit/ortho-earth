@@ -608,8 +608,8 @@ export interface GlobeLive {
 	camPadding: PaddingOptions;
 	/** setCameraUpdate の関数（null＝無し） */
 	camUpdateFn: Parameters<GlobeMap["setCameraUpdate"]>[0];
-	/** 注視点の固定の高さ（m・null＝未指定）・流儀（"ground"＝地面・数＝固定・undefined＝既定） */
-	centerElevFixed: number | null; centerElevMode: "ground" | number | undefined;
+	/** 注視点の固定の高さ（m・null＝未指定。"hold" では止めた基準の地面の高さ）・流儀（"ground"＝地面・"hold"＝基準で止める・数＝固定・undefined＝既定） */
+	centerElevFixed: number | null; centerElevMode: "ground" | "hold" | number | undefined;
 	/** setMaxBounds の可動域 */
 	camBounds: Bbox | null;
 	dpr: number;

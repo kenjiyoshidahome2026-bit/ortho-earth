@@ -51,7 +51,7 @@ export const MAP_MEMBERS: Record<string, ZoomClass> = {
 	getRoll: "none", setRoll: "none", getVerticalFieldOfView: "none", setVerticalFieldOfView: "none",   // A1（2026-10-12）＝角度・度。zoom は運ばない
 	setHandler: "none", handlerOn: "none", setZoomSnap: "none", getZoomSnap: "none",
 	setNow: "none", restoreNow: "none", getNow: "none", setReduceMotion: "none", getReduceMotion: "none", setMeshVisible: "none", prefetchBuildings: "none", getMeshVisible: "none", setBaseLayers: "none", getBaseLayers: "none",   // C10（2026-10-12）＝動きの時計と動きを減らす旗   // A2（2026-10-12）＝handler の旗・zoomSnap は目盛りの刻み（zoom の数ではない）
-	fitScreenCoordinates: "in", setCenterClampedToGround: "none", getCenterClampedToGround: "none", setCenterElevation: "none", getCenterElevation: "none", getCameraTargetElevation: "none",   // A3（2026-10-12）
+	fitScreenCoordinates: "in", setCenterClampedToGround: "none", getCenterClampedToGround: "none", setCenterElevation: "none", setCenterHold: "none", getCenterHold: "none", getCenterElevation: "none", getCameraTargetElevation: "none",   // A3（2026-10-12）
 	setConstrain: "engine",
 	lookAt: "in", follow: "in", setCamera: "in", getCamera: "none", isFollowing: "none",
 	setLight: "none", getLight: "none", setSky: "none", getSky: "none", setAtmosphere: "none", getAtmosphere: "none", setMeshLighting: "none", setMeshEnvironmentMap: "none", getMeshLighting: "none", setGroundLighting: "none", getGroundLighting: "none", setGroundMaterial: "none", getGroundMaterial: "none", setClearColor: "none", setGlobeOpacity: "none", setSplitPosition: "none", setUnderground: "none", setMeshOverGround: "none", setGlobeDepth: "none", setGlobeBackFaces: "none", setMeshImagery: "none", setCustomShader: "none", setCustomShaderTexture: "none",

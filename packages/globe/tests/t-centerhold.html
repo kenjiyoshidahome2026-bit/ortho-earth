@@ -1,0 +1,43 @@
+<!doctype html>
+<!-- UI回帰：標高に左右されないカメラ（opts.centerElevation:"hold"・map.setCenterHold・2026-12-19）。試料＝tests/fixtures/dem（150.5E 30.5N に 3000m の円錐・t-dem と同じ）。
+     ①山頂で起動（傾き 60°）→ 最初の地面の答え（≈3000m）で注視点の基準が止まる
+     ②円錐の外（海面 0m）へ jumpTo → 注視点の高さは 3000m のまま（"ground" なら 0 へ落ちる）
+     ③setCenterHold(false)＝地面に乗せる（"ground"）→ 0 へ・④setCenterHold(true) で今の地面（0m）で止め直す → 山頂へ戻っても 0 のまま
+     ⑤setCenterElevation(1000)＝基準の付け直し（hold のまま）・⑥真上（傾き 0）は地面を平らに描く＝注視点も 0。実時間。 -->
+<html lang="ja"><head><meta charset="utf-8"><style>html,body{margin:0;background:#0b1021}#map{width:960px;height:600px}</style><title>t-centerhold</title></head>
+<body><div id="map"></div>
+<script type="module">
+import { createGlobe } from "@ortho-earth/globe";
+const t = [];
+const ok = (name, cond, note = "") => t.push(`${cond ? "ok" : "NG"}:${name}${note ? `(${note})` : ""}`);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const SRC = { tiles: ["./fixtures/dem/{z}/{x}/{y}.png"], encoding: "terrarium", tileSize: 256, minzoom: 10, maxzoom: 10, cellZoom: 10, bounds: [150, 30, 151, 31] };
+try {
+	const map = await createGlobe({ target: "#map", view: "#12/30.5/150.5/60t", chips: false, terrain: { source: SRC }, centerElevation: "hold" });
+	const el = () => map.getCenterElevation();
+	const poll = async (want, ms) => { const t0 = performance.now(); while (performance.now() - t0 < ms) { if (want(el())) return el(); await sleep(100); } return el(); };
+	const h0 = await poll(v => v > 2900, 20000);
+	ok("holdPeak", Math.abs(h0 - 3000) < 60 && map.getCenterHold() && !map.getCenterClampedToGround(), h0.toFixed(0));
+	map.jumpTo({ center: [150.95, 30.95] });   // 円錐の外＝地面 0m
+	await sleep(1500);
+	const g1 = await map.getHeight(150.95, 30.95);
+	ok("holdPan", g1 < 5 && Math.abs(el() - h0) < 1, `ground ${g1.toFixed(0)} centre ${el().toFixed(0)}`);
+	map.jumpTo({ zoom: 14 }); await sleep(500);
+	ok("holdZoom", Math.abs(el() - h0) < 1, el().toFixed(0));
+	map.setCenterHold(false);
+	const h2 = await poll(v => v < 5, 5000);
+	ok("groundFollows", h2 < 5 && !map.getCenterHold() && map.getCenterClampedToGround(), h2.toFixed(0));
+	map.setCenterHold(true);
+	await sleep(500);
+	map.jumpTo({ center: [150.5, 30.5] });   // 山頂へ戻る
+	await sleep(1500);
+	ok("rehold", el() < 5 && map.getCenterHold(), el().toFixed(0));
+	map.setCenterElevation(1000);
+	await sleep(200);
+	ok("setRef", Math.abs(el() - 1000) < 1 && map.getCenterHold(), el().toFixed(0));
+	map.jumpTo({ pitch: 0 }); await sleep(200);
+	ok("flatTopDown", el() < 1, el().toFixed(1));
+	document.title = (t.every(s => s.startsWith("ok:")) ? "PASS " : "FAIL ") + t.join(" ");
+} catch (e) { document.title = "FAIL " + (e && e.stack || e); }
+</script>
+</body></html>
