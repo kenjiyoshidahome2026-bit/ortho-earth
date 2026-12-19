@@ -43,7 +43,7 @@ import { f32ToF16, f16ToF32 } from "./f16.ts";   // 標高セルの f16 変換�
 import { packResampleParams, cpuResampleCell } from "../elevcell.ts";   // 標高セルの再標本化の係数と CPU 退避（段階 3・gl と共通）
 import { dashU, userAnchorPlan as planUserAnchor, hiFillOf, worldFanRuns, packCapQuads } from "../drawshared.ts";   // 描き手の共通の小物（段階 3・gl と共通）
 import type { DashU, UserAnchorPlan } from "../drawshared.ts";
-import { fogKOf, fogFollow, tiltFogNearK, fogNearOf, fogFarOf, terrainFogNearOf, fogFarCapOf, pitchFogK, pitchElevK, cityKOf, worldHypsoKOf, graticuleKOf, worldFadeOf, nightAlphaOf, skyKOf, logCoefOf, mppxOf } from "../framek.ts";   // フレームの係数（段階 3・gl と同式の正本）
+import { fogKOf, fogFollow, tiltFogNearK, farLowOf, fogNearOf, fogFarOf, terrainFogNearOf, fogFarCapOf, pitchFogK, pitchElevK, cityKOf, worldHypsoKOf, graticuleKOf, worldFadeOf, nightAlphaOf, skyKOf, logCoefOf, mppxOf } from "../framek.ts";   // フレームの係数（段階 3・gl と同式の正本）
 import { meshLodCount, setMeshLodScale, setMeshRange, setMeshLodZoom, meshLodMppx, meshShed, meshLiteAt, liftGroundROf, pickMeshMasks, orMaskBytes, maskRows } from "../meshcull.ts";   // メッシュの束の選び（段階 3・gl と共通）
 import { terrainGridUV, terrainMeshSliced } from "../terrainlod.ts";
 import { buildChunkIndex, visibleChunkRuns, shadowChunkRuns, TERR_HMAX_M } from "../terrainlod.ts";   // 地形メッシュのチャンク主導 index と視錐台/地平線カリング（perf plan P4 step B）
@@ -1369,7 +1369,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	// UBO：Frame 4スロット / DrawP N_ROLESスロット / globe 専用 / mesh per-batch（dynamic offset）
 	const frameBuf = device.createBuffer({ size: FRAME_SLOT * 9, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // 5スロット目=terrainFar（遠景メッシュパス）・6 スロット目=user（段 8⑤）
 	const paramBuf = device.createBuffer({ size: PARAM_SLOT * N_ROLES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-	const globeBuf = device.createBuffer({ size: 448 + 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // rayF/rayX/rayY/eyeC（旧 mat4 の枠・#65）+land+atmo+elevBounds+whP+seaC+farBounds+farP+misc(globeAlpha)+sun+anc/anc2/eyeO+atmP（#46 段 1）+cogOff/gndOff0-3/elevOff（#65）＝368B
+	const globeBuf = device.createBuffer({ size: 448 + 64 + 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // rayF/rayX/rayY/eyeC（旧 mat4 の枠・#65）+land+atmo+elevBounds+whP+seaC+farBounds+farP+misc(globeAlpha)+sun+anc/anc2/eyeO+atmP（#46 段 1）+cogOff/gndOff0-3/elevOff（#65）＝368B
 	const worldPalBuf = device.createBuffer({ size: 192, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });   // WorldPal（10×vec4f・globe/terrain 両パイプラインで共有＝knob 変化時のみ書込）
 	let globeBG: GPUBindGroup = null!;   // rebuildBG0()（初期化の内）が作る   // rebuildGlobeBG() が生成（elev/clim テクスチャ差し替えで作り直し。明示レイアウト＝1x/4x 両セット互換）
 	// 塗りの模様（S-P1-4/5）の束縛の既定＝1×1 の透明な絵（模様を使わない塗りも group(1) の binding 1/2 を満たす）・サンプラは repeat・linear（GL2 と同じ）
@@ -3509,6 +3509,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const shown = new Set(groundShow);
 		for (const t of groundTiles.values()) if (t.col && !shown.has(t)) { groundColFree(t); groundTileBG(t); }
 	}
+	let farLowK = 0;   // 遠い平野の紙の色を目立たせない量（wgsl.ts の farLowland・フレームの頭で決める）
 	function packFrame(st: CameraState, origin: ArrayLike<number>, fogNear: number, fogFar: number, fogColor: ArrayLike<number>, logCoef: number, dpr: number, mesh?: ArrayLike<number> | null, farPass?: number): Float32Array {
 		const f = frameF32;
 		if (CLIP_K !== 1) { for (let i = 0; i < 16; i++) f[i] = st.mvp[i] * CLIP_K; } else f.set(st.mvp, 0);   // ?clipk＝mvp・clipT を K 倍（斉次＝絵は不変・wgsl.ts wTrue）
@@ -3525,7 +3526,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		f[44] = st.eye[0]; f[45] = st.eye[1]; f[46] = st.eye[2]; f[47] = 0;
 		f[48] = origin[0]; f[49] = origin[1];
 		f[50] = canvas.width; f[51] = canvas.height;
-		f[52] = fogColor[0]; f[53] = fogColor[1]; f[54] = fogColor[2]; f[55] = 0;
+		f[52] = fogColor[0]; f[53] = fogColor[1]; f[54] = fogColor[2]; f[55] = farLowK;
 		f[56] = fogNear; f[57] = fogFar; f[58] = logCoef; f[59] = dpr;
 		f[60] = elev.bounds[0]; f[61] = elev.bounds[1]; f[62] = elev.bounds[2]; f[63] = elev.bounds[3];
 		f[64] = elevScaleEff; f[65] = elev.has; f[66] = elev.edgeFade || 0; f[67] = elev.neg || 0;   // elevP.w＝負の標高をそのまま描く DEM（低地フェード無し・gl と同じ）
@@ -3755,6 +3756,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		// 視程下限のチルト係数／真俯瞰では標高オフ・傾けるほどフェードイン（gl/renderer.js と同式）
 		const pfFog = pitchFogK(cam.pitch), pf = pitchElevK(cam.pitch);
 		const nearK = tiltFogNearK(cam.pitch, view.fogTilt);   // 大きく傾けた時だけ霧の近端を手前へ（基図・地形。遠端は同じ＝山は残る）
+		farLowK = farLowOf(cam.pitch, view.fogTilt);
 		elevScaleEff = elev.scale * pf;
 		// 透明な床・宇宙（B5＝background 層の無い MapLibre の地図）は WebGPU では白に畳む＝canvas は alphaMode:"opaque"（上の 2026-08-03 の裁定）で α を合成に使わない
 		const solid = (c: number[] | null | undefined) => (c && c[3] < 1 ? [c[0] * c[3] + (1 - c[3]), c[1] * c[3] + (1 - c[3]), c[2] * c[3] + (1 - c[3]), 1] : c);
@@ -3932,7 +3934,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		for (let k = 0; k < 2; k++) { const o = k * (PARAM_SLOT / 4); ptAtlCPU.set(paramF32.subarray(ROLE.normal * (PARAM_SLOT / 4), ROLE.normal * (PARAM_SLOT / 4) + 12), o); ptAtlCPU[o + 46] = k + 1; }   // 地面アトラスの表を読む列＝役割 normal＋pzO.z
 		device.queue.writeBuffer(ptAtlBuf, 0, ptAtlCPU);
 		if (!flat2d) {
-			const g = new Float32Array(128);   // +csHsb（空の大気の HSB 2026-11-10） +ugC/ugNF（地下から見た球の裏面 2026-10-29）   // +gm/gmC/gmP（地面の材質 2026-10-28）   // +cg/cgP/cgC（地面の照明 2026-10-26）+farBounds/farP（far床＝タイラーのバグ根治 9/2）+misc（球体の不透明度 9/13）+sun/atmP（大気散乱 #46 段 1）+錨と uv 係数（#65）
+			const g = new Float32Array(136);   // +csHsb（空の大気の HSB 2026-11-10） +ugC/ugNF（地下から見た球の裏面 2026-10-29）   // +gm/gmC/gmP（地面の材質 2026-10-28）   // +cg/cgP/cgC（地面の照明 2026-10-26）+farBounds/farP（far床＝タイラーのバグ根治 9/2）+misc（球体の不透明度 9/13）+sun/atmP（大気散乱 #46 段 1）+錨と uv 係数（#65）
 			packRays(g, 0, st);   // 視線の基底（#65・旧 invMvp の枠）
 			const gl4 = see && view.land ? view.land : land;   // 床の色と α：透かす地図（clearAlpha・Cesium の globe.baseColor TRANSPARENT）だけ素の land（gl と同じ＝穴は宇宙が見える）。他は白に畳んだ不透明の land（従来どおり）
 			g[16] = gl4[0]; g[17] = gl4[1]; g[18] = gl4[2]; g[19] = gl4[3] ?? 1;
@@ -3969,6 +3971,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			packGroundMat(g, 104, cam.dpr || 1);   // 地面の材質（gm/gmC/gmP）
 			{ const ug = view.underground; g.set(ug ? [ug.color[0], ug.color[1], ug.color[2], ug.color[3], ug.nf[0] / 6378137, ug.nf[1], ug.nf[2] / 6378137, ug.nf[3]] : [0, 0, 0, -1, 0, 1, 1, 1], 116); }   // 地下から見た球の裏面（gl と同じ）
 			g[64] = view.atmSun ?? 20; g[65] = view.atmExposure ?? 1; g[66] = view.atmGround ?? 0.5; g[67] = view.atmScale ?? 4;   // 太陽の強さ・露出・床の空気遠近の強さ・帯の幅 k（本人裁定 4）（診断と調律のノブ＝公開面には出さない）
+			{ const c = fogColorOf(view.distColor || [0.63, 0.72, 0.83]); g.set([c[0], c[1], c[2], farLowK, terrainFogNearOf(st.fogDist, pfFog, fogK()) * nearK, fogFarCap, 0, 0], 128); }   // 遠い平野（farLow/farFog）＝地形の Frame と同じ霧
 			device.queue.writeBuffer(globeBuf, 0, g);
 		}
 		// 星空劇場（z<5）：星/夜面共通の出現フェード（gl/renderer.js と同式）。恒星時 GMST の天球回転・太陽方位も。

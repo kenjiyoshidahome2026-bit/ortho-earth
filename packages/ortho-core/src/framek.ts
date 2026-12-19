@@ -22,6 +22,12 @@ export function tiltFogNearK(pitch: number | undefined, amount: number | undefin
 	const t = Math.max(0, Math.min(1, ((pitch || 0) - 0.96) / 0.35));
 	return 1 - Math.max(0, Math.min(1, amount)) * t * t * (3 - 2 * t);
 }
+/** 遠い平野の紙の色を目立たせない量 0..1（wgsl.ts の farLowland）：霧を手前へ寄せる地図（view.fogTilt）だけ・傾き 40°→60° で効き始めて全開 */
+export function farLowOf(pitch: number | undefined, amount: number | undefined): number {
+	if (!amount) return 0;
+	const t = Math.max(0, Math.min(1, ((pitch || 0) - 0.70) / 0.35));
+	return t * t * (3 - 2 * t);
+}
 /** 基図・建物・overlay の霧の近端／遠端 */
 export const fogNearOf = (fogDist: number, fogK: number): number => fogDist * 2.5 * fogK;
 export const fogFarOf = (fogDist: number, fogK: number): number => fogDist * 14.0 * fogK;
