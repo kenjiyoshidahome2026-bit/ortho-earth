@@ -15,7 +15,6 @@ ok(s.includes("@group(3) @binding(0) var gTileTex: texture_2d<f32>") && s.includ
 ok(fs.indexOf("textureSampleLevel(gTileTex") < fs.indexOf("discard"), "絵を引くのは discard より前");
 ok(s.includes("@location(13) grad: vec2f"), "勾配の varying は派生（9〜12・15）と重ならない番号");
 ok(vs.includes("(h - a_gs.z) * F.elevP.x"), "スカートの頂点は a_gs.z だけ下げる");
-ok(/ij\.x == nI \|\| ij\.y == nI/.test(vs) && vs.includes("groundCoarser(llE, llE + gxy * 0.01, i32(a_q.z + 0.5))") && s.includes("fn groundCoarser("), "縁の角は隣のより粗い段の面の高さへ合わせる（段の違う境に壁を作らない・2026-12-19）");
 for (const [name, f] of [["rzWgsl", c => W.rzWgsl(c, "terrain")], ["fragDepthWgsl", c => W.fragDepthWgsl(c, "terrain")], ["elevCheapWgsl", c => W.elevCheapWgsl(c)]]) {
 	let out = null; try { out = f(s); } catch (e) { console.error(String(e)); }
 	ok(typeof out === "string" && out.includes("a_tile"), `${name} が掛かる`);

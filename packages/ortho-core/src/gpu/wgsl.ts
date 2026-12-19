@@ -600,27 +600,6 @@ fn groundAt(ll: vec2f) -> vec2f {
 	}
 	return vec2f(0.0, 0.0);
 }
-// 縁の継ぎ目（2026-12-19 縦長の画面の「壁」）：段 oMax のタイルの縁の点 ll の高さを、隣に出ている「より粗い」タイルの面から取る＝(高さ m, 在る 1/無い 0)。
-// 粗い隣の縁は角の間隔が広い（段の差 d で 2^d 倍）＝細かい側が自分の角の高さのままだと縁で段差（スカートが壁に見える）。細かい側の縁を粗い側の面へ合わせる（隣が同じ段・細かい段なら合わせない）。
-// lln＝縁の外（タイルの中心から外へ少し出した点）＝どの隣かを決める。面が同じなら高さは ll そのもの（縁の上）で引く
-fn groundCoarser(ll: vec2f, lln: vec2f, oMax: i32) -> vec2f {
-	let hd = gHIdx[0]; if (hd.x == 0u || hd.y == 0u) { return vec2f(0.0, 0.0); }
-	let q = hpxXYF(lln); let q0 = hpxXYF(ll); let f = u32(q.x); let msk = hd.y - 1u;
-	let at = select(q.yz, q0.yz, q0.x == q.x);
-	for (var o = oMax - 1; o >= 0; o--) {
-		if ((hd.x & (1u << u32(o))) == 0u) { continue; }
-		let n = f32(1u << u32(o)); let px = q.y * n; let py = q.z * n;
-		let ix = u32(min(floor(px), n - 1.0)); let iy = u32(min(floor(py), n - 1.0)); let key = u32(o) | (f << 8u) | 65536u;
-		var s = ((ix * 2654435761u) ^ (iy * 2246822519u) ^ (key * 3266489917u)) & msk;
-		for (var k = 0u; k < 32u; k++) {
-			let e = gHIdx[1u + 2u * s];
-			if (e.x == 0u) { break; }
-			if (e.x == key && e.y == ix && e.z == iy) { let r = gHIdx[2u + 2u * s]; return vec2f(groundTri(e.w & 65535u, e.w >> 16u, at.x * n - f32(ix), at.y * n - f32(iy), bitcast<f32>(r.x), bitcast<f32>(r.y)), 1.0); }
-			s = (s + 1u) & msk;
-		}
-	}
-	return vec2f(0.0, 0.0);
-}
 // 線の頂点の標高：出ている地面のタイル（GPU が読む面）＞ 標高アトラス
 fn elevLine(ll: vec2f) -> f32 { let g = groundAt(ll); if (g.y > 0.5) { return g.x; } return elevL(ll); }
 `;
@@ -1260,15 +1239,7 @@ export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 	let cN = f32(textureDimensions(gCtl, 0).x) - 1.0;
 	let cu = o.tuv * cN; let c0 = vec2i(min(floor(cu), vec2f(cN - 1.0))); let cf = cu - vec2f(c0);
 	let gxy = ctlTri(textureLoad(gCtl, c0, 0).xy, textureLoad(gCtl, c0 + vec2i(1, 0), 0).xy, textureLoad(gCtl, c0 + vec2i(0, 1), 0).xy, textureLoad(gCtl, c0 + vec2i(1, 1), 0).xy, cf);   // 逆対角の三角形（hpxCtlTri と同じ）
-	var hz = groundQ(u32(a_q.y), ij, a_tile.w, a_q.x);
-	// 縁の角は、隣がより粗い段なら隣の面の高さへ合わせる（groundCoarser・a_q.z＝このタイルの段）＝段の違うタイルの境に段差（壁）を作らない
-	let nI = i32(nC);
-	if (a_q.z > 0.5 && (ij.x == 0 || ij.y == 0 || ij.x == nI || ij.y == nI)) {
-		let llE = F.origin + a_tile.xy + gxy;
-		let c = groundCoarser(llE, llE + gxy * 0.01, i32(a_q.z + 0.5));
-		if (c.y > 0.5) { hz = c.x; }
-	}
-	let g = vec3f(gxy, hz);
+	let g = vec3f(gxy, groundQ(u32(a_q.y), ij, a_tile.w, a_q.x));
 	let dDeg = a_tile.xy + g.xy;             // フレームの原点からの差（deg）
 	let a_ll = F.origin + dDeg;
 	let rel = deltaToRel(dDeg);
