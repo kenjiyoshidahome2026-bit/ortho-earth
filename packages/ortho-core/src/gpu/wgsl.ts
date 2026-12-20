@@ -3074,6 +3074,49 @@ export const mdLineQWgsl = (src: string, label: string): string => deriveWgsl(md
 	["let Pv = SEG[seg * 2u - 2u]; q0 = bitcast<vec2f>(Pv.xy) + a_tile;", "q0 = tileLL(SEGQ[s6 - 6u], tlBase) + a_tile;"],
 	["let Nv = SEG[seg * 2u + 2u]; q3 = bitcast<vec2f>(Nv.zw) + a_tile;", "q3 = tileLL(SEGQ[s6 + 7u], tlBase) + a_tile;"],
 ], label + "_Q");
+// 線分ごとに 1 回だけ計算する版（gpu/linecs.ts・2026-12-20）＝mdLineQWgsl の頂点シェーダを 2 つに割る：cs＝位置・標高・継ぎ・四隅の深さを線分ごとに計算して SegOut へ書く／
+// vs＝4 頂点（index）が SegOut を読んで四隅へ広げるだけ。画素シェーダは同じ。式は元の文字列のまま＝anchor が外れたら例外（黙って別の絵にしない）。?linedbg の nogw だけはここでは効かない
+export const SEG_OUT_WGSL = "struct SegOut { color: vec4f, ja: vec4f, jb: vec4f, jk: vec4f, a: vec2f, b: vec2f, gp: vec2f, dd: vec2f, halfw: f32, front: f32, fog: f32, hw: f32, ds: vec2f, e: vec2f, wz: vec4f };   // ds＝線の向き・e＝端から伸ばす長さ（A, B）・wz＝四隅の地面の深さ（A−, A+, B−, B+）\n";
+export function mdLineCsWgsl(src: string): { cs: string; vs: string } {
+	const q = mdLineQWgsl(src, "LINE_CS"), i0 = q.indexOf("@vertex fn vs("), i1 = q.indexOf("// 端の先の覆い（S-P1-1）：k＝");
+	if (i0 < 0 || i1 < i0) throw new Error("mdLineCsWgsl: vs not found");
+	let b = q.slice(i0, i1);
+	const rep = (a: string, c: string): void => { if (b.split(a).length !== 2) throw new Error(`mdLineCsWgsl: anchor missing/ambiguous: ${a.slice(0, 60)}`); b = b.replace(a, () => c); };
+	const cut = (from: string, to: string): void => { const k0 = b.indexOf(from), k1 = b.indexOf(to, k0); if (k0 < 0 || k1 < 0) throw new Error(`mdLineCsWgsl: anchor missing: ${from.slice(0, 60)}`); b = b.slice(0, k0) + b.slice(k1); };
+	rep("@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) a_tile3: vec3f) -> LineOut {\n\tvar o: LineOut;\n", `${SEG_OUT_WGSL}struct WgT { t: vec4f, u: vec4u };   // t.xyz＝[ox, oy, 位置の格子の番号]・u＝[先頭の線分, 線分の数, 書き先, 0]
+@group(2) @binding(0) var<storage, read_write> OUT: array<SegOut>;
+@group(2) @binding(1) var<storage, read> WT: array<WgT>;
+fn segOf(seg: u32, a_tile3: vec3f) -> SegOut {\n\tvar o: SegOut;\n`);
+	rep("let seg = vi / 6u; let k = vi - seg * 6u;", "");
+	cut("\tlet corner = vec2f(", "\tlet s6 = seg * 6u;");
+	b = b.split("o.pos = vec4f(2.0, 2.0, 2.0, 1.0); ").join("");   // 描かない線分＝front −1
+	cut("\tvar base = sb; var capSign", "\to.a = sa;");
+	rep("o.sp = posS;", "o.hw = hw; o.ds = dirS; o.e = vec2f(eA, eB);");
+	const k0 = b.indexOf("\tlet wz = "); if (k0 < 0) throw new Error("mdLineCsWgsl: wz not found");
+	b = b.slice(0, k0) + `	let pA = sa - dirS * eA; let pB = sb + dirS * eB; let pw = perp * hw; let tA = toScreen(cda); let tB = toScreen(cdb);
+	o.wz = vec4f(lineGroundW(relDa, la1, da, cda, pA - pw - tA), lineGroundW(relDa, la1, da, cda, pA + pw - tA), lineGroundW(relDb, la2, db, cdb, pB - pw - tB), lineGroundW(relDb, la2, db, cdb, pB + pw - tB));
+	return o;
+}
+@compute @workgroup_size(64) fn cs(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) i: u32) {
+	let T = WT[wg.x]; if (i >= T.u.y) { return; }
+	OUT[T.u.z + i] = segOf(T.u.x + i, T.t.xyz);
+}
+`;
+	const vs = `${SEG_OUT_WGSL}@group(2) @binding(0) var<storage, read> SEGS: array<SegOut>;
+@vertex fn vs(@builtin(vertex_index) vi: u32) -> LineOut {
+	var o: LineOut; let k = vi & 3u; let S = SEGS[vi >> 2u];
+	if (S.front <= -1.0) { o.front = -1.0; o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+	var posS = S.b + S.ds * S.e.y; if (k < 2u) { posS = S.a - S.ds * S.e.x; }
+	posS += vec2f(-S.ds.y, S.ds.x) * (S.hw * select(-1.0, 1.0, (k & 1u) == 1u));
+	o.a = S.a; o.b = S.b; o.halfw = S.halfw; o.sp = posS; o.color = S.color; o.front = S.front; o.fog = S.fog; o.ja = S.ja; o.jb = S.jb; o.jk = S.jk; o.dd = S.dd; o.gp = S.gp;
+	let wz = S.wz[k];
+	let ndc = vec2f(posS.x / F.viewport.x * 2.0 - 1.0, 1.0 - posS.y / F.viewport.y * 2.0);
+	o.pos = vec4f(ndc, log1pS(max(wTrue(wz), 1e-30)) * 1.4426950 * F.params.z * 0.5, 1.0);
+	return o;
+}
+`;
+	return { cs: q.slice(0, i0) + b, vs: q.slice(0, i0) + vs + q.slice(i1) };
+}
 export const mdBldWgsl = (src: string, label: string): string => deriveWgsl(src, [
 	["@vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_shade: f32, @location(2) a_anchor: vec2f) -> BldOut {\n\tvar o: BldOut;\n",
 	 "@vertex fn vs(@location(0) a_pos0: vec3f, @location(1) a_shade: f32, @location(2) a_anchor0: vec2f, @location(3) a_tile: vec2f) -> BldOut {\n\tvar o: BldOut;\n\tlet a_pos = vec3f(a_tile + a_pos0.xy, a_pos0.z); let a_anchor = select(a_tile + a_anchor0, a_anchor0, a_anchor0.x > 1000.0);   // タイル原点差（小）を先に足す（焼いた足元の高さの列は足さない）\n"],
