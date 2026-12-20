@@ -58,7 +58,7 @@ interface QueueItem { key: string; z: number; x: number; y: number; dist: number
 interface Layer {
 	id: string; spec: RasterSpec; source: RasterSource | null; error: string | null; gen: number; rank: number; order: RasterOrder; opacity: number; visible: boolean; hideFills: boolean; tileBias: number; sse: number; poleCaps: boolean;
 	resampling: RasterResampling; fadeDur: number; split: number; showMin: number; showMax: number; cache: Map<string, Entry>; queue: QueueItem[]; sticky: Set<number> | null; draws: RasterDraw[]; /** EqualTiles の源：前の巡で割ったタイル（selectHpxLOD の sticky） */ hpxSplit?: Set<number> | null;
-	dirty: boolean; camKey: string; selN: number; cov?: number[]; warned: boolean; fresh: boolean; inView: boolean; info?: RasterInfo;
+	dirty: boolean; /** 予算で捨てたタイルの鍵（視点が変わるまで） */ gone?: Set<string>; camKey: string; selN: number; cov?: number[]; warned: boolean; fresh: boolean; inView: boolean; info?: RasterInfo;
 }
 
 /** the split threshold (on-screen px of one tile) that picks the imagery level Cesium's globe picks (Cesium 1.13x ImageryLayer._createTileImagerySkeletons):
@@ -250,11 +250,13 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 		}
 	}
 
+	/** 予算を分け合う層の数＝今の z で見えている層だけ（伏せた層・z の外の層はテクスチャを描かない。旧＝全部の層で割る＝写真が 1〜2 段粗く出た・2026-12-20） */
+	const sharers = (cam: CameraPose): number => { let n = 0; for (const l of layers.values()) if (l.source && l.visible && cam.zoom >= l.showMin && cam.zoom <= l.showMax) n++; return Math.max(1, n); };
 	function selectFor(L: Layer, cam: CameraPose, W: number, H: number, opts: RasterUpdateOptions | null | undefined): TileXYZ[] {
 		const src = L.source!;
 		// 可視集合そのものが予算を超えるなら一段粗く（tilePx を上げる＝分割を早く止める）：退避は「今描いている物」を触れない
 		// ので、可視集合を予算内に収めるのは選抜の責任（LOW_MEM 24MB＝写真 256²+mips≈350KB×68 枚）。層が複数なら分け合う。
-		const perTile = src.tileSize * src.tileSize * 4 * 4 / 3, share = BUDGET * 0.7 / Math.max(1, layers.size);
+		const perTile = src.tileSize * src.tileSize * 4 * 4 / 3, share = BUDGET * 0.7 / sharers(cam);
 		if (src.hpx) {   // EqualTiles の番地で選ぶ（ベクタのタイル・地面と同じ選び方）。1 枚＝画面上で絵の幅の約 1.1 倍を超えたら割る
 			let tilePx = src.tileSize * 1.1 * (L.tileBias || 1), out: TileXYZ[] = [], split = new Set<number>();
 			for (let step = 0; step < 4; step++) {
@@ -356,11 +358,12 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 		// 粗い祖先を先に（Cesium の preloadAncestors と同じ考え・2026-10-26）：選抜タイルの COARSE_UP 段上の祖先を距離より先に取る＝
 		// 数枚で視野全体が粗く埋まり、細かいタイルが届くまで地平線側に下地の色（Cesium 例の既定は青）が残らない（旧＝距離順だけ＝遠景が最後）
 		// 枠＝予算の残り（選抜が先・祖先は余りで取る）。足りなければ遠い祖先から＝近くの細かいタイルは距離順ですぐ届く・粗い埋めが効くのは地平線側
-		const room = Math.floor(BUDGET * 0.7 / Math.max(1, layers.size) / (src.tileSize * src.tileSize * 4 * 4 / 3)) - sel.length;
+		const room = Math.floor(BUDGET * 0.7 / sharers(cam) / (src.tileSize * src.tileSize * 4 * 4 / 3)) - sel.length;
 		const coarse = new Map<string, { z: number; x: number; y: number; dist: number }>();
 		for (const t of sel) {
 			const d = Math.min(COARSE_UP, t.z - Math.max(0, src.minZoom)); if (d <= 0) continue;
 			const z = t.z - d, x = t.x >> d, y = t.y >> d, k = keyOf(z, x, y);
+			if (L.gone?.has(k)) continue;   // 予算が足りずに捨てた粗い祖先＝同じ視点では頼み直さない（旧＝届く→捨てる→頼むを毎コマ繰り返した・2026-12-20 実測：4 枚を毎秒 120 回）
 			if (coarse.has(k) || keep.has(k) && L.cache.get(k)?.status === "ready") continue;
 			const [w, s_, ea, n] = boundsOf(src, x, y, z); coarse.set(k, { z, x, y, dist: Math.hypot((w + ea) / 2 - c[0], (s_ + n) / 2 - c[1]) });
 		}
@@ -420,7 +423,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 		const cands: [Layer, string, Entry][] = [];
 		for (const L of layers.values()) for (const [k, e] of L.cache) if (e.status === "ready" && e.tex && !inUse.has(e.tex)) cands.push([L, k, e]);
 		cands.sort((a, b) => a[2].seen - b[2].seen);
-		for (const [L, k, e] of cands) { if (texBytes <= BUDGET) break; freeEntry(e); L.cache.delete(k); }
+		for (const [L, k, e] of cands) { if (texBytes <= BUDGET) break; freeEntry(e); L.cache.delete(k); (L.gone ??= new Set()).add(k); }
 	}
 
 	// 毎フレーム（render worker の frame から。カメラ不変・在庫不変なら選抜は走らない）
@@ -442,7 +445,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 			const inRange = cam.zoom >= L.showMin && cam.zoom <= L.showMax;
 			if (!inRange) { L.inView = false; L.fresh = false; if (L.draws.length) { L.draws = []; changed = true; } continue; }
 			L.inView = true;
-			if (L.camKey !== key || L.dirty) { L.camKey = key; L.dirty = false; updateLayer(L, cam, W, H, opts); changed = true; }
+			if (L.camKey !== key || L.dirty) { if (L.camKey !== key) L.gone?.clear(); L.camKey = key; L.dirty = false; updateLayer(L, cam, W, H, opts); changed = true; }
 			else {
 				// 原点は cam.center＝カメラ不変なら off も不変（camKey が同じ＝center 同じ）
 			}
