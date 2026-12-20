@@ -13,7 +13,7 @@ import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { decode as decodeAltpbf } from "altpbf";
-import { hpxPath, hpxLatMismatch, hpxLatMode } from "../src/healpix.ts";
+import { hpxPath, hpxLatMismatch, hpxLatMode, hpxEllipsoid } from "../src/healpix.ts";
 import { decodeMapboxRGBA, hpxParentDem } from "../src/elevation/healpixdem.ts";
 import { hpxUpsampleSub, encodeHpxDemDiff3, decodeHpxDemDiff } from "../src/elevation/healpixdemdiff.ts";
 
@@ -90,7 +90,7 @@ for (let n = 0; n < 12 * 4 ** ORDERS[0]; n++) if (!SHARD || n % SHARD[1] === SHA
 const key = rel => { const m = /^Norder(\d+)\/Dir\d+\/Npix(\d+)/.exec(rel); return +m[1] * 2 ** 40 + +m[2]; };
 written.sort((a, b) => key(a) - key(b));
 const bytes = Object.values(perOrder).reduce((s, o) => s + o.bytes, 0);
-fs.writeFileSync(path.join(OUT, SHARD ? `index-part${SHARD[0]}.json` : "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), source: `${IDX.source}（段飛ばし・段 ${ORDERS.join("/")}・刻み ${UNITS.map(e => 2 ** e).join("/")} m）`, attribution: IDX.attribution, kind: "raster-dem", format: "hpxd", encoding: "hpxd-v3", width: W, minOrder: ORDERS[0], rootOrder: ORDERS[0], maxOrder: ORDERS.at(-1), orderStep: STEP, units: Object.fromEntries(ORDERS.map((k, i) => [k, 2 ** UNITS[i]])), box: IDX.box, orders: perOrder, bytes, tiles: written }) + "\n");
+fs.writeFileSync(path.join(OUT, SHARD ? `index-part${SHARD[0]}.json` : "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), ellipsoid: hpxEllipsoid(), source: `${IDX.source}（段飛ばし・段 ${ORDERS.join("/")}・刻み ${UNITS.map(e => 2 ** e).join("/")} m）`, attribution: IDX.attribution, kind: "raster-dem", format: "hpxd", encoding: "hpxd-v3", width: W, minOrder: ORDERS[0], rootOrder: ORDERS[0], maxOrder: ORDERS.at(-1), orderStep: STEP, units: Object.fromEntries(ORDERS.map((k, i) => [k, 2 ** UNITS[i]])), box: IDX.box, orders: perOrder, bytes, tiles: written }) + "\n");
 console.log(`[hpxd3] ${written.length} 枚・${(bytes / 1e6).toFixed(1)} MB・${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
 for (const k of Object.keys(perOrder).sort((a, b) => a - b)) console.log(`  Norder ${k}：${perOrder[k].tiles} 枚・${(perOrder[k].bytes / 1e6).toFixed(1)} MB・1 枚平均 ${(perOrder[k].bytes / perOrder[k].tiles / 1e3).toFixed(1)} KB`);
 // 読み戻し：祖先から順に復号し、元との差が刻みの半分以内か

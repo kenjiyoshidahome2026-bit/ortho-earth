@@ -8,6 +8,7 @@
 import earcut from "earcut";
 import { hasZoom, exprZoomKey } from "./extrude-ml.ts";
 import type { EvalIn } from "./extrude-ml.ts";   // ズームの鍵は geojson の押し出しと共用（純関数）
+import { ELL_AXIS_RATIO } from "@ortho-earth/core/ellipsoid";   // 地図の楕円体の b/a（既定 WGS84・GRS80 も選べる）
 
 /** タイルの番地 */
 export interface TileXYZ { z: number; x: number; y: number }
@@ -22,7 +23,7 @@ export interface VtMesh { pos: Float32Array; nrm: Int8Array; idx: Uint32Array; u
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const MAX_RINGS = 500;              // MapLibre と同じ（穴の多すぎる面は小さい穴から捨てる）
-const ELL_RAX = 1 - 1 / 298.257223563;   // b/a（?ell=1 の β 単位球＝meshdecode と同じ分解）
+const ELL_RAX = ELL_AXIS_RATIO;   // b/a（?ell=1 の β 単位球＝meshdecode と同じ分解）
 
 // 符号付き面積（×2・タイル座標＝x 右・y 下のまま）。輪は開いた平坦列 [x0,y0,x1,y1,…]
 export function ringArea2(r: ArrayLike<number>): number {

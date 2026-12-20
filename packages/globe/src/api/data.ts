@@ -17,6 +17,7 @@ import type { Bbox, CellsLayerHandle, DataLayerHandle, MapLibreLayer, OverlayHan
 import type { DataDeps, DataLive, DataReturn, FsFollowEntry, Installing, IntakeCtx } from "../types/install.ts";
 import type { DataApi, GlobeMap } from "../types/map.ts";
 import type { UserSource } from "../types/scope.ts";
+import { ELL_AXIS_RATIO } from "@ortho-earth/core/ellipsoid";   // 地図の楕円体の b/a（既定 WGS84・GRS80 も選べる）
 
 /** map.addThree の three を省いた時の three.js（jsDelivr・globe の devDependency と同じ版・r180〜＝深度で隠れる） */
 export const DEFAULT_THREE_URL = "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js";
@@ -209,7 +210,7 @@ export function installData(map: Installing<DataApi>, live: DataLive, {
 		live.annoCtl?.clear(); gint.clearUserGint(); live.columnarCtl?.remove(); live.columnarCtl = null;
 		const m = await import("../columnar/index.ts");
 		const color = new URLSearchParams(location.search).get("color");   // ?color=<数値列>＝色分けの初期列（状況表示の select でも替えられる）
-		try { live.columnarCtl = await m.createColumnarView(map, src, { name, color, signal: ac.signal, t: tr(), workerFactory: hostWorker, rAx: ELL_ON ? 1 - 1 / 298.257223563 : 1, perf: !!(opts as { perf?: unknown }).perf || new URLSearchParams(location.search).get("perf") === "1", ...o }); }
+		try { live.columnarCtl = await m.createColumnarView(map, src, { name, color, signal: ac.signal, t: tr(), workerFactory: hostWorker, rAx: ELL_ON ? ELL_AXIS_RATIO : 1, perf: !!(opts as { perf?: unknown }).perf || new URLSearchParams(location.search).get("perf") === "1", ...o }); }
 		catch (err) {   // 文面は gadget の t()（トーストへ）。zstd＝ブラウザに解凍器が無い時の言い換え
 			console.error("[columnar] view failed", name, err);
 			if (/zstd/i.test((err as Error | null)?.message || "")) throw new Error(tr()("zstd-compressed GeoParquet cannot be read in a browser (re-write it with gzip or snappy)."));
@@ -257,7 +258,7 @@ export function installData(map: Installing<DataApi>, live: DataLive, {
 	// 公開の口（1.4.0〜）：map.addColumnar(src, opts) → 列チャンク層の手綱（setPaint/setFilter/setVisible/query/on/remove）。src＝URL・File・ArrayBuffer・GeoPBF
 	map.addColumnar = async (src, o = {}) => {
 		const m = await import("../columnar/index.ts");
-		return m.createColumnarView(map, src, { t: tr(), workerFactory: hostWorker, rAx: ELL_ON ? 1 - 1 / 298.257223563 : 1, status: false, ...o });
+		return m.createColumnarView(map, src, { t: tr(), workerFactory: hostWorker, rAx: ELL_ON ? ELL_AXIS_RATIO : 1, status: false, ...o });
 	};
 	// three.js を render worker の中で描く口（deck.gl 差分 PR-3・2026-10-11・gadgets/three-draw.ts・手引き＝THREE.md）：
 	//   map.addThree({ three: URL（three.module.js・利用者が持ち込む＝repo の依存にしない・省略＝jsDelivr の DEFAULT_THREE_URL）, addons: URL（three/examples/jsm/・省略＝three から推す）,

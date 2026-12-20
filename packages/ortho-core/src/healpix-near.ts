@@ -4,6 +4,7 @@
 //   ・円の被覆は 2 通り：窓（点の周りの正方形を面の外へ伸ばし、はみ出しを hpxWrap で隣の面へ畳む＝半径が小さい時）と、上から（基底 12 面から四分木を下る＝半径が大きい時）
 //   ・点の索引＝鍵で並べた配列＋二分探索（どの段のどのセルも連続区間）。k 近傍＝四分木を「あり得る最小の距離」の小さい順にたどる（面の境の処理は要らない）
 // 取りこぼさないための物差し（面内の座標 1 が地面で何 m か）は実測の定数（HPX_SCALE_MIN_M／MAX_M）。tests/healpix-near.mjs が測り直して守る。
+import { ELLIPSOID } from "./ellipsoid.ts";
 import { lonLatToXYF, xyfToLonLat, lonLatToNest, hpxWrap, nestOf, cellOf, type HpxCell } from "./healpix.ts";
 
 /** 鍵の段（面 4 bit＋Morton 28 bit＝32 bit ちょうど） */
@@ -13,7 +14,7 @@ export const HPX_SCALE_MIN_M = 4.159e6;
 /** 同じく上限＝実測 10,213,051 × 1.005。order k のセルの中心から隅までは これ×√½÷2^k 以下 */
 export const HPX_SCALE_MAX_M = 1.0265e7;
 
-const A = 6378137, F = 1 / 298.257223563, E2 = F * (2 - F), D2R = Math.PI / 180;
+const A = ELLIPSOID.a, F = ELLIPSOID.f, E2 = F * (2 - F), D2R = Math.PI / 180;
 /** 経緯度（度・測地緯度・楕円体面上） → ECEF（m） */
 export function hpxEcef(lon: number, lat: number, out: { [i: number]: number } = [0, 0, 0]): { [i: number]: number } {
 	const s = Math.sin(lat * D2R), c = Math.cos(lat * D2R), N = A / Math.sqrt(1 - E2 * s * s);

@@ -45,6 +45,7 @@ import type { GlobeCam } from "../types/scope.ts";
 import { insideUnit, type GeomOut } from "../geom-tile.ts";
 import type { MemLedger } from "./membudget.ts";
 import { planesOf } from "../frustum.ts";   // mvp → 視錐台の 6 面（copc と同じ 1 本）
+import { ELL_AXIS_RATIO } from "@ortho-earth/core/ellipsoid";   // 地図の楕円体の b/a（既定 WGS84・GRS80 も選べる）
 
 /** タイルの content（読む欄だけ） */
 interface ContentJson { uri?: string; url?: string; metadata?: MetadataEntityJson; group?: number }
@@ -179,14 +180,14 @@ export interface Tiles3DEnv {
 	lowMem?: boolean; signal?: AbortSignal; requester?: Requester | null; ell?: boolean;
 }
 
-const RAX = 1 - 1 / 298.257223563;   // b/a（楕円体表示の世界＝β 単位球 × S＝diag(1, b/a, 1)・S は mvp が畳む）
+const RAX = ELL_AXIS_RATIO;   // b/a（楕円体表示の世界＝β 単位球 × S＝diag(1, b/a, 1)・S は mvp が畳む）
 const R2D = 180 / Math.PI;
 const I4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const m4mul = (a: ArrayLike<number>, b: ArrayLike<number>) => { const o = new Array<number>(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3]; return o; };
 const m4pt = (m: ArrayLike<number>, v: ArrayLike<number>) => [m[0]*v[0] + m[4]*v[1] + m[8]*v[2] + m[12], m[1]*v[0] + m[5]*v[1] + m[9]*v[2] + m[13], m[2]*v[0] + m[6]*v[1] + m[10]*v[2] + m[14]];
 const m4vec = (m: ArrayLike<number>, v: ArrayLike<number>) => [m[0]*v[0] + m[4]*v[1] + m[8]*v[2], m[1]*v[0] + m[5]*v[1] + m[9]*v[2], m[2]*v[0] + m[6]*v[1] + m[10]*v[2]];
 const len = (v: ArrayLike<number>) => Math.hypot(v[0], v[1], v[2]);
-function ecef2geo(x: number, y: number, z: number) {   // meshdecode と同じ（Newton 2 回）
+function ecef2geo(x: number, y: number, z: number) {   // meshdecode と同じ（Newton 2 回）。3D Tiles の ECEF は仕様で WGS84＝地図の楕円体（GRS80 も選べる）によらず WGS84 で解く
 	const a = 6378137, e2 = 0.00669437999014, p = Math.hypot(x, y), lon = Math.atan2(y, x);
 	let lat = Math.atan2(z, p * (1 - e2)), h = 0;
 	for (let i = 0; i < 2; i++) { const s = Math.sin(lat), N = a / Math.sqrt(1 - e2 * s * s); h = p / Math.cos(lat) - N; lat = Math.atan2(z, p * (1 - e2 * N / (N + h))); }

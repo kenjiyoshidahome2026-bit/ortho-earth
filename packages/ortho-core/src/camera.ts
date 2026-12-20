@@ -1,6 +1,7 @@
 // 透視カメラ（チルト対応）。単位球ワールドで、対象地点(center)を注視する軌道カメラ。
 // pitch=0 で真上（従来の真俯瞰）、pitch>0 で地平へ傾く。bearing で方位回転。
 // この地図は常に地球儀＝平面メルカトルの変換は無い。z の目盛りは 256px 世界（WORLD_PX）＝MapLibre の z＋1。
+import { ELL_AXIS_RATIO } from "./ellipsoid.ts";
 import * as mat from "./mat.ts";
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 
@@ -75,8 +76,8 @@ export const WORLD_PX = 256;
 // r=1（球・既定）で全式がビット同値に退化する＝フラグ1本で新旧を往復でき、回帰面がゼロ。
 // 各実行文脈（main・render worker・mesh worker）は起動時に setEllipsoid を同値で呼ぶこと（init で搬送）。
 let R_AX = 1;   // b/a（球=1）。シェーダ側の dβ 補正は u_ellTrig=(0,…)＝球で厳密0（renderer が配る）
-/** WGS84 楕円体で立てる（全実行文脈で同値に呼ぶ）。 */
-export function setEllipsoid(on: boolean): void { R_AX = on ? 1 - 1 / 298.257223563 : 1; }
+/** 地図の楕円体（既定 WGS84・GRS80 も選べる＝ellipsoid.ts）で立てる（全実行文脈で同値に呼ぶ）。 */
+export function setEllipsoid(on: boolean): void { R_AX = on ? ELL_AXIS_RATIO : 1; }
 export const ellipsoidOn = (): boolean => R_AX !== 1;
 export const ellAxisRatio = (): number => R_AX;   // b/a（球=1）＝world＝S·β の S＝diag(1, b/a, 1)（断面の面を world で作って β へ移す・clip.js）
 export const worldRadiusM = (): 6371000 | 6378137 => R_AX === 1 ? 6371000 : 6378137;   // m→世界単位の換算半径（球＝従来値／楕円体＝a）

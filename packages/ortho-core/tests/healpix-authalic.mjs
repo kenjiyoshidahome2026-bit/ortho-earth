@@ -2,7 +2,9 @@
 // 守るもの＝①級数（healpix.ts の HPX_AUTH_FWD／INV）は定義の式 sin ξ＝q(φ)/q_p（Snyder 3-11・3-12）と同じ ②往復する
 // ③authalic の版では WGS84 の楕円体の上でセルの面積が全部同じ（geodetic の版では赤道と極で 1.35% 違う）④版の切り替えが効く所（面を決め打ちにした写し・
 // 標高の読み口・シェーダの JS 版・面の窓）が全部同じ版で動く ⑤束の目録の lat が版と違えば読み口が止める ⑥geodetic の版は元のまま
-import { setHpxAuthalic, hpxIsAuthalic, hpxLatMode, hpxLatMismatch, authalicLat, geodeticLatOfAuthalic, hpxLatToZ, hpxZToLat, lonLatToXYF, xyfToLonLat, lonLatToNest, hpxBoundary, hpxLatWgsl, hpxLatGlsl, HPX_AUTH_FWD } from "../src/healpix.ts";
+import { setHpxAuthalic, hpxIsAuthalic, hpxLatMode, hpxLatMismatch, authalicLat, geodeticLatOfAuthalic, hpxLatToZ, hpxZToLat, lonLatToXYF, xyfToLonLat, lonLatToNest, hpxBoundary, hpxLatWgsl, hpxLatGlsl, HPX_AUTH_FWD, HPX_AUTH_COEFS, hpxEllipsoid } from "../src/healpix.ts";
+import { ELLIPSOIDS, parseEllipsoidName } from "../src/ellipsoid.ts";
+import { execFileSync } from "node:child_process";
 import { hpxFaceWindow, hpxSplitFaces } from "../src/healpixvt.ts";
 import { hpxZ } from "../src/elevation/healpixread.ts";
 import { hpxTileUV } from "../src/ground-tile-col.ts";
@@ -14,6 +16,30 @@ const ok = (cond, msg) => { if (!cond) { console.error("✗", msg); fails++; } e
 const D2R = Math.PI / 180, A = 6378137, F = 1 / 298.257223563, E2 = F * (2 - F), E = Math.sqrt(E2), B = A * (1 - F);
 const q = s => (1 - E2) * (s / (1 - E2 * s * s) + Math.atanh(E * s) / E), QP = q(1);
 ok(!hpxIsAuthalic() && hpxLatMode() === "geodetic", "既定の版は geodetic（今の本番の束）");
+ok(hpxEllipsoid() === "WGS84" && HPX_AUTH_FWD === HPX_AUTH_COEFS.WGS84.fwd, "既定の楕円体は WGS84（ORTHO_ELLIPSOID が無い時）");
+
+// ⑦ 楕円体ごとの係数（WGS84・GRS80）＝それぞれの楕円体の定義の式と同じ・2 つの差は地面で 1 mm 未満（2026-12-20・GRS80 も選べる）
+for (const name of ["WGS84", "GRS80"]) {
+	const { f } = ELLIPSOIDS[name], e2 = f * (2 - f), e = Math.sqrt(e2), qq = s => (1 - e2) * (s / (1 - e2 * s * s) + Math.atanh(e * s) / e), qp = qq(1), c = HPX_AUTH_COEFS[name];
+	const sr = (k, a) => a + k[0] * Math.sin(2 * a) + k[1] * Math.sin(4 * a) + k[2] * Math.sin(6 * a) + k[3] * Math.sin(8 * a);
+	let w = 0, wr = 0;
+	for (let i = -8990; i <= 8990; i++) {
+		const p = i / 100 * D2R, v = qq(Math.sin(p)) / qp, ex = Math.atan2(v, Math.sqrt((1 - v) * (1 + v)));
+		w = Math.max(w, Math.abs(sr(c.fwd, p) - ex)); wr = Math.max(wr, Math.abs(sr(c.inv, sr(c.fwd, p)) - p));
+	}
+	ok(w < 5e-13 && wr < 5e-13, `${name}：級数は定義の式と同じ（最大差 ${w.toExponential(1)} rad・往復 ${wr.toExponential(1)} rad）`);
+}
+{
+	let w = 0; for (let i = 0; i <= 9000; i++) { const p = i / 100 * D2R, d = (k, a) => k[0] * Math.sin(2 * a) + k[1] * Math.sin(4 * a) + k[2] * Math.sin(6 * a) + k[3] * Math.sin(8 * a); w = Math.max(w, Math.abs(d(HPX_AUTH_COEFS.WGS84.fwd, p) - d(HPX_AUTH_COEFS.GRS80.fwd, p))); }
+	ok(w * 6378137 < 1e-3 && w > 0, `WGS84 と GRS80 の等積緯度の差は最大 ${(w * 6378137 * 1000).toFixed(3)} mm（束はどちらで読んでも同じ）`);
+	ok(ELLIPSOIDS.GRS80.a === ELLIPSOIDS.WGS84.a && Math.abs(ELLIPSOIDS.GRS80.b - ELLIPSOIDS.WGS84.b) < 2e-4, `極半径の差 ${((ELLIPSOIDS.GRS80.b - ELLIPSOIDS.WGS84.b) * 1000).toFixed(3)} mm`);
+	ok(parseEllipsoidName("grs 80") === "GRS80" && parseEllipsoidName("WGS 1984") === "WGS84" && parseEllipsoidName("bessel") === null, "楕円体の名前の書き方");
+	const run = env => execFileSync(process.execPath, ["--input-type=module", "-e", `import { hpxEllipsoid, HPX_AUTH_FWD, HPX_AUTH_COEFS } from ${JSON.stringify(new URL("../src/healpix.ts", import.meta.url).href)}; import { ELL_AXIS_RATIO } from ${JSON.stringify(new URL("../src/ellipsoid.ts", import.meta.url).href)}; console.log(hpxEllipsoid(), HPX_AUTH_FWD === HPX_AUTH_COEFS[hpxEllipsoid()].fwd, ELL_AXIS_RATIO);`], { env: { ...process.env, ...env } }).toString().trim().split(" ");
+	const g = run({ ORTHO_ELLIPSOID: "GRS80" });
+	ok(g[0] === "GRS80" && g[1] === "true" && +g[2] === 1 - 1 / 298.257222101, "ORTHO_ELLIPSOID=GRS80 で GRS80 の係数と b/a になる");
+	let threw = false; try { execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(new URL("../src/ellipsoid.ts", import.meta.url).href)})`], { env: { ...process.env, ORTHO_ELLIPSOID: "bessel" }, stdio: "pipe" }); } catch { threw = true; }
+	ok(threw, "知らない楕円体の名前は止める");
+}
 
 // ① 級数 ＝ 定義の式
 {

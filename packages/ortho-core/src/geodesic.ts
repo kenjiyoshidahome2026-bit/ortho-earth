@@ -1,4 +1,4 @@
-// WGS84 測地線（段階A＝計測値だけ楕円体）。表示は単位球のまま、利用者へ見せる「数字」だけ本物にする。
+// 楕円体（既定 WGS84・GRS80 も選べる＝ellipsoid.ts）の測地線（段階A＝計測値だけ楕円体）。表示は単位球のまま、利用者へ見せる「数字」だけ本物にする。
 // 依存ゼロの純関数＝Node ハーネス（tests/geodesic.mjs）でそのまま検証できる。
 // - 距離 geodesicDistance: Vincenty 逆解（収束時 0.5mm 級）。近対蹠（≈179.4°超＝日本域の計測ではまず出ない）
 //   だけ収束しないので authalic 球の haversine へ退避（誤差 <0.6%・有限値を返すことを優先）。
@@ -10,10 +10,12 @@
 //   東京–大阪–札幌で −7.4%、100km の三角形で −0.37% だった（2026-09-25 交代）。
 // - 曲率半径 N/M: 卯酉線 N(φ)＝東西の m/px 換算（スケールバー・印刷縮尺）、子午線 M(φ)＝南北。
 //   東西と南北で最大0.5%違う（φ=35°: N≈6385.2km・M≈6356.4km）＝バーは横置き＝東西の N を使う。
+import { ELLIPSOID } from "./ellipsoid.ts";
 const D2R = Math.PI / 180;
-const A = 6378137, F = 1 / 298.257223563;               // WGS84 長半径・扁平率
+const A = ELLIPSOID.a, F = ELLIPSOID.f;               // 地図の楕円体（既定 WGS84・GRS80 も選べる＝ellipsoid.ts）の長半径・扁平率
 const B = A * (1 - F), E2 = F * (2 - F), E = Math.sqrt(E2);
 
+/** 計測に使う楕円体の定数（名前は昔のまま＝中身は地図の楕円体・既定 WGS84・ORTHO_ELLIPSOID=GRS80 なら GRS80） */
 export const WGS84: { a: number; b: number; f: number; e2: number } = { a: A, b: B, f: F, e2: E2 };
 
 // authalic（等積）緯度の道具立て：q(φ) と q_p。sin(β_authalic) = q/q_p、R_A² = a²·q_p/2。

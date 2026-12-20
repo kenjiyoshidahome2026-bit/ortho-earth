@@ -824,7 +824,7 @@ export interface OverlayFrameApi {
 	time: number; clock: { sim: number; wall: number; rate: number } | null;
 	/** シーンの深度（1.2.0〜・#47）。申し出たオーバーレイがある時だけ・LOW_MEM では null */
 	depth: OverlayDepth | null;
-	/** 楕円体表示の b/a（#43）。球＝1・楕円体＝1−1/298.257223563。自前で経緯度から位置を組むオーバーレイは、測地緯度 φ を
+	/** 楕円体表示の b/a（#43）。球＝1・楕円体＝1−f（地図の楕円体の扁平率・既定 WGS84＝1/298.257223563・GRS80 も選べる）。自前で経緯度から位置を組むオーバーレイは、測地緯度 φ を
 	 *  β（tanβ＝rAx·tanφ）に直した単位球の点に置く（camState.mvp が S＝diag(1, rAx, 1) を畳む）。project／projectH を使う物は気にしなくてよい */
 	rAx: number;
 	/** 生の標高（m・地形から同期・地形が無ければ 0）。自前で頂点を組むオーバーレイ（scene・splat・列チャンク層のドレープ）が持ち上げに使う（src/renderworker.js） */

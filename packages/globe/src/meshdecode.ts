@@ -20,6 +20,7 @@ import { featureSetOf, featureIdsOf, featureTextureOf, decodePropertyTables, bat
 import type { GltfPlace, GltfRig, SkinSeg } from "./gltf-anim.ts";
 import type { GltfMeta, RawGltf } from "./gltf-meta.ts";   // GltfMeta＝globe.d.ts の写し（worker から読まれる頁は globe.d.ts を引けない）
 import type { FeaturePrimitive, MeshFeatures, PropertyTable, StructuralMetadata } from "./mesh-features.ts";
+import { ELL_AXIS_RATIO } from "@ortho-earth/core/ellipsoid";   // 地図の楕円体の b/a（既定 WGS84・GRS80 も選べる）
 
 // ── 型（loaders.gl の postProcessGLTF 後の glTF・Tiles3DLoader のタイル＝読む欄だけ）──
 /** 頂点属性・index の数列 */
@@ -225,7 +226,7 @@ export function maskNOf(bbox: ArrayLike<number> | null | undefined): number {
 const LOD_H = [0, 3, 6, 12, 24, 48];   // LOD段の高さ閾値(m)。renderer が「画面上1px未満の建物」を先頭countの打ち切りで捨てる
 let TILE_CONCURRENCY = 8;   // バッチ内のタイル並行fetch/デコード数。直列だと往復レイテンシが積み上がり支配的になる。
 let ELL = false, EARTH_W = 6371000;   // 楕円体モード（?ell=1）＝β単位球×a（meshworker と同じ分解）。既定は球
-const ELL_RAX = 1 - 1 / 298.257223563;   // b/a
+const ELL_RAX = ELL_AXIS_RATIO;   // b/a
 let EXCLUDE: Set<string> | null = null;   // 捨てる gml_id（plateau-exclude.json の全セットぶん）
 /** 橋梁の区境の重複を外す（焼き・2026-12-14）：区境の橋は隣の区のデータにも同じ物（同じ gml_id・同じ位置）が入っている＝両方描くと重なってちらつく。
  *  skip＝既に焼いた gml_id（その三角形を捨てる）・seen＝このバッチで出した gml_id を足す（呼び手が球・楕円体の両方を焼いた後に skip へ移す）。 */

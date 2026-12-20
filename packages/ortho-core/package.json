@@ -40,6 +40,7 @@
 		"./hpxground-remote": "./src/hpxground-remote.ts",
 		"./hpxdem": "./src/elevation/hpxdem.ts",
 		"./camera": "./src/camera.ts",
+		"./ellipsoid": "./src/ellipsoid.ts",
 		"./clip": "./src/clip.ts",
 		"./depthout": "./src/depthout.ts",
 		"./postfx": "./src/postfx.ts",

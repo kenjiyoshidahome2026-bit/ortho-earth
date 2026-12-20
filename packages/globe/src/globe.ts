@@ -112,6 +112,7 @@ import type { WorldContent } from "./gint/worldcontent.ts";
 import type { MeshManager, MeshProgressTap } from "./mesh/manager.ts";
 import type { MapTheme } from "./palettes.ts";
 import type { LayerState } from "./themes.ts";
+import { ellipsoidName } from "@ortho-earth/core/ellipsoid";   // 地図の楕円体（既定 WGS84・GRS80 も選べる）
 
 // app.js 持参のUI辞書（ja文字列がキー・未訳はjaのまま出る）。ガジェット各自の辞書は各ファイル冒頭に。
 const t: GlobeScope["t"] = tr();
@@ -694,7 +695,7 @@ const ellDec = ellipsoidMode({ opt: opts.ellipsoid ?? "auto", search: location.s
 if (ELL_PAGE && ELL_PAGE.ell !== ellDec.ell) console.warn(`[geo] this page already renders the ${ELL_PAGE.ell ? "ellipsoid" : "sphere"} (${ELL_PAGE.why}); this map follows it instead of ${ellDec.why}`);
 ELL_PAGE ??= ellDec;
 const ELL_ON: GlobeScope["ELL_ON"] = ELL_PAGE.ell;
-console.log(`[geo] world=${ELL_ON ? "WGS84 ellipsoid (beta-sphere x S)" : "sphere 6371km"} (${ELL_PAGE.why}; ?ell=1 / ?ell=0 to override; measurement always WGS84)`);   // 実機切り分けの計器（スクショのコンソールで世界が判る・走らせ台 ui-runner が読む）
+console.log(`[geo] world=${ELL_ON ? `${ellipsoidName()} ellipsoid (beta-sphere x S)` : "sphere 6371km"} (${ELL_PAGE.why}; ?ell=1 / ?ell=0 to override; measurement always ${ellipsoidName()})`);   // 実機切り分けの計器（スクショのコンソールで世界が判る・走らせ台 ui-runner が読む）
 setEllipsoid(ELL_ON);
 const EARTH_M: GlobeScope["EARTH_M"] = worldRadiusM();
 // 地形の誇張（setTerrain／opts.terrain の exaggeration・本人裁定 2026-10-24＝指定した時だけ）。既定 1＝実スケール。render worker へは "terrainExag" で渡す（init の材料は常に 1）

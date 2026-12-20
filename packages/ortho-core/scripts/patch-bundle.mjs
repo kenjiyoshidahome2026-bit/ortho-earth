@@ -15,7 +15,7 @@ import { openPMTiles } from "./lib/pm-read.mjs";
 import { createFaceWriter, openPm } from "./lib/pm-face-writer.mjs";
 import { openPart } from "./lib/face-part.mjs";
 import { tileIdToZxy, zxyToTileId } from "../../geopbf/src/convert/pmtiles.ts";
-import { nestOf, cellOf, hpxLatMode } from "../src/healpix.ts";
+import { nestOf, cellOf, hpxLatMode, hpxEllipsoid } from "../src/healpix.ts";
 
 const opt = k => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const LIVE = opt("live"), NEW = opt("new"), FACE = +opt("face"), OUT = opt("out"), PREV = opt("prev"), PARTS = (opt("parts") ?? "").split(",").filter(Boolean);
@@ -81,7 +81,7 @@ for (const f of prevIdx?.faces ?? []) if (f.face !== FACE) { if (path.resolve(PR
 if (R) faces.push({ face: FACE, file, tiles: R.tiles, bytes: R.bytes });
 faces.sort((a, b) => a.face - b.face);
 const cells = [...(prevIdx?.cover?.cells ?? []).filter(n => cellOf(order, n).face !== FACE), ...keys.map(id => { const [z, x, y] = tileIdToZxy(id); return nestOf(z, FACE, x, y); })].sort((a, b) => a - b);
-const idx = { made: new Date().toISOString(), lat: hpxLatMode(), attribution: liveMeta.attribution || undefined, layers, format: "mlt", minOrder: order, maxOrder: order, extent,
+const idx = { made: new Date().toISOString(), lat: hpxLatMode(), ellipsoid: hpxEllipsoid(), attribution: liveMeta.attribution || undefined, layers, format: "mlt", minOrder: order, maxOrder: order, extent,
 	replaces: layers, cover: { order, cells }, faces, tiles: faces.reduce((s, f) => s + f.tiles, 0), bytes: faces.reduce((s, f) => s + f.bytes, 0) };
 fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify(idx) + "\n");
 console.error(`済み：升 ${cells.length}（中身 ${idx.tiles}・消す ${cells.length - idx.tiles}）・${(idx.bytes / 1e6).toFixed(2)} MB・面 ${faces.map(f => f.face).join(",")}・${sec()} 秒`);

@@ -5,7 +5,7 @@
 // 規約：
 //   ・φ＝東経（ラジアン）・z＝sin(緯度)。この緯度は 2 通り（下の「緯度の版」）：
 //       geodetic＝測地緯度をそのまま（2026-12-07 までに焼いた束。WGS84 の上のセルの面積は赤道と極で 1.35% 違う）
-//       authalic＝等積緯度 ξ（sin ξ＝q(φ)/q_p）。WGS84 の楕円体の上で全部のセルが同じ面積になる＝本当の等積（2026-12-08・Kenji「真の等積にしよう。楕円体が宇宙との違い」）
+//       authalic＝等積緯度 ξ（sin ξ＝q(φ)/q_p）。地図の楕円体（既定 WGS84・GRS80 も選べる＝ellipsoid.ts）の上で全部のセルが同じ面積になる＝本当の等積（2026-12-08・Kenji「真の等積にしよう。楕円体が宇宙との違い」）
 //     経緯度を受ける・返す関数（lonLatToXYF・xyfToLonLat など）の緯度はいつも測地緯度。版で変わるのは z との行き来だけ（hpxLatToZ・hpxZToLat）。
 //   ・面（face 0..11）は単位正方形。面内の座標 (x, y) ∈ [0,1)＝ x は HEALPix の ix の軸（北東へ増える）・y は iy の軸（北西へ増える）。
 //     セルの隅＝南 (0,0)・東 (1,0)・西 (0,1)・北 (1,1)。
@@ -13,6 +13,9 @@
 //   ・タイルの中の画素（幅 W＝2 の冪・列 col・行 row・行優先）＝ x = (ix + (col+0.5)/W) / 2^k・y = (iy + (row+0.5)/W) / 2^k。
 //     ＝画素 (col,row) はちょうど order k+log2(W) の NESTED セル face·4^(k+w) ＋ interleave(ix·W+col, iy·W+row)。
 //     子 i（0..3）は列 (i&1)·W/2・行 (i>>1)·W/2 から始まる。
+import { ellipsoidName, type EllipsoidName } from "./ellipsoid.ts";
+export { ellipsoidName as hpxEllipsoid } from "./ellipsoid.ts";
+
 const D2R = Math.PI / 180, R2D = 180 / Math.PI, TWO_PI = 2 * Math.PI;
 const JRLL = [2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4], JPLL = [1, 3, 5, 7, 0, 2, 4, 6, 1, 3, 5, 7];
 
@@ -34,13 +37,22 @@ export function hpxLatMismatch(lat: unknown): string | null {
 	const have = lat === "authalic" ? "authalic" : "geodetic", want = hpxLatMode();
 	return have === want ? null : `EqualTiles: this bundle is baked with ${have} latitude but this build reads ${want} latitude`;
 }
-// 等積緯度 ξ ⇄ 測地緯度 φ（WGS84）。定義は sin ξ＝q(φ)/q_p・q(φ)＝(1−e²)[sinφ/(1−e² sin²φ) ＋ atanh(e sinφ)/e]（Snyder 1987 式 3-11・3-12）。
+// 等積緯度 ξ ⇄ 測地緯度 φ（地図の楕円体＝既定 WGS84・ellipsoid.ts）。定義は sin ξ＝q(φ)/q_p・q(φ)＝(1−e²)[sinφ/(1−e² sin²φ) ＋ atanh(e sinφ)/e]（Snyder 1987 式 3-11・3-12）。
 // 使うのは sin の級数 4 項（定義の式を数値で展開した係数＝tests/healpix-authalic.mjs が定義の式と突き合わせる・差 2×10⁻¹³ rad＝1 µm 未満・往復は 10⁻¹³ 度）。
 // 級数にする訳＝極の際で桁が落ちない（asin(q/q_p) は極で落ちる）・Python（焼き器）と WGSL（f32）へ同じ式のまま写せる。
-/** ξ − φ＝Σ HPX_AUTH_FWD[k]·sin(2(k+1)φ)（rad） */
-export const HPX_AUTH_FWD: readonly number[] = [-0.0022392098386785, 0.0000021308606512693746, -2.5592576170105476e-9, 3.3701305628530044e-12];
-/** φ − ξ＝Σ HPX_AUTH_INV[k]·sin(2(k+1)ξ)（rad） */
-export const HPX_AUTH_INV: readonly number[] = [0.0022392089963541137, 0.000002883197804937909, 5.086220665351937e-9, 1.0201876552175052e-11];
+// 係数は楕円体ごと（ellipsoid.ts・既定 WGS84・GRS80 も選べる 2026-12-20）。GRS80 の係数は定義の式を 30 桁でフーリエ展開した値（tests/healpix-authalic.mjs が定義と突き合わせる）。
+// WGS84 と GRS80 の差は最大 1.1×10⁻¹¹ rad＝地面で 0.07 mm＝束はどちらで読んでも同じ。
+/** 楕円体ごとの級数の係数 */
+export const HPX_AUTH_COEFS: Readonly<Record<EllipsoidName, { fwd: readonly number[]; inv: readonly number[] }>> = {
+	WGS84: { fwd: [-0.0022392098386785, 0.0000021308606512693746, -2.5592576170105476e-9, 3.3701305628530044e-12],
+		inv: [0.0022392089963541137, 0.000002883197804937909, 5.086220665351937e-9, 1.0201876552175052e-11] },
+	GRS80: { fwd: [-0.002239209849674468, 2.130860672252004e-6, -2.559257724119757e-9, 3.3701965917368893e-12],
+		inv: [0.0022392090073499824, 2.883197833177681e-6, 5.086220814938956e-9, 1.0201812520745118e-11] },
+};
+/** ξ − φ＝Σ HPX_AUTH_FWD[k]·sin(2(k+1)φ)（rad）。いまの楕円体の係数 */
+export const HPX_AUTH_FWD: readonly number[] = HPX_AUTH_COEFS[ellipsoidName()].fwd;
+/** φ − ξ＝Σ HPX_AUTH_INV[k]·sin(2(k+1)ξ)（rad）。いまの楕円体の係数 */
+export const HPX_AUTH_INV: readonly number[] = HPX_AUTH_COEFS[ellipsoidName()].inv;
 // sin 2a・4a・6a・8a を sin 2a と cos 2a の 2 回から倍角で（2026-12-18・M1 の worker で 3.6%＝基図の頂点ごとに 4 回 sin を引いていた。差は 1e-16 rad ほど）
 const ser = (c: readonly number[], a: number): number => {
 	const s2 = Math.sin(2 * a), c2 = Math.cos(2 * a), s4 = 2 * s2 * c2, c4 = 1 - 2 * s2 * s2, s6 = s4 * c2 + c4 * s2, s8 = 2 * s4 * c4;

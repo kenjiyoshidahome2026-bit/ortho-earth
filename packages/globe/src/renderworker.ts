@@ -47,6 +47,7 @@ import type { Terrain, TerrainOptions, TerrainRenderer } from "@ortho-earth/core
 import type { Raster, RasterRenderer } from "@ortho-earth/core/raster";
 import type { ScenePortMessage, MergedScene } from "@ortho-earth/core/worker-msg";
 import type { OverlayHost, OverlayApi, LastOverlayFrame, OverlayModule, GroundGpu } from "./types/overlay.ts";   // 同一フレームのオーバーレイの契約
+import { ELL_AXIS_RATIO } from "@ortho-earth/core/ellipsoid";   // 地図の楕円体の b/a（既定 WGS84・GRS80 も選べる）
 
 // 起動の時間割（?hud=1 の boot 行・[boot] timeline）：印は epoch ms（performance.timeOrigin + now）＝main が自分の起点へ直す。
 // workerStart＝この worker の起点（new Worker の頃）・script＝この脚本の評価（＝worker.js と renderworker の取得・解析・評価が済んだ）。
@@ -256,7 +257,7 @@ function overlayFrame(camNow: CameraPose, depthFrame?: DepthFrame | null) {
 				// elevM(lon,lat)＝生の標高（m・地形から同期）・liftScale＝1m あたりの持ち上げ（pitch のフェード込み＝lift と同式）・terrainOn＝地形あり。列チャンク層のドレープ（#90 段 5）が頂点ごとに引く
 				api = { project: (lon: number, lat: number) => pr(lon, lat, 0), projectH: pr, clipH, dpr, W: W / dpr, H: H / dpr, time: clockNow(clockA), clock: clockA, depth,
 					elevM: terrain ? (lon: number, lat: number) => terrain!.sampleElev(lon, lat, camNow) || 0 : () => 0, liftScale: pf * elevBase, terrainOn: !!terrain,
-					rAx: ellipsoidOn() ? 1 - 1 / 298.257223563 : 1, clip: null };   // 断面（#111 段 3）＝自前で描くオーバーレイ向け（面・点の距離 m・負＝切られる）   // 楕円体表示の b/a（#43）＝自前で位置を組むオーバーレイは tanβ＝rAx·tanφ の β 単位球に置く（camState.mvp が S を畳む）。球＝1
+					rAx: ellipsoidOn() ? ELL_AXIS_RATIO : 1, clip: null };   // 断面（#111 段 3）＝自前で描くオーバーレイ向け（面・点の距離 m・負＝切られる）   // 楕円体表示の b/a（#43）＝自前で位置を組むオーバーレイは tanβ＝rAx·tanφ の β 単位球に置く（camState.mvp が S を畳む）。球＝1
 			}
 			// 断面（#111 段 4）＝そのオーバーレイの対象の面：記号（symbols）と集約（cluster）＝注記＝labels・それ以外（heatmap・模様・anno・地震…）＝vector
 			ovPl = /^(symbols|cluster)/.test(name) ? clipPlL : clipPlW;
@@ -1230,7 +1231,7 @@ function bakeMeshLift(dd: NonNullable<MeshItem["meshData"]>): void {
 		if (k <= 0) continue;
 		const h = sample(lon, lat) * elevBase * k;   // 単位球の長さ（m × 誇張/半径）＝VS の hE × F.elevP.x と同じ
 		if (h === 0) continue;
-		if (ell) { const p = lat * D2R, l = lon * D2R, cp = Math.cos(p); pos[j] += h * cp * Math.cos(l); pos[j + 1] += h * Math.sin(p) / (1 - 1 / 298.257223563); pos[j + 2] += h * cp * Math.sin(l); }   // 測地法線の β像（camera.ts ellNormal3D と同式）
+		if (ell) { const p = lat * D2R, l = lon * D2R, cp = Math.cos(p); pos[j] += h * cp * Math.cos(l); pos[j + 1] += h * Math.sin(p) / ELL_AXIS_RATIO; pos[j + 2] += h * cp * Math.sin(l); }   // 測地法線の β像（camera.ts ellNormal3D と同式）
 		else { pos[j] += h * x / len; pos[j + 1] += h * y / len; pos[j + 2] += h * z / len; }   // 球＝動径
 	}
 	cpuAcc.up += performance.now() - t0;   // HUD の wcpu(up) に載せる＝転送の山と同じ列

@@ -8,7 +8,7 @@
 //   HPX_AUTHALIC=1 node osm-walls.mjs --in=<geojsonl（LineString・properties に OSM のタグ）> --box=w,s,e,n --dem=<標高の束> --base=<建物の face{f}.pmtiles,…> --out=<dir> [--step=8] [--earth-west=108]
 //   → <dir>/Norder12/…mlt ＋ index.json。続けて pack-healpix-pmtiles.mjs → merge-lod2-incremental.mjs → assemble-face.mjs → patch-bundle.mjs
 import fs from "node:fs"; import path from "node:path"; import { register } from "node:module"; import earcut from "earcut"; import pc from "polygon-clipping";
-import { lonLatToNest, hpxPath, hpxLatMode, cellOf, nestOf } from "../../src/healpix.ts";
+import { lonLatToNest, hpxPath, hpxLatMode, hpxEllipsoid, cellOf, nestOf } from "../../src/healpix.ts";
 import { hpxTilePointLonLat } from "../../src/healpixvt.ts";
 import { createHpxDem, checkHpxDemIndex } from "../../src/elevation/hpxdem.ts";
 import { readHpxIndex } from "../../src/hpx-local.ts";
@@ -77,5 +77,5 @@ fs.rmSync(path.join(OUT, `Norder${ORDER}`), { recursive: true, force: true }); c
 for (const [n, ms] of tiles) { const rel = hpxPath(ORDER, n, "mlt"), fo = path.join(OUT, rel), b = encodeMltMeshLayer("buildings3d", EXTENT, ms, ms.map(m => m.ground)); fs.mkdirSync(path.dirname(fo), { recursive: true }); fs.writeFileSync(fo, b); list.push(rel); bytes += b.length; }
 if (!list.length) { console.error("壁が 1 つも無い"); process.exit(1); }
 const ATTR = "© OpenStreetMap contributors (ODbL)";
-fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), source: ATTR, attribution: ATTR, format: "mlt", layers: ["buildings3d"], covers: ["buildings"], minOrder: ORDER, maxOrder: ORDER, extent: EXTENT, zUnit: Z_UNIT_M, buildings: st.buildings, triangles: st.tris, tiles: list, bytes }) + "\n");
+fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), ellipsoid: hpxEllipsoid(), source: ATTR, attribution: ATTR, format: "mlt", layers: ["buildings3d"], covers: ["buildings"], minOrder: ORDER, maxOrder: ORDER, extent: EXTENT, zUnit: Z_UNIT_M, buildings: st.buildings, triangles: st.tris, tiles: list, bytes }) + "\n");
 console.log(JSON.stringify({ ways: rows.length, km: +km.toFixed(2), kmAssumedHeight: +kmDef.toFixed(2), boxes: st.buildings, tris: st.tris, tiles: list.length, cutPoints: cut, thin: thinN, thinKm: +thinKm.toFixed(1), kinds: Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, +v.toFixed(1)])), offFace: st.offFace }));
