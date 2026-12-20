@@ -29,7 +29,7 @@ import { csViewMat, csPackUniforms, CS_CU_HEAD } from "../csshader.ts";   // Ces
 import type { CsSpec, CsMeta } from "../csshader.ts";
 import { clockNow } from "@ortho-earth/ephem/clock";   // 共通の時計（#42）＝view.clock（{sim,wall,rate}）からその時刻。無ければ実時刻
 import { gmstAt, sunSubpoint } from "@ortho-earth/ephem/sun";   // 恒星時と太陽直下点の正本（solar と同じ式）
-import { elevCheapWgsl, lineDbgWgsl, FILL_WGSL, LINE_WGSL, GLOBE_WGSL, TERRAIN_WGSL, terrTileWgsl, BUILDING_WGSL, CONTOUR_WGSL, MESH_WGSL, MESH_LITE_WGSL, MESH_TEX_WGSL, MESH_SIL_WGSL, SKY_WGSL, OVERLAY_WGSL, RASTER_ATLAS_WGSL, ATLAS_FILL_WGSL,
+import { elevCheapWgsl, lineDbgWgsl, FILL_WGSL, LINE_WGSL, GLOBE_WGSL, TERRAIN_WGSL, terrTileWgsl, terrTileSolidWgsl, BUILDING_WGSL, CONTOUR_WGSL, MESH_WGSL, MESH_LITE_WGSL, MESH_TEX_WGSL, MESH_SIL_WGSL, SKY_WGSL, OVERLAY_WGSL, RASTER_ATLAS_WGSL, ATLAS_FILL_WGSL,
 	TERRAIN_SH_WGSL, FILL_SH_WGSL, LINE_SH_WGSL, BUILDING_SH_WGSL, MESH_SH_WGSL, MESH_TEX_SH_WGSL, GLOBE_SH_WGSL, BUILDING_CAST_WGSL, MESH_CAST_WGSL, MESH_TEX_CAST_WGSL, TERRAIN_CAST_WGSL, TERRAIN_CAST_NF_WGSL,
 	TERRAIN_CLIP_WGSL, MESH_CLIP_WGSL, MESH_TEX_CLIP_WGSL, FILL_CLIP_WGSL, LINE_CLIP_WGSL, BUILDING_CLIP_WGSL, GLOBE_CLIP_WGSL,
 	TERRAIN_SH_CLIP_WGSL, MESH_SH_CLIP_WGSL, MESH_TEX_SH_CLIP_WGSL, FILL_SH_CLIP_WGSL, LINE_SH_CLIP_WGSL, BUILDING_SH_CLIP_WGSL, GLOBE_SH_CLIP_WGSL,
@@ -68,7 +68,7 @@ import type { CameraPose, CameraState } from "../camera.ts";
 import type { WorldPal } from "../worldpal.ts";
 import type { ClockAnchor } from "@ortho-earth/ephem/clock";
 import type { ElevTileGrid } from "../elevation.ts";
-import { rtinGridMesh } from "../elevation/hpxrtin.ts";
+import { groundBlocks, groundMesh, GROUND_STEPS, type GroundBlocks } from "./groundmesh.ts";
 import { cellOf } from "../healpix.ts";
 import type { TerrainChunk, ChunkStats } from "../terrainlod.ts";
 import type { ShadowWindow, ShadowCascade } from "../shadow.ts";
@@ -642,7 +642,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	const lineXMod = mkMod(lineXWgsl(LINE_WGSL, "LINE_X"), "line");   // 基図の classic の線＝前後の点と旗・破線の距離を属性で（S-P1-1/3）
 	const globeMod = mkMod(GLOBE_WGSL, "globe");
 	const terrMod = mkMod(TERRAIN_WGSL, "terrain");
-	let terrTileMod: GPUShaderModule | null = null;
+	let terrTileMod: GPUShaderModule | null = null, terrTileSolidMod: GPUShaderModule | null = null;
 	const bldMod = mkMod(BUILDING_WGSL, "building");
 	const contMod = mkMod(CONTOUR_WGSL, "contour");
 	const plMod = mkMod(MESH_WGSL, "mesh");
@@ -808,9 +808,13 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 			terrain: () => pipe(terrMod, [{ arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }] }], dsTerrain, "fs", terrLayout),   // group(2)=気候場（全球ハイプソ）
 			// タイル単位の地面（EqualTiles の標高の RTIN・setGroundTile）＝頂点 (dlon, dlat, h)・(勾配 2, スカート)＋インスタンスごとのタイルの原点の差。モジュールは使う時に作る
 			terrTile: () => pipe(terrTileMod ??= mkMod(terrTileWgsl(TERRAIN_WGSL), "terrain"), [
-				{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },   // 揃った格子の角 (i, j, スカート)
-				{ arrayStride: 32, stepMode: "instance", attributes: [{ shaderLocation: 2, offset: 0, format: "float32x4" }, { shaderLocation: 3, offset: 16, format: "float32x4" }] },   // (タイルの原点 − 錨 2, スカートの深さ m, hBase)・(hStep, 標高の束の層, 0, 0)
+				{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },   // 塊の角 (i, j, スカート)
+				{ arrayStride: 32, stepMode: "instance", attributes: [{ shaderLocation: 2, offset: 0, format: "float32x4" }, { shaderLocation: 3, offset: 16, format: "float32x4" }] },   // (タイルの原点 − 錨 2, スカートの深さ m, hBase)・(hStep, 標高の束の層, 塊の左下の角 2)
 			], dsTerrain, "fs", terrTileLayout),
+			terrTileSolid: () => pipe(terrTileSolidMod ??= mkMod(terrTileSolidWgsl(terrTileWgsl(TERRAIN_WGSL)), "terrain"), [   // 画素を捨てず、重ねもしない版（標高 100 m 以上のタイル）
+				{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },   // 塊の角 (i, j, スカート)
+				{ arrayStride: 32, stepMode: "instance", attributes: [{ shaderLocation: 2, offset: 0, format: "float32x4" }, { shaderLocation: 3, offset: 16, format: "float32x4" }] },   // (タイルの原点 − 錨 2, スカートの深さ m, hBase)・(hStep, 標高の束の層, 塊の左下の角 2)
+			], dsTerrain, "fs", terrTileLayout, "none", { format }),
 			bld: () => pipe(bldMod, [
 				{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] },   // a_pos (dlon,dlat,hWorld)
 				{ arrayStride: 4, attributes: [{ shaderLocation: 1, offset: 0, format: "float32" }] },      // a_shade
@@ -3464,19 +3468,109 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		a[o + 8] = g ? g.color[0] : 1; a[o + 9] = g ? g.color[1] : 1; a[o + 10] = g ? g.color[2] : 1; a[o + 11] = 0;
 	}
 	// ── タイル単位の地面（EqualTiles の標高の RTIN・2026-12-02）──：1 枚＝頂点（24 B）と index。出す集合と「アトラスの地形を下げる量」は setGroundShow。
-	interface GroundTile { cn: number; hf: GPUTexture | null; hfN: number; hfBase: number; hfStep: number; hfA: GPUTexture | null; hfAN: number; hfABase: number; hfAStep: number; demOrder: number; relBG: GPUBindGroup | null; hl: number; hBase: number; hStep: number; face: number; ix: number; iy: number; order: number; nc: number; pt: GPUTexture; ptView: GPUTextureView; mesh: GroundGrid; /** 位置の格子の外接（origin からの度 [西, 南, 東, 北]）＝窓に掛かるか（reliefPlan） */ ext: number[]; skirtM: number; tex: GPUTexture; texView: GPUTextureView; bg: GPUBindGroup; count: number; origin: number[]; bytes: number; geo: GroundTileGeo; col: GroundCol | null }
-	/** 揃った格子の網（一辺の角の数 n ごとに 1 つ・全部のタイルで使い回す）：頂点＝(角の i, j, スカート 0/1) */
-	interface GroundGrid { vbo: GPUBuffer; ibo: GPUBuffer; count: number }
+	interface GroundTile { cn: number; hf: GPUTexture | null; hfN: number; hfBase: number; hfStep: number; hfA: GPUTexture | null; hfAN: number; hfABase: number; hfAStep: number; demOrder: number; relBG: GPUBindGroup | null; hl: number; hBase: number; hStep: number; face: number; ix: number; iy: number; order: number; nc: number; pt: GPUTexture; ptView: GPUTextureView; mesh: GroundGrid; blk: GroundBlocks; balls: Float64Array; ball: Float64Array; rects: Float64Array; /** 塊ごとの地面アトラスの窓（groundWindow の控え）と、それを選んだ時の gnd.key */ win: Uint8Array; winKey: string | null; /** 塊ごとに今使っている歩幅（GROUND_STEPS の番号） */ step: Uint8Array; skirt: boolean; hMin: number; /** 位置の格子の外接（origin からの度 [西, 南, 東, 北]）＝窓に掛かるか（reliefPlan） */ ext: number[]; skirtM: number; tex: GPUTexture; texView: GPUTextureView; bg: GPUBindGroup; origin: number[]; bytes: number; geo: GroundTileGeo; col: GroundCol | null }
+	/** 塊の網（groundmesh.ts・全部のタイルで使い回す）：頂点＝(角の i, j, スカート 0/1)・ranges＝歩幅ごとと、スカートの 4 辺 */
+	interface GroundGrid { vbo: GPUBuffer; ibo: GPUBuffer; count: number; ranges?: [number, number][] }
 	const groundGrids = new Map<string, GroundGrid>();
-	function groundGridOf(n: number, skirt: boolean): GroundGrid {
-		const key = `${n}/${skirt ? 1 : 0}`; let g = groundGrids.get(key);
+	function groundGridOf(K: number): GroundGrid {
+		const key = String(K); let g = groundGrids.get(key);
 		if (g) return g;
-		const m = rtinGridMesh(n, skirt), v = new Float32Array(m.nVert * 3);
-		for (let i = 0; i < m.nVert; i++) { v[3 * i] = m.xy[2 * i]; v[3 * i + 1] = m.xy[2 * i + 1]; v[3 * i + 2] = m.skirt[i]; }
-		const vbo = device.createBuffer({ size: v.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }), ibo = device.createBuffer({ size: m.tri.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
-		device.queue.writeBuffer(vbo, 0, v); device.queue.writeBuffer(ibo, 0, m.tri.buffer, m.tri.byteOffset, m.tri.byteLength);
-		groundGrids.set(key, g = { vbo, ibo, count: m.tri.length });
+		const m = groundMesh(K), vbo = device.createBuffer({ size: m.vert.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }), ibo = device.createBuffer({ size: m.tri.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+		device.queue.writeBuffer(vbo, 0, m.vert.buffer); device.queue.writeBuffer(ibo, 0, m.tri.buffer);
+		groundGrids.set(key, g = { vbo, ibo, count: m.tri.length, ranges: m.ranges });
 		return g;
+	}
+	// ── 塊ごとの選び（2026-12-20）：画面に掛からない塊は描かない。掛かる塊は、粗い面と元の面の高さのずれが画面で GROUND_THIN_PX 画素に収まる一番粗い歩幅で描く
+	// （三角形の大きさでは選ばない＝遠くの稜線は三角形が小さくても形が要る。ずれで選べば、稜線の動きは必ずこの画素数まで）
+	const BLK = 9;   // 塊の外接球＝[高さ 0 の中心 3, 上向き 3, 真ん中の高さ m, 高さの半幅 m, 高さ 0 での半径]
+	function groundBalls(p: GroundPatchData, B: GroundBlocks): Float64Array {
+		const { nb, lo, hi } = B, cn = p.ctlN, o = new Float64Array(nb * nb * BLK), sk = p.skirt ? p.skirtM ?? 60 : 0;
+		for (let bj = 0; bj < nb; bj++) for (let bi = 0; bi < nb; bi++) {
+			const P: number[][] = [], c = [0, 0, 0], at = (bj * nb + bi) * BLK, q = bj * nb + bi;
+			for (let j = Math.floor(bj * (cn - 1) / nb); j <= Math.ceil((bj + 1) * (cn - 1) / nb); j++) for (let i = Math.floor(bi * (cn - 1) / nb); i <= Math.ceil((bi + 1) * (cn - 1) / nb); i++) P.push(lonlatTo3D(p.origin[0] + p.ctl[2 * (j * cn + i)], p.origin[1] + p.ctl[2 * (j * cn + i) + 1]));
+			for (const v of P) for (let k = 0; k < 3; k++) c[k] += v[k] / P.length;
+			let rr = 0; for (const v of P) rr = Math.max(rr, Math.hypot(v[0] - c[0], v[1] - c[1], v[2] - c[2]));
+			const l = Math.hypot(c[0], c[1], c[2]), a = p.hBase + lo[q] * p.hStep - sk, b = p.hBase + hi[q] * p.hStep;
+			for (let k = 0; k < 3; k++) { o[at + k] = c[k]; o[at + 3 + k] = c[k] / l; }
+			o[at + 6] = (a + b) / 2; o[at + 7] = (b - a) / 2; o[at + 8] = rr * 1.1 + 3e-7;   // 1 割＋2 m＝球面の膨らみと丸めのぶん
+		}
+		return o;
+	}
+	/** タイル全体の外接球（塊の球を全部含む）。標高の倍率 eS が変わった時だけ作り直す */
+	function groundBallOf(t: GroundTile, eS: number): Float64Array {
+		const o = t.ball; if (o[4] === eS) return o;
+		const b = t.balls, n = b.length; o[0] = o[1] = o[2] = o[3] = 0; o[4] = eS;
+		for (let a = 0; a < n; a += BLK) for (let k = 0; k < 3; k++) o[k] += (b[a + k] + b[a + 6] * eS * b[a + 3 + k]) * BLK / n;
+		for (let a = 0; a < n; a += BLK) { const h = b[a + 6] * eS; o[3] = Math.max(o[3], Math.hypot(b[a] + h * b[a + 3] - o[0], b[a + 1] + h * b[a + 4] - o[1], b[a + 2] + h * b[a + 5] - o[2]) + b[a + 8] + b[a + 7] * Math.abs(eS)); }
+		return o;
+	}
+	/** 塊の位置の外接 [西, 南, 東, 北]（タイルの原点からの度） */
+	function groundRects(p: GroundPatchData, nb: number): Float64Array {
+		const cn = p.ctlN, o = new Float64Array(nb * nb * 4);
+		for (let bj = 0; bj < nb; bj++) for (let bi = 0; bi < nb; bi++) {
+			let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+			for (let j = Math.floor(bj * (cn - 1) / nb); j <= Math.ceil((bj + 1) * (cn - 1) / nb); j++) for (let i = Math.floor(bi * (cn - 1) / nb); i <= Math.ceil((bi + 1) * (cn - 1) / nb); i++) { const x = p.ctl[2 * (j * cn + i)], y = p.ctl[2 * (j * cn + i) + 1]; a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x); d = Math.max(d, y); }
+			o.set([a, b, c, d], (bj * nb + bi) * 4);
+		}
+		return o;
+	}
+	/** 塊がまるごと重み 1 で入る地面アトラスの窓（1〜4・細かい順）。縁や、より細かい窓に掛かる・1 周以上の窓・分割中は 0＝今までどおり混ぜる */
+	function groundWindow(t: GroundTile, q: number): number {
+		if (gnd.split) return 0;
+		if (t.winKey !== gnd.key) { t.winKey = gnd.key; t.win.fill(255); }   // 窓が動いた時だけ選び直す（255＝まだ）
+		const c = t.win[q]; return c !== 255 ? c : (t.win[q] = groundWindowOf(t, q));
+	}
+	function groundWindowOf(t: GroundTile, q: number): number {
+		const b = t.rects, o = 4 * q;
+		for (let k = 0; k < gnd.n; k++) {
+			const [W, S, sx, sy] = gnd.w[k]!.win; if (sx >= 359) return 0;
+			const x0 = (t.origin[0] + b[o] - W) / sx, x1 = (t.origin[0] + b[o + 2] - W) / sx, y0 = (t.origin[1] + b[o + 1] - S) / sy, y1 = (t.origin[1] + b[o + 3] - S) / sy;
+			if (x0 >= 0.041 && x1 <= 0.959 && y0 >= 0.041 && y1 <= 0.959) return k + 1;
+			const T = 360 / sx, off = (d: number): boolean => x1 + d < -0.001 || x0 + d > 1.001;   // 経度が 1 周ずれて入る分（gndFold）も見る
+			if (!(y1 < -0.001 || y0 > 1.001 || off(0) && off(T) && off(-T))) return 0;
+		}
+		return 0;
+	}
+	interface GroundDraw { t: GroundTile; /** 歩幅 1・2・4 とスカート 4 辺の [インスタンスの頭, 数] */ runs: Int32Array; solid: boolean }
+	let groundDraws: GroundDraw[] = [], groundInstN = 0;
+	const gPl = new Float64Array(16), gLists: number[][] = Array.from({ length: GROUND_STEPS.length + 4 }, () => []);
+	/** 出すタイルの塊を選び、インスタンスの表（1 行 32 B）を書く */
+	function groundSelect(st: CameraState, W: number, eS: number, alpha: number, anchor: ArrayLike<number>): void {
+		const m = st.mvp, eye = st.eye, below = Math.hypot(eye[0], eye[1], eye[2]), wl = Math.hypot(m[3], m[7], m[11]), fx = Math.hypot(m[0], m[4], m[8]) * W / 2;
+		for (let k = 0; k < 4; k++) { const ax = k >> 1, sg = k & 1 ? -1 : 1; let l = 0; for (let c = 0; c < 4; c++) { gPl[4 * k + c] = m[4 * c + 3] + sg * m[4 * c + ax]; if (c < 3) l += gPl[4 * k + c] ** 2; } l = 1 / Math.sqrt(l); for (let c = 0; c < 4; c++) gPl[4 * k + c] *= l; }
+		groundDraws.length = 0; groundInstN = 0;
+		for (const t of groundShow) {
+			const { nb, K, err } = t.blk, b = t.balls, step = t.step; for (const l of gLists) l.length = 0;
+			const T = groundBallOf(t, eS); let need = 0, out = false;   // タイルごと先に：全部外なら塊を見ない・その面の内側に丸ごと在れば塊でその面を見ない
+			for (let p = 0; p < 16; p += 4) { const d = gPl[p] * T[0] + gPl[p + 1] * T[1] + gPl[p + 2] * T[2] + gPl[p + 3]; if (d < -T[3]) { out = true; break; } if (d < T[3]) need |= 1 << (p >> 2); }
+			if (out) continue;
+			let solid = alpha >= 1 && csFogD === 0 && t.hMin >= 100;
+			for (let q = 0; q < nb * nb; q++) {
+				const a = q * BLK, h = b[a + 6] * eS, x = b[a] + h * b[a + 3], y = b[a + 1] + h * b[a + 4], z = b[a + 2] + h * b[a + 5], R = b[a + 8] + b[a + 7] * Math.abs(eS); let inn = true;
+				if (need) for (let p = 0; p < 16; p += 4) if (need >> (p >> 2) & 1 && gPl[p] * x + gPl[p + 1] * y + gPl[p + 2] * z + gPl[p + 3] < -R) { inn = false; break; }
+				if (!inn) continue;
+				const fr = b[a] * eye[0] + b[a + 1] * eye[1] + b[a + 2] * eye[2] - 1;   // 接線の先（シェーダの front と同じ量）
+				if (below >= 1 && fr + b[a + 8] * below < -0.0015) continue;
+				if (below >= 1 && fr - b[a + 8] * below < -0.0015) solid = false;
+				const bi = q % nb, bj = (q - bi) / nb, was = step[q];
+				const w = m[3] * x + m[7] * y + m[11] * z + m[15] - R * wl; let k = 0;
+				if (w > 0) {
+					const ex = eye[0] - x, ey = eye[1] - y, ez = eye[2] - z, sn = (ex * b[a + 3] + ey * b[a + 4] + ez * b[a + 5]) / Math.hypot(ex, ey, ez), px = fx / w * Math.abs(eS) * t.hStep * Math.sqrt(Math.max(0.1, 1 - sn * sn));   // 高さ 1 刻みが画面で何画素か（真上からは見えない・下限 0.3 倍）
+					for (let s = err.length; s > 0; s--) if (err[s - 1][q] * px <= GROUND_THIN_PX * (s > was ? 0.8 : 1)) { k = s; break; }   // 粗くする時だけ 2 割きつく＝境目で行き来しない
+				}
+				step[q] = k;
+				gLists[k].push(q);
+				if (t.skirt) { const E = GROUND_STEPS.length; if (bj === 0) gLists[E].push(q); if (bi === nb - 1) gLists[E + 1].push(q); if (bj === nb - 1) gLists[E + 2].push(q); if (bi === 0) gLists[E + 3].push(q); }
+			}
+			let add = 0; for (const l of gLists) add += l.length; if (!add) continue;
+			if (groundInstCPU.length < (groundInstN + add) * 8) { const g = new Float32Array(Math.max(1024, (groundInstN + add) * 2) * 8); g.set(groundInstCPU); groundInstCPU = g; }
+			let dl = t.origin[0] - anchor[0]; if (dl > 180) dl -= 360; else if (dl < -180) dl += 360;   // タイルの原点 − 錨（f64 で引いて f32 へ・経度は ±180 に畳む）
+			const runs = new Int32Array(gLists.length * 2), dy = t.origin[1] - anchor[1];
+			gLists.forEach((l, r) => { runs[2 * r] = groundInstN; runs[2 * r + 1] = l.length; for (const q of l) { const o = 8 * groundInstN++, bi = q % nb; groundInstCPU[o] = dl; groundInstCPU[o + 1] = dy; groundInstCPU[o + 2] = t.skirtM; groundInstCPU[o + 3] = t.hBase; groundInstCPU[o + 4] = t.hStep; groundInstCPU[o + 5] = t.hl; groundInstCPU[o + 6] = bi * K + (solid ? groundWindow(t, q) << 10 : 0); groundInstCPU[o + 7] = (q - bi) / nb * K; } });
+			groundDraws.push({ t, runs, solid });
+		}
+		if (!groundInst || groundInst.size < groundInstCPU.byteLength) { groundInst?.destroy(); groundInst = device.createBuffer({ size: Math.max(32, groundInstCPU.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); }
+		if (groundInstN) device.queue.writeBuffer(groundInst, 0, groundInstCPU.buffer, 0, groundInstN * 32);
 	}
 	/** 位置の格子（ctl）の升の網：升ごとに逆対角（(1,0)–(0,1)）で割った 2 つの三角形（hpxCtlTri と同じ割り方）。
 	 *  陰影と段彩を窓へ描く時、窓の上の位置は三角形の中で一次に補われる＝割る向きが補い方と揃わないと、赤道域と極域の境（41.94°）を跨ぐ升でずれる */
@@ -3496,6 +3590,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 	interface GroundCol { tex: GPUTexture; view0: GPUTextureView; size: number; levels: number; sig: string }
 	const groundTiles = new Map<string, GroundTile>();
 	let groundColBytes = 0, groundColBaked = 0, groundColOn = false;
+	const GROUND_THIN_PX = 0.5;   // 地面の塊を粗くしてよい、画面でのずれ（画素）
 	let groundFull = false;   // 出しているタイルの地面が、欲しいタイルを全部（穴なく）覆っている（hpxground が groundShow に添える）＝アトラスの地形を描かなくてよい
 	const triStat = { atlas: 0, ground: 0 };   // 直近フレームの地形の三角形数（アトラス・タイルの地面）＝?perf=1 の物差し（__perf().terr.tris）
 	let groundShow: GroundTile[] = [], groundUnderM = 0, groundUnder = 0, groundInst: GPUBuffer | null = null, groundInstCPU = new Float32Array(0), groundBytes = 0, groundDrawn = 0;
@@ -3538,12 +3633,12 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const rowB = Math.ceil(tn * 8 / 256) * 256;   // 行の幅は 256 の倍数へ寄せて書く（アトラスの writeCell と同じ扱い）
 		let tbuf: Uint16Array = tdata; if (rowB !== tn * 8) { tbuf = new Uint16Array(rowB / 2 * tn); for (let r = 0; r < tn; r++) tbuf.set(tdata.subarray(r * tn * 4, (r + 1) * tn * 4), r * rowB / 2); }
 		device.queue.writeTexture({ texture: tex }, tbuf.buffer, { offset: tbuf.byteOffset, bytesPerRow: rowB, rowsPerImage: tn }, [tn, tn]);
-		const mesh = groundGridOf(gn, p.skirt), [ko, kn] = d.key.split("/").map(Number), cl = cellOf(ko, kn);
+		const blk = groundBlocks(p.hq, gn), mesh = groundGridOf(blk.K), [ko, kn] = d.key.split("/").map(Number), cl = cellOf(ko, kn);
 		const bytes = gn * gn * 2 + cn * cn * 8 + tn * tn * 8 + (hn ? hp * hp * 2 : 0) + an * an * 2; groundBytes += bytes;
 		const ptView = pt.createView(), relBG = hf ? device.createBindGroup({ layout: bglRelT, entries: [{ binding: 0, resource: hf.createView() }, { binding: 1, resource: ptView }, { binding: 2, resource: hfA ? hfA.createView() : relDummyAView }] }) : null;
 		const ext = [Infinity, Infinity, -Infinity, -Infinity];
 		for (let k = 0; k < cn * cn; k++) { const x = p.ctl[2 * k], y = p.ctl[2 * k + 1]; if (x < ext[0]) ext[0] = x; if (y < ext[1]) ext[1] = y; if (x > ext[2]) ext[2] = x; if (y > ext[3]) ext[3] = y; }
-		const t: GroundTile = { cn, ext, hf, hfN: hn, hfBase: p.hfBase ?? 0, hfStep: p.hfStep ?? 1, hfA, hfAN: an, hfABase: p.hfABase ?? 0, hfAStep: p.hfAStep ?? 1, demOrder: p.demOrder ?? ko, relBG, hl, hBase: p.hBase, hStep: p.hStep, face: cl.face, ix: cl.ix, iy: cl.iy, order: ko, nc: gn, pt, ptView, mesh, skirtM: p.skirtM ?? 60, tex, texView: tex.createView(), bg: null as unknown as GPUBindGroup, count: mesh.count, origin: [p.origin[0], p.origin[1]], bytes, geo: groundTileGeo(ko, kn), col: null };
+		const t: GroundTile = { cn, ext, hf, hfN: hn, hfBase: p.hfBase ?? 0, hfStep: p.hfStep ?? 1, hfA, hfAN: an, hfABase: p.hfABase ?? 0, hfAStep: p.hfAStep ?? 1, demOrder: p.demOrder ?? ko, relBG, hl, hBase: p.hBase, hStep: p.hStep, face: cl.face, ix: cl.ix, iy: cl.iy, order: ko, nc: gn, pt, ptView, mesh, blk, balls: groundBalls(p, blk), rects: groundRects(p, blk.nb), win: new Uint8Array(blk.nb * blk.nb), winKey: null, ball: new Float64Array(5).fill(NaN), step: new Uint8Array(blk.nb * blk.nb), skirt: p.skirt, hMin: p.hBase + p.hStep * blk.lo.reduce((a, b) => Math.min(a, b)), skirtM: p.skirtM ?? 60, tex, texView: tex.createView(), bg: null as unknown as GPUBindGroup, origin: [p.origin[0], p.origin[1]], bytes, geo: groundTileGeo(ko, kn), col: null };
 		groundTileBG(t);
 		groundTiles.set(d.key, t);
 	}
@@ -3906,11 +4001,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		if (!fineActive) { terrStat.foot.drawn = 0; terrStat.foot.of = 0; }
 		if (groundOn) {   // タイル単位の地面の Frame＝地形と同じ錨・霧。mesh 無し＝uv 係数は原点からの差の形・farP.z＝4（窓の切り分け無し）
 			device.queue.writeBuffer(frameBuf, SLOT.terrainTile * FRAME_SLOT, packFrame(st, terrOrigin, terrainFogNearOf(st.fogDist, pfFog, fogK()) * nearK, fogFarCap, fogColorOf(dc), logCoef, dpr, null, 4));
-			// 1 枚ごとの「タイルの原点 − 錨」（f64 で引いて f32 へ・経度は ±180 に畳む）
-			const n = groundShow.length;
-			if (groundInstCPU.length < n * 8) { groundInstCPU = new Float32Array(Math.max(64, n * 2) * 8); groundInst?.destroy(); groundInst = device.createBuffer({ size: groundInstCPU.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); }
-			for (let i = 0; i < n; i++) { let dl = groundShow[i].origin[0] - terrOrigin[0]; if (dl > 180) dl -= 360; else if (dl < -180) dl += 360; const g = groundShow[i], o = 8 * i; groundInstCPU[o] = dl; groundInstCPU[o + 1] = g.origin[1] - terrOrigin[1]; groundInstCPU[o + 2] = g.skirtM; groundInstCPU[o + 3] = g.hBase; groundInstCPU[o + 4] = g.hStep; groundInstCPU[o + 5] = g.hl; groundInstCPU[o + 6] = 0; groundInstCPU[o + 7] = 0; }
-			device.queue.writeBuffer(groundInst!, 0, groundInstCPU.buffer, 0, n * 32);
+			groundSelect(st, W, elevScaleEff, view.globeAlpha ?? 1, terrOrigin);
 		}
 		{   // 建物の枠：建物を出す範囲の縁（view.bldFade＝[r0, r1] 度・主のシーンの原点から）＝nearP.z・fineP.w（建物の VS だけが読む・0＝切）
 			const fb = packFrame(st, mainOrigin, fogNearOf(st.fogDist, fogK()), fogFarOf(st.fogDist, fogK()), fogColorOf(land), logCoef, dpr), bf = view.bldFade;
@@ -4165,7 +4256,13 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 				pass.setBindGroup(1, paramBG[ROLE.terrain]);
 				pass.setBindGroup(2, climBG);
 				pass.setVertexBuffer(1, groundInst!);
-				for (let i = 0; i < groundShow.length; i++) { const t = groundShow[i]; pass.setBindGroup(3, t.bg); pass.setVertexBuffer(0, t.mesh.vbo); pass.setIndexBuffer(t.mesh.ibo, "uint32"); pass.drawIndexed(t.count, 1, 0, 0, i); triStat.ground += t.count / 3; }
+				let solid = false, mesh: GroundGrid | null = null;
+				for (const d of groundDraws) {
+					if (d.solid !== solid) { solid = d.solid; pass.setPipeline(solid ? P.terrTileSolid : P.terrTile); }
+					if (d.t.mesh !== mesh) { mesh = d.t.mesh; pass.setVertexBuffer(0, mesh.vbo); pass.setIndexBuffer(mesh.ibo, "uint32"); }
+					pass.setBindGroup(3, d.t.bg);
+					mesh.ranges!.forEach(([from, n], r) => { const k = d.runs[2 * r + 1]; if (k) { pass.drawIndexed(n, k, from, 0, d.runs[2 * r]); triStat.ground += n / 3 * k; } });
+				}
 				groundDrawn = groundShow.length;
 				pass.setPipeline(PX.terrain); pass.setBindGroup(0, bg0.terrain);   // 後ろ（地形の蓋）が前提にする束へ戻す
 				if (grp("terrain")) pass.setBindGroup(3, grp("terrain"));

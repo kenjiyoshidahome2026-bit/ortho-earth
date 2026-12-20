@@ -575,7 +575,8 @@ ${hpxLatWgsl("hpxLatG")}fn hpxXYF(ll: vec2f) -> vec3f {
 }
 // 地面の 1 枚（層 L・角 nc²）の角 (i, j) の標高 m（16 bit＝b＋st·q）
 fn groundQ(L: u32, c: vec2i, b: f32, st: f32) -> f32 { return b + st * f32(textureLoad(gHArr, c, i32(L), 0).r); }
-// 同じ 1 枚の (u, v)（0〜1）の高さ＝描いている格子と同じ三角形（セル (i, j) の対角は i＋j が偶数なら (0,0)-(1,1)）
+// 同じ 1 枚の (u, v)（0〜1）の高さ＝描いている格子と同じ三角形（セル (i, j) の対角は i＋j が偶数なら (0,0)-(1,1)）。
+// 描く面は、画面のずれ 0.5 画素以内なら角を間引く（groundmesh.ts）。線はいつも全部の角の面を読む＝線の位置は間引きで動かない
 fn groundTri(L: u32, nc: u32, u: f32, v: f32, b: f32, st: f32) -> f32 {
 	let S = f32(nc - 1u); let gx = clamp(u, 0.0, 1.0) * S; let gy = clamp(v, 0.0, 1.0) * S;
 	let i = min(floor(gx), S - 1.0); let j = min(floor(gy), S - 1.0); let fx = gx - i; let fy = gy - j;
@@ -1260,13 +1261,13 @@ export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 @group(3) @binding(2) var gColTex: texture_2d<f32>;   // 地面の色（タイルごとに焼いた絵・前乗算）。1×1＝まだ焼いていない＝地面アトラスから引く
 @group(3) @binding(3) var gColSamp: sampler;
 @group(3) @binding(4) var gCtl: texture_2d<f32>;   // 位置の格子（面の座標の粗い格子点の (経度の差, 緯度の差)・タイルの原点から・CPU が f64 で数十点）
-// 頂点＝どのタイルも同じ揃った格子の角 (i, j, スカート 0/1)。標高は共通の束（16 bit）・位置は位置の格子の逆対角の三角形（ctlTri）・勾配はこのタイルの絵＝CPU は網も角ごとの経緯度も作らない（2026-12-18 Kenji）
+// 頂点＝どのタイルも同じ塊（groundmesh.ts）の角 (i, j, スカート 0/1)。標高は共通の束（16 bit）・位置は位置の格子の逆対角の三角形（ctlTri）・勾配はこのタイルの絵＝CPU は網も角ごとの経緯度も作らない（2026-12-18 Kenji）
 @vertex fn vs(@location(0) a_ij: vec3f, @location(2) a_tile: vec4f, @location(3) a_q: vec4f) -> TerrOut {
 	var o: TerrOut;
-	let ij = vec2i(i32(a_ij.x), i32(a_ij.y));
+	let qz = i32(a_q.z); let ij = vec2i(a_ij.xy) + vec2i(qz & 1023, i32(a_q.w));   // a_q.zw＝塊の左下の角（z の 1024 の位＝地面アトラスの窓・terrTileSolidWgsl が読む）
 	let gs = textureLoad(gTileTex, ij, 0);
 	let nC = f32(textureDimensions(gTileTex, 0).x) - 1.0;
-	o.tuv = a_ij.xy / nC;
+	o.tuv = vec2f(ij) / nC;
 	let cN = f32(textureDimensions(gCtl, 0).x) - 1.0;
 	let cu = o.tuv * cN; let c0 = vec2i(min(floor(cu), vec2f(cN - 1.0))); let cf = cu - vec2f(c0);
 	let gxy = ctlTri(textureLoad(gCtl, c0, 0).xy, textureLoad(gCtl, c0 + vec2i(1, 0), 0).xy, textureLoad(gCtl, c0 + vec2i(0, 1), 0).xy, textureLoad(gCtl, c0 + vec2i(1, 1), 0).xy, cf);   // 逆対角の三角形（hpxCtlTri と同じ）
@@ -1310,6 +1311,29 @@ export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 	rep("\tlet hy = elev(in.ll + vec2f(0.0, d)) - h0;\n", "\tlet hy = gT.b * d * 111320.0;\n");
 	rep("\t\tlet dL = dTex; let hxL = elev(in.ll + vec2f(dL, 0.0)) - h0; let hyL = elev(in.ll + vec2f(0.0, dL)) - h0;\n", "");
 	rep("\t\tgmEN = vec2f(hxL / (dL * 111320.0 * max(cos(in.ll.y * 0.017453292519943295), 0.01)), hyL / (dL * 111320.0));\n", "\t\tgmEN = gT.gb;\n");
+	return s;
+}
+/** 画素を捨てない版＝標高が 100 m 以上（透かしの t が必ず 1）で接線の手前にあるタイルだけに使う。重ね（blend）も切れる＝隠れる面の画素を GPU が塗らずに済む。
+ *  頂点から画素へ渡す数も 23 → 6 に減らす：絵の上の位置はどれも「原点からの差（度）」の一次式＝画素で作っても同じ値。三角形が画素より小さい景色では、渡す量がそのまま GPU の時間になる。
+ *  Cesium の霧（csFog）は渡さない＝霧がある間（F.farP.w ≠ 0）は使わない（renderer の groundSelect） */
+export function terrTileSolidWgsl(code: string): string {
+	let s = code.replace(/\bdiscard;/g, ";");
+	const i = s.indexOf("struct TerrOut {"), j = s.indexOf("};", i); if (i < 0 || j < 0) throw new Error("terrTileSolidWgsl: TerrOut not found");
+	s = s.slice(0, i) + "struct TerrOut {\n\t@builtin(position) pos: vec4f,\n\t@location(0) dd: vec2f,   // 原点からの差（度）\n\t@location(1) fog: f32,\n\t@location(2) @interpolate(flat) win: i32,   // 塊がまるごと重み 1 で入る窓（1〜4）・0＝窓を混ぜる\n\t@location(14) tuv: vec2f,\n" + s.slice(j);
+	const rep = (a: RegExp, b: string): void => { if (!a.test(s)) throw new Error("terrTileSolidWgsl: anchor missing: " + a); a.lastIndex = 0; s = s.replace(a, b); };
+	rep(/\to\.ll = a_ll;\n/g, "\to.dd = dDeg;\n\to.win = qz >> 10u;\n");
+	rep(/\to\.(h|grad|cuv|guv\d|front|csFog) = [^\n]*\n/g, "");
+	rep(/\bin\.ll\b/g, "(F.origin + in.dd)");
+	rep(/\bin\.cuv\b/g, "(F.cogP.xy + in.dd * F.cogP.zw)");
+	// 地面アトラスは、塊が 1 つの窓に丸ごと（重み 1 で）入り、それより細かい窓に掛からなければ、その 1 枚だけを読む＝混ぜた結果と同じ値（重み 1 の窓が下を全部隠す）
+	// in.win は三角形の中で一定＝2×2 画素の組が同じ枝を通る＝微分は正しい（一様性の検査だけ外す）
+	rep(/colBase = (gndMix0\(gBase[^\n]*?in\.pos\.x\));/g, "if (in.win > 0) { colBase = gndOne(gBase, in.dd, in.win, in.pos.x); } else { colBase = $1; }");
+	rep(/\nfn gndMix0\(/g, "\n@diagnostic(off, derivative_uniformity) fn gndMix0(");   // 上の枝（in.win）の中で呼ぶ
+	const one = (k: number): string => `\tif (win == ${k + 1}) { let c = textureSample(gndTex${k}, gndSamp, gndUV0(F.gnd${k}.xy + dd * F.gnd${k}.zw, fx, GD0.p.y)); return col * (1.0 - c.a) + c.rgb; }\n`;
+	rep(/@fragment fn fs\(in: TerrOut\)/g, "@diagnostic(off, derivative_uniformity) fn gndOne(col: vec3f, dd: vec2f, win: i32, fx: f32) -> vec3f {\n" + [0, 1, 2, 3].map(one).join("") + "\treturn col;\n}\n@fragment fn fs(in: TerrOut)");
+	rep(/\bin\.guv(\d)\b/g, "(F.gnd$1.xy + in.dd * F.gnd$1.zw)");
+	rep(/\n[^\n]*in\.front[^\n]*/g, "");
+	rep(/\n[^\n]*in\.csFog[^\n]*/g, "");
 	return s;
 }
 
