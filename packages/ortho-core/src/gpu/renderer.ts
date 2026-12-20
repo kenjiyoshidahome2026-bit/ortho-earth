@@ -4294,7 +4294,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		// 湖側は上に乗る湖の塗り・陸側は cover（landK=1 のハイプソ本体）が外側と同色に溶ける。gl/renderer.js と対。
 		if (worldHypsoK > 0 && !rasterBase) {
 			const packOv = (origin: number[]) => packFrame(st, origin, fogNearOf(st.fogDist, fogK()), fogFarOf(st.fogDist, fogK()), fogColorOf(land), logCoef, dpr);   // fog:false＝overlay も霧なし（GL は setCommonUniforms が fogK を掛ける）
-			drawWdepr(pass, packOv, st);
+			if (!((cam.zoom || 0) < (view.lakesMinZ ?? 0))) drawWdepr(pass, packOv, st);   // 海面下の陸も湖と同じく lakesMinZ より引いた所は描かない（夜の灯の上に斑が乗った・2026-12-20）
 			// 湖（NE lakes）＝wdepr の上・タイルの下（海→海面下→湖→陸の順のまま供給源だけ NE へ 2026-09-03）
 			if (!((cam.zoom || 0) < (view.lakesMinZ ?? 0))) drawLakes(pass, packOv, st, worldHypsoK);   // lakesMinZ より引いた所は湖を描かない（Kenji 2026-12-20）
 		}

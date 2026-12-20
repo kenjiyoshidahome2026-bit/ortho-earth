@@ -176,7 +176,7 @@ if (card) {
 			// "hold"＝標高に左右されないカメラ（2026-12-19 Kenji）：最初の中心の地面の高さで基準を止め、以後パン・ズームで山の上を動いても目が上下しない（地面に 30 m まで近づくと基準を押し上げる＝潜らない）。
 			// 既定：V3（__HPX_AUTHALIC__ の組み）は "hold"（Kenji 2026-12-20「こっちの方が絶対いいです。既定にしてください」）・旧版の組みは "ground"。?cground=ground／hold で切り替え・?cground=0＝海面
 			...(Q.get("cground") === "0" ? {} : { centerElevation: centerElevationMode(Q.get("cground")) }),
-			worldContent: { lang: NAMES === "local" ? getLang() : getLang(), minZoom: NIGHT ? Math.max(WORLD_REAL_ZOOM[0], NIGHT_END) : WORLD_REAL_ZOOM[0] },   // 夜の灯が出る間（z<3.5）は世界帯の国境・湖・川・文字を出さない（12/18 Kenji「夜付きでは国境線を消す」「湖は要りません」）   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
+			worldContent: { lang: NAMES === "local" ? getLang() : getLang(), minZoom: NIGHT ? Math.max(WORLD_REAL_ZOOM[0], NIGHT_END) : WORLD_REAL_ZOOM[0] },   // 夜の灯が出る間（z<3.5）は世界帯の国境・湖・海面下の陸・川・文字を出さない（12/18 Kenji「夜付きでは国境線を消す」「湖は要りません」）   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
 			// 夜の灯の時：エンジンの夜面（夜の側を紺で減光）を切る＝灯が二重に暗くなる
 			...(NIGHT ? { night: false } : {}),
 			worldBelow: OSM_MINZOOM,                 // z5.5 より下＝世界帯（基底は上の equalTiles.hypso＝EqualTiles の段彩の絵・国境と国名はエンジンの世界帯）・上＝EqualTiles の地図
