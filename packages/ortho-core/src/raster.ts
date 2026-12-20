@@ -58,7 +58,7 @@ interface QueueItem { key: string; z: number; x: number; y: number; dist: number
 interface Layer {
 	id: string; spec: RasterSpec; source: RasterSource | null; error: string | null; gen: number; rank: number; order: RasterOrder; opacity: number; visible: boolean; hideFills: boolean; tileBias: number; sse: number; poleCaps: boolean;
 	resampling: RasterResampling; fadeDur: number; split: number; showMin: number; showMax: number; cache: Map<string, Entry>; queue: QueueItem[]; sticky: Set<number> | null; draws: RasterDraw[]; /** EqualTiles の源：前の巡で割ったタイル（selectHpxLOD の sticky） */ hpxSplit?: Set<number> | null;
-	dirty: boolean; camKey: string; selN: number; cov?: number[]; warned: boolean; fresh: boolean; inView: boolean; info?: RasterInfo;
+	dirty: boolean; /** 予算で捨てたタイルの鍵（視点が変わるまで） */ gone?: Set<string>; camKey: string; selN: number; cov?: number[]; warned: boolean; fresh: boolean; inView: boolean; info?: RasterInfo;
 }
 
 /** the split threshold (on-screen px of one tile) that picks the imagery level Cesium's globe picks (Cesium 1.13x ImageryLayer._createTileImagerySkeletons):
@@ -361,6 +361,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 		for (const t of sel) {
 			const d = Math.min(COARSE_UP, t.z - Math.max(0, src.minZoom)); if (d <= 0) continue;
 			const z = t.z - d, x = t.x >> d, y = t.y >> d, k = keyOf(z, x, y);
+			if (L.gone?.has(k)) continue;   // 予算が足りずに捨てた粗い祖先＝同じ視点では頼み直さない（旧＝届く→捨てる→頼むを毎コマ繰り返した・2026-12-20 実測：4 枚を毎秒 120 回）
 			if (coarse.has(k) || keep.has(k) && L.cache.get(k)?.status === "ready") continue;
 			const [w, s_, ea, n] = boundsOf(src, x, y, z); coarse.set(k, { z, x, y, dist: Math.hypot((w + ea) / 2 - c[0], (s_ + n) / 2 - c[1]) });
 		}
@@ -420,7 +421,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 		const cands: [Layer, string, Entry][] = [];
 		for (const L of layers.values()) for (const [k, e] of L.cache) if (e.status === "ready" && e.tex && !inUse.has(e.tex)) cands.push([L, k, e]);
 		cands.sort((a, b) => a[2].seen - b[2].seen);
-		for (const [L, k, e] of cands) { if (texBytes <= BUDGET) break; freeEntry(e); L.cache.delete(k); }
+		for (const [L, k, e] of cands) { if (texBytes <= BUDGET) break; freeEntry(e); L.cache.delete(k); (L.gone ??= new Set()).add(k); }
 	}
 
 	// 毎フレーム（render worker の frame から。カメラ不変・在庫不変なら選抜は走らない）
@@ -442,7 +443,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 			const inRange = cam.zoom >= L.showMin && cam.zoom <= L.showMax;
 			if (!inRange) { L.inView = false; L.fresh = false; if (L.draws.length) { L.draws = []; changed = true; } continue; }
 			L.inView = true;
-			if (L.camKey !== key || L.dirty) { L.camKey = key; L.dirty = false; updateLayer(L, cam, W, H, opts); changed = true; }
+			if (L.camKey !== key || L.dirty) { if (L.camKey !== key) L.gone?.clear(); L.camKey = key; L.dirty = false; updateLayer(L, cam, W, H, opts); changed = true; }
 			else {
 				// 原点は cam.center＝カメラ不変なら off も不変（camKey が同じ＝center 同じ）
 			}

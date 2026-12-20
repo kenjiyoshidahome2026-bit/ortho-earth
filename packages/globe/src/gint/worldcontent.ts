@@ -29,7 +29,7 @@ export interface WorldContentDeps {
 	geopbf(name: string, opts?: { name?: string }): Promise<GeoPBF | null | undefined>;
 	symbols(data: FeatureCollectionLike, layer: Record<string, unknown>): Promise<unknown>;
 	addImage(id: string, image: ImageBitmap, opts?: { pixelRatio?: number }): unknown;
-	getZoom(): number; lang?: string; worldStyle(): WorldStyleTheme; bandZ: number; lowMem?: boolean; requestDraw?: () => void; groups?: string[] | null; /** これより引いた所では注記を出さない（既定 0） */ labelMinZoom?: number;
+	getZoom(): number; lang?: string; worldStyle(): WorldStyleTheme; bandZ: number; lowMem?: boolean; requestDraw?: () => void; groups?: string[] | null; /** これより引いた所では注記を出さない（既定 0） */ labelMinZoom?: number; /** false＝線と面を描かず注記だけ（既定 true） */ lines?: boolean;
 }
 /** createWorldContent の戻り */
 export interface WorldContent { update(): void; repaint(): Promise<void>; setLang(lang: string): Promise<void>; state(): Record<string, number | boolean> }
@@ -37,7 +37,7 @@ type NamesBundle = { world: Awaited<ReturnType<typeof loadNations>>; i18n: Await
 
 const LABEL_ID = "world-content-labels", AIR_ID = "world-content-airports";
 
-export function createWorldContent({ addGint, geopbf, symbols, addImage, getZoom, lang: lang0 = "en", worldStyle, bandZ, lowMem = false, requestDraw = () => {}, groups = null, labelMinZoom = 0 }: WorldContentDeps): WorldContent {
+export function createWorldContent({ addGint, geopbf, symbols, addImage, getZoom, lang: lang0 = "en", worldStyle, bandZ, lowMem = false, requestDraw = () => {}, groups = null, labelMinZoom = 0, lines = true }: WorldContentDeps): WorldContent {
 	const want = (g: string) => !groups || groups.includes(g);   // groups＝読む群の限定（計測の切り分け・既定＝全部）
 	const H: Record<string, WorldGintHandle> = {};            // group → addGint の手綱（base / detail / lakes）
 	const held: Record<string, GeoPBF> = {};         // group → GeoPBF（注記の材料）
@@ -106,7 +106,7 @@ export function createWorldContent({ addGint, geopbf, symbols, addImage, getZoom
 			h.setVisible(false);            // 絞る（出しズーム）まで出さない＝焼き上がり直後の 1 枚で全件が既定色で閃かない
 			await h.ready;
 			await h.setPaint(PAINT[g](T()), FILTER[g]);
-			h.setVisible(true);
+			h.setVisible(lines);
 			H[g] = h; state[g] = 2;
 			console.log(`[world-content] ${g}: ${pbf.length} features`);
 			if (g === "base") await labels();

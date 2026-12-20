@@ -19,7 +19,7 @@ import { NAME_LANGS, NAME_LANG_LABEL, isNameLang } from "./style.ts";
 import type { NameLang } from "./style.ts";
 import { setNameLang, tiltCapAt } from "./style.ts";
 import { mountClouds, mountNight, nightifyStyle, setCloudZoom, setNightGain, setNightZoom } from "./night.ts";
-import { S2_LEAD, fadeInStyle, s2FadeRange } from "./s2-fade.ts";
+import { NAMES_SWAP, fadeInStyle, s2FadeRange, s2TilesFrom } from "./s2-fade.ts";
 import { BUILDINGS_ALPHA, BUILDINGS_EDGE, BUILDINGS_HEIGHT_ZOOM, BUILDINGS_MINZOOM, BUILDINGS_RANGE, COLORS, MINOR_ORDER, MINOR_VIEW_ZOOM, SEA, SEA_HYPSO_COLOR, WORLD_REAL_ZOOM, WORLD_SHADE, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href, { low: /[?&]lowmem=1/.test(location.search) || (!/[?&]lowmem=0/.test(location.search) && lowMem(navigator)) });   // ローエンド機は PLATEAU なし（globe の LOW_MEM と同じ判定）
@@ -28,10 +28,10 @@ const Q = new URLSearchParams(location.search);
 // ?s2＝R2 の軽い版（Norder 0〜9・上がった面だけ・目録 index.json の faces）・?s2=local＝手元の束（/local/s2）・?s2=<置き場の URL>（2026-12-18）
 const S2_R2 = "https://tiles.equaltiles.org/jtrial/world/sentinel2";
 // ?s2only＝写真と標高だけ（試し・2026-12-20 Kenji「OSMの基図を使わず、写真と標高だけで描くとどうなりますか」）：基図・建物・地名・国境・湖・川の束を読まない。写真はどの z でも出す・陰影は写真の上に弱く（?shade=）
-//   z10〜11 で OSM の地図へ徐々に切り替わる（同日 Kenji「z10~11で、徐々にOSMに切り替えてみてください」）・幅は ?s2only=a,b。?s2only=all＝どの z でも写真と標高だけ
+//   寄ると OSM の地図へ変わる（?s2 も同じ・s2-fade.ts）。?s2only＝つまみなし・?s2only=all＝どの z でも写真と標高だけ（地名も無し）
 const S2_ONLY = Q.has("s2only"), S2_PURE = Q.get("s2only") === "all";
-const S2_FADE = S2_ONLY && !S2_PURE ? s2FadeRange() : null;
 const S2_BASE = Q.has("s2") || S2_ONLY ? new URL((Q.get("s2") === "local" ? `${import.meta.env.BASE_URL}local/s2` : Q.get("s2") || S2_R2).replace(/\/+$/, ""), location.href).href : null;
+const S2_FADE = S2_BASE && !S2_PURE ? s2FadeRange() : null;
 /** 夜の地球（試し・?night＝灰色版を描く側で塗る（既定）・?night=color＝色版・?nightz=a,b＝切り替えの z・既定 2.5,3.5）。束の置き場 ?nightsrc=（既定 /local/night/<color|gray>） */
 // 既定＝灰色版（12/18 Kenji「灰色版で z=2.5〜3.5 切り替わりを既定にしてよさそう」）。色版は ?night=color（color-sun）
 const NIGHT_Q = Q.get("night") ?? "", NIGHT = Q.has("night") ? (/^color/.test(NIGHT_Q) ? "color" : "gray") : null;
@@ -170,14 +170,14 @@ if (card) {
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(/^#[0-9a-f]{6}$/i.test(Q.get("bgdebug") ?? "") ? Q.get("bgdebug")! : S2_PURE ? "#10376f" : undefined),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
-			equalTiles: { url: S2_PURE ? new URL(`${import.meta.env.BASE_URL}nobase/`, location.href).href : tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: S2_BASE ? { zoom: [OSM_MINZOOM - 0.5, OSM_MINZOOM] as [number, number], photo: `${S2_BASE}/face{f}.pmtiles` } : { zoom: WORLD_REAL_ZOOM } } } : {}), ...(!S2_PURE && (plusUrl || bldUrl || gsiUrl || SRC.plateau || SRC.lod2.length) ? { extraUrl: [plusUrl, bldUrl, gsiUrl, gsiBldUrl, SRC.plateau, ...SRC.lod2].filter((u): u is string => !!u) } : {})   /* 地理院の束は建物の束の後＝置き換え（replaces）が先の足しの地名にも効く。LoD2 の束（covers）は建物の束より後＝その足形を棟ごとに外す */, style: S2_FADE ? fadeInStyle(equalTilesStyle(NAMES), S2_FADE) : NIGHT && NIGHT_SUN_MS == null ? nightifyStyle(equalTilesStyle(NAMES)) : equalTilesStyle(NAMES), ...(S2_FADE ? { labelsMinZoom: (S2_FADE[0] + S2_FADE[1]) / 2, tilesMinZoom: S2_FADE[0] - S2_LEAD } : {}), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, buildingsEdge: bldEdge, buildingsAlpha: bldAlpha, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: [TILES_ATTRIBUTION, gsiUrl ? GSI_ATTRIBUTION : null, SRC.plateau ? PLATEAU_ATTRIBUTION : null, ...lod2Attribution(SRC.lod2)].filter(Boolean).join(" · ") },
+			equalTiles: { url: S2_PURE ? new URL(`${import.meta.env.BASE_URL}nobase/`, location.href).href : tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: S2_BASE ? { zoom: [NAMES_SWAP, NAMES_SWAP + 0.5] as [number, number], photo: `${S2_BASE}/face{f}.pmtiles` } : { zoom: WORLD_REAL_ZOOM } } } : {}), ...(!S2_PURE && (plusUrl || bldUrl || gsiUrl || SRC.plateau || SRC.lod2.length) ? { extraUrl: [plusUrl, bldUrl, gsiUrl, gsiBldUrl, SRC.plateau, ...SRC.lod2].filter((u): u is string => !!u) } : {})   /* 地理院の束は建物の束の後＝置き換え（replaces）が先の足しの地名にも効く。LoD2 の束（covers）は建物の束より後＝その足形を棟ごとに外す */, style: S2_FADE ? fadeInStyle(NIGHT && NIGHT_SUN_MS == null ? nightifyStyle(equalTilesStyle(NAMES)) : equalTilesStyle(NAMES), S2_FADE) : NIGHT && NIGHT_SUN_MS == null ? nightifyStyle(equalTilesStyle(NAMES)) : equalTilesStyle(NAMES), ...(S2_FADE ? { labelsMinZoom: s2TilesFrom(), tilesMinZoom: s2TilesFrom() } : {}), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, buildingsEdge: bldEdge, buildingsAlpha: bldAlpha, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: [TILES_ATTRIBUTION, gsiUrl ? GSI_ATTRIBUTION : null, SRC.plateau ? PLATEAU_ATTRIBUTION : null, ...lod2Attribution(SRC.lod2)].filter(Boolean).join(" · ") },
 			...(terr3 ? {} : { terrain }),
 			zoomMax: 20, chips: false, mesh: false,   // 18 → 20（Kenji 2026-12-05）
 			// 注視点＝中心の地面の高さ（MapLibre の centerClampedToGround）。海面のままだと、z の距離が海面から測られ、標高の高い所（チベット・アンデス）の z18 では
 			// 目が地面の下へ入った（Kenji 2026-12-05「日本以外で z=18 近くになるとカメラが地面に潜る・特に標高の高い地域」）。?cground=0＝海面へ戻す
 			...(Q.get("cground") === "0" ? {} : { centerElevation: "ground" as const }),
-			worldContent: S2_ONLY ? false : { lang: NAMES === "local" ? getLang() : getLang(), minZoom: WORLD_REAL_ZOOM[0], ...(NIGHT ? { groups: ["base", "detail"] as ("base" | "detail")[] } : {}) },   // 夜の時は湖の岸線の群を読まない   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
-			...(S2_ONLY ? { night: false, worldFill: false, worldLines: false } : {}),
+			worldContent: S2_PURE ? false : { lang: NAMES === "local" ? getLang() : getLang(), minZoom: WORLD_REAL_ZOOM[0], ...(S2_BASE ? { groups: ["base"] as "base"[], lines: false } : NIGHT ? { groups: ["base", "detail"] as ("base" | "detail")[] } : {}) },   // 夜の時は湖の岸線の群を読まない   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
+			...(S2_BASE ? { worldFill: false, worldLines: false } : {}), ...(S2_ONLY ? { night: false } : {}),   // 写真の上は地名だけ＝国境・川・湖を読まない
 			...(NIGHT ? { night: false, worldFill: false, ...(Q.get("worldlines") === "1" ? {} : { worldLines: false }) } : {}),   // worldFill:false＝世界帯の湖の塗り・海面下の陸の塗りを読まない（夜の上に湖と干潟の斑が乗った・12/18 Kenji「湖は要りません」「水面下も不要」）・worldLines:false＝世界帯の河川（湖の中心線＝バイカル湖の水色の輪郭もここ）を読まない・?worldlines=1 で読む   // 夜の灯（?night）の時はエンジンの夜面（太陽の夜半球を夜紺で減光・z<5）を描かない＝灯が二重に暗くなる（東アジアの夜に東京が沈んだ・12/18）
 			...(S2_BASE ? { coastline: false } : {}),   // 写真の時は世界の海岸線（NE の線・z<9）を描かない＝陸と海の境は写真と海の段彩が見せる（2026-12-17 Kenji「写真なら、海岸線不要」）
 			worldBelow: OSM_MINZOOM,                 // z5.5 より下＝世界帯（基底は上の equalTiles.hypso＝EqualTiles の段彩の絵・国境と国名はエンジンの世界帯）・上＝EqualTiles の地図
@@ -187,7 +187,7 @@ if (card) {
 		});
 		dismissBoot();
 		// 地図⇔写真のスライダー（試し・?s2＝/local/s2・?s2=<置き場>・?s2t=0..1＝始めの濃さ・?s2max=9＝写真を Norder 9 で止める＝軽い版の見え方）
-		if (S2_BASE) void import("./s2-blend.ts").then(m => m.mountS2Blend(map as never, S2_BASE!, Math.max(0, Math.min(1, +(Q.get("s2t") ?? (S2_ONLY ? 1 : 0.5)) || 0)), Math.max(0, Math.min(11, +(Q.get("s2max") ?? 11) | 0)))).catch(e => console.error("[unmap-equaltiles] s2 blend failed", e));
+		if (S2_BASE) void import("./s2-blend.ts").then(m => m.mountS2Blend(map as never, S2_BASE!, Math.max(0, Math.min(1, +(Q.get("s2t") ?? 1) || 0)), Math.max(0, Math.min(11, +(Q.get("s2max") ?? 11) | 0)))).catch(e => console.error("[unmap-equaltiles] s2 blend failed", e));
 		if (NIGHT_BASE) void mountNight(map as never, NIGHT_BASE, NIGHT === "gray", NIGHT_SUN_MS, NIGHT ? NIGHT_CLOUDS : null).catch(e => console.error("[unmap-equaltiles] night failed", e));
 		if (NIGHT_CLOUDS) void mountClouds(map as never, NIGHT_CLOUDS.base, !NIGHT ? "day" : NIGHT_SUN_MS != null ? "sun" : "night", NIGHT_CLOUDS.op, NIGHT_SUN_MS).catch(e => console.warn("[clouds]", e));
 		// ズームで傾きの上限（試し ?tiltcap=1・値は style.ts の TILT_CAP_BY_ZOOM）
@@ -199,7 +199,7 @@ if (card) {
 			// EqualTiles の標高は配信の下限 z5＝画像タイル層が先に取る粗い祖先（3 段上）を z5 で止める（2026-12-03・実機：z15→z6 に引くと、祖先の z3〜4 の材料が
 			// 見渡しの Norder 1〜3〈1 枚 170〜350 KB〉を約 16 MB 取っていた）。段彩は z5.5・陰影は z6.5 から＝z5 より粗いタイルは描かない
 			map.addSource("relief-dem", terrain.source.type === "equaltiles-dem" ? { ...terrain.source, minzoom: Math.floor(OSM_MINZOOM) } : terrain.source);
-			if (S2_BASE) void import("./s2-blend.ts").then(m => { map.addLayer({ id: "s2-sea", type: "color-relief", source: "relief-dem", minzoom: OSM_MINZOOM, paint: { "color-relief-color": m.S2_SEA_COLOR, "color-relief-opacity": 0 } }); if (S2_FADE) map.addLayer({ id: "s2-low", type: "color-relief", source: "relief-dem", minzoom: OSM_MINZOOM, paint: { "color-relief-color": m.S2_LOW_COLOR, "color-relief-opacity": 0 } }); (globalThis as { __s2?: { refresh?: () => void } }).__s2?.refresh?.(); });   // 写真の時の海の段彩（不透明度は写真のスライダーが動かす）
+			if (S2_BASE) void import("./s2-blend.ts").then(m => { map.addLayer({ id: "s2-sea", type: "color-relief", source: "relief-dem", minzoom: Math.floor(OSM_MINZOOM), paint: { "color-relief-color": m.S2_SEA_COLOR, "color-relief-opacity": 0 } }); if (S2_FADE && S2_FADE[1] > 8) map.addLayer({ id: "s2-low", type: "color-relief", source: "relief-dem", minzoom: Math.floor(OSM_MINZOOM), paint: { "color-relief-color": m.S2_LOW_COLOR, "color-relief-opacity": 0 } }); (globalThis as { __s2?: { refresh?: () => void } }).__s2?.refresh?.(); });   // 写真の時の海の段彩（不透明度は写真のスライダーが動かす）
 			if (hypso > 0 && !S2_PURE) map.addLayer({ id: "relief-hypso", type: "color-relief", source: "relief-dem", minzoom: OSM_MINZOOM, maxzoom: HYPSO_MAXZOOM, paint: { "color-relief-color": HYPSO_NEAR_COLOR, "color-relief-opacity": ["interpolate", ["linear"], ["zoom"], HYPSO_MAXZOOM - 1, hypso, HYPSO_MAXZOOM, 0] } });   // z11〜12 で徐々に薄く＝z12 で山の色が一度に変わらない（2026-12-16 Kenji）
 			if (shade > 0) map.addLayer({ id: "relief-shade", type: "hillshade", source: "relief-dem", minzoom: OSM_MINZOOM + 1,
 				paint: { "hillshade-exaggeration": Math.min(1, shade), "hillshade-shadow-color": SHADE_COLORS.shadow, "hillshade-highlight-color": SHADE_COLORS.highlight, "hillshade-accent-color": SHADE_COLORS.accent } });
