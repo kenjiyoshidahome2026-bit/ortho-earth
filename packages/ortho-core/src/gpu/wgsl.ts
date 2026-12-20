@@ -1360,7 +1360,7 @@ struct BldOut {
 	} else { o.shade = a_shade; o.eg = vec4f(1e3, 1e3, 0.5, 0.0); }
 	o.front = select(dot(dir, F.eye) - 1.0, 1.0, dot(F.eye, F.eye) < 1.0);
 	if (bk <= 0.0) { o.front = -1.0; }   // 範囲の外（高さ 0 の屋根が地面に貼り付くのも描かない）
-	o.fog = fogOf(F.originPt + relW);
+	o.fog = max(fogOf(F.originPt + relW), sink * 0.85);   // 沈める間は色も霧へ寄せる（縁が横一線の色の段にならない・2026-12-20）
 	// ⚠絶対経緯度を varying で運ばない：f32 ulp≈1.4m(経度139°)がマスクセル境界の画素ジッタ＝深ズームの点描ゴースト。
 	// 原点相対の小値を渡し、大きい定数部は MaskP 側（CPU f64 前計算の off）に持たせる（glsl.js BUILDING_VS と同文）。
 	o.ll = a_pos.xy;

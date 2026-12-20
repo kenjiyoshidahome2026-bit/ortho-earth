@@ -1443,9 +1443,9 @@ const BLD_RANGE = qNum(/[?&]bldrange=([\d.]+)/, LOW_MEM ? 1.5 : 0);
 // HI_TIER（12 コア以上・M5 Pro 級）は 1.4 倍（1.0 にする前の 1.3 で重くなかった）・下限 2 辺（建物つき ≤25 枚）。LOW_MEM・MID_TIER は下限 1 辺（≤9 枚）・普通（M1 級）は 1.25 辺。
 // ?bldmul=<倍>・?bldmin=<辺> で差し替え（?bldmin=0 で下限なし＝従来の円）
 /** 低い建物も描く範囲＝建物の円のこの割合（healpix-vt-flow の bldHouse）。道を描かない奥でも、ここまでは低い家も描く（2026-12-20 Kenji「スペックの高いマシンではもう少し奥のビルの表示を増やしたい」「道等を削っている分建物に回したい」）。
- *  高スペック機は円いっぱい・普通の機械は半分・低メモリ機は 0（道の範囲＝前の動き）。?bldhouse=N で差し替え。?bldsink=0＝前の形（道の範囲の外は高い建物だけ・円の縁は 300 m の下限上げ） */
+ *  高スペック機は円いっぱい・普通の機械は 0.75（0.5 では奥の家が前より減る所があった・M5 の試し撮り）・低メモリ機は 0（道の範囲＝前の動き）。?bldhouse=N で差し替え。?bldsink=0＝前の形（道の範囲の外は高い建物だけ・円の縁は 300 m の下限上げ） */
 const BLD_SINK = !/[?&]bldsink=0/.test(location.search);
-const BLD_HOUSE = BLD_SINK ? qNum(/[?&]bldhouse=([\d.]+)/, HI_TIER ? 1 : LOW_MEM ? 0 : 0.5) : 0;
+const BLD_HOUSE = BLD_SINK ? qNum(/[?&]bldhouse=([\d.]+)/, HI_TIER ? 1 : LOW_MEM ? 0 : 0.75) : 0;
 const hpxBldRange = (base: number): { bldRange: number; bldRangeMin: number; bldRangeMinCap: number; bldHouse: number } => ({
 	bldHouse: BLD_HOUSE,
 	bldRange: base * qNum(/[?&]bldmul=([\d.]+)/, HI_TIER ? 1.4 : 1),
