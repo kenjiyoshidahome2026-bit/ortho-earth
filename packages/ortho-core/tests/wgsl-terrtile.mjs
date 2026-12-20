@@ -6,7 +6,7 @@ const W = await import("../src/gpu/wgsl.ts");
 let fails = 0; const ok = (c, m) => { if (!c) { console.error("✗", m); fails++; } else console.log("✓", m); };
 const s = W.terrTileWgsl();
 const vs = s.slice(s.indexOf("@vertex fn vs("), s.indexOf("@fragment fn fs(")), fs = s.slice(s.indexOf("@fragment fn fs("));
-ok(vs.includes("@location(0) a_ij: vec3f, @location(2) a_tile: vec4f, @location(3) a_q: vec4f") && vs.includes("groundQ(u32(a_q.y), ij, a_tile.w, a_q.x)") && vs.includes("textureLoad(gCtl, c0, 0)") && vs.includes("textureLoad(gTileTex, ij, 0)"), "頂点の入力＝共有の格子の角 (i, j, スカート)・タイルの原点の差・スカート・標高の刻み。標高は 16 bit の束・位置は位置の格子・勾配は絵から読む（CPU は網も角ごとの経緯度も作らない）");
+ok(vs.includes("@location(0) a_ij: vec3f, @location(2) a_tile: vec4f, @location(3) a_q: vec4f") && vs.includes("groundQ(u32(a_q.y), ij, a_tile.w, a_q.x)") && vs.includes("textureLoad(gCtl, c0, 0)") && vs.includes("textureLoad(gTileTex, ij, 0)"), "頂点の入力＝共有の塊の角 (i, j, スカート)・タイルの原点の差・スカート・標高の刻み。標高は 16 bit の束・位置は位置の格子・勾配は絵から読む（CPU は網も角ごとの経緯度も作らない）");
 const code = t => t.replace(/\/\/.*$/gm, "");   // 注釈は除く
 ok(!/\belev\w*\(/.test(code(vs)) && !/\belev\w*\(/.test(code(fs)), "vs・fs とも標高テクスチャを引かない");
 ok(fs.includes("let h0 = gT.r;") && fs.includes("gT.g * d") && fs.includes("gT.b * d") && fs.includes("gmEN = gT.gb;"), "陰影と材質はタイルの絵（画素ごと）の高さと勾配から");
@@ -19,6 +19,8 @@ for (const [name, f] of [["rzWgsl", c => W.rzWgsl(c, "terrain")], ["fragDepthWgs
 	let out = null; try { out = f(s); } catch (e) { console.error(String(e)); }
 	ok(typeof out === "string" && out.includes("a_tile"), `${name} が掛かる`);
 }
+const so = code(W.terrTileSolidWgsl(s)), used = new Set([...so.slice(so.indexOf("@fragment fn fs(")).matchAll(/\bin\.(\w+)/g)].map(m => m[1]));
+ok(!so.includes("discard;") && [...used].sort().join() === "dd,fog,pos,tuv,win" && !/\bo\.(h|grad|cuv|guv\d|front|csFog|ll)\b/.test(so), "捨てない版：discard 無し・頂点から渡すのは位置と dd・fog・tuv・窓の番号だけ");
 let threw = false; try { W.terrTileWgsl("nothing"); } catch { threw = true; }
 ok(threw, "元の文面が変わって錨が外れたら投げる");
 process.exit(fails ? 1 : 0);
