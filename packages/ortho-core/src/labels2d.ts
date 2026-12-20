@@ -185,7 +185,10 @@ function moonSprite(k: number): OffscreenCanvas {   // drawSky（Canvas2D）の�
 	});
 }
 /** 太陽（2026-12-20 Kenji「低ズーム領域に月と同様に太陽を入れたい」）：白く光る芯（月と同じ大きさ）＋暖色の光の暈。天球の太陽の方向（月の sunCel）に置く */
-const SUN_R = MOON_R, SUN_BOX = 12 * SUN_R;   // solarsky.ts の太陽（z<1）も同じ大きさ・同じ色で描く＝z1 で切り替わっても飛ばない
+// 太陽の芯の半径（CSS px）＝z で変える（2026-12-21 Kenji「太陽の大きさが z に対して変わってない」「それらしく」）：z1 で月と同じ 8 px、
+// 寄ると地球の半分の速さで大きく（z4 で約 23 px）、引くと小さく（z0 で約 5.7 px）。3〜28 px に収める。solarsky.ts（z<1）も同じ式＝z1 で飛ばない
+export const sunRadiusCss = (zoom: number): number => Math.max(3, Math.min(28, MOON_R * Math.pow(2, (zoom - 1) * 0.5)));
+const SUN_R = 28, SUN_BOX = 12 * SUN_R;   // 絵は一番大きい時の大きさで焼いて縮めて置く（暈＝芯の 6 倍の半径）
 function sunSprite(): OffscreenCanvas {
 	return skySprite(SUN_BOX, SUN_BOX, g => {
 		const h = g.createRadialGradient(0, 0, SUN_R * 0.6, 0, 0, SUN_BOX / 2);
@@ -968,11 +971,11 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 			}
 			return { p, th: p2 ? Math.atan2(p2[1] - p[1], p2[0] - p[0]) : 0, k: Math.max(0, Math.min(1, k)) };
 		};
-		if (sink.kind === "webgpu") { skyViaSink(put, moonPose, fade); return; }   // GPU の受け口＝字は SDF・記号と月は焼いた絵（T-P3）
+		if (sink.kind === "webgpu") { skyViaSink(put, moonPose, fade, cam.zoom); return; }   // GPU の受け口＝字は SDF・記号と月は焼いた絵（T-P3）
 		// 月の円盤（満ち欠け）：暗い側は赤黒（地球照の佇まい）、輝面は暖白。輝面比 k と太陽の画面方位から
 		// 半円＋半楕円（x方向スケール 2k-1＝符号で三日月/十三夜を自動で描き分け）の古典構成。
 		const sp = moon ? put(moon.sunCel, moon.sunDist) : null;
-		if (sp) { ctx.globalAlpha = fade; ctx.drawImage(skyIcon("sun", sunSprite), sp[0] - SUN_BOX / 2, sp[1] - SUN_BOX / 2, SUN_BOX, SUN_BOX); ctx.globalAlpha = 1; }   // 太陽（月の下に）
+		if (sp) { const B = SUN_BOX * sunRadiusCss(cam.zoom) / SUN_R; ctx.globalAlpha = fade; ctx.drawImage(skyIcon("sun", sunSprite), sp[0] - B / 2, sp[1] - B / 2, B, B); ctx.globalAlpha = 1; }   // 太陽（月の下に）
 		const mp = moonPose();
 		if (mp) {
 			const { p, th, k } = mp, R = MOON_R;
@@ -1038,10 +1041,10 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		sink.pointText(tl, font, null, x, y, x - w / 2, y - h / 2, "center", { color, halo: null, haloW: 0 }, o, NOIMG);
 	}
 	const skyIcon = (key: string, mk: () => OffscreenCanvas) => { let c = skyIc.get(key); if (!c) skyIc.set(key, c = mk()); return c; };
-	function skyViaSink(put: (cel: readonly number[], dist?: number) => [number, number] | null, moonPose: () => { p: [number, number]; th: number; k: number } | null, fade: number) {
+	function skyViaSink(put: (cel: readonly number[], dist?: number) => [number, number] | null, moonPose: () => { p: [number, number]; th: number; k: number } | null, fade: number, zoom: number) {
 		sink.layer?.(null, true);
 		const sp = moon ? put(moon.sunCel, moon.sunDist) : null;   // 太陽（月の下に・実際の位置＝solarsky の太陽と同じ点）
-		if (sp) sink.pointIcon(skyIcon("sun", sunSprite), [-SUN_BOX / 2, -SUN_BOX / 2, SUN_BOX, SUN_BOX], sp[0], sp[1], null, undefined, fade);
+		if (sp) { const B = SUN_BOX * sunRadiusCss(zoom) / SUN_R; sink.pointIcon(skyIcon("sun", sunSprite), [-B / 2, -B / 2, B, B], sp[0], sp[1], null, undefined, fade); }
 		const mp = moonPose();   // 置き場・太陽の画面方位・輝面比（drawSky と同じ）
 		if (mp) {
 			const { p, th } = mp, kq = Math.round(mp.k * 64), B = MOON_BOX;   // 満ち欠けは 64 段で焼く
