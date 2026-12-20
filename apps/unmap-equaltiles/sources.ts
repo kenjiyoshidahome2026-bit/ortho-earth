@@ -78,6 +78,15 @@ export const LOD2_ATTRIBUTIONS: readonly [RegExp, string][] = [
 	[/maaruum/i, 'Building 3D model data: <a href="https://geoportaal.maaruum.ee/" target="_blank">Republic of Estonia Land and Spatial Development Board</a> 2026 (<a href="https://geoportaal.maaruum.ee/opendata-licence" target="_blank">licence</a>)'],
 ];
 export const lod2Attribution = (urls: readonly string[]): string[] => [...new Set(urls.flatMap(u => LOD2_ATTRIBUTIONS.filter(([re]) => re.test(u)).map(([, a]) => a)))];
+/** 建物の束・差し替えの束の目録の出典（地の文）を画面の出典へ。「·」「;」・改行で区切った項目ごとに重複を除き、OSM の項は基図の出典と重なるので出さない（2026-12-21 ヘッセン：dl-de/by-2-0 は出典を見せるのが条件） */
+export const buildingsAttribution = (texts: readonly (string | null | undefined)[]): string[] => [...new Set(texts.flatMap(t => (t ?? "").split(/\s*(?:·|;|\n)\s*/)).map(t => t.trim()).filter(t => t && !/^©?\s*OpenStreetMap\b/i.test(t)))].map(escHtml);
+/** 新版の建物の束（jtrial/world/buildings/）に焼く時に統合した各国の LoD2 の出典。今の束の目録の attribution に入っていないので、目録を直すまで頁が足す（2026-12-21） */
+export const V3_BUILDINGS_LOD2_ATTRIBUTIONS: readonly string[] = [
+	...LOD2_ATTRIBUTIONS.map(([, a]) => a),
+	'LoD2 3D-Gebäudemodelle © GeoBasis-DE / Vermessungsverwaltungen der Länder (<a href="https://www.govdata.de/dl-de/by-2-0" target="_blank">dl-de/by-2-0</a>, dl-de/zero-2-0)',
+	'Modele 3D budynków LOD2 © <a href="https://www.geoportal.gov.pl/" target="_blank">GUGiK</a>',
+	'3D Building Model © <a href="https://opendata.cityofnewyork.us/" target="_blank">City of New York</a>',
+];
 export const GSI_ATTRIBUTION = '<a href="https://github.com/gsi-cyberjapan/optimal_bvmap" target="_blank">国土地理院最適化ベクトルタイル</a>を加工して作成';
 /** 土地利用（landuse）を持つ最も細かい段（焼きの --landuse-max）。それより細かいタイルの下には、この段の祖先の緑を敷く */
 export const LANDUSE_MAX_ORDER = 10;
@@ -94,7 +103,7 @@ export const equalTilesTerrain = (url: string, attribution: string | null = null
 });
 
 declare const __HPX_AUTHALIC__: boolean | undefined;
-const V3 = "https://tiles.equaltiles.org/jtrial/world/";
+export const V3 = "https://tiles.equaltiles.org/jtrial/world/";
 const V3_DEFAULTS: Record<string, string> = { tiles: V3 + "base/", plus: V3 + "places/", demtiles: V3 + "dem/", bldtiles: V3 + "buildings/", bldpatch: V3 + "buildings-patch/", gsitiles: "0", plateau: "0", lod2: "0" };
 export interface Sources { tiles: string; plus: string | null; /** 地理院の束（null＝読まない＝日本も OSM） */ gsi: string | null; /** 日本の建物の束（地理院の束を読む時だけ） */ gsiBld: string | null; /** PLATEAU LOD2 の建物と橋梁の束（MLT・屋根と壁の三角形・既定で読む・?plateau=0＝読まない＝null） */ plateau: string | null; /** 国ごとの全国 LoD2 の束（3D BAG など・covers で下の足形を棟ごとに外す） */ lod2: string[]; /** 建物の束（null＝読まない＝基図の束に建物がある時だけ建物が出る） */ bld: string | null; /** 建物の束の局所の差し替え（変わった升だけ・目録の replaces と cover で本体の升を丸ごと差し替える・patch-bundle.mjs・2026-12-19）。建物の束を読む時だけ */ bldPatch: string | null; /** EqualTiles の標高の置き場（null＝GEL を使う） */ dem: string | null; gel: string }
 /** 頁の URL（?tiles=・?plus=・?gsitiles=・?bldtiles=・?demtiles=・?gel=）から読む源を決める。置き場は必ず / で終える */
