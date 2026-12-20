@@ -40,6 +40,7 @@ function fakeCtx(canvas) {
 		strokeText() {}, setTransform(...a) { t.x = 0; t.y = 0; tm = null; m6 = a; }, transform(a, b, c, d) { tm = [a, b, c, d]; }, translate(x, y) { t.x += x; t.y += y; }, save() { stack.push({ ...t, ...st }); }, restore() { const s = stack.pop(); if (s) { t.x = s.x; t.y = s.y; st.font = s.font; st.textAlign = s.textAlign; st.textBaseline = s.textBaseline; } },
 		drawImage: (src, ...a) => log.push({ op: "img", src, a, m6 }),
 		getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4).fill(255) }),
+		createRadialGradient: () => ({ addColorStop() {} }), createLinearGradient: () => ({ addColorStop() {} }),   // 太陽の絵（sunSprite・#1517）の暈と芯
 		globalAlpha: 1,
 	};
 	return new Proxy(ctx, { get: (o, k) => (k in o ? o[k] : () => {}), set: (o, k, v) => { o[k] = v; return true; } });

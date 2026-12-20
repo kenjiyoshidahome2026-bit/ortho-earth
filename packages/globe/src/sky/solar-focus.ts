@@ -122,7 +122,7 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 			const p = bodyPos(id, date), e = bodyPos("earth", date);
 			const rSun = Math.hypot(p[0], p[1], p[2]), rE = Math.hypot(p[0] - e[0], p[1] - e[1], p[2] - e[2]);
 			const lm = rE * LIGHT_MIN_PER_AU;
-			const light = lm < 1.5 ? t("$1 s", nfmt(lm * 60, 0)) : t("$1 min", nfmt(lm, 1));
+			const light = lm < 1.5 ? t("$1 s", nfmt(lm * 60, 0)) : t("$1 min ##duration", nfmt(lm, 1));
 			const rot = b.rotHours < 48 ? t("$1 h", nfmt(b.rotHours, 1)) : t("$1 days", nfmt(b.rotHours / 24, 1));
 			const orb = b.periodDays < 1000 ? t("$1 days", nfmt(b.periodDays, b.periodDays < 30 ? 2 : 1)) : t("$1 years", nfmt(b.periodDays / 365.25, 1));
 			const far = MYRIAD.has(LANG) ? t("$1 hundred million km", nfmt(rSun * AU_KM / 1e8, 2)) : t("$1 million km", nfmt(Math.round(rSun * AU_KM / 1e6)));
