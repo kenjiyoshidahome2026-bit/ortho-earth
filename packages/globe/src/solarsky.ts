@@ -187,8 +187,8 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 			if (!s || s.x < -60 || s.x > W + 60 || s.y < -60 || s.y > H + 60) continue;
 			const trueR = (b.radiusKm / KM_PER_UNIT) * st.focal / s.w;
 			if (b.id === "sun") {
-				// 星空劇場（z≥1・labels2d の sunSprite）と同じ絵・同じ大きさ（芯＝月と同じ 8 CSS px・暈＝その 6 倍）・薄めない＝z1 の境で飛ばない（2026-12-20）
-				const r = Math.max(trueR, MOON_R_CSS * dpr), gr = 6 * r;
+				// 星空劇場（z≥1・labels2d の sunSprite）と同じ絵・同じ大きさ（芯＝z で変わる・暈＝その 6 倍）・薄めない＝z1 の境で飛ばない（2026-12-20）
+				const r = Math.max(trueR, Math.max(3, Math.min(28, MOON_R_CSS * Math.pow(2, (cam.zoom - 1) * 0.5))) * dpr), gr = 6 * r;   // 芯の半径＝labels2d の sunRadiusCss と同じ式（z1 で 8 CSS px・引くほど小さく）
 				if (eS && s.w > eS.w && Math.hypot(s.x - eS.x, s.y - eS.y) < globePx) continue;   // 地球の向こう側は隠れる
 				const g = ctx.createRadialGradient(s.x, s.y, r * 0.6, s.x, s.y, gr);
 				g.addColorStop(0, "rgba(255,240,200,0.55)"); g.addColorStop(0.25, "rgba(255,215,150,0.18)"); g.addColorStop(1, "rgba(255,200,130,0)");
