@@ -158,6 +158,8 @@ export interface RenderView {
 	 *  r0 が負＝沈める形（2026-12-20）：−r0＝低い建物（30 m 未満）も描く円・r1＝建物の円。低い建物は −r0 の 8 割から、高い建物は r1 の 9 割から背を縮めて地面の下へ沈める */
 	/** 大きく傾けた時（55°→75°）に霧の近端を手前へ寄せる割合 0..1（framek.ts の tiltFogNearK）。無し＝寄せない */
 	fogTilt?: number;
+	/** 霧の距離の倍率（近端・遠端・地形の霧をまとめて掛ける・1＝従来）。EqualTiles の地図は 1.4（2026-12-20 Kenji「少しだけクッキリ」案 B） */
+	fogScale?: number;
 	bldFade?: number[] | null;
 	/** 建物を立てる高さの下限［m］（WebGPU だけ・EqualTiles の buildingsHeightZoom）：これより低い建物は足形だけ（平ら）＝寄るほど下限が下がり低い建物も立つ（Kenji 2026-12-05「建物の高さで判断して建てる方がいい」）。
 	 *  建物の円（bldFade）の縁へ向かって下限が 300 m 上がる＝縁は高い建物だけ。指定あり＝真上でも足形を描く。未指定＝下限なし（従来） */
@@ -1784,7 +1786,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	let view: RenderView = { clear: null, land: null, atmo: null, bldColor: null };
 	let warnedPL = false;   // 可視バッチの上限超え（MAX_PL_BATCH）の警告は 1 回だけ
 	let sky: SkyStyle | null = null;   // style の sky（B4）＝{ fog:[r,g,b], groundBlend, … }｜null。WebGPU では霧の色と濃さだけ写す（空の絵は従来どおり）
-	const fogK = (): number => fogKOf(sky, view.fog === false);   // framek.ts（gl と同式）。view.fog:false＝霧を焚かない（MapLibre の口の既定＝MapLibre は fog を持たない・2026-09-30）＝近/遠を実質無限へ（遠景の平ら化も外れる）
+	const fogK = (): number => fogKOf(sky, view.fog === false) * (view.fogScale || 1);   // fogScale＝霧の距離の倍率（EqualTiles の地図は 1.4）   // framek.ts（gl と同式）。view.fog:false＝霧を焚かない（MapLibre の口の既定＝MapLibre は fog を持たない・2026-09-30）＝近/遠を実質無限へ（遠景の平ら化も外れる）
 	// 世界パレット（view.worldHypso の参照変化でだけ再解決＋worldPalBuf へ書込）。globe/terrain/wdepr は
 	// 同一バッファを読む＝wdepr⇄globe の縫い目（色の bit 一致契約）が構造的に保たれる。gl/renderer.js worldPal() と対。
 	let wpalSrc: RenderView["worldHypso"] | false = false, wpal: WorldPal | null = null, seaSrc: number[] | null = null;   // 初期 false＝worldHypso が null でも初回は必ず書く
