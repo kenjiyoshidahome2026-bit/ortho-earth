@@ -1865,6 +1865,7 @@ struct GCogP { bbox: vec4f, p: vec4f };   // p＝(has, 組か, 境の u, 半テ�
 @group(0) @binding(11) var<uniform> GGD: GGndP;
 @group(0) @binding(12) var gGnd3: texture_2d<f32>;
 @group(0) @binding(13) var gGmRamp: texture_2d<f32>;   // 地面の材質のランプ（無ければ dummy＝G.gm.x=0 で不使用）
+@group(0) @binding(14) var gGndSamp: sampler;   // 床の地面アトラス（ミップ・異方性 8＝地形の gndSamp と同じ）
 ${GM_WGSL("gGmColor", "gGmRamp", "gSamp")}
 struct GGndP { w0: vec4f, w1: vec4f, w2: vec4f, w3: vec4f, p: vec4f };   // GndP と同じバッファ（p.y＝分割の画面 x）
 ${GND_UV_WGSL}
@@ -2008,16 +2009,27 @@ fn gndWin(dll: vec2f, off: vec4f) -> vec3f {
 }
 // the ground atlas (up to 4 windows, finest first) at the origin-relative lon/lat dll, premultiplied: one copy for the near side
 // (globeColor) and the far side (globeBack), so a change to the window weights reaches both (#1061 had to patch two copies)
-fn gndAtlas(dll: vec2f, px: f32) -> vec4f {
+fn gndAtlas(dll: vec2f, px: f32) -> vec4f { return gndAtlasG(dll, px, vec2f(0.0), vec2f(0.0)); }
+// 床の絵の標本化の勾配：画素の経緯度の微分（deg）→ 窓の uv の微分（gndUV0 と同じく v は上下逆・見比べの半分幅は x を半分）。
+// 傾けた低地で床の絵が 1 画素に数 texel 入る所を LOD 0 の 1 点で読むと、海岸の地色の細い縁がギザギザに抜け、動くと揺れた（2026-12-20・宇和島 75°）
+// ＝地形の側（gndMix0 の textureSample）と同じく縮小版と異方性で読む。地平の縁（隣の画素が空）で微分が跳ぶ所は 0.05 で頭打ち
+fn gndUVGrad(d: vec2f, off: vec4f) -> vec2f {
+	var g = vec2f(d.x * off.z, -d.y * off.w);
+	if (GGD.p.y >= 0.0) { g.x = g.x * 0.5; }
+	let lim = 8.0 * abs(g.y) + 1e-7; g.x = clamp(g.x, -lim, lim);   // 地形の gndGrad と同じ（極の近くで u の微分だけが大きい＝異方性の上限 8 倍まで）
+	let L = length(g); if (L > 0.05) { g = g * (0.05 / L); }
+	return g;
+}
+fn gndAtlasG(dll: vec2f, px: f32, dX: vec2f, dY: vec2f) -> vec4f {
 	let k0 = gndWin(dll, G.gndOff0); let k1 = gndWin(dll, G.gndOff1); let k2 = gndWin(dll, G.gndOff2); let k3 = gndWin(dll, G.gndOff3);
 	let w0 = k0.z;
 	let w1 = select(0.0, k1.z, GGD.p.x > 1.5);
 	let w2 = select(0.0, k2.z, GGD.p.x > 2.5);
 	let w3 = select(0.0, k3.z, GGD.p.x > 3.5);
-	let g0 = textureSampleLevel(gGnd0, gSamp, gndUV0(k0.xy, px, GGD.p.y), 0.0);
-	let g1 = textureSampleLevel(gGnd1, gSamp, gndUV0(k1.xy, px, GGD.p.y), 0.0);
-	let g2 = textureSampleLevel(gGnd2, gSamp, gndUV0(k2.xy, px, GGD.p.y), 0.0);
-	let g3 = textureSampleLevel(gGnd3, gSamp, gndUV0(k3.xy, px, GGD.p.y), 0.0);
+	let g0 = textureSampleGrad(gGnd0, gGndSamp, gndUV0(k0.xy, px, GGD.p.y), gndUVGrad(dX, G.gndOff0), gndUVGrad(dY, G.gndOff0));
+	let g1 = textureSampleGrad(gGnd1, gGndSamp, gndUV0(k1.xy, px, GGD.p.y), gndUVGrad(dX, G.gndOff1), gndUVGrad(dY, G.gndOff1));
+	let g2 = textureSampleGrad(gGnd2, gGndSamp, gndUV0(k2.xy, px, GGD.p.y), gndUVGrad(dX, G.gndOff2), gndUVGrad(dY, G.gndOff2));
+	let g3 = textureSampleGrad(gGnd3, gGndSamp, gndUV0(k3.xy, px, GGD.p.y), gndUVGrad(dX, G.gndOff3), gndUVGrad(dY, G.gndOff3));
 	return mix(mix(mix(mix(vec4f(0.0), g3, w3), g2, w2), g1, w1), g0, w0);
 }
 fn globeBack(in: GOut, c: vec4f) -> vec4f {
@@ -2043,6 +2055,9 @@ fn globeColor(in: GOut) -> vec4f {
 	if (t < 0.0 && G.ugC.a >= 0.0 && cc < 0.0 && disc >= 0.0) { t = (-bb + sqrt(disc)) / (2.0 * aa); ug = true; }
 	// 地面の材質の等高線用 fwidth(標高)＝ここ（空の return より前＝一様な制御の流れ）で。WGSL の掟：微分は画素ごとの分岐の後では呼べず、
 	// Tint が 'fwidth' must only be called from uniform control flow でパイプラインごと落とす（Metal の実 WebGPU で地球が真っ黒）。naga は見逃す
+	// 床の絵（地面アトラス）を読む勾配＝画素の経緯度の微分（ここ＝一様な制御の流れで取る。空の画素は目の真下の点＝地平の縁だけ跳ぶ・gndUVGrad で頭打ち）
+	let dllG = deltaLL(G.eyeO.xyz + max(t, 0.0) * d, G.anc.xyz, G.anc.w, G.anc2.z, G.whP.z);
+	let gndDX = dpdx(dllG); let gndDY = dpdy(dllG);
 	var gmDe = 0.0;
 	if (G.gm.x > 0.5 && G.whP.y > 0.5) {
 		let dllS = deltaLL(G.eyeO.xyz + max(t, 0.0) * d, G.anc.xyz, G.anc.w, G.anc2.z, G.whP.z);
@@ -2109,7 +2124,7 @@ fn globeColor(in: GOut) -> vec4f {
 		ba = 1.0;
 	}
 	if (GGD.p.x > 0.5) {   // 地面アトラス（球の床）：uv＝原点相対の係数（#65＝写真の床がズーム摂動で揺れない）
-		let gc = gndAtlas(dll, in.pos.x);
+		let gc = gndAtlasG(dll, in.pos.x, gndDX, gndDY);
 		if (ba < 1.0) {   // 前乗算の重ね（gl の gndOver と同じ）＝穴（Cesium の colorToAlpha）は床の α のまま
 			let ga = ba * (1.0 - gc.a) + gc.a;
 			base = (base * ba * (1.0 - gc.a) + gc.rgb) / max(ga, 1e-4);

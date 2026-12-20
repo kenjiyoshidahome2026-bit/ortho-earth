@@ -724,6 +724,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 		{ binding: 11, visibility: GPUShaderStage.FRAGMENT, buffer: {} },                         // GGndP
 		{ binding: 12, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },  // 同・4 段目
 		{ binding: 13, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },  // 地面の材質のランプ（setGroundMaterial・未使用は dummy）
+		{ binding: 14, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },  // 地面アトラス（球の床）のサンプラ＝地形の gndSamp と同じ rasSampler（ミップ・異方性）
 	] });
 	const globeLayout = device.createPipelineLayout({ bindGroupLayouts: [bglGlobe] });
 	// terrain group(2)＝気候場（全球ハイプソの cross-blend）。未着は dummy（DrawP p2.z=0 で不使用）
@@ -2019,6 +2020,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 			{ binding: 11, resource: { buffer: gndPBuf } },
 			{ binding: 12, resource: gnd.w[3] ? gnd.w[3].view : dummyView },
 			{ binding: 13, resource: gmView || dummyView },   // 地面の材質のランプ
+			{ binding: 14, resource: rasSampler },   // 床の地面アトラス（ミップ・異方性）
 		] });
 		climBG = device.createBindGroup({ layout: bglClim, entries: [
 			{ binding: 0, resource: hpxHy?.view || climTexView || dummyView },
