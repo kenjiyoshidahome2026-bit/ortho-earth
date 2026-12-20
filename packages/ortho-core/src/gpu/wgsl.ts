@@ -1334,7 +1334,7 @@ struct BldOut {
 			//   低い建物（屋根 30 m 未満）は hR の 8 割から hR へ、高い建物は R の 9 割から R へ、背を縮めて地面の下へ沈める＝縁は円・タイルの菱形は見えない（低い建物が欠けたタイルは hR の外だけ）。
 			//   下の頂点（a_pos.z＝0）は建物の高さが分からない＝低い建物と同じだけ沈める（地面の下なので見えない）
 			let hR = -F.nearP.z;
-			let lowK = smoothstep(hR * 0.8, hR, bd), allK = smoothstep(F.fineP.w * 0.9, F.fineP.w, bd);
+			let lowK = smoothstep(hR * 0.8, hR, bd); let allK = smoothstep(F.fineP.w * 0.9, F.fineP.w, bd);
 			let tallW = smoothstep(25.0 / 6371000.0, 30.0 / 6371000.0, a_pos.z);
 			sink = max(allK, mix(lowK, 0.0, tallW));
 			if (a_pos.z <= 0.0) { sink = max(allK, lowK); }
