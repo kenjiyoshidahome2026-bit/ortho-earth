@@ -2078,7 +2078,7 @@ renderer.set("view", { clear, clearAlpha, land, atmo, bldColor, showRail: false,
 	// null 明示＝居座り防止の流儀。showRail＝路線（地域の申告 rail・日本＝N02 の新幹線等）の表示。鉄道チップで切替
 	graticule: WORLD_VT,   // 10度レチクル（v1 geoGraticule10 の移植・本人指名 2026-09-01）＝シェーダ計算（z帯はレンダラ側）
 	worldHypsoZ: BASEMAP_MINZOOM,   // 世界の色（ハイプソ・湖・罫線）が退場するズーム＝地域の基図が入場する所と同値
-	...(WORLD_MIN_Z > 0 && { lakesMinZ: WORLD_MIN_Z }),   // 天体として見せる帯（opts.worldContent.minZoom）より引いた所は湖の塗りも描かない（Kenji 2026-12-20「z<2 では湖を消しましょう」）
+	lakesMinZ: (typeof opts.worldContent === "object" && opts.worldContent && Number(opts.worldContent.minZoom)) || 0,   // 天体として見せる帯（opts.worldContent.minZoom）より引いた所は湖の塗りも描かない（Kenji 2026-12-20「z<2 では湖を消しましょう」）
 	worldHypso: WORLD_VT ? { clim: CLIM_URL, ...(theme.worldHypso || {}) } : null });
 if (EXT?.ms.light) { mlLight = normLight(EXT.ms.light); sendLight(); }   // 起動の style の根の light（B3）
 if (EXT?.ms.sky) { mlSky = normSky(EXT.ms.sky); sendSky(); }   // 起動の style の根の sky（B4）
@@ -2103,7 +2103,7 @@ renderer.set("bldFill", { li: bldFillLi(style) });   // 建物フットプリン
 // 上のものを束ねて渡す。生成後に定義される関数（flyTo / loadBelowSea / loadLakes）はラップ＝呼ぶ時に解決。外が読み書きしていた
 // 状態（hoverTip / extTipOwn / suppressAdmin0 …）は gint.* のアクセサで同名の意味のまま。
 /** opts.worldContent.minZoom＝これより引いた所では世界帯の線（海岸線・国境・河川）も文字（国名・都市名）も出さない＝天体として見せる */
-const WORLD_MIN_Z = (typeof opts.worldContent === "object" && opts.worldContent && Number(opts.worldContent.minZoom)) || 0;
+const WORLD_MIN_Z = (typeof opts.worldContent === "object" && opts.worldContent && Number(opts.worldContent.minZoom)) || 0;   // view の lakesMinZ（上の boot の set("view")）も同じ式
 let worldContentH: WorldContent | null = null;   // opts.worldContent の手綱（テーマ切替で塗り直す・下の install が入れる）
 const gint = createGintLayers({
 	gs: () => MAP_GS,   // 地図の global-state（#173 段 3b）
