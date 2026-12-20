@@ -71,7 +71,7 @@ interface RenderBackend extends TerrainRenderer, RasterRenderer {
 	depthOut?(on: boolean): DepthOutH | null;
 	gintCtx(): unknown;
 	readback?(): Promise<{ base: ArrayBuffer; w: number; h: number } | null>;
-	setGroundHook?(bake: (cam: CameraPose, t: unknown) => number, sig: () => string): void;
+	setGroundHook?(bake: (cam: CameraPose, t: unknown) => number, sig: () => string, any?: () => boolean): void;
 	lost?: Promise<{ message?: string; reason?: string } | null | undefined>;
 	dbg?(): unknown; memEstimate?(): unknown; terrStats?(): unknown; meshStats?(): unknown; shadowStats?(): unknown; accumulating?(): boolean; pipeLog?(): ReadonlyArray<{ label: string; ms: number; at: number }>;
 	/** 日影時間・可視域の GPU 版（WebGPU だけ・2026-10-24） */
@@ -106,7 +106,7 @@ interface GintEngine extends GintLayerOps {
 	stats(): GintStats;
 	addLayer?(o: { id: string; order: number | null }): GintLayerEngine;
 	drawn(): void; move(m: unknown): void; leave(): void; click(): void; dispose(): void;
-	bakeFaces?(cam: CameraPose, t: unknown): number; bakeSig?(): string;
+	bakeFaces?(cam: CameraPose, t: unknown): number; bakeSig?(): string; bakeAny?(): boolean;
 }
 /** 1 枚のオーバーレイ（kind／ctx＝モジュールが取った文脈） */
 interface OverlayRec { canvas: OffscreenCanvas; mod: OverlayModule | null; queue: unknown[]; depth: boolean; kind?: string; ctx?: OffscreenRenderingContext }
@@ -577,7 +577,7 @@ function finishInit(m: RwMsg) {
 	// 画像タイル層＝renderer の契約（rasterTex/rasterMesh/setRasterDraws）だけで動く＝バックエンド非依存。main へは rasterInfo/rasterError/rasterPending（未着）を通知
 	raster = createRaster({ renderer: renderer!, requestDraw: () => { dirty = true; armRaf(); }, lowMem: !!m.lowMem, post: msg => postMessage(msg), hpxConc: m.demConc ?? null });
 	// gint の面（3D）＝地面アトラスへ焼く（RTT ドレープ統合・2026-09-21）。gint は後から差し替わり得る（context lost）＝変数を都度読む
-	if (renderer!.setGroundHook) renderer!.setGroundHook((cam, t) => gint?.bakeFaces ? gint.bakeFaces(cam, t) : 0, () => gint?.bakeSig ? gint.bakeSig() : "");   // 戻り値＝焼いた層数（drawhud gndFaces）
+	if (renderer!.setGroundHook) renderer!.setGroundHook((cam, t) => gint?.bakeFaces ? gint.bakeFaces(cam, t) : 0, () => gint?.bakeSig ? gint.bakeSig() : "", () => !!gint && (gint.bakeAny ? gint.bakeAny() : true));   // 戻り値＝焼いた層数（drawhud gndFaces）
 	if (renderer!.lost) renderer!.lost.then(info => {   // WebGPU の device lost＝WebGL の contextlost と同じ扱いで main が立て直す
 		if (info?.reason === "destroyed") return;   // 自分で畳んだ（dispose）＝喪失ではない
 		if (!sentCtxLost) { sentCtxLost = true; console.warn("[render] GPU device lost:", info && info.message); postMessage({ type: "contextlost", why: String(info && info.message || "device lost").slice(0, 300) }); }
