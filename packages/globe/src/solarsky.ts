@@ -26,6 +26,7 @@ const AU_UNIT = AU_KM / KM_PER_UNIT;         // 1AU＝約23481単位
 const NAMES_JA: Record<string, string> = { sun: "太陽", mercury: "水星", venus: "金星", earth: "地球", moon: "月",
 	mars: "火星", jupiter: "木星", saturn: "土星", uranus: "天王星", neptune: "海王星", pluto: "冥王星" };
 const cE = Math.cos(EPS), sE = Math.sin(EPS);
+const MOON_R_CSS = 8;   // 星空劇場の月の円盤の半径（labels2d の MOON_R と同じ・CSS px）
 
 // 黄道XYZ(AU)→engine地球固定XYZ(単位球)。gmst=(cos,sin)。
 // 手順：黄道→赤道（planets.js toRaDec と同式）→engine軸並べ替え（y=北極）→GMST回転（STARS_VS と同式）
@@ -107,6 +108,28 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 		ctx.stroke();
 	}
 
+	// 月の満ち欠け（星空劇場 labels2d の月と同じ絵＝暗い側は赤黒・輝面は暖白・終端線は半楕円）。相はカメラから見た位相角 α（太陽‐月‐目）
+	// ＝輝面比 (1+cosα)/2。半径が小さい（<2.5 device px）間は点だけ（欠けが読めない）
+	function drawMoon(st: CameraState, s: Proj, M: V3, r: number, sun: V3): void {
+		const dpr = st.dpr || 1;
+		if (r < 2.5 * dpr) { ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, 7); ctx.fillStyle = "rgb(234,234,234)"; ctx.fill(); return; }
+		const S = [sun[0] - M[0], sun[1] - M[1], sun[2] - M[2]], sl = Math.hypot(S[0], S[1], S[2]) || 1;
+		const E = st.eye, v = [E[0] - M[0], E[1] - M[1], E[2] - M[2]], vl = Math.hypot(v[0], v[1], v[2]) || 1;
+		const k = Math.max(0, Math.min(1, (1 + (v[0] * S[0] + v[1] * S[1] + v[2] * S[2]) / (vl * sl)) / 2));
+		const d = vl * 0.02, s2 = proj(st, [M[0] + S[0] / sl * d, M[1] + S[1] / sl * d, M[2] + S[2] / sl * d]);   // 月から太陽へ一歩＝その投影の向き
+		const th = s2 ? Math.atan2(s2.y - s.y, s2.x - s.x) : 0;
+		ctx.save();
+		ctx.translate(s.x, s.y); ctx.rotate(th);   // +x＝太陽方向
+		ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2);
+		ctx.fillStyle = "rgb(72,22,15)"; ctx.fill();
+		ctx.beginPath();
+		ctx.arc(0, 0, r, -Math.PI / 2, Math.PI / 2);
+		ctx.scale(Math.max(1e-3, Math.abs(2 * k - 1)) * Math.sign(2 * k - 1 || 1), 1);
+		ctx.arc(0, 0, r, Math.PI / 2, Math.PI * 1.5);
+		ctx.fillStyle = "rgb(250,246,232)"; ctx.fill();
+		ctx.restore();
+	}
+
 	function frame(cam: CameraPose, W: number, H: number, active: boolean): void {
 		if (!active) { if (cv.style.display !== "none") { cv.style.display = "none"; } return; }
 		if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
@@ -173,8 +196,15 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 				ctx.fillRect(s.x - gr, s.y - gr, gr * 2, gr * 2);
 				ctx.beginPath(); ctx.arc(s.x, s.y, Math.max(2.4 * dpr, trueR), 0, 7);
 				ctx.fillStyle = `rgba(255,244,214,${fade})`; ctx.fill();
+			} else if (b.id === "moon") {
+				// 月＝星空劇場（z≥1）の月と同じ点・同じ大きさ・同じ満ち欠け（本人 2026-12-20「影を見える内は入れませんか」）。
+				// 劇場の円盤は半径 8 CSS px＝ここも同じ下駄から始め、地球が小さくなるにつれて地球の 0.4 倍まで縮める（月が地球より大きく見えない）
+				const r = Math.max(trueR, Math.min(MOON_R_CSS * dpr, globePx * 0.4), dpr);
+				// 地球の向こう側（目から地心より遠く・円盤の内側）は地球に隠れる
+				if (eS && s.w > eS.w && Math.hypot(s.x - eS.x, s.y - eS.y) < globePx) continue;
+				drawMoon(st, s, pw, r, geo(bodyPos("sun", date)));
 			} else {
-				const r = Math.max((b.id === "moon" ? 1.0 : 1.3) * dpr, trueR);
+				const r = Math.max(1.3 * dpr, trueR);
 				ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, 7);
 				ctx.fillStyle = `rgba(${b.color.map(c => Math.round(160 + c * 95)).join(",")},${0.95 * fade * dotA})`;
 				ctx.fill();
