@@ -69,6 +69,8 @@ interface GLView {
 	fog?: boolean; sea?: number[] | null; baseAlpha?: number; globeAlpha?: number;
 	/** 大きく傾けた時（55°→75°）に霧の近端を手前へ寄せる割合 0..1（framek.ts の tiltFogNearK・gpu と同じ）。無し＝寄せない */
 	fogTilt?: number;
+	/** 霧の距離の倍率（近端・遠端・地形の霧をまとめて掛ける・1＝従来・gpu と同じ） */
+	fogScale?: number;
 	/** 模型（建物メッシュ・3D Tiles）を地形の深度で隠さない（Cesium の globe.depthTestAgainstTerrain=false＝既定）。地形の深度を読む物（深度の書き出し口・面の貼り付け）が無いフレームだけ効く */
 	globeBack?: boolean;   // 球の裏面を描く（断面で切った手前の面の向こう・Cesium の globe.backFaceCulling=false）
 	globeDepth?: boolean;   // 球の床が深度を書く（不透明な地面だけ）＝地中の模型が陸に隠れる（Cesium の globe.translucency・色の穴）
@@ -942,7 +944,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 	// 霧：sky の fog-color が霧の色（基図・建物・地形の遠山ブルーも）。fog-ground-blend＝濃さ（0＝霧なし・0.5＝従来の距離・1＝半分の距離から）＝view.fog:false より優先
 	let sky: GLSky | null = null;
 	let tiltNearK = 1;   // 大きく傾けた時の霧の近端の係数（フレームの頭で決める＝framek.ts の tiltFogNearK）
-	const fogK = (): number => fogKOf(sky, view.fog === false);   // view.fog:false＝霧を焚かない（framek.ts＝gpu と同式）
+	const fogK = (): number => fogKOf(sky, view.fog === false) * (view.fogScale || 1);   // fogScale＝霧の距離の倍率（gpu と同じ）   // view.fog:false＝霧を焚かない（framek.ts＝gpu と同式）
 	const fogColorOf = (c: ArrayLike<number>): ArrayLike<number> => (sky ? sky.fog : c);
 	function setView(v: Partial<GLView>): void { view = { ...view, ...v }; }
 	let lights: GLLocalLights | null = null;   // 局所の光源（第 3 波 W2）＝{ n, data: Float32Array(8×16) }（light.js localLightsPayload）｜null＝無し。メッシュ（模型・LOD2）の陰影に足す
