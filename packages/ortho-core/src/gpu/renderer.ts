@@ -511,6 +511,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	const mkMod = (code: string, label: string): GPUShaderModule => {
 		if (rOpts.lineDbg) code = lineDbgWgsl(code, rOpts.lineDbg);   // ?linedbg（診断・既定は通さない）
 		if (rOpts.elevCheap === true) code = elevCheapWgsl(code);   // 軽い標高の枝だけ残す（elevQ 側を捨てる）＝Mali のコールドコンパイルを短く（2026-11-07）。desktop は原本のまま
+		if (rOpts.groundAtlas) code = code.replace("const TERR_HIDE_UNDER_GROUND = true;", "const TERR_HIDE_UNDER_GROUND = false;");   // ?groundatlas=1（比べる用）＝アトラスの地形をタイルの下にも描く（従来）
 		if (rOpts.gndFast === false) code = gndMixSlow(code);   // 逃げ道（perf plan P6）＝A/B と切り分け。既定は早期 return の新順序
 		if (RZ) code = rzWgsl(code, label);   // 逆向きの浮動小数深度＝頂点で書くだけ（frag_depth 無し＝early-Z が効く）
 		else if (fragDepthOn && FD_LABELS.has(label)) code = fragDepthWgsl(code, label);
@@ -599,7 +600,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 		{ binding: 13, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float", viewDimension: "cube" } },   // Cesium の模型の鏡面の環境（setMeshEnvironmentMap・csLit だけが引く・無ければ dummy の立方体）
 		{ binding: 14, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
 		{ binding: 15, visibility: VC, texture: { sampleType: "uint", viewDimension: "2d-array" } },   // 地面のタイルの高さ（線が GPU で読む・groundAt）
-		{ binding: 16, visibility: VC, buffer: { type: "read-only-storage" } },   // 出ている地面のタイルの表（hash）
+		{ binding: 16, visibility: VFC, buffer: { type: "read-only-storage" } },   // 出ている地面のタイルの表（hash）。F＝アトラスの地形はタイルが覆う所を描かない（groundHas）
 	] });
 	// group(1)＝DrawP＋塗りの模様（S-P1-4/5・FILL_WGSL だけが binding 1/2 を宣言＝他のシェーダは余分な束縛を無視する）
 	const PAT_ENTRIES: GPUBindGroupLayoutEntry[] = [{ binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } }, { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } }];
