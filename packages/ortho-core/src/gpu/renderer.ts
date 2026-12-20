@@ -38,6 +38,7 @@ import { gndMixSlow, ELEV_RESAMPLE_WGSL, fragDepthWgsl, rzWgsl, RZ_NEAR, meshCus
 import { TILE_CTL_BYTES } from "../tilelocal.ts";
 import { mdFillWgsl, mdLineWgsl, mdFillQWgsl, mdLineQWgsl, mdBldWgsl, mdBldQWgsl, lineXWgsl, RASTER_TILE_WGSL, ATLAS_FILL_TILE_WGSL, RELIEF_TILE_WGSL } from "./wgsl.ts";
 import { createLineCs } from "./linecs.ts";   // 基図の線＝線分ごとに 1 回だけ計算する計算パス（2026-12-20）
+import { createUploadMap, diffItems, dirtyRects, fillHits, fillSig, mipRect, type GndItem } from "./gndsig.ts";
 import { HPX_FACE_SIDE_M } from "../hpxhypso.ts";
 import { groundTileGeo, bbHits, type GroundTileGeo } from "../ground-tile-col.ts";   // 地面の色をタイルごとの絵に焼く（面の座標の外接・束の選び）   // タイル GPU 常駐プールの派生（vt perf plan §4 step A）   // ?gndfast=0（perf plan P6 の逃げ道）＝gndMix0 を旧順序へ機械変換／標高セルの GPU 再標本化（P1 step 1）
 import { f32ToF16, f16ToF32 } from "./f16.ts";   // 標高セルの f16 変換（Float16Array の native 変換・perf plan P1 step 0）・読み戻し（検定）
@@ -314,10 +315,10 @@ interface RasterMeshH { kind: "mesh"; bPos: GPUBuffer; bUv: GPUBuffer; bIdx: GPU
 interface RasterDraw { bounds: number[]; nw: number[]; uvT: number[]; a?: number; tex: RasterTexH; mesh: RasterMeshH }
 /** setRasterDraws の入力（raster.js） */
 export interface RasterDraws { rev: number; hideFills?: boolean; layers: { order: string; opacity: number; resampling?: string; split?: number; draws: RasterDraw[] }[] }
-interface GndWin { tex: GPUTexture; view: GPUTextureView; view0: GPUTextureView; size: number; levels: number; win: number[]; bytes: number }
+interface GndWin { /** 今の絵の中身の印（gndsig.ts・""＝まだ焼いていない）・焼いた時の標高の印・その窓の数 */ sig: string; elev: number; tiles: number; faces: number; /** 窓の範囲と共通の鍵・今の絵に描いた陰影のタイルと塗り（差分から矩形を出す） */ base: string; rel: GndItem[]; fil: GndItem[]; /** 次に焼く矩形（画素・null＝丸ごと） */ rects: number[][] | null; tex: GPUTexture; view: GPUTextureView; view0: GPUTextureView; size: number; levels: number; win: number[]; bytes: number }
 /** 地面アトラスの窓 1 枚へ gint の面を焼くフック（gint の bakeFaces） */
 export type GroundHook = (cam: CameraPose, target: { enc: GPUCommandEncoder; view: GPUTextureView; size: number; win: number[]; index: number; vp?: number[] }) => number;   // vp＝[x, w]：分割時の半分（viewport）
-interface GroundJob { wins: number[][]; rasterOn: boolean; wantFills: boolean; seaOff: boolean; baseA: number; cam: CameraPose; hook: GroundHook | null | false; userIn: boolean; baseSlots: string[]; foot: MeshMask[] }
+interface GroundJob { wins: number[][]; /** 焼き直す窓 */ bake: boolean[]; rasterOn: boolean; wantFills: boolean; seaOff: boolean; baseA: number; cam: CameraPose; hook: GroundHook | null | false; userIn: boolean; baseSlots: string[]; foot: MeshMask[] }
 // lxk＝層の画面効果の鍵（null＝無い＝役割の DrawP をそのまま）。fill：fx（translate）・pat（模様）。line：cj（端と継ぎ）・dash（破線）・fx（translate・ぼかし）＝S-P1-1/3/4/5（2026-10-22・WebGPU 版）
 interface FillDraw { kind: "fill"; li: number; bufs: GPUBuffer[]; bPos: GPUBuffer; bCol: GPUBuffer; bIdx: GPUBuffer | null; count: number; fx: number[] | null; pat: string | null; lxk: string | null; pz: PaintZoom | null }
 // pad＝端と継ぎを持つ層＝P1 の前・P2 の後ろに 1 線分の余白（同じバッファを 8B ずらして前の始点 p0・次の終点 p3 として読む＝GL2 と同じ）。bCH＝色と半幅の interleave（頂点バッファ 8 本の上限に収める）・bJd＝[jf, dist]
@@ -2267,7 +2268,14 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	// 模型のテクスチャ（glb 直読み）：ミップ＝GPU 生成（レベルごとに全画面三角形でブリット）・三線形＋異方性 8・repeat。無しは白 1x1（頂点色だけ）
 	const texSampler = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8, addressModeU: "repeat", addressModeV: "repeat" });
 	let mipPipe: GPURenderPipeline | null = null, mipSampler: GPUSampler | null = null;
-	function genMips(tex: GPUTexture, levels: number, into?: GPUCommandEncoder) {   // into＝呼び手のエンコーダへ足す（submit しない・地面アトラスの合成と同じ 1 回に）
+	let atlClear: GPURenderPipeline | null = null;
+	function atlClearPipe(): GPURenderPipeline {   // 地面アトラスの矩形を透明に戻す（scissor の中だけ・混ぜない）
+		if (atlClear) return atlClear;
+		const mod = mkMod(`@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32((i << 1u) & 2u) * 2.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0); }
+@fragment fn fs() -> @location(0) vec4f { return vec4f(0.0); }`, "atlasClear");
+		return atlClear = device.createRenderPipeline({ label: "atlasClear", layout: "auto", vertex: { module: mod, entryPoint: "vs" }, fragment: { module: mod, entryPoint: "fs", targets: [{ format: "rgba8unorm" }] }, primitive: { topology: "triangle-list" } });
+	}
+	function genMips(tex: GPUTexture, levels: number, into?: GPUCommandEncoder, rects: number[][] | null = null) {   // into＝呼び手のエンコーダへ足す（submit しない・地面アトラスの合成と同じ 1 回に）
 		subStat.gndMip++;   // rgba8unorm・level0 書き込み済み → 1..levels-1 を順に半分へ（queue 順＝copyExternalImageToTexture の後に走る）
 		if (!mipPipe) {
 			const mod = device.createShaderModule({ code: `@group(0) @binding(0) var s: sampler; @group(0) @binding(1) var t: texture_2d<f32>;
@@ -2279,9 +2287,12 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		}
 		const enc = into ?? device.createCommandEncoder();
 		for (let i = 1; i < levels; i++) {
+			if (rects) { const n = Math.max(1, tex.width >> i); rects = rects.map(q => mipRect(q, n)); }   // 変わった矩形だけ作り直す
 			const bg = device.createBindGroup({ layout: mipPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: mipSampler! }, { binding: 1, resource: tex.createView({ baseMipLevel: i - 1, mipLevelCount: 1 }) }] });
-			const pass = enc.beginRenderPass({ colorAttachments: [{ view: tex.createView({ baseMipLevel: i, mipLevelCount: 1 }), loadOp: "clear", storeOp: "store" }] });
-			pass.setPipeline(mipPipe); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
+			const pass = enc.beginRenderPass({ colorAttachments: [{ view: tex.createView({ baseMipLevel: i, mipLevelCount: 1 }), loadOp: rects ? "load" : "clear", storeOp: "store" }] });
+			pass.setPipeline(mipPipe); pass.setBindGroup(0, bg);
+			if (rects) for (const q of rects) { pass.setScissorRect(q[0], q[1], q[2], q[3]); pass.draw(3); } else pass.draw(3);
+			pass.end();
 		}
 		if (!into) device.queue.submit([enc.finish()]);
 	}
@@ -2414,11 +2425,11 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const tex = device.createTexture({ size: [size, size], mipLevelCount: levels, format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST });
 		const bytes = Math.round(size * size * 4 * 4 / 3);
 		gnd.bytes += bytes;
-		return { tex, view: tex.createView(), view0: tex.createView({ baseMipLevel: 0, mipLevelCount: 1 }), size, levels, win: [0, 0, 1, 1], bytes };
+		return { sig: "", elev: -1, tiles: 0, faces: 0, base: "", rel: [], fil: [], rects: null, tex, view: tex.createView(), view0: tex.createView({ baseMipLevel: 0, mipLevelCount: 1 }), size, levels, win: [0, 0, 1, 1], bytes };
 	}
 	function gndFree1(a: GndWin | null) { if (!a) return; a.tex.destroy(); gnd.bytes -= a.bytes; }
-	let groundHook: GroundHook | null = null, groundSig: (() => string) | null = null;   // gint の面を窓へ焼くフック（renderworker が bakeFaces/bakeSig を結線）：fn(cam, { enc, view, size, win, index })・sig()＝合成鍵
-	function setGroundHook(fn: GroundHook | null | undefined, sig: (() => string) | null | undefined) { groundHook = fn || null; groundSig = sig || null; }
+	let groundHook: GroundHook | null = null, groundSig: (() => string) | null = null, groundAny: (() => boolean) | null = null;   // gint の面を窓へ焼くフック（renderworker が bakeFaces/bakeSig を結線）：fn(cam, { enc, view, size, win, index })・sig()＝合成鍵
+	function setGroundHook(fn: GroundHook | null | undefined, sig: (() => string) | null | undefined, any?: (() => boolean) | null) { groundHook = fn || null; groundSig = sig || null; groundAny = any || null; }   // any＝焼く面を持ち得るか（無ければ窓ごと・矩形だけの焼き直しができる）
 	// 合成の入口（draw の Frame 書込の後・main パスより先）。fillsIn＝3D（地形あり）＝塗りはアトラス側へ（直描きは伏せる）。
 	// 窓は packFrame（gnd0..2 の係数）が先に読む＝prepareGround で確定し、composeGround で描く（同じフレーム）
 	function prepareGround(cam: CameraPose, fillsIn: boolean, slots: string[]): GroundJob | null {
@@ -2427,7 +2438,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		gnd.rasterOn = rasterOn; gnd.fillsIn = fillsIn;
 		const hook = fillsIn && groundHook;   // gint の面（3D＝地面アトラス側）
 		const reliefOn = groundRelief.length > 0 && groundShow.length > 0;   // GPU の陰影・段彩（2026-12-18）も地面アトラスへ焼く＝画像タイル層と同じく窓を作る
-		if (!rasterOn && !wantFills && !hook && !reliefOn) { gndTileJob = null; gnd.split = false; if (gnd.n) { gnd.n = 0; gnd.key = ""; gnd.tiles = 0; writeGndP(); } return null; }
+		if (!rasterOn && !wantFills && !hook && !reliefOn) { gndTileJob = null; gnd.split = false; if (gnd.n) { gnd.n = 0; gnd.key = ""; for (const a of gnd.w) if (a) a.sig = ""; gnd.tiles = 0; writeGndP(); } return null; }
 		gnd.split = rasterOn && rasterDraws!.layers.some(l => l.split);   // 左右に分けて焼く層がある（rev の署名に split が入る＝変われば焼き直し）
 		const wins = groundWindows(cam, canvas.width, canvas.height, far.has ? far.maxElev || 0 : 0);
 		const seaOff = cam.zoom < sea.minzoom, baseA = view.baseAlpha ?? 1;
@@ -2438,23 +2449,57 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		gndTileJob = { rasterOn, wantFills, seaOff, baseA, userIn, baseSlots, ok: !gnd.split && !hook,
 			sig: `${rasterOn ? rasterDraws!.rev : -1}|${wantFills ? sceneRev + ":" + baseSlots.join("") : -1}|${seaOff}|${baseA}|${bldFill.li}|o${overFillsKey}|r${groundReliefRev}:${groundRelief.length ? gShowRev : 0}` + (userIn ? `|u${sceneRev}:${userAnchor.rev}` : "") };   // 間引きの足元（建物メッシュを間引いている間だけ）＝点く・消える・区が替わると焼き直す
 		const key = windowsKey(wins) + `|r${groundReliefRev}:${groundRelief.length ? gShowRev : 0}|${rasterOn ? rasterDraws!.rev : -1}|${wantFills ? sceneRev + ":" + baseSlots.join("") : -1}|${seaOff}|${baseA}|${bldFill.li}|o${overFillsKey}|${hook ? (groundSig ? groundSig() : "") : -1}` + (userIn ? `|u${sceneRev}:${userAnchor.rev}` : "") + (foot.length ? `|f${foot.map(m => m.ward + ":" + m.rev).join(",")}` : "");   // userAnchor.rev＝差し込む位置が変わった（#123）
+		const common = `|t${ptRev}|r${groundReliefRev}|${rasterOn ? rasterDraws!.rev : -1}|${wantFills ? baseSlots.join("") : -1}|${sea.li},${sea.li2}|${seaOff}|${baseA}|${bldFill.li}|o${overFillsKey}|${hook ? (groundSig ? groundSig() : "") : -1}` + (userIn ? `|u${sceneRev}:${userAnchor.rev}` : "") + (foot.length ? `|f${foot.map(m => m.ward + ":" + m.rev).join(",")}` : "");   // 窓ごとの印（下）の、どの窓にも効く分
 		if (key === gnd.key) { if (gnd.split) writeGndP(); return null; }   // 分割の位置（scene.splitPosition）・画面の幅は鍵に入らない＝分割中は毎フレーム書く（80 B）
 		// 動いている間の焼き直しの間引き（?gndhold=MS）：窓の鍵（zoom 1/4 段・中心の snap）が変わっても、前の焼きから MS 未満なら今のアトラスで描き続ける
 		// ＝窓が少し古い（縮尺が 1/4 段ずれる）だけ＝FS は画素を含む一番細かい窓を選ぶので絵は粗くなるだけ。静定（moving=false）の品質フレームで必ず焼く
 		if (GND_HOLD > 0 && movingNow && gnd.n && performance.now() - gndBakeT < GND_HOLD) { if (gnd.split) writeGndP(); return null; }
-		let rebuilt = false;
+		let rebuilt = false; const bake: boolean[] = [];
+		// 窓ごと（2026-12-20）：鍵が変わっても、その窓に掛かる物が前と同じなら焼かない。印を作れない時（分割・gint の面・利用者の塗り・間引きの足元・classic のシーン）は今までどおり全部
+		const whole = gnd.split || userIn || foot.length > 0 || (!!hook && (groundAny ? groundAny() : true)) || baseSlots.some(sl => sceneHas(scenes[sl]) && !scenes[sl].md);
 		const N = rOpts.lowMem ? 1024 : 2048, sizes = groundSizes(wins, N);   // 前景・近は N（ground.ts）
 		for (let i = 0; i < wins.length; i++) {
 			const bb = wins[i], size = sizes[i];
 			if (!gnd.w[i] || gnd.w[i]!.size !== size) { if (gnd.w[i]) gndFree1(gnd.w[i]); gnd.w[i] = gndAlloc(size); rebuilt = true; }
-			gnd.w[i]!.win = [bb[0], bb[1], bb[2] - bb[0], bb[3] - bb[1]];
+			const a = gnd.w[i]!, win = [bb[0], bb[1], bb[2] - bb[0], bb[3] - bb[1]], w = gndWinSig(win, wantFills ? baseSlots : [], seaOff);
+			const base = windowsKey([bb]) + common, sig = whole || !w ? "" : base + w.sig;
+			const high = !!w?.gate1 && a.elev !== castRev;   // 海の代用塗りは標高で捨てる＝標高が変われば範囲が分からない
+			bake[i] = !sig || sig !== a.sig || high;
+			if (!bake[i]) continue;
+			// 矩形だけ（2026-12-20）：窓が動かず、違いが入れ替わったタイルと塗りの範囲で言える時
+			a.rects = sig && a.sig && !high && base === a.base && w!.one ? dirtyRects([...diffItems(a.rel, w!.rel, false), ...diffItems(a.fil, w!.fil, true)], win, size) : null;
+			if (a.rects && !a.rects.length) bake[i] = false;   // 窓の画素に掛からない違い
+			a.win = win; a.sig = sig; a.elev = castRev; a.base = sig ? base : ""; a.rel = sig ? w!.rel : []; a.fil = sig ? w!.fil : [];
 		}
 		if (gnd.n !== wins.length) rebuilt = true;   // 段数が変わる（前景の出入り）＝bind group の 4 段目が dummy⇄実体
 		gnd.n = wins.length; gnd.key = key;
 		if (rebuilt) rebuildBG0();   // アトラスの view が変わった＝bg0/globeBG を作り直す（Frame 書込より前でよい＝バッファは同じ）
 		writeGndP();
-		return { wins, rasterOn, wantFills, seaOff, baseA, cam, hook, userIn, baseSlots, foot };
+		if (!bake.includes(true)) return null;
+		return { wins, bake, rasterOn, wantFills, seaOff, baseA, cam, hook, userIn, baseSlots, foot };
 	}
+	/** 窓に掛かる陰影・段彩のタイルの集合と、基図の塗り（焼く順）の印。null＝作れない */
+	function gndWinSig(win: number[], slots: string[], seaOff: boolean): { sig: string; gate1: boolean; one: boolean; rel: GndItem[]; fil: GndItem[] } | null {
+		let sig = "|", gate1 = false; const rel: GndItem[] = [], fil: GndItem[] = [], shifts = lonShiftsOf(win);
+		if (groundRelief.length) {   // 並びは見ない（gShowRev と同じ）
+			for (const t of groundShow) if (t.relBG) { const dl = reliefDl(t, win); if (reliefHits(t, win, dl)) { const x = dl + win[2] / 2, y = t.origin[1] - win[1]; rel.push({ k: String(texIdOf(t)), b: [x + t.ext[0], y + t.ext[1], x + t.ext[2], y + t.ext[3]] }); } }
+			sig += rel.map(r => +r.k).sort((a, b) => a - b).join(",");
+		}
+		for (const slot of slots) {
+			const sc = scenes[slot]; if (!sc.md) continue;
+			const f = fillSig(sc.md.layers as (MDLayer & { kind: "fill" })[], sc.origin, win, shifts, L => {   // 焼く束だけ（composeGround の drawFills と同じ判定）
+				const e = L as MDLayer, fb = seaFbReal(e.li) != null;
+				return e.kind !== "fill" || e.pat || (seaOff && (fb || e.li === sea.li || e.li === sea.li2)) || (bldFill.li >= 0 && e.li === bldFill.li) ? null : fb ? 1 : 0;
+			}, idxUps);
+			if (!f) return null;
+			sig += `|${slot}${f.sig}`; gate1 ||= f.gate1; for (const it of f.items) fil.push({ k: slot + it.k, b: it.b });
+		}
+		return { sig, gate1, one: shifts.length === 1, rel, fil };
+	}
+	// 1 周に満たない窓が経度 ±180° を越える時は、塗りを 1 周ずらした写しも焼く（越えた側は塗りの座標の外＝旧は空で、傾けると陸の塗りが抜けて海の色が出た・2026-12-03 実機）
+	const lonShiftsOf = (w: number[]): number[] => w[2] >= 359.6 ? [0] : w[0] < -180 ? [0, -360] : w[0] + w[2] > 180 ? [0, 360] : [0];
+	let ptRev = 0;   // 塗りの表（paint 表の (b) 類）を設定で変えた印
+	const idxUps = createUploadMap();   // 塗りの索引のプールへの書込（mdUpload）＝同じ置き場に別のタイルが入ったのを見分ける
 	// 間引きの足元（2026-11-11・本人裁定）：動いている間に建物メッシュを間引くと（meshShed＝高さ H m 未満を描かない）、PLATEAU の区では基図の押し出しも
 	// 被覆マスクで伏せてあり、3D では足形の塗り（bldFill）も伏せる＝消えた建物の跡に地面が見えた。間引いている間だけ、その区（マスクに掛かる画素）の
 	// 基図の足形を建物の色で地面アトラスへ焼く＝真上〜中くらいの傾きでは低い建物の屋根と見分けがつかない。止まって間引きが戻ると焼き直しで消える（静止の絵は不変）。
@@ -2492,8 +2537,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 	function composeGround(job: GroundJob | null, slots: string[]) {
 		if (!job) return;
 		subStat.gndBake++;
-		const { wins, rasterOn, wantFills, seaOff, baseA, cam, hook, userIn, baseSlots, foot } = job;
-		gnd.tiles = 0; gnd.faces = 0;
+		const { wins, bake, rasterOn, wantFills, seaOff, baseA, cam, hook, userIn, baseSlots, foot } = job;
 		if (!rasAtlasPipe) rasAtlasPipe = device.createRenderPipeline({ label: "rasAtlas", layout: rasAtlasLayout,
 			vertex: { module: rasAtlasMod, entryPoint: "vs", buffers: RASTER_BUFS },
 			fragment: { module: rasAtlasMod, entryPoint: "fs", targets: [{ format: "rgba8unorm", blend: BLEND }] },
@@ -2520,7 +2564,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		let n = 0, m = 0, relN = 0;
 		const jobs: { a: GndWin; tiles: { d: RasterDraw; slot: number; order: string; nearest: boolean; split: number }[]; fills: AtlasFill[]; index: number; rel: ReturnType<typeof reliefPlan> }[] = [];
 		for (let i = 0; i < wins.length; i++) {
-			const a = gnd.w[i]!, bb = wins[i];
+			if (!bake[i]) continue;
+			const a = gnd.w[i]!, bb = wins[i]; a.tiles = a.faces = 0;
 			const tiles: { d: RasterDraw; slot: number; order: string; nearest: boolean; split: number }[] = [];
 			if (rasterOn) for (const order of ["under", "over"]) for (const L of rasterDraws!.layers) {
 				if (L.order !== order) continue;
@@ -2532,12 +2577,11 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 					rasCPU[o] = d.nw[0] - a.win[0]; rasCPU[o + 1] = d.nw[1] - a.win[1]; rasCPU[o + 2] = 1 / a.win[2]; rasCPU[o + 3] = 1 / a.win[3];
 					rasCPU[o + 4] = d.uvT[0]; rasCPU[o + 5] = d.uvT[1]; rasCPU[o + 6] = d.uvT[2]; rasCPU[o + 7] = d.uvT[3];
 					rasCPU[o + 8] = L.opacity * (d.a ?? 1); rasCPU[o + 9] = 0; rasCPU[o + 10] = 0; rasCPU[o + 11] = 0;   // a＝到着フェード（raster-fade-duration）
-					tiles.push({ d, slot: n, order, nearest: L.resampling === "nearest", split: L.split || 0 }); n++; gnd.tiles++;
+					tiles.push({ d, slot: n, order, nearest: L.resampling === "nearest", split: L.split || 0 }); n++; a.tiles++;
 				}
 			}
 			const fills: AtlasFill[] = [];
-			// 1 周に満たない窓が経度 ±180° を越える時は、塗りを 1 周ずらした写しも焼く（越えた側は塗りの座標の外＝旧は空で、傾けると陸の塗りが抜けて海の色が出た・2026-12-03 実機）
-			const lonShifts = a.win[2] >= 359.6 ? [0] : a.win[0] < -180 ? [0, -360] : a.win[0] + a.win[2] > 180 ? [0, 360] : [0];
+			const lonShifts = lonShiftsOf(a.win);
 			for (const lonSh of lonShifts) {
 			const atOf: Record<string, number[]> = {};   // atOf[slot][gate]＝その窓の uniform の置き場（範囲で分けても同じ置き場を使う）
 			const fillSlots = [...(wantFills ? baseSlots : []), ...(userIn ? ["user"] : [])];
@@ -2571,11 +2615,14 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		if (m) device.queue.writeBuffer(atlBuf, 0, atlCPU.buffer, 0, m * RAS_SLOT);
 		const enc = device.createCommandEncoder();
 		for (const { a, tiles, fills, index, rel } of jobs) {
-			let pass = enc.beginRenderPass({ colorAttachments: [{ view: a.view0, loadOp: "clear", clearValue: { r: 0, g: 0, b: 0, a: 0 }, storeOp: "store" }] });
+			let pass = enc.beginRenderPass({ colorAttachments: [{ view: a.view0, loadOp: a.rects ? "load" : "clear", clearValue: { r: 0, g: 0, b: 0, a: 0 }, storeOp: "store" }] });
 			// 分割（Cesium の ImageryLayer.splitDirection）＝窓を左右の半分へ 2 度焼く（gl/renderer.ts と同じ）。FS は画面の x で半分を選ぶ
-			for (const side of gnd.split ? [-1, 1] : [0]) {
+			for (const rect of a.rects ?? [null]) for (const side of gnd.split ? [-1, 1] : [0]) {
 				const vx = side > 0 ? a.size >> 1 : 0, vw = side ? a.size >> 1 : a.size;
 				pass.setViewport(vx, 0, vw, a.size, 0, 1);
+				// 矩形だけ焼く時＝矩形を透明に戻してから、掛かる物だけをいつもの順で描く（cut＝矩形の範囲・度）
+				const cut = rect && [a.win[0] + rect[0] / a.size * a.win[2], a.win[1] + (1 - (rect[1] + rect[3]) / a.size) * a.win[3], rect[2] / a.size * a.win[2], rect[3] / a.size * a.win[3]];
+				if (rect) { pass.setScissorRect(rect[0], rect[1], rect[2], rect[3]); pass.setPipeline(atlClearPipe()); pass.draw(3); }
 				const drawTiles = (order: string) => {
 					let any = false;
 					for (const t of tiles) {
@@ -2611,7 +2658,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 								if (!atlUse(pass, st, e.q, atlasFillPipeMD!, () => atlQPipe("ATLAS_FILL_MD_Q", ATLAS_FILL_WGSL, bglRasP))) continue;
 								pass.setBindGroup(1, e.pt ? ptAtlBG[e.pt - 1] : paramBG[ROLE.normal]);   // 表を読む描く列（gl の u_pt と対・アトラスはズーム連続の色を差し替えない＝GL2 と同じ）
 								pass.setVertexBuffer(1, scene.md.orgBuf, e.orgOff);
-								for (let j = 0; j < e.counts.length; j++) pass.drawIndexed(e.counts[j], 1, e.offsets![j] >> 2, 0, j);
+								for (let j = 0; j < e.counts.length; j++) if (!cut || !e.bbs || fillHits(e.bbs, j * 4, scene.origin, cut, [0])) pass.drawIndexed(e.counts[j], 1, e.offsets![j] >> 2, 0, j);
 							}
 							pass.setPipeline(atlasFillPipe!);
 							pass.setBindGroup(1, paramBG[ROLE.normal]);
@@ -2669,15 +2716,16 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 					pass.setPipeline(reliefPipe());
 					let last: GroundTile | null = null;
 					for (const { t, bg, slot } of rel) {
+						if (cut && !reliefHits(t, cut, reliefDl(t, a.win) + a.win[2] / 2 + a.win[0] - cut[0] - cut[2] / 2)) continue;
 						if (t !== last) { const g = ctlGridOf(t.cn); pass.setBindGroup(1, t.relBG!); pass.setVertexBuffer(0, g.vbo); pass.setIndexBuffer(g.ibo, "uint32"); last = t; }
 						pass.setBindGroup(0, relUBG, [slot * REL_SLOT]); pass.setBindGroup(2, bg);
 						pass.drawIndexed(ctlGridOf(t.cn).count);
 					}
 				}
 				if (overFills.size) drawFills(1);   // 宣言した塗り（水など）を段彩・陰影の上へ
-				if (hook) {   // gint の面（ラスタ重ね（over）の上＝直描き（地形無し）で画面に描く時と同じ重なり。旧＝over の下＝Cesium の画像が GeoJSON の塗りを覆い傾けると消えた・2026-11-09）＝pass を切り、gint が自分の pass（stencil 付き）を同じエンコーダへ足す
+				if (hook && !rect) {   // gint の面（ラスタ重ね（over）の上＝直描き（地形無し）で画面に描く時と同じ重なり。旧＝over の下＝Cesium の画像が GeoJSON の塗りを覆い傾けると消えた・2026-11-09）＝pass を切り、gint が自分の pass（stencil 付き）を同じエンコーダへ足す
 					pass.end();
-					try { gnd.faces += hook(cam, { enc, view: a.view0, size: a.size, win: a.win, index, ...(side ? { vp: [vx, vw] } : {}) }) | 0; } catch (e) { console.error("[gpu] ground hook", (e as Error)?.message); }
+					try { a.faces += hook(cam, { enc, view: a.view0, size: a.size, win: a.win, index, ...(side ? { vp: [vx, vw] } : {}) }) | 0; } catch (e) { console.error("[gpu] ground hook", (e as Error)?.message); }
 					pass = enc.beginRenderPass({ colorAttachments: [{ view: a.view0, loadOp: "load", storeOp: "store" }] });
 					pass.setViewport(vx, 0, vw, a.size, 0, 1);
 				}
@@ -2686,9 +2734,10 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		}
 		// ミップ（斜め視のちらつき防止）＝合成と同じエンコーダへ（同じ submit の中で合成の後に走る＝順は同じ）。Galaxy の滑走（2026-11-07）：焼き直し 1 回＝submit 1＋ミップ 4 で
 		// 1 秒に 35〜45 回の submit＝余分な送信の正体（__perf().terr.sub）。?gndmipsep=1＝従来（別 submit）
-		if (!rOpts.gndMipSep) for (const { a } of jobs) if (a.levels > 1) genMips(a.tex, a.levels, enc);
+		if (!rOpts.gndMipSep) for (const { a } of jobs) if (a.levels > 1) genMips(a.tex, a.levels, enc, a.rects);
 		device.queue.submit([enc.finish()]);
-		if (rOpts.gndMipSep) for (const { a } of jobs) if (a.levels > 1) genMips(a.tex, a.levels);
+		if (rOpts.gndMipSep) for (const { a } of jobs) if (a.levels > 1) genMips(a.tex, a.levels, undefined, a.rects);
+		gnd.tiles = gnd.faces = 0; for (let i = 0; i < gnd.n; i++) { gnd.tiles += gnd.w[i]!.tiles; gnd.faces += gnd.w[i]!.faces; }
 		gndBakeT = performance.now();
 	}
 	// ── 地面の色をタイルごとの絵に焼く（タイル単位の地面・2026-12-03・?groundcol=0 で切る）──
@@ -2733,6 +2782,13 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const k = groundRelief.length ? JSON.stringify(list) : ""; if (k !== groundReliefKey) { groundReliefKey = k; groundReliefRev++; }
 	}
 	/** 窓 a へ焼く陰影・段彩の置き場を書く（タイル × 層）。戻り＝[タイル, 層の bind group, 置き場] の列 */
+	/** 窓の中心から見たタイルの原点の経度の差（近い側の周へ・度） */
+	const reliefDl = (t: GroundTile, w: ArrayLike<number>): number => { const d = t.origin[0] - (w[0] + w[2] / 2); return d - 360 * Math.round(d / 360); };
+	/** タイルを描く場所（reliefPlan の u[28..31] と同じ置き方）が窓 w＝[西, 南, 幅, 高さ] に掛かるか。格子の点の間は一次＝外接で取りこぼさない */
+	const reliefHits = (t: GroundTile, w: ArrayLike<number>, dl = reliefDl(t, w)): boolean => {
+		const x = dl + w[2] / 2, y = t.origin[1] - w[1], e = 1e-5;
+		return x + t.ext[2] > -e && x + t.ext[0] < w[2] + e && y + t.ext[3] > -e && y + t.ext[1] < w[3] + e;
+	};
 	function reliefPlan(a: GndWin, n0: number): { t: GroundTile; bg: GPUBindGroup; slot: number }[] {
 		const out: { t: GroundTile; bg: GPUBindGroup; slot: number }[] = [];
 		if (!groundRelief.length) return out;
@@ -2740,7 +2796,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		for (const t of groundShow) {
 			if (!t.relBG) continue;
 			const zE = t.demOrder + HPX_Z_OFF_R, ef = zE < 2 ? 0.4 : zE < 4.5 ? 0.35 : 0.3, gk = Math.pow(2, -(zE < 15 ? (zE - 15) * ef : 0));
-			let dl = t.origin[0] - (a.win[0] + a.win[2] / 2); dl -= 360 * Math.round(dl / 360);   // 窓の中心に近い側の経度へ
+			const dl = reliefDl(t, a.win);
+			if (!reliefHits(t, a.win, dl)) continue;   // 窓に掛からないタイルは描かない（2026-12-20・旧＝どの窓にも全部＝アルプス 60° で約 100 枚ずつ）
 			for (const r of groundRelief) {
 				const L = r.L, sh = L.shade;
 				if (!(L.opacity > 0) || (L.kind === "shade" && !sh)) continue;
@@ -3216,6 +3273,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 	}
 	function mdUpload(u: MDUpload): void {   // タイル 1 枚分のブロック転送＝writeBuffer（queue 順）。base は要素単位
 		if (u.fill && md!.fillV.buf) device.queue.writeBuffer(md!.fillV.buf, u.fill.base * 12, u.fill.buf);
+		if (u.idx) idxUps.mark(u.idx.base, u.idx.arr.length);
 		if (u.idx && md!.fillI.buf) device.queue.writeBuffer(md!.fillI.buf, u.idx.base * 4, u.idx.arr);
 		if (u.line && md!.line.buf) device.queue.writeBuffer(md!.line.buf, u.line.base * 32, u.line.arr);
 		if (u.line && !u.lineQ && md!.lineH.buf) device.queue.writeBuffer(md!.lineH.buf, u.line.base * 8, u.lineH && u.lineH.length === u.line.arr.length >> 2 ? u.lineH : new Float32Array(u.line.arr.length >> 2));   // 焼いていないタイルは 0 で埋める（前にその場所を使ったタイルの高さを残さない）
@@ -3404,7 +3462,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		a[o + 8] = g ? g.color[0] : 1; a[o + 9] = g ? g.color[1] : 1; a[o + 10] = g ? g.color[2] : 1; a[o + 11] = 0;
 	}
 	// ── タイル単位の地面（EqualTiles の標高の RTIN・2026-12-02）──：1 枚＝頂点（24 B）と index。出す集合と「アトラスの地形を下げる量」は setGroundShow。
-	interface GroundTile { cn: number; hf: GPUTexture | null; hfN: number; hfBase: number; hfStep: number; hfA: GPUTexture | null; hfAN: number; hfABase: number; hfAStep: number; demOrder: number; relBG: GPUBindGroup | null; hl: number; hBase: number; hStep: number; face: number; ix: number; iy: number; order: number; nc: number; pt: GPUTexture; ptView: GPUTextureView; mesh: GroundGrid; skirtM: number; tex: GPUTexture; texView: GPUTextureView; bg: GPUBindGroup; count: number; origin: number[]; bytes: number; geo: GroundTileGeo; col: GroundCol | null }
+	interface GroundTile { cn: number; hf: GPUTexture | null; hfN: number; hfBase: number; hfStep: number; hfA: GPUTexture | null; hfAN: number; hfABase: number; hfAStep: number; demOrder: number; relBG: GPUBindGroup | null; hl: number; hBase: number; hStep: number; face: number; ix: number; iy: number; order: number; nc: number; pt: GPUTexture; ptView: GPUTextureView; mesh: GroundGrid; /** 位置の格子の外接（origin からの度 [西, 南, 東, 北]）＝窓に掛かるか（reliefPlan） */ ext: number[]; skirtM: number; tex: GPUTexture; texView: GPUTextureView; bg: GPUBindGroup; count: number; origin: number[]; bytes: number; geo: GroundTileGeo; col: GroundCol | null }
 	/** 揃った格子の網（一辺の角の数 n ごとに 1 つ・全部のタイルで使い回す）：頂点＝(角の i, j, スカート 0/1) */
 	interface GroundGrid { vbo: GPUBuffer; ibo: GPUBuffer; count: number }
 	const groundGrids = new Map<string, GroundGrid>();
@@ -3481,7 +3539,9 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const mesh = groundGridOf(gn, p.skirt), [ko, kn] = d.key.split("/").map(Number), cl = cellOf(ko, kn);
 		const bytes = gn * gn * 2 + cn * cn * 8 + tn * tn * 8 + (hn ? hp * hp * 2 : 0) + an * an * 2; groundBytes += bytes;
 		const ptView = pt.createView(), relBG = hf ? device.createBindGroup({ layout: bglRelT, entries: [{ binding: 0, resource: hf.createView() }, { binding: 1, resource: ptView }, { binding: 2, resource: hfA ? hfA.createView() : relDummyAView }] }) : null;
-		const t: GroundTile = { cn, hf, hfN: hn, hfBase: p.hfBase ?? 0, hfStep: p.hfStep ?? 1, hfA, hfAN: an, hfABase: p.hfABase ?? 0, hfAStep: p.hfAStep ?? 1, demOrder: p.demOrder ?? ko, relBG, hl, hBase: p.hBase, hStep: p.hStep, face: cl.face, ix: cl.ix, iy: cl.iy, order: ko, nc: gn, pt, ptView, mesh, skirtM: p.skirtM ?? 60, tex, texView: tex.createView(), bg: null as unknown as GPUBindGroup, count: mesh.count, origin: [p.origin[0], p.origin[1]], bytes, geo: groundTileGeo(ko, kn), col: null };
+		const ext = [Infinity, Infinity, -Infinity, -Infinity];
+		for (let k = 0; k < cn * cn; k++) { const x = p.ctl[2 * k], y = p.ctl[2 * k + 1]; if (x < ext[0]) ext[0] = x; if (y < ext[1]) ext[1] = y; if (x > ext[2]) ext[2] = x; if (y > ext[3]) ext[3] = y; }
+		const t: GroundTile = { cn, ext, hf, hfN: hn, hfBase: p.hfBase ?? 0, hfStep: p.hfStep ?? 1, hfA, hfAN: an, hfABase: p.hfABase ?? 0, hfAStep: p.hfAStep ?? 1, demOrder: p.demOrder ?? ko, relBG, hl, hBase: p.hBase, hStep: p.hStep, face: cl.face, ix: cl.ix, iy: cl.iy, order: ko, nc: gn, pt, ptView, mesh, skirtM: p.skirtM ?? 60, tex, texView: tex.createView(), bg: null as unknown as GPUBindGroup, count: mesh.count, origin: [p.origin[0], p.origin[1]], bytes, geo: groundTileGeo(ko, kn), col: null };
 		groundTileBG(t);
 		groundTiles.set(d.key, t);
 	}
@@ -4935,9 +4995,9 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			case "cogSplit":    setCogSplit(data as number | null); break;                                // 見比べの境の経度（null＝境なし）
 			case "cogTex":      setCogTex(data as CogTexData | null); break;                             // data={rgba,w,h,bboxLL}|null ユーザ COG（等経緯度整列 RGBA）
 			case "pzOver":    pzOver = new Map(data as [number, PaintZoom][] | null ?? []); break;   // setPaintProperty の速い道（build.ts paintFast）＝基図の層の添字 → 差し替えの式（全部を置き換える）
-			case "ptOver":    ptStore.setOver(data as [string, PtLayer][] | null); break;   // setPaintProperty の (b) 類（painttable.ts の paintTableFast）＝層 id → 後の式（全部を置き換える）
-			case "ptFsLayers": ptStore.setFsLayers(data as [string, string, PtLayer][] | null); break;   // feature-state を読む基図の層（段 3）＝層 id・source-layer・式
-			case "ptFs":      ptStore.setFs(data as [string | null, string | null, Record<string, unknown> | null][]); break;   // 基図の source の setFeatureState／removeFeatureState（段 3）
+			case "ptOver":    ptRev++; ptStore.setOver(data as [string, PtLayer][] | null); break;   // setPaintProperty の (b) 類（painttable.ts の paintTableFast）＝層 id → 後の式（全部を置き換える）
+			case "ptFsLayers": ptRev++; ptStore.setFsLayers(data as [string, string, PtLayer][] | null); break;   // feature-state を読む基図の層（段 3）＝層 id・source-layer・式
+			case "ptFs":      ptRev++; ptStore.setFs(data as [string | null, string | null, Record<string, unknown> | null][]); break;   // 基図の source の setFeatureState／removeFeatureState（段 3）
 			default:
 				if (IGNORE.has(cmd)) { if (!ignored.has(cmd)) { ignored.add(cmd); console.log(`[gpu] set("${cmd}") not implemented = ignored (next phase of WebGPU port)`); } }
 				else console.warn("[gpu] renderer.set: unknown cmd", cmd);

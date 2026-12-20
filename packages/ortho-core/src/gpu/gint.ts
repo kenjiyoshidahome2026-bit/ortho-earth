@@ -1463,6 +1463,8 @@ export function createGintLayerGPU(host: GintHost, { requestDraw, noSB, quad4 = 
 	// 焼き込みの署名＝renderer の合成鍵の一部（変わったら窓を焼き直す）：内容世代＋運動状態（安表現/移動中の塗り判定が変わる）
 	// 署名の運動ビットは facePlan の moving（isDrawing || staticN<4）と同じ 1 ビット（#58・2026-09-27）。旧＝isDrawing と staticN<4 の 2 ビット＝
 	// worker の rAF が同じ cam を繰り返すと isDrawing だけが瞬いて表現は同じまま署名が変わり、地面アトラスの全窓を焼き直していた
+	/** 地面アトラスへ焼く面を持ち得る層があるか（無い＝bakeFaces は何も描かない） */
+	const bakeAny = (): boolean => layers.some(L => L.visible && (L.polyBboxByFid?.size ?? 0) > 0 && !!L.arcTex);
 	const bakeSig = () => `${bakeRev}|${(isDrawing || (staticN ?? 99) < 4) ? 1 : 0}|${layers.map(L => L._forceLowMove ? 1 : 0).join("")}`;
 
 	// ── 公開面：既定層への facade（従来 API と同形＝renderworker 無改造）＋ addLayer（多層の新しい口）──
@@ -1471,6 +1473,6 @@ export function createGintLayerGPU(host: GintHost, { requestDraw, noSB, quad4 = 
 		set: L0h.set, setSlot: L0h.setSlot, setBaked: L0h.setBaked,
 		style: L0h.style, setVisible: L0h.setVisible, paint: L0h.paint, stats: L0h.stats, activate: L0h.activate,
 		draw, drawn, move, leave, click, dispose,
-		addLayer, bakeFaces, bakeSig,
+		addLayer, bakeFaces, bakeSig, bakeAny,
 	};
 }
