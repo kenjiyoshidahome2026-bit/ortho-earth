@@ -26,11 +26,11 @@ const Q = new URLSearchParams(location.search);
 const ONLINE = Q.get("online") !== "0";
 /** 引いた地球の夜の街の灯と雲（2026-12-20 Kenji「現状の低ズームに夜の絵と雲の絵を追加しよう」・12/18 のデモから）。
  *  既定＝今の時刻の本物の昼夜（夜の側だけ灯・灰色版を描く側で灯の色に塗る）・z2.5〜3.5 で普通の地球へ（Kenji 12/18 の決定）。
- *  ?night=0＝夜なし・?night=all（gray）＝全部夜・?night=color(-sun)＝色版・?t=2026-12-18T12:00Z＝時刻・?nightz=a,b＝切り替えの z・?nightsrc=＝束の置き場 */
+ *  ?night=0＝夜なし・?night=all（gray）＝全部夜・?night=color(-sun)＝色版・?nightz=a,b＝切り替えの z・?nightsrc=＝束の置き場 */
 const NIGHT_R2 = "https://tiles.equaltiles.org/jtrial/world/night";
 const NIGHT_Q0 = Q.get("night") ?? "gray-sun", NIGHT_Q = NIGHT_Q0 === "all" ? "gray" : NIGHT_Q0 === "sun" ? "gray-sun" : NIGHT_Q0;
 const NIGHT = NIGHT_Q !== "0" && (ONLINE || Q.has("nightsrc")) ? (/^color/.test(NIGHT_Q) ? "color" : "gray") : null;
-const NIGHT_SUN_MS = NIGHT && /sun$/.test(NIGHT_Q) ? (Q.get("t") && Number.isFinite(Date.parse(Q.get("t")!)) ? Date.parse(Q.get("t")!) : Date.now()) : null;
+const NIGHT_SUN_MS = NIGHT && /sun$/.test(NIGHT_Q) ? Date.now() : null;   // いつも今の時刻（太陽・月・星と同じ。時刻を変える口は持たない・Kenji 12/21）
 if (NIGHT && Q.has("nightgain")) setNightGain(+Q.get("nightgain")!);
 if (NIGHT && Q.get("nightz")) { const [a, b] = Q.get("nightz")!.split(",").map(Number); setNightZoom(a, b); }
 if (Q.get("cloudz")) { const [a, b] = Q.get("cloudz")!.split(",").map(Number); setCloudZoom(a, b); }
