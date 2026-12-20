@@ -607,6 +607,24 @@ fn groundAt(ll: vec2f) -> vec2f {
 	}
 	return vec2f(0.0, 0.0);
 }
+// その点を、出ている地面のタイルが覆っているか（表を引くだけ・高さは読まない＝gHArr を使わない）。groundAt と同じ引き方
+fn groundHas(ll: vec2f) -> bool {
+	let hd = gHIdx[0]; if (hd.x == 0u || hd.y == 0u) { return false; }
+	let q = hpxXYF(ll); let f = u32(q.x); let msk = hd.y - 1u;
+	for (var o = 20; o >= 0; o--) {
+		if ((hd.x & (1u << u32(o))) == 0u) { continue; }
+		let n = f32(1u << u32(o));
+		let ix = u32(min(floor(q.y * n), n - 1.0)); let iy = u32(min(floor(q.z * n), n - 1.0)); let key = u32(o) | (f << 8u) | 65536u;
+		var s = ((ix * 2654435761u) ^ (iy * 2246822519u) ^ (key * 3266489917u)) & msk;
+		for (var k = 0u; k < 32u; k++) {
+			let e = gHIdx[1u + 2u * s];
+			if (e.x == 0u) { break; }
+			if (e.x == key && e.y == ix && e.z == iy) { return true; }
+			s = (s + 1u) & msk;
+		}
+	}
+	return false;
+}
 // 線の頂点の標高：出ている地面のタイル（GPU が読む面）＞ 標高アトラス
 fn elevLine(ll: vec2f) -> f32 { let g = groundAt(ll); if (g.y > 0.5) { return g.x; } return elevL(ll); }
 `;
@@ -1085,6 +1103,7 @@ fn farLowland(c: vec3f, fog: f32, k: f32) -> vec3f {
 
 export const TERRAIN_WGSL = /* wgsl */`
 ${FRAME}
+const TERR_HIDE_UNDER_GROUND = true;   // 地面のタイルが出ている所はアトラスの地形を描かない（?groundatlas=1 で false・renderer の mkMod）
 // 地面の照明（setGroundLighting・Cesium の globe.enableLighting・2026-10-26）：経緯度（deg）の点の東・北・上（世界軸＝ECEF の (x, z, y)）での lambert。
 //   cg＝xyz 光へ向く単位ベクトル（世界）・w 0 無し／1 地形の法線（gEN＝勾配 東・北 m/m）／2 楕円体の上向き。cgP＝(倍率, 足す値, 効き 0..1＝距離のフェード済み, 大気の夜側の明るさ)
 fn cgLambert(ll: vec2f, gEN: vec2f, cg: vec4f, cgP: vec4f) -> f32 {
@@ -1169,6 +1188,11 @@ fn terrMpp(ll: vec2f) -> f32 { return fwidth(ll.y) * 111320.0; }
 		let uvG = (in.ll - F.fineBounds.xy) / F.fineBounds.zw;
 		if (uvG.x >= 0.0 && uvG.x <= 1.0 && uvG.y >= 0.0 && uvG.y <= 1.0) { discard; }
 	}
+	// 標高アトラスの地形（主・遠景・近景・足元のパス＝farP.z 0〜3）は、タイルの地面が欲しい所を穴なく覆っていない時の埋め草。
+	// 覆っている所（出ている地面のタイルがある所）は描かない＝欠けた所だけに出す。画面全体に描くと、下げてあるアトラスの陸が
+	// 海の上へずれた二重像になり、タイル 1 枚が届くまでの 1 コマだけ海岸がちらついた（2026-12-20・宇和島 75°・M5 で 5 回とも一致）。
+	// タイルの地面のパス（farP.z＝4）はこの FS を写して使う＝対象外。?groundatlas=1（比べる用）は renderer が const を false に替える
+	if (TERR_HIDE_UNDER_GROUND && F.farP.z < 3.5 && groundHas(in.ll)) { discard; }
 	// 海〜低地は地形を透明化し海岸線は精細なベクタに委ねる（粗いメッシュの海岸の崖・平野ノイズを消す）。
 	// 帯の上端＝画素 2 個分の標高（1〜100m）：透けた先は海抜0の球の床（同じ地面アトラスを貼る）＝チルトで
 	// h·tanθ ずれた二重像になる（京都 40m×60° で堀が 70m ずれて水色の四角が浮く）。ずれが 2px 未満の高さでだけ透かす＝
