@@ -1491,7 +1491,7 @@ const TILE_MINZOOM: GlobeScope["TILE_MINZOOM"] = BASE_SOURCE.tileMinZoom ?? BASE
 //   opts.equalTiles（EQT・上で読む）＝同じ経路をアプリの申告で点ける。URL の旗より優先
 const HPX_ONLY = !!EQT || /[?&]hpxvt=only(?:&|$)/.test(location.search);
 let hpxQuery: GlobeLive["hpxQuery"] = null;   // EqualTiles への点の問い合わせ（map.queryRenderedFeatures・2026-12-08）
-let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN, hpxBldFade: number[] | null = null, hpxBldH = NaN, hpxReselect: (() => void) | null = null, hpxAhead: ((d: { lon: number; lat: number; zoom: number; pitch: number; bearing: number; roll?: number } | null, flight?: boolean) => void) | null = null, hpxDest: { lon: number; lat: number; zoom: number; pitch: number; bearing: number; roll?: number } | null = null, hpxSelKey = "";   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
+let hpxLabels: CoreLabel[] = [], hpxLabelZ = NaN, hpxLabelOn = true, hpxBldFade: number[] | null = null, hpxBldH = NaN, hpxReselect: (() => void) | null = null, hpxAhead: ((d: { lon: number; lat: number; zoom: number; pitch: number; bearing: number; roll?: number } | null, flight?: boolean) => void) | null = null, hpxDest: { lon: number; lat: number; zoom: number; pitch: number; bearing: number; roll?: number } | null = null, hpxSelKey = "";   // ?hpxvt=only の注記（流れが結合のたびに渡す）・最後に送った整数 z
 const STARSKY_Z = 5;                       // 星空劇場（星・星座クリック・惑星）の圏＝renderer の worldFade(z<5) と同期
 // 静止時の詳細化＝主層の分割閾を下げる（既定560→この値）。近景ほど画面上のタイルが大きい＝真っ先に
 // 閾を越えて割れる＝チルトで「手前だけズームが上がる」（遠景は小さく閾に届かず据置＝奥のPLATEAUと詳細が拮抗）。
@@ -2602,10 +2602,12 @@ function hpxOnlyBaseHidden(): Set<number> {
 	return h;
 }
 // ?hpxvt=only の注記を送る＝層の出しズーム（minZ/maxZ）でこの整数 z に出る物だけ（rebuildLabels の inZ と同じ）
+// opts.equalTiles.labelsMinZoom＝視点の z がこれより引いている間は注記を出さない（無ければ今まで通り）
+const hpxLabelGate = (): boolean => EQT?.labelsMinZoom == null || cam.zoom >= EQT.labelsMinZoom;
 function sendHpxLabels() {
-	hpxLabelZ = Math.floor(cam.zoom);
+	hpxLabelZ = Math.floor(cam.zoom); hpxLabelOn = hpxLabelGate();
 	const zf = hpxLabelZ;
-	lastLabels = hpxLabels.filter(L => (L.minZ == null || L.minZ < zf + 1) && (L.maxZ == null || L.maxZ >= zf)) as HostLabel[];
+	lastLabels = !hpxLabelOn ? [] : hpxLabels.filter(L => (L.minZ == null || L.minZ < zf + 1) && (L.maxZ == null || L.maxZ >= zf)) as HostLabel[];
 	renderer.set("labels", labelSender(lastLabels));
 }
 
@@ -2838,7 +2840,7 @@ function render() {
 		const [z0, z1] = EQT.buildingsHeightZoom, t = Math.max(0, Math.min(1, (cam.zoom - z0) / Math.max(1e-3, z1 - z0))), k = Math.round(150 * (1 - t) * (1 - t));
 		if (k !== hpxBldH) { hpxBldH = k; renderer.set("view", { bldMinH: k }); }
 	}
-	if (HPX_ONLY) { if (Math.floor(cam.zoom) !== hpxLabelZ) sendHpxLabels(); }   // 基図の主層は出さない＝注記は整数 z を跨いだ時だけ選び直す（rebuildLabels の "Z" と同じ）
+	if (HPX_ONLY) { if (Math.floor(cam.zoom) !== hpxLabelZ || hpxLabelOn !== hpxLabelGate()) sendHpxLabels(); }   // 基図の主層は出さない＝注記は整数 z を跨いだ時だけ選び直す（rebuildLabels の "Z" と同じ）
 	else if (!moving) swapScene(order);   // 静止フレームは毎回＝mainDesired 更新と settle 後の穴埋め merge を最速で
 	// ズーム中も merge を出す（旧＝zoomStable の間だけ＝ホイールでズームを続けている間は新しい段のタイルが届いても止まるまで載らず、止まってから +200ms で「ポン」＝MapLibre は届いた順に描く）。
 	// 間隔は 250ms・sig が同じなら要求しない（swapScene）＝MapLibre の目盛りでは段が変わる時だけ。LOW_MEM は従来（止まってから）
@@ -4244,7 +4246,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			const flow = dbgHost.__hpxvt = f.createHpxVtFlow({ mergeWait: qNum(/[?&]hpxmerge=(\d+)/, 30), floor: !/[?&]hpxfloor=0/.test(location.search), contentZoom: !/[?&]hpxcz=0/.test(location.search), ...(/[?&]hpxmax=(\d+)/.test(location.search) ? { maxScreenPx: +/[?&]hpxmax=(\d+)/.exec(location.search)![1] } : {}), zShift: /[?&]hpxzs=(-?[\d.]+)/.test(location.search) ? +/[?&]hpxzs=(-?[\d.]+)/.exec(location.search)![1] : LOW_MEM ? 2 : 1.5, ...(/[?&]hpxrel=([\d.]+)/.test(location.search) ? { farRel: +/[?&]hpxrel=([\d.]+)/.exec(location.search)![1] } : {}), farPx: /[?&]hpxfar=(\d+)/.test(location.search) ? +/[?&]hpxfar=(\d+)/.exec(location.search)![1] : LOW_MEM ? 800 : 560,   // 段飛ばしの「遠くは一段粗く」の閾（2026-12-16 Kenji「既定は 560・低スペック機用に 800」・旧 1200＝傾けた手前に粗い段が残った）   // zShift 既定 1.5（2026-12-16 Kenji「表示タイル数が増え遅くメモリーが増える・切り替えを少し荒く」→ 0.5・1・1.5 を見比べて 1.5 に。低スペック機も同じ 1.5〈旧＝低スペック機だけ 0.5・他は 0〉。東京 z17 75° は 240→103 枚・平らな z9.5 の注視点は N8→N6）
 				source: hpxSrc, li0: v.USER_LI0,
 				concurrency: Math.max(1, Math.min(128, qNum(/[?&]hpxconc=(\d+)/, LOW_MEM ? 8 : 32))),   // 低メモリ端末は 8（2026-12-09・Android 実機 Galaxy Tab A11+：1 枚の受け取りが同時数にほぼ比例して延び〈32 本で 1 枚 1.7〜3.2 秒・8 本で 0.13〜0.17 秒〉、止まってから細かい段が揃うまで スイス z11.5 6.3 → 4.5 秒・チロル z11 3.7 → 3.7 秒。4 本は組み立てが追い付かず遅い）   // 同時に取る枚数（2026-12-03・M1 の実測：16 枚の枠が動かした後ずっと埋まり、新しく要るタイルが p50 0.6 秒待っていた）。?hpxconc=N で比べる
-				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: TILE_MINZOOM } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}), ...(EQT?.buildingsRange != null ? hpxBldRange(EQT.buildingsRange) : {}), ...(EQT?.orderMinZoom ? { orderMinZoom: EQT.orderMinZoom } : {}),
+				...(EQT?.underlay ? { underlay: EQT.underlay } : {}), ...(EQT ? { minZoom: Math.max(TILE_MINZOOM, EQT.tilesMinZoom ?? 0) } : {}), ...(EQT?.buildingsMinZoom != null ? { topMinZoom: EQT.buildingsMinZoom } : {}), ...(EQT?.buildingsRange != null ? hpxBldRange(EQT.buildingsRange) : {}), ...(EQT?.orderMinZoom ? { orderMinZoom: EQT.orderMinZoom } : {}),
 				style: hpxStyle,
 				...((): { select?: { near?: boolean; tilePx?: number } } => { const near = /[?&]hpxnear=1/.test(location.search), px = qNum(/[?&]hpxpx=(\d+)/, LOW_MEM ? 720 : 0); return near || px ? { select: { ...(near ? { near } : {}), ...(px ? { tilePx: px } : {}) } } : {}; })(),   // ?hpxpx=N＝タイルを割る大きさ（CSS px・既定 560）。低メモリ端末は 720（2026-12-09・Kenji が 560／720／900 の見た目を見て選んだ）：Android の画面の大きさで、止まった所で受け取る基図が 3 割減。手前の見た目は同じ・900 は奥の地名が消える   // ?hpxnear=1＝段選びを「一番手前の所の縮尺」で（傾けた時の中央の粗い楔を無くす試し・既定にするかは通信の重さを測ってから）
 				buildings: HPX_ONLY,
