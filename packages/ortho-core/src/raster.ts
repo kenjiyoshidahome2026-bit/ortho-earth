@@ -129,7 +129,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 	const layers = new Map<string, Layer>();          // id → L
 	const meshes = new Map<string, { h: RasterHandle; seen: number }>();          // "z/y/n" → { h, seen }（層をまたいで共有）
 	const MESH_CAP = 256;
-	const BUDGET = budgetMB ? Math.round(budgetMB * 1048576) : (lowMem ? 24 : 64) << 20;   // GPU テクスチャの常駐予算（mips 込み）。LOW_MEM＝iOS jetsam 対策の側。budgetMB＝検定用の明示
+	const BUDGET = budgetMB ? Math.round(budgetMB * 1048576) : (lowMem ? 24 : 128) << 20;   // GPU テクスチャの常駐予算（mips 込み）。LOW_MEM＝iOS jetsam 対策の側。budgetMB＝検定用の明示
 	const CONC = lowMem ? 4 : 8;       // 同時取得数（v1 は hardwareConcurrency 本の sub-worker・ここは fetch の並列）
 	const CONC_MOVING = lowMem ? 1 : 2;   // 遷移中（飛行/入力）は絞る＝「トランジション通過点で重い層を発火させない」の一般則（着地で本来の並列へ戻る）
 	// 止まらないカメラ（Cesium の trackedEntity＝動く模型を毎フレーム追う）は着地が来ない＝絞ったままだと 2 本ずつしか届かず、足元の細かいタイルが
@@ -250,11 +250,13 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 		}
 	}
 
+	/** 予算を分け合う層の数＝今の z で見えている層だけ（伏せた層・z の外の層はテクスチャを描かない。旧＝全部の層で割る＝写真が 1〜2 段粗く出た・2026-12-20） */
+	const sharers = (cam: CameraPose): number => { let n = 0; for (const l of layers.values()) if (l.source && l.visible && cam.zoom >= l.showMin && cam.zoom <= l.showMax) n++; return Math.max(1, n); };
 	function selectFor(L: Layer, cam: CameraPose, W: number, H: number, opts: RasterUpdateOptions | null | undefined): TileXYZ[] {
 		const src = L.source!;
 		// 可視集合そのものが予算を超えるなら一段粗く（tilePx を上げる＝分割を早く止める）：退避は「今描いている物」を触れない
 		// ので、可視集合を予算内に収めるのは選抜の責任（LOW_MEM 24MB＝写真 256²+mips≈350KB×68 枚）。層が複数なら分け合う。
-		const perTile = src.tileSize * src.tileSize * 4 * 4 / 3, share = BUDGET * 0.7 / Math.max(1, layers.size);
+		const perTile = src.tileSize * src.tileSize * 4 * 4 / 3, share = BUDGET * 0.7 / sharers(cam);
 		if (src.hpx) {   // EqualTiles の番地で選ぶ（ベクタのタイル・地面と同じ選び方）。1 枚＝画面上で絵の幅の約 1.1 倍を超えたら割る
 			let tilePx = src.tileSize * 1.1 * (L.tileBias || 1), out: TileXYZ[] = [], split = new Set<number>();
 			for (let step = 0; step < 4; step++) {
@@ -356,7 +358,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 		// 粗い祖先を先に（Cesium の preloadAncestors と同じ考え・2026-10-26）：選抜タイルの COARSE_UP 段上の祖先を距離より先に取る＝
 		// 数枚で視野全体が粗く埋まり、細かいタイルが届くまで地平線側に下地の色（Cesium 例の既定は青）が残らない（旧＝距離順だけ＝遠景が最後）
 		// 枠＝予算の残り（選抜が先・祖先は余りで取る）。足りなければ遠い祖先から＝近くの細かいタイルは距離順ですぐ届く・粗い埋めが効くのは地平線側
-		const room = Math.floor(BUDGET * 0.7 / Math.max(1, layers.size) / (src.tileSize * src.tileSize * 4 * 4 / 3)) - sel.length;
+		const room = Math.floor(BUDGET * 0.7 / sharers(cam) / (src.tileSize * src.tileSize * 4 * 4 / 3)) - sel.length;
 		const coarse = new Map<string, { z: number; x: number; y: number; dist: number }>();
 		for (const t of sel) {
 			const d = Math.min(COARSE_UP, t.z - Math.max(0, src.minZoom)); if (d <= 0) continue;

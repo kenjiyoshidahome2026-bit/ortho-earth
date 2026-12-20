@@ -4,7 +4,7 @@
 //   自動＝引くと写真・寄ると地図（z6 で 1・z10 で 0）。
 import { PMTiles } from "pmtiles";
 import { s2FadeRange, s2TilesFrom } from "./s2-fade.ts";
-import { rasterDprBias } from "./night.ts";   // ?s2dpr=1＝写真も device px で段を選ぶ（試し・枚数は約 4 倍）
+import { rasterDprBias } from "./night.ts";   // 写真も device px で段を選ぶ（12/20 Kenji「荒く感じます」）。?s2dpr=0＝前の CSS px
 
 const ATTR = "Sentinel-2 cloudless: ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium";
 /** 写真の時の海の段彩（引いた地球の写実の海を 1500 m 深い側へずらした色＝hpxhypso の REAL_SEA と同じ並び）。陸（標高 0 以上）は透明 */
@@ -74,7 +74,7 @@ interface BlendMap {
 export async function mountS2Blend(map: BlendMap, base: string, start: number, maxOrder = 11): Promise<void> {
 	const idx = await s2Index(base);
 	if (idx) console.log(`[s2] ${base}: faces ${[...idx.faces].join(",")} · Norder ≤ ${idx.maxOrder}`);
-	await map.raster.add("s2", { port: s2Port(base.replace(/\/+$/, ""), Math.min(maxOrder, idx?.maxOrder ?? maxOrder), idx?.faces ?? null) }, { order: "over", opacity: Math.min(start, ceilAt(map.cam.zoom)), visible: Math.min(start, ceilAt(map.cam.zoom)) > 0.001, rank: 1000, poleCaps: false, ...(/[?&]s2dpr=1/.test(location.search) ? rasterDprBias() : {}) });
+	await map.raster.add("s2", { port: s2Port(base.replace(/\/+$/, ""), Math.min(maxOrder, idx?.maxOrder ?? maxOrder), idx?.faces ?? null) }, { order: "over", opacity: Math.min(start, ceilAt(map.cam.zoom)), visible: Math.min(start, ceilAt(map.cam.zoom)) > 0.001, rank: 1000, poleCaps: false, ...(/[?&]s2dpr=0/.test(location.search) ? {} : rasterDprBias()) });
 	const box = document.createElement("div");
 	box.id = "s2-blend";
 	box.style.cssText = "position:absolute;left:50%;bottom:28px;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:10px;padding:8px 14px;border-radius:20px;background:rgba(255,255,255,.88);box-shadow:0 1px 6px rgba(0,0,0,.25);font:13px system-ui,sans-serif;color:#222;user-select:none";
