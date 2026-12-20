@@ -10,7 +10,11 @@ const ATTR = "Sentinel-2 cloudless: ESA WorldCover project 2021 / Contains modif
 export const S2_SEA_COLOR: unknown[] = ["interpolate", ["linear"], ["elevation"], -5500, "rgb(5,18,54)", -1500, "rgb(10,38,92)", -0.01, "rgb(16,55,111)", 0, "rgba(0,0,0,0)"];
 /** 写真がいっぱいの間は、地図の面（陸・土地利用・水）を描かない（同「地帯や湖も要らなくなる」）。戻す閾は少し下 */
 const FILLS = ["earth", "landuse-grass", "landuse-forest", "landuse-park", "water"], HIDE_AT = 0.98, SHOW_AT = 0.95;
-const AUTO_FAR = 6, AUTO_NEAR = 10;   // 12/17 Kenji「もっと早めにOSMに切り替わっていいかも」（前 7〜13）
+const pair = (k: string, d: [number, number]): [number, number] => { const v = (new URLSearchParams(location.search).get(k) || "").split(",").map(Number); return v.length === 2 && v.every(Number.isFinite) && v[1] > v[0] ? [v[0], v[1]] : d; };
+const [AUTO_FAR, AUTO_NEAR] = pair("s2auto", [6, 10]);   // 12/17 Kenji「もっと早めにOSMに切り替わっていいかも」（前 7〜13）・?s2auto=a,b
+// 写真の上限の z（12/20 Kenji「z=11 ぐらい以降は、sentinel は不要」）：自動でも手動でも END_FULL から薄くし END で 0＝層を止める（タイルを頼まない）。?s2end=a,b
+const [END_FULL, END] = pair("s2end", [10, 11]);
+const ceilAt = (z: number): number => Math.max(0, Math.min(1, (END - z) / (END - END_FULL)));
 
 /** EqualTiles の番地（z＝Norder・x＝面×2^z＋ix・y＝iy）で頼まれ、面ごとの PMTiles（z＝Norder・x＝ix・y＝iy）から WebP を返す口 */
 /** 置き場の目録（index.json・R2 は gzip のまま返る＝頭の 1f8b を見て解く）。faces＝上がっている面・maxOrder＝束の最も細かい段。読めない（手元の置き場）＝null＝全部の面を聞く */
@@ -82,7 +86,7 @@ async function addBorders(map: BlendMap): Promise<void> {
 export async function mountS2Blend(map: BlendMap, base: string, start: number, maxOrder = 11): Promise<void> {
 	const idx = await s2Index(base);
 	if (idx) console.log(`[s2] ${base}: faces ${[...idx.faces].join(",")} · Norder ≤ ${idx.maxOrder}`);
-	await map.raster.add("s2", { port: s2Port(base.replace(/\/+$/, ""), Math.min(maxOrder, idx?.maxOrder ?? maxOrder), idx?.faces ?? null) }, { order: "over", opacity: start, visible: start > 0, rank: 1000, poleCaps: false, ...(/[?&]s2dpr=1/.test(location.search) ? rasterDprBias() : {}) });
+	await map.raster.add("s2", { port: s2Port(base.replace(/\/+$/, ""), Math.min(maxOrder, idx?.maxOrder ?? maxOrder), idx?.faces ?? null) }, { order: "over", opacity: Math.min(start, ceilAt(map.cam.zoom)), visible: Math.min(start, ceilAt(map.cam.zoom)) > 0.001, rank: 1000, poleCaps: false, ...(/[?&]s2dpr=1/.test(location.search) ? rasterDprBias() : {}) });
 	const box = document.createElement("div");
 	box.id = "s2-blend";
 	box.style.cssText = "position:absolute;left:50%;bottom:28px;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:10px;padding:8px 14px;border-radius:20px;background:rgba(255,255,255,.88);box-shadow:0 1px 6px rgba(0,0,0,.25);font:13px system-ui,sans-serif;color:#222;user-select:none";
@@ -90,11 +94,14 @@ export async function mountS2Blend(map: BlendMap, base: string, start: number, m
 		+ `<label style="margin-left:8px;display:flex;align-items:center;gap:4px"><input id="s2-auto" type="checkbox">Auto</label>`;
 	(map.mapEl as HTMLElement).append(box);
 	const slider = box.querySelector<HTMLInputElement>("#s2-t")!, auto = box.querySelector<HTMLInputElement>("#s2-auto")!;
-	let t = -1, fillsHidden = false;
-	const apply = (v: number): void => {
-		v = Math.max(0, Math.min(1, v));
-		if (Math.abs(v - t) < 0.002) return;
-		t = v; slider.value = String(Math.round(v * 100));
+	let want = start, t = -1, fillsHidden = false;   // want＝つまみ（自動なら z から）の濃さ・t＝上限の z を掛けて実際に出している濃さ
+	const apply = (w: number): void => {
+		want = Math.max(0, Math.min(1, w));
+		const pos = String(Math.round(want * 100)); if (slider.value !== pos) slider.value = pos;
+		const c = ceilAt(map.cam.zoom), v = Math.min(want, c);
+		if (slider.disabled !== (c === 0)) { slider.disabled = c === 0; box.style.opacity = c === 0 ? "0.5" : "1"; }
+		if (v === t || Math.abs(v - t) < 0.002 && v > 0 && v < 1) return;
+		t = v;
 		map.raster.set("s2", { opacity: v, visible: v > 0.001 });
 		if (map.getLayer("s2-sea")) map.setPaintProperty("s2-sea", "color-relief-opacity", v, { transition: false });
 		const hide = fillsHidden ? v > SHOW_AT : v >= HIDE_AT;
@@ -103,6 +110,6 @@ export async function mountS2Blend(map: BlendMap, base: string, start: number, m
 	apply(start);
 	void addBorders(map);
 	slider.addEventListener("input", () => { auto.checked = false; apply(+slider.value / 100); });
-	map.onFrame(() => { if (auto.checked) apply((AUTO_NEAR - map.cam.zoom) / (AUTO_NEAR - AUTO_FAR)); });
-	(globalThis as Record<string, unknown>).__s2 = { set: (v: number) => { auto.checked = false; apply(v); }, auto: (on = true) => { auto.checked = on; }, refresh: () => { const v = t; t = -1; apply(v); } };
+	map.onFrame(() => apply(auto.checked ? (AUTO_NEAR - map.cam.zoom) / (AUTO_NEAR - AUTO_FAR) : want));
+	(globalThis as Record<string, unknown>).__s2 = { set: (v: number) => { auto.checked = false; apply(v); }, auto: (on = true) => { auto.checked = on; }, refresh: () => { t = -1; apply(want); } };
 }
