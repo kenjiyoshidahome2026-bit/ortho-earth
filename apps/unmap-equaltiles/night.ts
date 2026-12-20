@@ -149,7 +149,7 @@ export async function mountNight(map: NightMap, base: string, gray: boolean, sun
 	await map.raster.add("night", { port: nightPort(base.replace(/\/+$/, ""), gray, sun, clouds) }, { order: "over", opacity: o, visible: o > 0.001, rank: 1001, poleCaps: false, hideFills: false, ...rasterDprBias() });
 	const tag = document.createElement("div");
 	tag.style.cssText = "position:absolute;left:8px;bottom:8px;z-index:20;padding:2px 8px;border-radius:8px;background:rgba(0,0,0,.55);color:#eee;font:11px ui-monospace,monospace;pointer-events:none";
-	(map.mapEl as HTMLElement).append(tag);
+	if (/[?&]night(=|&|$)/.test(location.search)) (map.mapEl as HTMLElement).append(tag);   // 計器の札は ?night を付けた試しの時だけ
 	let zs = "";
 	map.onFrame(() => { const t = `z ${map.cam.zoom.toFixed(2)} · nightz ${NIGHT_FULL},${NIGHT_END}${gray ? " · gray" : " · color"}${clouds ? ` · clouds ${clouds.op}` : ""}${sunMs != null ? ` · sun ${new Date(sunMs).toISOString().slice(0, 16)}Z` : ""}`; if (t !== zs) { zs = t; tag.textContent = t; } });
 	(globalThis as Record<string, unknown>).__night = { set: (v: number) => { map.raster.set("night", { opacity: v, visible: v > 0.001 }); } };
