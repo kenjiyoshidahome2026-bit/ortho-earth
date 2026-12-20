@@ -165,7 +165,7 @@ export interface RenderView {
 	bldEdge?: number;
 	/** 建物の不透明度 0〜1（WebGPU だけ・1／未指定＝不透明）。1 未満は奥行きだけ先に描く（建物の中の奥の壁が透けない・MapLibre の fill-extrusion-opacity と同じ見え方） */
 	bldAlpha?: number;
-	fog?: boolean; worldHypso?: (Record<string, unknown> & { clim?: string }) | null; worldHypsoOpacity?: number; worldHypsoZ?: number;
+	fog?: boolean; worldHypso?: (Record<string, unknown> & { clim?: string }) | null; worldHypsoOpacity?: number; worldHypsoZ?: number; /** これより引いた所（エンジンの z）は湖（NE lakes）の塗りを描かない（既定 0＝いつも描く・天体として見せる頁） */ lakesMinZ?: number;
 	underground?: { color: number[]; nf: number[] } | null;   // 地下から見た球の裏面（Cesium の globe.undergroundColor）
 	globeDepth?: boolean;   // 球の床が深度を書く（不透明な地面だけ・gl/renderer.ts と同じ）＝地中の模型が陸に隠れ、色の穴（Cesium の colorToAlpha）からは見える
 	globeBack?: boolean;   // 球の裏面を描く（断面で切った手前の面の向こう＝遠い根の内側・Cesium の globe.backFaceCulling=false）
@@ -4193,7 +4193,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			const packOv = (origin: number[]) => packFrame(st, origin, fogNearOf(st.fogDist, fogK()), fogFarOf(st.fogDist, fogK()), fogColorOf(land), logCoef, dpr);   // fog:false＝overlay も霧なし（GL は setCommonUniforms が fogK を掛ける）
 			drawWdepr(pass, packOv, st);
 			// 湖（NE lakes）＝wdepr の上・タイルの下（海→海面下→湖→陸の順のまま供給源だけ NE へ 2026-09-03）
-			drawLakes(pass, packOv, st, worldHypsoK);
+			if (!((cam.zoom || 0) < (view.lakesMinZ ?? 0))) drawLakes(pass, packOv, st, worldHypsoK);   // lakesMinZ より引いた所は湖を描かない（Kenji 2026-12-20）
 		}
 		// 基図（塗り/線）：ペインタ順。山岳ビュー＝地形深度でテストだけ（書かない）＝尾根の向こうが透けない
 		// dbg＝?drawhud=1 の実機計器（描いた枚数と状態）。「背景が黒＝塗りが一枚も出ていない」時に、

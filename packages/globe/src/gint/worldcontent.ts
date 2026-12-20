@@ -97,10 +97,11 @@ export function createWorldContent({ addGint, geopbf, symbols, addImage, getZoom
 			held[g] = pbf;
 			// moveBudget/outlineZoom＝移動中も地物ごとの塗り・線を保つ（admin0 と同じ・既定だと移動中は単色のベタ塗りに落ち、湖まで市街地色になる）
 			// fillColor 透明＝層の単色塗り（既定のオレンジ）を消し、地物ごとの塗り（setPaint）だけ残す。style は丸ごと置き換え＝1 回で渡す
+			// lakes＝labelMinZoom（天体として見せる帯）より引いた所は岸線も描かない（Kenji 2026-12-20「z<2 では湖を消しましょう」・塗りは renderer の view.lakesMinZ）
 			// detail＝z5 未満は層ごと描かない（道路・鉄道・市街地は z>5＝本人裁定・見えない帯で GPU を使わない）
 			// 層ごとの出しズーム（未満は描かない＝GPU を使わない）：detail＝z5（道路・鉄道・市街地は z>5）・base＝z4（州境が出る所・本人「z<5 は EE 同様軽く」＝
 			// 旧は z<4 でも全州の輪郭を処理していた）。係争地の線も z4 から
-			const h = addGint(pbf, { order: ORDER[g], interactive: false, maxZoom: g === "detail" ? Math.min(bandZ, WORLD_Z.detailMax) : bandZ, minZoom: g === "detail" ? WORLD_Z.roads : g === "base" ? WORLD_Z.admin1 : null, fillMaxEdges: g === "detail" ? undefined : 0,
+			const h = addGint(pbf, { order: ORDER[g], interactive: false, maxZoom: g === "detail" ? Math.min(bandZ, WORLD_Z.detailMax) : bandZ, minZoom: g === "detail" ? WORLD_Z.roads : g === "base" ? WORLD_Z.admin1 : g === "lakes" && labelMinZoom > 0 ? labelMinZoom : null, fillMaxEdges: g === "detail" ? undefined : 0,
 				style: styleOf(g, T()), _internal: true });   // _internal＝地球儀の内部層＝利用者の照会（queryAll・map.on('click')）に出さない
 			if (!h) throw new Error("addGint unavailable");
 			h.setVisible(false);            // 絞る（出しズーム）まで出さない＝焼き上がり直後の 1 枚で全件が既定色で閃かない

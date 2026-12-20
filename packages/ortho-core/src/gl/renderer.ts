@@ -75,7 +75,7 @@ interface GLView {
 	meshOverGround?: boolean;
 	/** 地下から見た球の裏面（Cesium の globe.undergroundColor）：color＝rgba（0..1）・nf＝α の距離 [near m, nearValue, far m, farValue] */
 	underground?: { color: number[]; nf: number[] } | null;
-	worldHypso?: (Record<string, unknown> & { clim?: string }) | null; worldHypsoOpacity?: number; worldHypsoZ?: number;
+	worldHypso?: (Record<string, unknown> & { clim?: string }) | null; worldHypsoOpacity?: number; worldHypsoZ?: number; /** これより引いた所（エンジンの z）は湖（NE lakes）の塗りを描かない（既定 0＝いつも描く・天体として見せる頁） */ lakesMinZ?: number;
 	clock?: ClockAnchor | null; showConst?: boolean; skySolar?: boolean; showRail?: boolean; showContour?: boolean; graticule?: boolean; night?: boolean;
 	contourAlpha?: number; contourColor?: number[]; distColor?: number[]; hypso?: { color: number[]; max?: number; amount?: number } | null;
 	gintFarPivot?: boolean; gintSub?: boolean; gintSubBudget?: number; gintSubMove?: number; gintSubBudgetMove?: number;   // ?subbudget / ?submove / ?subbudgetmove（gint/drawdata.ts subPlan）
@@ -2160,7 +2160,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 		const rasterBase = gnd.rasterOn && !!(rasterDraws && rasterDraws.hideFills);
 		if (wdepr && worldHypsoK > 0 && !rasterBase) drawWdepr(st, land, worldHypsoK);
 		// 湖（NE lakes）＝wdepr の上・タイルの下（海→海面下→湖→陸の順のまま供給源だけ NE へ 2026-09-03）
-		if (lakes && worldHypsoK > 0 && !rasterBase) drawLakes(st, land, worldHypsoK);
+		if (lakes && worldHypsoK > 0 && !rasterBase && !((cam.zoom || 0) < (view.lakesMinZ ?? 0))) drawLakes(st, land, worldHypsoK);
 		// 等高線：真俯瞰(チルト≈0)でだけ茶の等高線を敷く（3Dが立ち上がる前＝ちょうど入れ替わりでフェード）。ベクタの下＝道路/区界は上に乗る。
 		{
 			const ps = Math.max(0, Math.min(1, ((cam.pitch || 0) - 0.01) / 0.05));   // pitch 0.01→0.06rad で 3D と入れ替わり
