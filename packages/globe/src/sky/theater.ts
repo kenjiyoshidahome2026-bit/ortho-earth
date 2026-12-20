@@ -32,6 +32,8 @@ export interface SkyTheater {
 	terminate(): void;
 	timeChanged(): void;
 	readonly constelVisible: boolean;
+	/** 太陽系圏の絵（z<1 に初めて入った時に読む・それまで null）＝天体のクリック・注視（solar-focus.ts）が使う */
+	readonly solar: SolarSky | null;
 }
 /** 天球の注記の 1 件（天球の単位ベクトル・名前） */
 interface SkyLabel { cel: number[]; name: string; type?: string; dist?: number }   // dist＝実位置（engine 単位・地心）＝月だけ
@@ -244,5 +246,5 @@ function solarFrame(w: number, h: number): void {
 	}
 }
 function terminate(): void { clearInterval(planetTimer!); clearInterval(skyClockTimer); }   // destroy：惑星の再計算・日時計
-return { ensureStars, toggleConstellations, applyConstellations, solarFrame, terminate, timeChanged, get constelVisible() { return constelVisible; } };   // constelVisible＝共有 URL の l=sky（viewHash / map.view）が読む
+return { ensureStars, toggleConstellations, applyConstellations, solarFrame, terminate, timeChanged, get constelVisible() { return constelVisible; }, get solar() { return solarSky; } };   // constelVisible＝共有 URL の l=sky（viewHash / map.view）が読む
 }

@@ -12,10 +12,10 @@ const t = tr();
 const ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#3f4757" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
 	<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>`;
 // 速さの表示＝ephem/clock の CLOCK_SPEEDS の英語の鍵を訳す。鍵をここに字で並べる＝i18n の走査（t("…") の字面）に見せる
-const speedLabel = (k: string): string => (({ "Paused": t("Paused"), "Real time": t("Real time"), "1 sec/s": t("1 sec/s"), "1 min/s": t("1 min/s"), "1 hour/s": t("1 hour/s"),
+export const speedLabel = (k: string): string => (({ "Paused": t("Paused"), "Real time": t("Real time"), "1 sec/s": t("1 sec/s"), "1 min/s": t("1 min/s"), "1 hour/s": t("1 hour/s"),
 	"6 hours/s": t("6 hours/s"), "1 day/s": t("1 day/s"), "10 days/s": t("10 days/s"), "1 month/s": t("1 month/s"), "1 year/s": t("1 year/s") }) as Record<string, string>)[k] ?? t(k);
 const pad = (n: number) => String(n).padStart(2, "0");
-const fmtLocal = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+export const fmtLocal = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 // 区間の端の表示＝区間が 2 日より短ければ「月-日 時:分」・長ければ「年-月-日」（手元の時刻）
 const fmtEnd = (ms: number, span: number) => { const s = fmtLocal(ms); return span < 2 * 864e5 ? s.slice(5).replace("T", " ") : s.slice(0, 10); };
 const RANGE_STEPS = 1000;   // つまみの刻み

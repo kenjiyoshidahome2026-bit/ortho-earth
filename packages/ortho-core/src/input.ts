@@ -40,6 +40,8 @@ export interface InputOptions {
 	onMove: () => void; onGesture?: () => void; onClick?: (x: number, y: number) => void; onHover?: (x: number, y: number) => void; blocked?: (() => boolean) | null; signal?: AbortSignal;
 	wheelZoom?: "linear" | "maplibre"; tiltDrag?: TiltDrag; handlers?: Partial<Record<HandlerName, boolean>>; interactive?: boolean; cooperativeGestures?: boolean; zoomSnap?: number;
 	onBoxZoom?: (phase: "start" | "end" | "cancel", d: BoxZoomInfo) => void; onBlocked?: (kind: "wheel" | "touch") => void;
+	/** 注視点が宙の的（太陽系圏で注視している天体）の間だけ真を返す＝ドラッグは注視点のまわりを回る（方位・傾き）・寄りは画面の中心で（地球を掴まない） */
+	spacePivot?: () => boolean;
 }
 export interface InputController {
 	evXY(e: { clientX: number; clientY: number }): [number, number];
@@ -128,7 +130,7 @@ export const snapZoom = (z: number, snap: number): number => snap > 0 ? Math.rou
 export const HANDLER_NAMES: readonly HandlerName[] = ["scrollZoom", "dragPan", "dragRotate", "keyboard", "doubleClickZoom", "boxZoom", "touchZoomRotate", "touchRotate", "touchPitch", "cooperativeGestures"];
 
 export function createInput({ canvas, cam: cam0, size, dpr: dpr0, maxPitch, zoomMin = 2, zoomMax = 20, onMove, onGesture = () => {}, onClick = () => {}, onHover = () => {}, blocked, signal, wheelZoom = "linear", tiltDrag = "ortho",
-	handlers = {}, interactive = true, cooperativeGestures = false, zoomSnap = 0, onBoxZoom = () => {}, onBlocked = () => {} }: InputOptions): InputController {
+	handlers = {}, interactive = true, cooperativeGestures = false, zoomSnap = 0, onBoxZoom = () => {}, onBlocked = () => {}, spacePivot = () => false }: InputOptions): InputController {
 	// 描く解像度は画面の大きさで変わる（globe の描く画面の上限・setPixelRatio・2026-12-16）＝作った時の値を握らず cam.dpr を読む
 	const dprNow = (): number => cam0.dpr || dpr0;
 	const cam = cam0 as InputCamera;   // 入力は pitch/bearing を数として扱う（globe の cam は常に数・公開の型は CameraPose＝types/input.d.ts と同じ口）
@@ -227,6 +229,11 @@ export function createInput({ canvas, cam: cam0, size, dpr: dpr0, maxPitch, zoom
 	// パン共通：画面上の移動 (fx,fy)→(tx,ty)。1本指・マウス・2本指重心、全て同じ所作＝versor回転。
 	// 球を外した時（空を掴んだ＝unproject null で凍る）だけレート方式で回す。消すと縁で再発する。
 	function panBy(fx: number, fy: number, tx: number, ty: number): void {
+		if (spacePivot()) {   // 宙の的のまわりを回る＝指を右へ＝的の右側へ回り込む（方位）・下へ＝上から見下ろす（傾きを起こす）
+			cam.bearing -= (tx - fx) * ORBIT_RATE;
+			cam.pitch = clampPitch(cam.pitch - (ty - fy) * ORBIT_RATE);
+			onMove(); return;
+		}
 		if (globePx() < ORBIT_PX) return orbitBy(fx, fy, tx, ty);   // 太陽系圏＝掴む球が無い→周回（発散するレート方式には入れない）
 		const st = cameraState(cam, size.w, size.h);
 		const a = unproject(st, fx * dprNow(), fy * dprNow()), b = unproject(st, tx * dprNow(), ty * dprNow());
@@ -421,7 +428,7 @@ export function createInput({ canvas, cam: cam0, size, dpr: dpr0, maxPitch, zoom
 		const st0 = cameraState(cam, size.w, size.h);
 		// 太陽系圏＝地球が数px以下＝アンカーが立っても「1pxの点を指の位置へ戻す」巨大回転になる（＝暴れる）。
 		// この深さの主役は画面中心の地球＝中心ズームが正しい（「暴れたら大人しい方」の原則をそのまま適用）。
-		const a = globePx() < ORBIT_PX ? null : unproject(st0, px * dprNow(), py * dprNow());
+		const a = globePx() < ORBIT_PX || spacePivot() ? null : unproject(st0, px * dprNow(), py * dprNow());
 		mutate();
 		if (a) {
 			const st1 = cameraState(cam, size.w, size.h);
