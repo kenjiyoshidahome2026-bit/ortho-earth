@@ -14,7 +14,9 @@ const pair = (k: string, d: [number, number]): [number, number] => { const v = (
 const [AUTO_FAR, AUTO_NEAR] = pair("s2auto", [6, 10]);   // 12/17 Kenji「もっと早めにOSMに切り替わっていいかも」（前 7〜13）・?s2auto=a,b
 // 写真の上限の z（12/20 Kenji「z=11 ぐらい以降は、sentinel は不要」）：自動でも手動でも END_FULL から薄くし END で 0＝層を止める（タイルを頼まない）。?s2end=a,b
 const [END_FULL, END] = pair("s2end", [10, 11]);
-const ceilAt = (z: number): number => Math.max(0, Math.min(1, (END - z) / (END - END_FULL)));
+/** ?s2only＝地図が無い＝上限の z を持たない・つまみも国境も出さない・陰影を写真の上へ */
+const ONLY = /[?&]s2only(=|&|$)/.test(location.search);
+const ceilAt = (z: number): number => ONLY ? 1 : Math.max(0, Math.min(1, (END - z) / (END - END_FULL)));
 
 /** EqualTiles の番地（z＝Norder・x＝面×2^z＋ix・y＝iy）で頼まれ、面ごとの PMTiles（z＝Norder・x＝ix・y＝iy）から WebP を返す口 */
 /** 置き場の目録（index.json・R2 は gzip のまま返る＝頭の 1f8b を見て解く）。faces＝上がっている面・maxOrder＝束の最も細かい段。読めない（手元の置き場）＝null＝全部の面を聞く */
@@ -92,7 +94,7 @@ export async function mountS2Blend(map: BlendMap, base: string, start: number, m
 	box.style.cssText = "position:absolute;left:50%;bottom:28px;transform:translateX(-50%);z-index:20;display:flex;align-items:center;gap:10px;padding:8px 14px;border-radius:20px;background:rgba(255,255,255,.88);box-shadow:0 1px 6px rgba(0,0,0,.25);font:13px system-ui,sans-serif;color:#222;user-select:none";
 	box.innerHTML = `<span>Map</span><input id="s2-t" type="range" min="0" max="100" step="1" style="width:220px"><span>Photo</span>`
 		+ `<label style="margin-left:8px;display:flex;align-items:center;gap:4px"><input id="s2-auto" type="checkbox">Auto</label>`;
-	(map.mapEl as HTMLElement).append(box);
+	if (!ONLY) (map.mapEl as HTMLElement).append(box);
 	const slider = box.querySelector<HTMLInputElement>("#s2-t")!, auto = box.querySelector<HTMLInputElement>("#s2-auto")!;
 	let want = start, t = -1, fillsHidden = false;   // want＝つまみ（自動なら z から）の濃さ・t＝上限の z を掛けて実際に出している濃さ
 	const apply = (w: number): void => {
@@ -108,7 +110,8 @@ export async function mountS2Blend(map: BlendMap, base: string, start: number, m
 		if (hide !== fillsHidden) { fillsHidden = hide; for (const id of FILLS) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", hide ? "none" : "visible"); }
 	};
 	apply(start);
-	void addBorders(map);
+	if (!ONLY) void addBorders(map);
+	else { let done = false; map.onFrame(() => { if (!done) done = map.raster.set("relief-shade", { rank: 1001 }); }); }   // 陰影の層は後から来る＝来た時に 1 回だけ写真（rank 1000）の上へ
 	slider.addEventListener("input", () => { auto.checked = false; apply(+slider.value / 100); });
 	map.onFrame(() => apply(auto.checked ? (AUTO_NEAR - map.cam.zoom) / (AUTO_NEAR - AUTO_FAR) : want));
 	(globalThis as Record<string, unknown>).__s2 = { set: (v: number) => { auto.checked = false; apply(v); }, auto: (on = true) => { auto.checked = on; }, refresh: () => { t = -1; apply(want); } };
