@@ -154,7 +154,8 @@ export interface RenderFx { atmosphere: boolean; pbr: boolean; ao: boolean }
 /** 色・見た目のノブ（set("view")）＝読む物だけ */
 export interface RenderView {
 	clear?: number[] | null; /** clear の α を合成に使う（利用者が clearColor に透明を明示した時だけ＝下の canvas が透ける・Cesium の facade の星空） */ clearAlpha?: boolean; land?: number[] | null; atmo?: number[] | null; bldColor?: number[] | null; sea?: number[] | null;
-	/** 建物を出す範囲の縁（WebGPU だけ）：主のシーンの原点から [r0, r1] 度で高さを 0 へ縮め、r1 の外は描かない（EqualTiles の流れの bldRange）。null＝切 */
+	/** 建物を出す範囲の縁（WebGPU だけ）：主のシーンの原点から [r0, r1] 度で高さを 0 へ縮め、r1 の外は描かない（EqualTiles の流れの bldRange）。null＝切。
+	 *  r0 が負＝沈める形（2026-12-20）：−r0＝低い建物（30 m 未満）も描く円・r1＝建物の円。低い建物は −r0 の 8 割から、高い建物は r1 の 9 割から背を縮めて地面の下へ沈める */
 	/** 大きく傾けた時（55°→75°）に霧の近端を手前へ寄せる割合 0..1（framek.ts の tiltFogNearK）。無し＝寄せない */
 	fogTilt?: number;
 	bldFade?: number[] | null;

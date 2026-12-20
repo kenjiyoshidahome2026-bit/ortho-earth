@@ -1442,7 +1442,12 @@ const BLD_RANGE = qNum(/[?&]bldrange=([\d.]+)/, LOW_MEM ? 1.5 : 0);
 // 画面の物差し × mul と、最も細かい段（Norder 12・1 辺約 1.6 km）の min 辺ぶんの大きい方。寄るほど画面の物差しは縮む＝下限が効いて円が広がる。
 // HI_TIER（12 コア以上・M5 Pro 級）は 1.4 倍（1.0 にする前の 1.3 で重くなかった）・下限 2 辺（建物つき ≤25 枚）。LOW_MEM・MID_TIER は下限 1 辺（≤9 枚）・普通（M1 級）は 1.25 辺。
 // ?bldmul=<倍>・?bldmin=<辺> で差し替え（?bldmin=0 で下限なし＝従来の円）
-const hpxBldRange = (base: number): { bldRange: number; bldRangeMin: number; bldRangeMinCap: number } => ({
+/** 低い建物も描く範囲＝建物の円のこの割合（healpix-vt-flow の bldHouse）。道を描かない奥でも、ここまでは低い家も描く（2026-12-20 Kenji「スペックの高いマシンではもう少し奥のビルの表示を増やしたい」「道等を削っている分建物に回したい」）。
+ *  高スペック機は円いっぱい・普通の機械は半分・低メモリ機は 0（道の範囲＝前の動き）。?bldhouse=N で差し替え。?bldsink=0＝前の形（道の範囲の外は高い建物だけ・円の縁は 300 m の下限上げ） */
+const BLD_SINK = !/[?&]bldsink=0/.test(location.search);
+const BLD_HOUSE = BLD_SINK ? qNum(/[?&]bldhouse=([\d.]+)/, HI_TIER ? 1 : LOW_MEM ? 0 : 0.5) : 0;
+const hpxBldRange = (base: number): { bldRange: number; bldRangeMin: number; bldRangeMinCap: number; bldHouse: number } => ({
+	bldHouse: BLD_HOUSE,
 	bldRange: base * qNum(/[?&]bldmul=([\d.]+)/, HI_TIER ? 1.4 : 1),
 	bldRangeMin: qNum(/[?&]bldmin=([\d.]+)/, HI_TIER ? 2 : (LOW_MEM || MID_TIER) ? 1 : 1.25),
 	bldRangeMinCap: qNum(/[?&]bldcap=([\d.]+)/, 2),   // 下限は画面の範囲の 2 倍まで＝z16 は今のまま・z17〜20 は寄るほど狭く（Kenji 2026-12-05「高ズーム領域の建物表示が重たい」）。?bldcap=99＝頭打ちなし（前の挙動）
@@ -4291,7 +4296,8 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 				...(flowWork ? { builder: (job, signal) => hpxBuild({ ...job, buildings: HPX_ONLY }, signal) } : {}),
 				onScene: (scene, i, labels) => {
 					// 建物を出す範囲の縁を円で消す（WebGPU・?bldfade=0 で切る）：流れはタイル単位で建物を外す＝縁がタイルの菱形に出た（2026-12-02）。内側 85% から高さを縮め、範囲の外は描かない
-					const bf = HPX_ONLY && gpuBackend && !/[?&]bldfade=0/.test(location.search) && i.bldRange > 0 ? [i.bldRange * 0.85, i.bldRange] : null;
+					// 沈める形（既定・?bldsink=0 で前の形）：[−低い建物の円, 建物の円]＝描き手は低い建物を低い建物の円で、高い建物を建物の円の縁で地面へ沈める（wgsl.ts の建物の VS）
+					const bf = HPX_ONLY && gpuBackend && !/[?&]bldfade=0/.test(location.search) && i.bldRange > 0 ? (BLD_SINK ? [-(i.bldHouse > 0 ? Math.min(i.bldHouse, i.bldRange) : i.bldRange), i.bldRange] : [i.bldRange * 0.85, i.bldRange]) : null;
 					if (String(bf) !== String(hpxBldFade)) { hpxBldFade = bf; renderer.set("view", { bldFade: bf }); }
 					if (scene || !flowSink) wPost({ type: "set", cmd: "scene", data: scene ?? { origin: [cam.center[0], cam.center[1]], layers: [], buildings: null }, prop: HPX_ONLY ? "main" : "user" }, scene ? f.hpxSceneBuffers(scene) : []);   // only＝基図の主層の枠（建物の押し出しはこの枠だけが描かれる）
 					if (HPX_ONLY) { hpxLabels = labels; sendHpxLabels(); }

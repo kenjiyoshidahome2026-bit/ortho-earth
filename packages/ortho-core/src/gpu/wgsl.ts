@@ -1325,8 +1325,22 @@ struct BldOut {
 	if (a_anchor.x > 1000.0) { base = (a_anchor.x - 20000.0) * F.elevP.x; } else if (F.ellP.z > 0.5) { base = elev1(F.origin + a_anchor) * F.elevP.x; } else { base = elevQ(F.origin + a_anchor) * F.elevP.x; }
 	// 建物を出す範囲の縁（EqualTiles・F.nearP.z〜F.fineP.w＝シーンの原点から r0〜r1 度・bld の枠だけ・0＝切）：r0 から r1 へ高さを 0 へ縮め、r1 の外は描かない
 	//   ＝範囲の外はタイル単位で建物を外す（流れの far）ので、縁がタイルの菱形の形に出ていた（2026-12-02）→ 原点からの円で消す。距離は原点からの経緯度の差（数 km＝平面で足りる）
-	var bk = 1.0; var ring = 0.0;
-	if (F.fineP.w > 0.0) { let bd = length(vec2f(a_pos.x * F.trig.z, a_pos.y)); ring = smoothstep(F.nearP.z, F.fineP.w, bd); bk = 1.0 - ring; }
+	var bk = 1.0; var ring = 0.0; var sink = 0.0;
+	if (F.fineP.w > 0.0) {
+		let bd = length(vec2f(a_pos.x * F.trig.z, a_pos.y));
+		if (F.nearP.z >= 0.0) { ring = smoothstep(F.nearP.z, F.fineP.w, bd); bk = 1.0 - ring; }
+		else {
+			// 沈める形（2026-12-20 Kenji「高い建物はなるだけ残したい」「ぼかしと組み合わせていい」）：−F.nearP.z＝低い建物も描く円 hR・F.fineP.w＝建物の円 R。
+			//   低い建物（屋根 30 m 未満）は hR の 8 割から hR へ、高い建物は R の 9 割から R へ、背を縮めて地面の下へ沈める＝縁は円・タイルの菱形は見えない（低い建物が欠けたタイルは hR の外だけ）。
+			//   下の頂点（a_pos.z＝0）は建物の高さが分からない＝低い建物と同じだけ沈める（地面の下なので見えない）
+			let hR = -F.nearP.z;
+			let lowK = smoothstep(hR * 0.8, hR, bd), allK = smoothstep(F.fineP.w * 0.9, F.fineP.w, bd);
+			let tallW = smoothstep(25.0 / 6371000.0, 30.0 / 6371000.0, a_pos.z);
+			sink = max(allK, mix(lowK, 0.0, tallW));
+			if (a_pos.z <= 0.0) { sink = max(allK, lowK); }
+			bk = select(1.0, 0.0, bd > F.fineP.w);
+		}
+	}
 	// 高さの倍率（F.fineP.z＝view.bldHeight・建物の枠だけ・1＝本来の高さ）：0 へ近づくほど足形だけ（平ら）＝引いた視点で建物を足形で見せる（EqualTiles・Kenji 2026-12-05「15〜16 はフットプリントだけ」）。
 	//   平らな時は地面との z-fight を避けて 2 m 浮かせる（単位球の値）
 	//   ↑旧（倍率で全部いっしょに伸ばす）。2026-12-05 Kenji「16〜17 の建物が伸びるやり方より、建物の高さで判断して建てる方がいい。円形のフィルターとの相性があまりよくない」
@@ -1334,7 +1348,7 @@ struct BldOut {
 	//   円（r0〜r1）では縮める代わりに下限を 300 m 上げる＝縁へ行くほど高い建物だけが残る。下の頂点（a_pos.z＝0）は浮かせない
 	let thr = F.fineP.z + ring * (300.0 / 6371000.0);
 	let kz = smoothstep(thr * 0.85, thr + 1e-12, a_pos.z);
-	let h = base + a_pos.z * kz + select(0.0, (1.0 - kz) * (2.0 / 6371000.0), a_pos.z > 0.0);   // 地形標高 + 建物高さ（平らな屋根は 2 m 浮かす＝地面との z-fight 避け）
+	let h = base + (a_pos.z * kz + select(0.0, (1.0 - kz) * (2.0 / 6371000.0), a_pos.z > 0.0)) * (1.0 - sink) - sink * (4.0 / 6371000.0);   // 地形標高 + 建物高さ（平らな屋根は 2 m 浮かす＝地面との z-fight 避け）・沈める分（sink）は背を縮めて地面の 4 m 下へ
 	let relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線
 	// 壁の頂点は shade に辺の印（buildings.ts の WALL_EDGE＋u×2＋v×20）＝読み解いて陰影は壁の 0.76・辺の座標は画素へ
 	if (a_shade >= 5.0) {
