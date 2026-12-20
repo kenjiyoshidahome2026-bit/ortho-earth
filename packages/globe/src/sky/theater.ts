@@ -70,6 +70,7 @@ function ensureStars(): void { if (starsArmed && cam.zoom < STARSKY_Z) { starsAr
 // 惑星（実位置・低精度ケプラー＝planets.js）：星と同じ点バッファ形式で常設。名前は注記トグル(skyLabels)側。
 // 位置は10分毎に再計算（最速の水星でも0.03°/10分＝表示上は静止と同じだが、開きっぱなしの夜に正直でいる）。
 let planetTimer: ReturnType<typeof setInterval> | null = null, planetLabels: SkyLabel[] = [], planetT = 0;   // planetT＝最後に位置を出した時計の時刻
+const AU_KM_TH = 149597870.7;   // 1 AU（km）＝太陽の距離を地球半径（6371 km＝engine の単位）へ
 const PLANET_ID: Record<string, string> = { 水星: "mercury", 金星: "venus", 火星: "mars", 木星: "jupiter", 土星: "saturn", 月: "moon" };   // planets.js の名前→天体 id（space の表の鍵）
 let solarSky: SolarSky | null = null, solarSkyLoad: Promise<void> | null = null, inSolarPrev = false;   // 太陽系圏（z<1）＝solarsky.js の状態
 function updatePlanets(): void {
@@ -97,7 +98,9 @@ function updatePlanets(): void {
 	// dist＝地心からの距離（engine 単位＝地球半径 6371 km）。月だけは天球（無限遠）でなく実際の位置に置く（本人 2026-12-20
 	// 「軌道表示の方が正しい」）＝地球を遠くから見るカメラでは視差が大きい（z1 で目は地心から約 11 地球半径）＝太陽系圏の月と同じ点に乗る
 	const mDist = moon.dist * 6378.14 / 6371;
-	renderer.set("skyMoon", { cel: mCel, sunCel: sCel, k, dist: mDist });
+	// 太陽も実際の位置（地心から約 23,500 地球半径）に置く＝z1 より引いた太陽系圏（solarsky）の太陽と同じ点（2026-12-20 Kenji「月と同様に太陽を」）
+	const sDist = (sun as { dist?: number }).dist ? (sun as { dist: number }).dist * AU_KM_TH / 6371 : AU_KM_TH / 6371;
+	renderer.set("skyMoon", { cel: mCel, sunCel: sCel, k, dist: mDist, sunDist: sDist });
 	planetLabels = [...ps, moon].map(p => ({ cel: celVec(p.ra, p.dec), name: skyNames?.body(PLANET_ID[p.name]) || p.name, ...(p === moon ? { dist: mDist } : {}) }));   // 名前は UI の言語（planets.js は日本語名で返す）
 	if (skyLabels) {
 		skyLabels.planets = planetLabels;
