@@ -14,7 +14,7 @@ import { lowMem } from "@ortho-earth/globe/boot/tier.js";
 import { listLocal, localUrl, hasWorld, mountLocalPanel } from "./local-data.ts";
 import type { LocalState } from "./local-data.ts";
 import { savedCells, cellsCenter, AREA_ORDER } from "./area-cells.ts";
-import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, GSI_ATTRIBUTION, PLATEAU_ATTRIBUTION, lod2Attribution, equalTilesTerrain, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
+import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, GSI_ATTRIBUTION, PLATEAU_ATTRIBUTION, lod2Attribution, buildingsAttribution, V3_BUILDINGS_LOD2_ATTRIBUTIONS, V3, equalTilesTerrain, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
 import { NAME_LANGS, NAME_LANG_LABEL, isNameLang } from "./style.ts";
 import type { NameLang } from "./style.ts";
 import { setNameLang, tiltCapAt } from "./style.ts";
@@ -58,6 +58,9 @@ function mountNamePicker(): void {
 
 // 標高の束の目録（札と出典に使う）＝起動と並べて 1 回だけ読む
 const demProbe = SRC.dem ? probeTiles(SRC.dem) : null;
+// 建物の束と差し替えの束の目録（札と出典に使う）。各国の LoD2 などの出典は目録の attribution にある＝画面の出典に出す（dl-de/by-2-0 などは出典を見せるのが条件・2026-12-21 ヘッセン）
+const bldProbe = SRC.bld && !/\.(geo)?parquet\/?$/i.test(SRC.bld) ? probeTiles(SRC.bld) : null;
+const patchProbe = SRC.bld && SRC.bldPatch && ONLINE ? probeTiles(SRC.bldPatch) : null;
 // 確認の札：EqualTiles の目録・標高（EqualTiles の目録か GEL の Range）・描き手
 const card = document.getElementById("status");
 const rows: Record<string, string> = { tiles: "EqualTiles: …", ...(SRC.plus ? { plus: "Green & places: …" } : {}), ...(SRC.bld ? { bld: "Buildings: …" } : {}), gel: SRC.dem ? "Elevation: …" : "GEL terrain: …", gpu: "Renderer: …" };
@@ -79,7 +82,7 @@ if (card) {
 		rows.plus = r.ok ? `Green &amp; places: <b class="ok">OK</b> · Norder ${r.minOrder}–${r.maxOrder} · ${(r.bytes! / 1e9).toFixed(2)} GB · ${r.ms} ms` : `Green &amp; places: <b class="ng">not yet</b> · ${esc(r.reason || "")}`;
 		paint();
 	});
-	if (SRC.bld && !/\.(geo)?parquet\/?$/i.test(SRC.bld)) void probeTiles(SRC.bld).then(r => {   // 建物の束（2026-12-05 に基図から分けた）。無くても基図だけで描く。HEALPix 順の GeoParquet（?bldtiles=….parquet・2026-12-17）は index.json を持たない＝札の確かめをしない
+	if (bldProbe) void bldProbe.then(r => {   // 建物の束（2026-12-05 に基図から分けた）。無くても基図だけで描く。HEALPix 順の GeoParquet（?bldtiles=….parquet・2026-12-17）は index.json を持たない＝札の確かめをしない
 		rows.bld = r.ok ? `Buildings: <b class="ok">OK</b> · Norder ${r.minOrder}–${r.maxOrder} · ${(r.bytes! / 1e9).toFixed(2)} GB · ${r.ms} ms` : `Buildings: <b class="ng">not yet</b> · ${esc(r.reason || "")}`;
 		paint();
 	});
@@ -161,6 +164,7 @@ if (card) {
 		const { createGlobe } = await globeP;
 		// 出典は束の目録の文（日本が地理院の版か GEL の版かで変わる）。目録が 2.5 秒で来なければ決まった文で始める
 		const demAttr = demProbe ? await Promise.race([demProbe.then(r => r.attribution ?? null), new Promise<null>(ok => setTimeout(ok, 2500, null))]) : null;
+		const bldAttr = await Promise.race([Promise.all([bldProbe, patchProbe].map(p => p ? p.then(r => r.attribution ?? null) : null)), new Promise<null[]>(ok => setTimeout(ok, 2500, []))]);
 		// ?terr=r3＝地形だけ前の 3 水準（R90/R10/R01・エンジンの既定の標高）へ戻す＝見比べ用（2026-12-09）。段彩と陰影は EqualTiles のまま
 		const terr3 = Q.get("terr") === "r3";
 		const terrain = demUrl ? equalTilesTerrain(demUrl, demAttr) : gelTerrain(SRC.gel);
@@ -168,7 +172,7 @@ if (card) {
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(/^#[0-9a-f]{6}$/i.test(Q.get("bgdebug") ?? "") ? Q.get("bgdebug")! : undefined),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
-			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || bldUrl || gsiUrl || SRC.plateau || SRC.lod2.length ? { extraUrl: [plusUrl, bldUrl, bldUrl && ONLINE ? SRC.bldPatch : null, gsiUrl, gsiBldUrl, SRC.plateau, ...SRC.lod2].filter((u): u is string => !!u) } : {})   /* 建物の差し替えの束は建物の束のすぐ後（その升の建物の層を丸ごと差し替える・端末に保存した建物の束の時は読まない）。地理院の束は建物の束の後＝置き換え（replaces）が先の足しの地名にも効く。LoD2 の束（covers）は建物の束より後＝その足形を棟ごとに外す */, style: NIGHT && NIGHT_SUN_MS == null ? nightifyStyle(equalTilesStyle(NAMES)) : equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, buildingsEdge: bldEdge, buildingsAlpha: bldAlpha, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: [TILES_ATTRIBUTION, gsiUrl ? GSI_ATTRIBUTION : null, SRC.plateau ? PLATEAU_ATTRIBUTION : null, ...lod2Attribution(SRC.lod2)].filter(Boolean).join(" · ") },
+			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || bldUrl || gsiUrl || SRC.plateau || SRC.lod2.length ? { extraUrl: [plusUrl, bldUrl, bldUrl && ONLINE ? SRC.bldPatch : null, gsiUrl, gsiBldUrl, SRC.plateau, ...SRC.lod2].filter((u): u is string => !!u) } : {})   /* 建物の差し替えの束は建物の束のすぐ後（その升の建物の層を丸ごと差し替える・端末に保存した建物の束の時は読まない）。地理院の束は建物の束の後＝置き換え（replaces）が先の足しの地名にも効く。LoD2 の束（covers）は建物の束より後＝その足形を棟ごとに外す */, style: NIGHT && NIGHT_SUN_MS == null ? nightifyStyle(equalTilesStyle(NAMES)) : equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, buildingsEdge: bldEdge, buildingsAlpha: bldAlpha, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: [TILES_ATTRIBUTION, gsiUrl ? GSI_ATTRIBUTION : null, SRC.plateau ? PLATEAU_ATTRIBUTION : null, ...lod2Attribution(SRC.lod2), ...buildingsAttribution(bldAttr), ...(bldUrl && SRC.bld === V3 + "buildings/" ? V3_BUILDINGS_LOD2_ATTRIBUTIONS : [])].filter(Boolean).join(" · ") },
 			...(terr3 ? {} : { terrain }),
 			zoomMax: 20, chips: false, mesh: false,   // 18 → 20（Kenji 2026-12-05）
 			// 注視点＝中心の地面の高さ（MapLibre の centerClampedToGround）。海面のままだと、z の距離が海面から測られ、標高の高い所（チベット・アンデス）の z18 では
