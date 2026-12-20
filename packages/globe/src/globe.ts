@@ -2078,6 +2078,7 @@ renderer.set("view", { clear, clearAlpha, land, atmo, bldColor, showRail: false,
 	// null 明示＝居座り防止の流儀。showRail＝路線（地域の申告 rail・日本＝N02 の新幹線等）の表示。鉄道チップで切替
 	graticule: WORLD_VT,   // 10度レチクル（v1 geoGraticule10 の移植・本人指名 2026-09-01）＝シェーダ計算（z帯はレンダラ側）
 	worldHypsoZ: BASEMAP_MINZOOM,   // 世界の色（ハイプソ・湖・罫線）が退場するズーム＝地域の基図が入場する所と同値
+	...(WORLD_MIN_Z > 0 && { lakesMinZ: WORLD_MIN_Z }),   // 天体として見せる帯（opts.worldContent.minZoom）より引いた所は湖の塗りも描かない（Kenji 2026-12-20「z<2 では湖を消しましょう」）
 	worldHypso: WORLD_VT ? { clim: CLIM_URL, ...(theme.worldHypso || {}) } : null });
 if (EXT?.ms.light) { mlLight = normLight(EXT.ms.light); sendLight(); }   // 起動の style の根の light（B3）
 if (EXT?.ms.sky) { mlSky = normSky(EXT.ms.sky); sendSky(); }   // 起動の style の根の sky（B4）
