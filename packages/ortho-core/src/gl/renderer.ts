@@ -2160,7 +2160,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 		// 溶けるので広く荒くてよい。フェードは whK 連動＝ハイプソと同時に現れ同時に消える（z≥6.5 は自動不可視）。
 		// ラスタ基図（under・hideFills）の間は世界帯の湖・海面下陸地・等高線も伏せる＝画像の上に自前の水面や茶線を重ねない（標準地図は等高線入り）
 		const rasterBase = gnd.rasterOn && !!(rasterDraws && rasterDraws.hideFills);
-		if (wdepr && worldHypsoK > 0 && !rasterBase) drawWdepr(st, land, worldHypsoK);
+		if (wdepr && worldHypsoK > 0 && !rasterBase && !((cam.zoom || 0) < (view.lakesMinZ ?? 0))) drawWdepr(st, land, worldHypsoK);   // 海面下の陸も湖と同じく lakesMinZ より引いた所は描かない（夜の灯の上に斑が乗った・2026-12-20）
 		// 湖（NE lakes）＝wdepr の上・タイルの下（海→海面下→湖→陸の順のまま供給源だけ NE へ 2026-09-03）
 		if (lakes && worldHypsoK > 0 && !rasterBase && !((cam.zoom || 0) < (view.lakesMinZ ?? 0))) drawLakes(st, land, worldHypsoK);
 		// 等高線：真俯瞰(チルト≈0)でだけ茶の等高線を敷く（3Dが立ち上がる前＝ちょうど入れ替わりでフェード）。ベクタの下＝道路/区界は上に乗る。

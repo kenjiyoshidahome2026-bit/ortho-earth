@@ -18,11 +18,25 @@ import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, GSI_ATTRIBUTION, 
 import { NAME_LANGS, NAME_LANG_LABEL, isNameLang } from "./style.ts";
 import type { NameLang } from "./style.ts";
 import { setNameLang, tiltCapAt } from "./style.ts";
+import { NIGHT_END, mountClouds, mountNight, nightifyStyle, setCloudZoom, setNightGain, setNightZoom } from "./night.ts";
 import { BUILDINGS_ALPHA, BUILDINGS_EDGE, BUILDINGS_HEIGHT_ZOOM, BUILDINGS_MINZOOM, BUILDINGS_RANGE, COLORS, MINOR_ORDER, MINOR_VIEW_ZOOM, SEA, SEA_HYPSO_COLOR, WORLD_REAL_ZOOM, WORLD_SHADE, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
 const SRC = sourcesFrom(location.href, { low: /[?&]lowmem=1/.test(location.search) || (!/[?&]lowmem=0/.test(location.search) && lowMem(navigator)) });   // ローエンド機は PLATEAU なし（globe の LOW_MEM と同じ判定）
 const Q = new URLSearchParams(location.search);
 const ONLINE = Q.get("online") !== "0";
+/** 引いた地球の夜の街の灯と雲（2026-12-20 Kenji「現状の低ズームに夜の絵と雲の絵を追加しよう」・12/18 のデモから）。
+ *  既定＝今の時刻の本物の昼夜（夜の側だけ灯・灰色版を描く側で灯の色に塗る）・z2.5〜3.5 で普通の地球へ（Kenji 12/18 の決定）。
+ *  ?night=0＝夜なし・?night=all（gray）＝全部夜・?night=color(-sun)＝色版・?nightz=a,b＝切り替えの z・?nightsrc=＝束の置き場 */
+const NIGHT_R2 = "https://tiles.equaltiles.org/jtrial/world/night";
+const NIGHT_Q0 = Q.get("night") ?? "gray-sun", NIGHT_Q = NIGHT_Q0 === "all" ? "gray" : NIGHT_Q0 === "sun" ? "gray-sun" : NIGHT_Q0;
+const NIGHT = NIGHT_Q !== "0" && (ONLINE || Q.has("nightsrc")) ? (/^color/.test(NIGHT_Q) ? "color" : "gray") : null;
+const NIGHT_SUN_MS = NIGHT && /sun$/.test(NIGHT_Q) ? Date.now() : null;   // いつも今の時刻（太陽・月・星と同じ。時刻を変える口は持たない・Kenji 12/21）
+if (NIGHT && Q.has("nightgain")) setNightGain(+Q.get("nightgain")!);
+if (NIGHT && Q.get("nightz")) { const [a, b] = Q.get("nightz")!.split(",").map(Number); setNightZoom(a, b); }
+if (Q.get("cloudz")) { const [a, b] = Q.get("cloudz")!.split(",").map(Number); setCloudZoom(a, b); }
+const NIGHT_BASE = NIGHT ? new URL((Q.get("nightsrc") || `${NIGHT_R2}/${NIGHT}`).replace(/\/+$/, ""), location.href).href : null;
+/** 全球の雲（昼は白・夜は青灰・z2.5〜3.5 で消える）。?clouds=0＝切る・?cloudop=0..1＝夜の濃い雲の濃さ（既定 0.4）・?cloudsrc=＝置き場 */
+const CLOUDS = Q.get("clouds") !== "0" && (ONLINE || Q.has("cloudsrc")) ? { base: new URL((Q.get("cloudsrc") || `${NIGHT_R2}/clouds`).replace(/\/+$/, ""), location.href).href, op: Math.max(0, Math.min(1, +(Q.get("cloudop") ?? 0.4) || 0)) } : null;
 declare const __HPX_AUTHALIC__: boolean | undefined;
 /** 注視点の高さの流儀（?cground=ground／hold・無ければ V3 の組みは hold、旧版は ground） */
 const centerElevationMode = (q: string | null): "ground" | "hold" => q === "ground" || q === "hold" ? q : typeof __HPX_AUTHALIC__ !== "undefined" && __HPX_AUTHALIC__ ? "hold" : "ground";
@@ -154,7 +168,7 @@ if (card) {
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(/^#[0-9a-f]{6}$/i.test(Q.get("bgdebug") ?? "") ? Q.get("bgdebug")! : undefined),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
-			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || bldUrl || gsiUrl || SRC.plateau || SRC.lod2.length ? { extraUrl: [plusUrl, bldUrl, bldUrl && ONLINE ? SRC.bldPatch : null, gsiUrl, gsiBldUrl, SRC.plateau, ...SRC.lod2].filter((u): u is string => !!u) } : {})   /* 建物の差し替えの束は建物の束のすぐ後（その升の建物の層を丸ごと差し替える・端末に保存した建物の束の時は読まない）。地理院の束は建物の束の後＝置き換え（replaces）が先の足しの地名にも効く。LoD2 の束（covers）は建物の束より後＝その足形を棟ごとに外す */, style: equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, buildingsEdge: bldEdge, buildingsAlpha: bldAlpha, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: [TILES_ATTRIBUTION, gsiUrl ? GSI_ATTRIBUTION : null, SRC.plateau ? PLATEAU_ATTRIBUTION : null, ...lod2Attribution(SRC.lod2)].filter(Boolean).join(" · ") },
+			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || bldUrl || gsiUrl || SRC.plateau || SRC.lod2.length ? { extraUrl: [plusUrl, bldUrl, bldUrl && ONLINE ? SRC.bldPatch : null, gsiUrl, gsiBldUrl, SRC.plateau, ...SRC.lod2].filter((u): u is string => !!u) } : {})   /* 建物の差し替えの束は建物の束のすぐ後（その升の建物の層を丸ごと差し替える・端末に保存した建物の束の時は読まない）。地理院の束は建物の束の後＝置き換え（replaces）が先の足しの地名にも効く。LoD2 の束（covers）は建物の束より後＝その足形を棟ごとに外す */, style: NIGHT && NIGHT_SUN_MS == null ? nightifyStyle(equalTilesStyle(NAMES)) : equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, buildingsRange: bldR, buildingsEdge: bldEdge, buildingsAlpha: bldAlpha, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: [TILES_ATTRIBUTION, gsiUrl ? GSI_ATTRIBUTION : null, SRC.plateau ? PLATEAU_ATTRIBUTION : null, ...lod2Attribution(SRC.lod2)].filter(Boolean).join(" · ") },
 			...(terr3 ? {} : { terrain }),
 			zoomMax: 20, chips: false, mesh: false,   // 18 → 20（Kenji 2026-12-05）
 			// 注視点＝中心の地面の高さ（MapLibre の centerClampedToGround）。海面のままだと、z の距離が海面から測られ、標高の高い所（チベット・アンデス）の z18 では
@@ -162,13 +176,17 @@ if (card) {
 			// "hold"＝標高に左右されないカメラ（2026-12-19 Kenji）：最初の中心の地面の高さで基準を止め、以後パン・ズームで山の上を動いても目が上下しない（地面に 30 m まで近づくと基準を押し上げる＝潜らない）。
 			// 既定：V3（__HPX_AUTHALIC__ の組み）は "hold"（Kenji 2026-12-20「こっちの方が絶対いいです。既定にしてください」）・旧版の組みは "ground"。?cground=ground／hold で切り替え・?cground=0＝海面
 			...(Q.get("cground") === "0" ? {} : { centerElevation: centerElevationMode(Q.get("cground")) }),
-			worldContent: { lang: NAMES === "local" ? getLang() : getLang(), minZoom: WORLD_REAL_ZOOM[0] },   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
+			worldContent: { lang: NAMES === "local" ? getLang() : getLang(), minZoom: NIGHT ? Math.max(WORLD_REAL_ZOOM[0], NIGHT_END) : WORLD_REAL_ZOOM[0] },   // 夜の灯が出る間（z<3.5）は世界帯の国境・湖・海面下の陸・川・文字を出さない（12/18 Kenji「夜付きでは国境線を消す」「湖は要りません」）   // z2 より引いた所＝写実の地球だけ（国境も文字も出さない・Kenji 2026-12-03「天体です」）
+			// 夜の灯の時：エンジンの夜面（夜の側を紺で減光）を切る＝灯が二重に暗くなる
+			...(NIGHT ? { night: false } : {}),
 			worldBelow: OSM_MINZOOM,                 // z5.5 より下＝世界帯（基底は上の equalTiles.hypso＝EqualTiles の段彩の絵・国境と国名はエンジンの世界帯）・上＝EqualTiles の地図
 			...(dpr > 0 ? { pixelRatio: dpr } : {}),
 			instruments: ["pos", "attr", "scale"], urlHash: true, persistView: false,
 			debugGlobals: Q.get("debug") === "1" || Q.has("stoplog"),
 		});
 		dismissBoot();
+		if (NIGHT_BASE) void mountNight(map as never, NIGHT_BASE, NIGHT === "gray", NIGHT_SUN_MS, CLOUDS).catch(e => console.warn("[unmap-equaltiles] night", e));
+		if (CLOUDS) void mountClouds(map as never, CLOUDS.base, !NIGHT ? "day" : NIGHT_SUN_MS != null ? "sun" : "night", CLOUDS.op, NIGHT_SUN_MS).catch(e => console.warn("[unmap-equaltiles] clouds", e));
 		// ズームで傾きの上限（試し ?tiltcap=1・値は style.ts の TILT_CAP_BY_ZOOM）
 		// 頼まれた傾き（want）と、今の z で許す傾き（eff）を分けて持つ＝引いて上限で下がった傾きが、寄ると頼まれた値まで戻る（2026-12-17 Kenji「傾きの上限はバグってる」：
 		//   旧＝上限で切った値をそのまま地図の傾きにしていた＝z11 で 52.5° に下がると z13 へ寄っても 52.5° のまま戻らなかった）。傾きが前に返した eff からも、前に渡された値からも動いた時だけ「頼まれた」とみなす（easeTo は毎こま同じ傾きを渡し直す）

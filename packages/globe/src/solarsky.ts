@@ -187,15 +187,16 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 			if (!s || s.x < -60 || s.x > W + 60 || s.y < -60 || s.y > H + 60) continue;
 			const trueR = (b.radiusKm / KM_PER_UNIT) * st.focal / s.w;
 			if (b.id === "sun") {
-				const gr = Math.max(10 * dpr, trueR * 3);
-				const g = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, gr);
-				g.addColorStop(0, `rgba(255,225,170,${0.95 * fade})`);
-				g.addColorStop(0.25, `rgba(255,200,120,${0.5 * fade})`);
-				g.addColorStop(1, "rgba(255,190,110,0)");
+				// 星空劇場（z≥1・labels2d の sunSprite）と同じ絵・同じ大きさ（芯＝月と同じ 8 CSS px・暈＝その 6 倍）・薄めない＝z1 の境で飛ばない（2026-12-20）
+				const r = Math.max(trueR, MOON_R_CSS * dpr), gr = 6 * r;
+				if (eS && s.w > eS.w && Math.hypot(s.x - eS.x, s.y - eS.y) < globePx) continue;   // 地球の向こう側は隠れる
+				const g = ctx.createRadialGradient(s.x, s.y, r * 0.6, s.x, s.y, gr);
+				g.addColorStop(0, "rgba(255,240,200,0.55)"); g.addColorStop(0.25, "rgba(255,215,150,0.18)"); g.addColorStop(1, "rgba(255,200,130,0)");
 				ctx.fillStyle = g;
 				ctx.fillRect(s.x - gr, s.y - gr, gr * 2, gr * 2);
-				ctx.beginPath(); ctx.arc(s.x, s.y, Math.max(2.4 * dpr, trueR), 0, 7);
-				ctx.fillStyle = `rgba(255,244,214,${fade})`; ctx.fill();
+				const c = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, r);
+				c.addColorStop(0, "rgb(255,255,250)"); c.addColorStop(0.8, "rgb(255,250,228)"); c.addColorStop(1, "rgba(255,236,190,0.9)");
+				ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, 7); ctx.fillStyle = c; ctx.fill();
 			} else if (b.id === "moon") {
 				// 月＝星空劇場（z≥1）の月と同じ点・同じ大きさ・同じ満ち欠け（本人 2026-12-20「影を見える内は入れませんか」）。
 				// 劇場の円盤は半径 8 CSS px＝ここも同じ下駄から始め、地球が小さくなるにつれて地球の 0.4 倍まで縮める（月が地球より大きく見えない）
