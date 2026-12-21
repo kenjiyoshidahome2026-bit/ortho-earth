@@ -15,6 +15,7 @@ import { hpxUpsampleQuadrant, hpxUpsampleSub, decodeHpxDemDiff, hpxDemDiffDiv, h
 import { hpxSampleAxes, hpxSamplePoint, hpxPhi, hpxZ } from "./healpixread.ts";
 import { hpxCornerGrid, createRtin, rtinErrors, rtinMesh, rtinSkirt, rtinHeightAt, rtinGridHeightAt } from "./hpxrtin.ts";
 import type { HpxEdges, Rtin, RtinMesh, RtinWindow } from "./hpxrtin.ts";
+import { BODY_MEAN_R_M, BODY_CIRC_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 
 /** 目録（index.json）のうち読む分 */
 export interface HpxDemIndex { minOrder: number; maxOrder: number; /** 親との差の起点の段（これ以下の段は予測なし＝高さそのもの・見渡し用の Norder 0・1 を足した束は 2）。目録に無ければ minOrder */ rootOrder: number; width: number; attribution: string | null; made: string | null; source: string | null; fine: { minOrder: number; unit: number } | null; /** 細かい段（maxOrder）を抜いた区画＝その段の祖先 order の番号（2026-12-12 人の入らない平らな所・描き手が境をぼかす）。無い＝null */ absent: { order: number; cells: Set<number> } | null; /** 持つ段の間隔（目録の orderStep・段飛ばしの束＝2・hpxd 版 3）。minOrder から step おきの段だけが束に在り、間の段は引き伸ばしで出す */ step: number; faces: { face: number; file: string; bytes: number }[]; bytes: number }
@@ -116,7 +117,7 @@ export function checkHpxDemIndex(j: unknown): HpxDemIndex {
 }
 /** @deprecated 束の定義を見ない目安（Norder k ≒ z − 2.6）。束に在る段は hpxDemOrderFor(index, hpxDemMPerPxOfZoom(z)) で選ぶ（2026-12-16・core の中ではもう使わない） */
 /** 面 1 枚（全球の 1/12）と同じ面積の正方形の辺（m）＝tilegrid.ts と同じ値 */
-const HPX_SIDE0_M = 6371008.8 * Math.sqrt(Math.PI / 3);
+const HPX_SIDE0_M = BODY_MEAN_R_M * Math.sqrt(Math.PI / 3);
 // ── 束の定義から段を選ぶ（2026-12-16 Kenji「DEM の定義をきちっとしないまま、決め打ちで読んでるのがいけない」「奇数だ偶数だとか言ってるのがおかしい」）──
 // 読む側の問いは「1 画素何 m で欲しいか」だけ。答えは目録（minOrder・maxOrder・rootOrder・orderStep・width）から出す＝段飛ばしの束でも、別の作りの束でも、読む側は変えない。
 /** 段 order の 1 画素の大きさ（m・面積の等しい正方形の辺 ÷ 幅 ÷ 2^order） */
@@ -139,7 +140,7 @@ export function hpxDemStoredBelow(ix: Pick<HpxDemIndex, "minOrder" | "maxOrder" 
 	return null;
 }
 /** メルカトルの z（512 px のタイル・赤道）の 1 画素（m）＝zHint を「何 m で欲しいか」に直す唯一の換算 */
-export const hpxDemMPerPxOfZoom = (z: number): number => 40075016.686 / 512 / 2 ** z;
+export const hpxDemMPerPxOfZoom = (z: number): number => BODY_CIRC_M / 512 / 2 ** z;
 /** タイル単位の地面の「許す誤差」（m）＝その段の 1 画素（タイルの辺 ÷ 標高の幅）の errorPx 倍・下限 minErrorM。
  *  地面（hpxground.ts）と、高さを焼く側（hpxbuild.ts）が同じ式を使う＝同じ番地なら同じ三角形の面 */
 export function hpxGroundError(order: number, width: number, errorPx = 1.5, minErrorM = 1): number { return Math.max(minErrorM, HPX_SIDE0_M / 2 ** order / (width || 512) * errorPx); }
@@ -148,7 +149,7 @@ export function hpxGroundError(order: number, width: number, errorPx = 1.5, minE
  *  遠くの地面が下げたアトラスの地形の下に潜って窓の縁が線で出た ②極に接するタイルの縁（経緯度で大きく曲がる）が角を結ぶ弦になり、細かい隣の縁の頂点と
  *  水平に食い違って T 字の隙間が開いた（極で Norder 6 の縁が 8 km ずれる・傾けた南極の手前と地平線の楔・2026-12-04 実機）。
  *  頂点の高さ（描く値）は変えない＝誤差の物差しだけ。返す h, x, y を rtinErrors に渡す */
-export function hpxTangentGrid(h: Float32Array, W: number, face: number, ix: number, iy: number, n: number, R = 6371008.8): { h: Float32Array; x: Float64Array; y: Float64Array } {
+export function hpxTangentGrid(h: Float32Array, W: number, face: number, ix: number, iy: number, n: number, R = BODY_MEAN_R_M): { h: Float32Array; x: Float64Array; y: Float64Array } {
 	const G = W + 1, oh = new Float32Array(h.length), ox = new Float64Array(h.length), oy = new Float64Array(h.length), q = [0, 0];
 	const v = (gx: number, gy: number, o: number[]): number[] => {
 		xyfToLoc(face, Math.min(1, Math.max(0, (ix + gx / W) / n)), Math.min(1, Math.max(0, (iy + gy / W) / n)), q);

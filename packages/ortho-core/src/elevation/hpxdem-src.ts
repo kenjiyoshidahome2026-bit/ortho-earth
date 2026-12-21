@@ -4,6 +4,7 @@
 // セルは経緯度の格子点（row0＝北）＝terrain.ts の約束。段は「標本の間隔（m）を満たす、束に在る段」＝束の目録の定義から選ぶ（hpxDemOrderFor・2026-12-16）。
 import { sharedHpxDem, hpxDemOrderFor, hpxDemPixelM, hpxDemMPerPxOfZoom, type HpxDem, type HpxDemIndex } from "./hpxdem.ts";
 import type { DemCell, DemSource, DemSpec } from "../dem-src.ts";
+import { BODY_CIRC_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 
 export interface HpxDemSpecInput { type: "equaltiles-dem"; url: string; dtm?: boolean; bounds?: number[] | null; /** これより細かい段を使わない（確かめ用：9 にすると日本の Norder 10 を読まない） */ maxOrder?: number | null; lowMem?: boolean; /** 地形のセルに使う段を飛び飛びにする（中抜き・例 [4, 7, 10]＝要る段以下で最も細かい物へ丸める＝寄り引きで同じタイルを使い回す・2026-12-09 確かめ用） */ levels?: number[] | null; /** 地形のセルの段を何段粗くするか（確かめ用） */ coarser?: number; [k: string]: unknown }
 
@@ -19,7 +20,7 @@ export function createHpxDemSource(spec0: HpxDemSpecInput, opts: { dem?: HpxDem 
 	/** 1 点の高さの段：zHint（メルカトルの z）を 1 画素の m に直し、それを満たす束に在る段（目録が届く前は最も細かい段） */
 	const orderOf = (zHint: number | null | undefined): number | null => { const k = IX && Number.isFinite(zHint) ? hpxDemOrderFor(IX, hpxDemMPerPxOfZoom(zHint as number)) : null; return cap === null ? k : k === null ? cap : Math.min(cap, k); };
 	const levels = Array.isArray(spec0.levels) ? spec0.levels.filter(Number.isInteger).sort((x, y) => x - y) : [], coarser = Number.isInteger(spec0.coarser) ? Math.max(0, spec0.coarser as number) : 0;
-	const ready = dem.index().then(i => { IX = i; spec.maxzoom = Math.log2(40075016.686 / 512 / hpxDemPixelM(Math.min(cap ?? i.maxOrder, i.maxOrder), i.width)); });
+	const ready = dem.index().then(i => { IX = i; spec.maxzoom = Math.log2(BODY_CIRC_M / 512 / hpxDemPixelM(Math.min(cap ?? i.maxOrder, i.maxOrder), i.width)); });
 	ready.catch(() => {});
 	return {
 		spec, ready,

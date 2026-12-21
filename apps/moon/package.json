@@ -1,0 +1,17 @@
+{
+	"name": "moon",
+	"version": "0.0.1",
+	"private": true,
+	"description": "The Moon on EqualTiles: elevation (hpxd, pixel order 15, ~54 m) and shadow-free colour (pixel order 12) on a 1737.4 km sphere. Experimental.",
+	"license": "GPL-3.0-or-later",
+	"type": "module",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build",
+		"preview": "vite preview"
+	},
+	"dependencies": {
+		"@ortho-earth/globe": "*",
+		"pmtiles": "*"
+	}
+}

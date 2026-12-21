@@ -83,6 +83,7 @@ import type { SsrGPU, SsrOptions } from "./ssr.ts";
 import type { SceneFxGPU, SceneFxOptions, SceneFxFrame } from "./scenefx.ts";
 import type { PostFrameOptions, PostGPU } from "./postfx.ts";
 import type { GintFrame, GintDepthCtx, GintClipInfo } from "./gint.ts";
+import { BODY_A_M, BODY_CIRC_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 
 /** createRendererGPU の起動の旗（renderworker が渡す） */
 export interface RendererGPUOptions {
@@ -1892,7 +1893,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	}
 	/** WP.hpx／hpxLow（worldPalBuf の 160 B 目から）を、変わった時だけ書く。粗さの段＝画面の 1 画素に絵の画素がいくつ入るか（視点の zoom から・縁の寝た所は見ない） */
 	function writeHpxPal(cam: CameraPose): void {
-		const h = hpxHy, lod = h ? hpxHypsoLod(mppxOf(cam.zoom) / (cam.dpr || 1) / 6378137, h.size, h.levels) : 0;
+		const h = hpxHy, lod = h ? hpxHypsoLod(mppxOf(cam.zoom) / (cam.dpr || 1) / BODY_A_M, h.size, h.levels) : 0;
 		const rk = h?.lowReal ? hpxHypsoRealK(cam.zoom, h.realZ[0], h.realZ[1]) : 0;   // 写実の色の割合＝引くほど 1
 		hpxRealK = rk;
 		const key = h ? `${Math.round(lod * 64)}/${h.sF}/${h.gF}/${h.low}/${Math.round(rk * 128)}` : "";
@@ -2778,7 +2779,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 	let relPipe: GPURenderPipeline | null = null;
 	let groundRelief: { L: GroundReliefLayer; buf: GPUBuffer | null; bg: GPUBindGroup }[] = [], groundReliefKey = "", groundReliefRev = 0, gShowRev = 0;
 	/** Norder → 幅 512 の 1 枚と同じ実寸のメルカトルの z の差（hillshade.ts の HPX_Z_OFF と同じ） */
-	const HPX_Z_OFF_R = Math.log2(40075016.686 / HPX_FACE_SIDE_M);
+	const HPX_Z_OFF_R = Math.log2(BODY_CIRC_M / HPX_FACE_SIDE_M);
 	function setGroundRelief(list: GroundReliefLayer[] | null): void {
 		for (const r of groundRelief) r.buf?.destroy();
 		groundRelief = (list ?? []).map(L => {

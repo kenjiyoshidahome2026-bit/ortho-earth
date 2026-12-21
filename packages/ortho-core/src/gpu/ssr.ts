@@ -14,8 +14,9 @@ import { FRAME } from "./wgsl.ts";
 import { viewRays } from "../camera.ts";
 import { FX_NOISE_WGSL, fxFrame } from "./scenefx.ts";   // 雨（setPostChain の rain）＝波紋と水たまりの雑音・目の所の東北と錨（scenefx と共有）
 import { rzReadWgsl } from "./wgsl.ts";
+import { BODY_SPHERE_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 
-const M_PER_R = 1 / 6371000;   // 1 m／地球半径（シェーダの単位＝β 単位球）
+const M_PER_R = 1 / BODY_SPHERE_M;   // 1 m／地球半径（シェーダの単位＝β 単位球）
 
 // 映り込みの段（半解像度）。group(0)/(1)＝本体の main スロット（Frame・標高のアトラス・DrawP は宣言だけ）＝海の判定が elev() を使う。group(2)＝SSR の物
 export const SSR_WGSL = (ms: boolean): string => /* wgsl */`
