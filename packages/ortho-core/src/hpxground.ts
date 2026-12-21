@@ -26,6 +26,9 @@ export interface HpxGroundOptions {
 	extraOrders?: number;
 	/** これより細かい標高の段を使わない（確かめ用） */
 	maxOrder?: number | null;
+	/** 粗い地面を先に（2026-12-22・既定 なし＝月の頁だけ）：欲しいタイルの本物が出来るまで、この段（常駐の段）までの標高だけで作った仮の地面を同じ番地に出す。
+	 *  本物が出来たら差し替える・仮は出来上がりと扱わない（要らなくなったら捨て、また欲しくなれば本物を作り直す） */
+	coarseOrder?: number | null;
 	/** 同時に作る枚数（既定 2＝誤差の計算は重い・描画と同じスレッドの時。worker で作る時は本数 ×2 ほどに上げる＝取得の待ちを重ねる） */
 	concurrency?: number;
 	/** 持っておく枚数の上限（出している分・欲しい分・先に作る分は数えずに残す・既定 160）と、その合計（MB・既定 96） */
@@ -46,7 +49,7 @@ export interface HpxGroundOptions {
 export interface HpxGroundStats { /** 先に作る親の枚数 */ back: number; /** 欲しいのにまだ出来ていない枚数・そのうち何も出していない（下げたアトラスが見える）枚数 */ missing: number; gaps: number; want: number; shown: number; ready: number; pending: number; built: number; tris: number; bytes: number; lastMs: number }
 export interface HpxGround { /** lift＝地形のリフト球（selectHpxLOD の groundR・farR） */ update(cam: CameraPose, W: number, H: number, lift?: { groundR?: number; farR?: number }): void; /** 出来ている地面のタイルの高さ（m・描く地面の角の高さの一次補間・細かい段から）。どれも無ければ null */ heightAt(lon: number, lat: number): number | null; /** 出している地面のタイルの最大の高さ（m・無ければ 0）＝遠景のリフト球（farR）の元 */ maxElev(): number; clear(): void; stats(): HpxGroundStats }
 
-interface Item { key: string; order: number; npix: number; bytes: number; tris: number; used: number; hq: Uint16Array; hBase: number; hStep: number; n: number; hMax: number }
+interface Item { key: string; order: number; npix: number; bytes: number; tris: number; used: number; /** 仮の地面（coarseOrder で作った物） */ prov?: boolean; hq: Uint16Array; hBase: number; hStep: number; n: number; hMax: number }
 const keyOf = (t: HpxTile): string => `${t.order}/${t.npix}`;
 /** 番地が重なる（粗い方が細かい方の祖先・同じ番地も） */
 const overlaps = (a: HpxTile, b: HpxTile): boolean => a.order <= b.order ? Math.floor(b.npix / 4 ** (b.order - a.order)) === a.npix : Math.floor(a.npix / 4 ** (a.order - b.order)) === b.npix;
@@ -59,7 +62,9 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 	const { dem, renderer, requestDraw = () => {}, errorPx, minErrorM, minZoom = 9, extraOrders = 2, concurrency = 2, cacheMax = 160, under = 30, underMax = 400, skirtM = 80 } = o;
 	const cacheBytes = (o.cacheMB ?? 96) << 20;
 	const backWait = Math.max(0, o.prefetchWaitMs ?? 0); let lastMove = 0, backT: ReturnType<typeof setTimeout> | null = null;
-	const ready = new Map<string, Item>(), pending = new Map<string, HpxTile>(), started = new Set<string>(), failed = new Map<string, number>();
+	const ready = new Map<string, Item>(), pending = new Map<string, HpxTile>(), started = new Set<string>(), failed = new Map<string, number>(), provGoing = new Set<string>();
+	const CO = Number.isInteger(o.coarseOrder) && o.coarseOrder! >= 0 ? o.coarseOrder! : -1;
+	const isReal = (k: string): boolean => { const it = ready.get(k); return !!it && !it.prov; };
 	let index: { minOrder: number; maxOrder: number; width: number } | null = null, indexP: Promise<void> | null = null, dead = false;
 	let want: HpxTile[] = [], back: HpxTile[] = [], shown: Item[] = [], shownKey = "", camKey = "", sticky: Set<number> | null = null, tick = 0, running = 0, built = 0, lastMs = 0, bytes = 0, changed = true;
 	const errorOf = (order: number): number => hpxGroundError(order, index?.width || 512, errorPx, minErrorM);
@@ -80,10 +85,11 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 			}, e => { pending.delete(k); failed.set(k, performance.now() + 5000); o.onError?.(e, tile); }).finally(() => { started.delete(k); running--; changed = true; requestDraw(); pump(); });
 		}
 	}
-	function give(k: string, t: HpxTile, p: HpxGroundPatch): void {
+	function give(k: string, t: HpxTile, p: HpxGroundPatch, prov = false): void {
+		const old = ready.get(k); if (old) { bytes -= old.bytes; shownKey = ""; }   // 仮を本物で差し替える＝描き手は差し替えた番地を出す集合から外す（setGroundTile）＝出す集合を送り直す
 		const b = p.hq.byteLength + p.ctl.byteLength + (p.tex?.byteLength ?? 0);
 		renderer.set("groundTile", { key: k, patch: { origin: p.origin, hq: p.hq, hBase: p.hBase, hStep: p.hStep, geoN: p.geoN, ctl: p.ctl, ctlN: p.ctlN, skirt: p.skirt, tex: p.tex, texN: p.texN, skirtM, hf: p.hf, hfN: p.hfN, hfBase: p.hfBase, hfStep: p.hfStep, demOrder: p.demOrder, hfA: p.hfA, hfAN: p.hfAN, hfABase: p.hfABase, hfAStep: p.hfAStep } });
-		ready.set(k, { key: k, order: t.order, npix: t.npix, bytes: b, tris: p.nTri, used: ++tick, hq: p.hq, hBase: p.hBase, hStep: p.hStep, n: p.geoN, hMax: p.hMax }); bytes += b;
+		ready.set(k, { key: k, order: t.order, npix: t.npix, bytes: b, tris: p.nTri, used: ++tick, prov, hq: p.hq, hBase: p.hBase, hStep: p.hStep, n: p.geoN, hMax: p.hMax }); bytes += b;
 	}
 	function drop(k: string): void { const it = ready.get(k); if (!it) return; ready.delete(k); bytes -= it.bytes; renderer.set("groundTile", { key: k, patch: null }); }
 	function choose(): void {
@@ -149,7 +155,19 @@ export function createHpxGround(o: HpxGroundOptions): HpxGround {
 		}
 		const now = performance.now(), wantKeys = new Set([...want, ...back].map(keyOf));
 		for (const k of pending.keys()) if (!wantKeys.has(k) && !started.has(k)) pending.delete(k);   // まだ始めていない、要らなくなった物は並びから外す
-		for (const w of [...want, ...back]) { const k = keyOf(w); if (!ready.has(k) && !pending.has(k) && !((failed.get(k) ?? 0) > now)) pending.set(k, { order: w.order, npix: w.npix }); }
+		for (const w of [...want, ...back]) { const k = keyOf(w); if (!isReal(k) && !pending.has(k) && !((failed.get(k) ?? 0) > now)) pending.set(k, { order: w.order, npix: w.npix }); }
+		// 仮の地面（coarseOrder）：欲しいタイルで、まだ何も無い物だけ。常駐の段の標高だけで作る＝取りに出ない＝すぐ出来る（本物の作りの枠は使わない）
+		if (CO >= 0) for (const w of want) {
+			const k = keyOf(w);
+			if (w.order <= CO || ready.has(k) || provGoing.has(k) || (failed.get(k) ?? 0) > now) continue;
+			provGoing.add(k);
+			dem.patch(w.order, w.npix, errorOf(w.order), { maxOrder: Math.min(CO, o.maxOrder ?? CO), quick: true }).then(p => {
+				if (dead || !p || ready.has(k) || !want.some(x => keyOf(x) === k)) return;   // 本物が先・もう要らない＝出さない
+				give(k, w, p, true); changed = true; requestDraw();
+			}, () => {}).finally(() => provGoing.delete(k));
+		}
+		// 要らなくなった仮は捨てる（控えに残すと、また欲しくなった時に本物を待たずに粗いまま出る）
+		if (CO >= 0) { const wk = new Set(want.map(keyOf)); for (const [k, it] of ready) if (it.prov && !wk.has(k) && !shown.includes(it)) drop(k); }
 		pump();
 		choose();
 	}

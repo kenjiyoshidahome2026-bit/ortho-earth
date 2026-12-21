@@ -460,7 +460,7 @@ function groundSpawner(n: number): { spawn: (i: number) => HpxGroundWorkerLike |
 }
 let ground: HpxGround | null = null, groundRemote: HpxGroundRemote | null = null, groundWant = false, groundUrl = "", groundLowMem = false, groundErr = 0, groundWorkers = 2, groundLanes = 0, groundMinZ = 6.5, groundBack = true;
 function syncGround(dem: unknown) {
-	const d = dem as { type?: string; url?: string; maxOrder?: number } | null | undefined;
+	const d = dem as { type?: string; url?: string; maxOrder?: number; coarseFirst?: boolean; resident?: number } | null | undefined;
 	const url = groundWant && backendName === "webgpu" && renderer && d?.type === "equaltiles-dem" && typeof d.url === "string" ? d.url : "";
 	if (url === groundUrl) return;
 	ground?.clear(); ground = null; groundRemote?.dispose(); groundRemote = null; groundUrl = url;
@@ -469,7 +469,9 @@ function syncGround(dem: unknown) {
 	const sharedRemote = url ? (sharedHpxDem(url, { lowMem: groundLowMem }) as { remote?: HpxGroundRemote }).remote ?? null : null;
 	if (url && groundWorkers > 0 && !sharedRemote) { const g = groundSpawner(groundWorkers); groundRemote = remoteHpxGroundDem(g.spawn, new URL(url, self.location.href).href, { lowMem: groundLowMem, workers: g.workers }); }
 	const gr = sharedRemote ?? groundRemote; groundLanes = poolN || (gr?.workers ?? 0);   // 共通の列の時は worker の本数（同時に頼む数の目安）
-	if (url) ground = createHpxGround({ dem: gr ?? sharedHpxDem(url, { lowMem: groundLowMem }), ...(gr ? { concurrency: groundLanes * 2 } : {}), minZoom: groundMinZ, prefetchParents: groundBack, prefetchWaitMs: 400, renderer: renderer!, requestDraw: () => { dirty = true; kick(); reElevLabelsSoon(); }, ...(groundErr > 0 ? { errorPx: groundErr } : {}), maxOrder: Number.isInteger(d!.maxOrder) ? d!.maxOrder : null, onError: e => console.warn("[ground] patch failed", (e as Error)?.message ?? e) });
+	// coarseFirst（月の頁）＝欲しいタイルの本物が出来るまで、常駐の段の標高だけで作った仮の地面を出す（陰影も地面の 1 枚から＝太陽光 OFF でも平らにならない・2026-12-22 Kenji）
+	const coarseOrder = d?.coarseFirst === true && Number.isInteger(d.resident) ? d.resident! : null;
+	if (url) ground = createHpxGround({ coarseOrder, dem: gr ?? sharedHpxDem(url, { lowMem: groundLowMem }), ...(gr ? { concurrency: groundLanes * 2 } : {}), minZoom: groundMinZ, prefetchParents: groundBack, prefetchWaitMs: 400, renderer: renderer!, requestDraw: () => { dirty = true; kick(); reElevLabelsSoon(); }, ...(groundErr > 0 ? { errorPx: groundErr } : {}), maxOrder: Number.isInteger(d!.maxOrder) ? d!.maxOrder : null, onError: e => console.warn("[ground] patch failed", (e as Error)?.message ?? e) });
 	dirty = true;
 }
 // 注記の標高の付け直し：注記は届いた時に 1 度だけ標高を引く（applyLabels・vtLabels）＝地形のセルが後から届くと、標高 0／粗い段のまま置かれて道の名が道から外れた
