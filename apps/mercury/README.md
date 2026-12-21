@@ -5,7 +5,7 @@ Built with `__ORTHO_ELLIPSOID__ = "MERCURY"`, so it never reads another body's b
 Real sunlight follows the clock (`@ortho-earth/ephem` positions, IAU rotation); "Sunlight OFF" lights the whole globe evenly.
 
 ```
-npm run dev -w mercury      # http://localhost:5242/mercury/ (bundles on R2: https://tiles.equaltiles.org/mercury-dem/ and mercury-color/)
+npm run dev -w mercury      # http://localhost:5251/mercury/ (bundles on R2: https://tiles.equaltiles.org/mercury-dem/ and mercury-color/)
 ```
 
 `?dem=<url>` and `?color=<url>` point at other bundle folders (`index.json` + `face{f}.pmtiles`).

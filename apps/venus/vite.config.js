@@ -10,7 +10,7 @@ const ROOT = resolve(import.meta.dirname, "../..");
 export default defineConfig({
 	base: "/venus/",
 	define: { __HPX_AUTHALIC__: "true", __ORTHO_ELLIPSOID__: JSON.stringify("VENUS") },
-	server: { port: 5243, fs: { allow: [ROOT] } },
+	server: { port: 5252, fs: { allow: [ROOT] } },
 	build: { outDir: resolve(import.meta.dirname, "dist/site/venus"), emptyOutDir: true, rollupOptions: { input: { main: resolve(import.meta.dirname, "index.html") }, ...noChunkOptimization } },
 	resolve: { alias: engineAliases(ROOT) },
 	worker: { format: "es", rolldownOptions: noChunkOptimization },
