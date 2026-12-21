@@ -316,7 +316,7 @@ EqualTiles はベクタと標高が同じ番地＝タイルを組む時に高さ
 
 | 天体 | 球の半径 | 標高（hpxd 版 3・512 px） | 色（WebP・256 px） |
 |---|---|---|---|
-| 水星 | 2439.4 km（MESSENGER の DEM の基準球） | タイル Norder 1/3＝画素 order 12（約 610 m）・刻み 4/1 m・USGS MESSENGER DEM 665 m v2（DN×0.5 m・並びは 0〜360°E＝中央経線 180°） | Norder 0–4＝画素 order 12・MDIS Enhanced Color 665 m |
+| 水星 | 2439.4 km（MESSENGER の DEM の基準球） | タイル Norder 1/3＝画素 order 12（約 610 m）・刻み 4/1 m・USGS MESSENGER DEM 665 m v2（DN×0.5 m・並びは 0〜360°E＝中央経線 180°） | Norder 0–4＝画素 order 12・MDIS Enhanced Color 665 m（極の穴は BDR 166 m の白黒を周りの色に合わせて埋める） |
 | 金星 | 6051.8 km（IAU） | タイル Norder 0/2＝画素 order 11（約 3 km）・刻み 4/1 m・USGS Magellan Topography 4641 m v02（6051.0 km から＝−800 m して 6051.8 km の球から）・穴 2.6%（極）は GDAL FillNodata で埋める | Norder 0–7＝画素 order 15（約 190 m）・Magellan SAR LeftLook 225 m（白黒のレーダー）・穴は C3-MDIR 2025 m で埋める |
 
 ## 4. 轍

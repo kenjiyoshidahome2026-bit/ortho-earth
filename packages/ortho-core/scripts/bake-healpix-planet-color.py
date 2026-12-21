@@ -6,7 +6,8 @@
 # 元は正距円筒（球・惑星中心緯度・東経）。緯度の直し（z → 等積緯度 → 測地緯度 → 惑星中心緯度）は標高の焼き器と同じ。
 # 画素の段＝タイルの段 + 8（256 px）。粗い段は子の 2×2 の平均。
 # 元は大きい（10 GB 級）＝全部は読まない：塊（タイル Norder max(2, K−4) の 1 枚＝一辺 4096 画素まで）ごとに窓を読む。塊より粗い段は塊の平均から。
-# 無い画素（nodata）は --src2 があればそこから、それでも無ければ塊の帯ごとの平均で埋める。
+# 無い画素（nodata）は --src2 があればそこから（明るさ・色合いを塊の中で合わせる＝白黒の予備も着色）、それでも無ければ塊の帯ごとの平均で埋める。
+#   水星：--src2 MDIS Basemap BDR 166 m（白黒）で極の穴を埋める（Kenji 2026-12-22「穴は埋めましょう」）。
 # 使い方（repo の根から・GDAL の Python が要る）：
 #   python3 -I packages/ortho-core/scripts/bake-healpix-planet-color.py --body mars --src <元.tif> --out <山> [--src2 <予備.tif>] [--max-order 6] [--jobs 7] [--faces 0,…,11]
 #   HPX_AUTHALIC=1 ORTHO_ELLIPSOID=MARS node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=<山> --out=<束>
@@ -75,7 +76,13 @@ def bake_block(args):
     lat, lon = md.xyf2ll(X, Y, f)
     lvl = sample_rgb(G["s"], lat, lon)
     if G["s2"] is not None and np.isnan(lvl[0]).any():
-        miss = np.isnan(lvl[0]); lvl[:, miss] = sample_rgb(G["s2"], lat, lon)[:, miss]
+        miss = np.isnan(lvl[0]); v2 = sample_rgb(G["s2"], lat, lon)
+        # 予備の元の明るさと色合いを、塊の中で両方ある画素の平均に合わせる（白黒の予備でも周りの色で着色される）
+        both = ~miss & ~np.isnan(v2[0])
+        if both.sum() > 1000:
+            k = np.array([np.mean(lvl[i][both]) / max(np.mean(v2[i][both]), 1e-3) for i in range(3)], np.float32)
+            v2 = v2 * k[:, None, None]
+        lvl[:, miss] = v2[:, miss]
     nan = int(np.isnan(lvl[0]).sum()); lvl = fill_nan(lvl)
     rels = []
     for order in range(K, BLOCK - 1, -1):
