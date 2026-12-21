@@ -36,7 +36,8 @@ async function readMaster(k, n) {
 	const { data, info } = await sharp(f).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 	if (info.width !== W || info.height !== W) throw new Error(`${f} が ${info.width}x${info.height}`);
 	const h = decodeMapboxRGBA(data);
-	for (let i = 0; i < h.length; i++) if (Math.abs(h[i]) < 0.05) h[i] = NaN;   // GEL の海＝ちょうど 0 m＝無し（下の海底で埋める）
+	// GEL の海＝ちょうど 0 m＝無し（下の海底で埋める）。海の無い原版（月・2026-12-21）は目録に zeroIsNoData: false＝0 m も高さのまま
+	if (IDX.zeroIsNoData !== false) for (let i = 0; i < h.length; i++) if (Math.abs(h[i]) < 0.05) h[i] = NaN;
 	return h;
 }
 async function readSea(k, n) {
