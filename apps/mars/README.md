@@ -5,7 +5,7 @@ Built with `__ORTHO_ELLIPSOID__ = "MARS"`, so it never reads another body's bund
 Real sunlight follows the clock (`@ortho-earth/ephem` positions, IAU rotation); "Sunlight OFF" lights the whole globe evenly.
 
 ```
-npm run dev -w mars      # http://localhost:5241/mars/ (bundles on R2: https://tiles.equaltiles.org/mars-dem/ and mars-color/)
+npm run dev -w mars      # http://localhost:5250/mars/ (bundles on R2: https://tiles.equaltiles.org/mars-dem/ and mars-color/)
 ```
 
 `?dem=<url>` and `?color=<url>` point at other bundle folders (`index.json` + `face{f}.pmtiles`).

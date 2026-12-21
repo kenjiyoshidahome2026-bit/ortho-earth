@@ -5,7 +5,7 @@ Built with `__ORTHO_ELLIPSOID__ = "VENUS"`, so it never reads another body's bun
 Real sunlight follows the clock (`@ortho-earth/ephem` positions, IAU rotation); "Sunlight OFF" lights the whole globe evenly.
 
 ```
-npm run dev -w venus      # http://localhost:5243/venus/ (bundles on R2: https://tiles.equaltiles.org/venus-dem/ and venus-color/)
+npm run dev -w venus      # http://localhost:5252/venus/ (bundles on R2: https://tiles.equaltiles.org/venus-dem/ and venus-color/)
 ```
 
 `?dem=<url>` and `?color=<url>` point at other bundle folders (`index.json` + `face{f}.pmtiles`).
