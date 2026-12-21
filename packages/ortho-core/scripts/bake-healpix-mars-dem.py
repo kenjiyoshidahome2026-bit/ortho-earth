@@ -88,7 +88,16 @@ def sample(lat, lon):
         parts, c = [], a0
         while c < a1:
             cm = c % Wd; n = min(a1 - c, Wd - cm)
-            parts.append(s["band"].ReadAsArray(cm, r0, n, r1 - r0)); c += n
+            p = s["band"].ReadAsArray(cm, r0, n, r1 - r0)
+            # 元の最後の列（経度 180° の際）は 3/4 の行が nodata（2026-12-22 M5 で実測）＝両隣（最後から 2 列目・最初の列）の平均で埋める
+            if cm + n == Wd and s["nodata"] is not None:
+                last = p[:, -1].astype(np.float32); bad = p[:, -1] == s["nodata"]
+                if bad.any():
+                    l2 = s["band"].ReadAsArray(Wd - 2, r0, 1, r1 - r0)[:, 0].astype(np.float32); f0 = s["band"].ReadAsArray(0, r0, 1, r1 - r0)[:, 0].astype(np.float32)
+                    ok2, ok0 = l2 != s["nodata"], f0 != s["nodata"]
+                    fill = np.where(ok2 & ok0, (l2 + f0) / 2, np.where(ok2, l2, np.where(ok0, f0, s["nodata"])))
+                    p = p.copy(); p[bad, -1] = np.rint(fill[bad]).astype(p.dtype)
+            parts.append(p); c += n
         return np.hstack(parts)
     a = cols(c0, c1)
     # 極の際：元の最上・最下の行の外（半画素）は端の行を延ばす
