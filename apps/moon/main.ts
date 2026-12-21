@@ -102,7 +102,8 @@ function colorPort(base: string, maxOrder: number): MessagePort {
 	try {
 		const { createGlobe } = await import("@ortho-earth/globe");
 		const colorIdx = await fetch(COLOR + "index.json").then(r => r.json()).catch(() => null) as { maxOrder?: number } | null;
-		const terrain = { source: { type: "equaltiles-dem" as const, url: DEM, attribution: DEM_ATTR } };
+		// negative＝負の標高をそのまま描く：月の基準面（半径 1737.4 km）より低い盆地（南極エイトケン・東の海・雨の海＝最深 −9 km 級）を 0 m へ寄せない
+		const terrain = { source: { type: "equaltiles-dem" as const, url: DEM, attribution: DEM_ATTR, negative: true } };
 		const map = await createGlobe({
 			target: "#map", view: location.hash || "#2/0/0",
 			region: null,
