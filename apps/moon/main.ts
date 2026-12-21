@@ -1,14 +1,16 @@
 // 月の EqualTiles（試作・2026-12-21・Kenji「月を標高入りの HEALPix で作る」）。
 // 地形＝標高の束（hpxd 版 3・画素 order 15＝約 54 m）・色＝影なしのアルベド（SVS CGI Moon Kit 2025・画素 order 12＝約 434 m）を色の層で貼り、
 // 同じ標高から陰影を重ねる。空は黒（大気なし）＋星・太陽・地球（その時刻の月の自転で月に固定・どのズームでも）。地球の世界帯・地図・夜面・大気は出さない。
-// ?data=<URL>＝束の置き場（moon-hpxd-pm/ と moon-color-pm/ の親・既定 /local/moon/＝dev の MOON_DATA）。?shade=0..1＝陰影の濃さ。?sun=方位,高度（度）
+// 束の置き場＝既定は R2（https://tiles.equaltiles.org/moon-dem/・moon-color/＝bucket の GIS/hpx/moon-dem・moon-color・uploader の「月の束」で置く）。
+// ?data=<URL>＝手元の焼き（dem-hpxd-pm/ と color-o12-pm/ の親・dev は /local/moon/＝MOON_DATA）。?shade=0..1＝陰影の濃さ。?sun=方位,高度（度）
 import { dismissBoot } from "@ortho-earth/globe/boot/screen.js";
 import { PMTiles } from "pmtiles";
 import { orientation, bodyPos, moonGeo, EPS, type Mat3 } from "@ortho-earth/ephem";
 
 const Q = new URLSearchParams(location.search);
-const DATA = new URL((Q.get("data") || "/local/moon/").replace(/\/?$/, "/"), location.href).href;
-const DEM = DATA + "dem-hpxd-pm/", COLOR = DATA + "color-o12-pm/";
+const DATA = Q.get("data") ? new URL(Q.get("data")!.replace(/\/?$/, "/"), location.href).href : null;
+const TILES = "https://tiles.equaltiles.org/";
+const DEM = DATA ? DATA + "dem-hpxd-pm/" : TILES + "moon-dem/", COLOR = DATA ? DATA + "color-o12-pm/" : TILES + "moon-color/";
 const DEM_ATTR = "LOLA: NASA LRO LOLA Team · SLDEM2015: NASA/JAXA (Barker et al. 2016) · South pole: Barker et al. 2023";
 const COLOR_ATTR = "Colour: NASA SVS CGI Moon Kit (LROC: NASA/GSFC/ASU)";
 const SHADE = Math.max(0, Math.min(1, +(Q.get("shade") ?? 0.9)));
