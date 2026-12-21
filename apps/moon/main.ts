@@ -18,7 +18,7 @@ const COLOR_ATTR = "Colour: NASA SVS CGI Moon Kit (LROC: NASA/GSFC/ASU)";
 const SHADE = Math.max(0, Math.min(1, +(Q.get("shade") ?? 0.9)));
 const [SUN_AZ, SUN_ALT] = (Q.get("sun") || "315,30").split(",").map(Number);
 const NAMES = Q.get("names") !== "0";
-const LIGHT = Q.get("light") !== "0";   // ?light=0＝実時間の太陽をやめ、従来の固定の陰影（?sun=）で
+let LIGHT = Q.get("light") !== "0";   // ?light=0＝実時間の太陽をやめ、従来の固定の陰影（?sun=）で＝全球を一様に明るく（裏・夜側も見える）。画面のスイッチでも切り替え（URL に残す）
 
 // ---- 太陽光・地球光（実時間・共通の時計＝map.clock に従う）----
 // 月の体固定系（x＝本初子午線・z＝北極＝IAU・球メッシュと同じ約束）での太陽・地球の向き：orientation("moon")＝体固定→黄道J2000 の回転行列（行優先）＝転置で戻す。
@@ -121,13 +121,15 @@ function colorPort(base: string, maxOrder: number): MessagePort {
 		};
 		dismissBoot();
 		await map.raster.add("moon-color", { port: colorPort(COLOR, colorIdx?.maxOrder ?? 4) }, { order: "under", opacity: 1, poleCaps: false, hideFills: false });
-		if (LIGHT) {
+		// 太陽光・地球光は入り切りできる（2026-12-21 Kenji「太陽光＋地球光スイッチを作り、それを切ると通常の陰影（全表示）」）＝切ると照明を外し、陰影は固定の向き（?sun=）
+		let setLight = (_on: boolean): void => {};
+		{
 			const clock = (map as unknown as { clock: { time: number; on(ev: string, f: () => void): unknown } }).clock;
 			const gl = map as unknown as { setGroundLighting(l: unknown): void };
 			let last = -Infinity;
 			const apply = (force = false) => {
 				const t = clock.time;
-				if (!force && Math.abs(t - last) < 60e3) return;   // 太陽は月面を 1 時間に約 0.5° 動く＝時計の 1 分刻みで十分
+				if (!LIGHT || !force && Math.abs(t - last) < 60e3) return;   // 太陽は月面を 1 時間に約 0.5° 動く＝時計の 1 分刻みで十分
 				last = t;
 				const L = moonLight(t);
 				gl.setGroundLighting({ dir: L.sun, color: [1, 1, 1], lambert: [GAIN, EARTHSHINE * L.earthPhase], normal: "terrain", fade: null, night: null });
@@ -138,21 +140,28 @@ function colorPort(base: string, maxOrder: number): MessagePort {
 			const mm = map as unknown as { getCenter(): { lng: number; lat: number }; on(ev: string, f: () => void): void; setPaintProperty(l: string, k: string, v: unknown): void };
 			let aimed = "";
 			const aim = () => {
-				const L = (window as unknown as { __moonLight?: ReturnType<typeof moonLight> }).__moonLight; if (!L || SHADE <= 0) return;
+				const L = (window as unknown as { __moonLight?: ReturnType<typeof moonLight> }).__moonLight; if (!LIGHT || !L || SHADE <= 0) return;
 				const c = mm.getCenter(), lo = c.lng * Math.PI / 180, la = c.lat * Math.PI / 180, [x, y, z] = L.sun;
 				const e = -Math.sin(lo) * x + Math.cos(lo) * y, n = -Math.sin(la) * Math.cos(lo) * x - Math.sin(la) * Math.sin(lo) * y + Math.cos(la) * z;
 				const u = Math.cos(la) * Math.cos(lo) * x + Math.cos(la) * Math.sin(lo) * y + Math.sin(la) * z;
 				const az = (Math.atan2(e, n) * 180 / Math.PI + 360) % 360, alt = Math.max(2, Math.asin(Math.max(-1, Math.min(1, u))) * 180 / Math.PI);
-				// 向けを変えると陰影の層は焼き直し＝5° 刻み（高度は 3° 刻み）に丸めて、動かすたびの焼き直しを抑える
-				const azq = Math.round(az / 5) * 5 % 360, altq = Math.min(60, Math.max(3, Math.round(alt / 3) * 3));
+				// 向けを変えると陰影の層は全部焼き直し（その間は起伏が消える）＝15° 刻み（高度 10° 刻み）に丸め、動いている間は向け直さない（止まってから）
+				const azq = Math.round(az / 15) * 15 % 360, altq = Math.min(60, Math.max(5, Math.round(alt / 10) * 10));
 				const key = `${azq}/${altq}`; if (key === aimed) return; aimed = key;
 				mm.setPaintProperty("moon-shade", "hillshade-illumination-direction", azq);
 				mm.setPaintProperty("moon-shade", "hillshade-illumination-altitude", altq);
 			};
+			setLight = on => {
+				LIGHT = on;
+				if (on) { last = -Infinity; apply(true); aimed = ""; aim(); return; }
+				gl.setGroundLighting(null); aimed = "";
+				if (SHADE > 0) { mm.setPaintProperty("moon-shade", "hillshade-illumination-direction", SUN_AZ); mm.setPaintProperty("moon-shade", "hillshade-illumination-altitude", SUN_ALT); }
+			};
 			apply(true);
 			clock.on("change", () => { apply(true); aim(); });
 			clock.on("tick", () => { apply(); aim(); });
-			mm.on("move", aim);
+			let settle = 0;
+			mm.on("move", () => { clearTimeout(settle); settle = setTimeout(aim, 700) as unknown as number; });
 			setTimeout(aim, 0);
 			map.gadget.clock?.();
 		}
@@ -196,6 +205,15 @@ function colorPort(base: string, maxOrder: number): MessagePort {
 				b.onclick = () => go(far);
 				bar.append(b);
 			}
+			const lb = document.createElement("button");
+			lb.type = "button"; lb.title = ja ? "太陽光・地球光（実時間）の入り切り。切ると全体を一様に照らす" : "Real sunlight + earthshine on/off (off = evenly lit everywhere)";
+			const paint = () => { lb.textContent = (ja ? "太陽光 " : "Sunlight ") + (LIGHT ? "ON" : "OFF"); lb.style.cssText = `padding:5px 14px;border-radius:14px;border:1px solid ${LIGHT ? "rgba(255,210,120,.7)" : "rgba(255,255,255,.35)"};background:rgba(20,20,24,.72);color:${LIGHT ? "#ffd98a" : "#aaa"};cursor:pointer;margin-left:8px`; lb.setAttribute("aria-pressed", String(LIGHT)); };
+			lb.onclick = () => {
+				setLight(!LIGHT); paint();
+				const u = new URL(location.href); if (LIGHT) u.searchParams.delete("light"); else u.searchParams.set("light", "0");
+				history.replaceState(history.state, "", u);
+			};
+			paint(); bar.append(lb);
 			document.body.append(bar);
 		}
 		map.gadget.cpos?.();
