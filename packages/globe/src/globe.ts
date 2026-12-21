@@ -2412,12 +2412,13 @@ function updateScale() {
 function updatePos() {
 	posRaf = false;
 	updateScale();   // スケールはマウス位置と無関係にカメラへ追随（同じrAF窓に相乗り）
-	if (!posMouse) return;
-	const st = cameraState(cam, size.w, size.h);
-	const ll = unproject(st, posMouse.x * dpr, posMouse.y * dpr);
+	// z・回転・傾きはカメラの値＝マウスが動かなくても追う（2026-12-21 Kenji「左下の回転の値がおかしい」：#…/-4r へ飛んだ・表／裏で北へ戻した後も、最後にマウスを動かした時の −31° のままだった）
 	posCells[3].textContent = cam.zoom.toFixed(2);
 	posCells[4].textContent = `${Math.round(shortBearing() * R2D)}°`;   // 回転＝最短角へ正規化(-180..180]＝コンパスと同じ読み
 	posCells[5].textContent = `${Math.round((cam.pitch || 0) * R2D)}°`;
+	if (!posMouse) return;
+	const st = cameraState(cam, size.w, size.h);
+	const ll = unproject(st, posMouse.x * dpr, posMouse.y * dpr);
 	if (!ll) { posCells[0].textContent = posCells[1].textContent = posCells[2].textContent = "—"; posElev = null; return; }   // 球外＝宇宙
 	posCells[0].textContent = ll[0].toFixed(5);
 	posCells[1].textContent = ll[1].toFixed(5);
@@ -4544,6 +4545,8 @@ const mountLayerRaw = async (v: UserLayerRec) => {
 			const hp = hillshadeParams(Object.fromEntries(Object.entries(layer.paint || {}).map(([k, x]) => [k, Array.isArray(x) && KNOWN_OPS.has(x[0]) ? num0(x) : x])));
 			if (hp.method === "standard") { groundReliefs.set(layer.id, { id: layer.id, kind: "shade", opacity: 1, shade: { I: hp.exaggeration, az: hp.direction * Math.PI / 180, S: premul(hp.shadow), H: premul(hp.highlight), A: premul(hp.accent) }, rank: mlOrderOf(layer.id) }); gpuOn = true; }
 		}
+		// 標高の source の常駐の段（resident・2026-12-21）は、陰影・段彩の絵にも効かせる＝その段の絵を全部焼いて持ち、初めての所へ飛んだ直後も粗い絵で埋める（EqualTiles の番地のまま描く時だけ・z＝Norder）
+		if (eqt && HPX_RELIEF && Number.isInteger((sp as { resident?: number }).resident)) ro.resident = (sp as { resident: number }).resident;
 		if (gpuOn) {
 			sendGroundRelief();
 			if ((layer.minzoom ?? 0) >= GROUND_MIN_Z) return null;   // 地面のタイルの所だけに出る層＝画像タイルは要らない

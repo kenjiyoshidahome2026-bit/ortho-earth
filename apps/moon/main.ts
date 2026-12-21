@@ -69,7 +69,7 @@ async function moonNames(lang: string) {
 		const p = f.properties, tycho = +p.id === TYCHO_ID;
 		const rank = tycho ? 3 : MOON_SEAS.has(p.code) ? 0 : MOON_SITES.has(p.code) ? 1 : 2;
 		const z = rank === 3 ? 0 : rank === 0 ? mz(p.diameter, 16) : rank === 1 ? 3.5 : mz(p.diameter, MOON_LINES.has(p.code) ? 70 : 36);
-		return { type: "Feature", geometry: f.geometry, properties: { id: p.id, label: L[p.id] || p.name, name: p.name, code: p.code, rank, mz: Math.round(z * 100) / 100, sort: rank * 1e5 - p.diameter } };
+		return { type: "Feature", geometry: f.geometry, properties: { id: p.id, label: L[p.id] || p.name, name: p.name, code: p.code, rank, mz: Math.round(z * 100) / 100, sort: tycho ? -1e9 : rank * 1e5 - p.diameter } };
 	});
 	console.log(`[moon] ${feats.length} names (${Object.keys(L).length} ${lang})`);
 	return { type: "FeatureCollection", features: feats };
@@ -258,7 +258,8 @@ function colorPort(base: string, maxOrder: number): MessagePort {
 			document.body.append(bar);
 			// 距離の物差し（2026-12-21 Kenji「距離スケールは欲しい」）：エンジンは全体表示（.world＝星空の舞台）で紙の計器として隠す＝月の頁は全 z で出す。長さは月の半径（1737.4 km）で測っている
 			const st = document.createElement("style");
-			st.textContent = ":is(.qm, #map).world #scale { opacity: 1; pointer-events: auto; }";
+			// 右上の空の時計（#sky-clock）も出さない（2026-12-21 Kenji「右上の時刻は不要」）＝日時は上の欄で見る
+			st.textContent = ":is(.qm, #map).world #scale { opacity: 1; pointer-events: auto; } #sky-clock { display: none !important; }";
 			document.head.append(st);
 		}
 		map.gadget.cpos?.();
