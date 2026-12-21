@@ -9,7 +9,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-export const SOURCES = { "favicon.svg": path.join(ROOT, "assets/favicon.svg"), "apple-touch-icon.png": path.join(ROOT, "assets/apple-touch-icon.png") };
+// HEALPix の頁（moon・mars・mercury・venus）は別の正本 assets/favicon-healpix.svg＝EqualTiles のロゴ D（2026-12-22・Kenji「HEALPix系のURLのfaviconに添付のデータを使いましょう」・logo-D-black.png を potrace でなぞった物）
+export const SOURCES = { "favicon.svg": path.join(ROOT, "assets/favicon.svg"), "favicon-healpix.svg": path.join(ROOT, "assets/favicon-healpix.svg"), "apple-touch-icon.png": path.join(ROOT, "assets/apple-touch-icon.png") };
 const SKIP = new Set(["sokutei"]);
 
 /** 写す先＝[写し, 正本] */
