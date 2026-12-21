@@ -18,6 +18,7 @@ createMoon({
 	attribution: {
 		dem: "LOLA: NASA LRO LOLA Team · SLDEM2015: NASA/JAXA (Barker et al. 2016) · South pole: Barker et al. 2023",
 		color: "Colour: NASA SVS CGI Moon Kit (LROC: NASA/GSFC/ASU)",
+		names: "Names: IAU WGPSN / USGS Gazetteer of Planetary Nomenclature",
 	},
 	...(DATA ? { dem: DATA + "dem-hpxd-pm/", color: DATA + "color-o12-pm/" } : {}),
 	urlState: true,

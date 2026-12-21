@@ -28,7 +28,7 @@ export interface MoonUiOptions {
 }
 export interface MoonOptions {
 	/** 地図を入れる要素か CSS セレクタ（既定 "#map"） */ target?: string | HTMLElement;
-	/** 出典（右下）。文字なら色と標高の両方に・{ dem, color } で分けて。既定＝無し（呼び手が入れる） */ attribution?: string | { dem?: string | null; color?: string | null } | null;
+	/** 出典（右下・HTML）。地球・星空の出典は出さず、これだけを出す。文字＝1 行・{ dem, color, names } で分けて（color は「画像：」の行）。既定＝無し（呼び手が入れる） */ attribution?: string | { dem?: string | null; color?: string | null; names?: string | null } | null;
 	/** 標高・色の束の置き場（既定＝R2） */ dem?: string; color?: string;
 	/** UI の言語（地名も）。既定＝頁の言語（setLang() の自動判定） */ lang?: string;
 	/** 最初の視点："#z/lat/lon[/…]" か { center:[lon,lat], zoom }。urlState の時は URL の # が先。既定 #2/0/0 */ view?: string | { center: [number, number]; zoom: number; bearing?: number };
@@ -69,7 +69,9 @@ export async function createMoon(o: MoonOptions = {}): Promise<MoonHandle> {
 	const lang = getLang(), t = tr();
 	const ui = { nearFar: true, dateTime: true, lightSwitch: true, scale: true, readout: true, ...(o.ui || {}) };
 	const URLST = !!o.urlState;
-	const attr = typeof o.attribution === "string" || o.attribution == null ? { dem: o.attribution ?? null, color: o.attribution ?? null } : { dem: o.attribution.dem ?? null, color: o.attribution.color ?? null };
+	const attr = typeof o.attribution === "string" || o.attribution == null ? { dem: o.attribution ?? null, color: null, names: null } : { dem: o.attribution.dem ?? null, color: o.attribution.color ?? null, names: o.attribution.names ?? null };
+	// 右下の地の行＝呼び手の出典だけ（globe の baseAttribution＝地球・星空の出典を出さない・2026-12-21 Kenji「足す（地球のページは今のまま）」）。色は画像タイル層の自己申告（「画像：」の行）
+	const baseAttribution = [attr.dem, attr.names].filter(Boolean).join("<br>") || false;
 	const DEM = (o.dem ?? MOON_DEM_URL).replace(/\/?$/, "/"), COLOR = (o.color ?? MOON_COLOR_URL).replace(/\/?$/, "/");
 	const SHADE = Math.max(0, Math.min(1, o.shade ?? 0.9)), [SUN_AZ, SUN_ALT] = o.fixedSun ?? [315, 30];
 	const GAIN = Math.max(0.5, o.gain ?? 2.5), EARTHSHINE = Math.max(0, o.earthshine ?? 0.09);
@@ -93,7 +95,7 @@ export async function createMoon(o: MoonOptions = {}): Promise<MoonHandle> {
 		theme: { atmo: [0, 0, 0, 0] }, fog: false, atmosphere: false,
 		stars: true, sky: false, render: { atmosphere: false }, clearColor: "#000000",
 		zoomMax: o.zoomMax ?? 16, instruments: [...(ui.readout ? ["pos"] : []), "attr", ...(ui.scale ? ["scale"] : [])], urlHash: URLST, persistView: false,
-		debugGlobals: !!o.debug,
+		debugGlobals: !!o.debug, baseAttribution,
 		...(o.globe || {}),
 	} as never) as any;
 	o.onMap?.(map);

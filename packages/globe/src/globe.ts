@@ -1476,6 +1476,8 @@ let attrZone: GlobeLive["attrZone"] = null, attrRegionHTML: string | null = null
 // 出典の圏（z で決まる）と、その圏の出典の HTML＝#attr の中身と、#attr の無い画面（instruments に "attr" を出さない構成）で
 // shot／print が焼く出典の共通の源。地域の文面は宣言（REGION_ATTR）から＝globe は地域の出典を持たない（2026-09-24・旧＝shot に日本の出典を直書き）
 const attrZoneNow = () => cam.zoom < STARSKY_Z ? "sky" : (WORLD_VT && cam.zoom < BASEMAP_MINZOOM) ? "world" : "region";
+// 地の行の差し替え（opts.baseAttribution・2026-12-21 Kenji「右下の attr は上から入れる」・月の頁）＝null は従来・"" は出さない・他は消毒済みの HTML
+const BASE_ATTR: string | null = opts.baseAttribution === false ? "" : typeof opts.baseAttribution === "string" ? sanitizeHTML(opts.baseAttribution) : null;
 function attrHTMLOf(zone: string | null) {
 	const A = (url: string, label: string) => `<a href="${url}" target="_blank" rel="noopener">${label}</a>`;
 	// 世界の出典束：world=NE(国界・湖)+GEBCO+気候Beck／?world=0=NE海岸線+GEBCO（気候場なし）
@@ -1492,6 +1494,7 @@ function attrHTMLOf(zone: string | null) {
 	const rasTail = (rasterSrc ? `<br>${t("Imagery: $1", rasterSrc)}` : "") + vtxAttrTail(pmSrc);   // ＋利用者の vector source の出典（段 8①）＝MapLibre は source の出典を自動で出す・OSM 等は表示が利用の条件
 	// 出典は文単位で組む（"出典：" + 名前 の足し算は言語で語順が壊れる＝i18n.js の掟）。$1 に列を差す
 	const head = pmSrc ? pmSrc + "・" : "";
+	if (BASE_ATTR != null) return (BASE_ATTR ? BASE_ATTR + rasTail : rasTail.replace(/^<br>/, "")) + tail + (gSrcText ? `<div class="g-src">${String(gSrcText).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as Record<string, string>)[c])}</div>` : "");
 	const body = zone === "region" ? ((pmSrc ? t("Source: $1", pmSrc) + rasTail + tail : (attrRegionHTML ?? attributionHTML(REGION_ATTR)) + rasTail))
 		: zone === "world" ? t("Source: $1", head + worldSrc) + rasTail + tail
 		: t("Source: $1", head + A("https://github.com/ofrohn/d3-celestial", "d3-celestial") + "・" + worldSrc

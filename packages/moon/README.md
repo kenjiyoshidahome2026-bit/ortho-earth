@@ -34,7 +34,7 @@ Without this the sphere, the scale bar and the distances are the Earth's.
 | option | default | |
 |---|---|---|
 | `target` | `"#map"` | element or selector |
-| `attribution` | none | string, or `{ dem, color }` |
+| `attribution` | none | HTML; string, or `{ dem, color, names }`. Only these are shown (the engine's Earth and star-map credits are left out) |
 | `dem`, `color` | `https://tiles.equaltiles.org/moon-dem/`, `…/moon-color/` | bundle folders (`index.json` + `face{f}.pmtiles`) |
 | `lang` | page language (`?lang=` → browser) | UI and place names; 26 languages, English fallback |
 | `view` | `"#2/0/0"` | `"#z/lat/lon"` or `{ center: [lon, lat], zoom }` |

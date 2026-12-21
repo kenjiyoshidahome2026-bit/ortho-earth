@@ -244,6 +244,10 @@ export interface OrthoJapanOptions {
 	night?: boolean;
 	/** 宇宙（球の外側）の色（1.16.0〜・B5）：色の文字列か "transparent"。既定＝内製は紺・MapLibre の目盛り（zoomScale mercator／maplibre）は透明＝頁の色が見える（background 層の無い style の床も透明）。WebGPU は白に畳む */
 	clearColor?: string;
+	/** 出典の欄の地の行の差し替え（2026-12-21〜・月など地球でない天体の頁）。エンジンは圏ごとに地球・星空・地域の出典（Natural Earth・GEBCO・d3-celestial…）を組む＝
+	 *  文字列（HTML・消毒して出す）＝全ての圏でその行だけを出す／false＝地の行を出さない。画像タイル層・source の自己申告と、加工注記・© は従来どおり後ろに付く。
+	 *  省略＝従来（地球の頁は変わらない） */
+	baseAttribution?: string | false;
 	/** 描く解像度＝CSS px あたりの画素（2.3.0〜）。既定＝min(2, devicePixelRatio)。0.1〜4。後から変えるのは map.setPixelRatio */
 	pixelRatio?: number;
 	/** 描く画面の長い辺の上限（device px・2.x〜）。超える大きな画面は解像度を下げて拡大して見せる（全画面・4K で重くならない）。既定 2560（低スペック機 1920）・0＝上限なし。URL の ?maxpx= が強い */
