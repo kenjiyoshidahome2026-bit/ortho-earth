@@ -62,10 +62,13 @@ async function moonNames(lang: string) {
 	]);
 	const L: Record<string, string> = (pack as { names?: Record<string, string> } | null)?.names || {};
 	// 画面での直径 dPx＝d/(2πR)×256×2^z（z の定義＝WORLD_PX 256 の正射スケール）→ 閾値 thr を越える z＝mz
+	const TYCHO_ID = 6163;
 	const mz = (d: number, thr: number) => Math.max(0, Math.log2(thr * 2 * Math.PI * MOON_R_KM / (Math.max(d, 0.1) * 256)));
 	const feats = ((pbf as unknown as { geojson: { features: { properties: { id: number; name: string; code: string; diameter: number }; geometry: unknown }[] } }).geojson.features).map(f => {
-		const p = f.properties, rank = MOON_SEAS.has(p.code) ? 0 : MOON_SITES.has(p.code) ? 1 : 2;
-		const z = rank === 0 ? mz(p.diameter, 16) : rank === 1 ? 3.5 : mz(p.diameter, MOON_LINES.has(p.code) ? 70 : 36);
+		// ティコ（IAU GPN の番号 6163＝どの言語でも同じ）だけは格上げ（2026-12-21 Kenji「ティコだけは優先順位を上げて」）：全体表示から出し、衝突でも譲らない（rank 3＝専用の層を一番先に足す）
+		const p = f.properties, tycho = +p.id === TYCHO_ID;
+		const rank = tycho ? 3 : MOON_SEAS.has(p.code) ? 0 : MOON_SITES.has(p.code) ? 1 : 2;
+		const z = rank === 3 ? 0 : rank === 0 ? mz(p.diameter, 16) : rank === 1 ? 3.5 : mz(p.diameter, MOON_LINES.has(p.code) ? 70 : 36);
 		return { type: "Feature", geometry: f.geometry, properties: { id: p.id, label: L[p.id] || p.name, name: p.name, code: p.code, rank, mz: Math.round(z * 100) / 100, sort: rank * 1e5 - p.diameter } };
 	});
 	console.log(`[moon] ${feats.length} names (${Object.keys(L).length} ${lang})`);
@@ -103,7 +106,10 @@ function colorPort(base: string, maxOrder: number): MessagePort {
 		const { createGlobe } = await import("@ortho-earth/globe");
 		const colorIdx = await fetch(COLOR + "index.json").then(r => r.json()).catch(() => null) as { maxOrder?: number } | null;
 		// negative＝負の標高をそのまま描く：月の基準面（半径 1737.4 km）より低い盆地（南極エイトケン・東の海・雨の海＝最深 −9 km 級）を 0 m へ寄せない
-		const terrain = { source: { type: "equaltiles-dem" as const, url: DEM, attribution: DEM_ATTR, negative: true } };
+		// 初段の常駐（2026-12-21 Kenji「DEM の表示が遅れるので、初段の DEM を常駐して」）：Norder 0（12 枚・約 12 MB）は起動時に読んで追い出さない・
+		// Norder 2（192 枚）は起動時に先読みするが追い出しは普段どおり。?dempin=0＝前のまま・?demwarm=0＝先読みだけやめる（比べる用）
+		const PIN = Q.get("dempin") !== "0";
+		const terrain = { source: { type: "equaltiles-dem" as const, url: DEM, attribution: DEM_ATTR, negative: true, ...(PIN ? { resident: 0, ...(Q.get("demwarm") !== "0" ? { prefetch: 2 } : {}) } : {}) } };
 		const map = await createGlobe({
 			target: "#map", view: location.hash || "#2/0/0",
 			region: null,
@@ -178,6 +184,8 @@ function colorPort(base: string, maxOrder: number): MessagePort {
 			const common = { type: "symbol", source: "moon-names", layout: { "text-field": ["get", "label"], "symbol-sort-key": ["get", "sort"], "text-allow-overlap": false },
 				paint: { "text-halo-color": "rgba(0,0,0,0.85)", "text-halo-width": 1.5 } };
 			// 海など＝斜体・明るい／着陸地点＝橙・点の上／他＝小さめ。先に足した層が優先（衝突で後ろが譲る）
+			map.addLayer({ ...common, id: "moon-names-tycho", filter: ["==", ["get", "rank"], 3],
+				layout: { ...common.layout, "text-size": 12.5, "text-anchor": "bottom", "text-offset": [0, -0.2] }, paint: { ...common.paint, "text-color": "rgba(255,255,255,0.98)" } });
 			map.addLayer({ ...common, id: "moon-names-seas", filter: ["all", ["==", ["get", "rank"], 0], shown],
 				layout: { ...common.layout, "text-size": 13, "text-font": ["Noto Sans Italic"], "text-letter-spacing": 0.05 }, paint: { ...common.paint, "text-color": "rgba(235,240,250,0.92)" } });
 			map.addLayer({ ...common, id: "moon-names-sites", filter: ["all", ["==", ["get", "rank"], 1], shown],

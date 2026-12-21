@@ -951,7 +951,9 @@ export interface QuantizedMeshSource { type: "quantized-mesh"; url?: string; ion
 	/** negative heights of this source are drawn as they are (no GEBCO sea floor): an ellipsoid-height source taken as it is, whose sea surface is at the geoid height N */ negative?: boolean }
 /** EqualTiles の標高（HEALPix NESTED の等面積タイル・親との差 hpxd・基底 12 面ごとの PMTiles）。url＝index.json と face{f}.pmtiles の置き場。
  *  地形（opts.terrain／setTerrain）と、hillshade・color-relief の source（addSource）に使える。dtm＝裸地の申告・maxOrder＝これより細かい段を読まない */
-export interface EqualTilesDemSource { type: "equaltiles-dem"; url: string; dtm?: boolean; bounds?: Bbox; maxOrder?: number; attribution?: string;
+export interface EqualTilesDemSource { type: "equaltiles-dem"; url: string;
+	/** 常駐の段（Norder）：この段以下のタイルを全部、起動時に読み、追い出さない（既定 なし）。月なら 0＝12 枚・約 12 MB */ resident?: number;
+	/** 先読みの段（Norder）：常駐の後にこの段を全部読んでおく（追い出しは普段どおり）。2＝192 枚 */ prefetch?: number; dtm?: boolean; bounds?: Bbox; maxOrder?: number; attribution?: string;
 	/** 陰影・段彩（hillshade・color-relief）の材料を作る最も粗いメルカトルの z（既定 0）。画像タイル層が先に取る粗い祖先もここで止まる */ minzoom?: number }
 export interface RasterDemSource { tiles?: string[]; url?: string; encoding?: "terrarium" | "mapbox" | "gsi" | "custom"; tileSize?: number; minzoom?: number; maxzoom?: number; bounds?: Bbox; dtm?: boolean; cellZoom?: number; redFactor?: number; greenFactor?: number; blueFactor?: number; baseShift?: number; /** 海底を持つ（負の標高を 0 へ寄せない）＝QuantizedMeshSource と同じ */ seafloor?: boolean }
 /** 標高の source を整えた後の spec（map.getTerrain の source）＝raster-dem は tiles を頁基準の絶対・encoding 既定 mapbox・tileSize 512・maxzoom 22（TileJSON の申告の encoding・bounds はそのまま）／

@@ -58,7 +58,7 @@ import { createThemes, defaultLayerState, isFacility, isTerrain, CHOME_MINZOOM, 
 import { createOverlay } from "./overlay.ts";
 
 // planets.js と星座/メシエ名（Pages の sky/names）は z<4（星空）でしか使わない＝初期バンドルから外し、下の ensureSkyMod で動的読込。
-import { createPipeline, pmtilesInfo, isRasterTileType, splitMapLibreStyle, loadMapLibreStyle, resolveVectorSource, tileUrlOf, createDemSource, sharedHpxDem, setSharedHpxDemBudget, normalizeMLLayer, layerDzOf, rescaleZoomNum, DZ_KEY, shiftZoomExpr, originOfLayer, packMLLayers, buildMLTable, zoomSensitivity, mlUnknownOps, ML_ID_KEY, ML_IX_KEY, ML_CZ0_KEY, ML_CZ1_KEY, ML_CEZ_KEY, setGlobalState, mlTileZoomOf, validateMLStyle, layerPaintTable } from "@ortho-earth/core";
+import { createPipeline, pmtilesInfo, isRasterTileType, splitMapLibreStyle, loadMapLibreStyle, resolveVectorSource, tileUrlOf, createDemSource, sharedHpxDem, setSharedHpxDemBudget, hpxDemUrl, normalizeMLLayer, layerDzOf, rescaleZoomNum, DZ_KEY, shiftZoomExpr, originOfLayer, packMLLayers, buildMLTable, zoomSensitivity, mlUnknownOps, ML_ID_KEY, ML_IX_KEY, ML_CZ0_KEY, ML_CZ1_KEY, ML_CEZ_KEY, setGlobalState, mlTileZoomOf, validateMLStyle, layerPaintTable } from "@ortho-earth/core";
 import { zoomScaleOf, bootOptsIn, ML_DZ, mercatorDz } from "./zoomscale.ts";
 import { createFacade } from "./mlfacade.ts";
 export { RAW } from "./zoomscale.ts";   // 旗つきの地図（外側の顔）から素の map へ＝map[RAW]（部品が入口で使う）。mercatorDz は zoomscale.js の物＝root からは出さない（2.0.0・MapLibre の口は "../zoomscale.js" から読む）
@@ -490,7 +490,8 @@ const eqtDemSpecOf = (sp: EqualTilesDemSource) => {
 	// 止まってから描画が落ち着くまで 1.3〜2.4 → 1.3〜1.8 秒（標高なしで 1.3〜1.6 秒）。陰影・段彩は別の口（今のまま）＝変わるのは山の形の細かさだけ。?demcoarse=0＝前のまま・N＝N 段
 	// ?demlv=4,7,10＝段を飛び飛びに（中抜き・確かめ用。アルプスでは取る枚数がかえって増えた）
 	const lv = /[?&]demlv=([\d,]+)/.exec(location.search)?.[1], co = qNum(/[?&]demcoarse=(\d+)/, 1);
-	return { ...sp, url: new URL(sp.url, location.href).href.replace(/\/?$/, "/"), ...(lv ? { levels: lv.split(",").map(Number) } : {}), ...(co > 0 ? { coarser: co } : {}) };
+	// resident／prefetch（常駐・先読みの段・2026-12-21）は置き場の URL の # に載せる＝地形・陰影・ground のどのスレッドの読み口にも同じ URL で届く
+	return { ...sp, url: hpxDemUrl(new URL(sp.url, location.href).href.replace(/\/?$/, "/"), sp), ...(lv ? { levels: lv.split(",").map(Number) } : {}), ...(co > 0 ? { coarser: co } : {}) };
 };
 const DEM0 = (() => {
 	const absT = (sp: RasterDemSource) => ({ ...sp, tiles: (sp.tiles || []).map(u => /^[a-z][\w+.-]*:/i.test(u) ? u : new URL(u, location.href).href.replace(/%7B/gi, "{").replace(/%7D/gi, "}")) });   // 相対の型紙は頁基準（render worker で解決させない）
@@ -4600,7 +4601,7 @@ const sendGroundRelief = (): void => { renderer.set("groundRelief", [...groundRe
 function reliefBake(): ReturnType<typeof createReliefBake> | null { return /[?&]reliefworker=0/.test(location.search) ? null : reliefBakeH ??= createReliefBake(hostWorker); }
 const shadeDems = new Map<string, ReturnType<typeof sharedHpxDem>>();
 function shadeHpxDem(url0: string) {
-	const url = new URL(url0, location.href).href.replace(/\/?$/, "/");
+	const url = url0.includes("#") ? url0 : new URL(url0, location.href).href.replace(/\/?$/, "/");   // # 付き（常駐・先読み）は呼び手が整えた物
 	if (/[?&](demworker|groundworker)=0/.test(location.search)) return sharedHpxDem(url, { lowMem: LOW_MEM });
 	let d = shadeDems.get(url);
 	if (!d) {
@@ -4615,7 +4616,7 @@ function shadeHpxDem(url0: string) {
 function demTilesFor(sid: string, ds: UserSource, lid: string) {
 	const key = JSON.stringify([ds.type, ds.url, ds.tiles, ds.encoding, ds.tileSize, ds.redFactor, ds.greenFactor, ds.blueFactor, ds.baseShift, HPX_RELIEF]);
 	let e = demStores.get(sid);
-	if ((!e || e.key !== key) && (ds.type as string) === "equaltiles-dem") { e = { key, tiles: HPX_RELIEF ? createHpxNativeDemTiles(shadeHpxDem(ds.url!), ds) : createHpxDemTiles(shadeHpxDem(ds.url!), ds, { cap: LOW_MEM ? 48 : 128 }), users: new Set() }; demStores.set(sid, e); }   // EqualTiles の標高＝地形（1 点の標高）と同じ読み口を分け合う
+	if ((!e || e.key !== key) && (ds.type as string) === "equaltiles-dem") { const du = hpxDemUrl(new URL(ds.url!, location.href).href.replace(/\/?$/, "/"), ds as { resident?: number; prefetch?: number }); e = { key, tiles: HPX_RELIEF ? createHpxNativeDemTiles(shadeHpxDem(du), ds) : createHpxDemTiles(shadeHpxDem(du), ds, { cap: LOW_MEM ? 48 : 128 }), users: new Set() }; demStores.set(sid, e); }   // EqualTiles の標高＝地形（1 点の標高）と同じ読み口を分け合う
 	if (!e || e.key !== key) { e = { key, tiles: createDemTiles(ds, { fetchFn: demFetch, cap: LOW_MEM ? 48 : 128 }), users: new Set() }   /* 省メモリ端末は在庫を 48 枚に（512² の Float32＝1 枚 1 MB＝128 枚で 128 MB・UNMAP の陰影でタブレットの描画プロセスが約 300 MB 増えた・2026-11-16） */; demStores.set(sid, e); }
 	e.users.add(lid);
 	return e.tiles;

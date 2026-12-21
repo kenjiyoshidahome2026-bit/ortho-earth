@@ -33,7 +33,21 @@ export interface HpxDemOptions {
 	sliceMs?: number;
 	/** 復号済みを worker の間で分け合う時の、この読み口の名前（置き場の URL・sharedHpxDem が付ける）。setHpxDemPeers で仲間が居る時だけ効く */
 	shareKey?: string;
+	/** 常駐の段（2026-12-21 Kenji「初段の DEM を常駐して」）：束に在るこの段以下のタイルを全部、作った時に読み、控えから追い出さない（既定 なし）。
+	 *  置き場の URL の #hpxpin=N でも渡せる（hpxDemUrl＝source の resident から付ける・どのスレッドの読み口にも同じ URL で届く） */
+	pinOrder?: number;
+	/** 先読みの段：常駐の後、この段のタイルを全部読んでおく（追い出しは普段どおり・LRU）。仲間の worker が居れば自分の持ち場の分だけ。
+	 *  控えの予算の 6 割に収まらない時は読まない（main の小さい控えで読んですぐ捨てない）。URL の #hpxwarm=N でも渡せる */
+	warmOrder?: number;
 }
+/** 標高の置き場の URL に、常駐（resident）・先読み（prefetch）の段を付ける（#hpxpin=・#hpxwarm=）。付ける物が無ければそのまま */
+export function hpxDemUrl(url: string, o: { resident?: number | null; prefetch?: number | null }): string {
+	const add: string[] = [];
+	if (Number.isInteger(o.resident) && o.resident! >= 0 && !/[#&]hpxpin=/.test(url)) add.push(`hpxpin=${o.resident}`);
+	if (Number.isInteger(o.prefetch) && o.prefetch! >= 0 && !/[#&]hpxwarm=/.test(url)) add.push(`hpxwarm=${o.prefetch}`);
+	return add.length ? url + (url.includes("#") ? "&" : "#") + add.join("&") : url;
+}
+const fragNum = (u: string | undefined, k: string): number | undefined => { const m = u ? new RegExp(`[#&]${k}=(\\d+)`).exec(u) : null; return m ? +m[1] : undefined; };
 /** 1 枚（番地で引いた答え）：h＝W×W（m・行優先・列＝ix・行＝iy・無い画素は埋め済み）・stored＝束に在った（偽＝親の引き伸ばし）・order/npix＝頼んだ番地 */
 export interface HpxDemTile { order: number; npix: number; h: Float32Array; stored: boolean; W: number }
 /** RTIN のメッシュ（1 枚）：h＝(W+1)² の角の格子（m・縁は隣のタイルと同じ値）・mesh＝三角形（格子の座標）・err＝頂点ごとの誤差（rtinHeightAt がそのまま使う） */
@@ -69,7 +83,7 @@ export function hpxCtlTri(p00: number, p10: number, p01: number, p11: number, fx
 }
 /** 位置の格子（ctl）の点の数の一辺＝面の座標の (S/16) 角おき＋1（S＝角の格子の一辺の升の数）。GPU は角 (i, j) を ctl の升の中で逆対角の三角形で補う（hpxCtlTri） */
 export const hpxCtlN = (S: number): number => Math.min(S, 16) + 1;
-export interface HpxDemStats { tiles: number; fetched: number; missing: number; failed: number; bytesIn: number; cacheBytes: number }
+export interface HpxDemStats { tiles: number; fetched: number; missing: number; failed: number; bytesIn: number; cacheBytes: number; /** 常駐に読んだ枚数・先読みした枚数（常駐・先読みを頼んだ時だけ） */ pinned?: number; warmed?: number }
 export interface HpxDem {
 	/** 束に在るタイルの復号した値そのもの（無い＝null）。worker の間で復号済みを貸す口（setHpxDemPeers）が使う */
 	rawTile?(order: number, npix: number): Promise<Float32Array | null>;
@@ -210,14 +224,17 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	const pend = new Map<number, Promise<Entry | null>>(), done = new Map<number, Entry | null>();
 	let cacheBytes = 0, fetched = 0, missing = 0, failed = 0, bytesIn = 0, W = 0, topOrder = 0;
 	let ABS: { order: number; cells: Set<number> } | null = null;   // 細かい段を抜いた区画（目録の absent）
+	const PIN = opts.pinOrder ?? fragNum(baseUrl, "hpxpin") ?? -1, WARM = opts.warmOrder ?? fragNum(baseUrl, "hpxwarm") ?? -1;
+	let pinned = 0, warmed = 0;
 	const touch = (id: number): void => { const e = done.get(id); if (e !== undefined) { done.delete(id); done.set(id, e); } };
 	// 追い出し（2026-12-18・M1 の引き寄せ 1 回で復号 380 回・違うタイル 270 枚＝3 割が復号し直し）：借りた物を先に出す。借りた物は持ち場に聞き直せば済む（復号は要らない）が、
 	// 自分が持ち場の物を出すと、自分も仲間も次に頼んだ時にもう一度復号する。どちらも古い順
 	const drop = (k: number, e: Entry | null): void => { done.delete(k); pend.delete(k); cacheBytes -= e?.size ?? 0; };
 	const evict = (keep: number): void => {
 		if (cacheBytes <= BUDGET) return;
-		for (const [k, e] of done) { if (cacheBytes <= BUDGET) return; if (k !== keep && e?.lent) drop(k, e); }
-		for (const [k, e] of done) { if (cacheBytes <= BUDGET || k === keep) break; drop(k, e); }
+		// 常駐の段（PIN 以下）は追い出さない
+		for (const [k, e] of done) { if (cacheBytes <= BUDGET) return; if (k !== keep && e?.lent && e.order > PIN) drop(k, e); }
+		for (const [k, e] of done) { if (cacheBytes <= BUDGET || k === keep) break; if (!e || e.order > PIN) drop(k, e); }
 	};
 	const rawOf = (e: Entry): Float32Array | null => e.raw ?? (e.parent ? (e.raw = hpxUpsampleQuadrant(rawOf(e.parent), e.npix & 3, W, 1)) : null);   // 無いタイルの予測の元＝整数 m の引き伸ばし（符号化の検定と同じ）
 	// 細かい段の境をぼかす（2026-12-12 Kenji「データの問題ではなく、書き手の問題」）：束に在る最も細かい段のタイルで、隣（同じ面の 8 方向）が抜いた区画なら、
@@ -669,10 +686,28 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		return { order, npix, demOrder: at.k, origin: [org[0], org[1]], hq: q.hq, hBase: q.hBase, hStep: q.hStep, geoN: N1, ctl, ctlN: C, skirt: o.skirt !== false, nTri: 2 * S * S, hMin, hMax, maxError, tex: f32ToF16(tex), texN: N1,
 			hf: fq.hq, hfN: FN, hfBase: fq.hBase, hfStep: fq.hStep, ...(hfA ? { hfA, hfAN, hfABase, hfAStep } : {}) };
 	}
+	// 常駐・先読み（作った時に始める・失敗しても普段の読み方に戻るだけ）。常駐の段は全部（12×4^k 枚）・先読みは常駐が揃ってから
+	if (PIN >= 0 || WARM >= 0) (async () => {
+		const { index } = await load();
+		const all = (k: number): number[] => Array.from({ length: 12 * 4 ** k }, (_, i) => i);
+		for (let k = index.minOrder; k <= Math.min(PIN, index.maxOrder); k++) {
+			if (!hpxDemStored(index, k)) continue;
+			const got = await Promise.all(all(k).map(i => entry(k, i).catch(() => null)));
+			pinned += got.filter(Boolean).length;
+		}
+		if (WARM < index.minOrder || WARM > index.maxOrder || WARM <= PIN || !hpxDemStored(index, WARM)) return;
+		const p = peers, n = p && p.ports.length > 1 ? p.ports.length : 1;
+		const mine = all(WARM).filter(i => n === 1 || hpxDemHome(WARM, i, n) === p!.me);
+		if (mine.length * index.width * index.width * 4 > BUDGET * 0.6) return;   // 控えに収まらない＝読んでもすぐ追い出す
+		for (let j = 0; j < mine.length; j += 8) {   // 8 枚ずつ＝見ている所の頼みを長く塞がない
+			const got = await Promise.all(mine.slice(j, j + 8).map(i => entry(WARM, i).catch(() => null)));
+			warmed += got.filter(Boolean).length;
+		}
+	})().catch(() => {});
 	return {
 		rawTile: async (order, npix) => { const e = await entry(order, npix); return e && e.stored ? e.raw : null; },
 		index: async () => (await load()).index, tile, tileSync, finestOrder, sample, height, heightSync, mercatorTile, mesh, surfaceHeight, surfaceHeights, patch,
-		stats: () => ({ tiles: done.size, fetched, missing, failed, bytesIn, cacheBytes }),
+		stats: () => ({ tiles: done.size, fetched, missing, failed, bytesIn, cacheBytes, ...(PIN >= 0 || WARM >= 0 ? { pinned, warmed } : {}) }),
 		clear() { pend.clear(); done.clear(); grounds.clear(); cacheBytes = 0; },
 	};
 }
