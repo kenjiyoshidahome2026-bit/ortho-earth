@@ -109,7 +109,7 @@ export function checkHpxDemIndex(j: unknown): HpxDemIndex {
 	const W = i.width;
 	if (!Number.isInteger(W) || W! < 2 || (W! & (W! - 1)) !== 0) throw new Error("hpx-dem: tile width must be a power of two");
 	for (const f of i.faces) if (!Number.isInteger(f?.face) || f.face < 0 || f.face > 11 || !/^[\w.-]+\.pmtiles$/.test(f.file ?? "")) throw new Error("hpx-dem: bad face entry in index.json");
-	const lm = hpxLatMismatch((i as { lat?: unknown }).lat); if (lm) throw new Error("hpx-dem: " + lm);   // 緯度の版（geodetic／authalic）が違う束は読まない
+	const lm = hpxLatMismatch((i as { lat?: unknown }).lat, (i as { ellipsoid?: unknown }).ellipsoid); if (lm) throw new Error("hpx-dem: " + lm);   // 緯度の版（geodetic／authalic）が違う束は読まない
 	const ro = (i as { rootOrder?: unknown }).rootOrder, rootOrder = Number.isInteger(ro) ? Math.max(i.minOrder!, Math.min(i.maxOrder!, ro as number)) : i.minOrder!;
 	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, rootOrder, width: W!, attribution: typeof i.attribution === "string" ? i.attribution : null, made: i.made ?? null, source: i.source ?? null,
 		fine: i.fine && Number.isInteger(i.fine.minOrder) ? { minOrder: i.fine.minOrder!, unit: i.fine.unit ?? 1 } : null, absent: (() => { const a = (i as { absent?: { order?: unknown; cells?: unknown } }).absent; return a && Number.isInteger(a.order) && Array.isArray(a.cells) ? { order: a.order as number, cells: new Set(a.cells as number[]) } : null; })(), step: Number.isInteger((i as { orderStep?: unknown }).orderStep) && (i as { orderStep: number }).orderStep >= 1 ? (i as { orderStep: number }).orderStep : 1, faces: i.faces.map(f => ({ face: f.face, file: f.file, bytes: f.bytes ?? 0 })), bytes: i.bytes ?? i.faces.reduce((s, f) => s + (f.bytes ?? 0), 0) };

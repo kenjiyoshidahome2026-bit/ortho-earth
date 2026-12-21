@@ -5,9 +5,10 @@
 import json, math, sys, os
 # 緯度の版（healpix.ts と同じ）：HPX_AUTHALIC=1＝z は等積緯度の sin＝測地緯度へ戻して書く（逆の級数は healpix.ts の HPX_AUTH_INV）
 AUTH = os.environ.get("HPX_AUTHALIC") == "1"
-# 地図の楕円体（healpix.ts・ellipsoid.ts と同じ）：既定 WGS84・ORTHO_ELLIPSOID=GRS80 で GRS80（差は地面で 0.07 mm）
+# 地図の楕円体（healpix.ts・ellipsoid.ts と同じ）：既定 WGS84・ORTHO_ELLIPSOID=GRS80 で GRS80（差は地面で 0.07 mm）・MOON＝月の球（係数 0）
 INV = {"WGS84": [0.0022392089963541137, 0.000002883197804937909, 5.086220665351937e-9, 1.0201876552175052e-11],
-       "GRS80": [0.0022392090073499824, 2.883197833177681e-6, 5.086220814938956e-9, 1.0201812520745118e-11]}[(os.environ.get("ORTHO_ELLIPSOID") or "WGS84").upper().replace(" ", "")]
+       "GRS80": [0.0022392090073499824, 2.883197833177681e-6, 5.086220814938956e-9, 1.0201812520745118e-11],
+       "MOON": [0.0, 0.0, 0.0, 0.0]}[(os.environ.get("ORTHO_ELLIPSOID") or "WGS84").upper().replace(" ", "")]
 def lat_of_z(z):
     x = math.asin(max(-1, min(1, z)))
     return math.degrees(x + sum(c * math.sin(2 * (k + 1) * x) for k, c in enumerate(INV)) if AUTH else x)

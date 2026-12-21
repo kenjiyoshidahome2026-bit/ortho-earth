@@ -37,6 +37,13 @@ for (const name of ["WGS84", "GRS80"]) {
 	const run = env => execFileSync(process.execPath, ["--input-type=module", "-e", `import { hpxEllipsoid, HPX_AUTH_FWD, HPX_AUTH_COEFS } from ${JSON.stringify(new URL("../src/healpix.ts", import.meta.url).href)}; import { ELL_AXIS_RATIO } from ${JSON.stringify(new URL("../src/ellipsoid.ts", import.meta.url).href)}; console.log(hpxEllipsoid(), HPX_AUTH_FWD === HPX_AUTH_COEFS[hpxEllipsoid()].fwd, ELL_AXIS_RATIO);`], { env: { ...process.env, ...env } }).toString().trim().split(" ");
 	const g = run({ ORTHO_ELLIPSOID: "GRS80" });
 	ok(g[0] === "GRS80" && g[1] === "true" && +g[2] === 1 - 1 / 298.257222101, "ORTHO_ELLIPSOID=GRS80 で GRS80 の係数と b/a になる");
+	// 球（月・2026-12-21）：係数は全部 0＝等積緯度は測地緯度そのもの・b/a＝1・面積等価球の半径＝半径
+	const m = run({ ORTHO_ELLIPSOID: "MOON" });
+	ok(m[0] === "MOON" && m[1] === "true" && +m[2] === 1, "ORTHO_ELLIPSOID=MOON で球の係数（0）と b/a＝1 になる");
+	ok(ELLIPSOIDS.MOON.a === 1737400 && ELLIPSOIDS.MOON.b === 1737400 && ELLIPSOIDS.MOON.e2 === 0 && HPX_AUTH_COEFS.MOON.fwd.every(v => v === 0) && HPX_AUTH_COEFS.MOON.inv.every(v => v === 0), "MOON＝半径 1737.4 km の球");
+	const mg = execFileSync(process.execPath, ["--input-type=module", "-e", `import { AUTHALIC_R, geodesicDistance } from ${JSON.stringify(new URL("../src/geodesic.ts", import.meta.url).href)}; import { hpxLatToZ, hpxZToLat, setHpxAuthalic } from ${JSON.stringify(new URL("../src/healpix.ts", import.meta.url).href)}; setHpxAuthalic(true); let w = 0; for (let i = -900; i <= 900; i++) { const l = i / 10; w = Math.max(w, Math.abs(hpxLatToZ(l) - Math.sin(l * Math.PI / 180)), Math.abs(hpxZToLat(Math.sin(l * Math.PI / 180)) - l)); } console.log(AUTHALIC_R, geodesicDistance([0, 0], [90, 0]), w);`], { env: { ...process.env, ORTHO_ELLIPSOID: "MOON" } }).toString().trim().split(" ").map(Number);
+	ok(Math.abs(mg[0] - 1737400) < 1e-6 && Math.abs(mg[1] - Math.PI / 2 * 1737400) < 1e-6 && mg[2] < 1e-12, `MOON：面積等価球の半径＝${mg[0]} m・赤道の 1/4 周＝πR/2・authalic の z＝sin(緯度)（差 ${mg[2].toExponential(1)}）`);
+	ok(parseEllipsoidName("moon") === "MOON" && parseEllipsoidName("IAU Moon 2015") === "MOON", "月の名前の書き方");
 	let threw = false; try { execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(new URL("../src/ellipsoid.ts", import.meta.url).href)})`], { env: { ...process.env, ORTHO_ELLIPSOID: "bessel" }, stdio: "pipe" }); } catch { threw = true; }
 	ok(threw, "知らない楕円体の名前は止める");
 }
@@ -127,6 +134,7 @@ try {
 	ok(/geodetic latitude but this build reads authalic/.test(throws(() => checkHpxVtIndex(idx))) && throws(() => checkHpxVtIndex({ ...idx, lat: "authalic" })) === "", "基図の読み口：lat の無い（geodetic の）束は authalic の版では読まない・authalic の束は読む");
 	ok(/hpx-dem: EqualTiles: this bundle is baked with geodetic/.test(throws(() => checkHpxDemIndex(dem))) && throws(() => checkHpxDemIndex({ ...dem, lat: "authalic" })) === "", "標高の読み口も同じ");
 	setHpxAuthalic(false);
+	ok(hpxLatMismatch(undefined, "GRS80") === null && hpxLatMismatch(undefined, "WGS84") === null && /baked on MOON but this build reads WGS84/.test(hpxLatMismatch(undefined, "MOON")) && /unknown ellipsoid/.test(hpxLatMismatch(undefined, "bessel")), "地球の頁は WGS84・GRS80 の束を読み、月（MOON）の束・知らない楕円体の束は読まない");
 	ok(/authalic latitude but this build reads geodetic/.test(throws(() => checkHpxVtIndex({ ...idx, lat: "authalic" }))) && throws(() => checkHpxVtIndex(idx)) === "" && hpxLatMismatch(undefined) === null, "geodetic の版は authalic の束を読まない・今の束（lat なし）は読む");
 	ok(hpxLatWgsl() === "fn hpxLat(lat: f32) -> f32 { return lat; }\n", "geodetic の版のシェーダの文は素通し");
 } finally { setHpxAuthalic(false); }
