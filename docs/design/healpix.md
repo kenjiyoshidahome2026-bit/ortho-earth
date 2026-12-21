@@ -284,6 +284,19 @@ EqualTiles はベクタと標高が同じ番地＝タイルを組む時に高さ
 - **まだ**：(1) Norder 1（48 枚・1 面 1024²）への差し替え＝寄せた時（z4〜6.5）の細かさ。今の 1 画素は約 13 km＝z6 で 1 画素が画面の約 5 画素 (2) Norder 2・3 の世界に乗せる中身（OSM のタイルは Norder 4 から）
   (3) 国境・国名・湖は今もエンジンの世界帯（Natural Earth）＝EqualTiles にはまだ無い (4) 絵の座標の下見＝`tests/hpx-hypso.mjs` がシェーダの式を JS に写して `locToXYF` と突き合わせる。実機（WebGPU）での絵の確かめが要る。
 
+## 10. 月の束（2026-12-21・球 1737.4 km・`ellipsoid: "Moon"`）
+本人（2026-12-21）「月を標高入りの HEALPix で作る」。地球と同じ束の形・同じ読み口。緯度は球＝asin(z)（authalic の係数 0）。
+
+| 束 | 段 | 元 | 焼き手 |
+|---|---|---|---|
+| 標高（hpxd 版 3） | タイル Norder 0/2/4/6・512 px＝画素 order 15（約 54 m）・刻み 64/16/4/1 m | \|緯度\|<60° SLDEM2015 59 m（LOLA＋かぐや TC）・60–75°N LOLA 118 m・75–80°N LOLA 30 m・80°N– LOLA 20 m・60–80°S Barker 2023 60 m・80°S– Barker 2023 20 m（極は 2×2 平均）・境は 0.25° でつなぐ | `bake-healpix-moon-dem.py`（原版）→ `encode-healpix-dem-step.mjs`（原版の目録の `zeroIsNoData: false`＝0 m を捨てない）→ `pack-healpix-pmtiles.mjs` |
+| 色（WebP） | タイル Norder 0–4・256 px＝画素 order 12（約 434 m） | NASA SVS CGI Moon Kit 2025（lroc_color_16bit_srgb・影なしのアルベド） | `bake-healpix-moon-color.py` → `pack-healpix-pmtiles.mjs` |
+
+- 元の URL：planetarymaps.usgs.gov/mosaic/（LOLA 118 m・LolaKaguya_Topo/ の SLDEM）・pds-geosciences.wustl.edu/lro/lro-l-lola-3-rdr-v1/lrolol_1xxx/data/lola_gdr/polar/img/（北極）・pgda.gsfc.nasa.gov/data/LOLA_20mpp/（南極）・svs.gsfc.nasa.gov/4720（色）。
+- 大きさ（実測）：標高は 1 面約 490 MB（1 画素 3.4 bit）＝12 面で約 6 GB・色は 20.7 MB。読み戻しは刻みの半分以内（最大 0.5 m）。
+- 焼き器・束ね器・符号化器は `HPX_AUTHALIC=1 ORTHO_ELLIPSOID=Moon` で動かす（目録の `lat`・`ellipsoid` と突き合わせる）。
+- クレジット：NASA LRO LOLA Team・JAXA SELENE/Kaguya Team（SLDEM2015, Barker et al. 2016）・Barker et al. 2023（PSJ 4:183）・NASA SVS / LROC（NASA/GSFC/ASU）。
+
 ## 4. 轍
 
 - 面の縁・隅ちょうどの点（例：経度 90°・緯度 0°）は、どちらのセルに入るかが丸めで決まる＝healpy と 1 つ隣になる事がある（どちらも正しい）。検定の基準値からは外してある。
