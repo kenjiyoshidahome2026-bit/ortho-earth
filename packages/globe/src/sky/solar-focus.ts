@@ -2,19 +2,20 @@
 // 左下の緯度経度の欄（#pos）は太陽系圏では意味が無い（宇宙＝「—」）＝その間は同じ場所に時刻の設定を出す（Kenji 2026-12-21）。
 // 作り：注視点を天体へ移すのはエンジンの追従（map.follow）＝的の真下の地表の経緯度＋高さ（cam.centerAlt）で、cameraState が注視点を天体に置く。
 //   天体の位置は solarsky.ts の targetOf（太陽系圏の絵と同じ式＝描いた所にぴったり）。追従は毎フレーム（時計が進むと天体と一緒に動く）。
-//   ドラッグ＝天体のまわりを回る（方位・傾き・core input の spacePivot）。寄り（z）は太陽系圏の中（z<1）に留める＝地球の地図の段に入らない。
+//   ドラッグ＝天体のまわりを回る（方位・傾き・core input の spacePivot）。寄りは地球の段（cam.zoom）を ZB に留め、それより寄る分は cam.spaceZoom に積む
+//   （camera.ts＝camDist だけ縮む・core input の spaceBase）＝月や惑星の表面近くまで寄っても地球の地図の段（タイル）に入らない（2026-12-21）。
 //   地球をクリック・札の × ＝地球の軸へ戻る（注視点の高さを 0 へ滑らかに戻して、元の注視点の流儀に戻す）。
 import { tr, getLang } from "../i18n.ts";
 import { dockStack } from "../gadgets/stack.ts";
 import { speedLabel, fmtLocal } from "../gadgets/clock.ts";
-import { byId, bodyPos, AU_KM, LIGHT_MIN_PER_AU } from "@ortho-earth/ephem";
+import { byId, satById, bodyPos, satPos, AU_KM, LIGHT_MIN_PER_AU } from "@ortho-earth/ephem";
 import type { CameraPose } from "@ortho-earth/core/camera";
 import type { Clock } from "@ortho-earth/ephem/clock";
 import type { SolarSky } from "../solarsky.ts";
 
 const t = tr();
 const WORLD_PX = 256;
-const ZOOM_CAP = 0.95;   // 注視中の寄りの上限＝太陽系圏（z<1）の内側
+export const SPACE_BASE = 0.9;   // 注視中の地球の段の z（太陽系圏 z<1 の内側）＝これより寄る分は cam.spaceZoom
 
 // 天体の説明（英語が訳のキー＝t("…") の字面のまま並べる＝i18n の走査に見せる）。数は事実の行（半径・距離・自転・公転）で別に出す
 const ABOUT_T = (id: string): string => (({
@@ -46,6 +47,8 @@ export interface SolarFocusDeps {
 	posEl: HTMLElement;
 	onTime(fn: () => void): void;
 	requestDraw(): void; onMove(): void;
+	/** 星座の点灯の切り替え（C キー） */
+	toggleConstellations?(): void;
 }
 export interface SolarFocus {
 	/** 今、地球以外の天体を注視しているか（ドラッグ＝天体のまわりを回る・寄りは中心で） */
@@ -54,6 +57,12 @@ export interface SolarFocus {
 	click(x: number, y: number): boolean;
 	/** 天体を注視する（"earth"・null＝地球の軸へ戻る）＝クリックと同じ（検証窓・台本の口） */
 	focusOn(id: string | null): void;
+	/** 注視している天体（null＝地球） */
+	readonly focusId: string | null;
+	/** 寄りの総量（cam.zoom＋cam.spaceZoom）＝URL の fz= */
+	readonly totalZoom: number;
+	/** URL の f=・fz= から注視を戻す（太陽系圏の絵が読めた所で着く・null＝地球） */
+	restore(id: string | null, zTotal: number | null): void;
 	/** render() 毎（太陽系圏の出入り・注視の着地・戻り） */
 	frame(inSolar: boolean): void;
 	destroy(): void;
@@ -81,12 +90,37 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 			<button type="button" class="st-faster" style="${btn}" title="${t("Faster")}">▶▶</button></span>
 		<span class="st-speed" style="min-width:6em;text-align:center;opacity:.85"></span>
 		<input class="st-dt" type="datetime-local" min="1800-01-01T00:00" max="2049-12-31T23:59" step="60" title="${t("Set date & time (valid 1800–2050)")}" style="font:inherit;color:inherit;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.22);border-radius:5px;padding:1px 4px;color-scheme:dark">
-		<button type="button" class="st-now" style="${btn}" title="${t("Back to the present")}">${t("Now")}</button>`;
+		<button type="button" class="st-now" style="${btn}" title="${t("Back to the present")}">${t("Now")}</button>
+		<span class="st-scale" style="flex-basis:100%;display:flex;align-items:center;gap:6px;font-size:11px;opacity:.85"><span class="st-scale-bar" style="height:5px;border:1px solid #cdd6e6;border-top:0"></span><span class="st-scale-txt"></span></span>`;
 	const cardEl = document.createElement("div");
 	cardEl.id = "solar-card";
 	cardEl.style.cssText = box + ";display:none;padding:7px 10px 8px;max-width:min(320px,calc(100vw - 24px))";
+	// 天体の一覧（/solar/ の下段のチップ）＝押すとその天体へ。太陽は二段：初手は太陽系の全景、全景でもう一度押すと太陽の近景（押すたび行き来）。地球＝地球の軸へ戻る
+	const CHIPS = ["sun", "mercury", "venus", "earth", "moon", "mars", "jupiter", "saturn", "uranus", "neptune", "pluto"];
+	const chipsEl = document.createElement("div");
+	chipsEl.id = "solar-chips";
+	chipsEl.style.cssText = "display:none;flex-wrap:wrap;gap:4px;max-width:min(360px,calc(100vw - 24px))";
+	const chipBtn = btn + ";font-size:11px;padding:1px 7px;border-radius:10px;background:rgba(16,24,44,.62);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)";
+	let chipsLang = "";
+	function renderChips(): void {
+		const sky = d.solar(); if (!sky) return;
+		const k = CHIPS.map(id => sky.name(id)).join("|");
+		if (k !== chipsLang) {
+			chipsLang = k;
+			chipsEl.innerHTML = CHIPS.map(id => `<button type="button" data-id="${id}" style="${chipBtn}" title="${esc(id === "sun" ? t("Solar system view (press again for a close-up)") : t("Visit $1", sky.name(id)))}">${esc(sky.name(id))}</button>`).join("");
+			chipsEl.querySelectorAll<HTMLButtonElement>("button").forEach(b => b.onclick = () => chip(b.dataset.id!));
+		}
+		const on = focus === "sun" ? "sun" : focus ? (satById[focus]?.parent ?? focus) : "earth";   // 衛星を見ている間は親を灯す
+		chipsEl.querySelectorAll<HTMLButtonElement>("button").forEach(b => { const a = b.dataset.id === on; b.style.borderColor = a ? "rgba(150,180,255,.9)" : "rgba(255,255,255,.22)"; b.style.color = a ? "#fff" : "inherit"; });
+	}
+	function chip(id: string): void {
+		if (id === "earth") { release(); return; }
+		if (id === "sun") { const wide = !(focus === "sun" && sunWide); focusOn("sun", wide ? overviewZoom() : undefined); sunWide = wide; return; }
+		focusOn(id);
+	}
+	let sunWide = false;   // 太陽を全景（太陽系のホーム）で見ているか
 	const dock = dockStack(d.mapEl);
-	dock.append(timeEl, cardEl);   // ドックは下から積む＝時刻が下・札がその上
+	dock.append(timeEl, chipsEl, cardEl);   // ドックは下から積む＝時刻が下・一覧・札がその上
 	const q = <E extends HTMLElement>(s: string) => timeEl.querySelector<E>(s)!;
 	const dt = q<HTMLInputElement>(".st-dt");
 	let editing = false, dtShown = "";
@@ -98,7 +132,7 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 	dt.addEventListener("blur", () => editing = false);
 	dt.addEventListener("change", () => { const v = new Date(dt.value).getTime(); if (Number.isFinite(v)) clock.setTime(v); });
 	// 札と時刻の欄の上の操作は地図に渡さない（クリックが天体の当たり判定・ドラッグにならない）
-	for (const el of [timeEl, cardEl]) for (const ev of ["pointerdown", "wheel", "dblclick"]) el.addEventListener(ev, e => e.stopPropagation());
+	for (const el of [timeEl, cardEl, chipsEl]) for (const ev of ["pointerdown", "wheel", "dblclick"]) el.addEventListener(ev, e => e.stopPropagation());
 	const syncTime = (force = false) => {
 		if (!shown) return;
 		const now = performance.now(); if (!force && now - uiAt < 250) return; uiAt = now;
@@ -106,8 +140,28 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 		q(".st-play").textContent = clock.playing ? "❚❚" : "▶";
 		const v = fmtLocal(clock.time);
 		if (!editing && v !== dtShown) dt.value = dtShown = v;
-		renderCard();
+		renderCard(); renderChips(); renderScale();
 	};
+	// 距離の物差し（/solar/ と同じ 1-2-5）：注視点の奥行きで CSS 1 px が何 km か（camera.ts の camDist の式＝2^(zoom+spaceZoom)·256/(2π) px が地球半径 1 つ）。
+	// 単位は km→AU（0.05 AU＝750 万 km で切替）・横に光の到達時間
+	let scaleShown = "";
+	const nice125 = (x: number) => { const r = Math.pow(10, Math.floor(Math.log10(x))), m = x / r; return (m >= 5 ? 5 : m >= 2 ? 2 : 1) * r; };
+	const sig2 = (v: number) => v.toLocaleString(LANG, { maximumSignificantDigits: 2 });
+	function lightTime(au: number): string {
+		const sec = au * LIGHT_MIN_PER_AU * 60;
+		return sec < 90 ? t("$1 s", sig2(sec)) : sec < 5400 ? t("$1 min ##duration", sig2(sec / 60)) : sec < 172800 ? t("$1 h", sig2(sec / 3600)) : t("$1 days", sig2(sec / 86400));
+	}
+	function renderScale(): void {
+		const pxPerKm = Math.pow(2, cam.zoom + (cam.spaceZoom || 0)) * WORLD_PX / (2 * Math.PI * 6371);
+		const kmMax = 110 / pxPerKm;   // 物差しの最長 110 px
+		let au = nice125(kmMax / AU_KM), dist: string;
+		if (au < 0.05) { const km = nice125(kmMax); au = km / AU_KM; dist = t("$1 km ##scale", nfmt(km)); }
+		else dist = t("$1 AU", nfmt(au));
+		const txt = t("$1 · light $2", dist, lightTime(au)), w = (au * AU_KM * pxPerKm).toFixed(1);
+		if (txt + w === scaleShown) return;
+		scaleShown = txt + w;
+		q(".st-scale-txt").textContent = txt; q<HTMLElement>(".st-scale-bar").style.width = w + "px";
+	}
 	d.onTime(() => syncTime(true));
 	const liveTimer = setInterval(() => { if (shown) syncTime(true); }, 1000);   // 実時間でも分と距離が進む
 
@@ -118,8 +172,8 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 		let html: string;
 		if (!id) html = `<div style="opacity:.75">${esc(t("Click a planet, the Moon or the Sun to center the view on it and read about it"))}</div>`;
 		else {
-			const b = byId[id], date = clock.date, name = sky?.name(id) ?? id;
-			const p = bodyPos(id, date), e = bodyPos("earth", date);
+			const b = (byId[id] ?? satById[id]) as typeof byId[string] & { parent?: string; aKm?: number }, date = clock.date, name = sky?.name(id) ?? id;
+			const p = b.parent ? satPos(id, date) : bodyPos(id, date), e = bodyPos("earth", date);
 			const rSun = Math.hypot(p[0], p[1], p[2]), rE = Math.hypot(p[0] - e[0], p[1] - e[1], p[2] - e[2]);
 			const lm = rE * LIGHT_MIN_PER_AU;
 			const light = lm < 1.5 ? t("$1 s", nfmt(lm * 60, 0)) : t("$1 min ##duration", nfmt(lm, 1));
@@ -129,15 +183,17 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 			const rows = id === "sun" ? [t("Radius $1 km", nfmt(b.radiusKm)), t("Spectral type G2V"), t("Rotation ≈ 25 days (equator)")]
 				: [
 					b.note ? t(b.note) : "",
+					b.parent ? t("Moon of $1", sky?.name(b.parent) ?? b.parent) : "",
 					t("Radius $1 km", nfmt(b.radiusKm)),
+					b.parent ? t("From $1: $2 km", sky?.name(b.parent) ?? b.parent, nfmt(Math.round(b.aKm!))) : "",
 					id === "moon" ? t("From $1: $2 km", sky?.name("earth") ?? "Earth", nfmt(Math.round(rE * AU_KM))) : id !== "earth" ? t("From Earth $1 AU · light $2", nfmt(rE, 3), light) : "",
 					id !== "moon" ? t("From Sun $1 AU ($2)", nfmt(rSun, 3), far) : "",
-					b.rot.Wd < 0 ? t("Rotation $1 (retrograde)", rot) : t("Rotation $1", rot),
+					b.rot.Wd < 0 ? t("Rotation $1 (retrograde)", rot) : b.rotHours ? t("Rotation $1", rot) : "",
 					id !== "moon" && b.periodDays ? t("Orbit $1", orb) : "",
 				];
 			html = `<div style="display:flex;align-items:center;gap:8px"><b style="font-size:14px;color:#fff">${esc(name)}</b>`
 				+ `<button type="button" class="sc-close" style="margin-inline-start:auto;${btn};min-width:0;padding:0 6px" title="${esc(t("Back to Earth"))}" aria-label="${esc(t("Back to Earth"))}">×</button></div>`
-				+ `<div style="margin:3px 0 4px">${esc(ABOUT_T(id))}</div>`
+				+ (ABOUT_T(id) ? `<div style="margin:3px 0 4px">${esc(ABOUT_T(id))}</div>` : "")
 				+ rows.filter(Boolean).map(r => `<div style="font-size:11px;opacity:.82">${esc(r)}</div>`).join("");
 		}
 		if (html === infoKey) return;
@@ -147,28 +203,43 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 	}
 
 	// ---- 注視 ----
-	// その天体が画面に収まる寄りの上限（注視点からの距離＝半径の 4 倍）。camera.ts の camDist＝(2π/(2^z·256·dpr))·(H/2)/tan(fovy/2) の逆
-	function capFor(id: string): number {
-		const b = byId[id], R = b.radiusKm / 6371 * (b.ring ? b.ring.outer : 1), dpr = cam.dpr || 1, fovy = cam.fovy || 50 * Math.PI / 180;
-		const z = Math.log2(2 * Math.PI * (d.size.h / 2) / (Math.tan(fovy / 2) * WORLD_PX * dpr * R * 4));
-		return Math.min(ZOOM_CAP, z);
+	// 注視点からの距離（単位＝地球半径）→ 寄りの総量（cam.zoom＋cam.spaceZoom）。camera.ts の camDist＝(2π/(2^z·256·dpr))·(H/2)/tan(fovy/2)/2^spaceZoom の逆
+	function zoomForDist(dist: number): number {
+		const dpr = cam.dpr || 1, fovy = cam.fovy || 50 * Math.PI / 180;
+		return Math.log2(2 * Math.PI * (d.size.h / 2) / (Math.tan(fovy / 2) * WORLD_PX * dpr * dist));
 	}
-	function focusOn(id: string): void {
+	// 着いた時の寄り＝天体（土星は環）の半径の 4 倍の距離（画面に余白ごと収まる）
+	const arriveZoom = (id: string): number => { const b = byId[id] ?? satById[id]; return zoomForDist(b.radiusKm / 6371 * ((b as { ring?: { outer: number } }).ring?.outer ?? 1) * 4); };
+	// 寄りの上限＝天体が画面の 95% を占める所（/solar/ の focusMinDist と同じ：見かけの半角 tanθ=t の距離 d = R·√(1+t²)/t・縦長の画面は横幅で）
+	function maxZoomFor(id: string): number {
+		const R = (byId[id] ?? satById[id]).radiusKm / 6371, fovy = cam.fovy || 50 * Math.PI / 180;
+		const t = Math.tan(fovy / 2) * Math.min(1, d.size.w / Math.max(1, d.size.h)) * 0.95;
+		return zoomForDist(R * Math.sqrt(1 + t * t) / t);
+	}
+	// 寄りの総量を cam.zoom（地球の段・SPACE_BASE まで）と cam.spaceZoom に分けて置く（core input の setZ と同じ分け方）
+	function setTotal(z: number): void { cam.zoom = Math.min(z, SPACE_BASE); cam.spaceZoom = Math.max(0, z - SPACE_BASE); }
+	let approach: { z0: number; z1: number; t0: number } | null = null;   // 着くまでの寄り（cam.zoom＋spaceZoom を 1.5 秒で滑らかに）
+	// 全景（太陽系のホーム）の寄り＝海王星の軌道（30 AU）が画面に収まる距離
+	const overviewZoom = (): number => { const fovy = cam.fovy || 50 * Math.PI / 180; return zoomForDist(32 * AU_KM / 6371 / Math.tan(fovy / 2)); };
+	function focusOn(id: string, zTotal?: number, instant = false): void {
 		const sky = d.solar(); if (!sky) return;
 		if (id === "earth") { release(); return; }
 		if (!saved) saved = { mode: d.elev.mode, fixed: d.elev.fixed, maxZoom: d.getMaxZoom() };
 		returning = false;
 		focus = id; sky.focus = id;
-		const cap = capFor(id);
-		d.setMaxZoom(cap);
-		fol = d.follow(ms => sky.targetOf(id, ms), { zoom: cap, lerp: 0.12, stopOnGesture: false });
+		d.setMaxZoom(maxZoomFor(id));
+		if (id !== "sun") sunWide = false;
+		const z1 = Math.min(zTotal ?? arriveZoom(id), maxZoomFor(id));
+		approach = instant ? null : { z0: cam.zoom + (cam.spaceZoom || 0), z1, t0: performance.now() };
+		if (instant) setTotal(z1);
+		fol = d.follow(ms => sky.targetOf(id, ms), { lerp: instant ? 1 : 0.12, stopOnGesture: false });
 		t0 = performance.now();
 		cam.pitch = 0.3;   // 傾き 0＝地球から望遠鏡で見た向き（targetOf）。少し斜めから＝立体に見える
 		infoKey = ""; renderCard(); d.requestDraw();
 	}
 	function release(): void {
 		if (!focus && !returning) return;
-		fol = null; d.unfollow();
+		fol = null; d.unfollow(); approach = null; sunWide = false;
 		focus = null; const sky = d.solar(); if (sky) sky.focus = null;
 		returning = !!saved;
 		infoKey = ""; renderCard(); d.requestDraw();
@@ -177,15 +248,23 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 		if (inSolar !== shown) {
 			shown = inSolar;
 			timeEl.style.display = inSolar ? "flex" : "none";
+			chipsEl.style.display = inSolar ? "flex" : "none";
 			cardEl.style.display = inSolar ? "block" : "none";
 			if (inSolar) { d.posEl.style.display = "none"; syncTime(true); }
 			else if (focus) release();
 		}
+		if (pending && shown && d.solar()) { const p = pending; pending = null; focusOn(p.id, p.z ?? undefined, true); }   // URL の f=・fz=（開いた時・貼り替え）
 		if (focus && d.flying()) release();   // 地図の飛行（検索・ボタン）が来た＝注視をやめて飛行に任せる
+		if (approach) {   // 着くまでの寄り（地球の段は SPACE_BASE まで・その先は spaceZoom）
+			const k = Math.min(1, (performance.now() - approach.t0) / 1500), e = 1 - Math.pow(1 - k, 3);
+			setTotal(approach.z0 + (approach.z1 - approach.z0) * e); d.onMove(); d.requestDraw();
+			if (k >= 1) approach = null;
+		}
 		if (focus && fol && performance.now() - t0 > 1500 && fol.lerp < 1) { fol.lerp = 1; fol.zoom = null; }   // 着いた＝以後は天体にぴったり付いて行く・寄りは人に返す
 		if (returning && saved) {   // 地球へ戻る＝注視点の高さを滑らかに 0 へ
 			const f = d.elev.fixed ?? 0, nf = f * 0.85;
-			if (Math.abs(nf) > 1e5) { d.elev.mode = nf; d.elev.fixed = nf; d.syncCenterAlt(); d.onMove(); d.requestDraw(); }
+			if (cam.spaceZoom) cam.spaceZoom = cam.spaceZoom > 0.02 ? cam.spaceZoom * 0.85 : 0;   // 寄りの上乗せも一緒に解く
+			if (Math.abs(nf) > 1e5 || cam.spaceZoom) { d.elev.mode = nf; d.elev.fixed = nf; d.syncCenterAlt(); d.onMove(); d.requestDraw(); }
 			else {
 				d.elev.mode = saved.mode; d.elev.fixed = saved.fixed;
 				cam.centerAlt = saved.fixed ?? 0;
@@ -204,9 +283,28 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 		focusOn(id);
 		return true;
 	}
+	// キー（/solar/ と同じ）：Space＝再生/停止・, .＝遅く/速く・Home＝太陽系の全景・Esc＝地球へ戻る・C＝星座。矢印・+/− は地図の入力（注視中は天体のまわりを回る・寄る）
+	const keyAbort = new AbortController();
+	window.addEventListener("keydown", e => {
+		if (!shown || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+		const tg = e.target as HTMLElement | null;
+		if (tg && (tg.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName) || (tg.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")))) return;
+		if (e.key === " ") clock.toggle();
+		else if (e.key === ",") clock.slower();
+		else if (e.key === ".") clock.faster();
+		else if (e.key === "Home") { focusOn("sun", overviewZoom()); sunWide = true; }
+		else if (e.key === "Escape" && (focus || returning)) release();
+		else if ((e.key === "c" || e.key === "C") && d.toggleConstellations) d.toggleConstellations();
+		else return;
+		e.preventDefault();
+	}, { signal: keyAbort.signal });
+	let pending: { id: string; z: number | null } | null = null;
 	return {
 		get active() { return !!focus; },
+		get focusId() { return focus; },
+		get totalZoom() { return cam.zoom + (cam.spaceZoom || 0); },
 		click, frame, focusOn: id => id && id !== "earth" ? focusOn(id) : release(),
-		destroy() { clearInterval(liveTimer); timeEl.remove(); cardEl.remove(); },
+		restore(id, z) { if (!id || id === "earth") { pending = null; if (focus) release(); return; } if (!(byId[id] ?? satById[id])) return; pending = { id, z }; d.requestDraw(); },
+		destroy() { clearInterval(liveTimer); keyAbort.abort(); timeEl.remove(); chipsEl.remove(); cardEl.remove(); },
 	};
 }

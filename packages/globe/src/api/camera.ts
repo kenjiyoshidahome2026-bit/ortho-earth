@@ -79,6 +79,7 @@ export function installCamera(map: Installing<CameraApi, "__clouds">, live: Came
 			} catch (e) { console.error("[map.setCameraUpdate]", e); }
 		}
 		if (cam.zoom > live.zoomMaxCur) cam.zoom = live.zoomMaxCur;
+		if (cam.spaceZoom && cam.zoom + cam.spaceZoom > live.zoomMaxCur) cam.spaceZoom = Math.max(0, live.zoomMaxCur - cam.zoom);   // 宙の的への寄りの上乗せ（太陽系圏の注視）も同じ上限で締める
 		if (cam.pitch < live.minPitchCur) cam.pitch = live.minPitchCur;   // 最小チルト（setMinPitch・B6）
 		if (!live.camBounds) return;
 		const [w, s, e, n] = live.camBounds;
