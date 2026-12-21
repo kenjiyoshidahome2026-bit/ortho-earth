@@ -297,6 +297,20 @@ EqualTiles はベクタと標高が同じ番地＝タイルを組む時に高さ
 - 焼き器・束ね器・符号化器は `HPX_AUTHALIC=1 ORTHO_ELLIPSOID=Moon` で動かす（目録の `lat`・`ellipsoid` と突き合わせる）。
 - クレジット：NASA LRO LOLA Team・JAXA SELENE/Kaguya Team（SLDEM2015, Barker et al. 2016）・Barker et al. 2023（PSJ 4:183）・NASA SVS / LROC（NASA/GSFC/ASU）。
 
+## 11. 火星の束（2026-12-22・IAU 2015 の楕円体 3396.19／3376.20 km・`ellipsoid: "MARS"`）
+本人（2026-12-22）「火星の HEALPix も揃えよう」「月と同じやり方で」。地球と同じ束の形・同じ読み口。火星は球でない（扁平率 1/169.89）＝等積緯度の級数を持つ（`HPX_AUTH_COEFS.MARS`・定義の式を 40 桁でフーリエ展開・4 項で 0.3 µm）。
+
+| 束 | 段 | 元 | 焼き手 |
+|---|---|---|---|
+| 標高（hpxd 版 3） | タイル Norder 1/3/5・512 px＝画素 order 14（約 212 m）・刻み 16/4/1 m | USGS MOLA＋HRSC Blended DEM 200 m v2（Fergason et al. 2018・アレオイドからの高さ） | `bake-healpix-mars-dem.py` → `encode-healpix-dem-step.mjs` → `pack-healpix-pmtiles.mjs` |
+| 色（WebP） | タイル Norder 0–6・256 px＝画素 order 14（約 212 m） | USGS Viking MDIM 2.1 Colorized 232 m（影は焼き込み） | `bake-healpix-mars-color.py` → `pack-healpix-pmtiles.mjs` |
+
+- 元は惑星中心緯度ψ（球 3396.19 km の正距円筒）＝焼き器が z → 等積緯度 → 測地緯度 φ → tanψ＝(b/a)² tanφ と直して引く（差は最大 0.34°≈20 km）。
+- 高さはアレオイド（MOLA の重力の面）からのまま＝火星の図の「標高」と同じ値。楕円体の上に置くので、形はアレオイドと楕円体の差（km 級）だけずれる。
+- 面ごとに焼いて Hugging Face に上げる：`bake-healpix-mars-faces.sh <data> <work>`（Kenji「各面、作ると同時に HF に上げていきましょう」）。index.json は 12 面そろってから最後。
+- 焼き器・束ね器・符号化器は `HPX_AUTHALIC=1 ORTHO_ELLIPSOID=MARS` で動かす。
+- クレジット・使用条件：MOLA（NASA/GSFC・CC0）・HRSC（ESA/DLR/FU Berlin・CC BY-SA 3.0 IGO＝標高の束も BY-SA）・Viking（NASA/JPL・USGS・NASA Ames の色付け・パブリックドメイン）。
+
 ## 4. 轍
 
 - 面の縁・隅ちょうどの点（例：経度 90°・緯度 0°）は、どちらのセルに入るかが丸めで決まる＝healpy と 1 つ隣になる事がある（どちらも正しい）。検定の基準値からは外してある。

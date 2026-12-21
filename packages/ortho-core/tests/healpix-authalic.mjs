@@ -19,7 +19,7 @@ ok(!hpxIsAuthalic() && hpxLatMode() === "geodetic", "既定の版は geodetic（
 ok(hpxEllipsoid() === "WGS84" && HPX_AUTH_FWD === HPX_AUTH_COEFS.WGS84.fwd, "既定の楕円体は WGS84（ORTHO_ELLIPSOID が無い時）");
 
 // ⑦ 楕円体ごとの係数（WGS84・GRS80）＝それぞれの楕円体の定義の式と同じ・2 つの差は地面で 1 mm 未満（2026-12-20・GRS80 も選べる）
-for (const name of ["WGS84", "GRS80"]) {
+for (const name of ["WGS84", "GRS80", "MARS"]) {
 	const { f } = ELLIPSOIDS[name], e2 = f * (2 - f), e = Math.sqrt(e2), qq = s => (1 - e2) * (s / (1 - e2 * s * s) + Math.atanh(e * s) / e), qp = qq(1), c = HPX_AUTH_COEFS[name];
 	const sr = (k, a) => a + k[0] * Math.sin(2 * a) + k[1] * Math.sin(4 * a) + k[2] * Math.sin(6 * a) + k[3] * Math.sin(8 * a);
 	let w = 0, wr = 0;
@@ -46,6 +46,25 @@ for (const name of ["WGS84", "GRS80"]) {
 	ok(parseEllipsoidName("moon") === "MOON" && parseEllipsoidName("IAU Moon 2015") === "MOON", "月の名前の書き方");
 	let threw = false; try { execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(new URL("../src/ellipsoid.ts", import.meta.url).href)})`], { env: { ...process.env, ORTHO_ELLIPSOID: "bessel" }, stdio: "pipe" }); } catch { threw = true; }
 	ok(threw, "知らない楕円体の名前は止める");
+}
+
+// ⑨ 火星（2026-12-22・ORTHO_ELLIPSOID=MARS）＝IAU 2015 の楕円体（3396.19／3376.20 km）・等積緯度の級数は ⑦ で定義と突き合わせ済み・地球や月の束とは混ぜない
+{
+	const M = ELLIPSOIDS.MARS;
+	ok(M.a === 3396190 && Math.abs(M.b - 3376200) < 1e-6 && Math.abs(1 / M.f - 169.8944472236118) < 1e-9, `MARS＝赤道 3396.19 km・極 ${M.b.toFixed(3)} m・1/f ${(1 / M.f).toFixed(6)}`);
+	ok(parseEllipsoidName("mars") === "MARS" && parseEllipsoidName("IAU Mars 2015") === "MARS", "火星の名前の書き方");
+	const src = new URL("../src/", import.meta.url).href;
+	const out = execFileSync(process.execPath, ["--input-type=module", "-e", `
+		import { hpxEllipsoid, hpxLatMode, hpxLatMismatch, HPX_AUTH_FWD, HPX_AUTH_COEFS } from ${JSON.stringify(src + "healpix.ts")};
+		import { ELL_AXIS_RATIO, BODY_MEAN_R_M, BODY_CIRC_M } from ${JSON.stringify(src + "ellipsoid.ts")};
+		console.log(JSON.stringify([hpxEllipsoid(), hpxLatMode(), ELL_AXIS_RATIO, HPX_AUTH_FWD === HPX_AUTH_COEFS.MARS.fwd, BODY_MEAN_R_M, BODY_CIRC_M,
+			hpxLatMismatch("authalic", "MARS"), hpxLatMismatch("geodetic", "MARS"), hpxLatMismatch("authalic", "WGS84"), hpxLatMismatch("authalic", "MOON")]));`],
+		{ env: { ...process.env, ORTHO_ELLIPSOID: "MARS", HPX_AUTHALIC: "1" }, stdio: ["ignore", "pipe", "inherit"] }).toString();
+	const [name, mode, ratio, coef, meanR, circ, okA, geo, earth, moon] = JSON.parse(out);
+	ok(name === "MARS" && mode === "authalic" && Math.abs(ratio - 3376200 / 3396190) < 1e-15 && coef, "ORTHO_ELLIPSOID=MARS HPX_AUTHALIC=1：火星の係数・b/a・目録は authalic");
+	ok(meanR === 3389500 && Math.abs(circ - 2 * Math.PI * 3396190) < 1e-6, "火星の平均半径 3389.5 km・赤道一周＝2πa");
+	ok(okA === null && /geodetic latitude/.test(geo ?? "") && /on WGS84 but this build reads MARS/.test(earth ?? "") && /on MOON but this build reads MARS/.test(moon ?? ""), "火星の頁は火星の authalic の束だけ読む（地球・月・geodetic の束は止める）");
+	ok(/on MARS but this build reads WGS84/.test(hpxLatMismatch("authalic", "MARS") ?? ""), "地球の頁は火星の束を読まない");
 }
 
 // ⑧ 月の球（2026-12-21・ORTHO_ELLIPSOID=MOON）＝半径 1737.4 km・扁平率 0・等積緯度＝測地緯度・目録は authalic・地球の束とは混ぜない
