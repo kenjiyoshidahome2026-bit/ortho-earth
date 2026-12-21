@@ -4,7 +4,7 @@
 // セルは経緯度の格子点（row0＝北）＝terrain.ts の約束。段は「標本の間隔（m）を満たす、束に在る段」＝束の目録の定義から選ぶ（hpxDemOrderFor・2026-12-16）。
 import { sharedHpxDem, hpxDemOrderFor, hpxDemPixelM, hpxDemMPerPxOfZoom, type HpxDem, type HpxDemIndex } from "./hpxdem.ts";
 import type { DemCell, DemSource, DemSpec } from "../dem-src.ts";
-import { BODY_CIRC_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
+import { BODY_CIRC_M, BODY_A_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 
 export interface HpxDemSpecInput { type: "equaltiles-dem"; url: string; dtm?: boolean; bounds?: number[] | null; /** これより細かい段を使わない（確かめ用：9 にすると日本の Norder 10 を読まない） */ maxOrder?: number | null; lowMem?: boolean; /** 地形のセルに使う段を飛び飛びにする（中抜き・例 [4, 7, 10]＝要る段以下で最も細かい物へ丸める＝寄り引きで同じタイルを使い回す・2026-12-09 確かめ用） */ levels?: number[] | null; /** 地形のセルの段を何段粗くするか（確かめ用） */ coarser?: number; [k: string]: unknown }
 
@@ -36,7 +36,7 @@ export function createHpxDemSource(spec0: HpxDemSpecInput, opts: { dem?: HpxDem 
 			// 段＝標本の間隔（度→m）を満たす、束に在る段のうち最も粗い段（2026-12-16 Kenji「決め打ちで読んでるのがいけない」）。
 			// 前＝「10° は Norder 4」の決め打ちに「5° 以上は 2 倍粗く」「demcoarse で 1 段粗く」「束に無い段は親」を重ね、10° のセルが Norder 1（富士山 2,305 m）まで落ちていた。
 			// coarser（?demcoarse=N）＝欲しい細かさを 2^N 倍に粗く頼む・levels（?demlv=）＝その中の段だけを使う（どちらも確かめ用の旗・既定は無し）
-			let k = hpxDemOrderFor(ix, d * 111319.49079327357 * 2 ** coarser);
+			let k = hpxDemOrderFor(ix, d * (BODY_A_M === 6378137 ? 111319.49079327357 : BODY_A_M * Math.PI / 180) * 2 ** coarser);
 			if (levels.length) { const ok = levels.filter(l => l <= k && hpxDemOrderFor(ix, hpxDemPixelM(l, i.width)) === l); if (ok.length) k = ok[ok.length - 1]; }
 			const { data } = await dem.sample(lons, lats, { order: k, sea: true });   // 負値（海底・海面下の陸）は通す＝0 へ寄せるかは terrain（seafloor／negative）が決める
 			return { data, width: N, height: N, lng: lng0, lat: lat0, range, source: "dem-equaltiles", valid: 1 };

@@ -248,4 +248,32 @@ for (const bad of [null, {}, { format: "webp", minOrder: 0, maxOrder: 1, width: 
 		ok(a.order === TOP && at.size <= 1, `窓 ${lon},${lat} 幅 ${span}°＝段 ${TOP} の取得は 1 往復（${at.size}）`);
 	}
 }
+// ⑨冠の面どうしの境（北の 0〜3・南の 8〜11 が子午線で接する）＝縁の勾配（GPU の陰影の絵と同じ式）が、面の中の縁と同じくらい当たる。
+//   隣の面の画素の格子が折れているのに外の 1 周の角を中央差分に使うと、境に沿って勾配が外れ、陰影に細い筋が出た（2026-12-21 月）
+{
+	const { hpxCtlTri } = await import("../src/elevation/hpxdem.ts");
+	const d = open(TOP), R0 = 6371008.8, MD = 111319.49079327357;   // patch の 1° の m（地球）・f は m の単位の合成の高さ
+	const edgeErr = async (lon, lat, side) => {
+		const p = await d.patch(TOP, lonLatToNest(lon, lat, TOP), 1), FN = p.hfN, FP = FN + 2, m = FN - 1, C = p.ctlN, cs = C - 1;
+		const hAt = (i, j) => p.hfBase + p.hfStep * p.hf[(Math.min(Math.max(j, -1), FN) + 1) * FP + Math.min(Math.max(i, -1), FN) + 1];
+		const ctl = (a, b) => [p.ctl[(b * C + a) * 2], p.ctl[(b * C + a) * 2 + 1]];
+		const pos = (u, v) => { const x = Math.min(Math.max(u, 0), 1) * cs, y = Math.min(Math.max(v, 0), 1) * cs, i = Math.min(Math.floor(x), cs - 1), j = Math.min(Math.floor(y), cs - 1), q = [ctl(i, j), ctl(i + 1, j), ctl(i, j + 1), ctl(i + 1, j + 1)];
+			return [0, 1].map(k => hpxCtlTri(q[0][k], q[1][k], q[2][k], q[3][k], x - i, y - j)); };
+		const grad = (x, y) => { const hx = (hAt(x + 1, y) - hAt(x - 1, y)) / 2, hy = (hAt(x, y + 1) - hAt(x, y - 1)) / 2, x0 = Math.max(x - 1, 0), x1 = Math.min(x + 1, m), y0 = Math.max(y - 1, 0), y1 = Math.min(y + 1, m);
+			const pA = pos(x0 / m, y / m), pB = pos(x1 / m, y / m), pP = pos(x / m, y0 / m), pQ = pos(x / m, y1 / m), cl = Math.cos((p.origin[1] + (pA[1] + pB[1]) / 2) * D2R);
+			const ex = (pB[0] - pA[0]) * cl * MD / (x1 - x0), nx = (pB[1] - pA[1]) * MD / (x1 - x0), ey = (pQ[0] - pP[0]) * cl * MD / (y1 - y0), ny = (pQ[1] - pP[1]) * MD / (y1 - y0), det = ex * ny - ey * nx;
+			return [(hx * ny - hy * nx) / det, (hy * ex - hx * ey) / det]; };
+		let worst = 0;
+		for (let k = 2; k <= m - 2; k++) {
+			const [x, y] = side === "x" ? [m, k] : [k, m], g = grad(x, y), ll = pos(x / m, y / m), lo = p.origin[0] + ll[0], la = p.origin[1] + ll[1], e = 1e-3;
+			const tE = (f(lo + e, la) - f(lo - e, la)) / (2 * e * MD * Math.cos(la * D2R)), tN = (f(lo, la + e) - f(lo, la - e)) / (2 * e * MD);
+			worst = Math.max(worst, Math.hypot(g[0] - tE, g[1] - tN));
+		}
+		return worst;
+	};
+	void R0;
+	// 冠の境：面 0 の x の縁（経度 90°・面 1 と接する）・面 0 の y の縁（経度 0°・面 3）。面の中の縁＝同じ面のタイルどうし
+	const kinkX = await edgeErr(89.5, 60, "x"), kinkY = await edgeErr(0.5, 60, "y"), inner = Math.max(await edgeErr(60, 60, "x"), await edgeErr(30, 60, "y"));
+	ok(kinkX < inner * 2 && kinkY < inner * 2, `冠の面どうしの境の縁の勾配の外れ（${kinkX.toExponential(2)}・${kinkY.toExponential(2)}）が面の中の縁（${inner.toExponential(2)}）の 2 倍より小さい`);
+}
 process.exit(fails ? 1 : 0);
