@@ -73,7 +73,7 @@ import { createColorReliefProvider, reliefRamp } from "./colorrelief.ts";
 import { createDemTiles, createHpxDemTiles, createHpxNativeDemTiles } from "./demtiles.ts";   // raster-dem のタイルの在庫＝source ごとに 1 つ（hillshade と color-relief が共有・#114 段 3）   // MapLibre の color-relief 層（標高の段彩・#114）＝hillshade と同じ port プロバイダ
 import { createCustomGL } from "./gadgets/customgl.ts";   // MapLibre の custom 層（main の透明な WebGL2 canvas・mainMatrix＝メルカトル→クリップ・公式例の門 4 巡目）   // MapLibre の hillshade 層（raster-dem→陰影の画像タイル・公式例の門 3 巡目）   // 世界帯に Equal Earth と同じ中身（opts.worldContent・2026-09-24）   // gint（知性の層）＝単一スロット・多層・admin0・bake-ahead・ドレープ・fid 塗り（同）
 import { createClock, fmtUTC } from "@ortho-earth/ephem/clock";
-import { createSolarFocus } from "./sky/solar-focus.ts";
+import { createSolarFocus, SPACE_BASE } from "./sky/solar-focus.ts";
 import type { SolarFocus } from "./sky/solar-focus.ts";
 import { createSkyTheater } from "./sky/theater.ts";   // 星空劇場（z<4）＝星・惑星・月・星座・日時計・太陽系圏との交代（同）
 import { isOomMessage, lossStep, crashMarker, clearMarker, safeMemBoot, oomBurst, SAFE_KEY } from "./boot/gpufail.ts";   // メモリ不足・GPU 喪失の裁き（2026-11-18）
@@ -1276,6 +1276,7 @@ renderWorker.onmessage = e => {
 	if (d.type === "dlApplied") return onSceneApplied(d.slot, d.sig);   // multi_draw の ack＝renderer が draw list を適用した瞬間（＝画面に載った）
 	if (d.type === "overlayPickResult") { const f = pickWait.get(d.seq); pickWait.delete(d.seq); f?.(d.hits || []); return; }   // 統一 picking（PR-1）の答え
 	if (d.type === "overlayEvent") return overlays.get(d.name)?.onmessage?.(d.data);   // 同一フレームのオーバーレイ → main（hit 矩形・画素の返送など）
+	if (d.type === "overlayStage" && d.name === "solarbodies") { solarGpuReady = d.stage === "gpu-ready"; requestDraw(); }   // 太陽系圏の 3D の球が描ける（失敗＝2D のまま）
 	if (d.type === "overlayStage") { ((dbgHost.__overlay ??= {}) as Record<string, unknown>)[d.name] = d; if (d.stage === "failed") console.error("[overlay]", d.name, "failed:", d.error, d.url); return; }   // 読み込み段階（importing/imported/ready/failed）＝沈黙故障の診断
 	if (d.type === "gpuFallback") { gpuInitFail = d.why || "init"; dbgHost.__gpuFallback = gpuInitFail; noteGpuFallback(gpuInitFail); console.warn(`[boot] WebGPU fallback active = WebGL2 (reason=${gpuInitFail}, this boot only = retry on next reload)`); diagHud && diagHud("gpu fallback", gpuInitFail); emitError("webgpu-fallback", gpuInitFail); return; }
 	if (d.type === "bootMark") { BOOT["w:" + d.k] = d.t - performance.timeOrigin; return; }   // 起動の時間割の遅れて来た印（frame1 の後に届いた最初のタイルなど）
@@ -1492,7 +1493,8 @@ function attrHTMLOf(zone: string | null) {
 	const head = pmSrc ? pmSrc + "・" : "";
 	const body = zone === "region" ? ((pmSrc ? t("Source: $1", pmSrc) + rasTail + tail : (attrRegionHTML ?? attributionHTML(REGION_ATTR)) + rasTail))
 		: zone === "world" ? t("Source: $1", head + worldSrc) + rasTail + tail
-		: t("Source: $1", head + A("https://github.com/ofrohn/d3-celestial", "d3-celestial") + "・" + worldSrc) + rasTail + tail;   // sky＝星図が先頭（星空劇場の主役）
+		: t("Source: $1", head + A("https://github.com/ofrohn/d3-celestial", "d3-celestial") + "・" + worldSrc
+			+ (solarOff ? "" : "・" + A("https://www.solarsystemscope.com/textures/", "Solar System Scope (CC BY 4.0)") + "・NASA/JHUAPL/SwRI")) + rasTail + tail;   // sky＝星図が先頭（星空劇場の主役）・太陽系圏の天体の表面の絵（3D の球・sky/solar-bodies-gpu.ts）
 	return body + (gSrcText ? `<div class="g-src">${String(gSrcText).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as Record<string, string>)[c])}</div>` : "");   // ?g= の出所（#176・圏の書き直しでも残す）
 }
 const attrTextNow: GlobeScope["attrTextNow"] = () => { const d = document.createElement("div"); d.innerHTML = attrHTMLOf(attrZoneNow()).replace(/<br\s*\/?>/gi, "\n"); return d.textContent.split("\n").map(x => x.trim()).filter(Boolean); };
@@ -2026,6 +2028,7 @@ const viewHash: GlobeScope["viewHash"] = () => {
 	// 時計＝実時間なら書かない（開いた人の「今」）。止めた・早送り・過去未来＝t=（UTC）と s=（段）＝solar と同じ書式
 	if (!clock.isLive()) extras.push("t=" + fmtUTC(clock.time));
 	if (clock.step !== 1) extras.push("s=" + clock.step);
+	if (solarFocus?.focusId) extras.push("f=" + solarFocus.focusId, "fz=" + solarFocus.totalZoom.toFixed(2));   // 太陽系圏の注視（/solar/ の f=・d= に当たる）
 	return buildViewHash(cam, extras);
 };
 const saveView: GlobeScope["saveView"] = () => { saveCam(); if (URL_OWN && (ownMapEl || opts.urlHash)) try { history.replaceState(null, "", viewHash()); } catch { /* file:// 等 */ } };   // 埋め込み（target 指定）ではホストページの URL を書かない（1.0.4〜・opts.urlHash=true で従来どおり）
@@ -2179,7 +2182,19 @@ async function loadLakes() {
 }
 dbgHost.__lakes = () => lakesState;   // 検証フック（t-world）：0=未 1=着手 2=搭載済
 
-let solarFocus: SolarFocus | null = null;   // 太陽系圏の操作盤（天体の注視・説明・時刻）＝map の口が揃った後（installCamera の下）で作る
+// 太陽系圏の天体の 3D の球（render worker のオーバーレイ "solarbodies"・WebGPU の時だけ）。初めて太陽系圏に入った時に作る。
+// 作れた（gpu-ready）＝2D の絵（solarsky.ts）は大きく見える天体の円盤を 3D に任せる（sky.solar.gpu）
+let solarBodiesOv: OverlayHandle | null = null, solarBodiesKey = "";
+let solarGpuReady = false;
+function solarBodies3D(inSolar: boolean): void {
+	if (inSolar && !solarBodiesOv && renderBackend === "webgpu") solarBodiesOv = map.overlay({ builtin: "solarbodies" }, { name: "solarbodies" });
+	if (sky.solar) sky.solar.gpu = solarGpuReady;
+	if (!solarBodiesOv) return;
+	const st = { on: inSolar, focus: sky.solar?.focus ?? null }, k = JSON.stringify(st);
+	if (k !== solarBodiesKey) { solarBodiesKey = k; solarBodiesOv.post(st); }
+}
+let solarFocus: SolarFocus | null = null;
+let pendingSolarView: ParsedView | null = null;   // 操作盤ができる前に読んだ URL の f=・fz=   // 太陽系圏の操作盤（天体の注視・説明・時刻）＝map の口が揃った後（installCamera の下）で作る
 // --- 星空劇場＝sky/theater.js（星・惑星・月・星座・黄道/天の赤道・日時計・太陽系圏との交代）。ここは配線だけ。
 const sky = createSkyTheater({ mapEl, renderer, dpr, cam, STARSKY_Z, solarOff, now: () => clock.time, stars: opts.stars, sky: opts.sky, get printHold() { return printHold; }, saveView: () => saveView(), requestDraw: requestDraw });
 // 時計の状態が変わった（段・日時・今へ戻る・範囲の端で停止・URL の読み込み）＝worker へ基準・空と惑星・URL・map.on("time")
@@ -2265,6 +2280,7 @@ const input: GlobeScope["input"] = createInput({
 	blocked: () => modalOpen(mapEl) || !isKeyOwner(mapEl) || opts.keyboard === false || (typeof opts.keyboard === "function" && !opts.keyboard()),   // !isKeyOwner＝頁の別の地図がキーの持ち主（#173 段 3）
 	onGesture: () => { flightCtl.cancel(); if (followSt?.stopOnGesture) followSt = null; },
 	spacePivot: () => !!solarFocus?.active,   // 太陽系圏で天体を注視中＝ドラッグはその天体のまわりを回る
+	spaceBase: () => solarFocus?.active ? SPACE_BASE : null,   // 注視中の寄り＝地球の段は SPACE_BASE まで・その先は cam.spaceZoom（月や惑星の表面近くまで）
 	onClick: dbgHost.__mapClickAt = (x: number, y: number) => {   // __mapClickAt＝検証窓（画面のクリックと同じ処理を CDP・検定から・#113 段 4）
 		if (measureClick) return measureClick(x, y);   // 測距モード＝クリックは頂点追加へ（識別/星座は止める）
 		if (profileClick) return profileClick(x, y);   // 断面図モード＝クリックは経路の頂点追加へ（同上）
@@ -2755,6 +2771,7 @@ function applyView(v: ParsedView | null, { fly = false, glide = false, jump = fa
 	if (!v) return false;
 	applyViewLayers(v);                                                        // 1) l=（チップ）＝先に反映
 	if (v.time || v.speed != null) clock.fromParams(clockParamsOf(v));   // 時計（t=/s=・#42）＝貼り替え・台本のビューが時刻を持つ時だけ（無ければ今の時計のまま）
+	if (solarFocus && !fly) solarFocus.restore(v.focus ?? null, v.focusZoom ?? null); else if (!fly) pendingSolarView = v;   // 太陽系圏の注視（f=・fz=）＝太陽系圏の絵が読めた所で着く
 	if (!themeFixed && v.theme && v.theme !== themeName) switchTheme(v.theme);  // 2) c=（テーマ生き替え・switchThemeはURLを書かない＝ここで束ねる）
 	if (fly && !jump) { cam.roll = Number.isFinite(v.roll) ? v.roll : 0; (glide ? flightCtl.glideTo : flyTo)(wrapLon(v.lon), v.lat, v.zoom, v.pitch * R2D, v.bearing * R2D); }   // 3a) フライト（離陸＝現視点のまま animate・roll は飛行が補間しない＝離陸で書く）
 	else { if (jump) flightCtl.cancel(); applyCamView(v); onMove(); }          // 3b) 即時＝カメラ直書き（jump／hashchange貼付け）
@@ -2860,7 +2877,8 @@ function render() {
 		}
 	}
 	sky.solarFrame(size.w, size.h);
-	solarFocus?.frame(!solarOff && cam.zoom < 1 && !!sky.solar);   // 太陽系圏の操作盤（天体の注視・説明・時刻）   // 太陽系圏（z<1）＝solarsky.js の遅延ロード・実位置の惑星・ドーム惑星/星座注記との交代（sky/theater.js）
+	solarFocus?.frame(!solarOff && cam.zoom < 1 && !!sky.solar);
+	solarBodies3D(!solarOff && cam.zoom < 1 && !!sky.solar);   // 大きく見える天体＝3D の球（WebGPU・sky/solar-bodies-gpu.ts）   // 太陽系圏の操作盤（天体の注視・説明・時刻）   // 太陽系圏（z<1）＝solarsky.js の遅延ロード・実位置の惑星・ドーム惑星/星座注記との交代（sky/theater.js）
 	if (cam.zoom < TILE_MINZOOM) {   // 基図の門の下＝タイルなし（全球ハイプソ＋gint線＋湖スロットの領分。世界タイル撤去 2026-09-03。?pm= のときだけ 0 まで開く）
 		if (!basemapHidden) {
 			const o = [cam.center[0], cam.center[1]];
@@ -3429,9 +3447,13 @@ if (!solarOff) {
 		getMaxZoom: () => map.getMaxZoom(), setMaxZoom: z => { map.setMaxZoom(z); },
 		elev: { get mode() { return centerElevMode; }, set mode(v) { centerElevMode = v as typeof centerElevMode; }, get fixed() { return centerElevFixed; }, set fixed(v) { centerElevFixed = v; } },
 		syncCenterAlt, onTime: fn => { map.on("time", fn); }, requestDraw, onMove,
+		toggleConstellations: () => { void sky.toggleConstellations().then(() => saveView()); },
 	});
 	ownDestroy.push(() => solarFocus?.destroy());
-	dbgHost.__solarFocus = (id: string | null) => solarFocus?.focusOn(id);   // 検証窓：太陽系圏で天体を注視（クリックと同じ）
+	dbgHost.__solarFocus = (id: string | null) => solarFocus?.focusOn(id);
+	const pv = pendingSolarView as ParsedView | null;
+	if (pv?.focus) solarFocus.restore(pv.focus, pv.focusZoom ?? null);
+	pendingSolarView = null;   // 検証窓：太陽系圏で天体を注視（クリックと同じ）
 }
 // 宇宙（球の外側）の色（B5・エンジンの口）：色の文字列・"transparent"・null＝起動時の既定（MapLibre の口は透明・内製は紺）。GL2 の canvas は α を持つ＝透明なら頁の色が見える。WebGPU は白に畳む
 // ── MapLibre の小口（B6・2026-10-12） ──

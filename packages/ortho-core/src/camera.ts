@@ -34,6 +34,9 @@ export interface CameraPose {
 	offset?: [number, number];
 	/** near 面の上限［m］（無指定＝従来＝注視距離の 3〜30%）。注視点より手前に描く物がある時（Cesium の frustum.near＝1 m・目標点が楕円体で 3D Tiles の地面の下）に下げる。深度は対数なので far との比は問わない */
 	near?: number;
+	/** 宙の注視点への寄りの上乗せ［z の段］（太陽系圏で地球以外の天体を注視している時だけ・無指定＝0）。camDist だけを 2^spaceZoom 分の 1 にする＝
+	 *  地球の段（タイル・星空・太陽系圏の出入り）は cam.zoom のまま決まる＝月や惑星の表面近くまで寄っても地球の地図の段に入らない（2026-12-21）。 */
+	spaceZoom?: number;
 }
 
 /** 視線の基底（viewRays の戻り） */
@@ -238,7 +241,7 @@ export function cameraState(cam: CameraPose, W: number, H: number): CameraState 
 	// 旧実装は ×cos(lat) のwebメルカトル互換定義＝北へパンするほど膨らむ（那覇→札幌で約26%）違和感の原因だった。
 	// メルカトルタイルの緯度分の細かさ補正はタイル選択（tilecover.selectLOD）の仕事＝カメラには漏らさない。
 	const radPerDevPx = 2 * Math.PI / (Math.pow(2, zoom) * WORLD_PX * dpr);
-	const camDist = radPerDevPx * (H / 2) / Math.tan(fovy / 2);
+	const camDist = radPerDevPx * (H / 2) / Math.tan(fovy / 2) / (cam.spaceZoom ? Math.pow(2, cam.spaceZoom) : 1);
 	// カメラ基底を pitch/bearing から明示構築（退化なし）:
 	//   pitch=0 で真上・screen-up=北。pitch>0 で fwdH 方向の地平へ傾く。
 	const back = mat.add(mat.scale(nrm, Math.cos(pitch)), mat.scale(fwdH, -Math.sin(pitch)));   // 対象→カメラ

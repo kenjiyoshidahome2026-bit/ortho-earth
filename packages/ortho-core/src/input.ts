@@ -42,6 +42,8 @@ export interface InputOptions {
 	onBoxZoom?: (phase: "start" | "end" | "cancel", d: BoxZoomInfo) => void; onBlocked?: (kind: "wheel" | "touch") => void;
 	/** 注視点が宙の的（太陽系圏で注視している天体）の間だけ真を返す＝ドラッグは注視点のまわりを回る（方位・傾き）・寄りは画面の中心で（地球を掴まない） */
 	spacePivot?: () => boolean;
+	/** 宙の的を注視している間の地球の段の z（cam.zoom はこれより上げず、それより寄る分は cam.spaceZoom に積む）。null＝注視していない＝従来 */
+	spaceBase?: () => number | null;
 }
 export interface InputController {
 	evXY(e: { clientX: number; clientY: number }): [number, number];
@@ -130,7 +132,7 @@ export const snapZoom = (z: number, snap: number): number => snap > 0 ? Math.rou
 export const HANDLER_NAMES: readonly HandlerName[] = ["scrollZoom", "dragPan", "dragRotate", "keyboard", "doubleClickZoom", "boxZoom", "touchZoomRotate", "touchRotate", "touchPitch", "cooperativeGestures"];
 
 export function createInput({ canvas, cam: cam0, size, dpr: dpr0, maxPitch, zoomMin = 2, zoomMax = 20, onMove, onGesture = () => {}, onClick = () => {}, onHover = () => {}, blocked, signal, wheelZoom = "linear", tiltDrag = "ortho",
-	handlers = {}, interactive = true, cooperativeGestures = false, zoomSnap = 0, onBoxZoom = () => {}, onBlocked = () => {}, spacePivot = () => false }: InputOptions): InputController {
+	handlers = {}, interactive = true, cooperativeGestures = false, zoomSnap = 0, onBoxZoom = () => {}, onBlocked = () => {}, spacePivot = () => false, spaceBase = () => null }: InputOptions): InputController {
 	// 描く解像度は画面の大きさで変わる（globe の描く画面の上限・setPixelRatio・2026-12-16）＝作った時の値を握らず cam.dpr を読む
 	const dprNow = (): number => cam0.dpr || dpr0;
 	const cam = cam0 as InputCamera;   // 入力は pitch/bearing を数として扱う（globe の cam は常に数・公開の型は CameraPose＝types/input.d.ts と同じ口）
@@ -147,7 +149,7 @@ export function createInput({ canvas, cam: cam0, size, dpr: dpr0, maxPitch, zoom
 	const tickEase = (): void => {
 		if (!ease) return;
 		const k = Math.min(1, (performance.now() - ease.t0) / (ease.ms || EASE_MS)), z = ease.z0 + (ease.z1 - ease.z0) * easeOut(k), e = ease;
-		anchoredAt(e.x, e.y, () => { cam.zoom = clampZoom(z); });
+		anchoredAt(e.x, e.y, () => { setZ(z); });
 		if (k < 1) requestAnimationFrame(tickEase); else ease = null;
 	};
 	const wheelDz = (dy: number, mode: number): number => {
@@ -169,6 +171,13 @@ export function createInput({ canvas, cam: cam0, size, dpr: dpr0, maxPitch, zoom
 	const clampPitch = (v: number): number => Math.max(0, Math.min(maxPitchCur, v));
 	let zoomMinCur = zoomMin;   // 実行時に変えられる（編集ガジェット＝z2.5 の床・解除で戻す）
 	const clampZoom = (v: number): number => Math.max(zoomMinCur, Math.min(zoomMax, v));
+	// 寄りの読み書き（宙の的を注視している間は cam.zoom＋cam.spaceZoom が寄りの総量＝地球の段 base を超える分は spaceZoom へ・camera.ts）
+	const getZ = (): number => cam.zoom + (cam.spaceZoom || 0);
+	const setZ = (v: number): void => {
+		const z = clampZoom(v), base = spaceBase();
+		if (base == null) { cam.zoom = z; return; }
+		cam.zoom = Math.min(z, base); cam.spaceZoom = Math.max(0, z - base);
+	};
 	const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));   // 角度差を(-π,π]へ（atan2跨ぎの跳び防止）
 
 	// versor回転（v1 ortho/d3-versor の自由回転の移植）：掴んだ地点a→今カーソル下bの大円回転を姿勢に合成し、
@@ -313,13 +322,13 @@ export function createInput({ canvas, cam: cam0, size, dpr: dpr0, maxPitch, zoom
 		if (!H.doubleClickZoom || (e as PointerEvent).pointerType === "touch") return;
 		e.preventDefault(); onGesture();
 		const [x, y] = evXY(e);
-		zoomEase(x, y, cam.zoom + (e.shiftKey ? -1 : 1), 300);
+		zoomEase(x, y, getZ() + (e.shiftKey ? -1 : 1), 300);
 	});
 	let box: Box | null = null, lastTap: { t: number; x: number; y: number } | null = null, inertia: { plan: InertiaPlan; t0: number; last: { x: number; y: number; b: number; p: number } } | null = null;
 	// ズームの滑り（ホイールの目盛り・ダブルクリック・キーボード +/−）＝anchoredAt を ms かけて easeOut・目盛り（zoomSnap）に吸着
 	function zoomEase(x: number, y: number, z1: number, ms: number): void {
 		const wasEasing = !!ease;
-		ease = { x, y, z0: cam.zoom, z1: clampZoom(snapZoom(z1, zoomSnapCur)), t0: performance.now(), ms };
+		ease = { x, y, z0: getZ(), z1: clampZoom(snapZoom(z1, zoomSnapCur)), t0: performance.now(), ms };
 		if (!wasEasing) requestAnimationFrame(tickEase);
 	}
 	// 慣性＝離した時の直近 160ms の記録から MapLibre と同じ式で「どれだけ・どれくらいの時間で」を決め、rAF で進める（pan は画面中心の掴み点で versor）
@@ -417,7 +426,7 @@ export function createInput({ canvas, cam: cam0, size, dpr: dpr0, maxPitch, zoom
 			if (H.dragPan) panBy(pc.cx, pc.cy, cx, cy);                             // 重心＝掴み点（1本指と同じ所作）
 			const da = H.touchZoomRotate && H.touchRotate ? wrapAngle(a - pc.a) : 0, dz = H.touchZoomRotate ? Math.log2(d / pc.d) : 0;
 			if (da || dz) anchoredAt(cx, cy, () => {
-				cam.zoom = clampZoom(cam.zoom + dz);
+				setZ(getZ() + dz);
 				cam.bearing -= da;   // 指の間の線が地図に貼り付く向き（コンパス針=rotate(-bearing)から導出。実機で逆なら符号1つ）
 			});
 		}
@@ -453,8 +462,8 @@ export function createInput({ canvas, cam: cam0, size, dpr: dpr0, maxPitch, zoom
 		if (!H.cooperativeGestures && (ROTKEY_IS_META ? e.metaKey : e.ctrlKey)) anchoredAt(wx, wy, () => { cam.bearing += e.deltaY * 0.01; });   // 軸回転（⌘/Ctrl＋ホイール・協調モードでは修飾キー＝ズーム）
 		else {
 			const dz = wheelDz(e.deltaY, e.deltaMode);
-			if (wheelZoom === "maplibre" && wType === "wheel") { const from = ease ? ease.z1 : cam.zoom; const wasEasing = !!ease; ease = { x: wx, y: wy, z0: cam.zoom, z1: clampZoom(snapZoom(from + dz, zoomSnapCur)), t0: performance.now() }; if (!wasEasing) tickEase(); }   // 滑らかに（上）
-			else anchoredAt(wx, wy, () => { cam.zoom = clampZoom(cam.zoom + dz); });  // 即時（トラックパッド／従来）
+			if (wheelZoom === "maplibre" && wType === "wheel") { const from = ease ? ease.z1 : getZ(); const wasEasing = !!ease; ease = { x: wx, y: wy, z0: getZ(), z1: clampZoom(snapZoom(from + dz, zoomSnapCur)), t0: performance.now() }; if (!wasEasing) tickEase(); }   // 滑らかに（上）
+			else anchoredAt(wx, wy, () => { setZ(getZ() + dz); });  // 即時（トラックパッド／従来）
 		}
 	}, { passive: false });
 
@@ -476,7 +485,7 @@ export function createInput({ canvas, cam: cam0, size, dpr: dpr0, maxPitch, zoom
 		} else if (mod.shift) {                                           // ズーム（上下）＋回転（左右）＝マウス位置を軸に（無ければ画面中心）一括
 			const dz = (up - dn) * KB_ZOOM, db = (rt - lf) * KB_ROT;
 			const ax = ptr ? ptr[0] : cx, ay = ptr ? ptr[1] : cy;
-			if (dz || db) anchoredAt(ax, ay, () => { cam.zoom = clampZoom(cam.zoom + dz); cam.bearing += db; });
+			if (dz || db) anchoredAt(ax, ay, () => { setZ(getZ() + dz); cam.bearing += db; });
 		} else {                                                          // パン（← 西を見る＝掴み点を右へ、↑ 北を見る＝掴み点を下へ）
 			const tx = cx + (lf - rt) * KB_PAN, ty = cy + (up - dn) * KB_PAN;
 			if (tx !== cx || ty !== cy) panBy(cx, cy, tx, ty);
@@ -489,7 +498,7 @@ export function createInput({ canvas, cam: cam0, size, dpr: dpr0, maxPitch, zoom
 		if ((e.key === "+" || e.key === "=" || e.key === "-" || e.key === "_") && !e.ctrlKey && !e.metaKey) {   // +/−＝1 段（MapLibre の KeyboardHandler・アンカーはマウス位置か画面中心）
 			e.preventDefault(); onGesture();
 			const ax = ptr ? ptr[0] : size.w / dprNow() / 2, ay = ptr ? ptr[1] : size.h / dprNow() / 2;
-			zoomEase(ax, ay, cam.zoom + (e.key === "-" || e.key === "_" ? -1 : 1), 300);
+			zoomEase(ax, ay, getZ() + (e.key === "-" || e.key === "_" ? -1 : 1), 300);
 			return;
 		}
 		if (!ARROWS[e.key]) return;

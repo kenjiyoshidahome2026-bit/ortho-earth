@@ -9,6 +9,8 @@ export interface ParsedView {
 	zoom: number; lat: number; lon: number;
 	pitch: number; bearing: number; roll: number;
 	layers: string[] | null; contour: boolean; theme: string | null; time: string | null; speed: number | null;
+	/** 太陽系圏で注視している天体（f=moon・無し＝undefined）と寄りの総量（fz=） */
+	focus?: string; focusZoom?: number;
 }
 
 // 経度を[-180,180)へ正規化（範囲内はそのまま返す＝1ulp も動かさない。180 は -180 に畳む＝geopbf/edit/sphere・equal と同じ半開区間）。
@@ -33,6 +35,8 @@ export function parseViewHash(h: string | null | undefined): ParsedView | null {
 		else if ((m = /^t=([\dT:.+Z-]+)$/.exec(t))) v.time = m[1];   // 時計の時刻（UTC）＝"45t"（チルト）とは別トークン
 		else if ((m = /^s=(-?\d+)$/.exec(t))) v.speed = +m[1];   // 時計の速度段
 		else if ((m = /^c=([\w-]+)$/.exec(t))) v.theme = m[1];   // 配色テーマ（c=dark…台帳はアプリ側）。裸の c とは別トークン
+		else if ((m = /^f=([a-z]+)$/.exec(t))) v.focus = m[1];   // 太陽系圏の注視（天体の id）
+		else if ((m = /^fz=(-?[\d.]+)$/.exec(t))) v.focusZoom = +m[1];   // その寄りの総量（zoom＋spaceZoom）
 		else if (t === "c") v.contour = true;
 	}
 	return v;
