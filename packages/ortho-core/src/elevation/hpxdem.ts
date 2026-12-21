@@ -15,7 +15,7 @@ import { hpxUpsampleQuadrant, hpxUpsampleSub, decodeHpxDemDiff, hpxDemDiffDiv, h
 import { hpxSampleAxes, hpxSamplePoint, hpxPhi, hpxZ } from "./healpixread.ts";
 import { hpxCornerGrid, createRtin, rtinErrors, rtinMesh, rtinSkirt, rtinHeightAt, rtinGridHeightAt } from "./hpxrtin.ts";
 import type { HpxEdges, Rtin, RtinMesh, RtinWindow } from "./hpxrtin.ts";
-import { BODY_MEAN_R_M, BODY_CIRC_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
+import { BODY_MEAN_R_M, BODY_CIRC_M, BODY_A_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 
 /** 目録（index.json）のうち読む分 */
 export interface HpxDemIndex { minOrder: number; maxOrder: number; /** 親との差の起点の段（これ以下の段は予測なし＝高さそのもの・見渡し用の Norder 0・1 を足した束は 2）。目録に無ければ minOrder */ rootOrder: number; width: number; attribution: string | null; made: string | null; source: string | null; fine: { minOrder: number; unit: number } | null; /** 細かい段（maxOrder）を抜いた区画＝その段の祖先 order の番号（2026-12-12 人の入らない平らな所・描き手が境をぼかす）。無い＝null */ absent: { order: number; cells: Set<number> } | null; /** 持つ段の間隔（目録の orderStep・段飛ばしの束＝2・hpxd 版 3）。minOrder から step おきの段だけが束に在り、間の段は引き伸ばしで出す */ step: number; faces: { face: number; file: string; bytes: number }[]; bytes: number }
@@ -169,7 +169,8 @@ export function hpxTangentGrid(h: Float32Array, W: number, face: number, ix: num
 }
 export const hpxOrderForZoom = (z: number): number => Math.max(0, Math.ceil(z - 2.6 - 1e-9));
 
-const D2R = Math.PI / 180, M_DEG = 111319.49079327357, wrap180 = (d: number): number => d > 180 ? d - 360 : d < -180 ? d + 360 : d;
+const D2R = Math.PI / 180, M_DEG = BODY_A_M === 6378137 ? 111319.49079327357 : BODY_A_M * Math.PI / 180,   // 1° の m（地球は今までの数のまま）
+	wrap180 = (d: number): number => d > 180 ? d - 360 : d < -180 ? d + 360 : d;
 const inflateRaw = async (b: Uint8Array): Promise<Uint8Array> => new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
 /** 表示用の引き伸ばしの丸め（1/64 m）＝整数 m に丸めると、何段も引き伸ばした海や平野に 1 m の段の縞が出る。予測（復号）の方は符号化と同じ丸めのまま */
 const SMOOTH_DIV = 64;
@@ -485,14 +486,33 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			if (!th) return null;
 			// 縁の外側の 1 画素＝隣のタイル（面をまたぐ時は向きが回る＝画素の番地で hpxWrap）。隣が無ければ自分の画素だけで角を作る
 			const c = cellOf(order, npix), F = W * 2 ** order, pOrder = order + Math.log2(W), cell = { face: 0, ix: 0, iy: 0 };
-			const where = (X: number, Y: number): [number, number] | null => {
-				let face = c.face;
+			const whereF = (face: number, X: number, Y: number): [number, number] | null => {
 				if (X < 0 || Y < 0 || X >= F || Y >= F) { const w = hpxWrap(pOrder, face, X, Y, cell); if (!w) return null; face = w.face; X = w.ix; Y = w.iy; }
 				return [nestOf(order, face, Math.floor(X / W), Math.floor(Y / W)), (Y % W) * W + (X % W)];
 			};
+			const where = (X: number, Y: number): [number, number] | null => whereF(c.face, X, Y);
 			const x0 = c.ix * W, y0 = c.iy * W, spots: [number, number][] = [];
 			for (let i = -1; i <= W; i++) spots.push([x0 + i, y0 - 1], [x0 + i, y0 + W], [x0 - 1, y0 + i], [x0 + W, y0 + i]);
 			const need = new Set<number>(); for (const [X, Y] of spots) { const w = where(X, Y); if (w && w[0] !== npix) need.add(w[0]); }
+			// 冠の面どうしの境（北の 0〜3・南の 8〜11 が子午線で接する）は、隣の面の画素の格子がこの面の格子に対して折れている＝隣の画素で作った
+			//   外の 1 周の角は「縁から 1 歩先」の所に無い。そこで中央差分を取ると位置（この面の 1 歩）と高さ（折れた先の角）が食い違い、
+			//   面の境に沿って陰影の細い筋が出た（2026-12-21 月・Kenji「細線の直し」）。その角は、この面の座標を境の先へそのまま延ばした所
+			//   （xyfToLonLat は面の外へも滑らかに延びる）の高さを、隣の面の画素の中心から双一次で取る＝本当に 1 歩先の高さ
+			const kinked = (X: number, Y: number): boolean => {
+				if ((c.face >> 2) === 1 || (X >= 0 && Y >= 0 && X < F && Y < F)) return false;
+				const w = hpxWrap(pOrder, c.face, X, Y, cell); return !!w && w.face !== c.face && (w.face >> 2) === (c.face >> 2);
+			};
+			const kinks: { r: number; face: number; px: number; py: number }[] = [], LL = [0, 0];
+			const ringAt = (r: number, i: number, j: number): void => {   // 外の 1 周の r 番目＝角 (i, j)（タイルの角の座標・0〜W の外）
+				const cx = x0 + i, cy = y0 + j;
+				if (cx >= 0 && cx <= F && cy >= 0 && cy <= F) return;
+				if (!kinked(cx < 0 ? -1 : cx > F ? F : Math.min(cx, F - 1), cy < 0 ? -1 : cy > F ? F : Math.min(cy, F - 1))) return;
+				xyfToLonLat(c.face, cx / F, cy / F, LL); const q = lonLatToXYF(LL[0], LL[1]), px = q.x * F - 0.5, py = q.y * F - 0.5;
+				kinks.push({ r, face: q.face, px, py });
+				for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const w = whereF(q.face, Math.floor(px) + a, Math.floor(py) + b); if (w && w[0] !== npix) need.add(w[0]); }
+			};
+			for (let i = -1; i <= W + 1; i++) { ringAt(i + 1, i, -1); ringAt((W + 3) + i + 1, i, W + 1); }
+			for (let j = 0; j <= W; j++) { ringAt(2 * (W + 3) + j, -1, j); ringAt(3 * (W + 3) + j, W + 1, j); }
 			const nb = new Map<number, Float32Array | null>();
 			await Promise.all([...need].map(async n => { const e = await entry(order, n).catch(() => null); nb.set(n, e ? pxOf(e) : null); }));
 			const at = (X: number, Y: number): number => { const w = where(X, Y); if (!w) return NaN; const h = w[0] === npix ? th : nb.get(w[0]); return h ? h[w[1]] : NaN; };
@@ -508,6 +528,10 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			// 角 (i, j) は画素 (i−1〜i, j−1〜j) の平均。strip の番号 k＝座標＋2
 			for (let i = -1; i <= W + 1; i++) { ring[i + 1] = avg4(t0[i + 1], t0[i + 2], t1[i + 1], t1[i + 2]); ring[(W + 3) + i + 1] = avg4(b0[i + 1], b0[i + 2], b1[i + 1], b1[i + 2]); }
 			for (let j = 0; j <= W; j++) { ring[2 * (W + 3) + j] = avg4(l0[j + 1], l0[j + 2], l1[j + 1], l1[j + 2]); ring[3 * (W + 3) + j] = avg4(r0[j + 1], r0[j + 2], r1[j + 1], r1[j + 2]); }
+			for (const k of kinks) {   // 冠の境の先の角（上の kinked）＝延ばした所の高さ（隣の面の画素の双一次・穴が混ざれば穴＝縁から延ばす）
+				const ix = Math.floor(k.px), iy = Math.floor(k.py), fx = k.px - ix, fy = k.py - iy, atF = (a: number, b: number): number => { const w = whereF(k.face, ix + a, iy + b); if (!w) return NaN; const t = w[0] === npix ? th : nb.get(w[0]); return t ? t[w[1]] : NaN; };
+				ring[k.r] = (atF(0, 0) * (1 - fx) + atF(1, 0) * fx) * (1 - fy) + (atF(0, 1) * (1 - fx) + atF(1, 1) * fx) * fy;
+			}
 			let holes = false; for (let i = 0; i < h.length; i++) if (h[i] !== h[i]) { holes = true; break; }
 			const anc = holes ? await ancOf(order, npix) : null;
 			let r = rtins.get(W + 1); if (!r) rtins.set(W + 1, r = createRtin(W + 1));

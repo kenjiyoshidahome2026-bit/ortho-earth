@@ -2,6 +2,10 @@ import { CS_ATMO_WGSL } from "../csatmo.ts";
 import { TILE_LOCAL_WGSL } from "../tilelocal.ts";
 import { hpxLatWgsl } from "../healpix.ts";
 import { csWgsl, type CsSpec } from "../csshader.ts";
+import { BODY_A_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
+/** 地形の陰影・勾配の 1° の m（WGSL の数）。地球は今までの 111320.0 のまま（絵を変えない）・ほかの天体は赤道半径から */
+const MDEG = BODY_A_M === 6378137 ? "111320.0" : String(BODY_A_M * Math.PI / 180);
+const MDEG_RELIEF = BODY_A_M === 6378137 ? "111319.49079327357" : String(BODY_A_M * Math.PI / 180);   // 陰影の絵（RELIEF_TILE）の 1° の m＝地球は今までの数のまま
 // WebGPU(WGSL) シェーダ＝gl/glsl.js の忠実移植。
 // Phase 1: globe / fill / line（基図コア）。Phase 2: 標高（elev）・地形サーフェス・深度・建物押し出し・等高線。
 // 数学は GLSL 版と1:1（sinP テイラー・deltaToRel の桁落ち回避 RTE・capsule SDF・対数深度・hillshade）。
@@ -1148,7 +1152,7 @@ struct TerrOut {
 };
 // 画素の地上寸法(m)の目安＝緯度の画面微分（fwidth＝x/y 両方向の和・方位に依らず拾う）。経度は使わない：
 // 絶対経度の f32 刻み（135°で 1.7m）が深ズームの画素と同オーダー＝揺れる。緯度は 0.4m 刻み・深ズームは下限 2m に埋もれる
-fn terrMpp(ll: vec2f) -> f32 { return fwidth(ll.y) * 111320.0; }
+fn terrMpp(ll: vec2f) -> f32 { return fwidth(ll.y) * ${MDEG}; }
 @vertex fn vs(@location(0) a_uv: vec2f) -> TerrOut {
 	var o: TerrOut;
 	let a_ll = F.mesh.xy + F.mesh.zw * a_uv;   // 単位格子 uv→絶対 lon/lat（頂点属性でなく uniform 窓＝窓替えで作り直さない）
@@ -1210,7 +1214,7 @@ fn terrMpp(ll: vec2f) -> f32 { return fwidth(ll.y) * 111320.0; }
 		// ただし r16float の刻み q（1024〜2048 m で 1 m）の 32 倍を下限に＝1 texel 差分が丸め 1 段を勾配に化けさせて粒々の陰影になった（2026-10-31・MapLibre 例 adding-3d-models-using-threejs-on-terrain）。低地（q≤1/32 m）は 1 texel のまま
 		let q = exp2(floor(log2(max(abs(h0), 1.0))) - 10.0);
 		let nbw = select(F.nearBounds.w, F.fineBounds.w, F.farP.z > 2.5);   // 足元メッシュパス（3）は足元層の 1 texel
-		dTex = max(nbw / f32(textureDimensions(nearElevTex, 0).y), q * 32.0 / 111320.0);
+		dTex = max(nbw / f32(textureDimensions(nearElevTex, 0).y), q * 32.0 / ${MDEG});
 		shadeK = 0.004 / max(dTex, 1e-6); d = dTex;
 	}
 	let hx = elev(in.ll + vec2f(d, 0.0)) - h0;
@@ -1221,7 +1225,7 @@ fn terrMpp(ll: vec2f) -> f32 { return fwidth(ll.y) * 111320.0; }
 	var gmEN = vec2f(0.0);   // 勾配（東・北 m/m）＝地面の照明と材質（傾斜・方位）が使う。アトラスの 1 texel 差分（陰影の 0.004° の下限を使わない＝近景の急斜面が鈍らない）
 	if (F.cg.w > 0.5 || P.tr.x > 1.5) {
 		let dL = dTex; let hxL = elev(in.ll + vec2f(dL, 0.0)) - h0; let hyL = elev(in.ll + vec2f(0.0, dL)) - h0;
-		gmEN = vec2f(hxL / (dL * 111320.0 * max(cos(in.ll.y * 0.017453292519943295), 0.01)), hyL / (dL * 111320.0));
+		gmEN = vec2f(hxL / (dL * ${MDEG} * max(cos(in.ll.y * 0.017453292519943295), 0.01)), hyL / (dL * ${MDEG}));
 	}
 	if (F.cg.w > 0.5) { shade = 1.0; cgK = cgLambert(in.ll, gmEN, F.cg, F.cgP); }
 	// 標高ティント：land を高所ほど hypso 色へ寄せる（テーマのノブ・未指定は量0で恒等）。陰影の前
@@ -1307,10 +1311,10 @@ export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 	rep("\tvar colBase = gndMix0(cogTexMix0(landC * mix(1.0, shade, min(tS / t, 1.0)), in.cuv), in.guv0, in.guv1, in.guv2, in.guv3, in.pos.x);\n",
 		"\tlet gBase = cogTexMix0(landC * mix(1.0, shade, min(tS / t, 1.0)), in.cuv);\n\tvar colBase: vec3f;\n\tif (textureDimensions(gColTex, 0).x > 1u) { let gc = textureSample(gColTex, gColSamp, in.tuv); colBase = gBase * (1.0 - gc.a) + gc.rgb; } else { colBase = gndMix0(gBase, in.guv0, in.guv1, in.guv2, in.guv3, in.pos.x); }\n");
 	rep("\tlet h0 = elev(in.ll);\n", "\tlet h0 = gT.r;\n");
-	rep("\tlet hx = elev(in.ll + vec2f(d, 0.0)) - h0;\n", "\tlet hx = gT.g * d * 111320.0 * max(cos(in.ll.y * 0.017453292519943295), 0.01);\n");
-	rep("\tlet hy = elev(in.ll + vec2f(0.0, d)) - h0;\n", "\tlet hy = gT.b * d * 111320.0;\n");
+	rep("\tlet hx = elev(in.ll + vec2f(d, 0.0)) - h0;\n", "\tlet hx = gT.g * d * " + MDEG + " * max(cos(in.ll.y * 0.017453292519943295), 0.01);\n");
+	rep("\tlet hy = elev(in.ll + vec2f(0.0, d)) - h0;\n", "\tlet hy = gT.b * d * " + MDEG + ";\n");
 	rep("\t\tlet dL = dTex; let hxL = elev(in.ll + vec2f(dL, 0.0)) - h0; let hyL = elev(in.ll + vec2f(0.0, dL)) - h0;\n", "");
-	rep("\t\tgmEN = vec2f(hxL / (dL * 111320.0 * max(cos(in.ll.y * 0.017453292519943295), 0.01)), hyL / (dL * 111320.0));\n", "\t\tgmEN = gT.gb;\n");
+	rep("\t\tgmEN = vec2f(hxL / (dL * " + MDEG + " * max(cos(in.ll.y * 0.017453292519943295), 0.01)), hyL / (dL * " + MDEG + "));\n", "\t\tgmEN = gT.gb;\n");
 	return s;
 }
 /** 画素を捨てない版＝標高が 100 m 以上（透かしの t が必ず 1）で接線の手前にあるタイルだけに使う。重ね（blend）も切れる＝隠れる面の画素を GPU が塗らずに済む。
@@ -2135,7 +2139,7 @@ fn globeColor(in: GOut) -> vec4f {
 		var e = 0.0; var gEN = vec2f(0.0);
 		if (G.whP.y > 0.5) {
 			e = gElevAt(ll); let dstep = G.elevBounds.w / vec2f(textureDimensions(gElevTex, 0)).y;
-			gEN = vec2f((gElevAt(ll + vec2f(dstep, 0.0)) - e) / (dstep * 111320.0 * max(cos(ll.y * 0.017453292519943295), 0.01)), (gElevAt(ll + vec2f(0.0, dstep)) - e) / (dstep * 111320.0));
+			gEN = vec2f((gElevAt(ll + vec2f(dstep, 0.0)) - e) / (dstep * ${MDEG} * max(cos(ll.y * 0.017453292519943295), 0.01)), (gElevAt(ll + vec2f(0.0, dstep)) - e) / (dstep * ${MDEG}));
 		}
 		let m = gGmColor(e, gEN, gmDe, G.gm, G.gmC, G.gmP); if (ba < 1.0) { base = (base * ba * (1.0 - m.a) + m.rgb * m.a) / max(ba * (1.0 - m.a) + m.a, 1e-4); ba = max(ba, m.a); } else { base = mix(base, m.rgb, m.a); }   // 標高の画素差は冒頭で（一様な制御の流れ）
 	}
@@ -2545,7 +2549,7 @@ fn rampAt(h: f32) -> vec4f {
 	//   ＝標高のタイルの境目ごとに陰影の濃い帯が出た（2026-12-19 Kenji「また境界が見えてきました」・#1468 から）
 	let pA = posAt(x0 / m, v); let pB = posAt(x1 / m, v); let pP = posAt(u, y0 / m); let pQ = posAt(u, y1 / m);
 	let kx = 1.0 / max(x1 - x0, 1e-6); let ky = 1.0 / max(y1 - y0, 1e-6);
-	let cl = max(1e-6, cos((R.b.x + (pA.y + pB.y) * 0.5) * 0.017453292519943295)); let MD = 111319.49079327357;
+	let cl = max(1e-6, cos((R.b.x + (pA.y + pB.y) * 0.5) * 0.017453292519943295)); let MD = ${MDEG_RELIEF};
 	let ex = (pB.x - pA.x) * cl * MD * kx; let nx = (pB.y - pA.y) * MD * kx; let ey = (pQ.x - pP.x) * cl * MD * ky; let ny = (pQ.y - pP.y) * MD * ky;
 	let det = ex * ny - ey * nx;
 	var gE = 0.0; var gN = 0.0;
@@ -2663,7 +2667,7 @@ export const TERRAIN_SH_WGSL = deriveWgsl(TERRAIN_WGSL, [
 	// 影の間の陰影（#112 段 2・本人裁定）＝北西の固定光でなく影と同じ太陽の方位（SH.mvp の 3 行目＝光の進む向き/Z＝shadow.time にも従う）。
 	// 強さは従来と同じ（勾配 1 あたり 0.44＝旧式 (−hx+hy)·0.0007 を歩幅 ≈445m で換算）＝平地は 0.82・向きだけ太陽へ回す。太陽の高度では強めない
 	//（ランバートを平地で割ると低い太陽で日向の斜面が全部 1.15 に飽和し、窓の外の遠い山がまだらになった＝富士で確認）。日の当たらない斜面は地形の影が暗くする
-	["\tvar shade = clamp(0.82 + (-hx + hy) * 0.0007 * shadeK, 0.45, 1.15);", "\tlet sdir = -normalize(vec3f(SH.mvp[0].z, SH.mvp[1].z, SH.mvp[2].z));\n\tlet lr = in.ll * 0.017453292519943295;\n\tlet cl = cos(lr.y); let sl = sin(lr.y); let co = cos(lr.x); let so = sin(lr.x);\n\tlet sH = vec2f(dot(sdir, vec3f(-so, 0.0, co)), dot(sdir, vec3f(-sl * co, cl, -sl * so)));   // 太陽の方位（東・北）\n\tlet aH = sH / max(length(sH), 1e-6);\n\tlet gEN = vec2f(hx / (d * 111320.0 * max(cl, 0.01)), hy / (d * 111320.0));   // 勾配（東・北・m/m）\n\tvar shade = clamp(0.82 - 0.44 * dot(gEN, aH), 0.45, 1.15);"],
+	["\tvar shade = clamp(0.82 + (-hx + hy) * 0.0007 * shadeK, 0.45, 1.15);", "\tlet sdir = -normalize(vec3f(SH.mvp[0].z, SH.mvp[1].z, SH.mvp[2].z));\n\tlet lr = in.ll * 0.017453292519943295;\n\tlet cl = cos(lr.y); let sl = sin(lr.y); let co = cos(lr.x); let so = sin(lr.x);\n\tlet sH = vec2f(dot(sdir, vec3f(-so, 0.0, co)), dot(sdir, vec3f(-sl * co, cl, -sl * so)));   // 太陽の方位（東・北）\n\tlet aH = sH / max(length(sH), 1e-6);\n\tlet gEN = vec2f(hx / (d * " + MDEG + " * max(cl, 0.01)), hy / (d * " + MDEG + "));   // 勾配（東・北・m/m）\n\tvar shade = clamp(0.82 - 0.44 * dot(gEN, aH), 0.45, 1.15);"],
 ], "TERRAIN_SH_WGSL") + SHADOW_WGSL(3);
 export const FILL_SH_WGSL = deriveWgsl(FILL_WGSL, [
 	["\t@location(9) guv3: vec2f,\n};", "\t@location(9) guv3: vec2f,\n\t@location(10) sc: vec4f,\n};"],
