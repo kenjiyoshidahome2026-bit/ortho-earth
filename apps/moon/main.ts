@@ -64,7 +64,9 @@ function colorPort(base: string, maxOrder: number): MessagePort {
 		if (SHADE > 0) {
 			map.addSource("moon-dem", terrain.source);
 			map.addLayer({ id: "moon-shade", type: "hillshade", source: "moon-dem",
-				paint: { "hillshade-exaggeration": SHADE, "hillshade-illumination-direction": SUN_AZ, "hillshade-illumination-altitude": SUN_ALT, "hillshade-shadow-color": "#000000", "hillshade-highlight-color": "#ffffff", "hillshade-accent-color": "#000000" } });
+				// 引いた所（z<4）は勾配の強めが効きすぎて全面が灰色になる＝陰影を薄くして色（海の暗さ）を見せる。寄るほど濃く
+				paint: { "hillshade-exaggeration": ["interpolate", ["linear"], ["zoom"], 2, SHADE * 0.3, 5, SHADE], "hillshade-illumination-direction": SUN_AZ, "hillshade-illumination-altitude": SUN_ALT,
+					"hillshade-shadow-color": "#000000", "hillshade-highlight-color": "rgba(255,255,255,0.6)", "hillshade-accent-color": "rgba(0,0,0,0.6)" } });
 		}
 		map.gadget.cpos?.();
 		map.gadget.compass?.();
