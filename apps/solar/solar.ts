@@ -32,7 +32,9 @@ const skyPbf = async (name: string) => { const r = await skyGet(`${SKY_DATA}${na
 const skyJson = (path: string) => skyGet(SKY_DATA + path).then(r => r.ok ? r.json() : null).catch(() => null);
 // bucket 基盤は頁で一度（ortho-japan と同じ・読み出しキー不要）＝部品を何度作り直しても 1 回
 let geopbfReady = false;
-const ensureGeopbf = () => { if (!geopbfReady) { createGeopbf("https://api.ortho-earth.com", { bucket: nativeBucket as BucketProvider }); geopbfReady = true; } };
+const ensureGeopbf = () => { if (!geopbfReady) { createGeopbf("https://api.ortho-earth.com", { bucket: nativeBucket as BucketProvider, worker: false }); geopbfReady = true; } };
+// worker: false＝星表などの解析は main で（数十 KB）。共有エンジンの geopbf は自前の worker を持たない版（builtinWorkers none）で、
+// globe の頁はホストの workerFactory を渡すが、この頁は globe を読まない＝worker が作れず星・星座・月の地名が全部落ちていた（2026-12-21）
 
 // 見た目は ortho-japan の計器盤の血筋＝rgba(16,24,44,.4)の板と#cdd6e6の文字。全部 .ortho-solar の中＝頁の他の物に触らない
 const CSS = `
