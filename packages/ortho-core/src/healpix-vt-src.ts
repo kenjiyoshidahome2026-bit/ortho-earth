@@ -83,7 +83,7 @@ export function checkHpxVtIndex(j: unknown): HpxVtIndex {
 	const i = j as Partial<HpxVtIndex> | null;
 	if (!i || !Number.isInteger(i.minOrder) || !Number.isInteger(i.maxOrder) || i.minOrder! > i.maxOrder! || !Array.isArray(i.faces)) throw new Error("hpx-vt: bad index.json");
 	for (const f of i.faces) if (!Number.isInteger(f?.face) || f.face < 0 || f.face > 11 || !/^[\w.-]+\.pmtiles$/.test(f.file ?? "")) throw new Error("hpx-vt: bad face entry in index.json");
-	const lm = hpxLatMismatch((i as { lat?: unknown }).lat); if (lm) throw new Error("hpx-vt: " + lm);   // 緯度の版（geodetic／authalic）が違う束は読まない＝最大 14 km ずれた地図を黙って出さない
+	const lm = hpxLatMismatch((i as { lat?: unknown }).lat, (i as { ellipsoid?: unknown }).ellipsoid); if (lm) throw new Error("hpx-vt: " + lm);   // 緯度の版（geodetic／authalic）が違う束は読まない＝最大 14 km ずれた地図を黙って出さない
 	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source, ...(typeof i.lat === "string" ? { lat: i.lat } : {}), ...(i.format === "mlt" ? { format: "mlt" as const } : {}), ...(Array.isArray(i.replaces) && i.replaces.length ? { replaces: i.replaces.filter(l => typeof l === "string") } : {}),
 		...(Array.isArray(i.covers) && i.covers.length ? { covers: i.covers.filter(l => typeof l === "string") } : {}),
 		...(i.levels && Number.isInteger(i.levels.step) && i.levels.step >= 1 && Number.isFinite(i.levels.zoomOffset) ? { levels: { step: i.levels.step, zoomOffset: i.levels.zoomOffset, ...(Number.isFinite(i.levels.farPx) ? { farPx: i.levels.farPx } : {}) } } : {}),

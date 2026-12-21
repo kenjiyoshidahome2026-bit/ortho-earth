@@ -23,7 +23,7 @@ const IN = path.resolve(ROOT, opt("in", "bake-out/hpx/dem")), OUT = path.resolve
 const SEA = opt("sea", null) && path.resolve(ROOT, opt("sea")), SEA_MAX = +opt("sea-max", 5), CHECK = +opt("check", 100);
 const ORDERS = opt("orders", "1,3,5,7,9").split(",").map(Number), UNITS = opt("units", "6,6,4,2,0").split(",").map(Number);
 const IDX = JSON.parse(fs.readFileSync(path.join(IN, "index.json"), "utf8"));
-{ const m = hpxLatMismatch(IDX.lat); if (m) { console.error(`[hpxd3] ${m}`); process.exit(1); } }
+{ const m = hpxLatMismatch(IDX.lat, IDX.ellipsoid); if (m) { console.error(`[hpxd3] ${m}`); process.exit(1); } }
 if (IDX.format !== "webp" || IDX.encoding !== "mapbox") throw new Error(`${IN}: 原版（format webp・encoding mapbox）ではない`);
 const W = IDX.width, STEP = ORDERS[1] - ORDERS[0];
 if (ORDERS.length !== UNITS.length || ORDERS.some((k, i) => i && k - ORDERS[i - 1] !== STEP) || !(STEP >= 1 && STEP <= 4)) throw new Error("--orders は等間隔（間隔 1〜4）・--units と同じ数");

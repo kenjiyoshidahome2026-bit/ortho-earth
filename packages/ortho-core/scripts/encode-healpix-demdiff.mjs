@@ -51,7 +51,7 @@ const CFG = isMainThread ? {
 	attribution: opt("attribution-file", null) ? fs.readFileSync(path.resolve(ROOT, opt("attribution-file")), "utf8").trim() : opt("attribution", null),
 } : workerData.cfg;
 const IDX = JSON.parse(fs.readFileSync(path.join(CFG.in, "index.json"), "utf8"));
-{ const m = hpxLatMismatch(IDX.lat); if (m) { console.error(`[hpxd] ${m}（HPX_AUTHALIC=1 を付ける・外すで合わせる）`); process.exit(1); } }   // 束の緯度の版（geodetic／authalic）がこの台本の版と違えば止める
+{ const m = hpxLatMismatch(IDX.lat, IDX.ellipsoid); if (m) { console.error(`[hpxd] ${m}（HPX_AUTHALIC=1 を付ける・外すで合わせる）`); process.exit(1); } }   // 束の緯度の版（geodetic／authalic）がこの台本の版と違えば止める
 const W = IDX.width, MIN = IDX.minOrder, MAX = IDX.maxOrder;
 if (IDX.format !== "webp" || IDX.encoding !== "mapbox") throw new Error(`${CFG.in}: 原版（format webp・encoding mapbox）ではない`);
 /** 細かい刻み（版 2）で書く段の下限（null＝使わない）と、高さの単位 1/FINE_DIV m */

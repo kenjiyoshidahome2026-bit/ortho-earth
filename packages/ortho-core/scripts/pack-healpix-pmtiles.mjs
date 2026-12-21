@@ -30,7 +30,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..")
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const IN = path.resolve(ROOT, opt("in", "bake-out/hpx/osm")), OUT = path.resolve(ROOT, opt("out", "bake-out/hpx/osm-pm")), VERIFY = +opt("verify", 200);
 const idx = JSON.parse(fs.readFileSync(path.join(IN, "index.json"), "utf8")), t0 = Date.now();
-{ const m = hpxLatMismatch(idx.lat); if (m) { console.error(`[pack] ${m}（HPX_AUTHALIC=1 を付ける・外すで合わせる）`); process.exit(1); } }   // 束の緯度の版（geodetic／authalic）がこの台本の版と違えば止める
+{ const m = hpxLatMismatch(idx.lat, idx.ellipsoid); if (m) { console.error(`[pack] ${m}（HPX_AUTHALIC=1 を付ける・外すで合わせる）`); process.exit(1); } }   // 束の緯度の版（geodetic／authalic）がこの台本の版と違えば止める
 // 出典表記：--attribution-file=<ファイル>／--attribution=<文> ＞ 目録の attribution ＞ 目録の source（2026-12-01：GLO-30 の Copernicus 表記が抜けた）
 const ATTR = opt("attribution-file", null) ? fs.readFileSync(path.resolve(ROOT, opt("attribution-file")), "utf8").trim() : opt("attribution", null) ?? idx.attribution ?? idx.source ?? "";
 const TILES = await readTileList(IN, idx);   // index.json の tiles（配列）か tiles.txt（100 万枚超・lib/tile-list.mjs）

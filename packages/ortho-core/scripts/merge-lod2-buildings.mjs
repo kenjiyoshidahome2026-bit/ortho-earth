@@ -47,7 +47,7 @@ let EP = 0, P = 12;
 let AREAS; try { AREAS = parseAreas(opt("areas"), opt("at"), FACE); } catch (e) { console.error(e.message); process.exit(2); }   // 12×64 の区画（無ければ面の全部）
 const inArea = n => !AREAS || AREAS.has(P, n), nearArea = n => !AREAS || AREAS.near(P, n);
 for (const dir of LOD2) {
-	const j = JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8")); const m = hpxLatMismatch(j.lat); if (m) { console.error(`[merge-lod2] ${dir}：${m}`); process.exit(1); }
+	const j = JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8")); const m = hpxLatMismatch(j.lat, j.ellipsoid); if (m) { console.error(`[merge-lod2] ${dir}：${m}`); process.exit(1); }
 	if (EP && j.extent !== EP) { console.error("[merge-lod2] LoD2 の束の extent が揃っていない"); process.exit(1); } EP = j.extent;
 	for (const f of j.faces) {
 		if (f.face !== FACE) continue;

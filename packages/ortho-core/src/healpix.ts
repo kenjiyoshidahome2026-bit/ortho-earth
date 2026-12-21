@@ -13,7 +13,7 @@
 //   ・タイルの中の画素（幅 W＝2 の冪・列 col・行 row・行優先）＝ x = (ix + (col+0.5)/W) / 2^k・y = (iy + (row+0.5)/W) / 2^k。
 //     ＝画素 (col,row) はちょうど order k+log2(W) の NESTED セル face·4^(k+w) ＋ interleave(ix·W+col, iy·W+row)。
 //     子 i（0..3）は列 (i&1)·W/2・行 (i>>1)·W/2 から始まる。
-import { ellipsoidName, type EllipsoidName } from "./ellipsoid.ts";
+import { ellipsoidName, ellipsoidBody, parseEllipsoidName, ELLIPSOID, type EllipsoidName } from "./ellipsoid.ts";
 export { ellipsoidName as hpxEllipsoid } from "./ellipsoid.ts";
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI, TWO_PI = 2 * Math.PI;
@@ -29,11 +29,18 @@ let authalic: boolean = typeof __HPX_AUTHALIC__ !== "undefined" ? !!__HPX_AUTHAL
 /** いまの緯度の版が authalic（等積緯度）か */
 export const hpxIsAuthalic = (): boolean => authalic;
 /** 緯度の版の名前＝束の目録（index.json）の lat に書く値 */
-export const hpxLatMode = (): "geodetic" | "authalic" => authalic ? "authalic" : "geodetic";
+// 球（月）では等積緯度＝測地緯度＝どちらの版でも同じ z ＝目録には地球の今の束と同じ "authalic" と書く（2026-12-21）
+export const hpxLatMode = (): "geodetic" | "authalic" => authalic || ELLIPSOID.f === 0 ? "authalic" : "geodetic";
 /** 緯度の版を切り替える（検定用。動いている頁では呼ばない＝worker とシェーダに届かない） */
 export function setHpxAuthalic(on: boolean): void { authalic = on; }
 /** 束の目録の lat（無ければ geodetic）がいまの版と合うか。合わなければ読み口が投げる文を返す（合えば null） */
-export function hpxLatMismatch(lat: unknown): string | null {
+// ellipsoid＝束の目録の ellipsoid（無ければ WGS84＝地球）。違う天体の束（地球の頁で月の束など）は読まない。
+// 球（月・扁平率 0）では等積緯度＝測地緯度＝lat の版は問わない（どちらで焼いても同じ z）。
+export function hpxLatMismatch(lat: unknown, ellipsoid?: unknown): string | null {
+	const given = ellipsoid != null && ellipsoid !== "", bundleEll = given ? parseEllipsoidName(ellipsoid) : "WGS84";
+	if (!bundleEll) return `EqualTiles: this bundle is on an unknown ellipsoid "${String(ellipsoid)}"`;
+	if (ellipsoidBody(bundleEll) !== ellipsoidBody(ellipsoidName())) return `EqualTiles: this bundle is on ${bundleEll} but this build reads ${ellipsoidName()}`;
+	if (ELLIPSOID.f === 0) return null;
 	const have = lat === "authalic" ? "authalic" : "geodetic", want = hpxLatMode();
 	return have === want ? null : `EqualTiles: this bundle is baked with ${have} latitude but this build reads ${want} latitude`;
 }
@@ -48,6 +55,7 @@ export const HPX_AUTH_COEFS: Readonly<Record<EllipsoidName, { fwd: readonly numb
 		inv: [0.0022392089963541137, 0.000002883197804937909, 5.086220665351937e-9, 1.0201876552175052e-11] },
 	GRS80: { fwd: [-0.002239209849674468, 2.130860672252004e-6, -2.559257724119757e-9, 3.3701965917368893e-12],
 		inv: [0.0022392090073499824, 2.883197833177681e-6, 5.086220814938956e-9, 1.0201812520745118e-11] },
+	Moon: { fwd: [0, 0, 0, 0], inv: [0, 0, 0, 0] },   // 球＝等積緯度は測地緯度そのもの
 };
 /** ξ − φ＝Σ HPX_AUTH_FWD[k]·sin(2(k+1)φ)（rad）。いまの楕円体の係数 */
 export const HPX_AUTH_FWD: readonly number[] = HPX_AUTH_COEFS[ellipsoidName()].fwd;

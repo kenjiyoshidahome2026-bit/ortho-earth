@@ -41,6 +41,31 @@ for (const name of ["WGS84", "GRS80"]) {
 	ok(threw, "知らない楕円体の名前は止める");
 }
 
+// ⑧ 月の球（2026-12-21・ORTHO_ELLIPSOID=Moon）＝半径 1737.4 km・扁平率 0・等積緯度＝測地緯度・目録は authalic・地球の束とは混ぜない
+{
+	const M = ELLIPSOIDS.Moon;
+	ok(M.a === 1737400 && M.f === 0 && M.b === 1737400 && M.e2 === 0 && HPX_AUTH_COEFS.Moon.fwd.every(c => c === 0), "Moon＝半径 1737.4 km の球（級数の係数は全部 0）");
+	ok(parseEllipsoidName("moon") === "Moon" && parseEllipsoidName("IAU Moon") === "Moon", "Moon の名前の書き方");
+	const src = new URL("../src/", import.meta.url).href;
+	const out = execFileSync(process.execPath, ["--input-type=module", "-e", `
+		import { hpxEllipsoid, hpxLatMode, hpxLatToZ, hpxZToLat, hpxLatMismatch, lonLatToNest } from ${JSON.stringify(src + "healpix.ts")};
+		import { ELL_AXIS_RATIO } from ${JSON.stringify(src + "ellipsoid.ts")};
+		import { checkHpxDemIndex } from ${JSON.stringify(src + "elevation/hpxdem.ts")};
+		const dem = { minOrder: 0, maxOrder: 6, format: "hpxd", width: 512, faces: [{ face: 0, file: "face0.pmtiles", tiles: 1, bytes: 1 }] };
+		const t = f => { try { f(); return "ok"; } catch (e) { return e.message.includes("WGS84") ? "earth" : e.message; } };
+		console.log(JSON.stringify([hpxEllipsoid(), hpxLatMode(), ELL_AXIS_RATIO, Math.abs(hpxLatToZ(35) - Math.sin(35 * Math.PI / 180)), Math.abs(hpxZToLat(0.5) - 30),
+			t(() => checkHpxDemIndex({ ...dem, lat: "authalic", ellipsoid: "Moon" })), t(() => checkHpxDemIndex({ ...dem, lat: "geodetic", ellipsoid: "Moon" })),
+			t(() => checkHpxDemIndex({ ...dem, lat: "authalic", ellipsoid: "WGS84" })), t(() => checkHpxDemIndex(dem)), lonLatToNest(10, 35, 8)]));`],
+		{ env: { ...process.env, ORTHO_ELLIPSOID: "Moon" }, stdio: ["ignore", "pipe", "inherit"] }).toString();
+	const [name, mode, ratio, dz, dlat, okA, okG, earthA, earthNone, nest] = JSON.parse(out);
+	ok(name === "Moon" && mode === "authalic" && ratio === 1, "ORTHO_ELLIPSOID=Moon：楕円体は Moon・目録に書く版は authalic・b/a＝1");
+	ok(dz < 1e-15 && dlat < 1e-12, "月では z＝sin(緯度) そのもの（月の色の束と同じ式）");
+	ok(okA === "ok" && okG === "ok", "月の頁は月の束を lat の版によらず読む（球では同じ）");
+	ok(earthA === "earth" && earthNone === "earth", "月の頁は地球の束（ellipsoid が WGS84・書いてない）を読まない");
+	ok(nest === lonLatToNest(10, 35, 8), "月の番地は地球の geodetic の版と同じ（球の z の式）");
+	ok(/on Moon but this build reads WGS84/.test(hpxLatMismatch("authalic", "Moon") ?? "") && hpxLatMismatch(undefined, "GRS80") === null && /unknown ellipsoid/.test(hpxLatMismatch(undefined, "bessel") ?? ""), "地球の頁は月の束を読まない・GRS80 の束は読む・知らない楕円体は止める");
+}
+
 // ① 級数 ＝ 定義の式
 {
 	let w = 0, wr = 0;
