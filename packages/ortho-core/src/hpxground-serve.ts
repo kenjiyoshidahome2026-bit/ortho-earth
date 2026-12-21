@@ -17,7 +17,7 @@ export type HpxGroundRequest =
 	/** 別のスレッド（頁の main）への口を足す＝その port に届く頼みにも、この worker の同じ読み口・同じ控えで答える（2026-12-02・陰影の材料を main から出す） */
 	| { type: "port"; port: MessagePort };
 /** worker 越しに呼べる読み手の口（答えが structured clone できる物だけ） */
-export const HPX_REMOTE_CALLS = ["sample", "height", "finestOrder", "mercatorTile", "surfaceHeight", "surfaceHeights", "tile", "stats"] as const;
+export const HPX_REMOTE_CALLS = ["sample", "sampleNow", "height", "finestOrder", "mercatorTile", "surfaceHeight", "surfaceHeights", "tile", "stats"] as const;
 export type HpxRemoteCall = typeof HPX_REMOTE_CALLS[number];
 export type HpxGroundResponse = { id: number; ok: true; index?: HpxDemIndex; patch?: HpxGroundPatch | null; value?: unknown } | { id: number; ok: false; error: string };
 /** worker の形（試験は偽物を渡す） */

@@ -23,7 +23,7 @@ export interface DemSpec { tiles: string[]; encoding: string; tileSize: number; 
 /** セルの標高格子（altpbf のタイルと同じ形＋出所と有効率） */
 export interface DemCell { data: Float32Array; width: number; height: number; lng: number; lat: number; range: number; source: string; valid: number }
 /** 標高ソースの 4 つの口（raster-dem と quantized-mesh で共通） */
-export interface DemSource { spec: DemSpec | QmeshSpec; ready?: Promise<unknown>; /** 全球を覆う標高（EqualTiles の束で bounds 無し＝月など）＝地形は R90 の床も穴埋めもこの源だけから取り、地球の全球アトラス・地球のタイルを読まない */ global?: boolean; covers(lng0: number, lat0: number, range?: number): boolean; height(lon: number, lat: number, zHint?: number | null): Promise<number>; heightSync?(lon: number, lat: number, zHint?: number | null): number; viaLoad?: boolean; cell(lng0: number, lat0: number, range?: number, N?: number): Promise<DemCell | null>; tileSpan?: (z: number) => number }
+export interface DemSource { spec: DemSpec | QmeshSpec; ready?: Promise<unknown>; /** 全球を覆う標高（EqualTiles の束で bounds 無し＝月など）＝地形は R90 の床も穴埋めもこの源だけから取り、地球の全球アトラス・地球のタイルを読まない */ global?: boolean; covers(lng0: number, lat0: number, range?: number): boolean; height(lon: number, lat: number, zHint?: number | null): Promise<number>; heightSync?(lon: number, lat: number, zHint?: number | null): number; viaLoad?: boolean; cell(lng0: number, lat0: number, range?: number, N?: number): Promise<DemCell | null>; /** 手元のデータだけで同じ格子を（取りに出さない・仮の起伏・すぐ答える）。在るのは粗い起伏を先に出す源だけ（EqualTiles の coarseFirst）。null＝cell を待つ */ cellNow?(lng0: number, lat0: number, range?: number, N?: number): Promise<DemCell | null>; tileSpan?: (z: number) => number }
 interface DemTile { h: Float32Array; n: number }
 
 const lon2x = (lon: number, z: number): number => (lon + 180) / 360 * (1 << z);

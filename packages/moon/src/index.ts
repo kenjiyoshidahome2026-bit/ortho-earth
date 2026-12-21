@@ -85,7 +85,8 @@ export async function createMoon(o: MoonOptions = {}): Promise<MoonHandle> {
 	// negative＝負の標高をそのまま描く：月の基準面（半径 1737.4 km）より低い盆地（南極エイトケン・東の海・雨の海＝最深 −9 km 級）を 0 m へ寄せない。
 	// resident／prefetch＝初段の常駐（Kenji「初段の DEM を常駐して」）：Norder 0 は起動時に読んで追い出さない（陰影の絵も）・Norder 2 は先読み（追い出しは普段どおり）
 	const RES = o.resident === undefined ? 0 : o.resident, PRE = o.prefetch === undefined ? 2 : o.prefetch;   // 先読みは常駐がある時だけ（読み口の作法）
-	const demSrc = { type: "equaltiles-dem" as const, url: DEM, attribution: attr.dem ?? undefined, negative: true,
+	// coarseFirst＝色が先に届いても、手元の粗い標高（常駐の Norder 0 など）で凹凸を先に出す（2026-12-22 Kenji・月の頁だけ）
+	const demSrc = { type: "equaltiles-dem" as const, url: DEM, attribution: attr.dem ?? undefined, negative: true, coarseFirst: true,
 		...(RES != null ? { resident: RES, ...(PRE != null ? { prefetch: PRE } : {}) } : {}) };
 	const map = await createGlobe({
 		target: o.target ?? "#map", view, region: null,

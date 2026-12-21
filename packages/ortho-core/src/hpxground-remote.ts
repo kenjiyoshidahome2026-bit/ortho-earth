@@ -101,6 +101,7 @@ export function hpxDemOfRemote(r: HpxGroundRemote): HpxDem & { readonly remote: 
 		tileSync: (order, npix) => tiles.get(order + "/" + npix),
 		finestOrder: (lon, lat, maxOrder = null) => r.call("finestOrder", [lon, lat, maxOrder]),
 		sample: (lons, lats, opts) => r.call("sample", [lons, lats, noSignal(opts)]),
+		sampleNow: (lons, lats, order, sea) => r.call("sampleNow", [lons, lats, order, sea]),   // 手元だけで答える（粗い起伏を先に・月の頁）
 		height: (lon, lat, maxOrder = null) => r.call("height", [lon, lat, maxOrder]),
 		heightSync: () => NaN,
 		mercatorTile: (z, x, y, n) => r.call("mercatorTile", [z, x, y, n]),
