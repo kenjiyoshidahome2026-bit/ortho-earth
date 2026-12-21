@@ -21,10 +21,11 @@ import rasterio
 W = 256
 # ---- HEALPix（面内の座標 → 経緯度・等積緯度）。bake-healpix-s2.py・packages/ortho-core/src/healpix.ts の HPX_AUTH_INV と同じ
 JRLL = np.array([2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4]); JPLL = np.array([1, 3, 5, 7, 0, 2, 4, 6, 1, 3, 5, 7])
-# 地図の楕円体（healpix.ts・ellipsoid.ts と同じ）：既定 WGS84・ORTHO_ELLIPSOID=GRS80 で GRS80（差は地面で 0.07 mm）
+# 地図の楕円体（healpix.ts・ellipsoid.ts と同じ）：既定 WGS84・ORTHO_ELLIPSOID=GRS80 で GRS80（差は地面で 0.07 mm）・MOON＝月の球（係数 0）
 ELLIPSOID = (os.environ.get("ORTHO_ELLIPSOID") or "WGS84").upper().replace(" ", "")
 AUTH_INV = {"WGS84": (0.0022392089963541137, 0.000002883197804937909, 5.086220665351937e-9, 1.0201876552175052e-11),
-            "GRS80": (0.0022392090073499824, 2.883197833177681e-6, 5.086220814938956e-9, 1.0201812520745118e-11)}[ELLIPSOID]
+            "GRS80": (0.0022392090073499824, 2.883197833177681e-6, 5.086220814938956e-9, 1.0201812520745118e-11),
+            "MOON": (0.0, 0.0, 0.0, 0.0)}[ELLIPSOID]
 
 def xyf2ll(x, y, f):
     jr = JRLL[f] - x - y
