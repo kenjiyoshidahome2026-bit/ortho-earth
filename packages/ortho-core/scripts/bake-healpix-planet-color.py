@@ -6,7 +6,7 @@
 # 元は正距円筒（球・惑星中心緯度・東経）。緯度の直し（z → 等積緯度 → 測地緯度 → 惑星中心緯度）は標高の焼き器と同じ。
 # 画素の段＝タイルの段 + 8（256 px）。粗い段は子の 2×2 の平均。
 # 元は大きい（10 GB 級）＝全部は読まない：塊（タイル Norder max(2, K−4) の 1 枚＝一辺 4096 画素まで）ごとに窓を読む。塊より粗い段は塊の平均から。
-# 無い画素（nodata）は --src2 があればそこから（明るさ・色合いを塊の中で合わせる＝白黒の予備も着色）、それでも無ければ周りからなめらかに埋める（fill_nan）。
+# 無い画素（nodata）は --src2 があればそこから（明るさ・色合いは極の輪＝|緯度| 50° より上で主の元に合わせた倍率を全体に 1 つ＝白黒の予備も着色）、それでも無ければ周りからなめらかに埋める（fill_nan）。
 #   水星：--src2 MDIS Basemap BDR 166 m（白黒）で極の穴を埋める（Kenji 2026-12-22「穴は埋めましょう」）。
 # 使い方（repo の根から・GDAL の Python が要る）：
 #   python3 -I packages/ortho-core/scripts/bake-healpix-planet-color.py --body mars --src <元.tif> --out <山> [--src2 <予備.tif> …（何本でも・順に）] [--max-order 6] [--jobs 7] [--faces 0,…,11]
@@ -32,9 +32,28 @@ def opn(src):
     s = md.open_src(src); n = s["ds"].RasterCount
     s["bands"] = [s["ds"].GetRasterBand(i + 1 if n >= 3 else 1) for i in range(3)]   # 1 帯（レーダー）＝灰色の 3 帯
     return s
-def init(src, src2, body, block):
+def init(src, src2, body, block, ratios):
     global BLOCK
-    md.setbody(body); BLOCK = block; G["s"] = opn(src); G["s2"] = [opn(x) for x in src2]
+    md.setbody(body); BLOCK = block; G["s"] = opn(src); G["s2"] = [opn(x) for x in src2]; G["k"] = ratios
+
+def lowres(s, n=1440):
+    """元を粗く（横 n 画素）読んだ写し（GDAL が間引く）。sample_rgb にそのまま渡せる形"""
+    m = round(n * s["H"] / s["W"]); f = s["W"] / n
+    a = np.stack([b.ReadAsArray(buf_xsize=n, buf_ysize=m) for b in s["bands"]]).astype(np.float32)
+    if s["nodata"] is not None: a[:, (a == s["nodata"]).any(0)] = np.nan
+    return dict(s, a=a, W=n, H=m, dx=s["dx"] * f, dy=s["dy"] * s["H"] / m)
+
+def tint(s, s2):
+    """予備の元 → 主の元の帯ごとの倍率（極の輪＝|緯度| 50° より上で、両方ある所の平均の比）。
+    塊ごとに合わせると、極の際で両方ある画素が少ない塊の色が跳ねて、塊の四角が見える（2026-12-22 水星の南極）＝全体で 1 つにする"""
+    a, b = lowres(s), lowres(s2)
+    lat, lon = np.meshgrid(np.arange(89.875, -90, -0.25), np.arange(-179.875, 180, 0.25), indexing="ij")
+    ring = np.abs(lat) >= 50
+    va = np.stack([md.bilinear(a["a"][i], *md.pixxy(a, lat, lon), None) for i in range(3)])
+    vb = np.stack([md.bilinear(b["a"][i], *md.pixxy(b, lat, lon), None) for i in range(3)])
+    ok = ring & ~np.isnan(va).any(0) & ~np.isnan(vb).any(0)
+    if ok.sum() < 1000: ok = ~np.isnan(va).any(0) & ~np.isnan(vb).any(0)
+    return [float(np.mean(va[i][ok]) / max(np.mean(vb[i][ok]), 1e-3)) for i in range(3)]
 
 def sample_rgb(s, lat, lon):
     """3 帯を双一次（窓は 1 回だけ決める）。無い所は NaN"""
@@ -89,14 +108,9 @@ def bake_block(args):
     X, Y = np.meshgrid((ib + c) / (1 << BLOCK), (jb + c) / (1 << BLOCK))
     lat, lon = md.xyf2ll(X, Y, f)
     lvl = sample_rgb(G["s"], lat, lon)
-    for s2 in G["s2"]:   # 予備の元を順に（金星＝RightLook 225 m → C3-MDIR 2025 m）
+    for s2, k in zip(G["s2"], G["k"]):   # 予備の元を順に（金星＝RightLook 225 m → C3-MDIR 2025 m）・明るさと色合いは極の輪で合わせた倍率 k（tint）
         if not np.isnan(lvl[0]).any(): break
-        miss = np.isnan(lvl[0]); v2 = sample_rgb(s2, lat, lon)
-        # 予備の元の明るさと色合いを、塊の中で両方ある画素の平均に合わせる（白黒の予備でも周りの色で着色される）
-        both = ~miss & ~np.isnan(v2[0])
-        if both.sum() > 1000:
-            k = np.array([np.mean(lvl[i][both]) / max(np.mean(v2[i][both]), 1e-3) for i in range(3)], np.float32)
-            v2 = v2 * k[:, None, None]
+        miss = np.isnan(lvl[0]); v2 = sample_rgb(s2, lat, lon) * np.array(k, np.float32)[:, None, None]
         lvl[:, miss] = v2[:, miss]
     nan = int(np.isnan(lvl[0]).sum()); lvl = fill_nan(lvl)
     rels = []
@@ -128,7 +142,10 @@ def main():
     t0 = time.time(); tiles = []; nanpx = 0
     blocks = {}   # (面, 塊の番号) → Norder BLOCK の画素
     jobs = [(K, f, nb, out, a.quality) for f in faces for nb in range(4 ** BLOCK)]
-    with Pool(a.jobs, initializer=init, initargs=(src, src2, a.body, BLOCK)) as pool:
+    s = opn(src); s2s = [opn(x) for x in src2]   # 開いた物を持っておく（帯は元の dataset が生きている間だけ使える）
+    ratios = [tint(s, x) for x in s2s]
+    for x, k in zip(src2, ratios): print(f"[{a.body}-color] tint {os.path.basename(x)} × {', '.join(f'{v:.3f}' for v in k)}", flush=True)
+    with Pool(a.jobs, initializer=init, initargs=(src, src2, a.body, BLOCK, ratios)) as pool:
         for i, (f, nb, lvl, rels, nan) in enumerate(pool.imap_unordered(bake_block, jobs)):
             blocks[(f, nb)] = lvl; tiles += rels; nanpx += nan
             el = time.time() - t0
