@@ -174,12 +174,24 @@ export async function hpxElev(q: screenLogger, env: NativeBucket & { apiUrl: str
 // OSM のベクタ（層＝roads／water／buildings・© OpenStreetMap contributors・ODbL・docs/design/healpix.md §5）
 // 置くのは面ごとの PMTiles（bake-out/hpx/osm-pm/face{f}.pmtiles・最大 12 個）＝全国で 20 万枚の小さいファイルを 1 枚ずつ置く代わり（本人 2026-11-27「12個に分けてpmタイル化」）。
 // 束ねるのは packages/ortho-core/scripts/pack-healpix-pmtiles.mjs。50 MB 以上は native-bucket が multipart。index.json は最後。
-export async function hpxOsm(q: screenLogger, { Bucket, apiUrl }: NativeBucket & { apiUrl: string }) {
+export async function hpxOsm(q: screenLogger, env: NativeBucket & { apiUrl: string }) {
 	q.clear(); q.title("HEALPix の OSM ベクタ（bake-out/hpx/osm-pm の PMTiles）→ GIS/hpx/osm/");
+	await hpxFaces(q, env, "hpx/osm-pm", "GIS/hpx/osm", "node packages/ortho-core/scripts/bake-healpix-osm.mjs → node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs");
+}
+// 月の束（2026-12-21 Kenji「R2を優先しましょう」）＝標高（hpxd 版 3・画素 order 15・6.05 GB）と影なしの色（WebP・画素 order 12・21 MB）。
+// 焼くのは packages/ortho-core/scripts/bake-healpix-moon-dem.py・bake-healpix-moon-color.py（docs/design/healpix.md §10）。
+// bake-out/hpx/moon-dem・moon-color（焼いた所への symlink で良い）→ GIS/hpx/moon-dem・moon-color（＝https://tiles.equaltiles.org/moon-dem/ ほか）
+export async function hpxMoon(q: screenLogger, env: NativeBucket & { apiUrl: string }) {
+	q.clear(); q.title("月の束（bake-out/hpx/moon-dem・moon-color の PMTiles）→ GIS/hpx/moon-dem・moon-color");
+	const bake = "python3 packages/ortho-core/scripts/bake-healpix-moon-*.py（docs/design/healpix.md §10）";
+	await hpxFaces(q, env, "hpx/moon-color", "GIS/hpx/moon-color", bake);   // 小さい方を先に
+	await hpxFaces(q, env, "hpx/moon-dem", "GIS/hpx/moon-dem", bake);
+}
+// 面ごとの PMTiles の束（目録 index.json の faces）を置く口。index.json は最後＝見えた時には面が揃っている。同じ made が R2 に在れば何もしない
+async function hpxFaces(q: screenLogger, { Bucket, apiUrl }: NativeBucket & { apiUrl: string }, local: string, dest: string, bakeHint: string) {
 	devOnly();
-	const local = "hpx/osm-pm", dest = "GIS/hpx/osm";
 	const index: { made: string; faces: { face: number; file: string; tiles: number; bytes: number }[]; tiles: number; bytes: number } = await (await readLocal(`${local}/index.json`)).json();
-	if (!index.faces?.length) throw new Error(`bake-out/${local} に PMTiles が無い＝node packages/ortho-core/scripts/bake-healpix-osm.mjs → node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs`);
+	if (!index.faces?.length) throw new Error(`bake-out/${local} に PMTiles が無い＝${bakeHint}`);
 	const bad = index.faces.find(f => !/^face([0-9]|1[01])\.pmtiles$/.test(f.file));
 	if (bad) throw new Error(`目録に面の PMTiles でない名前：${bad.file}`);
 	const remote = await fetch(`${apiUrl}/bucket/${dest}/index.json`, { cache: "no-store" }).then(r => r.ok ? r.json() : null).catch(() => null);
@@ -188,6 +200,9 @@ export async function hpxOsm(q: screenLogger, { Bucket, apiUrl }: NativeBucket &
 	if (!bucket) throw new Error(`Bucket(${dest}) に到達できない`);
 	const t0 = Date.now();
 	for (const f of index.faces) {
+		// やり直し（途中で切れた）＝同じ大きさの面が既に在れば飛ばす（index.json は最後に置くので、目録の無い束の面は途中の物）
+		const have = await fetch(`${apiUrl}/bucket/${dest}/${f.file}?meta=1`, { cache: "no-store" }).then(r => r.ok ? r.json() : null).catch(() => null) as { data?: { Size?: number } } | null;
+		if (have?.data?.Size === f.bytes) { q.log(`= ${f.file} は置いてある（${(f.bytes / 1e6).toFixed(0)} MB）`); continue; }
 		q.log(`↑ ${f.file}（${(f.bytes / 1e6).toFixed(0)} MB・${f.tiles} 枚ぶん）…`);
 		const body = await (await readLocal(`${local}/${f.file}`)).blob();
 		if (body.size !== f.bytes) throw new Error(`${f.file} の大きさが目録と違う（${body.size} ≠ ${f.bytes}）＝束ね直す`);
