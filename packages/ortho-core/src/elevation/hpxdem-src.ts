@@ -24,6 +24,8 @@ export function createHpxDemSource(spec0: HpxDemSpecInput, opts: { dem?: HpxDem 
 	ready.catch(() => {});
 	return {
 		spec, ready,
+		// 全球（bounds 無し）＝地形の床（R90）も、この束のセルで埋める（地球の全球アトラスを混ぜない・月の頁で地球の起伏が透けた 2026-12-21）
+		global: !bounds,
 		covers: (lng0, lat0, range = 1) => inBounds(lng0, lat0, lng0 + range, lat0 + range),
 		height: (lon, lat, zHint = null) => inBounds(lon, lat, lon, lat) ? dem.height(lon, lat, orderOf(zHint)).catch(() => NaN) : Promise.resolve(NaN),
 		heightSync: (lon, lat, zHint = null) => inBounds(lon, lat, lon, lat) ? dem.heightSync(lon, lat, orderOf(zHint)) : NaN,

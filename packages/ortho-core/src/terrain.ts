@@ -105,6 +105,8 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 	const rsDown = (tile: TerrainTile, N: number): CellPayload => gpuRs ? { tile, mode: "down", edge: edgeOf(tile), sea: seaOf(tile) } : perfT("resample", N, () => downsampleFlipped(tile, N, edgeOf(tile), seaOf(tile)));
 	const rsCrop = (tile: TerrainTile, lng0: number, lat0: number, span: number, N: number): CellPayload => gpuRs ? { tile, mode: "crop", lng0, lat0, span, sea: seaOf(tile) } : perfT("resample", N, () => cropResample(tile, lng0, lat0, span, N, seaOf(tile)));
 	let demSrc: DemSource | null = dem ? createDemSource(dem) : null;
+	// 全球の外来 DEM（月など・DemSource.global）＝R90 の床も R10・R01 の穴埋めもこの源だけ＝地球の全球アトラス（WORLD_ATLAS）・地球のタイル・floorSrc を読まない
+	const demGlobal = (): boolean => !!demSrc?.global;
 	let dtmBounds = dtmDecl?.bbox || (demSrc?.spec.dtm ? demSrc.spec.bounds : null);
 	console.log(`[terrain] DTM declared: ${dtmBounds ? dtmBounds.join(",") + " (" + (dtmDecl?.brand ?? "dem") + ")" : "none (no ground lift)"}`);
 	let atlasKey = "", loadedCells = new Set<string>();
@@ -200,7 +202,9 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 	}
 	// 外来の DEM の生き替え（null＝外す）。R01 のキャッシュとアトラスの世代を捨てて組み直す
 	function setDem(spec: DemSpecInput | QmeshSpecInput | null): void {
+		const wasGlobal = demGlobal();
 		demSrc = spec ? createDemSource(spec) : null;
+		if (wasGlobal || demGlobal()) { farKey = ""; farLoaded = new Set(); farWritten = new Set(); for (const [k, t] of [...r10Tiles]) if (k.startsWith("90,")) { r10Tiles.delete(k); tileBytes -= tileSize(t); } }   // 全球の DEM の出し入れ＝R90 の床の中身が変わる
 		const sea = !!(spec as { seafloor?: unknown } | null)?.seafloor;
 		negative = !!(spec as { negative?: unknown } | null)?.negative;
 		if (sea !== seafloor) { seafloor = sea; farKey = ""; farLoaded = new Set(); farWritten = new Set(); for (const [k, t] of [...r10Tiles]) if (k.startsWith("90,")) { r10Tiles.delete(k); tileBytes -= tileSize(t); } }   // 海底の出し入れ＝遠景層・R90 のセルも焼き直す
@@ -233,14 +237,16 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 		// .then 購読のみのため、reject が漏れると読込インジケータが永久に残る）
 		const own = (noRemote = false): Promise<TerrainTile | null> => loadTile!(lngN, cellLat, range, noRemote).catch((e: unknown) => { console.warn("[terrain] cell fetch failed", k, e); return null; });
 		let tile: TerrainTile | null;
-		if ((range === 1 || range === 10) && demSrc?.covers(lngN, cellLat, range)) {   // 外来の DEM（#36）＝有効な画素だけ上書き（R01・R10。R90＝全球の眺めは既定のまま）
+		if ((range === 1 || range === 10 || (range === 90 && demGlobal())) && demSrc?.covers(lngN, cellLat, range)) {   // 外来の DEM（#36）＝有効な画素だけ上書き（R01・R10。R90＝全球の眺めは既定のまま・全球の DEM＝月などは R90 も）
 			// 外来の DEM を先に：全部の画素が有効なら既定のタイルは取らない（バケット未収録の R01＝JAXA の 5° zip の取り寄せで 1 分前後待たされ、その間の地面は 0 m だった・フランスの CWT 2026-10-29）
-			const src = demSrc, d = await src.cell(lngN, cellLat, range).catch((e: unknown) => { console.warn("[terrain] dem cell failed", k, (e as Error)?.message); return null; });
+			// R90（全球の DEM の床）は 513 点＝約 0.18° 間隔＝束の粗い段（Norder 0 前後・全球で十数枚）だけを読む＝全球アトラスと同じ軽さ
+			const src = demSrc, d = await src.cell(lngN, cellLat, range, range === 90 ? 513 : undefined).catch((e: unknown) => { console.warn("[terrain] dem cell failed", k, (e as Error)?.message); return null; });
 			if (src !== demSrc) return null;   // 待っている間に差し替えられた
 			if (d && (d.valid ?? 0) >= 1) tile = d;
+			else if (src.global) tile = d;   // 全球の DEM（月など）＝穴も地球のタイルで埋めない（取れない＝null・次の ensure で取り直す）
 			else { const t = await own(true); tile = d ? mergeDemCell(d, t && t.data && t.width ? t : null) : t; }   // 外来の DEM が覆うセル＝無効な画素の埋めに JAXA の 5° zip までは取りに行かない（控え・bucket にあれば使う・無ければ 0）
 		} else tile = await own();
-		if (gen !== demGen && (range === 1 || range === 10)) return null;   // 待っている間に DEM が差し替えられた（外した・付けた）＝R01・R10 は DEM で中身が変わる
+		if (gen !== demGen && (range === 1 || range === 10 || demGlobal())) return null;   // 待っている間に DEM が差し替えられた（外した・付けた）＝R01・R10 は DEM で中身が変わる
 		if (tile && !(tile.data && tile.width)) { console.warn("[terrain] malformed tile (Blob-contaminated cache?) -> treated as null", k); return null; }   // クラッシュ保険＝描画ループを絶対に落とさない（根治はローダ側の形検札）
 		if (tile) cacheTile(k, tile);
 		return tile;
@@ -352,6 +358,7 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 	}
 	// R90 セル（cx 0..3 西から・cy 0..1 南から）を N² Float32（row0=南）で。アトラス優先・無ければ生 R90＋downsampleFlipped（従来経路）
 	async function cell90(cx: number, cy: number, N: number): Promise<CellPayload | null> {
+		if (demGlobal()) { const t = await getCell(-180 + cx * 90, -90 + cy * 90, 90); return t ? rsDown(t, N) : null; }   // 全球の DEM（月など）＝床もその DEM から（地球の全球アトラスへ落ちない）
 		if (floorSrc) {   // 全球アトラスと同じ規約＝負値（海底・海面下の陸）は 0。取れない＝下の従来の経路
 			const c = await floorSrc.cell(-180 + cx * 90, -90 + cy * 90, 90, N, false);
 			if (c) return c.grid;
@@ -373,7 +380,7 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 		return t ? { payload: rsDown(t, N), max: gridMax(t) } : null;
 	}
 	// 全球の先読み＝アトラス 1 本（16MB）。無ければ従来の R90 8 枚（lowMem は 117MB＝従来どおり見送り＝オンデマンド）
-	const prefetchWorld = (): Promise<void> => floorSrc ? Promise.resolve() : getWorldAtlas().then(a => { if (!a && !lowMem) for (const lng of [-180, -90, 0, 90]) for (const lat of [-90, 0]) getCell(lng, lat, 90); });
+	const prefetchWorld = (): Promise<void> => floorSrc || demGlobal() ? Promise.resolve() : getWorldAtlas().then(a => { if (!a && !lowMem) for (const lng of [-180, -90, 0, 90]) for (const lat of [-90, 0]) getCell(lng, lat, 90); });
 	// ラベル位置の標高(m)。キャッシュ済みの最も細かいセルから（R01→R10→R90 フォールバック→全球アトラス）
 	// downsampleFlipped と同じ南上げ規約でバイリニア。R10(約900m格子)だけだと谷の街に隣の山の標高が
 	// 滲み、チルト時にラベルが浮く。
@@ -384,7 +391,8 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 			tile = r10Tiles.get(range + "," + cx0 + "," + cy0);
 			if (tile) break;
 		}
-		if (hpxSrc && (!tile || tile.range === 90)) { const v = hpxSrc.sample(lon, lat); if (v !== null) return v; }   // ?hpx=1＝R10 の生タイルは手元に無い＝HEALPix から埋めたセルで引く
+		if (!tile && demGlobal()) { const v = demSrc!.heightSync?.(lon, lat) ?? NaN; return v === v ? v : 0; }   // 全球の DEM（月など）＝地球の床を引かない
+		if (hpxSrc && !demGlobal() && (!tile || tile.range === 90)) { const v = hpxSrc.sample(lon, lat); if (v !== null) return v; }   // ?hpx=1＝R10 の生タイルは手元に無い＝HEALPix から埋めたセルで引く
 		if (!tile) return floorSrc?.sample(lon, lat) ?? (worldAtlas ? sampleWorldAtlas(worldAtlas, lon, lat) : 0);   // R90 生タイルはアトラス運用では LRU に来ない＝床はアトラス
 		const cx = tile.lng, cy = tile.lat, range = tile.range;
 		const { data, width: w, height: h } = tile;
