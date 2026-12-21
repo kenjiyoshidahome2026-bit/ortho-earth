@@ -79,6 +79,7 @@ interface GLView {
 	underground?: { color: number[]; nf: number[] } | null;
 	worldHypso?: (Record<string, unknown> & { clim?: string }) | null; worldHypsoOpacity?: number; worldHypsoZ?: number; /** これより引いた所（エンジンの z）は湖（NE lakes）の塗りを描かない（既定 0＝いつも描く・天体として見せる頁） */ lakesMinZ?: number;
 	clock?: ClockAnchor | null; showConst?: boolean; skySolar?: boolean; showRail?: boolean; showContour?: boolean; graticule?: boolean; night?: boolean;
+	/** 天体の空（月など）：星はその天体に固定の向き・どのズームでも出す・天球倍率 1（gpu と同じ） */ skyFixed?: boolean;
 	contourAlpha?: number; contourColor?: number[]; distColor?: number[]; hypso?: { color: number[]; max?: number; amount?: number } | null;
 	gintFarPivot?: boolean; gintSub?: boolean; gintSubBudget?: number; gintSubMove?: number; gintSubBudgetMove?: number;   // ?subbudget / ?submove / ?subbudgetmove（gint/drawdata.ts subPlan）
 	dashDz?: number;   // 破線（S-P1-3）の段の目盛り＝外来 style の z とエンジンの z の差（globe の STYLE_DZ・既定 1）
@@ -1914,16 +1915,17 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 		// 星空劇場（z<5）：globe より先に描く＝陸には上書きされ・大気ハローは星の上に薄く重なり・宇宙には星が残る。
 		// 深度無関係の背景（VSが clip.z=0 固定）。天球の向きは恒星時(GMST)＝実時刻の空。versor回転にもそのまま追随。
 		const worldFade = flat2d ? 0 : worldFadeOf(cam.zoom);   // 星空劇場（星・夜面）共通の出現フェード（framek.ts）
-		const starFade = (stars || constel || planets) ? worldFade : 0;
+		const skyFixed = !!view.skyFixed && !flat2d;   // 天体の空（月）＝どのズームでも星・向きは天体に固定（gpu と同じ）
+		const starFade = (stars || constel || planets) ? (skyFixed ? 1 : worldFade) : 0;
 		if (starFade > 0) {
-			const gmst = gmstAt(clockNow(view.clock));
+			const gmst = skyFixed ? 0 : gmstAt(clockNow(view.clock));
 			const cg = Math.cos(gmst), sg = Math.sin(gmst);
 			// 遠近表現（v1移植）：天球倍率 ∝ (0.4+0.3z)＝ズームに線形（地球は2^z）。z4（フェード境界）で1に正規化
 			// ＝出現時のスケールが素の投影と連続（ポップしない）。ズームアウトで星空が密に寄る＝空が「遠くなる」。
 			// z1 の硬クランプ（max）は天球スケールの変化が z1 で急停止＝太陽系圏の出入りで星の動きが不連続に
 			// 見えた（本人指摘 2026-09-02「上手に繋げて」）→ softplus の軟クランプ＝C∞接続：z≫1 は従来の線形・
 			// z≪1 は z1 相当へ漸近凍結（無限遠の星空はズームアウトで縮まない・負zの係数反転も防ぐ＝旧仕様を保存）。
-			const skyK = skyKOf(cam.zoom);   // softplus の軟クランプ＝framek.ts（gpu と同式）
+			const skyK = skyFixed ? 1 : skyKOf(cam.zoom);   // softplus の軟クランプ＝framek.ts（gpu と同式）
 			const starUniforms = (prog: WebGLProgram): void => {
 				gl.uniformMatrix4fv(loc(gl, prog, "u_mvp"), false, st.mvp32);
 				gl.uniform2f(loc(gl, prog, "u_gmst"), cg, sg);

@@ -20,9 +20,14 @@ export interface SkyTheaterEnv {
 	/** 共通の時計の時刻（ms・#42）。無ければ実時刻 */ now?: () => number;
 	/** false＝恒星だけ読まない */ stars?: boolean;
 	/** false＝星空劇場を丸ごと持たない */ sky?: boolean;
+	/** 地球以外の天体の空（月の頁・2026-12-21）。在れば：星・惑星はこの天体に固定の向き（その時刻の天体の自転）でどのズームでも出し、
+	 *  月の円盤の代わりに地球（向き・輝面比）・太陽を置く。sky:false（太陽系圏・星座を持たない）でもこれだけは動く */ bodySky?: BodySky;
 	readonly printHold?: boolean;
 	saveView(): void; requestDraw(): void;
 }
+/** 天体の空の時刻ごとの向き（engine の軸＝[cosφ·cosλ, sinφ, cosφ·sinλ]）。m＝天球（赤道 J2000・celVec の軸）→天体固定の 3×3（行ごと）・
+ *  sun / earth＝天体の中心から見た太陽・地球の向き（天体固定）・earthK＝地球の輝面比 */
+export type BodySky = (date: Date) => { m: number[][]; sun: number[]; earth: number[]; earthK: number };
 /** 星空劇場の手綱 */
 export interface SkyTheater {
 	ensureStars(): void;
@@ -68,7 +73,22 @@ const ensureSkyMod = (): Promise<void> => (_skyLoad ??= Promise.all([import("../
 let starsArmed = true;
 // opts.stars=false（人工衛星ページ）＝恒星だけ読まない。惑星・月・星座・太陽系圏はそのまま（月と軌道は衛星のスケールの物差し＝本人 2026-09-20）
 // opts.sky=false（MapLibre の口・公式例の門 段 2）＝星空劇場を丸ごと持たない（恒星・惑星・月・星座を読まない＝描く物が無い）
-function ensureStars(): void { if (starsArmed && cam.zoom < STARSKY_Z) { starsArmed = false; if (env.sky === false) return; if (env.stars !== false) loadStars(); ensureSkyMod().then(startPlanets); } }
+const body = env.bodySky ?? null;
+function ensureStars(): void {
+	if (body) { if (starsArmed) { starsArmed = false; renderer.set("view", { skyFixed: true }); loadStars(); ensureSkyMod().then(startPlanets); } return; }   // 天体の空＝どのズームでも（大気が無い）
+	if (starsArmed && cam.zoom < STARSKY_Z) { starsArmed = false; if (env.sky === false) return; if (env.stars !== false) loadStars(); ensureSkyMod().then(startPlanets); }
+}
+// 天体の空：天球の向き（celVec）をその時刻の天体固定へ。星の素の向きは持っておき、時刻が動いたら回し直す（月の自転＝1 日 13°）
+let starCel: Float32Array | null = null, starBuf: Float32Array | null = null;
+const toBody = (m: number[][], v: ArrayLike<number>, o: Float32Array | number[], i = 0): void => {
+	const x = v[0], y = v[1], z = v[2];
+	o[i] = m[0][0] * x + m[0][1] * y + m[0][2] * z; o[i + 1] = m[1][0] * x + m[1][1] * y + m[1][2] * z; o[i + 2] = m[2][0] * x + m[2][1] * y + m[2][2] * z;
+};
+function bodyStars(m: number[][]): void {
+	if (!starCel || !starBuf) return;
+	for (let i = 0; i < starBuf.length; i += 8) toBody(m, starCel.subarray(i, i + 3), starBuf, i);
+	renderer.set("stars", starBuf.slice());
+}
 // 惑星（実位置・低精度ケプラー＝planets.js）：星と同じ点バッファ形式で常設。名前は注記トグル(skyLabels)側。
 // 位置は10分毎に再計算（最速の水星でも0.03°/10分＝表示上は静止と同じだが、開きっぱなしの夜に正直でいる）。
 let planetTimer: ReturnType<typeof setInterval> | null = null, planetLabels: SkyLabel[] = [], planetT = 0;   // planetT＝最後に位置を出した時計の時刻
@@ -93,6 +113,15 @@ function updatePlanets(): void {
 		buf.set([x, y, z, p.color[0], p.color[1], p.color[2],
 			Math.max(0, 1 - p.mag / 15), Math.max(2, (9 - p.mag) * 0.4 * dprNow())], i * 8);
 	});
+	if (body) {   // 天体の空＝惑星・星をその天体固定へ回し、月の円盤の代わりに地球（と太陽）を置く
+		const b = body(now);
+		for (let i = 0; i < buf.length; i += 8) toBody(b.m, buf.subarray(i, i + 3), buf, i);
+		renderer.set("planets", buf);
+		bodyStars(b.m);
+		renderer.set("skyMoon", { cel: b.earth, sunCel: b.sun, k: b.earthK, fixed: true, earth: true });
+		requestDraw();
+		return;
+	}
 	renderer.set("planets", buf);
 	// 月＝満ち欠けの円盤（ラベルcanvas・欠け側は赤黒）。輝面比 k=(1-cosψ)/2（ψ=太陽との離角。月距離≪太陽距離の近似）
 	const mCel = celVec(moon.ra, moon.dec), sCel = celVec(sun.ra, sun.dec);
@@ -162,6 +191,7 @@ async function loadStars(): Promise<void> {
 			Math.max(0, 1 - mag / 15),                    // 等級→明るさ（v1と同式）
 			Math.max(1.5, (9 - mag) * 0.4 * dprNow())], i * 8);   // 等級→点径（v1の半径0.2css相当をdevice pxへ）
 	}
+	if (body) { starCel = buf.slice(); starBuf = buf; bodyStars(body(new Date(nowMs())).m); requestDraw(); return; }
 	renderer.set("stars", buf);
 	requestDraw();
 	console.log(`[stars] ${fs.length} stars loaded (drawn at z<4; click for constellation lines)`);

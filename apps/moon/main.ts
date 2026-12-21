@@ -1,9 +1,10 @@
 // 月の EqualTiles（試作・2026-12-21・Kenji「月を標高入りの HEALPix で作る」）。
 // 地形＝標高の束（hpxd 版 3・画素 order 15＝約 54 m）・色＝影なしのアルベド（SVS CGI Moon Kit 2025・画素 order 12＝約 434 m）を色の層で貼り、
-// 同じ標高から陰影を重ねる。空は黒（大気なし）＋星。地球の世界帯・地図・夜面・大気は出さない。
+// 同じ標高から陰影を重ねる。空は黒（大気なし）＋星・太陽・地球（その時刻の月の自転で月に固定・どのズームでも）。地球の世界帯・地図・夜面・大気は出さない。
 // ?data=<URL>＝束の置き場（moon-hpxd-pm/ と moon-color-pm/ の親・既定 /local/moon/＝dev の MOON_DATA）。?shade=0..1＝陰影の濃さ。?sun=方位,高度（度）
 import { dismissBoot } from "@ortho-earth/globe/boot/screen.js";
 import { PMTiles } from "pmtiles";
+import { orientation, bodyPos, moonGeo, EPS, type Mat3 } from "@ortho-earth/ephem";
 
 const Q = new URLSearchParams(location.search);
 const DATA = new URL((Q.get("data") || "/local/moon/").replace(/\/?$/, "/"), location.href).href;
@@ -12,6 +13,25 @@ const DEM_ATTR = "LOLA: NASA LRO LOLA Team · SLDEM2015: NASA/JAXA (Barker et al
 const COLOR_ATTR = "Colour: NASA SVS CGI Moon Kit (LROC: NASA/GSFC/ASU)";
 const SHADE = Math.max(0, Math.min(1, +(Q.get("shade") ?? 0.9)));
 const [SUN_AZ, SUN_ALT] = (Q.get("sun") || "315,30").split(",").map(Number);
+
+/** 月の空（2026-12-21 Kenji「空も」）：その時刻の月の向き（IAU の自転＝ephem の orientation）で、天球・太陽・地球を月固定の向きへ。
+ *  engine の軸は [cosφ·cosλ, sinφ, cosφ·sinλ]＝標準の (X, Y, Z)（Z＝北極）の Y と Z を入れ替えた物（P）。
+ *  天球（赤道 J2000）→月固定＝P·Qᵀ·P（Q＝月固定→赤道＝Rx(ε)·O・O＝orientation＝月固定→黄道）。太陽・地球は黄道の向き→Oᵀ→P */
+function moonSky(date: Date): { m: number[][]; sun: number[]; earth: number[]; earthK: number } {
+	const O: Mat3 = orientation("moon", date), ce = Math.cos(EPS), se = Math.sin(EPS);
+	const tO = (v: number[]): number[] => [0, 1, 2].map(i => O[0][i] * v[0] + O[1][i] * v[1] + O[2][i] * v[2]);   // Oᵀ·v（黄道→月固定）
+	const eqToEcl = (v: number[]): number[] => [v[0], ce * v[1] + se * v[2], -se * v[1] + ce * v[2]];   // 赤道→黄道（標準の軸）
+	const P = (v: number[]): number[] => [v[0], v[2], v[1]];
+	const unit = (v: number[]): number[] => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+	// 天球の基底（engine の軸の e_j）を月固定へ＝m の列
+	const cols = [0, 1, 2].map(j => { const e = [0, 0, 0]; e[j] = 1; return P(tO(eqToEcl(P(e)))); });
+	const m = [0, 1, 2].map(i => cols.map(c => c[i]));
+	const moonH = bodyPos("moon", date), geo = moonGeo(date);                       // 日心の月・地心の月（黄道 AU）
+	const sun = P(tO(unit(moonH.map(v => -v)))), earth = P(tO(unit(geo.map(v => -v))));   // 月から見た太陽・地球
+	const eToSun = unit(moonH.map((v, i) => geo[i] - v)), eToMoon = unit(geo);      // 地球から見た太陽・月
+	const earthK = (1 + eToSun[0] * eToMoon[0] + eToSun[1] * eToMoon[1] + eToSun[2] * eToMoon[2]) / 2;   // 月から見た地球の輝面比
+	return { m, sun, earth, earthK };
+}
 
 /** 色の束（面ごとの PMTiles・WebP）を EqualTiles の番地（z＝Norder・x＝面×2^z＋ix・y＝iy）で返す口（unmap-equaltiles の夜の灯と同じ作り） */
 function colorPort(base: string, maxOrder: number): MessagePort {
@@ -51,7 +71,7 @@ function colorPort(base: string, maxOrder: number): MessagePort {
 			terrain, night: false, worldContent: false, coastline: false, mesh: false, chips: false,
 			// 大気なし＝縁の光・霞・霧を出さない（テーマの大気の強さ 0・fog false）。空は黒＋星
 			theme: { atmo: [0, 0, 0, 0] }, fog: false, atmosphere: false,
-			stars: true, sky: false, render: { atmosphere: false }, clearColor: "#000000",
+			stars: true, sky: false, bodySky: moonSky, render: { atmosphere: false }, clearColor: "#000000",
 			zoomMax: 16, instruments: ["pos", "attr", "scale"], urlHash: true, persistView: false,
 			debugGlobals: Q.get("debug") === "1",
 		} as never) as unknown as {

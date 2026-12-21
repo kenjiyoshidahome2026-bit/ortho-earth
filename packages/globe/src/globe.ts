@@ -75,7 +75,7 @@ import { createCustomGL } from "./gadgets/customgl.ts";   // MapLibre の custom
 import { createClock, fmtUTC } from "@ortho-earth/ephem/clock";
 import { createSolarFocus } from "./sky/solar-focus.ts";
 import type { SolarFocus } from "./sky/solar-focus.ts";
-import { createSkyTheater } from "./sky/theater.ts";   // 星空劇場（z<4）＝星・惑星・月・星座・日時計・太陽系圏との交代（同）
+import { createSkyTheater, type BodySky } from "./sky/theater.ts";   // 星空劇場（z<4）＝星・惑星・月・星座・日時計・太陽系圏との交代（同）
 import { isOomMessage, lossStep, crashMarker, clearMarker, safeMemBoot, oomBurst, SAFE_KEY } from "./boot/gpufail.ts";   // メモリ不足・GPU 喪失の裁き（2026-11-18）
 import { lowMem, classifyTier, ellipsoidMode, renderFx, probeGL as probeWebGL2, fatalOverlay as showFatal, deadMap } from "./boot/tier.ts";   // 起動時の裁き＝純関数（t-tier で検定）   // シーン再生プレーヤー＝上映・停止・タイムライン・黒幕・待ちパネル（同）
 import { mountGadgets } from "./gadgets/mount.ts";
@@ -168,6 +168,8 @@ interface HostOptions extends GlobeOptions {
 	undergroundOverlay?: boolean;
 	/** true＝地形を描いていない時、project／unproject／DOM の持ち上げを注視点の高さ（cam.centerAlt）の球で解く＝MapLibre の transform と同じ（地形なし＋centerElevation の数＝center が画面中央へ戻る）。MapLibre の口が渡す（set-center-point-above-ground・2026-11-02） */
 	centerPlane?: boolean;
+	/** 地球以外の天体の空（月の頁）：その時刻の天体固定の向き（天球→天体）・太陽と地球の向き。星はどのズームでも出す（sky/theater.ts の BodySky） */
+	bodySky?: BodySky;
 }
 /** 建物の台帳の 1 区（地域宣言の buildings.sets／catalog の JSON の要素） */
 /** 注記の 1 件＝基図のタイル注記（core の Label）か、ホストが足す名札（空港マーク・ランドマーク・POI＝書体・層の添字・ズーム域は持たない）。labelSender で worker へ */
@@ -2181,7 +2183,7 @@ dbgHost.__lakes = () => lakesState;   // 検証フック（t-world）：0=未 1=
 
 let solarFocus: SolarFocus | null = null;   // 太陽系圏の操作盤（天体の注視・説明・時刻）＝map の口が揃った後（installCamera の下）で作る
 // --- 星空劇場＝sky/theater.js（星・惑星・月・星座・黄道/天の赤道・日時計・太陽系圏との交代）。ここは配線だけ。
-const sky = createSkyTheater({ mapEl, renderer, dpr, cam, STARSKY_Z, solarOff, now: () => clock.time, stars: opts.stars, sky: opts.sky, get printHold() { return printHold; }, saveView: () => saveView(), requestDraw: requestDraw });
+const sky = createSkyTheater({ mapEl, renderer, dpr, cam, STARSKY_Z, solarOff, now: () => clock.time, stars: opts.stars, sky: opts.sky, bodySky: opts.bodySky, get printHold() { return printHold; }, saveView: () => saveView(), requestDraw: requestDraw });
 // 時計の状態が変わった（段・日時・今へ戻る・範囲の端で停止・URL の読み込み）＝worker へ基準・空と惑星・URL・map.on("time")
 let clockSentAt = 0;
 function sendClock() { clockSentAt = performance.now(); wPost({ type: "set", cmd: "clock", data: clock.isLive() ? null : clock.anchor() }); }

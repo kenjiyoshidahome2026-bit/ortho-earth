@@ -175,6 +175,7 @@ export interface RenderView {
 	globeBack?: boolean;   // 球の裏面を描く（断面で切った手前の面の向こう＝遠い根の内側・Cesium の globe.backFaceCulling=false）
 	meshOverGround?: boolean;   // 模型を地形の深度で隠さない（Cesium の depthTestAgainstTerrain=false・gl/renderer.ts と同じ）
 	globeAlpha?: number; baseAlpha?: number; skySolar?: boolean; clock?: ClockAnchor | null; showConst?: boolean; night?: boolean; graticule?: boolean;
+	/** 天体の空（月など・2026-12-21）：星のバッファはその天体に固定の向きで来る（恒星時で回さない）・大気が無い＝どのズームでも星を出す・天球倍率 1 */ skyFixed?: boolean;
 	showRail?: boolean; showContour?: boolean; hypso?: { color: number[]; amount?: number; max?: number } | null; distColor?: number[] | null;
 	contourColor?: number[] | null; contourAlpha?: number; gintSub?: boolean; gintFarPivot?: boolean;
 	gintSubBudget?: number;   // ?subbudget=N＝gint 線の地形適応細分の 1 層 1 フレーム予算（0＝既定 SUB_BUDGET）
@@ -4140,15 +4141,16 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		}
 		// 星空劇場（z<5）：星/夜面共通の出現フェード（gl/renderer.js と同式）。恒星時 GMST の天球回転・太陽方位も。
 		const worldFade = flat2d ? 0 : worldFadeOf(cam.zoom);   // framek.ts（gl と同式）
-		const starFade = (stars || constel || planets) ? worldFade : 0;
+		const skyFixed = !!view.skyFixed && !flat2d;   // 天体の空（月）＝どのズームでも星・向きは天体に固定
+		const starFade = (stars || constel || planets) ? (skyFixed ? 1 : worldFade) : 0;
 		const showConst = view.showConst && (constel || ecliptic || celeq);
-		if (worldFade > 0) {
+		if (worldFade > 0 || skyFixed) {
 			const now = clockNow(view.clock);   // 共通の時計（#42）
-			const gmst = gmstAt(now);
+			const gmst = skyFixed ? 0 : gmstAt(now);
 			// z1 の硬クランプ（max）は天球スケールの変化が z1 で急停止＝太陽系圏の出入りで星の動きが不連続に
 			// 見えた（本人指摘 2026-09-02「上手に繋げて」）→ softplus の軟クランプ＝C∞接続：z≫1 は従来の線形・
 			// z≪1 は z1 相当へ漸近凍結（無限遠の星空はズームアウトで縮まない・負zの係数反転も防ぐ＝旧仕様を保存）。
-			const skyK = skyKOf(cam.zoom);   // softplus の軟クランプ＝framek.ts（gl と同式）
+			const skyK = skyFixed ? 1 : skyKOf(cam.zoom);   // softplus の軟クランプ＝framek.ts（gl と同式）・天体の空は素の投影（本当の向き）
 			const [sunLng, sunLat] = sunSubpoint(now);   // 夜面の太陽直下点（ephem/sun＝solar と同じ式・均時差込み）
 			const cs = Math.cos(sunLat);
 			const s = skyCPU;

@@ -97,7 +97,9 @@ export interface PlacedLabel { text: string | null; icon: string | null; ibox: n
 /** 星空劇場の注記（cel＝天球単位ベクトル） */
 export interface SkyLabels { constellations?: { cel: number[]; name: string }[]; planets?: { cel: number[]; name: string; dist?: number }[]; messier?: { cel: number[]; name: string; type: string }[] }
 /** 月＝方向・太陽方向・輝面比。dist（engine 単位＝地球半径・地心）があれば天球でなく実際の位置に置き、満ち欠けもカメラから見た相で描く（太陽系圏の月と同じ点・同じ相） */
-export interface SkyMoon { cel: number[]; sunCel: number[]; k: number; dist?: number; /** 太陽の地心距離（engine 単位）。在れば太陽を実際の位置に置く（無ければ天球） */ sunDist?: number }
+export interface SkyMoon { cel: number[]; sunCel: number[]; k: number; dist?: number; /** 太陽の地心距離（engine 単位）。在れば太陽を実際の位置に置く（無ければ天球） */ sunDist?: number;
+	/** 天体の空（月の頁・2026-12-21）：cel・sunCel はその天体に固定の向き（恒星時で回さない）・どのズームでも出す・天球倍率 1（renderer の view.skyFixed と同じ） */ fixed?: boolean;
+	/** 円盤は地球（青白い輝面・紺の暗い側・月から見た大きさ）。cel＝地球の向き・k＝地球の輝面比 */ earth?: boolean }
 export interface LabelLayerOptions {
 	pad?: number; fadeMs?: number; recollideMs?: number; shieldFor?: ((L: Label2D) => LabelShield | null | undefined | false) | null; elevBase?: number;
 	/** 字形アトラスで描く（既定 true・Canvas2D の受け口）。 */
@@ -175,13 +177,16 @@ function messierSprite(kind: string): OffscreenCanvas {   // drawSky（Canvas2D�
 		else { g.rect(-sz, -sz, sz * 2, sz * 2); g.stroke(); }
 	});
 }
-function moonSprite(k: number): OffscreenCanvas {   // drawSky（Canvas2D）の月と同じ構成（暗い側＝赤黒・輝面＝暖白・終端線＝半楕円）
-	const R = MOON_R;
-	return skySprite(MOON_BOX, MOON_BOX, g => {
-		g.beginPath(); g.arc(0, 0, R, 0, Math.PI * 2); g.fillStyle = "rgb(72,22,15)"; g.fill();
+// 月の空の地球（2026-12-21 Kenji「空も」）：月から見た地球は月から見た月の約 3.7 倍＝印は月の 2.5 倍・暗い側は紺・輝面は青白。月の頁の太陽は固定の大きさ
+const EARTH_R = MOON_R * 2.5, EARTH_BOX = 2 * EARTH_R + 2, SUN_FIXED_R = MOON_R * 1.2;
+const MOON_COL = ["rgb(72,22,15)", "rgb(250,246,232)"], EARTH_COL = ["rgb(14,22,44)", "rgb(170,205,255)"];
+function moonSprite(k: number, earth = false): OffscreenCanvas {   // drawSky（Canvas2D）の月と同じ構成（暗い側＝赤黒・輝面＝暖白・終端線＝半楕円）。earth＝地球の色と大きさ
+	const R = earth ? EARTH_R : MOON_R, B = earth ? EARTH_BOX : MOON_BOX, [dark, lit] = earth ? EARTH_COL : MOON_COL;
+	return skySprite(B, B, g => {
+		g.beginPath(); g.arc(0, 0, R, 0, Math.PI * 2); g.fillStyle = dark; g.fill();
 		g.beginPath(); g.arc(0, 0, R, -Math.PI / 2, Math.PI / 2);
 		g.scale(Math.max(1e-3, Math.abs(2 * k - 1)) * Math.sign(2 * k - 1 || 1), 1);
-		g.arc(0, 0, R, Math.PI / 2, Math.PI * 1.5); g.fillStyle = "rgb(250,246,232)"; g.fill();
+		g.arc(0, 0, R, Math.PI / 2, Math.PI * 1.5); g.fillStyle = lit; g.fill();
 	});
 }
 /** 太陽（2026-12-20 Kenji「低ズーム領域に月と同様に太陽を入れたい」）：白く光る芯（月と同じ大きさ）＋暖色の光の暈。天球の太陽の方向（月の sunCel）に置く */
@@ -934,11 +939,12 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 	// 出現タイミング・フェードも星座線と同一（z<5・z5→4.5）。地球の背後は unproject（光線が球に当たる＝手前に地球）で遮蔽。
 	function drawSky(st: CameraState, cam: CameraPose, Wc: number, Hc: number, dpr: number) {
 		const ctx = sink.ctx2d;   // Canvas2D の受け口＝直描き・GPU の受け口＝skyViaSink（T-P3）
-		if ((!sky && !moon) || cam.zoom >= 5 || !ctx) return;
-		const fade = Math.min(1, (5 - cam.zoom) / 0.5);
-		const gmst = gmstAt(clockNow(clock));   // 星（renderer＝gmstAt(clockNow(view.clock))）と同じ時刻・同じ式（旧＝実時刻の近似式＝時計を早送りすると星座名が星からずれた）
+		const fixed = !!moon?.fixed;   // 天体の空（月の頁）＝どのズームでも・向きは天体に固定
+		if ((!sky && !moon) || (cam.zoom >= 5 && !fixed) || !ctx) return;
+		const fade = fixed ? 1 : Math.min(1, (5 - cam.zoom) / 0.5);
+		const gmst = fixed ? 0 : gmstAt(clockNow(clock));   // 星（renderer＝gmstAt(clockNow(view.clock))）と同じ時刻・同じ式（旧＝実時刻の近似式＝時計を早送りすると星座名が星からずれた）
 		const cg = Math.cos(gmst), sg = Math.sin(gmst);
-		const skyK = (0.4 + 0.3 * cam.zoom) / 1.6;
+		const skyK = fixed ? 1 : (0.4 + 0.3 * cam.zoom) / 1.6;
 		const m = st.mvp;
 		const rot = (cel: readonly number[]): number[] => [cel[0] * cg + cel[2] * sg, cel[1], cel[2] * cg - cel[0] * sg];   // 天球→地球固定（STARS_VSと同式）
 		// dist なし＝天球（方向・w=0・天球倍率）。dist あり＝その距離の実位置（点・w=1・倍率なし＝太陽系圏 solarsky の proj と同式）
@@ -975,20 +981,20 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		// 月の円盤（満ち欠け）：暗い側は赤黒（地球照の佇まい）、輝面は暖白。輝面比 k と太陽の画面方位から
 		// 半円＋半楕円（x方向スケール 2k-1＝符号で三日月/十三夜を自動で描き分け）の古典構成。
 		const sp = moon ? put(moon.sunCel, moon.sunDist) : null;
-		if (sp) { const B = SUN_BOX * sunRadiusCss(cam.zoom) / SUN_R; ctx.globalAlpha = fade; ctx.drawImage(skyIcon("sun", sunSprite), sp[0] - B / 2, sp[1] - B / 2, B, B); ctx.globalAlpha = 1; }   // 太陽（月の下に）
+		if (sp) { const B = SUN_BOX * (fixed ? SUN_FIXED_R : sunRadiusCss(cam.zoom)) / SUN_R; ctx.globalAlpha = fade; ctx.drawImage(skyIcon("sun", sunSprite), sp[0] - B / 2, sp[1] - B / 2, B, B); ctx.globalAlpha = 1; }   // 太陽（月の下に）
 		const mp = moonPose();
 		if (mp) {
-			const { p, th, k } = mp, R = MOON_R;
+			const { p, th, k } = mp, R = moon!.earth ? EARTH_R : MOON_R, [dark, lit] = moon!.earth ? EARTH_COL : MOON_COL;
 			ctx.save();
 			ctx.translate(p[0], p[1]); ctx.rotate(th);   // +x＝太陽方向
 			ctx.globalAlpha = fade;
 			ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2);
-			ctx.fillStyle = "rgb(72,22,15)"; ctx.fill();                     // 欠けている側＝赤黒
+			ctx.fillStyle = dark; ctx.fill();                                // 欠けている側＝赤黒（地球は紺）
 			ctx.beginPath();
 			ctx.arc(0, 0, R, -Math.PI / 2, Math.PI / 2);                     // 太陽側の半円
 			ctx.scale(Math.max(1e-3, Math.abs(2 * k - 1)) * Math.sign(2 * k - 1 || 1), 1);
 			ctx.arc(0, 0, R, Math.PI / 2, Math.PI * 1.5);                    // 終端線＝半楕円（負スケール＝三日月側へ折り返し）
-			ctx.fillStyle = "rgb(250,246,232)"; ctx.fill();                  // 輝面＝暖白
+			ctx.fillStyle = lit; ctx.fill();                                 // 輝面＝暖白（地球は青白）
 			ctx.globalAlpha = 1;
 			ctx.restore();
 		}
@@ -1044,11 +1050,12 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 	function skyViaSink(put: (cel: readonly number[], dist?: number) => [number, number] | null, moonPose: () => { p: [number, number]; th: number; k: number } | null, fade: number, zoom: number) {
 		sink.layer?.(null, true);
 		const sp = moon ? put(moon.sunCel, moon.sunDist) : null;   // 太陽（月の下に・実際の位置＝solarsky の太陽と同じ点）
-		if (sp) { const B = SUN_BOX * sunRadiusCss(zoom) / SUN_R; sink.pointIcon(skyIcon("sun", sunSprite), [-B / 2, -B / 2, B, B], sp[0], sp[1], null, undefined, fade); }
+		const fixed = !!moon?.fixed;
+		if (sp) { const B = SUN_BOX * (fixed ? SUN_FIXED_R : sunRadiusCss(zoom)) / SUN_R; sink.pointIcon(skyIcon("sun", sunSprite), [-B / 2, -B / 2, B, B], sp[0], sp[1], null, undefined, fade); }
 		const mp = moonPose();   // 置き場・太陽の画面方位・輝面比（drawSky と同じ）
 		if (mp) {
-			const { p, th } = mp, kq = Math.round(mp.k * 64), B = MOON_BOX;   // 満ち欠けは 64 段で焼く
-			sink.pointIcon(skyIcon("moon" + kq, () => moonSprite(kq / 64)), [-B / 2, -B / 2, B, B], p[0], p[1], null, th * 180 / Math.PI, fade);   // 箱の中心で回す
+			const { p, th } = mp, kq = Math.round(mp.k * 64), earth = !!moon!.earth, B = earth ? EARTH_BOX : MOON_BOX;   // 満ち欠けは 64 段で焼く
+			sink.pointIcon(skyIcon((earth ? "earth" : "moon") + kq, () => moonSprite(kq / 64, earth)), [-B / 2, -B / 2, B, B], p[0], p[1], null, th * 180 / Math.PI, fade);   // 箱の中心で回す
 		}
 		if (!sky) return;
 		if (sky.constellations) for (const L of sky.constellations) { const p = put(L.cel); if (p) skyText(L.name, p[0], p[1], 11, SKY_CON, 0.65 * fade); }
