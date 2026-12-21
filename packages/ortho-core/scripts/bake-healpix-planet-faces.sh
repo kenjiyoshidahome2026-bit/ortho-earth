@@ -5,7 +5,7 @@
 # 使い方（repo の根から・GDAL の Python・node・hf（ログイン済み）が要る）：
 #   bash packages/ortho-core/scripts/bake-healpix-planet-faces.sh <body> <標高.tif> <色.tif> <work> [faces=0..11]
 #     body＝mars｜mercury｜venus（段の既定：mars 標高 5・色 6／mercury 3・4／venus 2・7）
-#     環境：PY（GDAL の python・既定 python3）・JOBS（既定 7）・DEM_ORDER・COLOR_ORDER（既定＝天体ごと）・COLOR2（色の穴を埋める予備の元）・
+#     環境：PY（GDAL の python・既定 python3）・JOBS（既定 7）・DEM_ORDER・COLOR_ORDER（既定＝天体ごと）・COLOR2（色の穴を埋める予備の元・: で区切って順に）・
 #           HF_DEM／HF_COLOR（既定 KenjiYoshida/equaltiles-<body>-{dem,color}）・NO_HF=1 で上げない
 set -euo pipefail
 BODY=${1:?body}; DEMSRC=${2:?dem tif}; COLSRC=${3:?colour tif}; WORK=${4:?work dir}; FACES=${5:-0,1,2,3,4,5,6,7,8,9,10,11}
@@ -13,6 +13,7 @@ case "$BODY" in mars) D0=5; C0=6;; mercury) D0=3; C0=4;; venus) D0=2; C0=7;; *) 
 PY=${PY:-python3}; JOBS=${JOBS:-7}; DO=${DEM_ORDER:-$D0}; CO=${COLOR_ORDER:-$C0}
 HF_DEM=${HF_DEM:-KenjiYoshida/equaltiles-$BODY-dem}; HF_COLOR=${HF_COLOR:-KenjiYoshida/equaltiles-$BODY-color}
 S=packages/ortho-core/scripts
+SRC2=(); IFS=: read -ra _c2 <<<"${COLOR2:-}"; for c in "${_c2[@]}"; do [ -n "$c" ] && SRC2+=(--src2 "$c"); done   # COLOR2＝予備の元（: で区切って何本でも・順に）
 export HPX_AUTHALIC=1 ORTHO_ELLIPSOID=$(echo "$BODY" | tr a-z A-Z)
 mkdir -p "$WORK/dem-pm" "$WORK/color-pm"; touch "$WORK/hf-done.txt"
 # hpxd の段：粗い段から 2 段おき・刻みは段ごとに 4 倍（DEM_ORDER 5 → 段 1/3/5・16/4/1 m）
@@ -32,7 +33,7 @@ for f in ${FACES//,/ }; do
 		node $S/pack-healpix-pmtiles.mjs --in="$WORK/dem-hpxd/f$f" --out="$WORK/dem-pm/f$f.tmp" && rm -rf "$WORK/dem-pm/f$f" && mv "$WORK/dem-pm/f$f.tmp" "$WORK/dem-pm/f$f"
 	fi
 	if [ ! -f "$WORK/color-pm/f$f/face$f.pmtiles" ]; then
-		"$PY" -I $S/bake-healpix-planet-color.py --body "$BODY" --src "$COLSRC" ${COLOR2:+--src2 "$COLOR2"} --out "$WORK/color/f$f" --faces $f --max-order $CO --jobs $JOBS
+		"$PY" -I $S/bake-healpix-planet-color.py --body "$BODY" --src "$COLSRC" ${SRC2[@]+"${SRC2[@]}"} --out "$WORK/color/f$f" --faces $f --max-order $CO --jobs $JOBS
 		node $S/pack-healpix-pmtiles.mjs --in="$WORK/color/f$f" --out="$WORK/color-pm/f$f.tmp" && rm -rf "$WORK/color-pm/f$f" && mv "$WORK/color-pm/f$f.tmp" "$WORK/color-pm/f$f"
 	fi
 	( up "$HF_DEM" "$WORK/dem-pm/f$f/face$f.pmtiles" "face$f.pmtiles" && up "$HF_COLOR" "$WORK/color-pm/f$f/face$f.pmtiles" "face$f.pmtiles" ) &
