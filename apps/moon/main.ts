@@ -176,6 +176,28 @@ function colorPort(base: string, maxOrder: number): MessagePort {
 			map.addLayer({ ...common, id: "moon-names-other", filter: ["all", ["==", ["get", "rank"], 2], shown],
 				layout: { ...common.layout, "text-size": 11 }, paint: { ...common.paint, "text-color": "rgba(215,222,235,0.85)" } });
 		}).catch(e => console.warn("[moon] names load failed", e));
+		// ---- 表・裏のボタン（2026-12-21 Kenji「地球から見た表と裏を一発で表示」）：今の時計の時刻で、月から見た地球の向き（地球直下点＝秤動込み）を
+		// 真ん中に置いた全体表示＝表、その反対側（対蹠点）＝裏。北を上・真上から・円盤が画面の短辺の 8 割に収まる段（z2 で半径約 34×2^z px）
+		{
+			const clock = (map as unknown as { clock: { time: number } }).clock;
+			const cam = map as unknown as { flyTo(o: { center: [number, number]; zoom: number; bearing: number; pitch: number; essential?: boolean }): void };
+			const ja = getLang() === "ja";
+			const go = (far: boolean) => {
+				const e = moonLight(clock.time).subEarth, lon = far ? (e.lon > 0 ? e.lon - 180 : e.lon + 180) : e.lon, lat = far ? -e.lat : e.lat;
+				const z = Math.log2(0.4 * Math.min(innerWidth, innerHeight) / 34.3);
+				cam.flyTo({ center: [lon, lat], zoom: Math.round(z * 100) / 100, bearing: 0, pitch: 0, essential: true });
+			};
+			const bar = document.createElement("div");
+			bar.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:20;display:flex;gap:6px;font:13px system-ui,sans-serif";
+			for (const [far, label, title] of [[false, ja ? "表" : "Near side", ja ? "地球から見た面（今の秤動）" : "The face seen from Earth now"], [true, ja ? "裏" : "Far side", ja ? "地球から見えない面" : "The face never seen from Earth"]] as const) {
+				const b = document.createElement("button");
+				b.type = "button"; b.textContent = label; b.title = title;
+				b.style.cssText = "padding:5px 14px;border-radius:14px;border:1px solid rgba(255,255,255,.35);background:rgba(20,20,24,.72);color:#eee;cursor:pointer";
+				b.onclick = () => go(far);
+				bar.append(b);
+			}
+			document.body.append(bar);
+		}
 		map.gadget.cpos?.();
 		map.gadget.compass?.();
 		(window as unknown as { __map: unknown }).__map = map;
