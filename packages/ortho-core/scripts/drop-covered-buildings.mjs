@@ -118,7 +118,7 @@ async function main() {
 	const GSI = opt("gsi"), PL = opt("plateau"), OUT = opt("out"), LAYER = opt("layer") ?? "buildings", MLAYER = opt("mesh-layer") ?? "buildings3d", MIN_AREA = +(opt("min-area") ?? 0.7);
 	if (!GSI || !PL || !OUT) { console.error("--gsi= --plateau= --out= が要ります"); process.exit(2); }
 	const gi = JSON.parse(fs.readFileSync(path.join(GSI, "index.json"), "utf8")), pi = JSON.parse(fs.readFileSync(path.join(PL, "index.json"), "utf8"));
-	for (const j of [gi, pi]) { const m = hpxLatMismatch(j.lat); if (m) { console.error(`[drop-covered] ${m}（HPX_AUTHALIC=1 を付ける・外すで合わせる）`); process.exit(1); } }
+	for (const j of [gi, pi]) { const m = hpxLatMismatch(j.lat, j.ellipsoid); if (m) { console.error(`[drop-covered] ${m}（HPX_AUTHALIC=1 を付ける・外すで合わせる）`); process.exit(1); } }
 	const P = pi.maxOrder, EP = pi.extent, EG = gi.extent ?? 4096, k = EG / EP, t0 = Date.now();
 	const ptiles = new Set(pi.tiles.map(rel => +/Npix(\d+)\./.exec(rel)[1]));
 	const meshCache = new Map();

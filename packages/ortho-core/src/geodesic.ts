@@ -21,6 +21,7 @@ export const WGS84: { a: number; b: number; f: number; e2: number } = { a: A, b:
 // authalic（等積）緯度の道具立て：q(φ) と q_p。sin(β_authalic) = q/q_p、R_A² = a²·q_p/2。
 function qOf(sinLat: number): number {
 	const s = sinLat;
+	if (E === 0) return 2 * s;   // 球（月・2026-12-21）＝下の式の e→0 の極限
 	return (1 - E2) * (s / (1 - E2 * s * s) - (1 / (2 * E)) * Math.log((1 - E * s) / (1 + E * s)));
 }
 const QP = qOf(1);

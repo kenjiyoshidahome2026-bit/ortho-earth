@@ -20,7 +20,7 @@ const opt = k => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length
 const BASE = opt("base"), FACE = +opt("face"), SRC = opt("layer-src"), GD = opt("ground-dem"), OUT = opt("out"), LAYER = opt("layer") ?? "bridges3d";
 if (!BASE || !Number.isFinite(FACE) || !SRC || !GD || !OUT) { console.error("--base= --face= --layer-src= --ground-dem= --out= が要ります"); process.exit(2); }
 const bi = JSON.parse(fs.readFileSync(path.join(BASE, "index.json"), "utf8")), si = JSON.parse(fs.readFileSync(path.join(SRC, "index.json"), "utf8"));
-for (const j of [bi, si]) { const m = hpxLatMismatch(j.lat); if (m) { console.error(`[swap-layer] ${m}`); process.exit(1); } }
+for (const j of [bi, si]) { const m = hpxLatMismatch(j.lat, j.ellipsoid); if (m) { console.error(`[swap-layer] ${m}`); process.exit(1); } }
 if (si.maxOrder !== bi.maxOrder) { console.error("[swap-layer] 段が違う"); process.exit(1); }
 const t0 = Date.now(), P = bi.maxOrder;
 

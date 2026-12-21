@@ -25,7 +25,7 @@ const MAX = +opt("max", "0"), TOL = +opt("tol", "6"), MIN_LEN = +opt("min-len", 
 if (!BASE || !OUT || FACE < 0) { console.error("--base= --face= --out= が要ります"); process.exit(2); }
 
 const bi = JSON.parse(fs.readFileSync(path.join(BASE, "index.json"), "utf8"));
-{ const m = hpxLatMismatch(bi.lat); if (m) { console.error(`[post-base-roads] ${m}`); process.exit(1); } }
+{ const m = hpxLatMismatch(bi.lat, bi.ellipsoid); if (m) { console.error(`[post-base-roads] ${m}`); process.exit(1); } }
 const fe = bi.faces.find(f => f.face === FACE); if (!fe) { console.error(`面 ${FACE} が束に無い`); process.exit(1); }
 const EXT = bi.extent ?? 4096;
 

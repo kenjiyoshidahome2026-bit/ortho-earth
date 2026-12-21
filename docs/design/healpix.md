@@ -43,6 +43,9 @@ z＝sin(等積緯度 ξ)・sin ξ＝q(φ)/q_p（q(φ)＝(1−e²)[sinφ/(1−e²
   見る：`HPX_AUTHALIC=1 npm run dev -w unmap-equaltiles` ＋ `?tiles=`・`?demtiles=` などで新しい束を指す。
 - 経緯度を受ける・返す関数の緯度はいつも測地緯度。版で変わるのは z との行き来（hpxLatToZ・hpxZToLat）と、式を自前で持つ所が通す hpxLat（面を決め打ちにした写し・地面のタイルの写し・シェーダ）。
 - 実装は sin の級数 4 項（定義の式との差 1 µm 未満・極の際で桁が落ちない・WGSL へ同じ式で写せる）。検定＝`tests/healpix-authalic.mjs`（セルの面積が 10⁻¹¹ まで同じ）。
+- 楕円体（`packages/ortho-core/src/ellipsoid.ts`・プロセスに 1 つ・`ORTHO_ELLIPSOID`）：WGS84（既定）・GRS80（差 0.07 mm＝同じ束を読める）・**MOON＝月の球**（半径 1737.4 km・扁平率 0・2026-12-21・Kenji「WGS84／GRS80 を作っているので、球体も持たせる」）。
+  球では等積緯度＝測地緯度（級数の係数は全部 0）＝月の束は `lat: "authalic"`・`ellipsoid: "MOON"` と書く。読み口は目録の `ellipsoid` の天体も突き合わせる（地球の頁は月の束を読まない・逆も＝`hpxLatMismatch`）。
+  月の頁は `ORTHO_ELLIPSOID=MOON`（vite なら `__ORTHO_ELLIPSOID__`）で組む。地球と月を同じ頁で描くには、楕円体を束ごとに持つ作りが別に要る（まだ）。
 - 本番の切り替え＝全部の束（基図・建物・標高・PLATEAU・地理院）を authalic で焼き直して別の置き場に揃えてから、既定の版と置き場を 1 つの PR で替える。前の版は残す。
 
 ## 2. 標高タイル（大元＝R90〜R10）

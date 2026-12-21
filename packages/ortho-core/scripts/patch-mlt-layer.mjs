@@ -27,7 +27,7 @@ async function main() {
 	const BASE = opt("base"), SRC = opt("layer-src"), OUT = opt("out"), LAYER = opt("layer") ?? "bridges3d";
 	if (!BASE || !SRC || !OUT) { console.error("--base= --layer-src= --out= が要ります"); process.exit(2); }
 	const bi = JSON.parse(fs.readFileSync(path.join(BASE, "index.json"), "utf8")), si = JSON.parse(fs.readFileSync(path.join(SRC, "index.json"), "utf8"));
-	for (const j of [bi, si]) { const m = hpxLatMismatch(j.lat); if (m) { console.error(`[patch-mlt-layer] ${m}（HPX_AUTHALIC=1 を付ける・外すで合わせる）`); process.exit(1); } }
+	for (const j of [bi, si]) { const m = hpxLatMismatch(j.lat, j.ellipsoid); if (m) { console.error(`[patch-mlt-layer] ${m}（HPX_AUTHALIC=1 を付ける・外すで合わせる）`); process.exit(1); } }
 	if ((bi.lat ?? "geodetic") !== (si.lat ?? "geodetic")) { console.error(`[patch-mlt-layer] 緯度の版が違う：束 ${bi.lat ?? "geodetic"}・焼き ${si.lat ?? "geodetic"}`); process.exit(1); }
 	if (bi.extent !== si.extent || bi.minOrder !== si.minOrder || bi.maxOrder !== si.maxOrder) { console.error(`[patch-mlt-layer] 段・extent が違う：束 ${bi.minOrder}〜${bi.maxOrder}/${bi.extent}・焼き ${si.minOrder}〜${si.maxOrder}/${si.extent}`); process.exit(1); }
 	const EXT = bi.extent, t0 = Date.now();

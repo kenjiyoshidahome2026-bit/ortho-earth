@@ -13,7 +13,7 @@
 //   ・タイルの中の画素（幅 W＝2 の冪・列 col・行 row・行優先）＝ x = (ix + (col+0.5)/W) / 2^k・y = (iy + (row+0.5)/W) / 2^k。
 //     ＝画素 (col,row) はちょうど order k+log2(W) の NESTED セル face·4^(k+w) ＋ interleave(ix·W+col, iy·W+row)。
 //     子 i（0..3）は列 (i&1)·W/2・行 (i>>1)·W/2 から始まる。
-import { ellipsoidName, type EllipsoidName } from "./ellipsoid.ts";
+import { ellipsoidName, parseEllipsoidName, sameBody, ELLIPSOID, type EllipsoidName } from "./ellipsoid.ts";
 export { ellipsoidName as hpxEllipsoid } from "./ellipsoid.ts";
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI, TWO_PI = 2 * Math.PI;
@@ -29,13 +29,18 @@ let authalic: boolean = typeof __HPX_AUTHALIC__ !== "undefined" ? !!__HPX_AUTHAL
 /** いまの緯度の版が authalic（等積緯度）か */
 export const hpxIsAuthalic = (): boolean => authalic;
 /** 緯度の版の名前＝束の目録（index.json）の lat に書く値 */
-export const hpxLatMode = (): "geodetic" | "authalic" => authalic ? "authalic" : "geodetic";
+// 球（月）では等積緯度＝測地緯度＝どちらの版でも同じ z ＝目録には "authalic" と書き、束の lat は問わない（2026-12-21・月の頁は ORTHO_ELLIPSOID=MOON だけで組める）
+export const hpxLatMode = (): "geodetic" | "authalic" => authalic || ELLIPSOID.f === 0 ? "authalic" : "geodetic";
 /** 緯度の版を切り替える（検定用。動いている頁では呼ばない＝worker とシェーダに届かない） */
 export function setHpxAuthalic(on: boolean): void { authalic = on; }
-/** 束の目録の lat（無ければ geodetic）がいまの版と合うか。合わなければ読み口が投げる文を返す（合えば null） */
-export function hpxLatMismatch(lat: unknown): string | null {
+/** 束の目録の lat（無ければ geodetic）と ellipsoid（無ければ地球）がいまの版・楕円体と合うか。合わなければ読み口が投げる文を返す（合えば null）。
+ *  楕円体は天体だけ見る＝WGS84 と GRS80 は同じ（差 0.07 mm）・月（MOON）の束を地球の頁で読まない（逆も）。 */
+export function hpxLatMismatch(lat: unknown, ellipsoid?: unknown): string | null {
+	const e = ellipsoid == null ? "WGS84" : parseEllipsoidName(ellipsoid);   // 天体を先に見る（違う天体の束は緯度の版より先に止める）
+	if (!e) return `EqualTiles: unknown ellipsoid ${JSON.stringify(ellipsoid)} in this bundle`;
+	if (!sameBody(e, ellipsoidName())) return `EqualTiles: this bundle is baked on ${e} but this build reads ${ellipsoidName()}`;
 	const have = lat === "authalic" ? "authalic" : "geodetic", want = hpxLatMode();
-	return have === want ? null : `EqualTiles: this bundle is baked with ${have} latitude but this build reads ${want} latitude`;
+	return have === want || ELLIPSOID.f === 0 ? null : `EqualTiles: this bundle is baked with ${have} latitude but this build reads ${want} latitude`;
 }
 // 等積緯度 ξ ⇄ 測地緯度 φ（地図の楕円体＝既定 WGS84・ellipsoid.ts）。定義は sin ξ＝q(φ)/q_p・q(φ)＝(1−e²)[sinφ/(1−e² sin²φ) ＋ atanh(e sinφ)/e]（Snyder 1987 式 3-11・3-12）。
 // 使うのは sin の級数 4 項（定義の式を数値で展開した係数＝tests/healpix-authalic.mjs が定義の式と突き合わせる・差 2×10⁻¹³ rad＝1 µm 未満・往復は 10⁻¹³ 度）。
@@ -48,6 +53,7 @@ export const HPX_AUTH_COEFS: Readonly<Record<EllipsoidName, { fwd: readonly numb
 		inv: [0.0022392089963541137, 0.000002883197804937909, 5.086220665351937e-9, 1.0201876552175052e-11] },
 	GRS80: { fwd: [-0.002239209849674468, 2.130860672252004e-6, -2.559257724119757e-9, 3.3701965917368893e-12],
 		inv: [0.0022392090073499824, 2.883197833177681e-6, 5.086220814938956e-9, 1.0201812520745118e-11] },
+	MOON: { fwd: [0, 0, 0, 0], inv: [0, 0, 0, 0] },   // 球＝等積緯度は測地緯度そのもの（2026-12-21）
 };
 /** ξ − φ＝Σ HPX_AUTH_FWD[k]·sin(2(k+1)φ)（rad）。いまの楕円体の係数 */
 export const HPX_AUTH_FWD: readonly number[] = HPX_AUTH_COEFS[ellipsoidName()].fwd;
