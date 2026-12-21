@@ -262,8 +262,7 @@ function colorPort(base: string, maxOrder: number): MessagePort {
 			st.textContent = ":is(.qm, #map).world #scale { opacity: 1; pointer-events: auto; } #sky-clock { display: none !important; }";
 			document.head.append(st);
 		}
-		map.gadget.cpos?.();
-		map.gadget.compass?.();
+		// 現在地（GPS）とコンパス（北上げ）は載せない（2026-12-21 Kenji「月に現在地表示はいらない。ノースアップも、表・裏があるからいらない」）
 		(window as unknown as { __map: unknown }).__map = map;
 	} catch (e) { console.error("[moon] startup failed", e); dismissBoot(); }
 })();
