@@ -57,6 +57,8 @@ export const HPX_AUTH_COEFS: Readonly<Record<EllipsoidName, { fwd: readonly numb
 	// 火星（IAU 2015・1/169.89・2026-12-22）：定義の式を 40 桁でフーリエ展開した値（5 項目は 8×10⁻¹⁴ rad＝0.3 µm で切る）
 	MARS: { fwd: [-0.0039363547353428676, 6.5847068112897664e-6, -1.3901691161725328e-8, 3.2179222032972262e-11],
 		inv: [0.0039363501583690928, 8.9101603421374351e-6, 2.7632438415482466e-8, 9.7434848130265585e-11] },
+	MERCURY: { fwd: [0, 0, 0, 0], inv: [0, 0, 0, 0] },   // 球（2026-12-22）
+	VENUS: { fwd: [0, 0, 0, 0], inv: [0, 0, 0, 0] },
 };
 /** ξ − φ＝Σ HPX_AUTH_FWD[k]·sin(2(k+1)φ)（rad）。いまの楕円体の係数 */
 export const HPX_AUTH_FWD: readonly number[] = HPX_AUTH_COEFS[ellipsoidName()].fwd;

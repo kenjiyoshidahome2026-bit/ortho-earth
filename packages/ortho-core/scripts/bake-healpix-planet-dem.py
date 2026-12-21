@@ -1,27 +1,45 @@
 #!/usr/bin/env python3
-# 火星の標高の原版（EqualTiles・HEALPix NESTED・IAU 2015 の楕円体 3396.19／3376.20 km・等積緯度）を焼く（2026-12-22・Kenji「火星の HEALPix も揃えよう」「月と同じやり方で」）。
+# 惑星（火星・水星・金星）の標高の原版（EqualTiles・HEALPix NESTED・天体の楕円体／球・等積緯度）を焼く（2026-12-22・Kenji「火星の HEALPix も揃えよう」「月と同じやり方で」
+#   「データが小さいので、HF/R2共に焼いて」）。--body で天体を選ぶ（下の BODIES）。月は bake-healpix-moon-dem.py（元が多い）。
 # 出力は月・地球の原版と同じ形：<out>/Norder{k}/Dir{d}/Npix{n}.webp（512 px・可逆 WebP・mapbox の符号化・列＝ix・行＝iy）
-#   → encode-healpix-dem-step.mjs（hpxd 版 3）→ pack-healpix-pmtiles.mjs。
-# 画素の段＝タイルの段 + 9（512 px）。--order 5 ＝画素 order 14（約 212 m＝元の 200 m に合う）。
-# 元：USGS Mars MGS MOLA - MEX HRSC Blended DEM Global 200m v2（Fergason, Hare & Laura 2018・Mars_HRSC_MOLA_BlendDEM_Global_200mp_v2.tif・
-#   正距円筒・球 3396190 m・惑星中心緯度・東経・int16 の m・高さ＝アレオイド（MOLA の重力の面）から）。
-# 緯度の直し：HEALPix の z → 等積緯度 ξ → 測地緯度 φ（healpix.ts と同じ級数）→ 惑星中心緯度 ψ＝atan((b/a)² tan φ)（最大 0.34°≈20 km の差）→ 元を引く。
-# 高さはアレオイドからのまま（火星の地図の「標高」＝オリンポス山 約 +21.2 km・ヘラス 約 −8.2 km）。
+#   → encode-healpix-dem-step.mjs（hpxd 版 3）→ pack-healpix-pmtiles.mjs（面ごとに回して上げる＝bake-healpix-planet-faces.sh）。
+# 画素の段＝タイルの段 + 9（512 px）。
+#   火星 --order 5＝画素 order 14（約 212 m）：USGS MOLA＋HRSC Blended DEM 200 m v2（Fergason, Hare & Laura 2018・int16 m・高さ＝MOLA のアレオイドから）
+#   水星 --order 3＝画素 order 12（約 610 m）：USGS MESSENGER Global DEM 665 m v2（半径 2439.4 km の球から）
+#   金星 --order 2＝画素 order 11（約 3.0 km）：USGS Magellan Global Topography 4641 m v02（半径 6051.0 km から＝IAU の 6051.8 km の球へ −800 m）
+# 元は正距円筒（球・惑星中心緯度・東経）。緯度の直し：HEALPix の z → 等積緯度 ξ → 測地緯度 φ（healpix.ts と同じ級数）→ 惑星中心緯度 ψ＝atan((b/a)² tan φ)
+#   （火星で最大 0.34°≈20 km の差。球の天体では ψ＝ξ）→ 元を引く。
 # 使い方（repo の根から・GDAL の Python が要る）：
-#   python3 -I packages/ortho-core/scripts/bake-healpix-mars-dem.py --src Mars_HRSC_MOLA_BlendDEM_Global_200mp_v2.tif --out bake-out/hpx/mars-dem [--faces 0,…,11] [--order 5] [--jobs 7] [--limit N]
-#   HPX_AUTHALIC=1 ORTHO_ELLIPSOID=MARS node packages/ortho-core/scripts/encode-healpix-dem-step.mjs --in=bake-out/hpx/mars-dem --out=bake-out/hpx/mars-hpxd --orders=1,3,5 --units=4,2,0
-#   HPX_AUTHALIC=1 ORTHO_ELLIPSOID=MARS node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=bake-out/hpx/mars-hpxd --out=bake-out/hpx/mars-hpxd-pm
+#   python3 -I packages/ortho-core/scripts/bake-healpix-planet-dem.py --body mars --src <元.tif> --out <原版> [--faces 0,…,11] [--order 5] [--jobs 7] [--limit N]
+#   HPX_AUTHALIC=1 ORTHO_ELLIPSOID=MARS node packages/ortho-core/scripts/encode-healpix-dem-step.mjs --in=<原版> --out=<hpxd> --orders=1,3,5 --units=4,2,0
+#   HPX_AUTHALIC=1 ORTHO_ELLIPSOID=MARS node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=<hpxd> --out=<束>
 import argparse, json, os, time
 import numpy as np
 from multiprocessing import Pool
 from osgeo import gdal
 gdal.UseExceptions()
 
-A, B = 3396190.0, 3376200.0          # IAU 2015 の火星（ellipsoid.ts の MARS）
 W = 512
 JRLL = np.array([2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4]); JPLL = np.array([1, 3, 5, 7, 0, 2, 4, 6, 1, 3, 5, 7])
-# φ − ξ＝Σ INV[k]·sin(2(k+1)ξ)（healpix.ts の HPX_AUTH_COEFS.MARS.inv と同じ）
-INV = (0.0039363501583690928, 8.9101603421374351e-6, 2.7632438415482466e-8, 9.7434848130265585e-11)
+# 天体（ellipsoid.ts と同じ a・b・名前）。inv＝φ − ξ＝Σ inv[k]·sin(2(k+1)ξ)（healpix.ts の HPX_AUTH_COEFS と同じ）。hadd＝元の高さに足す m（基準面の違い）
+BODIES = {
+    "mars": dict(name="MARS", a=3396190.0, b=3376200.0, hadd=0.0, order=5,
+                 inv=(0.0039363501583690928, 8.9101603421374351e-6, 2.7632438415482466e-8, 9.7434848130265585e-11),
+                 source="Mars elevation (m above the MOLA areoid): USGS Mars MGS MOLA - MEX HRSC Blended DEM Global 200m v2",
+                 attribution="NASA/GSFC MGS MOLA Science Team; ESA/DLR/FU Berlin Mars Express HRSC; Fergason, Hare & Laura 2018 (USGS Astrogeology)",
+                 license="MOLA: CC0 / HRSC: CC BY-SA 3.0 IGO"),
+    "mercury": dict(name="MERCURY", a=2439400.0, b=2439400.0, hadd=0.0, order=3, inv=(0, 0, 0, 0),
+                 source="Mercury elevation (m above the 2439.4 km sphere): USGS Mercury MESSENGER Global DEM 665m v2",
+                 attribution="NASA/JHUAPL/Carnegie Institution of Washington MESSENGER; USGS Astrogeology (Becker et al. 2016)", license="public domain (NASA/USGS)"),
+    "venus": dict(name="VENUS", a=6051800.0, b=6051800.0, hadd=6051000.0 - 6051800.0, order=2, inv=(0, 0, 0, 0), fill=True,
+                 source="Venus elevation (m above the 6051.8 km IAU sphere; source radius 6051.0 km + DN, shifted by -800 m): USGS Venus Magellan Global Topography 4641m v02",
+                 attribution="NASA/JPL Magellan; USGS Astrogeology", license="public domain (NASA/USGS)"),
+}
+A = B = 0.0; INV = (0, 0, 0, 0); BODY = {}
+def setbody(name):
+    """天体を決める（worker でも呼ぶ＝macOS の spawn では大域が初めに戻る）"""
+    global A, B, INV, BODY
+    BODY = BODIES[name]; A, B, INV = BODY["a"], BODY["b"], BODY["inv"]
 
 def xyf2ll(x, y, f):
     """面の座標 → (惑星中心緯度, 東経)（度・−180..180）"""
@@ -68,18 +86,40 @@ def open_src(src):
     gt = ds.GetGeoTransform(); srs = ds.GetSpatialRef()
     R = srs.GetSemiMajor() if srs else A
     if srs and abs(srs.GetSemiMinor() - R) > 1: raise SystemExit(f"{src}: 元が球でない（{R}／{srs.GetSemiMinor()}）")
-    if srs and srs.IsProjected() and abs(srs.GetProjParm("standard_parallel_1", 0.0)) > 1e-9: raise SystemExit(f"{src}: 標準緯線が 0 でない")
+    proj = srs is None or srs.IsProjected()
+    pp = (lambda n: srs.GetProjParm(n, 0.0)) if srs and proj else (lambda n: 0.0)
+    if abs(pp("standard_parallel_1")) > 1e-9 or abs(pp("latitude_of_origin")) > 1e-9: raise SystemExit(f"{src}: 標準緯線・原点の緯度が 0 でない")
     if gt[2] or gt[4]: raise SystemExit(f"{src}: 回転した格子")
-    k = (np.pi / 180 * R) if (srs is None or srs.IsProjected()) else 1.0       # 度 → 投影の単位（m）
+    k = (np.pi / 180 * R) if proj else 1.0       # 度 → 投影の単位（m）
+    # 中央経線（水星の DEM は 180°＝並びが 0〜360°E）・偽東距／偽北距も見る
     return dict(ds=ds, band=b, x0=gt[0], dx=gt[1], y0=gt[3], dy=gt[5], k=k, W=ds.RasterXSize, H=ds.RasterYSize,
+                lon0=pp("central_meridian"), fe=pp("false_easting"), fn=pp("false_northing"),
                 nodata=b.GetNoDataValue(), scale=b.GetScale() or 1.0, offset=b.GetOffset() or 0.0, R=R)
 
-def init(src): G.update(open_src(src))
+def pixxy(s, lat, lon):
+    """(緯度, 経度)（度）→ 元の画素の座標（画素の中心＝整数）。経度は ±180 を回す（窓読みが Wd で回る）"""
+    d = np.mod(lon - s["lon0"] + 180.0, 360.0) - 180.0
+    px = (d * s["k"] + s["fe"] - s["x0"]) / s["dx"] - 0.5; py = (lat * s["k"] + s["fn"] - s["y0"]) / s["dy"] - 0.5
+    return px, py
+
+def filled(src, nodata):
+    """穴（nodata）を周りから埋めた写し（金星の Magellan の穴＝極を中心に 2.6%）。<src>.filled.tif に 1 回だけ作る"""
+    dst = src + ".filled.tif"
+    if os.path.exists(dst): return dst
+    print(f"[planet-dem] fill nodata -> {os.path.basename(dst)}", flush=True)
+    ds = gdal.Translate(dst + ".tmp.tif", src, format="GTiff", creationOptions=["TILED=YES", "COMPRESS=DEFLATE", "BIGTIFF=IF_SAFER"])
+    b = ds.GetRasterBand(1)
+    gdal.FillNodata(targetBand=b, maskBand=None, maxSearchDist=max(ds.RasterXSize, ds.RasterYSize), smoothingIterations=2)
+    b.FlushCache(); ds = None
+    os.replace(dst + ".tmp.tif", dst)
+    return dst
+
+def init(src, body): setbody(body); G.update(open_src(src))
 
 def sample(lat, lon):
     """元（正距円筒）の窓を読んで双一次。経度 ±180 をまたぐ窓は 2 つ読んで継ぐ"""
     s = G; Wd, H = s["W"], s["H"]
-    px = (lon * s["k"] - s["x0"]) / s["dx"] - 0.5; py = (lat * s["k"] - s["y0"]) / s["dy"] - 0.5
+    px, py = pixxy(s, lat, lon)
     if px.max() - px.min() > Wd / 2: px = np.where(px < Wd / 2, px + Wd, px)
     c0 = int(np.floor(px.min())) - 1; c1 = int(np.floor(px.max())) + 3
     r0 = max(0, int(np.floor(py.min())) - 1); r1 = min(H, int(np.floor(py.max())) + 3)
@@ -102,7 +142,7 @@ def sample(lat, lon):
     a = cols(c0, c1)
     # 極の際：元の最上・最下の行の外（半画素）は端の行を延ばす
     py = np.clip(py - r0, 0, a.shape[0] - 1.000001)
-    return bilinear(a, px - c0, py, s["nodata"]) * s["scale"] + s["offset"]
+    return bilinear(a, px - c0, py, s["nodata"]) * s["scale"] + s["offset"] + BODY["hadd"]
 
 def bake_tile(args):
     order, f, n, out = args
@@ -127,31 +167,32 @@ def bake_tile(args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", required=True); ap.add_argument("--out", required=True)
-    ap.add_argument("--faces", default="0,1,2,3,4,5,6,7,8,9,10,11"); ap.add_argument("--order", type=int, default=5)
+    ap.add_argument("--body", required=True, choices=sorted(BODIES)); ap.add_argument("--src", required=True); ap.add_argument("--out", required=True)
+    ap.add_argument("--faces", default="0,1,2,3,4,5,6,7,8,9,10,11"); ap.add_argument("--order", type=int, default=0)
     ap.add_argument("--jobs", type=int, default=7); ap.add_argument("--limit", type=int, default=0)
     a = ap.parse_args()
+    setbody(a.body); a.order = a.order or BODY["order"]
     src = os.path.expanduser(a.src); out = os.path.expanduser(a.out); os.makedirs(out, exist_ok=True)
+    if BODY.get("fill"): src = filled(src, open_src(src)["nodata"])   # 穴を埋めた写しから焼く（目録の source に書く）
     s = open_src(src)
-    print(f"[mars-dem] src {s['W']}x{s['H']} R={s['R']} nodata={s['nodata']} scale={s['scale']} offset={s['offset']}", flush=True)
+    print(f"[{a.body}-dem] order {a.order} src {s['W']}x{s['H']} R={s['R']} nodata={s['nodata']} scale={s['scale']} offset={s['offset']}", flush=True)
     faces = [int(x) for x in a.faces.split(",")]
     jobs = [(a.order, f, n, out) for f in faces for n in range(4 ** a.order)]
     if a.limit: jobs = jobs[:: max(1, len(jobs) // a.limit)][: a.limit]
     t0 = time.time(); done = nanpx = 0; lo, hi = np.inf, -np.inf
-    with Pool(a.jobs, initializer=init, initargs=(src,)) as pool:
+    with Pool(a.jobs, initializer=init, initargs=(src, a.body)) as pool:
         for rel, nan, mn, mx in pool.imap_unordered(bake_tile, jobs, chunksize=4):
             done += 1; nanpx += nan
             if not np.isnan(mn): lo = min(lo, mn); hi = max(hi, mx)
             if done % 256 == 0 or done == len(jobs):
                 el = time.time() - t0
-                print(f"[mars-dem] {done}/{len(jobs)} {el:.0f}s eta {el / done * (len(jobs) - done):.0f}s nan_px {nanpx} range {lo:.0f}..{hi:.0f} m", flush=True)
+                print(f"[{a.body}-dem] {done}/{len(jobs)} {el:.0f}s eta {el / done * (len(jobs) - done):.0f}s nan_px {nanpx} range {lo:.0f}..{hi:.0f} m", flush=True)
     tiles = sorted(os.path.relpath(os.path.join(d, x), out) for d, _, fs in os.walk(out) for x in fs if x.endswith(".webp"))
     with open(os.path.join(out, "tiles.txt"), "w") as fh: fh.write("\n".join(tiles) + "\n")
-    json.dump({"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "lat": "authalic", "ellipsoid": "MARS",
-               "source": "Mars elevation (m above the MOLA areoid): USGS Mars MGS MOLA - MEX HRSC Blended DEM Global 200m v2 (planetocentric source resampled to IAU 2015 ellipsoid authalic latitude)",
-               "attribution": "NASA/GSFC MGS MOLA Science Team; ESA/DLR/FU Berlin Mars Express HRSC; Fergason, Hare & Laura 2018 (USGS Astrogeology)", "license": "MOLA: CC0 / HRSC: CC BY-SA 3.0 IGO",
+    json.dump({"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "lat": "authalic", "ellipsoid": BODY["name"],
+               "source": BODY["source"] + ("; nodata gaps filled by inverse-distance interpolation (GDAL FillNodata)" if BODY.get("fill") else ""), "attribution": BODY["attribution"], "license": BODY["license"],
                "kind": "dem", "format": "webp", "encoding": "mapbox", "zeroIsNoData": False, "width": W, "minOrder": a.order, "maxOrder": a.order, "pixelOrder": a.order + 9,
                "faces": sorted({int(t.split("Npix")[1][:-5]) // 4 ** a.order for t in tiles}), "tiles": len(tiles), "tileList": "tiles.txt"}, open(os.path.join(out, "index.json"), "w"), ensure_ascii=False)
-    print(f"[mars-dem] {len(tiles)} tiles, {time.time() - t0:.0f}s", flush=True)
+    print(f"[{a.body}-dem] {len(tiles)} tiles, {time.time() - t0:.0f}s", flush=True)
 
 if __name__ == "__main__": main()

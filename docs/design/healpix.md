@@ -302,14 +302,22 @@ EqualTiles はベクタと標高が同じ番地＝タイルを組む時に高さ
 
 | 束 | 段 | 元 | 焼き手 |
 |---|---|---|---|
-| 標高（hpxd 版 3） | タイル Norder 1/3/5・512 px＝画素 order 14（約 212 m）・刻み 16/4/1 m | USGS MOLA＋HRSC Blended DEM 200 m v2（Fergason et al. 2018・アレオイドからの高さ） | `bake-healpix-mars-dem.py` → `encode-healpix-dem-step.mjs` → `pack-healpix-pmtiles.mjs` |
-| 色（WebP） | タイル Norder 0–6・256 px＝画素 order 14（約 212 m） | USGS Viking MDIM 2.1 Colorized 232 m（影は焼き込み） | `bake-healpix-mars-color.py` → `pack-healpix-pmtiles.mjs` |
+| 標高（hpxd 版 3） | タイル Norder 1/3/5・512 px＝画素 order 14（約 212 m）・刻み 16/4/1 m | USGS MOLA＋HRSC Blended DEM 200 m v2（Fergason et al. 2018・アレオイドからの高さ） | `bake-healpix-planet-dem.py --body mars` → `encode-healpix-dem-step.mjs` → `pack-healpix-pmtiles.mjs` |
+| 色（WebP） | タイル Norder 0–6・256 px＝画素 order 14（約 212 m） | USGS Viking MDIM 2.1 Colorized 232 m（影は焼き込み） | `bake-healpix-planet-color.py --body mars` → `pack-healpix-pmtiles.mjs` |
 
 - 元は惑星中心緯度ψ（球 3396.19 km の正距円筒）＝焼き器が z → 等積緯度 → 測地緯度 φ → tanψ＝(b/a)² tanφ と直して引く（差は最大 0.34°≈20 km）。
 - 高さはアレオイド（MOLA の重力の面）からのまま＝火星の図の「標高」と同じ値。楕円体の上に置くので、形はアレオイドと楕円体の差（km 級）だけずれる。
-- 面ごとに焼いて Hugging Face に上げる：`bake-healpix-mars-faces.sh <data> <work>`（Kenji「各面、作ると同時に HF に上げていきましょう」）。index.json は 12 面そろってから最後。
+- 面ごとに焼いて Hugging Face に上げる：`bake-healpix-planet-faces.sh mars <標高.tif> <色.tif> <work>`（Kenji「各面、作ると同時に HF に上げていきましょう」）。index.json は 12 面そろってから最後。
 - 焼き器・束ね器・符号化器は `HPX_AUTHALIC=1 ORTHO_ELLIPSOID=MARS` で動かす。
 - クレジット・使用条件：MOLA（NASA/GSFC・CC0）・HRSC（ESA/DLR/FU Berlin・CC BY-SA 3.0 IGO＝標高の束も BY-SA）・Viking（NASA/JPL・USGS・NASA Ames の色付け・パブリックドメイン）。
+
+## 12. 水星・金星の束（2026-12-22・球・`ellipsoid: "MERCURY"`／`"VENUS"`）
+本人（2026-12-22）「データが小さいので、HF/R2共に焼いて、月のような表示プログラムも作りましょう」。焼き器は火星と同じ（`--body mercury|venus`）。
+
+| 天体 | 球の半径 | 標高（hpxd 版 3・512 px） | 色（WebP・256 px） |
+|---|---|---|---|
+| 水星 | 2439.4 km（MESSENGER の DEM の基準球） | タイル Norder 1/3＝画素 order 12（約 610 m）・刻み 4/1 m・USGS MESSENGER DEM 665 m v2（DN×0.5 m・並びは 0〜360°E＝中央経線 180°） | Norder 0–4＝画素 order 12・MDIS Enhanced Color 665 m |
+| 金星 | 6051.8 km（IAU） | タイル Norder 0/2＝画素 order 11（約 3 km）・刻み 4/1 m・USGS Magellan Topography 4641 m v02（6051.0 km から＝−800 m して 6051.8 km の球から）・穴 2.6%（極）は GDAL FillNodata で埋める | Norder 0–7＝画素 order 15（約 190 m）・Magellan SAR LeftLook 225 m（白黒のレーダー）・穴は C3-MDIR 2025 m で埋める |
 
 ## 4. 轍
 

@@ -1,30 +1,44 @@
 #!/usr/bin/env python3
-# 火星の色（USGS Mars Viking MDIM2.1 Colorized Global Mosaic 232m・Mars_Viking_MDIM21_ClrMosaic_global_232m.tif・正距円筒・球 3396190 m・惑星中心緯度・東経・3 帯 8 bit）を
-# EqualTiles（HEALPix NESTED・IAU 2015 の楕円体・等積緯度）の WebP タイルの山に焼く（2026-12-22・月の bake-healpix-moon-color.py と同じ番地・向き・出力の形）。
-# 緯度の直し（z → 等積緯度 → 測地緯度 → 惑星中心緯度）は bake-healpix-mars-dem.py と同じ。
-# 画素の段＝タイルの段 + 8（256 px）。--max-order 6 ＝画素 order 14（約 212 m＝元の 232 m に合う）。粗い段は子の 2×2 の平均。
-# 元は 12 GB ＝全部は読まない：タイル Norder 2 の塊（16×16 枚＝4096² 画素）ごとに窓を読む（1 塊 約 200 MB）。Norder 1・0 は Norder 2 の平均から。
+# 惑星（火星・水星・金星）の色の WebP タイルの山を焼く（2026-12-22・月の bake-healpix-moon-color.py と同じ番地・向き・出力の形）。--body で天体（bake-healpix-planet-dem.py の BODIES）。
+#   火星：USGS Viking MDIM2.1 Colorized 232 m（3 帯・影は焼き込み）→ --max-order 6（画素 order 14・約 212 m）
+#   水星：USGS MESSENGER MDIS Enhanced Color 665 m（3 帯）→ --max-order 4（画素 order 12・約 610 m）
+#   金星：USGS Magellan SAR LeftLook 225 m（白黒のレーダー＝1 帯は灰色の 3 帯に）→ --max-order 7（画素 order 15・約 190 m）・穴は --src2（C3-MDIR 2025 m）で埋める
+# 元は正距円筒（球・惑星中心緯度・東経）。緯度の直し（z → 等積緯度 → 測地緯度 → 惑星中心緯度）は標高の焼き器と同じ。
+# 画素の段＝タイルの段 + 8（256 px）。粗い段は子の 2×2 の平均。
+# 元は大きい（10 GB 級）＝全部は読まない：塊（タイル Norder max(2, K−4) の 1 枚＝一辺 4096 画素まで）ごとに窓を読む。塊より粗い段は塊の平均から。
+# 無い画素（nodata）は --src2 があればそこから、それでも無ければ塊の帯ごとの平均で埋める。
 # 使い方（repo の根から・GDAL の Python が要る）：
-#   python3 -I packages/ortho-core/scripts/bake-healpix-mars-color.py --src Mars_Viking_MDIM21_ClrMosaic_global_232m.tif --out bake-out/hpx/mars-color [--max-order 6] [--jobs 7] [--faces 0,…,11]
-#   HPX_AUTHALIC=1 ORTHO_ELLIPSOID=MARS node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=bake-out/hpx/mars-color --out=bake-out/hpx/mars-color-pm
+#   python3 -I packages/ortho-core/scripts/bake-healpix-planet-color.py --body mars --src <元.tif> --out <山> [--src2 <予備.tif>] [--max-order 6] [--jobs 7] [--faces 0,…,11]
+#   HPX_AUTHALIC=1 ORTHO_ELLIPSOID=MARS node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=<山> --out=<束>
 import argparse, importlib.util, json, os, time
 import numpy as np
 from multiprocessing import Pool
 from osgeo import gdal
 gdal.UseExceptions()
-_spec = importlib.util.spec_from_file_location("marsdem", os.path.join(os.path.dirname(os.path.abspath(__file__)), "bake-healpix-mars-dem.py"))
+_spec = importlib.util.spec_from_file_location("planetdem", os.path.join(os.path.dirname(os.path.abspath(__file__)), "bake-healpix-planet-dem.py"))
 md = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(md)
 W = 256
-BLOCK = 2      # 塊の段（タイル Norder 2）
+BLOCK = 2      # 塊の段（main で max(2, K−4) に決める）
+# 天体ごとの色の既定（段・出典）
+COLOR = {
+    "mars": dict(order=6, source="USGS Mars Viking MDIM2.1 Colorized Global Mosaic 232m", attribution="NASA/JPL Viking Orbiter; USGS Astrogeology MDIM 2.1; colorization NASA Ames", license="public domain (NASA/USGS)"),
+    "mercury": dict(order=4, source="USGS Mercury MESSENGER MDIS Basemap Enhanced Color Mosaic Global 665m", attribution="NASA/JHUAPL/Carnegie Institution of Washington MESSENGER MDIS; USGS Astrogeology", license="public domain (NASA/USGS)"),
+    "venus": dict(order=7, source="USGS Venus Magellan SAR global mosaic (radar backscatter, greyscale; gaps from C3-MDIR 2025m)", attribution="NASA/JPL Magellan; USGS Astrogeology", license="public domain (NASA/USGS)"),
+}
 
 G = {}
-def init(src):
-    G.update(md.open_src(src)); G["bands"] = [G["ds"].GetRasterBand(i + 1) for i in range(3)]
+def opn(src):
+    s = md.open_src(src); n = s["ds"].RasterCount
+    s["bands"] = [s["ds"].GetRasterBand(i + 1 if n >= 3 else 1) for i in range(3)]   # 1 帯（レーダー）＝灰色の 3 帯
+    return s
+def init(src, src2, body, block):
+    global BLOCK
+    md.setbody(body); BLOCK = block; G["s"] = opn(src); G["s2"] = opn(src2) if src2 else None
 
-def sample_rgb(lat, lon):
+def sample_rgb(s, lat, lon):
     """3 帯を双一次（窓は 1 回だけ決める）。無い所は NaN"""
-    s = G; Wd, H = s["W"], s["H"]
-    px = (lon * s["k"] - s["x0"]) / s["dx"] - 0.5; py = (lat * s["k"] - s["y0"]) / s["dy"] - 0.5
+    Wd, H = s["W"], s["H"]
+    px, py = md.pixxy(s, lat, lon)
     if px.max() - px.min() > Wd / 2: px = np.where(px < Wd / 2, px + Wd, px)
     c0 = int(np.floor(px.min())) - 1; c1 = int(np.floor(px.max())) + 3
     r0 = max(0, int(np.floor(py.min())) - 1); r1 = min(H, int(np.floor(py.max())) + 3)
@@ -59,7 +73,9 @@ def bake_block(args):
     c = (np.arange(n) + 0.5) / n
     X, Y = np.meshgrid((ib + c) / (1 << BLOCK), (jb + c) / (1 << BLOCK))
     lat, lon = md.xyf2ll(X, Y, f)
-    lvl = sample_rgb(lat, lon)
+    lvl = sample_rgb(G["s"], lat, lon)
+    if G["s2"] is not None and np.isnan(lvl[0]).any():
+        miss = np.isnan(lvl[0]); lvl[:, miss] = sample_rgb(G["s2"], lat, lon)[:, miss]
     nan = int(np.isnan(lvl[0]).sum()); lvl = fill_nan(lvl)
     rels = []
     for order in range(K, BLOCK - 1, -1):
@@ -74,24 +90,27 @@ def bake_block(args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", required=True); ap.add_argument("--out", required=True)
-    ap.add_argument("--max-order", type=int, default=6); ap.add_argument("--quality", type=int, default=85)
+    ap.add_argument("--body", required=True, choices=sorted(COLOR)); ap.add_argument("--src", required=True); ap.add_argument("--out", required=True)
+    ap.add_argument("--src2", default=None); ap.add_argument("--max-order", type=int, default=0); ap.add_argument("--quality", type=int, default=85)
     ap.add_argument("--jobs", type=int, default=7); ap.add_argument("--faces", default="0,1,2,3,4,5,6,7,8,9,10,11")
     a = ap.parse_args()
     faces = [int(x) for x in a.faces.split(",")]
+    global BLOCK
+    md.setbody(a.body); C = COLOR[a.body]
     src = os.path.expanduser(a.src); out = os.path.expanduser(a.out); os.makedirs(out, exist_ok=True)
-    K = a.max_order
-    if K < BLOCK: raise SystemExit(f"--max-order は {BLOCK} 以上")
+    src2 = os.path.expanduser(a.src2) if a.src2 else None
+    K = a.max_order or C["order"]; BLOCK = max(2, K - 4)
+    if K < 2: raise SystemExit("--max-order は 2 以上")
     s = md.open_src(src)
-    print(f"[mars-color] src {s['W']}x{s['H']} bands {s['ds'].RasterCount} R={s['R']} nodata={s['nodata']}", flush=True)
+    print(f"[{a.body}-color] order {K} block {BLOCK} src {s['W']}x{s['H']} bands {s['ds'].RasterCount} R={s['R']} lon0={s['lon0']} nodata={s['nodata']}{' src2 ' + os.path.basename(src2) if src2 else ''}", flush=True)
     t0 = time.time(); tiles = []; nanpx = 0
     blocks = {}   # (面, 塊の番号) → Norder BLOCK の画素
     jobs = [(K, f, nb, out, a.quality) for f in faces for nb in range(4 ** BLOCK)]
-    with Pool(a.jobs, initializer=init, initargs=(src,)) as pool:
+    with Pool(a.jobs, initializer=init, initargs=(src, src2, a.body, BLOCK)) as pool:
         for i, (f, nb, lvl, rels, nan) in enumerate(pool.imap_unordered(bake_block, jobs)):
             blocks[(f, nb)] = lvl; tiles += rels; nanpx += nan
             el = time.time() - t0
-            print(f"[mars-color] block {i + 1}/{len(jobs)} {el:.0f}s eta {el / (i + 1) * (len(jobs) - i - 1):.0f}s nan_px {nanpx}", flush=True)
+            print(f"[{a.body}-color] block {i + 1}/{len(jobs)} {el:.0f}s eta {el / (i + 1) * (len(jobs) - i - 1):.0f}s nan_px {nanpx}", flush=True)
     for f in faces:   # Norder BLOCK−1..0 は塊の平均を並べて
         m = 1 << BLOCK; face = np.empty((3, m * W, m * W), np.float32)
         for nb in range(4 ** BLOCK):
@@ -107,12 +126,11 @@ def main():
     orders = {}
     for r in tiles: k = int(r.split("/")[0][6:]); orders[k] = orders.get(k, 0) + 1
     by = sum(os.path.getsize(os.path.join(out, r)) for r in tiles)
-    json.dump({"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "lat": "authalic", "ellipsoid": "MARS",
-               "source": "EqualTiles Mars colour from USGS Mars Viking MDIM2.1 Colorized Global Mosaic 232m (planetocentric source resampled to IAU 2015 ellipsoid authalic latitude)",
-               "attribution": "NASA/JPL Viking Orbiter; USGS Astrogeology MDIM 2.1; colorization NASA Ames", "license": "public domain (NASA/USGS)",
+    json.dump({"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "lat": "authalic", "ellipsoid": md.BODY["name"],
+               "source": C["source"], "attribution": C["attribution"], "license": C["license"],
                "kind": "raster", "format": "webp", "width": W, "quality": a.quality, "minOrder": 0, "maxOrder": K, "pixelOrder": K + 8,
                "orders": orders, "faces": faces, "bytes": by, "tiles": len(tiles), "tileList": "tiles.txt"},
               open(os.path.join(out, "index.json"), "w"), ensure_ascii=False)
-    print(f"[mars-color] {len(tiles)} tiles {by / 1e6:.1f} MB {time.time() - t0:.0f}s", flush=True)
+    print(f"[{a.body}-color] {len(tiles)} tiles {by / 1e6:.1f} MB {time.time() - t0:.0f}s", flush=True)
 
 if __name__ == "__main__": main()
