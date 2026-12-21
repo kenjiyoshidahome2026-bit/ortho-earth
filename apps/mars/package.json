@@ -8,7 +8,9 @@
 	"scripts": {
 		"dev": "vite",
 		"build": "vite build",
-		"preview": "vite preview"
+		"preview": "vite preview",
+		"deploy": "npm run verify:i18n -w @ortho-earth/planet && npm test -w @ortho-earth/planet && vite build && find dist/site -name .DS_Store -delete && wrangler deploy",
+		"preview:prod": "vite build && wrangler dev"
 	},
 	"dependencies": {
 		"@ortho-earth/globe": "*",

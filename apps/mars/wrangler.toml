@@ -1,0 +1,15 @@
+# mars 本番配信：Cloudflare Workers 静的アセット（www.ortho-earth.com/mars/）。unmap-equaltiles と同じ型（route + dist/site + 薄い Worker で COOP/COEP）。
+# デプロイ＝npm run deploy -w mars（i18n の門・部品の検定 → vite build → wrangler deploy）
+name = "ortho-mars"
+main = "deploy-worker.js"
+compatibility_date = "2025-06-01"
+workers_dev = false
+
+routes = [
+	{ pattern = "www.ortho-earth.com/mars*", zone_name = "ortho-earth.com" }
+]
+
+[assets]
+directory = "dist/site"
+binding = "ASSETS"
+run_worker_first = true
