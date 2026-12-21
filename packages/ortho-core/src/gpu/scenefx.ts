@@ -11,8 +11,9 @@
 import { viewRays } from "../camera.ts";
 import { ssrInverse } from "./ssr.ts";
 import { rzReadWgsl } from "./wgsl.ts";
+import { BODY_SPHERE_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 
-const M_PER_R = 1 / 6371000;   // 1 m／地球半径（シェーダの単位＝β 単位球）
+const M_PER_R = 1 / BODY_SPHERE_M;   // 1 m／地球半径（シェーダの単位＝β 単位球）
 /** 雑音の錨の格子（m）＝雑音の周期（水たまり 6 m・3 m、波紋 0.75 m の格子がちょうど割り切れる）。目の位置をこの格子に丸めた点からの相対で雑音を引く＝f32 で mm 級 */
 export const FX_ANCHOR_M = 3072;
 

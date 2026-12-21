@@ -13,6 +13,7 @@ import type { TileData } from "./tileformat.ts";
 import type { TileXYZ } from "./tile.ts";
 import { healpixGrid, hpxTileProj } from "./tilegrid.ts";
 import type { HpxTile } from "./healpix.ts";
+import { BODY_CIRC_M } from "./ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 export { opBuffers };
 
 /** タイル 1 枚の荷＝描画 op 列・注記・建物・実バイト */
@@ -21,7 +22,7 @@ export interface TilePayload { /** 取る・組む・焼くの時間（ms・Equa
 /** 線の細分の長さ（m）：n>0 ならタイルの辺の 1/n と 700m の長い方・n が無ければ undefined（＝build の既定 700m） */
 export function lineSubLenM(z: number, lat: number, n?: number): number | undefined {
 	if (!n || !(n > 0)) return undefined;
-	return Math.max(700, 40075016.686 * Math.cos(lat * Math.PI / 180) / Math.pow(2, z) / n);
+	return Math.max(700, BODY_CIRC_M * Math.cos(lat * Math.PI / 180) / Math.pow(2, z) / n);
 }
 
 /** 組み立ての口：drape＝地形にドレープする（既定 true＝線を 700m ごとに細分）。false＝細分なし（vt perf plan §3.2・terrain の無い地図） */

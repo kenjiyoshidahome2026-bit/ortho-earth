@@ -54,3 +54,16 @@ export const ELLIPSOID: Ellipsoid = ELLIPSOIDS[pick()];
 export const ellipsoidName = (): EllipsoidName => ELLIPSOID.name;
 /** b/a（楕円体表示の世界＝β 単位球 × diag(1, b/a, 1)） */
 export const ELL_AXIS_RATIO: number = 1 - ELLIPSOID.f;
+
+// ---- 天体の大きさ（2026-12-21・月の頁）。描画・タイルの段・標高の読み口に散っていた地球の半径の決め打ちの正本。
+// 地球（WGS84／GRS80）は今までの値のまま＝ビット同値（平均半径 6371008.8・球の世界単位 6371000・赤道半径 6378137・赤道一周 40075016.686）。
+// 月（球）はどれも 1737400 m（一周＝2π×1737400）。「z」は角度の段（画面 1 画素＝一周の 1/(256·2^z)）のまま＝同じ z で見える範囲の角度は地球と同じ・m は天体の大きさに比例
+const MOON = ELLIPSOID.name === "MOON";
+/** 平均半径（MapLibre と同じ 6371008.8・HEALPix の面の辺の換算）[m] */
+export const BODY_MEAN_R_M: number = MOON ? ELLIPSOID.a : 6371008.8;
+/** 球表示の世界単位（単位球 1 ＝この m）[m] */
+export const BODY_SPHERE_M: number = MOON ? ELLIPSOID.a : 6371000;
+/** 赤道半径 a [m] */
+export const BODY_A_M: number = ELLIPSOID.a;
+/** 赤道一周（ウェブメルカトルの z の換算と同じ値）[m] */
+export const BODY_CIRC_M: number = MOON ? 2 * Math.PI * ELLIPSOID.a : 40075016.686;

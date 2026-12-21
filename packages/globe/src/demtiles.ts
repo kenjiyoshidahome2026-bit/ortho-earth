@@ -4,6 +4,7 @@ import { decodeDEM, fetchPMTilesRaw, normalizeDemSpec } from "@ortho-earth/core"
 import type { DemSpec, DemSpecInput, HpxDem } from "@ortho-earth/core";
 import { HPX_FACE_SIDE_M } from "@ortho-earth/core/hpxhypso";
 import { hpxOfXYZ } from "@ortho-earth/core/raster-hpx";
+import { BODY_CIRC_M } from "@ortho-earth/core/ellipsoid";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 
 /** DEM の 1 タイル（標高 m・行は北から・n×n） */
 export interface DemTile { h: Float32Array; n: number; /** EqualTiles の標高：false＝束に無い段（親から引き伸ばした）＝実の細かさは 1 段粗い（陰影の強さの補正に使う・2026-12-16） */ stored?: boolean }
@@ -68,7 +69,7 @@ export function createHpxDemTiles(dem: HpxDem, spec0: DemSpecInput | null | unde
 }
 
 /** メルカトルの z に見合う Norder（幅 512 の 1 枚の実寸が近い段）＝z − log2(赤道の全周 ÷ 面の辺)≒ z − 2.62 */
-export const hpxOrderOfZoom = (z: number): number => Math.max(0, Math.round(z - Math.log2(40075016.686 / HPX_FACE_SIDE_M)));
+export const hpxOrderOfZoom = (z: number): number => Math.max(0, Math.round(z - Math.log2(BODY_CIRC_M / HPX_FACE_SIDE_M)));
 /** EqualTiles の標高を、EqualTiles の番地のまま出す在庫（2026-12-03）＝陰影と段彩をメルカトルへ引き直さずにタイルのまま描く（core の raster-hpx.ts の鍵）。
  *  緯度 85° の先も極まで同じ作り。spec0 の minzoom／maxzoom（メルカトルの z）は見合う Norder に直す */
 export function createHpxNativeDemTiles(dem: HpxDem, spec0: DemSpecInput | null | undefined): DemTiles {

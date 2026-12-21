@@ -13,11 +13,12 @@ import { hpxTileGrad } from "@ortho-earth/core/raster-hpx";
 import { HPX_FACE_SIDE_M } from "@ortho-earth/core/hpxhypso";
 import type { ReliefBake } from "./relief-bake.ts";
 /** Norder → 幅 512 の 1 枚が同じ実寸になるメルカトルの z（＝Norder ＋ log2(赤道の全周 ÷ 面の辺)≒ ＋2.62） */
-const HPX_Z_OFF = Math.log2(40075016.686 / HPX_FACE_SIDE_M);
+const HPX_Z_OFF = Math.log2(BODY_CIRC_M / HPX_FACE_SIDE_M);
 const SHADE_FIX = !(typeof location !== "undefined" && /[?&]shadefix=0/.test(location.search));
 
 import { pm, heightAt, shadeTile } from "./relief-pure.ts";
 import type { HillshadeParams, ShadeInput } from "./relief-pure.ts";
+import { BODY_CIRC_M } from "@ortho-earth/core/ellipsoid";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 export { pm, heightAt, shadeTile };
 export type { HillshadeParams, ShadeInput };
 type RGBA = number[];

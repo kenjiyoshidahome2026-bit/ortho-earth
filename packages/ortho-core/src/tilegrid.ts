@@ -5,6 +5,7 @@
 import { lonLatToTile, tileBoundsInto, type TileXYZ } from "./tile.ts";
 import type { DecodedTile } from "./tileformat.ts";
 import { cellOf, lonLatToNest, nestToLonLat, hpxBoundary, hpxChildren, hpxParent, xyfToLonLat, type HpxTile } from "./healpix.ts";
+import { BODY_MEAN_R_M, BODY_CIRC_M } from "./ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 
 /** タイルの中の点 (px, py ∈ 0..extent) → 経緯度（原点からの差）を out[oi], out[oi+1] へ書く */
 export type ToLonLat = (px: number, py: number, out: { [i: number]: number }, oi: number) => void;
@@ -103,8 +104,8 @@ export interface TileProj {
 	/** 同じ辺の長さになるメルカトルの z（赤道・小数）＝タイル単位 → 画素の物差し（破線など） */
 	zEq: number;
 }
-const HPX_SIDE0_M = 6371008.8 * Math.sqrt(Math.PI / 3);   // 面 1 枚（全球の 1/12）と同じ面積の正方形の辺
-const HPX_ZEQ0 = Math.log2(40075016.686 / HPX_SIDE0_M);   // ≒ 2.62
+const HPX_SIDE0_M = BODY_MEAN_R_M * Math.sqrt(Math.PI / 3);   // 面 1 枚（全球の 1/12）と同じ面積の正方形の辺
+const HPX_ZEQ0 = Math.log2(BODY_CIRC_M / HPX_SIDE0_M);   // ≒ 2.62
 
 /** HEALPix のタイルを組み立てへ渡す TileProj。組み立ては MVT の枠（y 下向き）で動く＝hpxToTileFrame で枠を合わせたタイルと組で使う */
 export function hpxTileProj(t: HpxTile): TileProj {

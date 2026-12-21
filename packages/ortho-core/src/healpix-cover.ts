@@ -5,6 +5,7 @@
 // 地形のリフト球（groundR・farR）は標本と縁の射影で見る（tilecover の selectLOD と同じ考え・2026-12-04）。地平線ぎわの持ち上げ・地下の目はまだ見ない。
 import { cameraState, unproject, projectInto, lonlatTo3D, WORLD_PX, type CameraPose, type CameraState } from "./camera.ts";
 import { lonLatToNest, hpxBoundary, nestToLonLat, hpxId, HPX_MAX_ORDER, type HpxTile } from "./healpix.ts";
+import { BODY_MEAN_R_M } from "./ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 
 export interface SelectHpxOptions {
 	/** 段の範囲（目録の minOrder／maxOrder） */
@@ -62,7 +63,7 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 	//   ただし目より高い遠景の球（farR）は捨てずに目の 30 m 下へ寄せる（2026-12-19 木曽・Kenji のスクショ）：前は捨てていた＝球は海面と注視点の高さだけになり、
 	//   注視点（1,393 m）より高い手前の山（1,660 m）の地面が選ばれず、画面の下端に穴が開いて奥のタイルのスカートが縞の壁に見えた。
 	//   目の下の球は手前の高い地面をどこでも拾う（画面に掛かるタイルだけ・増えるのは数枚）
-	const eyeR = Math.hypot(st.eye[0], st.eye[1], st.eye[2]), topR = Math.min(farR, eyeR - 30 / 6371008.8), radii = [1, ...[groundR, topR].filter((r, i, a) => r > 1 && r < eyeR && a.indexOf(r) === i)];
+	const eyeR = Math.hypot(st.eye[0], st.eye[1], st.eye[2]), topR = Math.min(farR, eyeR - 30 / BODY_MEAN_R_M), radii = [1, ...[groundR, topR].filter((r, i, a) => r > 1 && r < eyeR && a.indexOf(r) === i)];
 	// 標本：画面の格子の点を地球へ落とし、最も細かい段の番号にしておく（どのタイルの中か＝祖先かどうか、で分かる）。経緯度は同じカメラの間で使い回す
 	const sk = grid + "|" + radii.join(","); let lls = M.samples.get(sk);
 	if (!lls) { lls = sampleLonLats(st, W, H, grid, radii); M.samples.set(sk, lls); }

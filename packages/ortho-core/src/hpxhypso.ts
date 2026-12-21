@@ -49,8 +49,9 @@ export interface HpxHypsoAtlas {
 }
 
 import { xyfToLonLat } from "./healpix.ts";
+import { BODY_A_M } from "./ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 /** 1 面の辺の長さ（m）＝球の面積の 1/12 の正方形の一辺 */
-export const HPX_FACE_SIDE_M = 6378137 * Math.sqrt(Math.PI / 3);
+export const HPX_FACE_SIDE_M = BODY_A_M * Math.sqrt(Math.PI / 3);
 
 // 標高 v（> 0）の陸の色（0〜1）を out[o..o+2] へ：地色の上に、段の色（事前乗算）を濃さ op で重ねる
 function landColor(R: HpxHypsoRamp, v: number, land: ArrayLike<number>, op: number, out: Float32Array | number[], o: number): void {
@@ -183,6 +184,6 @@ export function hpxHypsoAtlasUV(face: number, x: number, y: number, a: Pick<HpxH
 export function hpxHypsoRealK(zoom: number, z0 = 3, z1 = 4.5): number { return 1 - sstep(z0, z1, zoom); }
 /** 描き手が使う粗さの段（0＝等倍）：画面の 1 画素（radPerPx ラジアン）に絵の画素がいくつ入るかの log2。levels＝絵の段の数 */
 export function hpxHypsoLod(radPerPx: number, size: number, levels: number): number {
-	const l = Math.log2(Math.max(1e-12, radPerPx * 6378137 * size / HPX_FACE_SIDE_M));
+	const l = Math.log2(Math.max(1e-12, radPerPx * BODY_A_M * size / HPX_FACE_SIDE_M));
 	return Math.max(0, Math.min(levels - 1, l));
 }

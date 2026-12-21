@@ -3,6 +3,7 @@
 // この地図は常に地球儀＝平面メルカトルの変換は無い。z の目盛りは 256px 世界（WORLD_PX）＝MapLibre の z＋1。
 import { ELL_AXIS_RATIO } from "./ellipsoid.ts";
 import * as mat from "./mat.ts";
+import { BODY_SPHERE_M, BODY_A_M } from "./ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 
 /** 経緯度（度）。[lon, lat] */
@@ -80,7 +81,7 @@ let R_AX = 1;   // b/a（球=1）。シェーダ側の dβ 補正は u_ellTrig=(
 export function setEllipsoid(on: boolean): void { R_AX = on ? ELL_AXIS_RATIO : 1; }
 export const ellipsoidOn = (): boolean => R_AX !== 1;
 export const ellAxisRatio = (): number => R_AX;   // b/a（球=1）＝world＝S·β の S＝diag(1, b/a, 1)（断面の面を world で作って β へ移す・clip.js）
-export const worldRadiusM = (): 6371000 | 6378137 => R_AX === 1 ? 6371000 : 6378137;   // m→世界単位の換算半径（球＝従来値／楕円体＝a）
+export const worldRadiusM = (): number => R_AX === 1 ? BODY_SPHERE_M : BODY_A_M;   // m→世界単位の換算半径（球＝従来値／楕円体＝a）
 // 測地緯度 φ ⇄ 更成緯度 β（deg）。閉形式（atan2＝極も厳密）。球では恒等。
 /** 測地緯度 → 更成緯度（度）。球では恒等。 */
 export const betaOf = (latDeg: number): number => R_AX === 1 ? latDeg

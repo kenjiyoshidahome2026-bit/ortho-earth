@@ -5,6 +5,7 @@
 //   絵の向き＝列が ix・行が iy（EqualTiles の標高タイルと同じ）。
 // DOM にも GPU にも触れない純関数。
 import { cellOf, nestOf, xyfToLonLat } from "./healpix.ts";
+import { BODY_A_M } from "./ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 
 /** EqualTiles の番地 → 画像タイル層の鍵 */
 export function hpxToXYZ(order: number, npix: number): { z: number; x: number; y: number } {
@@ -75,7 +76,7 @@ export function hpxTileGeo(z: number, x: number, y: number, n0 = hpxSubdivOf(z))
 	return { nw: [w, no], bounds: [w, so, e, no], pos, uv: Float32Array.from(uv), idx: Uint16Array.from(idx), n };
 }
 
-const M_PER_DEG = 6378137 * Math.PI / 180;
+const M_PER_DEG = BODY_A_M * Math.PI / 180;
 /** 1 枚（z, x, y の鍵・幅 W）の標高 h（列＝ix・行＝iy）→ 画素ごとの勾配（東, 北・m/m）＝陰影の材料。
  *  タイルの格子の軸（ix＝北東寄り・iy＝北西寄り）は東西南北に沿わないので、画素の 1 歩が東・北へ何 m 進むか（局所のヤコビアン）で直す。
  *  ヤコビアンは 64 画素ごとの格子で取って線形に補間（極に近い 1 枚＝緯度 84° より先は、東の向きが速く回るので画素ごと）。縁の画素は片側の差（隣のタイルは見ない）。無効な値（NaN）は 0 m */
