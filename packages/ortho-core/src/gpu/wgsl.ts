@@ -415,9 +415,12 @@ fn elevFadeAt(uv: vec2f) -> f32 {
 }
 // 遠景層＝近窓の縁は「0 へ落とす」でなく「遠層の値へ溶かす」（ズームインで近窓が縮んでも遠方の山が
 // 消えない一般則）。遠層なし（farP.x=0）は elevFar=0 で従来式 near×fade に厳密一致＝挙動不変。glsl.js ELEV と同式。
+// 経度を窓の中心から ±180° の内へ折り返してから窓に当てる（2026-12-21・Kenji「スリットが気になる」）：東経 179.99° の点の勾配は東どなり（＋180° の先）を読む＝
+// 窓（−180〜180）の外＝0 m と読んで裏側の高地に崖ができ、太陽光の陰影が経度 180° に点々の線を出した（月の裏・地球なら日付変更線）。窓は 360° 以下＝折り返しは一意。glsl.ts ELEV と同式
+fn llWin(ll: vec2f, b: vec4f) -> vec2f { return vec2f(ll.x - 360.0 * floor((ll.x - b.x - 0.5 * b.z) / 360.0 + 0.5), ll.y); }
 fn elevFar(ll: vec2f) -> f32 {
 	if (F.farP.x < 0.5) { return 0.0; }
-	let uv = (ll - F.farBounds.xy) / F.farBounds.zw;
+	let uv = (llWin(ll, F.farBounds) - F.farBounds.xy) / F.farBounds.zw;
 	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { return 0.0; }
 	var f = 1.0;
 	if (F.farP.y > 0.0) {   // 遠窓自身の縁は従来どおり 0 へフェード（その先は覆いが無い）
@@ -430,7 +433,7 @@ fn elevFar(ll: vec2f) -> f32 {
 // 近景テクスチャは 2 セル幅：左半分＝近景層・右半分＝足元層（fine）。足元層は近景層の値へ縁で溶かす。無し（fineP.x=0）は近景層のまま。glsl.ts ELEV と同式
 fn elevFine(ll: vec2f, base: f32) -> f32 {
 	if (F.fineP.x < 0.5) { return base; }
-	let uv = (ll - F.fineBounds.xy) / F.fineBounds.zw;
+	let uv = (llWin(ll, F.fineBounds) - F.fineBounds.xy) / F.fineBounds.zw;
 	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { return base; }
 	let w = vec2f(F.fineP.y) / F.fineBounds.zw;
 	let f = min(smoothstep(0.0, w.x, min(uv.x, 1.0 - uv.x)), smoothstep(0.0, w.y, min(uv.y, 1.0 - uv.y)));
@@ -438,7 +441,7 @@ fn elevFine(ll: vec2f, base: f32) -> f32 {
 }
 fn elevNear(ll: vec2f, base: f32) -> f32 {
 	if (F.nearP.x < 0.5) { return base; }
-	let uv = (ll - F.nearBounds.xy) / F.nearBounds.zw;
+	let uv = (llWin(ll, F.nearBounds) - F.nearBounds.xy) / F.nearBounds.zw;
 	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { return base; }
 	let w = vec2f(F.nearP.y) / F.nearBounds.zw;
 	let f = min(smoothstep(0.0, w.x, min(uv.x, 1.0 - uv.x)), smoothstep(0.0, w.y, min(uv.y, 1.0 - uv.y)));
@@ -454,16 +457,16 @@ fn elevIn(uv: vec2f, wDeg: f32, span: vec2f) -> bool {
 // elevQ の 4 隅で 16 標本だった）。縁の帯の中だけ従来どおり全部の層を引いて溶かす＝値は同じ
 fn elev(ll: vec2f) -> f32 {
 	if (F.elevP.y < 0.5) { return 0.0; }
-	let uv = (ll - F.elevBounds.xy) / F.elevBounds.zw;
+	let uv = (llWin(ll, F.elevBounds) - F.elevBounds.xy) / F.elevBounds.zw;
 	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { return elevFar(ll); }
 	var inNear = false;
 	if (F.nearP.x > 0.5) {
-		let un = (ll - F.nearBounds.xy) / F.nearBounds.zw;
+		let un = (llWin(ll, F.nearBounds) - F.nearBounds.xy) / F.nearBounds.zw;
 		if (un.x >= 0.0 && un.x <= 1.0 && un.y >= 0.0 && un.y <= 1.0) {
 			inNear = true;
 			var inFine = false;
 			if (F.fineP.x > 0.5) {
-				let uf = (ll - F.fineBounds.xy) / F.fineBounds.zw;
+				let uf = (llWin(ll, F.fineBounds) - F.fineBounds.xy) / F.fineBounds.zw;
 				if (uf.x >= 0.0 && uf.x <= 1.0 && uf.y >= 0.0 && uf.y <= 1.0) {
 					inFine = true;
 					if (elevIn(uf, F.fineP.y, F.fineBounds.zw)) { return textureSampleLevel(nearElevTex, elevSamp, vec2f(0.5 + uf.x * 0.5, uf.y), 0.0).r; }
@@ -479,7 +482,7 @@ fn elev(ll: vec2f) -> f32 {
 // 近景・足元層と縁フェードは引かない＝建物の足元が描画メッシュ面と数十 cm〜数 m ずれ得る（非力 GPU の見た目の代償）。窓の外は遠層 1 標本。
 fn elev1(ll: vec2f) -> f32 {
 	if (F.elevP.y < 0.5) { return 0.0; }
-	let uv = (ll - F.elevBounds.xy) / F.elevBounds.zw;
+	let uv = (llWin(ll, F.elevBounds) - F.elevBounds.xy) / F.elevBounds.zw;
 	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { return elevFar(ll); }
 	return textureSampleLevel(elevTex, elevSamp, uv, 0.0).r;
 }

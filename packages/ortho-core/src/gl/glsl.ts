@@ -19,6 +19,8 @@ uniform sampler2D u_farElevTex;
 uniform vec4 u_farBounds;
 uniform float u_hasFar;
 uniform float u_farEdgeFade;
+// 経度を窓の中心から ±180° の内へ折り返してから窓に当てる（2026-12-21・経度 180° の陰影の線）。wgsl.ts の llWin と同式
+vec2 llWin(vec2 ll, vec4 b) { return vec2(ll.x - 360.0 * floor((ll.x - b.x - 0.5 * b.z) / 360.0 + 0.5), ll.y); }
 float elevFadeAt(vec2 uv) {
 	if (u_elevEdgeFade <= 0.0) return 1.0;
 	vec2 w = vec2(u_elevEdgeFade) / u_elevBounds.zw;
@@ -27,7 +29,7 @@ float elevFadeAt(vec2 uv) {
 float elevFar(vec2 ll) {
 	if (u_hasFar < 0.5) return 0.0;
 	ll.x -= 360.0 * floor((ll.x + 180.0) / 360.0);   // 経度を -180..180 へ（原点相対の経度は ±180 を越えうる）
-	vec2 uv = (ll - u_farBounds.xy) / u_farBounds.zw;
+	vec2 uv = (llWin(ll, u_farBounds) - u_farBounds.xy) / u_farBounds.zw;
 	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
 	float f = 1.0;
 	if (u_farEdgeFade > 0.0) {   // 遠窓自身の縁は従来どおり 0 へフェード（その先は覆いが無い）
@@ -49,7 +51,7 @@ uniform float u_hasFine;
 uniform float u_fineEdgeFade;
 float elevFine(vec2 ll, float base) {
 	if (u_hasFine < 0.5) return base;
-	vec2 uv = (ll - u_fineBounds.xy) / u_fineBounds.zw;
+	vec2 uv = (llWin(ll, u_fineBounds) - u_fineBounds.xy) / u_fineBounds.zw;
 	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return base;
 	vec2 w = vec2(u_fineEdgeFade) / u_fineBounds.zw;
 	float f = min(smoothstep(0.0, w.x, min(uv.x, 1.0 - uv.x)), smoothstep(0.0, w.y, min(uv.y, 1.0 - uv.y)));
@@ -57,7 +59,7 @@ float elevFine(vec2 ll, float base) {
 }
 float elevNear(vec2 ll, float base) {
 	if (u_hasNear < 0.5) return base;
-	vec2 uv = (ll - u_nearBounds.xy) / u_nearBounds.zw;
+	vec2 uv = (llWin(ll, u_nearBounds) - u_nearBounds.xy) / u_nearBounds.zw;
 	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return base;
 	vec2 w = vec2(u_nearEdgeFade) / u_nearBounds.zw;
 	float f = min(smoothstep(0.0, w.x, min(uv.x, 1.0 - uv.x)), smoothstep(0.0, w.y, min(uv.y, 1.0 - uv.y)));
@@ -65,7 +67,7 @@ float elevNear(vec2 ll, float base) {
 }
 float elev(vec2 ll) {
 	if (u_hasElev < 0.5) return 0.0;
-	vec2 uv = (ll - u_elevBounds.xy) / u_elevBounds.zw;
+	vec2 uv = (llWin(ll, u_elevBounds) - u_elevBounds.xy) / u_elevBounds.zw;
 	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return elevFar(ll);
 	return elevNear(ll, mix(elevFar(ll), texture(u_elevTex, uv).r, elevFadeAt(uv)));   // アトラスは南上げ格納＝v直接
 }

@@ -231,6 +231,15 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 		if (!p) { p = loadCell(k, lngN, cellLat, range).finally(() => { inflightCells.delete(k); }); inflightCells.set(k, p); }
 		return p;
 	}
+	// 粗い起伏を先に（2026-12-22 Kenji「画像が先に到着した場合も存在する DEM を使って凹凸を描画する」）：源が cellNow を持つ時だけ（EqualTiles の coarseFirst＝月の頁）。
+	// 控えに無いセルを、源の手元のタイル（常駐・先読み・前に読んだ粗い段）だけで仮に作る＝すぐ窓に書き、本物（getCell）が届いたら同じ所へ書き直す。仮は控えに入れない
+	function coarseNow(cellLng: number, cellLat: number, range: number, N: number): Promise<CellPayload | null> | null {
+		const src = demSrc;
+		if (!src?.cellNow || !(range === 1 || range === 10 || (range === 90 && demGlobal()))) return null;
+		const lngN = ((cellLng % 360) + 540) % 360 - 180;
+		if (r10Tiles.has(range + "," + lngN + "," + cellLat) || !src.covers(lngN, cellLat, range)) return null;
+		return src.cellNow(lngN, cellLat, range, range === 90 ? 513 : 1025).then(d => d && src === demSrc ? rsDown(d, N) : null, () => null);
+	}
 	async function loadCell(k: string, lngN: number, cellLat: number, range: number): Promise<TerrainTile | null> {
 		const gen = demGen;   // 取りに行っている間に setDem が来たら、この結果は捨てる（キャッシュに入れると新しい DEM の窓がずっと古い標高を引く）
 		// 失敗は null に畳む＝getCell は絶対に reject しない（呼び出し側の pending デクリメントが
@@ -632,6 +641,9 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 			pendingElev++; notifyPending(range);
 			if (mixed) {
 				// 全セルまず R10 切り出しで即座に埋める（近傍も）＝R01 初回フェッチ(数秒×9)の間の平坦を防ぐ。
+				coarseNow(cellLng, cellLat, 1, r.cellRes)?.then(pre => {   // 粗い起伏を先に（coarseFirst の源だけ）＝本物（R10 の切り出し・R01）が先に書いていたら書かない
+					if (pre && atlasKey === key && !writtenCells.has(ck)) { putCell(cellSlot(), pre, cx, cy, r.cellRes); requestDraw(); }
+				});
 				getCell(Math.floor(cellLng / 10) * 10, Math.floor(cellLat / 10) * 10, 10).then(parent => {
 					pendingElev--; notifyPending(range);
 					if (parent && atlasKey === key && !(loadedCells.has(ck + "hi"))) {
@@ -658,6 +670,9 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 				}
 			} else {
 				// R90（世界 4×2 固定窓・originCX=-2/originCY=-1）＝全球アトラスの切り出し。R10/R01＝生タイル→downsampleFlipped
+				coarseNow(cellLng, cellLat, range, r.cellRes)?.then(pre => {   // 粗い起伏を先に（coarseFirst の源だけ）＝書いたら舞台裏の待ちも解く（全セルに仮の起伏が入れば表へ出す）。本物が先なら書かない
+					if (pre && atlasKey === key && !writtenCells.has(ck)) { putCell(cellSlot(), pre, cx, cy, r.cellRes); doneOne(ck); requestDraw(); }
+				});
 				const cellP: Promise<CellPayload | null> = range === 90 ? cell90(r.originCX + cx + 2, r.originCY + cy + 1, r.cellRes)
 					: range === 10 ? cell10(cellLng, cellLat, r.cellRes).then(c => c ? c.payload : null)
 					: getCell(cellLng, cellLat, range).then(t => t ? rsDown(t, r.cellRes) : null);
@@ -708,6 +723,9 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 				farLoaded.add(ck);
 				const cellLng = (fr.originCX + cx) * farSpan, cellLat = (fr.originCY + cy) * farSpan;
 				pendingElev++; notifyPending(farSpan);
+				coarseNow(cellLng, cellLat, farSpan, fr.cellRes)?.then(pre => {   // 粗い起伏を先に（coarseFirst の源だけ）。本物が先なら書かない
+					if (pre && farKey === fkey && !farWritten.has(ck)) { putCell("elevCellFar", pre, cx, cy, fr.cellRes); requestDraw(); }
+				});
 				const farP: Promise<CellPayload | null> = farSpan === 90 ? cell90(fr.originCX + cx + 2, fr.originCY + cy + 1, fr.cellRes)   // 世界帯の床＝全球アトラス
 					: cell10(cellLng, cellLat, fr.cellRes).then(c => { if (c && farKey === fkey && c.max > farMax) { farMax = c.max; renderer.set("elevFarMax", farMax); } return c ? c.payload : null; });
 				farP.then(tile => {

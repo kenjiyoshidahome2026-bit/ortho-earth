@@ -97,6 +97,10 @@ export interface HpxDem {
 	/** 経緯度の窓を埋める：phi＝列の経度（度）・lat＝行の緯度（度）＝どんな格子でも。戻り＝行優先（lat の順）・order＝使った段。
 	 *  order を渡さなければ degPerTexel（1 標本の幅・度）から選ぶ。その段のタイルが 1 枚も束に無ければ（日本の外の Norder 10 など）在る段まで粗くする。sea＝負値を通す（偽＝0 へ寄せる） */
 	sample(lons: ArrayLike<number>, lats: ArrayLike<number>, opts?: { order?: number; degPerTexel?: number; sea?: boolean; signal?: AbortSignal | null }): Promise<{ data: Float32Array; order: number }>;
+	/** 手元のタイルだけで窓を埋める（取りに出さない・2026-12-22）：order の段が窓の全部で手元に揃っていなければ、揃っている段まで粗くして埋める。
+	 *  order の段が揃っている（＝sample がすぐ済む）・どの段も揃っていない・目録がまだ＝null。色が先に届いた時の仮の起伏（月の頁の coarseFirst）。
+	 *  worker 越しの読み口では Promise（その worker の手元だけで答える＝通信を待たない） */
+	sampleNow?(lons: ArrayLike<number>, lats: ArrayLike<number>, order: number, sea?: boolean): { data: Float32Array; order: number } | null | Promise<{ data: Float32Array; order: number } | null>;
 	/** 1 点の標高（m）。maxOrder＝これより細かい段は見ない（null＝束の最も細かい段）。無い＝NaN */
 	height(lon: number, lat: number, maxOrder?: number | null): Promise<number>;
 	/** 1 点を手元のタイルだけから（取りに出さない）。まだ無い＝NaN */
@@ -388,6 +392,42 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	const yieldNow = (): Promise<void> => new Promise(r => setTimeout(r, 0));
 	let queue: Promise<void> = Promise.resolve();
 
+	let ixNow: HpxDemIndex | null = null;
+	function sampleNow(lons: ArrayLike<number>, lats: ArrayLike<number>, order: number, sea = false): { data: Float32Array; order: number } | null {
+		if (!ixNow) { load().then(r => { ixNow = r.index; W ||= r.index.width; }, () => {}); return null; }
+		W ||= ixNow.width;
+		const NX = lons.length, NY = lats.length, phi = new Float64Array(NX), z = new Float64Array(NY);
+		for (let i = 0; i < NX; i++) phi[i] = hpxPhi(lons[i]);
+		for (let j = 0; j < NY; j++) z[j] = hpxZ(lats[j]);
+		// 揃っているかは間引いた軸（点の間隔はタイルの 1/4 以下＝sample の touched と同じ）で確かめる＝重い標本化は揃った段で 1 回だけ
+		const inHand = (k: number): boolean => {
+			const tileDeg = 58.6 / 2 ** k, need = new Set<number>();
+			const pick = (a: Float64Array, deg: ArrayLike<number>): Float64Array => { const L = a.length, n = Math.min(L, Math.max(5, Math.ceil(Math.abs(deg[L - 1] - deg[0]) / tileDeg * 4) + 1)); return Float64Array.from({ length: n }, (_, i) => a[n > 1 ? Math.round(i * (L - 1) / (n - 1)) : 0]); };
+			hpxSampleAxes(getter(k, need), k, W, pick(phi, lons), pick(z, lats), sea);
+			return !need.size;
+		};
+		const top = Math.max(ixNow.minOrder, Math.min(ixNow.maxOrder, order));
+		if (inHand(top)) return null;
+		// 縁の外も r 画素ぶん取ってからならし、内側だけを返す＝隣のセルと縁で同じ値（ならしの端の延ばしで、セルの境に傾きの段＝線が出ない）
+		const step = NX > 1 ? Math.abs(lons[NX - 1] - lons[0]) / (NX - 1) : 0, sx = NX > 1 && lons[NX - 1] < lons[0] ? -1 : 1, sy = NY > 1 && lats[NY - 1] < lats[0] ? -1 : 1;
+		// 常駐の段があればそれだけを使う：どの worker も全部持つ＝隣のセルが別の worker に答えられても同じ段＝境で高さが食い違わない（先読みの段は worker で分けて持つ）
+		const kTop = PIN >= ixNow.minOrder && PIN < top ? PIN : top - 1;
+		for (let k = kTop; k >= ixNow.minOrder; k--) {
+			if (!inHand(k)) continue;
+			// 粗い段の引き伸ばし（双線形）は傾きが粗い画素ごとに一定＝光が菱形の面に割れる。粗い 1 画素の幅の箱で 2 回ならす＝傾きが続く（仮の起伏だけ・本物は触らない）
+			const r = step > 0 ? Math.min(64, Math.round(58.6 / 2 ** k / W / step / 2)) : 0, m = 2 * r;   // 2 回ならす＝縁は 2r 画素まで響く
+			const EX = NX + 2 * m, EY = NY + 2 * m, ephi = new Float64Array(EX), ez = new Float64Array(EY);
+			for (let i = 0; i < EX; i++) ephi[i] = hpxPhi(lons[0] + sx * (i - m) * step);
+			for (let j = 0; j < EY; j++) ez[j] = hpxZ(Math.max(-90, Math.min(90, lats[0] + sy * (j - m) * step)));
+			const need = new Set<number>(), ext = hpxSampleAxes(getter(k, need), k, W, ephi, ez, sea, new Float32Array(EX * EY), 0, EY);
+			if (need.size) continue;   // 縁の外が手元に無い＝もう 1 段粗く
+			if (r >= 1) for (let pass = 0; pass < 2; pass++) { boxBlur(ext, EX, EY, r, 1, EX); boxBlur(ext, EY, EX, r, EX, 1); }
+			const data = new Float32Array(NX * NY);
+			for (let j = 0; j < NY; j++) data.set(ext.subarray((j + m) * EX + m, (j + m) * EX + m + NX), j * NX);
+			return { data, order: k };
+		}
+		return null;
+	}
 	async function finestOrder(lon: number, lat: number, maxOrder: number | null = null): Promise<number | null> {
 		const { index } = await load();
 		const k = Math.max(index.minOrder, Math.min(index.maxOrder, maxOrder ?? index.maxOrder));
@@ -397,7 +437,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	}
 	async function sample(lons: ArrayLike<number>, lats: ArrayLike<number>, o: { order?: number; degPerTexel?: number; sea?: boolean; signal?: AbortSignal | null } = {}): Promise<{ data: Float32Array; order: number }> {
 		const { index } = await load();
-		W ||= index.width;
+		W ||= index.width; ixNow ??= index;
 		const NX = lons.length, NY = lats.length, phi = new Float64Array(NX), z = new Float64Array(NY);
 		for (let i = 0; i < NX; i++) phi[i] = hpxPhi(lons[i]);
 		for (let j = 0; j < NY; j++) z[j] = hpxZ(lats[j]);
@@ -689,6 +729,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	// 常駐・先読み（作った時に始める・失敗しても普段の読み方に戻るだけ）。常駐の段は全部（12×4^k 枚）・先読みは常駐が揃ってから
 	if (PIN >= 0 || WARM >= 0) (async () => {
 		const { index } = await load();
+		ixNow ??= index;
 		const all = (k: number): number[] => Array.from({ length: 12 * 4 ** k }, (_, i) => i);
 		for (let k = index.minOrder; k <= Math.min(PIN, index.maxOrder); k++) {
 			if (!hpxDemStored(index, k)) continue;
@@ -706,7 +747,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 	})().catch(() => {});
 	return {
 		rawTile: async (order, npix) => { const e = await entry(order, npix); return e && e.stored ? e.raw : null; },
-		index: async () => (await load()).index, tile, tileSync, finestOrder, sample, height, heightSync, mercatorTile, mesh, surfaceHeight, surfaceHeights, patch,
+		index: async () => (await load()).index, tile, tileSync, finestOrder, sample, sampleNow, height, heightSync, mercatorTile, mesh, surfaceHeight, surfaceHeights, patch,
 		stats: () => ({ tiles: done.size, fetched, missing, failed, bytesIn, cacheBytes, ...(PIN >= 0 || WARM >= 0 ? { pinned, warmed } : {}) }),
 		clear() { pend.clear(); done.clear(); grounds.clear(); cacheBytes = 0; },
 	};
@@ -760,6 +801,17 @@ function lendable(r: Float32Array): Float32Array {
 	return s;
 }
 
+/** 箱でならす（端は端の値で延ばす）：n 本の線（線の頭は j*lineStride）を、線の中の歩幅 stride・長さ L で、半径 r の移動平均に置き換える */
+function boxBlur(a: Float32Array, L: number, n: number, r: number, stride: number, lineStride: number): void {
+	const tmp = new Float32Array(L), w = 2 * r + 1;
+	for (let j = 0; j < n; j++) {
+		const o = j * lineStride, at = (i: number): number => a[o + Math.min(L - 1, Math.max(0, i)) * stride];
+		let sum = 0;
+		for (let i = -r; i <= r; i++) sum += at(i);
+		for (let i = 0; i < L; i++) { tmp[i] = sum / w; sum += at(i + r + 1) - at(i - r); }
+		for (let i = 0; i < L; i++) a[o + i * stride] = tmp[i];
+	}
+}
 // 経緯度 → 面の中の画素の座標（F＝面の一辺の画素数）
 const _xyf = { face: 0, x: 0, y: 0 };
 function pointXY(lon: number, lat: number, F: number): [number, number] { lonLatToXYF(lon, lat, _xyf); return [_xyf.x * F, _xyf.y * F]; }
