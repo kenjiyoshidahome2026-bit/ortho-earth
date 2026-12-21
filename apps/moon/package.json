@@ -12,8 +12,6 @@
 	},
 	"dependencies": {
 		"@ortho-earth/globe": "*",
-		"@ortho-earth/ephem": "*",
-		"geopbf": "*",
-		"pmtiles": "*"
+		"@ortho-earth/moon": "*"
 	}
 }

@@ -39,7 +39,7 @@ export interface RasterDrawLayer { order: RasterOrder; opacity: number; resampli
 export interface RasterDraws { rev: number; hideFills: boolean; layers: RasterDrawLayer[] }
 /** renderer 契約（gl/renderer.js・gpu/renderer.js が実装） */
 export interface RasterRenderer { rasterTex(bitmap: ImageBitmap): RasterHandle; rasterMesh(m: TileMesh): RasterHandle; rasterFree(h: RasterHandle): void; setRasterDraws(rd: RasterDraws | null): void }
-export interface RasterLayerOptions { rank?: number; order?: string; opacity?: number; visible?: boolean; hideFills?: boolean; tileBias?: number; resampling?: string; fadeDuration?: number; minZoom?: number; maxZoom?: number; split?: number; /** Cesium globe.maximumScreenSpaceError: >0 = pick the tile z as Cesium's ImageryLayer does (cesiumTilePx) */ sse?: number; /** false＝極の蓋（端の行の縁を極まで伸ばす帯）を描かない＝標高から作る絵（陰影・段彩）は伸ばすと極へ集まる筋になる。既定 true */ poleCaps?: boolean }
+export interface RasterLayerOptions { /** 常駐の段（2026-12-21・月）：この z（EqualTiles の源では Norder）以下のタイルを全部取って追い出さない＝初めての所へ飛んだ直後も、焼けるまで粗い祖先の絵で埋まる。既定 なし */ resident?: number; rank?: number; order?: string; opacity?: number; visible?: boolean; hideFills?: boolean; tileBias?: number; resampling?: string; fadeDuration?: number; minZoom?: number; maxZoom?: number; split?: number; /** Cesium globe.maximumScreenSpaceError: >0 = pick the tile z as Cesium's ImageryLayer does (cesiumTilePx) */ sse?: number; /** false＝極の蓋（端の行の縁を極まで伸ばす帯）を描かない＝標高から作る絵（陰影・段彩）は伸ばすと極へ集まる筋になる。既定 true */ poleCaps?: boolean }
 export interface RasterLayerSet { rank?: number | null; opacity?: number | null; visible?: boolean | null; order?: string; hideFills?: boolean | null; minZoom?: number | null; maxZoom?: number | null; resampling?: string; fadeDuration?: number | null; split?: number | null; sse?: number | null }
 export interface RasterInfo { id: string; kind: string; tileSize: number; minZoom: number; maxZoom: number; bbox: number[] | null; attribution: string | null; name: string | null; tileType: string | null; order: RasterOrder; opacity: number; hideFills: boolean; resampling: RasterResampling; fadeDuration: number }
 export interface RasterPending { total: number; layers: Record<string, number>; fading: boolean }
@@ -58,7 +58,7 @@ interface QueueItem { key: string; z: number; x: number; y: number; dist: number
 interface Layer {
 	id: string; spec: RasterSpec; source: RasterSource | null; error: string | null; gen: number; rank: number; order: RasterOrder; opacity: number; visible: boolean; hideFills: boolean; tileBias: number; sse: number; poleCaps: boolean;
 	resampling: RasterResampling; fadeDur: number; split: number; showMin: number; showMax: number; cache: Map<string, Entry>; queue: QueueItem[]; sticky: Set<number> | null; draws: RasterDraw[]; /** EqualTiles の源：前の巡で割ったタイル（selectHpxLOD の sticky） */ hpxSplit?: Set<number> | null;
-	dirty: boolean; /** 予算で捨てたタイルの鍵（視点が変わるまで） */ gone?: Set<string>; camKey: string; selN: number; cov?: number[]; warned: boolean; fresh: boolean; inView: boolean; info?: RasterInfo;
+	dirty: boolean; /** 常駐の段（-1＝なし） */ resident: number; /** 予算で捨てたタイルの鍵（視点が変わるまで） */ gone?: Set<string>; camKey: string; selN: number; cov?: number[]; warned: boolean; fresh: boolean; inView: boolean; info?: RasterInfo;
 }
 
 /** the split threshold (on-screen px of one tile) that picks the imagery level Cesium's globe picks (Cesium 1.13x ImageryLayer._createTileImagerySkeletons):
@@ -355,6 +355,20 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 		}
 		// 祖先（フォールバック候補）も「最近見えた」扱い＝LRU で先に消えて穴にならない
 		for (const t of sel) { let z = t.z, x = t.x, y = t.y; for (let d = 1; d <= MAX_UP && z > 0; d++) { z--; x >>= 1; y >>= 1; const e = L.cache.get(keyOf(z, x, y)); if (e) { e.seen = clock; keep.add(keyOf(z, x, y)); } } }
+		// 常駐の段：全部を keep に入れ、まだ無い物は列の最後に（見えている所が先）。揃ったら次からは keep に足すだけ
+		if (L.resident >= Math.max(0, src.minZoom)) {
+			for (let z = Math.max(0, src.minZoom); z <= Math.min(L.resident, src.maxZoom); z++) {
+				const n = src.hpx ? 12 * 4 ** z : 4 ** z;
+				for (let i = 0; i < n; i++) {
+					const t = src.hpx ? hpxToXYZ(z, i) : { z, x: i % 2 ** z, y: Math.floor(i / 2 ** z) }, k = keyOf(t.z, t.x, t.y);
+					let e = L.cache.get(k);
+					if (!e) { e = { status: "queued", z: t.z, x: t.x, y: t.y, tex: null, bytes: 0, seen: clock, tries: 0 }; if (outside(src, t.x, t.y, t.z)) e.status = "empty"; L.cache.set(k, e); }
+					else if (e.status === "retry") e.status = "queued";
+					keep.add(k);
+					if (e.status === "queued") enqueue(k, t.z, t.x, t.y, 1e6 + i);
+				}
+			}
+		}
 		// 粗い祖先を先に（Cesium の preloadAncestors と同じ考え・2026-10-26）：選抜タイルの COARSE_UP 段上の祖先を距離より先に取る＝
 		// 数枚で視野全体が粗く埋まり、細かいタイルが届くまで地平線側に下地の色（Cesium 例の既定は青）が残らない（旧＝距離順だけ＝遠景が最後）
 		// 枠＝予算の残り（選抜が先・祖先は余りで取る）。足りなければ遠い祖先から＝近くの細かいタイルは距離順ですぐ届く・粗い埋めが効くのは地平線側
@@ -421,7 +435,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 		const inUse = new Set<RasterHandle>();
 		for (const L of layers.values()) for (const d of L.draws) inUse.add(d.tex);
 		const cands: [Layer, string, Entry][] = [];
-		for (const L of layers.values()) for (const [k, e] of L.cache) if (e.status === "ready" && e.tex && !inUse.has(e.tex)) cands.push([L, k, e]);
+		for (const L of layers.values()) for (const [k, e] of L.cache) if (e.status === "ready" && e.tex && !inUse.has(e.tex) && e.z > L.resident) cands.push([L, k, e]);   // 常駐の段は追い出さない
 		cands.sort((a, b) => a[2].seen - b[2].seen);
 		for (const [L, k, e] of cands) { if (texBytes <= BUDGET) break; freeEntry(e); L.cache.delete(k); (L.gone ??= new Set()).add(k); }
 	}
@@ -497,6 +511,7 @@ export function createRaster({ renderer, requestDraw, lowMem = false, post = nul
 			hideFills: opts.hideFills !== undefined ? !!opts.hideFills : opts.order !== "over",   // 基図（under）は塗りを伏せる（裁定：線と注記は残す）
 			tileBias: Number.isFinite(opts.tileBias) && opts.tileBias! > 0 ? opts.tileBias! : 1,
 			poleCaps: opts.poleCaps !== false,
+			resident: Number.isInteger(opts.resident) && opts.resident! >= 0 ? Math.min(opts.resident!, 3) : -1,   // 3 段まで（EqualTiles なら 768 枚）
 			sse: Number.isFinite(opts.sse) && opts.sse! > 0 ? opts.sse! : 0,   // Cesium の口（globe.maximumScreenSpaceError）＝Cesium の ImageryLayer と同じ z を選ぶ（cesiumTilePx）
 			resampling: opts.resampling === "nearest" ? "nearest" : "linear",   // MapLibre の raster-resampling（C4）＝層ごとの標本化
 			split: Math.sign(opts.split || 0),   // Cesium ImageryLayer.splitDirection（-1 左・+1 右・0 両方）＝地面アトラスの左右半分へ焼き分ける

@@ -244,6 +244,10 @@ export interface OrthoJapanOptions {
 	night?: boolean;
 	/** 宇宙（球の外側）の色（1.16.0〜・B5）：色の文字列か "transparent"。既定＝内製は紺・MapLibre の目盛り（zoomScale mercator／maplibre）は透明＝頁の色が見える（background 層の無い style の床も透明）。WebGPU は白に畳む */
 	clearColor?: string;
+	/** 出典の欄の地の行の差し替え（2026-12-21〜・月など地球でない天体の頁）。エンジンは圏ごとに地球・星空・地域の出典（Natural Earth・GEBCO・d3-celestial…）を組む＝
+	 *  文字列（HTML・消毒して出す）＝全ての圏でその行だけを出す／false＝地の行を出さない。画像タイル層・source の自己申告と、加工注記・© は従来どおり後ろに付く。
+	 *  省略＝従来（地球の頁は変わらない） */
+	baseAttribution?: string | false;
 	/** 描く解像度＝CSS px あたりの画素（2.3.0〜）。既定＝min(2, devicePixelRatio)。0.1〜4。後から変えるのは map.setPixelRatio */
 	pixelRatio?: number;
 	/** 描く画面の長い辺の上限（device px・2.x〜）。超える大きな画面は解像度を下げて拡大して見せる（全画面・4K で重くならない）。既定 2560（低スペック機 1920）・0＝上限なし。URL の ?maxpx= が強い */
@@ -772,7 +776,7 @@ export type RasterSpec =
 export interface CanvasHandle { getCanvas(): HTMLCanvasElement | OffscreenCanvas; play(): void; pause(): void; readonly playing: boolean; setCoordinates(c: [LonLat, LonLat, LonLat, LonLat]): CanvasHandle; getCoordinates(): [LonLat, LonLat, LonLat, LonLat] }
 /** 四隅の動画の手綱（MapLibre の VideoSource と同じ名前）。setCoordinates＝四隅を差し替え（止まっていても動く） */
 export interface VideoHandle { getVideo(): HTMLVideoElement; play(): Promise<void>; pause(): void; seek(seconds: number): void; setCoordinates(corners: [LonLat, LonLat, LonLat, LonLat]): VideoHandle; getCoordinates(): [LonLat, LonLat, LonLat, LonLat] }
-export interface RasterOptions { /** false＝メルカトルの端（±85.05°）から極までの帯（縁の行を伸ばす）を描かない。既定 true */ poleCaps?: boolean; /** layers of the same order draw by rank (low first) when both have one; the style's raster layers get their style order */ rank?: number; order?: "under" | "over"; opacity?: number; visible?: boolean; hideFills?: boolean; minZoom?: number; maxZoom?: number; /** カタログの id（select／toggle が付ける・selected() の答え） */ catalogId?: string; /** 標本化（MapLibre の raster-resampling・既定 linear・C4） */ resampling?: "linear" | "nearest"; /** 到着フェード ms（MapLibre の raster-fade-duration・既定 300・0＝無し） */ fadeDuration?: number; /** Cesium ImageryLayer.splitDirection: -1 only left of map.setSplitPosition / +1 only right / 0 both (paint "raster-split": "left" | "right") */ split?: number; /** Cesium globe.maximumScreenSpaceError: > 0 picks each tile's z as Cesium's ImageryLayer does instead of the globe's own rule (paint "raster-sse") */ sse?: number }
+export interface RasterOptions { /** 常駐の段（z・EqualTiles の番地の層は Norder）：この段以下のタイルを全部取って追い出さない（既定 なし・3 段まで） */ resident?: number; /** false＝メルカトルの端（±85.05°）から極までの帯（縁の行を伸ばす）を描かない。既定 true */ poleCaps?: boolean; /** layers of the same order draw by rank (low first) when both have one; the style's raster layers get their style order */ rank?: number; order?: "under" | "over"; opacity?: number; visible?: boolean; hideFills?: boolean; minZoom?: number; maxZoom?: number; /** カタログの id（select／toggle が付ける・selected() の答え） */ catalogId?: string; /** 標本化（MapLibre の raster-resampling・既定 linear・C4） */ resampling?: "linear" | "nearest"; /** 到着フェード ms（MapLibre の raster-fade-duration・既定 300・0＝無し） */ fadeDuration?: number; /** Cesium ImageryLayer.splitDirection: -1 only left of map.setSplitPosition / +1 only right / 0 both (paint "raster-split": "left" | "right") */ split?: number; /** Cesium globe.maximumScreenSpaceError: > 0 picks each tile's z as Cesium's ImageryLayer does instead of the globe's own rule (paint "raster-sse") */ sse?: number }
 export interface RasterInfo { id: string; kind: string; tileSize: number; minZoom: number; maxZoom: number; bbox: Bbox | null; attribution: string | null; name: string | null; order: "under" | "over"; opacity: number; hideFills: boolean; resampling?: "linear" | "nearest"; fadeDuration?: number }
 export interface RasterAPI {
 	/** 足す（同じ id は置き換え）。戻り値＝ソースの自己申告（タイル寸・ズーム域・範囲・出典）。{ video } は VideoHandle */
@@ -951,7 +955,9 @@ export interface QuantizedMeshSource { type: "quantized-mesh"; url?: string; ion
 	/** negative heights of this source are drawn as they are (no GEBCO sea floor): an ellipsoid-height source taken as it is, whose sea surface is at the geoid height N */ negative?: boolean }
 /** EqualTiles の標高（HEALPix NESTED の等面積タイル・親との差 hpxd・基底 12 面ごとの PMTiles）。url＝index.json と face{f}.pmtiles の置き場。
  *  地形（opts.terrain／setTerrain）と、hillshade・color-relief の source（addSource）に使える。dtm＝裸地の申告・maxOrder＝これより細かい段を読まない */
-export interface EqualTilesDemSource { type: "equaltiles-dem"; url: string; dtm?: boolean; bounds?: Bbox; maxOrder?: number; attribution?: string;
+export interface EqualTilesDemSource { type: "equaltiles-dem"; url: string;
+	/** 常駐の段（Norder）：この段以下のタイルを全部、起動時に読み、追い出さない（既定 なし）。月なら 0＝12 枚・約 12 MB */ resident?: number;
+	/** 先読みの段（Norder）：常駐の後にこの段を全部読んでおく（追い出しは普段どおり）。2＝192 枚 */ prefetch?: number; dtm?: boolean; bounds?: Bbox; maxOrder?: number; attribution?: string;
 	/** 陰影・段彩（hillshade・color-relief）の材料を作る最も粗いメルカトルの z（既定 0）。画像タイル層が先に取る粗い祖先もここで止まる */ minzoom?: number }
 export interface RasterDemSource { tiles?: string[]; url?: string; encoding?: "terrarium" | "mapbox" | "gsi" | "custom"; tileSize?: number; minzoom?: number; maxzoom?: number; bounds?: Bbox; dtm?: boolean; cellZoom?: number; redFactor?: number; greenFactor?: number; blueFactor?: number; baseShift?: number; /** 海底を持つ（負の標高を 0 へ寄せない）＝QuantizedMeshSource と同じ */ seafloor?: boolean }
 /** 標高の source を整えた後の spec（map.getTerrain の source）＝raster-dem は tiles を頁基準の絶対・encoding 既定 mapbox・tileSize 512・maxzoom 22（TileJSON の申告の encoding・bounds はそのまま）／

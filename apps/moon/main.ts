@@ -1,183 +1,31 @@
-// 月の EqualTiles（試作・2026-12-21・Kenji「月を標高入りの HEALPix で作る」）。
-// 地形＝標高の束（hpxd 版 3・画素 order 15＝約 54 m）・色＝影なしのアルベド（SVS CGI Moon Kit 2025・画素 order 12＝約 434 m）を色の層で貼り、
-// 同じ標高から陰影を重ねる。空は黒（大気なし）＋星。地球の世界帯・地図・夜面・大気は出さない。
-// 束の置き場＝既定は R2（https://tiles.equaltiles.org/moon-dem/・moon-color/＝bucket の GIS/hpx/moon-dem・moon-color・uploader の「月の束」で置く）。
-// ?data=<URL>＝手元の焼き（dem-hpxd-pm/ と color-o12-pm/ の親・dev は /local/moon/＝MOON_DATA）。?shade=0..1＝陰影の濃さ。?sun=方位,高度（度）
+// 月の EqualTiles（試作・2026-12-21・Kenji「月を標高入りの HEALPix で作る」）＝部品 @ortho-earth/moon を呼ぶだけの頁。
+// 中身（色・陰影・地名 26 言語・太陽光と地球光・表／裏・日時）は packages/moon（Kenji「モジュールを作って、それを moon から呼ぶように」）。
+// 出典（右下）はこの頁が入れる（Kenji「右下の attr は上から入れる」）。
+// 頁だけの URL の決まり（切り分け・手元の焼き用）：
+//   ?data=<URL>＝手元の焼き（dem-hpxd-pm/ と color-o12-pm/ の親・dev は /local/moon/＝MOON_DATA）。?shade=0..1＝陰影の濃さ。?sun=方位,高度＝照明を切った時の陰影の向き
+//   ?names=0＝地名なし。?light=0＝太陽光を切って開く（画面のスイッチでも切り替わり URL に残る）。?gain=・?earthshine=＝昼側の強め・地球光
+//   ?dempin=0＝標高の常駐なし・?demwarm=0＝先読みだけやめる（比べる用）。?debug=1＝window.__map 等
 import { dismissBoot } from "@ortho-earth/globe/boot/screen.js";
-import { PMTiles } from "pmtiles";
-import { geopbf } from "geopbf";
-import { gunzip, isGzip } from "geopbf/gzip";
-import { bodyPos, moonGeo, orientation } from "@ortho-earth/ephem";
+import { createMoon } from "@ortho-earth/moon";
 
 const Q = new URLSearchParams(location.search);
 const DATA = Q.get("data") ? new URL(Q.get("data")!.replace(/\/?$/, "/"), location.href).href : null;
-const TILES = "https://tiles.equaltiles.org/";
-const DEM = DATA ? DATA + "dem-hpxd-pm/" : TILES + "moon-dem/", COLOR = DATA ? DATA + "color-o12-pm/" : TILES + "moon-color/";
-const DEM_ATTR = "LOLA: NASA LRO LOLA Team · SLDEM2015: NASA/JAXA (Barker et al. 2016) · South pole: Barker et al. 2023";
-const COLOR_ATTR = "Colour: NASA SVS CGI Moon Kit (LROC: NASA/GSFC/ASU)";
-const SHADE = Math.max(0, Math.min(1, +(Q.get("shade") ?? 0.9)));
-const [SUN_AZ, SUN_ALT] = (Q.get("sun") || "315,30").split(",").map(Number);
-const NAMES = Q.get("names") !== "0";
-const LIGHT = Q.get("light") !== "0";   // ?light=0＝実時間の太陽をやめ、従来の固定の陰影（?sun=）で
+const num = (k: string) => Q.get(k) != null && Number.isFinite(+Q.get(k)!) ? +Q.get(k)! : undefined;
+const sun = Q.get("sun")?.split(",").map(Number);
 
-// ---- 太陽光・地球光（実時間・共通の時計＝map.clock に従う）----
-// 月の体固定系（x＝本初子午線・z＝北極＝IAU・球メッシュと同じ約束）での太陽・地球の向き：orientation("moon")＝体固定→黄道J2000 の回転行列（行優先）＝転置で戻す。
-// 太陽＝月から見た日心の逆向き（−bodyPos("moon")）・地球＝−moonGeo（地心月の逆）。
-// 地面の照明（setGroundLighting＝Lambert・地形の法線）の dir に太陽を入れ、夜側の明るさ（足す値）に地球光を入れる：
-// 月から見た地球の満ち欠け k＝(1＋cos∠(地球→太陽, 地球→月))/2（新月の頃＝満地球＝最大）。
-// ⚠足す値は球全体に一様＝裏側（地球が見えない側）の夜にも同じだけ乗る（光は 1 本しか入れられない・残り）
-type V3 = [number, number, number];
-const unit = (v: number[]): V3 => { const n = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / n, v[1] / n, v[2] / n]; };
-const toBody = (M: number[][], v: number[]): V3 => unit([M[0][0] * v[0] + M[1][0] * v[1] + M[2][0] * v[2], M[0][1] * v[0] + M[1][1] * v[1] + M[2][1] * v[2], M[0][2] * v[0] + M[1][2] * v[1] + M[2][2] * v[2]]);
-// 月面は Lambert でない（Lommel–Seeliger 寄り＝満月が縁まで平らに明るく、明暗境界の手前まで明るさが落ちにくい）＝Lambert の倍率を上げて
-// 頭打ち（clamp 1）させる近似：GAIN 2.5＝太陽高度 24° 以上で全開・それより低い所は斜面の向きがそのまま明暗に出る（境界の起伏が立つ）
-const GAIN = Math.max(0.5, +(Q.get("gain") ?? 2.5));
-const EARTHSHINE = Math.max(0, +(Q.get("earthshine") ?? 0.09));   // 満地球の時の夜側の明るさ（昼＝1 に対して）。物理の比は 1/1000 級＝見えるように持ち上げる
-function moonLight(ms: number) {
-	const date = new Date(ms), M = orientation("moon", date) as number[][];
-	const m = bodyPos("moon", date), g = moonGeo(date);
-	const sun = toBody(M, [-m[0], -m[1], -m[2]]), earth = toBody(M, [-g[0], -g[1], -g[2]]);
-	const eSun = unit([-(m[0] - g[0]), -(m[1] - g[1]), -(m[2] - g[2])]), eMoon = unit(g);   // 地球→太陽・地球→月
-	const k = (1 + eSun[0] * eMoon[0] + eSun[1] * eMoon[1] + eSun[2] * eMoon[2]) / 2;
-	const ll = (v: V3) => ({ lon: Math.atan2(v[1], v[0]) * 180 / Math.PI, lat: Math.asin(v[2]) * 180 / Math.PI });
-	return { sun, earth, earthPhase: k, subSolar: ll(sun), subEarth: ll(earth) };
-}   // ?names=0＝地名を出さない
-
-// ---- 月の地名＝/solar/ と同じ置き場・同じ形（正本 packages/world/sky/moon.json＝IAU 採択の主な地名 2,023・USGS GPN）。
-// sky/moon_nomenclature.geopbf（英語＝IAU 名）＋ sky/moon_nomenclature.i18n/<lang>.json（{ GPN id: 名前 }・26 言語・欠けは英語へ落とす）。
-// 出す順と大きさの閾値は /solar/ の drawMoonNames に揃える：海・大洋・湖・入江・沼＝最優先・斜体（画面で 16px から）／着陸地点＝橙／
-// 細長い地形（谷・尾根・断崖・クレーター列）＝70px から／他（クレーター等）＝36px から。重なりは優先の低い方が譲る（symbol の衝突判定）
-const SKY_DATA = "https://kenjiyoshidahome2026-bit.github.io/ortho-data/globe/sky/";
-const MOON_R_KM = 1737.4;
-const MOON_SEAS = new Set(["ME", "OC", "LC", "SI", "PA"]), MOON_SITES = new Set(["ST", "PL"]), MOON_LINES = new Set(["RI", "DO", "VA", "CA", "RU"]);
-const skyGet = (url: string) => fetch(url).catch(() => fetch(url, { cache: "force-cache" }));
-async function moonNames(lang: string) {
-	const [pbf, pack] = await Promise.all([
-		skyGet(SKY_DATA + "moon_nomenclature.geopbf").then(async r => {
-			if (!r.ok) throw new Error(`moon_nomenclature: HTTP ${r.status}`);
-			const b = await r.blob();
-			return geopbf(await (await isGzip(b) ? await gunzip(b) : b).arrayBuffer(), { name: "moon_nomenclature", gint: false });
-		}),
-		lang === "en" ? null : skyGet(`${SKY_DATA}moon_nomenclature.i18n/${lang}.json`).then(r => r.ok ? r.json() : null).catch(() => null),
-	]);
-	const L: Record<string, string> = (pack as { names?: Record<string, string> } | null)?.names || {};
-	// 画面での直径 dPx＝d/(2πR)×256×2^z（z の定義＝WORLD_PX 256 の正射スケール）→ 閾値 thr を越える z＝mz
-	const mz = (d: number, thr: number) => Math.max(0, Math.log2(thr * 2 * Math.PI * MOON_R_KM / (Math.max(d, 0.1) * 256)));
-	const feats = ((pbf as unknown as { geojson: { features: { properties: { id: number; name: string; code: string; diameter: number }; geometry: unknown }[] } }).geojson.features).map(f => {
-		const p = f.properties, rank = MOON_SEAS.has(p.code) ? 0 : MOON_SITES.has(p.code) ? 1 : 2;
-		const z = rank === 0 ? mz(p.diameter, 16) : rank === 1 ? 3.5 : mz(p.diameter, MOON_LINES.has(p.code) ? 70 : 36);
-		return { type: "Feature", geometry: f.geometry, properties: { id: p.id, label: L[p.id] || p.name, name: p.name, code: p.code, rank, mz: Math.round(z * 100) / 100, sort: rank * 1e5 - p.diameter } };
-	});
-	console.log(`[moon] ${feats.length} names (${Object.keys(L).length} ${lang})`);
-	return { type: "FeatureCollection", features: feats };
-}
-
-/** 色の束（面ごとの PMTiles・WebP）を EqualTiles の番地（z＝Norder・x＝面×2^z＋ix・y＝iy）で返す口（unmap-equaltiles の夜の灯と同じ作り） */
-function colorPort(base: string, maxOrder: number): MessagePort {
-	const ch = new MessageChannel(), port = ch.port1, arch = new Map<number, PMTiles>(), live = new Set<number>();
-	const face = (f: number): PMTiles => { if (!arch.has(f)) arch.set(f, new PMTiles(`${base}face${f}.pmtiles`)); return arch.get(f)!; };
-	port.postMessage({ type: "info", info: { hpx: true, tileSize: 256, minZoom: 0, maxZoom: maxOrder, bbox: null, attribution: COLOR_ATTR, name: "Moon colour" } });
-	port.onmessage = async e => {
-		const { id, z, x, y, abort } = (e.data || {}) as { id: number; z: number; x: number; y: number; abort?: boolean };
-		if (abort) { live.delete(id); return; }
-		live.add(id);
-		const n = 2 ** z, f = Math.floor(x / n), ix = x - f * n;
-		try {
-			const r = await face(f).getZxy(z, ix, y);
-			if (!live.delete(id)) return;
-			if (!r) { port.postMessage({ id, bitmap: null }); return; }
-			const bitmap = await createImageBitmap(new Blob([r.data], { type: "image/webp" }), { premultiplyAlpha: "none" });
-			port.postMessage({ id, bitmap }, [bitmap]);
-		} catch {
-			live.delete(id);
-			port.postMessage({ id, bitmap: null });
-		}
-	};
-	return ch.port2;
-}
-
-(async () => {
-	const { setLang, getLang } = await import("@ortho-earth/globe/i18n.js");
-	await setLang();
-	try {
-		const { createGlobe } = await import("@ortho-earth/globe");
-		const colorIdx = await fetch(COLOR + "index.json").then(r => r.json()).catch(() => null) as { maxOrder?: number } | null;
-		// negative＝負の標高をそのまま描く：月の基準面（半径 1737.4 km）より低い盆地（南極エイトケン・東の海・雨の海＝最深 −9 km 級）を 0 m へ寄せない
-		const terrain = { source: { type: "equaltiles-dem" as const, url: DEM, attribution: DEM_ATTR, negative: true } };
-		const map = await createGlobe({
-			target: "#map", view: location.hash || "#2/0/0",
-			region: null,
-			style: { version: 8, sources: {}, layers: [{ id: "regolith", type: "background", paint: { "background-color": "#7a7a78" } }] },
-			terrain, night: false, worldContent: false, coastline: false, mesh: false, chips: false,
-			// 大気なし＝縁の光・霞・霧を出さない（テーマの大気の強さ 0・fog false）。空は黒＋星
-			theme: { atmo: [0, 0, 0, 0] }, fog: false, atmosphere: false,
-			stars: true, sky: false, render: { atmosphere: false }, clearColor: "#000000",
-			zoomMax: 16, instruments: ["pos", "attr", "scale"], urlHash: true, persistView: false,
-			debugGlobals: Q.get("debug") === "1",
-		} as never) as unknown as {
-			raster: { add(id: string, spec: { port: MessagePort }, opts: Record<string, unknown>): Promise<unknown> };
-			addSource(id: string, src: unknown): void; addLayer(l: unknown): void;
-			gadget: Record<string, () => unknown>;
-		};
-		dismissBoot();
-		await map.raster.add("moon-color", { port: colorPort(COLOR, colorIdx?.maxOrder ?? 4) }, { order: "under", opacity: 1, poleCaps: false, hideFills: false });
-		if (LIGHT) {
-			const clock = (map as unknown as { clock: { time: number; on(ev: string, f: () => void): unknown } }).clock;
-			const gl = map as unknown as { setGroundLighting(l: unknown): void };
-			let last = -Infinity;
-			const apply = (force = false) => {
-				const t = clock.time;
-				if (!force && Math.abs(t - last) < 60e3) return;   // 太陽は月面を 1 時間に約 0.5° 動く＝時計の 1 分刻みで十分
-				last = t;
-				const L = moonLight(t);
-				gl.setGroundLighting({ dir: L.sun, color: [1, 1, 1], lambert: [GAIN, EARTHSHINE * L.earthPhase], normal: "terrain", fade: null, night: null });
-				(window as unknown as { __moonLight: unknown }).__moonLight = L;
-			};
-			// 陰影の層（hillshade）も実の太陽へ：視点の中心での太陽の方位・高度（局所の東・北・上）＝動かすたびに向け直す。
-			// 地面の照明（Lambert）だけだと寄った所の起伏が弱い（法線が粗い）＝陰影で立てる。夜側は Lambert が暗くするので陰影の明るい側も沈む
-			const mm = map as unknown as { getCenter(): { lng: number; lat: number }; on(ev: string, f: () => void): void; setPaintProperty(l: string, k: string, v: unknown): void };
-			let aimed = "";
-			const aim = () => {
-				const L = (window as unknown as { __moonLight?: ReturnType<typeof moonLight> }).__moonLight; if (!L || SHADE <= 0) return;
-				const c = mm.getCenter(), lo = c.lng * Math.PI / 180, la = c.lat * Math.PI / 180, [x, y, z] = L.sun;
-				const e = -Math.sin(lo) * x + Math.cos(lo) * y, n = -Math.sin(la) * Math.cos(lo) * x - Math.sin(la) * Math.sin(lo) * y + Math.cos(la) * z;
-				const u = Math.cos(la) * Math.cos(lo) * x + Math.cos(la) * Math.sin(lo) * y + Math.sin(la) * z;
-				const az = (Math.atan2(e, n) * 180 / Math.PI + 360) % 360, alt = Math.max(2, Math.asin(Math.max(-1, Math.min(1, u))) * 180 / Math.PI);
-				// 向けを変えると陰影の層は焼き直し＝5° 刻み（高度は 3° 刻み）に丸めて、動かすたびの焼き直しを抑える
-				const azq = Math.round(az / 5) * 5 % 360, altq = Math.min(60, Math.max(3, Math.round(alt / 3) * 3));
-				const key = `${azq}/${altq}`; if (key === aimed) return; aimed = key;
-				mm.setPaintProperty("moon-shade", "hillshade-illumination-direction", azq);
-				mm.setPaintProperty("moon-shade", "hillshade-illumination-altitude", altq);
-			};
-			apply(true);
-			clock.on("change", () => { apply(true); aim(); });
-			clock.on("tick", () => { apply(); aim(); });
-			mm.on("move", aim);
-			setTimeout(aim, 0);
-			map.gadget.clock?.();
-		}
-		if (SHADE > 0) {
-			map.addSource("moon-dem", terrain.source);
-			map.addLayer({ id: "moon-shade", type: "hillshade", source: "moon-dem",
-				// 引いた所（z<4）は勾配の強めが効きすぎて全面が灰色になる＝陰影を薄くして色（海の暗さ）を見せる。寄るほど濃く
-				paint: { "hillshade-exaggeration": ["interpolate", ["linear"], ["zoom"], 2, SHADE * 0.3, 5, SHADE], "hillshade-illumination-direction": SUN_AZ, "hillshade-illumination-altitude": SUN_ALT,
-					"hillshade-shadow-color": "#000000", "hillshade-highlight-color": "rgba(255,255,255,0.6)", "hillshade-accent-color": "rgba(0,0,0,0.6)" } });
-		}
-		if (NAMES) moonNames(getLang()).then(data => {
-			map.addSource("moon-names", { type: "geojson", data });
-			const shown = [">=", ["zoom"], ["get", "mz"]];
-			const common = { type: "symbol", source: "moon-names", layout: { "text-field": ["get", "label"], "symbol-sort-key": ["get", "sort"], "text-allow-overlap": false },
-				paint: { "text-halo-color": "rgba(0,0,0,0.85)", "text-halo-width": 1.5 } };
-			// 海など＝斜体・明るい／着陸地点＝橙・点の上／他＝小さめ。先に足した層が優先（衝突で後ろが譲る）
-			map.addLayer({ ...common, id: "moon-names-seas", filter: ["all", ["==", ["get", "rank"], 0], shown],
-				layout: { ...common.layout, "text-size": 13, "text-font": ["Noto Sans Italic"], "text-letter-spacing": 0.05 }, paint: { ...common.paint, "text-color": "rgba(235,240,250,0.92)" } });
-			map.addLayer({ ...common, id: "moon-names-sites", filter: ["all", ["==", ["get", "rank"], 1], shown],
-				layout: { ...common.layout, "text-size": 11.5, "text-anchor": "bottom", "text-offset": [0, -0.4] }, paint: { ...common.paint, "text-color": "rgba(255,214,140,0.95)" } });
-			map.addLayer({ ...common, id: "moon-names-other", filter: ["all", ["==", ["get", "rank"], 2], shown],
-				layout: { ...common.layout, "text-size": 11 }, paint: { ...common.paint, "text-color": "rgba(215,222,235,0.85)" } });
-		}).catch(e => console.warn("[moon] names load failed", e));
-		map.gadget.cpos?.();
-		map.gadget.compass?.();
-		(window as unknown as { __map: unknown }).__map = map;
-	} catch (e) { console.error("[moon] startup failed", e); dismissBoot(); }
-})();
+createMoon({
+	target: "#map",
+	attribution: {
+		dem: "LOLA: NASA LRO LOLA Team · SLDEM2015: NASA/JAXA (Barker et al. 2016) · South pole: Barker et al. 2023",
+		color: "Colour: NASA SVS CGI Moon Kit (LROC: NASA/GSFC/ASU)",
+		names: "Names: IAU WGPSN / USGS Gazetteer of Planetary Nomenclature",
+	},
+	...(DATA ? { dem: DATA + "dem-hpxd-pm/", color: DATA + "color-o12-pm/" } : {}),
+	urlState: true,
+	names: Q.get("names") !== "0",
+	shade: num("shade"), gain: num("gain"), earthshine: num("earthshine"),
+	...(sun?.length === 2 && sun.every(Number.isFinite) ? { fixedSun: sun as [number, number] } : {}),
+	...(Q.get("dempin") === "0" ? { resident: null, prefetch: null } : Q.get("demwarm") === "0" ? { prefetch: null } : {}),
+	debug: Q.get("debug") === "1",
+	onMap: () => dismissBoot(),
+}).catch(e => { console.error("[moon] startup failed", e); dismissBoot(); });
