@@ -11,7 +11,7 @@ export type HpxServedDem = HpxGroundDem & Partial<Pick<HpxDem, HpxRemoteCall>>;
 export type HpxGroundRequest =
 	| { type: "init"; url: string; lowMem?: boolean; /** この worker の控えの予算（バイト）＝呼び手が本数で割った分 */ cacheBytes?: number }
 	| { type: "index"; id: number }
-	| { type: "patch"; id: number; order: number; npix: number; maxError: number; maxOrder?: number | null; skirt?: boolean }
+	| { type: "patch"; id: number; order: number; npix: number; maxError: number; maxOrder?: number | null; skirt?: boolean; /** 手元の標高だけで済む頼み（仮の地面・maxOrder＝常駐の段）＝共通の列を待たずに出す */ quick?: boolean }
 	/** 読み手の口をそのまま呼ぶ（地形の標高アトラスの標本化・1 点の標高・陰影の材料など。HPX_REMOTE_CALLS に在る名だけ） */
 	| { type: "call"; id: number; method: HpxRemoteCall; args: unknown[] }
 	/** 別のスレッド（頁の main）への口を足す＝その port に届く頼みにも、この worker の同じ読み口・同じ控えで答える（2026-12-02・陰影の材料を main から出す） */

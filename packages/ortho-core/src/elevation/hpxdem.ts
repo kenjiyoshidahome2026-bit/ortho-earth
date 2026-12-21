@@ -116,7 +116,7 @@ export interface HpxDem {
 	/** 番地 (order, npix) のタイルに乗る点の束の、描かれる地面の上の高さ（m）＝そのタイルの patch の三角形と同じ値。標高の無い番地は null。
 	 *  ベクタのタイルを作る時に、線の端点・建物の基準点へ高さを焼くための口（地面は 1 度だけ引く・タイルの外の点は縁へ寄せる） */
 	surfaceHeights(order: number, npix: number, lons: ArrayLike<number>, lats: ArrayLike<number>, maxError: number, opts?: { maxOrder?: number | null }): Promise<Float32Array | null>;
-	patch(order: number, npix: number, maxError: number, opts?: { maxOrder?: number | null; skirt?: boolean; /** 色と陰影の絵の一辺（既定 128） */ texSize?: number }): Promise<HpxGroundPatch | null>;
+	patch(order: number, npix: number, maxError: number, opts?: { maxOrder?: number | null; skirt?: boolean; /** 手元の標高だけで済む頼み（worker 越しの時、列を待たない・読み口そのものは見ない） */ quick?: boolean; /** 色と陰影の絵の一辺（既定 128） */ texSize?: number }): Promise<HpxGroundPatch | null>;
 	stats(): HpxDemStats; clear(): void;
 }
 
@@ -663,7 +663,7 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 		}
 		return out;
 	}
-	async function patch(order: number, npix: number, maxError: number, o: { maxOrder?: number | null; skirt?: boolean; texSize?: number } = {}): Promise<HpxGroundPatch | null> {
+	async function patch(order: number, npix: number, maxError: number, o: { maxOrder?: number | null; skirt?: boolean; texSize?: number; quick?: boolean } = {}): Promise<HpxGroundPatch | null> {
 		const at = await groundOf(order, npix, o.maxOrder ?? null);
 		if (!at) return null;
 		// 網も角ごとの経緯度も作らない：角の標高（16 bit）と、面の座標の粗い格子の位置（ctl・f64 で数十点）と、色と陰影の絵（tex）だけ（2026-12-18）

@@ -54,7 +54,7 @@ export function remoteHpxGroundDem(spawn: (i: number) => HpxGroundWorkerLike | n
 	return {
 		workers: lanes.length,
 		index: () => indexP ??= ask({ type: "index" }).then(r => r.index!, e => { indexP = null; throw e; }),
-		patch: (order, npix, maxError, opts = {}) => ask({ type: "patch", order, npix, maxError, maxOrder: opts.maxOrder ?? null, ...(opts.skirt === false ? { skirt: false } : {}) }, hpxShard(order, npix)).then(r => r.patch ?? null),
+		patch: (order, npix, maxError, opts = {}) => ask({ type: "patch", order, npix, maxError, maxOrder: opts.maxOrder ?? null, ...(opts.skirt === false ? { skirt: false } : {}), ...(opts.quick ? { quick: true } : {}) }, hpxShard(order, npix)).then(r => r.patch ?? null),
 		call: <T>(method: HpxRemoteCall, args: unknown[]) => ask({ type: "call", method, args }).then(r => r.value as T),
 		attach(port) { const l = lanes[rr++ % lanes.length]; l.w.postMessage({ type: "port", port }, [port]); },
 		dispose() { dead = true; for (const l of lanes) { failLane(l, "disposed"); try { l.w.terminate?.(); } catch { /* 止まっている */ } } lanes.length = 0; },
@@ -96,7 +96,7 @@ export function hpxDemOfRemote(r: HpxGroundRemote): HpxDem & { readonly remote: 
 	return {
 		remote: r,
 		index: () => r.index(),
-		patch: (order, npix, maxError, opts) => patches.ask(`${order}/${npix}/${maxError}/${opts?.maxOrder ?? ""}/${opts?.skirt === false ? 0 : 1}`, () => r.patch(order, npix, maxError, opts)),
+		patch: (order, npix, maxError, opts) => patches.ask(`${order}/${npix}/${maxError}/${opts?.maxOrder ?? ""}/${opts?.skirt === false ? 0 : 1}${opts?.quick ? "/q" : ""}`, () => r.patch(order, npix, maxError, opts)),
 		tile: (order, npix) => tiles.ask(order + "/" + npix, () => r.call("tile", [order, npix])),
 		tileSync: (order, npix) => tiles.get(order + "/" + npix),
 		finestOrder: (lon, lat, maxOrder = null) => r.call("finestOrder", [lon, lat, maxOrder]),

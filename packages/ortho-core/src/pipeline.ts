@@ -300,7 +300,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 	// worker 側の口（1 本に 1 つ）は最初に頼まれた時に作る。控えの予算は全体を本数で割って各 worker へ（init の cacheBytes は外す＝各 worker の予算を使う）
 	let lanes: MessagePort[] | null = null, groundBudget = 0, demSeq = 0;
 	const inits = new Map<string, HpxGroundRequest>();
-	const demWait = new Map<number, { cb: (r: HpxGroundResponse) => void; wi: number }>();
+	const demWait = new Map<number, { cb: (r: HpxGroundResponse) => void; wi: number; quick?: boolean }>();
 	// 復号済みの貸し借りの口（2026-12-18）：worker の組ごとに 1 本。標高の口より先に渡す＝読み口が出来る時には仲間が居る
 	const meshPeers = (): void => {
 		if (NW < 2) return;
@@ -314,7 +314,7 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 		for (const m of inits.values()) ch.port2.postMessage(m);
 		ch.port2.onmessage = (e: MessageEvent<HpxGroundResponse>) => {
 			const r = e.data, q = demWait.get(r.id); if (!q) return;
-			demWait.delete(r.id); poolDone(i);
+			demWait.delete(r.id); if (!q.quick) poolDone(i);   // 列を通さなかった頼み（quick）は枠を返さない
 			q.cb(r);
 		};
 		return ch.port2;
@@ -328,6 +328,8 @@ export function createPipeline({ style, tileUrl, requestDraw, scenePort, onMerge
 			if (m.type === "init") { const { cacheBytes: _c, ...im } = m; void _c; const k = JSON.stringify(im); if (!inits.has(k)) { inits.set(k, im); for (const l of ls) l.postMessage(im); } return; }
 			const where = hpxGroundWhere(m), theirId = m.id;
 			const home = m.type === "patch" ? demHome(m.order, m.npix) : m.type === "call" && m.method === "tile" ? demHome(m.args[0] as number, m.args[1] as number) : undefined;   // 標高の番地の要る頼み＝持ち場の worker へ
+			// 手元の標高だけで済む頼み（仮の地面・2026-12-22 月）＝列を待たずに持ち場へ直に。列の枠は本物の頼み（標高の取得を待って枠を塞ぐ）に取られていて、仮が本物の後ろで待った
+			if (m.type === "patch" && m.quick) { const wi = home ?? 0, mid = ++demSeq; demWait.set(mid, { cb: r => port.postMessage({ ...r, id: theirId }, hpxGroundTransfer(r)), wi, quick: true }); ls[wi].postMessage({ ...m, id: mid }); return; }
 			poolAdd({ lon: where?.lon ?? NaN, lat: where?.lat ?? NaN, r: where?.r ?? 0 }, wi => {
 				const mid = ++demSeq; demWait.set(mid, { cb: r => port.postMessage({ ...r, id: theirId }, hpxGroundTransfer(r)), wi });
 				ls[wi].postMessage({ ...m, id: mid });
