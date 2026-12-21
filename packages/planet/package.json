@@ -1,0 +1,26 @@
+{
+	"name": "@ortho-earth/planet",
+	"version": "0.1.0",
+	"private": true,
+	"license": "GPL-3.0-or-later",
+	"type": "module",
+	"description": "惑星の部品：標高入りの EqualTiles の水星・金星・火星（色・陰影・実時間の太陽光・満ち欠け・表／裏・日時）を 1 回の createPlanet で。@ortho-earth/globe の上に乗る",
+	"keywords": ["mars", "mercury", "venus", "planet", "equaltiles", "healpix", "globe", "ortho-earth"],
+	"main": "src/index.ts",
+	"exports": {
+		".": "./src/index.ts",
+		"./light": "./src/light.ts"
+	},
+	"files": ["src", "i18n", "README.md", "LICENSE"],
+	"scripts": {
+		"build": "tsc -p .",
+		"test": "node tests/t-light.mjs",
+		"i18n:build": "node scripts/i18n-build.mjs",
+		"verify:i18n": "node scripts/verify-i18n.mjs --strict"
+	},
+	"dependencies": {
+		"@ortho-earth/globe": "*",
+		"@ortho-earth/ephem": "*",
+		"pmtiles": "*"
+	}
+}

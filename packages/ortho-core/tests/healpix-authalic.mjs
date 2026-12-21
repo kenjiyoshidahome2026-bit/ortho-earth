@@ -67,6 +67,21 @@ for (const name of ["WGS84", "GRS80", "MARS"]) {
 	ok(/on MARS but this build reads WGS84/.test(hpxLatMismatch("authalic", "MARS") ?? ""), "地球の頁は火星の束を読まない");
 }
 
+// ⑩ 水星・金星（2026-12-22）＝球（2439.4／6051.8 km）・係数 0・天体ごとに束を分ける
+{
+	ok(ELLIPSOIDS.MERCURY.a === 2439400 && ELLIPSOIDS.MERCURY.f === 0 && ELLIPSOIDS.VENUS.a === 6051800 && ELLIPSOIDS.VENUS.f === 0 && HPX_AUTH_COEFS.MERCURY.fwd.every(c => c === 0) && HPX_AUTH_COEFS.VENUS.inv.every(c => c === 0), "MERCURY・VENUS＝球（係数 0）");
+	ok(parseEllipsoidName("mercury") === "MERCURY" && parseEllipsoidName("IAU Venus") === "VENUS", "水星・金星の名前の書き方");
+	const src = new URL("../src/", import.meta.url).href;
+	const out = execFileSync(process.execPath, ["--input-type=module", "-e", `
+		import { hpxLatMode, hpxLatMismatch } from ${JSON.stringify(src + "healpix.ts")};
+		import { BODY_MEAN_R_M, BODY_SPHERE_M, BODY_CIRC_M, ELL_AXIS_RATIO } from ${JSON.stringify(src + "ellipsoid.ts")};
+		console.log(JSON.stringify([hpxLatMode(), BODY_MEAN_R_M, BODY_SPHERE_M, BODY_CIRC_M, ELL_AXIS_RATIO, hpxLatMismatch("authalic", "VENUS"), hpxLatMismatch("authalic", "MERCURY"), hpxLatMismatch("authalic", "MOON")]));`],
+		{ env: { ...process.env, ORTHO_ELLIPSOID: "VENUS" }, stdio: ["ignore", "pipe", "inherit"] }).toString();
+	const [mode, meanR, sph, circ, ratio, okV, mer, moon] = JSON.parse(out);
+	ok(mode === "authalic" && meanR === 6051800 && sph === 6051800 && Math.abs(circ - 2 * Math.PI * 6051800) < 1e-6 && ratio === 1, "ORTHO_ELLIPSOID=VENUS：半径 6051.8 km の球・目録は authalic");
+	ok(okV === null && /on MERCURY but this build reads VENUS/.test(mer ?? "") && /on MOON but this build reads VENUS/.test(moon ?? ""), "金星の頁は金星の束だけ読む");
+}
+
 // ⑧ 月の球（2026-12-21・ORTHO_ELLIPSOID=MOON）＝半径 1737.4 km・扁平率 0・等積緯度＝測地緯度・目録は authalic・地球の束とは混ぜない
 {
 	const M = ELLIPSOIDS.MOON;

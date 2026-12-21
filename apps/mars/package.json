@@ -1,0 +1,17 @@
+{
+	"name": "mars",
+	"version": "0.0.1",
+	"private": true,
+	"description": "Mars on EqualTiles: elevation (MOLA+HRSC 200 m, hpxd, pixel order 14 ≈ 212 m) and Viking colour on the IAU 2015 ellipsoid (3396.19 / 3376.20 km). Experimental.",
+	"license": "GPL-3.0-or-later",
+	"type": "module",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build",
+		"preview": "vite preview"
+	},
+	"dependencies": {
+		"@ortho-earth/globe": "*",
+		"@ortho-earth/planet": "*"
+	}
+}

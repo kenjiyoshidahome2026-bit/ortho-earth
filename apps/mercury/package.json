@@ -1,0 +1,17 @@
+{
+	"name": "mercury",
+	"version": "0.0.1",
+	"private": true,
+	"description": "Mercury on EqualTiles: MESSENGER elevation (665 m, hpxd, pixel order 12 ≈ 610 m) and MDIS enhanced colour on the 2439.4 km sphere. Experimental.",
+	"license": "GPL-3.0-or-later",
+	"type": "module",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build",
+		"preview": "vite preview"
+	},
+	"dependencies": {
+		"@ortho-earth/globe": "*",
+		"@ortho-earth/planet": "*"
+	}
+}
