@@ -1,0 +1,8 @@
+{
+	"_": "月の部品の辞書（UI の文言・英語キー・26 言語）。正本＝i18n/pages/moon.json・焼き先＝i18n/lang/moon/<code>.json（npm run i18n:build -w @ortho-earth/moon）。本体の訳（globe の ui.json の \"Now\" など）はここに足さない",
+	"pages": {
+		"moon": [
+			"src/index.ts"
+		]
+	}
+}
