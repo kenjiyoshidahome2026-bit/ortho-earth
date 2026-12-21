@@ -169,7 +169,7 @@ function colorPort(base: string, maxOrder: number): MessagePort {
 			let settle = 0;
 			mm.on("move", () => { clearTimeout(settle); settle = setTimeout(aim, 700) as unknown as number; });
 			setTimeout(aim, 0);
-			map.gadget.clock?.();
+			// 時計の操作盤（再生・早送り）は出さない（2026-12-21 Kenji「時間遷移は追いつかないから不要。やるとすれば、年・月・日・時・分を指定しての表示」）＝上の並びの日時の欄で決める
 		}
 		if (SHADE > 0) {
 			map.addSource("moon-dem", terrain.source);
@@ -209,13 +209,46 @@ function colorPort(base: string, maxOrder: number): MessagePort {
 			for (const [far, label, title] of [[false, ja ? "表" : "Near side", ja ? "地球から見た面（今の秤動）" : "The face seen from Earth now"], [true, ja ? "裏" : "Far side", ja ? "地球から見えない面" : "The face never seen from Earth"]] as const) {
 				const b = document.createElement("button");
 				b.type = "button"; b.textContent = label; b.title = title;
-				b.style.cssText = "padding:5px 14px;border-radius:14px;border:1px solid rgba(255,255,255,.35);background:rgba(20,20,24,.72);color:#eee;cursor:pointer";
+				b.style.cssText = "white-space:nowrap;padding:5px 14px;border-radius:14px;border:1px solid rgba(255,255,255,.35);background:rgba(20,20,24,.72);color:#eee;cursor:pointer";
 				b.onclick = () => go(far);
 				bar.append(b);
 			}
+			// ---- 日時（年・月・日・時・分＝手元の時刻・時間帯を添える）：「表示」で決めた時刻に止める・「現在」で実時間へ。進めない（早送り無し）。
+			// 決めた時刻は URL の # に t=…Z として残る（エンジンの共有 URL＝止めた時計を書く）＝再読み込み・共有で同じ月。t が無い＝開いた時の今
+			const ck = (map as unknown as { clock: { time: number; isLive(): boolean; setTime(ms: number): unknown; setStep(s: number): unknown; live(): unknown; on(ev: string, f: () => void): unknown } }).clock;
+			if (!ck.isLive()) ck.setStep(0);   // t= で開いた時は、その時刻に止める（s 無しだと t から進み出す）
+			const pad = (n: number) => String(n).padStart(2, "0");
+			const local = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+			const tz = (ms: number) => new Intl.DateTimeFormat(ja ? "ja-JP" : undefined, { timeZoneName: "short" }).formatToParts(new Date(ms)).find(x => x.type === "timeZoneName")?.value ?? "";
+			const btnCss = "white-space:nowrap;padding:5px 12px;border-radius:14px;border:1px solid rgba(255,255,255,.35);background:rgba(20,20,24,.72);color:#eee;cursor:pointer";
+			const dt = document.createElement("input");
+			dt.type = "datetime-local"; dt.step = "60"; dt.min = "1800-01-01T00:00"; dt.max = "2049-12-31T23:59";
+			dt.title = ja ? "年・月・日・時・分（手元の時刻）" : "Year, month, day, hour, minute (local time)";
+			dt.style.cssText = "margin-left:8px;padding:3px 8px;border-radius:14px;border:1px solid rgba(255,255,255,.35);background:rgba(20,20,24,.72);color:#eee;font:inherit;color-scheme:dark";
+			const zone = document.createElement("span");
+			zone.style.cssText = "align-self:center;color:#bbb;font-size:12px";
+			const show = document.createElement("button"); show.type = "button"; show.textContent = ja ? "表示" : "Show"; show.style.cssText = btnCss;
+			show.title = ja ? "この日時の月を表示（時計は止めたまま）" : "Show the Moon at this date and time";
+			const now = document.createElement("button"); now.type = "button"; now.textContent = ja ? "現在" : "Now"; now.style.cssText = btnCss;
+			now.title = ja ? "今の時刻へ（実時間で追う）" : "Back to the current time (follows real time)";
+			let editing = false;
+			const syncDt = () => {
+				if (!editing) dt.value = local(ck.time);
+				zone.textContent = tz(ck.time);
+				now.style.borderColor = ck.isLive() ? "rgba(140,200,255,.8)" : "rgba(255,255,255,.35)";
+			};
+			dt.addEventListener("focus", () => { editing = true; });
+			dt.addEventListener("blur", () => { editing = false; });
+			dt.addEventListener("keydown", e => { if (e.key === "Enter") show.click(); });
+			show.onclick = () => { const v = new Date(dt.value).getTime(); if (!Number.isFinite(v)) return; editing = false; ck.setTime(v); ck.setStep(0); syncDt(); };
+			now.onclick = () => { editing = false; ck.live(); syncDt(); };
+			ck.on("change", syncDt);
+			setInterval(() => { if (ck.isLive()) syncDt(); }, 30e3);
+			syncDt();
+			bar.append(dt, zone, show, now);
 			const lb = document.createElement("button");
 			lb.type = "button"; lb.title = ja ? "太陽光・地球光（実時間）の入り切り。切ると全体を一様に照らす" : "Real sunlight + earthshine on/off (off = evenly lit everywhere)";
-			const paint = () => { lb.textContent = (ja ? "太陽光 " : "Sunlight ") + (LIGHT ? "ON" : "OFF"); lb.style.cssText = `padding:5px 14px;border-radius:14px;border:1px solid ${LIGHT ? "rgba(255,210,120,.7)" : "rgba(255,255,255,.35)"};background:rgba(20,20,24,.72);color:${LIGHT ? "#ffd98a" : "#aaa"};cursor:pointer;margin-left:8px`; lb.setAttribute("aria-pressed", String(LIGHT)); };
+			const paint = () => { lb.textContent = (ja ? "太陽光 " : "Sunlight ") + (LIGHT ? "ON" : "OFF"); lb.style.cssText = `white-space:nowrap;padding:5px 14px;border-radius:14px;border:1px solid ${LIGHT ? "rgba(255,210,120,.7)" : "rgba(255,255,255,.35)"};background:rgba(20,20,24,.72);color:${LIGHT ? "#ffd98a" : "#aaa"};cursor:pointer;margin-left:8px`; lb.setAttribute("aria-pressed", String(LIGHT)); };
 			lb.onclick = () => {
 				setLight(!LIGHT); paint();
 				const u = new URL(location.href); if (LIGHT) u.searchParams.delete("light"); else u.searchParams.set("light", "0");
@@ -223,6 +256,10 @@ function colorPort(base: string, maxOrder: number): MessagePort {
 			};
 			paint(); bar.append(lb);
 			document.body.append(bar);
+			// 距離の物差し（2026-12-21 Kenji「距離スケールは欲しい」）：エンジンは全体表示（.world＝星空の舞台）で紙の計器として隠す＝月の頁は全 z で出す。長さは月の半径（1737.4 km）で測っている
+			const st = document.createElement("style");
+			st.textContent = ":is(.qm, #map).world #scale { opacity: 1; pointer-events: auto; }";
+			document.head.append(st);
 		}
 		map.gadget.cpos?.();
 		map.gadget.compass?.();
