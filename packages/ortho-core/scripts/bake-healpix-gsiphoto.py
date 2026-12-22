@@ -129,9 +129,35 @@ def land_raster(land, lo0, la0, lo1, la1, nx, ny, tmpdir):
 
 def tile_rel(order, n): return f"Norder{order}/Dir{n // 10000 * 10000}/Npix{n}.webp"
 
+_PM = {}
+def pm_of(src):
+    p = _PM.get(src)
+    if p is None: p = _PM[src] = PM(src)
+    return p
+
+def precheck(pm, land, f, ux, uy, tmpdir):
+    """区画の 17×17 点の粗い格子で、元のタイルが 1 枚でも在るか・陸が掛かるかを先に見る（全国の区画の大半は海か元の外＝ここで抜ける）"""
+    k = 1 << UNIT; t = np.linspace(0, 1, 17)
+    X, Y = np.meshgrid((ux + t) / k, (uy + t) / k); la, lo = B.xyf2ll(X, Y, f)
+    gx, gy = merc(la, lo)
+    tx0, tx1, ty0, ty1 = int(gx.min() // 256) - 1, int(gx.max() // 256) + 1, int(gy.min() // 256) - 1, int(gy.max() // 256) + 1
+    if not any(pm.get(ZS, tx, ty) is not None for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)): return False
+    pad = 3e-4
+    c = land_raster(land, float(lo.min()) - pad, float(la.min()) - pad, float(lo.max()) + pad, float(la.max()) + pad, 256, 256, tmpdir)
+    if c.any(): return True
+    # 粗い格子（約 7 m）で陸が無くても、細い陸（防波堤・小島）が無いか gdal の -at（触れた画素を全部）で確かめる
+    fd, tmp = tempfile.mkstemp(suffix=".tif", dir=tmpdir); os.close(fd)
+    subprocess.run(["gdal_rasterize", "-q", "-at", "-burn", "255", "-ot", "Byte", "-init", "0", "-te", repr(float(lo.min()) - pad), repr(float(la.min()) - pad),
+                    repr(float(lo.max()) + pad), repr(float(la.max()) + pad), "-ts", "256", "256", "-l", "land", land, tmp], check=True)
+    a = np.asarray(Image.open(tmp)); os.remove(tmp)
+    return bool(a.any())
+
 def bake_unit(args):
     src, land, f, ux, uy, out, q, tmpdir = args
     T = {"lonlat": 0.0, "read": 0.0, "decode": 0.0, "land": 0.0, "sample": 0.0, "webp": 0.0, "pyramid": 0.0}
+    t = time.perf_counter()
+    if not precheck(pm_of(src), land, f, ux, uy, tmpdir):
+        T["land"] = time.perf_counter() - t; return (f, ux, uy, [], T, 0, 0, 0)
     t = time.perf_counter()
     n = W << (MAXO - UNIT)                              # 4096
     lat, lon = B.unit_lonlat(f, ux, uy, n, PXO)        # [iy, ix]
@@ -139,7 +165,7 @@ def bake_unit(args):
     T["lonlat"] = time.perf_counter() - t
     # 要る元のタイル
     tx0 = int(math.floor(gx.min() / 256)); tx1 = int(math.floor(gx.max() / 256)); ty0 = int(math.floor(gy.min() / 256)); ty1 = int(math.floor(gy.max() / 256))
-    pm = PM(src)
+    pm = pm_of(src)
     nx, ny = tx1 - tx0 + 1, ty1 - ty0 + 1
     mos = np.zeros((ny * 256, nx * 256, 3), np.uint8); ok = np.zeros((ny * 256, nx * 256), np.uint8)
     got = 0; tb = 0
@@ -152,7 +178,7 @@ def bake_unit(args):
             T["decode"] += time.perf_counter() - t
             r, c = (ty - ty0) * 256, (tx - tx0) * 256
             mos[r:r + 256, c:c + 256] = im; ok[r:r + 256, c:c + 256] = 1; got += 1; tb += len(b)
-    if got == 0: return (f, ux, uy, [], T, 0, 0)
+    if got == 0: return (f, ux, uy, [], T, 0, 0, 0)
     # 陸：区画の経緯度の箱を約 0.3 m で塗る（全部陸／全部海の時は早く抜ける）
     t = time.perf_counter()
     la0, la1, lo0, lo1 = float(lat.min()), float(lat.max()), float(lon.min()), float(lon.max())
@@ -162,7 +188,7 @@ def bake_unit(args):
         # 粗い格子で陸が一点も無い＝全部海（陸の細い所を取りこぼさないよう細かい格子でも確かめる）
         mx = max(8, int((lo1 - lo0) * 300000 * math.cos(math.radians(la0)))); my = max(8, int((la1 - la0) * 300000))
         landa = land_raster(land, lo0, la0, lo1, la1, mx, my, tmpdir)
-        if not landa.any(): T["land"] = time.perf_counter() - t; return (f, ux, uy, [], T, got, tb)
+        if not landa.any(): T["land"] = time.perf_counter() - t; return (f, ux, uy, [], T, got, tb, 0)
     elif c.all():
         landa = None   # 全部陸
     else:
@@ -241,19 +267,25 @@ def phase_down(a):
         units = units_in_box(tuple(map(float, a.box.split(","))))
     print(f"[gsi] N{UNIT} units {len(units)} jobs {a.jobs}", flush=True)
     tmpdir = os.path.join(out, "tmp"); os.makedirs(tmpdir, exist_ok=True)
+    done_p = os.path.join(out, "done-units.txt")
+    done = {l.strip() for l in open(done_p)} if os.path.exists(done_p) else set()
+    units = [u for u in units if f"{u[0]}/{u[1]}/{u[2]}" not in done]
+    print(f"[gsi] to bake {len(units)} (done {len(done)})", flush=True)
     tot = {}; n16 = 0; kb16 = 0; got = 0; srcb = 0; t0 = time.time(); allrels = []
     jobs = [(os.path.abspath(a.src), os.path.abspath(a.land), f, ux, uy, out, a.quality, tmpdir) for f, ux, uy in units]
-    with ProcessPoolExecutor(a.jobs) as ex, open(os.path.join(out, "tiles-down.txt"), "a") as tl:
-        for i, r in enumerate(ex.map(bake_unit, jobs, chunksize=1)):
+    with ProcessPoolExecutor(a.jobs) as ex, open(os.path.join(out, "tiles-down.txt"), "a") as tl, open(done_p, "a") as dl:
+        for i, r in enumerate(ex.map(bake_unit, jobs, chunksize=8)):
             f, ux, uy, rels, T = r[:5]
             if len(r) > 5: got += r[5]; srcb += r[6]
             if len(r) > 7: kb16 += r[7]
             for k, v in T.items(): tot[k] = tot.get(k, 0) + v
             n16 += sum(1 for x in rels if x.startswith(f"Norder{MAXO}/"))
             allrels += rels
-            if rels: tl.write("\n".join(rels) + "\n")
-            if (i + 1) % 10 == 0 or i + 1 == len(jobs):
-                print(f"[gsi] {i + 1}/{len(jobs)}  N16 {n16}  {time.time() - t0:.0f}s", flush=True)
+            if rels: tl.write("\n".join(rels) + "\n"); tl.flush()
+            dl.write(f"{f}/{ux}/{uy}\n")
+            if (i + 1) % 2000 == 0 or i + 1 == len(jobs):
+                dl.flush(); el = time.time() - t0
+                print(f"[gsi] {i + 1}/{len(jobs)}  N16 {n16}  {el:.0f}s  eta {el / (i + 1) * (len(jobs) - i - 1) / 60:.0f} min", flush=True)
     wall = time.time() - t0
     st = {"units": len(units), "jobs": a.jobs, "wall_s": wall, "n16_tiles": n16, "n16_bytes": kb16, "tiles_all_orders_down": len(allrels),
           "src_tiles_read": got, "src_bytes_read": srcb, "cpu_s_by_stage": tot,
@@ -278,10 +310,11 @@ def _up_one(args):
 
 def phase_up(a):
     out = a.out
-    tiles = {l.strip() for l in open(os.path.join(out, "tiles-down.txt")) if l.strip()}
+    tp = os.path.join(out, "tiles-down.txt")
+    tiles = {l.strip() for l in open(tp) if l.strip()} if os.path.exists(tp) else set()
     cur = {int(re.search(r"Npix(\d+)", r).group(1)) for r in tiles if r.startswith(f"Norder{UNIT}/")}
     with ProcessPoolExecutor(a.jobs) as ex:
-        for order in range(UNIT - 1, -1, -1):
+        for order in range(UNIT - 1, a.top - 1, -1):
             parents = {}
             for nn in cur: parents.setdefault(nn // 4, []).append(nn)
             res = list(ex.map(_up_one, [(out, order, pn, kids, a.quality) for pn, kids in parents.items()], chunksize=16))
@@ -295,7 +328,7 @@ def phase_up(a):
         k = int(rel.split("/")[0][6:]); orders[k] = orders.get(k, 0) + 1; byo[k] = byo.get(k, 0) + os.path.getsize(os.path.join(out, rel))
     json.dump({"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "lat": "authalic",
                "source": "EqualTiles imagery from GSI seamlessphoto (z18)", "attribution": ATTR, "license": "CC-BY-4.0",
-               "kind": "raster", "format": "webp", "width": W, "pixelOrder": PXO, "quality": a.quality, "minOrder": 0, "maxOrder": MAXO,
+               "kind": "raster", "format": "webp", "width": W, "pixelOrder": PXO, "quality": a.quality, "minOrder": a.top, "maxOrder": MAXO,
                "orders": orders, "bytesByOrder": byo, "bytes": sum(byo.values()), "tiles": len(tl), "tileList": "tiles.txt"},
               open(os.path.join(out, "index.json"), "w"), ensure_ascii=False, indent=1)
     print(f"[gsi] index.json: {len(tl)} tiles {sum(byo.values())/1e6:.1f} MB", flush=True)
@@ -304,6 +337,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--src"); ap.add_argument("--land"); ap.add_argument("--out", required=True); ap.add_argument("--box"); ap.add_argument("--cell", help="o/面/ix/iy：段 o の 1 セルを丸ごと")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2)); ap.add_argument("--quality", type=int, default=80)
-    ap.add_argument("--phase", default="down", choices=["down", "up"])
+    ap.add_argument("--phase", default="down", choices=["down", "up"]); ap.add_argument("--top", type=int, default=0, help="--phase=up で作る最も粗い段")
     a = ap.parse_args()
     {"down": phase_down, "up": phase_up}[a.phase](a)
