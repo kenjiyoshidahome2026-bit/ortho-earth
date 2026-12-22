@@ -255,7 +255,7 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 				: prevFocus ? (ms: number) => sky.worldOf(prevFocus, ms) : () => [0, 0, 0];
 			flight = { from, to: id, t0: performance.now(), z0: cam.zoom + (cam.spaceZoom || 0), z1 };
 		}
-		fol = d.follow(ms => sky.targetAt(pivotNow(ms)), { lerp: 1, stopOnGesture: false });
+		fol = d.follow(ms => { cam.spaceTime = ms; return sky.targetAt(pivotNow(ms)); }, { lerp: 1, stopOnGesture: false });   // 的を出した時刻をカメラに添える＝3D の球と 2D が同じ時刻で描く
 		cam.pitch = 0.3;   // 傾き 0＝地球から望遠鏡で見た向き（targetOf）。少し斜めから＝立体に見える
 		infoKey = ""; renderCard(); d.requestDraw();
 	}

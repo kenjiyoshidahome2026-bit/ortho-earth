@@ -242,7 +242,7 @@ export function create(): OverlayModule {
 		const sc = 1 / Math.hypot(A[0], A[1], A[2]);
 		device.queue.writeBuffer(frameBuf!, 0, new Float32Array([A[0] * sc, A[1] * sc, A[2] * sc, 0, Bv[0] * sc, Bv[1] * sc, Bv[2] * sc, 0, Cv[0] * sc, Cv[1] * sc, Cv[2] * sc, 0]));
 
-		const now = api.time || Date.now(), date = new Date(now);   // 共通の時計（#42）
+		const now = cam.spaceTime ?? (api.time || Date.now()), date = new Date(now);   // 注視中はカメラが的を出した時刻（画面側と同じ）   // 共通の時計（#42）
 		const g = gmstAt(now), cg = Math.cos(g), sg = Math.sin(g);
 		const pE = bodyPos("earth", date);
 		const helio = new Map<string, number[]>();

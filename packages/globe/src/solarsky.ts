@@ -218,7 +218,7 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 		const fade = solarFade(cam.zoom, !!focus);   // z1→z0.5 で出現（星空劇場の作法）。天体を注視中は地球が遠い＝薄めない
 		ctx.clearRect(0, 0, W, H);
 		if (!fade) return;
-		const now = nowOf(), date = new Date(now);
+		const now = cam.spaceTime ?? nowOf(), date = new Date(now);   // 注視中はカメラが的を出した時刻（3D の球と同じ）
 		const gmst = gmstAt(now);   // engine renderer と同じ ephem/sun
 		const cg = Math.cos(gmst), sg = Math.sin(gmst);
 		const st = cameraState(cam, W, H); st.W = W; st.H = H;
