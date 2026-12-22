@@ -12,6 +12,7 @@
 #   python3 -I packages/ortho-core/scripts/bake-healpix-planet-color.py --body mars --src <元.tif> --out <山> [--src2 <予備.tif> …（何本でも・順に）] [--max-order 6] [--jobs 7] [--faces 0,…,11]
 #   HPX_AUTHALIC=1 ORTHO_ELLIPSOID=MARS node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=<山> --out=<束>
 import argparse, importlib.util, json, os, time
+import warnings
 import numpy as np
 from multiprocessing import Pool
 from osgeo import gdal
@@ -43,17 +44,42 @@ def lowres(s, n=1440):
     if s["nodata"] is not None: a[:, (a == s["nodata"]).any(0)] = np.nan
     return dict(s, a=a, W=n, H=m, dx=s["dx"] * f, dy=s["dy"] * s["H"] / m)
 
-def tint(s, s2):
-    """予備の元 → 主の元の帯ごとの倍率（極の輪＝|緯度| 50° より上で、両方ある所の平均の比）。
-    塊ごとに合わせると、極の際で両方ある画素が少ない塊の色が跳ねて、塊の四角が見える（2026-12-22 水星の南極）＝全体で 1 つにする"""
-    a, b = lowres(s), lowres(s2)
-    lat, lon = np.meshgrid(np.arange(89.875, -90, -0.25), np.arange(-179.875, 180, 0.25), indexing="ij")
-    ring = np.abs(lat) >= 50
-    va = np.stack([md.bilinear(a["a"][i], *md.pixxy(a, lat, lon), None) for i in range(3)])
-    vb = np.stack([md.bilinear(b["a"][i], *md.pixxy(b, lat, lon), None) for i in range(3)])
-    ok = ring & ~np.isnan(va).any(0) & ~np.isnan(vb).any(0)
-    if ok.sum() < 1000: ok = ~np.isnan(va).any(0) & ~np.isnan(vb).any(0)
-    return [float(np.mean(va[i][ok]) / max(np.mean(vb[i][ok]), 1e-3)) for i in range(3)]
+GRID = 0.25   # 倍率の地図の刻み（度）＝緯度経度の格子 720×1440
+
+def boxblur(a, r):
+    """格子 (…, 緯度, 経度) を半径 r 画素の箱で 3 回ならす（経度は回り込み・緯度は端を伸ばす）＝ほぼガウス"""
+    for _ in range(3):
+        p = np.concatenate([a[..., -r:], a, a[..., :r]], -1); c = np.cumsum(p, -1, dtype=np.float64)
+        c = np.concatenate([np.zeros(c.shape[:-1] + (1,)), c], -1); a = ((c[..., 2 * r + 1:] - c[..., :-2 * r - 1]) / (2 * r + 1)).astype(np.float32)
+        p = np.concatenate([np.repeat(a[..., :1, :], r, -2), a, np.repeat(a[..., -1:, :], r, -2)], -2); c = np.cumsum(p, -2, dtype=np.float64)
+        c = np.concatenate([np.zeros(c.shape[:-2] + (1,) + c.shape[-1:]), c], -2); a = ((c[..., 2 * r + 1:, :] - c[..., :-2 * r - 1, :]) / (2 * r + 1)).astype(np.float32)
+    return a
+
+def tint(s, s2s, radius_deg=2.0):
+    """予備の元ごとの倍率の地図（帯×緯度×経度・GRID 度刻み）。
+    その場所の近く（半径 radius_deg 度）で、それまでに埋まった物と予備の元の両方がある所の平均の比。両方が無い所は周りから押し広げる。
+    全体で 1 つの倍率だと、場所により明るさが合わず、極にくさび形の区画が出た（2026-12-22 金星）。塊ごとの倍率は四角が見えた（水星の南極）＝なめらかな地図にする"""
+    a = lowres(s)
+    lat, lon = np.meshgrid(np.arange(90 - GRID / 2, -90, -GRID), np.arange(-180 + GRID / 2, 180, GRID), indexing="ij")
+    comp = np.stack([md.bilinear(a["a"][i], *md.pixxy(a, lat, lon), None) for i in range(3)])
+    r = max(1, round(radius_deg / GRID / 1.7)); maps = []
+    for s2 in s2s:
+        b = lowres(s2); vb = np.stack([md.bilinear(b["a"][i], *md.pixxy(b, lat, lon), None) for i in range(3)])
+        ok = (~np.isnan(comp).any(0) & ~np.isnan(vb).any(0)).astype(np.float32)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            k = boxblur(np.nan_to_num(comp) * ok, r) / boxblur(np.nan_to_num(vb) * ok, r)
+            w = boxblur(ok, r)
+        k[:, w < 0.05] = np.nan; k[~np.isfinite(k)] = np.nan
+        k = np.clip(boxblur(fill_nan(k), r), 0.2, 5.0).astype(np.float32)
+        maps.append(k)
+        miss = np.isnan(comp[0]); comp[:, miss] = (vb * k)[:, miss]
+    return maps
+
+def tint_at(k, lat, lon):
+    """倍率の地図 k を緯度経度で双一次に読む（経度は回り込み）"""
+    y = np.clip((90 - GRID / 2 - lat) / GRID, 0, k.shape[1] - 1.000001); x = ((lon + 180 - GRID / 2) / GRID) % k.shape[2]
+    y0 = np.floor(y).astype(int); x0 = np.floor(x).astype(int); fy = (y - y0)[None]; fx = (x - x0)[None]; x1 = (x0 + 1) % k.shape[2]
+    return (k[:, y0, x0] * (1 - fx) + k[:, y0, x1] * fx) * (1 - fy) + (k[:, y0 + 1, x0] * (1 - fx) + k[:, y0 + 1, x1] * fx) * fy
 
 def sample_rgb(s, lat, lon):
     """3 帯を双一次（窓は 1 回だけ決める）。無い所は NaN"""
@@ -88,7 +114,8 @@ def fill_nan(a):
     while lv[-1].shape[1] > 1 and np.isnan(lv[-1]).any():
         c = lv[-1]; h = c.shape[1] // 2; w = c.shape[2] // 2
         q = c[:, :h * 2, :w * 2].reshape(c.shape[0], h, 2, w, 2)
-        with np.errstate(invalid="ignore"): m = np.nanmean(q, axis=(2, 4))
+        with np.errstate(invalid="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning); m = np.nanmean(q, axis=(2, 4))
         lv.append(m)
     out = np.nan_to_num(lv[-1], nan=0.0)
     for c in reversed(lv[:-1]):
@@ -108,9 +135,9 @@ def bake_block(args):
     X, Y = np.meshgrid((ib + c) / (1 << BLOCK), (jb + c) / (1 << BLOCK))
     lat, lon = md.xyf2ll(X, Y, f)
     lvl = sample_rgb(G["s"], lat, lon)
-    for s2, k in zip(G["s2"], G["k"]):   # 予備の元を順に（金星＝RightLook 225 m → C3-MDIR 2025 m）・明るさと色合いは極の輪で合わせた倍率 k（tint）
+    for s2, k in zip(G["s2"], G["k"]):   # 予備の元を順に（金星＝RightLook 225 m → C3-MDIR 2025 m）・明るさと色合いはその場所の倍率の地図 k（tint）
         if not np.isnan(lvl[0]).any(): break
-        miss = np.isnan(lvl[0]); v2 = sample_rgb(s2, lat, lon) * np.array(k, np.float32)[:, None, None]
+        miss = np.isnan(lvl[0]); v2 = sample_rgb(s2, lat, lon) * tint_at(k, lat, lon)
         lvl[:, miss] = v2[:, miss]
     nan = int(np.isnan(lvl[0]).sum()); lvl = fill_nan(lvl)
     rels = []
@@ -143,8 +170,8 @@ def main():
     blocks = {}   # (面, 塊の番号) → Norder BLOCK の画素
     jobs = [(K, f, nb, out, a.quality) for f in faces for nb in range(4 ** BLOCK)]
     s = opn(src); s2s = [opn(x) for x in src2]   # 開いた物を持っておく（帯は元の dataset が生きている間だけ使える）
-    ratios = [tint(s, x) for x in s2s]
-    for x, k in zip(src2, ratios): print(f"[{a.body}-color] tint {os.path.basename(x)} × {', '.join(f'{v:.3f}' for v in k)}", flush=True)
+    ratios = tint(s, s2s)
+    for x, k in zip(src2, ratios): print(f"[{a.body}-color] tint {os.path.basename(x)} × " + ", ".join(f"{np.percentile(k[i], 5):.3f}–{np.median(k[i]):.3f}–{np.percentile(k[i], 95):.3f}" for i in range(3)) + " (5%–median–95%)", flush=True)
     with Pool(a.jobs, initializer=init, initargs=(src, src2, a.body, BLOCK, ratios)) as pool:
         for i, (f, nb, lvl, rels, nan) in enumerate(pool.imap_unordered(bake_block, jobs)):
             blocks[(f, nb)] = lvl; tiles += rels; nanpx += nan
