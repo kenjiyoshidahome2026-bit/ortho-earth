@@ -2809,6 +2809,7 @@ const frameHooks: GlobeScope["frameHooks"] = new Set();
 const runFrameHooks = () => frameHooks.forEach(fn => fn());
 const shortBearing = () => shortBearingOf(cam.bearing);   // 最短回転へ正規化（実装はengine）＝計器盤の回転列と共用
 
+const TU_NONE: ReturnType<typeof tiles.update> = { order: [], coarseOrder: [], total: 0, sel: 0, covered: false };   // 旧い基図の選びを回さない時の答え（render）
 function render() {
 	// gint 表示ゲート（旧 #gint canvas の display:none 相当。変更時だけ post）：
 	// ・ユーザー層（筆/ドロップ/AI）＝真俯瞰でのみ表示（Kenji決定 2026-07-23「平面＋3D」：真俯瞰=平面地図の
@@ -2846,7 +2847,9 @@ function render() {
 	if (basemap) {
 		sampleGroundElev();   // 中心の地面標高を追随（非同期・~100m格子メモ）＝groundR の材料
 		if (hpxDest) setPoolCenter(hpxDest.lon, hpxDest.lat); else setPoolCenter(cam.center[0], cam.center[1]);   // 共通の列の取る順の基準（地図の中心・飛行中は行き先＝途中の景色は流れて見えなくなる・2026-12-11）
-		tu = tiles.update(cam, size.w, size.h, { coarseDz: COARSE_DZ, tilePx: HPX_ONLY ? 4096 : (TILE_PX_FIX || ((moving || !gpuFast || !idleCalm) ? 560 : IDLE_TILE_PX)) * TILE_BIAS, zOf: mlZoomOf(), groundR: groundRNow(), keepFine: ML_COVER ? 0 : keepFineNow(), bldRange: BLD_RANGE, maxZ: BASE_SOURCE.info ? BASE_SOURCE.info.maxZoom : undefined });   // maxZ＝PMTiles 基図のときアーカイブの maxZoom で分割を止める（それ以上は最細段を引き伸ばす＝空タイル要求を作らない）   // tilePx＝「本当の静止」（settle+550ms）だけ主層を一段細かく（手前の詳細化・GPU格付け fast 限定・undefined=既定560）。groundR＝地形リフト球（チルト×高標高地の手前くさび欠け根治）。keepFine＝ズームアウトの子孫代打（3D限定）。calm が needsDraw を立て、細タイルの ready は requestDraw で連鎖再描画
+		// EqualTiles の頁（主層は EqualTiles の流れ・style に vector の基図が無い）は、旧い基図の台帳に取る所が無い＝選んだ枠は全部 error・描く枠は 0 枚。
+		//   それでも毎コマ旧い選び（selectLOD を主層・下地・外周で 3 回）を回し、下地の枠が変わるたび空の結合を頼んでいた（2026-12-22・タブレットの main の 11〜25%）。結果は同じ（枠 0・覆いは false）
+		tu = HPX_ONLY && !!EXT && !EXT.split.vectorSource ? TU_NONE : tiles.update(cam, size.w, size.h, { coarseDz: COARSE_DZ, tilePx: HPX_ONLY ? 4096 : (TILE_PX_FIX || ((moving || !gpuFast || !idleCalm) ? 560 : IDLE_TILE_PX)) * TILE_BIAS, zOf: mlZoomOf(), groundR: groundRNow(), keepFine: ML_COVER ? 0 : keepFineNow(), bldRange: BLD_RANGE, maxZ: BASE_SOURCE.info ? BASE_SOURCE.info.maxZoom : undefined });   // maxZ＝PMTiles 基図のときアーカイブの maxZoom で分割を止める（それ以上は最細段を引き伸ばす＝空タイル要求を作らない）   // tilePx＝「本当の静止」（settle+550ms）だけ主層を一段細かく（手前の詳細化・GPU格付け fast 限定・undefined=既定560）。groundR＝地形リフト球（チルト×高標高地の手前くさび欠け根治）。keepFine＝ズームアウトの子孫代打（3D限定）。calm が needsDraw を立て、細タイルの ready は requestDraw で連鎖再描画
 		lastTileOrder = tu.order;   // 描いている基図タイル＝map.queryRenderedFeatures の問い合わせ先
 		const o = tu.order, tailNow = "#" + styleSig + "#z" + (cam.zoom >= RAILTR_MINZOOM ? 1 : 0);   // tailNow＝swapScene の署名末尾と同式
 		const merged = !!readySig && readyKeys !== null && readyTail === tailNow && readyKeys.size === o.length && o.every(t => readyKeys!.has(t.key));

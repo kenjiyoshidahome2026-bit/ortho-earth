@@ -93,7 +93,8 @@ export function selectHpxLOD(cam: CameraPose, W: number, H: number, { minOrder =
 		const at = (lo: number, la: number): number => { const p = lonlatTo3D(lo, la); return Math.hypot(p[0] - E[0], p[1] - E[1], p[2] - E[2]); };
 		const dist = (order: number, npix: number): number => {
 			if (lonLatToNest(foot.lon, foot.lat, order) === npix) return Math.max(foot.h, 0);
-			let m = at(...(nestToLonLat(order, npix) as [number, number])); for (const [lo, la] of hpxBoundary(order, npix, 8)) m = Math.min(m, at(lo, la)); return m;
+			const b = boundaryOf(order, npix, 8);
+			let m = at(b.c[0], b.c[1]); for (const [lo, la] of b) m = Math.min(m, at(lo, la)); return m;
 		};
 		// 戻り値：[そのタイルに許す最も細かい段, 手前（目から注視点までの距離 b0 倍以内）か]。A では手前を全部その段に揃える（大きさで割り止めない）
 		return (order: number, npix: number): [number, boolean] => {
@@ -162,6 +163,21 @@ function sampleLonLats(st: CameraState, W: number, H: number, grid: number, radi
 	return lls;
 }
 
+// タイルの縁の経緯度（と中心）はカメラによらない＝コマをまたいで使い回す（2026-12-22）。動かしている間は同じタイルの縁を、選び直すたびに
+//   （main の今の視点・0.4 秒先・描画 worker の地面＝1 コマに 3 回）三角関数から作り直していた。答えは作り直した時とビット同値（同じ関数の同じ引数）
+type Boundary = [number, number][] & { c: [number, number] };
+const bounds = new Map<number, Boundary>();
+function boundaryOf(order: number, npix: number, K: number): Boundary {
+	const k = hpxId(order, npix) * 16 + K;
+	let b = bounds.get(k) as Boundary | undefined;
+	if (!b) {
+		b = hpxBoundary(order, npix, K) as Boundary; b.c = nestToLonLat(order, npix) as [number, number];
+		if (bounds.size >= 8192) bounds.clear();   // 上限＝1 回の選びで見る数百枚の十数回ぶん
+		bounds.set(k, b);
+	}
+	return b;
+}
+
 // 海面と、リフト球（目より下の物）それぞれで測った大きさの最大（どれかで画面に掛かれば掛かる）
 function sizeOfR(M: Memo, order: number, npix: number, W: number, H: number, near: boolean, radii: number[]): number {
 	let best = -1;
@@ -179,7 +195,7 @@ export function hpxTileScreenPx(st: CameraState, t: HpxTile, W: number, H: numbe
 // 画面上の大きさ（1 辺の px）。縁をなぞり、表側で続いている点の間の長さを辺ごとに足して、最大の辺を返す。
 // 画面の枠に掛からない＝-1（呼び手は標本の有無で残すか決める）。粗い段は縁を細かくなぞる（球の縁で隅が裏に回る）
 function sizeOf(st: CameraState, order: number, npix: number, W: number, H: number, near: boolean, R = 1): number {
-	const K = near ? 8 : order <= 4 ? 8 : order <= 7 ? 2 : 1, b = hpxBoundary(order, npix, K), n = b.length;
+	const K = near ? 8 : order <= 4 ? 8 : order <= 7 ? 2 : 1, b = boundaryOf(order, npix, K), n = b.length;
 	let minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9, nf = 0, best = 0, behind = false;
 	const xs = new Float64Array(n), ys = new Float64Array(n), fr = new Uint8Array(n);
 	for (let i = 0; i < n; i++) {
