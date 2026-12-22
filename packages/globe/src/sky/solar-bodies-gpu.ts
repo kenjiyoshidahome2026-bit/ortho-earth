@@ -67,17 +67,21 @@ fn ringAt(r: f32) -> vec4f { return textureSampleLevel(ringTex, samp, vec2f((r -
 @fragment fn fs(in: VOut) -> @location(0) vec4f {
 	let d = normalize(F.A.xyz + in.ndc.x * F.B.xyz + in.ndc.y * F.C.xyz);
 	let o = -b.c.xyz / b.c.w;                     // 目（この天体の中心から・半径単位）
+	// 遠い天体（目まで半径の 1 万倍）で bq² − |o|² の引き算は f32 の桁落ち＝縁が毎コマ震える（Kenji 2026-12-22「ブルブル震える」）。
+	// 視線に垂直な成分 pr から h を出す＝桁落ちしない。地表の点も pr から作る
 	let bq = dot(o, d);
-	let h = bq * bq - (dot(o, o) - 1.0);
+	let pr = o - bq * d;
+	let h = 1.0 - dot(pr, pr);
 	var ts = -1.0;
-	if (h >= 0.0) { ts = -bq - sqrt(h); }
+	var sq = 0.0;
+	if (h >= 0.0) { sq = sqrt(h); ts = -bq - sq; }
 	if (b.flags.y > 0.5) {                        // 地球＝穴（engine の球が見える）
 		if (ts > 0.0) { return vec4f(0.0); }
 		discard;
 	}
 	var col = vec4f(0.0);
 	if (ts > 0.0) {
-		let p = o + ts * d;                       // 地表の点＝法線（世界の向き）
+		let p = pr - sq * d;                      // 地表の点＝法線（世界の向き）＝o + ts·d を桁落ちなく
 		let q = vec3f(dot(b.m0.xyz, p), dot(b.m1.xyz, p), dot(b.m2.xyz, p));   // 体固定
 		let uv = vec2f((atan2(q.y, q.x) + PI) / (2.0 * PI), (0.5 * PI - asin(clamp(q.z, -1.0, 1.0))) / PI);
 		let t = textureSampleLevel(tex, samp, uv, b.flags.z);

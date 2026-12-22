@@ -31,6 +31,10 @@ export interface SolarSky {
 	frame(cam: CameraPose, W: number, H: number, active: boolean): void;
 	pick(xCss: number, yCss: number): string | null;
 	targetOf(id: string, ms: number): [number, number, number];
+	/** その時刻の天体の位置（β 空間・地球の中心が原点）＝飛行の途中の点を作る */
+	worldOf(id: string, ms: number): [number, number, number];
+	/** β 空間の点 → targetOf と同じ形（注視点の経緯度＋高さ） */
+	targetAt(p: [number, number, number]): [number, number, number];
 	focus: string | null;
 	/** 3D の球（render worker の solar-bodies-gpu.ts）が描ける＝大きく見える天体の円盤はそちらに任せる（solid3D の判定）。false＝従来どおり 2D の円盤 */
 	gpu: boolean;
@@ -225,7 +229,7 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 		// 地球の軌道が「円」として認識できる深さ（太陽が視野に入る頃＝1AUが画面高2.2倍→1.2倍）で開帳。
 		// 肉眼惑星の点は常時（実際の夜空に見える光点＝正直）・望遠鏡級（天王星以遠）の点と名前は開帳と同時
 		const auPx = AU_UNIT * st.focal / Math.max(st.camDist, 1e-9);
-		const others = Math.max(0, Math.min(1, (2.2 * H - auPx) / H));
+		const others = focus ? 1 : Math.max(0, Math.min(1, (2.2 * H - auPx) / H));   // 天体を注視中は開帳済み（寄った距離で軌道を消さない・Kenji 2026-12-22）
 		const NAKED: Record<string, number> = { mercury: 1, venus: 1, mars: 1, jupiter: 1, saturn: 1 };
 
 		// 1) 軌道線（日心楕円を地心へ平行移動＝地球の公転軌道は画面中心を貫く）。月軌道は寄っている時だけ
@@ -235,10 +239,8 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 		// engine 地球の見かけ半径(device px)＝目から地心までの奥行きで（他の天体を注視している時は地球が注視点でない＝camDist で測れない）
 		const e0 = proj(st, [0, 0, 0]), globePx = e0 ? st.focal / Math.max(e0.w, 1e-9) : 0;
 		const eS = globePx > 1 ? e0 : null;
-		// 天体に寄ったら空を横切る他の軌道は退場（/solar/ と同じ引き算＝主役の天体と星空だけ残す）。注視している天体の見かけの半径で 20→80 px に薄める
-		let alone = 0;
-		if (focus) { const fw = bodyWorld(focus, now), fs = proj(st, fw), fb = byId[focus] ?? satById[focus]; if (fs && fb) alone = Math.max(0, Math.min(1, ((fb.radiusKm / KM_PER_UNIT) * st.focal / fs.w - 20 * dpr) / (60 * dpr))); }
-		const keep = 1 - alone;
+		// 天体に寄っても軌道は消さない（Kenji 2026-12-22「フォーカスすると惑星の軌道が消える」＝/solar/ の退場は持ち込まない）
+		const keep = 1;
 		ctx.save();
 		if (eS) { ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(eS.x, eS.y, globePx * 1.02 + 0.5 * dpr, 0, 7); ctx.clip("evenodd"); }
 		for (const b of BODIES) {
@@ -403,6 +405,6 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 		for (const h of hits) { const d = Math.hypot(h.x - x, h.y - y) - h.r; if (d < bestD) { bestD = d; best = h.id; } }
 		return best;
 	}
-	return { frame, pick, name: nameOf, targetOf: (id, ms) => targetLLH(bodyWorld(id, ms)), get focus() { return focus; }, set focus(v) { focus = v; },
+	return { frame, pick, name: nameOf, targetOf: (id, ms) => targetLLH(bodyWorld(id, ms)), worldOf: (id, ms) => bodyWorld(id, ms) as [number, number, number], targetAt: p => targetLLH(p), get focus() { return focus; }, set focus(v) { focus = v; },
 		get gpu() { return gpu; }, set gpu(v) { gpu = v; } };
 }
