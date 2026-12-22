@@ -1,5 +1,6 @@
 // 起動時の裁き＝navigator と location だけで決まる純関数の集まり。app.js から動作を変えずに移した（2026-09-17）＝Node で検定できる（tests/t-tier.mjs）。
 //   lowMem(nav)            … 低メモリ端末（≤4GB のスマホ帯・iOS はタッチで一律）
+//   androidLowGpu({…})     … 遅い Android × WebGPU × EqualTiles＝md を点け・gndhold 500 を既定に
 //   classifyTier({…})      … 非力デスクトップ（MID_TIER）／ハイスペック（HI_TIER）／スマホ・タブレット（MOBILE_UA）
 //   probeGL()              … WebGL2 の生存確認＋GPU 素性の文字列（判定用の使い捨てコンテキスト）
 //   fatalOverlay(mapEl, …) … 起動できない環境を白画面でなく言葉で受け止める案内
@@ -16,6 +17,12 @@ import { escHtml } from "../html-safe.ts";
 /** 判定が読む navigator の分（deviceMemory は Chrome 系だけ・userAgentData も同じ） */
 export interface TierNavigator { deviceMemory?: number; maxTouchPoints: number; hardwareConcurrency?: number; userAgentData?: { mobile?: boolean } }
 export const lowMem = (nav: TierNavigator): boolean => nav.deviceMemory ? nav.deviceMemory <= 4 : nav.maxTouchPoints > 1;
+
+// 遅い Android × WebGPU × EqualTiles の既定（2026-12-23）：md（タイル常駐プール）を点け、地面アトラスの焼き直しを 500 ms 空ける（?md=1&gndhold=500 と同じ）。
+// 根拠＝Galaxy Tab A9+（SM-X230・Mali-G615）で 10 分ずつ 2 回：描き直しがアルプス z12 60° 9.3/10.2 → 14.3/19.0 回/秒・東京 z15.5 60° 14.4/19.4 → 25.4/26.8 回/秒。
+// 落ち・描画の喪失 0。静止の絵は 0.3% の画素が最大 29 階調違う（道と線路の縁）。地図の GPU バッファは +160〜200 MB（台帳の上限 600 MB の内側）。
+// iPhone（WebKit は WebGL バッファがタブ予算に直乗り＝md OFF の理由）・WebGL2・デスクトップ・EqualTiles でない頁は従来どおり。URL の ?nomd=1・?gndhold= が勝つ
+export const androidLowGpu = (o: { ua: string; lowMem: boolean; gpu: boolean; equalTiles: boolean }): boolean => o.lowMem && o.gpu && o.equalTiles && /Android/.test(o.ua);
 
 // --- 非力デスクトップ・ティア（MID_TIER）：メモリ天井の低い機体を見抜いて PLATEAU の山を半分にする ---
 // 2026-08-03 実測：Windows10 / i7 / 16GB / 内蔵HD Graphics / HDD が、コールド（キャッシュ無し）の PLATEAU 表示で

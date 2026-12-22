@@ -77,7 +77,7 @@ import { createSolarFocus, SPACE_BASE } from "./sky/solar-focus.ts";
 import type { SolarFocus } from "./sky/solar-focus.ts";
 import { createSkyTheater } from "./sky/theater.ts";   // 星空劇場（z<4）＝星・惑星・月・星座・日時計・太陽系圏との交代（同）
 import { isOomMessage, lossStep, crashMarker, clearMarker, safeMemBoot, oomBurst, SAFE_KEY } from "./boot/gpufail.ts";   // メモリ不足・GPU 喪失の裁き（2026-11-18）
-import { lowMem, classifyTier, ellipsoidMode, renderFx, probeGL as probeWebGL2, fatalOverlay as showFatal, deadMap } from "./boot/tier.ts";   // 起動時の裁き＝純関数（t-tier で検定）   // シーン再生プレーヤー＝上映・停止・タイムライン・黒幕・待ちパネル（同）
+import { lowMem, androidLowGpu, classifyTier, ellipsoidMode, renderFx, probeGL as probeWebGL2, fatalOverlay as showFatal, deadMap } from "./boot/tier.ts";   // 起動時の裁き＝純関数（t-tier で検定）   // シーン再生プレーヤー＝上映・停止・タイムライン・黒幕・待ちパネル（同）
 import { mountGadgets } from "./gadgets/mount.ts";
 import { attributionHTML, setAttrHTML, attrFullHTML } from "./gadgets/instruments.ts";   // 地域宣言の出典→HTML（#attr と、#attr の無い画面の焼き込みで共用）
 import { dockStack } from "./gadgets/stack.ts";   // 左下ドック（座標計器・読込トーストの容れ物＝重なりの構造的排除）
@@ -778,7 +778,7 @@ const sceneChan = new MessageChannel();
 // 低メモリ端末は既定OFF：iOSではWebGLバッファがWebContentプロセス＝タブ予算(~1.4GB)に直接乗り、常駐プールは
 // 伸びる一方＝鉄道地図(z14.5都心)級の密度でjetsam（iPhone 16 Pro実機の?nomd=1 A/Bでデモ完走＝犯人確定）。
 // 従来のCPU mergeは常駐プール無し＋小画面はタイル数も少ない＝軽い。?md=1＝強制ON（将来の再検証ノブ）。
-const noMultiDraw = /[?&]nomd=1/.test(location.search) || (LOW_MEM && !/[?&]md=1/.test(location.search));
+// 遅い Android × WebGPU × EqualTiles は md を既定で点ける（ANDROID_LOW_GPU・下の gpuBackend の後で決める＝noMultiDraw もそこ）
 // MSAA：LOW_MEM は既定 1x（裁定2026-08-12・Air3「時たま落ちる」対策）＝フルRetina面積の 4x カラー＋深度は
 // ~100MB級のGPU固定費（WebGPU実測概算・GL2はブラウザ暗黙確保で同格）。?msaa=0＝どの端末でも常時 1x
 //（従来からの診断ノブ）。線は SDF カプセル（シェーダAA）＝主に効くのは建物エッジ。
@@ -949,6 +949,9 @@ const noteGpuFallback = (why: string) => { try { localStorage.setItem("oj.gpuLas
 const markNoGpu = (why: string) => { sessionStorage.setItem("oj.nogpu", why); sessionStorage.setItem("oj.nogpuN", String(nogpuN + 1)); noteGpuFallback(why); };
 let gpuInitFail = "";   // worker 内の WebGPU 初期化失敗（adapter 無し等）→ その起動は WebGL2。チップを出す（旧は黙って GL2）
 const gpuBackend: GlobeScope["gpuBackend"] = !forceGl2 && "gpu" in navigator && (/[?&]gpu=1/.test(location.search) || (!sealGpuForOverlay && !nogpuMark && nogpuN < 2));
+// 遅い Android（LOW_MEM）× WebGPU × EqualTiles＝md を点け・gndhold 500 を既定に（2026-12-23・boot/tier.ts androidLowGpu に根拠）。?nomd=1・?gndhold= が勝つ
+const ANDROID_LOW_GPU = androidLowGpu({ ua: navigator.userAgent, lowMem: LOW_MEM, gpu: !!gpuBackend, equalTiles: !!EQT });
+const noMultiDraw = /[?&]nomd=1/.test(location.search) || (LOW_MEM && !/[?&]md=1/.test(location.search) && !ANDROID_LOW_GPU);
 // 描画の質（#46）：大気散乱・PBR と環境光・AO の旗＝ell と同じ作法で **既定は全端末で 0**・URL の ?atmosphere=1／?pbr=1／?ao=1 で点ける（本人裁定 2026-09-26）。
 // opts.render.<name>:true は組み込みの口。WebGPU だけが読む（GL2 は実装を持たない）。boot/tier.js renderFx＝純関数。
 const RENDER_FX = renderFx({ render: opts.render, search: location.search });
@@ -1077,7 +1080,7 @@ const LINE_ELEV_MOVE = qNum(/[?&]lineelevmove=(\d)/, 0);
 // ?gndhold=MS＝カメラが動いている間は地面アトラス（3D の塗りを焼いた絵）の焼き直しを MS 以上空ける（既定 0＝鍵が変わるたび）。タブレット 2026-11-07 の滑走：
 // 窓の鍵（zoom 1/4 段・中心の snap）が 1 秒に 7〜9 回変わり、そのたびに合成 1＋ミップ 4 の submit＝余分な GPU 送信の正体（__perf().terr.sub）。
 // ?gndmipsep=1＝ミップ生成を合成と別の submit に（従来・A/B）
-const GND_HOLD = qNum(/[?&]gndhold=(\d+)/, 0);
+const GND_HOLD = qNum(/[?&]gndhold=(\d+)/, ANDROID_LOW_GPU ? 500 : 0);   // 遅い Android × WebGPU × EqualTiles は既定 500（ANDROID_LOW_GPU）
 const GND_MIP_SEP = /[?&]gndmipsep=1/.test(location.search);
 // ?meshdrain=MS＝建物メッシュの小片を描画 worker が 1 フレームに MS ms ぶん（＋フレームの合間も）当てる。0＝従来の 1 フレーム 1 個。
 // LOW_MEM の既定 8（2026-11-06 Galaxy 2v2：134 小片の受け取り 2.2→9.0 s（従来 7.4→13.8 s）・idle 13.9→9.0〜9.5 s・mesh の塞ぎ 7.7→2.8 s）。?meshdrain=0 で戻す
