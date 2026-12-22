@@ -40,13 +40,24 @@ def run(cmd, logf, **kw):
         r = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT, **kw)
     if r.returncode != 0: raise RuntimeError(f"failed ({r.returncode}): {' '.join(map(str, cmd))[:200]}")
 
+def region(npix, path):
+    """N3 の区画の境（菱形）を少し外へ広げた多角形の GeoJSON（箱で切ると菱形の 2 倍を落とす＝落としと置き場が倍になる）"""
+    f, x, y = cell_of(npix); k = 8; e = 0.004; t = np.linspace(-e, 1 + e, 129)
+    edge = [(x + t, np.full_like(t, y - e)), (np.full_like(t, x + 1 + e), y + t), (x + t[::-1], np.full_like(t, y + 1 + e)), (np.full_like(t, x - e), y + t[::-1])]
+    X = np.concatenate([a for a, _ in edge]) / k; Y = np.concatenate([b for _, b in edge]) / k
+    la, lo = G.B.xyf2ll(X, Y, f)
+    ring = [[float(o), float(a)] for a, o in zip(la, lo)]; ring.append(ring[0])
+    json.dump({"type": "Polygon", "coordinates": [ring]}, open(path, "w"))
+
 def extract(npix, dest, logf):
     if os.path.exists(dest): return
-    b = bbox(npix)
+    reg = dest + ".region.geojson"; region(npix, reg)
+    while shutil.disk_usage(os.path.dirname(dest)).free < 450e9:   # 先読みは置き場に余裕がある時だけ（今の区画の焼き・束ねが終わるのを待つ）
+        time.sleep(120)
     for attempt in range(6):
         try:
-            run(["pmtiles", "extract", URL, dest + ".part", f"--bbox={b[0]:.6f},{b[1]:.6f},{b[2]:.6f},{b[3]:.6f}", "--download-threads=8"], logf)
-            os.replace(dest + ".part", dest); return
+            run(["pmtiles", "extract", URL, dest + ".part", f"--region={reg}", "--download-threads=8"], logf)
+            os.replace(dest + ".part", dest); os.remove(reg); return
         except Exception as e:
             log(f"extract {npix} retry {attempt}: {e}"); time.sleep(60 * (attempt + 1))
     raise RuntimeError(f"extract {npix} failed")
@@ -69,24 +80,38 @@ def pack(tdir, outdir, name, logf):
     run(["node", "packages/ortho-core/scripts/pack-healpix-pmtiles.mjs", f"--in={tdir}", f"--out={outdir}", f"--name={name}", "--verify=300",
          f"--attribution={G.ATTR}"], logf, cwd=ORTHO, env=env)
 
-def sub_dirs(tdir, npix):
-    """N3 の区画の山を N4 の 4 つに分けた入口（index.json＋tiles.txt＋Norder* への symlink）を作る"""
+def split_parts(tdir, npix):
+    """N3 の区画の山を、1 ファイル LIMIT 以下になるまで細かい段（N4, N5, …）の区画に分ける。返り値＝[(名前, 入口のフォルダ, その区画のタイルの相対パスの列)]。
+    入口のフォルダ＝index.json＋tiles.txt＋Norder* への symlink（pack-healpix-pmtiles.mjs がそのまま読める）"""
     idx = json.load(open(os.path.join(tdir, "index.json")))
     tl = [l.strip() for l in open(os.path.join(tdir, "tiles.txt")) if l.strip()]
-    outs = []
-    for c in range(4):
-        n4 = npix * 4 + c; d = tdir + f"-n4-{n4}"; os.makedirs(d, exist_ok=True)
-        mine = []
-        for r in tl:
-            o = int(r.split("/")[0][6:]); nn = int(r.rsplit("Npix", 1)[1].split(".")[0])
-            if o >= 4 and nn >> (2 * (o - 4)) == n4: mine.append(r)
+    info = []
+    for r in tl:
+        o = int(r.split("/")[0][6:]); nn = int(r.rsplit("Npix", 1)[1].split(".")[0])
+        info.append((r, o, nn, os.path.getsize(os.path.join(tdir, r))))
+    def group(items, order, cell):
+        tot = sum(x[3] for x in items)
+        if tot <= LIMIT or order >= 8: return [(order, cell, items)]
+        out = []
+        for c in range(4):
+            sub = cell * 4 + c
+            mine = [x for x in items if x[1] >= order + 1 and x[2] >> (2 * (x[1] - order - 1)) == sub]
+            if mine: out += group(mine, order + 1, sub)
+        return out
+    groups = group(info, 3, npix)
+    res = []
+    for order, cell, items in groups:
+        nm = f"N{order}-{cell}"
+        if order == 3: res.append((nm, tdir, [x[0] for x in items])); continue
+        d = tdir + f"-part-{nm}"; os.makedirs(d, exist_ok=True)
         for x in os.listdir(tdir):
             if x.startswith("Norder") and not os.path.exists(os.path.join(d, x)): os.symlink(os.path.join(tdir, x), os.path.join(d, x))
-        open(os.path.join(d, "tiles.txt"), "w").write("\n".join(sorted(mine)) + "\n")
-        j = dict(idx, minOrder=4, tiles=len(mine), tileList="tiles.txt"); j.pop("orders", None); j.pop("bytesByOrder", None); j.pop("bytes", None)
+        rels = sorted(x[0] for x in items)
+        open(os.path.join(d, "tiles.txt"), "w").write("\n".join(rels) + "\n")
+        j = dict(idx, minOrder=order, tiles=len(rels), tileList="tiles.txt"); j.pop("orders", None); j.pop("bytesByOrder", None); j.pop("bytes", None)
         json.dump(j, open(os.path.join(d, "index.json"), "w"), ensure_ascii=False)
-        if mine: outs.append((n4, d))
-    return outs
+        res.append((nm, d, rels))
+    return res
 
 def main():
     ap = argparse.ArgumentParser()
@@ -123,33 +148,34 @@ def main():
         if idx["tiles"] == 0:
             with open(done_p, "a") as fh: fh.write(f"{b} 0 0 {time.time()-t0:.0f}\n")
             shutil.rmtree(tdir, ignore_errors=True); os.remove(src); log(f"N3 {b}: no land tiles — nothing to upload"); continue
-        # N3 のタイル（1 枚）を top 用に残す
-        n3rel = G.tile_rel(3, b)
-        if os.path.exists(os.path.join(tdir, n3rel)):
-            os.makedirs(os.path.dirname(os.path.join(W, "keep", n3rel)), exist_ok=True); shutil.copy(os.path.join(tdir, n3rel), os.path.join(W, "keep", n3rel))
-        shutil.rmtree(pdir, ignore_errors=True)
+        # N3〜N5 のタイル（区画に 21 枚まで）を top 用に残す（分けた束には分けた段より粗いタイルが入らない＝top で補う）
+        for r in open(os.path.join(tdir, "tiles.txt")):
+            r = r.strip()
+            if r and int(r.split("/")[0][6:]) <= 5:
+                os.makedirs(os.path.dirname(os.path.join(W, "keep", r)), exist_ok=True); shutil.copy(os.path.join(tdir, r), os.path.join(W, "keep", r))
+        shutil.rmtree(pdir, ignore_errors=True); os.makedirs(pdir, exist_ok=True)
+        if os.path.exists(src): os.remove(src)   # 焼き終えたら元は要らない（置き場を空ける）
         name = "EqualTiles GSI seamlessphoto (Japan, N16 0.39 m)"
-        if idx["bytes"] <= LIMIT:
-            parts = [(f"N3-{b}", tdir)]
-        else:
-            parts = [(f"N4-{n4}", d) for n4, d in sub_dirs(tdir, b)]
-            log(f"N3 {b}: over {LIMIT/1e9:.0f} GB → {len(parts)} files by N4")
-        up = []
-        for nm, d in parts:
+        parts = split_parts(tdir, b)
+        if len(parts) > 1: log(f"N3 {b}: over {LIMIT/1e9:.0f} GB → {len(parts)} files {[p[0] for p in parts]}")
+        shutil.copy(os.path.join(tdir, "index.json"), os.path.join(pdir, f"tiles-N3-{b}.json"))
+        for nm, d, rels in parts:
             od = os.path.join(pdir, nm); pack(d, od, name, L)
             os.replace(os.path.join(od, "face1.pmtiles"), os.path.join(pdir, f"{nm}.pmtiles"))
             os.replace(os.path.join(od, "index.json"), os.path.join(pdir, f"index-{nm}.json")); shutil.rmtree(od)
-            up += [f"{nm}.pmtiles", f"index-{nm}.json"]
-        shutil.copy(os.path.join(tdir, "index.json"), os.path.join(pdir, f"tiles-N3-{b}.json")); up.append(f"tiles-N3-{b}.json")
-        log(f"N3 {b}: uploading {[u for u in up if u.endswith('.pmtiles')]}")
-        upload(pdir, up, f"N3 {b}", L)
-        ok = all(hf_size(u) == os.path.getsize(os.path.join(pdir, u)) for u in up if u.endswith(".pmtiles"))
-        if not ok: raise RuntimeError(f"HF size mismatch for N3 {b} — keeping local files")
+            up = [f"{nm}.pmtiles", f"index-{nm}.json"]
+            log(f"N3 {b}: uploading {nm} ({os.path.getsize(os.path.join(pdir, nm + '.pmtiles'))/1e9:.1f} GB)")
+            upload(pdir, up, f"N3 {b}: {nm}", L)
+            if hf_size(f"{nm}.pmtiles") != os.path.getsize(os.path.join(pdir, f"{nm}.pmtiles")): raise RuntimeError(f"HF size mismatch for {nm} — keeping local files")
+            os.remove(os.path.join(pdir, f"{nm}.pmtiles"))
+            if d != tdir:   # 上げた区画のタイルは消す（次の区画を束ねる置き場を空ける）
+                for r in rels:
+                    try: os.remove(os.path.join(tdir, r))
+                    except FileNotFoundError: pass
+                shutil.rmtree(d, ignore_errors=True)
+        upload(pdir, [f"tiles-N3-{b}.json"], f"N3 {b}: tile counts", L)
         with open(done_p, "a") as fh: fh.write(f"{b} {idx['tiles']} {idx['bytes']} {time.time()-t0:.0f}\n")
-        shutil.rmtree(tdir, ignore_errors=True)
-        for x in os.listdir(os.path.join(W, "tiles")):
-            if x.startswith(f"N3-{b}-n4-"): shutil.rmtree(os.path.join(W, "tiles", x), ignore_errors=True)
-        shutil.rmtree(pdir, ignore_errors=True); os.remove(src)
+        shutil.rmtree(tdir, ignore_errors=True); shutil.rmtree(pdir, ignore_errors=True)
         log(f"N3 {b}: done, uploaded and removed locally ({(time.time()-t0)/3600:.2f} h)")
     log("all blocks done")
 
