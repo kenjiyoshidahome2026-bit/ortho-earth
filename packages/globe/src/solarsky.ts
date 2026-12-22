@@ -229,7 +229,9 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 		// 地球の軌道が「円」として認識できる深さ（太陽が視野に入る頃＝1AUが画面高2.2倍→1.2倍）で開帳。
 		// 肉眼惑星の点は常時（実際の夜空に見える光点＝正直）・望遠鏡級（天王星以遠）の点と名前は開帳と同時
 		const auPx = AU_UNIT * st.focal / Math.max(st.camDist, 1e-9);
-		const others = focus ? 1 : Math.max(0, Math.min(1, (2.2 * H - auPx) / H));   // 天体を注視中は開帳済み（寄った距離で軌道を消さない・Kenji 2026-12-22）
+		const others = Math.max(0, Math.min(1, (2.2 * H - auPx) / H));
+		// 注視中の天体は地球と同じ扱い（Kenji 2026-12-22「軌道を消すかどうかは地球に合わせて」）＝自分の軌道は常時・他の軌道は同じ距離の決まりで開帳
+		const home = !focus ? "earth" : byId[focus] ? focus : satById[focus]?.parent ?? "earth";   // 衛星を注視中は親の惑星の軌道（月＝地球）
 		const NAKED: Record<string, number> = { mercury: 1, venus: 1, mars: 1, jupiter: 1, saturn: 1 };
 
 		// 1) 軌道線（日心楕円を地心へ平行移動＝地球の公転軌道は画面中心を貫く）。月軌道は寄っている時だけ
@@ -239,13 +241,13 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 		// engine 地球の見かけ半径(device px)＝目から地心までの奥行きで（他の天体を注視している時は地球が注視点でない＝camDist で測れない）
 		const e0 = proj(st, [0, 0, 0]), globePx = e0 ? st.focal / Math.max(e0.w, 1e-9) : 0;
 		const eS = globePx > 1 ? e0 : null;
-		// 天体に寄っても軌道は消さない（Kenji 2026-12-22「フォーカスすると惑星の軌道が消える」＝/solar/ の退場は持ち込まない）
+		// 寄った時の /solar/ の退場（他の軌道を薄める）は持ち込まない＝軌道の出し入れは上の開帳の決まりだけ
 		const keep = 1;
 		ctx.save();
 		if (eS) { ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(eS.x, eS.y, globePx * 1.02 + 0.5 * dpr, 0, 7); ctx.clip("evenodd"); }
 		for (const b of BODIES) {
 			if (b.id === "sun" || b.id === "moon") continue;
-			const oa = (b.id === "earth" ? 1 : others) * 0.34 * fade * keep;
+			const oa = (b.id === home ? 1 : others) * 0.34 * fade * keep;
 			if (oa < 0.01) continue;
 			ctx.strokeStyle = `rgba(${b.color.map(c => Math.round(c * 255)).join(",")},${oa})`;
 			strokeWorldLoop(st, orbitOf(b.id, now).map(geo));
@@ -263,7 +265,7 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 		for (const b of BODIES) {
 			const isEarth = b.id === "earth";
 			// 点の点灯：太陽・地球・月・肉眼惑星=常時／望遠鏡級（天王星・海王星・冥王星）=軌道の開帳と同時
-			const dotA = (isEarth || b.id === "sun" || b.id === "moon" || NAKED[b.id]) ? 1 : others;
+			const dotA = (isEarth || b.id === home || b.id === "sun" || b.id === "moon" || NAKED[b.id]) ? 1 : others;
 			if (dotA < 0.02) continue;
 			if (isEarth && globePx > 3) { const s = proj(st, [0, 0, 0]); if (s) { labels.push({ s, b, r: globePx, a: 1 }); hits.push({ id: b.id, x: s.x, y: s.y, r: globePx }); } continue; }
 			const pw = isEarth ? [0, 0, 0] : geo(bodyPos(b.id, date));
@@ -315,7 +317,7 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 				ctx.strokeStyle = `rgba(150,180,255,${0.8 * fade})`; ctx.lineWidth = 1.2 * dpr; ctx.stroke();
 			}
 			// 名前：太陽・地球・月=常時／惑星は軌道の開帳と同時（近圏の空に名札を並べない＝実際の夜空の顔）
-			if (trueR < Math.min(W, H) / 4) labels.push({ s, b, r: Math.max(3 * dpr, trueR), a: (isEarth || b.id === "sun" || b.id === "moon") ? 1 : others });   // 寄って画面の 1/4 を越えた天体の名前は引っ込める（/solar/ と同じ）
+			if (trueR < Math.min(W, H) / 4) labels.push({ s, b, r: Math.max(3 * dpr, trueR), a: (isEarth || b.id === home || b.id === "sun" || b.id === "moon") ? 1 : others });   // 寄って画面の 1/4 を越えた天体の名前は引っ込める（/solar/ と同じ）
 		}
 
 		// 2b) 主な衛星（/solar/ と同じ顔ぶれ）：カメラが親に寄った時だけ（親ごとに一番外の衛星の軌道半径の 9.5 倍の距離）＝全景は惑星だけ。
