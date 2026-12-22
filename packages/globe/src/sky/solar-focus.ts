@@ -49,6 +49,8 @@ export interface SolarFocusDeps {
 	requestDraw(): void; onMove(): void;
 	/** 星座の点灯の切り替え（C キー） */
 	toggleConstellations?(): void;
+	/** URL（f=・fz=）を今の注視に書き直す（着いた時・戻った時） */
+	saveView?(): void;
 }
 export interface SolarFocus {
 	/** 今、地球以外の天体を注視しているか（ドラッグ＝天体のまわりを回る・寄りは中心で） */
@@ -246,7 +248,7 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 		d.setMaxZoom(maxZoomFor(id));
 		if (id !== "sun") sunWide = false;
 		const z1 = Math.min(zTotal ?? arriveZoom(id), maxZoomFor(id));
-		if (instant) { flight = null; setTotal(z1); }
+		if (instant) { flight = null; setTotal(z1); d.saveView?.(); }
 		else {
 			// 出発点＝今の注視点（飛行の途中なら途中の点を固定の起点にせず、その時の式のまま引き継ぐ）
 			const prev = flight, prevFocus = focus && focus !== id ? focus : null, k0 = flightK();
@@ -292,7 +294,8 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 			if (raw >= 1) {
 				const back = flight.to === null;
 				flight = null;
-				if (back) { fol = null; d.unfollow(); }   // 地球の中心に着いた＝高さを地表へ戻す（下の returning）
+				if (back) { fol = null; d.unfollow(); }
+				d.saveView?.();   // 着いた＝URL に f=・fz=（戻りは下で地表に着いてから）   // 地球の中心に着いた＝高さを地表へ戻す（下の returning）
 			}
 		}
 		if (returning && saved && !flight) {   // 地球へ戻る＝注視点の高さを滑らかに 0 へ
@@ -304,6 +307,7 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 				cam.centerAlt = saved.fixed ?? 0;
 				d.setMaxZoom(saved.maxZoom === Infinity ? null : saved.maxZoom);
 				saved = null; returning = false;
+				d.saveView?.();
 				d.syncCenterAlt(); d.onMove(); d.requestDraw();
 			}
 		}

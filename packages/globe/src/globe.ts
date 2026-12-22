@@ -3461,6 +3461,7 @@ if (!solarOff) {
 		elev: { get mode() { return centerElevMode; }, set mode(v) { centerElevMode = v as typeof centerElevMode; }, get fixed() { return centerElevFixed; }, set fixed(v) { centerElevFixed = v; } },
 		syncCenterAlt, onTime: fn => { map.on("time", fn); }, requestDraw, onMove,
 		toggleConstellations: () => { void sky.toggleConstellations().then(() => saveView()); },
+		saveView: () => saveView(),
 	});
 	ownDestroy.push(() => solarFocus?.destroy());
 	dbgHost.__solarFocus = (id: string | null) => solarFocus?.focusOn(id);
