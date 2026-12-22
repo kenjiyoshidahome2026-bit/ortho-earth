@@ -2882,6 +2882,14 @@ function render() {
 		}
 	}
 	sky.solarFrame(size.w, size.h);
+	{
+		// 太陽系圏の時刻を 1 つに：画面側（2D の名前・軌道・カメラの追従）と worker（3D の球）が同じ時刻で天体を置く。地球と一緒に回る座標では
+		// 天体が 1 AU あたり 1 秒に約 11,000 km 動く＝時計の読みの数 ms の差・描き直しの間隔のむらが震えになった（Kenji 2026-12-22「惑星はみんな震えています」）。
+		// 時が進む間は毎コマ描き直す（実時間でも地球の自転で天体は動き続ける）。追従中は追従の的を出した時刻（follow の中で入れる）
+		const inSolarZ = !solarOff && cam.zoom < 1 && !!sky.solar;
+		if (!inSolarZ) cam.spaceTime = undefined;
+		else { if (!followSt) cam.spaceTime = clock.time; if (clock.playing || clock.isLive()) requestDraw(); }
+	}
 	solarFocus?.frame(!solarOff && cam.zoom < 1 && !!sky.solar);
 	solarBodies3D(!solarOff && cam.zoom < 1 && !!sky.solar);   // 大きく見える天体＝3D の球（WebGPU・sky/solar-bodies-gpu.ts）   // 太陽系圏の操作盤（天体の注視・説明・時刻）   // 太陽系圏（z<1）＝solarsky.js の遅延ロード・実位置の惑星・ドーム惑星/星座注記との交代（sky/theater.js）
 	if (cam.zoom < TILE_MINZOOM) {   // 基図の門の下＝タイルなし（全球ハイプソ＋gint線＋湖スロットの領分。世界タイル撤去 2026-09-03。?pm= のときだけ 0 まで開く）
@@ -3453,10 +3461,11 @@ if (!solarOff) {
 		elev: { get mode() { return centerElevMode; }, set mode(v) { centerElevMode = v as typeof centerElevMode; }, get fixed() { return centerElevFixed; }, set fixed(v) { centerElevFixed = v; } },
 		syncCenterAlt, onTime: fn => { map.on("time", fn); }, requestDraw, onMove,
 		toggleConstellations: () => { void sky.toggleConstellations().then(() => saveView()); },
+		saveView: () => saveView(),
 	});
 	ownDestroy.push(() => solarFocus?.destroy());
 	dbgHost.__solarFocus = (id: string | null) => solarFocus?.focusOn(id);
-	const pv = pendingSolarView as ParsedView | null;
+	const pv = (pendingSolarView ?? bootView) as ParsedView | null;   // 開いた時の URL（bootView は applyView を通らない＝f=・fz= を拾っていなかった・Kenji 2026-12-22）
 	if (pv?.focus) solarFocus.restore(pv.focus, pv.focusZoom ?? null);
 	pendingSolarView = null;   // 検証窓：太陽系圏で天体を注視（クリックと同じ）
 }
