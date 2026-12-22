@@ -3464,7 +3464,7 @@ if (!solarOff) {
 	});
 	ownDestroy.push(() => solarFocus?.destroy());
 	dbgHost.__solarFocus = (id: string | null) => solarFocus?.focusOn(id);
-	const pv = pendingSolarView as ParsedView | null;
+	const pv = (pendingSolarView ?? bootView) as ParsedView | null;   // 開いた時の URL（bootView は applyView を通らない＝f=・fz= を拾っていなかった・Kenji 2026-12-22）
 	if (pv?.focus) solarFocus.restore(pv.focus, pv.focusZoom ?? null);
 	pendingSolarView = null;   // 検証窓：太陽系圏で天体を注視（クリックと同じ）
 }
