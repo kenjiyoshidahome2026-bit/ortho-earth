@@ -1277,7 +1277,7 @@ renderWorker.onmessage = e => {
 	if (d.type === "dlApplied") return onSceneApplied(d.slot, d.sig);   // multi_draw の ack＝renderer が draw list を適用した瞬間（＝画面に載った）
 	if (d.type === "overlayPickResult") { const f = pickWait.get(d.seq); pickWait.delete(d.seq); f?.(d.hits || []); return; }   // 統一 picking（PR-1）の答え
 	if (d.type === "overlayEvent") return overlays.get(d.name)?.onmessage?.(d.data);   // 同一フレームのオーバーレイ → main（hit 矩形・画素の返送など）
-	if (d.type === "overlayStage" && d.name === "solarbodies") { solarGpuReady = d.stage === "gpu-ready"; requestDraw(); }   // 太陽系圏の 3D の球が描ける（失敗＝2D のまま）
+	if (d.type === "overlayStage" && d.name === "solarbodies" && (d.stage === "gpu-ready" || d.stage === "failed")) { solarGpuReady = d.stage === "gpu-ready"; requestDraw(); }   // 後から来る "ready" 等で落とさない（init の中で gpu-ready → 続けて ready が来て 2D の円盤が 3D と重なって描かれていた・Kenji 2026-12-22）   // 太陽系圏の 3D の球が描ける（失敗＝2D のまま）
 	if (d.type === "overlayStage") { ((dbgHost.__overlay ??= {}) as Record<string, unknown>)[d.name] = d; if (d.stage === "failed") console.error("[overlay]", d.name, "failed:", d.error, d.url); return; }   // 読み込み段階（importing/imported/ready/failed）＝沈黙故障の診断
 	if (d.type === "gpuFallback") { gpuInitFail = d.why || "init"; dbgHost.__gpuFallback = gpuInitFail; noteGpuFallback(gpuInitFail); console.warn(`[boot] WebGPU fallback active = WebGL2 (reason=${gpuInitFail}, this boot only = retry on next reload)`); diagHud && diagHud("gpu fallback", gpuInitFail); emitError("webgpu-fallback", gpuInitFail); return; }
 	if (d.type === "bootMark") { BOOT["w:" + d.k] = d.t - performance.timeOrigin; return; }   // 起動の時間割の遅れて来た印（frame1 の後に届いた最初のタイルなど）

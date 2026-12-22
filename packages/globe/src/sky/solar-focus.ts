@@ -72,7 +72,7 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 	const { cam, clock } = d;
 	const LANG = getLang(), MYRIAD = new Set(["ja", "zh", "ko"]);
 	const nfmt = (n: number, dg?: number) => n.toLocaleString(LANG, dg === undefined ? undefined : { minimumFractionDigits: dg, maximumFractionDigits: dg });
-	let focus: string | null = null, fol: FollowLike | null = null, t0 = 0;
+	let focus: string | null = null, fol: FollowLike | null = null;
 	let saved: { mode: unknown; fixed: number | null; maxZoom: number } | null = null;   // 注視を始める前の注視点の流儀と寄りの上限（戻す時に戻す）
 	let returning = false, shown = false, uiAt = 0, infoKey = "";
 
@@ -208,8 +208,8 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 		const dpr = cam.dpr || 1, fovy = cam.fovy || 50 * Math.PI / 180;
 		return Math.log2(2 * Math.PI * (d.size.h / 2) / (Math.tan(fovy / 2) * WORLD_PX * dpr * dist));
 	}
-	// 着いた時の寄り＝天体（土星は環）の半径の 4 倍の距離（画面に余白ごと収まる）
-	const arriveZoom = (id: string): number => { const b = byId[id] ?? satById[id]; return zoomForDist(b.radiusKm / 6371 * ((b as { ring?: { outer: number } }).ring?.outer ?? 1) * 4); };
+	// 着いた時の寄り＝半径の 9 倍の距離（/solar/ の flyTo と同じ＝直径が画面高の約 27%・土星は環まで余白ごと収まる）
+	const arriveZoom = (id: string): number => zoomForDist((byId[id] ?? satById[id]).radiusKm / 6371 * 9);
 	// 寄りの上限＝天体が画面の 95% を占める所（/solar/ の focusMinDist と同じ：見かけの半角 tanθ=t の距離 d = R·√(1+t²)/t・縦長の画面は横幅で）
 	function maxZoomFor(id: string): number {
 		const R = (byId[id] ?? satById[id]).radiusKm / 6371, fovy = cam.fovy || 50 * Math.PI / 180;
@@ -218,7 +218,23 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 	}
 	// 寄りの総量を cam.zoom（地球の段・SPACE_BASE まで）と cam.spaceZoom に分けて置く（core input の setZ と同じ分け方）
 	function setTotal(z: number): void { cam.zoom = Math.min(z, SPACE_BASE); cam.spaceZoom = Math.max(0, z - SPACE_BASE); }
-	let approach: { z0: number; z1: number; t0: number } | null = null;   // 着くまでの寄り（cam.zoom＋spaceZoom を 1.5 秒で滑らかに）
+	// 天体から天体への飛行（/solar/ の flyTo と同じ：0.9 秒・easeInOutCubic・注視点は出発の天体と行き先の天体の「今の位置」の間を直線で、
+	// 距離は対数で補う＝寄りの総量を直線で。Kenji 2026-12-22「solar の遷移のしかたを継承して」）。to＝null は地球の中心へ（戻り）
+	type V3 = [number, number, number];
+	let flight: { from: (ms: number) => V3; to: string | null; t0: number; z0: number; z1: number } | null = null;
+	const FLY_MS = 900;
+	const ease = (k: number): number => k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+	const flightK = (): number => flight ? ease(Math.min(1, (performance.now() - flight.t0) / FLY_MS)) : 1;
+	// 今の注視点（β 空間）＝飛行中は途中の点・天体を注視中はその天体・地球の時は地球の中心
+	function pivotNow(ms: number): V3 {
+		const sky = d.solar();
+		if (!sky) return [0, 0, 0];
+		if (flight) {
+			const a = flight.from(ms), b: V3 = flight.to ? sky.worldOf(flight.to, ms) : [0, 0, 0], e = flightK();
+			return [a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e, a[2] + (b[2] - a[2]) * e];
+		}
+		return focus ? sky.worldOf(focus, ms) : [0, 0, 0];
+	}
 	// 全景（太陽系のホーム）の寄り＝海王星の軌道（30 AU）が画面に収まる距離
 	const overviewZoom = (): number => { const fovy = cam.fovy || 50 * Math.PI / 180; return zoomForDist(32 * AU_KM / 6371 / Math.tan(fovy / 2)); };
 	function focusOn(id: string, zTotal?: number, instant = false): void {
@@ -230,17 +246,32 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 		d.setMaxZoom(maxZoomFor(id));
 		if (id !== "sun") sunWide = false;
 		const z1 = Math.min(zTotal ?? arriveZoom(id), maxZoomFor(id));
-		approach = instant ? null : { z0: cam.zoom + (cam.spaceZoom || 0), z1, t0: performance.now() };
-		if (instant) setTotal(z1);
-		fol = d.follow(ms => sky.targetOf(id, ms), { lerp: instant ? 1 : 0.12, stopOnGesture: false });
-		t0 = performance.now();
+		if (instant) { flight = null; setTotal(z1); }
+		else {
+			// 出発点＝今の注視点（飛行の途中なら途中の点を固定の起点にせず、その時の式のまま引き継ぐ）
+			const prev = flight, prevFocus = focus && focus !== id ? focus : null, k0 = flightK();
+			const from: (ms: number) => V3 = prev && k0 < 1
+				? (() => { const a = prev.from, b = prev.to, e0 = k0; return (ms: number): V3 => { const A = a(ms), B: V3 = b ? sky.worldOf(b, ms) : [0, 0, 0]; return [A[0] + (B[0] - A[0]) * e0, A[1] + (B[1] - A[1]) * e0, A[2] + (B[2] - A[2]) * e0]; }; })()
+				: prevFocus ? (ms: number) => sky.worldOf(prevFocus, ms) : () => [0, 0, 0];
+			flight = { from, to: id, t0: performance.now(), z0: cam.zoom + (cam.spaceZoom || 0), z1 };
+		}
+		fol = d.follow(ms => sky.targetAt(pivotNow(ms)), { lerp: 1, stopOnGesture: false });
 		cam.pitch = 0.3;   // 傾き 0＝地球から望遠鏡で見た向き（targetOf）。少し斜めから＝立体に見える
 		infoKey = ""; renderCard(); d.requestDraw();
 	}
 	function release(): void {
 		if (!focus && !returning) return;
-		fol = null; d.unfollow(); approach = null; sunWide = false;
-		focus = null; const sky = d.solar(); if (sky) sky.focus = null;
+		const sky = d.solar();
+		sunWide = false;
+		if (focus && sky && fol) {   // 地球の中心まで同じ飛行で戻ってから、注視点の高さを地表へ戻す
+			const k0 = flightK(), prev = flight, was = focus;
+			const from: (ms: number) => V3 = prev && k0 < 1
+				? (ms: number): V3 => { const A = prev.from(ms), B: V3 = prev.to ? sky.worldOf(prev.to, ms) : [0, 0, 0]; return [A[0] + (B[0] - A[0]) * k0, A[1] + (B[1] - A[1]) * k0, A[2] + (B[2] - A[2]) * k0]; }
+				: (ms: number) => sky.worldOf(was, ms);
+			const zNow = cam.zoom + (cam.spaceZoom || 0);
+			flight = { from, to: null, t0: performance.now(), z0: zNow, z1: Math.min(zNow, SPACE_BASE) };
+		} else { fol = null; d.unfollow(); flight = null; }
+		focus = null; if (sky) sky.focus = null;
 		returning = !!saved;
 		infoKey = ""; renderCard(); d.requestDraw();
 	}
@@ -255,13 +286,16 @@ export function createSolarFocus(d: SolarFocusDeps): SolarFocus {
 		}
 		if (pending && shown && d.solar()) { const p = pending; pending = null; focusOn(p.id, p.z ?? undefined, true); }   // URL の f=・fz=（開いた時・貼り替え）
 		if (focus && d.flying()) release();   // 地図の飛行（検索・ボタン）が来た＝注視をやめて飛行に任せる
-		if (approach) {   // 着くまでの寄り（地球の段は SPACE_BASE まで・その先は spaceZoom）
-			const k = Math.min(1, (performance.now() - approach.t0) / 1500), e = 1 - Math.pow(1 - k, 3);
-			setTotal(approach.z0 + (approach.z1 - approach.z0) * e); d.onMove(); d.requestDraw();
-			if (k >= 1) approach = null;
+		if (flight) {   // 飛行中＝寄りの総量を直線で（距離の対数補間＝/solar/ と同じ）。注視点は follow の的（pivotNow）が同じ k で動く
+			const raw = Math.min(1, (performance.now() - flight.t0) / FLY_MS), e = ease(raw);
+			setTotal(flight.z0 + (flight.z1 - flight.z0) * e); d.onMove(); d.requestDraw();
+			if (raw >= 1) {
+				const back = flight.to === null;
+				flight = null;
+				if (back) { fol = null; d.unfollow(); }   // 地球の中心に着いた＝高さを地表へ戻す（下の returning）
+			}
 		}
-		if (focus && fol && performance.now() - t0 > 1500 && fol.lerp < 1) { fol.lerp = 1; fol.zoom = null; }   // 着いた＝以後は天体にぴったり付いて行く・寄りは人に返す
-		if (returning && saved) {   // 地球へ戻る＝注視点の高さを滑らかに 0 へ
+		if (returning && saved && !flight) {   // 地球へ戻る＝注視点の高さを滑らかに 0 へ
 			const f = d.elev.fixed ?? 0, nf = f * 0.85;
 			if (cam.spaceZoom) cam.spaceZoom = cam.spaceZoom > 0.02 ? cam.spaceZoom * 0.85 : 0;   // 寄りの上乗せも一緒に解く
 			if (Math.abs(nf) > 1e5 || cam.spaceZoom) { d.elev.mode = nf; d.elev.fixed = nf; d.syncCenterAlt(); d.onMove(); d.requestDraw(); }
