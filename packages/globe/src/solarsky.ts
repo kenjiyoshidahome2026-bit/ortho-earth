@@ -312,10 +312,6 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 				}
 			}
 			hits.push({ id: b.id, x: s.x, y: s.y, r: Math.max(trueR, 3 * dpr) });
-			if (b.id === focus && trueR < 12 * dpr) {   // 注視中の天体＝細い輪で囲む（点の大きさの惑星でもどれを見ているか分かる・球が大きく見えたら要らない）
-				ctx.beginPath(); ctx.arc(s.x, s.y, Math.max(trueR, 3 * dpr) + 6 * dpr, 0, 7);
-				ctx.strokeStyle = `rgba(150,180,255,${0.8 * fade})`; ctx.lineWidth = 1.2 * dpr; ctx.stroke();
-			}
 			// 名前：太陽・地球・月=常時／惑星は軌道の開帳と同時（近圏の空に名札を並べない＝実際の夜空の顔）
 			if (trueR < Math.min(W, H) / 4) labels.push({ s, b, r: Math.max(3 * dpr, trueR), a: (isEarth || b.id === home || b.id === "sun" || b.id === "moon") ? 1 : others });   // 寄って画面の 1/4 を越えた天体の名前は引っ込める（/solar/ と同じ）
 		}
@@ -340,7 +336,6 @@ export function createSolarSky({ mapEl, names = null, now: nowOf = () => Date.no
 				ctx.fillStyle = `rgba(${sb.color.map(c => Math.round(150 + c * 105)).join(",")},${0.95 * fade})`; ctx.fill();
 			}
 			hits.push({ id: sb.id, x: s.x, y: s.y, r: Math.max(trueR, 3 * dpr) });
-			if (sb.id === focus && trueR < 12 * dpr) { ctx.beginPath(); ctx.arc(s.x, s.y, Math.max(trueR, 3 * dpr) + 6 * dpr, 0, 7); ctx.strokeStyle = `rgba(150,180,255,${0.8 * fade})`; ctx.lineWidth = 1.2 * dpr; ctx.stroke(); }
 			if (trueR < Math.min(W, H) / 4) labels.push({ s, b: sb as unknown as Body, r: Math.max(3 * dpr, trueR), a: 0.85 });
 		}
 		// 2c) 月の地名（IAU の主な地名 2,023・UI の言語）：月が画面で大きく見えた時だけ（/solar/ と同じ間引き）
