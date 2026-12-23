@@ -19,6 +19,16 @@ The Kawazu-Nanadaru loop bridge (Shizuoka, Japan) in 3D, drawn from an EqualTile
 - Points within 0.5 m of the model lie at a median of 1.9 cm from it (90th percentile 9.3 cm): road 0.9 cm, piers 4.0 cm, footings 15 cm, approach road 0.5 cm. For display, not for inspection or design.
 - Not modelled: light poles, signs, expansion joints, road markings and pier walkways.
 
+## On the EqualTiles map (MLT)
+
+A light version (`--lite`: slab, girders and piers only; no rails, barriers, pipes or ground; piers reach 8 m deeper so that none floats over the map's coarser terrain) goes into the `bridges3d` layer, the same mesh format as the PLATEAU bridges: Norder 12, one feature, 8,774 triangles, 49 KB.
+
+    python3 apps/kawazu/scripts/build-bridge.py apps/kawazu/scripts/bridge-axis.npz - /tmp/lite.glb --lite
+    HPX_AUTHALIC=1 node apps/kawazu/scripts/bridge-mlt.mjs /tmp/lite.glb bake-out/hpx/kawazu-bridge-raw
+    HPX_AUTHALIC=1 node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=bake-out/hpx/kawazu-bridge-raw --out=bake-out/hpx/kawazu-bridge
+
+Lay it over the map with `?lod2=<bundle URL>/` in `apps/unmap-equaltiles`.
+
 ## Data
 
 The bundle is not in git. Put the source tiles (`{z}-{x}-{y}.mlt`, z 15 to 17, from Dorayaki's `dorayaki-kawazu`) in a folder, then:

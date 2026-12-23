@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # 河津七滝ループ橋の 3D モデル（glTF 2.0・.glb・2026-12-23）。静岡県 VIRTUAL SHIZUOKA 2019 の車載（MMS）点群 08OF4060 を測った寸法から部材を組む。
 #   使い方：python3 build-bridge.py <axis.npz> <colors.json か -> <out.glb>（隣に out.json＝錨と一番低い点の標高＝頁が置く時に使う）
+#   --lite＝地図に載せる軽い版（EqualTiles の bridges3d＝bridge-mlt.mjs の元）：手すり・遮音壁・配管・横桁・地面を省き、断面を粗くし、地図の粗い地形から浮かないよう橋脚を 8 m 深く埋める
 #   axis.npz＝中心線（1 m おき・C：平面直角 VIII 系の (138.93883, 34.79174) からの東・北 m と標高、T：向き、cr：横断勾配）。
 #   座標＝錨（138.93883, 34.79174, 標高 0）の東北上（平面直角の北→真北の回転と縮尺を直した後）・m。glTF は Y 上＝(東, 上, −北)。
 #   断面の l＝進行方向（上り）の左が正（環では内側）、h＝その場の中心の路面からの高さ。
 import sys, json, struct, math
 import numpy as np
+LITE = "--lite" in sys.argv; DEEP = 8. if LITE else 0.; SKIP = ("rail", "noise", "drain", "cross", "stringer", "approach_rail", "approach_barrier", "approach_cross", "road_surface", "approach_road", "ground")
 A = np.load(sys.argv[1]); C, T, cr = A["C"], A["T"], A["cr"]; NS = len(C)
 COL = {"road": "6b6b6b", "concrete": "a9a69c", "steel": "5d6f66", "barrier": "b9c4c6", "rail": "8d9492", "pier_steel": "5d6f66", "pier_concrete": "a19d92", "footing": "8f8b80", "ground": "d6d6d0"}
 if sys.argv[2] != "-": COL.update(json.load(open(sys.argv[2])))
@@ -30,6 +32,9 @@ def at(s): i = int(np.clip(math.floor(s), 0, NS - 2)); f = s - i; return C[i] * 
 def place(s, lh):
     c, t = at(s); t = t / np.linalg.norm(t); n = np.array([-t[1], t[0]]); lh = np.asarray(lh, float); return np.c_[c[:2] + lh[:, :1] * n, c[2] + lh[:, 1]]
 def sweep(name, mat, prof, s0, s1, step=2., caps=True, edges=None):   # prof(s) → 閉じた多角形（時計回り＝外が左）
+    if LITE:
+        if name.startswith(SKIP): return
+        step = max(step, 4.); prof = LITEPROF.get(name, prof); edges = None
     S = np.linspace(s0, s1, max(2, int(round((s1 - s0) / step)) + 1)); V = np.array([place(s, prof(s)) for s in S]); m = V.shape[1]
     q = np.asarray(prof(S[0]), float); area = sum(q[i][0] * q[(i + 1) % m][1] - q[(i + 1) % m][0] * q[i][1] for i in range(m))
     G = gl(V); k = len(S)
@@ -72,6 +77,9 @@ lerp = lambda a, b: (lambda s: (1 - mixw(s)) * np.array(a) + mixw(s) * np.array(
 SLAB = lerp([(-5.21, 1.0), (-5.03, 1.0), (-5.03, .54), (-4.69, .54), (-4.69, .27), (4.37, -.257), (4.37, 0), (4.71, 0), (4.71, .457), (4.93, .457), (4.93, -.5), (3.7, -.571), (2.086, -.543), (1.31, -.31), (.36, -.243), (-.07, -.3), (-.76, -.17), (-2.1, -.1), (-2.39, -.17), (-4.03, -.214), (-5.21, 0)],
             [(-4.45, .25), (-4.4, .25), (-4.35, .25), (-3.75, .22), (-3.75, -.05), (3.78, .07), (3.78, .32), (4.0, .33), (4.2, .33), (4.45, .33), (4.45, -.17), (3.15, -.33), (1.4, -.3), (1.0, -.22), (.3, -.2), (0, -.25), (-.5, -.22), (-.95, -.26), (-1.49, -.38), (-3.2, -.4), (-4.45, -.3)])
 END = NS - 1
+LITEPROF = {} if not LITE else {   # 粗い断面（地覆・桁の箱だけ）
+    "deck_slab": lerp([(-5.21, 1.0), (-4.69, 1.0), (-4.69, .27), (4.37, -.257), (4.37, .457), (4.93, .457), (4.93, -.5), (2.1, -.55), (-5.21, -.2)], [(-4.45, .25), (-3.75, .25), (-3.75, -.05), (3.78, .07), (3.78, .33), (4.45, .33), (4.45, -.17), (3.1, -.35), (-4.45, -.35)]),
+    "girder_outer": lerp(box(-4.1, -2.29, -2.243, -.19), box(-3.22, -1.36, -2.45, -.35)), "girder_inner": lerp(box(2.0, 3.79, -2.243, -.5), box(1.4, 3.27, -2.38, -.3))}
 sweep("deck_slab", "concrete", SLAB, 0, END, edges=[i for i in range(21) if i != 4]); sweep("road_surface", "road", SLAB, 0, END, edges=[4], caps=False)
 G1 = lerp([(-4.03, -.21), (-2.39, -.17), (-2.39, -2.2), (-2.29, -2.2), (-2.29, -2.243), (-4.1, -2.243), (-4.1, -2.2), (-4.03, -2.2)], [(-3.12, -.4), (-1.49, -.38), (-1.49, -2.41), (-1.36, -2.41), (-1.36, -2.45), (-3.22, -2.45), (-3.22, -2.41), (-3.12, -2.41)])
 G2 = lerp([(2.086, -.54), (3.7, -.57), (3.7, -2.2), (3.79, -2.2), (3.79, -2.243), (2.0, -2.243), (2.0, -2.2), (2.086, -2.2)], [(1.5, -.3), (3.15, -.33), (3.15, -2.34), (3.27, -2.34), (3.27, -2.38), (1.4, -2.38), (1.4, -2.34), (1.5, -2.34)])
@@ -105,13 +113,13 @@ RING = [dict(s=37.95, up=284.25, base=(192.6, 193.4), so=(-1.31, 1.27), si=(-1.2
         dict(s=243.15, up=None, base=(212.2, 210.2), so=(-1.31, 1.24), si=(-1.28, 1.25))]
 for i, p in enumerate(RING):
     fr = frame(p["s"]); zl = fr[0][2]; zt = at(p["up"])[0][2] if p["up"] else zl; nm = f"pier_{i + 1}"
-    for (a, b), z0, dt, (u0, u1) in ((p.get("lo", LO), p["base"][0], -2.05, p["so"]), (LI, p["base"][1], -2.65, p["si"])):
+    for (a, b), z0, dt, (u0, u1) in ((p.get("lo", LO), p["base"][0] - (0 if p.get("A") else DEEP), -2.05, p["so"]), (LI, p["base"][1] - (0 if p.get("A") else DEEP), -2.65, p["si"])):
         mid = (u0 + u1) / 2; hw = (u1 - u0) / 2
         top = zt + dt
         if p.get("A"):
             zb = zl - 4.85; ap = zb - 3.33; o = lambda z: hw + .2455 * (zb - z); q = lambda z: .26 * (ap - z)
             prism(nm, "pier_steel", fr, [(mid + u, z) for u, z in ((-hw, top), (-hw, zb), (-o(z0), z0), (-q(z0), z0), (0, ap), (q(z0), z0), (o(z0), z0), (hw, zb), (hw, top))], "l", a, b)
-            for sg in (1, -1): m = mid + sg * (o(z0) + q(z0)) / 2; prism(f"footing_{i + 1}", "footing", fr, box(m - 2.1, m + 2.1, z0 - 2.5, z0), "l", a - .8, b + .8)
+            for sg in (1, -1): m = mid + sg * (o(z0) + q(z0)) / 2; prism(f"footing_{i + 1}", "footing", fr, box(m - 2.1, m + 2.1, z0 - 2.5 - DEEP, z0), "l", a - .8, b + .8)
         else: prism(nm, "pier_steel", fr, box(u0, u1, z0, top), "l", a, b)
     for z in ([zl, zt] if p["up"] else [zl]):
         prism(nm, "pier_steel", fr, [(-6.17, z - 2.72), (-6.17, z - 5.7), (-4.8, z - 4.71), (4.45, z - 4.71), (5.81, z - 5.7), (5.81, z - 2.72)], "s", (p["so"][0] + p["si"][0]) / 2, (p["so"][1] + p["si"][1]) / 2)
@@ -123,7 +131,7 @@ for i, (s, zt, zf, zc, zb) in enumerate(((490.3, -3.0, -4.52, -5.0, -18.5), (540
     fr = frame(s); z = at(489 if i == 0 else 540)[0][2]; nm = f"pier_{i + 7}"
     prism(nm, "pier_concrete", fr, [(-4.85, z + zt), (-4.85, z + zc), (-2.55, z + zc), (-1.36, z + zf), (1.32, z + zf), (2.45, z + zc), (4.75, z + zc), (4.75, z + zt)], "s", -1.65, 1.65)
     for a, b in ((-5.05, -2.55), (2.45, 5.0)): prism(nm, "pier_concrete", fr, box(a, b, z + zb, z + zc), "s", -1.25, 1.25)
-    prism(f"footing_{i + 7}", "footing", fr, box(-5.7, 5.7, z + zb - 1.5, z + zb), "s", -1.9, 1.9)
+    prism(f"footing_{i + 7}", "footing", fr, box(-5.7, 5.7, z + zb - 1.5 - DEEP, z + zb), "s", -1.9, 1.9)
 # ---- 南東の取り付け（bridge-approach.npz＝中心線 1 m おき・上りの向き・路面の左右の幅 W）：s 0〜249 は橋（端は図郭の外へ続く）、249〜318 は地面の上の道、318 で環の橋へ
 import os
 HERE = os.path.dirname(os.path.abspath(__file__)); B = np.load(HERE + "/bridge-approach.npz"); RINGAXIS = (C, T, cr, NS); C, T, cr, NS = B["C"], B["T"], B["cr"], len(B["C"]); JOINT, AE = 249, NS - 1
@@ -148,7 +156,7 @@ for i, s in enumerate((40, 76.7, 113.3, 158.7, 204)):   # 支点の位置は航�
     fr = frame(s); z = fr[0][2]; nm = f"approach_pier_{i + 1}"; c, t, n = fr
     prism(nm, "pier_concrete", fr, [(-4.85, z - 2.7), (-4.85, z - 4.7), (-2.55, z - 4.7), (-1.36, z - 4.2), (1.36, z - 4.2), (2.55, z - 4.7), (4.85, z - 4.7), (4.85, z - 2.7)], "s", -1.4, 1.4)
     for a, b in ((-5, -2.55), (2.55, 5)):
-        zb = min(ground(c[:2] + n * l + t * w) for l in (a, b) for w in (-1.5, 1.5)) - .5; prism(nm, "pier_concrete", fr, box(a, b, zb, z - 4.7), "s", -1.2, 1.2)
+        zb = min(ground(c[:2] + n * l + t * w) for l in (a, b) for w in (-1.5, 1.5)) - .5 - DEEP; prism(nm, "pier_concrete", fr, box(a, b, zb, z - 4.7), "s", -1.2, 1.2)
     for l in (-2.35, 2.35): prism(nm, "steel", fr, box(l - .4, l + .4, z - 2.75, z - 2.35), "s", -.4, .4)
 fr = frame(JOINT + .8); c, t, n = fr; prism("approach_abutment", "pier_concrete", fr, box(-5, 5, min(ground(c[:2] + n * l) for l in (-5, 0, 5)) - 2, c[2] - .45), "s", -.8, .8)
 def strip(s):   # 地面の上の道（両端は橋の幅へ寄せる）
@@ -178,6 +186,7 @@ parts.setdefault(("ground_skirt", "ground"), []).extend(sk)
 uz = GR["uz"].astype(float); us = float(GR["ustep"]); UX, UY = np.meshgrid(float(GR["ux0"]) + us * np.arange(uz.shape[1]), float(GR["uy0"]) + us * np.arange(uz.shape[0])); Pu = np.stack([UX, uz, -UY], -1); Nu = np.zeros_like(Pu); Nu[..., 1] = 1
 q = np.isfinite(uz); q = q[:-1, :-1] & q[1:, :-1] & q[:-1, 1:] & q[1:, 1:]; j, i = np.nonzero(q)
 for t3 in (((j, i), (j, i + 1), (j + 1, i + 1)), ((j, i), (j + 1, i + 1), (j + 1, i))): parts.setdefault(("ground_tray", "ground"), []).append((np.stack([Pu[a] for a in t3], 1), np.stack([Nu[a] for a in t3], 1)))
+if LITE: parts = {k: v for k, v in parts.items() if not k[0].startswith("ground")}
 # ---- glb
 mats = sorted({m for _, m in parts}); lin = lambda v: (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4); binb = b""; acc = []; bv = []; meshes = []; nodes = []
 def add(a, ct, ty, tgt, mm=False):
