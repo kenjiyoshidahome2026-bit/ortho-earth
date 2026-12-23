@@ -1,7 +1,7 @@
 // surfels の束の読み手（worker）：番地 → PMTiles の Range → 円盤 → 経緯度（SPEC 3 節の面座標を全部の円盤で厳密に戻す）→ 重心のまわりの東北上（m）＋ECEF への行列。
 import { PMTiles } from "pmtiles";
 import { xyfToLonLat } from "@ortho-earth/core/healpix";
-import { surfelFrames, decodeSurfels, decodeClasses, surfelQuat, FRAME_SURFELS, FRAME_CLASSES } from "@ortho-earth/splat/surfel-block";
+import { surfelFrames, decodeSurfels, decodeClasses, surfelQuat, FRAME_SURFELS, FRAME_CLASSES } from "./surfel-block.ts";
 
 export interface TileJob { seq: number; url: string; face: number; order: number; ix: number; iy: number; trees: boolean; /** 地図が楕円体か（map.ellipsoidOn）＝広がりを本当の m で写す */ ell: boolean }
 export interface TileReply { seq: number; error?: string; /** タイルが無い */ none?: boolean; n?: number; transform?: number[]; positions?: Float32Array; scales?: Float32Array; rotations?: Float32Array; colors?: Uint8Array }

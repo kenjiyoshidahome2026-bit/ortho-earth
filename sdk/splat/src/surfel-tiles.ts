@@ -1,16 +1,16 @@
-// EqualTiles の kind "surfels" の束を、見ている所だけ細かい段で出す（親は子が全部揃うまで残す）。1 タイル＝splat の層 1 枚。
+// EqualTiles の kind "surfels" の束を（2026-12-23 apps/kawazu から・12-24 に /japan/pointcloud と共用で sdk/splat へ）、見ている所だけ細かい段で出す（親は子が全部揃うまで残す）。1 タイル＝splat の層 1 枚。
 import { lonLatToXYF, hpxCorners, nestOf, hpxLatMismatch } from "@ortho-earth/core/healpix";
-import { SURFEL_ENCODING } from "@ortho-earth/splat/surfel-block";
-import type { SplatHandle } from "@ortho-earth/splat";
+import { SURFEL_ENCODING } from "./surfel-block.ts";
+import type { SplatHandle } from "./index.ts";
 import type { GlobeMap } from "@ortho-earth/globe";
 import type { TileJob, TileReply } from "./surfel-worker.ts";
 
 export interface SurfelIndex { kind: string; encoding?: string; lat?: string; ellipsoid?: string; minOrder: number; maxOrder: number; bounds: [number, number, number, number]; attribution: string; faces: { face: number; file: string }[]; /** 細かい段を Norder order の祖先ごとのファイルに分けた束（minOrder 以上の段はそちら・SPEC 7 節） */ parts?: { order: number; minOrder: number; files: { face: number; ix: number; iy: number; file: string }[] } }
 interface Cell { order: number; face: number; ix: number; iy: number }
 interface Entry { cell: Cell; state: "load" | "ready" | "none" | "error"; h: SplatHandle | null; shown: boolean; n: number }
-const FINE_PX = 512;   // 画面でこれより大きく写るタイルは 1 段細かく
+const FINE_PX = 512;   // 既定：画面でこれより大きく写るタイルは 1 段細かく（finePx で替える）
 
-export async function addSurfels(map: GlobeMap, base: string, { trees = true, onChange = () => {} }: { trees?: boolean; onChange?: (s: { shown: number; tiles: number; loading: number; errors: number; orders: number[] }) => void } = {}) {
+export async function addSurfels(map: GlobeMap, base: string, { trees = true, finePx = FINE_PX, onChange = () => {} }: { trees?: boolean; /** 画面でこれより大きく写るタイルは 1 段細かく（px・既定 512） */ finePx?: number; onChange?: (s: { shown: number; tiles: number; loading: number; errors: number; orders: number[] }) => void } = {}) {
 	const r = await fetch(base + "index.json"); if (!r.ok) throw new Error(`index.json: HTTP ${r.status}`);
 	const ix = await r.json() as SurfelIndex;
 	if (ix.kind !== "surfels") throw new Error(`kind is ${JSON.stringify(ix.kind)}, not "surfels"`);
@@ -42,12 +42,12 @@ export async function addSurfels(map: GlobeMap, base: string, { trees = true, on
 		const en: Entry = e = { cell: c, state: "load", h: null, shown: false, n: 0 }; entries.set(k, en); const g = gen, q = ++seq, u = urlOf(c);
 		if (!u) { en.state = "none"; return en; }   // その場所の部分が無い＝点が無い
 		new Promise<TileReply>(res => { wait.set(q, res); worker.postMessage({ seq: q, url: u, face: c.face, order: c.order, ix: c.ix, iy: c.iy, trees, ell: map.ellipsoidOn() } satisfies TileJob); }).then(async t => {
-			if (removed || g !== gen) return;
+			if (removed || g !== gen || entries.get(k) !== en) return;
 			if (t.error) { en.state = "error"; console.error(`[surfels] ${k}`, t.error); }
 			else if (t.none) en.state = "none";
 			else {
 				en.h = map.addData({ n: t.n, positions: t.positions!, scales: t.scales!, rotations: t.rotations!, colors: t.colors!, crs: "local", transform: t.transform! }, { kind: "splat", id: `surfels:${g}:${k}`, altitude: "absolute", depthTest: false }) as unknown as SplatHandle;
-				en.h.setVisible(false); await en.h.ready; if (removed || g !== gen) return; en.n = t.n!; en.state = "ready";
+				en.h.setVisible(false); await en.h.ready; if (removed || g !== gen || entries.get(k) !== en) { en.h.remove(); return; } en.n = t.n!; en.state = "ready";
 			}
 			update();
 		}).catch(x => { if (g === gen) { en.state = "error"; console.error(`[surfels] ${k}`, x); update(); } });
@@ -57,11 +57,11 @@ export async function addSurfels(map: GlobeMap, base: string, { trees = true, on
 	function update(): void {
 		if (removed) return;
 		if (hidden) { for (const e of [...old, ...entries.values()]) if (e.shown) { e.h?.setVisible(false); e.shown = false; } return; }
-		const show = new Set<string>();
+		const show = new Set<string>(), seen = new Set<string>();
 		// 戻り＝この枝を今の絵で埋められるか
 		const walk = (c: Cell): boolean => {
-			const e = load(c), ks = kids(c);
-			if (ks.length && px(c) > FINE_PX && e.state !== "none") {
+			const e = load(c), ks = kids(c); seen.add(keyOf(c));
+			if (ks.length && px(c) > finePx && e.state !== "none") {
 				const mark = new Set(show), done = ks.map(k => { const kc = load(k); return settled(kc) && kc.state !== "error" && walk(k); });
 				if (done.every(Boolean)) return true;
 				show.clear(); for (const k of mark) show.add(k);   // 子が揃うまで親のまま
@@ -71,6 +71,8 @@ export async function addSurfels(map: GlobeMap, base: string, { trees = true, on
 		};
 		for (const c of roots) walk(c);
 		for (const [k, e] of entries) { const on = show.has(k); if (e.h && e.shown !== on) { e.h.setVisible(on); e.shown = on; } }
+		// 今の絵の木に入らなかった（画面から外れた・粗い段に戻った）読み終わりのタイルは手放す＝市全域を見て回っても持つ量が増え続けない（読み中の物は着いた時に捨てる）
+		for (const [k, e] of entries) if (!seen.has(k) && settled(e)) { e.h?.remove(); entries.delete(k); }
 		const a = [...entries.values()], on = a.filter(e => e.shown);
 		if (old.length && !a.some(e => e.state === "load")) { for (const e of old) e.h?.remove(); old = []; }   // 切り替え＝新しい絵が揃ってから前の絵を外す
 		onChange({ shown: on.reduce((s, e) => s + e.n, 0), tiles: on.length, loading: a.filter(e => e.state === "load").length, errors: a.filter(e => e.state === "error").length, orders: [...new Set(on.map(e => e.cell.order))].sort() });

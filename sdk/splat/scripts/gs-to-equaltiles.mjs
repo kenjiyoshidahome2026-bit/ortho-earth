@@ -5,7 +5,7 @@
 //   段：GS の段（glb の名前の末尾 _8・_4・_1・_05＝m）→ Norder（--levels）。一番粗い段からさらに --coarse 段、1 段ずつ粗い段を作る
 //     （タイルを --grid×--grid の升に割り、升の中の円盤をモーメントで 1 つにまとめる＝平均・共分散＋中心のばらつき・色は重み付きの平均・重み＝共分散の跡）。
 //   円盤の形：GS の回転と尺 → ECEF の共分散 → タイルの中心の東北上で固有分解 → 東・南・上の四元数（format.md）。尺は 1 cm 未満を 1 cm に（v6 の尺の刻みは 1 タイル 21 オクターブまで）。
-//   高さ：GS の高さ（copc2gs は LAS の z をそのまま楕円体高として ECEF に置いた）をそのまま z に写す＝読み手（apps/kawazu/surfel-worker.ts）は z を高さとしてそのまま置く。
+//   高さ：GS の高さ（copc2gs は LAS の z をそのまま楕円体高として ECEF に置いた）をそのまま z に写す＝読み手（sdk/splat/src/surfel-worker.ts）は z を高さとしてそのまま置く。
 //   --tiles＝束にせず区画ごとの途中物（tiles.bin・tiles.json）を書く（全域は区画ごとに回して gs-merge-equaltiles.mjs で束ねる）。
 //   不透明度は 1 タイル 1 つ（v6）＝255。分類は持たない（GS に無い）。
 //   大きさに備えて 2 回に分ける：1 回目で glb を読み、円盤を Norder --shard（既定 9）の祖先ごとの一時ファイルへ書く。2 回目で祖先ごとに読んでタイルにする。
@@ -145,7 +145,7 @@ function encodeTile(r, t, order) {
 		const { l, V } = eig3(Cl);
 		if (V[0][0] * (V[1][1] * V[2][2] - V[1][2] * V[2][1]) - V[0][1] * (V[1][0] * V[2][2] - V[1][2] * V[2][0]) + V[0][2] * (V[1][0] * V[2][1] - V[1][1] * V[2][0]) < 0) for (let k = 0; k < 3; k++) V[k][2] = -V[k][2];
 		const [x, y, z, w] = matQuat(V);
-		d.rot[j] = packQuat([-x, y, -z, w]);   // 東北上 → 東・南・上（apps/kawazu/surfel-worker.ts の逆・同じ写像）
+		d.rot[j] = packQuat([-x, y, -z, w]);   // 東北上 → 東・南・上（sdk/splat/src/surfel-worker.ts の逆・同じ写像）
 		for (let k = 0; k < 3; k++) d.s[j * 3 + k] = Math.max(MIN_S, Math.sqrt(Math.max(0, l[k])));
 		d.z[j] = r.h[i];
 		const c6 = k => Math.round(r.rgb[i * 3 + k] * 63 / 255); d.rgb[j] = c6(0) | (c6(1) << 6) | (c6(2) << 12);

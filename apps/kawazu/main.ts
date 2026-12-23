@@ -16,7 +16,7 @@ const ja = (new URLSearchParams(location.search).get("lang") ?? navigator.langua
 interface BridgePut { anchor: [number, number]; base: number; /** 地図の地形を抜く輪（モデルが自分の地面を持つ範囲） */ cut: [number, number][] }
 
 startPage("kawazu", async () => {
-	const [{ default: orthoJapan }, { splatPlugin }, { addSurfels }] = await Promise.all([import("@ortho-earth/regions/app"), import("@ortho-earth/splat"), import("./surfel-tiles.ts")]);
+	const [{ default: orthoJapan }, { splatPlugin }, { addSurfels }] = await Promise.all([import("@ortho-earth/regions/app"), import("@ortho-earth/splat"), import("@ortho-earth/splat/surfel-tiles")]);
 	const map = await orthoJapan({ target: "#map", view: location.hash || `#${HOME.zoom}/${HOME.center[1]}/${HOME.center[0]}/${HOME.pitch}t/${HOME.bearing}r`, chips: false, instruments: ["pos", "scale", "attr"], urlHash: true, persistView: false });
 	map.setMaxZoom(18.3);   // これより寄ると、標高 200 m 前後のこの谷ではカメラが山の中へ入って灰色一面になる
 	dismissBoot();
