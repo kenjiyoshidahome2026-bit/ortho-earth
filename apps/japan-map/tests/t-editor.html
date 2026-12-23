@@ -24,6 +24,8 @@ const initEditor = (m, o = {}) => initEditor0(m, { cloudPanel, table: geoeditTab
 const t = [], ok = (n, c, d) => t.push((c ? "ok:" : "NG:") + n + (!c && d ? "(" + String(d).replace(/\s+/g, "_") + ")" : ""));
 window.addEventListener("error", e => t.push("ERR:" + String(e.message).replace(/\s+/g, "_")));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// 結果が出るまで待つ（最長 ms）＝固定の sleep だと、配布の Mac が重い時に操作の着地より先に判定して落ちる（2026-12-23・altDelete）。判定の中身は変えない
+const until = async (f, ms = 5000) => { const t0 = performance.now(); for (;;) { let v = false; try { v = f(); } catch { /* まだ */ } if (v || performance.now() - t0 > ms) return; await sleep(25); } };
 const C = () => document.getElementById("c");
 const M = () => document.getElementById("map");
 const ev = (x, y, id = 7) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: id, button: 0, pointerType: "mouse" });
@@ -142,12 +144,14 @@ try {
 		ok("insertVertex", m().featureGeoJSON(2, false).geometry.coordinates[0].length === nBefore + 1);
 		C().dispatchEvent(new PointerEvent("pointerdown", { ...ev(mid[0] - 25, mid[1], 5), altKey: true }));
 		M().dispatchEvent(new PointerEvent("pointerup", ev(mid[0] - 25, mid[1], 5)));
-		await sleep(50);
-		ok("altDelete", m().featureGeoJSON(2, false).geometry.coordinates[0].length === nBefore && editor.state.hidden?.has(2));
-		key("z", { metaKey: true }); await sleep(50);
-		ok("altDeleteUndo", m().featureGeoJSON(2, false).geometry.coordinates[0].length === nBefore + 1);
-		key("z", { metaKey: true }); key("z", { metaKey: true }); await sleep(150);   // 移動と挿入も戻す＝以降の試験は元の三角形
-		ok("altDeleteUndoAll", m().featureGeoJSON(2, false).geometry.coordinates[0].length === nBefore);
+		const nC = () => m().featureGeoJSON(2, false)?.geometry.coordinates[0].length;   // C が無い（undo の行き過ぎ）でも例外にしない＝NG として出す
+		await until(() => nC() === nBefore && editor.state.hidden?.has(2));   // 削除が着地してから undo を押す（先に押すと作図まで戻って C が消えていた）
+		ok("altDelete", nC() === nBefore && editor.state.hidden?.has(2), nC());
+		key("z", { metaKey: true }); await until(() => nC() === nBefore + 1);
+		ok("altDeleteUndo", nC() === nBefore + 1, nC());
+		key("z", { metaKey: true }); key("z", { metaKey: true }); await until(() => nC() === nBefore);   // 移動と挿入も戻す＝以降の試験は元の三角形
+		await sleep(150);   // 従来の待ちも残す（戻しの後始末）
+		ok("altDeleteUndoAll", nC() === nBefore, nC());
 	}
 
 	// ---- 選択解除→Cを選択→Delで削除 ----
