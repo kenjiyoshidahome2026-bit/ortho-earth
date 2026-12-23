@@ -6,6 +6,8 @@
 // ⚠基図の束を焼き直して上げたら、この束も同じ直しの一覧から作り直す（升の道が焼き直しの前のままになる）。元の OSM が直っていれば「合う線が 0 本」で止まる＝その直しを一覧から外す
 import fs from "node:fs";
 import path from "node:path";
+import "../../tile-formats/src/node-register.mjs";   // 今の基図は MLT＝解読器を Node で読めるようにして登録する（本体は最初の MLT タイルで読まれる）
+import "../src/tileformats-mlt.ts";
 import { createHpxVtSource } from "../src/healpix-vt-src.ts";
 import { decodeTile, loadTileFormat } from "../src/decode.ts";
 import { encodeHpxVt } from "../src/healpixvt.ts";
