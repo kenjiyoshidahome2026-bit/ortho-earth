@@ -9,8 +9,9 @@ import type { TileXYZ } from "./tile.ts";
 import type { DecodedTile, DecodedGeom, DecodedFeature, TileData } from "./tileformat.ts";
 import { HAB_BIAS, type BuildingsGeom } from "./scene.ts";
 import { ROAD_MESH_LAYER } from "./hpx-road-cover.ts";
-import { TILE_CTL_K } from "./tilelocal.ts";
-import { TREE_LAYER, TREE_ATTRS, TREE_STRIDE, treeTris } from "./trees.ts";
+import { TILE_CTL_K, quantTileLocal } from "./tilelocal.ts";
+import { TREE_LAYER, TREE_ATTRS, TREE_STRIDE } from "./trees.ts";
+import { TREE_TPL, TREE_SH, treeShade } from "./treeshape.ts";
 
 import { worldRadiusM } from "./camera.ts";
 const EARTH_M = (): number => worldRadiusM();   // 単位球スケール換算（球6371000／楕円体a＝camera.js のノブに追随）
@@ -33,19 +34,11 @@ export const meshShade = (base: number, sunT: number): number => 2 + Math.round(
 /** 明るさに足す印＝立体の道（ROAD_MESH_LAYER）の頂点：高さの下限で平らにせず、低い建物の円で沈めない（シェーダは 3 以上 4 未満で見分ける） */
 export const MESH_STAND = 1;
 /** 木（trees.ts）の頂点の印：4 ＋ 足元の引き方（elev：0 elevQ・1 elev1・2 地面のタイル）＋ 種類（0〜3）／4 ＋ 明るさ（0〜1）×0.249。シェーダが 4 以上 7 未満で見分け、種類ごとの緑で塗る（建物の色を使わない）・高さの下限で平らにしない */
-export const treeShade = (kind: number, bright: number, elev = 0): number => 4 + elev + Math.min(3, Math.max(0, kind)) / 4 + Math.min(1, Math.max(0, bright)) * 0.249;
+export { treeShade, expandTrees } from "./treeshape.ts";
 export const meshShadeDecode = (a: number): [number, number] => { const x = (a - 2) * 1024, qb = Math.floor(x + 1e-4), qs = Math.round((x - qb) * 1024); return [qb / 1023, (qs / 1023 - 0.5) * 0.25]; };
 const wallSh = (u: number, v: number, a: number, b: number): number => WALL_EDGE + 2 * (u + 2 * v + 4 * a + 8 * b);
 
 // 木の型（高さ 1・向き 0）と三角形ごとの明るさ（面の向き・南西からの光＝メッシュの建物と同じ式を前もって）
-const TREE_TPL: number[][] = [0, 1].map(k => { const o: number[] = []; treeTris(k, 1, 0, o); return o; });
-const TREE_SH: number[][] = TREE_TPL.map(T => { const o: number[] = []; for (let v = 0; v + 8 < T.length; v += 9) {
-	const ux = T[v + 3] - T[v], uy = T[v + 4] - T[v + 1], uz = T[v + 5] - T[v + 2], wx = T[v + 6] - T[v], wy = T[v + 7] - T[v + 1], wz = T[v + 8] - T[v + 2];
-	const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, n2 = nx * nx + ny * ny + nz * nz, up = Math.abs(nz) / Math.sqrt(n2), hh = nx * nx + ny * ny;
-	const cx = T[v] + T[v + 3] + T[v + 6], cy = T[v + 1] + T[v + 4] + T[v + 7], sign = nx * cx + ny * cy < 0 ? -1 : 1;   // 外向き（幹から離れる向き）にそろえる
-	const lit = WALL + (ROOF - WALL) * up * (sign * nz < 0 ? 0 : 1) + (hh > 0 ? MESH_SUN * (hh / n2) * (-sign * (nx + ny) * Math.SQRT1_2 / Math.sqrt(hh)) : 0);   // 下向きの面は壁より明るくしない・南西を向く面が明るい
-	o.push(Math.min(1, lit / 1.05));
-	} return o; });
 /** style.schema.buildings＝どの層のどの属性が建物の種別と階層を表すか */
 export interface BuildingsSchema { layer: string; levelKey?: string | null; codeKey?: string | null; heightByCode?: Record<string, number> | null; defaultHeight?: number | null;
 	/** 1 棟ごとの高さ（m）の属性の名前（OSM の EqualTiles＝"height"）。在って正の数ならそれ・無ければ heightByCode → defaultHeight */
@@ -174,10 +167,11 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 			}
 		}
 	};
+	const treeFs: DecodedFeature[] = [];
 	for (const L of srcs) { src = L; if (L !== srcs[0]) pjF = proj ? proj.toLonLat(L.extent, 0, 0) : null;
 	for (const f of src.features) {
 		gnd = 0;
-		if (src === treeL) { treeFeature(f); continue; }
+		if (src === treeL) { if (local) treeFs.push(f); else treeFeature(f); continue; }   // タイルの中の座標の時は 1 本 8 B で GPU へ（下の treesOut）
 		if (f.geom?.mesh) { const gm = B.groundKey ? f.props[B.groundKey] : undefined; gnd = typeof gm === "number" && Number.isFinite(gm) ? gm + HAB_BIAS : 0;   // LoD2 のメッシュも棟ごとの地面（ground の列・2026-12-13 Kenji 裁定 A）＝標高の束なしで立つ
 			meshFeature(f.geom as DecodedGeom & { mesh: NonNullable<DecodedGeom["mesh"]> }); continue; }   // 3 次元のメッシュ（PLATEAU LOD2）＝三角形をそのまま
 		if (B.levelKey && f.props[B.levelKey] !== 0) continue;        // 地上レベルのみ（階層の属性は申告側が指名）
@@ -222,8 +216,14 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 		}
 	}
 	}
-	if (!nV) return null;
-	if (local && !(tileLocalFits2(pos, nV, 3) && tileLocalFits2(anchor, nV, 2))) {   // タイルの外へ大きくはみ出す棟＝16 bit に載らない＝このタイルは経緯度の差のまま（本来の写しで）
+	const fits = !local || (tileLocalFits2(pos, nV, 3) && tileLocalFits2(anchor, nV, 2));
+	let treesOut: BuildingsGeom["trees"] = null;
+	if (treeFs.length) {
+		if (fits) treesOut = packTrees(treeFs, J00, J01, J10, J11, EXAG / EARTH_M(), treeL!.extent);
+		else { src = treeL!; gnd = 0; for (const f of treeFs) treeFeature(f); }   // はみ出すタイル＝前の通り三角形へ（下で経緯度の差へ直す）
+	}
+	if (!nV && !treesOut) return null;
+	if (local && !fits) {   // タイルの外へ大きくはみ出す棟＝16 bit に載らない＝このタイルは経緯度の差のまま（本来の写しで）
 		const ex = proj!.toLonLat(4096, ox, oy), t = new Float64Array(2);
 		for (let i = 0; i < nV; i++) { ex(pos[i * 3] * 4096, (1 - pos[i * 3 + 1]) * 4096, t, 0); pos[i * 3] = t[0]; pos[i * 3 + 1] = t[1]; ex(anchor[i * 2] * 4096, (1 - anchor[i * 2 + 1]) * 4096, t, 0); anchor[i * 2] = t[0]; anchor[i * 2 + 1] = t[1]; }
 		return finish(null);
@@ -231,13 +231,37 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 	return finish(local ? ctl : null);
 	function finish(ctlOut: Float32Array | null): BuildingsGeom {
 	const bz = base as Float32Array | null;   // 閉じた関数の中で作る＝TS には見えない
-	const c = ctlOut ? { ctl: ctlOut } : {};
+	const c = ctlOut ? { ctl: ctlOut, ...(treesOut ? { trees: treesOut } : {}) } : {};
 	if (bz) return { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2), base: bz.slice(0, nV), ...c };   // 焼いた地面（groundKey）がある
 	if (nV === cap) return { pos, shade, anchor, ...c };   // ちょうどの大きさで確保した時（メッシュだけの層）は写さない
 	return { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2), ...c };
 	}
 }
 /** 列の先頭 n 組（組の長さ k）の xy が [-1, 3) に収まるか */
+/** 1 本 2 語（8 B）：[タイルの中の座標（quantTileLocal）, 高さ×10（8 bit）| 向き（8 bit）<<8 | 種類（2 bit）<<16 | 色の揺れ（6 bit）<<18 | 足元の引き方（2 bit）<<24]。
+ *  針葉樹（種類 0）を先に並べる（nCon 本）＝描き手は型ごとに 1 回ずつ instance で描く。j＝[(東 m, 北 m) → タイルの中の座標の差 の 2×2, m → 高さの単位]（タイルの中ほどの傾き・1 次） */
+function packTrees(fs: readonly DecodedFeature[], J00: number, J01: number, J10: number, J11: number, ez: number, extent: number): NonNullable<BuildingsGeom["trees"]> {
+	let n = 0;
+	for (const f of fs) { const c = f.geom?.coords, A = f.props[TREE_ATTRS] as Float32Array | undefined; if (c && A) n += Math.min(c.length >> 1, Math.floor(A.length / TREE_STRIDE)); }
+	const w = new Uint32Array(n * 2);
+	let nCon = 0, ic = 0;
+	for (let pass = 0; pass < 2; pass++) for (const f of fs) {
+		const c = f.geom?.coords, A = f.props[TREE_ATTRS] as Float32Array | undefined;
+		if (!c || !A) continue;
+		const nt = Math.min(c.length >> 1, Math.floor(A.length / TREE_STRIDE)), te = Math.min(2, Math.max(0, Math.round(+((f.props.treeElev as number) || 0))));
+		for (let t = 0; t < nt; t++) {
+			const H = A[t * TREE_STRIDE], rot = A[t * TREE_STRIDE + 1], kind = A[t * TREE_STRIDE + 2], tint = A[t * TREE_STRIDE + 3];
+			const k = kind < 0.5 ? 0 : kind < 1.5 ? 1 : 2;
+			if ((k === 0) !== (pass === 0)) continue;
+			const r = ((rot / (Math.PI * 2)) % 1 + 1) % 1;
+			w[ic * 2] = quantTileLocal(c[t * 2] / extent, 1 - c[t * 2 + 1] / extent);
+			w[ic * 2 + 1] = (Math.min(255, Math.max(1, Math.round(H * 10))) | (Math.round(r * 256) & 255) << 8 | k << 16 | Math.min(63, Math.max(0, Math.round(tint * 63))) << 18 | te << 24) >>> 0;
+			ic++; if (k === 0) nCon++;
+		}
+	}
+	const det = J00 * J11 - J01 * J10;
+	return { w, nCon, j: new Float32Array([J11 / det, -J01 / det, -J10 / det, J00 / det, ez]) };
+}
 function tileLocalFits2(a: Float32Array, n: number, k: number): boolean { for (let i = 0; i < n; i++) { const u = a[i * k], w = a[i * k + 1]; if (!(u >= -1 && u < 2.9999) || !(w >= -1 && w < 2.9999)) return false; } return true; }
 
 /** 高い建物とみなす高さ（m・2026-12-18 Kenji「それも高い建物のみ」＝道を描かない奥では高い建物だけ） */
@@ -259,7 +283,7 @@ export function tallFirst(g: BuildingsGeom): BuildingsGeom {
 	for (const pass of [true, false]) for (const [i, j, t] of runs) if (t === pass) {
 		pos.set(P.subarray(i * 3, j * 3), o * 3); shade.set(g.shade.subarray(i, j), o); anchor.set(A.subarray(i * 2, j * 2), o * 2); if (base) base.set(g.base!.subarray(i, j), o); o += j - i;
 	}
-	const c = g.ctl ? { ctl: g.ctl } : {};
+	const c = g.ctl ? { ctl: g.ctl, ...(g.trees ? { trees: g.trees } : {}) } : {};
 	return base ? { pos, shade, anchor, base, tallN: tallV, ...c } : { pos, shade, anchor, tallN: tallV, ...c };
 }
 

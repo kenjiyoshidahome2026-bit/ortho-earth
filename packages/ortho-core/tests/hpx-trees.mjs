@@ -2,7 +2,11 @@
 // 守るもの＝①森の面の中だけに立つ ②同じ番地なら同じ木（読み直しても同じ）・番地が違えば違う ③祖先の面を切り出しても子の範囲だけ ④建物の描き手に載る印（4 以上 5 未満）とシェーダが平らにしない
 // node tests/hpx-trees.mjs
 import { plantTrees, addTrees, TREE_LAYER, TREE_ATTRS, SPACING_M } from "../src/trees.ts";
-import { buildBuildings } from "../src/buildings.ts";
+import { buildBuildings, expandTrees } from "../src/buildings.ts";
+import { healpixGrid, hpxTileProj } from "../src/tilegrid.ts";
+import { hpxTileCtl } from "../src/build.ts";
+import { mdTreeQWgsl } from "../src/gpu/wgsl.ts";
+import { ctlLL } from "../src/tilelocal.ts";
 import { BUILDING_WGSL } from "../src/gpu/wgsl.ts";
 let fails = 0; const ok = (c, m) => { if (!c) { console.error("✗", m); fails++; } else console.log("✓", m); };
 const E = 4096, SIDE = 1592;
@@ -39,5 +43,29 @@ const L = (...f) => ({ extent: E, features: f });
 	const g = buildBuildings({ layers: { [TREE_LAYER]: T }, z: 15, x: 0, y: 0 }, [0, 0], { buildings: { layer: "buildings" } });
 	ok(g && g.shade.every(v => v >= 6 && v < 7) && g.pos.some((v, i) => i % 3 === 2 && v > 0), "建物の描き手に載る（印は 6 以上 7 未満＝足元は地面のタイル・高さがある）");
 	ok(/let tree = a_shade >= 4\.0 && a_shade < 7\.0;/.test(BUILDING_WGSL) && /stand \|\| tree\)/.test(BUILDING_WGSL) && /fn bldBase\(/.test(BUILDING_WGSL), "シェーダは木を平らにせず、種類の緑で塗る");
+}
+{
+	// タイルの中の座標の経路（EqualTiles の本当の描き方）：木は頂点にせず 1 本 8 B（針葉樹が先）・三角形に開くと前と同じ所・同じ高さ
+	const t = { order: 12, npix: 1234567 }, proj = hpxTileProj(t), origin = healpixGrid.origin(t), ctl = hpxTileCtl(proj, origin);
+	const T = plantTrees({ layer: L(poly(sq(0, 0, 1200, 1200))), d: 0, sx: 0, sy: 0 }, 12, t.npix, E, SIDE);
+	const n = T.features[0].geom.coords.length / 2, A = T.features[0].props[TREE_ATTRS];
+	const g = buildBuildings({ layers: { [TREE_LAYER]: T }, z: 15, x: 0, y: 0, proj, ctl }, origin, { buildings: { layer: "buildings" } });
+	ok(g && g.trees && g.trees.w.length === n * 2 && g.shade.length === 0, `タイルの中の座標では 1 本 8 B（${n} 本＝${n * 8} B・頂点は 0）`);
+	let con = 0; for (let i = 0; i < n; i++) if (A[i * 4 + 2] < 0.5) con++;
+	const kinds = Array.from({ length: n }, (_, i) => (g.trees.w[i * 2 + 1] >> 16) & 3);
+	ok(g.trees.nCon === con && kinds.slice(0, con).every(k => k === 0) && kinds.slice(con).every(k => k > 0), `針葉樹（${con} 本）が先`);
+	const e = expandTrees(g), g0 = buildBuildings({ layers: { [TREE_LAYER]: T }, z: 15, x: 0, y: 0 }, origin, { buildings: { layer: "buildings" } });
+	ok(e.shade.length === g0.shade.length && !e.trees, `三角形に開くと前と同じ頂点の数（${e.shade.length}）`);
+	// 木ごとに（足元・天辺の高さ・樹冠の一番外の半径）を前の経路（経緯度の差）と比べる：並びは違う（針葉樹が先）＝足元の近い木どうしで
+	const g1 = buildBuildings({ layers: { [TREE_LAYER]: T }, z: 15, x: 0, y: 0, proj }, origin, { buildings: { layer: "buildings" } });
+	const ky = 111320, kx = ky * Math.cos(origin[1] * Math.PI / 180), R = 6371000;
+	const trees = (G, toM) => { const m = new Map(); for (let i = 0; i < G.shade.length; i++) { const k = G.anchor[i * 2] + "," + G.anchor[i * 2 + 1]; let r = m.get(k); if (!r) m.set(k, r = { a: toM(G.anchor[i * 2], G.anchor[i * 2 + 1]), h: 0, r: 0 }); const p = toM(G.pos[i * 3], G.pos[i * 3 + 1]); r.h = Math.max(r.h, G.pos[i * 3 + 2] * R); r.r = Math.max(r.r, Math.hypot(p[0] - r.a[0], p[1] - r.a[1])); } return [...m.values()]; };
+	const A1 = trees(e, (u, w) => { const o = [0, 0]; ctlLL(ctl, u, w, o); return [o[0] * kx, o[1] * ky]; }), B1 = trees(g1, (x, y) => [x * kx, y * ky]);
+	let worst = 0;
+	for (const t of A1) { let best = null, bd = Infinity; for (const u of B1) { const d = Math.hypot(t.a[0] - u.a[0], t.a[1] - u.a[1]); if (d < bd) { bd = d; best = u; } } worst = Math.max(worst, bd, Math.abs(t.h - best.h), Math.abs(t.r - best.r)); }
+	ok(A1.length === B1.length, `木の数が同じ（${A1.length}）`);
+	ok(worst < 0.6, `前の経路と同じ形（ずれ最大 ${worst.toFixed(2)} m）`);
+	ok(e.shade.every(v => v >= 6 && v < 7), "開いた頂点も木の印（6 以上 7 未満）");
+	ok(/@builtin\(vertex_index\) vi: u32, @location\(0\) a_t0: u32/.test(mdTreeQWgsl(BUILDING_WGSL, "T")), "GPU の木の描き手は型を vertex_index で引く");
 }
 if (fails) { console.error(fails + " FAIL"); process.exit(1); }

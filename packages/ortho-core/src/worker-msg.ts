@@ -64,14 +64,15 @@ export type SceneResponse =
 	| { type: "merged"; slot: string; sig: unknown };   // fallback（CPU 結合）の ack
 
 /** プールの名（単位は要素数＝renderer 側が unit→byte/texel を知る） */
-export type ScenePoolName = "fillV" | "fillI" | "line" | "bldV" | /** 頂点がタイルの中の座標（tilelocal.ts）のタイル＝塗り 8B・線分 6 語・位置の格子（1 単位＝1 枚） */ "fillQ" | "lineQ" | "ctl" | /** 建物（20B） */ "bldQ";
+export type ScenePoolName = "fillV" | "fillI" | "line" | "bldV" | /** 頂点がタイルの中の座標（tilelocal.ts）のタイル＝塗り 8B・線分 6 語・位置の格子（1 単位＝1 枚） */ "fillQ" | "lineQ" | "ctl" | /** 建物（20B） */ "bldQ" | /** 森の木（1 本 8 B・trees.ts） */ "tree";
 /** multi_draw の draw list の 1 束（fill＝offsets・line＝firsts） */
 export interface SceneDrawLayer { kind: "fill" | "line"; li: number; /** 1＝頂点がタイルの中の座標（fillQ・lineQ のプール・origins は 3 値＝[ox, oy, 位置の格子の番号]・WebGPU だけ） */ q?: 1; cj?: number; dash?: number[]; fx?: number[]; pat?: string; pz?: PaintZoom; pt?: number; lt?: LineTex; offsets?: Int32Array<ArrayBuffer>; firsts?: Int32Array<ArrayBuffer>; counts: Int32Array<ArrayBuffer>; origins: Float32Array<ArrayBuffer>; /** 塗りの束ごとの外接 [西, 南, 東, 北]（シーンの原点からの度） */ bbs?: Float32Array<ArrayBuffer> }
-export interface SceneDrawBld { firsts: Int32Array<ArrayBuffer>; counts: Int32Array<ArrayBuffer>; origins: Float32Array<ArrayBuffer>; /** 1＝頂点がタイルの中の座標（bldQ・origins は 3 値） */ q?: 1 }
+export interface SceneDrawBld { firsts: Int32Array<ArrayBuffer>; counts: Int32Array<ArrayBuffer>; origins: Float32Array<ArrayBuffer>; /** 1＝頂点がタイルの中の座標（bldQ・origins は 3 値） */ q?: 1;
+	/** 1＝森の木（tree のプール・firsts／counts は本・型を instance で使い回す・origins は 8 値＝[ox, oy, 位置の格子の番号, m → タイルの中の座標の 2×2, m → 高さの単位]・nCon＝先頭の針葉樹の本数・WebGPU だけ） */ t?: 1; nCon?: Int32Array<ArrayBuffer> }
 /** scene worker → render worker（直結ポート・FIFO＝grow → up → dl の順が崩れない） */
 export type ScenePortMessage =
 	| { type: "grow"; pool: ScenePoolName; units: number }
-	| { type: "up"; key: string; fill?: { base: number; buf: ArrayBuffer }; /** タイルの中の座標のタイル（tilelocal.ts）：塗りの頂点（8B）・線分（6 語）・位置の格子（(K+1)²×2 の f32） */ fillQ?: { base: number; buf: ArrayBuffer }; bldQ?: { base: number; buf: ArrayBuffer }; lineQ?: { base: number; arr: Uint32Array<ArrayBuffer> }; ctl?: { base: number; arr: Float32Array<ArrayBuffer> }; idx?: { base: number; arr: Uint32Array<ArrayBuffer> }; line?: { base: number; arr: Uint32Array<ArrayBuffer> }; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分・トンネルだけ・tunnel.ts） */ lineH?: Float32Array<ArrayBuffer>; bld?: { base: number; arr: Float32Array<ArrayBuffer> }; rows?: [number, string, string[], unknown[], number, number?][] }   // rows＝新しい表の行・色か半幅が変わった行 [通しの行, 層 id, 鍵の名, 組, 焼いた色（RGBA8 の語）, 焼いた線の半幅（表に置ける線幅の層＝段 2b）]（paint 表の (b) 類）
+	| { type: "up"; key: string; fill?: { base: number; buf: ArrayBuffer }; /** タイルの中の座標のタイル（tilelocal.ts）：塗りの頂点（8B）・線分（6 語）・位置の格子（(K+1)²×2 の f32） */ fillQ?: { base: number; buf: ArrayBuffer }; bldQ?: { base: number; buf: ArrayBuffer }; /** 森の木（1 本 8 B・trees.ts） */ tree?: { base: number; buf: ArrayBuffer }; lineQ?: { base: number; arr: Uint32Array<ArrayBuffer> }; ctl?: { base: number; arr: Float32Array<ArrayBuffer> }; idx?: { base: number; arr: Uint32Array<ArrayBuffer> }; line?: { base: number; arr: Uint32Array<ArrayBuffer> }; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分・トンネルだけ・tunnel.ts） */ lineH?: Float32Array<ArrayBuffer>; bld?: { base: number; arr: Float32Array<ArrayBuffer> }; rows?: [number, string, string[], unknown[], number, number?][] }   // rows＝新しい表の行・色か半幅が変わった行 [通しの行, 層 id, 鍵の名, 組, 焼いた色（RGBA8 の語）, 焼いた線の半幅（表に置ける線幅の層＝段 2b）]（paint 表の (b) 類）
 	| { type: "dl"; slot: string; sig: unknown; origin: number[]; layers: SceneDrawLayer[]; bld: SceneDrawBld[] | null }
 	| { type: "scene"; slot: string; scene: MergedScene }
 	| { type: "relayCtl"; msg: unknown };

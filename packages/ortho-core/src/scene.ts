@@ -3,6 +3,7 @@
 // geomOf(key) → { ops, buildings } | null（geometry の供給元。cache でも worker の Map でも）。
 
 import { ctlLLArray, ctlLL } from "./tilelocal.ts";
+import { expandTrees } from "./treeshape.ts";
 import type { PaintZoom } from "./paintzoom.ts";
 
 /** 塗りの op（build.ts が作る・タイル単体は idx が Uint16・結合後は Uint32） */
@@ -36,7 +37,9 @@ export type DrawOp = FillOp | LineOp;
 /** 建物の押し出し（buildings.ts）＝xyz（z＝高さ m）・面の陰影・足元の xy */
 export interface BuildingsGeom { pos: Float32Array; shade: Float32Array; anchor: Float32Array; /** 頂点ごとの焼いた足元の高さ（m＋HAB_BIAS・0＝焼いていない＝描く側が基準点の標高を引く）。タイル単位の地面と同じ面から（hpxbuild.ts）。WebGPU の描き手だけが読む */ base?: Float32Array | null;
 	/** 先頭から何頂点が高い建物か（buildings.ts tallFirst・並べ替え済み）。無い＝全部を高い建物として扱う */ tallN?: number;
-	/** 在れば pos の xy と anchor はタイルの中の座標（tilelocal.ts の位置の格子・GPU が経緯度へ直す） */ ctl?: Float32Array }
+	/** 在れば pos の xy と anchor はタイルの中の座標（tilelocal.ts の位置の格子・GPU が経緯度へ直す） */ ctl?: Float32Array;
+	/** 森の木（trees.ts）を 1 本 8 B で（buildings.ts の packTrees・ctl と一緒にだけ在る）。描き手が木の型を instance で使い回す＝頂点にしない。w＝2 語/本・針葉樹が先の nCon 本・j＝(m → タイルの中の座標の差) の 2×2 と m → 高さの単位 */
+	trees?: { w: Uint32Array; nCon: number; j: Float32Array } | null }
 /** geomOf(key) が返すタイルの幾何 */
 export interface TileGeom { ops?: DrawOp[] | null; buildings?: BuildingsGeom | null }
 /** order の 1 件＝タイル鍵と、その ops の原点（経緯度） */
@@ -70,6 +73,8 @@ interface SizeEntry { kind: "fill" | "line"; fillN: number; idxN: number; lineN:
 interface FillAcc { kind: "fill"; li: number; pos: Float32Array; col: Uint8Array; idx: Uint32Array; fx?: number[]; pat?: string; pz?: PaintZoom; pi: number; ci: number; ii: number }
 interface LineAcc { kind: "line"; li: number; P1: Float32Array; P2: Float32Array; col: Uint8Array; half: Float32Array; off: Float32Array | null; hab: Float32Array | null; jf: Uint8Array | null; cj: number; dist: Float32Array | null; dash?: number[]; dz?: number; fx?: number[]; pz?: PaintZoom; lt?: LineTex; pi: number; ci: number; hi: number }
 
+const treeVerts = new WeakMap<BuildingsGeom, BuildingsGeom>();
+const bldOf = (b: BuildingsGeom): BuildingsGeom => { if (!b.trees) return b; let e = treeVerts.get(b); if (!e) treeVerts.set(b, e = expandTrees(b)); return e; };
 export function mergeTiles(order: readonly MergeOrderItem[], geomOf: (key: string) => TileGeom | null | undefined, opts: MergeOptions = {}): MergedScene {
 	if (!order.length) return { origin: [0, 0], layers: [], buildings: null };
 	const origin = opts.origin || order[0].origin;
@@ -130,14 +135,15 @@ export function mergeTiles(order: readonly MergeOrderItem[], geomOf: (key: strin
 	// 建物：全タイルから結合。xy を原点へ再ベース、z(高さ)はそのまま。
 	let bN = 0;
 	const bVerts = (b: BuildingsGeom, tall?: boolean): number => tall && b.tallN != null ? b.tallN : b.shade.length;   // tall＝先頭の高い建物の頂点だけ
-	for (const { key, bld, tall } of order) { if (bld === "no") continue; const g = geomOf(key); if (g && g.buildings) bN += bVerts(g.buildings, tall) * 3; }   // "no"＝建物は親が持つ（keepFine の子孫代打）
+	for (const { key, bld, tall } of order) { if (bld === "no") continue; const g = geomOf(key); if (g && g.buildings) bN += bVerts(bldOf(g.buildings), tall) * 3; }   // "no"＝建物は親が持つ（keepFine の子孫代打）
 	let buildings: BuildingsGeom | null = null;
 	if (bN) {
 		const pos = new Float32Array(bN), shade = new Float32Array(bN / 3), anchor = new Float32Array(bN / 3 * 2);
 		let pi = 0, si = 0, ai = 0, base: Float32Array | null = null;   // base＝焼いた足元の高さ（持つタイルが 1 枚でもあれば・持たないタイルの分は 0）
 		for (const { key, origin: to, bld, tall } of order) {
 			if (bld === "no") continue;
-			const g = geomOf(key); if (!g || !g.buildings) continue;
+			const g0 = geomOf(key); if (!g0 || !g0.buildings) continue;
+			const g = { buildings: bldOf(g0.buildings) };   // 1 本 8 B の木は三角形にして結合（CPU で結合する経路＝instance で描けない）
 			const nv = bVerts(g.buildings, tall); if (!nv) continue;
 			const ox = to[0] - origin[0], oy = to[1] - origin[1], bp = g.buildings.pos, ba = g.buildings.anchor;
 			const C = g.buildings.ctl, t = [0, 0];   // タイルの中の座標（tilelocal.ts）は位置の格子で経緯度の差へ
@@ -168,7 +174,7 @@ export function opBuffers(ops: readonly DrawOp[], buildings?: BuildingsGeom | nu
 		else { bufs.push(op.P1.buffer, op.P2.buffer, op.col.buffer, op.half.buffer); if (op.off) bufs.push(op.off.buffer); if (op.hab) bufs.push(op.hab.buffer); if (op.jf) bufs.push(op.jf.buffer); if (op.dist) bufs.push(op.dist.buffer); }
 		if (op.pt) { bufs.push(op.pt.rid.buffer, op.pt.cols.buffer); if (op.pt.hw) bufs.push(op.pt.hw.buffer); }
 	}
-	if (buildings) { bufs.push(buildings.pos.buffer, buildings.shade.buffer, buildings.anchor.buffer); if (buildings.base) bufs.push(buildings.base.buffer); if (buildings.ctl && !bufs.includes(buildings.ctl.buffer)) bufs.push(buildings.ctl.buffer); }
+	if (buildings) { bufs.push(buildings.pos.buffer, buildings.shade.buffer, buildings.anchor.buffer); if (buildings.base) bufs.push(buildings.base.buffer); if (buildings.ctl && !bufs.includes(buildings.ctl.buffer)) bufs.push(buildings.ctl.buffer); if (buildings.trees) bufs.push(buildings.trees.w.buffer, buildings.trees.j.buffer); }
 	return bufs;
 }
 

@@ -6,7 +6,8 @@
 //   を組むだけ＝CPU memcpy もフルシーンの GPU 再アップロードも無い。プール配置（アロケータ）の権限はここ：
 //   renderer には grow（成長）/ up（タイルブロック転送）/ dl（draw list）を順に流すだけ（FIFO＝dl が up を追い越さない）。
 // - fallback（WEBGL_multi_draw 非対応 or ?nomd=1）：従来どおり mergeTiles で結合した scene を送る。
-import { mergeTiles, coveredTiles, seaFbReal, opBuffers, chopDash, bldAnchorBaked } from "../scene.ts";   // index直引きはworker循環になる（tileworker側コメント参照）
+import { mergeTiles, coveredTiles, seaFbReal, opBuffers, chopDash, bldAnchorBaked } from "../scene.ts";
+import { expandTrees } from "../treeshape.ts";   // index直引きはworker循環になる（tileworker側コメント参照）
 import { PT_MAX_ROWS } from "../painttable.ts";
 import { quantTileLocal, ctlBBox, ctlLLArray } from "../tilelocal.ts";
 import type { LineTex, MergedScene, PtOp, TileGeom } from "../scene.ts";
@@ -20,7 +21,8 @@ interface Pool { name: ScenePoolName; cap: number; used: number; free: Block[] }
 type Sub = { li: number; kind: "fill"; idxOff: number; idxN: number; fx?: number[]; pat?: string; pz?: PaintZoom; pt?: number; /** 外接 [西, 南, 東, 北]（タイルの原点からの度）＝地面のタイルの絵へ焼く時に掛からない束を外す */ bb: number[] } | { li: number; kind: "line"; segOff: number; segN: number; cj: number; dash?: number[]; fx?: number[]; pz?: PaintZoom; pt?: number; lt?: LineTex };   // lt＝line-gradient の見本（G-3）   // pt＝表を読む（1＝色・2＝色と線の半幅＝段 2b）
 /** GPU 常駐タイルのレコード */
 /** q＝頂点がタイルの中の座標（tilelocal.ts）のタイル＝塗りは fillQ（8B）・線は lineQ（24B）・位置の格子は ctl（1 枚＝1 単位）へ（fv・ls は空） */
-interface Rec { key: string; fv: Block; fi: Block; ls: Block; bv: Block; q: boolean; /** 建物の頂点がタイルの中の座標（bldQ のプール・20B） */ bq: boolean; ct: Block; subs: Sub[]; rows?: Uint32Array[]; /** 先頭の高い建物の頂点数（BuildingsGeom.tallN・幾何は上げた後に手放す＝ここに写す） */ tallN?: number }   // rows＝参照する表の通しの行（paint 表の (b) 類・解放で数を減らす）
+interface Rec { key: string; fv: Block; fi: Block; ls: Block; bv: Block; q: boolean; /** 建物の頂点がタイルの中の座標（bldQ のプール・20B） */ bq: boolean; ct: Block; subs: Sub[]; rows?: Uint32Array[]; /** 先頭の高い建物の頂点数（BuildingsGeom.tallN・幾何は上げた後に手放す＝ここに写す） */ tallN?: number;
+	/** 森の木（1 本 8 B・tree のプール）・針葉樹の本数・m → タイルの中の座標の 2×2 と高さの単位（BuildingsGeom.trees） */ tr: Block; trCon: number; trJ: Float32Array | null }   // rows＝参照する表の通しの行（paint 表の (b) 類・解放で数を減らす）
 interface MD { maxDraws: number; pools: Record<ScenePoolName, Pool>; res: Map<string, Rec>; lastRef: Record<string, Set<Rec>>; pendingFree: Rec[] }
 type MergeRequest = Extract<SceneRequest, { type: "merge" }>;
 type UpMessage = Extract<ScenePortMessage, { type: "up" }>;
@@ -112,11 +114,11 @@ let failNext = false;
 // draw list がまだ参照し得る間は pendingFree に留め、次の composition 後に解放する
 // ＝「表示中シーンの足元を掘る」ゴミ描画を構造的に防ぐ（merge ack 設計と同族の教訓）。
 let md: MD | null = null;
-const POOL_FLOOR: Record<ScenePoolName, number> = { fillV: 1 << 17, fillI: 1 << 18, line: 1 << 16, bldV: 1 << 15, fillQ: 1 << 17, lineQ: 1 << 16, ctl: 256, bldQ: 1 << 15 };   // 初期成長の下限（頂点/index/線分/建物頂点）
+const POOL_FLOOR: Record<ScenePoolName, number> = { fillV: 1 << 17, fillI: 1 << 18, line: 1 << 16, bldV: 1 << 15, fillQ: 1 << 17, lineQ: 1 << 16, ctl: 256, bldQ: 1 << 15, tree: 1 << 15 };   // 初期成長の下限（頂点/index/線分/建物頂点）
 function createMD(maxDraws: number): MD {
 	return {
 		maxDraws,
-		pools: { fillV: mkPool("fillV"), fillI: mkPool("fillI"), line: mkPool("line"), bldV: mkPool("bldV"), fillQ: mkPool("fillQ"), lineQ: mkPool("lineQ"), ctl: mkPool("ctl"), bldQ: mkPool("bldQ") },
+		pools: { fillV: mkPool("fillV"), fillI: mkPool("fillI"), line: mkPool("line"), bldV: mkPool("bldV"), fillQ: mkPool("fillQ"), lineQ: mkPool("lineQ"), ctl: mkPool("ctl"), bldQ: mkPool("bldQ"), tree: mkPool("tree") },
 		res: new Map(), lastRef: {}, pendingFree: [],
 	};
 }
@@ -165,6 +167,7 @@ function freeRec(rec: Rec): void {
 	prelease(rec.q ? md_.pools.lineQ : md_.pools.line, rec.ls.off, rec.ls.n);
 	prelease(md_.pools.ctl, rec.ct.off, rec.ct.n);
 	prelease(rec.bq ? md_.pools.bldQ : md_.pools.bldV, rec.bv.off, rec.bv.n);
+	prelease(md_.pools.tree, rec.tr.off, rec.tr.n);
 }
 const recReferenced = (rec: Rec): boolean => Object.values(md!.lastRef).some(s => s.has(rec));
 function sweepPendingFree(): void {
@@ -195,9 +198,10 @@ function ensureUploaded(key: string, origin: ArrayLike<number>): Rec | null {
 	}   // 破線を読めない md（WebGPU）＝刻んだ片で常駐（origin は緯度の尺だけ＝タイル原点で足りる）
 	let fv = 0, fi = 0, ls = 0;
 	for (const op of g.ops) { if (op.kind === "fill") { fv += op.pos.length >> 1; fi += op.idx.length; } else ls += op.half.length; }
-	const bv = g.buildings ? g.buildings.pos.length / 3 : 0;
-	const opCtl = g.ops.find(op => op.ctl)?.ctl ?? null, q = !!opCtl, bq = !!(bv && g.buildings!.ctl), ctl = opCtl ?? (bq ? g.buildings!.ctl! : null);   // 基図と建物の格子は同じタイルの同じ値（tilepayload.ts）   // タイルの中の座標（tilelocal.ts）＝同じタイルの op は全部（build.ts が全部に添える）
-	rec = { key, fv: alloc2(q ? md_.pools.fillQ : md_.pools.fillV, fv), fi: alloc2(md_.pools.fillI, fi), ls: alloc2(q ? md_.pools.lineQ : md_.pools.line, ls), bv: alloc2(bq ? md_.pools.bldQ : md_.pools.bldV, bv), q, bq, ct: alloc2(md_.pools.ctl, ctl ? 1 : 0), subs: [], ...(g.buildings?.tallN != null ? { tallN: g.buildings.tallN } : {}) };
+	if (g.buildings?.trees && !bldBase) g.buildings = expandTrees(g.buildings);   // instance で木の型を使い回せない描き手（WebGL）＝三角形にして建物の頂点へ
+	const bv = g.buildings ? g.buildings.pos.length / 3 : 0, trees = g.buildings?.ctl ? g.buildings.trees ?? null : null, nt = trees ? trees.w.length >> 1 : 0;
+	const opCtl = g.ops.find(op => op.ctl)?.ctl ?? null, q = !!opCtl, bq = !!(bv && g.buildings!.ctl), ctl = opCtl ?? (bq || nt ? g.buildings!.ctl! : null);   // 基図と建物の格子は同じタイルの同じ値（tilepayload.ts）   // タイルの中の座標（tilelocal.ts）＝同じタイルの op は全部（build.ts が全部に添える）
+	rec = { key, fv: alloc2(q ? md_.pools.fillQ : md_.pools.fillV, fv), fi: alloc2(md_.pools.fillI, fi), ls: alloc2(q ? md_.pools.lineQ : md_.pools.line, ls), bv: alloc2(bq ? md_.pools.bldQ : md_.pools.bldV, bv), q, bq, ct: alloc2(md_.pools.ctl, ctl ? 1 : 0), tr: alloc2(md_.pools.tree, nt), trCon: trees ? trees.nCon : 0, trJ: trees ? trees.j : null, subs: [], ...(g.buildings?.tallN != null ? { tallN: g.buildings.tallN } : {}) };
 	const up: UpMessage = { type: "up", key }, transfer: Transferable[] = [];   // key は診断用（renderer は使わない）
 	const rows: PtRowMsg[] = [];   // 新しい表の行・色が変わった行（paint 表の (b) 類）
 	const ptOf = (op: { id?: string; pt?: PtOp }): Uint32Array | null => { const gr = ptOn && op.pt && op.id ? ptGlobal(op.id, op.pt, rows) : null; if (gr) (rec!.rows ??= []).push(gr); return gr; };   // 参照する行を数える（解放で減らす）
@@ -292,6 +296,7 @@ function ensureUploaded(key: string, origin: ArrayLike<number>): Rec | null {
 		up.bld = { base: rec.bv.off, arr };
 		transfer.push(arr.buffer);
 	}
+	if (nt) { const w = trees!.w.slice(); up.tree = { base: rec.tr.off, buf: w.buffer }; transfer.push(w.buffer); }   // 1 本 8 B＝[タイルの中の座標, 高さ・向き・種類・色・足元]（trees.ts）
 	if (rows.length) up.rows = rows;   // 同じ荷＝表の行は塊より先に描き手へ（FIFO）
 	if (transfer.length) renderPort!.postMessage(up satisfies ScenePortMessage, transfer);
 	md_.res.set(key, rec);
@@ -310,7 +315,7 @@ function composeMD(m: MergeRequest): { origin: number[]; layers: SceneDrawLayer[
 	const origin = m.origin || (m.order.length ? m.order[0].origin : [0, 0]);
 	const hidden = m.hidden ? new Set(m.hidden) : null;
 	const lineOff = coveredTiles(m.order);   // 下敷きタイル（blanket/祖先fallback）＝線を伏せる（mergeTiles と同じゲート）
-	const byLi = new Map<number, { kind: "fill" | "line"; q: boolean; items: number[][]; cj?: number; dash?: number[]; fx?: number[]; pat?: string; pz?: PaintZoom; lt?: LineTex }>(), bldItems: number[][] = [], bldItemsQ: number[][] = [], refs = new Set<Rec>();
+	const byLi = new Map<number, { kind: "fill" | "line"; q: boolean; items: number[][]; cj?: number; dash?: number[]; fx?: number[]; pat?: string; pz?: PaintZoom; lt?: LineTex }>(), bldItems: number[][] = [], bldItemsQ: number[][] = [], treeItems: Rec[] = [], treeOrg: number[][] = [], refs = new Set<Rec>();
 	for (const o of m.order) {
 		const rec = ensureUploaded(o.key, o.origin);
 		if (!rec) continue;
@@ -333,6 +338,7 @@ function composeMD(m: MergeRequest): { origin: number[]; layers: SceneDrawLayer[
 		}
 		const bn = o.tall ? rec.tallN ?? rec.bv.n : rec.bv.n;   // tall＝並べ替えてある先頭の高い建物だけ（buildings.ts tallFirst）
 		if (bn && o.bld !== "no") (rec.bq ? bldItemsQ : bldItems).push([rec.bv.off, bn, ox, oy, 0, 0, 0, 0, 0, rec.ct.off]);   // 10 番目＝位置の格子の番号（bq の束だけが読む）
+		if (rec.tr.n && rec.trJ && o.bld !== "no" && !o.tall) { treeItems.push(rec); treeOrg.push([ox, oy]); }   // 木は低い＝奥の「高い建物だけ」のタイルでは描かない
 	}
 	const pack = (items: number[][], kind: Packed["kind"], li?: number, cj?: number, dash?: number[], fx?: number[], pat?: string, pz?: PaintZoom, lt?: LineTex, q = false): Packed[] => {
 		const out: Packed[] = [];
@@ -351,13 +357,18 @@ function composeMD(m: MergeRequest): { origin: number[]; layers: SceneDrawLayer[
 	for (const bk of [...byLi.keys()].sort((a, b) => a - b)) { const e = byLi.get(bk)!; layers.push(...(pack(e.items, e.kind, bk >> 1, e.cj, e.dash, e.fx, e.pat, e.pz, e.lt, e.q).map(x => e.q ? { ...x, q: 1 } : x)) as SceneDrawLayer[]); }   // 鍵＝li×2＋q
 	const bldAll = [...(bldItems.length ? pack(bldItems, "bld").map(({ firsts, offsets, counts, origins }) => ({ firsts: (firsts || offsets)!, counts, origins })) : []),
 		...(bldItemsQ.length ? pack(bldItemsQ, "bld", undefined, undefined, undefined, undefined, undefined, undefined, undefined, true).map(({ firsts, offsets, counts, origins }) => ({ firsts: (firsts || offsets)!, counts, origins, q: 1 as const })) : [])];   // q＝頂点がタイルの中の座標（origins は 3 値）
+	for (let c = 0; c < treeItems.length; c += md!.maxDraws) {   // 森の木＝タイルごとに型を instance で 2 回（針葉樹・広葉樹）。origins は 8 値/タイル＝[ox, oy, 位置の格子の番号, m → タイルの中の座標の 2×2, m → 高さの単位]
+		const n = Math.min(md!.maxDraws, treeItems.length - c), firsts = new Int32Array(n), counts = new Int32Array(n), nCon = new Int32Array(n), origins = new Float32Array(n * 8);
+		for (let j = 0; j < n; j++) { const r = treeItems[c + j], J = r.trJ!; firsts[j] = r.tr.off; counts[j] = r.tr.n; nCon[j] = r.trCon; origins.set([treeOrg[c + j][0], treeOrg[c + j][1], r.ct.off, J[0], J[1], J[2], J[3], J[4]], j * 8); }
+		bldAll.push({ firsts, counts, origins, q: 1, t: 1, nCon });
+	}
 	const bld = bldAll.length ? bldAll : null;
 	return { origin, layers, bld, refs };
 }
 function collectDlBuffers(dl: { layers: SceneDrawLayer[]; bld: SceneDrawBld[] | null }): ArrayBuffer[] {
 	const bufs: ArrayBuffer[] = [];
 	for (const L of dl.layers) { bufs.push(L.counts.buffer, (L.offsets || L.firsts)!.buffer, L.origins.buffer); if (L.bbs) bufs.push(L.bbs.buffer); }
-	if (dl.bld) for (const e of dl.bld) bufs.push(e.counts.buffer, e.firsts.buffer, e.origins.buffer);
+	if (dl.bld) for (const e of dl.bld) { bufs.push(e.counts.buffer, e.firsts.buffer, e.origins.buffer); if (e.nCon) bufs.push(e.nCon.buffer); }
 	return bufs;
 }
 

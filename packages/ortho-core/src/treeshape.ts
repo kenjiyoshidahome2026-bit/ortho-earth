@@ -1,0 +1,60 @@
+// 木の型（trees.ts の森の木）：形・陰影・1 本 8 B の木を三角形へ。依存なし＝描き手（wgsl.ts）も読む
+import type { BuildingsGeom } from "./scene.ts";
+
+/** 木の形（足元からの m・R＝1 で正規化しない実寸は高さ H から）：三角形の頂点 (x, y, z) の列。種類 0＝6 角の円錐（6 三角形・底なし）・1/2＝6 角の双角錐の樹冠（12 三角形） */
+export const TREE_SIDES = 6;
+export function treeTris(kind: number, H: number, rot: number, out: number[]): void {
+	out.length = 0;
+	const ring = (r: number, zz: number, s: number): [number, number, number] => { const a = rot + s / TREE_SIDES * Math.PI * 2; return [Math.cos(a) * r, Math.sin(a) * r, zz]; };
+	if (kind < 0.5) {
+		const R = H * 0.2, top: [number, number, number] = [0, 0, H];
+		for (let s = 0; s < TREE_SIDES; s++) out.push(...ring(R, H * 0.1, s), ...ring(R, H * 0.1, s + 1), ...top);
+		return;
+	}
+	const R = H * 0.38, lo: [number, number, number] = [0, 0, H * 0.2], hi: [number, number, number] = [0, 0, H];
+	for (let s = 0; s < TREE_SIDES; s++) { const a = ring(R, H * 0.55, s), b = ring(R, H * 0.55, s + 1); out.push(...lo, ...b, ...a, ...a, ...b, ...hi); }
+}
+
+const ROOF = 1.0, WALL = 0.76, MESH_SUN = 0.12;   // buildings.ts と同じ（屋根・壁・南西の光の幅）
+/** 木の頂点の印：4 ＋ 足元の引き方（elev：0 elevQ・1 elev1・2 地面のタイル）＋ 種類（0〜3）／4 ＋ 明るさ（0〜1）×0.249。シェーダが 4 以上 7 未満で見分け、種類ごとの緑で塗る */
+export const treeShade = (kind: number, bright: number, elev = 0): number => 4 + elev + Math.min(3, Math.max(0, kind)) / 4 + Math.min(1, Math.max(0, bright)) * 0.249;
+/** 型（高さ 1・向き 0）の頂点（m・東・北・上）と三角形ごとの明るさ（外向きの法線・南西の光） */
+export const TREE_TPL: number[][] = [0, 1].map(k => { const o: number[] = []; treeTris(k, 1, 0, o); return o; });
+export const TREE_SH: number[][] = TREE_TPL.map(T => { const o: number[] = []; for (let v = 0; v + 8 < T.length; v += 9) {
+	const ux = T[v + 3] - T[v], uy = T[v + 4] - T[v + 1], uz = T[v + 5] - T[v + 2], wx = T[v + 6] - T[v], wy = T[v + 7] - T[v + 1], wz = T[v + 8] - T[v + 2];
+	const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, n2 = nx * nx + ny * ny + nz * nz, up = Math.abs(nz) / Math.sqrt(n2), hh = nx * nx + ny * ny;
+	const cx = T[v] + T[v + 3] + T[v + 6], cy = T[v + 1] + T[v + 4] + T[v + 7], sign = nx * cx + ny * cy < 0 ? -1 : 1;   // 外向き（幹から離れる向き）にそろえる
+	const lit = WALL + (ROOF - WALL) * up * (sign * nz < 0 ? 0 : 1) + (hh > 0 ? MESH_SUN * (hh / n2) * (-sign * (nx + ny) * Math.SQRT1_2 / Math.sqrt(hh)) : 0);   // 下向きの面は壁より明るくしない・南西を向く面が明るい
+	o.push(Math.min(1, lit / 1.05));
+	} return o; });
+/** 1 本 8 B の木（BuildingsGeom.trees）を三角形の頂点へ（instance で描けない描き手＝WebGL・CPU で結合する経路の分）。足元＝木の点・陰影は treeShade。trees は外す */
+export function expandTrees(g: BuildingsGeom): BuildingsGeom {
+	const T = g.trees; if (!T || !g.ctl) return g;
+	const n = T.w.length >> 1, j = T.j; let add = 0;
+	for (let i = 0; i < n; i++) add += TREE_TPL[((T.w[i * 2 + 1] >> 16) & 3) ? 1 : 0].length / 3;
+	const n0 = g.shade.length, pos = new Float32Array((n0 + add) * 3), shade = new Float32Array(n0 + add), anchor = new Float32Array((n0 + add) * 2), base = g.base ? new Float32Array(n0 + add) : null;
+	pos.set(g.pos.subarray(0, n0 * 3)); shade.set(g.shade.subarray(0, n0)); anchor.set(g.anchor.subarray(0, n0 * 2)); if (base) base.set(g.base!.subarray(0, n0));
+	let v = n0;
+	for (let i = 0; i < n; i++) {
+		const q = T.w[i * 2], a = T.w[i * 2 + 1], ax = (q & 0xffff) / 16384 - 1, ay = (q >>> 16) / 16384 - 1;
+		const H = (a & 255) / 10, rot = ((a >> 8) & 255) / 256 * Math.PI * 2, k = (a >> 16) & 3, tint = ((a >> 18) & 63) / 63, te = (a >> 24) & 3;
+		const P = TREE_TPL[k ? 1 : 0], S = TREE_SH[k ? 1 : 0], cr = Math.cos(rot) * H, sr = Math.sin(rot) * H;
+		for (let t = 0, q3 = 0; t < P.length; t += 3, q3++) {
+			const ex = P[t] * cr - P[t + 1] * sr, ny = P[t] * sr + P[t + 1] * cr;
+			pos[v * 3] = ax + j[0] * ex + j[1] * ny; pos[v * 3 + 1] = ay + j[2] * ex + j[3] * ny; pos[v * 3 + 2] = P[t + 2] * H * j[4];
+			shade[v] = treeShade(k, S[(q3 / 3) | 0] * (0.8 + 0.2 * tint), te); anchor[v * 2] = ax; anchor[v * 2 + 1] = ay; v++;
+		}
+	}
+	const { trees: _t, ...rest } = g;
+	return base ? { ...rest, pos, shade, anchor, base } : { ...rest, pos, shade, anchor };
+}
+
+/** GPU の木の描き手（wgsl.ts mdTreeQWgsl）の型：TREE_P{k}＝頂点（高さ 1・向き 0 の m）・TREE_S{k}＝三角形ごとの明るさ */
+export function treeTplWgsl(): string {
+	const f = (x: number): string => { const s = (Math.round(x * 1e6) / 1e6).toString(); return s.includes(".") || s.includes("e") ? s : s + ".0"; };
+	return TREE_TPL.map((P, k) => {
+		const nv = P.length / 3, vs: string[] = [];
+		for (let i = 0; i < nv; i++) vs.push(`vec3f(${f(P[i * 3])}, ${f(P[i * 3 + 1])}, ${f(P[i * 3 + 2])})`);
+		return `var<private> TREE_P${k}: array<vec3f, ${nv}> = array<vec3f, ${nv}>(${vs.join(", ")});\nvar<private> TREE_S${k}: array<f32, ${TREE_SH[k].length}> = array<f32, ${TREE_SH[k].length}>(${TREE_SH[k].map(f).join(", ")});\n`;
+	}).join("");
+}

@@ -137,16 +137,4 @@ export async function addTrees(own: DecodedTile, order: number, npix: number, si
 	return true;
 }
 
-/** 木の形（足元からの m・R＝1 で正規化しない実寸は高さ H から）：三角形の頂点 (x, y, z) の列。種類 0＝6 角の円錐（6 三角形・底なし）・1/2＝6 角の双角錐の樹冠（12 三角形） */
-export const TREE_SIDES = 6;
-export function treeTris(kind: number, H: number, rot: number, out: number[]): void {
-	out.length = 0;
-	const ring = (r: number, zz: number, s: number): [number, number, number] => { const a = rot + s / TREE_SIDES * Math.PI * 2; return [Math.cos(a) * r, Math.sin(a) * r, zz]; };
-	if (kind < 0.5) {
-		const R = H * 0.2, top: [number, number, number] = [0, 0, H];
-		for (let s = 0; s < TREE_SIDES; s++) out.push(...ring(R, H * 0.1, s), ...ring(R, H * 0.1, s + 1), ...top);
-		return;
-	}
-	const R = H * 0.38, lo: [number, number, number] = [0, 0, H * 0.2], hi: [number, number, number] = [0, 0, H];
-	for (let s = 0; s < TREE_SIDES; s++) { const a = ring(R, H * 0.55, s), b = ring(R, H * 0.55, s + 1); out.push(...lo, ...b, ...a, ...a, ...b, ...hi); }
-}
+export { TREE_SIDES, treeTris, treeShade, TREE_TPL, TREE_SH, expandTrees } from "./treeshape.ts";
