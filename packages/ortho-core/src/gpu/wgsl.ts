@@ -1,6 +1,5 @@
 import { CS_ATMO_WGSL } from "../csatmo.ts";
 import { TILE_LOCAL_WGSL } from "../tilelocal.ts";
-import { treeTplWgsl } from "../treeshape.ts";
 import { hpxLatWgsl } from "../healpix.ts";
 import { csWgsl, type CsSpec } from "../csshader.ts";
 import { BODY_A_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
@@ -3219,27 +3218,6 @@ export const mdBldWgsl = (src: string, label: string): string => deriveWgsl(src,
 	["@vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_shade: f32, @location(2) a_anchor: vec2f) -> BldOut {\n\tvar o: BldOut;\n",
 	 "@vertex fn vs(@location(0) a_pos0: vec3f, @location(1) a_shade: f32, @location(2) a_anchor0: vec2f, @location(3) a_tile: vec2f) -> BldOut {\n\tvar o: BldOut;\n\tlet a_pos = vec3f(a_tile + a_pos0.xy, a_pos0.z); let a_anchor = select(a_tile + a_anchor0, a_anchor0, a_anchor0.x > 1000.0);   // タイル原点差（小）を先に足す（焼いた足元の高さの列は足さない）\n"],
 ], label);
-// 森の木（trees.ts・?trees=1 の試し・2026-12-23）＝建物の Q の派生の頂点の入口だけ替える：1 本 8 B（instance）＋木の型（treeshape.ts・vertex_index）から頂点を組み、
-//   後は建物と同じ（印 a_shade 4〜7・足元・沈める円・霧・画素の側の種類の緑）。origins は stride 0 の 8 値＝[ox, oy, 位置の格子の番号, m → タイルの中の座標の 2×2, m → 高さの単位]。
-//   型は 2 つ（kind 0＝針葉樹 18 頂点・それ以外＝広葉樹 36 頂点）＝描き手が型ごとに draw を分ける（針葉樹が先）
-export const mdTreeQWgsl = (src: string, label: string): string => {
-	const q = mdBldQWgsl(src, label), a = q.indexOf("@vertex fn vs(@location(0) a_q: u32"), b = q.indexOf("\tlet a_pos = vec3f(a_tile + a_pos0.xy", a);
-	if (a < 0 || b < 0) throw new Error(`wgsl derive(${label}_T): anchor missing`);
-	return q.slice(0, a) + treeTplWgsl() + `@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) a_t0: u32, @location(1) a_t1: u32, @location(5) a_tile3: vec3f, @location(6) a_j: vec4f, @location(7) a_ez: f32) -> BldOut {
-	var o: BldOut;
-	let a_tile = a_tile3.xy; let tlBase = u32(a_tile3.z) * TL_N2;
-	let H = f32(a_t1 & 0xffu) * 0.1; let rot = f32((a_t1 >> 8u) & 0xffu) * (6.2831853 / 256.0); let kind = (a_t1 >> 16u) & 3u;
-	let tint = f32((a_t1 >> 18u) & 63u) / 63.0; let te = f32((a_t1 >> 24u) & 3u);
-	var tp: vec3f; var sb: f32;
-	if (kind == 0u) { tp = TREE_P0[min(vi, 17u)]; sb = TREE_S0[min(vi / 3u, 5u)]; } else { tp = TREE_P1[min(vi, 35u)]; sb = TREE_S1[min(vi / 3u, 11u)]; }
-	let cr = cos(rot) * H; let sr = sin(rot) * H;
-	let m = vec2f(tp.x * cr - tp.y * sr, tp.x * sr + tp.y * cr);   // 回して伸ばした m（東・北）
-	let c = vec2f(f32(a_t0 & 0xffffu), f32(a_t0 >> 16u)) * (1.0 / 16384.0) - 1.0;
-	let a_pos0 = vec3f(tileLLt(c + vec2f(a_j.x * m.x + a_j.y * m.y, a_j.z * m.x + a_j.w * m.y), tlBase), tp.z * H * a_ez);
-	let a_anchor0 = tileLLt(c, tlBase);
-	let a_shade = 4.0 + te + f32(kind) * 0.25 + clamp(sb * (0.8 + 0.2 * tint), 0.0, 1.0) * 0.249;   // treeshape.ts の treeShade と同じ
-` + q.slice(b);
-};
 // 建物の頂点がタイルの中の座標（tilelocal.ts・2026-12-18）の束＝md の派生にもう一段：頂点 20B＝[u16×2, 高さ, 陰影, 基準点 u16×2, 焼いた足元の高さ（0＝無し）]・origins は [ox, oy, 位置の格子の番号]。
 // 位置の格子は group(2)（覆いのマスク）の binding 6（頂点から読む）
 export const mdBldQWgsl = (src: string, label: string): string => deriveWgsl(mdBldWgsl(src, label), [

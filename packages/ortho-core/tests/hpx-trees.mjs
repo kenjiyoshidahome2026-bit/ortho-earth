@@ -5,7 +5,7 @@ import { plantTrees, addTrees, TREE_LAYER, TREE_ATTRS, SPACING_M } from "../src/
 import { buildBuildings, expandTrees } from "../src/buildings.ts";
 import { healpixGrid, hpxTileProj } from "../src/tilegrid.ts";
 import { hpxTileCtl } from "../src/build.ts";
-import { mdTreeQWgsl } from "../src/gpu/wgsl.ts";
+import { treeExpandWgsl, treeVertCount } from "../src/treeshape.ts";
 import { ctlLL } from "../src/tilelocal.ts";
 import { BUILDING_WGSL } from "../src/gpu/wgsl.ts";
 let fails = 0; const ok = (c, m) => { if (!c) { console.error("✗", m); fails++; } else console.log("✓", m); };
@@ -66,6 +66,6 @@ const L = (...f) => ({ extent: E, features: f });
 	ok(A1.length === B1.length, `木の数が同じ（${A1.length}）`);
 	ok(worst < 0.6, `前の経路と同じ形（ずれ最大 ${worst.toFixed(2)} m）`);
 	ok(e.shade.every(v => v >= 6 && v < 7), "開いた頂点も木の印（6 以上 7 未満）");
-	ok(/@builtin\(vertex_index\) vi: u32, @location\(0\) a_t0: u32/.test(mdTreeQWgsl(BUILDING_WGSL, "T")), "GPU の木の描き手は型を vertex_index で引く");
+	ok(treeVertCount(n, g.trees.nCon) === e.shade.length - 0 && /OUT\[o \+ 2u\] = bitcast<u32>\(4\.0 \+ te/.test(treeExpandWgsl()), "GPU で開く計算は同じ頂点の数・同じ印");
 }
 if (fails) { console.error(fails + " FAIL"); process.exit(1); }

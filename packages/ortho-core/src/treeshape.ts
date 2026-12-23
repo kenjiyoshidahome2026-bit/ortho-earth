@@ -49,12 +49,42 @@ export function expandTrees(g: BuildingsGeom): BuildingsGeom {
 	return base ? { ...rest, pos, shade, anchor, base } : { ...rest, pos, shade, anchor };
 }
 
-/** GPU の木の描き手（wgsl.ts mdTreeQWgsl）の型：TREE_P{k}＝頂点（高さ 1・向き 0 の m）・TREE_S{k}＝三角形ごとの明るさ */
-export function treeTplWgsl(): string {
+/** 届いた時に GPU で 1 回だけ木を三角形に開く計算（renderer.ts の mdUpload）：1 本 8 B（BuildingsGeom.trees・針葉樹が先の nCon 本）→ 建物の Q の頂点（20 B＝[タイルの中の座標 u16×2, 高さ, 陰影, 基準点 u16×2, 焼いた足元 0]）。
+ *  expandTrees（CPU）と同じ式・同じ型。P＝[頂点の先頭（20 B 単位）, 本の数, 針葉樹の本数, 頂点の数]・J＝[(東 m, 北 m) → タイルの中の座標の差 の 2×2]・Z.x＝m → 高さの単位 */
+export function treeExpandWgsl(): string {
 	const f = (x: number): string => { const s = (Math.round(x * 1e6) / 1e6).toString(); return s.includes(".") || s.includes("e") ? s : s + ".0"; };
-	return TREE_TPL.map((P, k) => {
+	const arr = TREE_TPL.map((P, k) => {
 		const nv = P.length / 3, vs: string[] = [];
 		for (let i = 0; i < nv; i++) vs.push(`vec3f(${f(P[i * 3])}, ${f(P[i * 3 + 1])}, ${f(P[i * 3 + 2])})`);
 		return `var<private> TREE_P${k}: array<vec3f, ${nv}> = array<vec3f, ${nv}>(${vs.join(", ")});\nvar<private> TREE_S${k}: array<f32, ${TREE_SH[k].length}> = array<f32, ${TREE_SH[k].length}>(${TREE_SH[k].map(f).join(", ")});\n`;
 	}).join("");
+	const n0 = TREE_TPL[0].length / 3, n1 = TREE_TPL[1].length / 3;
+	return `struct TP { p: vec4u, j: vec4f, z: vec4f };
+@group(0) @binding(0) var<uniform> P: TP;
+@group(0) @binding(1) var<storage, read> W: array<u32>;
+@group(0) @binding(2) var<storage, read_write> OUT: array<u32>;
+${arr}fn q16(x: f32) -> u32 { return u32(clamp(round((x + 1.0) * 16384.0), 0.0, 65535.0)); }
+@compute @workgroup_size(64) fn cs(@builtin(global_invocation_id) gid: vec3u) {
+	let i = gid.x + gid.y * 4194240u; if (i >= P.p.w) { return; }
+	let nc = P.p.z; var t: u32; var v: u32;
+	if (i < nc * ${n0}u) { t = i / ${n0}u; v = i - t * ${n0}u; } else { let k = i - nc * ${n0}u; t = nc + k / ${n1}u; v = k - (t - nc) * ${n1}u; }
+	let w0 = W[t * 2u]; let w1 = W[t * 2u + 1u];
+	let H = f32(w1 & 0xffu) * 0.1; let rot = f32((w1 >> 8u) & 0xffu) * (6.283185307 / 256.0); let kind = (w1 >> 16u) & 3u;
+	let tint = f32((w1 >> 18u) & 63u) / 63.0; let te = f32((w1 >> 24u) & 3u);
+	var tp: vec3f; var sb: f32;
+	if (kind == 0u) { tp = TREE_P0[min(v, ${n0 - 1}u)]; sb = TREE_S0[min(v / 3u, ${n0 / 3 - 1}u)]; } else { tp = TREE_P1[min(v, ${n1 - 1}u)]; sb = TREE_S1[min(v / 3u, ${n1 / 3 - 1}u)]; }
+	let cr = cos(rot) * H; let sr = sin(rot) * H;
+	let m = vec2f(tp.x * cr - tp.y * sr, tp.x * sr + tp.y * cr);
+	let c = vec2f(f32(w0 & 0xffffu), f32(w0 >> 16u)) * (1.0 / 16384.0) - 1.0;
+	let u = c + vec2f(P.j.x * m.x + P.j.y * m.y, P.j.z * m.x + P.j.w * m.y);
+	let o = (P.p.x + i) * 5u;
+	OUT[o] = q16(u.x) | (q16(u.y) << 16u);
+	OUT[o + 1u] = bitcast<u32>(tp.z * H * P.z.x);
+	OUT[o + 2u] = bitcast<u32>(4.0 + te + f32(kind) * 0.25 + clamp(sb * (0.8 + 0.2 * tint), 0.0, 1.0) * 0.249);   // treeShade と同じ
+	OUT[o + 3u] = w0;
+	OUT[o + 4u] = 0u;
 }
+`;
+}
+/** 1 本 8 B の木を開いた頂点の数（針葉樹 18・広葉樹 36） */
+export const treeVertCount = (n: number, nCon: number): number => nCon * (TREE_TPL[0].length / 3) + (n - nCon) * (TREE_TPL[1].length / 3);

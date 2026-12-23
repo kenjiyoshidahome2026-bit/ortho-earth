@@ -72,8 +72,8 @@ fn tlTri(p00: vec2f, p10: vec2f, p01: vec2f, p11: vec2f, f: vec2f) -> vec2f {
 	if (f.x + f.y <= 1.0) { return p00 + f.x * (p10 - p00) + f.y * (p01 - p00); }
 	return p11 + (1.0 - f.x) * (p01 - p11) + (1.0 - f.y) * (p10 - p11);
 }
-fn tileLL(q: u32, base: u32) -> vec2f { return tileLLt(vec2f(f32(q & 0xffffu), f32(q >> 16u)) * (1.0 / 16384.0) - 1.0, base); }
-fn tileLLt(t: vec2f, base: u32) -> vec2f {   // タイルの中の座標（量子化しない値）→ 経緯度の差
+fn tileLL(q: u32, base: u32) -> vec2f {
+	let t = vec2f(f32(q & 0xffffu), f32(q >> 16u)) * (1.0 / 16384.0) - 1.0;
 	let x = t * TL_K;
 	let c = clamp(floor(x), vec2f(0.0), vec2f(TL_K - 1.0));
 	let f = x - c;
