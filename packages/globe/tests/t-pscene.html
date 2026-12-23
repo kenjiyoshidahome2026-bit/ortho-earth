@@ -9,6 +9,10 @@
 <html lang="ja"><head><meta charset="utf-8"><style>html,body{margin:0;background:#0b1021}#map{width:640px;height:400px}</style><title>t-pscene</title></head>
 <body><div id="map"></div>
 <script type="module">
+// 本体の WebGL の喪失を数える（喪失すると頁が読み直される＝sessionStorage で跨いで数える）。本体の知らせは console.warn "[boot] GPU context-lost …"
+const LOST = "t-pscene:lost" + location.search, lost0 = console.warn;
+console.warn = (...a) => { if (/GPU context-lost/.test(String(a[0]))) sessionStorage.setItem(LOST, +(sessionStorage.getItem(LOST) || 0) + 1); lost0.apply(console, a); };
+const lostN = () => +(sessionStorage.getItem(LOST) || 0);
 const { createGlobe } = await import("@ortho-earth/globe");
 const { scenePlugin } = await import("@ortho-earth/scene");
 const t = [];
@@ -19,8 +23,10 @@ const ok = (name, cond, note = "") => { t.push(`${cond ? "ok" : "NG"}:${name}${n
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let lastWait = 0;
 const until = async (f, ms = 20000) => { const t0 = performance.now(); while (performance.now() - t0 < ms) { const v = await f(); if (v) { lastWait = performance.now() - t0; return v; } await sleep(1000); } lastWait = -1; return null; };   // 1 秒おき＝器の SwiftShader では readPixels を詰めると GPU process が溢れて頁ごと止まった
+const lostBefore = lostN(); sessionStorage.removeItem(LOST);   // 読み直しの後＝もう落ちた＝すぐ FAIL（手で開き直した時は 0 から）
 const LON = 139.7671, LAT = 35.6812, K = 111320, ll = (e, n, h = 0) => [LON + e / (K * Math.cos(LAT * Math.PI / 180)), LAT + n / K, h];
 try {
+	if (lostBefore) throw new Error(`NG:contextKept(${lostBefore} lost → reloaded)`);
 	const map = await createGlobe({ target: "#map", view: "#15/35.6812/139.7671", chips: false, persistView: false });
 	await map.once("load");
 	map.jumpTo({ center: [LON, LAT], zoom: 16, pitch: 60, bearing: 0 });
@@ -98,6 +104,18 @@ try {
 	ok("removeOne", !!map.mapEl.querySelector('canvas.overlay-gl[data-overlay="scene"]') && !!await until(async () => { const d = await probe(hi); return d && !near(d, Q.E[0], Q.E[1] - 16, green) && near(d, Q.F[0], Q.F[1], red) ? d : null; }, W), await st());   // 残る手綱がある間はオーバーレイも残る
 	hi.remove(); await sleep(300);
 	ok("removed", !map.mapEl.querySelector('canvas.overlay-gl[data-overlay^="scene"]'));
+	// 全部外して足し直すのを 6 回＝毎回描けて当たりも取れ、地球本体の WebGL 文脈が落ちない（描き手の destroy が文脈を手放す。以前は GC まで生き残り、
+	// Chrome の worker あたりの上限 4 つを越えた所で一番古い物＝本体が context-lost → 頁の読み直し・2026-12-23）
+	let drew = 0, hit = 0;
+	for (let i = 0; i < 6; i++) {
+		stage = "cycle" + i;
+		const h = map.addData(boxes, { kind: "instanced", id: "boxes", shape: "box", getPosition: d => d.p, getScale: [40, 40, 40], getColor: [230, 30, 30] }); await h.ready;
+		if (await until(async () => { const d = await probe(h); return d && near(d, Q.F[0], Q.F[1], red); }, W)) drew++;
+		if ((await again(() => h.pick(Q.F[0], Q.F[1]))).length) hit++;
+		h.remove(); await sleep(600);
+	}
+	ok("cycle", drew === 6 && hit === 6, `draw ${drew} pick ${hit} / 6`);
+	ok("contextKept", lostN() === 0, `${lostN()} lost`);
 	map.unuse("scene");
 	ok("unuse", !map.supports("data.instanced") && !map.supports("data.labels3d"));
 	let threw = false; try { map.addData([], { kind: "instanced" }); } catch { threw = true; }
