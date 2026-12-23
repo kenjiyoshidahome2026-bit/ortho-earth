@@ -29,6 +29,6 @@ const L = (...f) => ({ extent: E, features: f });
 	const T = plantTrees({ layer: L(poly(sq(0, 0, 400, 400))), d: 0, sx: 0, sy: 0 }, 12, 99, E, SIDE);
 	const g = buildBuildings({ layers: { [TREE_LAYER]: T }, z: 15, x: 0, y: 0 }, [0, 0], { buildings: { layer: "buildings" } });
 	ok(g && g.shade.every(v => v >= 4 && v < 5) && g.pos.some((v, i) => i % 3 === 2 && v > 0), "建物の描き手に載る（印は 4 以上 5 未満・高さがある）");
-	ok(/let tree = a_shade >= 4\.0 && a_shade < 5\.0;/.test(BUILDING_WGSL) && /stand \|\| tree\)/.test(BUILDING_WGSL) && /fn bldBase\(/.test(BUILDING_WGSL), "シェーダは木を平らにせず、種類の緑で塗る");
+	ok(/let tree = a_shade >= 4\.0 && a_shade < 7\.0;/.test(BUILDING_WGSL) && /stand \|\| tree\)/.test(BUILDING_WGSL) && /fn bldBase\(/.test(BUILDING_WGSL), "シェーダは木を平らにせず、種類の緑で塗る");
 }
 if (fails) { console.error(fails + " FAIL"); process.exit(1); }

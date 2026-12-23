@@ -32,8 +32,8 @@ const MESH_SUN = 0.12;   // メッシュの建物の、面の向きによる明�
 export const meshShade = (base: number, sunT: number): number => 2 + Math.round(Math.min(1, Math.max(0, base)) * 1023) / 1024 + Math.round((Math.min(0.125, Math.max(-0.125, sunT)) / 0.25 + 0.5) * 1023) / 1048576;
 /** 明るさに足す印＝立体の道（ROAD_MESH_LAYER）の頂点：高さの下限で平らにせず、低い建物の円で沈めない（シェーダは 3 以上 4 未満で見分ける） */
 export const MESH_STAND = 1;
-/** 木（trees.ts）の頂点の印：4 ＋ 種類（0〜3）／4 ＋ 明るさ（0〜1）×0.249。シェーダが 4 以上 5 未満で見分け、種類ごとの緑で塗る（建物の色を使わない）・高さの下限で平らにしない */
-export const treeShade = (kind: number, bright: number): number => 4 + Math.min(3, Math.max(0, kind)) / 4 + Math.min(1, Math.max(0, bright)) * 0.249;
+/** 木（trees.ts）の頂点の印：4 ＋ 足元の引き方（elev：0 elevQ・1 elev1・2 地面のタイル）＋ 種類（0〜3）／4 ＋ 明るさ（0〜1）×0.249。シェーダが 4 以上 7 未満で見分け、種類ごとの緑で塗る（建物の色を使わない）・高さの下限で平らにしない */
+export const treeShade = (kind: number, bright: number, elev = 0): number => 4 + elev + Math.min(3, Math.max(0, kind)) / 4 + Math.min(1, Math.max(0, bright)) * 0.249;
 export const meshShadeDecode = (a: number): [number, number] => { const x = (a - 2) * 1024, qb = Math.floor(x + 1e-4), qs = Math.round((x - qb) * 1024); return [qb / 1023, (qs / 1023 - 0.5) * 0.25]; };
 const wallSh = (u: number, v: number, a: number, b: number): number => WALL_EDGE + 2 * (u + 2 * v + 4 * a + 8 * b);
 
@@ -163,14 +163,14 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 		if (local) { const det = J00 * J11 - J01 * J10; i00 = J11 / det; i01 = -J01 / det; i10 = -J10 / det; i11 = J00 / det; }
 		let maxV = 0; for (let t = 0; t < nt; t++) maxV += A[t * TREE_STRIDE + 2] < 0.5 ? TREE_TPL[0].length / 3 : TREE_TPL[1].length / 3;
 		reserve(maxV);
-		const ez = EXAG / EARTH_M();
+		const ez = EXAG / EARTH_M(), te = Math.min(2, Math.max(0, +((f.props.treeElev as number) || 0)));   // 足元の引き方（trees.ts の TreeOpts.elev）
 		for (let t = 0; t < nt; t++) {
 			const H = A[t * TREE_STRIDE], rot = A[t * TREE_STRIDE + 1], kind = A[t * TREE_STRIDE + 2], tint = A[t * TREE_STRIDE + 3];
 			const T = TREE_TPL[kind < 0.5 ? 0 : 1], S = TREE_SH[kind < 0.5 ? 0 : 1], cr = Math.cos(rot) * H, sr = Math.sin(rot) * H, k = kind < 0.5 ? 0 : kind < 1.5 ? 1 : 2;
 			llAt(c[t * 2], c[t * 2 + 1]); ax = tmp[0]; ay = tmp[1];
 			for (let v = 0, q = 0; v < T.length; v += 3, q++) {
 				const ex = T[v] * cr - T[v + 1] * sr, ny = T[v] * sr + T[v + 1] * cr;   // 回して伸ばした m（東・北）
-				vtx(ax + i00 * ex + i01 * ny, ay + i10 * ex + i11 * ny, T[v + 2] * H * ez, treeShade(k, S[(q / 3) | 0] * (0.8 + 0.2 * tint)));
+				vtx(ax + i00 * ex + i01 * ny, ay + i10 * ex + i11 * ny, T[v + 2] * H * ez, treeShade(k, S[(q / 3) | 0] * (0.8 + 0.2 * tint), te));
 			}
 		}
 	};

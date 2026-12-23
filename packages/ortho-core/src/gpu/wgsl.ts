@@ -1377,11 +1377,11 @@ struct BldOut {
 	let dir = F.originPt + rel;
 	var base = 0.0;   // 基準点の標高で足元を揃える（案A＝描画メッシュ面）。軽い標高（ellP.z）は 1 標本＝if で分ける（select は両方を評価する）
 	// 焼いた足元の高さ（a_anchor.x＝m＋20000・基準点の経緯度の差は小さい値＝1000 を超えない）が在れば標高テクスチャを引かない＝タイル単位の地面と同じ面
-	if (a_anchor.x > 1000.0) { base = (a_anchor.x - 20000.0) * F.elevP.x; } else if (F.ellP.z > 0.5) { base = elev1(F.origin + a_anchor) * F.elevP.x; } else { base = elevQ(F.origin + a_anchor) * F.elevP.x; }
+	if (a_anchor.x > 1000.0) { base = (a_anchor.x - 20000.0) * F.elevP.x; } else if (a_shade >= 5.0 && a_shade < 6.0) { base = elev1(F.origin + a_anchor) * F.elevP.x; } else if (a_shade >= 6.0 && a_shade < 7.0) { base = elevLine(F.origin + a_anchor) * F.elevP.x; } else if (F.ellP.z > 0.5) { base = elev1(F.origin + a_anchor) * F.elevP.x; } else { base = elevQ(F.origin + a_anchor) * F.elevP.x; }
 	// 建物を出す範囲の縁（EqualTiles・F.nearP.z〜F.fineP.w＝シーンの原点から r0〜r1 度・bld の枠だけ・0＝切）：r0 から r1 へ高さを 0 へ縮め、r1 の外は描かない
 	//   ＝範囲の外はタイル単位で建物を外す（流れの far）ので、縁がタイルの菱形の形に出ていた（2026-12-02）→ 原点からの円で消す。距離は原点からの経緯度の差（数 km＝平面で足りる）
 	let stand = a_shade >= 3.0 && a_shade < 4.0;   // 立体の道（buildings.ts の MESH_STAND）＝平らにしない・範囲の円でも消さない（下の道の線は切ってある）
-	let tree = a_shade >= 4.0 && a_shade < 5.0;   // 森の木（trees.ts・buildings.ts の treeShade）＝平らにしない（低い建物の円では沈める）
+	let tree = a_shade >= 4.0 && a_shade < 7.0;   // 森の木（trees.ts・buildings.ts の treeShade）＝平らにしない（低い建物の円では沈める）。4〜5＝足元を elevQ・5〜6＝elev1（1 標本）・6〜7＝地面のタイル（elevLine）
 	var bk = 1.0; var ring = 0.0; var sink = 0.0;
 	if (F.fineP.w > 0.0 && !stand) {
 		let bd = length(vec2f(a_pos.x * F.trig.z, a_pos.y));
@@ -1408,11 +1408,11 @@ struct BldOut {
 	let h = base + (a_pos.z * kz + select(0.0, (1.0 - kz) * (2.0 / 6371000.0), a_pos.z > 0.0)) * (1.0 - sink) - sink * (4.0 / 6371000.0);   // 地形標高 + 建物高さ（平らな屋根は 2 m 浮かす＝地面との z-fight 避け）・沈める分（sink）は背を縮めて地面の 4 m 下へ
 	let relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線
 	// 壁の頂点は shade に辺の印（buildings.ts の WALL_EDGE＋u×2＋v×20）＝読み解いて陰影は壁の 0.76・辺の座標は画素へ
-	if (a_shade >= 5.0) {
+	if (a_shade >= 8.0) {   // 壁（WALL_EDGE＝10 以上）
 		let k = u32(round((a_shade - 10.0) * 0.5)); let u = f32(k & 1u); let v = f32((k >> 1u) & 1u);
 		o.shade = 0.76; o.eg = vec4f(select(1e3, u, (k & 4u) != 0u), select(1e3, 1.0 - u, (k & 8u) != 0u), v, 1.0);
 	} else if (tree) {   // 木：明るさと種類（eg.w＝−1−種類＝画素の側が種類の緑で塗る）
-		let v = (a_shade - 4.0) * 4.0; let k = floor(v + 1e-4);
+		let v = fract(a_shade) * 4.0; let k = floor(v + 1e-4);
 		o.shade = min(1.0, (v - k) / 0.996); o.sun = 0.0; o.eg = vec4f(1e3, 1e3, 0.5, -1.0 - k);
 	} else if (a_shade >= 2.0) {   // メッシュの建物（buildings.ts の meshShade）＝明るさと光の分
 		let x = (a_shade - select(2.0, 3.0, stand)) * 1024.0; let qb = floor(x + 1e-4); let qs = round((x - qb) * 1024.0);

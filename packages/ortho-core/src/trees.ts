@@ -14,8 +14,10 @@ import { cellOf } from "./healpix.ts";
 export const TREE_LAYER = "trees3d";
 /** 木の層の地物は 1 つ：点の列（1 本 1 点・タイルの枠）と、属性 TREE_ATTRS＝1 本 4 つの数 [高さ m, 向き rad, 種類（0 針葉樹・1 広葉樹・2 広葉樹の明るい色）, 色の揺らぎ 0〜1] */
 export const TREE_ATTRS = "treeAttrs", TREE_STRIDE = 4;
-/** 木の間隔（m） */
+/** 木の間隔（m・既定） */
 export const SPACING_M = 11;
+/** 試しの口（?treespace=・?treeelev=）：space＝間隔 m・elev＝足元の高さの引き方（0 elevQ＝建物と同じ・1 elev1＝1 標本・2 地面のタイル＝線と同じ） */
+export interface TreeOpts { space?: number; elev?: number }
 
 // 32 bit の整数の乱数（番地 → 0〜1）
 function hash(a: number, b: number, c: number, d: number): number {
@@ -29,7 +31,7 @@ export interface ForestSrc { layer: DecodedLayer; d: number; sx: number; sy: num
 export const FOREST_KINDS = new Set(["forest"]);
 
 /** 森の面から木の層を作る。E＝出す層の extent・sideM＝タイルの一辺（m） */
-export function plantTrees(src: ForestSrc, order: number, npix: number, E: number, sideM: number): DecodedLayer | null {
+export function plantTrees(src: ForestSrc, order: number, npix: number, E: number, sideM: number, opts: TreeOpts = {}): DecodedLayer | null {
 	const s = 2 ** src.d, Es = src.layer.extent;
 	// 森の輪をこのタイルの枠（0..E）へ
 	const rings: Float64Array[][] = [];
@@ -46,7 +48,7 @@ export function plantTrees(src: ForestSrc, order: number, npix: number, E: numbe
 		}
 	}
 	if (!rings.length) return null;
-	const n = Math.max(1, Math.round(sideM / SPACING_M)), cell = E / n, mPer = E / sideM;   // 升の数・升の一辺（枠の単位）・1 m あたりの枠の単位
+	const n = Math.max(1, Math.round(sideM / (opts.space && opts.space > 2 ? opts.space : SPACING_M))), cell = E / n, mPer = E / sideM;   // 升の数・升の一辺（枠の単位）・1 m あたりの枠の単位
 	const inside = new Uint8Array(n * n), xs: number[] = [];
 	// 行ごとに面との交点を取り、内側の升に印（輪どうしは偶奇・面どうしは足し合わせ）
 	for (const poly of rings) {
@@ -69,11 +71,11 @@ export function plantTrees(src: ForestSrc, order: number, npix: number, E: numbe
 		at.push(conifer ? 12 + 12 * r2 : 8 + 8 * r0, r0 * Math.PI * 2, conifer ? 0 : r2 < 0.5 ? 1 : 2, hash(c.face + 3, gx, order, gy));
 	}
 	if (!xy.length) return null;
-	return { extent: E, features: [{ type: "Point", id: undefined, props: { [TREE_ATTRS]: new Float32Array(at) }, geom: { coords: Int32Array.from(xy), ends: [] } }] };
+	return { extent: E, features: [{ type: "Point", id: undefined, props: { [TREE_ATTRS]: new Float32Array(at), treeElev: opts.elev ?? 0 }, geom: { coords: Int32Array.from(xy), ends: [] } }] };
 }
 
 /** 1 枚（HEALPix の枠・y 上向き）に木の層を足す。own＝そのタイルの層（landuse が無ければ祖先から）。足したら true */
-export async function addTrees(own: DecodedTile, order: number, npix: number, sideM: number, ancestor: (order: number, npix: number) => Promise<DecodedTile | null>): Promise<boolean> {
+export async function addTrees(own: DecodedTile, order: number, npix: number, sideM: number, ancestor: (order: number, npix: number) => Promise<DecodedTile | null>, opts: TreeOpts = {}): Promise<boolean> {
 	const E = 4096;
 	let src: ForestSrc | null = own.landuse?.features.length ? { layer: own.landuse, d: 0, sx: 0, sy: 0 } : null;
 	for (let d = 1; !src && d <= 4 && order - d >= 0; d++) {
@@ -83,7 +85,7 @@ export async function addTrees(own: DecodedTile, order: number, npix: number, si
 		src = { layer: L, d, sx: me.ix - up.ix * 2 ** d, sy: me.iy - up.iy * 2 ** d };
 	}
 	if (!src) return false;
-	const L = plantTrees(src, order, npix, E, sideM);
+	const L = plantTrees(src, order, npix, E, sideM, opts);
 	if (!L) return false;
 	own[TREE_LAYER] = L;
 	return true;
