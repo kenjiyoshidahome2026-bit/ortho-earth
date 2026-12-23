@@ -48,6 +48,6 @@ const cover = { r: 7, lines: [[ll(-50, 0), ll(0, 0), ll(50, 0)]] };
 	ok(!b.roads3d && b.bridges3d.features.length === 1, "建物だけの取り足しには付かない（PLATEAU の橋梁はそのまま）");
 	const sh = l => buildBuildings({ layers: { [l]: layer(mesh) }, z: 15, x: 0, y: 0 }, [0, 0], { buildings: { layer: "buildings" } }).shade[0], a = sh("roads3d");
 	ok(a >= 3 && a < 4 && Math.abs(a - 1 - sh("bridges3d")) < 1e-6 && meshShade(1, 1) < 3, "立体の道の頂点は 3 以上 4 未満の印（建物・PLATEAU の橋梁は 3 未満のまま）");
-	ok(/let stand = a_shade >= 3\.0 && a_shade < 4\.0;/.test(BUILDING_WGSL) && /1\.0, stand\)/.test(BUILDING_WGSL), "シェーダは印の頂点を平らにしない");
+	ok(/let stand = a_shade >= 3\.0 && a_shade < 4\.0;/.test(BUILDING_WGSL) && /1\.0, stand( \|\| tree)?\)/.test(BUILDING_WGSL), "シェーダは印の頂点を平らにしない");
 }
 if (fails) { console.error(fails + " FAIL"); process.exit(1); }

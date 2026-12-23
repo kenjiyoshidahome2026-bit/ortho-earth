@@ -1381,6 +1381,7 @@ struct BldOut {
 	// 建物を出す範囲の縁（EqualTiles・F.nearP.z〜F.fineP.w＝シーンの原点から r0〜r1 度・bld の枠だけ・0＝切）：r0 から r1 へ高さを 0 へ縮め、r1 の外は描かない
 	//   ＝範囲の外はタイル単位で建物を外す（流れの far）ので、縁がタイルの菱形の形に出ていた（2026-12-02）→ 原点からの円で消す。距離は原点からの経緯度の差（数 km＝平面で足りる）
 	let stand = a_shade >= 3.0 && a_shade < 4.0;   // 立体の道（buildings.ts の MESH_STAND）＝平らにしない・範囲の円でも消さない（下の道の線は切ってある）
+	let tree = a_shade >= 4.0 && a_shade < 5.0;   // 森の木（trees.ts・buildings.ts の treeShade）＝平らにしない（低い建物の円では沈める）
 	var bk = 1.0; var ring = 0.0; var sink = 0.0;
 	if (F.fineP.w > 0.0 && !stand) {
 		let bd = length(vec2f(a_pos.x * F.trig.z, a_pos.y));
@@ -1403,13 +1404,16 @@ struct BldOut {
 	//   → F.fineP.z＝立てる高さの下限（単位球・view.bldMinH）：屋根の高さ a_pos.z が下限より低い建物は平ら、高い建物は本来の高さ（縮めない）。
 	//   円（r0〜r1）では縮める代わりに下限を 300 m 上げる＝縁へ行くほど高い建物だけが残る。下の頂点（a_pos.z＝0）は浮かせない
 	let thr = F.fineP.z + ring * (300.0 / 6371000.0);
-	let kz = select(smoothstep(thr * 0.85, thr + 1e-12, a_pos.z), 1.0, stand);
+	let kz = select(smoothstep(thr * 0.85, thr + 1e-12, a_pos.z), 1.0, stand || tree);
 	let h = base + (a_pos.z * kz + select(0.0, (1.0 - kz) * (2.0 / 6371000.0), a_pos.z > 0.0)) * (1.0 - sink) - sink * (4.0 / 6371000.0);   // 地形標高 + 建物高さ（平らな屋根は 2 m 浮かす＝地面との z-fight 避け）・沈める分（sink）は背を縮めて地面の 4 m 下へ
 	let relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線
 	// 壁の頂点は shade に辺の印（buildings.ts の WALL_EDGE＋u×2＋v×20）＝読み解いて陰影は壁の 0.76・辺の座標は画素へ
 	if (a_shade >= 5.0) {
 		let k = u32(round((a_shade - 10.0) * 0.5)); let u = f32(k & 1u); let v = f32((k >> 1u) & 1u);
 		o.shade = 0.76; o.eg = vec4f(select(1e3, u, (k & 4u) != 0u), select(1e3, 1.0 - u, (k & 8u) != 0u), v, 1.0);
+	} else if (tree) {   // 木：明るさと種類（eg.w＝−1−種類＝画素の側が種類の緑で塗る）
+		let v = (a_shade - 4.0) * 4.0; let k = floor(v + 1e-4);
+		o.shade = min(1.0, (v - k) / 0.996); o.sun = 0.0; o.eg = vec4f(1e3, 1e3, 0.5, -1.0 - k);
 	} else if (a_shade >= 2.0) {   // メッシュの建物（buildings.ts の meshShade）＝明るさと光の分
 		let x = (a_shade - select(2.0, 3.0, stand)) * 1024.0; let qb = floor(x + 1e-4); let qs = round((x - qb) * 1024.0);
 		o.shade = qb / 1023.0; o.sun = (qs / 1023.0 - 0.5) * 0.25; o.eg = vec4f(1e3, 1e3, 0.5, 0.0);
@@ -1446,8 +1450,16 @@ struct BldOut {
 		let uv3 = M.bbox[3].xy + in.ll * M.bbox[3].zw;   // (off,inv)方式＝uv=off+rel×inv（off/invはCPUのf64前計算）
 		if (maskedBy(M.bbox[3], uv3, textureSampleLevel(maskTex3, maskSamp, uv3, 0.0).r)) { discard; }
 	}
-	let c = mix(P.p0.rgb * (in.shade + select(-in.sun, in.sun, ff != BLD_BACK_IS_FRONT)), F.fogColor, in.fog);   // 裏から見えた面は光の分を裏返す（meshShade）
+	let c = mix(bldBase(in) * (in.shade + select(-in.sun, in.sun, ff != BLD_BACK_IS_FRONT)), F.fogColor, in.fog);   // 裏から見えた面は光の分を裏返す（meshShade）
 	return vec4f(bldEdge(c, in, egW) * P.p0.w, P.p0.w);   // ×グローバルα（クロスフェード・通常1＝不変）
+}
+// 面の地の色：建物は P.p0（建物の色）・木（eg.w＜0）は種類ごとの緑（0 針葉樹・1 広葉樹・2 広葉樹の明るい色）
+fn bldBase(in: BldOut) -> vec3f {
+	if (in.eg.w > -0.5) { return P.p0.rgb; }
+	let k = -in.eg.w - 1.0;
+	if (k < 0.5) { return vec3f(0.20, 0.34, 0.19); }
+	if (k < 1.5) { return vec3f(0.33, 0.47, 0.22); }
+	return vec3f(0.44, 0.55, 0.25);
 }
 // 輪郭線（F.fineP.y＝濃さ 0〜1・建物の枠だけ・0＝切・?bldedge）：外形の角の縦の辺と壁の上下の辺から 1 画素ほどを暗く。
 //   画面で低い壁（高さ 20 px 未満）ほど薄く＝遠くの密集地が線だらけにならない・霧の中でも薄く
@@ -1456,7 +1468,7 @@ fn bldEdge(c: vec3f, in: BldOut, egW: vec3f) -> vec3f {
 	let d = min(min(in.eg.x / w.x, in.eg.y / w.y), min(in.eg.z, 1.0 - in.eg.z) / w.z);   // 辺までの画素
 	let px = max(F.params.w, 1.0);
 	let far = smoothstep(6.0 * px, 20.0 * px, 1.0 / w.z);   // 壁の高さ（画素）
-	let e = (1.0 - smoothstep(0.6 * px, 1.4 * px, d)) * in.eg.w * far * F.fineP.y * (1.0 - in.fog);
+	let e = (1.0 - smoothstep(0.6 * px, 1.4 * px, d)) * max(in.eg.w, 0.0) * far * F.fineP.y * (1.0 - in.fog);
 	return c * (1.0 - e);
 }
 `;
@@ -2687,7 +2699,7 @@ export const LINE_SH_WGSL = deriveWgsl(LINE_WGSL, [
 export const BUILDING_SH_WGSL = deriveWgsl(BUILDING_WGSL, [
 	["\t@location(3) ll: vec2f,   // 絶対 lon/lat＝被覆マスクの uv 参照\n};", "\t@location(3) ll: vec2f,   // 絶対 lon/lat＝被覆マスクの uv 参照\n\t@location(4) sc: vec4f,\n};"],
 	["\tlet relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線\n", "\tlet relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線\n\to.sc = shClip(relW + (F.originPt - SH.anchor.xyz));\n"],
-	["\tlet c = mix(P.p0.rgb * (in.shade + select(-in.sun, in.sun, ff != BLD_BACK_IS_FRONT)), F.fogColor, in.fog);", "\tlet c = mix(shShade(P.p0.rgb * (in.shade + select(-in.sun, in.sun, ff != BLD_BACK_IS_FRONT)), in.sc), F.fogColor, in.fog);"],
+	["\tlet c = mix(bldBase(in) * (in.shade + select(-in.sun, in.sun, ff != BLD_BACK_IS_FRONT)), F.fogColor, in.fog);", "\tlet c = mix(shShade(bldBase(in) * (in.shade + select(-in.sun, in.sun, ff != BLD_BACK_IS_FRONT)), in.sc), F.fogColor, in.fog);"],
 ], "BUILDING_SH_WGSL") + SHADOW_WGSL(3);
 export const MESH_SH_WGSL = deriveWgsl(MESH_WGSL, [
 	["\t@location(3) fog: f32,\n};", "\t@location(3) fog: f32,\n\t@location(4) sc: vec4f,\n};"],
@@ -2710,7 +2722,7 @@ export const GLOBE_SH_WGSL = deriveWgsl(GLOBE_WGSL, [
 export const BUILDING_CAST_WGSL = deriveWgsl(BUILDING_WGSL, [
 	["\tp.z = logDepthZ(p.w);\n\to.pos = p;", "\to.pos = p;"],
 	["@fragment fn fs(in: BldOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {\n\tlet egW = fwidth(in.eg.xyz);   // 輪郭線の微分＝discard より前（WGSL は分岐の外でしか fwidth を許さない）\n\tif (in.front < 0.0) { discard; }", "@fragment fn fs(in: BldOut) {"],
-	["\tlet c = mix(P.p0.rgb * (in.shade + select(-in.sun, in.sun, ff != BLD_BACK_IS_FRONT)), F.fogColor, in.fog);   // 裏から見えた面は光の分を裏返す（meshShade）\n\treturn vec4f(bldEdge(c, in, egW) * P.p0.w, P.p0.w);   // ×グローバルα（クロスフェード・通常1＝不変）\n}", "}"],
+	["\tlet c = mix(bldBase(in) * (in.shade + select(-in.sun, in.sun, ff != BLD_BACK_IS_FRONT)), F.fogColor, in.fog);   // 裏から見えた面は光の分を裏返す（meshShade）\n\treturn vec4f(bldEdge(c, in, egW) * P.p0.w, P.p0.w);   // ×グローバルα（クロスフェード・通常1＝不変）\n}", "}"],
 ], "BUILDING_CAST_WGSL");
 export const MESH_CAST_WGSL = deriveWgsl(MESH_WGSL, [
 	["\tp.z = logDepthZ(p.w);\n", ""],
