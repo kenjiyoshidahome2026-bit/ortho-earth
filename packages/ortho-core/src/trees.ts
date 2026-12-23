@@ -6,7 +6,7 @@
 //   ・高さ：針葉樹 12〜24 m・広葉樹 8〜16 m（樹高のデータはまだ使わない）
 // 出す物は点の層（1 本 1 点＋高さ・向き・種類・色）＝三角形は buildings.ts が建物と一緒に組む（treeMesh・足元の高さは 1 本ずつ標高から）。
 // 座標は HEALPix のタイルの枠（y 上向き・hpxToTileFrame の前）。
-import type { DecodedLayer, DecodedTile } from "./tileformat.ts";
+import type { DecodedFeature, DecodedLayer, DecodedTile } from "./tileformat.ts";
 import { polygons } from "./decode.ts";
 import { cellOf } from "./healpix.ts";
 
@@ -16,8 +16,10 @@ export const TREE_LAYER = "trees3d";
 export const TREE_ATTRS = "treeAttrs", TREE_STRIDE = 4;
 /** 木の間隔（m・既定） */
 export const SPACING_M = 11;
-/** 試しの口（?treespace=・?treeelev=）：space＝間隔 m・elev＝足元の高さの引き方（0 elevQ＝建物と同じ・1 elev1＝1 標本・2 地面のタイル＝線と同じ） */
+/** 試しの口（?treespace=・?treeelev=）：space＝間隔 m・elev＝足元の高さの引き方（0 elevQ＝建物と同じ・1 elev1＝1 標本・2 地面のタイル＝線と同じ・既定） */
 export interface TreeOpts { space?: number; elev?: number }
+/** 足元の高さの既定＝地面のタイル（線と同じ面・2026-12-23 M5：elevQ は地面より低く、山の斜面の木が地面に埋もれた） */
+export const TREE_ELEV_DEFAULT = 2;
 
 // 32 bit の整数の乱数（番地 → 0〜1）
 function hash(a: number, b: number, c: number, d: number): number {
@@ -30,48 +32,92 @@ function hash(a: number, b: number, c: number, d: number): number {
 export interface ForestSrc { layer: DecodedLayer; d: number; sx: number; sy: number }
 export const FOREST_KINDS = new Set(["forest"]);
 
-/** 森の面から木の層を作る。E＝出す層の extent・sideM＝タイルの一辺（m） */
-export function plantTrees(src: ForestSrc, order: number, npix: number, E: number, sideM: number, opts: TreeOpts = {}): DecodedLayer | null {
-	const s = 2 ** src.d, Es = src.layer.extent;
-	// 森の輪をこのタイルの枠（0..E）へ
-	const rings: Float64Array[][] = [];
-	for (const f of src.layer.features) {
-		if (f.type !== "Polygon" || !f.geom || !FOREST_KINDS.has(f.props.kind as string)) continue;
+/** 面の輪をこのタイルの枠（0..E）へ（src の段の差だけ縮めて切り出す） */
+function ringsOf(L: DecodedLayer, pick: (f: DecodedFeature) => boolean, d: number, sx: number, sy: number, E: number): Float64Array[][] {
+	const s = 2 ** d, Es = L.extent, out: Float64Array[][] = [];
+	for (const f of L.features) {
+		if (f.type !== "Polygon" || !f.geom || f.geom.mesh || !pick(f)) continue;
 		for (const [flat, holes] of polygons(f.geom)) {
 			const nv = flat.length >> 1, cuts = [0, ...(holes ?? []), nv], poly: Float64Array[] = [];
 			for (let r = 0; r + 1 < cuts.length; r++) {
 				const a = cuts[r], b = cuts[r + 1], ring = new Float64Array((b - a) * 2);
-				for (let i = a; i < b; i++) { ring[(i - a) * 2] = (flat[i * 2] / Es * s - src.sx) * E; ring[(i - a) * 2 + 1] = (flat[i * 2 + 1] / Es * s - src.sy) * E; }
+				for (let i = a; i < b; i++) { ring[(i - a) * 2] = (flat[i * 2] / Es * s - sx) * E; ring[(i - a) * 2 + 1] = (flat[i * 2 + 1] / Es * s - sy) * E; }
 				poly.push(ring);
 			}
-			rings.push(poly);
+			out.push(poly);
 		}
 	}
-	if (!rings.length) return null;
-	const n = Math.max(1, Math.round(sideM / (opts.space && opts.space > 2 ? opts.space : SPACING_M))), cell = E / n, mPer = E / sideM;   // 升の数・升の一辺（枠の単位）・1 m あたりの枠の単位
-	const inside = new Uint8Array(n * n), xs: number[] = [];
-	// 行ごとに面との交点を取り、内側の升に印（輪どうしは偶奇・面どうしは足し合わせ）
-	for (const poly of rings) {
+	return out;
+}
+/** 面の中の升（中心で判定）に v を書く（輪どうしは偶奇・面どうしは上書き） */
+function fillCells(polys: Float64Array[][], grid: Uint8Array, n: number, cell: number, v: number): void {
+	const xs: number[] = [];
+	for (const poly of polys) {
 		let y0 = Infinity, y1 = -Infinity; for (const r of poly) for (let i = 1; i < r.length; i += 2) { if (r[i] < y0) y0 = r[i]; if (r[i] > y1) y1 = r[i]; }
 		const j0 = Math.max(0, Math.floor(y0 / cell)), j1 = Math.min(n - 1, Math.floor(y1 / cell));
 		for (let j = j0; j <= j1; j++) {
 			const y = (j + 0.5) * cell; xs.length = 0;
 			for (const r of poly) { const m = r.length >> 1; for (let i = 0, k = m - 1; i < m; k = i++) { const ya = r[k * 2 + 1], yb = r[i * 2 + 1]; if ((ya > y) !== (yb > y)) xs.push(r[k * 2] + (y - ya) / (yb - ya) * (r[i * 2] - r[k * 2])); } }
 			xs.sort((a, b) => a - b);
-			for (let q = 0; q + 1 < xs.length; q += 2) { const i0 = Math.max(0, Math.ceil(xs[q] / cell - 0.5)), i1 = Math.min(n - 1, Math.floor(xs[q + 1] / cell - 0.5)); for (let i = i0; i <= i1; i++) inside[j * n + i] = 1; }
+			for (let q = 0; q + 1 < xs.length; q += 2) { const i0 = Math.max(0, Math.ceil(xs[q] / cell - 0.5)), i1 = Math.min(n - 1, Math.floor(xs[q + 1] / cell - 0.5)); for (let i = i0; i <= i1; i++) grid[j * n + i] = v; }
 		}
 	}
+}
+/** 道・川の線の半分の幅（m）：木の樹冠が掛からない幅（樹冠の半径 TREE_CLEAR_M を足して使う） */
+const LINE_HALF_M: Record<string, number> = { highway: 7, major_road: 5, minor_road: 3.5, path: 1.5, rail: 3, river: 6, canal: 4, stream: 2, ditch: 1, drain: 1 };
+const TREE_CLEAR_M = 3;
+/** 木を立てない線と面（自分のタイルの roads・water）。座標はこのタイルの枠（y 上向き） */
+export interface TreeAvoid { roads?: DecodedLayer; water?: DecodedLayer }
+
+/** 森の面から木の層を作る。E＝出す層の extent・sideM＝タイルの一辺（m）・avoid＝道と川（その幅と樹冠の分は空ける）・水の面にも立てない */
+export function plantTrees(src: ForestSrc, order: number, npix: number, E: number, sideM: number, opts: TreeOpts = {}, avoid: TreeAvoid = {}): DecodedLayer | null {
+	const rings = ringsOf(src.layer, f => FOREST_KINDS.has(f.props.kind as string), src.d, src.sx, src.sy, E);
+	if (!rings.length) return null;
+	const n = Math.max(1, Math.round(sideM / (opts.space && opts.space > 2 ? opts.space : SPACING_M))), cell = E / n, mPer = E / sideM;   // 升の数・升の一辺（枠の単位）・1 m あたりの枠の単位
+	const inside = new Uint8Array(n * n);
+	fillCells(rings, inside, n, cell, 1);
+	if (avoid.water) fillCells(ringsOf(avoid.water, () => true, 0, 0, 0, E), inside, n, cell, 0);   // 水の面（川・湖）
+	// 道・川の線：線分を升の桶へ（幅の分だけ広げて）＝木の位置から近くの線分だけ調べる
+	const segs: number[] = [], bucket = new Map<number, number[]>();
+	for (const L of [avoid.roads, avoid.water]) {
+		if (!L) continue;
+		const k = E / L.extent;
+		for (const f of L.features) {
+			if (f.type !== "LineString" || !f.geom || f.props.is_tunnel) continue;
+			const w = ((LINE_HALF_M[f.props.kind as string] ?? 2) + TREE_CLEAR_M) * mPer, c = f.geom.coords; let st = 0;
+			for (const e of f.geom.ends) {
+				for (let i = st; i + 3 < e; i += 2) {
+					const ax = c[i] * k, ay = c[i + 1] * k, bx = c[i + 2] * k, by = c[i + 3] * k, id = segs.length;
+					segs.push(ax, ay, bx, by, w);
+					const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - w) / cell)), i1 = Math.min(n - 1, Math.floor((Math.max(ax, bx) + w) / cell));
+					const j0 = Math.max(0, Math.floor((Math.min(ay, by) - w) / cell)), j1 = Math.min(n - 1, Math.floor((Math.max(ay, by) + w) / cell));
+					for (let jj = j0; jj <= j1; jj++) for (let ii = i0; ii <= i1; ii++) { const key = jj * n + ii; if (!inside[key]) continue; let b = bucket.get(key); if (!b) bucket.set(key, b = []); b.push(id); }
+				}
+				st = e;
+			}
+		}
+	}
+	const near = (key: number, x: number, y: number): boolean => {
+		const b = bucket.get(key); if (!b) return false;
+		for (const id of b) {
+			const ax = segs[id], ay = segs[id + 1], dx = segs[id + 2] - ax, dy = segs[id + 3] - ay, w = segs[id + 4], l2 = dx * dx + dy * dy;
+			const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0, ex = ax + t * dx - x, ey = ay + t * dy - y;
+			if (ex * ex + ey * ey < w * w) return true;
+		}
+		return false;
+	};
 	const c = cellOf(order, npix), xy: number[] = [], at: number[] = [];
 	for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
 		if (!inside[j * n + i]) continue;
 		const gx = c.ix * n + i, gy = c.iy * n + j, r0 = hash(c.face, gx, gy, order), r1 = hash(order, gy, gx, c.face + 17), r2 = hash(gx, order + 5, c.face, gy);
 		if (r0 < 0.06) continue;   // 所々に隙間
-		const conifer = r1 < 0.55;
-		xy.push(Math.round((i + 0.15 + 0.7 * r1) * cell), Math.round((j + 0.15 + 0.7 * r2) * cell));
+		const conifer = r1 < 0.55, x = (i + 0.15 + 0.7 * r1) * cell, y = (j + 0.15 + 0.7 * r2) * cell;
+		if (near(j * n + i, x, y)) continue;   // 道・川の上（幅＋樹冠）
+		xy.push(Math.round(x), Math.round(y));
 		at.push(conifer ? 12 + 12 * r2 : 8 + 8 * r0, r0 * Math.PI * 2, conifer ? 0 : r2 < 0.5 ? 1 : 2, hash(c.face + 3, gx, order, gy));
 	}
 	if (!xy.length) return null;
-	return { extent: E, features: [{ type: "Point", id: undefined, props: { [TREE_ATTRS]: new Float32Array(at), treeElev: opts.elev ?? 0 }, geom: { coords: Int32Array.from(xy), ends: [] } }] };
+	return { extent: E, features: [{ type: "Point", id: undefined, props: { [TREE_ATTRS]: new Float32Array(at), treeElev: opts.elev ?? TREE_ELEV_DEFAULT }, geom: { coords: Int32Array.from(xy), ends: [] } }] };
 }
 
 /** 1 枚（HEALPix の枠・y 上向き）に木の層を足す。own＝そのタイルの層（landuse が無ければ祖先から）。足したら true */
@@ -85,7 +131,7 @@ export async function addTrees(own: DecodedTile, order: number, npix: number, si
 		src = { layer: L, d, sx: me.ix - up.ix * 2 ** d, sy: me.iy - up.iy * 2 ** d };
 	}
 	if (!src) return false;
-	const L = plantTrees(src, order, npix, E, sideM, opts);
+	const L = plantTrees(src, order, npix, E, sideM, opts, { roads: own.roads, water: own.water });
 	if (!L) return false;
 	own[TREE_LAYER] = L;
 	return true;

@@ -19,6 +19,15 @@ const L = (...f) => ({ extent: E, features: f });
 	ok(String(T3.features[0].geom.coords) !== String(c), "隣の番地は違う木");
 }
 {
+	// 道（major_road・縦の 1 本・x=2048）と水の面（右上の角）には立たない
+	const road = { extent: E, features: [{ type: "LineString", id: undefined, props: { kind: "major_road" }, geom: { coords: Int32Array.from([2048, 0, 2048, 4096]), ends: [4] } }] };
+	const water = L(poly(sq(3500, 3500, 4096, 4096), "water"));
+	const T = plantTrees({ layer: L(poly(sq(0, 0, 4096, 4096))), d: 0, sx: 0, sy: 0 }, 12, 777, E, SIDE, {}, { roads: road, water });
+	const c = T.features[0].geom.coords, mPer = E / SIDE; let onRoad = 0, inWater = 0, nearRoad = 0;
+	for (let i = 0; i < c.length; i += 2) { const dx = Math.abs(c[i] - 2048) / mPer; if (dx < 8) onRoad++; if (dx < 12) nearRoad++; if (c[i] > 3530 && c[i + 1] > 3530) inWater++; }
+	ok(onRoad === 0 && nearRoad > 0 && inWater === 0, `道の幅＋樹冠（8 m）と水の面には立たない（道から 8〜12 m に ${nearRoad} 本）`);
+}
+{
 	// 祖先（1 段上）の右上 1/4 が森＝子 (sx, sy)＝(1, 1) は全部森・(0, 0) は無し
 	const anc = L(poly(sq(2048, 2048, 4096, 4096)));
 	const a = plantTrees({ layer: anc, d: 1, sx: 1, sy: 1 }, 12, 4 * 1000 + 3, E, SIDE), b = plantTrees({ layer: anc, d: 1, sx: 0, sy: 0 }, 12, 4 * 1000, E, SIDE);
@@ -28,7 +37,7 @@ const L = (...f) => ({ extent: E, features: f });
 {
 	const T = plantTrees({ layer: L(poly(sq(0, 0, 400, 400))), d: 0, sx: 0, sy: 0 }, 12, 99, E, SIDE);
 	const g = buildBuildings({ layers: { [TREE_LAYER]: T }, z: 15, x: 0, y: 0 }, [0, 0], { buildings: { layer: "buildings" } });
-	ok(g && g.shade.every(v => v >= 4 && v < 5) && g.pos.some((v, i) => i % 3 === 2 && v > 0), "建物の描き手に載る（印は 4 以上 5 未満・高さがある）");
+	ok(g && g.shade.every(v => v >= 6 && v < 7) && g.pos.some((v, i) => i % 3 === 2 && v > 0), "建物の描き手に載る（印は 6 以上 7 未満＝足元は地面のタイル・高さがある）");
 	ok(/let tree = a_shade >= 4\.0 && a_shade < 7\.0;/.test(BUILDING_WGSL) && /stand \|\| tree\)/.test(BUILDING_WGSL) && /fn bldBase\(/.test(BUILDING_WGSL), "シェーダは木を平らにせず、種類の緑で塗る");
 }
 if (fails) { console.error(fails + " FAIL"); process.exit(1); }
