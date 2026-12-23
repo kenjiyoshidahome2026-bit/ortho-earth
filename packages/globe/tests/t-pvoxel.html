@@ -12,7 +12,8 @@
      ⑫時間の次元（times＝2 こま）＝map.clock の時刻でこまが替わる（赤 → 青）・time で固定
      第 5 段 ③（2026-10-25）：⑬GPU の予算（voxelPlugin({ budget }) を小さく）＝⑪の格子に粗い段ができ、遠いブリックは粗い段で描かれ GPU の合計は予算の中・色はそのまま
      第 5 段 ④（2026-10-25）：⑭NetCDF（tests/voxel-t.nc＝⑧と同じ枠の classic・緯度は北から）を URL で＝worker が取って読む・region・source の meta・色が出る
-     cylinder（2026-10-26）：⑮中空の半周（軸＝棟の南 250 m・半径 20〜60・高さ 60・角度 0〜180°＝北半分）の blocks＝北が緑・角度の最後のセル（西の端）だけ青・南（データの無い半分）は空・当たりのセル・volume でも色 -->)
+     cylinder（2026-10-26）：⑮中空の半周（軸＝棟の南 250 m・半径 20〜60・高さ 60・角度 0〜180°＝北半分）の blocks＝北が緑・角度の最後のセル（西の端）だけ青・南（データの無い半分）は空・当たりのセル・volume でも色
+     高い所の置き方（2026-12-23）：⑯（?v=high）高さ 5 km の region と box（10 m のセル）を真上 300 m ほどから＝セルの中心を本体の投影で写した画素の当たりが、そのセル（楕円体で高さを動径に足すと 16 m＝1〜2 セル南へずれる） -->)
 <html lang="ja"><head><meta charset="utf-8"><style>html,body{margin:0;background:#0b1021}#map{width:640px;height:400px}</style><title>t-pvoxel</title></head>
 <body><div id="map"></div>
 <script type="module">
@@ -30,6 +31,26 @@ try {
 	const map = await createGlobe({ target: "#map", view: "#15/35.6812/139.7671", chips: false, persistView: false });
 	await map.once("load");
 	map.jumpTo({ center: [LON, LAT], zoom: 16, pitch: 60, bearing: 0 });
+	if (new URLSearchParams(location.search).get("v") === "high") {   // ⑯ だけ＝別の頁で（WebGL2 はオーバーレイを立て直すたびに文脈が増え、⑭ の辺りで本体の文脈が落ちて頁が読み直される）
+		// ⑯ 高い所の置き方＝本体の投影（測地の鉛直）と、格子の順（殻・箱）と逆（シェーダの経緯度・高さ）が同じ所を指す
+		stage = "high";
+		map.use(voxelPlugin());
+		const atA = p => map.makeProjectorH({ terrain: false })(p[0], p[1], p[2]);   // 地形の持ち上げなし＝楕円体（球）からの高さ
+		const HB = 5000, HN = 10, HC = 10, hs = HN * HC / 2, dLa = hs / K, dLo = hs / (K * Math.cos(LAT * Math.PI / 180)), valsH = new Uint8Array(HN * HN * 2).fill(1);
+		for (let z = 11; z < 16; z += 0.02) { map.jumpTo({ center: [LON, LAT], zoom: z, pitch: 0, bearing: 0 }); const a = atA(ll(0, -5, HB + 40)), b = atA(ll(0, 5, HB + 40)), g = Math.hypot(a[0] - b[0], a[1] - b[1]); if (g > 14 && g < 60) break; }   // 目が格子の少し上（10 m ≈ 15 px）
+		const cells = [[5, 5], [2, 2], [7, 2], [2, 7], [7, 7]];
+		for (const [nm, src] of [["region", { region: [LON - dLo, LAT - dLa, LON + dLo, LAT + dLa, HB, HB + 40] }], ["box", { box: { origin: ll(-hs, -hs, HB), size: [2 * hs, 2 * hs, 40] } }]]) {
+			const hh = map.addData({ dims: [HN, HN, 2], values: valsH, ...src }, { kind: "voxel", id: "high-" + nm, render: "blocks", range: [0, 1], altitude: "absolute" });
+			await hh.ready;
+			const got = [];
+			for (const [i, j] of cells) { const q = atA(ll((i + 0.5) * HC - hs, (j + 0.5) * HC - hs, HB + 40)), p = await until(async () => { const r = await hh.pick(q[0], q[1], 0); return r.length ? r : null; }, 30000); got.push(p?.[0]?.cell?.join() ?? "none"); }
+			ok("high." + nm, cells.every(([i, j], n) => got[n] === `${i},${j},1`), `ell=${map.ellipsoidOn()} ${got.join(" ")}`);
+			hh.remove();
+		}
+		clearInterval(heart);
+		document.title = (t.every(s => s.startsWith("ok:")) ? "PASS " : "FAIL ") + t.join(" ");
+		await new Promise(() => {});   // ここで終わり（下の段は回さない）
+	}
 	const sq = [ll(-50, -50), ll(50, -50), ll(50, 50), ll(-50, 50), ll(-50, -50)].map(p => p.slice(0, 2));
 	await map.gadget.extrude({ type: "Feature", properties: { height: 300 }, geometry: { type: "Polygon", coordinates: [sq] } }, { color: "#888888", fit: false, mask: false });
 	await sleep(1500);
