@@ -2,12 +2,16 @@
 	"name": "kawazu",
 	"version": "0.0.1",
 	"private": true,
-	"description": "The Kawazu-Nanadaru loop bridge in 3D: point-cloud splats read from an EqualTiles bundle of kind \"surfels\". Experimental, not deployed.",
+	"description": "The Kawazu-Nanadaru loop bridge in 3D: point-cloud splats read from an EqualTiles bundle of kind \"surfels\". Experimental.",
 	"license": "GPL-3.0-or-later",
 	"type": "module",
 	"scripts": {
 		"dev": "vite",
-		"build": "vite build"
+		"build": "vite build",
+		"test": "node ../../sdk/splat/tests/t-surfel.mjs",
+		"check": "node scripts/check-dist.mjs",
+		"deploy": "npm test && vite build && npm run check && find dist/site -name .DS_Store -delete && wrangler deploy",
+		"preview:prod": "vite build && wrangler dev"
 	},
 	"dependencies": {
 		"@ortho-earth/core": "*",

@@ -1,6 +1,6 @@
 # kawazu
 
-The Kawazu-Nanadaru loop bridge (Shizuoka, Japan) in 3D, drawn from an EqualTiles bundle of `kind: "surfels"` (SPEC section 7). Experimental: it runs locally and is not deployed.
+The Kawazu-Nanadaru loop bridge (Shizuoka, Japan) in 3D, drawn from an EqualTiles bundle of `kind: "surfels"` (SPEC section 7). Experimental. Live at https://www.ortho-earth.com/kawazu/ (not indexed); the bundle is served from https://tiles.equaltiles.org/kawazu-surfels/.
 
 - `surfel-worker.ts` reads the PMTiles by range, decodes Surfel Block v6 (`@ortho-earth/splat/surfel-block`) and puts every splat at its exact section 3 position.
 - `surfel-tiles.ts` picks the orders on screen. A tile stays until all four children are ready.
@@ -39,5 +39,10 @@ The bundle is not in git. Put the source tiles (`{z}-{x}-{y}.mlt`, z 15 to 17, f
     cd apps/kawazu && npm run dev
 
 `?data=<url>/` reads another bundle.
+
+The page deploys with the other apps (`npm run deploy -w kawazu`). The bundle is uploaded by hand to R2, face file first and `index.json` last:
+
+    npx wrangler r2 object put my-native-bucket/GIS/hpx/kawazu-surfels/face1.pmtiles --remote --file bake-out/hpx/kawazu-surfels/face1.pmtiles --content-type application/vnd.pmtiles
+    npx wrangler r2 object put my-native-bucket/GIS/hpx/kawazu-surfels/index.json --remote --file bake-out/hpx/kawazu-surfels/index.json --content-type application/json
 
 Credits: point cloud by Shizuoka Prefecture, VIRTUAL SHIZUOKA (CC BY), processed; splats by [Dorayaki](https://github.com/dwg7/dorayaki).
