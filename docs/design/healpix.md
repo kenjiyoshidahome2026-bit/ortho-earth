@@ -38,6 +38,7 @@ z＝sin(等積緯度 ξ)・sin ξ＝q(φ)/q_p（q(φ)＝(1−e²)[sinφ/(1−e²
 
 - 版は 2 つ：`geodetic`（2026-12-07 までに焼いた束）と `authalic`。束の目録（index.json）の `lat` がその束の版（無ければ geodetic）。
 - 版が違う束は読み口（checkHpxVtIndex・checkHpxDemIndex）が止める＝混ぜると中緯度で最大 0.128°（14 km）ずれる。
+- 中身の種類は目録の `kind`（SPEC 7 節・2026-12-23）：無し＝ベクタ・`raster-dem`＝標高・`raster`＝画像・`surfels`＝点群の円盤（外の人の束）。ベクタの読み口は `kind` のある束を断る（`HpxKindError`）。足しの束なら無い物として読み飛ばす＝取り直さない。
 - 版はプロセスに 1 つ（`packages/ortho-core/src/healpix.ts`）：組む時の定数 `__HPX_AUTHALIC__`（vite の define）＞ 環境変数 `HPX_AUTHALIC=1`（焼き器）＞ 既定 geodetic。
   焼く：`HPX_AUTHALIC=1 node packages/ortho-core/scripts/bake-healpix-osm.mjs …`（束ねる・分ける・差を取る台本も同じ変数を付ける＝目録の lat と突き合わせる）。
   見る：`HPX_AUTHALIC=1 npm run dev -w unmap-equaltiles` ＋ `?tiles=`・`?demtiles=` などで新しい束を指す。

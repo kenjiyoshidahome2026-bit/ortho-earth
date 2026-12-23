@@ -3,7 +3,7 @@
 // 守るもの：(Norder, npix) で引いた中身が焼いた物と同じ／メルカトルの範囲の門に落とされない／無い所は空／鯖が落ちても次に取り直す
 import { encodeHpxVt, hpxTileGeoms, hpxFaceWindow } from "../src/healpixvt.ts";
 import { cellOf, lonLatToNest, hpxParent } from "../src/healpix.ts";
-import { createHpxVtSource, checkHpxVtIndex, combineHpxVtSources, hpxInDeep } from "../src/healpix-vt-src.ts";
+import { createHpxVtSource, checkHpxVtIndex, HpxKindError, HPX_PARTIAL, combineHpxVtSources, hpxInDeep } from "../src/healpix-vt-src.ts";
 import { writePMTiles } from "../../geopbf/src/convert/pmtiles.ts";
 import { forgetHpxIndexReads } from "../src/hpx-local.ts";
 
@@ -110,6 +110,8 @@ ok(whole === 0, "アーカイブを丸ごと取りに行かない（全部 Range
 	const bad = j => { try { checkHpxVtIndex(j); return false; } catch { return true; } };
 	ok(bad(null) && bad({ minOrder: 9, maxOrder: 6, faces: [] }) && bad({ minOrder: 4, maxOrder: 12, faces: [{ face: 12, file: "face12.pmtiles" }] }) && bad({ minOrder: 4, maxOrder: 12, faces: [{ face: 1, file: "../x.pmtiles" }] }), "壊れた目録は投げる（面の番号・ファイル名）");
 	ok(checkHpxVtIndex({ minOrder: 4, maxOrder: 12, faces: [] }).extent === 4096, "extent の既定＝4096");
+	const kindOf = kind => { try { checkHpxVtIndex({ minOrder: 5, maxOrder: 15, faces: [], format: "mlt", lat: "authalic", ...(kind === undefined ? {} : { kind }) }); return "read"; } catch (e) { return e instanceof HpxKindError ? e.kind : "other"; } };
+	ok(["surfels", "raster-dem", "raster", "someday"].every(k => kindOf(k) === k), "kind のある束（surfels・標高・画像・知らない物）は、緯度の版より先に HpxKindError で断る");
 }
 ok(ranges > 2 && cached === 0 && probes === 0, `Range は全部 cache: "no-store" で引く（${ranges} 本）・探りの 0-0 は送らない（Chrome が同じ URL の Range を 1 本ずつにする件）`);
 {	// 印の無い HTTP のアーカイブ＝探りの 0-0 は送らない（先頭の読みが探りを兼ねる）・Range は全部 no-store
@@ -139,6 +141,11 @@ ok(ranges > 2 && cached === 0 && probes === 0, `Range は全部 cache: "no-store
 	let up = false, idx = 0; const now = Date.now;
 	const flaky = fake(5, 10, [1], ["landuse"]); const fi = flaky.index, ft = flaky.tile;
 	flaky.index = async () => { idx++; if (!up) throw new Error("down"); return fi(); }; flaky.tile = async (o, n) => { if (!up) throw new Error("down"); return ft(o, n); };
+	// ベクタでない足しの束（SPEC 7 節の kind）＝無い物とする：知らせは 1 度・取り直しの印なし・目録も 1 度だけ・層で絞れる
+	let kn = 0, kt = 0; const kerr = [], surf = { ...fake(4, 12, [1], []), index: async () => { kn++; throw new HpxKindError("surfels"); }, tile: async () => { kt++; return {}; } };
+	const kc = combineHpxVtSources(fake(4, 12, [1], ["roads"]), surf, e => kerr.push(e)), kid = lonLatToNest(139.75, 35.68, 9), k1 = await kc.tile(9, kid); await kc.tile(9, kid);
+	ok(lk(k1) === "roads" && !k1[HPX_PARTIAL] && kerr.length === 1 && kn === 1 && kt === 0, "ベクタでない足しの束は読み飛ばす（本体は出る・取り直さない）");
+	ok((await kc.layerNames())?.join() === "roads", "読み飛ばした束があっても層で絞れる");
 	const heal = combineHpxVtSources(fake(4, 12, [1], ["roads"]), flaky, () => {});
 	const h0 = await heal.tile(10, tokyo10); up = true; const h1 = await heal.tile(10, tokyo10);
 	Date.now = () => now() + 2000; const h2 = await heal.tile(10, tokyo10); Date.now = now;
