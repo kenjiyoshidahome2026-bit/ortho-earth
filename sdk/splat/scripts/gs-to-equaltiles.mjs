@@ -6,6 +6,7 @@
 //     （タイルを --grid×--grid の升に割り、升の中の円盤をモーメントで 1 つにまとめる＝平均・共分散＋中心のばらつき・色は重み付きの平均・重み＝共分散の跡）。
 //   円盤の形：GS の回転と尺 → ECEF の共分散 → タイルの中心の東北上で固有分解 → 東・南・上の四元数（format.md）。尺は 1 cm 未満を 1 cm に（v6 の尺の刻みは 1 タイル 21 オクターブまで）。
 //   高さ：GS の高さ（copc2gs は LAS の z をそのまま楕円体高として ECEF に置いた）をそのまま z に写す＝読み手（apps/kawazu/surfel-worker.ts）は z を高さとしてそのまま置く。
+//   --tiles＝束にせず区画ごとの途中物（tiles.bin・tiles.json）を書く（全域は区画ごとに回して gs-merge-equaltiles.mjs で束ねる）。
 //   不透明度は 1 タイル 1 つ（v6）＝255。分類は持たない（GS に無い）。
 //   大きさに備えて 2 回に分ける：1 回目で glb を読み、円盤を Norder --shard（既定 9）の祖先ごとの一時ファイルへ書く。2 回目で祖先ごとに読んでタイルにする。
 import { readFileSync, writeFileSync, mkdirSync, openSync, writeSync, closeSync, readdirSync, rmSync, existsSync } from "node:fs";
@@ -182,6 +183,13 @@ for (const f of files) {
 	if (++gi % 20 === 0) console.log(`升 ${gi}/${files.length} ${((performance.now() - t0) / 1000).toFixed(0)} 秒`);
 }
 const orders = Object.keys(ostat).map(Number), minOrder = Math.min(...orders), maxOrder = Math.max(...orders), bounds = [west, south, east, north], center = [(west + east) / 2, (south + north) / 2], made = new Date().toISOString();
+if (args.includes("--tiles")) {   // 区画ごとの途中物：タイルをそのまま並べた tiles.bin（[u8 z][u8 face][u32 x][u32 y][u32 長さ][中身]…）＋ tiles.json＝あとで gs-merge-equaltiles.mjs が束にする
+	mkdirSync(OUT, { recursive: true }); const fd = openSync(join(OUT, "tiles.bin"), "w"), h = Buffer.alloc(14);
+	for (const [face, tiles] of faces) for (const t of tiles) { h[0] = t.z; h[1] = face; h.writeUInt32LE(t.x, 2); h.writeUInt32LE(t.y, 6); h.writeUInt32LE(t.data.length, 10); writeSync(fd, h); writeSync(fd, t.data); }
+	closeSync(fd); writeFileSync(join(OUT, "tiles.json"), JSON.stringify({ made, bounds, stat, ostat }) + "\n");
+	if (!args.includes("--keep-work")) rmSync(WORK, { recursive: true });
+	console.log(ostat, `${((performance.now() - t0) / 1000).toFixed(1)} 秒`); process.exit(0);
+}
 for (let o = minOrder; o <= maxOrder; o++) if (!ostat[o]) throw new Error(`Norder ${o} が無い（読み手は段を 1 つずつ下る）`);
 mkdirSync(OUT, { recursive: true }); const list = [];
 for (const [face, tiles] of [...faces].sort((a, b) => a[0] - b[0])) {
