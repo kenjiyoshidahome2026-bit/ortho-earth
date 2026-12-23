@@ -92,6 +92,7 @@ struct Frame {
 	clipT: vec4f,      // mvp*[originPt,1]（CPU double）＝RTE の錨
 	trig: vec4f,       // (cosLon, sinLon, cosLat, sinLat) of origin
 	originPt: vec3f,   // lonlatTo3D(origin)
+	camZ: f32,         // 視点の z（originPt の後ろの空き＝詰め物の位置・packFrame の f[43]）。森の木・樹冠を z18 から出す（Kenji 2026-12-24）
 	eye: vec3f,        // カメラ位置（単位球ワールド）
 	origin: vec2f,     // シーン原点 lon/lat (deg)
 	viewport: vec2f,   // canvas 幅高 (device px)
@@ -1260,47 +1261,49 @@ fn terrMpp(ll: vec2f) -> f32 { return fwidth(ll.y) * ${MDEG}; }
 // 頂点＝(経度の差, 緯度の差, 標高 m)・(勾配 東, 勾配 北, スカートの深さ m)・a_tile＝タイルの原点 − フレームの原点（インスタンスごと）。
 // 高さも勾配も頂点に焼いてある＝VS・FS とも標高テクスチャを引かない（陰影は勾配から・式は主パスの「0.004° 先との差」と同じ値）。
 // Frame は塗りと同じ詰め方（mesh 無し＝uv 係数が dLL の形）で farP.z＝4（窓の切り分けの discard がどれも掛からない）。
-// 森の樹冠を地面の画素で描く試し（?canopy=1・2026-12-24・Kenji「山の木はもっと別の書き方」）：地面の色が森の塗り（style の forest）の画素に、
-//   約 9 m 升ごとの木の頭（升の中で揺らした円・大きさと色は升の番地の乱数）を、南西の上空からの光の凹凸と、木の間の陰で描く。データ・頂点は増えない。
-//   木の頭が 2 画素より小さい遠景は平均の色へ溶かす。升の番地は経緯度の m（原点の升の番号＋原点からの差）＝原点が替わると最大約 1 m ずれる（試しの間は許す）
+// 森の樹冠を地面の画素で描く試し（?canopy=1・2026-12-24・Kenji「山の木はもっと別の書き方」「写実性よりも高速性」）：地面の色が森の塗り（style の forest）の画素に、
+//   約 9 m 升ごとの木の頭（升の中で揺らした円・大きさと色は升の番地の乱数）を、向きの無い明るさの揺れで点描する。データ・頂点は増えない。
+//   視点の z18 より引いた時と、木の頭が 2 画素より小さい遠景は、森の色に地面の陰影を掛けるだけ（升を回さない）。升の番地は経緯度の m（原点の升の番号＋原点からの差）＝原点が替わると最大約 1 m ずれる（試しの間は許す）
 const CANOPY_WGSL = /* wgsl */`
 const CANOPY_ON = 0u;   // 0 切・1 森の樹冠・2 調べ（canopyCol に来た画素を赤）・3 調べ（色の α を灰で）
 const CAN_FOREST = vec3f(0.851, 0.902, 0.812);   // style の forest（#d9e6cf）
 const CAN_CELL = 9.0;   // 升（m）
+const CAN_MINZ = 18.0;   // 模様を出す視点の z
 fn canHash(p: vec2i) -> vec4f {
 	var h = vec4u(u32(p.x) * 1664525u + u32(p.y) * 1013904223u, (u32(p.y) * 22695477u) ^ (u32(p.x) * 2654435761u), 0u, 0u);
 	h.x ^= h.x >> 16u; h.x *= 2246822519u; h.x ^= h.x >> 13u; h.y ^= h.y >> 15u; h.y *= 3266489917u; h.y ^= h.y >> 16u;
 	h.z = (h.x * 668265263u) ^ h.y; h.z ^= h.z >> 15u; h.w = (h.y * 374761393u) ^ h.x; h.w ^= h.w >> 13u;
 	return vec4f(h & vec4u(0xffffu)) / 65535.0;
 }
-fn canopyCol(col: vec3f, gc: vec4f, ll: vec2f, mpp: f32, shade: f32) -> vec3f {
+fn canopyCol(col: vec3f, gc: vec4f, ll: vec2f, mpp: f32, shade: f32, gr: vec2f) -> vec3f {
 	if (CANOPY_ON == 0u) { return col; }
 	if (CANOPY_ON == 2u) { return vec3f(1.0, 0.0, 0.0); }
 	if (CANOPY_ON == 3u) { return vec3f(gc.a); }
 	if (gc.a < 0.5) { return col; }
 	let k = 1.0 - smoothstep(0.012, 0.03, length(gc.rgb / gc.a - CAN_FOREST));
 	if (k <= 0.0) { return col; }
+	// 森の塗りは陰影の上に塗ってある（style の ortho:over-raster）＝模様の無い所も地面の陰影を掛ける
+	let sh = col * shade;
+	// 模様は視点の z18 から（Kenji 2026-12-24「負担の少ない z>18 ぐらい」）・木の頭が 2 画素より小さい遠景も無し＝升を回さない
+	let g = smoothstep(CAN_MINZ - 0.25, CAN_MINZ, F.camZ) * smoothstep(1.5, 4.0, CAN_CELL / max(mpp, 1e-3));
+	if (g <= 0.0) { return mix(col, sh, k); }
 	let cl = max(cos(ll.y * 0.017453292519943295), 0.01); let msc = vec2f(111320.0 * cl, 111320.0) / CAN_CELL;
 	let o = F.origin * msc; let oi = floor(o);
 	let q = (ll - F.origin) * msc + (o - oi); let qi = floor(q); let qf = q - qi;
-	var bd = 9.0; var bv = vec2f(0.0); var bh = vec4f(0.0);
+	// 向きの無い丸い点（Kenji 2026-12-24「森のテクスチャーは方向性がない方がいい」）：光の向きを使わず、中心から縁へ同じに暗くする。
+	//   斜面では升（平面）の距離に勾配の分を足す（斜面に沿った距離）＝斜面の下り方向へ伸びない。急な所は頭を少し大きく
+	let rs = 1.0 + 0.5 * (sqrt(1.0 + dot(gr, gr)) - 1.0);
+	var bd = 9.0; var bh = vec4f(0.0);
 	for (var j = -1; j <= 1; j++) { for (var i = -1; i <= 1; i++) {
 		let h = canHash(vec2i(i32(oi.x + qi.x) + i, i32(oi.y + qi.y) + j));
-		let r = 0.42 + 0.22 * h.z;
-		let v = (qf - (vec2f(f32(i), f32(j)) + 0.2 + 0.6 * h.xy)) / r; let d = length(v);
-		if (d - h.z * 0.3 < bd) { bd = d - h.z * 0.3; bv = v; bh = h; }
+		let v = qf - (vec2f(f32(i), f32(j)) + 0.2 + 0.6 * h.xy); let t = dot(gr, v);
+		let d = sqrt(dot(v, v) + t * t) / ((0.42 + 0.22 * h.z) * rs);
+		if (d - h.z * 0.3 < bd) { bd = d - h.z * 0.3; bh = h; }
 	} }
-	// 地図の絵（Kenji 2026-12-24「写実性よりも高速性」）：森の色を少し濃くした地に、木の頭を明るさの揺れだけで点描する（暗い写実の色にしない）。
-	//   遠くは揺れの平均（同じ明るさ）へ溶かす＝模様の有る所と無い所に段が出ない。山の陰影は地面の陰影をそのまま掛ける
-	let d = length(bv);
-	let con = bh.w < 0.55;
-	let base = select(vec3f(0.74, 0.83, 0.66), vec3f(0.68, 0.79, 0.63), con);
-	let nz = sqrt(max(0.0, 1.0 - d * d)); let n = normalize(vec3f(bv, max(nz, 0.05)));
-	let lit = max(dot(n, normalize(vec3f(-0.45, -0.45, 0.77))), 0.0);   // 南西の上空（建物と同じ向き）
-	let v = select(0.86, 0.93 + 0.14 * lit + 0.04 * (bh.z - 0.5), d < 1.0);   // 木の間 0.86・頭 0.93〜1.09（平均は約 1.0）
-	let f = smoothstep(1.5, 4.0, CAN_CELL / max(mpp, 1e-3));   // 木の頭が 2 画素より小さい所は平均へ
-	let c = mix(vec3f(0.71, 0.81, 0.645), base * v, f);
-	return mix(col, c * shade, k);
+	let d = bd + bh.z * 0.3;
+	let tint = select(vec3f(1.0), vec3f(0.94, 0.97, 0.95), bh.w < 0.55);   // 針葉樹は少し青い緑
+	let v = select(0.88, 0.92 + 0.12 * (1.0 - d * d) + 0.04 * (bh.z - 0.5), d < 1.0);   // 木の間 0.88・頭は縁 0.92〜中心 1.04
+	return mix(col, mix(sh, col * tint * v * shade, g), k);
 }
 `;
 export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
@@ -1355,7 +1358,7 @@ export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 	rep("\tlet tS = smoothstep(1.0, 100.0, in.h);", "\tlet tS = smoothstep(1.0, 100.0, gT.r);");
 	// 地面の色＝このタイルに焼いた絵（面の座標のまま＝経緯度の窓を通らない）。まだ焼いていないタイルだけ地面アトラスの窓から（1×1 の絵＝一様な分岐）
 	rep("\tvar colBase = gndMix0(cogTexMix0(landC * mix(1.0, shade, min(tS / t, 1.0)), in.cuv), in.guv0, in.guv1, in.guv2, in.guv3, in.pos.x);\n",
-		"\tlet gBase = cogTexMix0(landC * mix(1.0, shade, min(tS / t, 1.0)), in.cuv);\n\tvar colBase: vec3f;\n\tif (textureDimensions(gColTex, 0).x > 1u) { let gc = textureSample(gColTex, gColSamp, in.tuv); colBase = canopyCol(gBase * (1.0 - gc.a) + gc.rgb, gc, in.ll, mpp, mix(1.0, shade, min(tS / t, 1.0))); } else { colBase = gndMix0(gBase, in.guv0, in.guv1, in.guv2, in.guv3, in.pos.x); colBase = canopyCol(colBase, vec4f(colBase, 1.0), in.ll, mpp, mix(1.0, shade, min(tS / t, 1.0))); }\n");   // 地面アトラスの枝＝森の塗りは不透明＝合わせた色がそのまま森の色
+		"\tlet gBase = cogTexMix0(landC * mix(1.0, shade, min(tS / t, 1.0)), in.cuv);\n\tvar colBase: vec3f;\n\tif (textureDimensions(gColTex, 0).x > 1u) { let gc = textureSample(gColTex, gColSamp, in.tuv); colBase = canopyCol(gBase * (1.0 - gc.a) + gc.rgb, gc, in.ll, mpp, mix(1.0, shade, min(tS / t, 1.0)), gT.gb); } else { colBase = gndMix0(gBase, in.guv0, in.guv1, in.guv2, in.guv3, in.pos.x); colBase = canopyCol(colBase, vec4f(colBase, 1.0), in.ll, mpp, mix(1.0, shade, min(tS / t, 1.0)), gT.gb); }\n");   // 地面アトラスの枝＝森の塗りは不透明＝合わせた色がそのまま森の色
 	rep("\tlet h0 = elev(in.ll);\n", "\tlet h0 = gT.r;\n");
 	rep("\tlet hx = elev(in.ll + vec2f(d, 0.0)) - h0;\n", "\tlet hx = gT.g * d * " + MDEG + " * max(cos(in.ll.y * 0.017453292519943295), 0.01);\n");
 	rep("\tlet hy = elev(in.ll + vec2f(0.0, d)) - h0;\n", "\tlet hy = gT.b * d * " + MDEG + ";\n");
@@ -1390,6 +1393,7 @@ export function terrTileSolidWgsl(code: string): string {
 // 建物（BUILDING_VS/FS の移植）：フットプリント押し出し・基準点(anchor)の単一標高で足元を揃える（屋根水平・
 // 壁垂直）。メッシュ被覆マスクは Phase 2 未搭載（u_meshCount=0 相当）＝メッシュ移植時に追加。
 export const BUILDING_WGSL = /* wgsl */`
+const TREE_MINZ = 18.0;
 const BLD_BACK_IS_FRONT = false;   // 経緯度・高さの表の向きが画面の front_facing と逆なら true（2026-12-07 に絵で確かめる）
 ${FRAME}
 // メッシュ被覆マスク（group(2)）：実フットプリントが立つ区（最大4）を uv 正規化で参照し、基図の押し出し
@@ -1416,6 +1420,7 @@ struct BldOut {
 };
 @vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_shade: f32, @location(2) a_anchor: vec2f) -> BldOut {
 	var o: BldOut;
+	if (a_shade >= 4.0 && a_shade < 7.0 && F.camZ < TREE_MINZ) { o.pos = vec4f(0.0, 0.0, -2.0, 1.0); return o; }   // 森の木は z18 から（Kenji 2026-12-24「負担の少ない z>18 ぐらい」）＝手前で捨てる（標高も引かない）
 	let rel = deltaToRel(a_pos.xy);
 	let dir = F.originPt + rel;
 	var base = 0.0;   // 基準点の標高で足元を揃える（案A＝描画メッシュ面）。軽い標高（ellP.z）は 1 標本＝if で分ける（select は両方を評価する）
