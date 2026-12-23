@@ -1380,8 +1380,9 @@ struct BldOut {
 	if (a_anchor.x > 1000.0) { base = (a_anchor.x - 20000.0) * F.elevP.x; } else if (F.ellP.z > 0.5) { base = elev1(F.origin + a_anchor) * F.elevP.x; } else { base = elevQ(F.origin + a_anchor) * F.elevP.x; }
 	// 建物を出す範囲の縁（EqualTiles・F.nearP.z〜F.fineP.w＝シーンの原点から r0〜r1 度・bld の枠だけ・0＝切）：r0 から r1 へ高さを 0 へ縮め、r1 の外は描かない
 	//   ＝範囲の外はタイル単位で建物を外す（流れの far）ので、縁がタイルの菱形の形に出ていた（2026-12-02）→ 原点からの円で消す。距離は原点からの経緯度の差（数 km＝平面で足りる）
+	let stand = a_shade >= 3.0 && a_shade < 4.0;   // 立体の道（buildings.ts の MESH_STAND）＝平らにしない・範囲の円でも消さない（下の道の線は切ってある）
 	var bk = 1.0; var ring = 0.0; var sink = 0.0;
-	if (F.fineP.w > 0.0) {
+	if (F.fineP.w > 0.0 && !stand) {
 		let bd = length(vec2f(a_pos.x * F.trig.z, a_pos.y));
 		if (F.nearP.z >= 0.0) { ring = smoothstep(F.nearP.z, F.fineP.w, bd); bk = 1.0 - ring; }
 		else {
@@ -1402,7 +1403,7 @@ struct BldOut {
 	//   → F.fineP.z＝立てる高さの下限（単位球・view.bldMinH）：屋根の高さ a_pos.z が下限より低い建物は平ら、高い建物は本来の高さ（縮めない）。
 	//   円（r0〜r1）では縮める代わりに下限を 300 m 上げる＝縁へ行くほど高い建物だけが残る。下の頂点（a_pos.z＝0）は浮かせない
 	let thr = F.fineP.z + ring * (300.0 / 6371000.0);
-	let kz = smoothstep(thr * 0.85, thr + 1e-12, a_pos.z);
+	let kz = select(smoothstep(thr * 0.85, thr + 1e-12, a_pos.z), 1.0, stand);
 	let h = base + (a_pos.z * kz + select(0.0, (1.0 - kz) * (2.0 / 6371000.0), a_pos.z > 0.0)) * (1.0 - sink) - sink * (4.0 / 6371000.0);   // 地形標高 + 建物高さ（平らな屋根は 2 m 浮かす＝地面との z-fight 避け）・沈める分（sink）は背を縮めて地面の 4 m 下へ
 	let relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線
 	// 壁の頂点は shade に辺の印（buildings.ts の WALL_EDGE＋u×2＋v×20）＝読み解いて陰影は壁の 0.76・辺の座標は画素へ
@@ -1410,7 +1411,7 @@ struct BldOut {
 		let k = u32(round((a_shade - 10.0) * 0.5)); let u = f32(k & 1u); let v = f32((k >> 1u) & 1u);
 		o.shade = 0.76; o.eg = vec4f(select(1e3, u, (k & 4u) != 0u), select(1e3, 1.0 - u, (k & 8u) != 0u), v, 1.0);
 	} else if (a_shade >= 2.0) {   // メッシュの建物（buildings.ts の meshShade）＝明るさと光の分
-		let x = (a_shade - 2.0) * 1024.0; let qb = floor(x + 1e-4); let qs = round((x - qb) * 1024.0);
+		let x = (a_shade - select(2.0, 3.0, stand)) * 1024.0; let qb = floor(x + 1e-4); let qs = round((x - qb) * 1024.0);
 		o.shade = qb / 1023.0; o.sun = (qs / 1023.0 - 0.5) * 0.25; o.eg = vec4f(1e3, 1e3, 0.5, 0.0);
 	} else { o.shade = a_shade; o.eg = vec4f(1e3, 1e3, 0.5, 0.0); }
 	o.front = select(dot(dir, F.eye) - 1.0, 1.0, dot(F.eye, F.eye) < 1.0);

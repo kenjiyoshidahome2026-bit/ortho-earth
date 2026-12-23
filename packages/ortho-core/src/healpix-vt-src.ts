@@ -8,7 +8,7 @@ import { hpxFaceUrl, readHpxIndex, splitHpxLocal } from "./hpx-local.ts";
 import { decodeTile, loadTileFormat } from "./decode.ts";
 import type { TileData, DecodedLayer } from "./tileformat.ts";
 import { meshFootprint, dropCoveredFeatures } from "./hpx-cover-mask.ts";
-import { COVERED, cutCoveredRoads, parseRoadCover, type HpxRoadCover } from "./hpx-road-cover.ts";
+import { cutCoveredRoads, parseRoadCover, ROAD_MESH_LAYER, type HpxRoadCover } from "./hpx-road-cover.ts";
 
 /** 計器（?stoplog・2026-12-09）：解いたタイル → 取るのにかかった通信（ms）・解読（ms）・大きさ（kB・展開後）。束を重ねた時は通信＝長い方・解読＝和 */
 export const hpxTileTime = new WeakMap<object, { net: number; dec: number; kb: number; wire?: number; loop?: number }>();
@@ -37,7 +37,7 @@ export interface HpxVtIndex {
 	/** 足しの束（3 次元のメッシュの建物・国ごとの全国 LoD2＝オランダ 3D BAG など・2026-12-09）：タイルごとに、先に重なった束のこの名前の層から、
 	 *  自分のメッシュの足元に代表点が入る地物だけを外す（棟単位の置き換え＝国境のタイルで隣の国の建物が消えない・hpx-cover-mask.ts） */
 	covers?: string[];
-	/** 足しの束の立体の道（橋のメッシュ）が描く道の中心線：先に重なった束の道路の線を、その下だけ別の層（roads@covered）へ分ける（2026-12-23・hpx-road-cover.ts）。束の最も細かい段でだけ効く */
+	/** 足しの束の立体の道（橋のメッシュ）が描く道の中心線：先に重なった束の道路の線を、その下だけ切り取る（2026-12-23・hpx-road-cover.ts）。束の最も細かい段でだけ効く */
 	roadCover?: HpxRoadCover;
 	/** タイルの書式（省けば "mvt"）。"mlt"＝MapLibre Tile（3 次元のメッシュの建物＝PLATEAU LOD2 の束・2026-12-06）。読むには "#tile-formats" を MLT 入りへ差し替えておく */
 	format?: "mvt" | "mlt";
@@ -211,6 +211,16 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 			// 置き換える束の範囲の中で、この束にタイルが無い（段の外・海）＝本体の置き換える層は捨てる（中身は足さない）
 			const none = x.replaces && inCover(x, order, npix) ? { d: null, replaces: x.replaces } : null;
 			if (order < x.minOrder || order > x.maxOrder || !x.faces.has(cellOf(order, npix, cell).face)) return none;
+			if (x.roadCover) {   // 立体の道の束＝線を切ったタイルと必ず一緒に渡す別の層（ROAD_MESH_LAYER）へ付け替える
+				if (need && !need.has(ROAD_MESH_LAYER)) return none;
+				try {
+					const t = await extra.tile(order, npix, signal, x.layers);
+					if ((t as { __empty?: true }).__empty) return none;
+					const d = t as Record<string, DecodedLayer>;
+					const ls = Object.entries(d).filter(([k, L]) => (!x.layers || x.layers.has(k)) && !!L?.features).map(([, L]) => L);
+					return ls.length ? { d: { [ROAD_MESH_LAYER]: { ...ls[0], features: ls.filter(L => L.extent === ls[0].extent).flatMap(L => L.features) } } as TileData, replaces: x.replaces, covers: x.covers } : none;
+				} catch (e) { if (signal?.aborted) throw e; onExtraError(e); return FAIL; }
+			}
 			if (need && x.layers && ![...need].some(l => x.layers!.has(l) || !!x.covers?.includes(l))) return none;   // 頼まれた層が足しの束に無い（建物だけの取り足し）＝取りに行かない。covers の束は外す相手の層（buildings）を頼まれた時も読む
 			const xneed = need && x.covers && x.layers ? new Set([...need, ...x.layers]) : need;   // 足元を作るのに自分のメッシュの層が要る
 			try {
@@ -231,7 +241,7 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 	const extraTiles = extras.map(one);
 	const tile = async (order: number, npix: number, signal?: AbortSignal | null, need0?: Set<string> | null): Promise<TileData> => {
 		// 「<層>@base」＝本体の束のその層（足しの束が置き換えても残る写し・2026-12-12 Kenji「日本も OSM の地名・道路名・路線名に」＝道の形は地理院・名前は本体の OSM）。頼まれたら本体の層を読む
-		const need = need0 && [...need0].some(l => l.endsWith(BASE) || l.endsWith(COVERED)) ? new Set([...need0].map(l => l.endsWith(BASE) ? l.slice(0, -BASE.length) : l.endsWith(COVERED) ? l.slice(0, -COVERED.length) : l)) : need0;   // <層>@covered＝立体の橋の下の線（下の roadCover）
+		const need = need0 && [...need0].some(l => l.endsWith(BASE)) ? new Set([...need0].map(l => l.endsWith(BASE) ? l.slice(0, -BASE.length) : l)) : need0;
 		const [a0, ...bs] = await Promise.all([main.tile(order, npix, signal, need), ...extraTiles.map(f => f(order, npix, signal, need))]);
 		const a = a0;
 		// 計器：束ごとの通信は並行＝長い方、解読は同じ worker で順に＝足し算
@@ -267,10 +277,10 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 			if (!L) continue;
 			(out as Record<string, unknown>)[l] = (out as Record<string, unknown>)[k] === L ? structuredClone(L) : L;
 		}
-		// 立体の道の下の線（目録の roadCover）を層 <層>@covered に分ける：その層を頼まれた時だけ（頼まない style では切らない＝hpx-road-cover.ts）。メッシュのタイルは要らない＝目録だけを見る
-		if (need0 && [...need0].some(l => l.endsWith(COVERED)) && !(out as { __empty?: true }).__empty) for (const f of extraTiles) {
-			const x = await f.xIndex(), c = x?.roadCover, k = c?.layer ?? "roads", R = c && need0.has(k + COVERED) && order >= x!.maxOrder ? (out as Record<string, DecodedLayer | undefined>)[k] : null;
-			if (R?.features) { const q = cutCoveredRoads(R, order, npix, c!), had = (out as Record<string, DecodedLayer | undefined>)[k + COVERED]; if (q) out = { ...out, [k]: q.rest, [k + COVERED]: had ? { ...had, features: [...had.features, ...q.covered.features] } : q.covered } as TileData; }
+		// 立体の道の下の線（目録の roadCover）：メッシュのタイルを頼まない読み（道・水だけ）でも効くように、目録だけを見る
+		if (!(out as { __empty?: true }).__empty) for (const f of extraTiles) {
+			const x = await f.xIndex(), c = x?.roadCover, k = c?.layer ?? "roads", R = c && order >= x!.maxOrder ? (out as Record<string, DecodedLayer | undefined>)[k] : null;
+			if (R?.features) { const q = cutCoveredRoads(R, order, npix, c!); if (q !== R) out = { ...out, [k]: q } as TileData; }
 		}
 		if (partial) {
 			if ((out as { __empty?: true }).__empty) out = { ...out };   // 空の印は読み口の間で使い回さない
@@ -296,7 +306,7 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 	return {
 		index, raw: (o, n, s) => main.raw(o, n, s), tile,
 		async layerNames() {
-			const xs = await Promise.all([main.index(), ...extras.map(x => x.index())].map((p, n) => p.then(i => Array.isArray(i.layers) && i.layers.length ? i.layers : null, e => n > 0 && e instanceof HpxKindError ? [] : null)));   // 読み飛ばす束は層を足さないだけ
+			const xs = await Promise.all([main.index(), ...extras.map(x => x.index())].map((p, n) => p.then(i => Array.isArray(i.layers) && i.layers.length ? (n > 0 && i.roadCover ? [ROAD_MESH_LAYER] : i.layers) : null, e => n > 0 && e instanceof HpxKindError ? [] : null)));   // 読み飛ばす束は層を足さないだけ
 			return xs.every(l => !!l) ? [...new Set(xs.flat() as string[])] : null;
 		},
 		seed(ix, which) { if (which == null) main.seed?.(ix); else extras[which === "extra" ? 0 : which]?.seed?.(ix); },

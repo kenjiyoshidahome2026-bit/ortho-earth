@@ -1,8 +1,6 @@
 // 立体の道（橋の 3 次元のメッシュなど）の下に描かれる、地面に貼り付いた道路の線を消す（2026-12-23・河津七滝ループ橋）。
 // 足しの束の目録の roadCover＝{ r, lines, layer? }：lines＝メッシュが描く道の中心線（経緯度の列）・r＝中心線からの幅（m）・layer＝相手の層（既定 "roads"）。
 //   相手の線のうち、中心線から r 以内で、向きがほぼ同じ所だけを切り取る＝橋の下をくぐる道・川・トンネルは残る。線の途中で切れる（地物ごと捨てない）＝橋の外で道がつながる。
-// 切り取った線は捨てない＝層 <layer>@covered（例 roads@covered）に分ける：立体の橋は建物の出る倍率からしか描かれない＝それより引いた倍率では、この層を地面の上に描いて道をつなぐ
-//   （style が metadata "ortho:viewMaxzoom" で橋の出る倍率から隠す）。style がこの層を読まない地図では、線を切らない（道が消えたままになるため・2026-12-23 Kenji「ズーム13.5~16.5で道が消える」）。
 // 名前の字は別の層（roads@base）なので消えない。座標は HEALPix のタイルの枠（y 上向き・hpxToTileFrame の前）
 import type { DecodedLayer } from "./tileformat.ts";
 import { cellOf, xyfToLonLat } from "./healpix.ts";
@@ -15,16 +13,14 @@ export function parseRoadCover(v: unknown): HpxRoadCover | undefined {
 	const lines = c.lines.filter(l => Array.isArray(l) && l.length > 1 && l.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])));
 	return lines.length ? { r: c.r, lines, ...(typeof c.layer === "string" ? { layer: c.layer } : {}) } : undefined;
 }
-/** 書きかけの線の束（open＝最後の点から続けて書ける） */
-interface Run { out: number[]; ends: number[]; open: boolean; close: () => void }
-const run = (): Run => { const r: Run = { out: [], ends: [], open: false, close: () => { if (r.open) r.ends.push(r.out.length); r.open = false; } }; return r; };
+/** 線を切った道のメッシュを渡す層の名前（combineHpxVtSources が付け替える）。建物の層と別にする訳：道の線はタイルに焼き込まれて切れているので、
+ *  メッシュは建物の出し方（出し始める z・立てる高さの下限・低い建物の円）に関係なく、線を切ったタイルと必ず一緒に出さないと道が消える（2026-12-23・z16.5 の斜めで河津の南東の道が消えた） */
+export const ROAD_MESH_LAYER = "roads3d";
 const PAR = 0.8;   // 向きの揃い（|cos|）＝約 37° まで
 const STEP = 2;    // 線を調べる刻み（m）
 
-/** 切り取った線の層の名前の尾 */
-export const COVERED = "@covered";
-/** 層 L（タイル order/npix）を、中心線に沿う所（covered）と残り（rest）に分ける。沿う所が無ければ null */
-export function cutCoveredRoads(L: DecodedLayer, order: number, npix: number, cover: HpxRoadCover): { rest: DecodedLayer; covered: DecodedLayer } | null {
+/** 層 L（タイル order/npix）から、中心線に沿う所を切り取った層。変わらなければ同じ L・全部消えたら features が空 */
+export function cutCoveredRoads(L: DecodedLayer, order: number, npix: number, cover: HpxRoadCover): DecodedLayer {
 	const c = cellOf(order, npix), n = 2 ** order, E = L.extent, ref = cover.lines[0][0], kx = 111320 * Math.cos(ref[1] * Math.PI / 180), ky = 110950, r2 = cover.r * cover.r, G = Math.max(32, cover.r * 2);
 	const m = (lon: number, lat: number): [number, number] => { let d = lon - ref[0]; if (d > 180) d -= 360; else if (d < -180) d += 360; return [d * kx, (lat - ref[1]) * ky]; };
 	const at = [0, 0], toM = (x: number, y: number): [number, number] => { xyfToLonLat(c.face, (c.ix + x / E) / n, (c.iy + y / E) / n, at); return m(at[0], at[1]); };
@@ -44,35 +40,38 @@ export function cutCoveredRoads(L: DecodedLayer, order: number, npix: number, co
 		}
 		return false;
 	};
-	const features: DecodedLayer["features"] = [], covered: DecodedLayer["features"] = [];
+	let changed = false;
+	const features: DecodedLayer["features"] = [];
 	for (const f of L.features) {
 		const g = f.geom, tun = f.props?.is_tunnel;
 		if (f.type !== "LineString" || !g || tun === true || tun === 1) { features.push(f); continue; }
-		const co = g.coords, keep = run(), under = run(); let s = 0;
+		const co = g.coords, out: number[] = [], ends: number[] = []; let s = 0, cut = false;
 		for (const e of g.ends) {
+			let open = false;   // out の最後の点から続けて書けるか
+			const close = () => { if (open) ends.push(out.length); open = false; };
 			for (let i = s + 2; i < e; i += 2) {
 				const ax = co[i - 2], ay = co[i - 1], bx = co[i], by = co[i + 1], A = toM(ax, ay), B = toM(bx, by), dx = B[0] - A[0], dy = B[1] - A[1], len = Math.hypot(dx, dy);
 				const far = !len || Math.max(A[0], B[0]) < x0 || Math.min(A[0], B[0]) > x1 || Math.max(A[1], B[1]) < y0 || Math.min(A[1], B[1]) > y1;
 				const k = far ? 1 : Math.max(1, Math.ceil(len / STEP));
-				let from = 0, was: boolean | null = null;   // 同じ側（下か外か）が続く区間の始まり（刻みの番号）
-				const put = (h: boolean, a: number, b: number): void => {
-					const [to, off] = h ? [under, keep] : [keep, under]; off.close();
-					if (!to.open) { to.out.push(ax + (bx - ax) * a / k, ay + (by - ay) * a / k); to.open = true; }
-					to.out.push(ax + (bx - ax) * b / k, ay + (by - ay) * b / k);
+				let from = -1;   // 残す区間の始まり（刻みの番号）
+				const put = (a: number, b: number): void => {
+					if (!open || a > 0) { close(); out.push(ax + (bx - ax) * a / k, ay + (by - ay) * a / k); open = true; }
+					out.push(ax + (bx - ax) * b / k, ay + (by - ay) * b / k);
 				};
 				for (let j = 0; j < k; j++) {
 					const h = !far && hit(A[0] + dx * (j + 0.5) / k, A[1] + dy * (j + 0.5) / k, dx / len, dy / len);
-					if (was !== null && h !== was) { put(was, from, j); from = j; }
-					was = h;
+					if (!h) { if (from < 0) from = j; continue; }
+					cut = true;
+					if (from >= 0) { put(from, j); from = -1; }
+					close();
 				}
-				put(was!, from, k);
+				if (from >= 0) put(from, k);
 			}
-			keep.close(); under.close(); s = e;
+			close(); s = e;
 		}
-		if (!under.ends.length) { features.push(f); continue; }
-		const part = (r: Run): DecodedLayer["features"][number] => ({ ...f, geom: { ...g, coords: Int32Array.from(r.out, Math.round), ends: r.ends } });
-		covered.push(part(under));
-		if (keep.ends.length) features.push(part(keep));
+		if (!cut) { features.push(f); continue; }
+		changed = true;
+		if (ends.length) features.push({ ...f, geom: { ...g, coords: Int32Array.from(out, Math.round), ends } });
 	}
-	return covered.length ? { rest: { ...L, features }, covered: { ...L, features: covered } } : null;
+	return changed ? { ...L, features } : L;
 }

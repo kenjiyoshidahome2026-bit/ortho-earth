@@ -19,9 +19,7 @@ export interface PaintZoom { o: ExprOrigin; c?: unknown; a?: unknown; w?: unknow
 	/** 視点の z（エンジンの z）がこれより小さい間は描かない（層の metadata "ortho:viewMinzoom"・2026-12-17）＝描く一覧から外す（シェーダで細くも薄くもしない） */
 	vz?: number;
 	/** vz を傾きで早める [傾き 0° で早める z, 何度で 0 に戻るか]（層の metadata "ortho:viewMinzoomTilt"・2026-12-17・試し） */
-	vzt?: [number, number];
-	/** 視点の z がこれ以上の間は描かない（層の metadata "ortho:viewMaxzoom"・2026-12-23）＝立体の橋が出る倍率から、その下の道路の線を隠す */
-	vx?: number }
+	vzt?: [number, number] }
 
 // 地物に依らず、実行時の状態（global-state・カメラ・描く所の値）も読まない
 const free = (e: unknown): boolean => {
@@ -55,8 +53,6 @@ export function viewMinzoomOf(pz: PaintZoom | null | undefined, pitch: number): 
 	const deg = (pitch || 0) * 180 / Math.PI, k = Math.max(0, 1 - deg / pz.vzt[1]);
 	return Math.round((pz.vz - pz.vzt[0] * k) * 2) / 2;
 }
-/** 視点の z で描く一覧から外す層か（vz・vzt・vx）。両 renderer が同じ門を使う */
-export const viewZoomHidden = (pz: PaintZoom | null | undefined, zoom: number, pitch: number): boolean => zoom < viewMinzoomOf(pz, pitch) || (pz?.vx != null && zoom >= pz.vx);
 export function evalPaintZoom(pz: PaintZoom, zoom: number): { c: number[] | null; hw: number | null; off: number | null } {
 	const ctx: ExprContext = { zoom, props: {}, geom: null, vars: {}, origin: pz.o };
 	let c: number[] | null = null, hw: number | null = null, off: number | null = null;

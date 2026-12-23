@@ -16,7 +16,7 @@ import { pipeSet, lbl, warmPipes, warmPipesBg, pipeLog, pipeMade, pipePending } 
 import { viewRays } from "../camera.ts";
 import { cameraState, lonlatTo3D, ellNormal3D, unproject, betaOf, ellipsoidOn, sphereRayUniforms, anchorUV, floorAnchor, liftedBboxVisible, movedBbox, betaGeo } from "../camera.ts";
 import { csGroundFade, csFogDensity } from "../csatmo.ts";   // Cesium の大気（view.csAtmo）
-import { evalPaintZoomMemo, evalPaintZoom, viewZoomHidden } from "../paintzoom.ts";   // ズーム連続の paint＝層の値を今の z で（gl と同じ memo）
+import { evalPaintZoomMemo, evalPaintZoom, viewMinzoomOf } from "../paintzoom.ts";   // ズーム連続の paint＝層の値を今の z で（gl と同じ memo）
 import type { PaintZoom, PzV } from "../paintzoom.ts";
 import { createPtStore, PT_ROW_F32 } from "../painttable-store.ts";   // paint 表の (b) 類＝行の評価（後の式・feature-state）は GL2 と共有の純関数（ここは storage buffer への写しだけ）
 import type { PtRow } from "../painttable-store.ts";
@@ -4340,7 +4340,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			} else {
 				if (slot === "base" && mainLinesOn) return;   // 本命の線が出ている間は下地の線を伏せる
 				const role = userSlot ? ROLE.user : useFade ? ROLE.fadeNormal : ROLE.normal;   // 線の接地リフト＝cityLift（fill の通常塗りと同じ）
-				if (viewZoomHidden(d.pz, cam.zoom, cam.pitch || 0)) return;   // 視点の z より細かい道＝描かない（2026-12-17）
+				if (cam.zoom < viewMinzoomOf(d.pz, cam.pitch || 0)) return;   // 視点の z より細かい道＝描かない（2026-12-17）
 				const pz = pzOver.get(d.li) ?? d.pz, pm = pz ? pzEval(pz) : null;   // ズーム連続の色・線幅・ずらし（V-Ph3＝S-P1-2）
 				lxMz = view.lzWidth !== false ? d.pz?.mz ?? NaN : NaN;
 				if (view.lzWidth !== false && pz && pm?.hw != null && pm.hw > 0 && lxCam.camDist > 0) { const h0 = pzEval1(pz, lxCam.zoom - 1); lxWg = h0 != null && h0 > 0 ? Math.max(0, Math.min(2, Math.log2(pm.hw / h0))) : NaN; }
@@ -4366,7 +4366,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		};
 		// MD シーン（タイル GPU 常駐プール）の 1 束＝li ごと・タイルごとに draw(count, 1, first, firstInstance=j)。ゲートは drawOne と同一（分岐ロジックを揃える）
 		const MDX = md ? mdPipeSet(CR ? "cr" : C ? "c" : R ? "r" : "p", S) : null;
-		const lineHidden = (pz: PaintZoom | null): boolean => viewZoomHidden(pz, cam.zoom, cam.pitch || 0);   // 描く側と受け皿を数える側（lineCs.begin）が同じ門を使う（下限の無い層は NaN＝隠さない）
+		const lineHidden = (pz: PaintZoom | null): boolean => cam.zoom < viewMinzoomOf(pz, cam.pitch || 0);   // 描く側と受け皿を数える側（lineCs.begin）が同じ門を使う（下限の無い層は NaN＝隠さない）
 		const drawMDLayer = (slot: string, e: MDLayer, orgBuf: GPUBuffer) => {
 			if (e.kind === "fill") {
 				if (rasterHide || (NO_LX && e.pat)) return;   // ラスタ基図＝塗りを伏せる・?nolx=1＝模様の塗りは描かない（旧）

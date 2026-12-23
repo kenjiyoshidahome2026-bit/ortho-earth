@@ -1,6 +1,6 @@
 # kawazu
 
-The Kawazu-Nanadaru loop bridge (Shizuoka, Japan) in 3D, drawn from an EqualTiles bundle of `kind: "surfels"` (SPEC section 7). Experimental: it runs locally and is not deployed.
+The Kawazu-Nanadaru loop bridge (Shizuoka, Japan) in 3D, drawn from an EqualTiles bundle of `kind: "surfels"` (SPEC section 7). Experimental. Live at https://www.ortho-earth.com/kawazu/ (not indexed); the bundle is read from the Hugging Face dataset [KenjiYoshida/equaltiles-surfels-kawazu](https://huggingface.co/datasets/KenjiYoshida/equaltiles-surfels-kawazu).
 
 - `surfel-worker.ts` reads the PMTiles by range, decodes Surfel Block v6 (`@ortho-earth/splat/surfel-block`) and puts every splat at its exact section 3 position.
 - `surfel-tiles.ts` picks the orders on screen. A tile stays until all four children are ready.
@@ -27,9 +27,9 @@ A light version (`--lite`: slab, girders and piers only; no rails, barriers, pip
     HPX_AUTHALIC=1 node apps/kawazu/scripts/bridge-mlt.mjs /tmp/lite.glb bake-out/hpx/kawazu-bridge-raw
     HPX_AUTHALIC=1 node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=bake-out/hpx/kawazu-bridge-raw --out=bake-out/hpx/kawazu-bridge
 
-The bundle's `index.json` has a `roadCover` (the road's centre line, 7 m wide): the reader moves the base map's road line there into the layer `roads@covered`. The map style draws it while the bridge is not up yet and hides it from zoom 16.5, so the road neither disappears nor shows twice. A style without that layer keeps the whole line. Names stay. On the south-east side the map's terrain is up to 18 m too low, so the road stands on a filled bank there; its height is the measured one.
+The bundle's `index.json` has a `roadCover` (the road's centre line, 7 m wide): the reader cuts the base map's road line there, so the road is not drawn twice. Names stay. Past the south-east viaduct (beyond sheet 08OF4060) the map's terrain, which follows DEM10B, lies 0 to 17 m below the measured road. The road keeps its measured height and stands on a filled bank there. No laser ground points were available for that stretch, so the cause is not confirmed. Under the viaduct itself the ground really is 17 to 20 m below the deck.
 
-Lay it over the map with `?lod2=<bundle URL>/` in `apps/unmap-equaltiles`.
+`apps/unmap-equaltiles` reads the bundle from `https://tiles.equaltiles.org/kawazu-bridge/` by default (R2 `GIS/hpx/kawazu-bridge/`; `?lod2=0` turns it off). `?lod2=<bundle URL>/` reads another build.
 
 ## Data
 
@@ -39,5 +39,9 @@ The bundle is not in git. Put the source tiles (`{z}-{x}-{y}.mlt`, z 15 to 17, f
     cd apps/kawazu && npm run dev
 
 `?data=<url>/` reads another bundle.
+
+The page deploys with the other apps (`npm run deploy -w kawazu`). The bundle is uploaded by hand to Hugging Face:
+
+    hf upload KenjiYoshida/equaltiles-surfels-kawazu <folder with face1.pmtiles, index.json and README.md> . --repo-type dataset
 
 Credits: point cloud by Shizuoka Prefecture, VIRTUAL SHIZUOKA (CC BY), processed; splats by [Dorayaki](https://github.com/dwg7/dorayaki).
