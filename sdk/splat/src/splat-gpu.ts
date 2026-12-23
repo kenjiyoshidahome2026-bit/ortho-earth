@@ -192,6 +192,10 @@ const unit = (lon: number, lat: number, rAx: number): number[] => { const a = lo
 export function enuBasis(lon: number, lat: number, rAx = 1): EnuBasis {
 	const u = unit(lon, lat, rAx), cl = Math.hypot(u[0], u[2]), k = 1 / (rAx === 1 ? R_SPHERE : R_ELL);
 	const E = cl < 1e-12 ? [1, 0, 0] : [-u[2] / cl, 0, u[0] / cl], N = [E[1] * u[2] - E[2] * u[1], E[2] * u[0] - E[0] * u[2], E[0] * u[1] - E[1] * u[0]];
+	if (rAx !== 1) {   // 楕円体＝世界は S·β（S＝diag(1, b/a, 1)）＝測地の北と鉛直を S⁻¹ で写す（core の ellNormal3D と同じ）。動径 u を鉛直に使うと高さの 0.33% だけ赤道側へずれる（226 m で 0.7 m・2026-12-23）
+		const a = lon * Math.PI / 180, f = lat * Math.PI / 180, cf = Math.cos(f), sf = Math.sin(f), ca = Math.cos(a), sa = Math.sin(a);
+		return { E: E.map(v => v * k), N: [-sf * ca * k, cf / rAx * k, -sf * sa * k], U: [cf * ca * k, sf / rAx * k, cf * sa * k], u };
+	}
 	return { E: E.map(v => v * k), N: N.map(v => v * k), U: u.map(v => v * k), u };
 }
 /** 奥行き（row·c）の範囲＝箱の 8 隅（線形なので隅で決まる） */
@@ -352,8 +356,8 @@ export function create(): SplatGpuModule {
 	// 錨の位置（relative＝地形の高さ×持ち上げ＋高さ）と層の mvp（倍精度）・目の位置（錨の東北上 m）。戻り＝見える（地平線の向こうでない）
 	function place(L: Layer, s: CamState, api: SplatApi | null | undefined): boolean {
 		const rAx = api?.rAx || 1, [lon, lat, alt] = L.anchor, B = enuBasis(lon, lat, rAx), k = 1 / (rAx === 1 ? R_SPHERE : R_ELL);
-		const ls = L.alt !== "absolute" ? (api?.liftScale || 0) : 0, r = 1 + (ls > 0 ? (api!.elevM(lon, lat) || 0) * ls : 0) + (alt || 0) * k;
-		const o = [B.u[0] * r, B.u[1] * r, B.u[2] * r], M = s.mvp, cols = [B.E, B.N, B.U];
+		const ls = L.alt !== "absolute" ? (api?.liftScale || 0) : 0, up = (ls > 0 ? (api!.elevM(lon, lat) || 0) * ls : 0) / k + (alt || 0);   // 錨の地表からの高さ（m）＝鉛直 B.U に沿って
+		const o = [B.u[0] + B.U[0] * up, B.u[1] + B.U[1] * up, B.u[2] + B.U[2] * up], M = s.mvp, cols = [B.E, B.N, B.U];
 		for (let j = 0; j < 3; j++) for (let row = 0; row < 4; row++) mvpL[j * 4 + row] = M[row] * cols[j][0] + M[4 + row] * cols[j][1] + M[8 + row] * cols[j][2];
 		for (let row = 0; row < 4; row++) mvpL[12 + row] = M[row] * o[0] + M[4 + row] * o[1] + M[8 + row] * o[2] + M[12 + row];
 		const E = s.eye, rr = L.radius * k;

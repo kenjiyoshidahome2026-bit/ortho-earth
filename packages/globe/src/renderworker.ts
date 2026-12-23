@@ -224,7 +224,7 @@ function overlayAdd(m: RwMsg) {
 	// builtin は表にある名前だけ（Object.hasOwn＝"constructor" 等の継承した名前で別の物を呼ばない・CodeQL js/unvalidated-dynamic-method-call）
 	const builtinLoad = (name: unknown): Promise<OverlayModule> => typeof name === "string" && Object.hasOwn(BUILTIN_OVERLAYS, name) ? (BUILTIN_OVERLAYS as Record<string, () => Promise<unknown>>)[name]() as Promise<OverlayModule> : Promise.reject(new Error(`unknown builtin overlay "${name}"`));
 	(m.builtin ? builtinLoad(m.builtin) : import(/* @vite-ignore */ instUrl(m.url!))).then((mod: OverlayModule) => {
-		if (!overlays.has(m.name!)) return;   // 待っている間に外された
+		if (overlays.get(m.name!) !== o) return;   // 待っている間に外された（同じ名前で足し直された物は別＝has では見分けられない）
 		stage("imported");
 		const ret = mod.init(o.canvas, m.opts || {}, host);
 		if (ret && typeof ret === "object" && (ret as { depth?: unknown }).depth) o.depth = true;   // init の戻り値で深度を申し出る（#47）

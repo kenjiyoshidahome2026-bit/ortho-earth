@@ -116,6 +116,10 @@ try {
 	ok("removeOne", !!map.mapEl.querySelector('canvas.overlay-gl[data-overlay="splat"]') && !!await until(async () => { const d = await probe(hy); return d && near(d, Q.Y[0], Q.Y[1], yellow) && !near(d, Q.Wh[0], Q.Wh[1], white) ? d : null; }, W));
 	hy.remove(); await sleep(300);
 	ok("removed", !map.mapEl.querySelector('canvas.overlay-gl[data-overlay^="splat"]'));
+	// 最後の層を外した後に足し直しても描ける（描き手の module は URL ごとに 1 つ＝前の destroy の状態を持ち越すと黙って何も出なかった・2026-12-23）
+	const hr = map.addData(new URL("./fixtures/splat/yellow.splat", location.href).href, { kind: "splat", id: "yellow", origin: ll(150, -300, 30) }); await hr.ready;
+	ok("readd", !!await until(async () => { const d = await probe(hr); return d && near(d, Q.Y[0], Q.Y[1], yellow) ? d : null; }, W));
+	hr.remove(); await sleep(300);
 	map.unuse("splat");
 	ok("unuse", !map.supports("data.splat") && map.capabilities()["data.splat"]?.status === "spec");
 	let threw = false; try { map.addData(data, { kind: "splat" }); } catch { threw = true; }
