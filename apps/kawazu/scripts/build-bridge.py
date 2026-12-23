@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # 河津七滝ループ橋の 3D モデル（glTF 2.0・.glb・2026-12-23）。静岡県 VIRTUAL SHIZUOKA 2019 の車載（MMS）点群 08OF4060 を測った寸法から部材を組む。
 #   使い方：python3 build-bridge.py <axis.npz> <colors.json か -> <out.glb>（隣に out.json＝錨と一番低い点の標高＝頁が置く時に使う）
-#   --lite＝地図に載せる軽い版（EqualTiles の bridges3d＝bridge-mlt.mjs の元）：手すり・遮音壁・配管・横桁・地面を省き、断面を粗くし、地図の粗い地形から浮かないよう橋脚を 8 m 深く埋める
+#   --lite＝地図に載せる軽い版（EqualTiles の bridges3d＝bridge-mlt.mjs の元）：手すり・遮音壁・配管・横桁・地面を省き、断面を粗くし、地図の粗い地形から浮かないよう橋脚を 8 m 深く埋める。両端は地図の地面に届くまで延ばす（bridge-ends.npz）
 #   axis.npz＝中心線（1 m おき・C：平面直角 VIII 系の (138.93883, 34.79174) からの東・北 m と標高、T：向き、cr：横断勾配）。
 #   座標＝錨（138.93883, 34.79174, 標高 0）の東北上（平面直角の北→真北の回転と縮尺を直した後）・m。glTF は Y 上＝(東, 上, −北)。
 #   断面の l＝進行方向（上り）の左が正（環では内側）、h＝その場の中心の路面からの高さ。
@@ -166,6 +166,20 @@ sweep("road_at_grade", "road", strip, JOINT, AE, step=1.)
 ex = gx0 + gh * np.arange(gz.shape[1]); ey = gy0 + gh * np.arange(gz.shape[0]); EX, EY = np.meshgrid(ex, ey); capz = np.full(gz.shape, np.inf)
 for s in np.arange(JOINT - 3, AE + .1, .5):
     c, t = at(s); e = TOENU @ c[:2]; t = TOENU @ t; t = t / np.linalg.norm(t); a = (EX - e[0]) * t[0] + (EY - e[1]) * t[1]; l = -(EX - e[0]) * t[1] + (EY - e[1]) * t[0]; L, R = val(W[0], s) + 1.6, val(W[1], s) + 1.6; k = (abs(a) < .6) & (l < L) & (l > -R); capz[k] = np.minimum(capz[k], c[2] + val(cr, s) * l[k] - .15)
+# ---- 軽い版だけ：図郭の外の続き（bridge-ends.npz＝隣の図郭 08OF4050・4070・4071 の車載点群から測った中心線）。地図の地面と同じ高さになる所まで延ばす
+if LITE:
+    X = np.load(HERE + "/bridge-ends.npz"); EN = {k: [X[f"{k}_{q}"].astype(float) for q in "CTr"] for k in ("nw", "se", "far")}
+    def use(k): global C, T, cr, NS, ix; C, T, cr = EN[k]; NS = len(C); ix = np.arange(NS); return NS - 1
+    dk = lambda b: lambda s: [(-4.45, .33), (-3.95, .33), (-3.95, -3.95 * val(cr, s)), (3.95, 3.95 * val(cr, s)), (3.95, .33), (4.45, .33), (4.45, -b), (-4.45, -b)]
+    e = use("nw"); sweep("ext_nw_deck", "concrete", dk(.35), 0, 66); sweep("ext_nw_girder", "steel", lambda s: box(-3.2, 3.2, -2.4, -.3), 0, 60); sweep("ext_nw_road", "road", dk(6.), 66, e)   # 66 m までが橋（高欄と接合の位置）・先は地面の上
+    fr = frame(17.); z = fr[0][2]; prism("ext_nw_pier", "pier_concrete", fr, box(-4.8, 4.8, z - 4.6, z - 2.4), "s", -1.4, 1.4)   # 柱は車載点群に写っている（s 17）・太さは隣の橋脚に倣う
+    for a, b in ((-5, -2.5), (2.5, 5)): prism("ext_nw_pier", "pier_concrete", fr, box(a, b, z - 24, z - 4.6), "s", -1.2, 1.2)
+    e = use("se"); sweep("ext_se_deck", "concrete", dk(.35), 0, e); sweep("ext_se_girder", "steel", lambda s: box(-3.2, 3.2, -2.35, -.3), 0, e)
+    for s in (e - 5., e - 45.):   # 位置も形も推定（取り付け橋の間隔 37〜45 m に倣う）
+        fr = frame(s); z = fr[0][2]; prism("ext_se_pier", "pier_concrete", fr, box(-4.8, 4.8, z - 4.6, z - 2.35), "s", -1.4, 1.4)
+        for a, b in ((-5, -2.5), (2.5, 5)): prism("ext_se_pier", "pier_concrete", fr, box(a, b, z - 28, z - 4.6), "s", -1.2, 1.2)
+    # 地面の上の道：地図の地形はここで 5〜18 m 低い（実際は斜面の中ほどの道）＝路面は測った高さのまま、下を盛土のように塞ぐ
+    e = use("far"); dep = lambda s: float(np.interp(s, [0, 60, 180, 280, e], [5, 9, 11, 18, 24])); sweep("ext_se_road", "road", lambda s: dk(dep(s))(s), 0, e)
 C, T, cr, NS = RINGAXIS
 for A_, s0, s1, lo in ((RINGAXIS, 0, 577, 3.), (((B["C"], B["T"], B["cr"], len(B["C"]))), 0, JOINT - 6, 3.)):   # 桁の下は 3 m 空ける（航空の点が床を地面と取り違えた升の保険）
     for i in range(s0, s1, 1):
@@ -204,4 +218,6 @@ j = json.dumps(J, ensure_ascii=False, separators=(",", ":")).encode(); j += b" "
 open(sys.argv[3], "wb").write(struct.pack("<4sII", b"glTF", 2, 28 + len(j) + len(binb)) + struct.pack("<I4s", len(j), b"JSON") + j + struct.pack("<I4s", len(binb), b"BIN\0") + binb)
 print(f"{nt} triangles, {len(meshes)} parts, {28 + len(j) + len(binb)} bytes; grid convergence {math.degrees(math.atan2(-TOENU[1, 0], TOENU[0, 0])):.4f} deg, scale {np.linalg.det(TOENU) ** .5:.6f}")
 base = min(float(p[..., 1].min()) for L in parts.values() for p, _ in L)   # 一番低い点の標高＝map.gadget.model（lift: false）の altitude
-json.dump(dict(anchor=[LON, LAT], base=round(base, 3), cut=json.load(open(HERE + "/bridge-outline.json"))), open(sys.argv[3].rsplit(".", 1)[0] + ".json", "w"))
+# road＝モデルが描く道の中心線（経緯度・南東の端 → 北西の端・2 m おき）＝地図の側が同じ所の道路の線を消すため（目録の roadCover）。両端は 10 m 短く＝線が橋の下へ 3 m ほど潜って、すき間が出ない
+road = {} if not LITE else dict(road=[[round(LON + float(q[0]) / ME, 7), round(LAT + float(q[1]) / MN, 7)] for q in np.concatenate([a[::2, :2] for a in (EN["far"][0], EN["se"][0], B["C"], RINGAXIS[0], EN["nw"][0])])[5:-5] @ TOENU.T])
+json.dump(dict(anchor=[LON, LAT], base=round(base, 3), **road, cut=json.load(open(HERE + "/bridge-outline.json"))), open(sys.argv[3].rsplit(".", 1)[0] + ".json", "w"))

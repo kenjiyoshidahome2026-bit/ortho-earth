@@ -21,11 +21,13 @@ The Kawazu-Nanadaru loop bridge (Shizuoka, Japan) in 3D, drawn from an EqualTile
 
 ## On the EqualTiles map (MLT)
 
-A light version (`--lite`: slab, girders and piers only; no rails, barriers, pipes or ground; piers reach 8 m deeper so that none floats over the map's coarser terrain) goes into the `bridges3d` layer, the same mesh format as the PLATEAU bridges: Norder 12, one feature, 8,774 triangles, 49 KB.
+A light version (`--lite`: slab, girders and piers only; no rails, barriers, pipes or ground; piers reach 8 m deeper so that none floats over the map's coarser terrain; both ends run on along the measured road, `bridge-ends.npz` from the neighbouring sheets 08OF4050, 4070 and 4071, until it meets the map's ground) goes into the `bridges3d` layer, the same mesh format as the PLATEAU bridges: Norder 12, one feature, 11,186 triangles, 62 KB.
 
     python3 apps/kawazu/scripts/build-bridge.py apps/kawazu/scripts/bridge-axis.npz - /tmp/lite.glb --lite
     HPX_AUTHALIC=1 node apps/kawazu/scripts/bridge-mlt.mjs /tmp/lite.glb bake-out/hpx/kawazu-bridge-raw
     HPX_AUTHALIC=1 node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=bake-out/hpx/kawazu-bridge-raw --out=bake-out/hpx/kawazu-bridge
+
+The bundle's `index.json` has a `roadCover` (the road's centre line, 7 m wide): the reader cuts the base map's road line there, so the road is not drawn twice. Names stay. On the south-east side the map's terrain is up to 18 m too low, so the road stands on a filled bank there; its height is the measured one.
 
 Lay it over the map with `?lod2=<bundle URL>/` in `apps/unmap-equaltiles`.
 
