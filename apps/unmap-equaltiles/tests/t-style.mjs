@@ -7,7 +7,7 @@ let fail = 0;
 const ok = (name, cond, note = "") => { if (!cond) fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${note ? "  " + note : ""}`); };
 const st = equalTilesStyle(), ids = st.layers.map(L => L.id);
 ok("層の id は一意", new Set(ids).size === ids.length);
-ok("読む層は焼いた 6 つだけ（主の束 4・追加の束 2）・線の名前は本体の写し roads@base／water@base も可（2026-12-12）", st.layers.every(L => ["earth", "landuse", "water", "roads", "buildings", "places", "roads@base", "water@base"].includes(L["source-layer"])));
+ok("読む層は焼いた 6 つだけ（主の束 4・追加の束 2）・線の名前は本体の写し roads@base／water@base も可（2026-12-12）", st.layers.every(L => ["earth", "landuse", "water", "roads", "buildings", "places", "roads@base", "roads@covered", "water@base"].includes(L["source-layer"])));
 ok("緑は陸のすぐ上・水と道の下", st.layers.findIndex(L => L["source-layer"] === "landuse") === 1 && st.layers.findLastIndex(L => L["source-layer"] === "landuse") < st.layers.findIndex(L => L.id === "water"));
 ok("地名は最後（大きい町ほど後＝上）", st.layers.at(-1).id === "place-city" && st.layers.filter(L => L["source-layer"] === "places").every(L => L.type === "symbol" && !L.layout["symbol-placement"]));
 ok("市町村の名前は同じ名前を間引く（地理院の注記は 1 つの市町村に 2〜3 点）・町丁目と駅は間引かない", ["place-city", "place-town", "place-village"].every(id => st.layers.find(L => L.id === id).layout["symbol-spacing"] >= 1000) && ["place-neighbourhood", "station-name"].every(id => st.layers.find(L => L.id === id).layout["symbol-spacing"] == null));
@@ -30,6 +30,11 @@ ok("住宅街・service・小道は Norder 10 のタイル（z13）に載せな�
 	const z15 = new Map(ids(15)), z13 = new Map(ids(13));
 	ok("組み立て：細い道の線に視点の z（pz.vz）が付く", z15.get("road-minor") === 14 && z15.get("road-service") === 15 && z15.get("road-path") === 16 && z15.has("road-major-primary") && z15.get("road-major-primary") == null, JSON.stringify([...z15]));
 	ok("組み立て：z13 のタイルには細い道が無い（太い道は残る）", !z13.has("road-minor") && !z13.has("road-service") && !z13.has("road-path") && z13.has("road-major-primary"), JSON.stringify([...z13]));
+}
+{   // 立体の橋の下の線（roads@covered）：トンネル以外の道と鉄道の線の層すべてに、同じ見た目の相方がすぐ上に在り、橋が立つ倍率で隠れる
+	const road = st.layers.filter(L => L.type === "line" && L["source-layer"] === "roads" && !L.metadata?.["ortho:tunnel"]), pair = L => st.layers[st.layers.indexOf(L) + 1];
+	ok("立体の橋の下の線：どの道の層にも相方が在る・見た目は同じ", road.length > 5 && road.every(L => pair(L).id === L.id + "-covered" && pair(L)["source-layer"] === "roads@covered" && pair(L).paint === L.paint && pair(L).filter === L.filter));
+	ok("立体の橋の下の線：橋が出てから（z16）立ち切る前（z17）までに隠す＝間で道が途切れない", road.every(L => { const v = pair(L).metadata["ortho:viewMaxzoom"]; return v > BUILDINGS_MINZOOM && v <= 17; }));
 }
 const bd = backdropStyle(), issues = validateMLStyle(bd);
 ok("下地の style：spec の警告なし", issues.length === 0, issues.map(i => i.message).join("; "));

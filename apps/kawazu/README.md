@@ -27,7 +27,7 @@ A light version (`--lite`: slab, girders and piers only; no rails, barriers, pip
     HPX_AUTHALIC=1 node apps/kawazu/scripts/bridge-mlt.mjs /tmp/lite.glb bake-out/hpx/kawazu-bridge-raw
     HPX_AUTHALIC=1 node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=bake-out/hpx/kawazu-bridge-raw --out=bake-out/hpx/kawazu-bridge
 
-The bundle's `index.json` has a `roadCover` (the road's centre line, 7 m wide): the reader cuts the base map's road line there, so the road is not drawn twice. Names stay. On the south-east side the map's terrain is up to 18 m too low, so the road stands on a filled bank there; its height is the measured one.
+The bundle's `index.json` has a `roadCover` (the road's centre line, 7 m wide): the reader moves the base map's road line there into the layer `roads@covered`. The map style draws it while the bridge is not up yet and hides it from zoom 16.5, so the road neither disappears nor shows twice. A style without that layer keeps the whole line. Names stay. On the south-east side the map's terrain is up to 18 m too low, so the road stands on a filled bank there; its height is the measured one.
 
 Lay it over the map with `?lod2=<bundle URL>/` in `apps/unmap-equaltiles`.
 
