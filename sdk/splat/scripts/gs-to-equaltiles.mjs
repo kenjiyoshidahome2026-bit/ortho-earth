@@ -78,11 +78,14 @@ export function packQuat([x, y, z, w]) {
 // ---- 1 回目：glb → 一時ファイル（円盤 1 つ＝64 byte：lon lat h f64・ECEF の共分散 f32×6・RGB u8×3・重み f32） ----
 const REC = 64, ts = JSON.parse(readFileSync(TS, "utf8")), base = dirname(TS), t0 = performance.now();
 const levelOf = uri => { const m = /_(\d+)\.glb$/.exec(uri); if (!m) return null; const s = m[1] === "05" ? 0.5 : +m[1]; return LEVELS.has(s) ? s : null; };
-const bufs = new Map(); let pending = 0;   // "level/face/ix/iy"（Norder SHARD）→ Buffer[]
+const bufs = new Map(), CHUNK = 1 << 22;   // "level/face/ix/iy"（Norder SHARD）→ { b: Buffer(CHUNK), o }＝満ちたら追記
 const shardFile = k => join(WORK, k.replaceAll("/", "_") + ".bin");
-function flush(all = false) {
-	for (const [k, list] of bufs) { if (!all && list.bytes < 1 << 22) continue; const fd = openSync(shardFile(k), "a"); for (const b of list) writeSync(fd, b); closeSync(fd); pending -= list.bytes; bufs.delete(k); }
+function slot(k) {
+	let s = bufs.get(k); if (!s) bufs.set(k, s = { b: Buffer.allocUnsafe(CHUNK), o: 0 });
+	if (s.o + REC > CHUNK) { const fd = openSync(shardFile(k), "a"); writeSync(fd, s.b, 0, s.o); closeSync(fd); s.o = 0; }
+	return s;
 }
+function flush() { for (const [k, s] of bufs) if (s.o) { const fd = openSync(shardFile(k), "a"); writeSync(fd, s.b, 0, s.o); closeSync(fd); } bufs.clear(); }
 const stat = {}; let nGlb = 0;
 const leaves = [];
 (function walk(t, M) {
@@ -91,7 +94,9 @@ const leaves = [];
 	for (const c of t.children ?? []) walk(c, T);
 })(ts.root, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 if (existsSync(WORK)) rmSync(WORK, { recursive: true }); mkdirSync(WORK, { recursive: true });
-const p = { face: 0, x: 0, y: 0 }, llh = new Float64Array(3), Ks = 2 ** SHARD;
+const p = { face: 0, x: 0, y: 0 }, llh = new Float64Array(3);
+// 一時ファイルの升：一番粗い段＝Norder SHARD（粗い段をその中で作る）・ほかの段＝その段の Norder − 3（1 升 64×64 タイル＝読み込む量を抑える）
+const coarsestLevel = Math.max(...leaves.map(l => l.level)), shardOf = lv => lv === coarsestLevel ? SHARD : LEVELS.get(lv) - 3;
 for (const { uri, M, level } of leaves.slice(0, LIMIT)) {
 	const path = join(base, uri); if (!existsSync(path)) { console.warn("無い", uri); continue; }
 	const g = readFileSync(path), jl = g.readUInt32LE(12), json = JSON.parse(g.subarray(20, 20 + jl).toString()), bin = g.subarray(28 + jl);
@@ -99,7 +104,7 @@ for (const { uri, M, level } of leaves.slice(0, LIMIT)) {
 	const d = decodeSpz(spz), Rm = [[M[0], M[4], M[8]], [M[1], M[5], M[9]], [M[2], M[6], M[10]]];
 	// glTF（東・上・−北）→ 東北上の行列 G（行＝e, n, u）と ECEF への回転 Rm を合わせる：W = Rm · G
 	const G = [[1, 0, 0], [0, 0, -1], [0, 1, 0]], W = [0, 1, 2].map(r => [0, 1, 2].map(c => Rm[r][0] * G[0][c] + Rm[r][1] * G[1][c] + Rm[r][2] * G[2][c]));
-	const st = (stat[level] ??= { glb: 0, n: 0 }); st.glb++; st.n += d.n; nGlb++;
+	const st = (stat[level] ??= { glb: 0, n: 0 }); st.glb++; st.n += d.n; nGlb++; const Ks = 2 ** shardOf(level);
 	for (let i = 0; i < d.n; i++) {
 		const lx = d.positions[i * 3], ly = -d.positions[i * 3 + 2], lz = d.positions[i * 3 + 1];   // glTF（東・上・−北）→ 東北上
 		const X = M[0] * lx + M[4] * ly + M[8] * lz + M[12], Y = M[1] * lx + M[5] * ly + M[9] * lz + M[13], Z = M[2] * lx + M[6] * ly + M[10] * lz + M[14];
@@ -108,15 +113,15 @@ for (const { uri, M, level } of leaves.slice(0, LIMIT)) {
 		const B = [0, 1, 2].map(r => [0, 1, 2].map(c => W[r][0] * R[0][c] + W[r][1] * R[1][c] + W[r][2] * R[2][c]));   // 軸 → ECEF
 		const C = [0, 1, 2].map(r => [0, 1, 2].map(c => B[r][0] * s[0] * B[c][0] + B[r][1] * s[1] * B[c][1] + B[r][2] * s[2] * B[c][2]));
 		lonLatToXYF(llh[0], llh[1], p); const k = `${level}/${p.face}/${Math.floor(p.x * Ks)}/${Math.floor(p.y * Ks)}`;
-		const b = Buffer.allocUnsafe(REC); b.writeDoubleLE(llh[0], 0); b.writeDoubleLE(llh[1], 8); b.writeDoubleLE(llh[2], 16);
-		b.writeFloatLE(C[0][0], 24); b.writeFloatLE(C[0][1], 28); b.writeFloatLE(C[0][2], 32); b.writeFloatLE(C[1][1], 36); b.writeFloatLE(C[1][2], 40); b.writeFloatLE(C[2][2], 44);
-		b[48] = d.colors[i * 4]; b[49] = d.colors[i * 4 + 1]; b[50] = d.colors[i * 4 + 2]; b[51] = 0; b.writeFloatLE(s[0] + s[1] + s[2], 52); b.writeDoubleLE(0, 56);
-		let l = bufs.get(k); if (!l) { bufs.set(k, l = []); l.bytes = 0; } l.push(b); l.bytes += REC; pending += REC;
+		const sl = slot(k), b = sl.b, o = sl.o; sl.o += REC;
+		b.writeDoubleLE(llh[0], o); b.writeDoubleLE(llh[1], o + 8); b.writeDoubleLE(llh[2], o + 16);
+		b.writeFloatLE(C[0][0], o + 24); b.writeFloatLE(C[0][1], o + 28); b.writeFloatLE(C[0][2], o + 32); b.writeFloatLE(C[1][1], o + 36); b.writeFloatLE(C[1][2], o + 40); b.writeFloatLE(C[2][2], o + 44);
+		b[o + 48] = d.colors[i * 4]; b[o + 49] = d.colors[i * 4 + 1]; b[o + 50] = d.colors[i * 4 + 2]; b[o + 51] = 0; b.writeFloatLE(s[0] + s[1] + s[2], o + 52); b.writeDoubleLE(0, o + 56);
 	}
-	if (pending > 1 << 30) flush(); else flush(false);
+	if (bufs.size > 500) flush();   // 開いた升が多すぎたら全部書き出す（1 升 4 MB）
 	if (nGlb % 200 === 0) console.log(`glb ${nGlb}/${leaves.length} ${((performance.now() - t0) / 1000).toFixed(0)} 秒`);
 }
-flush(true);
+flush();
 console.log("1 回目", stat, `${((performance.now() - t0) / 1000).toFixed(1)} 秒`);
 
 // ---- 2 回目：一時ファイル → タイル ----
@@ -167,19 +172,14 @@ function coarser(r, order) {
 }
 const faces = new Map(), ostat = {}; let west = 180, east = -180, south = 90, north = -90;
 const put = (face, z, x, y, data, n) => { (faces.get(face) ?? faces.set(face, []).get(face)).push({ z, x, y, data }); const s = (ostat[z] ??= { tiles: 0, n: 0, bytes: 0 }); s.tiles++; s.n += n; s.bytes += data.length; };
-const levels = [...LEVELS].filter(([s]) => stat[s]).sort((a, b) => b[0] - a[0]), coarsest = levels[0];
-const files = readdirSync(WORK).filter(f => f.endsWith(".bin"));
-// 祖先（Norder SHARD）ごと：段ごとのファイルを読む
-const groups = new Map(); for (const f of files) { const [lv, ...rest] = f.slice(0, -4).split("_"); const k = rest.join("_"); (groups.get(k) ?? groups.set(k, new Map()).get(k)).set(+lv, join(WORK, f)); }
+const files = readdirSync(WORK).filter(f => f.endsWith(".bin")).sort();
 let gi = 0;
-for (const [, byLevel] of groups) {
-	for (const [s, order] of levels) {
-		const f = byLevel.get(s); if (!f) continue; let r = readRecs(f);
-		for (let i = 0; i < r.n; i++) { if (r.lon[i] < west) west = r.lon[i]; if (r.lon[i] > east) east = r.lon[i]; if (r.lat[i] < south) south = r.lat[i]; if (r.lat[i] > north) north = r.lat[i]; }
-		for (const t of byTile(r, order)) put(t.face, order, t.ix, t.iy, encodeTile(r, t, order), t.idx.length);
-		if (s === coarsest[0]) for (let c = 1; c <= COARSE; c++) { const o2 = order - c; if (o2 < SHARD) { console.warn(`Norder ${o2} は祖先（${SHARD}）より粗い＝作らない`); break; } r = coarser(r, o2); for (const t of byTile(r, o2)) put(t.face, o2, t.ix, t.iy, encodeTile(r, t, o2), t.idx.length); }
-	}
-	if (++gi % 20 === 0) console.log(`祖先 ${gi}/${groups.size} ${((performance.now() - t0) / 1000).toFixed(0)} 秒`);
+for (const f of files) {
+	const s = +f.split("_")[0], order = LEVELS.get(s); let r = readRecs(join(WORK, f));
+	for (let i = 0; i < r.n; i++) { if (r.lon[i] < west) west = r.lon[i]; if (r.lon[i] > east) east = r.lon[i]; if (r.lat[i] < south) south = r.lat[i]; if (r.lat[i] > north) north = r.lat[i]; }
+	for (const t of byTile(r, order)) put(t.face, order, t.ix, t.iy, encodeTile(r, t, order), t.idx.length);
+	if (s === coarsestLevel) for (let c = 1; c <= COARSE; c++) { const o2 = order - c; if (o2 < SHARD) { console.warn(`Norder ${o2} は升（${SHARD}）より粗い＝作らない`); break; } r = coarser(r, o2); for (const t of byTile(r, o2)) put(t.face, o2, t.ix, t.iy, encodeTile(r, t, o2), t.idx.length); }
+	if (++gi % 20 === 0) console.log(`升 ${gi}/${files.length} ${((performance.now() - t0) / 1000).toFixed(0)} 秒`);
 }
 const orders = Object.keys(ostat).map(Number), minOrder = Math.min(...orders), maxOrder = Math.max(...orders), bounds = [west, south, east, north], center = [(west + east) / 2, (south + north) / 2], made = new Date().toISOString();
 for (let o = minOrder; o <= maxOrder; o++) if (!ostat[o]) throw new Error(`Norder ${o} が無い（読み手は段を 1 つずつ下る）`);
