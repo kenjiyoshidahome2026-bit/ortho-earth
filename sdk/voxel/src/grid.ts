@@ -135,10 +135,14 @@ export function toRgba8(values: Float32Array | Uint16Array | Uint8Array, noData:
 // ---- 置き方 ----
 const unit = (lon: number, lat: number, rAx: number): number[] => { const a = lon * D2R; let b = lat * D2R; if (rAx !== 1) b = Math.atan(rAx * Math.tan(b)); const cb = Math.cos(b); return [cb * Math.cos(a), Math.sin(b), cb * Math.sin(a)]; };
 export interface EnuBasis { E: number[]; N: number[]; U: number[]; u: number[] }
-/** 錨の東北上 m → 単位球（列＝東・北・上×1/R）＝本体の単位球（y が極）。splat の splat-gl.ts と同じ */
+/** 錨の東北上 m → 単位球（列＝東・北・上×1/R）＝本体の単位球（y が極）。splat の splat-gl.ts と同じ。楕円体＝β 空間の像なので列は直交しない（m に戻す内積は y に rAx² を掛ける） */
 export function enuBasis(lon: number, lat: number, rAx = 1): EnuBasis {
 	const u = unit(lon, lat, rAx), cl = Math.hypot(u[0], u[2]), k = 1 / (rAx === 1 ? R_SPHERE : R_ELL);
 	const E = cl < 1e-12 ? [1, 0, 0] : [-u[2] / cl, 0, u[0] / cl], N = [E[1] * u[2] - E[2] * u[1], E[2] * u[0] - E[0] * u[2], E[0] * u[1] - E[1] * u[0]];
+	if (rAx !== 1) {   // 楕円体＝世界は S·β（S＝diag(1, b/a, 1)）＝測地の北と鉛直を S⁻¹ で写す（core の ellNormal3D と同じ）。β 空間の動径 u を鉛直に使うと高さの 0.33% だけ赤道側へずれる（北緯 35°・226 m で 0.75 m・2026-12-23）
+		const a = lon * D2R, f = lat * D2R, cf = Math.cos(f), sf = Math.sin(f), ca = Math.cos(a), sa = Math.sin(a);
+		return { E: [-sa * k, 0, ca * k], N: [-sf * ca * k, cf / rAx * k, -sf * sa * k], U: [cf * ca * k, sf / rAx * k, cf * sa * k], u };
+	}
 	return { E: E.map(v => v * k), N: N.map(v => v * k), U: u.map(v => v * k), u };
 }
 /** ECEF（WGS84・z が極）→ 経緯度・楕円体高 */
@@ -189,8 +193,21 @@ export function placeBox(box: NonNullable<VoxelData["box"]>, dims: [number, numb
 	return { anchor, A: Float64Array.from(T), radius, placed };
 }
 
-/** 経緯度・高さ → 単位球（本体の単位球＝y が極・rAx＝楕円体の b/a で測地緯度を更成緯度に） */
-export const unitAt = (lon: number, lat: number, h: number, rAx = 1): number[] => { const u = unit(lon, lat, rAx), r = 1 + h / (rAx === 1 ? R_SPHERE : R_ELL); return [u[0] * r, u[1] * r, u[2] * r]; };
+/** 経緯度・高さ → 単位球（本体の単位球＝y が極・rAx＝楕円体の b/a で測地緯度を更成緯度に）。高さは球＝動径・楕円体＝測地の鉛直（core の liftedPos と同じ） */
+export const unitAt = (lon: number, lat: number, h: number, rAx = 1): number[] => {
+	const u = unit(lon, lat, rAx);
+	if (rAx !== 1) { const a = lon * D2R, f = lat * D2R, k = h / R_ELL, cf = Math.cos(f); return [u[0] + k * cf * Math.cos(a), u[1] + k * Math.sin(f) / rAx, u[2] + k * cf * Math.sin(a)]; }
+	const r = 1 + h / R_SPHERE; return [u[0] * r, u[1] * r, u[2] * r];
+};
+/** unitAt の逆＝単位球の点 → 経度・緯度（度）・高さ（m）。描き手のシェーダ（cellOf）の答え合わせ＝式を変える時は voxel-gl.ts・voxel-gpu.ts と三つ揃えて。
+ *  楕円体＝Bowring の一回の式（P の向きがそのまま更成緯度の初期値）＋高さは鉛直への射影（極でも割り算が潰れない） */
+export function geodeticAt(P: ArrayLike<number>, rAx = 1): [number, number, number] {
+	const lon = Math.atan2(P[2], P[0]) / D2R;
+	if (rAx === 1) { const r = Math.hypot(P[0], P[1], P[2]); return [lon, Math.asin(Math.max(-1, Math.min(1, P[1] / r))) / D2R, (r - 1) * R_SPHERE]; }
+	const p = Math.hypot(P[0], P[2]), z = P[1] * rAx, l = Math.hypot(p, P[1]), cb = p / l, sb = P[1] / l, e2 = (1 - rAx) * (1 + rAx);
+	const x = p - e2 * cb ** 3, y = z + e2 / rAx * sb ** 3, n = Math.hypot(x, y), cf = x / n, sf = y / n;
+	return [lon, Math.atan2(sf, cf) / D2R, (p * cf + z * sf - Math.sqrt(1 - e2 * sf * sf)) * R_ELL];
+}
 export const SHELL_N = 16;
 /** 殻の一区切りの最大の角度（度）＝大きな region（全球）を細かく切る。弦が球から離れる分（≈ R·(1−cos(区切り/2))）を 1 px 程度に抑える */
 export const SHELL_DEG = 3.75;
@@ -200,15 +217,15 @@ export function placeRegion(region: ArrayLike<number>, dims: [number, number, nu
 	const spanLon = ((e - w) % 360 + 360) % 360 || 360, spanLat = n - s;
 	const lonC = w + spanLon / 2, latC = (s + n) / 2, R = rAx === 1 ? R_SPHERE : R_ELL;
 	const anchor: [number, number, number] = [((lonC + 180) % 360 + 360) % 360 - 180, latC, h0];
-	const B = enuBasis(anchor[0], anchor[1], rAx), o = unitAt(anchor[0], anchor[1], h0, rAx), k = 1 / R;
-	const Eu = B.E.map(v => v / k), Nu = B.N.map(v => v / k), Uu = B.U.map(v => v / k);   // 単位ベクトル
-	const enu = (lon: number, lat: number, h: number): number[] => { const p = unitAt(lon, lat, h, rAx), d = [p[0] - o[0], p[1] - o[1], p[2] - o[2]]; return [(d[0] * Eu[0] + d[1] * Eu[1] + d[2] * Eu[2]) * R, (d[0] * Nu[0] + d[1] * Nu[1] + d[2] * Nu[2]) * R, (d[0] * Uu[0] + d[1] * Uu[1] + d[2] * Uu[2]) * R]; };
+	const B = enuBasis(anchor[0], anchor[1], rAx), o = unitAt(anchor[0], anchor[1], h0, rAx), k = 1 / R, w2 = rAx * rAx;   // w2＝β 空間の内積の y の重み（S²・球は 1）
+	const Eu = B.E.map(v => v / k), Nu = B.N.map(v => v / k), Uu = B.U.map(v => v / k);   // 単位ベクトル（楕円体＝世界の単位ベクトルの β 空間の像）
+	const enu = (lon: number, lat: number, h: number): number[] => { const p = unitAt(lon, lat, h, rAx), d = [p[0] - o[0], (p[1] - o[1]) * w2, p[2] - o[2]]; return [(d[0] * Eu[0] + d[1] * Eu[1] + d[2] * Eu[2]) * R, (d[0] * Nu[0] + d[1] * Nu[1] + d[2] * Nu[2]) * R, (d[0] * Uu[0] + d[1] * Uu[1] + d[2] * Uu[2]) * R]; };
 	// 6 面を分けた三角形。向き＝その四角の場所での外向き（面の上の点を外へ少しずらした差）＝全球の region でも裏側の面が裏返らない
 	// （以前は錨の東北上で面ごとに一つの向き＝錨の反対の半球の三角形が内向きになり、Cesium の Voxel Rendering の楕円体の殻が欠けた）。
 	// 区切り＝各軸 SHELL_N か、角度が SHELL_DEG を越えない数。上と下の面は球に外接させる（平らな四角が h1・h0 の球の外＝光線が弦で止まらず、全球の殻の縁が多角形にならない。
 	// 下の面が内接だと、地表の縁をかすめる画素で地球（深度）には当たるのに下の面の裏面が無く、残る上の面の裏面は地表で切られて何も描かない＝縁に黒い穴）
 	const out: number[] = [], N = SHELL_N, nLon = Math.max(N, Math.ceil(spanLon / SHELL_DEG)), nLat = Math.max(N, Math.ceil(spanLat / SHELL_DEG));
-	const lift = 1 / (Math.cos(spanLon / nLon / 2 * D2R) * Math.cos(spanLat / nLat / 2 * D2R)), h1s = (R + h1) * lift - R, h0s = (R + h0) * lift - R;
+	const lift = 1 / (Math.cos(spanLon / nLon / 2 * D2R) * Math.cos(spanLat / nLat / 2 * D2R)), Rc = rAx === 1 ? R : R / rAx, h1s = (Rc + h1) * lift - Rc, h0s = (Rc + h0) * lift - Rc;   // Rc＝楕円体で一番大きい曲率半径（極＝a²/b）＝どこでも外接
 	const quad = (p: number[][], ov: number[]): void => {   // p＝4 隅（周回順）・ov＝外向き。法線＝対角線の外積（極で隅が重なっても向きが決まる）
 		const a = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]], b = [p[3][0] - p[1][0], p[3][1] - p[1][1], p[3][2] - p[1][2]];
 		const nx = a[1] * b[2] - a[2] * b[1], ny = a[2] * b[0] - a[0] * b[2], nz = a[0] * b[1] - a[1] * b[0];

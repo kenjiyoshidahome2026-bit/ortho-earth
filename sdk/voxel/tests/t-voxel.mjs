@@ -1,6 +1,8 @@
 // node の検定：色表・値の詰め（R8／RGBA8）・置き方（origin/size/orientation・transform）・DDA（CPU 版）・prepare・plugin の形と手綱（偽の map＝描き手へ届く message）。描画は t-pvoxel（verify:ui）
-import { buildColormap, colorStops, parseColor, quantize, toRgba8, valueRange, placeBox, placeRegion, placeCylinder, cylinderGrid, unitAt, checkClip, thrOf, hprMat, inv3, mul3, ecefEnuRows, ecefToLngLat, rayBox, marchBlocks, prepare, checkVoxelData, voxelPlugin, createVoxel, COLORMAP_NAMES, SHELL_N, STYLE_KEYS, OVERLAY_LINGER_MS, VERSION, prepareGrid, maxOf, needsBricks, brickSpans, extract, parentIndex, frameValues, frameAt, BRICK, BRICK_LIMIT, LOD_MAX, levelDims, levelCount, downsample, pyramid, defaultBudgetMB } from "../src/index.ts";
-import { drawBounds, isEmpty, centerDist, pickedCell, hitOf, planLevels, cellOf, cylCellEnu, colMajor } from "../src/voxel-gl.ts";
+import { buildColormap, colorStops, parseColor, quantize, toRgba8, valueRange, placeBox, placeRegion, placeCylinder, cylinderGrid, unitAt, enuBasis, checkClip, thrOf, hprMat, inv3, mul3, ecefEnuRows, ecefToLngLat, rayBox, marchBlocks, prepare, checkVoxelData, voxelPlugin, createVoxel, COLORMAP_NAMES, SHELL_N, STYLE_KEYS, OVERLAY_LINGER_MS, VERSION, prepareGrid, maxOf, needsBricks, brickSpans, extract, parentIndex, frameValues, frameAt, BRICK, BRICK_LIMIT, LOD_MAX, levelDims, levelCount, downsample, pyramid, defaultBudgetMB } from "../src/index.ts";
+import { geodeticAt } from "../src/grid.ts";
+import { drawBounds, isEmpty, centerDist, pickedCell, hitOf, planLevels, cellOf, cylCellEnu, colMajor, enuBasis as enuBasisGl, anchorPos as anchorPosGl, enuOf as enuOfGl } from "../src/voxel-gl.ts";
+import { enuBasis as enuBasisGpu, anchorPos as anchorPosGpu, enuOf as enuOfGpu } from "../src/voxel-gpu.ts";
 let fails = 0;
 const ok = (name, c, note = "") => { console.log(`${c ? "PASS" : "FAIL"} ${name}${note ? " " + note : ""}`); if (!c) fails++; };
 const near = (a, b, e = 1e-6) => Math.abs(a - b) <= e;
@@ -98,6 +100,60 @@ const throws = (f, re) => { try { f(); return false; } catch (e) { return re ? r
 		ok("region.globe.noWalls", sh.length === 2 * 96 * 48 * 6 * 3, String(sh.length / 18));
 	}
 	ok("unitAt", (() => { const u = unitAt(0, 0, 0); return near(u[0], 1) && near(u[1], 0) && near(u[2], 0) && near(unitAt(90, 0, 6371000)[2], 2); })());
+}
+// ---- 楕円体（WGS84）の置き方＝世界 S·β を m に直した物が ECEF と 1 mm で合う（2026-12-23・旧＝高さを β の動径に足して 226 m で 0.75 m ずれた） ----
+{
+	const D = Math.PI / 180, A = 6378137, r = 1 - 1 / 298.257223563, e2 = 1 - r * r, R0 = 6371000;
+	// 世界（y＝極）の m：S·β×a と、WGS84 の ECEF（x, z, y の並び）
+	const world = p => [p[0] * A, p[1] * A * r, p[2] * A], dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+	const ecef = (lo, la, h, [e, n, u] = [0, 0, 0]) => {
+		const sl = Math.sin(lo * D), cl = Math.cos(lo * D), sf = Math.sin(la * D), cf = Math.cos(la * D), N = A / Math.sqrt(1 - e2 * sf * sf), H = h + u;
+		return [(N + H) * cf * cl - sl * e - sf * cl * n, (N * (1 - e2) + H) * sf + cf * n, (N + H) * cf * sl + cl * e - sf * sl * n];
+	};
+	const PTS = [[138.93883, 34.79174, 226], [-70, -55, 3000], [139.7, 35.7, 100000], [10, 0, -5000], [179.9, 89.9, 500], [30, 90, 1000], [0, 90, 1000], [-120, -90, 50]], ENU = [[40, -30, 0], [1000, 2000, 300], [-5000, 100, 8000], [0, 0, 0]];
+	for (const [nm, basis, pos, enuOf] of [["gl", enuBasisGl, anchorPosGl, enuOfGl], ["gpu", enuBasisGpu, anchorPosGpu, enuOfGpu]]) {
+		let far = 0, back = 0, lift = 0;
+		for (const [lo, la, h] of PTS) for (const v of ENU) {
+			const B = basis(lo, la, r), o = pos(B, 0, h, r), d = [0, 1, 2].map(i => B.E[i] * v[0] + B.N[i] * v[1] + B.U[i] * v[2]);
+			far = Math.max(far, dist(world(o.map((x, i) => x + d[i])), ecef(lo, la, h, v)));
+			back = Math.max(back, dist(enuOf(B, d, r), v));   // 目の位置（単位球 → 東北上 m）＝基底の逆
+			lift = Math.max(lift, dist(world(pos(B, 300 / A, h, r)), ecef(lo, la, h + 300)));   // 地形の持ち上げ＋高さ
+		}
+		ok(`ell.place.${nm}`, far < 1e-3 && lift < 1e-3, `${far.toExponential(1)} m, lift ${lift.toExponential(1)} m`);
+		ok(`ell.eye.${nm}`, back < 1e-3, `${back.toExponential(1)} m`);
+	}
+	ok("ell.basis.same", PTS.every(([lo, la]) => [r, 1].every(x => { const a = JSON.stringify(enuBasis(lo, la, x)); return a === JSON.stringify(enuBasisGl(lo, la, x)) && a === JSON.stringify(enuBasisGpu(lo, la, x)); })));   // 三つの写しが同じ
+	// region＝順（unitAt）が ECEF・逆（geodeticAt＝シェーダの cellOf と同じ式）で元の経緯度・高さに戻る
+	let fw = 0, bk = 0, bs = 0;
+	for (let la = -89.5; la <= 89.5; la += 2.5) for (const lo of [-179, -70, 0.5, 139]) for (const h of [-10000, 0, 226, 3000, 100000]) {
+		fw = Math.max(fw, dist(world(unitAt(lo, la, h, r)), ecef(lo, la, h)));
+		const g = geodeticAt(unitAt(lo, la, h, r), r); bk = Math.max(bk, Math.abs(g[2] - h), Math.abs(g[1] - la) * D * A, Math.abs(g[0] - lo) * D * A * Math.cos(la * D));
+		const q = geodeticAt(unitAt(lo, la, h)); bs = Math.max(bs, Math.abs(q[2] - h), Math.abs(q[1] - la) * D * R0, Math.abs(q[0] - lo) * D * R0);
+	}
+	ok("ell.region.forward", fw < 1e-3, `${fw.toExponential(1)} m`); ok("ell.region.roundtrip", bk < 1e-3 && bs < 1e-3, `${bk.toExponential(1)} m, sphere ${bs.toExponential(1)} m`);
+	// 殻＝placeRegion（楕円体）の点を錨の基底で世界へ戻す → 経緯度は枠の中・高さは h0 以上（全球＝三角形の真ん中でも h0・h1 の面に外接）
+	const cases = [["shell", [138, 34, 140, 36, 1000, 5000]], ["globe", [-180, -90, 180, 90, 0, 1e6]]];
+	for (const [nm, reg] of cases) {
+		const g = placeRegion(reg, [8, 8, 8], r), B = enuBasis(g.anchor[0], g.anchor[1], r), o = unitAt(g.anchor[0], g.anchor[1], g.anchor[2], r), sh = g.geo.shell;
+		const geod = v => geodeticAt([0, 1, 2].map(i => o[i] + B.E[i] * v[0] + B.N[i] * v[1] + B.U[i] * v[2]), r);
+		let out = 0, lowTop = Infinity, lowBot = Infinity; const mid = (reg[4] + reg[5]) / 2;
+		for (let i = 0; i < sh.length; i += 9) {
+			const v = [0, 3, 6].map(k => [sh[i + k], sh[i + k + 1], sh[i + k + 2]]), c = [0, 1, 2].map(k => (v[0][k] + v[1][k] + v[2][k]) / 3), hs = v.map(p => geod(p)[2]);
+			for (const p of v) { const [lo, la] = geod(p); if (nm === "shell" && (lo < reg[0] - 1e-5 || lo > reg[2] + 1e-5 || la < reg[1] - 1e-5 || la > reg[3] + 1e-5)) out++; }
+			if (Math.max(...hs) - Math.min(...hs) > 100) continue;   // 横の壁
+			const m = [0, 1, 2].map(k => (v[0][k] + v[2][k]) / 2), n = [0, 1, 2].map(k => (v[1][k] + v[2][k]) / 2), l = Math.min(...[c, m, n].map(p => geod(p)[2]));
+			if (hs[0] > mid) lowTop = Math.min(lowTop, l); else lowBot = Math.min(lowBot, l);
+		}
+		ok(`ell.region.${nm}`, out === 0 && lowTop > reg[5] - 2 && lowBot > reg[4] - 2, `${out} out, top ${(lowTop - reg[5]).toFixed(2)} m, bottom ${(lowBot - reg[4]).toFixed(2)} m`);
+	}
+	// 球＝旧い式とビット同値（旧い enuBasis・unitAt・錨・目の式の写し）
+	const unit0 = (lo, la) => { const a = lo * D, b = la * D, cb = Math.cos(b); return [cb * Math.cos(a), Math.sin(b), cb * Math.sin(a)]; };
+	const basis0 = (lo, la) => { const u = unit0(lo, la), cl = Math.hypot(u[0], u[2]), k = 1 / R0, E = cl < 1e-12 ? [1, 0, 0] : [-u[2] / cl, 0, u[0] / cl], N = [E[1] * u[2] - E[2] * u[1], E[2] * u[0] - E[0] * u[2], E[0] * u[1] - E[1] * u[0]]; return { E: E.map(v => v * k), N: N.map(v => v * k), U: u.map(v => v * k), u }; };
+	const same = (x, y) => x.length === y.length && x.every((v, i) => Object.is(v, y[i]));
+	ok("sphere.bitSame", PTS.every(([lo, la, h]) => {
+		const B0 = basis0(lo, la), k = 1 / R0, lift = 1234.5 * (1.3 / R0), r0 = 1 + lift + h * k, o0 = B0.u.map(v => v * r0), d = [0.01, -0.02, 0.03], e0 = [B0.E, B0.N, B0.U].map(c => (d[0] * c[0] + d[1] * c[1] + d[2] * c[2]) * R0 * R0), r1 = 1 + h / R0;
+		return JSON.stringify(enuBasis(lo, la)) === JSON.stringify(B0) && same(unitAt(lo, la, h), B0.u.map(v => v * r1)) && [[anchorPosGl, enuOfGl], [anchorPosGpu, enuOfGpu]].every(([p, q]) => same(p(B0, lift, h), o0) && same(q(B0, d), e0));
+	}));
 }
 // ---- cylinder（2026-10-26）----
 {
