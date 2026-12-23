@@ -8,6 +8,7 @@ import { polygons } from "./decode.ts";   // フラットgeom({coords,ends})→[
 import type { TileXYZ } from "./tile.ts";
 import type { DecodedTile, DecodedGeom, TileData } from "./tileformat.ts";
 import { HAB_BIAS, type BuildingsGeom } from "./scene.ts";
+import { ROAD_MESH_LAYER } from "./hpx-road-cover.ts";
 import { TILE_CTL_K } from "./tilelocal.ts";
 
 import { worldRadiusM } from "./camera.ts";
@@ -28,6 +29,8 @@ const MESH_SUN = 0.12;   // メッシュの建物の、面の向きによる明�
 //   2 ＋ 明るさ（0〜1・1023 段）／1024 ＋ 光の分（±0.125・1023 段）／1024²。シェーダが読み解き、裏の面では光の分の符号を変える
 //   （押し出しの建物は 0〜1 の素の値・壁の辺の印は 5 以上＝別の範囲）
 export const meshShade = (base: number, sunT: number): number => 2 + Math.round(Math.min(1, Math.max(0, base)) * 1023) / 1024 + Math.round((Math.min(0.125, Math.max(-0.125, sunT)) / 0.25 + 0.5) * 1023) / 1048576;
+/** 明るさに足す印＝立体の道（ROAD_MESH_LAYER）の頂点：高さの下限で平らにせず、低い建物の円で沈めない（シェーダは 3 以上 4 未満で見分ける） */
+export const MESH_STAND = 1;
 export const meshShadeDecode = (a: number): [number, number] => { const x = (a - 2) * 1024, qb = Math.floor(x + 1e-4), qs = Math.round((x - qb) * 1024); return [qb / 1023, (qs / 1023 - 0.5) * 0.25]; };
 const wallSh = (u: number, v: number, a: number, b: number): number => WALL_EDGE + 2 * (u + 2 * v + 4 * a + 8 * b);
 
@@ -59,9 +62,9 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 	const B = schema && schema.buildings;
 	if (!B) return null;                     // 語彙の申告が無いソース＝建物は立てない
 	// 足形の層と、メッシュの層（在れば）。メッシュの地物は足形の層に入っていてもよい（mesh の印で見分ける）
-	const srcs = [B.layer, ...buildingsMeshLayers(B)].map(l => (layers as DecodedTile)[l]).filter(L => !!L);
+	const srcs = [B.layer, ...buildingsMeshLayers(B), ROAD_MESH_LAYER].map(l => (layers as DecodedTile)[l]).filter(L => !!L);
 	if (!srcs.length || z < minZ) return null;       // 建物は近景(高z)タイルのみ
-	const [ox, oy] = origin;
+	const [ox, oy] = origin, road = (layers as DecodedTile)[ROAD_MESH_LAYER];
 	// 型付き配列へ直に書く（2026-12-03）：旧は number[] へ 1 値ずつ push・頂点ごとに [lon, lat] の小さな配列を作っていた＝実タイルの組み立て（東京 N12）の 46% がこの関数の本体だった。
 	//   出す値は旧と同じ（倍精度で計算 → Float32 へ丸める順も同じ）。容量は倍々に伸ばし、最後に使った長さで切る
 	let cap = 0, nV = 0, pos = new Float32Array(0), shade = new Float32Array(0), anchor = new Float32Array(0), base: Float32Array | null = null, gnd = 0;   // gnd＝今の棟の焼いた地面（m＋HAB_BIAS・0＝無し）
@@ -112,7 +115,7 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 		// 光の向きの分は三角形の巻き（u×v）のまま書き、裏から見えた面はシェーダが符号を変える（meshShade・2026-12-07）＝巻きが外向きか内向きか、
 		//   1 棟の中で混ざっているか、閉じていない面か（中庭の壁の筒・1 枚だけの壁）に依らず、見えている側の面の向きで光が当たる。
 		//   旧＝棟ごとの符号付きの体積で向きを決めていた（2026-12-06）→ 三角形ごとの union-find（#1383）→ どちらも中庭の筒や 1 枚の壁で誤った
-		const sun = -MESH_SUN;
+		const sun = -MESH_SUN, stand = src === road ? MESH_STAND : 0;
 		reserve(nt);
 		const P = pos, S = shade, A = anchor; let n = nV;
 		for (let t = 0; t + 2 < nt; t += 3) {
@@ -125,7 +128,7 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 			let sh = WALL;   // つぶれた三角形（面積 0）も飛ばさずに書く（何も描かれない）＝頂点の数が先に数えた数と合い、最後の切り詰めの写しが要らない
 			let sunT = 0;
 			if (n2 > 0) { const up = Math.abs(nz) / Math.sqrt(n2), hh = nx * nx + ny * ny; sh += (ROOF - WALL) * up; if (hh > 0) sunT = sun * (hh / n2) * ((nx + ny) * Math.SQRT1_2 / Math.sqrt(hh)); }   // 光は南西の上空から（2026-12-07 本人裁定）：n＝u×v（表の側）。S·(−nₓ−n_y)/√2＝表が南西を向くと明るい   // (1 − up²)＝hh / n2・水平の単位ベクトル＝(nx, ny) / √hh
-			sh = meshShade(sh, sunT);   // 明るさ（向きに依らない分）と光の分を 1 つの数に詰める（シェーダが裏の面で光の分の符号を変える）
+			sh = meshShade(sh, sunT) + stand;   // 明るさ（向きに依らない分）と光の分を 1 つの数に詰める（シェーダが裏の面で光の分の符号を変える）
 			let p = n * 3, q = n * 2;
 			P[p] = ll[i0 * 2]; P[p + 1] = ll[i0 * 2 + 1]; P[p + 2] = mz[i0] * zk; P[p + 3] = ll[i1 * 2]; P[p + 4] = ll[i1 * 2 + 1]; P[p + 5] = mz[i1] * zk; P[p + 6] = ll[i2 * 2]; P[p + 7] = ll[i2 * 2 + 1]; P[p + 8] = mz[i2] * zk;
 			S[n] = sh; S[n + 1] = sh; S[n + 2] = sh;

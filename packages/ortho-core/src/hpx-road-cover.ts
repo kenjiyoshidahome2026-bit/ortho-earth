@@ -13,6 +13,9 @@ export function parseRoadCover(v: unknown): HpxRoadCover | undefined {
 	const lines = c.lines.filter(l => Array.isArray(l) && l.length > 1 && l.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])));
 	return lines.length ? { r: c.r, lines, ...(typeof c.layer === "string" ? { layer: c.layer } : {}) } : undefined;
 }
+/** 線を切った道のメッシュを渡す層の名前（combineHpxVtSources が付け替える）。建物の層と別にする訳：道の線はタイルに焼き込まれて切れているので、
+ *  メッシュは建物の出し方（出し始める z・立てる高さの下限・低い建物の円）に関係なく、線を切ったタイルと必ず一緒に出さないと道が消える（2026-12-23・z16.5 の斜めで河津の南東の道が消えた） */
+export const ROAD_MESH_LAYER = "roads3d";
 const PAR = 0.8;   // 向きの揃い（|cos|）＝約 37° まで
 const STEP = 2;    // 線を調べる刻み（m）
 
