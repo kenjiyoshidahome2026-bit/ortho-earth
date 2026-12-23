@@ -2,6 +2,7 @@
 #   python3 lidar-buildings.py <crop.npz> <out.glb> [--min=20] [--name=]
 # 1. 建物の軸にそろえた 0.25 m の格子に高さを置く。地面＝class 2 の補間
 # 2. 平らさ（5×5 升の平面の当てはめの残差）で建物と木を分け、傾きの似た升を育てて屋根の面にする
+#    --force=1 なら、もう段のある棟も組み直す
 #    --footprints=<今の束の建物の JSON> を渡すと、その足形の中だけを組む（壁は足形の線・点の足りない棟と、もう段や傾きのある棟は触らない）
 # 3. 升の高さを面の式に置き換え、段は縦の壁、外周は地面までの壁にする。軒の出は分けない（壁は軒の先に立つ）
 # 4. 棟（つながり）ごとに自分の軸で組む。木＝多重反射の多い面は捨てる。縁の 0.5 m までのぎざぎざは直線にそろえる
@@ -187,7 +188,7 @@ if "footprints" in opt:
         if b["layer"] not in("buildings","buildings3d"):continue
         f=Foot(b,trf)
         if (f.lo>6).all() and (f.hi<hi[:2]-6).all():FEAT.append(f)
-    nflat=sum(not f.flat for f in FEAT);FEAT=[f for f in FEAT if f.flat];NX=int(hi[0]//10)+2;c=(q[:,1]//10).astype(int)*NX+(q[:,0]//10).astype(int);IDX=np.argsort(c,kind="stable");ST=np.searchsorted(c[IDX],np.arange(NX*(int(hi[1]//10)+3)))
+    nflat=sum(not f.flat for f in FEAT);FEAT=[f for f in FEAT if f.flat or 'force' in opt];NX=int(hi[0]//10)+2;c=(q[:,1]//10).astype(int)*NX+(q[:,0]//10).astype(int);IDX=np.argsort(c,kind="stable");ST=np.searchsorted(c[IDX],np.arange(NX*(int(hi[1]//10)+3)))
     with Pool(4) as po:R=po.map(one,FEAT,chunksize=4)
     done=[(f,r,s) for f,(r,s) in zip(FEAT,R) if r];out=[(np.concatenate([o[0] for o in r]),np.concatenate([o[1] for o in r])) for _,r,_ in done]
     from collections import Counter;print("組まなかった訳",Counter(str(s) for r,s in R if not r));st=np.array([s for *_,s in done]);print("足形",len(FEAT)+nflat,"もう形のある棟",nflat,"組めた棟",len(done),"点の足りない棟",len(FEAT)-len(done),"残差 中央値の中央値",np.median(st[:,0]).round(3),"p90 の中央値",np.median(st[:,1]).round(3))
