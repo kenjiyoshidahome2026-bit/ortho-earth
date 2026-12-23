@@ -1264,17 +1264,20 @@ fn terrMpp(ll: vec2f) -> f32 { return fwidth(ll.y) * ${MDEG}; }
 //   約 9 m 升ごとの木の頭（升の中で揺らした円・大きさと色は升の番地の乱数）を、南西の上空からの光の凹凸と、木の間の陰で描く。データ・頂点は増えない。
 //   木の頭が 2 画素より小さい遠景は平均の色へ溶かす。升の番地は経緯度の m（原点の升の番号＋原点からの差）＝原点が替わると最大約 1 m ずれる（試しの間は許す）
 const CANOPY_WGSL = /* wgsl */`
-const CANOPY_ON = false;
+const CANOPY_ON = 0u;   // 0 切・1 森の樹冠・2 調べ（canopyCol に来た画素を赤・来ない地面のタイルの画素を青）・3 調べ（地面の色の絵の α を灰で）
 const CAN_FOREST = vec3f(0.851, 0.902, 0.812);   // style の forest（#d9e6cf）
 const CAN_CELL = 9.0;   // 升（m）
 fn canHash(p: vec2i) -> vec4f {
-	var h = vec4u(u32(p.x) * 1664525u + u32(p.y) * 1013904223u, u32(p.y) * 22695477u ^ u32(p.x) * 2654435761u, 0u, 0u);
+	var h = vec4u(u32(p.x) * 1664525u + u32(p.y) * 1013904223u, (u32(p.y) * 22695477u) ^ (u32(p.x) * 2654435761u), 0u, 0u);
 	h.x ^= h.x >> 16u; h.x *= 2246822519u; h.x ^= h.x >> 13u; h.y ^= h.y >> 15u; h.y *= 3266489917u; h.y ^= h.y >> 16u;
-	h.z = h.x * 668265263u ^ h.y; h.z ^= h.z >> 15u; h.w = h.y * 374761393u ^ h.x; h.w ^= h.w >> 13u;
+	h.z = (h.x * 668265263u) ^ h.y; h.z ^= h.z >> 15u; h.w = (h.y * 374761393u) ^ h.x; h.w ^= h.w >> 13u;
 	return vec4f(h & vec4u(0xffffu)) / 65535.0;
 }
 fn canopyCol(col: vec3f, gc: vec4f, ll: vec2f, mpp: f32, shade: f32) -> vec3f {
-	if (!CANOPY_ON || gc.a < 0.5) { return col; }
+	if (CANOPY_ON == 0u) { return col; }
+	if (CANOPY_ON == 2u) { return vec3f(1.0, 0.0, 0.0); }
+	if (CANOPY_ON == 3u) { return vec3f(gc.a); }
+	if (gc.a < 0.5) { return col; }
 	let k = 1.0 - smoothstep(0.012, 0.03, length(gc.rgb / gc.a - CAN_FOREST));
 	if (k <= 0.0) { return col; }
 	let cl = max(cos(ll.y * 0.017453292519943295), 0.01); let msc = vec2f(111320.0 * cl, 111320.0) / CAN_CELL;
@@ -1351,7 +1354,7 @@ export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
 	rep("\tlet tS = smoothstep(1.0, 100.0, in.h);", "\tlet tS = smoothstep(1.0, 100.0, gT.r);");
 	// 地面の色＝このタイルに焼いた絵（面の座標のまま＝経緯度の窓を通らない）。まだ焼いていないタイルだけ地面アトラスの窓から（1×1 の絵＝一様な分岐）
 	rep("\tvar colBase = gndMix0(cogTexMix0(landC * mix(1.0, shade, min(tS / t, 1.0)), in.cuv), in.guv0, in.guv1, in.guv2, in.guv3, in.pos.x);\n",
-		"\tlet gBase = cogTexMix0(landC * mix(1.0, shade, min(tS / t, 1.0)), in.cuv);\n\tvar colBase: vec3f;\n\tif (textureDimensions(gColTex, 0).x > 1u) { let gc = textureSample(gColTex, gColSamp, in.tuv); colBase = canopyCol(gBase * (1.0 - gc.a) + gc.rgb, gc, in.ll, mpp, mix(1.0, shade, min(tS / t, 1.0))); } else { colBase = gndMix0(gBase, in.guv0, in.guv1, in.guv2, in.guv3, in.pos.x); }\n");
+		"\tlet gBase = cogTexMix0(landC * mix(1.0, shade, min(tS / t, 1.0)), in.cuv);\n\tvar colBase: vec3f;\n\tif (textureDimensions(gColTex, 0).x > 1u) { let gc = textureSample(gColTex, gColSamp, in.tuv); colBase = canopyCol(gBase * (1.0 - gc.a) + gc.rgb, gc, in.ll, mpp, mix(1.0, shade, min(tS / t, 1.0))); } else { colBase = gndMix0(gBase, in.guv0, in.guv1, in.guv2, in.guv3, in.pos.x); if (CANOPY_ON == 2u) { colBase = vec3f(0.0, 0.0, 1.0); } }\n");
 	rep("\tlet h0 = elev(in.ll);\n", "\tlet h0 = gT.r;\n");
 	rep("\tlet hx = elev(in.ll + vec2f(d, 0.0)) - h0;\n", "\tlet hx = gT.g * d * " + MDEG + " * max(cos(in.ll.y * 0.017453292519943295), 0.01);\n");
 	rep("\tlet hy = elev(in.ll + vec2f(0.0, d)) - h0;\n", "\tlet hy = gT.b * d * " + MDEG + ";\n");

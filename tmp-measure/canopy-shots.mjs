@@ -3,8 +3,8 @@
 import { chromium } from "playwright"; import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path";
 const BASE = process.argv[2] || "http://localhost:5297/unmap-equaltiles/", OUT = process.argv[3] || "/tmp/canopy-shots"; mkdirSync(OUT, { recursive: true });
 const C = [138.9387, 34.7919];
-const VIEWS = [[14.5, 60, 20], [15.5, 60, 20], [16.5, 60, 20], [17.5, 60, 300], [18.5, 45, 300]];
-const CASES = [["base", ""], ["canopy", "&canopy=1"]];
+const VIEWS = process.argv[5] === "short" ? [[16.5, 60, 20], [17.5, 60, 300]] : [[14.5, 60, 20], [15.5, 60, 20], [16.5, 60, 20], [17.5, 60, 300], [18.5, 45, 300]];
+const CASES = (process.argv[4] || "base,canopy").split(",").map(n => [n, n === "base" ? "" : n === "canopy" ? "&canopy=1" : `&canopy=${n.replace("dbg", "")}`]);   // dbg2＝canopyCol に来た画素を赤・来ない地面のタイルを青／dbg3＝地面の色の絵の α
 const info = {};
 for (const [name, q] of CASES) {
 	const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), "canopy-shot-")), { channel: "chrome", args: ["--enable-gpu", "--use-angle=metal", "--enable-unsafe-webgpu", "--no-first-run", "--no-default-browser-check"], viewport: { width: 1600, height: 1000 } });
