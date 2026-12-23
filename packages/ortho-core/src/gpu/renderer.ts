@@ -3232,7 +3232,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		{ arrayStride: 12, stepMode: "instance", attributes: [{ shaderLocation: 5, offset: 0, format: "float32x3" }] },   // [ox, oy, 位置の格子の番号]
 	];
 	const MD_STRIDE: Record<string, number> = { fillV: 12, fillI: 4, bldV: 24, line: 32, lineH: 8, fillQ: 8, lineQ: 24, lineHQ: 8, ctl: TILE_CTL_BYTES, bldQ: 20 };
-	const MD_USAGE: Record<string, number> = { fillV: GPUBufferUsage.VERTEX, fillI: GPUBufferUsage.INDEX, bldV: GPUBufferUsage.VERTEX, line: GPUBufferUsage.STORAGE, lineH: GPUBufferUsage.STORAGE, fillQ: GPUBufferUsage.VERTEX, lineQ: GPUBufferUsage.STORAGE, lineHQ: GPUBufferUsage.STORAGE, ctl: GPUBufferUsage.STORAGE, bldQ: GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE };   // bldQ は森の木を GPU が書き込む（treeX）
+	const MD_USAGE: Record<string, number> = { fillV: GPUBufferUsage.VERTEX, fillI: GPUBufferUsage.INDEX, bldV: GPUBufferUsage.VERTEX, line: GPUBufferUsage.STORAGE, lineH: GPUBufferUsage.STORAGE, fillQ: GPUBufferUsage.VERTEX, lineQ: GPUBufferUsage.STORAGE, lineHQ: GPUBufferUsage.STORAGE, ctl: GPUBufferUsage.STORAGE, bldQ: GPUBufferUsage.VERTEX };
 	function mdLineBG(): void {   // 線分プールの束縛（成長で作り直す）。binding 上限（既定 128MB＝4M 線分）を超える分は描けない＝警告だけ（テクスチャ退避は後段）
 		const lim = device.limits.maxStorageBufferBindingSize, p = md!.line, ph = md!.lineH;
 		if (!p.buf || !ph.buf) return;
@@ -3301,18 +3301,21 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 	// 森の木（trees.ts・?trees=1 の試し）：1 本 8 B を受け取り、建物の頂点プール（bldQ）の中へ GPU で 1 回だけ三角形に開く（treeshape.ts）＝送る量は 8 B/本・毎コマは建物と同じ描き方
 	let treePipe: GPUComputePipeline | null = null;
 	function treeExpand(t: { base: number; w: ArrayBuffer; nCon: number; nv: number; j: number[] }, pool: MDPool): void {
-		const lim = device.limits.maxStorageBufferBindingSize, end = (t.base + t.nv) * 20;
-		if (!t.nv || !pool.buf || end > Math.min(pool.bytes, lim)) { if (t.nv) console.warn(`[gpu] trees not expanded: bldQ ${pool.bytes >> 20}MB > binding limit ${lim >> 20}MB`); return; }
+		const lim = device.limits.maxStorageBufferBindingSize, end = (t.base + t.nv) * 20, ob = t.nv * 20;
+		if (!t.nv || !pool.buf || end > pool.bytes || ob > lim) { if (t.nv) console.warn(`[gpu] trees not expanded: ${ob >> 20}MB`); return; }
 		treePipe ??= device.createComputePipeline({ label: "treeExpand", layout: "auto", compute: { module: device.createShaderModule({ label: "treeExpand", code: treeExpandWgsl() }), entryPoint: "cs" } });
 		const prm = new ArrayBuffer(48), pu = new Uint32Array(prm), pf = new Float32Array(prm);
-		pu[0] = t.base; pu[1] = t.w.byteLength >> 3; pu[2] = t.nCon; pu[3] = t.nv; pf.set(t.j.slice(0, 4), 4); pf[8] = t.j[4];
+		pu[0] = 0; pu[1] = t.w.byteLength >> 3; pu[2] = t.nCon; pu[3] = t.nv; pf.set(t.j.slice(0, 4), 4); pf[8] = t.j[4];
 		const ub = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), wb = device.createBuffer({ size: Math.max(16, t.w.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
 		device.queue.writeBuffer(ub, 0, prm); device.queue.writeBuffer(wb, 0, t.w);
-		const bg = device.createBindGroup({ layout: treePipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: wb } }, { binding: 2, resource: { buffer: pool.buf, offset: 0, size: Math.min(pool.bytes, lim) } }] });
+		// 開く先は使い捨ての storage（頂点プールに STORAGE を付けない＝描く時の扱いを前の版と同じにする）→ プールへ写す
+		const sb = device.createBuffer({ size: ob, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+		const bg = device.createBindGroup({ layout: treePipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: wb } }, { binding: 2, resource: { buffer: sb } }] });
 		const enc = device.createCommandEncoder(), cp = enc.beginComputePass(), ng = Math.ceil(t.nv / 64);
 		cp.setPipeline(treePipe); cp.setBindGroup(0, bg); cp.dispatchWorkgroups(Math.min(ng, 65535), Math.ceil(ng / 65535)); cp.end();
+		enc.copyBufferToBuffer(sb, 0, pool.buf, t.base * 20, ob);
 		device.queue.submit([enc.finish()]);
-		ub.destroy(); wb.destroy();   // submit 済み＝GPU 側は完了まで生きる
+		ub.destroy(); wb.destroy(); sb.destroy();   // submit 済み＝GPU 側は完了まで生きる
 	}
 	function mdScene(m: MDSceneMsg): void {   // draw list 差し替え＝GPU 転送は origins（8B×draw 数）だけ。layers は li 昇順＝painter 順
 		if (!scenes[m.slot]) return;
