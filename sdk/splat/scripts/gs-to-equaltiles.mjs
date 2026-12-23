@@ -19,7 +19,7 @@ import { wrapFrame, encodeSurfels, FRAME_SURFELS, SURFEL_ENCODING } from "../src
 
 const args = process.argv.slice(2), [TS, OUT] = args.filter(a => !a.startsWith("--")), opt = (k, d) => args.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const ATTR = opt("attribution"), LEVELS = new Map(opt("levels", "8:13,4:14,1:15,0.5:16").split(",").map(s => s.split(":").map(Number))), COARSE = +opt("coarse", 3), GRID = +opt("grid", 128), SHARD = +opt("shard", 9);
-const WORK = opt("work", join(OUT ?? ".", "_work")), LIMIT = +opt("limit", Infinity);
+const FINE_SHARD = +opt("fine-shard", 2), WORK = opt("work", join(OUT ?? ".", "_work")), LIMIT = +opt("limit", Infinity);
 if (!TS || !OUT || !ATTR) { console.error("usage: gs-to-equaltiles.mjs <tileset.json> <out dir> --attribution=…"); process.exit(1); }
 if (hpxLatMode() !== "authalic") { console.error("HPX_AUTHALIC=1 が要る（SPEC 2 節）"); process.exit(1); }
 
@@ -96,8 +96,8 @@ const leaves = [];
 })(ts.root, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 if (existsSync(WORK)) rmSync(WORK, { recursive: true }); mkdirSync(WORK, { recursive: true });
 const p = { face: 0, x: 0, y: 0 }, llh = new Float64Array(3);
-// 一時ファイルの升：一番粗い段＝Norder SHARD（粗い段をその中で作る）・ほかの段＝その段の Norder − 3（1 升 64×64 タイル＝読み込む量を抑える）
-const coarsestLevel = Math.max(...leaves.map(l => l.level)), shardOf = lv => lv === coarsestLevel ? SHARD : LEVELS.get(lv) - 3;
+// 一時ファイルの升：一番粗い段＝Norder SHARD（粗い段をその中で作る）・ほかの段＝その段の Norder − --fine-shard（既定 2＝1 升 4×4 タイル・密な市街地で 1 升の一時ファイルが 2 GiB を超えると読めない）
+const coarsestLevel = Math.max(...leaves.map(l => l.level)), shardOf = lv => lv === coarsestLevel ? SHARD : LEVELS.get(lv) - FINE_SHARD;
 for (const { uri, M, level } of leaves.slice(0, LIMIT)) {
 	const path = join(base, uri); if (!existsSync(path)) { console.warn("無い", uri); continue; }
 	const g = readFileSync(path), jl = g.readUInt32LE(12), json = JSON.parse(g.subarray(20, 20 + jl).toString()), bin = g.subarray(28 + jl);
