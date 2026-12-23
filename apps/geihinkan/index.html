@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ja">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+	<meta name="robots" content="noindex">
+	<meta name="theme-color" content="#0b1021">
+	<style>
+		html,body{margin:0;height:100%;overflow:hidden;touch-action:pan-x pan-y;overscroll-behavior:none;background:#0b1021}
+		#map{position:fixed;inset:0}
+		#gk{position:absolute;left:12px;top:12px;z-index:5;width:min(300px,calc(100vw - 24px));box-sizing:border-box;padding:12px 14px;border-radius:12px;background:rgba(16,22,38,.86);color:#e7ecf5;font:13px/1.55 system-ui,sans-serif}
+		#gk h1{font-size:15px;margin:0 0 2px}
+		#gk p{margin:4px 0;color:#b9c3d6;font-size:12px}
+		#gk .b{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+		#gk button{font:inherit;font-size:12px;padding:5px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#e7ecf5;cursor:pointer}
+		#gk button[aria-pressed=true]{background:#f8a95c;border-color:#f8a95c;color:#1a0d00;font-weight:600}
+		#gk button:disabled{opacity:.4;cursor:default}
+		#gk small{display:block;color:#93a0b8;font-size:10.5px;line-height:1.5}
+		#gk small a{color:#b9c3d6}
+	</style>
+	<title>迎賓館赤坂離宮 — 点群から組んだ3Dモデル</title>
+</head>
+<body>
+	<!-- ortho:boot -->
+	<div id="map"></div>
+	<script type="module" src="./main.ts"></script>
+</body>
+</html>

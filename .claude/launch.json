@@ -248,6 +248,18 @@
       "cwd": "apps/kawazu"
     },
     {
+      "name": "geihinkan",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--port",
+        "5255",
+        "--strictPort"
+      ],
+      "port": 5255,
+      "cwd": "apps/geihinkan"
+    },
+    {
       "name": "unmap-equaltiles",
       "runtimeExecutable": "npx",
       "runtimeArgs": [

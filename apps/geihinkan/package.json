@@ -1,0 +1,17 @@
+{
+	"name": "geihinkan",
+	"version": "0.0.1",
+	"private": true,
+	"description": "The State Guest House (Akasaka Palace) in 3D, measured from Tokyo's airborne point cloud. Experimental, not deployed.",
+	"license": "GPL-3.0-or-later",
+	"type": "module",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build"
+	},
+	"dependencies": {
+		"@ortho-earth/core": "*",
+		"@ortho-earth/globe": "*",
+		"@ortho-earth/regions": "*"
+	}
+}
