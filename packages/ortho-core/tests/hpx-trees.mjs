@@ -1,7 +1,7 @@
 // t-hpx-trees: 森に木を生やす（trees.ts・?trees=1 の試し・2026-12-23・河津ループ橋の周り）
 // 守るもの＝①森の面の中だけに立つ ②同じ番地なら同じ木（読み直しても同じ）・番地が違えば違う ③祖先の面を切り出しても子の範囲だけ ④建物の描き手に載る印（4 以上 5 未満）とシェーダが平らにしない
 // node tests/hpx-trees.mjs
-import { plantTrees, addTrees, TREE_LAYER, TREE_ATTRS, SPACING_M } from "../src/trees.ts";
+import { plantTrees, addTrees, osmTrees, OSM_TREE_LAYER, TREE_LAYER, TREE_ATTRS, SPACING_M } from "../src/trees.ts";
 import { buildBuildings, expandTrees } from "../src/buildings.ts";
 import { healpixGrid, hpxTileProj } from "../src/tilegrid.ts";
 import { hpxTileCtl } from "../src/build.ts";
@@ -67,5 +67,15 @@ const L = (...f) => ({ extent: E, features: f });
 	ok(worst < 0.6, `前の経路と同じ形（ずれ最大 ${worst.toFixed(2)} m）`);
 	ok(e.shade.every(v => v >= 6 && v < 7), "開いた頂点も木の印（6 以上 7 未満）");
 	ok(treeVertCount(n, g.trees.nCon) === e.shade.length - 0 && /OUT\[o \+ 2u\] = bitcast<u32>\(4\.0 \+ te/.test(treeExpandWgsl()), "GPU で開く計算は同じ頂点の数・同じ印");
+}
+{   // OSM の木の束（?trees=osm）：点（MultiPoint）の木を、高さ・種類つきの木の層に（高さが無い木は街路樹の目安・同じ所は同じ木）
+	const mk = () => ({ [OSM_TREE_LAYER]: { extent: 4096, features: [{ type: "Point", props: { kind: 0, h: 0 }, geom: { coords: Int32Array.from([100, 200, 300, 400]), ends: [] } }, { type: "Point", props: { kind: 1, h: 9 }, geom: { coords: Int32Array.from([1000, 1000]), ends: [] } }] } });
+	const a = mk(), b = mk();
+	ok(osmTrees(a, 12, 20797730) && osmTrees(b, 12, 20797730), "OSM の木の層を作る");
+	const at = a[TREE_LAYER].features[0].props[TREE_ATTRS], xy = a[TREE_LAYER].features[0].geom.coords;
+	ok(xy.length === 6 && xy[0] === 100 && xy[5] === 1000, "点の数と位置がそのまま");
+	ok(at[2] === 0 && at[0] >= 8 && at[0] <= 14 && at[6] === 0 && at[10] !== 0 && Math.abs(at[8] - 9) < 1e-6, "針葉樹の印・高さが無い木は 8〜14 m・高さのある木はその高さ");
+	ok(at.every((v, i) => v === b[TREE_LAYER].features[0].props[TREE_ATTRS][i]), "同じ所は同じ木");
+	ok(!osmTrees({}, 12, 0), "木の層が無いタイルは何もしない");
 }
 if (fails) { console.error(fails + " FAIL"); process.exit(1); }

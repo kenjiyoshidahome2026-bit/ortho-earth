@@ -17,7 +17,7 @@ export const TREE_ATTRS = "treeAttrs", TREE_STRIDE = 4;
 /** 木の間隔（m・既定） */
 export const SPACING_M = 11;
 /** 試しの口（?treespace=・?treeelev=）：space＝間隔 m・elev＝足元の高さの引き方（0 elevQ＝建物と同じ・1 elev1＝1 標本・2 地面のタイル＝線と同じ・既定） */
-export interface TreeOpts { space?: number; elev?: number }
+export interface TreeOpts { space?: number; elev?: number; /** 森に生やさず、OSM の木の束（層 OSM_TREE_LAYER）の点だけを立てる（?trees=osm・2026-12-24 Kenji「森はやめて街路樹だけに」） */ osm?: boolean }
 /** 足元の高さの既定＝地面のタイル（線と同じ面・2026-12-23 M5：elevQ は地面より低く、山の斜面の木が地面に埋もれた） */
 export const TREE_ELEV_DEFAULT = 2;
 
@@ -134,6 +134,28 @@ export async function addTrees(own: DecodedTile, order: number, npix: number, si
 	const L = plantTrees(src, order, npix, E, sideM, opts, { roads: own.roads, water: own.water });
 	if (!L) return false;
 	own[TREE_LAYER] = L;
+	return true;
+}
+
+/** OSM の木の束の層（scripts/bake-osm-trees.mjs）：点（MultiPoint 可）・属性 kind（0 針葉樹・1 広葉樹）・h（樹高 m・0＝不明） */
+export const OSM_TREE_LAYER = "trees";
+/** OSM の木の束の点から木の層を作る（形・高さの揺らぎは森の木と同じ型・番地の乱数）。高さが無い木は広葉樹 6〜11 m・針葉樹 8〜14 m（街路樹の目安） */
+export function osmTrees(own: DecodedTile, order: number, npix: number, opts: TreeOpts = {}): boolean {
+	const L = own[OSM_TREE_LAYER];
+	if (!L?.features.length) return false;
+	const E = 4096, k = E / L.extent, c = cellOf(order, npix), xy: number[] = [], at: number[] = [];
+	for (const f of L.features) {
+		if (f.type !== "Point" || !f.geom) continue;
+		const kind = +(f.props.kind ?? 1) === 0 ? 0 : 1, h0 = +(f.props.h ?? 0), q = f.geom.coords;
+		for (let i = 0; i + 1 < q.length; i += 2) {
+			const x = Math.round(q[i] * k), y = Math.round(q[i + 1] * k), r0 = hash(c.face, c.ix * E + x, c.iy * E + y, order), r1 = hash(order, y, x, c.face + 17);
+			const h = h0 > 1 && h0 < 60 ? h0 : kind === 0 ? 8 + 6 * r1 : 6 + 5 * r1;
+			xy.push(x, y);
+			at.push(h, r0 * Math.PI * 2, kind === 0 ? 0 : r1 < 0.5 ? 1 : 2, hash(c.face + 3, x, order, y));
+		}
+	}
+	if (!xy.length) return false;
+	own[TREE_LAYER] = { extent: E, features: [{ type: "Point", id: undefined, props: { [TREE_ATTRS]: new Float32Array(at), treeElev: opts.elev ?? TREE_ELEV_DEFAULT }, geom: { coords: Int32Array.from(xy), ends: [] } }] };
 	return true;
 }
 

@@ -9,7 +9,7 @@ import type { Style } from "./build.ts";
 import { neededSourceLayers } from "./decode.ts";
 import type { DecodedTile } from "./tileformat.ts";
 import { buildingsMeshLayers, tallFirst, type BuildingsSchema } from "./buildings.ts";
-import { addTrees, type TreeOpts } from "./trees.ts";
+import { addTrees, osmTrees, type TreeOpts } from "./trees.ts";
 
 export type HpxBuildKind = "e" | "b" | "u";
 /** 組み役：無いタイル（空）は null */
@@ -56,7 +56,8 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 		let tms = 0;
 		if (trees && kind === "e" && order === await (top ??= source.index().then(i => i.maxOrder))) {
 			const t2 = performance.now();
-			await addTrees(data as DecodedTile, order, npix, hpxTileProj(t).sideM, async (o, n) => { const d = await source.tile(o, n, signal, new Set(["landuse"])); return (d as { __empty?: true }).__empty ? null : d as DecodedTile; }, trees);
+			if (typeof trees === "object" && trees.osm) osmTrees(data as DecodedTile, order, npix, trees);   // OSM の木の束の点だけ（森には生やさない）
+			else await addTrees(data as DecodedTile, order, npix, hpxTileProj(t).sideM, async (o, n) => { const d = await source.tile(o, n, signal, new Set(["landuse"])); return (d as { __empty?: true }).__empty ? null : d as DecodedTile; }, trees);
 			tms = performance.now() - t2;
 		}
 		const frame = hpxToTileFrame(data as DecodedTile);
