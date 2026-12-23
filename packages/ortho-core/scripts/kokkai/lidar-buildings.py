@@ -9,7 +9,7 @@
 import sys,json,struct,math,numpy as np
 from scipy import ndimage as nd
 from scipy.interpolate import griddata
-IN,OUT=sys.argv[1:3];opt=dict(a[2:].split("=",1) for a in sys.argv[3:]);AMIN=float(opt.get("min",20));NAME=opt.get("name","building");G=float(opt.get("grid",.25))
+IN,OUT=sys.argv[1:3];opt=dict(a[2:].split("=",1) for a in sys.argv[3:]);AMIN=float(opt.get("min",20));NAME=opt.get("name","building");G=float(opt.get("grid",.25));PMIN=float(opt.get("patch",12));STEP=float(opt.get("step",1.))   # 屋根の面の最小の広さ（m²）・これより低い段は 1 つの面に（他の LoD2 と同じ細かさ・2026-12-23 Kenji）
 import warnings;warnings.simplefilter("ignore")
 d=np.load(IN);p=d["p"];cls=d["cls"];multi=((d["ret"]>>3)&7)>1;O=np.floor(p.min(0));q=p-O
 GR=None;STAT=[]
@@ -78,7 +78,7 @@ def build(q,cls,multi,keep,foot=None):   # 1 つのつながり → [(屋根, �
                     lbl[Y,X]=-1;reg.append((Y,X));Q.append((Y,X))
             if len(reg)>nx:R=np.array(reg);pl=np.linalg.lstsq(np.c_[R[:,1]*G,R[:,0]*G,np.ones(len(R))],z[R[:,0],R[:,1]],rcond=None)[0];nx=len(reg)*1.6
         R=np.array(reg)
-        if len(reg)*G*G<2.5 or mu[R[:,0],R[:,1]].mean()>.3:lbl[R[:,0],R[:,1]]=-2;continue
+        if len(reg)*G*G<PMIN or mu[R[:,0],R[:,1]].mean()>.3:lbl[R[:,0],R[:,1]]=-2;continue
         pl=np.linalg.lstsq(np.c_[R[:,1]*G,R[:,0]*G,np.ones(len(R))],z[R[:,0],R[:,1]],rcond=None)[0]
         planes.append(pl);lbl[R[:,0],R[:,1]]=len(planes)-1;zr=z[R[:,0],R[:,1]];rng.append((zr.min()-.3,zr.max()+.3))
     lbl[lbl<0]=0
@@ -94,7 +94,7 @@ def build(q,cls,multi,keep,foot=None):   # 1 つのつながり → [(屋根, �
         # 平らな面にならなかった所（屋上の機械など）：ならした高さの似た升をまとめて水平の箱に（2 m² より小さい物・幅 1.25 m より細い物は隣の面へ）
         nz=~np.isfinite(z);i_=nd.distance_transform_edt(nz,return_indices=True)[1];zm=nd.median_filter(z[tuple(i_)],7);rest=FM&(lbl==0)&(zm-g>2)
         while rest.any():
-            v=np.sort(zm[rest]);m=rest&(abs(zm-v[len(v)//2])<.5);c,n=nd.label(m);k_=np.bincount(c[nd.binary_opening(m,np.ones((5,5)))],minlength=n+1)*np.minimum(np.bincount(c.ravel())*G*G/2,1).astype(int);k_[0]=0
+            v=np.sort(zm[rest]);m=rest&(abs(zm-v[len(v)//2])<STEP);c,n=nd.label(m);k_=np.bincount(c[nd.binary_opening(m,np.ones((5,5)))],minlength=n+1)*np.minimum(np.bincount(c.ravel())*G*G/PMIN,1).astype(int);k_[0]=0
             for t in np.flatnonzero(k_):planes.append(np.array([0,0,np.median(zm[c==t])]));rng.append((-1e9,1e9));lbl[c==t]=len(planes)-1
             rest&=~m
     B=lbl>0;Bc=nd.binary_opening(nd.binary_closing(B,np.ones((7,7))),np.ones((5,5)));Bc=nd.binary_fill_holes(Bc)&(nd.binary_dilation(B,iterations=6));Bc=FM if foot else straight(Bc);_,(iy,ix)=nd.distance_transform_edt(~B,return_indices=True);L=np.where(Bc,lbl[iy,ix],0)
@@ -103,6 +103,16 @@ def build(q,cls,multi,keep,foot=None):   # 1 つのつながり → [(屋根, �
         for t in ids:
             ys,xs=nd.find_objects((L==t).astype(int))[0];s=(slice(max(ys.start-4,0),ys.stop+4),slice(max(xs.start-4,0),xs.stop+4));c=nd.uniform_filter((L[s]==t).astype(float),7);m=c>best[s]+1e-9;best[s]=np.where(m,c,best[s]);out[s]=np.where(m,t,out[s])
         L=np.where(Bc,np.where(out>0,out,L),0)
+    ar=np.bincount(L.ravel(),minlength=len(planes));cz=[None if t==0 or not ar[t] else np.median((planes[t][0]*np.nonzero(L==t)[1]+planes[t][1]*np.nonzero(L==t)[0])*G+planes[t][2]) for t in range(len(planes))]
+    fl=[t for t in range(1,len(planes)) if ar[t] and np.hypot(*planes[t][:2])<.06];mp=np.arange(len(planes))
+    for t in sorted(fl,key=lambda t:-ar[t]):
+        if mp[t]!=t:continue
+        near=set(np.unique(L[nd.binary_dilation(np.isin(L,np.flatnonzero(mp==t)),iterations=2)]))
+        for w in fl:
+            if w!=t and mp[w]==w and ar[w]<=ar[t] and w in near and abs(cz[w]-cz[t])<STEP:mp[w]=t
+    for t in fl:
+        if mp[t]==t:planes[t]=np.array([0,0,cz[t]]);rng[t]=(-1e9,1e9)
+    L=mp[L]
     Yc,Xc=np.mgrid[0:H,0:W];PL=np.array([[0,0,0]]+[list(t) for t in planes[1:]]);RG=np.array(rng);zc=lambda dx,dy:PL[L,0]*(Xc+dx)*G+PL[L,1]*(Yc+dy)*G+PL[L,2]
     CC=np.stack([zc(-.0,-.0),zc(1,0),zc(1,1),zc(0,1)],-1)   # 升の角（左下 右下 右上 左上）の高さ。面の式は升の中心で合わせた＝半升ずらす
     CC-=((PL[L,0]+PL[L,1])*G/2)[...,None];CC=np.clip(CC,RG[L,0][...,None],RG[L,1][...,None])   # 面の式を、点のあった高さの外へ伸ばさない（細いとげ）
