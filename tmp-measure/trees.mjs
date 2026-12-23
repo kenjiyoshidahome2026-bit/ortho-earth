@@ -6,8 +6,10 @@ const BASE = process.argv[2] || "http://localhost:5297/unmap-equaltiles/", OUT =
 const C = [138.9387, 34.7919];
 const VIEWS = [[16.5, 60, 20], [17.5, 60, 300]];
 const CASES = [["none", ""], ["q11", "&trees=1"], ["e1", "&trees=1&treeelev=1"], ["e2", "&trees=1&treeelev=2"], ["s16", "&trees=1&treespace=16"]];
+// 3 つ目の引数＝測る設定と順（例 none,q11,none,q11＝交互に 2 回ずつ・省けば全部 1 回）
+const PICK = process.argv[4] ? process.argv[4].split(",").map((n, i) => [`${n}#${i}`, CASES.find(c => c[0] === n)[1]]) : CASES;
 const info = {};
-for (const [name, q] of CASES) {
+for (const [name0, q] of PICK) { const name = name0.replace(/#(\d+)$/, (_, i) => process.argv[4] ? `-r${i}` : "");
 	const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), "trees-shot-")), { channel: "chrome", args: ["--enable-gpu", "--use-angle=metal", "--enable-unsafe-webgpu", "--no-first-run", "--no-default-browser-check"], viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
 	const page = ctx.pages()[0] ?? await ctx.newPage(); const logs = [];
 	page.on("console", m => { if (/error|warn/i.test(m.type())) logs.push(`[${m.type()}] ${m.text().slice(0, 300)}`); });
