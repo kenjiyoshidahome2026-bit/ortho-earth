@@ -4,6 +4,8 @@
 // landuse と places は追加の束（osm-world-plus）にある。無ければその層が描かれないだけ。行政界は焼きに無い＝低倍率の国名と都市名はエンジンの標準の地球（worldContent）が出す。
 // unmap（apps/unmap/style.ts）と同じ値。アプリは他のアプリの src を読まない＝写してある
 /** 水の面を段彩・陰影の上に描く（core の描き手が style の metadata "ortho:over-raster" を読む・2026-12-17）。?waterover=0＝前（段彩が湖を染める） */
+/** ?canopy=1（森の樹冠を地面の画素で描く試し・2026-12-24）：森の塗りを段彩・陰影の上に描く（core の wgsl.ts canopyCol が森の色で見分ける） */
+const CANOPY = typeof location !== "undefined" && /[?&]canopy=[1-9]/.test(location.search);
 const OVER_RASTER_WATER = typeof location === "undefined" || new URLSearchParams(location.search).get("waterover") !== "0";
 export const COLORS = {
 	earth: "#f2efe8", water: "#b2cad9", building: "#dcd6cd",
@@ -156,7 +158,7 @@ export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; s
 	const layers: Layer[] = [
 		{ id: "earth", type: "fill", "source-layer": "earth", paint: { "fill-color": C.earth } },
 		{ id: "landuse-grass", type: "fill", "source-layer": "landuse", filter: kindIs("grass", "golf_course", "cemetery"), paint: { "fill-color": C.grass } },
-		{ id: "landuse-forest", type: "fill", "source-layer": "landuse", filter: kindIs("forest"), paint: { "fill-color": C.forest } },
+		{ id: "landuse-forest", type: "fill", "source-layer": "landuse", filter: kindIs("forest"), paint: { "fill-color": C.forest }, ...(CANOPY ? { metadata: { "ortho:over-raster": true } } : {}) },   // ?canopy=1（森の樹冠の試し）＝段彩・陰影の上にもう一度描く＝地面の描き手が森の色そのままで見分けられる（陰影は描き手が樹冠に掛け直す）
 		{ id: "landuse-park", type: "fill", "source-layer": "landuse", filter: kindIs("park"), paint: { "fill-color": C.park } },
 		// 川の線は湖の塗り（water）の下（2026-12-17 Kenji「湖の中にある川の中央線は消してもいい」）＝湖を貫く川の芯は湖の塗りに隠れる。
 		// 川の線は種別ごとに、焼きが決めた段（bake-healpix-osm.mjs の WATERWAY：川 7・運河 9・小川と水路 11）＋3 の z から（2026-12-17 Kenji「この z では大きな川だけ」）。
