@@ -1,6 +1,6 @@
 # kawazu
 
-The Kawazu-Nanadaru loop bridge (Shizuoka, Japan) in 3D, drawn from an EqualTiles bundle of `kind: "surfels"` (SPEC section 7). Experimental: it runs locally and is not deployed.
+The Kawazu-Nanadaru loop bridge (Shizuoka, Japan) in 3D, drawn from an EqualTiles bundle of `kind: "surfels"` (SPEC section 7). Experimental. Live at https://www.ortho-earth.com/kawazu/ (not indexed); the bundle is read from the Hugging Face dataset [KenjiYoshida/equaltiles-surfels-kawazu](https://huggingface.co/datasets/KenjiYoshida/equaltiles-surfels-kawazu).
 
 - `surfel-worker.ts` reads the PMTiles by range, decodes Surfel Block v6 (`@ortho-earth/splat/surfel-block`) and puts every splat at its exact section 3 position.
 - `surfel-tiles.ts` picks the orders on screen. A tile stays until all four children are ready.
@@ -39,5 +39,9 @@ The bundle is not in git. Put the source tiles (`{z}-{x}-{y}.mlt`, z 15 to 17, f
     cd apps/kawazu && npm run dev
 
 `?data=<url>/` reads another bundle.
+
+The page deploys with the other apps (`npm run deploy -w kawazu`). The bundle is uploaded by hand to Hugging Face:
+
+    hf upload KenjiYoshida/equaltiles-surfels-kawazu <folder with face1.pmtiles, index.json and README.md> . --repo-type dataset
 
 Credits: point cloud by Shizuoka Prefecture, VIRTUAL SHIZUOKA (CC BY), processed; splats by [Dorayaki](https://github.com/dwg7/dorayaki).
