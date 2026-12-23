@@ -108,26 +108,30 @@ export const equalTilesTerrain = (url: string, attribution: string | null = null
 
 declare const __HPX_AUTHALIC__: boolean | undefined;
 export const V3 = "https://tiles.equaltiles.org/jtrial/world/";
-const V3_DEFAULTS: Record<string, string> = { tiles: V3 + "base/", plus: V3 + "places/", demtiles: V3 + "dem/", bldtiles: V3 + "buildings/", bldpatch: V3 + "buildings-patch/", gsitiles: "0", plateau: "0", lod2: KAWAZU_BRIDGE };
-export interface Sources { tiles: string; plus: string | null; /** 地理院の束（null＝読まない＝日本も OSM） */ gsi: string | null; /** 日本の建物の束（地理院の束を読む時だけ） */ gsiBld: string | null; /** PLATEAU LOD2 の建物と橋梁の束（MLT・屋根と壁の三角形・既定で読む・?plateau=0＝読まない＝null） */ plateau: string | null; /** 国ごとの全国 LoD2 の束（3D BAG など・covers で下の足形を棟ごとに外す） */ lod2: string[]; /** 建物の束（null＝読まない＝基図の束に建物がある時だけ建物が出る） */ bld: string | null; /** 建物の束の局所の差し替え（変わった升だけ・目録の replaces と cover で本体の升を丸ごと差し替える・patch-bundle.mjs・2026-12-19）。建物の束を読む時だけ */ bldPatch: string | null; /** EqualTiles の標高の置き場（null＝GEL を使う） */ dem: string | null; gel: string }
+const V3_DEFAULTS: Record<string, string> = { tiles: V3 + "base/", plus: V3 + "places/", demtiles: V3 + "dem/", bldtiles: V3 + "buildings/", bldpatch: V3 + "buildings-patch/", roadpatch: V3 + "roads-patch/", gsitiles: "0", plateau: "0", lod2: KAWAZU_BRIDGE };
+export interface Sources { tiles: string; plus: string | null; /** 道の種類の直しの束（null＝読まない）。升の道の層を丸ごと差し替える・一覧は road-fixes.json・2026-12-24 */ roadPatch: string | null; /** 地理院の束（null＝読まない＝日本も OSM） */ gsi: string | null; /** 日本の建物の束（地理院の束を読む時だけ） */ gsiBld: string | null; /** PLATEAU LOD2 の建物と橋梁の束（MLT・屋根と壁の三角形・既定で読む・?plateau=0＝読まない＝null） */ plateau: string | null; /** 国ごとの全国 LoD2 の束（3D BAG など・covers で下の足形を棟ごとに外す） */ lod2: string[]; /** 建物の束（null＝読まない＝基図の束に建物がある時だけ建物が出る） */ bld: string | null; /** 建物の束の局所の差し替え（変わった升だけ・目録の replaces と cover で本体の升を丸ごと差し替える・patch-bundle.mjs・2026-12-19）。建物の束を読む時だけ */ bldPatch: string | null; /** EqualTiles の標高の置き場（null＝GEL を使う） */ dem: string | null; gel: string }
 /** 頁の URL（?tiles=・?plus=・?gsitiles=・?bldtiles=・?demtiles=・?gel=）から読む源を決める。置き場は必ず / で終える */
 /** low＝ローエンド機（boot/tier の lowMem・?lowmem=1）：PLATEAU を既定で読まない（Kenji 2026-12-07「とりあえず、ローエンド機は plateau なしで」）。?plateau= を付ければ読む */
 export function sourcesFrom(href: string, { low = false }: { low?: boolean } = {}): Sources {
 	const q = new URL(href).searchParams, slash = (u: string) => u.replace(/\/?$/, "/");
 	// 新しい版の組み（__HPX_AUTHALIC__）は新しい版の束だけが合う（2026-12-15・Kenji「URL に何も付けずに動くように」）：付いていない項目は新しい版の置き場で埋め、
 	//   まだ旧い版しか無い束（地理院・PLATEAU・各国の LoD2）は読まない（?lod2= の既定は橋の束だけ）。付ければ従来どおり差し替えられる
-	if (typeof __HPX_AUTHALIC__ !== "undefined" && __HPX_AUTHALIC__) for (const [k, v] of Object.entries(V3_DEFAULTS)) if (!q.has(k)) q.set(k, v);
+	if (typeof __HPX_AUTHALIC__ !== "undefined" && __HPX_AUTHALIC__) {
+		if (q.has("tiles") && !q.has("roadpatch")) q.set("roadpatch", "0");   // 道の直しは既定の基図から作った物＝別の基図には重ねない
+		for (const [k, v] of Object.entries(V3_DEFAULTS)) if (!q.has(k)) q.set(k, v);
+	}
 	const plus = q.get("plus") === "0" ? null : slash(safeUrl(q.get("plus"), href) ?? DEFAULT_PLUS);
 	// BUILDINGS_ON が false なら既定で読まない（?bldtiles=1 で既定の置き場を試す）
 	const bq = q.get("bldtiles"), bld = bq === "0" || (!bq && !BUILDINGS_ON) ? null : slash((bq === "1" ? null : safeUrl(bq, href)) ?? DEFAULT_BUILDINGS);
 	const xq = q.get("bldpatch"), xu = !bld || !xq || xq === "0" ? null : safeUrl(xq, href), bldPatch = xu ? slash(xu) : null;   // 新版の既定は V3_DEFAULTS（旧版には差し替えの束が無い）
+	const rq = q.get("roadpatch"), ru = !rq || rq === "0" ? null : safeUrl(rq, href), roadPatch = ru ? slash(ru) : null;   // 新版の既定は V3_DEFAULTS（旧版には無い）
 	const gq = q.get("gsitiles"), gsi = gq === "0" || (!gq && !GSI_ON) ? null : slash((gq === "1" ? null : safeUrl(gq, href)) ?? DEFAULT_GSI);
 	const pq = q.get("plateau"), plateau = pq === "0" || (!pq && (!PLATEAU_ON || low)) ? null : slash((pq === "1" ? null : safeUrl(pq, href)) ?? DEFAULT_PLATEAU);   // 既定で読む（2026-12-06）・ローエンド機は読まない
 	// 地理院の建物：PLATEAU と一緒なら重なる足形を外した v2、PLATEAU を読まないなら外す前の束（v2 だけだと PLATEAU の所の建物が抜ける）
 	const gbq = q.get("gsibld"), gsiBld = !gsi || gbq === "0" ? null : slash(safeUrl(gbq, href) ?? (plateau ? DEFAULT_GSI_BUILDINGS : DEFAULT_GSI_BUILDINGS_FULL));
 	const lq = q.get("lod2"), lod2 = lq === "0" ? [] : lq ? lq.split(",").map(u => safeUrl(u, href)).filter((u): u is string => !!u).map(slash) : (low ? [] : DEFAULT_LOD2.map(slash));
 	const gelQ = q.get("gel"), useGel = gelQ != null && gelQ !== "" && gelQ !== "0";
-	return { tiles: slash(safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES), plus, gsi, gsiBld, plateau, lod2, bld, bldPatch, dem: useGel ? null : slash(safeUrl(q.get("demtiles"), href) ?? DEFAULT_DEM), gel: (gelQ === "1" ? null : safeUrl(gelQ, href)) ?? DEFAULT_GEL };
+	return { tiles: slash(safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES), plus, roadPatch, gsi, gsiBld, plateau, lod2, bld, bldPatch, dem: useGel ? null : slash(safeUrl(q.get("demtiles"), href) ?? DEFAULT_DEM), gel: (gelQ === "1" ? null : safeUrl(gelQ, href)) ?? DEFAULT_GEL };
 }
 
 export interface TilesProbe { ok: boolean; reason?: string; minOrder?: number; maxOrder?: number; faces?: number; bytes?: number; made?: string; /** 目録の出典（標高の束） */ attribution?: string; ms: number }
