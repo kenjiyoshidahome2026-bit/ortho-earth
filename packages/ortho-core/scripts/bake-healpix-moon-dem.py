@@ -176,7 +176,7 @@ def main():
     json.dump({"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "lat": "authalic", "ellipsoid": "Moon",
                "source": "Moon elevation (m above the 1737.4 km sphere): SLDEM2015 (|lat|<60), LOLA LDEM 118 m (60-75N), LOLA polar 30 m / 20 m (75N- / 80N-), Barker et al. 2023 south polar 60 m / 20 m (60S- / 80S-)",
                "attribution": "NASA LRO LOLA Team; JAXA SELENE/Kaguya Team (SLDEM2015, Barker et al. 2016); Barker et al. 2023 (PSJ 4:183)", "license": "public domain (NASA) / JAXA terms",
-               "kind": "dem", "format": "webp", "encoding": "mapbox", "zeroIsNoData": False, "width": W, "minOrder": a.order, "maxOrder": a.order, "pixelOrder": a.order + 9,
+               "kind": "raster-dem", "format": "webp", "encoding": "mapbox", "zeroIsNoData": False, "width": W, "minOrder": a.order, "maxOrder": a.order, "pixelOrder": a.order + 9,
                "faces": sorted({int(t.split("Npix")[1][:-5]) // 4 ** a.order for t in tiles}), "tiles": len(tiles), "tileList": "tiles.txt"}, open(os.path.join(out, "index.json"), "w"), ensure_ascii=False)
     print(f"[moon-dem] {len(tiles)} tiles, {time.time() - t0:.0f}s", flush=True)
 

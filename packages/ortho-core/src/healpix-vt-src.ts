@@ -78,10 +78,16 @@ export interface HpxVtSource {
 	layerNames?(): Promise<string[] | null>;
 }
 
-/** 目録の形を確かめる（壊れた目録で黙って空の地図にしない） */
+/** ベクタの束ではない（目録に kind がある＝標高 raster-dem・画像 raster・点群の円盤 surfels など）。SPEC 7 節＝知らない kind の束は読み飛ばす。待っても直らない＝取り直さない */
+export class HpxKindError extends Error {
+	readonly kind: unknown;
+	constructor(kind: unknown) { super(`hpx-vt: index.json kind is ${JSON.stringify(kind)} (not a vector bundle)`); this.name = "HpxKindError"; this.kind = kind; }
+}
+/** 目録の形を確かめる（壊れた目録・ベクタでない束で黙って空の地図にしない） */
 export function checkHpxVtIndex(j: unknown): HpxVtIndex {
 	const i = j as Partial<HpxVtIndex> | null;
 	if (!i || !Number.isInteger(i.minOrder) || !Number.isInteger(i.maxOrder) || i.minOrder! > i.maxOrder! || !Array.isArray(i.faces)) throw new Error("hpx-vt: bad index.json");
+	const kind = (i as { kind?: unknown }).kind; if (kind != null) throw new HpxKindError(kind);   // 無い＝ベクタ。format だけでは分からない（surfels の束も format は "mlt"＝解読器は知らない中身を黙って飛ばす）
 	for (const f of i.faces) if (!Number.isInteger(f?.face) || f.face < 0 || f.face > 11 || !/^[\w.-]+\.pmtiles$/.test(f.file ?? "")) throw new Error("hpx-vt: bad face entry in index.json");
 	const lm = hpxLatMismatch((i as { lat?: unknown }).lat, (i as { ellipsoid?: unknown }).ellipsoid); if (lm) throw new Error("hpx-vt: " + lm);   // 緯度の版（geodetic／authalic）が違う束は読まない＝最大 14 km ずれた地図を黙って出さない
 	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source, ...(typeof i.lat === "string" ? { lat: i.lat } : {}), ...(i.format === "mlt" ? { format: "mlt" as const } : {}), ...(Array.isArray(i.replaces) && i.replaces.length ? { replaces: i.replaces.filter(l => typeof l === "string") } : {}),
@@ -150,6 +156,7 @@ export const HPX_PARTIAL = "__partial";
 /** 束を 1 つの読み口に重ねる（2026-11-30・全球の EqualTiles＝本体 osm-world＋足し osm-world-plus（緑と点の名前）。2026-12-05 から足しはいくつでも＝建物の束 osm-world-buildings）。
  *  目録・面・段の範囲は本体のもの。タイルは全部を並べて取って層を並べる（同じ名前の層は本体・先の足しを残す）。足しの範囲の外の段・束の無い面・頼まれた層の無い束は取りに行かない。
  *  足しが読めない時は本体と読めた足しだけ（足しの失敗で地図を止めない・印 HPX_PARTIAL で流れが少し後に取り直す）
+ *  足しがベクタの束でない時（目録の kind・HpxKindError）は、その束を無い物とする（1 度だけ知らせる・印は付けない＝取り直さない）
  *  足しの目録に replaces があれば（地理院の束・2026-12-05）、その束がタイルを持つ所では本体と先の足しのその名前の層を捨てて、足しの層を使う＝日本の中は地理院・外は OSM */
 /** 祖先のタイル（eo, anc）の点を、子の枠（order, npix）のタイル座標へ写す（枠の外の点は捨てる）。点でない地物は捨てる（地名の束は点だけ） */
 export function hpxPointsToChild(d: Record<string, DecodedLayer>, eo: number, anc: number, order: number, npix: number): TileData {
@@ -175,14 +182,14 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 	const inCover = (x: XIndex, order: number, npix: number) => !!x.cover && order >= x.cover.order && x.cover.cells.has(Math.floor(npix / 4 ** (order - x.cover.order)));
 	const one = (extra: HpxVtSource) => {
 		// 足しの目録：読めなかった結果は持ち続けない（1.5 秒あけて読み直す＝流れの最初の取り直し（2 秒後）で戻る。2026-11-30：配信が止まった間に開いた頁で、読み直すまで緑と地名が全域で出なかった）
-		let xi: Promise<XIndex | null> | null = null, xiFail = 0;
+		let xi: Promise<XIndex | null> | null = null, xiFail = 0, skip = false;
 		const xIndex = () => {
 			if (xiFail && Date.now() - xiFail > 1500) { xi = null; xiFail = 0; }
-			return xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)), layers: Array.isArray(i.layers) && i.layers.length ? new Set(i.layers) : null, replaces: i.replaces?.length ? i.replaces : null, covers: i.covers?.length ? i.covers : null, cover: i.cover ? { order: i.cover.order, cells: new Set(i.cover.cells) } : null, levels: i.levels ?? null }), e => { xiFail = Date.now(); onExtraError(e); return null; });
+			return xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)), layers: Array.isArray(i.layers) && i.layers.length ? new Set(i.layers) : null, replaces: i.replaces?.length ? i.replaces : null, covers: i.covers?.length ? i.covers : null, cover: i.cover ? { order: i.cover.order, cells: new Set(i.cover.cells) } : null, levels: i.levels ?? null }), e => { if (e instanceof HpxKindError) skip = true; else xiFail = Date.now(); onExtraError(e); return null; });
 		};
 		return async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<{ d: TileData | null; replaces: string[] | null; covers?: string[] | null } | null | typeof FAIL> => {
 			const x = await xIndex();
-			if (!x) return FAIL;
+			if (!x) return skip ? null : FAIL;
 			// 自分の段の目盛り（levels）を持つ足しの束（地名の束＝OSM より粗い段・1 枚が 4 つ分の z・2026-12-10）：本体の段 order を地図の z（本体の zoomOffset）へ戻し、足しの束の段へ下ろして祖先のタイルを読み、点をこの枠へ写す
 			if (x.levels) {
 				const ml = (await mainIndex())?.levels;
@@ -279,7 +286,7 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 	return {
 		index, raw: (o, n, s) => main.raw(o, n, s), tile,
 		async layerNames() {
-			const xs = await Promise.all([main.index(), ...extras.map(x => x.index())].map(p => p.then(i => Array.isArray(i.layers) && i.layers.length ? i.layers : null, () => null)));
+			const xs = await Promise.all([main.index(), ...extras.map(x => x.index())].map((p, n) => p.then(i => Array.isArray(i.layers) && i.layers.length ? i.layers : null, e => n > 0 && e instanceof HpxKindError ? [] : null)));   // 読み飛ばす束は層を足さないだけ
 			return xs.every(l => !!l) ? [...new Set(xs.flat() as string[])] : null;
 		},
 		seed(ix, which) { if (which == null) main.seed?.(ix); else extras[which === "extra" ? 0 : which]?.seed?.(ix); },

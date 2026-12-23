@@ -191,7 +191,7 @@ def main():
     with open(os.path.join(out, "tiles.txt"), "w") as fh: fh.write("\n".join(tiles) + "\n")
     json.dump({"made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "lat": "authalic", "ellipsoid": BODY["name"],
                "source": BODY["source"] + ("; nodata gaps filled by inverse-distance interpolation (GDAL FillNodata)" if BODY.get("fill") else ""), "attribution": BODY["attribution"], "license": BODY["license"],
-               "kind": "dem", "format": "webp", "encoding": "mapbox", "zeroIsNoData": False, "width": W, "minOrder": a.order, "maxOrder": a.order, "pixelOrder": a.order + 9,
+               "kind": "raster-dem", "format": "webp", "encoding": "mapbox", "zeroIsNoData": False, "width": W, "minOrder": a.order, "maxOrder": a.order, "pixelOrder": a.order + 9,
                "faces": sorted({int(t.split("Npix")[1][:-5]) // 4 ** a.order for t in tiles}), "tiles": len(tiles), "tileList": "tiles.txt"}, open(os.path.join(out, "index.json"), "w"), ensure_ascii=False)
     print(f"[{a.body}-dem] {len(tiles)} tiles, {time.time() - t0:.0f}s", flush=True)
 
