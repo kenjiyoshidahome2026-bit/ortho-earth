@@ -135,6 +135,7 @@ export interface RendererGPUOptions {
 	groundCol?: boolean;
 	/** タイル単位の地面が見える所を全部覆っている間も、標高アトラスの地形を下に描き続ける（?groundatlas=1＝従来・比べる用）。既定＝覆っている間は描かない */
 	groundAtlas?: boolean;
+	/** ?canopy=1：森（地面の色が森の塗り）の画素に樹冠の凹凸と陰を描く試し（wgsl.ts terrTileWgsl の CANOPY_ON） */ canopy?: boolean;
 	/** 深度を FS で書くパイプラインの頂点 z を線形にして、この距離（単位球）の near 面で GPU に切らせる（?nearclip=M・既定 0＝従来＝切らない。wgsl.ts nearClipZ） */
 	nearClip?: number;
 	/** clip 空間の倍率＝2^N（?clipk=N・既定 0＝倍率なし）。packFrame が mvp／clipT／clipMesh を K 倍して渡す＝斉次座標なので絵は不変、近景の極小の w を Mali の固定機能から遠ざける（wgsl.ts wTrue） */
@@ -516,6 +517,7 @@ export async function createRendererGPU(canvas: HTMLCanvasElement | OffscreenCan
 	const mkMod = (code: string, label: string): GPUShaderModule => {
 		if (rOpts.lineDbg) code = lineDbgWgsl(code, rOpts.lineDbg);   // ?linedbg（診断・既定は通さない）
 		if (rOpts.elevCheap === true) code = elevCheapWgsl(code);   // 軽い標高の枝だけ残す（elevQ 側を捨てる）＝Mali のコールドコンパイルを短く（2026-11-07）。desktop は原本のまま
+		if (rOpts.canopy) code = code.replace("const CANOPY_ON = false;", "const CANOPY_ON = true;");
 		if (rOpts.groundAtlas) code = code.replace("const TERR_HIDE_UNDER_GROUND = true;", "const TERR_HIDE_UNDER_GROUND = false;");   // ?groundatlas=1（比べる用）＝アトラスの地形をタイルの下にも描く（従来）
 		if (rOpts.gndFast === false) code = gndMixSlow(code);   // 逃げ道（perf plan P6）＝A/B と切り分け。既定は早期 return の新順序
 		if (RZ) code = rzWgsl(code, label);   // 逆向きの浮動小数深度＝頂点で書くだけ（frag_depth 無し＝early-Z が効く）
