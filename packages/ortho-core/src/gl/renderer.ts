@@ -23,7 +23,7 @@ import type { DashU, UserAnchorPlan } from "../drawshared.ts";
 import { fogKOf, fogFollow, fogNearOf, tiltFogNearK, fogFarOf, terrainFogNearOf, fogFarCapOf, pitchFogK, pitchElevK, cityKOf, worldHypsoKOf, graticuleKOf, worldFadeOf, nightAlphaOf, skyKOf, logCoefOf, mppxOf } from "../framek.ts";   // フレームの係数（段階 3・gpu と同式の正本）
 import { meshLodCount, setMeshLodScale, setMeshRange, setMeshLodZoom, meshLodMppx, liftGroundROf, pickMeshMasks, orMaskBytes, maskRows } from "../meshcull.ts";   // メッシュの束の選び（段階 3・gpu と共通）
 import { terrainGridUV, terrainMeshSliced } from "../terrainlod.ts";
-import { evalPaintZoomMemo, viewMinzoomOf } from "../paintzoom.ts";   // ズーム連続（V-Ph3＝S-P1-2）＝層の色・線幅を今の z で
+import { evalPaintZoomMemo, viewHidden } from "../paintzoom.ts";   // ズーム連続（V-Ph3＝S-P1-2）＝層の色・線幅を今の z で
 import { createPtStore } from "../painttable-store.ts";   // paint 表の (b) 類＝行の評価（後の式・feature-state）は WebGPU と共有の純関数
 import type { PtLayer } from "../painttable.ts";
 import { seaFbReal } from "../scene.ts";   // 図郭外フォールバック水域の擬似li帯判定（build.js buildEmptySeaOps と対）
@@ -2277,7 +2277,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 						if (e.pt) dbgC!.pt += e.counts.length;   // 表を読んだ描く列（paint 表の (b) 類・t-painttable）
 					} else {
 						if (slot === "base" && mainLinesOn) continue;   // 本命の線が出ている間は下地の線を伏せる
-						if (cam.zoom < viewMinzoomOf(e.pz, cam.pitch || 0)) continue;   // 視点の z より細かい道＝描かない（2026-12-17・gpu/renderer.ts と同じ）
+						if (viewHidden(e.pz, cam.zoom, cam.pitch || 0)) continue;   // 視点の z より細かい道＝描かない（2026-12-17・gpu/renderer.ts と同じ）
 						if (curProgM !== md!.lineProg) { gl.useProgram(md!.lineProg); gl.bindVertexArray(emptyVAO); curProgM = md!.lineProg; }
 						gl.uniform2fv(loc(gl, md!.lineProg, "u_tileOff"), e.origins);
 						gl.uniform1f(loc(gl, md!.lineProg, "u_cj"), e.cj || 0);   // 端と継ぎ（S-P1-1）
@@ -2330,7 +2330,7 @@ const PAINT_UNIT = 23, DRAPE_UNIT = 21;   // 模型の塗る絵（meshPaint）�
 					if (slot === "base") dbgC!.baseFill++; else dbgC!.mainFill++;
 				} else {
 					if (slot === "base" && mainLinesOn) continue;   // 本命の線が出ている間は下地の線を伏せる
-					if (cam.zoom < viewMinzoomOf(d.pz, cam.pitch || 0)) continue;   // 視点の z より細かい道＝描かない（2026-12-17）
+					if (viewHidden(d.pz, cam.zoom, cam.pitch || 0)) continue;   // 視点の z より細かい道＝描かない（2026-12-17）
 					if (curProg !== lineProg) { gl.useProgram(lineProg); curProg = lineProg; }
 					gl.uniform1f(lineL("u_cj"), d.cj);   // 端と継ぎ（S-P1-1）
 					setDash(lineL("u_dashP"), lineL("u_dashI"), d.dash, cam);   // 破線（S-P1-3）

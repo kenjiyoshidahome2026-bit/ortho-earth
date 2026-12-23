@@ -16,7 +16,7 @@ import { pipeSet, lbl, warmPipes, warmPipesBg, pipeLog, pipeMade, pipePending } 
 import { viewRays } from "../camera.ts";
 import { cameraState, lonlatTo3D, ellNormal3D, unproject, betaOf, ellipsoidOn, sphereRayUniforms, anchorUV, floorAnchor, liftedBboxVisible, movedBbox, betaGeo } from "../camera.ts";
 import { csGroundFade, csFogDensity } from "../csatmo.ts";   // Cesium の大気（view.csAtmo）
-import { evalPaintZoomMemo, evalPaintZoom, viewMinzoomOf } from "../paintzoom.ts";   // ズーム連続の paint＝層の値を今の z で（gl と同じ memo）
+import { evalPaintZoomMemo, evalPaintZoom, viewHidden } from "../paintzoom.ts";   // ズーム連続の paint＝層の値を今の z で（gl と同じ memo）
 import type { PaintZoom, PzV } from "../paintzoom.ts";
 import { createPtStore, PT_ROW_F32 } from "../painttable-store.ts";   // paint 表の (b) 類＝行の評価（後の式・feature-state）は GL2 と共有の純関数（ここは storage buffer への写しだけ）
 import type { PtRow } from "../painttable-store.ts";
@@ -165,6 +165,8 @@ export interface RenderView {
 	/** 建物を立てる高さの下限［m］（WebGPU だけ・EqualTiles の buildingsHeightZoom）：これより低い建物は足形だけ（平ら）＝寄るほど下限が下がり低い建物も立つ（Kenji 2026-12-05「建物の高さで判断して建てる方がいい」）。
 	 *  建物の円（bldFade）の縁へ向かって下限が 300 m 上がる＝縁は高い建物だけ。指定あり＝真上でも足形を描く。未指定＝下限なし（従来） */
 	bldMinH?: number;
+	/** 立体の道のメッシュ（層 roads3d）を描き始める視点の z（WebGPU だけ・無し＝いつも描く）。手前では隠し、切り取った線（層 roads2d）が代わりに出る */
+	roadMeshMinZoom?: number;
 	/** 建物の輪郭線の濃さ 0〜1（WebGPU だけ・壁の縦の辺と上下の辺を暗く・0／未指定＝無し）。Kenji 2026-12-05「建物のエッジを効かせてオパシティを下げるのもあり」 */
 	bldEdge?: number;
 	/** 建物の不透明度 0〜1（WebGPU だけ・1／未指定＝不透明）。1 未満は奥行きだけ先に描く（建物の中の奥の壁が透けない・MapLibre の fill-extrusion-opacity と同じ見え方） */
@@ -4013,6 +4015,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			if (bf && bf[1] > 0) { fb[138] = bf[0]; fb[147] = bf[1]; }
 			fb[145] = Math.max(0, Math.min(1, view.bldEdge ?? 0));   // 建物の枠の fineP.y＝輪郭線の濃さ（建物の FS だけが読む・bldEdge）
 			fb[146] = view.bldMinH === undefined ? 0 : (cam.pitch || 0) < 0.02 ? 1 : Math.max(0, view.bldMinH) / 6371000;   // 建物の枠の fineP.z＝立てる高さの下限（単位球）・真上は全部平ら（1＝6371 km）   // 真上＝平らな足形（bldHeight を渡す時だけ真上でも描く・下の bldOn）＝fineP.z＝高さの倍率（建物の VS は elevL を引かない＝線の ?lineelev の欄を借りる）
+			if (view.roadMeshMinZoom !== undefined && cam.zoom < view.roadMeshMinZoom) fb[146] = -Math.max(1e-12, fb[146]);   // 負＝立体の道を描かない（高さの下限は絶対値）
 			device.queue.writeBuffer(frameBuf, SLOT.bld * FRAME_SLOT, fb);
 		}
 		if (userOn) device.queue.writeBuffer(frameBuf, SLOT.user * FRAME_SLOT, packFrame(st, scenes.user.origin || [0, 0], fogNearOf(st.fogDist, fogK()) * nearK, fogFarCap, fogColorOf(land), logCoef, dpr));   // base/main と同じ fog
@@ -4340,7 +4343,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			} else {
 				if (slot === "base" && mainLinesOn) return;   // 本命の線が出ている間は下地の線を伏せる
 				const role = userSlot ? ROLE.user : useFade ? ROLE.fadeNormal : ROLE.normal;   // 線の接地リフト＝cityLift（fill の通常塗りと同じ）
-				if (cam.zoom < viewMinzoomOf(d.pz, cam.pitch || 0)) return;   // 視点の z より細かい道＝描かない（2026-12-17）
+				if (viewHidden(d.pz, cam.zoom, cam.pitch || 0)) return;   // 視点の z より細かい道＝描かない（2026-12-17）
 				const pz = pzOver.get(d.li) ?? d.pz, pm = pz ? pzEval(pz) : null;   // ズーム連続の色・線幅・ずらし（V-Ph3＝S-P1-2）
 				lxMz = view.lzWidth !== false ? d.pz?.mz ?? NaN : NaN;
 				if (view.lzWidth !== false && pz && pm?.hw != null && pm.hw > 0 && lxCam.camDist > 0) { const h0 = pzEval1(pz, lxCam.zoom - 1); lxWg = h0 != null && h0 > 0 ? Math.max(0, Math.min(2, Math.log2(pm.hw / h0))) : NaN; }
@@ -4366,7 +4369,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		};
 		// MD シーン（タイル GPU 常駐プール）の 1 束＝li ごと・タイルごとに draw(count, 1, first, firstInstance=j)。ゲートは drawOne と同一（分岐ロジックを揃える）
 		const MDX = md ? mdPipeSet(CR ? "cr" : C ? "c" : R ? "r" : "p", S) : null;
-		const lineHidden = (pz: PaintZoom | null): boolean => cam.zoom < viewMinzoomOf(pz, cam.pitch || 0);   // 描く側と受け皿を数える側（lineCs.begin）が同じ門を使う（下限の無い層は NaN＝隠さない）
+		const lineHidden = (pz: PaintZoom | null): boolean => viewHidden(pz, cam.zoom, cam.pitch || 0);   // 描く側と受け皿を数える側（lineCs.begin）が同じ門を使う（下限の無い層は NaN＝隠さない）
 		const drawMDLayer = (slot: string, e: MDLayer, orgBuf: GPUBuffer) => {
 			if (e.kind === "fill") {
 				if (rasterHide || (NO_LX && e.pat)) return;   // ラスタ基図＝塗りを伏せる・?nolx=1＝模様の塗りは描かない（旧）

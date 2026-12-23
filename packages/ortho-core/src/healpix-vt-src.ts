@@ -8,7 +8,7 @@ import { hpxFaceUrl, readHpxIndex, splitHpxLocal } from "./hpx-local.ts";
 import { decodeTile, loadTileFormat } from "./decode.ts";
 import type { TileData, DecodedLayer } from "./tileformat.ts";
 import { meshFootprint, dropCoveredFeatures } from "./hpx-cover-mask.ts";
-import { cutCoveredRoads, parseRoadCover, ROAD_MESH_LAYER, type HpxRoadCover } from "./hpx-road-cover.ts";
+import { cutCoveredRoads, parseRoadCover, ROAD_COVERED_LAYER, ROAD_MESH_LAYER, type HpxRoadCover } from "./hpx-road-cover.ts";
 
 /** 計器（?stoplog・2026-12-09）：解いたタイル → 取るのにかかった通信（ms）・解読（ms）・大きさ（kB・展開後）。束を重ねた時は通信＝長い方・解読＝和 */
 export const hpxTileTime = new WeakMap<object, { net: number; dec: number; kb: number; wire?: number; loop?: number }>();
@@ -280,7 +280,11 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 		// 立体の道の下の線（目録の roadCover）：メッシュのタイルを頼まない読み（道・水だけ）でも効くように、目録だけを見る
 		if (!(out as { __empty?: true }).__empty) for (const f of extraTiles) {
 			const x = await f.xIndex(), c = x?.roadCover, k = c?.layer ?? "roads", R = c && order >= x!.maxOrder ? (out as Record<string, DecodedLayer | undefined>)[k] : null;
-			if (R?.features) { const q = cutCoveredRoads(R, order, npix, c!); if (q !== R) out = { ...out, [k]: q } as TileData; }
+			if (R?.features) {
+				const cv: DecodedLayer["features"] = [], q = cutCoveredRoads(R, order, npix, c!, cv); if (q === R) continue;
+				const p = (out as Record<string, DecodedLayer | undefined>)[ROAD_COVERED_LAYER];   // 切り取った線は別の層に残す＝引いた視点ではメッシュの代わりにこれを描く
+				out = { ...out, [k]: q, ...(cv.length ? { [ROAD_COVERED_LAYER]: { ...R, features: p ? [...p.features, ...cv] : cv } } : {}) } as TileData;
+			}
 		}
 		if (partial) {
 			if ((out as { __empty?: true }).__empty) out = { ...out };   // 空の印は読み口の間で使い回さない
