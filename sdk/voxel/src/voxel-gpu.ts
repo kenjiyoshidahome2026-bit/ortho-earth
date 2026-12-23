@@ -67,12 +67,15 @@ fn cellOf(p: vec3f) -> vec3f {
 		return vec3f((length(l.xy) - U.cyl.x) / (U.cyl.y - U.cyl.x) * U.dims.x, da / U.cyl.w * U.dims.y, (l.z - U.gh0) / (U.gh1 - U.gh0) * U.dims.z);
 	}
 	let P = U.o + (U.E * p.x + U.N * p.y + U.Uu * p.z) / U.R;
-	let r = length(P);
-	var lat = asin(clamp(P.y / r, -1.0, 1.0));
-	if (U.rAx != 1.0) { lat = atan(tan(lat) / U.rAx); }
+	var lat = 0.0; var h = 0.0;
+	if (U.rAx != 1.0) {   // 楕円体＝unitAt の逆（grid.ts geodeticAt と同じ式・Bowring の一回の式＋高さは鉛直への射影）
+		let q = length(P.xz); let z = P.y * U.rAx; let e2 = (1.0 - U.rAx) * (1.0 + U.rAx);
+		let b = normalize(vec2f(q, P.y)); let n = normalize(vec2f(q - e2 * b.x * b.x * b.x, z + e2 / U.rAx * b.y * b.y * b.y));
+		lat = atan2(n.y, n.x); h = (q * n.x + z * n.y - sqrt(1.0 - e2 * n.y * n.y)) * U.R;
+	} else { let r = length(P); lat = asin(clamp(P.y / r, -1.0, 1.0)); h = (r - 1.0) * U.R; }
 	let lon = degrees(atan2(P.z, P.x));
 	let dl = (lon - U.gw) - 360.0 * floor((lon - U.gw) / 360.0);
-	return vec3f(dl / U.gspanLon * U.dims.x, (degrees(lat) - U.gs) / U.gspanLat * U.dims.y, ((r - 1.0) * U.R - U.gh0) / (U.gh1 - U.gh0) * U.dims.z);
+	return vec3f(dl / U.gspanLon * U.dims.x, (degrees(lat) - U.gs) / U.gspanLat * U.dims.y, (h - U.gh0) / (U.gh1 - U.gh0) * U.dims.z);
 }
 fn inRange(c: vec3f) -> bool { return all(c >= U.lo) && all(c < U.hi); }
 fn fetchCell(c: vec3i) -> vec4f { return textureLoad(vol, c, 0); }
@@ -119,10 +122,21 @@ fn sceneW(pos: vec2f) -> f32 {
 	}
 	return ws;
 }
+// 楕円体＝高さ一定の面を半軸 (a＋h, b＋h) の楕円体で（真の平行曲面との差は h の 1e-5 ほど）＝y を伸ばして球 1＋h/a に直して解く
+fn shellEntryEll(P0: vec3f, Q: vec3f, sb: f32) -> f32 {
+	var te = -1e30;
+	for (var i = 0; i < 2; i++) {
+		let h = select(U.gh0, U.gh1, i == 0) / U.R; let r = 1.0 + h; let k = vec3f(1.0, r / (1.0 + h / U.rAx), 1.0); let p = P0 * k; let q = Q * k;
+		let a = dot(q, q); let b = dot(p, q); let d = b * b - a * (dot(p, p) - r * r);
+		if (d > 0.0) { let s = select(-b + sqrt(d), -b - sqrt(d), i == 0) / a; if (s <= sb) { te = max(te, s); } }
+	}
+	return te * U.R;
+}
 // region の殻（h0〜h1 の球殻）にこの裏面の手前で最後に入った所（m）＝光線の区間をそこから。全球の殻は一つの画素に裏面が二枚
 // （地表の手前の下の面と向こうの上の面）重なり、どちらも外から歩くと同じ区間を二度足す（Cesium の Voxel Rendering の地球が濃すぎた）
 fn shellEntry(ro: vec3f, rd: vec3f, tb: f32) -> f32 {
 	let P0 = U.o + (U.E * ro.x + U.N * ro.y + U.Uu * ro.z) / U.R; let Q = U.E * rd.x + U.N * rd.y + U.Uu * rd.z;
+	if (U.rAx != 1.0) { return shellEntryEll(P0, Q, tb / U.R); }
 	let b = dot(P0, Q); let pp = dot(P0, P0); let sb = tb / U.R;
 	var te = -1e30;
 	let r1 = 1.0 + U.gh1 / U.R; let d1 = b * b - (pp - r1 * r1);
@@ -274,7 +288,21 @@ const unit = (lon: number, lat: number, rAx: number): number[] => { const a = lo
 export function enuBasis(lon: number, lat: number, rAx = 1): EnuBasis {
 	const u = unit(lon, lat, rAx), cl = Math.hypot(u[0], u[2]), k = 1 / (rAx === 1 ? R_SPHERE : R_ELL);
 	const E = cl < 1e-12 ? [1, 0, 0] : [-u[2] / cl, 0, u[0] / cl], N = [E[1] * u[2] - E[2] * u[1], E[2] * u[0] - E[0] * u[2], E[0] * u[1] - E[1] * u[0]];
+	if (rAx !== 1) {   // 楕円体＝世界は S·β（S＝diag(1, b/a, 1)）＝測地の北と鉛直を S⁻¹ で写す（core の ellNormal3D と同じ）。β 空間の動径 u を鉛直に使うと高さの 0.33% だけ赤道側へずれる（北緯 35°・226 m で 0.75 m・2026-12-23）
+		const a = lon * D2R, f = lat * D2R, cf = Math.cos(f), sf = Math.sin(f), ca = Math.cos(a), sa = Math.sin(a);
+		return { E: [-sa * k, 0, ca * k], N: [-sf * ca * k, cf / rAx * k, -sf * sa * k], U: [cf * ca * k, sf / rAx * k, cf * sa * k], u };
+	}
 	return { E: E.map(v => v * k), N: N.map(v => v * k), U: u.map(v => v * k), u };
+}
+/** 錨の位置（単位球）＝地形の持ち上げ lift（半径の割合）＋高さ alt（m）。球＝動径の倍率・楕円体＝鉛直 B.U に沿って */
+export function anchorPos(B: EnuBasis, lift: number, alt: number, rAx = 1): number[] {
+	if (rAx !== 1) { const up = lift * R_ELL + alt; return [B.u[0] + B.U[0] * up, B.u[1] + B.U[1] * up, B.u[2] + B.U[2] * up]; }
+	const r = 1 + lift + alt * (1 / R_SPHERE); return [B.u[0] * r, B.u[1] * r, B.u[2] * r];
+}
+/** 単位球の差 d → 東北上 m（基底の逆）。楕円体の基底は β 空間で直交しない＝内積の y に S² の重み（球は 1） */
+export function enuOf(B: EnuBasis, d: ArrayLike<number>, rAx = 1): number[] {
+	const R = rAx === 1 ? R_SPHERE : R_ELL, w = rAx * rAx;   // 列は 1/R 倍の単位ベクトル＝内積 ×R で単位球の長さ・×R で m
+	return [B.E, B.N, B.U].map(c => (d[0] * c[0] + d[1] * w * c[1] + d[2] * c[2]) * R * R);
 }
 function inv3(m: ArrayLike<number>): Float64Array {
 	const [a, b, c, d, e, f, g, h, i] = Array.from(m, Number);
@@ -459,14 +487,13 @@ export function create(): VoxelGpuModule {
 	}
 	function place(L: Layer, s: CamState, api: VoxelApi | null | undefined): boolean {
 		const rAx = api?.rAx || 1, [lon, lat, alt] = L.anchor, B = enuBasis(lon, lat, rAx), R = rAx === 1 ? R_SPHERE : R_ELL, k = 1 / R;
-		const ls = L.alt !== "absolute" ? (api?.liftScale || 0) : 0, r = 1 + (ls > 0 ? (api!.elevM(lon, lat) || 0) * ls : 0) + (alt || 0) * k;
-		const o = [B.u[0] * r, B.u[1] * r, B.u[2] * r], M = s.mvp, cols = [B.E, B.N, B.U];
+		const ls = L.alt !== "absolute" ? (api?.liftScale || 0) : 0;
+		const o = anchorPos(B, ls > 0 ? (api!.elevM(lon, lat) || 0) * ls : 0, alt || 0, rAx), M = s.mvp, cols = [B.E, B.N, B.U];
 		for (let j = 0; j < 3; j++) for (let row = 0; row < 4; row++) mvpL[j * 4 + row] = M[row] * cols[j][0] + M[4 + row] * cols[j][1] + M[8 + row] * cols[j][2];
 		for (let row = 0; row < 4; row++) mvpL[12 + row] = M[row] * o[0] + M[4 + row] * o[1] + M[8 + row] * o[2] + M[12 + row];
 		const E = s.eye;
 		if (!E) return false;
-		const d = [E[0] - o[0], E[1] - o[1], E[2] - o[2]], enu = [0, 0, 0];
-		for (let j = 0; j < 3; j++) enu[j] = (d[0] * cols[j][0] + d[1] * cols[j][1] + d[2] * cols[j][2]) * R * R;
+		const d = [E[0] - o[0], E[1] - o[1], E[2] - o[2]], enu = enuOf(B, d, rAx);
 		if (L.geo) {
 			for (let i = 0; i < 16; i++) mvpC[i] = mvpL[i];
 			for (let i = 0; i < 3; i++) { eyeC[i] = enu[i]; geoU.o[i] = o[i]; geoU.E[i] = cols[0][i] * R; geoU.N[i] = cols[1][i] * R; geoU.U[i] = cols[2][i] * R; }
