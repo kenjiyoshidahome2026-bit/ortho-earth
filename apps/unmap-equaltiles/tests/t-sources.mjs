@@ -42,6 +42,7 @@ ok("標高の目録を読む（段と出典）", r3.ok && r3.minOrder === 2 && r
 	ok("エストニアの出典はライセンスへのリンク付き", lod2Attribution(["https://tiles.equaltiles.org/lod2-ee-maaruum/"])[0].includes("opendata-licence"));
 	ok("LoD2 の出典", lod2Attribution(a.lod2).length === 2 && /3DBAG/.test(lod2Attribution(a.lod2)[0]));
 	globalThis.__HPX_AUTHALIC__ = true;
+	ok("道の直しの束：新版の既定で読む・?roadpatch=0 と ?tiles= で別の基図を読む時は読まない・旧版は無し", sourcesFrom(P).roadPatch?.endsWith("/jtrial/world/roads-patch/") && sourcesFrom(P + "?roadpatch=0").roadPatch === null && sourcesFrom(P + "?tiles=https://example.org/a").roadPatch === null && sourcesFrom(P + "?tiles=https://example.org/a&roadpatch=https://example.org/r").roadPatch === "https://example.org/r/");
 	const v = sourcesFrom("https://unmap.ortho-earth.com/"), v0 = sourcesFrom("https://unmap.ortho-earth.com/?lod2=0"), vl = sourcesFrom("https://unmap.ortho-earth.com/", { low: true });
 	delete globalThis.__HPX_AUTHALIC__;
 	ok("新版の既定は河津のループ橋の束だけ（ローエンド機も）・?lod2=0 で読まない", v.lod2.join() === KAWAZU_BRIDGE && vl.lod2.join() === KAWAZU_BRIDGE && v0.lod2.length === 0);
