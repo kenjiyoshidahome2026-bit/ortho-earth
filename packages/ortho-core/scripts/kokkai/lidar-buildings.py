@@ -2,6 +2,8 @@
 #   python3 lidar-buildings.py <crop.npz> <out.glb> [--min=20] [--name=]
 # 1. 建物の軸にそろえた 0.25 m の格子に高さを置く。地面＝class 2 の補間
 # 2. 平らさ（5×5 升の平面の当てはめの残差）で建物と木を分け、傾きの似た升を育てて屋根の面にする
+#    --around=<同じ形の JSON>：--footprints が一部の棟だけの時、周りの全部の足形
+#    足形の外から木の枝がかぶさった所は屋根にしない（半分より多くかぶる棟は前の形のまま）。--skip=升:層:番号,… の棟も触らない（工事中など）
 #    --force=1 なら、もう段のある棟も組み直す
 #    --footprints=<今の束の建物の JSON> を渡すと、その足形の中だけを組む（壁は足形の線・点の足りない棟と、もう段や傾きのある棟は触らない）
 # 3. 升の高さを面の式に置き換え、段は縦の壁、外周は地面までの壁にする。軒の出は分けない（壁は軒の先に立つ）
@@ -94,10 +96,27 @@ def build(q,cls,multi,keep,foot=None):   # 1 つのつながり → [(屋根, �
         lbl=np.where(nd.binary_dilation(FM,iterations=2),lbl,0)
         # 平らな面にならなかった所（屋上の機械など）：ならした高さの似た升をまとめて水平の箱に（2 m² より小さい物・幅 1.25 m より細い物は隣の面へ）
         nz=~np.isfinite(z);i_=nd.distance_transform_edt(nz,return_indices=True)[1];zm=nd.median_filter(z[tuple(i_)],7);rest=FM&(lbl==0)&(zm-g>2)
+        tree=np.zeros((H,W),bool);parts=[];dF=nd.distance_transform_edt(~FM)*G;rough=~k&np.isfinite(z)
+        Yo,Xo=np.mgrid[0:H,0:W];co,so=math.cos(math.radians(ANG)),math.sin(math.radians(ANG));uo,vo=(Xo+.5)*G+u0,(Yo+.5)*G+v0;free=~ALLF[((uo*so+vo*co)/G).astype(int).clip(0,ALLF.shape[0]-1),((uo*co-vo*so)/G).astype(int).clip(0,ALLF.shape[1]-1)]   # どの建物の足形にも入らない所
+        def crown(m,h,A):return m.sum()*G*G<A and h-np.median(g[m])<30   # 木の冠の大きさと高さの上限
+        def outside(m,h):   # どの足形にも入らない外まで同じ高さのでこぼこが続く＝かぶさった木（屋上の機械は足形の縁で終わる）
+            s=tuple(slice(max(w.start-14,0),w.stop+14) for w in nd.find_objects(m.astype(int))[0]);o=nd.binary_dilation(m[s],iterations=12)&(dF[s]>1)&(dF[s]<3)&free[s];n=o.sum()
+            return n*G*G>1.5 and (o&rough[s]&(z[s]>h-4)&(z[s]-g[s]>2)).sum()>.35*n
         while rest.any():
             v=np.sort(zm[rest]);m=rest&(abs(zm-v[len(v)//2])<STEP);c,n=nd.label(m);k_=np.bincount(c[nd.binary_opening(m,np.ones((5,5)))],minlength=n+1)*np.minimum(np.bincount(c.ravel())*G*G/PMIN,1).astype(int);k_[0]=0
-            for t in np.flatnonzero(k_):planes.append(np.array([0,0,np.median(zm[c==t])]));rng.append((-1e9,1e9));lbl[c==t]=len(planes)-1
+            for t in np.flatnonzero(k_):
+                parts.append((c==t,float(np.median(zm[c==t]))))
             rest&=~m
+        far=[]
+        for m,h in parts:
+            if crown(m,h,300) and outside(m,h):tree|=m
+            else:far.append((m,h))
+        near=nd.binary_dilation(tree,iterations=3);t=[crown(m,h,100) and (near&m).any() and mu[m].mean()>.35 for m,h in far]   # 木に続く、多重反射の多い所も木（足形の奥へ入った枝）
+        for w,(m,_) in zip(t,far):
+            if w:tree|=m
+        far=[x for w,x in zip(t,far) if not w]
+        for m,h in far:planes.append(np.array([0,0,h]));rng.append((-1e9,1e9));lbl[m]=len(planes)-1
+        if tree.sum()>.5*FM.sum() or not (FM&(lbl>0)).any():STAT.append("木がかぶる");return []
     B=lbl>0;Bc=nd.binary_opening(nd.binary_closing(B,np.ones((7,7))),np.ones((5,5)));Bc=nd.binary_fill_holes(Bc)&(nd.binary_dilation(B,iterations=6));Bc=FM if foot else straight(Bc);_,(iy,ix)=nd.distance_transform_edt(~B,return_indices=True);L=np.where(Bc,lbl[iy,ix],0)
     for _ in range(3):
         ids=np.unique(L);best=np.zeros((H,W));out=L.copy()
@@ -183,11 +202,20 @@ def one(f):
 FEAT=None
 if "footprints" in opt:
     from pyproj import Transformer as TR_;from multiprocessing import Pool
-    trf=TR_.from_crs(6668,6677,always_xy=True);hi=q.max(0);FEAT=[]
+    trf=TR_.from_crs(6668,6677,always_xy=True);hi=q.max(0);FEAT=[];SKIP=set(opt.get("skip","").split(","))
+    from PIL import Image,ImageDraw
+    AI=Image.new("1",(int(hi[0]/G)+1,int(hi[1]/G)+1));AD=ImageDraw.Draw(AI)   # 全部の建物の足形（木の見分けに使う）
+    def burn(f):
+        for r in (f.top if f.rings is None else f.rings[:1]):
+            if len(r)>2:AD.polygon([tuple(t) for t in r/G],fill=1)
     for b in json.load(open(opt["footprints"])):
         if b["layer"] not in("buildings","buildings3d"):continue
-        f=Foot(b,trf)
+        f=Foot(b,trf);burn(f)
+        if f'{b["tile"]}:{b["layer"]}:{b["i"]}' in SKIP:continue
         if (f.lo>6).all() and (f.hi<hi[:2]-6).all():FEAT.append(f)
+    for b in json.load(open(opt["around"])) if "around" in opt else []:
+        if b["layer"] in("buildings","buildings3d"):burn(Foot(b,trf))
+    ALLF=nd.binary_dilation(np.asarray(AI),iterations=4)   # 1 m の軒の出
     nflat=sum(not f.flat for f in FEAT);FEAT=[f for f in FEAT if f.flat or 'force' in opt];NX=int(hi[0]//10)+2;c=(q[:,1]//10).astype(int)*NX+(q[:,0]//10).astype(int);IDX=np.argsort(c,kind="stable");ST=np.searchsorted(c[IDX],np.arange(NX*(int(hi[1]//10)+3)))
     with Pool(4) as po:R=po.map(one,FEAT,chunksize=4)
     done=[(f,r,s) for f,(r,s) in zip(FEAT,R) if r];out=[(np.concatenate([o[0] for o in r]),np.concatenate([o[1] for o in r])) for _,r,_ in done]

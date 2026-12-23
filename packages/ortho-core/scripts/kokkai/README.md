@@ -1,6 +1,6 @@
 # Buildings around the National Diet (points → GLB → MLT)
 
-Replaces buildings in the EqualTiles buildings bundle with 3D shapes: the Diet, the three Members' Office Buildings, the ministries of Kasumigaseki, the Supreme Court, 334 buildings in Hayabusa-cho and Hirakawa-cho, the State Guest House, Yushintei and Hotel New Otani. Later additions: Tokyo Dome and its surroundings, the University of Tokyo (Hongo), Nippon Budokan, the Science Museum, Yasukuni Shrine, Yoyogi National Gymnasium, NHK, Meiji Shrine and the University of Tokyo (Komaba). Everything goes through a GLB (one node per building) and is simplified for the bundle's finest order (Norder 12, extent 16384, 11 cm grid).
+Replaces buildings in the EqualTiles buildings bundle with 3D shapes: the Diet, the three Members' Office Buildings, the ministries of Kasumigaseki, the Supreme Court, 334 buildings in Hayabusa-cho and Hirakawa-cho, the State Guest House, Yushintei and Hotel New Otani. Later additions: Tokyo Dome and its surroundings, the University of Tokyo (Hongo), Nippon Budokan, the Science Museum, Yasukuni Shrine, Yoyogi National Gymnasium, NHK, Meiji Shrine, the University of Tokyo (Komaba) and Shinjuku Gyoen. Everything goes through a GLB (one node per building) and is simplified for the bundle's finest order (Norder 12, extent 16384, 11 cm grid).
 
 ## Level of detail
 
@@ -9,7 +9,7 @@ Same as the LoD2 buildings around them: plain walls, roof planes, penthouses. No
 ## Sources and what is estimated
 
 - Tokyo's point cloud (2024, sheets of 400 m × 300 m) is blank over the Diet, the Members' Office Buildings, the National Diet Library, the Supreme Court and most ministries. Only their streets have points.
-- `lidar-buildings.py`: measured. Roof planes and steps come from the points; walls stand on the footprints already in the bundle. Buildings with too few points, under trees, or that already have a 3D shape are left alone.
+- `lidar-buildings.py`: measured. Roof planes and steps come from the points; walls stand on the footprints already in the bundle. Buildings with too few points, under trees, or that already have a 3D shape are left alone. Branches over a roof are told from rooftop equipment by the footprints: a rough patch that goes on outside every footprint in the bundle is a tree (up to 300 m² and 30 m above the ground); a building more than half covered keeps its former shape.
 - `build.py` (the Diet): outline and part heights from OpenStreetMap (`diet-parts.geojson`), overall sizes as published by the House of Representatives. The porches and the steps of the tower are estimated.
 - `offices.py`: footprints unchanged, heights from published values, or published floor counts × 4.05 m. Penthouses and the low wing of the First Members' Office Building are estimated. The height of the red-brick building is estimated.
 - `geihinkan.py` (State Guest House, after `geihinkan-load.py` and `geihinkan-align.py`): measured roof and eaves; porches are plain boxes.
@@ -34,7 +34,7 @@ Same as the LoD2 buildings around them: plain walls, roof planes, penthouses. No
     python3 dome.py dome.npz dome.glb dome-low.npz && python3 kitanomaru.py budo.npz kitanomaru.glb           # the low parts go through lidar-buildings.py
     python3 yasukuni.py yasu.npz torii.glb && python3 yoyogi.py yoyo.npz now.json yoyogi.glb                    # the other buildings go through lidar-buildings.py
     python3 flat-boxes.py now.json todai.replaced.json todai-box.json <x0> <x1> <y0> <y1>                     # large buildings that are still plain boxes
-    python3 lidar-buildings.py todai.npz todai-box.glb --footprints=todai-box.json --force=1
+    python3 lidar-buildings.py todai.npz todai-box.glb --footprints=todai-box.json --force=1 --around=now.json   # --around: every footprint nearby, for telling trees from buildings
 
     HPX_AUTHALIC=1 node ../glb-equaltiles.mjs hayabusa.glb t/hayabusa --per-node --error=0.4
       # --error: Diet 0.15, offices 0.06, Yushintei 0.4, State Guest House 0.4 (without --per-node), New Otani towers 0.3, low part 0.5
