@@ -8,6 +8,7 @@ import { hpxFaceUrl, readHpxIndex, splitHpxLocal } from "./hpx-local.ts";
 import { decodeTile, loadTileFormat } from "./decode.ts";
 import type { TileData, DecodedLayer } from "./tileformat.ts";
 import { meshFootprint, dropCoveredFeatures } from "./hpx-cover-mask.ts";
+import { cutCoveredRoads, parseRoadCover, type HpxRoadCover } from "./hpx-road-cover.ts";
 
 /** 計器（?stoplog・2026-12-09）：解いたタイル → 取るのにかかった通信（ms）・解読（ms）・大きさ（kB・展開後）。束を重ねた時は通信＝長い方・解読＝和 */
 export const hpxTileTime = new WeakMap<object, { net: number; dec: number; kb: number; wire?: number; loop?: number }>();
@@ -36,6 +37,8 @@ export interface HpxVtIndex {
 	/** 足しの束（3 次元のメッシュの建物・国ごとの全国 LoD2＝オランダ 3D BAG など・2026-12-09）：タイルごとに、先に重なった束のこの名前の層から、
 	 *  自分のメッシュの足元に代表点が入る地物だけを外す（棟単位の置き換え＝国境のタイルで隣の国の建物が消えない・hpx-cover-mask.ts） */
 	covers?: string[];
+	/** 足しの束の立体の道（橋のメッシュ）が描く道の中心線：先に重なった束の道路の線を、その下だけ切り取る（2026-12-23・hpx-road-cover.ts）。束の最も細かい段でだけ効く */
+	roadCover?: HpxRoadCover;
 	/** タイルの書式（省けば "mvt"）。"mlt"＝MapLibre Tile（3 次元のメッシュの建物＝PLATEAU LOD2 の束・2026-12-06）。読むには "#tile-formats" を MLT 入りへ差し替えておく */
 	format?: "mvt" | "mlt";
 	/** combineHpxVtSources の目録だけに付く：本体より細かい段（maxOrder）まで持つ足しの束が覆う所＝その中では maxOrder まで割ってよい（2026-12-05・日本だけ Norder 13） */
@@ -92,6 +95,7 @@ export function checkHpxVtIndex(j: unknown): HpxVtIndex {
 	const lm = hpxLatMismatch((i as { lat?: unknown }).lat, (i as { ellipsoid?: unknown }).ellipsoid); if (lm) throw new Error("hpx-vt: " + lm);   // 緯度の版（geodetic／authalic）が違う束は読まない＝最大 14 km ずれた地図を黙って出さない
 	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source, ...(typeof i.lat === "string" ? { lat: i.lat } : {}), ...(i.format === "mlt" ? { format: "mlt" as const } : {}), ...(Array.isArray(i.replaces) && i.replaces.length ? { replaces: i.replaces.filter(l => typeof l === "string") } : {}),
 		...(Array.isArray(i.covers) && i.covers.length ? { covers: i.covers.filter(l => typeof l === "string") } : {}),
+		...(parseRoadCover(i.roadCover) ? { roadCover: parseRoadCover(i.roadCover) } : {}),
 		...(i.levels && Number.isInteger(i.levels.step) && i.levels.step >= 1 && Number.isFinite(i.levels.zoomOffset) ? { levels: { step: i.levels.step, zoomOffset: i.levels.zoomOffset, ...(Number.isFinite(i.levels.farPx) ? { farPx: i.levels.farPx } : {}) } } : {}),
 		...(i.cover && Number.isInteger(i.cover.order) && Array.isArray(i.cover.cells) ? { cover: { order: i.cover.order, cells: i.cover.cells.filter(Number.isInteger) } } : {}) };
 }
@@ -178,16 +182,16 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 	const extras = Array.isArray(extraIn) ? extraIn : [extraIn];
 	const FAIL = Symbol("extra failed");
 	const cell = { face: 0, ix: 0, iy: 0 };
-	type XIndex = { minOrder: number; maxOrder: number; faces: Set<number>; layers: Set<string> | null; replaces: string[] | null; covers: string[] | null; cover: { order: number; cells: Set<number> } | null; levels: HpxLevels | null };
+	type XIndex = { minOrder: number; maxOrder: number; faces: Set<number>; layers: Set<string> | null; replaces: string[] | null; covers: string[] | null; cover: { order: number; cells: Set<number> } | null; levels: HpxLevels | null; roadCover: HpxRoadCover | null };
 	const inCover = (x: XIndex, order: number, npix: number) => !!x.cover && order >= x.cover.order && x.cover.cells.has(Math.floor(npix / 4 ** (order - x.cover.order)));
 	const one = (extra: HpxVtSource) => {
 		// 足しの目録：読めなかった結果は持ち続けない（1.5 秒あけて読み直す＝流れの最初の取り直し（2 秒後）で戻る。2026-11-30：配信が止まった間に開いた頁で、読み直すまで緑と地名が全域で出なかった）
 		let xi: Promise<XIndex | null> | null = null, xiFail = 0, skip = false;
 		const xIndex = () => {
 			if (xiFail && Date.now() - xiFail > 1500) { xi = null; xiFail = 0; }
-			return xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)), layers: Array.isArray(i.layers) && i.layers.length ? new Set(i.layers) : null, replaces: i.replaces?.length ? i.replaces : null, covers: i.covers?.length ? i.covers : null, cover: i.cover ? { order: i.cover.order, cells: new Set(i.cover.cells) } : null, levels: i.levels ?? null }), e => { if (e instanceof HpxKindError) skip = true; else xiFail = Date.now(); onExtraError(e); return null; });
+			return xi ??= extra.index().then(i => ({ minOrder: i.minOrder, maxOrder: i.maxOrder, faces: new Set(i.faces.map(f => f.face)), layers: Array.isArray(i.layers) && i.layers.length ? new Set(i.layers) : null, replaces: i.replaces?.length ? i.replaces : null, covers: i.covers?.length ? i.covers : null, roadCover: i.roadCover ?? null, cover: i.cover ? { order: i.cover.order, cells: new Set(i.cover.cells) } : null, levels: i.levels ?? null }), e => { if (e instanceof HpxKindError) skip = true; else xiFail = Date.now(); onExtraError(e); return null; });
 		};
-		return async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<{ d: TileData | null; replaces: string[] | null; covers?: string[] | null } | null | typeof FAIL> => {
+		const get = async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<{ d: TileData | null; replaces: string[] | null; covers?: string[] | null } | null | typeof FAIL> => {
 			const x = await xIndex();
 			if (!x) return skip ? null : FAIL;
 			// 自分の段の目盛り（levels）を持つ足しの束（地名の束＝OSM より粗い段・1 枚が 4 つ分の z・2026-12-10）：本体の段 order を地図の z（本体の zoomOffset）へ戻し、足しの束の段へ下ろして祖先のタイルを読み、点をこの枠へ写す
@@ -218,6 +222,7 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 			}
 			catch (e) { if (signal?.aborted) throw e; onExtraError(e); return FAIL; }
 		};
+		return Object.assign(get, { xIndex });
 	};
 	const BASE = "@base";
 	const ancCache = new Map<HpxVtSource, Map<string, Promise<TileData>>>(extras.map(e => [e, new Map()]));   // 足しの束の祖先のタイル（子の枠ごとに読み直さない）
@@ -261,6 +266,11 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 			const k = l.slice(0, -BASE.length), L = (a0 as Record<string, unknown>)[k];
 			if (!L) continue;
 			(out as Record<string, unknown>)[l] = (out as Record<string, unknown>)[k] === L ? structuredClone(L) : L;
+		}
+		// 立体の道の下の線（目録の roadCover）：メッシュのタイルを頼まない読み（道・水だけ）でも効くように、目録だけを見る
+		if (!(out as { __empty?: true }).__empty) for (const f of extraTiles) {
+			const x = await f.xIndex(), c = x?.roadCover, k = c?.layer ?? "roads", R = c && order >= x!.maxOrder ? (out as Record<string, DecodedLayer | undefined>)[k] : null;
+			if (R?.features) { const q = cutCoveredRoads(R, order, npix, c!); if (q !== R) out = { ...out, [k]: q } as TileData; }
 		}
 		if (partial) {
 			if ((out as { __empty?: true }).__empty) out = { ...out };   // 空の印は読み口の間で使い回さない

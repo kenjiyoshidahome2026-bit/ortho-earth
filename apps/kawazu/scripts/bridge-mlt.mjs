@@ -12,7 +12,7 @@ import { encodeMltMeshLayer, Z_UNIT_M } from "../../../packages/tile-formats/src
 const [IN, OUT] = process.argv.slice(2), ORDER = 12, EXTENT = 16384, LAYER = "bridges3d";
 if (!IN || !OUT) { console.error("<lite.glb> <置き場> が要ります"); process.exit(2); }
 const b = fs.readFileSync(IN), jl = b.readUInt32LE(12), J = JSON.parse(b.subarray(20, 20 + jl)), B = b.subarray(28 + jl);
-const [LON, LAT] = JSON.parse(fs.readFileSync(IN.replace(/\.glb$/, ".json"), "utf8")).anchor;
+const META = JSON.parse(fs.readFileSync(IN.replace(/\.glb$/, ".json"), "utf8")), [LON, LAT] = META.anchor;
 // 錨の東北上（m）→ 経緯度（build-bridge.py と同じ GRS80 の曲率半径）
 const D = Math.PI / 180, e2 = 0.00669438002290, w = 1 - e2 * Math.sin(LAT * D) ** 2, ME = 6378137 / Math.sqrt(w) * Math.cos(LAT * D) * D, MN = 6378137 * (1 - e2) / w ** 1.5 * D;
 const lon = [], lat = [], z = [], idx = [];
@@ -26,5 +26,5 @@ const { tiles, stats } = meshToHpxTiles({ lon, lat, h: z.map(v => v - ground), i
 const list = []; let bytes = 0;
 for (const [npix, ms] of tiles) { const u = encodeMltMeshLayer(LAYER, EXTENT, ms, ms.map(() => ground)), rel = hpxPath(ORDER, npix, "mlt"), f = path.join(OUT, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, u); list.push(rel); bytes += u.length; }
 fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), ellipsoid: hpxEllipsoid(), source: "Kawazu-Nanadaru loop bridge, modelled from VIRTUAL SHIZUOKA 2019", attribution: "静岡県 VIRTUAL SHIZUOKA（CC BY）を加工して作成",
-	format: "mlt", layers: [LAYER], minOrder: ORDER, maxOrder: ORDER, extent: EXTENT, zUnit: Z_UNIT_M, tiles: list, bytes }) + "\n");
+	format: "mlt", layers: [LAYER], minOrder: ORDER, maxOrder: ORDER, extent: EXTENT, zUnit: Z_UNIT_M, ...(META.road ? { roadCover: { r: 7, lines: [META.road] } } : {}), tiles: list, bytes }) + "\n");
 console.log(`${list.join(" ")}・ground ${ground} m・${bytes} bytes`, stats);
