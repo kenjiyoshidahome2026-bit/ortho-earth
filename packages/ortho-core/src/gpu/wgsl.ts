@@ -1402,7 +1402,8 @@ struct BldOut {
 	//   ↑旧（倍率で全部いっしょに伸ばす）。2026-12-05 Kenji「16〜17 の建物が伸びるやり方より、建物の高さで判断して建てる方がいい。円形のフィルターとの相性があまりよくない」
 	//   → F.fineP.z＝立てる高さの下限（単位球・view.bldMinH）：屋根の高さ a_pos.z が下限より低い建物は平ら、高い建物は本来の高さ（縮めない）。
 	//   円（r0〜r1）では縮める代わりに下限を 300 m 上げる＝縁へ行くほど高い建物だけが残る。下の頂点（a_pos.z＝0）は浮かせない
-	let thr = F.fineP.z + ring * (300.0 / 6371000.0);
+	if (stand && F.fineP.z < 0.0) { bk = 0.0; }   // 引いた視点＝立体の道は描かない（view.roadMeshMinZoom・道の線が代わりに出る）
+	let thr = abs(F.fineP.z) + ring * (300.0 / 6371000.0);
 	let kz = select(smoothstep(thr * 0.85, thr + 1e-12, a_pos.z), 1.0, stand);
 	let h = base + (a_pos.z * kz + select(0.0, (1.0 - kz) * (2.0 / 6371000.0), a_pos.z > 0.0)) * (1.0 - sink) - sink * (4.0 / 6371000.0);   // 地形標高 + 建物高さ（平らな屋根は 2 m 浮かす＝地面との z-fight 避け）・沈める分（sink）は背を縮めて地面の 4 m 下へ
 	let relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線

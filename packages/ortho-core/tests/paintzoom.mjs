@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { buildTileDrawList, paintFast } from "../src/build.ts";
 import { mergeTiles, chopDash } from "../src/scene.ts";
 import { normalizeMLLayer } from "../src/mlstyle.ts";
-import { layerPaintZoom, evalPaintZoom, viewMinzoomOf } from "../src/paintzoom.ts";
+import { layerPaintZoom, evalPaintZoom, viewMinzoomOf, viewHidden } from "../src/paintzoom.ts";
 import { readFileSync } from "node:fs";
 import { LINE_VS, LINE_MD_VS, FILL_VS, FILL_MD_VS } from "../src/gl/glsl.ts";
 let n = 0;
@@ -139,6 +139,7 @@ t("setPaintProperty の速い道：地物に依らない新しい値だけ・形
 });
 t("視点の z の出し始め（vz）を傾きで早める（vzt・試し ?tlD=1）", () => {
 	const D = Math.PI / 180;
+	assert.ok(!viewHidden(null, 3, 0) && !viewHidden({}, 20, 0) && !viewHidden({ vx: 16 }, 15.99, 0) && viewHidden({ vx: 16 }, 16, 0) && viewHidden({ vz: 15 }, 14.9, 0) && !viewHidden({ vz: 15 }, 15, 0));   // vx＝これ以上の z では描かない
 	assert.ok(Number.isNaN(viewMinzoomOf(null, 0)) && Number.isNaN(viewMinzoomOf({}, 0)));   // vz 無し＝いつも描く
 	assert.equal(viewMinzoomOf({ vz: 15 }, 0), 15);   // vzt 無し＝今まで通り
 	assert.equal(viewMinzoomOf({ vz: 15, vzt: [1, 30] }, 0), 14);   // 真上＝1 早い

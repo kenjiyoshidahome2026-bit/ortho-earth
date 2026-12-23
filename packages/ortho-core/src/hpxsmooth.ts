@@ -4,7 +4,7 @@
 import type { DecodedTile } from "./tileformat.ts";
 
 const COS_STRAIGHT = Math.cos(3 * Math.PI / 180);
-export const SMOOTH_LAYERS: readonly string[] = ["roads", "water", "landuse", "earth"];   // 川・緑地・海岸（Kenji「ギザギザは川とか緑地等のデータです」）
+export const SMOOTH_LAYERS: readonly string[] = ["roads", "roads2d", "water", "landuse", "earth"];   // 川・緑地・海岸（Kenji「ギザギザは川とか緑地等のデータです」）
 
 /** 1 本の点列（閉じた輪なら最初と最後が同じ点）の角を 1 回切る。fixed(x, y)＝動かさない点 */
 function cut(c: ArrayLike<number>, s: number, e: number, closed: boolean, fixed: (x: number, y: number) => boolean, out: number[]): void {
