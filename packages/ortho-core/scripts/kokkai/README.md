@@ -1,6 +1,6 @@
 # Buildings around the National Diet (points → GLB → MLT)
 
-Replaces buildings in the EqualTiles buildings bundle with 3D shapes: the Diet, the three Members' Office Buildings, the ministries of Kasumigaseki, the Supreme Court, 334 buildings in Hayabusa-cho and Hirakawa-cho, the State Guest House, Yushintei and Hotel New Otani. Later additions: Tokyo Dome and its surroundings, the University of Tokyo (Hongo), Nippon Budokan and the Science Museum. Everything goes through a GLB (one node per building) and is simplified for the bundle's finest order (Norder 12, extent 16384, 11 cm grid).
+Replaces buildings in the EqualTiles buildings bundle with 3D shapes: the Diet, the three Members' Office Buildings, the ministries of Kasumigaseki, the Supreme Court, 334 buildings in Hayabusa-cho and Hirakawa-cho, the State Guest House, Yushintei and Hotel New Otani. Later additions: Tokyo Dome and its surroundings, the University of Tokyo (Hongo), Nippon Budokan, the Science Museum, Yasukuni Shrine, Yoyogi National Gymnasium, NHK, Meiji Shrine and the University of Tokyo (Komaba). Everything goes through a GLB (one node per building) and is simplified for the bundle's finest order (Norder 12, extent 16384, 11 cm grid).
 
 ## Level of detail
 
@@ -15,6 +15,8 @@ Same as the LoD2 buildings around them: plain walls, roof planes, penthouses. No
 - `geihinkan.py` (State Guest House, after `geihinkan-load.py` and `geihinkan-align.py`): measured roof and eaves; porches are plain boxes.
 - `otani.py`: the three towers' outlines and heights are measured; the underside of the round lounge is estimated. The low part goes through `lidar-buildings.py`.
 - `dome.py`: the dome's rim and membrane, the Civic Center and the Dome Hotel are measured. `kitanomaru.py`: the Budokan roof and the Science Museum are measured; the walls under the Budokan eaves are estimated.
+- `yoyogi.py` (with `tin.py`): the suspended roofs are an error-driven triangulation of the points; masts and main cables are measured. The walls below the roof edge are estimated.
+- `yasukuni.py`: four torii and the Omura statue. Beams and overall heights are measured; the tie beams of the two large torii, the posts of the two small ones and the shape of the statue are estimated.
 - For display, not for measurement.
 
 ## Steps
@@ -30,6 +32,7 @@ Same as the LoD2 buildings around them: plain walls, roof planes, penthouses. No
     python3 lidar-buildings.py otani-low.npz otani-low.glb --footprints=otani-fp.json --patch=60 --step=2   # the hotel's features picked out of now.json
 
     python3 dome.py dome.npz dome.glb dome-low.npz && python3 kitanomaru.py budo.npz kitanomaru.glb           # the low parts go through lidar-buildings.py
+    python3 yasukuni.py yasu.npz torii.glb && python3 yoyogi.py yoyo.npz now.json yoyogi.glb                    # the other buildings go through lidar-buildings.py
     python3 flat-boxes.py now.json todai.replaced.json todai-box.json <x0> <x1> <y0> <y1>                     # large buildings that are still plain boxes
     python3 lidar-buildings.py todai.npz todai-box.glb --footprints=todai-box.json --force=1
 
@@ -39,6 +42,8 @@ Same as the LoD2 buildings around them: plain walls, roof planes, penthouses. No
         --add=t/geihinkan,t/kokkai,t/yushintei,t/offices:offices.replaced.json,t/hayabusa:hayabusa.replaced.json,t/otani-low:otani.replaced.json,t/otani-towers:none.json
 
 `patch-meshes.mjs` rebuilds only the tiles it touches. Feature numbers in `offices.py` and `*.replaced.json` belong to the bundle they were read from: make `now.json` again if the bundle changes.
+
+`patch-meshes.mjs` appends `--notes` and `--attribution` to those of `--prev`: pass only what is new.
 
 `none.json` is `[]`: the towers replace nothing beyond what the low part already does.
 
