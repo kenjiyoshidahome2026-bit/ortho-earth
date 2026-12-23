@@ -151,6 +151,8 @@ void main() {
 	}
 	function destroy() {
 		try { if (ready) layer!.onRemove?.(proxyMap, gl); } catch { /* 片付けの失敗は無害 */ }
+		// 文脈は手放す（loseContext・層の onRemove が自分の物を片付けた後）＝canvas を捨てても GC まで生き残り、足し直すたびに増えて Chrome の worker あたりの上限（4 つ）を越えると一番古い物＝地球本体の文脈が落ちる（頁の読み直し・2026-12-23）
+		gl?.getExtension("WEBGL_lose_context")?.loseContext();
 		layer = null; ready = false; gl = null!; dprog = null; dvao = null; canvasRef = null; loader?.dispose(); loader = null;
 	}
 	const _state = () => ({ ready, failed, depthUsed });
