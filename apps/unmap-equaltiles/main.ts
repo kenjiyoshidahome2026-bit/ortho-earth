@@ -24,6 +24,7 @@ import { BUILDINGS_ALPHA, BUILDINGS_EDGE, BUILDINGS_HEIGHT_ZOOM, BUILDINGS_MINZO
 const SRC = sourcesFrom(location.href, { low: /[?&]lowmem=1/.test(location.search) || (!/[?&]lowmem=0/.test(location.search) && lowMem(navigator)) });   // ローエンド機は PLATEAU なし（globe の LOW_MEM と同じ判定）
 const Q = new URLSearchParams(location.search);
 const ONLINE = Q.get("online") !== "0";
+if (!ONLINE && !Q.has("lod2")) SRC.lod2 = [];   // 既定の橋の束は通信で読む物（端末には保存しない）
 /** 引いた地球の夜の街の灯と雲（2026-12-20 Kenji「現状の低ズームに夜の絵と雲の絵を追加しよう」・12/18 のデモから）。
  *  既定＝今の時刻の本物の昼夜（夜の側だけ灯・灰色版を描く側で灯の色に塗る）・z2.5〜3.5 で普通の地球へ（Kenji 12/18 の決定）。
  *  ?night=0＝夜なし・?night=all（gray）＝全部夜・?night=color(-sun)＝色版・?nightz=a,b＝切り替えの z・?nightsrc=＝束の置き場 */

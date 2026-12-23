@@ -8,7 +8,7 @@ import { hpxFaceUrl, readHpxIndex, splitHpxLocal } from "./hpx-local.ts";
 import { decodeTile, loadTileFormat } from "./decode.ts";
 import type { TileData, DecodedLayer } from "./tileformat.ts";
 import { meshFootprint, dropCoveredFeatures } from "./hpx-cover-mask.ts";
-import { cutCoveredRoads, parseRoadCover, type HpxRoadCover } from "./hpx-road-cover.ts";
+import { cutCoveredRoads, parseRoadCover, ROAD_MESH_LAYER, type HpxRoadCover } from "./hpx-road-cover.ts";
 
 /** 計器（?stoplog・2026-12-09）：解いたタイル → 取るのにかかった通信（ms）・解読（ms）・大きさ（kB・展開後）。束を重ねた時は通信＝長い方・解読＝和 */
 export const hpxTileTime = new WeakMap<object, { net: number; dec: number; kb: number; wire?: number; loop?: number }>();
@@ -211,6 +211,16 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 			// 置き換える束の範囲の中で、この束にタイルが無い（段の外・海）＝本体の置き換える層は捨てる（中身は足さない）
 			const none = x.replaces && inCover(x, order, npix) ? { d: null, replaces: x.replaces } : null;
 			if (order < x.minOrder || order > x.maxOrder || !x.faces.has(cellOf(order, npix, cell).face)) return none;
+			if (x.roadCover) {   // 立体の道の束＝線を切ったタイルと必ず一緒に渡す別の層（ROAD_MESH_LAYER）へ付け替える
+				if (need && !need.has(ROAD_MESH_LAYER)) return none;
+				try {
+					const t = await extra.tile(order, npix, signal, x.layers);
+					if ((t as { __empty?: true }).__empty) return none;
+					const d = t as Record<string, DecodedLayer>;
+					const ls = Object.entries(d).filter(([k, L]) => (!x.layers || x.layers.has(k)) && !!L?.features).map(([, L]) => L);
+					return ls.length ? { d: { [ROAD_MESH_LAYER]: { ...ls[0], features: ls.filter(L => L.extent === ls[0].extent).flatMap(L => L.features) } } as TileData, replaces: x.replaces, covers: x.covers } : none;
+				} catch (e) { if (signal?.aborted) throw e; onExtraError(e); return FAIL; }
+			}
 			if (need && x.layers && ![...need].some(l => x.layers!.has(l) || !!x.covers?.includes(l))) return none;   // 頼まれた層が足しの束に無い（建物だけの取り足し）＝取りに行かない。covers の束は外す相手の層（buildings）を頼まれた時も読む
 			const xneed = need && x.covers && x.layers ? new Set([...need, ...x.layers]) : need;   // 足元を作るのに自分のメッシュの層が要る
 			try {
@@ -296,7 +306,7 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 	return {
 		index, raw: (o, n, s) => main.raw(o, n, s), tile,
 		async layerNames() {
-			const xs = await Promise.all([main.index(), ...extras.map(x => x.index())].map((p, n) => p.then(i => Array.isArray(i.layers) && i.layers.length ? i.layers : null, e => n > 0 && e instanceof HpxKindError ? [] : null)));   // 読み飛ばす束は層を足さないだけ
+			const xs = await Promise.all([main.index(), ...extras.map(x => x.index())].map((p, n) => p.then(i => Array.isArray(i.layers) && i.layers.length ? (n > 0 && i.roadCover ? [ROAD_MESH_LAYER] : i.layers) : null, e => n > 0 && e instanceof HpxKindError ? [] : null)));   // 読み飛ばす束は層を足さないだけ
 			return xs.every(l => !!l) ? [...new Set(xs.flat() as string[])] : null;
 		},
 		seed(ix, which) { if (which == null) main.seed?.(ix); else extras[which === "extra" ? 0 : which]?.seed?.(ix); },

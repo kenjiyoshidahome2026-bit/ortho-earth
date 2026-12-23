@@ -70,19 +70,23 @@ export const DEFAULT_LOD2: readonly string[] = [
 	"https://tiles.equaltiles.org/lod2-lu-act/",   // ルクセンブルク ACT 3D 建物 2023 v2 LoD2.2（2026-12-09・23.8 万棟・62 MB・CC0）
 	"https://tiles.equaltiles.org/lod2-ee-maaruum/",   // エストニア Maa- ja Ruumiamet LOD2（2026-12-09・85.6 万棟・106 MB・出典とライセンスへのリンクが要る）
 ];
+/** 河津七滝ループ橋（VIRTUAL SHIZUOKA の点群から起こした軽い版・bridges3d・Norder 12 の 1 枚・62 KB・2026-12-23）。新版の既定で重ねる。作り方は apps/kawazu/README.md */
+export const KAWAZU_BRIDGE = "https://tiles.equaltiles.org/kawazu-bridge/";
 /** LoD2 の束の出典（置き場の名前で引く） */
+const KAWAZU_RE = /kawazu-bridge/i;
 export const LOD2_ATTRIBUTIONS: readonly [RegExp, string][] = [
 	[/3dbag/i, '<a href="https://3dbag.nl/" target="_blank">3DBAG</a> by tudelft3d and 3DGI (CC BY 4.0)'],
 	[/swiss/i, '<a href="https://www.swisstopo.admin.ch/" target="_blank">swissBUILDINGS3D © swisstopo</a>'],
 	[/lod2-lu-act/i, '<a href="https://data.public.lu/" target="_blank">Bâtiments 3D © ACT Luxembourg</a> (CC0)'],
 	[/maaruum/i, 'Building 3D model data: <a href="https://geoportaal.maaruum.ee/" target="_blank">Republic of Estonia Land and Spatial Development Board</a> 2026 (<a href="https://geoportaal.maaruum.ee/opendata-licence" target="_blank">licence</a>)'],
+	[KAWAZU_RE, '<a href="https://registry.opendata.aws/virtual_shizuoka/" target="_blank">静岡県 VIRTUAL SHIZUOKA</a>（CC BY）を加工して作成'],
 ];
 export const lod2Attribution = (urls: readonly string[]): string[] => [...new Set(urls.flatMap(u => LOD2_ATTRIBUTIONS.filter(([re]) => re.test(u)).map(([, a]) => a)))];
 /** 建物の束・差し替えの束の目録の出典（地の文）を画面の出典へ。「·」「;」・改行で区切った項目ごとに重複を除き、OSM の項は基図の出典と重なるので出さない（2026-12-21 ヘッセン：dl-de/by-2-0 は出典を見せるのが条件） */
 export const buildingsAttribution = (texts: readonly (string | null | undefined)[]): string[] => [...new Set(texts.flatMap(t => (t ?? "").split(/\s*(?:·|;|\n)\s*/)).map(t => t.trim()).filter(t => t && !/^©?\s*OpenStreetMap\b/i.test(t)))].map(escHtml);
 /** 新版の建物の束（jtrial/world/buildings/）に焼く時に統合した各国の LoD2 の出典。今の束の目録の attribution に入っていないので、目録を直すまで頁が足す（2026-12-21） */
 export const V3_BUILDINGS_LOD2_ATTRIBUTIONS: readonly string[] = [
-	...LOD2_ATTRIBUTIONS.map(([, a]) => a),
+	...LOD2_ATTRIBUTIONS.filter(([re]) => re !== KAWAZU_RE).map(([, a]) => a),   // 橋の束は建物の束に統合していない（束の出典の方で出る）
 	'LoD2 3D-Gebäudemodelle © GeoBasis-DE / Vermessungsverwaltungen der Länder (<a href="https://www.govdata.de/dl-de/by-2-0" target="_blank">dl-de/by-2-0</a>, dl-de/zero-2-0)',
 	'Modele 3D budynków LOD2 © <a href="https://www.geoportal.gov.pl/" target="_blank">GUGiK</a>',
 	'3D Building Model © <a href="https://opendata.cityofnewyork.us/" target="_blank">City of New York</a>',
@@ -104,14 +108,14 @@ export const equalTilesTerrain = (url: string, attribution: string | null = null
 
 declare const __HPX_AUTHALIC__: boolean | undefined;
 export const V3 = "https://tiles.equaltiles.org/jtrial/world/";
-const V3_DEFAULTS: Record<string, string> = { tiles: V3 + "base/", plus: V3 + "places/", demtiles: V3 + "dem/", bldtiles: V3 + "buildings/", bldpatch: V3 + "buildings-patch/", gsitiles: "0", plateau: "0", lod2: "0" };
+const V3_DEFAULTS: Record<string, string> = { tiles: V3 + "base/", plus: V3 + "places/", demtiles: V3 + "dem/", bldtiles: V3 + "buildings/", bldpatch: V3 + "buildings-patch/", gsitiles: "0", plateau: "0", lod2: KAWAZU_BRIDGE };
 export interface Sources { tiles: string; plus: string | null; /** 地理院の束（null＝読まない＝日本も OSM） */ gsi: string | null; /** 日本の建物の束（地理院の束を読む時だけ） */ gsiBld: string | null; /** PLATEAU LOD2 の建物と橋梁の束（MLT・屋根と壁の三角形・既定で読む・?plateau=0＝読まない＝null） */ plateau: string | null; /** 国ごとの全国 LoD2 の束（3D BAG など・covers で下の足形を棟ごとに外す） */ lod2: string[]; /** 建物の束（null＝読まない＝基図の束に建物がある時だけ建物が出る） */ bld: string | null; /** 建物の束の局所の差し替え（変わった升だけ・目録の replaces と cover で本体の升を丸ごと差し替える・patch-bundle.mjs・2026-12-19）。建物の束を読む時だけ */ bldPatch: string | null; /** EqualTiles の標高の置き場（null＝GEL を使う） */ dem: string | null; gel: string }
 /** 頁の URL（?tiles=・?plus=・?gsitiles=・?bldtiles=・?demtiles=・?gel=）から読む源を決める。置き場は必ず / で終える */
 /** low＝ローエンド機（boot/tier の lowMem・?lowmem=1）：PLATEAU を既定で読まない（Kenji 2026-12-07「とりあえず、ローエンド機は plateau なしで」）。?plateau= を付ければ読む */
 export function sourcesFrom(href: string, { low = false }: { low?: boolean } = {}): Sources {
 	const q = new URL(href).searchParams, slash = (u: string) => u.replace(/\/?$/, "/");
 	// 新しい版の組み（__HPX_AUTHALIC__）は新しい版の束だけが合う（2026-12-15・Kenji「URL に何も付けずに動くように」）：付いていない項目は新しい版の置き場で埋め、
-	//   まだ旧い版しか無い束（地理院・PLATEAU・各国の LoD2）は読まない。付ければ従来どおり差し替えられる
+	//   まだ旧い版しか無い束（地理院・PLATEAU・各国の LoD2）は読まない（?lod2= の既定は橋の束だけ）。付ければ従来どおり差し替えられる
 	if (typeof __HPX_AUTHALIC__ !== "undefined" && __HPX_AUTHALIC__) for (const [k, v] of Object.entries(V3_DEFAULTS)) if (!q.has(k)) q.set(k, v);
 	const plus = q.get("plus") === "0" ? null : slash(safeUrl(q.get("plus"), href) ?? DEFAULT_PLUS);
 	// BUILDINGS_ON が false なら既定で読まない（?bldtiles=1 で既定の置き場を試す）

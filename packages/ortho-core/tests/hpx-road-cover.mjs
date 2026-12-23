@@ -3,6 +3,8 @@
 // node tests/hpx-road-cover.mjs
 import { cutCoveredRoads, parseRoadCover } from "../src/hpx-road-cover.ts";
 import { lonLatToNest, lonLatToXYF, cellOf, xyfToLonLat } from "../src/healpix.ts";
+import { buildBuildings, meshShade } from "../src/buildings.ts";
+import { BUILDING_WGSL } from "../src/gpu/wgsl.ts";
 import { combineHpxVtSources, checkHpxVtIndex } from "../src/healpix-vt-src.ts";
 let fails = 0; const ok = (c, m) => { if (!c) { console.error("✗", m); fails++; } else console.log("✓", m); };
 const O = 12, C = [138.939, 34.7918], npix = lonLatToNest(...C, O), cell = cellOf(O, npix), E = 4096, KX = 111320 * Math.cos(C[1] * Math.PI / 180), KY = 110950;
@@ -34,5 +36,18 @@ const cover = { r: 7, lines: [[ll(-50, 0), ll(0, 0), ll(50, 0)]] };
 	ok(t.roads.features.length === 0 && t["roads@base"].features.length === 1, "重ね：線は消え、名前の写し（roads@base）は残る");
 	ok(t2.roads.features.length === 0, "橋の層を頼まない読み（道だけ）でも消える");
 	ok(t3.roads.features.length === 1, "粗い段（橋を描かない遠景）では消さない");
+}
+{
+	// 橋のメッシュは道の線と一緒に：建物の層を頼まない普通のタイル（段飛ばしの束の kind "e"）に入り、建物だけの取り足し（kind "b"）には入らない
+	const mesh = { type: "Polygon", props: {}, geom: { coords: Int32Array.from([0, 0, 100, 0, 0, 100]), ends: [6], mesh: { z: Int32Array.from([0, 0, 100]), tris: Uint32Array.from([0, 1, 2]), unit: 0.1 } } };
+	const src = (layers, mk, extra = {}) => ({ index: async () => ({ minOrder: 4, maxOrder: 12, extent: E, layers, faces: [{ face: cell.face, file: "f.pmtiles", tiles: 1, bytes: 1 }], ...extra }), raw: async () => null, nearest: async () => null, tile: async () => mk() });
+	const s = combineHpxVtSources(src(["roads"], () => ({ roads: layer(line([[-40, 0], [40, 0]])) })), [src(["buildings", "bridges3d"], () => ({ bridges3d: layer(mesh) })), src(["bridges3d"], () => ({ bridges3d: layer(mesh) }), { roadCover: cover })]);
+	const names = await s.layerNames(), e = await s.tile(O, npix, null, new Set(["roads", "roads3d"])), b = await s.tile(O, npix, null, new Set(["buildings", "bridges3d"]));
+	ok(names.includes("roads3d") && names.includes("bridges3d"), "層の一覧に立体の道の層（roads3d）が出る");
+	ok(e.roads3d?.features.length === 1 && e.roads.features.length === 0, "道のタイルに橋が付く（線は切れている）");
+	ok(!b.roads3d && b.bridges3d.features.length === 1, "建物だけの取り足しには付かない（PLATEAU の橋梁はそのまま）");
+	const sh = l => buildBuildings({ layers: { [l]: layer(mesh) }, z: 15, x: 0, y: 0 }, [0, 0], { buildings: { layer: "buildings" } }).shade[0], a = sh("roads3d");
+	ok(a >= 3 && a < 4 && Math.abs(a - 1 - sh("bridges3d")) < 1e-6 && meshShade(1, 1) < 3, "立体の道の頂点は 3 以上 4 未満の印（建物・PLATEAU の橋梁は 3 未満のまま）");
+	ok(/let stand = a_shade >= 3\.0 && a_shade < 4\.0;/.test(BUILDING_WGSL) && /1\.0, stand\)/.test(BUILDING_WGSL), "シェーダは印の頂点を平らにしない");
 }
 if (fails) { console.error(fails + " FAIL"); process.exit(1); }
