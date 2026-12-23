@@ -1290,16 +1290,17 @@ fn canopyCol(col: vec3f, gc: vec4f, ll: vec2f, mpp: f32, shade: f32) -> vec3f {
 		let v = (qf - (vec2f(f32(i), f32(j)) + 0.2 + 0.6 * h.xy)) / r; let d = length(v);
 		if (d - h.z * 0.3 < bd) { bd = d - h.z * 0.3; bv = v; bh = h; }
 	} }
+	// 地図の絵（Kenji 2026-12-24「写実性よりも高速性」）：森の色を少し濃くした地に、木の頭を明るさの揺れだけで点描する（暗い写実の色にしない）。
+	//   遠くは揺れの平均（同じ明るさ）へ溶かす＝模様の有る所と無い所に段が出ない。山の陰影は地面の陰影をそのまま掛ける
 	let d = length(bv);
-	let con = bh.w < 0.55;   // 針葉樹 55%（trees.ts と同じ割合）
-	var base = select(vec3f(0.30, 0.43, 0.21), vec3f(0.17, 0.29, 0.16), con) * (0.82 + 0.36 * bh.z);
-	let nz = sqrt(max(0.0, 1.0 - d * d)); let n = normalize(vec3f(bv * select(0.9, 1.4, con), max(nz, 0.05)));
-	let L = normalize(vec3f(-0.45, -0.45, 0.77));   // 南西の上空（建物と同じ向き）
-	let lit = 0.5 + 0.7 * max(dot(n, L), 0.0);
-	var c = select(vec3f(0.11, 0.17, 0.10), base * lit, d < 1.0);   // 木の間＝陰の地面
-	let avg = vec3f(0.20, 0.31, 0.17) * 0.88;
-	c = mix(avg, c, smoothstep(1.5, 4.0, CAN_CELL / max(mpp, 1e-3)));   // 木の頭が 2 画素より小さい所は平均の色
-	return mix(col, c * (0.55 + 0.45 * shade), k);
+	let con = bh.w < 0.55;
+	let base = select(vec3f(0.74, 0.83, 0.66), vec3f(0.68, 0.79, 0.63), con);
+	let nz = sqrt(max(0.0, 1.0 - d * d)); let n = normalize(vec3f(bv, max(nz, 0.05)));
+	let lit = max(dot(n, normalize(vec3f(-0.45, -0.45, 0.77))), 0.0);   // 南西の上空（建物と同じ向き）
+	let v = select(0.86, 0.93 + 0.14 * lit + 0.04 * (bh.z - 0.5), d < 1.0);   // 木の間 0.86・頭 0.93〜1.09（平均は約 1.0）
+	let f = smoothstep(1.5, 4.0, CAN_CELL / max(mpp, 1e-3));   // 木の頭が 2 画素より小さい所は平均へ
+	let c = mix(vec3f(0.71, 0.81, 0.645), base * v, f);
+	return mix(col, c * shade, k);
 }
 `;
 export function terrTileWgsl(src: string = TERRAIN_WGSL): string {
