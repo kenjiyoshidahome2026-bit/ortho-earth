@@ -234,6 +234,18 @@
       ],
       "port": 5388,
       "cwd": "apps/ortho-nl"
+    },
+    {
+      "name": "kawazu",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--port",
+        "5253",
+        "--strictPort"
+      ],
+      "port": 5253,
+      "cwd": "apps/kawazu"
     }
   ]
 }

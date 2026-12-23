@@ -6,14 +6,15 @@
 	"description": "Gaussian splats for @ortho-earth/globe as the map.addData kind \"splat\" (.ply, .splat, .spz, .ksplat, .sog): WebGPU with spherical harmonics, GPU sort and LoD, WebGL2 fallback, scene depth, picking and a worker reader.",
 	"main": "src/index.ts",
 	"exports": {
-		".": "./src/index.ts"
+		".": "./src/index.ts",
+		"./surfel-block": "./src/surfel-block.ts"
 	},
 	"sideEffects": false,
 	"scripts": {
 		"build": "tsc -p .",
 		"prepack": "node ../../scripts/pack-ts.mjs pre",
 		"postpack": "node ../../scripts/pack-ts.mjs post",
-		"test": "node tests/t-splat.mjs && node tests/t-cloud.mjs && node tests/t-las2splat.mjs"
+		"test": "node tests/t-surfel.mjs && node tests/t-splat.mjs && node tests/t-cloud.mjs && node tests/t-las2splat.mjs"
 	},
 	"peerDependencies": {
 		"@ortho-earth/globe": "^2.0.2"
