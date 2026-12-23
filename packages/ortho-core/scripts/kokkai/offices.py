@@ -1,6 +1,6 @@
-# 点群が白抜きの庁舎：今の束の足形（地理院）はそのまま、高さを公表の階数・高さに直し、階の帯・手すり壁・塔屋を足す（2026-12-23）
+# 点群が白抜きの庁舎：今の束の足形（地理院）はそのまま、高さを公表の階数・高さに直し、塔屋を足す（2026-12-23）
 #   python3 offices.py <今の束の建物の JSON> <out.glb>
-# 実測ではない。高さ＝公表値があればその値、無ければ公表の階数 × 1 階分（FL）。階の帯（窓の列の引っ込み）・手すり壁・塔屋は推定
+# 実測ではない。高さ＝公表値があればその値、無ければ公表の階数 × 1 階分（FL）。塔屋は推定
 import sys,json,math,numpy as np;import geom;from geom import *
 from shapely.geometry import Polygon,LineString,Point;from shapely.ops import split
 from shapely.affinity import rotate
@@ -18,11 +18,9 @@ def poly(b):
     P=np.array(b["p"]);P=np.c_[(P[:,0]-LON)*ME,(P[:,1]-LAT)*MN];e=[0]+[t//2 for t in b["ends"]];R=[clean([tuple(q) for q in P[i:j-1]]) for i,j in zip(e[:-1],e[1:])];return Polygon(R[0],[r for r in R[1:] if len(r)>2]).buffer(0)
 def rings(p):return [list(p.exterior.coords)[:-1]]+[list(r.coords)[:-1] for r in p.interiors]
 def office(p,g,floors,H,pent):
-    R=rings(p);fh=H/floors;pr=[(0,g-3)]   # 階ごとに：腰壁 → 0.35 m 引っ込んだ窓の列
-    for k in range(floors):z=g+k*fh;pr+=[(0,z+fh*.38),(.35,z+fh*.38),(.35,z+fh*.88),(0,z+fh*.88)]
-    pr+=[(0,g+H+1.1),(.4,g+H+1.1),(.4,g+H)]
-    for i,r in enumerate(R):sweep("wall",r,pr,i==0)
-    cap("roof",[offset(ccw(r,i==0),.4).tolist() for i,r in enumerate(R)],g+H)
+    R=rings(p)   # 壁と平らな屋根だけ（階の帯・手すり壁は付けない＝他の LoD2 と同じ細かさ・2026-12-23 Kenji）
+    for i,r in enumerate(R):sweep("wall",r,[(0,g-3),(0,g+H)],i==0)
+    cap("roof",[ccw(r,i==0) for i,r in enumerate(R)],g+H)
     if pent:   # 塔屋：屋上の長い向きに沿った箱
         q=max((t for t in [p.buffer(-5)] for t in getattr(t,"geoms",[t])),key=lambda t:t.area);c=q.representative_point() if not q.contains(q.centroid) else q.centroid;m=np.array(q.minimum_rotated_rectangle.exterior.coords);d=m[1]-m[0];f=m[2]-m[1]
         if np.hypot(*d)<np.hypot(*f):d,f=f,d
@@ -44,17 +42,17 @@ for k,(name,floors,H,pent) in B.items():
     office(p,g,floors,H,pent);nodes[name]=geom.parts;done.append([*k[:1],"buildings",k[1]]);rows.append((name,b["props"]["height"],round(H,1),floors,round(p.area)))
 # 赤れんが棟（法務省・3 階）：煉瓦の壁と寄棟の屋根（高さは推定）
 b=now[(T1,176)];p=poly(b);g=b["props"]["ground"];geom.parts=globals()["parts"]={};H=14.
-r=ccw(clean(rings(p)[0]));sweep("brick",r,[(0,g-2),(0,g+.8),(-.15,g+.9),(-.15,g+1.1),(.0,g+1.2),(0,g+4.6),(-.15,g+4.7),(-.15,g+5.),(0,g+5.1),(0,g+9.2),(-.15,g+9.3),(-.15,g+9.6),(0,g+9.7),(0,g+H-.8),(-.5,g+H-.3),(-.5,g+H)]);q=Polygon(r).buffer(.5,join_style=2)
+r=ccw(clean(rings(p)[0]));sweep("brick",r,[(0,g-2),(0,g+H-.3),(-.5,g+H)]);q=Polygon(r).buffer(.5,join_style=2)
 W_=0
 while not q.buffer(-(W_+.5),join_style=2).is_empty:W_+=.5
 S=.8;xs=[tuple(t) for t in rings(q)[0]];z=0;prev=q   # 屋根＝外形を内へ寄せながら上げる（傾き約 40 度）
 from shapely import constrained_delaunay_triangles as cdt
-lv=[0,1.5,3.,4.5,6.,7.5];lv=[t for t in lv if not q.buffer(-t,join_style=2).is_empty]+[None]
+lv=[0,4.5];lv=[t for t in lv if not q.buffer(-t,join_style=2).is_empty]+[None]
 for t0,t1 in zip(lv[:-1],lv[1:]):
     A=q.buffer(-t0,join_style=2);C=q.buffer(-t1,join_style=2) if t1 is not None else None;ring=A.difference(C) if C is not None else A
     on=lambda x,y:C is not None and C.boundary.distance(Point(x,y))<1e-6
     for T in cdt(ring).geoms:tri("slate",[[(x,y,g+H+S*(t1 if on(x,y) else t0)) for x,y in ccw(list(T.exterior.coords)[:-1])]])
 nodes["法務省旧本館 赤れんが棟"]=geom.parts;done.append([T1,"buildings",176]);rows.append(("赤れんが棟",b["props"]["height"],H,3,round(p.area)))
 for r in rows:print(*r)
-lo=write(OUT,nodes,dict(wall=(205,203,198),roof=(130,130,128),brick=(150,80,62),slate=(70,74,80)),LON,LAT,"国土地理院 基盤地図情報の足形・国土交通省 官庁営繕ほかの公表の階数と高さから推定",dict(estimated="floor bands, parapets, penthouses and every height without a published value"))
+lo=write(OUT,nodes,dict(wall=(205,203,198),roof=(130,130,128),brick=(150,80,62),slate=(70,74,80)),LON,LAT,"国土地理院 基盤地図情報の足形・国土交通省 官庁営繕ほかの公表の階数と高さから推定",dict(estimated="penthouses and every height without a published value"))
 json.dump(dict(anchor=[LON,LAT],base=lo),open(OUT.replace(".glb",".json"),"w"));json.dump(done,open(OUT.replace(".glb",".replaced.json"),"w"))

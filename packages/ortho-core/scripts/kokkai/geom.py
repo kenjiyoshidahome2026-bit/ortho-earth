@@ -28,13 +28,11 @@ def sweep(m,ring,prof,ccwRing=True):   # 断面（内への距離, 高さ）を�
         j=(i+1)%n
         for (d0,z0),(d1,z1) in zip(prof[:-1],prof[1:]):quad(m,[*O[d0][i],z0],[*O[d0][j],z0],[*O[d1][j],z1],[*O[d1][i],z1])
     return O
-def block(m,rings,H,base,prof_top=True):   # 箱（輪＋穴）：base から H まで。上に蛇腹と手すり壁、屋根の面
-    outer=ccw(clean(rings[0]));holes=[ccw(clean(r),False) for r in rings[1:]]
-    pr=[(0,base),(0,H-1.6),(-.15,H-1.6),(-.15,H-1.35),(-.75,H-1.1),(-.75,H-.95),(0,H-.9),(0,H),(.45,H),(.45,H-.55)] if prof_top else [(0,base),(0,H)]
-    for r in [outer]+holes:sweep(m,r,pr,True)   # 穴は時計回り＝offset の内が建物の側
-    rin=[offset(outer,.45).tolist()]+[offset(r,.45).tolist() for r in holes] if prof_top else [outer]+holes
-    cap("roof",rin,H-.55 if prof_top else H)
-    return outer,holes
+def block(m,rings,H,base,top=True):   # 箱（輪＋穴）：base から H まで＋屋根の面
+    R=[ccw(clean(r),i==0) for i,r in enumerate(rings)]
+    for r in R:sweep(m,r,[(0,base),(0,H)],True)
+    cap("roof" if top else m,R,H)
+    return R[0],R[1:]
 lin=lambda q:q/12.92 if q<=.04045 else((q+.055)/1.055)**2.4
 def write(OUT,nodes,COL,LON,LAT,copyright,extras,enu=lambda u,v:(u,v),z0=0):   # nodes＝{名前: parts}。1 棟＝節 1 つ
     binb=bytearray();acc=[];bv=[];ms=[];nd=[];mats=list(COL);lo=1e9;nt=0
