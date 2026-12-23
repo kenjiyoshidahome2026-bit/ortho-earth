@@ -192,11 +192,17 @@ const unit = (lon: number, lat: number, rAx: number): number[] => { const a = lo
 export function enuBasis(lon: number, lat: number, rAx = 1): EnuBasis {
 	const u = unit(lon, lat, rAx), cl = Math.hypot(u[0], u[2]), k = 1 / (rAx === 1 ? R_SPHERE : R_ELL);
 	const E = cl < 1e-12 ? [1, 0, 0] : [-u[2] / cl, 0, u[0] / cl], N = [E[1] * u[2] - E[2] * u[1], E[2] * u[0] - E[0] * u[2], E[0] * u[1] - E[1] * u[0]];
-	if (rAx !== 1) {   // 楕円体＝世界は S·β（S＝diag(1, b/a, 1)）＝測地の北と鉛直を S⁻¹ で写す（core の ellNormal3D と同じ）。動径 u を鉛直に使うと高さの 0.33% だけ赤道側へずれる（226 m で 0.7 m・2026-12-23）
+	if (rAx !== 1) {   // 楕円体＝世界は S·β（S＝diag(1, b/a, 1)）＝測地の北と鉛直を S⁻¹ で写す（core の ellNormal3D と同じ）。動径 u を鉛直に使うと高さの 0.33% だけ赤道側へずれる（226 m で 0.7 m・2026-12-23）。東も経度から直に＝極でも北と食い違わない
 		const a = lon * Math.PI / 180, f = lat * Math.PI / 180, cf = Math.cos(f), sf = Math.sin(f), ca = Math.cos(a), sa = Math.sin(a);
-		return { E: E.map(v => v * k), N: [-sf * ca * k, cf / rAx * k, -sf * sa * k], U: [cf * ca * k, sf / rAx * k, cf * sa * k], u };
+		return { E: [-sa * k, 0, ca * k], N: [-sf * ca * k, cf / rAx * k, -sf * sa * k], U: [cf * ca * k, sf / rAx * k, cf * sa * k], u };
 	}
 	return { E: E.map(v => v * k), N: N.map(v => v * k), U: u.map(v => v * k), u };
+}
+/** 単位球の差 → 錨の東北上 m。楕円体の基底は β 空間の像で直交しない＝内積の y に (b/a)² を掛けて世界の内積にする（球は 1） */
+export function toEnuM(B: EnuBasis, dx: number, dy: number, dz: number, rAx: number, out: number[] = [0, 0, 0]): number[] {
+	const k = 1 / (rAx === 1 ? R_SPHERE : R_ELL), y = dy * rAx * rAx, c = [B.E, B.N, B.U];
+	for (let j = 0; j < 3; j++) out[j] = (dx * c[j][0] + y * c[j][1] + dz * c[j][2]) / (k * k);
+	return out;
 }
 /** 奥行き（row·c）の範囲＝箱の 8 隅（線形なので隅で決まる） */
 export function depthRange(bb: ArrayLike<number>, row: ArrayLike<number>): [number, number] {
@@ -361,7 +367,7 @@ export function create(): SplatGpuModule {
 		for (let j = 0; j < 3; j++) for (let row = 0; row < 4; row++) mvpL[j * 4 + row] = M[row] * cols[j][0] + M[4 + row] * cols[j][1] + M[8 + row] * cols[j][2];
 		for (let row = 0; row < 4; row++) mvpL[12 + row] = M[row] * o[0] + M[4 + row] * o[1] + M[8 + row] * o[2] + M[12 + row];
 		const E = s.eye, rr = L.radius * k;
-		if (E) { const dx = E[0] - o[0], dy = E[1] - o[1], dz = E[2] - o[2]; for (let j = 0; j < 3; j++) eyeL[j] = (dx * cols[j][0] + dy * cols[j][1] + dz * cols[j][2]) / (k * k); L.dist = Math.hypot(dx, dy, dz); } else L.dist = 0;
+		if (E) { const dx = E[0] - o[0], dy = E[1] - o[1], dz = E[2] - o[2]; toEnuM(B, dx, dy, dz, rAx, eyeL); L.dist = Math.hypot(dx, dy, dz); } else L.dist = 0;
 		const behind = E ? o[0] * (E[0] - o[0]) + o[1] * (E[1] - o[1]) + o[2] * (E[2] - o[2]) < -rr * Math.hypot(...o) - 1e-9 : false;
 		return !behind;
 	}
