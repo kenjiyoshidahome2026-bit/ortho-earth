@@ -14,34 +14,35 @@ export interface SplatDrawOpts { depth?: boolean; backend?: SplatBackend | "auto
 interface GlModule { init(canvas: OffscreenCanvas, opts: { depth?: boolean }, host: OverlayHost | null): unknown; message(d: SplatMessage): void; frame(cam: unknown, s: CamState, size: { w: number; h: number }, api: SplatApi): boolean; pick(x: number, y: number, r: number, ctx: PickContext | null | undefined): SplatPickResult | null; destroy(): void }
 type Impl = { kind: "webgpu"; m: SplatGpuModule } | { kind: "webgl2"; m: GlModule };
 
-let impl: Impl | null = null, queue: SplatMessage[] = [], dead = false;
+let impl: Impl | null = null, queue: SplatMessage[] = [], gen = 0;   // gen＝init／destroy ごとに進む番号。module は URL ごとに 1 つ＝最後の層を外して足し直すと同じ実体の init がもう一度来る（旧 dead は立ったまま＝2 度目は黙って何も描かなかった・2026-12-23）
 // 兄弟のモジュールの URL（.js の字面＝npm の dist では実体・repo の中では Vite が .ts に読み替える＝new URL の中は字面のまま書く）に、自分の問い（?ov=…）を引き継ぐ
 const withQuery = (u: URL): string => { u.search = new URL(import.meta.url).search; return u.href; };
 const GPU_URL = (): string => withQuery(new URL("./splat-gpu.js", import.meta.url)), GL_URL = (): string => withQuery(new URL("./splat-gl.js", import.meta.url));
 const hasGpu = (): boolean => !!(globalThis as { navigator?: { gpu?: unknown } }).navigator?.gpu;
 
 export function init(canvas: OffscreenCanvas, opts: SplatDrawOpts = {}, h: OverlayHost | null = null): { depth: true } | undefined {
-	const pref = opts.backend ?? "auto", want = opts.depth !== false, t0 = performance.now();
-	hostRef = h;
+	const pref = opts.backend ?? "auto", want = opts.depth !== false, t0 = performance.now(), my = ++gen;
+	hostRef = h; impl = null; queue = [];
 	(async () => {
 		try {
 			const tryGpu = pref === "webgpu" ? hasGpu() : pref === "auto" && hasGpu() && !!h?.gpuDevice?.();   // auto＝本体の device がある時だけ
 			if (tryGpu) {
 				try {
 					const mod = await import(/* @vite-ignore */ GPU_URL()) as typeof import("./splat-gpu.ts");
-					if (dead) return;
+					if (my !== gen) return;
 					const m = mod.create();
 					await m.init(canvas, { depth: want }, h);
-					if (dead) { m.destroy(); return; }
+					if (my !== gen) { m.destroy(); return; }
 					impl = { kind: "webgpu", m };
 				} catch (e) {
+					if (my !== gen) return;
 					if (pref === "webgpu") throw e;
 					console.warn("[splat] WebGPU unavailable, drawing with WebGL2:", (e as { message?: string } | null)?.message || e);
 				}
 			} else if (pref === "webgpu") throw new Error("WebGPU is not available (navigator.gpu)");
 			if (!impl) {
 				const m = await import(/* @vite-ignore */ GL_URL()) as GlModule;
-				if (dead) return;
+				if (my !== gen) return;
 				m.init(canvas, { depth: want }, h);
 				impl = { kind: "webgl2", m };
 			}
@@ -51,6 +52,7 @@ export function init(canvas: OffscreenCanvas, opts: SplatDrawOpts = {}, h: Overl
 			queue = [];
 			h?.requestDraw?.();
 		} catch (e) {
+			if (my !== gen) return;
 			const error = String((e as { message?: string } | null)?.message || e);
 			console.error("[splat] overlay failed", e);
 			h?.post?.({ type: "backend", backend: null, error });
@@ -72,4 +74,4 @@ let hostRef: OverlayHost | null = null;
 export function message(d: SplatMessage): void { if (impl) { if (impl.kind === "webgl2" && refuse(d, hostRef)) return; impl.m.message(d); } else queue.push(d); }
 export function frame(cam: unknown, s: CamState, size: { w: number; h: number }, api: SplatApi): boolean { return impl ? impl.m.frame(cam, s, size, api) : false; }
 export function pick(x: number, y: number, r: number, ctx: PickContext | null | undefined): SplatPickResult | null | Promise<SplatPickResult | null> { return impl ? impl.m.pick(x, y, r, ctx) : null; }
-export function destroy(): void { dead = true; impl?.m.destroy(); impl = null; queue = []; }
+export function destroy(): void { gen++; impl?.m.destroy(); impl = null; queue = []; }

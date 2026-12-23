@@ -234,6 +234,30 @@
       ],
       "port": 5388,
       "cwd": "apps/ortho-nl"
+    },
+    {
+      "name": "kawazu",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--port",
+        "5253",
+        "--strictPort"
+      ],
+      "port": 5253,
+      "cwd": "apps/kawazu"
+    },
+    {
+      "name": "unmap-equaltiles",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--port",
+        "5254",
+        "--strictPort"
+      ],
+      "port": 5254,
+      "cwd": "apps/unmap-equaltiles"
     }
   ]
 }

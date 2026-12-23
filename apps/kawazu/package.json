@@ -1,0 +1,19 @@
+{
+	"name": "kawazu",
+	"version": "0.0.1",
+	"private": true,
+	"description": "The Kawazu-Nanadaru loop bridge in 3D: point-cloud splats read from an EqualTiles bundle of kind \"surfels\". Experimental, not deployed.",
+	"license": "GPL-3.0-or-later",
+	"type": "module",
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build"
+	},
+	"dependencies": {
+		"@ortho-earth/core": "*",
+		"@ortho-earth/globe": "*",
+		"@ortho-earth/regions": "*",
+		"@ortho-earth/splat": "*",
+		"pmtiles": "*"
+	}
+}

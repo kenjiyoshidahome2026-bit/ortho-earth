@@ -4,6 +4,7 @@ import { decodePng } from "../../../packages/globe/tests/mlexamples/compare.mjs"
 import { parsePly, parseSplat, parseSpz, decodeSpz, encodeSpzRaw, spzFracFor, parseKsplat, parseSog, zipEntries, f16, SPLAT_FORMATS, toEnu, packSh, shDegreeOf, importanceRank, prepare, quatMat, placeMat, checkSplatData, splatPlugin, SH_C0 } from "../src/index.ts";
 import { read } from "../src/splat-reader.ts";
 import { sortOrder, enuBasis } from "../src/splat-gl.ts";
+import { enuBasis as enuBasisGpu, toEnuM } from "../src/splat-gpu.ts";
 import { depthRange, lodCount, pixelsPerMeter } from "../src/splat-gpu.ts";
 let fails = 0;
 const ok = (name, c, note = "") => { console.log(`${c ? "PASS" : "FAIL"} ${name}${note ? " " + note : ""}`); if (!c) fails++; };
@@ -239,6 +240,18 @@ const pngDecoder = async bytes => { const { w, h, rgba } = decodePng(Buffer.from
 	const op = toEnu({ ...d, colors: new Uint8Array([10, 10, 10, 200, 10, 10, 10, 100]) }, { opacity: 0.5 });
 	ok("opacity", op.rgba[3] === 100 && op.rgba[7] === 50);
 	const b = enuBasis(0, 0); ok("basis", near(b.U[0] * 6371000, 1) && near(Math.hypot(...b.E) * 6371000, 1));
+	// 楕円体：錨＋東北上 m を世界（S＝diag(1, b/a, 1)×a）へ戻す＝WGS84 の ECEF（世界の y＝極）と 1 mm で一致（高さ 226 m・3000 m）
+	const r = 1 - 1 / 298.257223563, A = 6378137, e2 = 1 - r * r, D = Math.PI / 180;
+	for (const [nm, basis] of [["gl", enuBasis], ["gpu", enuBasisGpu]]) for (const [lo, la, h, en] of [[138.93883, 34.79174, 226, [40, -30]], [-70, -55, 3000, [0, 0]], [30, 90, 500, [40, -30]], [-100, -90, 500, [40, -30]]]) {
+		const B = basis(lo, la, r), w = [0, 1, 2].map(i => (B.u[i] + B.U[i] * h + B.E[i] * en[0] + B.N[i] * en[1]) * A * (i === 1 ? r : 1));
+		const sl = Math.sin(lo * D), cl = Math.cos(lo * D), sf = Math.sin(la * D), cf = Math.cos(la * D), N = A / Math.sqrt(1 - e2 * sf * sf), t = [(N + h) * cf * cl - sl * en[0] - sf * cl * en[1], (N * (1 - e2) + h) * sf + cf * en[1], (N + h) * cf * sl + cl * en[0] - sf * sl * en[1]];
+		ok(`ellipsoid placement ${nm} ${la} ${h} m`, Math.hypot(w[0] - t[0], w[1] - t[1], w[2] - t[2]) < 1e-3);
+	}
+	// 目の位置：錨の東北上 m → 単位球 → 東北上 m に戻る（楕円体・球・極）
+	for (const [la, rA] of [[34.79174, r], [-55, r], [90, r], [34.79174, 1]]) {
+		const B = enuBasisGpu(138.9, la, rA), p = [1200, -800, 2500], d = [0, 1, 2].map(i => B.E[i] * p[0] + B.N[i] * p[1] + B.U[i] * p[2]), q = toEnuM(B, d[0], d[1], d[2], rA);
+		ok(`eye to east-north-up ${la} ${rA === 1 ? "sphere" : "ellipsoid"}`, Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) < 1e-3);
+	}
 }
 // ---- SH の詰め方（8 bit・4 個／u32・係数が先）と向き（rot＝東北上 → 元の軸） ----
 {
