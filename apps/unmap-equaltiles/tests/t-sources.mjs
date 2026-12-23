@@ -1,5 +1,5 @@
 // 置き場の決め方（?tiles=・?gel=）と目録の確かめ
-import { sourcesFrom, probeTiles, lod2Attribution, equalTilesTerrain, DEFAULT_TILES, DEFAULT_PLUS, DEFAULT_BUILDINGS, BUILDINGS_ON, DEFAULT_GSI, DEFAULT_GSI_BUILDINGS, DEFAULT_GSI_BUILDINGS_FULL, GSI_ON, DEFAULT_PLATEAU, PLATEAU_ON, DEFAULT_DEM, DEM_ATTRIBUTION } from "../sources.ts";
+import { sourcesFrom, KAWAZU_BRIDGE, V3_BUILDINGS_LOD2_ATTRIBUTIONS, probeTiles, lod2Attribution, equalTilesTerrain, DEFAULT_TILES, DEFAULT_PLUS, DEFAULT_BUILDINGS, BUILDINGS_ON, DEFAULT_GSI, DEFAULT_GSI_BUILDINGS, DEFAULT_GSI_BUILDINGS_FULL, GSI_ON, DEFAULT_PLATEAU, PLATEAU_ON, DEFAULT_DEM, DEM_ATTRIBUTION } from "../sources.ts";
 let fail = 0;
 const ok = (name, cond, note = "") => { if (!cond) fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${note ? "  " + note : ""}`); };
 const P = "https://www.ortho-earth.com/unmap-equaltiles/";
@@ -41,6 +41,11 @@ ok("標高の目録を読む（段と出典）", r3.ok && r3.minOrder === 2 && r
 	ok("既定でオランダ・スイス・ルクセンブルク・エストニアを読む・ローエンド機は読まない", sourcesFrom("https://unmap.ortho-earth.com/").lod2.length === 4 && sourcesFrom("https://unmap.ortho-earth.com/", { low: true }).lod2.length === 0 && lod2Attribution(sourcesFrom("https://unmap.ortho-earth.com/").lod2).length === 4);
 	ok("エストニアの出典はライセンスへのリンク付き", lod2Attribution(["https://tiles.equaltiles.org/lod2-ee-maaruum/"])[0].includes("opendata-licence"));
 	ok("LoD2 の出典", lod2Attribution(a.lod2).length === 2 && /3DBAG/.test(lod2Attribution(a.lod2)[0]));
+	globalThis.__HPX_AUTHALIC__ = true;
+	const v = sourcesFrom("https://unmap.ortho-earth.com/"), v0 = sourcesFrom("https://unmap.ortho-earth.com/?lod2=0"), vl = sourcesFrom("https://unmap.ortho-earth.com/", { low: true });
+	delete globalThis.__HPX_AUTHALIC__;
+	ok("新版の既定は河津のループ橋の束だけ（ローエンド機も）・?lod2=0 で読まない", v.lod2.join() === KAWAZU_BRIDGE && vl.lod2.join() === KAWAZU_BRIDGE && v0.lod2.length === 0);
+	ok("河津の橋の出典は橋の束の方で 1 度だけ出る", /VIRTUAL SHIZUOKA/.test(lod2Attribution(v.lod2)[0]) && !V3_BUILDINGS_LOD2_ATTRIBUTIONS.some(a => /VIRTUAL SHIZUOKA/.test(a)));
 }
 {	// 札の目録の読みは、同じ置き場を何度呼んでも 1 本（地図の読み口と分け合う）
 	let n = 0; const f = async () => { n++; return new Response(JSON.stringify(idx)); };

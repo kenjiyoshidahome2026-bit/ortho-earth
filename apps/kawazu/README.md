@@ -29,7 +29,7 @@ A light version (`--lite`: slab, girders and piers only; no rails, barriers, pip
 
 The bundle's `index.json` has a `roadCover` (the road's centre line, 7 m wide): the reader cuts the base map's road line there, so the road is not drawn twice. Names stay. On the south-east side the map's terrain is up to 18 m too low, so the road stands on a filled bank there; its height is the measured one.
 
-Lay it over the map with `?lod2=<bundle URL>/` in `apps/unmap-equaltiles`.
+`apps/unmap-equaltiles` reads the bundle from `https://tiles.equaltiles.org/kawazu-bridge/` by default (R2 `GIS/hpx/kawazu-bridge/`; `?lod2=0` turns it off). `?lod2=<bundle URL>/` reads another build.
 
 ## Data
 
