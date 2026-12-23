@@ -169,6 +169,8 @@ for s in np.arange(JOINT - 3, AE + .1, .5):
 # ---- 軽い版だけ：図郭の外の続き（bridge-ends.npz＝隣の図郭 08OF4050・4070・4071 の車載点群から測った中心線）。地図の地面と同じ高さになる所まで延ばす
 if LITE:
     X = np.load(HERE + "/bridge-ends.npz"); EN = {k: [X[f"{k}_{q}"].astype(float) for q in "CTr"] for k in ("nw", "se", "far")}
+    # 継ぎ目の向きをそろえる：別々に測った線の端の接線が 2° ほど違う＝幅 4.45 m の縁で 10 数 cm のくさび形の隙間になった（2026-12-23 Kenji「何か道が切れています」）
+    _t = EN["se"][1][0] + EN["far"][1][-1]; EN["se"][1][0] = EN["far"][1][-1] = _t / np.linalg.norm(_t); EN["far"][0][-1] = EN["se"][0][0]; EN["far"][2][-1] = EN["se"][2][0]
     def use(k): global C, T, cr, NS, ix; C, T, cr = EN[k]; NS = len(C); ix = np.arange(NS); return NS - 1
     dk = lambda b: lambda s: [(-4.45, .33), (-3.95, .33), (-3.95, -3.95 * val(cr, s)), (3.95, 3.95 * val(cr, s)), (3.95, .33), (4.45, .33), (4.45, -b), (-4.45, -b)]
     e = use("nw"); sweep("ext_nw_deck", "concrete", dk(.35), 0, 66); sweep("ext_nw_girder", "steel", lambda s: box(-3.2, 3.2, -2.4, -.3), 0, 60); sweep("ext_nw_road", "road", dk(6.), 66, e)   # 66 m までが橋（高欄と接合の位置）・先は地面の上
