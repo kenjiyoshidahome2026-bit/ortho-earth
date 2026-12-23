@@ -36,7 +36,7 @@ for (const [npix, fixes] of byTile) {
 	const c = cellOf(O, npix); byFace.set(c.face, [...(byFace.get(c.face) ?? []), { id: zxyToTileId(O, c.ix, c.iy), x: c.ix, y: c.iy, u }]);
 	console.error(`升 ${npix}：直し ${fixes.length}・線 ${lines(back)}・${u.length} バイト`);
 }
-const faces = [], attribution = base.attribution, extent = base.extent;
+const faces = [], attribution = base.attribution ?? "© OpenStreetMap contributors・ODbL", extent = base.extent;
 for (const [face, ts] of [...byFace].sort((a, b) => a[0] - b[0])) {
 	const file = `face${face}.pmtiles`, w = createFaceWriter(path.join(OUT, file), { face, idx: { format: "mvt", layers: ["roads"], extent }, name: "EqualTiles road fixes", attribution: attribution ?? "" });
 	ts.sort((a, b) => a.id - b.id); for (const t of ts) await w.add(O, t.x, t.y, t.u);
