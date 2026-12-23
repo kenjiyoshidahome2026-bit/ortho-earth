@@ -592,4 +592,5 @@ export function pick(x: number, y: number, r: number, ctx: PickContext | null | 
 	}
 	return null;
 }
-export function destroy(): void { layers.forEach(drop); layers.clear(); glc = null; }
+// 文脈は手放す（loseContext）＝canvas を捨てても GC まで生き残り、立て直すたびに増えて Chrome の worker あたりの上限（4 つ）を越えると一番古い物＝地球本体の文脈が落ちる（頁の読み直し・2026-12-23）
+export function destroy(): void { if (!glc) return; layers.forEach(drop); layers.clear(); glc.getExtension("WEBGL_lose_context")?.loseContext(); glc = null; }

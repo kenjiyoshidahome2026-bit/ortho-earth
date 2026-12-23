@@ -13,10 +13,14 @@
      第 5 段 ③（2026-10-25）：⑬GPU の予算（voxelPlugin({ budget }) を小さく）＝⑪の格子に粗い段ができ、遠いブリックは粗い段で描かれ GPU の合計は予算の中・色はそのまま
      第 5 段 ④（2026-10-25）：⑭NetCDF（tests/voxel-t.nc＝⑧と同じ枠の classic・緯度は北から）を URL で＝worker が取って読む・region・source の meta・色が出る
      cylinder（2026-10-26）：⑮中空の半周（軸＝棟の南 250 m・半径 20〜60・高さ 60・角度 0〜180°＝北半分）の blocks＝北が緑・角度の最後のセル（西の端）だけ青・南（データの無い半分）は空・当たりのセル・volume でも色
-     高い所の置き方（2026-12-23）：⑯（?v=high）高さ 5 km の region と box（10 m のセル）を真上 300 m ほどから＝セルの中心を本体の投影で写した画素の当たりが、そのセル（楕円体で高さを動径に足すと 16 m＝1〜2 セル南へずれる） -->)
+     高い所の置き方（2026-12-23）：⑯（?v=high）高さ 5 km の region と box（10 m のセル）を真上 300 m ほどから＝セルの中心を本体の投影で写した画素の当たりが、そのセル（楕円体で高さを動径に足すと 16 m＝1〜2 セル南へずれる）
+     ⑰オーバーレイを何度立て直しても（⑪⑬⑭⑮）地球本体の WebGL 文脈が落ちない＝描き手の destroy が文脈を手放す（以前は ⑭ で本体が context-lost → 頁の読み直し） -->)
 <html lang="ja"><head><meta charset="utf-8"><style>html,body{margin:0;background:#0b1021}#map{width:640px;height:400px}</style><title>t-pvoxel</title></head>
 <body><div id="map"></div>
 <script type="module">
+// 本体の WebGL の喪失を数える（読み直しを跨いで）＝オーバーレイを立て直しても地球の文脈が落ちない事（⑰）。本体の知らせは console.warn "[boot] GPU context-lost …"
+const LOST = "t-pvoxel:lost" + location.search, lost0 = console.warn;
+console.warn = (...a) => { if (/GPU context-lost/.test(String(a[0]))) sessionStorage.setItem(LOST, +(sessionStorage.getItem(LOST) || 0) + 1); lost0.apply(console, a); };
 const { createGlobe } = await import("@ortho-earth/globe");
 const { voxelPlugin, OVERLAY_LINGER_MS } = await import("@ortho-earth/voxel");
 const t = [];
@@ -237,6 +241,9 @@ try {
 	ok("cyl.volume", !!dv, dv ? "" : await (async () => { const d = await probe(hy); return d ? JSON.stringify(px(d, CY(100, 40, 30)[0], CY(100, 40, 30)[1])) : "no probe"; })());
 	hy.remove();
 	map.unuse("voxel");
+	await sleep(OVERLAY_LINGER_MS + 300);
+	const lost = +(sessionStorage.getItem(LOST) || 0);
+	ok("contextKept", lost === 0, `${lost} lost`);   // ⑰
 	clearInterval(heart);
 	document.title = (t.every(s => s.startsWith("ok:")) ? "PASS " : "FAIL ") + t.join(" ");
 } catch (e) { document.title = "FAIL " + (e?.stack || e) + " " + t.join(" "); }
