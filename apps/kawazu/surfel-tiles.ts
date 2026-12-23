@@ -5,7 +5,7 @@ import type { SplatHandle } from "@ortho-earth/splat";
 import type { GlobeMap } from "@ortho-earth/globe";
 import type { TileJob, TileReply } from "./surfel-worker.ts";
 
-export interface SurfelIndex { kind: string; encoding?: string; lat?: string; ellipsoid?: string; minOrder: number; maxOrder: number; bounds: [number, number, number, number]; attribution: string; faces: { face: number; file: string }[] }
+export interface SurfelIndex { kind: string; encoding?: string; lat?: string; ellipsoid?: string; minOrder: number; maxOrder: number; bounds: [number, number, number, number]; attribution: string; faces: { face: number; file: string }[]; /** 細かい段を Norder order の祖先ごとのファイルに分けた束（minOrder 以上の段はそちら・SPEC 7 節） */ parts?: { order: number; minOrder: number; files: { face: number; ix: number; iy: number; file: string }[] } }
 interface Cell { order: number; face: number; ix: number; iy: number }
 interface Entry { cell: Cell; state: "load" | "ready" | "none" | "error"; h: SplatHandle | null; shown: boolean; n: number }
 const FINE_PX = 512;   // 画面でこれより大きく写るタイルは 1 段細かく
@@ -19,7 +19,9 @@ export async function addSurfels(map: GlobeMap, base: string, { trees = true, on
 	const worker = new Worker(new URL("./surfel-worker.ts", import.meta.url), { type: "module" }), wait = new Map<number, (r: TileReply) => void>();
 	worker.onmessage = (e: MessageEvent<TileReply>) => { wait.get(e.data.seq)?.(e.data); wait.delete(e.data.seq); };
 	worker.onerror = e => { console.error("[surfels] worker", e.message); for (const f of wait.values()) f({ seq: -1, error: e.message || "worker failed" }); wait.clear(); };
-	const url = new Map(ix.faces.map(f => [f.face, new URL(base + f.file, location.href).href]));
+	const url = new Map(ix.faces.map(f => [f.face, new URL(base + f.file, location.href).href])), P = ix.parts;
+	const partUrl = new Map((P?.files ?? []).map(f => [`${f.face}/${f.ix}/${f.iy}`, new URL(base + f.file, location.href).href]));
+	const urlOf = (c: Cell): string | undefined => P && c.order >= P.minOrder ? partUrl.get(`${c.face}/${c.ix >>> (c.order - P.order)}/${c.iy >>> (c.order - P.order)}`) : url.get(c.face);
 	let hidden = false;
 	let entries = new Map<string, Entry>(), old: Entry[] = [], seq = 0, gen = 0, removed = false, timer = 0;
 	const keyOf = (c: Cell) => `${c.order}/${c.face}/${c.ix}/${c.iy}`;
@@ -37,8 +39,9 @@ export async function addSurfels(map: GlobeMap, base: string, { trees = true, on
 	};
 	const load = (c: Cell): Entry => {
 		const k = keyOf(c); let e = entries.get(k); if (e) return e;
-		const en: Entry = e = { cell: c, state: "load", h: null, shown: false, n: 0 }; entries.set(k, en); const g = gen, q = ++seq;
-		new Promise<TileReply>(res => { wait.set(q, res); worker.postMessage({ seq: q, url: url.get(c.face)!, face: c.face, order: c.order, ix: c.ix, iy: c.iy, trees, ell: map.ellipsoidOn() } satisfies TileJob); }).then(async t => {
+		const en: Entry = e = { cell: c, state: "load", h: null, shown: false, n: 0 }; entries.set(k, en); const g = gen, q = ++seq, u = urlOf(c);
+		if (!u) { en.state = "none"; return en; }   // その場所の部分が無い＝点が無い
+		new Promise<TileReply>(res => { wait.set(q, res); worker.postMessage({ seq: q, url: u, face: c.face, order: c.order, ix: c.ix, iy: c.iy, trees, ell: map.ellipsoidOn() } satisfies TileJob); }).then(async t => {
 			if (removed || g !== gen) return;
 			if (t.error) { en.state = "error"; console.error(`[surfels] ${k}`, t.error); }
 			else if (t.none) en.state = "none";
