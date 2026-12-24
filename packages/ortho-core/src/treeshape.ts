@@ -3,6 +3,8 @@ import type { BuildingsGeom } from "./scene.ts";
 
 /** 木の形（足元からの m・R＝1 で正規化しない実寸は高さ H から）：三角形の頂点 (x, y, z) の列。種類 0＝8 角（TREE_SIDES）の円錐（6 三角形・底なし）・1/2＝6 角の双角錐の樹冠（12 三角形） */
 export const TREE_SIDES = 8;
+/** 木の高さの刻み（m）：1 本 8 B の 8 bit に 刻み×1〜255＝0.2〜51 m（Kenji 2026-12-24「高さ 51 m にしましょう」・前は 0.1 m 刻みで 25.5 m まで） */
+export const TREE_H_STEP = 0.2;
 export function treeTris(kind: number, H: number, rot: number, out: number[]): void {
 	out.length = 0;
 	const ring = (r: number, zz: number, s: number): [number, number, number] => { const a = rot + s / TREE_SIDES * Math.PI * 2; return [Math.cos(a) * r, Math.sin(a) * r, zz]; };
@@ -48,7 +50,7 @@ export function expandTrees(g: BuildingsGeom): BuildingsGeom {
 	let v = n0;
 	for (let i = 0; i < n; i++) {
 		const q = T.w[i * 2], a = T.w[i * 2 + 1], ax = (q & 0xffff) / 16384 - 1, ay = (q >>> 16) / 16384 - 1;
-		const H = (a & 255) / 10, rot = ((a >> 8) & 255) / 256 * Math.PI * 2, k = (a >> 16) & 3, tint = ((a >> 18) & 63) / 63, te = (a >> 24) & 3, wd = ((a >>> 26) || 32) / 32;   // 上 6 bit＝横の伸び×32（0＝1）
+		const H = (a & 255) * TREE_H_STEP, rot = ((a >> 8) & 255) / 256 * Math.PI * 2, k = (a >> 16) & 3, tint = ((a >> 18) & 63) / 63, te = (a >> 24) & 3, wd = ((a >>> 26) || 32) / 32;   // 上 6 bit＝横の伸び×32（0＝1）
 		const P = TREE_TPL[k ? 1 : 0], S = TREE_SH[k ? 1 : 0], cr = Math.cos(rot) * H * wd, sr = Math.sin(rot) * H * wd;
 		for (let t = 0, q3 = 0; t < P.length; t += 3, q3++) {
 			const ex = P[t] * cr - P[t + 1] * sr, ny = P[t] * sr + P[t + 1] * cr;
@@ -80,7 +82,7 @@ ${arr}fn q16(x: f32) -> u32 { return u32(clamp(round((x + 1.0) * 16384.0), 0.0, 
 	let nc = P.p.z; var t: u32; var v: u32;
 	if (i < nc * ${n0}u) { t = i / ${n0}u; v = i - t * ${n0}u; } else { let k = i - nc * ${n0}u; t = nc + k / ${n1}u; v = k - (t - nc) * ${n1}u; }
 	let w0 = W[t * 2u]; let w1 = W[t * 2u + 1u];
-	let H = f32(w1 & 0xffu) * 0.1; let rot = f32((w1 >> 8u) & 0xffu) * (6.283185307 / 256.0); let kind = (w1 >> 16u) & 3u;
+	let H = f32(w1 & 0xffu) * ${TREE_H_STEP}; let rot = f32((w1 >> 8u) & 0xffu) * (6.283185307 / 256.0); let kind = (w1 >> 16u) & 3u;
 	let tint = f32((w1 >> 18u) & 63u) / 63.0; let te = f32((w1 >> 24u) & 3u); let wq = w1 >> 26u; let wd = f32(select(wq, 32u, wq == 0u)) / 32.0;
 	var tp: vec3f; var sb: f32;
 	if (kind == 0u) { tp = TREE_P0[min(v, ${n0 - 1}u)]; sb = TREE_S0[min(v, ${n0 - 1}u)]; } else { tp = TREE_P1[min(v, ${n1 - 1}u)]; sb = TREE_S1[min(v, ${n1 - 1}u)]; }
