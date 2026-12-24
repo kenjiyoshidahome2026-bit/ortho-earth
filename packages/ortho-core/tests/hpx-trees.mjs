@@ -1,7 +1,7 @@
 // t-hpx-trees: 森に木を生やす（trees.ts・?trees=1 の試し・2026-12-23・河津ループ橋の周り）
 // 守るもの＝①森の面の中だけに立つ ②同じ番地なら同じ木（読み直しても同じ）・番地が違えば違う ③祖先の面を切り出しても子の範囲だけ ④建物の描き手に載る印（4 以上 5 未満）とシェーダが平らにしない
 // node tests/hpx-trees.mjs
-import { plantTrees, addTrees, osmTrees, OSM_TREE_LAYER, TREE_LAYER, TREE_ATTRS, SPACING_M } from "../src/trees.ts";
+import { plantTrees, addTrees, osmTrees, OSM_TREE_LAYER, TREE_LAYER, TREE_ATTRS, TREE_STRIDE, SPACING_M } from "../src/trees.ts";
 import { buildBuildings, expandTrees } from "../src/buildings.ts";
 import { healpixGrid, hpxTileProj } from "../src/tilegrid.ts";
 import { hpxTileCtl } from "../src/build.ts";
@@ -51,7 +51,7 @@ const L = (...f) => ({ extent: E, features: f });
 	const n = T.features[0].geom.coords.length / 2, A = T.features[0].props[TREE_ATTRS];
 	const g = buildBuildings({ layers: { [TREE_LAYER]: T }, z: 15, x: 0, y: 0, proj, ctl }, origin, { buildings: { layer: "buildings" } });
 	ok(g && g.trees && g.trees.w.length === n * 2 && g.shade.length === 0, `タイルの中の座標では 1 本 8 B（${n} 本＝${n * 8} B・頂点は 0）`);
-	let con = 0; for (let i = 0; i < n; i++) if (A[i * 4 + 2] < 0.5) con++;
+	let con = 0; for (let i = 0; i < n; i++) if (A[i * TREE_STRIDE + 2] < 0.5) con++;
 	const kinds = Array.from({ length: n }, (_, i) => (g.trees.w[i * 2 + 1] >> 16) & 3);
 	ok(g.trees.nCon === con && kinds.slice(0, con).every(k => k === 0) && kinds.slice(con).every(k => k > 0), `針葉樹（${con} 本）が先`);
 	const e = expandTrees(g), g0 = buildBuildings({ layers: { [TREE_LAYER]: T }, z: 15, x: 0, y: 0 }, origin, { buildings: { layer: "buildings" } });
@@ -74,9 +74,22 @@ const L = (...f) => ({ extent: E, features: f });
 	ok(osmTrees(a, 12, 20797730) && osmTrees(b, 12, 20797730), "OSM の木の層を作る");
 	const at = a[TREE_LAYER].features[0].props[TREE_ATTRS], xy = a[TREE_LAYER].features[0].geom.coords;
 	ok(xy.length === 6 && xy[0] === 100 && xy[5] === 1000, "点の数と位置がそのまま");
-	ok(at[2] === 0 && at[0] >= 8 && at[0] <= 14 && at[6] === 0 && at[10] !== 0 && Math.abs(at[8] - 9) < 1e-6, "針葉樹の印・高さが無い木は 8〜14 m・高さのある木はその高さ");
+	const S = TREE_STRIDE;
+	ok(at[2] === 0 && at[0] >= 8 && at[0] <= 14 && at[S + 2] === 0 && at[2 * S + 2] !== 0 && Math.abs(at[2 * S] - 9) < 1e-6 && at[4] === 1, "針葉樹の印・高さが無い木は 8〜14 m・高さのある木はその高さ");
 	ok(at.every((v, i) => v === b[TREE_LAYER].features[0].props[TREE_ATTRS][i]), "同じ所は同じ木");
 	ok(!osmTrees({}, 12, 0), "木の層が無いタイルは何もしない");
+}
+{   // 樹冠の直径（d・点群から）＝横の伸び：8 B の上 6 bit に入り、開いた形の幅になる（d が無い木は前と同じ形）
+	const t = { order: 12, npix: 20797730 }, proj = hpxTileProj(t), origin = healpixGrid.origin(t), ctl = hpxTileCtl(proj, origin);
+	const mk = d => ({ [OSM_TREE_LAYER]: { extent: 4096, features: [{ type: "Point", props: { kind: 1, h: 10, d }, geom: { coords: Int32Array.from([2048, 2048]), ends: [] } }] } });
+	const width = d => { const o = mk(d); osmTrees(o, 12, t.npix); const g = buildBuildings({ layers: { [TREE_LAYER]: o[TREE_LAYER] }, z: 15, x: 0, y: 0, proj, ctl }, origin, { buildings: { layer: "buildings" } });
+		const e = expandTrees(g); let r = 0; const a = [e.anchor[0], e.anchor[1]], p = [0, 0], q = [0, 0]; ctlLL(ctl, a[0], a[1], q);
+		for (let i = 0; i < e.shade.length; i++) { ctlLL(ctl, e.pos[i * 3], e.pos[i * 3 + 1], p); r = Math.max(r, Math.hypot((p[0] - q[0]) * 111320 * Math.cos(origin[1] * Math.PI / 180), (p[1] - q[1]) * 111320)); }
+		return { r, w: g.trees.w[1] >>> 26 }; };
+	const w0 = width(0), w1 = width(12);
+	ok(w0.w === 32 && Math.abs(w0.r - 3.8) < 0.3, `直径を知らない木は高さからの形（半径 ${w0.r.toFixed(2)} m）`);
+	ok(Math.abs(w1.r - 6) < 0.4, `直径 12 m の木は半径 6 m（${w1.r.toFixed(2)} m・印 ${w1.w}）`);
+	ok(/let wd = f32\(select\(wq, 32u, wq == 0u\)\) \/ 32\.0;/.test(treeExpandWgsl()), "GPU で開く計算も横の伸びを読む");
 }
 {   // 道に掛かる OSM の木は道の端の外へ（Kenji 2026-12-24「道の上にも生えてる」）
 	const sideM = 1000, mPer = 4096 / sideM;
@@ -86,5 +99,14 @@ const L = (...f) => ({ extent: E, features: f });
 	const xy = own[TREE_LAYER].features[0].geom.coords, need = (5 + 8 * 0.38) * mPer;
 	ok(Math.abs(xy[1] - 2048) >= need - 1 && xy[0] === 2048, `道の上の木は道の端（${(need / mPer).toFixed(1)} m）の外へ（ずらした後 ${((xy[1] - 2048) / mPer).toFixed(1)} m）`);
 	ok(xy[3] === 3000, "道から離れた木は動かさない");
+}
+{   // 水の面の上の木は立てない・川の線からは押し出す（Kenji 2026-12-24「なるだけ道や水の上に生やさないで」）
+	const sideM = 1000, mPer = 4096 / sideM, sq = (x0, y0, x1, y1) => Int32Array.from([x0, y0, x1, y0, x1, y1, x0, y1, x0, y0]);
+	const own = { [OSM_TREE_LAYER]: { extent: 4096, features: [{ type: "Point", props: { kind: 1, h: 8 }, geom: { coords: Int32Array.from([500, 500, 2000, 2000, 3000, 1000]), ends: [] } }] },
+		water: { extent: 4096, features: [{ type: "Polygon", props: { kind: "water" }, geom: { coords: sq(0, 0, 1000, 1000), ends: [10] } }, { type: "LineString", props: { kind: "river" }, geom: { coords: Int32Array.from([0, 1000, 4096, 1000]), ends: [4] } }] } };
+	ok(osmTrees(own, 12, 20797730, {}, sideM), "水のあるタイルでも木を作る");
+	const xy = own[TREE_LAYER].features[0].geom.coords;
+	ok(xy.length === 4 && xy[0] === 2000, `水の面の上の木は立てない（残り ${xy.length / 2} 本）`);
+	ok(Math.abs(xy[3] - 1000) >= (6 + 8 * 0.38) * mPer - 1, "川の線の上の木は川の端の外へ");
 }
 if (fails) { console.error(fails + " FAIL"); process.exit(1); }

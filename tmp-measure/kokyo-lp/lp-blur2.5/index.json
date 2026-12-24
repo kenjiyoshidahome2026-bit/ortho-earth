@@ -1,0 +1,1 @@
+{"made":"2026-12-24T07:25:41.805Z","lat":"authalic","ellipsoid":"WGS84","source":"OSM natural=tree・natural=tree_row（bake-osm-trees.mjs）・© OpenStreetMap contributors・ODbL","attribution":"© OpenStreetMap contributors","layers":["trees"],"minOrder":12,"maxOrder":12,"extent":4096,"faces":[{"face":1,"file":"face1.pmtiles","tiles":4,"bytes":6095}],"tiles":4,"bytes":6095}
