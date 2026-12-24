@@ -240,7 +240,7 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 	}
 }
 /** 列の先頭 n 組（組の長さ k）の xy が [-1, 3) に収まるか */
-/** 1 本 2 語（8 B）：[タイルの中の座標（quantTileLocal）, 高さ×10（8 bit）| 向き（8 bit）<<8 | 種類（2 bit）<<16 | 色の揺れ（6 bit）<<18 | 足元の引き方（2 bit）<<24]。
+/** 1 本 2 語（8 B）：[タイルの中の座標（quantTileLocal）, 高さ×5（8 bit・0.2 m 刻み・51 m まで・Kenji 12/24）| 向き（8 bit）<<8 | 種類（2 bit）<<16 | 色の揺れ（6 bit）<<18 | 足元の引き方（2 bit）<<24 | 横の伸び×32（6 bit）<<26]。
  *  針葉樹（種類 0）を先に並べる（nCon 本）＝描き手は型ごとに 1 回ずつ instance で描く。j＝[(東 m, 北 m) → タイルの中の座標の差 の 2×2, m → 高さの単位]（タイルの中ほどの傾き・1 次） */
 function packTrees(fs: readonly DecodedFeature[], J00: number, J01: number, J10: number, J11: number, ez: number, extent: number): NonNullable<BuildingsGeom["trees"]> {
 	let n = 0;
@@ -257,7 +257,7 @@ function packTrees(fs: readonly DecodedFeature[], J00: number, J01: number, J10:
 			if ((k === 0) !== (pass === 0)) continue;
 			const r = ((rot / (Math.PI * 2)) % 1 + 1) % 1;
 			w[ic * 2] = quantTileLocal(c[t * 2] / extent, 1 - c[t * 2 + 1] / extent);
-			w[ic * 2 + 1] = (Math.min(255, Math.max(1, Math.round(H * 10))) | (Math.round(r * 256) & 255) << 8 | k << 16 | Math.min(63, Math.max(0, Math.round(tint * 63))) << 18 | te << 24 | wq << 26) >>> 0;
+			w[ic * 2 + 1] = (Math.min(255, Math.max(1, Math.round(H * 5))) | (Math.round(r * 256) & 255) << 8 | k << 16 | Math.min(63, Math.max(0, Math.round(tint * 63))) << 18 | te << 24 | wq << 26) >>> 0;
 			ic++; if (k === 0) nCon++;
 		}
 	}
