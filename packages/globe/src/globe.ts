@@ -1719,6 +1719,10 @@ const ugEyeNow = () => cameraState(cam, size.w, size.h).eye;
 const ugStale = (e: ArrayLike<number> | null) => { if (!e) return true; const n = ugEyeNow(); return Math.hypot(n[0] - e[0], n[1] - e[1], n[2] - e[2]) * EARTH_M > 0.5; };   // ugLastD＝直近サンプルの eye直下地表からの余裕[m]（静止時コミット用。Infinity=地上/不明）
 const UG_FADE_TOP_M = 20, UG_FADE_FULL_M = -15, UG_WAIT_MS = 20000;
 const HOLD_CLEAR_M = 30;   // "hold" の目が地面に近づける下限［m］（これを切ると基準を押し上げる）
+// 潜り止めで押し上げた分［m］（2026-12-24 Kenji「チルトなしではちゃんと拡大されているのにチルトすると縮む」：押し上げを戻さなかった＝z21 で一度深く傾けると
+//   基準が地面の 38 m→69〜81 m に残り、以後は傾けるたびに 1.7〜2.2 倍縮んだ）。余裕が戻れば下げ、真上に戻れば全部戻す。基準を外から付け直したら 0
+let holdPush = 0;
+const HOLD_BACK_M = 5;   // 下げる時の余白［m］（押し上げと下げの行き来を止める）
 function updateUnderground(force = false) {   // ~16Hz サンプラ（onMove から）：eye直下の地表との高低差→オーバーレイ不透明度。force＝スロットル無視（起動/settle/到着）
 	if (ugBusy && force) ugAgain = true;
 	if ((!getHeight && !demMain) || ugBusy || (!force && performance.now() - ugT < 60)) return;
@@ -1727,9 +1731,12 @@ function updateUnderground(force = false) {   // ~16Hz サンプラ（onMove か
 	// 動作中＝帯（smoothstep）で滑らかに／静止中に届いた答え＝確定（地中なら全黒・地上なら解除）＝commitUnderground と同じ裁定
 	const done = (t: number, d: number) => { free(); ugLastD = d; (undergroundEl.style as { opacity: string | number }).opacity = moving ? t : (d < 0 ? 1 : 0); };
 	if (opts.undergroundOverlay === false) return done(0, Infinity);   // 覆いを出さない口（MapLibre）
-	if ((cam.pitch || 0) < 0.06) return done(0, Infinity);   // 2D=地中判定なし
+	if ((cam.pitch || 0) < 0.06) {   // 2D=地中判定なし
+		if (centerElevMode === "hold" && holdPush > 0 && centerElevFixed != null) { centerElevFixed -= holdPush; holdPush = 0; syncCenterAlt(); }   // 真上に戻った＝押し上げを全部戻す（真上は注視点 0 m＝絵は変わらない）
+		return done(0, Infinity);
+	}
 	if (noTerr) return done(0, Infinity);   // 地形を描かない地図（terrain:false・MapLibre の口の既定）＝地面は海抜 0 の平面＝潜らない。旧＝描いていない自前の標高で判定し、z18・傾き 60° の公式例（add-a-3d-model-using-threejs）が全面灰色（2026-09-29）
-	const st = cameraState(cam, size.w, size.h);
+	const st = cameraState(cam, size.w, size.h), alt0 = cam.centerAlt || 0;   // alt0＝測った目の注視点の高さ（傾け始めは基準 × dispPf への付け替えより先に測ることがある）
 	const len = Math.hypot(st.eye[0], st.eye[1], st.eye[2]);
 	const [lon, lat] = betaToLonLat(st.eye);   // ★eye は β空間（cameraState が S⁻¹ 済み）＝β→測地緯度の一段だけ。生 asin=地心(−10km)・worldToLonLat=S⁻¹二重(+10km) はどちらも ?ell=1 で直下点が 10km 飛ぶ（8/15・9/21）
 	const eyeAltM = (len - 1) * EARTH_M;   // eye の海抜[m]（軌道は sea-level 球なので len-1 がそのまま高度）
@@ -1749,9 +1756,16 @@ function updateUnderground(force = false) {   // ~16Hz サンプラ（onMove か
 			const d = eyeAltM - (+(h as number) || 0) * ugPf;   // 直下の「描いている」地表からの余裕[m]（d<0=地中）
 			// "hold"（標高に左右されないカメラ）の潜り止め（Kenji 2026-12-20「山等に潜るのを防ぐ方法は」）：目の真下の描いている地面まで HOLD_CLEAR_M を切ったら、
 			// 足りない分だけ止めた基準を押し上げる（注視点が上がる＝目も同じだけ上がる）。上げるだけで下げない＝普段のパン・ズームでは目は上下しない
-			if (centerElevMode === "hold" && d < HOLD_CLEAR_M && ugPf > 0 && centerElevFixed != null) {
-				centerElevFixed += (HOLD_CLEAR_M - d) / ugPf; syncCenterAlt();   // 上げた目で測り直す（syncCenterAlt の updateUnderground＝ugAgain）
-				return done(0, HOLD_CLEAR_M);
+			if (centerElevMode === "hold" && ugPf > 0 && centerElevFixed != null) {
+				// 注視点が基準 × dispPf へ付け替わった後の目で測る（2026-12-24：真上〈注視点 0 m〉から一気に傾けると、0 m の注視点のままの目を測って「潜りかけ」と取り違え、要らない 30 m 余りを押し上げていた）
+				const dh = d + (centerElevFixed * ugPf - alt0);
+				if (dh < HOLD_CLEAR_M) {
+					const up = (HOLD_CLEAR_M - dh) / ugPf; centerElevFixed += up; holdPush += up; syncCenterAlt();   // 上げた目で測り直す（syncCenterAlt の updateUnderground＝ugAgain）
+					return done(0, HOLD_CLEAR_M);
+				}
+				if (holdPush > 0 && dh > HOLD_CLEAR_M + HOLD_BACK_M) {   // 余裕が戻った（引いた・傾きを戻した）＝押し上げた分を下げて元の基準へ近づける
+					const back = Math.min(holdPush, (dh - HOLD_CLEAR_M - HOLD_BACK_M) / ugPf); centerElevFixed -= back; holdPush -= back; syncCenterAlt();
+				}
 			}
 			const x = Math.max(0, Math.min(1, (UG_FADE_TOP_M - d) / (UG_FADE_TOP_M - UG_FADE_FULL_M)));
 			done(x * x * (3 - 2 * x), d);   // smoothstep
@@ -3446,7 +3460,7 @@ const { clampCamLimits, tickFollow } = installCamera(map, {
 	get camPadding() { return camPadding; }, set camPadding(v) { camPadding = v; },
 	get zoomMaxCur() { return zoomMaxCur; },
 	get camUpdateFn() { return camUpdateFn; },
-	get centerElevFixed() { return centerElevFixed; }, set centerElevFixed(v) { centerElevFixed = v; },
+	get centerElevFixed() { return centerElevFixed; }, set centerElevFixed(v) { centerElevFixed = v; holdPush = 0; },
 	get centerElevMode() { return centerElevMode; }, set centerElevMode(v) { centerElevMode = v; },
 	get minPitchCur() { return minPitchCur; },
 	get camBounds() { return camBounds; },
@@ -3465,7 +3479,7 @@ if (!solarOff) {
 		unfollow: () => { map.follow(null); },
 		flying: () => !!flightCtl.active,
 		getMaxZoom: () => map.getMaxZoom(), setMaxZoom: z => { map.setMaxZoom(z); },
-		elev: { get mode() { return centerElevMode; }, set mode(v) { centerElevMode = v as typeof centerElevMode; }, get fixed() { return centerElevFixed; }, set fixed(v) { centerElevFixed = v; } },
+		elev: { get mode() { return centerElevMode; }, set mode(v) { centerElevMode = v as typeof centerElevMode; }, get fixed() { return centerElevFixed; }, set fixed(v) { centerElevFixed = v; holdPush = 0; } },
 		syncCenterAlt, onTime: fn => { map.on("time", fn); }, requestDraw, onMove,
 		toggleConstellations: () => { void sky.toggleConstellations().then(() => saveView()); },
 		saveView: () => saveView(),
