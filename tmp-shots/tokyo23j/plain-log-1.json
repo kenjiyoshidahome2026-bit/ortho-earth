@@ -1,0 +1,18 @@
+{
+ "ginza": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub-trees%2Ftmp-measure%2Ftokyo-trees%2Ft23r%2F#19/35.6717/139.7650/0t/0r",
+  "logs": []
+ },
+ "ginza-p55": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub-trees%2Ftmp-measure%2Ftokyo-trees%2Ft23r%2F#19/35.6717/139.7650/55t/30r",
+  "logs": []
+ },
+ "shimbashi": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub-trees%2Ftmp-measure%2Ftokyo-trees%2Ft23r%2F#19/35.6660/139.7580/0t/0r",
+  "logs": []
+ },
+ "meiji": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub-trees%2Ftmp-measure%2Ftokyo-trees%2Ft23r%2F#17.5/35.6764/139.6993/55t/0r",
+  "logs": []
+ }
+}
