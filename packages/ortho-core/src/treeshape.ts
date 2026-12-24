@@ -1,8 +1,8 @@
 // 木の型（trees.ts の森の木）：形・陰影・1 本 8 B の木を三角形へ。依存なし＝描き手（wgsl.ts）も読む
 import type { BuildingsGeom } from "./scene.ts";
 
-/** 木の形（足元からの m・R＝1 で正規化しない実寸は高さ H から）：三角形の頂点 (x, y, z) の列。種類 0＝6 角の円錐（6 三角形・底なし）・1/2＝6 角の双角錐の樹冠（12 三角形） */
-export const TREE_SIDES = 6;
+/** 木の形（足元からの m・R＝1 で正規化しない実寸は高さ H から）：三角形の頂点 (x, y, z) の列。種類 0＝8 角（TREE_SIDES）の円錐（6 三角形・底なし）・1/2＝6 角の双角錐の樹冠（12 三角形） */
+export const TREE_SIDES = 8;
 export function treeTris(kind: number, H: number, rot: number, out: number[]): void {
 	out.length = 0;
 	const ring = (r: number, zz: number, s: number): [number, number, number] => { const a = rot + s / TREE_SIDES * Math.PI * 2; return [Math.cos(a) * r, Math.sin(a) * r, zz]; };
@@ -97,5 +97,5 @@ ${arr}fn q16(x: f32) -> u32 { return u32(clamp(round((x + 1.0) * 16384.0), 0.0, 
 }
 `;
 }
-/** 1 本 8 B の木を開いた頂点の数（針葉樹 18・広葉樹 36） */
+/** 1 本 8 B の木を開いた頂点の数（8 角＝針葉樹 24・広葉樹 48） */
 export const treeVertCount = (n: number, nCon: number): number => nCon * (TREE_TPL[0].length / 3) + (n - nCon) * (TREE_TPL[1].length / 3);
