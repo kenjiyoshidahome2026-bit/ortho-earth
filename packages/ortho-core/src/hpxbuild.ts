@@ -56,7 +56,7 @@ export function hpxTileBuilder(source: HpxVtSource, style: Style, li0: number, u
 		let tms = 0;
 		if (trees && kind === "e" && order === await (top ??= source.index().then(i => i.maxOrder))) {
 			const t2 = performance.now();
-			if (typeof trees === "object" && trees.osm) osmTrees(data as DecodedTile, order, npix, trees);   // OSM の木の束の点だけ（森には生やさない）
+			if (typeof trees === "object" && trees.osm) osmTrees(data as DecodedTile, order, npix, trees, hpxTileProj(t).sideM);   // OSM の木の束の点だけ（森には生やさない）
 			else await addTrees(data as DecodedTile, order, npix, hpxTileProj(t).sideM, async (o, n) => { const d = await source.tile(o, n, signal, new Set(["landuse"])); return (d as { __empty?: true }).__empty ? null : d as DecodedTile; }, trees);
 			tms = performance.now() - t2;
 		}

@@ -140,23 +140,64 @@ export async function addTrees(own: DecodedTile, order: number, npix: number, si
 /** OSM の木の束の層（scripts/bake-osm-trees.mjs）：点（MultiPoint 可）・属性 kind（0 針葉樹・1 広葉樹）・h（樹高 m・0＝不明） */
 export const OSM_TREE_LAYER = "trees";
 /** OSM の木の束の点から木の層を作る（形・高さの揺らぎは森の木と同じ型・番地の乱数）。高さが無い木は広葉樹 6〜11 m・針葉樹 8〜14 m（街路樹の目安） */
-export function osmTrees(own: DecodedTile, order: number, npix: number, opts: TreeOpts = {}): boolean {
+export function osmTrees(own: DecodedTile, order: number, npix: number, opts: TreeOpts = {}, sideM = 0): boolean {
 	const L = own[OSM_TREE_LAYER];
 	if (!L?.features.length) return false;
 	const E = 4096, k = E / L.extent, c = cellOf(order, npix), xy: number[] = [], at: number[] = [];
+	const off = sideM > 0 ? roadPusher(own.roads, E, E / sideM) : null;   // 道に掛かる木は道の端（幅＋樹冠の半分）の外へずらす（Kenji 2026-12-24「道の上にも生えてる」）
 	for (const f of L.features) {
 		if (f.type !== "Point" || !f.geom) continue;
 		const kind = +(f.props.kind ?? 1) === 0 ? 0 : 1, h0 = +(f.props.h ?? 0), q = f.geom.coords;
 		for (let i = 0; i + 1 < q.length; i += 2) {
-			const x = Math.round(q[i] * k), y = Math.round(q[i + 1] * k), r0 = hash(c.face, c.ix * E + x, c.iy * E + y, order), r1 = hash(order, y, x, c.face + 17);
+			let x = q[i] * k, y = q[i + 1] * k;
+			const r0 = hash(c.face, c.ix * E + Math.round(x), c.iy * E + Math.round(y), order), r1 = hash(order, Math.round(y), Math.round(x), c.face + 17);
 			const h = h0 > 1 && h0 < 60 ? h0 : kind === 0 ? 8 + 6 * r1 : 6 + 5 * r1;
-			xy.push(x, y);
-			at.push(h, r0 * Math.PI * 2, kind === 0 ? 0 : r1 < 0.5 ? 1 : 2, hash(c.face + 3, x, order, y));
+			if (off) { const p = off(x, y, h * (kind === 0 ? 0.2 : 0.38)); if (!p) continue; x = p[0]; y = p[1]; }   // 樹冠の半径＝treeshape.ts の形と同じ
+			xy.push(Math.round(x), Math.round(y));
+			at.push(h, r0 * Math.PI * 2, kind === 0 ? 0 : r1 < 0.5 ? 1 : 2, hash(c.face + 3, Math.round(x), order, Math.round(y)));
 		}
 	}
 	if (!xy.length) return false;
 	own[TREE_LAYER] = { extent: E, features: [{ type: "Point", id: undefined, props: { [TREE_ATTRS]: new Float32Array(at), treeElev: opts.elev ?? TREE_ELEV_DEFAULT }, geom: { coords: Int32Array.from(xy), ends: [] } }] };
 	return true;
+}
+/** 道の線（このタイルの roads・トンネルは除く）から木を押し出す関数。(x, y, 樹冠の半径 m) → 押し出した位置（2 本の道に挟まれて置けない時は null） */
+function roadPusher(roads: DecodedLayer | undefined, E: number, mPer: number): ((x: number, y: number, crownM: number) => [number, number] | null) | null {
+	if (!roads?.features.length) return null;
+	const G = 64, cell = E / G, segs: number[] = [], bucket = new Map<number, number[]>(), k = E / roads.extent;
+	for (const f of roads.features) {
+		if (f.type !== "LineString" || !f.geom || f.props.is_tunnel) continue;
+		const half = LINE_HALF_M[f.props.kind as string]; if (half == null) continue;
+		const w = half * mPer, cc = f.geom.coords; let st = 0;
+		for (const e of f.geom.ends) {
+			for (let i = st; i + 3 < e; i += 2) {
+				const ax = cc[i] * k, ay = cc[i + 1] * k, bx = cc[i + 2] * k, by = cc[i + 3] * k, id = segs.length, pad = w + 8 * mPer;
+				segs.push(ax, ay, bx, by, w);
+				const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - pad) / cell)), i1 = Math.min(G - 1, Math.floor((Math.max(ax, bx) + pad) / cell));
+				const j0 = Math.max(0, Math.floor((Math.min(ay, by) - pad) / cell)), j1 = Math.min(G - 1, Math.floor((Math.max(ay, by) + pad) / cell));
+				for (let jj = j0; jj <= j1; jj++) for (let ii = i0; ii <= i1; ii++) { const key = jj * G + ii; let b = bucket.get(key); if (!b) bucket.set(key, b = []); b.push(id); }
+			}
+			st = e;
+		}
+	}
+	return (x, y, crownM) => {
+		const key = Math.min(G - 1, Math.max(0, Math.floor(y / cell))) * G + Math.min(G - 1, Math.max(0, Math.floor(x / cell))), b = bucket.get(key);
+		if (!b) return [x, y];
+		const cr = crownM * mPer;
+		for (let pass = 0; pass < 3; pass++) {   // 一番深く掛かる道から順に押し出す（交差点では 2〜3 回）
+			let worst = 0, px = 0, py = 0;
+			for (const id of b) {
+				const ax = segs[id], ay = segs[id + 1], dx = segs[id + 2] - ax, dy = segs[id + 3] - ay, w = segs[id + 4] + cr, l2 = dx * dx + dy * dy;
+				const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0, ex = x - (ax + t * dx), ey = y - (ay + t * dy), d = Math.hypot(ex, ey);
+				if (d >= w || w - d <= worst) continue;
+				worst = w - d;
+				if (d > 1e-6) { px = ex / d; py = ey / d; } else { const l = Math.sqrt(l2) || 1; px = -dy / l; py = dx / l; }   // 線の真上＝左側へ
+			}
+			if (worst <= 0) return [x, y];
+			x += px * (worst + 0.5 * mPer); y += py * (worst + 0.5 * mPer);
+		}
+		return null;   // 押し出しても道に掛かる（狭い所）＝立てない
+	};
 }
 
 export { TREE_SIDES, treeTris, treeShade, TREE_TPL, TREE_SH, expandTrees } from "./treeshape.ts";

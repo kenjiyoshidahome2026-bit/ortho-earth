@@ -78,4 +78,13 @@ const L = (...f) => ({ extent: E, features: f });
 	ok(at.every((v, i) => v === b[TREE_LAYER].features[0].props[TREE_ATTRS][i]), "同じ所は同じ木");
 	ok(!osmTrees({}, 12, 0), "木の層が無いタイルは何もしない");
 }
+{   // 道に掛かる OSM の木は道の端の外へ（Kenji 2026-12-24「道の上にも生えてる」）
+	const sideM = 1000, mPer = 4096 / sideM;
+	const own = { [OSM_TREE_LAYER]: { extent: 4096, features: [{ type: "Point", props: { kind: 1, h: 8 }, geom: { coords: Int32Array.from([2048, 2050, 2048, 3000]), ends: [] } }] },
+		roads: { extent: 4096, features: [{ type: "LineString", props: { kind: "major_road" }, geom: { coords: Int32Array.from([0, 2048, 4096, 2048]), ends: [4] } }] } };
+	ok(osmTrees(own, 12, 20797730, {}, sideM), "道のあるタイルでも木を作る");
+	const xy = own[TREE_LAYER].features[0].geom.coords, need = (5 + 8 * 0.38) * mPer;
+	ok(Math.abs(xy[1] - 2048) >= need - 1 && xy[0] === 2048, `道の上の木は道の端（${(need / mPer).toFixed(1)} m）の外へ（ずらした後 ${((xy[1] - 2048) / mPer).toFixed(1)} m）`);
+	ok(xy[3] === 3000, "道から離れた木は動かさない");
+}
 if (fails) { console.error(fails + " FAIL"); process.exit(1); }
