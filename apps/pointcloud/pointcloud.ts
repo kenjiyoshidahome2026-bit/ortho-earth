@@ -60,8 +60,10 @@ const WIDE_COG = /[?&]wide=cog\b/.test(location.search) ? {
 const GS_MIN_Z = 14;
 /** 広域の splat の細かさ（2026-11-20・本人「M5 ならいいけど、普通機で表示が重い」）。2026-12-24 に円盤の束（EqualTiles の段）に替えた＝細かさはタイルを 1 段細かくする画面の大きさ（finePx）。
  *  自動＝低メモリ・非力（内蔵 GPU・4 コア以下・スマホ）は軽い、12 コア以上は細かい、他は標準。?gsq=light|standard|fine と案内板の選択で上書き（選択は端末に覚える） */
-// 円盤の束（surfels）の細かさ＝画面でこの px より大きく写るタイルを 1 段細かく（Norder の 1 段＝辺の長さ半分）
-const GS_QUALITY = { light: { finePx: 768 }, standard: { finePx: 512 }, fine: { finePx: 320 } } as const;
+// 円盤の束（surfels）の細かさ＝画面でこの px（タイルの対角・CSS px）より大きく写るタイルを 1 段細かく（Norder の 1 段＝辺の長さ半分）。
+//   前の GS の降り方に合わせる（2026-12-24・本人「ぼけぼけになった」）：GS は 4 m の四分（誤差 64）を SSE light 48・standard 32・fine 16 で 1 m へ＝1 m の段を出し始めるのが 1.33・2・4 m/px。
+//   N14 のタイルの対角は約 563 m（静岡）＝ 563÷(1.33, 2, 4) ≈ 420・280・140 px。最初の 768・512・320 は 2.3〜2.6 倍降りるのが遅く、z16〜17 で N14（4 m）のままだった
+const GS_QUALITY = { light: { finePx: 420 }, standard: { finePx: 280 }, fine: { finePx: 140 } } as const;
 type GsQuality = keyof typeof GS_QUALITY;
 const isGsq = (v: unknown): v is GsQuality => typeof v === "string" && v in GS_QUALITY;
 /** 端末の格（エンジンの boot/tier.ts の classifyTier と同じ目＝写し）：内蔵 GPU（Intel の Arc 以外・AMD の APU・ソフトウェア）・4 コア以下・スマホ／タブレット＝非力 */
