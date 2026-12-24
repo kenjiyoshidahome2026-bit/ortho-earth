@@ -1,7 +1,7 @@
 // 木の型（trees.ts の森の木）：形・陰影・1 本 8 B の木を三角形へ。依存なし＝描き手（wgsl.ts）も読む
 import type { BuildingsGeom } from "./scene.ts";
 
-/** 木の形（足元からの m・R＝1 で正規化しない実寸は高さ H から）：三角形の頂点 (x, y, z) の列。種類 0＝8 角（TREE_SIDES）の円錐（6 三角形・底なし）・1/2＝6 角の双角錐の樹冠（12 三角形） */
+/** 木の形（足元からの m・R＝1 で正規化しない実寸は高さ H から）：三角形の頂点 (x, y, z) の列。種類 0＝8 角（TREE_SIDES）の円錐（6 三角形・底なし）・1/2＝上下を丸めた樽の樹冠（8 角・32 三角形） */
 export const TREE_SIDES = 8;
 /** 木の高さの刻み（m・8 bit で 63.75 m まで・Kenji 2026-12-24「0.25m単位でもいい」） */
 export const TREE_H_STEP = 0.25;
@@ -13,8 +13,12 @@ export function treeTris(kind: number, H: number, rot: number, out: number[]): v
 		for (let s = 0; s < TREE_SIDES; s++) out.push(...ring(R, H * 0.1, s), ...ring(R, H * 0.1, s + 1), ...top);
 		return;
 	}
-	const R = H * 0.38, lo: [number, number, number] = [0, 0, H * 0.2], hi: [number, number, number] = [0, 0, H];
-	for (let s = 0; s < TREE_SIDES; s++) { const a = ring(R, H * 0.55, s), b = ring(R, H * 0.55, s + 1); out.push(...lo, ...b, ...a, ...a, ...b, ...hi); }
+	// 広葉樹＝上下を丸めた樽（2026-12-24・ひし形の頂点が尖って見えたため）：下の輪 0.45H・上の輪 0.72H（半径 0.38H／0.36H）、底 0.2H・てっぺん H
+	const R = H * 0.38, R2 = H * 0.36, lo: [number, number, number] = [0, 0, H * 0.2], hi: [number, number, number] = [0, 0, H];
+	for (let s = 0; s < TREE_SIDES; s++) {
+		const a = ring(R, H * 0.45, s), b = ring(R, H * 0.45, s + 1), c = ring(R2, H * 0.72, s), d = ring(R2, H * 0.72, s + 1);
+		out.push(...lo, ...b, ...a, ...a, ...b, ...d, ...a, ...d, ...c, ...c, ...d, ...hi);
+	}
 }
 
 const ROOF = 1.0, WALL = 0.76, MESH_SUN = 0.12;   // buildings.ts と同じ（屋根・壁・南西の光の幅）
@@ -99,5 +103,5 @@ ${arr}fn q16(x: f32) -> u32 { return u32(clamp(round((x + 1.0) * 16384.0), 0.0, 
 }
 `;
 }
-/** 1 本 8 B の木を開いた頂点の数（8 角＝針葉樹 24・広葉樹 48） */
+/** 1 本 8 B の木を開いた頂点の数（8 角＝針葉樹 24・広葉樹 96） */
 export const treeVertCount = (n: number, nCon: number): number => nCon * (TREE_TPL[0].length / 3) + (n - nCon) * (TREE_TPL[1].length / 3);
