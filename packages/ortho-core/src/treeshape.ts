@@ -18,15 +18,26 @@ export function treeTris(kind: number, H: number, rot: number, out: number[]): v
 const ROOF = 1.0, WALL = 0.76, MESH_SUN = 0.12;   // buildings.ts と同じ（屋根・壁・南西の光の幅）
 /** 木の頂点の印：4 ＋ 足元の引き方（elev：0 elevQ・1 elev1・2 地面のタイル）＋ 種類（0〜3）／4 ＋ 明るさ（0〜1）×0.249。シェーダが 4 以上 7 未満で見分け、種類ごとの緑で塗る */
 export const treeShade = (kind: number, bright: number, elev = 0): number => 4 + elev + Math.min(3, Math.max(0, kind)) / 4 + Math.min(1, Math.max(0, bright)) * 0.249;
-/** 型（高さ 1・向き 0）の頂点（m・東・北・上）と三角形ごとの明るさ（外向きの法線・南西の光） */
+/** 型（高さ 1・向き 0）の頂点（m・東・北・上）と頂点ごとの明るさ（同じ位置の頂点が持つ面の外向きの法線をならした法線・南西の光・下ほど少し暗い）。
+ *  頂点ごと＝面の間で明るさがなめらかにつながり、角が目立たない（Kenji 2026-12-24「描いた木の角を柔らかく見せる方のぼかし」）。前は三角形ごと */
 export const TREE_TPL: number[][] = [0, 1].map(k => { const o: number[] = []; treeTris(k, 1, 0, o); return o; });
-export const TREE_SH: number[][] = TREE_TPL.map(T => { const o: number[] = []; for (let v = 0; v + 8 < T.length; v += 9) {
-	const ux = T[v + 3] - T[v], uy = T[v + 4] - T[v + 1], uz = T[v + 5] - T[v + 2], wx = T[v + 6] - T[v], wy = T[v + 7] - T[v + 1], wz = T[v + 8] - T[v + 2];
-	const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, n2 = nx * nx + ny * ny + nz * nz, up = Math.abs(nz) / Math.sqrt(n2), hh = nx * nx + ny * ny;
-	const cx = T[v] + T[v + 3] + T[v + 6], cy = T[v + 1] + T[v + 4] + T[v + 7], sign = nx * cx + ny * cy < 0 ? -1 : 1;   // 外向き（幹から離れる向き）にそろえる
-	const lit = WALL + (ROOF - WALL) * up * (sign * nz < 0 ? 0 : 1) + (hh > 0 ? MESH_SUN * (hh / n2) * (-sign * (nx + ny) * Math.SQRT1_2 / Math.sqrt(hh)) : 0);   // 下向きの面は壁より明るくしない・南西を向く面が明るい
-	o.push(Math.min(1, lit / 1.05));
-	} return o; });
+export const TREE_SH: number[][] = TREE_TPL.map(T => {
+	const nv = T.length / 3, key = (v: number): string => `${T[v * 3].toFixed(4)},${T[v * 3 + 1].toFixed(4)},${T[v * 3 + 2].toFixed(4)}`, acc = new Map<string, number[]>();
+	for (let v = 0; v + 2 < nv; v += 3) {
+		const a = v * 3, ux = T[a + 3] - T[a], uy = T[a + 4] - T[a + 1], uz = T[a + 5] - T[a + 2], wx = T[a + 6] - T[a], wy = T[a + 7] - T[a + 1], wz = T[a + 8] - T[a + 2];
+		let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx; const l = Math.hypot(nx, ny, nz) || 1;
+		const cx = T[a] + T[a + 3] + T[a + 6], cy = T[a + 1] + T[a + 4] + T[a + 7], sg = nx * cx + ny * cy < 0 ? -1 : 1;   // 外向き（幹から離れる向き）にそろえる
+		nx *= sg / l; ny *= sg / l; nz *= sg / l;
+		for (let q = 0; q < 3; q++) { const k = key(v + q); let n = acc.get(k); if (!n) acc.set(k, n = [0, 0, 0]); n[0] += nx; n[1] += ny; n[2] += nz; }
+	}
+	const o: number[] = [];
+	for (let v = 0; v < nv; v++) {
+		const n = acc.get(key(v))!, l = Math.hypot(n[0], n[1], n[2]) || 1, nx = n[0] / l, ny = n[1] / l, nz = n[2] / l, hh = Math.hypot(nx, ny);
+		const lit = WALL + (ROOF - WALL) * Math.max(0, nz) + (hh > 1e-6 ? MESH_SUN * hh * (-(nx + ny) * Math.SQRT1_2 / hh) : 0);
+		o.push(Math.min(1, 0.25 + 0.75 * lit / 1.05 * (0.86 + 0.14 * Math.min(1, T[v * 3 + 2]))));   // 明暗の幅を 3/4 に（薄く・柔らかく）   // 下ほど少し暗く（木の陰の厚み）
+	}
+	return o;
+});
 /** 1 本 8 B の木（BuildingsGeom.trees）を三角形の頂点へ（instance で描けない描き手＝WebGL・CPU で結合する経路の分）。足元＝木の点・陰影は treeShade。trees は外す */
 export function expandTrees(g: BuildingsGeom): BuildingsGeom {
 	const T = g.trees; if (!T || !g.ctl) return g;
@@ -42,7 +53,7 @@ export function expandTrees(g: BuildingsGeom): BuildingsGeom {
 		for (let t = 0, q3 = 0; t < P.length; t += 3, q3++) {
 			const ex = P[t] * cr - P[t + 1] * sr, ny = P[t] * sr + P[t + 1] * cr;
 			pos[v * 3] = ax + j[0] * ex + j[1] * ny; pos[v * 3 + 1] = ay + j[2] * ex + j[3] * ny; pos[v * 3 + 2] = P[t + 2] * H * j[4];
-			shade[v] = treeShade(k, S[(q3 / 3) | 0] * (0.8 + 0.2 * tint), te); anchor[v * 2] = ax; anchor[v * 2 + 1] = ay; v++;
+			shade[v] = treeShade(k, S[q3] * (0.8 + 0.2 * tint), te); anchor[v * 2] = ax; anchor[v * 2 + 1] = ay; v++;
 		}
 	}
 	const { trees: _t, ...rest } = g;
@@ -72,7 +83,7 @@ ${arr}fn q16(x: f32) -> u32 { return u32(clamp(round((x + 1.0) * 16384.0), 0.0, 
 	let H = f32(w1 & 0xffu) * 0.1; let rot = f32((w1 >> 8u) & 0xffu) * (6.283185307 / 256.0); let kind = (w1 >> 16u) & 3u;
 	let tint = f32((w1 >> 18u) & 63u) / 63.0; let te = f32((w1 >> 24u) & 3u); let wq = w1 >> 26u; let wd = f32(select(wq, 32u, wq == 0u)) / 32.0;
 	var tp: vec3f; var sb: f32;
-	if (kind == 0u) { tp = TREE_P0[min(v, ${n0 - 1}u)]; sb = TREE_S0[min(v / 3u, ${n0 / 3 - 1}u)]; } else { tp = TREE_P1[min(v, ${n1 - 1}u)]; sb = TREE_S1[min(v / 3u, ${n1 / 3 - 1}u)]; }
+	if (kind == 0u) { tp = TREE_P0[min(v, ${n0 - 1}u)]; sb = TREE_S0[min(v, ${n0 - 1}u)]; } else { tp = TREE_P1[min(v, ${n1 - 1}u)]; sb = TREE_S1[min(v, ${n1 - 1}u)]; }
 	let cr = cos(rot) * H * wd; let sr = sin(rot) * H * wd;
 	let m = vec2f(tp.x * cr - tp.y * sr, tp.x * sr + tp.y * cr);
 	let c = vec2f(f32(w0 & 0xffffu), f32(w0 >> 16u)) * (1.0 / 16384.0) - 1.0;
