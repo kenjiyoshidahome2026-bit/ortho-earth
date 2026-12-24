@@ -8,7 +8,7 @@ for fn in ins:
         r=json.loads(l); P.extend([t+[999.0]*(6-len(t)) for t in r.get('t',[])])   # 6 列目＝点の密度（無い物＝写真の木は 999）
 P=np.array(P,dtype=float); print("trees",len(P),flush=True)
 polys=[]
-for f in ('/tmp/tt/bld-w.npz','/tmp/tt/bld-e.npz'):
+for f in ('/tmp/tt/bld-w.npz','/tmp/tt/bld-e.npz','/tmp/tt/gbld-w.npz','/tmp/tt/gbld-e.npz'):   # OSM の足形＋地図が描く建物（地理院＋差し替え・N12 の束から M5 で取り出した外形）
     z=np.load(f); x=z['x']/1e6; y=z['y']/1e6; e=z['ends']; s=np.r_[0,e[:-1]]
     rings=shapely.linearrings(np.stack([x,y],1),indices=np.repeat(np.arange(len(e)),e-s))
     polys.append(shapely.polygons(rings))
