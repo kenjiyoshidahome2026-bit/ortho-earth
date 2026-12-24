@@ -3,8 +3,8 @@ import type { BuildingsGeom } from "./scene.ts";
 
 /** 木の形（足元からの m・R＝1 で正規化しない実寸は高さ H から）：三角形の頂点 (x, y, z) の列。種類 0＝8 角（TREE_SIDES）の円錐（6 三角形・底なし）・1/2＝6 角の双角錐の樹冠（12 三角形） */
 export const TREE_SIDES = 8;
-/** 木の高さの刻み（m）：1 本 8 B の 8 bit に 刻み×1〜255＝0.2〜51 m（Kenji 2026-12-24「高さ 51 m にしましょう」・前は 0.1 m 刻みで 25.5 m まで） */
-export const TREE_H_STEP = 0.2;
+/** 木の高さの刻み（m）：1 本 8 B の 8 bit に 刻み×1〜255＝0.25〜63.75 m（Kenji 2026-12-24「高さ 51 m にしましょう」「0.25m単位でもいいです」・前は 0.1 m 刻みで 25.5 m まで） */
+export const TREE_H_STEP = 0.25;
 export function treeTris(kind: number, H: number, rot: number, out: number[]): void {
 	out.length = 0;
 	const ring = (r: number, zz: number, s: number): [number, number, number] => { const a = rot + s / TREE_SIDES * Math.PI * 2; return [Math.cos(a) * r, Math.sin(a) * r, zz]; };

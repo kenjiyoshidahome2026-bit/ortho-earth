@@ -240,7 +240,7 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 	}
 }
 /** 列の先頭 n 組（組の長さ k）の xy が [-1, 3) に収まるか */
-/** 1 本 2 語（8 B）：[タイルの中の座標（quantTileLocal）, 高さ÷TREE_H_STEP（8 bit・0.2 m 刻みで 51 m まで）| 向き（8 bit）<<8 | 種類（2 bit）<<16 | 色の揺れ（6 bit）<<18 | 足元の引き方（2 bit）<<24]。
+/** 1 本 2 語（8 B）：[タイルの中の座標（quantTileLocal）, 高さ÷TREE_H_STEP（8 bit・0.25 m 刻みで 63.75 m まで）| 向き（8 bit）<<8 | 種類（2 bit）<<16 | 色の揺れ（6 bit）<<18 | 足元の引き方（2 bit）<<24]。
  *  針葉樹（種類 0）を先に並べる（nCon 本）＝描き手は型ごとに 1 回ずつ instance で描く。j＝[(東 m, 北 m) → タイルの中の座標の差 の 2×2, m → 高さの単位]（タイルの中ほどの傾き・1 次） */
 function packTrees(fs: readonly DecodedFeature[], J00: number, J01: number, J10: number, J11: number, ez: number, extent: number): NonNullable<BuildingsGeom["trees"]> {
 	let n = 0;
