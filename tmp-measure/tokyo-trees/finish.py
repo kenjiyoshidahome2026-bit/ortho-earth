@@ -18,7 +18,7 @@ hit=np.zeros(len(P),bool); idx=tree.query(pts,predicate='intersects')[0]; hit[np
 # 高い（28 m 超）のに建物の 3 m 以内＝壁の拾い物
 tall=np.nonzero(P[:,2]>28)[0]; q=tree.query(pts[tall],predicate='dwithin',distance=3e-5)[0]; hit[tall[np.unique(q)]]=True
 # 針葉樹の形は、とても細い木だけ（いちょう並木の刈り込みは広葉樹の形）
-P[:,4]=(P[:,3]/np.maximum(P[:,2],0.1))<0.3
+P[:,4]=(P[:,4]>0)&((P[:,3]/np.maximum(P[:,2],0.1))<0.3)   # 分けた樹冠（印 0）は広葉樹のまま
 print("in buildings",int(hit.sum()),flush=True)
 with open(out,'w') as f:
     for lo,la,h,d,con in P[~hit]:
