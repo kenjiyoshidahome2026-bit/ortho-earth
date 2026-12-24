@@ -1,0 +1,18 @@
+{
+ "meiji-0t": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=https%3A%2F%2Ftiles.equaltiles.org%2Ftokyo-trees%2F#18.5/35.6764/139.6993/0t/0r",
+  "logs": []
+ },
+ "meiji-55t": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=https%3A%2F%2Ftiles.equaltiles.org%2Ftokyo-trees%2F#18.5/35.6764/139.6993/55t/0r",
+  "logs": []
+ },
+ "omotesando-0t": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=https%3A%2F%2Ftiles.equaltiles.org%2Ftokyo-trees%2F#18.5/35.6670/139.7090/0t/0r",
+  "logs": []
+ },
+ "omotesando-55t": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=https%3A%2F%2Ftiles.equaltiles.org%2Ftokyo-trees%2F#18.5/35.6670/139.7090/55t/0r",
+  "logs": []
+ }
+}
