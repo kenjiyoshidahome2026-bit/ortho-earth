@@ -34,7 +34,7 @@ export const TREE_SH: number[][] = TREE_TPL.map(T => {
 	for (let v = 0; v < nv; v++) {
 		const n = acc.get(key(v))!, l = Math.hypot(n[0], n[1], n[2]) || 1, nx = n[0] / l, ny = n[1] / l, nz = n[2] / l, hh = Math.hypot(nx, ny);
 		const lit = WALL + (ROOF - WALL) * Math.max(0, nz) + (hh > 1e-6 ? MESH_SUN * hh * (-(nx + ny) * Math.SQRT1_2 / hh) : 0);
-		o.push(Math.min(1, lit / 1.05 * (0.86 + 0.14 * Math.min(1, T[v * 3 + 2]))));   // 下ほど少し暗く（木の陰の厚み）
+		o.push(Math.min(1, 0.25 + 0.75 * lit / 1.05 * (0.86 + 0.14 * Math.min(1, T[v * 3 + 2]))));   // 明暗の幅を 3/4 に（薄く・柔らかく）   // 下ほど少し暗く（木の陰の厚み）
 	}
 	return o;
 });
