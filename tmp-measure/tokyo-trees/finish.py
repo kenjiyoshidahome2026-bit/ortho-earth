@@ -14,9 +14,9 @@ for f in ('/tmp/tt/bld-w.npz','/tmp/tt/bld-e.npz'):
     polys.append(shapely.polygons(rings))
 polys=np.concatenate(polys); polys=polys[shapely.is_valid(polys)|True]
 tree=STRtree(polys); pts=shapely.points(P[:,0],P[:,1])
-hit=np.zeros(len(P),bool); idx=tree.query(pts,predicate='dwithin',distance=1.2e-5)[0]; hit[np.unique(idx)]=True
-# 高い（25 m 超）のに建物の 4 m 以内＝壁の拾い物
-tall=np.nonzero(P[:,2]>25)[0]; q=tree.query(pts[tall],predicate='dwithin',distance=4e-5)[0]; hit[tall[np.unique(q)]]=True
+hit=np.zeros(len(P),bool); idx=tree.query(pts,predicate='intersects')[0]; hit[np.unique(idx)]=True
+# 高い（28 m 超）のに建物の 3 m 以内＝壁の拾い物
+tall=np.nonzero(P[:,2]>28)[0]; q=tree.query(pts[tall],predicate='dwithin',distance=3e-5)[0]; hit[tall[np.unique(q)]]=True
 # 針葉樹の形は、とても細い木だけ（いちょう並木の刈り込みは広葉樹の形）
 P[:,4]=(P[:,3]/np.maximum(P[:,2],0.1))<0.3
 print("in buildings",int(hit.sum()),flush=True)
