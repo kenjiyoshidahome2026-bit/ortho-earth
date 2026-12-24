@@ -15,7 +15,7 @@
 		"build": "tsc -p .",
 		"prepack": "node ../../scripts/pack-ts.mjs pre",
 		"postpack": "node ../../scripts/pack-ts.mjs post",
-		"test": "node tests/t-surfel.mjs && node tests/t-splat.mjs && node tests/t-cloud.mjs && node tests/t-las2splat.mjs"
+		"test": "node tests/t-surfel.mjs && node tests/t-range-batch.mjs && node tests/t-splat.mjs && node tests/t-cloud.mjs && node tests/t-las2splat.mjs"
 	},
 	"peerDependencies": {
 		"@ortho-earth/globe": "^2.0.2",
