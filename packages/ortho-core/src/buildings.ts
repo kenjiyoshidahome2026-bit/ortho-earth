@@ -165,7 +165,7 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 			llAt(c[t * 2], c[t * 2 + 1]); ax = tmp[0]; ay = tmp[1];
 			for (let v = 0, q = 0; v < T.length; v += 3, q++) {
 				const ex = T[v] * cr - T[v + 1] * sr, ny = T[v] * sr + T[v + 1] * cr;   // 回して伸ばした m（東・北）
-				vtx(ax + i00 * ex + i01 * ny, ay + i10 * ex + i11 * ny, T[v + 2] * H * ez, treeShade(k, S[(q / 3) | 0] * (0.8 + 0.2 * tint), te));
+				vtx(ax + i00 * ex + i01 * ny, ay + i10 * ex + i11 * ny, T[v + 2] * H * ez, treeShade(k, S[q] * (0.8 + 0.2 * tint), te));
 			}
 		}
 	};
