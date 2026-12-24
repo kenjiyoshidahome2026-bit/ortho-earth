@@ -62,6 +62,13 @@ def trees(x,y,z,cls,bmask=None,SIG=1.5):
             pts=P[lab2==q]; cx,cy=pts.mean(0); h=float(CH[yy[lab2==q],xx[lab2==q]].max()); d=2*np.sqrt(len(pts)*(len(m.ravel()) and 1)/np.pi)
             if h<2: continue
             out.append((x0+cx+0.5,y0+cy+0.5,h,min(DMAX,float(d)),False))
+    # 点の密度（樹冠の円の中の地面から 2 m 超の点／m²）＝信号・街灯・架線・柱は約 2〜20、木は 30 以上（Kenji 2026-12-25「信号等の誤読」）
+    if out:
+        from scipy.spatial import cKDTree
+        v=(cls!=2)&(hag>2); kt=cKDTree(np.c_[x[v],y[v]])
+        P=np.array([[o[0],o[1]] for o in out]); R=np.array([max(1.5,o[3]/2) for o in out])
+        cnt=np.array([len(kt.query_ball_point(p,r)) for p,r in zip(P,R)])
+        out=[o+(float(c/(np.pi*r*r)),) for o,c,r in zip(out,cnt,R)]
     return out
 if __name__=='__main__':
     import time; t=time.time()

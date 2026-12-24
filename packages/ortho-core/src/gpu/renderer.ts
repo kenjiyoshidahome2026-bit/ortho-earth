@@ -3952,7 +3952,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const pfFog = pitchFogK(cam.pitch), pf = pitchElevK(cam.pitch);
 		const nearK = tiltFogNearK(cam.pitch, view.fogTilt);   // 大きく傾けた時だけ霧の近端を手前へ（基図・地形。遠端は同じ＝山は残る）
 		farLowK = farLowOf(cam.pitch, view.fogTilt);
-		camZoomF = cam.zoom || 0;
+		camZoomF = (cam.pitch || 0) < 0.02 ? 0 : cam.zoom || 0;   // 真上から（傾き 0）は木を出さない（Kenji 2026-12-25「チルト０では木は消して」）＝camZ 0 で TREE_MINZ に掛かる
 		elevScaleEff = elev.scale * pf;
 		// 透明な床・宇宙（B5＝background 層の無い MapLibre の地図）は WebGPU では白に畳む＝canvas は alphaMode:"opaque"（上の 2026-08-03 の裁定）で α を合成に使わない
 		const solid = (c: number[] | null | undefined) => (c && c[3] < 1 ? [c[0] * c[3] + (1 - c[3]), c[1] * c[3] + (1 - c[3]), c[2] * c[3] + (1 - c[3]), 1] : c);
