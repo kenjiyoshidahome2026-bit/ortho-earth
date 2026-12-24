@@ -89,6 +89,9 @@ const L = (...f) => ({ extent: E, features: f });
 	const w0 = width(0), w1 = width(12);
 	ok(w0.w === 32 && Math.abs(w0.r - 3.8) < 0.3, `直径を知らない木は高さからの形（半径 ${w0.r.toFixed(2)} m）`);
 	ok(Math.abs(w1.r - 6) < 0.4, `直径 12 m の木は半径 6 m（${w1.r.toFixed(2)} m・印 ${w1.w}）`);
+	{ const o = { [OSM_TREE_LAYER]: { extent: 4096, features: [{ type: "Point", props: { kind: 1, h: 40 }, geom: { coords: Int32Array.from([2048, 2048]), ends: [] } }] } }; osmTrees(o, 12, t.npix);
+		const g = buildBuildings({ layers: { [TREE_LAYER]: o[TREE_LAYER] }, z: 15, x: 0, y: 0, proj, ctl }, origin, { buildings: { layer: "buildings" } }), e = expandTrees(g); let top = 0; for (let i = 0; i < e.shade.length; i++) top = Math.max(top, e.pos[i * 3 + 2]);
+		ok(Math.abs((g.trees.w[1] & 255) * 0.25 - 40) < 0.13 && /f32\(w1 & 0xffu\) \* 0\.25/.test(treeExpandWgsl()), "高さ 40 m の木も切らずに持つ（0.25 m 刻み・63.75 m まで）"); }
 	ok(/let wd = f32\(select\(wq, 32u, wq == 0u\)\) \/ 32\.0;/.test(treeExpandWgsl()), "GPU で開く計算も横の伸びを読む");
 }
 {   // 道に掛かる OSM の木は道の端の外へ（Kenji 2026-12-24「道の上にも生えてる」）

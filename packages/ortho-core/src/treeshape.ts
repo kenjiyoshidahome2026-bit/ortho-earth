@@ -3,7 +3,7 @@ import type { BuildingsGeom } from "./scene.ts";
 
 /** 木の形（足元からの m・R＝1 で正規化しない実寸は高さ H から）：三角形の頂点 (x, y, z) の列。種類 0＝8 角（TREE_SIDES）の円錐（6 三角形・底なし）・1/2＝6 角の双角錐の樹冠（12 三角形） */
 export const TREE_SIDES = 8;
-/** 木の高さの刻み（m）：1 本 8 B の 8 bit に 刻み×1〜255＝0.25〜63.75 m（Kenji 2026-12-24「高さ 51 m にしましょう」「0.25m単位でもいいです」・前は 0.1 m 刻みで 25.5 m まで） */
+/** 木の高さの刻み（m・8 bit で 63.75 m まで・Kenji 2026-12-24「0.25m単位でもいい」） */
 export const TREE_H_STEP = 0.25;
 export function treeTris(kind: number, H: number, rot: number, out: number[]): void {
 	out.length = 0;
@@ -82,7 +82,7 @@ ${arr}fn q16(x: f32) -> u32 { return u32(clamp(round((x + 1.0) * 16384.0), 0.0, 
 	let nc = P.p.z; var t: u32; var v: u32;
 	if (i < nc * ${n0}u) { t = i / ${n0}u; v = i - t * ${n0}u; } else { let k = i - nc * ${n0}u; t = nc + k / ${n1}u; v = k - (t - nc) * ${n1}u; }
 	let w0 = W[t * 2u]; let w1 = W[t * 2u + 1u];
-	let H = f32(w1 & 0xffu) * ${TREE_H_STEP}; let rot = f32((w1 >> 8u) & 0xffu) * (6.283185307 / 256.0); let kind = (w1 >> 16u) & 3u;
+	let H = f32(w1 & 0xffu) * ${f(TREE_H_STEP)}; let rot = f32((w1 >> 8u) & 0xffu) * (6.283185307 / 256.0); let kind = (w1 >> 16u) & 3u;
 	let tint = f32((w1 >> 18u) & 63u) / 63.0; let te = f32((w1 >> 24u) & 3u); let wq = w1 >> 26u; let wd = f32(select(wq, 32u, wq == 0u)) / 32.0;
 	var tp: vec3f; var sb: f32;
 	if (kind == 0u) { tp = TREE_P0[min(v, ${n0 - 1}u)]; sb = TREE_S0[min(v, ${n0 - 1}u)]; } else { tp = TREE_P1[min(v, ${n1 - 1}u)]; sb = TREE_S1[min(v, ${n1 - 1}u)]; }
