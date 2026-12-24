@@ -28,7 +28,8 @@ export const engineBase = () => `/globe/engine/${engineVersion()}/`;
 // 入口の一覧＝current.json の imports（apps/engine/src/entries.mjs が正本・2026-10-14 に地域パック等を足せるよう外へ出した）。無い古い current.json は MAP
 const engineImports = () => JSON.parse(readFileSync(CURRENT, "utf8")).imports ?? Object.fromEntries(Object.entries(MAP).map(([k, v]) => [k, `${v}.js`]));
 
-export function sharedEngine() {
+/** allow＝エンジンと同じソースでも、わざと自分の束に持つ物（repo からの相対パス）。状態がエンジンと別で構わない理由をアプリの vite.config に書くこと */
+export function sharedEngine({ allow = [] } = {}) {
 	let base, imports;
 	return {
 		name: "shared-engine",
@@ -38,7 +39,7 @@ export function sharedEngine() {
 		resolveId(id) { return Object.hasOwn(imports, id) ? { id: `${base}${imports[id]}`, external: true } : null; },
 		// 二重焼きの門番（engine-modules.mjs）＝エンジンに入っているソースを自分の束にも入れたら止める
 		generateBundle(_, bundle) {
-			const hit = checkDoubled(bundle);
+			const hit = checkDoubled(bundle).filter(f => !allow.includes(f));
 			if (hit.length) this.error(`エンジンと同じソースを束に焼いている（${hit.length} 本）＝その import をエンジンの入口から読む（apps/engine/src/entries.mjs）:\n  ${hit.join("\n  ")}`);
 		},
 	};

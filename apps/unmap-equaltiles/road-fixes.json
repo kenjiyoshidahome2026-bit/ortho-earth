@@ -1,0 +1,3 @@
+[
+	{ "at": [138.94210, 34.78999], "match": { "kind": "major_road", "kind_detail": "tertiary" }, "set": { "kind": "minor_road", "kind_detail": "unclassified" }, "note": "河津の国道 414 号に付く約 30 m の道。続く 2 本は unclassified なのに、ここだけ tertiary（Kenji 2026-12-24）" }
+]

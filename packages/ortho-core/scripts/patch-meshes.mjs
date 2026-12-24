@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+// 建物を何棟か、組み直した 3D（glb-equaltiles.mjs の出力）に入れ替えて、差し替えの束（buildings-patch）の面を作る（2026-12-23・国会議事堂の周り）
+//   面の束を焼き直さず、触る升だけを「今の升 − 入れ替える棟 ＋ 新しい棟」に組み直す。ほかの棟・層（bridges3d など）はバイト列のまま。
+//
+//   HPX_AUTHALIC=1 node packages/ortho-core/scripts/patch-meshes.mjs --live=<R2 と同じ面の束> --prev=<今の差し替えの束> --face=<f> --out=<置き場>
+//        --add=<glb-equaltiles の出力>[:<外す棟.json>],…  [--notes=] [--attribution=]
+//     --live は面の束（face{f}.pmtiles）か、升を {ix}-{iy}.mlt で取り出した置き場
+//     外す棟.json＝[["ix-iy", 層, 地物の番号], …]。無ければ、新しいメッシュの真上に代表点がある棟を外す
+//   出力：<out>/face{f}.pmtiles と index.json（prev のほかの面の束は写さない＝置き場にある物をそのまま使う）
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { register } from "node:module";
+import { openPMTiles } from "./lib/pm-read.mjs";
+import { createFaceWriter, openPm } from "./lib/pm-face-writer.mjs";
+import { createPart, openPart, HEAD_NONE, HEAD_CONV } from "./lib/face-part.mjs";
+import { outerRing, mvtPolygons } from "./lib/mlt-poly.mjs";
+import { repPoint, footIndex } from "./drop-covered-buildings.mjs";
+import { tileIdToZxy, zxyToTileId } from "../../geopbf/src/convert/pmtiles.ts";
+import { encodeTile } from "../../geopbf/src/convert/mvt.ts";
+import { nestOf, cellOf, hpxLatMode, hpxEllipsoid, hpxLatMismatch } from "../src/healpix.ts";
+import { encodeMltMeshLayer } from "../../tile-formats/src/mlt-mesh.ts";
+register("../../tile-formats/src/node-hook.mjs", import.meta.url);
+const { decodeMLT } = await import("../../tile-formats/src/mlt.ts");
+
+const opt = k => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3);
+const LIVE = opt("live"), PREV = opt("prev"), FACE = +opt("face"), OUT = opt("out"), ADD = (opt("add") ?? "").split(",").filter(Boolean).map(a => a.split(":"));
+const MLT = opt("mlt") ?? path.join(os.homedir(), ".cargo/bin/mlt"), FLAT = "buildings", MESH = "buildings3d";
+if (!LIVE || !PREV || !Number.isFinite(FACE) || !OUT || !ADD.length) { console.error("--live= --prev= --face= --add= --out= が要ります"); process.exit(2); }
+fs.mkdirSync(OUT, { recursive: true });
+const prevIdx = JSON.parse(fs.readFileSync(path.join(PREV, "index.json"), "utf8")), P = prevIdx.minOrder;
+{ const m = hpxLatMismatch(prevIdx.lat, prevIdx.ellipsoid); if (m) { console.error(m); process.exit(1); } }
+
+const varint = (b, p) => { let v = 0, m = 1, x; do { x = b[p.i++]; v += (x & 0x7f) * m; m *= 128; } while (x & 0x80); return v; };
+/** 升 → 層ごとのバイト列（そのまま連結し直せる） */
+function blocks(buf) { const out = [], p = { i: 0 }; while (p.i < buf.length) { const st = p.i, len = varint(buf, p), en = p.i + len, q = { i: p.i }, tag = varint(buf, q); let name = null; if (tag === 1 || tag === 2) { const l = varint(buf, q); name = Buffer.from(buf.buffer, buf.byteOffset + q.i, l).toString("utf8"); } out.push({ name, bytes: buf.subarray(st, en) }); p.i = en; } return out; }
+const meshesOf = L => (L?.features ?? []).filter(f => f.geom.mesh).map(f => ({ xy: f.geom.coords, z: f.geom.mesh.z, tris: f.geom.mesh.tris, g: f.props?.ground ?? 0 }));
+
+const prevFace = prevIdx.faces.find(f => f.face === FACE), prevPm = prevFace ? await openPMTiles(path.join(PREV, prevFace.file)) : null;
+const prevCells = new Set(prevIdx.cover.cells), dirLive = fs.statSync(LIVE).isDirectory(), livePm = dirLive ? null : await openPMTiles(LIVE);
+/** 今 地図に出ている升（前の差し替えがあればそちら） */
+async function current(n) {
+	const c = cellOf(P, n); if (prevCells.has(n)) return (await prevPm.get(P, c.ix, c.iy))?.data ?? null;
+	if (dirLive) return fs.readFileSync(path.join(LIVE, `${c.ix}-${c.iy}.mlt`));   // 無ければ止まる＝取り出し忘れ
+	return (await livePm.get(P, c.ix, c.iy))?.data ?? null;
+}
+
+// 新しい棟：升 → メッシュ・外す棟
+const add = new Map(), drop = new Map(), over = [], get = (m, k, v) => m.get(k) ?? (m.set(k, v), v);
+let EXT = 0;
+for (const [dir, list] of ADD) {
+	const j = JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8")), m = hpxLatMismatch(j.lat, j.ellipsoid);
+	if (m || j.maxOrder !== P || (EXT && EXT !== j.extent)) { console.error(`${dir}：段・extent・緯度の版が合わない ${m ?? ""}`); process.exit(1); } EXT = j.extent;
+	for (const rel of j.tiles) {
+		const n = +rel.match(/Npix(\d+)/)[1], c = cellOf(P, n); if (c.face !== FACE) throw new Error(`${rel} は面 ${c.face}`);
+		const ms = meshesOf(decodeMLT(new Uint8Array(fs.readFileSync(path.join(dir, rel))))[MESH]); get(add, n, []).push(...ms);
+		if (!list) for (const q of ms) over.push({ c, q });
+	}
+	if (list) for (const [t, layer, i] of JSON.parse(fs.readFileSync(list, "utf8"))) { const [x, y] = t.split("-").map(Number); get(drop, nestOf(P, FACE, x, y), new Set()).add(`${layer}|${i}`); }
+}
+for (const { c } of over) for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) if (!dirLive || fs.existsSync(path.join(LIVE, `${c.ix + dx}-${c.iy + dy}.mlt`))) get(drop, nestOf(P, FACE, c.ix + dx, c.iy + dy), new Set());   // 足元が隣の升へはみ出す分も見る
+
+const idOf = n => { const c = cellOf(P, n); return zxyToTileId(P, c.ix, c.iy); }, cells = [...new Set([...add.keys(), ...drop.keys()])].sort((a, b) => idOf(a) - idOf(b)), part = createPart(path.join(OUT, "part"), { face: FACE, order: P }), tail = new Map(), touched = [];
+for (const n of cells) {
+	const c = cellOf(P, n), raw = await current(n); if (!raw) { if (add.has(n)) { part.put(n, HEAD_NONE, [encodeMltMeshLayer(MESH, EXT, add.get(n), add.get(n).map(m => m.g))]); touched.push(n); } continue; }
+	const buf = new Uint8Array(raw), tile = decodeMLT(buf), off = new Set(drop.get(n) ?? []), listed = off.size;
+	const tr = []; for (const { c: o, q } of over) { const dx = (o.ix - c.ix) * EXT, dy = (o.iy - c.iy) * EXT; if (Math.max(Math.abs(o.ix - c.ix), Math.abs(o.iy - c.iy)) > 1) continue; for (const v of q.tris) tr.push(q.xy[2 * v] + dx, q.xy[2 * v + 1] + dy); }
+	if (tr.length) {
+		const hit = footIndex(Float64Array.from(tr), -EXT, 2 * EXT), k = (tile[FLAT]?.extent ?? EXT) / EXT;
+		tile[FLAT]?.features.forEach((f, i) => { const r = f.type === "Polygon" ? outerRing(f) : []; if (r.length < 3) return; const [x, y] = repPoint(r); if (hit(x / k, y / k)) off.add(`${FLAT}|${i}`); });
+		tile[MESH]?.features.forEach((f, i) => { const a = f.geom.coords; let x = 0, y = 0; for (let j = 0; j < a.length; j += 2) { x += a[j]; y += a[j + 1]; } if (hit(2 * x / a.length, 2 * y / a.length)) off.add(`${MESH}|${i}`); });
+	}
+	if (!off.size && !add.has(n)) continue;
+	const nf = [...off].filter(k => k.startsWith(FLAT + "|")).length, nm = off.size - nf, fresh = add.get(n) ?? [], bl = blocks(buf);
+	const rest = bl.filter(b => b.name !== FLAT && b.name !== MESH).map(b => b.bytes), ms = [...meshesOf(tile[MESH]).filter((_, i) => !off.has(`${MESH}|${i}`)), ...fresh];
+	const old = bl.find(b => b.name === MESH)?.bytes; if (!nm && !fresh.length) { if (old) rest.push(old); } else if (ms.length) rest.push(encodeMltMeshLayer(MESH, tile[MESH]?.extent ?? EXT, ms, ms.map(m => m.g)));
+	const flat = bl.find(b => b.name === FLAT)?.bytes;
+	if (nf) {
+		const feats = tile[FLAT].features.filter((_, i) => !off.has(`${FLAT}|${i}`)).map(f => ({ id: f.id, type: 3, tags: Object.entries(f.props).filter(([, v]) => v !== null && v !== undefined), geometry: mvtPolygons(f) }));
+		if (feats.length) { await part.mvt(n, Buffer.from(encodeTile({ name: FLAT, extent: tile[FLAT].extent, features: feats })), tile[FLAT].extent, FLAT); tail.set(n, rest); } else part.put(n, HEAD_NONE, rest);
+	} else part.put(n, HEAD_NONE, flat ? [flat, ...rest] : rest);
+	touched.push(n);
+	console.log(`升 ${c.ix}-${c.iy}：足形 ${tile[FLAT]?.features.length ?? 0} → −${nf}・立体 ${tile[MESH]?.features.length ?? 0} → −${nm} ＋${fresh.length}（一覧 ${listed}・真上で ${off.size - listed}）・${buf.length} B`);
+}
+const conv = await part.convert(MLT); for (const [n, rest] of tail) part.put(n, HEAD_CONV, rest); conv?.close();
+part.finish({ layers: prevIdx.layers, extent: prevIdx.extent, format: "mlt", lat: hpxLatMode() });
+
+// 前の差し替え ＋ 今の升 → 面の束
+const built = openPart(path.join(OUT, "part")), all = new Map();
+if (prevPm) for (const id of await prevPm.list()) { const [z, x, y] = tileIdToZxy(id); all.set(id, (await prevPm.get(z, x, y)).data); }
+for (const n of touched) { const c = cellOf(P, n); all.set(zxyToTileId(P, c.ix, c.iy), Buffer.from(built.build(n, null))); }
+const keys = [...all.keys()].sort((a, b) => a - b), file = `face${FACE}.pmtiles`, attribution = [prevIdx.attribution, opt("attribution")].filter(Boolean).join(" · ");
+const w = createFaceWriter(path.join(OUT, file), { face: FACE, idx: { format: "mlt", layers: prevIdx.layers, extent: prevIdx.extent }, name: "EqualTiles buildings patch", attribution });
+for (const id of keys) { const [z, x, y] = tileIdToZxy(id); await w.add(z, x, y, all.get(id)); }
+const R = await w.finish(), back = openPm(path.join(OUT, file));
+for (const id of keys) { const [z, x, y] = tileIdToZxy(id); if (Buffer.compare(back.getTile(z, x, y), Buffer.from(all.get(id)))) throw new Error(`読み戻しが違う：${z}/${x}/${y}`); }
+back.close();
+const faces = [...prevIdx.faces.filter(f => f.face !== FACE), { face: FACE, file, tiles: R.tiles, bytes: R.bytes }].sort((a, b) => a.face - b.face);
+const idx = { ...prevIdx, made: new Date().toISOString(), lat: hpxLatMode(), ellipsoid: hpxEllipsoid(), attribution: attribution || undefined, notes: [prevIdx.notes, opt("notes")].filter(Boolean).join(" | ") || undefined,
+	cover: { order: P, cells: [...new Set([...prevIdx.cover.cells, ...touched])].sort((a, b) => a - b) }, faces, tiles: faces.reduce((s, f) => s + f.tiles, 0), bytes: faces.reduce((s, f) => s + f.bytes, 0) };
+fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify(idx) + "\n");
+for (const s of [".spool", ".json", ".conv.pmtiles"]) fs.rmSync(path.join(OUT, "part" + s), { force: true });
+for (const n of touched) { const c = cellOf(P, n); fs.writeFileSync(path.join(OUT, `${c.ix}-${c.iy}.mlt`), all.get(zxyToTileId(P, c.ix, c.iy))); }
+console.log(`面 ${FACE}：触った升 ${touched.length}・束 ${R.tiles} 枚・${(R.bytes / 1e6).toFixed(2)} MB`);

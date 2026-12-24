@@ -9,6 +9,7 @@
 //   WebGPU の無い器は頁全体をエラー（pointcloud-page.ts・本人裁定「頁全体をエラーで大丈夫」）。
 // 見せ方＝粗さ（detail）・色・不透明度、高さ＝足し込み（錨の高さ＝読み直さずに効く）と「地形に合わせる」（地面の点と描いている地形の差の中央値）。
 import { tr, getLang, LANGUAGES } from "@ortho-earth/globe/i18n.js";
+import { addSurfels } from "@ortho-earth/splat/surfel-tiles";
 import { splatPlugin, cloudToSpz, spzPlacement, cloudTo3DTiles, zipStore, type SplatHandle, type SplatOptions, type CloudData, type CloudColor } from "@ortho-earth/splat";
 import { toPlane, toLonLat, sheetBox, sheetAt, sheetRing } from "./pointcloud-sheets.ts";
 import { openPcCache, type PcCache } from "./pc-cache.ts";
@@ -17,7 +18,7 @@ import { pack, unpack, cacheKey } from "./pc-pack.ts";
 import { dumpToPly } from "./pc-ply.ts";   // Unity 向けの PLY（錨からの m・glTF の向き）
 import { dumpToLas } from "./pc-las.ts";   // Unreal 向けの LAS（錨からの m・(E, N, U)・錨は VLR）
 import { CLASS_GROUPS, classKeep, filterClasses, neighborCodes, edgeMargin, edgePoints, withGhosts, type SheetPoints, type EdgePoints } from "./pc-sheet.ts";
-import type { GlobeMap, PointCloudDump, LayerMouseEvent, GeoJSONFeature, Bbox, Tiles3DHandle } from "@ortho-earth/globe";
+import type { GlobeMap, PointCloudDump, LayerMouseEvent, GeoJSONFeature, Bbox } from "@ortho-earth/globe";
 
 const t = tr();
 const S3 = "https://virtual-shizuoka.s3.ap-northeast-1.amazonaws.com/";
@@ -40,11 +41,12 @@ const KIND: Record<string, string> = { LP: "Airborne laser", ALB: "Airborne bath
 const PART: Record<string, string> = { Original: "Original data", Ground: "Ground data" };
 // 静岡市の広域表示（2026-11-17・本人「低ズームは平面の画像と標高まで落とす」）＝前もって作って Hugging Face に置いた 3 つ（図郭をクリックしなくても市全域が出る）
 //   オルソ＝県の 2021/LP/Ortho（0.2 m）→ WebP の PMTiles（z8〜18）・標高＝県の 2021/LP/Grid（0.5 m の地面の標高）→ 地理院形式の PNG の PMTiles（z8〜17・範囲の外は無効値＝既定の地形）
-//   splat＝COPC にした図郭から作った Gaussian splat の 3D Tiles（区画 8 m → 四分 4 m → 図郭 1 m・KHR_gaussian_splatting＋SPZ）。それより寄った所は図郭をクリックして点群から
+//   splat＝COPC にした図郭から作った Gaussian splat（区画 8 m → 四分 4 m → 図郭 1 m）を EqualTiles の kind "surfels" の束にした物（2026-12-24・Kenji「pointcloudをequalTilesに変えてから」・
+//   sdk/splat/scripts/gs-to-equaltiles.mjs・Norder 10〜15・細かい段は Norder 10 の升ごとのファイル）。読み手＝@ortho-earth/splat/surfel-tiles。それより寄った所は図郭をクリックして点群から
 const WIDE = {
 	ortho: `${HF_BASE}raster/shizuoka-city-2021-ortho.pmtiles`,
 	dem: `${HF_BASE}raster/shizuoka-city-2021-dem.pmtiles`,
-	gs: `${HF_BASE}gs/2021-LP-Original/tileset.json`,
+	surfels: `${HF_BASE}equaltiles/2021-LP-Original/`,
 	bounds: [138.158, 34.897, 138.637, 35.331] as [number, number, number, number],
 };
 // COG の試し（2026-11-24・共通化 段 1）＝?wide=cog で、静岡駅まわり（ND77・ND87）のオルソ 0.2 m と標高 0.5 m（float）を元の座標系（平面直角 VIII 系）の COG から
@@ -56,20 +58,10 @@ const WIDE_COG = /[?&]wide=cog\b/.test(location.search) ? {
 /** 広域の splat を出すズーム（2026-11-18・本人「z に対する LOD・低い倍率では GS は要らない」）＝これより引いた所はオルソと標高だけ（splat の tileset を伏せる＝読まない・持っていた物は手放す）。
  *  z14＝約 4 m/px（静岡の緯度・MapLibre の z）＝区画の 8 m の段が 2 px・四分の 4 m の段が 1 px になる所。市全域（区画 161）を z11 で全部読むと区画の 8 m の段だけで約 1 GB */
 const GS_MIN_Z = 14;
-/** 寄った後の傾けた視点の奥＝区画の誤差（geometricError 128）が画面で minSSE px に満たない区画は読まない（engine の minSSE）＝16 px は真上からの z13 に当たる遠さ＝視野の中心の約 2 倍より遠い区画は出さない */
-/** 広域の splat の細かさ（2026-11-20・本人「M5 ならいいけど、普通機で表示が重い」）。
- *  tileset の誤差＝区画 128（8 m の段）・四分 64（4 m の段）・図郭 0（1 m の段）＝誤差はセルの 16 倍。maxSSE が 16 だと「4 m のセルが 1 px」で 1 m の段へ降りる＝
- *  1 m のセルが 0.25 px の所から 1 m の段を読む（静岡の緯度で z15 から・画面いっぱいに 1 m の glb が数百枚・数 GB）。1 m の段は 4 m の段の約 19 倍の量。
- *  maxSSE を倍にすると 1 m の段を読む距離が半分＝面積で 1/4。32＝1 m のセルが 0.5 CSS px（Retina で 1 device px）から＝見た目はほぼ同じ・48＝0.75 CSS px から（面積で fine の 1/9）。
+/** 広域の splat の細かさ（2026-11-20・本人「M5 ならいいけど、普通機で表示が重い」）。2026-12-24 に円盤の束（EqualTiles の段）に替えた＝細かさはタイルを 1 段細かくする画面の大きさ（finePx）。
  *  自動＝低メモリ・非力（内蔵 GPU・4 コア以下・スマホ）は軽い、12 コア以上は細かい、他は標準。?gsq=light|standard|fine と案内板の選択で上書き（選択は端末に覚える） */
-// 予算（2026-11-20・本人「スプラットの読み込みが終わりません」z18.6・傾き 75°）：エンジンは splat を GPU の量（1 個 64 byte）で数える。四分（4 m）1 つが
-//   1 m の段の 24 枚前後（約 700 MB）に入れ替わる＝既定の予算（512＋512 MB）では寄った所で 1 m に届かず、粗い段と行き来した。細かさごとに予算を持たせる
-const MB = 1024 * 1024;
-const GS_QUALITY = {
-	light: { maxSSE: 48, minSSE: 24, cacheBytes: 512 * MB, maximumCacheOverflowBytes: 512 * MB },
-	standard: { maxSSE: 32, minSSE: 16, cacheBytes: 1024 * MB, maximumCacheOverflowBytes: 1024 * MB },
-	fine: { maxSSE: 16, minSSE: 16, cacheBytes: 2048 * MB, maximumCacheOverflowBytes: 1024 * MB },
-} as const;
+// 円盤の束（surfels）の細かさ＝画面でこの px より大きく写るタイルを 1 段細かく（Norder の 1 段＝辺の長さ半分）
+const GS_QUALITY = { light: { finePx: 768 }, standard: { finePx: 512 }, fine: { finePx: 320 } } as const;
 type GsQuality = keyof typeof GS_QUALITY;
 const isGsq = (v: unknown): v is GsQuality => typeof v === "string" && v in GS_QUALITY;
 /** 端末の格（エンジンの boot/tier.ts の classifyTier と同じ目＝写し）：内蔵 GPU（Intel の Arc 以外・AMD の APU・ソフトウェア）・4 コア以下・スマホ／タブレット＝非力 */
@@ -256,7 +248,8 @@ export async function mountPointcloud(map: GlobeMap, side: HTMLElement) {
 			else if (bldWas) map.setLayoutProperty(AUTO_BLD, "visibility", "visible");
 		}
 	};
-	let wideOn = false, wideGs: Tiles3DHandle | null = null, gsShown = false, wideAdding: Promise<void> | null = null, wideSeq = 0;
+	type Surfels = Awaited<ReturnType<typeof addSurfels>>;
+	let wideOn = false, wideGs: Surfels | null = null, gsShown = false, wideAdding: Promise<void> | null = null, wideSeq = 0, gsLoading = 0;
 	const gsWanted = () => wideOn && map.getZoom() >= GS_MIN_Z;
 	// 細かさ＝?gsq= › 端末に覚えた選択 › 自動
 	const gsqAuto = autoGsQuality(LOW), gsqUrl = new URLSearchParams(location.search).get("gsq");
@@ -270,7 +263,7 @@ export async function mountPointcloud(map: GlobeMap, side: HTMLElement) {
 	gsqSel.onchange = () => {
 		gsqPick = isGsq(gsqSel.value) ? gsqSel.value : "auto";
 		try { if (gsqPick === "auto") localStorage.removeItem(GSQ_KEY); else localStorage.setItem(GSQ_KEY, gsqPick); } catch { /* 覚えられない器 */ }
-		wideGs?.setOptions({ ...GS_QUALITY[gsq()] });
+		if (wideGs) { wideSeq++; wideGs.remove(); wideGs = null; gsShown = false; wideAdding = null; syncGs(); }   // 細かさは足す時に決まる＝足し直す
 	};
 	console.info(`[pointcloud] splat detail: ${gsq()} (auto ${gsqAuto})`);
 	const syncGs = () => {
@@ -279,7 +272,7 @@ export async function mountPointcloud(map: GlobeMap, side: HTMLElement) {
 		if (wideGs) { if (want !== gsShown) { gsShown = want; wideGs.setVisible(want); syncMesh(); } return; }   // 変わった時だけ（setVisible は手放しの時計を毎回かけ直す）
 		if (!want || wideAdding) return;
 		const my = wideSeq;
-		wideAdding = map.add3DTiles(WIDE.gs, { id: "pc-wide-gs", fit: false, ...GS_QUALITY[gsq()], splat: {}, attribution: WIDE_ATTR }).then(h => {
+		wideAdding = addSurfels(map, WIDE.surfels, { ...GS_QUALITY[gsq()], onChange: s => { if (my === wideSeq) gsLoading = s.loading; } }).then(h => {
 			if (my !== wideSeq) { h.remove(); return; }
 			wideGs = h; gsShown = gsWanted(); h.setVisible(gsShown); syncMesh();
 		}, e => console.warn("[pointcloud] wide splats", e)).finally(() => { if (my === wideSeq) wideAdding = null; });
@@ -311,9 +304,9 @@ export async function mountPointcloud(map: GlobeMap, side: HTMLElement) {
 	const loadingEl = mapEl.querySelector<HTMLElement>("#pc-loading")!;
 	const loadingTick = () => {
 		const sheetBusy = [...items.values()].some(it => !it.h);
-		const gsBusy = !!(wideGs && gsShown && !wideGs.stats.complete) || (gsWanted() && !wideGs);   // inflight は全 tileset の合計（伏せた PLATEAU も数える）＝見ない（印が消えなかった）
+		const gsBusy = !!(wideGs && gsShown && gsLoading > 0) || (gsWanted() && !wideGs);
 		const mapBusy = !map.areTilesLoaded();
-		const msg = sheetBusy ? t("Reading the point cloud…") : gsBusy ? (wideGs?.stats.inflight ? tf(t("Loading splats… ($1 tiles in flight)"), fmtN(wideGs.stats.inflight)) : t("Loading splats…")) : mapBusy ? t("Loading the map…") : "";
+		const msg = sheetBusy ? t("Reading the point cloud…") : gsBusy ? (wideGs && gsLoading ? tf(t("Loading splats… ($1 tiles in flight)"), fmtN(gsLoading)) : t("Loading splats…")) : mapBusy ? t("Loading the map…") : "";
 		loadingEl.hidden = !msg; if (loadingEl.lastElementChild!.textContent !== msg) loadingEl.lastElementChild!.textContent = msg;
 		const side2 = $("#pc-wide-load"), wmsg = wideOn && !sheetBusy ? msg : "";
 		side2.hidden = !wmsg; if (side2.lastElementChild!.textContent !== wmsg) side2.lastElementChild!.textContent = wmsg;
@@ -596,5 +589,5 @@ export async function mountPointcloud(map: GlobeMap, side: HTMLElement) {
 		if (b) chooseBlock(code.slice(0, 4));
 		for (const k of qs) openSheet({ key: k, size: 0 }, true);
 	}   // 無ければ広域表示だけ（視点は頁の既定 DEFAULT_VIEW か共有 URL の hash）
-	return { open: toggle, openSheet, chooseSet, chooseBlock, cache, items, get idle() { return queue; }, get handle() { return cur(); }, get wide() { return wideGs; } };   // wide＝広域 splat の手綱（検分用：window.__pointcloud.wide.stats）
+	return { open: toggle, openSheet, chooseSet, chooseBlock, cache, items, get idle() { return queue; }, get handle() { return cur(); }, get wide() { return wideGs; } };   // wide＝広域の円盤の束の手綱（検分用：window.__pointcloud.wide.entries）
 }

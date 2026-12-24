@@ -41,6 +41,8 @@ export const OSM_MINZOOM = 5.5;
 /** この z から建物を出す。建物は Norder 12 だけにあり、道は Norder 11 で出そろう＝これより引いた視点では Norder 12 を読まない（軽い）。
  *  以前はタイルの物差しどおり、真上から z14.2（建物だけのタイルを 56〜68 枚取り足す）・傾けると z13.2 から立っていた。14.8＝東京で真上から Norder 12 が選ばれ始める z（27〜30 枚）（M1 で重い・本人 2026-11-30）。?bld=<z> で差し替え */
 export const BUILDINGS_MINZOOM = 16;   // 15 → 16（Kenji 2026-12-05 実機で ?bld=16&bldr=5&bldh=16,17 が「いい塩梅」）。前の注： 14.8 → 15（Kenji 2026-12-05「建物の表示を始めるのは z=16〜17 ぐらいから」「15〜16 は、フットプリントだけ表示した方がいい」）
+/** 立体の道（橋のメッシュ・?lod2= の束の roadCover）を描き始める視点の z。手前では下の道の線をふつうの道の色で描く（2026-12-23・引くと橋の区間だけ細い灰色で、国道が途切れて見えた） */
+export const ROAD_MESH_MINZOOM = 16;
 /** 建物を立てる [z0, z1]（globe の equalTiles.buildingsHeightZoom）：高さで判断して建てる（Kenji 2026-12-05「16〜17 で伸びるより建物の高さで判断して建てる方がいい」）＝
  *  z0 では 150 m より高い建物だけ立ち、寄るほど下限が下がって z1 で全部立つ（z16 で約 38 m）。低い建物は足形だけ。?bldh=<z0>,<z1> で差し替え */
 export const BUILDINGS_HEIGHT_ZOOM: [number, number] = [16, 17];   // [15, 17] → [16, 17]（同上）
@@ -151,6 +153,10 @@ function placeLayer(id: string, kinds: string[], size: unknown, color: string, m
 		paint: { "text-color": color, "text-halo-color": C.halo, "text-halo-width": 1.4 } };
 }
 
+/** 地上の道の線の層のすぐ後に、立体の道の下の線（層 roads2d）の写しを置く＝ROAD_MESH_MINZOOM より引いた視点だけ同じ色・太さで描く */
+const withCovered = (ls: Layer[]): Layer[] => ls.flatMap(L => L.type !== "line" || L["source-layer"] !== "roads" || L.id.endsWith("-tunnel") ? [L]
+	: [L, { ...L, id: L.id + "-covered", "source-layer": "roads2d", metadata: { ...(L.metadata as Record<string, unknown>), "ortho:viewMaxzoom": ROAD_MESH_MINZOOM } }]);
+
 export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; schema: Record<string, unknown> } {
 	NAMES = names;
 	const layers: Layer[] = [
@@ -196,5 +202,5 @@ export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; s
 	];
 	// 建物の押し出し（傾けた時に立つ）。焼いた建物は高さを持たない＝一律
 	// 建物の高さ：タイルに height（m・OSM の height／階数 × 3 m）が在ればそれ・無い建物は 10 m。min_height＝浮いている部分の下端
-	return { layers, schema: { buildings: { layer: "buildings", defaultHeight: 10, heightKey: "height", minHeightKey: "min_height", groundKey: "ground" } } };
+	return { layers: withCovered(layers), schema: { buildings: { layer: "buildings", defaultHeight: 10, heightKey: "height", minHeightKey: "min_height", groundKey: "ground" } } };
 }

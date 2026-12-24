@@ -7,7 +7,8 @@
 	"main": "src/index.ts",
 	"exports": {
 		".": "./src/index.ts",
-		"./surfel-block": "./src/surfel-block.ts"
+		"./surfel-block": "./src/surfel-block.ts",
+		"./surfel-tiles": "./src/surfel-tiles.ts"
 	},
 	"sideEffects": false,
 	"scripts": {
@@ -17,7 +18,13 @@
 		"test": "node tests/t-surfel.mjs && node tests/t-splat.mjs && node tests/t-cloud.mjs && node tests/t-las2splat.mjs"
 	},
 	"peerDependencies": {
-		"@ortho-earth/globe": "^2.0.2"
+		"@ortho-earth/globe": "^2.0.2",
+		"@ortho-earth/core": "*",
+		"pmtiles": "*"
+	},
+	"peerDependenciesMeta": {
+		"@ortho-earth/core": { "optional": true },
+		"pmtiles": { "optional": true }
 	},
 	"keywords": ["gaussian-splatting", "3dgs", "splat", "ply", "spz", "ksplat", "sog", "webgpu", "globe", "ortho-earth"],
 	"repository": { "type": "git", "url": "git+https://github.com/kenjiyoshidahome2026-bit/ortho-earth.git", "directory": "sdk/splat" },

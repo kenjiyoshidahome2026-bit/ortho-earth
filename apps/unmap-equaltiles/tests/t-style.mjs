@@ -1,13 +1,17 @@
 // EqualTiles の style：焼いた層だけを読む・破線なし・下地の style がエンジンの読み替えで落ちない
 import { splitMapLibreStyle, validateMLStyle } from "../../../packages/ortho-core/src/mlstyle.ts";
-import { equalTilesStyle, backdropStyle, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, MINOR_VIEW_ZOOM, BUILDINGS_MINZOOM, FINE_ROAD_VIEW_ZOOM, tiltCapAt } from "../style.ts";
+import { equalTilesStyle, backdropStyle, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, MINOR_VIEW_ZOOM, BUILDINGS_MINZOOM, FINE_ROAD_VIEW_ZOOM, ROAD_MESH_MINZOOM, tiltCapAt } from "../style.ts";
 import { buildTileDrawList } from "../../../packages/ortho-core/src/build.ts";
 import { reliefRamp, reliefAt } from "../../../packages/globe/src/colorrelief.ts";
 let fail = 0;
 const ok = (name, cond, note = "") => { if (!cond) fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${note ? "  " + note : ""}`); };
 const st = equalTilesStyle(), ids = st.layers.map(L => L.id);
 ok("層の id は一意", new Set(ids).size === ids.length);
-ok("読む層は焼いた 6 つだけ（主の束 4・追加の束 2）・線の名前は本体の写し roads@base／water@base も可（2026-12-12）", st.layers.every(L => ["earth", "landuse", "water", "roads", "buildings", "places", "roads@base", "water@base"].includes(L["source-layer"])));
+ok("読む層は焼いた 6 つだけ（主の束 4・追加の束 2）・線の名前は本体の写し roads@base／water@base も可（2026-12-12）", st.layers.every(L => ["earth", "landuse", "water", "roads", "buildings", "places", "roads@base", "water@base", "roads2d"].includes(L["source-layer"])));
+ok("立体の道の下の線（roads2d）：地上の道の線の層ごとに、すぐ後ろに同じ絵の写し・視点の z16 から描かない・トンネルと名前には無い", st.layers.every((L, i) => {
+	const want = L.type === "line" && L["source-layer"] === "roads" && !L.id.endsWith("-tunnel"), N = st.layers[i + 1], has = N?.id === L.id + "-covered";
+	return want === has && (!has || (N["source-layer"] === "roads2d" && N.metadata["ortho:viewMaxzoom"] === ROAD_MESH_MINZOOM && N.paint === L.paint && N.filter === L.filter));
+}));
 ok("緑は陸のすぐ上・水と道の下", st.layers.findIndex(L => L["source-layer"] === "landuse") === 1 && st.layers.findLastIndex(L => L["source-layer"] === "landuse") < st.layers.findIndex(L => L.id === "water"));
 ok("地名は最後（大きい町ほど後＝上）", st.layers.at(-1).id === "place-city" && st.layers.filter(L => L["source-layer"] === "places").every(L => L.type === "symbol" && !L.layout["symbol-placement"]));
 ok("市町村の名前は同じ名前を間引く（地理院の注記は 1 つの市町村に 2〜3 点）・町丁目と駅は間引かない", ["place-city", "place-town", "place-village"].every(id => st.layers.find(L => L.id === id).layout["symbol-spacing"] >= 1000) && ["place-neighbourhood", "station-name"].every(id => st.layers.find(L => L.id === id).layout["symbol-spacing"] == null));

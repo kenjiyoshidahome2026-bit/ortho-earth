@@ -20,6 +20,8 @@ const cover = { r: 7, lines: [[ll(-50, 0), ll(0, 0), ll(50, 0)]] };
 	ok(Q !== L && P.length === 2 && Q.features[0].props.a === 1, "沿う線は真ん中が抜けて 2 本に（属性は残る）");
 	ok(Math.abs(P[0].at(-1)[0] + 56) < 4 && Math.abs(P[1][0][0] - 56) < 4 && Math.abs(P[0][0][0] + 150) < 1 && Math.abs(P[1].at(-1)[0] - 150) < 1, `切れ目＝中心線の端（${P[0].at(-1)[0].toFixed(1)}・${P[1][0][0].toFixed(1)} m）・外の端は元のまま`);
 	ok(Q.features.slice(1).every((f, i) => f === L.features[i + 1]), "横切る道・トンネル・20 m 離れた並行の道はそのまま");
+	const cv = []; cutCoveredRoads(L, O, npix, cover, cv); const V = cv.length === 1 ? parts(cv[0]) : [];
+	ok(V.length === 1 && cv[0].props.a === 1 && Math.abs(V[0][0][0] - P[0].at(-1)[0]) < 0.1 && Math.abs(V[0].at(-1)[0] - P[1][0][0]) < 0.1, "切り取った区間は別に残り、両端が残した線の切れ目と合う");
 	const far = layer(line([[300, 300], [400, 300]])); ok(cutCoveredRoads(far, O, npix, cover) === far, "関係の無い層は同じ物を返す");
 	ok(cutCoveredRoads(layer(line([[-40, 0], [40, 1]])), O, npix, cover).features.length === 0, "全部が下なら地物ごと無くなる");
 }
@@ -35,6 +37,7 @@ const cover = { r: 7, lines: [[ll(-50, 0), ll(0, 0), ll(50, 0)]] };
 	const t = await combineHpxVtSources(base, br).tile(O, npix), t2 = await combineHpxVtSources(base, br).tile(O, npix, null, new Set(["roads"])), t3 = await combineHpxVtSources(base, br).tile(10, Math.floor(npix / 16));
 	ok(t.roads.features.length === 0 && t["roads@base"].features.length === 1, "重ね：線は消え、名前の写し（roads@base）は残る");
 	ok(t2.roads.features.length === 0, "橋の層を頼まない読み（道だけ）でも消える");
+	ok(t.roads2d?.features.length === 1 && t2.roads2d?.features.length === 1 && !t3.roads2d, "切り取った線は層 roads2d に入る（粗い段には無い）");
 	ok(t3.roads.features.length === 1, "粗い段（橋を描かない遠景）では消さない");
 }
 {
@@ -49,5 +52,6 @@ const cover = { r: 7, lines: [[ll(-50, 0), ll(0, 0), ll(50, 0)]] };
 	const sh = l => buildBuildings({ layers: { [l]: layer(mesh) }, z: 15, x: 0, y: 0 }, [0, 0], { buildings: { layer: "buildings" } }).shade[0], a = sh("roads3d");
 	ok(a >= 3 && a < 4 && Math.abs(a - 1 - sh("bridges3d")) < 1e-6 && meshShade(1, 1) < 3, "立体の道の頂点は 3 以上 4 未満の印（建物・PLATEAU の橋梁は 3 未満のまま）");
 	ok(/let stand = a_shade >= 3\.0 && a_shade < 4\.0;/.test(BUILDING_WGSL) && /1\.0, stand( \|\| tree)?\)/.test(BUILDING_WGSL), "シェーダは印の頂点を平らにしない");
+	ok(/if \(stand && F\.fineP\.z < 0\.0\) \{ bk = 0\.0; \}/.test(BUILDING_WGSL) && /let thr = abs\(F\.fineP\.z\)/.test(BUILDING_WGSL), "引いた視点（下限が負）では印の頂点だけ描かない");
 }
 if (fails) { console.error(fails + " FAIL"); process.exit(1); }

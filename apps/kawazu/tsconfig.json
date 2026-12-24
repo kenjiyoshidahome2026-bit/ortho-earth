@@ -1,4 +1,4 @@
 {
 	"extends": "../../tsconfig.app.json",
-	"include": ["main.ts", "surfel-tiles.ts", "surfel-worker.ts", "env.d.ts"]
+	"include": ["main.ts", "env.d.ts"]
 }
