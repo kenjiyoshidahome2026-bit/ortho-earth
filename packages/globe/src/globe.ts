@@ -2,7 +2,7 @@
 // 意匠：quiet-mono（トークン→部品）→ app固有 の順を 1 枚に焼いた素の CSS（scripts/build-css.mjs・scss を変えたら npm run build:css）＝利用者に sass が要らない
 import "./globe.css";
 import { selCss, tiltLod } from "@ortho-earth/core/healpix-cover";   // タイルの分割を CSS px で数える（MapLibre と同じ・既定。?selcss=0＝従来）
-import { evalExpr, truthy, KNOWN_OPS, parseRGBA, isColor, cameraState, project, projectCss, unproject, buildGeoJSONOverlay, createFlight, shortBearingOf, parseViewHash, buildViewHash, wrapLon, createInput, WORLD_PX, primeVerticalRadius, setEllipsoid, ellipsoidOn, worldRadiusM, betaToLonLat, rebaseCenterAlt } from "@ortho-earth/core";
+import { evalExpr, truthy, KNOWN_OPS, parseRGBA, isColor, cameraState, project, projectCss, unproject, buildGeoJSONOverlay, createFlight, shortBearingOf, parseViewHash, buildViewHash, wrapLon, createInput, WORLD_PX, primeVerticalRadius, setEllipsoid, ellipsoidOn, worldRadiusM, betaToLonLat, rebaseCenterAlt, lonlatTo3D, ellNormal3D } from "@ortho-earth/core";
 import { createGeopbf, geopbf, geopbfCached, geopbfCachePrune } from "geopbf";
 import { marchRay } from "./raymarch.ts";
 import { normLight, lightPayload, LIGHT_TYPES } from "./light.ts";
@@ -1723,6 +1723,9 @@ const HOLD_CLEAR_M = 30;   // "hold" の目が地面に近づける下限［m］
 //   基準が地面の 38 m→69〜81 m に残り、以後は傾けるたびに 1.7〜2.2 倍縮んだ）。余裕が戻れば下げ、真上に戻れば全部戻す。基準を外から付け直したら 0
 let holdPush = 0;
 const HOLD_BACK_M = 5;   // 下げる時の余白［m］（押し上げと下げの行き来を止める）
+// 視線の途中も見る（2026-12-24 Kenji「マッターホルンの件は続けましょう」：目の真下だけ 30 m 空けても、急斜面の z18 以上・75° では目と注視点の間の山肌が画面を埋めた）。
+//   目→注視点の線分の t＝HOLD_SIGHT_T の点で、余裕が HOLD_CLEAR_M×(1−t)（注視点へ向けて細る円錐）を切れば、その足りない分も押し上げる
+const HOLD_SIGHT_T = [0.2, 0.4, 0.6, 0.8];
 function updateUnderground(force = false) {   // ~16Hz サンプラ（onMove から）：eye直下の地表との高低差→オーバーレイ不透明度。force＝スロットル無視（起動/settle/到着）
 	if (ugBusy && force) ugAgain = true;
 	if ((!getHeight && !demMain) || ugBusy || (!force && performance.now() - ugT < 60)) return;
@@ -1744,7 +1747,18 @@ function updateUnderground(force = false) {   // ~16Hz サンプラ（onMove か
 	const UG_TIMEOUT = Symbol("ug-timeout");
 	// 外来の DEM（setTerrain・Cesium の地形）がある地図は描いている地形と同じ出どころ（heightAt＝外来が先）と誇張で測る。旧＝既定の DTM だけ＝
 	// グランドキャニオンの谷の中・エベレストの際の目（Cesium の公式例 high-dynamic-range ほか）が既定の DTM の山に埋まった扱いで全面灰色（2026-10-29）
-	const ground = demMain ? heightAt(lon, lat).then(h => h * TERR_EXAG) : Promise.resolve(getHeight!(lon, lat, cam.zoom, { wait: true }));
+	const groundAt = (x: number, y: number): Promise<number> => demMain ? heightAt(x, y).then(h => h * TERR_EXAG) : Promise.resolve(getHeight!(x, y, cam.zoom, { wait: true }) as number);
+	const ground = groundAt(lon, lat);
+	// 視線の途中の点（"hold" で傾けている時だけ）：β空間の目と注視点（注視点＝β単位球の点＋測地法線の β像 × 高さ）を結ぶ
+	const sight: { t: number; alt: number; h: Promise<number> }[] = [];
+	if (centerElevMode === "hold" && ugPf > 0 && centerElevFixed != null) {
+		const [cx, cy] = cam.center, Tb = lonlatTo3D(cx, cy), m = ellNormal3D(cx, cy), k = alt0 / EARTH_M, E = st.eye;
+		const T = [Tb[0] + m[0] * k, Tb[1] + m[1] * k, Tb[2] + m[2] * k];
+		for (const t of HOLD_SIGHT_T) {
+			const P = [E[0] + (T[0] - E[0]) * t, E[1] + (T[1] - E[1]) * t, E[2] + (T[2] - E[2]) * t], [px, py] = betaToLonLat(P);
+			sight.push({ t, alt: (Math.hypot(P[0], P[1], P[2]) - 1) * EARTH_M, h: groundAt(px, py) });
+		}
+	}
 	Promise.race([ground, new Promise(r => setTimeout(r, UG_WAIT_MS, UG_TIMEOUT))])
 		.then(h => {
 			if (h === UG_TIMEOUT) { free(); return; }   // ローダ無応答＝今の不透明度を据え置き（次の契機で再挑戦）
@@ -1758,13 +1772,29 @@ function updateUnderground(force = false) {   // ~16Hz サンプラ（onMove か
 			// 足りない分だけ止めた基準を押し上げる（注視点が上がる＝目も同じだけ上がる）。上げるだけで下げない＝普段のパン・ズームでは目は上下しない
 			if (centerElevMode === "hold" && ugPf > 0 && centerElevFixed != null) {
 				// 注視点が基準 × dispPf へ付け替わった後の目で測る（2026-12-24：真上〈注視点 0 m〉から一気に傾けると、0 m の注視点のままの目を測って「潜りかけ」と取り違え、要らない 30 m 余りを押し上げていた）
-				const dh = d + (centerElevFixed * ugPf - alt0);
-				if (dh < HOLD_CLEAR_M) {
-					const up = (HOLD_CLEAR_M - dh) / ugPf; centerElevFixed += up; holdPush += up; syncCenterAlt();   // 上げた目で測り直す（syncCenterAlt の updateUnderground＝ugAgain）
-					return done(0, HOLD_CLEAR_M);
-				}
-				if (holdPush > 0 && dh > HOLD_CLEAR_M + HOLD_BACK_M) {   // 余裕が戻った（引いた・傾きを戻した）＝押し上げた分を下げて元の基準へ近づける
-					const back = Math.min(holdPush, (dh - HOLD_CLEAR_M - HOLD_BACK_M) / ugPf); centerElevFixed -= back; holdPush -= back; syncCenterAlt();
+				const shift = centerElevFixed * ugPf - alt0, dEye = d + shift;
+				// 押し上げ・下げ（dh＝HOLD_CLEAR_M に対する一番苦しい所の余裕［m］）。下げ・余裕ありは地中の覆いの判定へ進む（戻り値 false）
+				const adjust = (dh: number): boolean => {
+					if (centerElevFixed == null) return false;
+					if (dh < HOLD_CLEAR_M) {
+						const up = (HOLD_CLEAR_M - dh) / ugPf; centerElevFixed += up; holdPush += up; syncCenterAlt();   // 上げた目で測り直す（syncCenterAlt の updateUnderground＝ugAgain）
+						return true;
+					}
+					if (holdPush > 0 && dh > HOLD_CLEAR_M + HOLD_BACK_M) {   // 余裕が戻った（引いた・傾きを戻した・斜面から離れた）＝押し上げた分を下げて元の基準へ近づける
+						const back = Math.min(holdPush, (dh - HOLD_CLEAR_M - HOLD_BACK_M) / ugPf); centerElevFixed -= back; holdPush -= back; syncCenterAlt();
+					}
+					return false;
+				};
+				if (!sight.length) { if (adjust(dEye)) return done(0, HOLD_CLEAR_M); }
+				else {
+					// 視線の途中：その点の余裕から円錐の分（HOLD_CLEAR_M×(1−t)）を引いた余り（slack）を、目の真下と同じ物差しへ直して一番小さい所を取る
+					return void Promise.race([Promise.all(sight.map(q => q.h)), new Promise(r => setTimeout(r, UG_WAIT_MS, UG_TIMEOUT))]).then(hs => {
+						let dh = dEye;
+						if (Array.isArray(hs)) for (let i = 0; i < sight.length; i++) { const q = sight[i]; dh = Math.min(dh, HOLD_CLEAR_M + q.alt + shift - (+hs[i] || 0) * ugPf - HOLD_CLEAR_M * (1 - q.t)); }
+						if (adjust(dh)) return done(0, HOLD_CLEAR_M);
+						const x = Math.max(0, Math.min(1, (UG_FADE_TOP_M - d) / (UG_FADE_TOP_M - UG_FADE_FULL_M)));
+						done(x * x * (3 - 2 * x), d);
+					}, () => done(0, d));
 				}
 			}
 			const x = Math.max(0, Math.min(1, (UG_FADE_TOP_M - d) / (UG_FADE_TOP_M - UG_FADE_FULL_M)));
