@@ -1,0 +1,58 @@
+{
+ "tamachi-before": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=https%3A%2F%2Ftiles.equaltiles.org%2Ftokyo-trees%2F#18.5/35.6420/139.7445/0t/0r",
+  "logs": []
+ },
+ "tamachi-after": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub-trees%2Ftmp-measure%2Ftokyo-trees%2Ft23r%2F#18.5/35.6420/139.7445/0t/0r",
+  "logs": []
+ },
+ "tamachi-p50-before": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=https%3A%2F%2Ftiles.equaltiles.org%2Ftokyo-trees%2F#18.5/35.6420/139.7445/50t/300r",
+  "logs": []
+ },
+ "tamachi-p50-after": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub-trees%2Ftmp-measure%2Ftokyo-trees%2Ft23r%2F#18.5/35.6420/139.7445/50t/300r",
+  "logs": []
+ },
+ "ryogoku-before": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=https%3A%2F%2Ftiles.equaltiles.org%2Ftokyo-trees%2F#18.5/35.6968/139.7960/0t/0r",
+  "logs": []
+ },
+ "ryogoku-after": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub-trees%2Ftmp-measure%2Ftokyo-trees%2Ft23r%2F#18.5/35.6968/139.7960/0t/0r",
+  "logs": []
+ },
+ "ryogoku-p50-before": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=https%3A%2F%2Ftiles.equaltiles.org%2Ftokyo-trees%2F#18.5/35.6968/139.7960/50t/0r",
+  "logs": []
+ },
+ "ryogoku-p50-after": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub-trees%2Ftmp-measure%2Ftokyo-trees%2Ft23r%2F#18.5/35.6968/139.7960/50t/0r",
+  "logs": []
+ },
+ "okubo-before": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=https%3A%2F%2Ftiles.equaltiles.org%2Ftokyo-trees%2F#18.5/35.7040/139.7005/0t/0r",
+  "logs": []
+ },
+ "okubo-after": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub-trees%2Ftmp-measure%2Ftokyo-trees%2Ft23r%2F#18.5/35.7040/139.7005/0t/0r",
+  "logs": []
+ },
+ "okubo-p50-before": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=https%3A%2F%2Ftiles.equaltiles.org%2Ftokyo-trees%2F#18.5/35.7040/139.7005/50t/80r",
+  "logs": []
+ },
+ "okubo-p50-after": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub-trees%2Ftmp-measure%2Ftokyo-trees%2Ft23r%2F#18.5/35.7040/139.7005/50t/80r",
+  "logs": []
+ },
+ "omotesando-before": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=https%3A%2F%2Ftiles.equaltiles.org%2Ftokyo-trees%2F#18.3/35.6670/139.7090/55t/0r",
+  "logs": []
+ },
+ "omotesando-after": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&trees=osm&treetiles=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub-trees%2Ftmp-measure%2Ftokyo-trees%2Ft23r%2F#18.3/35.6670/139.7090/55t/0r",
+  "logs": []
+ }
+}
