@@ -16,7 +16,7 @@ import { lonLatToXYF, xyfToLonLat, hpxLatMode } from "../../../packages/ortho-co
 import { writePMTiles } from "../../../packages/geopbf/src/convert/pmtiles.ts";
 import { decodeSpz } from "../src/formats.ts";
 import { wrapFrame, encodeSurfels, FRAME_SURFELS, SURFEL_ENCODING } from "../src/surfel-block.ts";
-import { quatMat3, eig3, matQuat, packQuat } from "./lib/surfel-math.mjs";
+import { quatMat3, eig3, matQuat, packQuat, writeBig } from "./lib/surfel-math.mjs";
 
 const args = process.argv.slice(2), [TS, OUT] = args.filter(a => !a.startsWith("--")), opt = (k, d) => args.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const ATTR = opt("attribution"), LEVELS = new Map(opt("levels", "8:13,4:14,1:15,0.5:16").split(",").map(s => s.split(":").map(Number))), COARSE = +opt("coarse", 3), GRID = +opt("grid", 128), SHARD = +opt("shard", 9);
@@ -160,7 +160,7 @@ for (let o = minOrder; o <= maxOrder; o++) if (!ostat[o]) throw new Error(`Norde
 mkdirSync(OUT, { recursive: true }); const list = [];
 for (const [face, tiles] of [...faces].sort((a, b) => a[0] - b[0])) {
 	const pm = await writePMTiles(tiles, { name: `surfels face ${face}`, attribution: ATTR, healpix: { scheme: "healpix-face", face, z: "Norder", x: "ix", y: "iy", tileY: "up" } }, { tileCompression: "none", internalCompression: "gzip", tileType: 6, minZoom: minOrder, maxZoom: maxOrder, bounds, center: [...center, maxOrder] });
-	writeFileSync(join(OUT, `face${face}.pmtiles`), pm); list.push({ face, file: `face${face}.pmtiles`, tiles: tiles.length, bytes: pm.length });
+	writeBig(join(OUT, `face${face}.pmtiles`), pm); list.push({ face, file: `face${face}.pmtiles`, tiles: tiles.length, bytes: pm.length });
 }
 const sum = k => list.reduce((a, f) => a + f[k], 0);
 writeFileSync(join(OUT, "index.json"), JSON.stringify({ made, lat: "authalic", ellipsoid: "WGS84", source: opt("source", ATTR), attribution: ATTR, kind: "surfels", format: "mlt", encoding: SURFEL_ENCODING, minOrder, maxOrder, bounds, center, faces: list, tiles: sum("tiles"), bytes: sum("bytes") }, null, "\t") + "\n");

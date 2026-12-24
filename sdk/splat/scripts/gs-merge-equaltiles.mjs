@@ -10,7 +10,7 @@
 import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, fstatSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { hpxLatMode, xyfToLonLat, lonLatToXYF } from "../../../packages/ortho-core/src/healpix.ts";
-import { quatMat3, eig3, matQuat, packQuat } from "./lib/surfel-math.mjs";
+import { quatMat3, eig3, matQuat, packQuat, writeBig } from "./lib/surfel-math.mjs";
 import { writePMTiles } from "../../../packages/geopbf/src/convert/pmtiles.ts";
 import { surfelFrames, wrapFrame, decodeSurfels, encodeSurfels, surfelQuat, FRAME_SURFELS, SURFEL_ENCODING } from "../src/surfel-block.ts";
 
@@ -94,7 +94,7 @@ for (const [k, list] of [...groups].sort()) {
 	const items = list.map(t => { const d = data(t), s = (ostat[t.z] ??= { tiles: 0, bytes: 0 }); s.tiles++; s.bytes += d.length; return { z: t.z, x: t.x, y: t.y, data: d }; });
 	const zs = items.map(t => t.z), lo = Math.min(...zs), hi = Math.max(...zs);
 	const pm = await writePMTiles(items, { name: `surfels ${file}`, attribution: ATTR, healpix: { scheme: "healpix-face", face, z: "Norder", x: "ix", y: "iy", tileY: "up" } }, { tileCompression: "none", internalCompression: "gzip", tileType: 6, minZoom: lo, maxZoom: hi, bounds, center: [...center, maxOrder] });
-	writeFileSync(join(OUT, file), pm); const e = { face, file, tiles: items.length, bytes: pm.length };
+	writeBig(join(OUT, file), pm); const e = { face, file, tiles: items.length, bytes: pm.length };
 	if (part) parts.push({ ...e, ix, iy }); else faces.push(e);
 	console.log(file, items.length, `${(pm.length / 2 ** 20).toFixed(1)} MB`, `${((performance.now() - t0) / 1000).toFixed(0)} 秒`);
 }

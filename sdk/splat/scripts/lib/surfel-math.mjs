@@ -1,4 +1,7 @@
 // surfel の焼き器（gs-to-equaltiles.mjs・gs-merge-equaltiles.mjs）が共に使う 3×3 と四元数の小道具（2026-12-24）
+import { openSync, writeSync, closeSync } from "node:fs";
+/** 2 GiB を超えるバイト列も書く（writeFileSync は 2 GiB で投げる）＝1 GiB ずつ */
+export function writeBig(path, b) { const fd = openSync(path, "w"); for (let o = 0; o < b.length; o += 1 << 30) writeSync(fd, b, o, Math.min(1 << 30, b.length - o)); closeSync(fd); }
 export function quatMat3(x, y, z, w) {
 	return [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]];
 }
