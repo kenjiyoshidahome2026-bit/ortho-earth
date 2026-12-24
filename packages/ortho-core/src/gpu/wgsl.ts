@@ -1456,13 +1456,9 @@ struct BldOut {
 	let c = mix(bldBase(in) * (in.shade + select(-in.sun, in.sun, ff != BLD_BACK_IS_FRONT)), F.fogColor, in.fog);   // 裏から見えた面は光の分を裏返す（meshShade）
 	return vec4f(bldEdge(c, in, egW) * P.p0.w, P.p0.w);   // ×グローバルα（クロスフェード・通常1＝不変）
 }
-// 面の地の色：建物は P.p0（建物の色）・木（eg.w＜0）は種類ごとの緑（0 針葉樹・1 広葉樹・2 広葉樹の明るい色）
+// 面の地の色：建物も木（eg.w＜0）も P.p0（建物の色）＝木に色を付けない（Kenji 2026-12-24「色は薄めに…ない方が良さそう」）。形と陰影だけで木と分かる
 fn bldBase(in: BldOut) -> vec3f {
-	if (in.eg.w > -0.5) { return P.p0.rgb; }
-	let k = -in.eg.w - 1.0;
-	if (k < 0.5) { return vec3f(0.20, 0.34, 0.19); }
-	if (k < 1.5) { return vec3f(0.33, 0.47, 0.22); }
-	return vec3f(0.44, 0.55, 0.25);
+	return P.p0.rgb;
 }
 // 輪郭線（F.fineP.y＝濃さ 0〜1・建物の枠だけ・0＝切・?bldedge）：外形の角の縦の辺と壁の上下の辺から 1 画素ほどを暗く。
 //   画面で低い壁（高さ 20 px 未満）ほど薄く＝遠くの密集地が線だらけにならない・霧の中でも薄く
