@@ -1371,10 +1371,12 @@ struct BldOut {
 	@location(2) fog: f32,
 	@location(12) eg: vec4f,   // 壁の辺の座標（x＝始点の角からの 0→1・y＝終点の角までの 1→0（角でない側は 1e3＝線なし）・z＝下 0／上 1・w＝1 で壁）＝輪郭線（派生の 4〜8 と重ならない番号）
 	@location(13) sun: f32,   // 派生（4〜8・cw 15）と重ならない番号。メッシュの建物の光の向きの分（表の面の値・裏から見えた面は符号を変える＝buildings.ts の meshShade）
+	@location(14) tn: vec4f,   // 木の角を柔らかく（2026-12-24 Kenji）：xyz＝幹から横への向き（輪の頂点で長さ 1・軸で 0）・w＝1＋縁の度合い（0〜1・視線と樹冠の面が直角ほど 1）で木（0＝木でない・柔らかくしない）
 	@location(3) ll: vec2f,   // 絶対 lon/lat＝被覆マスクの uv 参照
 };
 @vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_shade: f32, @location(2) a_anchor: vec2f) -> BldOut {
 	var o: BldOut;
+	var treeH = 0.0;   // 木の高さ（高さの単位・タイルの中の座標の束だけ＝GPU で開いた木の 5 語目に −H）。0＝輪郭を柔らかくしない
 	if (a_shade >= 4.0 && a_shade < 7.0 && F.camZ < TREE_MINZ) { o.pos = vec4f(0.0, 0.0, -2.0, 1.0); return o; }   // 木は z18 から（Kenji 2026-12-24「負担の少ない z>18 ぐらい」）＝手前で捨てる（標高も引かない）
 	let rel = deltaToRel(a_pos.xy);
 	let dir = F.originPt + rel;
@@ -1419,6 +1421,15 @@ struct BldOut {
 	} else if (tree) {   // 木：明るさと種類（eg.w＝−1−種類＝画素の側が種類の緑で塗る）
 		let v = fract(a_shade) * 4.0; let k = floor(v + 1e-4);
 		o.shade = min(1.0, (v - k) / 0.996); o.sun = 0.0; o.eg = vec4f(1e3, 1e3, 0.5, -1.0 - k);
+		if (treeH > 0.0) {   // 樹冠の横の広がり：型の頂点は輪（横 R）か幹の軸（横 0）だけ＝輪の頂点で長さ 1・軸で 0 の向きを渡す＝画素で長さ＝輪の角で 1・辺の中ほどで cos30°＝0.87
+			//   縁かどうか（w−1）：樹冠を楕円体（中心の高さ zc・縦の半径 Hv）と見た法線と視線の直角さ。見えている面の中の角（手前の角）は抜かない＝裏の面が透けない
+			let lh = deltaToRel(a_pos.xy) - deltaToRel(a_anchor); let up = liftDir(F.origin + a_pos.xy, dir);
+			let zc = select(0.55, 0.1, k < 0.5) * treeH; let dz = a_pos.z - zc;
+			let hv = select(select(0.35, 0.45, dz > 0.0), 0.9, k < 0.5) * treeH;
+			let n = normalize(lh / max(dot(lh, lh), 1e-30) + up * (dz / (hv * hv)));
+			let vw = normalize(F.eye - (F.originPt + relW));
+			o.tn = vec4f(lh / max(length(lh), 1e-30), 2.0 - abs(dot(n, vw)));
+		}
 	} else if (a_shade >= 2.0) {   // メッシュの建物（buildings.ts の meshShade）＝明るさと光の分
 		let x = (a_shade - select(2.0, 3.0, stand)) * 1024.0; let qb = floor(x + 1e-4); let qs = round((x - qb) * 1024.0);
 		o.shade = qb / 1023.0; o.sun = (qs / 1023.0 - 0.5) * 0.25; o.eg = vec4f(1e3, 1e3, 0.5, 0.0);
@@ -1456,8 +1467,17 @@ struct BldOut {
 		let uv3 = M.bbox[3].xy + in.ll * M.bbox[3].zw;   // (off,inv)方式＝uv=off+rel×inv（off/invはCPUのf64前計算）
 		if (maskedBy(M.bbox[3], uv3, textureSampleLevel(maskTex3, maskSamp, uv3, 0.0).r)) { discard; }
 	}
+	if (in.tn.w > 0.5) {   // 木の角：6 角の輪の角に近い所ほど画素の市松でまばらに抜く＝外形が丸く・角が柔らかく見える（半透明の描き分けは要らない・2026-12-24 Kenji「描いた木の角を柔らかく見せる方のぼかし」）
+		let keep = 1.0 - smoothstep(0.84, 1.0, length(in.tn.xyz)) * smoothstep(0.45, 0.85, in.tn.w - 1.0);
+		if (keep < (bayer4(vec2u(in.pos.xy) & vec2u(3u)) + 0.5) / 16.0) { discard; }
+	}
 	let c = mix(bldBase(in) * (in.shade + select(-in.sun, in.sun, ff != BLD_BACK_IS_FRONT)), F.fogColor, in.fog);   // 裏から見えた面は光の分を裏返す（meshShade）
 	return vec4f(bldEdge(c, in, egW) * P.p0.w, P.p0.w);   // ×グローバルα（クロスフェード・通常1＝不変）
+}
+// 4×4 の Bayer 行列（0〜15）＝木の輪郭の市松の順
+fn bayer4(q: vec2u) -> f32 {
+	let m = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+	return m[q.y * 4u + q.x];
 }
 // 面の地の色：建物は P.p0（建物の色）・木（eg.w＜0）は薄い緑（Kenji 2026-12-24「色は薄めに」「薄緑にして」・針葉樹は少しだけ濃い）
 fn bldBase(in: BldOut) -> vec3f {
@@ -3226,4 +3246,5 @@ export const mdBldWgsl = (src: string, label: string): string => deriveWgsl(src,
 export const mdBldQWgsl = (src: string, label: string): string => deriveWgsl(mdBldWgsl(src, label), [
 	["@vertex fn vs(@location(0) a_pos0: vec3f, @location(1) a_shade: f32, @location(2) a_anchor0: vec2f, @location(3) a_tile: vec2f) -> BldOut {\n\tvar o: BldOut;\n",
 	 `@group(2) @binding(6) var<storage, read> CTL: array<vec2f>;   // 位置の格子（タイルごと）\n${TILE_LOCAL_WGSL}@vertex fn vs(@location(0) a_q: u32, @location(1) a_z: f32, @location(2) a_shade: f32, @location(3) a_aq: u32, @location(4) a_base: f32, @location(5) a_tile3: vec3f) -> BldOut {\n\tvar o: BldOut;\n\tlet a_tile = a_tile3.xy; let tlBase = u32(a_tile3.z) * TL_N2;\n\tlet a_pos0 = vec3f(tileLL(a_q, tlBase), a_z); let a_anchor0 = select(tileLL(a_aq, tlBase), vec2f(a_base, 0.0), a_base > 1.0);   // 焼いた足元の高さは基準点の列で渡す（scene.ts bldAnchorBaked と同じ読み方）\n`],
+	["\tvar treeH = 0.0;", "\tvar treeH = max(-a_base, 0.0);   // GPU で開いた木の 5 語目＝−H（高さの単位・treeExpandWgsl）。建物は 0 か焼いた足元（正）＝0"],
 ], label + "_Q");
