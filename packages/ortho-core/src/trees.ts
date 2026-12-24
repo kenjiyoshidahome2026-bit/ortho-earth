@@ -156,7 +156,7 @@ export function osmTrees(own: DecodedTile, order: number, npix: number, opts: Tr
 			const r0 = hash(c.face, c.ix * E + Math.round(x), c.iy * E + Math.round(y), order), r1 = hash(order, Math.round(y), Math.round(x), c.face + 17);
 			const h = h0 > 1 && h0 < 60 ? h0 : kind === 0 ? 8 + 6 * r1 : 6 + 5 * r1;
 			const r = h * (kind === 0 ? 0.2 : 0.38), w = d0 > 0.5 ? Math.min(1.95, Math.max(0.1, d0 / 2 / r)) : 1;   // 樹冠の半径＝treeshape.ts の形と同じ・w＝横の伸び（直径を知っている時）
-			if (off) { const p = off(x, y, r * w); if (!p) continue; x = p[0]; y = p[1]; }
+			if (off) { const p = off(x, y, d0 > 0.5 ? 1 : r * w); if (p) { x = p[0]; y = p[1]; } else if (!(d0 > 0.5)) continue; }   // 樹冠の直径を知っている木（点群＝本物の位置）は幹だけ道の外へ・置けなくても落とさない（表参道のけやき並木が消えた）
 			if (wet && wet[Math.min(wn - 1, Math.max(0, Math.floor(y / wc))) * wn + Math.min(wn - 1, Math.max(0, Math.floor(x / wc)))]) continue;
 			xy.push(Math.round(x), Math.round(y));
 			at.push(h, r0 * Math.PI * 2, kind === 0 ? 0 : r1 < 0.5 ? 1 : 2, hash(c.face + 3, Math.round(x), order, Math.round(y)), w);

@@ -103,6 +103,14 @@ const L = (...f) => ({ extent: E, features: f });
 	ok(Math.abs(xy[1] - 2048) >= need - 1 && xy[0] === 2048, `道の上の木は道の端（${(need / mPer).toFixed(1)} m）の外へ（ずらした後 ${((xy[1] - 2048) / mPer).toFixed(1)} m）`);
 	ok(xy[3] === 3000, "道から離れた木は動かさない");
 }
+{   // 点群の木（直径を知っている）は幹だけ道の外へ＝並木の樹冠は道に掛かってよい・挟まれても落とさない
+	const sideM = 1000, mPer = 4096 / sideM;
+	const own = { [OSM_TREE_LAYER]: { extent: 4096, features: [{ type: "Point", props: { kind: 1, h: 12, d: 10 }, geom: { coords: Int32Array.from([2048, 2048 + 6 * 4]), ends: [] } }] },
+		roads: { extent: 4096, features: [{ type: "LineString", props: { kind: "major_road" }, geom: { coords: Int32Array.from([0, 2048, 4096, 2048]), ends: [4] } }] } };
+	osmTrees(own, 12, 20797730, {}, sideM);
+	const xy = own[TREE_LAYER].features[0].geom.coords;
+	ok(xy.length === 2 && Math.abs(xy[1] - 2048) / mPer < 7, `点群の並木は道の端のすぐ外（道の中心から ${(Math.abs(xy[1] - 2048) / mPer).toFixed(1)} m）`);
+}
 {   // 水の面の上の木は立てない・川の線からは押し出す（Kenji 2026-12-24「なるだけ道や水の上に生やさないで」）
 	const sideM = 1000, mPer = 4096 / sideM, sq = (x0, y0, x1, y1) => Int32Array.from([x0, y0, x1, y0, x1, y1, x0, y1, x0, y0]);
 	const own = { [OSM_TREE_LAYER]: { extent: 4096, features: [{ type: "Point", props: { kind: 1, h: 8 }, geom: { coords: Int32Array.from([500, 500, 2000, 2000, 3000, 1000]), ends: [] } }] },
