@@ -21,7 +21,7 @@ tall=np.nonzero(P[:,2]>28)[0]; q=tree.query(pts[tall],predicate='dwithin',distan
 P[:,4]=(P[:,4]>0)&((P[:,3]/np.maximum(P[:,2],0.1))<0.3)   # 分けた樹冠（印 0）は広葉樹のまま
 print("in buildings",int(hit.sum()),flush=True)
 # 点の密度が低い（25 点/m² 未満）＝信号・街灯・標識・架線・柱（Kenji 2026-12-25「道路上も信号等の誤読」）
-lo=(P[:,5]<25)&~hit; print("sparse",int(lo.sum()),flush=True); hit|=lo
+SPARSE=float(__import__("os").environ.get("SPARSE","25")); lo=(P[:,5]<SPARSE)&~hit; print("sparse",int(lo.sum()),flush=True); hit|=lo
 # 地上の線路（OSM・地下と地下鉄は除く・高架の地下鉄は残す）の中心 3.5 m 以内＝架線・柱・高架の拾い物（Kenji 2026-12-25「架線を拾っていませんか」）
 import pickle
 if len(sys.argv)>3:
