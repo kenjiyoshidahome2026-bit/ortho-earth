@@ -20,6 +20,13 @@ tall=np.nonzero(P[:,2]>28)[0]; q=tree.query(pts[tall],predicate='dwithin',distan
 # 針葉樹の形は、とても細い木だけ（いちょう並木の刈り込みは広葉樹の形）
 P[:,4]=(P[:,4]>0)&((P[:,3]/np.maximum(P[:,2],0.1))<0.3)   # 分けた樹冠（印 0）は広葉樹のまま
 print("in buildings",int(hit.sum()),flush=True)
+# 地上の線路（OSM・地下と地下鉄は除く・高架の地下鉄は残す）の中心 3.5 m 以内＝架線・柱・高架の拾い物（Kenji 2026-12-25「架線を拾っていませんか」）
+import pickle
+if len(sys.argv)>3:
+    RL=pickle.load(open(sys.argv[3],'rb')); rt=STRtree(RL)
+    q=rt.query(shapely.points(np.c_[P[:,0]*90400,P[:,1]*111000]),predicate='dwithin',distance=3.5)[0]
+    rh=np.zeros(len(P),bool); rh[np.unique(q)]=True; print("near rail",int((rh&~hit).sum()),flush=True); hit|=rh
+
 with open(out,'w') as f:
     for lo,la,h,d,con in P[~hit]:
         p={"natural":"tree","height":f"{h:.1f}","diameter_crown":f"{d:.1f}"}
