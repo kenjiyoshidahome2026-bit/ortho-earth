@@ -20,8 +20,8 @@ def work(s):
         for n in nm:
             r=sheet.read(zf.read(n))
             if r is None: continue
-            for x,y,h,d,con in sheet.trees(*r):
-                lo,la=T.transform(x,y); out.append([round(lo,7),round(la,7),round(h,1),round(d,1),int(con)])
+            for x,y,h,d,con,fd in sheet.trees(*r):
+                lo,la=T.transform(x,y); out.append([round(lo,7),round(la,7),round(h,1),round(d,1),int(con),round(fd,1)])
         return {'s':s[0],'t':out}
     except Exception as e: return {'s':s[0],'err':repr(e)[:200]}
 if __name__=='__main__':
