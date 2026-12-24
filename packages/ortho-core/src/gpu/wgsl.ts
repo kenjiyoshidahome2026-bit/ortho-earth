@@ -1349,6 +1349,7 @@ export function terrTileSolidWgsl(code: string): string {
 // 壁垂直）。メッシュ被覆マスクは Phase 2 未搭載（u_meshCount=0 相当）＝メッシュ移植時に追加。
 export const BUILDING_WGSL = /* wgsl */`
 const TREE_MINZ = 18.0;
+const TREE_DEPTH_K = 1.01;
 const BLD_BACK_IS_FRONT = false;   // 経緯度・高さの表の向きが画面の front_facing と逆なら true（2026-12-07 に絵で確かめる）
 ${FRAME}
 // メッシュ被覆マスク（group(2)）：実フットプリントが立つ区（最大4）を uv 正規化で参照し、基図の押し出し
@@ -1433,6 +1434,7 @@ struct BldOut {
 	var p = F.clipT + F.mvp * vec4f(relW, 0.0);
 	p.z = logDepthZ(p.w);
 	o.pos = p;
+	if (tree) { o.pos.z = logDepthZ(p.w * TREE_DEPTH_K) / TREE_DEPTH_K; }   // 木は建物より奥として深度を比べる（距離の 1% 奥）＝樹冠が壁や屋根にめり込む所は建物が前（Kenji 2026-12-24「木を先に描いて建物に」）
 	return o;
 }
 @fragment fn fs(in: BldOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {

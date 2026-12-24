@@ -44,7 +44,25 @@ def trees(x,y,z,cls,bmask=None,SIG=1.5):
     ids=np.arange(1,nn+1); area=ndimage.sum(np.ones_like(ws),ws,ids); hmax=ndimage.maximum(CH,ws,ids)
     pyx=np.array(ndimage.center_of_mass(peaks,lab,ids)).reshape(-1,2)
     keep=(area>=3)&(hmax>2.0); dd=2*np.sqrt(area/np.pi)
-    return [(x0+pyx[j,1]+0.5,y0+pyx[j,0]+0.5,float(hmax[j]),float(dd[j]),bool(dd[j]/hmax[j]<0.45)) for j in np.nonzero(keep)[0]]
+    out=[]
+    # 大きすぎる樹冠（並木や森で樹冠がつながった塊）は、中を約 SPLIT m おきの木に分ける（遠い点から順に選ぶ・高さはその点の近く 3 m の最大）
+    SPLIT=9.0; DMAX=14.0
+    big=set(j for j in np.nonzero(keep)[0] if dd[j]>DMAX)
+    if big:
+        objs=ndimage.find_objects(ws)
+    for j in np.nonzero(keep)[0]:
+        if j not in big: out.append((x0+pyx[j,1]+0.5,y0+pyx[j,0]+0.5,float(hmax[j]),float(dd[j]),bool(dd[j]/hmax[j]<0.45))); continue
+        sl=objs[j]; m=ws[sl]==(j+1); yy,xx=np.nonzero(m); yy=yy+sl[0].start; xx=xx+sl[1].start
+        if len(yy)>40000: st=len(yy)//40000+1; yy=yy[::st]; xx=xx[::st]
+        P=np.stack([xx,yy],1).astype(float); c0=int(np.argmax(CH[yy,xx])); sel=[c0]; dmin=np.hypot(*(P-P[c0]).T)
+        while dmin.max()>SPLIT*0.9:
+            k=int(np.argmax(dmin)); sel.append(k); dmin=np.minimum(dmin,np.hypot(*(P-P[k]).T))
+        lab2=np.argmin(np.stack([np.hypot(*(P-P[k]).T) for k in sel]),0)
+        for q,k in enumerate(sel):
+            pts=P[lab2==q]; cx,cy=pts.mean(0); h=float(CH[yy[lab2==q],xx[lab2==q]].max()); d=2*np.sqrt(len(pts)*(len(m.ravel()) and 1)/np.pi)
+            if h<2: continue
+            out.append((x0+cx+0.5,y0+cy+0.5,h,min(DMAX,float(d)),False))
+    return out
 if __name__=='__main__':
     import time; t=time.time()
     zf=zipfile.ZipFile(sys.argv[1]); nm=[n for n in zf.namelist() if n.lower().endswith('.las')][0]; buf=zf.read(nm); t1=time.time()
