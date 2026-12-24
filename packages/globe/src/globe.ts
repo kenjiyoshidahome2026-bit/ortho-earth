@@ -1747,7 +1747,7 @@ function updateUnderground(force = false) {   // ~16Hz サンプラ（onMove か
 	const UG_TIMEOUT = Symbol("ug-timeout");
 	// 外来の DEM（setTerrain・Cesium の地形）がある地図は描いている地形と同じ出どころ（heightAt＝外来が先）と誇張で測る。旧＝既定の DTM だけ＝
 	// グランドキャニオンの谷の中・エベレストの際の目（Cesium の公式例 high-dynamic-range ほか）が既定の DTM の山に埋まった扱いで全面灰色（2026-10-29）
-	const groundAt = (x: number, y: number): Promise<number> => demMain ? heightAt(x, y).then(h => h * TERR_EXAG) : Promise.resolve(getHeight!(x, y, cam.zoom, { wait: true }) as number);
+	const groundAt = (x: number, y: number): Promise<number> => demMain ? heightAt(x, y).then(h => h * TERR_EXAG) : Promise.resolve(getHeight!(x, y, cam.zoom, { wait: true }));
 	const ground = groundAt(lon, lat);
 	// 視線の途中の点（"hold" で傾けている時だけ）：β空間の目と注視点（注視点＝β単位球の点＋測地法線の β像 × 高さ）を結ぶ
 	const sight: { t: number; alt: number; h: Promise<number> }[] = [];
