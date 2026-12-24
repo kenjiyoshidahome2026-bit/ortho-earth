@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // OSM の木（natural=tree の点・natural=tree_row の並木の線）を、EqualTiles の小さな束（層 trees・点だけ）に焼く（2026-12-24・Kenji「森はやめて街路樹だけに」→ カード「OSM の木の点を小さな別の束に」）。
-// 基図は焼き直さない＝読む側が追加の束（?treetiles=）として基図の最も細かい段のタイルに重ね、?trees=osm の時に 1 本 8 B の木（trees.ts osmTrees・treeshape.ts）で描く。
+// 基図は焼き直さない＝読む側が追加の束（?treetiles=）として基図の最も細かい段のタイルに重ね（頁の置き場からの住所・例 ?treetiles=/unmap-equaltiles/local/osm-trees/）、?trees=osm の時に 1 本 8 B の木（trees.ts osmTrees・treeshape.ts）で描く。
 //
 // 使い方（repo の根から・HPX_AUTHALIC=1＝新版）:
 //   osmium tags-filter japan-latest.osm.pbf n/natural=tree w/natural=tree_row -o trees.osm.pbf
 //   osmium extract --bbox=139.68,35.66,139.73,35.70 trees.osm.pbf -o box.osm.pbf   # 範囲（任意）
 //   osmium export box.osm.pbf -f geojsonseq -o trees.geojsonl
 //   HPX_AUTHALIC=1 node packages/ortho-core/scripts/bake-osm-trees.mjs --in=trees.geojsonl --out=bake-out/hpx/osm-trees --order=12 [--row-step=8] [--box=W,S,E,N]
-//   node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=bake-out/hpx/osm-trees --out=bake-out/hpx/osm-trees-pm --name="OSM trees"
+//   HPX_AUTHALIC=1 node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=bake-out/hpx/osm-trees --out=bake-out/hpx/osm-trees-pm --name="OSM trees"
 // 層 trees の地物：同じ (kind, h) の木を 1 つの MultiPoint にまとめる。kind＝0 針葉樹（leaf_type=needleleaved）・1 広葉樹（それ以外）、h＝樹高 m（height の数・無ければ 0）。
 // 並木（tree_row）は線に沿って --row-step m ごと（既定 8 m）に 1 本。段は基図の最も細かい段と同じ（--order・既定 12）だけ。
 // 許諾：© OpenStreetMap contributors（ODbL）。
@@ -47,11 +47,11 @@ for await (const raw of rl) {
 	if (geom.type === "Point" && p.natural === "tree") { put(geom.coordinates[0], geom.coordinates[1], kind, h); st.nodes++; }
 	else if (geom.type === "LineString" && p.natural === "tree_row") {
 		st.rows++;
-		const c = geom.coordinates; let carry = STEP / 2;   // 端から半分の間隔をあけて置き始める
+		const c = geom.coordinates; let next = STEP / 2;   // 次の木までの距離（端から半分の間隔をあけて置き始める・区間をまたいで持ち越す）
 		for (let i = 0; i + 1 < c.length; i++) {
-			const L = distM(c[i], c[i + 1]);
-			for (let s = carry; s <= L; s += STEP) { const t = L > 0 ? s / L : 0; put(c[i][0] + (c[i + 1][0] - c[i][0]) * t, c[i][1] + (c[i + 1][1] - c[i][1]) * t, kind, h); st.rowTrees++; carry = s + STEP - L; }
-			if (L < carry) carry -= L;
+			const L = distM(c[i], c[i + 1]); let s = next;
+			for (; s <= L; s += STEP) { const t = L > 0 ? s / L : 0; put(c[i][0] + (c[i + 1][0] - c[i][0]) * t, c[i][1] + (c[i + 1][1] - c[i][1]) * t, kind, h); st.rowTrees++; }
+			next = s - L;
 		}
 	}
 }
