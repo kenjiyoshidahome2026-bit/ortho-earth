@@ -2,6 +2,7 @@
 import { PMTiles } from "pmtiles";
 import { xyfToLonLat } from "@ortho-earth/core/healpix";
 import { surfelFrames, decodeSurfels, decodeClasses, surfelQuat, FRAME_SURFELS, FRAME_CLASSES } from "./surfel-block.ts";
+import { RangeBatcher } from "./range-batch.ts";
 
 export interface TileJob { seq: number; url: string; face: number; order: number; ix: number; iy: number; trees: boolean; /** 地図が楕円体か（map.ellipsoidOn）＝広がりを本当の m で写す */ ell: boolean }
 export interface TileReply { seq: number; error?: string; /** タイルが無い */ none?: boolean; n?: number; transform?: number[]; positions?: Float32Array; scales?: Float32Array; rotations?: Float32Array; colors?: Uint8Array }
@@ -15,11 +16,11 @@ function enuToEcef(lon: number, lat: number, h: number): number[] {
 const SPREAD = 1.5;
 // 「樹木」＝Dorayaki の符号 64（航空の点のうち返りが複数）だけ。3〜5（ASPRS の植生）は消さない＝ここの車載の点は高さで機械的に分類されていて、橋の路面と橋脚が 4・5 に入っている（消すと橋が無くなる・2026-12-23）
 const TREE = 64;
-const archives = new Map<string, PMTiles>();
+const archives = new Map<string, PMTiles>(), batch = new RangeBatcher();   // 読みは全部のファイルでまとめて数を絞る
 const gunzip = async (b: Uint8Array): Promise<Uint8Array> => new Uint8Array(await new Response(new Blob([b as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 
 async function read(j: TileJob): Promise<TileReply> {
-	let a = archives.get(j.url); if (!a) archives.set(j.url, a = new PMTiles(j.url));
+	let a = archives.get(j.url); if (!a) archives.set(j.url, a = new PMTiles(batch.source(j.url)));
 	const r = await a.getZxy(j.order, j.ix, j.iy); if (!r) return { seq: j.seq, none: true };
 	const fr = surfelFrames(new Uint8Array(r.data)), body = fr.find(f => f.tag === FRAME_SURFELS)?.body; if (!body) return { seq: j.seq, none: true };
 	const d = decodeSurfels(body), cf = j.trees ? null : fr.find(f => f.tag === FRAME_CLASSES), cls = cf ? await decodeClasses(cf.body, d.n, gunzip) : null;
