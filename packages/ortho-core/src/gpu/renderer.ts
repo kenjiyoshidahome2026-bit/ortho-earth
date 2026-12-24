@@ -84,6 +84,7 @@ import type { SceneFxGPU, SceneFxOptions, SceneFxFrame } from "./scenefx.ts";
 import type { PostFrameOptions, PostGPU } from "./postfx.ts";
 import type { GintFrame, GintDepthCtx, GintClipInfo } from "./gint.ts";
 import { BODY_A_M, BODY_CIRC_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
+import { treeExpandWgsl } from "../treeshape.ts";   // 森の木を GPU で開く計算
 
 /** createRendererGPU の起動の旗（renderworker が渡す） */
 export interface RendererGPUOptions {
@@ -337,7 +338,7 @@ interface MDLayer { kind: "fill" | "line"; li: number; /** 頂点がタイルの
 interface MDBldRun { counts: Int32Array; firsts: Int32Array; orgOff: number; /** 頂点がタイルの中の座標（bldQ） */ q: boolean }
 interface MDScene { layers: MDLayer[]; bld: MDBldRun[] | null; orgBuf: GPUBuffer }
 interface MDPool { buf: GPUBuffer | null; bytes: number }
-interface MDUpload { fill?: { base: number; buf: ArrayBuffer } | null; bldQ?: { base: number; buf: ArrayBuffer } | null; fillQ?: { base: number; buf: ArrayBuffer } | null; lineQ?: { base: number; arr: Uint32Array } | null; ctl?: { base: number; arr: Float32Array } | null; bld?: { base: number; arr: Float32Array } | null; idx?: { base: number; arr: Uint32Array } | null; line?: { base: number; arr: Uint32Array } | null; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分） */ lineH?: Float32Array | null; rows?: PtRow[] }   // rows＝paint 表の (b) 類の行（scene worker の ptGlobal）
+interface MDUpload { fill?: { base: number; buf: ArrayBuffer } | null; bldQ?: { base: number; buf: ArrayBuffer } | null; treeX?: { base: number; w: ArrayBuffer; nCon: number; nv: number; j: number[] } | null; fillQ?: { base: number; buf: ArrayBuffer } | null; lineQ?: { base: number; arr: Uint32Array } | null; ctl?: { base: number; arr: Float32Array } | null; bld?: { base: number; arr: Float32Array } | null; idx?: { base: number; arr: Uint32Array } | null; line?: { base: number; arr: Uint32Array } | null; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分） */ lineH?: Float32Array | null; rows?: PtRow[] }   // rows＝paint 表の (b) 類の行（scene worker の ptGlobal）
 interface MDSceneMsg { slot: string; origin: number[]; layers: { kind: "fill" | "line"; li: number; q?: 1; counts: Int32Array; bbs?: Float32Array; offsets?: Int32Array; firsts?: Int32Array; origins: Float32Array; pat?: string; cj?: number; dash?: number[]; fx?: number[]; pz?: PaintZoom; pt?: number; lt?: LineTex }[]; bld: { counts: Int32Array; firsts: Int32Array; origins: Float32Array; q?: 1 }[] | null }
 interface MDPipes { bldQ: GPURenderPipeline; bldQPre: GPURenderPipeline; fillOff: GPURenderPipeline; fillTest: GPURenderPipeline; lineOff: GPURenderPipeline; lineTest: GPURenderPipeline; fillQOff: GPURenderPipeline; fillQTest: GPURenderPipeline; lineQOff: GPURenderPipeline; lineQTest: GPURenderPipeline; bld: GPURenderPipeline; bldPre: GPURenderPipeline }
 type DrawSrc = SceneDraw[] | MDScene;
@@ -3295,11 +3296,31 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		if (u.line && !u.lineQ && md!.lineH.buf) device.queue.writeBuffer(md!.lineH.buf, u.line.base * 8, u.lineH && u.lineH.length === u.line.arr.length >> 2 ? u.lineH : new Float32Array(u.line.arr.length >> 2));   // 焼いていないタイルは 0 で埋める（前にその場所を使ったタイルの高さを残さない）
 		if (u.bld && md!.bldV.buf) device.queue.writeBuffer(md!.bldV.buf, u.bld.base * 24, u.bld.arr);
 		if (u.bldQ && md!.bldQ.buf) device.queue.writeBuffer(md!.bldQ.buf, u.bldQ.base * 20, u.bldQ.buf);
+		if (u.treeX && md!.bldQ.buf) treeExpand(u.treeX, md!.bldQ);
 		if (u.fillQ && md!.fillQ.buf) device.queue.writeBuffer(md!.fillQ.buf, u.fillQ.base * 8, u.fillQ.buf);
 		if (u.lineQ && md!.lineQ.buf) device.queue.writeBuffer(md!.lineQ.buf, u.lineQ.base * 24, u.lineQ.arr);
 		if (u.lineQ && md!.lineHQ.buf) device.queue.writeBuffer(md!.lineHQ.buf, u.lineQ.base * 8, u.lineH && u.lineH.length === u.lineQ.arr.length / 3 ? u.lineH : new Float32Array(u.lineQ.arr.length / 3));
 		if (u.ctl && md!.ctl.buf) device.queue.writeBuffer(md!.ctl.buf, u.ctl.base * TILE_CTL_BYTES, u.ctl.arr);
 		if (u.rows) ptStore.rows(u.rows);   // paint 表の (b) 類の行（塊より先）
+	}
+	// 森の木（trees.ts・?trees=1 の試し）：1 本 8 B を受け取り、建物の頂点プール（bldQ）の中へ GPU で 1 回だけ三角形に開く（treeshape.ts）＝送る量は 8 B/本・毎コマは建物と同じ描き方
+	let treePipe: GPUComputePipeline | null = null;
+	function treeExpand(t: { base: number; w: ArrayBuffer; nCon: number; nv: number; j: number[] }, pool: MDPool): void {
+		const lim = device.limits.maxStorageBufferBindingSize, end = (t.base + t.nv) * 20, ob = t.nv * 20;
+		if (!t.nv || !pool.buf || end > pool.bytes || ob > lim) { if (t.nv) console.warn(`[gpu] trees not expanded: ${ob >> 20}MB`); return; }
+		treePipe ??= device.createComputePipeline({ label: "treeExpand", layout: "auto", compute: { module: device.createShaderModule({ label: "treeExpand", code: treeExpandWgsl() }), entryPoint: "cs" } });
+		const prm = new ArrayBuffer(48), pu = new Uint32Array(prm), pf = new Float32Array(prm);
+		pu[0] = 0; pu[1] = t.w.byteLength >> 3; pu[2] = t.nCon; pu[3] = t.nv; pf.set(t.j.slice(0, 4), 4); pf[8] = t.j[4];
+		const ub = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), wb = device.createBuffer({ size: Math.max(16, t.w.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+		device.queue.writeBuffer(ub, 0, prm); device.queue.writeBuffer(wb, 0, t.w);
+		// 開く先は使い捨ての storage（頂点プールに STORAGE を付けない＝描く時の扱いを前の版と同じにする）→ プールへ写す
+		const sb = device.createBuffer({ size: ob, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+		const bg = device.createBindGroup({ layout: treePipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: wb } }, { binding: 2, resource: { buffer: sb } }] });
+		const enc = device.createCommandEncoder(), cp = enc.beginComputePass(), ng = Math.ceil(t.nv / 64);
+		cp.setPipeline(treePipe); cp.setBindGroup(0, bg); cp.dispatchWorkgroups(Math.min(ng, 65535), Math.ceil(ng / 65535)); cp.end();
+		enc.copyBufferToBuffer(sb, 0, pool.buf, t.base * 20, ob);
+		device.queue.submit([enc.finish()]);
+		ub.destroy(); wb.destroy(); sb.destroy();   // submit 済み＝GPU 側は完了まで生きる
 	}
 	function mdScene(m: MDSceneMsg): void {   // draw list 差し替え＝GPU 転送は origins（8B×draw 数）だけ。layers は li 昇順＝painter 順
 		if (!scenes[m.slot]) return;
@@ -3682,6 +3703,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const shown = new Set(groundShow);
 		for (const t of groundTiles.values()) if (t.col && !shown.has(t)) { groundColFree(t); groundTileBG(t); }
 	}
+	let camZoomF = 0;   // 視点の z（Frame の camZ）
 	let farLowK = 0;   // 遠い平野の紙の色を目立たせない量（wgsl.ts の farLowland・フレームの頭で決める）
 	function packFrame(st: CameraState, origin: ArrayLike<number>, fogNear: number, fogFar: number, fogColor: ArrayLike<number>, logCoef: number, dpr: number, mesh?: ArrayLike<number> | null, farPass?: number): Float32Array {
 		const f = frameF32;
@@ -3695,7 +3717,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		// 楕円体＝緯度側は β（更成緯度）の三角（球＝β=φ＝従来値。glsl 側 setCommonUniforms と同判断）
 		const lr = origin[0] * Math.PI / 180, br = betaOf(origin[1]) * Math.PI / 180;
 		f[36] = Math.cos(lr); f[37] = Math.sin(lr); f[38] = Math.cos(br); f[39] = Math.sin(br);
-		f[40] = oPt[0]; f[41] = oPt[1]; f[42] = oPt[2]; f[43] = 0;
+		f[40] = oPt[0]; f[41] = oPt[1]; f[42] = oPt[2]; f[43] = camZoomF;   // camZ（木の出る z）
 		f[44] = st.eye[0]; f[45] = st.eye[1]; f[46] = st.eye[2]; f[47] = 0;
 		f[48] = origin[0]; f[49] = origin[1];
 		f[50] = canvas.width; f[51] = canvas.height;
@@ -3930,6 +3952,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const pfFog = pitchFogK(cam.pitch), pf = pitchElevK(cam.pitch);
 		const nearK = tiltFogNearK(cam.pitch, view.fogTilt);   // 大きく傾けた時だけ霧の近端を手前へ（基図・地形。遠端は同じ＝山は残る）
 		farLowK = farLowOf(cam.pitch, view.fogTilt);
+		camZoomF = cam.zoom || 0;
 		elevScaleEff = elev.scale * pf;
 		// 透明な床・宇宙（B5＝background 層の無い MapLibre の地図）は WebGPU では白に畳む＝canvas は alphaMode:"opaque"（上の 2026-08-03 の裁定）で α を合成に使わない
 		const solid = (c: number[] | null | undefined) => (c && c[3] < 1 ? [c[0] * c[3] + (1 - c[3]), c[1] * c[3] + (1 - c[3]), c[2] * c[3] + (1 - c[3]), 1] : c);

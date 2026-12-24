@@ -4379,6 +4379,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			if (flowWork) hpxInit({ style: hpxStyle, baseUrl: EQT ? new URL(EQT.url, location.href).href : `https://api.ortho-earth.com/bucket/${f.HPX_OSM_DIR}/`, extraUrl: eqtExtraUrls.length ? eqtExtraUrls : null, li0: v.USER_LI0, underlays: EQT?.underlay ? ([] as { layers: string[] }[]).concat(EQT.underlay).slice(0, 8).map(u => u.layers) : [],
 				// DEM を先に（2026-12-11・Kenji「DEM の読み込みが対応するタイルより先に」「改良ではなく修正」）：1 枚を組む前に、そのタイルの所の標高タイルを同じ worker で読む。タイルが自分の地面より先に出るのは不具合＝切る旗は持たない
 				demFirst: (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" ? { url: new URL((DEM0 as unknown as { url: string }).url, location.href).href, lowMem: LOW_MEM } : null,
+				trees: /[?&]trees=(1|osm)(&|$)/.test(location.search) ? { osm: /[?&]trees=osm(&|$)/.test(location.search), space: +(new URLSearchParams(location.search).get("treespace") ?? "") || undefined, elev: (v => v == null || v === "" ? undefined : +v)(new URLSearchParams(location.search).get("treeelev")) } : null,   // 森に木を生やす（試し・2026-12-23・core の trees.ts）・?treespace=間隔 m・?treeelev=足元の引き方（0/1/2）
 			});
 			// 目録（index.json）は main が 1 度読んで tile worker へ配る（2026-12-03・M1 の実測：worker 4 本が同じ URL を 1 本ずつ直列に取り直し、4 本目は 0.67 秒待ってから束を読み始めた）。
 			//   流れは下の index() を通して目録を得る＝配り終えてから最初の 1 枚を頼む。足しの束の目録も待って一緒に配る（主だけ先に配ると、worker が足しの目録を自分で取りに行った＝同じ計測で 4 回中 2 回）

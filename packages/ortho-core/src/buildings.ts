@@ -6,10 +6,14 @@ import { tileLocalToLonLat } from "./tile.ts";
 import type { TileProj } from "./tilegrid.ts";
 import { polygons } from "./decode.ts";   // フラットgeom({coords,ends})→[flat, holes]（build と共用）
 import type { TileXYZ } from "./tile.ts";
-import type { DecodedTile, DecodedGeom, TileData } from "./tileformat.ts";
+import type { DecodedTile, DecodedGeom, DecodedFeature, TileData } from "./tileformat.ts";
 import { HAB_BIAS, type BuildingsGeom } from "./scene.ts";
 import { ROAD_MESH_LAYER } from "./hpx-road-cover.ts";
-import { TILE_CTL_K } from "./tilelocal.ts";
+import { TILE_CTL_K, quantTileLocal } from "./tilelocal.ts";
+import { TREE_LAYER, TREE_ATTRS, TREE_STRIDE } from "./trees.ts";
+/** 木の横の伸び（1＝高さからの形のまま）→ 8 B の上 6 bit（伸び×32・1〜63）。expandTrees・treeExpandWgsl は 0 を 32 と読む＝前の束も同じ形 */
+const treeWidthQ = (w: number): number => Math.min(63, Math.max(1, Math.round((Number.isFinite(w) && w > 0 ? w : 1) * 32)));
+import { TREE_TPL, TREE_SH, treeShade, TREE_H_STEP } from "./treeshape.ts";
 
 import { worldRadiusM } from "./camera.ts";
 const EARTH_M = (): number => worldRadiusM();   // 単位球スケール換算（球6371000／楕円体a＝camera.js のノブに追随）
@@ -31,9 +35,12 @@ const MESH_SUN = 0.12;   // メッシュの建物の、面の向きによる明�
 export const meshShade = (base: number, sunT: number): number => 2 + Math.round(Math.min(1, Math.max(0, base)) * 1023) / 1024 + Math.round((Math.min(0.125, Math.max(-0.125, sunT)) / 0.25 + 0.5) * 1023) / 1048576;
 /** 明るさに足す印＝立体の道（ROAD_MESH_LAYER）の頂点：高さの下限で平らにせず、低い建物の円で沈めない（シェーダは 3 以上 4 未満で見分ける） */
 export const MESH_STAND = 1;
+/** 木（trees.ts）の頂点の印：4 ＋ 足元の引き方（elev：0 elevQ・1 elev1・2 地面のタイル）＋ 種類（0〜3）／4 ＋ 明るさ（0〜1）×0.249。シェーダが 4 以上 7 未満で見分け、種類ごとの緑で塗る（建物の色を使わない）・高さの下限で平らにしない */
+export { treeShade, expandTrees } from "./treeshape.ts";
 export const meshShadeDecode = (a: number): [number, number] => { const x = (a - 2) * 1024, qb = Math.floor(x + 1e-4), qs = Math.round((x - qb) * 1024); return [qb / 1023, (qs / 1023 - 0.5) * 0.25]; };
 const wallSh = (u: number, v: number, a: number, b: number): number => WALL_EDGE + 2 * (u + 2 * v + 4 * a + 8 * b);
 
+// 木の型（高さ 1・向き 0）と三角形ごとの明るさ（面の向き・南西からの光＝メッシュの建物と同じ式を前もって）
 /** style.schema.buildings＝どの層のどの属性が建物の種別と階層を表すか */
 export interface BuildingsSchema { layer: string; levelKey?: string | null; codeKey?: string | null; heightByCode?: Record<string, number> | null; defaultHeight?: number | null;
 	/** 1 棟ごとの高さ（m）の属性の名前（OSM の EqualTiles＝"height"）。在って正の数ならそれ・無ければ heightByCode → defaultHeight */
@@ -62,9 +69,9 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 	const B = schema && schema.buildings;
 	if (!B) return null;                     // 語彙の申告が無いソース＝建物は立てない
 	// 足形の層と、メッシュの層（在れば）。メッシュの地物は足形の層に入っていてもよい（mesh の印で見分ける）
-	const srcs = [B.layer, ...buildingsMeshLayers(B), ROAD_MESH_LAYER].map(l => (layers as DecodedTile)[l]).filter(L => !!L);
+	const srcs = [B.layer, ...buildingsMeshLayers(B), ROAD_MESH_LAYER, TREE_LAYER].map(l => (layers as DecodedTile)[l]).filter(L => !!L);
 	if (!srcs.length || z < minZ) return null;       // 建物は近景(高z)タイルのみ
-	const [ox, oy] = origin, road = (layers as DecodedTile)[ROAD_MESH_LAYER];
+	const [ox, oy] = origin, road = (layers as DecodedTile)[ROAD_MESH_LAYER], treeL = (layers as DecodedTile)[TREE_LAYER];
 	// 型付き配列へ直に書く（2026-12-03）：旧は number[] へ 1 値ずつ push・頂点ごとに [lon, lat] の小さな配列を作っていた＝実タイルの組み立て（東京 N12）の 46% がこの関数の本体だった。
 	//   出す値は旧と同じ（倍精度で計算 → Float32 へ丸める順も同じ）。容量は倍々に伸ばし、最後に使った長さで切る
 	let cap = 0, nV = 0, pos = new Float32Array(0), shade = new Float32Array(0), anchor = new Float32Array(0), base: Float32Array | null = null, gnd = 0;   // gnd＝今の棟の焼いた地面（m＋HAB_BIAS・0＝無し）
@@ -128,7 +135,7 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 			let sh = WALL;   // つぶれた三角形（面積 0）も飛ばさずに書く（何も描かれない）＝頂点の数が先に数えた数と合い、最後の切り詰めの写しが要らない
 			let sunT = 0;
 			if (n2 > 0) { const up = Math.abs(nz) / Math.sqrt(n2), hh = nx * nx + ny * ny; sh += (ROOF - WALL) * up; if (hh > 0) sunT = sun * (hh / n2) * ((nx + ny) * Math.SQRT1_2 / Math.sqrt(hh)); }   // 光は南西の上空から（2026-12-07 本人裁定）：n＝u×v（表の側）。S·(−nₓ−n_y)/√2＝表が南西を向くと明るい   // (1 − up²)＝hh / n2・水平の単位ベクトル＝(nx, ny) / √hh
-			sh = meshShade(sh, sunT) + stand;   // 明るさ（向きに依らない分）と光の分を 1 つの数に詰める（シェーダが裏の面で光の分の符号を変える）
+			sh = meshShade(sh, sunT) + stand;   // 明るさ（向きに依らない分）と光の分を 1 つの数に詰める（シェーダが裏の面で光の分の符号を変える）   // 明るさ（向きに依らない分）と光の分を 1 つの数に詰める（シェーダが裏の面で光の分の符号を変える）
 			let p = n * 3, q = n * 2;
 			P[p] = ll[i0 * 2]; P[p + 1] = ll[i0 * 2 + 1]; P[p + 2] = mz[i0] * zk; P[p + 3] = ll[i1 * 2]; P[p + 4] = ll[i1 * 2 + 1]; P[p + 5] = mz[i1] * zk; P[p + 6] = ll[i2 * 2]; P[p + 7] = ll[i2 * 2 + 1]; P[p + 8] = mz[i2] * zk;
 			S[n] = sh; S[n + 1] = sh; S[n + 2] = sh;
@@ -140,9 +147,33 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 		nV = n;
 	};
 
+	// 森の木（trees.ts・?trees=1 の試し）：1 本 1 点から、種類ごとの形（高さ 1・向き 0 の型を回して伸ばす）の三角形を書く。足元＝その点（1 本ずつ標高から）
+	const treeFeature = (f: DecodedFeature): void => {
+		const c = f.geom?.coords, A = f.props[TREE_ATTRS] as Float32Array | undefined;
+		if (!c || !A) return;
+		const nt = Math.min(c.length >> 1, Math.floor(A.length / TREE_STRIDE));
+		// m → 位置の差（local＝タイルの中の座標・J の逆・他＝経緯度の差）
+		const my = 111320, mx = my * Math.cos(oy * Math.PI / 180);
+		let i00 = 1 / mx, i01 = 0, i10 = 0, i11 = 1 / my;
+		if (local) { const det = J00 * J11 - J01 * J10; i00 = J11 / det; i01 = -J01 / det; i10 = -J10 / det; i11 = J00 / det; }
+		let maxV = 0; for (let t = 0; t < nt; t++) maxV += A[t * TREE_STRIDE + 2] < 0.5 ? TREE_TPL[0].length / 3 : TREE_TPL[1].length / 3;
+		reserve(maxV);
+		const ez = EXAG / EARTH_M(), te = Math.min(2, Math.max(0, +((f.props.treeElev as number) || 0)));   // 足元の引き方（trees.ts の TreeOpts.elev）
+		for (let t = 0; t < nt; t++) {
+			const H = A[t * TREE_STRIDE], rot = A[t * TREE_STRIDE + 1], kind = A[t * TREE_STRIDE + 2], tint = A[t * TREE_STRIDE + 3], wd = treeWidthQ(A[t * TREE_STRIDE + 4]) / 32;
+			const T = TREE_TPL[kind < 0.5 ? 0 : 1], S = TREE_SH[kind < 0.5 ? 0 : 1], cr = Math.cos(rot) * H * wd, sr = Math.sin(rot) * H * wd, k = kind < 0.5 ? 0 : kind < 1.5 ? 1 : 2;
+			llAt(c[t * 2], c[t * 2 + 1]); ax = tmp[0]; ay = tmp[1];
+			for (let v = 0, q = 0; v < T.length; v += 3, q++) {
+				const ex = T[v] * cr - T[v + 1] * sr, ny = T[v] * sr + T[v + 1] * cr;   // 回して伸ばした m（東・北）
+				vtx(ax + i00 * ex + i01 * ny, ay + i10 * ex + i11 * ny, T[v + 2] * H * ez, treeShade(k, S[q] * (0.8 + 0.2 * tint), te));
+			}
+		}
+	};
+	const treeFs: DecodedFeature[] = [];
 	for (const L of srcs) { src = L; if (L !== srcs[0]) pjF = proj ? proj.toLonLat(L.extent, 0, 0) : null;
 	for (const f of src.features) {
 		gnd = 0;
+		if (src === treeL) { if (local) treeFs.push(f); else treeFeature(f); continue; }   // タイルの中の座標の時は 1 本 8 B で GPU へ（下の treesOut）
 		if (f.geom?.mesh) { const gm = B.groundKey ? f.props[B.groundKey] : undefined; gnd = typeof gm === "number" && Number.isFinite(gm) ? gm + HAB_BIAS : 0;   // LoD2 のメッシュも棟ごとの地面（ground の列・2026-12-13 Kenji 裁定 A）＝標高の束なしで立つ
 			meshFeature(f.geom as DecodedGeom & { mesh: NonNullable<DecodedGeom["mesh"]> }); continue; }   // 3 次元のメッシュ（PLATEAU LOD2）＝三角形をそのまま
 		if (B.levelKey && f.props[B.levelKey] !== 0) continue;        // 地上レベルのみ（階層の属性は申告側が指名）
@@ -187,8 +218,14 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 		}
 	}
 	}
-	if (!nV) return null;
-	if (local && !(tileLocalFits2(pos, nV, 3) && tileLocalFits2(anchor, nV, 2))) {   // タイルの外へ大きくはみ出す棟＝16 bit に載らない＝このタイルは経緯度の差のまま（本来の写しで）
+	const fits = !local || (tileLocalFits2(pos, nV, 3) && tileLocalFits2(anchor, nV, 2));
+	let treesOut: BuildingsGeom["trees"] = null;
+	if (treeFs.length) {
+		if (fits) treesOut = packTrees(treeFs, J00, J01, J10, J11, EXAG / EARTH_M(), treeL!.extent);
+		else { src = treeL!; gnd = 0; for (const f of treeFs) treeFeature(f); }   // はみ出すタイル＝前の通り三角形へ（下で経緯度の差へ直す）
+	}
+	if (!nV && !treesOut) return null;
+	if (local && !fits) {   // タイルの外へ大きくはみ出す棟＝16 bit に載らない＝このタイルは経緯度の差のまま（本来の写しで）
 		const ex = proj!.toLonLat(4096, ox, oy), t = new Float64Array(2);
 		for (let i = 0; i < nV; i++) { ex(pos[i * 3] * 4096, (1 - pos[i * 3 + 1]) * 4096, t, 0); pos[i * 3] = t[0]; pos[i * 3 + 1] = t[1]; ex(anchor[i * 2] * 4096, (1 - anchor[i * 2 + 1]) * 4096, t, 0); anchor[i * 2] = t[0]; anchor[i * 2 + 1] = t[1]; }
 		return finish(null);
@@ -196,13 +233,37 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 	return finish(local ? ctl : null);
 	function finish(ctlOut: Float32Array | null): BuildingsGeom {
 	const bz = base as Float32Array | null;   // 閉じた関数の中で作る＝TS には見えない
-	const c = ctlOut ? { ctl: ctlOut } : {};
+	const c = ctlOut ? { ctl: ctlOut, ...(treesOut ? { trees: treesOut } : {}) } : {};
 	if (bz) return { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2), base: bz.slice(0, nV), ...c };   // 焼いた地面（groundKey）がある
 	if (nV === cap) return { pos, shade, anchor, ...c };   // ちょうどの大きさで確保した時（メッシュだけの層）は写さない
 	return { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2), ...c };
 	}
 }
 /** 列の先頭 n 組（組の長さ k）の xy が [-1, 3) に収まるか */
+/** 1 本 2 語（8 B）：[タイルの中の座標（quantTileLocal）, 高さ÷TREE_H_STEP（8 bit・0.25 m 刻み・63.75 m まで）| 向き（8 bit）<<8 | 種類（2 bit）<<16 | 色の揺れ（6 bit）<<18 | 足元の引き方（2 bit）<<24 | 横の伸び×32（6 bit）<<26]。
+ *  針葉樹（種類 0）を先に並べる（nCon 本）＝描き手は型ごとに 1 回ずつ instance で描く。j＝[(東 m, 北 m) → タイルの中の座標の差 の 2×2, m → 高さの単位]（タイルの中ほどの傾き・1 次） */
+function packTrees(fs: readonly DecodedFeature[], J00: number, J01: number, J10: number, J11: number, ez: number, extent: number): NonNullable<BuildingsGeom["trees"]> {
+	let n = 0;
+	for (const f of fs) { const c = f.geom?.coords, A = f.props[TREE_ATTRS] as Float32Array | undefined; if (c && A) n += Math.min(c.length >> 1, Math.floor(A.length / TREE_STRIDE)); }
+	const w = new Uint32Array(n * 2);
+	let nCon = 0, ic = 0;
+	for (let pass = 0; pass < 2; pass++) for (const f of fs) {
+		const c = f.geom?.coords, A = f.props[TREE_ATTRS] as Float32Array | undefined;
+		if (!c || !A) continue;
+		const nt = Math.min(c.length >> 1, Math.floor(A.length / TREE_STRIDE)), te = Math.min(2, Math.max(0, Math.round(+((f.props.treeElev as number) || 0))));
+		for (let t = 0; t < nt; t++) {
+			const H = A[t * TREE_STRIDE], rot = A[t * TREE_STRIDE + 1], kind = A[t * TREE_STRIDE + 2], tint = A[t * TREE_STRIDE + 3], wq = treeWidthQ(A[t * TREE_STRIDE + 4]);
+			const k = kind < 0.5 ? 0 : kind < 1.5 ? 1 : 2;
+			if ((k === 0) !== (pass === 0)) continue;
+			const r = ((rot / (Math.PI * 2)) % 1 + 1) % 1;
+			w[ic * 2] = quantTileLocal(c[t * 2] / extent, 1 - c[t * 2 + 1] / extent);
+			w[ic * 2 + 1] = (Math.min(255, Math.max(1, Math.round(H / TREE_H_STEP))) | (Math.round(r * 256) & 255) << 8 | k << 16 | Math.min(63, Math.max(0, Math.round(tint * 63))) << 18 | te << 24 | wq << 26) >>> 0;
+			ic++; if (k === 0) nCon++;
+		}
+	}
+	const det = J00 * J11 - J01 * J10;
+	return { w, nCon, j: new Float32Array([J11 / det, -J01 / det, -J10 / det, J00 / det, ez]) };
+}
 function tileLocalFits2(a: Float32Array, n: number, k: number): boolean { for (let i = 0; i < n; i++) { const u = a[i * k], w = a[i * k + 1]; if (!(u >= -1 && u < 2.9999) || !(w >= -1 && w < 2.9999)) return false; } return true; }
 
 /** 高い建物とみなす高さ（m・2026-12-18 Kenji「それも高い建物のみ」＝道を描かない奥では高い建物だけ） */
@@ -224,7 +285,7 @@ export function tallFirst(g: BuildingsGeom): BuildingsGeom {
 	for (const pass of [true, false]) for (const [i, j, t] of runs) if (t === pass) {
 		pos.set(P.subarray(i * 3, j * 3), o * 3); shade.set(g.shade.subarray(i, j), o); anchor.set(A.subarray(i * 2, j * 2), o * 2); if (base) base.set(g.base!.subarray(i, j), o); o += j - i;
 	}
-	const c = g.ctl ? { ctl: g.ctl } : {};
+	const c = g.ctl ? { ctl: g.ctl, ...(g.trees ? { trees: g.trees } : {}) } : {};
 	return base ? { pos, shade, anchor, base, tallN: tallV, ...c } : { pos, shade, anchor, tallN: tallV, ...c };
 }
 
