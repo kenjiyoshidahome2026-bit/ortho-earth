@@ -1,0 +1,10 @@
+{
+ "yurakucho-live": {
+  "url": "https://www.ortho-earth.com/unmap-equaltiles/?hud=0&trees=osm&treetiles=https%3A%2F%2Ftiles.equaltiles.org%2Ftokyo-trees%2F#18.50/35.67967/139.76517/58t/-110r",
+  "logs": []
+ },
+ "yurakucho-notrees": {
+  "url": "https://www.ortho-earth.com/unmap-equaltiles/?hud=0#18.50/35.67967/139.76517/58t/-110r",
+  "logs": []
+ }
+}
