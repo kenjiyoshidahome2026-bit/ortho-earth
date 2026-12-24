@@ -1405,7 +1405,8 @@ struct BldOut {
 	if (stand && F.fineP.z < 0.0) { bk = 0.0; }   // 引いた視点＝立体の道は描かない（view.roadMeshMinZoom・道の線が代わりに出る）
 	let thr = abs(F.fineP.z) + ring * (300.0 / 6371000.0);
 	let kz = select(smoothstep(thr * 0.85, thr + 1e-12, a_pos.z), 1.0, stand);
-	let h = base + (a_pos.z * kz + select(0.0, (1.0 - kz) * (2.0 / 6371000.0), a_pos.z > 0.0)) * (1.0 - sink) - sink * (4.0 / 6371000.0);   // 地形標高 + 建物高さ（平らな屋根は 2 m 浮かす＝地面との z-fight 避け）・沈める分（sink）は背を縮めて地面の 4 m 下へ
+	let flatAll = abs(F.fineP.z) > 0.5 && !stand;   // 真上（renderer の BLD_FLAT_PITCH）＝全部平らな足形：下の頂点も屋根と同じ 2 m 浮かす＝高さ 2 m の壁を残さない（2026-12-24 z20 の画面の端で壁が倒れて見えた）
+	let h = base + (a_pos.z * kz + select(0.0, (1.0 - kz) * (2.0 / 6371000.0), a_pos.z > 0.0 || flatAll)) * (1.0 - sink) - sink * (4.0 / 6371000.0);   // 地形標高 + 建物高さ（平らな屋根は 2 m 浮かす＝地面との z-fight 避け）・沈める分（sink）は背を縮めて地面の 4 m 下へ
 	let relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線
 	// 壁の頂点は shade に辺の印（buildings.ts の WALL_EDGE＋u×2＋v×20）＝読み解いて陰影は壁の 0.76・辺の座標は画素へ
 	if (a_shade >= 5.0) {
@@ -1415,6 +1416,7 @@ struct BldOut {
 		let x = (a_shade - select(2.0, 3.0, stand)) * 1024.0; let qb = floor(x + 1e-4); let qs = round((x - qb) * 1024.0);
 		o.shade = qb / 1023.0; o.sun = (qs / 1023.0 - 0.5) * 0.25; o.eg = vec4f(1e3, 1e3, 0.5, 0.0);
 	} else { o.shade = a_shade; o.eg = vec4f(1e3, 1e3, 0.5, 0.0); }
+	if (flatAll) { o.shade = 1.0; o.sun = 0.0; o.eg = vec4f(1e3, 1e3, 0.5, 0.0); }   // 真上の足形は屋根の明るさ 1 色（LoD2 の三角形の向きの陰や輪郭線が残ると、平らでも立体に見えた）
 	o.front = select(dot(dir, F.eye) - 1.0, 1.0, dot(F.eye, F.eye) < 1.0);
 	if (bk <= 0.0) { o.front = -1.0; }   // 範囲の外（高さ 0 の屋根が地面に貼り付くのも描かない）
 	o.fog = max(fogOf(F.originPt + relW), sink * 0.85);   // 沈める間は色も霧へ寄せる（縁が横一線の色の段にならない・2026-12-20）

@@ -356,6 +356,9 @@ const CORNERS = new Float32Array([0, -1, 0, 1, 1, -1, 1, -1, 0, 1, 1, 1]); // 6�
 const CORNERS4 = new Float32Array([0, -1, 0, 1, 1, -1, 1, 1]);            // 4 隅 A−,A+,B−,B+（perf plan P3）＝index [0,1,2,2,1,3] で旧 CORNERS の三角形 (A−,A+,B−)(B−,A+,B+) と同一
 const LINE_IDX = new Uint16Array([0, 1, 2, 2, 1, 3]);
 const FRAME_SLOT = 768;    // frame UBO のスロット境界（実使用528B＝FRAME_F32×4・minUniformBufferOffsetAlignment 上限256の倍数）
+// 真上で建物を全部平らな足形にする傾きの上限［rad］＝地形を平らに描く所（globe の dispPf の 0.06）と同じ（2026-12-24 Kenji「チルトなしでは建物の 3D 表示をやめ、完全にフットプリントで」：
+//   旧 0.02（約 1.1°）＝ドラッグで真上へ戻すと 1〜2° 残って、地面は平らなのに建物だけ全部立っていた）
+const BLD_FLAT_PITCH = 0.06;
 const FRAME_F32 = 148;     // 592B/4（末尾 nearBounds/nearP＝近景層・順 1a、fineBounds/fineP＝足元層 2026-10-31）（wgsl.js Frame と厳密対応。詰め順は packFrame 参照。invMvp の枠＝rayF/rayX/rayY/eyeC（#65）・末尾 mesh/farBounds/farP/ellTrig/ellP/cogP/gnd0-3/eyeO/elevOff/sun vec4f 含む）
 const SLOT = { base: 0, main: 1, terrain: 2, bld: 3, terrainFar: 4, user: 5, terrainNear: 6, terrainFine: 7, terrainTile: 8 };   // terrainFine＝足元メッシュパス（farPass=3・2026-10-31）   // terrainNear＝近景メッシュパス（順 1a）   // user＝利用者の vector source の塗りと線（MapLibre 互換 段 8⑤）   // terrain/bld は main と同 origin・fog だけ違うスロット。terrainFar＝遠景メッシュパス（mesh=遠窓・farPass=1）   // terrain/bld は main と同 origin・fog だけ違うスロット。terrainFar＝遠景メッシュパス（mesh=遠窓・farPass=1）
 const PARAM_SLOT = 256;    // DrawP のスロット境界
@@ -4014,7 +4017,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			const fb = packFrame(st, mainOrigin, fogNearOf(st.fogDist, fogK()), fogFarOf(st.fogDist, fogK()), fogColorOf(land), logCoef, dpr), bf = view.bldFade;
 			if (bf && bf[1] > 0) { fb[138] = bf[0]; fb[147] = bf[1]; }
 			fb[145] = Math.max(0, Math.min(1, view.bldEdge ?? 0));   // 建物の枠の fineP.y＝輪郭線の濃さ（建物の FS だけが読む・bldEdge）
-			fb[146] = view.bldMinH === undefined ? 0 : (cam.pitch || 0) < 0.02 ? 1 : Math.max(0, view.bldMinH) / 6371000;   // 建物の枠の fineP.z＝立てる高さの下限（単位球）・真上は全部平ら（1＝6371 km）   // 真上＝平らな足形（bldHeight を渡す時だけ真上でも描く・下の bldOn）＝fineP.z＝高さの倍率（建物の VS は elevL を引かない＝線の ?lineelev の欄を借りる）
+			fb[146] = view.bldMinH === undefined ? 0 : (cam.pitch || 0) < BLD_FLAT_PITCH ? 1 : Math.max(0, view.bldMinH) / 6371000;   // 建物の枠の fineP.z＝立てる高さの下限（単位球）・真上は全部平ら（1＝6371 km）   // 真上＝平らな足形（bldHeight を渡す時だけ真上でも描く・下の bldOn）＝fineP.z＝高さの倍率（建物の VS は elevL を引かない＝線の ?lineelev の欄を借りる）
 			if (view.roadMeshMinZoom !== undefined && cam.zoom < view.roadMeshMinZoom) fb[146] = -Math.max(1e-12, fb[146]);   // 負＝立体の道を描かない（高さの下限は絶対値）
 			device.queue.writeBuffer(frameBuf, SLOT.bld * FRAME_SLOT, fb);
 		}
