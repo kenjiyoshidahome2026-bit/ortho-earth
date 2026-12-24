@@ -1,0 +1,10 @@
+{
+ "omotesando-public": {
+  "url": "https://www.ortho-earth.com/unmap-equaltiles/?trees=osm&treetiles=https%3A%2F%2Ftiles.equaltiles.org%2Ftokyo-trees%2F#18.3/35.6670/139.7090/55t/0r",
+  "logs": []
+ },
+ "fukiage-public": {
+  "url": "https://www.ortho-earth.com/unmap-equaltiles/?trees=osm&treetiles=https%3A%2F%2Ftiles.equaltiles.org%2Ftokyo-trees%2F#18.3/35.6855/139.7495/55t/0r",
+  "logs": []
+ }
+}
