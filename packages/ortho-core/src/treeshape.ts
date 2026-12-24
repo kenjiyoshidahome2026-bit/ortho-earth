@@ -37,8 +37,8 @@ export function expandTrees(g: BuildingsGeom): BuildingsGeom {
 	let v = n0;
 	for (let i = 0; i < n; i++) {
 		const q = T.w[i * 2], a = T.w[i * 2 + 1], ax = (q & 0xffff) / 16384 - 1, ay = (q >>> 16) / 16384 - 1;
-		const H = (a & 255) / 10, rot = ((a >> 8) & 255) / 256 * Math.PI * 2, k = (a >> 16) & 3, tint = ((a >> 18) & 63) / 63, te = (a >> 24) & 3;
-		const P = TREE_TPL[k ? 1 : 0], S = TREE_SH[k ? 1 : 0], cr = Math.cos(rot) * H, sr = Math.sin(rot) * H;
+		const H = (a & 255) / 10, rot = ((a >> 8) & 255) / 256 * Math.PI * 2, k = (a >> 16) & 3, tint = ((a >> 18) & 63) / 63, te = (a >> 24) & 3, wd = ((a >>> 26) || 32) / 32;   // 上 6 bit＝横の伸び×32（0＝1）
+		const P = TREE_TPL[k ? 1 : 0], S = TREE_SH[k ? 1 : 0], cr = Math.cos(rot) * H * wd, sr = Math.sin(rot) * H * wd;
 		for (let t = 0, q3 = 0; t < P.length; t += 3, q3++) {
 			const ex = P[t] * cr - P[t + 1] * sr, ny = P[t] * sr + P[t + 1] * cr;
 			pos[v * 3] = ax + j[0] * ex + j[1] * ny; pos[v * 3 + 1] = ay + j[2] * ex + j[3] * ny; pos[v * 3 + 2] = P[t + 2] * H * j[4];
@@ -70,10 +70,10 @@ ${arr}fn q16(x: f32) -> u32 { return u32(clamp(round((x + 1.0) * 16384.0), 0.0, 
 	if (i < nc * ${n0}u) { t = i / ${n0}u; v = i - t * ${n0}u; } else { let k = i - nc * ${n0}u; t = nc + k / ${n1}u; v = k - (t - nc) * ${n1}u; }
 	let w0 = W[t * 2u]; let w1 = W[t * 2u + 1u];
 	let H = f32(w1 & 0xffu) * 0.1; let rot = f32((w1 >> 8u) & 0xffu) * (6.283185307 / 256.0); let kind = (w1 >> 16u) & 3u;
-	let tint = f32((w1 >> 18u) & 63u) / 63.0; let te = f32((w1 >> 24u) & 3u);
+	let tint = f32((w1 >> 18u) & 63u) / 63.0; let te = f32((w1 >> 24u) & 3u); let wq = w1 >> 26u; let wd = f32(select(wq, 32u, wq == 0u)) / 32.0;
 	var tp: vec3f; var sb: f32;
 	if (kind == 0u) { tp = TREE_P0[min(v, ${n0 - 1}u)]; sb = TREE_S0[min(v / 3u, ${n0 / 3 - 1}u)]; } else { tp = TREE_P1[min(v, ${n1 - 1}u)]; sb = TREE_S1[min(v / 3u, ${n1 / 3 - 1}u)]; }
-	let cr = cos(rot) * H; let sr = sin(rot) * H;
+	let cr = cos(rot) * H * wd; let sr = sin(rot) * H * wd;
 	let m = vec2f(tp.x * cr - tp.y * sr, tp.x * sr + tp.y * cr);
 	let c = vec2f(f32(w0 & 0xffffu), f32(w0 >> 16u)) * (1.0 / 16384.0) - 1.0;
 	let u = c + vec2f(P.j.x * m.x + P.j.y * m.y, P.j.z * m.x + P.j.w * m.y);

@@ -8,7 +8,7 @@
 //   osmium export box.osm.pbf -f geojsonseq -o trees.geojsonl
 //   HPX_AUTHALIC=1 node packages/ortho-core/scripts/bake-osm-trees.mjs --in=trees.geojsonl --out=bake-out/hpx/osm-trees --order=12 [--row-step=8] [--box=W,S,E,N]
 //   HPX_AUTHALIC=1 node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=bake-out/hpx/osm-trees --out=bake-out/hpx/osm-trees-pm --name="OSM trees"
-// 層 trees の地物：同じ (kind, h) の木を 1 つの MultiPoint にまとめる。kind＝0 針葉樹（leaf_type=needleleaved）・1 広葉樹（それ以外）、h＝樹高 m（height の数・無ければ 0）。
+// 層 trees の地物：同じ (kind, h, d) の木を 1 つの MultiPoint にまとめる。kind＝0 針葉樹（leaf_type=needleleaved）・1 広葉樹（それ以外）、h＝樹高 m（height の数・無ければ 0）。
 // 並木（tree_row）は線に沿って --row-step m ごと（既定 8 m）に 1 本。段は基図の最も細かい段と同じ（--order・既定 12）だけ。
 // 許諾：© OpenStreetMap contributors（ODbL）。
 import fs from "node:fs";
@@ -24,15 +24,17 @@ if (!IN) { console.error("--in=<GeoJSONSeq> が要る"); process.exit(1); }
 
 const tiles = new Map();   // npix → Map<"kind/h", number[]>（タイルの枠の x, y）
 const n = 2 ** ORDER, st = { nodes: 0, rows: 0, rowTrees: 0, out: 0 };
-function put(lon, lat, kind, h) {
+function put(lon, lat, kind, h, d = 0) {
 	if (BOX && (lon < BOX[0] || lat < BOX[1] || lon > BOX[2] || lat > BOX[3])) { st.out++; return; }
 	const f = lonLatToXYF(lon, lat), ix = Math.min(n - 1, Math.floor(f.x * n)), iy = Math.min(n - 1, Math.floor(f.y * n)), npix = nestOf(ORDER, f.face, ix, iy);
 	const x = Math.min(E - 1, Math.round((f.x * n - ix) * E)), y = Math.min(E - 1, Math.round((f.y * n - iy) * E));
 	let t = tiles.get(npix); if (!t) tiles.set(npix, t = new Map());
-	const key = `${kind}/${h}`; let a = t.get(key); if (!a) t.set(key, a = []);
+	const key = `${kind}/${h}/${d}`; let a = t.get(key); if (!a) t.set(key, a = []);
 	a.push(x, y);
 }
 const kindOf = p => p.leaf_type === "needleleaved" ? 0 : 1;
+// 樹冠の直径（diameter_crown・m・0.5 m 刻み・無ければ 0＝高さからの形）
+const crownOf = p => { const v = parseFloat(String(p.diameter_crown ?? "")); return Number.isFinite(v) && v > 0.5 && v < 60 ? Math.round(v * 2) / 2 : 0; };
 const heightOf = p => { const v = parseFloat(String(p.height ?? "")); return Number.isFinite(v) && v > 1 && v < 60 ? Math.round(v) : 0; };
 // 経緯度の 2 点の間の距離（m・短い区間の平面近似）
 const distM = (a, b) => { const cl = Math.cos((a[1] + b[1]) / 2 * Math.PI / 180); return Math.hypot((b[0] - a[0]) * 111320 * cl, (b[1] - a[1]) * 110540); };
@@ -43,14 +45,14 @@ for await (const raw of rl) {
 	if (!line) continue;
 	const g = JSON.parse(line), p = g.properties || {}, geom = g.geometry;
 	if (!geom) continue;
-	const kind = kindOf(p), h = heightOf(p);
-	if (geom.type === "Point" && p.natural === "tree") { put(geom.coordinates[0], geom.coordinates[1], kind, h); st.nodes++; }
+	const kind = kindOf(p), h = heightOf(p), d = crownOf(p);
+	if (geom.type === "Point" && p.natural === "tree") { put(geom.coordinates[0], geom.coordinates[1], kind, h, d); st.nodes++; }
 	else if (geom.type === "LineString" && p.natural === "tree_row") {
 		st.rows++;
 		const c = geom.coordinates; let next = STEP / 2;   // 次の木までの距離（端から半分の間隔をあけて置き始める・区間をまたいで持ち越す）
 		for (let i = 0; i + 1 < c.length; i++) {
 			const L = distM(c[i], c[i + 1]); let s = next;
-			for (; s <= L; s += STEP) { const t = L > 0 ? s / L : 0; put(c[i][0] + (c[i + 1][0] - c[i][0]) * t, c[i][1] + (c[i + 1][1] - c[i][1]) * t, kind, h); st.rowTrees++; }
+			for (; s <= L; s += STEP) { const t = L > 0 ? s / L : 0; put(c[i][0] + (c[i + 1][0] - c[i][0]) * t, c[i][1] + (c[i + 1][1] - c[i][1]) * t, kind, h, d); st.rowTrees++; }
 			next = s - L;
 		}
 	}
@@ -60,10 +62,10 @@ const list = [];
 let bytes = 0, maxB = 0, trees = 0;
 for (const [npix, groups] of [...tiles].sort((a, b) => a[0] - b[0])) {
 	const features = [...groups].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([key, xy]) => {
-		const [kind, h] = key.split("/").map(Number), pts = [];
+		const [kind, h, d] = key.split("/").map(Number), pts = [];
 		for (let i = 0; i < xy.length; i += 2) pts.push([xy[i], xy[i + 1]]);
 		trees += pts.length;
-		return { type: "point", parts: [pts], props: { kind, h } };
+		return { type: "point", parts: [pts], props: d ? { kind, h, d } : { kind, h } };
 	});
 	const buf = encodeHpxVt([{ name: "trees", extent: E, features }]), rel = hpxPath(ORDER, npix, "mvt"), f = path.join(OUT, rel);
 	fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, buf);

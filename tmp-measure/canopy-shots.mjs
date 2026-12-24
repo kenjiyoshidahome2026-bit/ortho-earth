@@ -7,7 +7,7 @@ const VIEWS = process.argv[5] === "kokyo" ? [[17.5, 60, 0], [18.3, 50, 0], [18.3
 const CASES = (process.argv[4] || "base,canopy").split(",").map(n => [n, n === "base" ? "" : n === "canopy" ? "&canopy=1" : n === "all" ? "&canopy=1&trees=1" : n === "osm" ? `&trees=osm&treetiles=${encodeURIComponent(process.env.TREETILES || "/local/osm-trees/")}` : `&canopy=${n.replace("dbg", "")}`]);   // dbg2＝canopyCol に来た画素を赤・来ない地面のタイルを青／dbg3＝地面の色の絵の α
 const info = {};
 // lp＝点群から取った木のてっぺん（今の薄緑の木）・surf＝点群の木の円盤（kawazu の頁・SURF_PAGE と SURF の束）
-for (const c of CASES) { if (c[0] === "lp") c[1] = `&trees=osm&treetiles=${encodeURIComponent(process.env.LPTREES)}`; if (c[0] === "surf") c[1] = `&data=${encodeURIComponent(process.env.SURF)}`; }
+for (const c of CASES) { if (c[0] === "lp") c[1] = `&trees=osm&treetiles=${encodeURIComponent(process.env.LPTREES)}`; if (c[0].startsWith("lp-")) c[1] = `&trees=osm&treetiles=${encodeURIComponent(process.env.LPBASE + c[0].slice(3) + "/")}`; if (c[0] === "surf") c[1] = `&data=${encodeURIComponent(process.env.SURF)}`; }
 for (const [name, q] of CASES) {
 	const PAGE = name === "surf" ? process.env.SURF_PAGE : BASE;
 	const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), "canopy-shot-")), { channel: "chrome", args: ["--enable-gpu", "--use-angle=metal", "--enable-unsafe-webgpu", "--no-first-run", "--no-default-browser-check"], viewport: { width: 1600, height: 1000 } });

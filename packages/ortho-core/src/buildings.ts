@@ -11,6 +11,8 @@ import { HAB_BIAS, type BuildingsGeom } from "./scene.ts";
 import { ROAD_MESH_LAYER } from "./hpx-road-cover.ts";
 import { TILE_CTL_K, quantTileLocal } from "./tilelocal.ts";
 import { TREE_LAYER, TREE_ATTRS, TREE_STRIDE } from "./trees.ts";
+/** 木の横の伸び（1＝高さからの形のまま）→ 8 B の上 6 bit（伸び×32・1〜63）。expandTrees・treeExpandWgsl は 0 を 32 と読む＝前の束も同じ形 */
+const treeWidthQ = (w: number): number => Math.min(63, Math.max(1, Math.round((Number.isFinite(w) && w > 0 ? w : 1) * 32)));
 import { TREE_TPL, TREE_SH, treeShade } from "./treeshape.ts";
 
 import { worldRadiusM } from "./camera.ts";
@@ -158,8 +160,8 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 		reserve(maxV);
 		const ez = EXAG / EARTH_M(), te = Math.min(2, Math.max(0, +((f.props.treeElev as number) || 0)));   // 足元の引き方（trees.ts の TreeOpts.elev）
 		for (let t = 0; t < nt; t++) {
-			const H = A[t * TREE_STRIDE], rot = A[t * TREE_STRIDE + 1], kind = A[t * TREE_STRIDE + 2], tint = A[t * TREE_STRIDE + 3];
-			const T = TREE_TPL[kind < 0.5 ? 0 : 1], S = TREE_SH[kind < 0.5 ? 0 : 1], cr = Math.cos(rot) * H, sr = Math.sin(rot) * H, k = kind < 0.5 ? 0 : kind < 1.5 ? 1 : 2;
+			const H = A[t * TREE_STRIDE], rot = A[t * TREE_STRIDE + 1], kind = A[t * TREE_STRIDE + 2], tint = A[t * TREE_STRIDE + 3], wd = treeWidthQ(A[t * TREE_STRIDE + 4]) / 32;
+			const T = TREE_TPL[kind < 0.5 ? 0 : 1], S = TREE_SH[kind < 0.5 ? 0 : 1], cr = Math.cos(rot) * H * wd, sr = Math.sin(rot) * H * wd, k = kind < 0.5 ? 0 : kind < 1.5 ? 1 : 2;
 			llAt(c[t * 2], c[t * 2 + 1]); ax = tmp[0]; ay = tmp[1];
 			for (let v = 0, q = 0; v < T.length; v += 3, q++) {
 				const ex = T[v] * cr - T[v + 1] * sr, ny = T[v] * sr + T[v + 1] * cr;   // 回して伸ばした m（東・北）
@@ -250,12 +252,12 @@ function packTrees(fs: readonly DecodedFeature[], J00: number, J01: number, J10:
 		if (!c || !A) continue;
 		const nt = Math.min(c.length >> 1, Math.floor(A.length / TREE_STRIDE)), te = Math.min(2, Math.max(0, Math.round(+((f.props.treeElev as number) || 0))));
 		for (let t = 0; t < nt; t++) {
-			const H = A[t * TREE_STRIDE], rot = A[t * TREE_STRIDE + 1], kind = A[t * TREE_STRIDE + 2], tint = A[t * TREE_STRIDE + 3];
+			const H = A[t * TREE_STRIDE], rot = A[t * TREE_STRIDE + 1], kind = A[t * TREE_STRIDE + 2], tint = A[t * TREE_STRIDE + 3], wq = treeWidthQ(A[t * TREE_STRIDE + 4]);
 			const k = kind < 0.5 ? 0 : kind < 1.5 ? 1 : 2;
 			if ((k === 0) !== (pass === 0)) continue;
 			const r = ((rot / (Math.PI * 2)) % 1 + 1) % 1;
 			w[ic * 2] = quantTileLocal(c[t * 2] / extent, 1 - c[t * 2 + 1] / extent);
-			w[ic * 2 + 1] = (Math.min(255, Math.max(1, Math.round(H * 10))) | (Math.round(r * 256) & 255) << 8 | k << 16 | Math.min(63, Math.max(0, Math.round(tint * 63))) << 18 | te << 24) >>> 0;
+			w[ic * 2 + 1] = (Math.min(255, Math.max(1, Math.round(H * 10))) | (Math.round(r * 256) & 255) << 8 | k << 16 | Math.min(63, Math.max(0, Math.round(tint * 63))) << 18 | te << 24 | wq << 26) >>> 0;
 			ic++; if (k === 0) nCon++;
 		}
 	}

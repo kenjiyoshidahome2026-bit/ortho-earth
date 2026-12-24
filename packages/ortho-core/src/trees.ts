@@ -12,8 +12,8 @@ import { cellOf } from "./healpix.ts";
 
 /** 木のメッシュの層の名前（buildings.ts が建物の層と一緒に読む） */
 export const TREE_LAYER = "trees3d";
-/** 木の層の地物は 1 つ：点の列（1 本 1 点・タイルの枠）と、属性 TREE_ATTRS＝1 本 4 つの数 [高さ m, 向き rad, 種類（0 針葉樹・1 広葉樹・2 広葉樹の明るい色）, 色の揺らぎ 0〜1] */
-export const TREE_ATTRS = "treeAttrs", TREE_STRIDE = 4;
+/** 木の層の地物は 1 つ：点の列（1 本 1 点・タイルの枠）と、属性 TREE_ATTRS＝1 本 5 つの数 [高さ m, 向き rad, 種類（0 針葉樹・1 広葉樹・2 広葉樹の明るい色）, 色の揺らぎ 0〜1, 横の伸び（樹冠の幅÷高さからの形の幅・1＝そのまま）] */
+export const TREE_ATTRS = "treeAttrs", TREE_STRIDE = 5;
 /** 木の間隔（m・既定） */
 export const SPACING_M = 11;
 /** 試しの口（?treespace=・?treeelev=）：space＝間隔 m・elev＝足元の高さの引き方（0 elevQ＝建物と同じ・1 elev1＝1 標本・2 地面のタイル＝線と同じ・既定） */
@@ -114,7 +114,7 @@ export function plantTrees(src: ForestSrc, order: number, npix: number, E: numbe
 		const conifer = r1 < 0.55, x = (i + 0.15 + 0.7 * r1) * cell, y = (j + 0.15 + 0.7 * r2) * cell;
 		if (near(j * n + i, x, y)) continue;   // 道・川の上（幅＋樹冠）
 		xy.push(Math.round(x), Math.round(y));
-		at.push(conifer ? 12 + 12 * r2 : 8 + 8 * r0, r0 * Math.PI * 2, conifer ? 0 : r2 < 0.5 ? 1 : 2, hash(c.face + 3, gx, order, gy));
+		at.push(conifer ? 12 + 12 * r2 : 8 + 8 * r0, r0 * Math.PI * 2, conifer ? 0 : r2 < 0.5 ? 1 : 2, hash(c.face + 3, gx, order, gy), 1);
 	}
 	if (!xy.length) return null;
 	return { extent: E, features: [{ type: "Point", id: undefined, props: { [TREE_ATTRS]: new Float32Array(at), treeElev: opts.elev ?? TREE_ELEV_DEFAULT }, geom: { coords: Int32Array.from(xy), ends: [] } }] };
@@ -144,28 +144,35 @@ export function osmTrees(own: DecodedTile, order: number, npix: number, opts: Tr
 	const L = own[OSM_TREE_LAYER];
 	if (!L?.features.length) return false;
 	const E = 4096, k = E / L.extent, c = cellOf(order, npix), xy: number[] = [], at: number[] = [];
-	const off = sideM > 0 ? roadPusher(own.roads, E, E / sideM) : null;   // 道に掛かる木は道の端（幅＋樹冠の半分）の外へずらす（Kenji 2026-12-24「道の上にも生えてる」）
+	const off = sideM > 0 ? roadPusher([own.roads, own.water], E, E / sideM) : null;
+	// 水の面（濠・池・川の面）：幹がその上に来る木は立てない（Kenji 2026-12-24「なるだけ道や水の上に生やさないで」）。2 m の升で判定
+	const wn = sideM > 0 && own.water ? Math.max(1, Math.min(2048, Math.round(sideM / 2))) : 0, wet = wn ? new Uint8Array(wn * wn) : null, wc = E / Math.max(1, wn);
+	if (wet) fillCells(ringsOf(own.water!, () => true, 0, 0, 0, E), wet, wn, wc, 1);   // 道に掛かる木は道の端（幅＋樹冠の半分）の外へずらす（Kenji 2026-12-24「道の上にも生えてる」）
 	for (const f of L.features) {
 		if (f.type !== "Point" || !f.geom) continue;
-		const kind = +(f.props.kind ?? 1) === 0 ? 0 : 1, h0 = +(f.props.h ?? 0), q = f.geom.coords;
+		const kind = +(f.props.kind ?? 1) === 0 ? 0 : 1, h0 = +(f.props.h ?? 0), d0 = +(f.props.d ?? 0), q = f.geom.coords;   // d＝樹冠の直径 m（0＝知らない＝高さからの形のまま）
 		for (let i = 0; i + 1 < q.length; i += 2) {
 			let x = q[i] * k, y = q[i + 1] * k;
 			const r0 = hash(c.face, c.ix * E + Math.round(x), c.iy * E + Math.round(y), order), r1 = hash(order, Math.round(y), Math.round(x), c.face + 17);
 			const h = h0 > 1 && h0 < 60 ? h0 : kind === 0 ? 8 + 6 * r1 : 6 + 5 * r1;
-			if (off) { const p = off(x, y, h * (kind === 0 ? 0.2 : 0.38)); if (!p) continue; x = p[0]; y = p[1]; }   // 樹冠の半径＝treeshape.ts の形と同じ
+			const r = h * (kind === 0 ? 0.2 : 0.38), w = d0 > 0.5 ? Math.min(1.95, Math.max(0.1, d0 / 2 / r)) : 1;   // 樹冠の半径＝treeshape.ts の形と同じ・w＝横の伸び（直径を知っている時）
+			if (off) { const p = off(x, y, r * w); if (!p) continue; x = p[0]; y = p[1]; }
+			if (wet && wet[Math.min(wn - 1, Math.max(0, Math.floor(y / wc))) * wn + Math.min(wn - 1, Math.max(0, Math.floor(x / wc)))]) continue;
 			xy.push(Math.round(x), Math.round(y));
-			at.push(h, r0 * Math.PI * 2, kind === 0 ? 0 : r1 < 0.5 ? 1 : 2, hash(c.face + 3, Math.round(x), order, Math.round(y)));
+			at.push(h, r0 * Math.PI * 2, kind === 0 ? 0 : r1 < 0.5 ? 1 : 2, hash(c.face + 3, Math.round(x), order, Math.round(y)), w);
 		}
 	}
 	if (!xy.length) return false;
 	own[TREE_LAYER] = { extent: E, features: [{ type: "Point", id: undefined, props: { [TREE_ATTRS]: new Float32Array(at), treeElev: opts.elev ?? TREE_ELEV_DEFAULT }, geom: { coords: Int32Array.from(xy), ends: [] } }] };
 	return true;
 }
-/** 道の線（このタイルの roads・トンネルは除く）から木を押し出す関数。(x, y, 樹冠の半径 m) → 押し出した位置（2 本の道に挟まれて置けない時は null） */
-function roadPusher(roads: DecodedLayer | undefined, E: number, mPer: number): ((x: number, y: number, crownM: number) => [number, number] | null) | null {
-	if (!roads?.features.length) return null;
-	const G = 64, cell = E / G, segs: number[] = [], bucket = new Map<number, number[]>(), k = E / roads.extent;
-	for (const f of roads.features) {
+/** 道・川の線（このタイルの roads と water の線・トンネルは除く）から木を押し出す関数。(x, y, 樹冠の半径 m) → 押し出した位置（2 本の線に挟まれて置けない時は null） */
+function roadPusher(layers: (DecodedLayer | undefined)[], E: number, mPer: number): ((x: number, y: number, crownM: number) => [number, number] | null) | null {
+	const Ls = layers.filter((L): L is DecodedLayer => !!L?.features.length);
+	if (!Ls.length) return null;
+	const G = 64, cell = E / G, segs: number[] = [], bucket = new Map<number, number[]>();
+	for (const L of Ls) { const k = E / L.extent;
+	for (const f of L.features) {
 		if (f.type !== "LineString" || !f.geom || f.props.is_tunnel) continue;
 		const half = LINE_HALF_M[f.props.kind as string]; if (half == null) continue;
 		const w = half * mPer, cc = f.geom.coords; let st = 0;
@@ -180,6 +187,8 @@ function roadPusher(roads: DecodedLayer | undefined, E: number, mPer: number): (
 			st = e;
 		}
 	}
+	}
+	if (!segs.length) return null;
 	return (x, y, crownM) => {
 		const key = Math.min(G - 1, Math.max(0, Math.floor(y / cell))) * G + Math.min(G - 1, Math.max(0, Math.floor(x / cell))), b = bucket.get(key);
 		if (!b) return [x, y];
