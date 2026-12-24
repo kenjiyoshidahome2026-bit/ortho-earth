@@ -1,0 +1,18 @@
+{
+ "shinjuku-local": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0#17/35.6900/139.7000/60t/0r",
+  "logs": []
+ },
+ "tokyo-st-local": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0#17.5/35.6812/139.7671/60t/0r",
+  "logs": []
+ },
+ "shinjuku-public": {
+  "url": "https://www.ortho-earth.com/unmap-equaltiles/?hud=0#17/35.6900/139.7000/60t/0r",
+  "logs": []
+ },
+ "tokyo-st-public": {
+  "url": "https://www.ortho-earth.com/unmap-equaltiles/?hud=0#17.5/35.6812/139.7671/60t/0r",
+  "logs": []
+ }
+}
