@@ -1,0 +1,32 @@
+{
+ "made": "2026-12-24T05:49:47.828Z",
+ "lat": "authalic",
+ "ellipsoid": "WGS84",
+ "source": "東京都デジタルツイン 区部点群 2024（CC BY 4.0）から木を選んで作成",
+ "attribution": "東京都デジタルツイン 区部点群 2024（CC BY 4.0）から木を選んで作成",
+ "kind": "surfels",
+ "format": "mlt",
+ "encoding": "surfel-block-v6",
+ "minOrder": 15,
+ "maxOrder": 15,
+ "bounds": [
+  139.74941679307295,
+  35.67819296378232,
+  139.7626287063978,
+  35.683605736352035
+ ],
+ "center": [
+  139.7560227497354,
+  35.68089935006718
+ ],
+ "faces": [
+  {
+   "face": 1,
+   "file": "face1.pmtiles",
+   "tiles": 23,
+   "bytes": 3317526
+  }
+ ],
+ "tiles": 23,
+ "bytes": 3317057
+}
