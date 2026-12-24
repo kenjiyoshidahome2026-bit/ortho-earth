@@ -93,7 +93,7 @@ ${arr}fn q16(x: f32) -> u32 { return u32(clamp(round((x + 1.0) * 16384.0), 0.0, 
 	OUT[o + 1u] = bitcast<u32>(tp.z * H * P.z.x);
 	OUT[o + 2u] = bitcast<u32>(4.0 + te + f32(kind) * 0.25 + clamp(sb * (0.8 + 0.2 * tint), 0.0, 1.0) * 0.249);   // treeShade と同じ
 	OUT[o + 3u] = w0;
-	OUT[o + 4u] = bitcast<u32>(-H * P.z.x);   // 焼いた足元の列（正＝焼いた高さ）を木では −H（高さの単位）に＝描き手が樹冠の輪郭を柔らかくする（wgsl.ts BUILDING の treeH）
+	OUT[o + 4u] = 0u;
 }
 `;
 }
