@@ -15,5 +15,9 @@ export default defineConfig(() => ({
 	build: { outDir: resolve(import.meta.dirname, "dist/site/japan"), emptyOutDir: true, rollupOptions: { input: { pointcloud: resolve(import.meta.dirname, "pointcloud.html") }, ...noChunkOptimization } },
 	resolve: { alias: engineAliases(ROOT) },
 	worker: { format: "es", rolldownOptions: noChunkOptimization },
-	plugins: [crossOriginIsolation(), sharedEngine(), moduleUrlAsChunk, asyncMainCss, bootScreen],   // moduleUrlAsChunk＝@ortho-earth/splat の描き手（new URL("./splat-draw.js")）を chunk に（apps/splat と同じ）
+	// 広域の円盤の束（EqualTiles・等積緯度）を読む @ortho-earth/splat/surfel-tiles は HEALPix の式を自分の束に持つ（2026-12-24）＝エンジンの healpix は
+	//   測地緯度の版で組まれていて、この束（lat "authalic"）を読めない。版はプロセスに 1 つ（組む時の __HPX_AUTHALIC__）なので頁の側に等積緯度の写しを持つ。
+	//   楕円体の選び（ellipsoid.ts の状態）はエンジンと別になるが、WGS84 と GRS80 の差は地上 0.07 mm 以下（ellipsoid-grs80）
+	define: { __HPX_AUTHALIC__: "true" },
+	plugins: [crossOriginIsolation(), sharedEngine({ allow: ["packages/ortho-core/src/healpix.ts", "packages/ortho-core/src/ellipsoid.ts"] }), moduleUrlAsChunk, asyncMainCss, bootScreen],   // moduleUrlAsChunk＝@ortho-earth/splat の描き手（new URL("./splat-draw.js")）を chunk に（apps/splat と同じ）
 }));
