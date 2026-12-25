@@ -1,7 +1,7 @@
 # 東京 23 区の木（点群から）→ 建物の束の層 trees（2026-12-24〜25）
 
 街路樹・公園の木を、東京都デジタルツインの区部点群 2024（CC BY 4.0）から 1 本ずつ取り出し、**建物の束の 4 つ目の層 `trees`**（buildings・buildings3d・bridges3d と同じ N12 のタイル）に入れる。
-層の中身は EqualTiles の SPEC.md 5 節「Trees」：点（MultiPoint）・extent 4096・同じ `kind`（0 針葉樹・1 広葉樹）`h`（樹高 m・0.25 m 刻み）`d`（樹冠の直径 m・0.5 m 刻み）の木を 1 つの地物に・`ground` は持たない。
+層の中身は EqualTiles の SPEC.md 5 節「Trees」：点（MultiPoint）・extent 4096・同じ `kind`（0 針葉樹・1 広葉樹）`h`（樹高 m・0.25 m 刻み）`d`（樹冠の直径 m・0.5 m 刻み）`ground`（足元の標高 m・段 9 の標高から 0.5 m 刻み＝建物と同じ）の木を 1 つの地物に。描き手は ground があれば標高の束を引かずにそこへ立てる（無い木は前どおり標高の束から）。
 
 描き方（ortho-core・globe）：束に層 `trees` があれば URL なしで描く。z18 から・傾き 0 では出さない。出す・出さないはオプション（`map.setTrees`・unmap-equaltiles の 🌳 ボタン・`?trees=0`）で、境（切り替え・z18・傾き 0）は 0.3 秒のフェード。試しに別の束で読むなら `?treetiles=<束>`。
 
@@ -16,6 +16,6 @@
    - 線路の中心から 3.5 m（高架は 8 m）・高架の道の上（幹線 6／他 4／歩道橋 2 m）
    - 環境変数 `BRIDGES`＝地図が描く高架（bridges3d）の外形 npz の内側・`RAILAREA`＝landuse=railway の内側・`ROADS`＝道と線路から 10 m 以内の 15 m 未満の針葉樹（歩道は除く）
    - 針葉樹の形は、分けていない細い木（幅÷高さ < 0.3）だけ
-4. `bake-osm-trees.mjs --order=12`（HPX_AUTHALIC=1）→ `pack-healpix-pmtiles.mjs --mlt`＝木だけの束。
+4. `bake-osm-trees.mjs --order=12 --ground-dem=<標高の束の置き場>`（HPX_AUTHALIC=1）→ `pack-healpix-pmtiles.mjs --mlt`＝木だけの束。
 5. 皇居など点群の白抜き：`kokyo-photo/`（地理院の写真から樹冠を取り、高さは点群の同じ幅の木から引く）の出力を `finish.py` の入力に足す。
-6. `add-trees-patch.mjs --live=<面 1> --prev=<今の buildings-patch> --trees=<4 の束> --out=<置き場>`：木のある升だけ「今の升＋層 trees」を差し替えの束に入れる（目録の layers・replaces に trees）。
+6. `add-trees-patch.mjs --live=<面 1> --prev=<今の buildings-patch> --trees=<4 の束> --out=<置き場>`：木のある升だけ「今の升＋層 trees」を差し替えの束に入れる（目録の layers・replaces に trees）。--prev に木を混ぜた後の束を渡すと、前の木を外して新しい木に替える。

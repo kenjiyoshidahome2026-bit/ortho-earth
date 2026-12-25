@@ -5,6 +5,7 @@
 //   MLT のタイルは層を並べただけ＝バイト列をつなぐ（patch-mlt-layer.mjs と同じ）。目録の layers・replaces に trees を足す。
 //
 //   HPX_AUTHALIC=1 node packages/ortho-core/scripts/tokyo-trees/add-trees-patch.mjs --live=<本体の面の束 face1.pmtiles> --prev=<今の差し替えの束の置き場> --trees=<木の束の置き場> --out=<置き場> [--face=1]
+//   --prev に木を混ぜた後の差し替えを渡してもよい（前の木は外して新しい木に替える＝木の束を焼き直した時）。
 //   出力：<out>/face{f}.pmtiles（前の差し替えの升＋木のある升）＋ <out>/index.json。他の面の束は前の差し替えから写す
 import fs from "node:fs";
 import path from "node:path";
@@ -20,6 +21,9 @@ const opt = k => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length
 const LIVE = opt("live"), PREV = opt("prev"), TREES = opt("trees"), OUT = opt("out"), FACE = +(opt("face") ?? 1), LAYER = "trees";
 if (!LIVE || !PREV || !TREES || !OUT) { console.error("--live= --prev= --trees= --out= が要ります"); process.exit(2); }
 const t0 = Date.now(), sec = () => ((Date.now() - t0) / 1000).toFixed(0);
+const varint = (b, p) => { let v = 0, m = 1, x; do { x = b[p.i++]; v += (x & 0x7f) * m; m *= 128; } while (x & 0x80); return v; };
+// MLT のタイルを層の塊に分ける（swap-merged-mesh-layer.mjs と同じ）→ 層 trees の塊だけ外す
+function blocks(buf) { const out = [], p = { i: 0 }; while (p.i < buf.length) { const st = p.i, len = varint(buf, p), en = p.i + len, q = { i: p.i }, tag = varint(buf, q); let name = null; if (tag === 1 || tag === 2) { const l = varint(buf, q); name = Buffer.from(buf.buffer, buf.byteOffset + q.i, l).toString("utf8"); } out.push({ name, bytes: buf.subarray(st, en) }); p.i = en; } return out; }
 const cat = parts => { const u8 = new Uint8Array(parts.reduce((s, p) => s + p.length, 0)); parts.reduce((o, p) => (u8.set(p, o), o + p.length), 0); return u8; };
 
 const prevIdx = JSON.parse(fs.readFileSync(path.join(PREV, "index.json"), "utf8")), treeIdx = JSON.parse(fs.readFileSync(path.join(TREES, "index.json"), "utf8"));
@@ -34,7 +38,16 @@ const live = await openPMTiles(LIVE);
 const prevTiles = new Map(), pf = prevIdx.faces.find(f => f.face === FACE);
 if (pf) { const p = await openPMTiles(path.join(PREV, pf.file)); for (const id of await p.list()) { const [z, x, y] = tileIdToZxy(id); prevTiles.set(id, (await p.get(z, x, y)).data); } p.close(); }
 for (const n of prevIdx.cover.cells) { const c = cellOf(order, n); if (c.face !== FACE) continue; const id = zxyToTileId(order, c.ix, c.iy); if (!prevTiles.has(id)) prevTiles.set(id, null); }
-console.error(`前の差し替え：升 ${prevTiles.size}・${sec()} 秒`);
+// 前の差し替えに木が混ざっていれば外す（混ぜ直し＝今の束をそのまま --prev にできる・木の無くなった升も古い木が残らない）
+let nStrip = 0;
+for (const [id, b] of prevTiles) {
+	if (!b) continue; const u = new Uint8Array(b), bl = blocks(u);
+	if (!bl.some(x => x.name === LAYER)) continue;
+	const kept = bl.filter(x => x.name !== LAYER).map(x => x.bytes), nb = cat(kept);
+	if (Object.keys(decodeMLT(nb)).length + 1 !== Object.keys(decodeMLT(u)).length) { const [z, x, y] = tileIdToZxy(id); console.error(`升 ${z}/${x}/${y} の層 trees を外せない`); process.exit(1); }
+	prevTiles.set(id, kept.length ? nb : null); nStrip++;
+}
+console.error(`前の差し替え：升 ${prevTiles.size}（前の木を外した升 ${nStrip}）・${sec()} 秒`);
 
 // 木のある升：今の升（前の差し替え→本体）から層 trees を外し、木の層を後ろにつなぐ
 const tf = treeIdx.faces.find(f => f.face === FACE);
@@ -48,7 +61,7 @@ for (const id of await tp.list()) {
 	nTrees += TL.features.reduce((s, f) => s + (f.geom?.coords?.length ?? 0) / 2, 0);
 	let base = null;
 	if (prevTiles.has(id)) { base = prevTiles.get(id); nPrev++; } else { const t = await live.get(z, x, y); base = t ? new Uint8Array(t.data) : null; base ? nLive++ : nNew++; }
-	if (base && decodeMLT(base)[LAYER]) { console.error(`升 ${z}/${x}/${y} にもう層 trees がある（混ぜ直すなら --prev は木を混ぜる前の差し替えに）`); process.exit(1); }
+	if (base && decodeMLT(base)[LAYER]) { console.error(`升 ${z}/${x}/${y} の本体に層 trees がある`); process.exit(1); }
 	all.set(id, base ? cat([base, tb]) : tb);
 }
 tp.close(); live.close?.();

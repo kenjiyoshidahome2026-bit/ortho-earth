@@ -9,11 +9,12 @@
 import type { DecodedFeature, DecodedLayer, DecodedTile } from "./tileformat.ts";
 import { polygons } from "./decode.ts";
 import { cellOf } from "./healpix.ts";
+import { HAB_BIAS } from "./scene.ts";
 
 /** 木のメッシュの層の名前（buildings.ts が建物の層と一緒に読む） */
 export const TREE_LAYER = "trees3d";
-/** 木の層の地物は 1 つ：点の列（1 本 1 点・タイルの枠）と、属性 TREE_ATTRS＝1 本 5 つの数 [高さ m, 向き rad, 種類（0 針葉樹・1 広葉樹・2 広葉樹の明るい色）, 色の揺らぎ 0〜1, 横の伸び（樹冠の幅÷高さからの形の幅・1＝そのまま）] */
-export const TREE_ATTRS = "treeAttrs", TREE_STRIDE = 5;
+/** 木の層の地物は 1 つ：点の列（1 本 1 点・タイルの枠）と、属性 TREE_ATTRS＝1 本 6 つの数 [高さ m, 向き rad, 種類（0 針葉樹・1 広葉樹・2 広葉樹の明るい色）, 色の揺らぎ 0〜1, 横の伸び（樹冠の幅÷高さからの形の幅・1＝そのまま）, 焼いた足元（標高 m＋HAB_BIAS・0＝焼いていない）] */
+export const TREE_ATTRS = "treeAttrs", TREE_STRIDE = 6;
 /** 木の間隔（m・既定） */
 export const SPACING_M = 11;
 /** 試しの口（?treespace=・?treeelev=）：space＝間隔 m・elev＝足元の高さの引き方（0 elevQ＝建物と同じ・1 elev1＝1 標本・2 地面のタイル＝線と同じ・既定） */
@@ -114,7 +115,7 @@ export function plantTrees(src: ForestSrc, order: number, npix: number, E: numbe
 		const conifer = r1 < 0.55, x = (i + 0.15 + 0.7 * r1) * cell, y = (j + 0.15 + 0.7 * r2) * cell;
 		if (near(j * n + i, x, y)) continue;   // 道・川の上（幅＋樹冠）
 		xy.push(Math.round(x), Math.round(y));
-		at.push(conifer ? 12 + 12 * r2 : 8 + 8 * r0, r0 * Math.PI * 2, conifer ? 0 : r2 < 0.5 ? 1 : 2, hash(c.face + 3, gx, order, gy), 1);
+		at.push(conifer ? 12 + 12 * r2 : 8 + 8 * r0, r0 * Math.PI * 2, conifer ? 0 : r2 < 0.5 ? 1 : 2, hash(c.face + 3, gx, order, gy), 1, 0);
 	}
 	if (!xy.length) return null;
 	return { extent: E, features: [{ type: "Point", id: undefined, props: { [TREE_ATTRS]: new Float32Array(at), treeElev: opts.elev ?? TREE_ELEV_DEFAULT }, geom: { coords: Int32Array.from(xy), ends: [] } }] };
@@ -137,7 +138,7 @@ export async function addTrees(own: DecodedTile, order: number, npix: number, si
 	return true;
 }
 
-/** OSM の木の束の層（scripts/bake-osm-trees.mjs）：点（MultiPoint 可）・属性 kind（0 針葉樹・1 広葉樹）・h（樹高 m・0＝不明） */
+/** OSM の木の束の層（scripts/bake-osm-trees.mjs）：点（MultiPoint 可）・属性 kind（0 針葉樹・1 広葉樹）・h（樹高 m・0＝不明）・d（樹冠の直径 m）・ground（足元の標高 m・無ければ標高の束から引く） */
 export const OSM_TREE_LAYER = "trees";
 /** OSM の木の束の点から木の層を作る（形・高さの揺らぎは森の木と同じ型・番地の乱数）。高さが無い木は広葉樹 6〜11 m・針葉樹 8〜14 m（街路樹の目安） */
 export function osmTrees(own: DecodedTile, order: number, npix: number, opts: TreeOpts = {}, sideM = 0): boolean {
@@ -150,7 +151,7 @@ export function osmTrees(own: DecodedTile, order: number, npix: number, opts: Tr
 	if (wet) fillCells(ringsOf(own.water!, () => true, 0, 0, 0, E), wet, wn, wc, 1);   // 道に掛かる木は道の端（幅＋樹冠の半分）の外へずらす（Kenji 2026-12-24「道の上にも生えてる」）
 	for (const f of L.features) {
 		if (f.type !== "Point" || !f.geom) continue;
-		const kind = +(f.props.kind ?? 1) === 0 ? 0 : 1, h0 = +(f.props.h ?? 0), d0 = +(f.props.d ?? 0), q = f.geom.coords;   // d＝樹冠の直径 m（0＝知らない＝高さからの形のまま）
+		const kind = +(f.props.kind ?? 1) === 0 ? 0 : 1, h0 = +(f.props.h ?? 0), d0 = +(f.props.d ?? 0), q = f.geom.coords, g0 = f.props.ground, gb = typeof g0 === "number" && Number.isFinite(g0) ? g0 + HAB_BIAS : 0;   // ground＝足元の標高（建物と同じ・束が持つ時）   // d＝樹冠の直径 m（0＝知らない＝高さからの形のまま）
 		for (let i = 0; i + 1 < q.length; i += 2) {
 			let x = q[i] * k, y = q[i + 1] * k;
 			const r0 = hash(c.face, c.ix * E + Math.round(x), c.iy * E + Math.round(y), order), r1 = hash(order, Math.round(y), Math.round(x), c.face + 17);
@@ -159,7 +160,7 @@ export function osmTrees(own: DecodedTile, order: number, npix: number, opts: Tr
 			if (off) { const p = off(x, y, d0 > 0.5 ? 1 : r * w); if (p) { x = p[0]; y = p[1]; } else if (!(d0 > 0.5)) continue; }   // 樹冠の直径を知っている木（点群＝本物の位置）は幹だけ道の外へ・置けなくても落とさない（表参道のけやき並木が消えた）
 			if (wet && wet[Math.min(wn - 1, Math.max(0, Math.floor(y / wc))) * wn + Math.min(wn - 1, Math.max(0, Math.floor(x / wc)))]) continue;
 			xy.push(Math.round(x), Math.round(y));
-			at.push(h, r0 * Math.PI * 2, kind === 0 ? 0 : r1 < 0.5 ? 1 : 2, hash(c.face + 3, Math.round(x), order, Math.round(y)), w);
+			at.push(h, r0 * Math.PI * 2, kind === 0 ? 0 : r1 < 0.5 ? 1 : 2, hash(c.face + 3, Math.round(x), order, Math.round(y)), w, gb);
 		}
 	}
 	if (!xy.length) return false;

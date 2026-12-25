@@ -5,6 +5,8 @@ import type { BuildingsGeom } from "./scene.ts";
 export const TREE_SIDES = 8;
 /** 木の高さの刻み（m・8 bit で 63.75 m まで・Kenji 2026-12-24「0.25m単位でもいい」） */
 export const TREE_H_STEP = 0.25;
+/** 1 本の語の数（u32）：[タイルの中の座標, 高さ・向き・種類・色・足元の引き方・横の伸び, 焼いた足元（f32＝標高 m＋HAB_BIAS・0＝焼いていない）]（Kenji 2026-12-25「groundは必要です」） */
+export const TREE_WORDS = 3;
 export function treeTris(kind: number, H: number, rot: number, out: number[]): void {
 	out.length = 0;
 	const ring = (r: number, zz: number, s: number): [number, number, number] => { const a = rot + s / TREE_SIDES * Math.PI * 2; return [Math.cos(a) * r, Math.sin(a) * r, zz]; };
@@ -47,26 +49,26 @@ export const TREE_SH: number[][] = TREE_TPL.map(T => {
 /** 1 本 8 B の木（BuildingsGeom.trees）を三角形の頂点へ（instance で描けない描き手＝WebGL・CPU で結合する経路の分）。足元＝木の点・陰影は treeShade。trees は外す */
 export function expandTrees(g: BuildingsGeom): BuildingsGeom {
 	const T = g.trees; if (!T || !g.ctl) return g;
-	const n = T.w.length >> 1, j = T.j; let add = 0;
-	for (let i = 0; i < n; i++) add += TREE_TPL[((T.w[i * 2 + 1] >> 16) & 3) ? 1 : 0].length / 3;
-	const n0 = g.shade.length, pos = new Float32Array((n0 + add) * 3), shade = new Float32Array(n0 + add), anchor = new Float32Array((n0 + add) * 2), base = g.base ? new Float32Array(n0 + add) : null;
-	pos.set(g.pos.subarray(0, n0 * 3)); shade.set(g.shade.subarray(0, n0)); anchor.set(g.anchor.subarray(0, n0 * 2)); if (base) base.set(g.base!.subarray(0, n0));
+	const n = Math.floor(T.w.length / TREE_WORDS), j = T.j, gf = new Float32Array(T.w.buffer, T.w.byteOffset, T.w.length); let add = 0, gnd = false;
+	for (let i = 0; i < n; i++) { add += TREE_TPL[((T.w[i * TREE_WORDS + 1] >> 16) & 3) ? 1 : 0].length / 3; if (gf[i * TREE_WORDS + 2] > 1) gnd = true; }
+	const n0 = g.shade.length, pos = new Float32Array((n0 + add) * 3), shade = new Float32Array(n0 + add), anchor = new Float32Array((n0 + add) * 2), base = g.base || gnd ? new Float32Array(n0 + add) : null;
+	pos.set(g.pos.subarray(0, n0 * 3)); shade.set(g.shade.subarray(0, n0)); anchor.set(g.anchor.subarray(0, n0 * 2)); if (base && g.base) base.set(g.base.subarray(0, n0));
 	let v = n0;
 	for (let i = 0; i < n; i++) {
-		const q = T.w[i * 2], a = T.w[i * 2 + 1], ax = (q & 0xffff) / 16384 - 1, ay = (q >>> 16) / 16384 - 1;
+		const q = T.w[i * TREE_WORDS], a = T.w[i * TREE_WORDS + 1], gb = gf[i * TREE_WORDS + 2] > 1 ? gf[i * TREE_WORDS + 2] : 0, ax = (q & 0xffff) / 16384 - 1, ay = (q >>> 16) / 16384 - 1;
 		const H = (a & 255) * TREE_H_STEP, rot = ((a >> 8) & 255) / 256 * Math.PI * 2, k = (a >> 16) & 3, tint = ((a >> 18) & 63) / 63, te = (a >> 24) & 3, wd = ((a >>> 26) || 32) / 32;   // 上 6 bit＝横の伸び×32（0＝1）
 		const P = TREE_TPL[k ? 1 : 0], S = TREE_SH[k ? 1 : 0], cr = Math.cos(rot) * H * wd, sr = Math.sin(rot) * H * wd;
 		for (let t = 0, q3 = 0; t < P.length; t += 3, q3++) {
 			const ex = P[t] * cr - P[t + 1] * sr, ny = P[t] * sr + P[t + 1] * cr;
 			pos[v * 3] = ax + j[0] * ex + j[1] * ny; pos[v * 3 + 1] = ay + j[2] * ex + j[3] * ny; pos[v * 3 + 2] = P[t + 2] * H * j[4];
-			shade[v] = treeShade(k, S[q3] * (0.8 + 0.2 * tint), te); anchor[v * 2] = ax; anchor[v * 2 + 1] = ay; v++;
+			shade[v] = treeShade(k, S[q3] * (0.8 + 0.2 * tint), te); anchor[v * 2] = ax; anchor[v * 2 + 1] = ay; if (base) base[v] = gb; v++;
 		}
 	}
 	const { trees: _t, ...rest } = g;
 	return base ? { ...rest, pos, shade, anchor, base } : { ...rest, pos, shade, anchor };
 }
 
-/** 届いた時に GPU で 1 回だけ木を三角形に開く計算（renderer.ts の mdUpload）：1 本 8 B（BuildingsGeom.trees・針葉樹が先の nCon 本）→ 建物の Q の頂点（20 B＝[タイルの中の座標 u16×2, 高さ, 陰影, 基準点 u16×2, 焼いた足元 0]）。
+/** 届いた時に GPU で 1 回だけ木を三角形に開く計算（renderer.ts の mdUpload）：1 本 8 B（BuildingsGeom.trees・針葉樹が先の nCon 本）→ 建物の Q の頂点（20 B＝[タイルの中の座標 u16×2, 高さ, 陰影, 基準点 u16×2, 焼いた足元（f32・0＝焼いていない）]）。
  *  expandTrees（CPU）と同じ式・同じ型。P＝[頂点の先頭（20 B 単位）, 本の数, 針葉樹の本数, 頂点の数]・J＝[(東 m, 北 m) → タイルの中の座標の差 の 2×2]・Z.x＝m → 高さの単位 */
 export function treeExpandWgsl(): string {
 	const f = (x: number): string => { const s = (Math.round(x * 1e6) / 1e6).toString(); return s.includes(".") || s.includes("e") ? s : s + ".0"; };
@@ -85,7 +87,7 @@ ${arr}fn q16(x: f32) -> u32 { return u32(clamp(round((x + 1.0) * 16384.0), 0.0, 
 	let i = gid.x + gid.y * 4194240u; if (i >= P.p.w) { return; }
 	let nc = P.p.z; var t: u32; var v: u32;
 	if (i < nc * ${n0}u) { t = i / ${n0}u; v = i - t * ${n0}u; } else { let k = i - nc * ${n0}u; t = nc + k / ${n1}u; v = k - (t - nc) * ${n1}u; }
-	let w0 = W[t * 2u]; let w1 = W[t * 2u + 1u];
+	let w0 = W[t * ${TREE_WORDS}u]; let w1 = W[t * ${TREE_WORDS}u + 1u]; let w2 = W[t * ${TREE_WORDS}u + 2u];
 	let H = f32(w1 & 0xffu) * ${f(TREE_H_STEP)}; let rot = f32((w1 >> 8u) & 0xffu) * (6.283185307 / 256.0); let kind = (w1 >> 16u) & 3u;
 	let tint = f32((w1 >> 18u) & 63u) / 63.0; let te = f32((w1 >> 24u) & 3u); let wq = w1 >> 26u; let wd = f32(select(wq, 32u, wq == 0u)) / 32.0;
 	var tp: vec3f; var sb: f32;
@@ -99,7 +101,7 @@ ${arr}fn q16(x: f32) -> u32 { return u32(clamp(round((x + 1.0) * 16384.0), 0.0, 
 	OUT[o + 1u] = bitcast<u32>(tp.z * H * P.z.x);
 	OUT[o + 2u] = bitcast<u32>(4.0 + te + f32(kind) * 0.25 + clamp(sb * (0.8 + 0.2 * tint), 0.0, 1.0) * 0.249);   // treeShade と同じ
 	OUT[o + 3u] = w0;
-	OUT[o + 4u] = 0u;
+	OUT[o + 4u] = select(0u, w2, bitcast<f32>(w2) > 1.0);   // 焼いた足元（標高 m＋HAB_BIAS）＝建物と同じ読み方（a_base）
 }
 `;
 }

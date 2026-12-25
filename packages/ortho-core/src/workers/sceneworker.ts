@@ -7,7 +7,7 @@
 //   renderer には grow（成長）/ up（タイルブロック転送）/ dl（draw list）を順に流すだけ（FIFO＝dl が up を追い越さない）。
 // - fallback（WEBGL_multi_draw 非対応 or ?nomd=1）：従来どおり mergeTiles で結合した scene を送る。
 import { mergeTiles, coveredTiles, seaFbReal, opBuffers, chopDash, bldAnchorBaked } from "../scene.ts";
-import { expandTrees, treeVertCount } from "../treeshape.ts";   // index直引きはworker循環になる（tileworker側コメント参照）
+import { expandTrees, treeVertCount, TREE_WORDS } from "../treeshape.ts";   // index直引きはworker循環になる（tileworker側コメント参照）
 import { PT_MAX_ROWS } from "../painttable.ts";
 import { quantTileLocal, ctlBBox, ctlLLArray } from "../tilelocal.ts";
 import type { LineTex, MergedScene, PtOp, TileGeom } from "../scene.ts";
@@ -197,7 +197,7 @@ function ensureUploaded(key: string, origin: ArrayLike<number>): Rec | null {
 	let fv = 0, fi = 0, ls = 0;
 	for (const op of g.ops) { if (op.kind === "fill") { fv += op.pos.length >> 1; fi += op.idx.length; } else ls += op.half.length; }
 	if (g.buildings?.trees && !bldBase) g.buildings = expandTrees(g.buildings);   // GPU で開けない描き手（WebGL）＝三角形にして建物の頂点へ
-	const trees = g.buildings?.ctl ? g.buildings.trees ?? null : null, nt = trees ? trees.w.length >> 1 : 0, tv = trees ? treeVertCount(nt, trees.nCon) : 0;   // 森の木（1 本 8 B）＝建物の頂点の後ろへ GPU が開く（renderer.ts の treeX）
+	const trees = g.buildings?.ctl ? g.buildings.trees ?? null : null, nt = trees ? Math.floor(trees.w.length / TREE_WORDS) : 0, tv = trees ? treeVertCount(nt, trees.nCon) : 0;   // 森の木（1 本 8 B）＝建物の頂点の後ろへ GPU が開く（renderer.ts の treeX）
 	const bv0 = g.buildings ? g.buildings.pos.length / 3 : 0, bv = bv0 + tv;
 	const opCtl = g.ops.find(op => op.ctl)?.ctl ?? null, q = !!opCtl, bq = !!(bv && g.buildings!.ctl), ctl = opCtl ?? (bq ? g.buildings!.ctl! : null);   // 基図と建物の格子は同じタイルの同じ値（tilepayload.ts）   // タイルの中の座標（tilelocal.ts）＝同じタイルの op は全部（build.ts が全部に添える）
 	rec = { key, fv: alloc2(q ? md_.pools.fillQ : md_.pools.fillV, fv), fi: alloc2(md_.pools.fillI, fi), ls: alloc2(q ? md_.pools.lineQ : md_.pools.line, ls), bv: alloc2(bq ? md_.pools.bldQ : md_.pools.bldV, bv), q, bq, ct: alloc2(md_.pools.ctl, ctl ? 1 : 0), subs: [], ...(g.buildings?.tallN != null ? { tallN: g.buildings.tallN } : {}) };
