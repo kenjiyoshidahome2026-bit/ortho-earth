@@ -5,6 +5,7 @@
 #    --around=<同じ形の JSON>：--footprints が一部の棟だけの時、周りの全部の足形
 #    足形の外から木の枝がかぶさった所は屋根にしない（半分より多くかぶる棟は前の形のまま）。--skip=升:層:番号,… の棟も触らない（工事中など）
 #    --force=1 なら、もう段のある棟も組み直す
+#    --low=<割合>：中庭や壊した跡で低い所の広い足形は、高い所がこの割合以上あれば高い所だけを組む。--edge=<m>：点群の端からこの幅より近い棟は組まない（既定 6・白抜きの隣は 0）
 #    --footprints=<今の束の建物の JSON> を渡すと、その足形の中だけを組む（壁は足形の線・点の足りない棟と、もう段や傾きのある棟は触らない）
 # 3. 升の高さを面の式に置き換え、段は縦の壁、外周は地面までの壁にする。軒の出は分けない（壁は軒の先に立つ）
 # 4. 棟（つながり）ごとに自分の軸で組む。木＝多重反射の多い面は捨てる。縁の 0.5 m までのぎざぎざは直線にそろえる
@@ -20,7 +21,7 @@ def grid(a,q,cls,multi):   # 角 a（度）に回した格子の高さと地面
     c,s=math.cos(math.radians(a)),math.sin(math.radians(a));u=q[:,0]*c+q[:,1]*s;v=-q[:,0]*s+q[:,1]*c;u0,v0=u.min(),v.min();W,H=int((u.max()-u0)/G)+1,int((v.max()-v0)/G)+1
     k=((v-v0)/G).astype(int)*W+((u-u0)/G).astype(int);o=np.lexsort((q[:,2],k));ks=k[o];zs=q[o,2];st=np.flatnonzero(np.r_[True,ks[1:]!=ks[:-1]]);n=np.diff(np.r_[st,len(ks)])
     top=zs[st+n-1];z=np.full(W*H,np.nan)
-    med=np.array([np.median(zs[i:i+m][zs[i:i+m]>t-.35]) for i,m,t in zip(st,n,top)]);z[ks[st]]=med   # 一番高い点から 35 cm の中の中央値
+    c_=np.add.reduceat((zs>np.repeat(top,n)-.35).astype(int),st);e_=st+n-c_;med=(zs[e_+(c_-1)//2]+zs[e_+c_//2])/2;z[ks[st]]=med   # 一番高い点から 35 cm の中の中央値（升ごとに高さ順に並んでいる）
     mu=np.zeros(W*H);mu[ks[st]]=np.add.reduceat(multi[o].astype(float),st)/n
     if GR:   # 棟ごとの番では、最初に作った全体の地面から引く
         g0,U,V=GR;Y,X=np.mgrid[0:H,0:W];X=(X+.5)*G+u0;Y=(Y+.5)*G+v0;return z.reshape(H,W),g0[((X*s+Y*c-V)/G).astype(int).clip(0,g0.shape[0]-1),((X*c-Y*s-U)/G).astype(int).clip(0,g0.shape[1]-1)],u0,v0,mu.reshape(H,W)
@@ -90,8 +91,12 @@ def build(q,cls,multi,keep,foot=None):   # 1 つのつながり → [(屋根, �
         FM=foot.mask(ANG,u0,v0,W,H);good=(lbl>0)&FM;hi_=np.isfinite(z)&(z-g>2);Fi=nd.binary_erosion(FM,iterations=2);why=None
         if FM.sum()*G*G<AMIN:why="小さい"
         elif nd.binary_opening(FM,np.ones((9,9))).sum()<.4*FM.sum():why="細い"
-        elif mu[Fi&np.isfinite(z)].mean()>.6:why="木"
+        elif mu[Fi&np.isfinite(z)].mean()>.6 and np.median((z-g)[Fi&np.isfinite(z)])<35:why="木"   # 35 m より高い物は、反射が多重でも木ではない
         elif (hi_&Fi).sum()<.75*(np.isfinite(z)&Fi).sum() or (np.isfinite(z)&Fi).sum()<.3*Fi.sum():why="低い・点が無い"
+        if why=="低い・点が無い" and "low" in opt:   # 中庭・壊した跡など低い所が広い足形：高い所だけを組む（--low=0.3＝高い所が足形の 3 割以上ある棟だけ）
+            up=nd.binary_opening(nd.binary_closing(hi_|(~np.isfinite(z)&FM),np.ones((5,5))),np.ones((9,9)))&FM
+            c,_=nd.label(up);up&=np.bincount(c.ravel())[c]*G*G>=60   # 離れた小さいかけら（工事の柵・車・遊具）は組まない
+            if up.sum()>=float(opt["low"])*FM.sum() and (hi_&up).sum()>.6*up.sum() and nd.binary_opening(up,np.ones((21,21))).sum()>.8*up.sum():FM=up;why=None   # 幅 5 m の所が 8 割より少ない形は、木や工事の跡
         if why:STAT.append(why);return []
         lbl=np.where(nd.binary_dilation(FM,iterations=2),lbl,0)
         # 平らな面にならなかった所（屋上の機械など）：ならした高さの似た升をまとめて水平の箱に（2 m² より小さい物・幅 1.25 m より細い物は隣の面へ）
@@ -116,6 +121,10 @@ def build(q,cls,multi,keep,foot=None):   # 1 つのつながり → [(屋根, �
             if w:tree|=m
         far=[x for w,x in zip(t,far) if not w]
         for m,h in far:planes.append(np.array([0,0,h]));rng.append((-1e9,1e9));lbl[m]=len(planes)-1
+        # 足形の縁に沿った、幅 2 m より細く、内側より 4 m 以上高い所＝隣の高い建物の壁が足形へはみ出した物。内側の面で埋める
+        zf=np.where(FM,np.where(np.isfinite(zm),zm,g),-99.);hi2=FM&(zf-nd.grey_opening(zf,(9,9))>4);c,n_=nd.label(hi2,np.ones((3,3)))
+        if n_:
+            e_=np.zeros(n_+1,bool);e_[np.unique(c[hi2&(dF<.6)])]=True;e_[0]=False;sl=e_[c];sl=nd.binary_dilation(sl,iterations=4)&(sl|~FM);lbl[sl]=0
         if tree.sum()>.5*FM.sum() or not (FM&(lbl>0)).any():STAT.append("木がかぶる");return []
     B=lbl>0;Bc=nd.binary_opening(nd.binary_closing(B,np.ones((7,7))),np.ones((5,5)));Bc=nd.binary_fill_holes(Bc)&(nd.binary_dilation(B,iterations=6));Bc=FM if foot else straight(Bc);_,(iy,ix)=nd.distance_transform_edt(~B,return_indices=True);L=np.where(Bc,lbl[iy,ix],0)
     for _ in range(3):
@@ -202,7 +211,7 @@ def one(f):
 FEAT=None
 if "footprints" in opt:
     from pyproj import Transformer as TR_;from multiprocessing import Pool
-    trf=TR_.from_crs(6668,6677,always_xy=True);hi=q.max(0);FEAT=[];SKIP=set(opt.get("skip","").split(","))
+    trf=TR_.from_crs(6668,6677,always_xy=True);hi=q.max(0);FEAT=[];SKIP=set(opt.get("skip","").split(","));EDGE=float(opt.get("edge",6))
     from PIL import Image,ImageDraw
     AI=Image.new("1",(int(hi[0]/G)+1,int(hi[1]/G)+1));AD=ImageDraw.Draw(AI)   # 全部の建物の足形（木の見分けに使う）
     def burn(f):
@@ -212,12 +221,14 @@ if "footprints" in opt:
         if b["layer"] not in("buildings","buildings3d"):continue
         f=Foot(b,trf);burn(f)
         if f'{b["tile"]}:{b["layer"]}:{b["i"]}' in SKIP:continue
-        if (f.lo>6).all() and (f.hi<hi[:2]-6).all():FEAT.append(f)
+        if (f.lo>EDGE).all() and (f.hi<hi[:2]-EDGE).all():FEAT.append(f)
     for b in json.load(open(opt["around"])) if "around" in opt else []:
         if b["layer"] in("buildings","buildings3d"):burn(Foot(b,trf))
     ALLF=nd.binary_dilation(np.asarray(AI),iterations=4)   # 1 m の軒の出
     nflat=sum(not f.flat for f in FEAT);FEAT=[f for f in FEAT if f.flat or 'force' in opt];NX=int(hi[0]//10)+2;c=(q[:,1]//10).astype(int)*NX+(q[:,0]//10).astype(int);IDX=np.argsort(c,kind="stable");ST=np.searchsorted(c[IDX],np.arange(NX*(int(hi[1]//10)+3)))
-    with Pool(4) as po:R=po.map(one,FEAT,chunksize=4)
+    if len(FEAT)<3:R=[one(f) for f in FEAT]
+    else:
+        with Pool(4) as po:R=po.map(one,FEAT,chunksize=4)
     done=[(f,r,s) for f,(r,s) in zip(FEAT,R) if r];out=[(np.concatenate([o[0] for o in r]),np.concatenate([o[1] for o in r])) for _,r,_ in done]
     from collections import Counter;print("組まなかった訳",Counter(str(s) for r,s in R if not r));st=np.array([s for *_,s in done]);print("足形",len(FEAT)+nflat,"もう形のある棟",nflat,"組めた棟",len(done),"点の足りない棟",len(FEAT)-len(done),"残差 中央値の中央値",np.median(st[:,0]).round(3),"p90 の中央値",np.median(st[:,1]).round(3))
     json.dump([[f.b["tile"],f.b["layer"],f.b["i"]] for f,*_ in done],open(OUT.replace(".glb",".replaced.json"),"w"))
