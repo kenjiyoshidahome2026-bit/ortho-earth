@@ -50,9 +50,9 @@ const L = (...f) => ({ extent: E, features: f });
 	const T = plantTrees({ layer: L(poly(sq(0, 0, 1200, 1200))), d: 0, sx: 0, sy: 0 }, 12, t.npix, E, SIDE);
 	const n = T.features[0].geom.coords.length / 2, A = T.features[0].props[TREE_ATTRS];
 	const g = buildBuildings({ layers: { [TREE_LAYER]: T }, z: 15, x: 0, y: 0, proj, ctl }, origin, { buildings: { layer: "buildings" } });
-	ok(g && g.trees && g.trees.w.length === n * 2 && g.shade.length === 0, `タイルの中の座標では 1 本 8 B（${n} 本＝${n * 8} B・頂点は 0）`);
+	ok(g && g.trees && g.trees.w.length === n * 3 && g.shade.length === 0, `タイルの中の座標では 1 本 12 B（${n} 本＝${n * 12} B・頂点は 0）`);
 	let con = 0; for (let i = 0; i < n; i++) if (A[i * TREE_STRIDE + 2] < 0.5) con++;
-	const kinds = Array.from({ length: n }, (_, i) => (g.trees.w[i * 2 + 1] >> 16) & 3);
+	const kinds = Array.from({ length: n }, (_, i) => (g.trees.w[i * 3 + 1] >> 16) & 3);
 	ok(g.trees.nCon === con && kinds.slice(0, con).every(k => k === 0) && kinds.slice(con).every(k => k > 0), `針葉樹（${con} 本）が先`);
 	const e = expandTrees(g), g0 = buildBuildings({ layers: { [TREE_LAYER]: T }, z: 15, x: 0, y: 0 }, origin, { buildings: { layer: "buildings" } });
 	ok(e.shade.length === g0.shade.length && !e.trees, `三角形に開くと前と同じ頂点の数（${e.shade.length}）`);
@@ -93,6 +93,16 @@ const L = (...f) => ({ extent: E, features: f });
 		const g = buildBuildings({ layers: { [TREE_LAYER]: o[TREE_LAYER] }, z: 15, x: 0, y: 0, proj, ctl }, origin, { buildings: { layer: "buildings" } }), e = expandTrees(g); let top = 0; for (let i = 0; i < e.shade.length; i++) top = Math.max(top, e.pos[i * 3 + 2]);
 		ok(Math.abs((g.trees.w[1] & 255) * 0.25 - 40) < 0.13 && /f32\(w1 & 0xffu\) \* 0\.25/.test(treeExpandWgsl()), "高さ 40 m の木も切らずに持つ（0.25 m 刻み・63.75 m まで）"); }
 	ok(/let wd = f32\(select\(wq, 32u, wq == 0u\)\) \/ 32\.0;/.test(treeExpandWgsl()), "GPU で開く計算も横の伸びを読む");
+}
+{   // 足元の標高（ground・建物と同じ m＋HAB_BIAS）：12 B の 3 語目に入り、開いた頂点の base になる（Kenji 2026-12-25「groundは必要です」）
+	const t = { order: 12, npix: 20797730 }, proj = hpxTileProj(t), origin = healpixGrid.origin(t), ctl = hpxTileCtl(proj, origin);
+	const o = { [OSM_TREE_LAYER]: { extent: 4096, features: [{ type: "Point", props: { kind: 1, h: 10, d: 6, ground: 37.5 }, geom: { coords: Int32Array.from([2048, 2048]), ends: [] } }, { type: "Point", props: { kind: 0, h: 10 }, geom: { coords: Int32Array.from([1000, 1000]), ends: [] } }] } };
+	osmTrees(o, 12, t.npix);
+	const g = buildBuildings({ layers: { [TREE_LAYER]: o[TREE_LAYER] }, z: 15, x: 0, y: 0, proj, ctl }, origin, { buildings: { layer: "buildings" } }), f = new Float32Array(g.trees.w.buffer, g.trees.w.byteOffset, g.trees.w.length);
+	ok(f[2] === 0 && f[5] === 37.5 + 20000, `足元の標高は 3 語目（針葉樹＝なし 0・広葉樹＝${f[5] - 20000} m）`);
+	const e = expandTrees(g);
+	ok(e.base && e.base[0] === 0 && e.base[e.base.length - 1] === 20037.5, "三角形に開くと広葉樹の頂点の base が焼いた足元・ground の無い木は 0");
+	ok(/OUT\[o \+ 4u\] = select\(0u, w2, bitcast<f32>\(w2\) > 1\.0\)/.test(treeExpandWgsl()) && /W\[t \* 3u \+ 2u\]/.test(treeExpandWgsl()), "GPU で開く計算も 3 語目を足元に書く");
 }
 {   // 道に掛かる OSM の木は道の端の外へ（Kenji 2026-12-24「道の上にも生えてる」）
 	const sideM = 1000, mPer = 4096 / sideM;

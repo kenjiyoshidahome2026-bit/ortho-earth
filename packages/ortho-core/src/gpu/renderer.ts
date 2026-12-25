@@ -84,7 +84,7 @@ import type { SceneFxGPU, SceneFxOptions, SceneFxFrame } from "./scenefx.ts";
 import type { PostFrameOptions, PostGPU } from "./postfx.ts";
 import type { GintFrame, GintDepthCtx, GintClipInfo } from "./gint.ts";
 import { BODY_A_M, BODY_CIRC_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
-import { treeExpandWgsl } from "../treeshape.ts";   // 森の木を GPU で開く計算
+import { treeExpandWgsl, TREE_WORDS } from "../treeshape.ts";   // 森の木を GPU で開く計算
 
 /** createRendererGPU の起動の旗（renderworker が渡す） */
 const TREE_MINZ = 18;   // 木の出る視点の z（Kenji 2026-12-24「負担の少ない z>18 ぐらい」）
@@ -3314,7 +3314,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		if (!t.nv || !pool.buf || end > pool.bytes || ob > lim) { if (t.nv) console.warn(`[gpu] trees not expanded: ${ob >> 20}MB`); return; }
 		treePipe ??= device.createComputePipeline({ label: "treeExpand", layout: "auto", compute: { module: device.createShaderModule({ label: "treeExpand", code: treeExpandWgsl() }), entryPoint: "cs" } });
 		const prm = new ArrayBuffer(48), pu = new Uint32Array(prm), pf = new Float32Array(prm);
-		pu[0] = 0; pu[1] = t.w.byteLength >> 3; pu[2] = t.nCon; pu[3] = t.nv; pf.set(t.j.slice(0, 4), 4); pf[8] = t.j[4];
+		pu[0] = 0; pu[1] = Math.floor(t.w.byteLength / (4 * TREE_WORDS)); pu[2] = t.nCon; pu[3] = t.nv; pf.set(t.j.slice(0, 4), 4); pf[8] = t.j[4];
 		const ub = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), wb = device.createBuffer({ size: Math.max(16, t.w.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
 		device.queue.writeBuffer(ub, 0, prm); device.queue.writeBuffer(wb, 0, t.w);
 		// 開く先は使い捨ての storage（頂点プールに STORAGE を付けない＝描く時の扱いを前の版と同じにする）→ プールへ写す

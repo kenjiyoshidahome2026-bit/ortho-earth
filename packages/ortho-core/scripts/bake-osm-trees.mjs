@@ -6,30 +6,37 @@
 //   osmium tags-filter japan-latest.osm.pbf n/natural=tree w/natural=tree_row -o trees.osm.pbf
 //   osmium extract --bbox=139.68,35.66,139.73,35.70 trees.osm.pbf -o box.osm.pbf   # 範囲（任意）
 //   osmium export box.osm.pbf -f geojsonseq -o trees.geojsonl
-//   HPX_AUTHALIC=1 node packages/ortho-core/scripts/bake-osm-trees.mjs --in=trees.geojsonl --out=bake-out/hpx/osm-trees --order=12 [--row-step=8] [--box=W,S,E,N]
+//   HPX_AUTHALIC=1 node packages/ortho-core/scripts/bake-osm-trees.mjs --in=trees.geojsonl --out=bake-out/hpx/osm-trees --order=12 [--row-step=8] [--box=W,S,E,N] [--ground-dem=<標高の束の置き場（index.json＋face{f}.pmtiles）>]
 //   HPX_AUTHALIC=1 node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=bake-out/hpx/osm-trees --out=bake-out/hpx/osm-trees-pm --name="OSM trees"
-// 層 trees の地物：同じ (kind, h, d) の木を 1 つの MultiPoint にまとめる。kind＝0 針葉樹（leaf_type=needleleaved）・1 広葉樹（それ以外）、h＝樹高 m（height の数・無ければ 0）。
+// 層 trees の地物：同じ (kind, h, d, ground) の木を 1 つの MultiPoint にまとめる。kind＝0 針葉樹（leaf_type=needleleaved）・1 広葉樹（それ以外）、h＝樹高 m（height の数・無ければ 0）、
+// d＝樹冠の直径 m、ground＝足元の標高 m（--ground-dem の段 9・0.5 m 刻み＝建物と同じ・Kenji 2026-12-25「groundは必要です」）。
 // 並木（tree_row）は線に沿って --row-step m ごと（既定 8 m）に 1 本。段は基図の最も細かい段と同じ（--order・既定 12）だけ。
 // 許諾：© OpenStreetMap contributors（ODbL）。
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { lonLatToXYF, nestOf, hpxPath, hpxLatMode, hpxEllipsoid } from "../src/healpix.ts";
+import { lonLatToXYF, nestOf, hpxPath, hpxLatMode, hpxEllipsoid, cellOf } from "../src/healpix.ts";
 import { encodeHpxVt } from "../src/healpixvt.ts";
+import { createHpxDem, checkHpxDemIndex } from "../src/elevation/hpxdem.ts";
+import { openPMTiles } from "./lib/pm-read.mjs";
 
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const IN = opt("in"), OUT = opt("out", "bake-out/hpx/osm-trees"), ORDER = +opt("order", 12), STEP = +opt("row-step", 8), E = 4096;
-const BOX = opt("box")?.split(",").map(Number) ?? null;
+const BOX = opt("box")?.split(",").map(Number) ?? null, GD = opt("ground-dem");
 if (!IN) { console.error("--in=<GeoJSONSeq> が要る"); process.exit(1); }
 
 const tiles = new Map();   // npix → Map<"kind/h", number[]>（タイルの枠の x, y）
 const n = 2 ** ORDER, st = { nodes: 0, rows: 0, rowTrees: 0, out: 0 };
+const pend = [];   // [経度, 緯度, kind, h, d]（足元の標高を引いてから升へ）
 function put(lon, lat, kind, h, d = 0) {
 	if (BOX && (lon < BOX[0] || lat < BOX[1] || lon > BOX[2] || lat > BOX[3])) { st.out++; return; }
+	pend.push([lon, lat, kind, h, d]);
+}
+function bin(lon, lat, kind, h, d, g) {
 	const f = lonLatToXYF(lon, lat), ix = Math.min(n - 1, Math.floor(f.x * n)), iy = Math.min(n - 1, Math.floor(f.y * n)), npix = nestOf(ORDER, f.face, ix, iy);
 	const x = Math.min(E - 1, Math.round((f.x * n - ix) * E)), y = Math.min(E - 1, Math.round((f.y * n - iy) * E));
 	let t = tiles.get(npix); if (!t) tiles.set(npix, t = new Map());
-	const key = `${kind}/${h}/${d}`; let a = t.get(key); if (!a) t.set(key, a = []);
+	const key = `${kind}/${h}/${d}/${g}`; let a = t.get(key); if (!a) t.set(key, a = []);
 	a.push(x, y);
 }
 const kindOf = p => p.leaf_type === "needleleaved" ? 0 : 1;
@@ -57,19 +64,28 @@ for await (const raw of rl) {
 		}
 	}
 }
+// 足元の標高（建物と同じ＝段 9・0.5 m 刻み）。--ground-dem が無ければ ground を持たない（描き手が標高の束から引く）
+const gpm = [], dem = GD ? createHpxDem({ index: checkHpxDemIndex(JSON.parse(fs.readFileSync(path.join(GD, "index.json"), "utf8"))), lowMem: true,
+	fetchRaw: async (o, nn) => { const c = cellOf(o, nn); const pm = await (gpm[c.face] ??= openPMTiles(path.join(GD, `face${c.face}.pmtiles`))); const t = await pm.get(o, c.ix, c.iy); return t ? new Uint8Array(t.data) : null; } }) : null;
+let noG = 0;
+for (const [lon, lat, kind, h, d] of pend) {
+	let g = null;
+	if (dem) { const v = await dem.height(lon, lat, 9); if (Number.isFinite(v)) g = Math.round(v * 2) / 2; else noG++; }
+	bin(lon, lat, kind, h, d, g);
+}
 fs.mkdirSync(OUT, { recursive: true });
 const list = [];
 let bytes = 0, maxB = 0, trees = 0;
 for (const [npix, groups] of [...tiles].sort((a, b) => a[0] - b[0])) {
 	const features = [...groups].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([key, xy]) => {
-		const [kind, h, d] = key.split("/").map(Number), pts = [];
+		const [ks, hs, ds, gs] = key.split("/"), kind = +ks, h = +hs, d = +ds, g = gs === "null" ? null : +gs, pts = [];
 		for (let i = 0; i < xy.length; i += 2) pts.push([xy[i], xy[i + 1]]);
 		trees += pts.length;
-		return { type: "point", parts: [pts], props: d ? { kind, h, d } : { kind, h } };
+		return { type: "point", parts: [pts], props: { kind, h, ...(d ? { d } : {}), ...(g != null ? { ground: g } : {}) } };
 	});
 	const buf = encodeHpxVt([{ name: "trees", extent: E, features }]), rel = hpxPath(ORDER, npix, "mvt"), f = path.join(OUT, rel);
 	fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, buf);
 	list.push(rel); bytes += buf.length; maxB = Math.max(maxB, buf.length);
 }
-fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), ellipsoid: hpxEllipsoid(), source: "OSM natural=tree・natural=tree_row（bake-osm-trees.mjs）・© OpenStreetMap contributors・ODbL", attribution: "© OpenStreetMap contributors", layers: ["trees"], minOrder: ORDER, maxOrder: ORDER, extent: E, tiles: list, bytes }, null, 1));
-console.log(`[osm-trees] 点 ${st.nodes}・並木 ${st.rows} 本（木 ${st.rowTrees}）・範囲の外 ${st.out}・木 ${trees} 本・${list.length} 枚・${(bytes / 1e3).toFixed(1)} KB（1 枚の最大 ${(maxB / 1e3).toFixed(1)} KB）`);
+fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify({ made: new Date().toISOString(), lat: hpxLatMode(), ellipsoid: hpxEllipsoid(), source: "OSM natural=tree・natural=tree_row（bake-osm-trees.mjs）・© OpenStreetMap contributors・ODbL", attribution: "© OpenStreetMap contributors", layers: ["trees"], ...(GD ? { ground: { from: path.basename(path.resolve(GD)), order: 9, step: 0.5 } } : {}), minOrder: ORDER, maxOrder: ORDER, extent: E, tiles: list, bytes }, null, 1));
+console.log(`[osm-trees] 点 ${st.nodes}・並木 ${st.rows} 本（木 ${st.rowTrees}）・範囲の外 ${st.out}・木 ${trees} 本${dem ? `（足元の標高なし ${noG}）` : ""}・${list.length} 枚・${(bytes / 1e3).toFixed(1)} KB（1 枚の最大 ${(maxB / 1e3).toFixed(1)} KB）`);

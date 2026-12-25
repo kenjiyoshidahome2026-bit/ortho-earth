@@ -13,7 +13,7 @@ import { TILE_CTL_K, quantTileLocal } from "./tilelocal.ts";
 import { TREE_LAYER, TREE_ATTRS, TREE_STRIDE } from "./trees.ts";
 /** 木の横の伸び（1＝高さからの形のまま）→ 8 B の上 6 bit（伸び×32・1〜63）。expandTrees・treeExpandWgsl は 0 を 32 と読む＝前の束も同じ形 */
 const treeWidthQ = (w: number): number => Math.min(63, Math.max(1, Math.round((Number.isFinite(w) && w > 0 ? w : 1) * 32)));
-import { TREE_TPL, TREE_SH, treeShade, TREE_H_STEP } from "./treeshape.ts";
+import { TREE_TPL, TREE_SH, treeShade, TREE_H_STEP, TREE_WORDS } from "./treeshape.ts";
 
 import { worldRadiusM } from "./camera.ts";
 const EARTH_M = (): number => worldRadiusM();   // 単位球スケール換算（球6371000／楕円体a＝camera.js のノブに追随）
@@ -162,7 +162,7 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 		for (let t = 0; t < nt; t++) {
 			const H = A[t * TREE_STRIDE], rot = A[t * TREE_STRIDE + 1], kind = A[t * TREE_STRIDE + 2], tint = A[t * TREE_STRIDE + 3], wd = treeWidthQ(A[t * TREE_STRIDE + 4]) / 32;
 			const T = TREE_TPL[kind < 0.5 ? 0 : 1], S = TREE_SH[kind < 0.5 ? 0 : 1], cr = Math.cos(rot) * H * wd, sr = Math.sin(rot) * H * wd, k = kind < 0.5 ? 0 : kind < 1.5 ? 1 : 2;
-			llAt(c[t * 2], c[t * 2 + 1]); ax = tmp[0]; ay = tmp[1];
+			llAt(c[t * 2], c[t * 2 + 1]); ax = tmp[0]; ay = tmp[1]; gnd = A[t * TREE_STRIDE + 5] > 1 ? A[t * TREE_STRIDE + 5] : 0;   // 焼いた足元（無ければ 0＝標高の束から）
 			for (let v = 0, q = 0; v < T.length; v += 3, q++) {
 				const ex = T[v] * cr - T[v + 1] * sr, ny = T[v] * sr + T[v + 1] * cr;   // 回して伸ばした m（東・北）
 				vtx(ax + i00 * ex + i01 * ny, ay + i10 * ex + i11 * ny, T[v + 2] * H * ez, treeShade(k, S[q] * (0.8 + 0.2 * tint), te));
@@ -240,24 +240,25 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 	}
 }
 /** 列の先頭 n 組（組の長さ k）の xy が [-1, 3) に収まるか */
-/** 1 本 2 語（8 B）：[タイルの中の座標（quantTileLocal）, 高さ÷TREE_H_STEP（8 bit・0.25 m 刻み・63.75 m まで）| 向き（8 bit）<<8 | 種類（2 bit）<<16 | 色の揺れ（6 bit）<<18 | 足元の引き方（2 bit）<<24 | 横の伸び×32（6 bit）<<26]。
+/** 1 本 TREE_WORDS 語（12 B）：[タイルの中の座標（quantTileLocal）, 高さ÷TREE_H_STEP（8 bit・0.25 m 刻み・63.75 m まで）| 向き（8 bit）<<8 | 種類（2 bit）<<16 | 色の揺れ（6 bit）<<18 | 足元の引き方（2 bit）<<24 | 横の伸び×32（6 bit）<<26, 焼いた足元（f32＝標高 m＋HAB_BIAS・0＝焼いていない）]。
  *  針葉樹（種類 0）を先に並べる（nCon 本）＝描き手は型ごとに 1 回ずつ instance で描く。j＝[(東 m, 北 m) → タイルの中の座標の差 の 2×2, m → 高さの単位]（タイルの中ほどの傾き・1 次） */
 function packTrees(fs: readonly DecodedFeature[], J00: number, J01: number, J10: number, J11: number, ez: number, extent: number): NonNullable<BuildingsGeom["trees"]> {
 	let n = 0;
 	for (const f of fs) { const c = f.geom?.coords, A = f.props[TREE_ATTRS] as Float32Array | undefined; if (c && A) n += Math.min(c.length >> 1, Math.floor(A.length / TREE_STRIDE)); }
-	const w = new Uint32Array(n * 2);
+	const w = new Uint32Array(n * TREE_WORDS), wf = new Float32Array(w.buffer);
 	let nCon = 0, ic = 0;
 	for (let pass = 0; pass < 2; pass++) for (const f of fs) {
 		const c = f.geom?.coords, A = f.props[TREE_ATTRS] as Float32Array | undefined;
 		if (!c || !A) continue;
 		const nt = Math.min(c.length >> 1, Math.floor(A.length / TREE_STRIDE)), te = Math.min(2, Math.max(0, Math.round(+((f.props.treeElev as number) || 0))));
 		for (let t = 0; t < nt; t++) {
-			const H = A[t * TREE_STRIDE], rot = A[t * TREE_STRIDE + 1], kind = A[t * TREE_STRIDE + 2], tint = A[t * TREE_STRIDE + 3], wq = treeWidthQ(A[t * TREE_STRIDE + 4]);
+			const H = A[t * TREE_STRIDE], rot = A[t * TREE_STRIDE + 1], kind = A[t * TREE_STRIDE + 2], tint = A[t * TREE_STRIDE + 3], wq = treeWidthQ(A[t * TREE_STRIDE + 4]), gnd = A[t * TREE_STRIDE + 5];
 			const k = kind < 0.5 ? 0 : kind < 1.5 ? 1 : 2;
 			if ((k === 0) !== (pass === 0)) continue;
 			const r = ((rot / (Math.PI * 2)) % 1 + 1) % 1;
-			w[ic * 2] = quantTileLocal(c[t * 2] / extent, 1 - c[t * 2 + 1] / extent);
-			w[ic * 2 + 1] = (Math.min(255, Math.max(1, Math.round(H / TREE_H_STEP))) | (Math.round(r * 256) & 255) << 8 | k << 16 | Math.min(63, Math.max(0, Math.round(tint * 63))) << 18 | te << 24 | wq << 26) >>> 0;
+			w[ic * TREE_WORDS] = quantTileLocal(c[t * 2] / extent, 1 - c[t * 2 + 1] / extent);
+			wf[ic * TREE_WORDS + 2] = gnd > 1 ? gnd : 0;   // 焼いた足元（標高 m＋HAB_BIAS）＝標高の束を待たず建物と同じ面に立つ
+			w[ic * TREE_WORDS + 1] = (Math.min(255, Math.max(1, Math.round(H / TREE_H_STEP))) | (Math.round(r * 256) & 255) << 8 | k << 16 | Math.min(63, Math.max(0, Math.round(tint * 63))) << 18 | te << 24 | wq << 26) >>> 0;
 			ic++; if (k === 0) nCon++;
 		}
 	}
