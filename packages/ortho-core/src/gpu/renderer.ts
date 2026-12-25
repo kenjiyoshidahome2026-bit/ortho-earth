@@ -87,6 +87,8 @@ import { BODY_A_M, BODY_CIRC_M } from "../ellipsoid.ts";   // 天体の大きさ
 import { treeExpandWgsl } from "../treeshape.ts";   // 森の木を GPU で開く計算
 
 /** createRendererGPU の起動の旗（renderworker が渡す） */
+const TREE_MINZ = 18;   // 木の出る視点の z（Kenji 2026-12-24「負担の少ない z>18 ぐらい」）
+const TREE_FADE_S = 0.3;   // 木を出し入れするフェードの秒（Kenji 2026-12-25）
 export interface RendererGPUOptions {
 	/** 既定 "high-performance"（外付け GPU のあるノート PC で速い方を頼む・gpupower.ts）。"low-power"／"default" で戻せる */
 	powerPreference?: GpuPowerPreference; adapterTries?: number; noTQ?: boolean; noFade?: boolean; msaa1?: boolean; lowMem?: boolean; fx?: Partial<RenderFx> | null;
@@ -172,6 +174,8 @@ export interface RenderView {
 	bldEdge?: number;
 	/** 建物の不透明度 0〜1（WebGPU だけ・1／未指定＝不透明）。1 未満は奥行きだけ先に描く（建物の中の奥の壁が透けない・MapLibre の fill-extrusion-opacity と同じ見え方） */
 	bldAlpha?: number;
+	/** 木（建物の束の層 trees・?trees=osm の束）を描くか（false＝描かない・未指定＝描く）。切り替え・z18 の境・傾き 0 の境は TREE_FADE_S 秒のフェード（Kenji 2026-12-25「出す−出さないの間に短くていいのでフェードを」） */
+	trees?: boolean;
 	fog?: boolean; worldHypso?: (Record<string, unknown> & { clim?: string }) | null; worldHypsoOpacity?: number; worldHypsoZ?: number; /** これより引いた所（エンジンの z）は湖（NE lakes）の塗りを描かない（既定 0＝いつも描く・天体として見せる頁） */ lakesMinZ?: number;
 	underground?: { color: number[]; nf: number[] } | null;   // 地下から見た球の裏面（Cesium の globe.undergroundColor）
 	globeDepth?: boolean;   // 球の床が深度を書く（不透明な地面だけ・gl/renderer.ts と同じ）＝地中の模型が陸に隠れ、色の穴（Cesium の colorToAlpha）からは見える
@@ -3703,7 +3707,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const shown = new Set(groundShow);
 		for (const t of groundTiles.values()) if (t.col && !shown.has(t)) { groundColFree(t); groundTileBG(t); }
 	}
-	let camZoomF = 0;   // 視点の z（Frame の camZ）
+	let treeFade = 0, treeFadeT = 0;   // 木の濃さ 0〜1（Frame の camZ の枠・0＝描かない）と前のコマの時刻（ms）
 	let farLowK = 0;   // 遠い平野の紙の色を目立たせない量（wgsl.ts の farLowland・フレームの頭で決める）
 	function packFrame(st: CameraState, origin: ArrayLike<number>, fogNear: number, fogFar: number, fogColor: ArrayLike<number>, logCoef: number, dpr: number, mesh?: ArrayLike<number> | null, farPass?: number): Float32Array {
 		const f = frameF32;
@@ -3717,7 +3721,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		// 楕円体＝緯度側は β（更成緯度）の三角（球＝β=φ＝従来値。glsl 側 setCommonUniforms と同判断）
 		const lr = origin[0] * Math.PI / 180, br = betaOf(origin[1]) * Math.PI / 180;
 		f[36] = Math.cos(lr); f[37] = Math.sin(lr); f[38] = Math.cos(br); f[39] = Math.sin(br);
-		f[40] = oPt[0]; f[41] = oPt[1]; f[42] = oPt[2]; f[43] = camZoomF;   // camZ（木の出る z）
+		f[40] = oPt[0]; f[41] = oPt[1]; f[42] = oPt[2]; f[43] = treeFade;   // camZ の枠＝木の濃さ 0〜1（0＝描かない・1 未満は網点で抜く）
 		f[44] = st.eye[0]; f[45] = st.eye[1]; f[46] = st.eye[2]; f[47] = 0;
 		f[48] = origin[0]; f[49] = origin[1];
 		f[50] = canvas.width; f[51] = canvas.height;
@@ -3948,11 +3952,15 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		lastCamDist = st.camDist;
 		st.fogDist = fogDist;
 		const fogAnimating = fogDist !== st.camDist;
+		let treeFading = false;
 		// 視程下限のチルト係数／真俯瞰では標高オフ・傾けるほどフェードイン（gl/renderer.js と同式）
 		const pfFog = pitchFogK(cam.pitch), pf = pitchElevK(cam.pitch);
 		const nearK = tiltFogNearK(cam.pitch, view.fogTilt);   // 大きく傾けた時だけ霧の近端を手前へ（基図・地形。遠端は同じ＝山は残る）
 		farLowK = farLowOf(cam.pitch, view.fogTilt);
-		camZoomF = (cam.pitch || 0) < 0.02 ? 0 : cam.zoom || 0;   // 真上から（傾き 0）は木を出さない（Kenji 2026-12-25「チルト０では木は消して」）＝camZ 0 で TREE_MINZ に掛かる
+		// 木の濃さ：z18 から（Kenji 2026-12-24）・真上から（傾き 0）は出さない（Kenji 2026-12-25「チルト０では木は消して」）・view.trees＝false で出さない。
+		//   出す⇔出さないは TREE_FADE_S 秒で濃さを動かす（Kenji 2026-12-25「短くていいのでフェードを」）＝動いている間は続きのコマを頼む
+		{ const want = view.trees !== false && (cam.pitch || 0) >= 0.02 && (cam.zoom || 0) >= TREE_MINZ ? 1 : 0, now = performance.now(), dt = treeFadeT ? Math.min(0.1, (now - treeFadeT) / 1000) : 1;
+			treeFadeT = now; treeFade = want > treeFade ? Math.min(want, treeFade + dt / TREE_FADE_S) : Math.max(want, treeFade - dt / TREE_FADE_S); treeFading = treeFade !== want; }
 		elevScaleEff = elev.scale * pf;
 		// 透明な床・宇宙（B5＝background 層の無い MapLibre の地図）は WebGPU では白に畳む＝canvas は alphaMode:"opaque"（上の 2026-08-03 の裁定）で α を合成に使わない
 		const solid = (c: number[] | null | undefined) => (c && c[3] < 1 ? [c[0] * c[3] + (1 - c[3]), c[1] * c[3] + (1 - c[3]), c[2] * c[3] + (1 - c[3]), 1] : c);
@@ -4792,7 +4800,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 			subBudgetMove: view.gintSubBudgetMove! > 0 ? view.gintSubBudgetMove! : 0, moving: movingNow,   // ?subbudgetmove・レンダラの運動判定（draw(opts.moving)）を gint の細分へ
 			facesInAtlas: gnd.fillsIn,       // gint の面は地面アトラス側（bakeFaces）＝画面では線・点だけ
 		} : null;
-		return fogAnimating || fading || csPending > 0 || !!(sceneOpt && sceneOpt.rain && !flat2d);   // 雨＝筋と波紋が動く間は連続フレーム   // fading＝クロスフェード進行中も連続フレーム・csPending＝CustomShader のパイプラインを組み中（出来たら描き直す）
+		return fogAnimating || fading || treeFading || csPending > 0 || !!(sceneOpt && sceneOpt.rain && !flat2d);   // 雨＝筋と波紋が動く間は連続フレーム   // fading＝クロスフェード進行中も連続フレーム・csPending＝CustomShader のパイプラインを組み中（出来たら描き直す）
 	}
 	// フレーム確定：MSAA を canvas へ resolve して submit（gint パスが足された後＝地図と同フレーム同カメラの1枚）。
 	// 1x（遷移フレーム／?msaa=0）は直描き済み＝resolve パス自体が不要（TQ 回収と submit だけ行う）。

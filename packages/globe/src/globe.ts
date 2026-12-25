@@ -2781,6 +2781,8 @@ if (layerState.rail) { renderer.set("view", { showRail: true }); railOverlay?.lo
 if (layerState.facility) loadLandmarks();   // 起動時に共有URL(l=facility)や opts.layers で施設ONなら台帳も取りに行く
 renderer.set("view", { showContour: layerState.terrain });
 if (EQT?.roadMeshMinZoom != null) renderer.set("view", { roadMeshMinZoom: EQT.roadMeshMinZoom });   // 立体の道（河津のループ橋）を描き始める z
+let treesOn = !/[?&]trees=0(&|$)/.test(location.search) && (EQT?.trees ?? true);
+renderer.set("view", { trees: treesOn });   // 木を描くか（?trees=0 が優先・後から map.setTrees でフェード）
 if (EQT && (EQT.buildingsEdge != null || EQT.buildingsAlpha != null)) renderer.set("view", { ...(EQT.buildingsEdge != null ? { bldEdge: EQT.buildingsEdge } : {}), ...(EQT.buildingsAlpha != null ? { bldAlpha: EQT.buildingsAlpha } : {}) });   // 建物の輪郭線と不透明度（WebGPU だけ・Kenji 2026-12-05）
 
 // 操作方法カード（#hint）はオプトインガジェットへ移設＝gadgets/hint.js（6秒の自動表示・×の記憶ごと）。
@@ -3417,6 +3419,8 @@ map.setEditClick = fn => { editClick = fn; };   // 派生アプリのクリッ�
 map.t = (key, ...args) => t(key, ...args);   // UI 文言の訳（SDK が起動時に読んだ辞書で引く＝器の頁が i18n と辞書をもう一度読まない・1.2.0〜 2026-09-22）
 Object.defineProperty(map, "lang", { get: () => getLang(), enumerable: true });   // 表示言語（ja/en/…）
 map.setWorldLang = (l: string) => worldContentH?.setLang(l) ?? Promise.resolve();   // 世界帯（worldContent）の国名・都市名の言語＝UI の言語と別に替える（unmap の地名の言語・2026-11-14）
+map.setTrees = (on: boolean) => { treesOn = !!on; renderer.set("view", { trees: treesOn }); requestDraw(); };   // 木（建物の束の層 trees）を出す・出さない＝0.3 秒のフェード（Kenji 2026-12-25）
+Object.defineProperty(map, "trees", { get: () => treesOn, enumerable: true });
 map.requestDraw = requestDraw;  // オーバレイ更新後の1フレーム点火（派生アプリの編集描画用）
 // 後処理（deck.gl の PostProcessEffect 相当・差分 PR-8・2026-10-12）：map.setPostProcess({ bloom: { threshold, strength, radius }, vignette: { strength, radius, softness } } | null)
 //   本体の絵（基図・地形・建物・gint）に掛かる。注記と同一フレームのオーバーレイは別 canvas＝掛からない（順番の裁定＝本体の後・注記の前）。GL2＝深度と同じ FBO の写しの段で合成・WebGPU＝flush の終端
@@ -4379,7 +4383,9 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 			if (flowWork) hpxInit({ style: hpxStyle, baseUrl: EQT ? new URL(EQT.url, location.href).href : `https://api.ortho-earth.com/bucket/${f.HPX_OSM_DIR}/`, extraUrl: eqtExtraUrls.length ? eqtExtraUrls : null, li0: v.USER_LI0, underlays: EQT?.underlay ? ([] as { layers: string[] }[]).concat(EQT.underlay).slice(0, 8).map(u => u.layers) : [],
 				// DEM を先に（2026-12-11・Kenji「DEM の読み込みが対応するタイルより先に」「改良ではなく修正」）：1 枚を組む前に、そのタイルの所の標高タイルを同じ worker で読む。タイルが自分の地面より先に出るのは不具合＝切る旗は持たない
 				demFirst: (DEM0 as { type?: string } | null)?.type === "equaltiles-dem" ? { url: new URL((DEM0 as unknown as { url: string }).url, location.href).href, lowMem: LOW_MEM } : null,
-				trees: /[?&]trees=(1|osm)(&|$)/.test(location.search) ? { osm: /[?&]trees=osm(&|$)/.test(location.search), space: +(new URLSearchParams(location.search).get("treespace") ?? "") || undefined, elev: (v => v == null || v === "" ? undefined : +v)(new URLSearchParams(location.search).get("treeelev")) } : null,   // 森に木を生やす（試し・2026-12-23・core の trees.ts）・?treespace=間隔 m・?treeelev=足元の引き方（0/1/2）
+				// 木：束（建物の束の層 trees・?treetiles= の束）の点を最も細かい段で立てる＝既定（層の無いタイルでは何もしない）。出す・出さないは view.trees（map.setTrees・?trees=0）でフェード（Kenji 2026-12-25「建物の束に混ぜましょう。オプションで出す出さない」）
+				//   ?trees=1＝森に木を生やす試し（2026-12-23・core の trees.ts）・?treespace=間隔 m・?treeelev=足元の引き方（0/1/2）
+				trees: /[?&]trees=1(&|$)/.test(location.search) ? { osm: false, space: +(new URLSearchParams(location.search).get("treespace") ?? "") || undefined, elev: (v => v == null || v === "" ? undefined : +v)(new URLSearchParams(location.search).get("treeelev")) } : { osm: true, elev: (v => v == null || v === "" ? undefined : +v)(new URLSearchParams(location.search).get("treeelev")) },
 			});
 			// 目録（index.json）は main が 1 度読んで tile worker へ配る（2026-12-03・M1 の実測：worker 4 本が同じ URL を 1 本ずつ直列に取り直し、4 本目は 0.67 秒待ってから束を読み始めた）。
 			//   流れは下の index() を通して目録を得る＝配り終えてから最初の 1 枚を頼む。足しの束の目録も待って一緒に配る（主だけ先に配ると、worker が足しの目録を自分で取りに行った＝同じ計測で 4 回中 2 回）
