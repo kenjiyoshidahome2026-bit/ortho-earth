@@ -23,6 +23,28 @@ function offlineManifest() {
 	};
 }
 
+// 頁の見出し（2026-12-26）：以前は deploy-worker.js（Worker の script）が全応答に付けていた。script を通すと 1 要求ごとに Workers の要求数に数えられ、
+//   Free の 1 日 10 万を使い切ると頁ごと 1027 で止まった（2026-12-26 01:00 JST）。静的アセットだけなら数えられない＝見出しは _headers で付ける
+//   （置き場はアセットの根＝dist/site/_headers）。裸の /unmap-equaltiles → /unmap-equaltiles/ は assets の html_handling（auto-trailing-slash）がやる
+function staticHeaders() {
+	return {
+		name: "unmap-equaltiles-static-headers", apply: "build",
+		closeBundle() {
+			writeFileSync(resolve(OUT, "../_headers"), [
+				"/unmap-equaltiles/*",
+				"  Cross-Origin-Opener-Policy: same-origin",
+				"  Cross-Origin-Embedder-Policy: credentialless",
+				"  X-Content-Type-Options: nosniff",
+				"  Referrer-Policy: strict-origin-when-cross-origin",
+				"  X-Robots-Tag: noindex, nofollow",
+				"/unmap-equaltiles/assets/*",
+				"  Cache-Control: public, max-age=31536000, immutable",
+				"",
+			].join("\n"));
+		},
+	};
+}
+
 // 起動に要る部品を HTML から先に頼む（2026-12-18）。初めて開く時、部品（JS）は読む側が読み終わるたびに次の段を頼む＝本番の実測（東村山 75°・M1）で、
 //   タイルを作る worker の部品が揃うのが開いて 5.8 秒後・基図の最初の要求もその時だった（1 段＝1 往復 約 0.19 秒が 20 段あまり）。
 //   起動で実際に読まれる 137 本・2.6 MB（ruler/measure/startset.mjs で録った）の「他から静的に読まれない物」を種にし、静的 import をたどった全部を modulepreload に並べる
@@ -64,5 +86,5 @@ export default defineConfig(() => ({
 	} },
 	resolve: { alias: engineAliases(ROOT) },
 	worker: { format: "es", rolldownOptions: noChunkOptimization },
-	plugins: [crossOriginIsolation(), bootScreen, preloadStartup(), offlineManifest()],
+	plugins: [crossOriginIsolation(), bootScreen, preloadStartup(), offlineManifest(), staticHeaders()],
 }));
