@@ -8,6 +8,7 @@ import { hpxFaceUrl, readHpxIndex, splitHpxLocal } from "./hpx-local.ts";
 import { decodeTile, loadTileFormat } from "./decode.ts";
 import type { TileData, DecodedLayer } from "./tileformat.ts";
 import { meshFootprint, dropCoveredFeatures } from "./hpx-cover-mask.ts";
+import { needsSpanEnds, resolveSpanEnds } from "./power-span.ts";
 import { cutCoveredRoads, parseRoadCover, ROAD_COVERED_LAYER, ROAD_MESH_LAYER, type HpxRoadCover } from "./hpx-road-cover.ts";
 
 /** 計器（?stoplog・2026-12-09）：解いたタイル → 取るのにかかった通信（ms）・解読（ms）・大きさ（kB・展開後）。束を重ねた時は通信＝長い方・解読＝和 */
@@ -228,6 +229,16 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 				if ((d as { __empty?: true }).__empty) return none;
 				// 目録の layers に無い層は足しから捨てる（2026-12-12 Kenji「日本の地名は OSM に統一」＝地理院の束の目録から places を外すだけで、焼き直さずに本体の OSM の地名が残る）
 				if (x.layers) for (const l of Object.keys(d)) if (!x.layers.has(l)) delete (d as Record<string, unknown>)[l];
+				// 鉄塔と電線の 3D（power-span.ts）：径間の両端の属性は端の鉄塔から引く＝隣のタイルも同じ束から読む（読んだ隣は近い物だけ持つ）
+				if (needsSpanEnds(d)) {
+					const nb = nbCache.get(extra)!;
+					const r = await resolveSpanEnds(d, order, npix, (o, np) => {
+						let p = nb.get(o + "/" + np);
+						if (!p) { p = extra.tile(o, np, null, x.layers); nb.set(o + "/" + np, p); if (nb.size > 64) nb.delete(nb.keys().next().value!); p.catch(() => nb.delete(o + "/" + np)); }
+						return p;
+					});
+					return { d: r, replaces: x.replaces, covers: x.covers };
+				}
 				return { d, replaces: x.replaces, covers: x.covers };
 			}
 			catch (e) { if (signal?.aborted) throw e; onExtraError(e); return FAIL; }
@@ -235,7 +246,8 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 		return Object.assign(get, { xIndex });
 	};
 	const BASE = "@base";
-	const ancCache = new Map<HpxVtSource, Map<string, Promise<TileData>>>(extras.map(e => [e, new Map()]));   // 足しの束の祖先のタイル（子の枠ごとに読み直さない）
+	const ancCache = new Map<HpxVtSource, Map<string, Promise<TileData>>>(extras.map(e => [e, new Map()]));
+	const nbCache = new Map<HpxVtSource, Map<string, Promise<TileData>>>(extras.map(e => [e, new Map()]));   // 径間の端の鉄塔を引く隣のタイル（power-span.ts）   // 足しの束の祖先のタイル（子の枠ごとに読み直さない）
 	let mi: Promise<HpxVtIndex | null> | null = null;
 	const mainIndex = () => mi ??= main.index().catch(() => { mi = null; return null; });
 	const extraTiles = extras.map(one);

@@ -106,7 +106,8 @@ ok(!spans.some(s => m(s.a, N[5]) < 1 || m(s.b, N[5]) < 1) && at(N[5])?.wire === 
 ok(Math.abs(at(N[3])?.az - Math.PI / 2) < 0.01 && at(N[3])?.t === 3, `分岐の n3 は 500 kV の w1 に直角（az ${at(N[3])?.az}・型 ${at(N[3])?.t}）`);
 ok(at(N[2])?.h === 60 && at(N[3])?.h === 80 && at(N[7])?.h === 45, "高さ：OSM の height（60）・無ければ電圧から（500 kV 80・154 kV の端の n7 は 45）");
 const s23 = spans.find(s => (m(s.a, N[2]) < 1 && m(s.b, N[3]) < 1) || (m(s.a, N[3]) < 1 && m(s.b, N[2]) < 1));
-ok(s23 && s23.voltage === 500 && s23.n === 6 && s23.ha > 0 && s23.hb > 0 && s23.ta === 3, "径間に両端の高さ・型と電圧・本数（circuits 2 → 6 本）");
+ok(s23 && s23.voltage === 500 && s23.n === 6 && s23.ha == null && s23.aza == null && s23.ga == null, "径間は電圧と本数だけ（circuits 2 → 6 本）・両端の属性は持たない（描く側が鉄塔から引く）");
+ok(towers.every(o => Math.abs(o.az / (Math.PI / 64) - Math.round(o.az / (Math.PI / 64))) < 0.01 && o.az < Math.PI), "腕の向きは π/64 刻み（0 以上 π 未満）");
 ok(lines12.some(p => p.air === 1) && lines12.some(p => !p.air) && coarseAir === 0, "2D の線：径間に沿う所だけ air 1（張らない所は 2D のまま）・粗い段には印を付けない");
 // 基図の焼き（--only に power が無い）に送電線は混ざらない
 const outB = path.join(dir, "base");

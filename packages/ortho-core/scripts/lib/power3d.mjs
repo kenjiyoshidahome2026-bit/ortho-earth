@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import { SPAN_MAX_M, TOWER_H_STEP, towerTypeOf, towerHeightOf } from "../../src/towershape.ts";
 
+export const AZ_STEP = Math.PI / 64;
 export const AIR_M = 40, KV_NEAR_M = 30, AIR_PIECE_M = 20;
 const R = Math.PI / 180, KY = 110950, kx = y => 111320 * Math.cos(y * R);
 const dec = s => s.replace(/%([0-9a-f]+)%/g, (_, h) => String.fromCodePoint(parseInt(h, 16)));
@@ -39,7 +40,7 @@ function segDist(p, a, b) {
 const dist = (a, b) => Math.hypot((b[0] - a[0]) * kx((a[1] + b[1]) / 2), (b[1] - a[1]) * KY);
 
 /** opl＝OSM の power の OPL のファイル・gsiLines＝地理院の線の地物（GeoJSON・properties にタグ）の列・height＝(lon, lat) → 標高 m（無ければ gnd なし）・box＝[w,s,e,n]（この中の鉄塔と径間だけ・省けば全部） */
-export async function power3d({ opl, gsiLines = [], height = null, groundStep = 0.5, box = null }) {
+export async function power3d({ opl, gsiLines = [], height = null, groundStep = 1, box = null }) {
 	const nodes = new Map(), ways = [];
 	for (const ln of fs.readFileSync(opl, "utf8").split("\n")) {
 		if (ln[0] === "n") { const m = /^n(\d+) .* T(\S*) x(\S+) y(\S+)/.exec(ln); if (m) nodes.set(m[1], { id: m[1], p: [+m[3], +m[4]], t: tagsOf(m[2]) }); }
@@ -87,7 +88,8 @@ export async function power3d({ opl, gsiLines = [], height = null, groundStep = 
 		if (next) { const dx = (next.p[0] - q.p[0]) * k, dy = (next.p[1] - q.p[1]) * KY, l = Math.hypot(dx, dy); if (l > 0) dirs.push([dx / l, dy / l]); }
 		let vx = 0, vy = 0; for (const d of dirs) { vx += d[0]; vy += d[1]; }
 		const az = Math.hypot(vx, vy) > 1e-6 ? Math.atan2(vx, -vy) : 0;   // u＝(−v_y, v_x)
-		o.az = Math.round((((az % Math.PI) + Math.PI) % Math.PI) * 1000) / 1000;
+		// 刻み π/64（約 2.8°・腕の先で最大 0.5 m）＝値の種類が 64 に減り、束の値の表で使い回せる（2026-12-25 Kenji「刻みを粗く」）。π は 0 と同じ向き
+		o.az = Math.round(((Math.round((((az % Math.PI) + Math.PI) % Math.PI) / AZ_STEP) % 64) * AZ_STEP) * 1e4) / 1e4;
 		o.wire = best && !best.off ? 1 : 0; if (!best) st.lonely++;
 		if (!inBox(q.p)) continue;
 		await gndOf(o);
@@ -106,8 +108,8 @@ export async function power3d({ opl, gsiLines = [], height = null, groundStep = 
 			spans.add(A.q.p, B.q.p, 1);
 			const mid = [(A.q.p[0] + B.q.p[0]) / 2, (A.q.p[1] + B.q.p[1]) / 2]; if (!inBox(mid)) continue;
 			await gndOf(A); await gndOf(B);
-			const props = { power: "span", ha: A.h, hb: B.h, aza: A.az, azb: B.az, ta: A.t, tb: B.t, n: w.cables }; if (w.kv) props.voltage = w.kv;
-			if (A.gnd !== undefined && B.gnd !== undefined) { props.ga = A.gnd; props.gb = B.gnd; }
+			// 両端の高さ・向き・型・足元は持たない＝描く側が端の鉄塔から引く（src/power-span.ts・2026-12-25 Kenji「径間は鉄塔から引く」）
+			const props = { power: "span", n: w.cables }; if (w.kv) props.voltage = w.kv;
 			out.push({ type: "Feature", properties: props, geometry: { type: "LineString", coordinates: [A.q.p, B.q.p] } }); st.spans++;
 		}
 	}
