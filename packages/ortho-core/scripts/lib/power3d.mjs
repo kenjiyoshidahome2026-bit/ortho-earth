@@ -69,6 +69,13 @@ export async function power3d({ opl, gsiLines = [], height = null, groundStep = 
 	for (const q of nodes.values()) if (q.t.power === "tower" && !T.has(q.id)) T.set(q.id, { q, best: null, prev: null, next: null });
 	const out = [];
 	const gndOf = async o => { if (!height || o.gDone) return; o.gDone = true; const g = await height(o.q.p[0], o.q.p[1]); if (Number.isFinite(g)) { o.gnd = Math.round(g / groundStep) * groundStep; st.gnd++; } };
+	// 足元の標高は先にまとめて読む（DEM が URL だと 1 基ずつ待つと全国 25 万基で時間が掛かる＝32 本並べる・2026-12-25）
+	if (height) {
+		const todo = [...T.values()].filter(o => inBox(o.q.p)); let i = 0, done = 0;
+		const tick = setInterval(() => process.stderr.write(`\r[power3d] 足元の標高 ${done}/${todo.length}   `), 5000);
+		await Promise.all(Array.from({ length: 32 }, async () => { while (i < todo.length) { await gndOf(todo[i++]); done++; } }));
+		clearInterval(tick); process.stderr.write(`\r[power3d] 足元の標高 ${done}/${todo.length}\n`);
+	}
 	for (const o of T.values()) {
 		const { q, best, prev, next } = o, kv = best?.kv ?? 0, n = best?.cables ?? 3;
 		const h0 = parseFloat(String(q.t.height ?? "")), H = h0 > 5 && h0 < 250 ? h0 : towerHeightOf(kv);
