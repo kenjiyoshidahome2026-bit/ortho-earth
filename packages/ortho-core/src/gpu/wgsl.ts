@@ -1440,7 +1440,7 @@ struct BldOut {
 	let egW = fwidth(in.eg.xyz);   // 輪郭線の微分＝discard より前（WGSL は分岐の外でしか fwidth を許さない）
 	if (in.front < 0.0) { discard; }
 	// 木のフェード（F.camZ＝濃さ 0〜1・Kenji 2026-12-25「出す−出さないの間に短くていいのでフェードを」）：不透明の描き手なので 4×4 の網点で抜く＝0.3 秒だけの見え方
-	if (in.eg.w < -0.5 && F.camZ < 1.0) { let q = vec2u(in.pos.xy) & vec2u(3u); let e = q.x ^ q.y; let b = ((e & 1u) << 3u) | ((q.y & 1u) << 2u) | (e & 2u) | ((q.y >> 1u) & 1u); if ((f32(b) + 0.5) / 16.0 >= F.camZ) { discard; }   // Bayer 4×4 }
+	if (in.eg.w < -0.5 && F.camZ < 1.0) { let q = vec2u(in.pos.xy) & vec2u(3u); let e = q.x ^ q.y; let b = ((e & 1u) << 3u) | ((q.y & 1u) << 2u) | (e & 2u) | ((q.y >> 1u) & 1u); if ((f32(b) + 0.5) / 16.0 >= F.camZ) { discard; } }   // Bayer 4×4
 	// 実フットプリントが立つセルだけ基図建物を伏せる（矩形でなく被覆マスク＝空白地帯なし）。GLSL ES の
 	// sampler 配列動的添字不可に倣い 4本アンロール（uv は各 bbox 正規化・textureSampleLevel＝FS でも明示 LOD）。
 	if (M.count.x > 0u) {
