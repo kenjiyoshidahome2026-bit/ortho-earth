@@ -35,7 +35,7 @@ function put(lon, lat, kind, h, d = 0) {
 const kindOf = p => p.leaf_type === "needleleaved" ? 0 : 1;
 // 樹冠の直径（diameter_crown・m・0.5 m 刻み・無ければ 0＝高さからの形）
 const crownOf = p => { const v = parseFloat(String(p.diameter_crown ?? "")); return Number.isFinite(v) && v > 0.5 && v < 60 ? Math.round(v * 2) / 2 : 0; };
-const heightOf = p => { const v = parseFloat(String(p.height ?? "")); return Number.isFinite(v) && v > 1 && v < 60 ? Math.round(v) : 0; };
+const heightOf = p => { const v = parseFloat(String(p.height ?? "")); return Number.isFinite(v) && v > 1 && v < 64 ? Math.round(v * 4) / 4 : 0; };   // 0.25 m 刻み（描き手の TREE_H_STEP と同じ・Kenji 2026-12-24「0.25m 単位でもいい」）
 // 経緯度の 2 点の間の距離（m・短い区間の平面近似）
 const distM = (a, b) => { const cl = Math.cos((a[1] + b[1]) / 2 * Math.PI / 180); return Math.hypot((b[0] - a[0]) * 111320 * cl, (b[1] - a[1]) * 110540); };
 

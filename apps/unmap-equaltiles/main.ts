@@ -214,7 +214,14 @@ if (card) {
 		mountNamePicker();
 		// Data と地名の言語＝左上のガジェットの列（現在地・方位の下・同じ 34px 角）
 		const stack = (map.mapEl as HTMLElement).querySelector("#gadgets");
-		if (stack) for (const id of ["data-btn", "names-btn"]) { const b = document.getElementById(id); if (b) { b.classList.add("qm-panel-btn"); stack.append(b); } }
+		// 木を出す・出さない（Kenji 2026-12-25「オプションで出す出さないを決めましょう」・切り替えは描き手が 0.3 秒のフェード）
+		const treesBtn = document.getElementById("trees-btn") as HTMLButtonElement | null;
+		if (treesBtn && typeof map.setTrees === "function") {
+			const paintTrees = () => treesBtn.setAttribute("aria-pressed", String(map.trees));
+			treesBtn.addEventListener("click", () => { map.setTrees(!map.trees); paintTrees(); });
+			paintTrees(); treesBtn.hidden = false;
+		}
+		if (stack) for (const id of ["data-btn", "names-btn", "trees-btn"]) { const b = document.getElementById(id); if (b) { b.classList.add("qm-panel-btn"); stack.append(b); } }
 		// 下の大きな「Save my area」はやめた（2026-12-05・地図の邪魔）＝保存は左上の 📍 の札の「Save area around me」から
 		// セルを選んで保存（Equal Earth の上で Norder 6 のセルを 1 つずつ）
 		openPicker = start => {

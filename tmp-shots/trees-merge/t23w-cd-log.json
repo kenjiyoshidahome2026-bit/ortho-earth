@@ -1,0 +1,10 @@
+{
+ "t23w-c-tilt0": {
+  "url": "http://localhost:5297/unmap-equaltiles/?treetiles=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub-trees%2Ftmp-measure%2Ftokyo-trees%2Ft23w%2F#18.5/35.6670/139.7090/0t/0r",
+  "logs": []
+ },
+ "t23w-d-z175": {
+  "url": "http://localhost:5297/unmap-equaltiles/?treetiles=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub-trees%2Ftmp-measure%2Ftokyo-trees%2Ft23w%2F#17.5/35.6670/139.7090/55t/0r",
+  "logs": []
+ }
+}

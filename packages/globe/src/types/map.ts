@@ -130,6 +130,10 @@ export interface GlobeCoreApi {
 	// ── host hooks / i18n
 	/** クリック横取りスロット（編集アプリ用。gint の onGintClick より優先）。null=解除。クリックvsドラッグ弁別はエンジン側が済ませる */
 	setEditClick(fn: ((x: number, y: number) => void) | null): void;   // globe.js:2484
+	/** 木（建物の束の層 trees）を出す・出さない（0.3 秒のフェード・z18 から・傾き 0 では出さない・WebGPU だけ）。既定は opts.equalTiles.trees（?trees=0 が優先） */
+	setTrees(on: boolean): void;
+	/** 木を出す設定か（setTrees の値） */
+	readonly trees: boolean;
 	/** UI 文言の訳（英語キー → 表示言語・$1… は args で埋める）。SDK が読んだ辞書で引く（1.2.0〜） */
 	t(key: string, ...args: Array<string | number>): string;   // globe.js:2485
 	/** 表示言語コード（ja/en/…・1.2.0〜） */
