@@ -1,0 +1,18 @@
+{
+ "gicho-before": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0#18.3/35.6738/139.7420/50t/20r",
+  "logs": []
+ },
+ "gicho-after": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&bldpatch=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub-trees%2Ftmp-measure%2Ftrees-patch8%2F#18.3/35.6738/139.7420/50t/20r",
+  "logs": []
+ },
+ "kokkai-before": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0#18.3/35.6760/139.7445/50t/200r",
+  "logs": []
+ },
+ "kokkai-after": {
+  "url": "http://localhost:5297/unmap-equaltiles/?hud=0&bldpatch=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub-trees%2Ftmp-measure%2Ftrees-patch8%2F#18.3/35.6760/139.7445/50t/200r",
+  "logs": []
+ }
+}
