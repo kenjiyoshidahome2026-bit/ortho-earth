@@ -1,5 +1,7 @@
 # HEALPix タイル ── 規約と段取り（2026-11-26 起案）
 
+EqualTiles の仕様の正本は https://github.com/kenjiyoshidahome2026-bit/equaltiles （SPEC.md・HPXD.md・DATA.md・equaltiles.org）。ortho-earth はその読み手・焼き手の 1 つ（2026-12-25 Kenji「orthoEarth から EqualTiles を参照する」）。この文書は ortho-earth 側の段取りの記録。
+
 位置づけ：メルカトルの XYZ（`tile.ts`）を**置き換えず**、全球の自前データを載せる「もう 1 つのタイル行列」として HEALPix を**足す**（本人 2026-11-26「置き換えるというより追加」）。
 `docs/notes/raster-tiles.md` の残「非メルカトルのタイル行列」の答え。外来の物（地理院・PMTiles・MapLibre／Cesium の顔）はメルカトルのまま。
 
