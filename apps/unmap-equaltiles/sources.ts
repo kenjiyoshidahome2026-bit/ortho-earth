@@ -35,43 +35,43 @@ export async function probeGel(url: string, fetchFn: typeof fetch = fetch): Prom
 
 /** 全球の EqualTiles の基図（OSM：earth・landuse・water・roads・places／Norder 4〜12・建物なし）の置き場。
  *  2026-12-05 から建物は別の束（DEFAULT_BUILDINGS）。建物入りの旧い束は GIS/hpx/osm-world/ に残してある（?tiles= で読める・戻す時の控え） */
-export const DEFAULT_TILES = "https://tiles.equaltiles.org/osm-world-base-mlt/";
+export const DEFAULT_TILES = "https://r2.equaltiles.org/GIS/hpx/osm-world-base-mlt/";
 /** 2026-12-07 Kenji「先に MVT を MLT に変えてしまいませんか」：基図は MLT 版（HF の equaltiles-osm-mlt を R2 へ写した物・同じ層・同じタイル・33.4 GB）。
  *  M1 の物差し（東京 75°・3 往復）で CPU 95.5 → 86.3 秒。MVT 版は GIS/hpx/osm-world-base/ に残してある（?tiles= で読める・戻す時の控え） */
-export const DEFAULT_TILES_MVT = "https://tiles.equaltiles.org/osm-world-base/";
+export const DEFAULT_TILES_MVT = "https://r2.equaltiles.org/GIS/hpx/osm-world-base/";
 /** 陸（earth）を持つ最も細かい段。それより細かいタイルの下には、この段の祖先の陸を敷く（焼きの --land-max） */
 export const LAND_MAX_ORDER = 9;
 /** 追加の束（土地利用 landuse＝Norder 10 まで・地名と駅の点 places）の置き場。主の束（45 GB）を焼き直さずに層を足す。?plus=<URL> で差し替え、?plus=0 で読まない */
-export const DEFAULT_PLUS = "https://tiles.equaltiles.org/osm-world-plus/";
+export const DEFAULT_PLUS = "https://r2.equaltiles.org/GIS/hpx/osm-world-plus/";
 /** 建物の束（2026-12-05・Kenji「建物を基図から分離」）。基図の束から buildings の層だけを抜いた物（split-healpix-pmtiles.mjs）・Norder 12 だけ。
  *  建物だけを差し替えられる（日本は PLATEAU・海外は Overture など）・建物の段より引いた所では読まない。?bldtiles=<URL> で差し替え、?bldtiles=0 で読まない */
-export const DEFAULT_BUILDINGS = "https://tiles.equaltiles.org/osm-world-buildings/";
+export const DEFAULT_BUILDINGS = "https://r2.equaltiles.org/GIS/hpx/osm-world-buildings/";
 /** 建物の束を既定で読むか（2026-12-05 高さ入りで焼き直して R2 に置いた＝true） */
 export const BUILDINGS_ON = true;
 /** 地理院の束（2026-12-05・Kenji「地理院ベクターをHEALPix化しよう」）＝国土地理院最適化ベクトルタイルを焼いた物・面 N1 だけ・Norder 4〜13。
  *  目録の replaces（roads・water・places・boundaries）で、この束がタイルを持つ所（日本）だけ OSM の同じ層を置き換える。?gsitiles=<URL> で差し替え、?gsitiles=1 で既定の置き場を試す、?gsitiles=0 で読まない */
-export const DEFAULT_GSI = "https://tiles.equaltiles.org/gsi-japan/";
+export const DEFAULT_GSI = "https://r2.equaltiles.org/GIS/hpx/gsi-japan/";
 /** 日本の建物の束（地理院の建物 BldA・Norder 13・余白で切れた建物はつないで 1 棟・目録の replaces＝buildings）。地理院の束と一緒に読む。?gsibld=<URL> で差し替え、?gsibld=0 で読まない */
 /** 足形を外す前の地理院の建物の束（PLATEAU を読まない時＝ローエンド機・?plateau=0） */
-export const DEFAULT_GSI_BUILDINGS_FULL = "https://tiles.equaltiles.org/gsi-japan-buildings/";
-export const DEFAULT_GSI_BUILDINGS = "https://tiles.equaltiles.org/gsi-japan-buildings-v3/";   // v3（2026-12-09）＝PLATEAU のメッシュと重なる足形を外した版（drop-covered-buildings・代表点か面積 70% 以上・v2 は代表点だけ）＝PLATEAU の束と一緒に読む
+export const DEFAULT_GSI_BUILDINGS_FULL = "https://r2.equaltiles.org/GIS/hpx/gsi-japan-buildings/";
+export const DEFAULT_GSI_BUILDINGS = "https://r2.equaltiles.org/GIS/hpx/gsi-japan-buildings-v3/";   // v3（2026-12-09）＝PLATEAU のメッシュと重なる足形を外した版（drop-covered-buildings・代表点か面積 70% 以上・v2 は代表点だけ）＝PLATEAU の束と一緒に読む
 /** 地理院の束を既定で読むか（2026-12-05 基図と建物を R2 に置いた・Kenji「切り替える」＝true・?gsitiles=0 で OSM だけ） */
 export const GSI_ON = true;
 /** PLATEAU の建物と橋梁（LOD2 の屋根・壁の三角形・MLT・全国 440 市区町村＋橋梁 42 セット）の束（2026-12-06 Kenji「焼きあがったら plateau が出ることを既定にしましょう」） */
-export const DEFAULT_PLATEAU = "https://tiles.equaltiles.org/plateau-japan-v2/";   // v2（2026-12-06）＝置き換え（replaces）なし＝市区町村の境で地理院の建物が消えない。足形は地理院の v2 の束が外してある＝必ず対で切り替える
+export const DEFAULT_PLATEAU = "https://r2.equaltiles.org/GIS/hpx/plateau-japan-v2/";   // v2（2026-12-06）＝置き換え（replaces）なし＝市区町村の境で地理院の建物が消えない。足形は地理院の v2 の束が外してある＝必ず対で切り替える
 /** PLATEAU の束を既定で読む（?plateau=0 で読まない・?plateau=<URL> で差し替え） */
 export const PLATEAU_ON = true;
 export const PLATEAU_ATTRIBUTION = '<a href="https://www.mlit.go.jp/plateau/" target="_blank">3D都市モデル（Project PLATEAU）国土交通省</a>（CC BY 4.0）を加工して作成';
 /** 国ごとの全国 LoD2 の建物の束（MLT のメッシュ・目録の covers＝下の建物の足形を棟ごとに外す＝国境で隣の国の建物が消えない・2026-12-09 オランダ 3D BAG から）。
  *  既定で読む束。?lod2=<URL>[,<URL>…] で差し替え、?lod2=0 で読まない。ローエンド機は読まない（PLATEAU と同じ） */
 export const DEFAULT_LOD2: readonly string[] = [
-	"https://tiles.equaltiles.org/lod2-nl-3dbag/",   // オランダ 3DBAG v2025.09.03 LoD2.2（2026-12-09・1,078 万棟・1.81 GB）
-	"https://tiles.equaltiles.org/lod2-ch-swissbuildings3d/",   // スイス swissBUILDINGS3D 3.0 Beta（2026-12-09・232 万棟・1.04 GB・地面の欄が空の棟を直した版）
-	"https://tiles.equaltiles.org/lod2-lu-act/",   // ルクセンブルク ACT 3D 建物 2023 v2 LoD2.2（2026-12-09・23.8 万棟・62 MB・CC0）
-	"https://tiles.equaltiles.org/lod2-ee-maaruum/",   // エストニア Maa- ja Ruumiamet LOD2（2026-12-09・85.6 万棟・106 MB・出典とライセンスへのリンクが要る）
+	"https://r2.equaltiles.org/GIS/hpx/lod2-nl-3dbag/",   // オランダ 3DBAG v2025.09.03 LoD2.2（2026-12-09・1,078 万棟・1.81 GB）
+	"https://r2.equaltiles.org/GIS/hpx/lod2-ch-swissbuildings3d/",   // スイス swissBUILDINGS3D 3.0 Beta（2026-12-09・232 万棟・1.04 GB・地面の欄が空の棟を直した版）
+	"https://r2.equaltiles.org/GIS/hpx/lod2-lu-act/",   // ルクセンブルク ACT 3D 建物 2023 v2 LoD2.2（2026-12-09・23.8 万棟・62 MB・CC0）
+	"https://r2.equaltiles.org/GIS/hpx/lod2-ee-maaruum/",   // エストニア Maa- ja Ruumiamet LOD2（2026-12-09・85.6 万棟・106 MB・出典とライセンスへのリンクが要る）
 ];
 /** 河津七滝ループ橋（VIRTUAL SHIZUOKA の点群から起こした軽い版・bridges3d・Norder 12 の 1 枚・62 KB・2026-12-23）。新版の既定で重ねる。作り方は apps/kawazu/README.md */
-export const KAWAZU_BRIDGE = "https://tiles.equaltiles.org/kawazu-bridge/";
+export const KAWAZU_BRIDGE = "https://r2.equaltiles.org/GIS/hpx/kawazu-bridge/";
 /** LoD2 の束の出典（置き場の名前で引く） */
 const KAWAZU_RE = /kawazu-bridge/i;
 export const LOD2_ATTRIBUTIONS: readonly [RegExp, string][] = [
@@ -97,7 +97,7 @@ export const LANDUSE_MAX_ORDER = 10;
 export const TILES_ATTRIBUTION = '<a href="https://www.openstreetmap.org/copyright" target="_blank">© OpenStreetMap</a> · EqualTiles';
 
 /** 全球の EqualTiles の標高（GEL＋極域は Copernicus GLO-30＋粗い段の海は GEBCO・束によって日本は地理院 DEM10B の Norder 10）の置き場 */
-export const DEFAULT_DEM = "https://tiles.equaltiles.org/dem-world/";
+export const DEFAULT_DEM = "https://r2.equaltiles.org/GIS/hpx/dem-world/";
 /** 目録（index.json）の出典が読めなかった時の表記。束の中身（日本が地理院の版か GEL の版か）は目録が正＝読めたらそちらを出す */
 export const DEM_ATTRIBUTION = "EqualTiles DEM: Smart Maps GEL (NASADEM, Global Map) CC0; GEBCO Grid; produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved";
 const escHtml = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -107,7 +107,7 @@ export const equalTilesTerrain = (url: string, attribution: string | null = null
 });
 
 declare const __HPX_AUTHALIC__: boolean | undefined;
-export const V3 = "https://tiles.equaltiles.org/jtrial/world/";
+export const V3 = "https://r2.equaltiles.org/GIS/hpx/jtrial/world/";
 const V3_DEFAULTS: Record<string, string> = { tiles: V3 + "base/", plus: V3 + "places/", demtiles: V3 + "dem/", bldtiles: V3 + "buildings/", bldpatch: V3 + "buildings-patch/", roadpatch: V3 + "roads-patch/", gsitiles: "0", plateau: "0", lod2: KAWAZU_BRIDGE, infra: V3 + "japan-infra/" };
 /** 日本だけの索道（ロープウェイ・ゴンドラ・スキー場のリフト＝地理院の最適化ベクトルタイルの RailCL「索道」）と送電線（形は地理院 PwrTrnsmL・属性は OSM）・鉄塔（OSM の power=tower）の束（2026-12-25・Kenji「V2 にあった物をまとめる」）。
  *  層 aerialways（kind＝aerialway）と power（kind＝line・minor_line・tower・voltage＝kV）・面 N1・Norder 8〜12（2 段飛ばし）・replaces なし（基図に重ねるだけ）。焼き方は bake-healpix-osm.mjs の --only=aerialways,power。

@@ -15,9 +15,9 @@ export { planetColorPort } from "./color.ts";
 
 /** 天体ごとの既定（束の置き場＝R2・束の楕円体の名前・地の色・表の決め方） */
 export const PLANETS: Readonly<Record<PlanetId, { name: string; ellipsoid: string; dem: string; color: string; ground: string; near: "earth" | "sun" }>> = {
-	mercury: { name: "Mercury", ellipsoid: "MERCURY", dem: "https://tiles.equaltiles.org/mercury-dem/", color: "https://tiles.equaltiles.org/mercury-color/", ground: "#77736e", near: "earth" },
-	venus: { name: "Venus", ellipsoid: "VENUS", dem: "https://tiles.equaltiles.org/venus-dem/", color: "https://tiles.equaltiles.org/venus-color/", ground: "#6a6a6a", near: "earth" },
-	mars: { name: "Mars", ellipsoid: "MARS", dem: "https://tiles.equaltiles.org/mars-dem/", color: "https://tiles.equaltiles.org/mars-color/", ground: "#8a5a3e", near: "sun" },
+	mercury: { name: "Mercury", ellipsoid: "MERCURY", dem: "https://r2.equaltiles.org/GIS/hpx/mercury-dem/", color: "https://r2.equaltiles.org/GIS/hpx/mercury-color/", ground: "#77736e", near: "earth" },
+	venus: { name: "Venus", ellipsoid: "VENUS", dem: "https://r2.equaltiles.org/GIS/hpx/venus-dem/", color: "https://r2.equaltiles.org/GIS/hpx/venus-color/", ground: "#6a6a6a", near: "earth" },
+	mars: { name: "Mars", ellipsoid: "MARS", dem: "https://r2.equaltiles.org/GIS/hpx/mars-dem/", color: "https://r2.equaltiles.org/GIS/hpx/mars-color/", ground: "#8a5a3e", near: "sun" },
 };
 
 export interface PlanetUiOptions {
