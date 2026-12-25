@@ -2,7 +2,7 @@
 
 The EqualTiles version of the UNMAP viewer — **experimental**. A separate page from `apps/unmap` (which is unchanged). Served at `www.ortho-earth.com/unmap-equaltiles/` by its own Worker (`ortho-unmap-equaltiles`, `wrangler.toml`), unlisted and `noindex`, like unmap.
 
-The difference from unmap: the OSM basemap is not read from the Mercator planet PMTiles. It is read from **EqualTiles** — HEALPix NESTED equal-area tiles, one PMTiles archive per base face (N0–N3, E0–E3, S0–S3 = `face0`…`face11`; PMTiles z = Norder, x = ix, y = iy; `docs/design/healpix.md` §5) — and drawn in HEALPix as is, through the globe option `equalTiles` (the same path as `?hpxvt=only`).
+The difference from unmap: the OSM basemap is not read from the Mercator planet PMTiles. It is read from **EqualTiles** — HEALPix NESTED equal-area tiles, one PMTiles archive per base face (N0–N3, E0–E3, S0–S3 = `face0`…`face11`; PMTiles z = Norder, x = ix, y = iy; `docs/design/healpix.md` §5) — and drawn in HEALPix as is, through the globe option `equalTiles` (the same path as `?hpxvt=only`). The tiling rules are the [EqualTiles specification](https://github.com/kenjiyoshidahome2026-bit/equaltiles/blob/main/SPEC.md) (<https://equaltiles.org>).
 
 | Data | Default URL | Notes |
 |---|---|---|
