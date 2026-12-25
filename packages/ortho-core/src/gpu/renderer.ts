@@ -180,6 +180,8 @@ export interface RenderView {
 	trees?: boolean;
 	/** 鉄塔と電線の 3D（束の層 power の kind＝tower・span・towershape.ts）を描くか（false＝描かない・未指定＝描く）。z14.5〜15 で背を伸ばす */
 	towers?: boolean;
+	/** 鉄塔と電線が立ち切る視点の z（半 z 手前から背を伸ばす・未指定＝TOWER_MINZ）。EqualTiles は建物を出す z（buildingsMinZoom）を渡す＝建物と同じ時に立つ（Kenji 2026-12-26） */
+	towerMinZoom?: number;
 	fog?: boolean; worldHypso?: (Record<string, unknown> & { clim?: string }) | null; worldHypsoOpacity?: number; worldHypsoZ?: number; /** これより引いた所（エンジンの z）は湖（NE lakes）の塗りを描かない（既定 0＝いつも描く・天体として見せる頁） */ lakesMinZ?: number;
 	underground?: { color: number[]; nf: number[] } | null;   // 地下から見た球の裏面（Cesium の globe.undergroundColor）
 	globeDepth?: boolean;   // 球の床が深度を書く（不透明な地面だけ・gl/renderer.ts と同じ）＝地中の模型が陸に隠れ、色の穴（Cesium の colorToAlpha）からは見える
@@ -3987,8 +3989,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		//   出す⇔出さないは TREE_FADE_S 秒で濃さを動かす（Kenji 2026-12-25「短くていいのでフェードを」）＝動いている間は続きのコマを頼む
 		{ const want = view.trees !== false && (cam.pitch || 0) >= 0.02 && (cam.zoom || 0) >= TREE_MINZ ? 1 : 0, now = performance.now(), dt = treeFadeT ? Math.min(0.1, (now - treeFadeT) / 1000) : 1;
 			treeFadeT = now; treeFade = want > treeFade ? Math.min(want, treeFade + dt / TREE_FADE_S) : Math.max(want, treeFade - dt / TREE_FADE_S); treeFading = treeFade !== want; }
-		// 鉄塔と電線（towershape.ts・2026-12-25 の設計）：z15 から・z14.5〜15 で背を伸ばす（建物と同じ）・真上でも出す
-		towerGrow = view.towers === false ? 0 : Math.min(1, Math.max(0, ((cam.zoom || 0) - TOWER_MINZ + 0.5) / 0.5));
+		// 鉄塔と電線（towershape.ts・2026-12-25 の設計）：z15 から・z14.5〜15 で背を伸ばす・真上でも出す。view.towerMinZoom があればその z（EqualTiles＝建物を出す z・2026-12-26）
+		towerGrow = view.towers === false ? 0 : Math.min(1, Math.max(0, ((cam.zoom || 0) - (view.towerMinZoom ?? TOWER_MINZ) + 0.5) / 0.5));
 		elevScaleEff = elev.scale * pf;
 		// 透明な床・宇宙（B5＝background 層の無い MapLibre の地図）は WebGPU では白に畳む＝canvas は alphaMode:"opaque"（上の 2026-08-03 の裁定）で α を合成に使わない
 		const solid = (c: number[] | null | undefined) => (c && c[3] < 1 ? [c[0] * c[3] + (1 - c[3]), c[1] * c[3] + (1 - c[3]), c[2] * c[3] + (1 - c[3]), 1] : c);
