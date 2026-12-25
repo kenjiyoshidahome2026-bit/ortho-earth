@@ -152,13 +152,13 @@ for (const face of FACES) {
 	fs.rmSync(mltFile);
 	const bytes = fs.statSync(outFile).size, perOrder = ORDERS.map(o => `N${o} ${made.filter(t => t.z === o).length} 枚`).join("・");
 	console.log(`  面 ${face}：${perOrder}・粗い段 ${(ov.dataLen / 1e3).toFixed(0)} KB・束 ${(fe.bytes / 1e9).toFixed(3)} → ${(bytes / 1e9).toFixed(3)} GB・読み戻し ${made.length}＋${pick.length} 枚 OK・${sec()} 秒`);
-	faceOut.set(face, bytes);
+	faceOut.set(face, { bytes, added: made.length });
 	for (const t of made) newTiles.push(hpxPath(t.z, nestOf(t.z, face, t.x, t.y), "mlt"));
 }
 
 // 目録
 const out = { ...idx, made: new Date().toISOString(), minOrder: Math.min(...ORDERS), overview: { orders: ORDERS, from: FROM, layers: LAYERS, made: new Date().toISOString() } };
-out.faces = idx.faces.map(f => faceOut.has(f.face) ? { ...f, bytes: faceOut.get(f.face) } : f);
+out.faces = idx.faces.map(f => { const o = faceOut.get(f.face); return o ? { ...f, bytes: o.bytes, ...(typeof f.tiles === "number" ? { tiles: f.tiles + o.added } : {}) } : f; });
 if (Array.isArray(idx.tiles)) out.tiles = [...newTiles, ...idx.tiles];
 else if (typeof idx.tiles === "number") {
 	out.tiles = idx.tiles + newTiles.length;
