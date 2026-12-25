@@ -11,6 +11,7 @@
 //   … --gsi[=<PMTiles>] --box=… --order=13 --out=bake-out/hpx/gsi-japan   # 地理院の最適化ベクトルタイルから焼く（既定＝地理院の URL を Range で読む・層の決まりは lib/gsi-vt.mjs）。建物は --only=buildings で別の束
 //   … --gsi --mixed=<送電線と鉄塔の GeoJSONSeq> --only=aerialways,power --min-order=8 --step=2 --order=12 --out=bake-out/hpx/japan-infra   # 日本だけの索道（地理院）と送電線・鉄塔（OSM）の束（2026-12-25）
 //       送電線と鉄塔の元：osmium tags-filter japan-latest.osm.pbf w/power=line,minor_line n/power=tower -o power.osm.pbf && osmium export power.osm.pbf -f geojsonseq -o power.geojsonseq
+//       [--power-opl=<OSM の power の OPL> --ground-dem=<標高の束>]＝鉄塔と径間の 3D の属性（lib/power3d.mjs・2026-12-25）。OPL＝osmium cat power.osm.pbf -f opl -o power.opl
 //   … --lines=<a.geojsonl> --polys=<b.geojsonl>   # ogr2ogr の代わりにファイルを直に読む（検定用・GeoJSONSeq か、ogr2ogr と同じ CSV＝1 行目が WKT,…）
 // 層（Protomaps の層名と kind に寄せる＝今の style が効きやすい）と、出し始める段（Norder k ≒ メルカトルの z k+2.6）:
 //   roads     … 道（kind＝highway／major_road／minor_road／path・kind_detail＝highway の値）と鉄道（kind＝rail）
@@ -39,7 +40,9 @@ import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { hpxPath, cellOf, nestOf, hpxLatMode, hpxEllipsoid, lonLatToNest } from "../src/healpix.ts";
-import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight, hpxWholeTile, hpxTilePointLonLat } from "../src/healpixvt.ts";
+import { hpxSplitFaces, hpxSliceFace, hpxSimplify, hpxMergeLines, encodeHpxVt, osmBuildingHeight, hpxWholeTile, hpxWholeLine, hpxTilePointLonLat } from "../src/healpixvt.ts";
+import { power3d } from "./lib/power3d.mjs";
+import { readHpxIndex } from "../src/hpx-local.ts";
 import { decodeMVT } from "../src/decode.ts";
 import { openPMTiles } from "./lib/pm-read.mjs";
 import { postBaseTile, newPostStats } from "./lib/base-post.mjs";
@@ -56,7 +59,7 @@ const SELF = fileURLToPath(import.meta.url), ROOT = path.join(path.dirname(SELF)
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const MAX = +opt("order", 12), MIN = +opt("min-order", 4), EXT = +opt("extent", 4096);
 const OUT = path.resolve(ROOT, opt("out", "bake-out/hpx/osm")), TMP = opt("tmp") ? path.resolve(ROOT, opt("tmp")) : OUT + "-tmp", OSM = path.join(ROOT, "bake-out/osm");
-const BOX = opt("box")?.split(",").map(Number), LINES = opt("lines"), POLYS = opt("polys"), MIXED = opt("mixed");   // --mixed＝線と面が混ざった GeoJSONSeq（osmium export の出力・FIFO でもよい）＝形で線か面かを決める
+const BOX = opt("box")?.split(",").map(Number), LINES = opt("lines"), POLYS = opt("polys"), MIXED = opt("mixed"), POWER_OPL = opt("power-opl");   // --mixed＝線と面が混ざった GeoJSONSeq（osmium export の出力・FIFO でもよい）＝形で線か面かを決める
 const CELL = opt("cell")?.split("/").map(Number) ?? null;   // --cell=<k>/<npix>：その区画（Norder k の 1 マス）の中のタイルだけ出す（2026-12-13・全球の建物を区画ごとに「読む→焼く→消す」で回す。建物は重心のタイル＝区画の境で二重にならない）
 const FACE = opt("face") === undefined ? -1 : +opt("face");   // --face=<0..11>：その面のタイルだけ出す（全球＝面の窓で切り出した PBF を 1 面ずつ焼く。窓は隣の面にはみ出すので、はみ出した分は捨てる）
 const JOBS = Math.max(1, +opt("jobs", Math.max(1, Math.min(12, os.availableParallelism() - 1))));
@@ -99,7 +102,7 @@ const startOf = cls => !ROADS_THIN || cls.layer !== "roads" ? snapMin(cls.min) :
 //   許し：粗い段は 512 px の 1 px（刻み 8）・landuse の最も細かい段（--landuse-max）は 0.25 px（刻み 2）。島と穴は 2×2 px 未満を捨てる
 // --ground-dem=<標高の束の置き場（hpxd のタイルの山＋index.json）> [--ground-order=9]：建物 1 棟ごとに足元の地面の高さ（m・0.5 m 刻み）を属性 ground に焼く
 //   （2026-12-10・Kenji「建物 1 棟に地面の標高を N9 だけから焼き込む」＝描く時の標高引きと、届く順の沈み・浮きを無くす）。基準点＝外周の頂点の平均
-const GROUND_DEM = opt("ground-dem") ? path.resolve(ROOT, opt("ground-dem")) : null, GROUND_ORDER = +opt("ground-order", 9), GROUND_STEP = +opt("ground-step", 0.5);   // --ground-step=1：低スペック用の束（2026-12-13 Kenji「基底は１mで大丈夫」）
+const GROUND_DEM = opt("ground-dem") ? (/^https?:\/\//.test(opt("ground-dem")) ? opt("ground-dem").replace(/\/?$/, "/") : path.resolve(ROOT, opt("ground-dem"))) : null, GROUND_ORDER = +opt("ground-order", 9), GROUND_STEP = +opt("ground-step", 0.5);   // --ground-step=1：低スペック用の束（2026-12-13 Kenji「基底は１mで大丈夫」）
 const TOPO = process.argv.includes("--topo"), TOPO_LAYERS = new Set(["landuse", "water", "earth"]);
 // トンネルの坑口（2026-12-17・Kenji 2026-12-15 の決定＝次回の基図の焼きで必須）：roads 層のトンネル（is_tunnel）の way は働き手が切らずに親へ返し、親が全部を読み終えてから
 //   端と端でつないで 1 本のトンネルにまとめ、坑口（まとまりの端）とその地面の高さ（--ground-dem の Norder --ground-order）を属性 tun に付けて切る（lib/tunnel-portals.mjs）。
@@ -127,15 +130,22 @@ const WATERWAY = { river: 7, canal: 9, stream: 11, ditch: 11, drain: 11 };
 //   voltage＝一番高い電圧（kV・"275000;66000" → 275）。地下の線（power=cable）は入れない。電柱（power=pole）は数が多すぎる＝入れない
 //   --only に power を書いた時だけ採る（基図・建物の焼きに混ざらない＝束は 4 つに分ける決まり・Kenji 2026-12-12）
 const POWER_LINE = { line: 8, minor_line: 10 }, POWER_TOWER_MIN = 12, POWER_ON = !!ONLY?.has("power");
+// 3D（--power-opl・lib/power3d.mjs・2026-12-25）：鉄塔に h（m）・az（腕の向き rad）・t（型 0〜3）・n（電線の本数）・gnd（地面 m）・wire（0＝張らない）、
+//   径間（kind＝span・2 点の線・中点のタイルに丸ごと・最も細かい段だけ）に n・voltage だけ（両端の属性は描く側が端の鉄塔から引く＝src/power-span.ts）、2D の線に air＝1（3D の径間から 40 m 以内・最も細かい段だけ）
+const num = v => { const x = parseFloat(String(v ?? "")); return Number.isFinite(x) ? x : undefined; };
 function powerProps(t, kind) {
 	const p = { kind }, v = Math.max(0, ...String(t.voltage ?? "").split(/[;,]/).map(x => parseFloat(x)).filter(Number.isFinite));
-	if (v >= 1000) p.voltage = Math.round(v / 1000);
-	if (t.name) p.name = t.name; if (t.operator) p.operator = t.operator; if (t.ref) p.ref = t.ref;
-	if (kind === "tower") { const h = parseFloat(String(t.height ?? "")); if (h > 0 && h < 500) p.height = Math.round(h); }
+	if (kind === "span") { const k = num(t.voltage); if (k) p.voltage = k; }
+	else if (v >= 1000) p.voltage = Math.round(v / 1000);
+	if (kind !== "span") { if (t.name) p.name = t.name; if (t.operator) p.operator = t.operator; if (t.ref) p.ref = t.ref; }
+	if (kind === "tower") { const h = parseFloat(String(t.height ?? "")); if (h > 0 && h < 500) p.height = Math.round(h); for (const k of ["h", "az", "t", "n", "gnd", "wire"]) { const x = num(t[k]); if (x !== undefined) p[k] = x; } }
+	if (kind === "span") for (const k of ["n"]) { const x = num(t[k]); if (x !== undefined) p[k] = x; }
+	if ((kind === "line" || kind === "minor_line") && t.air === "1") p.air = 1;
 	return p;
 }
 function classifyLine(t) {
 	if (POWER_ON && t.power && POWER_LINE[t.power] !== undefined) return { layer: "power", min: POWER_LINE[t.power], props: powerProps(t, t.power), nameFrom: 12 };
+	if (POWER_ON && t.power === "span") return { layer: "power", min: MAX, max: MAX, props: powerProps(t, "span"), nameFrom: 99, whole: true };
 	if (t.highway && ROAD[t.highway]) { const [kind, min] = ROAD[t.highway], p = { kind, kind_detail: t.highway }; if (t.name) p.name = t.name; if (t.ref) p.ref = t.ref; if (t.tunnel && t.tunnel !== "no") p.is_tunnel = true; if (t.bridge && t.bridge !== "no") p.is_bridge = true; osmLayer(t, p); return { layer: "roads", min, props: p, nameFrom: 9 }; }
 	if (t.railway && RAIL[t.railway] !== undefined) { const p = { kind: "rail", kind_detail: t.railway }; /* 側線・車庫の線（service＝yard／siding／spur…）は Norder 10 から */ if (t.name) p.name = t.name; if (t.tunnel && t.tunnel !== "no") p.is_tunnel = true; if (t.bridge && t.bridge !== "no") p.is_bridge = true; osmLayer(t, p); return { layer: "roads", min: t.service ? Math.max(RAIL[t.railway], 10) : RAIL[t.railway], props: p, nameFrom: 10 }; }
 	if (t.waterway && WATERWAY[t.waterway] !== undefined) { const p = { kind: t.waterway === "river" ? "river" : t.waterway === "canal" ? "canal" : "stream" }; if (t.name) p.name = t.name; return { layer: "water", min: WATERWAY[t.waterway], props: p, nameFrom: 9 }; }
@@ -206,6 +216,11 @@ function worker() {
 			if (!onGrid(k)) continue;
 			let props = cls.props;
 			if (k < cls.nameFrom && (props.name || props.ref)) { props = { ...props }; delete props.name; delete props.ref; }   // 粗い段は名前を持たない（大きさの節約）
+			if (k < MAX && props.air) { props = { ...props }; delete props.air; }   // 2D の線の印（air）は最も細かい段だけ（粗い段は印の切れ目でつなぎ直す）
+			if (k === MAX && cls.whole && geom.type === "line") {   // 径間：切らずに中点のタイルへ丸ごと
+				const t = hpxWholeLine(geom, k, EXT);
+				if (t) { if (FACE < 0 || Math.floor(t.npix / 4 ** k) === FACE) { put(t, cls.layer, props); pieces++; } continue; }
+			}
 			if (k === MAX && (WHOLE?.has(cls.layer) || cls.whole) && geom.type === "polygon") {
 				const t = hpxWholeTile(geom, k, EXT);
 				if (t) { if (FACE < 0 || Math.floor(t.npix / 4 ** k) === FACE) { put(t, cls.layer, props); pieces++; } continue; }
@@ -311,7 +326,7 @@ function worker() {
 				const [layer, ty, props, co] = l.split("\t");
 				const parts = co.split(";").map(s => { const v = s.split(" ").map(Number), p = []; for (let i = 0; i < v.length; i += 2) p.push([v[i], v[i + 1]]); return p; });
 				const fs_ = tl.get(layer) ?? tl.set(layer, { list: [], lines: new Map() }).get(layer);
-				if (ty === "l") { const g = fs_.lines.get(props); if (g) g.push(...parts); else fs_.lines.set(props, parts); }   // 線は属性ごとに束ねる
+				if (ty === "l" && !props.startsWith('{"kind":"span"')) { const g = fs_.lines.get(props); if (g) g.push(...parts); else fs_.lines.set(props, parts); }   // 線は属性ごとに束ねる（径間は 1 本ずつ＝つながない）
 				else fs_.list.push({ type: TYPE[ty], parts, props: JSON.parse(props), key: props });
 			}
 			const [k, n] = key.split("/").map(Number), rel = hpxPath(k, n, "mvt"), out = path.join(OUT, rel);
@@ -389,6 +404,27 @@ async function main() {
 	if (GSI && GSI_HEIGHTS && !PACK_ONLY && (!ONLY || ONLY.has("buildings"))) {   // 働き手より先に、高さの分かる OSM の建物だけを小さくしておく
 		const n = await prepareOsmHeights(path.resolve(GSI_HEIGHTS), path.join(TMP, "osm-heights"), BOX ?? JAPAN_BOX, osmBuildingHeight);
 		console.log(`  OSM の高さ：${n} 棟（${path.basename(GSI_HEIGHTS)}）`);
+	}
+	// 鉄塔と径間の 3D（--power-opl）：--mixed の送電線と鉄塔を、3D の属性を付けた鉄塔・径間・印を付けた線に置き換えた仮の GeoJSONSeq を先に作る
+	let mixedIn = MIXED;
+	if (POWER_OPL && MIXED && POWER_ON && !PACK_ONLY) {
+		const t1 = Date.now(), keep = [], lines = [], inBox = c => !BOX || c.some(q => q[0] >= BOX[0] && q[0] <= BOX[2] && q[1] >= BOX[1] && q[1] <= BOX[3]);
+		for (const l of fs.readFileSync(MIXED, "utf8").split("\n")) {
+			const i = l.indexOf("{"); if (i < 0) continue;
+			const f = JSON.parse(l.slice(i)), pw = f.properties?.power;
+			if (pw === "tower") continue;   // 鉄塔は OPL から立て直す
+			if ((pw === "line" || pw === "minor_line") && f.geometry) { const cs = f.geometry.type === "LineString" ? f.geometry.coordinates : f.geometry.coordinates.flat(); if (inBox(cs)) lines.push(f); continue; }
+			keep.push(l.slice(i));
+		}
+		if (/^https?:/.test(GROUND_DEM ?? "")) {   // 標高の束を URL から（鉄塔の地面だけ・親の中で読む＝建物の ground の焼きは手元の束のみ）
+			const dp = new Map(); gdem = createHpxDem({ index: checkHpxDemIndex(await readHpxIndex(GROUND_DEM, null, fetch, "dem")), lowMem: true,
+				fetchRaw: async (o, n) => { const c = cellOf(o, n); if (!dp.has(c.face)) dp.set(c.face, openPMTiles(`${GROUND_DEM}face${c.face}.pmtiles`)); const t = await (await dp.get(c.face)).get(o, c.ix, c.iy); return t ? new Uint8Array(t.data) : null; } });
+		}
+		const r = await power3d({ opl: path.resolve(POWER_OPL), gsiLines: lines, height: GROUND_DEM ? (lon, lat) => groundDem().height(lon, lat, GROUND_ORDER) : null, groundStep: 1, box: BOX });   // 鉄塔の足元は 1 m 刻み（2026-12-25 Kenji「刻みを粗く」・線の高さの --ground-step とは別）
+		mixedIn = path.join(TMP, "power3d.geojsonseq");
+		fs.writeFileSync(mixedIn, keep.concat(r.features.map(f => JSON.stringify(f))).join("\n") + "\n");
+		console.log(`  鉄塔と径間の 3D：${JSON.stringify(r.stats)}・${((Date.now() - t1) / 1000).toFixed(0)} 秒`);
+		if (!GROUND_DEM) console.log("  ⚠ --ground-dem が無い＝鉄塔の地面（gnd）を焼かない（描く側が標高の束から引く）");
 	}
 	// 働き手の群れ：仕事（msg）を空いた働き手へ。返事 1 つで 1 仕事が終わる
 	const ws = [], idle = [], queue = []; let waiters = [];
@@ -518,7 +554,7 @@ async function main() {
 	if (GSI && !PACK_ONLY) await feedGsi();
 	else if (PACK_ONLY) console.log("読む・切るは飛ばす（--pack-only）"); else if (+opt("readers", 1) >= 2) await Promise.all([fl(), fp()]); else { await fl(); await fp(); }
 	if (!PACK_ONLY && !GSI) await fpt();
-	if (MIXED && !PACK_ONLY) await feed("mixed", MIXED, []);
+	if (MIXED && !PACK_ONLY) await feed("mixed", mixedIn, []);
 	if (LAND && !PACK_ONLY && (!ONLY || ONLY.has("earth"))) await feed("land", null, []);
 	if (!PACK_ONLY) await feedTunnels();
 	if (!PACK_ONLY) { idle.length = 0; await Promise.all(ws.map(w => new Promise(done => { w.job = { done }; w.postMessage({ flush: 1 }); })));   // 全員の残りを書き出す（1 人ずつ名指しで＝返事で空きに戻る）

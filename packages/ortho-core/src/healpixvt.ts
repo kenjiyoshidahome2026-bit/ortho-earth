@@ -277,6 +277,25 @@ export function hpxWholeTile(g: LLGeom, order: number, extent = 4096): TileGeom 
 	}
 	return { order, npix: nestOf(order, f.face, ix, iy), type: "polygon", parts };
 }
+/** 線を切らずに丸ごと 1 枚のタイルへ（2026-12-25・鉄塔から鉄塔の径間）。タイル＝始点と終点の中点を含む order のタイル。座標はタイルの外へはみ出してよい（hpxWholeTile と同じ）。
+ *  面の外へ大きくはみ出す・潰れる（刻みより短い）時は null＝呼ぶ側が切る */
+export function hpxWholeLine(g: LLGeom, order: number, extent = 4096): TileGeom | null {
+	if (g.type !== "line" || g.coords.length !== 1) return null;
+	const p = unwrap(g.coords[0], false); if (p.length < 2) return null;
+	const a = p[0], b = p[p.length - 1], rlon = (a[0] + b[0]) / 2, rlat = (a[1] + b[1]) / 2, f = { face: 0, x: 0, y: 0 };
+	lonLatToXYF(((rlon + 540) % 360) - 180, rlat, f);
+	const [w, , e] = hpxFaceWindow(f.face), sh = Math.ceil((w - rlon) / 360) * 360;
+	if (rlon + sh > e + 1e-9) return null;
+	const N = 2 ** order, ix = Math.min(N - 1, Math.max(0, Math.floor(f.x * N))), iy = Math.min(N - 1, Math.max(0, Math.floor(f.y * N))), OVER = 1 / 64;
+	const fp = mapPath(f.face, sh ? p.map(q => [q[0] + sh, q[1]] as Pt) : p, false, 1 / (N * extent * 4)), out: Pt[] = [];
+	for (const q of fp) {
+		if (!(q[0] >= -OVER && q[0] <= 1 + OVER && q[1] >= -OVER && q[1] <= 1 + OVER)) return null;
+		const x = Math.round((q[0] * N - ix) * extent), y = Math.round((q[1] * N - iy) * extent), l = out[out.length - 1];
+		if (l && l[0] === x && l[1] === y) continue;
+		out.push([x, y]);
+	}
+	return out.length >= 2 ? { order, npix: nestOf(order, f.face, ix, iy), type: "line", parts: [out] } : null;
+}
 /** タイルの中の座標 → [経度, 緯度]（読む側の組み立ての入口と同じ計算） */
 export function hpxTilePointLonLat(order: number, npix: number, x: number, y: number, extent = 4096, out: { [i: number]: number } = [0, 0]): { [i: number]: number } {
 	const c = cellOf(order, npix), n = 2 ** order;

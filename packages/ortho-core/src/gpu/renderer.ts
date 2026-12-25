@@ -84,10 +84,12 @@ import type { SceneFxGPU, SceneFxOptions, SceneFxFrame } from "./scenefx.ts";
 import type { PostFrameOptions, PostGPU } from "./postfx.ts";
 import type { GintFrame, GintDepthCtx, GintClipInfo } from "./gint.ts";
 import { BODY_A_M, BODY_CIRC_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
-import { treeExpandWgsl, TREE_WORDS } from "../treeshape.ts";   // 森の木を GPU で開く計算
+import { treeExpandWgsl, TREE_WORDS } from "../treeshape.ts";
+import { powerExpandWgsl, towerTplData, POWER_SW } from "../towershape.ts";   // 鉄塔と電線を GPU で広げる計算   // 森の木を GPU で開く計算
 
 /** createRendererGPU の起動の旗（renderworker が渡す） */
 const TREE_MINZ = 18;   // 木の出る視点の z（Kenji 2026-12-24「負担の少ない z>18 ぐらい」）
+const TOWER_MINZ = 15;   // 鉄塔と電線の出る視点の z（設計 2026-12-25「z15 から・z14.5〜15 で背を伸ばす」）
 const TREE_FADE_S = 0.3;   // 木を出し入れするフェードの秒（Kenji 2026-12-25）
 export interface RendererGPUOptions {
 	/** 既定 "high-performance"（外付け GPU のあるノート PC で速い方を頼む・gpupower.ts）。"low-power"／"default" で戻せる */
@@ -176,6 +178,8 @@ export interface RenderView {
 	bldAlpha?: number;
 	/** 木（建物の束の層 trees・?trees=osm の束）を描くか（false＝描かない・未指定＝描く）。切り替え・z18 の境・傾き 0 の境は TREE_FADE_S 秒のフェード（Kenji 2026-12-25「出す−出さないの間に短くていいのでフェードを」） */
 	trees?: boolean;
+	/** 鉄塔と電線の 3D（束の層 power の kind＝tower・span・towershape.ts）を描くか（false＝描かない・未指定＝描く）。z14.5〜15 で背を伸ばす */
+	towers?: boolean;
 	fog?: boolean; worldHypso?: (Record<string, unknown> & { clim?: string }) | null; worldHypsoOpacity?: number; worldHypsoZ?: number; /** これより引いた所（エンジンの z）は湖（NE lakes）の塗りを描かない（既定 0＝いつも描く・天体として見せる頁） */ lakesMinZ?: number;
 	underground?: { color: number[]; nf: number[] } | null;   // 地下から見た球の裏面（Cesium の globe.undergroundColor）
 	globeDepth?: boolean;   // 球の床が深度を書く（不透明な地面だけ・gl/renderer.ts と同じ）＝地中の模型が陸に隠れ、色の穴（Cesium の colorToAlpha）からは見える
@@ -342,7 +346,7 @@ interface MDLayer { kind: "fill" | "line"; li: number; /** 頂点がタイルの
 interface MDBldRun { counts: Int32Array; firsts: Int32Array; orgOff: number; /** 頂点がタイルの中の座標（bldQ） */ q: boolean }
 interface MDScene { layers: MDLayer[]; bld: MDBldRun[] | null; orgBuf: GPUBuffer }
 interface MDPool { buf: GPUBuffer | null; bytes: number }
-interface MDUpload { fill?: { base: number; buf: ArrayBuffer } | null; bldQ?: { base: number; buf: ArrayBuffer } | null; treeX?: { base: number; w: ArrayBuffer; nCon: number; nv: number; j: number[] } | null; fillQ?: { base: number; buf: ArrayBuffer } | null; lineQ?: { base: number; arr: Uint32Array } | null; ctl?: { base: number; arr: Float32Array } | null; bld?: { base: number; arr: Float32Array } | null; idx?: { base: number; arr: Uint32Array } | null; line?: { base: number; arr: Uint32Array } | null; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分） */ lineH?: Float32Array | null; rows?: PtRow[] }   // rows＝paint 表の (b) 類の行（scene worker の ptGlobal）
+interface MDUpload { fill?: { base: number; buf: ArrayBuffer } | null; bldQ?: { base: number; buf: ArrayBuffer } | null; treeX?: { base: number; w: ArrayBuffer; nCon: number; nv: number; j: number[] } | null; powerX?: { base: number; w: ArrayBuffer; s: ArrayBuffer; nT: number; nv: number; j: number[] } | null; fillQ?: { base: number; buf: ArrayBuffer } | null; lineQ?: { base: number; arr: Uint32Array } | null; ctl?: { base: number; arr: Float32Array } | null; bld?: { base: number; arr: Float32Array } | null; idx?: { base: number; arr: Uint32Array } | null; line?: { base: number; arr: Uint32Array } | null; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分） */ lineH?: Float32Array | null; rows?: PtRow[] }   // rows＝paint 表の (b) 類の行（scene worker の ptGlobal）
 interface MDSceneMsg { slot: string; origin: number[]; layers: { kind: "fill" | "line"; li: number; q?: 1; counts: Int32Array; bbs?: Float32Array; offsets?: Int32Array; firsts?: Int32Array; origins: Float32Array; pat?: string; cj?: number; dash?: number[]; fx?: number[]; pz?: PaintZoom; pt?: number; lt?: LineTex }[]; bld: { counts: Int32Array; firsts: Int32Array; origins: Float32Array; q?: 1 }[] | null }
 interface MDPipes { bldQ: GPURenderPipeline; bldQPre: GPURenderPipeline; fillOff: GPURenderPipeline; fillTest: GPURenderPipeline; lineOff: GPURenderPipeline; lineTest: GPURenderPipeline; fillQOff: GPURenderPipeline; fillQTest: GPURenderPipeline; lineQOff: GPURenderPipeline; lineQTest: GPURenderPipeline; bld: GPURenderPipeline; bldPre: GPURenderPipeline }
 type DrawSrc = SceneDraw[] | MDScene;
@@ -3301,6 +3305,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		if (u.bld && md!.bldV.buf) device.queue.writeBuffer(md!.bldV.buf, u.bld.base * 24, u.bld.arr);
 		if (u.bldQ && md!.bldQ.buf) device.queue.writeBuffer(md!.bldQ.buf, u.bldQ.base * 20, u.bldQ.buf);
 		if (u.treeX && md!.bldQ.buf) treeExpand(u.treeX, md!.bldQ);
+		if (u.powerX && md!.bldQ.buf) powerExpand(u.powerX, md!.bldQ);
 		if (u.fillQ && md!.fillQ.buf) device.queue.writeBuffer(md!.fillQ.buf, u.fillQ.base * 8, u.fillQ.buf);
 		if (u.lineQ && md!.lineQ.buf) device.queue.writeBuffer(md!.lineQ.buf, u.lineQ.base * 24, u.lineQ.arr);
 		if (u.lineQ && md!.lineHQ.buf) device.queue.writeBuffer(md!.lineHQ.buf, u.lineQ.base * 8, u.lineH && u.lineH.length === u.lineQ.arr.length / 3 ? u.lineH : new Float32Array(u.lineQ.arr.length / 3));
@@ -3325,6 +3330,26 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		enc.copyBufferToBuffer(sb, 0, pool.buf, t.base * 20, ob);
 		device.queue.submit([enc.finish()]);
 		ub.destroy(); wb.destroy(); sb.destroy();   // submit 済み＝GPU 側は完了まで生きる
+	}
+	// 鉄塔と電線（towershape.ts・2026-12-25 Kenji「GPU使うべき」）：1 基 12 B・1 径間 8 B を受け取り、木と同じく建物の頂点プールの中へ GPU で 1 回だけ広げる。型の三角形は 1 回だけ GPU に置く
+	let powerPipe: GPUComputePipeline | null = null, powerTpl: GPUBuffer | null = null;
+	function powerExpand(t: { base: number; w: ArrayBuffer; s: ArrayBuffer; nT: number; nv: number; j: number[] }, pool: MDPool): void {
+		const lim = device.limits.maxStorageBufferBindingSize, end = (t.base + t.nv) * 20, ob = t.nv * 20;
+		if (!t.nv || !pool.buf || end > pool.bytes || ob > lim) { if (t.nv) console.warn(`[gpu] power not expanded: ${ob >> 20}MB`); return; }
+		powerPipe ??= device.createComputePipeline({ label: "powerExpand", layout: "auto", compute: { module: device.createShaderModule({ label: "powerExpand", code: powerExpandWgsl() }), entryPoint: "cs" } });
+		if (!powerTpl) { const d = towerTplData(); powerTpl = device.createBuffer({ label: "towerTpl", size: d.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(powerTpl, 0, d); }
+		const prm = new ArrayBuffer(48), pu = new Uint32Array(prm), pf = new Float32Array(prm);
+		pu[0] = t.nT; pu[1] = Math.floor(t.s.byteLength / (4 * POWER_SW)); pu[2] = t.nv; pf.set(t.j.slice(0, 4), 4); pf[8] = t.j[4];
+		const ub = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+		const wb = device.createBuffer({ size: Math.max(16, t.w.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }), sw = device.createBuffer({ size: Math.max(16, t.s.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+		device.queue.writeBuffer(ub, 0, prm); device.queue.writeBuffer(wb, 0, t.w); if (t.s.byteLength) device.queue.writeBuffer(sw, 0, t.s);
+		const sb = device.createBuffer({ size: ob, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+		const bg = device.createBindGroup({ layout: powerPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: wb } }, { binding: 2, resource: { buffer: sw } }, { binding: 3, resource: { buffer: powerTpl } }, { binding: 4, resource: { buffer: sb } }] });
+		const enc = device.createCommandEncoder(), cp = enc.beginComputePass(), ng = Math.ceil(t.nv / 64);
+		cp.setPipeline(powerPipe); cp.setBindGroup(0, bg); cp.dispatchWorkgroups(Math.min(ng, 65535), Math.ceil(ng / 65535)); cp.end();
+		enc.copyBufferToBuffer(sb, 0, pool.buf, t.base * 20, ob);
+		device.queue.submit([enc.finish()]);
+		ub.destroy(); wb.destroy(); sw.destroy(); sb.destroy();
 	}
 	function mdScene(m: MDSceneMsg): void {   // draw list 差し替え＝GPU 転送は origins（8B×draw 数）だけ。layers は li 昇順＝painter 順
 		if (!scenes[m.slot]) return;
@@ -3707,6 +3732,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const shown = new Set(groundShow);
 		for (const t of groundTiles.values()) if (t.col && !shown.has(t)) { groundColFree(t); groundTileBG(t); }
 	}
+	let towerGrow = 0;   // 鉄塔と電線の伸び 0〜1（Frame の pwr・z14.5〜15 で 0→1・view.towers＝false で 0）
 	let treeFade = 0, treeFadeT = 0;   // 木の濃さ 0〜1（Frame の camZ の枠・0＝描かない）と前のコマの時刻（ms）
 	let farLowK = 0;   // 遠い平野の紙の色を目立たせない量（wgsl.ts の farLowland・フレームの頭で決める）
 	function packFrame(st: CameraState, origin: ArrayLike<number>, fogNear: number, fogFar: number, fogColor: ArrayLike<number>, logCoef: number, dpr: number, mesh?: ArrayLike<number> | null, farPass?: number): Float32Array {
@@ -3722,7 +3748,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const lr = origin[0] * Math.PI / 180, br = betaOf(origin[1]) * Math.PI / 180;
 		f[36] = Math.cos(lr); f[37] = Math.sin(lr); f[38] = Math.cos(br); f[39] = Math.sin(br);
 		f[40] = oPt[0]; f[41] = oPt[1]; f[42] = oPt[2]; f[43] = treeFade;   // camZ の枠＝木の濃さ 0〜1（0＝描かない・1 未満は網点で抜く）
-		f[44] = st.eye[0]; f[45] = st.eye[1]; f[46] = st.eye[2]; f[47] = 0;
+		f[44] = st.eye[0]; f[45] = st.eye[1]; f[46] = st.eye[2]; f[47] = towerGrow;   // pwr＝鉄塔と電線の伸び 0〜1（0＝描かない）
 		f[48] = origin[0]; f[49] = origin[1];
 		f[50] = canvas.width; f[51] = canvas.height;
 		f[52] = fogColor[0]; f[53] = fogColor[1]; f[54] = fogColor[2]; f[55] = farLowK;
@@ -3961,6 +3987,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		//   出す⇔出さないは TREE_FADE_S 秒で濃さを動かす（Kenji 2026-12-25「短くていいのでフェードを」）＝動いている間は続きのコマを頼む
 		{ const want = view.trees !== false && (cam.pitch || 0) >= 0.02 && (cam.zoom || 0) >= TREE_MINZ ? 1 : 0, now = performance.now(), dt = treeFadeT ? Math.min(0.1, (now - treeFadeT) / 1000) : 1;
 			treeFadeT = now; treeFade = want > treeFade ? Math.min(want, treeFade + dt / TREE_FADE_S) : Math.max(want, treeFade - dt / TREE_FADE_S); treeFading = treeFade !== want; }
+		// 鉄塔と電線（towershape.ts・2026-12-25 の設計）：z15 から・z14.5〜15 で背を伸ばす（建物と同じ）・真上でも出す
+		towerGrow = view.towers === false ? 0 : Math.min(1, Math.max(0, ((cam.zoom || 0) - TOWER_MINZ + 0.5) / 0.5));
 		elevScaleEff = elev.scale * pf;
 		// 透明な床・宇宙（B5＝background 層の無い MapLibre の地図）は WebGPU では白に畳む＝canvas は alphaMode:"opaque"（上の 2026-08-03 の裁定）で α を合成に使わない
 		const solid = (c: number[] | null | undefined) => (c && c[3] < 1 ? [c[0] * c[3] + (1 - c[3]), c[1] * c[3] + (1 - c[3]), c[2] * c[3] + (1 - c[3]), 1] : c);
