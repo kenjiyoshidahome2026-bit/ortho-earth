@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // favicon の正本を全アプリへ写す（2026-10-23・本人「すべてのページの favicon を japan の地球儀アイコンに揃えて」）。
-// 正本＝assets/favicon.svg（球儀マーク・明暗で線の色が替わる）と assets/apple-touch-icon.png（iOS のホーム画面＝SVG 不可の 180px）。
+// 正本＝assets/favicon.svg（Ortho Earth のロゴ D＝HEALPix の地球・2026-12-25 Kenji「線を足したの(D)が OrthoEarth」・明暗で線の色が替わる）と assets/apple-touch-icon.png（iOS のホーム画面＝SVG 不可の 180px）。
 // 写す先＝各アプリの public/ に在る favicon.svg・apple-touch-icon.png と docs/favicon.svg（頁は今のまま自分の棚の物を指す＝head は触らない）。
 // 旧＝アプリ毎の写しを手で持っていた＝quiz（? の地球）・himekuri（暦）・yokohama（ビル）が独自の絵だった。
 // 正本を直したら `node scripts/favicon-sync.mjs` で写し直す（検定 apps/www/tests/t-favicon-sync.mjs がずれを止める）。
@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-// HEALPix の頁（moon・mars・mercury・venus）は別の正本 assets/favicon-healpix.svg＝EqualTiles のロゴ D（2026-12-22・Kenji「HEALPix系のURLのfaviconに添付のデータを使いましょう」・logo-D-black.png を potrace でなぞった物）
+// HEALPix の頁（moon・mars・mercury・venus）は別の正本 assets/favicon-healpix.svg＝Ortho Earth のロゴ D（2026-12-22・Kenji「HEALPix系のURLのfaviconに添付のデータを使いましょう」・logo-D-black.png を potrace でなぞった物）
 export const SOURCES = { "favicon.svg": path.join(ROOT, "assets/favicon.svg"), "favicon-healpix.svg": path.join(ROOT, "assets/favicon-healpix.svg"), "apple-touch-icon.png": path.join(ROOT, "assets/apple-touch-icon.png") };
 const SKIP = new Set(["sokutei"]);
 
