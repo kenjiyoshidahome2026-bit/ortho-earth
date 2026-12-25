@@ -16,6 +16,7 @@ Same as the LoD2 buildings around them: plain walls, roof planes, penthouses. No
 - `otani.py`: the three towers' outlines and heights are measured; the underside of the round lounge is estimated. The low part goes through `lidar-buildings.py`.
 - `dome.py`: the dome's rim and membrane, the Civic Center and the Dome Hotel are measured. `kitanomaru.py`: the Budokan roof and the Science Museum are measured; the walls under the Budokan eaves are estimated.
 - `kantei.py`: Prime Minister's Office and Residence, House of Representatives Second Annex, Kokkai Press Center. Blank in the point cloud, so footprints with published heights or floor counts. Estimated: the courtyard and eaves of the Office, the ground its published 35 m is measured from, the three-storey part of the Residence, and the Annex's 9 floors (no published count was found; 9 is a minimum).
+- `gicho.py`: official residences of the Speaker (House of Representatives) and the President (House of Councillors). Blank in the point cloud, so footprints with the published gabled roofs. Estimated: storey height, roof pitch, which wing carries which ridge, and the second building's two storeys.
 - `yoyogi.py` (with `tin.py`): the suspended roofs are an error-driven triangulation of the points; masts and main cables are measured. The walls below the roof edge are estimated.
 - `yasukuni.py`: four torii and the Omura statue. Beams and overall heights are measured; the tie beams of the two large torii, the posts of the two small ones and the shape of the statue are estimated.
 - For display, not for measurement.
@@ -29,6 +30,7 @@ Same as the LoD2 buildings around them: plain walls, roof planes, penthouses. No
     python3 build.py diet-parts.geojson kokkai.glb
     python3 offices.py now.json offices.glb
     python3 kantei.py now.json kantei.glb                                                                       # now.json from the current buildings-patch
+    python3 gicho.py now.json gicho.glb
     python3 geihinkan-load.py <work> . && python3 geihinkan-align.py <work> . && python3 geihinkan.py <work> .   # <work>/lp and /ortho hold 09LD1786
     python3 otani.py otani.npz otani-towers.glb otani-low.npz
     python3 lidar-buildings.py otani-low.npz otani-low.glb --footprints=otani-fp.json --patch=60 --step=2   # the hotel's features picked out of now.json
