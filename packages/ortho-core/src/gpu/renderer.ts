@@ -3734,7 +3734,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const shown = new Set(groundShow);
 		for (const t of groundTiles.values()) if (t.col && !shown.has(t)) { groundColFree(t); groundTileBG(t); }
 	}
-	let towerGrow = 0;   // 鉄塔と電線の伸び 0〜1（Frame の pwr・z14.5〜15 で 0→1・view.towers＝false で 0）
+	let towerGrow = 0;   // 鉄塔と電線の進み 0〜1（Frame の pwr・towerMinZoom から 1 z で 0→1・前半は鉄塔・後半は電線・view.towers＝false で 0）
 	let treeFade = 0, treeFadeT = 0;   // 木の濃さ 0〜1（Frame の camZ の枠・0＝描かない）と前のコマの時刻（ms）
 	let farLowK = 0;   // 遠い平野の紙の色を目立たせない量（wgsl.ts の farLowland・フレームの頭で決める）
 	function packFrame(st: CameraState, origin: ArrayLike<number>, fogNear: number, fogFar: number, fogColor: ArrayLike<number>, logCoef: number, dpr: number, mesh?: ArrayLike<number> | null, farPass?: number): Float32Array {
@@ -3990,7 +3990,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		{ const want = view.trees !== false && (cam.pitch || 0) >= 0.02 && (cam.zoom || 0) >= TREE_MINZ ? 1 : 0, now = performance.now(), dt = treeFadeT ? Math.min(0.1, (now - treeFadeT) / 1000) : 1;
 			treeFadeT = now; treeFade = want > treeFade ? Math.min(want, treeFade + dt / TREE_FADE_S) : Math.max(want, treeFade - dt / TREE_FADE_S); treeFading = treeFade !== want; }
 		// 鉄塔と電線（towershape.ts・2026-12-25 の設計）：towerMinZoom（既定 z15・EqualTiles は建物と同じ z）から 0.5 の間に背を伸ばす・真上でも出す
-		towerGrow = view.towers === false ? 0 : Math.min(1, Math.max(0, ((cam.zoom || 0) - (view.towerMinZoom ?? TOWER_MINZ)) / 0.5));
+		towerGrow = view.towers === false ? 0 : Math.min(1, Math.max(0, ((cam.zoom || 0) - (view.towerMinZoom ?? TOWER_MINZ)) / 1.0));   // 0〜0.5＝鉄塔が背を伸ばす（0.5 z）・0.5〜1＝電線が現れる（次の 0.5 z・Kenji 2026-12-26「電線は16.5~17ぐらいから」）
 		elevScaleEff = elev.scale * pf;
 		// 透明な床・宇宙（B5＝background 層の無い MapLibre の地図）は WebGPU では白に畳む＝canvas は alphaMode:"opaque"（上の 2026-08-03 の裁定）で α を合成に使わない
 		const solid = (c: number[] | null | undefined) => (c && c[3] < 1 ? [c[0] * c[3] + (1 - c[3]), c[1] * c[3] + (1 - c[3]), c[2] * c[3] + (1 - c[3]), 1] : c);

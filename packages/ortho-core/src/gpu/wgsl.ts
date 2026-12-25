@@ -94,7 +94,7 @@ struct Frame {
 	originPt: vec3f,   // lonlatTo3D(origin)
 	camZ: f32,         // 木の濃さ 0〜1（originPt の後ろの空き＝packFrame の f[43]・名前は前の「視点の z」のまま）。0＝木を描かない・1 未満＝網点で抜いてフェード（z18・傾き 0・切り替えは renderer.ts が決める）
 	eye: vec3f,        // カメラ位置（単位球ワールド）
-	pwr: f32,          // 鉄塔と電線の伸び 0〜1（eye の後ろの空き＝packFrame の f[47]・2026-12-25）。0＝描かない・z14.5〜15 で 0→1（建物と同じく背を伸ばす）
+	pwr: f32,          // 鉄塔と電線の進み 0〜1（eye の後ろの空き＝packFrame の f[47]・2026-12-25）。0＝描かない。前半 0〜0.5＝鉄塔が背を伸ばす（建物と同じ z16〜16.5）・後半 0.5〜1＝電線が現れる（z16.5〜17・Kenji 2026-12-26「電線は16.5~17ぐらいから」）
 	origin: vec2f,     // シーン原点 lon/lat (deg)
 	viewport: vec2f,   // canvas 幅高 (device px)
 	fogColor: vec3f,   // 霞む先の色（fill/line/bld=land基色・terrain=遠山ブルー）
@@ -1385,7 +1385,10 @@ struct BldOut {
 	var o: BldOut;
 	if (a_shade >= 4.0 && a_shade < 7.0 && F.camZ <= 0.0) { o.pos = vec4f(0.0, 0.0, -2.0, 1.0); return o; }   // 木の濃さ 0（z18 未満・傾き 0・切り）＝手前で捨てる（標高も引かない）
 	let pw = a_shade >= 7.0 && a_shade < 8.0;   // 鉄塔（7〜7.5）と電線（7.5〜8）＝towershape.ts。平らにせず、真上でも立てる・F.pwr で背を伸ばす
-	if (pw && F.pwr <= 0.0) { o.pos = vec4f(0.0, 0.0, -2.0, 1.0); return o; }
+	let pwW = a_shade >= 7.5 && a_shade < 8.0;   // 電線
+	let pwT = clamp(F.pwr * 2.0, 0.0, 1.0);   // 鉄塔の伸び（前半）
+	let pwWire = clamp(F.pwr * 2.0 - 1.0, 0.0, 1.0);   // 電線の出（後半）
+	if (pw && (F.pwr <= 0.0 || (pwW && pwWire <= 0.0))) { o.pos = vec4f(0.0, 0.0, -2.0, 1.0); return o; }
 	let rel = deltaToRel(a_pos.xy);
 	let dir = F.originPt + rel;
 	var base = 0.0;   // 基準点の標高で足元を揃える（案A＝描画メッシュ面）。軽い標高（ellP.z）は 1 標本＝if で分ける（select は両方を評価する）
@@ -1420,7 +1423,7 @@ struct BldOut {
 	let thr = abs(F.fineP.z) + ring * (300.0 / 6371000.0);
 	let kz = select(smoothstep(thr * 0.85, thr + 1e-12, a_pos.z), 1.0, stand || tree || pw);
 	let flatAll = abs(F.fineP.z) > 0.5 && !stand && !pw;   // 真上（renderer の BLD_FLAT_PITCH）＝全部平らな足形：下の頂点も屋根と同じ 2 m 浮かす＝高さ 2 m の壁を残さない（2026-12-24 z20 の画面の端で壁が倒れて見えた）
-	let zz = select(a_pos.z, a_pos.z * F.pwr, pw);
+	let zz = select(a_pos.z, a_pos.z * pwT, pw);
 	let h = base + (zz * kz + select(0.0, (1.0 - kz) * (2.0 / 6371000.0), a_pos.z > 0.0 || flatAll)) * (1.0 - sink) - sink * (4.0 / 6371000.0);   // 地形標高 + 建物高さ（平らな屋根は 2 m 浮かす＝地面との z-fight 避け）・沈める分（sink）は背を縮めて地面の 4 m 下へ
 	let relW = rel + h * liftDir(F.origin + a_pos.xy, dir);   // 楕円体＝測地法線
 	// 壁の頂点は shade に辺の印（buildings.ts の WALL_EDGE＋u×2＋v×20）＝読み解いて陰影は壁の 0.76・辺の座標は画素へ
@@ -1462,7 +1465,7 @@ struct BldOut {
 		var gap = 0.0;
 		if (qn.w > 0.0) { gap = max(gap, length((qn.xy / qn.w - p.xy / p.w) * F.viewport)); }
 		if (qu.w > 0.0) { gap = max(gap, length((qu.xy / qu.w - p.xy / p.w) * F.viewport)); }
-		o.eg.z = smoothstep(WIRE_GAP_LO, WIRE_GAP_HI, gap * 0.5 / max(F.params.w, 1e-3));   // viewport＝装置の画素の半分の単位（NDC 2 で全幅）→ CSS px
+		o.eg.z = smoothstep(WIRE_GAP_LO, WIRE_GAP_HI, gap * 0.5 / max(F.params.w, 1e-3)) * pwWire;   // 現れる間（pwWire＜1）は遠くの電線と同じく薄い灰から網点で出す   // viewport＝装置の画素の半分の単位（NDC 2 で全幅）→ CSS px
 	}
 	p.z = logDepthZ(p.w);
 	o.pos = p;
