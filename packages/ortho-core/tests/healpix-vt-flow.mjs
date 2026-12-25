@@ -534,5 +534,23 @@ const noOverlap = ts => ts.every((a, i) => ts.every((b, j) => i >= j || !hpxOver
 	const a = await run(Infinity), b = await run(5);
 	ok(a.rng === 0 && b.rng > 0 && b.b > 0 && b.b < a.b, `段飛ばしの束の東京 z18・75°：建物を取る N12 ${a.b} 枚 → 円（5 倍）の中 ${b.b} 枚・描き手への円 ${b.rng.toFixed(4)}°`);
 }
+// ── 引いた地球用の N0・N2 を足した基図の束（minOrder 0・段飛ばし）でも、門（minZoom）の内側で選ぶ段は足す前と同じ（2026-12-25） ──
+{
+	const run = async minOrder => {
+		const src0 = fakeSource({ minOrder, maxOrder: 12 }); src0.openAll();
+		const src = { ...src0, index: async () => ({ ...(await src0.index()), levels: { step: 2, zoomOffset: 1 } }) };
+		const flow = createHpxVtFlow({ source: src, concurrency: 1e6, mergeWait: 5, minZoom: 5.5, roadsInView: true, zShift: 1.5, farPx: 560, onScene: () => {} });
+		const orders = [];
+		for (const [zoom, pitch] of [[5.6, 0], [5.6, 70], [6.4, 75], [8.2, 70]]) {
+			const cam = { center: TOKYO, zoom, pitch: pitch * Math.PI / 180, bearing: 0 };
+			flow.update(cam, 1920, 1080); await sleep(5); flow.update(cam, 1920, 1080); await until(() => flow.stats().pending === 0, 4000);
+		}
+		for (const l of src0.log) orders.push(l.order);
+		flow.destroy();
+		return orders.sort((a, b) => a - b).join(",");
+	};
+	const a = await run(4), b = await run(0);
+	ok(a === b && !/(^|,)[0-3](,|$)/.test(b), `minOrder 0 の束でも門の内側は同じ段（N${[...new Set(b.split(","))].join("・N")}）`);
+}
 if (fails) { console.error(`${fails} failed`); process.exit(1); }
 console.log("all passed");
