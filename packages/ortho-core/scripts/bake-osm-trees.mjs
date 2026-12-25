@@ -8,8 +8,9 @@
 //   osmium export box.osm.pbf -f geojsonseq -o trees.geojsonl
 //   HPX_AUTHALIC=1 node packages/ortho-core/scripts/bake-osm-trees.mjs --in=trees.geojsonl --out=bake-out/hpx/osm-trees --order=12 [--row-step=8] [--box=W,S,E,N] [--ground-dem=<標高の束の置き場（index.json＋face{f}.pmtiles）>]
 //   HPX_AUTHALIC=1 node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs --in=bake-out/hpx/osm-trees --out=bake-out/hpx/osm-trees-pm --name="OSM trees"
-// 層 trees の地物：同じ (kind, h, d, ground) の木を 1 つの MultiPoint にまとめる。kind＝0 針葉樹（leaf_type=needleleaved）・1 広葉樹（それ以外）、h＝樹高 m（height の数・無ければ 0）、
-// d＝樹冠の直径 m、ground＝足元の標高 m（--ground-dem の段 9・0.5 m 刻み＝建物と同じ・Kenji 2026-12-25「groundは必要です」）。
+// 層 trees の地物：同じ (kind, h, d) の木を 1 つの MultiPoint にまとめる。kind＝0 針葉樹（leaf_type=needleleaved）・1 広葉樹（それ以外）、h＝樹高 m（height の数・無ければ 0）、
+// d＝樹冠の直径 m、ground＝足元の標高 m を点の順にカンマでつないだ文字列（--ground-dem の段 9・0.5 m 刻み＝建物と同じ・Kenji 2026-12-25「groundは必要です」）。
+//   ground を地物をまとめる鍵に入れると地物が細かく割れ、解いたタイルが 1 本 7.8 → 20.9 B に増えた → 木ごとの値の列にした（Kenji「やりましょう」）。点は升の中で北から帯ごとに並べる。
 // 並木（tree_row）は線に沿って --row-step m ごと（既定 8 m）に 1 本。段は基図の最も細かい段と同じ（--order・既定 12）だけ。
 // 許諾：© OpenStreetMap contributors（ODbL）。
 import fs from "node:fs";
@@ -25,7 +26,7 @@ const IN = opt("in"), OUT = opt("out", "bake-out/hpx/osm-trees"), ORDER = +opt("
 const BOX = opt("box")?.split(",").map(Number) ?? null, GD = opt("ground-dem");
 if (!IN) { console.error("--in=<GeoJSONSeq> が要る"); process.exit(1); }
 
-const tiles = new Map();   // npix → Map<"kind/h", number[]>（タイルの枠の x, y）
+const tiles = new Map();   // npix → Map<"kind/h/d", [x, y, ground][]>（タイルの枠の x, y・足元の標高 m か null）
 const n = 2 ** ORDER, st = { nodes: 0, rows: 0, rowTrees: 0, out: 0 };
 const pend = [];   // [経度, 緯度, kind, h, d]（足元の標高を引いてから升へ）
 function put(lon, lat, kind, h, d = 0) {
@@ -36,8 +37,8 @@ function bin(lon, lat, kind, h, d, g) {
 	const f = lonLatToXYF(lon, lat), ix = Math.min(n - 1, Math.floor(f.x * n)), iy = Math.min(n - 1, Math.floor(f.y * n)), npix = nestOf(ORDER, f.face, ix, iy);
 	const x = Math.min(E - 1, Math.round((f.x * n - ix) * E)), y = Math.min(E - 1, Math.round((f.y * n - iy) * E));
 	let t = tiles.get(npix); if (!t) tiles.set(npix, t = new Map());
-	const key = `${kind}/${h}/${d}/${g}`; let a = t.get(key); if (!a) t.set(key, a = []);
-	a.push(x, y);
+	const key = `${kind}/${h}/${d}`; let a = t.get(key); if (!a) t.set(key, a = []);
+	a.push([x, y, g]);
 }
 const kindOf = p => p.leaf_type === "needleleaved" ? 0 : 1;
 // 樹冠の直径（diameter_crown・m・0.5 m 刻み・無ければ 0＝高さからの形）
@@ -77,11 +78,11 @@ fs.mkdirSync(OUT, { recursive: true });
 const list = [];
 let bytes = 0, maxB = 0, trees = 0;
 for (const [npix, groups] of [...tiles].sort((a, b) => a[0] - b[0])) {
-	const features = [...groups].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([key, xy]) => {
-		const [ks, hs, ds, gs] = key.split("/"), kind = +ks, h = +hs, d = +ds, g = gs === "null" ? null : +gs, pts = [];
-		for (let i = 0; i < xy.length; i += 2) pts.push([xy[i], xy[i + 1]]);
-		trees += pts.length;
-		return { type: "point", parts: [pts], props: { kind, h, ...(d ? { d } : {}), ...(g != null ? { ground: g } : {}) } };
+	const features = [...groups].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([key, P]) => {
+		const [kind, h, d] = key.split("/").map(Number), hasG = P.some(p => p[2] != null);
+		P.sort((a, b) => (a[1] >> 6) - (b[1] >> 6) || a[0] - b[0]);   // 64 単位の帯ごとに西から＝隣の木が近い（点の差分も足元の標高も小さい）
+		trees += P.length;
+		return { type: "point", parts: [P.map(p => [p[0], p[1]])], props: { kind, h, ...(d ? { d } : {}), ...(hasG ? { ground: P.map(p => p[2] ?? "").join(",") } : {}) } };
 	});
 	const buf = encodeHpxVt([{ name: "trees", extent: E, features }]), rel = hpxPath(ORDER, npix, "mvt"), f = path.join(OUT, rel);
 	fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, buf);
