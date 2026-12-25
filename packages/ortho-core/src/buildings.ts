@@ -14,7 +14,7 @@ import { TREE_LAYER, TREE_ATTRS, TREE_STRIDE } from "./trees.ts";
 /** 木の横の伸び（1＝高さからの形のまま）→ 8 B の上 6 bit（伸び×32・1〜63）。expandTrees・treeExpandWgsl は 0 を 32 と読む＝前の束も同じ形 */
 const treeWidthQ = (w: number): number => Math.min(63, Math.max(1, Math.round((Number.isFinite(w) && w > 0 ? w : 1) * 32)));
 import { TREE_TPL, TREE_SH, treeShade, TREE_H_STEP, TREE_WORDS } from "./treeshape.ts";
-import { TOWER_TPL, TOWER_NRM, towerType, towerShade, towerBright, wireShade, wirePoints, earthPoints, WIRE_SAG, WIRE_SEG } from "./towershape.ts";
+import { TOWER_TPL, TOWER_NRM, towerType, towerShade, towerBright, wireShade, wirePoints, earthPoints, WIRE_SAG, WIRE_SEG, POWER_TW, POWER_SW, packTowerWord } from "./towershape.ts";
 /** 鉄塔と径間の層（日本だけの束 japan-infra の層 power・kind＝tower／span・2026-12-25）。2D の線（kind＝line）と同じ層 */
 export const POWER_LAYER = "power";
 
@@ -224,7 +224,9 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 	}
 	// 鉄塔と電線（towershape.ts・2026-12-25）：鉄塔＝型を高さで伸ばし腕の向きで回して焼いた地面に立てる三角形・電線＝径間の両端の腕の先を放物線で結ぶ 16 分割の帯
 	//   （2 つの頂点は同じ位置・シェーダが画面の画素で幅を広げる）。足元＝焼いた gnd（無ければ標高の束から）
-	if (power3d) {
+	// タイルの中の座標の時（WebGPU の ctl）は三角形にせず 1 基 12 B・1 径間 8 B に詰め、GPU が広げる（下の packPower・towershape.ts の powerExpandWgsl・2026-12-25 Kenji「GPU使うべき」）。
+	//   それ以外（経緯度の差の経路・16 bit に載らないタイル）は前の通りここで三角形へ
+	const powerCpu = (): void => {
 		src = powerL!; pjF = proj ? proj.toLonLat(powerL!.extent, 0, 0) : null;
 		const my = 111320, mx = my * Math.cos(oy * Math.PI / 180), ez = EXAG / EARTH_M();
 		const m00 = local ? J00 : mx, m01 = local ? J01 : 0, m10 = local ? J10 : 0, m11 = local ? J11 : my, det = m00 * m11 - m01 * m10;
@@ -272,14 +274,20 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 			}
 		}
 		gnd = 0;
-	}
+	};
+	if (power3d && !local) powerCpu();
 	const fits = !local || (tileLocalFits2(pos, nV, 3) && tileLocalFits2(anchor, nV, 2));
 	let treesOut: BuildingsGeom["trees"] = null;
 	if (treeFs.length) {
 		if (fits) treesOut = packTrees(treeFs, J00, J01, J10, J11, EXAG / EARTH_M(), treeL!.extent);
 		else { src = treeL!; gnd = 0; for (const f of treeFs) treeFeature(f); }   // はみ出すタイル＝前の通り三角形へ（下で経緯度の差へ直す）
 	}
-	if (!nV && !treesOut) return null;
+	let powerOut: BuildingsGeom["power"] = null;
+	if (power3d && local) {
+		if (fits) powerOut = packPower(powerL!, J00, J01, J10, J11, EXAG / EARTH_M());
+		else powerCpu();   // はみ出すタイル＝前の通り三角形へ（下で経緯度の差へ直す）
+	}
+	if (!nV && !treesOut && !powerOut) return null;
 	if (local && !fits) {   // タイルの外へ大きくはみ出す棟＝16 bit に載らない＝このタイルは経緯度の差のまま（本来の写しで）
 		const ex = proj!.toLonLat(4096, ox, oy), t = new Float64Array(2);
 		for (let i = 0; i < nV; i++) { ex(pos[i * 3] * 4096, (1 - pos[i * 3 + 1]) * 4096, t, 0); pos[i * 3] = t[0]; pos[i * 3 + 1] = t[1]; ex(anchor[i * 2] * 4096, (1 - anchor[i * 2 + 1]) * 4096, t, 0); anchor[i * 2] = t[0]; anchor[i * 2 + 1] = t[1]; }
@@ -288,7 +296,7 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 	return finish(local ? ctl : null);
 	function finish(ctlOut: Float32Array | null): BuildingsGeom {
 	const bz = base as Float32Array | null;   // 閉じた関数の中で作る＝TS には見えない
-	const c = ctlOut ? { ctl: ctlOut, ...(treesOut ? { trees: treesOut } : {}) } : {};
+	const c = ctlOut ? { ctl: ctlOut, ...(treesOut ? { trees: treesOut } : {}), ...(powerOut ? { power: powerOut } : {}) } : {};
 	if (bz) return { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2), base: bz.slice(0, nV), ...c };   // 焼いた地面（groundKey）がある
 	if (nV === cap) return { pos, shade, anchor, ...c };   // ちょうどの大きさで確保した時（メッシュだけの層）は写さない
 	return { pos: pos.slice(0, nV * 3), shade: shade.slice(0, nV), anchor: anchor.slice(0, nV * 2), ...c };
@@ -320,6 +328,37 @@ function packTrees(fs: readonly DecodedFeature[], J00: number, J01: number, J10:
 	const det = J00 * J11 - J01 * J10;
 	return { w, nCon, j: new Float32Array([J11 / det, -J01 / det, -J10 / det, J00 / det, ez]) };
 }
+/** 鉄塔と径間を詰める（towershape.ts の POWER_TW・POWER_SW）：描く鉄塔が先の nT 基、続けて径間の端だけに使う隣のタイルの鉄塔（径間の ha/aza/ta/ga・power-span.ts が書き足した値）。
+ *  径間の端は同じタイルの鉄塔と座標が同じ（同じ格子に丸めた点）なら、その番号。j＝[(東 m, 北 m) → タイルの中の座標の差 の 2×2, m → 高さの単位] */
+function packPower(L: { extent: number; features: readonly DecodedFeature[] }, J00: number, J01: number, J10: number, J11: number, ez: number): NonNullable<BuildingsGeom["power"]> {
+	const ext = L.extent || 4096, num = (v: unknown): number => { const x = +(v as number); return Number.isFinite(x) ? x : NaN; };
+	const gOf = (v: unknown): number => { const g = num(v); return Number.isFinite(g) ? g + HAB_BIAS : 0; };
+	const T: number[][] = [], key = new Map<string, number>(), ghost: number[][] = [], spans: number[] = [];
+	for (const f of L.features) {
+		const c = f.geom?.coords, P = f.props; if (!c || P.kind !== "tower") continue;
+		const H = num(P.h); if (!(H > 0)) continue;
+		key.set(c[0] + "," + c[1], T.length);
+		T.push([quantTileLocal(c[0] / ext, 1 - c[1] / ext), H, towerType(num(P.t)), num(P.az) || 0, gOf(P.gnd)]);
+	}
+	for (const f of L.features) {
+		const c = f.geom?.coords, P = f.props; if (!c || P.kind !== "span" || c.length < 4) continue;
+		const end = (x: number, y: number, h: unknown, az: unknown, t: unknown, g: unknown): number => {
+			const k = key.get(x + "," + y); if (k != null) return k;
+			const H = num(h); if (!(H > 0)) return -1;
+			ghost.push([quantTileLocal(x / ext, 1 - y / ext), H, towerType(num(t)), num(az) || 0, gOf(g)]);
+			return -2 - (ghost.length - 1);
+		};
+		const a = end(c[0], c[1], P.ha, P.aza, P.ta, P.ga), b = end(c[c.length - 2], c[c.length - 1], P.hb, P.azb, P.tb, P.gb);
+		if (a === -1 || b === -1) continue;
+		spans.push(a, b, Math.max(1, Math.round(num(P.n) || 3)));
+	}
+	const nT = T.length, all = [...T, ...ghost], w = new Uint32Array(all.length * POWER_TW), wf = new Float32Array(w.buffer);
+	all.forEach((o, i) => packTowerWord(w, wf, i, o[0], o[1], o[2], o[3], o[4]));
+	const ix = (k: number): number => k >= 0 ? k : nT + (-2 - k), nS = spans.length / 3, s = new Uint32Array(nS * POWER_SW);
+	for (let i = 0; i < nS; i++) { s[i * POWER_SW] = (ix(spans[i * 3]) | (ix(spans[i * 3 + 1]) << 16)) >>> 0; s[i * POWER_SW + 1] = spans[i * 3 + 2]; }
+	const det = J00 * J11 - J01 * J10;
+	return { w, s, nT, j: new Float32Array([J11 / det, -J01 / det, -J10 / det, J00 / det, ez]) };
+}
 function tileLocalFits2(a: Float32Array, n: number, k: number): boolean { for (let i = 0; i < n; i++) { const u = a[i * k], w = a[i * k + 1]; if (!(u >= -1 && u < 2.9999) || !(w >= -1 && w < 2.9999)) return false; } return true; }
 
 /** 高い建物とみなす高さ（m・2026-12-18 Kenji「それも高い建物のみ」＝道を描かない奥では高い建物だけ） */
@@ -341,7 +380,7 @@ export function tallFirst(g: BuildingsGeom): BuildingsGeom {
 	for (const pass of [true, false]) for (const [i, j, t] of runs) if (t === pass) {
 		pos.set(P.subarray(i * 3, j * 3), o * 3); shade.set(g.shade.subarray(i, j), o); anchor.set(A.subarray(i * 2, j * 2), o * 2); if (base) base.set(g.base!.subarray(i, j), o); o += j - i;
 	}
-	const c = g.ctl ? { ctl: g.ctl, ...(g.trees ? { trees: g.trees } : {}) } : {};
+	const c = g.ctl ? { ctl: g.ctl, ...(g.trees ? { trees: g.trees } : {}), ...(g.power ? { power: g.power } : {}) } : {};
 	return base ? { pos, shade, anchor, base, tallN: tallV, ...c } : { pos, shade, anchor, tallN: tallV, ...c };
 }
 

@@ -84,7 +84,8 @@ import type { SceneFxGPU, SceneFxOptions, SceneFxFrame } from "./scenefx.ts";
 import type { PostFrameOptions, PostGPU } from "./postfx.ts";
 import type { GintFrame, GintDepthCtx, GintClipInfo } from "./gint.ts";
 import { BODY_A_M, BODY_CIRC_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
-import { treeExpandWgsl, TREE_WORDS } from "../treeshape.ts";   // 森の木を GPU で開く計算
+import { treeExpandWgsl, TREE_WORDS } from "../treeshape.ts";
+import { powerExpandWgsl, towerTplData, POWER_SW } from "../towershape.ts";   // 鉄塔と電線を GPU で広げる計算   // 森の木を GPU で開く計算
 
 /** createRendererGPU の起動の旗（renderworker が渡す） */
 const TREE_MINZ = 18;   // 木の出る視点の z（Kenji 2026-12-24「負担の少ない z>18 ぐらい」）
@@ -345,7 +346,7 @@ interface MDLayer { kind: "fill" | "line"; li: number; /** 頂点がタイルの
 interface MDBldRun { counts: Int32Array; firsts: Int32Array; orgOff: number; /** 頂点がタイルの中の座標（bldQ） */ q: boolean }
 interface MDScene { layers: MDLayer[]; bld: MDBldRun[] | null; orgBuf: GPUBuffer }
 interface MDPool { buf: GPUBuffer | null; bytes: number }
-interface MDUpload { fill?: { base: number; buf: ArrayBuffer } | null; bldQ?: { base: number; buf: ArrayBuffer } | null; treeX?: { base: number; w: ArrayBuffer; nCon: number; nv: number; j: number[] } | null; fillQ?: { base: number; buf: ArrayBuffer } | null; lineQ?: { base: number; arr: Uint32Array } | null; ctl?: { base: number; arr: Float32Array } | null; bld?: { base: number; arr: Float32Array } | null; idx?: { base: number; arr: Uint32Array } | null; line?: { base: number; arr: Uint32Array } | null; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分） */ lineH?: Float32Array | null; rows?: PtRow[] }   // rows＝paint 表の (b) 類の行（scene worker の ptGlobal）
+interface MDUpload { fill?: { base: number; buf: ArrayBuffer } | null; bldQ?: { base: number; buf: ArrayBuffer } | null; treeX?: { base: number; w: ArrayBuffer; nCon: number; nv: number; j: number[] } | null; powerX?: { base: number; w: ArrayBuffer; s: ArrayBuffer; nT: number; nv: number; j: number[] } | null; fillQ?: { base: number; buf: ArrayBuffer } | null; lineQ?: { base: number; arr: Uint32Array } | null; ctl?: { base: number; arr: Float32Array } | null; bld?: { base: number; arr: Float32Array } | null; idx?: { base: number; arr: Uint32Array } | null; line?: { base: number; arr: Uint32Array } | null; /** 線分ごとの焼いた高さ（line と同じ並び・2 値/線分） */ lineH?: Float32Array | null; rows?: PtRow[] }   // rows＝paint 表の (b) 類の行（scene worker の ptGlobal）
 interface MDSceneMsg { slot: string; origin: number[]; layers: { kind: "fill" | "line"; li: number; q?: 1; counts: Int32Array; bbs?: Float32Array; offsets?: Int32Array; firsts?: Int32Array; origins: Float32Array; pat?: string; cj?: number; dash?: number[]; fx?: number[]; pz?: PaintZoom; pt?: number; lt?: LineTex }[]; bld: { counts: Int32Array; firsts: Int32Array; origins: Float32Array; q?: 1 }[] | null }
 interface MDPipes { bldQ: GPURenderPipeline; bldQPre: GPURenderPipeline; fillOff: GPURenderPipeline; fillTest: GPURenderPipeline; lineOff: GPURenderPipeline; lineTest: GPURenderPipeline; fillQOff: GPURenderPipeline; fillQTest: GPURenderPipeline; lineQOff: GPURenderPipeline; lineQTest: GPURenderPipeline; bld: GPURenderPipeline; bldPre: GPURenderPipeline }
 type DrawSrc = SceneDraw[] | MDScene;
@@ -3304,6 +3305,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		if (u.bld && md!.bldV.buf) device.queue.writeBuffer(md!.bldV.buf, u.bld.base * 24, u.bld.arr);
 		if (u.bldQ && md!.bldQ.buf) device.queue.writeBuffer(md!.bldQ.buf, u.bldQ.base * 20, u.bldQ.buf);
 		if (u.treeX && md!.bldQ.buf) treeExpand(u.treeX, md!.bldQ);
+		if (u.powerX && md!.bldQ.buf) powerExpand(u.powerX, md!.bldQ);
 		if (u.fillQ && md!.fillQ.buf) device.queue.writeBuffer(md!.fillQ.buf, u.fillQ.base * 8, u.fillQ.buf);
 		if (u.lineQ && md!.lineQ.buf) device.queue.writeBuffer(md!.lineQ.buf, u.lineQ.base * 24, u.lineQ.arr);
 		if (u.lineQ && md!.lineHQ.buf) device.queue.writeBuffer(md!.lineHQ.buf, u.lineQ.base * 8, u.lineH && u.lineH.length === u.lineQ.arr.length / 3 ? u.lineH : new Float32Array(u.lineQ.arr.length / 3));
@@ -3328,6 +3330,26 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		enc.copyBufferToBuffer(sb, 0, pool.buf, t.base * 20, ob);
 		device.queue.submit([enc.finish()]);
 		ub.destroy(); wb.destroy(); sb.destroy();   // submit 済み＝GPU 側は完了まで生きる
+	}
+	// 鉄塔と電線（towershape.ts・2026-12-25 Kenji「GPU使うべき」）：1 基 12 B・1 径間 8 B を受け取り、木と同じく建物の頂点プールの中へ GPU で 1 回だけ広げる。型の三角形は 1 回だけ GPU に置く
+	let powerPipe: GPUComputePipeline | null = null, powerTpl: GPUBuffer | null = null;
+	function powerExpand(t: { base: number; w: ArrayBuffer; s: ArrayBuffer; nT: number; nv: number; j: number[] }, pool: MDPool): void {
+		const lim = device.limits.maxStorageBufferBindingSize, end = (t.base + t.nv) * 20, ob = t.nv * 20;
+		if (!t.nv || !pool.buf || end > pool.bytes || ob > lim) { if (t.nv) console.warn(`[gpu] power not expanded: ${ob >> 20}MB`); return; }
+		powerPipe ??= device.createComputePipeline({ label: "powerExpand", layout: "auto", compute: { module: device.createShaderModule({ label: "powerExpand", code: powerExpandWgsl() }), entryPoint: "cs" } });
+		if (!powerTpl) { const d = towerTplData(); powerTpl = device.createBuffer({ label: "towerTpl", size: d.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(powerTpl, 0, d); }
+		const prm = new ArrayBuffer(48), pu = new Uint32Array(prm), pf = new Float32Array(prm);
+		pu[0] = t.nT; pu[1] = Math.floor(t.s.byteLength / (4 * POWER_SW)); pu[2] = t.nv; pf.set(t.j.slice(0, 4), 4); pf[8] = t.j[4];
+		const ub = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+		const wb = device.createBuffer({ size: Math.max(16, t.w.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }), sw = device.createBuffer({ size: Math.max(16, t.s.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+		device.queue.writeBuffer(ub, 0, prm); device.queue.writeBuffer(wb, 0, t.w); if (t.s.byteLength) device.queue.writeBuffer(sw, 0, t.s);
+		const sb = device.createBuffer({ size: ob, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+		const bg = device.createBindGroup({ layout: powerPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: wb } }, { binding: 2, resource: { buffer: sw } }, { binding: 3, resource: { buffer: powerTpl } }, { binding: 4, resource: { buffer: sb } }] });
+		const enc = device.createCommandEncoder(), cp = enc.beginComputePass(), ng = Math.ceil(t.nv / 64);
+		cp.setPipeline(powerPipe); cp.setBindGroup(0, bg); cp.dispatchWorkgroups(Math.min(ng, 65535), Math.ceil(ng / 65535)); cp.end();
+		enc.copyBufferToBuffer(sb, 0, pool.buf, t.base * 20, ob);
+		device.queue.submit([enc.finish()]);
+		ub.destroy(); wb.destroy(); sw.destroy(); sb.destroy();
 	}
 	function mdScene(m: MDSceneMsg): void {   // draw list 差し替え＝GPU 転送は origins（8B×draw 数）だけ。layers は li 昇順＝painter 順
 		if (!scenes[m.slot]) return;

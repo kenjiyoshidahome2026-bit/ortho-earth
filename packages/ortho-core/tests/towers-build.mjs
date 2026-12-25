@@ -9,6 +9,7 @@ import { hpxTileCtl } from "../src/build.ts";
 import { HAB_BIAS } from "../src/scene.ts";
 import { worldRadiusM } from "../src/camera.ts";
 import { BUILDING_WGSL } from "../src/gpu/wgsl.ts";
+import { expandPower, powerExpandWgsl, towerTplData, powerVertCount, POWER_TW, POWER_SW, TOWER_MAXV, SPAN_V } from "../src/towershape.ts";
 import { towerVertCount, wirePoints, earthPoints, WIRE_SEG, towerTypeOf, towerHeightOf, wireShade, TOWER_TPL } from "../src/towershape.ts";
 
 let fails = 0;
@@ -48,9 +49,21 @@ if (g) {
 	const mid = nTower + (WIRE_SEG / 2 - 1) * 6 + 1, zMid = g.pos[mid * 3 + 2] * R, L = Math.hypot((B[0] - A[0]) * k, (B[1] - A[1]) * 110950);
 	ok(Math.abs(zMid - (w0[1] * H + (wirePoints(t, 6)[0][1] * H - 10 - w0[1] * H) / 2 - 0.035 * L)) < 1, `中ほどは垂れる（${zMid.toFixed(1)} m・径間 ${L.toFixed(0)} m の 3.5%）`);
 }
-// タイルの中の座標（ctl）でも同じ数
+// タイルの中の座標（ctl・WebGPU）：三角形にせず詰める（鉄塔 12 B・径間 8 B）＝GPU が広げる。CPU で広げた物（expandPower＝GPU と同じ式）は前の三角形と同じ数・同じ高さ・同じ陰影
 const gq = buildBuildings({ layers: layers(), z: 15, x: 0, y: 0, proj, ctl: hpxTileCtl(proj, o) }, o, schema);
-ok(gq && gq.shade.length === g?.shade.length && gq.ctl, `ctl でも同じ頂点の数（${gq?.shade.length}）`);
+ok(gq && gq.power && gq.shade.length === 0 && gq.power.nT === (withTower ? 1 : 0) && gq.power.s.length === POWER_SW && gq.power.w.length === POWER_TW * 2, `ctl：詰めた鉄塔 ${gq?.power?.nT} 基（隣の端 ${gq ? gq.power.w.length / POWER_TW - gq.power.nT : 0}）・径間 ${gq?.power ? gq.power.s.length / POWER_SW : 0} 本・頂点 0`);
+const ge = gq && expandPower(gq);
+ok(ge && ge.shade.length === g?.shade.length && !ge.power, `CPU で広げると前と同じ頂点の数（${ge?.shade.length}）`);
+if (ge && g) {
+	const R = worldRadiusM(); let dz = 0, ds = 0;
+	for (let i = 0; i < g.shade.length; i++) { dz = Math.max(dz, Math.abs(ge.pos[i * 3 + 2] - g.pos[i * 3 + 2]) * R); ds = Math.max(ds, Math.abs(ge.shade[i] - g.shade[i])); }
+	ok(dz < 0.3 && ds < 0.01, `高さ（最大の差 ${dz.toFixed(3)} m）と陰影（${ds.toFixed(4)}）が前と同じ`);
+	ok(ge.base && Array.from(ge.base).every(b => Math.abs(b - (gnd + HAB_BIAS)) < 0.01), "足元も同じ");
+}
+const W = powerExpandWgsl();
+ok(/@compute @workgroup_size\(64\) fn cs/.test(W) && !/NaN|undefined/.test(W) && W.includes(`${TOWER_MAXV}u`), `GPU の計算の文（${W.length} 字・型の頂点 ${TOWER_MAXV}・径間 ${SPAN_V} 頂点）`);
+ok(towerTplData().length === 4 * TOWER_MAXV * 8, "型の三角形のバッファ（4 型 × 頂点 × 8）");
+ok(powerVertCount(2, 3) === 2 * TOWER_MAXV + 3 * SPAN_V, "GPU で広げる頂点の数");
 // 前の束（鉄塔に h が無い・径間が無い）は立てない
 const old = encodeHpxVt([{ name: POWER_LAYER, extent: 4096, features: [{ type: "point", parts: tg.parts, props: { kind: "tower", height: 60 } }, { type: "line", parts: sg.parts, props: { kind: "line", voltage: 500 } }] }]);
 ok(buildBuildings({ layers: hpxToTileFrame(decodeMVT(old)), z: 15, x: 0, y: 0, proj: hpxTileProj({ order: 12, npix: tg.npix }) }, healpixGrid.origin({ order: 12, npix: tg.npix }), schema) === null, "前の束（3D の属性なし）は何も立てない");
