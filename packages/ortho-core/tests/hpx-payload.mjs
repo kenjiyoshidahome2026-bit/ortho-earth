@@ -105,4 +105,12 @@ const tri = (pos, idx) => { let a = 0; for (let i = 0; i < idx.length; i += 3) {
 	const pj = hpxTileProj({ order: 12, npix: home });
 	ok(Math.abs(pj.sideM - 1591.7) < 1 && Math.abs(pj.zEq - 14.62) < 0.01 && pj.key === `h12/${home}`, `N12 の辺 ${pj.sideM.toFixed(1)} m・メルカトルの z ${pj.zEq.toFixed(2)} 相当`);
 }
+// (6) 円の層（鉄塔の点・2026-12-25）＝長さ 0 の線の丸点として線の op になる（EqualTiles の組み立ては円を描かなかった）
+{
+	const mvt = encodeHpxVt([{ name: "power", features: [{ type: "point", parts: [[[100, 200], [300, 400]]], props: { kind: "tower" } }] }]);
+	const st = { layers: [{ id: "tower", type: "circle", "source-layer": "power", paint: { "circle-color": "#ff0000", "circle-radius": 3 } }] };
+	const p = buildHpxTilePayload(hpxToTileFrame(decodeMVT(mvt)), { order: ORDER, npix: home }, st);
+	const op = p.dl.ops.find(o => o.id === "tower");
+	ok(op && op.kind === "line" && st.layers[0].type === "circle", `円の層は線の op（丸点）になる・元の style は変えない（${op?.kind}）`);
+}
 console.log(fails ? `${fails} failed` : "all passed"); process.exit(fails ? 1 : 0);

@@ -439,6 +439,34 @@ export function buildTileDrawList(tile: BuildTile, style: Style, origin: readonl
 	const B = bufDepth++ === 0 ? (sharedBufs ??= newBufs()) : newBufs();
 	try { return buildTileDrawList1(tile, style, origin, pale, B); } finally { bufDepth--; }
 }
+// 円の層（type "circle"）＝点ごとに長さ 0 の線（丸い端の丸点・半径＝線幅の半分）にして線の層で描く（2026-12-25・EqualTiles の鉄塔の点が描かれなかった）。
+//   globe の vtdraw-worker と同じ考え（あちらは縁も描く）。ここは塗りの丸点だけ・縁（circle-stroke）は描かない。点の層は "<層>@dots" に写す。
+//   呼ぶのは EqualTiles のタイル（buildHpxTilePayload）だけ：メルカトルの地図の円は globe が vtdraw へ回している＝ここで描くと二重になる
+const DOTS = "@dots", dotStyles = new WeakMap<Style, Style>();
+export function circleAsDots(tile: BuildTile, style: Style): { tile: BuildTile; style: Style } {
+	if (!style.layers.some(L => L.type === "circle")) return { tile, style };
+	let st = dotStyles.get(style);
+	if (!st) {
+		st = { ...style, layers: style.layers.map(L => L.type !== "circle" ? L : { ...L, type: "line", "source-layer": L["source-layer"] + DOTS,
+			layout: { ...L.layout, "line-cap": "round", "line-join": "round" },
+			paint: { "line-color": L.paint?.["circle-color"] ?? "#000000", "line-width": ["*", 2, L.paint?.["circle-radius"] ?? 5], "line-opacity": L.paint?.["circle-opacity"] ?? 1 } }) } as Style;
+		dotStyles.set(style, st);
+	}
+	const src = tile.layers as DecodedTile, add: Record<string, unknown> = {};
+	for (const L of style.layers) {
+		if (L.type !== "circle") continue;
+		const name = L["source-layer"] as string, from = src[name]; if (!from || add[name + DOTS]) continue;
+		const feats = [];
+		for (const f of from.features) {
+			if (f.type !== "Point" || !f.geom) continue;
+			const c = f.geom.coords, coords = new Float64Array(c.length * 2), ends: number[] = [];
+			for (let i = 0; i < c.length; i += 2) { coords[i * 2] = coords[i * 2 + 2] = c[i]; coords[i * 2 + 1] = coords[i * 2 + 3] = c[i + 1]; ends.push(i * 2 + 4); }
+			feats.push({ ...f, type: "LineString", geom: { coords, ends } });
+		}
+		add[name + DOTS] = { ...from, features: feats };
+	}
+	return { tile: { ...tile, layers: { ...src, ...add } as BuildTile["layers"] }, style: st };
+}
 interface FillPart { ll: Float32Array; tris: ArrayLike<number> }
 interface LineSegs { c: ArrayLike<number>; n: number; p1: Float32Array; p2: Float32Array; r: Uint32Array; k: Uint32Array; fl: Uint8Array; d: Float32Array; rs: number[]; re: number[]; pv?: Int32Array; nx?: Int32Array; pg?: Float32Array }
 // 線分の隣（S-P1-1）：同じ環で端点を共有する前・次の線分の添字（無ければ −1＝端）。閉じた環は一周つなぐ。
