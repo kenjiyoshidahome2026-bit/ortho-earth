@@ -1,0 +1,26 @@
+{
+ "omote-old": {
+  "url": "http://localhost:5298/unmap-equaltiles/?bldpatch=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub%2Ftmp%2Ftrees-ground%2Frepo%2Ftmp-measure%2Fbp-old%2F#18.5/35.6672/139.7090/60t/-30r",
+  "logs": []
+ },
+ "omote-new": {
+  "url": "http://localhost:5298/unmap-equaltiles/?bldpatch=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub%2Ftmp%2Ftrees-ground%2Frepo%2Ftmp-measure%2Fbp-new%2F#18.5/35.6672/139.7090/60t/-30r",
+  "logs": []
+ },
+ "tokyo-old": {
+  "url": "http://localhost:5298/unmap-equaltiles/?bldpatch=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub%2Ftmp%2Ftrees-ground%2Frepo%2Ftmp-measure%2Fbp-old%2F#18.50/35.67967/139.76517/58t/-110r",
+  "logs": []
+ },
+ "tokyo-new": {
+  "url": "http://localhost:5298/unmap-equaltiles/?bldpatch=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub%2Ftmp%2Ftrees-ground%2Frepo%2Ftmp-measure%2Fbp-new%2F#18.50/35.67967/139.76517/58t/-110r",
+  "logs": []
+ },
+ "akasaka-old": {
+  "url": "http://localhost:5298/unmap-equaltiles/?bldpatch=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub%2Ftmp%2Ftrees-ground%2Frepo%2Ftmp-measure%2Fbp-old%2F#18.5/35.6700/139.7380/60t/40r",
+  "logs": []
+ },
+ "akasaka-new": {
+  "url": "http://localhost:5298/unmap-equaltiles/?bldpatch=%2Funmap-equaltiles%2F%40fs%2FUsers%2Fkenji%2Fgis-hub%2Ftmp%2Ftrees-ground%2Frepo%2Ftmp-measure%2Fbp-new%2F#18.5/35.6700/139.7380/60t/40r",
+  "logs": []
+ }
+}
