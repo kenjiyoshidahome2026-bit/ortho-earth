@@ -42,8 +42,12 @@ function road(p) {
 	return { layer: "roads", min: ROAD_MIN[kind], props: o };
 }
 // 鉄道（RailCL）：vt_rtcode＝JR／JR以外／地下鉄／路面…・vt_railstate＝橋・高架／トンネル／地下／雪覆い…
+// 索道（vt_rtcode＝索道＝ロープウェイ・ゴンドラ・スキー場のリフト）は鉄道と分けて層 aerialways（kind＝aerialway）へ（2026-12-25・Kenji「V2 にあったロープウェイやスキー場のリフト」）。
+//   V2 は鉄道と同じ灰色の線で描いていた。基図（--gsi の既定の層）には入らない＝別の束（--only=aerialways）
+export const AERIALWAY_MIN = 8;
 function rail(p) {
 	const rt = String(p.vt_rtcode ?? ""), st = String(p.vt_railstate ?? "");
+	if (rt === "索道") return { layer: "aerialways", min: AERIALWAY_MIN, props: { kind: "aerialway" } };
 	const detail = /地下鉄/.test(rt) ? "subway" : /路面/.test(rt) ? "tram" : "rail";
 	const o = { kind: "rail", kind_detail: detail };
 	if (st === "橋・高架") o.is_bridge = true;

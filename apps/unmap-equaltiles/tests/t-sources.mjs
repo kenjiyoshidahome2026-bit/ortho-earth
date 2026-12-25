@@ -1,8 +1,9 @@
 // 置き場の決め方（?tiles=・?gel=）と目録の確かめ
-import { sourcesFrom, KAWAZU_BRIDGE, V3_BUILDINGS_LOD2_ATTRIBUTIONS, probeTiles, lod2Attribution, equalTilesTerrain, DEFAULT_TILES, DEFAULT_PLUS, DEFAULT_BUILDINGS, BUILDINGS_ON, DEFAULT_GSI, DEFAULT_GSI_BUILDINGS, DEFAULT_GSI_BUILDINGS_FULL, GSI_ON, DEFAULT_PLATEAU, PLATEAU_ON, DEFAULT_DEM, DEM_ATTRIBUTION } from "../sources.ts";
+import { sourcesFrom, DEFAULT_INFRA, INFRA_ON, KAWAZU_BRIDGE, V3_BUILDINGS_LOD2_ATTRIBUTIONS, probeTiles, lod2Attribution, equalTilesTerrain, DEFAULT_TILES, DEFAULT_PLUS, DEFAULT_BUILDINGS, BUILDINGS_ON, DEFAULT_GSI, DEFAULT_GSI_BUILDINGS, DEFAULT_GSI_BUILDINGS_FULL, GSI_ON, DEFAULT_PLATEAU, PLATEAU_ON, DEFAULT_DEM, DEM_ATTRIBUTION } from "../sources.ts";
 let fail = 0;
 const ok = (name, cond, note = "") => { if (!cond) fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${note ? "  " + note : ""}`); };
 const P = "https://www.ortho-earth.com/unmap-equaltiles/";
+ok("索道と送電線の束：既定（INFRA_ON）・?infra=1 で既定の置き場・?infra=0 で読まない・?infra= で差し替え", sourcesFrom(P).infra === (INFRA_ON ? DEFAULT_INFRA : null) && sourcesFrom(P + "?infra=1").infra === DEFAULT_INFRA && sourcesFrom(P + "?infra=0").infra === null && sourcesFrom(P + "?infra=https://example.org/i").infra === "https://example.org/i/" && DEFAULT_INFRA.endsWith("/japan-infra/"));
 ok("既定＝アプリのバケット（建物なしの基図）", sourcesFrom(P).tiles === DEFAULT_TILES && DEFAULT_TILES.endsWith("/osm-world-base-mlt/"));
 ok("?tiles=＝https の置き場（末尾の / を補う）", sourcesFrom(P + "?tiles=https://example.org/a/b").tiles === "https://example.org/a/b/");
 ok("?tiles=＝http は既定へ戻す", sourcesFrom(P + "?tiles=http://example.org/a/").tiles === DEFAULT_TILES);

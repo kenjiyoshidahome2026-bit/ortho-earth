@@ -7,7 +7,7 @@ let fail = 0;
 const ok = (name, cond, note = "") => { if (!cond) fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${note ? "  " + note : ""}`); };
 const st = equalTilesStyle(), ids = st.layers.map(L => L.id);
 ok("層の id は一意", new Set(ids).size === ids.length);
-ok("読む層は焼いた 6 つだけ（主の束 4・追加の束 2）・線の名前は本体の写し roads@base／water@base も可（2026-12-12）", st.layers.every(L => ["earth", "landuse", "water", "roads", "buildings", "places", "roads@base", "water@base", "roads2d"].includes(L["source-layer"])));
+ok("読む層は焼いた 6 つだけ（主の束 4・追加の束 2）・線の名前は本体の写し roads@base／water@base も可（2026-12-12）・日本だけの索道と送電線の束 aerialways／power（2026-12-25）", st.layers.every(L => ["earth", "landuse", "water", "roads", "buildings", "places", "roads@base", "water@base", "roads2d", "aerialways", "power"].includes(L["source-layer"])));
 ok("立体の道の下の線（roads2d）：地上の道の線の層ごとに、すぐ後ろに同じ絵の写し・視点の z16 から描かない・トンネルと名前には無い", st.layers.every((L, i) => {
 	const want = L.type === "line" && L["source-layer"] === "roads" && !L.id.endsWith("-tunnel"), N = st.layers[i + 1], has = N?.id === L.id + "-covered";
 	return want === has && (!has || (N["source-layer"] === "roads2d" && N.metadata["ortho:viewMaxzoom"] === ROAD_MESH_MINZOOM && N.paint === L.paint && N.filter === L.filter));
@@ -60,4 +60,9 @@ ok("段彩の不透明度は 0〜1", HYPSO > 0 && HYPSO <= 1);
 }
 ok("傾きの上限（試し ?tiltcap=1）：z10 45°・z12 60°・z14 75°・間は線形・外は端の値", tiltCapAt(8) === 45 && tiltCapAt(11) === 52.5 && tiltCapAt(12) === 60 && tiltCapAt(13) === 67.5 && tiltCapAt(18) === 75);
 ok("既定（旗なし）は細い道を傾きで早めない", !equalTilesStyle().layers.some(l => l.metadata?.["ortho:viewMinzoomTilt"]));
+{   // 索道と送電線（日本だけの別の束・2026-12-25）：道の上・地名の下・送電線は z11・配電線は z13・鉄塔は z15 から
+	const at = id => ids.indexOf(id), L = id => st.layers.find(l => l.id === id);
+	ok("索道と送電線は道の上・文字の下", ["power-minor", "power-line", "power-tower", "aerialway"].every(id => at(id) > at("road-highway") && at(id) < at("waterway-name")));
+	ok("送電線 z11・配電線 z13・鉄塔 z15（点）・索道 z11", L("power-line").minzoom === 11 && L("power-minor").minzoom === 13 && L("power-tower").minzoom === 15 && L("power-tower").type === "circle" && L("aerialway").minzoom === 11);
+}
 process.exit(fail ? 1 : 0);
