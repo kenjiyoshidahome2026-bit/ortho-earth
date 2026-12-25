@@ -42,7 +42,7 @@ const L = (...f) => ({ extent: E, features: f });
 	const T = plantTrees({ layer: L(poly(sq(0, 0, 400, 400))), d: 0, sx: 0, sy: 0 }, 12, 99, E, SIDE);
 	const g = buildBuildings({ layers: { [TREE_LAYER]: T }, z: 15, x: 0, y: 0 }, [0, 0], { buildings: { layer: "buildings" } });
 	ok(g && g.shade.every(v => v >= 6 && v < 7) && g.pos.some((v, i) => i % 3 === 2 && v > 0), "建物の描き手に載る（印は 6 以上 7 未満＝足元は地面のタイル・高さがある）");
-	ok(/let tree = a_shade >= 4\.0 && a_shade < 7\.0;/.test(BUILDING_WGSL) && /stand \|\| tree\)/.test(BUILDING_WGSL) && /fn bldBase\(/.test(BUILDING_WGSL), "シェーダは木を平らにせず、種類の緑で塗る");
+	ok(/let tree = a_shade >= 4\.0 && a_shade < 7\.0;/.test(BUILDING_WGSL) && /stand \|\| tree( \|\| pw)?\)/.test(BUILDING_WGSL) && /fn bldBase\(/.test(BUILDING_WGSL), "シェーダは木を平らにせず、種類の緑で塗る");
 }
 {
 	// タイルの中の座標の経路（EqualTiles の本当の描き方）：木は頂点にせず 1 本 8 B（針葉樹が先）・三角形に開くと前と同じ所・同じ高さ

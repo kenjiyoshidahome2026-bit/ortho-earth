@@ -14,6 +14,9 @@ import { TREE_LAYER, TREE_ATTRS, TREE_STRIDE } from "./trees.ts";
 /** 木の横の伸び（1＝高さからの形のまま）→ 8 B の上 6 bit（伸び×32・1〜63）。expandTrees・treeExpandWgsl は 0 を 32 と読む＝前の束も同じ形 */
 const treeWidthQ = (w: number): number => Math.min(63, Math.max(1, Math.round((Number.isFinite(w) && w > 0 ? w : 1) * 32)));
 import { TREE_TPL, TREE_SH, treeShade, TREE_H_STEP, TREE_WORDS } from "./treeshape.ts";
+import { TOWER_TPL, TOWER_NRM, towerType, towerShade, towerBright, wireShade, wirePoints, earthPoints, WIRE_SAG, WIRE_SEG } from "./towershape.ts";
+/** 鉄塔と径間の層（日本だけの束 japan-infra の層 power・kind＝tower／span・2026-12-25）。2D の線（kind＝line）と同じ層 */
+export const POWER_LAYER = "power";
 
 import { worldRadiusM } from "./camera.ts";
 const EARTH_M = (): number => worldRadiusM();   // 単位球スケール換算（球6371000／楕円体a＝camera.js のノブに追随）
@@ -70,7 +73,8 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 	if (!B) return null;                     // 語彙の申告が無いソース＝建物は立てない
 	// 足形の層と、メッシュの層（在れば）。メッシュの地物は足形の層に入っていてもよい（mesh の印で見分ける）
 	const srcs = [B.layer, ...buildingsMeshLayers(B), ROAD_MESH_LAYER, TREE_LAYER].map(l => (layers as DecodedTile)[l]).filter(L => !!L);
-	if (!srcs.length || z < minZ) return null;       // 建物は近景(高z)タイルのみ
+	const powerL = (layers as DecodedTile)[POWER_LAYER], power3d = !!powerL?.features.some(f => f.props.kind === "tower" || f.props.kind === "span");   // 鉄塔と径間（3D の属性を持つ束だけ）
+	if ((!srcs.length && !power3d) || z < minZ) return null;       // 建物は近景(高z)タイルのみ
 	const [ox, oy] = origin, road = (layers as DecodedTile)[ROAD_MESH_LAYER], treeL = (layers as DecodedTile)[TREE_LAYER];
 	// 型付き配列へ直に書く（2026-12-03）：旧は number[] へ 1 値ずつ push・頂点ごとに [lon, lat] の小さな配列を作っていた＝実タイルの組み立て（東京 N12）の 46% がこの関数の本体だった。
 	//   出す値は旧と同じ（倍精度で計算 → Float32 へ丸める順も同じ）。容量は倍々に伸ばし、最後に使った長さで切る
@@ -85,7 +89,7 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 	};
 	let ax = 0, ay = 0;
 	const vtx = (x: number, y: number, z: number, sh: number): void => { const i = nV++; pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z; shade[i] = sh; anchor[i * 2] = ax; anchor[i * 2 + 1] = ay; if (gnd && !base) base = new Float32Array(cap); if (base) base[i] = gnd; };
-	let src = srcs[0], pjF = proj ? proj.toLonLat(src.extent, 0, 0) : null; const tmp = [0, 0];
+	let src = srcs[0] ?? powerL!, pjF = proj ? proj.toLonLat(src.extent, 0, 0) : null; const tmp = [0, 0];
 	let ll = new Float64Array(256);   // 輪の頂点の経緯度（原点からの差）・使い回し＝ctl の時はタイルの中の座標 (u, w)
 	// ctl（タイルの中の座標・2026-12-18）：頂点ごとに経緯度へ直さない。m への換算（陰影の法線・角の判定）はタイルの中ほどの格子の傾き（1 次）で：1 棟の中の向きと長さだけに使う
 	const local = !!(ctl && proj);
@@ -217,6 +221,57 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 			}
 		}
 	}
+	}
+	// 鉄塔と電線（towershape.ts・2026-12-25）：鉄塔＝型を高さで伸ばし腕の向きで回して焼いた地面に立てる三角形・電線＝径間の両端の腕の先を放物線で結ぶ 16 分割の帯
+	//   （2 つの頂点は同じ位置・シェーダが画面の画素で幅を広げる）。足元＝焼いた gnd（無ければ標高の束から）
+	if (power3d) {
+		src = powerL!; pjF = proj ? proj.toLonLat(powerL!.extent, 0, 0) : null;
+		const my = 111320, mx = my * Math.cos(oy * Math.PI / 180), ez = EXAG / EARTH_M();
+		const m00 = local ? J00 : mx, m01 = local ? J01 : 0, m10 = local ? J10 : 0, m11 = local ? J11 : my, det = m00 * m11 - m01 * m10;
+		const i00 = m11 / det, i01 = -m01 / det, i10 = -m10 / det, i11 = m00 / det;   // m → 位置の差
+		const num = (v: unknown): number => { const x = +(v as number); return Number.isFinite(x) ? x : NaN; };
+		const gOf = (v: unknown): number => { const g = num(v); return Number.isFinite(g) ? g + HAB_BIAS : 0; };
+		for (const f of powerL!.features) {
+			const c = f.geom?.coords, P = f.props; if (!c) continue;
+			if (P.kind === "tower") {
+				const H = num(P.h), t = towerType(num(P.t)), az = num(P.az) || 0; if (!(H > 0)) continue;
+				const T = TOWER_TPL[t], N = TOWER_NRM[t], ca = Math.cos(az), sa = Math.sin(az);
+				llAt(c[0], c[1]); ax = tmp[0]; ay = tmp[1]; gnd = gOf(P.gnd);
+				reserve(T.length / 3);
+				for (let v = 0, k = 0; v < T.length; v += 9, k += 3) {
+					const nx = N[k] * ca - N[k + 1] * sa, ny = N[k] * sa + N[k + 1] * ca, sh = towerShade(towerBright(nx, ny, N[k + 2]));
+					for (let q = v; q < v + 9; q += 3) {
+						const e = (T[q] * ca - T[q + 1] * sa) * H, n = (T[q] * sa + T[q + 1] * ca) * H;   // 腕の向き a・線の向き b → 東・北（m）
+						vtx(ax + i00 * e + i01 * n, ay + i10 * e + i11 * n, T[q + 2] * H * ez, sh);
+					}
+				}
+			} else if (P.kind === "span" && c.length >= 4) {
+				const ha = num(P.ha), hb = num(P.hb); if (!(ha > 0 && hb > 0)) continue;
+				const ta = towerType(num(P.ta)), tb = towerType(num(P.tb)), aa = num(P.aza) || 0, ab = num(P.azb) || 0, n = num(P.n) || 3;
+				llAt(c[0], c[1]); const Ax = tmp[0], Ay = tmp[1]; llAt(c[c.length - 2], c[c.length - 1]); const Bx = tmp[0], By = tmp[1];
+				const dpx = Bx - Ax, dpy = By - Ay, DE = m00 * dpx + m01 * dpy, DN = m10 * dpx + m11 * dpy, span = Math.hypot(DE, DN);
+				if (!(span > 1)) continue;
+				const ga = gOf(P.ga), gb = gOf(P.gb), dz = ga && gb ? gb - ga : 0, sag = WIRE_SAG * span;
+				const ua = [Math.cos(aa), Math.sin(aa)], ub = [Math.cos(ab), Math.sin(ab)], flip = ua[0] * ub[0] + ua[1] * ub[1] < 0;
+				const wa = wirePoints(ta, n), wb = wirePoints(tb, n), ea = earthPoints(ta), eb = earthPoints(tb), pairs: number[][][] = [];
+				for (let k = 0; k < Math.min(wa.length, wb.length); k++) pairs.push([wa[k], wb[flip && (k ^ 1) < wb.length && wa.length === 6 ? k ^ 1 : k]]);
+				for (let k = 0; k < Math.min(ea.length, eb.length); k++) pairs.push([ea[k], eb[flip ? eb.length - 1 - k : k]]);
+				ax = Ax; ay = Ay; gnd = ga;
+				reserve(pairs.length * WIRE_SEG * 6);
+				for (const [pa, pb] of pairs) {
+					const e0 = ua[0] * pa[0] * ha, n0 = ua[1] * pa[0] * ha, z0 = pa[1] * ha, e1 = DE + ub[0] * pb[0] * hb, n1 = DN + ub[1] * pb[0] * hb, z1 = dz + pb[1] * hb;
+					const sm = wireShade(-1, Math.atan2(n1 - n0, e1 - e0)), sp = wireShade(1, Math.atan2(n1 - n0, e1 - e0));
+					let px = 0, py = 0, pz = 0;
+					for (let k = 0; k <= WIRE_SEG; k++) {
+						const t = k / WIRE_SEG, e = e0 + (e1 - e0) * t, nn = n0 + (n1 - n0) * t, zz = (z0 + (z1 - z0) * t - 4 * sag * t * (1 - t)) * ez;
+						const x = Ax + i00 * e + i01 * nn, y = Ay + i10 * e + i11 * nn;
+						if (k) { vtx(px, py, pz, sm); vtx(x, y, zz, sm); vtx(x, y, zz, sp); vtx(px, py, pz, sm); vtx(x, y, zz, sp); vtx(px, py, pz, sp); }
+						px = x; py = y; pz = zz;
+					}
+				}
+			}
+		}
+		gnd = 0;
 	}
 	const fits = !local || (tileLocalFits2(pos, nV, 3) && tileLocalFits2(anchor, nV, 2));
 	let treesOut: BuildingsGeom["trees"] = null;
