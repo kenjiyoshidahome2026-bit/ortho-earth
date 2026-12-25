@@ -9,6 +9,8 @@
 //   … --order=12 --min-order=4 --extent=4096 --out=bake-out/hpx/osm --jobs=<働き手の数> --readers=2 --pack-only（残っている仮の束から詰め直す） --keep-tmp（仮の束を消さない）
 //   … --face=<0..11>   # その面のタイルだけ出す。全球＝1 度切って（--keep-tmp）、--pack-only --keep-tmp --face=N --out=… で 1 面ずつ詰める（仮の束の場所は --tmp=）
 //   … --gsi[=<PMTiles>] --box=… --order=13 --out=bake-out/hpx/gsi-japan   # 地理院の最適化ベクトルタイルから焼く（既定＝地理院の URL を Range で読む・層の決まりは lib/gsi-vt.mjs）。建物は --only=buildings で別の束
+//   … --gsi --mixed=<送電線と鉄塔の GeoJSONSeq> --only=aerialways,power --min-order=8 --step=2 --order=12 --out=bake-out/hpx/japan-infra   # 日本だけの索道（地理院）と送電線・鉄塔（OSM）の束（2026-12-25）
+//       送電線と鉄塔の元：osmium tags-filter japan-latest.osm.pbf w/power=line,minor_line n/power=tower -o power.osm.pbf && osmium export power.osm.pbf -f geojsonseq -o power.geojsonseq
 //   … --lines=<a.geojsonl> --polys=<b.geojsonl>   # ogr2ogr の代わりにファイルを直に読む（検定用・GeoJSONSeq か、ogr2ogr と同じ CSV＝1 行目が WKT,…）
 // 層（Protomaps の層名と kind に寄せる＝今の style が効きやすい）と、出し始める段（Norder k ≒ メルカトルの z k+2.6）:
 //   roads     … 道（kind＝highway／major_road／minor_road／path・kind_detail＝highway の値）と鉄道（kind＝rail）
@@ -59,7 +61,7 @@ const CELL = opt("cell")?.split("/").map(Number) ?? null;   // --cell=<k>/<npix>
 const FACE = opt("face") === undefined ? -1 : +opt("face");   // --face=<0..11>：その面のタイルだけ出す（全球＝面の窓で切り出した PBF を 1 面ずつ焼く。窓は隣の面にはみ出すので、はみ出した分は捨てる）
 const JOBS = Math.max(1, +opt("jobs", Math.max(1, Math.min(12, os.availableParallelism() - 1))));
 const GEOFABRIK = "https://download.geofabrik.de/asia/japan-latest.osm.pbf";
-const LAYERS = ["earth", "landuse", "water", "roads", "buildings", "places", "boundaries"];   // boundaries＝行政界（地理院の束だけ・2026-12-05）
+const LAYERS = ["earth", "landuse", "water", "roads", "buildings", "places", "boundaries", "aerialways", "power"];   // boundaries＝行政界（地理院の束だけ・2026-12-05）・aerialways（索道）と power（送電線・鉄塔）＝日本だけの別の束（2026-12-25）
 // --gsi[=<PMTiles のファイルか URL>]：OSM の代わりに地理院の最適化ベクトルタイル（メルカトル）を読む（2026-12-05・Kenji「地理院ベクターをHEALPix化しよう」）。
 //   Norder k は地理院の z＝k＋3 から（Norder 13 以上は z16 の z17 の見え方）＝間引きは地理院が各段でした物をそのまま使う。層の決まりは lib/gsi-vt.mjs。
 //   範囲は --box（既定＝日本の箱）。出来た束の index.json に replaces（描く側が OSM の同じ名前の層を置き換える）を書く。建物（BldA）は --only=buildings で別の束へ
@@ -121,7 +123,19 @@ const ROAD = { motorway: ["highway", 4], motorway_link: ["highway", 7], trunk: [
 	path: ["path", 11], footway: ["path", 11], cycleway: ["path", 11], steps: ["path", 11], bridleway: ["path", 11] };
 const RAIL = { rail: 6, subway: 9, light_rail: 9, monorail: 9, tram: 10, narrow_gauge: 9, funicular: 10 };
 const WATERWAY = { river: 7, canal: 9, stream: 11, ditch: 11, drain: 11 };
+// 送電線と鉄塔（2026-12-25・Kenji「高圧線・鉄塔情報（OSM ベース）」・日本だけの別の束 --only=power）：kind＝line（power=line）／minor_line／tower（power=tower・点）。
+//   voltage＝一番高い電圧（kV・"275000;66000" → 275）。地下の線（power=cable）は入れない。電柱（power=pole）は数が多すぎる＝入れない
+//   --only に power を書いた時だけ採る（基図・建物の焼きに混ざらない＝束は 4 つに分ける決まり・Kenji 2026-12-12）
+const POWER_LINE = { line: 8, minor_line: 10 }, POWER_TOWER_MIN = 12, POWER_ON = !!ONLY?.has("power");
+function powerProps(t, kind) {
+	const p = { kind }, v = Math.max(0, ...String(t.voltage ?? "").split(/[;,]/).map(x => parseFloat(x)).filter(Number.isFinite));
+	if (v >= 1000) p.voltage = Math.round(v / 1000);
+	if (t.name) p.name = t.name; if (t.operator) p.operator = t.operator; if (t.ref) p.ref = t.ref;
+	if (kind === "tower") { const h = parseFloat(String(t.height ?? "")); if (h > 0 && h < 500) p.height = Math.round(h); }
+	return p;
+}
 function classifyLine(t) {
+	if (POWER_ON && t.power && POWER_LINE[t.power] !== undefined) return { layer: "power", min: POWER_LINE[t.power], props: powerProps(t, t.power), nameFrom: 12 };
 	if (t.highway && ROAD[t.highway]) { const [kind, min] = ROAD[t.highway], p = { kind, kind_detail: t.highway }; if (t.name) p.name = t.name; if (t.ref) p.ref = t.ref; if (t.tunnel && t.tunnel !== "no") p.is_tunnel = true; if (t.bridge && t.bridge !== "no") p.is_bridge = true; osmLayer(t, p); return { layer: "roads", min, props: p, nameFrom: 9 }; }
 	if (t.railway && RAIL[t.railway] !== undefined) { const p = { kind: "rail", kind_detail: t.railway }; /* 側線・車庫の線（service＝yard／siding／spur…）は Norder 10 から */ if (t.name) p.name = t.name; if (t.tunnel && t.tunnel !== "no") p.is_tunnel = true; if (t.bridge && t.bridge !== "no") p.is_bridge = true; osmLayer(t, p); return { layer: "roads", min: t.service ? Math.max(RAIL[t.railway], 10) : RAIL[t.railway], props: p, nameFrom: 10 }; }
 	if (t.waterway && WATERWAY[t.waterway] !== undefined) { const p = { kind: t.waterway === "river" ? "river" : t.waterway === "canal" ? "canal" : "stream" }; if (t.name) p.name = t.name; return { layer: "water", min: WATERWAY[t.waterway], props: p, nameFrom: 9 }; }
@@ -152,6 +166,7 @@ function placeZ(kind, pop) {
 }
 const zOrder = z => { const k = Math.floor(z + 1e-9) - ZOOM_OFFSET; return k < MIN ? MIN : MIN + Math.floor((k - MIN) / STEP) * STEP; };   // その z で読まれる段（hpxLevelOrder と同じ）
 function classifyPoint(t) {
+	if (POWER_ON && t.power === "tower") return { layer: "power", min: POWER_TOWER_MIN, props: powerProps(t, "tower"), nameFrom: 99 };
 	if (!t.name) return null;
 	const p = { name: t.name }; if (t["name:en"]) p["name:en"] = t["name:en"]; if (t.wikidata && /^Q\d+$/.test(t.wikidata)) p.wikidata = t.wikidata;   // 言語ごとの訳の表の鍵（2026-12-11・既定＝英語＋local・他の言語は番号→名前の薄い表）
 	if (t.place && PLACE[t.place] !== undefined) {
@@ -353,6 +368,7 @@ async function main() {
 	if (GSI && GSI_PLATEAU && (!ONLY || ONLY.has("buildings"))) source += "・建物の高さの一部は 3D都市モデル（Project PLATEAU）国土交通省（CC BY 4.0）を加工して作成";
 	if (GSI && GSI_HEIGHTS && (!ONLY || ONLY.has("buildings"))) source += "・建物の高さの一部は © OpenStreetMap contributors（ODbL）";
 	if (GSI && GSI_NAMES && (!ONLY || ONLY.has("places"))) source += "・地名の英語名は © OpenStreetMap contributors（ODbL）";
+	if (GSI && MIXED && ONLY?.has("power")) source += "・送電線と鉄塔は © OpenStreetMap contributors（ODbL）";
 	if (!LINES && !POLYS && !MIXED && !PACK_ONLY && !GSI) {
 		if (!pbf) {
 			pbf = path.join(OSM, "japan-latest.osm.pbf");

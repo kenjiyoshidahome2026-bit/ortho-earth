@@ -10,6 +10,7 @@ export const COLORS = {
 	forest: "#d9e6cf", grass: "#e6ecd6", park: "#d6e6c8",
 	highway: "#e0a66f", major: "#d4c4a6", minor: "#d8d0c3", path: "#ddd6cb", rail: "#a9a2ae",
 	casing: "#bfae8e", casingHighway: "#c98c55",
+	power: "#8e8778", aerialway: "#6f6a78",   // 送電線・鉄塔と索道（2026-12-25）
 	label: "#3b3a40", halo: "#ffffff",
 };
 /** 標高の陰影（hillshade 層）の強さと色。0.3 → 0.45（2026-12-19 Kenji「山陰はしっかり出したい」）。?shade= で比べられる */
@@ -190,6 +191,12 @@ export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; s
 		...MAJOR_FADE.map(([id, kinds, mz]) => ({ id, type: "line", metadata: LZ_FADE, "source-layer": "roads", ...(mz ? { minzoom: mz } : {}), filter: ["all", kindIs("major_road"), ["in", ["get", "kind_detail"], ["literal", kinds]], NOT_TUNNEL], paint: { "line-color": C.major, "line-width": W([7, 0.4], [11, 1.0], [13, 1.8], [15, 3.2], [17, 7], [18, 8.5], [20, 11]) } }) as Layer),
 		{ id: "road-major", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("major_road"), ["!", ["in", ["get", "kind_detail"], ["literal", MAJOR_FADE.flatMap(f => f[1])]]], NOT_TUNNEL], paint: { "line-color": C.major, "line-width": W([7, 0.4], [11, 1.0], [13, 1.8], [15, 3.2], [17, 7], [18, 8.5], [20, 11]) } },
 		{ id: "road-highway", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("highway"), NOT_TUNNEL], paint: { "line-color": C.highway, "line-width": W([7, 0.7], [10, 1.4], [13, 2.6], [15, 4.2], [17, 9], [18, 11], [20, 14]) } },
+		// 送電線・鉄塔と索道（日本だけの別の束 ?infra=・2026-12-25・Kenji「V2 にあったロープウェイ・リフト（地理院）と高圧線・鉄塔（OSM）」）：道の上・文字の下に細く。
+		//   送電線（kind＝line）は z11 から・配電線（minor_line）は z13 から・鉄塔は z15 から小さな点。索道は鉄道より濃い細線（V2 は鉄道と同じ灰色）。束が無ければ描かれないだけ
+		{ id: "power-minor", type: "line", metadata: ZOOM_LIVE, "source-layer": "power", minzoom: 13, filter: kindIs("minor_line"), paint: { "line-color": C.power, "line-opacity": 0.6, "line-width": W([13, 0.4], [16, 0.8], [20, 1.4]) } },
+		{ id: "power-line", type: "line", metadata: ZOOM_LIVE, "source-layer": "power", minzoom: 11, filter: kindIs("line"), paint: { "line-color": C.power, "line-opacity": 0.85, "line-width": ["*", ["case", [">=", ["coalesce", ["get", "voltage"], 0], 275], 1.3, 1], W([11, 0.5], [14, 0.9], [17, 1.4], [20, 2.2])] } },
+		{ id: "power-tower", type: "circle", metadata: ZOOM_LIVE, "source-layer": "power", minzoom: 15, filter: kindIs("tower"), paint: { "circle-color": C.power, "circle-radius": W([15, 1.6], [18, 3], [20, 4.5]), "circle-stroke-color": C.halo, "circle-stroke-width": 0.8 } },
+		{ id: "aerialway", type: "line", metadata: ZOOM_LIVE, "source-layer": "aerialways", minzoom: 11, filter: kindIs("aerialway"), paint: { "line-color": C.aerialway, "line-width": W([11, 0.6], [14, 1.1], [17, 1.8], [20, 3]) } },
 		nameLayer("waterway-name", "water@base", 13, ["==", ["geometry-type"], "LineString"], "#5f7f99"),
 		nameLayer("rail-name", "roads@base", 14, kindIs("rail"), "#5d5a63", 11),
 		nameLayer("road-name", "roads@base", 13, kindIs("highway", "major_road"), C.label),

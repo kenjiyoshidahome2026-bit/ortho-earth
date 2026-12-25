@@ -1,7 +1,7 @@
 // デコード済みタイル 1 枚 → 描画の荷（描画 op 列・図郭外の水域・ラベル・建物）。tile worker と main の既定経路（tilemanager）の共通の組み立て。
 // 旧＝同じ手順（境界→drawlist→emptySea→labels→buildings→実バイト）が tileworker.js と tilemanager.js に 2 通り書かれていた。
 // worker からも読む＝index.ts（pipeline＝worker 生成を含む）を引かない（tileworker のコメント参照）
-import { buildTileDrawList, buildEmptySeaOps, hpxTileCtl } from "./build.ts";
+import { buildTileDrawList, buildEmptySeaOps, hpxTileCtl, circleAsDots } from "./build.ts";
 import { buildLabels, labelsBytes } from "./labels.ts";
 import { buildBuildings } from "./buildings.ts";
 import { tileBounds } from "./tile.ts";
@@ -46,6 +46,7 @@ export function buildTilePayload(layers: TileData, { z, x, y }: TileXYZ, style: 
  *  style は zoom＝Norder＋3（healpixGrid.styleZoom）で評価する。原点＝タイルの中心。図郭外の水域（emptySea）は敷かない（海は下地に任せる）。
  *  メルカトルの口（上の buildTilePayload）とは別の関数＝既存の経路はここを通らない */
 export function buildHpxTilePayload(layers: TileData, t: HpxTile, style: Style, opts?: PayloadOptions): TilePayload {
+	({ tile: { layers }, style } = circleAsDots({ layers, z: 0, x: 0, y: 0 }, style) as { tile: { layers: TileData }; style: Style });   // 円の層（鉄塔の点）＝長さ 0 の線の丸点（線と同じく地形に乗る・build.ts）
 	const proj = hpxTileProj(t), origin = healpixGrid.origin(t), z = healpixGrid.styleZoom(t), n = opts?.lineSub;
 	const subLenM = opts?.drape === false ? Infinity : n && n > 0 ? Math.max(700, proj.sideM / n) : undefined;   // 等積＝緯度に依らない
 	const dl = buildTileDrawList({ layers, z, x: 0, y: 0, proj, subLenM, simpTol: opts?.lineSimp || 0, fillCells: opts?.fillCells || 0, local: true }, style, origin);   // 頂点はタイルの中の座標（GPU が経緯度へ・tilelocal.ts）
