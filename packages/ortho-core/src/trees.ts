@@ -138,7 +138,7 @@ export async function addTrees(own: DecodedTile, order: number, npix: number, si
 	return true;
 }
 
-/** OSM の木の束の層（scripts/bake-osm-trees.mjs）：点（MultiPoint 可）・属性 kind（0 針葉樹・1 広葉樹）・h（樹高 m・0＝不明）・d（樹冠の直径 m）・ground（足元の標高 m・無ければ標高の束から引く） */
+/** OSM の木の束の層（scripts/bake-osm-trees.mjs）：点（MultiPoint 可）・属性 kind（0 針葉樹・1 広葉樹）・h（樹高 m・0＝不明）・d（樹冠の直径 m）・ground（足元の標高 m を点の順にカンマでつないだ文字列・空＝その木は標高の束から引く） */
 export const OSM_TREE_LAYER = "trees";
 /** OSM の木の束の点から木の層を作る（形・高さの揺らぎは森の木と同じ型・番地の乱数）。高さが無い木は広葉樹 6〜11 m・針葉樹 8〜14 m（街路樹の目安） */
 export function osmTrees(own: DecodedTile, order: number, npix: number, opts: TreeOpts = {}, sideM = 0): boolean {
@@ -151,9 +151,10 @@ export function osmTrees(own: DecodedTile, order: number, npix: number, opts: Tr
 	if (wet) fillCells(ringsOf(own.water!, () => true, 0, 0, 0, E), wet, wn, wc, 1);   // 道に掛かる木は道の端（幅＋樹冠の半分）の外へずらす（Kenji 2026-12-24「道の上にも生えてる」）
 	for (const f of L.features) {
 		if (f.type !== "Point" || !f.geom) continue;
-		const kind = +(f.props.kind ?? 1) === 0 ? 0 : 1, h0 = +(f.props.h ?? 0), d0 = +(f.props.d ?? 0), q = f.geom.coords, g0 = f.props.ground, gb = typeof g0 === "number" && Number.isFinite(g0) ? g0 + HAB_BIAS : 0;   // ground＝足元の標高（建物と同じ・束が持つ時）   // d＝樹冠の直径 m（0＝知らない＝高さからの形のまま）
+		const kind = +(f.props.kind ?? 1) === 0 ? 0 : 1, h0 = +(f.props.h ?? 0), d0 = +(f.props.d ?? 0), q = f.geom.coords, g0 = f.props.ground, gAll = typeof g0 === "number" && Number.isFinite(g0) ? g0 + HAB_BIAS : 0, gList = typeof g0 === "string" ? g0.split(",") : null;   // ground＝足元の標高 m（建物と同じ）：点の順のカンマ区切り（木ごと）か、1 つの数（地物の木すべて）   // d＝樹冠の直径 m（0＝知らない＝高さからの形のまま）
 		for (let i = 0; i + 1 < q.length; i += 2) {
 			let x = q[i] * k, y = q[i + 1] * k;
+			const gs = gList ? gList[i >> 1] : undefined, gv = gs ? +gs : NaN, gb = gList ? (Number.isFinite(gv) ? gv + HAB_BIAS : 0) : gAll;
 			const r0 = hash(c.face, c.ix * E + Math.round(x), c.iy * E + Math.round(y), order), r1 = hash(order, Math.round(y), Math.round(x), c.face + 17);
 			const h = h0 > 1 && h0 < 60 ? h0 : kind === 0 ? 8 + 6 * r1 : 6 + 5 * r1;
 			const r = h * (kind === 0 ? 0.2 : 0.38), w = d0 > 0.5 ? Math.min(1.95, Math.max(0.1, d0 / 2 / r)) : 1;   // 樹冠の半径＝treeshape.ts の形と同じ・w＝横の伸び（直径を知っている時）

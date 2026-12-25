@@ -102,6 +102,9 @@ const L = (...f) => ({ extent: E, features: f });
 	ok(f[2] === 0 && f[5] === 37.5 + 20000, `足元の標高は 3 語目（針葉樹＝なし 0・広葉樹＝${f[5] - 20000} m）`);
 	const e = expandTrees(g);
 	ok(e.base && e.base[0] === 0 && e.base[e.base.length - 1] === 20037.5, "三角形に開くと広葉樹の頂点の base が焼いた足元・ground の無い木は 0");
+	{ const o2 = { [OSM_TREE_LAYER]: { extent: 4096, features: [{ type: "Point", props: { kind: 1, h: 10, ground: "12.5,,40" }, geom: { coords: Int32Array.from([100, 100, 2000, 2000, 3000, 3000]), ends: [] } }] } };
+		osmTrees(o2, 12, t.npix); const at = o2[TREE_LAYER].features[0].props[TREE_ATTRS], S = TREE_STRIDE;
+		ok(at[5] === 20012.5 && at[S + 5] === 0 && at[2 * S + 5] === 20040, "ground が点の順の文字列なら木ごとの足元（空＝標高の束から）"); }
 	ok(/OUT\[o \+ 4u\] = select\(0u, w2, bitcast<f32>\(w2\) > 1\.0\)/.test(treeExpandWgsl()) && /W\[t \* 3u \+ 2u\]/.test(treeExpandWgsl()), "GPU で開く計算も 3 語目を足元に書く");
 }
 {   // 道に掛かる OSM の木は道の端の外へ（Kenji 2026-12-24「道の上にも生えてる」）
