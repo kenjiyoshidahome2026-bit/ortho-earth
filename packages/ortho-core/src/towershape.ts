@@ -219,7 +219,7 @@ fn tower(i: u32) -> Tw {
 		put(o, a.c + vec2f(J.x * e + J.y * n, J.z * e + J.w * n), p.z * a.H * ez, 7.0 + clamp(br, 0.0, 1.0) * 0.49, a.q, a.g);
 		return;
 	}
-	// 電線：径間の両端の鉄塔の腕の先を放物線（たるみ ${WIRE_SAG}）で結ぶ ${WIRE_SEG} 分割の帯（2 つの頂点は同じ位置・側と向きを陰影に）
+	// wire: a ${WIRE_SEG}-segment ribbon on a parabola (sag ${WIRE_SAG}) between the cross-arm tips of the span's two end towers (each vertex pair shares a position; side and direction go to the shade)
 	let k = i - P.p.x * ${TOWER_MAXV}u; let si = k / ${SPAN_V}u; let v = k % ${SPAN_V}u;
 	let s0 = SW[si * ${POWER_SW}u]; let nc = SW[si * ${POWER_SW}u + 1u];
 	let A = tower(s0 & 0xffffu); let B = tower(s0 >> 16u);
