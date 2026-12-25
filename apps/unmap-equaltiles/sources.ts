@@ -108,10 +108,10 @@ export const equalTilesTerrain = (url: string, attribution: string | null = null
 
 declare const __HPX_AUTHALIC__: boolean | undefined;
 export const V3 = "https://tiles.equaltiles.org/jtrial/world/";
-const V3_DEFAULTS: Record<string, string> = { tiles: V3 + "base/", plus: V3 + "places/", demtiles: V3 + "dem/", bldtiles: V3 + "buildings/", bldpatch: V3 + "buildings-patch/", roadpatch: V3 + "roads-patch/", gsitiles: "0", plateau: "0", lod2: KAWAZU_BRIDGE };
+const V3_DEFAULTS: Record<string, string> = { tiles: V3 + "base/", plus: V3 + "places/", demtiles: V3 + "dem/", bldtiles: V3 + "buildings/", bldpatch: V3 + "buildings-patch/", roadpatch: V3 + "roads-patch/", gsitiles: "0", plateau: "0", lod2: KAWAZU_BRIDGE, infra: V3 + "japan-infra/" };
 /** 日本だけの索道（ロープウェイ・ゴンドラ・スキー場のリフト＝地理院の最適化ベクトルタイルの RailCL「索道」）と送電線・鉄塔（OSM の power=line・minor_line・tower）の束（2026-12-25・Kenji「V2 にあった物をまとめる」）。
  *  層 aerialways（kind＝aerialway）と power（kind＝line・minor_line・tower・voltage＝kV）・面 N1・Norder 8〜12（2 段飛ばし）・replaces なし（基図に重ねるだけ）。焼き方は bake-healpix-osm.mjs の --only=aerialways,power。
- *  R2 に上げるまでは既定で読まない：?infra=1＝既定の置き場・?infra=<URL>＝差し替え・?infra=0＝読まない */
+ *  新版の組み（V3_DEFAULTS）では既定で読む（2026-12-25 R2 に上げた・Kenji「上げて」）。旧版の組みは等積緯度でない＝読まない（INFRA_ON）。?infra=1＝既定の置き場・?infra=<URL>＝差し替え・?infra=0＝読まない */
 export const DEFAULT_INFRA = V3 + "japan-infra/";
 export const INFRA_ON = false;
 export const INFRA_ATTRIBUTION = '索道：<a href="https://github.com/gsi-cyberjapan/optimal_bvmap" target="_blank">国土地理院最適化ベクトルタイル</a>を加工して作成';
