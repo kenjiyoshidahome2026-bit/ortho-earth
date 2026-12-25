@@ -148,6 +148,8 @@ export interface GlobeCoreApi {
 	/** 保っている鎖（正規化済み・順番どおり） */
 	getPostChain(): PostPass[];   // globe.js:2502
 	/** 描画の質の旗の実行時切替（{ ao?: boolean, pbr?: boolean, atmosphere?: boolean }＝WebGPU の fx・GL2 は読まない）＝Cesium の postProcessStages.ambientOcclusion（順 4・2026-10-28） */
+	/** 深いチルトで注記（地名・道の名など全部）を消す＝[薄くし始める, 消え切る]（度）。消えている間は注記の衝突判定もしない。null＝消さない（既定）。?labtilt= が勝つ */
+	setLabelTiltFade(deg: readonly [number, number] | null): this;
 	setRenderFx(fx: { ao?: boolean; pbr?: boolean; atmosphere?: boolean } | null): this;
 	/** 後処理（bloom・vignette）。本体の絵（基図・地形・建物・gint）に掛かる。注記と同一フレームのオーバーレイは別 canvas＝掛からない。null で外す。 */
 	setPostProcess(p: PostProcessOptions | PostPass[] | null): this;   // globe.js:2503

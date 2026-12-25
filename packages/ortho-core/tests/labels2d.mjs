@@ -436,3 +436,21 @@ console.log("labels2d: ok");
 	assert.equal(names([pt("甲府市", -150, { sp: 200 }), pt("甲府市", 150, { sp: 200 })]).length, 2, "間隔より遠ければ両方");
 	assert.equal(names([pt("甲府市", -150, { sp: 1200 }), pt("甲府市", 150, { sp: 1200, li: 4 })]).length, 2, "別の層は畳まない");
 }
+
+// ── 深いチルトで注記を消す（setTiltFade・Kenji 2026-12-25「チルトが深くなると地名を出す必要がない」）
+// 40° まで＝そのまま・40〜50° で薄く・50° 以上＝描かない・衝突判定もしない（当選が空）・戻すとまた出る。null＝消さない
+{
+	const { layer, ctx } = mkLayer({ fadeMs: 1e-6 });   // フェードは時計で進む＝この試しでは一瞬で
+	layer.setLabels([lab("Tokyo", 139.7, 35.68)]);
+	const at = deg => { for (let i = 0; i < 30; i++) { ctx.log.length = 0; layer.draw({ ...cam, pitch: deg * Math.PI / 180 }); } const e = ctx.log.find(q => q.op === "fill" && q.s === "Tokyo"); return e ? +String(e.fill).match(/,([\d.]+)\)$/)[1] * e.alpha : 0; };
+	assert.ok(at(45) > 0.9, "消しの指定なし＝45° でも出る");
+	layer.setTiltFade([40, 50]);
+	assert.ok(at(30) > 0.9, "30° は濃いまま");
+	const mid = at(45); assert.ok(mid > 0.05 && mid < 0.95, `45° は薄い（${mid}）`);
+	assert.equal(at(55), 0, "50° 超は描かない");
+	const n0 = layer.stats().collides; for (let i = 0; i < 5; i++) layer.draw({ ...cam, pitch: 60 * Math.PI / 180 }); assert.equal(layer.stats().collides, n0, "消えている間は衝突判定を回さない");
+	assert.equal(layer.placed().length, 0, "消えている間は当選が空");
+	assert.ok(at(20) > 0.9, "戻すとまた出る");
+	layer.setTiltFade(null); assert.ok(at(60) > 0.9, "null＝消さない");
+}
+console.log("labels2d tilt fade: ok");
