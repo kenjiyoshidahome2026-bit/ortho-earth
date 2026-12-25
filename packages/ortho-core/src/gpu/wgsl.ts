@@ -92,7 +92,7 @@ struct Frame {
 	clipT: vec4f,      // mvp*[originPt,1]（CPU double）＝RTE の錨
 	trig: vec4f,       // (cosLon, sinLon, cosLat, sinLat) of origin
 	originPt: vec3f,   // lonlatTo3D(origin)
-	camZ: f32,         // 視点の z（originPt の後ろの空き＝詰め物の位置・packFrame の f[43]）。木を z18 から出す（Kenji 2026-12-24）
+	camZ: f32,         // 木の濃さ 0〜1（originPt の後ろの空き＝packFrame の f[43]・名前は前の「視点の z」のまま）。0＝木を描かない・1 未満＝網点で抜いてフェード（z18・傾き 0・切り替えは renderer.ts が決める）
 	eye: vec3f,        // カメラ位置（単位球ワールド）
 	origin: vec2f,     // シーン原点 lon/lat (deg)
 	viewport: vec2f,   // canvas 幅高 (device px)
@@ -1348,7 +1348,6 @@ export function terrTileSolidWgsl(code: string): string {
 // 建物（BUILDING_VS/FS の移植）：フットプリント押し出し・基準点(anchor)の単一標高で足元を揃える（屋根水平・
 // 壁垂直）。メッシュ被覆マスクは Phase 2 未搭載（u_meshCount=0 相当）＝メッシュ移植時に追加。
 export const BUILDING_WGSL = /* wgsl */`
-const TREE_MINZ = 18.0;
 const TREE_DEPTH_K = 1.01;
 const BLD_BACK_IS_FRONT = false;   // 経緯度・高さの表の向きが画面の front_facing と逆なら true（2026-12-07 に絵で確かめる）
 ${FRAME}
@@ -1376,7 +1375,7 @@ struct BldOut {
 };
 @vertex fn vs(@location(0) a_pos: vec3f, @location(1) a_shade: f32, @location(2) a_anchor: vec2f) -> BldOut {
 	var o: BldOut;
-	if (a_shade >= 4.0 && a_shade < 7.0 && F.camZ < TREE_MINZ) { o.pos = vec4f(0.0, 0.0, -2.0, 1.0); return o; }   // 木は z18 から（Kenji 2026-12-24「負担の少ない z>18 ぐらい」）＝手前で捨てる（標高も引かない）
+	if (a_shade >= 4.0 && a_shade < 7.0 && F.camZ <= 0.0) { o.pos = vec4f(0.0, 0.0, -2.0, 1.0); return o; }   // 木の濃さ 0（z18 未満・傾き 0・切り）＝手前で捨てる（標高も引かない）
 	let rel = deltaToRel(a_pos.xy);
 	let dir = F.originPt + rel;
 	var base = 0.0;   // 基準点の標高で足元を揃える（案A＝描画メッシュ面）。軽い標高（ellP.z）は 1 標本＝if で分ける（select は両方を評価する）
@@ -1440,6 +1439,8 @@ struct BldOut {
 @fragment fn fs(in: BldOut, @builtin(front_facing) ff: bool) -> @location(0) vec4f {
 	let egW = fwidth(in.eg.xyz);   // 輪郭線の微分＝discard より前（WGSL は分岐の外でしか fwidth を許さない）
 	if (in.front < 0.0) { discard; }
+	// 木のフェード（F.camZ＝濃さ 0〜1・Kenji 2026-12-25「出す−出さないの間に短くていいのでフェードを」）：不透明の描き手なので 4×4 の網点で抜く＝0.3 秒だけの見え方
+	if (in.eg.w < -0.5 && F.camZ < 1.0) { let q = vec2u(in.pos.xy) & vec2u(3u); let e = q.x ^ q.y; let b = ((e & 1u) << 3u) | ((q.y & 1u) << 2u) | (e & 2u) | ((q.y >> 1u) & 1u); if ((f32(b) + 0.5) / 16.0 >= F.camZ) { discard; } }   // Bayer 4×4
 	// 実フットプリントが立つセルだけ基図建物を伏せる（矩形でなく被覆マスク＝空白地帯なし）。GLSL ES の
 	// sampler 配列動的添字不可に倣い 4本アンロール（uv は各 bbox 正規化・textureSampleLevel＝FS でも明示 LOD）。
 	if (M.count.x > 0u) {
