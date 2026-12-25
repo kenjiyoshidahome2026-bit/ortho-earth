@@ -26,7 +26,7 @@ define: { __ORTHO_ELLIPSOID__: JSON.stringify("MARS"), __HPX_AUTHALIC__: "true" 
 |---|---|---|---|---|
 | mars | IAU 2015, 3396.19 / 3376.20 km | MOLA+HRSC 200 m (≈212 m), above the areoid | Viking MDIM 2.1 colorized (≈212 m) | sub-solar point |
 | mercury | sphere 2439.4 km | MESSENGER 665 m (≈610 m) | MDIS enhanced colour (≈610 m) | sub-Earth point |
-| venus | sphere 6051.8 km | Magellan 4.6 km (≈3 km) | Magellan SAR radar, greyscale (≈190 m) | sub-Earth point |
+| venus | sphere 6051.8 km | Magellan 4.6 km (≈3 km) | Magellan SAR radar, speckle-reduced and coloured by height (≈380 m) | sub-Earth point |
 
 Options are those of `createMoon` without place names and earthshine (`night` sets the night-side brightness, default 0.02).
 Bundles default to `https://tiles.equaltiles.org/<body>-dem/` and `<body>-color/`. No place names yet.
