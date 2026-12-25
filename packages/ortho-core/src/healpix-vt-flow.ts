@@ -253,6 +253,9 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 		const deep = index.deep ?? null, top0 = index.maxOrder;
 		center = [cam.center[0], cam.center[1]];
 		const lv = index.levels, lvTop = lv ? hpxLevelOrder(lv, index.minOrder, index.maxOrder, cam.zoom) : 0;
+		// 選ぶ段の下限：minZoom（地図の出る門）の z で使う段より粗い段は選ばない（2026-12-25：基図の束に引いた地球用の N0・N2 を足した＝束の minOrder が 4→0。
+		//   門より引いた所は世界帯が描くので、門の内側で「遠くは一段粗く」が N2 まで落ちない＝足す前と同じ段を選ぶ）
+		const lvFloor = lv && Number.isFinite(minZoom) ? Math.max(index.minOrder, hpxLevelOrder(lv, index.minOrder, index.maxOrder, minZoom)) : index.minOrder;
 		if (cam.zoom < minZoom || (lv ? lvTop < 0 : Math.round(cam.zoom - 3) < index.minOrder - coarseSlack)) want = [];   // 遠すぎる＝出さない（地球全体を最小の段で埋めに行かない）
 		else if (lv) {   // 段飛ばしの束：段は z だけで決める（整数の z で切替え）・遠景は step 段粗く
 			const split = new Set<number>();
@@ -262,7 +265,7 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 				const st0 = cameraState({ ...cam, pitch: 0 }, W, H), q = unproject(st0, 0, 0), foot = q ? roadsInViewScale * arcDeg(center, q) : Infinity;   // その 1.5 倍まで（Kenji「せめて１.５倍まで」）
 				if (foot < Infinity) {
 					const gap = (o: number, n: number) => arcDeg(center, nestToLonLat(o, n) as number[]) - 41.5 / 2 ** o;   // タイルの一番近い所までの角距離（中心 − 半分の対角）
-					const keep = Math.max(foot, buildings && bldRange < Infinity && cam.zoom >= topMinZoom ? bldRangeDeg(cam, W, H, center, index.maxOrder) : 0), coarse = Math.max(index.minOrder, lvTop - lv.step);
+					const keep = Math.max(foot, buildings && bldRange < Infinity && cam.zoom >= topMinZoom ? bldRangeDeg(cam, W, H, center, index.maxOrder) : 0), coarse = Math.max(lvFloor, lvTop - lv.step);
 					roadFar = t => gap(t.order, t.npix) > foot;
 					// 低い建物を描く範囲：道の範囲と建物の円の bldHouse 倍の広い方（円は傾けても縮まない物差し）
 					const bR = buildings && bldRange < Infinity && cam.zoom >= topMinZoom ? bldRangeDeg(cam, W, H, center, index.maxOrder) : 0;
@@ -271,7 +274,7 @@ export function createHpxVtFlow({ floor = true, farPx: farPxOpt, farRel = 0, con
 					capAt = (o, n) => o >= coarse && gap(o, n) > keep ? coarse : lvTop;
 				}
 			}
-			want = selectHpxLOD(cam, W, H, { ...select, ...(capAt ? { maxOrderAt: capAt } : {}), minOrder: index.minOrder, maxOrder: lvTop, stride: lv.step, farPx: farPxOpt ?? lv.farPx ?? 1200, farRel, contentMaxZoom: contentZoom ? (o: number) => o + lv.zoomOffset + lv.step - 1e-6 + zShift : null, maxScreenPx, zOrder: (z: number) => Math.max(index!.minOrder, hpxLevelOrder(lv, index!.minOrder, index!.maxOrder, z)), sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
+			want = selectHpxLOD(cam, W, H, { ...select, ...(capAt ? { maxOrderAt: capAt } : {}), minOrder: lvFloor, maxOrder: lvTop, stride: lv.step, farPx: farPxOpt ?? lv.farPx ?? 1200, farRel, contentMaxZoom: contentZoom ? (o: number) => o + lv.zoomOffset + lv.step - 1e-6 + zShift : null, maxScreenPx, zOrder: (z: number) => Math.max(lvFloor, hpxLevelOrder(lv, index!.minOrder, index!.maxOrder, z)), sticky, splitOut: split, groundR: lift.groundR ?? 1, farR: lift.farR ?? lift.groundR ?? 1 })
 				.filter(t => faces!.has(Math.floor(t.npix / 4 ** t.order)));
 			// 段飛ばしでは最も細かい段（建物入り）が topMinZoom より手前の z でも選ばれる（N12＝z13〜15）＝段を下げず、建物だけ描かない（2026-12-10：z14 で建物が立っていた）
 			sticky = split; far = cam.zoom < topMinZoom ? () => true : () => false; rangeDeg = 0;
