@@ -56,8 +56,8 @@ export const BUILDINGS_RANGE = 5;   // 1.3 → 5（同上・遠くまで建物�
 type Layer = Record<string, unknown> & { id: string; type: string };
 const W = (...stops: [number, number][]): unknown[] => ["interpolate", ["linear"], ["zoom"], ...stops.flat()];
 /** 細い道を出し始めるタイルの z（＝Norder + 3） */
-/** 鉄塔と電線の 3D が立つ目盛り（MapLibre の目盛り＝エンジンの z − 1・エンジンの z15・ortho-core の TOWER_MINZ）。ここから 3D の径間に沿う 2D の線と 3D の鉄塔の点を描かない */
-export const POWER_3D_Z = 14;
+/** 鉄塔と電線の 3D が立つ目盛り（MapLibre の目盛り＝エンジンの z − 1）＝建物と同じ z（BUILDINGS_MINZOOM・Kenji 2026-12-26「鉄塔が建つのは建物が建つタイミングと同じでいい」）。ここから 3D の径間に沿う 2D の線と 3D の鉄塔の点を描かない */
+export const POWER_3D_Z = BUILDINGS_MINZOOM - 1;
 export const MINOR_MINZOOM = 14;
 /** 細い道の段（Norder 11）を選び始める視点の zoom（globe の equalTiles.orderMinZoom）：段は画面の広さや傾きで z12.9 前後から選ばれる＝視点の zoom で揃える（本人 2026-11-30「細かい道は Z=13.5〜14 ぐらいから」）。
  *  それまでは Norder 10（太い道・水・緑は同じ絵）＝取るタイルも 1/4 */

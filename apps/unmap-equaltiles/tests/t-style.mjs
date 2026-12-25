@@ -62,7 +62,7 @@ ok("傾きの上限（試し ?tiltcap=1）：z10 45°・z12 60°・z14 75°・�
 ok("既定（旗なし）は細い道を傾きで早めない", !equalTilesStyle().layers.some(l => l.metadata?.["ortho:viewMinzoomTilt"]));
 {   // 索道と送電線（日本だけの別の束・2026-12-25）：道の上・地名の下・送電線は z11・配電線は z13・鉄塔は z15 から
 	const at = id => ids.indexOf(id), L = id => st.layers.find(l => l.id === id);
-	ok("鉄塔の 3D が立つ z15（目盛り 14）から：3D の径間に沿う線（air 1）と 3D の鉄塔（h）の点は描かない", L("power-line").maxzoom === 14 && L("power-line-2d").minzoom === 14 && JSON.stringify(L("power-line-2d").filter).includes('"air"') && JSON.stringify(L("power-tower").filter).includes('"has","h"'));
+	ok("鉄塔の 3D は建物と同じ z16（目盛り 15）から：3D の径間に沿う線（air 1）と 3D の鉄塔（h）の点は描かない（2026-12-26）", L("power-line").maxzoom === 15 && L("power-line-2d").minzoom === 15 && JSON.stringify(L("power-line-2d").filter).includes('"air"') && JSON.stringify(L("power-tower").filter).includes('"has","h"'));
 	ok("索道と送電線は道の上・文字の下", ["power-minor", "power-line", "power-line-2d", "power-tower", "aerialway"].every(id => at(id) > at("road-highway") && at(id) < at("waterway-name")));
 	ok("送電線 z11・配電線 z13・鉄塔 z15（点）・索道 z11", L("power-line").minzoom === 11 && L("power-minor").minzoom === 13 && L("power-tower").minzoom === 15 && L("power-tower").type === "circle" && L("aerialway").minzoom === 11);
 }

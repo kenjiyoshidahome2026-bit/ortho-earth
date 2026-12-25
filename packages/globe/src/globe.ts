@@ -2783,6 +2783,7 @@ renderer.set("view", { showContour: layerState.terrain });
 if (EQT?.roadMeshMinZoom != null) renderer.set("view", { roadMeshMinZoom: EQT.roadMeshMinZoom });   // 立体の道（河津のループ橋）を描き始める z
 let treesOn = !/[?&]trees=0(&|$)/.test(location.search) && (EQT?.trees ?? true);
 renderer.set("view", { trees: treesOn });   // 木を描くか（?trees=0 が優先・後から map.setTrees でフェード）
+if (EQT?.buildingsMinZoom != null) renderer.set("view", { towerMinZoom: EQT.buildingsMinZoom });   // 鉄塔と電線は建物と同じ z で立つ（Kenji 2026-12-26）
 if (/[?&]towers=0(&|$)/.test(location.search)) renderer.set("view", { towers: false });   // 鉄塔と電線の 3D を出さない（重さの比べ・2026-12-25）
 if (EQT && (EQT.buildingsEdge != null || EQT.buildingsAlpha != null)) renderer.set("view", { ...(EQT.buildingsEdge != null ? { bldEdge: EQT.buildingsEdge } : {}), ...(EQT.buildingsAlpha != null ? { bldAlpha: EQT.buildingsAlpha } : {}) });   // 建物の輪郭線と不透明度（WebGPU だけ・Kenji 2026-12-05）
 
