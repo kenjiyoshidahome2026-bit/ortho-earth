@@ -8,6 +8,7 @@ import { hpxToTileFrame, hpxTileProj, healpixGrid } from "../src/tilegrid.ts";
 import { hpxTileCtl } from "../src/build.ts";
 import { HAB_BIAS } from "../src/scene.ts";
 import { worldRadiusM } from "../src/camera.ts";
+import { BUILDING_WGSL } from "../src/gpu/wgsl.ts";
 import { towerVertCount, wirePoints, earthPoints, WIRE_SEG, towerTypeOf, towerHeightOf, wireShade, TOWER_TPL } from "../src/towershape.ts";
 
 let fails = 0;
@@ -54,5 +55,7 @@ ok(gq && gq.shade.length === g?.shade.length && gq.ctl, `ctl でも同じ頂点�
 const old = encodeHpxVt([{ name: POWER_LAYER, extent: 4096, features: [{ type: "point", parts: tg.parts, props: { kind: "tower", height: 60 } }, { type: "line", parts: sg.parts, props: { kind: "line", voltage: 500 } }] }]);
 ok(buildBuildings({ layers: hpxToTileFrame(decodeMVT(old)), z: 15, x: 0, y: 0, proj: hpxTileProj({ order: 12, npix: tg.npix }) }, healpixGrid.origin({ order: 12, npix: tg.npix }), schema) === null, "前の束（3D の属性なし）は何も立てない");
 ok(buildBuildings({ layers: layers(), z: 13, x: 0, y: 0, proj }, o, schema) === null, "立ち上げの z より下のタイルは立てない");
+// 遠くの電線は薄く（相の間隔の画素で・2026-12-25）：頂点で間隔を測り eg.z へ・画素で色を明るい灰へ寄せ、消え際だけ網点で抜く
+ok(/const WIRE_GAP_LO = [\d.]+;/.test(BUILDING_WGSL) && /o\.eg\.z = smoothstep\(WIRE_GAP_LO, WIRE_GAP_HI/.test(BUILDING_WGSL) && /in\.eg\.w < -6\.5 && in\.eg\.z < WIRE_DITHER/.test(BUILDING_WGSL) && /mix\(vec3f\(0\.74, 0\.75, 0\.76\), vec3f\(0\.36, 0\.37, 0\.39\), clamp\(in\.eg\.z/.test(BUILDING_WGSL), "遠くの電線：間隔の画素で明るい灰へ・消え際は網点");
 if (fails) { console.error(`${fails} 件失敗`); process.exit(1); }
 console.log("t-towers-build: all ok");

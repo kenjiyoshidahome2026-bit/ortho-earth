@@ -1351,6 +1351,12 @@ export function terrTileSolidWgsl(code: string): string {
 export const BUILDING_WGSL = /* wgsl */`
 const TREE_DEPTH_K = 1.01;
 const WIRE_HALF_PX = 0.6;   // 電線の幅の半分（CSS px・幅 1.2 px）
+// 遠くの電線は薄く（2026-12-25・遠くで 6〜8 本が重なって黒い帯に見えた）：相の間隔（横に約 8 m・縦に約 8 m）が画面で何画素かを頂点で測り、
+// WIRE_GAP_HI 画素（CSS px）から色を地図に馴染む明るい灰へ寄せ、濃さ WIRE_DITHER より下は網点で抜いて WIRE_GAP_LO 画素で消す（不透明の描き手＝網点は最後の消え際だけ）。値は eg.z で画素へ渡す
+const WIRE_GAP_M = 8.0;
+const WIRE_GAP_LO = 1.0;
+const WIRE_GAP_HI = 6.0;
+const WIRE_DITHER = 0.3;
 const BLD_BACK_IS_FRONT = false;   // 経緯度・高さの表の向きが画面の front_facing と逆なら true（2026-12-07 に絵で確かめる）
 ${FRAME}
 // メッシュ被覆マスク（group(2)）：実フットプリントが立つ区（最大4）を uv 正規化で参照し、基図の押し出し
@@ -1448,6 +1454,15 @@ struct BldOut {
 			let sv = (q.xy / q.w - p.xy / p.w) * F.viewport; let ls = length(sv);
 			if (ls > 1e-6) { let nr = vec2f(-sv.y, sv.x) / ls; p = vec4f(p.xy + nr * select(-1.0, 1.0, up) * (WIRE_HALF_PX * F.params.w) * 2.0 / F.viewport * p.w, p.z, p.w); }
 		}
+		// 相の間隔の画素（CSS px）：電線に直角の横 WIRE_GAP_M と、真上へ WIRE_GAP_M の、画面での長さの大きい方
+		let dn = vec2f(-sin(ang) / max(cos(la), 0.05), cos(ang)) * (WIRE_GAP_M / 111320.0);
+		let reln = deltaToRel(a_pos.xy + dn);
+		let qn = F.clipT + F.mvp * vec4f(reln + h * liftDir(F.origin + a_pos.xy + dn, F.originPt + reln), 0.0);
+		let qu = F.clipT + F.mvp * vec4f(relW + (WIRE_GAP_M / 6371000.0) * liftDir(F.origin + a_pos.xy, dir), 0.0);
+		var gap = 0.0;
+		if (qn.w > 0.0) { gap = max(gap, length((qn.xy / qn.w - p.xy / p.w) * F.viewport)); }
+		if (qu.w > 0.0) { gap = max(gap, length((qu.xy / qu.w - p.xy / p.w) * F.viewport)); }
+		o.eg.z = smoothstep(WIRE_GAP_LO, WIRE_GAP_HI, gap * 0.5 / max(F.params.w, 1e-3));   // viewport＝装置の画素の半分の単位（NDC 2 で全幅）→ CSS px
 	}
 	p.z = logDepthZ(p.w);
 	o.pos = p;
@@ -1458,6 +1473,7 @@ struct BldOut {
 	let egW = fwidth(in.eg.xyz);   // 輪郭線の微分＝discard より前（WGSL は分岐の外でしか fwidth を許さない）
 	if (in.front < 0.0) { discard; }
 	// 木のフェード（F.camZ＝濃さ 0〜1・Kenji 2026-12-25「出す−出さないの間に短くていいのでフェードを」）：不透明の描き手なので 4×4 の網点で抜く＝0.3 秒だけの見え方
+	if (in.eg.w < -6.5 && in.eg.z < WIRE_DITHER) { let q = vec2u(in.pos.xy) & vec2u(3u); let e = q.x ^ q.y; let b = ((e & 1u) << 3u) | ((q.y & 1u) << 2u) | (e & 2u) | ((q.y >> 1u) & 1u); if ((f32(b) + 0.5) / 16.0 >= in.eg.z / WIRE_DITHER) { discard; } }   // 遠くの電線（eg.z＝濃さ・WIRE_GAP_LO〜HI）＝同じ Bayer 4×4 で抜く
 	if (in.eg.w < -0.5 && in.eg.w > -4.5 && F.camZ < 1.0) { let q = vec2u(in.pos.xy) & vec2u(3u); let e = q.x ^ q.y; let b = ((e & 1u) << 3u) | ((q.y & 1u) << 2u) | (e & 2u) | ((q.y >> 1u) & 1u); if ((f32(b) + 0.5) / 16.0 >= F.camZ) { discard; } }   // Bayer 4×4
 	// 実フットプリントが立つセルだけ基図建物を伏せる（矩形でなく被覆マスク＝空白地帯なし）。GLSL ES の
 	// sampler 配列動的添字不可に倣い 4本アンロール（uv は各 bbox 正規化・textureSampleLevel＝FS でも明示 LOD）。
@@ -1483,7 +1499,7 @@ struct BldOut {
 // 面の地の色：建物は P.p0（建物の色）・木（eg.w＜0）は薄い緑（Kenji 2026-12-24「色は薄めに」「薄緑にして」・針葉樹は少しだけ濃い）
 fn bldBase(in: BldOut) -> vec3f {
 	if (in.eg.w > -0.5) { return P.p0.rgb; }
-	if (in.eg.w < -5.5) { return select(vec3f(0.64, 0.65, 0.67), vec3f(0.36, 0.37, 0.39), in.eg.w < -6.5); }   // 鉄塔＝鉄骨の灰色・電線＝濃い灰色（色の情報は持たない・Kenji 2026-12-25）
+	if (in.eg.w < -5.5) { return select(vec3f(0.64, 0.65, 0.67), mix(vec3f(0.74, 0.75, 0.76), vec3f(0.36, 0.37, 0.39), clamp(in.eg.z, 0.0, 1.0)), in.eg.w < -6.5); }   // 鉄塔＝鉄骨の灰色・電線＝濃い灰色（色の情報は持たない・Kenji 2026-12-25）
 	return select(vec3f(0.86, 0.92, 0.82), vec3f(0.82, 0.89, 0.79), -in.eg.w - 1.0 < 0.5);   // 薄い緑（Kenji 12/24「色は少し薄くて大丈夫」で更に薄く）
 }
 // 輪郭線（F.fineP.y＝濃さ 0〜1・建物の枠だけ・0＝切・?bldedge）：外形の角の縦の辺と壁の上下の辺から 1 画素ほどを暗く。
