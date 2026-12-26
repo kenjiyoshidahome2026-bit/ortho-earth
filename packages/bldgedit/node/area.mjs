@@ -2,7 +2,7 @@
 // 範囲の中の升を起点に近い順に、LoD0・LoD1 の棟だけ点群から LoD2 にする。置き場は読むだけ＝結果は編集の記録（スタジオが読む形）として手元に残す。
 //   node area.mjs list   --area=<areas/*.json>                       升の一覧（通信なし）
 //   node area.mjs survey --area=… --work=<作業場所> [--read=<束の根>]    升ごとの LoD の棟数
-//   node area.mjs run    --area=… --work=… [--cells=1] [--npix=<番号>] [--python=…] [--jobs=…] [--blocks=<数>] [--points=<LAS,…> --epsg=…] [--dem=<標高の束>|0]
+//   node area.mjs run    --area=… --work=… [--cells=1] [--npix=<番号>] [--python=…] [--jobs=…] [--blocks=<数>] [--points=<LAS,…> --epsg=…] [--dem=<標高の束>|0] [--parallel=<同時に組む升の数>]
 //   範囲に少しでも掛かる升は丸ごと組む。--clip=1 なら範囲の外の棟を外す
 //   途中で止めても、済んだ区画は blocks/ に残り、同じ命令で続きから動く。--blocks は升ごとに新しく組む区画の上限（試しに使う）
 process.env.HPX_AUTHALIC ??= "1";
@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-const { decodeMLT } = await import("./setup.mjs"), { openDir, openStore } = await import("./store.mjs"), { sha256 } = await import("./publish.mjs"), { lidarLod2 } = await import("./lidar.mjs");
+const { decodeMLT } = await import("./setup.mjs"), { openDir, openStore } = await import("./store.mjs"), { sha256, run } = await import("./publish.mjs"), { lidarLod2 } = await import("./lidar.mjs");
 const { cellsIn, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, sinkWalls, groundUnder, zRange } = await import("../src/index.ts");
 
 export const ORDER = 12, LIVE = "https://r2.equaltiles.org/GIS/hpx/jtrial/world/", DEM = "https://r2.equaltiles.org/GIS/hpx/jtrial-parts/dem/";
@@ -62,6 +62,12 @@ async function main() {
 	if (cmd === "survey") {
 		const rows = []; for (const [i, c] of cells.entries()) { const x = await readCell(store, c.npix, clip); rows.push({ ...c, from: x?.from ?? null, counts: x?.counts ?? {}, targets: x?.targets ?? {} }); console.log(`${i + 1}/${cells.length}\t${c.npix}\t${JSON.stringify(rows.at(-1).counts)}\t${JSON.stringify(rows.at(-1).targets)}`); }
 		save(path.join(W, "survey.json"), { area: area.name, made: new Date().toISOString(), cells: rows }); return;
+	}
+	const par = +opt("parallel", 1);
+	if (par > 1 && !opt("npix")) {   // 升ごとに別のプロセスへ渡す。点群の控えは共有（crop.py が同じ図郭を 1 度だけ取る）
+		const queue = cells.slice(0, +opt("cells", 1)), args = process.argv.slice(3).filter(a => !/^--(parallel|cells)=/.test(a)), failed = [], stop = new AbortController(); for (const s of ["SIGINT", "SIGTERM"]) process.once(s, () => { queue.length = 0; stop.abort(); });
+		await Promise.all(Array.from({ length: par }, async () => { for (let c; (c = queue.shift());) try { await run(process.execPath, [fileURLToPath(import.meta.url), "run", ...args, `--npix=${c.npix}`], { log: s => console.log(`[${c.npix}] ${s}`), signal: stop.signal }); } catch (e) { failed.push(c.npix); console.error(`升 ${c.npix}：${e.message}`); } }));
+		if (failed.length) throw new Error(`${failed.length} 升が済んでいない（同じ命令で続きから）：${failed.join(", ")}`); return;
 	}
 	const only = opt("npix"), files = opt("points"), epsg = opt("epsg"), source = files ? { files: files.split(","), ...(epsg ? { epsg: +epsg } : {}), attribution: opt("attribution") } : { id: "tokyo" };
 	const url = opt("dem", DEM), dem = url === "0" ? null : (await import("../../ortho-core/src/elevation/hpxdem.ts")).sharedHpxDem(url);

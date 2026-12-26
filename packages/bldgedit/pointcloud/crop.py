@@ -2,9 +2,13 @@
 #   python3 crop.py --list            出どころの一覧（JSON）
 #   python3 crop.py <request.json>    { source: { id } か { files, epsg?, attribution?, license? }, boxes: [[西, 南, 東, 北], …], cache, out, view, frame }
 # 出力：<out>.npz（p＝平面直角の m と標高・cls・ret＝lidar-buildings.py の読む形）・<view>（画面用＝東・北・標高・分類の float32）・<out の隣>.json（epsg・出典・点の数）
-import sys, json, os, re, zipfile, urllib.request, urllib.error, hashlib
+import contextlib, sys, json, os, re, zipfile, urllib.request, urllib.error, hashlib
 import numpy as np
 from pyproj import CRS, Transformer
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 HF = "https://huggingface.co/datasets/KenjiYoshida/shizuoka-pointcloud/resolve/main/"
 
@@ -56,6 +60,20 @@ def fetch(url, cache):
     if os.path.exists(dst):
         return dst
     os.makedirs(cache, exist_ok=True)
+    with alone(base + ".lock"):  # 隣の升を別のプロセスが組む時、同じ図郭を 2 度取らない・書きかけを混ぜない
+        return dst if os.path.exists(dst) else download(url, base, dst, zipped)
+
+
+@contextlib.contextmanager
+def alone(path):
+    """同じ名前の札を持つのは 1 プロセスだけ。落ちれば OS が札を放す（fcntl の無い Windows では待たない）"""
+    with open(path, "w") as f:
+        if fcntl:
+            fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def download(url, base, dst, zipped):
     try:
         with urllib.request.urlopen(url, timeout=600) as r, open(base + ".tmp", "wb") as f:
             total = int(r.headers.get("Content-Length") or 0)
