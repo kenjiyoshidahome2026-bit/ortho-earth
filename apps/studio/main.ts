@@ -1,4 +1,4 @@
-// LoD2 スタジオ：地図で升を選ぶ → 3D で見る → 点群か手で LoD2 にする → 保存先に戻す
+// OrthoEarth Studio：地図で升を選ぶ → 3D で見る → 点群か手で LoD2 にする → 保存先に戻す
 import { LICENSES, type LicenseId, alongLine, applyRef, boxOf, buildBox, buildRoof, centre, classifyMesh, editCount, editedTrees, emptyEdits, followOwner, isNewId, isTreeId, itemRef, joinMesh, lod3Owner, mergeParts, minRect, moveRef, nearGround, newId, newStructId, outlineOf, partsOn, placeAtAnchor, placeAtPoint, placeMesh, readGlb, sameShape, setHeight, settle, cloudShift, simplifyMesh, structLayer, tidyTree, tileGround, treeInCell, treeMesh, treeSize, weldMesh, wrapGlb, writeGlb, zRange, DEFAULT_HEIGHT } from "@ortho-earth/bldgedit";
 import type { EditEntry, EditMesh, GlbAnchor, GlbRead, GlbRef, GroundAt, RoofKind, RoofSpec, TileBuilding, TileTree, Tree } from "@ortho-earth/bldgedit";
 import * as api from "./api.ts";
@@ -81,7 +81,7 @@ async function openCell(n: number): Promise<void> {
 }
 /** タイルの地面を EqualTiles の標高から引く。読めなければ、建物の足元からの目安のまま */
 async function loadGround(t: api.OpenTile): Promise<void> {
-	let at: GroundAt | null = null; try { const dem = DEM_URL ? sharedHpxDem(DEM_URL) : null; at = dem && await tileGround(t.model.frame, (lon, lat) => dem.height(lon, lat)); } catch (e) { console.warn("[lod2-studio] 標高", e); }
+	let at: GroundAt | null = null; try { const dem = DEM_URL ? sharedHpxDem(DEM_URL) : null; at = dem && await tileGround(t.model.frame, (lon, lat) => dem.height(lon, lat)); } catch (e) { console.warn("[studio] 標高", e); }
 	if (open !== t) return; ground = at; if (at) view.setGround(t.model, at); panel();
 }
 /** 形はそのままで、足元を地面に着ける */
