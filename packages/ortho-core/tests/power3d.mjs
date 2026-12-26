@@ -35,7 +35,9 @@ ok("折れ点の拾い：3 m のふらつきは残さない・50 m の角は残�
 	ok("地理院の線だけの続き：折れ点と端に足して、在る鉄塔へつなぐ", r.stats.gsiWays === 1 && r.towers.length === 5 && r.spans.length === 4, JSON.stringify([r.towers.length, r.spans.length]));
 	ok("つながりが切れない＝径間の端はどれも鉄塔", r.spans.every(s => s.geometry.coordinates.every(c => r.towers.some(t => t.geometry.coordinates.join() === c.join()))));
 	ok("片端がどこにもつながらない地理院の線だけの区間は、既定では張らず km を数える", await run(osm, w, [[[0, 5], [300, 5], [600, 5], [900, 400], [1200, 400]]]).then(q => q.stats.gsiWays === 0 && q.stats.gsiOnlyKm === 1 && q.towers.length === 2));
-	const pl = await run([[1, 0, 0, T], [2, 50, 20, "power=pole"], [3, 100, 25, "power=pole"], [4, 200, 0, T]], [[1, [1, 2, 3, 4]]]);
+	const pl = await run([[1, 0, 0, T], [2, 50, 20, "power=pole"], [3, 100, 25, "power=pole"], [4, 200, 0, T]], [[1, [1, 2, 3, 4], "power=line,voltage=66000"]]);
+	const ph = await run([[1, 0, 0, T], [2, 100, 20, "power=pole"], [3, 200, 0, T]], [[1, [1, 2, 3]]]);
+	ok("154 kV の線の途中の柱は、低くせず電圧の高さ", ph.towers.length === 3 && ph.towers.every(t => t.properties.h === 45));
 	ok("鉄塔の間の柱：低い支えとしてそのまま通る", pl.stats.pole === 2 && pl.spans.length === 3 && pl.towers.filter(t => t.properties.h === 15).length === 2);
 	const d = await run(osm, w, [[[0, 80], [300, 80]]]);
 	ok("同じ向きの径間が 80 m 横にある線は足さない（二重にしない）", d.stats.gsiWays === 0 && d.towers.length === 2 && d.spans.length === 1);

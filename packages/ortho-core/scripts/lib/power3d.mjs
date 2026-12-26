@@ -23,8 +23,8 @@ import { SPAN_MAX_M, TOWER_H_STEP, WIRE_SAG, wirePoints, towerTypeOf, towerHeigh
 
 export const AZ_STEP = Math.PI / 64;
 export const AIR_M = 40, KV_NEAR_M = 30, AIR_PIECE_M = 20;
-/** 柱（pole）の高さ・折れ曲がりと見る直線からの離れ・足す鉄塔と在る鉄塔の間の最小・地理院の線だけで張る区間の最小・同じ線のずれと見る離れ・区間の端からつなぐ鉄塔の最大（m） */
-export const POLE_H = 15, BEND_M = 5, NEW_GAP_M = 60, GSI_RUN_M = 100, TWIN_M = 120, JOIN_M = 400;
+/** 柱（pole）の高さ・この電圧（kV）以上の線の柱は電圧から高さを決める（そこだけ電線が大きく下がらない）・折れ曲がりと見る直線からの離れ・足す鉄塔と在る鉄塔の間の最小・地理院の線だけで張る区間の最小・同じ線のずれと見る離れ・区間の端からつなぐ鉄塔の最大（m） */
+export const POLE_H = 15, POLE_KV = 100, BEND_M = 5, NEW_GAP_M = 60, GSI_RUN_M = 100, TWIN_M = 120, JOIN_M = 400;
 const R = Math.PI / 180, KY = 110950, kx = y => 111320 * Math.cos(y * R);
 const dec = s => s.replace(/%([0-9a-f]+)%/g, (_, h) => String.fromCodePoint(parseInt(h, 16)));
 const tagsOf = s => Object.fromEntries(s.split(",").filter(Boolean).map(kv => { const i = kv.indexOf("="); return [kv.slice(0, i), dec(kv.slice(i + 1))]; }));
@@ -108,7 +108,7 @@ export async function power3d({ opl, gsiLines = [], gsiOnly = false, height = nu
 			const near = nearT(q.p, NEW_GAP_M); if (near) return near;
 			q.t = { ...q.t, power: "tower" }; q.why = "bend"; st.bendOsm++; return addT(q);
 		};
-		const pole = q => { q.t = { ...q.t, power: "tower", height: q.t.height ?? String(POLE_H) }; q.why = "pole"; st.pole++; return addT(q); };   // 鉄塔と鉄塔の間の柱（OSM の pole）＝低い支えとしてそのまま使う（飛ばすと電線が実際の線から外れる）
+		const pole = q => { q.t = { ...q.t, power: "tower", ...(kvOf(w.t.voltage) >= POLE_KV ? {} : { height: q.t.height ?? String(POLE_H) }) }; q.why = "pole"; st.pole++; return addT(q); };   // 鉄塔と鉄塔の間の柱（OSM の pole）＝低い支えとしてそのまま使う（飛ばすと電線が実際の線から外れる）
 		const cut = ns.flatMap((q, i) => T0(q) || i === 0 || i === ns.length - 1 ? [i] : []), ts = [];
 		for (let c = 0; c < cut.length; c++) {
 			const q = ns[cut[c]]; if (T0(q) || (real(w) && use.get(q.id) > 1)) ts.push(put(q));   // 端が鉄塔でなく、ほかの way と分け合う節点＝つなぎ目
