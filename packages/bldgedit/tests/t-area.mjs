@@ -2,7 +2,7 @@
 process.env.HPX_AUTHALIC = "1";
 import assert from "node:assert/strict";
 import fs from "node:fs"; import os from "node:os"; import path from "node:path";
-const { cellsIn, pickBuildings, blocksOf, judge, tileAt, tileFrame, buildBox, buildRoof, classifyMesh, sinkWalls, zRange } = await import("../src/index.ts"), { runCell } = await import("../node/area.mjs");
+const { cellsIn, pickBuildings, blocksOf, judge, tileAt, tileFrame, buildBox, buildRoof, classifyMesh, settle } = await import("../src/index.ts"), { runCell } = await import("../node/area.mjs");
 const O = 12, area = JSON.parse(fs.readFileSync(new URL("../areas/yamanote.json", import.meta.url))), cells = cellsIn(area.ring, O, area.from);
 assert.ok(cells.length > 25 && cells.length < 60, `${cells.length} 升`); assert.ok(cells.every((c, i) => !i || c.distance >= cells[i - 1].distance)); for (const p of [...area.ring, area.from]) assert.ok(cells.some(c => c.npix === tileAt(O, ...p)));
 
@@ -20,13 +20,13 @@ assert.equal(judge(bs[1], gable(20, 0, 5)).state, "review"); assert.equal(judge(
 	const box = buildBox(sq(60, 0, 20), 30, 0), z = (m, i) => [0, 1, 2].map(k => m.p[3 * m.t[i + k] + 2]), keep = f => { const t = []; for (let i = 0; i < box.t.length; i += 3) if (f(z(box, i))) t.push(...box.t.slice(i, i + 3)); return { ...box, t }; };
 	for (const m of [keep(q => Math.min(...q) < 1 && Math.max(...q) > 29), keep(q => Math.min(...q) < 1)]) assert.deepEqual([...pickBuildings({ frame, buildings: [b(3, m, 1), bs[4]] }).values()], ["stepped", "part"]);
 }
-{ const m = gable(0, 0, 10), k = sinkWalls(m, () => -2.2), top = x => zRange(x)[1] + x.ground; assert.equal(k.mesh.ground, -3); assert.equal(k.down, 3); assert.ok(Math.abs(top(k.mesh) - top(m)) < 1e-9, "屋根の海抜は変わらない"); assert.equal(zRange(k.mesh)[0], 0); assert.equal(k.mesh.p.filter((v, i) => i % 3 === 2 && v === 0).length, m.p.filter((v, i) => i % 3 === 2 && v === 0).length); assert.equal(sinkWalls(m, () => 1).down, 0); assert.equal(sinkWalls(m, () => NaN), null); assert.ok(sinkWalls(buildBox(sq(0, 0, 40), 9, 0), (x, y) => Math.abs(x - 20) < 3 ? -2 : 0.2).down >= 2.5, "壁の途中のへこみ"); }
+{ const m = gable(0, 0, 10), k = settle(m, () => -2.2); assert.equal(k.mesh.ground, -2.2); assert.equal(k.shift, -2.2); assert.deepEqual(k.mesh.p, m.p, "地面からの高さは変わらない"); assert.equal(settle(m, () => NaN), null); assert.equal(settle(buildBox(sq(0, 0, 40), 9, 0), (x, y) => Math.abs(x - 20) < 3 ? -2 : 0.2).mesh.ground, -2, "壁の途中のへこみ"); }
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "area-")); try {
 	let calls = 0; const picks = pickBuildings(model), cell = { sha: "a".repeat(64), from: "buildings", model, picks, counts: {}, targets: {} };
 	const build = async ({ ids }) => { calls++; for (const id of ids) assert.equal(picks.get(id), "target"); if (ids.includes("buildings|6")) throw new Error("x\nこの場所の点群が見つからない"); return { built: { "buildings|0": gable(0, 0, 10), "buildings3d|1": gable(20, 0, 5) }, skipped: { "buildings3d|9": "小さい" }, attribution: "点群" }; };
 	const go = o => runCell({ cell, npix: N, work: tmp, source: {}, license: "CC-BY-4.0", build, ground: () => -2.2, ...o });
 	assert.equal((await go({ maxBlocks: 1 })).report.blocksDone, 1); const r = await go({}); assert.equal(calls, 2, "済んだ区画は組み直さない"); assert.equal(r.report.blocksDone, 2);
-	assert.deepEqual(Object.keys(r.edits.items), ["buildings|0"]); assert.deepEqual(Object.keys(r.review), ["buildings3d|1"]); assert.equal(r.edits.items["buildings|0"].mesh.ground, -3); assert.equal(r.report.foot.sunk, 2); assert.equal(r.report.small, 1); assert.deepEqual(r.report.skipped, { 点群が無い: 1 }); assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, "edits", `${N}.json`))).items["buildings|0"].license, "CC-BY-4.0");
+	assert.deepEqual(Object.keys(r.edits.items), ["buildings|0"]); assert.deepEqual(Object.keys(r.review), ["buildings3d|1"]); assert.equal(r.edits.items["buildings|0"].mesh.ground, -2.2); assert.equal(r.report.foot.moved1m, 2); assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, "measured", `${N}.json`)))["buildings|0"], 0); assert.equal(r.report.small, 1); assert.deepEqual(r.report.skipped, { 点群が無い: 1 }); assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, "edits", `${N}.json`))).items["buildings|0"].license, "CC-BY-4.0");
 	await assert.rejects(runCell({ cell, npix: N, work: path.join(tmp, "b"), source: {}, build: async () => { throw new Error("通信の失敗"); } }), /通信/);
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 console.log(`✓ bldgedit：範囲の升の並び（${cells.length} 升）・LoD2 を飛ばす選び方・採否・続きから`);

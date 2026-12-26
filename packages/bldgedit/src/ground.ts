@@ -20,9 +20,14 @@ export async function tileGround(frame: TileFrame, height: (lon: number, lat: nu
 	};
 }
 
-/** 建物の足元の地面の海抜＝一番低い頂点から 0.5 m までの頂点の下で、地面が一番低い所（斜面で下側が浮かない）。標高が無ければ null */
+/** 建物の足元の地面の海抜＝一番低い頂点から 0.5 m までの頂点と、その間の壁の下（1 m ごと）で、地面が一番低い所（斜面やへこみで浮かない）。標高が無ければ null */
 export function groundUnder(m: EditMesh, at: GroundAt): number | null {
-	const lo = zRange(m)[0]; let g = Infinity; for (let i = 0; i < m.p.length; i += 3) if (m.p[i + 2] <= lo + 0.5) { const z = at(m.p[i], m.p[i + 1]); if (z < g) g = z; }
+	const { p, t } = m, lo = zRange(m)[0], low = (v: number): boolean => p[3 * v + 2] <= lo + 0.5; let g = Infinity; const see = (x: number, y: number): void => { const z = at(x, y); if (z < g) g = z; };
+	for (let v = 0; v < p.length / 3; v++) if (low(v)) see(p[3 * v], p[3 * v + 1]);
+	for (let i = 0; i < t.length; i++) {
+		const a = t[i], b = t[i % 3 === 2 ? i - 2 : i + 1]; if (!low(a) || !low(b)) continue;
+		const x = p[3 * a], y = p[3 * a + 1], dx = p[3 * b] - x, dy = p[3 * b + 1] - y, n = Math.ceil(Math.hypot(dx, dy)); for (let k = 1; k < n; k++) see(x + dx * k / n, y + dy * k / n);
+	}
 	return Number.isFinite(g) ? g : null;
 }
 
@@ -30,16 +35,4 @@ export function groundUnder(m: EditMesh, at: GroundAt): number | null {
 export function settle(m: EditMesh, at: GroundAt): { mesh: EditMesh; shift: number } | null {
 	const g = groundUnder(m, at); if (g === null) return null; const ground = Math.round((g - zRange(m)[0]) * 100) / 100;
 	return { mesh: { ...m, ground }, shift: ground - m.ground };
-}
-
-/** 足元が地面から浮く時だけ、壁の下端を地面の margin m 下まで延ばす。屋根の海抜は変えない（点群の実測を保つ）。down＝延ばした長さ（m・0＝そのまま）。標高が無ければ null */
-export function sinkWalls(m: EditMesh, at: GroundAt, margin = 0.5): { mesh: EditMesh; down: number } | null {
-	let g = groundUnder(m, at); if (g === null) return null; const lo = zRange(m)[0], foot = m.ground + lo, low = (v: number): boolean => m.p[3 * v + 2] <= lo + 0.5;
-	for (let i = 0; i < m.t.length; i++) {   // 長い壁の途中で地面がへこむ所も見る（1 m ごと）
-		const a = m.t[i], b = m.t[i % 3 === 2 ? i - 2 : i + 1]; if (!low(a) || !low(b)) continue;
-		const x = m.p[3 * a], y = m.p[3 * a + 1], dx = m.p[3 * b] - x, dy = m.p[3 * b + 1] - y, n = Math.ceil(Math.hypot(dx, dy)); for (let k = 1; k < n; k++) { const z = at(x + dx * k / n, y + dy * k / n); if (z < g) g = z; }
-	}
-	if (foot <= g) return { mesh: m, down: 0 };
-	const ground = Math.floor((g - margin) * 2) / 2, p = m.p.slice(); for (let i = 2; i < p.length; i += 3) p[i] = m.p[i] <= lo + 0.5 ? 0 : m.p[i] + m.ground - ground;
-	return { mesh: { p, t: m.t.slice(), ground }, down: foot - ground };
 }

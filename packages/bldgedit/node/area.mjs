@@ -13,7 +13,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 const { decodeMLT } = await import("./setup.mjs"), { openDir, openStore } = await import("./store.mjs"), { sha256, run } = await import("./publish.mjs"), { lidarLod2 } = await import("./lidar.mjs");
-const { cellBounds, cellsIn, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, sinkWalls, groundUnder, zRange } = await import("../src/index.ts");
+const { cellBounds, cellsIn, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, settle } = await import("../src/index.ts");
 
 const CROP = path.join(path.dirname(fileURLToPath(import.meta.url)), "../pointcloud/crop.py");
 export const ORDER = 12, LIVE = "https://r2.equaltiles.org/GIS/hpx/jtrial/world/", DEM = "https://r2.equaltiles.org/GIS/hpx/jtrial-parts/dem/";
@@ -31,10 +31,10 @@ export async function readCell(store, npix, ring) {
 /** 検査まで済んだ升か。検査した人（台本）が、見た報告の sha と when を checked/ に書く。組み直した後の古い印は効かない */
 export function isChecked(work, npix) { const r = load(path.join(work, "reports", `${npix}.json`)), c = load(path.join(work, "checked", `${npix}.json`)); return !!r && !!c && r.whole === true && r.blocksDone === r.blocks && c.sha === r.sha && c.made === r.made; }
 
-/** 1 升を組む。ground＝地図の標高（渡すと、浮く棟の壁をそこまで延ばす）。build＝lidarLod2 と同じ口（検定では差し替える） */
+/** 1 升を組む。ground＝地図の標高（渡すと、足元をその地面に合わせて棟ごと上下に動かす＝高さは「地面＋そこからの高さ」で揃える。点群の実測の足元の海抜は measured/ に残す）。build＝lidarLod2 と同じ口（検定では差し替える） */
 export async function runCell({ cell, npix, work, source, license, python, jobs, maxBlocks = Infinity, ground = null, whole = false, build = lidarLod2, log = () => {} }) {
 	const dir = path.join(work, "blocks", `${npix}-${cell.sha.slice(0, 12)}`), byId = new Map(cell.model.buildings.map(b => [b.id, b])), blocks = blocksOf(cell.model.buildings.filter(b => cell.picks.get(b.id) === "target"));
-	const foot = { sunk: 0, over3m: 0, buried3m: 0, maxDown: 0 }, items = {}, review = {}, skipped = {}, states = []; let fresh = 0, done = 0, seconds = 0;
+	const foot = { moved1m: 0, moved3m: 0, maxUp: 0, maxDown: 0 }, measured = {}, items = {}, review = {}, skipped = {}, states = []; let fresh = 0, done = 0, seconds = 0;
 	for (const [i, list] of blocks.entries()) {
 		const f = path.join(dir, `${createHash("sha256").update(list.map(b => b.id).join()).digest("hex").slice(0, 16)}.json`);   // 名前＝組む棟の顔ぶれ。選び方が変われば組み直す
 		let r = load(f);
@@ -47,14 +47,14 @@ export async function runCell({ cell, npix, work, source, license, python, jobs,
 		done++; seconds += r.seconds; Object.assign(skipped, r.skipped);
 		for (const [id, mesh] of Object.entries(r.built)) {
 			const j = judge(byId.get(id), mesh); states.push(j.state); if (j.state === "same") continue;
-			const k = ground && sinkWalls(mesh, ground); if (k?.down) { foot.sunk++; if (k.down > 3) foot.over3m++; foot.maxDown = Math.max(foot.maxDown, k.down); } else if (k && groundUnder(mesh, ground) - mesh.ground - zRange(mesh)[0] > 3) foot.buried3m++;
+			const k = ground && settle(mesh, ground); if (k) { const d = Math.abs(k.shift); if (d > 1) foot.moved1m++; if (d > 3) foot.moved3m++; foot.maxUp = Math.max(foot.maxUp, k.shift); foot.maxDown = Math.max(foot.maxDown, -k.shift); } measured[id] = mesh.ground;
 			const e = { mesh: k?.mesh ?? mesh, how: "lidar", source: r.attribution, license };
 			if (j.state === "review") review[id] = { ...e, why: j.why }; else items[id] = e;
 		}
 	}
 	const why = tally(Object.values(skipped)), SMALL = "小さい";   // 20 m² 未満は元の形のまま＝組めなかった棟には数えない（2026-12-27 Kenji）
 	const edits = checkEdits({ ...emptyEdits(ORDER, npix, cell.sha), items }), report = { made: new Date().toISOString(), whole, npix, sha: cell.sha, from: cell.from, counts: cell.counts, targets: cell.targets, blocks: blocks.length, blocksDone: done, results: tally(states), small: why[SMALL] ?? 0, skipped: Object.fromEntries(Object.entries(why).filter(([k]) => k !== SMALL)), foot, seconds: Math.round(seconds) };
-	save(path.join(work, "edits", `${npix}.json`), edits); save(path.join(work, "review", `${npix}.json`), review); save(path.join(work, "reports", `${npix}.json`), report);
+	save(path.join(work, "edits", `${npix}.json`), edits); save(path.join(work, "measured", `${npix}.json`), measured); save(path.join(work, "review", `${npix}.json`), review); save(path.join(work, "reports", `${npix}.json`), report);
 	return { edits, review, report };
 }
 
