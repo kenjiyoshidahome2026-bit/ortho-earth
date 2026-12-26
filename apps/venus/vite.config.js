@@ -4,7 +4,7 @@ import { crossOriginIsolation, staticHeadersFile, noChunkOptimization, engineAli
 
 // venus＝Venus の EqualTiles（2026-12-22・Kenji「月のような表示プログラムも作りましょう」）。部品 @ortho-earth/planet の素朴なデモ（月の apps/moon と同じ作り）。
 // 楕円体＝VENUS（ellipsoid.ts）・緯度＝authalic を組む時の定数で決める＝この頁は他の天体の束を読まない（読み口が止める）。
-// 束の置き場＝R2（tiles.equaltiles.org/venus-dem・venus-color）＝部品の既定。?dem=・?color= で手元の焼きを指せる
+// 束の置き場＝R2（r2.equaltiles.org/GIS/hpx/venus-dem・venus-color）＝部品の既定。?dem=・?color= で手元の焼きを指せる
 const ROOT = resolve(import.meta.dirname, "../..");
 
 export default defineConfig({
