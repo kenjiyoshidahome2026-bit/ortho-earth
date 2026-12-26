@@ -1,34 +1,28 @@
 // 平面の地図：Norder 12 の升を重ね、押した升を返す。世界のどこでも（升は番地の式から作る＝一覧を持たない）
-//   組み立ては unmap-equaltiles（v3 の雛形）と同じ：基図も標高も EqualTiles・エンジンは WebGPU だけ。引いた世界から升まで、同じ地球儀（OrthoEarth）で続けて寄れる（2026-12-27 Kenji）
-import { hpxBoundary, hpxNeighbors, cellOf, nestToLonLat } from "@ortho-earth/core/healpix";
+//   地球儀（OrthoEarth・WebGPU だけ）に OpenStreetMap の地図画像を貼り、引いた世界から升まで続けて寄れる。傾きと回転は無し（2026-12-27 Kenji）
+//   画像は OSM の標準タイル（https://operations.osmfoundation.org/policies/tiles/）＝手元で人が見る分だけ読む。先読みや一括の取得はしない。出典は地図の隅に出す
+import { hpxBoundary, hpxNeighbors, cellOf } from "@ortho-earth/core/healpix";
 import { tileAt } from "@ortho-earth/bldgedit";
-import { sourcesFrom, equalTilesTerrain, probeTiles, LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, DEM_ATTRIBUTION, buildingsAttribution } from "@ortho-earth/hpxmap/sources";
-import { backdropStyle, equalTilesStyle, setNameLang, COLORS, SEA, SEA_HYPSO_COLOR, HYPSO, HYPSO_COLOR, WORLD_SHADE, WORLD_REAL_ZOOM, OSM_MINZOOM, BUILDINGS_MINZOOM, MINOR_ORDER, MINOR_VIEW_ZOOM } from "@ortho-earth/hpxmap/style";
+import { sourcesFrom } from "@ortho-earth/hpxmap/sources";
+import { backdropStyle } from "@ortho-earth/hpxmap/style";
 
 /** 升を出し始める zoom（エンジンの z＝256 px の世界） */
 const GRID_ZOOM = 11.5, MAX_CELLS = 2500, PICK_ZOOM = 13;
-/** 標高の束の置き場（地図の起伏と、3D の地面・建物の足元が同じ物を読む） */
+const OSM = { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", tileSize: 256, minZoom: 0, maxZoom: 19, name: "OpenStreetMap", attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>' };
+/** OSM の海の色（画像が届くまでの下地） */
+const OSM_SEA = "#aad3df";
+/** 標高の束の置き場（3D の地面と建物の足元） */
 export const DEM_URL: string | null = sourcesFrom(location.href).dem;
 export interface TileMap { setStatus(cover: Iterable<number>, edited: Iterable<number>): void; go(lon: number, lat: number, zoom?: number): void; view(): { lon: number; lat: number; zoom: number } }
 type Ring = [number, number][];
 
 export async function createTileMap(el: HTMLElement, order: number, on: { pick(npix: number): void; hover(npix: number | null): void; grid(shown: boolean): void }): Promise<TileMap> {
-	const { createGlobe } = await import("@ortho-earth/globe"), src = sourcesFrom(location.href), bld = src.bld;
-	setNameLang("ja", null);
-	const late = new Promise<null>(ok => setTimeout(ok, 2500, null)), note = (u: string | null): Promise<string | null> => u ? Promise.race([probeTiles(u).then(r => r.attribution ?? null), late]) : Promise.resolve(null);
-	const [demAttr, bldAttr, patchAttr] = await Promise.all([note(src.dem), note(bld), note(src.bldPatch)]);
-	const extraUrl = [src.plus, src.roadPatch, bld, bld ? src.bldPatch : null].filter((u): u is string => !!u);
+	const { createGlobe } = await import("@ortho-earth/globe");
 	const map = await createGlobe({
-		target: el, view: location.hash || "#2.2/30/138", region: null, style: backdropStyle(), webgpuOnly: true, maxPitch: 0, zoomMax: 19, chips: false, mesh: false, lang: "ja",
-		equalTiles: {
-			url: src.tiles, elevation: true, ...(extraUrl.length ? { extraUrl } : {}), style: equalTilesStyle("local"),
-			...(src.dem ? { hypso: { url: src.dem, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: HYPSO, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}),
-			underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: BUILDINGS_MINZOOM, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM },
-			attribution: [TILES_ATTRIBUTION, ...buildingsAttribution([bldAttr, patchAttr])].filter(Boolean).join(" · "),
-		},
-		...(src.dem ? { terrain: equalTilesTerrain(src.dem, demAttr ?? DEM_ATTRIBUTION) } : {}),
-		worldBelow: OSM_MINZOOM, worldContent: { lang: "ja", minZoom: WORLD_REAL_ZOOM[0] }, instruments: ["pos", "attr", "scale"], urlHash: true, persistView: false, night: false,   // 升を選ぶ地図＝夜の側も明るいまま
+		target: el, view: location.hash || "#2.2/30/138", region: null, style: backdropStyle(OSM_SEA), webgpuOnly: true, maxPitch: 0, zoomMax: 19, chips: false, mesh: false, lang: "ja",
+		instruments: ["pos", "attr", "scale"], urlHash: true, persistView: false, night: false, coastline: false, terrain: false,   // 夜の面・海岸線・起伏は出さない＝OSM の絵だけ
 	} as Parameters<typeof createGlobe>[0]);
+	void map.raster.add("osm", OSM, { order: "under", hideFills: false }).catch(e => console.warn("[studio] OSM", e));
 	map.setZoomMin(1.6);   // 球が小さくなり過ぎる手前で止める
 	map.setCameraUpdate(() => ({ pitch: 0, bearing: 0 }));   // 平面＝真上から・北が上
 	let cover = new Set<number>(), edited = new Set<number>(), hover: number | null = null;
@@ -49,16 +43,12 @@ export async function createTileMap(el: HTMLElement, order: number, on: { pick(n
 	}
 	const fc = (list: number[]): unknown => { const near = centre()[0]; return { type: "FeatureCollection", features: list.map(n => { const r = ringOf(n, near); return { type: "Feature", id: n, properties: { s: edited.has(n) ? 2 : cover.has(n) ? 1 : 0 }, geometry: { type: "Polygon", coordinates: [[...r, r[0]]] } }; }) }; };
 	const put = (id: string, list: number[]): void => { (map.getSource(id) as { setData(d: unknown): void } | undefined)?.setData(fc(list)); };
-	/** 引いた時：直した升と差し替えのある升を点で見せる */
-	const dots = (list: number[]): void => { (map.getSource("cell-dots") as { setData(d: unknown): void } | undefined)?.setData({ type: "FeatureCollection", features: list.sort((a, b) => +edited.has(a) - +edited.has(b)).map(n => { const p = nestToLonLat(order, n); return { type: "Feature", properties: { s: edited.has(n) ? 2 : 1 }, geometry: { type: "Point", coordinates: [p[0], p[1]] } }; }) }); };
-	let key = "", shown = false;
+	let key = "";
 	function draw(force = false): void {
-		const show = zoom() >= GRID_ZOOM; on.grid(show); if (show) dots([]); else if (force || shown) dots([...new Set([...cover, ...edited])]); shown = show; const list = show ? cells() : [], k = list.join(); if (k === key && !force) return; key = k; put("cells", list);
+		const show = zoom() >= GRID_ZOOM; on.grid(show); const list = show ? cells() : [], k = list.join(); if (k === key && !force) return; key = k; put("cells", list);
 	}
 	const empty = { type: "FeatureCollection", features: [] };
 	map.addSource("cells", { type: "geojson", data: empty as never }); map.addSource("cell-hover", { type: "geojson", data: empty as never });
-	map.addSource("cell-dots", { type: "geojson", data: empty as never });
-	map.addLayer({ id: "cell-dots", type: "circle", source: "cell-dots", paint: { "circle-radius": ["match", ["get", "s"], 2, 6, 2.5], "circle-color": ["match", ["get", "s"], 2, "#1f9d63", "#2f6fed"], "circle-opacity": 0.85, "circle-stroke-width": ["match", ["get", "s"], 2, 2, 0], "circle-stroke-color": "#ffffff" } });
 	map.addLayer({ id: "cell-fill", type: "fill", source: "cells", paint: { "fill-color": ["match", ["get", "s"], 2, "#1f9d63", "#2f6fed"], "fill-opacity": ["match", ["get", "s"], 2, 0.34, 1, 0.12, 0] } });
 	map.addLayer({ id: "cell-hover", type: "fill", source: "cell-hover", paint: { "fill-color": "#2f6fed", "fill-opacity": 0.3 } });
 	map.addLayer({ id: "cell-line", type: "line", source: "cells", paint: { "line-color": ["match", ["get", "s"], 2, "#12764a", "#2a4f96"], "line-width": ["interpolate", ["linear"], ["zoom"], 12, 0.6, 15, 1.6], "line-opacity": 0.75 } });

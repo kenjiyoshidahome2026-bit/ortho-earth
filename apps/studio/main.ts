@@ -87,7 +87,7 @@ async function loadGround(t: api.OpenTile): Promise<void> {
 /** 形はそのままで、足元を地面に着ける */
 const onGround = (m: EditMesh): { mesh: EditMesh; shift: number } | null => typeof ground === "function" ? settle(m, ground) : null;
 const inBox = (s: api.Source, lon: number, lat: number): boolean => lon >= s.bbox[0] && lat >= s.bbox[1] && lon <= s.bbox[2] && lat <= s.bbox[3];
-let gridShown = true; const gridNote = (): void => { $("map-note").textContent = gridShown ? "" : "拡大すると、Norder 12 の升が出ます。"; };
+let gridShown = true; const gridNote = (): void => { $("map-note").textContent = gridShown ? "" : "拡大すると、Norder 12 の升が出ます。"; $("map-note").parentElement!.classList.toggle("no-grid", !gridShown); };
 function tool(t: Tool): void { rowFrom = null; rowRun = false; view.setRowStart(null); view.setTool(t); for (const b of document.querySelectorAll<HTMLElement>("[data-tool]")) b.setAttribute("aria-pressed", String(b.dataset.tool === t)); hint(); if (open) panel(); }
 function hint(s?: string): void { $("tool-hint").textContent = s ?? (view.tool === "tree" ? TREE_HINT[plan.row ? "row" : "one"] : view.tool === "move" && treeSel.length ? "選んだ木をドラッグして動かします。" : (view.tool === "face" || view.tool === "vertex" || view.tool === "move") && sel.length !== 1 ? "先に建物を 1 棟クリックして選びます。" : HINT[view.tool]); }
 
