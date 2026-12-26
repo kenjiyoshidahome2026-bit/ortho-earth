@@ -57,3 +57,9 @@ export function judge(before: TileBuilding, after: EditMesh): Judged {
 	if (classifyMesh(after).lod >= 2) return { state: "lod2" };
 	return { state: before.info.lod === 0 ? "flat" : "same" };
 }
+
+/** 点群の控えを残す範囲（西・南・東・北）：まだ済んでいない升の外接の枠 */
+export function cellBounds(order: number, npix: number): [number, number, number, number] {
+	const f = tileFrame(order, npix), c = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => f.toLonLat(...f.toLocal(x, y)));
+	return [Math.min(...c.map(p => p[0])), Math.min(...c.map(p => p[1])), Math.max(...c.map(p => p[0])), Math.max(...c.map(p => p[1]))];
+}
