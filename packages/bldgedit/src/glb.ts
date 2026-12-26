@@ -41,7 +41,7 @@ const IDENT: Mat = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const mul = (a: Mat, b: Mat): Mat => { const o = new Array<number>(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[4 * c + r] = a[r] * b[4 * c] + a[4 + r] * b[4 * c + 1] + a[8 + r] * b[4 * c + 2] + a[12 + r] * b[4 * c + 3]; return o; };
 interface GNode { name?: string; mesh?: number; children?: number[]; matrix?: Mat; translation?: number[]; rotation?: number[]; scale?: number[]; extras?: Record<string, unknown> }
 interface GAccessor { bufferView?: number; byteOffset?: number; componentType: number; count: number; type: string; normalized?: boolean; sparse?: unknown }
-interface GDoc { asset?: { extras?: Record<string, unknown> }; scene?: number; scenes?: { nodes?: number[] }[]; nodes?: GNode[]; meshes?: { primitives: { attributes: Record<string, number>; indices?: number; mode?: number }[] }[]; accessors?: GAccessor[]; bufferViews?: { buffer: number; byteOffset?: number; byteLength: number; byteStride?: number }[]; buffers?: { uri?: string }[]; textures?: unknown[]; extensionsRequired?: string[] }
+interface GDoc { asset?: { extras?: Record<string, unknown> }; scene?: number; scenes?: { nodes?: number[] }[]; nodes?: GNode[]; meshes?: { primitives: { attributes: Record<string, number>; indices?: number; mode?: number }[] }[]; accessors?: GAccessor[]; bufferViews?: { buffer: number; byteOffset?: number; byteLength: number; byteStride?: number }[]; buffers?: { uri?: string }[]; textures?: unknown[]; extensionsRequired?: string[]; extensions?: Record<string, unknown> }
 function local(n: GNode): Mat {
 	if (n.matrix) return n.matrix; const [x, y, z, w] = n.rotation ?? [0, 0, 0, 1], [a, b, c] = n.scale ?? [1, 1, 1], [tx, ty, tz] = n.translation ?? [0, 0, 0];
 	return [(1 - 2 * (y * y + z * z)) * a, 2 * (x * y + z * w) * a, 2 * (x * z - y * w) * a, 0, 2 * (x * y - z * w) * b, (1 - 2 * (x * x + z * z)) * b, 2 * (y * z + x * w) * b, 0, 2 * (x * z + y * w) * c, 2 * (y * z - x * w) * c, (1 - 2 * (x * x + y * y)) * c, 0, tx, ty, tz, 1];
@@ -53,7 +53,7 @@ function anchorOf(e: Record<string, unknown> | undefined): (GlbAnchor & { id?: u
 export function readGlb(buf: Uint8Array): GlbRead {
 	const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength); if (buf.length < 20 || v.getUint32(0, true) !== 0x46546c67) throw new Error("GLB ではないファイルです"); if (v.getUint32(4, true) !== 2) throw new Error("glTF 2.0 の GLB だけを読めます");
 	let J: GDoc | null = null, bin = -1, binEnd = 0; for (let o = 12; o + 8 <= buf.length;) { const len = v.getUint32(o, true), type = v.getUint32(o + 4, true); if (o + 8 + len > buf.length) throw new Error("GLB が途中で切れています"); if (type === 0x4e4f534a) J = JSON.parse(new TextDecoder().decode(buf.subarray(o + 8, o + 8 + len))) as GDoc; else if (type === 0x004e4942 && bin < 0) { bin = o + 8; binEnd = bin + len; } o += 8 + len; }
-	if (!J) throw new Error("GLB の中身（JSON）がありません"); const g = J, bad = (g.extensionsRequired ?? []).filter(x => !READABLE.has(x));
+	if (!J) throw new Error("GLB の中身（JSON）がありません"); const g = J; if (g.extensions?.CESIUM_RTC) throw new Error("CESIUM_RTC で位置を埋め込んだ GLB は読めません"); const bad = (g.extensionsRequired ?? []).filter(x => !READABLE.has(x));
 	if (bad.length) throw new Error(`圧縮などの拡張（${bad.join("、")}）は読めません。圧縮なしで書き出してください`);
 	const read = (k: number, width: number): Float64Array => {
 		const a = g.accessors?.[k]; if (!a) throw new Error("GLB の中の参照が壊れています"); if (a.sparse) throw new Error("sparse の座標は読めません。普通の形で書き出してください");

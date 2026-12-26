@@ -39,6 +39,17 @@ try {
 	assert.deepEqual(m.buildings.map(b => b.info.lod), [1, 2, 1], "残した箱・切妻・新しい箱"); assert.deepEqual(m.buildings.map(b => b.mesh.ground), [3, 3, 4]); assert.ok(Math.abs(m.buildings[1].info.height - 9) < 0.02); assert.deepEqual(m.other, { bridges3d: 1 });
 	assert.equal(Buffer.compare(Buffer.from((await store.tile(O, C)).bytes), c0), 0, "触っていないタイルはバイト列のまま");
 	await assert.rejects(uploadPatch({ store, built, work }), /変わった/, "同じ組み立てを 2 度は上げない");
+	{
+		// LoD3：GLB と目録も一緒に出る → 動かすと入れ替わる → 消すと目録から外れる
+		const { writeGlb, applyRef, mergeParts, readGlb, itemRef, lod3Owner, moveRef, placeMesh, centre } = await import("../src/index.ts"), { readLod3, sha16 } = await import("../node/lod3.mjs"), f = tileFrame(O, A), raw = writeGlb([{ id: "x", mesh: buildRoof(sq(0, 0, 10), { kind: "hip", eave: 4, rise: 2 }, 0) }], f, { lon: f.lon, lat: f.lat, ground: 0 }), load = async s => s === sha16(raw) ? raw : store.write.bytes(`buildings-lod3/${(await readLod3(store)).items.find(i => i.file.includes(s)).file}`);
+		const ref = { sha: sha16(raw), bytes: raw.length, scale: 1, deg: 0, e: 200, n: 0, z: 0 }, mk = r => { const e = emptyEdits(O, A, ""); e.items["new|1"] = { mesh: applyRef(mergeParts(readGlb(raw).parts), r, 4), how: "manual", lod: 3, glb: r }; return e; };
+		const go = async e => { e.sha = sha256((await store.tile(O, A)).bytes); await uploadPatch({ store, built: await buildPatch({ store, edits: [e], work, loadGlb: load }), work }); return (await readLod3(store)).items; }, bs = async () => readBuildings(decodeMLT(new Uint8Array((await store.tile(O, A)).bytes)), O, A).buildings;
+		const [a] = await go(mk(ref)); assert.ok(fs.existsSync(path.join(live, "buildings-lod3", a.file))); assert.equal(a.npix, A); assert.equal(a.ground, 4); assert.equal(a.height, 6);
+		const o = lod3Owner(a, f, await bs()); assert.equal(o.mesh.ground, 4); const e = emptyEdits(O, A, ""), r2 = moveRef(itemRef(a, f), centre(o.mesh), 30, 0, 90); e.items[o.id] = { mesh: placeMesh(o.mesh, 30, 0, 90), how: "manual", lod: 3, glb: r2 };
+		const list = await go(e); assert.equal(list.length, 1); assert.notEqual(list[0].file, a.file); assert.ok(Math.abs(f.fromLonLat(list[0].lon, list[0].lat)[0] - f.fromLonLat(a.lon, a.lat)[0] - 30) < 0.1);
+		const o2 = lod3Owner(list[0], f, await bs()), d = emptyEdits(O, A, ""); d.items[o2.id] = { mesh: null, how: "manual" }; assert.equal((await go(d)).length, 0);
+		t1.bytes = (await store.tile(O, A)).bytes; pidx.made = (await store.refresh()).made; r.made = pidx.made; Object.assign(pidx, JSON.parse(fs.readFileSync(path.join(parts, "buildings-patch/index.json"))));
+	}
 	const e2 = emptyEdits(O, A, sha256(t1.bytes)); e2.items["buildings3d|0"] = { mesh: null, how: "manual" }; const b2 = await buildPatch({ store, edits: [e2], work });
 	pidx.made = "2020-01-01T00:00:00.000Z"; fs.writeFileSync(path.join(parts, "buildings-patch/index.json"), JSON.stringify(pidx)); await assert.rejects(uploadPatch({ store, built: b2, work }), /写しが古い/); assert.equal((await store.refresh()).made, r.made, "写しが古い時は何も上げない");
 	console.log("✓ bldgedit：束の読み・組み立て・上げ・読み戻し・控え・版の食い違い");

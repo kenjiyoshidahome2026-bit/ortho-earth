@@ -11,12 +11,12 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), { ROOT, decodeMLT } = await import("@ortho-earth/bldgedit/node/setup");
 const { openDir, openStore, r2Put } = await import("@ortho-earth/bldgedit/node/store"), { buildPatch, uploadPatch, sha256 } = await import("@ortho-earth/bldgedit/node/publish"), { lidarLod2, listSources } = await import("@ortho-earth/bldgedit/node/lidar");
-const { readBuildings, checkEdits } = await import("@ortho-earth/bldgedit");
+const { readLod3, sha16, MAX_GLB } = await import("@ortho-earth/bldgedit/node/lod3"), { readBuildings, checkEdits, readGlb, LOD3 } = await import("@ortho-earth/bldgedit");
 
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const API = "https://api.ortho-earth.com", V3 = "GIS/hpx/jtrial/world", V3_PARTS = "GIS/hpx/jtrial-parts";
 const PORT = +opt("port", 5290), WORK = path.resolve(opt("work", path.join(ROOT, "bake-out/lod2-studio"))), VENV = path.join(WORK, "venv/bin/python3"), PYTHON = opt("python", fs.existsSync(VENV) ? VENV : "python3");
-const EDITS = path.join(WORK, "edits"), JOBS = path.join(WORK, "jobs"); for (const d of [EDITS, JOBS]) fs.mkdirSync(d, { recursive: true });
+const EDITS = path.join(WORK, "edits"), JOBS = path.join(WORK, "jobs"), GLBS = path.join(WORK, "glb"); for (const d of [EDITS, JOBS, GLBS]) fs.mkdirSync(d, { recursive: true });
 
 function apiKey() {
 	if (process.env.API_KEY) return process.env.API_KEY;
@@ -41,6 +41,12 @@ function startJob(kind, fn) {
 const editFile = n => path.join(EDITS, `${n}.json`), num = s => { const n = Number(s); if (!Number.isInteger(n) || n < 0) throw Object.assign(new Error("番号が違う"), { status: 400 }); return n; };
 const loadEdits = () => fs.readdirSync(EDITS).filter(f => /^\d+\.json$/.test(f)).map(f => checkEdits(JSON.parse(fs.readFileSync(path.join(EDITS, f), "utf8")))).filter(e => Object.keys(e.items).length);
 const tile = async n => { const t = await store.tile(store.patchIndex?.minOrder ?? 12, n); return { ...t, sha: sha256(t.bytes) }; };
+/** 編集が指す GLB：手元に無ければ、公開した物を目録から取って置く */
+async function loadGlb(sha) {
+	if (!/^[0-9a-f]{16}$/.test(sha)) throw Object.assign(new Error("GLB の名前が違う"), { status: 400 }); const f = path.join(GLBS, `${sha}.glb`); if (fs.existsSync(f)) return new Uint8Array(fs.readFileSync(f));
+	const it = (await readLod3(store)).items.find(i => i.file.endsWith(`/${sha}.glb`)); if (!it) throw Object.assign(new Error("GLB が見つからない。もう一度読み込んでください"), { status: 404 });
+	const b = await store.write.bytes(`${LOD3}/${it.file}`); if (sha16(b) !== sha) throw new Error("GLB の中身が目録と違う"); fs.writeFileSync(f, b); return b;
+}
 const attributionOf = edits => [...new Set(edits.flatMap(e => Object.values(e.items)).map(i => i.source).filter(Boolean))].join(" · ");
 let built = null, sources = null;   // 組み立てた束（上げる前）・点群の出どころ
 
@@ -59,6 +65,9 @@ const routes = {
 		if (Object.keys(e.items).length) { fs.writeFileSync(editFile(n) + ".tmp", JSON.stringify(e)); fs.renameSync(editFile(n) + ".tmp", editFile(n)); } else fs.rmSync(editFile(n), { force: true });
 		built = null; return { ok: true };
 	},
+	"GET /api/lod3": async q => { const n = num(q.get("n")); return (await readLod3(store)).items.filter(i => i.npix === n); },
+	"GET /api/glb": async q => ({ raw: await loadGlb(q.get("sha") ?? ""), headers: { "Content-Type": "model/gltf-binary" } }),
+	"PUT /api/glb": async (_q, body) => { if (body.length > MAX_GLB) throw Object.assign(new Error("GLB は 100 MB までです"), { status: 413 }); readGlb(body); const sha = sha16(body); fs.writeFileSync(path.join(GLBS, `${sha}.glb`), body); return { sha, bytes: body.length }; },
 	"POST /api/lidar": async (_q, body) => startJob("lidar", async (log, j) => {
 		const n = num(body.npix), t = await tile(n); if (!t.bytes) throw new Error("このタイルには建物が無い"); if (t.sha !== body.sha) throw new Error("タイルが置き場で変わった。開き直してください");
 		const m = readBuildings(decodeMLT(new Uint8Array(t.bytes)), store.patchIndex.minOrder, n), dir = path.join(JOBS, "lidar");
@@ -69,7 +78,7 @@ const routes = {
 	"GET /api/points": async () => ({ raw: fs.readFileSync(path.join(JOBS, "lidar/points.bin")), headers: {} }),
 	"GET /api/job": async q => { const j = jobs.get(q.get("id")); if (!j) throw Object.assign(new Error("その処理は無い"), { status: 404 }); return { id: j.id, kind: j.kind, state: j.state, log: j.log.slice(-12), result: j.state === "done" ? j.result : null, error: j.error }; },
 	"POST /api/cancel": async (_q, body) => { jobs.get(body.id)?.abort.abort(); return { ok: true }; },
-	"POST /api/build": async () => startJob("build", async log => { const edits = loadEdits(); built = null; const b = await buildPatch({ store, edits, work: WORK, log, attribution: attributionOf(edits) }); built = { ...b, edits: edits.map(e => [e.npix, sha256(JSON.stringify(e))]) }; return { tiles: b.tiles, faces: b.faces, target: store.write.dir, canUpload, bytes: b.index.faces.filter(f => b.faces.includes(f.face)).reduce((s, f) => s + f.bytes, 0) }; }),
+	"POST /api/build": async () => startJob("build", async log => { const edits = loadEdits(); built = null; const b = await buildPatch({ store, edits, work: WORK, log, attribution: attributionOf(edits), loadGlb }); built = { ...b, edits: edits.map(e => [e.npix, sha256(JSON.stringify(e))]) }; return { tiles: b.tiles, faces: b.faces, lod3: b.lod3?.files.length ?? 0, lod3Bytes: b.lod3?.files.reduce((s, f) => s + fs.statSync(f.file).size, 0) ?? 0, target: store.write.dir, canUpload, bytes: b.index.faces.filter(f => b.faces.includes(f.face)).reduce((s, f) => s + f.bytes, 0) }; }),
 	"POST /api/upload": async () => startJob("upload", async log => {
 		if (!built) throw new Error("先に組み立ててください");
 		for (const e of loadEdits()) if (built.edits.find(([n]) => n === e.npix)?.[1] !== sha256(JSON.stringify(e))) throw new Error("組み立てた後に編集が変わった。もう一度組み立ててください");
@@ -89,7 +98,7 @@ async function api(req, res, url) {
 		if (req.method !== "GET" && (!req.headers.origin || !LOCAL.has(new URL(req.headers.origin).host) || req.headers["x-studio"] !== "1")) return send(403, "forbidden");
 		const h = routes[`${req.method} ${url.pathname}`]; if (!h) return send(404, "not found");
 		let body = null;
-		if (req.method !== "GET") { const a = []; let n = 0; for await (const c of req) { n += c.length; if (n > 256e6) return send(413, "too large"); a.push(c); } body = a.length ? JSON.parse(Buffer.concat(a).toString("utf8")) : {}; }
+		if (req.method !== "GET") { const a = []; let n = 0; for await (const c of req) { n += c.length; if (n > 256e6) return send(413, "too large"); a.push(c); } const b = Buffer.concat(a); body = url.pathname === "/api/glb" ? new Uint8Array(b) : a.length ? JSON.parse(b.toString("utf8")) : {}; }
 		const r = await h(url.searchParams, body);
 		if (r?.raw) send(200, r.raw, { "Content-Type": "application/octet-stream", ...r.headers }); else send(200, JSON.stringify(r), { "Content-Type": "application/json; charset=utf-8" });
 	} catch (e) { res.writeHead(e.status ?? 500, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(JSON.stringify({ error: e.message })); }

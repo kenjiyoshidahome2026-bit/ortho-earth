@@ -11,6 +11,7 @@ import { PATCH } from "./store.mjs";
 import { openPMTiles } from "../../ortho-core/scripts/lib/pm-read.mjs";
 import { cellOf, hpxPath, hpxLatMismatch } from "../../ortho-core/src/healpix.ts";
 import { encodeMltMeshLayer } from "../../tile-formats/src/mlt-mesh.ts";
+import { buildLod3, uploadLod3 } from "./lod3.mjs";
 import { checkEdits, isNewId } from "../src/edits.ts";
 import { tileFrame } from "../src/frame.ts";
 import { toTileMesh, FLAT_LAYER, MESH_LAYER, MESH_EXTENT } from "../src/tile.ts";
@@ -31,7 +32,7 @@ const link = (from, to) => { fs.rmSync(to, { force: true }); try { fs.linkSync(f
 const counts = bytes => { const o = {}; if (bytes) { const t = decodeMLT(new Uint8Array(bytes)); for (const k in t) o[k] = t[k].features.length; } return o; };
 
 /** @returns {{ dir, baseMade, faces: number[], tiles: object[], index: object }} */
-export async function buildPatch({ store, edits, work, log = () => {}, attribution = "", mlt = path.join(os.homedir(), ".cargo/bin/mlt") }) {
+export async function buildPatch({ store, edits, work, log = () => {}, attribution = "", loadGlb = null, mlt = path.join(os.homedir(), ".cargo/bin/mlt") }) {
 	edits = edits.map(checkEdits).filter(e => Object.keys(e.items).length);
 	if (!edits.length) throw new Error("編集がありません");
 	const idx = await store.refresh(); if (!idx) throw new Error("差し替えの束の目録が読めない");
@@ -76,7 +77,8 @@ export async function buildPatch({ store, edits, work, log = () => {}, attributi
 		for (const k of new Set([...Object.keys(want), ...Object.keys(got)])) if ((want[k] ?? 0) !== (got[k] ?? 0)) throw new Error(`タイル ${t.name} の層 ${k} の数が合わない（${got[k] ?? 0}・${want[k] ?? 0} のはず）`);
 		t.after = got;
 	}
-	const index = JSON.parse(fs.readFileSync(path.join(last, "index.json"), "utf8")), built = { dir, baseMade: idx.made, faces: [...byFace.keys()], tiles, index };
+	const index = JSON.parse(fs.readFileSync(path.join(last, "index.json"), "utf8")), built = { dir, baseMade: idx.made, faces: [...byFace.keys()], tiles, index, lod3: await buildLod3({ store, edits, dir, load: loadGlb ?? (() => { throw new Error("GLB の読み口が無い"); }) }) };
+	if (built.lod3?.files.length) log(`LoD3 の GLB ${built.lod3.files.length} 個を用意した`);
 	fs.writeFileSync(path.join(dir, "built.json"), JSON.stringify(built));
 	log("手元での組み立てと数の突き合わせが済んだ");
 	return built;
@@ -117,6 +119,7 @@ export async function uploadPatch({ store, built, work, log = () => {} }) {
 	for (const f of built.faces) { const was = now.faces.find(x => x.face === f); if (was) link(path.join(built.dir, `prev-${f}`, was.file), path.join(backup, was.file)); }
 	log(`控え：${backup}`);
 	const again = await write.json(`${PATCH}/index.json`); if (again?.made !== built.baseMade) throw new Error("上げる直前に置き場の束が変わった。もう一度組み立ててください");
+	if (built.lod3) await uploadLod3({ store, lod3: built.lod3, dir: built.dir, backup, log });
 	for (const f of built.faces) { log(`面 ${f} を上げる`); await write.put(`${PATCH}/face${f}.pmtiles`, path.join(pin, `face${f}.pmtiles`)); }
 	await write.put(`${PATCH}/index.json`, path.join(up, "index.json"));
 	if (parts) {

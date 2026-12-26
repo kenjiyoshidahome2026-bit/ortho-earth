@@ -1,18 +1,19 @@
 // 手元のサーバー（server.mjs）との口
 import { decodeMLT } from "@ortho-earth/tile-formats/decode";
 import { readBuildings, emptyEdits } from "@ortho-earth/bldgedit";
-import type { TileEdits, TileModel, EditMesh } from "@ortho-earth/bldgedit";
+import type { TileEdits, TileModel, EditMesh, Lod3Item } from "@ortho-earth/bldgedit";
 
 export interface Source { id: string; name: string; bbox: [number, number, number, number]; attribution: string }
 export interface State { order: number; made: string; cover: number[]; edits: { npix: number; count: number }[]; canUpload: boolean; target: string; sources: Source[]; sourcesError: string | null; job: { id: string; kind: string } | null }
 export interface Job<T> { id: string; kind: string; state: "running" | "done" | "failed"; log: string[]; result: T | null; error: string | null }
 export interface LidarResult { built: Record<string, EditMesh>; skipped: Record<string, string>; points: string; attribution: string; count: number }
 export interface BuiltTile { npix: number; name: string; dropped: number; added: number; before: Record<string, number>; after: Record<string, number> }
-export interface BuildResult { tiles: BuiltTile[]; faces: number[]; target: string; canUpload: boolean; bytes: number }
+export interface BuildResult { tiles: BuiltTile[]; faces: number[]; /** 出す LoD3 の GLB の数と大きさ */ lod3: number; lod3Bytes: number; target: string; canUpload: boolean; bytes: number }
 export interface UploadResult { made: string; backup: string }
 
 async function call(method: string, path: string, body?: unknown): Promise<Response> {
-	const r = await fetch(path, { method, headers: method === "GET" ? {} : { "X-Studio": "1", "Content-Type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) }).catch(() => { throw new Error("手元のサーバーにつながらない。npm start が動いているか確かめてください"); });
+	const raw = body instanceof Uint8Array;
+	const r = await fetch(path, { method, headers: method === "GET" ? {} : { "X-Studio": "1", "Content-Type": raw ? "application/octet-stream" : "application/json" }, body: method === "GET" ? undefined : raw ? body as Uint8Array<ArrayBuffer> : JSON.stringify(body ?? {}) }).catch(() => { throw new Error("手元のサーバーにつながらない。npm start が動いているか確かめてください"); });
 	if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).error; } catch { /* 地の文のまま */ } throw new Error(m); }
 	return r;
 }
@@ -20,12 +21,14 @@ const get = async <T>(p: string): Promise<T> => (await call("GET", p)).json() as
 
 export const getState = (): Promise<State> => get<State>("/api/state");
 export const refresh = (): Promise<{ made: string }> => post("/api/refresh");
-export interface OpenTile { npix: number; sha: string; from: string; model: TileModel; edits: TileEdits; /** 前の版のタイルに付けた編集（当てられない） */ stale: TileEdits | null }
+export interface OpenTile { npix: number; sha: string; from: string; model: TileModel; edits: TileEdits; /** 前の版のタイルに付けた編集（当てられない） */ stale: TileEdits | null; /** 公開済みの LoD3 */ lod3: Lod3Item[] }
 export async function openTile(order: number, npix: number): Promise<OpenTile> {
 	const r = await call("GET", `/api/tile?n=${npix}`), bytes = new Uint8Array(await r.arrayBuffer()), sha = r.headers.get("X-Sha")!, saved = await get<TileEdits | null>(`/api/edits?n=${npix}`), ok = saved?.sha === sha;
-	return { npix, sha, from: r.headers.get("X-From")!, model: readBuildings(decodeMLT(bytes), order, npix), edits: ok ? saved! : emptyEdits(order, npix, sha), stale: saved && !ok ? saved : null };
+	return { npix, sha, from: r.headers.get("X-From")!, model: readBuildings(decodeMLT(bytes), order, npix), edits: ok ? saved! : emptyEdits(order, npix, sha), stale: saved && !ok ? saved : null, lod3: await get<Lod3Item[]>(`/api/lod3?n=${npix}`) };
 }
 export const saveEdits = (e: TileEdits): Promise<unknown> => call("PUT", `/api/edits?n=${e.npix}`, e);
+export const putGlb = async (b: Uint8Array): Promise<{ sha: string; bytes: number }> => (await call("PUT", "/api/glb", b)).json() as Promise<{ sha: string; bytes: number }>;
+export const getGlb = async (sha: string): Promise<Uint8Array<ArrayBuffer>> => new Uint8Array(await (await call("GET", `/api/glb?sha=${sha}`)).arrayBuffer());
 export const startLidar = (b: { npix: number; sha: string; ids: string[]; source: unknown }): Promise<{ id: string }> => post("/api/lidar", b);
 export const startBuild = (): Promise<{ id: string }> => post("/api/build");
 export const startUpload = (): Promise<{ id: string }> => post("/api/upload");

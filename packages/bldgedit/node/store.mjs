@@ -27,6 +27,7 @@ export function openDir(dir, put = null) {
 			if (!r.ok) throw new Error(`${rel}：HTTP ${r.status}`);
 			return parseJson(Buffer.from(await r.arrayBuffer()));
 		},
+		async bytes(rel) { if (!remote) return new Uint8Array(fs.readFileSync(at(rel))); const r = await fetch(at(rel)); if (!r.ok) throw new Error(`${rel}：HTTP ${r.status}`); return new Uint8Array(await r.arrayBuffer()); },
 		pmtiles: (rel, v) => openPMTiles(remote ? `${at(rel)}?v=${encodeURIComponent(v ?? "")}` : at(rel)),
 		/** 1 本を手元へ写す。大きさが目録と違えば捨てて投げる */
 		async copyTo(rel, file, bytes) {
@@ -50,7 +51,7 @@ export function r2Put({ api, root, apiKey }) {
 	return async (rel, file) => {
 		const { Bucket } = await import("../../native-bucket/src/Bucket.ts");
 		b ??= await Bucket(root, { baseUrl: `${api}/bucket/`, apiKey, silent: true, lazy: true }); b.retries = 8;
-		const json = rel.endsWith(".json"), blob = await fs.openAsBlob(file, { type: json ? "application/json" : "application/vnd.pmtiles" });
+		const blob = await fs.openAsBlob(file, { type: rel.endsWith(".json") ? "application/json" : rel.endsWith(".glb") ? "model/gltf-binary" : "application/vnd.pmtiles" });
 		await b.put(rel, blob);
 	};
 }

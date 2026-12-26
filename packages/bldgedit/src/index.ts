@@ -6,5 +6,6 @@ export * from "./attach.ts";
 export * from "./roof.ts";
 export * from "./tile.ts";
 export * from "./glb.ts";
+export * from "./lod3.ts";
 export * from "./simplify.ts";
 export * from "./edits.ts";
