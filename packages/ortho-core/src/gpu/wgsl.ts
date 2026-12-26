@@ -1354,8 +1354,8 @@ const WIRE_HALF_PX = 0.6;   // 電線の幅の半分（CSS px・幅 1.2 px）
 // 遠くの電線は薄く（2026-12-25・遠くで 6〜8 本が重なって黒い帯に見えた）：相の間隔（横に約 8 m・縦に約 8 m）が画面で何画素かを頂点で測り、
 // WIRE_GAP_HI 画素（CSS px）から色を地図に馴染む明るい灰へ寄せ、濃さ WIRE_DITHER より下は網点で抜いて WIRE_GAP_LO 画素で消す（不透明の描き手＝網点は最後の消え際だけ）。値は eg.z で画素へ渡す
 const WIRE_GAP_M = 8.0;
-const WIRE_GAP_LO = 1.0;
-const WIRE_GAP_HI = 6.0;
+const WIRE_GAP_LO = 2.5;   // 1.0 → 2.5：すごく遠くの電線は出さない（Kenji 2026-12-26）
+const WIRE_GAP_HI = 9.0;
 const WIRE_DITHER = 0.3;
 const BLD_BACK_IS_FRONT = false;   // 経緯度・高さの表の向きが画面の front_facing と逆なら true（2026-12-07 に絵で確かめる）
 ${FRAME}
@@ -1502,7 +1502,7 @@ struct BldOut {
 // 面の地の色：建物は P.p0（建物の色）・木（eg.w＜0）は薄い緑（Kenji 2026-12-24「色は薄めに」「薄緑にして」・針葉樹は少しだけ濃い）
 fn bldBase(in: BldOut) -> vec3f {
 	if (in.eg.w > -0.5) { return P.p0.rgb; }
-	if (in.eg.w < -5.5) { return select(vec3f(0.64, 0.65, 0.67), mix(vec3f(0.80, 0.81, 0.82), vec3f(0.54, 0.55, 0.57), clamp(in.eg.z, 0.0, 1.0)), in.eg.w < -6.5); }   // 鉄塔＝鉄骨の灰色・電線＝中くらいの灰色（色の情報は持たない・Kenji 2026-12-25）。電線は前の濃い灰 0.36 から薄く（Kenji 2026-12-26「電線の色はもっと薄くでいいかも」）
+	if (in.eg.w < -5.5) { return select(vec3f(0.64, 0.65, 0.67), mix(vec3f(0.84, 0.85, 0.86), vec3f(0.68, 0.69, 0.71), clamp(in.eg.z, 0.0, 1.0)), in.eg.w < -6.5); }   // 鉄塔＝鉄骨の灰色・電線＝中くらいの灰色（色の情報は持たない・Kenji 2026-12-25）。電線は前の濃い灰 0.36 から薄く（Kenji 2026-12-26「電線の色はもっと薄くでいいかも」）
 	return select(vec3f(0.86, 0.92, 0.82), vec3f(0.82, 0.89, 0.79), -in.eg.w - 1.0 < 0.5);   // 薄い緑（Kenji 12/24「色は少し薄くて大丈夫」で更に薄く）
 }
 // 輪郭線（F.fineP.y＝濃さ 0〜1・建物の枠だけ・0＝切・?bldedge）：外形の角の縦の辺と壁の上下の辺から 1 画素ほどを暗く。

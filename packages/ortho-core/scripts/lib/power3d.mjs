@@ -9,12 +9,18 @@
 //   7 張らない鉄塔＝廃線（name・note に「廃線」・disused 等）と、どの way にも属さない鉄塔は立てるが wire＝0
 //   8 地面＝鉄塔の足元の標高（height(lon, lat) を渡された時・建物の ground と同じ）
 //   9 2D の線の印＝地理院の線のうち 3D の径間から AIR_M（40 m）以内を通る部分に air＝1（描く側が z15 以上で消す）
+//  10 折れ曲がりの鉄塔＝線が曲がる所には必ず支えがある（Kenji 2026-12-26「線が折れ曲がっているところに鉄塔が無い場合、鉄塔を挿入しましょう」）：
+//     a) OSM の way の鉄塔でない節点が、前後を結ぶ直線から BEND_M より離れる所に足す（鉄塔だけを結ぶと角を切る）。ほかの way と分け合う端の節点にも足す（つながりが切れない）
+//     b) 3D の径間が沿わない地理院の線の区間（GSI_RUN_M 以上）は、折れ点に鉄塔を足して張る。区間の端は近い鉄塔へつなぐ。同じ向きの径間が TWIN_M 以内に沿う区間は同じ線のずれ＝足さない（二重にしない）
+//     真っすぐな所の鉄塔の位置は線からは分からない＝足さない（SPAN_MAX_M を超える径間は張らず、数だけ返す）
 // 返り＝GeoJSONSeq の行（鉄塔の点・径間の線・印を付けて切り分けた地理院の線）。--mixed の鉄塔と線はこれに置き換える
 import fs from "node:fs";
 import { SPAN_MAX_M, TOWER_H_STEP, towerTypeOf, towerHeightOf } from "../../src/towershape.ts";
 
 export const AZ_STEP = Math.PI / 64;
 export const AIR_M = 40, KV_NEAR_M = 30, AIR_PIECE_M = 20;
+/** 折れ曲がりと見る直線からの離れ・足す鉄塔と在る鉄塔の間の最小・地理院の線だけで張る区間の最小・同じ線のずれと見る離れ・区間の端からつなぐ鉄塔の最大（m） */
+export const BEND_M = 5, NEW_GAP_M = 40, GSI_RUN_M = 100, TWIN_M = 120, JOIN_M = 400;
 const R = Math.PI / 180, KY = 110950, kx = y => 111320 * Math.cos(y * R);
 const dec = s => s.replace(/%([0-9a-f]+)%/g, (_, h) => String.fromCodePoint(parseInt(h, 16)));
 const tagsOf = s => Object.fromEntries(s.split(",").filter(Boolean).map(kv => { const i = kv.indexOf("="); return [kv.slice(0, i), dec(kv.slice(i + 1))]; }));
@@ -37,6 +43,21 @@ function segDist(p, a, b) {
 	const t = l2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
 	return Math.hypot(ax + dx * t, ay + dy * t);
 }
+/** 折れ線 P から、直線のずれが tol（m）を超える点だけを残した番号の列（両端は必ず残る・Douglas-Peucker） */
+export function bendsOf(P, tol) {
+	const keep = new Set([0, P.length - 1]), st = [[0, P.length - 1]];
+	while (st.length) {
+		const [a, b] = st.pop(); let bi = -1, bd = tol;
+		for (let i = a + 1; i < b; i++) { const d = segDist(P[i], P[a], P[b]); if (d > bd) { bd = d; bi = i; } }
+		if (bi > 0) { keep.add(bi); st.push([a, bi], [bi, b]); }
+	}
+	return [...keep].sort((x, y) => x - y);
+}
+/** 線分 ab と cd の向きの差（度・0〜90） */
+function angDiff(a, b, c, d) {
+	const k = kx(a[1]), t = (p, q) => Math.atan2((q[1] - p[1]) * KY, (q[0] - p[0]) * k) / R, x = Math.abs(t(a, b) - t(c, d)) % 180;
+	return Math.min(x, 180 - x);
+}
 const dist = (a, b) => Math.hypot((b[0] - a[0]) * kx((a[1] + b[1]) / 2), (b[1] - a[1]) * KY);
 
 /** opl＝OSM の power の OPL のファイル・gsiLines＝地理院の線の地物（GeoJSON・properties にタグ）の列・height＝(lon, lat) → 標高 m（無ければ gnd なし）・box＝[w,s,e,n]（この中の鉄塔と径間だけ・省けば全部） */
@@ -52,12 +73,63 @@ export async function power3d({ opl, gsiLines = [], height = null, groundStep = 
 	for (const f of gsiLines) for (const part of f.geometry.type === "LineString" ? [f.geometry.coordinates] : f.geometry.coordinates) for (let i = 1; i < part.length; i++) gl.add(part[i - 1], part[i], f.properties);
 	const kvNear = p => { let best = KV_NEAR_M, kv = 0; gl.near(p, ([a, b, pr]) => { const d = segDist(p, a, b), v = kvOf(pr.voltage); if (v > 0 && d < best) { best = d; kv = v; } }); return kv; };
 	// way ごとの電圧・本数・廃線
-	const st = { ways: ways.length, towers: 0, spans: 0, tooLong: 0, disused: 0, lonely: 0, kvBorrowed: 0, junction: 0, gnd: 0, airParts: 0 };
+	const st = { ways: ways.length, towers: 0, spans: 0, tooLong: 0, disused: 0, lonely: 0, kvBorrowed: 0, junction: 0, gnd: 0, airParts: 0, bendOsm: 0, bendGsi: 0, gsiWays: 0, gsiKm: 0, twinKm: 0, gsiTooLong: 0 };
+	// 足す鉄塔（在る鉄塔・足した鉄塔の NEW_GAP_M 以内には足さず、その鉄塔を使う）
+	const tg = grid(0.005), addT = q => { tg.add(q.p, q.p, q); return q; };
+	for (const q of nodes.values()) if (q.t.power === "tower") addT(q);
+	const nearT = (p, max) => { let best = null, bd = max; tg.near(p, ([, , q]) => { const d = dist(p, q.p); if (d <= bd) { bd = d; best = q; } }); return best; };
+	const newT = (id, p) => { const q = { id, p, t: { power: "tower" } }; nodes.set(id, q); return addT(q); };
+	const use = new Map(); for (const w of ways) for (const id of new Set(w.n)) use.set(id, (use.get(id) ?? 0) + 1);
 	for (const w of ways) {
-		w.ts = w.n.map(id => nodes.get(id)).filter(q => q?.t.power === "tower");
+		const ns = w.n.map(id => nodes.get(id)).filter(Boolean), T0 = q => q.t.power === "tower", put = q => {
+			if (T0(q)) return q;
+			const near = nearT(q.p, NEW_GAP_M); if (near) return near;
+			q.t = { ...q.t, power: "tower" }; st.bendOsm++; return addT(q);
+		};
+		const cut = ns.flatMap((q, i) => T0(q) || i === 0 || i === ns.length - 1 ? [i] : []), ts = [];
+		for (let c = 0; c < cut.length; c++) {
+			const q = ns[cut[c]]; if (T0(q) || use.get(q.id) > 1) ts.push(put(q));   // 端が鉄塔でなく、ほかの way と分け合う節点＝つなぎ目
+			if (c + 1 < cut.length) { const seg = ns.slice(cut[c], cut[c + 1] + 1); for (const i of bendsOf(seg.map(x => x.p), BEND_M).slice(1, -1)) ts.push(put(seg[i])); }
+		}
+		w.ts = ts.filter((q, i) => q !== ts[i - 1]);
 		w.kv = kvOf(w.t.voltage);
 		if (!w.kv && w.ts.length >= 2) { const a = w.ts[0].p, b = w.ts[Math.min(1, w.ts.length - 1)].p; w.kv = kvNear([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); if (w.kv) st.kvBorrowed++; }
 		w.cables = cablesOf(w.t, w.kv); w.off = isDisused(w.t);
+	}
+	// 地理院の線だけがある区間（10 の b）：径間から AIR_M より離れた続き → 折れ点に鉄塔
+	{
+		const sp = grid(0.01);
+		for (const w of ways) for (let i = 1; i < w.ts.length; i++) if (dist(w.ts[i - 1].p, w.ts[i].p) <= SPAN_MAX_M) sp.add(w.ts[i - 1].p, w.ts[i].p, 1);
+		let seq = 0;
+		for (const f of gsiLines) {
+			if (f.properties?.power !== "line") continue;
+			for (const part of f.geometry.type === "LineString" ? [f.geometry.coordinates] : f.geometry.coordinates) {
+				const runs = []; let cur = null, cut = false;   // cut＝径間が沿う所で切れた端（近い鉄塔へつなぐ）・線そのものの端は NEW_GAP_M だけ
+				const end = () => { if (cur?.tail) cur.p.push(cur.tail); if (cur && cur.len >= GSI_RUN_M) runs.push(cur); cur = null; };
+				for (let i = 1; i < part.length; i++) {
+					const a = part[i - 1], b = part[i], L = dist(a, b), k = Math.max(1, Math.ceil(L / AIR_PIECE_M)), at = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+					for (let s = 0; s < k; s++) {
+						const m = at((s + 0.5) / k); let hit = false, twin = false;
+						sp.near(m, ([c, d]) => { if (hit) return; const x = segDist(m, c, d); if (x <= AIR_M) hit = true; else if (x <= TWIN_M && angDiff(a, b, c, d) <= 20) twin = true; });
+						if (hit) { if (cur) cur.cutB = true; end(); cut = true; continue; }
+						cur ??= { p: [at(s / k)], len: 0, twin: 0, cutA: cut }; cut = false;
+						cur.len += L / k; if (twin) cur.twin += L / k;
+						if (s === k - 1) { cur.p.push(b); cur.tail = null; } else cur.tail = at((s + 1) / k);
+					}
+				}
+				end();
+				for (const r of runs) {
+					if (r.twin > r.len / 2) { st.twinKm += r.len / 1000; continue; }
+					const P = bendsOf(r.p, BEND_M).map(i => r.p[i]), last = P.length - 1;
+					const ts = P.map((p, i) => nearT(p, (i === 0 && r.cutA) || (i === last && r.cutB) ? JOIN_M : NEW_GAP_M) ?? (st.bendGsi++, newT(`g${seq++}`, p))).filter((q, i, A) => q !== A[i - 1]);
+					if (ts.length < 2) continue;
+					for (let i = 1; i < ts.length; i++) if (dist(ts[i - 1].p, ts[i].p) > SPAN_MAX_M) st.gsiTooLong++;
+					ways.push({ id: `g${seq++}`, t: f.properties, n: [], ts, gsi: true }); st.gsiWays++; st.gsiKm += r.len / 1000;
+				}
+			}
+		}
+		for (const w of ways) if (w.gsi) { w.kv = kvOf(w.t.voltage); w.cables = cablesOf(w.t, w.kv); w.off = isDisused(w.t); }
+		st.gsiKm = Math.round(st.gsiKm); st.twinKm = Math.round(st.twinKm);
 	}
 	// 鉄塔ごとに主の way（電圧の一番高い way・廃線は後回し）と前後の鉄塔
 	const T = new Map(), deg = new Map();
