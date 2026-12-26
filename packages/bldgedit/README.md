@@ -31,3 +31,17 @@ const mesh = placeAtAnchor(parts[0].mesh, frame, anchor, ground);
 点群の出どころを足す時は `pointcloud/crop.py` の `SOURCES` に 1 つ加えます。
 
 検定：`npm test -w @ortho-earth/bldgedit`
+
+## 広い範囲をまとめて LoD2 にする
+
+`node/area.mjs` は、範囲（`areas/*.json`）に掛かる升を起点に近い順に並べ、LoD0 と LoD1 の棟だけを点群から組みます。置き場には書かず、`<work>/edits/<升>.json` にスタジオと同じ編集の記録を残します。
+
+```sh
+node packages/bldgedit/node/area.mjs survey --work=<作業場所>
+node packages/bldgedit/node/area.mjs run --work=<作業場所> --cells=1 --python=<python3>
+```
+
+- すでに LoD2 の棟、屋上の部品が載った箱、LoD2 と重なる足形は触りません。
+- 組んでも平らな箱のままの LoD1 は、元の形を残します。
+- 広さや高さが元と大きく違う棟は `review/` に分け、編集には入れません。
+- 途中で止めても、同じ命令で続きから動きます。

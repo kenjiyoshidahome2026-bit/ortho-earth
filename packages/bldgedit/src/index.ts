@@ -9,3 +9,4 @@ export * from "./glb.ts";
 export * from "./lod3.ts";
 export * from "./simplify.ts";
 export * from "./edits.ts";
+export * from "./area.ts";

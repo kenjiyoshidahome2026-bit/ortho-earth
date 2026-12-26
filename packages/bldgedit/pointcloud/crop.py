@@ -83,9 +83,24 @@ def fetch(url, cache):
 
 
 def inside(x, y, rects):
+    """どれかの枠に入る点。枠が多い時は 1 m の升に塗って引く（縁では最大 1 m 広く取る）"""
     k = np.zeros(len(x), bool)
+    if len(rects) <= 8:
+        for x0, y0, x1, y1 in rects:
+            k |= (x >= x0) & (x < x1) & (y >= y0) & (y < y1)
+        return k
+    r = np.asarray(rects)
+    ox, oy = np.floor(r[:, :2].min(0))
+    w, h = (np.ceil(r[:, 2:].max(0)) - (ox, oy)).astype(int)
+    if w * h > 400_000_000:  # 枠が遠くに散らばる時は、升がメモリに載らない
+        for i in range(0, len(rects), 8):
+            k |= inside(x, y, rects[i:i + 8])
+        return k
+    m = np.zeros((h, w), bool)
     for x0, y0, x1, y1 in rects:
-        k |= (x >= x0) & (x < x1) & (y >= y0) & (y < y1)
+        m[int(y0 - oy):int(np.ceil(y1 - oy)), int(x0 - ox):int(np.ceil(x1 - ox))] = True
+    i = np.flatnonzero((x >= ox) & (x < ox + w) & (y >= oy) & (y < oy + h))
+    k[i] = m[(y[i] - oy).astype(int), (x[i] - ox).astype(int)]
     return k
 
 

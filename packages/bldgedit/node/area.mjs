@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+// 範囲の中の升を起点に近い順に、LoD0・LoD1 の棟だけ点群から LoD2 にする。置き場は読むだけ＝結果は編集の記録（スタジオが読む形）として手元に残す。
+//   node area.mjs list   --area=<areas/*.json>                       升の一覧（通信なし）
+//   node area.mjs survey --area=… --work=<作業場所> [--read=<束の根>]    升ごとの LoD の棟数
+//   node area.mjs run    --area=… --work=… [--cells=1] [--npix=<番号>] [--python=…] [--jobs=…] [--blocks=<数>] [--points=<LAS,…> --epsg=…]
+//   途中で止めても、済んだ区画は blocks/ に残り、同じ命令で続きから動く。--blocks は升ごとに新しく組む区画の上限（試しに使う）
+process.env.HPX_AUTHALIC ??= "1";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+const { decodeMLT } = await import("./setup.mjs"), { openDir, openStore } = await import("./store.mjs"), { sha256 } = await import("./publish.mjs"), { lidarLod2 } = await import("./lidar.mjs");
+const { cellsIn, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits } = await import("../src/index.ts");
+
+export const ORDER = 12, LIVE = "https://r2.equaltiles.org/GIS/hpx/jtrial/world/";
+const save = (f, x) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + ".tmp", JSON.stringify(x)); fs.renameSync(f + ".tmp", f); };
+const load = f => fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null;
+const tally = xs => { const o = {}; for (const x of xs) o[x] = (o[x] ?? 0) + 1; return o; };
+
+/** 升を読んで棟ごとの扱いを決める。建物の無い升は null */
+export async function readCell(store, npix, ring) {
+	const t = await store.tile(ORDER, npix); if (!t.bytes) return null;
+	const model = readBuildings(decodeMLT(new Uint8Array(t.bytes)), ORDER, npix), picks = pickBuildings(model, ring);
+	return { sha: sha256(t.bytes), from: t.from, model, picks, counts: tally(picks.values()), targets: tally(model.buildings.filter(b => picks.get(b.id) === "target").map(b => `lod${b.info.lod}`)) };
+}
+
+/** 1 升を組む。build＝lidarLod2 と同じ口（検定では差し替える） */
+export async function runCell({ cell, npix, work, source, license, python, jobs, maxBlocks = Infinity, build = lidarLod2, log = () => {} }) {
+	const dir = path.join(work, "blocks", `${npix}-${cell.sha.slice(0, 12)}`), byId = new Map(cell.model.buildings.map(b => [b.id, b])), blocks = blocksOf(cell.model.buildings.filter(b => cell.picks.get(b.id) === "target"));
+	const items = {}, review = {}, skipped = {}, states = []; let fresh = 0, done = 0, seconds = 0;
+	for (const [i, list] of blocks.entries()) {
+		const f = path.join(dir, `${i}.json`); let r = load(f);
+		if (!r) {
+			if (fresh >= maxBlocks) continue; fresh++; const t0 = Date.now(), ids = list.map(b => b.id); log(`升 ${npix}：区画 ${i + 1} / ${blocks.length}（${ids.length} 棟）`);
+			try { const g = await build({ buildings: cell.model.buildings, ids, frame: cell.model.frame, source, dir: path.join(work, "tmp", String(npix)), cache: path.join(work, "pointcloud"), python, log, ...(jobs ? { jobs } : {}) }); r = { built: g.built, skipped: g.skipped, attribution: g.attribution }; }
+			catch (e) { if (!/この場所の点群が見つからない|選んだ建物のまわりに点が無い/.test(e.message)) throw e; r = { built: {}, skipped: Object.fromEntries(ids.map(id => [id, "点群が無い"])), attribution: "" }; }   // ほかの失敗は止める＝続きから動かせる
+			r.seconds = (Date.now() - t0) / 1000; save(f, r);
+		}
+		done++; seconds += r.seconds; Object.assign(skipped, r.skipped);
+		for (const [id, mesh] of Object.entries(r.built)) {
+			const j = judge(byId.get(id), mesh), e = { mesh, how: "lidar", source: r.attribution, license }; states.push(j.state);
+			if (j.state === "review") review[id] = { ...e, why: j.why }; else if (j.state !== "same") items[id] = e;
+		}
+	}
+	const edits = checkEdits({ ...emptyEdits(ORDER, npix, cell.sha), items }), report = { npix, sha: cell.sha, from: cell.from, counts: cell.counts, targets: cell.targets, blocks: blocks.length, blocksDone: done, results: tally(states), skipped: tally(Object.values(skipped)), seconds: Math.round(seconds) };
+	save(path.join(work, "edits", `${npix}.json`), edits); save(path.join(work, "review", `${npix}.json`), review); save(path.join(work, "reports", `${npix}.json`), report);
+	return { edits, review, report };
+}
+
+async function main() {
+	const cmd = process.argv[2], opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
+	const area = JSON.parse(fs.readFileSync(opt("area", path.join(path.dirname(fileURLToPath(import.meta.url)), "../areas/yamanote.json")), "utf8")), cells = cellsIn(area.ring, ORDER, area.from);
+	if (cmd === "list") { console.log(`${area.name}：${cells.length} 升（${area.fromName}に近い順）`); cells.forEach((c, i) => console.log(`${i + 1}\t${c.npix}\t${c.lon.toFixed(4)},${c.lat.toFixed(4)}\t${(c.distance / 1000).toFixed(2)} km`)); return; }
+	if (cmd !== "survey" && cmd !== "run") throw new Error("list・survey・run のどれかを付けてください");
+	const work = opt("work"); if (!work) throw new Error("--work= が要ります"); const W = path.resolve(work), store = openStore({ read: openDir(opt("read", LIVE)) }); await store.refresh();
+	if (cmd === "survey") {
+		const rows = []; for (const [i, c] of cells.entries()) { const x = await readCell(store, c.npix, area.ring); rows.push({ ...c, from: x?.from ?? null, counts: x?.counts ?? {}, targets: x?.targets ?? {} }); console.log(`${i + 1}/${cells.length}\t${c.npix}\t${JSON.stringify(rows.at(-1).counts)}\t${JSON.stringify(rows.at(-1).targets)}`); }
+		save(path.join(W, "survey.json"), { area: area.name, made: new Date().toISOString(), cells: rows }); return;
+	}
+	const only = opt("npix"), files = opt("points"), epsg = opt("epsg"), source = files ? { files: files.split(","), ...(epsg ? { epsg: +epsg } : {}), attribution: opt("attribution") } : { id: "tokyo" };
+	for (const c of only ? cells.filter(c => c.npix === +only) : cells.slice(0, +opt("cells", 1))) {
+		const cell = await readCell(store, c.npix, area.ring); if (!cell) { console.log(`升 ${c.npix}：建物が無い`); continue; }
+		const r = await runCell({ cell, npix: c.npix, work: W, source, license: opt("license", files ? "unknown" : "CC-BY-4.0"), python: opt("python", "python3"), jobs: +opt("jobs", 0), maxBlocks: +opt("blocks", Infinity), log: s => console.log(s) }); console.log(JSON.stringify(r.report));
+	}
+}
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
