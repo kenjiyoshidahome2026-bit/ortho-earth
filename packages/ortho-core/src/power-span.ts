@@ -39,8 +39,13 @@ export async function resolveSpanEnds(d: TileData, order: number, npix: number, 
 	const find = async (ll: LL): Promise<Record<string, unknown> | null> => {
 		const near = (ts: Tower[]) => { let best: Tower | null = null, bd = SPAN_END_TOL_M; for (const t of ts) { const dd = distM(t.ll, ll); if (dd <= bd) { bd = dd; best = t; } } return best?.p ?? null; };
 		const own = near(await towersAt(npix)); if (own) return own;
-		const np = lonLatToNest(ll[0], ll[1], order);   // 端の点が入るタイル（境のすぐ外は隣）
-		return np === npix ? null : near(await towersAt(np));
+		// 端の点が入るタイル（境のすぐ外は隣）。境の線の上の鉄塔は、丸めでどちらのタイルにも入り得る＝点のまわり SPAN_END_TOL_M の 4 点の分も見る（全国で 70 本の電線が片端を引けずに消えていた・2026-12-26）
+		const dx = SPAN_END_TOL_M / (111320 * Math.cos(ll[1] * Math.PI / 180)), dy = SPAN_END_TOL_M / 110950, seen = new Set([npix]);
+		for (const [u, v] of [[0, 0], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+			const np = lonLatToNest(ll[0] + u * dx, ll[1] + v * dy, order); if (seen.has(np)) continue; seen.add(np);
+			const hit = near(await towersAt(np)); if (hit) return hit;
+		}
+		return null;
 	};
 	const feats: DecodedFeature[] = [];
 	for (const f of L.features) {

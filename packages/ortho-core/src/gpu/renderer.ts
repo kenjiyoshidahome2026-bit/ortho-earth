@@ -89,6 +89,9 @@ import { powerExpandWgsl, towerTplData, POWER_SW } from "../towershape.ts";   //
 
 /** createRendererGPU の起動の旗（renderworker が渡す） */
 const TREE_MINZ = 18;   // 木の出る視点の z（Kenji 2026-12-24「負担の少ない z>18 ぐらい」）
+/** 鉄塔と電線が平面図（真上）から立ち上がる傾き（rad・約 1°〜9°）：これより真上は高さ 0＝平面図の形・建物の平らな足形（BLD_FLAT_PITCH）と同じ頃に立つ（Kenji 2026-12-26） */
+const POWER_PLAN = [0.02, 0.16];
+const smooth01 = (t: number): number => { const x = Math.min(1, Math.max(0, t)); return x * x * (3 - 2 * x); };
 const TOWER_MINZ = 15;   // 鉄塔と電線の出る視点の z の既定（view.towerMinZoom が無い時）。そこから 0.5 の間に背を伸ばす。EqualTiles の地図は建物と同じ z（buildingsMinZoom）を渡す（Kenji 2026-12-26「鉄塔が建つのは建物が建つタイミングと同じでいい」）
 const TREE_FADE_S = 0.3;   // 木を出し入れするフェードの秒（Kenji 2026-12-25）
 export interface RendererGPUOptions {
@@ -3735,6 +3738,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		for (const t of groundTiles.values()) if (t.col && !shown.has(t)) { groundColFree(t); groundTileBG(t); }
 	}
 	let towerGrow = 0;   // 鉄塔と電線の進み 0〜1（Frame の pwr・towerMinZoom から 1 z で 0→1・前半は鉄塔・後半は電線・view.towers＝false で 0）
+	let towerStand = 1;   // 鉄塔と電線の立つ度合い 0〜1（0＝真上の平面図・POWER_PLAN）
 	let treeFade = 0, treeFadeT = 0;   // 木の濃さ 0〜1（Frame の camZ の枠・0＝描かない）と前のコマの時刻（ms）
 	let farLowK = 0;   // 遠い平野の紙の色を目立たせない量（wgsl.ts の farLowland・フレームの頭で決める）
 	function packFrame(st: CameraState, origin: ArrayLike<number>, fogNear: number, fogFar: number, fogColor: ArrayLike<number>, logCoef: number, dpr: number, mesh?: ArrayLike<number> | null, farPass?: number): Float32Array {
@@ -3750,7 +3754,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		const lr = origin[0] * Math.PI / 180, br = betaOf(origin[1]) * Math.PI / 180;
 		f[36] = Math.cos(lr); f[37] = Math.sin(lr); f[38] = Math.cos(br); f[39] = Math.sin(br);
 		f[40] = oPt[0]; f[41] = oPt[1]; f[42] = oPt[2]; f[43] = treeFade;   // camZ の枠＝木の濃さ 0〜1（0＝描かない・1 未満は網点で抜く）
-		f[44] = st.eye[0]; f[45] = st.eye[1]; f[46] = st.eye[2]; f[47] = towerGrow;   // pwr＝鉄塔と電線の伸び 0〜1（0＝描かない）
+		f[44] = st.eye[0]; f[45] = st.eye[1]; f[46] = st.eye[2]; f[47] = towerGrow > 0 ? Math.round(towerGrow * 1000) + 0.999 * towerStand : 0;   // pwr＝整数部：鉄塔と電線の伸び 0〜1 の千倍（0＝描かない）・小数部：立つ度合い（0＝平面図）
 		f[48] = origin[0]; f[49] = origin[1];
 		f[50] = canvas.width; f[51] = canvas.height;
 		f[52] = fogColor[0]; f[53] = fogColor[1]; f[54] = fogColor[2]; f[55] = farLowK;
@@ -3990,6 +3994,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
 		{ const want = view.trees !== false && (cam.pitch || 0) >= 0.02 && (cam.zoom || 0) >= TREE_MINZ ? 1 : 0, now = performance.now(), dt = treeFadeT ? Math.min(0.1, (now - treeFadeT) / 1000) : 1;
 			treeFadeT = now; treeFade = want > treeFade ? Math.min(want, treeFade + dt / TREE_FADE_S) : Math.max(want, treeFade - dt / TREE_FADE_S); treeFading = treeFade !== want; }
 		// 鉄塔と電線（towershape.ts・2026-12-25 の設計）：towerMinZoom（既定 z15・EqualTiles は建物と同じ z）から 0.5 の間に背を伸ばす・真上でも出す
+		towerStand = smooth01(((cam.pitch || 0) - POWER_PLAN[0]) / (POWER_PLAN[1] - POWER_PLAN[0]));
 		towerGrow = view.towers === false ? 0 : Math.min(1, Math.max(0, ((cam.zoom || 0) - (view.towerMinZoom ?? TOWER_MINZ)) / 1.0));   // 0〜0.5＝鉄塔が背を伸ばす（0.5 z）・0.5〜1＝電線が現れる（次の 0.5 z・Kenji 2026-12-26「電線は16.5~17ぐらいから」）
 		elevScaleEff = elev.scale * pf;
 		// 透明な床・宇宙（B5＝background 層の無い MapLibre の地図）は WebGPU では白に畳む＝canvas は alphaMode:"opaque"（上の 2026-08-03 の裁定）で α を合成に使わない

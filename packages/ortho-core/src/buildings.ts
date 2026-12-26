@@ -14,7 +14,7 @@ import { TREE_LAYER, TREE_ATTRS, TREE_STRIDE } from "./trees.ts";
 /** 木の横の伸び（1＝高さからの形のまま）→ 8 B の上 6 bit（伸び×32・1〜63）。expandTrees・treeExpandWgsl は 0 を 32 と読む＝前の束も同じ形 */
 const treeWidthQ = (w: number): number => Math.min(63, Math.max(1, Math.round((Number.isFinite(w) && w > 0 ? w : 1) * 32)));
 import { TREE_TPL, TREE_SH, treeShade, TREE_H_STEP, TREE_WORDS } from "./treeshape.ts";
-import { TOWER_TPL, TOWER_NRM, towerType, towerShade, towerBright, wireShade, wirePoints, earthPoints, WIRE_SAG, WIRE_SEG, POWER_TW, POWER_SW, packTowerWord } from "./towershape.ts";
+import { TOWER_TPL, TOWER_NRM, towerType, towerShade, towerBright, wireShade, wirePoints, earthPoints, sagOf, packSpanWord, WIRE_SEG, POWER_TW, POWER_SW, packTowerWord } from "./towershape.ts";
 /** 鉄塔と径間の層（日本だけの束 japan-infra の層 power・kind＝tower／span・2026-12-25）。2D の線（kind＝line）と同じ層 */
 export const POWER_LAYER = "power";
 
@@ -253,7 +253,7 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 				llAt(c[0], c[1]); const Ax = tmp[0], Ay = tmp[1]; llAt(c[c.length - 2], c[c.length - 1]); const Bx = tmp[0], By = tmp[1];
 				const dpx = Bx - Ax, dpy = By - Ay, DE = m00 * dpx + m01 * dpy, DN = m10 * dpx + m11 * dpy, span = Math.hypot(DE, DN);
 				if (!(span > 1)) continue;
-				const ga = gOf(P.ga), gb = gOf(P.gb), dz = ga && gb ? gb - ga : 0, sag = WIRE_SAG * span;
+				const ga = gOf(P.ga), gb = gOf(P.gb), dz = ga && gb ? gb - ga : 0, sag = sagOf(P.s) * span;
 				const ua = [Math.cos(aa), Math.sin(aa)], ub = [Math.cos(ab), Math.sin(ab)], flip = ua[0] * ub[0] + ua[1] * ub[1] < 0;
 				const wa = wirePoints(ta, n), wb = wirePoints(tb, n), ea = earthPoints(ta), eb = earthPoints(tb), pairs: number[][][] = [];
 				for (let k = 0; k < Math.min(wa.length, wb.length); k++) pairs.push([wa[k], wb[flip && (k ^ 1) < wb.length && wa.length === 6 ? k ^ 1 : k]]);
@@ -261,14 +261,15 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 				ax = Ax; ay = Ay; gnd = ga;
 				reserve(pairs.length * WIRE_SEG * 6);
 				for (const [pa, pb] of pairs) {
-					const e0 = ua[0] * pa[0] * ha, n0 = ua[1] * pa[0] * ha, z0 = pa[1] * ha, e1 = DE + ub[0] * pb[0] * hb, n1 = DN + ub[1] * pb[0] * hb, z1 = dz + pb[1] * hb;
+					const e0 = ua[0] * pa[0] * ha, n0 = ua[1] * pa[0] * ha, z0 = pa[1] * ha, e1 = DE + ub[0] * pb[0] * hb, n1 = DN + ub[1] * pb[0] * hb, z1 = pb[1] * hb;
 					const sm = wireShade(-1, Math.atan2(n1 - n0, e1 - e0)), sp = wireShade(1, Math.atan2(n1 - n0, e1 - e0));
-					let px = 0, py = 0, pz = 0;
+					let px = 0, py = 0, pz = 0, pg = 0; const at = (x: number, y: number, z: number, s: number, g: number): void => { gnd = g; vtx(x, y, z, s); };   // 足元は頂点ごと＝両端の足元を結ぶ直線（towershape.ts と同じ）
 					for (let k = 0; k <= WIRE_SEG; k++) {
 						const t = k / WIRE_SEG, e = e0 + (e1 - e0) * t, nn = n0 + (n1 - n0) * t, zz = (z0 + (z1 - z0) * t - 4 * sag * t * (1 - t)) * ez;
 						const x = Ax + i00 * e + i01 * nn, y = Ay + i10 * e + i11 * nn;
-						if (k) { vtx(px, py, pz, sm); vtx(x, y, zz, sm); vtx(x, y, zz, sp); vtx(px, py, pz, sm); vtx(x, y, zz, sp); vtx(px, py, pz, sp); }
-						px = x; py = y; pz = zz;
+						const g = ga ? ga + dz * t : 0;
+						if (k) { at(px, py, pz, sm, pg); at(x, y, zz, sm, g); at(x, y, zz, sp, g); at(px, py, pz, sm, pg); at(x, y, zz, sp, g); at(px, py, pz, sp, pg); }
+						px = x; py = y; pz = zz; pg = g;
 					}
 				}
 			}
@@ -350,7 +351,7 @@ function packPower(L: { extent: number; features: readonly DecodedFeature[] }, J
 		};
 		const a = end(c[0], c[1], P.ha, P.aza, P.ta, P.ga), b = end(c[c.length - 2], c[c.length - 1], P.hb, P.azb, P.tb, P.gb);
 		if (a === -1 || b === -1) continue;
-		spans.push(a, b, Math.max(1, Math.round(num(P.n) || 3)));
+		spans.push(a, b, packSpanWord(num(P.n) || 3, P.s));
 	}
 	const nT = T.length, all = [...T, ...ghost], w = new Uint32Array(all.length * POWER_TW), wf = new Float32Array(w.buffer);
 	all.forEach((o, i) => packTowerWord(w, wf, i, o[0], o[1], o[2], o[3], o[4]));

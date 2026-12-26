@@ -131,7 +131,7 @@ const WATERWAY = { river: 7, canal: 9, stream: 11, ditch: 11, drain: 11 };
 //   --only に power を書いた時だけ採る（基図・建物の焼きに混ざらない＝束は 4 つに分ける決まり・Kenji 2026-12-12）
 const POWER_LINE = { line: 8, minor_line: 10 }, POWER_TOWER_MIN = 12, POWER_ON = !!ONLY?.has("power");
 // 3D（--power-opl・lib/power3d.mjs・2026-12-25）：鉄塔に h（m）・az（腕の向き rad）・t（型 0〜3）・n（電線の本数）・gnd（地面 m）・wire（0＝張らない）、
-//   径間（kind＝span・2 点の線・中点のタイルに丸ごと・最も細かい段だけ）に n・voltage だけ（両端の属性は描く側が端の鉄塔から引く＝src/power-span.ts）、2D の線に air＝1（3D の径間から 40 m 以内・最も細かい段だけ）
+//   径間（kind＝span・2 点の線・中点のタイルに丸ごと・最も細かい段だけ）に n・voltage と、たるみを減らした径間だけ s（千分率）（両端の属性は描く側が端の鉄塔から引く＝src/power-span.ts）、2D の線に air＝1（3D の径間から 40 m 以内・最も細かい段だけ）
 const num = v => { const x = parseFloat(String(v ?? "")); return Number.isFinite(x) ? x : undefined; };
 function powerProps(t, kind) {
 	const p = { kind }, v = Math.max(0, ...String(t.voltage ?? "").split(/[;,]/).map(x => parseFloat(x)).filter(Number.isFinite));
@@ -139,7 +139,7 @@ function powerProps(t, kind) {
 	else if (v >= 1000) p.voltage = Math.round(v / 1000);
 	if (kind !== "span") { if (t.name) p.name = t.name; if (t.operator) p.operator = t.operator; if (t.ref) p.ref = t.ref; }
 	if (kind === "tower") { const h = parseFloat(String(t.height ?? "")); if (h > 0 && h < 500) p.height = Math.round(h); for (const k of ["h", "az", "t", "n", "gnd", "wire"]) { const x = num(t[k]); if (x !== undefined) p[k] = x; } }
-	if (kind === "span") for (const k of ["n"]) { const x = num(t[k]); if (x !== undefined) p[k] = x; }
+	if (kind === "span") for (const k of ["n", "s"]) { const x = num(t[k]); if (x !== undefined) p[k] = x; }
 	if ((kind === "line" || kind === "minor_line") && t.air === "1") p.air = 1;
 	return p;
 }
@@ -420,9 +420,10 @@ async function main() {
 			const dp = new Map(); gdem = createHpxDem({ index: checkHpxDemIndex(await readHpxIndex(GROUND_DEM, null, fetch, "dem")), lowMem: true,
 				fetchRaw: async (o, n) => { const c = cellOf(o, n); if (!dp.has(c.face)) dp.set(c.face, openPMTiles(`${GROUND_DEM}face${c.face}.pmtiles`)); const t = await (await dp.get(c.face)).get(o, c.ix, c.iy); return t ? new Uint8Array(t.data) : null; } });
 		}
-		const r = await power3d({ opl: path.resolve(POWER_OPL), gsiLines: lines, height: GROUND_DEM ? (lon, lat) => groundDem().height(lon, lat, GROUND_ORDER) : null, groundStep: 1, box: BOX });   // 鉄塔の足元は 1 m 刻み（2026-12-25 Kenji「刻みを粗く」・線の高さの --ground-step とは別）
+		const r = await power3d({ opl: path.resolve(POWER_OPL), gsiLines: lines, gsiOnly: process.argv.includes("--power-gsi-only"), height: GROUND_DEM ? (lon, lat) => groundDem().height(lon, lat, GROUND_ORDER) : null, groundStep: 1, box: BOX });   // 鉄塔の足元は 1 m 刻み（2026-12-25 Kenji「刻みを粗く」・線の高さの --ground-step とは別）
 		mixedIn = path.join(TMP, "power3d.geojsonseq");
 		fs.writeFileSync(mixedIn, keep.concat(r.features.map(f => JSON.stringify(f))).join("\n") + "\n");
+		fs.writeFileSync(`${path.resolve(OUT)}-added.geojsonseq`, r.added.map(f => JSON.stringify(f) + "\n").join(""));   // 足した鉄塔（束の外・確かめ用）
 		console.log(`  鉄塔と径間の 3D：${JSON.stringify(r.stats)}・${((Date.now() - t1) / 1000).toFixed(0)} 秒`);
 		if (!GROUND_DEM) console.log("  ⚠ --ground-dem が無い＝鉄塔の地面（gnd）を焼かない（描く側が標高の束から引く）");
 	}

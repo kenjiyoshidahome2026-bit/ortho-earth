@@ -10,7 +10,7 @@ export const COLORS = {
 	forest: "#d9e6cf", grass: "#e6ecd6", park: "#d6e6c8",
 	highway: "#e0a66f", major: "#d4c4a6", minor: "#d8d0c3", path: "#ddd6cb", rail: "#a9a2ae",
 	casing: "#bfae8e", casingHighway: "#c98c55",
-	power: "#8e8778", aerialway: "#6f6a78",   // 送電線・鉄塔と索道（2026-12-25）
+	aerialway: "#6f6a78",   // 索道（2026-12-25）
 	label: "#3b3a40", halo: "#ffffff",
 };
 /** 標高の陰影（hillshade 層）の強さと色。0.3 → 0.45（2026-12-19 Kenji「山陰はしっかり出したい」）。?shade= で比べられる */
@@ -60,9 +60,6 @@ export const BUILDINGS_RANGE = 5;   // 1.3 → 5（同上・遠くまで建物�
 type Layer = Record<string, unknown> & { id: string; type: string };
 const W = (...stops: [number, number][]): unknown[] => ["interpolate", ["linear"], ["zoom"], ...stops.flat()];
 /** 細い道を出し始めるタイルの z（＝Norder + 3） */
-/** 3D の電線が出そろう視点の z（エンジンの z）＝建物が立つ z ＋1（renderer の towerGrow：前半 0.5 z で鉄塔、後半 0.5 z で電線・Kenji 2026-12-26「電線は16.5~17ぐらいから」）。
- *  3D の径間に沿う 2D の線（air＝1）は、電線が現れる間（この 0.5 手前から）に薄くして、ここで消す＝送電線が途切れて見える z を作らない */
-export const POWER_WIRE_Z = BUILDINGS_MINZOOM + 1;
 export const MINOR_MINZOOM = 14;
 /** 細い道の段（Norder 11）を選び始める視点の zoom（globe の equalTiles.orderMinZoom）：段は画面の広さや傾きで z12.9 前後から選ばれる＝視点の zoom で揃える（本人 2026-11-30「細かい道は Z=13.5〜14 ぐらいから」）。
  *  それまでは Norder 10（太い道・水・緑は同じ絵）＝取るタイルも 1/4 */
@@ -198,14 +195,8 @@ export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; s
 		...MAJOR_FADE.map(([id, kinds, mz]) => ({ id, type: "line", metadata: LZ_FADE, "source-layer": "roads", ...(mz ? { minzoom: mz } : {}), filter: ["all", kindIs("major_road"), ["in", ["get", "kind_detail"], ["literal", kinds]], NOT_TUNNEL], paint: { "line-color": C.major, "line-width": W([7, 0.4], [11, 1.0], [13, 1.8], [15, 3.2], [17, 7], [18, 8.5], [20, 11]) } }) as Layer),
 		{ id: "road-major", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("major_road"), ["!", ["in", ["get", "kind_detail"], ["literal", MAJOR_FADE.flatMap(f => f[1])]]], NOT_TUNNEL], paint: { "line-color": C.major, "line-width": W([7, 0.4], [11, 1.0], [13, 1.8], [15, 3.2], [17, 7], [18, 8.5], [20, 11]) } },
 		{ id: "road-highway", type: "line", metadata: ZOOM_LIVE, "source-layer": "roads", filter: ["all", kindIs("highway"), NOT_TUNNEL], paint: { "line-color": C.highway, "line-width": W([7, 0.7], [10, 1.4], [13, 2.6], [15, 4.2], [17, 9], [18, 11], [20, 14]) } },
-		// 送電線・鉄塔と索道（日本だけの別の束 ?infra=・2026-12-25・Kenji「V2 にあったロープウェイ・リフト（地理院）と高圧線・鉄塔（OSM）」）：道の上・文字の下に細く。
-		//   送電線（kind＝line）は z11 から・配電線（minor_line）は z13 から・鉄塔は z15 から小さな点。索道は鉄道より濃い細線（V2 は鉄道と同じ灰色）。束が無ければ描かれないだけ
-		{ id: "power-minor", type: "line", metadata: ZOOM_LIVE, "source-layer": "power", minzoom: 13, filter: kindIs("minor_line"), paint: { "line-color": C.power, "line-opacity": 0.6, "line-width": W([13, 0.4], [16, 0.8], [20, 1.4]) } },
-		//   鉄塔と電線の 3D（2026-12-25・束の kind＝tower の h・kind＝span・描き手は buildings.ts）：3D の径間に沿う線（air＝1）は、電線と入れ替わりに視点の z で消す（minzoom／maxzoom は作ったタイルの z で決まる＝
-		//   Norder 12 のタイルを引いた z15〜17 で線が丸ごと抜けた・2026-12-26）。不透明度を zoom の式にする＝描き手が今の z（この style は globe が目盛りをずらさない＝paint の zoom はエンジンの z そのもの）で評価し、ortho:viewMaxzoom も効く。3D の鉄塔（h を持つ）の点は描かない
-		...([["power-line", ["!=", ["coalesce", ["get", "air"], 0], 1], ZOOM_LIVE, 0.85],
-			["power-line-air", ["==", ["coalesce", ["get", "air"], 0], 1], { ...ZOOM_LIVE, "ortho:viewMaxzoom": POWER_WIRE_Z }, W([POWER_WIRE_Z - 0.5, 0.85], [POWER_WIRE_Z, 0])]] as const).map(([id, f, metadata, opacity]) => ({ id, type: "line", metadata, "source-layer": "power", minzoom: 11, filter: ["all", kindIs("line"), f], paint: { "line-color": C.power, "line-opacity": opacity, "line-width": ["*", ["case", [">=", ["coalesce", ["get", "voltage"], 0], 275], 1.3, 1], W([11, 0.5], [14, 0.9], [17, 1.4], [20, 2.2])] } }) as Layer),
-		{ id: "power-tower", type: "circle", metadata: ZOOM_LIVE, "source-layer": "power", minzoom: 15, filter: ["all", kindIs("tower"), ["!", ["has", "h"]]], paint: { "circle-color": C.power, "circle-radius": W([15, 1.6], [18, 3], [20, 4.5]), "circle-stroke-color": C.halo, "circle-stroke-width": 0.8 } },
+		// 索道（日本だけの別の束 ?infra=・2026-12-25・Kenji「V2 にあったロープウェイ・リフト（地理院）と高圧線・鉄塔（OSM）」）：道の上・文字の下に、鉄道より濃い細線（V2 は鉄道と同じ灰色）。束が無ければ描かれないだけ。
+		//   同じ束の送電線・鉄塔（層 power）は平らな線も点も描かない＝高ズームの 3D の鉄塔と電線（描き手は buildings.ts・z16〜17 で現れる）だけで見せる（Kenji 2026-12-26「地面の線は基本必要無し。高ズームのみ」）
 		{ id: "aerialway", type: "line", metadata: ZOOM_LIVE, "source-layer": "aerialways", minzoom: 11, filter: kindIs("aerialway"), paint: { "line-color": C.aerialway, "line-width": W([11, 0.6], [14, 1.1], [17, 1.8], [20, 3]) } },
 		nameLayer("waterway-name", "water@base", 13, ["==", ["geometry-type"], "LineString"], "#5f7f99"),
 		nameLayer("rail-name", "roads@base", 14, kindIs("rail"), "#5d5a63", 11),

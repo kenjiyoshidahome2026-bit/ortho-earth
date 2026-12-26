@@ -1,4 +1,3 @@
-import { layerPaintZoom, evalPaintZoom } from "../../../packages/ortho-core/src/paintzoom.ts";
 // EqualTiles の style：焼いた層だけを読む・破線なし・下地の style がエンジンの読み替えで落ちない
 import { splitMapLibreStyle, validateMLStyle } from "../../../packages/ortho-core/src/mlstyle.ts";
 import { equalTilesStyle, backdropStyle, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, MINOR_VIEW_ZOOM, BUILDINGS_MINZOOM, FINE_ROAD_VIEW_ZOOM, ROAD_MESH_MINZOOM, tiltCapAt } from "../style.ts";
@@ -61,12 +60,9 @@ ok("段彩の不透明度は 0〜1", HYPSO > 0 && HYPSO <= 1);
 }
 ok("傾きの上限（試し ?tiltcap=1）：z10 45°・z12 60°・z14 75°・間は線形・外は端の値", tiltCapAt(8) === 45 && tiltCapAt(11) === 52.5 && tiltCapAt(12) === 60 && tiltCapAt(13) === 67.5 && tiltCapAt(18) === 75);
 ok("既定（旗なし）は細い道を傾きで早めない", !equalTilesStyle().layers.some(l => l.metadata?.["ortho:viewMinzoomTilt"]));
-{   // 索道と送電線（日本だけの別の束・2026-12-25）：道の上・地名の下・送電線は z11・配電線は z13・鉄塔は z15 から
-	const at = id => ids.indexOf(id), L = id => st.layers.find(l => l.id === id);
-	const air = L("power-line-air"), pzAir = layerPaintZoom("line", air.paint, "ml"), aAt = z => evalPaintZoom(pzAir, z).c[3];
-	ok("3D の径間に沿う線（air 1）は z16.5 まで濃いまま・z17 で消える（3D の電線と入れ替わり・視点の z で効く）", air.maxzoom === undefined && air.metadata["ortho:viewMaxzoom"] === 17 && Math.abs(aAt(15) - 0.85) < 1e-6 && Math.abs(aAt(16.5) - 0.85) < 1e-6 && aAt(16.75) > 0.3 && aAt(16.75) < 0.6 && aAt(17) === 0);
-	ok("鉄塔の無い線はどの z でも描く・3D の鉄塔（h）の点は描かない", L("power-line").maxzoom === undefined && L("power-line").metadata["ortho:viewMaxzoom"] === undefined && JSON.stringify(L("power-line").filter).includes('"!="') && JSON.stringify(L("power-tower").filter).includes('"has","h"'));
-	ok("索道と送電線は道の上・文字の下", ["power-minor", "power-line", "power-line-air", "power-tower", "aerialway"].every(id => at(id) > at("road-highway") && at(id) < at("waterway-name")));
-	ok("送電線 z11・配電線 z13・鉄塔 z15（点）・索道 z11", L("power-line").minzoom === 11 && L("power-minor").minzoom === 13 && L("power-tower").minzoom === 15 && L("power-tower").type === "circle" && L("aerialway").minzoom === 11);
+{   // 索道と送電線（日本だけの別の束・2026-12-25）：索道は道の上・地名の下に z11 から。送電線と鉄塔は平らに描かない＝3D だけ（Kenji 2026-12-26）
+	const at = id => ids.indexOf(id);
+	ok("索道は道の上・文字の下・z11 から", at("aerialway") > at("road-highway") && at("aerialway") < at("waterway-name") && st.layers[at("aerialway")].minzoom === 11);
+	ok("送電線・配電線・鉄塔の平らな層は無い", st.layers.every(l => l["source-layer"] !== "power"));
 }
 process.exit(fail ? 1 : 0);
