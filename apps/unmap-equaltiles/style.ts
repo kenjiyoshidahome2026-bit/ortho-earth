@@ -60,6 +60,8 @@ export const BUILDINGS_RANGE = 5;   // 1.3 → 5（同上・遠くまで建物�
 type Layer = Record<string, unknown> & { id: string; type: string };
 const W = (...stops: [number, number][]): unknown[] => ["interpolate", ["linear"], ["zoom"], ...stops.flat()];
 /** 細い道を出し始めるタイルの z（＝Norder + 3） */
+/** 鉄塔と電線の 3D が立つ目盛り（MapLibre の目盛り＝エンジンの z − 1・エンジンの z15・ortho-core の TOWER_MINZ）。ここから 3D の径間に沿う 2D の線と 3D の鉄塔の点を描かない */
+export const POWER_3D_Z = 14;
 export const MINOR_MINZOOM = 14;
 /** 細い道の段（Norder 11）を選び始める視点の zoom（globe の equalTiles.orderMinZoom）：段は画面の広さや傾きで z12.9 前後から選ばれる＝視点の zoom で揃える（本人 2026-11-30「細かい道は Z=13.5〜14 ぐらいから」）。
  *  それまでは Norder 10（太い道・水・緑は同じ絵）＝取るタイルも 1/4 */
@@ -198,8 +200,10 @@ export function equalTilesStyle(names: NameLang = "local"): { layers: Layer[]; s
 		// 送電線・鉄塔と索道（日本だけの別の束 ?infra=・2026-12-25・Kenji「V2 にあったロープウェイ・リフト（地理院）と高圧線・鉄塔（OSM）」）：道の上・文字の下に細く。
 		//   送電線（kind＝line）は z11 から・配電線（minor_line）は z13 から・鉄塔は z15 から小さな点。索道は鉄道より濃い細線（V2 は鉄道と同じ灰色）。束が無ければ描かれないだけ
 		{ id: "power-minor", type: "line", metadata: ZOOM_LIVE, "source-layer": "power", minzoom: 13, filter: kindIs("minor_line"), paint: { "line-color": C.power, "line-opacity": 0.6, "line-width": W([13, 0.4], [16, 0.8], [20, 1.4]) } },
-		{ id: "power-line", type: "line", metadata: ZOOM_LIVE, "source-layer": "power", minzoom: 11, filter: kindIs("line"), paint: { "line-color": C.power, "line-opacity": 0.85, "line-width": ["*", ["case", [">=", ["coalesce", ["get", "voltage"], 0], 275], 1.3, 1], W([11, 0.5], [14, 0.9], [17, 1.4], [20, 2.2])] } },
-		{ id: "power-tower", type: "circle", metadata: ZOOM_LIVE, "source-layer": "power", minzoom: 15, filter: kindIs("tower"), paint: { "circle-color": C.power, "circle-radius": W([15, 1.6], [18, 3], [20, 4.5]), "circle-stroke-color": C.halo, "circle-stroke-width": 0.8 } },
+		//   鉄塔と電線の 3D（2026-12-25・束の kind＝tower の h・kind＝span・描き手は buildings.ts）：エンジンの z15（ここの目盛り 14）から、3D の径間に沿う線（air＝1）と 3D の鉄塔（h を持つ）の点は描かない
+		//   ＝鉄塔と二重に見えない。鉄塔の無い線と、3D の属性の無い前の束の線・点は今のまま
+		...([["power-line", { maxzoom: POWER_3D_Z }], ["power-line-2d", { minzoom: POWER_3D_Z, filter: ["all", kindIs("line"), ["!=", ["coalesce", ["get", "air"], 0], 1]] }]] as const).map(([id, o]) => ({ id, type: "line", metadata: ZOOM_LIVE, "source-layer": "power", minzoom: 11, filter: kindIs("line"), ...o, paint: { "line-color": C.power, "line-opacity": 0.85, "line-width": ["*", ["case", [">=", ["coalesce", ["get", "voltage"], 0], 275], 1.3, 1], W([11, 0.5], [14, 0.9], [17, 1.4], [20, 2.2])] } }) as Layer),
+		{ id: "power-tower", type: "circle", metadata: ZOOM_LIVE, "source-layer": "power", minzoom: 15, filter: ["all", kindIs("tower"), ["!", ["has", "h"]]], paint: { "circle-color": C.power, "circle-radius": W([15, 1.6], [18, 3], [20, 4.5]), "circle-stroke-color": C.halo, "circle-stroke-width": 0.8 } },
 		{ id: "aerialway", type: "line", metadata: ZOOM_LIVE, "source-layer": "aerialways", minzoom: 11, filter: kindIs("aerialway"), paint: { "line-color": C.aerialway, "line-width": W([11, 0.6], [14, 1.1], [17, 1.8], [20, 3]) } },
 		nameLayer("waterway-name", "water@base", 13, ["==", ["geometry-type"], "LineString"], "#5f7f99"),
 		nameLayer("rail-name", "roads@base", 14, kindIs("rail"), "#5d5a63", 11),

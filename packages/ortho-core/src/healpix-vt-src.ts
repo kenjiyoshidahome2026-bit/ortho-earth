@@ -4,10 +4,12 @@
 // ここは「番地 → タイルの中身」まで。どのタイルを描くか・頂点を地球のどこへ置くか（hpxTilePointLonLat）は使う側。
 import { cellOf, hpxParent, hpxLatMismatch } from "./healpix.ts";
 import { fetchPMTilesAt, pmtilesParallelRanges } from "./pmtiles-src.ts";
+import { checkHpxParts, hpxFileFor, type HpxParts } from "./hpx-parts.ts";
 import { hpxFaceUrl, readHpxIndex, splitHpxLocal } from "./hpx-local.ts";
 import { decodeTile, loadTileFormat } from "./decode.ts";
 import type { TileData, DecodedLayer } from "./tileformat.ts";
 import { meshFootprint, dropCoveredFeatures } from "./hpx-cover-mask.ts";
+import { needsSpanEnds, resolveSpanEnds } from "./power-span.ts";
 import { cutCoveredRoads, parseRoadCover, ROAD_COVERED_LAYER, ROAD_MESH_LAYER, type HpxRoadCover } from "./hpx-road-cover.ts";
 
 /** 計器（?stoplog・2026-12-09）：解いたタイル → 取るのにかかった通信（ms）・解読（ms）・大きさ（kB・展開後）。束を重ねた時は通信＝長い方・解読＝和 */
@@ -28,6 +30,8 @@ export const HPX_OSM_DIR = "GIS/hpx/osm";
 /** 目録（index.json）のうち読む分 */
 export interface HpxVtIndex {
 	minOrder: number; maxOrder: number; extent: number; layers: string[]; faces: { face: number; file: string; tiles: number; bytes: number }[]; made?: string; source?: string;
+	/** 面を Norder P の升ごとのファイルに分けた束（R2 だけ・2026-12-26・hpx-parts.ts） */
+	parts?: HpxParts;
 	/** 緯度の版（"authalic"／無し＝geodetic）。worker へ配った目録でも確かめ直せるように残す */
 	lat?: string;
 	/** 足しの束がタイルを持つ所では、本体のこの名前の層を捨てて足しの層を使う（2026-12-05・地理院の束＝日本の中だけ roads・water・places・boundaries を置き換える） */
@@ -93,7 +97,8 @@ export function checkHpxVtIndex(j: unknown): HpxVtIndex {
 	const kind = (i as { kind?: unknown }).kind; if (kind != null) throw new HpxKindError(kind);   // 無い＝ベクタ。format だけでは分からない（surfels の束も format は "mlt"＝解読器は知らない中身を黙って飛ばす）
 	for (const f of i.faces) if (!Number.isInteger(f?.face) || f.face < 0 || f.face > 11 || !/^[\w.-]+\.pmtiles$/.test(f.file ?? "")) throw new Error("hpx-vt: bad face entry in index.json");
 	const lm = hpxLatMismatch((i as { lat?: unknown }).lat, (i as { ellipsoid?: unknown }).ellipsoid); if (lm) throw new Error("hpx-vt: " + lm);   // 緯度の版（geodetic／authalic）が違う束は読まない＝最大 14 km ずれた地図を黙って出さない
-	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source, ...(typeof i.lat === "string" ? { lat: i.lat } : {}), ...(i.format === "mlt" ? { format: "mlt" as const } : {}), ...(Array.isArray(i.replaces) && i.replaces.length ? { replaces: i.replaces.filter(l => typeof l === "string") } : {}),
+	const parts = checkHpxParts((i as { parts?: unknown }).parts, "hpx-vt");
+	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, extent: i.extent ?? 4096, layers: Array.isArray(i.layers) ? i.layers : [], faces: i.faces, made: i.made, source: i.source, ...(parts ? { parts } : {}), ...(typeof i.lat === "string" ? { lat: i.lat } : {}), ...(i.format === "mlt" ? { format: "mlt" as const } : {}), ...(Array.isArray(i.replaces) && i.replaces.length ? { replaces: i.replaces.filter(l => typeof l === "string") } : {}),
 		...(Array.isArray(i.covers) && i.covers.length ? { covers: i.covers.filter(l => typeof l === "string") } : {}),
 		...(parseRoadCover(i.roadCover) ? { roadCover: parseRoadCover(i.roadCover) } : {}),
 		...(i.levels && Number.isInteger(i.levels.step) && i.levels.step >= 1 && Number.isFinite(i.levels.zoomOffset) ? { levels: { step: i.levels.step, zoomOffset: i.levels.zoomOffset, ...(Number.isFinite(i.levels.farPx) ? { farPx: i.levels.farPx } : {}) } } : {}),
@@ -105,7 +110,7 @@ export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn 
 	if (!baseUrl && !apiUrl) throw new Error("hpx-vt: apiUrl or baseUrl is required");
 	// 置き場の # に端末の切り出しの印（hpx-local.ts）があれば、面ごとに端末の物を先に読む
 	const { base, local } = splitHpxLocal(baseUrl ?? `${apiUrl!.replace(/\/$/, "")}/bucket/${dir}/`);
-	let idx: Promise<{ index: HpxVtIndex; files: Map<number, string> }> | null = null;
+	let idx: Promise<{ index: HpxVtIndex; fileFor: (order: number, c: { face: number; ix: number; iy: number }) => string | undefined }> | null = null;
 	const ready = (index: HpxVtIndex) => {
 		// 版の印を URL に付ける（?v=）＝Worker が Range を区間ごとにエッジへ載せる条件（版なしは載せない＝書き換えの後に古い区間と混ざるため）。焼いた時刻＋束の大きさ
 		const ver = (f: { bytes: number }) => encodeURIComponent(`${index.made ?? ""}-${f.bytes ?? 0}`);
@@ -115,7 +120,9 @@ export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn 
 			pmtilesParallelRanges(net);
 			if (u) files.set(f.face, u);
 		}   // Range を同時に引く（Chrome が同じ URL の Range を 1 本ずつにする件・pmtiles-src.ts）
-		return { index, files };
+		// parts（面を升ごとに分けた束）：細かい段は升のファイルから。端末の切り出しがあれば、その面の物を先に読む（hpxFaceUrl の複合）
+		const fileFor = hpxFileFor(index.parts ?? null, files, (face, file, bytes) => { const net = `pmtiles://${base}${file}?v=${ver({ bytes })}`; pmtilesParallelRanges(net); return hpxFaceUrl(net, face, local); });
+		return { index, fileFor };
 	};
 	const load = () => idx ??= (async () => {
 		// 目録は 5 分ごとに変わる印（?t=）を付けて取る（2026-12-02）：束を上げ直した後も、エッジ（約 1 時間）とブラウザー（max-age 4 時間）に古い目録が残った。
@@ -126,10 +133,10 @@ export function createHpxVtSource({ apiUrl, dir = HPX_OSM_DIR, baseUrl, fetchFn 
 	})().catch(e => { idx = null; throw e; });
 	const cell = { face: 0, ix: 0, iy: 0 };
 	const raw = async (order: number, npix: number, signal?: AbortSignal | null): Promise<Uint8Array | null> => {
-		const { index, files } = await load();
+		const { index, fileFor } = await load();
 		if (order < index.minOrder || order > index.maxOrder) return null;
-		const c = cellOf(order, npix, cell), url = files.get(c.face);   // await の前に読み切る（cell は使い回し）
-		return url ? fetchPMTilesAt(url, order, c.ix, c.iy, signal) : null;
+		const c = cellOf(order, npix, cell), url = fileFor(order, c), ix = c.ix, iy = c.iy;   // await の前に読み切る（cell は使い回し）
+		return url ? fetchPMTilesAt(url, order, ix, iy, signal) : null;
 	};
 	const tile = async (order: number, npix: number, signal?: AbortSignal | null, need?: Set<string> | null): Promise<TileData> => {
 		// 頼まれた層がこの束に無い（建物を別の束へ分けた後の基図に、建物だけの取り足しを頼んだ時など）＝取りに行かず、取って解いた時と同じ「層なし」を返す
@@ -228,6 +235,16 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 				if ((d as { __empty?: true }).__empty) return none;
 				// 目録の layers に無い層は足しから捨てる（2026-12-12 Kenji「日本の地名は OSM に統一」＝地理院の束の目録から places を外すだけで、焼き直さずに本体の OSM の地名が残る）
 				if (x.layers) for (const l of Object.keys(d)) if (!x.layers.has(l)) delete (d as Record<string, unknown>)[l];
+				// 鉄塔と電線の 3D（power-span.ts）：径間の両端の属性は端の鉄塔から引く＝隣のタイルも同じ束から読む（読んだ隣は近い物だけ持つ）
+				if (needsSpanEnds(d)) {
+					const nb = nbCache.get(extra)!;
+					const r = await resolveSpanEnds(d, order, npix, (o, np) => {
+						let p = nb.get(o + "/" + np);
+						if (!p) { p = extra.tile(o, np, null, x.layers); nb.set(o + "/" + np, p); if (nb.size > 64) nb.delete(nb.keys().next().value!); p.catch(() => nb.delete(o + "/" + np)); }
+						return p;
+					});
+					return { d: r, replaces: x.replaces, covers: x.covers };
+				}
 				return { d, replaces: x.replaces, covers: x.covers };
 			}
 			catch (e) { if (signal?.aborted) throw e; onExtraError(e); return FAIL; }
@@ -235,7 +252,8 @@ export function combineHpxVtSources(main: HpxVtSource, extraIn: HpxVtSource | Hp
 		return Object.assign(get, { xIndex });
 	};
 	const BASE = "@base";
-	const ancCache = new Map<HpxVtSource, Map<string, Promise<TileData>>>(extras.map(e => [e, new Map()]));   // 足しの束の祖先のタイル（子の枠ごとに読み直さない）
+	const ancCache = new Map<HpxVtSource, Map<string, Promise<TileData>>>(extras.map(e => [e, new Map()]));
+	const nbCache = new Map<HpxVtSource, Map<string, Promise<TileData>>>(extras.map(e => [e, new Map()]));   // 径間の端の鉄塔を引く隣のタイル（power-span.ts）   // 足しの束の祖先のタイル（子の枠ごとに読み直さない）
 	let mi: Promise<HpxVtIndex | null> | null = null;
 	const mainIndex = () => mi ??= main.index().catch(() => { mi = null; return null; });
 	const extraTiles = extras.map(one);

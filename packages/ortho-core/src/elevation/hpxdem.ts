@@ -18,7 +18,7 @@ import type { HpxEdges, Rtin, RtinMesh, RtinWindow } from "./hpxrtin.ts";
 import { BODY_MEAN_R_M, BODY_CIRC_M, BODY_A_M } from "../ellipsoid.ts";   // 天体の大きさ（地球は今までの値・月は 1737.4 km）
 
 /** 目録（index.json）のうち読む分 */
-export interface HpxDemIndex { minOrder: number; maxOrder: number; /** 親との差の起点の段（これ以下の段は予測なし＝高さそのもの・見渡し用の Norder 0・1 を足した束は 2）。目録に無ければ minOrder */ rootOrder: number; width: number; attribution: string | null; made: string | null; source: string | null; fine: { minOrder: number; unit: number } | null; /** 細かい段（maxOrder）を抜いた区画＝その段の祖先 order の番号（2026-12-12 人の入らない平らな所・描き手が境をぼかす）。無い＝null */ absent: { order: number; cells: Set<number> } | null; /** 持つ段の間隔（目録の orderStep・段飛ばしの束＝2・hpxd 版 3）。minOrder から step おきの段だけが束に在り、間の段は引き伸ばしで出す */ step: number; faces: { face: number; file: string; bytes: number }[]; bytes: number }
+export interface HpxDemIndex { /** 面を升ごとに分けた束（R2 だけ・hpx-parts.ts で確かめて使う） */ parts?: unknown; minOrder: number; maxOrder: number; /** 親との差の起点の段（これ以下の段は予測なし＝高さそのもの・見渡し用の Norder 0・1 を足した束は 2）。目録に無ければ minOrder */ rootOrder: number; width: number; attribution: string | null; made: string | null; source: string | null; fine: { minOrder: number; unit: number } | null; /** 細かい段（maxOrder）を抜いた区画＝その段の祖先 order の番号（2026-12-12 人の入らない平らな所・描き手が境をぼかす）。無い＝null */ absent: { order: number; cells: Set<number> } | null; /** 持つ段の間隔（目録の orderStep・段飛ばしの束＝2・hpxd 版 3）。minOrder から step おきの段だけが束に在り、間の段は引き伸ばしで出す */ step: number; faces: { face: number; file: string; bytes: number }[]; bytes: number }
 /** 生のタイル（deflate-raw 済みの hpxd）を取る口。束に無い＝null。届かない＝reject */
 export type HpxDemRawFetcher = (order: number, npix: number, signal?: AbortSignal | null) => Promise<Uint8Array | null>;
 export interface HpxDemOptions {
@@ -130,7 +130,7 @@ export function checkHpxDemIndex(j: unknown): HpxDemIndex {
 	for (const f of i.faces) if (!Number.isInteger(f?.face) || f.face < 0 || f.face > 11 || !/^[\w.-]+\.pmtiles$/.test(f.file ?? "")) throw new Error("hpx-dem: bad face entry in index.json");
 	const lm = hpxLatMismatch((i as { lat?: unknown }).lat, (i as { ellipsoid?: unknown }).ellipsoid); if (lm) throw new Error("hpx-dem: " + lm);   // 緯度の版（geodetic／authalic）が違う束は読まない
 	const ro = (i as { rootOrder?: unknown }).rootOrder, rootOrder = Number.isInteger(ro) ? Math.max(i.minOrder!, Math.min(i.maxOrder!, ro as number)) : i.minOrder!;
-	return { minOrder: i.minOrder!, maxOrder: i.maxOrder!, rootOrder, width: W!, attribution: typeof i.attribution === "string" ? i.attribution : null, made: i.made ?? null, source: i.source ?? null,
+	return { ...((i as { parts?: unknown }).parts != null ? { parts: (i as { parts?: unknown }).parts } : {}), minOrder: i.minOrder!, maxOrder: i.maxOrder!, rootOrder, width: W!, attribution: typeof i.attribution === "string" ? i.attribution : null, made: i.made ?? null, source: i.source ?? null,
 		fine: i.fine && Number.isInteger(i.fine.minOrder) ? { minOrder: i.fine.minOrder!, unit: i.fine.unit ?? 1 } : null, absent: (() => { const a = (i as { absent?: { order?: unknown; cells?: unknown } }).absent; return a && Number.isInteger(a.order) && Array.isArray(a.cells) ? { order: a.order as number, cells: new Set(a.cells as number[]) } : null; })(), step: Number.isInteger((i as { orderStep?: unknown }).orderStep) && (i as { orderStep: number }).orderStep >= 1 ? (i as { orderStep: number }).orderStep : 1, faces: i.faces.map(f => ({ face: f.face, file: f.file, bytes: f.bytes ?? 0 })), bytes: i.bytes ?? i.faces.reduce((s, f) => s + (f.bytes ?? 0), 0) };
 }
 /** @deprecated 束の定義を見ない目安（Norder k ≒ z − 2.6）。束に在る段は hpxDemOrderFor(index, hpxDemMPerPxOfZoom(z)) で選ぶ（2026-12-16・core の中ではもう使わない） */
@@ -219,8 +219,11 @@ export function createHpxDem(opts: HpxDemOptions): HpxDem {
 			pmtilesParallelRanges(net);
 			if (u) files.set(f.face, u);
 		}
+		// parts（面を升ごとに分けた束・R2 だけ・2026-12-26・hpx-parts.ts）：細かい段は升のファイルから
+		const { checkHpxParts, hpxFileFor } = await import("../hpx-parts.ts");
+		const fileFor = hpxFileFor(checkHpxParts(index.parts, "hpx-dem"), files, (face, file, bytes) => { const net = `pmtiles://${base}${file}?v=${encodeURIComponent(`${index.made ?? ""}-${bytes}`)}`; pmtilesParallelRanges(net); return hpxFaceUrl(net, face, local); });
 		const cell = { face: 0, ix: 0, iy: 0 };
-		const raw: HpxDemRawFetcher = (order, npix, signal) => { const c = cellOf(order, npix, cell), u = files.get(c.face); return u ? fetchPMTilesAt(u, order, c.ix, c.iy, signal) : Promise.resolve(null); };
+		const raw: HpxDemRawFetcher = (order, npix, signal) => { const c = cellOf(order, npix, cell), u = fileFor(order, c); return u ? fetchPMTilesAt(u, order, c.ix, c.iy, signal) : Promise.resolve(null); };
 		return { index, raw };
 	})().catch(e => { idxP = null; throw e; });
 

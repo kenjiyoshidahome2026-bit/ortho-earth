@@ -7,7 +7,8 @@
 //   renderer には grow（成長）/ up（タイルブロック転送）/ dl（draw list）を順に流すだけ（FIFO＝dl が up を追い越さない）。
 // - fallback（WEBGL_multi_draw 非対応 or ?nomd=1）：従来どおり mergeTiles で結合した scene を送る。
 import { mergeTiles, coveredTiles, seaFbReal, opBuffers, chopDash, bldAnchorBaked } from "../scene.ts";
-import { expandTrees, treeVertCount, TREE_WORDS } from "../treeshape.ts";   // index直引きはworker循環になる（tileworker側コメント参照）
+import { expandTrees, treeVertCount, TREE_WORDS } from "../treeshape.ts";
+import { expandPower, powerVertCount, POWER_SW } from "../towershape.ts";   // 鉄塔と電線を GPU で広げる分
 import { PT_MAX_ROWS } from "../painttable.ts";
 import { quantTileLocal, ctlBBox, ctlLLArray } from "../tilelocal.ts";
 import type { LineTex, MergedScene, PtOp, TileGeom } from "../scene.ts";
@@ -197,8 +198,10 @@ function ensureUploaded(key: string, origin: ArrayLike<number>): Rec | null {
 	let fv = 0, fi = 0, ls = 0;
 	for (const op of g.ops) { if (op.kind === "fill") { fv += op.pos.length >> 1; fi += op.idx.length; } else ls += op.half.length; }
 	if (g.buildings?.trees && !bldBase) g.buildings = expandTrees(g.buildings);   // GPU で開けない描き手（WebGL）＝三角形にして建物の頂点へ
+	if (g.buildings?.power && !bldBase) g.buildings = expandPower(g.buildings);   // 鉄塔と電線も同じ（towershape.ts）
 	const trees = g.buildings?.ctl ? g.buildings.trees ?? null : null, nt = trees ? Math.floor(trees.w.length / TREE_WORDS) : 0, tv = trees ? treeVertCount(nt, trees.nCon) : 0;   // 森の木（1 本 8 B）＝建物の頂点の後ろへ GPU が開く（renderer.ts の treeX）
-	const bv0 = g.buildings ? g.buildings.pos.length / 3 : 0, bv = bv0 + tv;
+	const power = g.buildings?.ctl ? g.buildings.power ?? null : null, pv = power ? powerVertCount(power.nT, power.s.length / POWER_SW) : 0;   // 鉄塔と電線（1 基 12 B・1 径間 8 B）＝木の後ろへ GPU が広げる（renderer.ts の powerX）
+	const bv0 = g.buildings ? g.buildings.pos.length / 3 : 0, bv = bv0 + tv + pv;
 	const opCtl = g.ops.find(op => op.ctl)?.ctl ?? null, q = !!opCtl, bq = !!(bv && g.buildings!.ctl), ctl = opCtl ?? (bq ? g.buildings!.ctl! : null);   // 基図と建物の格子は同じタイルの同じ値（tilepayload.ts）   // タイルの中の座標（tilelocal.ts）＝同じタイルの op は全部（build.ts が全部に添える）
 	rec = { key, fv: alloc2(q ? md_.pools.fillQ : md_.pools.fillV, fv), fi: alloc2(md_.pools.fillI, fi), ls: alloc2(q ? md_.pools.lineQ : md_.pools.line, ls), bv: alloc2(bq ? md_.pools.bldQ : md_.pools.bldV, bv), q, bq, ct: alloc2(md_.pools.ctl, ctl ? 1 : 0), subs: [], ...(g.buildings?.tallN != null ? { tallN: g.buildings.tallN } : {}) };
 	const up: UpMessage = { type: "up", key }, transfer: Transferable[] = [];   // key は診断用（renderer は使わない）
@@ -279,6 +282,7 @@ function ensureUploaded(key: string, origin: ArrayLike<number>): Rec | null {
 	if (bv && bq) {   // 20B＝[タイルの中の座標（u16×2）, 高さ, 陰影, 基準点（u16×2）, 焼いた足元の高さ（0＝無し）]
 		const b = g.buildings!, ab = new ArrayBuffer(bv0 * 20), w32 = new Uint32Array(ab), f32 = new Float32Array(ab), bz = bldBase && b.base && b.base.length === bv0 ? b.base : null;
 		if (tv) { const w = trees!.w.slice(); up.treeX = { base: rec.bv.off + bv0, w: w.buffer, nCon: trees!.nCon, nv: tv, j: Array.from(trees!.j) }; transfer.push(w.buffer); }   // 1 本 8 B のまま送り、GPU が 1 回だけ開く
+		if (pv) { const w = power!.w.slice(), sw = power!.s.slice(); up.powerX = { base: rec.bv.off + bv0 + tv, w: w.buffer, s: sw.buffer, nT: power!.nT, nv: pv, j: Array.from(power!.j) }; transfer.push(w.buffer, sw.buffer); }
 		for (let i = 0, o = 0; i < bv0; i++, o += 5) {
 			w32[o] = quantTileLocal(b.pos[i * 3], b.pos[i * 3 + 1]); f32[o + 1] = b.pos[i * 3 + 2]; f32[o + 2] = b.shade[i];
 			w32[o + 3] = quantTileLocal(b.anchor[i * 2], b.anchor[i * 2 + 1]); f32[o + 4] = bz && bz[i] > 1 ? bz[i] : 0;
