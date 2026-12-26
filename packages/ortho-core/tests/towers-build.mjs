@@ -69,6 +69,6 @@ const old = encodeHpxVt([{ name: POWER_LAYER, extent: 4096, features: [{ type: "
 ok(buildBuildings({ layers: hpxToTileFrame(decodeMVT(old)), z: 15, x: 0, y: 0, proj: hpxTileProj({ order: 12, npix: tg.npix }) }, healpixGrid.origin({ order: 12, npix: tg.npix }), schema) === null, "前の束（3D の属性なし）は何も立てない");
 ok(buildBuildings({ layers: layers(), z: 13, x: 0, y: 0, proj }, o, schema) === null, "立ち上げの z より下のタイルは立てない");
 // 遠くの電線は薄く（相の間隔の画素で・2026-12-25）：頂点で間隔を測り eg.z へ・画素で色を明るい灰へ寄せ、消え際だけ網点で抜く
-ok(/const WIRE_GAP_LO = [\d.]+;/.test(BUILDING_WGSL) && /o\.eg\.z = smoothstep\(WIRE_GAP_LO, WIRE_GAP_HI/.test(BUILDING_WGSL) && /in\.eg\.w < -6\.5 && in\.eg\.z < WIRE_DITHER/.test(BUILDING_WGSL) && /mix\(vec3f\(0\.80, 0\.81, 0\.82\), vec3f\(0\.54, 0\.55, 0\.57\), clamp\(in\.eg\.z/.test(BUILDING_WGSL), "遠くの電線：間隔の画素で明るい灰へ・消え際は網点");
+ok(/const WIRE_GAP_LO = [\d.]+;/.test(BUILDING_WGSL) && /o\.eg\.z = smoothstep\(WIRE_GAP_LO, WIRE_GAP_HI/.test(BUILDING_WGSL) && /in\.eg\.w < -6\.5 && in\.eg\.z < WIRE_DITHER/.test(BUILDING_WGSL) && /mix\(vec3f\(0\.84, 0\.85, 0\.86\), vec3f\(0\.68, 0\.69, 0\.71\), clamp\(in\.eg\.z/.test(BUILDING_WGSL), "遠くの電線：間隔の画素で明るい灰へ・消え際は網点");
 if (fails) { console.error(`${fails} 件失敗`); process.exit(1); }
 console.log("t-towers-build: all ok");

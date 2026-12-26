@@ -9,6 +9,10 @@ export const TOWER_TYPES = 4;
 export const TOWER_H_STEP = 0.25;
 /** 径間のたるみ（径間の長さに対する割合） */
 export const WIRE_SAG = 0.035;
+/** 径間のたるみ（割合）：束の径間の s（千分率・焼く側が「地面に潜らない」ように決めた値・2026-12-26）。無ければ WIRE_SAG */
+export const sagOf = (s: unknown): number => typeof s === "number" && s >= 0 && s < 1000 ? s / 1000 : WIRE_SAG;
+/** 径間の 2 語目：下 16 ビット＝電線の本数・上 16 ビット＝たるみの千分率＋1（0＝WIRE_SAG） */
+export const packSpanWord = (n: number, s: unknown): number => ((Math.min(65535, Math.max(1, Math.round(n))) | (typeof s === "number" && s >= 0 && s < 1000 ? (Math.round(s) + 1) << 16 : 0)) >>> 0);
 /** 電線 1 本の分割の数 */
 export const WIRE_SEG = 16;
 /** 径間の上限（m）：これより長い径間は張らない（北海道などの鉄塔の抜けで空中に長い線が出ないように） */
@@ -154,10 +158,10 @@ export function expandPower(g: BuildingsGeom): BuildingsGeom {
 		}
 	}
 	for (let i = 0; i < nS; i++) {
-		const a = towerWord(w, wf, s[i * POWER_SW] & 0xffff), b = towerWord(w, wf, s[i * POWER_SW] >>> 16), n = s[i * POWER_SW + 1];
+		const a = towerWord(w, wf, s[i * POWER_SW] & 0xffff), b = towerWord(w, wf, s[i * POWER_SW] >>> 16), n = s[i * POWER_SW + 1] & 0xffff, sq = s[i * POWER_SW + 1] >>> 16;
 		const ax = qx(a.q), ay = qy(a.q), dx = qx(b.q) - ax, dy = qy(b.q) - ay, DE = m00 * dx + m01 * dy, DN = m10 * dx + m11 * dy, span = Math.hypot(DE, DN);
 		if (!(span > 1)) continue;
-		const dz = a.g && b.g ? b.g - a.g : 0, sag = WIRE_SAG * span, ua = [Math.cos(a.az), Math.sin(a.az)], ub = [Math.cos(b.az), Math.sin(b.az)];
+		const dz = a.g && b.g ? b.g - a.g : 0, sag = (sq ? (sq - 1) / 1000 : WIRE_SAG) * span, ua = [Math.cos(a.az), Math.sin(a.az)], ub = [Math.cos(b.az), Math.sin(b.az)];
 		for (const [pa, pb] of wirePairs(a.t, b.t, n, ua[0] * ub[0] + ua[1] * ub[1] < 0)) {
 			const e0 = ua[0] * pa[0] * a.H, n0 = ua[1] * pa[0] * a.H, z0 = pa[1] * a.H, e1 = DE + ub[0] * pb[0] * b.H, n1 = DN + ub[1] * pb[0] * b.H, z1 = dz + pb[1] * b.H;
 			const ang = Math.atan2(n1 - n0, e1 - e0), sm = wireShade(-1, ang), sp = wireShade(1, ang);
@@ -221,7 +225,7 @@ fn tower(i: u32) -> Tw {
 	}
 	// wire: a ${WIRE_SEG}-segment ribbon on a parabola (sag ${WIRE_SAG}) between the cross-arm tips of the span's two end towers (each vertex pair shares a position; side and direction go to the shade)
 	let k = i - P.p.x * ${TOWER_MAXV}u; let si = k / ${SPAN_V}u; let v = k % ${SPAN_V}u;
-	let s0 = SW[si * ${POWER_SW}u]; let nc = SW[si * ${POWER_SW}u + 1u];
+	let s0 = SW[si * ${POWER_SW}u]; let s1 = SW[si * ${POWER_SW}u + 1u]; let nc = s1 & 0xffffu; let sq = s1 >> 16u;
 	let A = tower(s0 & 0xffffu); let B = tower(s0 >> 16u);
 	let det = J.x * J.w - J.y * J.z; let d = B.c - A.c;
 	let DE = (J.w * d.x - J.y * d.y) / det; let DN = (-J.z * d.x + J.x * d.y) / det; let span = length(vec2f(DE, DN));
@@ -232,7 +236,7 @@ fn tower(i: u32) -> Tw {
 	var pa: vec2f; var pb: vec2f;
 	if (pr < npw) { pa = WW[(A.t * 2u + md) * 6u + pr]; let kb = select(pr, pr ^ 1u, flip && (pr ^ 1u) < nwb && nwa == 6u); pb = WW[(B.t * 2u + md) * 6u + kb]; }
 	else { let ke = pr - npw; pa = EW[A.t * 2u + ke]; pb = EW[B.t * 2u + select(ke, EN[B.t] - 1u - ke, flip)]; }
-	let dz = select(0.0, B.g - A.g, A.g > 0.0 && B.g > 0.0); let sag = ${f(WIRE_SAG)} * span;
+	let dz = select(0.0, B.g - A.g, A.g > 0.0 && B.g > 0.0); let sag = select(${f(WIRE_SAG)}, (f32(sq) - 1.0) / 1000.0, sq > 0u) * span;
 	let e0 = ua.x * pa.x * A.H; let n0 = ua.y * pa.x * A.H; let z0 = pa.y * A.H;
 	let e1 = DE + ub.x * pb.x * B.H; let n1 = DN + ub.y * pb.x * B.H; let z1 = dz + pb.y * B.H;
 	let sm = 7.5 + fract(atan2(n1 - n0, e1 - e0) / 6.283185307) * 0.249;

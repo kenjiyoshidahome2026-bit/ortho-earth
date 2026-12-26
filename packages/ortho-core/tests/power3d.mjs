@@ -2,16 +2,16 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { power3d, bendsOf } from "../scripts/lib/power3d.mjs";
+import { power3d, bendsOf, clearSpan, CLEAR_M } from "../scripts/lib/power3d.mjs";
 let fail = 0;
 const ok = (n, c, note = "") => { if (!c) fail++; console.log(`${c ? "PASS" : "FAIL"}  ${n}${note ? "  " + note : ""}`); };
 const LON = 139, LAT = 36, KX = 111320 * Math.cos(LAT * Math.PI / 180), KY = 110950, ll = (x, y) => [LON + x / KX, LAT + y / KY];   // m → 経緯度
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "power3d-"));
-const run = async (nodes, ways, gsi = []) => {
+const run = async (nodes, ways, gsi = [], height = null) => {
 	const f = path.join(dir, "p.opl"), used = new Set();
 	fs.writeFileSync(f, [...nodes.map(([id, x, y, t = ""]) => { const p = ll(x, y); used.add(id); return `n${id} v1 dV c0 t i0 u T${t} x${p[0].toFixed(7)} y${p[1].toFixed(7)}`; }),
 		...ways.map(([id, ns, t = "power=line,voltage=154000"]) => `w${id} v1 dV c0 t i0 u T${t} N${ns.map(n => "n" + n).join(",")}`)].join("\n") + "\n");
-	const r = await power3d({ opl: f, gsiLines: gsi.map(P => ({ type: "Feature", properties: { power: "line", voltage: "66000" }, geometry: { type: "LineString", coordinates: P.map(q => ll(...q)) } })) });
+	const r = await power3d({ opl: f, height, gsiLines: gsi.map(P => ({ type: "Feature", properties: { power: "line", voltage: "66000" }, geometry: { type: "LineString", coordinates: P.map(q => ll(...q)) } })) });
 	return { ...r, towers: r.features.filter(x => x.properties.power === "tower"), spans: r.features.filter(x => x.properties.power === "span") };
 };
 const T = "power=tower";
@@ -36,6 +36,18 @@ ok("折れ点の拾い：3 m のふらつきは残さない・50 m の角は残�
 	ok("同じ向きの径間が 80 m 横にある線は足さない（二重にしない）", d.stats.gsiWays === 0 && d.towers.length === 2 && d.spans.length === 1);
 	const l = await run(osm, w, [[[5000, 5000], [8000, 5000]]]);
 	ok("3 km まっすぐな線：径間の上限を超えるので張らず、数を返す", l.spans.length === 1 && l.stats.gsiTooLong === 1);
+}
+{   // 電線は地面に潜らない
+	const n2 = L => [[1, 0, 0, T], [2, L, 0, T]], w = [[1, [1, 2]]], x = lon => (lon - LON) * KX;
+	const flat = await run(n2(300), w, [], () => 100), far = await run(n2(1100), w, [], () => 100);
+	ok("平地の 300 m はそのまま・1,100 m はたるみを減らす", flat.spans[0].properties.s === undefined && far.spans[0].properties.s < 35 && far.stats.lifted === 0, String(far.spans[0].properties.s));
+	const low = r => { const s = r.spans[0], h = r.towers[0].properties.h; return s.properties.s / 1000 * 1100 <= h * 0.59 - CLEAR_M + 1e-6; };
+	ok("減らした後の一番下の電線は地面から 8 m 以上", low(far));
+	const hill = await run(n2(600), w, [], lon => 100 + 30 * Math.max(0, 1 - Math.abs(x(lon) - 300) / 200));
+	ok("途中が 30 m 高い尾根：両端の鉄塔を高くして越える", hill.stats.lifted === 2 && hill.stats.stillLow === 0 && hill.towers.every(t => t.properties.h > 45), String(hill.towers[0].properties.h));
+	const tall = await run([[1, 0, 0, T + ",height=30"], [2, 600, 0, T + ",height=30"]], w, [], lon => 100 + 30 * Math.max(0, 1 - Math.abs(x(lon) - 300) / 200));
+	ok("OSM の高さがある鉄塔は変えず、足りない径間を数える", tall.towers.every(t => t.properties.h === 30) && tall.stats.stillLow === 1);
+	ok("谷を渡る径間はたるみを減らさない", clearSpan(130, 130, 800, [60, 20, 60]).lack === 0 && clearSpan(130, 130, 800, [60, 20, 60]).sag === 0.035);
 }
 fs.rmSync(dir, { recursive: true, force: true });
 process.exit(fail ? 1 : 0);

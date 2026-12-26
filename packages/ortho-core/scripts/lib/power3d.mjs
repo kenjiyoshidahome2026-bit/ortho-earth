@@ -13,9 +13,11 @@
 //     a) OSM の way の鉄塔でない節点が、前後を結ぶ直線から BEND_M より離れる所に足す（鉄塔だけを結ぶと角を切る）。ほかの way と分け合う端の節点にも足す（つながりが切れない）
 //     b) 3D の径間が沿わない地理院の線の区間（GSI_RUN_M 以上）は、折れ点に鉄塔を足して張る。区間の端は近い鉄塔へつなぐ。同じ向きの径間が TWIN_M 以内に沿う区間は同じ線のずれ＝足さない（二重にしない）
 //     真っすぐな所の鉄塔の位置は線からは分からない＝足さない（SPAN_MAX_M を超える径間は張らず、数だけ返す）
+//  11 電線は地面に潜らせない（Kenji 2026-12-26）＝径間の途中の標高を見て、一番下の電線が地面から CLEAR_M 以上になるまでたるみを減らし（径間の s・千分率）、
+//     ぴんと張っても足りなければ両端の鉄塔を高くする（OSM の height がある鉄塔はそのまま・LIFT_MAX_M まで）
 // 返り＝GeoJSONSeq の行（鉄塔の点・径間の線・印を付けて切り分けた地理院の線）。--mixed の鉄塔と線はこれに置き換える
 import fs from "node:fs";
-import { SPAN_MAX_M, TOWER_H_STEP, towerTypeOf, towerHeightOf } from "../../src/towershape.ts";
+import { SPAN_MAX_M, TOWER_H_STEP, WIRE_SAG, wirePoints, towerTypeOf, towerHeightOf } from "../../src/towershape.ts";
 
 export const AZ_STEP = Math.PI / 64;
 export const AIR_M = 40, KV_NEAR_M = 30, AIR_PIECE_M = 20;
@@ -42,6 +44,20 @@ function segDist(p, a, b) {
 	const k = kx(p[1]), ax = (a[0] - p[0]) * k, ay = (a[1] - p[1]) * KY, bx = (b[0] - p[0]) * k, by = (b[1] - p[1]) * KY, dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
 	const t = l2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
 	return Math.hypot(ax + dx * t, ay + dy * t);
+}
+/** 電線の地面からの離れ・これより張らないたるみ（割合）・鉄塔を高くする上限（m）・径間の途中で標高を見る数 */
+export const CLEAR_M = 8, SAG_MIN = 0.005, LIFT_MAX_M = 40, CLEAR_N = 9;
+/** 一番下の電線を吊る高さ（鉄塔の高さに対する割合） */
+const LOW = t => Math.min(...wirePoints(t, 6).map(p => p[1]));
+/** 径間の途中の標高 g（t＝k/(n+1)）に対し、離れ CLEAR_M を保てるたるみ（割合・上限 WIRE_SAG）と、SAG_MIN でも足りない高さ（m・足りれば 0）。za・zb＝両端の一番下の電線の標高・L＝径間 m */
+export function clearSpan(za, zb, L, g) {
+	let sag = WIRE_SAG, lack = 0;
+	g.forEach((v, i) => {
+		if (!Number.isFinite(v)) return;
+		const t = (i + 1) / (g.length + 1), q = 4 * t * (1 - t) * L, room = za + (zb - za) * t - v - CLEAR_M;
+		sag = Math.min(sag, room / q); lack = Math.max(lack, SAG_MIN * q - room);
+	});
+	return { sag: Math.max(SAG_MIN, sag), lack };
 }
 /** 折れ線 P から、直線のずれが tol（m）を超える点だけを残した番号の列（両端は必ず残る・Douglas-Peucker） */
 export function bendsOf(P, tol) {
@@ -73,7 +89,7 @@ export async function power3d({ opl, gsiLines = [], height = null, groundStep = 
 	for (const f of gsiLines) for (const part of f.geometry.type === "LineString" ? [f.geometry.coordinates] : f.geometry.coordinates) for (let i = 1; i < part.length; i++) gl.add(part[i - 1], part[i], f.properties);
 	const kvNear = p => { let best = KV_NEAR_M, kv = 0; gl.near(p, ([a, b, pr]) => { const d = segDist(p, a, b), v = kvOf(pr.voltage); if (v > 0 && d < best) { best = d; kv = v; } }); return kv; };
 	// way ごとの電圧・本数・廃線
-	const st = { ways: ways.length, towers: 0, spans: 0, tooLong: 0, disused: 0, lonely: 0, kvBorrowed: 0, junction: 0, gnd: 0, airParts: 0, bendOsm: 0, bendGsi: 0, gsiWays: 0, gsiKm: 0, twinKm: 0, gsiTooLong: 0 };
+	const st = { ways: ways.length, towers: 0, spans: 0, tooLong: 0, disused: 0, lonely: 0, kvBorrowed: 0, junction: 0, gnd: 0, airParts: 0, bendOsm: 0, bendGsi: 0, gsiWays: 0, gsiKm: 0, twinKm: 0, gsiTooLong: 0, sagCut: 0, lifted: 0, stillLow: 0 };
 	// 足す鉄塔（在る鉄塔・足した鉄塔の NEW_GAP_M 以内には足さず、その鉄塔を使う）
 	const tg = grid(0.005), addT = q => { tg.add(q.p, q.p, q); return q; };
 	for (const q of nodes.values()) if (q.t.power === "tower") addT(q);
@@ -163,13 +179,9 @@ export async function power3d({ opl, gsiLines = [], height = null, groundStep = 
 		// 刻み π/64（約 2.8°・腕の先で最大 0.5 m）＝値の種類が 64 に減り、束の値の表で使い回せる（2026-12-25 Kenji「刻みを粗く」）。π は 0 と同じ向き
 		o.az = Math.round(((Math.round((((az % Math.PI) + Math.PI) % Math.PI) / AZ_STEP) % 64) * AZ_STEP) * 1e4) / 1e4;
 		o.wire = best && !best.off ? 1 : 0; if (!best) st.lonely++;
-		if (!inBox(q.p)) continue;
-		await gndOf(o);
-		const props = { ...q.t, power: "tower", h: o.h, az: o.az, t: o.t, n: o.n, wire: o.wire }; if (o.gnd !== undefined) props.gnd = o.gnd;
-		out.push({ type: "Feature", properties: props, geometry: { type: "Point", coordinates: q.p } }); st.towers++;
 	}
-	// 径間：way の隣り合う鉄塔どうし（廃線は張らない・上限を超えたら張らない）
-	const spans = grid(0.01), seen = new Set();
+	// 径間の列（way の隣り合う鉄塔どうし・廃線は張らない・上限を超えたら張らない）
+	const S = [], seen = new Set();
 	for (const w of ways) {
 		if (w.off) { st.disused++; continue; }
 		for (let i = 1; i < w.ts.length; i++) {
@@ -177,13 +189,35 @@ export async function power3d({ opl, gsiLines = [], height = null, groundStep = 
 			if (seen.has(key)) continue; seen.add(key);
 			const L = dist(A.q.p, B.q.p); if (!(L > 1)) continue;
 			if (L > SPAN_MAX_M) { st.tooLong++; continue; }
-			spans.add(A.q.p, B.q.p, 1);
-			const mid = [(A.q.p[0] + B.q.p[0]) / 2, (A.q.p[1] + B.q.p[1]) / 2]; if (!inBox(mid)) continue;
-			await gndOf(A); await gndOf(B);
-			// 両端の高さ・向き・型・足元は持たない＝描く側が端の鉄塔から引く（src/power-span.ts・2026-12-25 Kenji「径間は鉄塔から引く」）
-			const props = { power: "span", n: w.cables }; if (w.kv) props.voltage = w.kv;
-			out.push({ type: "Feature", properties: props, geometry: { type: "LineString", coordinates: [A.q.p, B.q.p] } }); st.spans++;
+			S.push({ w, A, B, L, mid: [(A.q.p[0] + B.q.p[0]) / 2, (A.q.p[1] + B.q.p[1]) / 2] });
 		}
+	}
+	if (height) {   // 11：電線を地面に潜らせない
+		const todo = S.filter(s => inBox(s.mid)); let i = 0;
+		await Promise.all(Array.from({ length: 32 }, async () => { while (i < todo.length) {
+			const s = todo[i++], [a, b] = [s.A.q.p, s.B.q.p]; await gndOf(s.A); await gndOf(s.B);
+			s.g = await Promise.all(Array.from({ length: CLEAR_N }, (_, k) => { const t = (k + 1) / (CLEAR_N + 1); return height(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t); }));
+		} }));
+		const fit = s => s.A.gnd === undefined || s.B.gnd === undefined ? null : clearSpan(s.A.gnd + s.A.h * LOW(s.A.t), s.B.gnd + s.B.h * LOW(s.B.t), s.L, s.g);
+		const free = o => { const h = parseFloat(String(o.q.t.height ?? "")); return !(h > 5 && h < 250); };
+		for (const s of todo) { const r = fit(s); if (r?.lack > 0) for (const o of [s.A, s.B]) if (free(o)) o.lift = Math.max(o.lift ?? 0, Math.min(LIFT_MAX_M, r.lack / LOW(o.t))); }
+		for (const o of T.values()) if (o.lift) { o.h = Math.ceil((o.h + o.lift) / TOWER_H_STEP) * TOWER_H_STEP; st.lifted++; }
+		for (const s of todo) { const r = fit(s); if (!r) continue; if (r.lack > 0) st.stillLow++; const v = Math.floor(r.sag * 1000); if (v < Math.round(WIRE_SAG * 1000)) { s.s = v; st.sagCut++; } }
+	}
+	for (const o of T.values()) {
+		const { q } = o;
+		if (!inBox(q.p)) continue;
+		await gndOf(o);
+		const props = { ...q.t, power: "tower", h: o.h, az: o.az, t: o.t, n: o.n, wire: o.wire }; if (o.gnd !== undefined) props.gnd = o.gnd;
+		out.push({ type: "Feature", properties: props, geometry: { type: "Point", coordinates: q.p } }); st.towers++;
+	}
+	const spans = grid(0.01);
+	for (const { w, A, B, mid, s } of S) {
+		spans.add(A.q.p, B.q.p, 1);
+		if (!inBox(mid)) continue;
+		// 両端の高さ・向き・型・足元は持たない＝描く側が端の鉄塔から引く（src/power-span.ts・2026-12-25 Kenji「径間は鉄塔から引く」）
+		const props = { power: "span", n: w.cables }; if (w.kv) props.voltage = w.kv; if (s !== undefined) props.s = s;
+		out.push({ type: "Feature", properties: props, geometry: { type: "LineString", coordinates: [A.q.p, B.q.p] } }); st.spans++;
 	}
 	// 地理院の線に印（3D の径間から AIR_M 以内の部分＝air 1）：AIR_PIECE_M ごとの中点で判定し、同じ印の続きを 1 本に
 	const nearSpan = p => { let hit = false; spans.near(p, ([a, b]) => { if (!hit && segDist(p, a, b) <= AIR_M) hit = true; }); return hit; };
