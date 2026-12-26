@@ -31,6 +31,24 @@ export const coepHeadersFile = dir => ({
 	closeBundle() { mkdirSync(dir, { recursive: true }); writeFileSync(resolve(dir, "_headers"), "/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: credentialless\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n"); },
 });
 
+// 頁の Worker の script をやめて静的アセットだけで配る時の _headers と _redirects（2026-12-26・Workers Free の 1 日 10 万件を頁のファイルで使わない）。
+//   script を持つ Worker（run_worker_first）は頁・JS・worker のファイル 1 つごとに 1 件と数える。静的アセットだけの配信は数えない。
+//   dir＝配信ディレクトリ（dist/site）・app＝道の頭（"unmap-equaltiles"）・noindex＝X-Robots-Tag・immutable＝/<app>/assets/ を 1 年
+//   裸の道（/<app>）は末尾スラッシュへ 301（前の deploy-worker.js と同じ）。
+export const staticHeadersFile = (dir, { app, noindex = false, immutable = false }) => ({
+	name: "static-headers",
+	apply: "build",
+	closeBundle() {
+		mkdirSync(dir, { recursive: true });
+		const all = ["Cross-Origin-Opener-Policy: same-origin", "Cross-Origin-Embedder-Policy: credentialless", "X-Content-Type-Options: nosniff", "Referrer-Policy: strict-origin-when-cross-origin"];
+		if (noindex) all.push("X-Robots-Tag: noindex, nofollow");
+		let h = "/*\n" + all.map(l => "  " + l + "\n").join("");
+		if (immutable) h += `/${app}/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n`;
+		writeFileSync(resolve(dir, "_headers"), h);
+		writeFileSync(resolve(dir, "_redirects"), `/${app} /${app}/ 301\n`);
+	},
+});
+
 // rolldown（vite 8）のチャンク最適化を切る（2026-09-25・globe を束ねる vite 8 アプリの決まり）。既定 on だと実行時ヘルパ __exportAll の
 // 共通チャンクが動的エントリ mesh-loaders に合流し、renderworker・gint・topology 等がヘルパ欲しさに mesh-loaders＋basis-loader（計 220KB）を
 // 静的 import する＝3D を使う前から worker ごとに読み込み・副作用（globalThis.probe）も走る（起動 4 秒の JS 1.5→2.1MB を実測）。

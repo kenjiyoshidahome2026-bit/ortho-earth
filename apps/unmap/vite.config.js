@@ -2,7 +2,7 @@ import { defineConfig } from "vite";
 import { resolve } from "node:path";
 import { readdirSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { crossOriginIsolation, noChunkOptimization, engineAliases, bootScreen } from "../../packages/globe/scripts/lib/vite-app.mjs";   // アプリ共通の決まり
+import { crossOriginIsolation, staticHeadersFile, noChunkOptimization, engineAliases, bootScreen } from "../../packages/globe/scripts/lib/vite-app.mjs";   // アプリ共通の決まり
 
 // unmap＝UNMAP のオフライン版（実験・国連職員向け）。本番は www.ortho-earth.com/unmap/（リンクなし・noindex＝本人 2026-11-15・wrangler.toml）。
 // package.json に servedAt を持たない＝globe-host の gather-apps に拾われない＝/globe/ の下や一覧には出ない。出力は dist/site/unmap/。
@@ -33,5 +33,5 @@ export default defineConfig(() => ({
 	} },
 	resolve: { alias: engineAliases(ROOT) },
 	worker: { format: "es", rolldownOptions: noChunkOptimization },
-	plugins: [crossOriginIsolation(), bootScreen, offlineManifest()],
+	plugins: [crossOriginIsolation(), staticHeadersFile(resolve(import.meta.dirname, "dist/site"), { app: "unmap", noindex: true }), bootScreen, offlineManifest()],
 }));

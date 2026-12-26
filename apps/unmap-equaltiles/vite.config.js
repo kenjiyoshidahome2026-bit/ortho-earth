@@ -2,7 +2,7 @@ import { defineConfig } from "vite";
 import { resolve } from "node:path";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { crossOriginIsolation, noChunkOptimization, engineAliases, bootScreen } from "../../packages/globe/scripts/lib/vite-app.mjs";   // アプリ共通の決まり
+import { crossOriginIsolation, staticHeadersFile, noChunkOptimization, engineAliases, bootScreen } from "../../packages/globe/scripts/lib/vite-app.mjs";   // アプリ共通の決まり
 
 // unmap-equaltiles＝unmap の EqualTiles 版（実験）。本番は www.ortho-earth.com/unmap-equaltiles/（リンクなし・noindex＝unmap と同じ扱い・wrangler.toml）。
 // unmap と同じく servedAt を持たない＝globe-host の gather-apps に拾われない。エンジンはこの束に焼く（unmap と同じ）。出力は dist/site/unmap-equaltiles/。
@@ -26,7 +26,7 @@ function offlineManifest() {
 // 起動に要る部品を HTML から先に頼む（2026-12-18）。初めて開く時、部品（JS）は読む側が読み終わるたびに次の段を頼む＝本番の実測（東村山 75°・M1）で、
 //   タイルを作る worker の部品が揃うのが開いて 5.8 秒後・基図の最初の要求もその時だった（1 段＝1 往復 約 0.19 秒が 20 段あまり）。
 //   起動で実際に読まれる 137 本・2.6 MB（ruler/measure/startset.mjs で録った）の「他から静的に読まれない物」を種にし、静的 import をたどった全部を modulepreload に並べる
-//   ＝最初の 1 段で全部頼む。worker の中の読み込みは HTTP の控えから出る（/assets/ は名前に中身の印が入る＝deploy-worker.js が「変わらない」と返す）。
+//   ＝最初の 1 段で全部頼む。worker の中の読み込みは HTTP の控えから出る（/assets/ は名前に中身の印が入る＝dist/site/_headers が「変わらない」と返す）。
 //   種は名前の頭（印の前）。一致が無い種は組む時に知らせる（部品の名前が変わった＝先読みが抜けるだけで、動きは変わらない）
 const PRELOAD_SEEDS = ["i18n", "save-run", "globe", "worker", "hpx-local", "healpix-vt-flow", "vtops", "sceneworker", "tileworker", "renderworker", "gint", "pbf", "pmtiles-src", "esm", "hpxground-serve", "hpxbuild", "backend", "mlt", "relief-worker", "search", "pick", "app-pack", "hud"];
 function preloadStartup() {
@@ -64,5 +64,5 @@ export default defineConfig(() => ({
 	} },
 	resolve: { alias: engineAliases(ROOT) },
 	worker: { format: "es", rolldownOptions: noChunkOptimization },
-	plugins: [crossOriginIsolation(), bootScreen, preloadStartup(), offlineManifest()],
+	plugins: [crossOriginIsolation(), staticHeadersFile(resolve(import.meta.dirname, "dist/site"), { app: "unmap-equaltiles", noindex: true, immutable: true }), bootScreen, preloadStartup(), offlineManifest()],
 }));
