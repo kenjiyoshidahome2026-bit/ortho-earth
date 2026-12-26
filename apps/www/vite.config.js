@@ -41,7 +41,7 @@ const demosHtml = () => ({
 // 背景の地球は globe-lite.js（webp 1 枚＋WebGL）＝エンジンは載せない。prefetch.js が geopbf/altpbf で /japan/ の世界データを IDB へ先読みする。
 export default defineConfig({
 	define: { __SITE_VERSION__: JSON.stringify(SITE_VERSION) },
-	plugins: [crossOriginIsolation(), demosHtml(), bootScreen],   // COOP/COEP credentialless＝dev と preview の全リクエスト（旧 server.headers＝dev だけ）。本番は deploy-worker.js が刻む
+	plugins: [crossOriginIsolation(), demosHtml(), bootScreen],   // COOP/COEP credentialless＝dev と preview の全リクエスト（旧 server.headers＝dev だけ）。本番は _headers が刻む
 	optimizeDeps: {
 		exclude: ['common', 'geopbf', 'altpbf', 'native-bucket', 'himekuri', 'pbf', '@ortho-earth/core'],
 	},

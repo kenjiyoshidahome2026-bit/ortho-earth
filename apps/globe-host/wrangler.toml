@@ -2,7 +2,6 @@
 # 本番＝www.ortho-earth.com/globe/（下の route）。旧 /japan/earth・/japan/quakes・/japan/sats は japan の Worker が 301 でここへ送る。
 # route は "/globe/*" と "/globe" に限る（"/globe*" だと www の同じ頭の名前まで横取りする＝/japan* の 404 の轍）。
 name = "ortho-globe"
-main = "deploy-worker.js"
 compatibility_date = "2025-06-01"
 workers_dev = true   # *.workers.dev の予備URL（検証用）。本番は下の route
 routes = [
@@ -12,6 +11,4 @@ routes = [
 
 [assets]
 directory = "dist/site"
-binding = "ASSETS"
-run_worker_first = true   # アセット直返しより先に必ず deploy-worker を通す＝COOP/COEP を全レスポンスに刻む
 

@@ -1,4 +1,4 @@
-// ortho-engine の配信口（Workers assets の前段・run_worker_first）＝/globe/engine/* だけを受ける（2026-10-15・ortho-globe の配信口から切り出し）。
+// ortho-engine の配信口（Workers assets の後段＝在るファイルは静的配信がそのまま返し、無いファイルだけがここに届く・2026-12-26）＝/globe/engine/* だけを受ける（2026-10-15・ortho-globe の配信口から切り出し）。
 // ①全レスポンスに COOP/COEP（credentialless）を刻む＝japan・globe と同条件（エンジンは同一オリジンの頁が読む）
 // ②旧版＝この deploy の assets に無い版の入口（globe.js・maplibre.js・i18n.js・core.js・geopbf.js・h3.js・jp/*・nl/*・equal*.js・globe.css）は
 //   今の版の同じ名前へ 302 で送る（入口でないチャンクも、今の版に同じ名前があれば送る＝下の toCurrent）。入口の名前は版を跨いで同じ＝前の版を指したまま出ている他のアプリも今のエンジンで動く。
@@ -29,6 +29,7 @@ export default {
 		if (res.status === 404) { const moved = await toCurrent(env, url); if (moved) return moved; }
 		const h = new Headers(res.headers);
 		for (const [k, v] of Object.entries(COI)) h.set(k, v);
+		if (!res.ok) h.set("Cache-Control", "no-store");   // 404 には _headers の「1 年 immutable」が付いてくる＝消す（配布の途中の 404 を握らせない・2026-12-26）
 		const m = res.ok && url.pathname.match(ENGINE);
 		if (m) h.set("Cache-Control", ENTRY.test(m[2]) ? "no-cache" : "public, max-age=31536000, immutable");   // 入口＝再検証（旧版になったら 302 へ乗る）・チャンク＝版の中身は変わらない
 		if (url.pathname === CURRENT) h.set("Cache-Control", "no-cache");   // 今の版の札＝エンジンの「古い版を握ったまま」の確かめ（engine-stale.mjs）が読む＝常に再検証

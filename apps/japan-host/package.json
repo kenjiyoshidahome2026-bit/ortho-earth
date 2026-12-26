@@ -6,8 +6,8 @@
 	"license": "GPL-3.0-or-later",
 	"type": "module",
 	"scripts": {
-		"build": "node ../../packages/globe/scripts/lib/gather-apps.mjs /japan/ --clean",
-		"build:prod": "npm run build -w @ortho-earth/japan && node ../../packages/globe/scripts/lib/gather-apps.mjs /japan/ --clean && cp -R ../../sdk/japan/dist/lib dist/site/japan/lib && find dist/site/japan/lib -name '*.map' -delete",
+		"build": "node ../../packages/globe/scripts/lib/gather-apps.mjs /japan/ --clean && node scripts/static-headers.mjs",
+		"build:prod": "npm run build -w @ortho-earth/japan && node ../../packages/globe/scripts/lib/gather-apps.mjs /japan/ --clean && cp -R ../../sdk/japan/dist/lib dist/site/japan/lib && find dist/site/japan/lib -name '*.map' -delete && node scripts/static-headers.mjs",
 		"test": "node tests/t-deploy.mjs",
 		"verify:prod": "node scripts/verify-prod.mjs",
 		"deploy": "node scripts/deploy.mjs",

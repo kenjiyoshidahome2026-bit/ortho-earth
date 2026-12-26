@@ -2,12 +2,13 @@
 // 各アプリの base・outDir・proxy は各アプリに残す。lib×ES の資産まわりは vite-lib-plugins.mjs、共有エンジンは shared-engine.mjs。
 import { resolve, dirname } from "node:path";
 import { rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { writeStaticHeaders } from "./static-headers.mjs";
 import { BOOT_SLOT, BOOT_CSS, BOOT_HTML, MAP_BOX_CSS } from "../../src/boot/screen.ts";
 
 // COOP/COEP を middleware で「全リクエスト」に刻む（dev と preview の両方）。server.headers だと worker のサブ import の転送レスポンスに
 // 届かず worker 全滅→黒画面＝middleware が標準解（japan 2026-09）。crossOriginIsolated＝gint の SharedArrayBuffer（ゼロコピー）の点火条件で、
 // 無くても動く（SAB 不在なら ArrayBuffer のコピー 1 回に落ちる）。COEP=credentialless＝SAB を有効化しつつ越境（GSI/bucket）は CORS で通す。
-// 本番は各 deploy-worker.js／_headers が同じ 2 ヘッダを刻む＝dev/prod で同一条件。
+// 本番は各 _headers が同じ 2 ヘッダを刻む＝dev/prod で同一条件。
 //   coep  … "credentialless"（既定）。uploader だけ従来どおり "require-corp"
 //   corp  … true＝Cross-Origin-Resource-Policy: cross-origin も刻む（equal＝別オリジンの japan の iframe に載る＝navigation 応答にも CORP が見られる）
 //   nocoi … true＝刻まない。既定は環境変数 NOCOI=1（japan・globe の verify:nocoi＝「COI 無しでも全機能が動く」の実測）
@@ -35,19 +36,8 @@ export const coepHeadersFile = dir => ({
 //   script を持つ Worker（run_worker_first）は頁・JS・worker のファイル 1 つごとに 1 件と数える。静的アセットだけの配信は数えない。
 //   dir＝配信ディレクトリ（dist/site）・app＝道の頭（"unmap-equaltiles"）・noindex＝X-Robots-Tag・immutable＝/<app>/assets/ を 1 年
 //   裸の道（/<app>）は末尾スラッシュへ 301（前の deploy-worker.js と同じ）。
-export const staticHeadersFile = (dir, { app, noindex = false, immutable = false }) => ({
-	name: "static-headers",
-	apply: "build",
-	closeBundle() {
-		mkdirSync(dir, { recursive: true });
-		const all = ["Cross-Origin-Opener-Policy: same-origin", "Cross-Origin-Embedder-Policy: credentialless", "X-Content-Type-Options: nosniff", "Referrer-Policy: strict-origin-when-cross-origin"];
-		if (noindex) all.push("X-Robots-Tag: noindex, nofollow");
-		let h = "/*\n" + all.map(l => "  " + l + "\n").join("");
-		if (immutable) h += `/${app}/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n`;
-		writeFileSync(resolve(dir, "_headers"), h);
-		writeFileSync(resolve(dir, "_redirects"), `/${app} /${app}/ 301\n`);
-	},
-});
+//   vite を持たない配信口（globe-host・japan-host・engine）は static-headers.mjs の writeStaticHeaders を直に呼ぶ
+export const staticHeadersFile = (dir, opts) => ({ name: "static-headers", apply: "build", closeBundle() { writeStaticHeaders(dir, opts); } });
 
 // rolldown（vite 8）のチャンク最適化を切る（2026-09-25・globe を束ねる vite 8 アプリの決まり）。既定 on だと実行時ヘルパ __exportAll の
 // 共通チャンクが動的エントリ mesh-loaders に合流し、renderworker・gint・topology 等がヘルパ欲しさに mesh-loaders＋basis-loader（計 220KB）を

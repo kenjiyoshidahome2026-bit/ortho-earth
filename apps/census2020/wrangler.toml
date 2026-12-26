@@ -5,16 +5,13 @@
 # 旧URL /census2020* も本 Worker が受けて /japan/census2020* へ 301（QR・ブックマーク・OGP互換）。
 # デプロイ手順は package.json の "deploy"（vite build → wrangler deploy）。
 name = "census2020"
-main = "deploy-worker.js"
 compatibility_date = "2025-06-01"
 workers_dev = true   # *.workers.dev の予備URL（検証用）。本番は下の route
 
 routes = [
 	{ pattern = "www.ortho-earth.com/japan/census2020*", zone_name = "ortho-earth.com" },
-	{ pattern = "www.ortho-earth.com/census2020*", zone_name = "ortho-earth.com" }   # 旧URL→/japan/census2020/ へ301（deploy-worker）
+	{ pattern = "www.ortho-earth.com/census2020*", zone_name = "ortho-earth.com" }   # 旧URL→/japan/census2020/ へ301（_redirects）
 ]
 
 [assets]
 directory = "dist/site"
-binding = "ASSETS"
-run_worker_first = true   # アセット直返しより先に必ず deploy-worker を通す＝COOP/COEP を全レスポンスに刻む

@@ -13,7 +13,7 @@ import { crossOriginIsolation, noChunkOptimization, asyncMainCss, dropUnusedPubl
 // 他の埋め込みを軒並み壊す）ため、「COI 無しでも全機能が動く」ことを実測で押さえる。
 // 根拠となる逃げ道は geopbf setGintBUF の SAB フォールバック（Safari は COEP:credentialless 非対応＝
 // 元から COI 無しで動いている）。検証は scripts/verify-nocoi.mjs（`npm run verify:nocoi`）。
-// 本番（Cloudflare Workers assets）では deploy-worker.js が同じ2ヘッダを全レスポンスに刻む＝dev/prod で同一条件。
+// 本番（Cloudflare Workers assets）では japan-host の _headers が同じ2ヘッダを全レスポンスに刻む＝dev/prod で同一条件。
 const ROOT = resolve(import.meta.dirname, "../..");
 const OUT = resolve(import.meta.dirname, "dist/site/japan");
 
@@ -26,7 +26,7 @@ export default defineConfig(() => ({
 	// Workers assets は「リクエストのパス名＝assets ディレクトリ内の相対パス」で引くため、
 	// dist/site/ をルートに japan/ サブフォルダへ出力（wrangler.toml の directory = dist/site）。
 	// ここで組む頁は表紙（index.html）だけ。
-	// 地域の申告を持たない頁（Globe ⇄ Equal Earth・世界の地震・人工衛星）は 2026-09-24 に globe の家へ移設＝apps/ortho-globe（/globe/…・旧 URL は deploy-worker.js が 301）。
+	// 地域の申告を持たない頁（Globe ⇄ Equal Earth・世界の地震・人工衛星）は 2026-09-24 に globe の家へ移設＝apps/ortho-globe（/globe/…・旧 URL は japan-host の _redirects が 301）。
 	// fireworks・geoedit・models・onsen・parks・pointcloud・scene・tellus・terrain は 2026-10-24 にそれぞれ独立のアプリ（apps/<名前>/・package.json の servedAt＝"/japan/"）へ移った。
 	// この頁（japan-map・旧 apps/ortho-japan）も同じ servedAt＝自前の Worker は持たない＝apps/japan-host の build（gather-apps）が全部を集めて /japan/ の Worker（名前は ortho-japan のまま）が配る（URL は変わらない）。
 	// エンジン（globe・i18n・core・geopbf）は sharedEngine() が /globe/engine/<版>/ へ外に出す（2026-09-30・旧＝本番だけ /japan/lib/ の SDK を実行時に食う二重構成）。

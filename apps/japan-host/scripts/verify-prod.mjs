@@ -72,7 +72,7 @@ for (const role of ["gintbakeworker"]) {
 }
 console.log("ok:roles（gintbake の脚本が中身を持つ）");
 
-// ③ 実走：素の静的サーバ（COOP/COEP＝本番 deploy-worker と同じ頭・SAB経路も点火）
+// ③ 実走：素の静的サーバ（COOP/COEP＝本番の _headers・_redirects と同じ頭・SAB経路も点火）
 //    request 台帳＝DOMに出ない故障（worker 404＝黒地図）を捕まえる。base:"/" 事故（2026-08-20）＝
 //    workerがドメイン直下/assets/を指して本番のSPAフォールバックHTMLを掴み静かに死んだ、の再発防止。
 const read = promisify(readFile);

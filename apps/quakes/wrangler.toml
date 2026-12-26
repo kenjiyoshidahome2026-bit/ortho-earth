@@ -2,7 +2,6 @@
 # route は /globe/quakes と /globe/quakes/* だけ＝ortho-globe の /globe/* より specific＝こちらが受ける（共有エンジンの /globe/engine/* と同じ理屈）。
 # データ＝同一オリジンの /quakes/*（apps/quakes-mirror・archive を配るだけ）＋直近分はブラウザが USGS FDSN から直接取る（quakes-worker.ts）。
 name = "ortho-quakes"
-main = "deploy-worker.js"
 compatibility_date = "2025-06-01"
 workers_dev = true   # *.workers.dev の予備URL（検証用）。本番は下の route
 routes = [
@@ -12,5 +11,3 @@ routes = [
 
 [assets]
 directory = "dist/site"
-binding = "ASSETS"
-run_worker_first = true   # アセット直返しより先に必ず deploy-worker を通す＝COOP/COEP を全レスポンスに刻む

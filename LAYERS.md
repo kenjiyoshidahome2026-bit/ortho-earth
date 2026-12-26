@@ -32,7 +32,7 @@
    エンジン・i18n・core・geopbf の 4 つを外に出し、その時の `<版>` の URL を指す（dev はソース直のまま）。同じ URL＝ブラウザのキャッシュがアプリを跨ぐ。
    4 つに限る訳＝状態（言語・楕円体の切替・worker の口・既定の bucket）を 1 つの実体に保つため。状態の無い部品（ephem・common 等）は従来どおり各アプリの束。
    **前の版を指すアプリも壊れない**：ortho-globe の assets には今の版だけが入る。assets に無い版の入口（globe/i18n/core/geopbf.js・globe.css）は
-   ortho-globe の Worker が今の版の同じ名前へ 302 で送る（`deploy-worker.js`・R2 に控えは置かない＝本人 2026-09-30）。ゆえに ortho-globe を先に出しても、
+   エンジンの Worker が今の版の同じ名前へ 302 で送る（`apps/engine/deploy-worker.js`・R2 に控えは置かない＝本人 2026-09-30）。ゆえに ortho-globe を先に出しても、
    前の版を指す他のアプリは今のエンジンで動く。入口の外の口（createGlobe の opts 等）を変えた時は、他のアプリも続けて出し直す。
    いま共有エンジンを読むのは ortho-globe・world・geopbf-demo・census2020・ortho-nl・gishub-jp・japan のサイト（後の 4 つは 2026-09-30）。
    japan 系は**二段**＝共有エンジン（地域を知らない）＋ `orthoJapan`（`packages/regions/src/app.ts`）と地域パック jp・nl（互いを知らない兄弟＝両方を知るのは切り替え口の regions だけ・2026-10-15）。
