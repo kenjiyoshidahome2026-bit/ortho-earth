@@ -1,5 +1,5 @@
 // 置き場の決め方（?tiles=・?gel=）と目録の確かめ
-import { INFRA_ATTRIBUTION, sourcesFrom, DEFAULT_INFRA, INFRA_ON, KAWAZU_BRIDGE, V3_BUILDINGS_LOD2_ATTRIBUTIONS, probeTiles, lod2Attribution, equalTilesTerrain, DEFAULT_TILES, DEFAULT_PLUS, DEFAULT_BUILDINGS, BUILDINGS_ON, DEFAULT_GSI, DEFAULT_GSI_BUILDINGS, DEFAULT_GSI_BUILDINGS_FULL, GSI_ON, DEFAULT_PLATEAU, PLATEAU_ON, DEFAULT_DEM, DEM_ATTRIBUTION } from "../sources.ts";
+import { V3, V3_PARTS, wholeFaces, INFRA_ATTRIBUTION, sourcesFrom, DEFAULT_INFRA, INFRA_ON, KAWAZU_BRIDGE, V3_BUILDINGS_LOD2_ATTRIBUTIONS, probeTiles, lod2Attribution, equalTilesTerrain, DEFAULT_TILES, DEFAULT_PLUS, DEFAULT_BUILDINGS, BUILDINGS_ON, DEFAULT_GSI, DEFAULT_GSI_BUILDINGS, DEFAULT_GSI_BUILDINGS_FULL, GSI_ON, DEFAULT_PLATEAU, PLATEAU_ON, DEFAULT_DEM, DEM_ATTRIBUTION } from "../sources.ts";
 let fail = 0;
 const ok = (name, cond, note = "") => { if (!cond) fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name}${note ? "  " + note : ""}`); };
 const P = "https://www.ortho-earth.com/unmap-equaltiles/";
@@ -46,6 +46,9 @@ ok("標高の目録を読む（段と出典）", r3.ok && r3.minOrder === 2 && r
 	ok("道の直しの束：新版の既定で読む・?roadpatch=0 と ?tiles= で別の基図を読む時は読まない・旧版は無し", sourcesFrom(P).roadPatch?.endsWith("/jtrial/world/roads-patch/") && sourcesFrom(P + "?roadpatch=0").roadPatch === null && sourcesFrom(P + "?tiles=https://example.org/a").roadPatch === null && sourcesFrom(P + "?tiles=https://example.org/a&roadpatch=https://example.org/r").roadPatch === "https://example.org/r/");
 	const v = sourcesFrom("https://unmap.ortho-earth.com/"), v0 = sourcesFrom("https://unmap.ortho-earth.com/?lod2=0"), vl = sourcesFrom("https://unmap.ortho-earth.com/", { low: true });
 	ok("索道と送電線の束：新版の既定で読む・?infra=0 で読まない（2026-12-25）", sourcesFrom(P).infra === DEFAULT_INFRA && sourcesFrom(P + "?infra=0").infra === null);
+	{	const s = sourcesFrom(P);
+		ok("新版の既定：大きな 4 束は parts の置き場・小さな束は元の置き場", s.tiles === V3_PARTS + "base/" && s.dem === V3_PARTS + "dem/" && s.bld === V3_PARTS + "buildings/" && s.bldPatch === V3_PARTS + "buildings-patch/" && s.plus === V3 + "places/");
+		ok("保存は面ごとの束から切り出す", wholeFaces(s.tiles) === V3 + "base/" && wholeFaces(s.dem) === V3 + "dem/" && wholeFaces(s.bld) === V3 + "buildings/" && wholeFaces("https://example.org/a/") === "https://example.org/a/"); }
 	delete globalThis.__HPX_AUTHALIC__;
 	ok("新版の既定は河津のループ橋の束だけ（ローエンド機も）・?lod2=0 で読まない", v.lod2.join() === KAWAZU_BRIDGE && vl.lod2.join() === KAWAZU_BRIDGE && v0.lod2.length === 0);
 	ok("河津の橋の出典は橋の束の方で 1 度だけ出る", /VIRTUAL SHIZUOKA/.test(lod2Attribution(v.lod2)[0]) && !V3_BUILDINGS_LOD2_ATTRIBUTIONS.some(a => /VIRTUAL SHIZUOKA/.test(a)));

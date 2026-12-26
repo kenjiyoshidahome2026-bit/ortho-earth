@@ -6,7 +6,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createFaceWriter, openPm } from "../scripts/lib/pm-face-writer.mjs";
-import { checkHpxParts, hpxFileFor } from "../src/hpx-parts.ts";
+import { checkHpxParts, hpxFileFor, packHpxParts } from "../src/hpx-parts.ts";
 
 let fails = 0;
 const ok = (c, m) => { console.log(`${c ? "✓" : "✗"} ${m}`); if (!c) fails++; };
@@ -54,6 +54,12 @@ ok(fileFor(5, { face: 3, ix: 0, iy: 0 }) === "face3-4-0-0.pmtiles", "段 5 の (
 const missing = [...Array(16).keys()].flatMap(ix => [...Array(16).keys()].map(iy => [ix, iy])).find(([ix, iy]) => !parts.files.some(f => f.face === 3 && f.ix === ix && f.iy === iy));
 ok(!missing || fileFor(4, { face: 3, ix: missing[0], iy: missing[1] }) === undefined, "升のファイルが無い所は undefined");
 for (const p of open.values()) p.close();
+
+// 詰めた形（main → worker へ渡す）でも同じファイルを選ぶ
+const packed = checkHpxParts(structuredClone(packHpxParts(ni)).parts, "t"), fileFor2 = hpxFileFor(packed, faceUrl, (_face, file) => file);
+ok(packed.files instanceof Float64Array && all.every(([face, z, x, y]) => fileFor(z, { face, ix: x, iy: y }) === fileFor2(z, { face, ix: x, iy: y })), "詰めた目録でも選ぶファイルは同じ");
+const odd = { parts: { order: 1, minOrder: 1, files: [{ face: 0, ix: 0, iy: 0, file: "other.pmtiles" }] } };
+ok(packHpxParts(odd) === odd && packHpxParts(idx) === idx, "名前が決まりと違う・parts が無い目録は触らない");
 
 // 形の確かめ
 let threw = false; try { checkHpxParts({ order: 4, minOrder: 3, files: [] }, "t"); } catch { threw = true; }
