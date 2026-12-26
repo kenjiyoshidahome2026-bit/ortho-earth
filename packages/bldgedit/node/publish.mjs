@@ -11,7 +11,7 @@ import { PATCH } from "./store.mjs";
 import { openPMTiles } from "../../ortho-core/scripts/lib/pm-read.mjs";
 import { cellOf, hpxLatMismatch } from "../../ortho-core/src/healpix.ts";
 import { buildLod3, uploadLod3 } from "./lod3.mjs";
-import { cellName, cellPlan, modelOf, treePlan, writePlans, writeTrees, wanted, checkCounts, counts } from "./cell.mjs";
+import { cellName, cellPlan, modelOf, treePlan, structPlan, writeStructs, writePlans, writeTrees, wanted, checkCounts, counts } from "./cell.mjs";
 import { keepVersions, recordVersions, readVersion } from "./history.mjs";
 import { checkEdits, hasEdits } from "../src/edits.ts";
 import { FLAT_LAYER } from "../src/tile.ts";
@@ -53,9 +53,10 @@ export async function buildPatch({ store, edits, work, log = () => {}, attributi
 			base = old.bytes; bases.set(e.npix, { bytes: base, lod3: old.row.lod3 ?? [] }); fs.mkdirSync(path.join(dir, `put-${c.face}`), { recursive: true }); fs.writeFileSync(path.join(dir, `put-${c.face}`, name + ".mlt"), base ?? new Uint8Array());
 		}
 		const plan = cellPlan(order, e.npix, Object.entries(e.items).map(([id, it]) => [id, it.mesh])); plan.trees = Object.keys(e.trees ?? {}).length ? treePlan(modelOf(base, order, e.npix), e) : null;
+		plan.structs = structPlan(base, order, e.npix, e);
 		if (!byFace.has(c.face)) byFace.set(c.face, []);
 		byFace.get(c.face).push(plan);
-		tiles.push({ npix: e.npix, face: c.face, name, dropped: plan.drops.length, added: plan.adds.length, before: counts(cur.bytes), want: wanted(counts(base), plan), from: cur.from, sources: [...new Set(Object.values(e.items).map(i => i.source).filter(Boolean))], uses: sourceUses(e), ...(plan.trees ? { trees: [plan.trees.before, plan.trees.after] } : {}), ...(e.restore ? { restored: e.restore.v } : {}) });
+		tiles.push({ npix: e.npix, face: c.face, name, dropped: plan.drops.length, added: plan.adds.length, before: counts(cur.bytes), want: wanted(counts(base), plan), from: cur.from, sources: [...new Set(Object.values(e.items).map(i => i.source).filter(Boolean))], uses: sourceUses(e), ...(plan.trees ? { trees: [plan.trees.before, plan.trees.after] } : {}), ...(plan.structs ? { structs: plan.structs.map(s => s.layer) } : {}), ...(e.restore ? { restored: e.restore.v } : {}) });
 	}
 	let prevIndex = idx, last = null;
 	for (const [face, list] of byFace) {
@@ -64,10 +65,10 @@ export async function buildPatch({ store, edits, work, log = () => {}, attributi
 		const pf = idx.faces.find(f => f.face === face);
 		if (pf) { log(`今の差し替えの束（面 ${face}・${(pf.bytes / 1e6).toFixed(0)} MB）を用意する`); link(await store.write.copyTo(`${PATCH}/${pf.file}`, path.join(cache, pf.file), pf.bytes), path.join(prev, pf.file)); }
 		fs.writeFileSync(path.join(prev, "index.json"), JSON.stringify(prevIndex));
-		const plan = writePlans(add, idx, list), put = path.join(dir, `put-${face}`), swap = await writeTrees(path.join(dir, `trees-${face}`), idx, face, list, mlt);
+		const plan = writePlans(add, idx, list), put = path.join(dir, `put-${face}`), swaps = [await writeTrees(path.join(dir, `trees-${face}`), idx, face, list, mlt), ...writeStructs(path.join(dir, `structs-${face}`), list)].filter(Boolean);
 		log(`面 ${face}：${list.length} タイルを組み直す`);
 		const extra = attribution && !(prevIndex.attribution ?? "").includes(attribution) ? [`--attribution=${attribution}`] : [];
-		await run(process.execPath, [path.join(CORE_SCRIPTS, "patch-meshes.mjs"), `--live=${path.join(dir, "live")}`, `--prev=${prev}`, `--face=${face}`, `--out=${out}`, `--mlt=${mlt}`, `--add=${plan}`, ...(fs.existsSync(put) ? [`--put=${put}`] : []), ...(swap ? [`--swap=${swap}`] : []), ...extra], { log, env: { HPX_AUTHALIC: idx.lat === "authalic" ? "1" : "0" } });
+		await run(process.execPath, [path.join(CORE_SCRIPTS, "patch-meshes.mjs"), `--live=${path.join(dir, "live")}`, `--prev=${prev}`, `--face=${face}`, `--out=${out}`, `--mlt=${mlt}`, `--add=${plan}`, ...(fs.existsSync(put) ? [`--put=${put}`] : []), ...swaps.map(s => `--swap=${s}`), ...extra], { log, env: { HPX_AUTHALIC: idx.lat === "authalic" ? "1" : "0" } });
 		prevIndex = JSON.parse(fs.readFileSync(path.join(out, "index.json"), "utf8")); last = out;
 	}
 	// 出来た束を開いて数を突き合わせる：外した分だけ減り、足した分だけ増え、ほかの層は変わらない

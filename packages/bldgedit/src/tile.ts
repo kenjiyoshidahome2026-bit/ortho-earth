@@ -17,7 +17,7 @@ export const FLAT_LAYER = "buildings", MESH_LAYER = "buildings3d", MESH_EXTENT =
 export const DEFAULT_HEIGHT = 10;
 
 export interface TileBuilding { id: string; layer: string; index: number; props: Record<string, unknown>; mesh: EditMesh; info: LodInfo; /** 足形（層 buildings だけ） */ rings?: Rings[] }
-/** 建物以外の立体（橋など）。同じ立体の形式の層なら、名前を問わず読む。見せる・比べる・書き出すだけで、編集はしない */
+/** 建物以外の立体（橋など）。同じ立体の形式の層なら、名前を問わず読む。編集は edits.ts の editedStructures で当てる */
 export interface TileStructure { id: string; layer: string; mesh: EditMesh }
 export interface TileModel { frame: TileFrame; buildings: TileBuilding[]; structures: TileStructure[]; trees: TileTree[]; /** 読まない層の名前と地物の数 */ other: Record<string, number> }
 

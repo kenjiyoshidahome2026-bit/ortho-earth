@@ -43,7 +43,7 @@ const mesh = placeAtAnchor(parts[0].mesh, frame, anchor, ground);
 
 - **LoD1**：屋根のある立体を箱にします。高さは、屋根の広さで重みを付けた真ん中の値です。屋上などの部品は含めません。
 - **LoD2**：いまの形のままです。LoD3 の建物は、タイルに入っている減らした形で出ます。
-- **MLT**：EqualTiles の同じ升にそのまま置ける 1 枚です。木は編集を当てた形で入り、橋と LoD0 の層は変えません。
+- **MLT**：EqualTiles の同じ升にそのまま置ける 1 枚です。木と橋も、編集を当てた形で入ります。
 - **3D Tiles**：1.1 の `tileset.json` と GLB です。段を 2 つ渡すと、遠くは LoD1、近くは LoD2 になります。高さは EGM96 のジオイド高を足した楕円体高です。橋など、建物以外の立体の層も入ります（`TileModel.structures`。同じ立体の形式の層なら名前を問いません）。木も簡単な形にして入れます。棟ごとの番号、種類（`kind`）、LoD、足元の標高、高さを `EXT_structural_metadata` に入れます。
 
 ## 木

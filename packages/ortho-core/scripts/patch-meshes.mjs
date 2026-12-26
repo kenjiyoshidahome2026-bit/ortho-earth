@@ -3,7 +3,7 @@
 //   面の束を焼き直さず、触る升だけを「今の升 − 入れ替える棟 ＋ 新しい棟」に組み直す。ほかの棟・層（bridges3d など）はバイト列のまま。
 //
 //   HPX_AUTHALIC=1 node packages/ortho-core/scripts/patch-meshes.mjs --live=<R2 と同じ面の束> --prev=<今の差し替えの束> --face=<f> --out=<置き場>
-//        --add=<glb-equaltiles の出力>[:<外す棟.json>],…  [--put=<升の置き場>] [--swap=<層>:<置き場>] [--notes=] [--attribution=]
+//        --add=<glb-equaltiles の出力>[:<外す棟.json>],…  [--put=<升の置き場>] [--swap=<層>:<置き場>]… [--notes=] [--attribution=]
 //     --live は面の束（face{f}.pmtiles）か、升を {ix}-{iy}.mlt で取り出した置き場
 //     --put は丸ごと置き換える升（{ix}-{iy}.mlt・0 B＝建物の無い升）。そのバイト列を「今の升」とみなし、その上に --add を当てる。--add が触らなければバイト列のまま入る
 //     --swap は層 1 つ（木など）を丸ごと替える。置き場の {ix}-{iy}.mlt＝その層だけの MLT（0 B＝層を外す）。ほかの層には触らない
@@ -41,8 +41,9 @@ const meshesOf = L => (L?.features ?? []).filter(f => f.geom.mesh).map(f => ({ x
 const prevFace = prevIdx.faces.find(f => f.face === FACE), prevPm = prevFace ? await openPMTiles(path.join(PREV, prevFace.file)) : null;
 const prevCells = new Set(prevIdx.cover.cells), dirLive = fs.statSync(LIVE).isDirectory(), livePm = dirLive ? null : await openPMTiles(LIVE);
 /** 今 地図に出ている升（前の差し替えがあればそちら） */
-const [SWAP, SWAP_DIR] = opt("swap")?.split(/:(.*)/s) ?? [], swaps = new Map(); if (SWAP) for (const f of fs.readdirSync(SWAP_DIR)) { const m = /^(\d+)-(\d+)\.mlt$/.exec(f); if (m) swaps.set(nestOf(P, FACE, +m[1], +m[2]), fs.readFileSync(path.join(SWAP_DIR, f))); }
-const addLayer = l => SWAP && [...swaps.values()].some(b => b.length) ? [...new Set([...l, SWAP])] : l, LAYERS = addLayer(prevIdx.layers);
+const swaps = new Map(), swapIn = n => [...(swaps.get(n)?.values() ?? [])].filter(b => b.length);   // 升 → 層 → その層だけの MLT
+for (const a of process.argv.filter(a => a.startsWith("--swap="))) { const [layer, dir] = a.slice(7).split(/:(.*)/s); for (const f of fs.readdirSync(dir)) { const m = /^(\d+)-(\d+)\.mlt$/.exec(f), n = m && nestOf(P, FACE, +m[1], +m[2]); if (m) (swaps.get(n) ?? swaps.set(n, new Map()).get(n)).set(layer, fs.readFileSync(path.join(dir, f))); } }
+const addLayer = l => [...new Set([...l, ...[...swaps.values()].flatMap(m => [...m].filter(([, b]) => b.length).map(([k]) => k))])], LAYERS = addLayer(prevIdx.layers);
 const puts = new Map(); if (PUT) for (const f of fs.readdirSync(PUT)) { const m = /^(\d+)-(\d+)\.mlt$/.exec(f); if (m) puts.set(nestOf(P, FACE, +m[1], +m[2]), fs.readFileSync(path.join(PUT, f))); }
 async function current(n) {
 	if (puts.has(n)) return puts.get(n).length ? puts.get(n) : null;
@@ -68,7 +69,7 @@ for (const { c } of over) for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy 
 
 const idOf = n => { const c = cellOf(P, n); return zxyToTileId(P, c.ix, c.iy); }, cells = [...new Set([...add.keys(), ...drop.keys(), ...swaps.keys()])].sort((a, b) => idOf(a) - idOf(b)), part = createPart(path.join(OUT, "part"), { face: FACE, order: P }), tail = new Map(), touched = [];
 for (const n of cells) {
-	const c = cellOf(P, n), raw = await current(n); if (!raw) { const bs = [...(add.has(n) ? [encodeMltMeshLayer(MESH, EXT, add.get(n), add.get(n).map(m => m.g))] : []), ...(swaps.get(n)?.length ? [swaps.get(n)] : [])]; if (bs.length) { part.put(n, HEAD_NONE, bs); touched.push(n); } continue; }
+	const c = cellOf(P, n), raw = await current(n); if (!raw) { const bs = [...(add.has(n) ? [encodeMltMeshLayer(MESH, EXT, add.get(n), add.get(n).map(m => m.g))] : []), ...swapIn(n)]; if (bs.length) { part.put(n, HEAD_NONE, bs); touched.push(n); } continue; }
 	const buf = new Uint8Array(raw), tile = decodeMLT(buf), off = new Set(drop.get(n) ?? []), listed = off.size;
 	const tr = []; for (const { c: o, q } of over) { const dx = (o.ix - c.ix) * EXT, dy = (o.iy - c.iy) * EXT; if (Math.max(Math.abs(o.ix - c.ix), Math.abs(o.iy - c.iy)) > 1) continue; for (const v of q.tris) tr.push(q.xy[2 * v] + dx, q.xy[2 * v + 1] + dy); }
 	if (tr.length) {
@@ -78,9 +79,9 @@ for (const n of cells) {
 	}
 	if (!off.size && !add.has(n) && !swaps.has(n)) continue;
 	const nf = [...off].filter(k => k.startsWith(FLAT + "|")).length, nm = off.size - nf, fresh = add.get(n) ?? [], bl = blocks(buf);
-	const rest = bl.filter(b => b.name !== FLAT && b.name !== MESH && !(b.name === SWAP && swaps.has(n))).map(b => b.bytes), ms = [...meshesOf(tile[MESH]).filter((_, i) => !off.has(`${MESH}|${i}`)), ...fresh];
+	const rest = bl.filter(b => b.name !== FLAT && b.name !== MESH && !swaps.get(n)?.has(b.name)).map(b => b.bytes), ms = [...meshesOf(tile[MESH]).filter((_, i) => !off.has(`${MESH}|${i}`)), ...fresh];
 	const old = bl.find(b => b.name === MESH)?.bytes; if (!nm && !fresh.length) { if (old) rest.push(old); } else if (ms.length) rest.push(encodeMltMeshLayer(MESH, tile[MESH]?.extent ?? EXT, ms, ms.map(m => m.g)));
-	if (swaps.get(n)?.length) rest.push(swaps.get(n));
+	rest.push(...swapIn(n));
 	const flat = bl.find(b => b.name === FLAT)?.bytes;
 	if (nf) {
 		const feats = tile[FLAT].features.filter((_, i) => !off.has(`${FLAT}|${i}`)).map(f => ({ id: f.id, type: 3, tags: Object.entries(f.props).filter(([, v]) => v !== null && v !== undefined), geometry: mvtPolygons(f) }));

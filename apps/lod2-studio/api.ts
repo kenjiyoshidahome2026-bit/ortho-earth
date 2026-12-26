@@ -7,7 +7,7 @@ export interface Source { id: string; name: string; bbox: [number, number, numbe
 export interface State { order: number; made: string; cover: number[]; edits: { npix: number; count: number; restore?: number }[]; canUpload: boolean; target: string; sources: Source[]; sourcesError: string | null; job: { id: string; kind: string } | null }
 export interface Job<T> { id: string; kind: string; state: "running" | "done" | "failed"; log: string[]; result: T | null; error: string | null }
 export interface LidarResult { built: Record<string, EditMesh>; skipped: Record<string, string>; points: string; attribution: string; license: LicenseId; count: number }
-export interface BuiltTile { npix: number; name: string; dropped: number; added: number; before: Record<string, number>; after: Record<string, number>; /** 木を直した時だけ：本数の [前, 後] */ trees?: [number, number]; /** 外から来た形の出どころ */ uses: SourceUse[] }
+export interface BuiltTile { npix: number; name: string; dropped: number; added: number; before: Record<string, number>; after: Record<string, number>; /** 木を直した時だけ：本数の [前, 後] */ trees?: [number, number]; /** 橋などを直した時だけ：その層 */ structs?: string[]; /** 外から来た形の出どころ */ uses: SourceUse[] }
 export interface BuildResult { /** CC BY の形があり、人の確かめが要る */ ask: boolean; tiles: BuiltTile[]; faces: number[]; /** 出す LoD3 の GLB の数と大きさ */ lod3: number; lod3Bytes: number; target: string; canUpload: boolean; bytes: number }
 export interface UploadResult { made: string; backup: string; /** 束は上がったが、履歴の行を足せなかった訳 */ historyError: string | null }
 /** 升の履歴の 1 行（決まりは packages/bldgedit/node/history.mjs の頭） */
