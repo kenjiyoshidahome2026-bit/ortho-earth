@@ -16,6 +16,10 @@ assert.deepEqual(blocksOf([bs[0], bs[1], bs[6]]).map(l => l.length), [2, 1]);
 assert.equal(judge(bs[0], gable(0, 0, 10)).state, "lod2"); assert.equal(judge(bs[0], buildBox(sq(0, 0, 10), 30, 0)).state, "flat"); assert.equal(judge(bs[1], buildBox(sq(20, 0, 10), 9, 0)).state, "same");
 assert.equal(judge(bs[1], gable(20, 0, 5)).state, "review"); assert.equal(judge(bs[6], gable(400, 0, 10, 40)).state, "review");
 
+{   // 部品の下の屋根が抜けた建物も「もう LoD2」＝触らない。床も無い物（壁だけ）と、床だけある物
+	const box = buildBox(sq(60, 0, 20), 30, 0), z = (m, i) => [0, 1, 2].map(k => m.p[3 * m.t[i + k] + 2]), keep = f => { const t = []; for (let i = 0; i < box.t.length; i += 3) if (f(z(box, i))) t.push(...box.t.slice(i, i + 3)); return { ...box, t }; };
+	for (const m of [keep(q => Math.min(...q) < 1 && Math.max(...q) > 29), keep(q => Math.min(...q) < 1)]) assert.deepEqual([...pickBuildings({ frame, buildings: [b(3, m, 1), bs[4]] }).values()], ["stepped", "part"]);
+}
 { const m = gable(0, 0, 10), k = sinkWalls(m, () => -2.2), top = x => zRange(x)[1] + x.ground; assert.equal(k.mesh.ground, -3); assert.equal(k.down, 3); assert.ok(Math.abs(top(k.mesh) - top(m)) < 1e-9, "屋根の海抜は変わらない"); assert.equal(zRange(k.mesh)[0], 0); assert.equal(k.mesh.p.filter((v, i) => i % 3 === 2 && v === 0).length, m.p.filter((v, i) => i % 3 === 2 && v === 0).length); assert.equal(sinkWalls(m, () => 1).down, 0); assert.equal(sinkWalls(m, () => NaN), null); }
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "area-")); try {
 	let calls = 0; const picks = pickBuildings(model), cell = { sha: "a".repeat(64), from: "buildings", model, picks, counts: {}, targets: {} };
