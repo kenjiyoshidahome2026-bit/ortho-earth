@@ -2,6 +2,7 @@
 # unmap と同じ扱い＝どこからもリンクしない・一覧に出さない・検索に載せない（dist/site/_headers が全応答に X-Robots-Tag: noindex・2026-12-26 に script をやめた＝静的アセットは Workers の件数に入らない）。
 # unmap の route（www.ortho-earth.com/unmap*）もこの道に当たるが、Cloudflare は最も細かい型紙を選ぶ＝こちらが勝つ。
 name = "ortho-unmap-equaltiles"
+main = "../../packages/globe/scripts/lib/miss-worker.js"   # 無いファイルだけが届く（404 を 1 年握らせない）。在るファイルは script を通らない
 compatibility_date = "2025-06-01"
 workers_dev = false
 

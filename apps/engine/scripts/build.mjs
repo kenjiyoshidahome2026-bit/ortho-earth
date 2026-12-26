@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeStaticHeaders } from "../../../packages/globe/scripts/lib/static-headers.mjs";
 
 const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(APP, "dist/site/globe/engine"), TMP = path.join(APP, "dist/_build");
@@ -35,3 +36,6 @@ for (const d of readdirSync(OUT)) if (d !== "current.json") rmSync(path.join(OUT
 renameSync(TMP, path.join(OUT, version));
 writeFileSync(path.join(OUT, "current.json"), JSON.stringify({ version, entries: ["globe", "maplibre", ...ENTRIES.slice(1).map(e => e[1])], imports: importsMap(), files }, null, "\t") + "\n");
 console.log(`engine ${version}（${files.length} files）→ dist/site/globe/engine/${version}/`);
+// 在るファイルは静的アセットとして script を通さずに配る（件数に数えない・2026-12-26）＝頭はここで刻む。入口と current.json は既定の max-age=0, must-revalidate（毎回 304 の再検証）・チャンクだけ immutable。
+// 無いファイル（旧版の入口・チャンク）だけが deploy-worker.js に届き、今の版へ 302 で送る
+writeStaticHeaders(path.join(APP, "dist/site"), { rules: [["/globe/engine/:version/assets/*", ["Cache-Control: public, max-age=31536000, immutable"]]] });

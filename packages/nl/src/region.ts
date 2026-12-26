@@ -13,7 +13,7 @@
 //                焼く＝apps/ortho-japan/scripts/bake-plateau.mjs --region=nl --upload（配信元に届く所で・書込キーが要る）。
 //                置き場の名（GIS/3dbag/）と識別キー（nl-3dbag-*）は 3DBAG の頃のまま＝端末の写し・R2 の鍵を作り直さない
 //
-// 入口は /nl/（本番＝deploy-worker が japan の資産をそのまま出す独立 URL）と ?nl=1（開発・日本に重ねて
+// 入口は /nl/（本番＝独立の Worker の静的配信）と ?nl=1（開発・日本に重ねて
 // 確認する時）。どちらも**日本の台帳に足す**形＝?nl=1 のまま日本へ飛べば日本の建物も出る（2026-09-17 の
 // 移設でもこの振る舞いを変えていない）。
 const TILESET = "https://api.pdok.nl/kadaster/3d-basisvoorziening/ogc/v1/collections/gebouwen/3dtiles/tileset.json";

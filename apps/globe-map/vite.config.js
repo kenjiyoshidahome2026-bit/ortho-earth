@@ -6,7 +6,7 @@ import { crossOriginIsolation, noChunkOptimization, engineAliases, orthoData, mo
 // globe-map＝/globe/ の表の頁（Globe ⇄ Equal Earth の往復・index.html）。2026-10-24 に ortho-globe（今の apps/globe-host）から 1 つのアプリへ（本人「名前も変える」）。
 // 自前の Worker は持たない＝出力 dist/site/globe/ を apps/globe-host の build（packages/globe/scripts/lib/gather-apps.mjs＝package.json の servedAt で拾う）が集めて /globe/ の Worker（名前は ortho-globe のまま）が配る。
 // エンジンは共有エンジン（/globe/engine/<版>/・縮小計画 項目 9・本人裁定 2026-09-30）を URL で読む＝build の時だけ（dev はソース直）。地域の申告は持たない。
-// COOP/COEP（credentialless）＝gint の SharedArrayBuffer（ゼロコピー）の点火条件＝crossOriginIsolation()（vite-app.mjs・japan と同じ標準解）。本番は globe-host の deploy-worker.js が同じ 2 ヘッダを刻む。
+// COOP/COEP（credentialless）＝gint の SharedArrayBuffer（ゼロコピー）の点火条件＝crossOriginIsolation()（vite-app.mjs・japan と同じ標準解）。本番は globe-host の _headers が同じ 2 ヘッダを刻む。
 const ROOT = resolve(import.meta.dirname, "../..");
 
 export default defineConfig(({ command }) => ({

@@ -2,7 +2,6 @@
 # ortho-japan とは別 Worker＝別デプロイ＝URLも資産も独立（中身のコードだけを共有する）。
 # デプロイ手順は package.json の "deploy"（vite build → wrangler deploy）。
 name = "ortho-nl"
-main = "deploy-worker.js"
 compatibility_date = "2025-06-01"
 workers_dev = true   # *.workers.dev の予備URL（検証用）。本番は下の route
 
@@ -12,5 +11,3 @@ routes = [
 
 [assets]
 directory = "dist/site"
-binding = "ASSETS"
-run_worker_first = true   # アセット直返しより先に必ず deploy-worker を通す＝COOP/COEP を全レスポンスに刻む

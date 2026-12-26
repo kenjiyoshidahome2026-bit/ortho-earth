@@ -10,6 +10,6 @@ npm run build:prod -w japan-host   # the same, plus the SDK (sdk/japan) at /japa
 npm run deploy -w japan-host       # i18n gate (japan-map) → regionless gate → editor gate (japan-map tests) ‖ globe gate ‖ verify:prod → wrangler deploy → verify-live
 ```
 
-`deploy-worker.js` adds COOP/COEP to every response and sends the old URLs (`/japan/earth`, `/japan/quakes`, `/japan/sats`, `/ortho-japan/…`) on with 301.
+The Worker has no script (static asset requests do not count toward the Workers limit). `scripts/static-headers.mjs` writes `_headers`, which adds COOP/COEP to every response, and `_redirects`, which sends the old URLs (`/japan/earth`, `/japan/quakes`, `/japan/sats`, `/ortho-japan/…`) on with 301.
 
 License: GPL-3.0-or-later.

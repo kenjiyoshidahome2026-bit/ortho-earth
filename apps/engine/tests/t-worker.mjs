@@ -21,7 +21,9 @@ test("旧版の入口は今の版の同じ名前へ 302（regions/app.js の 1 �
 });
 test("旧版のチャンクは今の版に同じ名前がある時だけ 302", async () => {
 	assert.equal((await get(`/globe/engine/${OLD}/assets/cog-A1.js`)).status, 302);
-	assert.equal((await get(`/globe/engine/${OLD}/assets/cog-ZZ.js`)).status, 404);
+	const miss = await get(`/globe/engine/${OLD}/assets/cog-ZZ.js`);
+	assert.equal(miss.status, 404);
+	assert.equal(miss.headers.get("Cache-Control"), "no-store");   // _headers の immutable を 404 に残さない
 });
 test("入口は no-cache・チャンクは immutable・札は no-cache・COOP/COEP を刻む", async () => {
 	const e = await get(`/globe/engine/${CUR}/globe.js`), c = await get(`/globe/engine/${CUR}/assets/cog-A1.js`), j = await get("/globe/engine/current.json");

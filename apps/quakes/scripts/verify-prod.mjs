@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ortho-quakes 本番出荷物の検定＝deploy の必須ゲート（ortho-globe の verify-prod の写し・2026-10-15 に地震の頁が独立した時に分けた）。
-//   dist/site を素の静的サーバで配る（本番の deploy-worker と同じ COOP/COEP・/globe/quakes → /globe/quakes/）＝出荷物そのものを食う。
+//   dist/site を素の静的サーバで配る（本番の _headers・_redirects と同じ COOP/COEP・/globe/quakes → /globe/quakes/）＝出荷物そのものを食う。
 //   /globe/quakes/ と共有エンジンの外（データのミラー /quakes/、ルートの favicon 等）は本番へ中継する＝同一オリジンの形のまま。
 // 検査項目:
 //   ① 静的: 束に japan の SDK（/japan/lib/）と地域の申告（地理院の URL・3DBAG）が混ざっていない＝この家は地域を持たない（共有エンジン globe/engine/ は除く＝③ で読んだ物を見る）
@@ -42,7 +42,7 @@ if (!fs.existsSync(path.join(SITE, "globe/quakes/index.html"))) fail("dist/site/
 	console.log("ok:static（japan の SDK・地域の申告なし）");
 }
 
-// 配る（本番の deploy-worker と同じ規則）＋ この家と共有エンジンの外は本番へ中継
+// 配る（本番の _headers・_redirects と同じ規則）＋ この家と共有エンジンの外は本番へ中継
 const seen = [];
 server = createServer(async (req, res) => {
 	const u = new URL(req.url, "http://x"), p = decodeURIComponent(u.pathname);
