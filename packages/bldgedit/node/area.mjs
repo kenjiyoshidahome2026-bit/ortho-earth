@@ -83,7 +83,7 @@ async function main() {
 	const url = opt("dem", DEM), dem = url === "0" ? null : (await import("../../ortho-core/src/elevation/hpxdem.ts")).sharedHpxDem(url);
 	for (const c of only ? cells.filter(c => c.npix === +only) : cells.slice(0, +opt("cells", 1))) {
 		const cell = await readCell(store, c.npix, clip); if (!cell) { console.log(`升 ${c.npix}：建物が無い`); continue; }
-		const ground = dem && await tileGround(cell.model.frame, (x, y) => dem.height(x, y), 256); if (dem && !ground) throw new Error("標高が読めない");
+		const ground = dem && await tileGround(cell.model.frame, (x, y) => dem.height(x, y), 512); if (dem && !ground) throw new Error("標高が読めない");
 		const r = await runCell({ cell, ground, whole: !clip, npix: c.npix, work: W, source, license: opt("license", files ? "unknown" : "CC-BY-4.0"), python: opt("python", "python3"), jobs: +opt("jobs", 0), maxBlocks: +opt("blocks", Infinity), log: s => console.log(s) }); console.log(JSON.stringify(r.report));
 	}
 }

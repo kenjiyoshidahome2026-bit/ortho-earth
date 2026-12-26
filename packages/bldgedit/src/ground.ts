@@ -34,7 +34,12 @@ export function settle(m: EditMesh, at: GroundAt): { mesh: EditMesh; shift: numb
 
 /** 足元が地面から浮く時だけ、壁の下端を地面の margin m 下まで延ばす。屋根の海抜は変えない（点群の実測を保つ）。down＝延ばした長さ（m・0＝そのまま）。標高が無ければ null */
 export function sinkWalls(m: EditMesh, at: GroundAt, margin = 0.5): { mesh: EditMesh; down: number } | null {
-	const g = groundUnder(m, at); if (g === null) return null; const lo = zRange(m)[0], foot = m.ground + lo; if (foot <= g) return { mesh: m, down: 0 };
+	let g = groundUnder(m, at); if (g === null) return null; const lo = zRange(m)[0], foot = m.ground + lo, low = (v: number): boolean => m.p[3 * v + 2] <= lo + 0.5;
+	for (let i = 0; i < m.t.length; i++) {   // 長い壁の途中で地面がへこむ所も見る（1 m ごと）
+		const a = m.t[i], b = m.t[i % 3 === 2 ? i - 2 : i + 1]; if (!low(a) || !low(b)) continue;
+		const x = m.p[3 * a], y = m.p[3 * a + 1], dx = m.p[3 * b] - x, dy = m.p[3 * b + 1] - y, n = Math.ceil(Math.hypot(dx, dy)); for (let k = 1; k < n; k++) { const z = at(x + dx * k / n, y + dy * k / n); if (z < g) g = z; }
+	}
+	if (foot <= g) return { mesh: m, down: 0 };
 	const ground = Math.floor((g - margin) * 2) / 2, p = m.p.slice(); for (let i = 2; i < p.length; i += 3) p[i] = m.p[i] <= lo + 0.5 ? 0 : m.p[i] + m.ground - ground;
 	return { mesh: { p, t: m.t.slice(), ground }, down: foot - ground };
 }
