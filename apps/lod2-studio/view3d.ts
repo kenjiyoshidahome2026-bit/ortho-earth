@@ -141,12 +141,12 @@ export class View3D {
 	/** 画面に写っている棟（中心が画面の中） */
 	inView(): string[] { const out: string[] = [], v = new THREE.Vector3(); this.cam.updateMatrixWorld(); for (const s of this.shown.values()) { if (this.hidden.has(s.kind)) continue; const m = s.mesh; v.set(m.p[0], m.p[1], m.ground - this.z0).project(this.cam); if (Math.abs(v.x) < 1 && Math.abs(v.y) < 1 && v.z < 1) out.push(s.id); } return out; }
 
-	/** 点群（東・北・標高・分類の並び）を重ねる */
-	setCloud(a: Float32Array | null): void {
+	/** 点群（東・北・標高・分類の並び）を重ねる。colored＝5 つ目に円盤の色（18 bit・R が下の桁）がある並び */
+	setCloud(a: Float32Array | null, colored = false): void {
 		if (this.cloud) { this.free(this.cloud); this.cloud = null; } if (!a) { this.draw(); return; }
-		const n = a.length / 4, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), c = new THREE.Color(); let lo = Infinity, hi = -Infinity; for (let i = 0; i < n; i++) { lo = Math.min(lo, a[4 * i + 2]); hi = Math.max(hi, a[4 * i + 2]); }
-		for (let i = 0; i < n; i++) { pos.set([a[4 * i], a[4 * i + 1], a[4 * i + 2] - this.z0], 3 * i); if (a[4 * i + 3] === 2) c.set("#a98d6b"); else c.setHSL(0.55 - 0.5 * Math.min(1, (a[4 * i + 2] - lo) / Math.min(60, hi - lo || 1)), 0.85, 0.62); col.set([c.r, c.g, c.b], 3 * i); }
-		this.cloud = this.dots(pos, 1.6, col, true); this.scene.add(this.cloud); this.draw();
+		const w = colored ? 5 : 4, n = a.length / w, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), c = new THREE.Color(); let lo = Infinity, hi = -Infinity; for (let i = 0; i < n; i++) { lo = Math.min(lo, a[w * i + 2]); hi = Math.max(hi, a[w * i + 2]); }
+		for (let i = 0; i < n; i++) { pos.set([a[w * i], a[w * i + 1], a[w * i + 2] - this.z0], 3 * i); if (colored) { const q = a[w * i + 4]; c.setRGB((q & 63) / 63, ((q >> 6) & 63) / 63, ((q >> 12) & 63) / 63, THREE.SRGBColorSpace); } else if (a[w * i + 3] === 2) c.set("#a98d6b"); else c.setHSL(0.55 - 0.5 * Math.min(1, (a[w * i + 2] - lo) / Math.min(60, hi - lo || 1)), 0.85, 0.62); col.set([c.r, c.g, c.b], 3 * i); }
+		this.cloud = this.dots(pos, colored ? 2.2 : 1.6, col, true); this.scene.add(this.cloud); this.draw();
 	}
 	/** 木を丸ごと描き直す（種類ごとに 1 つの形へまとめる） */
 	setTrees(list: readonly ShownTree[]): void {

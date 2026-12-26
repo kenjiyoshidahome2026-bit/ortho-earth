@@ -31,3 +31,10 @@ export function settle(m: EditMesh, at: GroundAt): { mesh: EditMesh; shift: numb
 	const g = groundUnder(m, at); if (g === null) return null; const ground = Math.round((g - zRange(m)[0]) * 100) / 100;
 	return { mesh: { ...m, ground }, shift: ground - m.ground };
 }
+
+/** 点群（stride 個ずつの並び・頭の 3 つが東・北・標高）を地面に合わせる高さの差（m）＝25 m の升ごとの一番低い点と地面の差の、真ん中の値。比べられる升が 8 つ未満なら 0 */
+export function cloudShift(a: ArrayLike<number>, stride: number, at: GroundAt): number {
+	const low = new Map<string, number>(); for (let i = 0; i < a.length; i += stride) { const k = `${Math.floor(a[i] / 25)},${Math.floor(a[i + 1] / 25)}`, j = low.get(k); if (j === undefined || a[i + 2] < a[j + 2]) low.set(k, i); }
+	const d: number[] = []; for (const i of low.values()) { const g = at(a[i], a[i + 1]); if (Number.isFinite(g)) d.push(g - a[i + 2]); }
+	return d.length < 8 ? 0 : Math.round(d.sort((p, q) => p - q)[d.length >> 1] * 100) / 100;
+}

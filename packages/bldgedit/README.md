@@ -7,6 +7,7 @@ EqualTiles のタイル 1 枚の建物を、読む・見分ける・直す・戻
 | `.`（`src/`） | 座標（`frame`）、LoD の見分け（`lod`）、形の編集（`mesh`・`roof`）、屋上の部品（`attach`）、GLB（`glb`）、三角形を減らす（`simplify`）、タイルの読み書き（`tile`）、編集の記録（`edits`）、LoD のそろえ方（`level`）、2 つの版の比べ方（`diff`）、3D Tiles（`tiles3d`） | ブラウザ・Node |
 | `./node/history`・`./node/export` | 升ごとの履歴、升の書き出し（MLT・3D Tiles） | Node |
 | `./node/store`・`./node/publish` | 束を読む（フォルダか https）、差し替えの束を組む、控えを取って上げる、読み戻す | Node（`mlt` は LoD0 を外す時だけ） |
+| `./node/surfels` | 点群の円盤の束（surfels）を升で読む、屋根を当てはめる | Node |
 | `./node/lidar`・`pointcloud/crop.py` | 点群から LoD2 を組む | Node・Python 3 |
 
 - 座標は、タイルの中心を原点にした東・北・上（m）です。`EditMesh.ground` は足元の海抜です。
@@ -53,6 +54,8 @@ const mesh = placeAtAnchor(parts[0].mesh, frame, anchor, ground);
 ## 点群と Gaussian splat
 
 タイルの形式は足しません。EqualTiles には点群の円盤の束（SPEC 7 節の `kind: "surfels"`、`surfel-block-v6`）が既にあり、読み書きは `@ortho-earth/splat/surfel-block` です。建物のタイルには混ぜず、同じ升の番地で別の束として重ねます。升のタイルに円盤や知らない札の枠が入っていても、公開と書き出しは 1 byte も変えずに残します（`tests/t-pass.mjs`）。
+
+`./node/surfels` がこの束を升 1 つ分だけ読みます。`readCellSurfels` は升の円盤を東・北（m）・標高・分類・色で返し、`surfelLod2` は選んだ棟に屋根を当てはめます。束は読むだけで、書きません。屋根の当てはめ（`src/rooffit.ts` の `fitRoof`）は点の出どころを問わず、まばらな点に使えます。
 
 点群の出どころを足す時は `pointcloud/crop.py` の `SOURCES` に 1 つ加えます。
 

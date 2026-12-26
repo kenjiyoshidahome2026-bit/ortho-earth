@@ -1,5 +1,5 @@
 // LoD2 スタジオ：地図で升を選ぶ → 3D で見る → 点群か手で LoD2 にする → 保存先に戻す
-import { LICENSES, type LicenseId, alongLine, applyRef, boxOf, buildBox, buildRoof, centre, classifyMesh, editCount, editedTrees, emptyEdits, followOwner, isNewId, isTreeId, itemRef, joinMesh, lod3Owner, mergeParts, minRect, moveRef, nearGround, newId, newStructId, outlineOf, partsOn, placeAtAnchor, placeAtPoint, placeMesh, readGlb, sameShape, setHeight, settle, simplifyMesh, structLayer, tidyTree, tileGround, treeInCell, treeMesh, treeSize, weldMesh, wrapGlb, writeGlb, zRange, DEFAULT_HEIGHT } from "@ortho-earth/bldgedit";
+import { LICENSES, type LicenseId, alongLine, applyRef, boxOf, buildBox, buildRoof, centre, classifyMesh, editCount, editedTrees, emptyEdits, followOwner, isNewId, isTreeId, itemRef, joinMesh, lod3Owner, mergeParts, minRect, moveRef, nearGround, newId, newStructId, outlineOf, partsOn, placeAtAnchor, placeAtPoint, placeMesh, readGlb, sameShape, setHeight, settle, cloudShift, simplifyMesh, structLayer, tidyTree, tileGround, treeInCell, treeMesh, treeSize, weldMesh, wrapGlb, writeGlb, zRange, DEFAULT_HEIGHT } from "@ortho-earth/bldgedit";
 import type { EditEntry, EditMesh, GlbAnchor, GlbRead, GlbRef, GroundAt, RoofKind, RoofSpec, TileBuilding, TileTree, Tree } from "@ortho-earth/bldgedit";
 import * as api from "./api.ts";
 import { sharedHpxDem } from "@ortho-earth/core/hpxdem";
@@ -74,7 +74,7 @@ async function openCell(n: number): Promise<void> {
 	try {
 		const t = await api.openTile(state.order, n); open = t; base = new Map([...t.model.buildings, ...t.model.structures.map((s): TileBuilding => ({ ...s, index: 0, props: {}, info: classifyMesh(s.mesh) }))].map(b => [b.id, b])); done3 = new Map(); for (const it of t.lod3) { const o = lod3Owner(it, t.model.frame, t.model.buildings); if (o) done3.set(o.id, itemRef(it, t.model.frame)); } sel = []; treeSel = []; rowFrom = null; near = nearGround(t.model.buildings); undo = []; redo = []; cloud = false; report = ""; ground = "wait"; hist = "wait"; cmp = null; out = "";
 		$("where").textContent = `タイル ${cellName(state.order, n)}（Norder ${state.order}・${t.model.frame.lat.toFixed(4)}, ${t.model.frame.lon.toFixed(4)}）`; $<HTMLButtonElement>("tab-3d").disabled = false;
-		const s = state.sources.find(s => inBox(s, t.model.frame.lon, t.model.frame.lat)); source = s?.id ?? "file";
+		const s = [...state.sources, ...state.surfels].find(s => inBox(s, t.model.frame.lon, t.model.frame.lat)); source = s?.id ?? "file";
 		show("3d"); view.setTile(t.model, allIds().map(shownOf).filter((x): x is Shown => !!x)); drawTrees(); say(t.edits.restore ? `版 ${t.edits.restore.v} に戻す用意ができています` : editCount(t.edits) ? `${editCount(t.edits)} 件の編集が残っています` : ""); tool("select"); panel(); void loadGround(t); void loadHistory(t);
 	} catch (e) { $("map-note").textContent = `開けませんでした：${(e as Error).message}`; return; }
 	gridNote();
@@ -181,8 +181,21 @@ async function lidar(ids: string[]): Promise<void> {
 		const all = raised(), drop = new Set(got.flatMap(([id]) => riders(meshOf(id)!, all).map(x => x.id)));
 		if (got.length) apply([...got.map(([id, mesh]) => ({ id, after: { mesh, how: "lidar" as const, lod: 2 as const, source: r.attribution, license: r.license } })), ...[...drop].map(id => ({ id, after: { mesh: null, how: "manual" as const } }))]);
 		report = `${got.length} 棟を点群から組みました${flat ? `（うち ${flat} 棟は平らな屋根。形だけでは箱と見分けられないので、公開して開き直すと LoD1 に数えます）` : ""}。${drop.size ? `載っていた部品 ${drop.size} 個は、点群の形に含まれるので外しました。` : ""}${why.size ? `組めなかった棟：${[...why].map(([w, n]) => `${w} ${n}`).join("、")}。` : ""}${shifts.length ? `足元を標高の地面に合わせました（動かした高さの真ん中の値 ${shift.toFixed(2)} m）。` : ""}`;
-		const pts = await api.getPoints(r.points); for (let i = 2; i < pts.length; i += 4) pts[i] += shift; view.setCloud(pts); cloud = true; view.showCloud(cloudOn);
+		const pts = await api.getPoints(r.points); for (let i = 2; i < pts.length; i += r.colored ? 5 : 4) pts[i] += shift; view.setCloud(pts, r.colored); cloud = true; view.showCloud(cloudOn);
 	} catch (e) { job = null; report = `点群から組めませんでした：${(e as Error).message}`; }
+	panel();
+}
+/** 円盤の束（surfels）を、測った時の色で重ねる。near＝見ている所の周りだけを一番細かい段で */
+async function showSurfels(near: boolean): Promise<void> {
+	const t = open!, c = view.centre(); report = "";
+	try {
+		const { id } = await api.startSurfels({ npix: t.npix, id: source, ...(near ? { near: [c.e, c.n] as [number, number] } : {}) }); job = { id, text: "点群の束を読んでいます" }; panel();
+		const r = await api.waitJob<api.SurfelResult>(id, s => { if (job && job.text !== s) { job.text = s; panel(); } }), pts = r.count ? await api.getPoints(r.points) : null; job = null; if (open !== t) return panel();
+		if (!pts) { report = near ? "見ている所の周りには、点がありません。" : "この升には、点がありません。"; return panel(); }
+		const shift = typeof ground === "function" ? cloudShift(pts, 5, ground) : 0; for (let i = 2; i < pts.length; i += 5) pts[i] += shift;
+		view.setCloud(pts, true); cloud = cloudOn = true; view.showCloud(true);
+		report = `${r.count.toLocaleString()} 点を重ねました${r.total > r.count ? `（${r.total.toLocaleString()} 点から間引き）` : ""}。${shift ? `標高の地面に合わせて ${shift.toFixed(2)} m 動かして見せています。` : ""}`;
+	} catch (e) { job = null; report = `点群の束を重ねられませんでした：${(e as Error).message}`; }
 	panel();
 }
 
@@ -293,13 +306,14 @@ const remove = (): void => { if (!sel.length) return; const all = raised(); appl
 /** 点群で組めるのは、元のタイルにある、地面に立つ棟だけ */
 const rebuildable = (id: string): boolean => base.has(id) && !!meshOf(id) && !alone(id);
 function lidarBox(): HTMLElement {
-	const f = open!.model.frame, near = state.sources.filter(s => inBox(s, f.lon, f.lat)), ids = sel.filter(rebuildable);
+	const f = open!.model.frame, near = [...state.sources, ...state.surfels].filter(s => inBox(s, f.lon, f.lat)), ids = sel.filter(rebuildable);
 	const box = h("section", {}, h("h2", {}, "点群から LoD2 にする"));
 	if (state.sourcesError) box.append(h("p", { class: "warn" }, `点群の処理の準備ができていません（Python の部品）。README の「準備」を見てください。${state.sourcesError.split("\n").pop()}`));
 	box.append(h("div", { class: "row" }, ...field("l-src", "点群", h("select", { change: ev => { source = (ev.target as HTMLSelectElement).value; panel(); } }, ...near.map(s => h("option", { value: s.id, selected: source === s.id }, s.name)), h("option", { value: "file", selected: source === "file" }, "ファイルか URL（LAS／LAZ）")))));
 	if (source === "file") box.append(h("div", { class: "row" }, ...field("l-files", "場所", h("input", { value: fileSrc.files, placeholder: "/Users/…/a.laz, https://…", input: ev => { fileSrc.files = (ev.target as HTMLInputElement).value; } })), ...field("l-epsg", "EPSG", h("input", { value: fileSrc.epsg, placeholder: "空ならファイルから", inputmode: "numeric", input: ev => { fileSrc.epsg = (ev.target as HTMLInputElement).value; } })), ...field("l-att", "出典の表記", h("input", { value: fileSrc.attribution, input: ev => { fileSrc.attribution = (ev.target as HTMLInputElement).value; } })), ...field("l-lic", "ライセンス", h("select", { change: ev => { fileSrc.license = (ev.target as HTMLSelectElement).value as LicenseId | ""; } }, h("option", { value: "", selected: !fileSrc.license }, "選んでください"), ...licenseOptions(fileSrc.license)))));
+	if (state.surfels.some(s => s.id === source)) box.append(h("div", { class: "btns" }, h("button", { type: "button", id: "s-all", disabled: !!job, click: () => { void showSurfels(false); } }, "升の全体を重ねる"), h("button", { type: "button", id: "s-near", disabled: !!job, click: () => { void showSurfels(true); } }, "見ている所を細かく")));
 	if (job) box.append(h("div", { class: "job", role: "status" }, h("p", {}, job.text), h("div", { class: "btns" }, h("button", { type: "button", click: () => { void api.cancelJob(job!.id); } }, "中止する"))));
-	else box.append(h("div", { class: "btns" }, h("button", { type: "button", id: "lidar", class: "primary", disabled: !ids.length || !!state.sourcesError, click: () => { void lidar(ids); } }, ids.length ? `選んだ ${ids.length.toLocaleString()} 棟を組み立てる` : sel.length ? "地面に立つ建物を選んでください" : "建物を選んでください")));
+	else box.append(h("div", { class: "btns" }, h("button", { type: "button", id: "lidar", class: "primary", disabled: !ids.length || (!!state.sourcesError && !state.surfels.some(s => s.id === source)), click: () => { void lidar(ids); } }, ids.length ? `選んだ ${ids.length.toLocaleString()} 棟を組み立てる` : sel.length ? "地面に立つ建物を選んでください" : "建物を選んでください")));
 	if (report) box.append(h("p", { class: "sub", id: "report" }, report));
 	if (cloud) box.append(h("label", { class: "sub" }, h("input", { type: "checkbox", id: "l-show", checked: cloudOn, change: ev => { cloudOn = (ev.target as HTMLInputElement).checked; view.showCloud(cloudOn); } }), " 点群を重ねて見る"));
 	return box;
