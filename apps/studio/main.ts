@@ -3,7 +3,8 @@ import { LICENSES, type LicenseId, alongLine, applyRef, boxOf, buildBox, buildRo
 import type { EditEntry, EditMesh, GlbAnchor, GlbRead, GlbRef, GroundAt, RoofKind, RoofSpec, TileBuilding, TileTree, Tree } from "@ortho-earth/bldgedit";
 import * as api from "./api.ts";
 import { sharedHpxDem } from "@ortho-earth/core/hpxdem";
-import { createTileMap, cellName, DEM_URL } from "./map.ts";
+import { createTileMap, cellName, DEM_URL, MAP_TILES } from "./map.ts";
+import { drawCellMap } from "@ortho-earth/hpxmap/cellmap";
 import type { TileMap } from "./map.ts";
 import { View3D, TREE_COLOR, KINDS, KIND_COLOR, PART, STRUCT, kindOf } from "./view3d.ts";
 import type { Kind, Shown, Tool } from "./view3d.ts";
@@ -67,17 +68,26 @@ function reshape(id: string, mesh: EditMesh, de = 0, dn = 0, deg = 0, how: "rigi
 const edited = (id: string, mesh: EditMesh): EditEntry => { const e = entry(id); return { mesh, how: "manual", ...(e?.source ? { source: e.source } : {}), ...(e?.license ? { license: e.license } : {}), ...(e?.lod ? { lod: e.lod } : {}) }; };
 
 // ── 画面の切り替え ──
-function show(v: "map" | "3d"): void { document.body.dataset.view = v; $("tab-map").setAttribute("aria-pressed", String(v === "map")); $("tab-3d").setAttribute("aria-pressed", String(v === "3d")); if (v === "map") { map?.setStatus(state.cover, state.edits.map(e => e.npix)); } else view.resize(); }
+function show(v: "map" | "3d"): void { document.body.dataset.view = v; $("tab-map").setAttribute("aria-pressed", String(v === "map")); $("tab-3d").setAttribute("aria-pressed", String(v === "3d")); if (v === "map") { map?.setStatus(state.cover, state.edits.map(e => e.npix)); } else { showWhere(); view.resize(); } }
 async function openCell(n: number): Promise<void> {
 	if (job || busyCell) { $("map-note").textContent = "処理が終わるまで、ほかのタイルは開けません。"; return; }
 	await flush(); $("map-note").textContent = `タイル ${cellName(state.order, n)} を読んでいます…`;
 	try {
 		const t = await api.openTile(state.order, n); open = t; base = new Map([...t.model.buildings, ...t.model.structures.map((s): TileBuilding => ({ ...s, index: 0, props: {}, info: classifyMesh(s.mesh) }))].map(b => [b.id, b])); done3 = new Map(); for (const it of t.lod3) { const o = lod3Owner(it, t.model.frame, t.model.buildings); if (o) done3.set(o.id, itemRef(it, t.model.frame)); } sel = []; treeSel = []; rowFrom = null; near = nearGround(t.model.buildings); undo = []; redo = []; cloud = false; report = ""; ground = "wait"; hist = "wait"; cmp = null; out = "";
-		$("where").textContent = `タイル ${cellName(state.order, n)}（Norder ${state.order}・${t.model.frame.lat.toFixed(4)}, ${t.model.frame.lon.toFixed(4)}）`; $<HTMLButtonElement>("tab-3d").disabled = false;
+		placeName = ""; showWhere(); $<HTMLButtonElement>("tab-3d").disabled = false;
 		const s = [...state.sources, ...state.surfels].find(s => inBox(s, t.model.frame.lon, t.model.frame.lat)); source = s?.id ?? "file";
-		show("3d"); view.setTile(t.model, allIds().map(shownOf).filter((x): x is Shown => !!x)); drawTrees(); say(t.edits.restore ? `版 ${t.edits.restore.v} に戻す用意ができています` : editCount(t.edits) ? `${editCount(t.edits)} 件の編集が残っています` : ""); tool("select"); panel(); void loadGround(t); void loadHistory(t);
+		show("3d"); view.setTile(t.model, allIds().map(shownOf).filter((x): x is Shown => !!x)); drawTrees(); applyMap(); say(t.edits.restore ? `版 ${t.edits.restore.v} に戻す用意ができています` : editCount(t.edits) ? `${editCount(t.edits)} 件の編集が残っています` : ""); tool("select"); panel(); void loadGround(t); void loadMap(t); void loadHistory(t);
 	} catch (e) { $("map-note").textContent = `開けませんでした：${(e as Error).message}`; return; }
 	gridNote();
+}
+/** 3D の地面に OSM の地図を敷く。地名が分かれば上の帯にも出す */
+let mapNote = "", placeName = "", mapOn = true, mapOnly = false;
+/** 地図の出し方：下に敷く・地図だけ・無し。「地図だけ」は物を隠すだけで、選んだ種類の出し入れは覚えておく */
+function applyMap(): void { view.showMap(mapOn); view.setHidden(mapOnly ? new Set(KINDS) : hidden); view.showTrees(treesOn && !mapOnly); $("osm-map").setAttribute("aria-pressed", String(mapOn)); $("map-only").setAttribute("aria-pressed", String(mapOnly)); $("view").classList.toggle("no-map", !mapOn); }
+function showWhere(): void { const t = open; if (t) $("where").textContent = `${placeName ? `${placeName} 付近・` : ""}タイル ${cellName(state.order, t.npix)}（Norder ${state.order}・${t.model.frame.lat.toFixed(4)}, ${t.model.frame.lon.toFixed(4)}）`; }
+async function loadMap(t: api.OpenTile): Promise<void> {
+	mapNote = "地図を読んでいます…"; let m: Awaited<ReturnType<typeof drawCellMap>> = null; try { m = await drawCellMap(t.model.frame, MAP_TILES); } catch (e) { console.warn("[studio] OSM の地図", e); }
+	if (open !== t) return; mapNote = m ? "" : "OSM の地図を読めませんでした。"; view.setMap(m?.canvas ?? null); if (m?.place) placeName = m.place; if (document.body.dataset.view === "3d") showWhere(); panel();
 }
 /** タイルの地面を EqualTiles の標高から引く。読めなければ、建物の足元からの目安のまま */
 async function loadGround(t: api.OpenTile): Promise<void> {
@@ -274,10 +284,11 @@ function panel(): void {
 	if (!open) return; const p = $("panel"), focus = document.activeElement?.id, kids: (HTMLElement | null)[] = [];
 	const count = [0, 0, 0, 0, 0, 0]; for (const id of allIds()) if (meshOf(id)) count[kindNow(id)]++;
 	const other = Object.entries(open.model.other).map(([k, n]) => `${LAYER_NAME[k] ?? k} ${n.toLocaleString()}`).join("、");
-	kids.push(h("section", {}, h("h2", {}, "このタイルにある物"), ...KINDS.filter(l => l !== STRUCT || count[l]).map(l => h("label", { class: "lod" }, h("input", { type: "checkbox", id: `lod-${l}`, checked: !hidden.has(l), change: ev => { if ((ev.target as HTMLInputElement).checked) hidden.delete(l); else hidden.add(l); view.setHidden(hidden); } }), h("i", { style: `background:${KIND_COLOR[l]}` }), h("span", {}, KIND_NAME[l]), h("b", {}, count[l].toLocaleString()))),
-		h("label", { class: "lod" }, h("input", { type: "checkbox", id: "lod-trees", checked: treesOn, change: ev => { treesOn = (ev.target as HTMLInputElement).checked; view.showTrees(treesOn); } }), h("i", { style: `background:${TREE_COLOR[1]}` }), h("span", {}, "木（街路樹など）"), h("b", {}, trees().length.toLocaleString())),
+	kids.push(h("section", {}, h("h2", {}, "このタイルにある物"), ...KINDS.filter(l => l !== STRUCT || count[l]).map(l => h("label", { class: "lod" }, h("input", { type: "checkbox", id: `lod-${l}`, checked: !hidden.has(l), change: ev => { if ((ev.target as HTMLInputElement).checked) hidden.delete(l); else hidden.add(l); applyMap(); } }), h("i", { style: `background:${KIND_COLOR[l]}` }), h("span", {}, KIND_NAME[l]), h("b", {}, count[l].toLocaleString()))),
+		h("label", { class: "lod" }, h("input", { type: "checkbox", id: "lod-trees", checked: treesOn, change: ev => { treesOn = (ev.target as HTMLInputElement).checked; applyMap(); } }), h("i", { style: `background:${TREE_COLOR[1]}` }), h("span", {}, "木（街路樹など）"), h("b", {}, trees().length.toLocaleString())),
 		h("p", { class: "sub" }, `編集した建物は緑で表示します。${other ? `${other}は、そのまま残します。` : ""}`),
 		h("p", { class: "sub", id: "ground-note" }, ground === "wait" ? "地面：EqualTiles の標高を読んでいます…" : ground ? "地面：EqualTiles の標高" : "地面：標高を読めなかったので、建物の足元からの目安です。"),
+		mapNote ? h("p", { class: "sub", id: "map-state" }, mapNote) : null,
 		h("div", { class: "btns" }, h("button", { type: "button", id: "pick-low", click: () => { sel = view.inView().filter(id => kindNow(id) < 2 && base.has(id)); view.select(sel); hint(); panel(); } }, "画面内の LoD0・1 を選ぶ"))));
 	if (open.stale) kids.push(h("section", {}, h("p", { class: "warn" }, `このタイルは保存先で新しくなりました。前の版に付けた ${editCount(open.stale)} 件の編集は当てられません。編集を始めると前の記録は上書きされます。`)));
 	const tb = treeBox(); if (tb) kids.push(tb);
@@ -359,7 +370,7 @@ async function main(): Promise<void> {
 	map.setStatus(state.cover, state.edits.map(e => e.npix)); $<HTMLButtonElement>("publish").disabled = !state.edits.length;
 	view.loadGlb = api.getGlb;
 	if (state.job) $("map-note").textContent = "前に始めた処理がまだ動いています。";
-	$("tab-map").onclick = () => show("map"); $("tab-3d").onclick = () => show("3d"); $("whole").onclick = () => view.home(); $("undo").onclick = () => travel(undo, redo, "before"); $("redo").onclick = () => travel(redo, undo, "after"); $("publish").onclick = () => { void publish(); };
+	$("tab-map").onclick = () => show("map"); $("tab-3d").onclick = () => show("3d"); $("whole").onclick = () => view.home(); $("osm-map").onclick = () => { mapOn = !mapOn; if (!mapOn) mapOnly = false; applyMap(); }; $("map-only").onclick = () => { mapOnly = !mapOnly; if (mapOnly) mapOn = true; applyMap(); }; $("undo").onclick = () => travel(undo, redo, "before"); $("redo").onclick = () => travel(redo, undo, "after"); $("publish").onclick = () => { void publish(); };
 	for (const b of document.querySelectorAll<HTMLElement>("[data-tool]")) b.onclick = () => tool(b.dataset.tool as Tool);
 	$<HTMLFormElement>("goto").onsubmit = e => { e.preventDefault(); const v = $<HTMLInputElement>("goto-in").value.split(/[,\s]+/).map(Number); if (v.length === 2 && v.every(Number.isFinite) && Math.abs(v[0]) <= 180 && Math.abs(v[1]) <= 90) { map.go(v[0], v[1]); gridNote(); } else $("map-note").textContent = "経度, 緯度 の順に、数で入れてください（例：139.767, 35.681）。"; };
 	const gl = $("gl"); gl.addEventListener("dragover", e => e.preventDefault()); gl.addEventListener("drop", e => { e.preventDefault(); const x = e.dataTransfer?.files[0]; if (x && open) void importGlb(x); });

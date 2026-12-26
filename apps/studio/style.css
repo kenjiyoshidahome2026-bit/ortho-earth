@@ -31,7 +31,9 @@ body[data-view="map"] #view, body[data-view="map"] #panel, body[data-view="3d"] 
 .note:empty { display: none; }
 .legend { position: absolute; right: 12px; bottom: 62px; list-style: none; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font-size: 12px; }
 .no-grid .legend { display: none; }
-.osm { position: absolute; right: 12px; bottom: 36px; padding: 1px 6px; border-radius: 4px; background: rgb(255 255 255 / 0.85); color: #333; font-size: 11px; }
+#view .osm { bottom: 12px; }
+.no-map .osm { display: none; }
+.osm { position: absolute; z-index: 2; right: 12px; bottom: 36px; padding: 1px 6px; border-radius: 4px; background: rgb(255 255 255 / 0.85); color: #333; font-size: 11px; }
 .legend i { display: inline-block; width: 14px; height: 10px; margin-right: 8px; border: 1px solid #2a4f96; }
 .k-edited { background: rgb(31 157 99 / .45); border-color: #12764a !important; } .k-cover { background: rgb(47 111 237 / .16); }
 #tools { position: absolute; left: 12px; top: 12px; display: flex; flex-wrap: wrap; gap: 4px; background: var(--paper); padding: 6px; border-radius: 8px; }

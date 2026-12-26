@@ -6,8 +6,10 @@
 	"type": "module",
 	"description": "What the v3 (EqualTiles) apps share: where the tile bundles live and how the page URL replaces them, attributions, and the EqualTiles map style.",
 	"exports": {
+		"./cellmap": "./src/cellmap.ts",
 		"./sources": "./src/sources.ts",
-		"./style": "./src/style.ts"
+		"./style": "./src/style.ts",
+		"./viewer-look": "./src/viewer-look.ts"
 	},
 	"scripts": {
 		"build": "tsc -p ."

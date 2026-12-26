@@ -36,7 +36,7 @@ interface Batch { mesh: THREE.Mesh; ids: string[]; start: Uint32Array; slot: Map
 export class View3D {
 	readonly el: HTMLElement; tool: Tool = "select";
 	private on: ViewEvents; private gl: THREE.WebGPURenderer; private scene = new THREE.Scene(); private cam = new THREE.PerspectiveCamera(45, 1, 1, 12000); private ctl: OrbitControls; private ray = new THREE.Raycaster();
-	private z0 = 0; private batches: Batch[] = []; private solo = new Map<string, THREE.Mesh>(); private shown = new Map<string, Shown>(); private hidden = new Set<Kind>(); private ground: THREE.Mesh | null = null; private border: THREE.Line | null = null;
+	private z0 = 0; private batches: Batch[] = []; private solo = new Map<string, THREE.Mesh>(); private shown = new Map<string, Shown>(); private hidden = new Set<Kind>(); private ground: THREE.Mesh | null = null; private border: THREE.Line | null = null; private mapTex: THREE.CanvasTexture | null = null; private mapOn = true;
 	private selected: string[] = []; private marks = new THREE.Group(); private cloud: THREE.Sprite | null = null; private ghost: THREE.Mesh | null = null; private trees: { mesh: THREE.Mesh; list: ShownTree[]; start: Uint32Array }[] = []; private treesOn = true; private treeSel = new Set<string>(); private treeDrag: { at: THREE.Vector3; last: [number, number] | null } | null = null; private rowMark: THREE.Sprite | null = null; private sketch: THREE.Vector3[] = []; private sketchLine = new THREE.Group();
 	/** GLB を読む口（main.ts が渡す）・読んだ物は中身の名前で使い回す */
 	loadGlb: ((sha: string) => Promise<Uint8Array<ArrayBuffer>>) | null = null; private models = new Map<string, { sha: string; at: THREE.Group }>(); private scenes = new Map<string, Promise<THREE.Object3D>>(); private env: THREE.Texture;
@@ -75,7 +75,7 @@ export class View3D {
 			this.batches.push({ mesh, ids: part.map(s => s.id), start, slot, base: pos.slice() });
 		}
 		for (const s of list) { this.shown.set(s.id, s); if (s.edited || s.glb) this.put(s); }
-		this.makeGround(model); this.home();
+		this.setMap(null); this.makeGround(model); this.home();
 	}
 	private material(color: string): THREE.MeshLambertMaterial { return new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide }); }
 	private free(m: THREE.Mesh | THREE.Sprite | THREE.Line): void { m.removeFromParent(); if (!(m instanceof THREE.Sprite)) m.geometry.dispose(); (m.material as THREE.Material).dispose(); }   // Sprite の形は three が全部で 1 つを使い回す
@@ -111,6 +111,12 @@ export class View3D {
 
 	/** 標高の束から引いた地面に替える（at＝海抜 m） */
 	setGround(model: TileModel, at: GroundAt): void { const rough = this.groundAt; this.groundAt = (e, n) => { const z = at(e, n); return Number.isFinite(z) ? z - this.z0 : rough(e, n); }; this.buildGround(model, 128); this.draw(); }
+	/** 地面に敷く OSM の地図（升の枠にちょうど合う絵・null＝無し） */
+	setMap(canvas: HTMLCanvasElement | null): void { this.mapTex?.dispose(); this.mapTex = null; if (canvas) { const t = this.mapTex = new THREE.CanvasTexture(canvas); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; } this.paintGround(); }
+	showMap(on: boolean): void { this.mapOn = on; this.paintGround(); }
+	private paintGround(): void { if (!this.ground) return; (this.ground.material as THREE.Material).dispose(); this.ground.material = this.groundMaterial(); this.draw(); }
+	/** 地図は光を当てずにそのままの色で＝字が読める */
+	private groundMaterial(): THREE.Material { return this.mapTex && this.mapOn ? new THREE.MeshBasicMaterial({ map: this.mapTex, side: THREE.DoubleSide }) : new THREE.MeshLambertMaterial({ color: "#47525d", side: THREE.DoubleSide }); }
 	/** 標高が届くまで（読めない時も）の地面＝建物の足元の海抜をならした目安 */
 	private makeGround(model: TileModel): void {
 		const pts = model.buildings.map(b => [b.mesh.p[0], b.mesh.p[1], b.mesh.ground - this.z0]), cell = 120, bins = new Map<string, number[][]>();
@@ -121,10 +127,10 @@ export class View3D {
 	}
 	private buildGround(model: TileModel, N: number): void {
 		if (this.ground) this.free(this.ground); if (this.border) this.free(this.border); const f = model.frame;
-		const pos: number[] = [], idx: number[] = [];
-		for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) { const [e, n] = f.toLocal(i / N, j / N); pos.push(e, n, this.groundAt(e, n) - 0.15); if (i < N && j < N) { const a = j * (N + 1) + i; idx.push(a, a + 1, a + N + 2, a, a + N + 2, a + N + 1); } }
-		const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-		this.ground = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: "#47525d", side: THREE.DoubleSide })); this.scene.add(this.ground);
+		const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+		for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) { const [e, n] = f.toLocal(i / N, j / N); pos.push(e, n, this.groundAt(e, n) - 0.15); uv.push(i / N, j / N); if (i < N && j < N) { const a = j * (N + 1) + i; idx.push(a, a + 1, a + N + 2, a, a + N + 2, a + N + 1); } }
+		const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+		this.ground = new THREE.Mesh(g, this.groundMaterial()); this.scene.add(this.ground);
 		const edge: THREE.Vector3[] = []; for (const [x0, y0, dx, dy] of [[0, 0, 1, 0], [1, 0, 0, 1], [1, 1, -1, 0], [0, 1, 0, -1]]) for (let i = 0; i <= N; i++) { const [e, n] = f.toLocal(x0 + dx * i / N, y0 + dy * i / N); edge.push(new THREE.Vector3(e, n, this.groundAt(e, n) + 0.5)); }
 		this.border = new THREE.Line(new THREE.BufferGeometry().setFromPoints(edge), new THREE.LineBasicMaterial({ color: 0x9db4d8 })); this.scene.add(this.border);
 	}
