@@ -5,7 +5,7 @@ import * as api from "./api.ts";
 import { sharedHpxDem } from "@ortho-earth/core/hpxdem";
 import { createTileMap, cellName, DEM_URL } from "./map.ts";
 import type { TileMap } from "./map.ts";
-import { View3D, KINDS, KIND_COLOR, PART, kindOf } from "./view3d.ts";
+import { View3D, FIXED_COLOR, KINDS, KIND_COLOR, PART, kindOf } from "./view3d.ts";
 import type { Kind, Shown, Tool } from "./view3d.ts";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -16,12 +16,13 @@ function h(tag: string, attrs: Attrs = {}, ...kids: (Node | string | null)[]): H
 	e.append(...kids.filter((x): x is Node | string => x !== null)); return e;
 }
 const KIND_NAME = ["LoD0　足形だけ（OSM など）", "LoD1　箱の立体", "LoD2　屋根のある立体", "LoD3　窓や庇まである立体", "建物に載る部品（屋上など）"], ROOFS: [RoofKind, string][] = [["flat", "平ら"], ["gable", "切妻"], ["hip", "寄棟"], ["shed", "片流れ"], ["pyramid", "方形"]];
+const LAYER_NAME: Record<string, string> = { bridges3d: "橋", trees: "木の組" };
 const HINT: Record<Tool, string> = { select: "建物をクリックして選びます。Shift で続けて選べます。", face: "選んだ建物の屋根の面を、上下にドラッグします。", vertex: "白い点をドラッグすると横へ、Shift を押しながらだと上下へ動きます。", move: "選んだ建物をドラッグして横へ動かします。", draw: "地面か屋根の上をクリックして輪を描き、最初の点かダブルクリックで閉じます。" };
 
 let state: api.State, map: TileMap, view: View3D, open: api.OpenTile | null = null;
 let base = new Map<string, TileBuilding>(), done3 = new Map<string, GlbRef>() /* 公開済みの LoD3 */, sel: string[] = [], undo: Step[] = [], redo: Step[] = [], hidden = new Set<Kind>(), job: { text: string; id: string } | null = null, cloud = false, cloudOn = true, report = "", ground: GroundAt | "wait" | null = null /* 標高の束から引いた地面（null＝読めない） */;
 let roof: RoofSpec = { kind: "gable", eave: 6, rise: 2 }, source = "", fileSrc = { files: "", epsg: "", attribution: "" }, joinTo = true;
-let hist: api.Version[] | "wait" | string = "wait" /* 文字＝読めなかった訳 */, cmp: { v: number; r: api.DiffResult } | null = null, out = "", busyCell = "" /* 比べる・書き出すの進み */, level = "2";
+let hist: api.Version[] | "wait" | string = "wait" /* 文字＝読めなかった訳 */, cmp: { v: number; r: api.DiffResult } | null = null, out = "", busyCell = "" /* 比べる・書き出すの進み */, level = "2", fixedOn = true;
 interface Change { id: string; before: EditEntry | undefined; after: EditEntry | undefined }
 type Step = Change[];
 
@@ -90,7 +91,7 @@ async function compare(v: number): Promise<void> { const r = await cellJob<api.D
 async function exportCell(format: "mlt" | "3dtiles"): Promise<void> {
 	const r = await cellJob<api.ExportResult>("書き出しています", () => api.startExport(open!.npix, format, format === "mlt" ? [level === "1" ? 1 : 2] : level.split("").map(Number))); if (!r) return;
 	try { saveBlob(await api.getFile(r.url), r.name); } catch (e) { out = (e as Error).message; return panel(); }
-	out = `${r.name}（${(r.bytes / 1e6).toFixed(1)} MB・建物 ${r.buildings.toLocaleString()} 棟）を書き出しました。${r.notes.length ? `${r.notes.join("。")}。` : ""}`; panel();
+	out = `${r.name}（${(r.bytes / 1e6).toFixed(1)} MB・建物 ${r.buildings.toLocaleString()} 棟${r.structures ? `・橋など ${r.structures.toLocaleString()} 個` : ""}）を書き出しました。${r.notes.length ? `${r.notes.join("。")}。` : ""}`; panel();
 }
 /** 前の版に戻す用意（v＝null は取りやめ）。公開するまで保存先は変わらない */
 async function goBack(row: api.Version | null): Promise<void> {
@@ -113,8 +114,8 @@ function historyBox(): HTMLElement {
 			h("div", { class: "btns" }, h("button", { type: "button", "data-cmp": r.v, disabled: stop, "aria-pressed": String(cmp?.v === r.v), click: () => { if (cmp?.v === r.v) { cmp = null; view.setGhost(null); panel(); } else void compare(r.v); } }, "比べる"), now || t.edits.restore?.v === r.v ? null : h("button", { type: "button", "data-back": r.v, disabled: stop, click: () => askBack(r) }, "この版に戻す")));
 	})));
 	if (cmp) {
-		const d = cmp.r.diff, pick = (name: string, n: number, ids: string[]): HTMLElement | null => n ? h("li", {}, `${name} ${n.toLocaleString()}`, ids.length ? h("button", { type: "button", click: () => { sel = ids.filter(id => meshOf(id)); view.select(sel); if (sel.length === 1) view.focus(sel[0]); hint(); panel(); } }, "選ぶ") : null) : null, after = (l: { after: string[] }[]): string[] => l.flatMap(g => g.after);
-		const rows = [pick("変わった棟", d.changed.length, after(d.changed)), pick("分かれた棟", d.split.length, after(d.split)), pick("まとまった棟", d.merged.length, after(d.merged)), pick("組み替わった所", d.regrouped.length, after(d.regrouped)), pick("増えた棟", d.added.length, d.added), pick("無くなった棟", d.removed.length, []), pick("増えた部品", d.parts.added, []), pick("無くなった部品", d.parts.removed, [])].filter((x): x is HTMLElement => !!x);
+		const d = cmp.r.diff, s = cmp.r.structures, pick = (name: string, n: number, ids: string[]): HTMLElement | null => n ? h("li", {}, `${name} ${n.toLocaleString()}`, ids.length ? h("button", { type: "button", click: () => { sel = ids.filter(id => meshOf(id)); view.select(sel); if (sel.length === 1) view.focus(sel[0]); hint(); panel(); } }, "選ぶ") : null) : null, after = (l: { after: string[] }[]): string[] => l.flatMap(g => g.after);
+		const rows = [pick("変わった棟", d.changed.length, after(d.changed)), pick("分かれた棟", d.split.length, after(d.split)), pick("まとまった棟", d.merged.length, after(d.merged)), pick("組み替わった所", d.regrouped.length, after(d.regrouped)), pick("増えた棟", d.added.length, d.added), pick("無くなった棟", d.removed.length, []), pick("増えた部品", d.parts.added, []), pick("無くなった部品", d.parts.removed, []), pick("変わった橋など", s.changed.length + s.split.length + s.merged.length + s.regrouped.length, []), pick("増えた橋など", s.added.length, []), pick("無くなった橋など", s.removed.length, [])].filter((x): x is HTMLElement => !!x);
 		box.append(h("div", { id: "diff", class: "job" }, h("p", {}, `版 ${cmp.v} から、いまの画面まで${rows.length ? "" : "、変わった棟はありません"}`), rows.length ? h("ul", {}, ...rows) : null, rows.length ? h("p", { class: "sub" }, "赤く透けた形が、前の版です。") : null));
 	}
 	return box;
@@ -218,8 +219,10 @@ async function importGlb(file: File): Promise<void> {
 function panel(): void {
 	if (!open) return; const p = $("panel"), focus = document.activeElement?.id, kids: (HTMLElement | null)[] = [];
 	const count = [0, 0, 0, 0, 0]; for (const id of allIds()) if (meshOf(id)) count[kindNow(id)]++;
-	const other = Object.entries(open.model.other).map(([k, n]) => `${({ bridges3d: "橋", trees: "木の組" } as Record<string, string>)[k] ?? k} ${n.toLocaleString()}`).join("、");
+	const fixed = new Set(open.model.structures.map(s => s.layer));
+	const other = Object.entries(open.model.other).map(([k, n]) => `${LAYER_NAME[k] ?? k} ${n.toLocaleString()}`).join("、");
 	kids.push(h("section", {}, h("h2", {}, "このタイルの建物"), ...KINDS.map(l => h("label", { class: "lod" }, h("input", { type: "checkbox", id: `lod-${l}`, checked: !hidden.has(l), change: ev => { if ((ev.target as HTMLInputElement).checked) hidden.delete(l); else hidden.add(l); view.setHidden(hidden); } }), h("i", { style: `background:${KIND_COLOR[l]}` }), h("span", {}, KIND_NAME[l]), h("b", {}, count[l].toLocaleString()))),
+		fixed.size ? h("label", { class: "lod" }, h("input", { type: "checkbox", id: "lod-fixed", checked: fixedOn, change: ev => { fixedOn = (ev.target as HTMLInputElement).checked; view.showFixed(fixedOn); } }), h("i", { style: `background:${FIXED_COLOR}` }), h("span", {}, `${[...fixed.keys()].map(k => LAYER_NAME[k] ?? k).join("・")}（見るだけ）`), h("b", {}, open.model.structures.length.toLocaleString())) : null,
 		h("p", { class: "sub" }, `編集した建物は緑で表示します。${other ? `${other}は、そのまま残します。` : ""}`),
 		h("p", { class: "sub", id: "ground-note" }, ground === "wait" ? "地面：EqualTiles の標高を読んでいます…" : ground ? "地面：EqualTiles の標高" : "地面：標高を読めなかったので、建物の足元からの目安です。"),
 		h("div", { class: "btns" }, h("button", { type: "button", id: "pick-low", click: () => { sel = view.inView().filter(id => kindNow(id) < 2 && base.has(id)); view.select(sel); hint(); panel(); } }, "画面内の LoD0・1 を選ぶ"))));

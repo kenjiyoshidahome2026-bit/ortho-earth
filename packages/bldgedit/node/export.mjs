@@ -32,14 +32,14 @@ export async function exportMlt({ store, npix, edits = null, level, dir, log = (
 		log(`${plan.adds.length} 棟の形を入れ替える`); await run(process.execPath, [path.join(CORE_SCRIPTS, "patch-meshes.mjs"), `--live=${live}`, `--prev=${prev}`, `--face=${face}`, `--out=${out}`, `--mlt=${mlt}`, `--add=${writePlans(path.join(dir, "add"), idx, [plan])}`], { log, env: { HPX_AUTHALIC: idx.lat === "authalic" ? "1" : "0" } });
 		bytes = new Uint8Array(fs.readFileSync(path.join(out, `${name}.mlt`))); checkCounts(name, wanted(counts(c.bytes), plan), counts(bytes));
 	}
-	return { name: `norder${order}-${name}-lod${level}.mlt`, type: "application/octet-stream", bytes: new Uint8Array(bytes), buildings: r.shapes.length, notes: lost(r) };
+	return { name: `norder${order}-${name}-lod${level}.mlt`, type: "application/octet-stream", bytes: new Uint8Array(bytes), buildings: r.shapes.length, structures: c.model.structures.length, notes: lost(r) };
 }
 
 /** levels＝粗い順（[1]・[2]・[1, 2]） */
 export async function exportTileset({ store, npix, edits = null, levels, attribution = "", log = () => {} }) {
-	if (!store.patchIndex) await store.refresh(); const idx = store.patchIndex, order = idx.minOrder, name = cellName(order, npix), c = await openCell(store, order, npix, edits), notes = [], parts = [];
-	for (const l of levels) { log(`LoD${l} の形をそろえる`); const r = atLevel(c.shapes, l); notes.push(...lost(r)); parts.push({ name: `lod${l}`, shapes: r.shapes }); }
+	if (!store.patchIndex) await store.refresh(); const idx = store.patchIndex, order = idx.minOrder, name = cellName(order, npix), c = await openCell(store, order, npix, edits), notes = [], parts = []; let buildings = 0;
+	for (const l of levels) { log(`LoD${l} の形をそろえる`); const r = atLevel(c.shapes, l); notes.push(...lost(r)); parts.push({ name: `lod${l}`, shapes: [...r.shapes, ...c.model.structures.map(s => ({ id: s.id, mesh: s.mesh, kind: s.layer }))] }); buildings = r.shapes.length; }
 	await loadGeoid(); log("3D Tiles を組む"); const copyright = [idx.attribution, attribution].filter(Boolean).join(" · "), files = writeTileset(parts, c.model.frame, { geoid: geoidHeight, copyright });
 	const made = [...files].map(([f, b]) => [f, [b, { level: f.endsWith(".glb") ? 6 : 0 }]]);
-	return { name: `norder${order}-${name}-${levels.map(l => `lod${l}`).join("-")}-3dtiles.zip`, type: "application/zip", bytes: zipSync(Object.fromEntries([...made, ["ATTRIBUTION.txt", strToU8(copyright + "\n")]])), buildings: parts.at(-1).shapes.length, notes, files };
+	return { name: `norder${order}-${name}-${levels.map(l => `lod${l}`).join("-")}-3dtiles.zip`, type: "application/zip", bytes: zipSync(Object.fromEntries([...made, ["ATTRIBUTION.txt", strToU8(copyright + "\n")]])), buildings, structures: c.model.structures.length, notes, files };
 }

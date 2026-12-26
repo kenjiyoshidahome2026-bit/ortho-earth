@@ -1,10 +1,11 @@
-// 升の建物 → 3D Tiles 1.1（tileset.json と GLB）。依存なし・ブラウザと Node の両方で動く。
+// 升の建物と橋など → 3D Tiles 1.1（tileset.json と GLB）。依存なし・ブラウザと Node の両方で動く。
 //   位置：root.transform＝升の中心の東・北・上 → 地心直交座標（EPSG:4978）。頂点は 1 点ずつ地心直交座標を通す＝升の端で 5 cm ほどになる地球の丸みも合う
 //   高さ：標高（海抜）＋ジオイド高 ＝ 楕円体高。ジオイド高は呼ぶ側が渡す
-//   属性：EXT_mesh_features（棟の番号）と EXT_structural_metadata（id・lod・ground・height）
+//   属性：EXT_mesh_features（棟の番号）と EXT_structural_metadata（id・kind・lod・ground・height）
 //   法線：面ごとに付ける（無いと CesiumJS は陰影を付けない）
 import type { TileFrame } from "./frame.ts";
-import type { LevelShape } from "./level.ts";
+import type { Lod } from "./lod.ts";
+import type { EditMesh } from "./mesh.ts";
 import { zRange } from "./mesh.ts";
 
 const D = Math.PI / 180, A = 6378137, E2 = 0.00669437999014;
@@ -12,8 +13,10 @@ const D = Math.PI / 180, A = 6378137, E2 = 0.00669437999014;
 export function toEcef(lon: number, lat: number, h: number): [number, number, number] { const s = Math.sin(lat * D), c = Math.cos(lat * D), n = A / Math.sqrt(1 - E2 * s * s); return [(n + h) * c * Math.cos(lon * D), (n + h) * c * Math.sin(lon * D), (n * (1 - E2) + h) * s]; }
 
 export interface TilesetOptions { /** ジオイド高（m）：楕円体高 − 標高 */ geoid: (lon: number, lat: number) => number; copyright?: string }
+/** kind＝building（省いた時）か、建物以外の層の名前（bridges3d など）。lod は建物だけ */
+export interface TilesetShape { id: string; mesh: EditMesh; lod?: Lod; kind?: string }
 /** 粗い順に並べた段（1 段だけでもよい）。後ろほど近くで見せる */
-export interface TilesetLevel { name: string; shapes: readonly LevelShape[] }
+export interface TilesetLevel { name: string; shapes: readonly TilesetShape[] }
 
 /** 戻り：置き場の中の道 → 中身。tileset.json と、段ごとの {name}.glb */
 export function writeTileset(levels: readonly TilesetLevel[], frame: TileFrame, opt: TilesetOptions): Map<string, Uint8Array> {
@@ -35,8 +38,9 @@ export function writeTileset(levels: readonly TilesetLevel[], frame: TileFrame, 
 	files.set("tileset.json", new TextEncoder().encode(JSON.stringify(tileset, null, 1))); return files;
 }
 
+const NO_LOD = 255;
 type Box = [number, number, number, number, number, number];
-function contentGlb(shapes: readonly LevelShape[], enu: (e: number, n: number, z: number) => [number, number, number], copyright: string): { bytes: Uint8Array<ArrayBuffer>; box: Box } {
+function contentGlb(shapes: readonly TilesetShape[], enu: (e: number, n: number, z: number) => [number, number, number], copyright: string): { bytes: Uint8Array<ArrayBuffer>; box: Box } {
 	const pos: number[] = [], nor: number[] = [], fid: number[] = [], idx: number[] = [], box: Box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], live = shapes.filter(s => s.mesh.t.length);
 	live.forEach((s, f) => {
 		const m = s.mesh, q: [number, number, number][] = [], seen = new Map<string, number>(); for (let i = 0; i < m.p.length; i += 3) q.push(enu(m.p[i], m.p[i + 1], m.p[i + 2] + m.ground));
@@ -57,14 +61,14 @@ function contentGlb(shapes: readonly LevelShape[], enu: (e: number, n: number, z
 	const n = P.length / 3, accessors = [
 		{ bufferView: add(P, 34962), componentType: 5126, count: n, type: "VEC3", min: lo, max: hi }, { bufferView: add(Float32Array.from(nor), 34962), componentType: 5126, count: n, type: "VEC3" },
 		{ bufferView: add(Float32Array.from(fid), 34962), componentType: 5126, count: n, type: "SCALAR", min: [0], max: [fid[fid.length - 1]] }, { bufferView: add(Uint32Array.from(idx), 34963), componentType: 5125, count: idx.length, type: "SCALAR" }];
-	const ids = live.map(s => new TextEncoder().encode(s.id)), off = new Uint32Array(ids.length + 1); ids.forEach((b, i) => { off[i + 1] = off[i] + b.length; }); const str = new Uint8Array(off[ids.length]); ids.forEach((b, i) => str.set(b, off[i]));
-	const table = { class: "building", count: live.length, properties: { id: { values: add(str), stringOffsets: add(off) }, lod: { values: add(Uint8Array.from(live, s => s.lod)) }, ground: { values: add(Float32Array.from(live, s => s.mesh.ground)) }, height: { values: add(Float32Array.from(live, s => zRange(s.mesh)[1])) } } };
+	const text = (of: (s: TilesetShape) => string): { values: number; stringOffsets: number } => { const b = live.map(s => new TextEncoder().encode(of(s))), off = new Uint32Array(b.length + 1); b.forEach((x, i) => { off[i + 1] = off[i] + x.length; }); const all = new Uint8Array(off[b.length]); b.forEach((x, i) => all.set(x, off[i])); return { values: add(all), stringOffsets: add(off) }; };
+	const table = { class: "building", count: live.length, properties: { id: text(s => s.id), kind: text(s => s.kind ?? "building"), lod: { values: add(Uint8Array.from(live, s => s.lod ?? NO_LOD)) }, ground: { values: add(Float32Array.from(live, s => s.mesh.ground)) }, height: { values: add(Float32Array.from(live, s => zRange(s.mesh)[1])) } } };
 	const json = new TextEncoder().encode(JSON.stringify({
 		asset: { version: "2.0", generator: "@ortho-earth/bldgedit", ...(copyright ? { copyright } : {}) }, extensionsUsed: ["EXT_mesh_features", "EXT_structural_metadata"], scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
 		meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, _FEATURE_ID_0: 2 }, indices: 3, material: 0, extensions: { EXT_mesh_features: { featureIds: [{ featureCount: live.length, attribute: 0, propertyTable: 0 }] } } }] }],
 		materials: [{ name: "building", doubleSided: true, pbrMetallicRoughness: { baseColorFactor: [0.8, 0.82, 0.83, 1], metallicFactor: 0, roughnessFactor: 0.9 } }], accessors, bufferViews: views, buffers: [{ byteLength: (at + 7) & ~7 }],
 		extensions: { EXT_structural_metadata: { schema: { id: "bldgedit", classes: { building: { properties: {
-			id: { type: "STRING", description: "タイルの中の番号（層|並び）" }, lod: { type: "SCALAR", componentType: "UINT8", description: "形の LoD" }, ground: { type: "SCALAR", componentType: "FLOAT32", description: "足元の標高（m）" }, height: { type: "SCALAR", componentType: "FLOAT32", description: "足元から一番上まで（m）" } } } } }, propertyTables: [table] } },
+			id: { type: "STRING", description: "タイルの中の番号（層|並び）" }, kind: { type: "STRING", description: "building か、建物以外の層の名前" }, lod: { type: "SCALAR", componentType: "UINT8", noData: NO_LOD, description: "建物の形の LoD" }, ground: { type: "SCALAR", componentType: "FLOAT32", description: "足元の標高（m）" }, height: { type: "SCALAR", componentType: "FLOAT32", description: "足元から一番上まで（m）" } } } } }, propertyTables: [table] } },
 	}));
 	const jl = (json.length + 7) & ~7, bl = (at + 7) & ~7, js = jl % 8 === 4 ? jl : jl + 4, out = new Uint8Array(28 + js + bl), v = new DataView(out.buffer);   // 中身の頭も 8 の倍数に（属性の表の決まり）
 	for (const [k, x] of [[0, 0x46546c67], [4, 2], [8, out.length], [12, js], [16, 0x4e4f534a], [20 + js, bl], [24 + js, 0x004e4942]]) v.setUint32(k, x, true);

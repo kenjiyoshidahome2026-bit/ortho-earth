@@ -15,7 +15,9 @@ export const FLAT_LAYER = "buildings", MESH_LAYER = "buildings3d", MESH_EXTENT =
 export const DEFAULT_HEIGHT = 10;
 
 export interface TileBuilding { id: string; layer: string; index: number; props: Record<string, unknown>; mesh: EditMesh; info: LodInfo; /** 足形（層 buildings だけ） */ rings?: Rings[] }
-export interface TileModel { frame: TileFrame; buildings: TileBuilding[]; /** 編集しない層の名前と地物の数（橋・木） */ other: Record<string, number> }
+/** 建物以外の立体（橋など）。同じ立体の形式の層なら、名前を問わず読む。見せる・比べる・書き出すだけで、編集はしない */
+export interface TileStructure { id: string; layer: string; mesh: EditMesh }
+export interface TileModel { frame: TileFrame; buildings: TileBuilding[]; structures: TileStructure[]; /** 形を読まない層の名前と地物の数（木） */ other: Record<string, number> }
 
 const num = (v: unknown): number | null => typeof v === "number" && Number.isFinite(v) ? v : null;
 
@@ -33,16 +35,17 @@ function footprint(f: MltFeature, extent: number, fr: TileFrame): Rings[] {
 
 /** 解いたタイル（decodeMLT の返り）→ 建物の列 */
 export function readBuildings(tile: MltTile, order: number, npix: number): TileModel {
-	const frame = tileFrame(order, npix), buildings: TileBuilding[] = [], other: Record<string, number> = {};
+	const frame = tileFrame(order, npix), buildings: TileBuilding[] = [], structures: TileStructure[] = [], other: Record<string, number> = {};
+	const meshOf = (f: MltFeature, extent: number, ground: number): EditMesh => { const c = f.geom.coords, g = f.geom.mesh!, p: number[] = new Array(g.z.length * 3); for (let i = 0; i < g.z.length; i++) { const q = frame.toLocal(c[2 * i] / extent, c[2 * i + 1] / extent); p[3 * i] = q[0]; p[3 * i + 1] = q[1]; p[3 * i + 2] = g.z[i] * g.unit; } return { p, t: Array.from(g.tris), ground }; };
 	for (const layer in tile) {
 		const L = tile[layer];
-		if (layer !== FLAT_LAYER && layer !== MESH_LAYER) { other[layer] = L.features.length; continue; }
+		if (layer !== FLAT_LAYER && layer !== MESH_LAYER) {
+			L.features.forEach((f, i) => { if (f.geom.mesh) structures.push({ id: `${layer}|${i}`, layer, mesh: meshOf(f, L.extent, num(f.props.ground) ?? 0) }); else other[layer] = (other[layer] ?? 0) + 1; }); continue;
+		}
 		L.features.forEach((f, index) => {
 			const id = `${layer}|${index}`, props = f.props, ground = num(props.ground) ?? 0, g = f.geom.mesh;
 			if (g) {
-				const c = f.geom.coords, p: number[] = new Array(g.z.length * 3);
-				for (let i = 0; i < g.z.length; i++) { const q = frame.toLocal(c[2 * i] / L.extent, c[2 * i + 1] / L.extent); p[3 * i] = q[0]; p[3 * i + 1] = q[1]; p[3 * i + 2] = g.z[i] * g.unit; }
-				const mesh: EditMesh = { p, t: Array.from(g.tris), ground }; buildings.push({ id, layer, index, props, mesh, info: classifyMesh(mesh) });
+				const mesh = meshOf(f, L.extent, ground); buildings.push({ id, layer, index, props, mesh, info: classifyMesh(mesh) });
 			} else if (f.type === "Polygon") {
 				const rings = footprint(f, L.extent, frame); if (!rings.length) return;
 				const h = num(props.height) ?? DEFAULT_HEIGHT, z0 = num(props.min_height) ?? 0, mesh = buildBox(rings, Math.max(h, z0 + 0.1), ground, z0);
@@ -50,7 +53,7 @@ export function readBuildings(tile: MltTile, order: number, npix: number): TileM
 			}
 		});
 	}
-	return { frame, buildings, other };
+	return { frame, buildings, structures, other };
 }
 
 /** 編集した形 → 束の中のメッシュ（整数の格子・巻きは外向き）。格子でつぶれて何も残らなければ null */

@@ -12,8 +12,8 @@ export interface BuildResult { tiles: BuiltTile[]; faces: number[]; /** 出す L
 export interface UploadResult { made: string; backup: string; /** 束は上がったが、履歴の行を足せなかった訳 */ historyError: string | null }
 /** 升の履歴の 1 行（決まりは packages/bldgedit/node/history.mjs の頭） */
 export interface Version { v: number; made: string | null; kind: "base" | "edit" | "restore" | "outside"; sha: string; bytes: number; counts: Record<string, number>; lod3: Lod3Item[]; from?: string; sources?: string[]; restored?: number; edits?: { dropped: number; added: number } }
-export interface DiffResult { diff: CellDiff; /** 前の版の形（変わった棟と消えた棟） */ old: EditMesh[] }
-export interface ExportResult { name: string; bytes: number; buildings: number; notes: string[]; file: string; url: string }
+export interface DiffResult { diff: CellDiff; /** 建物以外（橋など） */ structures: CellDiff; /** 前の版の形（変わった棟と消えた棟） */ old: EditMesh[] }
+export interface ExportResult { name: string; bytes: number; buildings: number; structures: number; notes: string[]; file: string; url: string }
 
 async function call(method: string, path: string, body?: unknown): Promise<Response> {
 	const raw = body instanceof Uint8Array;

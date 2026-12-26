@@ -13,6 +13,7 @@ export type Tool = "select" | "face" | "vertex" | "move" | "draw";
 export const PART = 4; export type Kind = Lod | typeof PART;
 export const KINDS = [0, 1, 2, 3, PART] as const, KIND_COLOR = ["#8b98ab", "#e8893b", "#dbe4e6", "#8d7fd1", "#b7a99a"] as const;
 const SELECT = 0x2f6fed, EDIT = "#5fbf8f", GHOST = "#ff5a4d";
+export const FIXED_COLOR = "#6fa8c4";
 export interface Shown { id: string; mesh: EditMesh; kind: Kind; edited: boolean; /** LoD3 の GLB（あれば、形の代わりにこれを見せる） */ glb?: GlbRef | null }
 export interface ViewEvents {
 	pick(id: string | null, add: boolean): void;
@@ -28,7 +29,7 @@ export class View3D {
 	readonly el: HTMLElement; tool: Tool = "select";
 	private on: ViewEvents; private gl: THREE.WebGPURenderer; private scene = new THREE.Scene(); private cam = new THREE.PerspectiveCamera(45, 1, 1, 12000); private ctl: OrbitControls; private ray = new THREE.Raycaster();
 	private z0 = 0; private batches: Batch[] = []; private solo = new Map<string, THREE.Mesh>(); private shown = new Map<string, Shown>(); private hidden = new Set<Kind>(); private ground: THREE.Mesh | null = null; private border: THREE.Line | null = null;
-	private selected: string[] = []; private marks = new THREE.Group(); private cloud: THREE.Sprite | null = null; private ghost: THREE.Mesh | null = null; private sketch: THREE.Vector3[] = []; private sketchLine = new THREE.Group();
+	private selected: string[] = []; private marks = new THREE.Group(); private cloud: THREE.Sprite | null = null; private ghost: THREE.Mesh | null = null; private fixed: THREE.Mesh | null = null; private fixedOn = true; private sketch: THREE.Vector3[] = []; private sketchLine = new THREE.Group();
 	/** GLB を読む口（main.ts が渡す）・読んだ物は中身の名前で使い回す */
 	loadGlb: ((sha: string) => Promise<Uint8Array<ArrayBuffer>>) | null = null; private models = new Map<string, { sha: string; at: THREE.Group }>(); private scenes = new Map<string, Promise<THREE.Object3D>>(); private env: THREE.Texture;
 	private drag: { id: string; from: EditMesh; tri: number; vert: number; at: THREE.Vector3; last: EditMesh | null; note: string; shift: [number, number] } | null = null; private down: [number, number] | null = null; private queued = false; private groundAt: (e: number, n: number) => number = () => 0;
@@ -66,7 +67,7 @@ export class View3D {
 			this.batches.push({ mesh, ids: part.map(s => s.id), start, slot, base: pos.slice() });
 		}
 		for (const s of list) { this.shown.set(s.id, s); if (s.edited || s.glb) this.put(s); }
-		this.makeGround(model); this.home();
+		this.setFixed(model.structures); this.makeGround(model); this.home();
 	}
 	private material(color: string): THREE.MeshLambertMaterial { return new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide }); }
 	private free(m: THREE.Mesh | THREE.Sprite | THREE.Line): void { m.removeFromParent(); if (!(m instanceof THREE.Sprite)) m.geometry.dispose(); (m.material as THREE.Material).dispose(); }   // Sprite の形は three が全部で 1 つを使い回す
@@ -139,6 +140,12 @@ export class View3D {
 		for (let i = 0; i < n; i++) { pos.set([a[4 * i], a[4 * i + 1], a[4 * i + 2] - this.z0], 3 * i); if (a[4 * i + 3] === 2) c.set("#a98d6b"); else c.setHSL(0.55 - 0.5 * Math.min(1, (a[4 * i + 2] - lo) / Math.min(60, hi - lo || 1)), 0.85, 0.62); col.set([c.r, c.g, c.b], 3 * i); }
 		this.cloud = this.dots(pos, 1.6, col, true); this.scene.add(this.cloud); this.draw();
 	}
+	/** 建物以外の立体（橋など）。見せるだけで、選べない */
+	private setFixed(list: readonly { mesh: EditMesh }[]): void {
+		if (this.fixed) { this.free(this.fixed); this.fixed = null; } const n = list.reduce((s, m) => s + m.mesh.t.length, 0); if (!n) return;
+		const pos = new Float32Array(3 * n); let at = 0; for (const m of list) { this.fill(pos, at, m.mesh); at += m.mesh.t.length; } const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); this.fixed = new THREE.Mesh(g, this.material(FIXED_COLOR)); this.fixed.frustumCulled = false; this.fixed.visible = this.fixedOn; this.scene.add(this.fixed);
+	}
+	showFixed(v: boolean): void { this.fixedOn = v; if (this.fixed) this.fixed.visible = v; this.draw(); }
 	/** 比べる版の形を、赤く透かして重ねる。null＝外す */
 	setGhost(list: EditMesh[] | null): void {
 		if (this.ghost) { this.free(this.ghost); this.ghost = null; } const n = list?.reduce((s, m) => s + m.t.length, 0) ?? 0;

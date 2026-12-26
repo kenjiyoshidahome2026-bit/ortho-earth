@@ -74,13 +74,13 @@ const routes = {
 	/** 版 v と、いまの画面（編集を当てた後）を比べる */
 	"POST /api/diff": async (_q, body) => startJob("diff", async log => {
 		const n = num(body.npix), order = await orderNow(), old = modelOf((await readVersion(store, order, n, num(body.v))).bytes, order, n), now = await openCell(store, order, n, editsOf(n)); log("棟ごとの重なりを比べています");
-		const diff = diffCell(editedShapes(old, null), now.shapes), ids = new Set([...[diff.changed, diff.split, diff.merged, diff.regrouped].flat().flatMap(g => g.before), ...diff.removed]); return { diff, old: old.buildings.filter(b => ids.has(b.id)).map(b => b.mesh) };
+		const diff = diffCell(editedShapes(old, null), now.shapes), structures = diffCell(old.structures, now.model.structures), gone = d => new Set([...[d.changed, d.split, d.merged, d.regrouped].flat().flatMap(g => g.before), ...d.removed]), pick = (list, ids) => list.filter(b => ids.has(b.id)).map(b => b.mesh); return { diff, structures, old: [...pick(old.buildings, gone(diff)), ...pick(old.structures, gone(structures))] };
 	}),
 	/** 升を書き出す（編集を当てた後の形）。出来た物は作業場所の export/ にも残す */
 	"POST /api/export": async (_q, body) => startJob("export", async (log, j) => {
 		const n = num(body.npix), edits = editsOf(n), levels = [...new Set((body.levels ?? []).map(Number))].sort(); if (!levels.length || levels.some(l => l !== 1 && l !== 2)) throw new Error("LoD が違う");
 		const a = { store, npix: n, edits, log }, r = body.format === "3dtiles" ? await exportTileset({ ...a, levels, attribution: edits ? attributionOf([edits]) : "" }) : await exportMlt({ ...a, level: levels.at(-1), dir: path.join(JOBS, "export") });
-		const dir = path.join(WORK, "export"), file = path.join(dir, r.name); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, r.bytes); j.file = file; return { name: r.name, bytes: r.bytes.length, buildings: r.buildings, notes: r.notes, file, url: `/api/file?job=${j.id}` };
+		const dir = path.join(WORK, "export"), file = path.join(dir, r.name); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, r.bytes); j.file = file; return { name: r.name, bytes: r.bytes.length, buildings: r.buildings, structures: r.structures, notes: r.notes, file, url: `/api/file?job=${j.id}` };
 	}),
 	"GET /api/file": async q => { const f = jobs.get(q.get("job"))?.file; if (!f) throw Object.assign(new Error("そのファイルは無い"), { status: 404 }); return { raw: fs.readFileSync(f), headers: {} }; },
 	"POST /api/lidar": async (_q, body) => startJob("lidar", async (log, j) => {
