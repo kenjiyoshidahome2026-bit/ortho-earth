@@ -11,9 +11,9 @@ const mk = (over = () => null, ms = 5) => { const log = []; return { log, src: {
 	await s.getBytes(0, 16384); ok("先頭はそのまま", I.log.at(-1).join() === "0,16384");
 }
 {
-	const I = mk(), s = quotaSource(I.src, { parallel: 1, gap: 0, windowMs: 0 }), first = s.getBytes(100000, 10); await tick(2);
+	const I = mk(undefined, 300), s = quotaSource(I.src, { parallel: 1, gap: 0, windowMs: 0 }), first = s.getBytes(100000, 10); while (!I.log.length) await tick(1);
 	const rest = []; for (let i = 0; i < 20; i++) { rest.push(s.getBytes(20000 + i * 1000, 1000)); await tick(0); }
-	const r = await Promise.all([first, ...rest]); ok("枠が空くまでに溜まった分もまとめる", I.log.length <= 6 && r.slice(1).every((x, i) => same(x, 20000 + i * 1000, 1000)), String(I.log.length));
+	const r = await Promise.all([first, ...rest]); ok("枠が空くまでに溜まった分もまとめる", I.log.length === 2 && r.slice(1).every((x, i) => same(x, 20000 + i * 1000, 1000)), String(I.log.length));
 }
 {
 	const I = mk(), s = quotaSource(I.src, { parallel: 1, max: 4000, gap: 0 }), r = await Promise.all(Array.from({ length: 40 }, (_, i) => s.getBytes(20000 + i * 1000, 1000)));
