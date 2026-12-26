@@ -10,7 +10,7 @@
 //   8 地面＝鉄塔の足元の標高（height(lon, lat) を渡された時・建物の ground と同じ）
 //   9 2D の線の印＝地理院の線のうち 3D の径間から AIR_M（40 m）以内を通る部分に air＝1（描く側が z15 以上で消す）
 //  10 折れ曲がりの鉄塔＝線が曲がる所には必ず支えがある（Kenji 2026-12-26「線が折れ曲がっているところに鉄塔が無い場合、鉄塔を挿入しましょう」）：
-//     a) OSM の way の鉄塔でない節点が、前後を結ぶ直線から BEND_M より離れる所に足す（鉄塔だけを結ぶと角を切る）。ほかの way と分け合う端の節点にも足す（つながりが切れない）
+//     a) OSM の way の、鉄塔と鉄塔の間の鉄塔でない節点が、前後を結ぶ直線から BEND_M より離れる所に足す（鉄塔だけを結ぶと角を切る）。ほかの way と分け合う端の節点にも足す（つながりが切れない）
 //     b) 3D の径間が沿わない地理院の線の区間（GSI_RUN_M 以上）のうち、両端が在る鉄塔につながる物（知られた架空線の途切れ）は、折れ点に鉄塔を足して張る。
 //        片端でもつながらない区間は張らない＝航空写真で折れ点 15 か所を見て鉄塔は 1 基も無く、地中線・電柱の線・撤去済みが混ざる（gsiOnlyKm に数える・--power-gsi-only で張る）。同じ向きの径間が TWIN_M 以内に沿う区間は同じ線のずれ＝足さない（二重にしない）
 //  11 電線が地面より低くなる径間＝途中の鉄塔が抜けている（Kenji 2026-12-26）：普通のたるみ（WIRE_SAG）で一番低くなる所（尾根の上・平地なら中ほど）に鉄塔を足し、
@@ -99,7 +99,9 @@ export async function power3d({ opl, gsiLines = [], gsiOnly = false, height = nu
 	for (const q of nodes.values()) if (q.t.power === "tower") addT(q);
 	const nearT = (p, max) => { let best = null, bd = max; tg.near(p, ([, , q]) => { const d = dist(p, q.p); if (d <= bd) { bd = d; best = q; } }); return best; };
 	const newT = (id, p) => { const q = { id, p, t: { power: "tower" }, why: "gsi" }; nodes.set(id, q); return addT(q); };
-	const use = new Map(); for (const w of ways) for (const id of new Set(w.n)) use.set(id, (use.get(id) ?? 0) + 1);
+	// 折れ点に足すのは鉄塔と鉄塔の間だけ・つなぎ目に足すのは鉄塔を持つ way どうしだけ：変電所の構内の引き回し（line＝bay・busbar や鉄塔の無い way・最後の鉄塔から先）の折れ点に足すと、構内に鉄塔の林が立つ（2026-12-26）
+	const real = w => !/^(bay|busbar)$/.test(w.t.line ?? "") && w.n.some(id => nodes0.has(id)), nodes0 = new Set([...nodes.values()].filter(q => q.t.power === "tower").map(q => q.id));
+	const use = new Map(); for (const w of ways) if (real(w)) for (const id of new Set(w.n)) use.set(id, (use.get(id) ?? 0) + 1);
 	for (const w of ways) {
 		const ns = w.n.map(id => nodes.get(id)).filter(Boolean), T0 = q => q.t.power === "tower", put = q => {
 			if (T0(q)) return q;
@@ -109,8 +111,8 @@ export async function power3d({ opl, gsiLines = [], gsiOnly = false, height = nu
 		const pole = q => { q.t = { ...q.t, power: "tower", height: q.t.height ?? String(POLE_H) }; q.why = "pole"; st.pole++; return addT(q); };   // 鉄塔と鉄塔の間の柱（OSM の pole）＝低い支えとしてそのまま使う（飛ばすと電線が実際の線から外れる）
 		const cut = ns.flatMap((q, i) => T0(q) || i === 0 || i === ns.length - 1 ? [i] : []), ts = [];
 		for (let c = 0; c < cut.length; c++) {
-			const q = ns[cut[c]]; if (T0(q) || use.get(q.id) > 1) ts.push(put(q));   // 端が鉄塔でなく、ほかの way と分け合う節点＝つなぎ目
-			if (c + 1 < cut.length) { const seg = ns.slice(cut[c], cut[c + 1] + 1); const bends = new Set(bendsOf(seg.map(x => x.p), BEND_M)), both = T0(seg[0]) && T0(seg[seg.length - 1]); for (let i = 1; i < seg.length - 1; i++) { if (both && seg[i].t.power === "pole") ts.push(pole(seg[i])); else if (bends.has(i)) ts.push(put(seg[i])); } }
+			const q = ns[cut[c]]; if (T0(q) || (real(w) && use.get(q.id) > 1)) ts.push(put(q));   // 端が鉄塔でなく、ほかの way と分け合う節点＝つなぎ目
+			if (c + 1 < cut.length) { const seg = ns.slice(cut[c], cut[c + 1] + 1); const bends = new Set(bendsOf(seg.map(x => x.p), BEND_M)), both = nodes0.has(seg[0].id) && nodes0.has(seg[seg.length - 1].id) && real(w); for (let i = 1; i < seg.length - 1; i++) { if (both && seg[i].t.power === "pole") ts.push(pole(seg[i])); else if (both && bends.has(i)) ts.push(put(seg[i])); } }
 		}
 		w.ts = ts.filter((q, i) => q !== ts[i - 1]);
 		w.kv = kvOf(w.t.voltage);
