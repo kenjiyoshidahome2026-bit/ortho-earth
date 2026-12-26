@@ -11,9 +11,10 @@
 //   9 2D の線の印＝地理院の線のうち 3D の径間から AIR_M（40 m）以内を通る部分に air＝1（描く側が z15 以上で消す）
 //  10 折れ曲がりの鉄塔＝線が曲がる所には必ず支えがある（Kenji 2026-12-26「線が折れ曲がっているところに鉄塔が無い場合、鉄塔を挿入しましょう」）：
 //     a) OSM の way の鉄塔でない節点が、前後を結ぶ直線から BEND_M より離れる所に足す（鉄塔だけを結ぶと角を切る）。ほかの way と分け合う端の節点にも足す（つながりが切れない）
-//     b) 3D の径間が沿わない地理院の線の区間（GSI_RUN_M 以上）は、折れ点に鉄塔を足して張る。区間の端は近い鉄塔へつなぐ。同じ向きの径間が TWIN_M 以内に沿う区間は同じ線のずれ＝足さない（二重にしない）
+//     b) 3D の径間が沿わない地理院の線の区間（GSI_RUN_M 以上）のうち、両端が在る鉄塔につながる物（知られた架空線の途切れ）は、折れ点に鉄塔を足して張る。
+//        片端でもつながらない区間は張らない＝航空写真で折れ点 15 か所を見て鉄塔は 1 基も無く、地中線・電柱の線・撤去済みが混ざる（gsiOnlyKm に数える・--power-gsi-only で張る）。同じ向きの径間が TWIN_M 以内に沿う区間は同じ線のずれ＝足さない（二重にしない）
 //  11 電線が地面より低くなる径間＝途中の鉄塔が抜けている（Kenji 2026-12-26）：普通のたるみ（WIRE_SAG）で一番低くなる所（尾根の上・平地なら中ほど）に鉄塔を足し、
-//     近く（GSI_SNAP_M・径間の 1/4 以内）に地理院の線の折れ点があればそこに。どの径間も地面より上になるまで繰り返す。海（標高 0 以下）と、足すと径間が SPLIT_MIN_M より短くなる所には足さない
+//     近く（GSI_SNAP_M・径間の 1/4 以内）に同じ向きの地理院の線があれば、線の上へ垂直に寄せる。どの径間も地面より上になるまで繰り返す。海（標高 0 以下）と、足すと径間が SPLIT_MIN_M より短くなる所には足さない
 //  12 残りの仕上げ＝径間の途中の標高を見て、一番下の電線が地面から CLEAR_M 以上になるまでたるみを減らし（径間の s・千分率）、
 //     ぴんと張っても足りなければ両端の鉄塔を高くする（OSM の height がある鉄塔はそのまま・LIFT_MAX_M まで）
 // 返り＝GeoJSONSeq の行（鉄塔の点・径間の線・印を付けて切り分けた地理院の線）。--mixed の鉄塔と線はこれに置き換える
@@ -22,8 +23,8 @@ import { SPAN_MAX_M, TOWER_H_STEP, WIRE_SAG, wirePoints, towerTypeOf, towerHeigh
 
 export const AZ_STEP = Math.PI / 64;
 export const AIR_M = 40, KV_NEAR_M = 30, AIR_PIECE_M = 20;
-/** 折れ曲がりと見る直線からの離れ・足す鉄塔と在る鉄塔の間の最小・地理院の線だけで張る区間の最小・同じ線のずれと見る離れ・区間の端からつなぐ鉄塔の最大（m） */
-export const BEND_M = 5, NEW_GAP_M = 60, GSI_RUN_M = 100, TWIN_M = 120, JOIN_M = 400;
+/** 柱（pole）の高さ・折れ曲がりと見る直線からの離れ・足す鉄塔と在る鉄塔の間の最小・地理院の線だけで張る区間の最小・同じ線のずれと見る離れ・区間の端からつなぐ鉄塔の最大（m） */
+export const POLE_H = 15, BEND_M = 5, NEW_GAP_M = 60, GSI_RUN_M = 100, TWIN_M = 120, JOIN_M = 400;
 const R = Math.PI / 180, KY = 110950, kx = y => 111320 * Math.cos(y * R);
 const dec = s => s.replace(/%([0-9a-f]+)%/g, (_, h) => String.fromCodePoint(parseInt(h, 16)));
 const tagsOf = s => Object.fromEntries(s.split(",").filter(Boolean).map(kv => { const i = kv.indexOf("="); return [kv.slice(0, i), dec(kv.slice(i + 1))]; }));
@@ -48,9 +49,8 @@ function segDist(p, a, b) {
 }
 /** 電線の地面からの離れ・これより張らないたるみ（割合）・鉄塔を高くする上限（m）・径間の途中で標高を見る数 */
 export const CLEAR_M = 8, SAG_MIN = 0.005, LIFT_MAX_M = 40, CLEAR_N = 9;
-/** 抜けた鉄塔を足す時の、片側の径間の最小・標高を見る間隔（m） */
-/** SPLIT に続けて：足す所を寄せる地理院の線の折れ点の最大の離れ・折れ点と見る直線からの離れ（m） */
-export const SPLIT_MIN_M = 80, SPLIT_STEP_M = 50, GSI_SNAP_M = 200, GSI_BEND_M = 10;
+/** 抜けた鉄塔を足す時の、片側の径間の最小・標高を見る間隔・地理院の線へ寄せる最大の離れ（m） */
+export const SPLIT_MIN_M = 80, SPLIT_STEP_M = 50, GSI_SNAP_M = 100;
 /** 一番下の電線を吊る高さ（鉄塔の高さに対する割合） */
 const LOW = t => Math.min(...wirePoints(t, 6).map(p => p[1]));
 /** 径間の途中の標高 g（t＝k/(n+1)）に対し、離れ CLEAR_M を保てるたるみ（割合・上限 WIRE_SAG）と、SAG_MIN でも足りない高さ（m・足りれば 0）。za・zb＝両端の一番下の電線の標高・L＝径間 m */
@@ -81,7 +81,7 @@ function angDiff(a, b, c, d) {
 const dist = (a, b) => Math.hypot((b[0] - a[0]) * kx((a[1] + b[1]) / 2), (b[1] - a[1]) * KY);
 
 /** opl＝OSM の power の OPL のファイル・gsiLines＝地理院の線の地物（GeoJSON・properties にタグ）の列・height＝(lon, lat) → 標高 m（無ければ gnd なし）・box＝[w,s,e,n]（この中の鉄塔と径間だけ・省けば全部） */
-export async function power3d({ opl, gsiLines = [], height = null, groundStep = 1, box = null }) {
+export async function power3d({ opl, gsiLines = [], gsiOnly = false, height = null, groundStep = 1, box = null }) {
 	const nodes = new Map(), ways = [];
 	for (const ln of fs.readFileSync(opl, "utf8").split("\n")) {
 		if (ln[0] === "n") { const m = /^n(\d+) .* T(\S*) x(\S+) y(\S+)/.exec(ln); if (m) nodes.set(m[1], { id: m[1], p: [+m[3], +m[4]], t: tagsOf(m[2]) }); }
@@ -93,7 +93,7 @@ export async function power3d({ opl, gsiLines = [], height = null, groundStep = 
 	for (const f of gsiLines) for (const part of f.geometry.type === "LineString" ? [f.geometry.coordinates] : f.geometry.coordinates) for (let i = 1; i < part.length; i++) gl.add(part[i - 1], part[i], f.properties);
 	const kvNear = p => { let best = KV_NEAR_M, kv = 0; gl.near(p, ([a, b, pr]) => { const d = segDist(p, a, b), v = kvOf(pr.voltage); if (v > 0 && d < best) { best = d; kv = v; } }); return kv; };
 	// way ごとの電圧・本数・廃線
-	const st = { ways: ways.length, towers: 0, spans: 0, tooLong: 0, disused: 0, lonely: 0, kvBorrowed: 0, junction: 0, gnd: 0, airParts: 0, bendOsm: 0, bendGsi: 0, gsiWays: 0, gsiKm: 0, twinKm: 0, gsiTooLong: 0, missing: 0, missingGsi: 0, sagCut: 0, lifted: 0, stillLow: 0 };
+	const st = { ways: ways.length, towers: 0, spans: 0, tooLong: 0, disused: 0, lonely: 0, kvBorrowed: 0, junction: 0, gnd: 0, airParts: 0, bendOsm: 0, pole: 0, bendGsi: 0, gsiWays: 0, gsiKm: 0, gsiOnlyKm: 0, twinKm: 0, gsiTooLong: 0, missing: 0, missingGsi: 0, sagCut: 0, lifted: 0, stillLow: 0 };
 	// 足す鉄塔（在る鉄塔・足した鉄塔の NEW_GAP_M 以内には足さず、その鉄塔を使う）
 	const tg = grid(0.005), addT = q => { tg.add(q.p, q.p, q); return q; };
 	for (const q of nodes.values()) if (q.t.power === "tower") addT(q);
@@ -106,10 +106,11 @@ export async function power3d({ opl, gsiLines = [], height = null, groundStep = 
 			const near = nearT(q.p, NEW_GAP_M); if (near) return near;
 			q.t = { ...q.t, power: "tower" }; q.why = "bend"; st.bendOsm++; return addT(q);
 		};
+		const pole = q => { q.t = { ...q.t, power: "tower", height: q.t.height ?? String(POLE_H) }; q.why = "pole"; st.pole++; return addT(q); };   // 鉄塔と鉄塔の間の柱（OSM の pole）＝低い支えとしてそのまま使う（飛ばすと電線が実際の線から外れる）
 		const cut = ns.flatMap((q, i) => T0(q) || i === 0 || i === ns.length - 1 ? [i] : []), ts = [];
 		for (let c = 0; c < cut.length; c++) {
 			const q = ns[cut[c]]; if (T0(q) || use.get(q.id) > 1) ts.push(put(q));   // 端が鉄塔でなく、ほかの way と分け合う節点＝つなぎ目
-			if (c + 1 < cut.length) { const seg = ns.slice(cut[c], cut[c + 1] + 1); for (const i of bendsOf(seg.map(x => x.p), BEND_M).slice(1, -1)) ts.push(put(seg[i])); }
+			if (c + 1 < cut.length) { const seg = ns.slice(cut[c], cut[c + 1] + 1); const bends = new Set(bendsOf(seg.map(x => x.p), BEND_M)), both = T0(seg[0]) && T0(seg[seg.length - 1]); for (let i = 1; i < seg.length - 1; i++) { if (both && seg[i].t.power === "pole") ts.push(pole(seg[i])); else if (bends.has(i)) ts.push(put(seg[i])); } }
 		}
 		w.ts = ts.filter((q, i) => q !== ts[i - 1]);
 		w.kv = kvOf(w.t.voltage);
@@ -140,6 +141,8 @@ export async function power3d({ opl, gsiLines = [], height = null, groundStep = 
 				}
 				end();
 				for (const r of runs) {
+					const tied = (cut, q) => { if (cut) return true; const t = nearT(q, NEW_GAP_M); return !!t && t.why !== "gsi"; };
+					if (!gsiOnly && !(tied(r.cutA, r.p[0]) && tied(r.cutB, r.p[r.p.length - 1]))) { st.gsiOnlyKm += r.len / 1000; continue; }
 					if (r.twin > r.len / 2) { st.twinKm += r.len / 1000; continue; }
 					const P = bendsOf(r.p, BEND_M).map(i => r.p[i]), last = P.length - 1;
 					const ts = P.map((p, i) => nearT(p, (i === 0 && r.cutA) || (i === last && r.cutB) ? JOIN_M : NEW_GAP_M) ?? (st.bendGsi++, newT(`g${seq++}`, p))).filter((q, i, A) => q !== A[i - 1]);
@@ -153,13 +156,18 @@ export async function power3d({ opl, gsiLines = [], height = null, groundStep = 
 		const gT = new Set(ways.filter(w => w.gsi).flatMap(w => w.ts.map(q => q.id)));
 		for (const w of ways) if (!w.gsi) for (let i = 1; i < w.ts.length; i++) { const a = w.ts[i - 1], b = w.ts[i]; if (gT.has(a.id) && gT.has(b.id) && dist(a.p, b.p) > SPAN_MAX_M) skip.add(pairKey(a, b)); }
 		for (const w of ways) if (w.gsi) { w.kv = kvOf(w.t.voltage); w.cables = cablesOf(w.t, w.kv); w.off = isDisused(w.t); }
-		st.gsiKm = Math.round(st.gsiKm); st.twinKm = Math.round(st.twinKm);
+		st.gsiKm = Math.round(st.gsiKm); st.twinKm = Math.round(st.twinKm); st.gsiOnlyKm = Math.round(st.gsiOnlyKm);
 	}
 	if (height) {   // 11：電線が地面より低くなる所に、抜けた鉄塔を足す（同じ鉄塔の組は 1 回だけ考え、ほかの way でも同じ列を使う）
-		const gb = grid(0.005); for (const f of gsiLines) if (f.properties?.power === "line") for (const P of f.geometry.type === "LineString" ? [f.geometry.coordinates] : f.geometry.coordinates) for (const i of bendsOf(P, GSI_BEND_M).slice(1, -1)) gb.add(P[i], P[i], 1);
-		const snap = (p, a, b, L) => {   // 足す所を地理院の線の折れ点へ（両端の鉄塔から離れている物だけ）
+		// 足す所は一番低くなる点を地理院の線へ垂直に寄せる：航空写真に写っていた抜けた鉄塔 11 基は、線から中央値 6 m・一番低くなる点から 17 m・線の折れ点からは約 60 m だった（2026-12-26）
+		const snap = (p, a, b, L) => {
 			let best = p, bd = Math.min(GSI_SNAP_M, L / 4);
-			gb.near(p, ([q]) => { const d = dist(p, q); if (d < bd && dist(q, a) >= SPLIT_MIN_M && dist(q, b) >= SPLIT_MIN_M && segDist(q, a, b) <= L / 4) { bd = d; best = q; } });
+			gl.near(p, ([c, d]) => {
+				if (angDiff(a, b, c, d) > 30) return;
+				const k = kx(p[1]), ux = (d[0] - c[0]) * k, uy = (d[1] - c[1]) * KY, l2 = ux * ux + uy * uy; if (!(l2 > 0)) return;
+				const t = Math.max(0, Math.min(1, ((p[0] - c[0]) * k * ux + (p[1] - c[1]) * KY * uy) / l2)), q = [c[0] + (d[0] - c[0]) * t, c[1] + (d[1] - c[1]) * t], x = dist(p, q);
+				if (x < bd && dist(q, a) >= SPLIT_MIN_M * 0.8 && dist(q, b) >= SPLIT_MIN_M * 0.8) { bd = x; best = q; }
+			});
 			if (best !== p) st.missingGsi++; return best;
 		};
 		const cache = new Map(), gs = new Map(); let seq = 0, done = 0;

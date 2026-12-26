@@ -420,7 +420,7 @@ async function main() {
 			const dp = new Map(); gdem = createHpxDem({ index: checkHpxDemIndex(await readHpxIndex(GROUND_DEM, null, fetch, "dem")), lowMem: true,
 				fetchRaw: async (o, n) => { const c = cellOf(o, n); if (!dp.has(c.face)) dp.set(c.face, openPMTiles(`${GROUND_DEM}face${c.face}.pmtiles`)); const t = await (await dp.get(c.face)).get(o, c.ix, c.iy); return t ? new Uint8Array(t.data) : null; } });
 		}
-		const r = await power3d({ opl: path.resolve(POWER_OPL), gsiLines: lines, height: GROUND_DEM ? (lon, lat) => groundDem().height(lon, lat, GROUND_ORDER) : null, groundStep: 1, box: BOX });   // 鉄塔の足元は 1 m 刻み（2026-12-25 Kenji「刻みを粗く」・線の高さの --ground-step とは別）
+		const r = await power3d({ opl: path.resolve(POWER_OPL), gsiLines: lines, gsiOnly: process.argv.includes("--power-gsi-only"), height: GROUND_DEM ? (lon, lat) => groundDem().height(lon, lat, GROUND_ORDER) : null, groundStep: 1, box: BOX });   // 鉄塔の足元は 1 m 刻み（2026-12-25 Kenji「刻みを粗く」・線の高さの --ground-step とは別）
 		mixedIn = path.join(TMP, "power3d.geojsonseq");
 		fs.writeFileSync(mixedIn, keep.concat(r.features.map(f => JSON.stringify(f))).join("\n") + "\n");
 		fs.writeFileSync(`${path.resolve(OUT)}-added.geojsonseq`, r.added.map(f => JSON.stringify(f) + "\n").join(""));   // 足した鉄塔（束の外・確かめ用）
