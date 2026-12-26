@@ -7,7 +7,7 @@ import type { TileJob, TileReply } from "./surfel-worker.ts";
 
 export interface SurfelIndex { kind: string; encoding?: string; lat?: string; ellipsoid?: string; minOrder: number; maxOrder: number; bounds: [number, number, number, number]; attribution: string; faces: { face: number; file: string }[]; /** 細かい段を Norder order の祖先ごとのファイルに分けた束（minOrder 以上の段はそちら・SPEC 7 節） */ parts?: { order: number; minOrder: number; files: { face: number; ix: number; iy: number; file: string }[] } }
 interface Cell { order: number; face: number; ix: number; iy: number }
-interface Entry { cell: Cell; state: "load" | "ready" | "none" | "error"; h: SplatHandle | null; shown: boolean; n: number }
+interface Entry { cell: Cell; state: "load" | "ready" | "none" | "error"; h: SplatHandle | null; shown: boolean; n: number; /** 円盤の重心の高さ（m）・読めるまでは親の値 */ z: number }
 const FINE_PX = 512;   // 既定：画面でこれより大きく写るタイルは 1 段細かく（finePx で替える）
 
 export async function addSurfels(map: GlobeMap, base: string, { trees = true, finePx = FINE_PX, onChange = () => {} }: { trees?: boolean; /** 画面でこれより大きく写るタイルは 1 段細かく（px・既定 512） */ finePx?: number; onChange?: (s: { shown: number; tiles: number; loading: number; errors: number; orders: number[] }) => void } = {}) {
@@ -30,16 +30,18 @@ export async function addSurfels(map: GlobeMap, base: string, { trees = true, fi
 		const seen = new Set<string>(), [w, s, e, n] = ix.bounds, K = 2 ** ix.minOrder, N = 24;
 		for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) { const p = lonLatToXYF(w + (e - w) * i / N, s + (n - s) * j / N), c = { order: ix.minOrder, face: p.face, ix: Math.floor(p.x * K), iy: Math.floor(p.y * K) }, k = keyOf(c); if (!seen.has(k) && url.has(c.face)) { seen.add(k); roots.push(c); } }
 	}
-	const px = (c: Cell): number => {   // 画面での大きさ（対角の長い方）。写らない隅がある＝すぐ近く＝細かくする
-		const q = hpxCorners(c.order, nestOf(c.order, c.face, c.ix, c.iy)).map(([lo, la]) => map.projectLL(lo, la));
+	// 高さは円盤の重心の高さで置く。map.projectLL は点ごとに地形の標高タイルを 1 枚ずつ引く＝隅のたびに頼み、/japan/pointcloud の標高の読みの大半（1 画面 約 350 枚）がここから出ていた（2026-12-26）
+	let proj = map.makeProjectorH({ terrain: false });
+	const px = (c: Cell, z: number): number => {   // 画面での大きさ（対角の長い方）。写らない隅がある＝すぐ近く＝細かくする
+		const q = hpxCorners(c.order, nestOf(c.order, c.face, c.ix, c.iy)).map(([lo, la]) => proj(lo, la, z));
 		if (!q.every(p => Number.isFinite(p[0]) && Number.isFinite(p[1]))) return Infinity;
 		const W = map.mapEl.clientWidth, H = map.mapEl.clientHeight, xs = q.map(p => p[0]), ys = q.map(p => p[1]);
 		if (Math.max(...xs) < -W / 4 || Math.min(...xs) > W * 1.25 || Math.max(...ys) < -H / 4 || Math.min(...ys) > H * 1.5) return 0;   // 画面の外＝粗いまま（隅は地面の高さ・上へ伸びる物のぶん下を広めに見る）
 		return Math.max(Math.hypot(q[0][0] - q[2][0], q[0][1] - q[2][1]), Math.hypot(q[1][0] - q[3][0], q[1][1] - q[3][1]));
 	};
-	const load = (c: Cell): Entry => {
+	const load = (c: Cell, z: number): Entry => {
 		const k = keyOf(c); let e = entries.get(k); if (e) return e;
-		const en: Entry = e = { cell: c, state: "load", h: null, shown: false, n: 0 }; entries.set(k, en); const g = gen, q = ++seq, u = urlOf(c);
+		const en: Entry = e = { cell: c, state: "load", h: null, shown: false, n: 0, z }; entries.set(k, en); const g = gen, q = ++seq, u = urlOf(c);
 		if (!u) { en.state = "none"; return en; }   // その場所の部分が無い＝点が無い
 		new Promise<TileReply>(res => { wait.set(q, res); worker.postMessage({ seq: q, url: u, face: c.face, order: c.order, ix: c.ix, iy: c.iy, trees, ell: map.ellipsoidOn() } satisfies TileJob); }).then(async t => {
 			if (removed || g !== gen || entries.get(k) !== en) return;
@@ -47,7 +49,7 @@ export async function addSurfels(map: GlobeMap, base: string, { trees = true, fi
 			else if (t.none) en.state = "none";
 			else {
 				en.h = map.addData({ n: t.n, positions: t.positions!, scales: t.scales!, rotations: t.rotations!, colors: t.colors!, crs: "local", transform: t.transform! }, { kind: "splat", id: `surfels:${g}:${k}`, altitude: "absolute", depthTest: false }) as unknown as SplatHandle;
-				en.h.setVisible(false); await en.h.ready; if (removed || g !== gen || entries.get(k) !== en) { en.h.remove(); return; } en.n = t.n!; en.state = "ready";
+				en.h.setVisible(false); await en.h.ready; if (removed || g !== gen || entries.get(k) !== en) { en.h.remove(); return; } en.n = t.n!; en.z = t.z0!; en.state = "ready";
 			}
 			update();
 		}).catch(x => { if (g === gen) { en.state = "error"; console.error(`[surfels] ${k}`, x); update(); } });
@@ -57,19 +59,20 @@ export async function addSurfels(map: GlobeMap, base: string, { trees = true, fi
 	function update(): void {
 		if (removed) return;
 		if (hidden) { for (const e of [...old, ...entries.values()]) if (e.shown) { e.h?.setVisible(false); e.shown = false; } return; }
+		proj = map.makeProjectorH({ terrain: false });   // 今の視点
 		const show = new Set<string>(), seen = new Set<string>();
 		// 戻り＝この枝を今の絵で埋められるか
-		const walk = (c: Cell): boolean => {
-			const e = load(c), ks = kids(c); seen.add(keyOf(c));
-			if (ks.length && px(c) > finePx && e.state !== "none") {
-				const mark = new Set(show), done = ks.map(k => { const kc = load(k); return settled(kc) && kc.state !== "error" && walk(k); });
+		const walk = (c: Cell, z: number): boolean => {
+			const e = load(c, z), ks = kids(c); seen.add(keyOf(c));
+			if (ks.length && px(c, e.z) > finePx && e.state !== "none") {
+				const mark = new Set(show), done = ks.map(k => { const kc = load(k, e.z); return settled(kc) && kc.state !== "error" && walk(k, e.z); });
 				if (done.every(Boolean)) return true;
 				show.clear(); for (const k of mark) show.add(k);   // 子が揃うまで親のまま
 			}
 			if (e.state === "ready") show.add(keyOf(c));
 			return e.state === "ready" || e.state === "none";
 		};
-		for (const c of roots) walk(c);
+		for (const c of roots) walk(c, 0);
 		for (const [k, e] of entries) { const on = show.has(k); if (e.h && e.shown !== on) { e.h.setVisible(on); e.shown = on; } }
 		// 今の絵の木に入らなかった（画面から外れた・粗い段に戻った）読み終わりのタイルは手放す＝市全域を見て回っても持つ量が増え続けない（読み中の物は着いた時に捨てる）
 		for (const [k, e] of entries) if (!seen.has(k) && settled(e)) { e.h?.remove(); entries.delete(k); }
