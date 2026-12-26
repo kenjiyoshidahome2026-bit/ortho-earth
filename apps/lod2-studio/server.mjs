@@ -82,7 +82,7 @@ const routes = {
 
 const LOCAL = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 async function api(req, res, url) {
-	const send = (code, body, headers = {}) => { res.writeHead(code, { "Cache-Control": "no-store", ...headers }); res.end(body); };
+	const send = (code, body, headers = {}) => { res.writeHead(code, { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Type": "text/plain; charset=utf-8", ...headers }); res.end(body); };
 	try {
 		// 鍵で書ける口がある＝ほかの頁（別のオリジン・名前の付け替え）からの頼みは受けない
 		if (!LOCAL.has(req.headers.host ?? "")) return send(403, "forbidden");
@@ -92,7 +92,7 @@ async function api(req, res, url) {
 		if (req.method !== "GET") { const a = []; let n = 0; for await (const c of req) { n += c.length; if (n > 256e6) return send(413, "too large"); a.push(c); } body = a.length ? JSON.parse(Buffer.concat(a).toString("utf8")) : {}; }
 		const r = await h(url.searchParams, body);
 		if (r?.raw) send(200, r.raw, { "Content-Type": "application/octet-stream", ...r.headers }); else send(200, JSON.stringify(r), { "Content-Type": "application/json; charset=utf-8" });
-	} catch (e) { send(e.status ?? 500, JSON.stringify({ error: e.message }), { "Content-Type": "application/json; charset=utf-8" }); }
+	} catch (e) { res.writeHead(e.status ?? 500, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(JSON.stringify({ error: e.message })); }
 }
 
 const { createServer } = await import("vite"), server = http.createServer();
