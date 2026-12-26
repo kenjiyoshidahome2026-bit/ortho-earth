@@ -88,6 +88,8 @@ export interface CreateEqualOptions {
 	view?: string | null;
 	/** 頁の URL と往復する（殻＝true・埋め込み＝false） */
 	hash?: boolean;
+	/** WebGPU だけで描く（既定 false）。使えない時は WebGL2 へ切り替えず、案内を出して投げる */
+	webgpuOnly?: boolean;
 	/** 矢印/+/− を聞く */
 	keyboard?: boolean;
 	/** koppen-clim.png の置き場（既定＝パッケージ同梱） */
@@ -104,7 +106,7 @@ export interface CreateEqualOptions {
 // geopbf＝false なら bucket 基盤（createGeopbf）を起こさない＝持ち主（globe のエンジン）が同じ geopbf を既に起こしている頁（japan の上に div で重ねる時）
 // 気候場の既定＝globe と同じ同梱の 1 枚（globe.js の CLIM_URL と同じ実体＝共有エンジンでは同じ assets/ のファイル・各アプリの build では資産として出る）
 const CLIM_URL = new URL("../../globe/src/assets/koppen-clim.png", import.meta.url).href;
-export async function createEqual({ target, lang: langOpt, params = "", view: view0, hash = false, keyboard = true, assetBase = null, geopbf: ownGeopbf = true, basePicture = null }: CreateEqualOptions = {}) {
+export async function createEqual({ target, lang: langOpt, params = "", view: view0, hash = false, keyboard = true, assetBase = null, geopbf: ownGeopbf = true, basePicture = null, webgpuOnly = false }: CreateEqualOptions = {}) {
 	const host = typeof target === "string" ? document.querySelector<HTMLElement>(target) : target;
 	if (!host) throw new Error("createEqual: target not found");
 	const q = params instanceof URLSearchParams ? params : new URLSearchParams(params || "");   // 殻＝location.search・埋め込み＝持ち主の指定
@@ -128,8 +130,8 @@ export async function createEqual({ target, lang: langOpt, params = "", view: vi
 	let destroyed = false;
 	const handlers: Record<string, Set<(v?: unknown) => void>> = {};
 	const emit = (type: string, v?: unknown): void => { for (const fn of handlers[type] || []) try { fn(v); } catch (e) { console.error(e); } };
-	const R0 = await createBackend(canvas, q);
-	if (!R0) { mapEl.insertAdjacentHTML("beforeend", `<div id="net-toast" style="display:block">${esc(t("WebGL2 is required."))}</div>`); throw new Error("WebGL2 unavailable"); }
+	const R0 = await createBackend(canvas, q, webgpuOnly);
+	if (!R0) { mapEl.insertAdjacentHTML("beforeend", `<div id="net-toast" style="display:block">${esc(webgpuOnly ? t("WebGL2 is required.").replace("WebGL2", "WebGPU") : t("WebGL2 is required."))}</div>`); throw new Error(`${webgpuOnly ? "WebGPU" : "WebGL2"} unavailable`); }
 	const R = R0;   // 以降は非 null（内側の関数宣言には上の判定が届かない）
 
 	// ── 状態 ──

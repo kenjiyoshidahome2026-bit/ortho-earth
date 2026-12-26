@@ -122,7 +122,7 @@ export const GADGET_MEMBERS: Record<string, GadgetZoomClass> = {
 	lang: "none",   // UI 言語の切替（オプトイン・#219 デモ品質の段）＝zoom を運ばない
 	// 2.0.0 で d.ts（Gadgets）にも宣言したガジェット（それまでは実行時にだけ在った＝TS 化 段 2・2026-10-15）。中でエンジン z を使う物（equal・anno・cog・stac・geoedit）は
 	// 素の map（func.apply(map)）で動く＝利用者の opts に zoom が無い限り換算は要らない。hud（?hud=）は条件つきで登録される（d.ts では省略可能）
-	equal: "none", equalHere: "none", equalStart: "none", solar: "none", explain: "none", close: "none", anno: "none",
+	equal: "none", equalHere: "none", equalStart: "none", solar: "none", explain: "none", close: "none", anno: "none", hideBuildings: "none",
 	cog: "none", stac: "none", raster: "none", outline: "none", geoedit: "none", edit: "none", hud: "none",
 };
 

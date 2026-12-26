@@ -26,7 +26,7 @@ const { toMLTLayers } = await import("./mvt2mlt.mjs");
 const { lonLatToNest, cellOf } = await import("../../ortho-core/src/healpix.ts");
 const { hpxToTileFrame } = await import("../../ortho-core/src/tilegrid.ts");
 const { buildHpxTilePayload } = await import("../../ortho-core/src/tilepayload.ts");
-const { equalTilesStyle } = await import("../../../apps/unmap-equaltiles/style.ts");
+const { equalTilesStyle } = await import("../../hpxmap/src/style.ts");
 
 const args = process.argv.slice(2), pos = args.filter(a => !a.startsWith("--")), opt = (k, d) => args.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const [mainDir, plusDir] = pos;

@@ -6,15 +6,16 @@ import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { decodeMLT, CORE_SCRIPTS } from "./setup.mjs";
+import { CORE_SCRIPTS } from "./setup.mjs";
 import { PATCH } from "./store.mjs";
 import { openPMTiles } from "../../ortho-core/scripts/lib/pm-read.mjs";
-import { cellOf, hpxPath, hpxLatMismatch } from "../../ortho-core/src/healpix.ts";
-import { encodeMltMeshLayer } from "../../tile-formats/src/mlt-mesh.ts";
+import { cellOf, hpxLatMismatch } from "../../ortho-core/src/healpix.ts";
 import { buildLod3, uploadLod3 } from "./lod3.mjs";
-import { checkEdits, isNewId } from "../src/edits.ts";
-import { tileFrame } from "../src/frame.ts";
-import { toTileMesh, FLAT_LAYER, MESH_LAYER, MESH_EXTENT } from "../src/tile.ts";
+import { cellName, cellPlan, modelOf, treePlan, structPlan, writeStructs, writePlans, writeTrees, wanted, checkCounts, counts } from "./cell.mjs";
+import { keepVersions, recordVersions, readVersion } from "./history.mjs";
+import { checkEdits, hasEdits } from "../src/edits.ts";
+import { FLAT_LAYER } from "../src/tile.ts";
+import { sourceUses, stopMixed } from "../src/license.ts";
 
 export const sha256 = b => createHash("sha256").update(b ?? new Uint8Array()).digest("hex");
 const MAX_FILE = 512e6;   // Cloudflare が拠点に置く 1 ファイルの上限
@@ -29,55 +30,53 @@ export function run(cmd, args, { log = () => {}, env = {}, signal } = {}) {
 }
 
 const link = (from, to) => { fs.rmSync(to, { force: true }); try { fs.linkSync(from, to); } catch { fs.copyFileSync(from, to); } };
-const counts = bytes => { const o = {}; if (bytes) { const t = decodeMLT(new Uint8Array(bytes)); for (const k in t) o[k] = t[k].features.length; } return o; };
 
 /** @returns {{ dir, baseMade, faces: number[], tiles: object[], index: object }} */
 export async function buildPatch({ store, edits, work, log = () => {}, attribution = "", loadGlb = null, mlt = path.join(os.homedir(), ".cargo/bin/mlt") }) {
-	edits = edits.map(checkEdits).filter(e => Object.keys(e.items).length);
+	edits = edits.map(checkEdits).filter(hasEdits);
 	if (!edits.length) throw new Error("編集がありません");
+	for (const e of edits) stopMixed(cellName(e.order, e.npix), sourceUses(e));
 	const idx = await store.refresh(); if (!idx) throw new Error("差し替えの束の目録が読めない");
 	const bad = hpxLatMismatch(idx.lat, idx.ellipsoid); if (bad) throw new Error(bad);
 	if (edits.some(e => Object.keys(e.items).some(id => id.startsWith(FLAT_LAYER + "|"))) && !fs.existsSync(mlt)) throw new Error(`LoD0 の建物を外すには mlt が要ります（cargo install mlt --locked）。見た所：${mlt}`);
 	const order = idx.minOrder, dir = path.join(work, "build"), cache = path.join(work, "cache", idx.made.replace(/\W/g, ""));
 	fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(path.join(dir, "live"), { recursive: true });
-	const byFace = new Map(), tiles = [];
+	const byFace = new Map(), tiles = [], bases = new Map();
 	for (const e of edits) {
 		if (e.order !== order) throw new Error(`段が違う（編集 ${e.order}・束 ${order}）`);
-		const c = cellOf(order, e.npix), name = `${c.ix}-${c.iy}`, cur = await store.tile(order, e.npix);
+		const c = cellOf(order, e.npix), name = cellName(order, e.npix), cur = await store.tile(order, e.npix);
 		if (sha256(cur.bytes) !== e.sha) throw new Error(`タイル ${name} は編集を始めた後に置き場で変わった。開き直して編集し直してください`);
-		if (cur.bytes) fs.writeFileSync(path.join(dir, "live", name + ".mlt"), cur.bytes);
-		const frame = tileFrame(order, e.npix), adds = [], drops = []; let nAdd = 0;
-		for (const [id, it] of Object.entries(e.items)) {
-			if (!isNewId(id)) { const [layer, i] = id.split("|"); drops.push([name, layer, +i]); }
-			if (it.mesh) { const m = toTileMesh(it.mesh, frame); if (!m) throw new Error(`${name} の ${id} は形がつぶれている`); adds.push([m, it.mesh.ground]); nAdd++; }
+		fs.writeFileSync(path.join(dir, "live", name + ".mlt"), cur.bytes ?? new Uint8Array());
+		let base = cur.bytes;
+		if (e.restore) {   // 前の版に戻す：その版のバイト列を「今の升」とみなして、その上に編集を当てる
+			const old = await readVersion(store, order, e.npix, e.restore.v); if (old.row.sha !== e.restore.sha) throw new Error(`タイル ${name} の戻す版の中身が、編集を始めた時と違う`);
+			base = old.bytes; bases.set(e.npix, { bytes: base, lod3: old.row.lod3 ?? [] }); fs.mkdirSync(path.join(dir, `put-${c.face}`), { recursive: true }); fs.writeFileSync(path.join(dir, `put-${c.face}`, name + ".mlt"), base ?? new Uint8Array());
 		}
+		const plan = cellPlan(order, e.npix, Object.entries(e.items).map(([id, it]) => [id, it.mesh])); plan.trees = Object.keys(e.trees ?? {}).length ? treePlan(modelOf(base, order, e.npix), e) : null;
+		plan.structs = structPlan(base, order, e.npix, e);
 		if (!byFace.has(c.face)) byFace.set(c.face, []);
-		byFace.get(c.face).push({ npix: e.npix, name, adds, drops });
-		tiles.push({ npix: e.npix, face: c.face, name, dropped: drops.length, added: nAdd, before: counts(cur.bytes), dropFlat: drops.filter(d => d[1] === FLAT_LAYER).length });
+		byFace.get(c.face).push(plan);
+		tiles.push({ npix: e.npix, face: c.face, name, dropped: plan.drops.length, added: plan.adds.length, before: counts(cur.bytes), want: wanted(counts(base), plan), from: cur.from, sources: [...new Set(Object.values(e.items).map(i => i.source).filter(Boolean))], uses: sourceUses(e), ...(plan.trees ? { trees: [plan.trees.before, plan.trees.after] } : {}), ...(plan.structs ? { structs: plan.structs.map(s => s.layer) } : {}), ...(e.restore ? { restored: e.restore.v } : {}) });
 	}
 	let prevIndex = idx, last = null;
 	for (const [face, list] of byFace) {
-		const add = path.join(dir, `add-${face}`), prev = path.join(dir, `prev-${face}`), out = path.join(dir, `out-${face}`), rels = [];
-		fs.mkdirSync(prev, { recursive: true }); fs.mkdirSync(add, { recursive: true });
+		const add = path.join(dir, `add-${face}`), prev = path.join(dir, `prev-${face}`), out = path.join(dir, `out-${face}`);
+		fs.mkdirSync(prev, { recursive: true });
 		const pf = idx.faces.find(f => f.face === face);
 		if (pf) { log(`今の差し替えの束（面 ${face}・${(pf.bytes / 1e6).toFixed(0)} MB）を用意する`); link(await store.write.copyTo(`${PATCH}/${pf.file}`, path.join(cache, pf.file), pf.bytes), path.join(prev, pf.file)); }
 		fs.writeFileSync(path.join(prev, "index.json"), JSON.stringify(prevIndex));
-		for (const t of list) if (t.adds.length) { const rel = hpxPath(order, t.npix, "mlt"), f = path.join(add, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, encodeMltMeshLayer(MESH_LAYER, MESH_EXTENT, t.adds.map(a => a[0]), t.adds.map(a => a[1]))); rels.push(rel); }
-		fs.writeFileSync(path.join(add, "index.json"), JSON.stringify({ lat: idx.lat, ellipsoid: idx.ellipsoid, minOrder: order, maxOrder: order, extent: MESH_EXTENT, tiles: rels }));
-		fs.writeFileSync(path.join(add, "drop.json"), JSON.stringify(list.flatMap(t => t.drops)));
+		const plan = writePlans(add, idx, list), put = path.join(dir, `put-${face}`), swaps = [await writeTrees(path.join(dir, `trees-${face}`), idx, face, list, mlt), ...writeStructs(path.join(dir, `structs-${face}`), list)].filter(Boolean);
 		log(`面 ${face}：${list.length} タイルを組み直す`);
 		const extra = attribution && !(prevIndex.attribution ?? "").includes(attribution) ? [`--attribution=${attribution}`] : [];
-		await run(process.execPath, [path.join(CORE_SCRIPTS, "patch-meshes.mjs"), `--live=${path.join(dir, "live")}`, `--prev=${prev}`, `--face=${face}`, `--out=${out}`, `--mlt=${mlt}`, `--add=${add}:${path.join(add, "drop.json")}`, ...extra], { log, env: { HPX_AUTHALIC: idx.lat === "authalic" ? "1" : "0" } });
+		await run(process.execPath, [path.join(CORE_SCRIPTS, "patch-meshes.mjs"), `--live=${path.join(dir, "live")}`, `--prev=${prev}`, `--face=${face}`, `--out=${out}`, `--mlt=${mlt}`, `--add=${plan}`, ...(fs.existsSync(put) ? [`--put=${put}`] : []), ...swaps.map(s => `--swap=${s}`), ...extra], { log, env: { HPX_AUTHALIC: idx.lat === "authalic" ? "1" : "0" } });
 		prevIndex = JSON.parse(fs.readFileSync(path.join(out, "index.json"), "utf8")); last = out;
 	}
 	// 出来た束を開いて数を突き合わせる：外した分だけ減り、足した分だけ増え、ほかの層は変わらない
 	for (const t of tiles) {
 		const c = cellOf(order, t.npix), pm = await openPMTiles(path.join(dir, `out-${t.face}`, `face${t.face}.pmtiles`)), got = counts((await pm.get(order, c.ix, c.iy))?.data); pm.close();
-		const want = { ...t.before, [FLAT_LAYER]: (t.before[FLAT_LAYER] ?? 0) - t.dropFlat, [MESH_LAYER]: (t.before[MESH_LAYER] ?? 0) - (t.dropped - t.dropFlat) + t.added };
-		for (const k of new Set([...Object.keys(want), ...Object.keys(got)])) if ((want[k] ?? 0) !== (got[k] ?? 0)) throw new Error(`タイル ${t.name} の層 ${k} の数が合わない（${got[k] ?? 0}・${want[k] ?? 0} のはず）`);
-		t.after = got;
+		checkCounts(t.name, t.want, got); t.after = got;
 	}
-	const index = JSON.parse(fs.readFileSync(path.join(last, "index.json"), "utf8")), built = { dir, baseMade: idx.made, faces: [...byFace.keys()], tiles, index, lod3: await buildLod3({ store, edits, dir, load: loadGlb ?? (() => { throw new Error("GLB の読み口が無い"); }) }) };
+	const index = JSON.parse(fs.readFileSync(path.join(last, "index.json"), "utf8")), built = { ask: tiles.some(t => t.uses.some(u => u.verdict === "ask")), dir, baseMade: idx.made, faces: [...byFace.keys()], tiles, index, lod3: await buildLod3({ store, edits, bases, dir, load: loadGlb ?? (() => { throw new Error("GLB の読み口が無い"); }) }) };
 	if (built.lod3?.files.length) log(`LoD3 の GLB ${built.lod3.files.length} 個を用意した`);
 	fs.writeFileSync(path.join(dir, "built.json"), JSON.stringify(built));
 	log("手元での組み立てと数の突き合わせが済んだ");
@@ -90,7 +89,9 @@ export function mergeParts(live, fresh, faces, made) {
 	return { ...fresh, made, faces: fs_, parts: { ...live.parts, files }, tiles: all.reduce((s, f) => s + f.tiles, 0), bytes: all.reduce((s, f) => s + f.bytes, 0) };
 }
 
-export async function uploadPatch({ store, built, work, log = () => {} }) {
+/** licenseOk＝built.ask の時に、混ぜてよいと人が確かめた */
+export async function uploadPatch({ store, built, work, licenseOk = false, log = () => {} }) {
+	if (built.ask && !licenseOk) throw new Error("CC BY の形を ODbL の升に混ぜてよいか、確かめてから公開してください");
 	const { write, parts } = store;
 	if (!write.writable || (parts && !parts.writable)) throw new Error("置き場に書く鍵がありません");
 	const now = await write.json(`${PATCH}/index.json`);
@@ -119,6 +120,10 @@ export async function uploadPatch({ store, built, work, log = () => {} }) {
 	for (const f of built.faces) { const was = now.faces.find(x => x.face === f); if (was) link(path.join(built.dir, `prev-${f}`, was.file), path.join(backup, was.file)); }
 	log(`控え：${backup}`);
 	const again = await write.json(`${PATCH}/index.json`); if (again?.made !== built.baseMade) throw new Error("上げる直前に置き場の束が変わった。もう一度組み立ててください");
+	// 履歴：前と後のタイルを先に置く。行は、束を読み戻して確かめた後に足す
+	const hist = path.join(built.dir, "history"); fs.rmSync(hist, { recursive: true, force: true });
+	const cells = []; for (const t of built.tiles) { const cur = await store.tile(index.minOrder, t.npix), f = path.join(built.dir, `out-${t.face}`, `${t.name}.mlt`), after = fs.readFileSync(f); cells.push({ npix: t.npix, name: t.name, before: cur.bytes, after: after.length ? after : null, from: { name: cur.from, made: cur.from === PATCH ? now.made : (await store.baseIndex())?.made }, sources: t.sources, licenses: t.uses.map(({ source, license, count, verdict }) => ({ source, license, count, ...(verdict === "ask" ? { confirmed: true } : {}) })), restored: t.restored, edits: { dropped: t.dropped, added: t.added, ...(t.trees ? { trees: t.trees } : {}) } }); }
+	const plans = await keepVersions({ store, order: index.minOrder, cells, dir: hist, log });
 	if (built.lod3) await uploadLod3({ store, lod3: built.lod3, dir: built.dir, backup, log });
 	for (const f of built.faces) { log(`面 ${f} を上げる`); await write.put(`${PATCH}/face${f}.pmtiles`, path.join(pin, `face${f}.pmtiles`)); }
 	await write.put(`${PATCH}/index.json`, path.join(up, "index.json"));
@@ -133,5 +138,6 @@ export async function uploadPatch({ store, built, work, log = () => {} }) {
 		if (JSON.stringify(got) !== JSON.stringify(t.after)) throw new Error(`読み戻しが違う：タイル ${t.name}。控え：${backup}`);
 	}
 	log("置き場から読み戻して一致した");
-	return { made, backup };
+	let historyError = null; try { await recordVersions({ store, plans, made, dir: hist }); log("升の履歴に版を足した"); } catch (e) { historyError = e.message; }   // 束はもう新しい＝公開は済んだ。抜けた行は次の公開が埋める
+	return { made, backup, historyError };
 }

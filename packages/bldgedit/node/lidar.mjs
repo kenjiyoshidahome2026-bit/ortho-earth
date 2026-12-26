@@ -37,7 +37,7 @@ export async function glbToMeshes(file, frame, error = 0.3) {
 	});
 }
 
-/** buildings＝タイルの全棟（木の見分けに使う）・ids＝組む棟。source＝{ id } か { files: [道か URL], epsg, attribution } */
+/** buildings＝タイルの全棟（木の見分けに使う）・ids＝組む棟。source＝{ id } か { files: [道か URL], epsg, attribution, license } */
 export async function lidarLod2({ buildings, ids, frame, source, dir, cache, python = "python3", error = 0.3, log = () => {}, signal, jobs = Math.max(1, Math.min(6, os.availableParallelism() - 1)) }) {
 	fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
 	const want = new Set(ids), pick = buildings.filter(b => want.has(b.id)); if (!pick.length) throw new Error("建物が選ばれていない");
@@ -58,5 +58,5 @@ export async function lidarLod2({ buildings, ids, frame, source, dir, cache, pyt
 		done += part.length; log(`組んだ ${done} / ${pick.length} 棟`);
 	}));
 	for (const id of ids) if (!built[id] && !skipped[id]) skipped[id] = "点群の範囲の外";
-	return { built, skipped, points: path.join(dir, "points.bin"), attribution: meta.attribution, count: meta.count };
+	return { built, skipped, points: path.join(dir, "points.bin"), attribution: meta.attribution, license: meta.license ?? "unknown", count: meta.count };
 }

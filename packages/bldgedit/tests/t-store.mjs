@@ -36,7 +36,7 @@ try {
 	assert.equal(JSON.parse(fs.readFileSync(path.join(r.backup, "index.json"))).made, common.made); assert.ok(fs.existsSync(path.join(r.backup, `face${F}.pmtiles`)));
 
 	const t1 = await store.tile(O, A); assert.equal(t1.from, "buildings-patch"); const m = readBuildings(decodeMLT(new Uint8Array(t1.bytes)), O, A);
-	assert.deepEqual(m.buildings.map(b => b.info.lod), [1, 2, 1], "残した箱・切妻・新しい箱"); assert.deepEqual(m.buildings.map(b => b.mesh.ground), [3, 3, 4]); assert.ok(Math.abs(m.buildings[1].info.height - 9) < 0.02); assert.deepEqual(m.other, { bridges3d: 1 });
+	assert.deepEqual(m.buildings.map(b => b.info.lod), [1, 2, 1], "残した箱・切妻・新しい箱"); assert.deepEqual(m.buildings.map(b => b.mesh.ground), [3, 3, 4]); assert.ok(Math.abs(m.buildings[1].info.height - 9) < 0.02); assert.deepEqual(m.structures.map(s => s.id), ["bridges3d|0"]); assert.deepEqual(m.other, {});
 	assert.equal(Buffer.compare(Buffer.from((await store.tile(O, C)).bytes), c0), 0, "触っていないタイルはバイト列のまま");
 	await assert.rejects(uploadPatch({ store, built, work }), /変わった/, "同じ組み立てを 2 度は上げない");
 	{

@@ -12,8 +12,10 @@
 	"dependencies": {
 		"@ortho-earth/bldgedit": "*",
 		"@ortho-earth/core": "*",
+		"@ortho-earth/equal": "*",
+		"@ortho-earth/globe": "*",
+		"@ortho-earth/hpxmap": "*",
 		"@ortho-earth/tile-formats": "*",
-		"maplibre-gl": "^6.19.0",
 		"three": "^0.187.0"
 	},
 	"devDependencies": {
