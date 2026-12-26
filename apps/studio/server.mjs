@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), { ROOT } = await import("@ortho-earth/bldgedit/node/setup");
 const { openDir, openStore, r2Put } = await import("@ortho-earth/bldgedit/node/store"), { buildPatch, uploadPatch, sha256 } = await import("@ortho-earth/bldgedit/node/publish"), { lidarLod2, listSources } = await import("@ortho-earth/bldgedit/node/lidar"), { surfelSets, openSurfels, readCellSurfels, surfelView, surfelLod2 } = await import("@ortho-earth/bldgedit/node/surfels"), { tileFrame } = await import("@ortho-earth/bldgedit");
-const { readLod3, sha16, MAX_GLB } = await import("@ortho-earth/bldgedit/node/lod3"), { checkEdits, hasEdits, editCount, editedShapes, diffCell, diffTrees, nearGround, treeMesh, readGlb, LOD3 } = await import("@ortho-earth/bldgedit"), { readHistory, readVersion } = await import("@ortho-earth/bldgedit/node/history"), { openCell, exportMlt, exportTileset } = await import("@ortho-earth/bldgedit/node/export"), { modelOf } = await import("@ortho-earth/bldgedit/node/cell");
+const { readLod3, sha16, MAX_GLB } = await import("@ortho-earth/bldgedit/node/lod3"), { checkEdits, hasEdits, editCount, readGlb, LOD3 } = await import("@ortho-earth/bldgedit"), { compareCell } = await import("@ortho-earth/bldgedit/cellops"), { readHistory, readVersion } = await import("@ortho-earth/bldgedit/node/history"), { openCell, exportMlt, exportTileset } = await import("@ortho-earth/bldgedit/node/export"), { modelOf } = await import("@ortho-earth/bldgedit/node/cell");
 
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const API = "https://api.ortho-earth.com", V3 = "GIS/hpx/jtrial/world", V3_PARTS = "GIS/hpx/jtrial-parts";
@@ -77,7 +77,7 @@ const routes = {
 	/** 版 v と、いまの画面（編集を当てた後）を比べる */
 	"POST /api/diff": async (_q, body) => startJob("diff", async log => {
 		const n = num(body.npix), order = await orderNow(), old = modelOf((await readVersion(store, order, n, num(body.v))).bytes, order, n), now = await openCell(store, order, n, editsOf(n)); log("棟ごとの重なりを比べています");
-		const diff = diffCell(editedShapes(old, null), now.shapes), structures = diffCell(old.structures, now.structures), gone = d => new Set([...[d.changed, d.split, d.merged, d.regrouped].flat().flatMap(g => g.before), ...d.removed]), pick = (list, ids) => list.filter(b => ids.has(b.id)).map(b => b.mesh); const trees = diffTrees(old.trees, now.trees), lost = new Set([...trees.changed.map(c => c.before), ...trees.removed]), near = nearGround(old.buildings); return { diff, structures, trees, old: [...pick(old.buildings, gone(diff)), ...pick(old.structures, gone(structures)), ...old.trees.filter(t => lost.has(t.id)).map(t => treeMesh(t, t.ground === null ? near(t) : 0))] };
+		return compareCell(old, now);
 	}),
 	/** 升を書き出す（編集を当てた後の形）。出来た物は作業場所の export/ にも残す */
 	"POST /api/export": async (_q, body) => startJob("export", async (log, j) => {
@@ -137,8 +137,9 @@ async function api(req, res, url) {
 	} catch (e) { res.writeHead(e.status ?? 500, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(JSON.stringify({ error: e.message })); }
 }
 
+const { relay, RELAY_AT } = await import("@ortho-earth/bldgedit/node/relay");
 const { createServer } = await import("vite"), server = http.createServer();
 const vite = await createServer({ configFile: path.join(HERE, "vite.config.js"), server: { middlewareMode: true, ws: { server } }, appType: "spa" });
-server.on("request", (req, res) => { const url = new URL(req.url, "http://localhost"); if (url.pathname.startsWith("/api/")) api(req, res, url); else vite.middlewares(req, res); });
+server.on("request", (req, res) => { const url = new URL(req.url, "http://localhost"); if (url.pathname.startsWith("/api/")) api(req, res, url); else if (url.pathname.startsWith(RELAY_AT)) relay(req, res, url); else vite.middlewares(req, res); });
 server.listen(PORT, "127.0.0.1", () => console.log(`OrthoEarth Studio：http://127.0.0.1:${PORT}/\n  読む：${store.read.dir}\n  書く：${store.write.dir}（${canUpload ? "上げられる" : "鍵が無い＝上げられない"}）\n  作業：${WORK}\n  Python：${PYTHON}`));
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { busy?.abort.abort(); vite.close().finally(() => process.exit(0)); });

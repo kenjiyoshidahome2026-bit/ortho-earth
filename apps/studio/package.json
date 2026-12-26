@@ -2,12 +2,14 @@
 	"name": "studio",
 	"version": "0.0.1",
 	"private": true,
-	"description": "Local tool: pick an EqualTiles Norder 12 tile on a map, see its buildings in 3D by level of detail, raise them to LoD2 from point clouds or by hand, and write the tile back to the buildings patch bundle.",
+	"description": "OrthoEarth Studio (local tool, and a read-and-edit web version served unlisted at /studio/): pick an EqualTiles Norder 12 tile on a map, see its buildings in 3D by level of detail, raise them to LoD2 from point clouds or by hand, and write the tile back to the buildings patch bundle.",
 	"license": "GPL-3.0-or-later",
 	"type": "module",
 	"scripts": {
 		"start": "node server.mjs",
-		"build": "vite build"
+		"build": "vite build",
+		"preview": "vite preview",
+		"deploy": "vite build && find dist/site -name .DS_Store -delete && wrangler deploy"
 	},
 	"dependencies": {
 		"@ortho-earth/bldgedit": "*",
