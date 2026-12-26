@@ -11,4 +11,5 @@ const s = settle(box, at); near(s.mesh.ground, 29.5, 0.02, "海抜"); near(s.shi
 const up = { ...box, p: box.p.map((v, i) => i % 3 === 2 ? v + 2 : v) }; near(settle(up, at).mesh.ground, 27.5, 0.02, "形の一番低い所が地面に着く");
 assert.equal(await tileGround(f, async () => NaN, 4), null, "標高が無い");
 const half = await tileGround(f, async (lon, lat) => f.fromLonLat(lon, lat)[0] < 0 ? 5 : NaN, 16); near(half(-300, 0), 5, 1e-9, "在る所だけでつなぐ"); assert.ok(Number.isNaN(half(500, 0))); assert.equal(settle(buildBox([[[[500, 0], [510, 0], [510, 9]]]], 3, 1), half), null);
+const [ox, oy] = f.toLocal(1.05, 0.5), wide = await tileGround(f, slope, 32, 4); near(wide(ox, oy), 30 + 0.1 * ox - 0.05 * oy, 0.05, "升の外側"); near(wide(0, 0), 30, 0.02); assert.ok(Math.abs(at(ox, oy) - wide(ox, oy)) > 1, "pad が無ければ縁の値");
 console.log("✓ t-ground PASS");
