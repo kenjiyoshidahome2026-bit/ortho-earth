@@ -423,6 +423,7 @@ async function main() {
 		const r = await power3d({ opl: path.resolve(POWER_OPL), gsiLines: lines, height: GROUND_DEM ? (lon, lat) => groundDem().height(lon, lat, GROUND_ORDER) : null, groundStep: 1, box: BOX });   // 鉄塔の足元は 1 m 刻み（2026-12-25 Kenji「刻みを粗く」・線の高さの --ground-step とは別）
 		mixedIn = path.join(TMP, "power3d.geojsonseq");
 		fs.writeFileSync(mixedIn, keep.concat(r.features.map(f => JSON.stringify(f))).join("\n") + "\n");
+		fs.writeFileSync(`${path.resolve(OUT)}-added.geojsonseq`, r.added.map(f => JSON.stringify(f) + "\n").join(""));   // 足した鉄塔（束の外・確かめ用）
 		console.log(`  鉄塔と径間の 3D：${JSON.stringify(r.stats)}・${((Date.now() - t1) / 1000).toFixed(0)} 秒`);
 		if (!GROUND_DEM) console.log("  ⚠ --ground-dem が無い＝鉄塔の地面（gnd）を焼かない（描く側が標高の束から引く）");
 	}

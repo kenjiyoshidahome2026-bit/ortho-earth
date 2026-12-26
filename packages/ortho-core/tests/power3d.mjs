@@ -34,20 +34,24 @@ ok("折れ点の拾い：3 m のふらつきは残さない・50 m の角は残�
 	ok("つながりが切れない＝径間の端はどれも鉄塔", r.spans.every(s => s.geometry.coordinates.every(c => r.towers.some(t => t.geometry.coordinates.join() === c.join()))));
 	const d = await run(osm, w, [[[0, 80], [300, 80]]]);
 	ok("同じ向きの径間が 80 m 横にある線は足さない（二重にしない）", d.stats.gsiWays === 0 && d.towers.length === 2 && d.spans.length === 1);
+	const g = await run([[1, 0, 0, T], [2, 2000, 0, T]], [[1, [1, 2]]], [[[0, 5], [700, 300], [1400, 300], [2000, 5]]], () => 100);
+	ok("OSM の鉄塔が 2 km 離れ、地理院の線が曲がって結ぶ所：曲がる方だけで張る（直線でもう 1 本張らない）", g.stats.gsiWays === 1 && g.spans.every(s => s.geometry.coordinates.some(c => c[1] > LAT + 100 / KY)) && g.spans.length === g.towers.length - 1, JSON.stringify([g.towers.length, g.spans.length]));
 	const l = await run(osm, w, [[[5000, 5000], [8000, 5000]]]);
 	ok("3 km まっすぐな線：径間の上限を超えるので張らず、数を返す", l.spans.length === 1 && l.stats.gsiTooLong === 1);
 }
-{   // 電線は地面に潜らない
-	const n2 = L => [[1, 0, 0, T], [2, L, 0, T]], w = [[1, [1, 2]]], x = lon => (lon - LON) * KX;
-	const flat = await run(n2(300), w, [], () => 100), far = await run(n2(1100), w, [], () => 100);
-	ok("平地の 300 m はそのまま・1,100 m はたるみを減らす", flat.spans[0].properties.s === undefined && far.spans[0].properties.s < 35 && far.stats.lifted === 0, String(far.spans[0].properties.s));
-	const low = r => { const s = r.spans[0], h = r.towers[0].properties.h; return s.properties.s / 1000 * 1100 <= h * 0.59 - CLEAR_M + 1e-6; };
-	ok("減らした後の一番下の電線は地面から 8 m 以上", low(far));
-	const hill = await run(n2(600), w, [], lon => 100 + 30 * Math.max(0, 1 - Math.abs(x(lon) - 300) / 200));
-	ok("途中が 30 m 高い尾根：両端の鉄塔を高くして越える", hill.stats.lifted === 2 && hill.stats.stillLow === 0 && hill.towers.every(t => t.properties.h > 45), String(hill.towers[0].properties.h));
-	const tall = await run([[1, 0, 0, T + ",height=30"], [2, 600, 0, T + ",height=30"]], w, [], lon => 100 + 30 * Math.max(0, 1 - Math.abs(x(lon) - 300) / 200));
-	ok("OSM の高さがある鉄塔は変えず、足りない径間を数える", tall.towers.every(t => t.properties.h === 30) && tall.stats.stillLow === 1);
-	ok("谷を渡る径間はたるみを減らさない", clearSpan(130, 130, 800, [60, 20, 60]).lack === 0 && clearSpan(130, 130, 800, [60, 20, 60]).sag === 0.035);
+{   // 電線が地面より低くなる＝鉄塔が抜けている（Kenji 2026-12-26）
+	const n2 = (L, t = "") => [[1, 0, 0, T + t], [2, L, 0, T + t]], w = [[1, [1, 2]]], x = lon => (lon - LON) * KX, hill = (h, r) => lon => 100 + h * Math.max(0, 1 - Math.abs(x(lon) - 300) / r);
+	const flat = await run(n2(300), w, [], () => 100), far = await run(n2(1100), w, [], () => 100), over = await run(n2(3000), w, [], () => 100);
+	ok("平地の 300 m はそのまま", flat.stats.missing === 0 && flat.spans.length === 1 && flat.spans[0].properties.s === undefined);
+	ok("平地の 1,100 m は途中に 1 基足す・3 km も足して全部つながる", far.stats.missing === 1 && far.spans.length === 2 && over.spans.length === over.towers.length - 1 && over.stats.tooLong === 0, `${far.stats.missing}・${over.stats.missing}`);
+	const r = await run(n2(600), w, [], hill(40, 200)), m = r.towers.find(t => !/^(0|600)$/.test(String(Math.round(x(t.geometry.coordinates[0])))));
+	ok("尾根：足す鉄塔は尾根の上", r.stats.missing === 1 && Math.abs(x(m.geometry.coordinates[0]) - 300) <= 30 && r.stats.stillLow === 0);
+	ok("海の上には足さない", (await run(n2(1100), w, [], () => 0)).stats.missing === 0);
+	ok("谷を渡る径間には足さず、たるみも減らさない", (await run(n2(1000), w, [], lon => x(lon) > 100 && x(lon) < 900 ? 20 : 100)).stats.missing === 0 && clearSpan(130, 130, 800, [60, 20, 60]).lack === 0 && clearSpan(130, 130, 800, [60, 20, 60]).sag === 0.035);
+	const near = await run(n2(550), w, [], () => 100);
+	ok("地面すれすれ（足すほどではない）はたるみを減らして 8 m 離す", near.stats.missing === 0 && near.spans[0].properties.s < 35 && near.spans[0].properties.s / 1000 * 550 <= 45 * 0.59 - CLEAR_M + 1e-6, String(near.spans[0].properties.s));
+	const sh = await run([[1, 0, 0, T], [2, 150, 0, T]], w, [], lon => Math.abs(x(lon) - 75) < 40 ? 135 : 100);
+	ok("短くて足せない径間は両端を高くする・OSM の高さがある鉄塔は変えない", sh.stats.missing === 0 && sh.stats.lifted === 2 && (await run([[1, 0, 0, T + ",height=30"], [2, 150, 0, T + ",height=30"]], w, [], lon => Math.abs(x(lon) - 75) < 40 ? 135 : 100)).towers.every(t => t.properties.h === 30));
 }
 fs.rmSync(dir, { recursive: true, force: true });
 process.exit(fail ? 1 : 0);
