@@ -14,6 +14,7 @@
 		"test": "node tests/t-sources.mjs && node tests/t-style.mjs && node tests/t-areas.mjs && node tests/t-places.mjs"
 	},
 	"dependencies": {
+		"@ortho-earth/bldgedit": "*",
 		"@ortho-earth/core": "*",
 		"@ortho-earth/globe": "*",
 		"@ortho-earth/equal": "*"

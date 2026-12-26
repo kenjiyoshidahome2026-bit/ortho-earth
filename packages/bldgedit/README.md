@@ -26,7 +26,7 @@ const mesh = placeAtAnchor(parts[0].mesh, frame, anchor, ground);
 
 ## LoD3 の置き場
 
-`<束の根>/buildings-lod3/index.json` に、1 棟ごとの GLB の場所、経緯度、足元の海抜、範囲（`bbox`）、外形（`footprint`）を並べます。GLB は `asset.extras.orthoEarth` に自分の場所を持つので、エンジンの `map.gadget.model` でそのまま置けます。地図の側は、`footprint` の中に中心があるタイルの立体を隠して入れ替えます。
+`<束の根>/buildings-lod3/index.json` に、1 棟ごとの GLB の場所、経緯度、足元の海抜、範囲（`bbox`）、外形（`footprint`）を並べます。GLB は `asset.extras.orthoEarth` に自分の場所を持つので、エンジンの `map.gadget.model` でそのまま置けます。地図の側は `@ortho-earth/bldgedit/lod3map` の `mountLod3` が、寄った時に近くの GLB を置き、`footprint` の中のタイルの立体を `map.gadget.hideBuildings` で隠します。GLB が読めない時は、タイルの形がそのまま見えます。
 
 点群の出どころを足す時は `pointcloud/crop.py` の `SOURCES` に 1 つ加えます。
 

@@ -9,6 +9,7 @@
 
 | 条件 | 着地 | 意図 |
 |---|---|---|
+| `createGlobe({ webgpuOnly: true })`（v3 のアプリ・2026-12-27） | WebGPU だけ | 下の行（`?gl2=1`・印・封）を全部見ない。`navigator.gpu` なし・adapter なし・present 失敗は WebGL2 へ落ちずに案内を出して止まる |
 | `?gl2=1`（`forceGl2`） | WebGL2 強制 | 手動逃げ道。虚時間ハーネス（verify:ui）もこれ固定＝WebGPU の実時間 async init と `--virtual-time-budget` は両立しない |
 | `?gpu=1` | WebGPU 強制 | **Android ゲートも nogpu 印も突破**＝診断・将来の再評価の入口 |
 | `navigator.gpu` なし | WebGL2 直結 | iOS≤18（XS級）・旧ブラウザ。dynamic import もリレー迂回も発生しない＝従来と完全同一経路 |

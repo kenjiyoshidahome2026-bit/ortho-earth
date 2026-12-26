@@ -108,6 +108,7 @@ import type { ExtrudeSrc, ModelExtrudeOptions, ModelGadget } from "./gadgets/mod
 import type { TileTex, createTiles3D } from "./gadgets/tiles3d.ts";
 import type { createVTDraw } from "./gadgets/vtdraw.ts";
 import type { createVTExtrude } from "./gadgets/vtextrude.ts";
+import type { HidePolygons } from "./hidemask.ts";
 import type { DemTiles } from "./demtiles.ts";
 import type { GintLayerH } from "./gint/layers.ts";
 import type { WorldContent } from "./gint/worldcontent.ts";
@@ -644,6 +645,8 @@ const fatalOverlay = (title: string, detail: string, reload?: boolean) => showFa
 // webgl2=null 単独は非対応と断定できない：GPUプロセスのクラッシュ直後（OOM→contextlost の自動リロード直後）は
 // 対応ブラウザでも一時的に null を返す＝以前はここで「ブラウザ非対応」と誤診して行き止まりになっていた（M1実機で発生）。
 // → 復帰を10秒リトライ（クラッシュ直後は1〜数秒で戻る）。復帰すればそのまま起動続行、ダメなら環境向け案内＋再読み込み。
+// opts.webgpuOnly（2026-12-27 Kenji「GL2へのフォールバックはいらない」）＝このアプリは WebGPU だけで描く：WebGL2 では起動せず、?gl2=1・失敗の印・WebKit の封も見ない。使えない時は案内を出して止まる
+const GPU_ONLY = !!opts.webgpuOnly;
 let gpuRenderer = "";   // GPU 素性の文字列（下の MID_TIER 判定用）。probe の使い捨てコンテキストから同乗で頂く
 {
 	const probeGL = () => { const r = probeWebGL2(); if (r.renderer != null) gpuRenderer = r.renderer; return r.ok; };   // 判定用の 1 枚に相乗りして GPU 素性も頂く（boot/tier.js）
@@ -653,7 +656,14 @@ let gpuRenderer = "";   // GPU 素性の文字列（下の MID_TIER 判定用）
 		console.warn("[boot] unsupported: offscreencanvas = quiet exit (guidance overlay shown)");
 		LIVE_CONTAINERS.delete(mapEl); releaseUrl(); ac.abort(); return deadMap() as GlobeMap;   // 起動しなかった＝容れ物は空き（同じ容れ物で起動し直せる）
 	}
-	if (!probeGL()) {
+	const gl = probeGL();   // webgpuOnly でも素性の文字列は頂く
+	if (GPU_ONLY) {
+		if (!("gpu" in navigator)) {
+			fatalOverlay(t("This map cannot be displayed in your browser"), t("This 3D globe is drawn with WebGPU and OffscreenCanvas. Please try the latest Chrome / Edge / Firefox, or Safari 26 or later."));
+			console.warn("[boot] webgpuOnly: no navigator.gpu = quiet exit (guidance overlay shown)");
+			LIVE_CONTAINERS.delete(mapEl); releaseUrl(); ac.abort(); return deadMap() as GlobeMap;
+		}
+	} else if (!gl) {
 		const waiting = fatalOverlay(t("Waiting for the GPU to respond…"),
 			t("This can appear right after the graphics process restarts. It should start automatically in a few seconds."));
 		let ok = false;
@@ -948,7 +958,7 @@ if (nogpuMark && nogpuN < 2) sessionStorage.removeItem("oj.nogpu");   // 一発�
 const noteGpuFallback = (why: string) => { try { localStorage.setItem("oj.gpuLastFallback", JSON.stringify({ why, at: new Date().toISOString(), page: location.pathname })); } catch {} };
 const markNoGpu = (why: string) => { sessionStorage.setItem("oj.nogpu", why); sessionStorage.setItem("oj.nogpuN", String(nogpuN + 1)); noteGpuFallback(why); };
 let gpuInitFail = "";   // worker 内の WebGPU 初期化失敗（adapter 無し等）→ その起動は WebGL2。チップを出す（旧は黙って GL2）
-const gpuBackend: GlobeScope["gpuBackend"] = !forceGl2 && "gpu" in navigator && (/[?&]gpu=1/.test(location.search) || (!sealGpuForOverlay && !nogpuMark && nogpuN < 2));
+const gpuBackend: GlobeScope["gpuBackend"] = GPU_ONLY || !forceGl2 && "gpu" in navigator && (/[?&]gpu=1/.test(location.search) || (!sealGpuForOverlay && !nogpuMark && nogpuN < 2));
 // 遅い Android（LOW_MEM）× WebGPU × EqualTiles＝md を点け・gndhold 500 を既定に（2026-12-23・boot/tier.ts androidLowGpu に根拠）。?nomd=1・?gndhold= が勝つ
 const ANDROID_LOW_GPU = androidLowGpu({ ua: navigator.userAgent, lowMem: LOW_MEM, gpu: !!gpuBackend, equalTiles: !!EQT });
 const noMultiDraw = /[?&]nomd=1/.test(location.search) || (LOW_MEM && !/[?&]md=1/.test(location.search) && !ANDROID_LOW_GPU);
@@ -1152,7 +1162,7 @@ const TILT_ALL = /[?&]tilt=1(&|$)/.test(location.search);
 	tiltLod.a = all.includes("a") || q("tlA") === "1"; tiltLod.b = q("tlB") != null ? +q("tlB")! : all.includes("b") ? 2 : 0; tiltLod.b0 = q("tlB0") != null ? +q("tlB0")! : 1;
 	tiltLod.c = all.includes("c") || q("tlC") === "1"; tiltLod.cK = q("tlCK") != null ? +q("tlCK")! : 8; tiltLod.cPitch = q("tlCP") != null ? +q("tlCP")! : 60; tiltLod.zMax = q("tlZmax") != null ? +q("tlZmax")! : 15; tiltLod.gUp = q("gup") != null ? +q("gup")! : 0; }
 // 地形はタイルごと（groundTiles: true・2026-12-17 Kenji が「根本：地形をタイルごとに」を選んだ。旧＝?ground=tiles の時だけ＝富士山の山頂が z11.5 で跳んでいた：10° の窓 3,430 m と混成の窓 3,650 m）
-renderWorker.postMessage({ type: "init", ...(/[?&]demconc=(\d+)/.test(location.search) ? { demConc: +/[?&]demconc=(\d+)/.exec(location.search)![1] } : {}), selCss: selCss.on, tiltLod: { ...tiltLod }, lineFlatPx, ctrlPort: ctrlChan.port2, canvas: offscreen, labelCanvas: labelOffscreen, ...(labelGpuOffscreen ? { labelGpuCanvas: labelGpuOffscreen } : {}), elevBase: 1 / EARTH_M, terrainExag: 1, earthM: EARTH_M, apiUrl: "https://api.ortho-earth.com", scenePort: sceneChan.port2, noMultiDraw, lazyPipes: LAZY_PIPES, warmPipes: WARM_PIPES, warmPar: WARM_PAR, gintWarm: GINT_WARM, terrCoarse: TERR_COARSE, terrCoarseAlways: TERR_COARSE_ALWAYS, flatVec: FLAT_VEC, lineElev: LINE_ELEV, lineElevMove: LINE_ELEV_MOVE, gndHold: GND_HOLD, gndMipSep: GND_MIP_SEP, meshDrain: MESH_DRAIN, perf: perfLog, resFix: Number((/[?&]res=([\d.]+)/.exec(location.search) || [])[1]) || 0, glyphMs: Number((/[?&]glyphms=([\d.]+)/.exec(location.search) || [])[1]) || 0, glyphDb: /[?&]glyphdb=1/.test(location.search), mem: hudOn, lowMem: LOW_MEM, rangeCache: !/[?&]tilecache=0/.test(location.search), gintTier: qNum(/[?&]ginttier=(\d+)/, 0), gintDbg: /[?&]gintdbg=(\w+)/.exec(location.search)?.[1], lineDbg: /[?&]linedbg=([\w,.]+)/.exec(location.search)?.[1], gintLodMove: qNum(/[?&]gintlodmove=(\d+)/, 0), gintBack: !/[?&]gintback=0/.test(location.search), drawStat: /[?&]drawstat=1/.test(location.search), meshChunk: /[?&]meshchunk=1/.test(location.search), meshLod: qNum(/[?&]meshlod=([\d.]+)/, LOW_MEM ? 2 : 0), meshLodZ: qNum(/[?&]meshlodz=([\d.]+)/, 0), meshLodZ0: qNum(/[?&]paz=([\d.]+)/, 15), meshRange: qNum(/[?&]meshrange=([\d.]+)/, LOW_MEM ? 2 : 0), meshShed: qNum(/[?&]meshshed=(\d)/, 1), meshShedMax: qNum(/[?&]meshshedmax=(\d+)/, 0), meshShedMs: qNum(/[?&]meshshedms=(\d+)/, 0), meshCull: qNum(/[?&]meshcull=(\d)/, 0), meshSort: qNum(/[?&]meshsort=(\d)/, 0), moveRes: qNum(/[?&]moveres=([\d.]+)/, dpr > 1.5 ? 1.5 / dpr : 0),   /* 動いている間は実効 dpr 1.5（既定・dpr ≤ 1.5 の画面は触らない）。2026-12-07 物差し（M1・dpr2・3 回の中央値）：東京 50ms 超のコマ 76→7・GPU 22.7→16.2 ms。?moveres=0＝しない */ resMin: qNum(/[?&]resmin=([\d.]+)/, 0), meshLiteMove: qNum(/[?&]meshlitemove=([\d.]+)/, 4), meshLiteFs: qNum(/[?&]meshlitefs=(\d)/, 1), meshFast: !/[?&]meshfast=0/.test(location.search), meshFastCull: qNum(/[?&]meshfastcull=(\d)/, 1), elevCheap: /[?&]elevcheap=1/.test(location.search) || (LOW_MEM && !/[?&]elevcheap=0/.test(location.search)), bakeLift: /[?&]bakelift=1/.test(location.search), nearClip: Number((/[?&]nearclip=([\d.]+)/.exec(location.search) || [])[1]) || 0, clipK: clipKQ ? +clipKQ[1] : 20, clipKGl: clipKQ ? +clipKQ[1] : 20, noMixed: noMixedR01, noFarTerr, noNearTerr, hpxTerr, hpxFloor, hpxHypso: HPX_HYPSO, groundTiles: true, groundCol: !/[?&]groundcol=0/.test(location.search), groundAtlas: /[?&]groundatlas=1/.test(location.search), groundErr: Number((/[?&]grounderr=([\d.]+)/.exec(location.search) || [])[1]) || 0, groundWorkers: /[?&]groundworker=(\d)/.test(location.search) ? Number(/[?&]groundworker=(\d)/.exec(location.search)![1]) : -1, demWorker: !/[?&]demworker=0/.test(location.search), groundMinZ: /[?&]groundminz=([\d.]+)/.test(location.search) ? Number(/[?&]groundminz=([\d.]+)/.exec(location.search)![1]) : -1, groundBack: !/[?&]groundback=0/.test(location.search), r01Zoom: R01_ZOOM, dtm: REGION_DTM, dem: DEM0, noBld: /[?&]nobld=1/.test(location.search), gpu: gpuBackend, gpuKnown, power: POWER_PREF, noTQ: /[?&]notq=1/.test(location.search), noFragDepth: /[?&]fd=0/.test(location.search), depthRZ: !/[?&]depth=log/.test(location.search), noGint: /[?&]nogint=1/.test(location.search), noGintSB: /[?&]gintsb=0/.test(location.search), noFade: /[?&]nofade=1/.test(location.search) || !!ML_COVER, noLx: /[?&]nolx=1/.test(location.search), noPt: /[?&]pt=0/.test(location.search), msaa1: MSAA_OFF, msaa4: MSAA_PIN, fx: RENDER_FX, drawHud: drawHud, stay: /[?&]stay=1/.test(location.search), noTerr, terrLazy, gmax: GMAX, gndFast: GNDFAST, quad4: QUAD4, cpuElev: CPUELEV, gpuLog: /[?&]gpulog=1/.test(location.search), gintBoth: /[?&]gintboth=1/.test(location.search), terrLod: TERRLOD, shedFoot: SHEDFOOT, terrSync: TERRSYNC, fontWarm: FONTWARM, ell: ELL_ON }, [ctrlChan.port2, offscreen, labelOffscreen, sceneChan.port2, ...(labelGpuOffscreen ? [labelGpuOffscreen] : [])]);
+renderWorker.postMessage({ type: "init", gpuOnly: GPU_ONLY, ...(/[?&]demconc=(\d+)/.test(location.search) ? { demConc: +/[?&]demconc=(\d+)/.exec(location.search)![1] } : {}), selCss: selCss.on, tiltLod: { ...tiltLod }, lineFlatPx, ctrlPort: ctrlChan.port2, canvas: offscreen, labelCanvas: labelOffscreen, ...(labelGpuOffscreen ? { labelGpuCanvas: labelGpuOffscreen } : {}), elevBase: 1 / EARTH_M, terrainExag: 1, earthM: EARTH_M, apiUrl: "https://api.ortho-earth.com", scenePort: sceneChan.port2, noMultiDraw, lazyPipes: LAZY_PIPES, warmPipes: WARM_PIPES, warmPar: WARM_PAR, gintWarm: GINT_WARM, terrCoarse: TERR_COARSE, terrCoarseAlways: TERR_COARSE_ALWAYS, flatVec: FLAT_VEC, lineElev: LINE_ELEV, lineElevMove: LINE_ELEV_MOVE, gndHold: GND_HOLD, gndMipSep: GND_MIP_SEP, meshDrain: MESH_DRAIN, perf: perfLog, resFix: Number((/[?&]res=([\d.]+)/.exec(location.search) || [])[1]) || 0, glyphMs: Number((/[?&]glyphms=([\d.]+)/.exec(location.search) || [])[1]) || 0, glyphDb: /[?&]glyphdb=1/.test(location.search), mem: hudOn, lowMem: LOW_MEM, rangeCache: !/[?&]tilecache=0/.test(location.search), gintTier: qNum(/[?&]ginttier=(\d+)/, 0), gintDbg: /[?&]gintdbg=(\w+)/.exec(location.search)?.[1], lineDbg: /[?&]linedbg=([\w,.]+)/.exec(location.search)?.[1], gintLodMove: qNum(/[?&]gintlodmove=(\d+)/, 0), gintBack: !/[?&]gintback=0/.test(location.search), drawStat: /[?&]drawstat=1/.test(location.search), meshChunk: /[?&]meshchunk=1/.test(location.search), meshLod: qNum(/[?&]meshlod=([\d.]+)/, LOW_MEM ? 2 : 0), meshLodZ: qNum(/[?&]meshlodz=([\d.]+)/, 0), meshLodZ0: qNum(/[?&]paz=([\d.]+)/, 15), meshRange: qNum(/[?&]meshrange=([\d.]+)/, LOW_MEM ? 2 : 0), meshShed: qNum(/[?&]meshshed=(\d)/, 1), meshShedMax: qNum(/[?&]meshshedmax=(\d+)/, 0), meshShedMs: qNum(/[?&]meshshedms=(\d+)/, 0), meshCull: qNum(/[?&]meshcull=(\d)/, 0), meshSort: qNum(/[?&]meshsort=(\d)/, 0), moveRes: qNum(/[?&]moveres=([\d.]+)/, dpr > 1.5 ? 1.5 / dpr : 0),   /* 動いている間は実効 dpr 1.5（既定・dpr ≤ 1.5 の画面は触らない）。2026-12-07 物差し（M1・dpr2・3 回の中央値）：東京 50ms 超のコマ 76→7・GPU 22.7→16.2 ms。?moveres=0＝しない */ resMin: qNum(/[?&]resmin=([\d.]+)/, 0), meshLiteMove: qNum(/[?&]meshlitemove=([\d.]+)/, 4), meshLiteFs: qNum(/[?&]meshlitefs=(\d)/, 1), meshFast: !/[?&]meshfast=0/.test(location.search), meshFastCull: qNum(/[?&]meshfastcull=(\d)/, 1), elevCheap: /[?&]elevcheap=1/.test(location.search) || (LOW_MEM && !/[?&]elevcheap=0/.test(location.search)), bakeLift: /[?&]bakelift=1/.test(location.search), nearClip: Number((/[?&]nearclip=([\d.]+)/.exec(location.search) || [])[1]) || 0, clipK: clipKQ ? +clipKQ[1] : 20, clipKGl: clipKQ ? +clipKQ[1] : 20, noMixed: noMixedR01, noFarTerr, noNearTerr, hpxTerr, hpxFloor, hpxHypso: HPX_HYPSO, groundTiles: true, groundCol: !/[?&]groundcol=0/.test(location.search), groundAtlas: /[?&]groundatlas=1/.test(location.search), groundErr: Number((/[?&]grounderr=([\d.]+)/.exec(location.search) || [])[1]) || 0, groundWorkers: /[?&]groundworker=(\d)/.test(location.search) ? Number(/[?&]groundworker=(\d)/.exec(location.search)![1]) : -1, demWorker: !/[?&]demworker=0/.test(location.search), groundMinZ: /[?&]groundminz=([\d.]+)/.test(location.search) ? Number(/[?&]groundminz=([\d.]+)/.exec(location.search)![1]) : -1, groundBack: !/[?&]groundback=0/.test(location.search), r01Zoom: R01_ZOOM, dtm: REGION_DTM, dem: DEM0, noBld: /[?&]nobld=1/.test(location.search), gpu: gpuBackend, gpuKnown, power: POWER_PREF, noTQ: /[?&]notq=1/.test(location.search), noFragDepth: /[?&]fd=0/.test(location.search), depthRZ: !/[?&]depth=log/.test(location.search), noGint: /[?&]nogint=1/.test(location.search), noGintSB: /[?&]gintsb=0/.test(location.search), noFade: /[?&]nofade=1/.test(location.search) || !!ML_COVER, noLx: /[?&]nolx=1/.test(location.search), noPt: /[?&]pt=0/.test(location.search), msaa1: MSAA_OFF, msaa4: MSAA_PIN, fx: RENDER_FX, drawHud: drawHud, stay: /[?&]stay=1/.test(location.search), noTerr, terrLazy, gmax: GMAX, gndFast: GNDFAST, quad4: QUAD4, cpuElev: CPUELEV, gpuLog: /[?&]gpulog=1/.test(location.search), gintBoth: /[?&]gintboth=1/.test(location.search), terrLod: TERRLOD, shedFoot: SHEDFOOT, terrSync: TERRSYNC, fontWarm: FONTWARM, ell: ELL_ON }, [ctrlChan.port2, offscreen, labelOffscreen, sceneChan.port2, ...(labelGpuOffscreen ? [labelGpuOffscreen] : [])]);
 fontsReadySend = () => wPost({ type: "fontsReady" });   // 書体の温めが済んだ合図（init の後＝ctrlPort が生きている）
 if (fontsReadyDue) fontsReadySend();
 BOOT.init = performance.now();
@@ -1200,6 +1210,7 @@ if (gpuBackend) {
 		if (seen < 20000) return;
 		clearInterval(gpuWatchT!); gpuWatchT = null;
 		if (!/[?&]stay=1/.test(location.search)) {
+			if (GPU_ONLY) { console.error("[boot] webgpuOnly: no frame1 in 20s"); return; }   // 10 秒の案内（読み直しのボタン）がもう出ている
 			if (gpuKnown) { forgetGpuOk("no frame1 in 20s"); noteGpuFallback("frame1-20s (known WebGPU device: not restarted)"); return; }
 			console.error("[boot] gpu=1: no frame1 in 20s (visible time) -> restarting as WebGL2");
 			markNoGpu("frame1-20s");
@@ -1356,7 +1367,8 @@ renderWorker.onmessage = e => {
 				const bail = (why: string) => {
 					if (++tries < 2) { console.warn(`[boot] WebGPU present check missed once (${why}) = rechecking in 1s`); setTimeout(() => requestAnimationFrame(verifyPresent), 1000); return; }
 					if (stay) { console.error(`[boot] WebGPU present verification failed (${why}). stay=1 = fallback suppressed; inspect the diag lines`); diagHud && diagHud("present", `failed ✗ (${why})`); return; }
-					console.error(`[boot] WebGPU present verification failed (${why}) -> restarting as WebGL2 in 3s (waiting for GPU diagnostics)`);
+					console.error(`[boot] WebGPU present verification failed (${why}) ${GPU_ONLY ? "" : "-> restarting as WebGL2 in 3s (waiting for GPU diagnostics)"}`);
+					if (GPU_ONLY) { fatalOverlay(t("Cannot start 3D rendering"), t("Your browser is supported, but the GPU (WebGPU) is not responding. Quit the browser completely and reopen it, or check that hardware acceleration is enabled in the settings."), true); return; }
 					if (gpuKnown) { forgetGpuOk("present: " + why); noteGpuFallback("present:" + why + " (known WebGPU device: not restarted)"); return; }
 					markNoGpu("present:" + why);
 					setTimeout(() => location.reload(), 3000);
@@ -1409,6 +1421,7 @@ renderWorker.onmessage = e => {
 		clearTimeout(bootT);
 		emitError("webgl-init", d.error, "fatal");
 		if (isOomMessage(d.error)) { fatalOverlay(t("The map ran out of memory"), t("Your device or browser ran low on memory while drawing the map. Close other tabs or apps, then reload."), true); return; }
+		if (d.gpu) { fatalOverlay(t("Cannot start 3D rendering"), t("WebGPU initialization failed ($1). Hardware acceleration may be disabled in your browser.", d.error), true); return; }
 		fatalOverlay(t("Could not start 3D rendering"), t("WebGL2 initialization failed ($1). Hardware acceleration may be disabled in your browser.", d.error), true);
 		return;
 	}
@@ -3900,6 +3913,13 @@ const modelCtlGet = async (): Promise<ModelLive> => {
 };
 registerGadget("model", async (_map, src, opts) => {
 	return (await modelCtlGet()).load(src, opts);
+});
+// 外形の中の基図の建物を伏せる（2026-12-27・LoD3 の GLB をタイルの建物と入れ替える）＝面の組を 1 枚の格子にして、形の無い束として送る（描き手のマスクの枠は id ごとに 1 つ・WebGPU だけ）
+registerGadget("hideBuildings", async (_map, polygons: HidePolygons | null, { id = "default", grow }: { id?: string; grow?: number } = {}) => {
+	const { hideMask } = await import("./hidemask.ts"), key = `hide/${id}`, m = polygons?.length ? hideMask(polygons, { grow }) : null;
+	wPost({ type: "set", cmd: "meshSet", data: null, prop: key });   // 格子は足すだけ（OR）＝外してから入れ直す
+	if (m) wPost({ type: "set", cmd: "meshSet", data: { pos: new Float32Array(0), nrm: new Int8Array(0), idx: new Uint32Array(0), ward: key, noLift: true, ...m }, prop: key }, [m.maskCells.buffer as ArrayBuffer]);
+	requestDraw();
 });
 // 任意ポリゴンの 3D 押し出し（MapLibre の fill-extrusion 相当・2026-09-21）＝模型と同じ建物メッシュ経路（worker で earcut→finishMesh）。
 //   src＝GeoJSON（Feature/FeatureCollection/features 配列）・GeoPBF（.geojson を持つもの）・File・URL。

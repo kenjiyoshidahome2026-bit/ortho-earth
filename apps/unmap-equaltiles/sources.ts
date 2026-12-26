@@ -113,7 +113,7 @@ export const V3 = "https://r2.equaltiles.org/GIS/hpx/jtrial/world/";
 export const V3_PARTS = "https://r2.equaltiles.org/GIS/hpx/jtrial-parts/";
 /** 端末に保存する時に読む置き場：保存は面ごとのアーカイブから切り出す（area-cells.ts の faceUrl）＝parts の束は、同じ中身の面ごとの束へ読み替える */
 export const wholeFaces = (base: string): string => base.startsWith(V3_PARTS) ? V3 + base.slice(V3_PARTS.length) : base;
-const V3_DEFAULTS: Record<string, string> = { tiles: V3_PARTS + "base/", plus: V3 + "places/", demtiles: V3_PARTS + "dem/", bldtiles: V3_PARTS + "buildings/", bldpatch: V3_PARTS + "buildings-patch/", roadpatch: V3 + "roads-patch/", gsitiles: "0", plateau: "0", lod2: KAWAZU_BRIDGE, infra: V3 + "japan-infra/" };
+const V3_DEFAULTS: Record<string, string> = { tiles: V3_PARTS + "base/", plus: V3 + "places/", demtiles: V3_PARTS + "dem/", bldtiles: V3_PARTS + "buildings/", bldpatch: V3_PARTS + "buildings-patch/", roadpatch: V3 + "roads-patch/", gsitiles: "0", plateau: "0", lod2: KAWAZU_BRIDGE, infra: V3 + "japan-infra/", lod3: V3 + "buildings-lod3/" };
 /** 日本だけの索道（ロープウェイ・ゴンドラ・スキー場のリフト＝地理院の最適化ベクトルタイルの RailCL「索道」）と送電線（形は地理院 PwrTrnsmL・属性は OSM）・鉄塔（OSM の power=tower）の束（2026-12-25・Kenji「V2 にあった物をまとめる」）。
  *  層 aerialways（kind＝aerialway）と power（kind＝line・minor_line・tower・voltage＝kV）・面 N1・Norder 8〜12（2 段飛ばし）・replaces なし（基図に重ねるだけ）。焼き方は bake-healpix-osm.mjs の --only=aerialways,power。
  *  新版の組み（V3_DEFAULTS）では既定で読む（2026-12-25 R2 に上げた・Kenji「上げて」）。旧版の組みは等積緯度でない＝読まない（INFRA_ON）。?infra=1＝既定の置き場・?infra=<URL>＝差し替え・?infra=0＝読まない */
@@ -121,7 +121,7 @@ export const DEFAULT_INFRA = V3 + "japan-infra/";
 export const INFRA_ON = false;
 /** 2026-12-25 送電線を power-grid-survey の公開用の版（demo/）に替えた（Kenji のカード「公開用の版に替える」）＝線の形は地理院（PwrTrnsmL）・電圧と名前と事業者は OSM・鉄塔は OSM。電力会社の資料は入っていない */
 export const INFRA_ATTRIBUTION = '索道と送電線の形：<a href="https://github.com/gsi-cyberjapan/optimal_bvmap" target="_blank">国土地理院最適化ベクトルタイル</a>を加工して作成 · 送電線の属性と鉄塔：© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors';
-export interface Sources { /** 索道と送電線・鉄塔の束（日本だけ・null＝読まない） */ infra: string | null; /** OSM の木の束（?treetiles=・?trees=osm で街路樹として描く・2026-12-24 の試し） */ trees: string | null; tiles: string; plus: string | null; /** 道の種類の直しの束（null＝読まない）。升の道の層を丸ごと差し替える・一覧は road-fixes.json・2026-12-24 */ roadPatch: string | null; /** 地理院の束（null＝読まない＝日本も OSM） */ gsi: string | null; /** 日本の建物の束（地理院の束を読む時だけ） */ gsiBld: string | null; /** PLATEAU LOD2 の建物と橋梁の束（MLT・屋根と壁の三角形・既定で読む・?plateau=0＝読まない＝null） */ plateau: string | null; /** 国ごとの全国 LoD2 の束（3D BAG など・covers で下の足形を棟ごとに外す） */ lod2: string[]; /** 建物の束（null＝読まない＝基図の束に建物がある時だけ建物が出る） */ bld: string | null; /** 建物の束の局所の差し替え（変わった升だけ・目録の replaces と cover で本体の升を丸ごと差し替える・patch-bundle.mjs・2026-12-19）。建物の束を読む時だけ */ bldPatch: string | null; /** EqualTiles の標高の置き場（null＝GEL を使う） */ dem: string | null; gel: string }
+export interface Sources { /** LoD3 の建物の置き場（棟ごとの GLB と目録・null＝読まない）。?lod3=<URL>＝差し替え・?lod3=0＝読まない・置き場が無ければ何も起きない・2026-12-27 */ lod3: string | null; /** 索道と送電線・鉄塔の束（日本だけ・null＝読まない） */ infra: string | null; /** OSM の木の束（?treetiles=・?trees=osm で街路樹として描く・2026-12-24 の試し） */ trees: string | null; tiles: string; plus: string | null; /** 道の種類の直しの束（null＝読まない）。升の道の層を丸ごと差し替える・一覧は road-fixes.json・2026-12-24 */ roadPatch: string | null; /** 地理院の束（null＝読まない＝日本も OSM） */ gsi: string | null; /** 日本の建物の束（地理院の束を読む時だけ） */ gsiBld: string | null; /** PLATEAU LOD2 の建物と橋梁の束（MLT・屋根と壁の三角形・既定で読む・?plateau=0＝読まない＝null） */ plateau: string | null; /** 国ごとの全国 LoD2 の束（3D BAG など・covers で下の足形を棟ごとに外す） */ lod2: string[]; /** 建物の束（null＝読まない＝基図の束に建物がある時だけ建物が出る） */ bld: string | null; /** 建物の束の局所の差し替え（変わった升だけ・目録の replaces と cover で本体の升を丸ごと差し替える・patch-bundle.mjs・2026-12-19）。建物の束を読む時だけ */ bldPatch: string | null; /** EqualTiles の標高の置き場（null＝GEL を使う） */ dem: string | null; gel: string }
 /** 頁の URL（?tiles=・?plus=・?gsitiles=・?bldtiles=・?demtiles=・?gel=）から読む源を決める。置き場は必ず / で終える */
 /** low＝ローエンド機（boot/tier の lowMem・?lowmem=1）：PLATEAU を既定で読まない（Kenji 2026-12-07「とりあえず、ローエンド機は plateau なしで」）。?plateau= を付ければ読む */
 export function sourcesFrom(href: string, { low = false }: { low?: boolean } = {}): Sources {
@@ -136,6 +136,7 @@ export function sourcesFrom(href: string, { low = false }: { low?: boolean } = {
 	// BUILDINGS_ON が false なら既定で読まない（?bldtiles=1 で既定の置き場を試す）
 	const bq = q.get("bldtiles"), bld = bq === "0" || (!bq && !BUILDINGS_ON) ? null : slash((bq === "1" ? null : safeUrl(bq, href)) ?? DEFAULT_BUILDINGS);
 	const xq = q.get("bldpatch"), xu = !bld || !xq || xq === "0" ? null : safeUrl(xq, href), bldPatch = xu ? slash(xu) : null;   // 新版の既定は V3_DEFAULTS（旧版には差し替えの束が無い）
+	const l3 = q.get("lod3"), l3u = !bld || low || !l3 || l3 === "0" ? null : safeUrl(l3, href), lod3 = l3u ? slash(l3u) : null;   // 新版の既定は V3_DEFAULTS（GLB は authalic のタイルと組）・ローエンド機は読まない
 	const rq = q.get("roadpatch"), ru = !rq || rq === "0" ? null : safeUrl(rq, href), roadPatch = ru ? slash(ru) : null;   // 新版の既定は V3_DEFAULTS（旧版には無い）
 	const gq = q.get("gsitiles"), gsi = gq === "0" || (!gq && !GSI_ON) ? null : slash((gq === "1" ? null : safeUrl(gq, href)) ?? DEFAULT_GSI);
 	const pq = q.get("plateau"), plateau = pq === "0" || (!pq && (!PLATEAU_ON || low)) ? null : slash((pq === "1" ? null : safeUrl(pq, href)) ?? DEFAULT_PLATEAU);   // 既定で読む（2026-12-06）・ローエンド機は読まない
@@ -145,7 +146,7 @@ export function sourcesFrom(href: string, { low = false }: { low?: boolean } = {
 	const gelQ = q.get("gel"), useGel = gelQ != null && gelQ !== "" && gelQ !== "0";
 	const tq = q.get("treetiles"), tu = tq ? safeUrl(tq, href) : null;
 	const iq = q.get("infra"), infra = iq === "0" || (!iq && !INFRA_ON) ? null : slash((iq === "1" || !iq ? null : safeUrl(iq, href)) ?? DEFAULT_INFRA);
-	return { infra, trees: tu ? slash(tu) : null, tiles: slash(safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES), plus, roadPatch, gsi, gsiBld, plateau, lod2, bld, bldPatch, dem: useGel ? null : slash(safeUrl(q.get("demtiles"), href) ?? DEFAULT_DEM), gel: (gelQ === "1" ? null : safeUrl(gelQ, href)) ?? DEFAULT_GEL };
+	return { lod3, infra, trees: tu ? slash(tu) : null, tiles: slash(safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES), plus, roadPatch, gsi, gsiBld, plateau, lod2, bld, bldPatch, dem: useGel ? null : slash(safeUrl(q.get("demtiles"), href) ?? DEFAULT_DEM), gel: (gelQ === "1" ? null : safeUrl(gelQ, href)) ?? DEFAULT_GEL };
 }
 
 export interface TilesProbe { ok: boolean; reason?: string; minOrder?: number; maxOrder?: number; faces?: number; bytes?: number; made?: string; /** 目録の出典（標高の束） */ attribution?: string; ms: number }
