@@ -8,20 +8,23 @@ import { backdropStyle, setNameLang, COLORS, SEA, SEA_HYPSO_COLOR, HYPSO, HYPSO_
 
 /** 升を出し始める zoom（エンジンの z＝256 px の世界） */
 const GRID_ZOOM = 11.5, MAX_CELLS = 2500, PICK_ZOOM = 13;
-/** 標高の束の置き場（3D の地面と建物の足元） */
+/** R2 は手元の頁からの読み取りを CORS で断る＝手元のサーバーの中継（/r2/…・bldgedit/node/relay.mjs）で読む */
+const R2 = "https://r2.equaltiles.org/", near = <T extends string | null>(u: T): T => (u?.startsWith(R2) ? new URL("/r2/" + u.slice(R2.length), location.origin).href : u) as T;
+const SRC = ((s: ReturnType<typeof sourcesFrom>) => ({ tiles: near(s.tiles), plus: near(s.plus), roadPatch: near(s.roadPatch), dem: near(s.dem), bld: near(s.bld), bldPatch: near(s.bldPatch) }))(sourcesFrom(location.href));
 /** 3D の地面に敷く OSM の地図の束（地図と同じ物） */
-export const MAP_TILES = ((s: ReturnType<typeof sourcesFrom>) => ({ tiles: s.tiles, extra: [s.plus, s.roadPatch] }))(sourcesFrom(location.href));
-export const DEM_URL: string | null = sourcesFrom(location.href).dem;
+export const MAP_TILES = { tiles: SRC.tiles, extra: [SRC.plus, SRC.roadPatch] };
+/** 標高の束の置き場（3D の地面と建物の足元） */
+export const DEM_URL: string | null = SRC.dem;
 export interface TileMap { setStatus(cover: Iterable<number>, edited: Iterable<number>): void; go(lon: number, lat: number, zoom?: number): void; view(): { lon: number; lat: number; zoom: number } }
 type Ring = [number, number][];
 
-export async function createTileMap(el: HTMLElement, order: number, on: { pick(npix: number): void; hover(npix: number | null): void; grid(shown: boolean): void }): Promise<TileMap> {
-	const { createGlobe } = await import("@ortho-earth/globe"), src = sourcesFrom(location.href), bld = src.bld;
+export async function createTileMap(el: HTMLElement, order: number, on: { pick(npix: number): void; hover(npix: number | null): void; grid(shown: boolean): void; trouble(reason: string): void }): Promise<TileMap> {
+	const { createGlobe } = await import("@ortho-earth/globe"), src = SRC, bld = src.bld;
 	setNameLang("ja", null);
 	const late = new Promise<null>(ok => setTimeout(ok, 2500, null)), note = (u: string | null): Promise<string | null> => u ? Promise.race([probeTiles(u).then(r => r.attribution ?? null), late]) : Promise.resolve(null);
 	const [demAttr, bldAttr, patchAttr] = await Promise.all([note(src.dem), note(bld), note(src.bldPatch)]);
 	// 基図の束が Norder 0 から在れば、引いた世界も OSM の陸と海で描く。Norder 4 からの束なら、z5.5 より下だけ EqualTiles の標高の絵で埋める
-	const baseMin = await Promise.race([probeTiles(src.tiles).then(r => r.ok ? r.minOrder : null), late]), fromSpace = baseMin === 0;
+	const baseMin = await Promise.race([probeTiles(src.tiles).then(r => { if (!r.ok) on.trouble(r.reason ?? ""); return r.ok ? r.minOrder : null; }), late]), fromSpace = baseMin === 0;
 	const extraUrl = [src.plus, src.roadPatch, bld, bld ? src.bldPatch : null].filter((u): u is string => !!u);
 	const map = await createGlobe({
 		target: el, view: location.hash || "#2.2/30/138", region: null, style: backdropStyle(fromSpace ? VIEWER_SEA : SEA), webgpuOnly: true, maxPitch: 0, zoomMax: 19, chips: false, mesh: false, lang: "ja",

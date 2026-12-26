@@ -97,7 +97,7 @@ async function loadGround(t: api.OpenTile): Promise<void> {
 /** 形はそのままで、足元を地面に着ける */
 const onGround = (m: EditMesh): { mesh: EditMesh; shift: number } | null => typeof ground === "function" ? settle(m, ground) : null;
 const inBox = (s: api.Source, lon: number, lat: number): boolean => lon >= s.bbox[0] && lat >= s.bbox[1] && lon <= s.bbox[2] && lat <= s.bbox[3];
-let gridShown = true; const gridNote = (): void => { $("map-note").textContent = gridShown ? "" : "拡大すると、Norder 12 の升が出ます。"; $("map-note").parentElement!.classList.toggle("no-grid", !gridShown); };
+let gridShown = true, mapTrouble = ""; const gridNote = (): void => { $("map-note").textContent = mapTrouble || (gridShown ? "" : "拡大すると、Norder 12 の升が出ます。"); $("map-note").parentElement!.classList.toggle("no-grid", !gridShown || !!mapTrouble); };
 function tool(t: Tool): void { rowFrom = null; rowRun = false; view.setRowStart(null); view.setTool(t); for (const b of document.querySelectorAll<HTMLElement>("[data-tool]")) b.setAttribute("aria-pressed", String(b.dataset.tool === t)); hint(); if (open) panel(); }
 function hint(s?: string): void { $("tool-hint").textContent = s ?? (view.tool === "tree" ? TREE_HINT[plan.row ? "row" : "one"] : view.tool === "move" && treeSel.length ? "選んだ木をドラッグして動かします。" : (view.tool === "face" || view.tool === "vertex" || view.tool === "move") && sel.length !== 1 ? "先に建物を 1 棟クリックして選びます。" : HINT[view.tool]); }
 
@@ -366,7 +366,7 @@ async function main(): Promise<void> {
 		drawing(n) { if (n) hint(n < 3 ? `${n} 点。あと ${3 - n} 点以上` : `${n} 点。最初の点かダブルクリックで閉じます`); else if (open) hint(); },
 		drawn(ring, baseZ) { ask(ring, baseZ); },
 	}); } catch (e) { $("map-note").textContent = (e as Error).message; return; }
-	map = await createTileMap($("map"), state.order, { pick: n => { void openCell(n); }, hover: n => { if (document.body.dataset.view === "map") $("where").textContent = n === null ? "" : `タイル ${cellName(state.order, n)}`; }, grid: s => { gridShown = s; gridNote(); } });
+	map = await createTileMap($("map"), state.order, { pick: n => { void openCell(n); }, hover: n => { if (document.body.dataset.view === "map") $("where").textContent = n === null ? "" : `タイル ${cellName(state.order, n)}`; }, grid: s => { gridShown = s; gridNote(); }, trouble: r => { mapTrouble = `地図のデータを読めません（${r}）。通信を確かめて、頁を開き直してください。`; gridNote(); } });
 	map.setStatus(state.cover, state.edits.map(e => e.npix)); $<HTMLButtonElement>("publish").disabled = !state.edits.length;
 	view.loadGlb = api.getGlb;
 	if (state.job) $("map-note").textContent = "前に始めた処理がまだ動いています。";

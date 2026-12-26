@@ -137,8 +137,9 @@ async function api(req, res, url) {
 	} catch (e) { res.writeHead(e.status ?? 500, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(JSON.stringify({ error: e.message })); }
 }
 
+const { relay, RELAY_AT } = await import("@ortho-earth/bldgedit/node/relay");
 const { createServer } = await import("vite"), server = http.createServer();
 const vite = await createServer({ configFile: path.join(HERE, "vite.config.js"), server: { middlewareMode: true, ws: { server } }, appType: "spa" });
-server.on("request", (req, res) => { const url = new URL(req.url, "http://localhost"); if (url.pathname.startsWith("/api/")) api(req, res, url); else vite.middlewares(req, res); });
+server.on("request", (req, res) => { const url = new URL(req.url, "http://localhost"); if (url.pathname.startsWith("/api/")) api(req, res, url); else if (url.pathname.startsWith(RELAY_AT)) relay(req, res, url); else vite.middlewares(req, res); });
 server.listen(PORT, "127.0.0.1", () => console.log(`OrthoEarth Studio：http://127.0.0.1:${PORT}/\n  読む：${store.read.dir}\n  書く：${store.write.dir}（${canUpload ? "上げられる" : "鍵が無い＝上げられない"}）\n  作業：${WORK}\n  Python：${PYTHON}`));
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { busy?.abort.abort(); vite.close().finally(() => process.exit(0)); });
