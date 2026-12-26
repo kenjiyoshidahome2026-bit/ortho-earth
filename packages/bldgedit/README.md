@@ -4,7 +4,8 @@ EqualTiles のタイル 1 枚の建物を、読む・見分ける・直す・戻
 
 | 入口 | 中身 | 動く所 |
 |---|---|---|
-| `.`（`src/`） | 座標（`frame`）、LoD の見分け（`lod`）、形の編集（`mesh`・`roof`）、屋上の部品（`attach`）、GLB（`glb`）、三角形を減らす（`simplify`）、タイルの読み書き（`tile`）、編集の記録（`edits`） | ブラウザ・Node |
+| `.`（`src/`） | 座標（`frame`）、LoD の見分け（`lod`）、形の編集（`mesh`・`roof`）、屋上の部品（`attach`）、GLB（`glb`）、三角形を減らす（`simplify`）、タイルの読み書き（`tile`）、編集の記録（`edits`）、LoD のそろえ方（`level`）、2 つの版の比べ方（`diff`）、3D Tiles（`tiles3d`） | ブラウザ・Node |
+| `./node/history`・`./node/export` | 升ごとの履歴、升の書き出し（MLT・3D Tiles） | Node |
 | `./node/store`・`./node/publish` | 束を読む（フォルダか https）、差し替えの束を組む、控えを取って上げる、読み戻す | Node（`mlt` は LoD0 を外す時だけ） |
 | `./node/lidar`・`pointcloud/crop.py` | 点群から LoD2 を組む | Node・Python 3 |
 
@@ -27,6 +28,23 @@ const mesh = placeAtAnchor(parts[0].mesh, frame, anchor, ground);
 ## LoD3 の置き場
 
 `<束の根>/buildings-lod3/index.json` に、1 棟ごとの GLB の場所、経緯度、足元の海抜、範囲（`bbox`）、外形（`footprint`）を並べます。GLB は `asset.extras.orthoEarth` に自分の場所を持つので、エンジンの `map.gadget.model` でそのまま置けます。地図の側は `@ortho-earth/bldgedit/lod3map` の `mountLod3` が、寄った時に近くの GLB を置き、`footprint` の中のタイルの立体を `map.gadget.hideBuildings` で隠します。GLB が読めない時は、タイルの形がそのまま見えます。
+
+## 升ごとの履歴
+
+履歴は棟ごとではなく、Norder 12 の升ごとに持ちます。`uploadPatch` が公開のたびに、直す前と後のタイルを `<束の根>/buildings-history/<npix>/<中身の名前>.mlt` に残し、`index.json` に版の行を足します。決まりは `node/history.mjs` の頭にあります。
+
+- 棟の変化は記録しません。`diffCell` が 2 つの版を外形の重なりで比べて、変わった・分かれた・まとまった・増えた・無くなった棟を出します。
+- 前の版に戻すには、編集の記録に `restore: { v, sha }` を書いて、いつもの公開に通します。その版のバイト列がそのまま入り、その上に編集を重ねることもできます。戻した事も新しい版になります。
+- ほかの道具が束を変えていた時は、次の公開が気付いて `outside` の版として残します。
+
+## 升の書き出し
+
+`exportMlt`・`exportTileset` は、編集を当てた後の升を LoD1 か LoD2 で出します。置き場は読むだけです。
+
+- **LoD1**：屋根のある立体を箱にします。高さは、屋根の広さで重みを付けた真ん中の値です。屋上などの部品は含めません。
+- **LoD2**：いまの形のままです。LoD3 の建物は、タイルに入っている減らした形で出ます。
+- **MLT**：EqualTiles の同じ升にそのまま置ける 1 枚です。木、橋、LoD0 の層は変えません。
+- **3D Tiles**：1.1 の `tileset.json` と GLB です。段を 2 つ渡すと、遠くは LoD1、近くは LoD2 になります。高さは EGM96 のジオイド高を足した楕円体高です。棟ごとの番号、LoD、足元の標高、高さを `EXT_structural_metadata` に入れます。
 
 点群の出どころを足す時は `pointcloud/crop.py` の `SOURCES` に 1 つ加えます。
 

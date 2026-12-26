@@ -3,8 +3,9 @@
 //   面の束を焼き直さず、触る升だけを「今の升 − 入れ替える棟 ＋ 新しい棟」に組み直す。ほかの棟・層（bridges3d など）はバイト列のまま。
 //
 //   HPX_AUTHALIC=1 node packages/ortho-core/scripts/patch-meshes.mjs --live=<R2 と同じ面の束> --prev=<今の差し替えの束> --face=<f> --out=<置き場>
-//        --add=<glb-equaltiles の出力>[:<外す棟.json>],…  [--notes=] [--attribution=]
+//        --add=<glb-equaltiles の出力>[:<外す棟.json>],…  [--put=<升の置き場>] [--notes=] [--attribution=]
 //     --live は面の束（face{f}.pmtiles）か、升を {ix}-{iy}.mlt で取り出した置き場
+//     --put は丸ごと置き換える升（{ix}-{iy}.mlt・0 B＝建物の無い升）。そのバイト列を「今の升」とみなし、その上に --add を当てる。--add が触らなければバイト列のまま入る
 //     外す棟.json＝[["ix-iy", 層, 地物の番号], …]。無ければ、新しいメッシュの真上に代表点がある棟を外す
 //   出力：<out>/face{f}.pmtiles と index.json（prev のほかの面の束は写さない＝置き場にある物をそのまま使う）
 import fs from "node:fs";
@@ -24,7 +25,7 @@ register("../../tile-formats/src/node-hook.mjs", import.meta.url);
 const { decodeMLT } = await import("../../tile-formats/src/mlt.ts");
 
 const opt = k => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3);
-const LIVE = opt("live"), PREV = opt("prev"), FACE = +opt("face"), OUT = opt("out"), ADD = (opt("add") ?? "").split(",").filter(Boolean).map(a => a.split(":"));
+const LIVE = opt("live"), PREV = opt("prev"), FACE = +opt("face"), PUT = opt("put"), OUT = opt("out"), ADD = (opt("add") ?? "").split(",").filter(Boolean).map(a => a.split(":"));
 const MLT = opt("mlt") ?? path.join(os.homedir(), ".cargo/bin/mlt"), FLAT = "buildings", MESH = "buildings3d";
 if (!LIVE || !PREV || !Number.isFinite(FACE) || !OUT || !ADD.length) { console.error("--live= --prev= --face= --add= --out= が要ります"); process.exit(2); }
 fs.mkdirSync(OUT, { recursive: true });
@@ -39,7 +40,9 @@ const meshesOf = L => (L?.features ?? []).filter(f => f.geom.mesh).map(f => ({ x
 const prevFace = prevIdx.faces.find(f => f.face === FACE), prevPm = prevFace ? await openPMTiles(path.join(PREV, prevFace.file)) : null;
 const prevCells = new Set(prevIdx.cover.cells), dirLive = fs.statSync(LIVE).isDirectory(), livePm = dirLive ? null : await openPMTiles(LIVE);
 /** 今 地図に出ている升（前の差し替えがあればそちら） */
+const puts = new Map(); if (PUT) for (const f of fs.readdirSync(PUT)) { const m = /^(\d+)-(\d+)\.mlt$/.exec(f); if (m) puts.set(nestOf(P, FACE, +m[1], +m[2]), fs.readFileSync(path.join(PUT, f))); }
 async function current(n) {
+	if (puts.has(n)) return puts.get(n).length ? puts.get(n) : null;
 	const c = cellOf(P, n); if (prevCells.has(n)) return (await prevPm.get(P, c.ix, c.iy))?.data ?? null;
 	if (dirLive) return fs.readFileSync(path.join(LIVE, `${c.ix}-${c.iy}.mlt`));   // 無ければ止まる＝取り出し忘れ
 	return (await livePm.get(P, c.ix, c.iy))?.data ?? null;
@@ -89,6 +92,7 @@ part.finish({ layers: prevIdx.layers, extent: prevIdx.extent, format: "mlt", lat
 const built = openPart(path.join(OUT, "part")), all = new Map();
 if (prevPm) for (const id of await prevPm.list()) { const [z, x, y] = tileIdToZxy(id); all.set(id, (await prevPm.get(z, x, y)).data); }
 for (const n of touched) { const c = cellOf(P, n); all.set(zxyToTileId(P, c.ix, c.iy), Buffer.from(built.build(n, null))); }
+for (const [n, b] of puts) if (!touched.includes(n)) { const c = cellOf(P, n), id = zxyToTileId(P, c.ix, c.iy); if (b.length) all.set(id, b); else all.delete(id); touched.push(n); }
 const keys = [...all.keys()].sort((a, b) => a - b), file = `face${FACE}.pmtiles`, attribution = [prevIdx.attribution, opt("attribution")].filter(Boolean).join(" · ");
 const w = createFaceWriter(path.join(OUT, file), { face: FACE, idx: { format: "mlt", layers: prevIdx.layers, extent: prevIdx.extent }, name: "EqualTiles buildings patch", attribution });
 for (const id of keys) { const [z, x, y] = tileIdToZxy(id); await w.add(z, x, y, all.get(id)); }
@@ -100,5 +104,5 @@ const idx = { ...prevIdx, made: new Date().toISOString(), lat: hpxLatMode(), ell
 	cover: { order: P, cells: [...new Set([...prevIdx.cover.cells, ...touched])].sort((a, b) => a - b) }, faces, tiles: faces.reduce((s, f) => s + f.tiles, 0), bytes: faces.reduce((s, f) => s + f.bytes, 0) };
 fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify(idx) + "\n");
 for (const s of [".spool", ".json", ".conv.pmtiles"]) fs.rmSync(path.join(OUT, "part" + s), { force: true });
-for (const n of touched) { const c = cellOf(P, n); fs.writeFileSync(path.join(OUT, `${c.ix}-${c.iy}.mlt`), all.get(zxyToTileId(P, c.ix, c.iy))); }
+for (const n of touched) { const c = cellOf(P, n); fs.writeFileSync(path.join(OUT, `${c.ix}-${c.iy}.mlt`), all.get(zxyToTileId(P, c.ix, c.iy)) ?? new Uint8Array()); }
 console.log(`面 ${FACE}：触った升 ${touched.length}・束 ${R.tiles} 枚・${(R.bytes / 1e6).toFixed(2)} MB`);

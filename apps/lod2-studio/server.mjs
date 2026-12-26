@@ -9,9 +9,9 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url)), { ROOT, decodeMLT } = await import("@ortho-earth/bldgedit/node/setup");
+const HERE = path.dirname(fileURLToPath(import.meta.url)), { ROOT } = await import("@ortho-earth/bldgedit/node/setup");
 const { openDir, openStore, r2Put } = await import("@ortho-earth/bldgedit/node/store"), { buildPatch, uploadPatch, sha256 } = await import("@ortho-earth/bldgedit/node/publish"), { lidarLod2, listSources } = await import("@ortho-earth/bldgedit/node/lidar");
-const { readLod3, sha16, MAX_GLB } = await import("@ortho-earth/bldgedit/node/lod3"), { readBuildings, checkEdits, readGlb, LOD3 } = await import("@ortho-earth/bldgedit");
+const { readLod3, sha16, MAX_GLB } = await import("@ortho-earth/bldgedit/node/lod3"), { checkEdits, hasEdits, editedShapes, diffCell, readGlb, LOD3 } = await import("@ortho-earth/bldgedit"), { readHistory, readVersion } = await import("@ortho-earth/bldgedit/node/history"), { openCell, exportMlt, exportTileset } = await import("@ortho-earth/bldgedit/node/export"), { modelOf } = await import("@ortho-earth/bldgedit/node/cell");
 
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const API = "https://api.ortho-earth.com", V3 = "GIS/hpx/jtrial/world", V3_PARTS = "GIS/hpx/jtrial-parts";
@@ -39,7 +39,9 @@ function startJob(kind, fn) {
 }
 
 const editFile = n => path.join(EDITS, `${n}.json`), num = s => { const n = Number(s); if (!Number.isInteger(n) || n < 0) throw Object.assign(new Error("番号が違う"), { status: 400 }); return n; };
-const loadEdits = () => fs.readdirSync(EDITS).filter(f => /^\d+\.json$/.test(f)).map(f => checkEdits(JSON.parse(fs.readFileSync(path.join(EDITS, f), "utf8")))).filter(e => Object.keys(e.items).length);
+const loadEdits = () => fs.readdirSync(EDITS).filter(f => /^\d+\.json$/.test(f)).map(f => checkEdits(JSON.parse(fs.readFileSync(path.join(EDITS, f), "utf8")))).filter(hasEdits);
+const editsOf = n => { const f = editFile(n), e = fs.existsSync(f) ? checkEdits(JSON.parse(fs.readFileSync(f, "utf8"))) : null; return e && hasEdits(e) ? e : null; };
+const orderNow = async () => { if (!store.patchIndex) await store.refresh(); return store.patchIndex.minOrder; };
 const tile = async n => { const t = await store.tile(store.patchIndex?.minOrder ?? 12, n); return { ...t, sha: sha256(t.bytes) }; };
 /** 編集が指す GLB：手元に無ければ、公開した物を目録から取って置く */
 async function loadGlb(sha) {
@@ -55,22 +57,35 @@ const routes = {
 		if (!store.patchIndex) await store.refresh();
 		sources ??= await listSources(PYTHON).catch(e => ({ error: e.message })); const j = store.patchIndex;
 		if (!j) throw new Error("差し替えの束の目録が見つからない");
-		return { order: j.minOrder, made: j.made, cover: j.cover.cells, edits: loadEdits().map(e => ({ npix: e.npix, count: Object.keys(e.items).length })), canUpload, target: store.write.dir, sources: Array.isArray(sources) ? sources : [], sourcesError: Array.isArray(sources) ? null : sources.error, job: busy && { id: busy.id, kind: busy.kind } };
+		return { order: j.minOrder, made: j.made, cover: j.cover.cells, edits: loadEdits().map(e => ({ npix: e.npix, count: Object.keys(e.items).length, ...(e.restore ? { restore: e.restore.v } : {}) })), canUpload, target: store.write.dir, sources: Array.isArray(sources) ? sources : [], sourcesError: Array.isArray(sources) ? null : sources.error, job: busy && { id: busy.id, kind: busy.kind } };
 	},
 	"POST /api/refresh": async () => { await store.refresh(); return { made: store.patchIndex.made }; },
-	"GET /api/tile": async q => { if (!store.patchIndex) await store.refresh(); const t = await tile(num(q.get("n"))); return { raw: t.bytes ?? new Uint8Array(), headers: { "X-Sha": t.sha, "X-From": t.from } }; },
+	"GET /api/tile": async q => { const order = await orderNow(); if (q.has("v")) { const { row, bytes } = await readVersion(store, order, num(q.get("n")), num(q.get("v"))); return { raw: bytes ?? new Uint8Array(), headers: { "X-Sha": row.sha } }; } const t = await tile(num(q.get("n"))); return { raw: t.bytes ?? new Uint8Array(), headers: { "X-Sha": t.sha, "X-From": t.from } }; },
 	"GET /api/edits": async q => { const f = editFile(num(q.get("n"))); return fs.existsSync(f) ? checkEdits(JSON.parse(fs.readFileSync(f, "utf8"))) : null; },
 	"PUT /api/edits": async (q, body) => {
 		const n = num(q.get("n")), e = checkEdits(body); if (e.npix !== n) throw Object.assign(new Error("番号が違う"), { status: 400 });
-		if (Object.keys(e.items).length) { fs.writeFileSync(editFile(n) + ".tmp", JSON.stringify(e)); fs.renameSync(editFile(n) + ".tmp", editFile(n)); } else fs.rmSync(editFile(n), { force: true });
+		if (hasEdits(e)) { fs.writeFileSync(editFile(n) + ".tmp", JSON.stringify(e)); fs.renameSync(editFile(n) + ".tmp", editFile(n)); } else fs.rmSync(editFile(n), { force: true });
 		built = null; return { ok: true };
 	},
 	"GET /api/lod3": async q => { const n = num(q.get("n")); return (await readLod3(store)).items.filter(i => i.npix === n); },
 	"GET /api/glb": async q => ({ raw: await loadGlb(q.get("sha") ?? ""), headers: { "Content-Type": "model/gltf-binary" } }),
 	"PUT /api/glb": async (_q, body) => { if (body.length > MAX_GLB) throw Object.assign(new Error("GLB は 100 MB までです"), { status: 413 }); readGlb(body); const sha = sha16(body); fs.writeFileSync(path.join(GLBS, `${sha}.glb`), body); return { sha, bytes: body.length }; },
+	"GET /api/history": async q => (await readHistory(store, await orderNow(), num(q.get("n")))).versions,
+	/** 版 v と、いまの画面（編集を当てた後）を比べる */
+	"POST /api/diff": async (_q, body) => startJob("diff", async log => {
+		const n = num(body.npix), order = await orderNow(), old = modelOf((await readVersion(store, order, n, num(body.v))).bytes, order, n), now = await openCell(store, order, n, editsOf(n)); log("棟ごとの重なりを比べています");
+		const diff = diffCell(editedShapes(old, null), now.shapes), ids = new Set([...[diff.changed, diff.split, diff.merged, diff.regrouped].flat().flatMap(g => g.before), ...diff.removed]); return { diff, old: old.buildings.filter(b => ids.has(b.id)).map(b => b.mesh) };
+	}),
+	/** 升を書き出す（編集を当てた後の形）。出来た物は作業場所の export/ にも残す */
+	"POST /api/export": async (_q, body) => startJob("export", async (log, j) => {
+		const n = num(body.npix), edits = editsOf(n), levels = [...new Set((body.levels ?? []).map(Number))].sort(); if (!levels.length || levels.some(l => l !== 1 && l !== 2)) throw new Error("LoD が違う");
+		const a = { store, npix: n, edits, log }, r = body.format === "3dtiles" ? await exportTileset({ ...a, levels, attribution: edits ? attributionOf([edits]) : "" }) : await exportMlt({ ...a, level: levels.at(-1), dir: path.join(JOBS, "export") });
+		const dir = path.join(WORK, "export"), file = path.join(dir, r.name); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, r.bytes); j.file = file; return { name: r.name, bytes: r.bytes.length, buildings: r.buildings, notes: r.notes, file, url: `/api/file?job=${j.id}` };
+	}),
+	"GET /api/file": async q => { const f = jobs.get(q.get("job"))?.file; if (!f) throw Object.assign(new Error("そのファイルは無い"), { status: 404 }); return { raw: fs.readFileSync(f), headers: {} }; },
 	"POST /api/lidar": async (_q, body) => startJob("lidar", async (log, j) => {
 		const n = num(body.npix), t = await tile(n); if (!t.bytes) throw new Error("このタイルには建物が無い"); if (t.sha !== body.sha) throw new Error("タイルが置き場で変わった。開き直してください");
-		const m = readBuildings(decodeMLT(new Uint8Array(t.bytes)), store.patchIndex.minOrder, n), dir = path.join(JOBS, "lidar");
+		const m = (await openCell(store, await orderNow(), n, editsOf(n))).model, dir = path.join(JOBS, "lidar");
 		const s = body.source ?? {}, source = Array.isArray(s.files) ? { files: s.files.map(String), epsg: s.epsg ? num(s.epsg) : undefined, attribution: s.attribution ? String(s.attribution) : undefined } : { id: String(s.id) };
 		const r = await lidarLod2({ buildings: m.buildings, ids: (body.ids ?? []).map(String), frame: m.frame, source, dir, cache: path.join(WORK, "pointcloud"), python: PYTHON, log, signal: j.abort.signal });
 		return { ...r, points: `/api/points?job=${j.id}` };

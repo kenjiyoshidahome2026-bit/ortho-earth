@@ -61,3 +61,5 @@ dialog .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 1
 fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 10px 0; padding: 6px 12px 10px; } fieldset label { display: block; padding: 2px 0; } legend { color: var(--sub); font-size: 13px; padding: 0 4px; }
 dialog .row { display: grid; grid-template-columns: 112px 1fr; gap: 6px 10px; align-items: center; margin: 8px 0; } dialog .row[hidden] { display: none; }
 input.tiny { width: 72px; }
+.versions, #diff ul { list-style: none; margin: 0; padding: 0; } .versions { max-height: 300px; overflow-y: auto; } .versions li { padding: 8px 0; border-top: 1px solid var(--line); } #panel .versions .btns { margin-top: 4px; } .versions button, #diff button { padding: 2px 9px; font-size: 13px; }
+#diff { margin-top: 10px; } #diff li { display: flex; justify-content: space-between; align-items: center; padding: 2px 0; }

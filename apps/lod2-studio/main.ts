@@ -1,5 +1,5 @@
 // LoD2 スタジオ：地図で升を選ぶ → 3D で見る → 点群か手で LoD2 にする → 保存先に戻す
-import { applyRef, boxOf, buildBox, buildRoof, centre, followOwner, isNewId, itemRef, joinMesh, lod3Owner, mergeParts, minRect, moveRef, newId, outlineOf, partsOn, placeAtAnchor, placeAtPoint, placeMesh, readGlb, sameShape, setHeight, settle, simplifyMesh, tileGround, weldMesh, wrapGlb, writeGlb, zRange, DEFAULT_HEIGHT } from "@ortho-earth/bldgedit";
+import { applyRef, boxOf, buildBox, buildRoof, centre, emptyEdits, followOwner, isNewId, itemRef, joinMesh, lod3Owner, mergeParts, minRect, moveRef, newId, outlineOf, partsOn, placeAtAnchor, placeAtPoint, placeMesh, readGlb, sameShape, setHeight, settle, simplifyMesh, tileGround, weldMesh, wrapGlb, writeGlb, zRange, DEFAULT_HEIGHT } from "@ortho-earth/bldgedit";
 import type { EditEntry, EditMesh, GlbAnchor, GlbRead, GlbRef, GroundAt, RoofKind, RoofSpec, TileBuilding } from "@ortho-earth/bldgedit";
 import * as api from "./api.ts";
 import { sharedHpxDem } from "@ortho-earth/core/hpxdem";
@@ -21,6 +21,7 @@ const HINT: Record<Tool, string> = { select: "建物をクリックして選び�
 let state: api.State, map: TileMap, view: View3D, open: api.OpenTile | null = null;
 let base = new Map<string, TileBuilding>(), done3 = new Map<string, GlbRef>() /* 公開済みの LoD3 */, sel: string[] = [], undo: Step[] = [], redo: Step[] = [], hidden = new Set<Kind>(), job: { text: string; id: string } | null = null, cloud = false, cloudOn = true, report = "", ground: GroundAt | "wait" | null = null /* 標高の束から引いた地面（null＝読めない） */;
 let roof: RoofSpec = { kind: "gable", eave: 6, rise: 2 }, source = "", fileSrc = { files: "", epsg: "", attribution: "" }, joinTo = true;
+let hist: api.Version[] | "wait" | string = "wait" /* 文字＝読めなかった訳 */, cmp: { v: number; r: api.DiffResult } | null = null, out = "", busyCell = "" /* 比べる・書き出すの進み */, level = "2";
 interface Change { id: string; before: EditEntry | undefined; after: EditEntry | undefined }
 type Step = Change[];
 
@@ -36,8 +37,8 @@ const allIds = (): string[] => [...base.keys(), ...Object.keys(open!.edits.items
 let saveTimer = 0, saving: Promise<void> = Promise.resolve();
 const say = (s: string): void => { $("saved").textContent = s; };
 function save(): void { clearTimeout(saveTimer); say("保存しています…"); saveTimer = window.setTimeout(flush, 500); }
-function flush(): Promise<void> { clearTimeout(saveTimer); saveTimer = 0; const e = open?.edits; if (!e) return saving; const body = structuredClone(e); return saving = saving.then(async () => { await api.saveEdits(body); say(`${Object.keys(body.items).length} 棟の編集を手元に保存しました`); const rest = state.edits.filter(x => x.npix !== body.npix), n = Object.keys(body.items).length; state.edits = n ? [...rest, { npix: body.npix, count: n }] : rest; $<HTMLButtonElement>("publish").disabled = !state.edits.length; }).catch((x: Error) => say(`保存できませんでした：${x.message}`)); }
-function put(id: string, e: EditEntry | undefined): void { if (e && !(isNewId(id) && !e.mesh)) open!.edits.items[id] = e; else delete open!.edits.items[id]; view.update(id, isNewId(id) && !entry(id) ? null : shownOf(id)); }
+function flush(): Promise<void> { clearTimeout(saveTimer); saveTimer = 0; const e = open?.edits; if (!e) return saving; const body = structuredClone(e); return saving = saving.then(async () => { await api.saveEdits(body); say(body.restore ? `版 ${body.restore.v} に戻す用意と、${Object.keys(body.items).length} 棟の編集を手元に保存しました` : `${Object.keys(body.items).length} 棟の編集を手元に保存しました`); const rest = state.edits.filter(x => x.npix !== body.npix), n = Object.keys(body.items).length; state.edits = n || body.restore ? [...rest, { npix: body.npix, count: n, ...(body.restore ? { restore: body.restore.v } : {}) }] : rest; $<HTMLButtonElement>("publish").disabled = !state.edits.length; }).catch((x: Error) => say(`保存できませんでした：${x.message}`)); }
+function put(id: string, e: EditEntry | undefined): void { if (cmp) { cmp = null; view.setGhost(null); } if (e && !(isNewId(id) && !e.mesh)) open!.edits.items[id] = e; else delete open!.edits.items[id]; view.update(id, isNewId(id) && !entry(id) ? null : shownOf(id)); }
 function apply(changes: { id: string; after: EditEntry | undefined; before?: EditEntry }[]): void {
 	const step = changes.map(c => ({ id: c.id, before: "before" in c ? c.before : entry(c.id), after: c.after })); for (const c of step) put(c.id, c.after);
 	undo.push(step); if (undo.length > 200) undo.shift(); redo = []; sel = sel.filter(id => meshOf(id)); view.select(sel); save(); panel();
@@ -55,13 +56,13 @@ const edited = (id: string, mesh: EditMesh): EditEntry => { const e = entry(id);
 // ── 画面の切り替え ──
 function show(v: "map" | "3d"): void { document.body.dataset.view = v; $("tab-map").setAttribute("aria-pressed", String(v === "map")); $("tab-3d").setAttribute("aria-pressed", String(v === "3d")); if (v === "map") { map?.setStatus(state.cover, state.edits.map(e => e.npix)); } else view.resize(); }
 async function openCell(n: number): Promise<void> {
-	if (job) { $("map-note").textContent = "処理が終わるまで、ほかのタイルは開けません。"; return; }
+	if (job || busyCell) { $("map-note").textContent = "処理が終わるまで、ほかのタイルは開けません。"; return; }
 	await flush(); $("map-note").textContent = `タイル ${cellName(state.order, n)} を読んでいます…`;
 	try {
-		const t = await api.openTile(state.order, n); open = t; base = new Map(t.model.buildings.map(b => [b.id, b])); done3 = new Map(); for (const it of t.lod3) { const o = lod3Owner(it, t.model.frame, t.model.buildings); if (o) done3.set(o.id, itemRef(it, t.model.frame)); } sel = []; undo = []; redo = []; cloud = false; report = ""; ground = "wait";
+		const t = await api.openTile(state.order, n); open = t; base = new Map(t.model.buildings.map(b => [b.id, b])); done3 = new Map(); for (const it of t.lod3) { const o = lod3Owner(it, t.model.frame, t.model.buildings); if (o) done3.set(o.id, itemRef(it, t.model.frame)); } sel = []; undo = []; redo = []; cloud = false; report = ""; ground = "wait"; hist = "wait"; cmp = null; out = "";
 		$("where").textContent = `タイル ${cellName(state.order, n)}（Norder ${state.order}・${t.model.frame.lat.toFixed(4)}, ${t.model.frame.lon.toFixed(4)}）`; $<HTMLButtonElement>("tab-3d").disabled = false;
 		const s = state.sources.find(s => inBox(s, t.model.frame.lon, t.model.frame.lat)); source = s?.id ?? "file";
-		show("3d"); view.setTile(t.model, allIds().map(shownOf).filter((x): x is Shown => !!x)); say(Object.keys(t.edits.items).length ? `${Object.keys(t.edits.items).length} 棟の編集が残っています` : ""); tool("select"); panel(); void loadGround(t);
+		show("3d"); view.setTile(t.model, allIds().map(shownOf).filter((x): x is Shown => !!x)); say(t.edits.restore ? `版 ${t.edits.restore.v} に戻す用意ができています` : Object.keys(t.edits.items).length ? `${Object.keys(t.edits.items).length} 棟の編集が残っています` : ""); tool("select"); panel(); void loadGround(t); void loadHistory(t);
 	} catch (e) { $("map-note").textContent = `開けませんでした：${(e as Error).message}`; return; }
 	gridNote();
 }
@@ -76,6 +77,54 @@ const inBox = (s: api.Source, lon: number, lat: number): boolean => lon >= s.bbo
 let gridShown = true; const gridNote = (): void => { $("map-note").textContent = gridShown ? "" : "拡大すると、Norder 12 の升が出ます。"; };
 function tool(t: Tool): void { view.setTool(t); for (const b of document.querySelectorAll<HTMLElement>("[data-tool]")) b.setAttribute("aria-pressed", String(b.dataset.tool === t)); hint(); }
 function hint(s?: string): void { $("tool-hint").textContent = s ?? ((view.tool === "face" || view.tool === "vertex" || view.tool === "move") && sel.length !== 1 ? "先に建物を 1 棟クリックして選びます。" : HINT[view.tool]); }
+
+// ── 升の履歴と書き出し ──
+async function loadHistory(t: api.OpenTile): Promise<void> { let r: typeof hist; try { r = await api.getHistory(t.npix); } catch (e) { r = (e as Error).message; } if (open === t) { hist = r; panel(); } }
+/** 手元のサーバーの仕事を 1 つ動かす。編集は先に保存する＝画面のままの形で比べる・書き出す */
+async function cellJob<T>(text: string, start: () => Promise<{ id: string }>): Promise<T | null> {
+	const t = open!; busyCell = text; out = ""; panel();
+	try { await flush(); const r = await api.waitJob<T>((await start()).id, s => { if (busyCell !== s) { busyCell = s; panel(); } }); return open === t ? r : null; }
+	catch (e) { out = (e as Error).message; return null; } finally { busyCell = ""; panel(); }
+}
+async function compare(v: number): Promise<void> { const r = await cellJob<api.DiffResult>(`版 ${v} と比べています`, () => api.startDiff(open!.npix, v)); if (!r) return; cmp = { v, r }; view.setGhost(r.old); panel(); }
+async function exportCell(format: "mlt" | "3dtiles"): Promise<void> {
+	const r = await cellJob<api.ExportResult>("書き出しています", () => api.startExport(open!.npix, format, format === "mlt" ? [level === "1" ? 1 : 2] : level.split("").map(Number))); if (!r) return;
+	try { saveBlob(await api.getFile(r.url), r.name); } catch (e) { out = (e as Error).message; return panel(); }
+	out = `${r.name}（${(r.bytes / 1e6).toFixed(1)} MB・建物 ${r.buildings.toLocaleString()} 棟）を書き出しました。${r.notes.length ? `${r.notes.join("。")}。` : ""}`; panel();
+}
+/** 前の版に戻す用意（v＝null は取りやめ）。公開するまで保存先は変わらない */
+async function goBack(row: api.Version | null): Promise<void> {
+	const t = open!; await flush(); await api.saveEdits({ ...emptyEdits(t.model.frame.order, t.npix, t.sha), ...(row ? { restore: { v: row.v, sha: row.sha } } : {}) }); state = await api.getState(); $<HTMLButtonElement>("publish").disabled = !state.edits.length; open = null; await openCell(t.npix);
+}
+function askBack(row: api.Version | null): void {
+	const n = Object.keys(open!.edits.items).length; if (!n) return void goBack(row).catch(e => { out = (e as Error).message; panel(); }); const d = $<HTMLDialogElement>("dlg"); d.oncancel = null;
+	d.replaceChildren(h("h2", {}, row ? `版 ${row.v} に戻す` : "戻すのをやめる"), h("p", {}, `まだ公開していない ${n} 棟の編集は消えます。`), h("div", { class: "btns" }, h("button", { type: "button", click: () => d.close() }, "やめる"), h("button", { type: "button", id: "back-go", class: "primary", click: () => { d.close(); void goBack(row).catch(e => { out = (e as Error).message; panel(); }); } }, "編集を消して進む"))); d.showModal();
+}
+const VERSION_KIND: Record<api.Version["kind"], string> = { base: "初めて直す前", edit: "公開", restore: "前の版に戻した", outside: "ほかの道具で更新" };
+function historyBox(): HTMLElement {
+	const t = open!, box = h("section", { id: "history" }, h("h2", {}, "この升の履歴")), stop = !!busyCell || !!job;
+	if (t.edits.restore) box.append(h("p", { class: "job" }, `版 ${t.edits.restore.v} の形を開いています。「保存先に戻す」を押すと、この形になります。`), h("div", { class: "btns" }, h("button", { type: "button", id: "back-stop", disabled: stop, click: () => askBack(null) }, "戻すのをやめる")));
+	if (typeof hist === "string") { box.append(h("p", { class: "sub" }, hist === "wait" ? "読んでいます…" : `読めませんでした：${hist}`)); return box; }
+	if (!hist.length) { box.append(h("p", { class: "sub" }, "まだありません。この升を公開すると、直す前と後の 2 つの版が残ります。")); return box; }
+	const last = hist[hist.length - 1]; if (last.sha !== t.sha) box.append(h("p", { class: "sub" }, "いまのタイルは、最後の版の後にほかの道具で更新されています。次に公開する時に、版として残します。"));
+	box.append(h("ol", { class: "versions" }, ...[...hist].reverse().map(r => {
+		const now = r === last && r.sha === t.sha, n = (r.counts.buildings ?? 0) + (r.counts.buildings3d ?? 0), when = r.made ? new Date(r.made).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "日時不明";
+		return h("li", { "data-v": r.v }, h("div", {}, h("b", {}, `版 ${r.v}`), ` ${VERSION_KIND[r.kind]}${r.restored !== undefined ? `（版 ${r.restored}）` : ""}${now ? "・いまの形" : ""}`, h("p", { class: "sub" }, `${when}・立体と足形 ${n.toLocaleString()}${r.edits && r.edits.added + r.edits.dropped ? `・外した ${r.edits.dropped}・足した ${r.edits.added}` : ""}`)),
+			h("div", { class: "btns" }, h("button", { type: "button", "data-cmp": r.v, disabled: stop, "aria-pressed": String(cmp?.v === r.v), click: () => { if (cmp?.v === r.v) { cmp = null; view.setGhost(null); panel(); } else void compare(r.v); } }, "比べる"), now || t.edits.restore?.v === r.v ? null : h("button", { type: "button", "data-back": r.v, disabled: stop, click: () => askBack(r) }, "この版に戻す")));
+	})));
+	if (cmp) {
+		const d = cmp.r.diff, pick = (name: string, n: number, ids: string[]): HTMLElement | null => n ? h("li", {}, `${name} ${n.toLocaleString()}`, ids.length ? h("button", { type: "button", click: () => { sel = ids.filter(id => meshOf(id)); view.select(sel); if (sel.length === 1) view.focus(sel[0]); hint(); panel(); } }, "選ぶ") : null) : null, after = (l: { after: string[] }[]): string[] => l.flatMap(g => g.after);
+		const rows = [pick("変わった棟", d.changed.length, after(d.changed)), pick("分かれた棟", d.split.length, after(d.split)), pick("まとまった棟", d.merged.length, after(d.merged)), pick("組み替わった所", d.regrouped.length, after(d.regrouped)), pick("増えた棟", d.added.length, d.added), pick("無くなった棟", d.removed.length, []), pick("増えた部品", d.parts.added, []), pick("無くなった部品", d.parts.removed, [])].filter((x): x is HTMLElement => !!x);
+		box.append(h("div", { id: "diff", class: "job" }, h("p", {}, `版 ${cmp.v} から、いまの画面まで${rows.length ? "" : "、変わった棟はありません"}`), rows.length ? h("ul", {}, ...rows) : null, rows.length ? h("p", { class: "sub" }, "赤く透けた形が、前の版です。") : null));
+	}
+	return box;
+}
+function exportBox(): HTMLElement {
+	const stop = !!busyCell || !!job, pick = h("select", { id: "ex-level", change: ev => { level = (ev.target as HTMLSelectElement).value; panel(); } }, ...([["2", "LoD2 まで（いまの形）"], ["1", "LoD1（すべて箱）"], ["12", "遠くは LoD1、近くは LoD2"]] as const).map(([v, n]) => h("option", { value: v, selected: v === level }, n)));
+	return h("section", { id: "export" }, h("h2", {}, "この升を書き出す"), h("div", { class: "row" }, h("label", { for: "ex-level" }, "細かさ"), pick),
+		h("div", { class: "btns" }, h("button", { type: "button", id: "ex-mlt", disabled: stop || level === "12", click: () => { void exportCell("mlt"); } }, "MLT"), h("button", { type: "button", id: "ex-3dt", disabled: stop, click: () => { void exportCell("3dtiles"); } }, "3D Tiles")),
+		h("p", { class: "sub" }, level === "12" ? "遠近で切り替える形は 3D Tiles だけです。" : "公開していない編集も入ります。"), busyCell ? h("p", { class: "job", role: "status" }, busyCell) : null, out ? h("p", { class: "sub", id: "ex-note", role: "status" }, out) : null);
+}
 
 // ── 点群 ──
 async function lidar(ids: string[]): Promise<void> {
@@ -102,14 +151,15 @@ async function exportGlb(ids: string[]): Promise<void> {
 	const g3 = ids.length === 1 ? glbOf(ids[0]) : null;
 	if (g3) {   // LoD3 は、材質と画像の付いた元の GLB を、いまの場所で返す
 		const t = open!, m = meshOf(ids[0])!, raw = await api.getGlb(g3.sha).catch((e: Error) => { hint(`書き出せませんでした：${e.message}`); return null; }); if (!raw) return;
-		return saveGlb(wrapGlb(raw, g3, t.model.frame, centre(m), m.ground, { order: t.model.frame.order, npix: t.npix, sha: t.sha, id: ids[0] }), ids);
+		return saveGlb(wrapGlb(raw, g3, t.model.frame, centre(m), m.ground, { order: t.model.frame.order, npix: t.npix, sha: t.baseSha, id: ids[0] }), ids);
 	}
 	const t = open!, f = t.model.frame, all = raised(), set = [...new Set(ids.flatMap(id => [id, ...(kindNow(id) === PART ? [] : riders(meshOf(id)!, all).map(r => r.id))]))], first = meshOf(ids[0])!, [lon, lat] = f.toLonLat(...centre(first));
-	const anchor: GlbAnchor = { lon, lat, ground: first.ground, order: f.order, npix: t.npix, sha: t.sha }, bytes = writeGlb(set.map(id => ({ id, mesh: meshOf(id)! })), f, anchor); saveGlb(bytes, ids);
+	const anchor: GlbAnchor = { lon, lat, ground: first.ground, order: f.order, npix: t.npix, sha: t.baseSha }, bytes = writeGlb(set.map(id => ({ id, mesh: meshOf(id)! })), f, anchor); saveGlb(bytes, ids);
 }
 function saveGlb(bytes: Uint8Array<ArrayBuffer>, ids: string[]): void {
-	const t = open!, f = t.model.frame, url = URL.createObjectURL(new Blob([bytes], { type: "model/gltf-binary" })), a = h("a", { href: url, download: `${cellName(f.order, t.npix).replace(/\W/g, "-")}_${ids.length > 1 ? `${ids.length}棟` : ids[0].replaceAll("|", "-")}.glb` }); a.click(); setTimeout(() => URL.revokeObjectURL(url), 10_000);
+	const t = open!, f = t.model.frame; saveBlob(new Blob([bytes], { type: "model/gltf-binary" }), `${cellName(f.order, t.npix).replace(/\W/g, "-")}_${ids.length > 1 ? `${ids.length}棟` : ids[0].replaceAll("|", "-")}.glb`);
 }
+function saveBlob(b: Blob, name: string): void { const url = URL.createObjectURL(b); h("a", { href: url, download: name }).click(); setTimeout(() => URL.revokeObjectURL(url), 10_000); }
 function chooseGlb(): void { const i = h("input", { type: "file", accept: ".glb,model/gltf-binary" }) as HTMLInputElement; i.onchange = () => { if (i.files?.[0]) void importGlb(i.files[0]); }; i.click(); }
 const HEAVY = 3000;   // これより三角形が多い形は、減らすのを初めから選んでおく（タイルの建物は普通 10〜数百）
 async function importGlb(file: File): Promise<void> {
@@ -118,7 +168,7 @@ async function importGlb(file: File): Promise<void> {
 	const fail = (e: unknown): void => { busy = false; title(h("p", { class: "warn", id: "glb-error" }, `${file.name}：${(e as Error).message}`), h("div", { class: "btns" }, h("button", { type: "button", click: () => d.close() }, "閉じる"))); if (!d.open) d.showModal(); };
 	let raw: Uint8Array; try { raw = new Uint8Array(await file.arrayBuffer()); g = readGlb(raw); } catch (e) { return fail(e); }
 	// 同じ版のこのタイルから書き出した物は、番号で元の建物に当てる
-	const mine = !!g.anchor && g.anchor.npix === t.npix && g.anchor.order === f.order && g.anchor.sha === t.sha, known = new Map<string, typeof g.parts>(), rest: typeof g.parts = [];
+	const mine = !!g.anchor && g.anchor.npix === t.npix && g.anchor.order === f.order && g.anchor.sha === t.baseSha, known = new Map<string, typeof g.parts>(), rest: typeof g.parts = [];
 	for (const p of g.parts) if (mine && p.id && (base.has(p.id) || entry(p.id)?.mesh)) known.set(p.id, [...(known.get(p.id) ?? []), p]); else rest.push(p);
 	const target = sel.length === 1 && kindNow(sel[0]) !== PART ? sel[0] : null, tris = g.parts.reduce((n, p) => n + p.mesh.t.length / 3, 0), whole = mergeParts(g.parts), b = boxOf(whole), [lo, hi] = zRange(whole);
 	const inTile = !!g.anchor && f.fromLonLat(g.anchor.lon, g.anchor.lat).every(v => Math.abs(v) < 2500);
@@ -177,7 +227,7 @@ function panel(): void {
 	if (sel.length === 1) kids.push(one(sel[0]));
 	else if (sel.length > 1) kids.push(h("section", {}, h("h2", {}, `${sel.length.toLocaleString()} 棟を選んでいます`), h("div", { class: "btns" }, h("button", { type: "button", click: () => { sel = []; view.select(sel); hint(); panel(); } }, "選択を外す"), h("button", { type: "button", click: () => { void exportGlb(sel); } }, "GLB で書き出す"), h("button", { type: "button", class: "danger", click: remove }, "すべて消す"))));
 	else kids.push(h("section", {}, h("p", { class: "sub" }, "建物を選ぶと、ここで形を直せます。"), h("div", { class: "btns" }, h("button", { type: "button", id: "glb-add", click: chooseGlb }, "GLB から建物を足す"))));
-	kids.push(lidarBox());
+	kids.push(lidarBox()); if (!sel.length || cmp) kids.push(historyBox()); if (!sel.length) kids.push(exportBox());
 	p.replaceChildren(...kids.filter((x): x is HTMLElement => !!x)); if (focus) document.getElementById(focus)?.focus();
 	$<HTMLButtonElement>("undo").disabled = !undo.length; $<HTMLButtonElement>("redo").disabled = !redo.length;
 }
@@ -229,7 +279,7 @@ async function publish(): Promise<void> {
 		busy = true; const l = h("p", { class: "job", role: "status" }, "控えを取っています…"); view_(l);
 		try {
 			const r = await api.waitJob<api.UploadResult>((await api.startUpload()).id, s => { l.textContent = s; }); busy = false; state = await api.getState(); $<HTMLButtonElement>("publish").disabled = !state.edits.length;
-			view_(h("p", { id: "done" }, "保存先に戻しました。読み戻して、中身が一致することも確かめました。"), h("p", { class: "sub" }, `控え：${r.backup}`), h("div", { class: "btns" }, h("button", { type: "button", class: "primary", click: close }, "閉じる")));
+			view_(h("p", { id: "done" }, "保存先に戻しました。読み戻して、中身が一致することも確かめました。"), r.historyError ? h("p", { class: "warn" }, `升の履歴に行を足せませんでした（${r.historyError}）。次にこの升を公開する時に埋めます。`) : null, h("p", { class: "sub" }, `控え：${r.backup}`), h("div", { class: "btns" }, h("button", { type: "button", class: "primary", click: close }, "閉じる")));
 			if (open) { const n = open.npix; open = null; await openCell(n); }
 		} catch (e) { fail(e); }
 	}

@@ -35,6 +35,7 @@
 		},
 		"./labelsync": "./src/labelsync.ts",
 		"./terrain": "./src/terrain.ts",
+		"./geoid": "./src/geoid.ts",
 		"./hpxground": "./src/hpxground.ts",
 		"./hpxhypso": "./src/hpxhypso.ts",
 		"./hpxground-remote": "./src/hpxground-remote.ts",
