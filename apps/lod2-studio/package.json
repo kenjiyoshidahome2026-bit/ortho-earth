@@ -14,6 +14,7 @@
 		"@ortho-earth/core": "*",
 		"@ortho-earth/equal": "*",
 		"@ortho-earth/globe": "*",
+		"@ortho-earth/hpxmap": "*",
 		"@ortho-earth/tile-formats": "*",
 		"three": "^0.187.0"
 	},

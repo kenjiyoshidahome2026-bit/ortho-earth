@@ -17,6 +17,7 @@
 		"@ortho-earth/bldgedit": "*",
 		"@ortho-earth/core": "*",
 		"@ortho-earth/globe": "*",
+		"@ortho-earth/hpxmap": "*",
 		"@ortho-earth/equal": "*"
 	}
 }

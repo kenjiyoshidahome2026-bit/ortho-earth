@@ -2,8 +2,8 @@
 //   組み立ては unmap-equaltiles（v3 の雛形）と同じ：基図も標高も EqualTiles・エンジンは WebGPU だけ。引いた世界は Equal Earth（world.ts）
 import { hpxBoundary, hpxNeighbors, cellOf } from "@ortho-earth/core/healpix";
 import { tileAt } from "@ortho-earth/bldgedit";
-import { sourcesFrom, equalTilesTerrain, probeTiles, LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, DEM_ATTRIBUTION, buildingsAttribution } from "../unmap-equaltiles/sources.ts";
-import { backdropStyle, equalTilesStyle, setNameLang, COLORS, SEA, SEA_HYPSO_COLOR, HYPSO, HYPSO_COLOR, WORLD_SHADE, OSM_MINZOOM, BUILDINGS_MINZOOM, MINOR_ORDER, MINOR_VIEW_ZOOM } from "../unmap-equaltiles/style.ts";
+import { sourcesFrom, equalTilesTerrain, probeTiles, LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, DEM_ATTRIBUTION, buildingsAttribution } from "@ortho-earth/hpxmap/sources";
+import { backdropStyle, equalTilesStyle, setNameLang, COLORS, SEA, SEA_HYPSO_COLOR, HYPSO, HYPSO_COLOR, WORLD_SHADE, OSM_MINZOOM, BUILDINGS_MINZOOM, MINOR_ORDER, MINOR_VIEW_ZOOM } from "@ortho-earth/hpxmap/style";
 import { openWorld, WORLD_IN, WORLD_OUT } from "./world.ts";
 import type { World } from "./world.ts";
 
