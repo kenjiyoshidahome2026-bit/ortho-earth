@@ -236,6 +236,62 @@ export function mergingSource(inner: Source): Source {
 		},
 	};
 }
+
+// 回数に上限のある置き場のまとめ読み（2026-12-26・本人「標高も」）：huggingface.co は 1 つの IP から 5 分 3,000 回まで。
+//   /japan/pointcloud は 1 画面で標高 788 回・オルソ 128 回を 1 タイル 1 回で読み、2〜3 回開き直すと 429 に当たった。
+//   mergingSource は同じ数 ms に頼まれた分だけまとめる。こちらは同時に出す数を絞り、枠が空くのを待つ間に溜まった読みのうち、ファイルの上で隣り合う物を 1 本にする
+//   （PMTiles は Hilbert 順＝近くのタイルは続き）。新しく頼まれた読みほど先（今の画面）。429 はこのアーカイブの読みを止めて、待ってから続ける。
+const QUOTA_HOST = /^https:\/\/(?:[\w-]+\.)*(?:huggingface\.co|hf\.co)\//i;
+export const isQuotaHost = (src: string): boolean => QUOTA_HOST.test(src);
+export interface QuotaOptions { /** 同時に出す数 */ parallel?: number; /** 間がこれ以下なら捨て読みしてつなぐ（B） */ gap?: number; /** 1 回の上限（B） */ max?: number; windowMs?: number; /** 429 をやり直す回数 */ retries?: number; sleep?: (ms: number) => Promise<void> }
+export function quotaSource(inner: Source, { parallel = 4, gap = 256 * 1024, max = 8 * 1024 * 1024, windowMs = 6, retries = 5, sleep = ms => new Promise(r => setTimeout(r, ms)) }: QuotaOptions = {}): Source {
+	type Q = Want & { off: () => void };
+	let q: Q[] = [], live = 0, t: ReturnType<typeof setTimeout> | null = null, pause: Promise<void> | null = null;
+	const aborted = (): DOMException => new DOMException("aborted", "AbortError");
+	const take = (): Q[] => {   // 一番新しい要求と、その前後に続く要求
+		const first = q[q.length - 1], a = [...q].sort((x, y) => x.offset - y.offset), end = (w: Q): number => w.offset + w.length;
+		let i = a.indexOf(first), j = i, lo = first.offset, hi = end(first);
+		for (let grew = true; grew;) {
+			grew = false;
+			const n = a[j + 1]; if (n && n.offset - hi <= gap && Math.max(hi, end(n)) - lo <= max) { hi = Math.max(hi, end(n)); j++; grew = true; }
+			const p = a[i - 1]; if (p && lo - end(p) <= gap && Math.max(hi, end(p)) - p.offset <= max) { lo = p.offset; hi = Math.max(hi, end(p)); i--; grew = true; }
+		}
+		const g = a.slice(i, j + 1), s = new Set(g); q = q.filter(w => !s.has(w)); return g;
+	};
+	const run = async (g: Q[]): Promise<void> => {
+		const lo = g[0].offset, hi = g.reduce((m, w) => Math.max(m, w.offset + w.length), 0), ac = new AbortController();
+		const gone = (): void => { if (g.every(w => w.signal?.aborted)) ac.abort(); };   // 全員が要らなくなった時だけ回線を切る
+		for (const w of g) w.signal?.addEventListener("abort", gone, { once: true });
+		try {
+			for (let k = 0; ; k++) {
+				while (pause) await pause;
+				if (g.every(w => w.signal?.aborted)) return;
+				try {
+					const r = await inner.getBytes(lo, hi - lo, ac.signal, g[0].etag);
+					for (const w of g) w.res({ ...r, data: g.length === 1 ? r.data : r.data.slice(w.offset - lo, w.offset - lo + w.length) });
+					return;
+				} catch (e) {
+					if (k >= retries || !/\b429\b/.test(String((e as Error)?.message))) throw e;
+					pause ??= sleep(Math.min(60, 5 * 2 ** k) * 1000).then(() => { pause = null; });
+				}
+			}
+		} catch (e) { for (const w of g) w.rej(e); }
+		finally { for (const w of g) { w.off(); w.signal?.removeEventListener("abort", gone); } }
+	};
+	const pump = (): void => { t = null; while (live < parallel && q.length) { live++; run(take()).finally(() => { live--; pump(); }); } };
+	return {
+		getKey: () => inner.getKey(),
+		getBytes: (offset, length, signal, etag) => {
+			if (offset < 16384) return inner.getBytes(offset, length, signal, etag);   // 先頭（ヘッダと根の索引）は待たせない
+			if (signal?.aborted) return Promise.reject(aborted());
+			return new Promise((res, rej) => {
+				const cut = (): void => { q = q.filter(x => x !== w); rej(aborted()); }, w: Q = { offset, length, signal, etag, res, rej, off: () => signal?.removeEventListener("abort", cut) };
+				signal?.addEventListener("abort", cut, { once: true });
+				q.push(w); t ??= setTimeout(pump, windowMs);
+			});
+		},
+	};
+}
 export const pmtilesParallelRanges = (url: string): void => { parallel.add(srcOf(url)); };
 
 // Range で読めない置き場の見分け（2026-11-28・探りの 1 往復をやめた）：以前は開く前に `bytes=0-0` を 1 本送って 206 か 200 かを見ていた＝初めて開く時に 1 往復余分。
@@ -290,7 +346,7 @@ async function openArchive(src: string): Promise<PMTiles> {
 	const store = rangeCacheFlag.on ? await openRangeStore() : null;
 	const sched = getScheduler(), key = `${originKey(src)}|pmtiles`;
 	sched.setConcurrency(pmConc, key);
-	const net = scheduledSource(noStoreSource(m, src), src, sched, key);   // 回線＝共通の取り順を通す。Range は no-store で引く（基図の PMTiles も・2026-11-28）＝取り順の枠が本当に同時に出る
+	const one = scheduledSource(noStoreSource(m, src), src, sched, key), net = isQuotaHost(src) ? quotaSource(one) : one;   // 回線＝共通の取り順を通す。Range は no-store で引く（基図の PMTiles も・2026-11-28）＝取り順の枠が本当に同時に出る
 	return new m.PMTiles(probingSource(src, store ? cachingSource(src, net, async () => store, () => new m.EtagMismatch("archive changed")) : net), dirs);
 }
 
