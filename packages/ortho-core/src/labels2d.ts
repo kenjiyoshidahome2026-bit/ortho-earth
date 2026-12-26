@@ -124,8 +124,9 @@ export interface LabelLayer {
 	setElevBase(k: number): void;
 	setSky(data: SkyLabels | null): void;
 	setClip(planes: ClipPlane[] | null | undefined): void;
-	/** 深いチルトで注記を消す（Kenji 2026-12-25「チルトが深くなると地名を出す必要がない」）＝[薄くし始める, 消え切る]（度）。消えている間は衝突判定もしない。null＝消さない（既定） */
-	setTiltFade(deg: readonly [number, number] | null | undefined): void;
+	/** 深いチルトで注記を消す（Kenji 2026-12-25「チルトが深くなると地名を出す必要がない」）＝[薄くし始める, 消え切る]（度）。消えている間は衝突判定もしない。null＝消さない（既定）。
+	 *  zoom＝[効き始める, 全部効く]（z）＝その z より引いた絵では傾けても消さない（Kenji 2026-12-26「条件として、ビルが立ち上がったらにしましょう」＝建物が立つ z）。無し＝どの z でも */
+	setTiltFade(deg: readonly [number, number] | null | undefined, zoom?: readonly [number, number] | null): void;
 	setMoon(data: SkyMoon | null): void;
 	setClock(c: ClockAnchor | null | undefined): void;
 	setImage(name: string, img: LabelImageInput): void;
@@ -599,9 +600,11 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 	let clipPl: ClipPlane[] | null = null;
 	function setClip(planes: ClipPlane[] | null | undefined) { clipPl = planes && planes.length ? planes : null; dirty = true; }
 	// 深いチルトの注記の消し（[t0, t1] ラジアン）。tiltOff＝前のフレームで消え切っていた（戻った時に衝突判定をすぐやり直す）
-	let tiltFade: [number, number] | null = null, tiltOff = false;
-	function setTiltFade(deg: readonly [number, number] | null | undefined) { tiltFade = deg && deg[1] > 0 ? [deg[0] * Math.PI / 180, Math.max(deg[0], deg[1]) * Math.PI / 180] : null; dirty = true; }
-	const tiltK = (pitch: number) => { if (!tiltFade) return 1; const [a, b] = tiltFade; if (pitch <= a) return 1; if (pitch >= b) return 0; const t = (pitch - a) / (b - a); return 1 - t * t * (3 - 2 * t); };
+	let tiltFade: [number, number] | null = null, tiltZoom: [number, number] | null = null, tiltOff = false;
+	function setTiltFade(deg: readonly [number, number] | null | undefined, zoom?: readonly [number, number] | null) { tiltFade = deg && deg[1] > 0 ? [deg[0] * Math.PI / 180, Math.max(deg[0], deg[1]) * Math.PI / 180] : null; tiltZoom = zoom ? [zoom[0], Math.max(zoom[0], zoom[1])] : null; dirty = true; }
+	const ramp = (v: number, a: number, b: number) => { if (v <= a) return 0; if (v >= b) return 1; const t = (v - a) / (b - a); return t * t * (3 - 2 * t); };
+	// 1＝出す・0＝消す。傾きの消し（tiltFade）に z の門（tiltZoom）を掛ける＝建物が立つ前の z では傾けても消さない
+	const tiltK = (pitch: number, zoom: number) => { if (!tiltFade) return 1; const zk = tiltZoom ? (tiltZoom[1] > tiltZoom[0] ? ramp(zoom, tiltZoom[0], tiltZoom[1]) : +(zoom >= tiltZoom[0])) : 1; return 1 - ramp(pitch, tiltFade[0], tiltFade[1]) * zk; };
 	// 月＝満ち欠けの円盤（注記トグルと独立＝天体なので常設）。{ cel, sunCel, k }＝方向・太陽方向・輝面比。
 	let moon: SkyMoon | null = null;
 	function setMoon(data: SkyMoon | null) { moon = data; }
@@ -854,7 +857,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		const fogF = Math.max(st.camDist * 5.0, 0.026 * pfFog);
 		projGen++;   // 折れ線の投影の覚え（lp 2）はこのフレームの間だけ
 		curPitch = cam.pitch || 0;
-		const tk = tiltK(curPitch);
+		const tk = tiltK(curPitch, cam.zoom ?? 99);
 		if (tk <= 0) {   // 深いチルト＝注記は描かない・衝突判定も組まない（星空だけ）。フェードの覚えも流す＝戻した時は新しい当選からフェードイン
 			if (!tiltOff) { tiltOff = true; colStep = null; winners.clear(); winBox.clear(); fades.clear(); }
 			sink.begin(W, H, dpr); drawSky(st, cam, Wc, Hc, dpr); sink.end();

@@ -3465,9 +3465,13 @@ map.setPostChain = chain => applyPostChain(chain);
 // 深いチルトで注記を消す（Kenji 2026-12-25）。?labtilt=40,50＝その角度（度）で薄くして消す・?labtilt=0＝消さない＝アプリの指定より URL が勝つ
 const labTiltQ = /[?&]labtilt=([\d.]+)(?:,([\d.]+))?/.exec(location.search);
 const labTiltUrl: [number, number] | null | undefined = !labTiltQ ? undefined : +labTiltQ[1] > 0 ? [+labTiltQ[1], Math.max(+labTiltQ[1], +(labTiltQ[2] ?? labTiltQ[1]))] : null;
-const sendLabTilt = (v: readonly [number, number] | null) => { wPost({ type: "set", cmd: "labTilt", data: v ? [v[0], v[1]] : null }); requestDraw(); };
-if (labTiltUrl !== undefined) sendLabTilt(labTiltUrl);
-map.setLabelTiltFade = deg => { if (labTiltUrl === undefined) sendLabTilt(deg && deg[1] > 0 ? deg : null); return map; };
+// ?labtiltz=16,17＝消すのはこの z から（建物が立つ z・アプリの指定より URL が勝つ）・?labtiltz=0＝どの z でも
+const labTiltZQ = /[?&]labtiltz=([\d.]+)(?:,([\d.]+))?/.exec(location.search);
+const labTiltZUrl: [number, number] | null | undefined = !labTiltZQ ? undefined : +labTiltZQ[1] > 0 ? [+labTiltZQ[1], Math.max(+labTiltZQ[1], +(labTiltZQ[2] ?? labTiltZQ[1]))] : null;
+let labTiltDeg: readonly [number, number] | null = null, labTiltZoom: readonly [number, number] | null = null;
+const sendLabTilt = () => { const d = labTiltUrl !== undefined ? labTiltUrl : labTiltDeg, z = labTiltZUrl !== undefined ? labTiltZUrl : labTiltZoom; wPost({ type: "set", cmd: "labTilt", data: d ? { deg: [d[0], d[1]], zoom: z ? [z[0], z[1]] : null } : null }); requestDraw(); };
+if (labTiltUrl !== undefined || labTiltZUrl !== undefined) sendLabTilt();
+map.setLabelTiltFade = (deg, zoom) => { labTiltDeg = deg && deg[1] > 0 ? deg : null; labTiltZoom = zoom ?? null; sendLabTilt(); return map; };
 map.setRenderFx = fx => { wPost({ type: "set", cmd: "fx", data: fx && typeof fx === "object" ? { ...fx } : {} }); requestDraw(); return map; };   // 描画の質の旗の実行時切替（WebGPU の fx.ao など・GL2 は読まない）＝Cesium の ambientOcclusion（順 4・2026-10-28）
 map.getPostChain = () => postChain.map(x => ({ ...x }));
 map.setPostProcess = p => (Array.isArray(p) ? applyPostChain(p) : applyPostChain(p == null ? null : { bloom: p.bloom, vignette: p.vignette, fxaa: p.fxaa, tonemap: p.tonemap, lut: p.lut }));

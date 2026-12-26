@@ -190,7 +190,7 @@ if (card) {
 			debugGlobals: Q.get("debug") === "1" || Q.has("stoplog"),
 		});
 		dismissBoot();
-		map.setLabelTiltFade(LABEL_TILT_FADE);   // 深いチルトで注記を消す（style.ts）
+		map.setLabelTiltFade(LABEL_TILT_FADE, bldH);   // 深いチルトで注記を消す（style.ts）＝建物が立つ z（bldH・既定 16〜17）から（Kenji 2026-12-26）
 		if (NIGHT_BASE) void mountNight(map as never, NIGHT_BASE, NIGHT === "gray", NIGHT_SUN_MS, CLOUDS).catch(e => console.warn("[unmap-equaltiles] night", e));
 		if (CLOUDS) void mountClouds(map as never, CLOUDS.base, !NIGHT ? "day" : NIGHT_SUN_MS != null ? "sun" : "night", CLOUDS.op, NIGHT_SUN_MS).catch(e => console.warn("[unmap-equaltiles] clouds", e));
 		// ズームで傾きの上限（試し ?tiltcap=1・値は style.ts の TILT_CAP_BY_ZOOM）

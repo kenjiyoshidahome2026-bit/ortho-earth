@@ -39,7 +39,8 @@ export const WORLD_SHADE = 0.6;
 export const WORLD_REAL_ZOOM: [number, number] = [2, 3];
 /** この z（MapLibre の z）より下は世界帯（基底＝EqualTiles の段彩の絵・国境と国名はエンジン）＝エンジンの世界帯の上限と揃える */
 // 深いチルトで注記（地名・道の名・駅名など全部）を消す（Kenji 2026-12-25「チルトが深くなると地名を出す必要がない」「戻せば、名前が分かる」）。
-// [薄くし始める, 消え切る]（度）＝試しの値。?labtilt=40,50 で変えられる・?labtilt=0＝消さない
+// [薄くし始める, 消え切る]（度）＝試しの値。?labtilt=40,50 で変えられる・?labtilt=0＝消さない。
+// 条件は建物が立ち上がった時だけ（Kenji 2026-12-26）＝BUILDINGS_HEIGHT_ZOOM（z16〜17）で効き始める・?labtiltz= で変えられる
 export const LABEL_TILT_FADE: [number, number] = [40, 50];
 export const OSM_MINZOOM = 5.5;
 /** この z から建物を出す。建物は Norder 12 だけにあり、道は Norder 11 で出そろう＝これより引いた視点では Norder 12 を読まない（軽い）。
