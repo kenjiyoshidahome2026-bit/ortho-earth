@@ -14,10 +14,10 @@ import { lowMem } from "@ortho-earth/globe/boot/tier.js";
 import { listLocal, localUrl, hasWorld, mountLocalPanel } from "./local-data.ts";
 import type { LocalState } from "./local-data.ts";
 import { savedCells, cellsCenter, AREA_ORDER } from "./area-cells.ts";
-import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, GSI_ATTRIBUTION, INFRA_ATTRIBUTION, PLATEAU_ATTRIBUTION, lod2Attribution, buildingsAttribution, V3_BUILDINGS_LOD2_ATTRIBUTIONS, V3, equalTilesTerrain, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
+import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, GSI_ATTRIBUTION, INFRA_ATTRIBUTION, PLATEAU_ATTRIBUTION, lod2Attribution, buildingsAttribution, V3_BUILDINGS_LOD2_ATTRIBUTIONS, V3, wholeFaces, equalTilesTerrain, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
 import { NAME_LANGS, NAME_LANG_LABEL, isNameLang } from "./style.ts";
 import type { NameLang } from "./style.ts";
-import { setNameLang, tiltCapAt } from "./style.ts";
+import { LABEL_TILT_FADE, setNameLang, tiltCapAt } from "./style.ts";
 import { NIGHT_END, mountClouds, mountNight, nightifyStyle, setCloudZoom, setNightGain, setNightZoom } from "./night.ts";
 import { BUILDINGS_ALPHA, BUILDINGS_EDGE, BUILDINGS_HEIGHT_ZOOM, BUILDINGS_MINZOOM, BUILDINGS_RANGE, ROAD_MESH_MINZOOM, COLORS, MINOR_ORDER, MINOR_VIEW_ZOOM, SEA, SEA_HYPSO_COLOR, WORLD_REAL_ZOOM, WORLD_SHADE, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
@@ -28,7 +28,7 @@ if (!ONLINE && !Q.has("lod2")) SRC.lod2 = [];   // 既定の橋の束は通信�
 /** 引いた地球の夜の街の灯と雲（2026-12-20 Kenji「現状の低ズームに夜の絵と雲の絵を追加しよう」・12/18 のデモから）。
  *  既定＝今の時刻の本物の昼夜（夜の側だけ灯・灰色版を描く側で灯の色に塗る）・z2.5〜3.5 で普通の地球へ（Kenji 12/18 の決定）。
  *  ?night=0＝夜なし・?night=all（gray）＝全部夜・?night=color(-sun)＝色版・?nightz=a,b＝切り替えの z・?nightsrc=＝束の置き場 */
-const NIGHT_R2 = "https://tiles.equaltiles.org/jtrial/world/night";
+const NIGHT_R2 = "https://r2.equaltiles.org/GIS/hpx/jtrial/world/night";
 const NIGHT_Q0 = Q.get("night") ?? "gray-sun", NIGHT_Q = NIGHT_Q0 === "all" ? "gray" : NIGHT_Q0 === "sun" ? "gray-sun" : NIGHT_Q0;
 const NIGHT = NIGHT_Q !== "0" && (ONLINE || Q.has("nightsrc")) ? (/^color/.test(NIGHT_Q) ? "color" : "gray") : null;
 const NIGHT_SUN_MS = NIGHT && /sun$/.test(NIGHT_Q) ? Date.now() : null;   // いつも今の時刻（太陽・月・星と同じ。時刻を変える口は持たない・Kenji 12/21）
@@ -144,7 +144,7 @@ if (card) {
 	// 版の確かめ（unmap の M5）：保存した時の束の made とオンラインの made を比べ、違えば札に「Update all」（全部の範囲を同じ版に揃える＝セルの縁で道がずれない）
 	if (ONLINE && local.areas.length && !pending) void (async () => {
 		const { staleAreas, onlineIndexes, updateAll } = await import("./versions.ts");
-		const src = await onlineIndexes({ osm: SRC.tiles, plus: SRC.plus, dem: SRC.dem, bld: SRC.bld });
+		const src = await onlineIndexes({ osm: wholeFaces(SRC.tiles), plus: SRC.plus, dem: SRC.dem && wholeFaces(SRC.dem), bld: SRC.bld && wholeFaces(SRC.bld) });
 		const stale = staleAreas(local.areas, Object.fromEntries(Object.entries(src).map(([b, s]) => [b, s.index.made])));
 		if (!stale.length) return;
 		update = { count: stale.length, run: () => {
@@ -173,7 +173,7 @@ if (card) {
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(/^#[0-9a-f]{6}$/i.test(Q.get("bgdebug") ?? "") ? Q.get("bgdebug")! : undefined),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
-			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || SRC.roadPatch || bldUrl || gsiUrl || SRC.plateau || SRC.lod2.length || SRC.trees || SRC.infra ? { extraUrl: [plusUrl, ONLINE ? SRC.roadPatch : null, bldUrl, bldUrl && ONLINE ? SRC.bldPatch : null, gsiUrl, gsiBldUrl, SRC.plateau, ...SRC.lod2, SRC.trees, SRC.infra].filter((u): u is string => !!u) } : {})   /* 建物の差し替えの束は建物の束のすぐ後（その升の建物の層を丸ごと差し替える・端末に保存した建物の束の時は読まない）。地理院の束は建物の束の後＝置き換え（replaces）が先の足しの地名にも効く。LoD2 の束（covers）は建物の束より後＝その足形を棟ごとに外す */, style: NIGHT && NIGHT_SUN_MS == null ? nightifyStyle(equalTilesStyle(NAMES)) : equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, roadMeshMinZoom: ROAD_MESH_MINZOOM, buildingsRange: bldR, buildingsEdge: bldEdge, buildingsAlpha: bldAlpha, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: [TILES_ATTRIBUTION, gsiUrl ? GSI_ATTRIBUTION : null, SRC.infra && !gsiUrl ? INFRA_ATTRIBUTION : null, SRC.plateau ? PLATEAU_ATTRIBUTION : null, ...lod2Attribution(SRC.lod2), ...buildingsAttribution(bldAttr), ...(bldUrl && SRC.bld === V3 + "buildings/" ? V3_BUILDINGS_LOD2_ATTRIBUTIONS : [])].filter(Boolean).join(" · ") },
+			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || SRC.roadPatch || bldUrl || gsiUrl || SRC.plateau || SRC.lod2.length || SRC.trees || SRC.infra ? { extraUrl: [plusUrl, ONLINE ? SRC.roadPatch : null, bldUrl, bldUrl && ONLINE ? SRC.bldPatch : null, gsiUrl, gsiBldUrl, SRC.plateau, ...SRC.lod2, SRC.trees, SRC.infra].filter((u): u is string => !!u) } : {})   /* 建物の差し替えの束は建物の束のすぐ後（その升の建物の層を丸ごと差し替える・端末に保存した建物の束の時は読まない）。地理院の束は建物の束の後＝置き換え（replaces）が先の足しの地名にも効く。LoD2 の束（covers）は建物の束より後＝その足形を棟ごとに外す */, style: NIGHT && NIGHT_SUN_MS == null ? nightifyStyle(equalTilesStyle(NAMES)) : equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, roadMeshMinZoom: ROAD_MESH_MINZOOM, buildingsRange: bldR, buildingsEdge: bldEdge, buildingsAlpha: bldAlpha, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: [TILES_ATTRIBUTION, gsiUrl ? GSI_ATTRIBUTION : null, SRC.infra && !gsiUrl ? INFRA_ATTRIBUTION : null, SRC.plateau ? PLATEAU_ATTRIBUTION : null, ...lod2Attribution(SRC.lod2), ...buildingsAttribution(bldAttr), ...(bldUrl && SRC.bld && wholeFaces(SRC.bld) === V3 + "buildings/" ? V3_BUILDINGS_LOD2_ATTRIBUTIONS : [])].filter(Boolean).join(" · ") },
 			...(terr3 ? {} : { terrain }),
 			zoomMax: 20, chips: false, mesh: false,   // 18 → 20（Kenji 2026-12-05）→ 21（2026-12-24・#1559）→ 20 に戻す（2026-12-25 Kenji「zの最大値は20に戻してください」・z21 で傾けると表示が変）
 			// 注視点＝中心の地面の高さ（MapLibre の centerClampedToGround）。海面のままだと、z の距離が海面から測られ、標高の高い所（チベット・アンデス）の z18 では
@@ -190,6 +190,7 @@ if (card) {
 			debugGlobals: Q.get("debug") === "1" || Q.has("stoplog"),
 		});
 		dismissBoot();
+		map.setLabelTiltFade(LABEL_TILT_FADE, bldH);   // 深いチルトで注記を消す（style.ts）＝建物が立つ z（bldH・既定 16〜17）から（Kenji 2026-12-26）
 		if (NIGHT_BASE) void mountNight(map as never, NIGHT_BASE, NIGHT === "gray", NIGHT_SUN_MS, CLOUDS).catch(e => console.warn("[unmap-equaltiles] night", e));
 		if (CLOUDS) void mountClouds(map as never, CLOUDS.base, !NIGHT ? "day" : NIGHT_SUN_MS != null ? "sun" : "night", CLOUDS.op, NIGHT_SUN_MS).catch(e => console.warn("[unmap-equaltiles] clouds", e));
 		// ズームで傾きの上限（試し ?tiltcap=1・値は style.ts の TILT_CAP_BY_ZOOM）
@@ -229,7 +230,7 @@ if (card) {
 			void import("./area-picker.ts").then(({ openAreaPicker }) => openAreaPicker({
 				host: map.mapEl as HTMLElement, lang: getLang(), saved: savedCells(local.areas),
 				picture: () => map.hpxHypsoPicture(),   // Equal Earth の基図＝球の引いた世界と同じ絵
-				sources: ONLINE ? { osm: SRC.tiles, ...(SRC.plus ? { plus: SRC.plus } : {}), ...(SRC.dem ? { dem: SRC.dem } : {}), ...(SRC.bld ? { bld: SRC.bld } : {}) } : null,
+				sources: ONLINE ? { osm: wholeFaces(SRC.tiles), ...(SRC.plus ? { plus: SRC.plus } : {}), ...(SRC.dem ? { dem: wholeFaces(SRC.dem) } : {}), ...(SRC.bld ? { bld: wholeFaces(SRC.bld) } : {}) } : null,
 				needWorld: !hasWorld(local),
 				view: () => ({ lon: map.cam.center[0], lat: map.cam.center[1], zoom: map.cam.zoom }),
 			}, start)).catch(e => console.error("[unmap-equaltiles] area picker failed", e));

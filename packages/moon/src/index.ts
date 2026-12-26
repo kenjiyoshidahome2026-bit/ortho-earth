@@ -16,8 +16,8 @@ export type { MoonNameProps, MoonNamesOptions } from "./names.ts";
 export { moonColorPort } from "./color.ts";
 
 /** 既定の束（R2）。index.json と face{f}.pmtiles の置き場 */
-export const MOON_DEM_URL = "https://tiles.equaltiles.org/moon-dem/";
-export const MOON_COLOR_URL = "https://tiles.equaltiles.org/moon-color/";
+export const MOON_DEM_URL = "https://r2.equaltiles.org/GIS/hpx/jtrial-parts/moon-dem/";   // 面を 512 MB 未満の parts に切った版（中身は GIS/hpx/moon-dem/ と同じ・拠点に置かれる・2026-12-26）
+export const MOON_COLOR_URL = "https://r2.equaltiles.org/GIS/hpx/moon-color/";
 
 export interface MoonUiOptions {
 	/** 表・裏のボタン（既定 true） */ nearFar?: boolean;

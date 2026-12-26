@@ -19,3 +19,8 @@
 4. `bake-osm-trees.mjs --order=12 --ground-dem=<標高の束の置き場>`（HPX_AUTHALIC=1）→ `pack-healpix-pmtiles.mjs --mlt`＝木だけの束。
 5. 皇居など点群の白抜き：`kokyo-photo/`（地理院の写真から樹冠を取り、高さは点群の同じ幅の木から引く）の出力を `finish.py` の入力に足す。
 6. `add-trees-patch.mjs --live=<面 1> --prev=<今の buildings-patch> --trees=<4 の束> --out=<置き場>`：木のある升だけ「今の升＋層 trees」を差し替えの束に入れる（目録の layers・replaces に trees）。--prev に木を混ぜた後の束を渡すと、前の木を外して新しい木に替える。
+
+## 別の街を足す（静岡・2026-12-26）
+
+`add-trees-patch.mjs --keep=1` は、--prev の木を残して --trees の木がある升だけ足す（付けないと前の街の木が全部消える）。--live には升を `{ix}-{iy}.mlt` で取り出した置き場も渡せる。
+静岡（駿府城公園・城北公園とその間の街・7,294 本）は VIRTUAL SHIZUOKA 2021（CC BY 4.0・LAS は EPSG:6676・約 80 点/m²）から `sheet.py` で取り、`finish.py` を `SPARSE=25` で通した後、公園（OSM leisure=park）の外は同じ年の航空写真で樹冠が緑の物だけを残した（地図に無い家の屋根の誤読を外すため）。

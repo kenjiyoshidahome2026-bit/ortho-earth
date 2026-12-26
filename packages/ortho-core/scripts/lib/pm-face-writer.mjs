@@ -26,9 +26,10 @@ export async function dirs(entries) {   // → { root, leaves }（root は 16 KB
 /**
  * idx＝タイルの山の index.json に相当するもの（format・layers・extent・width・kind・encoding・tol・…）。画像（png／jpg／webp）と hpxd は gzip を掛けない
  * name・attribution は束のメタへ
+ * passthrough＝足すバイト列がもう束の中の形（読んだ束のタイルの圧縮のまま）＝縮め直さない。値は頭のタイル圧縮の番号（1＝なし・2＝gzip）＝元の束の頭 [98] を渡す（split-healpix-parts）
  */
-export function createFaceWriter(file, { face, idx, name, attribution }) {
-	const RTYPE = { png: 2, jpg: 3, jpeg: 3, webp: 4, hpxd: 0 }[idx.format], RASTER = RTYPE !== undefined, tileGz = RASTER ? async u8 => u8 : gz;
+export function createFaceWriter(file, { face, idx, name, attribution, passthrough }) {
+	const RTYPE = { png: 2, jpg: 3, jpeg: 3, webp: 4, hpxd: 0 }[idx.format], RASTER = RTYPE !== undefined, tileGz = passthrough || RASTER ? async u8 => u8 : gz;
 	const dataTmp = file + ".data", dfd = fs.openSync(dataTmp, "w");
 	const place = new Map(), entries = []; let dataLen = 0, contents = 0, n = 0, raw = 0, zmin = 99, zmax = 0, lastId = -1, pend = [];
 	async function flush() {   // 512 枚ずつまとめて gzip（並べて）→ 足す
@@ -74,7 +75,7 @@ export function createFaceWriter(file, { face, idx, name, attribution }) {
 			header.set([0x50, 0x4d, 0x54, 0x69, 0x6c, 0x65, 0x73], 0); header[7] = 3;
 			u64(dv, 8, rootOff); u64(dv, 16, root.length); u64(dv, 24, metaOff); u64(dv, 32, metaBytes.length); u64(dv, 40, leafOff); u64(dv, 48, leaves.length); u64(dv, 56, dataOff); u64(dv, 64, dataLen);
 			u64(dv, 72, n); u64(dv, 80, entries.length); u64(dv, 88, contents);
-			header[96] = 1; header[97] = 2; header[98] = RASTER ? 1 : 2; header[99] = RASTER ? RTYPE : idx.format === "mlt" ? 6 : 1; header[100] = zmin; header[101] = zmax;
+			header[96] = 1; header[97] = 2; header[98] = passthrough || (RASTER ? 1 : 2); header[99] = RASTER ? RTYPE : idx.format === "mlt" ? 6 : 1; header[100] = zmin; header[101] = zmax;
 			const e7 = v => Math.round(v * 1e7);
 			dv.setInt32(102, e7(bounds[0]), true); dv.setInt32(106, e7(bounds[1]), true); dv.setInt32(110, e7(bounds[2]), true); dv.setInt32(114, e7(bounds[3]), true);
 			header[118] = zmin; dv.setInt32(119, e7((bounds[0] + bounds[2]) / 2), true); dv.setInt32(123, e7((bounds[1] + bounds[3]) / 2), true);

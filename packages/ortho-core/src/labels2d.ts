@@ -124,6 +124,9 @@ export interface LabelLayer {
 	setElevBase(k: number): void;
 	setSky(data: SkyLabels | null): void;
 	setClip(planes: ClipPlane[] | null | undefined): void;
+	/** 深いチルトで注記を消す（Kenji 2026-12-25「チルトが深くなると地名を出す必要がない」）＝[薄くし始める, 消え切る]（度）。消えている間は衝突判定もしない。null＝消さない（既定）。
+	 *  zoom＝[効き始める, 全部効く]（z）＝その z より引いた絵では傾けても消さない（Kenji 2026-12-26「条件として、ビルが立ち上がったらにしましょう」＝建物が立つ z）。無し＝どの z でも */
+	setTiltFade(deg: readonly [number, number] | null | undefined, zoom?: readonly [number, number] | null): void;
 	setMoon(data: SkyMoon | null): void;
 	setClock(c: ClockAnchor | null | undefined): void;
 	setImage(name: string, img: LabelImageInput): void;
@@ -596,6 +599,12 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 	// 断面（#111 段 3）：面（clip.js clipPlanes の列・null＝切らない）。錨（標高の持ち上げ込み）が切られた側の注記は当選集合に入れない
 	let clipPl: ClipPlane[] | null = null;
 	function setClip(planes: ClipPlane[] | null | undefined) { clipPl = planes && planes.length ? planes : null; dirty = true; }
+	// 深いチルトの注記の消し（[t0, t1] ラジアン）。tiltOff＝前のフレームで消え切っていた（戻った時に衝突判定をすぐやり直す）
+	let tiltFade: [number, number] | null = null, tiltZoom: [number, number] | null = null, tiltOff = false;
+	function setTiltFade(deg: readonly [number, number] | null | undefined, zoom?: readonly [number, number] | null) { tiltFade = deg && deg[1] > 0 ? [deg[0] * Math.PI / 180, Math.max(deg[0], deg[1]) * Math.PI / 180] : null; tiltZoom = zoom ? [zoom[0], Math.max(zoom[0], zoom[1])] : null; dirty = true; }
+	const ramp = (v: number, a: number, b: number) => { if (v <= a) return 0; if (v >= b) return 1; const t = (v - a) / (b - a); return t * t * (3 - 2 * t); };
+	// 1＝出す・0＝消す。傾きの消し（tiltFade）に z の門（tiltZoom）を掛ける＝建物が立つ前の z では傾けても消さない
+	const tiltK = (pitch: number, zoom: number) => { if (!tiltFade) return 1; const zk = tiltZoom ? (tiltZoom[1] > tiltZoom[0] ? ramp(zoom, tiltZoom[0], tiltZoom[1]) : +(zoom >= tiltZoom[0])) : 1; return 1 - ramp(pitch, tiltFade[0], tiltFade[1]) * zk; };
 	// 月＝満ち欠けの円盤（注記トグルと独立＝天体なので常設）。{ cel, sunCel, k }＝方向・太陽方向・輝面比。
 	let moon: SkyMoon | null = null;
 	function setMoon(data: SkyMoon | null) { moon = data; }
@@ -848,6 +857,14 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 		const fogF = Math.max(st.camDist * 5.0, 0.026 * pfFog);
 		projGen++;   // 折れ線の投影の覚え（lp 2）はこのフレームの間だけ
 		curPitch = cam.pitch || 0;
+		const tk = tiltK(curPitch, cam.zoom ?? 99);
+		if (tk <= 0) {   // 深いチルト＝注記は描かない・衝突判定も組まない（星空だけ）。フェードの覚えも流す＝戻した時は新しい当選からフェードイン
+			if (!tiltOff) { tiltOff = true; colStep = null; winners.clear(); winBox.clear(); fades.clear(); }
+			sink.begin(W, H, dpr); drawSky(st, cam, Wc, Hc, dpr); sink.end();
+			nDrawn = 0; loopMs = lineMs = endMs = 0; drawMs = nowMs() - t0;
+			return !!sink.pending?.();
+		}
+		if (tiltOff) { tiltOff = false; dirty = true; }
 		if (!colStep && (dirty || now - lastCollide > recollideMs)) { colStep = collideStart(st, dpr, Wc, Hc, eScale, showFlat, fogF, cam.zoom ?? 99, cam.bearing || 0); colT = 0; lastCollide = now; dirty = false; }
 		if (colStep) {   // 当選がまだ無い（起動・全部消えた）時は 1 フレームで終える＝最初の注記を待たせない
 			const tc = nowMs(), done = colStep(LAB_SLICE > 0 && winners.size ? tc + LAB_SLICE : Infinity); colT += nowMs() - tc;
@@ -887,7 +904,7 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 			const rad = radiusOf(L, eScale, st, fogF); projectIntoU(st, uOf(L), L.anchor[0], L.anchor[1], rad, PJ);   // ライブ投影（標高込み）
 			const dx = PJ[0], dy = PJ[1], front = PJ[2];
 			if (front < 0) return;
-			const dop = op * distOp(L, !!L.lp), o = dop * (L.op ?? 1);   // dop＝フェード×距離（文字と記号で共有＝lonlatTo3D を 1 回だけ）
+			const dop = op * tk * distOp(L, !!L.lp), o = dop * (L.op ?? 1);   // dop＝フェード×距離（文字と記号で共有＝lonlatTo3D を 1 回だけ）
 			if (o <= 0.01) return;
 			nDrawn++;
 			sink.layer?.(L.li ?? null, L.k != null);   // 層の位置に描くか（T-P2）＝字も記号も標識も同じ列（T-P3）・利用者の層は最前面のまま
@@ -1067,5 +1084,5 @@ export function createLabelLayer(canvas: OffscreenCanvas | HTMLCanvasElement, { 
 	function placedDebug() { return dbg; }
 	function clearFontCache() { widthCache.clear(); advCache.clear(); fontGen++; dirty = true; sink.fontsChanged(); }   // 書体が載った（addFontFace）＝幅の覚え（行の束・線の字送り）を捨てて衝突判定からやり直す（旧＝字送りの覚えが代替書体の幅のまま残った）
 	const stats = (): LabelStats => ({ drawMs, collideMs, labels: nDrawn, collides: nCollides, cands: nCands, loopMs, lineMs, endMs, ...sink.stats() });
-	return { setLabels, setUserLabels, setUserVisible, setUserOrder, setElev, setElevBase, setSky, setClip, setMoon, setClock, setImage, removeImage, takeMissing, draw, clear, placed, placedDebug, clearFontCache, stats };
+	return { setLabels, setUserLabels, setUserVisible, setUserOrder, setElev, setElevBase, setSky, setClip, setTiltFade, setMoon, setClock, setImage, removeImage, takeMissing, draw, clear, placed, placedDebug, clearFontCache, stats };
 }

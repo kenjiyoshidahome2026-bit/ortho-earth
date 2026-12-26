@@ -1,7 +1,6 @@
 # kawazu 本番配信：Cloudflare Workers 静的アセット（www.ortho-earth.com/kawazu/）。unmap-equaltiles と同じ型（route + dist/site + 薄い Worker で COOP/COEP）。
 # デプロイ＝npm run deploy -w kawazu（点群の読み口の検定 → vite build → 出荷物の門 → wrangler deploy）
 name = "ortho-kawazu"
-main = "deploy-worker.js"
 compatibility_date = "2025-06-01"
 workers_dev = false
 
@@ -11,5 +10,3 @@ routes = [
 
 [assets]
 directory = "dist/site"
-binding = "ASSETS"
-run_worker_first = true
