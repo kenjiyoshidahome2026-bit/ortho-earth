@@ -10,6 +10,7 @@
 // worker でも main でも動く（fetch・createImageBitmap・OffscreenCanvas のみ）。
 import { createQmeshSource } from "./qmesh-src.ts";   // quantized-mesh（#110）＝同じ 4 つの口のソース（type:"quantized-mesh" で振り分け）
 import type { QmeshSpec, QmeshSpecInput } from "./qmesh-src.ts";
+import { isQuotaPMTiles } from "./quota-host.ts";
 import { createHpxDemSource } from "./elevation/hpxdem-src.ts";   // EqualTiles の標高（type:"equaltiles-dem"・面ごとの PMTiles の hpxd）＝同じ 4 つの口
 import type { HpxDemSpecInput } from "./elevation/hpxdem-src.ts";
 
@@ -23,7 +24,7 @@ export interface DemSpec { tiles: string[]; encoding: string; tileSize: number; 
 /** セルの標高格子（altpbf のタイルと同じ形＋出所と有効率） */
 export interface DemCell { data: Float32Array; width: number; height: number; lng: number; lat: number; range: number; source: string; valid: number }
 /** 標高ソースの 4 つの口（raster-dem と quantized-mesh で共通） */
-export interface DemSource { spec: DemSpec | QmeshSpec; ready?: Promise<unknown>; /** 全球を覆う標高（EqualTiles の束で bounds 無し＝月など）＝地形は R90 の床も穴埋めもこの源だけから取り、地球の全球アトラス・地球のタイルを読まない */ global?: boolean; covers(lng0: number, lat0: number, range?: number): boolean; height(lon: number, lat: number, zHint?: number | null): Promise<number>; heightSync?(lon: number, lat: number, zHint?: number | null): number; viaLoad?: boolean; cell(lng0: number, lat0: number, range?: number, N?: number): Promise<DemCell | null>; /** 手元のデータだけで同じ格子を（取りに出さない・仮の起伏・すぐ答える）。在るのは粗い起伏を先に出す源だけ（EqualTiles の coarseFirst）。null＝cell を待つ */ cellNow?(lng0: number, lat0: number, range?: number, N?: number): Promise<DemCell | null>; tileSpan?: (z: number) => number }
+export interface DemSource { spec: DemSpec | QmeshSpec; ready?: Promise<unknown>; /** 全球を覆う標高（EqualTiles の束で bounds 無し＝月など）＝地形は R90 の床も穴埋めもこの源だけから取り、地球の全球アトラス・地球のタイルを読まない */ global?: boolean; covers(lng0: number, lat0: number, range?: number): boolean; height(lon: number, lat: number, zHint?: number | null): Promise<number>; heightSync?(lon: number, lat: number, zHint?: number | null): number; viaLoad?: boolean; cell(lng0: number, lat0: number, range?: number, N?: number, seafloor?: boolean, live?: () => boolean): Promise<DemCell | null>; /** 手元のデータだけで同じ格子を（取りに出さない・仮の起伏・すぐ答える）。在るのは粗い起伏を先に出す源だけ（EqualTiles の coarseFirst）。null＝cell を待つ */ cellNow?(lng0: number, lat0: number, range?: number, N?: number): Promise<DemCell | null>; tileSpan?: (z: number) => number }
 interface DemTile { h: Float32Array; n: number }
 
 const lon2x = (lon: number, z: number): number => (lon + 180) / 360 * (1 << z);
@@ -190,7 +191,8 @@ export function createDemSource(spec0: DemSpecInput | QmeshSpecInput | HpxDemSpe
 		},
 		// セル（R01＝1°・R10＝10°）＝N×N の格子点（既定 N＝1025）。z＝セルの画素に見合う最小のズーム（R01 は cellZoom で固定可）。
 		// 取りに行くのは DEM の範囲（bounds）と重なるタイルだけ＝局所の細かい DEM でも 10° セルが膨れない
-		async cell(lng0: number, lat0: number, range = 1, N = 1025): Promise<DemCell | null> {
+		// live＝まだ要るか（窓が替わったら false）＝残りのタイルは取りに出さず null を返す
+		async cell(lng0: number, lat0: number, range = 1, N = 1025, _seafloor?: boolean, live?: () => boolean): Promise<DemCell | null> {
 			if (!inBounds(lng0, lat0, lng0 + range, lat0 + range)) return null;
 			const want = N / range * 360 / spec.tileSize;   // 1°あたり N/range 画素
 			const z = Math.max(spec.minzoom, Math.min(spec.maxzoom, range === 1 && spec.cellZoom != null ? spec.cellZoom : Math.ceil(Math.log2(want))));
@@ -200,7 +202,12 @@ export function createDemSource(spec0: DemSpecInput | QmeshSpecInput | HpxDemSpe
 			if (need.length > 400) return null;   // 取りすぎ（cellZoom が細かすぎる・範囲が広すぎる）＝既定の標高へ
 			// 取ったタイルは矩形 [x0,x1]×[y0,y1] の添字で引く（旧＝標本ごとに "x,y" の文字列の鍵で Map＝1025² 標本で時間の半分）。範囲の外は undefined＝旧と同じ
 			const W = x1 - x0 + 1, got: (DemTile | null | undefined)[] = new Array(need.length);
-			let i = 0; await Promise.all(Array.from({ length: 8 }, async () => { while (i < need.length) { const k = i++, [x, y] = need[k]; got[k] = await tile(z, x, y); } }));
+			// 回数に上限のある置き場の PMTiles（huggingface.co）は、ファイルの上で隣り合う順（Morton＝Hilbert と同じ四分の順）に多めに頼む＝読み口（pmtiles-src の quotaSource）が 1 本にまとめられる。
+			// 行の順に 8 枚ずつだと隣り合わず、1 本に平均 1.7 枚しか入らなかった（2026-12-26・静岡の z16 で 1 画面 419 回）
+			const many = !load && isQuotaPMTiles(spec.tiles[0]), order = need.map((_, k) => k);
+			if (many) { const key = need.map(([x, y]) => { let m = 0; for (let b = 0, f = 1; b < 10; b++, f *= 4) m += (((x >> b) & 1) + 2 * ((y >> b) & 1)) * f; return m; }), top = need.map(([x, y]) => (y >> 10) * 2 ** 22 + (x >> 10)); order.sort((p, q) => top[p] - top[q] || key[p] - key[q]); }
+			let i = 0; await Promise.all(Array.from({ length: many ? 128 : 8 }, async () => { while (i < need.length && live?.() !== false) { const k = order[i++], [x, y] = need[k]; got[k] = await tile(z, x, y); } }));
+			if (live?.() === false) return null;
 			const get = (x: number, y: number): DemTile | null | undefined => x >= x0 && x <= x1 && y >= y0 && y <= y1 ? got[(y - y0) * W + (x - x0)] : undefined;
 			if (!got.some(Boolean)) return null;
 			const data = new Float32Array(N * N);

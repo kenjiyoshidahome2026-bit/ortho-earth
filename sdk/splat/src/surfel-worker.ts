@@ -5,7 +5,7 @@ import { surfelFrames, decodeSurfels, decodeClasses, surfelQuat, FRAME_SURFELS, 
 import { RangeBatcher } from "./range-batch.ts";
 
 export interface TileJob { seq: number; url: string; face: number; order: number; ix: number; iy: number; trees: boolean; /** 地図が楕円体か（map.ellipsoidOn）＝広がりを本当の m で写す */ ell: boolean }
-export interface TileReply { seq: number; error?: string; /** タイルが無い */ none?: boolean; n?: number; transform?: number[]; positions?: Float32Array; scales?: Float32Array; rotations?: Float32Array; colors?: Uint8Array }
+export interface TileReply { seq: number; error?: string; /** タイルが無い */ none?: boolean; n?: number; /** 重心の高さ（m） */ z0?: number; transform?: number[]; positions?: Float32Array; scales?: Float32Array; rotations?: Float32Array; colors?: Uint8Array }
 const D2R = Math.PI / 180, R = 6371000;   // splat の描き手の球（sdk/splat/src/formats.ts の R_SPHERE）と同じ
 /** 東北上（m）→ ECEF の 4×4（列優先・WGS84） */
 function enuToEcef(lon: number, lat: number, h: number): number[] {
@@ -40,7 +40,7 @@ async function read(j: TileJob): Promise<TileReply> {
 		surfelQuat(d.rot[i], q); rotations[k * 4] = -q[0]; rotations[k * 4 + 1] = q[1]; rotations[k * 4 + 2] = -q[2]; rotations[k * 4 + 3] = q[3];
 		const c6 = d.rgb[i]; for (let m = 0; m < 3; m++) colors[k * 4 + m] = Math.round(((c6 >>> (m * 6)) & 63) * 255 / 63); colors[k * 4 + 3] = d.alpha;
 	}
-	return { seq: j.seq, n, transform: enuToEcef(lon0, lat0, z0), positions, scales, rotations, colors };
+	return { seq: j.seq, n, z0, transform: enuToEcef(lon0, lat0, z0), positions, scales, rotations, colors };
 }
 self.onmessage = (e: MessageEvent<TileJob>) => {
 	read(e.data).then(r => (self as unknown as Worker).postMessage(r, r.positions ? [r.positions.buffer, r.scales!.buffer, r.rotations!.buffer, r.colors!.buffer] : []),
