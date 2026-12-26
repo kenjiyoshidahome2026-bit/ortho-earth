@@ -39,7 +39,7 @@ const nWire = (wirePoints(t, 6).length + earthPoints(t).length) * WIRE_SEG * 6, 
 ok(g && g.shade.length === nTower + nWire, `頂点の数＝鉄塔 ${nTower}＋電線 ${nWire}（${g?.shade.length}）`);
 const sh = g ? Array.from(g.shade) : [];
 ok(sh.filter(s => s >= 7 && s < 7.5).length === nTower && sh.filter(s => s >= 7.5 && s < 8).length === nWire, "陰影：鉄塔は 7〜7.5・電線は 7.5〜8");
-ok(g?.base && Array.from(g.base).every(b => Math.abs(b - (gnd + HAB_BIAS)) < 0.01), "足元は焼いた gnd（鉄塔も電線も A 側の地面）");
+ok(g?.base && Array.from(g.base).every((b, i) => i < nTower ? Math.abs(b - (gnd + HAB_BIAS)) < 0.01 : b <= gnd + HAB_BIAS + 0.01 && b >= gnd - 10 + HAB_BIAS - 0.01) && Math.abs(g.base[g.base.length - 2] - (gnd - 10 + HAB_BIAS)) < 0.01, "足元は焼いた gnd・電線は A の地面から B の地面へ（真上の平面図で両端がつながる）");
 // 電線の端（最初の電線の 1 点目）＝A の腕の先：腕の向き (cos az, sin az) × 腕の長さ × 高さ・高さは吊る点
 if (g) {
 	const R = worldRadiusM(), w0 = wirePoints(t, 6)[0], k = 111320 * Math.cos(A[1] * Math.PI / 180), wi = nTower;
@@ -47,7 +47,7 @@ if (g) {
 	const dE = (pa[0] - an[0]) * k, dN = (pa[1] - an[1]) * 110950, want = [Math.cos(az) * w0[0] * H, Math.sin(az) * w0[0] * H];
 	ok(Math.hypot(dE - want[0], dN - want[1]) < 0.5 && Math.abs(pa[2] * R - w0[1] * H) < 0.05, `電線の端は腕の先（ずれ ${Math.hypot(dE - want[0], dN - want[1]).toFixed(2)} m・高さ ${(pa[2] * R).toFixed(1)} m）`);
 	const mid = nTower + (WIRE_SEG / 2 - 1) * 6 + 1, zMid = g.pos[mid * 3 + 2] * R, L = Math.hypot((B[0] - A[0]) * k, (B[1] - A[1]) * 110950);
-	ok(Math.abs(zMid - (w0[1] * H + (wirePoints(t, 6)[0][1] * H - 10 - w0[1] * H) / 2 - 0.035 * L)) < 1, `中ほどは垂れる（${zMid.toFixed(1)} m・径間 ${L.toFixed(0)} m の 3.5%）`);
+	ok(Math.abs(zMid - (w0[1] * H + (wirePoints(t, 6)[0][1] * H - w0[1] * H) / 2 - 0.035 * L)) < 1, `中ほどは垂れる（${zMid.toFixed(1)} m・径間 ${L.toFixed(0)} m の 3.5%）`);
 }
 // タイルの中の座標（ctl・WebGPU）：三角形にせず詰める（鉄塔 12 B・径間 8 B）＝GPU が広げる。CPU で広げた物（expandPower＝GPU と同じ式）は前の三角形と同じ数・同じ高さ・同じ陰影
 const gq = buildBuildings({ layers: layers(), z: 15, x: 0, y: 0, proj, ctl: hpxTileCtl(proj, o) }, o, schema);
@@ -58,7 +58,7 @@ if (ge && g) {
 	const R = worldRadiusM(); let dz = 0, ds = 0;
 	for (let i = 0; i < g.shade.length; i++) { dz = Math.max(dz, Math.abs(ge.pos[i * 3 + 2] - g.pos[i * 3 + 2]) * R); ds = Math.max(ds, Math.abs(ge.shade[i] - g.shade[i])); }
 	ok(dz < 0.3 && ds < 0.01, `高さ（最大の差 ${dz.toFixed(3)} m）と陰影（${ds.toFixed(4)}）が前と同じ`);
-	ok(ge.base && Array.from(ge.base).every(b => Math.abs(b - (gnd + HAB_BIAS)) < 0.01), "足元も同じ");
+	ok(ge.base && Array.from(ge.base).every((b, i) => Math.abs(b - g.base[i]) < 0.3), "足元も同じ");
 }
 const W = powerExpandWgsl();
 ok(/@compute @workgroup_size\(64\) fn cs/.test(W) && !/NaN|undefined/.test(W) && W.includes(`${TOWER_MAXV}u`), `GPU の計算の文（${W.length} 字・型の頂点 ${TOWER_MAXV}・径間 ${SPAN_V} 頂点）`);
@@ -70,5 +70,6 @@ ok(buildBuildings({ layers: hpxToTileFrame(decodeMVT(old)), z: 15, x: 0, y: 0, p
 ok(buildBuildings({ layers: layers(), z: 13, x: 0, y: 0, proj }, o, schema) === null, "立ち上げの z より下のタイルは立てない");
 // 遠くの電線は薄く（相の間隔の画素で・2026-12-25）：頂点で間隔を測り eg.z へ・画素で色を明るい灰へ寄せ、消え際だけ網点で抜く
 ok(/const WIRE_GAP_LO = [\d.]+;/.test(BUILDING_WGSL) && /o\.eg\.z = smoothstep\(WIRE_GAP_LO, WIRE_GAP_HI/.test(BUILDING_WGSL) && /in\.eg\.w < -6\.5 && in\.eg\.z < WIRE_DITHER/.test(BUILDING_WGSL) && /mix\(vec3f\(0\.84, 0\.85, 0\.86\), vec3f\(0\.68, 0\.69, 0\.71\), clamp\(in\.eg\.z/.test(BUILDING_WGSL), "遠くの電線：間隔の画素で明るい灰へ・消え際は網点");
+ok(/pwK = min\(1\.0, fract\(F\.pwr\)/.test(BUILDING_WGSL) && /a_pos\.z \* pwT \* pwK/.test(BUILDING_WGSL) && /if \(pw && pwK < 1\.0\)/.test(BUILDING_WGSL), "真上：高さを 0 へ縮めた平面図・手前の深度（途中の山で途切れない）");
 if (fails) { console.error(`${fails} 件失敗`); process.exit(1); }
 console.log("t-towers-build: all ok");

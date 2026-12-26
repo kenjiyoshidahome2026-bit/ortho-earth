@@ -163,12 +163,12 @@ export function expandPower(g: BuildingsGeom): BuildingsGeom {
 		if (!(span > 1)) continue;
 		const dz = a.g && b.g ? b.g - a.g : 0, sag = (sq ? (sq - 1) / 1000 : WIRE_SAG) * span, ua = [Math.cos(a.az), Math.sin(a.az)], ub = [Math.cos(b.az), Math.sin(b.az)];
 		for (const [pa, pb] of wirePairs(a.t, b.t, n, ua[0] * ub[0] + ua[1] * ub[1] < 0)) {
-			const e0 = ua[0] * pa[0] * a.H, n0 = ua[1] * pa[0] * a.H, z0 = pa[1] * a.H, e1 = DE + ub[0] * pb[0] * b.H, n1 = DN + ub[1] * pb[0] * b.H, z1 = dz + pb[1] * b.H;
+			const e0 = ua[0] * pa[0] * a.H, n0 = ua[1] * pa[0] * a.H, z0 = pa[1] * a.H, e1 = DE + ub[0] * pb[0] * b.H, n1 = DN + ub[1] * pb[0] * b.H, z1 = pb[1] * b.H;
 			const ang = Math.atan2(n1 - n0, e1 - e0), sm = wireShade(-1, ang), sp = wireShade(1, ang);
-			const at = (k: number): number[] => { const t = k / WIRE_SEG, e = e0 + (e1 - e0) * t, nn = n0 + (n1 - n0) * t; return [ax + j[0] * e + j[1] * nn, ay + j[2] * e + j[3] * nn, (z0 + (z1 - z0) * t - 4 * sag * t * (1 - t)) * ez]; };
+			const at = (k: number): number[] => { const t = k / WIRE_SEG, e = e0 + (e1 - e0) * t, nn = n0 + (n1 - n0) * t; return [ax + j[0] * e + j[1] * nn, ay + j[2] * e + j[3] * nn, (z0 + (z1 - z0) * t - 4 * sag * t * (1 - t)) * ez, t]; };   // 高さは足元どうしを結ぶ直線から（足元は頂点ごと＝真上の平面図で高さを 0 にできる・2026-12-26）
 			for (let k = 0; k < WIRE_SEG; k++) {
 				const p = at(k), c = at(k + 1);
-				for (const [q, sh] of [[p, sm], [c, sm], [c, sp], [p, sm], [c, sp], [p, sp]] as [number[], number][]) put(q[0], q[1], q[2], sh, a.q, a.g);
+				for (const [q, sh] of [[p, sm], [c, sm], [c, sp], [p, sm], [c, sp], [p, sp]] as [number[], number][]) put(q[0], q[1], q[2], sh, a.q, a.g ? a.g + dz * q[3] : 0);
 			}
 		}
 	}
@@ -238,12 +238,12 @@ fn tower(i: u32) -> Tw {
 	else { let ke = pr - npw; pa = EW[A.t * 2u + ke]; pb = EW[B.t * 2u + select(ke, EN[B.t] - 1u - ke, flip)]; }
 	let dz = select(0.0, B.g - A.g, A.g > 0.0 && B.g > 0.0); let sag = select(${f(WIRE_SAG)}, (f32(sq) - 1.0) / 1000.0, sq > 0u) * span;
 	let e0 = ua.x * pa.x * A.H; let n0 = ua.y * pa.x * A.H; let z0 = pa.y * A.H;
-	let e1 = DE + ub.x * pb.x * B.H; let n1 = DN + ub.y * pb.x * B.H; let z1 = dz + pb.y * B.H;
+	let e1 = DE + ub.x * pb.x * B.H; let n1 = DN + ub.y * pb.x * B.H; let z1 = pb.y * B.H;
 	let sm = 7.5 + fract(atan2(n1 - n0, e1 - e0) / 6.283185307) * 0.249;
 	let kk = sg + select(0u, 1u, cr == 1u || cr == 2u || cr == 4u);
 	let sh = select(sm, sm + 0.25, cr == 2u || cr == 4u || cr == 5u);
 	let t = f32(kk) / ${f(WIRE_SEG)}; let e = e0 + (e1 - e0) * t; let n = n0 + (n1 - n0) * t;
-	put(o, A.c + vec2f(J.x * e + J.y * n, J.z * e + J.w * n), (z0 + (z1 - z0) * t - 4.0 * sag * t * (1.0 - t)) * ez, sh, A.q, A.g);
+	put(o, A.c + vec2f(J.x * e + J.y * n, J.z * e + J.w * n), (z0 + (z1 - z0) * t - 4.0 * sag * t * (1.0 - t)) * ez, sh, A.q, select(0.0, A.g + dz * t, A.g > 0.0));
 }
 `;
 }

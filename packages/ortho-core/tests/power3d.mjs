@@ -46,6 +46,8 @@ ok("折れ点の拾い：3 m のふらつきは残さない・50 m の角は残�
 	ok("平地の 1,100 m は途中に 1 基足す・3 km も足して全部つながる", far.stats.missing === 1 && far.spans.length === 2 && over.spans.length === over.towers.length - 1 && over.stats.tooLong === 0, `${far.stats.missing}・${over.stats.missing}`);
 	const r = await run(n2(600), w, [], hill(40, 200)), m = r.towers.find(t => !/^(0|600)$/.test(String(Math.round(x(t.geometry.coordinates[0])))));
 	ok("尾根：足す鉄塔は尾根の上", r.stats.missing === 1 && Math.abs(x(m.geometry.coordinates[0]) - 300) <= 30 && r.stats.stillLow === 0);
+	const sn = await run(n2(600), w, [[[0, 0], [360, 30], [600, 0]]], hill(40, 200)), ms = sn.towers.find(t => Math.abs(x(t.geometry.coordinates[0]) - 360) < 1);
+	ok("足す所の近くに地理院の線の折れ点があれば、そこに足す", sn.stats.missing === 1 && sn.stats.missingGsi === 1 && !!ms);
 	ok("海の上には足さない", (await run(n2(1100), w, [], () => 0)).stats.missing === 0);
 	ok("谷を渡る径間には足さず、たるみも減らさない", (await run(n2(1000), w, [], lon => x(lon) > 100 && x(lon) < 900 ? 20 : 100)).stats.missing === 0 && clearSpan(130, 130, 800, [60, 20, 60]).lack === 0 && clearSpan(130, 130, 800, [60, 20, 60]).sag === 0.035);
 	const near = await run(n2(550), w, [], () => 100);

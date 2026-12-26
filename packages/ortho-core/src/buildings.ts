@@ -261,14 +261,15 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 				ax = Ax; ay = Ay; gnd = ga;
 				reserve(pairs.length * WIRE_SEG * 6);
 				for (const [pa, pb] of pairs) {
-					const e0 = ua[0] * pa[0] * ha, n0 = ua[1] * pa[0] * ha, z0 = pa[1] * ha, e1 = DE + ub[0] * pb[0] * hb, n1 = DN + ub[1] * pb[0] * hb, z1 = dz + pb[1] * hb;
+					const e0 = ua[0] * pa[0] * ha, n0 = ua[1] * pa[0] * ha, z0 = pa[1] * ha, e1 = DE + ub[0] * pb[0] * hb, n1 = DN + ub[1] * pb[0] * hb, z1 = pb[1] * hb;
 					const sm = wireShade(-1, Math.atan2(n1 - n0, e1 - e0)), sp = wireShade(1, Math.atan2(n1 - n0, e1 - e0));
-					let px = 0, py = 0, pz = 0;
+					let px = 0, py = 0, pz = 0, pg = 0; const at = (x: number, y: number, z: number, s: number, g: number): void => { gnd = g; vtx(x, y, z, s); };   // 足元は頂点ごと＝両端の足元を結ぶ直線（towershape.ts と同じ）
 					for (let k = 0; k <= WIRE_SEG; k++) {
 						const t = k / WIRE_SEG, e = e0 + (e1 - e0) * t, nn = n0 + (n1 - n0) * t, zz = (z0 + (z1 - z0) * t - 4 * sag * t * (1 - t)) * ez;
 						const x = Ax + i00 * e + i01 * nn, y = Ay + i10 * e + i11 * nn;
-						if (k) { vtx(px, py, pz, sm); vtx(x, y, zz, sm); vtx(x, y, zz, sp); vtx(px, py, pz, sm); vtx(x, y, zz, sp); vtx(px, py, pz, sp); }
-						px = x; py = y; pz = zz;
+						const g = ga ? ga + dz * t : 0;
+						if (k) { at(px, py, pz, sm, pg); at(x, y, zz, sm, g); at(x, y, zz, sp, g); at(px, py, pz, sm, pg); at(x, y, zz, sp, g); at(px, py, pz, sp, pg); }
+						px = x; py = y; pz = zz; pg = g;
 					}
 				}
 			}
