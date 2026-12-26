@@ -6,6 +6,7 @@
 #    足形の外から木の枝がかぶさった所は屋根にしない（半分より多くかぶる棟は前の形のまま）。--skip=升:層:番号,… の棟も触らない（工事中など）
 #    --force=1 なら、もう段のある棟も組み直す
 #    --low=<割合>：中庭や壊した跡で低い所の広い足形は、高い所がこの割合以上あれば高い所だけを組む。--edge=<m>：点群の端からこの幅より近い棟は組まない（既定 6・白抜きの隣は 0）
+#    --crs=<EPSG>：点群の平面直角座標（既定 6677＝東京。静岡は 6676）。--copyright=<点群の出典>
 #    --footprints=<今の束の建物の JSON> を渡すと、その足形の中だけを組む（壁は足形の線・点の足りない棟と、もう段や傾きのある棟は触らない）
 # 3. 升の高さを面の式に置き換え、段は縦の壁、外周は地面までの壁にする。軒の出は分けない（壁は軒の先に立つ）
 # 4. 棟（つながり）ごとに自分の軸で組む。木＝多重反射の多い面は捨てる。縁の 0.5 m までのぎざぎざは直線にそろえる
@@ -211,7 +212,7 @@ def one(f):
 FEAT=None
 if "footprints" in opt:
     from pyproj import Transformer as TR_;from multiprocessing import Pool
-    trf=TR_.from_crs(6668,6677,always_xy=True);hi=q.max(0);FEAT=[];SKIP=set(opt.get("skip","").split(","));EDGE=float(opt.get("edge",6))
+    trf=TR_.from_crs(6668,int(opt.get("crs",6677)),always_xy=True);hi=q.max(0);FEAT=[];SKIP=set(opt.get("skip","").split(","));EDGE=float(opt.get("edge",6))
     from PIL import Image,ImageDraw
     AI=Image.new("1",(int(hi[0]/G)+1,int(hi[1]/G)+1));AD=ImageDraw.Draw(AI)   # 全部の建物の足形（木の見分けに使う）
     def burn(f):
@@ -245,7 +246,7 @@ else:
 print("buildings",len(out))
 # 座標：平面直角 IX 系 → 経緯度 → 錨の東北上の m
 from pyproj import Transformer
-tr=Transformer.from_crs(6677,6668,always_xy=True)
+tr=Transformer.from_crs(int(opt.get("crs",6677)),6668,always_xy=True)
 allP=np.concatenate([np.concatenate(o).reshape(-1,3) for o in out]);x,y=allP[:,0],allP[:,1];LON,LAT=[round(float(t),7) for t in tr.transform(x.mean(),y.mean())]
 D=math.pi/180;e2=0.00669438002290;w=1-e2*math.sin(LAT*D)**2;ME=6378137/math.sqrt(w)*math.cos(LAT*D)*D;MN=6378137*(1-e2)/w**1.5*D
 binb=b"";acc=[];bv=[];ms=[];nodes=[];lo=1e9
@@ -261,6 +262,6 @@ for t,o in enumerate(out,1):
         x,y,h=T3.reshape(-1,3).T;ln,lt=tr.transform(x,y);P=np.c_[(ln-LON)*ME,h,-(lt-LAT)*MN];Q=P.reshape(-1,3,3);n=np.cross(Q[:,1]-Q[:,0],Q[:,2]-Q[:,0]);n/=np.linalg.norm(n,axis=1)[:,None]+1e-12;N=np.repeat(n,3,0).astype("<f4");P=P.astype("<f4");lo=min(lo,float(P[:,1].min()))
         _,fi,inv=np.unique(np.round(np.c_[P*1000,N*100]).astype(np.int64),axis=0,return_index=True,return_inverse=True);pr.append(dict(attributes=dict(POSITION=add(P[fi],5126,"VEC3",34962,True),NORMAL=add(N[fi],5126,"VEC3",34962)),indices=add(inv.reshape(-1).astype("<u4"),5125,"SCALAR",34963),material=mi))
     ms.append(dict(name=f"{NAME}-{t}",primitives=pr));nodes.append(dict(name=f"{NAME}-{t}",mesh=len(ms)-1))
-J=dict(asset=dict(version="2.0",generator="ortho-earth lidar-buildings",copyright="東京都デジタルツイン実現プロジェクト 区部点群 2024 (CC BY 4.0) を加工"),scene=0,scenes=[dict(nodes=list(range(len(nodes))))],nodes=nodes,meshes=ms,materials=[dict(name=n,pbrMetallicRoughness=dict(baseColorFactor=c,metallicFactor=0,roughnessFactor=.9)) for n,c in(("roof",[.35,.4,.4,1]),("wall",[.6,.57,.52,1]))],accessors=acc,bufferViews=bv,buffers=[dict(byteLength=len(binb))])
+J=dict(asset=dict(version="2.0",generator="ortho-earth lidar-buildings",copyright=opt.get("copyright","東京都デジタルツイン実現プロジェクト 区部点群 2024 (CC BY 4.0) を加工")),scene=0,scenes=[dict(nodes=list(range(len(nodes))))],nodes=nodes,meshes=ms,materials=[dict(name=n,pbrMetallicRoughness=dict(baseColorFactor=c,metallicFactor=0,roughnessFactor=.9)) for n,c in(("roof",[.35,.4,.4,1]),("wall",[.6,.57,.52,1]))],accessors=acc,bufferViews=bv,buffers=[dict(byteLength=len(binb))])
 j=json.dumps(J,ensure_ascii=False,separators=(",",":")).encode();j+=b" "*(-len(j)%4);open(OUT,"wb").write(struct.pack("<4sII",b"glTF",2,28+len(j)+len(binb))+struct.pack("<I4s",len(j),b"JSON")+j+struct.pack("<I4s",len(binb),b"BIN\0")+binb)
 json.dump(dict(anchor=[LON,LAT],base=round(lo,3)),open(OUT.replace(".glb",".json"),"w"));print("anchor",LON,LAT,"base",round(lo,2))
