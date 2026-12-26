@@ -45,7 +45,8 @@ export async function runCell({ cell, npix, work, source, license, python, jobs,
 			if (j.state === "review") review[id] = { ...e, why: j.why }; else items[id] = e;
 		}
 	}
-	const edits = checkEdits({ ...emptyEdits(ORDER, npix, cell.sha), items }), report = { npix, sha: cell.sha, from: cell.from, counts: cell.counts, targets: cell.targets, blocks: blocks.length, blocksDone: done, results: tally(states), skipped: tally(Object.values(skipped)), foot, seconds: Math.round(seconds) };
+	const why = tally(Object.values(skipped)), SMALL = "小さい";   // 20 m² 未満は元の形のまま＝組めなかった棟には数えない（2026-12-27 Kenji）
+	const edits = checkEdits({ ...emptyEdits(ORDER, npix, cell.sha), items }), report = { npix, sha: cell.sha, from: cell.from, counts: cell.counts, targets: cell.targets, blocks: blocks.length, blocksDone: done, results: tally(states), small: why[SMALL] ?? 0, skipped: Object.fromEntries(Object.entries(why).filter(([k]) => k !== SMALL)), foot, seconds: Math.round(seconds) };
 	save(path.join(work, "edits", `${npix}.json`), edits); save(path.join(work, "review", `${npix}.json`), review); save(path.join(work, "reports", `${npix}.json`), report);
 	return { edits, review, report };
 }
