@@ -17,7 +17,7 @@ import { savedCells, cellsCenter, AREA_ORDER } from "./area-cells.ts";
 import { LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, GSI_ATTRIBUTION, INFRA_ATTRIBUTION, PLATEAU_ATTRIBUTION, lod2Attribution, buildingsAttribution, V3_BUILDINGS_LOD2_ATTRIBUTIONS, V3, equalTilesTerrain, gelTerrain, probeGel, probeTiles, sourcesFrom } from "./sources.ts";
 import { NAME_LANGS, NAME_LANG_LABEL, isNameLang } from "./style.ts";
 import type { NameLang } from "./style.ts";
-import { setNameLang, tiltCapAt } from "./style.ts";
+import { LABEL_TILT_FADE, setNameLang, tiltCapAt } from "./style.ts";
 import { NIGHT_END, mountClouds, mountNight, nightifyStyle, setCloudZoom, setNightGain, setNightZoom } from "./night.ts";
 import { BUILDINGS_ALPHA, BUILDINGS_EDGE, BUILDINGS_HEIGHT_ZOOM, BUILDINGS_MINZOOM, BUILDINGS_RANGE, ROAD_MESH_MINZOOM, COLORS, MINOR_ORDER, MINOR_VIEW_ZOOM, SEA, SEA_HYPSO_COLOR, WORLD_REAL_ZOOM, WORLD_SHADE, HYPSO, HYPSO_COLOR, HYPSO_NEAR_COLOR, HYPSO_MAXZOOM, OSM_MINZOOM, SHADE, SHADE_COLORS, backdropStyle, equalTilesStyle } from "./style.ts";
 
@@ -190,6 +190,7 @@ if (card) {
 			debugGlobals: Q.get("debug") === "1" || Q.has("stoplog"),
 		});
 		dismissBoot();
+		map.setLabelTiltFade(LABEL_TILT_FADE, bldH);   // 深いチルトで注記を消す（style.ts）＝建物が立つ z（bldH・既定 16〜17）から（Kenji 2026-12-26）
 		if (NIGHT_BASE) void mountNight(map as never, NIGHT_BASE, NIGHT === "gray", NIGHT_SUN_MS, CLOUDS).catch(e => console.warn("[unmap-equaltiles] night", e));
 		if (CLOUDS) void mountClouds(map as never, CLOUDS.base, !NIGHT ? "day" : NIGHT_SUN_MS != null ? "sun" : "night", CLOUDS.op, NIGHT_SUN_MS).catch(e => console.warn("[unmap-equaltiles] clouds", e));
 		// ズームで傾きの上限（試し ?tiltcap=1・値は style.ts の TILT_CAP_BY_ZOOM）

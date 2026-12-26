@@ -785,6 +785,7 @@ const dispatch = (e: { data: RwMsg }) => {
 			else if (m.cmd === "meshCut") meshInbox.push({ cut: m.data, name: m.prop });   // 束の α の切り（MASK）も同じ列   // Cesium の Model.color も同じ列＝バッチの到着の後に効く
 			else if (m.cmd === "meshPos") meshInbox.push({ posData: m.data, name: m.prop });   // skin の頂点の焼き直し（2026-10-28）も同じ列      // 頂点色の書き換え（W7）も同じ列＝バッチの到着より先に効いて捨てられない
 			else if (m.cmd === "drawX") { drawX = Math.max(1, Math.min(64, Number(m.data) | 0 || 1)); dirty = true; }   // ?bench＝1 コマに同じ絵を drawX 回描く（負荷を倍にして画面更新の刻みより細かく測る）
+			else if (m.cmd === "labTilt") { { const d = m.data as { deg: [number, number]; zoom: [number, number] | null } | null; labelLayer?.setTiltFade(d?.deg ?? null, d?.zoom ?? null); } dirty = true; }   // 深いチルトで注記を消す（map.setLabelTiltFade）
 			else if (m.cmd === "noBld") { noBld = !!m.data; dirty = true; }   // 基図の建物の押し出しを伏せる（層 "building-extrusion" の出し入れ＝?nobld=1 の旗を実行時に・2026-09-27）
 			else if (m.cmd === "rasterAdd") { raster?.add(m.prop!, (m.data as RasterAddMsg).spec, (m.data as RasterAddMsg).opts).catch(() => {}); }   // 画像タイル層の追加（spec＝url/pmtiles/port・失敗は rasterError で main へ）
 			else if (m.cmd === "rasterRemove") { raster?.remove(m.prop!); }
