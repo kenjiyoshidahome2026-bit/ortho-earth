@@ -1013,6 +1013,28 @@ function holdRef(): number | null {
 	if (centerElevFixed == null && !noTerr && geKey !== "" && !geBusy) centerElevFixed = groundElevM;   // 最初の答え＝今の中心の地面の高さで止める
 	return noTerr ? 0 : centerElevFixed;
 }
+// "hold" の基準の付け直し（2026-12-26 Kenji「一回、拡大できなくなると、二度と拡大できない」）：基準は最初に引いた地面の高さで止めるので、富士山（3,769 m）で
+//   見てからドラッグ・jumpTo・hash で東京（地面 19 m）へ移ると、注視点が地面の 3,750 m 上の宙に残り、z20 の上限に当たっても目は数 km 上＝それ以上寄れなかった
+//   （傾きを 0 にしても隠れるだけ・再読み込みでしか戻らない・M5 で再現）。止まっている時、基準と今の中心の地面の差が目と注視点の距離の半分を超えたら、
+//   rebaseCenterAlt で目と視線はそのままに注視点を地面へ移す＝絵は変わらず zoom だけが地面基準になる＝また寄れる。差が距離より小さい間（山の上を引いて動かす普段の操作）は
+//   基準を止めたまま＝目は上下しない。押し上げ（holdPush）も地面へ戻すので 0 に
+const HOLD_REBASE_K = 0.5;
+function holdRebase(ref: number): boolean {
+	if (noTerr || moving || flightActive() || geBusy || cgroundN >= 8) return false;
+	if (geKey !== Math.round(cam.center[0] * 1000) + "," + Math.round(cam.center[1] * 1000)) return false;   // 地面の答えが今の中心の物でない＝待つ
+	const pf = dispPf();
+	if (pf <= 0) return false;   // 真上は注視点 0 m＝基準は効いていない（傾けた時に付け直す）
+	const st = cameraState(cam, size.w, size.h), distM = st.camDist * EARTH_M;
+	if (!(Math.abs(ref - groundElevM) * pf > distM * HOLD_REBASE_K)) return false;
+	const v = groundElevM * pf, r = rebaseCenterAlt(cam, size.w, size.h, v);
+	if (!r) return false;
+	cgroundN++;
+	cam.center = [wrapLon(r.center[0]), r.center[1]]; cam.zoom = Math.max(zoomMinCur, Math.min(zoomMaxCur, r.zoom)); cam.pitch = Math.max(0, Math.min(maxPitchCur, r.pitch)); cam.bearing = r.bearing;
+	centerElevFixed = groundElevM; holdPush = 0;
+	cam.centerAlt = v; cam.groundAlt = v;
+	requestDraw(); updateUnderground(true); if (!printHold) saveView();
+	return true;
+}
 function syncCenterAlt() {
 	if (CGROUND && centerElevMode === undefined && centerElevFixed == null) return rebaseGround();
 	if (centerElevMode === undefined && centerElevFixed == null) return;
@@ -1020,6 +1042,7 @@ function syncCenterAlt() {
 		if (!noTerr) sampleGroundElev();
 		const ref = holdRef();
 		if (ref == null) return;   // 地面の答えがまだ＝海面のまま待つ（"ground" と同じ待ち方）
+		if (holdRebase(ref)) return;
 		const v = ref * dispPf();
 		if ((cam.centerAlt || 0) !== v) { cam.centerAlt = v; requestDraw(); updateUnderground(true); }
 		const g = noTerr ? 0 : groundElevM * dispPf();   // 其の下の地面（画像窓の距離の物差し）は本当の地面のまま
