@@ -9,6 +9,7 @@
 		".": "./src/index.ts",
 		"./format": "./src/format.ts",
 		"./decode": "./src/mlt.ts",
+		"./mlt-mesh": "./src/mlt-mesh.ts",
 		"./pointcloud": "./src/pointcloud.ts",
 		"./laz": "./src/laz.ts",
 		"./las": "./src/las.ts",

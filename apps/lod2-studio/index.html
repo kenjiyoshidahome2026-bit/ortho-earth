@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LoD2 スタジオ</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3 29 16 16 29 3 16z' fill='%232f6fed'/%3E%3Cpath d='M10 20v-6l6-4 6 4v6z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body data-view="map">
+<header>
+	<h1>LoD2 スタジオ</h1>
+	<nav aria-label="画面"><button id="tab-map" type="button" aria-pressed="true">地図</button><button id="tab-3d" type="button" aria-pressed="false" disabled>3D</button></nav>
+	<p id="where"></p>
+	<div class="grow"></div>
+	<p id="saved" role="status"></p>
+	<button id="publish" type="button" class="primary" disabled>保存先に戻す</button>
+</header>
+<main>
+	<section id="map-view" aria-label="タイルを選ぶ地図">
+		<div id="map"></div>
+		<form id="goto"><label for="goto-in">経度, 緯度へ移動</label><input id="goto-in" placeholder="139.767, 35.681" autocomplete="off"><button type="submit">移動</button></form>
+		<div id="map-note" class="note"></div>
+		<ul class="legend" aria-label="升の色"><li><i class="k-edited"></i>編集中</li><li><i class="k-cover"></i>差し替えの束にある</li><li><i class="k-plain"></i>本体の束のまま</li></ul>
+	</section>
+	<section id="view" aria-label="タイルの 3D 表示">
+		<div id="gl"></div>
+		<div id="tools" role="toolbar" aria-label="道具">
+			<button type="button" data-tool="select" title="建物を選ぶ（1）">選ぶ</button><button type="button" data-tool="face" title="屋根の面を上下に引く（2）">面</button><button type="button" data-tool="vertex" title="頂点を動かす・Shift で上下（3）">頂点</button><button type="button" data-tool="move" title="建物を横へ動かす（4）">移動</button><button type="button" data-tool="draw" title="輪を描いて立てる（5）">描く</button>
+			<span class="sep"></span>
+			<button type="button" id="undo" title="取り消す（⌘Z）">取り消す</button><button type="button" id="redo" title="やり直す（⇧⌘Z）">やり直す</button><button type="button" id="home" title="タイル全体を見る">全体</button>
+		</div>
+		<p id="hint" class="note" role="status"></p>
+	</section>
+	<aside id="panel" aria-label="編集"></aside>
+</main>
+<dialog id="dlg"></dialog>
+<script type="module" src="/main.ts"></script>
+</body>
+</html>

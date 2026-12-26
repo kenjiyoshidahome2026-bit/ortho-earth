@@ -71,6 +71,7 @@
 		"./workers/elevation": "./src/elevation/worker.ts",
 		"./worker-msg": "./src/worker-msg.ts",
 		"./healpix": "./src/healpix.ts",
+		"./mesh-orient": "./src/mesh-orient.ts",
 		"./healpix-cover": "./src/healpix-cover.ts",
 		"./healpix-near": "./src/healpix-near.ts",
 		"./healpix-query": "./src/healpix-query.ts",
