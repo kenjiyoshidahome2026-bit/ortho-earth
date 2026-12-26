@@ -18,6 +18,7 @@ import { vectorLayersOf } from "./mlstyle.ts";
 import { overzoomTile } from "./overzoom.ts";
 import type { PMTiles, Source } from "pmtiles";
 import { getScheduler, originKey, type Scheduler } from "geopbf/cog/sched";
+import { isQuotaHost } from "./quota-host.ts";
 import type { TileData } from "./tileformat.ts";
 import type { VectorLayerInfo } from "./mlstyle.ts";
 
@@ -241,8 +242,6 @@ export function mergingSource(inner: Source): Source {
 //   /japan/pointcloud は 1 画面で標高 788 回・オルソ 128 回を 1 タイル 1 回で読み、2〜3 回開き直すと 429 に当たった。
 //   mergingSource は同じ数 ms に頼まれた分だけまとめる。こちらは同時に出す数を絞り、枠が空くのを待つ間に溜まった読みのうち、ファイルの上で隣り合う物を 1 本にする
 //   （PMTiles は Hilbert 順＝近くのタイルは続き）。新しく頼まれた読みほど先（今の画面）。429 はこのアーカイブの読みを止めて、待ってから続ける。
-const QUOTA_HOST = /^https:\/\/(?:[\w-]+\.)*(?:huggingface\.co|hf\.co)\//i;
-export const isQuotaHost = (src: string): boolean => QUOTA_HOST.test(src);
 export interface QuotaOptions { /** 同時に出す数 */ parallel?: number; /** 間がこれ以下なら捨て読みしてつなぐ（B） */ gap?: number; /** 1 回の上限（B） */ max?: number; windowMs?: number; /** 429 をやり直す回数 */ retries?: number; sleep?: (ms: number) => Promise<void> }
 export function quotaSource(inner: Source, { parallel = 4, gap = 256 * 1024, max = 8 * 1024 * 1024, windowMs = 6, retries = 5, sleep = ms => new Promise(r => setTimeout(r, ms)) }: QuotaOptions = {}): Source {
 	type Q = Want & { off: () => void };

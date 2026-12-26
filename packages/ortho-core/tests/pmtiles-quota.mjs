@@ -1,5 +1,7 @@
 // 回数に上限のある置き場のまとめ読み（src/pmtiles-src.ts quotaSource・2026-12-26）。node packages/ortho-core/tests/pmtiles-quota.mjs
-import { quotaSource, isQuotaHost } from "../src/pmtiles-src.ts";
+import { quotaSource } from "../src/pmtiles-src.ts";
+import { isQuotaHost, isQuotaPMTiles } from "../src/quota-host.ts";
+import { createDemSource } from "../src/dem-src.ts";
 let fails = 0; const ok = (name, c, note = "") => { console.log(`${c ? "PASS" : "FAIL"} ${name}${note ? " " + note : ""}`); if (!c) fails++; };
 const file = Uint8Array.from({ length: 200000 }, (_, i) => (i * 7919 + (i >> 8)) & 255), same = (r, o, n) => Buffer.from(r.data).equals(Buffer.from(file.subarray(o, o + n)));
 const tick = ms => new Promise(r => setTimeout(r, ms));
@@ -31,4 +33,10 @@ const mk = (over = () => null, ms = 5) => { const log = []; return { log, src: {
 	const J = mk(() => new Error("Bad response code: 404")), e = await quotaSource(J.src).getBytes(20000, 10).catch(x => x); ok("404 はやり直さない", /404/.test(e.message) && J.log.length === 1);
 }
 ok("置き場の見分け", isQuotaHost("https://huggingface.co/datasets/a/b/resolve/main/x.pmtiles") && !isQuotaHost("https://tiles.equaltiles.org/x.pmtiles") && !isQuotaHost("https://example.com/huggingface.co/x"));
+ok("標高の型紙の見分け", isQuotaPMTiles("pmtiles://https://huggingface.co/a.pmtiles") && !isQuotaPMTiles("https://huggingface.co/{z}/{x}/{y}.png"));
+{   // 窓が替わったら残りの標高タイルを取りに行かない
+	let n = 0; const D = createDemSource({ tiles: ["x://{z}/{x}/{y}"], tileSize: 256, minzoom: 8, maxzoom: 16 }, { load: async () => { n++; await tick(1); return { width: 256, height: 256, heights: new Float32Array(65536).fill(7) }; } });
+	const all = await D.cell(138.35, 34.95, 0.03, 1025), a = n; n = 0; const cut = await D.cell(138.45, 34.95, 0.03, 1025, undefined, () => n < 10);
+	ok("替わった窓は途中でやめる", all?.data[0] === 7 && a > 20 && cut === null && n < 20, `${a} → ${n}`);
+}
 process.exit(fails ? 1 : 0);

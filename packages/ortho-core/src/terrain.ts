@@ -262,12 +262,13 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 	}
 	// 近景層のセルを焼く：外来の DEM（CWT の quantized-mesh・raster-dem）があれば span の窓を直接（段＝タイル幅≈窓/4＝CWT なら z13-16）・
 	// 無効画素は R01 の生タイルで埋める。外来の DEM が無ければ null（近景層なし＝近窓のまま・下の注）
-	async function bakeNear(lng0: number, lat0: number, span: number, res: number): Promise<CellPayload | null> {
+	async function bakeNear(lng0: number, lat0: number, span: number, res: number, live: () => boolean): Promise<CellPayload | null> {
 		const c1x = Math.floor(lng0), c1y = Math.floor(lat0);   // 窓は 1° セルを跨ぎうる＝左下のセルだけを床に使う（跨いだ分は DEM 無しなら切り出しが縁で止まる）
 		const base = await getCell(c1x, c1y, 1);
+		if (!live()) return null;   // 待っている間に窓が替わった＝細かいタイルを取りに行かない（遅い置き場で、もう要らない窓の分まで読んでいた・2026-12-26）
 		const src = demSrc;
 		if (src && src.covers(c1x, c1y, 1)) {
-			const d = await src.cell(lng0, lat0, span, res + 1).catch((e: unknown) => { console.warn("[terrain] near dem cell failed", (e as Error)?.message); return null; });
+			const d = await src.cell(lng0, lat0, span, res + 1, undefined, live).catch((e: unknown) => { console.warn("[terrain] near dem cell failed", (e as Error)?.message); return null; });
 			if (src !== demSrc) return null;
 			if (d) {
 				// 無効画素＝R01 の生タイルの同じ場所（窓は 1° セルの内側に無い事もある＝そこは 0）
@@ -307,7 +308,7 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 			else if (fineCache.has(fkey)) putFine();
 			else {
 				pendingElev++; notifyPending(1);
-				bakeNear(fw!.lng0, fw!.lat0, fw!.span, res).then(payload => {
+				bakeNear(fw!.lng0, fw!.lat0, fw!.span, res, () => fineKey === fkey).then(payload => {
 					pendingElev--; notifyPending(1);
 					if (fineKey !== fkey) return;
 					if (!payload) { fineFails.set(fkey, (fineFails.get(fkey) || 0) + 1); fineKey = ""; return; }
@@ -772,7 +773,7 @@ export function createTerrain({ renderer, requestDraw, exag, earthM, apiUrl, onP
 				if (hit) put(hit);
 				else {
 					pendingElev++; notifyPending(1);
-					bakeNear(lng0, lat0, span, res).then(payload => {
+					bakeNear(lng0, lat0, span, res, () => nearKey === nkey).then(payload => {
 						pendingElev--; notifyPending(1);
 						if (nearKey !== nkey) return;   // 焼いている間に窓が替わった
 						if (!payload) { nearFails.set(nkey, (nearFails.get(nkey) || 0) + 1); nearKey = ""; return; }   // 次の ensure で再挑戦（上限 3）
