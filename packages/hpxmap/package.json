@@ -1,0 +1,18 @@
+{
+	"name": "@ortho-earth/hpxmap",
+	"version": "0.0.1",
+	"license": "GPL-3.0-or-later",
+	"private": true,
+	"type": "module",
+	"description": "What the v3 (EqualTiles) apps share: where the tile bundles live and how the page URL replaces them, attributions, and the EqualTiles map style.",
+	"exports": {
+		"./sources": "./src/sources.ts",
+		"./style": "./src/style.ts"
+	},
+	"scripts": {
+		"build": "tsc -p ."
+	},
+	"dependencies": {
+		"@ortho-earth/core": "*"
+	}
+}

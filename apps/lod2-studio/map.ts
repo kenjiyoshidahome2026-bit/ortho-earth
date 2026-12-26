@@ -1,61 +1,86 @@
 // 平面の地図：Norder 12 の升を重ね、押した升を返す。世界のどこでも（升は番地の式から作る＝一覧を持たない）
-import { Map as MlMap, NavigationControl, ScaleControl } from "maplibre-gl";
-import type { GeoJSONSource, MapMouseEvent } from "maplibre-gl";
-import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
-import { setWorkerUrl } from "maplibre-gl";
-import "maplibre-gl/dist/maplibre-gl.css";
-import { hpxBoundary, hpxNeighbors, nestToLonLat, cellOf } from "@ortho-earth/core/healpix";
+//   組み立ては unmap-equaltiles（v3 の雛形）と同じ：基図も標高も EqualTiles・エンジンは WebGPU だけ。引いた世界は Equal Earth（world.ts）
+import { hpxBoundary, hpxNeighbors, cellOf } from "@ortho-earth/core/healpix";
 import { tileAt } from "@ortho-earth/bldgedit";
+import { sourcesFrom, equalTilesTerrain, probeTiles, LAND_MAX_ORDER, LANDUSE_MAX_ORDER, TILES_ATTRIBUTION, DEM_ATTRIBUTION, buildingsAttribution } from "@ortho-earth/hpxmap/sources";
+import { backdropStyle, equalTilesStyle, setNameLang, COLORS, SEA, SEA_HYPSO_COLOR, HYPSO, HYPSO_COLOR, WORLD_SHADE, OSM_MINZOOM, BUILDINGS_MINZOOM, MINOR_ORDER, MINOR_VIEW_ZOOM } from "@ortho-earth/hpxmap/style";
+import { openWorld, WORLD_IN, WORLD_OUT } from "./world.ts";
+import type { World } from "./world.ts";
 
-const GRID_ZOOM = 10.5, MAX_CELLS = 2500;
-export interface TileMap { map: MlMap; setStatus(cover: Iterable<number>, edited: Iterable<number>): void; go(lon: number, lat: number, zoom?: number): void; resize(): void }
+/** 升を出し始める zoom（エンジンの z＝256 px の世界） */
+const GRID_ZOOM = 11.5, MAX_CELLS = 2500, PICK_ZOOM = 13;
+/** 標高の束の置き場（地図の起伏と、3D の地面・建物の足元が同じ物を読む） */
+export const DEM_URL: string | null = sourcesFrom(location.href).dem;
+export interface TileMap { setStatus(cover: Iterable<number>, edited: Iterable<number>): void; go(lon: number, lat: number, zoom?: number): void; view(): { lon: number; lat: number; zoom: number; world: boolean } }
+type Ring = [number, number][];
 
-export function createTileMap(el: HTMLElement, order: number, on: { pick(npix: number): void; hover(npix: number | null): void; grid(shown: boolean): void }): TileMap {
-	setWorkerUrl(workerUrl);
-	const map = new MlMap({
-		container: el, center: [139.75, 35.69], zoom: 11.6, maxZoom: 18, hash: "map", dragRotate: false, pitchWithRotate: false, attributionControl: { compact: false },
-		style: { version: 8, sources: { osm: { type: "raster", tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], tileSize: 256, maxzoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors' } },
-			layers: [{ id: "bg", type: "background", paint: { "background-color": "#e6eaee" } }, { id: "osm", type: "raster", source: "osm", paint: { "raster-saturation": -0.75, "raster-contrast": -0.1, "raster-brightness-min": 0.12 } }] },
-	});
-	map.touchZoomRotate.disableRotation(); map.addControl(new NavigationControl({ showCompass: false }), "top-right"); map.addControl(new ScaleControl({ maxWidth: 120 }), "bottom-left");
-	let cover = new Set<number>(), edited = new Set<number>(), hover: number | null = null;
+export async function createTileMap(el: HTMLElement, order: number, on: { pick(npix: number): void; hover(npix: number | null): void; grid(shown: boolean): void }): Promise<TileMap> {
+	const { createGlobe } = await import("@ortho-earth/globe"), src = sourcesFrom(location.href), bld = src.bld;
+	setNameLang("ja", null);
+	const late = new Promise<null>(ok => setTimeout(ok, 2500, null)), note = (u: string | null): Promise<string | null> => u ? Promise.race([probeTiles(u).then(r => r.attribution ?? null), late]) : Promise.resolve(null);
+	const [demAttr, bldAttr, patchAttr] = await Promise.all([note(src.dem), note(bld), note(src.bldPatch)]);
+	const extraUrl = [src.plus, src.roadPatch, bld, bld ? src.bldPatch : null].filter((u): u is string => !!u), started = location.hash.length > 1;
+	const map = await createGlobe({
+		target: el, view: started ? location.hash : "#12.6/35.69/139.75", region: null, style: backdropStyle(), webgpuOnly: true, maxPitch: 0, zoomMax: 19, chips: false, mesh: false, lang: "ja",
+		equalTiles: {
+			url: src.tiles, elevation: true, ...(extraUrl.length ? { extraUrl } : {}), style: equalTilesStyle("local"),
+			...(src.dem ? { hypso: { url: src.dem, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: HYPSO, shade: WORLD_SHADE } } : {}),
+			underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: BUILDINGS_MINZOOM, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM },
+			attribution: [TILES_ATTRIBUTION, ...buildingsAttribution([bldAttr, patchAttr])].filter(Boolean).join(" · "),
+		},
+		...(src.dem ? { terrain: equalTilesTerrain(src.dem, demAttr ?? DEM_ATTRIBUTION) } : {}),
+		worldBelow: OSM_MINZOOM, instruments: ["pos", "attr", "scale"], urlHash: true, persistView: false,
+	} as Parameters<typeof createGlobe>[0]);
+	map.setCameraUpdate(() => ({ pitch: 0, bearing: 0 }));   // 平面＝真上から・北が上
+	let cover = new Set<number>(), edited = new Set<number>(), hover: number | null = null, world: World | null = null, opening = false;
 
+	/** 升の縁。経度は near の側へ寄せる（日付変更線） */
+	const ringOf = (n: number, near: number): Ring => hpxBoundary(order, n, 2).map(([x, y]) => [x + 360 * Math.round((near - x) / 360), y]);
+	const zoom = (): number => map.cam.zoom, centre = (): [number, number] => [map.cam.center[0], map.cam.center[1]];
 	/** 画面に掛かる升：真ん中から隣へ広げる */
 	function cells(): number[] {
-		const b = map.getBounds(), W = b.getWest(), E = b.getEast(), S = b.getSouth(), N = b.getNorth(), c = map.getCenter(), start = tileAt(order, c.lng, c.lat), seen = new Set([start]), out: number[] = [];
-		for (let i = 0, q = [start]; i < q.length && out.length < MAX_CELLS; i++) {
-			const ring = ringOf(q[i], c.lng), xs = ring.map(p => p[0]), ys = ring.map(p => p[1]);
+		const b = map.getBounds(); if (!b) return []; const [c, lat] = centre(), span = (x: number): number => c + ((x - c + 540) % 360 - 180);
+		const W = span(b[0]), E = span(b[2]), S = b[1], N = b[3], first = tileAt(order, c, lat), seen = new Set([first]), out: number[] = [];
+		for (let i = 0, q = [first]; i < q.length && out.length < MAX_CELLS; i++) {
+			const ring = ringOf(q[i], c), xs = ring.map(p => p[0]), ys = ring.map(p => p[1]);
 			if (Math.max(...xs) < W || Math.min(...xs) > E || Math.max(...ys) < S || Math.min(...ys) > N) continue;
 			out.push(q[i]); for (const n of hpxNeighbors(order, q[i])) if (n >= 0 && !seen.has(n)) { seen.add(n); q.push(n); }
 		}
 		return out;
 	}
-	/** 升の縁。経度は near の側へ寄せる（日付変更線・地図を何周もした所） */
-	function ringOf(n: number, near: number): [number, number][] { return hpxBoundary(order, n, 2).map(([x, y]) => [x + 360 * Math.round((near - x) / 360), y]); }
-	function draw(): void {
-		const src = map.getSource<GeoJSONSource>("cells"); if (!src) return;
-		const show = map.getZoom() >= GRID_ZOOM, near = map.getCenter().lng; on.grid(show);
-		src.setData({ type: "FeatureCollection", features: show ? cells().map(n => { const r = ringOf(n, near); return { type: "Feature", id: n, properties: { n, s: edited.has(n) ? 2 : cover.has(n) ? 1 : 0 }, geometry: { type: "Polygon", coordinates: [[...r, r[0]]] } }; }) : [] });
+	const fc = (list: number[]): unknown => { const near = centre()[0]; return { type: "FeatureCollection", features: list.map(n => { const r = ringOf(n, near); return { type: "Feature", id: n, properties: { s: edited.has(n) ? 2 : cover.has(n) ? 1 : 0 }, geometry: { type: "Polygon", coordinates: [[...r, r[0]]] } }; }) }; };
+	const put = (id: string, list: number[]): void => { (map.getSource(id) as { setData(d: unknown): void } | undefined)?.setData(fc(list)); };
+	let key = "";
+	function draw(force = false): void {
+		const show = zoom() >= GRID_ZOOM; on.grid(show); const list = show ? cells() : [], k = list.join(); if (k === key && !force) return; key = k; put("cells", list);
 	}
-	function drawEdited(): void { map.getSource<GeoJSONSource>("edited")?.setData({ type: "FeatureCollection", features: [...edited].map(n => { const p = nestToLonLat(order, n); return { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [p[0], p[1]] } }; }) }); }
-	map.on("load", () => {
-		const empty = { type: "FeatureCollection" as const, features: [] };
-		map.addSource("cells", { type: "geojson", data: empty }); map.addSource("edited", { type: "geojson", data: empty });
-		map.addLayer({ id: "cell-fill", type: "fill", source: "cells", paint: { "fill-color": ["match", ["get", "s"], 2, "#1f9d63", 1, "#2f6fed", "#2f6fed"], "fill-opacity": ["case", ["boolean", ["feature-state", "hover"], false], 0.34, ["match", ["get", "s"], 2, 0.34, 1, 0.1, 0]] } });
-		map.addLayer({ id: "cell-line", type: "line", source: "cells", paint: { "line-color": ["match", ["get", "s"], 2, "#12764a", "#2a4f96"], "line-width": ["interpolate", ["linear"], ["zoom"], 11, 0.6, 14, 1.6], "line-opacity": 0.75 } });
-		map.addLayer({ id: "edited-dot", type: "circle", source: "edited", maxzoom: GRID_ZOOM, paint: { "circle-radius": 6, "circle-color": "#1f9d63", "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
-		draw(); drawEdited();
+	const empty = { type: "FeatureCollection", features: [] };
+	map.addSource("cells", { type: "geojson", data: empty as never }); map.addSource("cell-hover", { type: "geojson", data: empty as never });
+	map.addLayer({ id: "cell-fill", type: "fill", source: "cells", paint: { "fill-color": ["match", ["get", "s"], 2, "#1f9d63", "#2f6fed"], "fill-opacity": ["match", ["get", "s"], 2, 0.34, 1, 0.12, 0] } });
+	map.addLayer({ id: "cell-hover", type: "fill", source: "cell-hover", paint: { "fill-color": "#2f6fed", "fill-opacity": 0.3 } });
+	map.addLayer({ id: "cell-line", type: "line", source: "cells", paint: { "line-color": ["match", ["get", "s"], 2, "#12764a", "#2a4f96"], "line-width": ["interpolate", ["linear"], ["zoom"], 12, 0.6, 15, 1.6], "line-opacity": 0.75 } });
+
+	const at = (e: MouseEvent): { n: number | null; ll: [number, number] } | null => { const r = el.getBoundingClientRect(), p = map.unproject([e.clientX - r.left, e.clientY - r.top]); return p && { n: zoom() >= GRID_ZOOM ? tileAt(order, p.lng, p.lat) : null, ll: [p.lng, p.lat] }; };
+	const setHover = (n: number | null): void => { if (n === hover) return; hover = n; put("cell-hover", n === null ? [] : [n]); el.style.cursor = n === null ? "" : "pointer"; on.hover(n); };
+	const canvas = (e: Event): boolean => e.target instanceof HTMLCanvasElement && !world;
+	el.addEventListener("pointermove", e => { if (canvas(e) && e.buttons === 0) setHover(at(e)?.n ?? null); }); el.addEventListener("pointerleave", () => setHover(null));
+	map.on("click", e => {
+		if (world || !e?.lngLat) return; const [lng, lat] = e.lngLat; if (zoom() >= GRID_ZOOM) on.pick(tileAt(order, lng, lat)); else void map.flyTo(lng, lat, Math.max(PICK_ZOOM, zoom() + 2));
 	});
-	map.on("moveend", draw);
-	const setHover = (n: number | null): void => { if (n === hover) return; if (hover !== null) map.setFeatureState({ source: "cells", id: hover }, { hover: false }); hover = n; if (n !== null) map.setFeatureState({ source: "cells", id: n }, { hover: true }); map.getCanvas().style.cursor = n === null ? "" : "pointer"; on.hover(n); };
-	const at = (e: MapMouseEvent): number | null => map.getZoom() >= GRID_ZOOM ? tileAt(order, e.lngLat.lng, e.lngLat.lat) : null;
-	map.on("mousemove", e => setHover(at(e))); map.on("mouseout", () => setHover(null));
-	map.on("click", e => { const n = at(e); if (n === null) map.easeTo({ center: e.lngLat, zoom: Math.max(12.5, map.getZoom() + 2) }); else on.pick(n); });
+
+	const leave = (lon: number, lat: number, z: number): void => { map.jumpTo({ center: [lon, lat], zoom: z }); world?.close(); world = null; draw(); };
+	async function enter(z: number): Promise<void> {
+		if (world || opening) return; opening = true; setHover(null); on.grid(false);
+		const [lon, lat] = centre();
+		try { world = await openWorld(el, { lon, lat, zoom: z, order, picture: () => map.hpxHypsoPicture(), pick: (x, y) => leave(x, y, PICK_ZOOM), near: leave }); world.setStatus(cover, edited); }
+		catch (e) { console.warn("[lod2-studio] Equal Earth", e); } finally { opening = false; }
+	}
+	map.on("settle", () => { if (world) return; if (zoom() < WORLD_IN) void enter(zoom()); else draw(); });
+	draw(true); if (!started) await enter(1);
 	return {
-		map,
-		setStatus(c, e) { cover = new Set(c); edited = new Set(e); draw(); drawEdited(); },
-		go(lon, lat, zoom = 13) { map.jumpTo({ center: [lon, lat], zoom }); },
-		resize() { map.resize(); },
+		setStatus(c, e) { cover = new Set(c); edited = new Set(e); draw(true); world?.setStatus(cover, edited); },
+		go(lon, lat, z = PICK_ZOOM) { leave(lon, lat, Math.max(z, WORLD_OUT)); },
+		view: () => { const [lon, lat] = centre(); return { lon, lat, zoom: zoom(), world: !!world }; },
 	};
 }
 export function cellName(order: number, n: number): string { const c = cellOf(order, n); return `${c.face}/${c.ix}-${c.iy}`; }

@@ -22,12 +22,13 @@ export function cellsIn(ring: readonly LonLat[], order: number, from: LonLat): A
 	return [...ids].map(npix => { const f = tileFrame(order, npix); return { npix, lon: f.lon, lat: f.lat, distance: Math.hypot((f.lon - from[0]) * mx, (f.lat - from[1]) * my) }; }).sort((a, b) => a.distance - b.distance || a.npix - b.npix);
 }
 
-/** target＝直す・lod2＝すでに LoD2・stepped＝箱だが屋上の部品が載っている（元データが部品を分けた LoD2）・covered＝LoD2 の立体と重なる足形・part＝浮いた部品・outside＝範囲の外 */
+/** target＝直す・lod2＝すでに LoD2・stepped＝箱だが屋上の部品が載っている（元データが部品を分けた LoD2）・covered＝LoD2 の立体と重なる足形や箱（組み直すと二重になる）・part＝浮いた部品・outside＝範囲の外 */
 export type PickState = "target" | "lod2" | "stepped" | "covered" | "part" | "outside";
 /** 升の棟ごとの扱い。ring を渡すと、中心が範囲の外の棟を外す */
 export function pickBuildings(model: Pick<TileModel, "frame" | "buildings">, ring?: readonly LonLat[]): Map<string, PickState> {
-	const bs = model.buildings, parts = bs.filter(b => b.info.raised && b.info.lod > 0), flat = bs.filter(b => b.info.lod === 0), covered = new Set<TileBuilding>();
-	for (const b of bs) if (b.info.lod === 2 && !b.info.raised) for (const f of partsOn(b.mesh, flat)) covered.add(f);
+	const bs = model.buildings, parts = bs.filter(b => b.info.raised && b.info.lod > 0), low = bs.filter(b => b.info.lod < 2 && !b.info.raised), lod2 = bs.filter(b => b.info.lod >= 2 && !b.info.raised), covered = new Set<TileBuilding>();
+	for (const b of lod2) for (const f of partsOn(b.mesh, low)) covered.add(f);
+	for (const b of low) if (!covered.has(b) && partsOn(b.mesh, lod2).length) covered.add(b);   // LoD2 の塔が立つ低い箱
 	const state = (b: TileBuilding): PickState => {
 		if (ring) { const [e, n] = centre(b.mesh); if (!inPolygon(ring, ...model.frame.toLonLat(e, n))) return "outside"; }
 		if (b.info.raised) return "part"; if (b.info.lod >= 2) return "lod2"; if (covered.has(b)) return "covered";

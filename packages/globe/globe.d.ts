@@ -306,6 +306,8 @@ export interface OrthoJapanOptions {
 	/** このページは map.overlay(...) で WebGL2 のオーバーレイを重ねる、の宣言。WebKit（iPadOS/Safari）では
 	 *  本体が WebGPU だとその 2 枚目が描かれないため、宣言したページだけ WebGL2 を既定にする（?gpu=1 で破れる） */
 	glOverlay?: boolean;
+	/** WebGPU だけで描く（既定 false）。WebGL2 へは切り替えない＝WebGPU が使えない時は案内を出して止まる（返る map は何もしない）。glOverlay と ?gl2=1 は効かない */
+	webgpuOnly?: boolean;
 	/** style を渡した地図でも、この z（MapLibre の z）より下はエンジンの標準の地球（全球の段彩・Natural Earth の国境と湖・罫線）を描き、style はその z から上だけ描く。
 	 *  既定 0＝従来どおり style が全ズーム。標準の地図と同じ切り替え＝5.5（UNMAP オフライン版） */
 	worldBelow?: number;
@@ -535,6 +537,9 @@ export interface Gadgets {
 	/** glTF/GLB（3D 模型）を PLATEAU と同じ建物メッシュとして立てる（法線陰影・両面・地形に接地。マテリアル＝baseColor の factor×頂点色×テクスチャ・マテリアルごとに 1 バッチ）。at＝置き場所（省略＝画面中心）／glb に CESIUM_RTC・ECEF が埋まっていればそちらが勝つ。真俯瞰では建物ごと描かれない（fit はチルト付き） */
 	model(src: File | string, opts?: { /** 錨 [lon, lat]（度）。省略＝glb 自身の錨（asset.extras.orthoEarth＝sdk/ortho-export・Unity との往復）があればそれ、無ければ画面中心。渡せばそれが勝つ */ at?: [number, number]; /** 北から時計回りの度。省略で glb の錨があればその heading */ heading?: number; scale?: number; name?: string; fit?: boolean; textures?: boolean; /** 当たりの写しを持つか（W7・既定 true） */ pickable?: boolean; /** EXT_mesh_features の何組目の番号で当てるか（W7・既定 0） */ featureIdSet?: number; /** 利用者のシェーダ（map.setCustomShader の名） */ customShader?: string | null; /** positionMC（glTF の POSITION）を頂点ごとに持つ（customShader があれば既定で持つ） */ mc?: boolean;
 		/** 置き場（既定 "default"）＝同じ slot は置き換え・別の slot は並ぶ（複数の模型） */ slot?: string; /** 地面からの高さ（m） */ altitude?: number; /** 置き方の取っ手を出す（"auto"＝錨で置いた模型だけ＝ドロップの既定） */ gizmo?: boolean | "auto"; /** 真俯瞰（pitch 0）でも描く（既定 false＝建物と同じく傾けた時だけ） */ keep2d?: boolean; /** "globe"＝setMeshLighting があっても globe の固定光で描く。"phong"＝Cesium の czm_phong（目の向きと上からの 2 灯・太陽に依らない＝entity geometry・Primitive の見た目）。"phong-closed"＝閉じた外観の czm_phong（裏も描き、裏は書かれた法線のまま＝半透明の閉じた図形の奥の壁） */ lighting?: "globe" | "phong" | "phong-closed" }): Promise<ModelHandle>;
+	/** 面の中の基図の建物（押し出し・LoD2 の立体・足元の陰）を伏せる。polygons＝面 → 輪（1 つ目が外周・残りが穴）→ [経度, 緯度]。何棟でも 1 回で渡す（呼ぶたびに同じ id の物を置き換える）・null か [] で戻す。
+	 *  id＝使う側ごとの名（既定 "default"・画面に近い 4 組まで効く＝PLATEAU の区や mask:true の模型と同じ枠）・grow＝面を太らせる幅（m・既定 0.3）。WebGPU だけ（WebGL2 の描き手では何も伏せない） */
+	hideBuildings(polygons: readonly (readonly (readonly (readonly [number, number])[])[])[] | null, opts?: { id?: string; grow?: number }): Promise<void>;
 	/** 任意ポリゴンの 3D 押し出し（MapLibre の fill-extrusion 相当）。src＝GeoJSON（Feature/FeatureCollection/features 配列）・GeoPBF・File・URL。
 	 *  height＝列名 | 定数 | (props)=>メートル（省略＝height / building:height / measuredHeight / 高さ … を自動・階数だけなら ×3m）。
 	 *  base＝下端（min_height 相当・省略＝min_height / base_height を自動）。color＝CSS 色 | (props, h)=>CSS 色（省略＝@fill → color → 高さの段彩）。

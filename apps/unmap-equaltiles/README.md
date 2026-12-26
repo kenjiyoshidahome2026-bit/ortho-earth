@@ -45,6 +45,9 @@ npm run build -w unmap-equaltiles   # dist/site/unmap-equaltiles/
 npm test -w unmap-equaltiles
 ```
 
+- **WebGPU only** (2026-12-27): the page passes `webgpuOnly: true`, so it never switches to WebGL2 (`?gl2=1` has no effect here). Without WebGPU it shows a message and stops.
+- **LoD3 buildings**: from z17 the page reads `buildings-lod3/index.json`, places the nearest one-building GLBs and hides the same buildings in the tiles. `?lod3=<URL>` reads another place, `?lod3=0` turns it off. A missing index changes nothing.
+
 Checked in headless Chromium (dev server, WebGL2, local Range server, synthetic EqualTiles around Tokyo): land and bay, roads, river, pond at Norder 9; buildings and line names at Norder 12 with the land underlay; tilted view with extruded buildings; nothing drawn by EqualTiles below the world band.
 
 Also: the place-name language button (Local or English; the bundles carry only `name` and `name:en`; `?names=en`, remembered), the large "Save my area" button shown until the first area is saved, and the Equal Earth of the cell picker uses the globe's EqualTiles hypso picture as its base, like the Equal Earth button.

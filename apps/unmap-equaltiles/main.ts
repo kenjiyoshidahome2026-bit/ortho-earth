@@ -62,6 +62,8 @@ const demProbe = SRC.dem ? probeTiles(SRC.dem) : null;
 // 建物の束と差し替えの束の目録（札と出典に使う）。各国の LoD2 などの出典は目録の attribution にある＝画面の出典に出す（dl-de/by-2-0 などは出典を見せるのが条件・2026-12-21 ヘッセン）
 const bldProbe = SRC.bld && !/\.(geo)?parquet\/?$/i.test(SRC.bld) ? probeTiles(SRC.bld) : null;
 const patchProbe = SRC.bld && SRC.bldPatch && ONLINE ? probeTiles(SRC.bldPatch) : null;
+// LoD3 の建物の目録（棟ごとの GLB・2026-12-27）。無い置き場は []＝何も足さない
+const lod3Probe = SRC.lod3 && ONLINE ? import("@ortho-earth/bldgedit/lod3map").then(async m => ({ mount: m.mountLod3, items: await m.readLod3(SRC.lod3!) })).catch(e => { console.info("[unmap-equaltiles] no LoD3 buildings:", (e as Error).message); return null; }) : null;
 // 確認の札：EqualTiles の目録・標高（EqualTiles の目録か GEL の Range）・描き手
 const card = document.getElementById("status");
 const rows: Record<string, string> = { tiles: "EqualTiles: …", ...(SRC.plus ? { plus: "Green & places: …" } : {}), ...(SRC.bld ? { bld: "Buildings: …" } : {}), gel: SRC.dem ? "Elevation: …" : "GEL terrain: …", gpu: "Renderer: …" };
@@ -166,14 +168,16 @@ if (card) {
 		// 出典は束の目録の文（日本が地理院の版か GEL の版かで変わる）。目録が 2.5 秒で来なければ決まった文で始める
 		const demAttr = demProbe ? await Promise.race([demProbe.then(r => r.attribution ?? null), new Promise<null>(ok => setTimeout(ok, 2500, null))]) : null;
 		const bldAttr = await Promise.race([Promise.all([bldProbe, patchProbe].map(p => p ? p.then(r => r.attribution ?? null) : null)), new Promise<null[]>(ok => setTimeout(ok, 2500, []))]);
+		const lod3Attr = lod3Probe ? await Promise.race([lod3Probe.then(r => [...new Set((r?.items ?? []).map(i => i.source).filter((s): s is string => !!s))].map(esc)), new Promise<string[]>(ok => setTimeout(ok, 1000, []))]) : [];
 		// ?terr=r3＝地形だけ前の 3 水準（R90/R10/R01・エンジンの既定の標高）へ戻す＝見比べ用（2026-12-09）。段彩と陰影は EqualTiles のまま
 		const terr3 = Q.get("terr") === "r3";
 		const terrain = demUrl ? equalTilesTerrain(demUrl, demAttr) : gelTerrain(SRC.gel);
 		const map = await createGlobe({
+			webgpuOnly: true,   // WebGL2 へは切り替えない（2026-12-27 Kenji）
 			target: "#map", view: location.hash || "#2/10/20",
 			region: null,
 			style: backdropStyle(/^#[0-9a-f]{6}$/i.test(Q.get("bgdebug") ?? "") ? Q.get("bgdebug")! : undefined),                 // 下地（海の色）だけ。地図の中身は下の equalTiles
-			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || SRC.roadPatch || bldUrl || gsiUrl || SRC.plateau || SRC.lod2.length || SRC.trees || SRC.infra ? { extraUrl: [plusUrl, ONLINE ? SRC.roadPatch : null, bldUrl, bldUrl && ONLINE ? SRC.bldPatch : null, gsiUrl, gsiBldUrl, SRC.plateau, ...SRC.lod2, SRC.trees, SRC.infra].filter((u): u is string => !!u) } : {})   /* 建物の差し替えの束は建物の束のすぐ後（その升の建物の層を丸ごと差し替える・端末に保存した建物の束の時は読まない）。地理院の束は建物の束の後＝置き換え（replaces）が先の足しの地名にも効く。LoD2 の束（covers）は建物の束より後＝その足形を棟ごとに外す */, style: NIGHT && NIGHT_SUN_MS == null ? nightifyStyle(equalTilesStyle(NAMES)) : equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, roadMeshMinZoom: ROAD_MESH_MINZOOM, buildingsRange: bldR, buildingsEdge: bldEdge, buildingsAlpha: bldAlpha, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: [TILES_ATTRIBUTION, gsiUrl ? GSI_ATTRIBUTION : null, SRC.infra && !gsiUrl ? INFRA_ATTRIBUTION : null, SRC.plateau ? PLATEAU_ATTRIBUTION : null, ...lod2Attribution(SRC.lod2), ...buildingsAttribution(bldAttr), ...(bldUrl && SRC.bld && wholeFaces(SRC.bld) === V3 + "buildings/" ? V3_BUILDINGS_LOD2_ATTRIBUTIONS : [])].filter(Boolean).join(" · ") },
+			equalTiles: { url: tilesUrl, elevation: true, ...(demUrl && hypso > 0 ? { hypso: { url: demUrl, color: HYPSO_COLOR, land: COLORS.earth, sea: SEA, seaColor: SEA_HYPSO_COLOR, opacity: hypso, shade: WORLD_SHADE, real: { zoom: WORLD_REAL_ZOOM } } } : {}), ...(plusUrl || SRC.roadPatch || bldUrl || gsiUrl || SRC.plateau || SRC.lod2.length || SRC.trees || SRC.infra ? { extraUrl: [plusUrl, ONLINE ? SRC.roadPatch : null, bldUrl, bldUrl && ONLINE ? SRC.bldPatch : null, gsiUrl, gsiBldUrl, SRC.plateau, ...SRC.lod2, SRC.trees, SRC.infra].filter((u): u is string => !!u) } : {})   /* 建物の差し替えの束は建物の束のすぐ後（その升の建物の層を丸ごと差し替える・端末に保存した建物の束の時は読まない）。地理院の束は建物の束の後＝置き換え（replaces）が先の足しの地名にも効く。LoD2 の束（covers）は建物の束より後＝その足形を棟ごとに外す */, style: NIGHT && NIGHT_SUN_MS == null ? nightifyStyle(equalTilesStyle(NAMES)) : equalTilesStyle(NAMES), underlay: [{ layers: ["earth"], maxOrder: LAND_MAX_ORDER }, { layers: ["landuse"], maxOrder: LANDUSE_MAX_ORDER }], buildingsMinZoom: bldZ, buildingsHeightZoom: bldH, roadMeshMinZoom: ROAD_MESH_MINZOOM, buildingsRange: bldR, buildingsEdge: bldEdge, buildingsAlpha: bldAlpha, orderMinZoom: { [MINOR_ORDER]: MINOR_VIEW_ZOOM }, attribution: [TILES_ATTRIBUTION, gsiUrl ? GSI_ATTRIBUTION : null, SRC.infra && !gsiUrl ? INFRA_ATTRIBUTION : null, SRC.plateau ? PLATEAU_ATTRIBUTION : null, ...lod2Attribution(SRC.lod2), ...buildingsAttribution(bldAttr), ...lod3Attr, ...(bldUrl && SRC.bld && wholeFaces(SRC.bld) === V3 + "buildings/" ? V3_BUILDINGS_LOD2_ATTRIBUTIONS : [])].filter(Boolean).join(" · ") },
 			...(terr3 ? {} : { terrain }),
 			zoomMax: 20, chips: false, mesh: false,   // 18 → 20（Kenji 2026-12-05）→ 21（2026-12-24・#1559）→ 20 に戻す（2026-12-25 Kenji「zの最大値は20に戻してください」・z21 で傾けると表示が変）
 			// 注視点＝中心の地面の高さ（MapLibre の centerClampedToGround）。海面のままだと、z の距離が海面から測られ、標高の高い所（チベット・アンデス）の z18 では
@@ -191,6 +195,8 @@ if (card) {
 		});
 		dismissBoot();
 		map.setLabelTiltFade(LABEL_TILT_FADE, bldH);   // 深いチルトで注記を消す（style.ts）＝建物が立つ z（bldH・既定 16〜17）から（Kenji 2026-12-26）
+		// 寄ったら、近くの LoD3 の GLB をタイルの同じ建物と入れ替える（建物が立ち切る z から）
+		void lod3Probe?.then(r => { if (r?.items.length) r.mount(map, SRC.lod3!, r.items, { minZoom: bldH[1], onError: (it, e) => console.warn("[unmap-equaltiles] LoD3", it.file, e) }); });
 		if (NIGHT_BASE) void mountNight(map as never, NIGHT_BASE, NIGHT === "gray", NIGHT_SUN_MS, CLOUDS).catch(e => console.warn("[unmap-equaltiles] night", e));
 		if (CLOUDS) void mountClouds(map as never, CLOUDS.base, !NIGHT ? "day" : NIGHT_SUN_MS != null ? "sun" : "night", CLOUDS.op, NIGHT_SUN_MS).catch(e => console.warn("[unmap-equaltiles] clouds", e));
 		// ズームで傾きの上限（試し ?tiltcap=1・値は style.ts の TILT_CAP_BY_ZOOM）
@@ -209,7 +215,7 @@ if (card) {
 		map.gadget.cpos();
 		map.gadget.compass();
 		// Equal Earth（/globe-map と同じ部品と基図）：球から変形して開き、閉じると同じ視点の球へ戻る。右クリック＝この地点を中心に
-		map.gadget.equal({ load: () => import("@ortho-earth/equal") });
+		map.gadget.equal({ load: async () => { const { createEqual } = await import("@ortho-earth/equal"); return { createEqual: (o: Parameters<typeof createEqual>[0]) => createEqual({ ...o, webgpuOnly: true }) }; } });
 		const setMenu = map.gadget.contextmenu() as ((items: (c: unknown, defaults: unknown[]) => unknown[]) => void) | undefined;
 		if (typeof setMenu === "function") setMenu((_c, defaults) => [...defaults, map.gadget.equalHere()]);
 		mountNamePicker();

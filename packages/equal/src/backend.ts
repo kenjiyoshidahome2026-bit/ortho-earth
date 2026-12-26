@@ -12,14 +12,15 @@ export function pickBackend(q: URLSearchParams = new URLSearchParams(), search: 
 	return "webgpu";
 }
 
-export async function createBackend(canvas: HTMLCanvasElement, q?: URLSearchParams): Promise<Renderer | null> {
-	if (pickBackend(q) === "webgpu") {
+/** gpuOnly＝WebGL2 へ落ちない（globe の webgpuOnly と同じ・?gl2=1 も見ない）。使えなければ null */
+export async function createBackend(canvas: HTMLCanvasElement, q?: URLSearchParams, gpuOnly = false): Promise<Renderer | null> {
+	if (gpuOnly ? "gpu" in navigator : pickBackend(q) === "webgpu") {
 		try {
 			const { createRendererGPU } = await import("./renderer-gpu.ts");
 			const R = await createRendererGPU(canvas);
 			if (R) { console.info("[equal] backend webgpu"); return R; }
-			console.warn("[equal] WebGPU unavailable -> WebGL2");
-		} catch (e) { console.warn("[equal] WebGPU init failed -> WebGL2", e); }
+			console.warn(`[equal] WebGPU unavailable${gpuOnly ? "" : " -> WebGL2"}`);
+		} catch (e) { console.warn(`[equal] WebGPU init failed${gpuOnly ? "" : " -> WebGL2"}`, e); }
 	}
-	return createRenderer(canvas);
+	return gpuOnly ? null : createRenderer(canvas);
 }

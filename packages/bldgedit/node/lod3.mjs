@@ -9,13 +9,14 @@ export const sha16 = b => createHash("sha256").update(b).digest("hex").slice(0, 
 export const MAX_GLB = 100e6;
 export const readLod3 = async store => { const j = await store.write.json(`${LOD3}/index.json`); if (j && j.version !== 1) throw new Error("buildings-lod3 の目録の版が違う"); return j ?? { version: 1, made: null, items: [] }; };
 
-/** glbDir＝手元の GLB（{sha}.glb）。戻り＝{ baseMade, index, files:[{rel, file}] }・変わりが無ければ null */
-export async function buildLod3({ store, edits, dir, load }) {
+/** load＝GLB を読む口・bases＝前の版に戻す升の { bytes, lod3 }。戻り＝{ baseMade, index, files:[{rel, file}] }・変わりが無ければ null */
+export async function buildLod3({ store, edits, dir, load, bases = new Map() }) {
 	const now = await readLod3(store), files = []; let items = now.items, touched = false;
 	for (const e of edits) {
+		const old = bases.get(e.npix); if (old) { const keep = items.filter(i => i.npix !== e.npix); if (JSON.stringify(items.filter(i => i.npix === e.npix)) !== JSON.stringify(old.lod3)) touched = true; items = [...keep, ...old.lod3]; }   // GLB は置き場から消さない＝目録の行を戻すだけ
 		const frame = tileFrame(e.order, e.npix), mine = items.filter(i => i.npix === e.npix && i.order === e.order), gone = new Set();
 		if (mine.length) {   // 編集した建物の前の GLB は目録から外す
-			const t = await store.tile(e.order, e.npix), m = t.bytes ? readBuildings(decodeMLT(new Uint8Array(t.bytes)), e.order, e.npix).buildings : [];
+			const t = old ?? await store.tile(e.order, e.npix), m = t.bytes ? readBuildings(decodeMLT(new Uint8Array(t.bytes)), e.order, e.npix).buildings : [];
 			for (const it of mine) { const o = lod3Owner(it, frame, m); if (o && e.items[o.id]) gone.add(it); }
 		}
 		const add = [];

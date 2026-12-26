@@ -1,6 +1,6 @@
 # 点群の出どころから、建物のまわりの点だけを切り出す（世界のどこでも：出どころは SOURCES に足すか、LAS／LAZ のファイル・URL を渡す）
 #   python3 crop.py --list            出どころの一覧（JSON）
-#   python3 crop.py <request.json>    { source: { id } か { files, epsg?, attribution? }, boxes: [[西, 南, 東, 北], …], cache, out, view, frame }
+#   python3 crop.py <request.json>    { source: { id } か { files, epsg?, attribution?, license? }, boxes: [[西, 南, 東, 北], …], cache, out, view, frame }
 # 出力：<out>.npz（p＝平面直角の m と標高・cls・ret＝lidar-buildings.py の読む形）・<view>（画面用＝東・北・標高・分類の float32）・<out の隣>.json（epsg・出典・点の数）
 import sys, json, os, re, zipfile, urllib.request, urllib.error, hashlib
 import numpy as np
@@ -38,9 +38,9 @@ def shizuoka(boxes, tr, cache):
 
 SOURCES = {
     "tokyo": dict(name="東京都デジタルツイン 点群（区部 2024・多摩 2023）", epsg=6677, bbox=[138.93, 35.49, 139.93, 35.91], sheets=tokyo,
-                  attribution="東京都デジタルツイン実現プロジェクト 点群（CC BY 4.0）を加工"),
+                  attribution="東京都デジタルツイン実現プロジェクト 点群（CC BY 4.0）を加工", license="CC-BY-4.0"),
     "shizuoka": dict(name="VIRTUAL SHIZUOKA（静岡市の一部・COPC）", epsg=6676, bbox=[138.0, 34.5, 139.2, 35.7], sheets=shizuoka,
-                     attribution="VIRTUAL SHIZUOKA 静岡県 点群データ（CC BY 4.0）を加工"),
+                     attribution="VIRTUAL SHIZUOKA 静岡県 点群データ（ODbL 1.0）を加工", license="ODbL-1.0"),  # CC BY 4.0 と ODbL の両方で配られている（registry.opendata.aws/virtual_shizuoka）。OSM と混ぜるので ODbL を採る
 }
 
 
@@ -138,6 +138,7 @@ def main(req):
     src, boxes = req["source"], req["boxes"]
     if "files" in src:
         paths, epsg, att = [], src.get("epsg"), src.get("attribution") or "点群（出典の記入なし）"
+        lic = src.get("license") or "unknown"
         for f in src["files"]:
             q = fetch(f, req["cache"]) if re.match(r"https?://", f) else os.path.expanduser(f)
             if not q or not os.path.exists(q):
@@ -155,6 +156,7 @@ def main(req):
     else:
         s = SOURCES[src["id"]]
         epsg, att, paths = s["epsg"], s["attribution"], None
+        lic = s["license"]
     crs = CRS.from_epsg(int(epsg))
     if not crs.is_projected or any(abs(a.unit_conversion_factor - 1) > 1e-9 for a in crs.axis_info[:2]):
         raise SystemExit(f"EPSG:{epsg} は m の平面座標ではない")
@@ -187,11 +189,11 @@ def main(req):
     fr, step = req["frame"], max(1, len(p) // 400_000)
     lon, lat = tr.transform(p[::step, 0], p[::step, 1], direction="INVERSE")
     np.c_[(lon - fr["lon"]) * fr["mx"], (lat - fr["lat"]) * fr["my"], p[::step, 2], cls[::step]].astype("<f4").tofile(req["view"])
-    json.dump(dict(epsg=int(epsg), attribution=att, count=len(p)), open(re.sub(r"\.npz$", ".json", req["out"]), "w"), ensure_ascii=False)
+    json.dump(dict(epsg=int(epsg), attribution=att, license=lic, count=len(p)), open(re.sub(r"\.npz$", ".json", req["out"]), "w"), ensure_ascii=False)
     say(f"切り出した点 {len(p):,}")
 
 
 if sys.argv[1] == "--list":
-    print(json.dumps([dict(id=k, name=v["name"], bbox=v["bbox"], attribution=v["attribution"]) for k, v in SOURCES.items()], ensure_ascii=False))
+    print(json.dumps([dict(id=k, name=v["name"], bbox=v["bbox"], attribution=v["attribution"], license=v["license"]) for k, v in SOURCES.items()], ensure_ascii=False))
 else:
     main(json.load(open(sys.argv[1], encoding="utf8")))

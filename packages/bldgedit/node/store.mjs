@@ -51,7 +51,7 @@ export function r2Put({ api, root, apiKey }) {
 	return async (rel, file) => {
 		const { Bucket } = await import("../../native-bucket/src/Bucket.ts");
 		b ??= await Bucket(root, { baseUrl: `${api}/bucket/`, apiKey, silent: true, lazy: true }); b.retries = 8;
-		const blob = await fs.openAsBlob(file, { type: rel.endsWith(".json") ? "application/json" : rel.endsWith(".glb") ? "model/gltf-binary" : "application/vnd.pmtiles" });
+		const blob = await fs.openAsBlob(file, { type: rel.endsWith(".json") ? "application/json" : rel.endsWith(".glb") ? "model/gltf-binary" : rel.endsWith(".mlt") ? "application/octet-stream" : "application/vnd.pmtiles" });
 		await b.put(rel, blob);
 	};
 }
