@@ -73,7 +73,7 @@ export async function createTileMap(el: HTMLElement, order: number, on: { pick(n
 		if (world || opening) return; opening = true; setHover(null); on.grid(false);
 		const [lon, lat] = centre();
 		try { world = await openWorld(el, { lon, lat, zoom: z, order, picture: () => map.hpxHypsoPicture(), pick: (x, y) => leave(x, y, PICK_ZOOM), near: leave }); world.setStatus(cover, edited); }
-		catch (e) { console.warn("[lod2-studio] Equal Earth", e); } finally { opening = false; }
+		catch (e) { console.warn("[studio] Equal Earth", e); } finally { opening = false; }
 	}
 	map.on("settle", () => { if (world) return; if (zoom() < WORLD_IN) void enter(zoom()); else draw(); });
 	draw(true); if (!started) await enter(1);

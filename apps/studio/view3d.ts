@@ -94,7 +94,7 @@ export class View3D {
 	/** GLB を形の所に重ね、形のほうは見えなくする（当たりは形で取る）。読めなければ形のまま */
 	private async model(s: Shown, solo: THREE.Mesh, r: GlbRef): Promise<void> {
 		if (!this.loadGlb) return; let p = this.scenes.get(r.sha); if (!p) { p = this.loadGlb(r.sha).then(b => new GLTFLoader().parseAsync(b.buffer, "")).then(g => { g.scene.traverse(x => { const m = (x as THREE.Mesh).material; for (const k of Array.isArray(m) ? m : m ? [m] : []) if (k instanceof THREE.MeshStandardMaterial) { k.envMap = this.env; k.envMapIntensity = 0.6; } }); return g.scene; }); p.catch(() => this.scenes.delete(r.sha)); this.scenes.set(r.sha, p); }
-		let o: THREE.Object3D; try { o = await p; } catch (e) { console.warn("[lod2-studio] GLB", e); return; } if (this.solo.get(s.id) !== solo) return;   // 待つ間に変わった
+		let o: THREE.Object3D; try { o = await p; } catch (e) { console.warn("[studio] GLB", e); return; } if (this.solo.get(s.id) !== solo) return;   // 待つ間に変わった
 		this.models.get(s.id)?.at.removeFromParent(); const at = new THREE.Group(), inner = new THREE.Group(); inner.matrixAutoUpdate = false; inner.matrix.fromArray(refMatrix(r)); inner.add(o.clone()); at.rotation.x = Math.PI / 2; at.position.z = s.mesh.ground - this.z0; at.add(inner); at.visible = solo.visible;
 		(solo.material as THREE.Material).visible = false; this.scene.add(at); this.models.set(s.id, { sha: r.sha, at }); this.draw();
 	}

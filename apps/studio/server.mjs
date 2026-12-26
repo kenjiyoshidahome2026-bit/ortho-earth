@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// LoD2 スタジオの手元のサーバー：頁（vite）と、束の読み書き・点群の処理の口を 1 つの番地（http://127.0.0.1:5290）で出す。
+// OrthoEarth Studioの手元のサーバー：頁（vite）と、束の読み書き・点群の処理の口を 1 つの番地（http://127.0.0.1:5290）で出す。
 //   node server.mjs [--read=<束の根>] [--write=<差し替えを置く根>] [--parts=<小分けの写しの根>|0] [--key-file=<鍵の .env>] [--work=<作業場所>] [--python=<python3>] [--surfels=<円盤の束>]… [--port=5290]
 //   根はフォルダでも https でもよい。省けば R2（読む＝r2.equaltiles.org・書く＝api.ortho-earth.com）。鍵＝環境変数 API_KEY か --key-file（既定 .env.local）の API_KEY／VITE_API_KEY。無ければ「上げる」だけが止まる
 process.env.HPX_AUTHALIC ??= "1";
@@ -15,7 +15,9 @@ const { readLod3, sha16, MAX_GLB } = await import("@ortho-earth/bldgedit/node/lo
 
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const API = "https://api.ortho-earth.com", V3 = "GIS/hpx/jtrial/world", V3_PARTS = "GIS/hpx/jtrial-parts";
-const PORT = +opt("port", 5290), WORK = path.resolve(opt("work", path.join(ROOT, "bake-out/lod2-studio"))), VENV = path.join(WORK, "venv/bin/python3"), PYTHON = opt("python", fs.existsSync(VENV) ? VENV : "python3");
+// 前の名前（lod2-studio）の作業場所に編集や点群の準備が残っていれば、そのまま使う
+const NEW_WORK = path.join(ROOT, "bake-out/studio"), OLD_WORK = [path.join(ROOT, "bake-out/lod2-studio")].find(d => fs.existsSync(d));
+const PORT = +opt("port", 5290), WORK = path.resolve(opt("work", OLD_WORK && !fs.existsSync(NEW_WORK) ? OLD_WORK : NEW_WORK)), VENV = path.join(WORK, "venv/bin/python3"), PYTHON = opt("python", fs.existsSync(VENV) ? VENV : "python3");
 const EDITS = path.join(WORK, "edits"), JOBS = path.join(WORK, "jobs"), GLBS = path.join(WORK, "glb"); for (const d of [EDITS, JOBS, GLBS]) fs.mkdirSync(d, { recursive: true });
 
 function apiKey() {
@@ -138,5 +140,5 @@ async function api(req, res, url) {
 const { createServer } = await import("vite"), server = http.createServer();
 const vite = await createServer({ configFile: path.join(HERE, "vite.config.js"), server: { middlewareMode: true, ws: { server } }, appType: "spa" });
 server.on("request", (req, res) => { const url = new URL(req.url, "http://localhost"); if (url.pathname.startsWith("/api/")) api(req, res, url); else vite.middlewares(req, res); });
-server.listen(PORT, "127.0.0.1", () => console.log(`LoD2 スタジオ：http://127.0.0.1:${PORT}/\n  読む：${store.read.dir}\n  書く：${store.write.dir}（${canUpload ? "上げられる" : "鍵が無い＝上げられない"}）\n  作業：${WORK}\n  Python：${PYTHON}`));
+server.listen(PORT, "127.0.0.1", () => console.log(`OrthoEarth Studio：http://127.0.0.1:${PORT}/\n  読む：${store.read.dir}\n  書く：${store.write.dir}（${canUpload ? "上げられる" : "鍵が無い＝上げられない"}）\n  作業：${WORK}\n  Python：${PYTHON}`));
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { busy?.abort.abort(); vite.close().finally(() => process.exit(0)); });
