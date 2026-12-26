@@ -3,6 +3,7 @@
 //   node area.mjs list   --area=<areas/*.json>                       升の一覧（通信なし）
 //   node area.mjs survey --area=… --work=<作業場所> [--read=<束の根>]    升ごとの LoD の棟数
 //   node area.mjs run    --area=… --work=… [--cells=1] [--npix=<番号>] [--python=…] [--jobs=…] [--blocks=<数>] [--points=<LAS,…> --epsg=…] [--dem=<標高の束>|0]
+//   範囲に少しでも掛かる升は丸ごと組む。--clip=1 なら範囲の外の棟を外す
 //   途中で止めても、済んだ区画は blocks/ に残り、同じ命令で続きから動く。--blocks は升ごとに新しく組む区画の上限（試しに使う）
 process.env.HPX_AUTHALIC ??= "1";
 import fs from "node:fs";
@@ -57,14 +58,15 @@ async function main() {
 	if (cmd === "list") { console.log(`${area.name}：${cells.length} 升（${area.fromName}に近い順）`); cells.forEach((c, i) => console.log(`${i + 1}\t${c.npix}\t${c.lon.toFixed(4)},${c.lat.toFixed(4)}\t${(c.distance / 1000).toFixed(2)} km`)); return; }
 	if (cmd !== "survey" && cmd !== "run") throw new Error("list・survey・run のどれかを付けてください");
 	const work = opt("work"); if (!work) throw new Error("--work= が要ります"); const W = path.resolve(work), store = openStore({ read: openDir(opt("read", LIVE)) }); await store.refresh();
+	const clip = opt("clip") === "1" ? area.ring : undefined;   // 範囲に掛かる升は丸ごと組む（2026-12-27 Kenji「升単位にやった方が効率いい」）
 	if (cmd === "survey") {
-		const rows = []; for (const [i, c] of cells.entries()) { const x = await readCell(store, c.npix, area.ring); rows.push({ ...c, from: x?.from ?? null, counts: x?.counts ?? {}, targets: x?.targets ?? {} }); console.log(`${i + 1}/${cells.length}\t${c.npix}\t${JSON.stringify(rows.at(-1).counts)}\t${JSON.stringify(rows.at(-1).targets)}`); }
+		const rows = []; for (const [i, c] of cells.entries()) { const x = await readCell(store, c.npix, clip); rows.push({ ...c, from: x?.from ?? null, counts: x?.counts ?? {}, targets: x?.targets ?? {} }); console.log(`${i + 1}/${cells.length}\t${c.npix}\t${JSON.stringify(rows.at(-1).counts)}\t${JSON.stringify(rows.at(-1).targets)}`); }
 		save(path.join(W, "survey.json"), { area: area.name, made: new Date().toISOString(), cells: rows }); return;
 	}
 	const only = opt("npix"), files = opt("points"), epsg = opt("epsg"), source = files ? { files: files.split(","), ...(epsg ? { epsg: +epsg } : {}), attribution: opt("attribution") } : { id: "tokyo" };
 	const url = opt("dem", DEM), dem = url === "0" ? null : (await import("../../ortho-core/src/elevation/hpxdem.ts")).sharedHpxDem(url);
 	for (const c of only ? cells.filter(c => c.npix === +only) : cells.slice(0, +opt("cells", 1))) {
-		const cell = await readCell(store, c.npix, area.ring); if (!cell) { console.log(`升 ${c.npix}：建物が無い`); continue; }
+		const cell = await readCell(store, c.npix, clip); if (!cell) { console.log(`升 ${c.npix}：建物が無い`); continue; }
 		const ground = dem && await tileGround(cell.model.frame, (x, y) => dem.height(x, y), 256); if (dem && !ground) throw new Error("標高が読めない");
 		const r = await runCell({ cell, ground, npix: c.npix, work: W, source, license: opt("license", files ? "unknown" : "CC-BY-4.0"), python: opt("python", "python3"), jobs: +opt("jobs", 0), maxBlocks: +opt("blocks", Infinity), log: s => console.log(s) }); console.log(JSON.stringify(r.report));
 	}

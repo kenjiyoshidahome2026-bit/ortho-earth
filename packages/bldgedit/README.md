@@ -67,6 +67,7 @@ node packages/bldgedit/node/area.mjs survey --work=<作業場所>
 node packages/bldgedit/node/area.mjs run --work=<作業場所> --cells=1 --python=<python3>
 ```
 
+- 範囲に掛かる升は丸ごと組みます（保存も履歴も升が単位のため）。
 - すでに LoD2 の棟、屋上の部品が載った箱、LoD2 と重なる足形や箱は触りません。
 - 足元が地図の標高（EqualTiles の DEM）から浮く棟は、屋根の海抜を変えずに壁だけを地面の下まで延ばします。
 - 20 m² 未満の棟は元の形のまま残し、報告では「組めなかった棟」と分けて数えます。
