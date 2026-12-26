@@ -5,6 +5,7 @@
 //   目録＝オンラインを先に取り、取れない時（機内モード）は端末の写しを読む。
 // 置き場の後ろに "/" を足す呼び手（replace(/\/?$/, "/")）がいても読めるように、JSON の後ろの余りは捨てる。
 import { compositePMTilesUrl, opfsPMTilesUrl } from "./pmtiles-src.ts";
+import { packHpxParts } from "./hpx-parts.ts";
 import { seededHpxIndex } from "./hpx-index-seed.ts";
 
 export interface HpxLocal {
@@ -78,7 +79,7 @@ export async function readHpxIndex(base: string, local: HpxLocal | null, fetchFn
 			reads.set(url, r = (async () => {
 				const res = await fetchFn(url, { cache: "no-cache" });
 				if (!res.ok) throw new Error(`${label} index HTTP ${res.status}`);
-				return JSON.parse(new TextDecoder().decode(await gunzipMaybe(new Uint8Array(await res.arrayBuffer()))));
+				return packHpxParts(JSON.parse(new TextDecoder().decode(await gunzipMaybe(new Uint8Array(await res.arrayBuffer())))));
 			})());
 			r.catch(() => { if (reads.get(url) === r) reads.delete(url); });   // 失敗は覚えない＝次の読みで取り直す
 		}

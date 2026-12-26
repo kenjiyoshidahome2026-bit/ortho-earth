@@ -108,7 +108,12 @@ export const equalTilesTerrain = (url: string, attribution: string | null = null
 
 declare const __HPX_AUTHALIC__: boolean | undefined;
 export const V3 = "https://r2.equaltiles.org/GIS/hpx/jtrial/world/";
-const V3_DEFAULTS: Record<string, string> = { tiles: V3 + "base/", plus: V3 + "places/", demtiles: V3 + "dem/", bldtiles: V3 + "buildings/", bldpatch: V3 + "buildings-patch/", roadpatch: V3 + "roads-patch/", gsitiles: "0", plateau: "0", lod2: KAWAZU_BRIDGE, infra: V3 + "japan-infra/" };
+/** 大きな 4 束を 512 MB 未満の parts に切った置き場（2026-12-26・Kenji「R2 に置いたら高速に」）：Cloudflare は 512 MB を超えるファイルを拠点に置かない＝面のままだと毎回 R2 本体まで行く。
+ *  中身と made は V3 の同じ名前の束と同じ。V3 の束を差し替えたら、こちらも scripts/split-healpix-parts.mjs で切り直して上げる（上げないと頁には古い方が出る） */
+export const V3_PARTS = "https://r2.equaltiles.org/GIS/hpx/jtrial-parts/";
+/** 端末に保存する時に読む置き場：保存は面ごとのアーカイブから切り出す（area-cells.ts の faceUrl）＝parts の束は、同じ中身の面ごとの束へ読み替える */
+export const wholeFaces = (base: string): string => base.startsWith(V3_PARTS) ? V3 + base.slice(V3_PARTS.length) : base;
+const V3_DEFAULTS: Record<string, string> = { tiles: V3_PARTS + "base/", plus: V3 + "places/", demtiles: V3_PARTS + "dem/", bldtiles: V3_PARTS + "buildings/", bldpatch: V3_PARTS + "buildings-patch/", roadpatch: V3 + "roads-patch/", gsitiles: "0", plateau: "0", lod2: KAWAZU_BRIDGE, infra: V3 + "japan-infra/" };
 /** 日本だけの索道（ロープウェイ・ゴンドラ・スキー場のリフト＝地理院の最適化ベクトルタイルの RailCL「索道」）と送電線（形は地理院 PwrTrnsmL・属性は OSM）・鉄塔（OSM の power=tower）の束（2026-12-25・Kenji「V2 にあった物をまとめる」）。
  *  層 aerialways（kind＝aerialway）と power（kind＝line・minor_line・tower・voltage＝kV）・面 N1・Norder 8〜12（2 段飛ばし）・replaces なし（基図に重ねるだけ）。焼き方は bake-healpix-osm.mjs の --only=aerialways,power。
  *  新版の組み（V3_DEFAULTS）では既定で読む（2026-12-25 R2 に上げた・Kenji「上げて」）。旧版の組みは等積緯度でない＝読まない（INFRA_ON）。?infra=1＝既定の置き場・?infra=<URL>＝差し替え・?infra=0＝読まない */
@@ -150,8 +155,9 @@ export async function probeTiles(base: string, fetchFn: typeof fetch = fetch): P
 	try {
 		// 地図の読み口と同じ読み（同じ 5 分の窓の URL を 1 本だけ取って分け合う・2026-12-17：札が別の URL で同じ目録を取り直していた）
 		const timeout = AbortSignal.timeout(15000);
-		const j = await readHpxIndex(base, null, (u, init) => fetchFn(u, { ...init, credentials: "omit", signal: timeout }), "index.json") as { minOrder?: number; maxOrder?: number; made?: string; attribution?: unknown; faces?: { bytes?: number }[] };
+		const j = await readHpxIndex(base, null, (u, init) => fetchFn(u, { ...init, credentials: "omit", signal: timeout }), "index.json") as { minOrder?: number; maxOrder?: number; made?: string; attribution?: unknown; faces?: { bytes?: number }[]; parts?: { files?: unknown } };
+		const pf = j.parts?.files; let partBytes = 0; if (pf instanceof Float64Array) for (let i = 3; i < pf.length; i += 4) partBytes += pf[i];   // parts に切った束の大きさ（readHpxIndex が詰めた形）
 		if (!Number.isInteger(j.minOrder) || !Number.isInteger(j.maxOrder) || !Array.isArray(j.faces)) return { ok: false, reason: "index.json is not an EqualTiles index", ms: ms() };
-		return { ok: true, minOrder: j.minOrder, maxOrder: j.maxOrder, faces: j.faces.length, bytes: j.faces.reduce((s, f) => s + (f.bytes ?? 0), 0), made: j.made, ...(typeof j.attribution === "string" ? { attribution: j.attribution } : {}), ms: ms() };
+		return { ok: true, minOrder: j.minOrder, maxOrder: j.maxOrder, faces: j.faces.length, bytes: j.faces.reduce((s, f) => s + (f.bytes ?? 0), partBytes), made: j.made, ...(typeof j.attribution === "string" ? { attribution: j.attribution } : {}), ms: ms() };
 	} catch (e) { const h = /index HTTP (\d+)/.exec(String((e as Error)?.message ?? "")); return { ok: false, reason: h ? `index.json HTTP ${h[1]}` : `network or CORS (${(e as Error).name})`, ms: ms() }; }
 }
