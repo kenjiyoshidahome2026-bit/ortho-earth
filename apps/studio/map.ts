@@ -8,9 +8,9 @@ import { backdropStyle, setNameLang, COLORS, SEA, SEA_HYPSO_COLOR, HYPSO, HYPSO_
 
 /** 升を出し始める zoom（エンジンの z＝256 px の世界） */
 const GRID_ZOOM = 11.5, MAX_CELLS = 2500, PICK_ZOOM = 13;
-/** R2 は手元の頁からの読み取りを CORS で断る＝手元のサーバーの中継（/r2/…・bldgedit/node/relay.mjs）で読む */
-const R2 = "https://r2.equaltiles.org/", near = <T extends string | null>(u: T): T => (u?.startsWith(R2) ? new URL("/r2/" + u.slice(R2.length), location.origin).href : u) as T;
-const SRC = ((s: ReturnType<typeof sourcesFrom>) => ({ tiles: near(s.tiles), plus: near(s.plus), roadPatch: near(s.roadPatch), dem: near(s.dem), bld: near(s.bld), bldPatch: near(s.bldPatch) }))(sourcesFrom(location.href));
+/** R2 は手元の頁からの読み取りを CORS で断る＝手元のサーバーの中継（/r2/…・bldgedit/node/relay.mjs）で読む。公開版は R2 が読みを許す番地にある＝直に読む */
+const R2 = "https://r2.equaltiles.org/", near = <T extends string | null>(u: T): T => (!__STUDIO_WEB__ && u?.startsWith(R2) ? new URL("/r2/" + u.slice(R2.length), location.origin).href : u) as T;
+export const SRC = ((s: ReturnType<typeof sourcesFrom>) => ({ tiles: near(s.tiles), plus: near(s.plus), roadPatch: near(s.roadPatch), dem: near(s.dem), bld: near(s.bld), bldPatch: near(s.bldPatch) }))(sourcesFrom(location.href));
 /** 3D の地面に敷く OSM の地図の束（地図と同じ物） */
 export const MAP_TILES = { tiles: SRC.tiles, extra: [SRC.plus, SRC.roadPatch] };
 /** 標高の束の置き場（3D の地面と建物の足元） */

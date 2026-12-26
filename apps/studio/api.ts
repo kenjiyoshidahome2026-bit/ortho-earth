@@ -1,4 +1,4 @@
-// 手元のサーバー（server.mjs）との口
+// 手元のサーバー（server.mjs）との口。公開版（__STUDIO_WEB__）では、同じ口を web.ts が頁の中で受ける
 import { decodeMLT } from "@ortho-earth/tile-formats/decode";
 import { readBuildings, emptyEdits } from "@ortho-earth/bldgedit";
 import type { TileEdits, TileModel, EditMesh, Lod3Item, CellDiff, TreeDiff, LicenseId, SourceUse } from "@ortho-earth/bldgedit";
@@ -16,6 +16,7 @@ export interface DiffResult { diff: CellDiff; /** 建物以外（橋など） */
 export interface ExportResult { name: string; bytes: number; buildings: number; structures: number; trees: number; notes: string[]; file: string; url: string }
 
 async function call(method: string, path: string, body?: unknown): Promise<Response> {
+	if (__STUDIO_WEB__) return (await import("./web.ts")).call(method, path, body);   // 公開版＝サーバー無し：同じ頼みを頁の中で片付ける
 	const raw = body instanceof Uint8Array;
 	const r = await fetch(path, { method, headers: method === "GET" ? {} : { "X-Studio": "1", "Content-Type": raw ? "application/octet-stream" : "application/json" }, body: method === "GET" ? undefined : raw ? body as Uint8Array<ArrayBuffer> : JSON.stringify(body ?? {}) }).catch(() => { throw new Error("手元のサーバーにつながらない。npm start が動いているか確かめてください"); });
 	if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).error; } catch { /* 地の文のまま */ } throw new Error(m); }

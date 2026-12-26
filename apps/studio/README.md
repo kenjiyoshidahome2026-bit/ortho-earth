@@ -2,7 +2,18 @@
 
 地図で EqualTiles の Norder 12 のタイルを選び、その 1 枚の建物を 3D で見て、LoD2 に直し、保存先に戻す手元のアプリです。世界のどのタイルでも開けます。ortho-earth v3 のアプリとして、`unmap-equaltiles` と同じ組み立て（EqualTiles の建物と標高・WebGPU だけ）で動きます。升を選ぶ地図は、地球儀に EqualTiles の OpenStreetMap のベクタタイルを描いた物です。WebGPU の無いブラウザでは案内を出して止まります。
 
-## 始める
+## 2 つの版
+
+| | 公開版 | 手元の版 |
+|---|---|---|
+| 開き方 | https://www.ortho-earth.com/studio/ | `npm start -w studio` |
+| 見る・直す・GLB・履歴の比較・3D Tiles | できる | できる |
+| 点群から LoD2・MLT の書き出し・前の版に戻す・保存先に戻す | できない | できる |
+| 編集の記録 | そのブラウザの中（IndexedDB） | 作業場所のファイル |
+
+公開版は `vite build` の出力だけで動き、サーバーも鍵も持ちません（`web.ts`・`wrangler.toml`）。v3.0 までは検索に載せず、どこからもリンクしません。2 つの版の間で、編集の記録は行き来しません。形を移す時は GLB を使います。
+
+## 始める（手元の版）
 
 ```sh
 npm install

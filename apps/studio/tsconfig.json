@@ -1,4 +1,4 @@
 {
 	"extends": "../../tsconfig.app.json",
-	"include": ["main.ts", "map.ts", "world.ts", "view3d.ts", "api.ts", "env.d.ts"]
+	"include": ["main.ts", "map.ts", "world.ts", "view3d.ts", "api.ts", "web.ts", "env.d.ts"]
 }

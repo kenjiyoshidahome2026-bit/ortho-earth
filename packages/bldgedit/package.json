@@ -8,6 +8,7 @@
 	"exports": {
 		".": "./src/index.ts",
 		"./lod3map": "./src/lod3map.ts",
+		"./cellops": "./src/cellops.ts",
 		"./node/*": "./node/*.mjs"
 	},
 	"scripts": {

@@ -8,6 +8,7 @@ EqualTiles のタイル 1 枚の建物を、読む・見分ける・直す・戻
 | `./node/history`・`./node/export` | 升ごとの履歴、升の書き出し（MLT・3D Tiles） | Node |
 | `./node/store`・`./node/publish` | 束を読む（フォルダか https）、差し替えの束を組む、控えを取って上げる、読み戻す | Node（`mlt` は LoD0 を外す時だけ） |
 | `./node/surfels` | 点群の円盤の束（surfels）を升で読む、屋根を当てはめる | Node |
+| `./cellops` | 升 1 つ分の、いまの形・版の比較・3D Tiles の ZIP | ブラウザ・Node |
 | `./node/relay` | R2 の公開の束を手元の番地から読むための中継（読むだけ） | Node |
 | `./node/lidar`・`pointcloud/crop.py` | 点群から LoD2 を組む | Node・Python 3 |
 
