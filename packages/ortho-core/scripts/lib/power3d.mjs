@@ -108,7 +108,7 @@ export async function power3d({ opl, gsiLines = [], gsiOnly = false, height = nu
 			const near = nearT(q.p, NEW_GAP_M); if (near) return near;
 			q.t = { ...q.t, power: "tower" }; q.why = "bend"; st.bendOsm++; return addT(q);
 		};
-		const pole = q => { q.t = { ...q.t, power: "tower", ...(kvOf(w.t.voltage) >= POLE_KV ? {} : { height: q.t.height ?? String(POLE_H) }) }; q.why = "pole"; st.pole++; return addT(q); };   // 鉄塔と鉄塔の間の柱（OSM の pole）＝低い支えとしてそのまま使う（飛ばすと電線が実際の線から外れる）
+		const pole = q => { q.t = { ...q.t, power: "tower", ...((kvOf(w.t.voltage) || kvNear(q.p)) >= POLE_KV ? {} : { height: q.t.height ?? String(POLE_H) }) }; q.why = "pole"; st.pole++; return addT(q); };   // 鉄塔と鉄塔の間の柱（OSM の pole）＝低い支えとしてそのまま使う（飛ばすと電線が実際の線から外れる）
 		const cut = ns.flatMap((q, i) => T0(q) || i === 0 || i === ns.length - 1 ? [i] : []), ts = [];
 		for (let c = 0; c < cut.length; c++) {
 			const q = ns[cut[c]]; if (T0(q) || (real(w) && use.get(q.id) > 1)) ts.push(put(q));   // 端が鉄塔でなく、ほかの way と分け合う節点＝つなぎ目
