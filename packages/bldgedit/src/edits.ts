@@ -5,9 +5,10 @@ import type { LevelShape } from "./level.ts";
 import type { TileModel } from "./tile.ts";
 import type { GlbRef } from "./lod3.ts";
 import type { TileTree, Tree } from "./trees.ts";
+import { isLicense, type LicenseId } from "./license.ts";
 
 /** how＝どう作った形か（manual＝手・lidar＝点群） */
-export interface EditEntry { /** 新しい形（null＝建物を消す） */ mesh: EditMesh | null; how: "manual" | "lidar"; /** 元の形の出どころ（出典の表記に使う） */ source?: string; /** 作った人が決めた LoD。無ければ形から見分ける。タイルの形式には書けない＝LoD3 は glb で、ほかは編集の記録にだけ残る */ lod?: 2 | 3; /** LoD3 の元の GLB と置き方（mesh はタイルに入れる、減らした形） */ glb?: GlbRef }
+export interface EditEntry { /** 新しい形（null＝建物を消す） */ mesh: EditMesh | null; how: "manual" | "lidar"; /** 元の形の出どころ（出典の表記に使う） */ source?: string; /** その出どころのライセンス。source があって無ければ「分からない」と扱う */ license?: LicenseId; /** 作った人が決めた LoD。無ければ形から見分ける。タイルの形式には書けない＝LoD3 は glb で、ほかは編集の記録にだけ残る */ lod?: 2 | 3; /** LoD3 の元の GLB と置き方（mesh はタイルに入れる、減らした形） */ glb?: GlbRef }
 /** sha＝編集を始めたタイル（解いたバイト列）の sha256。違うタイルには当てない＝番号がずれて別の建物を消すのを防ぐ */
 export interface TileEdits { version: 1; order: number; npix: number; sha: string; items: Record<string, EditEntry>; /** 木の編集：番号 → 新しい木（null＝消す） */ trees?: Record<string, Tree | null>; /** 前の版に戻してから直す時の版（番号と中身の sha256）。あれば items の番号はその版のタイルの並び・sha は今と同じく「いまのタイル」 */ restore?: { v: number; sha: string } }
 
@@ -38,7 +39,7 @@ export function checkEdits(x: unknown): TileEdits {
 	if (e.restore !== undefined && (!Number.isInteger(e.restore?.v) || e.restore.v < 0 || !/^[0-9a-f]{64}$/.test(e.restore.sha ?? ""))) bad("戻す版");
 	for (const [id, it] of Object.entries(e.items)) {
 		if (!/^(buildings3d|buildings|new)\|\d+$/.test(id)) bad(id);
-		if (it.how !== "manual" && it.how !== "lidar") bad(`${id} の how`); if (it.lod !== undefined && it.lod !== 2 && it.lod !== 3) bad(`${id} の lod`);
+		if (it.how !== "manual" && it.how !== "lidar") bad(`${id} の how`); if (it.lod !== undefined && it.lod !== 2 && it.lod !== 3) bad(`${id} の lod`); if (it.license !== undefined && !isLicense(it.license)) bad(`${id} の license`);
 		const g = it.glb; if (g && (!/^[0-9a-f]{16}$/.test(g.sha) || ![g.bytes, g.scale, g.deg, g.e, g.n, g.z].every(Number.isFinite) || !(g.scale > 0))) bad(`${id} の glb`);
 		const m = it.mesh; if (m === null) continue;
 		if (!Array.isArray(m?.p) || !Array.isArray(m.t) || m.p.length % 3 || m.t.length % 3 || !m.t.length || !Number.isFinite(m.ground)) bad(`${id} の形`);

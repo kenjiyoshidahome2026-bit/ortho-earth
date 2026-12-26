@@ -1,5 +1,5 @@
 // LoD2 スタジオ：地図で升を選ぶ → 3D で見る → 点群か手で LoD2 にする → 保存先に戻す
-import { alongLine, applyRef, boxOf, buildBox, buildRoof, centre, editCount, editedTrees, emptyEdits, followOwner, isNewId, isTreeId, itemRef, joinMesh, lod3Owner, mergeParts, minRect, moveRef, nearGround, newId, outlineOf, partsOn, placeAtAnchor, placeAtPoint, placeMesh, readGlb, sameShape, setHeight, settle, simplifyMesh, tidyTree, tileGround, treeInCell, treeMesh, treeSize, weldMesh, wrapGlb, writeGlb, zRange, DEFAULT_HEIGHT } from "@ortho-earth/bldgedit";
+import { LICENSES, type LicenseId, alongLine, applyRef, boxOf, buildBox, buildRoof, centre, editCount, editedTrees, emptyEdits, followOwner, isNewId, isTreeId, itemRef, joinMesh, lod3Owner, mergeParts, minRect, moveRef, nearGround, newId, outlineOf, partsOn, placeAtAnchor, placeAtPoint, placeMesh, readGlb, sameShape, setHeight, settle, simplifyMesh, tidyTree, tileGround, treeInCell, treeMesh, treeSize, weldMesh, wrapGlb, writeGlb, zRange, DEFAULT_HEIGHT } from "@ortho-earth/bldgedit";
 import type { EditEntry, EditMesh, GlbAnchor, GlbRead, GlbRef, GroundAt, RoofKind, RoofSpec, TileBuilding, TileTree, Tree } from "@ortho-earth/bldgedit";
 import * as api from "./api.ts";
 import { sharedHpxDem } from "@ortho-earth/core/hpxdem";
@@ -22,7 +22,7 @@ const TREE_HINT = { one: "地面をクリックすると木を植えます。木
 
 let state: api.State, map: TileMap, view: View3D, open: api.OpenTile | null = null;
 let base = new Map<string, TileBuilding>(), done3 = new Map<string, GlbRef>() /* 公開済みの LoD3 */, sel: string[] = [], undo: Step[] = [], redo: Step[] = [], hidden = new Set<Kind>(), job: { text: string; id: string } | null = null, cloud = false, cloudOn = true, report = "", ground: GroundAt | "wait" | null = null /* 標高の束から引いた地面（null＝読めない） */;
-let roof: RoofSpec = { kind: "gable", eave: 6, rise: 2 }, source = "", fileSrc = { files: "", epsg: "", attribution: "" }, joinTo = true;
+let roof: RoofSpec = { kind: "gable", eave: 6, rise: 2 }, source = "", fileSrc: { files: string; epsg: string; attribution: string; license: LicenseId | "" } = { files: "", epsg: "", attribution: "", license: "" }, joinTo = true;
 let hist: api.Version[] | "wait" | string = "wait" /* 文字＝読めなかった訳 */, cmp: { v: number; r: api.DiffResult } | null = null, out = "", busyCell = "" /* 比べる・書き出すの進み */, level = "2", fixedOn = true;
 let treeSel: string[] = [], treesOn = true, plan: { kind: 0 | 1; h: number; d: number; step: number; row: boolean } = { kind: 1, h: 8, d: 4, step: 8, row: false }, rowFrom: [number, number] | null = null, near: (t: Pick<Tree, "e" | "n">) => number = () => 0;
 /** 建物（EditEntry）か木（Tree・null＝消す）の、1 つ分の変化。undefined＝元のまま */
@@ -62,7 +62,7 @@ const riders = (m: EditMesh, all = raised()): { id: string; mesh: EditMesh }[] =
 /** 1 棟の形を変える（how：rigid＝場所だけ・shape＝形も・fresh＝形を一から＝決めた LoD は引き継がない）。LoD3 の GLB は場所だけの変化に付いて行き、形を変えたら外れる。載っている部品は、横への動き・回り・屋根の上がり下がりに付いて行く */
 function reshape(id: string, mesh: EditMesh, de = 0, dn = 0, deg = 0, how: "rigid" | "shape" | "fresh" = "shape"): void { const m = meshOf(id)!, on = kindNow(id) === PART ? [] : riders(m); const own = edited(id, mesh), g = glbOf(id); if (g && how === "rigid") own.glb = moveRef(g, centre(m), de, dn, deg); if (how === "fresh" || (g && how !== "rigid")) delete own.lod; else if (own.glb) own.lod = 3; apply([{ id, after: own }, ...on.map(r => ({ id: r.id, after: edited(r.id, followOwner(r.mesh, m, mesh, de, dn, deg)) }))]); }
 /** 手で直しても、出典と決めた LoD は引き継ぐ */
-const edited = (id: string, mesh: EditMesh): EditEntry => { const e = entry(id); return { mesh, how: "manual", ...(e?.source ? { source: e.source } : {}), ...(e?.lod ? { lod: e.lod } : {}) }; };
+const edited = (id: string, mesh: EditMesh): EditEntry => { const e = entry(id); return { mesh, how: "manual", ...(e?.source ? { source: e.source } : {}), ...(e?.license ? { license: e.license } : {}), ...(e?.lod ? { lod: e.lod } : {}) }; };
 
 // ── 画面の切り替え ──
 function show(v: "map" | "3d"): void { document.body.dataset.view = v; $("tab-map").setAttribute("aria-pressed", String(v === "map")); $("tab-3d").setAttribute("aria-pressed", String(v === "3d")); if (v === "map") { map?.setStatus(state.cover, state.edits.map(e => e.npix)); } else view.resize(); }
@@ -163,9 +163,11 @@ function exportBox(): HTMLElement {
 }
 
 // ── 点群 ──
+const licenseOptions = (now: string): HTMLElement[] => Object.entries(LICENSES).map(([k, v]) => h("option", { value: k, selected: k === now }, v.name));
 async function lidar(ids: string[]): Promise<void> {
-	const t = open!, src = source === "file" ? { files: fileSrc.files.split(/[\n,]+/).map(s => s.trim()).filter(Boolean), epsg: fileSrc.epsg.trim() || undefined, attribution: fileSrc.attribution.trim() || undefined } : { id: source };
+	const t = open!, src = source === "file" ? { files: fileSrc.files.split(/[\n,]+/).map(s => s.trim()).filter(Boolean), epsg: fileSrc.epsg.trim() || undefined, attribution: fileSrc.attribution.trim() || undefined, license: fileSrc.license || undefined } : { id: source };
 	if ("files" in src && !src.files!.length) { report = "点群のファイルか URL を入れてください。"; return panel(); }
+	if (source === "file" && (!fileSrc.license || !fileSrc.attribution.trim())) { report = "点群の出典とライセンスを入れてください。公開の時に、OpenStreetMap の建物と混ぜてよいかを確かめるのに使います。"; return panel(); }
 	const from = ids.filter(rebuildable); report = "";
 	try {
 		await flush(); const { id } = await api.startLidar({ npix: t.npix, sha: t.sha, ids: from, source: src }); job = { id, text: `${from.length} 棟を点群から組み立てます` }; panel();
@@ -175,7 +177,7 @@ async function lidar(ids: string[]): Promise<void> {
 		const got = Object.entries(r.built), flat = got.filter(([, m]) => kindOf(m) === 1).length, why = new Map<string, number>(); for (const w of Object.values(r.skipped)) why.set(w, (why.get(w) ?? 0) + 1);
 		// 屋上の部品は点群の形に入っている＝二重にならないように外す
 		const all = raised(), drop = new Set(got.flatMap(([id]) => riders(meshOf(id)!, all).map(x => x.id)));
-		if (got.length) apply([...got.map(([id, mesh]) => ({ id, after: { mesh, how: "lidar" as const, lod: 2 as const, source: r.attribution } })), ...[...drop].map(id => ({ id, after: { mesh: null, how: "manual" as const } }))]);
+		if (got.length) apply([...got.map(([id, mesh]) => ({ id, after: { mesh, how: "lidar" as const, lod: 2 as const, source: r.attribution, license: r.license } })), ...[...drop].map(id => ({ id, after: { mesh: null, how: "manual" as const } }))]);
 		report = `${got.length} 棟を点群から組みました${flat ? `（うち ${flat} 棟は平らな屋根。形だけでは箱と見分けられないので、公開して開き直すと LoD1 に数えます）` : ""}。${drop.size ? `載っていた部品 ${drop.size} 個は、点群の形に含まれるので外しました。` : ""}${why.size ? `組めなかった棟：${[...why].map(([w, n]) => `${w} ${n}`).join("、")}。` : ""}${shifts.length ? `足元を標高の地面に合わせました（動かした高さの真ん中の値 ${shift.toFixed(2)} m）。` : ""}`;
 		const pts = await api.getPoints(r.points); for (let i = 2; i < pts.length; i += 4) pts[i] += shift; view.setCloud(pts); cloud = true; view.showCloud(cloudOn);
 	} catch (e) { job = null; report = `点群から組めませんでした：${(e as Error).message}`; }
@@ -213,14 +215,14 @@ async function importGlb(file: File): Promise<void> {
 	if (target) modes.push(["target", "選んでいる建物と入れ替える（中心と足元を合わせる）"]);
 	if (inTile && !known.size) modes.push(["anchor", "GLB に書かれた場所に、新しい建物として置く"]);
 	modes.push(["new", "見ている場所の中央に、新しい建物として置く"]);
-	let mode = modes[0][0], scale = 1, slim = tris > HEAVY, error = 0.1, credit = "", lod3 = false;
+	let mode = modes[0][0], scale = 1, slim = tris > HEAVY, error = 0.1, credit = "", license: LicenseId = "own", lod3 = false;
 	const size = h("p", { class: "sub", id: "glb-size" }), sized = (): void => { const s = mode === "target" || mode === "new" ? scale : 1; size.textContent = `大きさ：東西 ${((b[2] - b[0]) * s).toFixed(1)} m・南北 ${((b[3] - b[1]) * s).toFixed(1)} m・高さ ${((hi - lo) * s).toFixed(1)} m`; }; sized();
 	const unit = h("select", { id: "glb-unit", change: ev => { scale = +(ev.target as HTMLSelectElement).value; sized(); } }, ...([["1", "m"], ["0.01", "cm"], ["0.001", "mm"], ["0.3048", "フィート"]] as const).map(([v, n]) => h("option", { value: v }, n)));
 	const go = async (): Promise<void> => {
 		busy = true; title(h("p", { class: "job", role: "status" }, "形を整えています…"));
 		try {
 			const tidy = async (m: EditMesh): Promise<EditMesh> => slim ? simplifyMesh(m, error) : weldMesh(m), src = credit.trim(), done: { id: string; after: EditEntry | undefined }[] = []; let same = 0, next = Number(newId(t.edits).split("|")[1]);
-			const made = (id: string, mesh: EditMesh): void => { if (!mesh.t.length) throw new Error("形がつぶれて、面が残りませんでした。単位を確かめてください"); done.push({ id, after: { ...edited(id, mesh), ...(src ? { source: src } : {}), } }); };
+			const made = (id: string, mesh: EditMesh): void => { if (!mesh.t.length) throw new Error("形がつぶれて、面が残りませんでした。単位を確かめてください"); done.push({ id, after: { ...edited(id, mesh), ...(mode === "ids" && !src && license === "own" ? {} : { source: src || undefined, license }) } }); };
 			if (lod3) {   // GLB 全体を 1 棟として持つ。タイルには減らした形を入れる
 				const main = [...known.keys()].filter(id => kindNow(id) !== PART); if (mode === "ids" && main.length !== 1) throw new Error("LoD3 は 1 棟ずつ読み込みます。1 棟だけを書き出した GLB を使ってください");
 				const id = mode === "ids" ? main[0] : mode === "target" ? target! : newId(t.edits), was = meshOf(id) ?? base.get(id)?.mesh ?? null, blob = await api.putGlb(raw), c = view.centre(), o = was && boxOf(was), k = mode === "ids" || mode === "anchor" ? 1 : scale;
@@ -244,6 +246,7 @@ async function importGlb(file: File): Promise<void> {
 		h("fieldset", {}, h("legend", {}, "置き方"), ...modes.map(([k, n]) => h("label", {}, h("input", { type: "radio", name: "glb-mode", value: k, checked: k === mode, change: () => { mode = k; showUnits(); } }), ` ${n}`))), units,
 		h("label", {}, h("input", { type: "checkbox", id: "glb-slim", checked: slim, change: ev => { slim = (ev.target as HTMLInputElement).checked; } }), " 三角形を減らす（ずれの上限 "), h("input", { type: "number", class: "tiny", step: 0.05, min: 0.01, value: String(error), "aria-label": "ずれの上限（m）", change: ev => { error = Math.max(0.01, parseFloat((ev.target as HTMLInputElement).value) || 0.1); } }), document.createTextNode(" m）"),
 		h("div", { class: "row" }, h("label", { for: "glb-credit" }, "出典の表記"), h("input", { id: "glb-credit", placeholder: "自作なら空のまま", input: ev => { credit = (ev.target as HTMLInputElement).value; } })),
+		h("div", { class: "row" }, h("label", { for: "glb-lic" }, "ライセンス"), h("select", { id: "glb-lic", change: ev => { license = (ev.target as HTMLSelectElement).value as LicenseId; } }, ...licenseOptions("own"))),
 		h("label", {}, h("input", { type: "checkbox", id: "glb-lod3", change: ev => { lod3 = (ev.target as HTMLInputElement).checked; slim ||= lod3; (document.getElementById("glb-slim") as HTMLInputElement).checked = slim; note(); } }), " LoD3 として扱う（窓や庇まである形）"),
 		about,
 		h("div", { class: "btns" }, h("button", { type: "button", click: () => d.close() }, "やめる"), h("button", { type: "button", id: "glb-go", class: "primary", click: () => { void go(); } }, "読み込む")));
@@ -293,7 +296,7 @@ function lidarBox(): HTMLElement {
 	const box = h("section", {}, h("h2", {}, "点群から LoD2 にする"));
 	if (state.sourcesError) box.append(h("p", { class: "warn" }, `点群の処理の準備ができていません（Python の部品）。README の「準備」を見てください。${state.sourcesError.split("\n").pop()}`));
 	box.append(h("div", { class: "row" }, ...field("l-src", "点群", h("select", { change: ev => { source = (ev.target as HTMLSelectElement).value; panel(); } }, ...near.map(s => h("option", { value: s.id, selected: source === s.id }, s.name)), h("option", { value: "file", selected: source === "file" }, "ファイルか URL（LAS／LAZ）")))));
-	if (source === "file") box.append(h("div", { class: "row" }, ...field("l-files", "場所", h("input", { value: fileSrc.files, placeholder: "/Users/…/a.laz, https://…", input: ev => { fileSrc.files = (ev.target as HTMLInputElement).value; } })), ...field("l-epsg", "EPSG", h("input", { value: fileSrc.epsg, placeholder: "空ならファイルから", inputmode: "numeric", input: ev => { fileSrc.epsg = (ev.target as HTMLInputElement).value; } })), ...field("l-att", "出典の表記", h("input", { value: fileSrc.attribution, input: ev => { fileSrc.attribution = (ev.target as HTMLInputElement).value; } }))));
+	if (source === "file") box.append(h("div", { class: "row" }, ...field("l-files", "場所", h("input", { value: fileSrc.files, placeholder: "/Users/…/a.laz, https://…", input: ev => { fileSrc.files = (ev.target as HTMLInputElement).value; } })), ...field("l-epsg", "EPSG", h("input", { value: fileSrc.epsg, placeholder: "空ならファイルから", inputmode: "numeric", input: ev => { fileSrc.epsg = (ev.target as HTMLInputElement).value; } })), ...field("l-att", "出典の表記", h("input", { value: fileSrc.attribution, input: ev => { fileSrc.attribution = (ev.target as HTMLInputElement).value; } })), ...field("l-lic", "ライセンス", h("select", { change: ev => { fileSrc.license = (ev.target as HTMLSelectElement).value as LicenseId | ""; } }, h("option", { value: "", selected: !fileSrc.license }, "選んでください"), ...licenseOptions(fileSrc.license)))));
 	if (job) box.append(h("div", { class: "job", role: "status" }, h("p", {}, job.text), h("div", { class: "btns" }, h("button", { type: "button", click: () => { void api.cancelJob(job!.id); } }, "中止する"))));
 	else box.append(h("div", { class: "btns" }, h("button", { type: "button", id: "lidar", class: "primary", disabled: !ids.length || !!state.sourcesError, click: () => { void lidar(ids); } }, ids.length ? `選んだ ${ids.length.toLocaleString()} 棟を組み立てる` : sel.length ? "地面に立つ建物を選んでください" : "建物を選んでください")));
 	if (report) box.append(h("p", { class: "sub", id: "report" }, report));
@@ -305,20 +308,22 @@ function lidarBox(): HTMLElement {
 const NAMES: Record<string, string> = { buildings: "LoD0 の足形", buildings3d: "立体" };
 async function publish(): Promise<void> {
 	const d = $<HTMLDialogElement>("dlg"), close = (): void => d.close(), view_ = (...k: (Node | string | null)[]): void => d.replaceChildren(h("h2", {}, "保存先に戻す"), ...k.filter((x): x is Node | string => x !== null));
-	const line = h("p", { class: "job", role: "status" }, "差し替えの束を手元で組み立てています…"); view_(line); d.showModal(); d.oncancel = e => { if (busy) e.preventDefault(); }; let busy = true;
+	const line = h("p", { class: "job", role: "status" }, "差し替えの束を手元で組み立てています…"); view_(line); d.showModal(); d.oncancel = e => { if (busy) e.preventDefault(); }; let busy = true, licenseOk = false;
 	const fail = (e: unknown): void => { busy = false; view_(h("p", { class: "warn" }, (e as Error).message), h("div", { class: "btns" }, h("button", { type: "button", click: close }, "閉じる"))); };
 	try {
 		await flush(); const r = await api.waitJob<api.BuildResult>((await api.startBuild()).id, s => { line.textContent = s; }); busy = false;
 		view_(h("p", {}, `${r.tiles.length} タイルを組み直し、建物の数を突き合わせました。${r.lod3 ? `LoD3 の GLB は ${r.lod3} 棟（${(r.lod3Bytes / 1e6).toFixed(1)} MB）です。` : ""}まだ保存先は変えていません。`),
 			h("table", {}, h("tr", {}, h("th", {}, "タイル"), h("th", {}, "層"), h("th", {}, "前"), h("th", {}, "後")), ...r.tiles.flatMap(t => [...["buildings", "buildings3d"].map(k => [NAMES[k], t.before[k] ?? 0, t.after[k] ?? 0] as const), ...(t.trees ? [["木（本）", ...t.trees] as const] : [])].map(([name, a, b]) => h("tr", {}, h("td", {}, t.name), h("td", {}, name), h("td", {}, a.toLocaleString()), h("td", {}, b.toLocaleString()))))),
 			h("p", { class: "sub" }, `保存先：${r.target}（${(r.bytes / 1e6).toFixed(1)} MB を上げます）。今の束の控えを手元に取ってから上書きします。`),
+			r.tiles.some(t => t.uses.length) ? h("ul", { id: "uses" }, ...r.tiles.flatMap(t => t.uses.map(u => h("li", {}, `${t.name}：${u.source || "出典の記入なし"}（${LICENSES[u.license].name}）${u.count.toLocaleString()} 棟`)))) : null,
+			r.ask ? h("label", { class: "warn" }, h("input", { type: "checkbox", id: "lic-ok", change: ev => { licenseOk = (ev.target as HTMLInputElement).checked; $<HTMLButtonElement>("upload").disabled = !r.canUpload || !licenseOk; } }), " この升は ODbL で配ります。CC BY 4.0 の形を混ぜてよいことを、配布元の条件で確かめました。") : null,
 			r.canUpload ? null : h("p", { class: "warn" }, "書き込みの鍵が無いので上げられません。README の「鍵」を見てください。組み立てた束は手元にあります。"),
-			h("div", { class: "btns" }, h("button", { type: "button", click: close }, "やめる"), h("button", { type: "button", id: "upload", class: "primary", disabled: !r.canUpload, click: () => { void upload(); } }, "上書きして公開する")));
+			h("div", { class: "btns" }, h("button", { type: "button", click: close }, "やめる"), h("button", { type: "button", id: "upload", class: "primary", disabled: !r.canUpload || r.ask, click: () => { void upload(); } }, "上書きして公開する")));
 	} catch (e) { fail(e); }
 	async function upload(): Promise<void> {
 		busy = true; const l = h("p", { class: "job", role: "status" }, "控えを取っています…"); view_(l);
 		try {
-			const r = await api.waitJob<api.UploadResult>((await api.startUpload()).id, s => { l.textContent = s; }); busy = false; state = await api.getState(); $<HTMLButtonElement>("publish").disabled = !state.edits.length;
+			const r = await api.waitJob<api.UploadResult>((await api.startUpload(licenseOk)).id, s => { l.textContent = s; }); busy = false; state = await api.getState(); $<HTMLButtonElement>("publish").disabled = !state.edits.length;
 			view_(h("p", { id: "done" }, "保存先に戻しました。読み戻して、中身が一致することも確かめました。"), r.historyError ? h("p", { class: "warn" }, `升の履歴に行を足せませんでした（${r.historyError}）。次にこの升を公開する時に埋めます。`) : null, h("p", { class: "sub" }, `控え：${r.backup}`), h("div", { class: "btns" }, h("button", { type: "button", class: "primary", click: close }, "閉じる")));
 			if (open) { const n = open.npix; open = null; await openCell(n); }
 		} catch (e) { fail(e); }

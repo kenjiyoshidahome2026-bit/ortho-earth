@@ -86,18 +86,18 @@ const routes = {
 	"POST /api/lidar": async (_q, body) => startJob("lidar", async (log, j) => {
 		const n = num(body.npix), t = await tile(n); if (!t.bytes) throw new Error("このタイルには建物が無い"); if (t.sha !== body.sha) throw new Error("タイルが置き場で変わった。開き直してください");
 		const m = (await openCell(store, await orderNow(), n, editsOf(n))).model, dir = path.join(JOBS, "lidar");
-		const s = body.source ?? {}, source = Array.isArray(s.files) ? { files: s.files.map(String), epsg: s.epsg ? num(s.epsg) : undefined, attribution: s.attribution ? String(s.attribution) : undefined } : { id: String(s.id) };
+		const s = body.source ?? {}, source = Array.isArray(s.files) ? { files: s.files.map(String), epsg: s.epsg ? num(s.epsg) : undefined, attribution: s.attribution ? String(s.attribution) : undefined, license: s.license ? String(s.license) : undefined } : { id: String(s.id) };
 		const r = await lidarLod2({ buildings: m.buildings, ids: (body.ids ?? []).map(String), frame: m.frame, source, dir, cache: path.join(WORK, "pointcloud"), python: PYTHON, log, signal: j.abort.signal });
 		return { ...r, points: `/api/points?job=${j.id}` };
 	}),
 	"GET /api/points": async () => ({ raw: fs.readFileSync(path.join(JOBS, "lidar/points.bin")), headers: {} }),
 	"GET /api/job": async q => { const j = jobs.get(q.get("id")); if (!j) throw Object.assign(new Error("その処理は無い"), { status: 404 }); return { id: j.id, kind: j.kind, state: j.state, log: j.log.slice(-12), result: j.state === "done" ? j.result : null, error: j.error }; },
 	"POST /api/cancel": async (_q, body) => { jobs.get(body.id)?.abort.abort(); return { ok: true }; },
-	"POST /api/build": async () => startJob("build", async log => { const edits = loadEdits(); built = null; const b = await buildPatch({ store, edits, work: WORK, log, attribution: attributionOf(edits), loadGlb }); built = { ...b, edits: edits.map(e => [e.npix, sha256(JSON.stringify(e))]) }; return { tiles: b.tiles, faces: b.faces, lod3: b.lod3?.files.length ?? 0, lod3Bytes: b.lod3?.files.reduce((s, f) => s + fs.statSync(f.file).size, 0) ?? 0, target: store.write.dir, canUpload, bytes: b.index.faces.filter(f => b.faces.includes(f.face)).reduce((s, f) => s + f.bytes, 0) }; }),
-	"POST /api/upload": async () => startJob("upload", async log => {
+	"POST /api/build": async () => startJob("build", async log => { const edits = loadEdits(); built = null; const b = await buildPatch({ store, edits, work: WORK, log, attribution: attributionOf(edits), loadGlb }); built = { ...b, edits: edits.map(e => [e.npix, sha256(JSON.stringify(e))]) }; return { ask: b.ask, tiles: b.tiles, faces: b.faces, lod3: b.lod3?.files.length ?? 0, lod3Bytes: b.lod3?.files.reduce((s, f) => s + fs.statSync(f.file).size, 0) ?? 0, target: store.write.dir, canUpload, bytes: b.index.faces.filter(f => b.faces.includes(f.face)).reduce((s, f) => s + f.bytes, 0) }; }),
+	"POST /api/upload": async (_q, body) => startJob("upload", async log => {
 		if (!built) throw new Error("先に組み立ててください");
 		for (const e of loadEdits()) if (built.edits.find(([n]) => n === e.npix)?.[1] !== sha256(JSON.stringify(e))) throw new Error("組み立てた後に編集が変わった。もう一度組み立ててください");
-		const r = await uploadPatch({ store, built, work: WORK, log });
+		const r = await uploadPatch({ store, built, work: WORK, licenseOk: body?.licenseOk === true, log });
 		const done = path.join(WORK, "published", r.made.replace(/\W/g, "")); fs.mkdirSync(done, { recursive: true });   // 上げた編集の記録は消さずに取り置く
 		for (const [n] of built.edits) if (fs.existsSync(editFile(n))) fs.renameSync(editFile(n), path.join(done, `${n}.json`));
 		built = null; return r;

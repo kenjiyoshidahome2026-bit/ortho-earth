@@ -13,7 +13,7 @@ try {
 	const go = async (edit, n = A) => { const e = emptyEdits(O, n, sha256(await now(n))); edit(e); const built = await buildPatch({ store, edits: [e], work, loadGlb: async s => glbs.get(s) }), r = await uploadPatch({ store, built, work }); assert.equal(r.historyError, null); return r; }, rows = async (n = A) => (await readHistory(store, O, n)).versions;
 	assert.deepEqual(await rows(), [], "まだ公開していない升には履歴が無い");
 
-	const r1 = await go(e => { e.items["buildings3d|1"] = { mesh: buildRoof(sq(50, 0, 12), { kind: "gable", eave: 6, rise: 3 }, 3), how: "lidar", source: "点群の出典" }; }), t1 = await now();
+	const r1 = await go(e => { e.items["buildings3d|1"] = { mesh: buildRoof(sq(50, 0, 12), { kind: "gable", eave: 6, rise: 3 }, 3), how: "lidar", source: "点群の出典", license: "ODbL-1.0" }; }), t1 = await now();
 	let h = await rows(); assert.deepEqual(h.map(v => [v.v, v.kind, v.made]), [[0, "base", MADE], [1, "edit", r1.made]]); assert.equal(h[0].from, "buildings"); assert.deepEqual(h[1].sources, ["点群の出典"]); assert.deepEqual(h[1].edits, { dropped: 1, added: 1 }); assert.deepEqual(h[1].counts, { buildings3d: 2, bridges3d: 1 });
 	assert.ok(same((await readVersion(store, O, A, 0)).bytes, a0)); assert.ok(same((await readVersion(store, O, A, 1)).bytes, t1)); assert.deepEqual(await rows(C), [], "触っていない升には増えない");
 

@@ -1,7 +1,7 @@
 // 升（Norder 12）ごとの履歴。棟ごとには持たない（2026-12-27 Kenji）＝棟の変化は 2 つの版を比べて出す（src/diff.ts）。
 //   <base>/buildings-history/<npix>/index.json＝{ version:1, order, npix, versions:[…古い順] }
 //   <base>/buildings-history/<npix>/<中身の sha256 の頭 16 字>.mlt＝その版のタイル（中身の名前＝上書きしない・同じ中身は 1 つ）
-//   版の 1 行：{ v, made, kind, sha, file, bytes, counts, lod3, from?, sources?, restored?, edits? }
+//   版の 1 行：{ v, made, kind, sha, file, bytes, counts, lod3, from?, sources?, licenses?, restored?, edits? }
 //     kind＝base（初めて直す前の形）・edit（このアプリの公開）・restore（前の版に戻した）・outside（ほかの道具が置き場を変えていた）
 //   順番：中身を先に置く → 束を上げる → 行を足す。途中で止まっても、次の公開の時に「いまのタイル」と最後の行が違うのを見つけて outside として埋める
 import fs from "node:fs";
@@ -37,7 +37,7 @@ export async function keepVersions({ store, order, cells, dir, log = () => {} })
 			rows.push({ v: (last?.v ?? -1) + rows.length + 1, sha: s, file, bytes: bytes?.length ?? 0, counts: counts(bytes), ...more });
 		};
 		if (last?.sha !== sha(c.before)) await row(c.before, { made: c.from.made ?? null, kind: last ? "outside" : "base", from: c.from.name, lod3: lod3.filter(i => i.npix === c.npix) });
-		await row(c.after, { made: null, kind: c.restored === undefined ? "edit" : "restore", ...(c.restored === undefined ? {} : { restored: c.restored }), ...(c.sources?.length ? { sources: c.sources } : {}), edits: c.edits });
+		await row(c.after, { made: null, kind: c.restored === undefined ? "edit" : "restore", ...(c.restored === undefined ? {} : { restored: c.restored }), ...(c.sources?.length ? { sources: c.sources } : {}), ...(c.licenses?.length ? { licenses: c.licenses } : {}), edits: c.edits });
 		log(`升 ${c.name} の版 ${rows.at(-1).v} を用意した`); plans.push({ h, rows });
 	}
 	return plans;

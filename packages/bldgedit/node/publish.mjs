@@ -15,6 +15,7 @@ import { cellName, cellPlan, modelOf, treePlan, writePlans, writeTrees, wanted, 
 import { keepVersions, recordVersions, readVersion } from "./history.mjs";
 import { checkEdits, hasEdits } from "../src/edits.ts";
 import { FLAT_LAYER } from "../src/tile.ts";
+import { sourceUses, stopMixed } from "../src/license.ts";
 
 export const sha256 = b => createHash("sha256").update(b ?? new Uint8Array()).digest("hex");
 const MAX_FILE = 512e6;   // Cloudflare が拠点に置く 1 ファイルの上限
@@ -34,6 +35,7 @@ const link = (from, to) => { fs.rmSync(to, { force: true }); try { fs.linkSync(f
 export async function buildPatch({ store, edits, work, log = () => {}, attribution = "", loadGlb = null, mlt = path.join(os.homedir(), ".cargo/bin/mlt") }) {
 	edits = edits.map(checkEdits).filter(hasEdits);
 	if (!edits.length) throw new Error("編集がありません");
+	for (const e of edits) stopMixed(cellName(e.order, e.npix), sourceUses(e));
 	const idx = await store.refresh(); if (!idx) throw new Error("差し替えの束の目録が読めない");
 	const bad = hpxLatMismatch(idx.lat, idx.ellipsoid); if (bad) throw new Error(bad);
 	if (edits.some(e => Object.keys(e.items).some(id => id.startsWith(FLAT_LAYER + "|"))) && !fs.existsSync(mlt)) throw new Error(`LoD0 の建物を外すには mlt が要ります（cargo install mlt --locked）。見た所：${mlt}`);
@@ -53,7 +55,7 @@ export async function buildPatch({ store, edits, work, log = () => {}, attributi
 		const plan = cellPlan(order, e.npix, Object.entries(e.items).map(([id, it]) => [id, it.mesh])); plan.trees = Object.keys(e.trees ?? {}).length ? treePlan(modelOf(base, order, e.npix), e) : null;
 		if (!byFace.has(c.face)) byFace.set(c.face, []);
 		byFace.get(c.face).push(plan);
-		tiles.push({ npix: e.npix, face: c.face, name, dropped: plan.drops.length, added: plan.adds.length, before: counts(cur.bytes), want: wanted(counts(base), plan), from: cur.from, sources: [...new Set(Object.values(e.items).map(i => i.source).filter(Boolean))], ...(plan.trees ? { trees: [plan.trees.before, plan.trees.after] } : {}), ...(e.restore ? { restored: e.restore.v } : {}) });
+		tiles.push({ npix: e.npix, face: c.face, name, dropped: plan.drops.length, added: plan.adds.length, before: counts(cur.bytes), want: wanted(counts(base), plan), from: cur.from, sources: [...new Set(Object.values(e.items).map(i => i.source).filter(Boolean))], uses: sourceUses(e), ...(plan.trees ? { trees: [plan.trees.before, plan.trees.after] } : {}), ...(e.restore ? { restored: e.restore.v } : {}) });
 	}
 	let prevIndex = idx, last = null;
 	for (const [face, list] of byFace) {
@@ -73,7 +75,7 @@ export async function buildPatch({ store, edits, work, log = () => {}, attributi
 		const c = cellOf(order, t.npix), pm = await openPMTiles(path.join(dir, `out-${t.face}`, `face${t.face}.pmtiles`)), got = counts((await pm.get(order, c.ix, c.iy))?.data); pm.close();
 		checkCounts(t.name, t.want, got); t.after = got;
 	}
-	const index = JSON.parse(fs.readFileSync(path.join(last, "index.json"), "utf8")), built = { dir, baseMade: idx.made, faces: [...byFace.keys()], tiles, index, lod3: await buildLod3({ store, edits, bases, dir, load: loadGlb ?? (() => { throw new Error("GLB の読み口が無い"); }) }) };
+	const index = JSON.parse(fs.readFileSync(path.join(last, "index.json"), "utf8")), built = { ask: tiles.some(t => t.uses.some(u => u.verdict === "ask")), dir, baseMade: idx.made, faces: [...byFace.keys()], tiles, index, lod3: await buildLod3({ store, edits, bases, dir, load: loadGlb ?? (() => { throw new Error("GLB の読み口が無い"); }) }) };
 	if (built.lod3?.files.length) log(`LoD3 の GLB ${built.lod3.files.length} 個を用意した`);
 	fs.writeFileSync(path.join(dir, "built.json"), JSON.stringify(built));
 	log("手元での組み立てと数の突き合わせが済んだ");
@@ -86,7 +88,9 @@ export function mergeParts(live, fresh, faces, made) {
 	return { ...fresh, made, faces: fs_, parts: { ...live.parts, files }, tiles: all.reduce((s, f) => s + f.tiles, 0), bytes: all.reduce((s, f) => s + f.bytes, 0) };
 }
 
-export async function uploadPatch({ store, built, work, log = () => {} }) {
+/** licenseOk＝built.ask の時に、混ぜてよいと人が確かめた */
+export async function uploadPatch({ store, built, work, licenseOk = false, log = () => {} }) {
+	if (built.ask && !licenseOk) throw new Error("CC BY の形を ODbL の升に混ぜてよいか、確かめてから公開してください");
 	const { write, parts } = store;
 	if (!write.writable || (parts && !parts.writable)) throw new Error("置き場に書く鍵がありません");
 	const now = await write.json(`${PATCH}/index.json`);
@@ -117,7 +121,7 @@ export async function uploadPatch({ store, built, work, log = () => {} }) {
 	const again = await write.json(`${PATCH}/index.json`); if (again?.made !== built.baseMade) throw new Error("上げる直前に置き場の束が変わった。もう一度組み立ててください");
 	// 履歴：前と後のタイルを先に置く。行は、束を読み戻して確かめた後に足す
 	const hist = path.join(built.dir, "history"); fs.rmSync(hist, { recursive: true, force: true });
-	const cells = []; for (const t of built.tiles) { const cur = await store.tile(index.minOrder, t.npix), f = path.join(built.dir, `out-${t.face}`, `${t.name}.mlt`), after = fs.readFileSync(f); cells.push({ npix: t.npix, name: t.name, before: cur.bytes, after: after.length ? after : null, from: { name: cur.from, made: cur.from === PATCH ? now.made : (await store.baseIndex())?.made }, sources: t.sources, restored: t.restored, edits: { dropped: t.dropped, added: t.added, ...(t.trees ? { trees: t.trees } : {}) } }); }
+	const cells = []; for (const t of built.tiles) { const cur = await store.tile(index.minOrder, t.npix), f = path.join(built.dir, `out-${t.face}`, `${t.name}.mlt`), after = fs.readFileSync(f); cells.push({ npix: t.npix, name: t.name, before: cur.bytes, after: after.length ? after : null, from: { name: cur.from, made: cur.from === PATCH ? now.made : (await store.baseIndex())?.made }, sources: t.sources, licenses: t.uses.map(({ source, license, count, verdict }) => ({ source, license, count, ...(verdict === "ask" ? { confirmed: true } : {}) })), restored: t.restored, edits: { dropped: t.dropped, added: t.added, ...(t.trees ? { trees: t.trees } : {}) } }); }
 	const plans = await keepVersions({ store, order: index.minOrder, cells, dir: hist, log });
 	if (built.lod3) await uploadLod3({ store, lod3: built.lod3, dir: built.dir, backup, log });
 	for (const f of built.faces) { log(`面 ${f} を上げる`); await write.put(`${PATCH}/face${f}.pmtiles`, path.join(pin, `face${f}.pmtiles`)); }

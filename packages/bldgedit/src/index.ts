@@ -14,3 +14,4 @@ export * from "./trees.ts";
 export * from "./level.ts";
 export * from "./diff.ts";
 export * from "./tiles3d.ts";
+export * from "./license.ts";
