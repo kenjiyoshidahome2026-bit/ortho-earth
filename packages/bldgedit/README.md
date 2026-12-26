@@ -1,0 +1,29 @@
+# @ortho-earth/bldgedit
+
+EqualTiles のタイル 1 枚の建物を、読む・見分ける・直す・戻すための部品です。画面はありません。画面は `apps/lod2-studio` にあります。
+
+| 入口 | 中身 | 動く所 |
+|---|---|---|
+| `.`（`src/`） | 座標（`frame`）、LoD の見分け（`lod`）、形の編集（`mesh`・`roof`）、屋上の部品（`attach`）、GLB（`glb`）、三角形を減らす（`simplify`）、タイルの読み書き（`tile`）、編集の記録（`edits`） | ブラウザ・Node |
+| `./node/store`・`./node/publish` | 束を読む（フォルダか https）、差し替えの束を組む、控えを取って上げる、読み戻す | Node（`mlt` は LoD0 を外す時だけ） |
+| `./node/lidar`・`pointcloud/crop.py` | 点群から LoD2 を組む | Node・Python 3 |
+
+- 座標は、タイルの中心を原点にした東・北・上（m）です。`EditMesh.ground` は足元の海抜です。
+- LoD0 は層 `buildings`（OSM などの足形）、LoD1 は屋根が 1 つの高さの立体、LoD2 はそれ以外の立体です。地面から 2 m より上に浮いた立体（`raised`）は建物に載る部品で、LoD には数えません。
+- LoD3 は形から決めず、`EditEntry.lod` で持ちます。タイルの形式（MLT のメッシュの層）には LoD の欄が無いので、編集の記録にだけ残ります。
+- 形だけで見分けるので、本当に平らな屋根の LoD2 は LoD1 と区別できません。
+
+## GLB
+
+```ts
+import { writeGlb, readGlb, placeAtAnchor } from "@ortho-earth/bldgedit";
+const bytes = writeGlb([{ id, mesh }], frame, { lon, lat, ground });   // 1 節 = 1 棟
+const { anchor, parts } = readGlb(bytes);                              // parts[i].id で元の建物が分かる
+const mesh = placeAtAnchor(parts[0].mesh, frame, anchor, ground);
+```
+
+原点は建物の中心の足元、単位は m、上は +Y、北は −Z です。原点の経緯度と海抜、建物の番号は `extras.equaltiles` に入ります。節の移動・回転・拡大・入れ子と `KHR_mesh_quantization` は読めます。Draco と meshopt の圧縮、外のファイルの参照は読めません。材質と画像は読みません。
+
+点群の出どころを足す時は `pointcloud/crop.py` の `SOURCES` に 1 つ加えます。
+
+検定：`npm test -w @ortho-earth/bldgedit`

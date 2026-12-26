@@ -1,0 +1,102 @@
+#!/usr/bin/env node
+// LoD2 スタジオの手元のサーバー：頁（vite）と、束の読み書き・点群の処理の口を 1 つの番地（http://127.0.0.1:5290）で出す。
+//   node server.mjs [--read=<束の根>] [--write=<差し替えを置く根>] [--parts=<小分けの写しの根>|0] [--key-file=<鍵の .env>] [--work=<作業場所>] [--python=<python3>] [--port=5290]
+//   根はフォルダでも https でもよい。省けば R2（読む＝r2.equaltiles.org・書く＝api.ortho-earth.com）。鍵＝環境変数 API_KEY か --key-file（既定 .env.local）の API_KEY／VITE_API_KEY。無ければ「上げる」だけが止まる
+process.env.HPX_AUTHALIC ??= "1";
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url)), { ROOT, decodeMLT } = await import("@ortho-earth/bldgedit/node/setup");
+const { openDir, openStore, r2Put } = await import("@ortho-earth/bldgedit/node/store"), { buildPatch, uploadPatch, sha256 } = await import("@ortho-earth/bldgedit/node/publish"), { lidarLod2, listSources } = await import("@ortho-earth/bldgedit/node/lidar");
+const { readBuildings, checkEdits } = await import("@ortho-earth/bldgedit");
+
+const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
+const API = "https://api.ortho-earth.com", V3 = "GIS/hpx/jtrial/world", V3_PARTS = "GIS/hpx/jtrial-parts";
+const PORT = +opt("port", 5290), WORK = path.resolve(opt("work", path.join(ROOT, "bake-out/lod2-studio"))), VENV = path.join(WORK, "venv/bin/python3"), PYTHON = opt("python", fs.existsSync(VENV) ? VENV : "python3");
+const EDITS = path.join(WORK, "edits"), JOBS = path.join(WORK, "jobs"); for (const d of [EDITS, JOBS]) fs.mkdirSync(d, { recursive: true });
+
+function apiKey() {
+	if (process.env.API_KEY) return process.env.API_KEY;
+	const f = opt("key-file", path.join(HERE, ".env.local")).replace(/^~(?=\/)/, process.env.HOME ?? "~"); if (!fs.existsSync(f)) return null;
+	return /^(?:VITE_)?API_KEY=(.*)$/m.exec(fs.readFileSync(f, "utf8"))?.[1].trim().replace(/^["']|["']$/g, "") || null;
+}
+const KEY = apiKey(), read = opt("read", null), write = opt("write", read), parts = opt("parts", read ? "0" : null);
+const r2 = root => openDir(`${API}/bucket/${root}/`, KEY ? r2Put({ api: API, root, apiKey: KEY }) : null);
+const store = openStore({ read: openDir(read ?? `https://r2.equaltiles.org/${V3}/`), write: write ? openDir(write) : r2(V3), parts: parts === "0" ? null : parts ? openDir(parts) : r2(V3_PARTS) });
+const canUpload = store.write.writable && (!store.parts || store.parts.writable);
+
+// ── 仕事（時間のかかる処理）：1 つずつ。進みは頁が聞きに来る ──
+const jobs = new Map(); let busy = null;
+function startJob(kind, fn) {
+	if (busy) throw Object.assign(new Error("ほかの処理が動いています。終わるまで待ってください"), { status: 409 });
+	const j = { id: randomUUID(), kind, state: "running", log: [], result: null, error: null, abort: new AbortController() }; jobs.set(j.id, j); busy = j;
+	const log = s => { j.log.push(String(s)); if (j.log.length > 400) j.log.splice(0, 100); };
+	fn(log, j).then(r => { j.result = r; j.state = "done"; }, e => { j.error = j.abort.signal.aborted ? "中止しました" : e.message; j.state = "failed"; }).finally(() => { busy = null; });
+	return { id: j.id };
+}
+
+const editFile = n => path.join(EDITS, `${n}.json`), num = s => { const n = Number(s); if (!Number.isInteger(n) || n < 0) throw Object.assign(new Error("番号が違う"), { status: 400 }); return n; };
+const loadEdits = () => fs.readdirSync(EDITS).filter(f => /^\d+\.json$/.test(f)).map(f => checkEdits(JSON.parse(fs.readFileSync(path.join(EDITS, f), "utf8")))).filter(e => Object.keys(e.items).length);
+const tile = async n => { const t = await store.tile(store.patchIndex?.minOrder ?? 12, n); return { ...t, sha: sha256(t.bytes) }; };
+const attributionOf = edits => [...new Set(edits.flatMap(e => Object.values(e.items)).map(i => i.source).filter(Boolean))].join(" · ");
+let built = null, sources = null;   // 組み立てた束（上げる前）・点群の出どころ
+
+const routes = {
+	"GET /api/state": async () => {
+		if (!store.patchIndex) await store.refresh();
+		sources ??= await listSources(PYTHON).catch(e => ({ error: e.message })); const j = store.patchIndex;
+		if (!j) throw new Error("差し替えの束の目録が見つからない");
+		return { order: j.minOrder, made: j.made, cover: j.cover.cells, edits: loadEdits().map(e => ({ npix: e.npix, count: Object.keys(e.items).length })), canUpload, target: store.write.dir, sources: Array.isArray(sources) ? sources : [], sourcesError: Array.isArray(sources) ? null : sources.error, job: busy && { id: busy.id, kind: busy.kind } };
+	},
+	"POST /api/refresh": async () => { await store.refresh(); return { made: store.patchIndex.made }; },
+	"GET /api/tile": async q => { if (!store.patchIndex) await store.refresh(); const t = await tile(num(q.get("n"))); return { raw: t.bytes ?? new Uint8Array(), headers: { "X-Sha": t.sha, "X-From": t.from } }; },
+	"GET /api/edits": async q => { const f = editFile(num(q.get("n"))); return fs.existsSync(f) ? checkEdits(JSON.parse(fs.readFileSync(f, "utf8"))) : null; },
+	"PUT /api/edits": async (q, body) => {
+		const n = num(q.get("n")), e = checkEdits(body); if (e.npix !== n) throw Object.assign(new Error("番号が違う"), { status: 400 });
+		if (Object.keys(e.items).length) { fs.writeFileSync(editFile(n) + ".tmp", JSON.stringify(e)); fs.renameSync(editFile(n) + ".tmp", editFile(n)); } else fs.rmSync(editFile(n), { force: true });
+		built = null; return { ok: true };
+	},
+	"POST /api/lidar": async (_q, body) => startJob("lidar", async (log, j) => {
+		const n = num(body.npix), t = await tile(n); if (!t.bytes) throw new Error("このタイルには建物が無い"); if (t.sha !== body.sha) throw new Error("タイルが置き場で変わった。開き直してください");
+		const m = readBuildings(decodeMLT(new Uint8Array(t.bytes)), store.patchIndex.minOrder, n), dir = path.join(JOBS, "lidar");
+		const s = body.source ?? {}, source = Array.isArray(s.files) ? { files: s.files.map(String), epsg: s.epsg ? num(s.epsg) : undefined, attribution: s.attribution ? String(s.attribution) : undefined } : { id: String(s.id) };
+		const r = await lidarLod2({ buildings: m.buildings, ids: (body.ids ?? []).map(String), frame: m.frame, source, dir, cache: path.join(WORK, "pointcloud"), python: PYTHON, log, signal: j.abort.signal });
+		return { ...r, points: `/api/points?job=${j.id}` };
+	}),
+	"GET /api/points": async () => ({ raw: fs.readFileSync(path.join(JOBS, "lidar/points.bin")), headers: {} }),
+	"GET /api/job": async q => { const j = jobs.get(q.get("id")); if (!j) throw Object.assign(new Error("その処理は無い"), { status: 404 }); return { id: j.id, kind: j.kind, state: j.state, log: j.log.slice(-12), result: j.state === "done" ? j.result : null, error: j.error }; },
+	"POST /api/cancel": async (_q, body) => { jobs.get(body.id)?.abort.abort(); return { ok: true }; },
+	"POST /api/build": async () => startJob("build", async log => { const edits = loadEdits(); built = null; const b = await buildPatch({ store, edits, work: WORK, log, attribution: attributionOf(edits) }); built = { ...b, edits: edits.map(e => [e.npix, sha256(JSON.stringify(e))]) }; return { tiles: b.tiles, faces: b.faces, target: store.write.dir, canUpload, bytes: b.index.faces.filter(f => b.faces.includes(f.face)).reduce((s, f) => s + f.bytes, 0) }; }),
+	"POST /api/upload": async () => startJob("upload", async log => {
+		if (!built) throw new Error("先に組み立ててください");
+		for (const e of loadEdits()) if (built.edits.find(([n]) => n === e.npix)?.[1] !== sha256(JSON.stringify(e))) throw new Error("組み立てた後に編集が変わった。もう一度組み立ててください");
+		const r = await uploadPatch({ store, built, work: WORK, log });
+		const done = path.join(WORK, "published", r.made.replace(/\W/g, "")); fs.mkdirSync(done, { recursive: true });   // 上げた編集の記録は消さずに取り置く
+		for (const [n] of built.edits) if (fs.existsSync(editFile(n))) fs.renameSync(editFile(n), path.join(done, `${n}.json`));
+		built = null; return r;
+	}),
+};
+
+const LOCAL = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+async function api(req, res, url) {
+	const send = (code, body, headers = {}) => { res.writeHead(code, { "Cache-Control": "no-store", ...headers }); res.end(body); };
+	try {
+		// 鍵で書ける口がある＝ほかの頁（別のオリジン・名前の付け替え）からの頼みは受けない
+		if (!LOCAL.has(req.headers.host ?? "")) return send(403, "forbidden");
+		if (req.method !== "GET" && (!req.headers.origin || !LOCAL.has(new URL(req.headers.origin).host) || req.headers["x-studio"] !== "1")) return send(403, "forbidden");
+		const h = routes[`${req.method} ${url.pathname}`]; if (!h) return send(404, "not found");
+		let body = null;
+		if (req.method !== "GET") { const a = []; let n = 0; for await (const c of req) { n += c.length; if (n > 256e6) return send(413, "too large"); a.push(c); } body = a.length ? JSON.parse(Buffer.concat(a).toString("utf8")) : {}; }
+		const r = await h(url.searchParams, body);
+		if (r?.raw) send(200, r.raw, { "Content-Type": "application/octet-stream", ...r.headers }); else send(200, JSON.stringify(r), { "Content-Type": "application/json; charset=utf-8" });
+	} catch (e) { send(e.status ?? 500, JSON.stringify({ error: e.message }), { "Content-Type": "application/json; charset=utf-8" }); }
+}
+
+const { createServer } = await import("vite"), server = http.createServer();
+const vite = await createServer({ configFile: path.join(HERE, "vite.config.js"), server: { middlewareMode: true, ws: { server } }, appType: "spa" });
+server.on("request", (req, res) => { const url = new URL(req.url, "http://localhost"); if (url.pathname.startsWith("/api/")) api(req, res, url); else vite.middlewares(req, res); });
+server.listen(PORT, "127.0.0.1", () => console.log(`LoD2 スタジオ：http://127.0.0.1:${PORT}/\n  読む：${store.read.dir}\n  書く：${store.write.dir}（${canUpload ? "上げられる" : "鍵が無い＝上げられない"}）\n  作業：${WORK}\n  Python：${PYTHON}`));
+for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { busy?.abort.abort(); vite.close().finally(() => process.exit(0)); });

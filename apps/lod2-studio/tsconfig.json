@@ -1,0 +1,4 @@
+{
+	"extends": "../../tsconfig.app.json",
+	"include": ["main.ts", "map.ts", "view3d.ts", "api.ts", "env.d.ts"]
+}

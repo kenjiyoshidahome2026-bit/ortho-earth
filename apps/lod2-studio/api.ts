@@ -1,0 +1,41 @@
+// 手元のサーバー（server.mjs）との口
+import { decodeMLT } from "@ortho-earth/tile-formats/decode";
+import { readBuildings, emptyEdits } from "@ortho-earth/bldgedit";
+import type { TileEdits, TileModel, EditMesh } from "@ortho-earth/bldgedit";
+
+export interface Source { id: string; name: string; bbox: [number, number, number, number]; attribution: string }
+export interface State { order: number; made: string; cover: number[]; edits: { npix: number; count: number }[]; canUpload: boolean; target: string; sources: Source[]; sourcesError: string | null; job: { id: string; kind: string } | null }
+export interface Job<T> { id: string; kind: string; state: "running" | "done" | "failed"; log: string[]; result: T | null; error: string | null }
+export interface LidarResult { built: Record<string, EditMesh>; skipped: Record<string, string>; points: string; attribution: string; count: number }
+export interface BuiltTile { npix: number; name: string; dropped: number; added: number; before: Record<string, number>; after: Record<string, number> }
+export interface BuildResult { tiles: BuiltTile[]; faces: number[]; target: string; canUpload: boolean; bytes: number }
+export interface UploadResult { made: string; backup: string }
+
+async function call(method: string, path: string, body?: unknown): Promise<Response> {
+	const r = await fetch(path, { method, headers: method === "GET" ? {} : { "X-Studio": "1", "Content-Type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) }).catch(() => { throw new Error("手元のサーバーにつながらない。npm start が動いているか確かめてください"); });
+	if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).error; } catch { /* 地の文のまま */ } throw new Error(m); }
+	return r;
+}
+const get = async <T>(p: string): Promise<T> => (await call("GET", p)).json() as Promise<T>, post = async <T>(p: string, b?: unknown): Promise<T> => (await call("POST", p, b)).json() as Promise<T>;
+
+export const getState = (): Promise<State> => get<State>("/api/state");
+export const refresh = (): Promise<{ made: string }> => post("/api/refresh");
+export interface OpenTile { npix: number; sha: string; from: string; model: TileModel; edits: TileEdits; /** 前の版のタイルに付けた編集（当てられない） */ stale: TileEdits | null }
+export async function openTile(order: number, npix: number): Promise<OpenTile> {
+	const r = await call("GET", `/api/tile?n=${npix}`), bytes = new Uint8Array(await r.arrayBuffer()), sha = r.headers.get("X-Sha")!, saved = await get<TileEdits | null>(`/api/edits?n=${npix}`), ok = saved?.sha === sha;
+	return { npix, sha, from: r.headers.get("X-From")!, model: readBuildings(decodeMLT(bytes), order, npix), edits: ok ? saved! : emptyEdits(order, npix, sha), stale: saved && !ok ? saved : null };
+}
+export const saveEdits = (e: TileEdits): Promise<unknown> => call("PUT", `/api/edits?n=${e.npix}`, e);
+export const startLidar = (b: { npix: number; sha: string; ids: string[]; source: unknown }): Promise<{ id: string }> => post("/api/lidar", b);
+export const startBuild = (): Promise<{ id: string }> => post("/api/build");
+export const startUpload = (): Promise<{ id: string }> => post("/api/upload");
+export const cancelJob = (id: string): Promise<unknown> => post("/api/cancel", { id });
+export const getPoints = async (p: string): Promise<Float32Array> => new Float32Array(await (await call("GET", p)).arrayBuffer());
+/** 終わるまで聞きに行く */
+export async function waitJob<T>(id: string, onLog: (last: string) => void): Promise<T> {
+	for (;;) {
+		const j = await get<Job<T>>(`/api/job?id=${id}`); if (j.log.length) onLog(j.log[j.log.length - 1]);
+		if (j.state === "done") return j.result!; if (j.state === "failed") throw new Error(j.error ?? "失敗した");
+		await new Promise(r => setTimeout(r, 600));
+	}
+}

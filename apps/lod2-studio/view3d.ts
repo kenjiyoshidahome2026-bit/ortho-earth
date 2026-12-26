@@ -1,0 +1,173 @@
+// タイル 1 枚の建物だけを 3D で見せて、選ぶ・動かす画面。東＝x・北＝y・上＝z（m・タイルの中心が原点）。形の計算は bldgedit が持つ。
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { classifyMesh, faceRegion, moveFace, moveVertex, placeMesh, triNormal, weldMesh } from "@ortho-earth/bldgedit";
+import type { EditMesh, Lod, TileModel } from "@ortho-earth/bldgedit";
+
+export type Tool = "select" | "face" | "vertex" | "move" | "draw";
+/** 色分けの区分：LoD0〜3 と、PART＝建物に載る部品（屋上の機械室など） */
+export const PART = 4; export type Kind = Lod | typeof PART;
+export const KINDS = [0, 1, 2, 3, PART] as const, KIND_COLOR = ["#8b98ab", "#e8893b", "#dbe4e6", "#8d7fd1", "#b7a99a"] as const;
+const SELECT = 0x2f6fed, EDIT = "#5fbf8f";
+export interface Shown { id: string; mesh: EditMesh; kind: Kind; edited: boolean }
+export interface ViewEvents {
+	pick(id: string | null, add: boolean): void;
+	/** ドラッグ中の形（done＝離した） */
+	edit(id: string, mesh: EditMesh, done: boolean, note: string, shift: [number, number]): void;
+	/** 描いた輪（足元の海抜つき） */
+	drawn(ring: [number, number][], base: number): void;
+	drawing(points: number): void;
+}
+interface Batch { mesh: THREE.Mesh; ids: string[]; start: Uint32Array; slot: Map<string, number>; base: Float32Array }
+
+export class View3D {
+	readonly el: HTMLElement; tool: Tool = "select";
+	private on: ViewEvents; private gl: THREE.WebGLRenderer; private scene = new THREE.Scene(); private cam = new THREE.PerspectiveCamera(45, 1, 1, 12000); private ctl: OrbitControls; private ray = new THREE.Raycaster();
+	private z0 = 0; private batches: Batch[] = []; private solo = new Map<string, THREE.Mesh>(); private shown = new Map<string, Shown>(); private hidden = new Set<Kind>(); private ground: THREE.Mesh | null = null; private border: THREE.Line | null = null;
+	private selected: string[] = []; private marks = new THREE.Group(); private handles: THREE.Points | null = null; private cloud: THREE.Points | null = null; private sketch: THREE.Vector3[] = []; private sketchLine = new THREE.Group();
+	private drag: { id: string; from: EditMesh; tri: number; vert: number; at: THREE.Vector3; last: EditMesh | null; note: string; shift: [number, number] } | null = null; private down: [number, number] | null = null; private queued = false; private groundAt: (e: number, n: number) => number = () => 0;
+
+	constructor(el: HTMLElement, on: ViewEvents) {
+		this.el = el; this.on = on; this.gl = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); this.gl.setPixelRatio(Math.min(2, devicePixelRatio)); el.append(this.gl.domElement);
+		this.scene.background = new THREE.Color("#28313c"); this.scene.fog = new THREE.Fog("#28313c", 3500, 9000); this.cam.up.set(0, 0, 1);
+		const sun = new THREE.DirectionalLight(0xfff4e4, 2.3); sun.position.set(-0.6, -1, 1.5); const back = new THREE.DirectionalLight(0xbdd4ff, 0.7); back.position.set(1, 0.7, 0.5); this.scene.add(sun, back, new THREE.HemisphereLight(0xe4edf7, 0x55606b, 1.35), this.marks, this.sketchLine);
+		this.ctl = new OrbitControls(this.cam, this.gl.domElement); this.ctl.maxPolarAngle = Math.PI * 0.495; this.ctl.minDistance = 8; this.ctl.maxDistance = 6000; this.ctl.zoomToCursor = true; this.ctl.addEventListener("change", () => this.draw());
+		const c = this.gl.domElement; c.tabIndex = 0; c.setAttribute("aria-label", "タイルの 3D 表示");
+		c.addEventListener("pointerdown", e => this.pointerDown(e), true); c.addEventListener("pointermove", e => this.pointerMove(e)); c.addEventListener("pointerup", e => this.pointerUp(e)); c.addEventListener("pointercancel", () => this.endDrag(false));
+		c.addEventListener("dblclick", () => this.finishSketch());
+		new ResizeObserver(() => this.resize()).observe(el); this.resize();
+	}
+	resize(): void { const w = this.el.clientWidth, h = this.el.clientHeight; if (!w || !h) return; this.gl.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); this.draw(); }
+	draw(): void { if (this.queued) return; this.queued = true; requestAnimationFrame(() => { this.queued = false; this.gl.render(this.scene, this.cam); }); }
+
+	/** タイルを丸ごと入れ替える */
+	setTile(model: TileModel, list: Shown[]): void {
+		for (const b of this.batches) this.free(b.mesh); for (const m of this.solo.values()) this.free(m); this.batches = []; this.solo.clear(); this.shown.clear(); this.selected = []; this.setCloud(null); this.cancelSketch(); this.clearMarks();
+		const gs = model.buildings.map(b => b.mesh.ground).sort((a, b) => a - b); this.z0 = gs.length ? gs[Math.floor(gs.length * 0.02)] : 0;
+		for (const kind of KINDS) {
+			const part = list.filter(s => !s.edited && s.kind === kind); if (!part.length) continue;
+			const start = new Uint32Array(part.length + 1), slot = new Map<string, number>(); part.forEach((s, i) => { start[i + 1] = start[i] + s.mesh.t.length; slot.set(s.id, i); });
+			const pos = new Float32Array(start[part.length] * 3); part.forEach((s, i) => this.fill(pos, start[i], s.mesh));
+			const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); const mesh = new THREE.Mesh(g, this.material(KIND_COLOR[kind])); mesh.userData.kind = kind; mesh.visible = !this.hidden.has(kind); mesh.frustumCulled = false; this.scene.add(mesh);
+			this.batches.push({ mesh, ids: part.map(s => s.id), start, slot, base: pos.slice() });
+		}
+		for (const s of list) { this.shown.set(s.id, s); if (s.edited) this.put(s); }
+		this.makeGround(model); this.home();
+	}
+	private material(color: string): THREE.MeshLambertMaterial { return new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide }); }
+	private free(m: THREE.Mesh | THREE.Points | THREE.Line): void { m.removeFromParent(); m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
+	private fill(out: Float32Array, at: number, m: EditMesh): void { const dz = m.ground - this.z0; for (let i = 0; i < m.t.length; i++) { const v = 3 * m.t[i], o = 3 * (at + i); out[o] = m.p[v]; out[o + 1] = m.p[v + 1]; out[o + 2] = m.p[v + 2] + dz; } }
+	private put(s: Shown): void {
+		const old = this.solo.get(s.id); if (old) this.free(old);
+		const pos = new Float32Array(s.mesh.t.length * 3); this.fill(pos, 0, s.mesh); const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+		const m = new THREE.Mesh(g, this.material(EDIT)); m.userData = { id: s.id, kind: s.kind }; m.visible = !this.hidden.has(s.kind); this.scene.add(m); this.solo.set(s.id, m);
+	}
+	/** 1 棟だけ差し替える。null＝消す */
+	update(id: string, s: Shown | null): void {
+		for (const b of this.batches) { const i = b.slot.get(id); if (i === undefined) continue; const a = b.mesh.geometry.getAttribute("position") as THREE.BufferAttribute, f = 3 * b.start[i], t = 3 * b.start[i + 1], arr = a.array as Float32Array; if (s && !s.edited) arr.set(b.base.subarray(f, t), f); else arr.fill(0, f, t); a.addUpdateRange(f, t - f); a.needsUpdate = true; }
+		const old = this.solo.get(id); if (old) { this.free(old); this.solo.delete(id); }
+		if (s) { this.shown.set(id, s); if (s.edited) this.put(s); } else this.shown.delete(id);
+		if (this.selected.includes(id)) this.mark(); this.draw();
+	}
+	setHidden(h: Set<Kind>): void { this.hidden = new Set(h); for (const b of this.batches) b.mesh.visible = !h.has(b.mesh.userData.kind); for (const m of this.solo.values()) m.visible = !h.has(m.userData.kind); this.draw(); }
+	setTool(t: Tool): void { if (this.tool === "draw" && t !== "draw") this.cancelSketch(); this.tool = t; this.gl.domElement.style.cursor = t === "draw" ? "crosshair" : ""; this.mark(); this.draw(); }
+	select(ids: string[]): void { this.selected = ids; this.mark(); this.draw(); }
+
+	/** 地面＝建物の足元の海抜をならした面（標高の束は読まない＝目安） */
+	private makeGround(model: TileModel): void {
+		if (this.ground) this.free(this.ground); if (this.border) this.free(this.border); const f = model.frame, N = 40, pts = model.buildings.map(b => [b.mesh.p[0], b.mesh.p[1], b.mesh.ground - this.z0]), cell = 120, bins = new Map<string, number[][]>();
+		for (const p of pts) { const k = `${Math.floor(p[0] / cell)},${Math.floor(p[1] / cell)}`, a = bins.get(k); if (a) a.push(p); else bins.set(k, [p]); }
+		const zs = pts.map(p => p[2]).sort((a, b) => a - b), mid = zs[zs.length >> 1] ?? 0;
+		this.groundAt = (e, n) => { let w = 1e-6, s = mid * 1e-6; const i = Math.floor(e / cell), j = Math.floor(n / cell); for (let r = 1; r <= 3; r += 2) { for (let a = i - r; a <= i + r; a++) for (let b = j - r; b <= j + r; b++) for (const p of bins.get(`${a},${b}`) ?? []) { const q = 1 / ((p[0] - e) ** 2 + (p[1] - n) ** 2 + 25); w += q * q; s += p[2] * q * q; } if (w > 2e-6) break; } return s / w; };
+		const pos: number[] = [], idx: number[] = [];
+		for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) { const [e, n] = f.toLocal(i / N, j / N); pos.push(e, n, this.groundAt(e, n) - 0.15); if (i < N && j < N) { const a = j * (N + 1) + i; idx.push(a, a + 1, a + N + 2, a, a + N + 2, a + N + 1); } }
+		const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+		this.ground = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: "#47525d", side: THREE.DoubleSide })); this.scene.add(this.ground);
+		const edge: THREE.Vector3[] = []; for (const [x0, y0, dx, dy] of [[0, 0, 1, 0], [1, 0, 0, 1], [1, 1, -1, 0], [0, 1, 0, -1]]) for (let i = 0; i <= N; i++) { const [e, n] = f.toLocal(x0 + dx * i / N, y0 + dy * i / N); edge.push(new THREE.Vector3(e, n, this.groundAt(e, n) + 0.5)); }
+		this.border = new THREE.Line(new THREE.BufferGeometry().setFromPoints(edge), new THREE.LineBasicMaterial({ color: 0x9db4d8 })); this.scene.add(this.border);
+	}
+	home(): void { this.ctl.target.set(0, 0, 0); this.cam.position.set(-350, -1500, 1050); this.ctl.update(); this.draw(); }
+	focus(id: string): void {
+		const s = this.shown.get(id); if (!s) return; const b = new THREE.Box3(); for (let i = 0; i < s.mesh.p.length; i += 3) b.expandByPoint(new THREE.Vector3(s.mesh.p[i], s.mesh.p[i + 1], s.mesh.p[i + 2] + s.mesh.ground - this.z0));
+		const c = b.getCenter(new THREE.Vector3()), r = Math.max(14, b.getSize(new THREE.Vector3()).length()), d0 = this.cam.position.clone().sub(this.ctl.target).setZ(0).normalize(), top = c.clone().setZ(b.max.z), at = new THREE.Vector3();
+		// 前の建物の陰に入らない角度を、低い方から探す
+		for (const up of [0.6, 1, 1.8, 4]) { at.copy(c).addScaledVector(d0.clone().setZ(up).normalize(), r * 1.9); const v = top.clone().sub(at); this.ray.set(at, v.clone().normalize()); this.ray.far = v.length() - 0.5; const hit = this.hitBuilding(); if (!hit || hit.id === id) break; }
+		this.ray.far = Infinity; this.ctl.target.copy(c); this.cam.position.copy(at); this.ctl.update(); this.draw();
+	}
+	/** 見ている中心（東・北 m と、地面の海抜） */
+	centre(): { e: number; n: number; ground: number } { const { x, y } = this.ctl.target; return { e: x, n: y, ground: Math.round((this.groundAt(x, y) + this.z0) * 100) / 100 }; }
+	/** 画面に写っている棟（中心が画面の中） */
+	inView(): string[] { const out: string[] = [], v = new THREE.Vector3(); this.cam.updateMatrixWorld(); for (const s of this.shown.values()) { if (this.hidden.has(s.kind)) continue; const m = s.mesh; v.set(m.p[0], m.p[1], m.ground - this.z0).project(this.cam); if (Math.abs(v.x) < 1 && Math.abs(v.y) < 1 && v.z < 1) out.push(s.id); } return out; }
+
+	/** 点群（東・北・標高・分類の並び）を重ねる */
+	setCloud(a: Float32Array | null): void {
+		if (this.cloud) { this.free(this.cloud); this.cloud = null; } if (!a) { this.draw(); return; }
+		const n = a.length / 4, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), c = new THREE.Color(); let lo = Infinity, hi = -Infinity; for (let i = 0; i < n; i++) { lo = Math.min(lo, a[4 * i + 2]); hi = Math.max(hi, a[4 * i + 2]); }
+		for (let i = 0; i < n; i++) { pos.set([a[4 * i], a[4 * i + 1], a[4 * i + 2] - this.z0], 3 * i); if (a[4 * i + 3] === 2) c.set("#a98d6b"); else c.setHSL(0.55 - 0.5 * Math.min(1, (a[4 * i + 2] - lo) / Math.min(60, hi - lo || 1)), 0.85, 0.62); col.set([c.r, c.g, c.b], 3 * i); }
+		const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.BufferAttribute(col, 3)); this.cloud = new THREE.Points(g, new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true })); this.scene.add(this.cloud); this.draw();
+	}
+	showCloud(v: boolean): void { if (this.cloud) { this.cloud.visible = v; this.draw(); } }
+
+	// ── 選んだ棟の印 ──
+	private clearMarks(): void { this.handles = null; for (const o of [...this.marks.children]) this.free(o as THREE.Line); }
+	private mark(): void {
+		this.clearMarks(); const one = this.selected.length === 1 ? this.shown.get(this.selected[0]) : null;
+		for (const id of this.selected.slice(0, 400)) {
+			const s = this.shown.get(id); if (!s) continue; const pos = new Float32Array(s.mesh.t.length * 3); this.fill(pos, 0, s.mesh); const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+			const l = new THREE.LineSegments(new THREE.EdgesGeometry(g, 12), new THREE.LineBasicMaterial({ color: 0x8fb6ff, depthTest: this.selected.length > 1 })); l.renderOrder = 2; g.dispose(); this.marks.add(l);
+		}
+		if (one && this.tool === "vertex") { const m = weldMesh(one.mesh), pos: number[] = []; for (let i = 0; i < m.p.length; i += 3) pos.push(m.p[i], m.p[i + 1], m.p[i + 2] + m.ground - this.z0); this.handles = new THREE.Points(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)), new THREE.PointsMaterial({ color: 0xffffff, size: 9, sizeAttenuation: false, depthTest: false })); this.handles.renderOrder = 3; this.marks.add(this.handles); }
+	}
+	private markFace(m: EditMesh, tri: number): void {
+		const pos: number[] = []; for (const k of faceRegion(m, tri)) for (let i = 0; i < 3; i++) { const v = 3 * m.t[3 * k + i]; pos.push(m.p[v], m.p[v + 1], m.p[v + 2] + m.ground - this.z0); }
+		const f = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)), new THREE.MeshBasicMaterial({ color: SELECT, transparent: true, opacity: 0.55, depthTest: false, side: THREE.DoubleSide })); f.renderOrder = 1; this.marks.add(f);
+	}
+
+	// ── 指し棒 ──
+	private aim(e: PointerEvent): void { const r = this.gl.domElement.getBoundingClientRect(); this.ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), this.cam); }
+	private hitBuilding(): { id: string; point: THREE.Vector3 } | null {
+		const hs = this.ray.intersectObjects([...this.batches.map(b => b.mesh), ...this.solo.values()].filter(m => m.visible), false), h = hs[0]; if (!h) return null;
+		const b = this.batches.find(x => x.mesh === h.object); if (!b) return { id: h.object.userData.id as string, point: h.point };
+		const v = h.faceIndex! * 3; let lo = 0, hi = b.ids.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (b.start[m] <= v) lo = m; else hi = m - 1; } return { id: b.ids[lo], point: h.point };
+	}
+	private hitMesh(m: EditMesh): { tri: number; point: THREE.Vector3 } | null { const g = new THREE.BufferGeometry(), pos = new Float32Array(m.t.length * 3); this.fill(pos, 0, m); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); const o = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })), h = this.ray.intersectObject(o)[0]; g.dispose(); (o.material as THREE.Material).dispose(); return h ? { tri: h.faceIndex!, point: h.point } : null; }
+	private hitGround(): THREE.Vector3 | null { return this.ground ? this.ray.intersectObject(this.ground)[0]?.point ?? null : null; }
+	private onPlane(z: number): THREE.Vector3 | null { return this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), new THREE.Vector3()); }
+	/** 点 p を通る縦の線の上で、指した所に一番近い高さ */
+	private onVertical(p: THREE.Vector3): number { const n = this.cam.getWorldDirection(new THREE.Vector3()).setZ(0).normalize(), h = this.ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, p), new THREE.Vector3()); return h ? h.z : p.z; }
+
+	private pointerDown(e: PointerEvent): void {
+		if (e.button !== 0) return; this.down = [e.clientX, e.clientY]; const s = this.selected.length === 1 ? this.shown.get(this.selected[0]) : null; if (!s || this.tool === "select" || this.tool === "draw") return;
+		this.aim(e); const from = weldMesh(s.mesh); let tri = -1, vert = -1, at: THREE.Vector3 | null = null;
+		if (this.tool === "vertex") { const r = this.gl.domElement.getBoundingClientRect(), v = new THREE.Vector3(); let best = 14; for (let i = 0; i < from.p.length / 3; i++) { v.set(from.p[3 * i], from.p[3 * i + 1], from.p[3 * i + 2] + from.ground - this.z0); const q = v.clone().project(this.cam), d = Math.hypot((q.x + 1) / 2 * r.width - (e.clientX - r.left), (1 - q.y) / 2 * r.height - (e.clientY - r.top)); if (d < best) { best = d; vert = i; at = v.clone(); } } }
+		else { const h = this.hitMesh(from); if (h) { tri = h.tri; at = h.point; if (this.tool === "face") { const n = triNormal(from, tri); if (Math.abs(n[2]) < 0.05 * Math.hypot(...n)) return; } } }
+		if (!at) return;
+		this.drag = { id: s.id, from, tri, vert, at, last: null, note: "", shift: [0, 0] }; this.ctl.enabled = false; this.gl.domElement.setPointerCapture(e.pointerId); if (this.tool === "face") { this.markFace(from, tri); this.draw(); }
+	}
+	private pointerMove(e: PointerEvent): void {
+		const d = this.drag; if (!d || (this.down && !d.last && Math.hypot(e.clientX - this.down[0], e.clientY - this.down[1]) < 3)) return;
+		this.aim(e); const snap = (v: number): number => Math.round(v * 20) / 20;
+		if (this.tool === "face" || (this.tool === "vertex" && e.shiftKey)) { const dz = snap(this.onVertical(d.at) - d.at.z); d.last = this.tool === "face" ? moveFace(d.from, d.tri, dz) : moveVertex(d.from, d.vert, 0, 0, dz); d.note = `上下 ${dz >= 0 ? "+" : ""}${dz.toFixed(2)} m`; }
+		else { const p = this.onPlane(d.at.z); if (!p || p.distanceTo(d.at) > 500) return; const x = snap(p.x - d.at.x), y = snap(p.y - d.at.y); d.last = this.tool === "vertex" ? moveVertex(d.from, d.vert, x, y, 0) : placeMesh(d.from, x, y); if (this.tool === "move") d.shift = [x, y]; d.note = `東へ ${x.toFixed(2)} m・北へ ${y.toFixed(2)} m`; }
+		this.on.edit(d.id, d.last, false, d.note, d.shift);
+	}
+	private endDrag(ok: boolean): void { const d = this.drag; this.drag = null; this.ctl.enabled = true; if (!d) return; if (d.last) this.on.edit(d.id, ok ? d.last : d.from, true, d.note, d.shift); else this.mark(); this.draw(); }
+	private pointerUp(e: PointerEvent): void {
+		const moved = !this.down || Math.hypot(e.clientX - this.down[0], e.clientY - this.down[1]) > 4; this.down = null;
+		if (this.drag) { const drew = !!this.drag.last; this.endDrag(true); if (drew) return; } if (moved || e.button !== 0) return; this.aim(e);
+		if (this.tool === "draw") { this.addSketch(); return; }
+		const h = this.hitBuilding(); if (this.tool === "select" || (h && !this.selected.includes(h.id))) this.on.pick(h?.id ?? null, e.shiftKey);
+	}
+
+	// ── 輪を描く ──
+	private addSketch(): void {
+		let p: THREE.Vector3 | null; if (this.sketch.length) p = this.onPlane(this.sketch[0].z); else { const b = this.hitBuilding(), g = this.hitGround(); p = b && (!g || b.point.distanceTo(this.cam.position) < g.distanceTo(this.cam.position)) ? b.point : g; } if (!p) return;
+		if (this.sketch.length > 2 && p.distanceTo(this.sketch[0]) < this.cam.position.distanceTo(p) * 0.012) { this.finishSketch(); return; }
+		if (this.sketch.length && p.distanceTo(this.sketch[this.sketch.length - 1]) < 0.1) return; this.sketch.push(p.clone()); this.drawSketch();
+	}
+	private drawSketch(): void { for (const o of [...this.sketchLine.children]) this.free(o as THREE.Line); if (this.sketch.length) { const g = new THREE.BufferGeometry().setFromPoints(this.sketch); const l = new THREE.LineLoop(g, new THREE.LineBasicMaterial({ color: 0xffd166, depthTest: false })), p = new THREE.Points(g.clone(), new THREE.PointsMaterial({ color: 0xffd166, size: 8, sizeAttenuation: false, depthTest: false })); l.renderOrder = p.renderOrder = 4; this.sketchLine.add(l, p); } this.on.drawing(this.sketch.length); this.draw(); }
+	finishSketch(): void { if (this.sketch.length < 3) return; const r = this.sketch.map(p => [p.x, p.y] as [number, number]), z = this.sketch[0].z + this.z0; this.cancelSketch(); this.on.drawn(r, z); }
+	undoSketch(): boolean { if (!this.sketch.length) return false; this.sketch.pop(); this.drawSketch(); return true; }
+	cancelSketch(): void { this.sketch = []; this.drawSketch(); }
+}
+export const kindOf = (m: EditMesh): Kind => { const c = classifyMesh(m); return c.raised ? PART : c.lod; };

@@ -6,6 +6,8 @@
 #    足形の外から木の枝がかぶさった所は屋根にしない（半分より多くかぶる棟は前の形のまま）。--skip=升:層:番号,… の棟も触らない（工事中など）
 #    --force=1 なら、もう段のある棟も組み直す
 #    --low=<割合>：中庭や壊した跡で低い所の広い足形は、高い所がこの割合以上あれば高い所だけを組む。--edge=<m>：点群の端からこの幅より近い棟は組まない（既定 6・白抜きの隣は 0）
+#    --jobs=<数>：棟を並べて組む数（既定 4）。1＝並べない（fork の無い Windows や、fork すると止まる macOS の numpy で使う）
+#    組めなかった棟と訳は <out>.skipped.json（[[升, 層, 番号, 訳], …]）。1 棟も組めなければ GLB は書かない
 #    --crs=<EPSG>：点群の平面直角座標（既定 6677＝東京。静岡は 6676）。--copyright=<点群の出典>
 #    --footprints=<今の束の建物の JSON> を渡すと、その足形の中だけを組む（壁は足形の線・点の足りない棟と、もう段や傾きのある棟は触らない）
 # 3. 升の高さを面の式に置き換え、段は縦の壁、外周は地面までの壁にする。軒の出は分けない（壁は軒の先に立つ）
@@ -227,10 +229,14 @@ if "footprints" in opt:
         if b["layer"] in("buildings","buildings3d"):burn(Foot(b,trf))
     ALLF=nd.binary_dilation(np.asarray(AI),iterations=4)   # 1 m の軒の出
     nflat=sum(not f.flat for f in FEAT);FEAT=[f for f in FEAT if f.flat or 'force' in opt];NX=int(hi[0]//10)+2;c=(q[:,1]//10).astype(int)*NX+(q[:,0]//10).astype(int);IDX=np.argsort(c,kind="stable");ST=np.searchsorted(c[IDX],np.arange(NX*(int(hi[1]//10)+3)))
-    if len(FEAT)<3:R=[one(f) for f in FEAT]
+    JOBS=int(opt.get("jobs",4))
+    if len(FEAT)<3 or JOBS<2:R=[one(f) for f in FEAT]
     else:
-        with Pool(4) as po:R=po.map(one,FEAT,chunksize=4)
+        with Pool(JOBS) as po:R=po.map(one,FEAT,chunksize=4)
     done=[(f,r,s) for f,(r,s) in zip(FEAT,R) if r];out=[(np.concatenate([o[0] for o in r]),np.concatenate([o[1] for o in r])) for _,r,_ in done]
+    json.dump([[f.b["tile"],f.b["layer"],f.b["i"],str(s) if s else "点が足りない"] for f,(r,s) in zip(FEAT,R) if not r],open(OUT.replace(".glb",".skipped.json"),"w"),ensure_ascii=False)
+    if not done:
+        json.dump([],open(OUT.replace(".glb",".replaced.json"),"w"));print("buildings 0");sys.exit(0)
     from collections import Counter;print("組まなかった訳",Counter(str(s) for r,s in R if not r));st=np.array([s for *_,s in done]);print("足形",len(FEAT)+nflat,"もう形のある棟",nflat,"組めた棟",len(done),"点の足りない棟",len(FEAT)-len(done),"残差 中央値の中央値",np.median(st[:,0]).round(3),"p90 の中央値",np.median(st[:,1]).round(3))
     json.dump([[f.b["tile"],f.b["layer"],f.b["i"]] for f,*_ in done],open(OUT.replace(".glb",".replaced.json"),"w"))
 else:
