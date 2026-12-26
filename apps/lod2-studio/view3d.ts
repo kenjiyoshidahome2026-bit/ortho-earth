@@ -8,12 +8,14 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { classifyMesh, faceRegion, moveFace, moveVertex, placeMesh, refMatrix, triNormal, weldMesh } from "@ortho-earth/bldgedit";
 import type { EditMesh, GroundAt, GlbRef, Lod, TileModel } from "@ortho-earth/bldgedit";
 
-export type Tool = "select" | "face" | "vertex" | "move" | "draw";
+export type Tool = "select" | "face" | "vertex" | "move" | "draw" | "tree";
 /** 色分けの区分：LoD0〜3 と、PART＝建物に載る部品（屋上の機械室など） */
 export const PART = 4; export type Kind = Lod | typeof PART;
 export const KINDS = [0, 1, 2, 3, PART] as const, KIND_COLOR = ["#8b98ab", "#e8893b", "#dbe4e6", "#8d7fd1", "#b7a99a"] as const;
 const SELECT = 0x2f6fed, EDIT = "#5fbf8f", GHOST = "#ff5a4d";
-export const FIXED_COLOR = "#6fa8c4";
+export const FIXED_COLOR = "#6fa8c4", TREE_COLOR = ["#47764f", "#7ba35b"] as const;
+/** 描く木。mesh＝treeMesh */
+export interface ShownTree { id: string; kind: 0 | 1; mesh: EditMesh }
 export interface Shown { id: string; mesh: EditMesh; kind: Kind; edited: boolean; /** LoD3 の GLB（あれば、形の代わりにこれを見せる） */ glb?: GlbRef | null }
 export interface ViewEvents {
 	pick(id: string | null, add: boolean): void;
@@ -22,6 +24,12 @@ export interface ViewEvents {
 	/** 描いた輪（足元の海抜つき） */
 	drawn(ring: [number, number][], base: number): void;
 	drawing(points: number): void;
+	/** 木を指した。null＝何も無い所 */
+	pickTree(id: string, add: boolean): void;
+	/** 木の道具で地面を指した（東・北 m） */
+	plant(e: number, n: number): void;
+	/** 選んだ木を引いている（done＝離した） */
+	moveTrees(de: number, dn: number, done: boolean): void;
 }
 interface Batch { mesh: THREE.Mesh; ids: string[]; start: Uint32Array; slot: Map<string, number>; base: Float32Array }
 
@@ -29,7 +37,7 @@ export class View3D {
 	readonly el: HTMLElement; tool: Tool = "select";
 	private on: ViewEvents; private gl: THREE.WebGPURenderer; private scene = new THREE.Scene(); private cam = new THREE.PerspectiveCamera(45, 1, 1, 12000); private ctl: OrbitControls; private ray = new THREE.Raycaster();
 	private z0 = 0; private batches: Batch[] = []; private solo = new Map<string, THREE.Mesh>(); private shown = new Map<string, Shown>(); private hidden = new Set<Kind>(); private ground: THREE.Mesh | null = null; private border: THREE.Line | null = null;
-	private selected: string[] = []; private marks = new THREE.Group(); private cloud: THREE.Sprite | null = null; private ghost: THREE.Mesh | null = null; private fixed: THREE.Mesh | null = null; private fixedOn = true; private sketch: THREE.Vector3[] = []; private sketchLine = new THREE.Group();
+	private selected: string[] = []; private marks = new THREE.Group(); private cloud: THREE.Sprite | null = null; private ghost: THREE.Mesh | null = null; private fixed: THREE.Mesh | null = null; private fixedOn = true; private trees: { mesh: THREE.Mesh; list: ShownTree[]; start: Uint32Array }[] = []; private treesOn = true; private treeSel = new Set<string>(); private treeDrag: { at: THREE.Vector3; last: [number, number] | null } | null = null; private rowMark: THREE.Sprite | null = null; private sketch: THREE.Vector3[] = []; private sketchLine = new THREE.Group();
 	/** GLB を読む口（main.ts が渡す）・読んだ物は中身の名前で使い回す */
 	loadGlb: ((sha: string) => Promise<Uint8Array<ArrayBuffer>>) | null = null; private models = new Map<string, { sha: string; at: THREE.Group }>(); private scenes = new Map<string, Promise<THREE.Object3D>>(); private env: THREE.Texture;
 	private drag: { id: string; from: EditMesh; tri: number; vert: number; at: THREE.Vector3; last: EditMesh | null; note: string; shift: [number, number] } | null = null; private down: [number, number] | null = null; private queued = false; private groundAt: (e: number, n: number) => number = () => 0;
@@ -57,7 +65,7 @@ export class View3D {
 
 	/** タイルを丸ごと入れ替える */
 	setTile(model: TileModel, list: Shown[]): void {
-		for (const b of this.batches) this.free(b.mesh); for (const m of this.solo.values()) this.free(m); for (const m of this.models.values()) m.at.removeFromParent(); this.models.clear(); this.batches = []; this.solo.clear(); this.shown.clear(); this.selected = []; this.setCloud(null); this.setGhost(null); this.cancelSketch(); this.clearMarks();
+		for (const b of this.batches) this.free(b.mesh); for (const m of this.solo.values()) this.free(m); for (const m of this.models.values()) m.at.removeFromParent(); this.models.clear(); this.batches = []; this.solo.clear(); this.shown.clear(); this.selected = []; this.setCloud(null); this.setGhost(null); this.treeSel.clear(); this.setTrees([]); this.setRowStart(null); this.cancelSketch(); this.clearMarks();
 		const gs = model.buildings.map(b => b.mesh.ground).sort((a, b) => a - b); this.z0 = gs.length ? gs[Math.floor(gs.length * 0.02)] : 0;
 		for (const kind of KINDS) {
 			const part = list.filter(s => !s.edited && !s.glb && s.kind === kind); if (!part.length) continue;
@@ -146,6 +154,26 @@ export class View3D {
 		const pos = new Float32Array(3 * n); let at = 0; for (const m of list) { this.fill(pos, at, m.mesh); at += m.mesh.t.length; } const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); this.fixed = new THREE.Mesh(g, this.material(FIXED_COLOR)); this.fixed.frustumCulled = false; this.fixed.visible = this.fixedOn; this.scene.add(this.fixed);
 	}
 	showFixed(v: boolean): void { this.fixedOn = v; if (this.fixed) this.fixed.visible = v; this.draw(); }
+	/** 木を丸ごと描き直す（種類ごとに 1 つの形へまとめる） */
+	setTrees(list: readonly ShownTree[]): void {
+		for (const t of this.trees) this.free(t.mesh); this.trees = [];
+		for (const kind of [0, 1] as const) {
+			const part = list.filter(t => t.kind === kind); if (!part.length) continue; const start = new Uint32Array(part.length + 1); part.forEach((t, i) => { start[i + 1] = start[i] + t.mesh.t.length; });
+			const pos = new Float32Array(start[part.length] * 3); part.forEach((t, i) => this.fill(pos, start[i], t.mesh)); const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+			const mesh = new THREE.Mesh(g, this.material(TREE_COLOR[kind])); mesh.frustumCulled = false; mesh.visible = this.treesOn; this.scene.add(mesh); this.trees.push({ mesh, list: part, start });
+		}
+		this.mark(); this.draw();
+	}
+	showTrees(v: boolean): void { this.treesOn = v; for (const t of this.trees) t.mesh.visible = v; this.mark(); this.draw(); }
+	selectTrees(ids: readonly string[]): void { this.treeSel = new Set(ids); this.mark(); this.draw(); }
+	/** 並木の始点の印。null＝外す */
+	setRowStart(p: readonly [number, number] | null): void { if (this.rowMark) { this.free(this.rowMark); this.rowMark = null; } if (p) { this.rowMark = this.dots(new Float32Array([p[0], p[1], this.groundAt(p[0], p[1]) + 0.5]), 10, 0xffd166, false); this.rowMark.renderOrder = 4; this.scene.add(this.rowMark); } this.draw(); }
+	/** 指した所の地面の標高（m） */
+	heightAt(e: number, n: number): number { return this.groundAt(e, n) + this.z0; }
+	private hitTree(): { id: string; point: THREE.Vector3 } | null {
+		const h = this.ray.intersectObjects(this.trees.map(t => t.mesh).filter(m => m.visible), false)[0]; if (!h) return null; const t = this.trees.find(x => x.mesh === h.object)!, v = h.faceIndex! * 3;
+		let lo = 0, hi = t.list.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (t.start[m] <= v) lo = m; else hi = m - 1; } return { id: t.list[lo].id, point: h.point };
+	}
 	/** 比べる版の形を、赤く透かして重ねる。null＝外す */
 	setGhost(list: EditMesh[] | null): void {
 		if (this.ghost) { this.free(this.ghost); this.ghost = null; } const n = list?.reduce((s, m) => s + m.t.length, 0) ?? 0;
@@ -162,6 +190,7 @@ export class View3D {
 			const s = this.shown.get(id); if (!s) continue; const pos = new Float32Array(s.mesh.t.length * 3); this.fill(pos, 0, s.mesh); const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
 			const l = new THREE.LineSegments(new THREE.EdgesGeometry(g, 12), new THREE.LineBasicMaterial({ color: 0x8fb6ff, depthTest: this.selected.length > 1 })); l.renderOrder = 2; g.dispose(); this.marks.add(l);
 		}
+		if (this.treesOn && this.treeSel.size) for (const t of this.trees) for (const x of t.list) if (this.treeSel.has(x.id) && this.marks.children.length < 400) { const pos = new Float32Array(x.mesh.t.length * 3); this.fill(pos, 0, x.mesh); const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); const l = new THREE.LineSegments(new THREE.EdgesGeometry(g, 12), new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false })); l.renderOrder = 2; g.dispose(); this.marks.add(l); }
 		if (one && this.tool === "vertex") { const m = weldMesh(one.mesh), pos: number[] = []; for (let i = 0; i < m.p.length; i += 3) pos.push(m.p[i], m.p[i + 1], m.p[i + 2] + m.ground - this.z0); const d = this.dots(new Float32Array(pos), 9, 0xffffff, false); d.renderOrder = 3; this.marks.add(d); }
 	}
 	private markFace(m: EditMesh, tri: number): void {
@@ -183,7 +212,9 @@ export class View3D {
 	private onVertical(p: THREE.Vector3): number { const n = this.cam.getWorldDirection(new THREE.Vector3()).setZ(0).normalize(), h = this.ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, p), new THREE.Vector3()); return h ? h.z : p.z; }
 
 	private pointerDown(e: PointerEvent): void {
-		if (e.button !== 0) return; this.down = [e.clientX, e.clientY]; const s = this.selected.length === 1 ? this.shown.get(this.selected[0]) : null; if (!s || this.tool === "select" || this.tool === "draw") return;
+		if (e.button !== 0) return; this.down = [e.clientX, e.clientY];
+		if ((this.tool === "tree" || this.tool === "move") && this.treeSel.size) { this.aim(e); const t = this.hitTree(), b = this.hitBuilding(); if (t && this.treeSel.has(t.id) && !(b && b.point.distanceTo(this.cam.position) < t.point.distanceTo(this.cam.position))) { this.treeDrag = { at: t.point, last: null }; this.ctl.enabled = false; this.gl.domElement.setPointerCapture(e.pointerId); return; } }
+		if (this.tool === "tree") return; const s = this.selected.length === 1 ? this.shown.get(this.selected[0]) : null; if (!s || this.tool === "select" || this.tool === "draw") return;
 		this.aim(e); const from = weldMesh(s.mesh); let tri = -1, vert = -1, at: THREE.Vector3 | null = null;
 		if (this.tool === "vertex") { const r = this.gl.domElement.getBoundingClientRect(), v = new THREE.Vector3(); let best = 14; for (let i = 0; i < from.p.length / 3; i++) { v.set(from.p[3 * i], from.p[3 * i + 1], from.p[3 * i + 2] + from.ground - this.z0); const q = v.clone().project(this.cam), d = Math.hypot((q.x + 1) / 2 * r.width - (e.clientX - r.left), (1 - q.y) / 2 * r.height - (e.clientY - r.top)); if (d < best) { best = d; vert = i; at = v.clone(); } } }
 		else { const h = this.hitMesh(from); if (h) { tri = h.tri; at = h.point; if (this.tool === "face") { const n = triNormal(from, tri); if (Math.abs(n[2]) < 0.05 * Math.hypot(...n)) return; } } }
@@ -191,18 +222,23 @@ export class View3D {
 		this.drag = { id: s.id, from, tri, vert, at, last: null, note: "", shift: [0, 0] }; this.ctl.enabled = false; this.gl.domElement.setPointerCapture(e.pointerId); if (this.tool === "face") { this.markFace(from, tri); this.draw(); }
 	}
 	private pointerMove(e: PointerEvent): void {
+		if (this.treeDrag) { const t = this.treeDrag; if (this.down && !t.last && Math.hypot(e.clientX - this.down[0], e.clientY - this.down[1]) < 3) return; this.aim(e); const p = this.onPlane(t.at.z); if (!p || p.distanceTo(t.at) > 500) return; t.last = [p.x - t.at.x, p.y - t.at.y]; this.on.moveTrees(...t.last, false); return; }
 		const d = this.drag; if (!d || (this.down && !d.last && Math.hypot(e.clientX - this.down[0], e.clientY - this.down[1]) < 3)) return;
 		this.aim(e); const snap = (v: number): number => Math.round(v * 20) / 20;
 		if (this.tool === "face" || (this.tool === "vertex" && e.shiftKey)) { const dz = snap(this.onVertical(d.at) - d.at.z); d.last = this.tool === "face" ? moveFace(d.from, d.tri, dz) : moveVertex(d.from, d.vert, 0, 0, dz); d.note = `上下 ${dz >= 0 ? "+" : ""}${dz.toFixed(2)} m`; }
 		else { const p = this.onPlane(d.at.z); if (!p || p.distanceTo(d.at) > 500) return; const x = snap(p.x - d.at.x), y = snap(p.y - d.at.y); d.last = this.tool === "vertex" ? moveVertex(d.from, d.vert, x, y, 0) : placeMesh(d.from, x, y); if (this.tool === "move") d.shift = [x, y]; d.note = `東へ ${x.toFixed(2)} m・北へ ${y.toFixed(2)} m`; }
 		this.on.edit(d.id, d.last, false, d.note, d.shift);
 	}
-	private endDrag(ok: boolean): void { const d = this.drag; this.drag = null; this.ctl.enabled = true; if (!d) return; if (d.last) this.on.edit(d.id, ok ? d.last : d.from, true, d.note, d.shift); else this.mark(); this.draw(); }
+	private endDrag(ok: boolean): void { const t = this.treeDrag; if (t) { this.treeDrag = null; this.ctl.enabled = true; if (t.last) this.on.moveTrees(...(ok ? t.last : [0, 0] as [number, number]), true); return; } const d = this.drag; this.drag = null; this.ctl.enabled = true; if (!d) return; if (d.last) this.on.edit(d.id, ok ? d.last : d.from, true, d.note, d.shift); else this.mark(); this.draw(); }
 	private pointerUp(e: PointerEvent): void {
 		const moved = !this.down || Math.hypot(e.clientX - this.down[0], e.clientY - this.down[1]) > 4; this.down = null;
+		if (this.treeDrag) { const drew = !!this.treeDrag.last; this.endDrag(true); if (drew) return; }
 		if (this.drag) { const drew = !!this.drag.last; this.endDrag(true); if (drew) return; } if (moved || e.button !== 0) return; this.aim(e);
 		if (this.tool === "draw") { this.addSketch(); return; }
-		const h = this.hitBuilding(); if (this.tool === "select" || (h && !this.selected.includes(h.id))) this.on.pick(h?.id ?? null, e.shiftKey);
+		const h = this.hitBuilding(), t = this.hitTree(), near = t && !(h && h.point.distanceTo(this.cam.position) < t.point.distanceTo(this.cam.position)) ? t : null;
+		if (near && (this.tool === "select" || this.tool === "tree" || this.tool === "move")) { this.on.pickTree(near.id, e.shiftKey); return; }
+		if (this.tool === "tree") { const g = this.hitGround(); if (g && !(h && h.point.distanceTo(this.cam.position) < g.distanceTo(this.cam.position))) this.on.plant(g.x, g.y); return; }
+		if (this.tool === "select" || (h && !this.selected.includes(h.id))) this.on.pick(h?.id ?? null, e.shiftKey);
 	}
 
 	// ── 輪を描く ──

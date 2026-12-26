@@ -1,19 +1,19 @@
 // 手元のサーバー（server.mjs）との口
 import { decodeMLT } from "@ortho-earth/tile-formats/decode";
 import { readBuildings, emptyEdits } from "@ortho-earth/bldgedit";
-import type { TileEdits, TileModel, EditMesh, Lod3Item, CellDiff } from "@ortho-earth/bldgedit";
+import type { TileEdits, TileModel, EditMesh, Lod3Item, CellDiff, TreeDiff } from "@ortho-earth/bldgedit";
 
 export interface Source { id: string; name: string; bbox: [number, number, number, number]; attribution: string }
 export interface State { order: number; made: string; cover: number[]; edits: { npix: number; count: number; restore?: number }[]; canUpload: boolean; target: string; sources: Source[]; sourcesError: string | null; job: { id: string; kind: string } | null }
 export interface Job<T> { id: string; kind: string; state: "running" | "done" | "failed"; log: string[]; result: T | null; error: string | null }
 export interface LidarResult { built: Record<string, EditMesh>; skipped: Record<string, string>; points: string; attribution: string; count: number }
-export interface BuiltTile { npix: number; name: string; dropped: number; added: number; before: Record<string, number>; after: Record<string, number> }
+export interface BuiltTile { npix: number; name: string; dropped: number; added: number; before: Record<string, number>; after: Record<string, number>; /** 木を直した時だけ：本数の [前, 後] */ trees?: [number, number] }
 export interface BuildResult { tiles: BuiltTile[]; faces: number[]; /** 出す LoD3 の GLB の数と大きさ */ lod3: number; lod3Bytes: number; target: string; canUpload: boolean; bytes: number }
 export interface UploadResult { made: string; backup: string; /** 束は上がったが、履歴の行を足せなかった訳 */ historyError: string | null }
 /** 升の履歴の 1 行（決まりは packages/bldgedit/node/history.mjs の頭） */
-export interface Version { v: number; made: string | null; kind: "base" | "edit" | "restore" | "outside"; sha: string; bytes: number; counts: Record<string, number>; lod3: Lod3Item[]; from?: string; sources?: string[]; restored?: number; edits?: { dropped: number; added: number } }
-export interface DiffResult { diff: CellDiff; /** 建物以外（橋など） */ structures: CellDiff; /** 前の版の形（変わった棟と消えた棟） */ old: EditMesh[] }
-export interface ExportResult { name: string; bytes: number; buildings: number; structures: number; notes: string[]; file: string; url: string }
+export interface Version { v: number; made: string | null; kind: "base" | "edit" | "restore" | "outside"; sha: string; bytes: number; counts: Record<string, number>; lod3: Lod3Item[]; from?: string; sources?: string[]; restored?: number; edits?: { dropped: number; added: number; /** 木の数の [前, 後] */ trees?: [number, number] } }
+export interface DiffResult { diff: CellDiff; /** 建物以外（橋など） */ structures: CellDiff; trees: TreeDiff; /** 前の版の形（変わった棟と消えた棟） */ old: EditMesh[] }
+export interface ExportResult { name: string; bytes: number; buildings: number; structures: number; trees: number; notes: string[]; file: string; url: string }
 
 async function call(method: string, path: string, body?: unknown): Promise<Response> {
 	const raw = body instanceof Uint8Array;

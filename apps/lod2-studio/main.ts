@@ -1,11 +1,11 @@
 // LoD2 スタジオ：地図で升を選ぶ → 3D で見る → 点群か手で LoD2 にする → 保存先に戻す
-import { applyRef, boxOf, buildBox, buildRoof, centre, emptyEdits, followOwner, isNewId, itemRef, joinMesh, lod3Owner, mergeParts, minRect, moveRef, newId, outlineOf, partsOn, placeAtAnchor, placeAtPoint, placeMesh, readGlb, sameShape, setHeight, settle, simplifyMesh, tileGround, weldMesh, wrapGlb, writeGlb, zRange, DEFAULT_HEIGHT } from "@ortho-earth/bldgedit";
-import type { EditEntry, EditMesh, GlbAnchor, GlbRead, GlbRef, GroundAt, RoofKind, RoofSpec, TileBuilding } from "@ortho-earth/bldgedit";
+import { alongLine, applyRef, boxOf, buildBox, buildRoof, centre, editCount, editedTrees, emptyEdits, followOwner, isNewId, isTreeId, itemRef, joinMesh, lod3Owner, mergeParts, minRect, moveRef, nearGround, newId, outlineOf, partsOn, placeAtAnchor, placeAtPoint, placeMesh, readGlb, sameShape, setHeight, settle, simplifyMesh, tidyTree, tileGround, treeInCell, treeMesh, treeSize, weldMesh, wrapGlb, writeGlb, zRange, DEFAULT_HEIGHT } from "@ortho-earth/bldgedit";
+import type { EditEntry, EditMesh, GlbAnchor, GlbRead, GlbRef, GroundAt, RoofKind, RoofSpec, TileBuilding, TileTree, Tree } from "@ortho-earth/bldgedit";
 import * as api from "./api.ts";
 import { sharedHpxDem } from "@ortho-earth/core/hpxdem";
 import { createTileMap, cellName, DEM_URL } from "./map.ts";
 import type { TileMap } from "./map.ts";
-import { View3D, FIXED_COLOR, KINDS, KIND_COLOR, PART, kindOf } from "./view3d.ts";
+import { View3D, FIXED_COLOR, TREE_COLOR, KINDS, KIND_COLOR, PART, kindOf } from "./view3d.ts";
 import type { Kind, Shown, Tool } from "./view3d.ts";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -16,17 +16,21 @@ function h(tag: string, attrs: Attrs = {}, ...kids: (Node | string | null)[]): H
 	e.append(...kids.filter((x): x is Node | string => x !== null)); return e;
 }
 const KIND_NAME = ["LoD0　足形だけ（OSM など）", "LoD1　箱の立体", "LoD2　屋根のある立体", "LoD3　窓や庇まである立体", "建物に載る部品（屋上など）"], ROOFS: [RoofKind, string][] = [["flat", "平ら"], ["gable", "切妻"], ["hip", "寄棟"], ["shed", "片流れ"], ["pyramid", "方形"]];
-const LAYER_NAME: Record<string, string> = { bridges3d: "橋", trees: "木の組" };
-const HINT: Record<Tool, string> = { select: "建物をクリックして選びます。Shift で続けて選べます。", face: "選んだ建物の屋根の面を、上下にドラッグします。", vertex: "白い点をドラッグすると横へ、Shift を押しながらだと上下へ動きます。", move: "選んだ建物をドラッグして横へ動かします。", draw: "地面か屋根の上をクリックして輪を描き、最初の点かダブルクリックで閉じます。" };
+const LAYER_NAME: Record<string, string> = { bridges3d: "橋", };
+const HINT: Record<Tool, string> = { select: "建物をクリックして選びます。Shift で続けて選べます。", face: "選んだ建物の屋根の面を、上下にドラッグします。", vertex: "白い点をドラッグすると横へ、Shift を押しながらだと上下へ動きます。", move: "選んだ建物をドラッグして横へ動かします。", draw: "地面か屋根の上をクリックして輪を描き、最初の点かダブルクリックで閉じます。", tree: "" };
+const TREE_HINT = { one: "地面をクリックすると木を植えます。木をクリックすると選び、選んだ木はドラッグで動かせます。", row: "並木の始まりと終わりを順にクリックします。続けてクリックすると、先へ延びます。Esc で終わります。" };
 
 let state: api.State, map: TileMap, view: View3D, open: api.OpenTile | null = null;
 let base = new Map<string, TileBuilding>(), done3 = new Map<string, GlbRef>() /* 公開済みの LoD3 */, sel: string[] = [], undo: Step[] = [], redo: Step[] = [], hidden = new Set<Kind>(), job: { text: string; id: string } | null = null, cloud = false, cloudOn = true, report = "", ground: GroundAt | "wait" | null = null /* 標高の束から引いた地面（null＝読めない） */;
 let roof: RoofSpec = { kind: "gable", eave: 6, rise: 2 }, source = "", fileSrc = { files: "", epsg: "", attribution: "" }, joinTo = true;
 let hist: api.Version[] | "wait" | string = "wait" /* 文字＝読めなかった訳 */, cmp: { v: number; r: api.DiffResult } | null = null, out = "", busyCell = "" /* 比べる・書き出すの進み */, level = "2", fixedOn = true;
-interface Change { id: string; before: EditEntry | undefined; after: EditEntry | undefined }
+let treeSel: string[] = [], treesOn = true, plan: { kind: 0 | 1; h: number; d: number; step: number; row: boolean } = { kind: 1, h: 8, d: 4, step: 8, row: false }, rowFrom: [number, number] | null = null, near: (t: Pick<Tree, "e" | "n">) => number = () => 0;
+/** 建物（EditEntry）か木（Tree・null＝消す）の、1 つ分の変化。undefined＝元のまま */
+type Edit = EditEntry | Tree | null | undefined;
+interface Change { id: string; before: Edit; after: Edit }
 type Step = Change[];
 
-const entry = (id: string): EditEntry | undefined => open!.edits.items[id];
+const entry = (id: string): EditEntry | undefined => open!.edits.items[id], now = (id: string): Edit => isTreeId(id) ? open!.edits.trees?.[id] : entry(id);
 const meshOf = (id: string): EditMesh | null => { const e = entry(id); return e ? e.mesh : base.get(id)?.mesh ?? null; };
 /** 点群から組んだ棟は、平らな屋根でも LoD2 とみなす（形だけでは箱と見分けられない） */
 const glbOf = (id: string): GlbRef | null => { const e = entry(id); return e ? e.glb ?? null : done3.get(id) ?? null; };
@@ -38,13 +42,19 @@ const allIds = (): string[] => [...base.keys(), ...Object.keys(open!.edits.items
 let saveTimer = 0, saving: Promise<void> = Promise.resolve();
 const say = (s: string): void => { $("saved").textContent = s; };
 function save(): void { clearTimeout(saveTimer); say("保存しています…"); saveTimer = window.setTimeout(flush, 500); }
-function flush(): Promise<void> { clearTimeout(saveTimer); saveTimer = 0; const e = open?.edits; if (!e) return saving; const body = structuredClone(e); return saving = saving.then(async () => { await api.saveEdits(body); say(body.restore ? `版 ${body.restore.v} に戻す用意と、${Object.keys(body.items).length} 棟の編集を手元に保存しました` : `${Object.keys(body.items).length} 棟の編集を手元に保存しました`); const rest = state.edits.filter(x => x.npix !== body.npix), n = Object.keys(body.items).length; state.edits = n || body.restore ? [...rest, { npix: body.npix, count: n, ...(body.restore ? { restore: body.restore.v } : {}) }] : rest; $<HTMLButtonElement>("publish").disabled = !state.edits.length; }).catch((x: Error) => say(`保存できませんでした：${x.message}`)); }
-function put(id: string, e: EditEntry | undefined): void { if (cmp) { cmp = null; view.setGhost(null); } if (e && !(isNewId(id) && !e.mesh)) open!.edits.items[id] = e; else delete open!.edits.items[id]; view.update(id, isNewId(id) && !entry(id) ? null : shownOf(id)); }
-function apply(changes: { id: string; after: EditEntry | undefined; before?: EditEntry }[]): void {
-	const step = changes.map(c => ({ id: c.id, before: "before" in c ? c.before : entry(c.id), after: c.after })); for (const c of step) put(c.id, c.after);
-	undo.push(step); if (undo.length > 200) undo.shift(); redo = []; sel = sel.filter(id => meshOf(id)); view.select(sel); save(); panel();
+function flush(): Promise<void> { clearTimeout(saveTimer); saveTimer = 0; const e = open?.edits; if (!e) return saving; const body = structuredClone(e); return saving = saving.then(async () => { await api.saveEdits(body); say(body.restore ? `版 ${body.restore.v} に戻す用意と、${editCount(body)} 件の編集を手元に保存しました` : `${editCount(body)} 件の編集を手元に保存しました`); const rest = state.edits.filter(x => x.npix !== body.npix), n = editCount(body); state.edits = n || body.restore ? [...rest, { npix: body.npix, count: n, ...(body.restore ? { restore: body.restore.v } : {}) }] : rest; $<HTMLButtonElement>("publish").disabled = !state.edits.length; }).catch((x: Error) => say(`保存できませんでした：${x.message}`)); }
+function put(id: string, x: Edit): void {
+	if (cmp) { cmp = null; view.setGhost(null); }
+	if (isTreeId(id)) { const t = open!.edits.trees ??= {}; if (x === undefined || (x === null && id.startsWith("newtree|"))) delete t[id]; else t[id] = x as Tree | null; if (!Object.keys(t).length) delete open!.edits.trees; return; }
+	const e = x as EditEntry | undefined; if (e && !(isNewId(id) && !e.mesh)) open!.edits.items[id] = e; else delete open!.edits.items[id]; view.update(id, isNewId(id) && !entry(id) ? null : shownOf(id));
 }
-function travel(from: Step[], to: Step[], key: "before" | "after"): void { if (key === "before" && view.undoSketch()) return; const s = from.pop(); if (!s) return; for (const c of s) put(c.id, c[key]); to.push(s); sel = sel.filter(id => meshOf(id)); view.select(sel); save(); panel(); }
+/** 変えた後の片付け：木を描き直し、消えた物を選択から外す */
+function settled(step: Step): void { if (step.some(c => isTreeId(c.id))) drawTrees(); sel = sel.filter(id => meshOf(id)); view.select(sel); save(); panel(); }
+function apply(changes: { id: string; after: Edit; before?: Edit }[]): void {
+	const step = changes.map(c => ({ id: c.id, before: "before" in c ? c.before : now(c.id), after: c.after })); for (const c of step) put(c.id, c.after);
+	undo.push(step); if (undo.length > 200) undo.shift(); redo = []; settled(step);
+}
+function travel(from: Step[], to: Step[], key: "before" | "after"): void { if (key === "before" && view.undoSketch()) return; const s = from.pop(); if (!s) return; for (const c of s) put(c.id, c[key]); to.push(s); settled(s); }
 const setMesh = (id: string, mesh: EditMesh | null, how: EditEntry["how"] = "manual", src?: string): void => apply([{ id, after: { mesh, how, ...(src ? { source: src } : {}) } }]);
 /** いま載っている部品（浮いている棟のうち、足形の上にある物） */
 const raised = (): { id: string; mesh: EditMesh }[] => allIds().map(id => ({ id, mesh: meshOf(id)! })).filter(x => x.mesh && kindNow(x.id) === PART);
@@ -60,10 +70,10 @@ async function openCell(n: number): Promise<void> {
 	if (job || busyCell) { $("map-note").textContent = "処理が終わるまで、ほかのタイルは開けません。"; return; }
 	await flush(); $("map-note").textContent = `タイル ${cellName(state.order, n)} を読んでいます…`;
 	try {
-		const t = await api.openTile(state.order, n); open = t; base = new Map(t.model.buildings.map(b => [b.id, b])); done3 = new Map(); for (const it of t.lod3) { const o = lod3Owner(it, t.model.frame, t.model.buildings); if (o) done3.set(o.id, itemRef(it, t.model.frame)); } sel = []; undo = []; redo = []; cloud = false; report = ""; ground = "wait"; hist = "wait"; cmp = null; out = "";
+		const t = await api.openTile(state.order, n); open = t; base = new Map(t.model.buildings.map(b => [b.id, b])); done3 = new Map(); for (const it of t.lod3) { const o = lod3Owner(it, t.model.frame, t.model.buildings); if (o) done3.set(o.id, itemRef(it, t.model.frame)); } sel = []; treeSel = []; rowFrom = null; near = nearGround(t.model.buildings); undo = []; redo = []; cloud = false; report = ""; ground = "wait"; hist = "wait"; cmp = null; out = "";
 		$("where").textContent = `タイル ${cellName(state.order, n)}（Norder ${state.order}・${t.model.frame.lat.toFixed(4)}, ${t.model.frame.lon.toFixed(4)}）`; $<HTMLButtonElement>("tab-3d").disabled = false;
 		const s = state.sources.find(s => inBox(s, t.model.frame.lon, t.model.frame.lat)); source = s?.id ?? "file";
-		show("3d"); view.setTile(t.model, allIds().map(shownOf).filter((x): x is Shown => !!x)); say(t.edits.restore ? `版 ${t.edits.restore.v} に戻す用意ができています` : Object.keys(t.edits.items).length ? `${Object.keys(t.edits.items).length} 棟の編集が残っています` : ""); tool("select"); panel(); void loadGround(t); void loadHistory(t);
+		show("3d"); view.setTile(t.model, allIds().map(shownOf).filter((x): x is Shown => !!x)); drawTrees(); say(t.edits.restore ? `版 ${t.edits.restore.v} に戻す用意ができています` : editCount(t.edits) ? `${editCount(t.edits)} 件の編集が残っています` : ""); tool("select"); panel(); void loadGround(t); void loadHistory(t);
 	} catch (e) { $("map-note").textContent = `開けませんでした：${(e as Error).message}`; return; }
 	gridNote();
 }
@@ -76,8 +86,33 @@ async function loadGround(t: api.OpenTile): Promise<void> {
 const onGround = (m: EditMesh): { mesh: EditMesh; shift: number } | null => typeof ground === "function" ? settle(m, ground) : null;
 const inBox = (s: api.Source, lon: number, lat: number): boolean => lon >= s.bbox[0] && lat >= s.bbox[1] && lon <= s.bbox[2] && lat <= s.bbox[3];
 let gridShown = true; const gridNote = (): void => { $("map-note").textContent = gridShown ? "" : "拡大すると、Norder 12 の升が出ます。"; };
-function tool(t: Tool): void { view.setTool(t); for (const b of document.querySelectorAll<HTMLElement>("[data-tool]")) b.setAttribute("aria-pressed", String(b.dataset.tool === t)); hint(); }
-function hint(s?: string): void { $("tool-hint").textContent = s ?? ((view.tool === "face" || view.tool === "vertex" || view.tool === "move") && sel.length !== 1 ? "先に建物を 1 棟クリックして選びます。" : HINT[view.tool]); }
+function tool(t: Tool): void { rowFrom = null; rowRun = false; view.setRowStart(null); view.setTool(t); for (const b of document.querySelectorAll<HTMLElement>("[data-tool]")) b.setAttribute("aria-pressed", String(b.dataset.tool === t)); hint(); if (open) panel(); }
+function hint(s?: string): void { $("tool-hint").textContent = s ?? (view.tool === "tree" ? TREE_HINT[plan.row ? "row" : "one"] : view.tool === "move" && treeSel.length ? "選んだ木をドラッグして動かします。" : (view.tool === "face" || view.tool === "vertex" || view.tool === "move") && sel.length !== 1 ? "先に建物を 1 棟クリックして選びます。" : HINT[view.tool]); }
+
+// ── 木 ──
+const trees = (): TileTree[] => editedTrees(open!.model, open!.edits), groundOf = (t: Tree): number => t.ground ?? near(t);
+function drawTrees(): void { const l = trees(), live = new Set(l.map(t => t.id)); treeSel = treeSel.filter(id => live.has(id)); view.setTrees(l.map(t => ({ id: t.id, kind: t.kind, mesh: treeMesh(t, groundOf(t)) }))); view.selectTrees(treeSel); }
+const asTree = ({ id: _, ...t }: TileTree): Tree => t;
+/** 場所を変えた木の足元は、その場所の地面に置き直す */
+const placed = (t: Tree, e: number, n: number): Tree => tidyTree({ ...t, e, n, ground: view.heightAt(e, n) });
+function plant(at: [number, number][]): void {
+	const f = open!.model.frame, ok = at.filter(([e, n]) => treeInCell({ e, n }, f)); let k = 1; const used = open!.edits.trees ?? {}, add = ok.map(([e, n]) => { while (used[`newtree|${k}`]) k++; return { id: `newtree|${k++}`, after: placed({ e, n, ground: null, kind: plan.kind, h: plan.h, d: plan.d }, e, n) }; });
+	if (add.length) { apply(add); if (!plan.row) { treeSel = [add[0].id]; view.selectTrees(treeSel); panel(); } } hint(ok.length < at.length ? `升の外にかかる ${at.length - ok.length} 本は植えていません。隣の升を開いて植えてください。` : plan.row ? `${add.length} 本植えました。続けてクリックすると先へ延びます。Esc で終わります。` : undefined);
+}
+function clickGround(e: number, n: number): void { if (!plan.row) { if (treeSel.length) { treeSel = []; view.selectTrees([]); } return plant([[e, n]]); } const from = rowFrom; rowFrom = [e, n]; view.setRowStart(rowFrom); if (!from) return hint("並木の終わりをクリックします。"); const p = alongLine(from, [e, n], plan.step, !!rowRun); rowRun = true; plant(p); const last = p.at(-1); if (last) { rowFrom = last; view.setRowStart(last); } }
+let rowRun = false;   // 並木を続けて延ばしている
+function moveTrees(de: number, dn: number, done: boolean): void {
+	const l = trees(), set = new Set(treeSel), to = l.map(t => set.has(t.id) ? { ...t, ...placed(t, t.e + de, t.n + dn) } : t); if (!done) { view.setTrees(to.map(t => ({ id: t.id, kind: t.kind, mesh: treeMesh(t, groundOf(t)) }))); return hint(`東へ ${de.toFixed(1)} m・北へ ${dn.toFixed(1)} m`); }
+	const moved = to.filter(t => set.has(t.id)); if (moved.some(t => !treeInCell(t, open!.model.frame))) { drawTrees(); return hint("升の外へは動かせません。隣の升を開いて植えてください。"); } if (de || dn) apply(moved.map(t => ({ id: t.id, after: asTree(t) }))); else drawTrees(); hint();
+}
+function treeBox(): HTMLElement | null {
+	const l = trees().filter(t => treeSel.includes(t.id)); if (!l.length && view.tool !== "tree") return null; const t = l[0] ?? null, set = (p: Partial<Pick<Tree, "kind" | "h" | "d">>): void => { if (l.length) apply(l.map(x => ({ id: x.id, after: tidyTree({ ...asTree(x), ...p }) }))); plan = { ...plan, ...p }; if (!l.length) panel(); }, v = t ?? plan, s = treeSize(v), mix = (k: "kind" | "h" | "d"): boolean => l.some(x => x[k] !== v[k]);
+	return h("section", { id: "tree-box" }, h("h2", {}, l.length > 1 ? `${l.length.toLocaleString()} 本の木を選んでいます` : l.length ? "選んだ木" : "これから植える木"),
+		h("div", { class: "row" }, ...field("t-kind", "種類", h("select", { change: ev => set({ kind: +(ev.target as HTMLSelectElement).value as 0 | 1 }) }, h("option", { value: 1, selected: v.kind === 1 }, "広葉樹"), h("option", { value: 0, selected: v.kind === 0 }, "針葉樹"))), ...field("t-h", "高さ（m）", number(v.h || s.h, x => { if (x > 1) set({ h: x }); }, 0.25)), ...field("t-d", "樹冠の幅（m）", number(v.d || s.r * 2, x => { if (x > 0.5) set({ d: x }); }, 0.5))),
+		mix("kind") || mix("h") || mix("d") ? h("p", { class: "sub" }, "選んだ木は、種類か大きさがそろっていません。値を変えると、全部がその値になります。") : null,
+		l.length ? h("div", { class: "btns" }, h("button", { type: "button", id: "t-off", click: () => { treeSel = []; view.selectTrees([]); hint(); panel(); } }, "選択を外す"), h("button", { type: "button", id: "t-del", class: "danger", click: removeTrees }, "消す")) : h("div", { class: "row" }, ...field("t-row", "植え方", h("select", { change: ev => { plan.row = (ev.target as HTMLSelectElement).value === "1"; rowFrom = null; rowRun = false; view.setRowStart(null); hint(); panel(); } }, h("option", { value: 0, selected: !plan.row }, "1 本ずつ"), h("option", { value: 1, selected: plan.row }, "並木（線に沿って）"))), ...(plan.row ? field("t-step", "間隔（m）", number(plan.step, x => { plan.step = Math.max(2, x); }, 0.5)) : [])));
+}
+const removeTrees = (): void => apply(treeSel.map(id => ({ id, after: null })));
 
 // ── 升の履歴と書き出し ──
 async function loadHistory(t: api.OpenTile): Promise<void> { let r: typeof hist; try { r = await api.getHistory(t.npix); } catch (e) { r = (e as Error).message; } if (open === t) { hist = r; panel(); } }
@@ -91,15 +126,15 @@ async function compare(v: number): Promise<void> { const r = await cellJob<api.D
 async function exportCell(format: "mlt" | "3dtiles"): Promise<void> {
 	const r = await cellJob<api.ExportResult>("書き出しています", () => api.startExport(open!.npix, format, format === "mlt" ? [level === "1" ? 1 : 2] : level.split("").map(Number))); if (!r) return;
 	try { saveBlob(await api.getFile(r.url), r.name); } catch (e) { out = (e as Error).message; return panel(); }
-	out = `${r.name}（${(r.bytes / 1e6).toFixed(1)} MB・建物 ${r.buildings.toLocaleString()} 棟${r.structures ? `・橋など ${r.structures.toLocaleString()} 個` : ""}）を書き出しました。${r.notes.length ? `${r.notes.join("。")}。` : ""}`; panel();
+	out = `${r.name}（${(r.bytes / 1e6).toFixed(1)} MB・建物 ${r.buildings.toLocaleString()} 棟${r.structures ? `・橋など ${r.structures.toLocaleString()} 個` : ""}${r.trees ? `・木 ${r.trees.toLocaleString()} 本` : ""}）を書き出しました。${r.notes.length ? `${r.notes.join("。")}。` : ""}`; panel();
 }
 /** 前の版に戻す用意（v＝null は取りやめ）。公開するまで保存先は変わらない */
 async function goBack(row: api.Version | null): Promise<void> {
 	const t = open!; await flush(); await api.saveEdits({ ...emptyEdits(t.model.frame.order, t.npix, t.sha), ...(row ? { restore: { v: row.v, sha: row.sha } } : {}) }); state = await api.getState(); $<HTMLButtonElement>("publish").disabled = !state.edits.length; open = null; await openCell(t.npix);
 }
 function askBack(row: api.Version | null): void {
-	const n = Object.keys(open!.edits.items).length; if (!n) return void goBack(row).catch(e => { out = (e as Error).message; panel(); }); const d = $<HTMLDialogElement>("dlg"); d.oncancel = null;
-	d.replaceChildren(h("h2", {}, row ? `版 ${row.v} に戻す` : "戻すのをやめる"), h("p", {}, `まだ公開していない ${n} 棟の編集は消えます。`), h("div", { class: "btns" }, h("button", { type: "button", click: () => d.close() }, "やめる"), h("button", { type: "button", id: "back-go", class: "primary", click: () => { d.close(); void goBack(row).catch(e => { out = (e as Error).message; panel(); }); } }, "編集を消して進む"))); d.showModal();
+	const n = editCount(open!.edits); if (!n) return void goBack(row).catch(e => { out = (e as Error).message; panel(); }); const d = $<HTMLDialogElement>("dlg"); d.oncancel = null;
+	d.replaceChildren(h("h2", {}, row ? `版 ${row.v} に戻す` : "戻すのをやめる"), h("p", {}, `まだ公開していない ${n} 件の編集は消えます。`), h("div", { class: "btns" }, h("button", { type: "button", click: () => d.close() }, "やめる"), h("button", { type: "button", id: "back-go", class: "primary", click: () => { d.close(); void goBack(row).catch(e => { out = (e as Error).message; panel(); }); } }, "編集を消して進む"))); d.showModal();
 }
 const VERSION_KIND: Record<api.Version["kind"], string> = { base: "初めて直す前", edit: "公開", restore: "前の版に戻した", outside: "ほかの道具で更新" };
 function historyBox(): HTMLElement {
@@ -110,12 +145,12 @@ function historyBox(): HTMLElement {
 	const last = hist[hist.length - 1]; if (last.sha !== t.sha) box.append(h("p", { class: "sub" }, "いまのタイルは、最後の版の後にほかの道具で更新されています。次に公開する時に、版として残します。"));
 	box.append(h("ol", { class: "versions" }, ...[...hist].reverse().map(r => {
 		const now = r === last && r.sha === t.sha, n = (r.counts.buildings ?? 0) + (r.counts.buildings3d ?? 0), when = r.made ? new Date(r.made).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "日時不明";
-		return h("li", { "data-v": r.v }, h("div", {}, h("b", {}, `版 ${r.v}`), ` ${VERSION_KIND[r.kind]}${r.restored !== undefined ? `（版 ${r.restored}）` : ""}${now ? "・いまの形" : ""}`, h("p", { class: "sub" }, `${when}・立体と足形 ${n.toLocaleString()}${r.edits && r.edits.added + r.edits.dropped ? `・外した ${r.edits.dropped}・足した ${r.edits.added}` : ""}`)),
+		return h("li", { "data-v": r.v }, h("div", {}, h("b", {}, `版 ${r.v}`), ` ${VERSION_KIND[r.kind]}${r.restored !== undefined ? `（版 ${r.restored}）` : ""}${now ? "・いまの形" : ""}`, h("p", { class: "sub" }, `${when}・立体と足形 ${n.toLocaleString()}${r.edits && r.edits.added + r.edits.dropped ? `・外した ${r.edits.dropped}・足した ${r.edits.added}` : ""}${r.edits?.trees ? `・木 ${r.edits.trees[0].toLocaleString()} → ${r.edits.trees[1].toLocaleString()} 本` : ""}`)),
 			h("div", { class: "btns" }, h("button", { type: "button", "data-cmp": r.v, disabled: stop, "aria-pressed": String(cmp?.v === r.v), click: () => { if (cmp?.v === r.v) { cmp = null; view.setGhost(null); panel(); } else void compare(r.v); } }, "比べる"), now || t.edits.restore?.v === r.v ? null : h("button", { type: "button", "data-back": r.v, disabled: stop, click: () => askBack(r) }, "この版に戻す")));
 	})));
 	if (cmp) {
-		const d = cmp.r.diff, s = cmp.r.structures, pick = (name: string, n: number, ids: string[]): HTMLElement | null => n ? h("li", {}, `${name} ${n.toLocaleString()}`, ids.length ? h("button", { type: "button", click: () => { sel = ids.filter(id => meshOf(id)); view.select(sel); if (sel.length === 1) view.focus(sel[0]); hint(); panel(); } }, "選ぶ") : null) : null, after = (l: { after: string[] }[]): string[] => l.flatMap(g => g.after);
-		const rows = [pick("変わった棟", d.changed.length, after(d.changed)), pick("分かれた棟", d.split.length, after(d.split)), pick("まとまった棟", d.merged.length, after(d.merged)), pick("組み替わった所", d.regrouped.length, after(d.regrouped)), pick("増えた棟", d.added.length, d.added), pick("無くなった棟", d.removed.length, []), pick("増えた部品", d.parts.added, []), pick("無くなった部品", d.parts.removed, []), pick("変わった橋など", s.changed.length + s.split.length + s.merged.length + s.regrouped.length, []), pick("増えた橋など", s.added.length, []), pick("無くなった橋など", s.removed.length, [])].filter((x): x is HTMLElement => !!x);
+		const d = cmp.r.diff, s = cmp.r.structures, w = cmp.r.trees, pickTrees = (name: string, ids: string[]): HTMLElement | null => ids.length ? h("li", {}, `${name} ${ids.length.toLocaleString()}`, h("button", { type: "button", click: () => { const live = new Set(trees().map(t => t.id)); sel = []; view.select(sel); treeSel = ids.filter(id => live.has(id)); view.selectTrees(treeSel); hint(); panel(); } }, "選ぶ")) : null, pick = (name: string, n: number, ids: string[]): HTMLElement | null => n ? h("li", {}, `${name} ${n.toLocaleString()}`, ids.length ? h("button", { type: "button", click: () => { sel = ids.filter(id => meshOf(id)); view.select(sel); if (sel.length === 1) view.focus(sel[0]); hint(); panel(); } }, "選ぶ") : null) : null, after = (l: { after: string[] }[]): string[] => l.flatMap(g => g.after);
+		const rows = [pick("変わった棟", d.changed.length, after(d.changed)), pick("分かれた棟", d.split.length, after(d.split)), pick("まとまった棟", d.merged.length, after(d.merged)), pick("組み替わった所", d.regrouped.length, after(d.regrouped)), pick("増えた棟", d.added.length, d.added), pick("無くなった棟", d.removed.length, []), pick("増えた部品", d.parts.added, []), pick("無くなった部品", d.parts.removed, []), pick("変わった橋など", s.changed.length + s.split.length + s.merged.length + s.regrouped.length, []), pick("増えた橋など", s.added.length, []), pick("無くなった橋など", s.removed.length, []), pickTrees("変わった木", w.changed.map(c => c.after)), pickTrees("増えた木", w.added), pick("無くなった木", w.removed.length, [])].filter((x): x is HTMLElement => !!x);
 		box.append(h("div", { id: "diff", class: "job" }, h("p", {}, `版 ${cmp.v} から、いまの画面まで${rows.length ? "" : "、変わった棟はありません"}`), rows.length ? h("ul", {}, ...rows) : null, rows.length ? h("p", { class: "sub" }, "赤く透けた形が、前の版です。") : null));
 	}
 	return box;
@@ -221,16 +256,18 @@ function panel(): void {
 	const count = [0, 0, 0, 0, 0]; for (const id of allIds()) if (meshOf(id)) count[kindNow(id)]++;
 	const fixed = new Set(open.model.structures.map(s => s.layer));
 	const other = Object.entries(open.model.other).map(([k, n]) => `${LAYER_NAME[k] ?? k} ${n.toLocaleString()}`).join("、");
-	kids.push(h("section", {}, h("h2", {}, "このタイルの建物"), ...KINDS.map(l => h("label", { class: "lod" }, h("input", { type: "checkbox", id: `lod-${l}`, checked: !hidden.has(l), change: ev => { if ((ev.target as HTMLInputElement).checked) hidden.delete(l); else hidden.add(l); view.setHidden(hidden); } }), h("i", { style: `background:${KIND_COLOR[l]}` }), h("span", {}, KIND_NAME[l]), h("b", {}, count[l].toLocaleString()))),
+	kids.push(h("section", {}, h("h2", {}, "このタイルにある物"), ...KINDS.map(l => h("label", { class: "lod" }, h("input", { type: "checkbox", id: `lod-${l}`, checked: !hidden.has(l), change: ev => { if ((ev.target as HTMLInputElement).checked) hidden.delete(l); else hidden.add(l); view.setHidden(hidden); } }), h("i", { style: `background:${KIND_COLOR[l]}` }), h("span", {}, KIND_NAME[l]), h("b", {}, count[l].toLocaleString()))),
 		fixed.size ? h("label", { class: "lod" }, h("input", { type: "checkbox", id: "lod-fixed", checked: fixedOn, change: ev => { fixedOn = (ev.target as HTMLInputElement).checked; view.showFixed(fixedOn); } }), h("i", { style: `background:${FIXED_COLOR}` }), h("span", {}, `${[...fixed.keys()].map(k => LAYER_NAME[k] ?? k).join("・")}（見るだけ）`), h("b", {}, open.model.structures.length.toLocaleString())) : null,
+		h("label", { class: "lod" }, h("input", { type: "checkbox", id: "lod-trees", checked: treesOn, change: ev => { treesOn = (ev.target as HTMLInputElement).checked; view.showTrees(treesOn); } }), h("i", { style: `background:${TREE_COLOR[1]}` }), h("span", {}, "木（街路樹など）"), h("b", {}, trees().length.toLocaleString())),
 		h("p", { class: "sub" }, `編集した建物は緑で表示します。${other ? `${other}は、そのまま残します。` : ""}`),
 		h("p", { class: "sub", id: "ground-note" }, ground === "wait" ? "地面：EqualTiles の標高を読んでいます…" : ground ? "地面：EqualTiles の標高" : "地面：標高を読めなかったので、建物の足元からの目安です。"),
 		h("div", { class: "btns" }, h("button", { type: "button", id: "pick-low", click: () => { sel = view.inView().filter(id => kindNow(id) < 2 && base.has(id)); view.select(sel); hint(); panel(); } }, "画面内の LoD0・1 を選ぶ"))));
-	if (open.stale) kids.push(h("section", {}, h("p", { class: "warn" }, `このタイルは保存先で新しくなりました。前の版に付けた ${Object.keys(open.stale.items).length} 棟の編集は当てられません。編集を始めると前の記録は上書きされます。`)));
-	if (sel.length === 1) kids.push(one(sel[0]));
+	if (open.stale) kids.push(h("section", {}, h("p", { class: "warn" }, `このタイルは保存先で新しくなりました。前の版に付けた ${editCount(open.stale)} 件の編集は当てられません。編集を始めると前の記録は上書きされます。`)));
+	const tb = treeBox(); if (tb) kids.push(tb);
+	else if (sel.length === 1) kids.push(one(sel[0]));
 	else if (sel.length > 1) kids.push(h("section", {}, h("h2", {}, `${sel.length.toLocaleString()} 棟を選んでいます`), h("div", { class: "btns" }, h("button", { type: "button", click: () => { sel = []; view.select(sel); hint(); panel(); } }, "選択を外す"), h("button", { type: "button", click: () => { void exportGlb(sel); } }, "GLB で書き出す"), h("button", { type: "button", class: "danger", click: remove }, "すべて消す"))));
-	else kids.push(h("section", {}, h("p", { class: "sub" }, "建物を選ぶと、ここで形を直せます。"), h("div", { class: "btns" }, h("button", { type: "button", id: "glb-add", click: chooseGlb }, "GLB から建物を足す"))));
-	kids.push(lidarBox()); if (!sel.length || cmp) kids.push(historyBox()); if (!sel.length) kids.push(exportBox());
+	else kids.push(h("section", {}, h("p", { class: "sub" }, "建物か木を選ぶと、ここで直せます。"), h("div", { class: "btns" }, h("button", { type: "button", id: "glb-add", click: chooseGlb }, "GLB から建物を足す"))));
+	if (!tb) kids.push(lidarBox()); if (!sel.length || cmp) kids.push(historyBox()); if (!sel.length) kids.push(exportBox());
 	p.replaceChildren(...kids.filter((x): x is HTMLElement => !!x)); if (focus) document.getElementById(focus)?.focus();
 	$<HTMLButtonElement>("undo").disabled = !undo.length; $<HTMLButtonElement>("redo").disabled = !redo.length;
 }
@@ -273,7 +310,7 @@ async function publish(): Promise<void> {
 	try {
 		await flush(); const r = await api.waitJob<api.BuildResult>((await api.startBuild()).id, s => { line.textContent = s; }); busy = false;
 		view_(h("p", {}, `${r.tiles.length} タイルを組み直し、建物の数を突き合わせました。${r.lod3 ? `LoD3 の GLB は ${r.lod3} 棟（${(r.lod3Bytes / 1e6).toFixed(1)} MB）です。` : ""}まだ保存先は変えていません。`),
-			h("table", {}, h("tr", {}, h("th", {}, "タイル"), h("th", {}, "層"), h("th", {}, "前"), h("th", {}, "後")), ...r.tiles.flatMap(t => ["buildings", "buildings3d"].map(k => h("tr", {}, h("td", {}, t.name), h("td", {}, NAMES[k]), h("td", {}, (t.before[k] ?? 0).toLocaleString()), h("td", {}, (t.after[k] ?? 0).toLocaleString()))))),
+			h("table", {}, h("tr", {}, h("th", {}, "タイル"), h("th", {}, "層"), h("th", {}, "前"), h("th", {}, "後")), ...r.tiles.flatMap(t => [...["buildings", "buildings3d"].map(k => [NAMES[k], t.before[k] ?? 0, t.after[k] ?? 0] as const), ...(t.trees ? [["木（本）", ...t.trees] as const] : [])].map(([name, a, b]) => h("tr", {}, h("td", {}, t.name), h("td", {}, name), h("td", {}, a.toLocaleString()), h("td", {}, b.toLocaleString()))))),
 			h("p", { class: "sub" }, `保存先：${r.target}（${(r.bytes / 1e6).toFixed(1)} MB を上げます）。今の束の控えを手元に取ってから上書きします。`),
 			r.canUpload ? null : h("p", { class: "warn" }, "書き込みの鍵が無いので上げられません。README の「鍵」を見てください。組み立てた束は手元にあります。"),
 			h("div", { class: "btns" }, h("button", { type: "button", click: close }, "やめる"), h("button", { type: "button", id: "upload", class: "primary", disabled: !r.canUpload, click: () => { void upload(); } }, "上書きして公開する")));
@@ -292,7 +329,8 @@ async function publish(): Promise<void> {
 async function main(): Promise<void> {
 	try { state = await api.getState(); } catch (e) { $("map-note").textContent = `始められませんでした：${(e as Error).message}`; return; }
 	try { view = await View3D.create($("gl"), {
-		pick(id, add) { sel = !id ? (add ? sel : []) : add ? (sel.includes(id) ? sel.filter(x => x !== id) : [...sel, id]) : [id]; if (sel.length === 1) { const m = meshOf(sel[0])!, b = base.get(sel[0]), o = b?.rings ?? outlineOf(m); roof = { ...roof, eave: Math.max(0.5, Math.round((zRange(m)[1] || DEFAULT_HEIGHT) * 10) / 10), angle: o.length ? Math.round(minRect(o[0][0]).angle) : 0 }; } view.select(sel); hint(); panel(); },
+		pickTree(id, add) { sel = []; view.select(sel); treeSel = add ? treeSel.includes(id) ? treeSel.filter(x => x !== id) : [...treeSel, id] : [id]; view.selectTrees(treeSel); hint(); panel(); }, plant: clickGround, moveTrees,
+		pick(id, add) { if (treeSel.length) { treeSel = []; view.selectTrees([]); } sel = !id ? (add ? sel : []) : add ? (sel.includes(id) ? sel.filter(x => x !== id) : [...sel, id]) : [id]; if (sel.length === 1) { const m = meshOf(sel[0])!, b = base.get(sel[0]), o = b?.rings ?? outlineOf(m); roof = { ...roof, eave: Math.max(0.5, Math.round((zRange(m)[1] || DEFAULT_HEIGHT) * 10) / 10), angle: o.length ? Math.round(minRect(o[0][0]).angle) : 0 }; } view.select(sel); hint(); panel(); },
 		edit(id, mesh, done, note, shift) { if (!done) { view.update(id, { id, mesh, kind: kindOf(mesh), edited: true }); hint(note); return; } reshape(id, mesh, ...shift, 0, view.tool === "move" ? "rigid" : "shape"); hint(); },
 		drawing(n) { if (n) hint(n < 3 ? `${n} 点。あと ${3 - n} 点以上` : `${n} 点。最初の点かダブルクリックで閉じます`); else if (open) hint(); },
 		drawn(ring, baseZ) { ask(ring, baseZ); },
@@ -308,7 +346,7 @@ async function main(): Promise<void> {
 	addEventListener("keydown", e => {
 		if (document.body.dataset.view !== "3d" || $<HTMLDialogElement>("dlg").open || /^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement).tagName)) return;
 		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) travel(redo, undo, "after"); else travel(undo, redo, "before"); return; } if (e.metaKey || e.ctrlKey || e.altKey) return;
-		const t = (["select", "face", "vertex", "move", "draw"] as Tool[])[+e.key - 1]; if (t) tool(t); else if (e.key === "Delete" || e.key === "Backspace") remove(); else if (e.key === "Enter" && view.tool === "draw") { e.preventDefault(); view.finishSketch(); } else if (e.key === "Escape") { view.cancelSketch(); tool("select"); }
+		const t = (["select", "face", "vertex", "move", "draw", "tree"] as Tool[])[+e.key - 1]; if (t) tool(t); else if (e.key === "Delete" || e.key === "Backspace") { if (treeSel.length) removeTrees(); else remove(); } else if (e.key === "Enter" && view.tool === "draw") { e.preventDefault(); view.finishSketch(); } else if (e.key === "Escape") { view.cancelSketch(); if (rowFrom) { rowFrom = null; rowRun = false; view.setRowStart(null); hint(); } else tool("select"); }
 	});
 	addEventListener("beforeunload", e => { if (saveTimer) e.preventDefault(); });
 	window.__studio = { view, map, openCell, get open() { return open; }, get sel() { return sel; } };

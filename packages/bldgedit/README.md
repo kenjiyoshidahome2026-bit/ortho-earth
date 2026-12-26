@@ -43,8 +43,16 @@ const mesh = placeAtAnchor(parts[0].mesh, frame, anchor, ground);
 
 - **LoD1**：屋根のある立体を箱にします。高さは、屋根の広さで重みを付けた真ん中の値です。屋上などの部品は含めません。
 - **LoD2**：いまの形のままです。LoD3 の建物は、タイルに入っている減らした形で出ます。
-- **MLT**：EqualTiles の同じ升にそのまま置ける 1 枚です。木、橋、LoD0 の層は変えません。
-- **3D Tiles**：1.1 の `tileset.json` と GLB です。段を 2 つ渡すと、遠くは LoD1、近くは LoD2 になります。高さは EGM96 のジオイド高を足した楕円体高です。橋など、建物以外の立体の層も入ります（`TileModel.structures`。同じ立体の形式の層なら名前を問いません）。棟ごとの番号、種類（`kind`）、LoD、足元の標高、高さを `EXT_structural_metadata` に入れます。
+- **MLT**：EqualTiles の同じ升にそのまま置ける 1 枚です。木は編集を当てた形で入り、橋と LoD0 の層は変えません。
+- **3D Tiles**：1.1 の `tileset.json` と GLB です。段を 2 つ渡すと、遠くは LoD1、近くは LoD2 になります。高さは EGM96 のジオイド高を足した楕円体高です。橋など、建物以外の立体の層も入ります（`TileModel.structures`。同じ立体の形式の層なら名前を問いません）。木も簡単な形にして入れます。棟ごとの番号、種類（`kind`）、LoD、足元の標高、高さを `EXT_structural_metadata` に入れます。
+
+## 木
+
+`src/trees.ts` が層 `trees`（EqualTiles SPEC の木の形式）を読み書きします。編集の記録では `trees: { "trees|番号": 木 か null, "newtree|番号": 木 }` です。書く時は層を丸ごと作り直し、触らない木の値は変えません。
+
+## 点群と Gaussian splat
+
+タイルの形式は足しません。EqualTiles には点群の円盤の束（SPEC 7 節の `kind: "surfels"`、`surfel-block-v6`）が既にあり、読み書きは `@ortho-earth/splat/surfel-block` です。建物のタイルには混ぜず、同じ升の番地で別の束として重ねます。升のタイルに円盤や知らない札の枠が入っていても、公開と書き出しは 1 byte も変えずに残します（`tests/t-pass.mjs`）。
 
 点群の出どころを足す時は `pointcloud/crop.py` の `SOURCES` に 1 つ加えます。
 

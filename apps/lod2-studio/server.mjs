@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), { ROOT } = await import("@ortho-earth/bldgedit/node/setup");
 const { openDir, openStore, r2Put } = await import("@ortho-earth/bldgedit/node/store"), { buildPatch, uploadPatch, sha256 } = await import("@ortho-earth/bldgedit/node/publish"), { lidarLod2, listSources } = await import("@ortho-earth/bldgedit/node/lidar");
-const { readLod3, sha16, MAX_GLB } = await import("@ortho-earth/bldgedit/node/lod3"), { checkEdits, hasEdits, editedShapes, diffCell, readGlb, LOD3 } = await import("@ortho-earth/bldgedit"), { readHistory, readVersion } = await import("@ortho-earth/bldgedit/node/history"), { openCell, exportMlt, exportTileset } = await import("@ortho-earth/bldgedit/node/export"), { modelOf } = await import("@ortho-earth/bldgedit/node/cell");
+const { readLod3, sha16, MAX_GLB } = await import("@ortho-earth/bldgedit/node/lod3"), { checkEdits, hasEdits, editCount, editedShapes, diffCell, diffTrees, nearGround, treeMesh, readGlb, LOD3 } = await import("@ortho-earth/bldgedit"), { readHistory, readVersion } = await import("@ortho-earth/bldgedit/node/history"), { openCell, exportMlt, exportTileset } = await import("@ortho-earth/bldgedit/node/export"), { modelOf } = await import("@ortho-earth/bldgedit/node/cell");
 
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const API = "https://api.ortho-earth.com", V3 = "GIS/hpx/jtrial/world", V3_PARTS = "GIS/hpx/jtrial-parts";
@@ -57,7 +57,7 @@ const routes = {
 		if (!store.patchIndex) await store.refresh();
 		sources ??= await listSources(PYTHON).catch(e => ({ error: e.message })); const j = store.patchIndex;
 		if (!j) throw new Error("差し替えの束の目録が見つからない");
-		return { order: j.minOrder, made: j.made, cover: j.cover.cells, edits: loadEdits().map(e => ({ npix: e.npix, count: Object.keys(e.items).length, ...(e.restore ? { restore: e.restore.v } : {}) })), canUpload, target: store.write.dir, sources: Array.isArray(sources) ? sources : [], sourcesError: Array.isArray(sources) ? null : sources.error, job: busy && { id: busy.id, kind: busy.kind } };
+		return { order: j.minOrder, made: j.made, cover: j.cover.cells, edits: loadEdits().map(e => ({ npix: e.npix, count: editCount(e), ...(e.restore ? { restore: e.restore.v } : {}) })), canUpload, target: store.write.dir, sources: Array.isArray(sources) ? sources : [], sourcesError: Array.isArray(sources) ? null : sources.error, job: busy && { id: busy.id, kind: busy.kind } };
 	},
 	"POST /api/refresh": async () => { await store.refresh(); return { made: store.patchIndex.made }; },
 	"GET /api/tile": async q => { const order = await orderNow(); if (q.has("v")) { const { row, bytes } = await readVersion(store, order, num(q.get("n")), num(q.get("v"))); return { raw: bytes ?? new Uint8Array(), headers: { "X-Sha": row.sha } }; } const t = await tile(num(q.get("n"))); return { raw: t.bytes ?? new Uint8Array(), headers: { "X-Sha": t.sha, "X-From": t.from } }; },
@@ -74,13 +74,13 @@ const routes = {
 	/** 版 v と、いまの画面（編集を当てた後）を比べる */
 	"POST /api/diff": async (_q, body) => startJob("diff", async log => {
 		const n = num(body.npix), order = await orderNow(), old = modelOf((await readVersion(store, order, n, num(body.v))).bytes, order, n), now = await openCell(store, order, n, editsOf(n)); log("棟ごとの重なりを比べています");
-		const diff = diffCell(editedShapes(old, null), now.shapes), structures = diffCell(old.structures, now.model.structures), gone = d => new Set([...[d.changed, d.split, d.merged, d.regrouped].flat().flatMap(g => g.before), ...d.removed]), pick = (list, ids) => list.filter(b => ids.has(b.id)).map(b => b.mesh); return { diff, structures, old: [...pick(old.buildings, gone(diff)), ...pick(old.structures, gone(structures))] };
+		const diff = diffCell(editedShapes(old, null), now.shapes), structures = diffCell(old.structures, now.model.structures), gone = d => new Set([...[d.changed, d.split, d.merged, d.regrouped].flat().flatMap(g => g.before), ...d.removed]), pick = (list, ids) => list.filter(b => ids.has(b.id)).map(b => b.mesh); const trees = diffTrees(old.trees, now.trees), lost = new Set([...trees.changed.map(c => c.before), ...trees.removed]), near = nearGround(old.buildings); return { diff, structures, trees, old: [...pick(old.buildings, gone(diff)), ...pick(old.structures, gone(structures)), ...old.trees.filter(t => lost.has(t.id)).map(t => treeMesh(t, t.ground === null ? near(t) : 0))] };
 	}),
 	/** 升を書き出す（編集を当てた後の形）。出来た物は作業場所の export/ にも残す */
 	"POST /api/export": async (_q, body) => startJob("export", async (log, j) => {
 		const n = num(body.npix), edits = editsOf(n), levels = [...new Set((body.levels ?? []).map(Number))].sort(); if (!levels.length || levels.some(l => l !== 1 && l !== 2)) throw new Error("LoD が違う");
 		const a = { store, npix: n, edits, log }, r = body.format === "3dtiles" ? await exportTileset({ ...a, levels, attribution: edits ? attributionOf([edits]) : "" }) : await exportMlt({ ...a, level: levels.at(-1), dir: path.join(JOBS, "export") });
-		const dir = path.join(WORK, "export"), file = path.join(dir, r.name); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, r.bytes); j.file = file; return { name: r.name, bytes: r.bytes.length, buildings: r.buildings, structures: r.structures, notes: r.notes, file, url: `/api/file?job=${j.id}` };
+		const dir = path.join(WORK, "export"), file = path.join(dir, r.name); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, r.bytes); j.file = file; return { name: r.name, bytes: r.bytes.length, buildings: r.buildings, structures: r.structures, trees: r.trees, notes: r.notes, file, url: `/api/file?job=${j.id}` };
 	}),
 	"GET /api/file": async q => { const f = jobs.get(q.get("job"))?.file; if (!f) throw Object.assign(new Error("そのファイルは無い"), { status: 404 }); return { raw: fs.readFileSync(f), headers: {} }; },
 	"POST /api/lidar": async (_q, body) => startJob("lidar", async (log, j) => {

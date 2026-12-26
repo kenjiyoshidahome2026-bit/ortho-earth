@@ -11,7 +11,7 @@ import { PATCH } from "./store.mjs";
 import { openPMTiles } from "../../ortho-core/scripts/lib/pm-read.mjs";
 import { cellOf, hpxLatMismatch } from "../../ortho-core/src/healpix.ts";
 import { buildLod3, uploadLod3 } from "./lod3.mjs";
-import { cellName, cellPlan, writePlans, wanted, checkCounts, counts } from "./cell.mjs";
+import { cellName, cellPlan, modelOf, treePlan, writePlans, writeTrees, wanted, checkCounts, counts } from "./cell.mjs";
 import { keepVersions, recordVersions, readVersion } from "./history.mjs";
 import { checkEdits, hasEdits } from "../src/edits.ts";
 import { FLAT_LAYER } from "../src/tile.ts";
@@ -44,16 +44,16 @@ export async function buildPatch({ store, edits, work, log = () => {}, attributi
 		if (e.order !== order) throw new Error(`段が違う（編集 ${e.order}・束 ${order}）`);
 		const c = cellOf(order, e.npix), name = cellName(order, e.npix), cur = await store.tile(order, e.npix);
 		if (sha256(cur.bytes) !== e.sha) throw new Error(`タイル ${name} は編集を始めた後に置き場で変わった。開き直して編集し直してください`);
-		if (cur.bytes) fs.writeFileSync(path.join(dir, "live", name + ".mlt"), cur.bytes);
+		fs.writeFileSync(path.join(dir, "live", name + ".mlt"), cur.bytes ?? new Uint8Array());
 		let base = cur.bytes;
 		if (e.restore) {   // 前の版に戻す：その版のバイト列を「今の升」とみなして、その上に編集を当てる
 			const old = await readVersion(store, order, e.npix, e.restore.v); if (old.row.sha !== e.restore.sha) throw new Error(`タイル ${name} の戻す版の中身が、編集を始めた時と違う`);
 			base = old.bytes; bases.set(e.npix, { bytes: base, lod3: old.row.lod3 ?? [] }); fs.mkdirSync(path.join(dir, `put-${c.face}`), { recursive: true }); fs.writeFileSync(path.join(dir, `put-${c.face}`, name + ".mlt"), base ?? new Uint8Array());
 		}
-		const plan = cellPlan(order, e.npix, Object.entries(e.items).map(([id, it]) => [id, it.mesh]));
+		const plan = cellPlan(order, e.npix, Object.entries(e.items).map(([id, it]) => [id, it.mesh])); plan.trees = Object.keys(e.trees ?? {}).length ? treePlan(modelOf(base, order, e.npix), e) : null;
 		if (!byFace.has(c.face)) byFace.set(c.face, []);
 		byFace.get(c.face).push(plan);
-		tiles.push({ npix: e.npix, face: c.face, name, dropped: plan.drops.length, added: plan.adds.length, before: counts(cur.bytes), want: wanted(counts(base), plan), from: cur.from, sources: [...new Set(Object.values(e.items).map(i => i.source).filter(Boolean))], ...(e.restore ? { restored: e.restore.v } : {}) });
+		tiles.push({ npix: e.npix, face: c.face, name, dropped: plan.drops.length, added: plan.adds.length, before: counts(cur.bytes), want: wanted(counts(base), plan), from: cur.from, sources: [...new Set(Object.values(e.items).map(i => i.source).filter(Boolean))], ...(plan.trees ? { trees: [plan.trees.before, plan.trees.after] } : {}), ...(e.restore ? { restored: e.restore.v } : {}) });
 	}
 	let prevIndex = idx, last = null;
 	for (const [face, list] of byFace) {
@@ -62,10 +62,10 @@ export async function buildPatch({ store, edits, work, log = () => {}, attributi
 		const pf = idx.faces.find(f => f.face === face);
 		if (pf) { log(`今の差し替えの束（面 ${face}・${(pf.bytes / 1e6).toFixed(0)} MB）を用意する`); link(await store.write.copyTo(`${PATCH}/${pf.file}`, path.join(cache, pf.file), pf.bytes), path.join(prev, pf.file)); }
 		fs.writeFileSync(path.join(prev, "index.json"), JSON.stringify(prevIndex));
-		const plan = writePlans(add, idx, list), put = path.join(dir, `put-${face}`);
+		const plan = writePlans(add, idx, list), put = path.join(dir, `put-${face}`), swap = await writeTrees(path.join(dir, `trees-${face}`), idx, face, list, mlt);
 		log(`面 ${face}：${list.length} タイルを組み直す`);
 		const extra = attribution && !(prevIndex.attribution ?? "").includes(attribution) ? [`--attribution=${attribution}`] : [];
-		await run(process.execPath, [path.join(CORE_SCRIPTS, "patch-meshes.mjs"), `--live=${path.join(dir, "live")}`, `--prev=${prev}`, `--face=${face}`, `--out=${out}`, `--mlt=${mlt}`, `--add=${plan}`, ...(fs.existsSync(put) ? [`--put=${put}`] : []), ...extra], { log, env: { HPX_AUTHALIC: idx.lat === "authalic" ? "1" : "0" } });
+		await run(process.execPath, [path.join(CORE_SCRIPTS, "patch-meshes.mjs"), `--live=${path.join(dir, "live")}`, `--prev=${prev}`, `--face=${face}`, `--out=${out}`, `--mlt=${mlt}`, `--add=${plan}`, ...(fs.existsSync(put) ? [`--put=${put}`] : []), ...(swap ? [`--swap=${swap}`] : []), ...extra], { log, env: { HPX_AUTHALIC: idx.lat === "authalic" ? "1" : "0" } });
 		prevIndex = JSON.parse(fs.readFileSync(path.join(out, "index.json"), "utf8")); last = out;
 	}
 	// 出来た束を開いて数を突き合わせる：外した分だけ減り、足した分だけ増え、ほかの層は変わらない
@@ -117,7 +117,7 @@ export async function uploadPatch({ store, built, work, log = () => {} }) {
 	const again = await write.json(`${PATCH}/index.json`); if (again?.made !== built.baseMade) throw new Error("上げる直前に置き場の束が変わった。もう一度組み立ててください");
 	// 履歴：前と後のタイルを先に置く。行は、束を読み戻して確かめた後に足す
 	const hist = path.join(built.dir, "history"); fs.rmSync(hist, { recursive: true, force: true });
-	const cells = []; for (const t of built.tiles) { const cur = await store.tile(index.minOrder, t.npix), f = path.join(built.dir, `out-${t.face}`, `${t.name}.mlt`), after = fs.readFileSync(f); cells.push({ npix: t.npix, name: t.name, before: cur.bytes, after: after.length ? after : null, from: { name: cur.from, made: cur.from === PATCH ? now.made : (await store.baseIndex())?.made }, sources: t.sources, restored: t.restored, edits: { dropped: t.dropped, added: t.added } }); }
+	const cells = []; for (const t of built.tiles) { const cur = await store.tile(index.minOrder, t.npix), f = path.join(built.dir, `out-${t.face}`, `${t.name}.mlt`), after = fs.readFileSync(f); cells.push({ npix: t.npix, name: t.name, before: cur.bytes, after: after.length ? after : null, from: { name: cur.from, made: cur.from === PATCH ? now.made : (await store.baseIndex())?.made }, sources: t.sources, restored: t.restored, edits: { dropped: t.dropped, added: t.added, ...(t.trees ? { trees: t.trees } : {}) } }); }
 	const plans = await keepVersions({ store, order: index.minOrder, cells, dir: hist, log });
 	if (built.lod3) await uploadLod3({ store, lod3: built.lod3, dir: built.dir, backup, log });
 	for (const f of built.faces) { log(`面 ${f} を上げる`); await write.put(`${PATCH}/face${f}.pmtiles`, path.join(pin, `face${f}.pmtiles`)); }
