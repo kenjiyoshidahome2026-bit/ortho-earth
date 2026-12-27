@@ -39,7 +39,7 @@ export const RIVERS: Record<string, { from: number; width: Stops }> = {
 };
 
 /** 建物：出し始める zoom・立てる区間（rise の始めは tall m より高い棟だけが立ち、寄るほど下限が下がって終わりで全部立つ。低い棟は足形だけ）・遠くまで出す範囲（注視点までの距離の倍）・高さの無い建物の高さ（m） */
-export const BUILDINGS = { from: 16, rise: [16, 17] as const, tall: 150, range: 5, maxTiles: 60, defaultHeight: 10 };
+export const BUILDINGS = { from: 16, rise: [16, 17] as const, tall: 150, range: 5, maxTiles: 60, defaultHeight: 10, /** 立つ前の足形を、何 m 手前の物として地面と比べるか */ lift: 3 };
 
 /** 木：育つ zoom の区間（真上からは出さない）・色（薄めに）・道と水の線の半分の幅（m・ここへは立てない） */
 export const TREES = { grow: [17.6, 18.2] as const, conifer: [0.82, 0.89, 0.79], broadleaf: [0.86, 0.92, 0.82], clear: { highway: 7, major_road: 5, minor_road: 3.5, path: 1.5, rail: 3, river: 6, canal: 4, stream: 2, ditch: 1, drain: 1 } as Record<string, number> };

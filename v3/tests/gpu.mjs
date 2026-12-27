@@ -42,6 +42,21 @@ try {
 		await page.evaluate(() => { const p = window.globe.tiles.pool; p.free = () => false; });
 		await green("the park stays while zooming out", { ...cases.town[0], zoom: 13.4 }, { wait: 0 }); console.log("out      ok");
 	} catch (e) { failed++; console.log("out      FAILED", e.message); } finally { await page.evaluate(() => { delete window.globe.tiles.pool.free; }); }
+	// 近くのタイルが 1 枚まだの間も（祖先を下に敷いても）、建物の足元は変わらない
+	if (!only) try {
+		const n = await page.evaluate(async v => {
+			const px = () => last.getContext("2d").getImageData(0, 0, last.width, last.height).data, g = window.globe, wait = ms => new Promise(r => setTimeout(r, ms));
+			await window.shot(v, { labels: false });
+			for (let i = 0; i < 200 && !g.picked.ground.some(t => t.parent?.mesh); i++) { g.compose(); await wait(50); }
+			await window.shot(null, { labels: false }); const a = px(), t = g.picked.ground.find(t => t.parent?.mesh), mesh = t.mesh, pool = g.tiles.pool;
+			pool.free = () => false; t.mesh = null;
+			try { await window.shot(null, { labels: false, wait: 0 }); } finally { t.mesh = mesh; delete pool.free; }
+			if (!g.picked.backs.length) return -1;
+			const b = px(); let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24) n++;
+			return n / (a.length / 4);
+		}, { ...cases.city[0], pitch: 62 });
+		assert.ok(n >= 0, "a coarse tile was laid under"); assert.ok(n < 0.01, `${(n * 100).toFixed(1)}% of the picture changed`); console.log("feet     ok");
+	} catch (e) { failed++; console.log("feet     FAILED", e.message); }
 	for (const [name, [view, check]] of Object.entries(cases)) {
 		if (only && !only.includes(name)) continue;
 		const t = Date.now(), url = await page.evaluate(v => window.shot(v), view);

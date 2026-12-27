@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cellOf, lonLatToNest, lonLatToXYF } from "equaltiles";
+import { buildBuildings } from "../src/buildings.ts";
 import { Data, Heights } from "../src/data.ts";
 import { GRID, GROUND_STRIDE, tileCenter } from "../src/ground.ts";
 import { ROUND, buildLines } from "../src/lines.ts";
@@ -52,4 +53,11 @@ test("道：網の目で切った線分は切れ目なく続き、曲がり角�
 	let turns = 0;
 	for (let i = 1; i < n; i++) { const a = s.subarray((i - 1) * 10, i * 10), b = s.subarray(i * 10, (i + 1) * 10); assert.deepEqual([...a.subarray(3, 6)], [...b.subarray(0, 3)]); assert.equal(a[9], b[8]); if (Math.abs(a[9]) > 0.1) turns++; else assert.ok(Math.abs(a[9]) < 0.01, a[9]); }
 	assert.equal(turns, 1);
+});
+test("建物：坂の下の側でも、壁は地面より下まで届く。足元の高さは束の値のまま", async () => {
+	const slope = { at: x => 100 - 40 * x }, ring = [0.4, 0.4, 0.6, 0.4, 0.6, 0.6, 0.4, 0.6];
+	const b = await buildBuildings(fake({ heights: async () => slope, buildings: async () => new Map([["buildings", layer(feature(2, { height: 20, ground: 84 }, ring))]]) }), O, ID), v = b.vertices;
+	const above = Array.from({ length: v.length / 5 }, (_, i) => v[5 * i + 3]);
+	assert.deepEqual(above.slice(0, 4).map(h => Math.round(h)), [-4, -12, -12, -4]); assert.deepEqual(above.slice(4), [20, 20, 20, 20]);
+	assert.ok(len(sub([v[5], v[6], v[7]], place(0.6, 0.4, 72))) < 0.01);
 });

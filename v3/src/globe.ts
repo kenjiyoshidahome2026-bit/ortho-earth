@@ -184,8 +184,8 @@ export class Globe {
 		const eye = this.cam.eye(), clearance = Math.max(this.clearance(), 1), { zoom: z, pitch } = this.cam.view, tilt = smoothstep(1, 8, pitch);
 		if (this.dest) this.tiles.aim(this.dest.eye(), this.dest.view.zoom);
 		this.picked = this.tiles.pick(eye, z, clearance); this.tiles.pump();
-		// 下敷きが在る間は、それより粗い地面（地平線の向こうなど）も一緒に遠ざける＝下敷きを突き抜けない
-		const { backs } = this.picked, deep = Math.max(-1, ...backs.map(t => t.order)), ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, order: t.order <= deep ? t.order : undefined }));
+		// 下敷きが在る間は、細かい段を先に描き、その画素に粗い段を重ねない（それより粗い地面も同じ列に入れる＝下敷きを突き抜けない）。奥行きは変えない＝建物の埋めた足元が地面の上に出ない
+		const { backs } = this.picked, deep = Math.max(-1, ...backs.map(t => t.order)), ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, rank: t.order <= deep ? t.order + 1 : 255 })).sort((a, b) => b.rank - a.rank);
 		return { eye, scene: { ground, buildings: this.picked.buildings.map(t => t.buildings!), props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], rise: clamp((z - BUILDINGS.rise[0]) / (BUILDINGS.rise[1] - BUILDINGS.rise[0]), 0, 1), clearance } };
 	}
 
