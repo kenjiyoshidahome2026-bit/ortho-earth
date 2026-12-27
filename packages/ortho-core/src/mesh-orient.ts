@@ -4,7 +4,7 @@
 //   3 枚以上で共有する辺（積み重ねた部分の境の面など）は手掛かりにしない＝隣の立体の面とつながってしまうため
 // ・つながった面ごとに符号付きの体積 Σ v0·(v1×v2) を測り、正（右手系の東・北・上で外向き）にそろえる。閉じていない面（壁 1 枚など）も同じ式で決める
 //   （閉じていない面の体積は原点に依る＝棟の重心を原点にした座標で渡すこと）
-// ・閉じていない面は、体積では間違えることがある（重心より下の屋根・本体と別になった屋根）＝真上から見える所があれば、見える側が上を向くようにそろえる（2026-12-27・丸の内の 9 升で屋根の 1 割が裏だった）
+// ・閉じていない面は、体積では間違えることがある（重心より下の屋根・本体と別になった屋根）＝真上から見える屋根と、内外の高さの違う壁の、広さの多い方でそろえる（2026-12-27・丸の内の 9 升で屋根の 1 割が裏だった）
 // ・頂点は共有の番号であること（同じ位置の頂点を 1 つにした後）。tris はその場で書き換える（裏返す三角形は 2 番目と 3 番目を入れ替える）
 
 /** p＝頂点の (x, y, z)（東・北・上の m・右手系・棟の重心が原点）。tris＝頂点の番号（3 つずつ）。戻り＝裏返した三角形の数 */
@@ -53,11 +53,13 @@ export function orientOutward(p: ArrayLike<number>, tris: Uint32Array | Int32Arr
 	return n;
 }
 
-/** つながった面（根 par[t]）ごとに、真上から見える升のうち「上向き − 下向き」（巻きは flip を当てた後）。自分の一番低い所（床）は数えない＝屋根の無い胴の床が見えていても、壁を内向きにしない。平らな 1 枚は全部数える */
+/** つながった面（根 par[t]）ごとの、向きの票（m²・正＝いまの巻きに flip を当てた向きが外向き）。屋根と壁の両方で決める（屋根だけで決めると、つながった壁が内を向く棟があった：2026-12-27）
+ *  屋根＝真上から見える所のうち「上向き − 下向き」。建物の一番下から 1 m までは床＝数えない（屋根の無い胴の床が見えていても、壁を内向きにしない）
+ *  壁＝外側の 0.8 m 先が壁より低く、内側の 0.8 m 先が壁より高ければ外向き。どちらとも言えない所は数えない */
 function skyVotes(p: ArrayLike<number>, tris: ArrayLike<number>, par: Int32Array, flip: Uint8Array): Float64Array {
-	const nT = par.length, lo = new Float64Array(nT).fill(Infinity), hi = new Float64Array(nT).fill(-Infinity), out = new Float64Array(nT); let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-	for (let k = 0; k < nT * 3; k++) { const v = tris[k] * 3, r = par[(k / 3) | 0]; x0 = Math.min(x0, p[v]); x1 = Math.max(x1, p[v]); y0 = Math.min(y0, p[v + 1]); y1 = Math.max(y1, p[v + 1]); lo[r] = Math.min(lo[r], p[v + 2]); hi[r] = Math.max(hi[r], p[v + 2]); }
-	const g = Math.max(0.1, Math.max(x1 - x0, y1 - y0) / 256), W = Math.floor((x1 - x0) / g) + 1, H = Math.floor((y1 - y0) / g) + 1, z = new Float64Array(W * H).fill(-Infinity), top = new Int32Array(W * H).fill(-1);
+	const nT = par.length, out = new Float64Array(nT); let lo = Infinity, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+	for (let k = 0; k < nT * 3; k++) { const v = tris[k] * 3; x0 = Math.min(x0, p[v]); x1 = Math.max(x1, p[v]); y0 = Math.min(y0, p[v + 1]); y1 = Math.max(y1, p[v + 1]); lo = Math.min(lo, p[v + 2]); }
+	const g = Math.max(0.1, Math.max(x1 - x0, y1 - y0) / 512), W = Math.floor((x1 - x0) / g) + 1, H = Math.floor((y1 - y0) / g) + 1, z = new Float64Array(W * H).fill(-Infinity), top = new Int32Array(W * H).fill(-1);
 	const area = (t: number): number => { const a = tris[3 * t] * 3, b = tris[3 * t + 1] * 3, d = tris[3 * t + 2] * 3; return (p[b] - p[a]) * (p[d + 1] - p[a + 1]) - (p[b + 1] - p[a + 1]) * (p[d] - p[a]); };
 	for (let t = 0; t < nT; t++) {
 		const s = area(t); if (Math.abs(s) < 1e-6) continue;   // 壁
@@ -68,6 +70,15 @@ function skyVotes(p: ArrayLike<number>, tris: ArrayLike<number>, par: Int32Array
 			const h = u * p[a + 2] + v * p[b + 2] + w * p[d + 2], k = j * W + i; if (h > z[k]) { z[k] = h; top[k] = t; }
 		}
 	}
-	for (let k = 0; k < top.length; k++) { const t = top[k]; if (t < 0) continue; const r = par[t]; if (hi[r] - lo[r] > 0.3 && z[k] < lo[r] + 0.3) continue; out[r] += (area(t) > 0) === !flip[t] ? 1 : -1; }
+	for (let k = 0; k < top.length; k++) { const t = top[k]; if (t < 0) continue; if (z[k] > lo + 1) out[par[t]] += (area(t) > 0) === !flip[t] ? g * g : -g * g; }
+	const far = Math.max(0.8, 1.5 * g), at = (x: number, y: number): number => { const i = Math.floor((x - x0) / g), j = Math.floor((y - y0) / g); return i < 0 || j < 0 || i >= W || j >= H ? -Infinity : z[j * W + i]; };
+	for (let t = 0; t < nT; t++) {
+		const a = tris[3 * t] * 3, b = tris[3 * t + 1] * 3, d = tris[3 * t + 2] * 3, ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[d] - p[a], vy = p[d + 1] - p[a + 1], vz = p[d + 2] - p[a + 2];
+		const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, l = Math.hypot(nx, ny), w = Math.hypot(l, ux * vy - uy * vx); if (!(l > 0.95 * w)) continue;
+		const e = (flip[t] ? -far : far) / l; for (let k = 0; k < 3; k++) {   // 3 か所で見る（角ごとに寄せた点）
+			const c = [a, b, d][k], x = (p[a] + p[b] + p[d] + p[c]) / 4, y = (p[a + 1] + p[b + 1] + p[d + 1] + p[c + 1]) / 4, h = (p[a + 2] + p[b + 2] + p[d + 2] + p[c + 2]) / 4 - 0.05, o = at(x + nx * e, y + ny * e) >= h, q = at(x - nx * e, y - ny * e) >= h;
+			if (o !== q) out[par[t]] += (q ? w : -w) / 6;
+		}
+	}
 	return out;
 }
