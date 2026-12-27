@@ -103,7 +103,7 @@ async function openCell(n: number): Promise<void> {
 		placeName = ""; around = neighboursOf(t.model.frame); $<HTMLButtonElement>("tab-3d").disabled = false;
 		const s = [...state.sources, ...state.surfels].find(s => inBox(s, t.model.frame.lon, t.model.frame.lat)); source = s?.id ?? "file";
 		show("3d"); view.setTile(t.model, allIds().map(shownOf).filter((x): x is Shown => !!x)); drawTrees(); view.setAround(t.model.frame, around, !was); markAround(); setMode(mode);
-		say(t.edits.restore ? `版 ${t.edits.restore.v} に戻す用意ができています` : editCount(t.edits) ? `${editCount(t.edits)} 件の編集が残っています` : ""); tool("select"); if (half) hint("描きかけの輪は消しました。ほかの編集は、前の升に残っています。"); panel(); void loadGround(t); void loadMap(t); void loadHistory(t);
+		say(t.edits.restore ? `版 ${t.edits.restore.v} に戻す用意ができています` : editCount(t.edits) ? `${editCount(t.edits)} 件の編集が残っています` : ""); tool("select"); if (half) hint("描きかけの輪は消しました。ほかの編集は、前の升に残っています。"); panel(); void loadGround(t); void loadMap(t); void loadHistory(t); outs = []; void watchOut();
 	} catch (e) { note(`開けませんでした：${(e as Error).message}`); return; } finally { moving = false; }
 	gridNote();
 }
@@ -253,14 +253,15 @@ async function showSurfels(near: boolean): Promise<void> {
 }
 
 // ── GLB：1 棟（と載っている部品）を書き出す・読み込む ──
-async function exportGlb(ids: string[]): Promise<void> {
+async function exportGlb(ids: string[]): Promise<void> { const b = await glbBytes(ids).catch((e: Error) => { hint(`書き出せませんでした：${e.message}`); return null; }); if (b) saveGlb(b, ids); }
+async function glbBytes(ids: string[]): Promise<Uint8Array<ArrayBuffer>> {
 	const g3 = ids.length === 1 ? glbOf(ids[0]) : null;
 	if (g3) {   // LoD3 は、材質と画像の付いた元の GLB を、いまの場所で返す
-		const t = open!, m = meshOf(ids[0])!, raw = await api.getGlb(g3.sha).catch((e: Error) => { hint(`書き出せませんでした：${e.message}`); return null; }); if (!raw) return;
-		return saveGlb(wrapGlb(raw, g3, t.model.frame, centre(m), m.ground, { order: t.model.frame.order, npix: t.npix, sha: t.baseSha, id: ids[0] }), ids);
+		const t = open!, m = meshOf(ids[0])!, raw = await api.getGlb(g3.sha);
+		return wrapGlb(raw, g3, t.model.frame, centre(m), m.ground, { order: t.model.frame.order, npix: t.npix, sha: t.baseSha, id: ids[0] });
 	}
 	const t = open!, f = t.model.frame, set = withRiders(ids), first = meshOf(ids[0])!, [lon, lat] = f.toLonLat(...centre(first));
-	const anchor: GlbAnchor = { lon, lat, ground: first.ground, order: f.order, npix: t.npix, sha: t.baseSha }, bytes = writeGlb(set.map(id => ({ id, mesh: meshOf(id)! })), f, anchor); saveGlb(bytes, ids);
+	const anchor: GlbAnchor = { lon, lat, ground: first.ground, order: f.order, npix: t.npix, sha: t.baseSha }; return writeGlb(set.map(id => ({ id, mesh: meshOf(id)! })), f, anchor);
 }
 function saveGlb(bytes: Uint8Array<ArrayBuffer>, ids: string[]): void {
 	const t = open!, f = t.model.frame; saveBlob(new Blob([bytes], { type: "model/gltf-binary" }), `${cellName(f.order, t.npix).replace(/\W/g, "-")}_${ids.length > 1 ? `${ids.length}棟` : ids[0].replaceAll("|", "-")}.glb`);
@@ -322,6 +323,51 @@ async function importGlb(file: File): Promise<void> {
 	showUnits(); if (!d.open) d.showModal();
 }
 
+// ── 外の道具（Blender など）：1 棟を渡し、保存されるたびに同じ建物へ戻す。手元の版だけ ──
+let outs: api.Outside[] = [], outTimer = 0; const NEAR_M = 60, NEAR_MAX = 300;
+async function sendOut(id: string): Promise<void> {
+	const t = open!, main = bossOf(id) ?? id, lod3 = !!glbOf(main), ids = lod3 ? [main] : withRiders([main]), [w, s, e, n] = boxOf(meshOf(main)!); hint("外の道具に渡しています…");
+	try {
+		const mine = new Set(ids), around = allIds().filter(k => !mine.has(k)).map(k => ({ id: k, mesh: meshOf(k)! })).filter(x => { if (!x.mesh) return false; const [a, b, c, d] = boxOf(x.mesh); return c > w - NEAR_M && a < e + NEAR_M && d > s - NEAR_M && b < n + NEAR_M; }).slice(0, NEAR_MAX);
+		const f = t.model.frame, m = meshOf(main)!, [lon, lat] = f.toLonLat(...centre(m)), glb = await api.putGlb(await glbBytes([main])), near = around.length ? await api.putGlb(writeGlb(around, f, { lon, lat, ground: m.ground })) : null;
+		const r = await api.sendOutside({ npix: t.npix, main, ids, sha: t.baseSha, lod3, glb: glb.sha, around: near?.sha ?? null });
+		if (open === t) await watchOut(); hint(r.launched ? "Blender で開きました。Blender で保存すると、この建物に戻ります。" : `Blender が見つかりません。次のファイルを外の道具で開き、同じ所へ GLB で上書きすると、この建物に戻ります：${r.file}`);
+	} catch (x) { hint(`渡せませんでした：${(x as Error).message}`); }
+}
+/** 渡した建物の保存を見張る。開いている升の分だけ。ほかの升の分は、その升に戻った時に取り込む */
+async function watchOut(): Promise<void> {
+	clearTimeout(outTimer); outTimer = 0; const t = open; if (__STUDIO_WEB__ || !t) return;
+	try {
+		const l = await api.listOutside(t.npix); if (open !== t) return; const redraw = l.map(o => o.id).join() !== outs.map(o => o.id).join(); outs = l; if (redraw) panel();
+		if (!job && !busyCell && !moving && !view.sketching && !$<HTMLDialogElement>("dlg").open) for (const o of l) if (o.saved) await takeBack(t, o, o.saved);
+	} catch { /* サーバーが止まっている間は、次の回で見る */ }
+	if (open === t && outs.length && !outTimer) outTimer = window.setTimeout(() => { void watchOut(); }, 1500);
+}
+async function takeBack(t: api.OpenTile, o: api.Outside, saved: string): Promise<void> {
+	const f = t.model.frame, { main, ids, sha, lod3 } = o.info, done: { id: string; after: EditEntry | undefined }[] = [], gone = (id: string): EditEntry | undefined => (isNewId(id) ? undefined : { mesh: null, how: "manual" }); let slim = false;
+	try {
+		if (sha !== t.baseSha) throw new Error(`渡した後に、升が新しくなりました。「GLB を読み込む」で ${o.file} を選んでください`);
+		const raw = await api.outsideGlb(o.id), g = readGlb(raw); if (!g.parts.length) throw new Error("建物の形が入っていません"); if (!g.anchor) throw new Error("場所の印が消えています。書き出しで、独自の属性（Custom Properties）を含めてください");
+		const tidy = async (m: EditMesh): Promise<EditMesh> => { if (m.t.length / 3 <= HEAVY) return weldMesh(m); slim = true; return simplifyMesh(m, 0.1); }, groundOf = (id: string): number => (meshOf(id) ?? base.get(id)?.mesh)?.ground ?? g.anchor!.ground;
+		if (lod3) {
+			const blob = await api.putGlb(raw), ground = groundOf(main), [e, n] = f.fromLonLat(g.anchor.lon, g.anchor.lat), ref: GlbRef = { ...blob, scale: 1, deg: 0, e, n, z: g.anchor.ground - ground };
+			done.push({ id: main, after: { ...edited(main, await tidy(applyRef(mergeParts(g.parts), ref, ground))), lod: 3, glb: ref } });
+		} else {
+			// 番号の無い形（外で足した物）は、この建物の一部とする。渡した形が無くなっていれば、消したと読む
+			const by = new Map<string, typeof g.parts>(); for (const p of g.parts) { const id = p.id && ids.includes(p.id) ? p.id : main; by.set(id, [...(by.get(id) ?? []), p]); }
+			if (!by.has(main)) throw new Error("建物の本体が消えています。建物ごと消す時は、Studio で消してください");
+			for (const id of ids) {
+				const parts = by.get(id), was = meshOf(id); if (!parts) { if (was) done.push({ id, after: gone(id) }); continue; }
+				const m = await tidy(placeAtAnchor(mergeParts(parts), f, g.anchor, groundOf(id))); if (!m.t.length) throw new Error("形がつぶれて、面が残りませんでした"); if (!was || !sameShape(m, was)) done.push({ id, after: edited(id, m) });
+			}
+		}
+		if (open !== t) return; await api.outsideSeen(o.id, saved); if (open !== t) return;
+		if (done.length) { apply(done); sel = [main]; mark(); panel(); }
+		hint(done.length ? `外での保存を、この建物に取り込みました${slim ? "（三角形が多いので、ずれ 10 cm までで減らしました）" : ""}。取り消しで戻せます。` : "外で保存されましたが、形は変わっていません。");
+	} catch (x) { if (open !== t) return; await api.outsideSeen(o.id, saved).catch(() => {}); hint(`外での保存を取り込めませんでした：${(x as Error).message}`); }
+}
+const outBox = (): HTMLElement => h("section", { id: "outside" }, h("h2", {}, "外で編集中"), h("p", { class: "sub" }, "外の道具で保存すると、ここに戻ります。"), ...outs.map(o => h("div", { class: "btns" }, h("button", { type: "button", title: o.file, click: () => { if (!meshOf(o.info.main)) return hint("この建物は消してあります。"); sel = [o.info.main]; mark(); view.focus(o.info.main); panel(); } }, o.info.main.replaceAll("|", " ")), h("button", { type: "button", "data-out": o.id, click: () => { void api.closeOutside(o.id).then(watchOut, (e: Error) => hint(e.message)); } }, "つなぎを切る"))));
+
 // ── 右の欄 ──
 function panel(): void {
 	if (!open) return; const p = $("panel"), focus = document.activeElement?.id, kids: (HTMLElement | null)[] = [];
@@ -338,6 +384,7 @@ function panel(): void {
 	else if (sel.length === 1) kids.push(one(sel[0]));
 	else if (sel.length > 1) kids.push(h("section", {}, h("h2", {}, `${sel.length.toLocaleString()} 棟を選んでいます`), h("div", { class: "btns" }, h("button", { type: "button", click: () => { sel = []; mark(); hint(); panel(); } }, "選択を外す"), h("button", { type: "button", click: () => { void exportGlb(sel); } }, "GLB で書き出す"), h("button", { type: "button", class: "danger", click: remove }, "すべて消す"))));
 	else kids.push(h("section", {}, h("p", { class: "sub" }, "建物、橋、木を選ぶと、ここで直せます。"), h("div", { class: "btns" }, h("button", { type: "button", id: "glb-add", click: chooseGlb }, "GLB から建物か橋を足す"))));
+	if (outs.length) kids.push(outBox());
 	if (!tb && !__STUDIO_WEB__) kids.push(lidarBox()); if (!sel.length || cmp) kids.push(historyBox()); if (!sel.length) kids.push(exportBox());
 	p.replaceChildren(...kids.filter((x): x is HTMLElement => !!x)); if (focus) document.getElementById(focus)?.focus();
 	$<HTMLButtonElement>("undo").disabled = mode === "osm" || !undo.length; $<HTMLButtonElement>("redo").disabled = mode === "osm" || !redo.length;
@@ -353,7 +400,7 @@ function one(id: string): HTMLElement {
 		h("div", { class: "row" }, ...(kind === STRUCT ? [] : field("f-h", "高さ（m）", number(hi - lo, v => { if (v > 0.2) reshape(id, setHeight(m, v)); }))), ...field("f-g", "足元の海抜（m）", number(m.ground, v => reshape(id, { ...m, ground: v }, 0, 0, 0, "rigid"), 0.5)), ...field("f-r", "回す（度）", number(0, v => { if (v) reshape(id, placeMesh(m, 0, 0, v), 0, 0, v, "rigid"); }, 1))),
 		kind === STRUCT ? h("p", { class: "sub" }, "「面」「頂点」「移動」の道具で形と場所を直せます。大きく作り直す時は、GLB で書き出して外で直してください。") : h("div", { class: "row" }, ...field("r-kind", "屋根の形", h("select", { change: ev => { roof = { ...roof, kind: (ev.target as HTMLSelectElement).value as RoofKind }; panel(); } }, ...ROOFS.map(([k, n]) => h("option", { value: k, selected: roof.kind === k }, n)))), ...field("r-eave", "軒の高さ（m）", number(roof.eave, v => { roof = { ...roof, eave: Math.max(0.5, v) }; })), ...(roof.kind === "flat" ? [] : [...field("r-rise", "軒から棟（m）", number(roof.rise, v => { roof = { ...roof, rise: Math.max(0.1, v) }; })), ...field("r-angle", "棟の向き（度）", number(roof.angle ?? 0, v => { roof = { ...roof, angle: v }; }, 1))])),
 		kind === STRUCT ? null : h("div", { class: "btns" }, h("button", { type: "button", id: "r-apply", class: "primary", click: applyRoof }, "この屋根にする"), roof.kind === "flat" ? null : h("button", { type: "button", id: "r-turn", click: () => { roof = { ...roof, angle: ((roof.angle ?? 0) + 180) % 180 - 90 }; applyRoof(); } }, "棟を 90° 回す")),
-		h("div", { class: "btns" }, h("button", { type: "button", id: "glb-out", click: () => { void exportGlb([id]); } }, "GLB で書き出す"), h("button", { type: "button", id: "glb-in", click: chooseGlb }, "GLB を読み込む")),
+		h("div", { class: "btns" }, h("button", { type: "button", id: "glb-out", click: () => { void exportGlb([id]); } }, "GLB で書き出す"), h("button", { type: "button", id: "glb-in", click: chooseGlb }, "GLB を読み込む"), __STUDIO_WEB__ ? null : h("button", { type: "button", id: "outside-go", click: () => { void sendOut(id); } }, state.blender ? "Blender で開く" : "外の道具に渡す")),
 		h("div", { class: "btns" }, h("button", { type: "button", click: () => view.focus(id) }, "寄る"), typeof ground === "function" && kind !== STRUCT && !up ? h("button", { type: "button", id: "settle", click: () => { const s = onGround(m); if (s && s.shift) reshape(id, s.mesh, 0, 0, 0, "rigid"); } }, "足元を地面に合わせる") : null, e && b ? h("button", { type: "button", click: () => apply([id, ...[...(partsOf.get(id) ?? [])].filter(p => entry(p))].map(k => ({ id: k, after: undefined }))) }, "元の形に戻す") : null, h("button", { type: "button", id: "del", class: "danger", click: remove }, "消す")));
 }
 /** 屋上の立体も一緒に消す（宙に残さない） */
