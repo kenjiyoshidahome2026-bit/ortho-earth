@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<meta name="robots" content="noindex, nofollow">
+	<title>Ortho Earth v3</title>
+	<link rel="icon" href="data:,">
+	<link rel="stylesheet" href="/app/style.css">
+</head>
+<body>
+	<div id="globe" aria-label="Globe"></div>
+	<div id="tools">
+		<button id="north" type="button" title="North up" aria-label="North up"><svg viewBox="0 0 24 24"><path d="M12 3l4 9H8z" fill="#c4473a"/><path d="M12 21l-4-9h8z" fill="#9aa3b2"/></svg></button>
+		<button id="tilt" type="button" title="Tilt" aria-label="Tilt">3D</button>
+		<button id="here" type="button" title="My location" aria-label="My location"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+	</div>
+	<div id="scale"></div>
+	<div id="credit"></div>
+	<p id="message" role="alert" hidden></p>
+	<script type="module" src="/app/main.ts"></script>
+</body>
+</html>

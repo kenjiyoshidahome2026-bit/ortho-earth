@@ -1,0 +1,194 @@
+// 束を読む（worker の中）：地図の層・標高・建物を、「この番地のタイル」に要る形で渡す。
+import { decodeTile } from "@maplibre/mlt";
+import { decodeHpxDemDiff, hpxDemDiffDiv, hpxDemDiffV3, hpxDemDiffWidth, hpxUpsampleQuadrant, hpxUpsampleSub } from "equaltiles/hpxd";
+import { cellOf } from "equaltiles";
+import { PMTiles, openBundle } from "equaltiles/reader";
+import type { Bundle } from "equaltiles/reader";
+import { clamp } from "./math.ts";
+import type { Sources } from "./sources.ts";
+
+/** 地物：座標はタイルの中の 0〜1（y は上向き） */
+export interface Feature { /** 0 点・1 線・2 面 */ type: number; props: Record<string, any>; /** 点の列・線・環。x, y, x, y … */ parts: Float32Array[]; box: [number, number, number, number] }
+/** 三角形のメッシュの建物。xy＝タイルの中の 0〜1・z＝足元からの m */
+export interface Mesh { xy: Float32Array; z: Float32Array; tris: Uint32Array; ground: number | null }
+export interface Layer { features: Feature[]; meshes: Mesh[] }
+type Tile = Map<string, Layer>;
+/** 祖先のタイルと、その中でこのタイルが占める窓 */
+export interface Found<T> { order: number; data: T }
+
+/** 使った順に古い物から捨てる控え。失敗した物は残さない */
+class Lru<T> {
+	private m = new Map<string, Promise<T>>();
+	private max: number;
+	constructor(max: number) { this.max = max; }
+	get(key: string, make: () => Promise<T>): Promise<T> {
+		let p = this.m.get(key);
+		if (p) this.m.delete(key); else { p = make(); p.catch(() => this.m.delete(key)); }
+		this.m.set(key, p);
+		if (this.m.size > this.max) this.m.delete(this.m.keys().next().value!);
+		return p;
+	}
+}
+/** タイルを取る fetch。Chrome は同じ URL への Range を 1 本ずつしか送らない（HTTP の控えの鍵が同じ）＝控えを通さずに並べて取る。
+ *  v2 の実測：16 本同時が 3.8 秒 → 0.3〜0.4 秒（docs/design/healpix.md 6 節） */
+const parallel: typeof fetch = (u, o) => fetch(u, o?.headers && "Range" in o.headers ? { ...o, cache: "no-store" } : o);
+const openFast = async (url: string): Promise<Bundle> => {
+	const b = await openBundle(url, { fetch: parallel }), parts = b.catalog.parts;
+	if (!parts) return b;
+	// 小分けの束（parts）は数万個のファイル＝並びを毎回なめずに番地で引く
+	const { order: P, minOrder, files } = parts as { order: number; minOrder: number; files: { face: number; ix: number; iy: number; file: string }[] };
+	const key = (f: number, x: number, y: number) => (f * 2 ** P + x) * 2 ** P + y, at = new Map(files.map(f => [key(f.face, f.ix, f.iy), f.file])), open = new Map<string, PMTiles>(), plain = b.tile.bind(b);
+	b.tile = async (order, npix) => {
+		if (order < minOrder) return plain(order, npix);
+		const { face, ix, iy } = cellOf(order, npix), file = at.get(key(face, ix >> order - P, iy >> order - P));
+		if (!file) return null;
+		let a = open.get(file); if (!a) open.set(file, a = new PMTiles(b.base + file, { fetch: parallel }));
+		return a.tile(order, ix, iy);
+	};
+	return b;
+};
+const up = (npix: number, d: number): number => Math.floor(npix / 4 ** d);
+
+class Vectors {
+	readonly bundle: Bundle;
+	private tiles: Lru<Tile | null>;
+	constructor(bundle: Bundle, keep: number) { this.bundle = bundle; this.tiles = new Lru(keep); }
+	tile(order: number, npix: number): Promise<Tile | null> {
+		return this.tiles.get(order + "/" + npix, async () => { const b = await this.bundle.tile(order, npix); return b && decode(b); });
+	}
+	/** order 以下で束が持つ段（細かい順） */
+	orders(order: number): number[] { return this.bundle.orders.filter(k => k <= order).reverse(); }
+}
+
+export interface DemTile { W: number; h: Float32Array }
+export class Data {
+	private map: Vectors[] = [];
+	private blds: Vectors[] = [];
+	private place: Vectors | null = null;
+	private demBundle: Bundle | null = null;
+	private dems = new Lru<DemTile | null>(48);
+	private src: Sources;
+	constructor(src: Sources) { this.src = src; }
+
+	/** 目録を読む。読めない束は無い物として続け、わけを返す（地図の束だけは必須） */
+	async open(): Promise<{ attribution: string[]; placeOrders: number[]; buildingOrder: number; problems: string[] }> {
+		const problems: string[] = [], s = this.src;
+		const open = async (url: string | null, kind: string): Promise<Bundle | null> => {
+			if (!url) return null;
+			try { const b = await openFast(url); if (b.kind !== kind) throw new Error(`kind is ${b.kind}, not ${kind}`); return b; }
+			catch (e) { problems.push(`${url}: ${(e as Error).message}`); return null; }
+		};
+		const [map, blds, place, dem] = await Promise.all([Promise.all(s.map.map(u => open(u, "vector"))), Promise.all(s.buildings.map(u => open(u, "vector"))), open(s.places, "vector"), open(s.dem, "raster-dem")]);
+		if (!map[0]) throw new Error(`the map bundle cannot be read (${problems.join("; ")})`);
+		const live = (l: (Bundle | null)[], keep: number) => l[0] ? l.filter(b => !!b).map(b => new Vectors(b, keep)) : [];
+		this.map = live(map, 40); this.blds = live(blds, 6); this.place = place && new Vectors(place, 40); this.demBundle = dem;
+		const attribution = [...new Set([...map, ...blds, place, dem].flatMap(b => b?.attribution ? [b.attribution] : []))];
+		return { attribution, placeOrders: place?.orders ?? [], buildingOrder: blds[0]?.maxOrder ?? -1, problems };
+	}
+
+	/** 地図の層。道は一番細かいタイルから、面（陸・緑・水）は持っているタイルが見つかるまで粗い段へさかのぼる */
+	async layers(order: number, npix: number): Promise<Map<string, Found<Layer>>> {
+		const out = new Map<string, Found<Layer>>(), [base, ...patches] = this.map;
+		let first = true;
+		for (const k of base.orders(order)) {
+			const id = up(npix, order - k), t = await base.tile(k, id);
+			if (!t) continue;
+			for (const [name, data] of t) if (!out.has(name) && (first || name !== "roads")) out.set(name, { order: k, data });
+			if (first) for (const p of patches) {
+				const q = p.bundle.orders.includes(k) ? await p.tile(k, id) : null;
+				if (q) for (const [name, data] of q) out.set(name, { order: k, data });
+			}
+			first = false;
+			if (out.has("earth")) break;
+		}
+		return out;
+	}
+	async buildings(order: number, npix: number): Promise<Tile | null> {
+		for (const b of this.blds.slice(1).reverse()) { const t = b.bundle.maxOrder === order ? await b.tile(order, npix) : null; if (t) return t; }
+		return this.blds[0]?.tile(order, npix) ?? null;
+	}
+	async places(order: number, npix: number): Promise<Feature[]> {
+		return (await this.place?.tile(order, npix))?.get("places")?.features ?? [];
+	}
+
+	/** 標高のタイル（hpxd＝祖先からの差をほどく・HPXD.md） */
+	private dem(order: number, npix: number): Promise<DemTile | null> {
+		const b = this.demBundle!, root: number = b.catalog.rootOrder ?? b.minOrder;
+		return this.dems.get(order + "/" + npix, async () => {
+			let bytes = await b.tile(order, npix);
+			if (!bytes) return null;
+			if (bytes[0] !== 72 || bytes[1] !== 68) bytes = new Uint8Array(await new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+			const W = hpxDemDiffWidth(bytes);
+			if (order <= root) return { W, h: decodeHpxDemDiff(bytes, null) };
+			const v3 = hpxDemDiffV3(bytes), gap = v3?.gap ?? 1, anc = await this.dem(order - gap, up(npix, gap));
+			return { W, h: decodeHpxDemDiff(bytes, v3 ? hpxUpsampleSub(anc?.h, npix % 4 ** gap, gap, W, v3.unit) : hpxUpsampleQuadrant(anc?.h, npix % 4, W, hpxDemDiffDiv(bytes))) };
+		});
+	}
+	/** このタイルの上の標高の読み手 */
+	async heights(order: number, npix: number): Promise<Heights> {
+		for (const k of this.demBundle ? this.demBundle.orders.filter(k => k <= order).reverse() : []) {
+			const t = await this.dem(k, up(npix, order - k));
+			if (t) return new Heights(t, order - k, npix);
+		}
+		return new Heights(null, 0, 0);
+	}
+}
+
+/** 標高のタイルの、ある子孫のタイルの窓。(u, v)＝そのタイルの中の 0〜1（少しはみ出してもよい） */
+export class Heights {
+	private t: DemTile | null; private s: number; private ox = 0; private oy = 0;
+	/** この窓に入る標高の画素の数（1 辺） */
+	readonly pixels: number;
+	constructor(t: DemTile | null, d: number, npix: number) {
+		this.t = t; this.s = 2 ** -d;
+		for (let j = 0; j < d; j++) { const q = up(npix, j) % 4; this.ox += (q & 1) * 2 ** (j - d); this.oy += (q >> 1) * 2 ** (j - d); }
+		this.pixels = t ? t.W * this.s : 0;
+	}
+	/** 標高を持つ範囲へ丸めた座標（タイルの縁では外側を持たない） */
+	clampU(u: number): number { return this.t ? (clamp((this.ox + u * this.s) * this.t.W - 0.5, 0, this.t.W - 1) + 0.5 - this.ox * this.t.W) / (this.s * this.t.W) : u; }
+	clampV(v: number): number { return this.t ? (clamp((this.oy + v * this.s) * this.t.W - 0.5, 0, this.t.W - 1) + 0.5 - this.oy * this.t.W) / (this.s * this.t.W) : v; }
+	/** 双一次。値の無い所は 0（海面） */
+	at(u: number, v: number): number {
+		if (!this.t) return 0;
+		const { W, h } = this.t, x = clamp((this.ox + u * this.s) * W - 0.5, 0, W - 1), y = clamp((this.oy + v * this.s) * W - 0.5, 0, W - 1);
+		const x0 = Math.min(W - 2, x | 0), y0 = Math.min(W - 2, y | 0), fx = x - x0, fy = y - y0, i = y0 * W + x0;
+		const a = h[i] || 0, b = h[i + 1] || 0, c = h[i + W] || 0, d = h[i + W + 1] || 0;   // NaN（値なし）→ 0
+		return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+	}
+}
+
+/** MLT → 層 */
+export function decode(bytes: Uint8Array): Tile {
+	const out: Tile = new Map();
+	for (const table of decodeTile(bytes, undefined, true, true)) {
+		const ext = table.extent || 4096, layer: Layer = { features: [], meshes: [] };
+		if (!readMeshes(table, ext, layer.meshes)) for (const f of table.getFeatures()) {
+			const parts: Float32Array[] = [], box: Feature["box"] = [Infinity, Infinity, -Infinity, -Infinity];
+			for (const ring of f.geometry.coordinates as { x: number; y: number }[][]) {
+				const a = new Float32Array(ring.length * 2);
+				ring.forEach((p, i) => {
+					const x = a[2 * i] = p.x / ext, y = a[2 * i + 1] = p.y / ext;
+					if (x < box[0]) box[0] = x; if (y < box[1]) box[1] = y; if (x > box[2]) box[2] = x; if (y > box[3]) box[3] = y;
+				});
+				parts.push(a);
+			}
+			layer.features.push({ type: f.geometry.type % 3, props: f.properties ?? {}, parts, box });
+		}
+		if (layer.features.length || layer.meshes.length) out.set(table.name, layer);
+	}
+	return out;
+}
+/** 3D のメッシュの層（EqualTiles SPEC 5 節：頂点の列＝全部の (x, y) の後ろに z・cm）。違う形の層なら false */
+function readMeshes(table: any, ext: number, out: Mesh[]): boolean {
+	const g = table.geometryVector, tri: ArrayLike<number> | undefined = g.triangleOffsets, ring: ArrayLike<number> | undefined = g.topologyVector?.ringOffsets, n: number = g.numGeometries;
+	if (!tri || !ring || !g.indexBuffer || ring.length !== n + 1) return false;
+	const N = ring[n], vb: ArrayLike<number> = g.vertexBuffer;
+	if (!N || vb.length !== 2 * N + 2 * Math.ceil(N / 2)) return false;
+	const ground = table.propertyVectors?.find((v: any) => v?.name === "ground");
+	for (let i = 0; i < n; i++) {
+		const a = ring[i], m = ring[i + 1] - a, xy = new Float32Array(m * 2), z = new Float32Array(m), gr = ground?.getValue(i);
+		for (let k = 0; k < m; k++) { xy[2 * k] = vb[2 * (a + k)] / ext; xy[2 * k + 1] = vb[2 * (a + k) + 1] / ext; z[k] = vb[2 * N + a + k] / 100; }
+		out.push({ xy, z, tris: g.indexBuffer.slice(tri[i] * 3, tri[i + 1] * 3), ground: gr == null ? null : Number(gr) });
+	}
+	return true;
+}

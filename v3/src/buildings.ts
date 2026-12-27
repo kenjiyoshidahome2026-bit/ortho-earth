@@ -1,0 +1,56 @@
+// 建物の 1 枚（worker の中）：足形を押し出した箱と、屋根の形を持つメッシュ（LoD2）を、1 つの三角形の列にする。
+import earcut from "earcut";
+import type { Data, Heights } from "./data.ts";
+import { tileCenter } from "./ground.ts";
+import { ecef, sub, tilePoint } from "./math.ts";
+import type { LonLat } from "./math.ts";
+import { BUILDINGS } from "./style.ts";
+
+/** 1 頂点＝位置（f32×3・タイルの中心から）＋足元からの高さ（m） */
+export interface Buildings { vertices: Float32Array; indices: Uint32Array; min: number; max: number }
+/** 地面の格子と建物の足元のずれを隠すため、壁を下へ延ばす（m） */
+const SINK = 4;
+
+export async function buildBuildings(data: Data, order: number, npix: number): Promise<Buildings | null> {
+	const tile = await data.buildings(order, npix);
+	if (!tile) return null;
+	const at = tilePoint(order, npix), center = tileCenter(order, npix), v: number[] = [], idx: number[] = [];
+	let dem: Heights | null = null, min = Infinity, max = -Infinity;
+	const put = (ll: LonLat, foot: number, above: number) => {
+		const p = sub(ecef(ll[0], ll[1], foot + above), center); v.push(p[0], p[1], p[2], above);
+		if (foot < min) min = foot; if (foot + above > max) max = foot + above;
+	};
+	const footOf = async (ground: unknown, x: number, y: number): Promise<number> => typeof ground === "number" ? ground : (dem ??= await data.heights(order, npix)).at(x, y);
+
+	for (const f of tile.get("buildings")?.features ?? []) if (f.type === 2) {
+		const base = Math.max(0, +f.props.min_height || 0), top = Math.max(base + 0.5, +f.props.height || BUILDINGS.defaultHeight);
+		const foot = await footOf(f.props.ground, (f.box[0] + f.box[2]) / 2, (f.box[1] + f.box[3]) / 2);
+		for (const rings of polygons(f.parts)) {
+			const flat = rings.flatMap(r => Array.from(r)), n = flat.length / 2, first = v.length / 4;
+			const ll = Array.from({ length: n }, (_, i) => at(flat[2 * i], flat[2 * i + 1]));
+			for (const p of ll) put(p, foot, base > 0 ? base : -SINK);
+			for (const p of ll) put(p, foot, top);
+			let a = 0;
+			for (const r of rings) { const m = r.length / 2; for (let i = 0; i < m; i++) { const p = first + a + i, q = first + a + (i + 1) % m; idx.push(p, q, q + n, p, q + n, p + n); } a += m; }
+			for (const i of earcut(flat, rings.slice(0, -1).reduce<number[]>((h, r) => [...h, (h.at(-1) ?? 0) + r.length / 2], []))) idx.push(first + n + i);
+		}
+	}
+	for (const [name, layer] of tile) if (name !== "buildings") for (const m of layer.meshes) {
+		const foot = await footOf(m.ground, m.xy[0], m.xy[1]), first = v.length / 4;
+		for (let i = 0; i < m.z.length; i++) put(at(m.xy[2 * i], m.xy[2 * i + 1]), foot, m.z[i] <= 0 ? m.z[i] - SINK : m.z[i]);
+		for (const i of m.tris) idx.push(first + i);
+	}
+	return idx.length ? { vertices: new Float32Array(v), indices: new Uint32Array(idx), min, max } : null;
+}
+
+const area = (r: Float32Array): number => { let s = 0; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) s += r[j] * r[i + 1] - r[i] * r[j + 1]; return s / 2; };
+/** 環の列 → 面（外の環＋穴）。外は反時計回り・穴は時計回り（SPEC 5 節） */
+export function polygons(parts: Float32Array[]): Float32Array[][] {
+	const out: Float32Array[][] = [];
+	for (let r of parts) {
+		if (r.length > 2 && r[0] === r[r.length - 2] && r[1] === r[r.length - 1]) r = r.subarray(0, -2);   // 閉じる点の写し
+		if (r.length < 6) continue;
+		if (!out.length || area(r) > 0) out.push([r]); else out[out.length - 1].push(r);
+	}
+	return out;
+}

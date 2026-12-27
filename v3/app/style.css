@@ -1,0 +1,16 @@
+/* ortho の標準（Quiet Mono）：白い硝子・灰の枠・インク #2b3b57 */
+:root { --ink: #2b3b57; --dim: #5f6675; --panel: rgba(255, 255, 255, .88); --border: rgba(120, 130, 150, .45); }
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #080b16; font: 12px/1.5 system-ui, sans-serif; color: var(--ink); }
+#globe { position: fixed; inset: 0; outline: none; user-select: none; -webkit-user-select: none; }
+#tools { position: fixed; top: calc(10px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); display: grid; gap: 8px; }
+#tools button { width: 40px; height: 40px; display: grid; place-items: center; padding: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--ink); font: 600 13px system-ui, sans-serif; cursor: pointer; }
+#tools button:hover { background: #fff; }
+#tools svg { width: 24px; height: 24px; }
+:focus-visible { outline: 2px solid #3d6fd1; outline-offset: 2px; }
+#globe:focus-visible { outline: none; }
+#scale, #credit { position: fixed; bottom: calc(6px + env(safe-area-inset-bottom)); padding: 1px 6px; border-radius: 4px; background: var(--panel); }
+#scale { left: 10px; border: 1px solid var(--dim); border-top: 0; border-radius: 0; box-sizing: border-box; text-align: center; white-space: nowrap; padding: 0; }
+#credit { right: 10px; max-width: min(70vw, 720px); color: var(--dim); font-size: 11px; }
+#credit:empty, #scale:empty { display: none; }
+#message { position: fixed; left: 50%; bottom: 48px; transform: translateX(-50%); box-sizing: border-box; width: max-content; max-width: calc(100vw - 32px); margin: 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: #fff; font-size: 14px; }
+#message[hidden] { display: none; }

@@ -1,0 +1,36 @@
+// タイルを作る worker の入口。頼み（id つき）を受けて、作った物を transfer で返す。
+import { buildBuildings } from "./buildings.ts";
+import { Data } from "./data.ts";
+import { buildGround } from "./ground.ts";
+import type { Ground } from "./ground.ts";
+import type { Buildings } from "./buildings.ts";
+import type { Sources } from "./sources.ts";
+import { tilePoint } from "./math.ts";
+
+export interface Place { lon: number; lat: number; h: number; props: Record<string, any> }
+export interface Opened { attribution: string[]; placeOrders: number[]; buildingOrder: number; problems: string[] }
+/** 頼みの種類 → [渡す物, 返る物] */
+export interface Jobs {
+	open: [{ sources: Sources; dpr: number }, Opened];
+	ground: [{ order: number; npix: number }, Ground];
+	buildings: [{ order: number; npix: number }, Buildings | null];
+	places: [{ order: number; npix: number }, Place[]];
+}
+export type Job = keyof Jobs;
+export type Ask = { [K in Job]: { id: number; job: K; q: Jobs[K][0] } }[Job];
+export type Answer = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
+
+let data: Data, dpr = 1;
+async function run(m: Ask): Promise<[unknown, Transferable[]]> {
+	switch (m.job) {
+		case "open": data = new Data(m.q.sources); dpr = m.q.dpr; return [await data.open(), []];
+		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr); return [g, [g.vertices, g.picture, g.heights.buffer as ArrayBuffer]]; }
+		case "buildings": { const b = await buildBuildings(data, m.q.order, m.q.npix); return [b, b ? [b.vertices.buffer as ArrayBuffer, b.indices.buffer as ArrayBuffer] : []]; }
+		case "places": {
+			const { order, npix } = m.q, [fs, dem] = await Promise.all([data.places(order, npix), data.heights(order, npix)]), at = tilePoint(order, npix);
+			return [fs.flatMap(f => f.type ? [] : f.parts.map((p): Place => { const [lon, lat] = at(p[0], p[1]); return { lon, lat, h: Math.max(0, dem.at(p[0], p[1])), props: f.props }; })), []];
+		}
+	}
+}
+const port = self as unknown as { onmessage: (e: MessageEvent<Ask>) => void; postMessage(m: Answer, t?: Transferable[]): void };
+port.onmessage = ({ data: m }) => void run(m).then(([value, t]) => port.postMessage({ id: m.id, ok: true, value }, t), e => port.postMessage({ id: m.id, ok: false, error: String(e?.message ?? e) }));
