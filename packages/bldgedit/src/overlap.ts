@@ -4,7 +4,7 @@ import polygonClipping from "polygon-clipping";
 import type { MultiPolygon } from "polygon-clipping";
 import { partsOn } from "./attach.ts";
 import type { TileBuilding } from "./tile.ts";
-import { outlineOf, ringArea, zRange } from "./mesh.ts";
+import { footprintOf, ringArea, zRange } from "./mesh.ts";
 import type { EditMesh, Rings } from "./mesh.ts";
 
 /** lod2＝触らない既存の LoD2・edit＝組み直した棟・box＝元のままの LoD0／LoD1 */
@@ -31,7 +31,7 @@ function near(fs: readonly (Foot | null)[]): (f: Foot) => number[] {
 
 /** share＝小さい方の広さのうち、重なったとみなす割合。組み直した棟が 1 つも無い組は、元データのまま触らない */
 export function overlapPlan(shapes: readonly Shape[], prints: readonly Rings[], share = 0.1): OverlapPlan {
-	const F = shapes.map(s => foot(s.rings?.length ? s.rings : outlineOf(s.mesh))), P = prints.map(r => foot([r])), nearF = near(F), nearP = near(P);
+	const F = shapes.map(s => foot(s.rings?.length ? s.rings : footprintOf(s.mesh))), P = prints.map(r => foot([r])), nearF = near(F), nearP = near(P);
 	const hit = (a: Foot, b: Foot): boolean => cut(a.m, b.m) > share * Math.min(a.a, b.a), up = shapes.map((_, i) => i), root = (i: number): number => up[i] === i ? i : (up[i] = root(up[i]));
 	const onLod2 = new Set<number>(), linked = new Set<number>(); let pairs = 0;
 	shapes.forEach((s, i) => {

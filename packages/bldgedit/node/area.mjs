@@ -15,7 +15,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 const { decodeMLT } = await import("./setup.mjs"), { openDir, openStore } = await import("./store.mjs"), { sha256, run } = await import("./publish.mjs"), { lidarLod2, overlapEvidence } = await import("./lidar.mjs");
-const { cellBounds, areaCells, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, settle, overlapPlan, chooseByPoints, looseParts, outlineOf, newId, buildBox, classifyMesh, zRange } = await import("../src/index.ts");
+const { cellBounds, areaCells, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, settle, overlapPlan, chooseByPoints, looseParts, footprintOf, newId, buildBox, classifyMesh, zRange } = await import("../src/index.ts");
 
 const CROP = path.join(path.dirname(fileURLToPath(import.meta.url)), "../pointcloud/crop.py");
 export const ORDER = 12, LIVE = "https://r2.equaltiles.org/GIS/hpx/jtrial/world/", DEM = "https://r2.equaltiles.org/GIS/hpx/jtrial-parts/dem/";
@@ -72,7 +72,7 @@ export async function fixOverlaps({ cell, npix, work, prints, source, license, p
 	const shapes = () => [...buildings.filter(b => !(b.info.raised && b.info.lod > 0) && edits.items[b.id]?.mesh !== null).map(b => ({ id: b.id, kind: edits.items[b.id] ? "edit" : b.info.lod >= 2 ? "lod2" : "box", mesh: edits.items[b.id]?.mesh ?? b.mesh, ...(b.rings && !edits.items[b.id] ? { rings: b.rings } : {}) })), ...Object.entries(edits.items).filter(([id, e]) => id.startsWith("new|") && e.mesh).map(([id, e]) => ({ id, kind: "edit", mesh: e.mesh }))];
 	const all = shapes(), plan = overlapPlan(all, polys), out = { pairs: plan.pairs, onLod2: plan.onLod2.length, fixed: 0, kept: 0, dropped: 0, lidar: 0, box: 0, left: {}, after: 0 };
 	for (const id of plan.onLod2) { review[id] = { ...edits.items[id], why: "既存の LoD2 と重なる" }; delete edits.items[id]; }
-	const back = new Set(plan.onLod2), leave = why => { out.left[why] = (out.left[why] ?? 0) + 1; }, foot = new Map(all.map(s => [s.id, s.rings ?? outlineOf(s.mesh)]));
+	const back = new Set(plan.onLod2), leave = why => { out.left[why] = (out.left[why] ?? 0) + 1; }, foot = new Map(all.map(s => [s.id, s.rings ?? footprintOf(s.mesh)]));
 	const ask = plan.groups.filter(g => { const why = g.members.some(m => back.has(m)) ? "既存の LoD2 と重なる" : g.why === "地理院に合う足形が無い" ? null : g.why; if (why) leave(why); return !why; }).map(g => g.why ? { ...g, prints: [] } : g);
 	let seen = []; if (ask.length) try { log(`升 ${npix}：重なり ${ask.length} 組を点群で見る`); seen = await evidence({ groups: ask.map(g => ({ members: g.members.map(id => foot.get(id)), prints: g.prints.map(k => [polys[k]]) })), frame, source, dir: path.join(work, "tmp", `${npix}-evidence`), cache: path.join(work, "pointcloud"), python, log }); } catch (e) { if (!NO_POINTS.test(e.message)) throw e; }
 	const todo = [], drop = new Set(), info = new Map(), record = [];

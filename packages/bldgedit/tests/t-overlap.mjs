@@ -3,13 +3,19 @@ process.env.HPX_AUTHALIC = "1";
 import assert from "node:assert/strict";
 import fs from "node:fs"; import os from "node:os"; import path from "node:path";
 import { execFileSync } from "node:child_process"; import { fileURLToPath } from "node:url";
-const { chooseByPoints, looseParts, overlapPlan, tileAt, tileFrame, buildBox, buildRoof, classifyMesh, emptyEdits } = await import("../src/index.ts"), { fixOverlaps } = await import("../node/area.mjs");
+const { chooseByPoints, footprintOf, outlineOf, looseParts, overlapPlan, tileAt, tileFrame, buildBox, buildRoof, classifyMesh, emptyEdits } = await import("../src/index.ts"), { fixOverlaps } = await import("../node/area.mjs");
 const rect = (x, y, w, h) => [[[x, y], [x + w, y], [x + w, y + h], [x, y + h]]], box = (x, y, w, h, z = 6) => buildBox([rect(x, y, w, h)], z, 0), S = (id, kind, mesh) => ({ id, kind, mesh });
 {	// 重なる 2 棟＋足形 2 つ・触れるだけの隣・組み直しの無い重なり・LoD2 との重なり・足形の無い所・隣も巻き込む足形
 	const shapes = [S("a", "edit", box(0, 0, 12, 10)), S("b", "edit", box(8, 0, 12, 10)), S("c", "box", box(20.05, 0, 10, 10)), S("d", "box", box(100, 0, 10, 10)), S("e", "box", box(105, 0, 10, 10)), S("f", "edit", box(200, 0, 10, 10)), S("g", "lod2", box(205, 0, 20, 20)), S("h", "edit", box(300, 0, 10, 10)), S("i", "edit", box(305, 0, 10, 10)), S("j", "edit", box(400, 0, 10, 10)), S("k", "edit", box(407, 0, 10, 10)), S("l", "box", box(417, 0, 10, 10))];
 	const p = overlapPlan(shapes, [rect(0, 0, 10, 10), rect(10, 0, 10, 10), rect(400, 0, 17, 10), rect(415, 0, 12, 10), rect(20.05, 0, 10, 10)]);
 	assert.equal(p.pairs, 4); assert.deepEqual(p.onLod2, ["f"]); const of = id => p.groups.find(g => g.members.includes(id));
 	assert.deepEqual([of("a").members.sort(), of("a").prints.sort(), of("a").why], [["a", "b"], [0, 1], undefined]); assert.match(of("h").why, /足形が無い/); assert.deepEqual(of("j").members.sort(), ["j", "k", "l"].slice(0, of("j").members.length)); assert.equal(of("d"), undefined); assert.equal(of("c"), undefined);
+}
+{	// 屋根が別の地物に分かれた段付きの棟：床か、床も無ければ壁の下端で広さを数える
+	const area = rs => rs.flat().reduce((s, r) => s + r.reduce((a, u, i) => { const w = r[(i + 1) % r.length]; return a + (u[0] * w[1] - w[0] * u[1]) / 2; }, 0), 0), only = (m, keep) => ({ ...m, t: m.t.filter((_, i) => { const z = [0, 1, 2].map(k => m.p[3 * m.t[i - i % 3 + k] + 2]); return keep(Math.min(...z), Math.max(...z)); }) });
+	const L = [[[[0, 0], [30, 0], [30, 10], [10, 10], [10, 30], [0, 30]]]], full = buildBox(L, 8, 0), flat = buildBox([rect(0, 0, 30, 30)], 8, 0), noRoof = only(full, lo => lo < 1), walls = only(full, (lo, hi) => lo < 1 && hi > 1);
+	assert.ok(Math.abs(area(footprintOf(full)) - 500) < 1); assert.ok(area(outlineOf(noRoof)) < 5); assert.ok(Math.abs(area(footprintOf(noRoof)) - 500) < 1, `${area(footprintOf(noRoof))}`); assert.ok(Math.abs(area(footprintOf(walls)) - 500) < 1, `${area(footprintOf(walls))}`); assert.deepEqual(footprintOf(flat), outlineOf(flat));
+	const small = overlapPlan([{ id: "big", kind: "box", mesh: noRoof }, { id: "s", kind: "edit", mesh: box(25, 0, 10, 10) }], []); assert.equal(small.pairs, 1);
 }
 {	// 足形が合う・足形が空き地・今の家が消える・決められない
 	const t = (c, m, p) => chooseByPoints(c, m, p); assert.deepEqual(t({ "0|0": [400, 10, 0], "1|1": [400, 0, 5], "0,1|0": [40, 0, 0] }, 2, 2), { how: "prints" });
