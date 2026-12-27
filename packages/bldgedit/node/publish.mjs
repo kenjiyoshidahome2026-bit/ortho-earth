@@ -77,6 +77,7 @@ export async function buildPatch({ store, edits, work, log = () => {}, attributi
 		t.want = lessSame(path.join(dir, `out-${t.face}`), t.name, t.want); checkCounts(t.name, t.want, got); t.after = got;
 	}
 	const index = JSON.parse(fs.readFileSync(path.join(last, "index.json"), "utf8")), built = { ask: tiles.some(t => t.uses.some(u => u.verdict === "ask")), dir, baseMade: idx.made, faces: [...byFace.keys()], tiles, index, lod3: await buildLod3({ store, edits, bases, dir, load: loadGlb ?? (() => { throw new Error("GLB の読み口が無い"); }) }) };
+	if (Number.isFinite(index.trees?.count) && !edits.some(e => e.restore)) index.trees = { ...index.trees, count: index.trees.count + tiles.reduce((s, t) => s + (t.trees ? t.trees[1] - t.trees[0] : 0), 0) };   // 目録の木の数（前の版に戻す時は数えない）
 	if (built.lod3?.files.length) log(`LoD3 の GLB ${built.lod3.files.length} 個を用意した`);
 	fs.writeFileSync(path.join(dir, "built.json"), JSON.stringify(built));
 	log("手元での組み立てと数の突き合わせが済んだ");
