@@ -1,6 +1,6 @@
 # Studio から渡された建物を開き、保存（Ctrl+S・Cmd+S）のたびに、同じ GLB へ書き戻す。
 #   blender --python open_in_blender.py -- building.glb [around.glb]
-#   building.glb の形だけを書き戻す。around.glb は見比べるための周りの建物で、選べず、書き戻しにも入らない
+#   building.glb の形だけを書き戻す。around.glb は見比べるための周りの建物で、初めは隠してあり、選べず、書き戻しにも入らない
 import os
 import sys
 
@@ -69,6 +69,7 @@ def setup():
             if o.type == "MESH":
                 o.data.materials.clear()
                 o.data.materials.append(grey)
+        bpy.context.view_layer.layer_collection.children[col.name].hide_viewport = True  # 初めは直す建物だけを見せる。右上の一覧の目の印で出せる
     for o in bpy.context.view_layer.objects:
         o.select_set(o in mine)
     meshes = [o for o in mine if o.type == "MESH"]
