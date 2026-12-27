@@ -24,22 +24,22 @@ class W {
 }
 const zz = (v: number): number => ((v << 1) ^ (v >> 31)) >>> 0;
 // ストリームの頭＝[物理の型 << 4 | 論理の型][論理の技 1 << 5 | 技 2 << 2 | 物理の技][値の数][バイト数]（@maplibre/mlt の streamMetadataDecoder と同じ並び）
-const LENGTH = 3, DATA = 1, OFFSET = 2, L_PARTS = 2, L_RINGS = 3, L_TRIANGLES = 4, O_INDEX = 1, D_VERTEX = 3, VARINT = 2, CW_DELTA = 2;
+const LENGTH = 3, DATA = 1, OFFSET = 2, L_PARTS = 2, L_RINGS = 3, L_TRIANGLES = 4, O_INDEX = 1, D_VERTEX = 3, VARINT = 2, CW_DELTA = 2, DELTA = 1;
 function stream(out: W, phys: number, logical: number, llt1: number, count: number, body: W): void {
 	out.byte((phys << 4) | logical); out.byte((llt1 << 5) | VARINT); out.varint(count); out.varint(body.n); out.bytes(body.b.subarray(0, body.n));
 }
 
 /** メッシュの列 → MLT の層 1 つ（そのままタイルに連結できる）。ground（棟ごとの足元の地面の海抜 m）を渡すと属性の列 ground（FLOAT・null なし）を足す
- *  （2026-12-13 Kenji 裁定 A：LoD2 も Overture の建物と同じく地面の高さを持つ＝標高の束なしで立つ）。z は今どおり足元から */
-export function encodeMltMeshLayer(name: string, extent: number, meshes: readonly MltMesh[], ground?: ArrayLike<number> | null): Uint8Array {
+ *  （2026-12-13 Kenji 裁定 A：LoD2 も Overture の建物と同じく地面の高さを持つ＝標高の束なしで立つ）。z は今どおり足元から。deltaIndex＝添字を 1 つ前との差で書く（MLT の DELTA＝公式の解読器でそのまま解ける） */
+export function encodeMltMeshLayer(name: string, extent: number, meshes: readonly MltMesh[], ground?: ArrayLike<number> | null, { deltaIndex = false }: { deltaIndex?: boolean } = {}): Uint8Array {
 	if (ground && ground.length !== meshes.length) throw new Error("mlt-mesh: ground length");
 	const types = new W(), parts = new W(), rings = new W(), ntri = new W(), index = new W(), vert = new W();
-	let N = 0, nIdx = 0, px = 0, py = 0;
+	let N = 0, nIdx = 0, pi = 0, px = 0, py = 0;
 	for (const m of meshes) {
 		const nv = m.xy.length / 2;
 		if (m.z.length !== nv || m.tris.length % 3) throw new Error("mlt-mesh: bad mesh");
 		types.varint(2); parts.varint(1); rings.varint(nv); ntri.varint(m.tris.length / 3);   // 2＝POLYGON
-		for (let i = 0; i < m.tris.length; i++) { if (m.tris[i] >= nv) throw new Error("mlt-mesh: index out of range"); index.varint(m.tris[i]); }
+		for (let i = 0; i < m.tris.length; i++) { if (m.tris[i] >= nv) throw new Error("mlt-mesh: index out of range"); index.varint(deltaIndex ? zz(m.tris[i] - pi) : m.tris[i]); pi = m.tris[i]; }
 		for (let i = 0; i < nv; i++) { const x = m.xy[2 * i], y = m.xy[2 * i + 1]; vert.varint(zz(x - px)); vert.varint(zz(y - py)); px = x; py = y; }
 		N += nv; nIdx += m.tris.length;
 	}
@@ -53,7 +53,7 @@ export function encodeMltMeshLayer(name: string, extent: number, meshes: readonl
 	stream(col, LENGTH, L_PARTS, 0, meshes.length, parts);
 	stream(col, LENGTH, L_RINGS, 0, meshes.length, rings);
 	stream(col, LENGTH, L_TRIANGLES, 0, meshes.length, ntri);
-	stream(col, OFFSET, O_INDEX, 0, nIdx, index);
+	stream(col, OFFSET, O_INDEX, deltaIndex ? DELTA : 0, nIdx, index);
 	stream(col, DATA, D_VERTEX, CW_DELTA, 2 * N + 2 * Math.ceil(N / 2), vert);
 	const nameB = new TextEncoder().encode(name), body = new W();
 	body.varint(1); body.varint(nameB.length); body.bytes(nameB); body.varint(extent); body.varint(ground ? 2 : 1); body.varint(4);   // タグ 1・列＝幾何（型の番号 4）

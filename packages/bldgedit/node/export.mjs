@@ -6,7 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { CORE_SCRIPTS } from "./setup.mjs";
 import { run, sha256 } from "./publish.mjs";
-import { cellName, cellPlan, treePlan, structPlan, writeStructs, writePlans, writeTrees, wanted, checkCounts, counts, modelOf } from "./cell.mjs";
+import { cellName, cellPlan, treePlan, structPlan, writeStructs, writePlans, writeTrees, wanted, lessSame, checkCounts, counts, modelOf } from "./cell.mjs";
 import { readVersion } from "./history.mjs";
 import { cellOf } from "../../ortho-core/src/healpix.ts";
 import { atLevel } from "../src/level.ts";
@@ -28,7 +28,7 @@ export async function exportMlt({ store, npix, edits = null, level, dir, log = (
 		fs.rmSync(dir, { recursive: true, force: true }); const live = path.join(dir, "live"), prev = path.join(dir, "prev"), out = path.join(dir, "out"), face = cellOf(order, npix).face; for (const d of [live, prev]) fs.mkdirSync(d, { recursive: true });
 		fs.writeFileSync(path.join(live, `${name}.mlt`), c.bytes ?? new Uint8Array()); fs.writeFileSync(path.join(prev, "index.json"), JSON.stringify({ ...idx, faces: [], cover: { ...idx.cover, cells: [] } }));   // 空の束に当てる＝面の束を写さない
 		const swaps = [await writeTrees(path.join(dir, "trees"), idx, face, [plan], mlt), ...writeStructs(path.join(dir, "structs"), [plan])].filter(Boolean); log(`${plan.adds.length} 棟の形を入れ替える`); await run(process.execPath, [path.join(CORE_SCRIPTS, "patch-meshes.mjs"), `--live=${live}`, `--prev=${prev}`, `--face=${face}`, `--out=${out}`, `--mlt=${mlt}`, `--add=${writePlans(path.join(dir, "add"), idx, [plan])}`, ...swaps.map(s => `--swap=${s}`)], { log, env: { HPX_AUTHALIC: idx.lat === "authalic" ? "1" : "0" } });
-		bytes = new Uint8Array(fs.readFileSync(path.join(out, `${name}.mlt`))); checkCounts(name, wanted(counts(c.bytes), plan), counts(bytes));
+		bytes = new Uint8Array(fs.readFileSync(path.join(out, `${name}.mlt`))); checkCounts(name, lessSame(out, name, wanted(counts(c.bytes), plan)), counts(bytes));
 	}
 	return { name: `norder${order}-${name}-lod${level}.mlt`, type: "application/octet-stream", bytes: new Uint8Array(bytes), buildings: r.shapes.length, structures: c.structures.length, trees: c.trees.length, notes: lostNotes(r) };
 }

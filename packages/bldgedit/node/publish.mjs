@@ -11,7 +11,7 @@ import { PATCH } from "./store.mjs";
 import { openPMTiles } from "../../ortho-core/scripts/lib/pm-read.mjs";
 import { cellOf, hpxLatMismatch } from "../../ortho-core/src/healpix.ts";
 import { buildLod3, uploadLod3 } from "./lod3.mjs";
-import { cellName, cellPlan, modelOf, treePlan, structPlan, writeStructs, writePlans, writeTrees, wanted, checkCounts, counts } from "./cell.mjs";
+import { cellName, cellPlan, modelOf, treePlan, structPlan, writeStructs, writePlans, writeTrees, wanted, lessSame, checkCounts, counts } from "./cell.mjs";
 import { keepVersions, recordVersions, readVersion } from "./history.mjs";
 import { checkEdits, hasEdits } from "../src/edits.ts";
 import { FLAT_LAYER } from "../src/tile.ts";
@@ -74,7 +74,7 @@ export async function buildPatch({ store, edits, work, log = () => {}, attributi
 	// 出来た束を開いて数を突き合わせる：外した分だけ減り、足した分だけ増え、ほかの層は変わらない
 	for (const t of tiles) {
 		const c = cellOf(order, t.npix), pm = await openPMTiles(path.join(dir, `out-${t.face}`, `face${t.face}.pmtiles`)), got = counts((await pm.get(order, c.ix, c.iy))?.data); pm.close();
-		checkCounts(t.name, t.want, got); t.after = got;
+		t.want = lessSame(path.join(dir, `out-${t.face}`), t.name, t.want); checkCounts(t.name, t.want, got); t.after = got;
 	}
 	const index = JSON.parse(fs.readFileSync(path.join(last, "index.json"), "utf8")), built = { ask: tiles.some(t => t.uses.some(u => u.verdict === "ask")), dir, baseMade: idx.made, faces: [...byFace.keys()], tiles, index, lod3: await buildLod3({ store, edits, bases, dir, load: loadGlb ?? (() => { throw new Error("GLB の読み口が無い"); }) }) };
 	if (built.lod3?.files.length) log(`LoD3 の GLB ${built.lod3.files.length} 個を用意した`);
