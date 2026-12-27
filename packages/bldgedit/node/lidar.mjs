@@ -8,7 +8,7 @@ import { CORE_SCRIPTS, ROOT } from "./setup.mjs";
 import { readGlb, weld } from "../../ortho-core/scripts/glb-equaltiles.mjs";
 import { metresPerDegree } from "../src/frame.ts";
 
-const CROP = path.join(ROOT, "packages/bldgedit/pointcloud/crop.py"), BUILD = path.join(CORE_SCRIPTS, "kokkai/lidar-buildings.py");
+const CROP = path.join(ROOT, "packages/bldgedit/pointcloud/crop.py"), EVIDENCE = path.join(ROOT, "packages/bldgedit/pointcloud/evidence.py"), BUILD = path.join(CORE_SCRIPTS, "kokkai/lidar-buildings.py");
 
 /** 点群の出どころの一覧（crop.py が持つ） */
 export async function listSources(python = "python3") { return JSON.parse((await run(python, [CROP, "--list"])).trim()); }
@@ -59,4 +59,14 @@ export async function lidarLod2({ buildings, ids, frame, source, dir, cache, pyt
 	}));
 	for (const id of ids) if (!built[id] && !skipped[id]) skipped[id] = "点群の範囲の外";
 	return { built, skipped, points: path.join(dir, "points.bin"), attribution: meta.attribution, license: meta.license ?? "unknown", count: meta.count };
+}
+
+/** 重なりの組ごとに、点群でいま建っている所を数える。groups＝[{ members, prints }]（どれも東・北 m の多角形の列）。返り＝evidence.py の出力 */
+export async function overlapEvidence({ groups, frame, source, dir, cache, python = "python3", log = () => {}, signal }) {
+	fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true }); const ll = ps => ps.map(p => p.map(r => r.map(([e, n]) => frame.toLonLat(e, n))));
+	const boxes = groups.map(g => { let e0 = Infinity, n0 = Infinity, e1 = -Infinity, n1 = -Infinity; for (const [e, n] of [...g.members, ...g.prints].flat(3)) { e0 = Math.min(e0, e); e1 = Math.max(e1, e); n0 = Math.min(n0, n); n1 = Math.max(n1, n); } return [...frame.toLonLat(e0 - 15, n0 - 15), ...frame.toLonLat(e1 + 15, n1 + 15)]; });
+	const req = path.join(dir, "request.json"), npz = path.join(dir, "points.npz"), ask = path.join(dir, "groups.json"), out = path.join(dir, "evidence.json");
+	fs.writeFileSync(req, JSON.stringify({ source, boxes, cache, out: npz, view: path.join(dir, "points.bin"), frame: { lon: frame.lon, lat: frame.lat, mx: frame.mx, my: frame.my } })); await run(python, [CROP, req], { log, signal });
+	const meta = JSON.parse(fs.readFileSync(path.join(dir, "points.json"), "utf8")); fs.writeFileSync(ask, JSON.stringify({ epsg: meta.epsg, out, groups: groups.map(g => ({ members: g.members.map(ll), prints: g.prints.map(ll) })) }));
+	await run(python, [EVIDENCE, npz, ask], { log, signal }); return JSON.parse(fs.readFileSync(out, "utf8"));
 }

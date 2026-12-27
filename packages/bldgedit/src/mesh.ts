@@ -127,14 +127,28 @@ export function outlineOf(m: EditMesh): Rings[] {
 	for (const grid of [0.02, 0.1, 0.25]) try { return outlineAt(m, grid); } catch { /* 細かすぎる切れ端で合わせられない形は、格子を粗くしてもう一度 */ }
 	return [];
 }
-function outlineAt(m: EditMesh, grid: number): Rings[] {
-	const [lo, hi] = zRange(m), base = lo + Math.min(1, (hi - lo) * 0.3), polys: Polygon[] = [], q = (v: number): number => Math.round(v / grid) * grid;   // 格子にそろえる＝継ぎ目の糸くずを出さない
+function outlineAt(m: EditMesh, grid: number, extra: readonly (readonly [number, number][])[] = []): Rings[] {
+	const [lo, hi] = zRange(m), base = lo + Math.min(1, (hi - lo) * 0.3), polys: Polygon[] = [], q = (v: number): number => Math.round(v / grid);   // 格子にそろえる＝継ぎ目の糸くずを出さない。合わせるのは整数のまま（0.02 の倍数の丸めの誤差で polygon-clipping が終わらない棟があった：2026-12-27 升 20797721 の buildings3d|7074）
+	const add = (r0: readonly (readonly [number, number])[]): void => { const r = r0.map(([x, y]) => [q(x), q(y)] as [number, number]); if (Math.abs(ringArea(r)) * grid * grid >= 0.02) polys.push([[...r, r[0]]]); };
 	for (let i = 0; i < m.t.length; i += 3) {
 		const v = [0, 1, 2].map(k => 3 * m.t[i + k]); if (Math.max(...v.map(k => m.p[k + 2])) < base) continue;
-		const r = v.map(k => [q(m.p[k]), q(m.p[k + 1])] as [number, number]); if (Math.abs(ringArea(r)) < 0.02) continue;
-		polys.push([[...r, r[0]]]);
+		add(v.map(k => [m.p[k], m.p[k + 1]] as const));
 	}
-	if (!polys.length) return [];
+	extra.forEach(add); if (!polys.length) return [];
 	const u: MultiPolygon = polygonClipping.union(polys[0], ...polys.slice(1));
-	return u.map(poly => poly.map((r, i) => { const c = cleanRing(r.slice(0, -1) as [number, number][]), a = ringArea(c); return (a > 0) === (i === 0) ? c : c.reverse(); }).filter(r => r.length > 2 && Math.abs(ringArea(r)) > 0.3)).filter(r => r.length && ringArea(r[0]) > 1);
+	return u.map(poly => poly.map((r, i) => { const c = cleanRing(r.slice(0, -1).map(([x, y]) => [x * grid, y * grid] as [number, number])), a = ringArea(c); return (a > 0) === (i === 0) ? c : c.reverse(); }).filter(r => r.length > 2 && Math.abs(ringArea(r)) > 0.3)).filter(r => r.length && ringArea(r[0]) > 1);
+}
+/** 建物が占める足形。屋根が別の地物（段付きの棟の部品）に分かれて本体に無い時は、床の面も、床も無ければ壁の下端の輪も合わせる。屋根がそろっている棟は outlineOf と同じ */
+export function footprintOf(m: EditMesh): Rings[] {
+	const { p, t } = m, [lo, hi] = zRange(m), low = lo + 0.3, base = lo + Math.min(1, (hi - lo) * 0.3), floor: [number, number][][] = [], next = new Map<string, [number, number][]>(), key = (a: readonly [number, number]): string => `${Math.round(a[0] * 50)},${Math.round(a[1] * 50)}`; let roof = 0, area = 0;
+	for (let i = 0; i < t.length; i += 3) {
+		const v = [t[i], t[i + 1], t[i + 2]], r = v.map(k => [p[3 * k], p[3 * k + 1]] as [number, number]), a = Math.abs(ringArea(r)), up = v.map(k => p[3 * k + 2] > low);
+		if (!up.includes(true)) { if (a > 0.02) { floor.push(r); area += a; } } else if (v.some(k => p[3 * k + 2] >= base)) roof += a;
+		if (up.filter(Boolean).length === 1) { const k = up.indexOf(true), from = r[(k + 1) % 3], to = r[(k + 2) % 3], f = key(from); if (f !== key(to)) next.set(f, [...(next.get(f) ?? []), to]); }   // 壁の下端の辺
+	}
+	const rings = floor.slice();
+	if (!floor.length) for (const start of [...next.keys()]) for (let at = start, r: [number, number][] = []; next.get(at)?.length;) { const to = next.get(at)!.pop()!; r.push(to); at = key(to); if (at === start) { const a = ringArea(r); if (a > 0) { rings.push(r); area += a; } r = []; } }   // 右回りの輪は中庭
+	if (area <= roof + 1) return outlineOf(m);
+	for (const grid of [0.02, 0.1, 0.25]) try { return outlineAt(m, grid, rings); } catch { /* 格子を粗くしてもう一度 */ }
+	return outlineOf(m);
 }

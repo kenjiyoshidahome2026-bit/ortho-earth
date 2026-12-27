@@ -1,6 +1,6 @@
 // 3 次元の三角形メッシュ（頂点＝経度・緯度・足元からの高さ m）を、EqualTiles のタイルごとの MLT のメッシュ（tile-formats の mlt-mesh）に分ける（2026-12-06・PLATEAU LOD2 の試し焼き）。
-// ・棟＝位置を共有する三角形のつながり（連結成分）。壁を共有する隣の建物は 1 つにまとまる
-// ・1 棟は切らずに、代表点（頂点の平均）を含むタイル 1 枚へ丸ごと（建物の束と同じ・座標はタイルの外へはみ出してよい）
+// ・棟＝位置を共有する三角形のつながり（連結成分）に、その上に載る部品（屋上の機械室など）を合わせた物＝部品だけの地物を作らない（2026-12-27 Kenji「建物に乗る部品という範疇がなくなることを望みます」）。壁を共有する隣の建物は 1 つにまとまる
+// ・1 棟は切らずに、代表点（頂点の平均。屋上の部品は、載っている建物の代表点）を含むタイル 1 枚へ丸ごと（建物の束と同じ・座標はタイルの外へはみ出してよい）
 // ・巻きは棟ごとに外向きへそろえる（orientOutward・2026-12-07＝PLATEAU は 1 棟の中で巻きが混ざっていた）。stats.flipped＝裏返した三角形の数
 // ・タイルの中の座標は HEALPix の面の (x, y)（y は上向き＝他の EqualTiles の束と同じ。読む側 hpxToTileFrame が裏返す）
 import { lonLatToXYF, nestOf } from "../../src/healpix.ts";
@@ -19,15 +19,41 @@ export function meshComponents(lon, lat, h, idx) {
 	return { id, comps: [...by.values()] };
 }
 
+const RAISED_M = 2, GAP_M = 3, GRID_M = 25;
+/** つながりごとの、属する棟（土台のつながりの番号）。建物に載る部品（屋上の機械室など＝足元が 2 m より上）は、真下で支える塊に属する＝升の境で建物と部品が別の升に分かれない（2026-12-27 Kenji「隣の屋根のうえにある立体が越境しています」）。
+ *  支える塊＝三角形が部品の中心の下に掛かり、下端がより低く、上端が部品の下端に届く（3 m まで）物のうち、一番近い物。部品の上の部品は下までたどる。無ければ自分だけで 1 棟 */
+export function componentHomes(comps, { lon, lat, h, idx }) {
+	const c = comps.map((tl, i) => {
+		const vs = new Set(); for (const t of tl) for (let k = 0; k < 3; k++) vs.add(idx[3 * t + k]);
+		let x = 0, y = 0, lo = Infinity, hi = -Infinity; for (const v of vs) { x += lon[v]; y += lat[v]; lo = Math.min(lo, h[v]); hi = Math.max(hi, h[v]); }
+		return { x: x / vs.size, y: y / vs.size, lo, hi, i, on: null, gap: Infinity };
+	});
+	const parts = c.filter(p => p.lo > RAISED_M); if (parts.length && parts.length < c.length) {
+		const gy = GRID_M / 110540, gx = gy / Math.max(0.01, Math.cos(parts[0].y * Math.PI / 180)), cell = new Map();
+		for (const p of parts) { const k = `${Math.floor(p.x / gx)},${Math.floor(p.y / gy)}`, l = cell.get(k); if (l) l.push(p); else cell.set(k, [p]); }
+		comps.forEach((tl, i) => {
+			const o = c[i]; for (const t of tl) {
+				const [a, b, d] = [idx[3 * t], idx[3 * t + 1], idx[3 * t + 2]], x0 = Math.min(lon[a], lon[b], lon[d]), x1 = Math.max(lon[a], lon[b], lon[d]), y0 = Math.min(lat[a], lat[b], lat[d]), y1 = Math.max(lat[a], lat[b], lat[d]);
+				for (let gi = Math.floor(x0 / gx); gi <= Math.floor(x1 / gx); gi++) for (let gj = Math.floor(y0 / gy); gj <= Math.floor(y1 / gy); gj++) for (const p of cell.get(`${gi},${gj}`) ?? []) {
+					const gap = Math.abs(o.hi - p.lo); if (p === o || gap >= p.gap || o.lo >= p.lo - 0.1 || o.hi < p.lo - GAP_M) continue;
+					const s = (u, v) => (lon[v] - lon[u]) * (p.y - lat[u]) - (lat[v] - lat[u]) * (p.x - lon[u]), r = s(a, b), q = s(b, d), w = s(d, a);
+					if ((r >= 0 && q >= 0 && w >= 0 || r <= 0 && q <= 0 && w <= 0) && r + q + w !== 0) { p.on = o; p.gap = gap; }
+				}
+			}
+		});
+	}
+	return c.map(p => { let o = p; while (o.on) o = o.on; return o.i; });
+}
+
 /** メッシュ → タイルごとのメッシュの列。戻り＝{ tiles: Map<npix, MltMesh[]>, stats }。
  *  whole＝つながりで分けずに全体を 1 棟とする（元が棟ごとに分かれている時＝3D BAG・壁を共有する長屋を 1 棟にまとめない） */
 export function meshToHpxTiles({ lon, lat, h, idx }, order, extent, zUnit = 0.01, into = new Map(), { whole = false, stats: st = null } = {}) {
-	const comps = whole ? [Array.from({ length: idx.length / 3 }, (_, t) => t)] : meshComponents(lon, lat, h, idx).comps, N = 2 ** order, f = { face: 0, x: 0, y: 0 };
+	const parts = whole ? [Array.from({ length: idx.length / 3 }, (_, t) => t)] : meshComponents(lon, lat, h, idx).comps, N = 2 ** order, f = { face: 0, x: 0, y: 0 };
 	const stats = st ?? { buildings: 0, tris: 0, verts: 0, dropped: 0, offFace: 0, flipped: 0 };
-	for (const tl of comps) {
-		const vs = new Set(); for (const t of tl) { vs.add(idx[3 * t]); vs.add(idx[3 * t + 1]); vs.add(idx[3 * t + 2]); }
-		let sx = 0, sy = 0; for (const v of vs) { sx += lon[v]; sy += lat[v]; }
-		lonLatToXYF(sx / vs.size, sy / vs.size, f);
+	const by = new Map(); componentHomes(parts, { lon, lat, h, idx }).forEach((r, i) => { const l = by.get(r); if (l) l.push(i); else by.set(r, [i]); });
+	for (const [root, ids] of by) {
+		const vs = new Set(), tl = ids.length > 1 ? ids.flatMap(i => parts[i]) : parts[root]; for (const t of parts[root]) for (let k = 0; k < 3; k++) vs.add(idx[3 * t + k]);
+		let sx = 0, sy = 0; for (const v of vs) { sx += lon[v]; sy += lat[v]; } lonLatToXYF(sx / vs.size, sy / vs.size, f);   // 代表点は土台だけで取る
 		const face = f.face, ix = Math.min(N - 1, Math.floor(f.x * N)), iy = Math.min(N - 1, Math.floor(f.y * N));
 		const key = new Map(), xy = [], z = [], tris = [], src = []; let bad = false;
 		const vert = v => {

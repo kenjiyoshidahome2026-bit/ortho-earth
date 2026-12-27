@@ -7,22 +7,27 @@ import { zRange } from "./mesh.ts";
 /** 東・北 m の点の地面の海抜（m）。標高が無い所は NaN */
 export type GroundAt = (e: number, n: number) => number;
 
-/** タイルの中を n×n に割った格子で標高を読み、間は直線でつなぐ。どこにも標高が無ければ null */
-export async function tileGround(frame: TileFrame, height: (lon: number, lat: number) => Promise<number>, n = 128): Promise<GroundAt | null> {
-	const W = n + 1, h = new Float64Array(W * W), read = async (i: number, j: number): Promise<void> => { const [e, k] = frame.toLocal(i / n, j / n), [lon, lat] = frame.toLonLat(e, k); h[j * W + i] = await height(lon, lat); };
-	await read(n >> 1, n >> 1);   // 真ん中を先に読む＝要るタイルが手元に来てから残りを引く
+/** タイルの中を n×n に割った格子で標高を読み、間は直線でつなぐ。pad＝升の外側も読む目の数（縁をまたぐ棟のため。その先は縁の値）。どこにも標高が無ければ null */
+export async function tileGround(frame: TileFrame, height: (lon: number, lat: number) => Promise<number>, n = 128, pad = 0): Promise<GroundAt | null> {
+	const W = n + 1 + 2 * pad, h = new Float64Array(W * W), read = async (i: number, j: number): Promise<void> => { const [e, k] = frame.toLocal((i - pad) / n, (j - pad) / n), [lon, lat] = frame.toLonLat(e, k); h[j * W + i] = await height(lon, lat); };
+	await read(W >> 1, W >> 1);   // 真ん中を先に読む＝要るタイルが手元に来てから残りを引く
 	const all: Promise<void>[] = []; for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) all.push(read(i, j)); await Promise.all(all);
 	if (!h.some(Number.isFinite)) return null;
 	return (e, k) => {
-		const [x, y] = frame.toTile(e, k), u = Math.min(n, Math.max(0, x * n)), v = Math.min(n, Math.max(0, y * n)), i = Math.min(n - 1, Math.floor(u)), j = Math.min(n - 1, Math.floor(v)), a = u - i, b = v - j;
+		const [x, y] = frame.toTile(e, k), u = Math.min(W - 1, Math.max(0, x * n + pad)), v = Math.min(W - 1, Math.max(0, y * n + pad)), i = Math.min(W - 2, Math.floor(u)), j = Math.min(W - 2, Math.floor(v)), a = u - i, b = v - j;
 		let s = 0, w = 0; for (const [p, q, t] of [[i, j, (1 - a) * (1 - b)], [i + 1, j, a * (1 - b)], [i, j + 1, (1 - a) * b], [i + 1, j + 1, a * b]]) { const z = h[q * W + p]; if (Number.isFinite(z) && t > 0) { s += z * t; w += t; } }
 		return w > 0 ? s / w : NaN;
 	};
 }
 
-/** 建物の足元の地面の海抜＝一番低い頂点から 0.5 m までの頂点の下で、地面が一番低い所（斜面で下側が浮かない）。標高が無ければ null */
+/** 建物の足元の地面の海抜＝一番低い頂点から 0.5 m までの頂点と、その間の壁の下（1 m ごと）で、地面が一番低い所（斜面やへこみで浮かない）。標高が無ければ null */
 export function groundUnder(m: EditMesh, at: GroundAt): number | null {
-	const lo = zRange(m)[0]; let g = Infinity; for (let i = 0; i < m.p.length; i += 3) if (m.p[i + 2] <= lo + 0.5) { const z = at(m.p[i], m.p[i + 1]); if (z < g) g = z; }
+	const { p, t } = m, lo = zRange(m)[0], low = (v: number): boolean => p[3 * v + 2] <= lo + 0.5; let g = Infinity; const see = (x: number, y: number): void => { const z = at(x, y); if (z < g) g = z; };
+	for (let v = 0; v < p.length / 3; v++) if (low(v)) see(p[3 * v], p[3 * v + 1]);
+	for (let i = 0; i < t.length; i++) {
+		const a = t[i], b = t[i % 3 === 2 ? i - 2 : i + 1]; if (!low(a) || !low(b)) continue;
+		const x = p[3 * a], y = p[3 * a + 1], dx = p[3 * b] - x, dy = p[3 * b + 1] - y, n = Math.ceil(Math.hypot(dx, dy)); for (let k = 1; k < n; k++) see(x + dx * k / n, y + dy * k / n);
+	}
 	return Number.isFinite(g) ? g : null;
 }
 

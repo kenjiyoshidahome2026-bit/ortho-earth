@@ -1,4 +1,4 @@
-# PR と main への push ごとに root の npm test（206 本・node だけ・ブラウザ不要）を走らせる。
+# PR と main への push ごとに root の npm test（206 本・node と、点群の検定の Python・ブラウザ不要）を走らせる。
 # 2026-10-15：#385 で main の npm test が赤くなったのにマージまで誰も気づけなかった＝それまで CI が無かった
 # 2026-11-02：型検査（typecheck・tsc 73 本）を別ジョブへ＝別の runner で同時に回す。前は npm test の最後の葉で直列に約 4 分（壁時計 300 秒のうち 235 秒）
 name: test
@@ -35,6 +35,11 @@ jobs:
           key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: npm-${{ runner.os }}-
       - run: npm ci --no-audit --no-fund
+      # 点群の台本（packages/bldgedit/pointcloud）を合成の点で動かす検定が使う。システムの Python へは pip で入れられないので venv
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/py/bin/pip" install -q -r packages/bldgedit/pointcloud/requirements.txt
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
       - run: npm test -- --skip typecheck   # 型検査は下の typecheck ジョブ
       # i18n の門（各アプリの verify:i18n・1 秒）。2026-10-24：ortho-globe の build の頭のこの門が落ちたまま 4 回の deploy が止まった（hex の頁の辞書と globe の ui.json に同じキー）＝PR の時点で止める
       - run: npm run verify:i18n
