@@ -5,6 +5,7 @@ import { encodeHpxVt, hpxTileGeoms, hpxWholeTile, hpxTilePointLonLat } from "../
 import { hpxParent, hpxZToLat, hpxIsAuthalic, setHpxAuthalic } from "../src/healpix.ts";
 import { hpxDiscCells, hpxEcef } from "../src/healpix-near.ts";
 import { queryHpxTiles } from "../src/healpix-query.ts";
+import { drawnHeight } from "../src/bldrise.ts";
 import { decodeTile, loadTileFormat } from "../src/decode.ts";
 
 let fails = 0;
@@ -115,6 +116,33 @@ for (const mode of [false, true]) {
 	ok(f2.length === 1 && f2[0].properties.name === "n1", "filter で絞れる");
 	const empty = await queryHpxTiles({ source, tiles: [], style, zoom: 17, ll: c, mPerPx: 1 });
 	ok(empty.length === 0, "描いているタイルが無ければ空");
+}
+// 視線で当てる建物（傾けた地図）：手前から高いビル A（立体）・低い家 B（足形）・奥の家 C。視線は北へ伸びる地面の点から南の目へ上る
+{
+	setHpxAuthalic(true);
+	const c = [139.7671, 35.6812], N = 12, box = (e, n, r) => [off(c, e - r, n - r), off(c, e + r, n - r), off(c, e + r, n + r), off(c, e - r, n + r)];
+	const whole = hpxWholeTile({ type: "polygon", coords: [box(0, 0, 10)] }, N), ext = 65536;
+	const toLocal = ring => hpxWholeTile({ type: "polygon", coords: [ring] }, N, ext).parts[0];
+	const fp = (id, e, n, h) => ({ id, type: "Polygon", props: { name: id, height: h, ground: 20 }, geom: { coords: Int32Array.from(toLocal(box(e, n, 10)).flat().slice(0, 8)), ends: [8] } });
+	const A = fp("A", 0, 0, 0); delete A.props.height;   // 100 m の箱（壁と屋根の三角形・刻み 0.5 m）
+	{ const q = [...A.geom.coords], t = []; for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; t.push(i, j, j + 4, i, j + 4, i + 4); } t.push(4, 5, 6, 4, 6, 7); A.geom = { coords: Int32Array.from([...q, ...q]), ends: [], mesh: { z: Int32Array.from([0, 0, 0, 0, 200, 200, 200, 200]), tris: Uint32Array.from(t), unit: 0.5 } }; }
+	const data = { buildings: { extent: ext, features: [fp("B", 0, 40, 8), fp("C", 0, 120, 8)] }, buildings3d: { extent: ext, features: [A] } };
+	const source = { async nearest() { return { order: N, npix: whole.npix, data }; } }, shown = [{ order: N, npix: whole.npix }];
+	const at = async (n, d, opt = {}) => (await queryHpxTiles({ source, tiles: shown, style, zoom: 17, ll: off(c, 0, n), mPerPx: 1, buildings: { layer: "buildings", meshLayers: ["buildings3d"], heightKey: "height", groundKey: "ground", defaultHeight: 10 }, ...(d ? { ray: { d: [0, d], top: 500, ...opt } } : {}) })).map(f => f.properties.name).join();
+	ok(await at(120) === "C" && await at(80) === "", "視線なし＝地面の点の真上だけ（前と同じ）");
+	ok(await at(120, -2) === "A,C", "ビルの壁を押す（奥の地面には C）＝手前の A が先頭");
+	ok(await at(80, -2) === "A", "ビルの壁を押す（奥の地面は道）＝A が出る（間の低い B は視線の下）");
+	ok(await at(52, -2) === "A,B" , "低い家 B とビル A の両方を通る視線＝手前の A が先頭");
+	ok(await at(300, -2) === "", "ビルの上を越える視線＝何も当たらない");
+	ok(await at(205, -2) === "A", "屋上のすぐ下に当たる視線＝A");
+	ok(await at(0, 2) === "A" && await at(-11, 10) === "B,A", "目が反対側でも、近い方から");
+	ok(await at(80, -2, { base: () => -60 }) === "A" && await at(180, -2, { base: () => -60 }) === "", "足元の低い土地の分だけ立体も下がる");
+	const flat = { rise: z => drawnHeight(z, 0, 0) }, low = { rise: z => drawnHeight(z, 1, 150) };
+	ok(await at(80, -2, flat) === "" && await at(120, -2, flat) === "C" && await at(5, -2, flat) === "A", "真上（建物は平らに描く）＝道を押してもビルを出さない・足形で当てる");
+	ok(await at(80, -2, low) === "" && await at(80, -2, { rise: z => drawnHeight(z, 1, 50) }) === "A", "引いた画面＝平らに描いている低い棟は足形・立っている棟は立体で");
+	const h = await queryHpxTiles({ source, tiles: shown, style, zoom: 17, ll: c, mPerPx: 1, buildings: { layer: "buildings", meshLayers: ["buildings3d"] } });
+	ok(h[0].geometry.type === "MultiPolygon" && h[0].geometry.coordinates.length === 2 && Math.hypot(...enu(off(c, -10, -10), h[0].geometry.coordinates[0][0][0])) < 0.1, "立体の棟の形＝真上から見た三角形（壁は除く）");
+	ok(h[0].properties.height === 100, "立体の棟に高さ（形の一番上）が付く");
 }
 setHpxAuthalic(was);
 if (fails) { console.error(`\n${fails} 件の不合格`); process.exit(1); }

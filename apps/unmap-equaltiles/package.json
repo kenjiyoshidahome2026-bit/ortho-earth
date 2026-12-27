@@ -7,11 +7,13 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite",
-		"build": "vite build",
+		"build": "node scripts/verify-i18n.mjs && vite build",
+		"i18n:build": "node scripts/i18n-build.mjs",
+		"verify:i18n": "node scripts/verify-i18n.mjs",
 		"preview": "vite preview",
 		"deploy": "vite build && find dist/site -name .DS_Store -delete && wrangler deploy",
 		"preview:prod": "vite build && wrangler dev",
-		"test": "node tests/t-sources.mjs && node tests/t-style.mjs && node tests/t-areas.mjs && node tests/t-places.mjs && node tests/t-pick.mjs"
+		"test": "node tests/t-sources.mjs && node tests/t-style.mjs && node tests/t-areas.mjs && node tests/t-places.mjs && node tests/t-pick.mjs && node tests/t-building-names.mjs"
 	},
 	"dependencies": {
 		"@ortho-earth/bldgedit": "*",

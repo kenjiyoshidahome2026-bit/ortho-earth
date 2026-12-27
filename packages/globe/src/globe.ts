@@ -2,7 +2,7 @@
 // 意匠：quiet-mono（トークン→部品）→ app固有 の順を 1 枚に焼いた素の CSS（scripts/build-css.mjs・scss を変えたら npm run build:css）＝利用者に sass が要らない
 import "./globe.css";
 import { selCss, tiltLod } from "@ortho-earth/core/healpix-cover";   // タイルの分割を CSS px で数える（MapLibre と同じ・既定。?selcss=0＝従来）
-import { evalExpr, truthy, KNOWN_OPS, parseRGBA, isColor, cameraState, project, projectCss, unproject, buildGeoJSONOverlay, createFlight, shortBearingOf, parseViewHash, buildViewHash, wrapLon, createInput, WORLD_PX, primeVerticalRadius, setEllipsoid, ellipsoidOn, worldRadiusM, betaToLonLat, rebaseCenterAlt, lonlatTo3D, ellNormal3D } from "@ortho-earth/core";
+import { evalExpr, truthy, KNOWN_OPS, parseRGBA, isColor, cameraState, project, projectCss, unproject, buildGeoJSONOverlay, createFlight, shortBearingOf, parseViewHash, buildViewHash, wrapLon, createInput, WORLD_PX, primeVerticalRadius, setEllipsoid, ellipsoidOn, worldRadiusM, betaToLonLat, rebaseCenterAlt, lonlatTo3D, ellNormal3D, drawnHeight } from "@ortho-earth/core";
 import { createGeopbf, geopbf, geopbfCached, geopbfCachePrune } from "geopbf";
 import { marchRay } from "./raymarch.ts";
 import { normLight, lightPayload, LIGHT_TYPES } from "./light.ts";
@@ -4478,12 +4478,24 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 				onError: (e, t) => console.warn("[hpxvt] failed", t.order, t.npix, (e as Error)?.message ?? e),
 			});
 			// 画面から地名や建物を選ぶ（map.queryRenderedFeatures の点・2026-12-08）＝今描いているタイルを取り直して当てる（core healpix-query.ts）。建物は出している倍率の時だけ
-			const hpxBldLayer = HPX_ONLY ? ((hpxStyle as { schema?: { buildings?: { layer?: string } } }).schema?.buildings?.layer ?? "buildings") : null, hpxQCache = new Map();
-			hpxQuery = async (ll: LonLat, mPerPx: number, qo: { tolPx: number; layers: readonly string[] | null; filter: unknown }) => {
+			const hpxBldLayer = HPX_ONLY ? ((hpxStyle as { schema?: { buildings?: { layer?: string } } }).schema?.buildings?.layer ?? "buildings") : null, hpxBldKeys = (hpxStyle as { schema?: { buildings?: { heightKey?: string; minHeightKey?: string; defaultHeight?: number; groundKey?: string } } }).schema?.buildings, hpxQCache = new Map();
+			// 建物は立体なので視線で当てる（at＝押した画面の点）：地面の点の真上だけを見ると、傾けた地図ではビルの奥の建物を引く（2026-12-28）
+			const HPX_TALL_M = 1000;   // 当てる高さの上限（一番高いビルより上）
+			const hpxRay = (ll: LonLat, at: readonly [number, number] | null | undefined) => {
+				if (!at) return null;
+				const st = cameraState(cam, size.w, size.h), R0 = dispRadius(ll[0], ll[1]), eyeM = (Math.hypot(st.eye[0], st.eye[1], st.eye[2]) - R0) * EARTH_M, top = Math.min(HPX_TALL_M, eyeM * 0.98);
+				if (!(top > 0)) return null;
+				const h = top / 2, a = unproject(st, at[0] * dpr, at[1] * dpr, R0), b = unproject(st, at[0] * dpr, at[1] * dpr, R0 + h / EARTH_M); if (!a || !b) return null;
+				const kn = 111132.95 - 559.85 * Math.cos(2 * ll[1] * D2R), ke = Math.cos(ll[1] * D2R) * primeVerticalRadius(ll[1]) * D2R, dl = ((b[0] - a[0] + 540) % 360) - 180, pf = dispPf();
+				const pitch = cam.pitch || 0, minH = hpxBldH ?? 0;   // 描いている形で当てる：真上は全部平ら・引いた画面は低い建物が平ら
+				return { rise: (z: number) => drawnHeight(z, pitch, minH), d: [dl * ke / h, (b[1] - a[1]) * kn / h] as [number, number], top, base: (lon: number, lat: number, ground: number | null) => ((ground != null ? dispRadiusH(ground, pf) : dispRadius(lon, lat)) - R0) * EARTH_M };
+			};
+			hpxQuery = async (ll: LonLat, mPerPx: number, qo: { tolPx: number; layers: readonly string[] | null; filter: unknown; at?: readonly [number, number] | null }) => {
+				const ray = hpxRay(ll, qo.at);   // 待つ前に今の視点で決める
 				const { queryHpxTiles } = await import("@ortho-earth/core/healpix-query");
 				if (hpxQCache.size > 64) hpxQCache.clear();
-				return queryHpxTiles({ source: hpxSrc0, tiles: flow.stats().tiles, style: hpxStyle as never, zoom: cam.zoom, ll, mPerPx, tolPx: qo.tolPx, layers: qo.layers, filter: qo.filter, cache: hpxQCache, gs: MAP_GS,
-					buildings: hpxBldLayer && cam.zoom >= (EQT?.buildingsMinZoom ?? 14) ? { layer: hpxBldLayer, id: "buildings", meshLayers: [hpxBldLayer + "3d", "bridges3d"] } : null }) as never;
+				return queryHpxTiles({ source: hpxSrc0, tiles: flow.stats().tiles, style: hpxStyle as never, zoom: cam.zoom, ll, mPerPx, tolPx: qo.tolPx, layers: qo.layers, filter: qo.filter, cache: hpxQCache, gs: MAP_GS, ray,
+					buildings: hpxBldLayer && cam.zoom >= (EQT?.buildingsMinZoom ?? 14) ? { ...hpxBldKeys, layer: hpxBldLayer, id: "buildings", meshLayers: [hpxBldLayer + "3d", "bridges3d"] } : null }) as never;
 			};
 			let t = 0, last = 0;
 			// 引きずり・慣性の先読み（2026-12-15・Kenji と合意した B：引きずっている間の楔）：選び直しは 150 ms ごと・1 枚は 60〜130 ms で届く＝入ってくる縁は
