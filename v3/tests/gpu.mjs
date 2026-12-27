@@ -1,0 +1,61 @@
+// 本物の WebGPU（Chromium の SwiftShader）で demo の束を描き、絵の画素を見る。絵は tests/shots/ に残す。
+// Playwright は repo の根の物を使う（別のブラウザなら CHROMIUM=<path>）。node tests/gpu.mjs [dpr]
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { createServer } from "vite";
+import { CITY, FUJI } from "./make-demo-places.mjs";
+
+const { chromium } = createRequire(import.meta.url)("playwright"), dpr = +(process.argv[2] ?? 1), out = new URL("./shots/", import.meta.url);
+mkdirSync(out, { recursive: true });
+const server = await (await createServer({ root: new URL("..", import.meta.url).pathname, logLevel: "error", server: { port: 0 } })).listen();
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"] });
+let failed = 0;
+try {
+	const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
+	page.on("console", m => { if (m.type() === "error" || m.type() === "warning") console.log("  page:", m.text()); });
+	page.on("pageerror", e => { failed++; console.log("  page error:", e.message); });
+	await page.goto(server.resolvedUrls.local[0] + "tests/gpu.html"); await page.waitForFunction(() => window.ready);
+	await page.evaluate(d => window.start(d), dpr);
+	const px = (x, y) => page.evaluate(([x, y]) => window.pixel(x, y), [x * dpr, y * dpr]);
+	const near = (c, want, tol, what) => assert.ok(c.slice(0, 3).every((v, i) => Math.abs(v - want[i]) <= tol), `${what}: ${c.slice(0, 3)} is not near ${want}`);
+	const [clon, clat] = CITY, [flon, flat] = FUJI;
+	const cases = {
+		globe: [{ lon: 137, lat: 30, zoom: 2.3, pitch: 0, bearing: 0 }, async () => { const c = await px(8, 8); assert.ok(c[2] < 80, `space is dark: ${c}`); const s = await px(600, 330); assert.ok(s[2] > s[0] + 20, `the Pacific is blue: ${s}`); }],
+		japan: [{ lon: 138.5, lat: 36.5, zoom: 5.6, pitch: 0, bearing: 0 }],
+		fuji: [{ lon: flon, lat: flat, zoom: 11.3, pitch: 68, bearing: 20 }, async () => {
+			const h = await page.evaluate(p => window.globe.heightAt(p), FUJI); assert.ok(h > 3000 && h < 5500, `the summit is ${h} m`);
+			const c = await px(480, 8); assert.ok(c[2] >= c[0], `sky above: ${c}`); }],
+		town: [{ lon: clon, lat: clat, zoom: 14.6, pitch: 0, bearing: 0 }, async () => { const p = await page.evaluate(([lon, lat]) => window.globe.project([lon - 800 / 90400, lat + 550 / 111000]), CITY); near(await px(Math.round(p[0]), Math.round(p[1])), [0xd6, 0xe6, 0xc8], 14, "the park is green"); }],
+		city: [{ lon: clon, lat: clat, zoom: 16.4, pitch: 58, bearing: 30 }],
+		street: [{ lon: clon + 0.002, lat: clat, zoom: 18.6, pitch: 35, bearing: -20 }],
+		pole: [{ lon: 0, lat: 89.9, zoom: 3.5, pitch: 0, bearing: 0 }],
+	};
+	for (const [name, [view, check]] of Object.entries(cases)) {
+		const t = Date.now(), url = await page.evaluate(v => window.shot(v), view);
+		writeFileSync(new URL(name + ".png", out), Buffer.from(url.split(",")[1], "base64"));
+		let r = "ok"; try { await check?.(); } catch (e) { r = "FAILED " + e.message; failed++; }
+		console.log(name.padEnd(8), r, Date.now() - t, "ms", JSON.stringify(await page.evaluate(() => window.globe.stats)));
+	}
+	// 画面 → 地点 → 画面
+	const back = await page.evaluate(v => { window.globe.jumpTo(v); const p = window.globe.unproject(300, 400), s = window.globe.project([p[0], p[1]], p[2]); return Math.hypot(s[0] - 300, s[1] - 400); }, cases.fuji[0]);
+	if (!(back < 0.5)) { failed++; console.log("unproject → project is off by", back, "px"); }
+	// 操作：引く・ホイール・右ドラッグ・キー・飛ぶ・止まれば仕上げの絵へ戻る
+	const view = () => page.evaluate(() => window.globe.view), rest = () => page.evaluate(() => new Promise(r => { const off = window.globe.on("idle", v => { off(); r(v); }); window.globe.jumpTo({}); }));
+	const step = async (what, fn) => { try { await fn(); console.log(what.padEnd(8), "ok"); } catch (e) { failed++; console.log(what.padEnd(8), "FAILED", e.message); } };
+	await page.evaluate(v => window.globe.jumpTo(v), cases.town[0]); await rest();
+	await step("drag", async () => {
+		const under = await page.evaluate(() => window.globe.unproject(500, 300)); await page.mouse.move(500, 300); await page.mouse.down(); await page.mouse.move(560, 360, { steps: 6 }); await page.waitForTimeout(150); await page.mouse.up();
+		const p = await page.evaluate(u => window.globe.project([u[0], u[1]], u[2]), under); assert.ok(Math.hypot(p[0] - 560, p[1] - 360) < 3, `the ground went to ${p}`); });
+	await step("wheel", async () => {
+		const z = (await view()).zoom, under = await page.evaluate(() => window.globe.unproject(700, 200)); await page.mouse.move(700, 200); await page.mouse.wheel(0, -400); await page.waitForTimeout(1500);
+		assert.ok(Math.abs((await view()).zoom - z - 1) < 0.05, "zoomed in by one"); const p = await page.evaluate(u => window.globe.project([u[0], u[1]], u[2]), under); assert.ok(Math.hypot(p[0] - 700, p[1] - 200) < 4, `the ground went to ${p}`); });
+	await step("tilt", async () => { await page.mouse.move(500, 400); await page.mouse.down({ button: "right" }); await page.mouse.move(550, 300, { steps: 5 }); await page.mouse.up({ button: "right" }); const v = await view(); assert.ok(v.pitch > 25 && Math.abs(v.bearing) > 15, JSON.stringify(v)); });
+	await step("keys", async () => { await page.focus("#globe"); const a = await view(); await page.keyboard.press("ArrowUp"); const b = await view(); assert.ok(Math.hypot(a.lon - b.lon, a.lat - b.lat) > 1e-4); });
+	await step("fly", async () => {
+		const v = await page.evaluate(async to => { await window.globe.flyTo(to); return window.globe.view; }, { lon: FUJI[0], lat: FUJI[1], zoom: 11, pitch: 60, bearing: 0 });
+		assert.ok(Math.abs(v.lon - FUJI[0]) < 1e-9 && Math.abs(v.zoom - 11) < 1e-9, JSON.stringify(v));
+		await rest(); const size = await page.evaluate(() => document.querySelector("canvas").width); assert.equal(size, 960 * dpr, "full size again at rest"); });
+	const errors = await page.evaluate(() => window.errors); if (errors.length) { failed++; console.log("errors:", errors.slice(0, 5)); }
+} finally { await browser.close(); await server.close(); }
+console.log(failed ? `${failed} failed` : "all passed"); process.exit(failed ? 1 : 0);

@@ -1,0 +1,56 @@
+// 地図の見た目。色と太さは unmap-equaltiles（v2 の packages/hpxmap/src/style.ts）から。数はここだけで変える。
+// zoom は camera.ts の目盛り。[z, 値] の並びは間を線形につなぐ。
+export type Stops = readonly (readonly [number, number])[];
+export const at = (s: Stops, z: number): number => {
+	if (z <= s[0][0]) return s[0][1];
+	for (let i = 1; i < s.length; i++) if (z <= s[i][0]) return s[i - 1][1] + (s[i][1] - s[i - 1][1]) * (z - s[i - 1][0]) / (s[i][0] - s[i - 1][0]);
+	return s[s.length - 1][1];
+};
+
+export const LAND = "#f2efe8", WATER = "#b2cad9", RIVER = "#9dbbd0";
+export const GREEN: Record<string, string> = { park: "#d6e6c8", forest: "#d9e6cf", grass: "#e6ecd6", golf_course: "#e6ecd6", cemetery: "#e6ecd6" };
+export const BUILDING = [0.863, 0.839, 0.804] as const;
+
+/** 標高の色 [m, 色]。寄るほど低地は地の色へ戻す（NEAR） */
+export const RAMP: readonly (readonly [number, string])[] = [[0, "#cfe2bd"], [150, "#dfe6c0"], [400, "#ebe5bd"], [800, "#e8d6ae"], [1500, "#dcc29f"], [2500, "#cdb39c"], [3500, "#d6ccc4"], [5000, "#f4f1ee"]];
+export const RAMP_NEAR: typeof RAMP = [[0, LAND], [80, LAND], [250, "#e4e9c6"], [500, "#ebe5bd"], [900, "#e8d6ae"], [1500, "#dcc29f"], [2500, "#cdb39c"], [3500, "#d6ccc4"], [5000, "#f4f1ee"]];
+export const SEA_RAMP: typeof RAMP = [[-8000, "#5f86ad"], [-6000, "#6c92b7"], [-4500, "#7a9fc1"], [-3000, "#8aadca"], [-1500, "#99b9d1"], [-200, "#a8c4d6"], [0, WATER]];
+/** 色の濃さと、低地を地の色へ戻す境 */
+export const TINT: Stops = [[11, 0.55], [13, 0]], TINT_NEAR_ZOOM = 6.5;
+/** 海の深さの色の濃さ */
+export const SEA_TINT: Stops = [[5, 1], [8, 0]];
+/** 陰影の濃さと、勾配の強調（引くほど山がなだらかになる分を補う） */
+export const SHADE = 0.45, SHADE_SLOPE: Stops = [[2, 14], [6, 6], [10, 2.2], [13, 1.4]];
+
+export interface Road { kinds: readonly string[]; /** kind_detail で絞る */ detail?: readonly string[]; from: number; color: string; width: Stops; casing?: { from: number; color: string; add: Stops } }
+/** 下から順に描く */
+export const ROADS: readonly Road[] = [
+	{ kinds: ["path"], from: 16, color: "#ddd6cb", width: [[15, 0.5], [18, 1.6], [21, 4]] },
+	{ kinds: ["minor_road"], detail: ["service", "pedestrian"], from: 15, color: "#d8d0c3", width: [[14, 0.8], [16, 1.6], [18, 4], [21, 7]] },
+	{ kinds: ["minor_road"], from: 14, color: "#d8d0c3", width: [[14, 0.8], [16, 1.8], [18, 4], [21, 7]] },
+	{ kinds: ["rail"], from: 9, color: "#a9a2ae", width: [[9, 0.4], [13, 0.9], [16, 1.4], [18, 2.2], [21, 5]] },
+	{ kinds: ["major_road"], from: 8, color: "#d4c4a6", width: [[8, 0.4], [12, 1], [14, 1.8], [16, 3.2], [18, 7], [21, 11]], casing: { from: 14, color: "#bfae8e", add: [[14, 1], [18, 2], [21, 2.5]] } },
+	{ kinds: ["highway"], from: 6, color: "#e0a66f", width: [[6, 0.5], [8, 0.8], [11, 1.4], [14, 2.6], [16, 4.2], [18, 9], [21, 14]], casing: { from: 12, color: "#c98c55", add: [[12, 1.2], [18, 2], [21, 3]] } },
+];
+export const RIVERS: Record<string, { from: number; width: Stops }> = {
+	river: { from: 10, width: [[10, 0.6], [13, 1.2], [16, 2.4]] }, canal: { from: 13, width: [[13, 0.8], [16, 1.8]] }, stream: { from: 15, width: [[15, 0.8], [18, 2]] },
+};
+
+/** 建物：出し始める zoom と、伸びる区間・遠くまで出す範囲（注視点までの距離の倍）・高さの無い建物の高さ（m） */
+export const BUILDINGS = { from: 16, rise: [16, 17] as const, range: 5, maxTiles: 60, defaultHeight: 10 };
+
+export interface PlaceStyle { rank: number; from: number; to: number; size: Stops; color: string; bold?: boolean }
+const INK = "#3b3a40", SOFT = "#5d5a63";
+export const PLACES: Record<string, PlaceStyle> = {
+	country: { rank: 0, from: 2.5, to: 8, size: [[3, 12], [7, 17]], color: INK, bold: true },
+	city: { rank: 1, from: 4, to: 16, size: [[5, 12], [8, 13], [13, 17]], color: INK, bold: true },
+	town: { rank: 2, from: 9, to: 17, size: [[10, 12], [15, 15]], color: INK },
+	village: { rank: 3, from: 11, to: 18, size: [[13, 11], [16, 13]], color: "#4a4850" },
+	suburb: { rank: 3, from: 12, to: 18, size: [[13, 11], [16, 13]], color: "#4a4850" },
+	station: { rank: 4, from: 13, to: 21, size: [[13, 11], [18, 13]], color: SOFT },
+	quarter: { rank: 5, from: 14, to: 21, size: [[14, 11], [18, 12]], color: SOFT },
+	neighbourhood: { rank: 5, from: 14, to: 21, size: [[14, 11], [18, 12]], color: SOFT },
+	hamlet: { rank: 5, from: 14, to: 21, size: [[14, 11], [18, 12]], color: SOFT },
+};
+/** 建物が立っている時、この傾き（度）の間で文字を消す（深い傾きでは街並みを見せる） */
+export const LABEL_TILT_FADE = [40, 50] as const;

@@ -1,0 +1,212 @@
+// タイルの木（基底 12 面の四分木）：見えるタイルを選び、worker に作らせ、GPU の上に置き、古い物から捨てる。
+import { cellOf, lonLatToXYF, nestOf } from "equaltiles";
+import type { Eye } from "./camera.ts";
+import type { BuildingMesh, Drawable, Gpu, GroundMesh } from "./gpu.ts";
+import { GRID, tileCenter } from "./ground.ts";
+import { A, F, along, dot, ecef, len, sub, tilePoint, tileSide, unit } from "./math.ts";
+import type { V3 } from "./math.ts";
+import { BUILDINGS } from "./style.ts";
+import type { Answer, Ask, Job, Jobs, Place } from "./worker.ts";
+
+/** 番地で決まる 1 枚。物（mesh）は worker が作り終えてから入る */
+export class Tile {
+	readonly order: number; readonly npix: number; readonly parent: Tile | null;
+	readonly center: V3; private readonly base: number;
+	kids: Tile[] | null = null;
+	mesh: GroundMesh | null = null; heights: Float32Array | null = null;
+	private min = 0; private max = 500;
+	buildings: BuildingMesh | null | undefined = undefined;   // undefined＝まだ・null＝建物が無い
+	places: Place[] | undefined = undefined;
+	/** 最後に使ったコマ・次に頼んでよい時刻（失敗の後） */
+	used = 0; retry = 0;
+	busy = new Set<Job>();
+	constructor(order: number, npix: number, parent: Tile | null) {
+		this.order = order; this.npix = npix; this.parent = parent; this.center = tileCenter(order, npix);
+		const at = tilePoint(order, npix); let r = 0;
+		for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0], [0, 0.5], [1, 0.5], [0.5, 1]]) r = Math.max(r, len(sub(ecef(...at(u, v)), this.center)));
+		this.base = r;
+	}
+	children(): Tile[] { return this.kids ??= [0, 1, 2, 3].map(i => new Tile(this.order + 1, this.npix * 4 + i, this)); }
+	setRange(min: number, max: number): void { this.min = min; this.max = max; }
+	/** 標高の幅。自分がまだなら、作り終えた一番近い祖先の幅 */
+	range(): [number, number] { let t: Tile = this; while (!t.heights && t.parent) t = t.parent; return [t.min, t.max]; }
+	/** 包む球 */
+	sphere(): { c: V3; r: number } { const [a, b] = this.range(); return { c: along(this.center, unit(this.center), (a + b) / 2), r: Math.hypot(this.base, (b - a) / 2) + (b - a) * 0.1 }; }
+	ancestor(order: number): Tile { let t: Tile = this; while (t.order > order) t = t.parent!; return t; }
+}
+
+/** worker の組。同じ辺りのタイルは同じ worker へ（束の索引と復号した祖先を使い回す） */
+class Workers {
+	private list: { w: Worker; load: number }[] = [];
+	private waits = new Map<number, { ok(v: unknown): void; ng(e: Error): void; at: number }>();
+	private id = 0;
+	constructor(n: number) {
+		this.list = Array.from({ length: n }, (_, at) => {
+			const w = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+			w.onmessage = (e: MessageEvent<Answer>) => { const m = e.data, q = this.waits.get(m.id); if (!q) return; this.waits.delete(m.id); this.list[at].load--; if (m.ok) q.ok(m.value); else q.ng(new Error(m.error)); };
+			w.onerror = e => { for (const [id, q] of this.waits) if (q.at === at) { this.waits.delete(id); q.ng(new Error(e.message || "the tile worker stopped")); } this.list[at].load = 0; };
+			return { w, load: 0 };
+		});
+	}
+	get size(): number { return this.list.length; }
+	get load(): number { return this.waits.size; }
+	home(t: Tile): number { return t.ancestor(Math.max(0, t.order - 3)).npix % this.list.length; }
+	free(at: number): boolean { return this.list[at].load < 4; }
+	ask<K extends Job>(at: number, job: K, q: Jobs[K][0]): Promise<Jobs[K][1]> {
+		const id = ++this.id; this.list[at].load++;
+		return new Promise((ok, ng) => { this.waits.set(id, { ok: ok as (v: unknown) => void, ng, at }); this.list[at].w.postMessage({ id, job, q } as Ask); });
+	}
+	stop(): void { for (const { w } of this.list) w.terminate(); this.waits.clear(); }
+}
+
+export interface Picked { ground: Tile[]; buildings: Tile[]; places: Tile[]; /** まだ届いていない物の数 */ missing: number }
+export interface TilesOptions { gpu: Gpu; dpr: number; workers: number; budget: number; maxOrder: number; changed(): void; failed(what: string): void }
+interface Want { t: Tile; job: "ground" | "buildings" | "places"; rank: number; /** 1 枚で広く埋まる粗い祖先 */ wide?: boolean }
+/** 届いた物を GPU へ上げるのに 1 コマで使ってよい時間（ms）。溜まった分は次のコマへ＝着地で引っ掛からない */
+const LAND_MS = 4;
+
+export class Tiles {
+	readonly roots = Array.from({ length: 12 }, (_, f) => new Tile(0, f, null));
+	readonly pool: Workers;
+	placeOrders: number[] = []; buildingOrder = -1;
+	private o: TilesOptions; private frame = 0; private wants: Want[] = []; private ahead: Want[] | null = null; private landed: (() => void)[] = [];
+	private live = new Set<Tile>(); private bytes = 0;
+	constructor(o: TilesOptions) { this.o = o; this.pool = new Workers(o.workers); }
+
+	/** 飛ぶ先を先に頼む：行き先のタイルを頼み、途中のタイルは粗い物だけにする（通り過ぎる所の細かいタイルは届く前に視野を出る）。null＝終わり */
+	aim(eye: Eye | null, zoom = 0): void {
+		this.ahead = null; if (!eye) return;
+		this.pick(eye, zoom, Math.max(eye.alt * 0.5, 1)); this.ahead = this.wants;
+	}
+	/** 目の場所から、描くタイルと頼むタイルを決める */
+	pick(eye: Eye, zoom: number, clearance: number): Picked {
+		this.frame++; this.wants = [];
+		const cull = new Cull(eye), { dpr } = this.o, px = eye.focal * dpr, out: Picked = { ground: [], buildings: [], places: [], missing: 0 };
+		const aim = along(eye.pos, eye.fwd, eye.dist);
+		// 取る順＝画面の中心に近い順（v2 の結論：手前からでも奥からでもなく、見ている所から埋まるのがいちばん綺麗）
+		const rank = (t: Tile) => len(sub(t.center, aim));
+		const want = (t: Tile, job: Want["job"], rank: number, wide = false) => { out.missing++; this.wants.push({ t, job, rank, wide }); };
+		const near = (s: { c: V3; r: number }) => Math.max(len(sub(s.c, eye.pos)) - s.r, clearance, 1);
+		/** t の範囲を覆えたら true。覆えない間は、覆える祖先が代わりに描かれる */
+		const visit = (t: Tile): boolean => {
+			const s = t.sphere();
+			if (cull.hidden(s)) return true;
+			t.used = this.frame;
+			const d = near(s), slant = Math.min(1, Math.abs(dot(unit(sub(eye.pos, t.center)), unit(t.center))) + 0.02);
+			const fine = t.order >= this.o.maxOrder || tileSide(t.order) * px / d * slant ** 0.35 <= SPLIT;
+			const start = out.ground.length;
+			if (!fine) {
+				let all = true;
+				for (const k of t.children()) if (!visit(k)) all = false;
+				if (all) return true;
+				if (t.mesh) { out.ground.length = start; out.ground.push(t); return true; }
+				if (t.order === 0) want(t, "ground", -1, true);
+				return false;   // 覆えた子だけ先に出しておく
+			}
+			if (t.mesh) { out.ground.push(t); return true; }
+			want(t, "ground", rank(t));
+			// 近い祖先も 1 枚頼む（1 枚で広く埋まる）
+			const a = t.ancestor(Math.max(0, t.order - 3)); if (!a.mesh && a.used !== -this.frame) { a.used = -this.frame; want(a, "ground", rank(t) * 0.1, true); }
+			if (t.kids && this.fromKids(t.kids, cull, out.ground)) return true;   // 引いた時＝前に描いた細かい子で埋める
+			out.ground.length = start; return false;
+		};
+		for (const r of this.roots) visit(r);
+		// 近い物から描く＝後ろの画素は深度で落ちる
+		if (pitched(eye)) out.ground.sort((a, b) => len(sub(a.center, eye.pos)) - len(sub(b.center, eye.pos)));
+		if (zoom >= BUILDINGS.from && this.buildingOrder >= 0) this.pickBuildings(cull, eye, near, out, t => want(t, "buildings", rank(t) * 2));
+		this.pickPlaces(out, want);
+		return out;
+	}
+	private fromKids(kids: Tile[], cull: Cull, out: Tile[]): boolean {
+		for (const k of kids) { if (cull.hidden(k.sphere())) continue; if (k.mesh) { k.used = this.frame; out.push(k); } else if (!k.kids || !this.fromKids(k.kids, cull, out)) return false; }
+		return true;
+	}
+	private pickBuildings(cull: Cull, eye: Eye, near: (s: { c: V3; r: number }) => number, out: Picked, want: (t: Tile) => void): void {
+		const found: { t: Tile; d: number }[] = [], range = eye.dist * BUILDINGS.range;
+		const visit = (t: Tile): void => {
+			const b = t.sphere(), s = { c: b.c, r: b.r + 300 }, d = near(s); if (d > range || cull.hidden(s)) return;
+			if (t.order < this.buildingOrder) { for (const k of t.children()) visit(k); return; }
+			found.push({ t, d });
+		};
+		for (const r of this.roots) visit(r);
+		for (const { t } of found.sort((a, b) => a.d - b.d).slice(0, BUILDINGS.maxTiles)) {
+			t.used = this.frame;
+			if (t.buildings === undefined) want(t); else if (t.buildings) out.buildings.push(t);
+		}
+	}
+	private pickPlaces(out: Picked, want: (t: Tile, j: "places", rank: number) => void): void {
+		const seen = new Set<Tile>(), shift = Math.round(Math.log2(this.o.dpr));
+		for (const g of out.ground) for (const k of this.placeOrders) if (k <= Math.max(g.order - shift, this.placeOrders[0]) && k <= g.order) seen.add(g.ancestor(k));
+		for (const t of seen) { t.used = this.frame; if (t.places) out.places.push(t); else want(t, "places", tileSide(t.order)); }
+	}
+
+	/** 頼む・捨てる。動いているコマでも呼んでよい（1 回にする仕事は決まっている） */
+	pump(): void {
+		const now = performance.now();
+		while (this.landed.length) { this.landed.shift()!(); if (performance.now() - now > LAND_MS) break; }
+		if (this.landed.length) this.o.changed();
+		// 待ち列はコマごとに作り直す＝もう見えない物の頼みは出ない。worker へは手が空いた時だけ渡す
+		const by = (a: Want, b: Want) => a.rank - b.rank, list = this.wants.sort(by);
+		for (const { t, job } of (this.ahead ? [...list.filter(w => w.wide), ...this.ahead.sort(by)] : list).filter(missing)) {   // missing＝選んだ後、上で着地した物をもう 1 度頼まない
+			const at = this.pool.home(t);
+			if (t.busy.has(job) || t.retry > now || !this.pool.free(at)) continue;
+			t.busy.add(job);
+			this.pool.ask(at, job, { order: t.order, npix: t.npix }).then(v => { this.landed.push(() => { t.busy.delete(job); this.keep(t, job, v); }); }, e => {
+				t.busy.delete(job); t.retry = performance.now() + 5000; this.o.failed(`${job} ${t.order}/${t.npix}: ${e.message}`); setTimeout(this.o.changed, 5100);
+			}).finally(this.o.changed);
+		}
+		if (this.bytes > this.o.budget) this.trim();
+	}
+	private keep(t: Tile, job: Want["job"], v: unknown): void {
+		const add = <T extends Drawable>(d: T): T => { this.bytes += d.bytes; this.live.add(t); return d; };
+		if (job === "places") t.places = v as Place[];
+		else if (job === "buildings") { const b = v as Jobs["buildings"][1]; t.buildings = b && add(this.o.gpu.addBuildings(t.center, b)); }
+		else { const g = v as Jobs["ground"][1]; t.heights = g.heights; t.setRange(g.min, g.max); t.mesh = add(this.o.gpu.addGround(t.center, g)); }
+	}
+	/** 予算を超えたら、しばらく使っていない物から捨てる。基底の 12 枚は残す */
+	private trim(): void {
+		for (const t of [...this.live].filter(t => t.order > 0 && Math.abs(t.used) < this.frame - 1).sort((a, b) => Math.abs(a.used) - Math.abs(b.used))) {
+			if (this.bytes <= this.o.budget * 0.8) break;
+			for (const d of [t.mesh, t.buildings]) if (d) { this.bytes -= d.bytes; d.destroy(); }
+			t.mesh = null; t.heights = null; t.buildings = undefined; this.live.delete(t);
+		}
+	}
+	/** 今ある一番細かい格子から読む地面の高さ（m）。まだ無ければ null */
+	heightAt(lon: number, lat: number): number | null {
+		const f = lonLatToXYF(lon, lat);
+		let t = this.roots[f.face], best: Tile | null = null;
+		for (;;) {
+			if (t.heights) best = t;
+			if (!t.kids) break;
+			const n = 2 ** (t.order + 1); t = t.kids[nestOf(t.order + 1, f.face, Math.floor(f.x * n), Math.floor(f.y * n)) % 4];
+		}
+		if (!best) return null;
+		const c = cellOf(best.order, best.npix), n = 2 ** best.order, x = (f.x * n - c.ix) * GRID, y = (f.y * n - c.iy) * GRID;
+		const x0 = Math.min(GRID - 1, Math.floor(x)), y0 = Math.min(GRID - 1, Math.floor(y)), fx = x - x0, fy = y - y0, i = y0 * (GRID + 1) + x0, h = best.heights!;
+		return (h[i] * (1 - fx) + h[i + 1] * fx) * (1 - fy) + (h[i + GRID + 1] * (1 - fx) + h[i + GRID + 2] * fx) * fy;
+	}
+	get stats(): { tiles: number; megabytes: number; loading: number } { return { tiles: this.live.size, megabytes: Math.round(this.bytes / 1e6), loading: this.pool.load + this.landed.length }; }
+	destroy(): void { this.pool.stop(); this.landed = []; for (const t of this.live) { t.mesh?.destroy(); t.buildings?.destroy(); } this.live.clear(); }
+}
+/** 画面の上の 1 辺がこの画素数（端末の画素）を超えたら 4 つに割る。絵は 512 画素 */
+const SPLIT = 600;
+
+const missing = ({ t, job }: Want): boolean => job === "ground" ? !t.mesh : t[job] === undefined;
+const pitched = (eye: Eye): boolean => dot(eye.fwd, eye.ground) > -0.95;
+
+/** 画面の外と地平線の向こうを捨てる */
+class Cull {
+	private planes: V3[]; private eye: Eye; private horizon: number; private low = A * (1 - F);
+	constructor(eye: Eye) {
+		this.eye = eye;
+		const tx = eye.w / 2 / eye.focal, ty = eye.h / 2 / eye.focal, { fwd: f, right: r, up: u } = eye;
+		this.planes = [along(r, f, tx), along([-r[0], -r[1], -r[2]], f, tx), along(u, f, ty), along([-u[0], -u[1], -u[2]], f, ty)].map(unit);
+		const d = len(eye.pos); this.horizon = Math.sqrt(Math.max(0, d * d - this.low ** 2));
+	}
+	hidden({ c, r }: { c: V3; r: number }): boolean {
+		const p = sub(c, this.eye.pos);
+		if (this.planes.some(n => dot(n, p) < -r)) return true;
+		const top = len(c) + r;   // 地平線の向こうでも、これだけ高ければ頭が見える
+		return len(p) - r > this.horizon + Math.sqrt(Math.max(0, top * top - this.low ** 2));
+	}
+}

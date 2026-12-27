@@ -1,0 +1,69 @@
+// 地名：画面に重ねた 2D の canvas へ描く。大事な物から置き、重なる物は置かない。
+import { toScreen } from "./camera.ts";
+import type { Eye } from "./camera.ts";
+import { A, F, ecef, len, smoothstep, sub } from "./math.ts";
+import type { V3 } from "./math.ts";
+import { BUILDINGS, LABEL_TILT_FADE, PLACES, at } from "./style.ts";
+import type { PlaceStyle } from "./style.ts";
+import type { Tile } from "./tiles.ts";
+import type { Place } from "./worker.ts";
+
+interface Item { key: string; text: string; p: V3; style: PlaceStyle; from: number; weight: number; alpha: number; seen: number; /** 1 px の字での幅 */ width: number }
+type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+const FONT = "system-ui, sans-serif";
+
+export class Labels {
+	/** 名前の言語（"ja" など）。その言語の名前が無ければ土地の名前。"local"＝いつも土地の名前 */
+	lang: string;
+	private byTile = new WeakMap<Place[], Item[]>(); private byKey = new Map<string, WeakRef<Item>>(); private frame = 0; private last = 0;
+	constructor(lang: string) { this.lang = lang; }
+	setLang(lang: string): void { this.lang = lang; this.byTile = new WeakMap(); this.byKey.clear(); }
+
+	/** 1 枚のタイルの字（初めて見た時だけ組む） */
+	private read(places: Place[], g: Ctx): Item[] {
+		const known = this.byTile.get(places), out: Item[] = known ?? []; if (known) return known;
+		this.byTile.set(places, out);
+		for (const { lon, lat, h, props } of places) {
+			const style = PLACES[props.kind], local = props.name as string | undefined; if (!style) continue;
+			const text = this.lang === "local" ? local : (props["name:" + this.lang] as string | undefined) ?? local ?? (props["name:en"] as string | undefined);
+			if (!text) continue;
+			// 同じ地名が粗い段と細かい段の両方のタイルに在る＝1 つにまとめる
+			const key = `${props.kind}|${local}|${lon.toFixed(2)}|${lat.toFixed(2)}`;
+			let it = this.byKey.get(key)?.deref();
+			if (!it) { g.font = `${style.bold ? 600 : 500} 100px ${FONT}`; this.byKey.set(key, new WeakRef(it = { key, text, p: ecef(lon, lat, h), style, from: Math.max(style.from, +props.minzoom || 0), weight: style.rank * 1e9 - Math.min(+props.population || 0, 9e8), alpha: 0, seen: 0, width: g.measureText(text).width / 100 })); }
+			out.push(it);
+		}
+		if (this.byKey.size > 20000) for (const [k, r] of this.byKey) if (!r.deref()) this.byKey.delete(k);
+		return out;
+	}
+	/** 描く。まだ薄れていく途中の字が在れば true。still＝途中を省いて仕上がりを描く */
+	draw(g: Ctx, eye: Eye, zoom: number, pitch: number, tiles: Tile[], dpr: number, still = false): boolean {
+		const f = ++this.frame, now = performance.now(), step = still ? 1 : Math.min(0.5, (now - this.last) / 180); this.last = now;
+		const items = new Set<Item>(); for (const t of tiles) if (t.places) for (const it of this.read(t.places, g)) items.add(it);
+		g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, eye.w, eye.h);
+		const veil = zoom >= BUILDINGS.rise[0] ? 1 - smoothstep(LABEL_TILT_FADE[0], LABEL_TILT_FADE[1], pitch) : 1;
+		const low = A * (1 - F) - 3e4, d = len(eye.pos), horizon = Math.sqrt(Math.max(0, d * d - low * low)), list: { it: Item; x: number; y: number; z: number }[] = [];
+		for (const it of items) {
+			if (zoom < it.from || zoom > it.style.to) { it.alpha = 0; continue; }
+			const top = len(it.p); if (len(sub(it.p, eye.pos)) > horizon + Math.sqrt(Math.max(0, top * top - low * low)) * 0.5) continue;
+			const s = toScreen(eye, it.p); if (!s || s[0] < -80 || s[0] > eye.w + 80 || s[1] < -20 || s[1] > eye.h + 20) continue;
+			if (s[2] > eye.dist * 6) continue;   // 奥の遠い字は出さない
+			list.push({ it, x: s[0], y: s[1], z: s[2] });
+		}
+		list.sort((a, b) => a.it.weight - b.it.weight || b.it.alpha - a.it.alpha);
+		const boxes: [number, number, number, number][] = []; let fading = false;
+		g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = "rgba(255,255,255,.9)";
+		for (const { it, x, y } of list) {
+			const size = at(it.style.size, zoom); g.font = `${it.style.bold ? 600 : 500} ${size}px ${FONT}`;
+			const w = it.width * size / 2 + 6, h = size / 2 + 5, b: [number, number, number, number] = [x - w, y - h, x + w, y + h];
+			const fits = boxes.length < 250 && !boxes.some(o => o[0] < b[2] && o[2] > b[0] && o[1] < b[3] && o[3] > b[1]);
+			if (fits) boxes.push(b);
+			it.alpha = Math.max(0, Math.min(1, (it.seen === f - 1 || still ? it.alpha : 0) + (fits ? step : -step))); it.seen = f;
+			if (it.alpha > 0 && it.alpha < 1) fading = true;
+			if (it.alpha * veil <= 0.01) continue;
+			g.globalAlpha = it.alpha * veil; g.strokeText(it.text, x, y); g.fillStyle = it.style.color; g.fillText(it.text, x, y);
+		}
+		g.globalAlpha = 1;
+		return fading;
+	}
+}

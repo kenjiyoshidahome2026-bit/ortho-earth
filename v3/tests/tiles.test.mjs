@@ -1,0 +1,62 @@
+// タイルの選び方と頼む順（worker と GPU は偽物）。
+import test from "node:test";
+import assert from "node:assert/strict";
+import { lonLatToNest, nestToLonLat } from "equaltiles";
+import { Camera } from "../src/camera.ts";
+import { Tiles } from "../src/tiles.ts";
+
+class FakeWorker {
+	static asked = []; static hold = false;
+	postMessage(m) {
+		FakeWorker.asked.push(m); if (FakeWorker.hold) return;
+		const v = { vertices: new ArrayBuffer(8), picture: null, heights: new Float32Array(65 * 65).fill(100), min: 100, max: 100 };
+		queueMicrotask(() => this.onmessage({ data: { id: m.id, ok: true, value: m.job === "ground" ? v : [] } }));
+	}
+	terminate() {}
+}
+globalThis.Worker = FakeWorker;
+const make = (o = {}) => { FakeWorker.asked = []; FakeWorker.hold = false; let dead = 0; const drawable = c => ({ center: c, bytes: 1e6, destroy() { dead++; } }); const t = new Tiles({ gpu: { addGround: drawable, addBuildings: drawable }, dpr: 1, workers: 2, budget: 1e9, maxOrder: 18, changed() {}, failed(w) { throw new Error(w); }, ...o }); return Object.assign(t, { dead: () => dead }); };
+const cam = v => { const c = new Camera({ lon: 139.7, lat: 35.7, zoom: 14, pitch: 0, bearing: 0, ...v }); c.w = 1000; c.h = 700; return c; };
+const settle = async (t, c) => { for (let i = 0; i < 400; i++) { const p = t.pick(c.eye(), c.view.zoom, c.eye().alt); t.pump(); if (!p.missing && !t.stats.loading) return p; await new Promise(r => setTimeout(r)); } throw new Error("never settled"); };
+/** 重なりも隙間も無い＝どの点も、ちょうど 1 枚に覆われる */
+const cover = (tiles, lon, lat) => tiles.filter(t => lonLatToNest(lon, lat, t.order) === t.npix).length;
+
+test("画面を重なりなく覆う（真上・傾き・極・日付変更線・地球全体）", async () => {
+	for (const v of [{}, { pitch: 65, bearing: 40 }, { lat: 89.99, zoom: 9 }, { lon: 180, lat: 0, zoom: 10 }, { zoom: 2 }]) {
+		const t = make(), c = cam(v), p = await settle(t, c);
+		assert.equal(cover(p.ground, c.view.lon, c.view.lat), 1); assert.ok(p.ground.length < 160, `${p.ground.length} tiles`);
+		const keys = new Set(p.ground.map(g => g.order + "/" + g.npix)); assert.equal(keys.size, p.ground.length);
+		for (const g of p.ground) for (let a = g.parent; a; a = a.parent) assert.ok(!keys.has(a.order + "/" + a.npix), "a tile and its ancestor are both drawn");
+	}
+});
+test("細かいタイルが揃うまでは粗いタイルが埋める", async () => {
+	const t = make(), c = cam({ zoom: 8 }); await settle(t, c);
+	FakeWorker.hold = true; c.view = { ...c.view, zoom: 12 };
+	const p = t.pick(c.eye(), 12, c.eye().alt); assert.ok(p.missing > 0); assert.equal(cover(p.ground, c.view.lon, c.view.lat), 1);
+});
+test("画面の中心から頼む・飛ぶ間は行き先を先に頼み、途中の細かいタイルは頼まない", async () => {
+	const t = make(), c = cam({ zoom: 6 }); await settle(t, c);
+	FakeWorker.hold = true; FakeWorker.asked = [];
+	const there = cam({ lon: -0.1, lat: 51.5, zoom: 13 }), mid = cam({ lon: 80, lat: 60, zoom: 9 });
+	t.aim(there.eye(), 13); t.pick(mid.eye(), 9, mid.eye().alt); t.pump();
+	const asked = FakeWorker.asked.filter(m => m.job === "ground").map(m => m.q); assert.ok(asked.length > 0);
+	let ahead = 0;
+	for (const q of asked) { const [lon, lat] = nestToLonLat(q.order, q.npix); if (q.order > 5 && Math.hypot(lon + 0.1, lat - 51.5) < 3) ahead++; else assert.ok(q.order < 8, `asked for ${q.order}/${q.npix} on the way`); }
+	assert.ok(ahead > 0);
+});
+test("1 度に渡す頼みは worker 1 本に 4 つまで・同じ物を 2 度頼まない", () => {
+	const t = make(), c = cam(); FakeWorker.hold = true;
+	for (let i = 0; i < 5; i++) { t.pick(c.eye(), 14, c.eye().alt); t.pump(); }
+	assert.ok(FakeWorker.asked.length <= 8); assert.equal(new Set(FakeWorker.asked.map(m => m.job + m.q.order + "/" + m.q.npix)).size, FakeWorker.asked.length);
+});
+test("着いた物をもう 1 度頼まない", async () => {
+	const t = make(); await settle(t, cam()); assert.equal(new Set(FakeWorker.asked.map(m => m.job + m.q.order + "/" + m.q.npix)).size, FakeWorker.asked.length);
+});
+test("予算を超えたら古い物から捨てる・見えている物と基底の 12 枚は残す", async () => {
+	const t = make({ budget: 60e6 });
+	for (const lon of [139.7, 100, 60, 20, -20]) { const c = cam({ lon }), p = await settle(t, c); assert.ok(p.ground.every(g => g.mesh)); }
+	assert.ok(t.dead() > 0); assert.ok(t.stats.megabytes <= 80, `${t.stats.megabytes} MB`); assert.ok(t.roots.filter(r => r.mesh).length > 0);
+});
+test("地面の高さを格子から読む", async () => {
+	const t = make(); assert.equal(t.heightAt(139.7, 35.7), null); await settle(t, cam()); assert.ok(Math.abs(t.heightAt(139.7, 35.7) - 100) < 1e-3);
+});

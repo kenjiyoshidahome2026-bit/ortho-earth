@@ -1,0 +1,25 @@
+# v3/ は v2 と別のパッケージ＝v3 が変わった時だけ、型検査・検定・組み立てを走らせる（WebGPU の絵の検定は手元で：npm run test:gpu）
+name: v3
+on:
+  pull_request:
+    paths: ["v3/**", "packages/tile-formats/src/mlt-mesh.ts", ".github/workflows/v3.yml"]
+  push:
+    branches: [main]
+    paths: ["v3/**", "packages/tile-formats/src/mlt-mesh.ts", ".github/workflows/v3.yml"]
+permissions:
+  contents: read
+jobs:
+  v3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: v3
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
