@@ -353,7 +353,7 @@ export function installQuery(map: Installing<QueryApi>, live: QueryLive, {
 		// EqualTiles（HEALPix のタイル・2026-12-08）＝点の問い合わせだけ。地名・道・水・緑・建物を、今描いているタイルを取り直して当てる（面が違っても隣のタイルを拾う）
 		if (live.hpxQuery && area?.ll) {
 			const mPerPx = 40075016.686 * Math.cos(area.ll[1] * D2R) / (WORLD_PX * 2 ** cam.zoom);
-			const hs = await live.hpxQuery(area.ll as LonLat, mPerPx, { tolPx, layers: qo.layers || null, filter: qo.filter ?? null }).catch(err => { console.warn("[query] equaltiles", err); return []; }) as HitFeature[];
+			const hs = await live.hpxQuery(area.ll as LonLat, mPerPx, { tolPx, layers: qo.layers || null, filter: qo.filter ?? null, at: Array.isArray(geometry) && typeof geometry[0] === "number" ? geometry as unknown as [number, number] : null }).catch(err => { console.warn("[query] equaltiles", err); return []; }) as HitFeature[];
 			for (const f of hs) { delete f.tile; out.push(f); }
 		}
 		const baseIds = want && new Set((live.style.layers || []).map(L => L.id));

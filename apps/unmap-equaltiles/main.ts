@@ -103,8 +103,9 @@ if (card) {
 	// 地球儀の本体と保存の続きは、言葉の表・端末の一覧を待たずに先に読み始める（2026-12-18）：1 つずつ待って順に読むと、本体を読み始めるのが開いて約 2 秒後だった
 	const globeP = import("@ortho-earth/globe"), saveRunP = import("./save-run.ts");
 	globeP.catch(() => {}); saveRunP.catch(() => {});   // 失敗は下の await で受ける
-	const { setLang, getLang, isRTL } = await import("@ortho-earth/globe/i18n.js");
+	const { setLang, getLang, isRTL, loadPage } = await import("@ortho-earth/globe/i18n.js");
 	await setLang();
+	const wordsP = loadPage(c => import(`./i18n/lang/unmap-equaltiles/${c}.json`)).catch(() => {});   // 建物の札の言葉（取れなければ英語）。地図の始まりは待たせない
 	const localP: Promise<LocalState> = listLocal().catch(e => { console.warn("[unmap-equaltiles] cannot list local files", e); return { files: { osm: [], plus: [], dem: [], bld: [] }, areas: [], hasIndex: { osm: false, plus: false, dem: false, bld: false } }; });   // 地名の表と一緒に（待つのは下）
 	document.documentElement.lang = getLang(); document.documentElement.dir = isRTL() ? "rtl" : "ltr";
 	// 地名の言語の表（地名の束の names/<lang>.json・wikidata → 名前）。無い・読めない＝表なし（土地の名前か英語）
@@ -257,7 +258,7 @@ if (card) {
 			});
 		};
 		// 画面から地名や建物を選ぶ（2026-12-08）＝押した所の文字の層（地名・駅・道の名前）と建物を札に（pick.ts）
-		void import("./pick.ts").then(({ mountPick }) => {
+		void Promise.all([import("./pick.ts"), wordsP]).then(([{ mountPick }]) => {
 			const ids = [...equalTilesStyle(NAMES).layers.filter(L => L.type === "symbol").map(L => L.id), "buildings"];
 			const table: Record<string, { name?: string; license?: string }> = {};   // 建物の出どころの符号の表（差し替えの束を優先）
 			void Promise.all([bldProbe, patchProbe]).then(rs => { for (const r of rs) Object.assign(table, r?.sources); });
