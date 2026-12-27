@@ -2,7 +2,7 @@
 process.env.HPX_AUTHALIC = "1";
 import assert from "node:assert/strict";
 import fs from "node:fs"; import os from "node:os"; import path from "node:path";
-const { tileAt, tileFrame, buildBox, classifyMesh, emptyEdits, reframe, planStrays, editedShapes } = await import("../src/index.ts"), { fixStrays } = await import("../node/area.mjs"), { hpxNeighbors } = await import("@ortho-earth/core/healpix");
+const { tileAt, tileFrame, buildBox, classifyMesh, emptyEdits, reframe, planStrays, withParts, editedShapes } = await import("../src/index.ts"), { fixStrays } = await import("../node/area.mjs"), { hpxNeighbors } = await import("@ortho-earth/core/healpix");
 const O = 12, A = tileAt(O, 139.7528, 35.6852), fa = tileFrame(O, A), rect = (x, y, w, h) => [[[x, y], [x + w, y], [x + w, y + h], [x, y + h]]];
 const edge = fa.toLocal(1, 0.5), B = tileAt(O, ...fa.toLonLat(...fa.toLocal(1.01, 0.5))), fb = tileFrame(O, B); assert.ok(B !== A && hpxNeighbors(O, A).includes(B));
 const inB = m => reframe(m, fa, fb), mk = (i, m) => ({ id: `buildings3d|${i}`, layer: "buildings3d", index: i, props: {}, mesh: m, info: classifyMesh(m) }), [ex, ey] = edge;
@@ -20,11 +20,14 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "strays-")), F = (d, n) => pat
 	assert.deepEqual(await go(false), want); assert.ok(!fs.existsSync(F("edits", A)), "数えるだけなら書かない"); assert.deepEqual(await go(true), want);
 	const a = editedShapes(cellA.model, J("edits", A)), b = editedShapes(cellB.model, J("edits", B)); assert.deepEqual(a.map(s => s.id), ["buildings3d|0", "buildings3d|3", "buildings3d|4", "buildings3d|5"]); assert.equal(b.length, 6); const moved = b.find(s => s.id === "new|1"); assert.equal(moved.raised, true); assert.deepEqual(moved.mesh, inB(m)); assert.notEqual(J("reports", B).made, "0");
 	const e = fs.readFileSync(F("edits", B), "utf8"); fs.rmSync(F("strays", B)); assert.deepEqual(await go(true), want); assert.equal(fs.readFileSync(F("edits", B), "utf8"), e, "やり直しても 2 重に足さない");
+	{	// 広い屋根の小さな塔屋も LoD2・アンテナと低い段は LoD1 のまま
+		const on = (s, h) => withParts(box(0, 0, 60, 60, 30), [box(10, 10, s, s, 30 + h, 30)]); assert.equal(classifyMesh(on(5, 4)).lod, 2); assert.equal(classifyMesh(on(1, 9)).lod, 1); assert.equal(classifyMesh(on(5, 1)).lod, 1);
+	}
 	{	// 部品を親とまとめる
 		const dir = path.join(tmp, "m"), G = (d, n) => path.join(dir, d, `${n}.json`), K = (d, n) => JSON.parse(fs.readFileSync(G(d, n))); fs.mkdirSync(path.join(dir, "edits"), { recursive: true }); fs.writeFileSync(G("edits", B), JSON.stringify(roofed));
 		const run = () => fixStrays({ npixs: [A], work: dir, read: async n => n === A ? cellA : n === B ? cellB : null, apply: true, merge: true }); assert.equal((await run()).own, 1); await run();
 		const x = editedShapes(cellA.model, K("edits", A)), y = editedShapes(cellB.model, K("edits", B)); assert.deepEqual(x.map(s => s.id), ["buildings3d|0", "buildings3d|3", "buildings3d|5"]); assert.equal(y.length, 4, "新しい棟を足さずに親へ入る");
-		const top = s => Math.max(...s.mesh.p.filter((_, i) => i % 3 === 2)); assert.equal(top(x[1]), 53); assert.equal(x[1].raised, false); assert.equal(top(y.find(s => s.id === "buildings3d|0")), 104); assert.equal(top(y.find(s => s.id === "buildings3d|2")), 64);
+		const top = s => Math.max(...s.mesh.p.filter((_, i) => i % 3 === 2)); assert.equal(top(x[1]), 53); assert.equal(x[1].raised, false); assert.equal(x[1].lod, 2, "屋上に立体がある箱は LoD2"); assert.equal(top(y.find(s => s.id === "buildings3d|0")), 104); assert.equal(top(y.find(s => s.id === "buildings3d|2")), 64);
 	}
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 console.log("✓ bldgedit：升の境で親と別れた屋上の部品を、親の升へ移す");

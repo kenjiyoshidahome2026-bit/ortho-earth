@@ -21,6 +21,11 @@ const allOut = (p, t) => { for (let i = 0; i < t.length; i += 3) { const n = tri
 	const r = Uint32Array.from(t); for (let i = 0; i < r.length; i += 3) { const s = r[i + 1]; r[i + 1] = r[i + 2]; r[i + 2] = s; }
 	ok(orientOutward(p, r) === 12 && r.every((v, i) => v === t[i]), "全部内向きの箱は全部裏返る");
 }
+{   // 閉じていない面：高い塔の足元に、本体と離れた低い屋根（重心より下＝体積では裏になる）。屋根の無い胴（床が真上から見える）は壁を外向きのまま
+	const T = box(10, 0, 100), p = [...T.p, 10, -5, 5, 20, -5, 5, 20, 5, 5, 10, 5, 5].map((v, i) => i % 3 === 2 ? v - 60 : v), t = [...T.t, 8, 9, 10, 8, 10, 11], m = Uint32Array.from(t);
+	orientOutward(p, m); ok(m.every((v, i) => v === t[i]), "足元の離れた屋根は上向き"); const r = Uint32Array.from(t); for (const i of [36, 39]) { const s = r[i + 1]; r[i + 1] = r[i + 2]; r[i + 2] = s; } orientOutward(p, r); ok(r.every((v, i) => v === t[i]), "裏の屋根は表に直る");
+	const B = box(10, -5, 5), body = [...B.t.slice(0, 6), ...B.t.slice(12)], q = Uint32Array.from(body); for (let i = 0; i < q.length; i += 3) { const s = q[i + 1]; q[i + 1] = q[i + 2]; q[i + 2] = s; } orientOutward(B.p, q); ok(q.every((v, i) => v === body[i]), "屋根の無い胴の壁は外向き");
+}
 {   // 積み重ねた 2 段（下の箱の天井と上の箱の床が同じ頂点＝その辺は 4 枚で共有）・上の段だけ内向き
 	const A = box(20, -15, 0), B = box(10, 0, 15);
 	const p = [...A.p, ...B.p], tb = B.t.map(v => v + 8), t = [...A.t, ...tb];
