@@ -9,4 +9,4 @@ box(-10, 30, 0, 20); box(-5, 20, 20.05, 100); box(6, 4, 100.05, 104);   // 低�
 box(6.5, 3, 300, 304);   // 載る物の無い部品は自分の位置のまま
 box(200, 10, 0, 30); box(203, 3, 30.02, 33);   // A の中の建物と部品
 const arr = { lon: Float64Array.from(M.lon), lat: Float64Array.from(M.lat), h: Float64Array.from(M.h), idx: Uint32Array.from(M.idx) }, { tiles } = meshToHpxTiles(arr, O, 16384), n = Object.fromEntries([...tiles].map(([p, m]) => [p === A ? "A" : "隣", m.map(q => Math.max(...q.z) / 100)]));
-assert.deepEqual(n, { 隣: [20, 100, 104], A: [304, 30, 33] }); console.log("✓ mesh-homes：屋上の部品は、載っている建物と同じ升");
+assert.deepEqual(n, { 隣: [104], A: [304, 33] }); console.log("✓ mesh-homes：屋上の部品は、載っている建物と同じ升・1 つの立体");

@@ -103,7 +103,7 @@ export async function fixOverlaps({ cell, npix, work, prints, source, license, p
 	save(at("edits"), checkEdits(edits)); save(at("review"), review); save(at("measured"), measured); save(at("reports"), report); return out;
 }
 
-/** 升 npixs の境で親と別れた部品を探し（plan）、apply なら編集に入れる。merge＝部品を親の建物と 1 つの立体にまとめる（親が足形だけの棟・編集済みの棟には足さない）。read(npix)＝readCell と同じ返り。升ごとに strays/ に印を残す＝途中で止めても 2 重に足さない */
+/** 升 npixs の境で親と別れた部品を探し（plan）、apply なら編集に入れる。merge＝部品を親の建物と 1 つの立体にまとめる（組み直した棟の屋根にもう入っている部品は外す）。read(npix)＝readCell と同じ返り。升ごとに strays/ に印を残す＝途中で止めても 2 重に足さない */
 export async function fixStrays({ npixs, work, read, apply = false, merge = false, log = () => {} }) {
 	const at = (d, n) => path.join(work, d, `${n}.json`), inside = new Set(npixs), around = n => [...new Set(hpxNeighbors(ORDER, n))].filter(k => k >= 0), all = [...new Set([...npixs, ...npixs.flatMap(around)])].sort((a, b) => a - b), file = path.join(work, "strays-plan.json");
 	let plan = load(file); if (plan?.started && plan.merge !== merge) throw new Error("前に始めた時と --merge が違う"); if (!plan || plan.cells.join() !== npixs.join() || !plan.started) {
@@ -111,7 +111,7 @@ export async function fixStrays({ npixs, work, read, apply = false, merge = fals
 		plan = { cells: npixs, out: {}, into: {}, own: {}, shas: {}, none: {}, merge };
 		for (const [i, n] of all.entries()) {
 			const home = await get(n); if (!home) continue; const near = []; for (const k of around(n)) if (inside.has(n) || inside.has(k)) { const c = await get(k); if (c) near.push(c); }   // 範囲の升が関わる組だけ
-			const p = planStrays(home, near); if (inside.has(n) && p.none.length) plan.none[n] = p.none; const own = merge && inside.has(n) ? p.own.filter(o => o.owner.startsWith("buildings3d|")) : []; if (own.length) { plan.own[n] = own; plan.shas[n] = home.sha; } for (const s of p.strays) { plan.shas[n] = home.sha; (plan.out[n] ??= []).push({ id: s.id, to: s.to, owner: s.owner, how: s.how }); if (s.how === "move") { plan.shas[s.to] = near.find(c => c.npix === s.to).sha; (plan.into[s.to] ??= []).push({ from: n, id: s.id, owner: s.owner, mesh: s.mesh }); } }
+			const p = planStrays(home, near); if (inside.has(n) && p.none.length) plan.none[n] = p.none; const own = merge && inside.has(n) ? p.own : []; if (own.length) { plan.own[n] = own; plan.shas[n] = home.sha; } for (const s of p.strays) { plan.shas[n] = home.sha; (plan.out[n] ??= []).push({ id: s.id, to: s.to, owner: s.owner, how: s.how }); if (s.how === "move") { plan.shas[s.to] = near.find(c => c.npix === s.to).sha; (plan.into[s.to] ??= []).push({ from: n, id: s.id, owner: s.owner, mesh: s.mesh }); } }
 			if (!((i + 1) % 20)) log(`${i + 1} / ${all.length} 升を見た`);
 		}
 		save(file, plan);
@@ -122,8 +122,8 @@ export async function fixStrays({ npixs, work, read, apply = false, merge = fals
 		if (load(at("strays", n))) continue; const old = load(at("edits", n)), edits = checkEdits(old ?? emptyEdits(ORDER, n, plan.shas[n])); if (edits.sha !== plan.shas[n]) throw new Error(`升 ${n} は組んだ後に置き場で変わった`);
 		if (!load(at("before-strays", n))) save(at("before-strays", n), edits); const e = load(at("before-strays", n)), gone = plan.out[n] ?? [], add = plan.into[n] ?? [], own = plan.own[n] ?? [];   // いつも控えから作る＝途中で止まった升も 1 度だけ足す
 		for (const s of gone) e.items[s.id] = { mesh: null, how: "manual" }; 
-		const joins = merge ? add.filter(a => a.owner.startsWith("buildings3d|")) : [], by = new Map();
-		if (own.length || joins.length) { const c = await read(n), mesh = new Map(c.model.buildings.map(b => [b.id, b.mesh])); if (c.sha !== plan.shas[n]) throw new Error(`升 ${n} は組んだ後に置き場で変わった`); for (const o of [...own.map(o => ({ owner: o.owner, mesh: mesh.get(o.id) })), ...joins]) { const l = by.get(o.owner); if (l) l.push(o.mesh); else by.set(o.owner, [o.mesh]); } for (const [id, ps] of by) e.items[id] = { mesh: withParts(mesh.get(id), ps), how: "manual" }; for (const o of own) e.items[o.id] = { mesh: null, how: "manual" }; }
+		const joins = merge ? add : [], by = new Map();
+		if (own.length || joins.length) { const c = await read(n), mesh = new Map(c.model.buildings.map(b => [b.id, b.mesh])); if (c.sha !== plan.shas[n]) throw new Error(`升 ${n} は組んだ後に置き場で変わった`); for (const o of [...own.filter(o => o.how === "join").map(o => ({ owner: o.owner, mesh: mesh.get(o.id) })), ...joins]) { const l = by.get(o.owner); if (l) l.push(o.mesh); else by.set(o.owner, [o.mesh]); } for (const [id, ps] of by) e.items[id] = { how: "manual", ...e.items[id], mesh: withParts(e.items[id]?.mesh ?? mesh.get(id), ps) }; for (const o of own) e.items[o.id] = { mesh: null, how: "manual" }; }
 		for (const a of add) if (!joins.includes(a)) e.items[newId(e)] = { mesh: a.mesh, how: "manual" };
 		save(at("edits", n), checkEdits(e)); const r = load(at("reports", n)); if (r) { r.strays = { out: gone.length, into: add.length, own: own.length, merged: by.size }; r.made = new Date().toISOString(); save(at("reports", n), r); } save(at("strays", n), { out: gone, own, into: add.map(({ from, id, owner }) => ({ from, id, owner })) });
 	}
