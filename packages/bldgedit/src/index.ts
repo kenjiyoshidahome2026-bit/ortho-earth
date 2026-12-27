@@ -12,6 +12,7 @@ export * from "./simplify.ts";
 export * from "./edits.ts";
 export * from "./area.ts";
 export * from "./overlap.ts";
+export * from "./strays.ts";
 export * from "./ground.ts";
 export * from "./trees.ts";
 export * from "./level.ts";

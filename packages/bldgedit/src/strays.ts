@@ -1,0 +1,51 @@
+// 升の境で親と別れた屋上の部品（2026-12-27 Kenji「隣の屋根のうえにある立体が越境しています」）。
+// 部品は建物と別の地物なので、部品の中心で升に入れると、建物は隣の升・部品だけこの升になり、升を 1 枚で開くと宙に浮く。部品を建物の升へ移す。
+import { centre, partsOn } from "./attach.ts";
+import type { TileEdits } from "./edits.ts";
+import type { TileFrame } from "./frame.ts";
+import { cloneMesh, zRange } from "./mesh.ts";
+import type { EditMesh } from "./mesh.ts";
+import type { TileBuilding, TileModel } from "./tile.ts";
+
+/** 1 升の元の形と、いまの編集（無ければ null） */
+export interface CellShapes { npix: number; model: Pick<TileModel, "frame" | "buildings">; edits: Pick<TileEdits, "items"> | null }
+/** move＝親は元のまま＝部品を親の升へ移す・drop＝親は組み直したか外した＝部品は要らない（屋根は新しい形に入っている） */
+export interface Stray { id: string; to: number; owner: string; how: "move" | "drop"; mesh: EditMesh }
+/** none＝どの升にも載る建物が無い部品の id（触らない） */
+export interface StrayPlan { strays: Stray[]; none: string[] }
+
+/** 部品の下端が、載る先の一番上からこれ（m）より上にあれば、載っているとは見ない（低い棟の上空にある、隣の塔の部品を取り違えない） */
+const GAP = 3, GRID = 50;
+const isPart = (b: TileBuilding): boolean => b.info.raised && b.info.lod > 0;
+
+/** 別の升の座標へ写す（海抜はそのまま） */
+export function reframe(m0: EditMesh, from: TileFrame, to: TileFrame): EditMesh {
+	const m = cloneMesh(m0); for (let i = 0; i < m.p.length; i += 3) { const q = to.fromLonLat(...from.toLonLat(m.p[i], m.p[i + 1])); m.p[i] = q[0]; m.p[i + 1] = q[1]; } return m;
+}
+interface Node { c: CellShapes; b: TileBuilding; lo: number; hi: number; x0: number; y0: number; x1: number; y1: number }
+/** 升 home の部品のうち、親がほかの升にある物。around＝まわりの升。塔の胴も低層の屋根に載る「部品」なので、部品の上の部品は、地面に建つ棟までたどる */
+export function planStrays(home: CellShapes, around: readonly CellShapes[]): StrayPlan {
+	const H = home.model.frame, out: StrayPlan = { strays: [], none: [] }, mine = home.model.buildings.filter(b => isPart(b) && !home.edits?.items[b.id]); if (!mine.length) return out;
+	const node = (c: CellShapes, b: TileBuilding): Node => {   // 広さは home の座標で
+		const [z0, z1] = zRange(b.mesh), n: Node = { c, b, lo: b.mesh.ground + z0, hi: b.mesh.ground + z1, x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }, p = b.mesh.p, F = c.model.frame;
+		for (let i = 0; i < p.length; i += 3) { n.x0 = Math.min(n.x0, p[i]); n.x1 = Math.max(n.x1, p[i]); n.y0 = Math.min(n.y0, p[i + 1]); n.y1 = Math.max(n.y1, p[i + 1]); }
+		if (c !== home) { const a = H.fromLonLat(...F.toLonLat(n.x0, n.y0)), d = H.fromLonLat(...F.toLonLat(n.x1, n.y1)); n.x0 = a[0]; n.y0 = a[1]; n.x1 = d[0]; n.y1 = d[1]; } return n;
+	};
+	const nodes = [home, ...around].flatMap(c => c.model.buildings.map(b => node(c, b))), of = new Map<TileBuilding, Node>(nodes.map(n => [n.b, n])), under = new Map<Node, Node | null>();
+	for (let ask = mine.map(b => of.get(b)!); ask.length;) {   // 載る先が部品なら、次の回でその載る先も探す
+		const grid = new Map<string, { n: Node; mesh: EditMesh }[]>(), best = new Map<Node, { o: Node; gap: number }>();
+		for (const n of ask) { const mesh = n.c === home ? n.b.mesh : reframe(n.b.mesh, n.c.model.frame, H), q = centre(mesh), k = `${Math.floor(q[0] / GRID)},${Math.floor(q[1] / GRID)}`, l = grid.get(k); if (l) l.push({ n, mesh }); else grid.set(k, [{ n, mesh }]); }
+		for (const o of nodes) {
+			const near: { n: Node; mesh: EditMesh }[] = [];
+			for (let x = Math.floor(o.x0 / GRID); x <= Math.floor(o.x1 / GRID); x++) for (let y = Math.floor(o.y0 / GRID); y <= Math.floor(o.y1 / GRID); y++) for (const e of grid.get(`${x},${y}`) ?? []) if (e.n !== o && o.lo < e.n.lo - 0.1 && o.hi >= e.n.lo - GAP) near.push(e);
+			if (near.length) for (const { n } of partsOn(o.c === home ? o.b.mesh : reframe(o.b.mesh, o.c.model.frame, H), near)) { const gap = Math.abs(o.hi - n.lo), was = best.get(n); if (!was || gap < was.gap) best.set(n, { o, gap }); }
+		}
+		const next = new Set<Node>(); for (const n of ask) { const o = best.get(n)?.o ?? null; under.set(n, o); if (o && isPart(o.b)) next.add(o); } ask = [...next].filter(n => !under.has(n));
+	}
+	for (const b of mine) {
+		let n = of.get(b)!, touched = false; if (!under.get(n)) { out.none.push(b.id); continue; }
+		for (let o = under.get(n); o; o = under.get(o)) { n = o; if (o.c.edits?.items[o.b.id]) touched = true; }
+		if (n.c !== home) out.strays.push({ id: b.id, to: n.c.npix, owner: n.b.id, how: touched ? "drop" : "move", mesh: reframe(b.mesh, H, n.c.model.frame) });
+	}
+	return out;
+}
