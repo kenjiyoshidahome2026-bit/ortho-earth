@@ -60,7 +60,7 @@ class Workers {
 	stop(): void { for (const { w } of this.list) w.terminate(); this.waits.clear(); }
 }
 
-export interface Picked { ground: Tile[]; buildings: Tile[]; trees: Tile[]; power: Tile[]; places: Tile[]; /** まだ届いていない物の数 */ missing: number }
+export interface Picked { ground: Tile[]; /** まだ無い所の下に敷く、粗い祖先（ground に隠れる） */ backs: Tile[]; buildings: Tile[]; trees: Tile[]; power: Tile[]; places: Tile[]; /** まだ届いていない物の数 */ missing: number }
 export interface TilesOptions { gpu: Gpu; dpr: number; workers: number; budget: number; maxOrder: number; changed(): void; failed(what: string): void }
 interface Want { t: Tile; job: "ground" | "buildings" | "trees" | "power" | "places"; rank: number; /** 1 枚で広く埋まる粗い祖先 */ wide?: boolean }
 type Standing = "buildings" | "trees" | "power";
@@ -71,7 +71,7 @@ export class Tiles {
 	readonly roots = Array.from({ length: 12 }, (_, f) => new Tile(0, f, null));
 	readonly pool: Workers;
 	placeOrders: number[] = []; buildingOrder = -1; powerOrder = -1;
-	private o: TilesOptions; private frame = 0; private wants: Want[] = []; private ahead: Want[] | null = null; private landed: (() => void)[] = [];
+	private o: TilesOptions; private frame = 0; private wants: Want[] = []; private spare = new Set<Tile>(); private ahead: Want[] | null = null; private landed: (() => void)[] = [];
 	private live = new Set<Tile>(); private bytes = 0;
 	constructor(o: TilesOptions) { this.o = o; this.pool = new Workers(o.workers); }
 
@@ -82,37 +82,37 @@ export class Tiles {
 	}
 	/** 目の場所から、描くタイルと頼むタイルを決める */
 	pick(eye: Eye, zoom: number, clearance: number): Picked {
-		this.frame++; this.wants = [];
-		const cull = new Cull(eye), { dpr } = this.o, px = eye.focal * dpr, out: Picked = { ground: [], buildings: [], trees: [], power: [], places: [], missing: 0 };
+		this.frame++; this.wants = []; this.spare.clear();
+		const cull = new Cull(eye), { dpr } = this.o, px = eye.focal * dpr, out: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], missing: 0 };
 		const aim = along(eye.pos, eye.fwd, eye.dist);
 		// 取る順＝画面の中心に近い順（v2 の結論：手前からでも奥からでもなく、見ている所から埋まるのがいちばん綺麗）
 		const rank = (t: Tile) => len(sub(t.center, aim));
 		const want = (t: Tile, job: Want["job"], rank: number, wide = false) => { out.missing++; this.wants.push({ t, job, rank, wide }); };
 		const near = (s: { c: V3; r: number }) => Math.max(len(sub(s.c, eye.pos)) - s.r, clearance, 1);
-		/** t の範囲を覆えたら true。覆えない間は、覆える祖先が代わりに描かれる */
+		/** t の範囲を覆えたら true。覆えない所の下には、持っている一番近い祖先を敷く（在る細かいタイルは残す＝引いた時に全体が粗くならない） */
 		const visit = (t: Tile): boolean => {
 			const s = t.sphere();
 			if (cull.hidden(s)) return true;
 			t.used = this.frame;
 			const d = near(s), slant = Math.min(1, Math.abs(dot(unit(sub(eye.pos, t.center)), unit(t.center))) + 0.02);
 			const fine = t.order >= this.o.maxOrder || tileSide(t.order) * px / d * slant ** 0.35 <= SPLIT;
-			const start = out.ground.length;
 			if (!fine) {
 				let all = true;
 				for (const k of t.children()) if (!visit(k)) all = false;
 				if (all) return true;
-				if (t.mesh) { out.ground.length = start; out.ground.push(t); return true; }
+				if (t.mesh) { out.backs.push(t); return true; }
 				if (t.order === 0) want(t, "ground", -1, true);
-				return false;   // 覆えた子だけ先に出しておく
+				return false;
 			}
 			if (t.mesh) { out.ground.push(t); return true; }
 			want(t, "ground", rank(t));
 			// 近い祖先も 1 枚頼む（1 枚で広く埋まる）
 			const a = t.ancestor(Math.max(0, t.order - 3)); if (!a.mesh && a.used !== -this.frame) { a.used = -this.frame; want(a, "ground", rank(t) * 0.1, true); }
-			if (t.kids && this.fromKids(t.kids, cull, out.ground)) return true;   // 引いた時＝前に描いた細かい子で埋める
-			out.ground.length = start; return false;
+			return !!t.kids && this.fromKids(t.kids, cull, out.ground, 3);   // 引いた時＝前に描いた細かい子を、在るだけ使う
 		};
 		for (const r of this.roots) visit(r);
+		// 1〜2 段引いた時のタイルを、手の空いた時に頼んでおく（最後の順・数えない＝待たせない）
+		if (!out.missing) for (const g of out.ground) for (const d of [1, 2]) if (g.order >= d) { const a = g.ancestor(g.order - d); if (!a.mesh) this.spare.add(a); }
 		// 近い物から描く＝後ろの画素は深度で落ちる
 		if (pitched(eye)) out.ground.sort((a, b) => len(sub(a.center, eye.pos)) - len(sub(b.center, eye.pos)));
 		const stand = (job: Standing, from: number, order: number) => { if (zoom >= from && order >= 0) this.pickStanding(job, order, cull, eye, near, out, t => want(t, job, rank(t) * 2)); };
@@ -121,9 +121,11 @@ export class Tiles {
 		this.pickPlaces(out, want);
 		return out;
 	}
-	private fromKids(kids: Tile[], cull: Cull, out: Tile[]): boolean {
-		for (const k of kids) { if (cull.hidden(k.sphere())) continue; if (k.mesh) { k.used = this.frame; out.push(k); } else if (!k.kids || !this.fromKids(k.kids, cull, out)) return false; }
-		return true;
+	/** depth 段下までの子から、在る物を全部出す。隙間なく埋まれば true */
+	private fromKids(kids: Tile[], cull: Cull, out: Tile[], depth: number): boolean {
+		let all = true;
+		for (const k of kids) { if (cull.hidden(k.sphere())) continue; if (k.mesh) { k.used = this.frame; out.push(k); } else if (depth <= 1 || !k.kids || !this.fromKids(k.kids, cull, out, depth - 1)) all = false; }
+		return all;
 	}
 	private pickStanding(job: Standing, order: number, cull: Cull, eye: Eye, near: (s: { c: V3; r: number }) => number, out: Picked, want: (t: Tile) => void): void {
 		const found: { t: Tile; d: number }[] = [], range = eye.dist * BUILDINGS.range;
@@ -150,7 +152,7 @@ export class Tiles {
 		if (this.landed.length) this.o.changed();   // 着地した物が絵に入るのは次のコマ＝必ずもう 1 コマ描く
 		while (this.landed.length) { this.landed.shift()!(); if (performance.now() - now > LAND_MS) break; }
 		// 待ち列はコマごとに作り直す＝もう見えない物の頼みは出ない。worker へは手が空いた時だけ渡す
-		const by = (a: Want, b: Want) => a.rank - b.rank, list = this.wants.sort(by);
+		const by = (a: Want, b: Want) => a.rank - b.rank, list = this.wants.sort(by); if (!list.length && !this.ahead) for (const t of this.spare) list.push({ t, job: "ground", rank: 0 });
 		for (const { t, job } of (this.ahead ? [...list.filter(w => w.wide), ...this.ahead.sort(by)] : list).filter(missing)) {   // missing＝選んだ後、上で着地した物をもう 1 度頼まない
 			const at = this.pool.home(t);
 			if (t.busy.has(job) || t.retry > now || !this.pool.free(at)) continue;

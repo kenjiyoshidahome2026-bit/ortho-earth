@@ -1,19 +1,19 @@
 // 地面の 1 枚（worker の中）：標高に沿った格子と、そこへ貼る地図の絵を作る。
 // 絵はタイルの番地ごとに描き直す＝束の一番細かい段より寄っても、線は鋭いまま。
 import type { Data, Feature, Found, Heights, Layer } from "./data.ts";
-import { D2R, clamp, ecef, frameAt, dot, smoothstep, sub, tilePoint, tileSide } from "./math.ts";
+import { clamp, ecef, frameAt, dot, sub, tilePoint, tileSide } from "./math.ts";
 import type { V3 } from "./math.ts";
 import { buildLines } from "./lines.ts";
 import type { Lines } from "./lines.ts";
 import { metersPerPixel } from "./camera.ts";
-import { GREEN, LAND, RIVER, RIVERS, SHADE, SHADE_SLOPE, WATER, at } from "./style.ts";
+import { GREEN, LAND, RIVER, RIVERS, WATER, at } from "./style.ts";
 
 /** 絵の 1 辺（画素）と、格子の分割 */
 export const TEX = 512, GRID = 64;
 /** 1 頂点＝位置（f32×3・タイルの中心から）＋絵の位置（unorm16×2）＋標高（f32・海は深さ＝色を塗るのは shaders.ts） */
 export const GROUND_STRIDE = 20;
 
-export interface Ground { vertices: ArrayBuffer; picture: ImageBitmap; /** 格子の高さ（m・(GRID+1)²・行＝v） */ heights: Float32Array; min: number; max: number; lines: Lines | null }
+export interface Ground { vertices: ArrayBuffer; picture: ImageBitmap; slope: Slope; /** 格子の高さ（m・(GRID+1)²・行＝v） */ heights: Float32Array; min: number; max: number; lines: Lines | null }
 
 export async function buildGround(data: Data, order: number, npix: number, dpr: number): Promise<Ground> {
 	const [layers, dem] = await Promise.all([data.layers(order, npix), data.heights(order, npix)]);
@@ -21,7 +21,7 @@ export async function buildGround(data: Data, order: number, npix: number, dpr: 
 	let min = Infinity, max = -Infinity;
 	for (const h of heights) { if (h < min) min = h; if (h > max) max = h; }
 	const vertices = mesh(order, npix, heights, dem);
-	return { vertices, lines: buildLines(layers.get("roads"), order, npix, dpr, vertices), picture: paint(layers, dem, order, npix, dpr), heights, min, max };
+	return { vertices, lines: buildLines(layers.get("roads"), order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), slope: slopeOf(dem, order, npix), heights, min, max };
 }
 
 /** 海の上は 0 m（深さは色だけで見せる）。陸は海面より低くてもそのまま（死海・干拓地） */
@@ -92,7 +92,7 @@ function jacobian(order: number, npix: number, u = 0.5, v = 0.5, d = 0.05): [num
 /** 絵の 1 画素＝画面の 1 画素になる zoom */
 export const tileZoom = (order: number, dpr: number): number => Math.log2(metersPerPixel(0) / (tileSide(order) / TEX * dpr));
 
-function paint(layers: Map<string, Found<Layer>>, dem: Heights, order: number, npix: number, dpr: number): ImageBitmap {
+function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, dpr: number): ImageBitmap {
 	const cv = new OffscreenCanvas(TEX, TEX), g = cv.getContext("2d", { alpha: false })!;
 	const side = tileSide(order), z = tileZoom(order, dpr);
 	const each = (name: string, type: number, fn: (f: Feature, w: Window) => void) => {
@@ -100,15 +100,13 @@ function paint(layers: Map<string, Found<Layer>>, dem: Heights, order: number, n
 		const w = windowOf(order, npix, l.order, TEX);
 		for (const f of l.data.features) if (f.type === type && inside(f, w)) fn(f, w);
 	};
-	const relief = new Relief(dem, order, npix);
-	// 海 → 陸 → 緑 → 陰影 → 水（道は lines.ts。標高の色は描く時に掛ける＝段の違うタイルの間に色の境が出ない）
+	// 海 → 陸 → 緑 → 水（道は lines.ts。標高の色と陰影は描く時に掛ける＝段の違うタイルの間に色の境が出ない）
 	g.fillStyle = WATER; g.fillRect(0, 0, TEX, TEX);
 	g.save();
 	g.beginPath();
 	each("earth", 2, (f, w) => { for (const p of f.parts) { for (let i = 0; i < p.length; i += 2) { const x = p[i] * w.s + w.x, y = p[i + 1] * w.s + w.y; if (i) g.lineTo(x, y); else g.moveTo(x, y); } g.closePath(); } });
 	g.fillStyle = LAND; g.fill("evenodd"); g.clip("evenodd");
 	each("landuse", 2, (f, w) => { trace(g, f, w); g.fillStyle = GREEN[f.props.kind] ?? GREEN.grass; g.fill("evenodd"); });
-	relief.draw(g, relief.shade(at(SHADE_SLOPE, z)));
 	g.restore();
 
 	const [a, b, c, d] = jacobian(order, npix).map(v => v / side), det = a * d - b * c;
@@ -124,37 +122,28 @@ function paint(layers: Map<string, Found<Layer>>, dem: Heights, order: number, n
 	return cv.transferToImageBitmap();
 }
 
-/** 標高から作る陰影の小さな絵。縁の外に 1 画素ずつ余分に持ち、引き伸ばしても隣のタイルとつながる */
-class Relief {
-	private n: number; private h: Float32Array; private dem: Heights; private order: number; private npix: number;
-	constructor(dem: Heights, order: number, npix: number) {
-		this.dem = dem; this.order = order; this.npix = npix;
-		this.n = clamp(Math.round(dem.pixels), 16, TEX / 2);
-		const m = this.n + 2; this.h = new Float32Array(m * m);
-		for (let r = 0, i = 0; r < m; r++) for (let c = 0; c < m; c++, i++) this.h[i] = dem.at((c - 0.5) / this.n, (r - 0.5) / this.n);
+/** 標高の傾き（東・北へ 1 m ごとの上がり）の絵：half float の組・縁の外に 1 画素ずつ余分に持つ＝引き伸ばしても隣のタイルとつながる。
+ *  陰影は描く時に、画素の zoom で濃さを決めて付ける（shaders.ts）＝段の違うタイルの間で濃さが変わらない */
+export interface Slope { /** 1 辺の画素（余分も入れて） */ size: number; data: Uint16Array }
+function slopeOf(dem: Heights, order: number, npix: number): Slope {
+	const n = clamp(Math.round(dem.pixels), 16, TEX / 2), m = n + 2, h = new Float32Array(m * m), data = new Uint16Array(m * m * 2);
+	for (let r = 0, i = 0; r < m; r++) for (let c = 0; c < m; c++, i++) h[i] = dem.at((c - 0.5) / n, (r - 0.5) / n);
+	const B = 8, step = Math.max(1, Math.ceil(m / B)), J: number[][] = [];
+	for (let r = 0; r < B; r++) for (let c = 0; c < B; c++) J.push(jacobian(order, npix, clamp((c + 0.5) * step / n, 0.05, 0.9), clamp((r + 0.5) * step / n, 0.05, 0.9)));
+	const us = Array.from({ length: m }, (_, i) => dem.clampU((i - 0.5) / n)), vs = Array.from({ length: m }, (_, i) => dem.clampV((i - 0.5) / n));
+	// 差を取る両隣。標高のタイルの縁の外は縁へ丸めてある＝同じ場所どうしになったら、内側へ 1 つずらす（ずらさないと縁に明るい線が出る）
+	const pair = (x: number[], i: number): [number, number] => { let a = Math.max(0, i - 1), b = Math.min(m - 1, i + 1); if (x[a] === x[b]) { if (a > 0) a--; else b++; } return [a, b]; };
+	const cols = us.map((_, c) => pair(us, c)), rows = vs.map((_, r) => pair(vs, r));
+	for (let r = 0, i = 0; r < m; r++) for (let c = 0; c < m; c++, i++) {
+		const [c0, c1] = cols[c], [r0, r1] = rows[r], hu = (h[r * m + c1] - h[r * m + c0]) / (us[c1] - us[c0] || 1), hv = (h[r1 * m + c] - h[r0 * m + c]) / (vs[r1] - vs[r0] || 1);
+		const [ue, un, ve, vn] = J[Math.min(B - 1, r / step | 0) * B + Math.min(B - 1, c / step | 0)], det = ue * vn - un * ve;
+		data[2 * i] = half((hu * vn - hv * un) / det); data[2 * i + 1] = half((hv * ue - hu * ve) / det);
 	}
-	draw(g: Ctx, img: OffscreenCanvas): void { const s = TEX / this.n; g.imageSmoothingQuality = "high"; g.drawImage(img, -s, -s, (this.n + 2) * s, (this.n + 2) * s); }
-	private image(px: (i: number, c: number, r: number, out: Uint8ClampedArray) => void): OffscreenCanvas {
-		const m = this.n + 2, cv = new OffscreenCanvas(m, m), g = cv.getContext("2d")!, im = g.createImageData(m, m);
-		for (let r = 0, i = 0; r < m; r++) for (let c = 0; c < m; c++, i++) px(i, c, r, im.data);
-		g.putImageData(im, 0, 0); return cv;
-	}
-	/** 北西からの光の陰影（影＝濃い色・光＝白・平らな所は透明） */
-	shade(slope: number): OffscreenCanvas {
-		const { n, h, dem } = this, m = n + 2, B = 8, step = Math.max(1, Math.ceil(m / B)), J: number[][] = [];
-		for (let r = 0; r < B; r++) for (let c = 0; c < B; c++) J.push(jacobian(this.order, this.npix, clamp((c + 0.5) * step / n, 0.05, 0.9), clamp((r + 0.5) * step / n, 0.05, 0.9)));
-		const us = Array.from({ length: m }, (_, i) => dem.clampU((i - 0.5) / n)), vs = Array.from({ length: m }, (_, i) => dem.clampV((i - 0.5) / n));
-		const lx = -Math.SQRT1_2 * Math.cos(45 * D2R), ly = Math.SQRT1_2 * Math.cos(45 * D2R), lz = Math.sin(45 * D2R);
-		// 差を取る両隣。標高のタイルの縁の外は縁へ丸めてある＝同じ場所どうしになったら、内側へ 1 つずらす（ずらさないと縁に明るい線が出る）
-		const pair = (x: number[], i: number): [number, number] => { let a = Math.max(0, i - 1), b = Math.min(m - 1, i + 1); if (x[a] === x[b]) { if (a > 0) a--; else b++; } return [a, b]; };
-		return this.image((i, c, r, out) => {
-			const [c0, c1] = pair(us, c), [r0, r1] = pair(vs, r);
-			const hu = (h[r * m + c1] - h[r * m + c0]) / (us[c1] - us[c0] || 1), hv = (h[r1 * m + c] - h[r0 * m + c]) / (vs[r1] - vs[r0] || 1);
-			const [ue, un, ve, vn] = J[Math.min(B - 1, r / step | 0) * B + Math.min(B - 1, c / step | 0)], det = ue * vn - un * ve;
-			const ge = (hu * vn - hv * un) / det * slope, gn = (hv * ue - hu * ve) / det * slope;
-			const s = (-ge * lx - gn * ly + lz) / Math.sqrt(1 + ge * ge + gn * gn) / lz;   // 平らな所＝1
-			const o = i * 4, k = s < 1 ? smoothstep(0, 1.1, 1 - s) * 0.95 : clamp((s - 1) * 1.6, 0, 0.7);
-			out[o] = s < 1 ? 74 : 255; out[o + 1] = s < 1 ? 66 : 255; out[o + 2] = s < 1 ? 56 : 255; out[o + 3] = 255 * k * (SHADE + 0.15);
-		});
-	}
+	return { size: m, data };
+}
+const F32 = new Float32Array(1), U32 = new Uint32Array(F32.buffer);
+/** float → half float（丸めは切り捨て・小さすぎる数は 0） */
+export function half(v: number): number {
+	F32[0] = v; const b = U32[0], e = (b >>> 23 & 255) - 112, s = b >>> 16 & 0x8000;
+	return e <= 0 ? s : e >= 31 ? s | 0x7bff : s | e << 10 | b >>> 13 & 0x3ff;
 }

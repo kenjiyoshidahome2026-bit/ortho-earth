@@ -1,0 +1,36 @@
+// 頁の計器：右下の出典と、左下のスケール。地球儀の事は知らない（受け取るのは出典の列と、1 画素の m）。
+import type { Credit } from "../src/globe.ts";
+
+const make = <K extends keyof HTMLElementTagNameMap>(tag: K, set: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => { const e = Object.assign(document.createElement(tag), set); e.append(...kids); return e; };
+/** 目録の文は他人の物＝HTML としては読まず、https の行き先だけをリンクにする */
+const link = (text: string, href?: string): Node | string => href && /^https:\/\//.test(href) ? make("a", { href, target: "_blank", rel: "noopener", textContent: text }) : text;
+const LOGO = `<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="45"/><ellipse cx="50" cy="50" rx="25" ry="45"/><path d="M11 28H88M11 72H88M50 5V95M5 50H95"/></svg>`;
+
+/** 出典：いつも出すのは 1 行の銘だけ。「データ一覧」を押すと、出典の全文の札が上に開く（v2 の #attr と同じ形） */
+export function showCredit(el: HTMLElement, list: Credit[], ja: boolean): void {
+	const say = ja ? { more: "データ一覧", close: "閉じる", from: "出典：", note: "（各データを加工して作成）" } : { more: "Data sources", close: "Close", from: "Source: ", note: "(processed from each source) " };
+	const body = make("div", {}, say.from), shut = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: say.close }), full = make("div", { id: "sources", hidden: true }, shut, body);
+	list.forEach((c, i) => body.append(i ? " · " : "", link(c.text, c.href), ...c.licence ? [" (", link(ja ? "ライセンス" : "licence", c.licence), ")"] : []));
+	body.append(make("br"), say.note, "© 2026 ", link("Kenji Yoshida", "https://www.ortho-earth.com/docs/introduction.html"));
+	const brand = link("ortho-earth", "https://www.ortho-earth.com/") as HTMLAnchorElement; brand.className = "brand"; brand.insertAdjacentHTML("afterbegin", LOGO);
+	const more = make("button", { type: "button", className: "more", textContent: say.more, ariaExpanded: "false" });
+	more.setAttribute("aria-controls", "sources");
+	const open = (on: boolean): void => { full.hidden = !on; more.ariaExpanded = String(on); };
+	more.onclick = () => open(!!full.hidden); shut.onclick = () => { open(false); more.focus(); };
+	el.onkeydown = e => { if (e.key === "Escape" && !full.hidden) { open(false); more.focus(); } };
+	el.replaceChildren(full, make("div", { className: "bar" }, "© 2026 ", brand, more));
+}
+
+/** スケールの長さ：max 画素に収まる、一番長い 1・2・5 の並び → [m, 画素, 目盛りの分け方] */
+export function scaleLength(metres: number, max: number): { length: number; px: number; parts: number } {
+	const step = 10 ** Math.floor(Math.log10(metres * max)), k = [5, 2, 1].find(k => k * step <= metres * max * (1 + 1e-9)) ?? 1;
+	return { length: k * step, px: k * step / metres, parts: k === 5 ? 5 : 4 };
+}
+/** 細い物差し：白と墨の交互の目盛りと、右端の距離 */
+export function showScale(el: HTMLElement, metres: number): void {
+	const { length, px, parts } = scaleLength(metres, innerWidth < 480 ? 90 : 130), km = length >= 1000;
+	if (!el.firstChild) el.append(make("span"), make("i"));
+	const [text, bar] = el.children as unknown as [HTMLElement, HTMLElement];
+	text.replaceChildren(String(km ? length / 1000 : length).replace(/\B(?=(\d{3})+(?!\d))/g, ","), make("small", { textContent: km ? "km" : "m" }));
+	bar.style.width = px.toFixed(1) + "px"; bar.style.setProperty("--part", 200 / parts + "%");
+}
