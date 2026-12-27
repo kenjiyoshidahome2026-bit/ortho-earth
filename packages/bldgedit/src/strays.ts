@@ -3,7 +3,7 @@
 import { centre, partsOn } from "./attach.ts";
 import type { TileEdits } from "./edits.ts";
 import type { TileFrame } from "./frame.ts";
-import { cloneMesh, zRange } from "./mesh.ts";
+import { cloneMesh, joinMesh, zRange } from "./mesh.ts";
 import type { EditMesh } from "./mesh.ts";
 import type { TileBuilding, TileModel } from "./tile.ts";
 
@@ -12,7 +12,7 @@ export interface CellShapes { npix: number; model: Pick<TileModel, "frame" | "bu
 /** move＝親は元のまま＝部品を親の升へ移す・drop＝親は組み直したか外した＝部品は要らない（屋根は新しい形に入っている） */
 export interface Stray { id: string; to: number; owner: string; how: "move" | "drop"; mesh: EditMesh }
 /** none＝どの升にも載る建物が無い部品の id（触らない） */
-export interface StrayPlan { strays: Stray[]; none: string[] }
+export interface StrayPlan { strays: Stray[]; none: string[]; /** この升の中に親がある部品（親はどれも編集していない物だけ） */ own: { id: string; owner: string }[] }
 
 /** 部品の下端が、載る先の一番上からこれ（m）より上にあれば、載っているとは見ない（低い棟の上空にある、隣の塔の部品を取り違えない） */
 const GAP = 3, GRID = 50;
@@ -25,7 +25,7 @@ export function reframe(m0: EditMesh, from: TileFrame, to: TileFrame): EditMesh 
 interface Node { c: CellShapes; b: TileBuilding; lo: number; hi: number; x0: number; y0: number; x1: number; y1: number }
 /** 升 home の部品のうち、親がほかの升にある物。around＝まわりの升。塔の胴も低層の屋根に載る「部品」なので、部品の上の部品は、地面に建つ棟までたどる */
 export function planStrays(home: CellShapes, around: readonly CellShapes[]): StrayPlan {
-	const H = home.model.frame, out: StrayPlan = { strays: [], none: [] }, mine = home.model.buildings.filter(b => isPart(b) && !home.edits?.items[b.id]); if (!mine.length) return out;
+	const H = home.model.frame, out: StrayPlan = { strays: [], none: [], own: [] }, mine = home.model.buildings.filter(b => isPart(b) && !home.edits?.items[b.id]); if (!mine.length) return out;
 	const node = (c: CellShapes, b: TileBuilding): Node => {   // 広さは home の座標で
 		const [z0, z1] = zRange(b.mesh), n: Node = { c, b, lo: b.mesh.ground + z0, hi: b.mesh.ground + z1, x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }, p = b.mesh.p, F = c.model.frame;
 		for (let i = 0; i < p.length; i += 3) { n.x0 = Math.min(n.x0, p[i]); n.x1 = Math.max(n.x1, p[i]); n.y0 = Math.min(n.y0, p[i + 1]); n.y1 = Math.max(n.y1, p[i + 1]); }
@@ -46,6 +46,9 @@ export function planStrays(home: CellShapes, around: readonly CellShapes[]): Str
 		let n = of.get(b)!, touched = false; if (!under.get(n)) { out.none.push(b.id); continue; }
 		for (let o = under.get(n); o; o = under.get(o)) { n = o; if (o.c.edits?.items[o.b.id]) touched = true; }
 		if (n.c !== home) out.strays.push({ id: b.id, to: n.c.npix, owner: n.b.id, how: touched ? "drop" : "move", mesh: reframe(b.mesh, H, n.c.model.frame) });
+		else if (!touched) out.own.push({ id: b.id, owner: n.b.id });
 	}
 	return out;
 }
+/** 建物に、載っている部品を合わせて 1 つの立体にする（2026-12-27 Kenji「屋根の上の立体を含めて一つの LoD2 かと思っていました」）。海抜は変えない */
+export const withParts = (owner: EditMesh, parts: readonly EditMesh[]): EditMesh => parts.reduce(joinMesh, owner);

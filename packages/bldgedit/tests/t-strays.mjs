@@ -13,12 +13,18 @@ const cellB = { sha: "b".repeat(64), model: { frame: fb, buildings: [mk(0, inB(b
 const m = cellA.model.buildings[1].mesh, back = reframe(inB(m), fb, fa); m.p.forEach((v, i) => assert.ok(Math.abs(v - back.p[i]) < 1e-6)); assert.equal(back.ground, m.ground);
 const roofed = emptyEdits(O, B, cellB.sha); roofed.items["buildings3d|1"] = { mesh: cellB.model.buildings[1].mesh, how: "lidar" };
 const p = planStrays({ npix: A, model: cellA.model, edits: null }, [{ npix: B, model: cellB.model, edits: roofed }]);
-assert.deepEqual(p.strays.map(s => [s.id, s.to, s.owner, s.how]), [["buildings3d|1", B, "buildings3d|0", "move"], ["buildings3d|2", B, "buildings3d|1", "drop"], ["buildings3d|6", B, "buildings3d|2", "move"]]); assert.deepEqual(p.none, ["buildings3d|5"]);
+assert.deepEqual(p.strays.map(s => [s.id, s.to, s.owner, s.how]), [["buildings3d|1", B, "buildings3d|0", "move"], ["buildings3d|2", B, "buildings3d|1", "drop"], ["buildings3d|6", B, "buildings3d|2", "move"]]); assert.deepEqual(p.none, ["buildings3d|5"]); assert.deepEqual(p.own, [{ id: "buildings3d|4", owner: "buildings3d|3" }]);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "strays-")), F = (d, n) => path.join(tmp, d, `${n}.json`), J = (d, n) => JSON.parse(fs.readFileSync(F(d, n))); try {
 	fs.mkdirSync(path.join(tmp, "edits")); fs.mkdirSync(path.join(tmp, "reports")); fs.writeFileSync(F("edits", B), JSON.stringify(roofed)); fs.writeFileSync(F("reports", B), JSON.stringify({ sha: cellB.sha, made: "0" }));
-	const go = apply => fixStrays({ npixs: [A], work: tmp, read: async n => n === A ? cellA : n === B ? cellB : null, apply }), want = { cells: 2, moved: 2, dropped: 1, none: 1, outside: [B] };
+	const go = apply => fixStrays({ npixs: [A], work: tmp, read: async n => n === A ? cellA : n === B ? cellB : null, apply }), want = { cells: 2, moved: 2, dropped: 1, own: 0, none: 1, outside: [B] };
 	assert.deepEqual(await go(false), want); assert.ok(!fs.existsSync(F("edits", A)), "数えるだけなら書かない"); assert.deepEqual(await go(true), want);
 	const a = editedShapes(cellA.model, J("edits", A)), b = editedShapes(cellB.model, J("edits", B)); assert.deepEqual(a.map(s => s.id), ["buildings3d|0", "buildings3d|3", "buildings3d|4", "buildings3d|5"]); assert.equal(b.length, 6); const moved = b.find(s => s.id === "new|1"); assert.equal(moved.raised, true); assert.deepEqual(moved.mesh, inB(m)); assert.notEqual(J("reports", B).made, "0");
 	const e = fs.readFileSync(F("edits", B), "utf8"); fs.rmSync(F("strays", B)); assert.deepEqual(await go(true), want); assert.equal(fs.readFileSync(F("edits", B), "utf8"), e, "やり直しても 2 重に足さない");
+	{	// 部品を親とまとめる
+		const dir = path.join(tmp, "m"), G = (d, n) => path.join(dir, d, `${n}.json`), K = (d, n) => JSON.parse(fs.readFileSync(G(d, n))); fs.mkdirSync(path.join(dir, "edits"), { recursive: true }); fs.writeFileSync(G("edits", B), JSON.stringify(roofed));
+		const run = () => fixStrays({ npixs: [A], work: dir, read: async n => n === A ? cellA : n === B ? cellB : null, apply: true, merge: true }); assert.equal((await run()).own, 1); await run();
+		const x = editedShapes(cellA.model, K("edits", A)), y = editedShapes(cellB.model, K("edits", B)); assert.deepEqual(x.map(s => s.id), ["buildings3d|0", "buildings3d|3", "buildings3d|5"]); assert.equal(y.length, 4, "新しい棟を足さずに親へ入る");
+		const top = s => Math.max(...s.mesh.p.filter((_, i) => i % 3 === 2)); assert.equal(top(x[1]), 53); assert.equal(x[1].raised, false); assert.equal(top(y.find(s => s.id === "buildings3d|0")), 104); assert.equal(top(y.find(s => s.id === "buildings3d|2")), 64);
+	}
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 console.log("✓ bldgedit：升の境で親と別れた屋上の部品を、親の升へ移す");

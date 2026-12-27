@@ -5,7 +5,7 @@
 //   node area.mjs run    --area=… --work=… [--cells=1] [--npix=<番号>] [--python=…] [--jobs=…] [--blocks=<数>] [--points=<LAS,…> --epsg=…] [--dem=<標高の束>|0] [--parallel=<同時に組む升の数>]
 //   node area.mjs overlaps --area=… --work=… [--cells=…|--npix=…] [--gsi=<足形の束>] [--python=…]   組み終えた升の、重なる棟だけを地理院ベクターの足形で組み直す
 //     prune の前に行う（点群が要る）。run をやり直すと元に戻るので、その時はもう一度行う（組んだ形は控えを使う）
-//   node area.mjs strays --area=… --work=… [--yes]                      升の境で親の建物と別れた屋上の部品を、親の升へ移す（--yes が無ければ数えるだけ）
+//   node area.mjs strays --area=… --work=… [--merge] [--yes]                      升の境で親の建物と別れた屋上の部品を、親の升へ移す（--yes が無ければ数えるだけ）
 //     全部の升の run・overlaps が済んだ後に 1 度だけ行う（範囲のまわりの升も読む・点群は要らない）。元の形は before-strays/ に残す
 //   node area.mjs prune  --area=… --work=… [--python=…] [--yes]        使い終わった点群を控えから消す（--yes が無ければ数えるだけ）
 //     使い終わった＝その図郭に掛かる範囲内の升がすべて「組み終え、検査も済んだ」（<work>/checked/<番号>.json の sha が reports と同じ）
@@ -17,7 +17,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 const { decodeMLT } = await import("./setup.mjs"), { openDir, openStore } = await import("./store.mjs"), { sha256, run } = await import("./publish.mjs"), { lidarLod2, overlapEvidence } = await import("./lidar.mjs");
-const { cellBounds, areaCells, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, settle, overlapPlan, chooseByPoints, looseParts, planStrays, footprintOf, newId, buildBox, classifyMesh, zRange } = await import("../src/index.ts");
+const { cellBounds, areaCells, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, settle, overlapPlan, chooseByPoints, looseParts, planStrays, withParts, footprintOf, newId, buildBox, classifyMesh, zRange } = await import("../src/index.ts");
 
 const { hpxNeighbors } = await import("@ortho-earth/core/healpix");
 
@@ -103,26 +103,29 @@ export async function fixOverlaps({ cell, npix, work, prints, source, license, p
 	save(at("edits"), checkEdits(edits)); save(at("review"), review); save(at("measured"), measured); save(at("reports"), report); return out;
 }
 
-/** 升 npixs の境で親と別れた部品を探し（plan）、apply なら編集に入れる。read(npix)＝readCell と同じ返り。升ごとに strays/ に印を残す＝途中で止めても 2 重に足さない */
-export async function fixStrays({ npixs, work, read, apply = false, log = () => {} }) {
+/** 升 npixs の境で親と別れた部品を探し（plan）、apply なら編集に入れる。merge＝部品を親の建物と 1 つの立体にまとめる（親が足形だけの棟・編集済みの棟には足さない）。read(npix)＝readCell と同じ返り。升ごとに strays/ に印を残す＝途中で止めても 2 重に足さない */
+export async function fixStrays({ npixs, work, read, apply = false, merge = false, log = () => {} }) {
 	const at = (d, n) => path.join(work, d, `${n}.json`), inside = new Set(npixs), around = n => [...new Set(hpxNeighbors(ORDER, n))].filter(k => k >= 0), all = [...new Set([...npixs, ...npixs.flatMap(around)])].sort((a, b) => a - b), file = path.join(work, "strays-plan.json");
-	let plan = load(file); if (!plan || plan.cells.join() !== npixs.join() || !plan.started) {
+	let plan = load(file); if (plan?.started && plan.merge !== merge) throw new Error("前に始めた時と --merge が違う"); if (!plan || plan.cells.join() !== npixs.join() || !plan.started) {
 		const kept = new Map(), get = async n => { if (kept.has(n)) { const c = kept.get(n); kept.delete(n); kept.set(n, c); return c; } const c = await read(n), e = c && load(at("edits", n)); if (e && e.sha !== c.sha) throw new Error(`升 ${n} は組んだ後に置き場で変わった`); const x = c && { npix: n, sha: c.sha, model: c.model, edits: e }; kept.set(n, x); if (kept.size > 40) kept.delete(kept.keys().next().value); return x; };
-		plan = { cells: npixs, out: {}, into: {}, shas: {}, none: {} };
+		plan = { cells: npixs, out: {}, into: {}, own: {}, shas: {}, none: {}, merge };
 		for (const [i, n] of all.entries()) {
 			const home = await get(n); if (!home) continue; const near = []; for (const k of around(n)) if (inside.has(n) || inside.has(k)) { const c = await get(k); if (c) near.push(c); }   // 範囲の升が関わる組だけ
-			const p = planStrays(home, near); if (inside.has(n) && p.none.length) plan.none[n] = p.none; for (const s of p.strays) { plan.shas[n] = home.sha; (plan.out[n] ??= []).push({ id: s.id, to: s.to, owner: s.owner, how: s.how }); if (s.how === "move") { plan.shas[s.to] = near.find(c => c.npix === s.to).sha; (plan.into[s.to] ??= []).push({ from: n, id: s.id, owner: s.owner, mesh: s.mesh }); } }
+			const p = planStrays(home, near); if (inside.has(n) && p.none.length) plan.none[n] = p.none; const own = merge && inside.has(n) ? p.own.filter(o => o.owner.startsWith("buildings3d|")) : []; if (own.length) { plan.own[n] = own; plan.shas[n] = home.sha; } for (const s of p.strays) { plan.shas[n] = home.sha; (plan.out[n] ??= []).push({ id: s.id, to: s.to, owner: s.owner, how: s.how }); if (s.how === "move") { plan.shas[s.to] = near.find(c => c.npix === s.to).sha; (plan.into[s.to] ??= []).push({ from: n, id: s.id, owner: s.owner, mesh: s.mesh }); } }
 			if (!((i + 1) % 20)) log(`${i + 1} / ${all.length} 升を見た`);
 		}
 		save(file, plan);
 	}
-	const outs = Object.values(plan.out).flat(), sum = { cells: Object.keys(plan.shas).length, moved: outs.filter(s => s.how === "move").length, dropped: outs.filter(s => s.how === "drop").length, none: Object.values(plan.none).flat().length, outside: Object.keys(plan.shas).filter(n => !inside.has(+n)).map(Number) }; if (!apply) return sum;
+	const outs = Object.values(plan.out).flat(), sum = { cells: Object.keys(plan.shas).length, moved: outs.filter(s => s.how === "move").length, dropped: outs.filter(s => s.how === "drop").length, own: Object.values(plan.own).flat().length, none: Object.values(plan.none).flat().length, outside: Object.keys(plan.shas).filter(n => !inside.has(+n)).map(Number) }; if (!apply) return sum;
 	plan.started = true; save(file, plan);   // ここから先は、編集が変わるので数え直さない
 	for (const n of Object.keys(plan.shas).map(Number)) {
 		if (load(at("strays", n))) continue; const old = load(at("edits", n)), edits = checkEdits(old ?? emptyEdits(ORDER, n, plan.shas[n])); if (edits.sha !== plan.shas[n]) throw new Error(`升 ${n} は組んだ後に置き場で変わった`);
-		if (!load(at("before-strays", n))) save(at("before-strays", n), edits); const e = load(at("before-strays", n)), gone = plan.out[n] ?? [], add = plan.into[n] ?? [];   // いつも控えから作る＝途中で止まった升も 1 度だけ足す
-		for (const s of gone) e.items[s.id] = { mesh: null, how: "manual" }; for (const a of add) e.items[newId(e)] = { mesh: a.mesh, how: "manual" };
-		save(at("edits", n), checkEdits(e)); const r = load(at("reports", n)); if (r) { r.strays = { out: gone.length, into: add.length }; r.made = new Date().toISOString(); save(at("reports", n), r); } save(at("strays", n), { out: gone, into: add.map(({ from, id, owner }) => ({ from, id, owner })) });
+		if (!load(at("before-strays", n))) save(at("before-strays", n), edits); const e = load(at("before-strays", n)), gone = plan.out[n] ?? [], add = plan.into[n] ?? [], own = plan.own[n] ?? [];   // いつも控えから作る＝途中で止まった升も 1 度だけ足す
+		for (const s of gone) e.items[s.id] = { mesh: null, how: "manual" }; 
+		const joins = merge ? add.filter(a => a.owner.startsWith("buildings3d|")) : [], by = new Map();
+		if (own.length || joins.length) { const c = await read(n), mesh = new Map(c.model.buildings.map(b => [b.id, b.mesh])); if (c.sha !== plan.shas[n]) throw new Error(`升 ${n} は組んだ後に置き場で変わった`); for (const o of [...own.map(o => ({ owner: o.owner, mesh: mesh.get(o.id) })), ...joins]) { const l = by.get(o.owner); if (l) l.push(o.mesh); else by.set(o.owner, [o.mesh]); } for (const [id, ps] of by) e.items[id] = { mesh: withParts(mesh.get(id), ps), how: "manual" }; for (const o of own) e.items[o.id] = { mesh: null, how: "manual" }; }
+		for (const a of add) if (!joins.includes(a)) e.items[newId(e)] = { mesh: a.mesh, how: "manual" };
+		save(at("edits", n), checkEdits(e)); const r = load(at("reports", n)); if (r) { r.strays = { out: gone.length, into: add.length, own: own.length, merged: by.size }; r.made = new Date().toISOString(); save(at("reports", n), r); } save(at("strays", n), { out: gone, own, into: add.map(({ from, id, owner }) => ({ from, id, owner })) });
 	}
 	return sum;
 }
@@ -142,7 +145,7 @@ async function main() {
 		const rows = []; for (const [i, c] of cells.entries()) { const x = await readCell(store, c.npix, clip); rows.push({ ...c, from: x?.from ?? null, counts: x?.counts ?? {}, targets: x?.targets ?? {} }); console.log(`${i + 1}/${cells.length}\t${c.npix}\t${JSON.stringify(rows.at(-1).counts)}\t${JSON.stringify(rows.at(-1).targets)}`); }
 		save(path.join(W, "survey.json"), { area: area.name, made: new Date().toISOString(), cells: rows }); return;
 	}
-	if (cmd === "strays") { const yes = process.argv.includes("--yes"), wait = cells.filter(c => !load(path.join(W, "reports", `${c.npix}.json`))?.overlap).map(c => c.npix); if (yes && wait.length) throw new Error(`run か overlaps が済んでいない升がある：${wait.join(", ")}`); console.log(JSON.stringify(await fixStrays({ npixs: cells.map(c => c.npix), work: W, read: n => readCell(store, n), apply: yes, log: s => console.log(s) }))); return; }
+	if (cmd === "strays") { const yes = process.argv.includes("--yes"), wait = cells.filter(c => !load(path.join(W, "reports", `${c.npix}.json`))?.overlap).map(c => c.npix); if (yes && wait.length) throw new Error(`run か overlaps が済んでいない升がある：${wait.join(", ")}`); console.log(JSON.stringify(await fixStrays({ npixs: cells.map(c => c.npix), work: W, read: n => readCell(store, n), apply: yes, merge: process.argv.includes("--merge"), log: s => console.log(s) }))); return; }
 	const par = +opt("parallel", 1);
 	if (cmd === "run" && par > 1 && !opt("npix")) {   // 升ごとに別のプロセスへ渡す。点群の控えは共有（crop.py が同じ図郭を 1 度だけ取る）
 		const queue = cells.slice(0, +opt("cells", 1)), args = process.argv.slice(3).filter(a => !/^--(parallel|cells)=/.test(a)), failed = [], stop = new AbortController(); for (const s of ["SIGINT", "SIGTERM"]) process.once(s, () => { queue.length = 0; stop.abort(); });
