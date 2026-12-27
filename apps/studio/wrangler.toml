@@ -1,0 +1,14 @@
+# OrthoEarth Studio の公開版：Cloudflare Workers + 静的アセット（www.ortho-earth.com/studio/）。
+# v3.0 までは unmap-equaltiles と同じ扱い＝どこからもリンクしない・検索に載せない（dist/site/_headers が全応答に X-Robots-Tag: noindex）。
+# サーバーは無い＝保存先（R2）へは書けない。鍵は置かない（書き戻しは手元の版＝server.mjs）。
+name = "ortho-studio"
+main = "../../packages/globe/scripts/lib/miss-worker.js"   # 無いファイルだけが届く（404 を 1 年握らせない）。在るファイルは script を通らない
+compatibility_date = "2025-06-01"
+workers_dev = false
+
+routes = [
+	{ pattern = "www.ortho-earth.com/studio*", zone_name = "ortho-earth.com" }
+]
+
+[assets]
+directory = "dist/site"

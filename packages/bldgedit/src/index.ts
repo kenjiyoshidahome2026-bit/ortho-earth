@@ -1,9 +1,10 @@
-// 建物の編集の部品（画面なし・ブラウザと Node の両方で動く）。画面は apps/lod2-studio
+// 建物の編集の部品（画面なし・ブラウザと Node の両方で動く）。画面は apps/studio
 export * from "./frame.ts";
 export * from "./lod.ts";
 export * from "./mesh.ts";
 export * from "./attach.ts";
 export * from "./roof.ts";
+export * from "./rooffit.ts";
 export * from "./tile.ts";
 export * from "./glb.ts";
 export * from "./lod3.ts";

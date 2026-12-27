@@ -35,7 +35,7 @@ function rectAt(ring: readonly [number, number][], angle: number): { angle: numb
 	const u = (u0 + u1) / 2, v = (v0 + v1) / 2; return { angle, cx: u * c - v * s, cy: u * s + v * c, length: u1 - u0, width: v1 - v0 };
 }
 
-function roofPlanes(outer: readonly [number, number][], s: RoofSpec): Plane[] {
+export function roofPlanes(outer: readonly [number, number][], s: RoofSpec): Plane[] {
 	if (s.kind === "flat" || s.rise <= 0) return [[0, 0, s.eave]];
 	const r = s.angle === undefined ? minRect(outer) : rectAt(outer, s.angle), a = r.angle * Math.PI / 180, ux = Math.cos(a), uy = Math.sin(a), vx = -uy, vy = ux;
 	// 向き (dx, dy) へ半分の幅 h で軒まで下がる面：中心から h 離れた所が軒、そこから内へ k の勾配

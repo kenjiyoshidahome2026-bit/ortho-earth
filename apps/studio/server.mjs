@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// LoD2 スタジオの手元のサーバー：頁（vite）と、束の読み書き・点群の処理の口を 1 つの番地（http://127.0.0.1:5290）で出す。
-//   node server.mjs [--read=<束の根>] [--write=<差し替えを置く根>] [--parts=<小分けの写しの根>|0] [--key-file=<鍵の .env>] [--work=<作業場所>] [--python=<python3>] [--port=5290]
+// OrthoEarth Studioの手元のサーバー：頁（vite）と、束の読み書き・点群の処理の口を 1 つの番地（http://127.0.0.1:5290）で出す。
+//   node server.mjs [--read=<束の根>] [--write=<差し替えを置く根>] [--parts=<小分けの写しの根>|0] [--key-file=<鍵の .env>] [--work=<作業場所>] [--python=<python3>] [--surfels=<円盤の束>]… [--port=5290]
 //   根はフォルダでも https でもよい。省けば R2（読む＝r2.equaltiles.org・書く＝api.ortho-earth.com）。鍵＝環境変数 API_KEY か --key-file（既定 .env.local）の API_KEY／VITE_API_KEY。無ければ「上げる」だけが止まる
 process.env.HPX_AUTHALIC ??= "1";
 import http from "node:http";
@@ -10,12 +10,14 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), { ROOT } = await import("@ortho-earth/bldgedit/node/setup");
-const { openDir, openStore, r2Put } = await import("@ortho-earth/bldgedit/node/store"), { buildPatch, uploadPatch, sha256 } = await import("@ortho-earth/bldgedit/node/publish"), { lidarLod2, listSources } = await import("@ortho-earth/bldgedit/node/lidar");
-const { readLod3, sha16, MAX_GLB } = await import("@ortho-earth/bldgedit/node/lod3"), { checkEdits, hasEdits, editCount, editedShapes, diffCell, diffTrees, nearGround, treeMesh, readGlb, LOD3 } = await import("@ortho-earth/bldgedit"), { readHistory, readVersion } = await import("@ortho-earth/bldgedit/node/history"), { openCell, exportMlt, exportTileset } = await import("@ortho-earth/bldgedit/node/export"), { modelOf } = await import("@ortho-earth/bldgedit/node/cell");
+const { openDir, openStore, r2Put } = await import("@ortho-earth/bldgedit/node/store"), { buildPatch, uploadPatch, sha256 } = await import("@ortho-earth/bldgedit/node/publish"), { lidarLod2, listSources } = await import("@ortho-earth/bldgedit/node/lidar"), { surfelSets, openSurfels, readCellSurfels, surfelView, surfelLod2 } = await import("@ortho-earth/bldgedit/node/surfels"), { tileFrame } = await import("@ortho-earth/bldgedit");
+const { readLod3, sha16, MAX_GLB } = await import("@ortho-earth/bldgedit/node/lod3"), { checkEdits, hasEdits, editCount, readGlb, LOD3 } = await import("@ortho-earth/bldgedit"), { compareCell } = await import("@ortho-earth/bldgedit/cellops"), { readHistory, readVersion } = await import("@ortho-earth/bldgedit/node/history"), { openCell, exportMlt, exportTileset } = await import("@ortho-earth/bldgedit/node/export"), { modelOf } = await import("@ortho-earth/bldgedit/node/cell");
 
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 const API = "https://api.ortho-earth.com", V3 = "GIS/hpx/jtrial/world", V3_PARTS = "GIS/hpx/jtrial-parts";
-const PORT = +opt("port", 5290), WORK = path.resolve(opt("work", path.join(ROOT, "bake-out/lod2-studio"))), VENV = path.join(WORK, "venv/bin/python3"), PYTHON = opt("python", fs.existsSync(VENV) ? VENV : "python3");
+// 前の名前（lod2-studio）の作業場所に編集や点群の準備が残っていれば、そのまま使う
+const NEW_WORK = path.join(ROOT, "bake-out/studio"), OLD_WORK = [path.join(ROOT, "bake-out/lod2-studio")].find(d => fs.existsSync(d));
+const PORT = +opt("port", 5290), WORK = path.resolve(opt("work", OLD_WORK && !fs.existsSync(NEW_WORK) ? OLD_WORK : NEW_WORK)), VENV = path.join(WORK, "venv/bin/python3"), PYTHON = opt("python", fs.existsSync(VENV) ? VENV : "python3");
 const EDITS = path.join(WORK, "edits"), JOBS = path.join(WORK, "jobs"), GLBS = path.join(WORK, "glb"); for (const d of [EDITS, JOBS, GLBS]) fs.mkdirSync(d, { recursive: true });
 
 function apiKey() {
@@ -50,6 +52,7 @@ async function loadGlb(sha) {
 	const b = await store.write.bytes(`${LOD3}/${it.file}`); if (sha16(b) !== sha) throw new Error("GLB の中身が目録と違う"); fs.writeFileSync(f, b); return b;
 }
 const attributionOf = edits => [...new Set(edits.flatMap(e => Object.values(e.items)).map(i => i.source).filter(Boolean))].join(" · ");
+const surfels = await surfelSets(process.argv.filter(a => a.startsWith("--surfels=")).map(a => a.slice(10))), surfelList = Object.entries(surfels).map(([id, { name, bbox, attribution, license }]) => ({ id, name, bbox, attribution, license }));
 let built = null, sources = null;   // 組み立てた束（上げる前）・点群の出どころ
 
 const routes = {
@@ -57,7 +60,7 @@ const routes = {
 		if (!store.patchIndex) await store.refresh();
 		sources ??= await listSources(PYTHON).catch(e => ({ error: e.message })); const j = store.patchIndex;
 		if (!j) throw new Error("差し替えの束の目録が見つからない");
-		return { order: j.minOrder, made: j.made, cover: j.cover.cells, edits: loadEdits().map(e => ({ npix: e.npix, count: editCount(e), ...(e.restore ? { restore: e.restore.v } : {}) })), canUpload, target: store.write.dir, sources: Array.isArray(sources) ? sources : [], sourcesError: Array.isArray(sources) ? null : sources.error, job: busy && { id: busy.id, kind: busy.kind } };
+		return { order: j.minOrder, made: j.made, cover: j.cover.cells, edits: loadEdits().map(e => ({ npix: e.npix, count: editCount(e), ...(e.restore ? { restore: e.restore.v } : {}) })), canUpload, target: store.write.dir, sources: Array.isArray(sources) ? sources : [], surfels: surfelList, sourcesError: Array.isArray(sources) ? null : sources.error, job: busy && { id: busy.id, kind: busy.kind } };
 	},
 	"POST /api/refresh": async () => { await store.refresh(); return { made: store.patchIndex.made }; },
 	"GET /api/tile": async q => { const order = await orderNow(); if (q.has("v")) { const { row, bytes } = await readVersion(store, order, num(q.get("n")), num(q.get("v"))); return { raw: bytes ?? new Uint8Array(), headers: { "X-Sha": row.sha } }; } const t = await tile(num(q.get("n"))); return { raw: t.bytes ?? new Uint8Array(), headers: { "X-Sha": t.sha, "X-From": t.from } }; },
@@ -74,7 +77,7 @@ const routes = {
 	/** 版 v と、いまの画面（編集を当てた後）を比べる */
 	"POST /api/diff": async (_q, body) => startJob("diff", async log => {
 		const n = num(body.npix), order = await orderNow(), old = modelOf((await readVersion(store, order, n, num(body.v))).bytes, order, n), now = await openCell(store, order, n, editsOf(n)); log("棟ごとの重なりを比べています");
-		const diff = diffCell(editedShapes(old, null), now.shapes), structures = diffCell(old.structures, now.structures), gone = d => new Set([...[d.changed, d.split, d.merged, d.regrouped].flat().flatMap(g => g.before), ...d.removed]), pick = (list, ids) => list.filter(b => ids.has(b.id)).map(b => b.mesh); const trees = diffTrees(old.trees, now.trees), lost = new Set([...trees.changed.map(c => c.before), ...trees.removed]), near = nearGround(old.buildings); return { diff, structures, trees, old: [...pick(old.buildings, gone(diff)), ...pick(old.structures, gone(structures)), ...old.trees.filter(t => lost.has(t.id)).map(t => treeMesh(t, t.ground === null ? near(t) : 0))] };
+		return compareCell(old, now);
 	}),
 	/** 升を書き出す（編集を当てた後の形）。出来た物は作業場所の export/ にも残す */
 	"POST /api/export": async (_q, body) => startJob("export", async (log, j) => {
@@ -87,8 +90,23 @@ const routes = {
 		const n = num(body.npix), t = await tile(n); if (!t.bytes) throw new Error("このタイルには建物が無い"); if (t.sha !== body.sha) throw new Error("タイルが置き場で変わった。開き直してください");
 		const m = (await openCell(store, await orderNow(), n, editsOf(n))).model, dir = path.join(JOBS, "lidar");
 		const s = body.source ?? {}, source = Array.isArray(s.files) ? { files: s.files.map(String), epsg: s.epsg ? num(s.epsg) : undefined, attribution: s.attribution ? String(s.attribution) : undefined, license: s.license ? String(s.license) : undefined } : { id: String(s.id) };
+		if (Object.hasOwn(surfels, source.id ?? "")) {   // 円盤の束：python は要らない
+			const { base, attribution, license } = surfels[source.id], set = await openSurfels(base);
+			try { const { built, skipped, near } = await surfelLod2({ buildings: m.buildings, ids: (body.ids ?? []).map(String), frame: m.frame, set, log, signal: j.abort.signal }); fs.mkdirSync(dir, { recursive: true }); j.file = path.join(dir, "surfels.bin"); fs.writeFileSync(j.file, surfelView(near)); return { built, skipped, points: `/api/file?job=${j.id}`, colored: true, attribution, license, count: near.n }; } finally { await set.close(); }
+		}
 		const r = await lidarLod2({ buildings: m.buildings, ids: (body.ids ?? []).map(String), frame: m.frame, source, dir, cache: path.join(WORK, "pointcloud"), python: PYTHON, log, signal: j.abort.signal });
 		return { ...r, points: `/api/points?job=${j.id}` };
+	}),
+	/** 円盤の束を画面に重ねる：near があれば、その点の周りだけを一番細かい段で。無ければ升の全体を粗い段で */
+	"POST /api/surfels": async (_q, body) => startJob("surfels", async (log, j) => {
+		if (!Object.hasOwn(surfels, String(body.id))) throw new Error("その円盤の束は無い");
+		const frame = tileFrame(await orderNow(), num(body.npix)), near = Array.isArray(body.near) && body.near.length === 2 ? body.near.map(Number) : null; if (near && !near.every(Number.isFinite)) throw new Error("場所が違う");
+		const set = await openSurfels(surfels[body.id].base);
+		try {
+			const R = 200, r = await readCellSurfels(set, frame, { order: near ? set.index.maxOrder : set.index.maxOrder - 1, boxes: near && [[near[0] - R, near[1] - R, near[0] + R, near[1] + R]], max: 1_000_000, log, signal: j.abort.signal });
+			const dir = path.join(JOBS, "surfels"); fs.mkdirSync(dir, { recursive: true }); j.file = path.join(dir, "view.bin"); fs.writeFileSync(j.file, surfelView(r));
+			return { count: r.n, total: r.total, order: r.order, points: `/api/file?job=${j.id}` };
+		} finally { await set.close(); }
 	}),
 	"GET /api/points": async () => ({ raw: fs.readFileSync(path.join(JOBS, "lidar/points.bin")), headers: {} }),
 	"GET /api/job": async q => { const j = jobs.get(q.get("id")); if (!j) throw Object.assign(new Error("その処理は無い"), { status: 404 }); return { id: j.id, kind: j.kind, state: j.state, log: j.log.slice(-12), result: j.state === "done" ? j.result : null, error: j.error }; },
@@ -119,8 +137,9 @@ async function api(req, res, url) {
 	} catch (e) { res.writeHead(e.status ?? 500, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(JSON.stringify({ error: e.message })); }
 }
 
+const { relay, RELAY_AT } = await import("@ortho-earth/bldgedit/node/relay");
 const { createServer } = await import("vite"), server = http.createServer();
 const vite = await createServer({ configFile: path.join(HERE, "vite.config.js"), server: { middlewareMode: true, ws: { server } }, appType: "spa" });
-server.on("request", (req, res) => { const url = new URL(req.url, "http://localhost"); if (url.pathname.startsWith("/api/")) api(req, res, url); else vite.middlewares(req, res); });
-server.listen(PORT, "127.0.0.1", () => console.log(`LoD2 スタジオ：http://127.0.0.1:${PORT}/\n  読む：${store.read.dir}\n  書く：${store.write.dir}（${canUpload ? "上げられる" : "鍵が無い＝上げられない"}）\n  作業：${WORK}\n  Python：${PYTHON}`));
+server.on("request", (req, res) => { const url = new URL(req.url, "http://localhost"); if (url.pathname.startsWith("/api/")) api(req, res, url); else if (url.pathname.startsWith(RELAY_AT)) relay(req, res, url); else vite.middlewares(req, res); });
+server.listen(PORT, "127.0.0.1", () => console.log(`OrthoEarth Studio：http://127.0.0.1:${PORT}/\n  読む：${store.read.dir}\n  書く：${store.write.dir}（${canUpload ? "上げられる" : "鍵が無い＝上げられない"}）\n  作業：${WORK}\n  Python：${PYTHON}`));
 for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => { busy?.abort.abort(); vite.close().finally(() => process.exit(0)); });
