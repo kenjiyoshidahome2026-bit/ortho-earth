@@ -54,6 +54,11 @@ const rect = [[[0, 0], [20, 0], [20, 10], [0, 10]]], L = [[[0, 0], [20, 0], [20,
 	// 屋上の部品：足形の上に載る物だけを拾い、下の建物の動きに付いて行く
 	const own = buildBox([[[[0, 0], [20, 0], [20, 10], [0, 10]]]], 6, 3), up = (x, y) => ({ mesh: buildBox([[[[x, y], [x + 2, y], [x + 2, y + 2], [x, y + 2]]]], 8, 3, 6) }), a = up(4, 4), b = up(30, 4);
 	assert.equal(classifyMesh(a.mesh).raised, true); assert.equal(classifyMesh(own).raised, false); assert.deepEqual(B.partsOn(own, [a, b]), [a]);
+	{	// 升の中の持ち主：塔屋の上の塔屋も、地面に建つ棟までたどる。下に何も無い立体は none
+		const F = B.tileFrame(12, B.tileAt(12, 139.767, 35.681)), mk = (i, mesh) => ({ id: `b${i}`, layer: "buildings3d", index: i, props: {}, mesh, info: classifyMesh(mesh) }), top = { ...a.mesh, p: a.mesh.p.map((v, i) => i % 3 === 2 ? v + 2 : v) };
+		const r = B.planStrays({ npix: F.npix, model: { frame: F, buildings: [mk(0, own), mk(1, a.mesh), mk(2, top), mk(3, b.mesh)] }, edits: null }, []);
+		assert.deepEqual(r, { strays: [], none: ["b3"], own: [{ id: "b1", owner: "b0", how: "join" }, { id: "b2", owner: "b0", how: "join" }] });
+	}
 	const f = B.followOwner(a.mesh, own, setHeight(own, 9), 5, 0); assert.deepEqual(zRange(f).map(v => Math.round(v * 1e6) / 1e6), [9, 11]); near(B.centre(f)[0], 10, 1e-9);
 	near(B.centre(B.followOwner(a.mesh, own, placeMesh(own, 0, 0, 180), 0, 0, 180))[0], 15, 1e-9, "下の建物の中心まわりに回る");
 	const g = B.followOwner(a.mesh, own, { ...own, ground: 5 }); assert.equal(g.ground, 5); near(zRange(g)[0], 6, 1e-9);

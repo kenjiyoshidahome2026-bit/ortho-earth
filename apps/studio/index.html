@@ -10,7 +10,7 @@
 <body data-view="map">
 <header>
 	<h1>OrthoEarth Studio</h1>
-	<nav aria-label="画面"><button id="tab-map" type="button" aria-pressed="true">地図</button><button id="tab-3d" type="button" aria-pressed="false" disabled>3D</button></nav>
+	<nav aria-label="画面"><button id="tab-map" type="button" aria-pressed="true">地球儀</button><button id="tab-3d" type="button" aria-pressed="false" disabled>升</button></nav>
 	<p id="where"></p>
 	<div class="grow"></div>
 	<p id="saved" role="status"></p>
@@ -19,17 +19,20 @@
 <main>
 	<section id="map-view" aria-label="タイルを選ぶ地図">
 		<div id="map"></div>
-		<form id="goto"><label for="goto-in">経度, 緯度へ移動</label><input id="goto-in" placeholder="139.767, 35.681" autocomplete="off"><button type="submit">移動</button></form>
+		<form id="goto"><label for="goto-in">経度, 緯度へ移動</label><input id="goto-in" placeholder="139.767, 35.681" autocomplete="off"><button type="submit">移動</button><label class="grid"><input id="grid" type="checkbox" checked> 升の枠（G）</label></form>
 		<div id="map-note" class="note"></div>
-		<ul class="legend" aria-label="升の色"><li><i class="k-edited"></i>編集中</li><li><i class="k-cover"></i>差し替えの束にある</li><li><i class="k-plain"></i>本体の束のまま</li></ul>
+		<ul class="legend" aria-label="升の色"><li><i class="k-edited"></i>編集中</li></ul>
 		<a class="osm" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
 	</section>
 	<section id="view" aria-label="タイルの 3D 表示">
 		<div id="gl"></div>
+		<div id="arrows"></div>
 		<div id="tools" role="toolbar" aria-label="道具">
 			<button type="button" data-tool="select" title="建物を選ぶ（1）">選ぶ</button><button type="button" data-tool="face" title="屋根の面を上下に引く（2）">面</button><button type="button" data-tool="vertex" title="頂点を動かす・Shift で上下（3）">頂点</button><button type="button" data-tool="move" title="建物を横へ動かす（4）">移動</button><button type="button" data-tool="draw" title="輪を描いて立てる（5）">描く</button><button type="button" data-tool="tree" title="木を植える・動かす（6）">木</button>
 			<span class="sep"></span>
-			<button type="button" id="undo" title="取り消す（⌘Z）">取り消す</button><button type="button" id="redo" title="やり直す（⇧⌘Z）">やり直す</button><button type="button" id="whole" title="タイル全体を見る">全体</button><button type="button" id="osm-map" aria-pressed="true" title="地面に OSM の地図を敷く／外す">OSM 地図</button><button type="button" id="map-only" aria-pressed="false" title="建物・橋・木を隠して、地図だけを見る">地図だけ</button>
+			<button type="button" id="undo" title="取り消す（⌘Z）">取り消す</button><button type="button" id="redo" title="やり直す（⇧⌘Z）">やり直す</button><button type="button" id="fit" title="北を上に、真上から、升全体を収める">Fit</button>
+			<span class="sep"></span>
+			<button type="button" id="mode-3d" aria-pressed="true" title="建物・橋・木を 3D で見る">3D</button><button type="button" id="mode-osm" aria-pressed="false" title="この升とまわりの 8 升を、OSM の地図で見る">OSM</button>
 		</div>
 		<a class="osm" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
 		<p id="tool-hint" class="note" role="status"></p>

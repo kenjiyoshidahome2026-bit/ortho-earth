@@ -4,7 +4,7 @@ import { readBuildings, emptyEdits } from "@ortho-earth/bldgedit";
 import type { TileEdits, TileModel, EditMesh, Lod3Item, CellDiff, TreeDiff, LicenseId, SourceUse } from "@ortho-earth/bldgedit";
 
 export interface Source { id: string; name: string; bbox: [number, number, number, number]; attribution: string; license: LicenseId }
-export interface State { order: number; made: string; cover: number[]; edits: { npix: number; count: number; restore?: number }[]; canUpload: boolean; target: string; sources: Source[]; /** 円盤の束（点群の surfels） */ surfels: Source[]; sourcesError: string | null; job: { id: string; kind: string } | null }
+export interface State { order: number; made: string; cover: number[]; edits: { npix: number; count: number; restore?: number }[]; canUpload: boolean; target: string; sources: Source[]; /** 円盤の束（点群の surfels） */ surfels: Source[]; sourcesError: string | null; job: { id: string; kind: string } | null; /** このコンピューターで Blender を開けるか */ blender?: boolean }
 export interface Job<T> { id: string; kind: string; state: "running" | "done" | "failed"; log: string[]; result: T | null; error: string | null }
 export interface LidarResult { built: Record<string, EditMesh>; skipped: Record<string, string>; points: string; /** 点が 5 個ずつの並び（円盤の色つき） */ colored?: boolean; attribution: string; license: LicenseId; count: number }
 export interface BuiltTile { npix: number; name: string; dropped: number; added: number; before: Record<string, number>; after: Record<string, number>; /** 木を直した時だけ：本数の [前, 後] */ trees?: [number, number]; /** 橋などを直した時だけ：その層 */ structs?: string[]; /** 外から来た形の出どころ */ uses: SourceUse[] }
@@ -39,6 +39,13 @@ export const getFile = async (url: string): Promise<Blob> => (await call("GET", 
 export const saveEdits = (e: TileEdits): Promise<unknown> => call("PUT", `/api/edits?n=${e.npix}`, e);
 export const putGlb = async (b: Uint8Array): Promise<{ sha: string; bytes: number }> => (await call("PUT", "/api/glb", b)).json() as Promise<{ sha: string; bytes: number }>;
 export const getGlb = async (sha: string): Promise<Uint8Array<ArrayBuffer>> => new Uint8Array(await (await call("GET", `/api/glb?sha=${sha}`)).arrayBuffer());
+/** 外の道具（Blender など）に渡している建物。saved＝まだ取り込んでいない保存の印 */
+export interface Outside { id: string; file: string; saved: string | null; info: { npix: number; main: string; ids: string[]; sha: string; lod3: boolean } }
+export const sendOutside = (b: Outside["info"] & { glb: string; around: string | null }): Promise<{ id: string; file: string; launched: boolean }> => post("/api/outside", b);
+export const listOutside = (npix: number): Promise<Outside[]> => get<Outside[]>(`/api/outside?n=${npix}`);
+export const outsideGlb = async (id: string): Promise<Uint8Array<ArrayBuffer>> => new Uint8Array(await (await call("GET", `/api/outside/glb?id=${id}`)).arrayBuffer());
+export const outsideSeen = (id: string, saved: string): Promise<unknown> => post("/api/outside/seen", { id, saved });
+export const closeOutside = (id: string): Promise<unknown> => post("/api/outside/close", { id });
 export const startLidar = (b: { npix: number; sha: string; ids: string[]; source: unknown }): Promise<{ id: string }> => post("/api/lidar", b);
 export interface SurfelResult { count: number; /** 間引く前の数 */ total: number; order: number; points: string }
 /** 円盤の束を重ねる。near＝[東, 北] m の周りだけを細かく */
