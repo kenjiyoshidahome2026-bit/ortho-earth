@@ -48,6 +48,7 @@ export { setWorkerFactory } from "./workerFactory.ts";   // worker の入口を�
 export type { WorkerRole, WorkerFactory } from "./workerFactory.ts";
 export { createTerrain } from "./terrain.ts";
 export type { Terrain, TerrainOptions } from "./terrain.ts";
+export { drawnHeight, BLD_FLAT_PITCH } from "./bldrise.ts";
 export { geodesicDistance, geodesicArea, primeVerticalRadius, meridionalRadius, AUTHALIC_R, WGS84 } from "./geodesic.ts";
 export { ELLIPSOID, ELLIPSOIDS, ELL_AXIS_RATIO, ellipsoidName, parseEllipsoidName, type Ellipsoid, type EllipsoidName } from "./ellipsoid.ts";   // 地図の楕円体（既定 WGS84・GRS80 も選べる・2026-12-20）
 export { WORLD_PAL_DEFAULT } from "./worldpal.ts";

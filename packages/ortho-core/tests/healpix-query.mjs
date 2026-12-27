@@ -5,6 +5,7 @@ import { encodeHpxVt, hpxTileGeoms, hpxWholeTile, hpxTilePointLonLat } from "../
 import { hpxParent, hpxZToLat, hpxIsAuthalic, setHpxAuthalic } from "../src/healpix.ts";
 import { hpxDiscCells, hpxEcef } from "../src/healpix-near.ts";
 import { queryHpxTiles } from "../src/healpix-query.ts";
+import { drawnHeight } from "../src/bldrise.ts";
 import { decodeTile, loadTileFormat } from "../src/decode.ts";
 
 let fails = 0;
@@ -136,6 +137,9 @@ for (const mode of [false, true]) {
 	ok(await at(205, -2) === "A", "屋上のすぐ下に当たる視線＝A");
 	ok(await at(0, 2) === "A" && await at(-11, 10) === "B,A", "目が反対側でも、近い方から");
 	ok(await at(80, -2, { base: () => -60 }) === "A" && await at(180, -2, { base: () => -60 }) === "", "足元の低い土地の分だけ立体も下がる");
+	const flat = { rise: z => drawnHeight(z, 0, 0) }, low = { rise: z => drawnHeight(z, 1, 150) };
+	ok(await at(80, -2, flat) === "" && await at(120, -2, flat) === "C" && await at(5, -2, flat) === "A", "真上（建物は平らに描く）＝道を押してもビルを出さない・足形で当てる");
+	ok(await at(80, -2, low) === "" && await at(80, -2, { rise: z => drawnHeight(z, 1, 50) }) === "A", "引いた画面＝平らに描いている低い棟は足形・立っている棟は立体で");
 	const h = await queryHpxTiles({ source, tiles: shown, style, zoom: 17, ll: c, mPerPx: 1, buildings: { layer: "buildings", meshLayers: ["buildings3d"] } });
 	ok(h[0].properties.height === 100, "立体の棟に高さ（形の一番上）が付く");
 }

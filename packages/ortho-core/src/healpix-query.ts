@@ -48,7 +48,9 @@ export interface HpxQueryOptions {
 
 /** 視線＝押した点（ll）から目の方へ上る直線。d＝1 m 上がるごとの東・北の m、top＝当てる高さの上限（ll の地面からの m・目より下）。
  *  base＝建物の足元の高さ（ll の地面からの m・描いている地形の持ち上げと同じ決まり）。ground＝棟に焼いた地面の海抜（無ければ null） */
-export interface HpxQueryRay { d: readonly [number, number]; top: number; base?(lon: number, lat: number, ground: number | null): number }
+export interface HpxQueryRay { d: readonly [number, number]; top: number; base?(lon: number, lat: number, ground: number | null): number;
+	/** 足元からの高さ z を、今描いている高さへ（真上・引いた画面では平ら＝bldrise.ts）。省けば本来の高さ。橋には掛けない */
+	rise?(z: number): number }
 
 const D2R = Math.PI / 180, RAY_BELOW = -3;   // 足元の標高の食い違いの分だけ、地面の下の当たりも許す（m）
 interface Hit { li: number; d: number; f: QueryFeature }
@@ -144,7 +146,8 @@ export async function queryHpxTiles(o: HpxQueryOptions): Promise<QueryFeature[]>
 					const B = buildings!, gv = B.groundKey ? props[B.groundKey] : undefined;
 					let base = 0; if (solid.base) { hpxTilePointLonLat(order, npix, cs[0], cs[1], ext, g); base = solid.base(g[0], g[1], typeof gv === "number" && Number.isFinite(gv) ? gv : null); }
 					const hk = B.heightKey ? +(props[B.heightKey] as number) : NaN, bk = B.minHeightKey ? +(props[B.minHeightKey] as number) : NaN, hM = hk > 0 ? hk : B.defaultHeight ?? 10;
-					const t = mesh ? rayMesh(xs, mesh, solid.d, base) : rayPrism(xs, f.geom.ends, solid.d, base + (bk > 0 && bk < hM ? bk : 0), base + hM);
+					const rise = ql.sl === "bridges3d" ? null : solid.rise, up = (z: number): number => rise ? rise(z) : z;
+					const t = mesh ? rayMesh(xs, mesh, solid.d, base, up) : rayPrism(xs, f.geom.ends, solid.d, base + (bk > 0 && bk < hM ? up(bk) : 0), base + up(hM));
 					if (!(t >= RAY_BELOW && t <= solid.top)) continue;
 					hits.push({ li: ql.li, d: solid.top - t, f: { type: "Feature", id: f.id, properties: mesh ? withHeight(props, mesh) : props, geometry: toGeoJSON(f, order, npix, ext), layer: { id: ql.id, type: ql.type, "source-layer": ql.sl }, sourceLayer: ql.sl, source: src, tile: `hpx/${order}/${npix}` } });
 					continue;
@@ -175,10 +178,11 @@ function withHeight(props: Record<string, unknown>, m: Mesh): Record<string, unk
 	return z > 0 ? { ...props, height: Math.round(z * m.unit * 10) / 10 } : props;
 }
 // 視線 (d·t, t) と三角形の当たりの一番高い t（＝目に一番近い）。高さの分だけ横へずらす（x − d·z）と視線は原点を通る鉛直線になる。当たらなければ NaN
-function rayMesh(c: Float64Array, m: Mesh, d: readonly [number, number], base: number): number {
-	const { z, tris, unit } = m; let best = NaN;
+function rayMesh(c: Float64Array, m: Mesh, d: readonly [number, number], base: number, up: (z: number) => number): number {
+	const { tris } = m, z = new Float64Array(m.z.length); let best = NaN;
+	for (let i = 0; i < z.length; i++) z[i] = base + up(m.z[i] * m.unit);
 	for (let i = 0; i + 2 < tris.length; i += 3) {
-		const a = tris[i], b = tris[i + 1], e = tris[i + 2], za = base + z[a] * unit, zb = base + z[b] * unit, ze = base + z[e] * unit;
+		const a = tris[i], b = tris[i + 1], e = tris[i + 2], za = z[a], zb = z[b], ze = z[e];
 		if (best >= za && best >= zb && best >= ze) continue;
 		const ax = c[a * 2] - d[0] * za, ay = c[a * 2 + 1] - d[1] * za, bx = c[b * 2] - d[0] * zb, by = c[b * 2 + 1] - d[1] * zb, ex = c[e * 2] - d[0] * ze, ey = c[e * 2 + 1] - d[1] * ze;
 		const w2 = ax * by - ay * bx, w0 = bx * ey - by * ex, w1 = ex * ay - ey * ax, w = w0 + w1 + w2;

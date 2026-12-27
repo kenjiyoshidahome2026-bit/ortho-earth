@@ -2,7 +2,7 @@
 // 意匠：quiet-mono（トークン→部品）→ app固有 の順を 1 枚に焼いた素の CSS（scripts/build-css.mjs・scss を変えたら npm run build:css）＝利用者に sass が要らない
 import "./globe.css";
 import { selCss, tiltLod } from "@ortho-earth/core/healpix-cover";   // タイルの分割を CSS px で数える（MapLibre と同じ・既定。?selcss=0＝従来）
-import { evalExpr, truthy, KNOWN_OPS, parseRGBA, isColor, cameraState, project, projectCss, unproject, buildGeoJSONOverlay, createFlight, shortBearingOf, parseViewHash, buildViewHash, wrapLon, createInput, WORLD_PX, primeVerticalRadius, setEllipsoid, ellipsoidOn, worldRadiusM, betaToLonLat, rebaseCenterAlt, lonlatTo3D, ellNormal3D } from "@ortho-earth/core";
+import { evalExpr, truthy, KNOWN_OPS, parseRGBA, isColor, cameraState, project, projectCss, unproject, buildGeoJSONOverlay, createFlight, shortBearingOf, parseViewHash, buildViewHash, wrapLon, createInput, WORLD_PX, primeVerticalRadius, setEllipsoid, ellipsoidOn, worldRadiusM, betaToLonLat, rebaseCenterAlt, lonlatTo3D, ellNormal3D, drawnHeight } from "@ortho-earth/core";
 import { createGeopbf, geopbf, geopbfCached, geopbfCachePrune } from "geopbf";
 import { marchRay } from "./raymarch.ts";
 import { normLight, lightPayload, LIGHT_TYPES } from "./light.ts";
@@ -4487,7 +4487,8 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 				if (!(top > 0)) return null;
 				const h = top / 2, a = unproject(st, at[0] * dpr, at[1] * dpr, R0), b = unproject(st, at[0] * dpr, at[1] * dpr, R0 + h / EARTH_M); if (!a || !b) return null;
 				const kn = 111132.95 - 559.85 * Math.cos(2 * ll[1] * D2R), ke = Math.cos(ll[1] * D2R) * primeVerticalRadius(ll[1]) * D2R, dl = ((b[0] - a[0] + 540) % 360) - 180, pf = dispPf();
-				return { d: [dl * ke / h, (b[1] - a[1]) * kn / h] as [number, number], top, base: (lon: number, lat: number, ground: number | null) => ((ground != null ? dispRadiusH(ground, pf) : dispRadius(lon, lat)) - R0) * EARTH_M };
+				const pitch = cam.pitch || 0, minH = hpxBldH ?? 0;   // 描いている形で当てる：真上は全部平ら・引いた画面は低い建物が平ら
+				return { rise: (z: number) => drawnHeight(z, pitch, minH), d: [dl * ke / h, (b[1] - a[1]) * kn / h] as [number, number], top, base: (lon: number, lat: number, ground: number | null) => ((ground != null ? dispRadiusH(ground, pf) : dispRadius(lon, lat)) - R0) * EARTH_M };
 			};
 			hpxQuery = async (ll: LonLat, mPerPx: number, qo: { tolPx: number; layers: readonly string[] | null; filter: unknown; at?: readonly [number, number] | null }) => {
 				const ray = hpxRay(ll, qo.at);   // 待つ前に今の視点で決める
