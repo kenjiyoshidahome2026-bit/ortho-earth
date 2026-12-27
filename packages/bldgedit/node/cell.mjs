@@ -16,20 +16,23 @@ export const cellName = (order, npix) => { const c = cellOf(order, npix); return
 export const modelOf = (bytes, order, npix) => readBuildings(bytes ? decodeMLT(new Uint8Array(bytes)) : {}, order, npix);
 export const counts = bytes => { const o = {}; if (bytes?.length) { const t = decodeMLT(new Uint8Array(bytes)); for (const k in t) o[k] = t[k].features.length; } return o; };
 
-/** changes＝[番号, 新しい形か null（消す）] の列 */
+/** changes＝[番号, 新しい形か null（消す）, 出どころの符号（無くてよい）] の列 */
 export function cellPlan(order, npix, changes) {
 	const name = cellName(order, npix), frame = tileFrame(order, npix), adds = [], drops = [];
-	for (const [id, mesh] of changes) {
+	for (const [id, mesh, source] of changes) {
 		if (structLayer(id)) continue;   // 橋などは structPlan
 		if (!isNewId(id)) { const [layer, i] = id.split("|"); drops.push([name, layer, +i]); }
-		if (mesh) { const m = toTileMesh(mesh, frame); if (!m) throw new Error(`${name} の ${id} は形がつぶれている`); adds.push([m, mesh.ground]); }
+		if (mesh) { const m = toTileMesh(mesh, frame); if (!m) throw new Error(`${name} の ${id} は形がつぶれている`); adds.push([m, mesh.ground, source]); }
 	}
 	return { npix, name, adds, drops, dropFlat: drops.filter(d => d[1] === FLAT_LAYER).length };
 }
+const sourcesOf = s => s.some(Boolean) ? s.map(v => v || "unknown") : null;
+/** 直した棟の出どころ＝元の棟の出どころ（手で直しただけ）か、「外から来た形＋元の棟」。どちらも分からなければ付けない */
+export function editSource(it, was) { const own = it.source || (it.how === "lidar" ? "lidar" : ""); return own && was && was !== own && !own.split("+").includes(was) ? `${own}+${was}` : own || was || undefined; }
 /** 面 1 つ分の計画をファイルに。戻り＝patch-meshes.mjs の --add に渡す文字列 */
 export function writePlans(dir, idx, plans) {
 	fs.mkdirSync(dir, { recursive: true }); const rels = [];
-	for (const t of plans) if (t.adds.length) { const rel = hpxPath(idx.minOrder, t.npix, "mlt"), f = path.join(dir, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, encodeMltMeshLayer(MESH_LAYER, MESH_EXTENT, t.adds.map(a => a[0]), t.adds.map(a => a[1]))); rels.push(rel); }
+	for (const t of plans) if (t.adds.length) { const rel = hpxPath(idx.minOrder, t.npix, "mlt"), f = path.join(dir, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, encodeMltMeshLayer(MESH_LAYER, MESH_EXTENT, t.adds.map(a => a[0]), t.adds.map(a => a[1]), { source: sourcesOf(t.adds.map(a => a[2])) })); rels.push(rel); }
 	fs.writeFileSync(path.join(dir, "index.json"), JSON.stringify({ lat: idx.lat, ellipsoid: idx.ellipsoid, minOrder: idx.minOrder, maxOrder: idx.minOrder, extent: MESH_EXTENT, tiles: rels }));
 	fs.writeFileSync(path.join(dir, "drop.json"), JSON.stringify(plans.flatMap(t => t.drops))); return `${dir}:${path.join(dir, "drop.json")}`;
 }
@@ -38,12 +41,12 @@ export function structPlan(bytes, order, npix, edits) {
 	const by = new Map(); for (const [id, it] of Object.entries(edits?.items ?? {})) { const l = structLayer(id); if (l) (by.get(l) ?? by.set(l, new Map()).get(l)).set(id, it.mesh); } if (!by.size) return null;
 	const tile = bytes ? decodeMLT(new Uint8Array(bytes), new Set(by.keys())) : {}, frame = tileFrame(order, npix), out = [];
 	for (const [layer, edit] of by) {
-		const L = tile[layer], extent = L?.extent ?? MESH_EXTENT, fs_ = L?.features ?? [], meshes = [], ground = [];
-		if (fs_.some(f => !f.geom.mesh || Object.keys(f.props).some(k => k !== "ground") || !Number.isFinite(f.props.ground))) throw new Error(`層 ${layer} には、書き直すと失われる属性がある`);
-		const push = (id, mesh) => { const m = toTileMesh(mesh, frame, extent); if (!m) throw new Error(`${id} は形がつぶれている`); meshes.push(m); ground.push(mesh.ground); };
-		fs_.forEach((f, i) => { const id = `${layer}|${i}`; if (!edit.has(id)) { meshes.push({ xy: f.geom.coords, z: f.geom.mesh.z, tris: f.geom.mesh.tris }); ground.push(f.props.ground); } else if (edit.get(id)) push(id, edit.get(id)); });
-		for (const [id, mesh] of edit) if (isNewId(id) && mesh) push(id, mesh); else if (!isNewId(id) && !fs_[+id.split("|")[1]]) throw new Error(`${id} がタイルに無い`);
-		out.push({ layer, count: meshes.length, bytes: meshes.length ? encodeMltMeshLayer(layer, extent, meshes, ground) : new Uint8Array() });
+		const L = tile[layer], extent = L?.extent ?? MESH_EXTENT, fs_ = L?.features ?? [], meshes = [], ground = [], from = [];
+		if (fs_.some(f => !f.geom.mesh || Object.keys(f.props).some(k => k !== "ground" && k !== "source") || !Number.isFinite(f.props.ground))) throw new Error(`層 ${layer} には、書き直すと失われる属性がある`);
+		const push = (id, mesh, s) => { const m = toTileMesh(mesh, frame, extent); if (!m) throw new Error(`${id} は形がつぶれている`); meshes.push(m); ground.push(mesh.ground); from.push(s); };
+		fs_.forEach((f, i) => { const id = `${layer}|${i}`; if (!edit.has(id)) { meshes.push({ xy: f.geom.coords, z: f.geom.mesh.z, tris: f.geom.mesh.tris }); ground.push(f.props.ground); from.push(f.props.source); } else if (edit.get(id)) push(id, edit.get(id), editSource(edits.items[id], f.props.source)); });
+		for (const [id, mesh] of edit) if (isNewId(id) && mesh) push(id, mesh, editSource(edits.items[id])); else if (!isNewId(id) && !fs_[+id.split("|")[1]]) throw new Error(`${id} がタイルに無い`);
+		out.push({ layer, count: meshes.length, bytes: meshes.length ? encodeMltMeshLayer(layer, extent, meshes, ground, { source: sourcesOf(from) }) : new Uint8Array() });
 	}
 	return out;
 }

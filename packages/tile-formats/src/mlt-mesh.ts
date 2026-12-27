@@ -24,15 +24,17 @@ class W {
 }
 const zz = (v: number): number => ((v << 1) ^ (v >> 31)) >>> 0;
 // ストリームの頭＝[物理の型 << 4 | 論理の型][論理の技 1 << 5 | 技 2 << 2 | 物理の技][値の数][バイト数]（@maplibre/mlt の streamMetadataDecoder と同じ並び）
-const LENGTH = 3, DATA = 1, OFFSET = 2, L_PARTS = 2, L_RINGS = 3, L_TRIANGLES = 4, O_INDEX = 1, D_VERTEX = 3, VARINT = 2, CW_DELTA = 2, DELTA = 1;
+const LENGTH = 3, DATA = 1, OFFSET = 2, L_PARTS = 2, L_RINGS = 3, L_TRIANGLES = 4, L_DICTIONARY = 6, O_INDEX = 1, O_STRING = 2, D_SINGLE = 1, D_VERTEX = 3, VARINT = 2, CW_DELTA = 2, DELTA = 1;
 function stream(out: W, phys: number, logical: number, llt1: number, count: number, body: W): void {
 	out.byte((phys << 4) | logical); out.byte((llt1 << 5) | VARINT); out.varint(count); out.varint(body.n); out.bytes(body.b.subarray(0, body.n));
 }
 
 /** メッシュの列 → MLT の層 1 つ（そのままタイルに連結できる）。ground（棟ごとの足元の地面の海抜 m）を渡すと属性の列 ground（FLOAT・null なし）を足す
- *  （2026-12-13 Kenji 裁定 A：LoD2 も Overture の建物と同じく地面の高さを持つ＝標高の束なしで立つ）。z は今どおり足元から。deltaIndex＝添字を 1 つ前との差で書く（MLT の DELTA＝公式の解読器でそのまま解ける） */
-export function encodeMltMeshLayer(name: string, extent: number, meshes: readonly MltMesh[], ground?: ArrayLike<number> | null, { deltaIndex = false }: { deltaIndex?: boolean } = {}): Uint8Array {
+ *  （2026-12-13 Kenji 裁定 A：LoD2 も Overture の建物と同じく地面の高さを持つ＝標高の束なしで立つ）。z は今どおり足元から。deltaIndex＝添字を 1 つ前との差で書く（MLT の DELTA＝公式の解読器でそのまま解ける）。
+ *  source（棟ごとの出どころの符号）を渡すと属性の列 source（STRING・辞書・null なし）を足す（2026-12-27 Kenji「建物ごとにライセンスが違うことを明記すれば」）。符号の意味とライセンスは目録の sources */
+export function encodeMltMeshLayer(name: string, extent: number, meshes: readonly MltMesh[], ground?: ArrayLike<number> | null, { deltaIndex = false, source = null }: { deltaIndex?: boolean; source?: readonly string[] | null } = {}): Uint8Array {
 	if (ground && ground.length !== meshes.length) throw new Error("mlt-mesh: ground length");
+	if (source && source.length !== meshes.length) throw new Error("mlt-mesh: source length");
 	const types = new W(), parts = new W(), rings = new W(), ntri = new W(), index = new W(), vert = new W();
 	let N = 0, nIdx = 0, pi = 0, px = 0, py = 0;
 	for (const m of meshes) {
@@ -56,12 +58,19 @@ export function encodeMltMeshLayer(name: string, extent: number, meshes: readonl
 	stream(col, OFFSET, O_INDEX, deltaIndex ? DELTA : 0, nIdx, index);
 	stream(col, DATA, D_VERTEX, CW_DELTA, 2 * N + 2 * Math.ceil(N / 2), vert);
 	const nameB = new TextEncoder().encode(name), body = new W();
-	body.varint(1); body.varint(nameB.length); body.bytes(nameB); body.varint(extent); body.varint(ground ? 2 : 1); body.varint(4);   // タグ 1・列＝幾何（型の番号 4）
+	body.varint(1); body.varint(nameB.length); body.bytes(nameB); body.varint(extent); body.varint(1 + (ground ? 1 : 0) + (source ? 1 : 0)); body.varint(4);   // タグ 1・列＝幾何（型の番号 4）
 	if (ground) { const gn = new TextEncoder().encode("ground"); body.varint(10 + 7 * 2); body.varint(gn.length); body.bytes(gn); }   // FLOAT（7）・null なし＝SCALAR_BASE 10 + 7·2・名前つき
+	if (source) { const sn = new TextEncoder().encode("source"); body.varint(10 + 9 * 2); body.varint(sn.length); body.bytes(sn); }   // STRING（9）・null なし
 	body.bytes(col.b.subarray(0, col.n));
 	if (ground) {   // 浮動小数の列：ストリームの頭（DATA・論理なし・技なし）＋ float32 LE（FLOAT は列の数のストリーム数を持たない）
 		const f = new Float32Array(meshes.length); for (let i = 0; i < f.length; i++) f[i] = ground[i];
 		const fb = new Uint8Array(f.buffer); body.byte(DATA << 4); body.byte(0); body.varint(f.length); body.varint(fb.length); body.bytes(fb);
+	}
+	if (source) {   // 文字の列：ストリームの数 3 ＋ 棟ごとの辞書の番号・辞書の語の長さ・辞書の語
+		const no = new Map<string, number>(), at = new W(), len = new W(), text = new W();
+		for (const s of source) { let k = no.get(s); if (k === undefined) { no.set(s, k = no.size); const b = new TextEncoder().encode(s); len.varint(b.length); text.bytes(b); } at.varint(k); }
+		body.varint(3); stream(body, OFFSET, O_STRING, 0, source.length, at); stream(body, LENGTH, L_DICTIONARY, 0, no.size, len);
+		body.byte((DATA << 4) | D_SINGLE); body.byte(0); body.varint(no.size); body.varint(text.n); body.bytes(text.b.subarray(0, text.n));
 	}
 	const o = new W(); o.varint(body.n); o.bytes(body.b.subarray(0, body.n));
 	return o.out();

@@ -6,7 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import { CORE_SCRIPTS } from "./setup.mjs";
 import { run, sha256 } from "./publish.mjs";
-import { cellName, cellPlan, treePlan, structPlan, writeStructs, writePlans, writeTrees, wanted, lessSame, checkCounts, counts, modelOf } from "./cell.mjs";
+import { cellName, cellPlan, editSource, treePlan, structPlan, writeStructs, writePlans, writeTrees, wanted, lessSame, checkCounts, counts, modelOf } from "./cell.mjs";
 import { readVersion } from "./history.mjs";
 import { cellOf } from "../../ortho-core/src/healpix.ts";
 import { atLevel } from "../src/level.ts";
@@ -21,7 +21,7 @@ export async function openCell(store, order, npix, edits) {
 
 export async function exportMlt({ store, npix, edits = null, level, dir, log = () => {}, mlt = path.join(os.homedir(), ".cargo/bin/mlt") }) {
 	if (!store.patchIndex) await store.refresh(); const idx = store.patchIndex, order = idx.minOrder, name = cellName(order, npix), c = await openCell(store, order, npix, edits), r = atLevel(c.shapes, level); if (!r.shapes.length) throw new Error("書き出す建物が無い");
-	const was = new Map(c.model.buildings.map(b => [b.id, b.mesh])), now = new Map(r.shapes.map(s => [s.id, s.mesh])), plan = cellPlan(order, npix, [...[...was].filter(([id, m]) => now.get(id) !== m).map(([id]) => [id, now.get(id) ?? null]), ...[...now].filter(([id]) => !was.has(id))]); plan.trees = treePlan(c.model, edits); plan.structs = structPlan(c.bytes, order, npix, edits);
+	const was = new Map(c.model.buildings.map(b => [b.id, b.mesh])), src = new Map(c.model.buildings.map(b => [b.id, b.props.source])), srcOf = id => { const it = edits?.items?.[id]; return it ? editSource(it, src.get(id)) : src.get(id); }, now = new Map(r.shapes.map(s => [s.id, s.mesh])), plan = cellPlan(order, npix, [...[...was].filter(([id, m]) => now.get(id) !== m).map(([id]) => [id, now.get(id) ?? null, srcOf(id)]), ...[...now].filter(([id]) => !was.has(id)).map(([id, m]) => [id, m, srcOf(id)])]); plan.trees = treePlan(c.model, edits); plan.structs = structPlan(c.bytes, order, npix, edits);
 	let bytes = c.bytes;
 	if (plan.adds.length || plan.drops.length || plan.trees || plan.structs) {
 		if (plan.dropFlat && !fs.existsSync(mlt)) throw new Error(`LoD0 の建物を外すには mlt が要ります（cargo install mlt --locked）。見た所：${mlt}`);

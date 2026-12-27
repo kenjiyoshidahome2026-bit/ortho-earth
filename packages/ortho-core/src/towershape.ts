@@ -28,6 +28,8 @@ const SHAPES: Shape[] = [
 ];
 /** 型の番号を 0〜3 に */
 export const towerType = (t: number): number => Math.min(TOWER_TYPES - 1, Math.max(0, Math.round(+t || 0)));
+/** 鉄塔の足元と腕の大きさ（高さ 1 の割合）：base＝足の間の半分・arm＝いちばん長い腕の先まで・low＝いちばん下の腕の碍子の下端 */
+export function towerExtent(t: number): { base: number; arm: number; low: number } { const S = SHAPES[towerType(t)]; return { base: S.w0, arm: Math.max(...S.levels.map(l => l.L)), low: Math.min(...S.levels.map(l => l.z)) - 0.05 }; }
 /** 電圧（kV）と電線の本数から型を決める（焼く側） */
 export function towerTypeOf(kv: number, n: number): number { if (n <= 3) return 2; if (kv >= 500) return 3; if (kv >= 275) return 0; return 1; }
 /** 電圧から鉄塔の高さ（m・OSM の height が無い時） */
