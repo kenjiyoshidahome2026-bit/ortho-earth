@@ -25,7 +25,9 @@ import { encodeMltMeshLayer } from "../../tile-formats/src/mlt-mesh.ts";
 register("../../tile-formats/src/node-hook.mjs", import.meta.url);
 const { decodeMLT } = await import("../../tile-formats/src/mlt.ts"), { tidyMeshes, stripOrder } = await import("../../tile-formats/src/mesh-tidy.ts");
 /** 書き直す層は、形を変えずに整えて書く（重なる頂点・三角形を無くし、縮みやすい並びにする） */
-const same = {}, meshLayer = (extent, ms, name) => { const t = tidyMeshes(ms, ms.map(m => m.g)); if (t.meshes.length < ms.length) { same[name] = ms.length - t.meshes.length; console.log(`升 ${name}：位置も形もまったく同じ棟 ${same[name]} 棟を 1 つにした`); } return encodeMltMeshLayer(MESH, extent, t.meshes, t.ground, { deltaIndex: true }); };
+const same = {}, meshLayer = (extent, ms, name) => { const t = tidyMeshes(ms, ms.map(m => m.g)); if (t.meshes.length < ms.length) { same[name] = ms.length - t.meshes.length; console.log(`升 ${name}：位置も形もまったく同じ棟 ${same[name]} 棟を 1 つにした`); } return encodeMltMeshLayer(MESH, extent, t.meshes, t.ground, { deltaIndex: true, source: sourcesOf(t.from.map(i => ms[i].s)) }); };
+/** 棟ごとの出どころの列。書いてある棟が 1 つも無ければ列を足さない。混じれば、無い棟は unknown と明記する */
+const sourcesOf = s => s.some(Boolean) ? s.map(v => v || "unknown") : null;
 
 const opt = k => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const LIVE = opt("live"), PREV = opt("prev"), FACE = +opt("face"), PUT = opt("put"), OUT = opt("out"), ADD = (opt("add") ?? "").split(",").filter(Boolean).map(a => a.split(":"));
@@ -38,10 +40,10 @@ const prevIdx = JSON.parse(fs.readFileSync(path.join(PREV, "index.json"), "utf8"
 const varint = (b, p) => { let v = 0, m = 1, x; do { x = b[p.i++]; v += (x & 0x7f) * m; m *= 128; } while (x & 0x80); return v; };
 /** 升 → 層ごとのバイト列（そのまま連結し直せる） */
 function blocks(buf) { const out = [], p = { i: 0 }; while (p.i < buf.length) { const st = p.i, len = varint(buf, p), en = p.i + len, q = { i: p.i }, tag = varint(buf, q); let name = null; if (tag === 1 || tag === 2) { const l = varint(buf, q); name = Buffer.from(buf.buffer, buf.byteOffset + q.i, l).toString("utf8"); } out.push({ name, bytes: buf.subarray(st, en) }); p.i = en; } return out; }
-const meshesOf = L => (L?.features ?? []).filter(f => f.geom.mesh).map(f => ({ xy: f.geom.coords, z: f.geom.mesh.z, tris: f.geom.mesh.tris, g: f.props?.ground ?? 0 }));
+const meshesOf = L => (L?.features ?? []).filter(f => f.geom.mesh).map(f => ({ xy: f.geom.coords, z: f.geom.mesh.z, tris: f.geom.mesh.tris, g: f.props?.ground ?? 0, s: f.props?.source }));
 
-/** 棟を触らない立体の層（橋など）：数も形もそのまま、並びと書き方だけ変える。ground 以外の属性がある層はバイト列のまま */
-const relayer = (b, L) => !L?.features.length || L.features.some(f => !f.geom.mesh || !Number.isFinite(f.props?.ground) || Object.keys(f.props).length !== 1) ? b.bytes : encodeMltMeshLayer(b.name, L.extent, L.features.map(f => stripOrder({ xy: f.geom.coords, z: f.geom.mesh.z, tris: f.geom.mesh.tris })), L.features.map(f => f.props.ground), { deltaIndex: true });
+/** 棟を触らない立体の層（橋など）：数も形もそのまま、並びと書き方だけ変える。ground と source 以外の属性がある層はバイト列のまま */
+const relayer = (b, L) => !L?.features.length || L.features.some(f => !f.geom.mesh || !Number.isFinite(f.props?.ground) || Object.keys(f.props).some(k => k !== "ground" && k !== "source")) ? b.bytes : encodeMltMeshLayer(b.name, L.extent, L.features.map(f => stripOrder({ xy: f.geom.coords, z: f.geom.mesh.z, tris: f.geom.mesh.tris })), L.features.map(f => f.props.ground), { deltaIndex: true, source: sourcesOf(L.features.map(f => f.props.source)) });
 const prevFace = prevIdx.faces.find(f => f.face === FACE), prevPm = prevFace ? await openPMTiles(path.join(PREV, prevFace.file)) : null;
 const prevCells = new Set(prevIdx.cover.cells), dirLive = fs.statSync(LIVE).isDirectory(), livePm = dirLive ? null : await openPMTiles(LIVE);
 /** 今 地図に出ている升（前の差し替えがあればそちら） */

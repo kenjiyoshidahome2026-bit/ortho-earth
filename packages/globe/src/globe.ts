@@ -4483,7 +4483,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 				const { queryHpxTiles } = await import("@ortho-earth/core/healpix-query");
 				if (hpxQCache.size > 64) hpxQCache.clear();
 				return queryHpxTiles({ source: hpxSrc0, tiles: flow.stats().tiles, style: hpxStyle as never, zoom: cam.zoom, ll, mPerPx, tolPx: qo.tolPx, layers: qo.layers, filter: qo.filter, cache: hpxQCache, gs: MAP_GS,
-					buildings: hpxBldLayer && cam.zoom >= (EQT?.buildingsMinZoom ?? 14) ? { layer: hpxBldLayer, id: "buildings" } : null }) as never;
+					buildings: hpxBldLayer && cam.zoom >= (EQT?.buildingsMinZoom ?? 14) ? { layer: hpxBldLayer, id: "buildings", meshLayers: [hpxBldLayer + "3d", "bridges3d"] } : null }) as never;
 			};
 			let t = 0, last = 0;
 			// 引きずり・慣性の先読み（2026-12-15・Kenji と合意した B：引きずっている間の楔）：選び直しは 150 ms ごと・1 枚は 60〜130 ms で届く＝入ってくる縁は

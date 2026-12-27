@@ -32,8 +32,8 @@ export interface HpxQueryOptions {
 	mPerPx: number;
 	/** 許し（px・既定 0＝MapLibre と同じ） */
 	tolPx?: number;
-	/** 建物（style の層ではなく押し出しで描く束）：source-layer の名前と、返す層の id。省けば当てない */
-	buildings?: { layer: string; id?: string } | null;
+	/** 建物（style の層ではなく押し出しで描く束）：source-layer の名前と、返す層の id。meshLayers＝立体の層の名前（足形の層と同じ id で返す）。省けば当てない */
+	buildings?: { layer: string; id?: string; meshLayers?: readonly string[] } | null;
 	/** 建物が隣のタイルへはみ出す長さの上限（m・既定 600） */
 	overhangM?: number;
 	hidden?: Set<number> | null; layers?: readonly string[] | null; filter?: unknown; filterOrigin?: ExprOrigin;
@@ -54,7 +54,7 @@ export async function queryHpxTiles(o: HpxQueryOptions): Promise<QueryFeature[]>
 	// 当てる層（上に描かれた物から）。建物は一番上
 	type QL = { li: number; id: string; type: string; sl: string; L: Style["layers"][number] | null };
 	const qls: QL[] = [];
-	if (buildings && (!want || want.has(buildings.id ?? "buildings"))) qls.push({ li: style.layers.length, id: buildings.id ?? "buildings", type: "fill-extrusion", sl: buildings.layer, L: null });
+	if (buildings && (!want || want.has(buildings.id ?? "buildings"))) for (const sl of [buildings.layer, ...buildings.meshLayers ?? []]) qls.push({ li: style.layers.length, id: buildings.id ?? "buildings", type: "fill-extrusion", sl, L: null });
 	for (let li = style.layers.length - 1; li >= 0; li--) {
 		const L = style.layers[li], sl = L["source-layer"] as string | undefined;
 		if (!sl || !(L.type === "fill" || L.type === "line" || L.type === "symbol" || L.type === "circle")) continue;

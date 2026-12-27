@@ -149,16 +149,16 @@ export function sourcesFrom(href: string, { low = false }: { low?: boolean } = {
 	return { lod3, infra, trees: tu ? slash(tu) : null, tiles: slash(safeUrl(q.get("tiles"), href) ?? DEFAULT_TILES), plus, roadPatch, gsi, gsiBld, plateau, lod2, bld, bldPatch, dem: useGel ? null : slash(safeUrl(q.get("demtiles"), href) ?? DEFAULT_DEM), gel: (gelQ === "1" ? null : safeUrl(gelQ, href)) ?? DEFAULT_GEL };
 }
 
-export interface TilesProbe { ok: boolean; reason?: string; minOrder?: number; maxOrder?: number; faces?: number; bytes?: number; made?: string; /** 目録の出典（標高の束） */ attribution?: string; ms: number }
+export interface TilesProbe { ok: boolean; reason?: string; minOrder?: number; maxOrder?: number; faces?: number; bytes?: number; made?: string; /** 目録の出典（標高の束） */ attribution?: string; /** 建物ごとの出どころの符号（属性 source）→ 名前とライセンス */ sources?: Record<string, { name?: string; license?: string }>; ms: number }
 /** 置き場の目録（index.json）を読んで札に出す。バケットの JSON は gzip のまま届く事がある＝自分で解く（core の読み口と同じ） */
 export async function probeTiles(base: string, fetchFn: typeof fetch = fetch): Promise<TilesProbe> {
 	const t0 = performance.now(), ms = () => Math.round(performance.now() - t0);
 	try {
 		// 地図の読み口と同じ読み（同じ 5 分の窓の URL を 1 本だけ取って分け合う・2026-12-17：札が別の URL で同じ目録を取り直していた）
 		const timeout = AbortSignal.timeout(15000);
-		const j = await readHpxIndex(base, null, (u, init) => fetchFn(u, { ...init, credentials: "omit", signal: timeout }), "index.json") as { minOrder?: number; maxOrder?: number; made?: string; attribution?: unknown; faces?: { bytes?: number }[]; parts?: { files?: unknown } };
+		const j = await readHpxIndex(base, null, (u, init) => fetchFn(u, { ...init, credentials: "omit", signal: timeout }), "index.json") as { minOrder?: number; maxOrder?: number; made?: string; attribution?: unknown; sources?: unknown; faces?: { bytes?: number }[]; parts?: { files?: unknown } };
 		const pf = j.parts?.files; let partBytes = 0; if (pf instanceof Float64Array) for (let i = 3; i < pf.length; i += 4) partBytes += pf[i];   // parts に切った束の大きさ（readHpxIndex が詰めた形）
 		if (!Number.isInteger(j.minOrder) || !Number.isInteger(j.maxOrder) || !Array.isArray(j.faces)) return { ok: false, reason: "index.json is not an EqualTiles index", ms: ms() };
-		return { ok: true, minOrder: j.minOrder, maxOrder: j.maxOrder, faces: j.faces.length, bytes: j.faces.reduce((s, f) => s + (f.bytes ?? 0), partBytes), made: j.made, ...(typeof j.attribution === "string" ? { attribution: j.attribution } : {}), ms: ms() };
+		return { ok: true, minOrder: j.minOrder, maxOrder: j.maxOrder, faces: j.faces.length, bytes: j.faces.reduce((s, f) => s + (f.bytes ?? 0), partBytes), made: j.made, ...(typeof j.attribution === "string" ? { attribution: j.attribution } : {}), ...(j.sources && typeof j.sources === "object" && !Array.isArray(j.sources) ? { sources: j.sources as TilesProbe["sources"] } : {}), ms: ms() };
 	} catch (e) { const h = /index HTTP (\d+)/.exec(String((e as Error)?.message ?? "")); return { ok: false, reason: h ? `index.json HTTP ${h[1]}` : `network or CORS (${(e as Error).name})`, ms: ms() }; }
 }

@@ -114,4 +114,12 @@ t("巻きが逆の棟も同じ明るさ（Kenji 2026-12-06「時折、少し暗�
 	const a = shades(Uint32Array.from(src.idx), false), b = shades(rev, false);   // 焼く側（orientOutward）が巻きを外向きにそろえる＝同じ明るさ
 	assert.ok(new Set(a).size >= 5); assert.deepEqual(b, a);
 });
+t("出どころの列 source：公式の解読器で棟ごとに読める・ground と並ぶ・形は変わらない", () => {
+	const ms = [0, 1, 2, 3].map(k => ({ xy: Int32Array.from([k, 0, k + 9, 0, k, 9]), z: Int32Array.from([0, 5, k]), tris: Uint32Array.from([0, 1, 2]) })), source = ["plateau", "tokyo-lidar+plateau", "plateau", "国土地理院"], ground = [1, 2.5, -3, 0];
+	for (const deltaIndex of [false, true]) for (const g of [ground, null]) {
+		const f = decodeMLT(encodeMltMeshLayer("buildings3d", 16384, ms, g, { deltaIndex, source })).buildings3d.features;
+		assert.deepEqual(f.map(q => q.props.source), source); assert.deepEqual(f.map(q => q.props.ground), g ?? [undefined, undefined, undefined, undefined]); f.forEach((q, i) => { assert.deepEqual([...q.geom.coords], [...ms[i].xy]); assert.deepEqual([...q.geom.mesh.z], [...ms[i].z]); });
+	}
+	assert.throws(() => encodeMltMeshLayer("x", 16384, ms, ground, { source: ["a"] }), /source length/);
+});
 console.log(`t-mlt-mesh: ${n} 件 OK`);
