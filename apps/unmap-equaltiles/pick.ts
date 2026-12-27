@@ -4,7 +4,7 @@
 import { t, getLang } from "@ortho-earth/globe/i18n.js";   // 決まった言葉だけ 26 言語（頁の辞書 i18n/pages/unmap-equaltiles.json）。建物の名前は訳さない
 import type { NameLang } from "./style.ts";
 
-interface Feat { properties?: Record<string, unknown> | null; layer?: { id?: string; type?: string; "source-layer"?: string } | null }
+interface Feat { geometry?: unknown;  properties?: Record<string, unknown> | null; layer?: { id?: string; type?: string; "source-layer"?: string } | null }
 interface PickMap {
 	on(ev: "click", layers: string[], cb: (e: { features: Feat[] }) => void): unknown;
 	on(ev: "click", cb: (e: unknown) => void): unknown;
@@ -40,8 +40,10 @@ export function pickSummary(f: Feat, lang: NameLang, table: SourceTable = {}): {
 	return { title: (name ?? what) + (h != null && h >= 1 ? ` \u2066(${Math.round(h)} m)\u2069` : ""), sub: bld ? "" : kind, short: bld ? shortSource(p.source, table) : "", src: bld ? sourceLines(p.source, table) : [] };
 }
 
+/** 棟の名前を別の表から引く口（building-names.ts）。無ければ null */
+export type NameOf = (f: Feat, lang: NameLang) => Promise<{ name: string; credit: string } | null>;
 /** 押した所の地名・建物を札に出す。layers＝当てる層 id（文字の層と建物） */
-export function mountPick(map: PickMap, host: HTMLElement, layers: string[], lang: () => NameLang, table: () => SourceTable = () => ({})): void {
+export function mountPick(map: PickMap, host: HTMLElement, layers: string[], lang: () => NameLang, table: () => SourceTable = () => ({}), nameOf: NameOf | null = null): void {
 	const card = document.createElement("div");
 	card.id = "pick-card"; card.hidden = true; card.setAttribute("role", "status");
 	card.innerHTML = `<button class="close" aria-label="Close">×</button><div class="t"></div><div class="s"></div><button class="src"></button><div class="full" hidden></div>`;
@@ -54,16 +56,24 @@ export function mountPick(map: PickMap, host: HTMLElement, layers: string[], lan
 	let seq = 0;
 	// 何も無い所を押した＝閉じる（層のイベントより先に同期で来る。当たれば後から開く）
 	map.on("click", () => { seq++; close(); });
-	map.on("click", layers, e => {
+	map.on("click", layers, async e => {
 		const mine = seq;
 		for (const f of e.features) {
 			const s = pickSummary(f, lang(), table());
 			if (!s) continue;
 			if (mine !== seq) return;
-			card.querySelector(".t")!.innerHTML = esc(s.title);
-			card.querySelector(".s")!.innerHTML = esc(s.sub);
-			srcEl.innerHTML = esc(s.short); full.innerHTML = s.src.map(esc).join("<br>"); full.hidden = true; srcEl.setAttribute("aria-expanded", "false");
-			card.hidden = false;
+			const show = (s: NonNullable<ReturnType<typeof pickSummary>>, credit = ""): void => {
+				card.querySelector(".t")!.innerHTML = esc(s.title);
+				card.querySelector(".s")!.innerHTML = esc(s.sub);
+				srcEl.innerHTML = esc(s.short); full.innerHTML = [...s.src, credit].filter(Boolean).map(esc).join("<br>"); full.hidden = true; srcEl.setAttribute("aria-expanded", "false");
+				card.hidden = false;
+			};
+			show(s);   // 名前の表を待たずに先に出す
+			if (nameOf && f.layer?.type === "fill-extrusion" && !f.properties?.name) {
+				const n = await nameOf(f, lang()).catch(() => null);
+				const named = n && mine === seq ? pickSummary({ ...f, properties: { ...f.properties, name: n.name, "name:en": n.name } }, lang(), table()) : null;
+				if (named) show(named, n!.credit);
+			}
 			return;
 		}
 	});

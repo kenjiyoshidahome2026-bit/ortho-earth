@@ -234,6 +234,12 @@ function distM(c: Float64Array, ends: readonly number[], point: boolean): number
 function toGeoJSON(f: DecodedFeature, order: number, npix: number, ext: number): GeoJSONGeometry {
 	const { coords: c, ends } = f.geom!, g = [0, 0];
 	const run = (s: number, e: number): [number, number][] => { const a: [number, number][] = []; for (let i = s; i < e; i += 2) { hpxTilePointLonLat(order, npix, c[i], c[i + 1], ext, g); a.push([g[0], g[1]]); } return a; };
+	const mesh = f.geom!.mesh;
+	if (mesh) {   // 立体＝真上から見た形（鉛直な壁を除いた三角形の集まり）
+		const tr = mesh.tris, tri: [number, number][][][] = [], P = run(0, c.length);
+		for (let i = 0; i + 2 < tr.length; i += 3) { const a = tr[i] * 2, b = tr[i + 1] * 2, d = tr[i + 2] * 2; if ((c[b] - c[a]) * (c[d + 1] - c[a + 1]) !== (c[b + 1] - c[a + 1]) * (c[d] - c[a])) tri.push([[P[tr[i]], P[tr[i + 1]], P[tr[i + 2]], P[tr[i]]]]); }
+		return { type: "MultiPolygon", coordinates: tri };
+	}
 	if (f.type === "Point") { const pts = run(0, c.length); return pts.length === 1 ? { type: "Point", coordinates: pts[0] } : { type: "MultiPoint", coordinates: pts }; }
 	if (f.type === "LineString") { const ls: [number, number][][] = []; let s = 0; for (const e of ends) { ls.push(run(s, e)); s = e; } return ls.length === 1 ? { type: "LineString", coordinates: ls[0] } : { type: "MultiLineString", coordinates: ls }; }
 	// 面＝外周ごとに穴を束ねる（query.ts と同じ分け方。焼いたままの向き＝MVT と同じ外周の回り）

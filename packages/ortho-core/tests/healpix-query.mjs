@@ -141,6 +141,7 @@ for (const mode of [false, true]) {
 	ok(await at(80, -2, flat) === "" && await at(120, -2, flat) === "C" && await at(5, -2, flat) === "A", "真上（建物は平らに描く）＝道を押してもビルを出さない・足形で当てる");
 	ok(await at(80, -2, low) === "" && await at(80, -2, { rise: z => drawnHeight(z, 1, 50) }) === "A", "引いた画面＝平らに描いている低い棟は足形・立っている棟は立体で");
 	const h = await queryHpxTiles({ source, tiles: shown, style, zoom: 17, ll: c, mPerPx: 1, buildings: { layer: "buildings", meshLayers: ["buildings3d"] } });
+	ok(h[0].geometry.type === "MultiPolygon" && h[0].geometry.coordinates.length === 2 && Math.hypot(...enu(off(c, -10, -10), h[0].geometry.coordinates[0][0][0])) < 0.1, "立体の棟の形＝真上から見た三角形（壁は除く）");
 	ok(h[0].properties.height === 100, "立体の棟に高さ（形の一番上）が付く");
 }
 setHpxAuthalic(was);
