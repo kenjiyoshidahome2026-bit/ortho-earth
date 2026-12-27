@@ -27,6 +27,10 @@ try {
 	e.items["buildings3d|1"] = { mesh: roof, how: "lidar" }; e.items["buildings3d|2"] = { mesh: null, how: "manual" }; e.items["new|1"] = { mesh: buildBox(sq(100, 100, 8), 20, 4), how: "manual" };
 	await assert.rejects(buildPatch({ store, edits: [{ ...e, sha: "0".repeat(64) }], work }), /変わった/, "別の版のタイルには当てない");
 	await assert.rejects(buildPatch({ store, edits: [], work }), /編集がありません/);
+	{   // 2 升の編集を 1 度に組む：それぞれの升に、その升の編集だけが当たる
+		const e2 = emptyEdits(O, C, sha256(c0)); e2.items["new|1"] = { mesh: buildBox(sq(20, 20, 8), 20, 30), how: "manual" }; const two = await buildPatch({ store, edits: [e, e2], work });
+		assert.deepEqual(two.tiles.map(t => [t.npix, t.before.buildings3d, t.after.buildings3d]), [[A, 3, 3], [C, 1, 2]]); assert.deepEqual(two.index.cover.cells.slice().sort((a, b) => a - b), [A, C].sort((a, b) => a - b));
+	}
 	const built = await buildPatch({ store, edits: [e], work, attribution: "点群の出典" });
 	assert.deepEqual(built.tiles[0].after, { buildings3d: 3, bridges3d: 1 });
 	assert.equal(JSON.parse(fs.readFileSync(path.join(live, "buildings-patch/index.json"))).made, common.made, "組み立ては置き場を変えない");
