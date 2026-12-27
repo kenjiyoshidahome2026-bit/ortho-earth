@@ -10,6 +10,7 @@
 		"./format": "./src/format.ts",
 		"./decode": "./src/mlt.ts",
 		"./mlt-mesh": "./src/mlt-mesh.ts",
+		"./mesh-tidy": "./src/mesh-tidy.ts",
 		"./pointcloud": "./src/pointcloud.ts",
 		"./laz": "./src/laz.ts",
 		"./las": "./src/las.ts",
@@ -24,11 +25,12 @@
 		"build": "tsc -p .",
 		"prepack": "node ../../scripts/pack-ts.mjs pre",
 		"postpack": "node ../../scripts/pack-ts.mjs post",
-		"test": "node tests/t-mlt.mjs && node tests/t-mlt-mesh.mjs && node tests/t-laz.mjs",
+		"test": "node tests/t-mlt.mjs && node tests/t-mlt-mesh.mjs && node tests/t-mesh-tidy.mjs && node tests/t-laz.mjs",
 		"mvt2mlt": "node scripts/mvt2mlt.mjs"
 	},
 	"dependencies": {
 		"@maplibre/mlt": "^1.3.0",
+		"earcut": "^3.2.4",
 		"laz-perf": "^0.0.7"
 	},
 	"devDependencies": {

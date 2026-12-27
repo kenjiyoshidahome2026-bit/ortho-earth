@@ -23,7 +23,9 @@ import { encodeTile } from "../../geopbf/src/convert/mvt.ts";
 import { nestOf, cellOf, hpxLatMode, hpxEllipsoid, hpxLatMismatch } from "../src/healpix.ts";
 import { encodeMltMeshLayer } from "../../tile-formats/src/mlt-mesh.ts";
 register("../../tile-formats/src/node-hook.mjs", import.meta.url);
-const { decodeMLT } = await import("../../tile-formats/src/mlt.ts");
+const { decodeMLT } = await import("../../tile-formats/src/mlt.ts"), { tidyMeshes } = await import("../../tile-formats/src/mesh-tidy.ts");
+/** 書き直す層は、形を変えずに整えて書く（重なる頂点・三角形を無くし、縮みやすい並びにする） */
+const same = {}, meshLayer = (extent, ms, name) => { const t = tidyMeshes(ms, ms.map(m => m.g), { merge: false, sort: false }); if (t.meshes.length < ms.length) { same[name] = ms.length - t.meshes.length; console.log(`升 ${name}：位置も形もまったく同じ棟 ${same[name]} 棟を 1 つにした`); } return encodeMltMeshLayer(MESH, extent, t.meshes, t.ground); };
 
 const opt = k => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const LIVE = opt("live"), PREV = opt("prev"), FACE = +opt("face"), PUT = opt("put"), OUT = opt("out"), ADD = (opt("add") ?? "").split(",").filter(Boolean).map(a => a.split(":"));
@@ -69,7 +71,7 @@ for (const { c } of over) for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy 
 
 const idOf = n => { const c = cellOf(P, n); return zxyToTileId(P, c.ix, c.iy); }, cells = [...new Set([...add.keys(), ...drop.keys(), ...swaps.keys()])].sort((a, b) => idOf(a) - idOf(b)), part = createPart(path.join(OUT, "part"), { face: FACE, order: P }), tail = new Map(), touched = [];
 for (const n of cells) {
-	const c = cellOf(P, n), raw = await current(n); if (!raw) { const bs = [...(add.has(n) ? [encodeMltMeshLayer(MESH, EXT, add.get(n), add.get(n).map(m => m.g))] : []), ...swapIn(n)]; if (bs.length) { part.put(n, HEAD_NONE, bs); touched.push(n); } continue; }
+	const c = cellOf(P, n), raw = await current(n); if (!raw) { const bs = [...(add.has(n) ? [meshLayer(EXT, add.get(n), `${c.ix}-${c.iy}`)] : []), ...swapIn(n)]; if (bs.length) { part.put(n, HEAD_NONE, bs); touched.push(n); } continue; }
 	const buf = new Uint8Array(raw), tile = decodeMLT(buf), off = new Set(drop.get(n) ?? []), listed = off.size;
 	const tr = []; for (const { c: o, q } of over) { const dx = (o.ix - c.ix) * EXT, dy = (o.iy - c.iy) * EXT; if (Math.max(Math.abs(o.ix - c.ix), Math.abs(o.iy - c.iy)) > 1) continue; for (const v of q.tris) tr.push(q.xy[2 * v] + dx, q.xy[2 * v + 1] + dy); }
 	if (tr.length) {
@@ -80,7 +82,7 @@ for (const n of cells) {
 	if (!off.size && !add.has(n) && !swaps.has(n)) continue;
 	const nf = [...off].filter(k => k.startsWith(FLAT + "|")).length, nm = off.size - nf, fresh = add.get(n) ?? [], bl = blocks(buf);
 	const rest = bl.filter(b => b.name !== FLAT && b.name !== MESH && !swaps.get(n)?.has(b.name)).map(b => b.bytes), ms = [...meshesOf(tile[MESH]).filter((_, i) => !off.has(`${MESH}|${i}`)), ...fresh];
-	const old = bl.find(b => b.name === MESH)?.bytes; if (!nm && !fresh.length) { if (old) rest.push(old); } else if (ms.length) rest.push(encodeMltMeshLayer(MESH, tile[MESH]?.extent ?? EXT, ms, ms.map(m => m.g)));
+	const old = bl.find(b => b.name === MESH)?.bytes; if (!nm && !fresh.length) { if (old) rest.push(old); } else if (ms.length) rest.push(meshLayer(tile[MESH]?.extent ?? EXT, ms, `${c.ix}-${c.iy}`));
 	rest.push(...swapIn(n));
 	const flat = bl.find(b => b.name === FLAT)?.bytes;
 	if (nf) {
@@ -107,7 +109,7 @@ back.close();
 const faces = [...prevIdx.faces.filter(f => f.face !== FACE), { face: FACE, file, tiles: R.tiles, bytes: R.bytes }].sort((a, b) => a.face - b.face);
 const idx = { ...prevIdx, layers: LAYERS, ...(prevIdx.replaces ? { replaces: addLayer(prevIdx.replaces) } : {}), made: new Date().toISOString(), lat: hpxLatMode(), ellipsoid: hpxEllipsoid(), attribution: attribution || undefined, notes: [prevIdx.notes, opt("notes")].filter(Boolean).join(" | ") || undefined,
 	cover: { order: P, cells: [...new Set([...prevIdx.cover.cells, ...touched])].sort((a, b) => a - b) }, faces, tiles: faces.reduce((s, f) => s + f.tiles, 0), bytes: faces.reduce((s, f) => s + f.bytes, 0) };
-fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify(idx) + "\n");
+fs.writeFileSync(path.join(OUT, "index.json"), JSON.stringify(idx) + "\n"); fs.writeFileSync(path.join(OUT, "same.json"), JSON.stringify(same));   // 1 つにまとめた棟の数（呼んだ側の数の突き合わせ用）
 for (const s of [".spool", ".json", ".conv.pmtiles"]) fs.rmSync(path.join(OUT, "part" + s), { force: true });
 for (const n of touched) { const c = cellOf(P, n); fs.writeFileSync(path.join(OUT, `${c.ix}-${c.iy}.mlt`), all.get(zxyToTileId(P, c.ix, c.iy)) ?? new Uint8Array()); }
 console.log(`面 ${FACE}：触った升 ${touched.length}・束 ${R.tiles} 枚・${(R.bytes / 1e6).toFixed(2)} MB`);
