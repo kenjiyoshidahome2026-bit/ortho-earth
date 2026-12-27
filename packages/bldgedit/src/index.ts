@@ -18,6 +18,7 @@ export * from "./doubles.ts";
 export * from "./strays.ts";
 export * from "./ground.ts";
 export * from "./trees.ts";
+export * from "./towers.ts";
 export * from "./level.ts";
 export * from "./diff.ts";
 export * from "./tiles3d.ts";

@@ -37,6 +37,7 @@
 		"./terrain": "./src/terrain.ts",
 		"./geoid": "./src/geoid.ts",
 		"./treeshape": "./src/treeshape.ts",
+		"./towershape": "./src/towershape.ts",
 		"./hpxground": "./src/hpxground.ts",
 		"./hpxhypso": "./src/hpxhypso.ts",
 		"./hpxground-remote": "./src/hpxground-remote.ts",
