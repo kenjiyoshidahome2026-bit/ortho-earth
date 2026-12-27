@@ -15,7 +15,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 const { decodeMLT } = await import("./setup.mjs"), { openDir, openStore } = await import("./store.mjs"), { sha256, run } = await import("./publish.mjs"), { lidarLod2, overlapEvidence } = await import("./lidar.mjs");
-const { cellBounds, areaCells, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, settle, overlapPlan, chooseByPoints, outlineOf, newId, buildBox, classifyMesh, zRange } = await import("../src/index.ts");
+const { cellBounds, areaCells, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, settle, overlapPlan, chooseByPoints, looseParts, outlineOf, newId, buildBox, classifyMesh, zRange } = await import("../src/index.ts");
 
 const CROP = path.join(path.dirname(fileURLToPath(import.meta.url)), "../pointcloud/crop.py");
 export const ORDER = 12, LIVE = "https://r2.equaltiles.org/GIS/hpx/jtrial/world/", DEM = "https://r2.equaltiles.org/GIS/hpx/jtrial-parts/dem/";
@@ -64,7 +64,10 @@ export async function runCell({ cell, npix, work, source, license, python, jobs,
 /** 組み終えた 1 升の重なりを、足形 prints（経緯度の多角形の列）に合わせて直す。足形がいまの建物（点群）と合わない組は、重なった棟のうち点群に合う方を残す。build・evidence＝lidarLod2 と同じ口 */
 export async function fixOverlaps({ cell, npix, work, prints, source, license, python, jobs, ground = null, build = lidarLod2, evidence = overlapEvidence, log = () => {} }) {
 	const at = d => path.join(work, d, `${npix}.json`), edits = checkEdits(load(at("edits"))), report = load(at("reports")), review = load(at("review")) ?? {}, measured = load(at("measured")) ?? {};
-	if (edits.sha !== cell.sha || report?.sha !== cell.sha) throw new Error(`升 ${npix} は組んだ後に置き場で変わった`); if (report.overlap) return report.overlap; save(at("before-overlap"), edits);
+	if (edits.sha !== cell.sha || report?.sha !== cell.sha) throw new Error(`升 ${npix} は組んだ後に置き場で変わった`); 
+	const strip = o => { const l = looseParts(cell.model.buildings, edits.items); for (const id of l) edits.items[id] = { mesh: null, how: "lidar" }; o.parts = (o.parts ?? 0) + l.length; return l.length; };   // 外した棟に載っていた部品を宙に残さない
+	if (report.overlap) { const first = report.overlap.parts === undefined; if (strip(report.overlap)) { report.made = new Date().toISOString(); save(at("edits"), checkEdits(edits)); } else if (!first) return report.overlap; save(at("reports"), report); return report.overlap; }   // 直し済みの升は部品だけ見る（点群は要らない）
+	save(at("before-overlap"), edits);
 	const { frame, buildings } = cell.model, byId = new Map(buildings.map(b => [b.id, b])), polys = prints.map(p => p.map((r, i) => { const q = r.map(([x, y]) => frame.fromLonLat(x, y)), a = q.reduce((s, u, k) => { const w = q[(k + 1) % q.length]; return s + u[0] * w[1] - w[0] * u[1]; }, 0); return (a > 0) === (i === 0) ? q : q.reverse(); }));
 	const shapes = () => [...buildings.filter(b => !(b.info.raised && b.info.lod > 0) && edits.items[b.id]?.mesh !== null).map(b => ({ id: b.id, kind: edits.items[b.id] ? "edit" : b.info.lod >= 2 ? "lod2" : "box", mesh: edits.items[b.id]?.mesh ?? b.mesh, ...(b.rings && !edits.items[b.id] ? { rings: b.rings } : {}) })), ...Object.entries(edits.items).filter(([id, e]) => id.startsWith("new|") && e.mesh).map(([id, e]) => ({ id, kind: "edit", mesh: e.mesh }))];
 	const all = shapes(), plan = overlapPlan(all, polys), out = { pairs: plan.pairs, onLod2: plan.onLod2.length, fixed: 0, kept: 0, dropped: 0, lidar: 0, box: 0, left: {}, after: 0 };
@@ -92,7 +95,7 @@ export async function fixOverlaps({ cell, npix, work, prints, source, license, p
 		const got = built[a.id], tall = got && zRange(got)[1] > 400, m = got && !tall ? got : a.mesh, id = newId(edits), k = ground && settle(m, ground); out[got && !tall ? "lidar" : "box"]++; measured[id] = m.ground;
 		edits.items[id] = { mesh: k?.mesh ?? m, how: "lidar", source: [attribution, "国土地理院ベクトルタイルの建物の足形を加工"].filter(Boolean).join(" · "), license };
 	}
-	out.fixed = todo.length; out.after = overlapPlan(shapes(), []).pairs; report.overlap = out; report.made = new Date().toISOString();   // 検査の印は付け直しになる
+	strip(out); out.fixed = todo.length; out.after = overlapPlan(shapes(), []).pairs; report.overlap = out; report.made = new Date().toISOString();   // 検査の印は付け直しになる
 	save(at("edits"), checkEdits(edits)); save(at("review"), review); save(at("measured"), measured); save(at("reports"), report); return out;
 }
 
@@ -124,6 +127,7 @@ async function main() {
 		const ground = dem && await tileGround(cell.model.frame, (x, y) => dem.height(x, y), 512, 64); if (dem && !ground) throw new Error("標高が読めない");
 		if (cmd === "overlaps") {
 			if (!load(path.join(W, "reports", `${c.npix}.json`))) { console.log(`升 ${c.npix}：まだ組んでいない`); continue; }
+			if (load(path.join(W, "reports", `${c.npix}.json`)).overlap) { console.log(JSON.stringify({ npix: c.npix, ...await fixOverlaps({ cell, npix: c.npix, work: W, prints: [] }) })); continue; }
 			const b = cellBounds(ORDER, c.npix), pad = 0.002, f = path.join(W, "tmp", `gsi-${c.npix}.json`); fs.mkdirSync(path.dirname(f), { recursive: true });
 			await run(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), "gsi.mjs"), `--box=${[b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad].join()}`, `--out=${f}`, ...(opt("gsi") ? [`--gsi=${opt("gsi")}`] : [])], { env: { HPX_AUTHALIC: "0" } });
 			console.log(JSON.stringify({ npix: c.npix, ...await fixOverlaps({ cell, npix: c.npix, work: W, prints: load(f), source, license: opt("license", files ? "unknown" : "CC-BY-4.0"), python: opt("python", "python3"), jobs: +opt("jobs", 0), ground, log: s => console.log(s) }) })); continue;

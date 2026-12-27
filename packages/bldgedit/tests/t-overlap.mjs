@@ -3,7 +3,7 @@ process.env.HPX_AUTHALIC = "1";
 import assert from "node:assert/strict";
 import fs from "node:fs"; import os from "node:os"; import path from "node:path";
 import { execFileSync } from "node:child_process"; import { fileURLToPath } from "node:url";
-const { chooseByPoints, overlapPlan, tileAt, tileFrame, buildBox, buildRoof, classifyMesh, emptyEdits } = await import("../src/index.ts"), { fixOverlaps } = await import("../node/area.mjs");
+const { chooseByPoints, looseParts, overlapPlan, tileAt, tileFrame, buildBox, buildRoof, classifyMesh, emptyEdits } = await import("../src/index.ts"), { fixOverlaps } = await import("../node/area.mjs");
 const rect = (x, y, w, h) => [[[x, y], [x + w, y], [x + w, y + h], [x, y + h]]], box = (x, y, w, h, z = 6) => buildBox([rect(x, y, w, h)], z, 0), S = (id, kind, mesh) => ({ id, kind, mesh });
 {	// 重なる 2 棟＋足形 2 つ・触れるだけの隣・組み直しの無い重なり・LoD2 との重なり・足形の無い所・隣も巻き込む足形
 	const shapes = [S("a", "edit", box(0, 0, 12, 10)), S("b", "edit", box(8, 0, 12, 10)), S("c", "box", box(20.05, 0, 10, 10)), S("d", "box", box(100, 0, 10, 10)), S("e", "box", box(105, 0, 10, 10)), S("f", "edit", box(200, 0, 10, 10)), S("g", "lod2", box(205, 0, 20, 20)), S("h", "edit", box(300, 0, 10, 10)), S("i", "edit", box(305, 0, 10, 10)), S("j", "edit", box(400, 0, 10, 10)), S("k", "edit", box(407, 0, 10, 10)), S("l", "box", box(417, 0, 10, 10))];
@@ -19,13 +19,19 @@ const rect = (x, y, w, h) => [[[x, y], [x + w, y], [x + w, y + h], [x, y + h]]],
 }
 const O = 12, N = tileAt(O, 139.7528, 35.6852), f = tileFrame(O, N), tmp = fs.mkdtempSync(path.join(os.tmpdir(), "overlap-")), ll = rs => rs.map(r => r.map(([x, y]) => f.toLonLat(x, y)));
 try {
-	const mk = (i, m) => ({ id: `buildings3d|${i}`, layer: "buildings3d", index: i, props: {}, mesh: m, info: classifyMesh(m) }), bs = [mk(0, box(0, 0, 12, 10)), mk(1, box(8, 0, 12, 10)), mk(2, box(60, 0, 10, 10))], roof = (x, w) => buildRoof([rect(x, 0, w, 10)], { kind: "gable", eave: 5, rise: 3 }, 0);
+	const up = (x, y, z) => { const m = box(x, y, 3, 3, 3); return { ...m, p: m.p.map((v, i) => i % 3 === 2 ? v + z : v) }; };   // 屋上の部品
+	const mk = (i, m) => ({ id: `buildings3d|${i}`, layer: "buildings3d", index: i, props: {}, mesh: m, info: classifyMesh(m) }), bs = [mk(0, box(0, 0, 12, 10)), mk(1, box(8, 0, 12, 10)), mk(2, box(60, 0, 10, 10)), mk(3, up(2, 0, 5)), mk(4, up(14, 0, 40)), mk(5, up(62, 0, 6))], roof = (x, w) => buildRoof([rect(x, 0, w, 10)], { kind: "gable", eave: 5, rise: 3 }, 0);
 	const sha = "b".repeat(64), e = emptyEdits(O, N, sha); e.items["buildings3d|0"] = { mesh: roof(0, 12), how: "lidar" }; e.items["buildings3d|1"] = { mesh: roof(8, 12), how: "lidar" }; e.items["buildings3d|2"] = { mesh: roof(60, 10), how: "lidar" };
 	for (const [d, x] of [["edits", e], ["reports", { sha, made: "0" }]]) { fs.mkdirSync(path.join(tmp, d)); fs.writeFileSync(path.join(tmp, d, `${N}.json`), JSON.stringify(x)); }
-	let calls = 0; const build = async ({ buildings, ids }) => { calls++; assert.deepEqual(ids, ["buildings|1000000", "buildings|1000001"]); assert.deepEqual(buildings.map(b => b.id), ["buildings3d|2", "buildings|1000000", "buildings|1000001"]); return { built: { "buildings|1000000": roof(0, 10) }, attribution: "点群" }; }, go = () => fixOverlaps({ cell: { sha, model: { frame: f, buildings: bs } }, npix: N, work: tmp, prints: [rect(0, 0, 10, 10), rect(10, 0, 10, 10)].map(ll), license: "CC-BY-4.0", build, evidence: async ({ groups }) => { assert.deepEqual(groups.map(g => [g.members.length, g.prints.length]), [[2, 2]]); return [{ cells: { "0|0": [300, 0, 0], "0,1|0,1": [10, 0, 0], "1|1": [300, 0, 0] }, prints: [{ roof: 9, ground: 0 }, { roof: 12.3, ground: 0.2 }] }]; }, ground: () => 7 });
-	const r = await go(); assert.deepEqual(r, { pairs: 1, onLod2: 0, fixed: 1, kept: 0, dropped: 0, lidar: 1, box: 1, left: {}, after: 0 }); await go(); assert.equal(calls, 1);
+	let calls = 0; const build = async ({ buildings, ids }) => { calls++; assert.deepEqual(ids, ["buildings|1000000", "buildings|1000001"]); assert.deepEqual(buildings.map(b => b.id), ["buildings3d|2", "buildings3d|3", "buildings3d|4", "buildings3d|5", "buildings|1000000", "buildings|1000001"]); return { built: { "buildings|1000000": roof(0, 10) }, attribution: "点群" }; }, go = () => fixOverlaps({ cell: { sha, model: { frame: f, buildings: bs } }, npix: N, work: tmp, prints: [rect(0, 0, 10, 10), rect(10, 0, 10, 10)].map(ll), license: "CC-BY-4.0", build, evidence: async ({ groups }) => { assert.deepEqual(groups.map(g => [g.members.length, g.prints.length]), [[2, 2]]); return [{ cells: { "0|0": [300, 0, 0], "0,1|0,1": [10, 0, 0], "1|1": [300, 0, 0] }, prints: [{ roof: 9, ground: 0 }, { roof: 12.3, ground: 0.2 }] }]; }, ground: () => 7 });
+	const r = await go(); assert.deepEqual(r, { pairs: 1, onLod2: 0, fixed: 1, kept: 0, dropped: 0, lidar: 1, box: 1, left: {}, parts: 1, after: 0 }); await go(); assert.equal(calls, 1);
 	const x = JSON.parse(fs.readFileSync(path.join(tmp, "edits", `${N}.json`))).items; assert.equal(x["buildings3d|0"].mesh, null); assert.equal(x["buildings3d|1"].mesh, null); assert.ok(x["buildings3d|2"].mesh); assert.equal(classifyMesh(x["new|1"].mesh).lod, 2); assert.equal(x["new|2"].mesh.ground, 7); assert.ok(Math.abs(classifyMesh(x["new|2"].mesh).height - 12.3) < 1e-6, "箱の高さは点群の屋根"); assert.match(x["new|1"].source, /地理院/);
 
+	assert.equal(x["buildings3d|4"].mesh, null, "載る屋根の無い部品は外す"); assert.equal(x["buildings3d|3"], undefined); assert.equal(x["buildings3d|5"], undefined); assert.deepEqual(looseParts(bs, x), []);
+	{	// 部品を見る前に直した升：点群なしで部品だけ外し、2 度目は何も変えない
+		const F = d => path.join(tmp, d, `${N}.json`), J = d => JSON.parse(fs.readFileSync(F(d))), e = J("edits"), r = J("reports"); delete e.items["buildings3d|4"]; delete r.overlap.parts; r.made = "1"; fs.writeFileSync(F("edits"), JSON.stringify(e)); fs.writeFileSync(F("reports"), JSON.stringify(r));
+		assert.equal((await go()).parts, 1); assert.equal(calls, 1); assert.equal(J("edits").items["buildings3d|4"].mesh, null); const made = J("reports").made; assert.notEqual(made, "1"); assert.equal((await go()).parts, 1); assert.equal(J("reports").made, made);
+	}
 	// 点群で数える：家は東西 0〜10 m だけに建ち、10〜20 m は空き地
 	const py = path.join(tmp, "mk.py"), npz = path.join(tmp, "p.npz"), eo = path.join(tmp, "ev.json"), rq = path.join(tmp, "rq.json");
 	fs.writeFileSync(py, `import sys, numpy as np

@@ -2,7 +2,9 @@
 // ここは「どの棟とどの足形を入れ替えるか」だけを決める。屋根は入れ替える足形の中で点群から組み直す（node/area.mjs の overlaps）。
 import polygonClipping from "polygon-clipping";
 import type { MultiPolygon } from "polygon-clipping";
-import { outlineOf, ringArea } from "./mesh.ts";
+import { partsOn } from "./attach.ts";
+import type { TileBuilding } from "./tile.ts";
+import { outlineOf, ringArea, zRange } from "./mesh.ts";
 import type { EditMesh, Rings } from "./mesh.ts";
 
 /** lod2＝触らない既存の LoD2・edit＝組み直した棟・box＝元のままの LoD0／LoD1 */
@@ -78,4 +80,13 @@ export function chooseByPoints(cells: Cells, members: number, prints: number, sh
 	else for (const i of size.map((_, i) => i).sort((a, b) => score([b]) - score([a]))) if (score([...best, i]) > score(best) && !best.some(j => clash[i][j])) best.push(i);
 	if (!best.length) return { how: "leave", why: "いまの建物に合う棟が無い" };
 	return lostOf(c => best.some(i => c.ms.has(i))) > LOST ? { how: "leave", why: "どれを残しても建物が欠ける" } : { how: "keep", keep: best.sort((a, b) => a - b) };
+}
+
+/** 外した棟に載っていた部品（塔屋など）のうち、いまの形のどれにも載っていない物の id。載る先の屋根が部品の下端に届かない（1 m より下）時も、宙に浮くので外す */
+export function looseParts(buildings: readonly TileBuilding[], items: Readonly<Record<string, { mesh: EditMesh | null } | undefined>>): string[] {
+	const isPart = (b: TileBuilding): boolean => b.info.raised && b.info.lod > 0, gone = buildings.filter(b => !isPart(b) && items[b.id]?.mesh === null), rest = buildings.filter(b => isPart(b) && !items[b.id]), hung = new Set<TileBuilding>(); if (!gone.length || !rest.length) return [];
+	for (const g of gone) for (const p of partsOn(g.mesh, rest)) hung.add(p); if (!hung.size) return [];
+	const now = [...buildings.filter(b => !isPart(b) && items[b.id]?.mesh !== null).map(b => items[b.id]?.mesh ?? b.mesh), ...Object.entries(items).flatMap(([id, e]) => id.startsWith("new|") && e?.mesh ? [e.mesh] : [])];
+	for (const m of now) { const top = m.ground + zRange(m)[1]; for (const p of partsOn(m, [...hung])) if (top > p.mesh.ground + zRange(p.mesh)[0] - 1) hung.delete(p); if (!hung.size) break; }
+	return [...hung].map(b => b.id);
 }
