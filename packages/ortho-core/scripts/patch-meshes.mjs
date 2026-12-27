@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 建物を何棟か、組み直した 3D（glb-equaltiles.mjs の出力）に入れ替えて、差し替えの束（buildings-patch）の面を作る（2026-12-23・国会議事堂の周り）
-//   面の束を焼き直さず、触る升だけを「今の升 − 入れ替える棟 ＋ 新しい棟」に組み直す。ほかの棟・層（bridges3d など）はバイト列のまま。
+//   面の束を焼き直さず、触る升だけを「今の升 − 入れ替える棟 ＋ 新しい棟」に組み直す。ほかの棟は形も順も同じ。触る升の立体の層（橋など）は並びと書き方だけ変え、立体でない層はバイト列のまま。
 //
 //   HPX_AUTHALIC=1 node packages/ortho-core/scripts/patch-meshes.mjs --live=<R2 と同じ面の束> --prev=<今の差し替えの束> --face=<f> --out=<置き場>
 //        --add=<glb-equaltiles の出力>[:<外す棟.json>],…  [--put=<升の置き場>] [--swap=<層>:<置き場>]… [--notes=] [--attribution=]
@@ -23,7 +23,7 @@ import { encodeTile } from "../../geopbf/src/convert/mvt.ts";
 import { nestOf, cellOf, hpxLatMode, hpxEllipsoid, hpxLatMismatch } from "../src/healpix.ts";
 import { encodeMltMeshLayer } from "../../tile-formats/src/mlt-mesh.ts";
 register("../../tile-formats/src/node-hook.mjs", import.meta.url);
-const { decodeMLT } = await import("../../tile-formats/src/mlt.ts"), { tidyMeshes } = await import("../../tile-formats/src/mesh-tidy.ts");
+const { decodeMLT } = await import("../../tile-formats/src/mlt.ts"), { tidyMeshes, stripOrder } = await import("../../tile-formats/src/mesh-tidy.ts");
 /** 書き直す層は、形を変えずに整えて書く（重なる頂点・三角形を無くし、縮みやすい並びにする） */
 const same = {}, meshLayer = (extent, ms, name) => { const t = tidyMeshes(ms, ms.map(m => m.g)); if (t.meshes.length < ms.length) { same[name] = ms.length - t.meshes.length; console.log(`升 ${name}：位置も形もまったく同じ棟 ${same[name]} 棟を 1 つにした`); } return encodeMltMeshLayer(MESH, extent, t.meshes, t.ground, { deltaIndex: true }); };
 
@@ -40,6 +40,8 @@ const varint = (b, p) => { let v = 0, m = 1, x; do { x = b[p.i++]; v += (x & 0x7
 function blocks(buf) { const out = [], p = { i: 0 }; while (p.i < buf.length) { const st = p.i, len = varint(buf, p), en = p.i + len, q = { i: p.i }, tag = varint(buf, q); let name = null; if (tag === 1 || tag === 2) { const l = varint(buf, q); name = Buffer.from(buf.buffer, buf.byteOffset + q.i, l).toString("utf8"); } out.push({ name, bytes: buf.subarray(st, en) }); p.i = en; } return out; }
 const meshesOf = L => (L?.features ?? []).filter(f => f.geom.mesh).map(f => ({ xy: f.geom.coords, z: f.geom.mesh.z, tris: f.geom.mesh.tris, g: f.props?.ground ?? 0 }));
 
+/** 棟を触らない立体の層（橋など）：数も形もそのまま、並びと書き方だけ変える。ground 以外の属性がある層はバイト列のまま */
+const relayer = (b, L) => !L?.features.length || L.features.some(f => !f.geom.mesh || !Number.isFinite(f.props?.ground) || Object.keys(f.props).length !== 1) ? b.bytes : encodeMltMeshLayer(b.name, L.extent, L.features.map(f => stripOrder({ xy: f.geom.coords, z: f.geom.mesh.z, tris: f.geom.mesh.tris })), L.features.map(f => f.props.ground), { deltaIndex: true });
 const prevFace = prevIdx.faces.find(f => f.face === FACE), prevPm = prevFace ? await openPMTiles(path.join(PREV, prevFace.file)) : null;
 const prevCells = new Set(prevIdx.cover.cells), dirLive = fs.statSync(LIVE).isDirectory(), livePm = dirLive ? null : await openPMTiles(LIVE);
 /** 今 地図に出ている升（前の差し替えがあればそちら） */
@@ -81,7 +83,7 @@ for (const n of cells) {
 	}
 	if (!off.size && !add.has(n) && !swaps.has(n)) continue;
 	const nf = [...off].filter(k => k.startsWith(FLAT + "|")).length, nm = off.size - nf, fresh = add.get(n) ?? [], bl = blocks(buf);
-	const rest = bl.filter(b => b.name !== FLAT && b.name !== MESH && !swaps.get(n)?.has(b.name)).map(b => b.bytes), ms = [...meshesOf(tile[MESH]).filter((_, i) => !off.has(`${MESH}|${i}`)), ...fresh];
+	const rest = bl.filter(b => b.name !== FLAT && b.name !== MESH && !swaps.get(n)?.has(b.name)).map(b => relayer(b, tile[b.name])), ms = [...meshesOf(tile[MESH]).filter((_, i) => !off.has(`${MESH}|${i}`)), ...fresh];
 	const old = bl.find(b => b.name === MESH)?.bytes; if (!nm && !fresh.length) { if (old) rest.push(old); } else if (ms.length) rest.push(meshLayer(tile[MESH]?.extent ?? EXT, ms, `${c.ix}-${c.iy}`));
 	rest.push(...swapIn(n));
 	const flat = bl.find(b => b.name === FLAT)?.bytes;

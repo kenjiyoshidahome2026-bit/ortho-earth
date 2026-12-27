@@ -7,6 +7,8 @@
 //     prune の前に行う（点群が要る）。run をやり直すと元に戻るので、その時はもう一度行う（組んだ形は控えを使う）
 //   node area.mjs strays --area=… --work=… [--merge] [--yes]                      升の境で親の建物と別れた屋上の部品を、親の升へ移す（--yes が無ければ数えるだけ）
 //     全部の升の run・overlaps が済んだ後に 1 度だけ行う（範囲のまわりの升も読む・点群は要らない）。元の形は before-strays/ に残す
+//   node area.mjs doubles --area=… --work=… [--yes]                                升の中の二重（別の棟の中に隠れた棟・同じ場所の同じ建物）を外す（--yes が無ければ数えるだけ）
+//     strays の後に行う（点群は要らない）。元の編集は before-doubles/、外した棟とその形・迷って残した組は doubles/ に残す
 //   node area.mjs prune  --area=… --work=… [--python=…] [--yes]        使い終わった点群を控えから消す（--yes が無ければ数えるだけ）
 //     使い終わった＝その図郭に掛かる範囲内の升がすべて「組み終え、検査も済んだ」（<work>/checked/<番号>.json の sha が reports と同じ）
 //   範囲に少しでも掛かる升は丸ごと組む。--clip=1 なら範囲の外の棟を外す
@@ -17,7 +19,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 const { decodeMLT } = await import("./setup.mjs"), { openDir, openStore } = await import("./store.mjs"), { sha256, run } = await import("./publish.mjs"), { lidarLod2, overlapEvidence } = await import("./lidar.mjs");
-const { cellBounds, areaCells, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, settle, overlapPlan, chooseByPoints, looseParts, planStrays, withParts, footprintOf, newId, buildBox, classifyMesh, zRange } = await import("../src/index.ts");
+const { cellBounds, areaCells, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, settle, overlapPlan, chooseByPoints, looseParts, planStrays, withParts, footprintOf, newId, editedShapes, solidOf, hiddenMeshes, findDoubles, pickDoubles, buildBox, classifyMesh, zRange } = await import("../src/index.ts");
 
 const { hpxNeighbors } = await import("@ortho-earth/core/healpix");
 
@@ -130,11 +132,23 @@ export async function fixStrays({ npixs, work, read, apply = false, merge = fals
 	return sum;
 }
 
+/** 1 升の二重を外す。cell＝readCell の返り。済んだ升は doubles/ の印を返すだけ */
+export function fixDoubles({ cell, npix, work, apply = false }) {
+	const at = d => path.join(work, d, `${npix}.json`), done = load(at("doubles")); if (done) return done.sum;
+	const old = load(at("edits")), edits = checkEdits(old ?? emptyEdits(ORDER, npix, cell.sha)); if (edits.sha !== cell.sha) throw new Error(`升 ${npix} は組んだ後に置き場で変わった`);
+	const was = load(at("before-strays"))?.items ?? {}, shapes = editedShapes(cell.model, edits).filter(s => !(s.id.startsWith("buildings|") && !edits.items[s.id]));   // 足形だけの棟は比べない
+	const solids = shapes.map(s => solidOf(s.mesh, cell.model.frame)), lidar = shapes.map(s => edits.items[s.id]?.how === "lidar" || was[s.id]?.how === "lidar"), hidden = hiddenMeshes(solids), list = findDoubles(solids, lidar, hidden), same = pickDoubles(list), id = i => shapes[i]?.id ?? null;
+	const removed = [...[...hidden].map(([i, by]) => ({ why: "hidden", i, by })), ...[...same].map(([i, by]) => ({ why: "same", i, by }))].map(({ why, i, by }) => ({ id: id(i), by: id(by), why, mesh: shapes[i].mesh })), left = list.filter(d => !same.has(d.drop) && !same.has(d.keep)).map(d => ({ ids: [id(d.keep), id(d.drop)], kind: d.kind, iou: +d.iou.toFixed(3) }));
+	const sum = { buildings: shapes.length, hidden: hidden.size, same: same.size, left: tally(left.map(d => d.kind)) }; if (!apply) return sum;
+	if (removed.length) { save(at("before-doubles"), edits); for (const r of removed) edits.items[r.id] = { mesh: null, how: "manual" }; save(at("edits"), checkEdits(edits)); const r = load(at("reports")); if (r) { r.doubles = sum; r.made = new Date().toISOString(); save(at("reports"), r); } }
+	save(at("doubles"), { sum, removed, left }); return sum;
+}
+
 async function main() {
 	const cmd = process.argv[2], opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 	const area = JSON.parse(fs.readFileSync(opt("area", path.join(path.dirname(fileURLToPath(import.meta.url)), "../areas/yamanote.json")), "utf8")), cells = areaCells(area, ORDER);
 	if (cmd === "list") { console.log(`${area.name}：${cells.length} 升（${area.fromName}に近い順）`); cells.forEach((c, i) => console.log(`${i + 1}\t${c.npix}\t${c.lon.toFixed(4)},${c.lat.toFixed(4)}\t${(c.distance / 1000).toFixed(2)} km`)); return; }
-	if (!["survey", "run", "overlaps", "strays", "prune"].includes(cmd)) throw new Error("list・survey・run・overlaps・strays・prune のどれかを付けてください");
+	if (!["survey", "run", "overlaps", "strays", "doubles", "prune"].includes(cmd)) throw new Error("list・survey・run・overlaps・strays・doubles・prune のどれかを付けてください");
 	const work = opt("work"); if (!work) throw new Error("--work= が要ります"); const W = path.resolve(work); if (cmd === "prune") {
 		const left = cells.filter(c => !isChecked(W, c.npix)), req = path.join(W, "tmp", "prune.json"); save(req, { source: { id: "tokyo" }, cache: path.join(W, "pointcloud"), keep: left.map(c => cellBounds(ORDER, c.npix)), delete: process.argv.includes("--yes") });
 		const r = JSON.parse((await run(opt("python", "python3"), [CROP, "--prune", req])).trim().split("\n").at(-1)); console.log(`${process.argv.includes("--yes") ? "消した" : "消せる"}点群 ${r.deleted.length} 図郭・${(r.bytes / 1e9).toFixed(1)} GB／残す ${r.kept} 図郭（済んでいない升 ${left.length}）`); return;
@@ -146,6 +160,11 @@ async function main() {
 		save(path.join(W, "survey.json"), { area: area.name, made: new Date().toISOString(), cells: rows }); return;
 	}
 	if (cmd === "strays") { const yes = process.argv.includes("--yes"), wait = cells.filter(c => !load(path.join(W, "reports", `${c.npix}.json`))?.overlap).map(c => c.npix); if (yes && wait.length) throw new Error(`run か overlaps が済んでいない升がある：${wait.join(", ")}`); console.log(JSON.stringify(await fixStrays({ npixs: cells.map(c => c.npix), work: W, read: n => readCell(store, n), apply: yes, merge: process.argv.includes("--merge"), log: s => console.log(s) }))); return; }
+	if (cmd === "doubles") {
+		const yes = process.argv.includes("--yes"), all = { hidden: 0, same: 0, left: {} }; if (yes && !load(path.join(W, "strays-plan.json"))?.started) throw new Error("strays --yes が済んでいない");
+		for (const c of cells) { const cell = await readCell(store, c.npix); if (!cell) continue; const r = fixDoubles({ cell, npix: c.npix, work: W, apply: yes }); all.hidden += r.hidden; all.same += r.same; for (const k in r.left) all.left[k] = (all.left[k] ?? 0) + r.left[k]; console.log(JSON.stringify({ npix: c.npix, ...r })); }
+		console.log(JSON.stringify(all)); return;
+	}
 	const par = +opt("parallel", 1);
 	if (cmd === "run" && par > 1 && !opt("npix")) {   // 升ごとに別のプロセスへ渡す。点群の控えは共有（crop.py が同じ図郭を 1 度だけ取る）
 		const queue = cells.slice(0, +opt("cells", 1)), args = process.argv.slice(3).filter(a => !/^--(parallel|cells)=/.test(a)), failed = [], stop = new AbortController(); for (const s of ["SIGINT", "SIGTERM"]) process.once(s, () => { queue.length = 0; stop.abort(); });
