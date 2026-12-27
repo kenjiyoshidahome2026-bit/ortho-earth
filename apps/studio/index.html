@@ -19,9 +19,9 @@
 <main>
 	<section id="map-view" aria-label="タイルを選ぶ地図">
 		<div id="map"></div>
-		<form id="goto"><label for="goto-in">経度, 緯度へ移動</label><input id="goto-in" placeholder="139.767, 35.681" autocomplete="off"><button type="submit">移動</button></form>
+		<form id="goto"><label for="goto-in">経度, 緯度へ移動</label><input id="goto-in" placeholder="139.767, 35.681" autocomplete="off"><button type="submit">移動</button><label class="grid"><input id="grid" type="checkbox" checked> 升の枠（G）</label></form>
 		<div id="map-note" class="note"></div>
-		<ul class="legend" aria-label="升の色"><li><i class="k-edited"></i>編集中</li><li><i class="k-cover"></i>差し替えの束にある</li><li><i class="k-plain"></i>本体の束のまま</li></ul>
+		<ul class="legend" aria-label="升の色"><li><i class="k-edited"></i>編集中</li></ul>
 		<a class="osm" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
 	</section>
 	<section id="view" aria-label="タイルの 3D 表示">
