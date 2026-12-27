@@ -20,7 +20,7 @@ npm test           # 型検査と、画面の要らない検定
 npm run test:gpu   # 本物の WebGPU（Chromium の SwiftShader）で描いて画素を見る。絵は tests/shots/
 ```
 
-URL：`#zoom/lat/lon/45t/30r`（v2 と同じ目盛り）・`?src=public`（公開の束）・`?src=<フォルダ>`（map/ dem/ places/ buildings/）・`?lang=ja`
+URL：`#zoom/lat/lon/45t/30r`（v2 と同じ目盛り）・`?src=public`（公開の束）・`?src=<フォルダ>`（map/ dem/ places/ buildings/ power/）・`?lang=ja`
 
 ```ts
 import { createGlobe } from "./src/globe.ts";
@@ -33,12 +33,14 @@ await globe.flyTo({ lon: 138.727, lat: 35.361, zoom: 11, pitch: 60 });
 ```
 globe.ts   口・1 コマの流れ       input.ts   操作        labels.ts  地名（2D の canvas）
 camera.ts  視点・飛び方           tiles.ts   どのタイルを描き、どの順に頼むか
-gpu.ts / shaders.ts  描く（地面・建物・空の 3 つ）
-worker.ts → data.ts  束を読む → ground.ts  地面の網と地図の絵 / buildings.ts  建物の網
+gpu.ts / shaders.ts  描く（地面・道・建物・木と鉄塔・電線・空）
+worker.ts → data.ts  束を読む → ground.ts  地面の網と地図の絵 / lines.ts  道 / buildings.ts  建物の網 / props.ts  木・鉄塔・電線
 style.ts   色と太さ               sources.ts  束の置き場
 ```
 
-- 地面は、基底 12 面の四分木のタイル 1 枚ごとに、標高に沿った 64×64 の網と 512×512 の地図の絵。絵は番地ごとに描き直すので、束の一番細かい段より寄っても線は鋭い。
+- 地面は、基底 12 面の四分木のタイル 1 枚ごとに、標高に沿った 64×64 の網と 512×512 の地図の絵（陸・緑・水・陰影）。
+- 道は絵に焼かず、網の上に載せた線分の帯として描く。太さは画素ごとの zoom で決まるので、寄っても鋭く、タイルの段の境で変わらない。
+- 木と鉄塔は、型を 1 つずつ GPU に置き、1 本 28 バイトの置き場所だけを送って写す。木は建物の束の層 `trees`、鉄塔と電線は `Sources.power` の束。決まりは v2 と同じ：木は z18 から・真上では出さない・道と水の上に立てない、鉄塔は z16 から、電線は z16.5 から・真上では平面図の形。
 - GPU へ渡す座標は「目からの差」だけ。奥行きは逆向きの float32。地面から宇宙まで 1 つの式で描く。
 
 ## v2 から引き継いだ速さ
@@ -61,6 +63,6 @@ style.ts   色と太さ               sources.ts  束の置き場
 
 ## 次に移す物（順は未定）
 
-道と川の名前・場所の検索・建物を選ぶ・保存とオフライン（オプション）・夜と雲（オプション）・木・LoD3・平らな地図（Equal Earth）・MapLibre 風の API。
+道と川の名前・場所の検索・建物を選ぶ・保存とオフライン（オプション）・夜と雲（オプション）・索道・LoD3・平らな地図（Equal Earth）・MapLibre 風の API。
 
-今の限り：タイルの縁に沿う道は、縁で太さが切れる事がある。地名は建物に隠れない。
+今の限り：地名は建物に隠れない。地面の絵は、細かいタイルが届いた時にその場で切り替わる。

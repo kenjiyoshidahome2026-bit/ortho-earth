@@ -49,6 +49,11 @@ test("1 度に渡す頼みは worker 1 本に 4 つまで・同じ物を 2 度�
 	for (let i = 0; i < 5; i++) { t.pick(c.eye(), 14, c.eye().alt); t.pump(); }
 	assert.ok(FakeWorker.asked.length <= 8); assert.equal(new Set(FakeWorker.asked.map(m => m.job + m.q.order + "/" + m.q.npix)).size, FakeWorker.asked.length);
 });
+test("最後の 1 枚が着地したコマの後に、もう 1 コマ描く", async () => {
+	let asked = false; const t = make({ changed() { asked = true; } }), c = cam();
+	for (let i = 0; i < 400; i++) { asked = false; const p = t.pick(c.eye(), 14, c.eye().alt); t.pump(); if (!p.missing) return; await new Promise(r => setTimeout(r)); assert.ok(asked || t.stats.loading, "stopped with tiles still missing from the picture"); }
+	assert.fail("never settled");
+});
 test("着いた物をもう 1 度頼まない", async () => {
 	const t = make(); await settle(t, cam()); assert.equal(new Set(FakeWorker.asked.map(m => m.job + m.q.order + "/" + m.q.npix)).size, FakeWorker.asked.length);
 });

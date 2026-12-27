@@ -1,4 +1,4 @@
-// 検定と手元の試しに使う小さな束を public/demo/ に作る（map・dem・places・buildings）。回線の要らない EqualTiles。
+// 検定と手元の試しに使う小さな束を public/demo/ に作る（map・dem・places・buildings・power）。回線の要らない EqualTiles。
 // 本物なのは海岸線（Natural Earth・world-atlas）だけ。標高・街・建物は作り物＝絵の材料であって地図ではない。
 // 使い方：npm run demo → npm run dev → http://localhost:5173/?src=demo#15.5/35.681/139.767/55t
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -122,12 +122,18 @@ const river = Array.from({ length: 41 }, (_, i) => [1500 + 220 * Math.sin(i / 6)
 const water = [[...river.map(([e, n]) => [e - 70, n]), ...river.map(([e, n]) => [e + 70, n]).reverse()].reverse()].map(r => r.map(toFace));
 const park = [[-1080, 200], [-520, 200], [-520, 900], [-1080, 900]], inPark = (e, n) => e > -1100 && e < -500 && n > 180 && n < 920;
 const nearRoad = (e, n, w) => Math.abs(n - (-900 + 500 * Math.sin((e + R) / 840))) < w || Math.abs(e - (180 + 160 * Math.sin((n + R) / 1080))) < w || Math.abs(e - (1500 + 220 * Math.sin((n + R) / 720))) < w + 60;
+// 街の北を横切る送電線（鉄塔は 260 m おき・途中で曲がる）
+const pylons = Array.from({ length: 17 }, (_, i) => ({ at: [-2080 + i * 260, 1150 + (i > 9 ? (i - 9) * 90 : 0)], h: i % 5 === 4 ? 62 : 48, t: i < 8 ? 0 : 1, az: Math.PI / 2 + (i > 9 ? Math.atan2(90, 260) : i === 9 ? Math.atan2(90, 260) / 2 : 0) }));
 for (let j = -20; j < 20; j++) for (let i = -20; i < 20; i++) for (let v = 0; v < 3; v++) for (let u = 0; u < 3; u++) {
 	const e = i * 120 + 10 + u * 34, n = j * 120 + 10 + v * 34, w = 20 + rnd() * 10, d = 20 + rnd() * 10;
-	if (inPark(e + 15, n + 15) || nearRoad(e + 15, n + 15, 38) || rnd() < 0.08) continue;
+	if (inPark(e + 15, n + 15) || nearRoad(e + 15, n + 15, 38) || pylons.some(({ at: [x, y] }) => Math.abs(e + 15 - x) < 135 && Math.abs(n + 15 - y) < 45) || rnd() < 0.08) continue;
 	const core = Math.exp(-Math.hypot(e, n) / 700), h = Math.round(6 + rnd() * 14 + core * 150 * rnd() ** 2);
 	blocks.push({ ring: [[e, n], [e + w, n], [e + w, n + d], [e, n + d]], h, roof: h < 16 && rnd() < 0.25 });
 }
+// 街路樹（大通りの両側と公園）
+const trees = [];
+for (let k = -4; k <= 4; k++) for (let q = -R; q < R; q += 14) for (const s of [-9, 9]) if (!nearRoad(k * 480 + s, q, 14)) trees.push({ at: [k * 480 + s, q], kind: 1, h: 0, d: 0 });
+for (let i = 0; i < 260; i++) { const at = [-1070 + rnd() * 540, 210 + rnd() * 680]; trees.push({ at, kind: +(rnd() < 0.6), h: Math.round(6 + rnd() * 12), d: 0 }); }
 const area = r => r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0);
 const ccw = r => area(r) < 0 ? [...r].reverse() : r;
 /** 面の座標の形 → タイルの整数座標 */
@@ -177,15 +183,22 @@ function buildings() {
 		if (!by.has(id)) by.set(id, { boxes: [], meshes: [] });
 		by.get(id)[b.roof ? "meshes" : "boxes"].push({ ring, h: b.h, id });
 	}
-	const tiles = [...by].map(([npix, { boxes, meshes }]) => {
-		const to = local(cellOf(o, npix), n), parts = [Buffer.from(encodeTile(layer("buildings", boxes.map(b => feature("Polygon", [b.ring.map(to)], { height: b.h, ground: 4 })))))];
+	for (const t of trees) { const [x, y] = toFace(t.at), id = nestOf(o, face, Math.floor(x * n), Math.floor(y * n)); if (!by.has(id)) by.set(id, { boxes: [], meshes: [] }); (by.get(id).trees ??= []).push({ ...t, x, y }); }
+	const tiles = [...by].map(([npix, { boxes, meshes, trees = [] }]) => {
+		const to = local(cellOf(o, npix), n), parts = [Buffer.from(encodeTile([...layer("buildings", boxes.map(b => feature("Polygon", [b.ring.map(to)], { height: b.h, ground: 4 }))), ...layer("trees", Object.values(Object.groupBy(trees, t => t.kind + "/" + t.h)).map(g => feature("MultiPoint", g.map(t => to([t.x, t.y])), { kind: g[0].kind, h: g[0].h, d: 0, ground: g.map(() => "4").join(",") })))]))];
 		// 切妻の屋根の家：壁 4 枚＋棟（形式は SPEC 5 節の立体の層・枠 16384・z は cm）
 		const ms = meshes.map(b => { const p = b.ring.map(q => { const t = to(q); return [t.x * 4, t.y * 4]; }), mid = (a, c) => [Math.round((a[0] + c[0]) / 2), Math.round((a[1] + c[1]) / 2)], v = [...p, ...p, mid(p[0], p[1]), mid(p[2], p[3])], z = [0, 0, 0, 0, ...Array(4).fill(b.h * 60), b.h * 100, b.h * 100];
 			return { xy: Int32Array.from(v.flat()), z: Int32Array.from(z), tris: Uint32Array.from([0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7, 4, 5, 8, 6, 7, 9, 5, 6, 9, 5, 9, 8, 7, 4, 8, 7, 8, 9]) }; });
 		if (ms.length) parts.push(Buffer.from(encodeMltMeshLayer("buildings3d", 16384, ms, ms.map(() => 4))));
 		return { order: o, npix, bytes: Buffer.concat(parts) };
 	});
-	return writeBundle("buildings", { kind: "vector", format: "mlt", extent: EXT, layers: ["buildings", "buildings3d"], minOrder: 12, maxOrder: 12, attribution: "" }, tiles, true);
+	return writeBundle("buildings", { kind: "vector", format: "mlt", extent: EXT, layers: ["buildings", "buildings3d", "trees"], minOrder: 12, maxOrder: 12, attribution: "" }, tiles, true);
+}
+function power() {
+	const o = 12, n = 2 ** o, by = new Map(), add = (id, f) => by.set(id, [...(by.get(id) ?? []), f]), idOf = ([x, y]) => nestOf(o, face, Math.floor(x * n), Math.floor(y * n));
+	for (const p of pylons) { const q = toFace(p.at), id = idOf(q); add(id, feature("Point", local(cellOf(o, id), n)(q), { kind: "tower", h: p.h, az: p.az, t: p.t, n: 6, gnd: 4 })); }
+	pylons.slice(1).forEach((b, i) => { const p = [pylons[i], b].map(t => toFace(t.at)), id = idOf([(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2]); add(id, feature("LineString", p.map(local(cellOf(o, id), n)), { kind: "span", n: 6 })); });
+	return writeBundle("power", { kind: "vector", format: "mlt", extent: EXT, layers: ["power"], minOrder: 12, maxOrder: 12, attribution: "" }, [...by].map(([npix, f]) => ({ order: o, npix, bytes: encodeTile(layer("power", f)) })), true);
 }
 function places() {
 	const P = [["country", "日本", "Japan", 137.5, 36.2], ["country", "대한민국", "South Korea", 127.8, 36.4], ["country", "中国", "China", 104, 35], ["country", "Australia", "Australia", 134, -25], ["country", "India", "India", 79, 22],
@@ -203,4 +216,4 @@ function places() {
 	return writeBundle("places", { kind: "vector", format: "mlt", extent: EXT, layers: ["places"], minOrder: 2, maxOrder: 10, levels: { step: 4 }, attribution: "" }, tiles, true);
 }
 rmSync(OUT, { recursive: true, force: true });
-console.log(`map ${map()}, dem ${dem()}, buildings ${buildings()} (${blocks.length} houses), places ${places()} tiles → v3/public/demo/`);
+console.log(`map ${map()}, dem ${dem()}, buildings ${buildings()} (${blocks.length} houses), places ${places()}, power ${power()} tiles → v3/public/demo/`);
