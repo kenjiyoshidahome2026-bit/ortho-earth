@@ -83,7 +83,7 @@ export class Data {
 		if (!map[0]) throw new Error(`the map bundle cannot be read (${problems.join("; ")})`);
 		const live = (l: (Bundle | null)[], keep: number) => l[0] ? l.filter(b => !!b).map(b => new Vectors(b, keep)) : [];
 		this.map = live(map, 40); this.blds = live(blds, 6); this.place = place && new Vectors(place, 40); this.demBundle = dem; this.wires = power && new Vectors(power, 24);
-		const attribution = [...new Set([...map, ...blds, place, dem, power].flatMap(b => b?.attribution ? [b.attribution] : []).concat(power && !power.attribution ? s.credit ?? [] : []))];
+		const attribution = [...new Set([...map, ...blds, place, dem, power].flatMap(b => b?.attribution ? [b.attribution] : []))];
 		return { attribution, placeOrders: place?.orders ?? [], buildingOrder: blds[0]?.maxOrder ?? -1, powerOrder: power?.maxOrder ?? -1, problems };
 	}
 

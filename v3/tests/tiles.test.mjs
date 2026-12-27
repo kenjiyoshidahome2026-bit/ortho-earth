@@ -32,7 +32,19 @@ test("画面を重なりなく覆う（真上・傾き・極・日付変更線�
 test("細かいタイルが揃うまでは粗いタイルが埋める", async () => {
 	const t = make(), c = cam({ zoom: 8 }); await settle(t, c);
 	FakeWorker.hold = true; c.view = { ...c.view, zoom: 12 };
-	const p = t.pick(c.eye(), 12, c.eye().alt); assert.ok(p.missing > 0); assert.equal(cover(p.ground, c.view.lon, c.view.lat), 1);
+	const p = t.pick(c.eye(), 12, c.eye().alt); assert.ok(p.missing > 0); assert.equal(cover([...p.ground, ...p.backs], c.view.lon, c.view.lat), 1);
+});
+test("引いた時：在る細かいタイルは残し、足りない所の下にだけ粗い祖先を敷く", async () => {
+	const t = make(), c = cam({ zoom: 12 }), before = await settle(t, c);
+	const keys = new Set(before.ground.map(g => g.order + "/" + g.npix)); for (const g of before.ground) for (let a = g.parent; a && a.order > 5; a = a.parent) a.mesh = null;
+	FakeWorker.hold = true; c.view = { ...c.view, zoom: 13.6 - 3 };
+	const p = t.pick(c.eye(), c.view.zoom, c.eye().alt), kept = p.ground.filter(g => keys.has(g.order + "/" + g.npix));
+	assert.ok(p.missing > 0 && kept.length > before.ground.length / 2, `${kept.length} of ${before.ground.length} kept`);
+	assert.equal(cover(p.ground, c.view.lon, c.view.lat), 1); assert.ok(p.backs.length > 0);
+});
+test("止まっている間に、1〜2 段引いた分を頼んでおく", async () => {
+	const t = make(), c = cam({ zoom: 12 }), p = await settle(t, c); for (let i = 0; i < 50; i++) { t.pick(c.eye(), 12, c.eye().alt); t.pump(); await new Promise(r => setTimeout(r)); }
+	for (const g of p.ground) if (g.order > 1) assert.ok(g.parent.mesh && g.parent.parent.mesh);
 });
 test("画面の中心から頼む・飛ぶ間は行き先を先に頼み、途中の細かいタイルは頼まない", async () => {
 	const t = make(), c = cam({ zoom: 6 }); await settle(t, c);

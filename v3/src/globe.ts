@@ -7,8 +7,8 @@ import { Input } from "./input.ts";
 import { Labels } from "./labels.ts";
 import { along, clamp, ecef, smoothstep, toLonLat } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
-import { DEFAULT } from "./sources.ts";
-import type { Sources } from "./sources.ts";
+import { DEFAULT, credits } from "./sources.ts";
+import type { Credit, Sources } from "./sources.ts";
 import { BUILDINGS, TREES, WIRES } from "./style.ts";
 import { Tiles } from "./tiles.ts";
 import type { Picked } from "./tiles.ts";
@@ -16,7 +16,7 @@ import type { Picked } from "./tiles.ts";
 export { DEFAULT, PUBLIC, folder } from "./sources.ts";
 export { buildHash, parseHash } from "./camera.ts";
 export { NoWebGPU };
-export type { LonLat, Sources, View };
+export type { Credit, LonLat, Sources, View };
 
 export interface GlobeOptions {
 	target: HTMLElement;
@@ -49,11 +49,11 @@ export async function createGlobe(o: GlobeOptions): Promise<Globe> {
 }
 
 export class Globe {
-	/** 出典の文（束の目録から） */
-	attribution: string[] = [];
+	/** 出典（Sources.credit と束の目録から）。画面に出す */
+	attribution: Credit[] = [];
 	private cam: Camera; private gpu: Gpu; private tiles: Tiles; private labels: Labels; private input: Input;
 	private el: HTMLElement; private canvas: HTMLCanvasElement; private text: HTMLCanvasElement; private g: CanvasRenderingContext2D; private dpr: number;
-	private picked: Picked = { ground: [], buildings: [], trees: [], power: [], places: [], missing: 0 };
+	private picked: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], missing: 0 };
 	private on_: { [K in keyof GlobeEvents]: Set<(v: GlobeEvents[K]) => void> } = { move: new Set(), idle: new Set(), error: new Set() };
 	private raf = 0; private last = 0; private movedAt = 0; private rest: ReturnType<typeof setTimeout> | 0 = 0; private scale = 0; private gpuMs = 10; private timing = false; private frames = 0; private lastView = ""; private fly: { t0: number; f: ReturnType<typeof flight>; done(): void } | null = null;
 	/** true＝注視点の高さを地面に合わせ続ける（開いた時・飛んだ時）。手で動かしたら止める */
@@ -76,9 +76,9 @@ export class Globe {
 	/** @internal */
 	async open(sources: Sources): Promise<void> {
 		const abs = (u: string) => new URL(u, document.baseURI).href;
-		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), power: sources.power && abs(sources.power), credit: sources.credit };
+		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), power: sources.power && abs(sources.power) };
 		const [first] = await Promise.all(Array.from({ length: this.tiles.pool.size }, (_, i) => this.tiles.pool.ask(i, "open", { sources: s, dpr: this.dpr })));
-		this.attribution = first.attribution; this.tiles.placeOrders = first.placeOrders; this.tiles.buildingOrder = first.buildingOrder; this.tiles.powerOrder = first.powerOrder;
+		this.attribution = credits(sources.credit ?? [], first.attribution); this.tiles.placeOrders = first.placeOrders; this.tiles.buildingOrder = first.buildingOrder; this.tiles.powerOrder = first.powerOrder;
 		// 作ってすぐ on("error") を付けた呼び手にも届くように 1 拍おく
 		if (first.problems.length) setTimeout(() => { for (const p of first.problems) this.emit("error", p); });
 		this.wake();
@@ -184,7 +184,9 @@ export class Globe {
 		const eye = this.cam.eye(), clearance = Math.max(this.clearance(), 1), { zoom: z, pitch } = this.cam.view, tilt = smoothstep(1, 8, pitch);
 		if (this.dest) this.tiles.aim(this.dest.eye(), this.dest.view.zoom);
 		this.picked = this.tiles.pick(eye, z, clearance); this.tiles.pump();
-		return { eye, scene: { ground: this.picked.ground.map(t => t.mesh!), buildings: this.picked.buildings.map(t => t.buildings!), props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], rise: clamp((z - BUILDINGS.rise[0]) / (BUILDINGS.rise[1] - BUILDINGS.rise[0]), 0, 1), clearance } };
+		// 下敷きが在る間は、それより粗い地面（地平線の向こうなど）も一緒に遠ざける＝下敷きを突き抜けない
+		const { backs } = this.picked, deep = Math.max(-1, ...backs.map(t => t.order)), ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, order: t.order <= deep ? t.order : undefined }));
+		return { eye, scene: { ground, buildings: this.picked.buildings.map(t => t.buildings!), props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], rise: clamp((z - BUILDINGS.rise[0]) / (BUILDINGS.rise[1] - BUILDINGS.rise[0]), 0, 1), clearance } };
 	}
 
 	/** 今の視点を 1 枚の絵にする。wait＝見える物が全部届くまで待つ（ms・既定 30 秒まで） */

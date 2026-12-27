@@ -8,9 +8,24 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #tools svg { width: 24px; height: 24px; }
 :focus-visible { outline: 2px solid #3d6fd1; outline-offset: 2px; }
 #globe:focus-visible { outline: none; }
-#scale, #credit { position: fixed; bottom: calc(6px + env(safe-area-inset-bottom)); padding: 1px 6px; border-radius: 4px; background: var(--panel); }
-#scale { left: 10px; border: 1px solid var(--dim); border-top: 0; border-radius: 0; box-sizing: border-box; text-align: center; white-space: nowrap; padding: 0; }
-#credit { right: 10px; max-width: min(70vw, 720px); color: var(--dim); font-size: 11px; }
-#credit:empty, #scale:empty { display: none; }
+/* 下辺の計器：地図が透ける薄い硝子（v2 の #attr と同じ材質） */
+#scale, #credit { position: fixed; bottom: calc(6px + env(safe-area-inset-bottom)); border: 1px solid rgba(255, 255, 255, .62); border-radius: 8px; background: linear-gradient(180deg, rgba(255, 255, 255, .5), rgba(255, 255, 255, .28)), rgba(213, 226, 242, .55); -webkit-backdrop-filter: blur(14px) saturate(1.5); backdrop-filter: blur(14px) saturate(1.5); box-shadow: 0 1px 1px rgba(20, 30, 50, .06), 0 3px 10px rgba(20, 30, 50, .14), inset 0 1px 0 rgba(255, 255, 255, .7); }
+#scale:empty, #credit:empty { display: none; }
+#scale { left: calc(8px + env(safe-area-inset-left)); display: flex; align-items: center; gap: 9px; height: 22.5px; padding: 0 10px; flex-direction: row-reverse; pointer-events: none; }
+#scale span { font: 600 12px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; letter-spacing: .01em; white-space: nowrap; }
+#scale small { margin-left: 2px; font-size: 10px; font-weight: 500; color: #4a5264; }
+#scale i { box-sizing: border-box; height: 5px; border: 1px solid var(--ink); border-radius: 1.5px; background: repeating-linear-gradient(90deg, var(--ink) 0 calc(var(--part) / 2), #fff calc(var(--part) / 2) var(--part)); }
+#credit { right: calc(8px + env(safe-area-inset-right)); z-index: 1; padding: 3px 8px; color: #4a5264; font-size: 11px; line-height: 1.5; text-align: end; }
+#credit a { color: inherit; text-decoration: none; }
+#credit a:hover { text-decoration: underline; }
+#credit .bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; white-space: nowrap; }
+#credit .brand { display: inline-flex; align-items: center; gap: 3px; }
+#credit svg { width: 1.1em; height: 1.1em; fill: none; stroke: currentColor; stroke-width: 7; }
+#credit button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+#credit .more { text-decoration: underline; text-underline-offset: 2px; }
+#sources { position: relative; max-width: min(440px, calc(100vw - 34px)); max-height: min(50vh, 360px); overflow: auto; box-sizing: border-box; margin-bottom: 6px; padding: 2px 18px 6px 0; border-bottom: 1px solid rgba(255, 255, 255, .62); }
+#sources[hidden] { display: none; }
+#credit .close { position: absolute; top: 0; right: 0; padding: 0 2px; font-size: 14px; line-height: 1; }
+#credit:has(#sources:not([hidden])) { background-color: rgba(238, 243, 250, .82); }
 #message { position: fixed; left: 50%; bottom: 48px; transform: translateX(-50%); box-sizing: border-box; width: max-content; max-width: calc(100vw - 32px); margin: 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: #fff; font-size: 14px; }
 #message[hidden] { display: none; }

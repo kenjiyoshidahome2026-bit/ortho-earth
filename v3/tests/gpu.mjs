@@ -26,7 +26,7 @@ try {
 		fuji: [{ lon: flon, lat: flat, zoom: 11.3, pitch: 68, bearing: 20 }, async () => {
 			const h = await page.evaluate(p => window.globe.heightAt(p), FUJI); assert.ok(h > 3000 && h < 5500, `the summit is ${h} m`);
 			const c = await px(480, 8); assert.ok(c[2] >= c[0], `sky above: ${c}`); }],
-		town: [{ lon: clon, lat: clat, zoom: 14.6, pitch: 0, bearing: 0 }, async () => { const p = await page.evaluate(([lon, lat]) => window.globe.project([lon - 800 / 90400, lat + 550 / 111000]), CITY); near(await px(Math.round(p[0]), Math.round(p[1])), [0xd6, 0xe6, 0xc8], 14, "the park is green"); }],
+		town: [{ lon: clon, lat: clat, zoom: 14.6, pitch: 0, bearing: 0 }, () => green("the park is green")],
 		city: [{ lon: clon, lat: clat, zoom: 16.4, pitch: 58, bearing: 30 }],
 		street: [{ lon: clon + 0.002, lat: clat, zoom: 18.6, pitch: 35, bearing: -20 }],
 		avenue: [{ lon: clon - 480 / 90400, lat: clat + 300 / 111000, zoom: 19, pitch: 62, bearing: 8 }, async () => {
@@ -35,6 +35,13 @@ try {
 		plan: [{ lon: clon - 400 / 90400, lat: clat + 1150 / 111000, zoom: 17.6, pitch: 0, bearing: 0 }],
 		pole: [{ lon: 0, lat: 89.9, zoom: 3.5, pitch: 0, bearing: 0 }],
 	};
+	const green = async (name, view, o) => { if (view) await page.evaluate(([v, o]) => window.shot(v, o), [view, o]); const p = await page.evaluate(([lon, lat]) => window.globe.project([lon - 800 / 90400, lat + 550 / 111000]), CITY); near(await px(Math.round(p[0]), Math.round(p[1])), [0xd6, 0xe6, 0xc8], 14, name); };
+	// 引いた直後（何も届かない間）も、描いてあった街が残る
+	try {
+		await page.evaluate(v => window.shot(v), { ...cases.town[0], zoom: 15.2 });
+		await page.evaluate(() => { const p = window.globe.tiles.pool; p.free = () => false; });
+		await green("the park stays while zooming out", { ...cases.town[0], zoom: 13.4 }, { wait: 0 }); console.log("out      ok");
+	} catch (e) { failed++; console.log("out      FAILED", e.message); } finally { await page.evaluate(() => { delete window.globe.tiles.pool.free; }); }
 	for (const [name, [view, check]] of Object.entries(cases)) {
 		if (only && !only.includes(name)) continue;
 		const t = Date.now(), url = await page.evaluate(v => window.shot(v), view);

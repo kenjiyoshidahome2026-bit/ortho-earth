@@ -1,4 +1,6 @@
 // 束（EqualTiles）の置き場。どれも index.json の在るフォルダの URL。
+/** 出典 1 つ。href・licence＝https の行き先 */
+export interface Credit { text: string; href?: string; licence?: string }
 export interface Sources {
 	/** 地図（earth・landuse・water・roads）。2 つ目からは「直し」＝同じタイルが在れば、持っている層を差し替える */
 	map: string[];
@@ -10,23 +12,40 @@ export interface Sources {
 	buildings: string[];
 	/** 鉄塔と電線（層 power）。無ければ描かない */
 	power?: string | null;
-	/** 目録が出典を持たない束の分の出典 */
-	credit?: string[];
+	/** 目録の出典に足す出典（目録に書かれていない物） */
+	credit?: Credit[];
 }
 const R2 = "https://r2.equaltiles.org/GIS/hpx/", HF = "https://huggingface.co/datasets/KenjiYoshida/";
+const OSM: Credit = { text: "© OpenStreetMap", href: "https://www.openstreetmap.org/copyright" }, SELF: Credit = { text: "EqualTiles" };
+/** R2 の建物の束に混ぜた各国の LoD2。束の目録に入っていないので、ここで足す（v2 の V3_BUILDINGS_LOD2_ATTRIBUTIONS と同じ） */
+const LOD2: Credit[] = [
+	{ text: "3DBAG by tudelft3d and 3DGI (CC BY 4.0)", href: "https://3dbag.nl/" },
+	{ text: "swissBUILDINGS3D © swisstopo", href: "https://www.swisstopo.admin.ch/" },
+	{ text: "Bâtiments 3D © ACT Luxembourg (CC0)", href: "https://data.public.lu/" },
+	{ text: "Building 3D model data: Republic of Estonia Land and Spatial Development Board 2026", href: "https://geoportaal.maaruum.ee/", licence: "https://geoportaal.maaruum.ee/opendata-licence" },
+	{ text: "LoD2 3D-Gebäudemodelle © GeoBasis-DE / Vermessungsverwaltungen der Länder (dl-de/by-2-0, dl-de/zero-2-0)", licence: "https://www.govdata.de/dl-de/by-2-0" },
+	{ text: "Modele 3D budynków LOD2 © GUGiK", href: "https://www.geoportal.gov.pl/" },
+	{ text: "3D Building Model © City of New York", href: "https://opendata.cityofnewyork.us/" },
+];
 /** 既定＝unmap-equaltiles と同じ束（R2） */
 export const DEFAULT: Sources = {
 	map: [R2 + "jtrial-parts/base/", R2 + "jtrial/world/roads-patch/"], dem: R2 + "jtrial-parts/dem/", places: R2 + "jtrial/world/places/",
 	buildings: [R2 + "jtrial-parts/buildings/", R2 + "jtrial-parts/buildings-patch/"],
-	power: R2 + "jtrial/world/japan-infra/", credit: ["Power lines: GSI Optimal Vector Tiles (processed), © OpenStreetMap contributors"],
+	power: R2 + "jtrial/world/japan-infra/", credit: [OSM, SELF, { text: "送電線の形：国土地理院最適化ベクトルタイルを加工して作成", href: "https://github.com/gsi-cyberjapan/optimal_bvmap" }, ...LOD2],
 };
 /** 誰でも読める公開の束（Hugging Face） */
 export const PUBLIC: Sources = {
 	map: [HF + "equaltiles-osm-mlt/resolve/main/"], dem: HF + "equaltiles-dem/resolve/main/", places: HF + "equaltiles-osm-mlt/resolve/main/places/",
-	buildings: [HF + "equaltiles-osm/resolve/main/"],
+	buildings: [HF + "equaltiles-osm/resolve/main/"], credit: [OSM, SELF],
 };
 /** 1 つのフォルダの下に map/ dem/ places/ buildings/ power/ を並べた置き場（手元の試し・検定） */
 export const folder = (base: string): Sources => {
 	const b = base.replace(/\/?$/, "/");
 	return { map: [b + "map/"], dem: b + "dem/", places: b + "places/", buildings: [b + "buildings/"], power: b + "power/" };
 };
+/** 画面に出す出典：足す分＋目録の文を項目ごとに分けた物。同じ物と、「© OpenStreetMap」だけの項の重なりは 1 つにする */
+export function credits(extra: Credit[], catalogs: string[]): Credit[] {
+	const osm = extra.includes(OSM), out = new Map(extra.map(c => [c.text, c]));
+	for (const text of catalogs.flatMap(t => t.split(/\s*(?:·|\n)\s*/)).map(t => t.trim())) if (text && !out.has(text) && !(osm && /^©?\s*OpenStreetMap( contributors)?( \(ODbL\))?\.?$/i.test(text))) out.set(text, { text });
+	return [...out.values()];
+}

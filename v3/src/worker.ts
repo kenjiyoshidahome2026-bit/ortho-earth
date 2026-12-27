@@ -28,7 +28,7 @@ let data: Data, dpr = 1;
 async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 	switch (m.job) {
 		case "open": data = new Data(m.q.sources); dpr = m.q.dpr; return [await data.open(), []];
-		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr); return [g, [g.vertices, g.picture, g.heights.buffer as ArrayBuffer, ...g.lines ? [g.lines.segments] : []]]; }
+		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr); return [g, [g.vertices, g.picture, g.slope.data.buffer as ArrayBuffer, g.heights.buffer as ArrayBuffer, ...g.lines ? [g.lines.segments] : []]]; }
 		case "buildings": { const b = await buildBuildings(data, m.q.order, m.q.npix); return [b, b ? [b.vertices.buffer as ArrayBuffer, b.indices.buffer as ArrayBuffer] : []]; }
 		case "trees": case "power": { const p = await (m.job === "trees" ? buildTrees : buildPower)(data, m.q.order, m.q.npix); return [p, p ? [p.items, ...p.wires ? [p.wires.buffer as ArrayBuffer] : []] : []]; }
 		case "places": {

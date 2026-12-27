@@ -1,5 +1,5 @@
 // WGSL。座標はどれも「目からの差」（m）＝地球の大きさの数を float32 に載せない。奥行きは逆向き（近い＝1・無限遠＝0）。
-import { BUILDINGS, LAND, RAMP, RAMP_NEAR, ROADS, SEA_RAMP, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
+import { BUILDINGS, LAND, RAMP, RAMP_NEAR, ROADS, SEA_RAMP, SHADE, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
 import { ROUND } from "./lines.ts";
 import type { Stops } from "./style.ts";
 
@@ -46,21 +46,31 @@ const byRoad = (type: string, name: string, value: (r: typeof ROADS[number]) => 
 /** [z, 値] の 2 点 → WGSL の式 */
 const fade = ([[a, p], [b, q]]: Stops): string => `mix(${p.toFixed(3)}, ${q.toFixed(3)}, clamp((z - ${a}.0) / ${(b - a).toFixed(1)}, 0.0, 1.0))`;
 export const GROUND = COMMON + ramp("land", RAMP, LAND) + ramp("landNear", RAMP_NEAR, LAND) + ramp("sea", SEA_RAMP, WATER) + /* wgsl */`
+// 北西からの光の陰影。引くほど傾きを強める分も、画素ごとの zoom で決まる
+fn steep(z: f32) -> f32 { return ${steps(SHADE_SLOPE)}; }
+fn shade(c: vec3f, g: vec2f) -> vec3f {
+	let s = (0.5 * g.x - 0.5 * g.y + 0.70711) / sqrt(1.0 + dot(g, g)) / 0.70711;   // 平らな所＝1
+	let dark = smoothstep(0.0, 1.1, 1.0 - s) * 0.95; let light = clamp((s - 1.0) * 1.6, 0.0, 0.7);
+	return mix(mix(c, vec3f(0.290, 0.259, 0.220), dark * ${(SHADE + 0.15).toFixed(3)}), vec3f(1.0), light * ${(SHADE + 0.15).toFixed(3)});
+}
 // 標高の色。濃さは画素ごとの zoom で決まる＝タイルの段の境に色の線が出ない
 // 海か陸かは絵の青さで見る（標高の格子は海岸線より粗い＝格子の正負で分けると岸が白く縁取られる）
-fn tint(c: vec3f, h: f32, z: f32) -> vec3f {
+fn tint(land_: vec3f, h: f32, z: f32, slope: vec2f) -> vec3f {
+	let water = smoothstep(0.03, 0.10, land_.b - land_.r); let c = mix(shade(land_, slope * steep(z)), land_, water);
 	let wet = mix(vec3f(1.0), sea(min(h, 0.0)), ${fade(SEA_TINT)});
 	let dry = mix(vec3f(1.0), mix(land(h), landNear(h), smoothstep(${TINT_NEAR_ZOOM - 1}, ${TINT_NEAR_ZOOM + 0.5}, z)), ${fade(TINT)});
-	return c * mix(dry, wet, smoothstep(0.03, 0.10, c.b - c.r));
+	return c * mix(dry, wet, water);
 }
 @group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var smp: sampler;
+@group(1) @binding(2) var slopes: texture_2d<f32>;
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) h: f32 };
-@vertex fn vs(@location(0) a: vec3f, @location(1) uv: vec2f, @location(2) offset: vec3f, @location(3) h: f32) -> V {
-	let p = a + offset; return V(F.clip * vec4f(p, 1.0), uv, p, h);
+@vertex fn vs(@location(0) a: vec3f, @location(1) uv: vec2f, @location(2) offset: vec4f, @location(3) h: f32) -> V {   // offset.w＝奥行きの倍率（下敷きは 1 より小さい）
+	let p = a + offset.xyz; var pos = F.clip * vec4f(p, 1.0); pos.z *= offset.w; return V(pos, uv, p, h);
 }
 @fragment fn fs(v: V) -> @location(0) vec4f { 
-	let c = tint(textureSample(picture, smp, v.uv).rgb, v.h, F.more.x - log2(length(v.p)));
+	let m = vec2f(textureDimensions(slopes)); let slope = textureSample(slopes, smp, (v.uv * (m - 2.0) + 1.0) / m).rg;
+	let c = tint(textureSample(picture, smp, v.uv).rgb, v.h, F.more.x - log2(length(v.p)), slope);
 	return vec4f(haze(c, v.p), 1.0);
 }
 `;
@@ -68,8 +78,8 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 export const ROAD = COMMON + byRoad("f32", "width", r => steps(r.width)) + byRoad("f32", "extra", r => r.casing ? steps(r.casing.add) : "0.0") + byRoad("f32", "begin", r => r.from.toFixed(1)) + byRoad("f32", "edged", r => (r.casing?.from ?? 99).toFixed(1)) + byRoad("vec3f", "fill", r => color(r.color)) + byRoad("vec3f", "edge", r => color(r.casing?.color ?? r.color)) + /* wgsl */`
 @group(1) @binding(0) var<uniform> K: vec4u;   // x＝道の種類・y＝縁なら 1
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) @interpolate(flat) size: vec2f, @location(3) @interpolate(flat) run: vec4f };
-@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec3f, @location(4) up: vec3f) -> V {
-	let a = a0 + offset; let b = b0 + offset; let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
+@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec4f, @location(4) up: vec3f) -> V {
+	let a = a0 + offset.xyz; let b = b0 + offset.xyz; let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
 	let q = vec2f(f32(i & 1u), f32(i >> 1u)); let end = select(a, b, q.x > 0.5);
 	let far = length(end); let z = F.more.x - log2(far); let px = far / F.more.y;   // px＝この場所の 1 画素（CSS）の m
 	var w = width(K.x, z) * smoothstep(begin(K.x, z) - 1.0, begin(K.x, z), z);
@@ -79,7 +89,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	let across = (q.y * 2.0 - 1.0) * pad; let turn = select(run.z, run.w, q.x > 0.5); let sign = q.x * 2.0 - 1.0;
 	let out = select(-sign * turn * across, sign * pad, turn >= ${ROUND}.0);   // 端：丸いなら余らせ、継ぎ目なら斜めに突き合わせる
 	let p = end + dir * out + side * across;
-	var pos = F.clip * vec4f(p, 1.0); pos.z *= 1.0015;   // 少しだけ手前へ＝斜面で帯の端が地面に潜らない
+	var pos = F.clip * vec4f(p, 1.0); pos.z *= 1.0015 * offset.w;   // 少しだけ手前へ＝斜面で帯の端が地面に潜らない
 	if (w <= 0.01) { pos = vec4f(2.0, 2.0, 2.0, 1.0); }
 	return V(pos, vec2f(q.x * len + out, across), p, vec2f(hw, len), run);
 }

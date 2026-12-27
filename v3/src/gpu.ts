@@ -19,21 +19,20 @@ export interface GroundMesh extends Drawable { vertices: GPUBuffer; group: GPUBi
 interface Standing extends Drawable { born: number }
 export interface PropMesh extends Standing { items: GPUBuffer; ranges: [number, number][]; wires: GPUBuffer | null }
 export interface BuildingMesh extends Standing { vertices: GPUBuffer; indices: GPUBuffer; count: number }
-export interface Scene { ground: GroundMesh[]; buildings: BuildingMesh[]; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 地面から目までの高さ */ clearance: number }
+export interface Scene { /** 地面。order を持つ物（下敷きの粗い祖先など）は、奥行きを段ごとに遠ざけて、持たない物の後ろに置く */ ground: { mesh: GroundMesh; order?: number }[]; buildings: BuildingMesh[]; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 地面から目までの高さ */ clearance: number }
 
 /** 動いている間は 1、止まったら 4（v2 の「遷移時 AA」：画素ごとの 4 倍の読み書きを、動くコマから消す） */
 export type Samples = 1 | 4;
 interface Pipes { ground: GPURenderPipeline; road: GPURenderPipeline; building: GPURenderPipeline; prop: GPURenderPipeline; wire: GPURenderPipeline; sky: GPURenderPipeline }
 /** 届いた建物・木・鉄塔が伸びきるまで（ms） */
 export const GROW_MS = 350;
-const MIPS = Math.log2(TEX) + 1;
 export class NoWebGPU extends Error { override name = "NoWebGPU"; }
 
 export class Gpu {
 	readonly device: GPUDevice;
 	private ctx: GPUCanvasContext | null;
 	private format: GPUTextureFormat;
-	private pipes!: Record<Samples, Pipes>; private mip!: GPURenderPipeline; private picLayout: GPUBindGroupLayout; private ready: Promise<void>;
+	private pipes!: Record<Samples, Pipes>; private mips!: Record<"rgba8unorm" | "rg16float", GPURenderPipeline>; private picLayout: GPUBindGroupLayout; private ready: Promise<void>;
 	private frame: GPUBuffer; private frameGroup: GPUBindGroup; private kinds: GPUBindGroup; private grid: GPUBuffer; private gridCount: number;
 	private model: GPUBuffer; private modelRanges: [number, number][];
 	private offsets: GPUBuffer; private smooth: GPUSampler; private linear: GPUSampler;
@@ -55,7 +54,7 @@ export class Gpu {
 		this.ctx = canvas ? canvas.getContext("webgpu") : null;
 		this.ctx?.configure({ device, format: this.format, alphaMode: "opaque" });
 		const frameLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: {} }] });
-		const picLayout = this.picLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 2, texture: {} }, { binding: 1, visibility: 2, sampler: {} }] });
+		const picLayout = this.picLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 2, texture: {} }, { binding: 1, visibility: 2, sampler: {} }, { binding: 2, visibility: 2, texture: {} }] });
 		const kindLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: { hasDynamicOffset: true, minBindingSize: 16 } }] });
 		const vec3 = (loc: number, offset = 0): GPUVertexAttribute => ({ shaderLocation: loc, offset, format: "float32x3" });
 		const vec4 = (loc: number, offset = 0): GPUVertexAttribute => ({ shaderLocation: loc, offset, format: "float32x4" });
@@ -71,13 +70,13 @@ export class Gpu {
 		const make = {
 			ground: pipe(GROUND, [frameLayout, picLayout], [
 				{ arrayStride: GROUND_STRIDE, attributes: [vec3(0), { shaderLocation: 1, offset: 12, format: "unorm16x2" }, { shaderLocation: 3, offset: 16, format: "float32" }] },
-				{ arrayStride: 32, stepMode: "instance", attributes: [vec3(2)] }], true),
+				{ arrayStride: 32, stepMode: "instance", attributes: [vec4(2)] }], true),
 			building: pipe(BUILDING, [frameLayout], [
 				{ arrayStride: BUILDING_STRIDE, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }, { shaderLocation: 3, offset: 16, format: "float32" }] },
 				{ arrayStride: 32, stepMode: "instance", attributes: [vec3(1), vec4(2, 16)] }], true),
 			road: pipe(ROAD, [frameLayout, kindLayout], [
 				{ arrayStride: LINE_STRIDE, stepMode: "instance", attributes: [vec3(0), vec3(1, 12), vec4(2, 24)] },
-				{ arrayStride: 0, stepMode: "instance", attributes: [vec3(3), vec3(4, 16)] }], false, true),   // 歩幅 0＝1 枚のタイルの線分は、どれも同じ差を読む
+				{ arrayStride: 0, stepMode: "instance", attributes: [vec4(3), vec3(4, 16)] }], false, true),   // 歩幅 0＝1 枚のタイルの線分は、どれも同じ差を読む
 			prop: pipe(PROP, [frameLayout], [
 				{ arrayStride: 24, attributes: [vec3(0), vec3(1, 12)] },
 				{ arrayStride: 0, stepMode: "instance", attributes: [vec3(5), vec4(6, 16)] },
@@ -87,10 +86,10 @@ export class Gpu {
 				{ arrayStride: 0, stepMode: "instance", attributes: [vec3(2), vec4(3, 16)] }], false, true),
 			sky: pipe(SKY, [frameLayout], [], false),
 		};
-		const mipPipe = device.createRenderPipelineAsync({ layout: "auto", vertex: { module: mip }, fragment: { module: mip, targets: [{ format: "rgba8unorm" }] } });
+		const mipPipe = (format: GPUTextureFormat) => device.createRenderPipelineAsync({ layout: "auto", vertex: { module: mip }, fragment: { module: mip, targets: [{ format }] } });
 		// 最初の絵より前に、全部を並べて組む（描き始めてから組むと、その場で止まる）
 		const set = async (n: Samples): Promise<Pipes> => { const [ground, road, building, prop, wire, sky] = await Promise.all([make.ground(n), make.road(n), make.building(n), make.prop(n), make.wire(n), make.sky(n)]); return { ground, road, building, prop, wire, sky }; };
-		this.ready = Promise.all([set(1), set(4), mipPipe]).then(([one, four, m]) => { this.pipes = { 1: one, 4: four }; this.mip = m; });
+		this.ready = Promise.all([set(1), set(4), mipPipe("rgba8unorm"), mipPipe("rg16float")]).then(([one, four, rgba8unorm, rg16float]) => { this.pipes = { 1: one, 4: four }; this.mips = { rgba8unorm, rg16float }; });
 		this.frame = device.createBuffer({ size: 192, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 		this.frameGroup = device.createBindGroup({ layout: frameLayout, entries: [{ binding: 0, resource: { buffer: this.frame } }] });
 		const kinds = new Uint32Array(ROADS.length * 2 * 64); ROADS.forEach((_, i) => { kinds[i * 128] = kinds[i * 128 + 64] = i; kinds[i * 128 + 64 + 1] = 1; });
@@ -107,21 +106,29 @@ export class Gpu {
 		b.unmap(); return b;
 	}
 
-	addGround(center: V3, g: Ground): GroundMesh {
-		const { device } = this, vertices = this.buffer(g.vertices, GPUBufferUsage.VERTEX);
-		const tex = device.createTexture({ size: [TEX, TEX], format: "rgba8unorm", mipLevelCount: MIPS, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
-		device.queue.copyExternalImageToTexture({ source: g.picture }, { texture: tex }, [TEX, TEX]); g.picture.close();
-		const enc = device.createCommandEncoder(), layout = this.mip.getBindGroupLayout(0);
-		for (let i = 1; i < MIPS; i++) {
+	private texture(format: "rgba8unorm" | "rg16float", size: number): GPUTexture {
+		return this.device.createTexture({ size: [size, size], format, mipLevelCount: Math.floor(Math.log2(size)) + 1, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+	}
+	/** 縮めた写しを下の段へ順に作る */
+	private shrink(enc: GPUCommandEncoder, tex: GPUTexture): void {
+		const pipe = this.mips[tex.format as keyof typeof this.mips], layout = pipe.getBindGroupLayout(0);
+		for (let i = 1; i < tex.mipLevelCount; i++) {
 			const p = enc.beginRenderPass({ colorAttachments: [{ view: tex.createView({ baseMipLevel: i, mipLevelCount: 1 }), loadOp: "clear", storeOp: "store" }] });
-			p.setPipeline(this.mip);
-			p.setBindGroup(0, device.createBindGroup({ layout, entries: [{ binding: 0, resource: tex.createView({ baseMipLevel: i - 1, mipLevelCount: 1 }) }, { binding: 1, resource: this.linear }] }));
+			p.setPipeline(pipe);
+			p.setBindGroup(0, this.device.createBindGroup({ layout, entries: [{ binding: 0, resource: tex.createView({ baseMipLevel: i - 1, mipLevelCount: 1 }) }, { binding: 1, resource: this.linear }] }));
 			p.draw(3); p.end();
 		}
-		device.queue.submit([enc.finish()]);
+	}
+	addGround(center: V3, g: Ground): GroundMesh {
+		const { device } = this, vertices = this.buffer(g.vertices, GPUBufferUsage.VERTEX);
+		const enc = device.createCommandEncoder();
+		const tex = this.texture("rgba8unorm", TEX), slope = this.texture("rg16float", g.slope.size);
+		device.queue.copyExternalImageToTexture({ source: g.picture }, { texture: tex }, [TEX, TEX]); g.picture.close();
+		device.queue.writeTexture({ texture: slope }, g.slope.data as BufferSource, { bytesPerRow: g.slope.size * 4 }, [g.slope.size, g.slope.size]);
+		this.shrink(enc, tex); this.shrink(enc, slope); device.queue.submit([enc.finish()]);
 		const lines = g.lines && { buffer: this.buffer(g.lines.segments, GPUBufferUsage.VERTEX), ranges: g.lines.ranges };
-		const group = device.createBindGroup({ layout: this.picLayout, entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: this.smooth }] });
-		return { center, vertices, group, lines, bytes: vertices.size + (lines?.buffer.size ?? 0) + TEX * TEX * 4 * 4 / 3, destroy() { vertices.destroy(); lines?.buffer.destroy(); tex.destroy(); } };
+		const group = device.createBindGroup({ layout: this.picLayout, entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: this.smooth }, { binding: 2, resource: slope.createView() }] });
+		return { center, vertices, group, lines, bytes: vertices.size + (lines?.buffer.size ?? 0) + (TEX * TEX + g.slope.size ** 2) * 4 * 4 / 3, destroy() { vertices.destroy(); lines?.buffer.destroy(); tex.destroy(); slope.destroy(); } };
 	}
 	addBuildings(center: V3, b: Buildings): BuildingMesh {
 		const vertices = this.buffer(b.vertices, GPUBufferUsage.VERTEX), indices = this.buffer(b.indices, GPUBufferUsage.INDEX);
@@ -152,8 +159,9 @@ export class Gpu {
 			this.targets = { w, h, n, color: n > 1 ? t(this.format) : null, depth: t("depth32float") };
 		}
 		this.writeFrame(eye, s);
-		const all = [...s.ground, ...s.buildings, ...s.props], off = new Float32Array(all.length * 8);
-		all.forEach((d, i) => { off.set(sub(d.center, eye.pos), i * 8); off.set(unit(d.center), i * 8 + 4); off[i * 8 + 7] = "born" in d ? smoothstep(0, GROW_MS, s.now - (d as Standing).born) : 1; });
+		const ground = s.ground.map(g => g.mesh), all = [...ground, ...s.buildings, ...s.props], off = new Float32Array(all.length * 8);
+		all.forEach((d, i) => { off.set(sub(d.center, eye.pos), i * 8); off[i * 8 + 3] = 1; off.set(unit(d.center), i * 8 + 4); off[i * 8 + 7] = "born" in d ? smoothstep(0, GROW_MS, s.now - (d as Standing).born) : 1; });
+		s.ground.forEach((g, i) => { if (g.order !== undefined) off[i * 8 + 3] = 4 ** (g.order - 19); });   // 細かい段ほど手前。同じ段の中の前後は変わらない
 		if (this.offsets.size < off.byteLength) { this.offsets.destroy(); this.offsets = device.createBuffer({ size: off.byteLength * 2, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); }
 		device.queue.writeBuffer(this.offsets, 0, off);
 		const { color } = this.targets, pipes = this.pipes[n], view = out.createView();
@@ -163,18 +171,18 @@ export class Gpu {
 		});
 		p.setBindGroup(0, this.frameGroup); p.setVertexBuffer(1, this.offsets);
 		p.setPipeline(pipes.building);
-		s.buildings.forEach((b, i) => { p.setVertexBuffer(0, b.vertices); p.setIndexBuffer(b.indices, "uint32"); p.drawIndexed(b.count, 1, 0, 0, s.ground.length + i); });
+		s.buildings.forEach((b, i) => { p.setVertexBuffer(0, b.vertices); p.setIndexBuffer(b.indices, "uint32"); p.drawIndexed(b.count, 1, 0, 0, ground.length + i); });
 		p.setPipeline(pipes.prop);
-		const props = s.ground.length + s.buildings.length;
+		const props = ground.length + s.buildings.length;
 		for (let m = 0; m < MODELS; m++) s.props.forEach((d, i) => { const [first, count] = d.ranges[m], [v, n] = this.modelRanges[m]; if (!count) return; p.setVertexBuffer(0, this.model); p.setVertexBuffer(1, this.offsets, (props + i) * 32, 32); p.setVertexBuffer(2, d.items); p.draw(n, count, v, first); });
 		p.setPipeline(pipes.ground); p.setVertexBuffer(1, this.offsets); p.setIndexBuffer(this.grid, "uint16");
-		s.ground.forEach((g, i) => { p.setBindGroup(1, g.group); p.setVertexBuffer(0, g.vertices); p.drawIndexed(this.gridCount, 1, 0, 0, i); });
+		ground.forEach((g, i) => { p.setBindGroup(1, g.group); p.setVertexBuffer(0, g.vertices); p.drawIndexed(this.gridCount, 1, 0, 0, i); });
 		// 道：縁を全部敷いてから、種類の低い順に中を塗る（タイルを跨いでも重なりの順が同じ）
 		p.setPipeline(pipes.road);
 		for (const edge of [1, 0]) ROADS.forEach((road, k) => {
 			if (edge && !road.casing) return;
 			p.setBindGroup(1, this.kinds, [(k * 2 + edge) * 256]);
-			s.ground.forEach((g, i) => { const [first, count] = g.lines?.ranges[k] ?? [0, 0]; if (!count) return; p.setVertexBuffer(0, g.lines!.buffer); p.setVertexBuffer(1, this.offsets, i * 32, 32); p.draw(4, count, 0, first); });
+			ground.forEach((g, i) => { const [first, count] = g.lines?.ranges[k] ?? [0, 0]; if (!count) return; p.setVertexBuffer(0, g.lines!.buffer); p.setVertexBuffer(1, this.offsets, i * 32, 32); p.draw(4, count, 0, first); });
 		});
 		p.setPipeline(pipes.sky); p.draw(3);
 		// 電線は空の後（透ける線が空の上にも乗る）
