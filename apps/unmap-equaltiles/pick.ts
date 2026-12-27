@@ -1,7 +1,7 @@
 // 画面から地名や建物を選ぶ（2026-12-08・Kenji「画面から地名や建物を選ぶ時」）。
 // 押した所の地物は globe の map.queryRenderedFeatures が EqualTiles のタイルを取り直して当てる（core healpix-query.ts＝面が違っても隣のタイルを拾う・距離は楕円体の上の m）。
 // ここは層を選び（文字の層＝地名・駅・道の名前と、建物）、一番上の 1 つを小さな札に出すだけ。何も無い所を押すと閉じる。DOM だけ（地図の型には触れない）
-import { t } from "@ortho-earth/globe/i18n.js";   // 決まった言葉だけ 26 言語（頁の辞書 i18n/pages/unmap-equaltiles.json）。建物の名前は訳さない
+import { t, getLang } from "@ortho-earth/globe/i18n.js";   // 決まった言葉だけ 26 言語（頁の辞書 i18n/pages/unmap-equaltiles.json）。建物の名前は訳さない
 import type { NameLang } from "./style.ts";
 
 interface Feat { properties?: Record<string, unknown> | null; layer?: { id?: string; type?: string; "source-layer"?: string } | null }
@@ -25,7 +25,7 @@ export function shortSource(source: unknown, table: SourceTable): string {
 	if (typeof source !== "string" || !source) return "";
 	const by = new Map<string, string[]>();
 	for (const k of source.split("+")) { const s = Object.hasOwn(table, k) ? table[k] : null, lic = s?.license ?? "", n = shortName(k) ?? s?.name ?? k; (by.get(lic) ?? by.set(lic, []).get(lic)!).push(n); }
-	return [...by].map(([lic, ns]) => ns.join(" · ") + (lic ? ` (${lic})` : "")).join(" · ");
+	return [...by].map(([lic, ns]) => ns.join(" · ") + (!lic ? "" : /^(ja|zh)/.test(getLang()) ? `（${lic}）` : ` (${lic})`)).join(" · ");
 }
 
 /** 札に出す中身（名前・種類・高さ・建物の出どころ）。出す物が無ければ null。short＝出どころの短い 1 行・src＝正式な文 */
