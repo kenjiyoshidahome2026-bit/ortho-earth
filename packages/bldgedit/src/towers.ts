@@ -45,10 +45,10 @@ export function readSpans(features: readonly MltFeature[], extent: number, frame
 	}
 	return out;
 }
-/** 電線の下に並ぶ、電線を読み違えた針葉樹（高さ 25 m 以上・電線から 6 m 以内）。戻り＝木の番号 → 電線までの m */
-export function treesAtWires(trees: readonly TileTree[], spans: readonly Span[], within = 6, tall = 25): Map<string, number> {
+/** 電線の下に並ぶ、電線を読み違えた木（高さ 25 m 以上・電線から 9 m 以内）。針葉樹より広葉樹の形の方が多い（2026-12-28 に 23 区で数えた：広葉樹 約 1,770 本・周りと同じ密度なら 45 本ほど）＝種類は問わない。戻り＝木の番号 → 電線までの m */
+export function treesAtWires(trees: readonly TileTree[], spans: readonly Span[], within = 9, tall = 25): Map<string, number> {
 	const out = new Map<string, number>(); for (const t of trees) {
-		if (t.kind !== 0 || t.h < tall) continue; let d = Infinity;
+		if (t.h < tall) continue; let d = Infinity;
 		for (const { a, b } of spans) { const x = b[0] - a[0], y = b[1] - a[1], k = Math.min(1, Math.max(0, ((t.e - a[0]) * x + (t.n - a[1]) * y) / (x * x + y * y || 1))); d = Math.min(d, Math.hypot(t.e - a[0] - k * x, t.n - a[1] - k * y)); }
 		if (d <= within) out.set(t.id, d);
 	}
