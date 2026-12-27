@@ -13,7 +13,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 const { decodeMLT } = await import("./setup.mjs"), { openDir, openStore } = await import("./store.mjs"), { sha256, run } = await import("./publish.mjs"), { lidarLod2 } = await import("./lidar.mjs");
-const { cellBounds, cellsIn, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, settle } = await import("../src/index.ts");
+const { cellBounds, areaCells, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, settle } = await import("../src/index.ts");
 
 const CROP = path.join(path.dirname(fileURLToPath(import.meta.url)), "../pointcloud/crop.py");
 export const ORDER = 12, LIVE = "https://r2.equaltiles.org/GIS/hpx/jtrial/world/", DEM = "https://r2.equaltiles.org/GIS/hpx/jtrial-parts/dem/";
@@ -60,7 +60,7 @@ export async function runCell({ cell, npix, work, source, license, python, jobs,
 
 async function main() {
 	const cmd = process.argv[2], opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
-	const area = JSON.parse(fs.readFileSync(opt("area", path.join(path.dirname(fileURLToPath(import.meta.url)), "../areas/yamanote.json")), "utf8")), cells = cellsIn(area.ring, ORDER, area.from);
+	const area = JSON.parse(fs.readFileSync(opt("area", path.join(path.dirname(fileURLToPath(import.meta.url)), "../areas/yamanote.json")), "utf8")), cells = areaCells(area, ORDER);
 	if (cmd === "list") { console.log(`${area.name}：${cells.length} 升（${area.fromName}に近い順）`); cells.forEach((c, i) => console.log(`${i + 1}\t${c.npix}\t${c.lon.toFixed(4)},${c.lat.toFixed(4)}\t${(c.distance / 1000).toFixed(2)} km`)); return; }
 	if (!["survey", "run", "prune"].includes(cmd)) throw new Error("list・survey・run・prune のどれかを付けてください");
 	const work = opt("work"); if (!work) throw new Error("--work= が要ります"); const W = path.resolve(work); if (cmd === "prune") {
@@ -68,7 +68,7 @@ async function main() {
 		const r = JSON.parse((await run(opt("python", "python3"), [CROP, "--prune", req])).trim().split("\n").at(-1)); console.log(`${process.argv.includes("--yes") ? "消した" : "消せる"}点群 ${r.deleted.length} 図郭・${(r.bytes / 1e9).toFixed(1)} GB／残す ${r.kept} 図郭（済んでいない升 ${left.length}）`); return;
 	}
 	const store = openStore({ read: openDir(opt("read", LIVE)) }); await store.refresh();
-	const clip = opt("clip") === "1" ? area.ring : undefined;   // 範囲に掛かる升は丸ごと組む（2026-12-27 Kenji「升単位にやった方が効率いい」）
+	const clip = opt("clip") === "1" ? area.ring : undefined; if (opt("clip") === "1" && !clip) throw new Error("--clip は輪が 1 つの範囲だけ");   // 範囲に掛かる升は丸ごと組む（2026-12-27 Kenji「升単位にやった方が効率いい」）
 	if (cmd === "survey") {
 		const rows = []; for (const [i, c] of cells.entries()) { const x = await readCell(store, c.npix, clip); rows.push({ ...c, from: x?.from ?? null, counts: x?.counts ?? {}, targets: x?.targets ?? {} }); console.log(`${i + 1}/${cells.length}\t${c.npix}\t${JSON.stringify(rows.at(-1).counts)}\t${JSON.stringify(rows.at(-1).targets)}`); }
 		save(path.join(W, "survey.json"), { area: area.name, made: new Date().toISOString(), cells: rows }); return;

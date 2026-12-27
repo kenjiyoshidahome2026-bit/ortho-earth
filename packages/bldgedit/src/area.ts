@@ -63,3 +63,10 @@ export function cellBounds(order: number, npix: number): [number, number, number
 	const f = tileFrame(order, npix), c = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => f.toLonLat(...f.toLocal(x, y)));
 	return [Math.min(...c.map(p => p[0])), Math.min(...c.map(p => p[1])), Math.max(...c.map(p => p[0])), Math.max(...c.map(p => p[1]))];
 }
+
+/** 範囲の定義（areas/*.json）。rings＝離れた輪がいくつもある範囲（島や飛び地）。from＝近い順に並べる起点 */
+export interface Area { name: string; from: LonLat; fromName?: string; ring?: LonLat[]; rings?: LonLat[][] }
+export function areaCells(a: Area, order: number): AreaCell[] {
+	const by = new Map<number, AreaCell>(); for (const r of a.rings ?? (a.ring ? [a.ring] : [])) for (const c of cellsIn(r, order, a.from)) by.set(c.npix, c);
+	return [...by.values()].sort((x, y) => x.distance - y.distance || x.npix - y.npix);
+}

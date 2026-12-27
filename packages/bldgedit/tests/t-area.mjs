@@ -2,10 +2,11 @@
 process.env.HPX_AUTHALIC = "1";
 import assert from "node:assert/strict";
 import fs from "node:fs"; import os from "node:os"; import path from "node:path";
-const { cellsIn, pickBuildings, blocksOf, judge, tileAt, tileFrame, buildBox, buildRoof, classifyMesh, settle } = await import("../src/index.ts"), { runCell } = await import("../node/area.mjs");
+const { areaCells, cellsIn, pickBuildings, blocksOf, judge, tileAt, tileFrame, buildBox, buildRoof, classifyMesh, settle } = await import("../src/index.ts"), { runCell } = await import("../node/area.mjs");
 const O = 12, area = JSON.parse(fs.readFileSync(new URL("../areas/yamanote.json", import.meta.url))), cells = cellsIn(area.ring, O, area.from);
 assert.ok(cells.length > 25 && cells.length < 60, `${cells.length} 升`); assert.ok(cells.every((c, i) => !i || c.distance >= cells[i - 1].distance)); for (const p of [...area.ring, area.from]) assert.ok(cells.some(c => c.npix === tileAt(O, ...p)));
 
+assert.deepEqual(areaCells(area, O), cells); { const far = [[139.6, 35.6], [139.61, 35.6], [139.61, 35.61]], u = areaCells({ ...area, rings: [far, area.ring, area.ring] }, O); assert.equal(new Set(u.map(c => c.npix)).size, u.length); assert.ok(u.length > cells.length && u.every((c, i) => !i || c.distance >= u[i - 1].distance)); }
 const N = tileAt(O, ...area.from), frame = tileFrame(O, N), sq = (x, y, s) => [[[[x, y], [x + s, y], [x + s, y + s], [x, y + s]]]];
 const b = (i, mesh, lod, props = {}) => ({ id: `${lod === 0 ? "buildings" : "buildings3d"}|${i}`, layer: "", index: i, props, mesh, info: { ...classifyMesh(mesh), ...(lod === 0 ? { lod: 0 } : {}) } });
 const gable = (x, y, s, eave = 6) => buildRoof(sq(x, y, s), { kind: "gable", eave, rise: 3 }, 0);
