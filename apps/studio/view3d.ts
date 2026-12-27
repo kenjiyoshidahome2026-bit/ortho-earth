@@ -10,9 +10,9 @@ import { MapSheet } from "./around.ts";
 import type { EditMesh, GroundAt, GlbRef, Lod, Neighbour, TileFrame, TileModel } from "@ortho-earth/bldgedit";
 
 export type Tool = "select" | "face" | "vertex" | "move" | "draw" | "tree";
-/** 色分けの区分：LoD0〜3 と、PART＝建物に載る部品（屋上の機械室など） */
-export const PART = 4, /** 建物以外の立体（橋など） */ STRUCT = 5; export type Kind = Lod | typeof PART | typeof STRUCT;
-export const KINDS = [0, 1, 2, 3, PART, STRUCT] as const, KIND_COLOR = ["#8b98ab", "#e8893b", "#dbe4e6", "#8d7fd1", "#b7a99a", "#6fa8c4"] as const;
+/** 色分けの区分：LoD0〜3 と、STRUCT＝建物以外の立体（橋など） */
+export const STRUCT = 4; export type Kind = Lod | typeof STRUCT;
+export const KINDS = [0, 1, 2, 3, STRUCT] as const, KIND_COLOR = ["#8b98ab", "#e8893b", "#dbe4e6", "#8d7fd1", "#6fa8c4"] as const;
 const SELECT = 0x2f6fed, EDIT = "#5fbf8f", GHOST = "#ff5a4d";
 export const TREE_COLOR = ["#47764f", "#7ba35b"] as const;
 /** 描く木。mesh＝treeMesh */
@@ -45,7 +45,7 @@ export class View3D {
 	readonly el: HTMLElement; tool: Tool = "select";
 	private on: ViewEvents; private gl: THREE.WebGPURenderer; private scene = new THREE.Scene(); /** 3D の時に見せる物の全部 */ private world = new THREE.Group(); private sheet = new MapSheet(); private mode: "3d" | "osm" = "3d"; private kept: { at: THREE.Vector3; to: THREE.Vector3 } | null = null; private bounds: Box = [0, 0, 0, 0]; private over: number | null = null; private cam = new THREE.PerspectiveCamera(45, 1, 1, 40000); private ctl: OrbitControls; private ray = new THREE.Raycaster();
 	private z0 = 0; private batches: Batch[] = []; private solo = new Map<string, THREE.Mesh>(); private shown = new Map<string, Shown>(); private hidden = new Set<Kind>(); private ground: THREE.Mesh | null = null; private border: THREE.Line | null = null;
-	private selected: string[] = []; private marks = new THREE.Group(); private cloud: THREE.Sprite | null = null; private ghost: THREE.Mesh | null = null; private trees: { mesh: THREE.Mesh; list: ShownTree[]; start: Uint32Array }[] = []; private treesOn = true; private treeSel = new Set<string>(); private treeDrag: { at: THREE.Vector3; last: [number, number] | null } | null = null; private rowMark: THREE.Sprite | null = null; private sketch: THREE.Vector3[] = []; private sketchLine = new THREE.Group();
+	private selected: string[] = []; private also: string[] = []; private marks = new THREE.Group(); private cloud: THREE.Sprite | null = null; private ghost: THREE.Mesh | null = null; private trees: { mesh: THREE.Mesh; list: ShownTree[]; start: Uint32Array }[] = []; private treesOn = true; private treeSel = new Set<string>(); private treeDrag: { at: THREE.Vector3; last: [number, number] | null } | null = null; private rowMark: THREE.Sprite | null = null; private sketch: THREE.Vector3[] = []; private sketchLine = new THREE.Group();
 	/** GLB を読む口（main.ts が渡す）・読んだ物は中身の名前で使い回す */
 	loadGlb: ((sha: string) => Promise<Uint8Array<ArrayBuffer>>) | null = null; private models = new Map<string, { sha: string; at: THREE.Group }>(); private scenes = new Map<string, Promise<THREE.Object3D>>(); private env: THREE.Texture;
 	private drag: { id: string; from: EditMesh; tri: number; vert: number; at: THREE.Vector3; last: EditMesh | null; note: string; shift: [number, number] } | null = null; private down: [number, number] | null = null; private queued = false; private groundAt: (e: number, n: number) => number = () => 0;
@@ -73,7 +73,7 @@ export class View3D {
 
 	/** タイルを丸ごと入れ替える */
 	setTile(model: TileModel, list: Shown[]): void {
-		for (const b of this.batches) this.free(b.mesh); for (const m of this.solo.values()) this.free(m); for (const m of this.models.values()) m.at.removeFromParent(); this.models.clear(); this.batches = []; this.solo.clear(); this.shown.clear(); this.selected = []; this.setCloud(null); this.setGhost(null); this.treeSel.clear(); this.setTrees([]); this.setRowStart(null); this.cancelSketch(); this.clearMarks();
+		for (const b of this.batches) this.free(b.mesh); for (const m of this.solo.values()) this.free(m); for (const m of this.models.values()) m.at.removeFromParent(); this.models.clear(); this.batches = []; this.solo.clear(); this.shown.clear(); this.selected = []; this.also = []; this.setCloud(null); this.setGhost(null); this.treeSel.clear(); this.setTrees([]); this.setRowStart(null); this.cancelSketch(); this.clearMarks();
 		const gs = model.buildings.map(b => b.mesh.ground).sort((a, b) => a - b); this.z0 = gs.length ? gs[Math.floor(gs.length * 0.02)] : 0;
 		for (const kind of KINDS) {
 			const part = list.filter(s => !s.edited && !s.glb && s.kind === kind); if (!part.length) continue;
@@ -106,16 +106,17 @@ export class View3D {
 		this.models.get(s.id)?.at.removeFromParent(); const at = new THREE.Group(), inner = new THREE.Group(); inner.matrixAutoUpdate = false; inner.matrix.fromArray(refMatrix(r)); inner.add(o.clone()); at.rotation.x = Math.PI / 2; at.position.z = s.mesh.ground - this.z0; at.add(inner); at.visible = solo.visible;
 		(solo.material as THREE.Material).visible = false; this.world.add(at); this.models.set(s.id, { sha: r.sha, at }); this.draw();
 	}
-	/** 1 棟だけ差し替える。null＝消す */
-	update(id: string, s: Shown | null): void {
+	/** 1 棟だけ差し替える。null＝消す。quiet＝選択の印は後でまとめて描く */
+	update(id: string, s: Shown | null, quiet = false): void {
 		for (const b of this.batches) { const i = b.slot.get(id); if (i === undefined) continue; const a = b.mesh.geometry.getAttribute("position") as THREE.BufferAttribute, f = 3 * b.start[i], t = 3 * b.start[i + 1], arr = a.array as Float32Array; if (s && !s.edited) arr.set(b.base.subarray(f, t), f); else arr.fill(0, f, t); a.addUpdateRange(f, t - f); a.needsUpdate = true; }
 		const old = this.solo.get(id); if (old) { this.free(old); this.solo.delete(id); } const mo = this.models.get(id); if (mo) { mo.at.removeFromParent(); this.models.delete(id); }
 		if (s) { this.shown.set(id, s); if (s.edited || s.glb) this.put(s); } else this.shown.delete(id);
-		if (this.selected.includes(id)) this.mark(); this.draw();
+		if (!quiet && (this.selected.includes(id) || this.also.includes(id))) this.mark(); this.draw();
 	}
 	setHidden(h: Set<Kind>): void { this.hidden = new Set(h); for (const b of this.batches) b.mesh.visible = !h.has(b.mesh.userData.kind); for (const [id, m] of this.solo) { m.visible = !h.has(m.userData.kind); const o = this.models.get(id); if (o) o.at.visible = m.visible; } this.draw(); }
 	setTool(t: Tool): void { if (this.tool === "draw" && t !== "draw") this.cancelSketch(); this.tool = t; this.gl.domElement.style.cursor = t === "draw" ? "crosshair" : ""; this.mark(); this.draw(); }
-	select(ids: string[]): void { this.selected = ids; this.mark(); this.draw(); }
+	/** also＝一緒に印を付ける物（屋上の立体） */
+	select(ids: string[], also: string[] = []): void { this.selected = ids; this.also = also; this.mark(); this.draw(); }
 
 	/** 標高の束から引いた地面に替える（at＝海抜 m） */
 	setGround(model: TileModel, at: GroundAt): void { const rough = this.groundAt; this.groundAt = (e, n) => { const z = at(e, n); return Number.isFinite(z) ? z - this.z0 : rough(e, n); }; this.buildGround(model, 128); this.draw(); }
@@ -167,7 +168,7 @@ export class View3D {
 		const s = this.shown.get(id); if (!s) return; const b = new THREE.Box3(); for (let i = 0; i < s.mesh.p.length; i += 3) b.expandByPoint(new THREE.Vector3(s.mesh.p[i], s.mesh.p[i + 1], s.mesh.p[i + 2] + s.mesh.ground - this.z0));
 		const c = b.getCenter(new THREE.Vector3()), r = Math.max(14, b.getSize(new THREE.Vector3()).length()), d0 = this.cam.position.clone().sub(this.ctl.target).setZ(0).normalize(), top = c.clone().setZ(b.max.z), at = new THREE.Vector3();
 		// 前の建物の陰に入らない角度を、低い方から探す
-		for (const up of [0.6, 1, 1.8, 4]) { at.copy(c).addScaledVector(d0.clone().setZ(up).normalize(), r * 1.9); if ([top, c].every(q => { const v = q.clone().sub(at); this.ray.set(at, v.clone().normalize()); this.ray.far = v.length() - 0.5; const hit = this.hitBuilding(); return !hit || hit.id === id; })) break; }
+		for (const up of [0.6, 1, 1.8, 4]) { at.copy(c).addScaledVector(d0.clone().setZ(up).normalize(), r * 1.9); if ([top, c].every(q => { const v = q.clone().sub(at); this.ray.set(at, v.clone().normalize()); this.ray.far = v.length() - 0.5; const hit = this.hitBuilding(); return !hit || hit.id === id || this.also.includes(hit.id); })) break; }
 		this.ray.far = Infinity; this.ctl.target.copy(c); this.cam.position.copy(at); this.ctl.update(); this.draw();
 	}
 	/** 見ている中心（東・北 m と、地面の海抜） */
@@ -214,7 +215,7 @@ export class View3D {
 	private clearMarks(): void { for (const o of [...this.marks.children]) this.free(o as THREE.Line); }
 	private mark(): void {
 		this.clearMarks(); const one = this.selected.length === 1 ? this.shown.get(this.selected[0]) : null;
-		for (const id of this.selected.slice(0, 400)) {
+		for (const id of [...this.selected, ...this.also].slice(0, 400)) {
 			const s = this.shown.get(id); if (!s) continue; const pos = new Float32Array(s.mesh.t.length * 3); this.fill(pos, 0, s.mesh); const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
 			const l = new THREE.LineSegments(new THREE.EdgesGeometry(g, 12), new THREE.LineBasicMaterial({ color: 0x8fb6ff, depthTest: this.selected.length > 1 })); l.renderOrder = 2; g.dispose(); this.marks.add(l);
 		}
@@ -258,7 +259,7 @@ export class View3D {
 		else { const p = this.onPlane(d.at.z); if (!p || p.distanceTo(d.at) > 500) return; const x = snap(p.x - d.at.x), y = snap(p.y - d.at.y); d.last = this.tool === "vertex" ? moveVertex(d.from, d.vert, x, y, 0) : placeMesh(d.from, x, y); if (this.tool === "move") d.shift = [x, y]; d.note = `東へ ${x.toFixed(2)} m・北へ ${y.toFixed(2)} m`; }
 		this.on.edit(d.id, d.last, false, d.note, d.shift);
 	}
-	private endDrag(ok: boolean): void { const t = this.treeDrag; if (t) { this.treeDrag = null; this.ctl.enabled = true; if (t.last) this.on.moveTrees(...(ok ? t.last : [0, 0] as [number, number]), true); return; } const d = this.drag; this.drag = null; this.ctl.enabled = true; if (!d) return; if (d.last) this.on.edit(d.id, ok ? d.last : d.from, true, d.note, d.shift); else this.mark(); this.draw(); }
+	private endDrag(ok: boolean): void { const t = this.treeDrag; if (t) { this.treeDrag = null; this.ctl.enabled = true; if (t.last) this.on.moveTrees(...(ok ? t.last : [0, 0] as [number, number]), true); return; } const d = this.drag; this.drag = null; this.ctl.enabled = true; if (!d) return; if (d.last) this.on.edit(d.id, ok ? d.last : d.from, true, d.note, ok ? d.shift : [0, 0]); else this.mark(); this.draw(); }
 	private pointerUp(e: PointerEvent): void {
 		const moved = !this.down || Math.hypot(e.clientX - this.down[0], e.clientY - this.down[1]) > 4; this.down = null;
 		if (this.treeDrag) { const drew = !!this.treeDrag.last; this.endDrag(true); if (drew) return; }
@@ -282,4 +283,4 @@ export class View3D {
 	undoSketch(): boolean { if (!this.sketch.length) return false; this.sketch.pop(); this.drawSketch(); return true; }
 	cancelSketch(): void { this.sketch = []; this.drawSketch(); }
 }
-export const kindOf = (m: EditMesh): Kind => { const c = classifyMesh(m); return c.raised ? PART : c.lod; };
+export const kindOf = (m: EditMesh): Kind => classifyMesh(m).lod;

@@ -1,5 +1,5 @@
 // OrthoEarth Studio：地図で升を選ぶ → 3D で見る → 点群か手で LoD2 にする → 保存先に戻す
-import { LICENSES, type LicenseId, alongLine, steppedBoxes, neighboursOf, windName, applyRef, boxOf, buildBox, buildRoof, centre, classifyMesh, editCount, editedTrees, emptyEdits, followOwner, isNewId, isTreeId, itemRef, joinMesh, lod3Owner, mergeParts, minRect, moveRef, nearGround, newId, newStructId, outlineOf, partsOn, placeAtAnchor, placeAtPoint, placeMesh, readGlb, sameShape, setHeight, settle, cloudShift, simplifyMesh, structLayer, tidyTree, tileGround, treeInCell, treeMesh, treeSize, weldMesh, wrapGlb, writeGlb, zRange, DEFAULT_HEIGHT } from "@ortho-earth/bldgedit";
+import { LICENSES, type LicenseId, alongLine, planStrays, neighboursOf, windName, applyRef, boxOf, buildBox, buildRoof, centre, classifyMesh, editCount, editedTrees, emptyEdits, followOwner, isNewId, isTreeId, itemRef, joinMesh, lod3Owner, mergeParts, minRect, moveRef, nearGround, newId, newStructId, outlineOf, partsOn, placeAtAnchor, placeAtPoint, placeMesh, readGlb, sameShape, setHeight, settle, cloudShift, simplifyMesh, structLayer, tidyTree, tileGround, treeInCell, treeMesh, treeSize, weldMesh, wrapGlb, writeGlb, zRange, DEFAULT_HEIGHT } from "@ortho-earth/bldgedit";
 import type { EditEntry, EditMesh, GlbAnchor, GlbRead, GlbRef, GroundAt, Neighbour, RoofKind, RoofSpec, TileBuilding, TileFrame, TileTree, Tree } from "@ortho-earth/bldgedit";
 import * as api from "./api.ts";
 import { Arrows } from "./around.ts";
@@ -8,7 +8,7 @@ import { createTileMap, cellName, DEM_URL, MAP_TILES } from "./map.ts";
 import { drawCellMap } from "@ortho-earth/hpxmap/cellmap";
 import type { CellMap } from "@ortho-earth/hpxmap/cellmap";
 import type { TileMap } from "./map.ts";
-import { View3D, TREE_COLOR, KINDS, KIND_COLOR, PART, STRUCT, kindOf } from "./view3d.ts";
+import { View3D, TREE_COLOR, KINDS, KIND_COLOR, STRUCT, kindOf } from "./view3d.ts";
 import type { Kind, Shown, Tool } from "./view3d.ts";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -18,7 +18,7 @@ function h(tag: string, attrs: Attrs = {}, ...kids: (Node | string | null)[]): H
 	const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (v === undefined || v === false) continue; if (typeof v === "function") e.addEventListener(k, v); else if (k === "value") (e as HTMLInputElement).value = String(v); else e.setAttribute(k, v === true ? "" : String(v)); }
 	e.append(...kids.filter((x): x is Node | string => x !== null)); return e;
 }
-const KIND_NAME = ["LoD0　足形だけ（OSM など）", "LoD1　箱の立体", "LoD2　屋根のある立体", "LoD3　窓や庇まである立体", "建物に載る部品（屋上など）", "橋"], ROOFS: [RoofKind, string][] = [["flat", "平ら"], ["gable", "切妻"], ["hip", "寄棟"], ["shed", "片流れ"], ["pyramid", "方形"]];
+const KIND_NAME = ["LoD0　足形だけ（OSM など）", "LoD1　箱の立体", "LoD2　屋根のある立体", "LoD3　窓や庇まである立体", "橋"], ROOFS: [RoofKind, string][] = [["flat", "平ら"], ["gable", "切妻"], ["hip", "寄棟"], ["shed", "片流れ"], ["pyramid", "方形"]];
 const LAYER_NAME: Record<string, string> = { bridges3d: "橋", };
 const HINT: Record<Tool, string> = { select: "建物、橋、木をクリックして選びます。Shift で続けて選べます。", face: "選んだ建物の屋根の面を、上下にドラッグします。", vertex: "白い点をドラッグすると横へ、Shift を押しながらだと上下へ動きます。", move: "選んだ建物をドラッグして横へ動かします。", draw: "地面か屋根の上をクリックして輪を描き、最初の点かダブルクリックで閉じます。", tree: "" };
 const TREE_HINT = { one: "地面をクリックすると木を植えます。木をクリックすると選び、選んだ木はドラッグで動かせます。", row: "並木の始まりと終わりを順にクリックします。続けてクリックすると、先へ延びます。Esc で終わります。" };
@@ -37,17 +37,31 @@ const entry = (id: string): EditEntry | undefined => open!.edits.items[id], now 
 const meshOf = (id: string): EditMesh | null => { const e = entry(id); return e ? e.mesh : base.get(id)?.mesh ?? null; };
 /** 点群から組んだ棟は、平らな屋根でも LoD2 とみなす（形だけでは箱と見分けられない） */
 const glbOf = (id: string): GlbRef | null => { const e = entry(id); return e ? e.glb ?? null : done3.get(id) ?? null; };
-/** ほかの形を載せない物（載る部品と橋） */
-const alone = (id: string): boolean => kindNow(id) >= PART;
-/** 屋上に立体が載る箱 → その部品。部品が 1 つでも残っていれば LoD2 と数える */
-let stepped = new Map<string, string[]>();
-const kindNow = (id: string): Kind => { const k = ownKind(id); return k === 1 && stepped.get(id)?.some(p => meshOf(p)) ? 2 : k; };
-const ownKind = (id: string): Kind => { if (structLayer(id)) return STRUCT; if (glbOf(id)) return 3; const e = entry(id), i = base.get(id)?.info; return e?.mesh ? e.lod ?? kindOf(e.mesh) : i!.raised && i!.lod ? PART : i!.lod; };
+// 屋上の立体（元データでは別の地物）は、下の建物の一部として扱う＝色・数・選択・動きを建物と分けない（2026-12-27 Kenji「建物に乗る部品という範疇がなくなることを望みます」）
+let ownerOf = new Map<string, string>(), partsOf = new Map<string, Set<string>>(), loose = 0 /* 下の建物がこの升に無い立体の数 */;
+function link(part: string, owner: string): void { ownerOf.set(part, owner); const l = partsOf.get(owner); if (l) l.add(part); else partsOf.set(owner, new Set([part])); }
+/** 下の建物（無い・消した時は null） */
+const bossOf = (id: string): string | null => { const o = ownerOf.get(id); return o && meshOf(o) ? o : null; };
+/** 載っている立体 */
+const riders = (id: string): { id: string; mesh: EditMesh }[] => [...(partsOf.get(id) ?? [])].map(p => ({ id: p, mesh: meshOf(p)! })).filter(x => x.mesh);
+const withRiders = (ids: string[]): string[] => [...new Set(ids.flatMap(id => [id, ...riders(id).map(r => r.id)]))];
+const floating = (id: string): boolean => { if (structLayer(id)) return false; const m = entry(id)?.mesh, i = m ? classifyMesh(m) : base.get(id)?.info; return !!i && i.raised && i.lod > 0; };
+/** 新しく足した立体が屋根の上にあれば、その建物の一部にする */
+function adopt(ids: string[]): void {
+	for (const id of ids) {
+		if (!isNewId(id) || structLayer(id)) continue; const was = ownerOf.get(id); if (was) { partsOf.get(was)?.delete(id); ownerOf.delete(id); } const m = meshOf(id); if (!m || !floating(id)) continue;
+		const lo = m.ground + zRange(m)[0]; let best: string | null = null, gap = 3; for (const o of allIds()) { const b = o === id || structLayer(o) || ownerOf.get(o) === id ? null : meshOf(o); if (!b) continue; const [z0, z1] = zRange(b), d = Math.abs(b.ground + z1 - lo); if (d < gap && b.ground + z0 < lo - 0.1 && partsOn(b, [{ mesh: m }]).length) { best = o; gap = d; } }
+		if (best) link(id, ownerOf.get(best) ?? best);
+	}
+}
+const kindNow = (id: string): Kind => { const o = bossOf(id); if (o) return kindNow(o); const k = ownKind(id); return k === 1 && riders(id).length ? 2 : k; };
+const ownKind = (id: string): Kind => { if (structLayer(id)) return STRUCT; if (glbOf(id)) return 3; const e = entry(id); return e?.mesh ? e.lod ?? kindOf(e.mesh) : base.get(id)!.info.lod; };
 const shownOf = (id: string): Shown | null => { const m = meshOf(id); return m ? { id, mesh: m, kind: kindNow(id), edited: !!entry(id), glb: glbOf(id) } : null; };
 const allIds = (): string[] => [...base.keys(), ...Object.keys(open!.edits.items).filter(isNewId)];
 
 // ── 記録：変えるたびに手元へ保存 ──
 let saveTimer = 0, saving: Promise<void> = Promise.resolve(), unsaved = false /* 直前の保存に失敗した */;
+const mark = (): void => view.select(sel, sel.flatMap(id => riders(id).map(r => r.id)));
 const say = (s: string): void => { $("saved").textContent = s; };
 function save(): void { clearTimeout(saveTimer); say("保存しています…"); saveTimer = window.setTimeout(flush, 500); }
 function flush(): Promise<void> { clearTimeout(saveTimer); saveTimer = 0; const e = open?.edits; if (!e) return saving; const body = structuredClone(e); return saving = saving.then(async () => { await api.saveEdits(body); unsaved = false; say(body.restore ? `版 ${body.restore.v} に戻す用意と、${editCount(body)} 件の編集を手元に保存しました` : `${editCount(body)} 件の編集を${__STUDIO_WEB__ ? "このブラウザ" : "手元"}に保存しました`); const rest = state.edits.filter(x => x.npix !== body.npix), n = editCount(body); state.edits = n || body.restore ? [...rest, { npix: body.npix, count: n, ...(body.restore ? { restore: body.restore.v } : {}) }] : rest; countCells(); }).catch((x: Error) => { unsaved = true; say(`保存できませんでした：${x.message}`); }); }
@@ -56,21 +70,18 @@ function countCells(): void { const n = state.edits.length, b = $<HTMLButtonElem
 function put(id: string, x: Edit): void {
 	if (cmp) { cmp = null; view.setGhost(null); }
 	if (isTreeId(id)) { const t = open!.edits.trees ??= {}; if (x === undefined || (x === null && id.startsWith("newtree|"))) delete t[id]; else t[id] = x as Tree | null; if (!Object.keys(t).length) delete open!.edits.trees; return; }
-	const e = x as EditEntry | undefined; if (e && !(isNewId(id) && !e.mesh)) open!.edits.items[id] = e; else delete open!.edits.items[id]; view.update(id, isNewId(id) && !entry(id) ? null : shownOf(id));
+	const e = x as EditEntry | undefined; if (e && !(isNewId(id) && !e.mesh)) open!.edits.items[id] = e; else delete open!.edits.items[id]; view.update(id, isNewId(id) && !entry(id) ? null : shownOf(id), true);
 }
 /** 変えた後の片付け：木を描き直し、消えた物を選択から外す */
-function settled(step: Step): void { if (step.some(c => isTreeId(c.id))) drawTrees(); sel = sel.filter(id => meshOf(id)); view.select(sel); save(); panel(); }
+function settled(step: Step): void { adopt(step.map(c => c.id)); if (step.some(c => isTreeId(c.id))) drawTrees(); sel = sel.filter(id => meshOf(id)); mark(); save(); panel(); }
 function apply(changes: { id: string; after: Edit; before?: Edit }[]): void {
 	const step = changes.map(c => ({ id: c.id, before: "before" in c ? c.before : now(c.id), after: c.after })); for (const c of step) put(c.id, c.after);
 	undo.push(step); if (undo.length > 200) undo.shift(); redo = []; settled(step);
 }
 function travel(from: Step[], to: Step[], key: "before" | "after"): void { if (key === "before" && view.undoSketch()) return; const s = from.pop(); if (!s) return; for (const c of s) put(c.id, c[key]); to.push(s); settled(s); }
 const setMesh = (id: string, mesh: EditMesh | null, how: EditEntry["how"] = "manual", src?: string): void => apply([{ id, after: { mesh, how, ...(src ? { source: src } : {}) } }]);
-/** いま載っている部品（浮いている棟のうち、足形の上にある物） */
-const raised = (): { id: string; mesh: EditMesh }[] => allIds().map(id => ({ id, mesh: meshOf(id)! })).filter(x => x.mesh && kindNow(x.id) === PART);
-const riders = (m: EditMesh, all = raised()): { id: string; mesh: EditMesh }[] => partsOn(m, all);
 /** 1 棟の形を変える（how：rigid＝場所だけ・shape＝形も・fresh＝形を一から＝決めた LoD は引き継がない）。LoD3 の GLB は場所だけの変化に付いて行き、形を変えたら外れる。載っている部品は、横への動き・回り・屋根の上がり下がりに付いて行く */
-function reshape(id: string, mesh: EditMesh, de = 0, dn = 0, deg = 0, how: "rigid" | "shape" | "fresh" = "shape"): void { const m = meshOf(id)!, on = alone(id) ? [] : riders(m); const own = edited(id, mesh), g = glbOf(id); if (g && how === "rigid") own.glb = moveRef(g, centre(m), de, dn, deg); if (how === "fresh" || (g && how !== "rigid")) delete own.lod; else if (own.glb) own.lod = 3; apply([{ id, after: own }, ...on.map(r => ({ id: r.id, after: edited(r.id, followOwner(r.mesh, m, mesh, de, dn, deg)) }))]); }
+function reshape(id: string, mesh: EditMesh, de = 0, dn = 0, deg = 0, how: "rigid" | "shape" | "fresh" = "shape"): void { const m = meshOf(id)!, on = riders(id); const own = edited(id, mesh), g = glbOf(id); if (g && how === "rigid") own.glb = moveRef(g, centre(m), de, dn, deg); if (how === "fresh" || (g && how !== "rigid")) delete own.lod; else if (own.glb) own.lod = 3; apply([{ id, after: own }, ...on.map(r => ({ id: r.id, after: edited(r.id, followOwner(r.mesh, m, mesh, de, dn, deg)) }))]); }
 /** 手で直しても、出典と決めた LoD は引き継ぐ */
 const edited = (id: string, mesh: EditMesh): EditEntry => { const e = entry(id); return { mesh, how: "manual", ...(e?.source ? { source: e.source } : {}), ...(e?.license ? { license: e.license } : {}), ...(e?.lod ? { lod: e.lod } : {}) }; };
 
@@ -88,7 +99,7 @@ async function openCell(n: number): Promise<void> {
 		await flush(); const t = await api.openTile(state.order, n); do await flush(); while (saveTimer);   // 読んでいる間の編集も残す
 		if (unsaved) throw new Error("今の升の編集を保存できていないので、移りません。");
 		const was = open, half = view.sketching, back = steps.get(n), same = back?.sha === t.sha; if (was) steps.set(was.npix, { sha: was.sha, undo, redo }); steps.delete(n);
-		open = t; base = new Map([...t.model.buildings, ...t.model.structures.map((s): TileBuilding => ({ ...s, index: 0, props: {}, info: classifyMesh(s.mesh) }))].map(b => [b.id, b])); { const l = t.model.buildings; stepped = steppedBoxes(l.filter(b => b.info.lod === 1 && !b.info.raised), l.filter(b => b.info.lod > 0 && b.info.raised)); } done3 = new Map(); for (const it of t.lod3) { const o = lod3Owner(it, t.model.frame, t.model.buildings); if (o) done3.set(o.id, itemRef(it, t.model.frame)); } sel = []; treeSel = []; rowFrom = null; near = nearGround(t.model.buildings); undo = same ? back!.undo : []; redo = same ? back!.redo : []; cloud = false; report = ""; ground = "wait"; hist = "wait"; cmp = null; out = "";
+		open = t; base = new Map([...t.model.buildings, ...t.model.structures.map((s): TileBuilding => ({ ...s, index: 0, props: {}, info: classifyMesh(s.mesh) }))].map(b => [b.id, b])); { const r = planStrays({ npix: n, model: t.model, edits: null }, []); ownerOf = new Map(); partsOf = new Map(); for (const x of r.own) link(x.id, x.owner); loose = r.none.length; adopt(Object.keys(t.edits.items)); } done3 = new Map(); for (const it of t.lod3) { const o = lod3Owner(it, t.model.frame, t.model.buildings); if (o) done3.set(o.id, itemRef(it, t.model.frame)); } sel = []; treeSel = []; rowFrom = null; near = nearGround(t.model.buildings); undo = same ? back!.undo : []; redo = same ? back!.redo : []; cloud = false; report = ""; ground = "wait"; hist = "wait"; cmp = null; out = "";
 		placeName = ""; around = neighboursOf(t.model.frame); $<HTMLButtonElement>("tab-3d").disabled = false;
 		const s = [...state.sources, ...state.surfels].find(s => inBox(s, t.model.frame.lon, t.model.frame.lat)); source = s?.id ?? "file";
 		show("3d"); view.setTile(t.model, allIds().map(shownOf).filter((x): x is Shown => !!x)); drawTrees(); view.setAround(t.model.frame, around, !was); markAround(); setMode(mode);
@@ -193,8 +204,8 @@ function historyBox(): HTMLElement {
 			h("div", { class: "btns" }, h("button", { type: "button", "data-cmp": r.v, disabled: stop, "aria-pressed": String(cmp?.v === r.v), click: () => { if (cmp?.v === r.v) { cmp = null; view.setGhost(null); panel(); } else void compare(r.v); } }, "比べる"), now || __STUDIO_WEB__ || t.edits.restore?.v === r.v ? null : h("button", { type: "button", "data-back": r.v, disabled: stop, click: () => askBack(r) }, "この版に戻す")));
 	})));
 	if (cmp) {
-		const d = cmp.r.diff, s = cmp.r.structures, w = cmp.r.trees, pickTrees = (name: string, ids: string[]): HTMLElement | null => ids.length ? h("li", {}, `${name} ${ids.length.toLocaleString()}`, h("button", { type: "button", click: () => { const live = new Set(trees().map(t => t.id)); sel = []; view.select(sel); treeSel = ids.filter(id => live.has(id)); view.selectTrees(treeSel); hint(); panel(); } }, "選ぶ")) : null, pick = (name: string, n: number, ids: string[]): HTMLElement | null => n ? h("li", {}, `${name} ${n.toLocaleString()}`, ids.length ? h("button", { type: "button", click: () => { sel = ids.filter(id => meshOf(id)); view.select(sel); if (sel.length === 1) view.focus(sel[0]); hint(); panel(); } }, "選ぶ") : null) : null, after = (l: { after: string[] }[]): string[] => l.flatMap(g => g.after);
-		const rows = [pick("変わった棟", d.changed.length, after(d.changed)), pick("分かれた棟", d.split.length, after(d.split)), pick("まとまった棟", d.merged.length, after(d.merged)), pick("組み替わった所", d.regrouped.length, after(d.regrouped)), pick("増えた棟", d.added.length, d.added), pick("無くなった棟", d.removed.length, []), pick("増えた部品", d.parts.added, []), pick("無くなった部品", d.parts.removed, []), pick("変わった橋など", s.changed.length + s.split.length + s.merged.length + s.regrouped.length, []), pick("増えた橋など", s.added.length, []), pick("無くなった橋など", s.removed.length, []), pickTrees("変わった木", w.changed.map(c => c.after)), pickTrees("増えた木", w.added), pick("無くなった木", w.removed.length, [])].filter((x): x is HTMLElement => !!x);
+		const d = cmp.r.diff, s = cmp.r.structures, w = cmp.r.trees, pickTrees = (name: string, ids: string[]): HTMLElement | null => ids.length ? h("li", {}, `${name} ${ids.length.toLocaleString()}`, h("button", { type: "button", click: () => { const live = new Set(trees().map(t => t.id)); sel = []; mark(); treeSel = ids.filter(id => live.has(id)); view.selectTrees(treeSel); hint(); panel(); } }, "選ぶ")) : null, pick = (name: string, n: number, ids: string[]): HTMLElement | null => n ? h("li", {}, `${name} ${n.toLocaleString()}`, ids.length ? h("button", { type: "button", click: () => { sel = ids.filter(id => meshOf(id)); mark(); if (sel.length === 1) view.focus(sel[0]); hint(); panel(); } }, "選ぶ") : null) : null, after = (l: { after: string[] }[]): string[] => l.flatMap(g => g.after);
+		const rows = [pick("変わった棟", d.changed.length, after(d.changed)), pick("分かれた棟", d.split.length, after(d.split)), pick("まとまった棟", d.merged.length, after(d.merged)), pick("組み替わった所", d.regrouped.length, after(d.regrouped)), pick("増えた棟", d.added.length, d.added), pick("無くなった棟", d.removed.length, []), pick("増えた屋上の立体", d.parts.added, []), pick("無くなった屋上の立体", d.parts.removed, []), pick("変わった橋など", s.changed.length + s.split.length + s.merged.length + s.regrouped.length, []), pick("増えた橋など", s.added.length, []), pick("無くなった橋など", s.removed.length, []), pickTrees("変わった木", w.changed.map(c => c.after)), pickTrees("増えた木", w.added), pick("無くなった木", w.removed.length, [])].filter((x): x is HTMLElement => !!x);
 		box.append(h("div", { id: "diff", class: "job" }, h("p", {}, `版 ${cmp.v} から、いまの画面まで${rows.length ? "" : "、変わった棟はありません"}`), rows.length ? h("ul", {}, ...rows) : null, rows.length ? h("p", { class: "sub" }, "赤く透けた形が、前の版です。") : null));
 	}
 	return box;
@@ -220,9 +231,9 @@ async function lidar(ids: string[]): Promise<void> {
 		const shifts: number[] = []; for (const [id, m] of Object.entries(r.built)) { const s = onGround(m); if (s) { r.built[id] = s.mesh; shifts.push(s.shift); } } shifts.sort((a, b) => a - b); const shift = shifts[shifts.length >> 1] ?? 0;
 		const got = Object.entries(r.built), flat = got.filter(([, m]) => kindOf(m) === 1).length, why = new Map<string, number>(); for (const w of Object.values(r.skipped)) why.set(w, (why.get(w) ?? 0) + 1);
 		// 屋上の部品は点群の形に入っている＝二重にならないように外す
-		const all = raised(), drop = new Set(got.flatMap(([id]) => riders(meshOf(id)!, all).map(x => x.id)));
+		const drop = new Set(got.flatMap(([id]) => riders(id).map(x => x.id)));
 		if (got.length) apply([...got.map(([id, mesh]) => ({ id, after: { mesh, how: "lidar" as const, lod: 2 as const, source: r.attribution, license: r.license } })), ...[...drop].map(id => ({ id, after: { mesh: null, how: "manual" as const } }))]);
-		report = `${got.length} 棟を点群から組みました${flat ? `（うち ${flat} 棟は平らな屋根。形だけでは箱と見分けられないので、公開して開き直すと LoD1 に数えます）` : ""}。${drop.size ? `載っていた部品 ${drop.size} 個は、点群の形に含まれるので外しました。` : ""}${why.size ? `組めなかった棟：${[...why].map(([w, n]) => `${w} ${n}`).join("、")}。` : ""}${shifts.length ? `足元を標高の地面に合わせました（動かした高さの真ん中の値 ${shift.toFixed(2)} m）。` : ""}`;
+		report = `${got.length} 棟を点群から組みました${flat ? `（うち ${flat} 棟は平らな屋根。形だけでは箱と見分けられないので、公開して開き直すと LoD1 に数えます）` : ""}。${drop.size ? `屋上の立体 ${drop.size} 個は、点群の形に含まれるので外しました。` : ""}${why.size ? `組めなかった棟：${[...why].map(([w, n]) => `${w} ${n}`).join("、")}。` : ""}${shifts.length ? `足元を標高の地面に合わせました（動かした高さの真ん中の値 ${shift.toFixed(2)} m）。` : ""}`;
 		const pts = await api.getPoints(r.points); for (let i = 2; i < pts.length; i += r.colored ? 5 : 4) pts[i] += shift; view.setCloud(pts, r.colored); cloud = true; view.showCloud(cloudOn);
 	} catch (e) { job = null; report = `点群から組めませんでした：${(e as Error).message}`; }
 	panel();
@@ -248,7 +259,7 @@ async function exportGlb(ids: string[]): Promise<void> {
 		const t = open!, m = meshOf(ids[0])!, raw = await api.getGlb(g3.sha).catch((e: Error) => { hint(`書き出せませんでした：${e.message}`); return null; }); if (!raw) return;
 		return saveGlb(wrapGlb(raw, g3, t.model.frame, centre(m), m.ground, { order: t.model.frame.order, npix: t.npix, sha: t.baseSha, id: ids[0] }), ids);
 	}
-	const t = open!, f = t.model.frame, all = raised(), set = [...new Set(ids.flatMap(id => [id, ...(alone(id) ? [] : riders(meshOf(id)!, all).map(r => r.id))]))], first = meshOf(ids[0])!, [lon, lat] = f.toLonLat(...centre(first));
+	const t = open!, f = t.model.frame, set = withRiders(ids), first = meshOf(ids[0])!, [lon, lat] = f.toLonLat(...centre(first));
 	const anchor: GlbAnchor = { lon, lat, ground: first.ground, order: f.order, npix: t.npix, sha: t.baseSha }, bytes = writeGlb(set.map(id => ({ id, mesh: meshOf(id)! })), f, anchor); saveGlb(bytes, ids);
 }
 function saveGlb(bytes: Uint8Array<ArrayBuffer>, ids: string[]): void {
@@ -265,7 +276,7 @@ async function importGlb(file: File): Promise<void> {
 	// 同じ版のこのタイルから書き出した物は、番号で元の建物に当てる
 	const mine = !!g.anchor && g.anchor.npix === t.npix && g.anchor.order === f.order && g.anchor.sha === t.baseSha, known = new Map<string, typeof g.parts>(), rest: typeof g.parts = [];
 	for (const p of g.parts) if (mine && p.id && (base.has(p.id) || entry(p.id)?.mesh)) known.set(p.id, [...(known.get(p.id) ?? []), p]); else rest.push(p);
-	const target = sel.length === 1 && kindNow(sel[0]) !== PART ? sel[0] : null, tris = g.parts.reduce((n, p) => n + p.mesh.t.length / 3, 0), whole = mergeParts(g.parts), b = boxOf(whole), [lo, hi] = zRange(whole);
+	const target = sel.length === 1 && !floating(sel[0]) ? sel[0] : null, tris = g.parts.reduce((n, p) => n + p.mesh.t.length / 3, 0), whole = mergeParts(g.parts), b = boxOf(whole), [lo, hi] = zRange(whole);
 	const inTile = !!g.anchor && f.fromLonLat(g.anchor.lon, g.anchor.lat).every(v => Math.abs(v) < 2500);
 	type Mode = "ids" | "anchor" | "target" | "new" | "bridge"; const modes: [Mode, string][] = [];
 	if (known.size) modes.push(["ids", `書き出した元の建物に戻す（${known.size} 個の形${rest.length ? `・印の無い形 ${rest.length} 個は新しい建物に` : ""}）`]);
@@ -282,19 +293,19 @@ async function importGlb(file: File): Promise<void> {
 			const made = (id: string, mesh: EditMesh): void => { if (!mesh.t.length) throw new Error("形がつぶれて、面が残りませんでした。単位を確かめてください"); done.push({ id, after: { ...edited(id, mesh), ...(mode === "ids" && !src && license === "own" ? {} : { source: src || undefined, license }) } }); };
 			if (lod3 && (mode === "bridge" || (mode === "target" && structLayer(target!)))) throw new Error("LoD3 として扱えるのは建物だけです。橋は、材質のない形としてタイルに入れます");
 			if (lod3) {   // GLB 全体を 1 棟として持つ。タイルには減らした形を入れる
-				const main = [...known.keys()].filter(id => !alone(id)); if (mode === "ids" && main.length !== 1) throw new Error("LoD3 は 1 棟ずつ読み込みます。1 棟だけを書き出した GLB を使ってください");
+				const main = [...known.keys()].filter(id => !structLayer(id) && !bossOf(id)); if (mode === "ids" && main.length !== 1) throw new Error("LoD3 は 1 棟ずつ読み込みます。1 棟だけを書き出した GLB を使ってください");
 				const id = mode === "ids" ? main[0] : mode === "target" ? target! : newId(t.edits), was = meshOf(id) ?? base.get(id)?.mesh ?? null, blob = await api.putGlb(raw), c = view.centre(), o = was && boxOf(was), k = mode === "ids" || mode === "anchor" ? 1 : scale;
 				const ground = was?.ground ?? (mode === "anchor" ? g.anchor!.ground : c.ground), [e, n, z] = mode === "ids" || mode === "anchor" ? [...f.fromLonLat(g.anchor!.lon, g.anchor!.lat), g.anchor!.ground - ground] : [(o ? (o[0] + o[2]) / 2 : c.e) - (b[0] + b[2]) / 2 * k, (o ? (o[1] + o[3]) / 2 : c.n) - (b[1] + b[3]) / 2 * k, -lo * k];
 				const ref: GlbRef = { ...blob, scale: k, deg: 0, e, n, z }; made(id, await tidy(applyRef(whole, ref, ground))); done[0].after = { ...done[0].after!, lod: 3, glb: ref };
-				if (was) for (const r of riders(was)) done.push({ id: r.id, after: isNewId(r.id) ? undefined : { mesh: null, how: "manual" } });
+				if (was) for (const r of riders(id)) done.push({ id: r.id, after: isNewId(r.id) ? undefined : { mesh: null, how: "manual" } });
 			} else if (mode === "ids") {
 				for (const [id, parts] of known) { const now = meshOf(id), was = now ?? base.get(id)!.mesh, m = placeAtAnchor(mergeParts(parts), f, g.anchor!, was.ground); if (now && sameShape(m, now)) { same++; continue; } made(id, await tidy(m)); }
 				if (rest.length) made(`new|${next++}`, await tidy(placeAtAnchor(mergeParts(rest), f, g.anchor!)));
 			} else if (mode === "anchor") made(newId(t.edits), await tidy(placeAtAnchor(whole, f, g.anchor!)));
-			else if (mode === "target") { const m = meshOf(target!)!, o = boxOf(m); made(target!, await tidy(placeAtPoint(whole, (o[0] + o[2]) / 2, (o[1] + o[3]) / 2, m.ground, scale))); for (const r of riders(m)) done.push({ id: r.id, after: isNewId(r.id) ? undefined : { mesh: null, how: "manual" } }); }
+			else if (mode === "target") { const m = meshOf(target!)!, o = boxOf(m); made(target!, await tidy(placeAtPoint(whole, (o[0] + o[2]) / 2, (o[1] + o[3]) / 2, m.ground, scale))); for (const r of riders(target!)) done.push({ id: r.id, after: isNewId(r.id) ? undefined : { mesh: null, how: "manual" } }); }
 			else { const c = view.centre(); made(mode === "bridge" ? newStructId(t.edits, "bridges3d") : newId(t.edits), await tidy(placeAtPoint(whole, c.e, c.n, c.ground, scale))); }
 			busy = false; d.close(); if (open !== t) return;
-			if (done.length) { apply(done); sel = done.filter(x => x.after?.mesh).map(x => x.id).slice(0, 400); view.select(sel); if (sel.length === 1) view.focus(sel[0]); panel(); }
+			if (done.length) { apply(done); sel = done.filter(x => x.after?.mesh).map(x => x.id).slice(0, 400); mark(); if (sel.length === 1) view.focus(sel[0]); panel(); }
 			const n = done.filter(x => x.after?.mesh).length; hint(`GLB から ${n} 個の形を読み込みました${same ? `（変わっていない ${same} 個はそのまま）` : ""}。`);
 		} catch (e) { fail(e); }
 	};
@@ -314,18 +325,18 @@ async function importGlb(file: File): Promise<void> {
 // ── 右の欄 ──
 function panel(): void {
 	if (!open) return; const p = $("panel"), focus = document.activeElement?.id, kids: (HTMLElement | null)[] = [];
-	const count = [0, 0, 0, 0, 0, 0]; for (const id of allIds()) if (meshOf(id)) count[kindNow(id)]++;
+	const count = [0, 0, 0, 0, 0]; for (const id of allIds()) if (meshOf(id) && !bossOf(id)) count[kindNow(id)]++;
 	const other = Object.entries(open.model.other).map(([k, n]) => `${LAYER_NAME[k] ?? k} ${n.toLocaleString()}`).join("、");
 	kids.push(h("section", {}, h("h2", {}, "このタイルにある物"), ...KINDS.filter(l => l !== STRUCT || count[l]).map(l => h("label", { class: "lod" }, h("input", { type: "checkbox", id: `lod-${l}`, checked: !hidden.has(l), change: ev => { if ((ev.target as HTMLInputElement).checked) hidden.delete(l); else hidden.add(l); view.setHidden(hidden); } }), h("i", { style: `background:${KIND_COLOR[l]}` }), h("span", {}, KIND_NAME[l]), h("b", {}, count[l].toLocaleString()))),
 		h("label", { class: "lod" }, h("input", { type: "checkbox", id: "lod-trees", checked: treesOn, change: ev => { treesOn = (ev.target as HTMLInputElement).checked; view.showTrees(treesOn); } }), h("i", { style: `background:${TREE_COLOR[1]}` }), h("span", {}, "木（街路樹など）"), h("b", {}, trees().length.toLocaleString())),
-		h("p", { class: "sub" }, `編集した建物は緑で表示します。${other ? `${other}は、そのまま残します。` : ""}`),
+		h("p", { class: "sub" }, `編集した建物は緑で表示します。屋上の立体は、下の建物の一部として数えます。${loose ? `下の建物がこの升に見つからない立体が ${loose.toLocaleString()} 個あり、1 棟として数えています。` : ""}${other ? `${other}は、そのまま残します。` : ""}`),
 		h("p", { class: "sub", id: "ground-note" }, ground === "wait" ? "地面：EqualTiles の標高を読んでいます…" : ground ? "地面：EqualTiles の標高" : "地面：標高を読めなかったので、建物の足元からの目安です。"),
 		mapNote ? h("p", { class: "sub", id: "map-state" }, mapNote) : null,
-		h("div", { class: "btns" }, h("button", { type: "button", id: "pick-low", click: () => { sel = view.inView().filter(id => kindNow(id) < 2 && base.has(id)); view.select(sel); hint(); panel(); } }, "画面内の LoD0・1 を選ぶ"))));
+		h("div", { class: "btns" }, h("button", { type: "button", id: "pick-low", click: () => { sel = view.inView().filter(id => kindNow(id) < 2 && rebuildable(id)); mark(); hint(); panel(); } }, "画面内の LoD0・1 を選ぶ"))));
 	if (open.stale) kids.push(h("section", {}, h("p", { class: "warn" }, `このタイルは保存先で新しくなりました。前の版に付けた ${editCount(open.stale)} 件の編集は当てられません。編集を始めると前の記録は上書きされます。`)));
 	const tb = treeBox(); if (tb) kids.push(tb);
 	else if (sel.length === 1) kids.push(one(sel[0]));
-	else if (sel.length > 1) kids.push(h("section", {}, h("h2", {}, `${sel.length.toLocaleString()} 棟を選んでいます`), h("div", { class: "btns" }, h("button", { type: "button", click: () => { sel = []; view.select(sel); hint(); panel(); } }, "選択を外す"), h("button", { type: "button", click: () => { void exportGlb(sel); } }, "GLB で書き出す"), h("button", { type: "button", class: "danger", click: remove }, "すべて消す"))));
+	else if (sel.length > 1) kids.push(h("section", {}, h("h2", {}, `${sel.length.toLocaleString()} 棟を選んでいます`), h("div", { class: "btns" }, h("button", { type: "button", click: () => { sel = []; mark(); hint(); panel(); } }, "選択を外す"), h("button", { type: "button", click: () => { void exportGlb(sel); } }, "GLB で書き出す"), h("button", { type: "button", class: "danger", click: remove }, "すべて消す"))));
 	else kids.push(h("section", {}, h("p", { class: "sub" }, "建物、橋、木を選ぶと、ここで直せます。"), h("div", { class: "btns" }, h("button", { type: "button", id: "glb-add", click: chooseGlb }, "GLB から建物か橋を足す"))));
 	if (!tb && !__STUDIO_WEB__) kids.push(lidarBox()); if (!sel.length || cmp) kids.push(historyBox()); if (!sel.length) kids.push(exportBox());
 	p.replaceChildren(...kids.filter((x): x is HTMLElement => !!x)); if (focus) document.getElementById(focus)?.focus();
@@ -335,19 +346,20 @@ const field = (id: string, label: string, el: HTMLElement): Node[] => { el.id = 
 const number = (v: number, on: (n: number) => void, step = 0.1): HTMLElement => h("input", { type: "number", step, value: String(Math.round(v * 100) / 100), change: ev => { const n = parseFloat((ev.target as HTMLInputElement).value); if (Number.isFinite(n)) on(n); } });
 function one(id: string): HTMLElement {
 	const m = meshOf(id)!, b = base.get(id), e = entry(id), kind = kindNow(id), [lo, hi] = zRange(m), pr = b?.props ?? {}, src = [pr.source, pr.height_src].filter(Boolean).join("・高さは ");
-	const foot = kind === PART ? lo : 0, applyRoof = (): void => { const o = b?.rings && !e ? b.rings : outlineOf(m); if (!o.length) { report = "この形からは足形を取り出せませんでした。"; return panel(); } reshape(id, buildRoof(o, { ...roof, eave: Math.max(roof.eave, foot + 0.3) }, m.ground, foot), 0, 0, 0, "fresh"); };
-	return h("section", {}, h("h2", {}, kind === STRUCT ? `${isNewId(id) ? "新しい" : "選んだ"}${LAYER_NAME[structLayer(id)!] ?? structLayer(id)}` : `${isNewId(id) ? "新しい建物" : "選んだ建物"}（${kind === PART ? "載る部品" : `LoD${kind}`}）`),
+	const boss = bossOf(id), on = riders(id).length, up = floating(id), foot = up ? lo : 0, applyRoof = (): void => { const o = b?.rings && !e ? b.rings : outlineOf(m); if (!o.length) { report = "この形からは足形を取り出せませんでした。"; return panel(); } reshape(id, buildRoof(o, { ...roof, eave: Math.max(roof.eave, foot + 0.3) }, m.ground, foot), 0, 0, 0, "fresh"); };
+	return h("section", {}, h("h2", {}, kind === STRUCT ? `${isNewId(id) ? "新しい" : "選んだ"}${LAYER_NAME[structLayer(id)!] ?? structLayer(id)}` : boss ? "選んだ建物の、屋上の立体" : `${isNewId(id) ? "新しい建物" : "選んだ建物"}（LoD${kind}）`),
+		boss ? h("div", { class: "btns" }, h("button", { type: "button", id: "whole-bld", click: () => { sel = [boss]; mark(); hint(); panel(); } }, "建物全体を選ぶ")) : on ? h("p", { class: "sub", id: "riders" }, `屋上の立体 ${on.toLocaleString()} 個を含みます。もう一度クリックすると、その立体だけを選べます。`) : null,
 		h("dl", {}, h("dt", {}, "番号"), h("dd", {}, id.replaceAll("|", " ")), ...(src ? [h("dt", {}, "元のデータ"), h("dd", {}, src)] : []), h("dt", {}, "三角形"), h("dd", {}, (m.t.length / 3).toLocaleString()), ...(e ? [h("dt", {}, "編集"), h("dd", {}, e.how === "lidar" ? "点群から" : "手で")] : [])),
 		h("div", { class: "row" }, ...(kind === STRUCT ? [] : field("f-h", "高さ（m）", number(hi - lo, v => { if (v > 0.2) reshape(id, setHeight(m, v)); }))), ...field("f-g", "足元の海抜（m）", number(m.ground, v => reshape(id, { ...m, ground: v }, 0, 0, 0, "rigid"), 0.5)), ...field("f-r", "回す（度）", number(0, v => { if (v) reshape(id, placeMesh(m, 0, 0, v), 0, 0, v, "rigid"); }, 1))),
 		kind === STRUCT ? h("p", { class: "sub" }, "「面」「頂点」「移動」の道具で形と場所を直せます。大きく作り直す時は、GLB で書き出して外で直してください。") : h("div", { class: "row" }, ...field("r-kind", "屋根の形", h("select", { change: ev => { roof = { ...roof, kind: (ev.target as HTMLSelectElement).value as RoofKind }; panel(); } }, ...ROOFS.map(([k, n]) => h("option", { value: k, selected: roof.kind === k }, n)))), ...field("r-eave", "軒の高さ（m）", number(roof.eave, v => { roof = { ...roof, eave: Math.max(0.5, v) }; })), ...(roof.kind === "flat" ? [] : [...field("r-rise", "軒から棟（m）", number(roof.rise, v => { roof = { ...roof, rise: Math.max(0.1, v) }; })), ...field("r-angle", "棟の向き（度）", number(roof.angle ?? 0, v => { roof = { ...roof, angle: v }; }, 1))])),
 		kind === STRUCT ? null : h("div", { class: "btns" }, h("button", { type: "button", id: "r-apply", class: "primary", click: applyRoof }, "この屋根にする"), roof.kind === "flat" ? null : h("button", { type: "button", id: "r-turn", click: () => { roof = { ...roof, angle: ((roof.angle ?? 0) + 180) % 180 - 90 }; applyRoof(); } }, "棟を 90° 回す")),
 		h("div", { class: "btns" }, h("button", { type: "button", id: "glb-out", click: () => { void exportGlb([id]); } }, "GLB で書き出す"), h("button", { type: "button", id: "glb-in", click: chooseGlb }, "GLB を読み込む")),
-		h("div", { class: "btns" }, h("button", { type: "button", click: () => view.focus(id) }, "寄る"), typeof ground === "function" && kind < PART ? h("button", { type: "button", id: "settle", click: () => { const s = onGround(m); if (s && s.shift) reshape(id, s.mesh, 0, 0, 0, "rigid"); } }, "足元を地面に合わせる") : null, e && b ? h("button", { type: "button", click: () => apply([{ id, after: undefined }]) }, "元の形に戻す") : null, h("button", { type: "button", id: "del", class: "danger", click: remove }, "消す")));
+		h("div", { class: "btns" }, h("button", { type: "button", click: () => view.focus(id) }, "寄る"), typeof ground === "function" && kind !== STRUCT && !up ? h("button", { type: "button", id: "settle", click: () => { const s = onGround(m); if (s && s.shift) reshape(id, s.mesh, 0, 0, 0, "rigid"); } }, "足元を地面に合わせる") : null, e && b ? h("button", { type: "button", click: () => apply([id, ...[...(partsOf.get(id) ?? [])].filter(p => entry(p))].map(k => ({ id: k, after: undefined }))) }, "元の形に戻す") : null, h("button", { type: "button", id: "del", class: "danger", click: remove }, "消す")));
 }
-/** 載っている部品も一緒に消す（宙に残さない） */
-const remove = (): void => { if (!sel.length) return; const all = raised(); apply([...new Set(sel.flatMap(id => [id, ...(alone(id) ? [] : riders(meshOf(id)!, all).map(r => r.id))]))].map(id => ({ id, after: isNewId(id) ? undefined : { mesh: null, how: "manual" as const } }))); };
+/** 屋上の立体も一緒に消す（宙に残さない） */
+const remove = (): void => { if (!sel.length) return; apply(withRiders(sel).map(id => ({ id, after: isNewId(id) ? undefined : { mesh: null, how: "manual" as const } }))); };
 /** 点群で組めるのは、元のタイルにある、地面に立つ棟だけ */
-const rebuildable = (id: string): boolean => base.has(id) && !!meshOf(id) && !alone(id);
+const rebuildable = (id: string): boolean => base.has(id) && !!meshOf(id) && !structLayer(id) && !bossOf(id) && !floating(id);
 function lidarBox(): HTMLElement {
 	const f = open!.model.frame, near = [...state.sources, ...state.surfels].filter(s => inBox(s, f.lon, f.lat)), ids = sel.filter(rebuildable);
 	const box = h("section", {}, h("h2", {}, "点群から LoD2 にする"));
@@ -393,9 +405,9 @@ async function main(): Promise<void> {
 	if (__STUDIO_WEB__) $("publish").hidden = true;   // 公開版は保存先へ書けない
 	try { state = await api.getState(); } catch (e) { $("map-note").textContent = `始められませんでした：${(e as Error).message}`; return; }
 	try { view = await View3D.create($("gl"), {
-		pickTree(id, add) { sel = []; view.select(sel); treeSel = add ? treeSel.includes(id) ? treeSel.filter(x => x !== id) : [...treeSel, id] : [id]; view.selectTrees(treeSel); hint(); panel(); }, plant: clickGround, moveTrees,
-		pick(id, add) { if (treeSel.length) { treeSel = []; view.selectTrees([]); } sel = !id ? (add ? sel : []) : add ? (sel.includes(id) ? sel.filter(x => x !== id) : [...sel, id]) : [id]; if (sel.length === 1) { const m = meshOf(sel[0])!, b = base.get(sel[0]), o = b?.rings ?? outlineOf(m); roof = { ...roof, eave: Math.max(0.5, Math.round((zRange(m)[1] || DEFAULT_HEIGHT) * 10) / 10), angle: o.length ? Math.round(minRect(o[0][0]).angle) : 0 }; } view.select(sel); hint(); panel(); },
-		edit(id, mesh, done, note, shift) { if (!done) { view.update(id, { id, mesh, kind: kindOf(mesh), edited: true }); hint(note); return; } reshape(id, mesh, ...shift, 0, view.tool === "move" ? "rigid" : "shape"); hint(); },
+		pickTree(id, add) { sel = []; mark(); treeSel = add ? treeSel.includes(id) ? treeSel.filter(x => x !== id) : [...treeSel, id] : [id]; view.selectTrees(treeSel); hint(); panel(); }, plant: clickGround, moveTrees,
+		pick(id, add) { if (treeSel.length) { treeSel = []; view.selectTrees([]); } if (id) { const o = bossOf(id), one = sel.length === 1 && !add && view.tool === "select" ? sel[0] : null; if (o && !(one && (one === o || bossOf(one) === o))) id = o; } sel = !id ? (add ? sel : []) : add ? (sel.includes(id) ? sel.filter(x => x !== id) : [...sel, id]) : [id]; if (sel.length === 1) { const m = meshOf(sel[0])!, b = base.get(sel[0]), o = b?.rings ?? outlineOf(m); roof = { ...roof, eave: Math.max(0.5, Math.round((zRange(m)[1] || DEFAULT_HEIGHT) * 10) / 10), angle: o.length ? Math.round(minRect(o[0][0]).angle) : 0 }; } mark(); hint(); panel(); },
+		edit(id, mesh, done, note, shift) { if (!done) { const m = meshOf(id)!; for (const r of riders(id)) view.update(r.id, { id: r.id, mesh: followOwner(r.mesh, m, mesh, ...shift), kind: kindNow(id), edited: true }, true); view.update(id, { id, mesh, kind: kindOf(mesh), edited: true }); hint(note); return; } reshape(id, mesh, ...shift, 0, view.tool === "move" ? "rigid" : "shape"); hint(); },
 		drawing(n) { if (n) hint(n < 3 ? `${n} 点。あと ${3 - n} 点以上` : `${n} 点。最初の点かダブルクリックで閉じます`); else if (open) hint(); },
 		drawn(ring, baseZ) { ask(ring, baseZ); },
 		goCell(n) { void openCell(n); }, overCell(n) { const x = around.find(a => a.npix === n); if (!moving) hint(x && aroundName(x)); }, turned(h) { arrows?.place(h, toolsEnd()); },

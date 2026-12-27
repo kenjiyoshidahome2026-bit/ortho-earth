@@ -4,6 +4,7 @@ export * from "./around.ts";
 export * from "./lod.ts";
 export * from "./mesh.ts";
 export * from "./attach.ts";
+export * from "./strays.ts";
 export * from "./roof.ts";
 export * from "./rooffit.ts";
 export * from "./tile.ts";
