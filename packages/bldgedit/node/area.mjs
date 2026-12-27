@@ -3,6 +3,8 @@
 //   node area.mjs list   --area=<areas/*.json>                       升の一覧（通信なし）
 //   node area.mjs survey --area=… --work=<作業場所> [--read=<束の根>]    升ごとの LoD の棟数
 //   node area.mjs run    --area=… --work=… [--cells=1] [--npix=<番号>] [--python=…] [--jobs=…] [--blocks=<数>] [--points=<LAS,…> --epsg=…] [--dem=<標高の束>|0] [--parallel=<同時に組む升の数>]
+//   node area.mjs overlaps --area=… --work=… [--cells=…|--npix=…] [--gsi=<足形の束>] [--python=…]   組み終えた升の、重なる棟だけを地理院ベクターの足形で組み直す
+//     prune の前に行う（点群が要る）。run をやり直すと元に戻るので、その時はもう一度行う（組んだ形は控えを使う）
 //   node area.mjs prune  --area=… --work=… [--python=…] [--yes]        使い終わった点群を控えから消す（--yes が無ければ数えるだけ）
 //     使い終わった＝その図郭に掛かる範囲内の升がすべて「組み終え、検査も済んだ」（<work>/checked/<番号>.json の sha が reports と同じ）
 //   範囲に少しでも掛かる升は丸ごと組む。--clip=1 なら範囲の外の棟を外す
@@ -13,10 +15,11 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 const { decodeMLT } = await import("./setup.mjs"), { openDir, openStore } = await import("./store.mjs"), { sha256, run } = await import("./publish.mjs"), { lidarLod2 } = await import("./lidar.mjs");
-const { cellBounds, areaCells, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, settle } = await import("../src/index.ts");
+const { cellBounds, areaCells, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, settle, overlapPlan, newId, buildBox, classifyMesh, zRange } = await import("../src/index.ts");
 
 const CROP = path.join(path.dirname(fileURLToPath(import.meta.url)), "../pointcloud/crop.py");
 export const ORDER = 12, LIVE = "https://r2.equaltiles.org/GIS/hpx/jtrial/world/", DEM = "https://r2.equaltiles.org/GIS/hpx/jtrial-parts/dem/";
+const NO_POINTS = /この場所の点群が見つからない|選んだ建物のまわりに点が無い/;
 const save = (f, x) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + ".tmp", JSON.stringify(x)); fs.renameSync(f + ".tmp", f); };
 const load = f => fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null;
 const tally = xs => { const o = {}; for (const x of xs) o[x] = (o[x] ?? 0) + 1; return o; };
@@ -41,7 +44,7 @@ export async function runCell({ cell, npix, work, source, license, python, jobs,
 		if (!r) {
 			if (fresh >= maxBlocks) continue; fresh++; const t0 = Date.now(), ids = list.map(b => b.id); log(`升 ${npix}：区画 ${i + 1} / ${blocks.length}（${ids.length} 棟）`);
 			try { const g = await build({ buildings: cell.model.buildings, ids, frame: cell.model.frame, source, dir: path.join(work, "tmp", String(npix)), cache: path.join(work, "pointcloud"), python, log, ...(jobs ? { jobs } : {}) }); r = { built: g.built, skipped: g.skipped, attribution: g.attribution }; }
-			catch (e) { if (!/この場所の点群が見つからない|選んだ建物のまわりに点が無い/.test(e.message)) throw e; r = { built: {}, skipped: Object.fromEntries(ids.map(id => [id, "点群が無い"])), attribution: "" }; }   // ほかの失敗は止める＝続きから動かせる
+			catch (e) { if (!NO_POINTS.test(e.message)) throw e; r = { built: {}, skipped: Object.fromEntries(ids.map(id => [id, "点群が無い"])), attribution: "" }; }   // ほかの失敗は止める＝続きから動かせる
 			r.seconds = (Date.now() - t0) / 1000; save(f, r);
 		}
 		done++; seconds += r.seconds; Object.assign(skipped, r.skipped);
@@ -58,11 +61,39 @@ export async function runCell({ cell, npix, work, source, license, python, jobs,
 	return { edits, review, report };
 }
 
+/** 組み終えた 1 升の重なりを、足形 prints（経緯度の多角形の列）に合わせて直す。build＝lidarLod2 と同じ口 */
+export async function fixOverlaps({ cell, npix, work, prints, source, license, python, jobs, ground = null, build = lidarLod2, log = () => {} }) {
+	const at = d => path.join(work, d, `${npix}.json`), edits = checkEdits(load(at("edits"))), report = load(at("reports")), review = load(at("review")) ?? {}, measured = load(at("measured")) ?? {};
+	if (edits.sha !== cell.sha || report?.sha !== cell.sha) throw new Error(`升 ${npix} は組んだ後に置き場で変わった`); if (report.overlap) return report.overlap; save(at("before-overlap"), edits);
+	const { frame, buildings } = cell.model, byId = new Map(buildings.map(b => [b.id, b])), polys = prints.map(p => p.map((r, i) => { const q = r.map(([x, y]) => frame.fromLonLat(x, y)), a = q.reduce((s, u, k) => { const w = q[(k + 1) % q.length]; return s + u[0] * w[1] - w[0] * u[1]; }, 0); return (a > 0) === (i === 0) ? q : q.reverse(); }));
+	const shapes = () => [...buildings.filter(b => !(b.info.raised && b.info.lod > 0) && edits.items[b.id]?.mesh !== null).map(b => ({ id: b.id, kind: edits.items[b.id] ? "edit" : b.info.lod >= 2 ? "lod2" : "box", mesh: edits.items[b.id]?.mesh ?? b.mesh, ...(b.rings && !edits.items[b.id] ? { rings: b.rings } : {}) })), ...Object.entries(edits.items).filter(([id, e]) => id.startsWith("new|") && e.mesh).map(([id, e]) => ({ id, kind: "edit", mesh: e.mesh }))];
+	const all = shapes(), mesh = new Map(all.map(s => [s.id, s.mesh])), plan = overlapPlan(all, polys), out = { pairs: plan.pairs, onLod2: plan.onLod2.length, fixed: 0, lidar: 0, box: 0, left: {}, after: 0 };
+	for (const id of plan.onLod2) { review[id] = { ...edits.items[id], why: "既存の LoD2 と重なる" }; delete edits.items[id]; }
+	const back = new Set(plan.onLod2), todo = plan.groups.filter(g => { const why = g.why ?? (g.members.some(m => back.has(m)) ? "既存の LoD2 と重なる" : null); if (why) out.left[why] = (out.left[why] ?? 0) + 1; return !why; }), gone = new Set(todo.flatMap(g => g.members));
+	const adds = todo.flatMap(g => g.prints.map(k => {   // 屋根が組めない時は、一番重なる元の棟の高さの箱にする
+		const [cx, cy] = polys[k][0].reduce((s, q) => [s[0] + q[0] / polys[k][0].length, s[1] + q[1] / polys[k][0].length], [0, 0]), best = g.members.map(id => mesh.get(id)).map(m => { let d = Infinity; for (let i = 0; i < m.p.length; i += 3) d = Math.min(d, Math.hypot(m.p[i] - cx, m.p[i + 1] - cy)); return [d, m]; }).sort((a, b) => a[0] - b[0])[0][1];
+		const z = zRange(best), rings = [polys[k]], m = buildBox(rings, Math.max(z[1] - z[0], 2), best.ground + z[0]); return { id: `gsi|${k}`, layer: "gsi", index: k, props: {}, rings, mesh: m, info: { ...classifyMesh(m), lod: 0 } };
+	}));
+	const others = buildings.filter(b => !gone.has(b.id)), built = {}; let attribution = "";
+	for (const list of blocksOf(adds)) {
+		const f = path.join(work, "blocks", `${npix}-${cell.sha.slice(0, 12)}`, `overlap-${createHash("sha256").update(JSON.stringify(list.map(a => a.rings))).digest("hex").slice(0, 16)}.json`); let r = load(f);
+		if (!r) { log(`升 ${npix}：重なりを組み直す（${list.length} 棟）`); try { const g = await build({ buildings: [...others, ...adds], ids: list.map(a => a.id), frame, source, dir: path.join(work, "tmp", `${npix}-overlap`), cache: path.join(work, "pointcloud"), python, log, ...(jobs ? { jobs } : {}) }); r = { built: g.built, attribution: g.attribution }; } catch (e) { if (!NO_POINTS.test(e.message)) throw e; r = { built: {}, attribution: "" }; } save(f, r); }
+		Object.assign(built, r.built); attribution ||= r.attribution;
+	}
+	for (const id of gone) { delete review[id]; if (id.startsWith("new|")) delete edits.items[id]; else edits.items[id] = { mesh: null, how: "lidar" }; }
+	for (const a of adds) {
+		const got = built[a.id], tall = got && zRange(got)[1] > 400, m = got && !tall ? got : a.mesh, id = newId(edits), k = ground && settle(m, ground); out[got && !tall ? "lidar" : "box"]++; measured[id] = m.ground;
+		edits.items[id] = { mesh: k?.mesh ?? m, how: "lidar", source: [attribution, "国土地理院ベクトルタイルの建物の足形を加工"].filter(Boolean).join(" · "), license };
+	}
+	out.fixed = todo.length; out.after = overlapPlan(shapes(), []).pairs; report.overlap = out; report.made = new Date().toISOString();   // 検査の印は付け直しになる
+	save(at("edits"), checkEdits(edits)); save(at("review"), review); save(at("measured"), measured); save(at("reports"), report); return out;
+}
+
 async function main() {
 	const cmd = process.argv[2], opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
 	const area = JSON.parse(fs.readFileSync(opt("area", path.join(path.dirname(fileURLToPath(import.meta.url)), "../areas/yamanote.json")), "utf8")), cells = areaCells(area, ORDER);
 	if (cmd === "list") { console.log(`${area.name}：${cells.length} 升（${area.fromName}に近い順）`); cells.forEach((c, i) => console.log(`${i + 1}\t${c.npix}\t${c.lon.toFixed(4)},${c.lat.toFixed(4)}\t${(c.distance / 1000).toFixed(2)} km`)); return; }
-	if (!["survey", "run", "prune"].includes(cmd)) throw new Error("list・survey・run・prune のどれかを付けてください");
+	if (!["survey", "run", "overlaps", "prune"].includes(cmd)) throw new Error("list・survey・run・overlaps・prune のどれかを付けてください");
 	const work = opt("work"); if (!work) throw new Error("--work= が要ります"); const W = path.resolve(work); if (cmd === "prune") {
 		const left = cells.filter(c => !isChecked(W, c.npix)), req = path.join(W, "tmp", "prune.json"); save(req, { source: { id: "tokyo" }, cache: path.join(W, "pointcloud"), keep: left.map(c => cellBounds(ORDER, c.npix)), delete: process.argv.includes("--yes") });
 		const r = JSON.parse((await run(opt("python", "python3"), [CROP, "--prune", req])).trim().split("\n").at(-1)); console.log(`${process.argv.includes("--yes") ? "消した" : "消せる"}点群 ${r.deleted.length} 図郭・${(r.bytes / 1e9).toFixed(1)} GB／残す ${r.kept} 図郭（済んでいない升 ${left.length}）`); return;
@@ -74,7 +105,7 @@ async function main() {
 		save(path.join(W, "survey.json"), { area: area.name, made: new Date().toISOString(), cells: rows }); return;
 	}
 	const par = +opt("parallel", 1);
-	if (par > 1 && !opt("npix")) {   // 升ごとに別のプロセスへ渡す。点群の控えは共有（crop.py が同じ図郭を 1 度だけ取る）
+	if (cmd === "run" && par > 1 && !opt("npix")) {   // 升ごとに別のプロセスへ渡す。点群の控えは共有（crop.py が同じ図郭を 1 度だけ取る）
 		const queue = cells.slice(0, +opt("cells", 1)), args = process.argv.slice(3).filter(a => !/^--(parallel|cells)=/.test(a)), failed = [], stop = new AbortController(); for (const s of ["SIGINT", "SIGTERM"]) process.once(s, () => { queue.length = 0; stop.abort(); });
 		await Promise.all(Array.from({ length: par }, async () => { for (let c; (c = queue.shift());) try { await run(process.execPath, [fileURLToPath(import.meta.url), "run", ...args, `--npix=${c.npix}`], { log: s => console.log(`[${c.npix}] ${s}`), signal: stop.signal }); } catch (e) { failed.push(c.npix); console.error(`升 ${c.npix}：${e.message}`); } }));
 		if (failed.length) throw new Error(`${failed.length} 升が済んでいない（同じ命令で続きから）：${failed.join(", ")}`); return;
@@ -84,6 +115,12 @@ async function main() {
 	for (const c of only ? cells.filter(c => c.npix === +only) : cells.slice(0, +opt("cells", 1))) {
 		const cell = await readCell(store, c.npix, clip); if (!cell) { console.log(`升 ${c.npix}：建物が無い`); continue; }
 		const ground = dem && await tileGround(cell.model.frame, (x, y) => dem.height(x, y), 512, 64); if (dem && !ground) throw new Error("標高が読めない");
+		if (cmd === "overlaps") {
+			if (!load(path.join(W, "reports", `${c.npix}.json`))) { console.log(`升 ${c.npix}：まだ組んでいない`); continue; }
+			const b = cellBounds(ORDER, c.npix), pad = 0.002, f = path.join(W, "tmp", `gsi-${c.npix}.json`); fs.mkdirSync(path.dirname(f), { recursive: true });
+			await run(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), "gsi.mjs"), `--box=${[b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad].join()}`, `--out=${f}`, ...(opt("gsi") ? [`--gsi=${opt("gsi")}`] : [])], { env: { HPX_AUTHALIC: "0" } });
+			console.log(JSON.stringify({ npix: c.npix, ...await fixOverlaps({ cell, npix: c.npix, work: W, prints: load(f), source, license: opt("license", files ? "unknown" : "CC-BY-4.0"), python: opt("python", "python3"), jobs: +opt("jobs", 0), ground, log: s => console.log(s) }) })); continue;
+		}
 		const r = await runCell({ cell, ground, whole: !clip, npix: c.npix, work: W, source, license: opt("license", files ? "unknown" : "CC-BY-4.0"), python: opt("python", "python3"), jobs: +opt("jobs", 0), maxBlocks: +opt("blocks", Infinity), log: s => console.log(s) }); console.log(JSON.stringify(r.report));
 	}
 }
