@@ -36,8 +36,8 @@ export function pickSummary(f: Feat, lang: NameLang, table: SourceTable = {}): {
 	if (!name && !bld) return null;
 	const kind = typeof p.kind === "string" ? p.kind.replace(/_/g, " ") : typeof p.class === "string" ? p.class.replace(/_/g, " ") : "";
 	const h = bld && !bridge ? num(p.height) : null;
-	const sub = [bld ? (name ? what : "") : kind, h != null && h >= 1 ? `${t("Height")} ${Math.round(h)} m` : ""].filter(Boolean).join(" · ");
-	return { title: name ?? what, sub, short: bld ? shortSource(p.source, table) : "", src: bld ? sourceLines(p.source, table) : [] };
+	// 建物は 2 行：「名前か種類 (235 m)」と出どころ（2026-12-28 Kenji「ぐらいの感じで」）。高さは \u2066…\u2069 で囲む＝右から書く言語でも数と m の順が崩れない
+	return { title: (name ?? what) + (h != null && h >= 1 ? ` \u2066(${Math.round(h)} m)\u2069` : ""), sub: bld ? "" : kind, short: bld ? shortSource(p.source, table) : "", src: bld ? sourceLines(p.source, table) : [] };
 }
 
 /** 押した所の地名・建物を札に出す。layers＝当てる層 id（文字の層と建物） */
