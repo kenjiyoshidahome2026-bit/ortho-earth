@@ -28,6 +28,8 @@ const mesh = placeAtAnchor(parts[0].mesh, frame, anchor, ground);
 
 原点は建物の中心の足元、単位は m、上は +Y、北は −Z です。原点の経緯度と海抜、建物の番号は `extras.equaltiles` に入ります。節の移動・回転・拡大・入れ子と `KHR_mesh_quantization` は読めます。Draco と meshopt の圧縮、外のファイルの参照は読めません。材質と画像は読みません。
 
+`node/outside.mjs` は、GLB を外の道具に渡して、上書きされたら知らせます。Blender は `node/open_in_blender.py` で開き、保存のたびに同じ GLB へ書き戻します。
+
 ## LoD3 の置き場
 
 `<束の根>/buildings-lod3/index.json` に、1 棟ごとの GLB の場所、経緯度、足元の海抜、範囲（`bbox`）、外形（`footprint`）を並べます。GLB は `asset.extras.orthoEarth` に自分の場所を持つので、エンジンの `map.gadget.model` でそのまま置けます。地図の側は `@ortho-earth/bldgedit/lod3map` の `mountLod3` が、寄った時に近くの GLB を置き、`footprint` の中のタイルの立体を `map.gadget.hideBuildings` で隠します。GLB が読めない時は、タイルの形がそのまま見えます。

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // OrthoEarth Studioの手元のサーバー：頁（vite）と、束の読み書き・点群の処理の口を 1 つの番地（http://127.0.0.1:5290）で出す。
-//   node server.mjs [--read=<束の根>] [--write=<差し替えを置く根>] [--parts=<小分けの写しの根>|0] [--key-file=<鍵の .env>] [--work=<作業場所>] [--python=<python3>] [--surfels=<円盤の束>]… [--port=5290]
+//   node server.mjs [--read=<束の根>] [--write=<差し替えを置く根>] [--parts=<小分けの写しの根>|0] [--key-file=<鍵の .env>] [--work=<作業場所>] [--python=<python3>] [--surfels=<円盤の束>]… [--blender=<Blender の本体か .app>] [--port=5290]
 //   根はフォルダでも https でもよい。省けば R2（読む＝r2.equaltiles.org・書く＝api.ortho-earth.com）。鍵＝環境変数 API_KEY か --key-file（既定 .env.local）の API_KEY／VITE_API_KEY。無ければ「上げる」だけが止まる
 process.env.HPX_AUTHALIC ??= "1";
 import http from "node:http";
@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), { ROOT } = await import("@ortho-earth/bldgedit/node/setup");
 const { openDir, openStore, r2Put } = await import("@ortho-earth/bldgedit/node/store"), { buildPatch, uploadPatch, sha256 } = await import("@ortho-earth/bldgedit/node/publish"), { lidarLod2, listSources } = await import("@ortho-earth/bldgedit/node/lidar"), { surfelSets, openSurfels, readCellSurfels, surfelView, surfelLod2 } = await import("@ortho-earth/bldgedit/node/surfels"), { tileFrame } = await import("@ortho-earth/bldgedit");
+const { openOutside, findBlender } = await import("@ortho-earth/bldgedit/node/outside");
 const { readLod3, sha16, MAX_GLB } = await import("@ortho-earth/bldgedit/node/lod3"), { checkEdits, hasEdits, editCount, readGlb, LOD3 } = await import("@ortho-earth/bldgedit"), { compareCell } = await import("@ortho-earth/bldgedit/cellops"), { readHistory, readVersion } = await import("@ortho-earth/bldgedit/node/history"), { openCell, exportMlt, exportTileset } = await import("@ortho-earth/bldgedit/node/export"), { modelOf } = await import("@ortho-earth/bldgedit/node/cell");
 
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
@@ -51,6 +52,7 @@ async function loadGlb(sha) {
 	const it = (await readLod3(store)).items.find(i => i.file.endsWith(`/${sha}.glb`)); if (!it) throw Object.assign(new Error("GLB が見つからない。もう一度読み込んでください"), { status: 404 });
 	const b = await store.write.bytes(`${LOD3}/${it.file}`); if (sha16(b) !== sha) throw new Error("GLB の中身が目録と違う"); fs.writeFileSync(f, b); return b;
 }
+const outside = openOutside(path.join(WORK, "outside")), blender = () => findBlender(opt("blender", null));   // 外の道具との受け渡し
 const attributionOf = edits => [...new Set(edits.flatMap(e => Object.values(e.items)).map(i => i.source).filter(Boolean))].join(" · ");
 const surfels = await surfelSets(process.argv.filter(a => a.startsWith("--surfels=")).map(a => a.slice(10))), surfelList = Object.entries(surfels).map(([id, { name, bbox, attribution, license }]) => ({ id, name, bbox, attribution, license }));
 let built = null, sources = null;   // 組み立てた束（上げる前）・点群の出どころ
@@ -60,7 +62,7 @@ const routes = {
 		if (!store.patchIndex) await store.refresh();
 		sources ??= await listSources(PYTHON).catch(e => ({ error: e.message })); const j = store.patchIndex;
 		if (!j) throw new Error("差し替えの束の目録が見つからない");
-		return { order: j.minOrder, made: j.made, cover: j.cover.cells, edits: loadEdits().map(e => ({ npix: e.npix, count: editCount(e), ...(e.restore ? { restore: e.restore.v } : {}) })), canUpload, target: store.write.dir, sources: Array.isArray(sources) ? sources : [], surfels: surfelList, sourcesError: Array.isArray(sources) ? null : sources.error, job: busy && { id: busy.id, kind: busy.kind } };
+		return { order: j.minOrder, made: j.made, cover: j.cover.cells, edits: loadEdits().map(e => ({ npix: e.npix, count: editCount(e), ...(e.restore ? { restore: e.restore.v } : {}) })), canUpload, target: store.write.dir, sources: Array.isArray(sources) ? sources : [], surfels: surfelList, sourcesError: Array.isArray(sources) ? null : sources.error, job: busy && { id: busy.id, kind: busy.kind }, blender: !!blender() };
 	},
 	"POST /api/refresh": async () => { await store.refresh(); return { made: store.patchIndex.made }; },
 	"GET /api/tile": async q => { const order = await orderNow(); if (q.has("v")) { const { row, bytes } = await readVersion(store, order, num(q.get("n")), num(q.get("v"))); return { raw: bytes ?? new Uint8Array(), headers: { "X-Sha": row.sha } }; } const t = await tile(num(q.get("n"))); return { raw: t.bytes ?? new Uint8Array(), headers: { "X-Sha": t.sha, "X-From": t.from } }; },
@@ -73,6 +75,17 @@ const routes = {
 	"GET /api/lod3": async q => { const n = num(q.get("n")); return (await readLod3(store)).items.filter(i => i.npix === n); },
 	"GET /api/glb": async q => ({ raw: await loadGlb(q.get("sha") ?? ""), headers: { "Content-Type": "model/gltf-binary" } }),
 	"PUT /api/glb": async (_q, body) => { if (body.length > MAX_GLB) throw Object.assign(new Error("GLB は 100 MB までです"), { status: 413 }); readGlb(body); const sha = sha16(body); fs.writeFileSync(path.join(GLBS, `${sha}.glb`), body); return { sha, bytes: body.length }; },
+	/** 外の道具へ：頁が先に PUT /api/glb で置いた物を渡す。Blender があれば開く。無ければファイルの場所だけを返す */
+	"POST /api/outside": async (_q, body) => {
+		const { npix, main, ids, sha, lod3 } = body, around = body.around ? await loadGlb(String(body.around)) : null;
+		for (const s of outside.list(i => i.npix === num(npix) && i.main === String(main))) outside.close(s.id);   // 同じ建物は、新しく渡した方だけを見る
+		const r = outside.create({ glb: await loadGlb(String(body.glb)), around, info: { npix: num(npix), main: String(main), ids: ids.map(String), sha: String(sha), lod3: !!lod3 } }), b = blender();
+		if (b) try { await outside.launch(r.id, b); } catch (e) { outside.close(r.id); throw e; } return { ...r, launched: !!b };
+	},
+	"GET /api/outside": async q => { const n = num(q.get("n")); return outside.list(i => i.npix === n); },
+	"GET /api/outside/glb": async q => ({ raw: outside.bytes(q.get("id") ?? ""), headers: { "Content-Type": "model/gltf-binary" } }),
+	"POST /api/outside/seen": async (_q, body) => { outside.seen(String(body.id), body.saved); return { ok: true }; },
+	"POST /api/outside/close": async (_q, body) => { outside.close(String(body.id)); return { ok: true }; },
 	"GET /api/history": async q => (await readHistory(store, await orderNow(), num(q.get("n")))).versions,
 	/** 版 v と、いまの画面（編集を当てた後）を比べる */
 	"POST /api/diff": async (_q, body) => startJob("diff", async log => {
