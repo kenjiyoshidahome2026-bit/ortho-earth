@@ -68,7 +68,7 @@ function reshape(id: string, mesh: EditMesh, de = 0, dn = 0, deg = 0, how: "rigi
 const edited = (id: string, mesh: EditMesh): EditEntry => { const e = entry(id); return { mesh, how: "manual", ...(e?.source ? { source: e.source } : {}), ...(e?.license ? { license: e.license } : {}), ...(e?.lod ? { lod: e.lod } : {}) }; };
 
 // ── 画面の切り替え ──
-function show(v: "map" | "3d"): void { document.body.dataset.view = v; $("tab-map").setAttribute("aria-pressed", String(v === "map")); $("tab-3d").setAttribute("aria-pressed", String(v === "3d")); if (v === "map") { map?.setStatus(state.cover, state.edits.map(e => e.npix)); } else { showWhere(); view.resize(); } }
+function show(v: "map" | "3d"): void { document.body.dataset.view = v; $("tab-map").setAttribute("aria-pressed", String(v === "map")); $("tab-3d").setAttribute("aria-pressed", String(v === "3d")); if (v === "map") { map?.setEdited(state.edits.map(e => e.npix)); } else { showWhere(); view.resize(); } }
 async function openCell(n: number): Promise<void> {
 	if (job || busyCell) { $("map-note").textContent = "処理が終わるまで、ほかのタイルは開けません。"; return; }
 	await flush(); $("map-note").textContent = `タイル ${cellName(state.order, n)} を読んでいます…`;
@@ -97,7 +97,7 @@ async function loadGround(t: api.OpenTile): Promise<void> {
 /** 形はそのままで、足元を地面に着ける */
 const onGround = (m: EditMesh): { mesh: EditMesh; shift: number } | null => typeof ground === "function" ? settle(m, ground) : null;
 const inBox = (s: api.Source, lon: number, lat: number): boolean => lon >= s.bbox[0] && lat >= s.bbox[1] && lon <= s.bbox[2] && lat <= s.bbox[3];
-let gridOrder = 0, mapTrouble = ""; const gridNote = (): void => { $("map-note").textContent = mapTrouble || (gridOrder >= state.order ? "" : `いまの枠は Norder ${gridOrder} です。拡大して Norder ${state.order} になると、升を選べます。`); $("map-note").parentElement!.classList.toggle("no-grid", gridOrder < state.order || !!mapTrouble); };
+let gridOrder = 0, mapTrouble = ""; const gridNote = (): void => { $("map-note").textContent = mapTrouble || (gridOrder >= state.order ? "" : `いまの枠は Norder ${gridOrder} です。拡大して Norder ${state.order} になると、升を選べます。`); $("map-note").parentElement!.classList.toggle("no-grid", gridOrder < state.order || !!mapTrouble); $("map-note").parentElement!.classList.toggle("no-edits", !state.edits.length); };
 function tool(t: Tool): void { rowFrom = null; rowRun = false; view.setRowStart(null); view.setTool(t); for (const b of document.querySelectorAll<HTMLElement>("[data-tool]")) b.setAttribute("aria-pressed", String(b.dataset.tool === t)); hint(); if (open) panel(); }
 function hint(s?: string): void { $("tool-hint").textContent = s ?? (view.tool === "tree" ? TREE_HINT[plan.row ? "row" : "one"] : view.tool === "move" && treeSel.length ? "選んだ木をドラッグして動かします。" : (view.tool === "face" || view.tool === "vertex" || view.tool === "move") && sel.length !== 1 ? "先に建物を 1 棟クリックして選びます。" : HINT[view.tool]); }
 
@@ -367,8 +367,10 @@ async function main(): Promise<void> {
 		drawing(n) { if (n) hint(n < 3 ? `${n} 点。あと ${3 - n} 点以上` : `${n} 点。最初の点かダブルクリックで閉じます`); else if (open) hint(); },
 		drawn(ring, baseZ) { ask(ring, baseZ); },
 	}); } catch (e) { $("map-note").textContent = (e as Error).message; return; }
-	map = await createTileMap($("map"), state.order, { pick: n => { void openCell(n); }, hover: n => { if (document.body.dataset.view === "map") $("where").textContent = n === null ? "" : `タイル ${cellName(state.order, n)}`; }, grid: o => { gridOrder = o; gridNote(); }, trouble: r => { mapTrouble = `地図のデータを読めません（${r}）。通信を確かめて、頁を開き直してください。`; gridNote(); } });
-	map.setStatus(state.cover, state.edits.map(e => e.npix)); $<HTMLButtonElement>("publish").disabled = !state.edits.length;
+	map = await createTileMap($("map"), state.order, { pick: n => { void openCell(n); }, hover: h => { if (document.body.dataset.view === "map") $("where").textContent = h ? `${cellName(h.o, h.n)}（Norder ${h.o}・1 辺 ${h.side >= 1e4 ? Math.round(h.side / 1e3) : (h.side / 1e3).toFixed(1)} km）` : ""; }, grid: o => { gridOrder = o; gridNote(); }, trouble: r => { mapTrouble = `地図のデータを読めません（${r}）。通信を確かめて、頁を開き直してください。`; gridNote(); } });
+	const gridBox = $<HTMLInputElement>("grid"); gridBox.onchange = () => map.setGrid(gridBox.checked);
+	addEventListener("keydown", e => { if (e.key.toLowerCase() === "g" && !e.metaKey && !e.ctrlKey && !(e.target instanceof HTMLInputElement && e.target.type !== "checkbox") && document.body.dataset.view === "map") gridBox.click(); });
+	map.setEdited(state.edits.map(e => e.npix)); $<HTMLButtonElement>("publish").disabled = !state.edits.length;
 	view.loadGlb = api.getGlb;
 	if (state.job) $("map-note").textContent = "前に始めた処理がまだ動いています。";
 	$("tab-map").onclick = () => show("map"); $("tab-3d").onclick = () => show("3d"); $("whole").onclick = () => view.home(); $("osm-map").onclick = () => { mapOn = !mapOn; if (!mapOn) mapOnly = false; applyMap(); }; $("map-only").onclick = () => { mapOnly = !mapOnly; if (mapOnly) mapOn = true; applyMap(); }; $("undo").onclick = () => travel(undo, redo, "before"); $("redo").onclick = () => travel(redo, undo, "after"); $("publish").onclick = () => { void publish(); };
