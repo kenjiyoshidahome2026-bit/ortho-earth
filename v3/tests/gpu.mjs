@@ -1,5 +1,5 @@
 // 本物の WebGPU（Chromium の SwiftShader）で demo の束を描き、絵の画素を見る。絵は tests/shots/ に残す。
-// Playwright は repo の根の物を使う（別のブラウザなら CHROMIUM=<path>）。node tests/gpu.mjs [dpr]
+// Playwright は repo の根の物を使う（別のブラウザなら CHROMIUM=<path>）。node tests/gpu.mjs [dpr] [描く場面,…]
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -20,7 +20,7 @@ try {
 	const px = (x, y) => page.evaluate(([x, y]) => window.pixel(x, y), [x * dpr, y * dpr]);
 	const near = (c, want, tol, what) => assert.ok(c.slice(0, 3).every((v, i) => Math.abs(v - want[i]) <= tol), `${what}: ${c.slice(0, 3)} is not near ${want}`);
 	const [clon, clat] = CITY, [flon, flat] = FUJI;
-	const cases = {
+	const only = process.argv[3]?.split(","), cases = {
 		globe: [{ lon: 137, lat: 30, zoom: 2.3, pitch: 0, bearing: 0 }, async () => { const c = await px(8, 8); assert.ok(c[2] < 80, `space is dark: ${c}`); const s = await px(600, 330); assert.ok(s[2] > s[0] + 20, `the Pacific is blue: ${s}`); }],
 		japan: [{ lon: 138.5, lat: 36.5, zoom: 5.6, pitch: 0, bearing: 0 }],
 		fuji: [{ lon: flon, lat: flat, zoom: 11.3, pitch: 68, bearing: 20 }, async () => {
@@ -29,9 +29,14 @@ try {
 		town: [{ lon: clon, lat: clat, zoom: 14.6, pitch: 0, bearing: 0 }, async () => { const p = await page.evaluate(([lon, lat]) => window.globe.project([lon - 800 / 90400, lat + 550 / 111000]), CITY); near(await px(Math.round(p[0]), Math.round(p[1])), [0xd6, 0xe6, 0xc8], 14, "the park is green"); }],
 		city: [{ lon: clon, lat: clat, zoom: 16.4, pitch: 58, bearing: 30 }],
 		street: [{ lon: clon + 0.002, lat: clat, zoom: 18.6, pitch: 35, bearing: -20 }],
+		avenue: [{ lon: clon - 480 / 90400, lat: clat + 300 / 111000, zoom: 19, pitch: 62, bearing: 8 }, async () => {
+			const p = await page.evaluate(([lon, lat]) => window.globe.project([lon, lat], 9), [clon - 471 / 90400, clat + 308 / 111000]); assert.ok(p, "a tree is in view"); }],
+		pylons: [{ lon: clon - 400 / 90400, lat: clat + 1150 / 111000, zoom: 18, pitch: 70, bearing: 60 }],
+		plan: [{ lon: clon - 400 / 90400, lat: clat + 1150 / 111000, zoom: 17.6, pitch: 0, bearing: 0 }],
 		pole: [{ lon: 0, lat: 89.9, zoom: 3.5, pitch: 0, bearing: 0 }],
 	};
 	for (const [name, [view, check]] of Object.entries(cases)) {
+		if (only && !only.includes(name)) continue;
 		const t = Date.now(), url = await page.evaluate(v => window.shot(v), view);
 		writeFileSync(new URL(name + ".png", out), Buffer.from(url.split(",")[1], "base64"));
 		let r = "ok"; try { await check?.(); } catch (e) { r = "FAILED " + e.message; failed++; }

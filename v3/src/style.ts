@@ -23,6 +23,8 @@ export const SEA_TINT: Stops = [[5, 1], [8, 0]];
 export const SHADE = 0.45, SHADE_SLOPE: Stops = [[2, 14], [6, 6], [10, 2.2], [13, 1.4]];
 
 export interface Road { kinds: readonly string[]; /** kind_detail で絞る */ detail?: readonly string[]; from: number; color: string; width: Stops; casing?: { from: number; color: string; add: Stops } }
+/** トンネル：点線（太さの倍数で、線と間）と濃さ */
+export const TUNNEL = { on: 1, off: 1.6, from: 13, strength: 0.6 };
 /** 下から順に描く */
 export const ROADS: readonly Road[] = [
 	{ kinds: ["path"], from: 16, color: "#ddd6cb", width: [[15, 0.5], [18, 1.6], [21, 4]] },
@@ -36,8 +38,13 @@ export const RIVERS: Record<string, { from: number; width: Stops }> = {
 	river: { from: 10, width: [[10, 0.6], [13, 1.2], [16, 2.4]] }, canal: { from: 13, width: [[13, 0.8], [16, 1.8]] }, stream: { from: 15, width: [[15, 0.8], [18, 2]] },
 };
 
-/** 建物：出し始める zoom と、伸びる区間・遠くまで出す範囲（注視点までの距離の倍）・高さの無い建物の高さ（m） */
-export const BUILDINGS = { from: 16, rise: [16, 17] as const, range: 5, maxTiles: 60, defaultHeight: 10 };
+/** 建物：出し始める zoom・立てる区間（rise の始めは tall m より高い棟だけが立ち、寄るほど下限が下がって終わりで全部立つ。低い棟は足形だけ）・遠くまで出す範囲（注視点までの距離の倍）・高さの無い建物の高さ（m） */
+export const BUILDINGS = { from: 16, rise: [16, 17] as const, tall: 150, range: 5, maxTiles: 60, defaultHeight: 10 };
+
+/** 木：育つ zoom の区間（真上からは出さない）・色（薄めに）・道と水の線の半分の幅（m・ここへは立てない） */
+export const TREES = { grow: [17.6, 18.2] as const, conifer: [0.82, 0.89, 0.79], broadleaf: [0.86, 0.92, 0.82], clear: { highway: 7, major_road: 5, minor_road: 3.5, path: 1.5, rail: 3, river: 6, canal: 4, stream: 2, ditch: 1, drain: 1 } as Record<string, number> };
+/** 鉄塔と電線：鉄塔が立つ区間・電線が現れる区間・色・たるみ（径間に対する割合）・電線の太さ（CSS px）・電線の間隔 gap m が fade px より細かく見える遠くでは消す */
+export const WIRES = { from: 16, rise: [16, 16.5] as const, show: [16.5, 17] as const, pylon: [0.64, 0.65, 0.67], wire: "#b0b2b6", sag: 0.035, width: 1.2, gap: 8, fade: [2.5, 9] as const };
 
 export interface PlaceStyle { rank: number; from: number; to: number; size: Stops; color: string; bold?: boolean }
 const INK = "#3b3a40", SOFT = "#5d5a63";

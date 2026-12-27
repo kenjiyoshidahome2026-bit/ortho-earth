@@ -1,11 +1,11 @@
 // タイルの木（基底 12 面の四分木）：見えるタイルを選び、worker に作らせ、GPU の上に置き、古い物から捨てる。
 import { cellOf, lonLatToXYF, nestOf } from "equaltiles";
 import type { Eye } from "./camera.ts";
-import type { BuildingMesh, Drawable, Gpu, GroundMesh } from "./gpu.ts";
+import type { BuildingMesh, Drawable, Gpu, GroundMesh, PropMesh } from "./gpu.ts";
 import { GRID, tileCenter } from "./ground.ts";
 import { A, F, along, dot, ecef, len, sub, tilePoint, tileSide, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
-import { BUILDINGS } from "./style.ts";
+import { BUILDINGS, TREES, WIRES } from "./style.ts";
 import type { Answer, Ask, Job, Jobs, Place } from "./worker.ts";
 
 /** 番地で決まる 1 枚。物（mesh）は worker が作り終えてから入る */
@@ -16,6 +16,7 @@ export class Tile {
 	mesh: GroundMesh | null = null; heights: Float32Array | null = null;
 	private min = 0; private max = 500;
 	buildings: BuildingMesh | null | undefined = undefined;   // undefined＝まだ・null＝建物が無い
+	trees: PropMesh | null | undefined = undefined; power: PropMesh | null | undefined = undefined;
 	places: Place[] | undefined = undefined;
 	/** 最後に使ったコマ・次に頼んでよい時刻（失敗の後） */
 	used = 0; retry = 0;
@@ -59,16 +60,17 @@ class Workers {
 	stop(): void { for (const { w } of this.list) w.terminate(); this.waits.clear(); }
 }
 
-export interface Picked { ground: Tile[]; buildings: Tile[]; places: Tile[]; /** まだ届いていない物の数 */ missing: number }
+export interface Picked { ground: Tile[]; buildings: Tile[]; trees: Tile[]; power: Tile[]; places: Tile[]; /** まだ届いていない物の数 */ missing: number }
 export interface TilesOptions { gpu: Gpu; dpr: number; workers: number; budget: number; maxOrder: number; changed(): void; failed(what: string): void }
-interface Want { t: Tile; job: "ground" | "buildings" | "places"; rank: number; /** 1 枚で広く埋まる粗い祖先 */ wide?: boolean }
+interface Want { t: Tile; job: "ground" | "buildings" | "trees" | "power" | "places"; rank: number; /** 1 枚で広く埋まる粗い祖先 */ wide?: boolean }
+type Standing = "buildings" | "trees" | "power";
 /** 届いた物を GPU へ上げるのに 1 コマで使ってよい時間（ms）。溜まった分は次のコマへ＝着地で引っ掛からない */
 const LAND_MS = 4;
 
 export class Tiles {
 	readonly roots = Array.from({ length: 12 }, (_, f) => new Tile(0, f, null));
 	readonly pool: Workers;
-	placeOrders: number[] = []; buildingOrder = -1;
+	placeOrders: number[] = []; buildingOrder = -1; powerOrder = -1;
 	private o: TilesOptions; private frame = 0; private wants: Want[] = []; private ahead: Want[] | null = null; private landed: (() => void)[] = [];
 	private live = new Set<Tile>(); private bytes = 0;
 	constructor(o: TilesOptions) { this.o = o; this.pool = new Workers(o.workers); }
@@ -81,7 +83,7 @@ export class Tiles {
 	/** 目の場所から、描くタイルと頼むタイルを決める */
 	pick(eye: Eye, zoom: number, clearance: number): Picked {
 		this.frame++; this.wants = [];
-		const cull = new Cull(eye), { dpr } = this.o, px = eye.focal * dpr, out: Picked = { ground: [], buildings: [], places: [], missing: 0 };
+		const cull = new Cull(eye), { dpr } = this.o, px = eye.focal * dpr, out: Picked = { ground: [], buildings: [], trees: [], power: [], places: [], missing: 0 };
 		const aim = along(eye.pos, eye.fwd, eye.dist);
 		// 取る順＝画面の中心に近い順（v2 の結論：手前からでも奥からでもなく、見ている所から埋まるのがいちばん綺麗）
 		const rank = (t: Tile) => len(sub(t.center, aim));
@@ -113,7 +115,9 @@ export class Tiles {
 		for (const r of this.roots) visit(r);
 		// 近い物から描く＝後ろの画素は深度で落ちる
 		if (pitched(eye)) out.ground.sort((a, b) => len(sub(a.center, eye.pos)) - len(sub(b.center, eye.pos)));
-		if (zoom >= BUILDINGS.from && this.buildingOrder >= 0) this.pickBuildings(cull, eye, near, out, t => want(t, "buildings", rank(t) * 2));
+		const stand = (job: Standing, from: number, order: number) => { if (zoom >= from && order >= 0) this.pickStanding(job, order, cull, eye, near, out, t => want(t, job, rank(t) * 2)); };
+		stand("buildings", BUILDINGS.from, this.buildingOrder); stand("power", WIRES.from, this.powerOrder);
+		if (dot(eye.fwd, eye.ground) > -0.9998) stand("trees", TREES.grow[0], this.buildingOrder);   // 真上からは木を出さない
 		this.pickPlaces(out, want);
 		return out;
 	}
@@ -121,17 +125,17 @@ export class Tiles {
 		for (const k of kids) { if (cull.hidden(k.sphere())) continue; if (k.mesh) { k.used = this.frame; out.push(k); } else if (!k.kids || !this.fromKids(k.kids, cull, out)) return false; }
 		return true;
 	}
-	private pickBuildings(cull: Cull, eye: Eye, near: (s: { c: V3; r: number }) => number, out: Picked, want: (t: Tile) => void): void {
+	private pickStanding(job: Standing, order: number, cull: Cull, eye: Eye, near: (s: { c: V3; r: number }) => number, out: Picked, want: (t: Tile) => void): void {
 		const found: { t: Tile; d: number }[] = [], range = eye.dist * BUILDINGS.range;
 		const visit = (t: Tile): void => {
 			const b = t.sphere(), s = { c: b.c, r: b.r + 300 }, d = near(s); if (d > range || cull.hidden(s)) return;
-			if (t.order < this.buildingOrder) { for (const k of t.children()) visit(k); return; }
+			if (t.order < order) { for (const k of t.children()) visit(k); return; }
 			found.push({ t, d });
 		};
 		for (const r of this.roots) visit(r);
 		for (const { t } of found.sort((a, b) => a.d - b.d).slice(0, BUILDINGS.maxTiles)) {
 			t.used = this.frame;
-			if (t.buildings === undefined) want(t); else if (t.buildings) out.buildings.push(t);
+			if (t[job] === undefined) want(t); else if (t[job]) out[job].push(t);
 		}
 	}
 	private pickPlaces(out: Picked, want: (t: Tile, j: "places", rank: number) => void): void {
@@ -143,8 +147,8 @@ export class Tiles {
 	/** 頼む・捨てる。動いているコマでも呼んでよい（1 回にする仕事は決まっている） */
 	pump(): void {
 		const now = performance.now();
+		if (this.landed.length) this.o.changed();   // 着地した物が絵に入るのは次のコマ＝必ずもう 1 コマ描く
 		while (this.landed.length) { this.landed.shift()!(); if (performance.now() - now > LAND_MS) break; }
-		if (this.landed.length) this.o.changed();
 		// 待ち列はコマごとに作り直す＝もう見えない物の頼みは出ない。worker へは手が空いた時だけ渡す
 		const by = (a: Want, b: Want) => a.rank - b.rank, list = this.wants.sort(by);
 		for (const { t, job } of (this.ahead ? [...list.filter(w => w.wide), ...this.ahead.sort(by)] : list).filter(missing)) {   // missing＝選んだ後、上で着地した物をもう 1 度頼まない
@@ -161,14 +165,15 @@ export class Tiles {
 		const add = <T extends Drawable>(d: T): T => { this.bytes += d.bytes; this.live.add(t); return d; };
 		if (job === "places") t.places = v as Place[];
 		else if (job === "buildings") { const b = v as Jobs["buildings"][1]; t.buildings = b && add(this.o.gpu.addBuildings(t.center, b)); }
+		else if (job !== "ground") { const p = v as Jobs["trees"][1]; t[job] = p && add(this.o.gpu.addProps(t.center, p)); }
 		else { const g = v as Jobs["ground"][1]; t.heights = g.heights; t.setRange(g.min, g.max); t.mesh = add(this.o.gpu.addGround(t.center, g)); }
 	}
 	/** 予算を超えたら、しばらく使っていない物から捨てる。基底の 12 枚は残す */
 	private trim(): void {
 		for (const t of [...this.live].filter(t => t.order > 0 && Math.abs(t.used) < this.frame - 1).sort((a, b) => Math.abs(a.used) - Math.abs(b.used))) {
 			if (this.bytes <= this.o.budget * 0.8) break;
-			for (const d of [t.mesh, t.buildings]) if (d) { this.bytes -= d.bytes; d.destroy(); }
-			t.mesh = null; t.heights = null; t.buildings = undefined; this.live.delete(t);
+			for (const d of [t.mesh, t.buildings, t.trees, t.power]) if (d) { this.bytes -= d.bytes; d.destroy(); }
+			t.mesh = null; t.heights = null; t.buildings = t.trees = t.power = undefined; this.live.delete(t);
 		}
 	}
 	/** 今ある一番細かい格子から読む地面の高さ（m）。まだ無ければ null */
@@ -186,7 +191,7 @@ export class Tiles {
 		return (h[i] * (1 - fx) + h[i + 1] * fx) * (1 - fy) + (h[i + GRID + 1] * (1 - fx) + h[i + GRID + 2] * fx) * fy;
 	}
 	get stats(): { tiles: number; megabytes: number; loading: number } { return { tiles: this.live.size, megabytes: Math.round(this.bytes / 1e6), loading: this.pool.load + this.landed.length }; }
-	destroy(): void { this.pool.stop(); this.landed = []; for (const t of this.live) { t.mesh?.destroy(); t.buildings?.destroy(); } this.live.clear(); }
+	destroy(): void { this.pool.stop(); this.landed = []; for (const t of this.live) { t.mesh?.destroy(); t.buildings?.destroy(); t.trees?.destroy(); t.power?.destroy(); } this.live.clear(); }
 }
 /** 画面の上の 1 辺がこの画素数（端末の画素）を超えたら 4 つに割る。絵は 512 画素 */
 const SPLIT = 600;

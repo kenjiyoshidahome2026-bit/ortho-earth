@@ -1,0 +1,55 @@
+// 木・鉄塔・電線と、道の線分（束は偽物）。
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cellOf, lonLatToNest, lonLatToXYF } from "equaltiles";
+import { Data, Heights } from "../src/data.ts";
+import { GRID, GROUND_STRIDE, tileCenter } from "../src/ground.ts";
+import { ROUND, buildLines } from "../src/lines.ts";
+import { ecef, len, sub, tilePoint, tileSide } from "../src/math.ts";
+import { MODELS, TOWER, buildPower, buildTrees, models } from "../src/props.ts";
+
+const O = 12, ID = lonLatToNest(139.7, 35.7, O), SIDE = tileSide(O), at = tilePoint(O, ID);
+const feature = (type, props, ...parts) => { const p = parts.map(q => Float32Array.from(q)), xs = p.flatMap(q => [...q].filter((_, i) => !(i & 1))), ys = p.flatMap(q => [...q].filter((_, i) => i & 1)); return { type, props, parts: p, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }; };
+const layer = (...features) => ({ features, meshes: [] });
+const fake = o => ({ buildings: async () => null, layers: async () => new Map(), heights: async () => new Heights(null, 0, 0), power: async () => [], ...o });
+/** 置いた物を読み戻す */
+const items = p => Array.from({ length: p.items.byteLength / 28 }, (_, i) => { const f = new Float32Array(p.items, i * 28, 6); return { at: [f[0], f[1], f[2]], height: f[3], wide: f[4] }; });
+const place = (x, y, h) => sub(ecef(...at(x, y), h), tileCenter(O, ID));
+
+test("型は高さ 1 に収まり、番号ごとに並ぶ", () => {
+	const { vertices, ranges } = models(); assert.equal(ranges.length, MODELS); assert.equal(ranges.at(-1)[0] + ranges.at(-1)[1], vertices.length / 6);
+	for (let i = 0; i < vertices.length; i += 6) { assert.ok(vertices[i + 2] > -0.01 && vertices[i + 2] < 1.01); assert.ok(Math.abs(Math.hypot(...vertices.subarray(i + 3, i + 6)) - 1) < 1e-5); }
+});
+test("木：足元の標高は点の順・道からはよける・水の上と道に挟まれた所には立てない", async () => {
+	const m = 1 / SIDE, water = feature(2, { kind: "water" }, [0.6, 0.6, 0.8, 0.6, 0.8, 0.8, 0.6, 0.8]);
+	const roads = layer(feature(1, { kind: "major_road" }, [0.5, 0, 0.5, 1]), feature(1, { kind: "major_road" }, [0.2, 0, 0.2, 1]), feature(1, { kind: "major_road" }, [0.2 + 11 * m, 0, 0.2 + 11 * m, 1]));
+	const trees = layer(feature(0, { kind: 1, h: 10, d: 0, ground: "12,34,56,78" }, [0.4, 0.1], [0.5 + 2 * m, 0.3], [0.7, 0.7], [0.2 + 5.5 * m, 0.5]));
+	const p = await buildTrees(fake({ buildings: async () => new Map([["trees", trees]]), layers: async () => new Map([["roads", { order: O, data: roads }], ["water", { order: O, data: layer(water) }]]) }), O, ID), t = items(p);
+	assert.equal(t.length, 2); assert.deepEqual(p.ranges[1], [0, 2]); assert.equal(t[0].height, 10);
+	assert.ok(len(sub(t[0].at, place(0.4, 0.1, 12))) < 0.01);
+	assert.ok(len(sub(t[1].at, place(0.5 + (5 + 3.8 + 0.5) * m, 0.3, 34))) < 0.1, "moved off the road by half its width, the crown and 0.5 m");
+});
+test("鉄塔と電線：端が隣のタイルでも張る・端の無い線は張らない・たるむ", async () => {
+	const c = cellOf(O, ID), n = 2 ** O, next = lonLatToNest(...at(1.05, 0.5), O), d = cellOf(O, next);
+	const inNext = (x, y) => { const f = lonLatToXYF(...at(x, y)); assert.equal(f.face, c.face); return [f.x * n - d.ix, f.y * n - d.iy]; };
+	const tower = (x, y) => feature(0, { kind: "tower", h: 50, az: Math.PI / 2, t: 0, gnd: 100 }, [x, y]);
+	const tiles = { [ID]: [tower(0.9, 0.5), feature(1, { kind: "span", n: 6 }, [0.9, 0.5, 1.05, 0.5]), feature(1, { kind: "span", n: 6 }, [0.9, 0.5, 0.7, 0.2])], [next]: [tower(...inNext(1.05, 0.5))] };
+	const p = await buildPower(fake({ power: async (o, id) => tiles[id] ?? [] }), O, ID);
+	assert.deepEqual(p.ranges[TOWER], [0, 1]); assert.equal(p.wires.length, 8 * 16 * 8);   // 電線 6 本と地線 2 本・16 節・8 数
+	const w = p.wires, first = w[3], middle = w[8 * 8 + 3], last = w[15 * 8 + 7]; assert.ok(Math.abs(first - 0.59 * 50) < 0.01 && Math.abs(last - first) < 0.01 && middle < first - 5, `${first} ${middle} ${last}`);
+	assert.ok(len(sub([w[0], w[1], w[2]], place(0.9, 0.5, 100))) < 50);
+});
+test("建物の直しの束に木が無ければ、元の束の木を残す", async () => {
+	const data = new Data({}), v = t => ({ bundle: { maxOrder: O }, tile: async () => t });
+	data.blds = [v(new Map([["buildings", "old"], ["trees", "trees"]])), v(new Map([["buildings", "new"]]))];
+	const t = await data.buildings(O, ID); assert.equal(t.get("buildings"), "new"); assert.equal(t.get("trees"), "trees");
+});
+test("道：網の目で切った線分は切れ目なく続き、曲がり角は斜めに突き合わせ、端だけ丸い", () => {
+	const size = (GRID + 1) ** 2 + 4 * (GRID + 1), mesh = new Float32Array(size * GROUND_STRIDE / 4), center = tileCenter(O, ID);
+	for (let r = 0, i = 0; r <= GRID; r++) for (let c = 0; c <= GRID; c++, i++) mesh.set(sub(ecef(...at(c / GRID, r / GRID), 5), center), i * 5);
+	const l = buildLines({ order: O, data: layer(feature(1, { kind: "major_road" }, [0.1, 0.1, 0.4, 0.12, 0.6, 0.3])) }, O, ID, 1, mesh.buffer), s = new Float32Array(l.segments), n = s.length / 10;
+	assert.ok(n > 10); assert.equal(s[8], ROUND); assert.equal(s[(n - 1) * 10 + 9], ROUND);
+	let turns = 0;
+	for (let i = 1; i < n; i++) { const a = s.subarray((i - 1) * 10, i * 10), b = s.subarray(i * 10, (i + 1) * 10); assert.deepEqual([...a.subarray(3, 6)], [...b.subarray(0, 3)]); assert.equal(a[9], b[8]); if (Math.abs(a[9]) > 0.1) turns++; else assert.ok(Math.abs(a[9]) < 0.01, a[9]); }
+	assert.equal(turns, 1);
+});

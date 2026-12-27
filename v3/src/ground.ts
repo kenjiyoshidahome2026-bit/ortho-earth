@@ -3,22 +3,25 @@
 import type { Data, Feature, Found, Heights, Layer } from "./data.ts";
 import { D2R, clamp, ecef, frameAt, dot, smoothstep, sub, tilePoint, tileSide } from "./math.ts";
 import type { V3 } from "./math.ts";
+import { buildLines } from "./lines.ts";
+import type { Lines } from "./lines.ts";
 import { metersPerPixel } from "./camera.ts";
-import { GREEN, LAND, RIVER, RIVERS, ROADS, SHADE, SHADE_SLOPE, WATER, at } from "./style.ts";
+import { GREEN, LAND, RIVER, RIVERS, SHADE, SHADE_SLOPE, WATER, at } from "./style.ts";
 
 /** 絵の 1 辺（画素）と、格子の分割 */
 export const TEX = 512, GRID = 64;
 /** 1 頂点＝位置（f32×3・タイルの中心から）＋絵の位置（unorm16×2）＋標高（f32・海は深さ＝色を塗るのは shaders.ts） */
 export const GROUND_STRIDE = 20;
 
-export interface Ground { vertices: ArrayBuffer; picture: ImageBitmap; /** 格子の高さ（m・(GRID+1)²・行＝v） */ heights: Float32Array; min: number; max: number }
+export interface Ground { vertices: ArrayBuffer; picture: ImageBitmap; /** 格子の高さ（m・(GRID+1)²・行＝v） */ heights: Float32Array; min: number; max: number; lines: Lines | null }
 
 export async function buildGround(data: Data, order: number, npix: number, dpr: number): Promise<Ground> {
 	const [layers, dem] = await Promise.all([data.layers(order, npix), data.heights(order, npix)]);
 	const heights = surface(dem, landMask(layers, order, npix));
 	let min = Infinity, max = -Infinity;
 	for (const h of heights) { if (h < min) min = h; if (h > max) max = h; }
-	return { vertices: mesh(order, npix, heights, dem), picture: paint(layers, dem, order, npix, dpr), heights, min, max };
+	const vertices = mesh(order, npix, heights, dem);
+	return { vertices, lines: buildLines(layers.get("roads"), order, npix, dpr, vertices), picture: paint(layers, dem, order, npix, dpr), heights, min, max };
 }
 
 /** 海の上は 0 m（深さは色だけで見せる）。陸は海面より低くてもそのまま（死海・干拓地） */
@@ -64,8 +67,8 @@ export function tileCenter(order: number, npix: number): V3 { const [lon, lat] =
 
 type Ctx = OffscreenCanvasRenderingContext2D;
 /** 祖先のタイルの座標（0〜1）→ この絵の画素 */
-interface Window { s: number; x: number; y: number; /** この絵が占める範囲（祖先の座標・縁に少し余り） */ box: [number, number, number, number] }
-function windowOf(order: number, npix: number, from: number, size: number, pad = 0): Window {
+export interface Window { s: number; x: number; y: number; /** この絵が占める範囲（祖先の座標・縁に少し余り） */ box: [number, number, number, number] }
+export function windowOf(order: number, npix: number, from: number, size: number, pad = 0): Window {
 	const d = order - from, n = 2 ** d; let ix = 0, iy = 0;
 	for (let j = 0, q = npix; j < d; j++, q = Math.floor(q / 4)) { ix += (q % 4 & 1) * 2 ** j; iy += (q % 4 >> 1) * 2 ** j; }
 	const m = 24 / size;
@@ -86,16 +89,19 @@ function jacobian(order: number, npix: number, u = 0.5, v = 0.5, d = 0.05): [num
 	return [dot(x, e) / d, dot(x, n) / d, dot(y, e) / d, dot(y, n) / d];
 }
 
+/** 絵の 1 画素＝画面の 1 画素になる zoom */
+export const tileZoom = (order: number, dpr: number): number => Math.log2(metersPerPixel(0) / (tileSide(order) / TEX * dpr));
+
 function paint(layers: Map<string, Found<Layer>>, dem: Heights, order: number, npix: number, dpr: number): ImageBitmap {
 	const cv = new OffscreenCanvas(TEX, TEX), g = cv.getContext("2d", { alpha: false })!;
-	const side = tileSide(order), z = Math.log2(metersPerPixel(0) / (side / TEX * dpr));   // 絵の 1 画素＝画面の 1 画素になる zoom
+	const side = tileSide(order), z = tileZoom(order, dpr);
 	const each = (name: string, type: number, fn: (f: Feature, w: Window) => void) => {
 		const l = layers.get(name); if (!l) return;
 		const w = windowOf(order, npix, l.order, TEX);
 		for (const f of l.data.features) if (f.type === type && inside(f, w)) fn(f, w);
 	};
 	const relief = new Relief(dem, order, npix);
-	// 海 → 陸 → 緑 → 陰影 → 水 → 道（標高の色は描く時に掛ける＝段の違うタイルの間に色の境が出ない）
+	// 海 → 陸 → 緑 → 陰影 → 水（道は lines.ts。標高の色は描く時に掛ける＝段の違うタイルの間に色の境が出ない）
 	g.fillStyle = WATER; g.fillRect(0, 0, TEX, TEX);
 	g.save();
 	g.beginPath();
@@ -107,26 +113,14 @@ function paint(layers: Map<string, Found<Layer>>, dem: Heights, order: number, n
 
 	const [a, b, c, d] = jacobian(order, npix).map(v => v / side), det = a * d - b * c;
 	/** 太さを地面の上で同じにして引く：形は絵の座標でなぞり、ペン先だけ升の歪みの逆に変える */
-	const stroke = (color: string, width: number, dash: number[] = []) => {
+	const stroke = (color: string, width: number) => {
 		g.save(); g.setTransform(d / det, -b / det, -c / det, a / det, 0, 0);
-		g.strokeStyle = color; g.lineWidth = width * dpr; g.setLineDash(dash.map(v => v * width * dpr)); g.stroke(); g.restore();
+		g.strokeStyle = color; g.lineWidth = width * dpr; g.stroke(); g.restore();
 	};
 	g.lineCap = g.lineJoin = "round";
 	each("water", 1, (f, w) => { const r = RIVERS[f.props.kind]; if (r && z >= r.from - 0.5) { trace(g, f, w); stroke(RIVER, at(r.width, z)); } });
 	each("water", 2, (f, w) => { trace(g, f, w); g.fillStyle = WATER; g.fill("evenodd"); });
 
-	const roads = layers.get("roads");
-	if (roads) {
-		const w = windowOf(order, npix, roads.order, TEX), rank = (f: Feature) => ROADS.findIndex(r => r.kinds.includes(f.props.kind) && (!r.detail || r.detail.includes(f.props.kind_detail)));
-		const list: Feature[][] = ROADS.map(() => []);
-		for (const f of roads.data.features) if (f.type === 1 && inside(f, w)) { const i = rank(f); if (i >= 0 && z >= ROADS[i].from - 0.5) list[i].push(f); }
-		// トンネルは地上の道の下に、点線で薄く
-		g.globalAlpha = 0.6; g.lineCap = "butt";
-		list.forEach((fs, i) => { if (z >= 13) for (const f of fs) if (f.props.is_tunnel) { trace(g, f, w); stroke(ROADS[i].color, at(ROADS[i].width, z), [1, 1.6]); } });
-		g.globalAlpha = 1; g.lineCap = "round";
-		list.forEach((fs, i) => { const e = ROADS[i].casing; if (e && z >= e.from) for (const f of fs) if (!f.props.is_tunnel) { trace(g, f, w); stroke(e.color, at(ROADS[i].width, z) + at(e.add, z)); } });
-		list.forEach((fs, i) => { for (const f of fs) if (!f.props.is_tunnel) { trace(g, f, w); stroke(ROADS[i].color, at(ROADS[i].width, z)); } });
-	}
 	return cv.transferToImageBitmap();
 }
 

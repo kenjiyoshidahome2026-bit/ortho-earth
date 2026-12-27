@@ -4,16 +4,20 @@ import { Data } from "./data.ts";
 import { buildGround } from "./ground.ts";
 import type { Ground } from "./ground.ts";
 import type { Buildings } from "./buildings.ts";
+import { buildPower, buildTrees } from "./props.ts";
+import type { Props } from "./props.ts";
 import type { Sources } from "./sources.ts";
 import { tilePoint } from "./math.ts";
 
 export interface Place { lon: number; lat: number; h: number; props: Record<string, any> }
-export interface Opened { attribution: string[]; placeOrders: number[]; buildingOrder: number; problems: string[] }
+export interface Opened { attribution: string[]; placeOrders: number[]; buildingOrder: number; powerOrder: number; problems: string[] }
 /** 頼みの種類 → [渡す物, 返る物] */
 export interface Jobs {
 	open: [{ sources: Sources; dpr: number }, Opened];
 	ground: [{ order: number; npix: number }, Ground];
 	buildings: [{ order: number; npix: number }, Buildings | null];
+	trees: [{ order: number; npix: number }, Props | null];
+	power: [{ order: number; npix: number }, Props | null];
 	places: [{ order: number; npix: number }, Place[]];
 }
 export type Job = keyof Jobs;
@@ -24,8 +28,9 @@ let data: Data, dpr = 1;
 async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 	switch (m.job) {
 		case "open": data = new Data(m.q.sources); dpr = m.q.dpr; return [await data.open(), []];
-		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr); return [g, [g.vertices, g.picture, g.heights.buffer as ArrayBuffer]]; }
+		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr); return [g, [g.vertices, g.picture, g.heights.buffer as ArrayBuffer, ...g.lines ? [g.lines.segments] : []]]; }
 		case "buildings": { const b = await buildBuildings(data, m.q.order, m.q.npix); return [b, b ? [b.vertices.buffer as ArrayBuffer, b.indices.buffer as ArrayBuffer] : []]; }
+		case "trees": case "power": { const p = await (m.job === "trees" ? buildTrees : buildPower)(data, m.q.order, m.q.npix); return [p, p ? [p.items, ...p.wires ? [p.wires.buffer as ArrayBuffer] : []] : []]; }
 		case "places": {
 			const { order, npix } = m.q, [fs, dem] = await Promise.all([data.places(order, npix), data.heights(order, npix)]), at = tilePoint(order, npix);
 			return [fs.flatMap(f => f.type ? [] : f.parts.map((p): Place => { const [lon, lat] = at(p[0], p[1]); return { lon, lat, h: Math.max(0, dem.at(p[0], p[1])), props: f.props }; })), []];
