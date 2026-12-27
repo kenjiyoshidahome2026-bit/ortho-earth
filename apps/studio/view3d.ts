@@ -140,9 +140,9 @@ export class View3D {
 	private heading(): number { this.cam.updateMatrixWorld(); const f = this.cam.getWorldDirection(new THREE.Vector3()), u = new THREE.Vector3(0, 1, 0).transformDirection(this.cam.matrixWorld), v = Math.abs(f.z) > 0.7 ? u : f; return Math.atan2(v.x, v.y) * 180 / Math.PI; }
 	/** 斜めから見る、開いた時の見え方。向きは今のまま（start＝初めの向き） */
 	home(start = false): void { const a = (start ? 13 : this.heading()) * Math.PI / 180, r = 1540; this.ctl.target.set(0, 0, 0); this.cam.position.set(-Math.sin(a) * r, -Math.cos(a) * r, 1050); this.ctl.update(); this.draw(); }
-	/** 北を上に、真上から、升（OSM の時は並べた全部）がちょうど収まるように見る */
-	fit(): void {
-		const osm = this.mode === "osm", b = osm ? this.sheet.box : this.bounds, w = this.el.clientWidth, h = this.el.clientHeight, top = this.topInset + 10, foot = 56, side = 16, tan = Math.tan(this.cam.fov * Math.PI / 360);
+	/** 北を上に、真上から、今の升がちょうど収まるように見る（3D と OSM で同じ範囲）。all＝OSM に並べた全部を収める */
+	fit(all = false): void {
+		const osm = this.mode === "osm", b = all ? this.sheet.box : this.bounds, w = this.el.clientWidth, h = this.el.clientHeight, top = this.topInset + 10, foot = 56, side = 16, tan = Math.tan(this.cam.fov * Math.PI / 360);
 		const usable = [Math.max(80, w - 2 * side), Math.max(80, h - top - foot)], perPx = Math.max((b[2] - b[0]) / usable[0], (b[3] - b[1]) / usable[1]), d = perPx * h / 2 / tan, x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2 + (top - foot) / 2 * perPx, z = osm ? 0 : this.groundAt(0, 0);
 		this.ctl.maxDistance = Math.max(6000, d * 1.3); this.ctl.target.set(x, y, z); this.cam.position.set(x, y - d * 1e-4, z + d); this.ctl.update(); this.draw(); this.on.turned(this.heading());
 	}
@@ -152,10 +152,10 @@ export class View3D {
 	setMode(m: "3d" | "osm"): void {
 		if (m === this.mode) return; if (m === "osm") { this.endDrag(false); this.kept = { at: this.cam.position.clone(), to: this.ctl.target.clone() }; } this.mode = m; this.world.visible = m === "3d"; this.sheet.visible = m === "osm"; this.light(null);
 		const c = this.ctl, map = m === "osm"; c.enableRotate = !map; c.mouseButtons.LEFT = map ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE; c.touches.ONE = map ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE; this.gl.domElement.style.cursor = !map && this.tool === "draw" ? "crosshair" : "";
-		if (map) this.fit(); else if (this.kept) { c.maxDistance = 6000; c.target.copy(this.kept.to); this.cam.position.copy(this.kept.at); this.kept = null; c.update(); } else this.home(true); this.draw(); this.on.turned(this.heading());
+		if (map) this.fit(true); else if (this.kept) { c.maxDistance = 6000; c.target.copy(this.kept.to); this.cam.position.copy(this.kept.at); this.kept = null; c.update(); } else this.home(true); this.draw(); this.on.turned(this.heading());
 	}
 	/** 升を替えた時に、まわりの升も入れ替える。見え方は、OSM なら全部が収まる所・3D なら向きを保って升の真ん中 */
-	setAround(home: TileFrame, around: readonly Neighbour[], start: boolean): void { this.sheet.setCells(home, around); this.over = null; this.kept = null; if (this.mode === "osm") this.fit(); else this.home(start); }
+	setAround(home: TileFrame, around: readonly Neighbour[], start: boolean): void { this.sheet.setCells(home, around); this.over = null; this.kept = null; if (this.mode === "osm") this.fit(true); else this.home(start); }
 	paintCell(npix: number, canvas: HTMLCanvasElement): void { this.sheet.paint(npix, canvas); this.draw(); }
 	markCells(edited: ReadonlySet<number>): void { this.sheet.mark(edited); this.draw(); }
 	private light(n: number | null): void { if (n === this.over) return; this.over = n; this.sheet.light(n); this.gl.domElement.style.cursor = n === null ? "" : "pointer"; this.on.overCell(n); this.draw(); }
