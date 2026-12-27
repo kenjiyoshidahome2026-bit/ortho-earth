@@ -25,7 +25,7 @@ import { encodeMltMeshLayer } from "../../tile-formats/src/mlt-mesh.ts";
 register("../../tile-formats/src/node-hook.mjs", import.meta.url);
 const { decodeMLT } = await import("../../tile-formats/src/mlt.ts"), { tidyMeshes } = await import("../../tile-formats/src/mesh-tidy.ts");
 /** 書き直す層は、形を変えずに整えて書く（重なる頂点・三角形を無くし、縮みやすい並びにする） */
-const same = {}, meshLayer = (extent, ms, name) => { const t = tidyMeshes(ms, ms.map(m => m.g), { merge: false, sort: false }); if (t.meshes.length < ms.length) { same[name] = ms.length - t.meshes.length; console.log(`升 ${name}：位置も形もまったく同じ棟 ${same[name]} 棟を 1 つにした`); } return encodeMltMeshLayer(MESH, extent, t.meshes, t.ground); };
+const same = {}, meshLayer = (extent, ms, name) => { const t = tidyMeshes(ms, ms.map(m => m.g)); if (t.meshes.length < ms.length) { same[name] = ms.length - t.meshes.length; console.log(`升 ${name}：位置も形もまったく同じ棟 ${same[name]} 棟を 1 つにした`); } return encodeMltMeshLayer(MESH, extent, t.meshes, t.ground, { deltaIndex: true }); };
 
 const opt = k => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const LIVE = opt("live"), PREV = opt("prev"), FACE = +opt("face"), PUT = opt("put"), OUT = opt("out"), ADD = (opt("add") ?? "").split(",").filter(Boolean).map(a => a.split(":"));

@@ -10,7 +10,7 @@ import { createPart, openPart, HEAD_CONV } from "../../ortho-core/scripts/lib/fa
 import { editedTrees, isNewId, structLayer } from "../src/edits.ts";
 import { groupTrees, TREE_EXTENT, TREE_LAYER } from "../src/trees.ts";
 import { tileFrame } from "../src/frame.ts";
-import { toTileMesh, roundGround, readBuildings, FLAT_LAYER, MESH_LAYER, MESH_EXTENT } from "../src/tile.ts";
+import { toTileMesh, readBuildings, FLAT_LAYER, MESH_LAYER, MESH_EXTENT } from "../src/tile.ts";
 
 export const cellName = (order, npix) => { const c = cellOf(order, npix); return `${c.ix}-${c.iy}`; };
 export const modelOf = (bytes, order, npix) => readBuildings(bytes ? decodeMLT(new Uint8Array(bytes)) : {}, order, npix);
@@ -22,7 +22,7 @@ export function cellPlan(order, npix, changes) {
 	for (const [id, mesh] of changes) {
 		if (structLayer(id)) continue;   // 橋などは structPlan
 		if (!isNewId(id)) { const [layer, i] = id.split("|"); drops.push([name, layer, +i]); }
-		if (mesh) { const m = toTileMesh(mesh, frame); if (!m) throw new Error(`${name} の ${id} は形がつぶれている`); adds.push([m, roundGround(mesh.ground)]); }
+		if (mesh) { const m = toTileMesh(mesh, frame); if (!m) throw new Error(`${name} の ${id} は形がつぶれている`); adds.push([m, mesh.ground]); }
 	}
 	return { npix, name, adds, drops, dropFlat: drops.filter(d => d[1] === FLAT_LAYER).length };
 }
