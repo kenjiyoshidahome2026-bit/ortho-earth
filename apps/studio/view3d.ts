@@ -45,7 +45,7 @@ export class View3D {
 	readonly el: HTMLElement; tool: Tool = "select";
 	private on: ViewEvents; private gl: THREE.WebGPURenderer; private scene = new THREE.Scene(); /** 3D の時に見せる物の全部 */ private world = new THREE.Group(); private sheet = new MapSheet(); private mode: "3d" | "osm" = "3d"; private kept: { at: THREE.Vector3; to: THREE.Vector3 } | null = null; private bounds: Box = [0, 0, 0, 0]; private over: number | null = null; private cam = new THREE.PerspectiveCamera(45, 1, 1, 40000); private ctl: OrbitControls; private ray = new THREE.Raycaster();
 	private z0 = 0; private batches: Batch[] = []; private solo = new Map<string, THREE.Mesh>(); private shown = new Map<string, Shown>(); private hidden = new Set<Kind>(); private ground: THREE.Mesh | null = null; private border: THREE.Line | null = null;
-	private selected: string[] = []; private also: string[] = []; private marks = new THREE.Group(); private cloud: THREE.Sprite | null = null; private ghost: THREE.Mesh | null = null; private trees: { mesh: THREE.Mesh; list: ShownTree[]; start: Uint32Array }[] = []; private treesOn = true; private treeSel = new Set<string>(); private treeDrag: { at: THREE.Vector3; last: [number, number] | null } | null = null; private rowMark: THREE.Sprite | null = null; private sketch: THREE.Vector3[] = []; private sketchLine = new THREE.Group();
+	private selected: string[] = []; private also: string[] = []; private marks = new THREE.Group(); private cloud: THREE.Sprite | null = null; private ghost: THREE.Mesh | null = null; private guests: THREE.Mesh | null = null; private trees: { mesh: THREE.Mesh; list: ShownTree[]; start: Uint32Array }[] = []; private treesOn = true; private treeSel = new Set<string>(); private treeDrag: { at: THREE.Vector3; last: [number, number] | null } | null = null; private rowMark: THREE.Sprite | null = null; private sketch: THREE.Vector3[] = []; private sketchLine = new THREE.Group();
 	/** GLB を読む口（main.ts が渡す）・読んだ物は中身の名前で使い回す */
 	loadGlb: ((sha: string) => Promise<Uint8Array<ArrayBuffer>>) | null = null; private models = new Map<string, { sha: string; at: THREE.Group }>(); private scenes = new Map<string, Promise<THREE.Object3D>>(); private env: THREE.Texture;
 	private drag: { id: string; from: EditMesh; tri: number; vert: number; at: THREE.Vector3; last: EditMesh | null; note: string; shift: [number, number] } | null = null; private down: [number, number] | null = null; private queued = false; private groundAt: (e: number, n: number) => number = () => 0;
@@ -73,7 +73,7 @@ export class View3D {
 
 	/** タイルを丸ごと入れ替える */
 	setTile(model: TileModel, list: Shown[]): void {
-		for (const b of this.batches) this.free(b.mesh); for (const m of this.solo.values()) this.free(m); for (const m of this.models.values()) m.at.removeFromParent(); this.models.clear(); this.batches = []; this.solo.clear(); this.shown.clear(); this.selected = []; this.also = []; this.setCloud(null); this.setGhost(null); this.treeSel.clear(); this.setTrees([]); this.setRowStart(null); this.cancelSketch(); this.clearMarks();
+		for (const b of this.batches) this.free(b.mesh); for (const m of this.solo.values()) this.free(m); for (const m of this.models.values()) m.at.removeFromParent(); this.models.clear(); this.batches = []; this.solo.clear(); this.shown.clear(); this.selected = []; this.also = []; this.setCloud(null); this.setGhost(null); this.setGuests([]); this.treeSel.clear(); this.setTrees([]); this.setRowStart(null); this.cancelSketch(); this.clearMarks();
 		const gs = model.buildings.map(b => b.mesh.ground).sort((a, b) => a - b); this.z0 = gs.length ? gs[Math.floor(gs.length * 0.02)] : 0;
 		for (const kind of KINDS) {
 			const part = list.filter(s => !s.edited && !s.glb && s.kind === kind); if (!part.length) continue;
@@ -205,9 +205,14 @@ export class View3D {
 	}
 	/** 比べる版の形を、赤く透かして重ねる。null＝外す */
 	setGhost(list: EditMesh[] | null): void {
-		if (this.ghost) { this.free(this.ghost); this.ghost = null; } const n = list?.reduce((s, m) => s + m.t.length, 0) ?? 0;
-		if (n) { const pos = new Float32Array(3 * n); let at = 0; for (const m of list!) { this.fill(pos, at, m); at += m.t.length; } const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); this.ghost = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: GHOST, transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false })); this.ghost.frustumCulled = false; this.world.add(this.ghost); }
+		if (this.ghost) { this.free(this.ghost); this.ghost = null; } this.ghost = this.veil(list ?? [], GHOST, 0.34);
 		this.draw();
+	}
+	/** ほかの升から移ってくる建物。見えるだけで、ここでは選べない */
+	setGuests(list: EditMesh[]): void { if (this.guests) this.free(this.guests); this.guests = this.veil(list, EDIT, 0.6); this.draw(); }
+	private veil(list: EditMesh[], color: string, opacity: number): THREE.Mesh | null {
+		const n = list.reduce((s, m) => s + m.t.length, 0); if (!n) return null; const pos = new Float32Array(3 * n); let at = 0; for (const m of list) { this.fill(pos, at, m); at += m.t.length; }
+		const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); const o = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false })); o.frustumCulled = false; this.world.add(o); return o;
 	}
 	showCloud(v: boolean): void { if (this.cloud) { this.cloud.visible = v; this.draw(); } }
 

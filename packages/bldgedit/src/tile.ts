@@ -18,7 +18,7 @@ export const DEFAULT_HEIGHT = 10;
 
 export interface TileBuilding { id: string; layer: string; index: number; props: Record<string, unknown>; mesh: EditMesh; info: LodInfo; /** 足形（層 buildings だけ） */ rings?: Rings[] }
 /** 建物以外の立体（橋など）。同じ立体の形式の層なら、名前を問わず読む。編集は edits.ts の editedStructures で当てる */
-export interface TileStructure { id: string; layer: string; mesh: EditMesh }
+export interface TileStructure { id: string; layer: string; mesh: EditMesh; props?: Record<string, unknown> }
 export interface TileModel { frame: TileFrame; buildings: TileBuilding[]; structures: TileStructure[]; trees: TileTree[]; /** 読まない層の名前と地物の数 */ other: Record<string, number> }
 
 const num = (v: unknown): number | null => typeof v === "number" && Number.isFinite(v) ? v : null;
@@ -43,7 +43,7 @@ export function readBuildings(tile: MltTile, order: number, npix: number): TileM
 		const L = tile[layer];
 		if (layer === TREE_LAYER) { trees = readTrees(L.features, L.extent, frame); continue; }
 		if (layer !== FLAT_LAYER && layer !== MESH_LAYER) {
-			L.features.forEach((f, i) => { if (f.geom.mesh) structures.push({ id: `${layer}|${i}`, layer, mesh: meshOf(f, L.extent, num(f.props.ground) ?? 0) }); else other[layer] = (other[layer] ?? 0) + 1; }); continue;
+			L.features.forEach((f, i) => { if (f.geom.mesh) structures.push({ id: `${layer}|${i}`, layer, props: f.props, mesh: meshOf(f, L.extent, num(f.props.ground) ?? 0) }); else other[layer] = (other[layer] ?? 0) + 1; }); continue;
 		}
 		L.features.forEach((f, index) => {
 			const id = `${layer}|${index}`, props = f.props, ground = num(props.ground) ?? 0, g = f.geom.mesh;

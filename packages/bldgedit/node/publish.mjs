@@ -52,7 +52,7 @@ export async function buildPatch({ store, edits, work, log = () => {}, attributi
 			const old = await readVersion(store, order, e.npix, e.restore.v); if (old.row.sha !== e.restore.sha) throw new Error(`タイル ${name} の戻す版の中身が、編集を始めた時と違う`);
 			base = old.bytes; bases.set(e.npix, { bytes: base, lod3: old.row.lod3 ?? [] }); fs.mkdirSync(path.join(dir, `put-${c.face}`), { recursive: true }); fs.writeFileSync(path.join(dir, `put-${c.face}`, name + ".mlt"), base ?? new Uint8Array());
 		}
-		const model = modelOf(base, order, e.npix), was = new Map(model.buildings.map(b => [b.id, b.props.source])), plan = cellPlan(order, e.npix, Object.entries(e.items).map(([id, it]) => [id, it.mesh, editSource(it, was.get(id))])); plan.trees = Object.keys(e.trees ?? {}).length ? treePlan(model, e) : null;
+		const model = modelOf(base, order, e.npix), was = new Map(model.buildings.map(b => [b.id, b.props.source])), plan = cellPlan(order, e.npix, Object.entries(e.items).map(([id, it]) => [id, it.mesh, editSource(it, was.get(id) ?? it.was)])); plan.trees = Object.keys(e.trees ?? {}).length ? treePlan(model, e) : null;
 		plan.structs = structPlan(base, order, e.npix, e);
 		if (!byFace.has(c.face)) byFace.set(c.face, []);
 		byFace.get(c.face).push(plan);

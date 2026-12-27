@@ -45,7 +45,7 @@ export function structPlan(bytes, order, npix, edits) {
 		if (fs_.some(f => !f.geom.mesh || Object.keys(f.props).some(k => k !== "ground" && k !== "source") || !Number.isFinite(f.props.ground))) throw new Error(`層 ${layer} には、書き直すと失われる属性がある`);
 		const push = (id, mesh, s) => { const m = toTileMesh(mesh, frame, extent); if (!m) throw new Error(`${id} は形がつぶれている`); meshes.push(m); ground.push(mesh.ground); from.push(s); };
 		fs_.forEach((f, i) => { const id = `${layer}|${i}`; if (!edit.has(id)) { meshes.push({ xy: f.geom.coords, z: f.geom.mesh.z, tris: f.geom.mesh.tris }); ground.push(f.props.ground); from.push(f.props.source); } else if (edit.get(id)) push(id, edit.get(id), editSource(edits.items[id], f.props.source)); });
-		for (const [id, mesh] of edit) if (isNewId(id) && mesh) push(id, mesh, editSource(edits.items[id])); else if (!isNewId(id) && !fs_[+id.split("|")[1]]) throw new Error(`${id} がタイルに無い`);
+		for (const [id, mesh] of edit) if (isNewId(id) && mesh) push(id, mesh, editSource(edits.items[id], edits.items[id].was)); else if (!isNewId(id) && !fs_[+id.split("|")[1]]) throw new Error(`${id} がタイルに無い`);
 		out.push({ layer, count: meshes.length, bytes: meshes.length ? encodeMltMeshLayer(layer, extent, meshes, ground, { source: sourcesOf(from) }) : new Uint8Array() });
 	}
 	return out;

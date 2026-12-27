@@ -4,7 +4,7 @@ EqualTiles のタイル 1 枚の建物を、読む・見分ける・直す・戻
 
 | 入口 | 中身 | 動く所 |
 |---|---|---|
-| `.`（`src/`） | 座標（`frame`）、LoD の見分け（`lod`）、形の編集（`mesh`・`roof`）、屋上の部品（`attach`）、GLB（`glb`）、三角形を減らす（`simplify`）、タイルの読み書き（`tile`）、編集の記録（`edits`）、LoD のそろえ方（`level`）、2 つの版の比べ方（`diff`）、3D Tiles（`tiles3d`） | ブラウザ・Node |
+| `.`（`src/`） | 座標（`frame`）、LoD の見分け（`lod`）、形の編集（`mesh`・`roof`）、屋上の部品（`attach`）、升の外へ動かした物の受け渡し（`handover`）、GLB（`glb`）、三角形を減らす（`simplify`）、タイルの読み書き（`tile`）、編集の記録（`edits`）、LoD のそろえ方（`level`）、2 つの版の比べ方（`diff`）、3D Tiles（`tiles3d`） | ブラウザ・Node |
 | `./node/history`・`./node/export` | 升ごとの履歴、升の書き出し（MLT・3D Tiles） | Node |
 | `./node/store`・`./node/publish` | 束を読む（フォルダか https）、差し替えの束を組む、控えを取って上げる、読み戻す | Node（`mlt` は LoD0 を外す時だけ） |
 | `./node/surfels` | 点群の円盤の束（surfels）を升で読む、屋根を当てはめる | Node |

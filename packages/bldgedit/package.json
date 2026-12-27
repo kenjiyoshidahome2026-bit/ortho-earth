@@ -13,7 +13,7 @@
 	},
 	"scripts": {
 		"build": "tsc -p .",
-		"test": "node tests/t-edit.mjs && node tests/t-around.mjs && node tests/t-glb.mjs && node tests/t-store.mjs && node tests/t-lod3map.mjs && node tests/t-ground.mjs && node tests/t-diff.mjs && node tests/t-history.mjs && node tests/t-export.mjs && node tests/t-trees.mjs && node tests/t-towers.mjs && node tests/t-pass.mjs && node tests/t-license.mjs && node tests/t-sources.mjs && node tests/t-structs.mjs && node tests/t-surfels.mjs && node tests/t-relay.mjs && node tests/t-outside.mjs && node tests/t-area.mjs && node tests/t-overlap.mjs && node tests/t-strays.mjs && node tests/t-doubles.mjs"
+		"test": "node tests/t-edit.mjs && node tests/t-around.mjs && node tests/t-glb.mjs && node tests/t-store.mjs && node tests/t-lod3map.mjs && node tests/t-ground.mjs && node tests/t-diff.mjs && node tests/t-history.mjs && node tests/t-export.mjs && node tests/t-trees.mjs && node tests/t-towers.mjs && node tests/t-pass.mjs && node tests/t-license.mjs && node tests/t-sources.mjs && node tests/t-structs.mjs && node tests/t-surfels.mjs && node tests/t-relay.mjs && node tests/t-outside.mjs && node tests/t-handover.mjs && node tests/t-area.mjs && node tests/t-overlap.mjs && node tests/t-strays.mjs && node tests/t-doubles.mjs"
 	},
 	"dependencies": {
 		"@ortho-earth/core": "*",
