@@ -63,8 +63,8 @@ export function readBuildings(tile: MltTile, order: number, npix: number): TileM
 /** 地面の高さを 1/128 m 刻みに（ずれは 4 mm まで＝z の刻み 1 cm より細かい）。float32 の下の桁が 0 になり、gzip がよく効く */
 export const roundGround = (g: number): number => Math.round(g * 128) / 128;
 /** 編集した形 → 束の中のメッシュ（整数の格子・巻きは外向き）。格子でつぶれて何も残らなければ null。
- *  flat＝平らな面・まっすぐな辺の途中にある余分な頂点を、格子へ丸める前に外す時のずれの上限（m・0＝外さない）。丸めた後では見分けられない */
-export function toTileMesh(m: EditMesh, frame: TileFrame, extent = MESH_EXTENT, flat = 0.002): MltMesh | null {
+ *  flat＝平らな面・まっすぐな辺の途中にある余分な頂点を、格子へ丸める前に外す時のずれの上限（m・0＝外さない＝既定。東京の 20 升で 2% しか縮まず、面が最大 2 mm 動くので使わない） */
+export function toTileMesh(m: EditMesh, frame: TileFrame, extent = MESH_EXTENT, flat = 0): MltMesh | null {
 	const o = orientMesh(weldMesh(m)), s = flat ? simplifyFlat(o, flat) : o, w = s.t.length ? s : o, key = new Map<string, number>(), xy: number[] = [], z: number[] = [], tris: number[] = [];
 	const map = Array.from({ length: w.p.length / 3 }, (_, i) => {
 		const q = frame.toTile(w.p[3 * i], w.p[3 * i + 1]), x = Math.round(q[0] * extent), y = Math.round(q[1] * extent), h = Math.round(w.p[3 * i + 2] / Z_UNIT), k = `${x},${y},${h}`;

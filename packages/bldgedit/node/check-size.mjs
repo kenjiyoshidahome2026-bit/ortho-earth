@@ -17,7 +17,7 @@ let n = 0, v0 = 0, v1 = 0, far = 0, bad = 0, dv = 0, dbox = 0; const size = [0, 
 for (const f of fs.readdirSync(DIR).filter(f => /^\d+\.json$/.test(f)).slice(0, +opt("limit", Infinity))) {
 	const e = JSON.parse(fs.readFileSync(path.join(DIR, f), "utf8")), fr = tileFrame(ORDER, +f.slice(0, -5)), was = [], now = [], g = [], h = [];
 	for (const [id, { mesh: m }] of Object.entries(e.items)) {
-		if (!m || !/^(new|buildings)/.test(id)) continue; const a = toTileMesh(m, fr, undefined, 0), b = toTileMesh(m, fr); if (!a || !b) continue; was.push(a); now.push(b); g.push(m.ground); h.push(roundGround(m.ground));
+		if (!m || !/^(new|buildings)/.test(id)) continue; const a = toTileMesh(m, fr, undefined, 0), b = toTileMesh(m, fr, undefined, 0.002); if (!a || !b) continue; was.push(a); now.push(b); g.push(m.ground); h.push(roundGround(m.ground));
 		const s = simplifyFlat(m); if (!s.t.length) continue; n++; v0 += m.p.length / 3; v1 += s.p.length / 3; let d = 0; if (s.p.length < m.p.length) for (let i = 0; i < m.p.length / 3; i++) d = Math.max(d, dist(at(m, i), s));
 		const o = [m.p[0], m.p[1], m.p.reduce((a, v, i) => i % 3 === 2 && v < a ? v : a, Infinity)], V = volume(m, o), dV = Math.abs(volume(s, o) - V), db = Math.max(...box(m).map((v, k) => Math.abs(v - box(s)[k]))); far = Math.max(far, d); dbox = Math.max(dbox, db); dv = Math.max(dv, dV / Math.max(1, Math.abs(V))); if (d > 0.0045 || dV > 0.005 * Math.max(1, Math.abs(V))) { bad++; worst.push([f, id, d.toFixed(4), V.toFixed(2), dV.toFixed(3)].join(" ")); }
 	}
