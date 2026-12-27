@@ -54,6 +54,7 @@ const rect = [[[0, 0], [20, 0], [20, 10], [0, 10]]], L = [[[0, 0], [20, 0], [20,
 	// 屋上の部品：足形の上に載る物だけを拾い、下の建物の動きに付いて行く
 	const own = buildBox([[[[0, 0], [20, 0], [20, 10], [0, 10]]]], 6, 3), up = (x, y) => ({ mesh: buildBox([[[[x, y], [x + 2, y], [x + 2, y + 2], [x, y + 2]]]], 8, 3, 6) }), a = up(4, 4), b = up(30, 4);
 	assert.equal(classifyMesh(a.mesh).raised, true); assert.equal(classifyMesh(own).raised, false); assert.deepEqual(B.partsOn(own, [a, b]), [a]);
+	assert.deepEqual([...B.steppedBoxes([{ id: "own", mesh: own }, { id: "a", mesh: a.mesh }], [{ id: "p", mesh: a.mesh }, { id: "q", mesh: b.mesh }])], [["own", ["p"]]], "部品の載る箱だけ");
 	const f = B.followOwner(a.mesh, own, setHeight(own, 9), 5, 0); assert.deepEqual(zRange(f).map(v => Math.round(v * 1e6) / 1e6), [9, 11]); near(B.centre(f)[0], 10, 1e-9);
 	near(B.centre(B.followOwner(a.mesh, own, placeMesh(own, 0, 0, 180), 0, 0, 180))[0], 15, 1e-9, "下の建物の中心まわりに回る");
 	const g = B.followOwner(a.mesh, own, { ...own, ground: 5 }); assert.equal(g.ground, 5); near(zRange(g)[0], 6, 1e-9);
