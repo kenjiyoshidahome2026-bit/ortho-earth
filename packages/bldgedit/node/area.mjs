@@ -14,8 +14,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-const { decodeMLT } = await import("./setup.mjs"), { openDir, openStore } = await import("./store.mjs"), { sha256, run } = await import("./publish.mjs"), { lidarLod2 } = await import("./lidar.mjs");
-const { cellBounds, areaCells, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, settle, overlapPlan, newId, buildBox, classifyMesh, zRange } = await import("../src/index.ts");
+const { decodeMLT } = await import("./setup.mjs"), { openDir, openStore } = await import("./store.mjs"), { sha256, run } = await import("./publish.mjs"), { lidarLod2, overlapEvidence } = await import("./lidar.mjs");
+const { cellBounds, areaCells, pickBuildings, blocksOf, judge, readBuildings, emptyEdits, checkEdits, tileGround, settle, overlapPlan, chooseByPoints, outlineOf, newId, buildBox, classifyMesh, zRange } = await import("../src/index.ts");
 
 const CROP = path.join(path.dirname(fileURLToPath(import.meta.url)), "../pointcloud/crop.py");
 export const ORDER = 12, LIVE = "https://r2.equaltiles.org/GIS/hpx/jtrial/world/", DEM = "https://r2.equaltiles.org/GIS/hpx/jtrial-parts/dem/";
@@ -61,18 +61,25 @@ export async function runCell({ cell, npix, work, source, license, python, jobs,
 	return { edits, review, report };
 }
 
-/** 組み終えた 1 升の重なりを、足形 prints（経緯度の多角形の列）に合わせて直す。build＝lidarLod2 と同じ口 */
-export async function fixOverlaps({ cell, npix, work, prints, source, license, python, jobs, ground = null, build = lidarLod2, log = () => {} }) {
+/** 組み終えた 1 升の重なりを、足形 prints（経緯度の多角形の列）に合わせて直す。足形がいまの建物（点群）と合わない組は、重なった棟のうち点群に合う方を残す。build・evidence＝lidarLod2 と同じ口 */
+export async function fixOverlaps({ cell, npix, work, prints, source, license, python, jobs, ground = null, build = lidarLod2, evidence = overlapEvidence, log = () => {} }) {
 	const at = d => path.join(work, d, `${npix}.json`), edits = checkEdits(load(at("edits"))), report = load(at("reports")), review = load(at("review")) ?? {}, measured = load(at("measured")) ?? {};
 	if (edits.sha !== cell.sha || report?.sha !== cell.sha) throw new Error(`升 ${npix} は組んだ後に置き場で変わった`); if (report.overlap) return report.overlap; save(at("before-overlap"), edits);
 	const { frame, buildings } = cell.model, byId = new Map(buildings.map(b => [b.id, b])), polys = prints.map(p => p.map((r, i) => { const q = r.map(([x, y]) => frame.fromLonLat(x, y)), a = q.reduce((s, u, k) => { const w = q[(k + 1) % q.length]; return s + u[0] * w[1] - w[0] * u[1]; }, 0); return (a > 0) === (i === 0) ? q : q.reverse(); }));
 	const shapes = () => [...buildings.filter(b => !(b.info.raised && b.info.lod > 0) && edits.items[b.id]?.mesh !== null).map(b => ({ id: b.id, kind: edits.items[b.id] ? "edit" : b.info.lod >= 2 ? "lod2" : "box", mesh: edits.items[b.id]?.mesh ?? b.mesh, ...(b.rings && !edits.items[b.id] ? { rings: b.rings } : {}) })), ...Object.entries(edits.items).filter(([id, e]) => id.startsWith("new|") && e.mesh).map(([id, e]) => ({ id, kind: "edit", mesh: e.mesh }))];
-	const all = shapes(), mesh = new Map(all.map(s => [s.id, s.mesh])), plan = overlapPlan(all, polys), out = { pairs: plan.pairs, onLod2: plan.onLod2.length, fixed: 0, lidar: 0, box: 0, left: {}, after: 0 };
+	const all = shapes(), plan = overlapPlan(all, polys), out = { pairs: plan.pairs, onLod2: plan.onLod2.length, fixed: 0, kept: 0, dropped: 0, lidar: 0, box: 0, left: {}, after: 0 };
 	for (const id of plan.onLod2) { review[id] = { ...edits.items[id], why: "既存の LoD2 と重なる" }; delete edits.items[id]; }
-	const back = new Set(plan.onLod2), todo = plan.groups.filter(g => { const why = g.why ?? (g.members.some(m => back.has(m)) ? "既存の LoD2 と重なる" : null); if (why) out.left[why] = (out.left[why] ?? 0) + 1; return !why; }), gone = new Set(todo.flatMap(g => g.members));
-	const adds = todo.flatMap(g => g.prints.map(k => {   // 屋根が組めない時は、一番重なる元の棟の高さの箱にする
-		const [cx, cy] = polys[k][0].reduce((s, q) => [s[0] + q[0] / polys[k][0].length, s[1] + q[1] / polys[k][0].length], [0, 0]), best = g.members.map(id => mesh.get(id)).map(m => { let d = Infinity; for (let i = 0; i < m.p.length; i += 3) d = Math.min(d, Math.hypot(m.p[i] - cx, m.p[i + 1] - cy)); return [d, m]; }).sort((a, b) => a[0] - b[0])[0][1];
-		const z = zRange(best), rings = [polys[k]], m = buildBox(rings, Math.max(z[1] - z[0], 2), best.ground + z[0]); return { id: `gsi|${k}`, layer: "gsi", index: k, props: {}, rings, mesh: m, info: { ...classifyMesh(m), lod: 0 } };
+	const back = new Set(plan.onLod2), leave = why => { out.left[why] = (out.left[why] ?? 0) + 1; }, foot = new Map(all.map(s => [s.id, s.rings ?? outlineOf(s.mesh)]));
+	const ask = plan.groups.filter(g => { const why = g.members.some(m => back.has(m)) ? "既存の LoD2 と重なる" : g.why === "地理院に合う足形が無い" ? null : g.why; if (why) leave(why); return !why; }).map(g => g.why ? { ...g, prints: [] } : g);
+	let seen = []; if (ask.length) try { log(`升 ${npix}：重なり ${ask.length} 組を点群で見る`); seen = await evidence({ groups: ask.map(g => ({ members: g.members.map(id => foot.get(id)), prints: g.prints.map(k => [polys[k]]) })), frame, source, dir: path.join(work, "tmp", `${npix}-evidence`), cache: path.join(work, "pointcloud"), python, log }); } catch (e) { if (!NO_POINTS.test(e.message)) throw e; }
+	const todo = [], drop = new Set(), info = new Map(), record = [];
+	ask.forEach((g, n) => {
+		const c = seen[n] ? chooseByPoints(seen[n].cells, g.members.length, g.prints.length) : { how: "leave", why: "点群が無い" }; record.push({ members: g.members, prints: g.prints.map(k => prints[k]), ...c });
+		if (c.how === "leave") leave(c.why); else if (c.how === "prints") { todo.push(g); g.prints.forEach((k, i) => info.set(k, seen[n].prints[i])); } else { out.kept++; g.members.forEach((id, i) => { if (!c.keep.includes(i)) drop.add(id); }); }
+	});
+	save(at("overlap"), record); out.dropped = drop.size; const gone = new Set([...drop, ...todo.flatMap(g => g.members)]);
+	const adds = todo.flatMap(g => g.prints.map(k => {   // 屋根が組めない時は、点群の屋根の高さの箱にする。番号は元の足形とぶつからない所から（組み立ての台本は層 buildings だけを読む）
+		const q = info.get(k), g0 = Math.floor(q.ground * 2) / 2, rings = [polys[k]], m = buildBox(rings, Math.max(q.roof - g0, 2), g0); return { id: `buildings|${1e6 + k}`, layer: "buildings", index: 1e6 + k, props: {}, rings, mesh: m, info: { ...classifyMesh(m), lod: 0 } };
 	}));
 	const others = buildings.filter(b => !gone.has(b.id)), built = {}; let attribution = "";
 	for (const list of blocksOf(adds)) {

@@ -58,3 +58,24 @@ export function overlapPlan(shapes: readonly Shape[], prints: readonly Rings[], 
 	}
 	return { pairs, groups, onLod2: [...onLod2].map(i => shapes[i].id) };
 }
+
+/** 点群で数えた升（evidence.py）："棟の番号,…|足形の番号,…" → [高い, 低い, 点なし]。升は 0.25 m² */
+export type Cells = Record<string, [number, number, number]>;
+/** prints＝足形に合わせる・keep＝残す棟の番号（ほかは外す）・why＝決められない＝触らない */
+export type Choice = { how: "prints" } | { how: "keep"; keep: number[] } | { how: "leave"; why: string };
+const CELL = 0.25, LOST = 20;   // いま建っている所が、これ（m²）より広く消える直し方は採らない
+/** いまの建物に合う方を選ぶ。足形が点群と合えば足形、合わなければ重なった棟のうち点群に合う組み合わせ */
+export function chooseByPoints(cells: Cells, members: number, prints: number, share = 0.1): Choice {
+	const C = Object.entries(cells).map(([k, n]) => { const [a, b] = k.split("|").map(s => s ? s.split(",").map(Number) : []); return { ms: new Set(a), ps: new Set(b), hi: n[0], lo: n[1], no: n[2] }; });
+	let hi = 0, lo = 0, no = 0; for (const c of C) if (c.ms.size) { hi += c.hi; lo += c.lo; no += c.no; } if (hi + lo < 0.3 * (hi + lo + no)) return { how: "leave", why: "点が足りず決められない" };
+	const lostOf = (cover: (c: typeof C[number]) => boolean): number => C.reduce((s, c) => s + (c.ms.size && !cover(c) ? c.hi : 0), 0) * CELL;
+	let fits = prints > 0 && lostOf(c => c.ps.size > 0) <= LOST;
+	for (let p = 0; p < prints && fits; p++) { let h = 0, l = 0, n = 0; for (const c of C) if (c.ps.has(p)) { h += c.hi; l += c.lo; n += c.no; } fits = h + l >= 0.3 * (h + l + n) && h >= 0.7 * (h + l); }
+	if (fits) return { how: "prints" };
+	const size = Array.from({ length: members }, (_, i) => C.reduce((s, c) => s + (c.ms.has(i) ? c.hi + c.lo + c.no : 0), 0)), clash = size.map((_, i) => size.map((_, j) => i !== j && C.reduce((s, c) => s + (c.ms.has(i) && c.ms.has(j) ? c.hi + c.lo + c.no : 0), 0) > share * Math.min(size[i], size[j])));
+	const score = (set: readonly number[]): number => C.reduce((s, c) => s + (set.some(i => c.ms.has(i)) ? c.hi - c.lo : 0), 0); let best: number[] = [], top = -Infinity;
+	if (members <= 12) { const go = (i: number, set: number[]): void => { if (i === members) { const v = score(set); if (v > top) { top = v; best = set; } return; } if (!set.some(j => clash[i][j])) go(i + 1, [...set, i]); go(i + 1, set); }; go(0, []); }
+	else for (const i of size.map((_, i) => i).sort((a, b) => score([b]) - score([a]))) if (score([...best, i]) > score(best) && !best.some(j => clash[i][j])) best.push(i);
+	if (!best.length) return { how: "leave", why: "いまの建物に合う棟が無い" };
+	return lostOf(c => best.some(i => c.ms.has(i))) > LOST ? { how: "leave", why: "どれを残しても建物が欠ける" } : { how: "keep", keep: best.sort((a, b) => a - b) };
+}
