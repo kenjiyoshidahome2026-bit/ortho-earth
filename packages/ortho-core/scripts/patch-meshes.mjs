@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 建物を何棟か、組み直した 3D（glb-equaltiles.mjs の出力）に入れ替えて、差し替えの束（buildings-patch）の面を作る（2026-12-23・国会議事堂の周り）
-//   面の束を焼き直さず、触る升だけを「今の升 − 入れ替える棟 ＋ 新しい棟」に組み直す。ほかの棟は形も順も同じ。触る升の立体の層（橋など）は並びと書き方だけ変え、立体でない層はバイト列のまま。
+//   面の束を焼き直さず、触る升だけを「今の升 − 入れ替える棟 ＋ 新しい棟」に組み直す。ほかの棟は形も順も同じ。立体の棟を入れ替える升の、ほかの立体の層（橋など）は並びと書き方だけ変え（木や足形だけの時はバイト列のまま）、立体でない層はバイト列のまま。
 //
 //   HPX_AUTHALIC=1 node packages/ortho-core/scripts/patch-meshes.mjs --live=<R2 と同じ面の束> --prev=<今の差し替えの束> --face=<f> --out=<置き場>
 //        --add=<glb-equaltiles の出力>[:<外す棟.json>],…  [--put=<升の置き場>] [--swap=<層>:<置き場>]… [--notes=] [--attribution=]
@@ -85,7 +85,7 @@ for (const n of cells) {
 	}
 	if (!off.size && !add.has(n) && !swaps.has(n)) continue;
 	const nf = [...off].filter(k => k.startsWith(FLAT + "|")).length, nm = off.size - nf, fresh = add.get(n) ?? [], bl = blocks(buf);
-	const rest = bl.filter(b => b.name !== FLAT && b.name !== MESH && !swaps.get(n)?.has(b.name)).map(b => relayer(b, tile[b.name])), ms = [...meshesOf(tile[MESH]).filter((_, i) => !off.has(`${MESH}|${i}`)), ...fresh];
+	const rest = bl.filter(b => b.name !== FLAT && b.name !== MESH && !swaps.get(n)?.has(b.name)).map(b => nm || fresh.length ? relayer(b, tile[b.name]) : b.bytes), ms = [...meshesOf(tile[MESH]).filter((_, i) => !off.has(`${MESH}|${i}`)), ...fresh];
 	const old = bl.find(b => b.name === MESH)?.bytes; if (!nm && !fresh.length) { if (old) rest.push(old); } else if (ms.length) rest.push(meshLayer(tile[MESH]?.extent ?? EXT, ms, `${c.ix}-${c.iy}`));
 	rest.push(...swapIn(n));
 	const flat = bl.find(b => b.name === FLAT)?.bytes;
