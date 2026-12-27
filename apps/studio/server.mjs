@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), { ROOT } = await import("@ortho-earth/bldgedit/node/setup");
 const { openDir, openStore, r2Put } = await import("@ortho-earth/bldgedit/node/store"), { buildPatch, uploadPatch, sha256 } = await import("@ortho-earth/bldgedit/node/publish"), { lidarLod2, listSources } = await import("@ortho-earth/bldgedit/node/lidar"), { surfelSets, openSurfels, readCellSurfels, surfelView, surfelLod2 } = await import("@ortho-earth/bldgedit/node/surfels"), { tileFrame } = await import("@ortho-earth/bldgedit");
+const { handOver } = await import("@ortho-earth/bldgedit");
 const { openOutside, findBlender } = await import("@ortho-earth/bldgedit/node/outside");
 const { readLod3, sha16, MAX_GLB } = await import("@ortho-earth/bldgedit/node/lod3"), { checkEdits, hasEdits, editCount, readGlb, LOD3 } = await import("@ortho-earth/bldgedit"), { compareCell } = await import("@ortho-earth/bldgedit/cellops"), { readHistory, readVersion } = await import("@ortho-earth/bldgedit/node/history"), { openCell, exportMlt, exportTileset } = await import("@ortho-earth/bldgedit/node/export"), { modelOf } = await import("@ortho-earth/bldgedit/node/cell");
 
@@ -52,6 +53,9 @@ async function loadGlb(sha) {
 	const it = (await readLod3(store)).items.find(i => i.file.endsWith(`/${sha}.glb`)); if (!it) throw Object.assign(new Error("GLB が見つからない。もう一度読み込んでください"), { status: 404 });
 	const b = await store.write.bytes(`${LOD3}/${it.file}`); if (sha16(b) !== sha) throw new Error("GLB の中身が目録と違う"); fs.writeFileSync(f, b); return b;
 }
+/** 手で動かして升の外へ出た建物を、行き先の升の記録へ渡した後の形（handover.ts）。手元の記録は変えない */
+const settle = edits => handOver(edits, async (n, e) => { const t = await tile(n); return { sha: t.sha, model: e?.restore && t.sha === e.sha ? (await openCell(store, e.order, n, e)).model : modelOf(t.bytes, await orderNow(), n) }; });
+const settledOf = async n => { const e = (await settle(loadEdits())).edits.find(e => e.npix === n); return e && hasEdits(e) ? e : null; };
 const outside = openOutside(path.join(WORK, "outside")), blender = () => findBlender(opt("blender", null));   // 外の道具との受け渡し
 const attributionOf = edits => [...new Set(edits.flatMap(e => Object.values(e.items)).map(i => i.source).filter(Boolean))].join(" · ");
 const surfels = await surfelSets(process.argv.filter(a => a.startsWith("--surfels=")).map(a => a.slice(10))), surfelList = Object.entries(surfels).map(([id, { name, bbox, attribution, license }]) => ({ id, name, bbox, attribution, license }));
@@ -75,6 +79,8 @@ const routes = {
 	"GET /api/lod3": async q => { const n = num(q.get("n")); return (await readLod3(store)).items.filter(i => i.npix === n); },
 	"GET /api/glb": async q => ({ raw: await loadGlb(q.get("sha") ?? ""), headers: { "Content-Type": "model/gltf-binary" } }),
 	"PUT /api/glb": async (_q, body) => { if (body.length > MAX_GLB) throw Object.assign(new Error("GLB は 100 MB までです"), { status: 413 }); readGlb(body); const sha = sha16(body); fs.writeFileSync(path.join(GLBS, `${sha}.glb`), body); return { sha, bytes: body.length }; },
+	/** ほかの升から、この升へ移ってくる物（まだ公開していない） */
+	"GET /api/incoming": async q => { const n = num(q.get("n")); await orderNow(); return (await settle(loadEdits())).handed.filter(h => h.to === n); },
 	/** 外の道具へ：頁が先に PUT /api/glb で置いた物を渡す。Blender があれば開く。無ければファイルの場所だけを返す */
 	"POST /api/outside": async (_q, body) => {
 		const { npix, main, ids, sha, lod3 } = body, around = body.around ? await loadGlb(String(body.around)) : null;
@@ -94,7 +100,7 @@ const routes = {
 	}),
 	/** 升を書き出す（編集を当てた後の形）。出来た物は作業場所の export/ にも残す */
 	"POST /api/export": async (_q, body) => startJob("export", async (log, j) => {
-		const n = num(body.npix), edits = editsOf(n), levels = [...new Set((body.levels ?? []).map(Number))].sort(); if (!levels.length || levels.some(l => l !== 1 && l !== 2)) throw new Error("LoD が違う");
+		const n = num(body.npix), edits = await settledOf(n), levels = [...new Set((body.levels ?? []).map(Number))].sort(); if (!levels.length || levels.some(l => l !== 1 && l !== 2)) throw new Error("LoD が違う");
 		const a = { store, npix: n, edits, log }, r = body.format === "3dtiles" ? await exportTileset({ ...a, levels, attribution: edits ? attributionOf([edits]) : "" }) : await exportMlt({ ...a, level: levels.at(-1), dir: path.join(JOBS, "export") });
 		const dir = path.join(WORK, "export"), file = path.join(dir, r.name); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, r.bytes); j.file = file; return { name: r.name, bytes: r.bytes.length, buildings: r.buildings, structures: r.structures, trees: r.trees, notes: r.notes, file, url: `/api/file?job=${j.id}` };
 	}),
@@ -124,7 +130,7 @@ const routes = {
 	"GET /api/points": async () => ({ raw: fs.readFileSync(path.join(JOBS, "lidar/points.bin")), headers: {} }),
 	"GET /api/job": async q => { const j = jobs.get(q.get("id")); if (!j) throw Object.assign(new Error("その処理は無い"), { status: 404 }); return { id: j.id, kind: j.kind, state: j.state, log: j.log.slice(-12), result: j.state === "done" ? j.result : null, error: j.error }; },
 	"POST /api/cancel": async (_q, body) => { jobs.get(body.id)?.abort.abort(); return { ok: true }; },
-	"POST /api/build": async () => startJob("build", async log => { const edits = loadEdits(); built = null; const b = await buildPatch({ store, edits, work: WORK, log, attribution: attributionOf(edits), loadGlb }); built = { ...b, edits: edits.map(e => [e.npix, sha256(JSON.stringify(e))]) }; return { ask: b.ask, tiles: b.tiles, faces: b.faces, lod3: b.lod3?.files.length ?? 0, lod3Bytes: b.lod3?.files.reduce((s, f) => s + fs.statSync(f.file).size, 0) ?? 0, target: store.write.dir, canUpload, bytes: b.index.faces.filter(f => b.faces.includes(f.face)).reduce((s, f) => s + f.bytes, 0) }; }),
+	"POST /api/build": async () => startJob("build", async log => { const edits = loadEdits(); built = null; const { edits: ready, handed } = await settle(edits); if (handed.length) log(`升の外へ動かした ${handed.length} 個を、行き先の升へ移す`); const b = await buildPatch({ store, edits: ready, work: WORK, log, attribution: attributionOf(edits), loadGlb }); built = { ...b, edits: edits.map(e => [e.npix, sha256(JSON.stringify(e))]) }; return { handed: handed.map(({ mesh, ...h }) => h), ask: b.ask, tiles: b.tiles, faces: b.faces, lod3: b.lod3?.files.length ?? 0, lod3Bytes: b.lod3?.files.reduce((s, f) => s + fs.statSync(f.file).size, 0) ?? 0, target: store.write.dir, canUpload, bytes: b.index.faces.filter(f => b.faces.includes(f.face)).reduce((s, f) => s + f.bytes, 0) }; }),
 	"POST /api/upload": async (_q, body) => startJob("upload", async log => {
 		if (!built) throw new Error("先に組み立ててください");
 		for (const e of loadEdits()) if (built.edits.find(([n]) => n === e.npix)?.[1] !== sha256(JSON.stringify(e))) throw new Error("組み立てた後に編集が変わった。もう一度組み立ててください");

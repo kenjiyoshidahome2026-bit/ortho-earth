@@ -3,7 +3,7 @@
 import { createHpxVtSource } from "@ortho-earth/core/healpix-vt-flow";
 import { cellOf } from "@ortho-earth/core/healpix";
 import { decodeMLT } from "@ortho-earth/tile-formats/decode";
-import { checkEdits, hasEdits, editCount, readBuildings, readGlb, LOD3 } from "@ortho-earth/bldgedit";
+import { checkEdits, hasEdits, editCount, handOver, readBuildings, readGlb, LOD3 } from "@ortho-earth/bldgedit";
 import type { TileEdits, Lod3Item, TileModel } from "@ortho-earth/bldgedit";
 import { cellNow, compareCell, zipTileset } from "@ortho-earth/bldgedit/cellops";
 import type { CellNow } from "@ortho-earth/bldgedit/cellops";
@@ -48,6 +48,8 @@ async function version(n: number, v: number): Promise<{ row: Version; bytes: Uin
 	let b = await get(`buildings-history/${n}/${row.file}`); if (!b) throw new Error(`版 ${v} の中身が無い`); if (await sha256(b) !== row.sha && isGzip(b)) b = await gunzip(b);
 	if (await sha256(b) !== row.sha) throw new Error(`版 ${v} の中身が目録と違う`); return { row, bytes: b };
 }
+/** 手で動かして升の外へ出た建物を、行き先の升の記録へ渡した後の形 */
+const settle = async (): Promise<Awaited<ReturnType<typeof handOver>>> => { const order = (await indexNow()).minOrder; return handOver(await allEdits(), async n => { const t = await tile(n); return { sha: t.sha, model: modelOf(t.bytes, order, n) }; }); };
 async function cell(n: number): Promise<{ now: CellNow; order: number; edits: TileEdits | null }> {
 	const order = (await indexNow()).minOrder, t = await tile(n), edits = await editsOf(n); if (edits && edits.sha !== t.sha) throw new Error("タイルが置き場で変わりました。開き直してください");
 	return { now: cellNow(modelOf(t.bytes, order, n), edits), order, edits };
@@ -76,6 +78,7 @@ const routes: Record<string, Handler> = {
 	"GET /api/tile": async q => { const n = num(q.get("n")), t = await tile(n); return new Response(t.bytes as Uint8Array<ArrayBuffer>, { headers: { "X-Sha": t.sha, "X-From": t.from } }); },
 	"GET /api/edits": async q => editsOf(num(q.get("n"))),
 	"PUT /api/edits": async (q, body) => { const e = checkEdits(body); await write("edits", num(q.get("n")), hasEdits(e) ? e : undefined); return { ok: true }; },
+	"GET /api/incoming": async q => { const n = num(q.get("n")); return (await settle()).handed.filter(x => x.to === n); },
 	"GET /api/lod3": async q => { const n = num(q.get("n")); return (await lod3Items()).filter(i => i.npix === n); },
 	"GET /api/glb": async q => new Response(await glb(q.get("sha") ?? "") as Uint8Array<ArrayBuffer>),
 	"PUT /api/glb": async (_q, body) => { const b = body as Uint8Array; if (b.length > 100e6) throw new Error("GLB は 100 MB までです"); readGlb(b); const sha = (await sha256(b)).slice(0, 16); await write("glb", sha, b); return { sha, bytes: b.length }; },
@@ -83,7 +86,7 @@ const routes: Record<string, Handler> = {
 	"POST /api/diff": async (_q, body) => { const { npix, v } = body as { npix: number; v: number }; return start("diff", async log => { const { now, order } = await cell(npix), old = modelOf((await version(npix, v)).bytes, order, npix); log("棟ごとの重なりを比べています"); return compareCell(old, now); }); },
 	"POST /api/export": async (_q, body) => { const { npix, format, levels } = body as { npix: number; format: string; levels: number[] }; return start("export", async (log, id) => {
 		if (format !== "3dtiles") throw new Error("MLT の書き出しは、手元の版だけです");
-		const { now, order, edits } = await cell(npix), c = cellOf(order, npix), mine = [...new Set(Object.values(edits?.items ?? {}).map(i => i.source).filter(Boolean))].join(" · ");
+		const order = (await indexNow()).minOrder, t = await tile(npix), edits = (await settle()).edits.find(e => e.npix === npix) ?? null; if (edits && edits.sha !== t.sha) throw new Error("タイルが置き場で変わりました。開き直してください"); const now = cellNow(modelOf(t.bytes, order, npix), edits), c = cellOf(order, npix), mine = [...new Set(Object.values(edits?.items ?? {}).map(i => i.source).filter(Boolean))].join(" · ");
 		const r = await zipTileset(now, { order, name: `${c.ix}-${c.iy}`, levels, copyright: [(await indexNow()).attribution, mine].filter(Boolean).join(" · "), log }); files.clear(); files.set(id, r.bytes);
 		return { name: r.name, bytes: r.bytes.length, buildings: r.buildings, structures: r.structures, trees: r.trees, notes: r.notes, file: "", url: `/api/file?job=${id}` };
 	}); },
