@@ -4,23 +4,23 @@ import polygonClipping from "polygon-clipping";
 import type { MultiPolygon } from "polygon-clipping";
 import { partsOn } from "./attach.ts";
 import type { TileBuilding } from "./tile.ts";
-import { footprintOf, ringArea, zRange } from "./mesh.ts";
+import { footprintOf, outlineOf, ringArea, zRange } from "./mesh.ts";
 import type { EditMesh, Rings } from "./mesh.ts";
 
 /** lod2＝触らない既存の LoD2・edit＝組み直した棟・box＝元のままの LoD0／LoD1 */
 export interface Shape { id: string; kind: "lod2" | "edit" | "box"; mesh: EditMesh; rings?: Rings[] }
 /** 1 組の入れ替え：members の棟を外し、prints（足形の番号）を建てる。why があれば入れ替えない */
 export interface OverlapGroup { members: string[]; prints: number[]; why?: string }
-export interface OverlapPlan { /** 重なっていた組の数 */ pairs: number; groups: OverlapGroup[]; /** 既存の LoD2 と重なる、組み直した棟＝元の形に戻す */ onLod2: string[] }
+export interface OverlapPlan { /** 重なっていた組の数 */ pairs: number; groups: OverlapGroup[]; /** 重なっていた棟の組（id） */ hits: [string, string][]; /** 既存の LoD2 と重なる、組み直した棟＝元の形に戻す */ onLod2: string[] }
 
 const close = (rs: readonly Rings[]): MultiPolygon => rs.map(p => p.map(r => [...r, r[0]]));
 const area = (m: MultiPolygon): number => Math.abs(m.reduce((s, p) => s + p.reduce((q, r, i) => q + (i ? -1 : 1) * Math.abs(ringArea(r as [number, number][])), 0), 0));
 const cut = (a: MultiPolygon, b: MultiPolygon): number => { try { return area(polygonClipping.intersection(a, b)); } catch { return 0; } };
 const join = (a: MultiPolygon[]): MultiPolygon => a.length ? polygonClipping.union(a[0], ...a.slice(1)) : [];
-interface Foot { m: MultiPolygon; a: number; box: [number, number, number, number] }
-function foot(rs: readonly Rings[]): Foot | null {
+interface Foot { m: MultiPolygon; /** 重なりを測る形＝屋根のある所だけ。低層の床の上に別の棟の高層が立つ形（床はあるが屋根は無い）を、重なりと数えない */ roof: MultiPolygon; a: number; box: [number, number, number, number] }
+function foot(rs: readonly Rings[], roof?: readonly Rings[]): Foot | null {
 	const m = close(rs), a = area(m); if (!(a > 0)) return null; const box: Foot["box"] = [Infinity, Infinity, -Infinity, -Infinity];
-	for (const p of m) for (const [x, y] of p[0]) { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); } return { m, a, box };
+	for (const p of m) for (const [x, y] of p[0]) { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); } return { m, roof: roof ? close(roof) : m, a, box };
 }
 /** 枠が触れる相手だけを引く（40 m の升目） */
 function near(fs: readonly (Foot | null)[]): (f: Foot) => number[] {
@@ -31,12 +31,12 @@ function near(fs: readonly (Foot | null)[]): (f: Foot) => number[] {
 
 /** share＝小さい方の広さのうち、重なったとみなす割合。組み直した棟が 1 つも無い組は、元データのまま触らない */
 export function overlapPlan(shapes: readonly Shape[], prints: readonly Rings[], share = 0.1): OverlapPlan {
-	const F = shapes.map(s => foot(s.rings?.length ? s.rings : footprintOf(s.mesh))), P = prints.map(r => foot([r])), nearF = near(F), nearP = near(P);
-	const hit = (a: Foot, b: Foot): boolean => cut(a.m, b.m) > share * Math.min(a.a, b.a), up = shapes.map((_, i) => i), root = (i: number): number => up[i] === i ? i : (up[i] = root(up[i]));
-	const onLod2 = new Set<number>(), linked = new Set<number>(); let pairs = 0;
+	const F = shapes.map(s => s.rings?.length ? foot(s.rings) : foot(footprintOf(s.mesh), outlineOf(s.mesh))), P = prints.map(r => foot([r])), nearF = near(F), nearP = near(P);
+	const hit = (a: Foot, b: Foot): boolean => cut(a.roof, b.roof) > share * Math.min(a.a, b.a), up = shapes.map((_, i) => i), root = (i: number): number => up[i] === i ? i : (up[i] = root(up[i]));
+	const onLod2 = new Set<number>(), linked = new Set<number>(), hits: [string, string][] = [];
 	shapes.forEach((s, i) => {
 		const f = F[i]; if (!f || s.kind !== "edit") return;
-		for (const j of nearF(f)) { if (j === i || (shapes[j].kind === "edit" && j < i) || !hit(f, F[j]!)) continue; pairs++; if (shapes[j].kind === "lod2") onLod2.add(i); else { up[root(i)] = root(j); linked.add(i); linked.add(j); } }
+		for (const j of nearF(f)) { if (j === i || (shapes[j].kind === "edit" && j < i) || !hit(f, F[j]!)) continue; hits.push([s.id, shapes[j].id]); if (shapes[j].kind === "lod2") onLod2.add(i); else { up[root(i)] = root(j); linked.add(i); linked.add(j); } }
 	});
 	const by = new Map<number, Set<number>>(); for (const i of linked) { const r = root(i); if (!by.has(r)) by.set(r, new Set()); by.get(r)!.add(i); }
 	const raw: { ms: Set<number>; ps: Set<number>; why?: string }[] = [];
@@ -58,7 +58,7 @@ export function overlapPlan(shapes: readonly Shape[], prints: readonly Rings[], 
 		if (!why) { const u = join([...g.ms].map(i => F[i]!.m)), v = join([...g.ps].map(p => P[p]!.m)); if (!g.ps.size || cut(u, v) < 0.6 * area(u)) why = "地理院に合う足形が無い"; }
 		groups.push({ members: [...g.ms].map(i => shapes[i].id), prints: [...g.ps], ...(why ? { why } : {}) });
 	}
-	return { pairs, groups, onLod2: [...onLod2].map(i => shapes[i].id) };
+	return { pairs: hits.length, hits, groups, onLod2: [...onLod2].map(i => shapes[i].id) };
 }
 
 /** 点群で数えた升（evidence.py）："棟の番号,…|足形の番号,…" → [高い, 低い, 点なし]。升は 0.25 m² */
@@ -66,15 +66,15 @@ export type Cells = Record<string, [number, number, number]>;
 /** prints＝足形に合わせる・keep＝残す棟の番号（ほかは外す）・why＝決められない＝触らない */
 export type Choice = { how: "prints" } | { how: "keep"; keep: number[] } | { how: "leave"; why: string };
 const CELL = 0.25, LOST = 20;   // いま建っている所が、これ（m²）より広く消える直し方は採らない
-/** いまの建物に合う方を選ぶ。足形が点群と合えば足形、合わなければ重なった棟のうち点群に合う組み合わせ */
-export function chooseByPoints(cells: Cells, members: number, prints: number, share = 0.1): Choice {
+/** clash＝一緒に残せない棟の番号の組（overlapPlan の hits から）。無ければ升の重なりで決める。いまの建物に合う方を選ぶ。足形が点群と合えば足形、合わなければ重なった棟のうち点群に合う組み合わせ */
+export function chooseByPoints(cells: Cells, members: number, prints: number, share = 0.1, pairs?: readonly (readonly [number, number])[]): Choice {
 	const C = Object.entries(cells).map(([k, n]) => { const [a, b] = k.split("|").map(s => s ? s.split(",").map(Number) : []); return { ms: new Set(a), ps: new Set(b), hi: n[0], lo: n[1], no: n[2] }; });
 	let hi = 0, lo = 0, no = 0; for (const c of C) if (c.ms.size) { hi += c.hi; lo += c.lo; no += c.no; } if (hi + lo < 0.3 * (hi + lo + no)) return { how: "leave", why: "点が足りず決められない" };
 	const lostOf = (cover: (c: typeof C[number]) => boolean): number => C.reduce((s, c) => s + (c.ms.size && !cover(c) ? c.hi : 0), 0) * CELL;
 	let fits = prints > 0 && lostOf(c => c.ps.size > 0) <= LOST;
 	for (let p = 0; p < prints && fits; p++) { let h = 0, l = 0, n = 0; for (const c of C) if (c.ps.has(p)) { h += c.hi; l += c.lo; n += c.no; } fits = h + l >= 0.3 * (h + l + n) && h >= 0.7 * (h + l); }
 	if (fits) return { how: "prints" };
-	const size = Array.from({ length: members }, (_, i) => C.reduce((s, c) => s + (c.ms.has(i) ? c.hi + c.lo + c.no : 0), 0)), clash = size.map((_, i) => size.map((_, j) => i !== j && C.reduce((s, c) => s + (c.ms.has(i) && c.ms.has(j) ? c.hi + c.lo + c.no : 0), 0) > share * Math.min(size[i], size[j])));
+	const size = Array.from({ length: members }, (_, i) => C.reduce((s, c) => s + (c.ms.has(i) ? c.hi + c.lo + c.no : 0), 0)), clash = size.map((_, i) => size.map((_, j) => pairs ? pairs.some(([a, b]) => a === i && b === j || a === j && b === i) : i !== j && C.reduce((s, c) => s + (c.ms.has(i) && c.ms.has(j) ? c.hi + c.lo + c.no : 0), 0) > share * Math.min(size[i], size[j])));
 	const score = (set: readonly number[]): number => C.reduce((s, c) => s + (set.some(i => c.ms.has(i)) ? c.hi - c.lo : 0), 0); let best: number[] = [], top = -Infinity;
 	if (members <= 12) { const go = (i: number, set: number[]): void => { if (i === members) { const v = score(set); if (v > top) { top = v; best = set; } return; } if (!set.some(j => clash[i][j])) go(i + 1, [...set, i]); go(i + 1, set); }; go(0, []); }
 	else for (const i of size.map((_, i) => i).sort((a, b) => score([b]) - score([a]))) if (score([...best, i]) > score(best) && !best.some(j => clash[i][j])) best.push(i);

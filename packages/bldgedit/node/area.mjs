@@ -81,7 +81,7 @@ export async function fixOverlaps({ cell, npix, work, prints, source, license, p
 	let seen = []; if (ask.length) try { log(`升 ${npix}：重なり ${ask.length} 組を点群で見る`); seen = await evidence({ groups: ask.map(g => ({ members: g.members.map(id => foot.get(id)), prints: g.prints.map(k => [polys[k]]) })), frame, source, dir: path.join(work, "tmp", `${npix}-evidence`), cache: path.join(work, "pointcloud"), python, log }); } catch (e) { if (!NO_POINTS.test(e.message)) throw e; }
 	const todo = [], drop = new Set(), info = new Map(), record = [];
 	ask.forEach((g, n) => {
-		const c = seen[n] ? chooseByPoints(seen[n].cells, g.members.length, g.prints.length) : { how: "leave", why: "点群が無い" }; record.push({ members: g.members, prints: g.prints.map(k => prints[k]), ...c });
+		const c = seen[n] ? chooseByPoints(seen[n].cells, g.members.length, g.prints.length, undefined, plan.hits.map(h => h.map(id => g.members.indexOf(id))).filter(([a, b]) => a >= 0 && b >= 0)) : { how: "leave", why: "点群が無い" }; record.push({ members: g.members, prints: g.prints.map(k => prints[k]), ...c });
 		if (c.how === "leave") leave(c.why); else if (c.how === "prints") { todo.push(g); g.prints.forEach((k, i) => info.set(k, seen[n].prints[i])); } else { out.kept++; g.members.forEach((id, i) => { if (!c.keep.includes(i)) drop.add(id); }); }
 	});
 	save(at("overlap"), record); out.dropped = drop.size; const gone = new Set([...drop, ...todo.flatMap(g => g.members)]);
