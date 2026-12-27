@@ -1,5 +1,5 @@
 // OrthoEarth Studio：地図で升を選ぶ → 3D で見る → 点群か手で LoD2 にする → 保存先に戻す
-import { LICENSES, type LicenseId, alongLine, neighboursOf, windName, applyRef, boxOf, buildBox, buildRoof, centre, classifyMesh, editCount, editedTrees, emptyEdits, followOwner, isNewId, isTreeId, itemRef, joinMesh, lod3Owner, mergeParts, minRect, moveRef, nearGround, newId, newStructId, outlineOf, partsOn, placeAtAnchor, placeAtPoint, placeMesh, readGlb, sameShape, setHeight, settle, cloudShift, simplifyMesh, structLayer, tidyTree, tileGround, treeInCell, treeMesh, treeSize, weldMesh, wrapGlb, writeGlb, zRange, DEFAULT_HEIGHT } from "@ortho-earth/bldgedit";
+import { LICENSES, type LicenseId, alongLine, steppedBoxes, neighboursOf, windName, applyRef, boxOf, buildBox, buildRoof, centre, classifyMesh, editCount, editedTrees, emptyEdits, followOwner, isNewId, isTreeId, itemRef, joinMesh, lod3Owner, mergeParts, minRect, moveRef, nearGround, newId, newStructId, outlineOf, partsOn, placeAtAnchor, placeAtPoint, placeMesh, readGlb, sameShape, setHeight, settle, cloudShift, simplifyMesh, structLayer, tidyTree, tileGround, treeInCell, treeMesh, treeSize, weldMesh, wrapGlb, writeGlb, zRange, DEFAULT_HEIGHT } from "@ortho-earth/bldgedit";
 import type { EditEntry, EditMesh, GlbAnchor, GlbRead, GlbRef, GroundAt, Neighbour, RoofKind, RoofSpec, TileBuilding, TileFrame, TileTree, Tree } from "@ortho-earth/bldgedit";
 import * as api from "./api.ts";
 import { Arrows } from "./around.ts";
@@ -39,7 +39,10 @@ const meshOf = (id: string): EditMesh | null => { const e = entry(id); return e 
 const glbOf = (id: string): GlbRef | null => { const e = entry(id); return e ? e.glb ?? null : done3.get(id) ?? null; };
 /** ほかの形を載せない物（載る部品と橋） */
 const alone = (id: string): boolean => kindNow(id) >= PART;
-const kindNow = (id: string): Kind => { if (structLayer(id)) return STRUCT; if (glbOf(id)) return 3; const e = entry(id), i = base.get(id)?.info; return e?.mesh ? e.lod ?? kindOf(e.mesh) : i!.raised && i!.lod ? PART : i!.lod; };
+/** 屋上に立体が載る箱 → その部品。部品が 1 つでも残っていれば LoD2 と数える */
+let stepped = new Map<string, string[]>();
+const kindNow = (id: string): Kind => { const k = ownKind(id); return k === 1 && stepped.get(id)?.some(p => meshOf(p)) ? 2 : k; };
+const ownKind = (id: string): Kind => { if (structLayer(id)) return STRUCT; if (glbOf(id)) return 3; const e = entry(id), i = base.get(id)?.info; return e?.mesh ? e.lod ?? kindOf(e.mesh) : i!.raised && i!.lod ? PART : i!.lod; };
 const shownOf = (id: string): Shown | null => { const m = meshOf(id); return m ? { id, mesh: m, kind: kindNow(id), edited: !!entry(id), glb: glbOf(id) } : null; };
 const allIds = (): string[] => [...base.keys(), ...Object.keys(open!.edits.items).filter(isNewId)];
 
@@ -85,7 +88,7 @@ async function openCell(n: number): Promise<void> {
 		await flush(); const t = await api.openTile(state.order, n); do await flush(); while (saveTimer);   // 読んでいる間の編集も残す
 		if (unsaved) throw new Error("今の升の編集を保存できていないので、移りません。");
 		const was = open, half = view.sketching, back = steps.get(n), same = back?.sha === t.sha; if (was) steps.set(was.npix, { sha: was.sha, undo, redo }); steps.delete(n);
-		open = t; base = new Map([...t.model.buildings, ...t.model.structures.map((s): TileBuilding => ({ ...s, index: 0, props: {}, info: classifyMesh(s.mesh) }))].map(b => [b.id, b])); done3 = new Map(); for (const it of t.lod3) { const o = lod3Owner(it, t.model.frame, t.model.buildings); if (o) done3.set(o.id, itemRef(it, t.model.frame)); } sel = []; treeSel = []; rowFrom = null; near = nearGround(t.model.buildings); undo = same ? back!.undo : []; redo = same ? back!.redo : []; cloud = false; report = ""; ground = "wait"; hist = "wait"; cmp = null; out = "";
+		open = t; base = new Map([...t.model.buildings, ...t.model.structures.map((s): TileBuilding => ({ ...s, index: 0, props: {}, info: classifyMesh(s.mesh) }))].map(b => [b.id, b])); { const l = t.model.buildings; stepped = steppedBoxes(l.filter(b => b.info.lod === 1 && !b.info.raised), l.filter(b => b.info.lod > 0 && b.info.raised)); } done3 = new Map(); for (const it of t.lod3) { const o = lod3Owner(it, t.model.frame, t.model.buildings); if (o) done3.set(o.id, itemRef(it, t.model.frame)); } sel = []; treeSel = []; rowFrom = null; near = nearGround(t.model.buildings); undo = same ? back!.undo : []; redo = same ? back!.redo : []; cloud = false; report = ""; ground = "wait"; hist = "wait"; cmp = null; out = "";
 		placeName = ""; around = neighboursOf(t.model.frame); $<HTMLButtonElement>("tab-3d").disabled = false;
 		const s = [...state.sources, ...state.surfels].find(s => inBox(s, t.model.frame.lon, t.model.frame.lat)); source = s?.id ?? "file";
 		show("3d"); view.setTile(t.model, allIds().map(shownOf).filter((x): x is Shown => !!x)); drawTrees(); view.setAround(t.model.frame, around, !was); markAround(); setMode(mode);
