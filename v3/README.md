@@ -35,7 +35,7 @@ await globe.goTo("moon"); globe.setTime(Date.UTC(2027, 7, 2, 10, 7)); globe.setL
 ## 作り
 
 ```
-globe.ts   口・1 コマの流れ       input.ts   操作        labels.ts  地名（2D の canvas）
+globe.ts   口・1 コマの流れ       input.ts   操作        labels.ts  地名（2D の canvas）・streets.ts 道と川の名前
 camera.ts  視点・飛び方           tiles.ts   どのタイルを描き、どの順に頼むか
 gpu.ts / shaders.ts  描く（地面・道・建物・木と鉄塔・電線・空）
 worker.ts → data.ts  束を読む → ground.ts  地面の網と地図の絵 / lines.ts  道 / buildings.ts  建物の網 / props.ts  木・鉄塔・電線
@@ -59,6 +59,7 @@ style.ts   色と太さ               sources.ts  束の置き場
 - 月・火星・水星・金星は、地球と同じタイルの仕組みで、標高と色の束から描く（`bodies.ts` の `TERRAINS`）。束が読めなければ絵の球のまま。
 - 軌道の線は、輪の外へ出てから出す。内側からは向こう側の弧しか見えず、中心の星から外れた線に見えるため（今の星自身の軌道だけは別）。
 - 太陽光・地球光・時刻・表と裏は v2 の月の頁と同じ決まり（`style.ts` の `LIGHT`）。引いた地球の昼と夜も同じ。
+- 道・鉄道・川の名前は、線に沿って字を 1 つずつ置く（`streets.ts`・決まりは `style.ts` の `STREETS`）。束の同じ名前の線をつなぎ、線の 2 等分・4 等分…の点に置くので、動かしても名前の場所は変わらない。急な線では縦書き。名前は直しの束ではなく元の OSM の束から読む（v2 と同じ）。縁取りした字は 1 度だけ焼いて貼る。
 - 地図にも夜が来る（`style.ts` の `NIGHT`・`shaders.ts` の `dusk` と `dim`）。太陽の高さ 0〜−12 度で暗い紺へ移り、道は街灯の色、zoom 8.5 より引いた所には街の灯の絵、空には恒星が出る。道と家並みが読める明るさは残す。太陽光を切れば、いつも昼の色。
 - 届いた地面は、前に見えていた絵と 0.25 秒で溶けて替わる（`tiles.ts` の `melt`・`shaders.ts` の `GROUND_MELT`）。何段も粗い下敷きの陰影は、引き伸ばすほど消す。
 - 引いた地図（`Sources.satellite`・`?sat=0` で切）：zoom 2.5〜6 は Sentinel-2 の全陸地（`equaltiles-sentinel2`）、6〜7.2 で地図へ溶ける。夜と雲は 2.5 より引いた時だけ＝衛星の絵はいつも昼。海は標高の色、国境と地名は明るい色に替わる（`style.ts` の `SATELLITE`）。
@@ -85,6 +86,6 @@ style.ts   色と太さ               sources.ts  束の置き場
 
 ## 次に移す物（順は未定）
 
-道と川の名前・場所の検索・建物を選ぶ・保存とオフライン（オプション）・寄った地図の雲（オプション）・索道・LoD3・平らな地図（Equal Earth）・MapLibre 風の API。
+場所の検索・建物を選ぶ・保存とオフライン（オプション）・寄った地図の雲（オプション）・索道・LoD3・平らな地図（Equal Earth）・MapLibre 風の API。
 
 今の限り：地名は建物に隠れない。地面の絵は、細かいタイルが届いた時にその場で切り替わる。

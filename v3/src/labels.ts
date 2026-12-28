@@ -16,6 +16,8 @@ type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 const FONT = "system-ui, sans-serif";
 
 export class Labels {
+	/** 前の draw() で字が取った所と、傾けた時の全体の濃さ（線の名前がこれを避けて続きを描く） */
+	boxes: Box[] = []; veil = 1;
 	/** 名前の言語（"ja" など）。その言語の名前が無ければ土地の名前。"local"＝いつも土地の名前 */
 	lang: string;
 	private byTile = new WeakMap<Place[], Item[]>(); private byKey = new Map<string, WeakRef<Item>>(); private frame = 0; private last = 0;
@@ -56,7 +58,7 @@ export class Labels {
 			list.push({ it, x: s[0], y: s[1], z: s[2] });
 		}
 		list.sort((a, b) => a.it.weight - b.it.weight || b.it.alpha - a.it.alpha);
-		const boxes: Box[] = []; let fading = false;
+		const boxes: Box[] = this.boxes = []; this.veil = veil; let fading = false;
 		g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 3;
 		for (const { it, x, y } of list) {
 			const size = it.size || at(it.style.size, zoom), spot = it.style.dot, dark = dim || !!sun && dot(unit(it.p), sun) < (NIGHT.dusk[0] + NIGHT.dusk[1]) / 2; g.strokeStyle = it.style.halo ?? (dark ? NIGHT.halo : "rgba(255,255,255,.9)"); g.font = `${it.style.italic ? "italic " : ""}${it.style.bold ? 600 : 500} ${size}px ${FONT}`;

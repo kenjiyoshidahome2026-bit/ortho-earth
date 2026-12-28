@@ -5,7 +5,8 @@ import type { BuildingMesh, Drawable, Gpu, GroundMesh, PropMesh } from "./gpu.ts
 import { GRID, TEX, hasPhoto, tileCenter, tileZoom } from "./ground.ts";
 import { A, F, LOW, along, dot, ecef, len, sub, tilePoint, tileSide, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
-import { BUILDINGS, TREES, WIRES } from "./style.ts";
+import type { Street } from "./streets.ts";
+import { BUILDINGS, STREET_ORDERS, TREES, WIRES } from "./style.ts";
 import type { Answer, Ask, Job, Jobs, Place } from "./worker.ts";
 
 /** 番地で決まる 1 枚。物（mesh）は worker が作り終えてから入る */
@@ -17,7 +18,7 @@ export class Tile {
 	private min = 0; private max = 500;
 	buildings: BuildingMesh | null | undefined = undefined;   // undefined＝まだ・null＝建物が無い
 	trees: PropMesh | null | undefined = undefined; power: PropMesh | null | undefined = undefined;
-	places: Place[] | undefined = undefined;
+	places: Place[] | undefined = undefined; streets: Street[] | undefined = undefined;
 	/** 最後に使ったコマ・次に頼んでよい時刻（失敗の後） */
 	used = 0; retry = 0;
 	/** 地面が届いた時刻・このコマの溶け具合（1＝全部見える・0〜1＝現れる途中・負＝その分だけ消えた、替わられる側） */
@@ -62,9 +63,9 @@ class Workers {
 	stop(): void { for (const { w } of this.list) w.terminate(); this.waits.clear(); }
 }
 
-export interface Picked { ground: Tile[]; /** まだ無い所の下に敷く、粗い祖先（ground に隠れる） */ backs: Tile[]; buildings: Tile[]; trees: Tile[]; power: Tile[]; places: Tile[]; /** まだ届いていない物の数 */ missing: number; /** 重ねて描くタイルの、下になる側の一番細かい段（無ければ -1） */ deep: number; /** 溶けて替わる途中のタイルが在る */ fading: boolean }
+export interface Picked { ground: Tile[]; /** まだ無い所の下に敷く、粗い祖先（ground に隠れる） */ backs: Tile[]; buildings: Tile[]; trees: Tile[]; power: Tile[]; places: Tile[]; streets: Tile[]; /** まだ届いていない物の数 */ missing: number; /** 重ねて描くタイルの、下になる側の一番細かい段（無ければ -1） */ deep: number; /** 溶けて替わる途中のタイルが在る */ fading: boolean }
 export interface TilesOptions { gpu: Gpu; dpr: number; workers: number; budget: number; maxOrder: number; /** 段 0 の絵を使うのは、この zoom より引いた時だけ */ whole: number; changed(): void; failed(what: string): void }
-interface Want { t: Tile; job: "ground" | "buildings" | "trees" | "power" | "places"; rank: number; /** 1 枚で広く埋まる粗い祖先 */ wide?: boolean }
+interface Want { t: Tile; job: "ground" | "buildings" | "trees" | "power" | "places" | "streets"; rank: number; /** 1 枚で広く埋まる粗い祖先 */ wide?: boolean }
 type Standing = "buildings" | "trees" | "power";
 /** 届いた物を GPU へ上げるのに 1 コマで使ってよい時間（ms）。溜まった分は次のコマへ＝着地で引っ掛からない */
 const LAND_MS = 4;
@@ -74,7 +75,7 @@ const FADE_MS = 250;
 export class Tiles {
 	readonly roots = Array.from({ length: 12 }, (_, f) => new Tile(0, f, null));
 	readonly pool: Workers;
-	placeOrders: number[] = []; world = false; satellite = false; /** 今埋めようとしている段 */ private need = 0; buildingOrder = -1; powerOrder = -1;
+	placeOrders: number[] = []; mapOrders: number[] = []; world = false; satellite = false; /** 今埋めようとしている段 */ private need = 0; buildingOrder = -1; powerOrder = -1;
 	private o: TilesOptions; private frame = 0; private wants: Want[] = []; private spare = new Set<Tile>(); private ahead: Want[] | null = null; private landed: (() => void)[] = [];
 	private live = new Set<Tile>(); private bytes = 0;
 	constructor(o: TilesOptions) { this.o = o; this.pool = new Workers(o.workers); }
@@ -87,7 +88,7 @@ export class Tiles {
 	/** 目の場所から、描くタイルと頼むタイルを決める */
 	pick(eye: Eye, zoom: number, clearance: number, now = Infinity): Picked {
 		this.frame++; this.wants = []; this.spare.clear();
-		const cull = new Cull(eye), { dpr } = this.o, px = eye.focal * dpr, out: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], missing: 0, deep: -1, fading: false }, backs = new Set<Tile>();
+		const cull = new Cull(eye), { dpr } = this.o, px = eye.focal * dpr, out: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], streets: [], missing: 0, deep: -1, fading: false }, backs = new Set<Tile>();
 		const aim = along(eye.pos, eye.fwd, eye.dist);
 		// 取る順＝画面の中心に近い順（v2 の結論：手前からでも奥からでもなく、見ている所から埋まるのがいちばん綺麗）
 		const rank = (t: Tile) => len(sub(t.center, aim));
@@ -138,7 +139,7 @@ export class Tiles {
 		const stand = (job: Standing, from: number, order: number) => { if (zoom >= from && order >= 0) this.pickStanding(job, order, cull, eye, near, out, t => want(t, job, rank(t) * 2)); };
 		stand("buildings", BUILDINGS.from, this.buildingOrder); stand("power", WIRES.from, this.powerOrder);
 		if (dot(eye.fwd, eye.ground) > -0.9998) stand("trees", TREES.grow[0], this.buildingOrder);   // 真上からは木を出さない
-		this.pickPlaces(out, want);
+		this.pickPlaces(out, want); this.pickStreets(out, zoom, want);
 		return out;
 	}
 	/** depth 段下までの子から、在る物を全部出す。隙間なく埋まれば true */
@@ -167,6 +168,15 @@ export class Tiles {
 		for (const t of seen) { t.used = this.frame; if (t.places) out.places.push(t); else want(t, "places", tileSide(t.order)); }
 	}
 
+	/** 線の名前：手前のタイルの分だけ（遠くの道の名は出さない） */
+	private pickStreets(out: Picked, zoom: number, want: (t: Tile, j: "streets", rank: number) => void): void {
+		const k = STREET_ORDERS.filter(([from]) => zoom >= from).pop()?.[1], order = k && this.mapOrders.filter(o => o <= k).pop(); if (!order) return;
+		const seen = new Set<Tile>(); for (const g of out.ground) if (g.order >= order) seen.add(g.ancestor(order));
+		for (const t of seen) { t.used = this.frame; if (t.streets) { this.named.add(t); out.streets.push(t); } else want(t, "streets", tileSide(0)); }
+		if (this.named.size > 80) for (const t of [...this.named].sort((a, b) => Math.abs(a.used) - Math.abs(b.used)).slice(0, 40)) if (Math.abs(t.used) < this.frame) { t.streets = undefined; this.named.delete(t); }
+	}
+	private named = new Set<Tile>();
+
 	/** 頼む・捨てる。動いているコマでも呼んでよい（1 回にする仕事は決まっている） */
 	pump(): void {
 		const now = performance.now();
@@ -186,7 +196,7 @@ export class Tiles {
 	}
 	private keep(t: Tile, job: Want["job"], v: unknown): void {
 		const add = <T extends Drawable>(d: T): T => { this.bytes += d.bytes; this.live.add(t); return d; };
-		if (job === "places") t.places = v as Place[];
+		if (job === "places") t.places = v as Place[]; else if (job === "streets") t.streets = v as Street[];
 		else if (job === "buildings") { const b = v as Jobs["buildings"][1]; t.buildings = b && add(this.o.gpu.addBuildings(t.center, b)); }
 		else if (job !== "ground") { const p = v as Jobs["trees"][1]; t[job] = p && add(this.o.gpu.addProps(t.center, p)); }
 		else { const g = v as Jobs["ground"][1]; t.heights = g.heights; t.setRange(g.min, g.max); t.mesh = add(this.o.gpu.addGround(t.center, g)); t.born = performance.now(); }

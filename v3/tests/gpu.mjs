@@ -28,6 +28,7 @@ try {
 		fuji: [{ lon: flon, lat: flat, zoom: 11.3, pitch: 68, bearing: 20 }, async () => {
 			const h = await page.evaluate(p => window.globe.heightAt(p), FUJI); assert.ok(h > 3000 && h < 5500, `the summit is ${h} m`);
 			const c = await px(480, 8); assert.ok(c[2] >= c[0], `sky above: ${c}`); }],
+		streets: [{ lon: clon, lat: clat, zoom: 15.8, pitch: 35, bearing: 25 }],
 		town: [{ lon: clon, lat: clat, zoom: 14.6, pitch: 0, bearing: 0 }, () => green("the park is green")],
 		city: [{ lon: clon, lat: clat, zoom: 16.4, pitch: 58, bearing: 30 }],
 		street: [{ lon: clon + 0.002, lat: clat, zoom: 18.6, pitch: 35, bearing: -20 }],
