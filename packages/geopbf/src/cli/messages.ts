@@ -47,6 +47,14 @@ const USAGE_EN = `geopbf <command>
        [--precision N]              coordinate digits (default = geopbf:precision or 6)
        [--name name] [--geometry col] [--ignore-crs] [--no-gzip]
        [--include a,b] [--exclude a,b] [--exclude-all]  column selection
+  equalparquet <in.geopbf> <out.parquet>  GeoPBF → EqualParquet = GeoParquet with an EqualTiles cell number per row, in that order (the master copy; deliver GeoPBF)
+       [--compression zstd|gzip|none] [--row-group N]   rows per row group, cut only at cell borders (default 8192)
+       [--bbox]                     add the bbox covering column too (for readers that prune by bbox; about a third larger)
+       [--include a,b] [--exclude a,b] [--exclude-all]  column selection
+  equalsplit <in.parquet> <outdir> --order N  EqualParquet → one GeoPBF per EqualTiles tile (<outdir>/<order>/<npix>.geopbf and index.json)
+       [--order N]                  finest tile order, 0-16; a feature wider than a tile goes to a coarser one, and each feature to one tile only
+       [--precision N] [--name name] [--no-gzip]
+       [--include a,b] [--exclude a,b] [--exclude-all]  column selection
   gpkg2pbf <in.gpkg> [out.geopbf]   one GeoPackage layer → GeoPBF (own SQLite reader, no GDAL, read-only). Omit out to list layers (features/tiles)
        [--layer name]               layer (table name or identifier; default = first feature layer)
        [--tky2jgd <file|url>]       TKY2JGD grid for Tokyo Datum layers (Helmert ±10 m without it)
@@ -115,6 +123,14 @@ const USAGE_JA = `geopbf <command>
   parquet2pbf <in.parquet> <out.geopbf>  GeoParquet（WKB・経緯度）を GeoPBF へ＝逆変換。geopandas / DuckDB / pyarrow の出力も可
        [--precision N]              座標の小数桁（既定＝geopbf:precision か 6）
        [--name name] [--geometry col] [--ignore-crs] [--no-gzip]
+       [--include a,b] [--exclude a,b] [--exclude-all]  列の選別
+  equalparquet <in.geopbf> <out.parquet>  GeoPBF を EqualParquet へ＝1 行ごとに EqualTiles の番号を持ち、番号順に並ぶ GeoParquet（原本用・配信は GeoPBF）
+       [--compression zstd|gzip|none] [--row-group N]   行のまとまりの行数（セルの境でだけ切る・既定 8192）
+       [--bbox]                     bbox 覆域列も書く（bbox で刈り込む読み手用・約 3 割大きい）
+       [--include a,b] [--exclude a,b] [--exclude-all]  列の選別
+  equalsplit <in.parquet> <outdir> --order N  EqualParquet を EqualTiles のタイルごとの GeoPBF へ（<outdir>/<段>/<番号>.geopbf と index.json）
+       [--order N]                  一番細かい段（0〜16）。タイルより大きい地物は粗い段へ・どの地物も 1 枚にだけ入る
+       [--precision N] [--name name] [--no-gzip]
        [--include a,b] [--exclude a,b] [--exclude-all]  列の選別
   gpkg2pbf <in.gpkg> [out.geopbf]   GeoPackage の 1 層を GeoPBF へ（自前 SQLite リーダ・GDAL 不要・読み専用）。out を省くと層（地物/タイル）の一覧
        [--layer name]               層（表名か identifier・既定＝最初の地物層）
@@ -185,6 +201,8 @@ const MSG: Record<"en" | "ja", Record<string, string>> = {
 		pmTimes: "  project+LOD {project} ms  calibrate {calibrate} ms  write {write} ms  assemble/clip/MVT {assemble} ms  PMTiles {pmtiles} ms  total {total} ms  (kept vertices {kept}, all zooms)",
 		pqIn: "{in}  features {features}  vertices {vertices}",
 		pqTimes: "  decode {decode} ms  double/bbox {kernels} ms  WKB {wkb} ms  Parquet {parquet} ms  total {total} ms",
+		eqSplit: "{out}  tiles {tiles}  features {features}  {size}  largest {max}  {ms} ms",
+		orderRequired: "equalsplit: --order N is required (0-16)",
 		pq2In: "{in}  features {features}{dropped}  vertices {vertices}  columns {columns}  CRS {crs}  writer {writer}",
 		droppedRowsNoGeom: " (dropped {n} rows without geometry)",
 		skippedColumns: "  skipped columns: {list}",
@@ -259,6 +277,8 @@ const MSG: Record<"en" | "ja", Record<string, string>> = {
 		pmTimes: "  投影+LOD {project} ms・較正 {calibrate} ms・書き出し {write} ms・組立/クリップ/MVT {assemble} ms・PMTiles {pmtiles} ms・合計 {total} ms  （残存頂点 {kept}＝全ズーム合計）",
 		pqIn: "{in}  features {features}  頂点 {vertices}",
 		pqTimes: "  復号 {decode} ms・double/bbox {kernels} ms・WKB {wkb} ms・Parquet {parquet} ms・合計 {total} ms",
+		eqSplit: "{out}  タイル {tiles}  features {features}  {size}  最大 {max}  {ms} ms",
+		orderRequired: "equalsplit: --order N が要ります（0〜16）",
 		pq2In: "{in}  features {features}{dropped}  頂点 {vertices}  列 {columns}  CRS {crs}  writer {writer}",
 		droppedRowsNoGeom: "（幾何なしで落とした行 {n}）",
 		skippedColumns: "  読まなかった列: {list}",

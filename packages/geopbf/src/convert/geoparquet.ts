@@ -378,8 +378,20 @@ export interface FromGeoParquetResult { pbf: GeoPBFBase; stats: FromGeoParquetSt
 interface CrsLike { id?: { authority?: string; code?: string | number }; name?: string }
 
 export async function fromGeoParquet(u8: ParquetInput, opts: FromGeoParquetOptions = {}): Promise<FromGeoParquetResult> {
-	const t0 = now();
-	const pq = await openParquet(u8);   // 値は row group 単位で読む（全列を一度に持たない）
+	const t0 = now(), pq = await openParquet(u8), opened = now() - t0;   // 値は row group 単位で読む（全列を一度に持たない）
+	const r = await createRowEncoder(pq, opts)(pq.rowGroups.map((g, i) => ({ group: i, from: 0, to: g.numRows })));
+	r.stats.ms.read += opened; r.stats.ms.total += opened;
+	return r;
+}
+
+/** 行のまとまり group の中の行 [from, to) */
+export interface RowRun { group: number; from: number; to: number }
+type OpenedParquet = Awaited<ReturnType<typeof openParquet>>;
+type RowGroupValues = Awaited<ReturnType<OpenedParquet["readRowGroup"]>>;
+
+/** 開いた GeoParquet の「行の並び → GeoPBF」。検査と列の選別は最初の 1 回だけ＝切り出し（equalparquet.ts）が何度も呼ぶ。
+ *  read＝行のまとまりの読み方（控えを挟む時に渡す・columns＝要る列） */
+export function createRowEncoder(pq: OpenedParquet, opts: FromGeoParquetOptions = {}, read: (group: number, columns: string[]) => Promise<RowGroupValues> = (g, columns) => pq.readRowGroup(g, { columns })): (runs: readonly RowRun[]) => Promise<FromGeoParquetResult> {
 	let geo: GeoMeta | null = null; try { geo = pq.keyValue.geo ? JSON.parse(pq.keyValue.geo) as GeoMeta : null; } catch {}
 	const gname = opts.geometryColumn ?? geo?.primary_column ?? "geometry";
 	const gcol = pq.columns.find(c => c.name === gname);
@@ -395,35 +407,42 @@ export async function fromGeoParquet(u8: ParquetInput, opts: FromGeoParquetOptio
 	const keep = attrFilter(opts);
 	// 属性列：入れ子の group の葉は "a.b" の平坦キー（GeoPBF の流儀）。bbox 覆域列は幾何から再生できるので黙って省く。list/map は読めない
 	const covering = new Set(Object.values(gmeta?.covering?.bbox ?? {}).map(p => p.join(".")));
-	const props: ParquetColumnInfo[] = pq.columns.filter(c => c !== gcol && !c.unsupported && !covering.has(c.name) && !(geo?.columns?.[c.name]) && (!keep || keep(c.name)));
+	// EqualParquet の番号・段の列と、描く用の幾何の写しは、幾何から作り直せる物＝属性にしない（目録が在る時だけ＝同名のただの属性は残す）
+	const derived = new Set<string>();
+	const metaOf = (k: string): Record<string, unknown> => { try { const j: unknown = JSON.parse(pq.keyValue[k] ?? "null"); return j && typeof j === "object" ? j as Record<string, unknown> : {}; } catch { return {}; } };
+	const H = metaOf(HPX_META_KEY);
+	for (const n of [H.key, H.level, metaOf("geopbf:geom_int").column, metaOf("geopbf:geom_hpx").column]) if (typeof n === "string") derived.add(n);
+	const props: ParquetColumnInfo[] = pq.columns.filter(c => c !== gcol && !derived.has(c.name) && !c.unsupported && !covering.has(c.name) && !(geo?.columns?.[c.name]) && (!keep || keep(c.name)));
 	const skipped: SkippedColumn[] = pq.columns.filter(c => c.unsupported && !covering.has(c.name)).map(c => ({ name: c.name, reason: c.unsupported }));
-	const ctx: GeomCtx = { vertices: 0 };
 	// 逐次エンコード：row group ごとに列配列を復号 → 行を setFeature（旧＝全 row group を復号し全行を GeoJSON 配列に積んでから set()）。
 	// keys はスキーマの属性列（旧の makeKeys＝「値のあった列」と違い、全行 null の列も KEYS に載る＝properties には現れない）
 	const keys = props.map(c => c.name).sort();
-	const kv = pq.keyValue;
-	const pbf = new GeoPBFBase({ name: opts.name ?? kv["geopbf:name"] ?? "layer", precision, description: kv["geopbf:description"] ?? undefined, license: kv["geopbf:license"] ?? undefined, attribution: kv["geopbf:attribution"] ?? undefined });
-	pbf.setHead(keys, []);
-	let count = 0, dropped = 0;
-	await pbf.setBodyAsync(async () => {
-		for (let g = 0; g < pq.rowGroups.length; g++) {
-			const m = await pq.readRowGroup(g), rows = pq.rowGroups[g].numRows;
-			const gv = m.get(gcol.name);
-			if (gcol.unsupported) throw new Error(`fromGeoParquet: cannot read the geometry column (${gcol.unsupported})`);
-			const cols = props.map(c => [c.name, m.get(c.name)] as const).filter((e): e is readonly [string, unknown[]] => !!e[1]);   // 読めなかった列（unsupported）はこの row group から省く
-			for (let i = 0; i < rows; i++) {
-				const w = gv ? gv[i] as Uint8Array | null : null;
-				const geometry: Geometry | null = w ? parseWkb(w, ctx) : null;
-				if (!geometry) { dropped++; continue; }   // 幾何なしの行は GeoPBF に載せられない＝落として数える（gpkg / fgb / kmz と同じ）
-				const q: Record<string, unknown> = {};
-				for (const [name, v] of cols) { const x = v[i]; if (x !== null && x !== undefined) q[name] = x; }
-				pbf.setFeature({ type: "Feature", properties: q, geometry }); count++;
+	const kv = pq.keyValue, need = [gcol.name, ...props.map(c => c.name)];
+	return async (runs) => {
+		const t0 = now(), ctx: GeomCtx = { vertices: 0 };
+		const pbf = new GeoPBFBase({ name: opts.name ?? kv["geopbf:name"] ?? "layer", precision, description: kv["geopbf:description"] ?? undefined, license: kv["geopbf:license"] ?? undefined, attribution: kv["geopbf:attribution"] ?? undefined });
+		pbf.setHead(keys, []);
+		let count = 0, dropped = 0;
+		await pbf.setBodyAsync(async () => {
+			for (const run of runs) {
+				const m = await read(run.group, need);
+				const gv = m.get(gcol.name);
+				if (gcol.unsupported) throw new Error(`fromGeoParquet: cannot read the geometry column (${gcol.unsupported})`);
+				const cols = props.map(c => [c.name, m.get(c.name)] as const).filter((e): e is readonly [string, unknown[]] => !!e[1]);   // 読めなかった列（unsupported）はこの row group から省く
+				for (let i = run.from; i < run.to; i++) {
+					const w = gv ? gv[i] as Uint8Array | null : null;
+					const geometry: Geometry | null = w ? parseWkb(w, ctx) : null;
+					if (!geometry) { dropped++; continue; }   // 幾何なしの行は GeoPBF に載せられない＝落として数える（gpkg / fgb / kmz と同じ）
+					const q: Record<string, unknown> = {};
+					for (const [name, v] of cols) { const x = v[i]; if (x !== null && x !== undefined) q[name] = x; }
+					pbf.setFeature({ type: "Feature", properties: q, geometry }); count++;
+				}
 			}
-		}
-	});
-	const t1 = now();
-	pbf.close();
-	await pbf.getPosition();
-	const skippedLate: SkippedColumn[] = pq.columns.filter(c => c.unsupported && !covering.has(c.name) && props.includes(c)).map(c => ({ name: c.name, reason: c.unsupported }));   // 復号中に読めなくなった列
-	return { pbf, stats: { features: count, rows: pq.numRows, rowGroups: pq.rowGroups.length, droppedGeometries: dropped, vertices: ctx.vertices, columns: props.map(c => c.name), skipped: skipped.concat(skippedLate), crs, precision, created: pq.created, ms: { read: t1 - t0, encode: now() - t1, total: now() - t0 } } };
+		});
+		const t1 = now();
+		pbf.close();
+		await pbf.getPosition();
+		const skippedLate: SkippedColumn[] = pq.columns.filter(c => c.unsupported && !covering.has(c.name) && props.includes(c)).map(c => ({ name: c.name, reason: c.unsupported }));   // 復号中に読めなくなった列
+		return { pbf, stats: { features: count, rows: runs.reduce((n, r) => n + r.to - r.from, 0), rowGroups: new Set(runs.map(r => r.group)).size, droppedGeometries: dropped, vertices: ctx.vertices, columns: props.map(c => c.name), skipped: skipped.concat(skippedLate), crs, precision, created: pq.created, ms: { read: t1 - t0, encode: now() - t1, total: now() - t0 } } };
+	};
 }

@@ -17,6 +17,8 @@ export const SPEC = {
 	pmtiles:        { usage: "pmtiles <in.geopbf> <out.pmtiles>", valued: ["minzoom", "maxzoom", "extent", "buffer", "layer", "gint", "lod-bias", "workers", "drop-rate", "tiny-polygon", "tiny-line", "simplification", ...ATTR], flags: [...GPU, ...ATTR_F], min: 2 },
 	parquet:        { usage: "parquet <in.geopbf> <out.parquet>", valued: ["compression", "row-group", "order", ...ATTR], flags: [...GPU, "no-bbox", ...ATTR_F], min: 2 },
 	parquet2pbf:    { usage: "parquet2pbf <in.parquet> <out.geopbf>", valued: ["precision", "name", "geometry", ...ATTR], flags: ["ignore-crs", ...GZ, ...ATTR_F], min: 2 },
+	equalparquet:   { usage: "equalparquet <in.geopbf> <out.parquet>", valued: ["compression", "row-group", ...ATTR], flags: ["bbox", ...ATTR_F], min: 2 },
+	equalsplit:     { usage: "equalsplit <in.parquet> <outdir> --order N", valued: ["order", "precision", "name", ...ATTR], flags: [...GZ, ...ATTR_F], min: 2 },
 	gpkg2pbf:       { usage: "gpkg2pbf <in.gpkg> [out.geopbf] [--layer name]", valued: ["precision", "name", "layer", ...ATTR, ...DATUM], flags: ["ignore-crs", ...GZ, ...ATTR_F], min: 1 },
 	spatialite2pbf: { usage: "spatialite2pbf <in.sqlite> [out.geopbf] [--layer name]", valued: ["precision", "name", "layer", ...ATTR, ...DATUM], flags: ["ignore-crs", ...GZ, ...ATTR_F], min: 1 },
 	dxf2pbf:        { usage: "dxf2pbf <in.dxf> [out.geopbf] [--crs 6677]", valued: ["precision", "name", "crs", "unit", "encoding", ...DATUM], flags: ["ignore-crs", "closed-lines", ...GZ], min: 1 },
