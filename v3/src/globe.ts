@@ -318,11 +318,11 @@ export class Globe {
 		const sun = home.id === "sun" ? [0, 0, 1] as V3 : unit(this.space.find("sun").at), low = dot(sun, unit(eye.pos)), stars = earth && this.light_ ? 1 - smoothstep(...NIGHT.dusk as [number, number], low) : 0, high = this.high = !earth || eye.alt > SPACE_FROM || stars > 0;
 		if (high) this.openSky();
 		// 引いた地球は写真（昼・夜・雲）。写真だけの間は、地図のタイルを選びも頼みもしない（替わる少し手前からは、先に読んでおく）
-		const photo = earth && high && this.gpu.hasPhoto ? 1 - smoothstep(...this.ball, z) : 0, sat = earth && this.satellite ? 1 - smoothstep(...SATELLITE.fade, z) : 0;
+		const photo = earth && high && this.gpu.hasPhoto ? 1 - clamp((z - this.ball[0]) / (this.ball[1] - this.ball[0]), 0, 1) : 0, sat = earth && this.satellite ? 1 - smoothstep(...SATELLITE.fade, z) : 0;
 		if (tiles && (photo < 1 || z > this.ball[0] - 0.4) && this.cam.radius > 1.5) {
 			if (this.dest) tiles.aim(this.dest.eye(), this.dest.view.zoom);
 			const picked = tiles.pick(eye, z, clearance, now); tiles.pump(); this.picked = photo < 1 ? picked : NONE;
-		} else this.picked = NONE;
+		} else { this.picked = NONE; if (tiles?.stats.loading) tiles.land(); }   // 着地を済ませないと、止まった事にならない（URL が書かれない）
 		// 下敷きが在る間は、細かい段を先に描き、その画素に粗い段を重ねない（それより粗い地面も同じ列に入れる＝下敷きを突き抜けない）。奥行きは変えない＝建物の埋めた足元が地面の上に出ない
 		const { backs, deep } = this.picked, ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, fade: t.fade, rank: t.order <= deep ? t.order + 1 : 255 })).sort((a, b) => b.rank - a.rank);
 		return { eye, scene: { ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? Math.max(photo, 1 - sat) : 0, night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,

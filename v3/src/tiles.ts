@@ -223,6 +223,8 @@ export class Tiles {
 		const x0 = Math.min(GRID - 1, Math.floor(x)), y0 = Math.min(GRID - 1, Math.floor(y)), fx = x - x0, fy = y - y0, i = y0 * (GRID + 1) + x0, h = best.heights!;
 		return (h[i] * (1 - fx) + h[i + 1] * fx) * (1 - fy) + (h[i + GRID + 1] * (1 - fx) + h[i + GRID + 2] * fx) * fy;
 	}
+	/** 地図を描かない間（引いた地球の絵だけ）：新しくは頼まず、頼んだ物の着地だけを済ませる */
+	land(): void { this.wants = []; this.spare.clear(); this.ahead = null; this.pump(); }
 	/** 別の星を見ている間：待ち列を空け、持つ量を減らす */
 	rest(): void { this.wants = []; this.spare.clear(); this.ahead = null; this.frame += 2; const b = this.o.budget; this.o.budget = b / 5; this.trim(); this.o.budget = b; }
 	get stats(): { tiles: number; megabytes: number; loading: number } { return { tiles: this.live.size, megabytes: Math.round(this.bytes / 1e6), loading: this.pool.load + this.landed.length }; }
