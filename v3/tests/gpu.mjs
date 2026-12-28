@@ -92,7 +92,7 @@ try {
 		console.log(name.padEnd(8), r, Date.now() - t, "ms", JSON.stringify(await page.evaluate(() => window.globe.stats)));
 	}
 	await page.evaluate(() => { window.globe.setLight(true); window.globe.setFigures(false); window.globe.setTime(Date.UTC(2026, 11, 28, 3)); });
-	// 引いた時は衛星の絵（?sat=1）：海は濃い青・陸は絵の色・海だけのタイルにも穴が空かない・寄れば地図
+	// 引いた時は衛星の絵：海は濃い青・陸は絵の色・海だけのタイルにも穴が空かない・寄れば地図
 	if (!only || only.includes("satellite")) try {
 		const p = await browser.newPage({ viewport: { width: 960, height: 640 } }); await p.goto(server.resolvedUrls.local[0] + "tests/gpu.html"); await p.waitForFunction(() => window.ready);
 		await p.evaluate(async d => { const { folder } = await import("/src/globe.ts"); await window.start(d, { sources: { ...folder("/demo/"), world: "/world/", satellite: "/demo/satellite/" } }); window.globe.setTime(Date.UTC(2026, 11, 28, 14)); }, dpr);

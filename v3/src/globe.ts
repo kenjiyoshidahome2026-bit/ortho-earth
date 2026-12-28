@@ -20,7 +20,7 @@ import { BUILDINGS, GREENS, LIGHT, NIGHT, PHOTO, SATELLITE, TREES, WIRES } from 
 import { Tiles, lastZoom } from "./tiles.ts";
 import type { Picked, Tile } from "./tiles.ts";
 
-export { DEFAULT, PUBLIC, SENTINEL2, folder } from "./sources.ts";
+export { DEFAULT, PUBLIC, folder, mapOnly } from "./sources.ts";
 export { buildHash, parseHash } from "./camera.ts";
 export { NoWebGPU };
 export type { Credit, LonLat, Sources, View };
