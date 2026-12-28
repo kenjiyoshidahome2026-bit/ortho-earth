@@ -12,7 +12,7 @@ struct Frame {
 	eye: vec4f,          // xyz＝地球の中心から見た目の向き・w＝目の高さ m
 	sun: vec4f,          // xyz＝光の来る向き・w＝建物の伸び 0〜1
 	tone: vec4f,         // rgb＝建物の色・w＝霞の濃さ
-	more: vec4f,         // x＝log2(256 px の世界の 1 画素 m × 焦点距離)：これから log2(距離) を引くと、その画素の zoom・y＝焦点距離（CSS px）・z＝緑が現れ始める zoom
+	more: vec4f,         // x＝log2(256 px の世界の 1 画素 m × 焦点距離)：これから log2(距離) を引くと、その画素の zoom・y＝焦点距離（CSS px）・z＝緑が現れ始める zoom・w＝街の灯の絵の濃さ
 	grow: vec4f,         // x＝木の育ち・y＝鉄塔の高さ・z＝電線の濃さ・w＝衛星の絵の濃さ（0〜1）
 	light: vec4f,        // xyz＝今の星から見た本当の太陽・w＝1 なら太陽光・0 なら全体を一様に
 	home: vec4f,         // xyz＝星の中心から見た目（m）・w＝1 なら地球の他の星（絵の色をそのまま使う）
@@ -113,7 +113,6 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 @fragment fn fs(v: V) -> @location(0) vec4f { 
 	let m = vec2f(textureDimensions(slopes)); var slope = textureSample(slopes, smp, (v.uv * (m - 2.0) + 1.0) / m).rg;
 	let stretch = 1.0 / (512.0 * max(length(fwidth(v.uv)), 1e-7));   // 絵の 1 画素が画面の何画素か
-	let seen = textureSample(photo, smp, v.uv);
 	/*MELT*/
 	 let raw = textureSample(picture, smp, v.uv).rgb; let z = F.more.x - log2(length(v.p));
 	if (F.home.w > 0.5) {   // 地球の他：太陽光なら本当の太陽の明暗と、その向きの陰影。切れば北西からの一様な光
@@ -126,13 +125,17 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	// 何段も粗い下敷きの陰影は、ぼけた染みに見える＝引き伸ばすほど消す
 	slope *= 1.0 - smoothstep(2.0, 6.0, stretch);
 	var c = tint(raw, v.h, z, slope); let sat = F.grow.w;
-	if (sat > 0.0 && textureDimensions(photo).x > 1u) { c = mix(c, satellite(raw, seen, textureSampleLevel(photo, smp, v.uv, 4.0), v.h, slope * steep(z) * 0.5, v.p), sat); }
+	if (sat > 0.0) { c = mix(c, satellite(raw, textureSample(photo, smp, v.uv), textureSampleLevel(photo, smp, v.uv, 4.0), v.h, slope * steep(z) * 0.5, v.p), sat); }
 	// 衛星の絵：引いた所では、昼夜の境を引いた地球の絵と同じ広さにする（寄るほど地図の夜に合わせる）
 	let k = mix(dusk(v.p), F.light.w * (1.0 - clamp(dot(normalize(v.p + F.home.xyz), F.light.xyz) * ${LIGHT.gain}, 0.0, 1.0)), sat * (1.0 - smoothstep(${SATELLITE.ball[1].toFixed(1)}, ${SATELLITE.fade[0].toFixed(1)}, z)));
 	if (k > 0.0) {
-		let g = normalize((v.p + F.home.xyz) * vec3f(1.0, 1.0, 1.0067));   // 測地緯度の向き
-		let lamps = textureSampleLevel(lampMap, lampSmp, vec2f(atan2(g.y, g.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(g.z, -1.0, 1.0)) / 3.1415927), 0.0).rgb;
-		c = mix(c, dim(c) + pow(lamps, vec3f(1.5)) * mix(vec3f(1.7, 1.35, 0.85), vec3f(2.8, 2.3, 1.6), sat) * (1.0 - smoothstep(${NIGHT.lamps[0].toFixed(1)}, ${NIGHT.lamps[1].toFixed(1)}, z)), k);
+		var glow = vec3f(0.0);
+		if (F.more.w > 0.0) {   // 灯の絵は、消える zoom より寄った所では読まない
+			let g = normalize((v.p + F.home.xyz) * vec3f(1.0, 1.0, 1.0067));   // 測地緯度の向き
+			let lamps = textureSampleLevel(lampMap, lampSmp, vec2f(atan2(g.y, g.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(g.z, -1.0, 1.0)) / 3.1415927), 0.0).rgb;
+			glow = pow(lamps, vec3f(1.5)) * mix(vec3f(1.7, 1.35, 0.85), vec3f(2.8, 2.3, 1.6), sat) * F.more.w;
+		}
+		c = mix(c, dim(c) + glow, k);
 	}
 	return vec4f(haze(c, v.p), 1.0);
 }

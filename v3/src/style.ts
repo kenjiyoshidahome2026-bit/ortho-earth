@@ -101,6 +101,6 @@ export const SATELLITE = { fade: [6, 7.2] as [number, number], ball: [2, 3] as [
 /** 引いた地球：この zoom より引けば昼・夜・雲の絵だけ、寄れば地図だけ（間はなめらかに替わる） */
 export const PHOTO: [number, number] = [3, 3.5];
 /** 太陽光（v2 の月・惑星の頁と同じ）：昼側の強め（太陽高度 24 度以上で全開）・夜の側の明るさ・月の夜の側の地球光（満地球の時）・陰影の濃さ [zoom, 濃さ] */
-/** 地図の夜：太陽の高さの正弦がこの間で昼から夜へ（0°〜−12°）・灯の絵が消える zoom（絵の細かさは約 20 km） */
-export const NIGHT = { dusk: [-0.2, 0], lamps: [4.5, 8], text: "#e4e8f2", halo: "rgba(8,12,24,.85)" };
+/** 地図の夜：太陽の高さの正弦がこの間で昼から夜へ（0°〜−12°）・灯の絵が消える zoom（絵の細かさは約 20 km＝これより寄るとぼける。6 からは街道の線が引き継ぐ） */
+export const NIGHT = { dusk: [-0.2, 0], lamps: [4.4, 6], text: "#e4e8f2", halo: "rgba(8,12,24,.85)" };
 export const LIGHT = { gain: 2.5, night: 0.02, earthshine: 0.09, shade: [[2, 0.27], [5, 0.9]] as Stops };

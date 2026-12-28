@@ -126,7 +126,14 @@ try {
 		const at = async (view, lon, lat) => p.evaluate(async ([v, lon, lat, d]) => { await window.shot({ pitch: 0, bearing: 0, ...v }, { labels: false }); const [x, y] = window.globe.project([lon, lat]); return window.pixel(Math.round(x * d), Math.round(y * d)); }, [view, lon, lat, dpr]);
 		await p.evaluate(() => window.globe.setLight(false)); const sea = await at({ lon: 145, lat: 33, zoom: 4.5 }, 155, 25), land = await at({ lon: 110, lat: 45, zoom: 4 }, 105, 48), map = (await p.evaluate(() => window.globe.setLight(true)), await at({ lon: 145, lat: 33, zoom: 7.4 }, 145, 33)), dark = await at({ lon: 110, lat: 45, zoom: 4 }, 105, 48), lamps = await at({ lon: 139.7, lat: 35.7, zoom: 4.5 }, 139.7, 35.75);
 		assert.ok(sea[2] > sea[0] + 20 && sea[0] < 60, `the sea is deep blue: ${sea}`); assert.ok(land[1] > land[2] + 15 && land[0] < 150, `land shows the picture, by day while the sunlight is off: ${land}`); assert.ok(dark[0] + dark[1] + dark[2] < 0.45 * (land[0] + land[1] + land[2]), `the picture has its night: ${dark}`); assert.ok(lamps[0] > 150, `Tokyo is lit: ${lamps}`); assert.ok(map[0] < 120, `the map has its night: ${map}`);
-		assert.deepEqual(await p.evaluate(() => window.errors), []); await p.close(); console.log("satellite ok");
+		assert.deepEqual(await p.evaluate(() => window.errors), []); await p.close();
+		// 衛星の絵を読み損ねたタイルも、海の色は隣と同じ。後で読み直して、陸の絵も揃う
+		const q = await browser.newPage({ viewport: { width: 960, height: 640 } }); let down = true; await q.route("**/demo/satellite/**", r => down && !/index/.test(r.request().url()) ? r.abort() : r.continue());
+		await q.goto(server.resolvedUrls.local[0] + "tests/gpu.html"); await q.waitForFunction(() => window.ready);
+		await q.evaluate(async d => { const { folder } = await import("/src/globe.ts"); await window.start(d, { sources: { ...folder("/demo/"), world: "/world/", satellite: "/demo/satellite/" } }); window.globe.setTime(Date.UTC(2026, 11, 28, 14)); }, dpr);
+		const see = () => q.evaluate(async d => { await window.shot({ lon: 146, lat: 35, zoom: 6, pitch: 0, bearing: 0 }, { labels: false }); return [[146, 33], [138.4, 36.2]].map(p => { const [x, y] = window.globe.project(p); return window.pixel(Math.round(x * d), Math.round(y * d)); }); }, dpr);
+		const lost = await see(); writeFileSync(new URL("satellite-lost.png", out), Buffer.from((await q.evaluate(() => window.last.toDataURL())).split(",")[1], "base64")); down = false; await q.waitForTimeout(4500); const back = await see();
+		assert.ok(Math.max(...[0, 1, 2].map(i => Math.abs(lost[0][i] - back[0][i]))) <= 2, `the sea does not change: ${lost[0]} / ${back[0]}`); assert.notDeepEqual(lost[1], back[1], "the land picture arrives later"); await q.close(); console.log("satellite ok");
 	} catch (e) { failed++; console.log("satellite FAILED", e.message); }
 	// 画面 → 地点 → 画面
 	const back = await page.evaluate(v => { window.globe.jumpTo(v); const p = window.globe.unproject(300, 400), s = window.globe.project([p[0], p[1]], p[2]); return Math.hypot(s[0] - 300, s[1] - 400); }, cases.fuji[0]);

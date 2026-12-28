@@ -31,7 +31,12 @@ class Lru<T> {
 }
 /** タイルを取る fetch。Chrome は同じ URL への Range を 1 本ずつしか送らない（HTTP の控えの鍵が同じ）＝控えを通さずに並べて取る。
  *  v2 の実測：16 本同時が 3.8 秒 → 0.3〜0.4 秒（docs/design/healpix.md 6 節） */
-const parallel: typeof fetch = (u, o) => fetch(u, o?.headers && "Range" in o.headers ? { ...o, cache: "no-store" } : o);
+const parallel: typeof fetch = (u, o) => again(() => fetch(u, o?.headers && "Range" in o.headers ? { ...o, cache: "no-store" } : o));
+/** 途切れた・混んでいる（429・5xx）なら、少し待って 1 度だけ取り直す */
+export const again = async (get: () => Promise<Response>, wait = 600): Promise<Response> => {
+	const r = await get().catch(() => null); if (r && r.status !== 429 && r.status < 500) return r;
+	await new Promise(done => setTimeout(done, wait * (1 + Math.random()))); return get();
+};
 interface Kept { file: string; bytes?: number }
 const nameOf = (url: string): string => url.slice(url.lastIndexOf("/") + 1);
 /** 版の印を URL に付ける fetch：上げ直した束を、配信の途中やブラウザーに残った前の版で読まない（同じ URL の写しは約 4 時間残る）。
@@ -48,7 +53,16 @@ export const versioned = (get: typeof fetch): { fetch: typeof fetch; know(catalo
 		know(c) { known = true; made = c.made ?? ""; bytes = new Map([...c.faces ?? [], ...c.parts?.files ?? []].flatMap(f => typeof f === "number" ? [] : [[nameOf(f.file), f.bytes ?? 0] as [string, number]])); },
 	};
 };
+/** 束を開く。equaltiles の読み手は、書庫の頭を読み損ねるとその失敗を持ち続ける＝1 度途切れた所が二度と出ない。失敗したら開き直した物に替える */
 const openFast = async (url: string): Promise<Bundle> => {
+	const b = await openOnce(url); let read = b.tile.bind(b), opening = false;
+	b.tile = (order, npix) => read(order, npix).catch(e => {
+		if (!opening) { opening = true; void openOnce(url).then(n => { read = n.tile.bind(n); }, () => {}).finally(() => { opening = false; }); }
+		throw e;
+	});
+	return b;
+};
+const openOnce = async (url: string): Promise<Bundle> => {
 	const net = versioned(parallel), b = await openBundle(url, { fetch: net.fetch }), parts = b.catalog.parts;
 	net.know(b.catalog as Parameters<typeof net.know>[0]);
 	if (!parts) return b;
@@ -102,18 +116,18 @@ export class Data {
 		return null;
 	}
 
-	/** 衛星の絵を size 画素の 1 枚に組む。束の 1 枚は小さいので、細かい段の子を並べる。陸の外は透明・何も無ければ null・束が無ければ undefined */
-	async photo(order: number, npix: number, size: number): Promise<OffscreenCanvas | null | undefined> {
-		if (!this.satellite) return undefined;
-		const { bundle, tiles } = this.satellite, k = Math.min(bundle.maxOrder, order + Math.max(0, Math.round(Math.log2(size / (bundle.catalog.width ?? 256))))), d = k - order, m = 2 ** Math.max(0, d), cv = new OffscreenCanvas(size, size), g = cv.getContext("2d")!; let any = false;
+	/** 衛星の絵を size 画素の 1 枚に組む。束の 1 枚は小さいので、細かい段の子を並べる。陸の外は透明・何も無ければ null。lost＝読めなかった絵が在る（その所は透明） */
+	async photo(order: number, npix: number, size: number): Promise<{ image: OffscreenCanvas | null; lost: boolean }> {
+		if (!this.satellite) return { image: null, lost: false };
+		const { bundle, tiles } = this.satellite, k = Math.min(bundle.maxOrder, order + Math.max(0, Math.round(Math.log2(size / (bundle.catalog.width ?? 256))))), d = k - order, m = 2 ** Math.max(0, d), cv = new OffscreenCanvas(size, size), g = cv.getContext("2d")!; let any = false, lost = false;
 		const read = (o: number, id: number) => tiles.get(o + "/" + id, async () => { const b = await bundle.tile(o, id); return b && createImageBitmap(new Blob([b as BlobPart])); });
 		g.imageSmoothingQuality = "high";
 		await Promise.all(Array.from({ length: m * m }, async (_, i) => {
-			const im = await read(k, d < 0 ? up(npix, -d) : npix * m * m + i); if (!im) return; any = true;
+			const im = await read(k, d < 0 ? up(npix, -d) : npix * m * m + i).catch(() => { lost = true; return null; }); if (!im) return; any = true;
 			const [x, y] = d < 0 ? cell(npix % 4 ** -d, -d) : cell(i, d), s = d < 0 ? size * 2 ** -d : size / m;
 			g.drawImage(im, d < 0 ? -x * size : x * s, d < 0 ? -y * size : y * s, s, s);
 		}));
-		return any ? cv : null;
+		return { image: any ? cv : null, lost };
 	}
 
 	/** 目録を読む。読めない束は無い物として続け、わけを返す（地図の束だけは必須） */

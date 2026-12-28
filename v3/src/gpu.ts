@@ -22,7 +22,7 @@ export interface GroundMesh extends Drawable { vertices: GPUBuffer; group: GPUBi
 interface Standing extends Drawable { born: number }
 export interface PropMesh extends Standing { items: GPUBuffer; ranges: [number, number][]; wires: GPUBuffer | null }
 export interface BuildingMesh extends Standing { vertices: GPUBuffer; indices: GPUBuffer; count: number }
-export interface Scene { /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number }[]; buildings: BuildingMesh[]; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
+export interface Scene { /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number }[]; buildings: BuildingMesh[]; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
 /** 引いた時の材料（初めて宇宙が見えた時に読む） */
 export interface SkyAssets { stars: ArrayBuffer }
 interface SpacePipes { ball: GPURenderPipeline; ring: GPURenderPipeline; dot: GPURenderPipeline; orbit: GPURenderPipeline; figure: GPURenderPipeline }
@@ -42,7 +42,7 @@ export class Gpu {
 	private pipes!: Record<Samples, Pipes>; private mips!: Record<"rgba8unorm" | "rg16float", GPURenderPipeline>; private picLayout: GPUBindGroupLayout; private ready: Promise<void>;
 	private frame: GPUBuffer; private frameGroup!: GPUBindGroup; /** 地図の夜の灯の絵を替える */ private lamps: (tex: GPUTexture) => void; private kinds: GPUBindGroup; private grid: GPUBuffer; private gridCount: number;
 	private model: GPUBuffer; private modelRanges: [number, number][];
-	private space: { pipes: Record<Samples, SpacePipes>; stars: GPUBuffer; count: number } | null = null; private makeSpace: () => Promise<Record<Samples, SpacePipes>>; private skyLayout: GPUBindGroupLayout; private blank: GPUTexture; /** 透明な絵：衛星の絵の無いタイル（1 画素）と、海だけのタイル（2×2） */ private clear: GPUTexture; private empty: GPUTexture; private skins = new Map<string, GPUBindGroup | null>(); private balls: GPUBuffer | null = null; private lines = new Map<string, { line: OrbitLine; buffer: GPUBuffer }>();
+	private space: { pipes: Record<Samples, SpacePipes>; stars: GPUBuffer; count: number } | null = null; private makeSpace: () => Promise<Record<Samples, SpacePipes>>; private skyLayout: GPUBindGroupLayout; private blank: GPUTexture; /** 透明な 1 画素：衛星の絵の無いタイル */ private clear: GPUTexture; private skins = new Map<string, GPUBindGroup | null>(); private balls: GPUBuffer | null = null; private lines = new Map<string, { line: OrbitLine; buffer: GPUBuffer }>();
 	/** 天体の絵が届いた */
 	changed: () => void = () => {};
 	private offsets: GPUBuffer; private smooth: GPUSampler; private linear: GPUSampler;
@@ -119,7 +119,7 @@ export class Gpu {
 		this.linear = device.createSampler({ minFilter: "linear", magFilter: "linear" });
 		this.smooth = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8 });
 		this.blank = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-		[this.clear, this.empty] = [1, 2].map(n => device.createTexture({ size: [n, n], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING }));
+		this.clear = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING });
 		const wrap = device.createSampler({ addressModeU: "repeat", minFilter: "linear", magFilter: "linear" });
 		this.lamps = tex => { this.frameGroup = device.createBindGroup({ layout: frameLayout, entries: [{ binding: 0, resource: { buffer: this.frame } }, { binding: 1, resource: wrap }, { binding: 2, resource: tex.createView() }] }); };
 		this.lamps(device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING }));
@@ -214,7 +214,7 @@ export class Gpu {
 		device.queue.writeTexture({ texture: slope }, g.slope.data as BufferSource, { bytesPerRow: g.slope.size * 4 }, [g.slope.size, g.slope.size]);
 		this.shrink(enc, tex); this.shrink(enc, slope); device.queue.submit([enc.finish()]);
 		const lines = g.lines && { buffer: this.buffer(g.lines.segments, GPUBufferUsage.VERTEX), ranges: g.lines.ranges };
-		const group = device.createBindGroup({ layout: this.picLayout, entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: this.smooth }, { binding: 2, resource: slope.createView() }, { binding: 3, resource: (photo ?? (g.photo === null ? this.empty : this.clear)).createView() }] });
+		const group = device.createBindGroup({ layout: this.picLayout, entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: this.smooth }, { binding: 2, resource: slope.createView() }, { binding: 3, resource: (photo ?? this.clear).createView() }] });
 		return { center, vertices, group, lines, bytes: vertices.size + (lines?.buffer.size ?? 0) + (TEX * TEX * (photo ? 2 : 1) + g.slope.size ** 2) * 4 * 4 / 3, destroy() { vertices.destroy(); lines?.buffer.destroy(); tex.destroy(); photo?.destroy(); slope.destroy(); } };
 	}
 	addBuildings(center: V3, b: Buildings): BuildingMesh {
@@ -234,7 +234,7 @@ export class Gpu {
 		const horizon = Math.sqrt(2 * 6371000 * h + h * h), foggy = s.bare ? 0 : 0.85 * (1 - smoothstep(2e5, 2e6, alt));
 		this.device.queue.writeBuffer(this.frame, 0, new Float32Array([
 			sx * r[0], sy * u[0], 0, f[0], sx * r[1], sy * u[1], 0, f[1], sx * r[2], sy * u[2], 0, f[2], 0, 0, near, 0,
-			...r, 1 / sx, ...u, 1 / sy, ...f, horizon, ...top.u, h, ...sun, s.rise, ...TONE, foggy, Math.log2(metersPerPixel(0) * eye.focal), eye.focal, s.green, 0, ...s.grow, s.satellite,
+			...r, 1 / sx, ...u, 1 / sy, ...f, horizon, ...top.u, h, ...sun, s.rise, ...TONE, foggy, Math.log2(metersPerPixel(0) * eye.focal), eye.focal, s.green, s.lamps, ...s.grow, s.satellite,
 			...s.light, s.sunlit, ...pos, +s.bare, s.sky?.stars ?? 0, s.bare ? 0 : 1 - smoothstep(5e8, 5e9, alt), s.photo, s.night, ...[0, 1, 2].flatMap(c => s.sky ? [s.sky.turn[0][c], s.sky.turn[1][c], s.sky.turn[2][c], 0] : [0, 0, 0, 0])]));
 	}
 	/** 1 コマ描く。into＝渡せばその絵へ（無ければ画面へ） */
