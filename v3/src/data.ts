@@ -170,6 +170,9 @@ export class Data {
 		// 国境・川・湖：一番細かい段だけを見る（そこに無ければ、線も湖も無い）
 		const k = this.world?.orders(order)[0], t = k ? await this.world!.tile(k, up(npix, order - k)) : null;
 		if (t) for (const [name, data] of t) out.set(name, { order: k!, data });
+		// 索道：送電線と同じ束の一番細かい段。読めなくても地図は出す
+		const w = this.wires?.orders(order)[0], ways = w ? (await this.wires!.tile(w, up(npix, order - w)).catch(() => null))?.get("aerialways") : null;
+		if (ways) out.set("aerialways", { order: w!, data: ways });
 		return out;
 	}
 	async buildings(order: number, npix: number): Promise<Tile | null> {

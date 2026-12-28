@@ -205,7 +205,13 @@ function power() {
 	const o = 12, n = 2 ** o, by = new Map(), add = (id, f) => by.set(id, [...(by.get(id) ?? []), f]), idOf = ([x, y]) => nestOf(o, face, Math.floor(x * n), Math.floor(y * n));
 	for (const p of pylons) { const q = toFace(p.at), id = idOf(q); add(id, feature("Point", local(cellOf(o, id), n)(q), { kind: "tower", h: p.h, az: p.az, t: p.t, n: 6, gnd: 4 })); }
 	pylons.slice(1).forEach((b, i) => { const p = [pylons[i], b].map(t => toFace(t.at)), id = idOf([(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2]); add(id, feature("LineString", p.map(local(cellOf(o, id), n)), { kind: "span", n: 6 })); });
-	return writeBundle(new URL("power/", OUT), { made: "2026-12-28T00:00:00.000Z", kind: "vector", format: "mlt", extent: EXT, layers: ["power"], minOrder: 12, maxOrder: 12, attribution: "" }, [...by].map(([npix, f]) => ({ order: o, npix, bytes: encodeTile(layer("power", f)) })), true);
+	// 索道：公園の北から西の家並みへ（鉄塔と違い、引いた段にも在る）
+	const way = [[-1100, 900], [-300, 500]].map(toFace), steps = 64, at = i => [0, 1].map(k => way[0][k] + (way[1][k] - way[0][k]) * i / steps), tiles = [];
+	for (const o of [8, 10, 12]) {
+		const n = 2 ** o, ropes = new Map(); for (let i = 0; i < steps; i++) { const a = at(i), id = nestOf(o, face, Math.floor(a[0] * n), Math.floor(a[1] * n)); ropes.set(id, [...(ropes.get(id) ?? []), feature("LineString", [a, at(i + 1)].map(local(cellOf(o, id), n)), { kind: "aerialway" })]); }
+		for (const npix of new Set([...o === 12 ? by.keys() : [], ...ropes.keys()])) tiles.push({ order: o, npix, bytes: Buffer.concat([...o === 12 && by.has(npix) ? [encodeTile(layer("power", by.get(npix)))] : [], ...ropes.has(npix) ? [encodeTile(layer("aerialways", ropes.get(npix)))] : []]) });
+	}
+	return writeBundle(new URL("power/", OUT), { made: "2026-12-28T00:00:00.000Z", kind: "vector", format: "mlt", extent: EXT, layers: ["power", "aerialways"], minOrder: 8, maxOrder: 12, orderStep: 2, attribution: "" }, tiles, true);
 }
 function places() {
 	const P = [["city", "東京", "Tokyo", 139.692, 35.69, 9e6], ["city", "大阪", "Osaka", 135.502, 34.694, 2.7e6], ["city", "名古屋", "Nagoya", 136.907, 35.181, 2.3e6], ["city", "札幌", "Sapporo", 141.354, 43.062, 1.9e6], ["city", "福岡", "Fukuoka", 130.402, 33.59, 1.6e6], ["city", "甲府", "Kofu", 138.568, 35.664, 1.8e5], ["town", "富士吉田", "Fujiyoshida", 138.808, 35.487, 5e4],

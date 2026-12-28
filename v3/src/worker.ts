@@ -20,7 +20,7 @@ export interface Opened { attribution: string[]; placeOrders: number[]; /** 地�
 /** 頼みの種類 → [渡す物, 返る物] */
 export interface Jobs {
 	open: [{ /** 束を読む星（1 つの worker は 1 つの星だけ） */ body: string; sources: Sources; dpr: number; /** 色の束（地球の他） */ color?: string }, Opened];
-	ground: [{ order: number; npix: number }, Ground];
+	ground: [{ order: number; npix: number; /** 衛星の絵も読む */ photo?: boolean }, Ground];
 	buildings: [{ order: number; npix: number }, Buildings | null];
 	pick: [Ray, Hit | null];
 	trees: [{ order: number; npix: number }, Props | null];
@@ -37,7 +37,7 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 	if (m.job !== "open") await ready;   // 目録がまだの間に届いた頼みは待つ（先に開いた別の worker の答えで、地球儀は動き始める）
 	switch (m.job) {
 		case "open": useBody(byId.get(m.q.body)!); data = new Data(m.q.sources, m.q.color); dpr = m.q.dpr; const o = data.open(); ready = o.catch(() => {}); return [await o, []];
-		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr); return [g, [g.vertices, g.picture, ...g.photo ? [g.photo] : [], g.slope.data.buffer as ArrayBuffer, g.heights.buffer as ArrayBuffer, ...g.lines ? [g.lines.segments] : []]]; }
+		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr, m.q.photo); return [g, [g.vertices, g.picture, ...g.photo ? [g.photo] : [], g.slope.data.buffer as ArrayBuffer, g.heights.buffer as ArrayBuffer, ...g.lines ? [g.lines.segments] : []]]; }
 		case "buildings": { const b = await buildBuildings(data, m.q.order, m.q.npix); return [b, b ? [b.vertices.buffer as ArrayBuffer, b.indices.buffer as ArrayBuffer] : []]; }
 		case "pick": { const h = await pickBuilding(data, m.q); return [h, h ? [h.building.shape.buffer as ArrayBuffer] : []]; }
 		case "trees": case "power": { const p = await (m.job === "trees" ? buildTrees : buildPower)(data, m.q.order, m.q.npix); return [p, p ? [p.items, ...p.wires ? [p.wires.buffer as ArrayBuffer] : []] : []]; }

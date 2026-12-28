@@ -39,6 +39,6 @@ export function buildSearch(button: HTMLElement, box: HTMLElement, globe: Globe,
 		else if (e.key === "Escape") { e.preventDefault(); close(); back(); }
 		else if (/^Arrow(Up|Down)$/.test(e.key) && hits.length) { e.preventDefault(); const n = hits.length; mark(e.key === "ArrowDown" ? (at + 1) % n : at < 1 ? n - 1 : at - 1); }
 	});
-	addEventListener("keydown", e => { if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as Element).closest?.("input, textarea, select")) { e.preventDefault(); open(); } });
+	addEventListener("keydown", e => { if (e.key === "/" && !document.querySelector("dialog[open]") && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as Element).closest?.("input, textarea, select")) { e.preventDefault(); open(); } });
 	addEventListener("pointerdown", e => { if (!box.hidden && !box.contains(e.target as Node) && !button.contains(e.target as Node)) close(); }, true);
 }

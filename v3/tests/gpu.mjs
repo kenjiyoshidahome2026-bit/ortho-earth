@@ -35,6 +35,7 @@ try {
 		avenue: [{ lon: clon - 480 / 90400, lat: clat + 300 / 111000, zoom: 19, pitch: 62, bearing: 8 }, async () => {
 			const p = await page.evaluate(([lon, lat]) => window.globe.project([lon, lat], 9), [clon - 471 / 90400, clat + 308 / 111000]); assert.ok(p, "a tree is in view"); }],
 		pylons: [{ lon: clon - 400 / 90400, lat: clat + 1150 / 111000, zoom: 18, pitch: 70, bearing: 60 }],
+		ropeway: [{ lon: clon - 700 / 90400, lat: clat + 700 / 111000, zoom: 15.4, pitch: 0, bearing: 0 }, async () => { const c = await px(480, 320); assert.ok(c[0] < 175 && Math.abs(c[0] - c[1]) < 25, `the ropeway crosses the middle: ${c}`); }],
 		plan: [{ lon: clon - 400 / 90400, lat: clat + 1150 / 111000, zoom: 17.6, pitch: 0, bearing: 0 }],
 		// 地図の夜（日本の 21 時）。読める明るさは残す
 		nightcity: [{ lon: clon, lat: clat, zoom: 16.4, pitch: 58, bearing: 30 }, async () => { const c = await px(480, 600); assert.ok(c[0] + c[1] + c[2] < 420, `the city is dark: ${c}`); }, { hour: 12 }],
@@ -126,6 +127,9 @@ try {
 		const at = async (view, lon, lat) => p.evaluate(async ([v, lon, lat, d]) => { await window.shot({ pitch: 0, bearing: 0, ...v }, { labels: false }); const [x, y] = window.globe.project([lon, lat]); return window.pixel(Math.round(x * d), Math.round(y * d)); }, [view, lon, lat, dpr]);
 		await p.evaluate(() => window.globe.setLight(false)); const sea = await at({ lon: 145, lat: 33, zoom: 4.5 }, 155, 25), land = await at({ lon: 110, lat: 45, zoom: 4 }, 105, 48), map = (await p.evaluate(() => window.globe.setLight(true)), await at({ lon: 145, lat: 33, zoom: 7.4 }, 145, 33)), dark = await at({ lon: 110, lat: 45, zoom: 4 }, 105, 48), lamps = await at({ lon: 139.7, lat: 35.7, zoom: 4.5 }, 139.7, 35.75);
 		assert.ok(sea[2] > sea[0] + 20 && sea[0] < 60, `the sea is deep blue: ${sea}`); assert.ok(land[1] > land[2] + 15 && land[0] < 150, `land shows the picture, by day while the sunlight is off: ${land}`); assert.ok(dark[0] + dark[1] + dark[2] < 0.45 * (land[0] + land[1] + land[2]), `the picture has its night: ${dark}`); assert.ok(lamps[0] > 150, `Tokyo is lit: ${lamps}`); assert.ok(map[0] < 120, `the map has its night: ${map}`);
+		// 切ると地図の色・切ったまま読んだタイルも、入れると絵に替わる
+		await p.evaluate(() => { window.globe.setLight(false); window.globe.setSatellite(false); }); const off = [await at({ lon: 110, lat: 45, zoom: 4 }, 105, 48), await at({ lon: 20, lat: 48, zoom: 4 }, 22, 50)]; await p.evaluate(() => window.globe.setSatellite(true)); const on = [await at({ lon: 110, lat: 45, zoom: 4 }, 105, 48), await at({ lon: 20, lat: 48, zoom: 4 }, 22, 50)];
+		assert.ok(Math.min(...off[0], ...off[1]) > 190, `the map colours without the pictures: ${off}`); assert.deepEqual(on[0], land); assert.ok(on[1][2] < 170, `tiles read while it was off get their picture: ${on[1]}`);
 		assert.deepEqual(await p.evaluate(() => window.errors), []); await p.close();
 		// 衛星の絵を読み損ねたタイルも、海の色は隣と同じ。後で読み直して、陸の絵も揃う
 		const q = await browser.newPage({ viewport: { width: 960, height: 640 } }); let down = true; await q.route("**/demo/satellite/**", r => down && !/index/.test(r.request().url()) ? r.abort() : r.continue());

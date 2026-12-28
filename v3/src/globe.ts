@@ -24,7 +24,7 @@ import { BUILDINGS, GREENS, LIGHT, NIGHT, PHOTO, SATELLITE, TREES, WIRES } from 
 import { Tiles, lastZoom } from "./tiles.ts";
 import type { Picked, Tile } from "./tiles.ts";
 
-export { DEFAULT, PUBLIC, folder, mapOnly } from "./sources.ts";
+export { DEFAULT, PUBLIC, folder } from "./sources.ts";
 export { buildHash, parseHash } from "./camera.ts";
 export { NoWebGPU };
 export type { Building, Credit, LonLat, SourceNote, Sources, View };
@@ -38,6 +38,8 @@ export interface GlobeOptions {
 	time?: number;
 	/** 太陽光（昼と夜・月は地球光も）。false＝全体を一様に照らす。既定 true */
 	light?: boolean;
+	/** 引いた地図に衛星の絵を使う（Sources.satellite が在る時）。既定 true */
+	satellite?: boolean;
 	sources?: Sources;
 	/** 地名の言語。"local"＝土地の名前。既定＝ブラウザの言語 */
 	lang?: string;
@@ -46,7 +48,7 @@ export interface GlobeOptions {
 	/** false＝画面に出さず snapshot() だけ使う（画面の無い所での検定） */
 	present?: boolean;
 }
-export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った（attribution も替わる） */ body: string; /** 時刻・太陽光・星座線を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean }; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
+export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った（attribution も替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean }; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
 
 const HOME: View = { lon: 137, lat: 36, zoom: 2.6, pitch: 0, bearing: 0 };
 /** 動きが止まってから、4x の仕上げの 1 枚を描くまで（ms） */
@@ -76,7 +78,7 @@ export class Globe {
 	get attribution(): Credit[] { return [...this.site.credit, ...SKY_CREDIT]; }
 	/** 天体の名前（id → 名前）。宇宙が 1 度見えるか names() を呼ぶと揃う */
 	private words: Record<string, string> = {}; private wordsReady: Promise<Record<string, string>> | null = null; private lang: string;
-	private site: Site; private sites = new Map<string, Site>(); private terrains: Record<string, Terrain> = {}; private space = new Space(); private opening = false; private figuresOn = false; private marks: Figures | null = null; private high = false; private satellite = false; private time_: number | null; private light_: boolean; private moon: Pick<Tile, "places"> | null = null; private clock: ReturnType<typeof setTimeout> | 0 = 0; private trip: { t0: number; f: ReturnType<typeof voyage>; to: View; done(): void } | null = null;
+	private site: Site; private sites = new Map<string, Site>(); private terrains: Record<string, Terrain> = {}; private space = new Space(); private opening = false; private figuresOn = false; private marks: Figures | null = null; private high = false; private satellite_: boolean; private hasSatellite = false; private time_: number | null; private light_: boolean; private moon: Pick<Tile, "places"> | null = null; private clock: ReturnType<typeof setTimeout> | 0 = 0; private trip: { t0: number; f: ReturnType<typeof voyage>; to: View; done(): void } | null = null;
 	private cam: Camera; private gpu: Gpu; private labels: Labels; private streets: Streets; private input: Input;
 	private el: HTMLElement; private canvas: HTMLCanvasElement; private text: HTMLCanvasElement; private g: CanvasRenderingContext2D; private dpr: number;
 	private picked: Picked = NONE;
@@ -87,7 +89,7 @@ export class Globe {
 
 	/** @internal createGlobe から作る */
 	constructor(o: GlobeOptions, gpu: Gpu, canvas: HTMLCanvasElement, text: HTMLCanvasElement) {
-		useBody(EARTH); this.time_ = o.time ?? null; this.light_ = o.light !== false; gpu.changed = () => this.wake();
+		useBody(EARTH); this.time_ = o.time ?? null; this.light_ = o.light !== false; this.satellite_ = o.satellite !== false; gpu.changed = () => this.wake();
 		this.el = o.target; this.gpu = gpu; this.canvas = canvas; this.text = text; this.g = text.getContext("2d")!;
 		if (getComputedStyle(this.el).position === "static") this.el.style.position = "relative";
 		for (const c of [canvas, text]) { c.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block"; this.el.prepend(c); }
@@ -122,7 +124,7 @@ export class Globe {
 		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite) };
 		for (const [id, t] of Object.entries(sources.bodies ?? {})) this.terrains[id] = { ...t, dem: abs(t.dem), color: abs(t.color) };
 		const first = await this.openTiles(tiles!, EARTH, s);
-		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.mapOrders = first.mapOrders; tiles!.world = first.world; tiles!.satellite = this.satellite = first.satellite; tiles!.buildingOrder = first.buildingOrder; this.buildingSources = first.buildingSources; tiles!.powerOrder = first.powerOrder;
+		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.mapOrders = first.mapOrders; tiles!.world = first.world; this.hasSatellite = first.satellite; tiles!.satellite = this.satellite; tiles!.buildingOrder = first.buildingOrder; this.buildingSources = first.buildingSources; tiles!.powerOrder = first.powerOrder;
 		if (body && body !== "earth" && byId.has(body)) { this.enter(body); this.jumpTo({ ...this.arrival(), ...view }); }
 		// 作ってすぐ on("error") を付けた呼び手にも届くように 1 拍おく
 		if (first.problems.length) setTimeout(() => { for (const p of first.problems) this.emit("error", p); });
@@ -141,6 +143,9 @@ export class Globe {
 	/** 太陽光（昼と夜・月は地球光も）の入り切り */
 	get light(): boolean { return this.light_; }
 	setLight(on: boolean): void { this.light_ = on; this.told(); }
+	/** 引いた地図に衛星の絵を使っているか（束が無ければ、いつも false） */
+	get satellite(): boolean { return this.hasSatellite && this.satellite_; }
+	setSatellite(on: boolean): void { this.satellite_ = on; this.sites.get("earth")!.tiles!.setSatellite(this.satellite); this.told(); }
 	/** 星座線・星座の名前・メシエ天体の入り切り（初めて入れた時に読む） */
 	get figures(): boolean { return this.figuresOn; }
 	setFigures(on: boolean): void {
@@ -149,7 +154,7 @@ export class Globe {
 		if (on && !this.marks) fetch(new URL(FIGURES, document.baseURI)).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status} for ${FIGURES}`); return r.json(); }).then((f: FigureFile) => { if (this.dead) return; this.marks = new Figures(f, this.lang); show(); }, e => { this.figuresOn = false; this.emit("error", `constellations: ${e.message}`); this.told(); });
 		show(); this.told();
 	}
-	private told(): void { this.emit("sky", { time: this.time, live: this.live, light: this.light_, figures: this.figuresOn }); this.wake(); }
+	private told(): void { this.emit("sky", { time: this.time, live: this.live, light: this.light_, figures: this.figuresOn, satellite: this.satellite }); this.wake(); }
 	/** 表へ飛ぶ：月・水星・金星＝今、地球から見える面（満ち欠けの円盤）・他＝太陽直下の昼の面。far＝その反対側 */
 	showFace(far = false): Promise<void> {
 		this.use(); const { lon, lat, zoom } = this.arrival(true); return this.flyTo({ zoom, pitch: 0, bearing: 0, ...far ? { lon: wrapLon(lon + 180), lat: -lat } : { lon, lat } });

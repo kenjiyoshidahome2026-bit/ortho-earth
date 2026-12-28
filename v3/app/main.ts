@@ -1,46 +1,47 @@
 // 頁：地球儀を開き、URL・ボタン・縮尺・出典をつなぐ。
-// ?src=<URL>＝手元の束（map/ dem/ places/ buildings/ を並べたフォルダ）・?src=public＝公開の束・?lang=<言語>・#zoom/lat/lon/45t/30r・#moon/zoom/lat/lon（地球の他の星）・/t=2026-12-28T00:00Z（時刻）・?light=0（太陽光を切る）・?sat=0（引いた時も Sentinel-2 を使わず地図のまま）
-import { DEFAULT, NoWebGPU, PUBLIC, buildHash, createGlobe, folder, mapOnly, parseHash } from "../src/globe.ts";
+// ?src=<URL>＝手元の束（map/ dem/ places/ buildings/ を並べたフォルダ）・?src=public＝公開の束・?lang=<言語>・#zoom/lat/lon/45t/30r・#moon/zoom/lat/lon（地球の他の星）・/t=2026-12-28T00:00Z（時刻）・?light=0（太陽光を切る）・?sat=0（引いた時も Sentinel-2 を使わず地図のまま）・?figures=1（星座線）
+import { DEFAULT, NoWebGPU, PUBLIC, buildHash, createGlobe, folder, parseHash } from "../src/globe.ts";
 import { TERRAINS } from "../src/bodies.ts";
 import { metersPerPixel } from "../src/camera.ts";
 import { Finder } from "./find.ts";
 import { buildSearch } from "./search.ts";
 import { buildPick } from "./pick.ts";
-import { buildBodies, buildSky, showCredit, showScale } from "./hud.ts";
+import { buildBodies, showCredit, showScale } from "./hud.ts";
+import { buildSettings } from "./settings.ts";
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!, q = new URLSearchParams(location.search), src = q.get("src"), lang = (q.get("lang") ?? navigator.language).split("-")[0];
 const say = (text: string): void => { $("message").textContent = text; $("message").hidden = !text; };
 try {
-	const at = parseHash(location.hash), sources = src === "public" ? PUBLIC : src ? { ...folder(src), world: "world/", ...src === "demo" && { satellite: "demo/satellite/" }, bodies: src === "demo" ? { moon: { dem: "demo/moon-dem/", color: "demo/moon-color/", credit: [{ text: "Made-up Moon for tests" }] } } : TERRAINS } : DEFAULT, globe = await createGlobe({ target: $("globe"), view: at ?? {}, body: at?.body, time: at?.time, light: q.get("light") !== "0", sources: q.get("sat") === "0" ? mapOnly(sources) : sources, lang: q.get("lang") ?? undefined });
+	const at = parseHash(location.hash), sources = src === "public" ? PUBLIC : src ? { ...folder(src), world: "world/", ...src === "demo" && { satellite: "demo/satellite/" }, bodies: src === "demo" ? { moon: { dem: "demo/moon-dem/", color: "demo/moon-color/", credit: [{ text: "Made-up Moon for tests" }] } } : TERRAINS } : DEFAULT, globe = await createGlobe({ target: $("globe"), view: at ?? {}, body: at?.body, time: at?.time, light: q.get("light") !== "0", satellite: q.get("sat") !== "0", sources, lang: q.get("lang") ?? undefined });
 	const onView = (): void => {
 		const v = globe.view, arrow = $("north").querySelector("svg")!;
 		arrow.style.transform = `perspective(60px) rotateX(${v.pitch}deg) rotate(${-v.bearing}deg)`;   // 針も地面と一緒に寝る
-		showScale($("scale"), metersPerPixel(v.zoom)); $("space").classList.toggle("map", globe.body === "earth" && v.zoom > 3.2);   // 地図を見ている間は、時刻と太陽光だけ
+		showScale($("scale"), metersPerPixel(v.zoom), v.zoom);
 	};
 	globe.on("move", onView); onView();
 	globe.on("idle", v => history.replaceState(null, "", buildHash(v, globe.body, globe.live ? undefined : globe.time)));   // 止まってから書く（動く間に書くと Android で引っ掛かる）
 	globe.on("error", e => { console.warn(e); if (/device|GPU/i.test(e)) say("The GPU stopped. Please reload the page."); });
 	addEventListener("hashchange", () => { const v = parseHash(location.hash); if (v) { globe.jumpTo(v, v.body ?? "earth"); globe.setTime(v.time ?? null); } });
-	const [names, words] = await Promise.all([globe.names(), lang === "en" ? {} : fetch("sky/ui.json").then(r => r.json()).then(u => u[lang] ?? {}, () => ({}))]);
-	const mark = buildBodies($("bodies"), names, id => void globe.goTo(id)), sky = buildSky($("sky"), globe, words, lang);
+	const [names, words] = await Promise.all([globe.names(), lang === "en" ? {} : fetch("sky/ui.json").then(r => r.json()).then(u => u[lang] ?? {}, () => ({}))]) as [Record<string, string>, Record<string, string>];
 	const finder = new Finder(lang, names); buildSearch($("find"), $("search"), globe, finder, words, () => $("globe").focus({ preventScroll: true }));
 	buildPick($("picked"), globe, words, lang, !src || src === "public");
+	const close = buildSettings($("gear"), $("settings") as HTMLDialogElement, $("options"), $("help"), globe, !!sources.satellite, words, lang, () => $("globe").focus({ preventScroll: true })), mark = buildBodies($("bodies"), names, id => { close(); void globe.goTo(id); });
 	// 保存とオフライン（save/）は、使う人だけが読む。保存した物が在る＝Service Worker が付いている時だけ、開いた時にも読む
 	if ("serviceWorker" in navigator && "indexedDB" in window) {
-		const keep = () => import("../save/panel.ts").then(m => m.buildSaves($("keep"), $("saves"), globe, sources, finder, lang, () => $("globe").focus({ preventScroll: true }))), label = lang === "ja" ? "オフライン用に保存" : "Save for offline use"; let ready: ReturnType<typeof keep> | null = null;
-		$("keep").title = $("keep").ariaLabel = label; $("keep").onclick = () => void (ready ??= keep()).then(p => p.toggle(), e => { ready = null; say(String(e.message)); });
+		const keep = () => import("../save/panel.ts").then(m => m.buildSaves($("keep"), $("saves"), globe, sources, finder, lang, close)), label = lang === "ja" ? "オフライン用に保存" : "Save for offline use"; let ready: ReturnType<typeof keep> | null = null;
+		$("keep").textContent = label; $("keep").onclick = () => void (ready ??= keep()).then(p => p.toggle(), e => { ready = null; say(String(e.message)); });
 		if (navigator.serviceWorker.controller) void (ready = keep());
 	} else $("keep").hidden = true;
-	const onBody = (): void => { showCredit($("credit"), globe.attribution, lang === "ja"); mark(globe.body); sky(); };
+	const onBody = (): void => { showCredit($("credit"), globe.attribution, lang === "ja"); mark(globe.body); };
 	globe.on("body", onBody); onBody();
-	globe.on("sky", s => { sky(); const u = new URL(location.href); if (s.light) u.searchParams.delete("light"); else u.searchParams.set("light", "0"); if (s.figures) u.searchParams.set("figures", "1"); else u.searchParams.delete("figures"); u.hash = buildHash(globe.view, globe.body, s.live ? undefined : s.time); history.replaceState(null, "", u); });
+	globe.on("sky", s => { const u = new URL(location.href); if (s.light) u.searchParams.delete("light"); else u.searchParams.set("light", "0"); if (s.figures) u.searchParams.set("figures", "1"); else u.searchParams.delete("figures"); if (sources.satellite && !s.satellite) u.searchParams.set("sat", "0"); else u.searchParams.delete("sat"); u.hash = buildHash(globe.view, globe.body, s.live ? undefined : s.time); history.replaceState(null, "", u); });
 	if (q.get("figures") === "1") globe.setFigures(true);
-	$("north").onclick = () => void globe.flyTo({ bearing: 0, pitch: 0 });   // 平面と立体は傾きで連続＝切り替えは置かず、ここで平面へ戻す
+	$("north").title = $("north").ariaLabel = words["North up, flat"] ?? "North up, flat"; $("north").onclick = () => void globe.flyTo({ bearing: 0, pitch: 0 });   // 平面と立体は傾きで連続＝切り替えは置かず、ここで平面へ戻す
 	$("here").onclick = () => navigator.geolocation.getCurrentPosition(
 		p => { say(""); const to = { lon: p.coords.longitude, lat: p.coords.latitude }; if (globe.body === "earth") void globe.flyTo({ ...to, zoom: Math.max(globe.view.zoom, 15) }); else void globe.goTo("earth", to).then(() => globe.flyTo({ zoom: 15 })); },
 		() => say("Your location is not available."), { enableHighAccuracy: true, timeout: 10000 });
 	// キーは地球儀が持つ＝開いた時と、ボタンを押した後に戻す
-	$("globe").focus({ preventScroll: true }); for (const id of ["tools", "bodies"]) $(id).addEventListener("click", () => $("globe").focus({ preventScroll: true }));
+	$("globe").focus({ preventScroll: true }); $("tools").addEventListener("click", () => $("globe").focus({ preventScroll: true }));
 	(window as unknown as { globe: unknown }).globe = globe;   // コンソールから触る
 } catch (e) {
 	console.error(e);

@@ -25,14 +25,14 @@ async function bareGround(data: Data, order: number, npix: number): Promise<Grou
 	for (const h of heights) { if (h < min) min = h; if (h > max) max = h; }
 	return { vertices: mesh(order, npix, heights, dem), lines: null, picture: cv.transferToImageBitmap(), slope: slopeOf(dem, order, npix), heights, min, max };
 }
-export async function buildGround(data: Data, order: number, npix: number, dpr: number): Promise<Ground> {
+export async function buildGround(data: Data, order: number, npix: number, dpr: number, satellite = true): Promise<Ground> {
 	if (data.bare) return bareGround(data, order, npix);
-	const [layers, dem, photo] = await Promise.all([data.layers(order, npix), data.heights(order, npix), hasPhoto(order, dpr) ? data.photo(order, npix, TEX) : null]);
+	const [layers, dem, photo] = await Promise.all([data.layers(order, npix), data.heights(order, npix), satellite && hasPhoto(order, dpr) ? data.photo(order, npix, TEX) : null]);
 	const heights = surface(dem, landMask(layers, order, npix));
 	let min = Infinity, max = -Infinity;
 	for (const h of heights) { if (h < min) min = h; if (h > max) max = h; }
 	const vertices = mesh(order, npix, heights, dem);
-	return { vertices, lines: buildLines([layers.get("roads"), layers.get("lines")], order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), photo: photo?.image?.transferToImageBitmap(), lost: photo?.lost, slope: slopeOf(dem, order, npix), heights, min, max };
+	return { vertices, lines: buildLines([layers.get("roads"), layers.get("lines"), layers.get("aerialways")], order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), photo: photo?.image?.transferToImageBitmap(), lost: photo?.lost, slope: slopeOf(dem, order, npix), heights, min, max };
 }
 
 /** 海の上は 0 m（深さは色だけで見せる）。陸は海面より低くてもそのまま（死海・干拓地） */

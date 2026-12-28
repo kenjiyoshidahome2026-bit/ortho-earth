@@ -44,7 +44,7 @@ export function buildPick(box: HTMLElement, globe: Globe, words: Record<string, 
 	box.replaceChildren(title, from, full, close);
 	const open = (on: boolean): void => { full.hidden = !on; from.ariaExpanded = String(on); };
 	from.onclick = () => open(full.hidden === true); close.onclick = () => globe.unpick();
-	addEventListener("keydown", e => { if (e.key === "Escape" && !box.hidden && !e.defaultPrevented) globe.unpick(); });
+	addEventListener("keydown", e => { if (e.key === "Escape" && !box.hidden && !e.defaultPrevented) { e.preventDefault(); globe.unpick(); } });
 	let table: Promise<NameTable | null> | null = null, now: Building | null = null;
 	const load = () => table ??= fetch(NAMES).then(async r => {
 		if (!r.ok) throw new Error(`HTTP ${r.status}`);

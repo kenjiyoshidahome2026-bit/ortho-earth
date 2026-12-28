@@ -49,6 +49,7 @@ export const ROADS: readonly Road[] = [
 	{ kinds: ["rail"], from: 9, color: "#a9a2ae", width: [[9, 0.4], [13, 0.9], [16, 1.4], [18, 2.2], [21, 5]] },
 	{ kinds: ["major_road"], from: 8, color: "#d4c4a6", width: [[8, 0.4], [12, 1], [14, 1.8], [16, 3.2], [18, 7], [21, 11]], casing: { from: 14, color: "#bfae8e", add: [[14, 1], [18, 2], [21, 2.5]] } },
 	{ kinds: ["highway"], from: 6, color: "#e0a66f", width: [[6, 0.5], [8, 0.8], [11, 1.4], [14, 2.6], [16, 4.2], [18, 9], [21, 14]], casing: { from: 12, color: "#c98c55", add: [[12, 1.2], [18, 2], [21, 3]] } },
+	{ kinds: ["aerialway"], from: 11, color: "#6f6a78", width: [[11, 0.6], [14, 1.1], [17, 1.8], [20, 3]] },   // 索道（ロープウェイ・リフト）。送電線と同じ束（Sources.power）
 ];
 export const RIVERS: Record<string, { from: number; width: Stops }> = {
 	river: { from: 10, width: [[10, 0.6], [13, 1.2], [16, 2.4]] }, canal: { from: 13, width: [[13, 0.8], [16, 1.8]] }, stream: { from: 15, width: [[15, 0.8], [18, 2]] },
