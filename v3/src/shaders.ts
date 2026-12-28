@@ -1,5 +1,5 @@
 // WGSL。座標はどれも「目からの差」（m）＝地球の大きさの数を float32 に載せない。奥行きは逆向き（近い＝1・無限遠＝0）。
-import { BUILDINGS, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, SHADE, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
+import { BUILDINGS, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, RELIEF_SLOPE, SHADE, SHADE_COLORS, SHADE_FROM, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
 import { ROUND } from "./lines.ts";
 import type { Stops } from "./style.ts";
 
@@ -59,13 +59,24 @@ const color = (hex: string): string => `vec3f(${rgb(hex).map(v => (v / 255).toFi
 const byRoad = (type: string, name: string, value: (r: typeof ROADS[number]) => string): string => `fn ${name}(k: u32, z: f32) -> ${type} { switch k {\n${ROADS.map((r, i) => `	case ${i}u: { return ${value(r)}; }`).join("\n")}\n	default: { return ${type}(0.0); }\n} }\n`;
 /** [z, 値] の 2 点 → WGSL の式 */
 const fade = ([[a, p], [b, q]]: Stops): string => `mix(${p.toFixed(3)}, ${q.toFixed(3)}, clamp((z - ${a}.0) / ${(b - a).toFixed(1)}, 0.0, 1.0))`;
+/** 陰影の定数 */
+const SHADE_BASE = 1.875 - SHADE * 1.75, SHADE_DIR = `vec2f(${Math.sin(SHADE_FROM * Math.PI / 180).toFixed(5)}, ${Math.cos(SHADE_FROM * Math.PI / 180).toFixed(5)})`;
+const ink = ([r, g, b, a]: readonly [number, number, number, number]): string => `vec4f(${[r / 255 * a, g / 255 * a, b / 255 * a, a].map(v => v.toFixed(4)).join(", ")})`;
+const SHADE_INK = { shadow: ink(SHADE_COLORS.shadow), light: ink(SHADE_COLORS.light), accent: ink(SHADE_COLORS.accent) };
 export const GROUND = COMMON + ramp("land", RAMP, LAND) + ramp("landNear", RAMP_NEAR, LAND) + ramp("sea", SEA_RAMP, WATER) + /* wgsl */`
-// 北西からの光の陰影。引くほど傾きを強める分も、画素ごとの zoom で決まる
+// 北西からの光の陰影（MapLibre の hillshade の standard と同じ式）。引くほど傾きを強める分も、画素ごとの zoom で決まる
+fn steepOther(z: f32) -> f32 { return ${steps(RELIEF_SLOPE)}; }
 fn steep(z: f32) -> f32 { return ${steps(SHADE_SLOPE)}; }
 fn shade(c: vec3f, g: vec2f) -> vec3f {
-	let s = (0.5 * g.x - 0.5 * g.y + 0.70711) / sqrt(1.0 + dot(g, g)) / 0.70711;   // 平らな所＝1
-	let dark = smoothstep(0.0, 1.1, 1.0 - s) * 0.95; let light = clamp((s - 1.0) * 1.6, 0.0, 0.7);
-	return mix(mix(c, vec3f(0.290, 0.259, 0.220), dark * ${(SHADE + 0.15).toFixed(3)}), vec3f(1.0), light * ${(SHADE + 0.15).toFixed(3)});
+	let d = clamp(g, vec2f(-4.0), vec2f(4.0)); let len = length(d);
+	let a = (pow(${SHADE_BASE.toFixed(5)}, atan(0.625 * len)) - 1.0) * ${(Math.PI / 2 / (SHADE_BASE ** (Math.PI / 2) - 1)).toFixed(5)};   // 傾き → 陰の角
+	let k = ${Math.min(1, SHADE * 2).toFixed(3)}; let steepness = sin(a) * k;
+	// 1＝光の方を向く斜面・0＝背を向ける斜面。平らな所は steepness が 0 なので向きは何でもよい
+	let facing = 1.0 - acos(clamp(dot(-d, ${SHADE_DIR}) / max(len, 1e-6), -1.0, 1.0)) / 3.1415927;
+	let tone = mix(${SHADE_INK.shadow}, ${SHADE_INK.light}, facing) * steepness;
+	let accent = ${SHADE_INK.accent} * ((1.0 - cos(a)) * k);
+	let over = accent * (1.0 - tone.a) + tone;   // 色は濃さを掛けた形
+	return c * (1.0 - over.a) + over.rgb;
 }
 // 他の星の起伏：色を変えずに明るさだけで見せる
 fn relief(c: vec3f, g: vec2f, l: vec3f, k: f32) -> vec3f {
@@ -77,10 +88,10 @@ fn relief(c: vec3f, g: vec2f, l: vec3f, k: f32) -> vec3f {
 fn tint(raw: vec3f, h: f32, z: f32, slope: vec2f) -> vec3f {
 	// 絵の中で、地の色でも水でもない所＝緑。引いた所では地の色へ戻す（粗い段の絵には緑が無い）
 	let land_ = mix(${color(LAND)}, raw, max(smoothstep(F.more.z, F.more.z + ${GREENS.fade}, z), smoothstep(-0.035, 0.0, raw.b - raw.r)));
-	let water = smoothstep(0.03, 0.10, land_.b - land_.r); let c = mix(shade(land_, slope * steep(z)), land_, water);
+	let water = smoothstep(0.03, 0.10, land_.b - land_.r);
 	let wet = mix(vec3f(1.0), sea(min(h, 0.0)), ${fade(SEA_TINT)});
 	let dry = mix(vec3f(1.0), mix(land(h), landNear(h), smoothstep(${TINT_NEAR_ZOOM - 1}, ${TINT_NEAR_ZOOM + 0.5}, z)), ${fade(TINT)});
-	return c * mix(dry, wet, water);
+	return mix(shade(land_ * dry, slope * steep(z)), land_ * wet, water);   // 陰影は標高の色の上
 }
 @group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var smp: sampler;
@@ -104,7 +115,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 		let up = normalize(v.p + F.home.xyz); let east = normalize(cross(vec3f(0.0, 0.0, 1.0), up)); let north = cross(up, east);
 		let on = F.light.w > 0.5; let s = F.light.xyz; let side = vec2f(dot(s, east), dot(s, north)); let high = clamp(asin(clamp(dot(s, up), -1.0, 1.0)), 0.0873, 1.0472);   // 陰影の太陽は高さ 5〜60 度に留める
 		let from_ = select(vec3f(-0.61237, 0.61237, 0.5), vec3f(side / max(length(side), 1e-4) * cos(high), sin(high)), on);
-		let c = relief(raw, slope * steep(z), from_, ${steps(LIGHT.shade)});
+		let c = relief(raw, slope * steepOther(z), from_, ${steps(LIGHT.shade)});
 		return vec4f(c * select(1.0, sunlight(normalize(up - east * slope.x - north * slope.y), s), on), 1.0);
 	}
 	var c = tint(raw, v.h, z, slope); let sat = F.grow.w;

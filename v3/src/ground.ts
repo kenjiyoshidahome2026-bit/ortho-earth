@@ -143,6 +143,7 @@ function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, d
  *  陰影は描く時に、画素の zoom で濃さを決めて付ける（shaders.ts）＝段の違うタイルの間で濃さが変わらない */
 export interface Slope { /** 1 辺の画素（余分も入れて） */ size: number; data: Uint16Array }
 function slopeOf(dem: Heights, order: number, npix: number): Slope {
+	// TEX の半分まで：標高の画素のまま（512）にすると、引いた時に山がざらつき、メモリーも 3 割ほど増える（2026-12-28 実データで比べた）
 	const n = clamp(Math.round(dem.pixels * 2), 32, TEX / 2), m = n + 2, h = new Float32Array(m * m), data = new Uint16Array(m * m * 2);
 	for (let r = 0, i = 0; r < m; r++) for (let c = 0; c < m; c++, i++) h[i] = dem.at((c - 0.5) / n, (r - 0.5) / n);
 	const B = 8, step = Math.max(1, Math.ceil(m / B)), J: number[][] = [];

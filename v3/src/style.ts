@@ -23,8 +23,12 @@ export const SEA_RAMP: typeof RAMP = [[-8000, "#5f86ad"], [-6000, "#6c92b7"], [-
 export const TINT: Stops = [[11, 0.55], [13, 0]], TINT_NEAR_ZOOM = 6.5;
 /** 海の深さの色の濃さ */
 export const SEA_TINT: Stops = [[5, 1], [8, 0]];
-/** 陰影の濃さと、勾配の強調（引くほど山がなだらかになる分を補う） */
-export const SHADE = 0.45, SHADE_SLOPE: Stops = [[2, 14], [6, 6], [10, 2.2], [13, 1.4]];
+/** 陰影の濃さ・光の来る方角（度・北から時計回り）・色 [r, g, b, 濃さ]。unmap-equaltiles と同じ値 */
+export const SHADE = 0.45, SHADE_FROM = 335, SHADE_COLORS = { shadow: [74, 66, 56, 0.7], light: [255, 255, 255, 0.4], accent: [58, 52, 44, 0.7] } as const;
+/** 勾配の強調（引くほど山がなだらかになる分を補う）。標高の束は段 9 まで＝zoom 12 から先は変えない */
+export const SHADE_SLOPE: Stops = [[2, 14], [6, 6.5], [10, 2.8], [12, 2]];
+/** 他の星の勾配の強調 */
+export const RELIEF_SLOPE: Stops = [[2, 14], [6, 6], [10, 2.2], [13, 1.4]];
 
 export interface Road { kinds: readonly string[]; /** kind_detail で絞る */ detail?: readonly string[]; from: number; /** ここから zoom 1 つ分で消える */ to?: number; /** from の手前の、細く現れる区間（既定 1） */ soft?: number; color: string; width: Stops; casing?: { from: number; color: string; add: Stops } }
 /** トンネル：点線（太さの倍数で、線と間）と濃さ */
