@@ -50,6 +50,7 @@ bodies.ts  天体の表       space.ts  天体と恒星の位置    ephem.ts  �
 pick.ts    押した所の建物を見つける
 models.ts  建物ごとの細かい形（LoD3）を選んで読み、タイルの棟と入れ替える（glb.ts＝GLB の読み方・footprint.ts＝外形の内外）
 style.ts   色と太さ               sources.ts  束の置き場
+maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts GeoJSON の層 / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
 save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
 ```
 
@@ -112,8 +113,14 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 
 まだ引き継いでいない物：描画そのものを worker へ移す事・遠くの小さい建物を間引く事。実機で測ってから決める。
 
-## 次に移す物（順は未定）
+## MapLibre 風の口（`maplibre/`・オプション）
 
-MapLibre 風の API。
+`import * as maplibregl from "./maplibre/index.ts"` で、MapLibre GL JS の形のまま書ける。例は `npm run dev` で `/maplibre/example.html`。本体は `maplibre/` を知らず、頁（`app/`）も読まない。
+
+- 在る物：`Map`（視点・`flyTo`・`fitBounds`・`project`・出来事・`queryRenderedFeatures`・`setFeatureState`）・`Marker`・`Popup`・`NavigationControl`・`LngLat`・`LngLatBounds`・GeoJSON の源と `fill`・`line`・`circle`・`symbol`（文字だけ）の層・式とフィルタ（旧式も）。
+- zoom は MapLibre の目盛り。画面の中心で同じ縮尺になるよう換算する（`geo.ts`）。
+- 無い物：style.json で地図そのものを描き替えること・ベクトルやラスターの源・アイコン・ヒートマップ・押し出し・集約（cluster）・custom layer。使うと、名前を言って止まる。飛ぶ長さと曲線は v3 が決める（`duration: 0` と `animate: false` は効く）。
+- 層は地図に重ねた 1 枚の 2D canvas へ、地図と同じコマで描く。地形や建物には隠れない（地球の裏側は隠れる）。数千の形までを見込む。
+- 本体に無い事（時刻・天体・平らな地図）は `map.globe` から。
 
 今の限り：地名は建物に隠れない。
