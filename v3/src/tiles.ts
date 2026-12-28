@@ -20,6 +20,8 @@ export class Tile {
 	places: Place[] | undefined = undefined;
 	/** 最後に使ったコマ・次に頼んでよい時刻（失敗の後） */
 	used = 0; retry = 0;
+	/** 地面が届いた時刻・このコマの溶け具合（1＝全部見える・0〜1＝現れる途中・負＝その分だけ消えた、替わられる側） */
+	born = -Infinity; fade = 1;
 	busy = new Set<Job>();
 	constructor(order: number, npix: number, parent: Tile | null) {
 		this.order = order; this.npix = npix; this.parent = parent; this.center = tileCenter(order, npix);
@@ -60,12 +62,14 @@ class Workers {
 	stop(): void { for (const { w } of this.list) w.terminate(); this.waits.clear(); }
 }
 
-export interface Picked { ground: Tile[]; /** まだ無い所の下に敷く、粗い祖先（ground に隠れる） */ backs: Tile[]; buildings: Tile[]; trees: Tile[]; power: Tile[]; places: Tile[]; /** まだ届いていない物の数 */ missing: number }
+export interface Picked { ground: Tile[]; /** まだ無い所の下に敷く、粗い祖先（ground に隠れる） */ backs: Tile[]; buildings: Tile[]; trees: Tile[]; power: Tile[]; places: Tile[]; /** まだ届いていない物の数 */ missing: number; /** 重ねて描くタイルの、下になる側の一番細かい段（無ければ -1） */ deep: number; /** 溶けて替わる途中のタイルが在る */ fading: boolean }
 export interface TilesOptions { gpu: Gpu; dpr: number; workers: number; budget: number; maxOrder: number; /** 段 0 の絵を使うのは、この zoom より引いた時だけ */ whole: number; changed(): void; failed(what: string): void }
 interface Want { t: Tile; job: "ground" | "buildings" | "trees" | "power" | "places"; rank: number; /** 1 枚で広く埋まる粗い祖先 */ wide?: boolean }
 type Standing = "buildings" | "trees" | "power";
 /** 届いた物を GPU へ上げるのに 1 コマで使ってよい時間（ms）。溜まった分は次のコマへ＝着地で引っ掛からない */
 const LAND_MS = 4;
+/** 届いた地面が、前に見えていた絵と溶けて替わる時間（ms） */
+const FADE_MS = 250;
 
 export class Tiles {
 	readonly roots = Array.from({ length: 12 }, (_, f) => new Tile(0, f, null));
@@ -81,14 +85,23 @@ export class Tiles {
 		this.pick(eye, zoom, Math.max(eye.alt * 0.5, 1)); this.ahead = this.wants;
 	}
 	/** 目の場所から、描くタイルと頼むタイルを決める */
-	pick(eye: Eye, zoom: number, clearance: number): Picked {
+	pick(eye: Eye, zoom: number, clearance: number, now = Infinity): Picked {
 		this.frame++; this.wants = []; this.spare.clear();
-		const cull = new Cull(eye), { dpr } = this.o, px = eye.focal * dpr, out: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], missing: 0 };
+		const cull = new Cull(eye), { dpr } = this.o, px = eye.focal * dpr, out: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], missing: 0, deep: -1, fading: false }, backs = new Set<Tile>();
 		const aim = along(eye.pos, eye.fwd, eye.dist);
 		// 取る順＝画面の中心に近い順（v2 の結論：手前からでも奥からでもなく、見ている所から埋まるのがいちばん綺麗）
 		const rank = (t: Tile) => len(sub(t.center, aim));
 		const want = (t: Tile, job: Want["job"], rank: number, wide = false) => { out.missing++; this.wants.push({ t, job, rank, wide }); };
 		const near = (s: { c: V3; r: number }) => Math.max(len(sub(s.c, eye.pos)) - s.r, clearance, 1);
+		/** 下に敷く。届いたばかりなら、そのまた下に、前から在る祖先も敷く */
+		const lay = (t: Tile): void => { if (backs.has(t)) return; backs.add(t); out.deep = Math.max(out.deep, t.order); melt(t); };
+		/** 届いたばかりのタイル：前に見えていた絵（細かい子か、粗い祖先）と溶けて替わる */
+		const melt = (t: Tile): number => {
+			const f = Math.max(0.01, (now - t.born) / FADE_MS); t.fade = 1; if (f >= 1) return 1;
+			let a = t.parent; while (a && !a.mesh) a = a.parent;
+			out.fading = true; if (a) { t.fade = f; lay(a); }
+			return f;
+		};
 		/** t の範囲を覆えたら true。覆えない所の下には、持っている一番近い祖先を敷く（在る細かいタイルは残す＝引いた時に全体が粗くならない） */
 		const visit = (t: Tile): boolean => {
 			const s = t.sphere();
@@ -101,17 +114,23 @@ export class Tiles {
 				let all = true;
 				for (const k of t.children()) if (!visit(k)) all = false;
 				if (all) return true;
-				if (t.mesh) { out.backs.push(t); return true; }
+				if (t.mesh) { lay(t); return true; }
 				if (t.order === 0) want(t, "ground", -1, true);
 				return false;
 			}
-			if (t.mesh) { out.ground.push(t); return true; }
+			if (t.mesh) {
+				const f = melt(t), old: Tile[] = []; out.ground.push(t);
+				if (f < 1 && t.kids) { this.need = t.order; this.fromKids(t.kids, cull, old, 3); for (const k of old) { k.fade = -f; out.ground.push(k); } if (old.length) out.deep = Math.max(out.deep, t.order); }
+				return true;
+			}
 			want(t, "ground", rank(t));
 			// 近い祖先も 1 枚頼む（1 枚で広く埋まる）
 			const a = t.ancestor(Math.max(0, t.order - 3)); if (!a.mesh && a.used !== -this.frame) { a.used = -this.frame; want(a, "ground", rank(t) * 0.1, true); }
-			return !!t.kids && (this.need = t.order, this.fromKids(t.kids, cull, out.ground, 3));   // 引いた時＝前に描いた細かい子を、在るだけ使う
+			const kept: Tile[] = [], full = !!t.kids && (this.need = t.order, this.fromKids(t.kids, cull, kept, 3)); for (const k of kept) { melt(k); out.ground.push(k); }
+			return full;   // 引いた時＝前に描いた細かい子を、在るだけ使う
 		};
 		for (const r of this.roots) visit(r);
+		out.backs.push(...backs);
 		// 1〜2 段引いた時のタイルを、手の空いた時に頼んでおく（最後の順・数えない＝待たせない）
 		if (!out.missing) for (const g of out.ground) for (const d of [1, 2]) if (g.order >= d) { const a = g.ancestor(g.order - d); if (!a.mesh) this.spare.add(a); }
 		// 近い物から描く＝後ろの画素は深度で落ちる
@@ -170,7 +189,7 @@ export class Tiles {
 		if (job === "places") t.places = v as Place[];
 		else if (job === "buildings") { const b = v as Jobs["buildings"][1]; t.buildings = b && add(this.o.gpu.addBuildings(t.center, b)); }
 		else if (job !== "ground") { const p = v as Jobs["trees"][1]; t[job] = p && add(this.o.gpu.addProps(t.center, p)); }
-		else { const g = v as Jobs["ground"][1]; t.heights = g.heights; t.setRange(g.min, g.max); t.mesh = add(this.o.gpu.addGround(t.center, g)); }
+		else { const g = v as Jobs["ground"][1]; t.heights = g.heights; t.setRange(g.min, g.max); t.mesh = add(this.o.gpu.addGround(t.center, g)); t.born = performance.now(); }
 	}
 	/** 予算を超えたら、しばらく使っていない物から捨てる。基底の 12 枚は残す */
 	private trim(): void {

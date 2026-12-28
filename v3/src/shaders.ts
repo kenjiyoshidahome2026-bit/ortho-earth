@@ -104,13 +104,16 @@ fn satellite(raw: vec3f, s: vec4f, around: vec4f, h: f32, g: vec2f, p: vec3f) ->
 	let c = mix(bare, s.rgb / max(s.a, 1e-3), smoothstep(0.02, 0.5, s.a) * smoothstep(0.008, 0.02, max(s.r, max(s.g, s.b))));   // 真っ黒＝写っていない所
 	return mix(shade(c, g), deep, water * (1.0 - smoothstep(0.0, 1.0, h)));
 }
-struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) h: f32 };
-@vertex fn vs(@location(0) a: vec3f, @location(1) uv: vec2f, @location(2) offset: vec3f, @location(3) h: f32) -> V {
-	let p = a + offset; return V(F.clip * vec4f(p, 1.0), uv, p, h);
+struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) h: f32, @location(3) @interpolate(flat) fade: f32 };
+@vertex fn vs(@location(0) a: vec3f, @location(1) uv: vec2f, @location(2) offset: vec4f, @location(3) h: f32) -> V {
+	let p = a + offset.xyz; return V(F.clip * vec4f(p, 1.0), uv, p, h, offset.w);
 }
 @fragment fn fs(v: V) -> @location(0) vec4f { 
-	let m = vec2f(textureDimensions(slopes)); let slope = textureSample(slopes, smp, (v.uv * (m - 2.0) + 1.0) / m).rg;
-	let seen = textureSample(photo, smp, v.uv); let raw = textureSample(picture, smp, v.uv).rgb; let z = F.more.x - log2(length(v.p));
+	let m = vec2f(textureDimensions(slopes)); var slope = textureSample(slopes, smp, (v.uv * (m - 2.0) + 1.0) / m).rg;
+	let stretch = 1.0 / (512.0 * max(length(fwidth(v.uv)), 1e-7));   // 絵の 1 画素が画面の何画素か
+	let seen = textureSample(photo, smp, v.uv);
+	/*MELT*/
+	 let raw = textureSample(picture, smp, v.uv).rgb; let z = F.more.x - log2(length(v.p));
 	if (F.home.w > 0.5) {   // 地球の他：太陽光なら本当の太陽の明暗と、その向きの陰影。切れば北西からの一様な光
 		let up = normalize(v.p + F.home.xyz); let east = normalize(cross(vec3f(0.0, 0.0, 1.0), up)); let north = cross(up, east);
 		let on = F.light.w > 0.5; let s = F.light.xyz; let side = vec2f(dot(s, east), dot(s, north)); let high = clamp(asin(clamp(dot(s, up), -1.0, 1.0)), 0.0873, 1.0472);   // 陰影の太陽は高さ 5〜60 度に留める
@@ -118,6 +121,8 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 		let c = relief(raw, slope * steepOther(z), from_, ${steps(LIGHT.shade)});
 		return vec4f(c * select(1.0, sunlight(normalize(up - east * slope.x - north * slope.y), s), on), 1.0);
 	}
+	// 何段も粗い下敷きの陰影は、ぼけた染みに見える＝引き伸ばすほど消す
+	slope *= 1.0 - smoothstep(2.0, 6.0, stretch);
 	var c = tint(raw, v.h, z, slope); let sat = F.grow.w;
 	if (sat > 0.0 && textureDimensions(photo).x > 1u) { c = mix(c, satellite(raw, seen, textureSampleLevel(photo, smp, v.uv, 4.0), v.h, slope * steep(z) * 0.5, v.p), sat); }
 	let k = dusk(v.p);
@@ -129,6 +134,8 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	return vec4f(haze(c, v.p), 1.0);
 }
 `;
+/** 溶けて替わる途中の地面：画素を間引く。現れる側と消える側で同じ模様を使う＝合わせると隙間も重なりも無い（間引いた画素には、下敷きが出る） */
+export const GROUND_MELT = GROUND.replace("/*MELT*/", "let grain = fract(52.9829189 * fract(dot(floor(v.pos.xy), vec2f(0.06711056, 0.00583715)))); let gone = select((grain + v.fade) < 0.0, (grain - v.fade) >= 0.0, v.fade > 0.0); if (gone) { discard; }");
 /** 道：線分 1 本を、地面に寝かせた両端の丸い帯で描く。番号 k＝種類 ×2（縁なら ＋1）＝instance の頭に積む */
 export const ROAD = COMMON + byRoad("f32", "width", r => steps(r.width)) + byRoad("f32", "extra", r => r.casing ? steps(r.casing.add) : "0.0") + byRoad("f32", "begin", r => r.from.toFixed(1)) + byRoad("f32", "ends", r => (r.to ?? 99).toFixed(1)) + byRoad("f32", "soft", r => (r.soft ?? 1).toFixed(1)) + byRoad("f32", "edged", r => (r.casing?.from ?? 99).toFixed(1)) + byRoad("vec3f", "fill", r => color(r.color)) + byRoad("vec3f", "edge", r => color(r.casing?.color ?? r.color)) + /* wgsl */`
 @group(1) @binding(0) var<uniform> K: vec4u;   // x＝道の種類・y＝縁なら 1
