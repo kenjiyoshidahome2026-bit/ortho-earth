@@ -13,7 +13,7 @@ export const TEX = 512, GRID = 64;
 /** 1 頂点＝位置（f32×3・タイルの中心から）＋絵の位置（unorm16×2）＋標高（f32・海は深さ＝色を塗るのは shaders.ts） */
 export const GROUND_STRIDE = 20;
 
-export interface Ground { vertices: ArrayBuffer; picture: ImageBitmap; /** 衛星の絵（引いた段だけ）。null＝海だけのタイル */ photo?: ImageBitmap | null; slope: Slope; /** 格子の高さ（m・(GRID+1)²・行＝v） */ heights: Float32Array; min: number; max: number; lines: Lines | null }
+export interface Ground { vertices: ArrayBuffer; picture: ImageBitmap; /** 衛星の絵（引いた段だけ・海だけのタイルには無い） */ photo?: ImageBitmap; /** 読めなかった衛星の絵が在る＝後で作り直す */ lost?: boolean; slope: Slope; /** 格子の高さ（m・(GRID+1)²・行＝v） */ heights: Float32Array; min: number; max: number; lines: Lines | null }
 
 /** 地球の他の星：標高はそのまま（海が無い）・絵は色の束から */
 async function bareGround(data: Data, order: number, npix: number): Promise<Ground> {
@@ -27,12 +27,12 @@ async function bareGround(data: Data, order: number, npix: number): Promise<Grou
 }
 export async function buildGround(data: Data, order: number, npix: number, dpr: number): Promise<Ground> {
 	if (data.bare) return bareGround(data, order, npix);
-	const [layers, dem, photo] = await Promise.all([data.layers(order, npix), data.heights(order, npix), hasPhoto(order, dpr) ? data.photo(order, npix, TEX).catch(() => undefined) : undefined]);
+	const [layers, dem, photo] = await Promise.all([data.layers(order, npix), data.heights(order, npix), hasPhoto(order, dpr) ? data.photo(order, npix, TEX) : null]);
 	const heights = surface(dem, landMask(layers, order, npix));
 	let min = Infinity, max = -Infinity;
 	for (const h of heights) { if (h < min) min = h; if (h > max) max = h; }
 	const vertices = mesh(order, npix, heights, dem);
-	return { vertices, lines: buildLines([layers.get("roads"), layers.get("lines")], order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), photo: photo && photo.transferToImageBitmap(), slope: slopeOf(dem, order, npix), heights, min, max };
+	return { vertices, lines: buildLines([layers.get("roads"), layers.get("lines")], order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), photo: photo?.image?.transferToImageBitmap(), lost: photo?.lost, slope: slopeOf(dem, order, npix), heights, min, max };
 }
 
 /** 海の上は 0 m（深さは色だけで見せる）。陸は海面より低くてもそのまま（死海・干拓地） */
@@ -104,7 +104,7 @@ function jacobian(order: number, npix: number, u = 0.5, v = 0.5, d = 0.05): [num
 export const tileZoom = (order: number, dpr: number): number => Math.log2(metersPerPixel(0) / (tileSide(order) / TEX * dpr));
 
 /** 衛星の絵を見せる zoom に出る段か（傾けた時の手前の分も見込む） */
-export const hasPhoto = (order: number, dpr: number): boolean => tileZoom(order - 1, dpr) < SATELLITE.fade[1] + 0.6;
+export const hasPhoto = (order: number, dpr: number): boolean => tileZoom(order - 1, dpr) < SATELLITE.fade[1] + 0.35;
 
 function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, dpr: number): ImageBitmap {
 	const cv = new OffscreenCanvas(TEX, TEX), g = cv.getContext("2d", { alpha: false })!;

@@ -21,6 +21,8 @@ export class Tile {
 	places: Place[] | undefined = undefined; streets: Street[] | undefined = undefined;
 	/** 最後に使ったコマ・次に頼んでよい時刻（失敗の後） */
 	used = 0; retry = 0;
+	/** 衛星の絵が読めなかった回数（0＝揃っている）。地面は出したまま、間を空けて作り直す */
+	lost = 0;
 	/** 地面が届いた時刻・このコマの溶け具合（1＝全部見える・0〜1＝現れる途中・負＝その分だけ消えた、替わられる側） */
 	born = -Infinity; fade = 1;
 	busy = new Set<Job>();
@@ -120,6 +122,7 @@ export class Tiles {
 				return false;
 			}
 			if (t.mesh) {
+				if (t.lost && t.retry <= performance.now()) this.wants.push({ t, job: "ground", rank: rank(t) });
 				const f = melt(t), old: Tile[] = []; out.ground.push(t);
 				if (f < 1 && t.kids) { this.need = t.order; this.fromKids(t.kids, cull, old, 3); for (const k of old) { k.fade = -f; out.ground.push(k); } if (old.length) out.deep = Math.max(out.deep, t.order); }
 				return true;
@@ -199,14 +202,18 @@ export class Tiles {
 		if (job === "places") t.places = v as Place[]; else if (job === "streets") t.streets = v as Street[];
 		else if (job === "buildings") { const b = v as Jobs["buildings"][1]; t.buildings = b && add(this.o.gpu.addBuildings(t.center, b)); }
 		else if (job !== "ground") { const p = v as Jobs["trees"][1]; t[job] = p && add(this.o.gpu.addProps(t.center, p)); }
-		else { const g = v as Jobs["ground"][1]; t.heights = g.heights; t.setRange(g.min, g.max); t.mesh = add(this.o.gpu.addGround(t.center, g)); t.born = performance.now(); }
+		else { const g = v as Jobs["ground"][1]; 
+			const old = t.mesh; if (old) { this.bytes -= old.bytes; old.destroy(); } else t.born = performance.now();
+			t.heights = g.heights; t.setRange(g.min, g.max); t.mesh = add(this.o.gpu.addGround(t.center, g));
+			t.lost = g.lost ? t.lost + 1 : 0; if (t.lost) { const wait = Math.min(3000 * 2 ** (t.lost - 1), 60000); t.retry = performance.now() + wait; setTimeout(this.o.changed, wait + 50); }
+		}
 	}
 	/** 予算を超えたら、しばらく使っていない物から捨てる。基底の 12 枚は残す */
 	private trim(): void {
 		for (const t of [...this.live].filter(t => t.order > 0 && Math.abs(t.used) < this.frame - 1).sort((a, b) => Math.abs(a.used) - Math.abs(b.used))) {
 			if (this.bytes <= this.o.budget * 0.8) break;
 			for (const d of [t.mesh, t.buildings, t.trees, t.power]) if (d) { this.bytes -= d.bytes; d.destroy(); }
-			t.mesh = null; t.heights = null; t.buildings = t.trees = t.power = undefined; this.live.delete(t);
+			t.mesh = null; t.lost = 0; t.heights = null; t.buildings = t.trees = t.power = undefined; this.live.delete(t);
 		}
 	}
 	/** 今ある一番細かい格子から読む地面の高さ（m）。まだ無ければ null */
@@ -236,7 +243,7 @@ const SPLIT = 600;
 /** この段のタイルが画面に出る、いちばん寄った zoom（傾き 60 度くらいまで）。これより寄った画素は、必ず 1 つ細かい段から先 */
 export const lastZoom = (order: number, dpr: number): number => tileZoom(order, dpr) + Math.log2(SPLIT / TEX) + 0.5;
 
-const missing = ({ t, job }: Want): boolean => job === "ground" ? !t.mesh : t[job] === undefined;
+const missing = ({ t, job }: Want): boolean => job === "ground" ? !t.mesh || t.lost > 0 : t[job] === undefined;
 const pitched = (eye: Eye): boolean => dot(eye.fwd, eye.ground) > -0.95;
 
 /** 画面の外と地平線の向こうを捨てる */

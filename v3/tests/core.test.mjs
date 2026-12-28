@@ -81,3 +81,7 @@ test("版の印：目録は時刻・中身は焼いた時刻と大きさを URL 
 	assert.match(seen[0], /index\.json\?t=\d+$/); assert.equal(seen[1], "https://a/b/face1.pmtiles");
 	assert.deepEqual(seen.slice(2).map(u => u.split("?v=")[1]), [7, 9, 0].map(n => `2026-12-28T06%3A00%3A31Z-${n}`));
 });
+test("取り直し：途切れと 429・5xx は 1 度だけ。無い物（404）は取り直さない", async () => {
+	const { again } = await import("../src/data.ts"), run = async l => { let n = 0; const r = await again(async () => { const s = l[n++]; if (!s) throw new Error("cut"); return new Response(null, { status: s }); }, 1).catch(() => null); return [n, r?.status]; };
+	assert.deepEqual(await run([200]), [1, 200]); assert.deepEqual(await run([404]), [1, 404]); assert.deepEqual(await run([429, 200]), [2, 200]); assert.deepEqual(await run([0, 200]), [2, 200]); assert.deepEqual(await run([503, 503]), [2, 503]);
+});

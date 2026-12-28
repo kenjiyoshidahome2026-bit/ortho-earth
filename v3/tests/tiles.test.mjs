@@ -90,3 +90,8 @@ test("緑の無い粗いタイルが画面に出るのは、緑がほとんど�
 	}
 	const x = (most - lastZoom(GREENS.order - 1, 1)) / GREENS.fade; assert.ok(most > 8); assert.ok(x < 0.15, `a tile without green reaches zoom ${most.toFixed(2)} (${(x * 100).toFixed()}% into the fade)`);
 });
+test("衛星の絵を読み損ねたタイル：地面は出したまま、間を空けて頼み直す", async () => {
+	const t = make(), c = cam({ zoom: 5 }), p = await settle(t, c), g = p.ground[0], ask = () => { FakeWorker.asked = []; t.pick(c.eye(), 5, c.eye().alt); t.pump(); return FakeWorker.asked.filter(m => m.job === "ground" && m.q.order === g.order && m.q.npix === g.npix).length; };
+	assert.equal(ask(), 0); const old = g.mesh; g.lost = 1; g.retry = performance.now() + 1e4; assert.equal(ask(), 0, "not yet");
+	g.retry = 0; assert.equal(ask(), 1); await new Promise(r => setTimeout(r, 5)); ask(); assert.ok(g.mesh && g.mesh !== old); assert.equal(g.lost, 0); assert.equal(ask(), 0);
+});
