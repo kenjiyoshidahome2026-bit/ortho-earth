@@ -52,3 +52,11 @@ test("軽く押しただけなら、手が少し震えても地図は滑らな�
 	send("pointerdown", 500, 350, 1); send("pointermove", 498, 350, 1); await wait(3); send("pointermove", 496, 350, 1); send("pointerup", 496, 350, 0);
 	assert.equal(taps.length, 1); assert.equal(input.active, false);
 });
+test("離した後の滑り：手を止めてから離すと、払った時よりずっと小さい", async () => {
+	const slid = async hold => {
+		const { input, send, lon } = hand();
+		send("pointerdown", 500, 350, 1); for (let x = 480; x >= 400; x -= 20) { await wait(10); send("pointermove", x, 350, 1); }
+		await wait(hold); const at = lon(); send("pointerup", 400, 350, 0); for (let i = 0; i < 200; i++) input.tick(16); return lon() - at;
+	};
+	const flick = await slid(0), held = await slid(90); assert.ok(flick > 0 && held < flick * 0.4, `${held} after a stop, ${flick} after a flick`);
+});

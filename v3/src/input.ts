@@ -111,7 +111,7 @@ export class Input {
 		// 軽く押しただけ＝手の震えで滑らせない
 		if (q && !this.ptrs.size && this.mode === "pan" && lifted && performance.now() - q.t < 400 && Math.hypot(at.x - q.x, at.y - q.y) < 6) { this.two = null; if (!this.host.tap(at.x, at.y)) this.host.moved(); return; }
 		if (this.ptrs.size) { this.mode = "pan"; this.trail = []; this.regroup(); return; }
-		const now = performance.now(), l = this.trail.filter(r => now - r.t <= WINDOW_MS), s = l.length > 1 ? (l.at(-1)!.t - l[0].t) / 1000 : 0;
+		const now = performance.now(), l = this.trail.filter(r => now - r.t <= WINDOW_MS), s = l.length > 1 ? (now - l[0].t) / 1000 : 0; l.shift();   // 離した時までで測る＝止めてから離せば、ほとんど滑らない。初めの 1 つは測り始めの印
 		if (this.box) { if (lifted) this.fit(this.box.from, at); this.dropBox(); }
 		else if (lifted && s > 0) {
 			const vx = l.reduce((a, r) => a + r.x, 0) / s, vy = l.reduce((a, r) => a + r.y, 0) / s, g: Glide = { t: 0, ms: 0, done: 0, pan: { x: 0, y: 0 }, turn: 0, tilt: 0 };
