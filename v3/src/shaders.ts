@@ -268,7 +268,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) co
 /** 星座線：無限遠の線分 */
 export const FIGURE = COMMON + /* wgsl */`
 @vertex fn vs(@location(0) dir: vec3f) -> @builtin(position) vec4f { return F.clip * vec4f(F.turn * dir, 0.0); }
-@fragment fn fs() -> @location(0) vec4f { return vec4f(0.44, 0.58, 0.90, 0.42 * F.space.x); }
+@fragment fn fs() -> @location(0) vec4f { return vec4f(0.44, 0.58, 0.90, 0.26 * F.space.x); }
 `;
 /** 軌道：天体を起点にした折れ線 */
 export const ORBIT = COMMON + /* wgsl */`

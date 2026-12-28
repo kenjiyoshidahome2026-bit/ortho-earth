@@ -44,7 +44,7 @@ export function buildBodies(el: HTMLElement, names: Record<string, string>, go: 
 /** 表・裏・日時・今・太陽光（v2 の月・惑星の頁と同じ並び）。words＝英語 → その言語（無ければ英語のまま） */
 export function buildSky(el: HTMLElement, globe: Globe, words: Record<string, string>, lang: string): () => void {
 	const t = (s: string) => words[s] ?? s, pad = (n: number) => String(n).padStart(2, "0"), label = t("Year, month, day, hour, minute (local time)"); el.dir = /^(ar|fa|he|ur)$/.test(lang) ? "rtl" : "ltr";
-	const front = make("button", { type: "button", className: "side" }), back = make("button", { type: "button", className: "side", textContent: t("Far side") }), sun = make("button", { type: "button" }), figures = make("button", { type: "button", textContent: t("Constellations") }), zone = make("small");
+	const front = make("button", { type: "button", className: "side" }), back = make("button", { type: "button", className: "side", textContent: t("Far side") }), sun = make("button", { type: "button" }), figures = make("button", { type: "button", textContent: t("Constellations"), title: t("Show / hide constellations and Messier objects") }), zone = make("small");
 	const when = make("input", { type: "datetime-local", step: "60", min: "1800-01-01T00:00", max: "2049-12-31T23:59", title: label, ariaLabel: label }), now = make("button", { type: "button", textContent: t("Now"), title: t("Back to the current time (follows real time)") });
 	let editing = false, wait: ReturnType<typeof setTimeout> | undefined;
 	const show = (): void => {

@@ -22,7 +22,7 @@ export const TERRAINS: Record<string, Terrain> = {
 	venus: { dem: R2 + "venus-dem/", color: R2 + "venus-color/", credit: [{ text: "Elevation: NASA/JPL Magellan, USGS Astrogeology" }, { text: "Radar: NASA/JPL Magellan SAR, USGS Astrogeology" }] },
 };
 /** 恒星と天体の絵の出典（いつも出す） */
-export const SKY_CREDIT: Credit[] = [{ text: "Planet textures: Solar System Scope (CC BY 4.0)", href: "https://www.solarsystemscope.com/textures/" }, { text: "Pluto: NASA/JHUAPL/SwRI" }, { text: "Stars and constellation lines: d3-celestial © Olaf Frohn (BSD)", href: "https://github.com/ofrohn/d3-celestial" }];
+export const SKY_CREDIT: Credit[] = [{ text: "Planet textures: Solar System Scope (CC BY 4.0)", href: "https://www.solarsystemscope.com/textures/" }, { text: "Pluto: NASA/JHUAPL/SwRI" }, { text: "Stars, constellation lines and Messier objects: d3-celestial © Olaf Frohn (BSD)", href: "https://github.com/ofrohn/d3-celestial" }];
 
 const RANGE: Record<string, [number, number]> = { earth: [500, 9000], moon: [9500, 11000], mars: [8500, 22000], mercury: [6000, 5000], venus: [3000, 11500] };
 const info = (b: { id: string; name: string; radiusKm: number; color: readonly number[] }, parent?: string): BodyInfo => {

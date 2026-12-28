@@ -75,13 +75,15 @@ export class Space {
 		balls.sort((a, b) => len(sub(b.at, eye.pos)) - len(sub(a.at, eye.pos)));
 		return { turn: this.turn, balls, dots, orbits, stars: deep };
 	}
+	/** 画面のその点に、どれかの天体の円盤が在るか */
+	covers(x: number, y: number): boolean { return this.shown.some(s => s.r > 3 && Math.hypot(s.x - x, s.y - y) < s.r); }
 	/** 手前の球に隠れているか */
 	private behind(eye: Eye, p: Placed): boolean {
 		const v = sub(p.at, eye.pos), d = len(v), u = unit(v);
 		return this.shown.some(q => { if (q.p === p || q.r < 4) return false; const w = sub(q.p.at, eye.pos), k = dot(w, u); return k > 0 && k < d && Math.sqrt(Math.max(0, dot(w, w) - k * k)) < q.p.body.a; });
 	}
-	/** 名前を書く（重なったら、太陽・惑星・衛星の順に残す） */
-	names(g: CanvasRenderingContext2D, eye: Eye, home: BodyInfo, name: (id: string) => string, alpha: number): void {
+	/** 名前を書く（重なったら、太陽・惑星・衛星の順に残す）。書いた所を返す */
+	names(g: CanvasRenderingContext2D, eye: Eye, home: BodyInfo, name: (id: string) => string, alpha: number): number[][] {
 		const boxes: number[][] = []; g.textAlign = "left"; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = "rgba(4,7,16,.75)";
 		for (const s of [...this.shown].sort((a, b) => +!!a.p.body.parent - +!!b.p.body.parent)) {
 			const { p, x, y, r } = s, moon = p.body.parent && p.body.id !== "moon"; if (r > (p.body === home ? 24 : eye.h / 5) || x < 0 || x > eye.w || y < 0 || y > eye.h) continue;
@@ -90,7 +92,7 @@ export class Space {
 			if (boxes.some(q => q[0] < b[2] && q[2] > b[0] && q[1] < b[3] && q[3] > b[1]) || this.behind(eye, p)) continue;
 			boxes.push(b); g.globalAlpha = alpha * (moon ? 0.8 : 1); g.fillStyle = "#e8eefc"; g.strokeText(text, x0, y); g.fillText(text, x0, y);
 		}
-		g.globalAlpha = 1;
+		g.globalAlpha = 1; return boxes;
 	}
 	/** 画面の点の下（か、すぐ傍）の天体。今の星は数えない */
 	hit(eye: Eye, home: BodyInfo, x: number, y: number): string | null {
@@ -115,21 +117,44 @@ export function writeDot(dv: DataView, i: number, d: Dot): void {
 	const o = i * DOT_STRIDE; d.dir.forEach((v, k) => dv.setFloat32(o + k * 4, v, true)); dv.setFloat32(o + 12, d.size, true); d.color.forEach((v, k) => dv.setUint8(o + 16 + k, Math.round(clamp(v, 0, 1) * 255)));
 }
 
-/** 星座：線（赤経・赤緯の並び）・名前を置く所・言語ごとの名前（tools/make-figures.mjs） */
-export interface FigureFile { lines: number[][]; centers: Record<string, [number, number]>; names: Record<string, Record<string, string>> }
+/** 星座とメシエ天体：線（赤経・赤緯の並び）・名前を置く所・言語ごとの名前・天体（番号・種類・赤経・赤緯）と通称（tools/make-figures.mjs） */
+export interface FigureFile { lines: number[][]; centers: Record<string, [number, number]>; names: Record<string, Record<string, string>>; messier: [string, Kind, number, number][]; called: Record<string, Record<string, string>> }
+type Kind = "globular" | "open" | "galaxy" | "nebula";
 export class Figures {
 	/** 線分の両端の向き（黄道） */
-	readonly segments: Float32Array; private marks: { text: string; dir: V3 }[];
+	readonly segments: Float32Array; private marks: { text: string; dir: V3 }[]; readonly messier: { text: string; named: boolean; kind: Kind; dir: V3 }[];
 	constructor(f: FigureFile, lang: string) {
 		const out: number[] = []; for (const l of f.lines) for (let i = 0; i + 3 < l.length; i += 2) out.push(...eqToEcl(l[i], l[i + 1]), ...eqToEcl(l[i + 2], l[i + 3]));
 		this.segments = new Float32Array(out); this.marks = Object.entries(f.centers).map(([id, [ra, dec]]) => ({ text: f.names[lang]?.[id] ?? f.names.en[id] ?? id, dir: eqToEcl(ra, dec) }));
+		this.messier = f.messier.map(([id, kind, ra, dec]) => { const name = f.called[lang]?.[id] ?? f.called.en[id]; return { text: name ? `${id} ${name}` : id, named: !!name, kind, dir: eqToEcl(ra, dec) }; }).sort((a, b) => +b.named - +a.named);
 	}
-	/** 名前を書く。今の星に隠れた所には書かない */
-	draw(g: CanvasRenderingContext2D, eye: Eye, sky: Sky): void {
+	/** 星座の名前と、メシエ天体の記号と名前（記号は v2 と同じ 4 種）。天体に隠れた所と、先に書いた名前 boxes の上には書かない */
+	draw(g: CanvasRenderingContext2D, eye: Eye, sky: Sky, hidden: (x: number, y: number) => boolean, boxes: number[][]): void {
+		const at = (dir: V3): [number, number] | null => {
+			const d = apply(sky.turn, dir), s = toScreen(eye, along(eye.pos, d, 1e13)), t = rayEllipsoid(eye.pos, d);
+			return !s || t !== null && t > 0 || s[0] < 0 || s[0] > eye.w || s[1] < 0 || s[1] > eye.h || hidden(s[0], s[1]) ? null : [s[0], s[1]];
+		};
 		g.font = `500 12px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#93aee6"; g.globalAlpha = 0.85 * sky.stars;
 		for (const { text, dir } of this.marks) {
-			const d = apply(sky.turn, dir), s = toScreen(eye, along(eye.pos, d, 1e13)), t = rayEllipsoid(eye.pos, d); if (!s || t !== null && t > 0 || s[0] < 0 || s[0] > eye.w || s[1] < 0 || s[1] > eye.h) continue;
-			g.fillText(text, s[0], s[1]);
+			const s = at(dir); if (!s) continue;
+			g.fillText(text, s[0], s[1]); const w = g.measureText(text).width / 2; boxes.push([s[0] - w, s[1] - 7, s[0] + w, s[1] + 7]);
+		}
+		g.font = `10px ${FONT}`; g.lineWidth = 0.9; g.strokeStyle = "#ffc864"; g.fillStyle = "#ffdc96"; const seen: { text: string; x: number; y: number }[] = [];
+		for (const { text, kind, dir } of this.messier) {
+			const s = at(dir); if (!s) continue; const [x, y] = s, r = 4.5;
+			g.globalAlpha = 0.7 * sky.stars; g.beginPath(); g.setLineDash(kind === "open" ? [2, 2] : []);
+			if (kind === "galaxy") g.ellipse(x, y, r * 1.5, r * 0.6, 0.4, 0, 7); else if (kind === "nebula") g.rect(x - r, y - r, r * 2, r * 2); else g.arc(x, y, r, 0, 7);
+			if (kind === "globular") { g.moveTo(x - r, y); g.lineTo(x + r, y); g.moveTo(x, y - r); g.lineTo(x, y + r); }
+			g.stroke(); seen.push({ text, x, y }); boxes.push([x - r, y - r, x + r, y + r]);
+		}
+		// 名前は通称の在る物から、下・右・左・上の順に空いた所へ。どこも塞がっていれば記号だけ
+		g.setLineDash([]); g.globalAlpha = 0.8 * sky.stars;
+		for (const { text, x, y } of seen) {
+			const w = g.measureText(text).width / 2;
+			for (const [cx, cy] of [[x, y + 13], [x + w + 10, y], [x - w - 10, y], [x, y - 13]]) {
+				const b = [cx - w - 2, cy - 6, cx + w + 2, cy + 6]; if (hidden(cx, cy) || boxes.some(q => q[0] < b[2] && q[2] > b[0] && q[1] < b[3] && q[3] > b[1])) continue;
+				boxes.push(b); g.fillText(text, cx, cy); break;
+			}
 		}
 		g.globalAlpha = 1;
 	}

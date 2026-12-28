@@ -41,6 +41,8 @@ try {
 		nightfuji: [{ lon: flon, lat: flat, zoom: 11.3, pitch: 72, bearing: 20 }, async () => { const c = await px(480, 8); assert.ok(c[0] + c[1] + c[2] < 120, `the sky is dark: ${c}`); }, { hour: 12 }],
 		nightjapan: [{ lon: 138.5, lat: 36.5, zoom: 5, pitch: 0, bearing: 0 }, null, { hour: 12 }],
 		figures: [{ lon: 137, lat: -10, zoom: 1, pitch: 0, bearing: 0 }, null, { figures: true, hour: 15 }],
+		messier: [{ lon: 48, lat: -14, zoom: 1, pitch: 0, bearing: 0 }, null, { figures: true, hour: 15 }],
+		andromeda: [{ lon: -128, lat: -24, zoom: 1, pitch: 0, bearing: 0 }, null, { figures: true, hour: 15 }],
 		nightsky: [{ lon: flon, lat: flat, zoom: 12, pitch: 82, bearing: 150 }, null, { figures: true, hour: 13 }],
 		dawn: [{ lon: 100, lat: 25, zoom: 3.8, pitch: 0, bearing: 0 }, null, { hour: 0 }],
 		nightoff: [{ lon: clon, lat: clat, zoom: 14.6, pitch: 0, bearing: 0 }, () => green("evenly lit when the sunlight is off"), { hour: 12, light: false }],

@@ -133,7 +133,7 @@ export class Globe {
 	/** 太陽光（昼と夜・月は地球光も）の入り切り */
 	get light(): boolean { return this.light_; }
 	setLight(on: boolean): void { this.light_ = on; this.told(); }
-	/** 星座線と星座の名前の入り切り（初めて入れた時に読む） */
+	/** 星座線・星座の名前・メシエ天体の入り切り（初めて入れた時に読む） */
 	get figures(): boolean { return this.figuresOn; }
 	setFigures(on: boolean): void {
 		if (on === this.figuresOn) return; this.figuresOn = on;
@@ -328,8 +328,9 @@ export class Globe {
 	private earthPhase(): number { const d = new Date(this.time), m = bodyPos("moon", d), e = bodyPos("earth", d), g: V3 = [m[0] - e[0], m[1] - e[1], m[2] - e[2]]; return (1 - dot(unit(e), unit(g))) / 2; }
 	private skyNames(g: CanvasRenderingContext2D, eye: Eye, s: Scene): void {
 		const a = this.home === EARTH ? 1 - smoothstep(1, 2, this.cam.view.zoom) : 1;
-		if (s.sky && this.figuresOn) this.marks?.draw(g, eye, s.sky);
-		if (s.sky && a > 0) this.space.names(g, eye, this.home, id => this.words[id] ?? byId.get(id)!.name, a);
+		if (!s.sky) return;
+		const boxes = a > 0 ? this.space.names(g, eye, this.home, id => this.words[id] ?? byId.get(id)!.name, a) : [];
+		if (this.figuresOn) this.marks?.draw(g, eye, s.sky, (x, y) => this.space.covers(x, y), boxes);
 	}
 	/** 今の視点を 1 枚の絵にする。wait＝見える物が全部届くまで待つ（ms・既定 30 秒まで） */
 	async snapshot({ labels = true, wait = 30000 }: { labels?: boolean; wait?: number } = {}): Promise<HTMLCanvasElement> {
