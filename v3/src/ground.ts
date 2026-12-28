@@ -16,23 +16,23 @@ export const GROUND_STRIDE = 20;
 export interface Ground { vertices: ArrayBuffer; picture: ImageBitmap; slope: Slope; /** 格子の高さ（m・(GRID+1)²・行＝v） */ heights: Float32Array; min: number; max: number; lines: Lines | null }
 
 /** 地球の他の星：標高はそのまま（海が無い）・絵は色の束から */
-async function bareGround(data: Data, order: number, npix: number, fine: boolean): Promise<Ground> {
+async function bareGround(data: Data, order: number, npix: number): Promise<Ground> {
 	const [pic, dem] = await Promise.all([data.picture(order, npix), data.heights(order, npix)]), heights = surface(dem, () => true);
 	const cv = new OffscreenCanvas(TEX, TEX), g = cv.getContext("2d", { alpha: false })!;
 	g.fillStyle = BARE; g.fillRect(0, 0, TEX, TEX);
 	if (pic) { const w = windowOf(order, npix, pic.order, TEX); g.imageSmoothingQuality = "high"; g.drawImage(pic.data, w.x, w.y, w.s, w.s); }
 	let min = Infinity, max = -Infinity;
 	for (const h of heights) { if (h < min) min = h; if (h > max) max = h; }
-	return { vertices: mesh(order, npix, heights, dem), lines: null, picture: cv.transferToImageBitmap(), slope: slopeOf(dem, order, npix, fine), heights, min, max };
+	return { vertices: mesh(order, npix, heights, dem), lines: null, picture: cv.transferToImageBitmap(), slope: slopeOf(dem, order, npix), heights, min, max };
 }
-export async function buildGround(data: Data, order: number, npix: number, dpr: number, fine: boolean): Promise<Ground> {
-	if (data.bare) return bareGround(data, order, npix, fine);
+export async function buildGround(data: Data, order: number, npix: number, dpr: number): Promise<Ground> {
+	if (data.bare) return bareGround(data, order, npix);
 	const [layers, dem] = await Promise.all([data.layers(order, npix), data.heights(order, npix)]);
 	const heights = surface(dem, landMask(layers, order, npix));
 	let min = Infinity, max = -Infinity;
 	for (const h of heights) { if (h < min) min = h; if (h > max) max = h; }
 	const vertices = mesh(order, npix, heights, dem);
-	return { vertices, lines: buildLines([layers.get("roads"), layers.get("lines")], order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), slope: slopeOf(dem, order, npix, fine), heights, min, max };
+	return { vertices, lines: buildLines([layers.get("roads"), layers.get("lines")], order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), slope: slopeOf(dem, order, npix), heights, min, max };
 }
 
 /** 海の上は 0 m（深さは色だけで見せる）。陸は海面より低くてもそのまま（死海・干拓地） */
@@ -139,10 +139,9 @@ function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, d
 /** 標高の傾き（東・北へ 1 m ごとの上がり）の絵：half float の組・縁の外に 1 画素ずつ余分に持つ＝引き伸ばしても隣のタイルとつながる。
  *  陰影は描く時に、画素の zoom で濃さを決めて付ける（shaders.ts）＝段の違うタイルの間で濃さが変わらない */
 export interface Slope { /** 1 辺の画素（余分も入れて） */ size: number; data: Uint16Array }
-/** 陰影の 1 辺の画素。fine＝束の段そのものは標高の画素のまま（減らすと尾根と谷がぼける）。軽い機種と、引き伸ばす時（滑らかに見えるよう 2 倍）は TEX の半分まで */
-export const slopeSize = (pixels: number, fine: boolean): number => clamp(Math.max(fine ? Math.round(pixels) : 0, Math.min(Math.round(pixels * 2), TEX / 2)), 32, TEX);
-function slopeOf(dem: Heights, order: number, npix: number, fine: boolean): Slope {
-	const n = slopeSize(dem.pixels, fine), m = n + 2, h = new Float32Array(m * m), data = new Uint16Array(m * m * 2);
+function slopeOf(dem: Heights, order: number, npix: number): Slope {
+	// TEX の半分まで：標高の画素のまま（512）にすると、引いた時に山がざらつき、メモリーも 3 割ほど増える（2026-12-28 実データで比べた）
+	const n = clamp(Math.round(dem.pixels * 2), 32, TEX / 2), m = n + 2, h = new Float32Array(m * m), data = new Uint16Array(m * m * 2);
 	for (let r = 0, i = 0; r < m; r++) for (let c = 0; c < m; c++, i++) h[i] = dem.at((c - 0.5) / n, (r - 0.5) / n);
 	const B = 8, step = Math.max(1, Math.ceil(m / B)), J: number[][] = [];
 	for (let r = 0; r < B; r++) for (let c = 0; c < B; c++) J.push(jacobian(order, npix, clamp((c + 0.5) * step / n, 0.05, 0.9), clamp((r + 0.5) * step / n, 0.05, 0.9)));

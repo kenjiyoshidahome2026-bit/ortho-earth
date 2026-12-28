@@ -1,7 +1,7 @@
 // 画面の要らない部分の検定：座標・カメラ・URL・飛び方・束の復号・タイルの選び方。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { half, slopeSize } from "../src/ground.ts";
+import { half } from "../src/ground.ts";
 import { encodeTile } from "@maplibre/mlt";
 import { lonLatToEcef, lonLatToNest } from "equaltiles";
 import { encodeMltMeshLayer } from "../../packages/tile-formats/src/mlt-mesh.ts";
@@ -67,10 +67,6 @@ test("MLT：面・線・点と、立体の建物の層を読む", () => {
 	const m = t.get("buildings3d").meshes; assert.equal(m.length, 2);
 	assert.deepEqual([...m[0].xy], [0, 0, 1, 0, 0.5, 0.5]); assert.deepEqual([...m[0].z], [0, 1, 12.5]); assert.equal(m[0].ground, 7.5);
 	assert.deepEqual([...m[1].tris], [0, 1, 2, 2, 1, 3]); assert.equal(m[1].ground, 0);
-});
-test("陰影の細かさ：束の段そのものは標高の画素のまま・引き伸ばす時は 2 倍まで", () => {
-	assert.deepEqual([0, 16, 64, 128, 256, 512, 1024].map(p => slopeSize(p, true)), [32, 32, 128, 256, 256, 512, 512]);
-	assert.deepEqual([64, 256, 512].map(p => slopeSize(p, false)), [128, 256, 256]);   // 軽い機種
 });
 test("half float：傾きの大きさの数を 0.1 % で保つ・符号・あふれ", () => {
 	const back = h => (h & 0x8000 ? -1 : 1) * ((h >> 10 & 31) ? 2 ** ((h >> 10 & 31) - 15) * (1 + (h & 1023) / 1024) : 0);
