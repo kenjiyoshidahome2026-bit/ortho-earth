@@ -9,7 +9,7 @@
 
 - `npm run dev:www`: the top page with the demo cards.
 - `npm run dev -w <app>`: one app, for example `-w japan-map` or `-w globe-map`. In dev the shared engine comes straight from the sources.
-- `npm run build:all`: builds www, geopbf-demo, gishub-jp and world and assembles `apps/www/dist` (docs, geopbf, gishub-jp, world, the shared engine).
+- `npm run build:all`: builds www, geopbf-demo, gishub-jp, world and v3 and assembles `apps/www/dist` (docs, geopbf, gishub-jp, world, v3, the shared engine).
 - `node scripts/size-report.mjs --compare`: sizes of the distributables against the baseline.
 - Start with [`packages/globe/README.md`](https://github.com/kenjiyoshidahome2026-bit/ortho-earth/blob/main/packages/globe/README.md) for the engine API, [`PLUGINS.md`](https://github.com/kenjiyoshidahome2026-bit/ortho-earth/blob/main/packages/globe/PLUGINS.md) for plugins and [`packages/geopbf/README.md`](https://github.com/kenjiyoshidahome2026-bit/ortho-earth/blob/main/packages/geopbf/README.md) for the data layer.
 
