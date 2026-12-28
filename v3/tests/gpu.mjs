@@ -174,7 +174,14 @@ try {
 		await q.evaluate(async d => { const { folder } = await import("/src/globe.ts"); await window.start(d, { sources: { ...folder("/demo/"), world: "/world/", satellite: "/demo/satellite/" } }); window.globe.setTime(Date.UTC(2026, 11, 28, 14)); }, dpr);
 		const see = () => q.evaluate(async d => { await window.shot({ lon: 146, lat: 35, zoom: 6, pitch: 0, bearing: 0 }, { labels: false }); return [[146, 33], [138.4, 36.2]].map(p => { const [x, y] = window.globe.project(p); return window.pixel(Math.round(x * d), Math.round(y * d)); }); }, dpr);
 		const lost = await see(); writeFileSync(new URL("satellite-lost.png", out), Buffer.from((await q.evaluate(() => window.last.toDataURL())).split(",")[1], "base64")); down = false; await q.waitForTimeout(4500); const back = await see();
-		assert.ok(Math.max(...[0, 1, 2].map(i => Math.abs(lost[0][i] - back[0][i]))) <= 2, `the sea does not change: ${lost[0]} / ${back[0]}`); assert.notDeepEqual(lost[1], back[1], "the land picture arrives later"); await q.close(); console.log("satellite ok");
+		assert.ok(Math.max(...[0, 1, 2].map(i => Math.abs(lost[0][i] - back[0][i]))) <= 2, `the sea does not change: ${lost[0]} / ${back[0]}`); assert.notDeepEqual(lost[1], back[1], "the land picture arrives later");
+		// 読めなかった所は、粗い段の同じ所で埋まる：段 1 の 4 色の絵から、右下の子の色だけが広がる
+		const part = await q.evaluate(async () => {
+			const { Data } = await import("/src/data.ts"), cv = new OffscreenCanvas(256, 256), g = cv.getContext("2d"); ["#ff0000", "#00ff00", "#0000ff", "#ffffff"].forEach((c, i) => { g.fillStyle = c; g.fillRect(i % 2 * 128, (i >> 1) * 128, 128, 128); });
+			const png = new Uint8Array(await (await cv.convertToBlob()).arrayBuffer()), bundle = { maxOrder: 5, catalog: { width: 256 }, tile: async o => { if (o > 1) throw new Error("down"); return png; } };
+			const got = await Data.prototype.photo.call({ satellite: { bundle, tiles: { get: (_, f) => f() } } }, 2, 3, 512), at = (x, y) => [...got.image.getContext("2d").getImageData(x, y, 1, 1).data]; return [got.lost, at(100, 100), at(400, 400)];
+		});
+		assert.deepEqual(part, [true, [255, 255, 255, 255], [255, 255, 255, 255]]); await q.close(); console.log("satellite ok");
 	} catch (e) { failed++; console.log("satellite FAILED", e.message); }
 	// 画面 → 地点 → 画面
 	await page.evaluate(([lon, lat]) => { window.globe.setLight(true); window.globe.jumpTo({ lon, lat, zoom: 14, pitch: 0, bearing: 0 }, "earth"); }, CITY);   // どの場面で終わっていても、ここからは地球で
