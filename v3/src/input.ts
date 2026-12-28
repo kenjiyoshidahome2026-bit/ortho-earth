@@ -46,7 +46,7 @@ export class Input {
 		this.host = host; const { el } = host, o = { signal: this.off.signal };
 		el.style.touchAction = "none"; if (el.tabIndex < 0) el.tabIndex = 0;
 		el.addEventListener("pointerdown", e => this.down(e), o); el.addEventListener("pointermove", e => this.move(e), o);
-		for (const t of ["pointerup", "pointercancel"] as const) el.addEventListener(t, e => this.up(e), o);
+		for (const t of ["pointerup", "pointercancel", "lostpointercapture"] as const) el.addEventListener(t, e => this.up(e), o);
 		el.addEventListener("pointerleave", () => { this.mouse = null; }, o);
 		el.addEventListener("wheel", e => this.wheel(e), { ...o, passive: false });
 		el.addEventListener("dblclick", e => { if (this.locked) return; this.begin(); this.zoom(e.shiftKey ? -1 : 1, this.point(e)); }, o);
@@ -77,6 +77,7 @@ export class Input {
 	private move(e: PointerEvent): void {
 		const now = this.point(e), old = this.ptrs.get(e.pointerId); if (e.pointerType !== "touch") this.mouse = now;
 		if (!old) return;
+		if (!e.buttons) { this.up(e); return; }   // 押していないのに残っている＝離した知らせが届かなかった（窓の外・別のアプリの上で離した時など）
 		const dx = now.x - old.x, dy = now.y - old.y, t = performance.now();
 		if (this.two) this.pinch(e.pointerId, old, now);
 		else {
@@ -103,14 +104,16 @@ export class Input {
 		if (la > 10 && lb > 10) { const v = cam.view; cam.view = cam.fix({ ...v, zoom: v.zoom + Math.log2(lb / la), bearing: v.bearing - Math.atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y) * 180 / Math.PI }); }
 		this.pull(this.middle()!);
 	}
+	/** 離した。pointerup 以外（取り消し・離した知らせを取りこぼした）なら、滑らずその場で止まる */
 	private up(e: PointerEvent): void {
 		if (!this.ptrs.delete(e.pointerId)) return;
-		const q = this.pressed, at = this.point(e); this.pressed = null;
-		if (q && !this.ptrs.size && this.mode === "pan" && e.type === "pointerup" && performance.now() - q.t < 400 && Math.hypot(at.x - q.x, at.y - q.y) < 6 && this.host.tap(at.x, at.y)) { this.two = null; return; }
+		const q = this.pressed, at = this.point(e), lifted = e.type === "pointerup"; this.pressed = null;
+		// 軽く押しただけ＝手の震えで滑らせない
+		if (q && !this.ptrs.size && this.mode === "pan" && lifted && performance.now() - q.t < 400 && Math.hypot(at.x - q.x, at.y - q.y) < 6) { this.two = null; if (!this.host.tap(at.x, at.y)) this.host.moved(); return; }
 		if (this.ptrs.size) { this.mode = "pan"; this.trail = []; this.regroup(); return; }
-		const now = performance.now(), l = this.trail.filter(r => now - r.t <= WINDOW_MS), s = l.length > 1 ? (l.at(-1)!.t - l[0].t) / 1000 : 0;
-		if (this.box) { if (e.type === "pointerup") this.fit(this.box.from, this.point(e)); this.dropBox(); }
-		else if (s > 0) {
+		const now = performance.now(), l = this.trail.filter(r => now - r.t <= WINDOW_MS), s = l.length > 1 ? (now - l[0].t) / 1000 : 0; l.shift();   // 離した時までで測る＝止めてから離せば、ほとんど滑らない。初めの 1 つは測り始めの印
+		if (this.box) { if (lifted) this.fit(this.box.from, at); this.dropBox(); }
+		else if (lifted && s > 0) {
 			const vx = l.reduce((a, r) => a + r.x, 0) / s, vy = l.reduce((a, r) => a + r.y, 0) / s, g: Glide = { t: 0, ms: 0, done: 0, pan: { x: 0, y: 0 }, turn: 0, tilt: 0 };
 			if (this.mode === "turn") { const a = glideOf(vx * TURN, SPIN), b = glideOf(vy * TILT, TIP); g.turn = a.by; g.tilt = b.by; g.ms = Math.max(a.ms, b.ms); }
 			else { const v = Math.hypot(vx, vy), a = glideOf(v, PAN); g.pan = { x: vx / v * a.by || 0, y: vy / v * a.by || 0 }; g.ms = a.ms; }

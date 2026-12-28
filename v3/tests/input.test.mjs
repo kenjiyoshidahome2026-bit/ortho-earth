@@ -21,3 +21,42 @@ test("寄り引きと回転：引いた地球でも、カーソルの下の地�
 		if (Math.abs(lat) < 50 && zoom > 5) assert.ok(Math.abs(cam.view.bearing - 20) < 1e-6, "north stays up");
 	}
 });
+
+/** el に届く知らせを手で送る */
+function hand() {
+	globalThis.addEventListener ??= () => {}; globalThis.Element ??= class {};
+	const on = {}, taps = [], el = { style: {}, tabIndex: 0, addEventListener(t, f) { on[t] = f; }, setPointerCapture() {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+	const cam = new Camera({ lon: 139, lat: 36, zoom: 14, pitch: 0, bearing: 0 }); cam.w = 1000; cam.h = 700;
+	const input = new Input({ cam, el, start() {}, moved() {}, fly() {}, tap(x, y) { taps.push([x, y]); return false; } });
+	const send = (type, x, y, buttons, more) => on[type]({ type, clientX: x, clientY: y, buttons, button: 0, pointerId: 1, pointerType: "mouse", target: el, ...more });
+	return { cam, input, taps, send, lon: () => cam.view.lon };
+}
+const wait = ms => new Promise(r => setTimeout(r, ms));
+test("離した知らせが届かなくても、押していないマウスで地図は動かない", async () => {
+	const { input, send, lon } = hand();
+	send("pointerdown", 500, 350, 1); send("pointermove", 450, 350, 1); await wait(10); send("pointermove", 400, 350, 1);
+	const at = lon(); assert.ok(at > 139, "a pressed mouse drags the map");
+	send("pointermove", 200, 350, 0); send("pointermove", 100, 350, 0);
+	assert.equal(lon(), at); assert.equal(input.active, false, "nothing is held and nothing glides");
+	send("pointerdown", 500, 350, 1); send("pointermove", 450, 350, 1); assert.ok(lon() > at, "the next drag works");
+});
+test("離した後の滑り：払えば滑る・取り消しと捕捉の喪失では滑らない", async () => {
+	for (const [type, glides] of [["pointerup", true], ["pointercancel", false], ["lostpointercapture", false]]) {
+		const { input, send } = hand();
+		send("pointerdown", 500, 350, 1); send("pointermove", 450, 350, 1); await wait(10); send("pointermove", 400, 350, 1); send(type, 400, 350, 0);
+		assert.equal(input.active, glides, type);
+	}
+});
+test("軽く押しただけなら、手が少し震えても地図は滑らない", async () => {
+	const { input, taps, send } = hand();
+	send("pointerdown", 500, 350, 1); send("pointermove", 498, 350, 1); await wait(3); send("pointermove", 496, 350, 1); send("pointerup", 496, 350, 0);
+	assert.equal(taps.length, 1); assert.equal(input.active, false);
+});
+test("離した後の滑り：手を止めてから離すと、払った時よりずっと小さい", async () => {
+	const slid = async hold => {
+		const { input, send, lon } = hand();
+		send("pointerdown", 500, 350, 1); for (let x = 480; x >= 400; x -= 20) { await wait(10); send("pointermove", x, 350, 1); }
+		await wait(hold); const at = lon(); send("pointerup", 400, 350, 0); for (let i = 0; i < 200; i++) input.tick(16); return lon() - at;
+	};
+	const flick = await slid(0), held = await slid(90); assert.ok(flick > 0 && held < flick * 0.4, `${held} after a stop, ${flick} after a flick`);
+});
