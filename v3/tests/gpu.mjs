@@ -82,6 +82,21 @@ try {
 		}, { ...cases.city[0], pitch: 62 });
 		assert.ok(n >= 0, "a coarse tile was laid under"); assert.ok(n < 0.01, `${(n * 100).toFixed(1)}% of the picture changed`); console.log("feet     ok");
 	} catch (e) { failed++; console.log("feet     FAILED", e.message); }
+	// 届いたばかりのタイルは、前の絵と溶けて替わる：途中のどの画素も、前の絵か後の絵（穴が空かない・別の物が見えない）
+	if (!only || only.includes("melt")) try {
+		const [melting, odd, left] = await page.evaluate(async v => {
+			const g = window.globe, compose = g.compose.bind(g), at = T => { g.compose = () => compose(T); }, px = () => last.getContext("2d").getImageData(0, 0, last.width, last.height).data;
+			await window.shot({ ...v, zoom: v.zoom + 2.5 }, { labels: false }); await window.shot(v, { labels: false }); const after = px(), tiles = [...g.picked.ground], T = 1e7;
+			const mid = async f => { for (const t of tiles) t.born = T - f * 250; at(T); const s = compose(T).scene; await window.shot(null, { labels: false, wait: 0 }); return [s.ground.filter(x => x.fade !== 1).length, px()]; };
+			try {
+				const [, before] = await mid(0), [n, half] = await mid(0.5); let odd = 0;
+				const far = (a, b, i) => Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 40;
+				for (let i = 0; i < half.length; i += 4) if (far(half, before, i) && far(half, after, i)) odd++;
+				return [n, odd / (half.length / 4), (await mid(1))[0]];
+			} finally { delete g.compose; for (const t of tiles) t.born = 0; }
+		}, { lon: 139.7, lat: 35.68, zoom: 10.3, pitch: 0, bearing: 0 });
+		assert.ok(melting > 4, `${melting} tiles melt`); assert.ok(odd < 0.005, `${(odd * 100).toFixed(2)}% of the picture is neither the old nor the new one`); assert.equal(left, 0); console.log("melt     ok");
+	} catch (e) { failed++; console.log("melt     FAILED", e.message); }
 	for (const [name, def] of Object.entries(cases)) {
 		if (only && !only.includes(name)) continue;
 		const [body, view, check, o = {}] = typeof def[0] === "string" ? def : ["earth", ...def];

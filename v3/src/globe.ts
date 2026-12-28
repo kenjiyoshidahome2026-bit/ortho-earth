@@ -52,7 +52,7 @@ const SCALES = [1, 0.75, 0.55] as const, SLOW_MS = 20, FAST_MS = 7;
 /** 目は地面からこれより下へ行かない（m） */
 const MIN_CLEARANCE = 20;
 /** これより高い所から見れば、恒星と天体が見える（m） */
-const SPACE_FROM = 3e5, NONE: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], missing: 0 };
+const SPACE_FROM = 3e5, NONE: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], missing: 0, deep: -1, fading: false };
 /** 表＝地球から見える面の星（他は太陽直下） */
 const FROM_EARTH = new Set(["moon", "mercury", "venus"]);
 /** 星ごとの持ち物。tiles＝null なら絵だけの星（か、束をまだ開いていない） */
@@ -75,7 +75,7 @@ export class Globe {
 	private site: Site; private sites = new Map<string, Site>(); private terrains: Record<string, Terrain> = {}; private space = new Space(); private opening = false; private figuresOn = false; private marks: Figures | null = null; private high = false; private satellite = false; private time_: number | null; private light_: boolean; private moon: Pick<Tile, "places"> | null = null; private clock: ReturnType<typeof setTimeout> | 0 = 0; private trip: { t0: number; f: ReturnType<typeof voyage>; to: View; done(): void } | null = null;
 	private cam: Camera; private gpu: Gpu; private labels: Labels; private input: Input;
 	private el: HTMLElement; private canvas: HTMLCanvasElement; private text: HTMLCanvasElement; private g: CanvasRenderingContext2D; private dpr: number;
-	private picked: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], missing: 0 };
+	private picked: Picked = NONE;
 	private on_: { [K in keyof GlobeEvents]: Set<(v: GlobeEvents[K]) => void> } = { move: new Set(), body: new Set(), sky: new Set(), idle: new Set(), error: new Set() };
 	private raf = 0; private last = 0; private movedAt = 0; private rest: ReturnType<typeof setTimeout> | 0 = 0; private scale = 0; private gpuMs = 10; private timing = false; private frames = 0; private lastView = ""; private fly: { t0: number; f: ReturnType<typeof flight>; done(): void } | null = null;
 	/** true＝注視点の高さを地面に合わせ続ける（開いた時・飛んだ時）。手で動かしたら止める */
@@ -279,7 +279,7 @@ export class Globe {
 		if (moved) this.emit("move", this.view);
 		clearTimeout(this.rest);
 		if (busy) this.rest = setTimeout(() => this.wake(), REST_MS + 10);
-		if (this.fly || this.trip || this.input.active || fading || moved || this.growing(scene)) this.wake();
+		if (this.fly || this.trip || this.input.active || fading || moved || this.picked.fading || this.growing(scene)) this.wake();
 		else if (!busy && !this.picked.missing && !this.stats.loading && !this.idle) { this.idle = true; this.emit("idle", this.view); }
 	}
 	private paint(eye: Eye, scene: Scene, busy: boolean): void {
@@ -320,10 +320,10 @@ export class Globe {
 		const photo = earth && high && this.gpu.hasPhoto ? 1 - smoothstep(...this.ball, z) : 0, sat = earth && this.satellite ? 1 - smoothstep(...SATELLITE.fade, z) : 0;
 		if (tiles && (photo < 1 || z > this.ball[0] - 0.4) && this.cam.radius > 1.5) {
 			if (this.dest) tiles.aim(this.dest.eye(), this.dest.view.zoom);
-			const picked = tiles.pick(eye, z, clearance); tiles.pump(); this.picked = photo < 1 ? picked : NONE;
+			const picked = tiles.pick(eye, z, clearance, now); tiles.pump(); this.picked = photo < 1 ? picked : NONE;
 		} else this.picked = NONE;
 		// 下敷きが在る間は、細かい段を先に描き、その画素に粗い段を重ねない（それより粗い地面も同じ列に入れる＝下敷きを突き抜けない）。奥行きは変えない＝建物の埋めた足元が地面の上に出ない
-		const { backs } = this.picked, deep = Math.max(-1, ...backs.map(t => t.order)), ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, rank: t.order <= deep ? t.order + 1 : 255 })).sort((a, b) => b.rank - a.rank);
+		const { backs, deep } = this.picked, ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, fade: t.fade, rank: t.order <= deep ? t.order + 1 : 255 })).sort((a, b) => b.rank - a.rank);
 		return { eye, scene: { ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? Math.max(photo, 1 - sat) : 0, night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
 			sky: high && this.gpu.hasSpace ? this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_) : null, rise: clamp((z - BUILDINGS.rise[0]) / (BUILDINGS.rise[1] - BUILDINGS.rise[0]), 0, 1), clearance } };
 	}
