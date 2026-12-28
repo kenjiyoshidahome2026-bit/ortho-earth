@@ -5,7 +5,7 @@
 //   キー    矢印＝動かす・Shift＋矢印＝寄り引き（上下）と回転（左右）・⌘／Ctrl＋上下＝傾き・＋／−＝1 段・N＝北を上にして平面へ
 import { dragGround, hitAt } from "./camera.ts";
 import type { Camera, View } from "./camera.ts";
-import { clamp, len, toLonLat } from "./math.ts";
+import { along, clamp, dot, len, smoothstep, sub, toLonLat, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
 
 export interface InputHost { cam: Camera; el: HTMLElement; /** 動かし始めた＝飛んでいる途中なら止める */ start(): void; moved(): void; /** 飛んで行く */ fly(v: Partial<View>): void }
@@ -22,6 +22,8 @@ export function glideOf(speed: number, [ease, max, slow]: number[]): { by: numbe
 	const v = clamp(speed * ease, -max, max), s = Math.abs(v) / (slow * ease);
 	return { by: v * s / 2, ms: s * 1000 };
 }
+/** 目から地面の点 p への視線の深さ：地面から 8 度以上なら 1、すれすれで 0（v2 の anchorWeight） */
+const grazing = (eye: V3, p: V3): number => smoothstep(0, Math.sin(8 * Math.PI / 180), dot(unit(sub(eye, p)), unit(p)));
 const MAC = /Mac/.test(globalThis.navigator?.platform ?? "");
 const ARROWS: Record<string, Pt> = { ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: 1 }, ArrowDown: { x: 0, y: -1 } };
 
@@ -127,11 +129,22 @@ export class Input {
 		const { cam } = this.host, to = this.grab && this.hit(p);
 		if (!to || !this.grab) return;
 		const max = cam.eye().dist * 0.5;   // 地平線の近くでは指の少しの動きが何百 km にもなる＝1 回の動きを抑える
-		if (len([to[0] - this.grab[0], to[1] - this.grab[1], to[2] - this.grab[2]]) > max) { this.grab = to; return; }
-		dragGround(cam, this.grab, to);
+		if (len(sub(to, this.grab)) > max) { this.grab = to; return; }
+		// 方位を保って回すので、1 回では少しずれる（地球が丸く見える引いた所ほど大きい）＝ぴったり合うまで繰り返す
+		const start = cam.view;
+		for (let at: V3 | null = to, i = 0, off = Infinity; at && i < 12; i++, at = this.hit(p)) {
+			const d = len(sub(at, this.grab)); if (d < cam.eye().dist * 1e-6) return; if (d >= off) break;
+			off = d; dragGround(cam, this.grab, at);
+		}
+		cam.view = start; dragGround(cam, this.grab, to, true);   // 方位を保ったままでは合わない所（極の近く）は、方位も一緒に回す
 	}
 	/** p の下の地面を動かさずに変える */
-	private around(p: Pt, change: () => void): void { this.grab = this.hit(p); change(); this.pull(p); }
+	private around(p: Pt, change: () => void): void {
+		const { cam } = this.host, a = this.hit(p), wa = a && grazing(cam.eye().pos, a); change();
+		const b = this.hit(p); if (!a || !b) return;
+		// 地球の縁に近い地面は、わずかな違いで何百 km も動く＝縁へ向かって弱め、縁の外（中心で寄り引き）へなめらかにつなぐ
+		const w = Math.min(wa!, grazing(cam.eye().pos, b)), r = len(a), m = unit(along(b, sub(a, b), w)); this.grab = [m[0] * r, m[1] * r, m[2] * r]; this.pull(p);
+	}
 	private zoomBy(d: number, p: Pt): void { const { cam } = this.host; this.around(p, () => { cam.view = cam.fix({ ...cam.view, zoom: cam.view.zoom + d }); }); }
 	private zoom(d: number, p: Pt): void { this.zoomLeft = clamp(this.zoomLeft + d, -3, 3); this.zoomAt = p; this.host.moved(); }
 	private wheel(e: WheelEvent): void {
