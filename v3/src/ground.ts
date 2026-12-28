@@ -6,7 +6,7 @@ import type { V3 } from "./math.ts";
 import { buildLines } from "./lines.ts";
 import type { Lines } from "./lines.ts";
 import { metersPerPixel } from "./camera.ts";
-import { GREEN, LAKES_TO, LAND, RIVER, RIVERS, WATER, at } from "./style.ts";
+import { GREEN, GREENS, LAKES_TO, LAND, RIVER, RIVERS, WATER, at } from "./style.ts";
 
 /** 絵の 1 辺（画素）と、格子の分割 */
 export const TEX = 512, GRID = 64;
@@ -106,7 +106,8 @@ function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, d
 	g.beginPath();
 	each("earth", 2, (f, w) => { for (const p of f.parts) { for (let i = 0; i < p.length; i += 2) { const x = p[i] * w.s + w.x, y = p[i + 1] * w.s + w.y; if (i) g.lineTo(x, y); else g.moveTo(x, y); } g.closePath(); } });
 	g.fillStyle = LAND; g.fill("evenodd"); g.clip("evenodd");
-	each("landuse", 2, (f, w) => { trace(g, f, w); g.fillStyle = GREEN[f.props.kind] ?? GREEN.grass; g.fill("evenodd"); });
+	each("landuse", 2, (f, w) => { trace(g, f, w); g.globalAlpha = f.props.kind === "forest" ? 1 : GREENS.small[Math.min(2, Math.max(0, order - GREENS.smallOrder))]; g.fillStyle = GREEN[f.props.kind] ?? GREEN.grass; g.fill("evenodd"); });
+	g.globalAlpha = 1;
 	g.restore();
 
 	const [a, b, c, d] = jacobian(order, npix).map(v => v / side), det = a * d - b * c;

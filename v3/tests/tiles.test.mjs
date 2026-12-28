@@ -2,8 +2,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { lonLatToNest, nestToLonLat } from "equaltiles";
-import { Camera } from "../src/camera.ts";
-import { Tiles } from "../src/tiles.ts";
+import { Camera, metersPerPixel, toScreen } from "../src/camera.ts";
+import { ecef, len, sub, tilePoint } from "../src/math.ts";
+import { GREENS } from "../src/style.ts";
+import { Tiles, lastZoom } from "../src/tiles.ts";
 
 class FakeWorker {
 	static asked = []; static hold = false;
@@ -76,4 +78,15 @@ test("予算を超えたら古い物から捨てる・見えている物と基�
 });
 test("地面の高さを格子から読む", async () => {
 	const t = make(); assert.equal(t.heightAt(139.7, 35.7), null); await settle(t, cam()); assert.ok(Math.abs(t.heightAt(139.7, 35.7) - 100) < 1e-3);
+});
+test("緑の無い粗いタイルが画面に出るのは、緑がほとんど無い zoom まで", async () => {
+	let most = 0;
+	for (const zoom of [8, 8.8, 9.3, 9.8, 10.5, 11.5]) for (const pitch of [0, 40, 60, 75]) {
+		const t = make(), c = cam({ zoom, pitch }), eye = c.eye(), p = await settle(t, c);
+		// 画面に見えている、粗いタイルの上の点の zoom
+		for (const g of p.ground) if (g.order < GREENS.order) for (let i = 0, at = tilePoint(g.order, g.npix); i <= 400; i++) {
+			const q = ecef(...at(i % 20 / 20, Math.floor(i / 20) / 20), 100), s = toScreen(eye, q); if (s && s[0] >= 0 && s[0] <= c.w && s[1] >= 0 && s[1] <= c.h) most = Math.max(most, Math.log2(metersPerPixel(0) * eye.focal / len(sub(q, eye.pos))));
+		}
+	}
+	const x = (most - lastZoom(GREENS.order - 1, 1)) / GREENS.fade; assert.ok(most > 8); assert.ok(x < 0.15, `a tile without green reaches zoom ${most.toFixed(2)} (${(x * 100).toFixed()}% into the fade)`);
 });

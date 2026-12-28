@@ -117,6 +117,11 @@ function map() {
 		const f = earth(o, n).map(p => feature("Polygon", p, { kind: "earth" }));
 		tiles.push({ order: o, npix: n, bytes: encodeTile(f.length ? layer("earth", f) : layer("water", [feature("Polygon", [[{ x: 0, y: 0 }, { x: EXT, y: 0 }, { x: EXT, y: EXT }, { x: 0, y: EXT }]], { kind: "ocean" })])) });
 	}
+	// 段 6 から入る森（作り物）：粗い段には無い＝緑の切り替わりを見る材料
+	for (const npix of around(CITY, 6, 330000)) {
+		const G = 48, c = cellOf(6, npix), n = 2 ** 6, wood = (x, y) => { const [lon, lat] = xyfToLonLat(c.face, (c.ix + x / G) / n, (c.iy + y / G) / n); return Math.min(1, read(near, lon, lat) * 1.2) * (0.2 + 0.7 * hill(lon * 2, lat * 2)); };
+		const f = polygonsOf(wood, G).map(p => feature("Polygon", p, { kind: "forest" })); if (f.length) tiles.push({ order: 6, npix, bytes: encodeTile(layer("landuse", f)) });
+	}
 	for (const o of [8, 10, 12]) for (const npix of around(CITY, o, R * 1.5)) {
 		const c = cellOf(o, npix), to = local(c, 2 ** o), poly = (rings, kind) => rings.flatMap(r => { const p = clipPoly(ccw(r).map(to)); return p ? [feature("Polygon", [p], { kind })] : []; });
 		const lines = roads.filter(r => o > 8 || r.kind !== "minor_road").flatMap(r => clipLine(r.pts.map(to)).map(p => feature("LineString", p, { kind: r.kind, kind_detail: r.detail })));

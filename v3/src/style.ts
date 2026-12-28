@@ -9,6 +9,10 @@ export const at = (s: Stops, z: number): number => {
 
 export const LAND = "#f2efe8", WATER = "#b2cad9", RIVER = "#9dbbd0";
 export const GREEN: Record<string, string> = { park: "#d6e6c8", forest: "#d9e6cf", grass: "#e6ecd6", golf_course: "#e6ecd6", cemetery: "#e6ecd6" };
+/** 緑が現れる所。束が森を持つのは段 6 から（公園・草地は 8 から）＝それより粗いタイルには緑が無い。
+ *  だから緑の濃さは画素ごとの zoom で決め、粗いタイルが画面に出なくなる zoom（tiles.ts の lastZoom）から fade の幅で濃くする＝段の境に緑の線が出ない。
+ *  公園と草地は色が薄いので、絵の段ごとに少しずつ濃くするだけ（small＝段 8 から） */
+export const GREENS = { order: 6, fade: 1.2, smallOrder: 8, small: [0.45, 0.75, 1] as const };
 export const BUILDING = [0.863, 0.839, 0.804] as const;
 
 /** 標高の色 [m, 色]。寄るほど低地は地の色へ戻す（NEAR） */

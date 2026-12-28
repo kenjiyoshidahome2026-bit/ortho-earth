@@ -2,7 +2,7 @@
 import { cellOf, lonLatToXYF, nestOf } from "equaltiles";
 import type { Eye } from "./camera.ts";
 import type { BuildingMesh, Drawable, Gpu, GroundMesh, PropMesh } from "./gpu.ts";
-import { GRID, tileCenter } from "./ground.ts";
+import { GRID, TEX, tileCenter, tileZoom } from "./ground.ts";
 import { A, F, along, dot, ecef, len, sub, tilePoint, tileSide, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
 import { BUILDINGS, TREES, WIRES } from "./style.ts";
@@ -199,6 +199,9 @@ export class Tiles {
 }
 /** 画面の上の 1 辺がこの画素数（端末の画素）を超えたら 4 つに割る。絵は 512 画素 */
 const SPLIT = 600;
+
+/** この段のタイルが画面に出る、いちばん寄った zoom（傾き 60 度くらいまで）。これより寄った画素は、必ず 1 つ細かい段から先 */
+export const lastZoom = (order: number, dpr: number): number => tileZoom(order, dpr) + Math.log2(SPLIT / TEX) + 0.5;
 
 const missing = ({ t, job }: Want): boolean => job === "ground" ? !t.mesh : t[job] === undefined;
 const pitched = (eye: Eye): boolean => dot(eye.fwd, eye.ground) > -0.95;
