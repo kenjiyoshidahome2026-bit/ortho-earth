@@ -75,10 +75,30 @@ try {
 		const under = await page.evaluate(() => window.globe.unproject(500, 300)); await page.mouse.move(500, 300); await page.mouse.down(); await page.mouse.move(560, 360, { steps: 6 }); await page.waitForTimeout(150); await page.mouse.up();
 		const p = await page.evaluate(u => window.globe.project([u[0], u[1]], u[2]), under); assert.ok(Math.hypot(p[0] - 560, p[1] - 360) < 3, `the ground went to ${p}`); });
 	await step("wheel", async () => {
-		const z = (await view()).zoom, under = await page.evaluate(() => window.globe.unproject(700, 200)); await page.mouse.move(700, 200); await page.mouse.wheel(0, -400); await page.waitForTimeout(1500);
+		const z = (await view()).zoom, under = await page.evaluate(() => window.globe.unproject(700, 200)); await page.mouse.move(700, 200); await page.mouse.wheel(0, -500); await page.waitForTimeout(1500);
 		assert.ok(Math.abs((await view()).zoom - z - 1) < 0.05, "zoomed in by one"); const p = await page.evaluate(u => window.globe.project([u[0], u[1]], u[2]), under); assert.ok(Math.hypot(p[0] - 700, p[1] - 200) < 4, `the ground went to ${p}`); });
-	await step("tilt", async () => { await page.mouse.move(500, 400); await page.mouse.down({ button: "right" }); await page.mouse.move(550, 300, { steps: 5 }); await page.mouse.up({ button: "right" }); const v = await view(); assert.ok(v.pitch > 25 && Math.abs(v.bearing) > 15, JSON.stringify(v)); });
-	await step("keys", async () => { await page.focus("#globe"); const a = await view(); await page.keyboard.press("ArrowUp"); const b = await view(); assert.ok(Math.hypot(a.lon - b.lon, a.lat - b.lat) > 1e-4); });
+	await step("tilt", async () => { await page.mouse.move(500, 400); await page.mouse.down({ button: "right" }); await page.mouse.move(550, 500, { steps: 5 }); await page.mouse.up({ button: "right" }); const v = await view(); assert.ok(v.pitch > 25 && Math.abs(v.bearing) > 15, JSON.stringify(v)); });
+	await step("keys", async () => { await page.focus("#globe"); const a = await view(); await page.keyboard.press("ArrowUp"); const b = await view(); assert.ok(Math.hypot(a.lon - b.lon, a.lat - b.lat) > 1e-5);
+		await page.keyboard.press("Control+ArrowUp"); await page.waitForTimeout(700); const c = await view(); assert.ok(Math.abs(c.pitch - b.pitch - 4) < 0.01, `tilted by ${c.pitch - b.pitch}`);
+		await page.keyboard.press("n"); await page.waitForTimeout(1300); const d = await view(); assert.ok(d.pitch === 0 && d.bearing === 0, JSON.stringify(d)); });
+	await step("turn", async () => {   // Ctrl＋ホイール（Mac は ⌘）：カーソルの下の地面を軸に回る
+		const a = await view(), under = await page.evaluate(() => window.globe.unproject(700, 200)); await page.mouse.move(700, 200);
+		const mac = await page.evaluate(() => /Mac/.test(navigator.platform)), key = mac ? "Meta" : "Control"; await page.keyboard.down(key); await page.mouse.wheel(0, 100); await page.waitForTimeout(300); await page.keyboard.up(key);
+		const b = await view(), p = await page.evaluate(u => window.globe.project([u[0], u[1]], u[2]), under); assert.ok(Math.abs(b.bearing - a.bearing - 57.3) < 1 && Math.abs(b.zoom - a.zoom) < 1e-9, JSON.stringify(b)); assert.ok(Math.hypot(p[0] - 700, p[1] - 200) < 4, `the ground went to ${p}`); });
+	await step("box", async () => {   // Shift＋ドラッグ：囲んだ所へ寄る
+		const a = await view(), mid = await page.evaluate(() => window.globe.unproject(360, 260)); await page.keyboard.down("Shift"); await page.mouse.move(240, 180); await page.mouse.down(); await page.mouse.move(480, 340, { steps: 4 });
+		assert.equal(await page.evaluate(() => document.querySelectorAll("#globe > div").length), 1, "the box is drawn"); await page.mouse.up(); await page.keyboard.up("Shift"); await page.waitForTimeout(2500);
+		const b = await view(), p = await page.evaluate(u => window.globe.project([u[0], u[1]], u[2]), mid); assert.ok(Math.abs(b.zoom - a.zoom - 2) < 0.01, `zoomed by ${b.zoom - a.zoom}`); assert.ok(Math.hypot(p[0] - 480, p[1] - 320) < 6, `the middle went to ${p}`);
+		assert.equal(await page.evaluate(() => document.querySelectorAll("#globe > div").length), 0, "the box is gone"); });
+	await step("fingers", async () => {   // 2 本の指：ひらく＝寄る・そろえて下へ＝倒す（混ざらない）
+		const cdp = await page.context().newCDPSession(page), touch = (type, ...p) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: p.map(([x, y], id) => ({ x, y, id })) });
+		const two = async (a, b, n = 12) => { await touch("touchStart", a(0), b(0)); for (let i = 1; i <= n; i++) await touch("touchMove", a(i / n), b(i / n)); await touch("touchEnd"); await page.waitForTimeout(100); };
+		await page.evaluate(v => window.globe.jumpTo(v), cases.town[0]); const a = await view();
+		await two(t => [430 - 100 * t, 320], t => [530 + 100 * t, 320]); const b = await view(); assert.ok(b.zoom - a.zoom > 0.9 && b.zoom - a.zoom < 1.6 && b.pitch === 0, `spread: ${JSON.stringify(b)}`);
+		await two(t => [430, 250 + 120 * t], t => [530, 250 + 120 * t]); const c = await view(); assert.ok(c.pitch > 20 && c.pitch < 35 && Math.abs(c.zoom - b.zoom) < 1e-9, `tilt: ${JSON.stringify(c)}`); });
+	await step("glide", async () => {   // 動かしながら離すと、少し滑って止まる
+		await page.evaluate(v => window.globe.jumpTo(v), cases.town[0]); await page.mouse.move(300, 320); await page.mouse.down(); for (let i = 1; i <= 8; i++) { await page.mouse.move(300 + i * 15, 320); await page.waitForTimeout(12); } await page.mouse.up();
+		const a = await view(); await page.waitForTimeout(900); const b = await view(); await page.waitForTimeout(200); assert.ok(a.lon - b.lon > 1e-5, `went on by ${a.lon - b.lon}`); assert.deepEqual(await view(), b); });
 	await step("fly", async () => {
 		const v = await page.evaluate(async to => { await window.globe.flyTo(to); return window.globe.view; }, { lon: FUJI[0], lat: FUJI[1], zoom: 11, pitch: 60, bearing: 0 });
 		assert.ok(Math.abs(v.lon - FUJI[0]) < 1e-9 && Math.abs(v.zoom - 11) < 1e-9, JSON.stringify(v));

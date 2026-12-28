@@ -22,6 +22,8 @@ try {
 	$("here").onclick = () => navigator.geolocation.getCurrentPosition(
 		p => { say(""); void globe.flyTo({ lon: p.coords.longitude, lat: p.coords.latitude, zoom: Math.max(globe.view.zoom, 15) }); },
 		() => say("Your location is not available."), { enableHighAccuracy: true, timeout: 10000 });
+	// キーは地球儀が持つ＝開いた時と、ボタンを押した後に戻す
+	$("globe").focus({ preventScroll: true }); $("tools").addEventListener("click", () => $("globe").focus({ preventScroll: true }));
 	(window as unknown as { globe: unknown }).globe = globe;   // コンソールから触る
 } catch (e) {
 	console.error(e);
