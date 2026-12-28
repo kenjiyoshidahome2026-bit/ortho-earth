@@ -1,14 +1,17 @@
 // 地名：画面に重ねた 2D の canvas へ描く。大事な物から置き、重なる物は置かない。
 import { toScreen } from "./camera.ts";
 import type { Eye } from "./camera.ts";
-import { A, F, ecef, len, smoothstep, sub } from "./math.ts";
+import { A, F, dot, ecef, len, smoothstep, sub, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
 import { BUILDINGS, LABEL_TILT_FADE, PLACES, at } from "./style.ts";
 import type { PlaceStyle } from "./style.ts";
 import type { Tile } from "./tiles.ts";
 import type { Place } from "./worker.ts";
 
-interface Item { key: string; text: string; p: V3; style: PlaceStyle; from: number; weight: number; alpha: number; seen: number; /** 1 px の字での幅 */ width: number }
+/** 位置を試す順（字の高さの倍）。国名だけ、ぶつかったら上下へ逃がす */
+const SLOTS = [0, -1.3, 1.3];
+interface Item { key: string; /** 字の大きさ（束が決めた物） */ size: number; slot: number; text: string; p: V3; style: PlaceStyle; from: number; weight: number; alpha: number; seen: number; /** 1 px の字での幅 */ width: number }
+type Box = [number, number, number, number];
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 const FONT = "system-ui, sans-serif";
 
@@ -30,7 +33,7 @@ export class Labels {
 			// 同じ地名が粗い段と細かい段の両方のタイルに在る＝1 つにまとめる
 			const key = `${props.kind}|${local}|${lon.toFixed(2)}|${lat.toFixed(2)}`;
 			let it = this.byKey.get(key)?.deref();
-			if (!it) { g.font = `${style.bold ? 600 : 500} 100px ${FONT}`; this.byKey.set(key, new WeakRef(it = { key, text, p: ecef(lon, lat, h), style, from: Math.max(style.from, +props.minzoom || 0), weight: style.rank * 1e9 - Math.min(+props.population || 0, 9e8), alpha: 0, seen: 0, width: g.measureText(text).width / 100 })); }
+			if (!it) { g.font = `${style.bold ? 600 : 500} 100px ${FONT}`; this.byKey.set(key, new WeakRef(it = { key, text, p: ecef(lon, lat, h), style, size: +props.size || 0, slot: 0, from: Math.max(style.from, +props.minzoom || 0), weight: (style.rank + (+props.order || 0)) * 1e9 - Math.min(+props.population || 0, 9e8), alpha: 0, seen: 0, width: g.measureText(text).width / 100 })); }
 			out.push(it);
 		}
 		if (this.byKey.size > 20000) for (const [k, r] of this.byKey) if (!r.deref()) this.byKey.delete(k);
@@ -46,22 +49,26 @@ export class Labels {
 		for (const it of items) {
 			if (zoom < it.from || zoom > it.style.to) { it.alpha = 0; continue; }
 			const top = len(it.p); if (len(sub(it.p, eye.pos)) > horizon + Math.sqrt(Math.max(0, top * top - low * low)) * 0.5) continue;
+			if (it.style.world && dot(unit(it.p), unit(sub(eye.pos, it.p))) < 0.35) continue;
 			const s = toScreen(eye, it.p); if (!s || s[0] < -80 || s[0] > eye.w + 80 || s[1] < -20 || s[1] > eye.h + 20) continue;
 			if (s[2] > eye.dist * 6) continue;   // 奥の遠い字は出さない
 			list.push({ it, x: s[0], y: s[1], z: s[2] });
 		}
 		list.sort((a, b) => a.it.weight - b.it.weight || b.it.alpha - a.it.alpha);
-		const boxes: [number, number, number, number][] = []; let fading = false;
+		const boxes: Box[] = []; let fading = false;
 		g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = "rgba(255,255,255,.9)";
 		for (const { it, x, y } of list) {
-			const size = at(it.style.size, zoom); g.font = `${it.style.bold ? 600 : 500} ${size}px ${FONT}`;
-			const w = it.width * size / 2 + 6, h = size / 2 + 5, b: [number, number, number, number] = [x - w, y - h, x + w, y + h];
-			const fits = boxes.length < 250 && !boxes.some(o => o[0] < b[2] && o[2] > b[0] && o[1] < b[3] && o[3] > b[1]);
-			if (fits) boxes.push(b);
+			const size = it.size || at(it.style.size, zoom), spot = it.style.dot; g.font = `${it.style.bold ? 600 : 500} ${size}px ${FONT}`;
+			const w = it.width * size / 2 + 6, h = size / 2 + 5, cx = spot ? x + spot.r + w : x;
+			const box = (slot: number): Box => [spot ? x - spot.r - 2 : x - w, y - h + slot * size, cx + w, y + h + slot * size], free = (b: Box) => !boxes.some(o => o[0] < b[2] && o[2] > b[0] && o[1] < b[3] && o[3] > b[1]);
+			// 国名は前のコマの位置から試す＝動かしても上下に跳ねない
+			const slot = boxes.length >= 250 ? undefined : (it.style.world && !spot ? [it.slot, ...SLOTS] : [0]).find(s => free(box(s))), fits = slot !== undefined;
+			if (fits) { boxes.push(box(slot)); it.slot = slot; }
 			it.alpha = Math.max(0, Math.min(1, (it.seen === f - 1 || still ? it.alpha : 0) + (fits ? step : -step))); it.seen = f;
 			if (it.alpha > 0 && it.alpha < 1) fading = true;
 			if (it.alpha * veil <= 0.01) continue;
-			g.globalAlpha = it.alpha * veil; g.strokeText(it.text, x, y); g.fillStyle = it.style.color; g.fillText(it.text, x, y);
+			g.globalAlpha = it.alpha * veil; const ty = y + it.slot * size; g.strokeText(it.text, cx, ty); g.fillStyle = it.style.color; g.fillText(it.text, cx, ty);
+			if (spot) { g.beginPath(); g.arc(x, y, spot.r, 0, 7); g.stroke(); g.fillStyle = spot.color; g.fill(); }
 		}
 		g.globalAlpha = 1;
 		return fading;

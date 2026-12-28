@@ -66,25 +66,26 @@ export class Data {
 	private blds: Vectors[] = [];
 	private place: Vectors | null = null;
 	private wires: Vectors | null = null;
+	private world: Vectors | null = null;
 	private demBundle: Bundle | null = null;
 	private dems = new Lru<DemTile | null>(48);
 	private src: Sources;
 	constructor(src: Sources) { this.src = src; }
 
 	/** 目録を読む。読めない束は無い物として続け、わけを返す（地図の束だけは必須） */
-	async open(): Promise<{ attribution: string[]; placeOrders: number[]; buildingOrder: number; powerOrder: number; problems: string[] }> {
+	async open(): Promise<{ attribution: string[]; placeOrders: number[]; world: boolean; buildingOrder: number; powerOrder: number; problems: string[] }> {
 		const problems: string[] = [], s = this.src;
 		const open = async (url: string | null, kind: string): Promise<Bundle | null> => {
 			if (!url) return null;
 			try { const b = await openFast(url); if (b.kind !== kind) throw new Error(`kind is ${b.kind}, not ${kind}`); return b; }
 			catch (e) { problems.push(`${url}: ${(e as Error).message}`); return null; }
 		};
-		const [map, blds, place, dem, power] = await Promise.all([Promise.all(s.map.map(u => open(u, "vector"))), Promise.all(s.buildings.map(u => open(u, "vector"))), open(s.places, "vector"), open(s.dem, "raster-dem"), open(s.power ?? null, "vector")]);
+		const [map, blds, place, dem, power, world] = await Promise.all([Promise.all(s.map.map(u => open(u, "vector"))), Promise.all(s.buildings.map(u => open(u, "vector"))), open(s.places, "vector"), open(s.dem, "raster-dem"), open(s.power ?? null, "vector"), open(s.world ?? null, "vector")]);
 		if (!map[0]) throw new Error(`the map bundle cannot be read (${problems.join("; ")})`);
 		const live = (l: (Bundle | null)[], keep: number) => l[0] ? l.filter(b => !!b).map(b => new Vectors(b, keep)) : [];
-		this.map = live(map, 40); this.blds = live(blds, 6); this.place = place && new Vectors(place, 40); this.demBundle = dem; this.wires = power && new Vectors(power, 24);
-		const attribution = [...new Set([...map, ...blds, place, dem, power].flatMap(b => b?.attribution ? [b.attribution] : []))];
-		return { attribution, placeOrders: place?.orders ?? [], buildingOrder: blds[0]?.maxOrder ?? -1, powerOrder: power?.maxOrder ?? -1, problems };
+		this.map = live(map, 40); this.blds = live(blds, 6); this.place = place && new Vectors(place, 40); this.demBundle = dem; this.wires = power && new Vectors(power, 24); this.world = world && new Vectors(world, 24);
+		const attribution = [...new Set([...map, ...blds, place, dem, power, world].flatMap(b => b?.attribution ? [b.attribution] : []))];
+		return { attribution, placeOrders: place?.orders ?? [], world: !!world, buildingOrder: blds[0]?.maxOrder ?? -1, powerOrder: power?.maxOrder ?? -1, problems };
 	}
 
 	/** 地図の層。道は一番細かいタイルから、面（陸・緑・水）は持っているタイルが見つかるまで粗い段へさかのぼる */
@@ -102,6 +103,9 @@ export class Data {
 			first = false;
 			if (out.has("earth")) break;
 		}
+		// 国境・川・湖：一番細かい段だけを見る（そこに無ければ、線も湖も無い）
+		const k = this.world?.orders(order)[0], t = k ? await this.world!.tile(k, up(npix, order - k)) : null;
+		if (t) for (const [name, data] of t) out.set(name, { order: k!, data });
 		return out;
 	}
 	async buildings(order: number, npix: number): Promise<Tile | null> {
@@ -116,7 +120,8 @@ export class Data {
 		return (await this.wires?.tile(order, npix))?.get("power")?.features ?? [];
 	}
 	async places(order: number, npix: number): Promise<Feature[]> {
-		return (await this.place?.tile(order, npix))?.get("places")?.features ?? [];
+		const from = await Promise.all([this.place, order ? null : this.world].map(b => b?.bundle.orders.includes(order) ? b.tile(order, npix) : null));
+		return from.flatMap(t => t?.get("places")?.features ?? []);
 	}
 
 	/** 標高のタイル（hpxd＝祖先からの差をほどく・HPXD.md） */

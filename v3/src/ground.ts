@@ -6,7 +6,7 @@ import type { V3 } from "./math.ts";
 import { buildLines } from "./lines.ts";
 import type { Lines } from "./lines.ts";
 import { metersPerPixel } from "./camera.ts";
-import { GREEN, LAND, RIVER, RIVERS, WATER, at } from "./style.ts";
+import { GREEN, LAKES_TO, LAND, RIVER, RIVERS, WATER, at } from "./style.ts";
 
 /** 絵の 1 辺（画素）と、格子の分割 */
 export const TEX = 512, GRID = 64;
@@ -21,7 +21,7 @@ export async function buildGround(data: Data, order: number, npix: number, dpr: 
 	let min = Infinity, max = -Infinity;
 	for (const h of heights) { if (h < min) min = h; if (h > max) max = h; }
 	const vertices = mesh(order, npix, heights, dem);
-	return { vertices, lines: buildLines(layers.get("roads"), order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), slope: slopeOf(dem, order, npix), heights, min, max };
+	return { vertices, lines: buildLines([layers.get("roads"), layers.get("lines")], order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), slope: slopeOf(dem, order, npix), heights, min, max };
 }
 
 /** 海の上は 0 m（深さは色だけで見せる）。陸は海面より低くてもそのまま（死海・干拓地） */
@@ -118,6 +118,8 @@ function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, d
 	g.lineCap = g.lineJoin = "round";
 	each("water", 1, (f, w) => { const r = RIVERS[f.props.kind]; if (r && z >= r.from - 0.5) { trace(g, f, w); stroke(RIVER, at(r.width, z)); } });
 	each("water", 2, (f, w) => { trace(g, f, w); g.fillStyle = WATER; g.fill("evenodd"); });
+	// 湖は引いた絵だけ（寄れば地図の束の水が細かい）。段 0 の絵には無い＝zoom 2 より引けば素の地球（tiles.ts）
+	if (z < LAKES_TO) each("lakes", 2, (f, w) => { if (z < f.props.minzoom - 1.2) return; trace(g, f, w); g.fillStyle = f.props.kind === "island" ? LAND : WATER; g.fill("evenodd"); });
 
 	return cv.transferToImageBitmap();
 }

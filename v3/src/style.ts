@@ -22,11 +22,17 @@ export const SEA_TINT: Stops = [[5, 1], [8, 0]];
 /** 陰影の濃さと、勾配の強調（引くほど山がなだらかになる分を補う） */
 export const SHADE = 0.45, SHADE_SLOPE: Stops = [[2, 14], [6, 6], [10, 2.2], [13, 1.4]];
 
-export interface Road { kinds: readonly string[]; /** kind_detail で絞る */ detail?: readonly string[]; from: number; color: string; width: Stops; casing?: { from: number; color: string; add: Stops } }
+export interface Road { kinds: readonly string[]; /** kind_detail で絞る */ detail?: readonly string[]; from: number; /** ここから zoom 1 つ分で消える */ to?: number; /** from の手前の、細く現れる区間（既定 1） */ soft?: number; color: string; width: Stops; casing?: { from: number; color: string; add: Stops } }
 /** トンネル：点線（太さの倍数で、線と間）と濃さ */
 export const TUNNEL = { on: 1, off: 1.6, from: 13, strength: 0.6 };
 /** 下から順に描く */
 export const ROADS: readonly Road[] = [
+	// 引いた時の線（Sources.world）。zoom 2 より引けば出さない
+	{ kinds: ["ne_river"], from: 3, to: 6, color: "#8fb3cc", width: [[3, 0.5], [6, 1]] },
+	{ kinds: ["admin1"], from: 4, to: 7, soft: 0.5, color: "#c9bfcb", width: [[4, 0.5], [7, 0.8]] },
+	{ kinds: ["maritime"], from: 4, to: 6, soft: 0.5, color: "#8fa9bb", width: [[4, 0.5], [6, 0.6]] },
+	{ kinds: ["disputed"], from: 2.5, to: 7, soft: 0.5, color: "#8a5f80", width: [[3, 0.7], [7, 1.2]] },
+	{ kinds: ["border"], from: 2.5, to: 7, soft: 0.5, color: "#a08fab", width: [[3, 0.7], [7, 1.3]] },
 	{ kinds: ["path"], from: 16, color: "#ddd6cb", width: [[15, 0.5], [18, 1.6], [21, 4]] },
 	{ kinds: ["minor_road"], detail: ["service", "pedestrian"], from: 15, color: "#d8d0c3", width: [[14, 0.8], [16, 1.6], [18, 4], [21, 7]] },
 	{ kinds: ["minor_road"], from: 14, color: "#d8d0c3", width: [[14, 0.8], [16, 1.8], [18, 4], [21, 7]] },
@@ -38,6 +44,9 @@ export const RIVERS: Record<string, { from: number; width: Stops }> = {
 	river: { from: 10, width: [[10, 0.6], [13, 1.2], [16, 2.4]] }, canal: { from: 13, width: [[13, 0.8], [16, 1.8]] }, stream: { from: 15, width: [[15, 0.8], [18, 2]] },
 };
 
+/** 引いた時の湖を絵に入れるのは、この zoom の絵まで */
+export const LAKES_TO = 7;
+
 /** 建物：出し始める zoom・立てる区間（rise の始めは tall m より高い棟だけが立ち、寄るほど下限が下がって終わりで全部立つ。低い棟は足形だけ）・遠くまで出す範囲（注視点までの距離の倍）・高さの無い建物の高さ（m） */
 export const BUILDINGS = { from: 16, rise: [16, 17] as const, tall: 150, range: 5, maxTiles: 60, defaultHeight: 10, /** 立つ前の足形を、何 m 手前の物として地面と比べるか */ lift: 3 };
 
@@ -46,11 +55,14 @@ export const TREES = { grow: [17.6, 18.2] as const, conifer: [0.82, 0.89, 0.79],
 /** 鉄塔と電線：鉄塔が立つ区間・電線が現れる区間・色・たるみ（径間に対する割合）・電線の太さ（CSS px）・電線の間隔 gap m が fade px より細かく見える遠くでは消す */
 export const WIRES = { from: 16, rise: [16, 16.5] as const, show: [16.5, 17] as const, pylon: [0.64, 0.65, 0.67], wire: "#b0b2b6", sag: 0.035, width: 1.2, gap: 8, fade: [2.5, 9] as const };
 
-export interface PlaceStyle { rank: number; from: number; to: number; size: Stops; color: string; bold?: boolean }
+export interface PlaceStyle { rank: number; from: number; to: number; size: Stops; color: string; bold?: boolean; /** 点（色と半径 px）。字は点の右に置く */ dot?: { color: string; r: number }; /** 引いた地球の縁では出さない */ world?: boolean }
 const INK = "#3b3a40", SOFT = "#5d5a63";
 export const PLACES: Record<string, PlaceStyle> = {
-	country: { rank: 0, from: 2.5, to: 8, size: [[3, 12], [7, 17]], color: INK, bold: true },
-	city: { rank: 1, from: 4, to: 16, size: [[5, 12], [8, 13], [13, 17]], color: INK, bold: true },
+	// 引いた時の地名（Sources.world）。出始めと字の大きさは 1 件ごとに束が持つ（minzoom・size）
+	country: { rank: 0, from: 2, to: 7, size: [[0, 12]], color: "#3a3f4a", bold: true, world: true },
+	capital: { rank: 1, from: 2, to: 5.5, size: [[0, 10.5]], color: "#2b3b57", dot: { color: "#c8443c", r: 3 }, world: true },
+	metro: { rank: 2, from: 2, to: 5.5, size: [[0, 10]], color: "#2b3b57", dot: { color: "#2b3b57", r: 2.2 }, world: true },
+	city: { rank: 1, from: 5.5, to: 16, size: [[5, 12], [8, 13], [13, 17]], color: INK, bold: true },
 	town: { rank: 2, from: 9, to: 17, size: [[10, 12], [15, 15]], color: INK },
 	village: { rank: 3, from: 11, to: 18, size: [[13, 11], [16, 13]], color: "#4a4850" },
 	suburb: { rank: 3, from: 12, to: 18, size: [[13, 11], [16, 13]], color: "#4a4850" },

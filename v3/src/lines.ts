@@ -1,9 +1,10 @@
-// 道の 1 枚（worker の中）：線を地面の網の三角形ごとに切り、網の上にぴったり載る線分の列にする。
+// 道と国境・川の 1 枚（worker の中）：線を地面の網の三角形ごとに切り、網の上にぴったり載る線分の列にする。
 // 太さは描く時に画素の zoom で決まる＝寄っても鋭く、タイルの段の境で太さが変わらない（色と太さは style.ts・描くのは shaders.ts の ROAD）。
 import type { Feature, Found, Layer } from "./data.ts";
 import { GRID, GROUND_STRIDE, tileCenter, tileZoom, windowOf } from "./ground.ts";
 import { cross, dot, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
+import type { Window } from "./ground.ts";
 import { ROADS } from "./style.ts";
 
 /** 線分 1 本＝両端の位置（f32×3 が 2 つ・タイルの中心から）＋線の頭からの長さ（m）＋トンネルなら 1＋両端の継ぎ方（折れる角の半分の tan・ROUND＝丸い端） */
@@ -13,13 +14,14 @@ export interface Lines { segments: ArrayBuffer; ranges: [number, number][] }
 
 const kindOf = (f: Feature): number => ROADS.findIndex(r => r.kinds.includes(f.props.kind) && (!r.detail || r.detail.includes(f.props.kind_detail)));
 
-export function buildLines(roads: Found<Layer> | undefined, order: number, npix: number, dpr: number, vertices: ArrayBuffer): Lines | null {
-	if (!roads) return null;
-	const w = windowOf(order, npix, roads.order, GRID), z = tileZoom(order, dpr), n = GRID + 1, mesh = new Float32Array(vertices), S = GROUND_STRIDE / 4;
-	const list: Feature[][] = ROADS.map(() => []);
-	for (const f of roads.data.features) {
+export function buildLines(layers: (Found<Layer> | undefined)[], order: number, npix: number, dpr: number, vertices: ArrayBuffer): Lines | null {
+	if (!layers.some(l => l)) return null;
+	const z = tileZoom(order, dpr), n = GRID + 1, mesh = new Float32Array(vertices), S = GROUND_STRIDE / 4;
+	const list: { f: Feature; w: Window }[][] = ROADS.map(() => []);
+	const all = layers.flatMap(l => { if (!l) return []; const w = windowOf(order, npix, l.order, GRID); return l.data.features.map(f => ({ f, w })); });
+	for (const { f, w } of all) {
 		if (f.type !== 1 || f.box[0] > w.box[2] || f.box[2] < w.box[0] || f.box[1] > w.box[3] || f.box[3] < w.box[1]) continue;
-		const i = kindOf(f); if (i >= 0 && z >= ROADS[i].from - 1.2) list[i].push(f);   // 手前の画素は、タイルの目安より少し寄って見える
+		const i = kindOf(f); if (i >= 0 && z >= Math.max(ROADS[i].from, +f.props.minzoom || 0) - 1.2 && z < (ROADS[i].to ?? 99) + 2.5) list[i].push({ f, w });   // 手前の画素は、タイルの目安より少し寄って見える
 	}
 	/** 網の上の点（x, y は 0〜GRID）。中の点 (mx, my) が入る三角形の面の上で読む */
 	const on = (x: number, y: number, mx: number, my: number): [number, number, number] => {
@@ -35,7 +37,7 @@ export function buildLines(roads: Found<Layer> | undefined, order: number, npix:
 	};
 	for (const fs of list) {
 		const first = out.length / 10;
-		for (const f of fs) for (const p of f.parts) {
+		for (const { f, w } of fs) for (const p of f.parts) {
 			let run = 0, last = -1;   // last＝すぐ前から続く線分
 			for (let i = 2; i < p.length; i += 2) {
 				const x0 = p[i - 2] * w.s + w.x, y0 = p[i - 1] * w.s + w.y, dx = p[i] * w.s + w.x - x0, dy = p[i + 1] * w.s + w.y - y0;

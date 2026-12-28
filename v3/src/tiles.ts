@@ -70,7 +70,7 @@ const LAND_MS = 4;
 export class Tiles {
 	readonly roots = Array.from({ length: 12 }, (_, f) => new Tile(0, f, null));
 	readonly pool: Workers;
-	placeOrders: number[] = []; buildingOrder = -1; powerOrder = -1;
+	placeOrders: number[] = []; world = false; buildingOrder = -1; powerOrder = -1;
 	private o: TilesOptions; private frame = 0; private wants: Want[] = []; private spare = new Set<Tile>(); private ahead: Want[] | null = null; private landed: (() => void)[] = [];
 	private live = new Set<Tile>(); private bytes = 0;
 	constructor(o: TilesOptions) { this.o = o; this.pool = new Workers(o.workers); }
@@ -95,7 +95,8 @@ export class Tiles {
 			if (cull.hidden(s)) return true;
 			t.used = this.frame;
 			const d = near(s), slant = Math.min(1, Math.abs(dot(unit(sub(eye.pos, t.center)), unit(t.center))) + 0.02);
-			const fine = t.order >= this.o.maxOrder || tileSide(t.order) * px / d * slant ** 0.35 <= SPLIT;
+			// 段 0 の絵は zoom 2 より引いた時だけ（湖の無い素の地球）
+			const fine = t.order >= this.o.maxOrder || (t.order > 0 || zoom < 2) && tileSide(t.order) * px / d * slant ** 0.35 <= SPLIT;
 			if (!fine) {
 				let all = true;
 				for (const k of t.children()) if (!visit(k)) all = false;
@@ -143,6 +144,7 @@ export class Tiles {
 	private pickPlaces(out: Picked, want: (t: Tile, j: "places", rank: number) => void): void {
 		const seen = new Set<Tile>(), shift = Math.round(Math.log2(this.o.dpr));
 		for (const g of out.ground) for (const k of this.placeOrders) if (k <= Math.max(g.order - shift, this.placeOrders[0]) && k <= g.order) seen.add(g.ancestor(k));
+		if (this.world) for (const g of out.ground) seen.add(g.ancestor(0));
 		for (const t of seen) { t.used = this.frame; if (t.places) out.places.push(t); else want(t, "places", tileSide(t.order)); }
 	}
 

@@ -5,7 +5,7 @@
 	// present: false＝画面に出さず、絵を読み戻す（画面の無い Chromium は WebGPU の canvas を出せずに落ちる）
 	const errors = [];
 	window.errors = errors;
-	window.start = async (dpr, o = {}) => { window.globe = await createGlobe({ target: document.getElementById("globe"), sources: folder("/demo/"), lang: "ja", present: false, pixelRatio: dpr, ...o }); globe.on("error", e => errors.push(e)); };
+	window.start = async (dpr, o = {}) => { window.globe = await createGlobe({ target: document.getElementById("globe"), sources: { ...folder("/demo/"), world: "/world/" }, lang: "ja", present: false, pixelRatio: dpr, ...o }); globe.on("error", e => errors.push(e)); };
 	window.shot = async (view, o) => { if (view) globe.jumpTo(view); const c = await globe.snapshot(o); window.last = c; return c.toDataURL("image/png"); };
 	window.pixel = (x, y) => [...last.getContext("2d").getImageData(x, y, 1, 1).data];
 	window.ready = true;

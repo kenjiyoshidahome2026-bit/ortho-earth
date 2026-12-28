@@ -10,7 +10,7 @@ import type { Sources } from "./sources.ts";
 import { tilePoint } from "./math.ts";
 
 export interface Place { lon: number; lat: number; h: number; props: Record<string, any> }
-export interface Opened { attribution: string[]; placeOrders: number[]; buildingOrder: number; powerOrder: number; problems: string[] }
+export interface Opened { attribution: string[]; placeOrders: number[]; /** 引いた時の地名が段 0 に在る */ world: boolean; buildingOrder: number; powerOrder: number; problems: string[] }
 /** 頼みの種類 → [渡す物, 返る物] */
 export interface Jobs {
 	open: [{ sources: Sources; dpr: number }, Opened];

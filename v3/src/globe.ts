@@ -76,9 +76,9 @@ export class Globe {
 	/** @internal */
 	async open(sources: Sources): Promise<void> {
 		const abs = (u: string) => new URL(u, document.baseURI).href;
-		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), power: sources.power && abs(sources.power) };
+		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), power: sources.power && abs(sources.power), world: sources.world && abs(sources.world) };
 		const [first] = await Promise.all(Array.from({ length: this.tiles.pool.size }, (_, i) => this.tiles.pool.ask(i, "open", { sources: s, dpr: this.dpr })));
-		this.attribution = credits(sources.credit ?? [], first.attribution); this.tiles.placeOrders = first.placeOrders; this.tiles.buildingOrder = first.buildingOrder; this.tiles.powerOrder = first.powerOrder;
+		this.attribution = credits(sources.credit ?? [], first.attribution); this.tiles.placeOrders = first.placeOrders; this.tiles.world = first.world; this.tiles.buildingOrder = first.buildingOrder; this.tiles.powerOrder = first.powerOrder;
 		// 作ってすぐ on("error") を付けた呼び手にも届くように 1 拍おく
 		if (first.problems.length) setTimeout(() => { for (const p of first.problems) this.emit("error", p); });
 		this.wake();

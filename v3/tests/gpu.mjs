@@ -22,6 +22,7 @@ try {
 	const [clon, clat] = CITY, [flon, flat] = FUJI;
 	const only = process.argv[3]?.split(","), cases = {
 		globe: [{ lon: 137, lat: 30, zoom: 2.3, pitch: 0, bearing: 0 }, async () => { const c = await px(8, 8); assert.ok(c[2] < 80, `space is dark: ${c}`); const s = await px(600, 330); assert.ok(s[2] > s[0] + 20, `the Pacific is blue: ${s}`); }],
+		lakes: [{ lon: -87, lat: 44, zoom: 4.2, pitch: 0, bearing: 0 }, async () => { const p = await page.evaluate(() => window.globe.project([-87, 43.3])), c = await px(Math.round(p[0]), Math.round(p[1])); assert.ok(c[2] > c[0] + 15, `Lake Michigan is water: ${c}`); }],
 		japan: [{ lon: 138.5, lat: 36.5, zoom: 5.6, pitch: 0, bearing: 0 }],
 		fuji: [{ lon: flon, lat: flat, zoom: 11.3, pitch: 68, bearing: 20 }, async () => {
 			const h = await page.evaluate(p => window.globe.heightAt(p), FUJI); assert.ok(h > 3000 && h < 5500, `the summit is ${h} m`);

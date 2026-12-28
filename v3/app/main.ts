@@ -7,7 +7,7 @@ import { showCredit, showScale } from "./hud.ts";
 const $ = (id: string): HTMLElement => document.getElementById(id)!, q = new URLSearchParams(location.search), src = q.get("src");
 const say = (text: string): void => { $("message").textContent = text; $("message").hidden = !text; };
 try {
-	const globe = await createGlobe({ target: $("globe"), view: parseHash(location.hash) ?? {}, sources: src === "public" ? PUBLIC : src ? folder(src) : DEFAULT, lang: q.get("lang") ?? undefined });
+	const globe = await createGlobe({ target: $("globe"), view: parseHash(location.hash) ?? {}, sources: src === "public" ? PUBLIC : src ? { ...folder(src), world: "world/" } : DEFAULT, lang: q.get("lang") ?? undefined });
 	const onView = (): void => {
 		const v = globe.view, arrow = $("north").querySelector("svg")!;
 		arrow.style.transform = `perspective(60px) rotateX(${v.pitch}deg) rotate(${-v.bearing}deg)`;   // 針も地面と一緒に寝る
