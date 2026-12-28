@@ -16,7 +16,7 @@ export const GROUND_STRIDE = 20;
 export interface Ground { vertices: ArrayBuffer; picture: ImageBitmap; slope: Slope; /** 格子の高さ（m・(GRID+1)²・行＝v） */ heights: Float32Array; min: number; max: number; lines: Lines | null }
 
 /** 地球の他の星：標高はそのまま（海が無い）・絵は色の束から */
-async function bareGround(data: Data, order: number, npix: number): Promise<Ground> {
+async function bareGround(data: Data, order: number, npix: number, fine: boolean): Promise<Ground> {
 	const [pic, dem] = await Promise.all([data.picture(order, npix), data.heights(order, npix)]), heights = surface(dem, () => true);
 	const cv = new OffscreenCanvas(TEX, TEX), g = cv.getContext("2d", { alpha: false })!;
 	g.fillStyle = BARE; g.fillRect(0, 0, TEX, TEX);
@@ -26,7 +26,7 @@ async function bareGround(data: Data, order: number, npix: number): Promise<Grou
 	return { vertices: mesh(order, npix, heights, dem), lines: null, picture: cv.transferToImageBitmap(), slope: slopeOf(dem, order, npix, fine), heights, min, max };
 }
 export async function buildGround(data: Data, order: number, npix: number, dpr: number, fine: boolean): Promise<Ground> {
-	if (data.bare) return bareGround(data, order, npix);
+	if (data.bare) return bareGround(data, order, npix, fine);
 	const [layers, dem] = await Promise.all([data.layers(order, npix), data.heights(order, npix)]);
 	const heights = surface(dem, landMask(layers, order, npix));
 	let min = Infinity, max = -Infinity;
