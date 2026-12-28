@@ -13,6 +13,8 @@ export interface Sources {
 	places: string | null;
 	/** 建物（buildings・buildings3d）。2 つ目からは「直し」＝同じタイルが在れば丸ごと差し替える */
 	buildings: string[];
+	/** 建物ごとの細かい形（LoD3）の置き場：index.json の目録と GLB。無ければ出さない */
+	models?: string | null;
 	/** 鉄塔と電線（層 power）・索道（層 aerialways）。無ければ描かない */
 	power?: string | null;
 	/** 引いた時の地名と線（国名・首都・国境・川・湖＝tools/make-world.mjs が作る）。無ければ出さない */
@@ -44,7 +46,7 @@ const SENTINEL2 = HF + "equaltiles-sentinel2/resolve/main/", ESA: Credit = { tex
 export const DEFAULT: Sources = {
 	map: [R2 + "jtrial-parts/base/", R2 + "jtrial/world/roads-patch/"], dem: R2 + "jtrial-parts/dem/", places: R2 + "jtrial/world/places/",
 	buildings: [R2 + "jtrial-parts/buildings/", R2 + "jtrial-parts/buildings-patch/"],
-	power: R2 + "jtrial/world/japan-infra/", world: WORLD, satellite: SENTINEL2, bodies: TERRAINS, credit: [OSM, SELF, { text: "索道と送電線の形：国土地理院最適化ベクトルタイルを加工して作成", href: "https://github.com/gsi-cyberjapan/optimal_bvmap" }, ...LOD2, ESA],
+	models: R2 + "jtrial/world/buildings-lod3/", power: R2 + "jtrial/world/japan-infra/", world: WORLD, satellite: SENTINEL2, bodies: TERRAINS, credit: [OSM, SELF, { text: "索道と送電線の形：国土地理院最適化ベクトルタイルを加工して作成", href: "https://github.com/gsi-cyberjapan/optimal_bvmap" }, ...LOD2, ESA],
 };
 /** 誰でも読める公開の束（Hugging Face） */
 export const PUBLIC: Sources = {

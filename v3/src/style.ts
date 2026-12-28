@@ -59,6 +59,8 @@ export const RIVERS: Record<string, { from: number; width: Stops }> = {
 export const LAKES_TO = 7;
 
 /** 建物：出し始める zoom・立てる区間（rise の始めは tall m より高い棟だけが立ち、寄るほど下限が下がって終わりで全部立つ。低い棟は足形だけ）・遠くまで出す範囲（注視点までの距離の倍）・高さの無い建物の高さ（m） */
+/** 建物ごとの細かい形：出す zoom・注視点からの距離（m）・同時に出す棟、バイト、三角形の上限（v2 と同じ） */
+export const MODELS3 = { from: 17, range: 800, max: 24, bytes: 48e6, triangles: 1.5e6 };
 export const BUILDINGS = { from: 16, rise: [16, 17] as const, tall: 150, range: 5, maxTiles: 60, /** 一番高い棟（m）＝選ぶ時に、どのタイルを調べるか */ highest: 900, defaultHeight: 10, /** 立つ前の足形を、何 m 手前の物として地面と比べるか */ lift: 3 };
 
 /** 木：育つ zoom の区間（真上からは出さない）・色（薄めに）・道と水の線の半分の幅（m・ここへは立てない） */

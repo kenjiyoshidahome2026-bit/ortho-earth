@@ -12,7 +12,7 @@ import { buildSettings } from "./settings.ts";
 const $ = (id: string): HTMLElement => document.getElementById(id)!, q = new URLSearchParams(location.search), src = q.get("src"), lang = (q.get("lang") ?? navigator.language).split("-")[0];
 const say = (text: string): void => { $("message").textContent = text; $("message").hidden = !text; };
 try {
-	const at = parseHash(location.hash), sources = src === "public" ? PUBLIC : src ? { ...folder(src), world: "world/", ...src === "demo" && { satellite: "demo/satellite/" }, bodies: src === "demo" ? { moon: { dem: "demo/moon-dem/", color: "demo/moon-color/", credit: [{ text: "Made-up Moon for tests" }] } } : TERRAINS } : DEFAULT, globe = await createGlobe({ target: $("globe"), view: at ?? {}, body: at?.body, time: at?.time, light: q.get("light") !== "0", satellite: q.get("sat") !== "0", sources, lang: q.get("lang") ?? undefined });
+	const at = parseHash(location.hash), sources = src === "public" ? PUBLIC : src ? { ...folder(src), world: "world/", ...src === "demo" && { models: "demo/models/", satellite: "demo/satellite/" }, bodies: src === "demo" ? { moon: { dem: "demo/moon-dem/", color: "demo/moon-color/", credit: [{ text: "Made-up Moon for tests" }] } } : TERRAINS } : DEFAULT, globe = await createGlobe({ target: $("globe"), view: at ?? {}, body: at?.body, time: at?.time, light: q.get("light") !== "0", satellite: q.get("sat") !== "0", sources, lang: q.get("lang") ?? undefined });
 	const onView = (): void => {
 		const v = globe.view, arrow = $("north").querySelector("svg")!;
 		arrow.style.transform = `perspective(60px) rotateX(${v.pitch}deg) rotate(${-v.bearing}deg)`;   // 針も地面と一緒に寝る

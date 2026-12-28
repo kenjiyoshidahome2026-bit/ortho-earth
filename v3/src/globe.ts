@@ -21,6 +21,7 @@ import type { Building } from "./pick.ts";
 import { Figures, Space, readStars } from "./space.ts";
 import type { FigureFile } from "./space.ts";
 import { BUILDINGS, GREENS, LIGHT, NIGHT, PHOTO, SATELLITE, TREES, WIRES } from "./style.ts";
+import { Models } from "./models.ts";
 import { Tiles, lastZoom } from "./tiles.ts";
 import type { Picked, Tile } from "./tiles.ts";
 
@@ -48,7 +49,7 @@ export interface GlobeOptions {
 	/** false＝画面に出さず snapshot() だけ使う（画面の無い所での検定） */
 	present?: boolean;
 }
-export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った（attribution も替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean }; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
+export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean }; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
 
 const HOME: View = { lon: 137, lat: 36, zoom: 2.6, pitch: 0, bearing: 0 };
 /** 動きが止まってから、4x の仕上げの 1 枚を描くまで（ms） */
@@ -103,6 +104,7 @@ export class Globe {
 		this.input = new Input({ cam: this.cam, el: this.el, start: () => { this.stopFlight(); this.settle = false; }, moved: () => this.wake(), fly: v => void this.flyTo(v), tap: (x, y) => { const id = this.sky && this.space.hit(this.cam.eye(), this.home, x, y); if (id) void this.goTo(id); else void this.pick(x, y); return !!id; } });
 		this.watch = new ResizeObserver(() => this.resize()); this.watch.observe(this.el); this.resize();
 	}
+	private models: Models | null = null;
 	private use = (): void => useBody(this.site.body);
 	/** 引いた地球の絵へ替わる zoom */
 	private get ball(): [number, number] { return this.satellite ? SATELLITE.ball : PHOTO; }
@@ -111,8 +113,9 @@ export class Globe {
 	private get home(): BodyInfo { return this.site.body; }
 	private get tiles(): Tiles | null { return this.site.tiles; }
 	private addSite(body: BodyInfo, tiles: Tiles | null): Site { const s: Site = { body, tiles, credit: [], last: null }; this.sites.set(body.id, s); return s; }
+	private small = ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4 || matchMedia("(pointer: coarse)").matches;
 	private makeTiles(body: BodyInfo): Tiles {
-		const small = ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4 || matchMedia("(pointer: coarse)").matches, earth = body === EARTH;
+		const { small } = this, earth = body === EARTH;
 		return new Tiles({ gpu: this.gpu, dpr: this.dpr, workers: small || !earth ? 2 : clamp((navigator.hardwareConcurrency || 4) - 1, 2, 4), budget: small ? 256e6 : 700e6, maxOrder: earth ? 18 : 14, whole: earth ? 2 : -1, changed: () => this.wake(), failed: w => this.emit("error", w) });
 	}
 	private openTiles(tiles: Tiles, body: BodyInfo, sources: Sources, color?: string) {
@@ -121,10 +124,12 @@ export class Globe {
 	/** @internal */
 	async open(sources: Sources, body?: string, view?: Partial<View>): Promise<void> {
 		const abs = (u: string) => new URL(u, document.baseURI).href, { tiles } = this.site;
-		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite) };
+		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), models: null, power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite) };
 		for (const [id, t] of Object.entries(sources.bodies ?? {})) this.terrains[id] = { ...t, dem: abs(t.dem), color: abs(t.color) };
 		const first = await this.openTiles(tiles!, EARTH, s);
 		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.mapOrders = first.mapOrders; tiles!.world = first.world; this.hasSatellite = first.satellite; tiles!.satellite = this.satellite; tiles!.buildingOrder = first.buildingOrder; this.buildingSources = first.buildingSources; tiles!.powerOrder = first.powerOrder;
+		// 建物の細かい形は、力の足りない端末では出さない
+		if (sources.models && !this.small) this.models = new Models({ base: abs(sources.models), gpu: this.gpu, pool: tiles!.pool, changed: () => this.wake(), failed: w => this.emit("error", w), found: l => { const e = this.sites.get("earth")!, had = new Set(e.credit.map(c => c.text)); e.credit = [...e.credit, ...l.filter(t => !had.has(t)).map(text => ({ text }))]; if (this.home === EARTH) this.emit("body", "earth"); } });
 		if (body && body !== "earth" && byId.has(body)) { this.enter(body); this.jumpTo({ ...this.arrival(), ...view }); }
 		// 作ってすぐ on("error") を付けた呼び手にも届くように 1 拍おく
 		if (first.problems.length) setTimeout(() => { for (const p of first.problems) this.emit("error", p); });
@@ -352,7 +357,8 @@ export class Globe {
 		} else { this.picked = NONE; if (tiles?.stats.loading) tiles.land(); }   // 着地を済ませないと、止まった事にならない（URL が書かれない）
 		// 下敷きが在る間は、細かい段を先に描き、その画素に粗い段を重ねない（それより粗い地面も同じ列に入れる＝下敷きを突き抜けない）。奥行きは変えない＝建物の埋めた足元が地面の上に出ない
 		const { backs, deep } = this.picked, ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, fade: t.fade, rank: t.order <= deep ? t.order + 1 : 255 })).sort((a, b) => b.rank - a.rank);
-		return { eye, scene: { ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen: this.chosenMesh(), props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
+		const chosen = this.chosenMesh(), fine = earth && this.models?.view(this.cam.view, this.picked.buildings, now), mark = fine && chosen ? fine.owner(chosen.mesh, chosen.first) : null;
+		return { eye, scene: { models: fine ? fine.models.map(mesh => ({ mesh, chosen: mesh === mark })) : [], holes: fine ? fine.holes : new Map(), ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
 			sky: high && this.gpu.hasSpace ? this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_) : null, rise: this.rise, clearance } };
 	}
 
@@ -376,7 +382,7 @@ export class Globe {
 		const end = performance.now() + wait;
 		for (;;) {
 			this.use(); this.follow(1000); const { scene } = this.compose(), sky = !this.high || !!scene.sky && this.gpu.settled(scene.sky), open = !this.terrains[this.body] || !!this.tiles || !this.site.credit.length;
-			if ((sky && open && (!this.figuresOn || !!this.marks) && (this.home.id !== "moon" || !!this.moon?.places) && !this.picked.missing && !this.stats.loading) || performance.now() > end) break;
+			if ((sky && open && (!this.figuresOn || !!this.marks) && (this.home.id !== "moon" || !!this.moon?.places) && !this.picked.missing && !this.stats.loading && !this.models?.busy) || performance.now() > end) break;
 			await new Promise(r => setTimeout(r, 30));
 		}
 		const { eye, scene } = this.compose(Infinity), w = this.text.width, h = this.text.height, im = await this.gpu.snapshot(eye, scene, w, h);
@@ -386,6 +392,6 @@ export class Globe {
 		return out;
 	}
 	destroy(): void {
-		this.dead = true; cancelAnimationFrame(this.raf); clearTimeout(this.rest); clearTimeout(this.clock); this.stopFlight(); this.watch.disconnect(); this.input.destroy(); for (const s of this.sites.values()) s.tiles?.destroy(); for (const t of ["pointerdown", "pointermove", "pointerup", "wheel", "dblclick", "keydown"]) this.el.removeEventListener(t, this.use, { capture: true }); this.gpu.destroy(); this.canvas.remove(); this.text.remove();
+		this.dead = true; cancelAnimationFrame(this.raf); clearTimeout(this.rest); clearTimeout(this.clock); this.stopFlight(); this.watch.disconnect(); this.input.destroy(); this.models?.destroy(); for (const s of this.sites.values()) s.tiles?.destroy(); for (const t of ["pointerdown", "pointermove", "pointerup", "wheel", "dblclick", "keydown"]) this.el.removeEventListener(t, this.use, { capture: true }); this.gpu.destroy(); this.canvas.remove(); this.text.remove();
 	}
 }

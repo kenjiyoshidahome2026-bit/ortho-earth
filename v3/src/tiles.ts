@@ -42,7 +42,7 @@ export class Tile {
 }
 
 /** worker の組。同じ辺りのタイルは同じ worker へ（束の索引と復号した祖先を使い回す） */
-class Workers {
+export class Workers {
 	private list: { w: Worker; load: number }[] = [];
 	private waits = new Map<number, { ok(v: unknown): void; ng(e: Error): void; at: number }>();
 	private id = 0;

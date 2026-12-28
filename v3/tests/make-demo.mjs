@@ -1,7 +1,7 @@
 // 検定と手元の試しに使う小さな束を public/demo/ に作る（map・dem・places・buildings・power と、作り物の月）。回線の要らない EqualTiles。
 // 本物なのは海岸線（Natural Earth・world-atlas）だけ。標高・街・建物は作り物＝絵の材料であって地図ではない。
 // 使い方：npm run demo → npm run dev → http://localhost:5173/?src=demo#15.5/35.681/139.767/55t
-import { readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { crc32, deflateRawSync, deflateSync } from "node:zlib";
 import { createRequire } from "node:module";
 import { encodeTile } from "@maplibre/mlt";
@@ -227,5 +227,22 @@ function places() {
 	}
 	return writeBundle(new URL("places/", OUT), { made: "2026-12-28T00:00:00.000Z", kind: "vector", format: "mlt", extent: EXT, layers: ["places"], minOrder: 6, maxOrder: 10, levels: { step: 4 }, attribution: "" }, tiles, true);
 }
+/** 建物の細かい形（LoD3）：高い棟の 1 つを、窓の絵と赤い屋根の GLB に替える */
+function models() {
+	const b = blocks.filter(b => Math.hypot(...b.ring[0]) < 260 && !b.roof).sort((a, b) => b.h - a.h)[0], [[x0, y0], , [x1, y1]] = b.ring, w = (x1 - x0) / 2, d = (y1 - y0) / 2, h = b.h, r = h * 0.35;
+	const S = 64, px = Buffer.alloc((S * 3 + 1) * S); for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) px.set(x % 16 > 3 && y % 16 > 5 ? [70, 105, 140] : [225, 215, 195], y * (S * 3 + 1) + 1 + x * 3);
+	const chunk = (t, a) => { const o = Buffer.alloc(12 + a.length); o.writeUInt32BE(a.length); o.write(t, 4); o.set(a, 8); o.writeUInt32BE(crc32(o.subarray(4, 8 + a.length)), 8 + a.length); return o; }, head = Buffer.alloc(13); head.writeUInt32BE(S); head.writeUInt32BE(S, 4); head.set([8, 2], 8);
+	const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(px)), chunk("IEND", Buffer.alloc(0))]);
+	// 壁 4 枚（glTF の軸：東＝+X・上＝+Y・南＝+Z）と、法線の無い四角錐の屋根
+	const c = [[-w, d], [w, d], [w, -d], [-w, -d]], pos = [], nor = [], uv = [], idx = []; c.forEach((a, i) => { const e = c[(i + 1) % 4], l = Math.hypot(e[0] - a[0], e[1] - a[1]), n = [(e[1] - a[1]) / l, 0, -(e[0] - a[0]) / l].map(v => -v), k = i * 4; pos.push(a[0], 0, a[1], e[0], 0, e[1], e[0], h, e[1], a[0], h, a[1]); for (let j = 0; j < 4; j++) nor.push(...n); uv.push(0, h / 16, l / 16, h / 16, l / 16, 0, 0, 0); idx.push(k, k + 1, k + 2, k, k + 2, k + 3); });
+	const roof = c.flatMap((a, i) => { const e = c[(i + 1) % 4]; return [a[0], h, a[1], e[0], h, e[1], 0, h + r, 0]; }), bufs = [Float32Array.from(pos), Float32Array.from(nor), Float32Array.from(uv), Uint16Array.from(idx), Float32Array.from(roof)].map(a => Buffer.from(a.buffer)); bufs.push(png);
+	let o = 0; const pad = (a, f = 0) => Buffer.concat([a, Buffer.alloc(-a.length & 3, f)]), bufferViews = bufs.map(a => { const v = { buffer: 0, byteOffset: o, byteLength: a.length }; o += pad(a).length; return v; }), acc = (bufferView, componentType, type, count) => ({ bufferView, componentType, type, count });
+	const json = pad(Buffer.from(JSON.stringify({ asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }], meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }, { attributes: { POSITION: 4 }, material: 1 }] }], materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }, { pbrMetallicRoughness: { baseColorFactor: [0.6, 0.03, 0.02, 1] } }], textures: [{ source: 0 }], images: [{ bufferView: 5, mimeType: "image/png" }], accessors: [acc(0, 5126, "VEC3", 16), acc(1, 5126, "VEC3", 16), acc(2, 5126, "VEC2", 16), acc(3, 5123, "SCALAR", 24), acc(4, 5126, "VEC3", 12)], bufferViews, buffers: [{ byteLength: o }] })), 32);
+	const bin = Buffer.concat(bufs.map(a => pad(a))), u32 = (...v) => Buffer.from(Uint32Array.from(v).buffer), glb = Buffer.concat([u32(0x46546c67, 2, 28 + json.length + bin.length, json.length, 0x4e4f534a), json, u32(bin.length, 0x004e4942), bin]);
+	const [lon, lat] = move(CITY, (x0 + x1) / 2, (y0 + y1) / 2), at = b.ring.map(([x, y]) => move(CITY, x, y)), npix = lonLatToNest(lon, lat, 12), file = `${npix}/00000000000000d3.glb`, dir = new URL("models/", OUT);
+	mkdirSync(new URL(`${npix}/`, dir), { recursive: true }); writeFileSync(new URL(file, dir), glb);
+	writeFileSync(new URL("index.json", dir), JSON.stringify({ version: 1, items: [{ file, bytes: glb.length, order: 12, npix, lon, lat, ground: 4, height: h + r, triangles: 12, bbox: [at[0][0], at[0][1], at[2][0], at[2][1]], footprint: [[at]], source: "test model" }] }));
+	return 1;
+}
 rmSync(OUT, { recursive: true, force: true });
-console.log(`map ${map()}, dem ${dem()}, buildings ${buildings()} (${blocks.length} houses), places ${places()}, power ${power()}, moon ${moonDem()} + ${moonColor()}, satellite ${satellite()} tiles → v3/public/demo/`);
+console.log(`map ${map()}, dem ${dem()}, buildings ${buildings()} (${blocks.length} houses), places ${places()}, power ${power()}, models ${models()}, moon ${moonDem()} + ${moonColor()}, satellite ${satellite()} tiles → v3/public/demo/`);

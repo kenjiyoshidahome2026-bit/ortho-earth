@@ -36,7 +36,7 @@ export function buildSettings(button: HTMLElement, box: HTMLDialogElement, list:
 	when.onfocus = () => { editing = true; }; when.onblur = () => { editing = false; show(); };
 	when.oninput = () => { clearTimeout(wait); wait = setTimeout(apply, 300); }; when.onchange = () => { clearTimeout(wait); apply(); };
 	now.onclick = () => { editing = false; globe.setTime(null); }; front.onclick = () => void globe.showFace(); far.onclick = () => void globe.showFace(true);
-	button.onclick = e => { e.stopPropagation(); open(); }; shut.onclick = close; box.onclose = () => { editing = false; back(); };
+	button.onclick = e => { e.stopPropagation(); open(); }; shut.onclick = close; box.onclose = () => { editing = false; if (!document.activeElement?.closest("input, textarea")) back(); };   // close は遅れて届く。もう検索の欄へ移っていたら、焦点を奪わない
 	box.addEventListener("pointerdown", e => { const r = box.getBoundingClientRect(); if (e.target === box && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) close(); });   // 外を押しても閉じる
 	// 検索の欄・出典・建物の札が開いている時の Esc は、先にそれを閉じる（閉じた側が preventDefault する）。開いている時の Esc は dialog が自分で閉じる
 	addEventListener("keydown", e => { if (e.key === "Escape" && !e.defaultPrevented && !e.repeat && !e.isComposing && !box.open) { e.preventDefault(); open(); } });

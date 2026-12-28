@@ -42,7 +42,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #gear { position: relative; }
 #gear.changed::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: #d9822b; }
 #settings { box-sizing: border-box; width: min(340px, calc(100vw - 20px)); max-height: calc(100dvh - 20px); margin: calc(10px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) auto auto; overflow: auto; padding: 10px 16px 14px; border: 1px solid var(--border); border-radius: 12px; background: rgba(255, 255, 255, .96); color: var(--ink); font-size: 14px; }
-#settings::backdrop { background: rgba(10, 16, 30, .16); }
+/* 開いている間は地図を触れない：膜ではっきり沈める（設定の効き目は透けて見える濃さ） */
+#settings::backdrop { background: rgba(10, 16, 30, .42); cursor: default; }
 #settings [hidden] { display: none !important; }
 #settings header { display: flex; align-items: center; justify-content: space-between; }
 #settings h2 { margin: 0; font-size: 15px; }
