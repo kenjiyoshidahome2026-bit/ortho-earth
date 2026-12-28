@@ -1,6 +1,7 @@
 // 設定の画面：Esc か右上のボタンで開き、もう一度 Esc で閉じる。表示の入り切りや数の設定は、地図の上には置かず、すべてここに足す。
 import type { Globe } from "../src/globe.ts";
 import { make } from "./hud.ts";
+import type { Recent } from "./recent.ts";
 
 const MAC = /Mac/.test(navigator.platform), MOD = MAC ? "⌘" : "Ctrl", ARROWS = "← ↑ ↓ →";
 /** 操作法：[手の動き, 起きる事]。割り当ては src/input.ts。字の無い物（キー）は訳さない */
@@ -9,16 +10,16 @@ const MOUSE: [string[], string][] = [[["drag"], "pan"], [["wheel"], "zoom"], [["
 	[[ARROWS], "pan"], [["Shift", "↑ ↓"], "zoom"], [["Shift", "← →"], "rotate"], [[MOD, "↑ ↓"], "3D view"], [["N"], "North up, flat"], [["/"], "Search places and addresses"], [["Esc"], "Settings"]];
 const INNER = new Set(["mercury", "venus"]);
 /** words＝英語 → その言語（無ければ英語のまま）。戻り値＝閉じる */
-export function buildSettings(button: HTMLElement, box: HTMLDialogElement, list: HTMLElement, help: HTMLElement, globe: Globe, /** 衛星の絵の束が在る */ pictures: boolean, words: Record<string, string>, lang: string, back: () => void): () => void {
+export function buildSettings(button: HTMLElement, box: HTMLDialogElement, list: HTMLElement, help: HTMLElement, globe: Globe, recent: Recent, /** 衛星の絵の束が在る */ pictures: boolean, words: Record<string, string>, lang: string, back: () => void): () => void {
 	const t = (s: string) => words[s] ?? s, pad = (n: number) => String(n).padStart(2, "0"), rtl = /^(ar|fa|he|ur)$/.test(lang);
 	const row = (name: string, title: string, ...kids: Node[]) => make("div", { className: "row", title }, make("span", { textContent: t(name) }), ...kids);
 	const toggle = (name: string, title: string, set: (on: boolean) => void): [HTMLElement, HTMLInputElement] => { const i = make("input", { type: "checkbox" }); i.setAttribute("role", "switch"); i.onchange = () => set(i.checked); return [make("label", { className: "row", title: t(title) }, make("span", { textContent: t(name) }), i), i]; };
 	const label = t("Year, month, day, hour, minute (local time)"), when = make("input", { type: "datetime-local", step: "60", min: "1800-01-01T00:00", max: "2049-12-31T23:59", title: label, ariaLabel: label }), zone = make("small"), now = make("button", { type: "button", textContent: t("Now"), title: t("Back to the current time (follows real time)") });
-	const [sunRow, sun] = toggle("Sunlight", "Real sunlight on/off (off = evenly lit everywhere)", on => globe.setLight(on)), [figuresRow, figures] = toggle("Constellations", "Show / hide constellations and Messier objects", on => globe.setFigures(on)), [satelliteRow, satellite] = toggle("Satellite images", "Satellite images", on => globe.setSatellite(on));
+	const [sunRow, sun] = toggle("Sunlight", "Real sunlight on/off (off = evenly lit everywhere)", on => globe.setLight(on)), [figuresRow, figures] = toggle("Constellations", "Show / hide constellations and Messier objects", on => globe.setFigures(on)), [satelliteRow, satellite] = toggle("Satellite images", "Satellite images", on => globe.setSatellite(on)), [recentRow, past] = toggle("Recent searches", "Recent searches", on => recent.set(on)); recentRow.hidden = !recent.usable;
 	const front = make("button", { type: "button" }), far = make("button", { type: "button", textContent: t("Far side") }), faces = make("div", { className: "row" }, front, far);
 	const shut = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: t("Close") });
 	button.title = `${t("Settings")} (Esc)`; button.ariaLabel = box.ariaLabel = t("Settings"); box.dir = rtl ? "rtl" : "ltr";
-	list.replaceChildren(make("header", {}, make("h2", { textContent: t("Settings") }), shut), row("Date and time", "", zone, now), when, sunRow, figuresRow, satelliteRow, faces);
+	list.replaceChildren(make("header", {}, make("h2", { textContent: t("Settings") }), shut), row("Date and time", "", zone, now), when, sunRow, figuresRow, satelliteRow, recentRow, faces);
 	help.replaceChildren(make("summary", { textContent: t("Controls") }), make("dl", {}, ...(matchMedia("(pointer: coarse)").matches ? TOUCH : MOUSE).flatMap(([by, does]) => [make("dt", {}, ...by.flatMap((k, i) => [...i ? ["＋"] : [], make("kbd", { textContent: t(k) })])), make("dd", { textContent: t(does) })])));
 
 	let editing = false, wait: ReturnType<typeof setTimeout> | undefined;
@@ -27,7 +28,7 @@ export function buildSettings(button: HTMLElement, box: HTMLDialogElement, list:
 		if (!box.open) return; const d = new Date(globe.time), { body } = globe;
 		if (!editing) when.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 		zone.textContent = new Intl.DateTimeFormat(lang, { timeZoneName: "short" }).formatToParts(d).find(p => p.type === "timeZoneName")?.value ?? "";
-		now.ariaPressed = String(globe.live); sun.checked = globe.light; figures.checked = globe.figures; satellite.checked = globe.satellite;
+		now.ariaPressed = String(globe.live); sun.checked = globe.light; figures.checked = globe.figures; satellite.checked = globe.satellite; past.checked = recent.on;
 		sunRow.title = t(body === "moon" ? "Real sunlight + earthshine on/off (off = evenly lit everywhere)" : "Real sunlight on/off (off = evenly lit everywhere)");
 		front.textContent = t(body === "moon" ? "Near side" : INNER.has(body) ? "Earth side" : "Day side"); sunRow.hidden = body === "sun"; faces.hidden = body === "sun" || body === "earth" && globe.view.zoom > 3.2; satelliteRow.hidden = !pictures || body !== "earth";
 	};

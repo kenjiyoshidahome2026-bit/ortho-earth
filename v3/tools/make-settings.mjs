@@ -34,6 +34,7 @@ for (const lang of Object.keys(ui)) {
 	// 操作法：v2 の操作の札の文（「ドラッグ＝<b>移動</b>」）を、手の動きと、起きる事に分ける
 	const v2 = read(new URL(`../../packages/globe/src/i18n/lang/${lang}.json`, import.meta.url)); ui[lang]["right drag"] = v2["right drag"]; ui[lang].Controls = lang === "ja" ? "操作法" : v2.Controls;
 	for (const k of ["drag = <b>pan</b>", "wheel = <b>zoom</b>", "twist = <b>rotate</b>", "spread / pinch = <b>zoom</b>", "pull up / down = <b>3D view</b> (tilt)"]) { const cut = s => /^(.*?)\s*[=＝]\s*<b>(.*?)<\/b>/.exec(s).slice(1), to = cut(v2[k]); cut(k).forEach((w, i) => { ui[lang][w] = to[i]; }); }
+	ui[lang]["Recent searches"] = v2["Recent searches"];
 	for (const k of ["Sunlight ON", "Sunlight OFF"]) delete ui[lang][k];
 }
 writeFileSync(file, JSON.stringify(ui) + "\n");

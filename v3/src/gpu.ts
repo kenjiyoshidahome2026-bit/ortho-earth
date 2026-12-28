@@ -195,7 +195,7 @@ export class Gpu {
 		balls.forEach((b, i) => {
 			const c = sub(b.at, eye.pos), [x, y, z] = b.axes, kind = b.body.id === "sun" ? 1 : b.body.id === "earth" && skins[i] ? 2 : 0, tone = skins[i] ? [1, 1, 1] : b.body.color;
 			data.set([...c, b.body.a * b.swell, ...x, b.body.f, ...y, +b.even, ...z, 0, ...b.sun, kind, ...tone, b.alpha], i * B);
-			if (b.body.ring) data.set([...c, b.body.a, ...x, 0, ...y, 0, ...z, 0, ...b.sun, 0, b.body.ring.inner, b.body.ring.outer, 0, 0], (balls.length + i) * B);
+			if (b.body.ring) data.set([...c, b.body.a, ...x, 0, ...y, +b.even, ...z, 0, ...b.sun, 0, b.body.ring.inner, b.body.ring.outer, 0, 0], (balls.length + i) * B);
 		});
 		const lines = balls.length * 2 * B, dots = lines + sky.orbits.length * 8, dv = new DataView(data.buffer, dots * 4);
 		sky.orbits.forEach((o, i) => data.set([...sub(o.at, eye.pos), 0, ...o.color], lines + i * 8));

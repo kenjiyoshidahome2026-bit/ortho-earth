@@ -22,6 +22,8 @@ try {
 	const near = (c, want, tol, what) => assert.ok(c.slice(0, 3).every((v, i) => Math.abs(v - want[i]) <= tol), `${what}: ${c.slice(0, 3)} is not near ${want}`);
 	const [clon, clat] = CITY, [flon, flat] = FUJI;
 	await page.evaluate(() => window.globe.setTime(Date.UTC(2026, 11, 28, 3)));   // 日本の昼・満月の少し後
+	// 土星の夜の側の真上から：手前の環に土星の影が落ちる所の明るさ
+	const shade = async name => { await page.evaluate(() => window.shot({ ...window.globe.view, lon: window.globe.view.lon + 180 })); writeFileSync(new URL(name + ".png", out), Buffer.from((await page.evaluate(() => last.toDataURL())).split(",")[1], "base64")); const c = await px(480, 632); return c[0] + c[1] + c[2]; };
 	const only = process.argv[3]?.split(","), cases = {
 		globe: [{ lon: 137, lat: 30, zoom: 2.3, pitch: 0, bearing: 0 }, async () => { const c = await px(8, 8); assert.ok(c[2] < 80, `space is dark: ${c}`); const s = await px(600, 330); assert.ok(s[2] > s[0] + 20, `the Pacific is blue: ${s}`); }],
 		lakes: [{ lon: -87, lat: 44, zoom: 4.2, pitch: 0, bearing: 0 }, async () => { const p = await page.evaluate(() => window.globe.project([-87, 43.3])), c = await px(Math.round(p[0]), Math.round(p[1])); assert.ok(c[2] > c[0] + 15, `Lake Michigan is water: ${c}`); }],
@@ -67,7 +69,8 @@ try {
 		moon: ["moon", {}, async () => { const c = await px(480, 320); assert.ok(c[0] > 40 && Math.abs(c[0] - c[2]) < 30, `the Moon is grey and lit: ${c}`); }],
 		mooneven: ["moon", {}, null, { light: false }],
 		crater: ["moon", { lon: 5, lat: 5, zoom: 6, pitch: 60 }, async () => { const h = await page.evaluate(() => window.globe.heightAt([5, 5])); assert.ok(h !== null && h !== 0 && Math.abs(h) < 12000, `height ${h}`); }],
-		saturn: ["saturn", { lat: 25 }],
+		saturn: ["saturn", { lat: 25 }, async () => { const c = await shade("saturnshade"); assert.ok(c < 40, `Saturn shades its ring: ${c}`); }],
+		saturneven: ["saturn", { lat: 25 }, async () => { const c = await shade("saturnnoshade"); assert.ok(c > 100, `without sunlight the ring has no shadow: ${c}`); }, { light: false }],
 		mars: ["mars", {}],
 		pole: [{ lon: 0, lat: 89.9, zoom: 3.5, pitch: 0, bearing: 0 }],
 	};
@@ -149,6 +152,7 @@ try {
 		assert.ok(Math.max(...[0, 1, 2].map(i => Math.abs(lost[0][i] - back[0][i]))) <= 2, `the sea does not change: ${lost[0]} / ${back[0]}`); assert.notDeepEqual(lost[1], back[1], "the land picture arrives later"); await q.close(); console.log("satellite ok");
 	} catch (e) { failed++; console.log("satellite FAILED", e.message); }
 	// 画面 → 地点 → 画面
+	await page.evaluate(([lon, lat]) => { window.globe.setLight(true); window.globe.jumpTo({ lon, lat, zoom: 14, pitch: 0, bearing: 0 }, "earth"); }, CITY);   // どの場面で終わっていても、ここからは地球で
 	const back = await page.evaluate(v => { window.globe.jumpTo(v); const p = window.globe.unproject(300, 400), s = window.globe.project([p[0], p[1]], p[2]); return Math.hypot(s[0] - 300, s[1] - 400); }, cases.fuji[0]);
 	if (!(back < 0.5)) { failed++; console.log("unproject → project is off by", back, "px"); }
 	// 操作：引く・ホイール・右ドラッグ・キー・飛ぶ・止まれば仕上げの絵へ戻る
@@ -217,10 +221,10 @@ try {
 		await page.route("**/globe/search/*.json", r => r.fulfill({ body: fixture(/(\w+)\.json/.exec(r.request().url())[1]), headers: cors }));
 		await page.route("**/AddressSearch?*", r => r.fulfill({ json: /%E5%AF%8C%E5%A3%AB/.test(r.request().url()) ? [{ properties: { title: "静岡県富士市", addressCode: "22210" }, geometry: { coordinates: [138.676, 35.161] } }] : [], headers: cors }));
 		await page.evaluate(async () => {
-			const [{ buildSearch }, { Finder }, words] = await Promise.all([import("/app/search.ts"), import("/app/find.ts"), fetch("/sky/ui.json").then(r => r.json())]);
+			const [{ buildSearch }, { Finder }, { Recent }, words] = await Promise.all([import("/app/search.ts"), import("/app/find.ts"), import("/app/recent.ts"), fetch("/sky/ui.json").then(r => r.json())]);
 			document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "/app/style.css" }));
 			document.body.insertAdjacentHTML("beforeend", `<div id="search" hidden></div><div id="tools"><button id="find"></button></div>`); const $ = i => document.getElementById(i);
-			buildSearch($("find"), $("search"), window.globe, new Finder("ja", { moon: "月" }), words.ja, () => {}); window.globe.jumpTo({ lon: 137, lat: 35, zoom: 4, pitch: 0, bearing: 0 }, "earth");
+			buildSearch($("find"), $("search"), window.globe, new Finder("ja", { moon: "月" }), new Recent(), words.ja, () => {}); window.globe.jumpTo({ lon: 137, lat: 35, zoom: 4, pitch: 0, bearing: 0 }, "earth");
 		});
 		const titles = () => page.$$eval("#hits [role=option]", l => l.map(e => e.firstChild.textContent)), hits = page.locator("#hits [role=option]").first(), box = page.locator("#search input");
 		await page.keyboard.press("/"); await box.fill("富士"); await hits.waitFor(); assert.deepEqual(await titles(), ["静岡県富士市", "富士山"]); await page.screenshot({ path: new URL("search.png", out).pathname });

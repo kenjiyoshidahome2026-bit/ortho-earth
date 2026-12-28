@@ -296,15 +296,15 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) n
 export const RING = COMMON + /* wgsl */`
 @group(1) @binding(0) var smp: sampler;
 @group(1) @binding(1) var band: texture_2d<f32>;
-struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) edge: vec2f, @location(2) o: vec3f, @location(3) @interpolate(flat) sun: vec3f };
+struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) edge: vec2f, @location(2) o: vec3f, @location(3) @interpolate(flat) sun: vec3f, @location(4) @interpolate(flat) even: f32 };
 @vertex fn vs(@builtin(vertex_index) i: u32, @location(0) c: vec4f, @location(1) x: vec4f, @location(2) y: vec4f, @location(3) z: vec4f, @location(4) sun: vec4f, @location(5) color: vec4f) -> V {
 	let q = (vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0) * color.y; let o = x.xyz * q.x + y.xyz * q.y;
-	return V(F.clip * vec4f(c.xyz + o * c.w, 1.0), q, color.xy, o, sun.xyz);
+	return V(F.clip * vec4f(c.xyz + o * c.w, 1.0), q, color.xy, o, sun.xyz, y.w);
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	let r = length(v.q); let t = textureSample(band, smp, vec2f((r - v.edge.x) / (v.edge.y - v.edge.x), 0.5));
 	if (r < v.edge.x || r > v.edge.y) { discard; }
-	let b = dot(v.o, v.sun); let away = length(v.o - v.sun * b); let shadow = select(1.0, smoothstep(0.97, 1.02, away), b < 0.0);   // 土星の影
+	let b = dot(v.o, v.sun); let away = length(v.o - v.sun * b); let shadow = select(1.0, smoothstep(0.97, 1.02, away), b < 0.0 && v.even < 0.5);   // 土星の影：太陽光を切ったら、球と同じく落とさない
 	return vec4f(t.rgb * (0.06 + 0.94 * shadow), t.a);
 }
 `;
