@@ -11,6 +11,8 @@ import { openParquet } from "./parquet-read.ts";
 import type { ParquetInput } from "./parquet-read.ts";
 import { hpxKeyTile, hpxNest, hpxTileKeys, hpxToFace, HPX_KEY_ORDER, HPX_META_KEY } from "./hpx.ts";
 import type { Geometry } from "./types.ts";
+export { Overview } from "./overview.ts";
+export type { OverviewResult } from "./overview.ts";
 import type { HpxParquetMeta } from "./hpx.ts";
 
 /** 大きさの段の上限（セルの幅 約 100 m）。これより小さい地物もこの段に入る */

@@ -7,6 +7,7 @@ import { hpxNeighborsWrap, lonLatToNest, lonLatToXYF } from "equaltiles";
 import { readGeoPBF } from "../src/geopbf.ts";
 import { homes, items, touches, unfold } from "../src/overlay.ts";
 import { tilePoint } from "../src/math.ts";
+import { cellsAt, readCells, shade } from "../src/overview.ts";
 
 const base = new URL("./fixtures/zones/", import.meta.url), index = JSON.parse(readFileSync(new URL("index.json", base), "utf8"));
 const read = (o, n) => readGeoPBF(new Uint8Array(gunzipSync(readFileSync(new URL(`${o}/${n}.geopbf`, base)))));
@@ -58,4 +59,11 @@ test("小さい地物を 1 次式で移しても、ずれは 0.3 m まで", () =
 		const it = items([{ type: 2, parts: [ring], props: {} }], {})[0], f = { face: 0, x: 0, y: 0 };
 		for (let i = 0; i < 24; i += 2) { lonLatToXYF(ring[i], ring[i + 1], f); assert.equal(f.face, it.face); const d = Math.hypot(it.xy[0][i] - f.x, it.xy[0][i + 1] - f.y) * side; assert.ok(d < 0.3, `${lat},${lon}: off by ${d} m`); }
 	}
+});
+test("引いた時の集計：値ごとに分かれ、粗い段でも広さの和が変わらない", () => {
+	const { file, order } = index.overview, shapes = readGeoPBF(new Uint8Array(gunzipSync(readFileSync(new URL(file, base)))));
+	const [yellow, red] = readCells(shapes, order, p => ({ 1: { rank: 0, rgb: [255, 200, 0] }, 2: { rank: 1, rgb: [255, 0, 0] } })[p.area] ?? null);
+	const sum = (c, o) => [...cellsAt(c, o).values()].reduce((a, b) => a + b, 0) / 4 ** o; for (const c of [yellow, red]) for (const o of [order - 1, order - 5, 0]) assert.ok(Math.abs(sum(c, o) / sum(c, order) - 1) < 1e-6);
+	assert.ok(cellsAt(yellow, 5).has(lonLatToNest(86, 42, 5)) && !cellsAt(red, 5).has(lonLatToNest(86, 42, 5)) && cellsAt(red, 8).has(lonLatToNest(139.767, 35.681, 8)));
+	assert.ok(shade(0) === 0 && shade(0.02) > 0.05 && shade(0.02) < shade(0.1) && shade(1) < 1);
 });
