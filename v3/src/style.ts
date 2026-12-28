@@ -103,6 +103,8 @@ export const LABEL_TILT_FADE = [40, 50] as const;
 export const BARE = "#77736e";
 /** 衛星の絵（Sources.satellite）：この zoom の間で地図へ溶ける・引いた地球（昼・夜・雲の絵）とはこの間で替わる（夜の作りも、寄るほど引いた地球の物から地図の物へ替わる）・海の色（浅い所・深い所）・氷の地面・その上の線の色 */
 export const SATELLITE = { fade: [6, 7.2] as [number, number], ball: [2, 3] as [number, number], sea: ["#1d4a70", "#081c3a"], ice: "#eef2f6", line: "#f3eef8", bare: "#5b6044" } as const;
+/** 寄った地図の雲（オプション）：殻の高さ m・濃さが移る zoom・その前と後の濃さ（寄るほど、下の地図が読めるように透ける。殻をくぐると空の雲になる） */
+export const CLOUDS = { height: 8000, thin: [6, 10] as [number, number], alpha: [0.9, 0.4], day: "#fbfcfe", night: "#39414f" } as const;
 /** 引いた地球：この zoom より引けば昼・夜・雲の絵だけ、寄れば地図だけ（間はなめらかに替わる） */
 export const PHOTO: [number, number] = [3, 3.5];
 /** 太陽光（v2 の月・惑星の頁と同じ）：昼側の強め（太陽高度 24 度以上で全開）・夜の側の明るさ・月の夜の側の地球光（満地球の時）・陰影の濃さ [zoom, 濃さ] */

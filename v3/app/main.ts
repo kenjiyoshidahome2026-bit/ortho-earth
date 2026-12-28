@@ -4,6 +4,7 @@ import { DEFAULT, NoWebGPU, PUBLIC, buildHash, createGlobe, folder, parseHash } 
 import { TERRAINS } from "../src/bodies.ts";
 import { metersPerPixel } from "../src/camera.ts";
 import { Finder } from "./find.ts";
+import { Recent } from "./recent.ts";
 import { buildSearch } from "./search.ts";
 import { buildPick } from "./pick.ts";
 import { buildBodies, showCredit, showScale } from "./hud.ts";
@@ -23,9 +24,9 @@ try {
 	globe.on("error", e => { console.warn(e); if (/device|GPU/i.test(e)) say("The GPU stopped. Please reload the page."); });
 	addEventListener("hashchange", () => { const v = parseHash(location.hash); if (v) { globe.jumpTo(v, v.body ?? "earth"); globe.setTime(v.time ?? null); } });
 	const [names, words] = await Promise.all([globe.names(), lang === "en" ? {} : fetch("sky/ui.json").then(r => r.json()).then(u => u[lang] ?? {}, () => ({}))]) as [Record<string, string>, Record<string, string>];
-	const finder = new Finder(lang, names); buildSearch($("find"), $("search"), globe, finder, words, () => $("globe").focus({ preventScroll: true }));
+	const finder = new Finder(lang, names), recent = new Recent(); buildSearch($("find"), $("search"), globe, finder, recent, words, () => $("globe").focus({ preventScroll: true }));
 	buildPick($("picked"), globe, words, lang, !src || src === "public");
-	const close = buildSettings($("gear"), $("settings") as HTMLDialogElement, $("options"), $("help"), globe, !!sources.satellite, words, lang, () => $("globe").focus({ preventScroll: true })), mark = buildBodies($("bodies"), names, id => { close(); void globe.goTo(id); });
+	const close = buildSettings($("gear"), $("settings") as HTMLDialogElement, $("options"), $("help"), globe, recent, !!sources.satellite, words, lang, () => $("globe").focus({ preventScroll: true })), mark = buildBodies($("bodies"), names, id => { close(); void globe.goTo(id); });
 	// 保存とオフライン（save/）は、使う人だけが読む。保存した物が在る＝Service Worker が付いている時だけ、開いた時にも読む
 	if ("serviceWorker" in navigator && "indexedDB" in window) {
 		const keep = () => import("../save/panel.ts").then(m => m.buildSaves($("keep"), $("saves"), globe, sources, finder, lang, close)), label = lang === "ja" ? "オフライン用に保存" : "Save for offline use"; let ready: ReturnType<typeof keep> | null = null;
@@ -34,8 +35,8 @@ try {
 	} else $("keep").hidden = true;
 	const onBody = (): void => { showCredit($("credit"), globe.attribution, lang === "ja"); mark(globe.body); };
 	globe.on("body", onBody); onBody();
-	globe.on("sky", s => { const u = new URL(location.href); if (s.light) u.searchParams.delete("light"); else u.searchParams.set("light", "0"); if (s.figures) u.searchParams.set("figures", "1"); else u.searchParams.delete("figures"); if (sources.satellite && !s.satellite) u.searchParams.set("sat", "0"); else u.searchParams.delete("sat"); u.hash = buildHash(globe.view, globe.body, s.live ? undefined : s.time); history.replaceState(null, "", u); });
-	if (q.get("figures") === "1") globe.setFigures(true);
+	globe.on("sky", s => { const u = new URL(location.href); if (s.light) u.searchParams.delete("light"); else u.searchParams.set("light", "0"); if (s.figures) u.searchParams.set("figures", "1"); else u.searchParams.delete("figures"); if (sources.satellite && !s.satellite) u.searchParams.set("sat", "0"); else u.searchParams.delete("sat"); if (s.clouds) u.searchParams.set("clouds", "1"); else u.searchParams.delete("clouds"); u.hash = buildHash(globe.view, globe.body, s.live ? undefined : s.time); history.replaceState(null, "", u); });
+	if (q.get("figures") === "1") globe.setFigures(true); if (q.get("clouds") === "1") globe.setClouds(true);
 	$("north").title = $("north").ariaLabel = words["North up, flat"] ?? "North up, flat"; $("north").onclick = () => void globe.flyTo({ bearing: 0, pitch: 0 });   // 平面と立体は傾きで連続＝切り替えは置かず、ここで平面へ戻す
 	$("here").onclick = () => navigator.geolocation.getCurrentPosition(
 		p => { say(""); const to = { lon: p.coords.longitude, lat: p.coords.latitude }; if (globe.body === "earth") void globe.flyTo({ ...to, zoom: Math.max(globe.view.zoom, 15) }); else void globe.goTo("earth", to).then(() => globe.flyTo({ zoom: 15 })); },

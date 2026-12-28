@@ -1,5 +1,5 @@
 // WGSL。座標はどれも「目からの差」（m）＝地球の大きさの数を float32 に載せない。奥行きは逆向き（近い＝1・無限遠＝0）。
-import { BUILDINGS, CHOSEN, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, RELIEF_SLOPE, SHADE, SHADE_COLORS, SHADE_FROM, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
+import { BUILDINGS, CHOSEN, CLOUDS, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, RELIEF_SLOPE, SHADE, SHADE_COLORS, SHADE_FROM, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
 import { ROUND } from "./lines.ts";
 import type { Stops } from "./style.ts";
 
@@ -18,6 +18,7 @@ struct Frame {
 	home: vec4f,         // xyz＝星の中心から見た目（m）・w＝1 なら地球の他の星（絵の色をそのまま使う）
 	space: vec4f,        // x＝恒星の見え方・y＝大気の濃さ・z＝地面を写真に替えた割合・w＝夜の側の明るさ（月は地球光）
 	turn: mat3x3f,       // 黄道 → 今の星に固定した座標
+	veil: vec4f,         // x＝寄った地図の雲の濃さ・y＝1 画素の角度
 };
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var lampSmp: sampler;
@@ -253,6 +254,37 @@ struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f };
 @vertex fn vs(@builtin(vertex_index) i: u32) -> V { let q = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0; return V(vec4f(q, 0.0, 1.0), q); }
 @fragment fn fs(v: V) -> @location(0) vec4f { return vec4f(sky(normalize(F.fwd.xyz + F.right.xyz * F.right.w * v.q.x + F.up.xyz * F.up.w * v.q.y)), 1.0); }
 `;
+/** 寄った地図の雲：地面から一定の高さの殻と視線の交わる所を、画素ごとに解く（網は要らない）。上からは地図を覆い、下からは空の雲になる。
+ *  絵は 1 画素 約 20 km。寄っても塊に見えないよう、絵の雲の縁だけを、地球に貼り付いた細かい模様で崩す */
+export const CLOUD = COMMON + /* wgsl */`
+@group(1) @binding(0) var smp: sampler;
+@group(1) @binding(3) var clouds: texture_2d<f32>;
+struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f };
+struct O { @location(0) color: vec4f, @builtin(frag_depth) depth: f32 };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> V { let q = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0; return V(vec4f(q, 0.0, 1.0), q); }
+fn hash(p: vec3i) -> f32 { var h = u32(p.x) * 374761393u + u32(p.y) * 668265263u + u32(p.z) * 2147483647u; h = (h ^ (h >> 13u)) * 1274126177u; return f32((h ^ (h >> 16u)) & 0xffffu) / 65535.0; }
+fn noise(p: vec3f) -> f32 {
+	let i = vec3i(floor(p)); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); var c = array<f32, 4>();
+	for (var k = 0; k < 4; k++) { let o = i + vec3i(0, k & 1, k >> 1); c[k] = mix(hash(o), hash(o + vec3i(1, 0, 0)), u.x); }
+	return mix(mix(c[0], c[1], u.y), mix(c[2], c[3], u.y), u.z);
+}
+const A = ${(6378137 + CLOUDS.height).toFixed(1)}; const FLAT = ${((6378137 + CLOUDS.height) / (6356752.314 + CLOUDS.height)).toFixed(9)};   // 地球だけに出す
+@fragment fn fs(v: V) -> O {
+	let d = normalize(F.fwd.xyz + F.right.xyz * F.right.w * v.q.x + F.up.xyz * F.up.w * v.q.y);
+	// 扁平を z に掛けて、球との交わりにする。目が殻の上なら手前、下なら奥の交点
+	let o = F.home.xyz * vec3f(1.0, 1.0, FLAT); let e = d * vec3f(1.0, 1.0, FLAT); let a = dot(e, e); let b = dot(o, e); let l = length(o); let c = (l - A) * (l + A); let disc = b * b - a * c;
+	let above = l > A; let t = (-b + select(1.0, -1.0, above) * sqrt(max(disc, 0.0))) / a; let p = d * t; let n = normalize(F.home.xyz + p);
+	// 絵の読み：日付変更線の継ぎ目で縮めた写しへ落ちないよう、段は距離から決める
+	let uv = vec2f(atan2(n.y, n.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(n.z, -1.0, 1.0)) / 3.1415927); let px = t * F.veil.y; let raw = textureSampleLevel(clouds, smp, uv, max(log2(px / 20000.0), 0.0)).r;
+	var grain = 0.0; var size = 60000.0; var k = 0.5;
+	for (var i = 0; i < 6; i++) { let seen = 1.0 - smoothstep(0.2, 0.6, px / size); if (seen > 0.0) { grain += (noise(n * (6371000.0 / size)) - 0.5) * k * seen; } size *= 0.42; k *= 0.62; }
+	let body = raw * (1.0 - raw) * 4.0; let thick = smoothstep(0.12, 0.92, raw + grain * (body * 1.3 + raw * 0.9 * (1.0 - smoothstep(2000.0, 12000.0, px))));   // 寄るほど、厚い雲の中にも切れ目を作る
+	let far = select(exp(-t / 180000.0), 1.0, above);   // 下から見る遠くの雲は、霞に消える
+	let day = mix(${color(CLOUDS.day)} * mix(0.86, 1.0, thick), ${color(CLOUDS.day)} * mix(1.0, 0.88, thick) * (1.0 - grain * 0.35), select(1.0, 0.0, above));   // 見上げた曇り空にも濃淡を付ける
+	let near = smoothstep(200.0, 6000.0, t);   // くぐる時に、画面が急に白くならない
+	return O(vec4f(haze(mix(day, ${color(CLOUDS.night)}, dusk(p)), p), select(0.0, thick * select(${CLOUDS.alpha[0].toFixed(2)} * min(F.veil.x * 10.0, 1.0), F.veil.x, above) * far * near, disc > 0.0 && t > 0.0)), clamp(F.clip[3].z / max(t * dot(d, F.fwd.xyz), 1.0), 0.0, 1.0));
+}
+`;
 export const MIP = /* wgsl */`
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
@@ -296,15 +328,15 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) n
 export const RING = COMMON + /* wgsl */`
 @group(1) @binding(0) var smp: sampler;
 @group(1) @binding(1) var band: texture_2d<f32>;
-struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) edge: vec2f, @location(2) o: vec3f, @location(3) @interpolate(flat) sun: vec3f };
+struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) edge: vec2f, @location(2) o: vec3f, @location(3) @interpolate(flat) sun: vec3f, @location(4) @interpolate(flat) even: f32 };
 @vertex fn vs(@builtin(vertex_index) i: u32, @location(0) c: vec4f, @location(1) x: vec4f, @location(2) y: vec4f, @location(3) z: vec4f, @location(4) sun: vec4f, @location(5) color: vec4f) -> V {
 	let q = (vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0) * color.y; let o = x.xyz * q.x + y.xyz * q.y;
-	return V(F.clip * vec4f(c.xyz + o * c.w, 1.0), q, color.xy, o, sun.xyz);
+	return V(F.clip * vec4f(c.xyz + o * c.w, 1.0), q, color.xy, o, sun.xyz, y.w);
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	let r = length(v.q); let t = textureSample(band, smp, vec2f((r - v.edge.x) / (v.edge.y - v.edge.x), 0.5));
 	if (r < v.edge.x || r > v.edge.y) { discard; }
-	let b = dot(v.o, v.sun); let away = length(v.o - v.sun * b); let shadow = select(1.0, smoothstep(0.97, 1.02, away), b < 0.0);   // 土星の影
+	let b = dot(v.o, v.sun); let away = length(v.o - v.sun * b); let shadow = select(1.0, smoothstep(0.97, 1.02, away), b < 0.0 && v.even < 0.5);   // 土星の影：太陽光を切ったら、球と同じく落とさない
 	return vec4f(t.rgb * (0.06 + 0.94 * shadow), t.a);
 }
 `;
