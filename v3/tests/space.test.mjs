@@ -57,3 +57,10 @@ test("月の軌道：輪の内側に居る間は出さず、外へ出たら出�
 		const e = math.len(math.sub(o.at, s.find("moon").at)); assert.ok(near + e < 1e5, `${near / 1000} km off`);
 	}
 });
+test("星座線：端はどれも恒星の上に在る・88 の名前が日本語で付く", async () => {
+	const { Figures } = await load("space.ts"), json = JSON.parse(readFileSync(new URL("../public/sky/figures.json", import.meta.url), "utf8")), f = readFileSync(new URL("../public/sky/stars.bin", import.meta.url)), dv = new DataView(readStars(f.buffer.slice(f.byteOffset, f.byteOffset + f.byteLength))), n = dv.byteLength / DOT_STRIDE;
+	assert.equal(Object.keys(json.names.ja).length, 88); assert.equal(json.names.ja.Ori, "オリオン座");
+	const s = new Figures(json, "ja").segments; let off = 0;
+	for (let i = 0; i < s.length; i += 3) { let best = -1; for (let k = 0; k < n && best < 0.999999; k++) { const o = k * DOT_STRIDE; best = Math.max(best, s[i] * dv.getFloat32(o, true) + s[i + 1] * dv.getFloat32(o + 4, true) + s[i + 2] * dv.getFloat32(o + 8, true)); } if (best < 0.99999) off++; }   // 0.26 度
+	assert.ok(off / (s.length / 3) < 0.02, `${off} of ${s.length / 3} ends have no star`);
+});

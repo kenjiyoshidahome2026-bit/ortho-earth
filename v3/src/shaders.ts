@@ -1,5 +1,5 @@
 // WGSL。座標はどれも「目からの差」（m）＝地球の大きさの数を float32 に載せない。奥行きは逆向き（近い＝1・無限遠＝0）。
-import { BUILDINGS, GREENS, LAND, LIGHT, RAMP, RAMP_NEAR, ROADS, SEA_RAMP, SHADE, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
+import { BUILDINGS, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SEA_RAMP, SHADE, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
 import { ROUND } from "./lines.ts";
 import type { Stops } from "./style.ts";
 
@@ -20,6 +20,8 @@ struct Frame {
 	turn: mat3x3f,       // 黄道 → 今の星に固定した座標
 };
 @group(0) @binding(0) var<uniform> F: Frame;
+@group(0) @binding(1) var lampSmp: sampler;
+@group(0) @binding(2) var lampMap: texture_2d<f32>;   // 夜の灯（正距円筒）。届くまでは黒
 const R = 6371000.0;
 // 空の色：視線がいちばん地面に近づく所の高さで決まる。宇宙から見れば縁の青い光、地上から見れば地平線の白い空
 fn sky(d: vec3f) -> vec3f {
@@ -28,13 +30,15 @@ fn sky(d: vec3f) -> vec3f {
 	if (F.space.y <= 0.0) { return far; }
 	let low = select(r * length(cross(F.eye.xyz, d)) - 1.0, F.eye.w / R + b * 0.02, b > 0.0);
 	let h = max(low, 0.0);
-	// 引いて写真に替わるにつれ、夜の側の空は暗くなる
-	let day = mix(1.0, smoothstep(-0.25, 0.25, dot(normalize(F.eye.xyz * r + d * max(-b * r, 0.0)), F.light.xyz)), F.space.z) * F.space.y;
+	let day = mix(1.0, smoothstep(mix(-0.2, -0.25, F.space.z), mix(0.05, 0.25, F.space.z), dot(normalize(F.eye.xyz * r + d * max(-b * r, 0.0)), F.light.xyz)), F.light.w) * F.space.y;
 	let blue = exp(-h / 0.016) * day; let white = exp(-h / 0.0032) * day;
 	return mix(mix(far, vec3f(0.45, 0.66, 0.90), blue), vec3f(0.90, 0.94, 0.97), white * 0.8);
 }
 // 太陽光の明るさ：夜の側の底から、太陽高度 24 度で全開まで
 fn sunlight(n: vec3f, s: vec3f) -> f32 { return mix(F.space.w, 1.0, clamp(dot(n, s) * ${LIGHT.gain}, 0.0, 1.0)); }
+// 地図の夜：0＝昼・1＝夜。暗い紺へ沈めるが、道と家並みは読める明るさに留める
+fn dusk(p: vec3f) -> f32 { return F.light.w * (1.0 - smoothstep(${NIGHT.dusk[0].toFixed(2)}, ${NIGHT.dusk[1].toFixed(2)}, dot(normalize(p + F.home.xyz), F.light.xyz))); }
+fn dim(c: vec3f) -> vec3f { return mix(vec3f(dot(c, vec3f(0.30, 0.59, 0.11))), c, 0.75) * vec3f(0.20, 0.235, 0.34); }
 // 真上から見た鉄塔と電線は、高さを畳んだ平面図＝地面や建物に隠れないよう手前に出す
 fn flat_front() -> f32 { return mix(1.4, 1.0, F.grow.y); }
 fn haze(c: vec3f, p: vec3f) -> vec3f {
@@ -95,7 +99,12 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 		let c = relief(raw, slope * steep(z), from_, ${steps(LIGHT.shade)});
 		return vec4f(c * select(1.0, sunlight(normalize(up - east * slope.x - north * slope.y), s), on), 1.0);
 	}
-	let c = tint(raw, v.h, z, slope);
+	var c = tint(raw, v.h, z, slope); let k = dusk(v.p);
+	if (k > 0.0) {
+		let g = normalize((v.p + F.home.xyz) * vec3f(1.0, 1.0, 1.0067));   // 測地緯度の向き
+		let lamps = textureSampleLevel(lampMap, lampSmp, vec2f(atan2(g.y, g.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(g.z, -1.0, 1.0)) / 3.1415927), 0.0).rgb;
+		c = mix(c, dim(c) + pow(lamps, vec3f(1.5)) * vec3f(1.7, 1.35, 0.85) * (1.0 - smoothstep(${NIGHT.lamps[0].toFixed(1)}, ${NIGHT.lamps[1].toFixed(1)}, z)), k);
+	}
 	return vec4f(haze(c, v.p), 1.0);
 }
 `;
@@ -128,6 +137,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 		let period = ${(TUNNEL.on + TUNNEL.off).toFixed(2)} * 2.0 * v.size.x; let t = abs(fract((v.run.x + clamp(v.uv.x, 0.0, v.size.y)) / period) - 0.5) * period;
 		cover *= ${TUNNEL.strength} * clamp(0.5 - (t - ${(TUNNEL.on / 2).toFixed(2)} * 2.0 * v.size.x) / max(length(ux), 1e-6), 0.0, 1.0);
 	}
+	c = mix(c, dim(c) + vec3f(0.52, 0.34, 0.14) * clamp((c.r - c.b) * 4.0, 0.0, 1.0), dusk(v.p));   // 夜の道は街灯の色
 	return vec4f(haze(c, v.p), cover);
 }
 `;
@@ -146,7 +156,8 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) h:
 	let roof = max(dot(n, F.eye.xyz), 0.0);
 	let light = 0.70 + 0.30 * max(dot(n, F.sun.xyz), 0.0) + 0.08 * roof + 0.05 * dot(n, normalize(cross(F.eye.xyz, F.sun.xyz)));   // 最後の項＝陰の 2 面を見分ける
 	let foot = mix(0.86, 1.0, smoothstep(0.0, 14.0, v.h + 60.0 * step(0.9, roof)));   // 壁の根元を少し暗く
-	return vec4f(haze(F.tone.rgb * light * foot, v.p), 1.0);
+	let c = F.tone.rgb * light * foot; let lit = vec3f(0.13, 0.085, 0.035) * (1.0 - smoothstep(0.0, 16.0, v.h)) * (1.0 - roof);   // 夜は、壁の根元に街灯が当たる
+	return vec4f(haze(mix(c, dim(c) + lit, dusk(v.p)), v.p), 1.0);
 }
 `;
 /** 木と鉄塔：型（高さ 1）を、1 本ごとの足元・高さ・向きへ写す */
@@ -163,7 +174,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n:
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	let n = normalize(v.n); let light = 0.93 + 0.09 * dot(n, F.sun.xyz) + 0.04 * dot(n, F.eye.xyz);
-	return vec4f(haze(v.color.rgb * light, v.p), 1.0);
+	let c = v.color.rgb * light; return vec4f(haze(mix(c, dim(c), dusk(v.p)), v.p), 1.0);
 }
 `;
 /** 電線：1 節を、画面の上で太さの決まった帯にする */
@@ -182,7 +193,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) @interpolate(linear) d: f
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	let gap = ${WIRES.gap}.0 * F.more.y / length(v.p);   // 電線どうしの間（CSS px）
 	let cover = clamp((${(WIRES.width / 2).toFixed(2)} - abs(v.d)) / max(fwidth(v.d), 1e-6) + 0.5, 0.0, 1.0);
-	return vec4f(haze(${color(WIRES.wire)}, v.p), cover * F.grow.z * smoothstep(${WIRES.fade[0]}, ${WIRES.fade[1]}.0, gap));
+	let c = ${color(WIRES.wire)}; return vec4f(haze(mix(c, dim(c), dusk(v.p)), v.p), cover * F.grow.z * smoothstep(${WIRES.fade[0]}, ${WIRES.fade[1]}.0, gap));
 }
 `;
 export const SKY = COMMON + /* wgsl */`
@@ -253,6 +264,11 @@ struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) co
 	return V(vec4f(c.xy + q * r * vec2f(1.0 / F.right.w, 1.0 / F.up.w) * c.w, 0.0, c.w), q, vec4f(color.rgb, color.a * F.space.x));
 }
 @fragment fn fs(v: V) -> @location(0) vec4f { let d = dot(v.q, v.q); return vec4f(v.color.rgb, v.color.a * (exp(-d * 5.0) - 0.0067) * 1.25 * step(d, 1.0)); }
+`;
+/** 星座線：無限遠の線分 */
+export const FIGURE = COMMON + /* wgsl */`
+@vertex fn vs(@location(0) dir: vec3f) -> @builtin(position) vec4f { return F.clip * vec4f(F.turn * dir, 0.0); }
+@fragment fn fs() -> @location(0) vec4f { return vec4f(0.44, 0.58, 0.90, 0.42 * F.space.x); }
 `;
 /** 軌道：天体を起点にした折れ線 */
 export const ORBIT = COMMON + /* wgsl */`

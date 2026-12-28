@@ -5,7 +5,7 @@ import type { BodyInfo } from "./bodies.ts";
 import type { Eye } from "./camera.ts";
 import { AU_KM, eqToEcl, moonOrbitRel, orbitPointsRel, orientation, bodyPos, satOrbitPoints, satRel } from "./ephem.ts";
 import { toScreen } from "./camera.ts";
-import { apply, clamp, dot, flip, len, smoothstep, sub, unit } from "./math.ts";
+import { along, apply, clamp, dot, flip, len, rayEllipsoid, smoothstep, sub, unit } from "./math.ts";
 import type { M3, V3 } from "./math.ts";
 
 const AU = AU_KM * 1000, FONT = "system-ui, sans-serif";
@@ -113,4 +113,24 @@ export function readStars(file: ArrayBuffer): ArrayBuffer {
 }
 export function writeDot(dv: DataView, i: number, d: Dot): void {
 	const o = i * DOT_STRIDE; d.dir.forEach((v, k) => dv.setFloat32(o + k * 4, v, true)); dv.setFloat32(o + 12, d.size, true); d.color.forEach((v, k) => dv.setUint8(o + 16 + k, Math.round(clamp(v, 0, 1) * 255)));
+}
+
+/** 星座：線（赤経・赤緯の並び）・名前を置く所・言語ごとの名前（tools/make-figures.mjs） */
+export interface FigureFile { lines: number[][]; centers: Record<string, [number, number]>; names: Record<string, Record<string, string>> }
+export class Figures {
+	/** 線分の両端の向き（黄道） */
+	readonly segments: Float32Array; private marks: { text: string; dir: V3 }[];
+	constructor(f: FigureFile, lang: string) {
+		const out: number[] = []; for (const l of f.lines) for (let i = 0; i + 3 < l.length; i += 2) out.push(...eqToEcl(l[i], l[i + 1]), ...eqToEcl(l[i + 2], l[i + 3]));
+		this.segments = new Float32Array(out); this.marks = Object.entries(f.centers).map(([id, [ra, dec]]) => ({ text: f.names[lang]?.[id] ?? f.names.en[id] ?? id, dir: eqToEcl(ra, dec) }));
+	}
+	/** 名前を書く。今の星に隠れた所には書かない */
+	draw(g: CanvasRenderingContext2D, eye: Eye, sky: Sky): void {
+		g.font = `500 12px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#93aee6"; g.globalAlpha = 0.85 * sky.stars;
+		for (const { text, dir } of this.marks) {
+			const d = apply(sky.turn, dir), s = toScreen(eye, along(eye.pos, d, 1e13)), t = rayEllipsoid(eye.pos, d); if (!s || t !== null && t > 0 || s[0] < 0 || s[0] > eye.w || s[1] < 0 || s[1] > eye.h) continue;
+			g.fillText(text, s[0], s[1]);
+		}
+		g.globalAlpha = 1;
+	}
 }

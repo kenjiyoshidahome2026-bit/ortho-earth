@@ -12,7 +12,7 @@ try {
 	const onView = (): void => {
 		const v = globe.view, arrow = $("north").querySelector("svg")!;
 		arrow.style.transform = `perspective(60px) rotateX(${v.pitch}deg) rotate(${-v.bearing}deg)`;   // 針も地面と一緒に寝る
-		showScale($("scale"), metersPerPixel(v.zoom)); $("space").hidden = globe.body === "earth" && v.zoom > 1.2;   // 地図を見ている間は出さない
+		showScale($("scale"), metersPerPixel(v.zoom)); $("space").classList.toggle("map", globe.body === "earth" && v.zoom > 3.2);   // 地図を見ている間は、時刻と太陽光だけ
 	};
 	globe.on("move", onView); onView();
 	globe.on("idle", v => history.replaceState(null, "", buildHash(v, globe.body, globe.live ? undefined : globe.time)));   // 止まってから書く（動く間に書くと Android で引っ掛かる）
@@ -22,7 +22,8 @@ try {
 	const mark = buildBodies($("bodies"), names, id => void globe.goTo(id)), sky = buildSky($("sky"), globe, words, lang);
 	const onBody = (): void => { showCredit($("credit"), globe.attribution, lang === "ja"); mark(globe.body); sky(); };
 	globe.on("body", onBody); onBody();
-	globe.on("sky", s => { sky(); const u = new URL(location.href); if (s.light) u.searchParams.delete("light"); else u.searchParams.set("light", "0"); u.hash = buildHash(globe.view, globe.body, s.live ? undefined : s.time); history.replaceState(null, "", u); });
+	globe.on("sky", s => { sky(); const u = new URL(location.href); if (s.light) u.searchParams.delete("light"); else u.searchParams.set("light", "0"); if (s.figures) u.searchParams.set("figures", "1"); else u.searchParams.delete("figures"); u.hash = buildHash(globe.view, globe.body, s.live ? undefined : s.time); history.replaceState(null, "", u); });
+	if (q.get("figures") === "1") globe.setFigures(true);
 	$("north").onclick = () => void globe.flyTo({ bearing: 0, pitch: 0 });   // 平面と立体は傾きで連続＝切り替えは置かず、ここで平面へ戻す
 	$("here").onclick = () => navigator.geolocation.getCurrentPosition(
 		p => { say(""); const to = { lon: p.coords.longitude, lat: p.coords.latitude }; if (globe.body === "earth") void globe.flyTo({ ...to, zoom: Math.max(globe.view.zoom, 15) }); else void globe.goTo("earth", to).then(() => globe.flyTo({ zoom: 15 })); },
