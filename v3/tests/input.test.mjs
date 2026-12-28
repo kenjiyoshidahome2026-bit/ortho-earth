@@ -36,7 +36,7 @@ test("離した知らせが届かなくても、押していないマウスで�
 	const { input, send, lon } = hand();
 	send("pointerdown", 500, 350, 1); send("pointermove", 450, 350, 1); await wait(10); send("pointermove", 400, 350, 1);
 	const at = lon(); assert.ok(at > 139, "a pressed mouse drags the map");
-	send("pointermove", 200, 350, 0); send("pointermove", 100, 350, 0);
+	await wait(170); send("pointermove", 200, 350, 0); send("pointermove", 100, 350, 0);
 	assert.equal(lon(), at); assert.equal(input.active, false, "nothing is held and nothing glides");
 	send("pointerdown", 500, 350, 1); send("pointermove", 450, 350, 1); assert.ok(lon() > at, "the next drag works");
 });
@@ -59,4 +59,9 @@ test("離した後の滑り：手を止めてから離すと、払った時よ�
 		await wait(hold); const at = lon(); send("pointerup", 400, 350, 0); for (let i = 0; i < 200; i++) input.tick(16); return lon() - at;
 	};
 	const flick = await slid(0), held = await slid(90); assert.ok(flick > 0 && held < flick * 0.4, `${held} after a stop, ${flick} after a flick`);
+});
+test("払って離した時は、離した知らせより先に押していない動きが届いても滑る", async () => {
+	const { input, send } = hand();
+	send("pointerdown", 500, 350, 1); for (let x = 480; x >= 400; x -= 20) { await wait(8); send("pointermove", x, 350, 1); }
+	send("pointermove", 398, 350, 0); send("pointerup", 398, 350, 0); assert.equal(input.active, true);
 });
