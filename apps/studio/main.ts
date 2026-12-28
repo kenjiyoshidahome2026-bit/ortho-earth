@@ -9,6 +9,8 @@ import { drawCellMap } from "@ortho-earth/hpxmap/cellmap";
 import type { CellMap } from "@ortho-earth/hpxmap/cellmap";
 import type { TileMap } from "./map.ts";
 import { View3D, TREE_COLOR, KINDS, KIND_COLOR, STRUCT, kindOf } from "./view3d.ts";
+import { accept, inspect, pack } from "./carry.ts";
+import type { Arrival, Fit } from "./carry.ts";
 import type { Kind, Shown, Tool } from "./view3d.ts";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -457,6 +459,37 @@ async function publish(): Promise<void> {
 	}
 }
 
+// ── 編集の記録をファイルで移す（carry.ts）──
+const HERE = __STUDIO_WEB__ ? "公開版" : "手元の版", THERE = __STUDIO_WEB__ ? "手元の版" : "公開版";
+const FITS: Record<Fit, (a: Arrival) => string> = {
+	ok: () => "入れられます", same: () => "同じ編集がもうあります", clash: a => `ここにも別の編集が ${a.mine.toLocaleString()} 件あります。入れると、ここの編集は消えます`,
+	moved: () => "編集の後に、公開中の升が変わりました。番号が合わないので入れられません", back: () => "前の版に戻す用意です。手元の版で読み込んでください", order: () => "升の大きさが違うので入れられません" };
+async function carry(): Promise<void> {
+	const d = $<HTMLDialogElement>("dlg"); let busy = false; d.oncancel = e => { if (busy) e.preventDefault(); };
+	const close = h("button", { type: "button", click: () => d.close() }, "閉じる"), page = (...k: (Node | null)[]): void => d.replaceChildren(h("h2", {}, "編集を移す"), ...k.filter((x): x is Node => !!x));
+	const work = async (text: string, fn: (log: (s: string) => void) => Promise<void>): Promise<void> => {
+		const l = h("p", { class: "job", role: "status" }, text); busy = true; page(l);
+		try { await fn(s => { l.textContent = s; }); } catch (e) { page(h("p", { class: "warn", id: "carry-error" }, (e as Error).message), h("div", { class: "btns" }, close)); } finally { busy = false; }
+	};
+	const out = (): Promise<void> => work("編集を集めています…", async log => {
+		await flush(); if (unsaved) throw new Error("今の升の編集を保存できていないので、書き出しません。"); const r = await pack(state.edits.map(e => e.npix), log); saveBlob(new Blob([r.bytes], { type: "application/octet-stream" }), r.name);
+		page(h("p", { id: "carry-out" }, `${r.name}（${r.bytes.length < 1e5 ? `${Math.ceil(r.bytes.length / 1e3)} KB` : `${(r.bytes.length / 1e6).toFixed(1)} MB`}）を書き出しました。`), h("p", { class: "sub" }, `${THERE}で「編集を移す」を押し、このファイルを読み込んでください。ここの編集はそのまま残ります。`), h("div", { class: "btns" }, close));
+	});
+	const into = (file: File): Promise<void> => work("ファイルを読んでいます…", async log => {
+		await flush(); if (unsaved) throw new Error("今の升の編集を保存できていないので、読み込みません。"); const { pack: p, list } = await inspect(new Uint8Array(await file.arrayBuffer()), state.order, log), pick = new Set(list.filter(a => a.fit === "ok").map(a => a.edits.npix));
+		const go = h("button", { type: "button", class: "primary", id: "carry-go", click: () => { const chosen = list.filter(a => pick.has(a.edits.npix)).map(a => a.edits); void work("編集を入れています…", async () => { try { await accept(p, chosen); } finally { await arrived(chosen.map(e => e.npix)); }   /* 途中で止まっても、入った分を画面に出す */ page(h("p", { id: "carry-in" }, `${chosen.length} 升の編集を${HERE}に入れました。`), h("div", { class: "btns" }, close)); }); } }) as HTMLButtonElement;
+		const ready = (): void => { go.disabled = !pick.size; go.textContent = pick.size ? `${pick.size} 升の編集を入れる` : list.some(a => a.fit === "clash") ? "入れる升を選んでください" : "入れられる升がありません"; }; ready();
+		page(h("p", {}, `${new Date(p.made).toLocaleString("ja-JP")} に書き出した、${list.length} 升の編集です。`), h("ul", { id: "carry-list" }, ...list.map(a => { const can = a.fit === "ok" || a.fit === "clash", n = a.edits.npix; return h("li", {}, h("label", {}, h("input", { type: "checkbox", "data-n": n, checked: pick.has(n), disabled: !can, change: ev => { if ((ev.target as HTMLInputElement).checked) pick.add(n); else pick.delete(n); ready(); } }), ` 升 ${cellName(a.edits.order, n)}（${a.edits.restore ? `版 ${a.edits.restore.v} に戻す用意と、` : ""}${a.count.toLocaleString()} 件）`), h("p", { class: a.fit === "ok" || a.fit === "same" ? "sub" : "warn" }, `${FITS[a.fit](a)}。`)); })), h("div", { class: "btns" }, close, go));
+	});
+	const file = h("input", { type: "file", id: "carry-file", hidden: true, change: ev => { const f = (ev.target as HTMLInputElement).files?.[0]; if (f) void into(f); } }) as HTMLInputElement, n = state.edits.length;
+	page(h("p", {}, `編集の記録を 1 つのファイルにして、${THERE}やほかの端末へ移します。LoD3 の GLB も一緒に入ります。保存先は変わりません。`), file, h("div", { class: "btns" }, close, h("button", { type: "button", id: "carry-read", click: () => file.click() }, "ファイルを読み込む"), h("button", { type: "button", id: "carry-save", class: "primary", disabled: !n, click: () => { void out(); } }, n ? `${n} 升の編集を書き出す` : "書き出す編集はありません"))); d.showModal();
+}
+/** 編集を入れた後：一覧を読み直し、開いている升に入ったなら開き直す（前の取り消しは、もう合わない） */
+async function arrived(cells: readonly number[]): Promise<void> {
+	state = await api.getState(); for (const n of cells) steps.delete(n); map.setEdited(state.edits.map(e => e.npix)); const n = open?.npix;
+	if (n !== undefined && cells.includes(n)) { open = null; countCells(); await openCell(n); } else { countCells(); if (open) void loadGuests(open); else if (cells.length === 1) await openCell(cells[0]); }
+}
+
 // ── 始まり ──
 async function main(): Promise<void> {
 	if (__STUDIO_WEB__) $("publish").hidden = true;   // 公開版は保存先へ書けない
@@ -475,7 +508,7 @@ async function main(): Promise<void> {
 	map.setEdited(state.edits.map(e => e.npix)); countCells();
 	view.loadGlb = api.getGlb; arrows = new Arrows($("arrows"), n => { void openCell(n); }, s => { if (!moving) hint(s ?? undefined); });
 	if (state.job) $("map-note").textContent = "前に始めた処理がまだ動いています。";
-	$("tab-map").onclick = () => show("map"); $("tab-3d").onclick = () => show("3d"); $("fit").onclick = () => view.fit(); $("mode-3d").onclick = () => setMode("3d"); $("mode-osm").onclick = () => setMode("osm"); $("undo").onclick = () => travel(undo, redo, "before"); $("redo").onclick = () => travel(redo, undo, "after"); $("publish").onclick = () => { void publish(); };
+	$("tab-map").onclick = () => show("map"); $("tab-3d").onclick = () => show("3d"); $("fit").onclick = () => view.fit(); $("mode-3d").onclick = () => setMode("3d"); $("mode-osm").onclick = () => setMode("osm"); $("undo").onclick = () => travel(undo, redo, "before"); $("redo").onclick = () => travel(redo, undo, "after"); $("carry").onclick = () => { if (job || busyCell || moving) return hint("処理が終わるまで待ってください。"); void carry(); }; $("publish").onclick = () => { void publish(); };
 	for (const b of document.querySelectorAll<HTMLElement>("[data-tool]")) b.onclick = () => tool(b.dataset.tool as Tool);
 	$<HTMLFormElement>("goto").onsubmit = e => { e.preventDefault(); const v = $<HTMLInputElement>("goto-in").value.split(/[,\s]+/).map(Number); if (v.length === 2 && v.every(Number.isFinite) && Math.abs(v[0]) <= 180 && Math.abs(v[1]) <= 90) { map.go(v[0], v[1]); gridNote(); } else $("map-note").textContent = "経度, 緯度 の順に、数で入れてください（例：139.767, 35.681）。"; };
 	const gl = $("gl"); gl.addEventListener("dragover", e => e.preventDefault()); gl.addEventListener("drop", e => { e.preventDefault(); const x = e.dataTransfer?.files[0]; if (x && open && mode === "3d") void importGlb(x); });

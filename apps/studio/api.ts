@@ -38,6 +38,10 @@ export const getHistory = (npix: number): Promise<Version[]> => get<Version[]>(`
 export const startDiff = (npix: number, v: number): Promise<{ id: string }> => post("/api/diff", { npix, v });
 export const startExport = (npix: number, format: "mlt" | "3dtiles", levels: number[]): Promise<{ id: string }> => post("/api/export", { npix, format, levels });
 export const getFile = async (url: string): Promise<Blob> => (await call("GET", url)).blob();
+/** 保存してある編集（無ければ null） */
+export const getEdits = (npix: number): Promise<TileEdits | null> => get<TileEdits | null>(`/api/edits?n=${npix}`);
+/** いま置き場にあるタイルの sha256 */
+export const tileSha = async (npix: number): Promise<string> => { const r = await call("GET", `/api/tile?n=${npix}`); await r.arrayBuffer(); return r.headers.get("X-Sha")!; };
 export const saveEdits = (e: TileEdits): Promise<unknown> => call("PUT", `/api/edits?n=${e.npix}`, e);
 export const putGlb = async (b: Uint8Array): Promise<{ sha: string; bytes: number }> => (await call("PUT", "/api/glb", b)).json() as Promise<{ sha: string; bytes: number }>;
 export const getGlb = async (sha: string): Promise<Uint8Array<ArrayBuffer>> => new Uint8Array(await (await call("GET", `/api/glb?sha=${sha}`)).arrayBuffer());
