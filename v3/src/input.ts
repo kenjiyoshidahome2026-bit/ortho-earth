@@ -77,7 +77,7 @@ export class Input {
 	private move(e: PointerEvent): void {
 		const now = this.point(e), old = this.ptrs.get(e.pointerId); if (e.pointerType !== "touch") this.mouse = now;
 		if (!old) return;
-		if (!e.buttons) { this.up(e); return; }   // 押していないのに残っている＝離した知らせが届かなかった（窓の外・別のアプリの上で離した時など）
+		if (!e.buttons) { this.up(e, old); return; }   // 押していないのに残っている＝離した知らせがまだ、または届かなかった（窓の外・別のアプリの上で離した時など）
 		const dx = now.x - old.x, dy = now.y - old.y, t = performance.now();
 		if (this.two) this.pinch(e.pointerId, old, now);
 		else {
@@ -104,10 +104,10 @@ export class Input {
 		if (la > 10 && lb > 10) { const v = cam.view; cam.view = cam.fix({ ...v, zoom: v.zoom + Math.log2(lb / la), bearing: v.bearing - Math.atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y) * 180 / Math.PI }); }
 		this.pull(this.middle()!);
 	}
-	/** 離した。pointerup 以外（取り消し・離した知らせを取りこぼした）なら、滑らずその場で止まる */
-	private up(e: PointerEvent): void {
+	/** 離した。取り消し・捕捉の喪失なら滑らずその場で止まる。押していない動きで気付いた時は、最後に押していた所（at）で離したと見る（滑るのは、たった今まで動かしていた時だけ） */
+	private up(e: PointerEvent, at = this.point(e)): void {
 		if (!this.ptrs.delete(e.pointerId)) return;
-		const q = this.pressed, at = this.point(e), lifted = e.type === "pointerup"; this.pressed = null;
+		const q = this.pressed, lifted = e.type === "pointerup" || e.type === "pointermove"; this.pressed = null;
 		// 軽く押しただけ＝手の震えで滑らせない
 		if (q && !this.ptrs.size && this.mode === "pan" && lifted && performance.now() - q.t < 400 && Math.hypot(at.x - q.x, at.y - q.y) < 6) { this.two = null; if (!this.host.tap(at.x, at.y)) this.host.moved(); return; }
 		if (this.ptrs.size) { this.mode = "pan"; this.trail = []; this.regroup(); return; }
