@@ -48,6 +48,8 @@ const HOME: View = { lon: 137, lat: 36, zoom: 2.6, pitch: 0, bearing: 0 };
 /** 動きが止まってから、4x の仕上げの 1 枚を描くまで（ms） */
 const REST_MS = 300;
 /** 動いている間の描画の細かさ（画面の画素に対する倍率）。GPU が遅い時だけ下げ、止まれば必ず 1 に戻す */
+/** 軽くする機種（メモリー 4 GB 以下・指で触る画面）：持つタイルの量・worker の数・山の陰影の細かさを抑える */
+const lowSpec = (): boolean => ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4 || matchMedia("(pointer: coarse)").matches;
 const SCALES = [1, 0.75, 0.55] as const, SLOW_MS = 20, FAST_MS = 7;
 /** 目は地面からこれより下へ行かない（m） */
 const MIN_CLEARANCE = 20;
@@ -102,11 +104,11 @@ export class Globe {
 	private get tiles(): Tiles | null { return this.site.tiles; }
 	private addSite(body: BodyInfo, tiles: Tiles | null): Site { const s: Site = { body, tiles, credit: [], last: null }; this.sites.set(body.id, s); return s; }
 	private makeTiles(body: BodyInfo): Tiles {
-		const small = ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4 || matchMedia("(pointer: coarse)").matches, earth = body === EARTH;
+		const small = lowSpec(), earth = body === EARTH;
 		return new Tiles({ gpu: this.gpu, dpr: this.dpr, workers: small || !earth ? 2 : clamp((navigator.hardwareConcurrency || 4) - 1, 2, 4), budget: small ? 256e6 : 700e6, maxOrder: earth ? 18 : 14, whole: earth ? 2 : -1, changed: () => this.wake(), failed: w => this.emit("error", w) });
 	}
 	private openTiles(tiles: Tiles, body: BodyInfo, sources: Sources, color?: string) {
-		return Promise.all(Array.from({ length: tiles.pool.size }, (_, i) => tiles.pool.ask(i, "open", { body: body.id, sources, dpr: this.dpr, color }))).then(l => l[0]);
+		return Promise.all(Array.from({ length: tiles.pool.size }, (_, i) => tiles.pool.ask(i, "open", { body: body.id, sources, dpr: this.dpr, color, fine: !lowSpec() }))).then(l => l[0]);
 	}
 	/** @internal */
 	async open(sources: Sources, body?: string, view?: Partial<View>): Promise<void> {
