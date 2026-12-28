@@ -44,22 +44,22 @@ export function buildBodies(el: HTMLElement, names: Record<string, string>, go: 
 /** 表・裏・日時・今・太陽光（v2 の月・惑星の頁と同じ並び）。words＝英語 → その言語（無ければ英語のまま） */
 export function buildSky(el: HTMLElement, globe: Globe, words: Record<string, string>, lang: string): () => void {
 	const t = (s: string) => words[s] ?? s, pad = (n: number) => String(n).padStart(2, "0"), label = t("Year, month, day, hour, minute (local time)"); el.dir = /^(ar|fa|he|ur)$/.test(lang) ? "rtl" : "ltr";
-	const front = make("button", { type: "button" }), back = make("button", { type: "button", textContent: t("Far side") }), sun = make("button", { type: "button" }), zone = make("small");
+	const front = make("button", { type: "button", className: "side" }), back = make("button", { type: "button", className: "side", textContent: t("Far side") }), sun = make("button", { type: "button" }), figures = make("button", { type: "button", textContent: t("Constellations") }), zone = make("small");
 	const when = make("input", { type: "datetime-local", step: "60", min: "1800-01-01T00:00", max: "2049-12-31T23:59", title: label, ariaLabel: label }), now = make("button", { type: "button", textContent: t("Now"), title: t("Back to the current time (follows real time)") });
 	let editing = false, wait: ReturnType<typeof setTimeout> | undefined;
 	const show = (): void => {
 		const d = new Date(globe.time), { body } = globe;
 		if (!editing) when.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 		zone.textContent = new Intl.DateTimeFormat(lang, { timeZoneName: "short" }).formatToParts(d).find(p => p.type === "timeZoneName")?.value ?? "";
-		now.ariaPressed = String(globe.live); sun.ariaPressed = String(globe.light); sun.textContent = t(globe.light ? "Sunlight ON" : "Sunlight OFF");
+		now.ariaPressed = String(globe.live); figures.ariaPressed = String(globe.figures); sun.ariaPressed = String(globe.light); sun.textContent = t(globe.light ? "Sunlight ON" : "Sunlight OFF");
 		sun.title = t(body === "moon" ? "Real sunlight + earthshine on/off (off = evenly lit everywhere)" : "Real sunlight on/off (off = evenly lit everywhere)");
 		front.textContent = t(body === "moon" ? "Near side" : INNER.has(body) ? "Earth side" : "Day side"); front.hidden = back.hidden = sun.hidden = body === "sun";
 	};
 	const apply = (): void => { const v = new Date(when.value).getTime(); if (Number.isFinite(v) && v !== globe.time) globe.setTime(v); };
-	front.onclick = () => void globe.showFace(); back.onclick = () => void globe.showFace(true); sun.onclick = () => globe.setLight(!globe.light);
+	front.onclick = () => void globe.showFace(); back.onclick = () => void globe.showFace(true); sun.onclick = () => globe.setLight(!globe.light); figures.onclick = () => globe.setFigures(!globe.figures);
 	when.onfocus = () => { editing = true; }; when.onblur = () => { editing = false; show(); };
 	when.oninput = () => { clearTimeout(wait); wait = setTimeout(apply, 300); }; when.onchange = () => { clearTimeout(wait); apply(); };
 	now.onclick = () => { editing = false; globe.setTime(null); };
-	el.replaceChildren(front, back, when, zone, now, sun); setInterval(() => { if (globe.live && !document.hidden) show(); }, 30e3); show();
+	el.replaceChildren(front, back, when, zone, now, sun, figures); setInterval(() => { if (globe.live && !document.hidden) show(); }, 30e3); show();
 	return show;
 }

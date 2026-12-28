@@ -31,7 +31,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #message[hidden] { display: none; }
 /* 宇宙から見ている間だけ、上に出る欄：星の並び・表と裏・日時・太陽光 */
 #space { position: fixed; top: calc(10px + env(safe-area-inset-top)); left: calc(10px + env(safe-area-inset-left)); display: grid; gap: 6px; justify-items: start; max-width: calc(100vw - 70px); }
-#space[hidden], #space [hidden] { display: none; }
+#space [hidden], #space.map #bodies, #space.map .side { display: none; }
 #bodies, #sky { display: flex; align-items: center; gap: 2px; max-width: 100%; box-sizing: border-box; overflow-x: auto; padding: 3px; border: 1px solid rgba(190, 205, 235, .22); border-radius: 10px; background: rgba(14, 19, 34, .62); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); scrollbar-width: none; color: #d5def2; }
 #space button, #space input { flex: none; box-sizing: border-box; min-height: 32px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: inherit; font: 500 13px system-ui, sans-serif; }
 #space button { cursor: pointer; }

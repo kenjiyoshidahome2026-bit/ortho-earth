@@ -1,7 +1,7 @@
 // v3 の口。createGlobe() が地球儀を 1 つ作る。描くのは WebGPU だけ・地図は EqualTiles だけ。
 import { Camera, MAX_PITCH, flight, hitAt, metersPerPixel, rayAt, toScreen, voyage } from "./camera.ts";
 import type { Eye, View } from "./camera.ts";
-import { ALL, EARTH, NAMES, SKY_CREDIT, STARS, byId } from "./bodies.ts";
+import { ALL, EARTH, FIGURES, NAMES, SKY_CREDIT, STARS, byId } from "./bodies.ts";
 import type { BodyInfo, Terrain } from "./bodies.ts";
 import { GROW_MS, Gpu, NoWebGPU } from "./gpu.ts";
 import type { Scene } from "./gpu.ts";
@@ -14,8 +14,9 @@ import type { Credit, Sources } from "./sources.ts";
 import { moonNames } from "./moonnames.ts";
 import { bodyPos } from "./ephem.ts";
 import type { Place } from "./worker.ts";
-import { Space, readStars } from "./space.ts";
-import { BUILDINGS, GREENS, LIGHT, PHOTO, TREES, WIRES } from "./style.ts";
+import { Figures, Space, readStars } from "./space.ts";
+import type { FigureFile } from "./space.ts";
+import { BUILDINGS, GREENS, LIGHT, NIGHT, PHOTO, TREES, WIRES } from "./style.ts";
 import { Tiles, lastZoom } from "./tiles.ts";
 import type { Picked, Tile } from "./tiles.ts";
 
@@ -41,7 +42,7 @@ export interface GlobeOptions {
 	/** false＝画面に出さず snapshot() だけ使う（画面の無い所での検定） */
 	present?: boolean;
 }
-export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った（attribution も替わる） */ body: string; /** 時刻か太陽光を変えた */ sky: { time: number; live: boolean; light: boolean }; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
+export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った（attribution も替わる） */ body: string; /** 時刻・太陽光・星座線を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean }; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
 
 const HOME: View = { lon: 137, lat: 36, zoom: 2.6, pitch: 0, bearing: 0 };
 /** 動きが止まってから、4x の仕上げの 1 枚を描くまで（ms） */
@@ -71,7 +72,7 @@ export class Globe {
 	get attribution(): Credit[] { return [...this.site.credit, ...SKY_CREDIT]; }
 	/** 天体の名前（id → 名前）。宇宙が 1 度見えるか names() を呼ぶと揃う */
 	private words: Record<string, string> = {}; private wordsReady: Promise<Record<string, string>> | null = null; private lang: string;
-	private site: Site; private sites = new Map<string, Site>(); private terrains: Record<string, Terrain> = {}; private space = new Space(); private opening = false; private time_: number | null; private light_: boolean; private moon: Pick<Tile, "places"> | null = null; private clock: ReturnType<typeof setTimeout> | 0 = 0; private trip: { t0: number; f: ReturnType<typeof voyage>; to: View; done(): void } | null = null;
+	private site: Site; private sites = new Map<string, Site>(); private terrains: Record<string, Terrain> = {}; private space = new Space(); private opening = false; private figuresOn = false; private marks: Figures | null = null; private high = false; private time_: number | null; private light_: boolean; private moon: Pick<Tile, "places"> | null = null; private clock: ReturnType<typeof setTimeout> | 0 = 0; private trip: { t0: number; f: ReturnType<typeof voyage>; to: View; done(): void } | null = null;
 	private cam: Camera; private gpu: Gpu; private labels: Labels; private input: Input;
 	private el: HTMLElement; private canvas: HTMLCanvasElement; private text: HTMLCanvasElement; private g: CanvasRenderingContext2D; private dpr: number;
 	private picked: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], missing: 0 };
@@ -132,7 +133,15 @@ export class Globe {
 	/** 太陽光（昼と夜・月は地球光も）の入り切り */
 	get light(): boolean { return this.light_; }
 	setLight(on: boolean): void { this.light_ = on; this.told(); }
-	private told(): void { this.emit("sky", { time: this.time, live: this.live, light: this.light_ }); this.wake(); }
+	/** 星座線と星座の名前の入り切り（初めて入れた時に読む） */
+	get figures(): boolean { return this.figuresOn; }
+	setFigures(on: boolean): void {
+		if (on === this.figuresOn) return; this.figuresOn = on;
+		const show = (): void => { this.gpu.setFigures(this.figuresOn && this.marks ? this.marks.segments : null); this.wake(); };
+		if (on && !this.marks) fetch(new URL(FIGURES, document.baseURI)).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status} for ${FIGURES}`); return r.json(); }).then((f: FigureFile) => { if (this.dead) return; this.marks = new Figures(f, this.lang); show(); }, e => { this.figuresOn = false; this.emit("error", `constellations: ${e.message}`); this.told(); });
+		show(); this.told();
+	}
+	private told(): void { this.emit("sky", { time: this.time, live: this.live, light: this.light_, figures: this.figuresOn }); this.wake(); }
 	/** 表へ飛ぶ：月・水星・金星＝今、地球から見える面（満ち欠けの円盤）・他＝太陽直下の昼の面。far＝その反対側 */
 	showFace(far = false): Promise<void> {
 		this.use(); const { lon, lat, zoom } = this.arrival(true); return this.flyTo({ zoom, pitch: 0, bearing: 0, ...far ? { lon: wrapLon(lon + 180), lat: -lat } : { lon, lat } });
@@ -261,8 +270,8 @@ export class Globe {
 		const busy = !!this.fly || !!this.trip || this.input.active || now - this.movedAt < REST_MS;
 		const { eye, scene } = this.compose();
 		this.paint(eye, scene, busy);
-		const fading = this.labels.draw(this.g, eye, v.zoom, v.pitch, this.named, this.dpr, false, (a, b) => this.tiles?.heightAt(a, b) ?? null); this.skyNames(this.g, eye, scene);
-		clearTimeout(this.clock); if (scene.sky && this.time_ === null) this.clock = setTimeout(() => this.wake(), 30000);   // 実時間：自転の分だけ空が回る
+		const fading = this.labels.draw(this.g, eye, v.zoom, v.pitch, this.named, this.dpr, false, (a, b) => this.tiles?.heightAt(a, b) ?? null, this.home === EARTH && this.light_ && this.cam.view.zoom > PHOTO[0] ? scene.light : undefined); this.skyNames(this.g, eye, scene);
+		clearTimeout(this.clock); if ((scene.sky || this.home === EARTH && this.light_) && this.time_ === null) this.clock = setTimeout(() => this.wake(), 30000);   // 実時間：自転の分だけ空が回る
 		if (moved) this.emit("move", this.view);
 		clearTimeout(this.rest);
 		if (busy) this.rest = setTimeout(() => this.wake(), REST_MS + 10);
@@ -299,38 +308,41 @@ export class Globe {
 	private growing(s: Scene): boolean { return [...s.buildings, ...s.props].some(d => s.now - d.born < GROW_MS); }
 	private compose(now = performance.now()): { eye: Eye; scene: Scene } {
 		const eye = this.cam.eye(), clearance = Math.max(this.clearance(), 1), { zoom: z, pitch } = this.cam.view, tilt = smoothstep(1, 8, pitch);
-		const { home, tiles } = this, earth = home === EARTH, high = !earth || eye.alt > SPACE_FROM;
-		if (high) { this.openSky(); this.space.place(home.id, this.time); }
-		// 引いた地球は写真（昼・夜・雲）。写真だけの間は、地図のタイルを選びも頼みもしない
+		const { home, tiles } = this, earth = home === EARTH; this.space.place(home.id, this.time);
+		// 地図の夜は、空に恒星が出る。引いた時と同じ支度が要る
+		const sun = home.id === "sun" ? [0, 0, 1] as V3 : unit(this.space.find("sun").at), low = dot(sun, unit(eye.pos)), stars = earth && this.light_ ? 1 - smoothstep(...NIGHT.dusk as [number, number], low) : 0, high = this.high = !earth || eye.alt > SPACE_FROM || stars > 0;
+		if (high) this.openSky();
+		// 引いた地球は写真（昼・夜・雲）。写真だけの間は、地図のタイルを選びも頼みもしない（替わる少し手前からは、先に読んでおく）
 		const photo = earth && high && this.gpu.hasPhoto ? 1 - smoothstep(...PHOTO, z) : 0;
-		if (tiles && photo < 1 && this.cam.radius > 1.5) {
+		if (tiles && (photo < 1 || z > PHOTO[0] - 0.4) && this.cam.radius > 1.5) {
 			if (this.dest) tiles.aim(this.dest.eye(), this.dest.view.zoom);
-			this.picked = tiles.pick(eye, z, clearance); tiles.pump();
+			const picked = tiles.pick(eye, z, clearance); tiles.pump(); this.picked = photo < 1 ? picked : NONE;
 		} else this.picked = NONE;
 		// 下敷きが在る間は、細かい段を先に描き、その画素に粗い段を重ねない（それより粗い地面も同じ列に入れる＝下敷きを突き抜けない）。奥行きは変えない＝建物の埋めた足元が地面の上に出ない
 		const { backs } = this.picked, deep = Math.max(-1, ...backs.map(t => t.order)), ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, rank: t.order <= deep ? t.order + 1 : 255 })).sort((a, b) => b.rank - a.rank);
-		return { eye, scene: { ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, photo, light: high && home.id !== "sun" ? unit(this.space.find("sun").at) : [0, 0, 1], sunlit: this.light_, night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
-			sky: high && this.gpu.hasSpace ? this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt) : 1, this.light_) : null, rise: clamp((z - BUILDINGS.rise[0]) / (BUILDINGS.rise[1] - BUILDINGS.rise[0]), 0, 1), clearance } };
+		return { eye, scene: { ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, photo, light: sun, sunlit: this.light_, night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
+			sky: high && this.gpu.hasSpace ? this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_) : null, rise: clamp((z - BUILDINGS.rise[0]) / (BUILDINGS.rise[1] - BUILDINGS.rise[0]), 0, 1), clearance } };
 	}
 
 	/** 月から見た地球の満ち具合（0＝新・1＝満） */
 	private earthPhase(): number { const d = new Date(this.time), m = bodyPos("moon", d), e = bodyPos("earth", d), g: V3 = [m[0] - e[0], m[1] - e[1], m[2] - e[2]]; return (1 - dot(unit(e), unit(g))) / 2; }
 	private skyNames(g: CanvasRenderingContext2D, eye: Eye, s: Scene): void {
 		const a = this.home === EARTH ? 1 - smoothstep(1, 2, this.cam.view.zoom) : 1;
+		if (s.sky && this.figuresOn) this.marks?.draw(g, eye, s.sky);
 		if (s.sky && a > 0) this.space.names(g, eye, this.home, id => this.words[id] ?? byId.get(id)!.name, a);
 	}
 	/** 今の視点を 1 枚の絵にする。wait＝見える物が全部届くまで待つ（ms・既定 30 秒まで） */
 	async snapshot({ labels = true, wait = 30000 }: { labels?: boolean; wait?: number } = {}): Promise<HTMLCanvasElement> {
 		const end = performance.now() + wait;
 		for (;;) {
-			this.use(); this.follow(1000); const { eye, scene } = this.compose(), sky = this.home === EARTH && eye.alt <= SPACE_FROM || !!scene.sky && this.gpu.settled(scene.sky), open = !this.terrains[this.body] || !!this.tiles || !this.site.credit.length;
-			if ((sky && open && (this.home.id !== "moon" || !!this.moon?.places) && !this.picked.missing && !this.stats.loading) || performance.now() > end) break;
+			this.use(); this.follow(1000); const { scene } = this.compose(), sky = !this.high || !!scene.sky && this.gpu.settled(scene.sky), open = !this.terrains[this.body] || !!this.tiles || !this.site.credit.length;
+			if ((sky && open && (!this.figuresOn || !!this.marks) && (this.home.id !== "moon" || !!this.moon?.places) && !this.picked.missing && !this.stats.loading) || performance.now() > end) break;
 			await new Promise(r => setTimeout(r, 30));
 		}
 		const { eye, scene } = this.compose(Infinity), w = this.text.width, h = this.text.height, im = await this.gpu.snapshot(eye, scene, w, h);
 		const out = document.createElement("canvas"), over = document.createElement("canvas"); out.width = over.width = w; out.height = over.height = h;
 		const g = out.getContext("2d")!; g.putImageData(im, 0, 0);
-		if (labels) { this.labels.draw(over.getContext("2d")!, eye, this.cam.view.zoom, this.cam.view.pitch, this.named, this.dpr, true, (a, b) => this.tiles?.heightAt(a, b) ?? null); this.skyNames(over.getContext("2d")!, eye, scene); g.drawImage(over, 0, 0); }
+		if (labels) { this.labels.draw(over.getContext("2d")!, eye, this.cam.view.zoom, this.cam.view.pitch, this.named, this.dpr, true, (a, b) => this.tiles?.heightAt(a, b) ?? null, this.home === EARTH && this.light_ && this.cam.view.zoom > PHOTO[0] ? scene.light : undefined); this.skyNames(over.getContext("2d")!, eye, scene); g.drawImage(over, 0, 0); }
 		return out;
 	}
 	destroy(): void {

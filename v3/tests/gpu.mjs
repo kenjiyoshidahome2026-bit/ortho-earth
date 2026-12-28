@@ -35,10 +35,20 @@ try {
 			const p = await page.evaluate(([lon, lat]) => window.globe.project([lon, lat], 9), [clon - 471 / 90400, clat + 308 / 111000]); assert.ok(p, "a tree is in view"); }],
 		pylons: [{ lon: clon - 400 / 90400, lat: clat + 1150 / 111000, zoom: 18, pitch: 70, bearing: 60 }],
 		plan: [{ lon: clon - 400 / 90400, lat: clat + 1150 / 111000, zoom: 17.6, pitch: 0, bearing: 0 }],
+		// 地図の夜（日本の 21 時）。読める明るさは残す
+		nightcity: [{ lon: clon, lat: clat, zoom: 16.4, pitch: 58, bearing: 30 }, async () => { const c = await px(480, 600); assert.ok(c[0] + c[1] + c[2] < 420, `the city is dark: ${c}`); }, { hour: 12 }],
+		nighttown: [{ lon: clon, lat: clat, zoom: 14.6, pitch: 0, bearing: 0 }, null, { hour: 12 }],
+		nightfuji: [{ lon: flon, lat: flat, zoom: 11.3, pitch: 72, bearing: 20 }, async () => { const c = await px(480, 8); assert.ok(c[0] + c[1] + c[2] < 120, `the sky is dark: ${c}`); }, { hour: 12 }],
+		nightjapan: [{ lon: 138.5, lat: 36.5, zoom: 5, pitch: 0, bearing: 0 }, null, { hour: 12 }],
+		figures: [{ lon: 137, lat: -10, zoom: 1, pitch: 0, bearing: 0 }, null, { figures: true, hour: 15 }],
+		nightsky: [{ lon: flon, lat: flat, zoom: 12, pitch: 82, bearing: 150 }, null, { figures: true, hour: 13 }],
+		dawn: [{ lon: 100, lat: 25, zoom: 3.8, pitch: 0, bearing: 0 }, null, { hour: 0 }],
+		nightoff: [{ lon: clon, lat: clat, zoom: 14.6, pitch: 0, bearing: 0 }, () => green("evenly lit when the sunlight is off"), { hour: 12, light: false }],
 		// 宇宙：時刻を止めて描く。引いた地球（昼・夜・雲）・太陽系・月の全体と地面・土星・火星
 		space: [{ lon: 137, lat: 20, zoom: 0.8, pitch: 0, bearing: 0 }, async () => { const a = await px(480, 320), b = await px(5, 5); assert.ok(b[0] + b[1] + b[2] < 60, `space is dark: ${b}`); assert.ok(a[0] + a[1] + a[2] > 40, `the Earth is there: ${a}`); }],
 		night: [{ lon: -60, lat: 20, zoom: 0.8, pitch: 0, bearing: 0 }],
-		mix: [{ lon: 100, lat: 20, zoom: 2.5, pitch: 0, bearing: 0 }],
+		mix: [{ lon: 100, lat: 20, zoom: 3.25, pitch: 0, bearing: 0 }],
+		dusk: [{ lon: 40, lat: 20, zoom: 2.95, pitch: 0, bearing: 0 }, async () => { const night = await px(330, 330), day = await px(640, 330); assert.ok(night[0] + night[1] + night[2] < 150 && day[0] + day[1] + day[2] > 200, `night ${night}, day ${day}`); }],
 		inner: [{ lon: 137, lat: 60, zoom: -11.5, pitch: 0, bearing: 0 }],
 		outer: [{ lon: 137, lat: 60, zoom: -16, pitch: 0, bearing: 0 }],
 		moon: ["moon", {}, async () => { const c = await px(480, 320); assert.ok(c[0] > 40 && Math.abs(c[0] - c[2]) < 30, `the Moon is grey and lit: ${c}`); }],
@@ -73,12 +83,13 @@ try {
 	for (const [name, def] of Object.entries(cases)) {
 		if (only && !only.includes(name)) continue;
 		const [body, view, check, o = {}] = typeof def[0] === "string" ? def : ["earth", ...def];
-		await page.evaluate(([v, b, light]) => { const g = window.globe; g.setLight(light); g.jumpTo(v, b); }, [view, body, o.light ?? true]);
+		await page.evaluate(([v, b, light, hour, figures]) => { const g = window.globe; g.setLight(light); g.setFigures(figures); g.setTime(Date.UTC(2026, 11, 28, hour)); g.jumpTo(v, b); }, [view, body, o.light ?? true, o.hour ?? 3, !!o.figures]);
 		const t = Date.now(), url = await page.evaluate(() => window.shot(null));
 		writeFileSync(new URL(name + ".png", out), Buffer.from(url.split(",")[1], "base64"));
 		let r = "ok"; try { await check?.(); } catch (e) { r = "FAILED " + e.message; failed++; }
 		console.log(name.padEnd(8), r, Date.now() - t, "ms", JSON.stringify(await page.evaluate(() => window.globe.stats)));
 	}
+	await page.evaluate(() => { window.globe.setLight(true); window.globe.setFigures(false); window.globe.setTime(Date.UTC(2026, 11, 28, 3)); });
 	// 画面 → 地点 → 画面
 	const back = await page.evaluate(v => { window.globe.jumpTo(v); const p = window.globe.unproject(300, 400), s = window.globe.project([p[0], p[1]], p[2]); return Math.hypot(s[0] - 300, s[1] - 400); }, cases.fuji[0]);
 	if (!(back < 0.5)) { failed++; console.log("unproject → project is off by", back, "px"); }
