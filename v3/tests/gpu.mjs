@@ -100,6 +100,11 @@ try {
 		await page.evaluate(async () => { await globe.setFlat(true, true); await globe.flyTo({ lon: 139.7, lat: 35.7, zoom: 11 }); }); assert.deepEqual(await page.evaluate(() => [globe.flat, Math.round(globe.view.zoom)]), [false, 11]);
 		console.log("flat     ok");
 	} catch (e) { failed++; console.log("flat     FAILED", e.message); }
+	// 建物の後ろの字は出ない。真上からは調べもしない。答えが出たら、描くのをやめる
+	try {
+		const see = pitch => page.evaluate(async v => { await shot(v); const k = [...globe.sight.known.values()]; await new Promise(r => setTimeout(r, 600)); const n = globe.stats.frames; await new Promise(r => setTimeout(r, 400)); return { all: k.length, hidden: k.filter(Boolean).length, more: globe.stats.frames - n, errors: [...errors] }; }, { lon: clon, lat: clat, zoom: 17, pitch, bearing: 30 });
+		const down = await see(0), tilted = await see(30); assert.equal(down.all, 0, "nothing is asked from above"); assert.ok(tilted.hidden > 5 && tilted.hidden < tilted.all * 0.6, `some names are behind buildings: ${JSON.stringify(tilted)}`); assert.equal(tilted.more, 0, "it comes to rest"); assert.deepEqual(tilted.errors, []); console.log("sight    ok");
+	} catch (e) { failed++; console.log("sight    FAILED", e.message); }
 	// 引いた直後（何も届かない間）も、描いてあった街が残る
 	try {
 		await page.evaluate(v => window.shot(v), { ...cases.town[0], zoom: 15.2 });

@@ -24,12 +24,14 @@ const app = await serve(join(root, "dist"), "/v3/"), data = await serve(join(roo
 const home = mkdtempSync(join(tmpdir(), "v3-save-")), url = `http://127.0.0.1:${port(app)}/v3/?src=http://127.0.0.1:${port(data)}/demo&lang=ja#16/${CITY[1]}/${CITY[0]}`;
 let ctx, page;
 /** ブラウザーを開く。2 度目は閉じてから開き直した形になる（端末の置き場は home に残る） */
-const launch = async () => {
+const launch = async (off = false) => {
 	ctx = await chromium.launchPersistentContext(home, { executablePath: process.env.CHROMIUM, args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"], viewport: { width: 700, height: 480 } });
 	// 画面の無い Chromium は WebGPU の canvas を映すと落ちる＝描く先だけ、映さない絵に替える
 	await ctx.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, ...a) { if (k !== "webgpu") return get.call(this, k, ...a); let c, tex; return { canvas: this, configure(o) { c = o; }, unconfigure() {}, getCurrentTexture: () => { if (!tex || tex.width !== this.width || tex.height !== this.height) { tex?.destroy(); tex = c.device.createTexture({ size: [this.width, this.height], format: c.format, usage: 16 | 1 | 4 }); } return tex; } }; }; });
 	page = await ctx.newPage(); page.on("pageerror", e => { console.log("page error:", e.message); process.exitCode = 1; });
-	await page.goto(url, { timeout: 15000 }); await page.waitForFunction(() => window.globe.view, null, { timeout: 30000 });
+	// 幕が上がる時（薄れ始める時）には、地面が揃っている
+	await page.addInitScript(() => { new MutationObserver((_, o) => { if (document.querySelector("#cover.gone")) { o.disconnect(); window.lifted = [window.globe?.picked.bare, window.globe?.picked.ground.length, Math.round(performance.now())]; } }).observe(document, { subtree: true, attributes: true, attributeFilter: ["class"] }); });
+	await page.goto(url, { timeout: 15000, waitUntil: "commit" }); await page.locator("#cover svg").waitFor({ timeout: 5000 }); await page.waitForFunction(() => window.globe?.view && !document.getElementById("cover"), null, { timeout: 30000 }); const [bare, , ms] = await page.evaluate(() => window.lifted); console.log(`cover: ${bare} missing, ${ms} ms`); assert.ok(off ? ms < 9000 : bare === 0, "the ground is there when the cover lifts, or nothing more comes");
 };
 /** 読み込みが落ち着いた時に、画面に出ているタイル（地面・建物）の番地 */
 const shown = async () => { await page.waitForFunction(() => { const l = [...window.globe.site.tiles.live], n = l.filter(t => t.mesh).length + l.filter(t => t.buildings).length, w = window; if (w.n !== n) { w.n = n; w.since = performance.now(); } return n > 5 && performance.now() - w.since > 3000; }, null, { timeout: 60000, polling: 200 }); return page.evaluate(() => [...window.globe.site.tiles.live].flatMap(t => [t.mesh && "g" + t.order + "/" + t.npix, t.buildings && "b" + t.order + "/" + t.npix]).filter(Boolean).sort()); };
@@ -45,7 +47,7 @@ try {
 	await page.screenshot({ path: out + "save-size.png" }); await save.click(); await page.locator("#saves li").waitFor({ timeout: 60000 }); await page.waitForFunction(() => /保存しました/.test(document.querySelector("#saves [role=status]").textContent)); await page.screenshot({ path: out + "save-done.png" });
 	console.log(await page.locator("#saves li").textContent());
 	await ctx.close(); app.close(); data.close(); app.closeAllConnections(); data.closeAllConnections(); const asked = data.count;
-	await launch(); const after = await shown(); assert.equal(data.count, asked);
+	await launch(true); const after = await shown(); assert.equal(data.count, asked);
 	// 画面に入る所のタイルは、全部そろう（画面の外の先読みは、保存していないので無くてよい）
 	const v = { lon: CITY[0], lat: CITY[1], zoom: 16 }, b = boxOf(v, 700, 480), on = new Set(); for (let i = -1; i <= 1; i += 0.05) for (let k = -1; k <= 1; k += 0.05) on.add(lonLatToNest(b.lon + b.dx * i, b.lat + b.dy * k, 12));
 	const has = (l, k, n) => l.includes(`${k}12/${n}`) || k === "g" && [0, 1, 2, 3].every(i => l.includes(`g13/${n * 4 + i}`));   // 地面は 1 段細かい 4 枚でもよい

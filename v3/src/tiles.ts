@@ -66,7 +66,7 @@ export class Workers {
 	stop(): void { for (const { w } of this.list) w.terminate(); this.waits.clear(); }
 }
 
-export interface Picked { ground: Tile[]; /** まだ無い所の下に敷く、粗い祖先（ground に隠れる） */ backs: Tile[]; buildings: Tile[]; trees: Tile[]; power: Tile[]; places: Tile[]; streets: Tile[]; /** まだ届いていない物の数 */ missing: number; /** 重ねて描くタイルの、下になる側の一番細かい段（無ければ -1） */ deep: number; /** 溶けて替わる途中のタイルが在る */ fading: boolean }
+export interface Picked { ground: Tile[]; /** まだ無い所の下に敷く、粗い祖先（ground に隠れる） */ backs: Tile[]; buildings: Tile[]; trees: Tile[]; power: Tile[]; places: Tile[]; streets: Tile[]; /** まだ届いていない物の数 */ missing: number; /** そのうち、地面 */ bare: number; /** 重ねて描くタイルの、下になる側の一番細かい段（無ければ -1） */ deep: number; /** 溶けて替わる途中のタイルが在る */ fading: boolean }
 export interface TilesOptions { gpu: Gpu; dpr: number; workers: number; budget: number; maxOrder: number; /** 段 0 の絵を使うのは、この zoom より引いた時だけ */ whole: number; changed(): void; failed(what: string): void }
 interface Want { t: Tile; job: "ground" | "buildings" | "trees" | "power" | "places" | "streets"; rank: number; /** 1 枚で広く埋まる粗い祖先 */ wide?: boolean }
 type Standing = "buildings" | "trees" | "power";
@@ -91,13 +91,13 @@ export class Tiles {
 	/** 目の場所から、描くタイルと頼むタイルを決める */
 	pick(eye: Eye, zoom: number, clearance: number, now = Infinity): Picked {
 		this.frame++; this.wants = []; this.spare.clear();
-		const cull = eye.flat ? chartCull(eye) : new Cull(eye), { dpr } = this.o, px = eye.focal * dpr, out: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], streets: [], missing: 0, deep: -1, fading: false }, backs = new Set<Tile>();
+		const cull = eye.flat ? chartCull(eye) : new Cull(eye), { dpr } = this.o, px = eye.focal * dpr, out: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], streets: [], missing: 0, bare: 0, deep: -1, fading: false }, backs = new Set<Tile>();
 		const aim = along(eye.pos, eye.fwd, eye.dist);
 		// 引いた所では、画面の全部を 1 つの段で描く（段ごとに絵の調子が少し違う＝混ざると継ぎ目が見える）。寄った所では遠いほど粗くする
 		let even = 0; while (tileSide(even) * px / eye.dist > SPLIT) even++; if (even > EVEN) even = -1;
 		// 取る順＝画面の中心に近い順（v2 の結論：手前からでも奥からでもなく、見ている所から埋まるのがいちばん綺麗）
 		const rank = (t: Tile) => len(sub(t.center, aim));
-		const want = (t: Tile, job: Want["job"], rank: number, wide = false) => { out.missing++; this.wants.push({ t, job, rank, wide }); };
+		const want = (t: Tile, job: Want["job"], rank: number, wide = false) => { out.missing++; if (job === "ground") out.bare++; this.wants.push({ t, job, rank, wide }); };
 		const near = (s: { c: V3; r: number }) => eye.flat ? eye.dist : Math.max(len(sub(s.c, eye.pos)) - s.r, clearance, 1);
 		/** 下に敷く。届いたばかりなら、そのまた下に、前から在る祖先も敷く */
 		const lay = (t: Tile): void => { if (backs.has(t)) return; backs.add(t); out.deep = Math.max(out.deep, t.order); melt(t); };

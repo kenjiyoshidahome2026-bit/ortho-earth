@@ -14,7 +14,7 @@ import { MODELS, PROP_STRIDE, WIRE_STRIDE, models } from "./props.ts";
 import type { Props } from "./props.ts";
 import type { Ball, Dot, OrbitLine, Sky } from "./space.ts";
 import { DOT_STRIDE, writeDot } from "./space.ts";
-import { CLOUD, MODEL, BALL, BALL_CELLS, BUILDING, BUILDING_CHOSEN, DOT, FIGURE, GROUND, GROUND_MELT, MIP, ORBIT, RING, PROP, ROAD, SKY, WIRE } from "./shaders.ts";
+import { CLOUD, MODEL, BALL, BALL_CELLS, BUILDING, BUILDING_CHOSEN, DOT, FIGURE, GROUND, GROUND_MELT, MIP, ORBIT, RING, PROP, ROAD, SIGHT_TEST, SKY, WIRE } from "./shaders.ts";
 import { MODEL_STRIDE } from "./glb.ts";
 import type { Model } from "./glb.ts";
 import { BUILDING as TONE, ROADS } from "./style.ts";
@@ -26,7 +26,7 @@ interface Standing extends Drawable { born: number }
 export interface PropMesh extends Standing { items: GPUBuffer; ranges: [number, number][]; wires: GPUBuffer | null }
 export interface BuildingMesh extends Standing { vertices: GPUBuffer; indices: GPUBuffer; count: number }
 export interface ModelMesh extends Drawable { vertices: GPUBuffer; indices: GPUBuffer; parts: { first: number; count: number; group: GPUBindGroup }[] }
-export interface Scene { /** 寄った地図の雲の濃さ（0＝描かない） */ clouds: number; /** 建物の細かい形。chosen＝選んだ印 */ models: { mesh: ModelMesh; chosen: boolean }[]; /** 細かい形と入れ替わった棟＝描かない三角形 */ holes: Map<BuildingMesh, [number, number][]>; /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 平らな地図の、反対の端に描くもう 1 枚 */ copy?: boolean; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number }[]; buildings: BuildingMesh[]; /** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
+export interface Scene { /** 奥行きを残す（この後、字が隠れているかを調べる） */ keep: boolean; /** 寄った地図の雲の濃さ（0＝描かない） */ clouds: number; /** 建物の細かい形。chosen＝選んだ印 */ models: { mesh: ModelMesh; chosen: boolean }[]; /** 細かい形と入れ替わった棟＝描かない三角形 */ holes: Map<BuildingMesh, [number, number][]>; /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 平らな地図の、反対の端に描くもう 1 枚 */ copy?: boolean; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number }[]; buildings: BuildingMesh[]; /** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
 /** 引いた時の材料（初めて宇宙が見えた時に読む） */
 export interface SkyAssets { stars: ArrayBuffer }
 interface SpacePipes { ball: GPURenderPipeline; ring: GPURenderPipeline; dot: GPURenderPipeline; orbit: GPURenderPipeline; figure: GPURenderPipeline }
@@ -52,7 +52,7 @@ export class Gpu {
 	/** 天体の絵が届いた */
 	changed: () => void = () => {};
 	private offsets: GPUBuffer; private smooth: GPUSampler; private linear: GPUSampler;
-	private targets: { w: number; h: number; n: Samples; color: GPUTexture | null; depth: GPUTexture } | null = null;
+	private targets: { w: number; h: number; n: Samples; color: GPUTexture | null; depth: GPUTexture } | null = null; private near = 1; private sights: { 1: GPUComputePipeline; 4: GPUComputePipeline } | null = null;
 
 	/** canvas＝null なら画面に出さない（snapshot だけ） */
 	static async create(canvas: HTMLCanvasElement | null, lost: (why: string) => void): Promise<Gpu> {
@@ -254,7 +254,7 @@ export class Gpu {
 	}
 
 	private writeFrame(eye: Eye, s: Scene): void {
-		const { right: r, up: u, fwd: f, pos } = eye, sx = 2 * eye.focal / eye.w, sy = 2 * eye.focal / eye.h, near = clamp(s.clearance * 0.2, 0.5, 1e5);
+		const { right: r, up: u, fwd: f, pos } = eye, sx = 2 * eye.focal / eye.w, sy = 2 * eye.focal / eye.h, near = this.near = clamp(s.clearance * 0.2, 0.5, 1e5);
 		const [lon, lat, alt] = toLonLat(pos), top = frameAt(lon, lat), h = Math.max(alt, 2);
 		// 光は北西の上から（地面の陰影と同じ向き）
 		const g = toLonLat(along(pos, f, eye.dist)), k = frameAt(g[0], g[1]), sun = unit(along(along([k.u[0] * 0.8, k.u[1] * 0.8, k.u[2] * 0.8], k.n, 0.45), k.e, -0.55));
@@ -270,8 +270,8 @@ export class Gpu {
 		if (!out) return;
 		if (this.targets?.w !== w || this.targets.h !== h || this.targets.n !== n) {
 			this.targets?.color?.destroy(); this.targets?.depth.destroy();
-			const t = (format: GPUTextureFormat) => device.createTexture({ size: [w, h], format, sampleCount: n, usage: GPUTextureUsage.RENDER_ATTACHMENT });
-			this.targets = { w, h, n, color: n > 1 ? t(this.format) : null, depth: t(this.depthFormat) };
+			const t = (format: GPUTextureFormat, more = 0) => device.createTexture({ size: [w, h], format, sampleCount: n, usage: GPUTextureUsage.RENDER_ATTACHMENT | more });
+			this.targets = { w, h, n, color: n > 1 ? t(this.format) : null, depth: t(this.depthFormat, GPUTextureUsage.TEXTURE_BINDING) };
 		}
 		this.writeFrame(eye, s);
 		const ground = s.ground.map(g => g.mesh), all: Drawable[] = [...ground, ...s.buildings, ...s.props, ...s.models.map(m => m.mesh)], tail = all.length - s.models.length, off = new Float32Array(all.length * 8);
@@ -281,7 +281,7 @@ export class Gpu {
 		const { color } = this.targets, pipes = this.pipes[n], view = out.createView();
 		const enc = device.createCommandEncoder(), p = enc.beginRenderPass({
 			colorAttachments: [color ? { view: color.createView(), resolveTarget: view, clearValue: [0, 0, 0, 1], loadOp: "clear", storeOp: "discard" } : { view, clearValue: [0, 0, 0, 1], loadOp: "clear", storeOp: "store" }],
-			depthStencilAttachment: { view: this.targets.depth.createView(), depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: "discard", stencilClearValue: 0, stencilLoadOp: "clear", stencilStoreOp: "discard" },
+			depthStencilAttachment: { view: this.targets.depth.createView(), depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: s.keep ? "store" : "discard", stencilClearValue: 0, stencilLoadOp: "clear", stencilStoreOp: "discard" },
 		});
 		p.setBindGroup(0, this.frameGroup); p.setVertexBuffer(1, this.offsets);
 		p.setPipeline(pipes.building);
@@ -308,6 +308,16 @@ export class Gpu {
 		// 電線は空の後（透ける線が空の上にも乗る）
 		if (s.grow[2]) { p.setPipeline(pipes.wire); s.props.forEach((d, i) => { if (!d.wires) return; p.setVertexBuffer(0, d.wires); p.setVertexBuffer(1, this.offsets, (props + i) * 32, 32); p.draw(4, d.wires.size / WIRE_STRIDE); }); }
 		p.end(); device.queue.submit([enc.finish()]);
+	}
+	/** 直前のコマ（Scene.keep で描いた物）の奥行きと比べる。asks＝画面の点 0〜1 の x, y・奥行きの限り・0。限りより手前に何か在れば 1 */
+	async behind(asks: Float32Array<ArrayBuffer>): Promise<Uint32Array> {
+		const { device } = this, count = asks.length / 4, size = count * 4; if (!this.targets) return new Uint32Array(count); const { depth, n } = this.targets;
+		if (!this.sights) { const make = (code: string) => device.createComputePipeline({ layout: "auto", compute: { module: device.createShaderModule({ code }) } }); this.sights = { 1: make(SIGHT_TEST(1)), 4: make(SIGHT_TEST(4)) }; }
+		const pipe = this.sights[n], input = this.buffer(asks, GPUBufferUsage.STORAGE), near = this.buffer(new Float32Array([this.near, 0, 0, 0]), GPUBufferUsage.UNIFORM), out = device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC }), back = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+		const enc = device.createCommandEncoder(), p = enc.beginComputePass(); p.setPipeline(pipe);
+		p.setBindGroup(0, device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: depth.createView({ aspect: "depth-only" }) }, { binding: 1, resource: { buffer: input } }, { binding: 2, resource: { buffer: out } }, { binding: 3, resource: { buffer: near } }] }));
+		p.dispatchWorkgroups(Math.ceil(count / 64)); p.end(); enc.copyBufferToBuffer(out, 0, back, 0, size); device.queue.submit([enc.finish()]);
+		try { await back.mapAsync(GPUMapMode.READ); return new Uint32Array(back.getMappedRange().slice(0)); } finally { for (const b of [input, near, out, back]) b.destroy(); }
 	}
 	/** 出した仕事を GPU が終えるまで */
 	done(): Promise<unknown> { return this.device.queue.onSubmittedWorkDone(); }

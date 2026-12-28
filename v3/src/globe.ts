@@ -18,11 +18,12 @@ import { bodyPos } from "./ephem.ts";
 import type { Place } from "./worker.ts";
 import type { SourceNote } from "./data.ts";
 import { hitSphere } from "./pick.ts";
+import { Sight } from "./sight.ts";
 import type { Building } from "./pick.ts";
 import { Figures, Space, readStars } from "./space.ts";
 import type { Sky } from "./space.ts";
 import type { FigureFile } from "./space.ts";
-import { BUILDINGS, CLOUDS, GREENS, LIGHT, NIGHT, PHOTO, SATELLITE, TREES, WIRES } from "./style.ts";
+import { BUILDINGS, CLOUDS, GREENS, LABEL_TILT_FADE, LIGHT, NIGHT, PHOTO, SATELLITE, SIGHT, TREES, WIRES } from "./style.ts";
 import { Models } from "./models.ts";
 import { Tiles, lastZoom } from "./tiles.ts";
 import type { Picked, Tile } from "./tiles.ts";
@@ -63,7 +64,7 @@ const MIN_CLEARANCE = 20;
 /** 地球が開いて平らになるまで */
 const FOLD_MS = 1300, /** 開く前に、引いた地球の絵から地図の絵へ替わる時間。その間の開き具合 0〜PEEL は、見た目には球のまま */ PEEL_MS = 250, PEEL = 1e-4;
 /** これより高い所から見れば、恒星と天体が見える（m） */
-const SPACE_FROM = 3e5, NONE: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], streets: [], missing: 0, deep: -1, fading: false };
+const SPACE_FROM = 3e5, NONE: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], streets: [], missing: 0, bare: 0, deep: -1, fading: false };
 /** 表＝地球から見える面の星（他は太陽直下） */
 const FROM_EARTH = new Set(["moon", "mercury", "venus"]);
 /** 星ごとの持ち物。tiles＝null なら絵だけの星（か、束をまだ開いていない） */
@@ -86,7 +87,7 @@ export class Globe {
 	private site: Site; private sites = new Map<string, Site>(); private terrains: Record<string, Terrain> = {}; private space = new Space(); private opening = false; private figuresOn = false; private marks: Figures | null = null; private high = false; private satellite_: boolean; private hasSatellite = false; private time_: number | null; private light_: boolean; private moon: Pick<Tile, "places"> | null = null; private clock: ReturnType<typeof setTimeout> | 0 = 0; private trip: { t0: number; f: ReturnType<typeof voyage>; to: View; done(): void } | null = null;
 	private cam: Camera; private gpu: Gpu; private labels: Labels; private streets: Streets; private input: Input;
 	private el: HTMLElement; private canvas: HTMLCanvasElement; private text: HTMLCanvasElement; private g: CanvasRenderingContext2D; private dpr: number;
-	private picked: Picked = NONE;
+	private picked: Picked = NONE; private sight = new Sight();
 	private on_: { [K in keyof GlobeEvents]: Set<(v: GlobeEvents[K]) => void> } = { move: new Set(), body: new Set(), sky: new Set(), frame: new Set(), pick: new Set(), idle: new Set(), error: new Set() };
 	private raf = 0; private last = 0; private movedAt = 0; private rest: ReturnType<typeof setTimeout> | 0 = 0; private scale = 0; private gpuMs = 10; private timing = false; private frames = 0; private lastView = ""; private fly: { t0: number; f: ReturnType<typeof flight>; done(): void } | null = null;
 	/** true＝注視点の高さを地面に合わせ続ける（開いた時・飛んだ時）。手で動かしたら止める */
@@ -352,8 +353,10 @@ export class Globe {
 		if (moved) this.movedAt = now;
 		const busy = !!this.fly || !!this.trip || !!this.fold || this.input.active || now - this.movedAt < REST_MS;
 		const { eye, scene } = this.compose();
+		scene.keep = !this.sight.busy && this.sight.on;
 		this.paint(eye, scene, busy);
 		const fading = this.write(this.g, eye, scene, false);
+		if (scene.keep) this.sight.send(a => this.gpu.behind(a)).then(again => { if (again && !this.dead) this.wake(); }, e => { if (!this.dead) this.emit("error", `sight: ${(e as Error).message}`); });
 		clearTimeout(this.clock); if ((scene.sky || this.home === EARTH && this.light_) && this.time_ === null) this.clock = setTimeout(() => this.wake(), 30000);   // 実時間：自転の分だけ空が回る
 		this.emit("frame", undefined); if (moved) this.emit("move", this.view);
 		clearTimeout(this.rest);
@@ -387,6 +390,20 @@ export class Globe {
 		}
 		const c = this.clearance(); if (c < MIN_CLEARANCE) cam.height += MIN_CLEARANCE - c;
 	}
+	/** 空の材料が届き、星の束が開いているか */
+	private backdrop(s: Scene): boolean { return (!this.high || !!s.sky && this.gpu.settled(s.sky)) && (!this.terrains[this.body] || !!this.tiles || !this.site.credit.length); }
+	/** 今の視点の絵が、見せられるまで揃うのを待つ：地面と空は全部、建物や字は、その後 extra ms まで。3 秒の間なにも届かなければ（通信が無い時など）、在る物で始める。長くても wait ms で終わる。progress＝揃った割合（減らない） */
+	async ready(progress: (share: number) => void = () => {}, wait = 10000, extra = 1500): Promise<void> {
+		const t0 = performance.now(); let most = 1, share = 0, since = 0, before = -1, came = t0;
+		for (;;) {
+			const { scene } = this.compose(), { missing, bare } = this.picked, back = this.backdrop(scene), now = performance.now(), left = missing + (back ? 0 : 4);
+			if (left !== before) { before = left; came = now; }
+			most = Math.max(most, left); progress(share = Math.max(share, 1 - left / most)); if (back && !bare) since ||= now;
+			if (this.dead || !left || since && now - since > extra || this.picked.ground.length && now - came > 3000 || now - t0 > wait) break;
+			await new Promise(r => setTimeout(r, 50));
+		}
+		progress(1); this.wake();
+	}
 	/** 届いたばかりの物が、まだ伸びている */
 	private growing(s: Scene): boolean { return [...s.buildings, ...s.props].some(d => s.now - d.born < GROW_MS); }
 	private compose(now = performance.now()): { eye: Eye; scene: Scene } {
@@ -404,7 +421,8 @@ export class Globe {
 		// 下敷きが在る間は、細かい段を先に描き、その画素に粗い段を重ねない（それより粗い地面も同じ列に入れる＝下敷きを突き抜けない）。奥行きは変えない＝建物の埋めた足元が地面の上に出ない
 		const { backs, deep } = this.picked, ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, fade: t.fade, rank: t.order <= deep ? t.order + 1 : 255, copy: false, t })).flatMap(g => eye.flat && torn(chartSpan(eye.flat, g.t.sphere())) ? [g, { ...g, copy: true }] : [g]).sort((a, b) => b.rank - a.rank);
 		const chosen = this.chosenMesh(), fine = earth && this.models?.view(this.cam.view, this.picked.buildings, now), mark = fine && chosen ? fine.owner(chosen.mesh, chosen.first) : null;
-		return { eye, scene: { clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, models: fine ? fine.models.map(mesh => ({ mesh, chosen: mesh === mark })) : [], holes: fine ? fine.holes : new Map(), ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
+		this.sight.on = earth && !eye.flat && z >= BUILDINGS.rise[0] && pitch > SIGHT.pitch && pitch < LABEL_TILT_FADE[1] && this.picked.buildings.length > 0;
+		return { eye, scene: { keep: this.sight.on, clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, models: fine ? fine.models.map(mesh => ({ mesh, chosen: mesh === mark })) : [], holes: fine ? fine.holes : new Map(), ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
 			sky: high && this.gpu.hasSpace ? this.alone(this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_), spread) : null, rise: this.rise, clearance } };
 	}
 
@@ -416,8 +434,8 @@ export class Globe {
 	/** 字を描く（地名・線の名前・空）。まだ現れる途中の字が在れば true */
 	private write(g: CanvasRenderingContext2D, eye: Eye, scene: Scene, still: boolean): boolean {
 		const { zoom, pitch } = this.cam.view, sun = this.home === EARTH && this.light_ && (this.flat || zoom > this.ball[0]) ? scene.light : undefined, dim = this.dark, dusk = (NIGHT.dusk[0] + NIGHT.dusk[1]) / 2;
-		const a = this.labels.draw(g, eye, zoom, pitch, this.named, this.dpr, still, (a, b) => this.tiles?.heightAt(a, b) ?? null, sun, dim);
-		const b = !eye.flat && this.streets.draw(g, eye, zoom, pitch, this.picked.streets.map(t => t.streets!), this.dpr, this.labels.boxes, this.labels.veil, still, p => dim || !!sun && dot(unit(p), sun) < dusk);
+		this.sight.begin(); const a = this.labels.draw(g, eye, zoom, pitch, this.named, this.dpr, still, (a, b) => this.tiles?.heightAt(a, b) ?? null, sun, dim, this.sight);
+		const b = !eye.flat && this.streets.draw(g, eye, zoom, pitch, this.picked.streets.map(t => t.streets!), this.dpr, this.labels.boxes, this.labels.veil, still, p => dim || !!sun && dot(unit(p), sun) < dusk, this.sight);
 		this.skyNames(g, eye, scene); return a || b;
 	}
 	private skyNames(g: CanvasRenderingContext2D, eye: Eye, s: Scene): void {
@@ -430,13 +448,14 @@ export class Globe {
 	async snapshot({ labels = true, wait = 30000 }: { labels?: boolean; wait?: number } = {}): Promise<HTMLCanvasElement> {
 		const end = performance.now() + wait;
 		for (;;) {
-			this.use(); this.follow(1000); const { scene } = this.compose(), sky = !this.high || !!scene.sky && this.gpu.settled(scene.sky), open = !this.terrains[this.body] || !!this.tiles || !this.site.credit.length;
-			if ((sky && open && (!this.figuresOn || !!this.marks) && (this.home.id !== "moon" || !!this.moon?.places) && !this.picked.missing && !this.stats.loading && !this.models?.busy && (!this.clouds_ || this.home !== EARTH || this.gpu.openClouds())) || performance.now() > end) break;
+			this.use(); this.follow(1000); const { scene } = this.compose();
+			if ((this.backdrop(scene) && (!this.figuresOn || !!this.marks) && (this.home.id !== "moon" || !!this.moon?.places) && !this.picked.missing && !this.stats.loading && !this.models?.busy && (!this.clouds_ || this.home !== EARTH || this.gpu.openClouds())) || performance.now() > end) break;
 			await new Promise(r => setTimeout(r, 30));
 		}
 		const { eye, scene } = this.compose(Infinity), w = this.text.width, h = this.text.height, im = await this.gpu.snapshot(eye, scene, w, h);
 		const out = document.createElement("canvas"), over = document.createElement("canvas"); out.width = over.width = w; out.height = over.height = h;
 		const g = out.getContext("2d")!; g.putImageData(im, 0, 0);
+		if (labels && scene.keep) { const { sight, gpu } = this; for (let i = 0; i < 3; i++) { this.write(over.getContext("2d")!, eye, scene, true); if (!await sight.send(a => gpu.behind(a))) break; } }
 		if (labels) { this.write(over.getContext("2d")!, eye, scene, true); g.drawImage(over, 0, 0); }
 		return out;
 	}

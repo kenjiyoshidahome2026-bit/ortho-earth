@@ -3,7 +3,8 @@ import { toScreen } from "./camera.ts";
 import type { Eye } from "./camera.ts";
 import { A, F, dot, ecef, len, smoothstep, sub, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
-import { BUILDINGS, LABEL_TILT_FADE, NIGHT, PLACES, at } from "./style.ts";
+import { BUILDINGS, LABEL_TILT_FADE, NIGHT, PLACES, SIGHT, at } from "./style.ts";
+import type { Sight } from "./sight.ts";
 import type { PlaceStyle } from "./style.ts";
 import type { Tile } from "./tiles.ts";
 import type { Place } from "./worker.ts";
@@ -42,7 +43,7 @@ export class Labels {
 		return out;
 	}
 	/** 描く。sun＝太陽の向き（地図の夜を描く時だけ）：夜の所の字は、明るい字に暗い縁（dim＝どこでもそうする）。まだ薄れていく途中の字が在れば true。still＝途中を省いて仕上がりを描く */
-	draw(g: Ctx, eye: Eye, zoom: number, pitch: number, tiles: Pick<Tile, "places">[], dpr: number, still = false, ground?: (lon: number, lat: number) => number | null, sun?: V3, dim = false): boolean {
+	draw(g: Ctx, eye: Eye, zoom: number, pitch: number, tiles: Pick<Tile, "places">[], dpr: number, still = false, ground?: (lon: number, lat: number) => number | null, sun?: V3, dim = false, sight?: Sight): boolean {
 		const f = ++this.frame, now = performance.now(), step = still ? 1 : Math.min(0.5, (now - this.last) / 180); this.last = now;
 		const items = new Set<Item>(); for (const t of tiles) if (t.places) for (const it of this.read(t.places, g)) items.add(it);
 		g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, eye.w, eye.h);
@@ -60,12 +61,12 @@ export class Labels {
 		list.sort((a, b) => a.it.weight - b.it.weight || b.it.alpha - a.it.alpha);
 		const boxes: Box[] = this.boxes = []; this.veil = veil; let fading = false;
 		g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 3;
-		for (const { it, x, y } of list) {
+		for (const { it, x, y, z } of list) {
 			const size = it.size || at(it.style.size, zoom), spot = it.style.dot, dark = dim || !!sun && dot(unit(it.p), sun) < (NIGHT.dusk[0] + NIGHT.dusk[1]) / 2; g.strokeStyle = it.style.halo ?? (dark ? NIGHT.halo : "rgba(255,255,255,.9)"); g.font = `${it.style.italic ? "italic " : ""}${it.style.bold ? 600 : 500} ${size}px ${FONT}`;
 			const w = it.width * size / 2 + 6, h = size / 2 + 5, cx = spot ? x + spot.r + w : x;
 			const box = (slot: number): Box => [spot ? x - spot.r - 2 : x - w, y - h + slot * size, cx + w, y + h + slot * size], free = (b: Box) => !boxes.some(o => o[0] < b[2] && o[2] > b[0] && o[1] < b[3] && o[3] > b[1]);
 			// 国名は前のコマの位置から試す＝動かしても上下に跳ねない
-			const slot = boxes.length >= 250 ? undefined : (it.style.world && !spot ? [it.slot, ...SLOTS] : [0]).find(s => free(box(s))), fits = slot !== undefined;
+			const slot = boxes.length >= 250 || sight?.hidden(it.key, eye, it.p, [x, y, z], SIGHT.place, it.seen === f - 1 && it.alpha > 0) ? undefined : (it.style.world && !spot ? [it.slot, ...SLOTS] : [0]).find(s => free(box(s))), fits = slot !== undefined;
 			if (fits) { boxes.push(box(slot)); it.slot = slot; }
 			it.alpha = Math.max(0, Math.min(1, (it.seen === f - 1 || still ? it.alpha : 0) + (fits ? step : -step))); it.seen = f;
 			if (it.alpha > 0 && it.alpha < 1) fading = true;
