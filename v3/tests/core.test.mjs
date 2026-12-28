@@ -77,6 +77,7 @@ test("版の印：目録は時刻・中身は焼いた時刻と大きさを URL 
 	await net.fetch("https://a/b/index.json"); await net.fetch("https://a/b/face1.pmtiles");
 	net.know({ made: "2026-12-28T06:00:31Z", faces: [0, { file: "face1.pmtiles", bytes: 7 }], parts: { files: [{ file: "parts/face1-5-15-12.pmtiles", bytes: 9 }] } });
 	for (const f of ["face1", "parts/face1-5-15-12", "face0"]) await net.fetch(`https://a/b/${f}.pmtiles`);
+	await net.fetch("https://huggingface.co/x/index.json"); assert.equal(seen.pop(), "https://huggingface.co/x/index.json");
 	assert.match(seen[0], /index\.json\?t=\d+$/); assert.equal(seen[1], "https://a/b/face1.pmtiles");
 	assert.deepEqual(seen.slice(2).map(u => u.split("?v=")[1]), [7, 9, 0].map(n => `2026-12-28T06%3A00%3A31Z-${n}`));
 });

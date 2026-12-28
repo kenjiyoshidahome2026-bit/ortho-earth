@@ -41,6 +41,7 @@ export const versioned = (get: typeof fetch): { fetch: typeof fetch; know(catalo
 	return {
 		fetch: (u, o) => {
 			const url = String(u), file = nameOf(url);
+			if (url.startsWith("https://huggingface.co/")) return get(url, o);   // 置き場が自分で版を管理し、回数の制限も在る＝印を付けない
 			if (/^index[^/]*\.json$/.test(file)) return get(`${url}?t=${Math.floor(Date.now() / 300e3)}`, o);
 			return get(known ? `${url}?v=${encodeURIComponent(`${made}-${bytes.get(file) ?? 0}`)}` : url, o);
 		},
