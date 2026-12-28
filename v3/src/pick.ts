@@ -5,6 +5,8 @@ import type { Data } from "./data.ts";
 import { tileCenter } from "./ground.ts";
 import { along, clamp, cross, dot, smoothstep, sub, toLonLat, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
+import { within } from "./footprint.ts";
+import type { Footprint } from "./footprint.ts";
 import { BUILDINGS } from "./style.ts";
 
 export interface Building {
@@ -39,6 +41,16 @@ export async function pickBuilding(data: Data, { order, npix, eye, dir, rise, fa
 	const shape = new Float64Array(best.count * 2);
 	for (let i = 0; i < best.count; i++) { const k = indices[best.first + i] * W, [lon, lat] = toLonLat([v[k] + center[0], v[k + 1] + center[1], v[k + 2] + center[2]]); shape[2 * i] = lon; shape[2 * i + 1] = lat; }
 	return { t, first: best.first, count: best.count, building: { height: best.height, layer: best.layer, props: best.props(), shape } };
+}
+/** 真ん中が外形の中に在る棟の三角形を、外形ごとに集める（細かい形と入れ替える所） */
+export async function hideBuildings(data: Data, order: number, npix: number, footprints: Footprint[]): Promise<[number, number][][]> {
+	const spans: Span[] = [], mesh = await buildBuildings(data, order, npix, spans), center = tileCenter(order, npix), W = BUILDING_STRIDE / 4, out = footprints.map((): [number, number][] => []); if (!mesh) return out;
+	for (const s of spans) {
+		const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity];
+		for (let i = s.first; i < s.first + s.count; i++) for (let k = 0; k < 3; k++) { const v = mesh.vertices[mesh.indices[i] * W + k]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
+		const [lon, lat] = toLonLat([0, 1, 2].map(k => center[k] + (lo[k] + hi[k]) / 2) as V3); footprints.forEach((f, i) => { if (within(f, lon, lat)) out[i].push([s.first, s.count]); });
+	}
+	return out;
 }
 /** 半直線が球を通る所の手前（通らなければ Infinity） */
 export function hitSphere(o: V3, d: V3, c: V3, r: number): number {

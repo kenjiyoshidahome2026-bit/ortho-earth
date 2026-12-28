@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { createServer } from "vite";
 import { CITY, FUJI } from "./make-demo-places.mjs";
 
+const MODEL = JSON.parse(readFileSync(new URL("../public/demo/models/index.json", import.meta.url), "utf8")).items[0];
 const { chromium } = createRequire(import.meta.url)("playwright"), dpr = +(process.argv[2] ?? 1), out = new URL("./shots/", import.meta.url);
 mkdirSync(out, { recursive: true });
 const server = await (await createServer({ root: new URL("..", import.meta.url).pathname, logLevel: "error", server: { port: 0 } })).listen();
@@ -36,6 +37,14 @@ try {
 			const p = await page.evaluate(([lon, lat]) => window.globe.project([lon, lat], 9), [clon - 471 / 90400, clat + 308 / 111000]); assert.ok(p, "a tree is in view"); }],
 		pylons: [{ lon: clon - 400 / 90400, lat: clat + 1150 / 111000, zoom: 18, pitch: 70, bearing: 60 }],
 		ropeway: [{ lon: clon - 700 / 90400, lat: clat + 700 / 111000, zoom: 15.4, pitch: 0, bearing: 0 }, async () => { const c = await px(480, 320); assert.ok(c[0] < 175 && Math.abs(c[0] - c[1]) < 25, `the ropeway crosses the middle: ${c}`); }],
+		model: [{ ...MODEL, zoom: 17.3, pitch: 60, bearing: 25 }, async () => {   // 細かい形：タイルの棟と入れ替わり、押すと色が変わる
+			const at = await page.evaluate(m => window.globe.project([m.lon, m.lat], m.ground + m.height * 0.9), MODEL), [x, y] = at.map(Math.round), roof = await px(x, y); assert.ok(roof[0] > roof[2] + 60, `the red roof is there: ${roof}`);
+			assert.deepEqual(await page.evaluate(() => { const s = window.globe.compose().scene; return [s.models.length, [...s.holes.values()].map(h => h.length)]; }), [1, [1]]);
+			assert.ok(await page.evaluate(() => window.globe.attribution.some(c => c.text === "test model")), "its source is credited");
+			const wall = await page.evaluate(m => window.globe.project([m.lon, m.lat], m.ground + m.height * 0.4), MODEL); assert.ok(await page.evaluate(([x, y]) => window.globe.pick(x, y), wall), "it can be picked");
+			await page.evaluate(() => window.shot()); const c = await px(x, y); assert.ok(c[2] > c[0], `the chosen building is blue: ${c}`); await page.evaluate(() => window.globe.unpick());
+			await page.evaluate(v => window.shot(v), { ...MODEL, zoom: 16.5, pitch: 60, bearing: 25 }); assert.equal(await page.evaluate(() => window.globe.compose().scene.models.length), 0, "zoomed out, the plain building is back");
+		}],
 		plan: [{ lon: clon - 400 / 90400, lat: clat + 1150 / 111000, zoom: 17.6, pitch: 0, bearing: 0 }],
 		// 地図の夜（日本の 21 時）。読める明るさは残す
 		nightcity: [{ lon: clon, lat: clat, zoom: 16.4, pitch: 58, bearing: 30 }, async () => { const c = await px(480, 600); assert.ok(c[0] + c[1] + c[2] < 420, `the city is dark: ${c}`); }, { hour: 12 }],

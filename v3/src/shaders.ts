@@ -198,6 +198,20 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) h:
 `;
 /** 選んだ建物：色だけが違う。夜も色が分かるよう、暗さは半分 */
 export const BUILDING_CHOSEN = BUILDING.replace("F.tone.rgb", color(CHOSEN)).replace("dusk(v.p))", "0.5 * dusk(v.p))");
+/** 建物の細かい形（GLB）：絵と法線を持つ。光は建物と同じ。place.w＝選んだ印 */
+export const MODEL = COMMON + /* wgsl */`
+@group(1) @binding(0) var map: texture_2d<f32>;
+@group(1) @binding(1) var smp: sampler;
+struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f, @location(3) color: vec4f, @location(4) @interpolate(flat) chosen: f32 };
+@vertex fn vs(@location(0) a: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f, @location(3) color: vec4f, @location(4) place: vec4f) -> V { let p = a + place.xyz; return V(F.clip * vec4f(p, 1.0), p, n, uv, color, place.w); }
+@fragment fn fs(v: V) -> @location(0) vec4f {
+	let t = textureSample(map, smp, v.uv) * v.color; if (t.a < 0.5) { discard; }
+	var n = normalize(v.n); n = select(n, -n, dot(n, v.p) > 0.0);
+	let light = 0.72 + 0.32 * max(dot(n, F.sun.xyz), 0.0) + 0.08 * max(dot(n, F.eye.xyz), 0.0);
+	let c = mix(t.rgb, ${color(CHOSEN)}, 0.6 * v.chosen) * light;
+	return vec4f(haze(mix(c, dim(c), dusk(v.p) * (1.0 - 0.5 * v.chosen)), v.p), 1.0);
+}
+`;
 /** 木と鉄塔：型（高さ 1）を、1 本ごとの足元・高さ・向きへ写す */
 export const PROP = COMMON + /* wgsl */`
 struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) color: vec4f };
