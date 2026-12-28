@@ -1,4 +1,4 @@
-// 保存の画面：今の画面の範囲を端末に取り、一覧から飛ぶ・消す・新しくする。保存した範囲の地名は、いつもの検索の欄（app/find.ts）に混ぜる。
+// 保存の画面（設定の画面の中に開く）：今の画面の範囲を端末に取り、一覧から飛ぶ・消す・新しくする。保存した範囲の地名は、いつもの検索の欄（app/find.ts）に混ぜる。
 import { INDEX, plain } from "../app/find.ts";
 import type { Finder, Hit } from "../app/find.ts";
 import { NAMES } from "../app/pick.ts";
@@ -26,12 +26,12 @@ export function lookup(list: SavedPlace[], q: string, lang: string, limit = 5): 
 	}).sort((x, y) => x.s - y.s).slice(0, limit).map(x => x.hit);
 }
 
-export async function buildSaves(button: HTMLElement, box: HTMLElement, globe: Globe, sources: Sources, finder: Finder, lang: string, back: () => void): Promise<{ toggle(): void }> {
+export async function buildSaves(button: HTMLElement, box: HTMLElement, globe: Globe, sources: Sources, finder: Finder, lang: string, /** 設定の画面を閉じる */ back: () => void): Promise<{ toggle(): void }> {
 	const t = (s: string, ...v: unknown[]): string => (lang === "ja" && JA[s] || s).replace(/\{(\d)\}/g, (_, i) => String(v[+i]));
 	const make = <K extends keyof HTMLElementTagNameMap>(tag: K, o: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: Node[]) => { const e = Object.assign(document.createElement(tag), o); e.append(...kids); return e; };
 	const button2 = (text: string, onclick: () => void, className = "") => make("button", { type: "button", textContent: t(text), onclick, className });
 	const now = make("p"), bar = make("progress", { max: 1, value: 0, hidden: true }), acts = make("div", { className: "row" }), list = make("ul");
-	now.setAttribute("role", "status"); box.setAttribute("aria-label", t("Save for offline use")); box.replaceChildren(make("h2", { textContent: t("Save for offline use") }), now, bar, acts, list);
+	now.setAttribute("role", "status"); box.setAttribute("aria-label", t("Save for offline use")); box.replaceChildren(now, bar, acts, list);
 	const abs = (u: string) => new URL(u, document.baseURI).href, opt = (u?: string | null) => u ? abs(u) : null;
 	const src: Sources = { map: sources.map.map(abs), dem: opt(sources.dem), places: opt(sources.places), buildings: sources.buildings.map(abs), power: opt(sources.power), satellite: opt(sources.satellite) };   // world＝頁と一緒に置く
 	const files = [INDEX + "base.json", ...lang === "en" ? [] : [`${INDEX}${lang}.json`], ...src.map[0].startsWith("https://r2.") ? [NAMES] : []];
@@ -51,7 +51,7 @@ export async function buildSaves(button: HTMLElement, box: HTMLElement, globe: G
 			const old = a.done && Object.entries(a.made).some(([u, m]) => made[u] && made[u][1] !== m), [w, h] = sizeOf(a.box).map(k => k < 10 ? k.toFixed(1) : Math.round(k)), near = nearest(a, lang);
 			const text = [near, t("about {0} × {1} km", w, h), a.done ? human(a.bytes) : t("Not finished"), new Date(a.at).toLocaleDateString(lang), ...old ? [t("Newer map data is saved elsewhere")] : []].filter(Boolean).join(" · ");
 			const again = !a.done || old ? [button2(a.done ? "Update" : "Continue", () => begin(a.box, a.zoom, a.id))] : [];
-			return make("li", {}, make("p", { textContent: text }), make("div", { className: "row" }, button2("Go", () => { toggle(); void globe.goTo("earth", { lon: a.box.lon, lat: a.box.lat, zoom: a.zoom, pitch: 0, bearing: 0 }); }), ...again, button2("Delete", () => void drop(a))));
+			return make("li", {}, make("p", { textContent: text }), make("div", { className: "row" }, button2("Go", () => { back(); void globe.goTo("earth", { lon: a.box.lon, lat: a.box.lat, zoom: a.zoom, pitch: 0, bearing: 0 }); }), ...again, button2("Delete", () => void drop(a))));
 		}));
 		for (const b of list.querySelectorAll("button")) b.disabled = !!worker;
 	};
@@ -81,13 +81,10 @@ export async function buildSaves(button: HTMLElement, box: HTMLElement, globe: G
 		w.postMessage({ type: "plan", sources: src, box: b, zoom, dpr: Math.max(2, devicePixelRatio), files, id } satisfies Order);
 	};
 	const toggle = (): void => {
-		const open = box.hidden; box.hidden = !open; button.ariaExpanded = String(open); if (!open) { back(); return; }
-		void load().then(() => { rows(); offer(); });
+		const open = box.hidden; box.hidden = !open; button.ariaExpanded = String(open);
+		if (open) void load().then(() => { rows(); offer(); });
 	};
 	globe.on("idle", () => { if (!box.hidden) offer(); }); globe.on("body", () => { if (!box.hidden) offer(); });
-	// 検索の欄とは同じ場所に開く＝どちらかだけ。途中の保存は閉じても続く
-	const search = document.getElementById("search")!; new MutationObserver(() => { if (!search.hidden) { box.hidden = true; button.ariaExpanded = "false"; } }).observe(search, { attributeFilter: ["hidden"] });
-	addEventListener("keydown", e => { if (e.key === "Escape" && !box.hidden && !e.defaultPrevented) toggle(); });
 	await load(); if (navigator.serviceWorker.controller && navigator.onLine) void packApp().catch(e => console.warn("offline app:", e));   // 頁の新しい版を写しておく
 	return { toggle };
 }

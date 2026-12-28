@@ -19,6 +19,7 @@ npm run demo       # 回線の要らない小さな束を public/demo/ に作る
 node tools/make-world.mjs   # 引いた時の地名と線の束 public/world/ を作り直す（材料は Natural Earth・できた物は repo に在る）
 node tools/make-sky.mjs <stars.8.json>   # 恒星・天体の名前・月の地名・絵の組 public/sky/ を作り直す（できた物は repo に在る）
 node tools/make-figures.mjs <constellations.lines.json> <constellations.json> <messier.json>   # 星座線・名前・メシエ天体（make-sky の後に）
+node tools/make-settings.mjs   # 設定の画面と操作法の文言（make-figures の後に）
 npm test           # 型検査と、画面の要らない検定
 npm run test:gpu   # 本物の WebGPU（Chromium の SwiftShader）で描いて画素を見る。絵は tests/shots/
 npm run test:save  # 組み立てた頁で範囲を保存し、サーバーを止めて開き直す
@@ -43,6 +44,7 @@ camera.ts  視点・飛び方           tiles.ts   どのタイルを描き、�
 gpu.ts / shaders.ts  描く（地面・道・建物・木と鉄塔・電線・空）
 worker.ts → data.ts  束を読む → ground.ts  地面の網と地図の絵 / lines.ts  道 / buildings.ts  建物の網 / props.ts  木・鉄塔・電線
 app/hud.ts 出典とスケール（頁の側）
+app/settings.ts 設定の画面と操作法（Esc）
 bodies.ts  天体の表       space.ts  天体と恒星の位置    ephem.ts  暦    moonnames.ts  月の地名
 pick.ts    押した所の建物を見つける
 style.ts   色と太さ               sources.ts  束の置き場
@@ -63,6 +65,8 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 地球は zoom 3 より引くと、正距円筒の絵（昼・夜の灯・雲）を貼った球だけになり、3 から 3.5 で地図に替わる。絵は `public/sky/` の 2048×1024。大きい物へは `bodies.ts` の `EARTH_PICTURES` で替える。
 - 月・火星・水星・金星は、地球と同じタイルの仕組みで、標高と色の束から描く（`bodies.ts` の `TERRAINS`）。束が読めなければ絵の球のまま。
 - 軌道の線は、輪の外へ出てから出す。内側からは向こう側の弧しか見えず、中心の星から外れた線に見えるため（今の星自身の軌道だけは別）。
+- **表示の入り切りと数の設定は、すべて設定の画面（`app/settings.ts`）に置く。** Esc か右上のボタンで開閉する。地図の上に残すのは、検索・北・現在地・設定・縮尺・出典だけ。操作法もここに在る（割り当てを `src/input.ts` で変えたら、表も直す）。文言は `tools/make-settings.mjs`。
+- 索道は送電線と同じ束（`Sources.power` の層 `aerialways`）から、道と同じ描き方で出す（`style.ts` の `ROADS` の最後）。
 - 太陽光・地球光・時刻・表と裏は v2 の月の頁と同じ決まり（`style.ts` の `LIGHT`）。引いた地球の昼と夜も同じ。
 - 場所の検索は頁の側（`app/find.ts`・`app/search.ts`）に置き、本体は知らない。世界の地名の索引（v2 と同じ物・初めて探した時に読む）と、日本語の時だけ地理院の住所検索、`緯度, 経度`、天体の名前。履歴は残さない（保存はオプションの側）。
 - 道・鉄道・川の名前は、線に沿って字を 1 つずつ置く（`streets.ts`・決まりは `style.ts` の `STREETS`）。束の同じ名前の線をつなぎ、線の 2 等分・4 等分…の点に置くので、動かしても名前の場所は変わらない。急な線では縦書き。名前は直しの束ではなく元の OSM の束から読む（v2 と同じ）。縁取りした字は 1 度だけ焼いて貼る。
@@ -76,7 +80,7 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 
 ## 保存とオフライン（オプション）
 
-- 右上の保存のボタンを初めて押した時に `save/` を読む。今の画面の範囲（北を上に真上から見た広さ）を、大きさを見せてから端末（IndexedDB）に取る。1 度に段 12 で 3000 枚まで。
+- 設定の画面の「オフライン用に保存」を初めて押した時に `save/` を読む。今の画面の範囲（北を上に真上から見た広さ）を、大きさを見せてから端末（IndexedDB）に取る。1 度に段 12 で 3000 枚まで。
 - 取る側は、地図と同じ読み手に同じタイルを頼ませ、その Range の頼みと答えをそのまま覚える。`public/sw.js`（Service Worker）が、同じ頼みに覚えた答えを返す。束の形式も本体も、保存を知らない。
 - Service Worker は最初の保存の後に付け、最後の範囲を消すと外す。保存しない人には何も増えない。
 - 頁そのものは、組み立てた版（`npm run build`）だけが端末に写る。`npm run dev` では、頁は手元のサーバーが返す。
@@ -103,6 +107,6 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 
 ## 次に移す物（順は未定）
 
-検索の履歴（オプション）・寄った地図の雲（オプション）・索道・LoD3・平らな地図（Equal Earth）・MapLibre 風の API。
+検索の履歴（オプション）・寄った地図の雲（オプション）・LoD3・平らな地図（Equal Earth）・MapLibre 風の API。
 
-今の限り：地名は建物に隠れない。地面の絵は、細かいタイルが届いた時にその場で切り替わる。
+今の限り：地名は建物に隠れない。
