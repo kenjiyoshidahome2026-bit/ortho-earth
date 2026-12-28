@@ -12,6 +12,8 @@ import { buildSettings } from "./settings.ts";
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!, q = new URLSearchParams(location.search), src = q.get("src"), lang = (q.get("lang") ?? navigator.language).split("-")[0];
 const say = (text: string): void => { $("message").textContent = text; $("message").hidden = !text; };
+/** 開いた時の幕を上げる */
+const lift = (): void => { const c = $("cover"); c.classList.add("gone"); setTimeout(() => c.remove(), 500); };
 try {
 	const at = parseHash(location.hash), sources = src === "public" ? PUBLIC : src ? { ...folder(src), world: "world/", ...src === "demo" && { models: "demo/models/", satellite: "demo/satellite/" }, bodies: src === "demo" ? { moon: { dem: "demo/moon-dem/", color: "demo/moon-color/", credit: [{ text: "Made-up Moon for tests" }] } } : TERRAINS } : DEFAULT, globe = await createGlobe({ target: $("globe"), view: at ?? {}, body: at?.body, time: at?.time, light: q.get("light") !== "0", satellite: q.get("sat") !== "0", sources, lang: q.get("lang") ?? undefined });
 	const onView = (): void => {
@@ -19,6 +21,7 @@ try {
 		arrow.style.transform = `perspective(60px) rotateX(${v.pitch}deg) rotate(${-v.bearing}deg)`;   // 針も地面と一緒に寝る
 		showScale($("scale"), metersPerPixel(v.zoom), v.zoom);
 	};
+	const shown = globe.setFlat(q.get("flat") === "1", true); void shown.then(() => globe.ready(n => $("cover").style.setProperty("--share", String(n)))).finally(lift);
 	globe.on("move", onView); onView();
 	globe.on("idle", v => history.replaceState(null, "", buildHash(v, globe.body, globe.live ? undefined : globe.time)));   // 止まってから書く（動く間に書くと Android で引っ掛かる）
 	globe.on("error", e => { console.warn(e); if (/device|GPU/i.test(e)) say("The GPU stopped. Please reload the page."); });
@@ -36,7 +39,7 @@ try {
 	const onBody = (): void => { showCredit($("credit"), globe.attribution, lang === "ja"); mark(globe.body); };
 	globe.on("body", onBody); onBody();
 	globe.on("sky", s => { const u = new URL(location.href); if (s.light) u.searchParams.delete("light"); else u.searchParams.set("light", "0"); if (s.figures) u.searchParams.set("figures", "1"); else u.searchParams.delete("figures"); if (s.flat) u.searchParams.set("flat", "1"); else u.searchParams.delete("flat"); if (sources.satellite && !s.satellite) u.searchParams.set("sat", "0"); else u.searchParams.delete("sat"); if (s.clouds) u.searchParams.set("clouds", "1"); else u.searchParams.delete("clouds"); u.hash = buildHash(globe.view, globe.body, s.live ? undefined : s.time); history.replaceState(null, "", u); });
-	if (q.get("figures") === "1") globe.setFigures(true); if (q.get("clouds") === "1") globe.setClouds(true); if (q.get("flat") === "1") void globe.setFlat(true, true);
+	if (q.get("figures") === "1") globe.setFigures(true); if (q.get("clouds") === "1") globe.setClouds(true);
 	$("north").title = $("north").ariaLabel = words["North up, flat"] ?? "North up, flat"; $("north").onclick = () => void globe.flyTo({ bearing: 0, pitch: 0 });   // 平面と立体は傾きで連続＝切り替えは置かず、ここで平面へ戻す
 	$("here").onclick = () => navigator.geolocation.getCurrentPosition(
 		p => { say(""); const to = { lon: p.coords.longitude, lat: p.coords.latitude }; if (globe.body === "earth") void globe.flyTo({ ...to, zoom: Math.max(globe.view.zoom, 15) }); else void globe.goTo("earth", to).then(() => globe.flyTo({ zoom: 15 })); },
@@ -45,6 +48,6 @@ try {
 	$("globe").focus({ preventScroll: true }); $("tools").addEventListener("click", () => $("globe").focus({ preventScroll: true }));
 	(window as unknown as { globe: unknown }).globe = globe;   // コンソールから触る
 } catch (e) {
-	console.error(e);
+	console.error(e); lift();
 	say(e instanceof NoWebGPU ? "This map needs WebGPU. Please open it in a recent version of Chrome, Edge, Safari or Firefox." : `The map could not be opened: ${(e as Error).message}`);
 }

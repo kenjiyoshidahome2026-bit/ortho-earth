@@ -378,3 +378,15 @@ struct V { @builtin(position) pos: vec4f, @location(0) color: vec4f };
 @vertex fn vs(@location(0) p: vec3f, @location(1) at: vec4f, @location(2) color: vec4f) -> V { return V(F.clip * vec4f(F.turn * p + at.xyz, 1.0), color); }
 @fragment fn fs(v: V) -> @location(0) vec4f { return v.color; }
 `;
+/** 字の足元が隠れているか（sight.ts）。奥行きの値は near / 目からの奥行き */
+export const SIGHT_TEST = (samples: 1 | 4): string => /* wgsl */`
+@group(0) @binding(0) var depth: ${samples > 1 ? "texture_depth_multisampled_2d" : "texture_depth_2d"};
+@group(0) @binding(1) var<storage, read> asks: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> hidden: array<u32>;
+@group(0) @binding(3) var<uniform> near: vec4f;
+@compute @workgroup_size(64) fn cs(@builtin(global_invocation_id) id: vec3u) {
+	if (id.x >= arrayLength(&asks)) { return; }
+	let a = asks[id.x]; let d = textureLoad(depth, vec2i(a.xy * vec2f(textureDimensions(depth))), 0);
+	hidden[id.x] = select(0u, 1u, d * a.z > near.x);
+}
+`;

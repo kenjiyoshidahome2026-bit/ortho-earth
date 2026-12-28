@@ -98,6 +98,8 @@ export const STREETS: readonly { layer: "roads" | "water"; kinds?: readonly stri
 export const STREET_ORDERS = [[13, 10], [15, 11]] as const;
 /** 建物が立っている時、この傾き（度）の間で文字を消す（深い傾きでは街並みを見せる） */
 export const LABEL_TILT_FADE = [40, 50] as const;
+/** 建物や山の後ろの字を隠す：これより傾けた時だけ（度）・足元の周りの、隠す物に数えない広さ（m）＝地名（棟の中に在る事が多い）と、線の名前 */
+export const SIGHT = { pitch: 12, place: 50, street: 8 } as const;
 
 /** 色の束がまだ読めない星の地の色 */
 export const BARE = "#77736e";
