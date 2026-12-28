@@ -41,6 +41,8 @@ try {
 		nightfuji: [{ lon: flon, lat: flat, zoom: 11.3, pitch: 72, bearing: 20 }, async () => { const c = await px(480, 8); assert.ok(c[0] + c[1] + c[2] < 120, `the sky is dark: ${c}`); }, { hour: 12 }],
 		nightjapan: [{ lon: 138.5, lat: 36.5, zoom: 5, pitch: 0, bearing: 0 }, null, { hour: 12 }],
 		figures: [{ lon: 137, lat: -10, zoom: 1, pitch: 0, bearing: 0 }, null, { figures: true, hour: 15 }],
+		messier: [{ lon: 48, lat: -14, zoom: 1, pitch: 0, bearing: 0 }, null, { figures: true, hour: 15 }],
+		andromeda: [{ lon: -128, lat: -24, zoom: 1, pitch: 0, bearing: 0 }, null, { figures: true, hour: 15 }],
 		nightsky: [{ lon: flon, lat: flat, zoom: 12, pitch: 82, bearing: 150 }, null, { figures: true, hour: 13 }],
 		dawn: [{ lon: 100, lat: 25, zoom: 3.8, pitch: 0, bearing: 0 }, null, { hour: 0 }],
 		nightoff: [{ lon: clon, lat: clat, zoom: 14.6, pitch: 0, bearing: 0 }, () => green("evenly lit when the sunlight is off"), { hour: 12, light: false }],
@@ -90,6 +92,15 @@ try {
 		console.log(name.padEnd(8), r, Date.now() - t, "ms", JSON.stringify(await page.evaluate(() => window.globe.stats)));
 	}
 	await page.evaluate(() => { window.globe.setLight(true); window.globe.setFigures(false); window.globe.setTime(Date.UTC(2026, 11, 28, 3)); });
+	// 引いた時は衛星の絵：海は濃い青・陸は絵の色・海だけのタイルにも穴が空かない・寄れば地図
+	if (!only || only.includes("satellite")) try {
+		const p = await browser.newPage({ viewport: { width: 960, height: 640 } }); await p.goto(server.resolvedUrls.local[0] + "tests/gpu.html"); await p.waitForFunction(() => window.ready);
+		await p.evaluate(async d => { const { folder } = await import("/src/globe.ts"); await window.start(d, { sources: { ...folder("/demo/"), world: "/world/", satellite: "/demo/satellite/" } }); window.globe.setTime(Date.UTC(2026, 11, 28, 14)); }, dpr);
+		const at = async (view, lon, lat) => p.evaluate(async ([v, lon, lat, d]) => { await window.shot({ pitch: 0, bearing: 0, ...v }, { labels: false }); const [x, y] = window.globe.project([lon, lat]); return window.pixel(Math.round(x * d), Math.round(y * d)); }, [view, lon, lat, dpr]);
+		const sea = await at({ lon: 145, lat: 33, zoom: 4.5 }, 155, 25), land = await at({ lon: 110, lat: 45, zoom: 4 }, 105, 48), map = await at({ lon: 145, lat: 33, zoom: 7.4 }, 145, 33);
+		assert.ok(sea[2] > sea[0] + 20 && sea[0] < 60, `the sea is deep blue: ${sea}`); assert.ok(land[1] > land[2] + 15 && land[0] < 150, `land shows the picture, by day even at night: ${land}`); assert.ok(map[0] < 120, `the map has its night: ${map}`);
+		assert.deepEqual(await p.evaluate(() => window.errors), []); await p.close(); console.log("satellite ok");
+	} catch (e) { failed++; console.log("satellite FAILED", e.message); }
 	// 画面 → 地点 → 画面
 	const back = await page.evaluate(v => { window.globe.jumpTo(v); const p = window.globe.unproject(300, 400), s = window.globe.project([p[0], p[1]], p[2]); return Math.hypot(s[0] - 300, s[1] - 400); }, cases.fuji[0]);
 	if (!(back < 0.5)) { failed++; console.log("unproject → project is off by", back, "px"); }

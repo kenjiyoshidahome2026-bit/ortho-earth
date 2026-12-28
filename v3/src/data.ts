@@ -72,6 +72,7 @@ export class Data {
 	private src: Sources;
 	/** 色の束（地球の他の星）の 1 枚を開く口と、束の一番細かい段 */
 	private paint: { bundle: Bundle; tiles: Lru<ImageBitmap | null> } | null = null; private color?: string;
+	private satellite: { bundle: Bundle; tiles: Lru<ImageBitmap | null> } | null = null;
 	constructor(src: Sources, color?: string) { this.src = src; this.color = color; }
 	/** 地球の他の星か（地図は無く、色の絵を貼る） */
 	get bare(): boolean { return this.color !== undefined; }
@@ -84,8 +85,22 @@ export class Data {
 		return null;
 	}
 
+	/** 衛星の絵を size 画素の 1 枚に組む。束の 1 枚は小さいので、細かい段の子を並べる。陸の外は透明・何も無ければ null・束が無ければ undefined */
+	async photo(order: number, npix: number, size: number): Promise<OffscreenCanvas | null | undefined> {
+		if (!this.satellite) return undefined;
+		const { bundle, tiles } = this.satellite, k = Math.min(bundle.maxOrder, order + Math.max(0, Math.round(Math.log2(size / (bundle.catalog.width ?? 256))))), d = k - order, m = 2 ** Math.max(0, d), cv = new OffscreenCanvas(size, size), g = cv.getContext("2d")!; let any = false;
+		const read = (o: number, id: number) => tiles.get(o + "/" + id, async () => { const b = await bundle.tile(o, id); return b && createImageBitmap(new Blob([b as BlobPart])); });
+		g.imageSmoothingQuality = "high";
+		await Promise.all(Array.from({ length: m * m }, async (_, i) => {
+			const im = await read(k, d < 0 ? up(npix, -d) : npix * m * m + i); if (!im) return; any = true;
+			const [x, y] = d < 0 ? cell(npix % 4 ** -d, -d) : cell(i, d), s = d < 0 ? size * 2 ** -d : size / m;
+			g.drawImage(im, d < 0 ? -x * size : x * s, d < 0 ? -y * size : y * s, s, s);
+		}));
+		return any ? cv : null;
+	}
+
 	/** 目録を読む。読めない束は無い物として続け、わけを返す（地図の束だけは必須） */
-	async open(): Promise<{ attribution: string[]; placeOrders: number[]; world: boolean; buildingOrder: number; powerOrder: number; problems: string[] }> {
+	async open(): Promise<{ attribution: string[]; placeOrders: number[]; world: boolean; satellite: boolean; buildingOrder: number; powerOrder: number; problems: string[] }> {
 		const problems: string[] = [], s = this.src;
 		const open = async (url: string | null, kind: string): Promise<Bundle | null> => {
 			if (!url) return null;
@@ -94,12 +109,13 @@ export class Data {
 		};
 		const [map, blds, place, dem, power, world] = await Promise.all([Promise.all(s.map.map(u => open(u, "vector"))), Promise.all(s.buildings.map(u => open(u, "vector"))), open(s.places, "vector"), open(s.dem, "raster-dem"), open(s.power ?? null, "vector"), open(s.world ?? null, "vector")]);
 		if (this.color) { const b = await open(this.color, "raster"); this.paint = b && { bundle: b, tiles: new Lru(32) }; }
+		if (s.satellite) { const b = await open(s.satellite, "raster"); this.satellite = b && { bundle: b, tiles: new Lru(64) }; }
 		if (this.bare) { if (!dem && !this.paint) throw new Error(problems.join("; ")); }
 		else if (!map[0]) throw new Error(`the map bundle cannot be read (${problems.join("; ")})`);
 		const live = (l: (Bundle | null)[], keep: number) => l[0] ? l.filter(b => !!b).map(b => new Vectors(b, keep)) : [];
 		this.map = live(map, 40); this.blds = live(blds, 6); this.place = place && new Vectors(place, 40); this.demBundle = dem; this.wires = power && new Vectors(power, 24); this.world = world && new Vectors(world, 24);
 		const attribution = [...new Set([...map, ...blds, place, dem, power, world].flatMap(b => b?.attribution ? [b.attribution] : []))];
-		return { attribution, placeOrders: place?.orders ?? [], world: !!world, buildingOrder: blds[0]?.maxOrder ?? -1, powerOrder: power?.maxOrder ?? -1, problems };
+		return { attribution, placeOrders: place?.orders ?? [], world: !!world, satellite: !!this.satellite, buildingOrder: blds[0]?.maxOrder ?? -1, powerOrder: power?.maxOrder ?? -1, problems };
 	}
 
 	/** 地図の層。道は一番細かいタイルから、面（陸・緑・水）は持っているタイルが見つかるまで粗い段へさかのぼる */

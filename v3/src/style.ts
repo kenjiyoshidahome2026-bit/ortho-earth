@@ -63,13 +63,13 @@ export const TREES = { grow: [17.6, 18.2] as const, conifer: [0.82, 0.89, 0.79],
 /** 鉄塔と電線：鉄塔が立つ区間・電線が現れる区間・色・たるみ（径間に対する割合）・電線の太さ（CSS px）・電線の間隔 gap m が fade px より細かく見える遠くでは消す */
 export const WIRES = { from: 16, rise: [16, 16.5] as const, show: [16.5, 17] as const, pylon: [0.64, 0.65, 0.67], wire: "#b0b2b6", sag: 0.035, width: 1.2, gap: 8, fade: [2.5, 9] as const };
 
-export interface PlaceStyle { rank: number; from: number; to: number; size: Stops; color: string; bold?: boolean; /** 点（色と半径 px）。字は点の右に置く */ dot?: { color: string; r: number }; /** 字の縁取り（既定＝白） */ halo?: string; italic?: boolean; /** 地面の高さに合わせて置き直す */ drape?: boolean; /** 引いた地球の縁では出さない */ world?: boolean }
+export interface PlaceStyle { rank: number; from: number; to: number; size: Stops; color: string; bold?: boolean; /** 点（色と半径 px・ring＝縁の色。無ければ字の縁取りと同じ）。字は点の右に置く */ dot?: { color: string; r: number; ring?: string }; /** 字の縁取り（既定＝白） */ halo?: string; italic?: boolean; /** 地面の高さに合わせて置き直す */ drape?: boolean; /** 引いた地球の縁では出さない */ world?: boolean }
 const INK = "#3b3a40", SOFT = "#5d5a63", MOON_HALO = "rgba(0,0,0,.85)";
 export const PLACES: Record<string, PlaceStyle> = {
 	// 引いた時の地名（Sources.world）。出始めと字の大きさは 1 件ごとに束が持つ（minzoom・size）
 	country: { rank: 0, from: 2, to: 7, size: [[0, 12]], color: "#3a3f4a", bold: true, world: true },
 	capital: { rank: 1, from: 2, to: 5.5, size: [[0, 10.5]], color: "#2b3b57", dot: { color: "#c8443c", r: 3 }, world: true },
-	metro: { rank: 2, from: 2, to: 5.5, size: [[0, 10]], color: "#2b3b57", dot: { color: "#2b3b57", r: 2.2 }, world: true },
+	metro: { rank: 2, from: 2, to: 5.5, size: [[0, 10]], color: "#2b3b57", dot: { color: "#ffffff", r: 2.6, ring: "#2b3b57" }, world: true },
 	city: { rank: 1, from: 5.5, to: 16, size: [[5, 12], [8, 13], [13, 17]], color: INK, bold: true },
 	town: { rank: 2, from: 9, to: 17, size: [[10, 12], [15, 15]], color: INK },
 	village: { rank: 3, from: 11, to: 18, size: [[13, 11], [16, 13]], color: "#4a4850" },
@@ -89,6 +89,8 @@ export const LABEL_TILT_FADE = [40, 50] as const;
 
 /** 色の束がまだ読めない星の地の色 */
 export const BARE = "#77736e";
+/** 衛星の絵（Sources.satellite）：この zoom の間で地図へ溶ける・引いた地球（昼・夜・雲の絵）とはこの間で替わる（衛星の絵そのものは、いつも昼）・海の色（浅い所・深い所）・氷の地面・その上の線の色 */
+export const SATELLITE = { fade: [6, 7.2] as [number, number], ball: [2, 2.5] as [number, number], sea: ["#1d4a70", "#081c3a"], ice: "#eef2f6", line: "#f3eef8", bare: "#5b6044" } as const;
 /** 引いた地球：この zoom より引けば昼・夜・雲の絵だけ、寄れば地図だけ（間はなめらかに替わる） */
 export const PHOTO: [number, number] = [3, 3.5];
 /** 太陽光（v2 の月・惑星の頁と同じ）：昼側の強め（太陽高度 24 度以上で全開）・夜の側の明るさ・月の夜の側の地球光（満地球の時）・陰影の濃さ [zoom, 濃さ] */

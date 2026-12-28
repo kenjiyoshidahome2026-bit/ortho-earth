@@ -64,3 +64,9 @@ test("星座線：端はどれも恒星の上に在る・88 の名前が日本�
 	for (let i = 0; i < s.length; i += 3) { let best = -1; for (let k = 0; k < n && best < 0.999999; k++) { const o = k * DOT_STRIDE; best = Math.max(best, s[i] * dv.getFloat32(o, true) + s[i + 1] * dv.getFloat32(o + 4, true) + s[i + 2] * dv.getFloat32(o + 8, true)); } if (best < 0.99999) off++; }   // 0.26 度
 	assert.ok(off / (s.length / 3) < 0.02, `${off} of ${s.length / 3} ends have no star`);
 });
+test("メシエ天体：110 個・v2 と同じ名前・正しい所に在る", async () => {
+	const { Figures } = await load("space.ts"), { eqToEcl } = await load("ephem.ts"), math = await load("math.ts"), { messier } = new Figures(JSON.parse(readFileSync(new URL("../public/sky/figures.json", import.meta.url), "utf8")), "ja");
+	assert.equal(new Set(messier.map(m => m.text.split(" ")[0])).size, 110);
+	const near = (text, kind, ra, dec) => { const m = messier.find(m => m.text === text); assert.equal(m?.kind, kind, text); assert.ok(math.dot(m.dir, eqToEcl(ra, dec)) > Math.cos(0.2 * Math.PI / 180), text); };
+	near("M31 アンドロメダ銀河", "galaxy", 10.685, 41.269); near("M45 プレアデス星団", "open", 56.75, 24.12); near("M13 ヘルクレス座球状星団", "globular", 250.42, 36.46); near("M42 オリオン大星雲", "nebula", 83.82, -5.39);
+});

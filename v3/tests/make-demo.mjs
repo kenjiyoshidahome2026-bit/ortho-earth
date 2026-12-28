@@ -86,15 +86,34 @@ function moonDem() {
 	const count = writeBundle(new URL("moon-dem/", OUT), { ellipsoid: "Moon", kind: "raster-dem", format: "hpxd", encoding: "hpxd-v4", width: W, minOrder: 0, maxOrder: 4, rootOrder: 0, orderStep: 2, attribution: "" }, tiles, false);
 	setHpxEllipsoid(); return count;
 }
+/** 衛星の絵（作り物・陸だけ＝海は透明） */
+function satellite() {
+	const W = 128, tiles = [];
+	for (const o of [0, 1, 2, 3]) for (let n = 0; n < 12 * 4 ** o; n++) {
+		const c = cellOf(o, n), raw = Buffer.alloc((W * 4 + 1) * W); let any = false;
+		for (let r = 0; r < W; r++) for (let k = 0; k < W; k++) {
+			const [lon, lat] = hpxPixelLonLat(o, c, W, k, r); if (lat < -60 || read(near, lon, lat) < 0.5) continue; any = true;
+			const dry = Math.exp(-(((Math.abs(lat) - 24) / 11) ** 2)) * (0.6 + 0.4 * Math.sin(lon / 25 + 1)), cold = Math.min(1, Math.max(0, (Math.abs(lat) - 62) / 10)), g = 0.85 + 0.3 * hill(lon, lat) * 0.5;
+			const mixed = [[52, 74, 38], [176, 146, 104], [226, 232, 238]].reduce((a, q, i) => a.map((v, j) => v + (q[j] - v) * [1, dry, cold][i])); raw.set([...mixed.map(v => Math.min(255, Math.round(v * g))), 255], r * (W * 4 + 1) + 1 + k * 4);
+		}
+		if (any) tiles.push({ order: o, npix: n, bytes: png(W, raw, 6) });
+	}
+	return writeBundle(new URL("satellite/", OUT), { kind: "raster", format: "webp", width: W, minOrder: 0, maxOrder: 3, attribution: "" }, tiles, false);
+}
+/** W×W の PNG（kind 2＝RGB・6＝RGBA） */
+function png(W, raw, kind) {
+	const chunk = (type, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length); b.write(type, 4, "latin1"); b.set(data, 8); b.writeUInt32BE(crc32(b.subarray(4, 8 + data.length)), 8 + data.length); return b; };
+	const head = Buffer.alloc(13); head.writeUInt32BE(W); head.writeUInt32BE(W, 4); head.set([8, kind, 0, 0, 0], 8);
+	return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
 /** 色：WebP の代わりに、同じ道を通る PNG */
 function moonColor() {
 	setHpxEllipsoid("MOON");
-	const W = 128, tiles = [], chunk = (type, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length); b.write(type, 4, "latin1"); b.set(data, 8); b.writeUInt32BE(crc32(b.subarray(4, 8 + data.length)), 8 + data.length); return b; };
-	const head = Buffer.alloc(13); head.writeUInt32BE(W); head.writeUInt32BE(W, 4); head.set([8, 2, 0, 0, 0], 8);
+	const W = 128, tiles = [];
 	for (const o of [0, 1]) for (let n = 0; n < 12 * 4 ** o; n++) {
 		const c = cellOf(o, n), raw = Buffer.alloc((W * 3 + 1) * W);
 		for (let r = 0; r < W; r++) for (let k = 0; k < W; k++) { const p = onMoon(...hpxPixelLonLat(o, c, W, k, r)), sea = Math.max(0, Math.sin(p[0] * 3 + p[2] * 2) * Math.sin(p[1] * 4 + 1)), v = Math.round(150 - 75 * Math.min(1, sea * 2)); raw.set([v, v, Math.round(v * 0.96)], r * (W * 3 + 1) + 1 + k * 3); }
-		tiles.push({ order: o, npix: n, bytes: Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]) });
+		tiles.push({ order: o, npix: n, bytes: png(W, raw, 2) });
 	}
 	const count = writeBundle(new URL("moon-color/", OUT), { ellipsoid: "Moon", kind: "raster", format: "webp", width: W, minOrder: 0, maxOrder: 1, attribution: "" }, tiles, false);
 	setHpxEllipsoid(); return count;
@@ -202,4 +221,4 @@ function places() {
 	return writeBundle(new URL("places/", OUT), { made: "2026-12-28T00:00:00.000Z", kind: "vector", format: "mlt", extent: EXT, layers: ["places"], minOrder: 6, maxOrder: 10, levels: { step: 4 }, attribution: "" }, tiles, true);
 }
 rmSync(OUT, { recursive: true, force: true });
-console.log(`map ${map()}, dem ${dem()}, buildings ${buildings()} (${blocks.length} houses), places ${places()}, power ${power()}, moon ${moonDem()} + ${moonColor()} tiles → v3/public/demo/`);
+console.log(`map ${map()}, dem ${dem()}, buildings ${buildings()} (${blocks.length} houses), places ${places()}, power ${power()}, moon ${moonDem()} + ${moonColor()}, satellite ${satellite()} tiles → v3/public/demo/`);
