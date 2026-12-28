@@ -65,8 +65,8 @@ fn tint(land_: vec3f, h: f32, z: f32, slope: vec2f) -> vec3f {
 @group(1) @binding(1) var smp: sampler;
 @group(1) @binding(2) var slopes: texture_2d<f32>;
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) h: f32 };
-@vertex fn vs(@location(0) a: vec3f, @location(1) uv: vec2f, @location(2) offset: vec4f, @location(3) h: f32) -> V {   // offset.w＝奥行きの倍率（下敷きは 1 より小さい）
-	let p = a + offset.xyz; var pos = F.clip * vec4f(p, 1.0); pos.z *= offset.w; return V(pos, uv, p, h);
+@vertex fn vs(@location(0) a: vec3f, @location(1) uv: vec2f, @location(2) offset: vec3f, @location(3) h: f32) -> V {
+	let p = a + offset; return V(F.clip * vec4f(p, 1.0), uv, p, h);
 }
 @fragment fn fs(v: V) -> @location(0) vec4f { 
 	let m = vec2f(textureDimensions(slopes)); let slope = textureSample(slopes, smp, (v.uv * (m - 2.0) + 1.0) / m).rg;
@@ -78,8 +78,8 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 export const ROAD = COMMON + byRoad("f32", "width", r => steps(r.width)) + byRoad("f32", "extra", r => r.casing ? steps(r.casing.add) : "0.0") + byRoad("f32", "begin", r => r.from.toFixed(1)) + byRoad("f32", "edged", r => (r.casing?.from ?? 99).toFixed(1)) + byRoad("vec3f", "fill", r => color(r.color)) + byRoad("vec3f", "edge", r => color(r.casing?.color ?? r.color)) + /* wgsl */`
 @group(1) @binding(0) var<uniform> K: vec4u;   // x＝道の種類・y＝縁なら 1
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) @interpolate(flat) size: vec2f, @location(3) @interpolate(flat) run: vec4f };
-@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec4f, @location(4) up: vec3f) -> V {
-	let a = a0 + offset.xyz; let b = b0 + offset.xyz; let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
+@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec3f, @location(4) up: vec3f) -> V {
+	let a = a0 + offset; let b = b0 + offset; let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
 	let q = vec2f(f32(i & 1u), f32(i >> 1u)); let end = select(a, b, q.x > 0.5);
 	let far = length(end); let z = F.more.x - log2(far); let px = far / F.more.y;   // px＝この場所の 1 画素（CSS）の m
 	var w = width(K.x, z) * smoothstep(begin(K.x, z) - 1.0, begin(K.x, z), z);
@@ -89,7 +89,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	let across = (q.y * 2.0 - 1.0) * pad; let turn = select(run.z, run.w, q.x > 0.5); let sign = q.x * 2.0 - 1.0;
 	let out = select(-sign * turn * across, sign * pad, turn >= ${ROUND}.0);   // 端：丸いなら余らせ、継ぎ目なら斜めに突き合わせる
 	let p = end + dir * out + side * across;
-	var pos = F.clip * vec4f(p, 1.0); pos.z *= 1.0015 * offset.w;   // 少しだけ手前へ＝斜面で帯の端が地面に潜らない
+	var pos = F.clip * vec4f(p, 1.0); pos.z *= 1.0015;   // 少しだけ手前へ＝斜面で帯の端が地面に潜らない
 	if (w <= 0.01) { pos = vec4f(2.0, 2.0, 2.0, 1.0); }
 	return V(pos, vec2f(q.x * len + out, across), p, vec2f(hw, len), run);
 }
@@ -111,7 +111,10 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) h:
 @vertex fn vs(@location(0) a: vec4f, @location(1) offset: vec3f, @location(2) up: vec4f, @location(3) tall: f32) -> V {   // up.w＝届いてからの伸び 0〜1
 	let least = ${BUILDINGS.tall}.0 * (1.0 - F.sun.w) * (1.0 - F.sun.w);   // 今の zoom で立つ棟の高さの下限
 	let rise = select(smoothstep(least * 0.8, least, tall), 1.0, F.sun.w >= 1.0) * up.w;
-	let p = a.xyz + offset - up.xyz * max(a.w - 0.3, 0.0) * (1.0 - rise); return V(F.clip * vec4f(p, 1.0), p, a.w);
+	// 立つ前は地面に敷いた足形。地面の格子は段ごとに少しずつ高さが違うので、足形は数 m 手前にある物として比べる＝地面と出たり消えたりしない
+	let p = a.xyz + offset - up.xyz * a.w * (1.0 - rise); var pos = F.clip * vec4f(p, 1.0);
+	let lift = min(${BUILDINGS.lift}.0 * (1.0 - rise) / max(-dot(normalize(p), up.xyz), 0.1), pos.w * 0.5); pos.z *= pos.w / (pos.w - lift);
+	return V(pos, p, a.w);
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	var n = normalize(cross(dpdx(v.p), dpdy(v.p))); n = select(n, -n, dot(n, v.p) > 0.0);   // 面の向き＝隣の画素との差から（法線を持たない）
