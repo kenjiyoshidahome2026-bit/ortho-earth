@@ -8,11 +8,13 @@ import type { Camera, View } from "./camera.ts";
 import { along, clamp, dot, len, smoothstep, sub, toLonLat, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
 
-export interface InputHost { cam: Camera; el: HTMLElement; /** 動かし始めた＝飛んでいる途中なら止める */ start(): void; moved(): void; /** 飛んで行く */ fly(v: Partial<View>): void }
+export interface InputHost { cam: Camera; el: HTMLElement; /** 動かし始めた＝飛んでいる途中なら止める */ start(): void; moved(): void; /** 飛んで行く */ fly(v: Partial<View>): void; /** 動かさずに押して離した。何かを押したなら true */ tap(x: number, y: number): boolean }
 type Pt = { x: number; y: number };
 
 /** ドラッグ 1 px・ホイール 1 px あたりの度と、ホイール 1 px あたりの zoom の段（つまむ動きは 1 回の量が小さいので強くする） */
 export const TURN = 0.344, TILT = 0.286, WHEEL_TURN = 0.573, WHEEL_ZOOM = 0.002, PINCH_ZOOM = 0.012;
+/** 星の見かけの半径がこれより小さければ（CSS px）、つまんで動かす代わりに周りを回る・1 px あたりの度 */
+const SMALL = 60, ORBIT = 0.35;
 /** 押している間の 1 秒あたり：動かす px・寄り引きの段・回転の度。⌘＋上下 1 回の傾きの度 */
 const KEY = { pan: 540, zoom: 1.68, turn: 75, tilt: 4 };
 /** 離した後の滑り（MapLibre の定数）：効き・速さの上限・減速 */
@@ -32,6 +34,9 @@ interface Glide { t: number; ms: number; done: number; pan: Pt; turn: number; ti
 export class Input {
 	/** 指が触れている・キーを押している・まだ滑っている */
 	get active(): boolean { return this.ptrs.size > 0 || this.held.size > 0 || this.zoomLeft !== 0 || this.tiltLeft !== 0 || this.glide !== null; }
+	/** true＝星から星へ渡っている間（手を受けない） */
+	locked = false;
+	private pressed: { t: number; x: number; y: number } | null = null;
 	private host: InputHost; private ptrs = new Map<number, Pt>(); private grab: V3 | null = null; private mode: "pan" | "turn" | "box" = "pan";
 	private two: { from: Map<number, Pt>; mode: "" | "tilt" | "free" } | null = null;
 	private box: { from: Pt; el: HTMLElement } | null = null;
@@ -44,7 +49,7 @@ export class Input {
 		for (const t of ["pointerup", "pointercancel"] as const) el.addEventListener(t, e => this.up(e), o);
 		el.addEventListener("pointerleave", () => { this.mouse = null; }, o);
 		el.addEventListener("wheel", e => this.wheel(e), { ...o, passive: false });
-		el.addEventListener("dblclick", e => { this.begin(); this.zoom(e.shiftKey ? -1 : 1, this.point(e)); }, o);
+		el.addEventListener("dblclick", e => { if (this.locked) return; this.begin(); this.zoom(e.shiftKey ? -1 : 1, this.point(e)); }, o);
 		el.addEventListener("contextmenu", e => e.preventDefault(), o);
 		el.addEventListener("keydown", e => this.key(e), o);
 		addEventListener("keyup", e => { this.shift = e.shiftKey; this.held.delete(e.key); }, o);
@@ -58,10 +63,10 @@ export class Input {
 	private get center(): Pt { const { cam } = this.host; return { x: cam.w / 2, y: cam.h / 2 }; }
 
 	private down(e: PointerEvent): void {
-		if (e.target instanceof Element && e.target.closest("button, a, input, select")) return;
+		if (this.locked || e.target instanceof Element && e.target.closest("button, a, input, select")) return;
 		const p = this.point(e), touch = e.pointerType === "touch";
 		this.begin(); this.zoomLeft = this.tiltLeft = 0; this.dropBox();
-		this.host.el.setPointerCapture(e.pointerId); this.ptrs.set(e.pointerId, p); this.trail = [];
+		this.host.el.setPointerCapture(e.pointerId); this.ptrs.set(e.pointerId, p); this.trail = []; this.pressed = this.ptrs.size === 1 && e.button === 0 ? { t: performance.now(), ...p } : null;
 		this.mode = e.button === 2 || e.ctrlKey ? "turn" : e.shiftKey && !touch ? "box" : "pan";
 		if (this.mode === "box") { const el = document.createElement("div"); el.style.cssText = "position:absolute;box-sizing:border-box;border:2px dotted #202020;background:rgba(0,0,0,.1);pointer-events:none"; this.box = { from: p, el }; }
 		this.regroup();
@@ -78,7 +83,7 @@ export class Input {
 			this.ptrs.set(e.pointerId, now);
 			if (this.ptrs.size > 2) return;
 			if (this.box) { this.drawBox(this.box, now); return; }
-			if (this.mode === "turn") this.turn(dx * TURN, dy * TILT); else this.pull(now);
+			if (this.mode === "turn") this.turn(dx * TURN, dy * TILT); else if (this.grab && this.host.cam.radius > SMALL) this.pull(now); else this.orbit(dx, dy);
 			this.trail.push({ t, x: dx, y: dy }); while (t - this.trail[0].t > WINDOW_MS) this.trail.shift();
 		}
 		this.host.moved();
@@ -100,6 +105,8 @@ export class Input {
 	}
 	private up(e: PointerEvent): void {
 		if (!this.ptrs.delete(e.pointerId)) return;
+		const q = this.pressed, at = this.point(e); this.pressed = null;
+		if (q && !this.ptrs.size && this.mode === "pan" && e.type === "pointerup" && performance.now() - q.t < 400 && Math.hypot(at.x - q.x, at.y - q.y) < 6 && this.host.tap(at.x, at.y)) { this.two = null; return; }
 		if (this.ptrs.size) { this.mode = "pan"; this.trail = []; this.regroup(); return; }
 		const now = performance.now(), l = this.trail.filter(r => now - r.t <= WINDOW_MS), s = l.length > 1 ? (l.at(-1)!.t - l[0].t) / 1000 : 0;
 		if (this.box) { if (e.type === "pointerup") this.fit(this.box.from, this.point(e)); this.dropBox(); }
@@ -124,6 +131,16 @@ export class Input {
 		const [lon, lat] = toLonLat(p); this.host.fly({ lon, lat, zoom: cam.view.zoom + Math.log2(Math.min(cam.w / w, cam.h / h)) });
 	}
 
+	/** 星が小さく見える所・星の外をつまんだ時：星の周りを回る */
+	private orbit(dx: number, dy: number): void {
+		const { cam } = this.host, v = cam.view, b = v.bearing * Math.PI / 180, east = dx * Math.cos(b) - dy * Math.sin(b), north = -dx * Math.sin(b) - dy * Math.cos(b);
+		cam.view = cam.fix({ ...v, lon: v.lon - east * ORBIT / Math.max(0.2, Math.cos(v.lat * Math.PI / 180)), lat: v.lat - north * ORBIT });
+	}
+	/** 画面の中心の地面を (dx, dy) だけ動かす */
+	private slide(dx: number, dy: number): void {
+		const c = this.center; if (this.host.cam.radius <= SMALL) { this.orbit(dx, dy); return; }
+		this.grab = this.hit(c); this.pull({ x: c.x + dx, y: c.y + dy });
+	}
 	/** つまんだ地面を p の下へ */
 	private pull(p: Pt): void {
 		const { cam } = this.host, to = this.grab && this.hit(p);
@@ -140,7 +157,8 @@ export class Input {
 	}
 	/** p の下の地面を動かさずに変える */
 	private around(p: Pt, change: () => void): void {
-		const { cam } = this.host, a = this.hit(p), wa = a && grazing(cam.eye().pos, a); change();
+		const { cam } = this.host; if (cam.radius <= SMALL) { change(); return; }
+		const a = this.hit(p), wa = a && grazing(cam.eye().pos, a); change();
 		const b = this.hit(p); if (!a || !b) return;
 		// 地球の縁に近い地面は、わずかな違いで何百 km も動く＝縁へ向かって弱め、縁の外（中心で寄り引き）へなめらかにつなぐ
 		const w = Math.min(wa!, grazing(cam.eye().pos, b)), r = len(a), m = unit(along(b, sub(a, b), w)); this.grab = [m[0] * r, m[1] * r, m[2] * r]; this.pull(p);
@@ -148,14 +166,14 @@ export class Input {
 	private zoomBy(d: number, p: Pt): void { const { cam } = this.host; this.around(p, () => { cam.view = cam.fix({ ...cam.view, zoom: cam.view.zoom + d }); }); }
 	private zoom(d: number, p: Pt): void { this.zoomLeft = clamp(this.zoomLeft + d, -3, 3); this.zoomAt = p; this.host.moved(); }
 	private wheel(e: WheelEvent): void {
-		e.preventDefault(); this.begin();
+		e.preventDefault(); if (this.locked) return; this.begin();
 		const px = e.deltaY * (e.deltaMode ? 40 : 1), p = this.point(e);
 		if (MAC ? e.metaKey : e.ctrlKey) { this.around(p, () => this.turn(px * WHEEL_TURN, 0)); this.host.moved(); return; }   // Mac の Ctrl＋ホイールはトラックパッドのつまむ動き＝寄り引き
 		this.zoom(-px * (e.ctrlKey ? PINCH_ZOOM : WHEEL_ZOOM), p);
 	}
 	private key(e: KeyboardEvent): void {
 		const { el } = this.host, k = e.key, mod = e.metaKey || e.ctrlKey, at = this.mouse ?? this.center;
-		if (e.target !== el || e.altKey) return;
+		if (e.target !== el || e.altKey || this.locked) return;
 		this.shift = e.shiftKey;
 		if (ARROWS[k]) {
 			this.begin();
@@ -174,7 +192,7 @@ export class Input {
 		let x = 0, y = 0; for (const k of this.held) { x += ARROWS[k].x; y += ARROWS[k].y; }
 		const s = ms / 1000, c = this.center;
 		if (this.shift) { const { cam } = this.host; this.around(this.mouse ?? c, () => { cam.view = cam.fix({ ...cam.view, zoom: cam.view.zoom + y * KEY.zoom * s, bearing: cam.view.bearing + x * KEY.turn * s }); }); }
-		else { this.grab = this.hit(c); this.pull({ x: c.x - x * KEY.pan * s, y: c.y + y * KEY.pan * s }); }
+		else this.slide(-x * KEY.pan * s, y * KEY.pan * s);
 	}
 	/** 1 コマ進める（押しているキー・ホイールの続き・手を離した後の滑り） */
 	tick(ms: number): void {
@@ -183,9 +201,9 @@ export class Input {
 		if (this.zoomLeft) { const step = near(this.zoomLeft, 0.004); this.zoomBy(step, this.zoomAt); this.zoomLeft -= step; }
 		if (this.tiltLeft) { const step = near(this.tiltLeft, 0.05); this.turn(0, step); this.tiltLeft -= step; }
 		if (this.glide) {
-			const g = this.glide, c = this.center; g.t += ms;
+			const g = this.glide; g.t += ms;
 			const k = 1 - (1 - Math.min(1, g.t / g.ms)) ** 3, d = k - g.done; g.done = k;
-			if (g.pan.x || g.pan.y) { this.grab = this.hit(c); this.pull({ x: c.x + g.pan.x * d, y: c.y + g.pan.y * d }); }
+			if (g.pan.x || g.pan.y) this.slide(g.pan.x * d, g.pan.y * d);
 			this.turn(g.turn * d, g.tilt * d);
 			if (g.t >= g.ms) this.glide = null;
 		}

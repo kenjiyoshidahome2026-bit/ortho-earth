@@ -1,12 +1,11 @@
 // カメラ：地面の 1 点（注視点）を、ある距離・方位・傾きから見る。
-// zoom は v2 と同じ目盛り（256 px で地球 1 周・緯度によらず同じ z ＝ 同じ縮尺）＝ URL の #z/lat/lon/45t/30r がそのまま通じる。
-import { A, D2R, R2D, along, clamp, cross, dot, ecef, frameAt, len, rayEllipsoid, sub, toLonLat, unit, wrapLon } from "./math.ts";
+// zoom は v2 と同じ目盛り（256 px でその星 1 周・緯度によらず同じ z ＝ 同じ縮尺）＝ URL の #z/lat/lon/45t/30r がそのまま通じる。
+import { A, D2R, R2D, along, clamp, cross, dot, ecef, frameAt, len, rayEllipsoid, slerp, smoothstep, sub, toLonLat, unit, wrapLon } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
 
 export interface View { lon: number; lat: number; zoom: number; /** 度・真上が 0 */ pitch: number; /** 度・北が 0・時計回り */ bearing: number }
-export const FOV = 50 * D2R, MIN_ZOOM = 1, MAX_ZOOM = 20, MAX_PITCH = 75;
-const M_PER_PX0 = 2 * Math.PI * A / 256;
-export const metersPerPixel = (zoom: number): number => M_PER_PX0 / 2 ** zoom;
+export const FOV = 50 * D2R, /** いちばん引くと、海王星と冥王星の軌道まで入る */ MIN_ZOOM = -17, MAX_ZOOM = 20, MAX_PITCH = 75;
+export const metersPerPixel = (zoom: number): number => 2 * Math.PI * A / 256 / 2 ** zoom;
 
 /** 1 コマぶんの目の位置と向き */
 export interface Eye { pos: V3; right: V3; up: V3; fwd: V3; /** 注視点の上向き */ ground: V3; dist: number; /** 焦点距離（CSS px） */ focal: number; w: number; h: number; /** 楕円体からの目の高さ */ alt: number }
@@ -15,12 +14,17 @@ export class Camera {
 	view: View; w = 1; h = 1;
 	/** 注視点の高さ（m）。動かしている間は据え置き＝山の上を通っても目が上下しない */
 	height = 0;
-	maxPitch: number;
+	maxPitch: number; maxZoom = MAX_ZOOM;
+	/** 星から星へ渡る間だけ：目の位置と向きをそのまま与える */
+	free: Eye | null = null;
 	constructor(view: View, maxPitch = MAX_PITCH) { this.maxPitch = maxPitch; this.view = this.fix(view); }
 	fix(v: View): View {
-		return { lon: wrapLon(v.lon), lat: clamp(v.lat, -90, 90), zoom: clamp(v.zoom, MIN_ZOOM, MAX_ZOOM), pitch: clamp(v.pitch, 0, this.maxPitch), bearing: wrapLon(v.bearing) };
+		return { lon: wrapLon(v.lon), lat: clamp(v.lat, -90, 90), zoom: clamp(v.zoom, MIN_ZOOM, this.maxZoom), pitch: clamp(v.pitch, 0, this.maxPitch), bearing: wrapLon(v.bearing) };
 	}
+	/** その星の見かけの半径（CSS px） */
+	get radius(): number { return 128 / Math.PI * 2 ** this.view.zoom; }
 	eye(): Eye {
+		if (this.free) return this.free;
 		const { lon, lat, zoom, pitch, bearing } = this.view, { e, n, u } = frameAt(lon, lat);
 		const focal = this.h / 2 / Math.tan(FOV / 2), dist = metersPerPixel(zoom) * focal;
 		const b = bearing * D2R, p = pitch * D2R;
@@ -36,7 +40,7 @@ export class Camera {
 		const back = unit(sub(eye.pos, p)), dist = len(sub(eye.pos, p));
 		const flat: V3 = along(eye.up, eye.fwd, 1);   // 真上からでも向きが決まる（上向きと前向きの和の水平成分）
 		this.height = h;
-		this.view = this.fix({ lon, lat, zoom: Math.log2(M_PER_PX0 * eye.focal / dist), pitch: Math.acos(clamp(dot(back, u), -1, 1)) * R2D, bearing: Math.atan2(dot(flat, e), dot(flat, n)) * R2D });
+		this.view = this.fix({ lon, lat, zoom: Math.log2(metersPerPixel(0) * eye.focal / dist), pitch: Math.acos(clamp(dot(back, u), -1, 1)) * R2D, bearing: Math.atan2(dot(flat, e), dot(flat, n)) * R2D });
 	}
 }
 /** 画面の点（CSS px）へ向かう半直線の向き */
@@ -70,18 +74,35 @@ export function dragGround(cam: Camera, from: V3, to: V3, roll = false): void {
 	cam.view = cam.fix({ ...cam.view, lon: lo, lat: la, bearing: bear });
 }
 
-/** "#5/35.7/139.7/45t/60r" を読む。形が違えば null */
-export function parseHash(hash: string): View | null {
-	const p = hash.replace(/^#/, "").split("/");
+/** 星から星へ渡る道：先に行き先へ向き直り、距離は対数で縮める。from・to＝行き先の星から見た目。t＝0〜1 */
+export function voyage(from: Eye, to: Eye): { ms: number; at(t: number): Eye } {
+	const d0 = len(from.pos), d1 = len(to.pos), u0 = unit(from.pos), u1 = unit(to.pos);
+	return {
+		ms: clamp(1800 + 260 * Math.abs(Math.log2(d0 / d1)), 2000, 5000),
+		at(t) {
+			if (t >= 1) return to;
+			const e = t * t * t * (t * (6 * t - 15) + 10), dir = slerp(u0, u1, e), d = d0 * (d1 / d0) ** e, pos: V3 = [dir[0] * d, dir[1] * d, dir[2] * d];
+			const look = smoothstep(0, 0.45, t), fwd = slerp(from.fwd, slerp([-dir[0], -dir[1], -dir[2]], to.fwd, e), look), up = slerp(from.up, to.up, look);
+			const right = unit(cross(fwd, Math.abs(dot(fwd, up)) > 0.999 ? from.right : up));
+			return { ...to, pos, fwd, right, up: cross(right, fwd), ground: dir, dist: d - A, alt: toLonLat(pos)[2] };
+		},
+	};
+}
+
+/** "#5/35.7/139.7/45t/60r" を読む。地球の他は頭に星の名（"#moon/4/0/0"）。形が違えば null */
+export function parseHash(hash: string): (View & { body?: string; time?: number }) | null {
+	const p = hash.replace(/^#/, "").split("/"), body = /^[a-z]+$/.test(p[0]) ? p.shift() : undefined;
 	const [zoom, lat, lon] = p.slice(0, 3).map(s => s === "" ? NaN : +s);
 	if (![zoom, lat, lon].every(Number.isFinite)) return null;
+	const when = p.find(s => s.startsWith("t="))?.slice(2), time = when === undefined ? undefined : Date.parse(when);
 	const tail = (k: string) => { const t = p.slice(3).find(s => new RegExp(`^-?[\\d.]+${k}$`).test(s)); return t ? parseFloat(t) : 0; };
-	return { zoom, lat, lon, pitch: tail("t"), bearing: tail("r") };
+	return { zoom, lat, lon, pitch: tail("t"), bearing: tail("r"), ...body && { body }, ...time !== undefined && Number.isFinite(time) && { time } };
 }
-export function buildHash(v: View): string {
-	const s = [v.zoom.toFixed(2), v.lat.toFixed(5), v.lon.toFixed(5)];
+export function buildHash(v: View, body = "earth", time?: number): string {
+	const s = [...body === "earth" ? [] : [body], v.zoom.toFixed(2), v.lat.toFixed(5), v.lon.toFixed(5)];
 	if (Math.round(v.pitch)) s.push(Math.round(v.pitch) + "t");
 	if (Math.round(v.bearing)) s.push(Math.round(v.bearing) + "r");
+	if (time !== undefined) s.push("t=" + new Date(time).toISOString().slice(0, 16) + "Z");
 	return "#" + s.join("/");
 }
 
@@ -102,7 +123,7 @@ export function flight(from: View, to: View, px: number): { ms: number; at(t: nu
 			else { w = w0 * Math.cosh(r0) / Math.cosh(rho * s + r0); u = w0 / (rho * rho) * (Math.cosh(r0) * Math.tanh(rho * s + r0) - Math.sinh(r0)) / u1; }
 			const k = Math.sin(ang), p: LonLat = k < 1e-9 ? [from.lon + (to.lon - from.lon) * u, from.lat + (to.lat - from.lat) * u]
 				: (m => [Math.atan2(m[1], m[0]) * R2D, Math.asin(clamp(m[2], -1, 1)) * R2D] as LonLat)(along([a[0] * Math.sin((1 - u) * ang) / k, a[1] * Math.sin((1 - u) * ang) / k, a[2] * Math.sin((1 - u) * ang) / k], b, Math.sin(u * ang) / k));
-			return { lon: p[0], lat: p[1], zoom: Math.log2(px * M_PER_PX0 / w), pitch: from.pitch + (to.pitch - from.pitch) * t, bearing: from.bearing + turn * t };
+			return { lon: p[0], lat: p[1], zoom: Math.log2(px * metersPerPixel(0) / w), pitch: from.pitch + (to.pitch - from.pitch) * t, bearing: from.bearing + turn * t };
 		},
 	};
 }

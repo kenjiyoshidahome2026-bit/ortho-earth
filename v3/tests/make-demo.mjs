@@ -1,11 +1,11 @@
-// 検定と手元の試しに使う小さな束を public/demo/ に作る（map・dem・places・buildings・power）。回線の要らない EqualTiles。
+// 検定と手元の試しに使う小さな束を public/demo/ に作る（map・dem・places・buildings・power と、作り物の月）。回線の要らない EqualTiles。
 // 本物なのは海岸線（Natural Earth・world-atlas）だけ。標高・街・建物は作り物＝絵の材料であって地図ではない。
 // 使い方：npm run demo → npm run dev → http://localhost:5173/?src=demo#15.5/35.681/139.767/55t
 import { readFileSync, rmSync } from "node:fs";
-import { deflateRawSync } from "node:zlib";
+import { crc32, deflateRawSync, deflateSync } from "node:zlib";
 import { createRequire } from "node:module";
 import { encodeTile } from "@maplibre/mlt";
-import { cellOf, hpxPixelLonLat, lonLatToNest, lonLatToXYF, nestOf, xyfToLonLat } from "equaltiles";
+import { cellOf, hpxPixelLonLat, lonLatToNest, lonLatToXYF, nestOf, setHpxEllipsoid, xyfToLonLat } from "equaltiles";
 import { encodeHpxDemDiff4, hpxUpsampleSub } from "equaltiles/hpxd";
 import { EXT, clipLine, clipPoly, feature, layer, local, writeBundle } from "../tools/bundle.mjs";
 import { CITY, FUJI } from "./make-demo-places.mjs";
@@ -65,6 +65,39 @@ function height(lon, lat) {
 	if (l < 0.5) return -5000 * Math.min(1, (1 - w) ** 2 * 1.2) - 5;
 	const flat = Math.min(1, metres([lon, lat], CITY) / 40000) ** 2, d = metres([lon, lat], FUJI);
 	return 4 + flat * (Math.max(0, w - 0.45) * 2600 * Math.max(0, hill(lon, lat)) + 3700 * Math.exp(-d / 9000) * (1 + 0.04 * Math.sin(Math.atan2(lat - FUJI[1], lon - FUJI[0]) * 17)));
+}
+/** 作り物の月：大小のクレーター（標高）と、海の暗さ（色） */
+const pits = Array.from({ length: 260 }, () => { const z = rnd() * 2 - 1, a = rnd() * 6.2832, s = Math.sqrt(1 - z * z); return { c: [s * Math.cos(a), s * Math.sin(a), z], r: 0.012 + 0.10 * rnd() ** 4 }; });
+const onMoon = (lon, lat) => { const a = lon * Math.PI / 180, b = lat * Math.PI / 180; return [Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a), Math.sin(b)]; };
+function moonHeight(lon, lat) {
+	const p = onMoon(lon, lat); let h = 900 * Math.sin(p[0] * 5 + 2 * p[1]) * Math.cos(p[2] * 4) + 120 * Math.sin(p[0] * 60) * Math.sin(p[1] * 70 + p[2] * 50);
+	for (const { c, r } of pits) { const d = Math.acos(Math.min(1, p[0] * c[0] + p[1] * c[1] + p[2] * c[2])) / r; if (d < 2.5) h += r * 28000 * (d < 1 ? 1.4 * d * d - 1 : 0.4 * Math.exp(-(d - 1) * 3)); }
+	return h;
+}
+function moonDem() {
+	setHpxEllipsoid("MOON");
+	const W = 128, tiles = [], recon = new Map();
+	for (const o of [0, 2, 4]) for (let n = 0; n < 12 * 4 ** o; n++) {
+		if (o === 4 && Math.floor(n / 256) !== 4) continue;   // 細かい段は表の 1 面だけ
+		const c = cellOf(o, n), h = new Float64Array(W * W); for (let r = 0; r < W; r++) for (let k = 0; k < W; k++) h[r * W + k] = moonHeight(...hpxPixelLonLat(o, c, W, k, r));
+		const up = o ? recon.get(o - 2 + "/" + Math.floor(n / 16)) : null, e = encodeHpxDemDiff4(h, up ? hpxUpsampleSub(up, n % 16, 2, W, 1) : null, W, 0, 2, 1);
+		if (e) { tiles.push({ order: o, npix: n, bytes: deflateRawSync(e.bytes) }); recon.set(o + "/" + n, e.recon); }
+	}
+	const count = writeBundle(new URL("moon-dem/", OUT), { ellipsoid: "Moon", kind: "raster-dem", format: "hpxd", encoding: "hpxd-v4", width: W, minOrder: 0, maxOrder: 4, rootOrder: 0, orderStep: 2, attribution: "" }, tiles, false);
+	setHpxEllipsoid(); return count;
+}
+/** 色：WebP の代わりに、同じ道を通る PNG */
+function moonColor() {
+	setHpxEllipsoid("MOON");
+	const W = 128, tiles = [], chunk = (type, data) => { const b = Buffer.alloc(12 + data.length); b.writeUInt32BE(data.length); b.write(type, 4, "latin1"); b.set(data, 8); b.writeUInt32BE(crc32(b.subarray(4, 8 + data.length)), 8 + data.length); return b; };
+	const head = Buffer.alloc(13); head.writeUInt32BE(W); head.writeUInt32BE(W, 4); head.set([8, 2, 0, 0, 0], 8);
+	for (const o of [0, 1]) for (let n = 0; n < 12 * 4 ** o; n++) {
+		const c = cellOf(o, n), raw = Buffer.alloc((W * 3 + 1) * W);
+		for (let r = 0; r < W; r++) for (let k = 0; k < W; k++) { const p = onMoon(...hpxPixelLonLat(o, c, W, k, r)), sea = Math.max(0, Math.sin(p[0] * 3 + p[2] * 2) * Math.sin(p[1] * 4 + 1)), v = Math.round(150 - 75 * Math.min(1, sea * 2)); raw.set([v, v, Math.round(v * 0.96)], r * (W * 3 + 1) + 1 + k * 3); }
+		tiles.push({ order: o, npix: n, bytes: Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]) });
+	}
+	const count = writeBundle(new URL("moon-color/", OUT), { ellipsoid: "Moon", kind: "raster", format: "webp", width: W, minOrder: 0, maxOrder: 1, attribution: "" }, tiles, false);
+	setHpxEllipsoid(); return count;
 }
 function dem() {
 	const W = 128, tiles = [], recon = new Map(), field = (o, n) => { const c = cellOf(o, n), h = new Float64Array(W * W); for (let r = 0; r < W; r++) for (let k = 0; k < W; k++) { const [lon, lat] = hpxPixelLonLat(o, c, W, k, r); h[r * W + k] = height(lon, lat); } return h; };
@@ -169,4 +202,4 @@ function places() {
 	return writeBundle(new URL("places/", OUT), { made: "2026-12-28T00:00:00.000Z", kind: "vector", format: "mlt", extent: EXT, layers: ["places"], minOrder: 6, maxOrder: 10, levels: { step: 4 }, attribution: "" }, tiles, true);
 }
 rmSync(OUT, { recursive: true, force: true });
-console.log(`map ${map()}, dem ${dem()}, buildings ${buildings()} (${blocks.length} houses), places ${places()}, power ${power()} tiles → v3/public/demo/`);
+console.log(`map ${map()}, dem ${dem()}, buildings ${buildings()} (${blocks.length} houses), places ${places()}, power ${power()}, moon ${moonDem()} + ${moonColor()} tiles → v3/public/demo/`);

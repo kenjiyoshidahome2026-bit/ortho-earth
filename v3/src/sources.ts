@@ -1,4 +1,7 @@
 // 束（EqualTiles）の置き場。どれも index.json の在るフォルダの URL。
+import { TERRAINS } from "./bodies.ts";
+import type { Terrain } from "./bodies.ts";
+
 /** 出典 1 つ。href・licence＝https の行き先 */
 export interface Credit { text: string; href?: string; licence?: string }
 export interface Sources {
@@ -14,6 +17,8 @@ export interface Sources {
 	power?: string | null;
 	/** 引いた時の地名と線（国名・首都・国境・川・湖＝tools/make-world.mjs が作る）。無ければ出さない */
 	world?: string | null;
+	/** 地球の他の、地面まで寄れる星（月・火星・水星・金星）の標高と色。無い星は絵だけ */
+	bodies?: Record<string, Terrain>;
 	/** 目録の出典に足す出典（目録に書かれていない物） */
 	credit?: Credit[];
 }
@@ -35,12 +40,12 @@ const WORLD = "world/";
 export const DEFAULT: Sources = {
 	map: [R2 + "jtrial-parts/base/", R2 + "jtrial/world/roads-patch/"], dem: R2 + "jtrial-parts/dem/", places: R2 + "jtrial/world/places/",
 	buildings: [R2 + "jtrial-parts/buildings/", R2 + "jtrial-parts/buildings-patch/"],
-	power: R2 + "jtrial/world/japan-infra/", world: WORLD, credit: [OSM, SELF, { text: "送電線の形：国土地理院最適化ベクトルタイルを加工して作成", href: "https://github.com/gsi-cyberjapan/optimal_bvmap" }, ...LOD2],
+	power: R2 + "jtrial/world/japan-infra/", world: WORLD, bodies: TERRAINS, credit: [OSM, SELF, { text: "送電線の形：国土地理院最適化ベクトルタイルを加工して作成", href: "https://github.com/gsi-cyberjapan/optimal_bvmap" }, ...LOD2],
 };
 /** 誰でも読める公開の束（Hugging Face） */
 export const PUBLIC: Sources = {
 	map: [HF + "equaltiles-osm-mlt/resolve/main/"], dem: HF + "equaltiles-dem/resolve/main/", places: HF + "equaltiles-osm-mlt/resolve/main/places/",
-	buildings: [HF + "equaltiles-osm/resolve/main/"], world: WORLD, credit: [OSM, SELF],
+	buildings: [HF + "equaltiles-osm/resolve/main/"], world: WORLD, bodies: TERRAINS, credit: [OSM, SELF],
 };
 /** 1 つのフォルダの下に map/ dem/ places/ buildings/ power/ を並べた置き場（手元の試し・検定） */
 export const folder = (base: string): Sources => {

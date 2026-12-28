@@ -59,8 +59,8 @@ export const TREES = { grow: [17.6, 18.2] as const, conifer: [0.82, 0.89, 0.79],
 /** 鉄塔と電線：鉄塔が立つ区間・電線が現れる区間・色・たるみ（径間に対する割合）・電線の太さ（CSS px）・電線の間隔 gap m が fade px より細かく見える遠くでは消す */
 export const WIRES = { from: 16, rise: [16, 16.5] as const, show: [16.5, 17] as const, pylon: [0.64, 0.65, 0.67], wire: "#b0b2b6", sag: 0.035, width: 1.2, gap: 8, fade: [2.5, 9] as const };
 
-export interface PlaceStyle { rank: number; from: number; to: number; size: Stops; color: string; bold?: boolean; /** 点（色と半径 px）。字は点の右に置く */ dot?: { color: string; r: number }; /** 引いた地球の縁では出さない */ world?: boolean }
-const INK = "#3b3a40", SOFT = "#5d5a63";
+export interface PlaceStyle { rank: number; from: number; to: number; size: Stops; color: string; bold?: boolean; /** 点（色と半径 px）。字は点の右に置く */ dot?: { color: string; r: number }; /** 字の縁取り（既定＝白） */ halo?: string; italic?: boolean; /** 地面の高さに合わせて置き直す */ drape?: boolean; /** 引いた地球の縁では出さない */ world?: boolean }
+const INK = "#3b3a40", SOFT = "#5d5a63", MOON_HALO = "rgba(0,0,0,.85)";
 export const PLACES: Record<string, PlaceStyle> = {
 	// 引いた時の地名（Sources.world）。出始めと字の大きさは 1 件ごとに束が持つ（minzoom・size）
 	country: { rank: 0, from: 2, to: 7, size: [[0, 12]], color: "#3a3f4a", bold: true, world: true },
@@ -73,7 +73,19 @@ export const PLACES: Record<string, PlaceStyle> = {
 	station: { rank: 4, from: 13, to: 21, size: [[13, 11], [18, 13]], color: SOFT },
 	quarter: { rank: 5, from: 14, to: 21, size: [[14, 11], [18, 12]], color: SOFT },
 	neighbourhood: { rank: 5, from: 14, to: 21, size: [[14, 11], [18, 12]], color: SOFT },
+	// 月の地名（v2 の月の頁と同じ：ティコだけはいつも・海・着陸地点・他。出始めは大きさで決まる＝moonnames.ts）
+	tycho: { rank: 0, from: -2, to: 21, size: [[0, 12.5]], color: "#ffffff", halo: MOON_HALO, world: true, drape: true },
+	sea: { rank: 1, from: -2, to: 21, size: [[0, 13]], color: "#ebf0fa", halo: MOON_HALO, italic: true, world: true, drape: true },
+	site: { rank: 2, from: 3.5, to: 21, size: [[0, 11.5]], color: "#ffd68c", halo: MOON_HALO, world: true, drape: true },
+	crater: { rank: 3, from: -2, to: 21, size: [[0, 11]], color: "#d7deeb", halo: MOON_HALO, world: true, drape: true },
 	hamlet: { rank: 5, from: 14, to: 21, size: [[14, 11], [18, 12]], color: SOFT },
 };
 /** 建物が立っている時、この傾き（度）の間で文字を消す（深い傾きでは街並みを見せる） */
 export const LABEL_TILT_FADE = [40, 50] as const;
+
+/** 色の束がまだ読めない星の地の色 */
+export const BARE = "#77736e";
+/** 引いた地球：この zoom より引けば昼・夜・雲の絵だけ、寄れば地図だけ（間はなめらかに替わる） */
+export const PHOTO: [number, number] = [2, 3];
+/** 太陽光（v2 の月・惑星の頁と同じ）：昼側の強め（太陽高度 24 度以上で全開）・夜の側の明るさ・月の夜の側の地球光（満地球の時）・陰影の濃さ [zoom, 濃さ] */
+export const LIGHT = { gain: 2.5, night: 0.02, earthshine: 0.09, shade: [[2, 0.27], [5, 0.9]] as Stops };

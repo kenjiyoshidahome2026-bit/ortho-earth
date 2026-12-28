@@ -70,7 +70,19 @@ export class Data {
 	private demBundle: Bundle | null = null;
 	private dems = new Lru<DemTile | null>(48);
 	private src: Sources;
-	constructor(src: Sources) { this.src = src; }
+	/** 色の束（地球の他の星）の 1 枚を開く口と、束の一番細かい段 */
+	private paint: { bundle: Bundle; tiles: Lru<ImageBitmap | null> } | null = null; private color?: string;
+	constructor(src: Sources, color?: string) { this.src = src; this.color = color; }
+	/** 地球の他の星か（地図は無く、色の絵を貼る） */
+	get bare(): boolean { return this.color !== undefined; }
+	/** 色の絵：束に在る一番近い祖先と、その段 */
+	async picture(order: number, npix: number): Promise<Found<ImageBitmap> | null> {
+		for (let k = Math.min(order, this.paint?.bundle.maxOrder ?? -1); k >= 0; k--) {
+			const { bundle, tiles } = this.paint!, id = up(npix, order - k), data = await tiles.get(k + "/" + id, async () => { const b = await bundle.tile(k, id); return b && createImageBitmap(new Blob([b as BlobPart])); });
+			if (data) return { order: k, data };
+		}
+		return null;
+	}
 
 	/** 目録を読む。読めない束は無い物として続け、わけを返す（地図の束だけは必須） */
 	async open(): Promise<{ attribution: string[]; placeOrders: number[]; world: boolean; buildingOrder: number; powerOrder: number; problems: string[] }> {
@@ -81,7 +93,9 @@ export class Data {
 			catch (e) { problems.push(`${url}: ${(e as Error).message}`); return null; }
 		};
 		const [map, blds, place, dem, power, world] = await Promise.all([Promise.all(s.map.map(u => open(u, "vector"))), Promise.all(s.buildings.map(u => open(u, "vector"))), open(s.places, "vector"), open(s.dem, "raster-dem"), open(s.power ?? null, "vector"), open(s.world ?? null, "vector")]);
-		if (!map[0]) throw new Error(`the map bundle cannot be read (${problems.join("; ")})`);
+		if (this.color) { const b = await open(this.color, "raster"); this.paint = b && { bundle: b, tiles: new Lru(32) }; }
+		if (this.bare) { if (!dem && !this.paint) throw new Error(problems.join("; ")); }
+		else if (!map[0]) throw new Error(`the map bundle cannot be read (${problems.join("; ")})`);
 		const live = (l: (Bundle | null)[], keep: number) => l[0] ? l.filter(b => !!b).map(b => new Vectors(b, keep)) : [];
 		this.map = live(map, 40); this.blds = live(blds, 6); this.place = place && new Vectors(place, 40); this.demBundle = dem; this.wires = power && new Vectors(power, 24); this.world = world && new Vectors(world, 24);
 		const attribution = [...new Set([...map, ...blds, place, dem, power, world].flatMap(b => b?.attribution ? [b.attribution] : []))];
@@ -138,37 +152,63 @@ export class Data {
 		});
 	}
 	/** このタイルの上の標高の読み手 */
+	/** 引き伸ばす窓が標高のタイルの縁に掛かる時だけ、同じ面の隣のタイル（縁の画素を滑らかにつなぐ） */
+	private async beside(k: number, d: number, npix: number): Promise<Map<string, DemTile>> {
+		const out = new Map<string, DemTile>(); if (!d) return out;
+		const n = 2 ** k, m = 2 ** d, base = up(npix, d), face = Math.floor(base / 4 ** k), [x, y] = cell(npix % 4 ** d, d), [bx, by] = cell(base % 4 ** k, k);
+		const sides = (i: number) => [0, ...i === 0 ? [-1] : [], ...i === m - 1 ? [1] : []];
+		await Promise.all(sides(x).flatMap(dx => sides(y).map(async dy => {
+			const nx = bx + dx, ny = by + dy; if (!dx && !dy || nx < 0 || ny < 0 || nx >= n || ny >= n) return;
+			const t = await this.dem(k, face * 4 ** k + zorder(nx, ny, k)).catch(() => null); if (t) out.set(dx + "," + dy, t);
+		})));
+		return out;
+	}
 	async heights(order: number, npix: number): Promise<Heights> {
 		for (const k of this.demBundle ? this.demBundle.orders.filter(k => k <= order).reverse() : []) {
 			const t = await this.dem(k, up(npix, order - k));
-			if (t) return new Heights(t, order - k, npix);
+			if (t) return new Heights(t, order - k, npix, await this.beside(k, order - k, npix));
 		}
 		return new Heights(null, 0, 0);
 	}
 }
 
+/** 面の中の番地 ⇄ 升（ix, iy） */
+const cell = (p: number, k: number): [number, number] => { let x = 0, y = 0; for (let j = 0; j < k; j++) { const q = up(p, j) % 4; x += (q & 1) * 2 ** j; y += (q >> 1) * 2 ** j; } return [x, y]; };
+const zorder = (x: number, y: number, k: number): number => { let p = 0; for (let j = 0; j < k; j++) p += ((x >> j & 1) + 2 * (y >> j & 1)) * 4 ** j; return p; };
 /** 標高のタイルの、ある子孫のタイルの窓。(u, v)＝そのタイルの中の 0〜1（少しはみ出してもよい） */
 export class Heights {
 	private t: DemTile | null; private s: number; private ox = 0; private oy = 0;
 	/** この窓に入る標高の画素の数（1 辺） */
 	readonly pixels: number;
-	constructor(t: DemTile | null, d: number, npix: number) {
-		this.t = t; this.s = 2 ** -d;
+	private around: Map<string, DemTile>;
+	constructor(t: DemTile | null, d: number, npix: number, around = new Map<string, DemTile>()) {
+		this.t = t; this.around = around; this.s = 2 ** -d;
 		for (let j = 0; j < d; j++) { const q = up(npix, j) % 4; this.ox += (q & 1) * 2 ** (j - d); this.oy += (q >> 1) * 2 ** (j - d); }
 		this.pixels = t ? t.W * this.s : 0;
 	}
 	/** 標高を持つ範囲へ丸めた座標（タイルの縁では外側を持たない） */
-	clampU(u: number): number { return this.t ? (clamp((this.ox + u * this.s) * this.t.W - 0.5, 0, this.t.W - 1) + 0.5 - this.ox * this.t.W) / (this.s * this.t.W) : u; }
-	clampV(v: number): number { return this.t ? (clamp((this.oy + v * this.s) * this.t.W - 0.5, 0, this.t.W - 1) + 0.5 - this.oy * this.t.W) / (this.s * this.t.W) : v; }
-	/** 双一次。値の無い所は 0（海面） */
+	clampU(u: number): number { return this.t && this.s === 1 ? (clamp((this.ox + u * this.s) * this.t.W - 0.5, 0, this.t.W - 1) + 0.5 - this.ox * this.t.W) / (this.s * this.t.W) : u; }
+	clampV(v: number): number { return this.t && this.s === 1 ? (clamp((this.oy + v * this.s) * this.t.W - 0.5, 0, this.t.W - 1) + 0.5 - this.oy * this.t.W) / (this.s * this.t.W) : v; }
+	/** 束の段そのもの＝双一次。引き伸ばす時＝2 次の B スプライン：双一次のままだと、寄った時に標高の画素が折れ面に見える。値の無い所は 0（海面） */
 	at(u: number, v: number): number {
 		if (!this.t) return 0;
-		const { W, h } = this.t, x = clamp((this.ox + u * this.s) * W - 0.5, 0, W - 1), y = clamp((this.oy + v * this.s) * W - 0.5, 0, W - 1);
-		const x0 = Math.min(W - 2, x | 0), y0 = Math.min(W - 2, y | 0), fx = x - x0, fy = y - y0, i = y0 * W + x0;
-		const a = h[i] || 0, b = h[i + 1] || 0, c = h[i + W] || 0, d = h[i + W + 1] || 0;   // NaN（値なし）→ 0
-		return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+		const { W } = this.t, x = (this.ox + u * this.s) * W - 0.5, y = (this.oy + v * this.s) * W - 0.5;
+		if (this.s < 1) {
+			const i = Math.round(x), j = Math.round(y), p = weights(x - i), q = weights(y - j); let sum = 0;
+			for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) sum += p[c] * q[r] * this.pixel(i + c - 1, j + r - 1);
+			return sum;
+		}
+		const cx = clamp(x, 0, W - 1), cy = clamp(y, 0, W - 1), i = Math.min(W - 2, cx | 0), j = Math.min(W - 2, cy | 0), fx = cx - i, fy = cy - j;
+		return (this.pixel(i, j) * (1 - fx) + this.pixel(i + 1, j) * fx) * (1 - fy) + (this.pixel(i, j + 1) * (1 - fx) + this.pixel(i + 1, j + 1) * fx) * fy;
+	}
+	/** 画素。タイルの外は隣のタイルから。隣が無ければ縁の値 */
+	private pixel(i: number, j: number): number {
+		const { W, h } = this.t!, dx = i < 0 ? -1 : i >= W ? 1 : 0, dy = j < 0 ? -1 : j >= W ? 1 : 0;
+		if (dx || dy) { const n = this.around.get(dx + "," + dy); if (n && n.W === W) return n.h[(j - dy * W) * W + i - dx * W] || 0; }
+		return h[clamp(j, 0, W - 1) * W + clamp(i, 0, W - 1)] || 0;   // NaN（値なし）→ 0
 	}
 }
+const weights = (f: number): [number, number, number] => [(0.5 - f) ** 2 / 2, 0.75 - f * f, (0.5 + f) ** 2 / 2];
 
 /** MLT → 層 */
 export function decode(bytes: Uint8Array): Tile {

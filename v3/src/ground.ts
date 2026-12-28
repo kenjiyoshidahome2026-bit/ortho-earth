@@ -6,7 +6,7 @@ import type { V3 } from "./math.ts";
 import { buildLines } from "./lines.ts";
 import type { Lines } from "./lines.ts";
 import { metersPerPixel } from "./camera.ts";
-import { GREEN, GREENS, LAKES_TO, LAND, RIVER, RIVERS, WATER, at } from "./style.ts";
+import { BARE, GREEN, GREENS, LAKES_TO, LAND, RIVER, RIVERS, WATER, at } from "./style.ts";
 
 /** 絵の 1 辺（画素）と、格子の分割 */
 export const TEX = 512, GRID = 64;
@@ -15,7 +15,18 @@ export const GROUND_STRIDE = 20;
 
 export interface Ground { vertices: ArrayBuffer; picture: ImageBitmap; slope: Slope; /** 格子の高さ（m・(GRID+1)²・行＝v） */ heights: Float32Array; min: number; max: number; lines: Lines | null }
 
+/** 地球の他の星：標高はそのまま（海が無い）・絵は色の束から */
+async function bareGround(data: Data, order: number, npix: number): Promise<Ground> {
+	const [pic, dem] = await Promise.all([data.picture(order, npix), data.heights(order, npix)]), heights = surface(dem, () => true);
+	const cv = new OffscreenCanvas(TEX, TEX), g = cv.getContext("2d", { alpha: false })!;
+	g.fillStyle = BARE; g.fillRect(0, 0, TEX, TEX);
+	if (pic) { const w = windowOf(order, npix, pic.order, TEX); g.imageSmoothingQuality = "high"; g.drawImage(pic.data, w.x, w.y, w.s, w.s); }
+	let min = Infinity, max = -Infinity;
+	for (const h of heights) { if (h < min) min = h; if (h > max) max = h; }
+	return { vertices: mesh(order, npix, heights, dem), lines: null, picture: cv.transferToImageBitmap(), slope: slopeOf(dem, order, npix), heights, min, max };
+}
 export async function buildGround(data: Data, order: number, npix: number, dpr: number): Promise<Ground> {
+	if (data.bare) return bareGround(data, order, npix);
 	const [layers, dem] = await Promise.all([data.layers(order, npix), data.heights(order, npix)]);
 	const heights = surface(dem, landMask(layers, order, npix));
 	let min = Infinity, max = -Infinity;
@@ -129,7 +140,7 @@ function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, d
  *  陰影は描く時に、画素の zoom で濃さを決めて付ける（shaders.ts）＝段の違うタイルの間で濃さが変わらない */
 export interface Slope { /** 1 辺の画素（余分も入れて） */ size: number; data: Uint16Array }
 function slopeOf(dem: Heights, order: number, npix: number): Slope {
-	const n = clamp(Math.round(dem.pixels), 16, TEX / 2), m = n + 2, h = new Float32Array(m * m), data = new Uint16Array(m * m * 2);
+	const n = clamp(Math.round(dem.pixels * 2), 32, TEX / 2), m = n + 2, h = new Float32Array(m * m), data = new Uint16Array(m * m * 2);
 	for (let r = 0, i = 0; r < m; r++) for (let c = 0; c < m; c++, i++) h[i] = dem.at((c - 0.5) / n, (r - 0.5) / n);
 	const B = 8, step = Math.max(1, Math.ceil(m / B)), J: number[][] = [];
 	for (let r = 0; r < B; r++) for (let c = 0; c < B; c++) J.push(jacobian(order, npix, clamp((c + 0.5) * step / n, 0.05, 0.9), clamp((r + 0.5) * step / n, 0.05, 0.9)));

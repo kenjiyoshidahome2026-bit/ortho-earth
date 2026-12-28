@@ -1,5 +1,5 @@
-// 頁の計器：右下の出典と、左下のスケール。地球儀の事は知らない（受け取るのは出典の列と、1 画素の m）。
-import type { Credit } from "../src/globe.ts";
+// 頁の計器：右下の出典と、左下のスケール。と、宇宙から見る時の上の欄（星の並び・表と裏・日時・太陽光）。
+import type { Credit, Globe } from "../src/globe.ts";
 
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, set: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => { const e = Object.assign(document.createElement(tag), set); e.append(...kids); return e; };
 /** 目録の文は他人の物＝HTML としては読まず、https の行き先だけをリンクにする */
@@ -33,4 +33,33 @@ export function showScale(el: HTMLElement, metres: number): void {
 	const [text, bar] = el.children as unknown as [HTMLElement, HTMLElement];
 	text.replaceChildren(String(km ? length / 1000 : length).replace(/\B(?=(\d{3})+(?!\d))/g, ","), make("small", { textContent: km ? "km" : "m" }));
 	bar.style.width = px.toFixed(1) + "px"; bar.style.setProperty("--part", 200 / parts + "%");
+}
+
+/** 太陽系の並び：太陽から近い順。押すとその星へ飛ぶ */
+const LINE = ["sun", "mercury", "venus", "earth", "moon", "mars", "jupiter", "saturn", "uranus", "neptune", "pluto"], INNER = new Set(["mercury", "venus"]);
+export function buildBodies(el: HTMLElement, names: Record<string, string>, go: (id: string) => void): (now: string) => void {
+	const all = LINE.map(id => { const b = make("button", { type: "button", textContent: names[id] ?? id }); b.onclick = () => go(id); return b; }); el.replaceChildren(...all);
+	return now => all.forEach((b, i) => { b.ariaCurrent = String(LINE[i] === now); });
+}
+/** 表・裏・日時・今・太陽光（v2 の月・惑星の頁と同じ並び）。words＝英語 → その言語（無ければ英語のまま） */
+export function buildSky(el: HTMLElement, globe: Globe, words: Record<string, string>, lang: string): () => void {
+	const t = (s: string) => words[s] ?? s, pad = (n: number) => String(n).padStart(2, "0"), label = t("Year, month, day, hour, minute (local time)"); el.dir = /^(ar|fa|he|ur)$/.test(lang) ? "rtl" : "ltr";
+	const front = make("button", { type: "button" }), back = make("button", { type: "button", textContent: t("Far side") }), sun = make("button", { type: "button" }), zone = make("small");
+	const when = make("input", { type: "datetime-local", step: "60", min: "1800-01-01T00:00", max: "2049-12-31T23:59", title: label, ariaLabel: label }), now = make("button", { type: "button", textContent: t("Now"), title: t("Back to the current time (follows real time)") });
+	let editing = false, wait: ReturnType<typeof setTimeout> | undefined;
+	const show = (): void => {
+		const d = new Date(globe.time), { body } = globe;
+		if (!editing) when.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+		zone.textContent = new Intl.DateTimeFormat(lang, { timeZoneName: "short" }).formatToParts(d).find(p => p.type === "timeZoneName")?.value ?? "";
+		now.ariaPressed = String(globe.live); sun.ariaPressed = String(globe.light); sun.textContent = t(globe.light ? "Sunlight ON" : "Sunlight OFF");
+		sun.title = t(body === "moon" ? "Real sunlight + earthshine on/off (off = evenly lit everywhere)" : "Real sunlight on/off (off = evenly lit everywhere)");
+		front.textContent = t(body === "moon" ? "Near side" : INNER.has(body) ? "Earth side" : "Day side"); front.hidden = back.hidden = sun.hidden = body === "sun";
+	};
+	const apply = (): void => { const v = new Date(when.value).getTime(); if (Number.isFinite(v) && v !== globe.time) globe.setTime(v); };
+	front.onclick = () => void globe.showFace(); back.onclick = () => void globe.showFace(true); sun.onclick = () => globe.setLight(!globe.light);
+	when.onfocus = () => { editing = true; }; when.onblur = () => { editing = false; show(); };
+	when.oninput = () => { clearTimeout(wait); wait = setTimeout(apply, 300); }; when.onchange = () => { clearTimeout(wait); apply(); };
+	now.onclick = () => { editing = false; globe.setTime(null); };
+	el.replaceChildren(front, back, when, zone, now, sun); setInterval(() => { if (globe.live && !document.hidden) show(); }, 30e3); show();
+	return show;
 }

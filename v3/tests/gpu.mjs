@@ -20,6 +20,7 @@ try {
 	const px = (x, y) => page.evaluate(([x, y]) => window.pixel(x, y), [x * dpr, y * dpr]);
 	const near = (c, want, tol, what) => assert.ok(c.slice(0, 3).every((v, i) => Math.abs(v - want[i]) <= tol), `${what}: ${c.slice(0, 3)} is not near ${want}`);
 	const [clon, clat] = CITY, [flon, flat] = FUJI;
+	await page.evaluate(() => window.globe.setTime(Date.UTC(2026, 11, 28, 3)));   // 日本の昼・満月の少し後
 	const only = process.argv[3]?.split(","), cases = {
 		globe: [{ lon: 137, lat: 30, zoom: 2.3, pitch: 0, bearing: 0 }, async () => { const c = await px(8, 8); assert.ok(c[2] < 80, `space is dark: ${c}`); const s = await px(600, 330); assert.ok(s[2] > s[0] + 20, `the Pacific is blue: ${s}`); }],
 		lakes: [{ lon: -87, lat: 44, zoom: 4.2, pitch: 0, bearing: 0 }, async () => { const p = await page.evaluate(() => window.globe.project([-87, 43.3])), c = await px(Math.round(p[0]), Math.round(p[1])); assert.ok(c[2] > c[0] + 15, `Lake Michigan is water: ${c}`); }],
@@ -34,6 +35,17 @@ try {
 			const p = await page.evaluate(([lon, lat]) => window.globe.project([lon, lat], 9), [clon - 471 / 90400, clat + 308 / 111000]); assert.ok(p, "a tree is in view"); }],
 		pylons: [{ lon: clon - 400 / 90400, lat: clat + 1150 / 111000, zoom: 18, pitch: 70, bearing: 60 }],
 		plan: [{ lon: clon - 400 / 90400, lat: clat + 1150 / 111000, zoom: 17.6, pitch: 0, bearing: 0 }],
+		// 宇宙：時刻を止めて描く。引いた地球（昼・夜・雲）・太陽系・月の全体と地面・土星・火星
+		space: [{ lon: 137, lat: 20, zoom: 0.8, pitch: 0, bearing: 0 }, async () => { const a = await px(480, 320), b = await px(5, 5); assert.ok(b[0] + b[1] + b[2] < 60, `space is dark: ${b}`); assert.ok(a[0] + a[1] + a[2] > 40, `the Earth is there: ${a}`); }],
+		night: [{ lon: -60, lat: 20, zoom: 0.8, pitch: 0, bearing: 0 }],
+		mix: [{ lon: 100, lat: 20, zoom: 2.5, pitch: 0, bearing: 0 }],
+		inner: [{ lon: 137, lat: 60, zoom: -11.5, pitch: 0, bearing: 0 }],
+		outer: [{ lon: 137, lat: 60, zoom: -16, pitch: 0, bearing: 0 }],
+		moon: ["moon", {}, async () => { const c = await px(480, 320); assert.ok(c[0] > 40 && Math.abs(c[0] - c[2]) < 30, `the Moon is grey and lit: ${c}`); }],
+		mooneven: ["moon", {}, null, { light: false }],
+		crater: ["moon", { lon: 5, lat: 5, zoom: 6, pitch: 60 }, async () => { const h = await page.evaluate(() => window.globe.heightAt([5, 5])); assert.ok(h !== null && h !== 0 && Math.abs(h) < 12000, `height ${h}`); }],
+		saturn: ["saturn", { lat: 25 }],
+		mars: ["mars", {}],
 		pole: [{ lon: 0, lat: 89.9, zoom: 3.5, pitch: 0, bearing: 0 }],
 	};
 	const green = async (name, view, o) => { if (view) await page.evaluate(([v, o]) => window.shot(v, o), [view, o]); const p = await page.evaluate(([lon, lat]) => window.globe.project([lon - 800 / 90400, lat + 550 / 111000]), CITY); near(await px(Math.round(p[0]), Math.round(p[1])), [0xd6, 0xe6, 0xc8], 14, name); };
@@ -58,9 +70,11 @@ try {
 		}, { ...cases.city[0], pitch: 62 });
 		assert.ok(n >= 0, "a coarse tile was laid under"); assert.ok(n < 0.01, `${(n * 100).toFixed(1)}% of the picture changed`); console.log("feet     ok");
 	} catch (e) { failed++; console.log("feet     FAILED", e.message); }
-	for (const [name, [view, check]] of Object.entries(cases)) {
+	for (const [name, def] of Object.entries(cases)) {
 		if (only && !only.includes(name)) continue;
-		const t = Date.now(), url = await page.evaluate(v => window.shot(v), view);
+		const [body, view, check, o = {}] = typeof def[0] === "string" ? def : ["earth", ...def];
+		await page.evaluate(([v, b, light]) => { const g = window.globe; g.setLight(light); g.jumpTo(v, b); }, [view, body, o.light ?? true]);
+		const t = Date.now(), url = await page.evaluate(() => window.shot(null));
 		writeFileSync(new URL(name + ".png", out), Buffer.from(url.split(",")[1], "base64"));
 		let r = "ok"; try { await check?.(); } catch (e) { r = "FAILED " + e.message; failed++; }
 		console.log(name.padEnd(8), r, Date.now() - t, "ms", JSON.stringify(await page.evaluate(() => window.globe.stats)));
@@ -71,7 +85,7 @@ try {
 	// 操作：引く・ホイール・右ドラッグ・キー・飛ぶ・止まれば仕上げの絵へ戻る
 	const view = () => page.evaluate(() => window.globe.view), rest = () => page.evaluate(() => new Promise(r => { const off = window.globe.on("idle", v => { off(); r(v); }); window.globe.jumpTo({}); }));
 	const step = async (what, fn) => { try { await fn(); console.log(what.padEnd(8), "ok"); } catch (e) { failed++; console.log(what.padEnd(8), "FAILED", e.message); } };
-	await page.evaluate(v => window.globe.jumpTo(v), cases.town[0]); await rest();
+	await page.evaluate(v => window.globe.jumpTo(v, "earth"), cases.town[0]); await rest();
 	await step("drag", async () => {
 		const under = await page.evaluate(() => window.globe.unproject(500, 300)); await page.mouse.move(500, 300); await page.mouse.down(); await page.mouse.move(560, 360, { steps: 6 }); await page.waitForTimeout(150); await page.mouse.up();
 		const p = await page.evaluate(u => window.globe.project([u[0], u[1]], u[2]), under); assert.ok(Math.hypot(p[0] - 560, p[1] - 360) < 3, `the ground went to ${p}`); });
@@ -104,6 +118,13 @@ try {
 		const v = await page.evaluate(async to => { await window.globe.flyTo(to); return window.globe.view; }, { lon: FUJI[0], lat: FUJI[1], zoom: 11, pitch: 60, bearing: 0 });
 		assert.ok(Math.abs(v.lon - FUJI[0]) < 1e-9 && Math.abs(v.zoom - 11) < 1e-9, JSON.stringify(v));
 		await rest(); const size = await page.evaluate(() => document.querySelector("canvas").width); assert.equal(size, 960 * dpr, "full size again at rest"); });
+	await step("voyage", async () => {
+		const r = await page.evaluate(async () => {
+			const g = window.globe, gaps = []; g.jumpTo({ lon: 137, lat: 35, zoom: 3, pitch: 0, bearing: 0 }, "earth"); const go = g.goTo("moon"); let there = false; void go.then(() => { there = true; });
+			while (!there) { gaps.push(g.body); await new Promise(r => setTimeout(r, 60)); }
+			const v = g.view, moon = g.body; await g.goTo("earth"); return { moon, v, seen: [...new Set(gaps)], back: g.body, zoom: g.view.zoom };
+		});
+		assert.equal(r.moon, "moon"); assert.equal(r.back, "earth"); assert.ok(r.v.zoom > 0 && Number.isFinite(r.v.lon), JSON.stringify(r)); });
 	const errors = await page.evaluate(() => window.errors); if (errors.length) { failed++; console.log("errors:", errors.slice(0, 5)); }
 } finally { await browser.close(); await server.close(); }
 console.log(failed ? `${failed} failed` : "all passed"); process.exit(failed ? 1 : 0);

@@ -7,13 +7,14 @@ import type { Buildings } from "./buildings.ts";
 import { buildPower, buildTrees } from "./props.ts";
 import type { Props } from "./props.ts";
 import type { Sources } from "./sources.ts";
-import { tilePoint } from "./math.ts";
+import { byId } from "./bodies.ts";
+import { tilePoint, useBody } from "./math.ts";
 
 export interface Place { lon: number; lat: number; h: number; props: Record<string, any> }
 export interface Opened { attribution: string[]; placeOrders: number[]; /** 引いた時の地名が段 0 に在る */ world: boolean; buildingOrder: number; powerOrder: number; problems: string[] }
 /** 頼みの種類 → [渡す物, 返る物] */
 export interface Jobs {
-	open: [{ sources: Sources; dpr: number }, Opened];
+	open: [{ /** 束を読む星（1 つの worker は 1 つの星だけ） */ body: string; sources: Sources; dpr: number; /** 色の束（地球の他） */ color?: string }, Opened];
 	ground: [{ order: number; npix: number }, Ground];
 	buildings: [{ order: number; npix: number }, Buildings | null];
 	trees: [{ order: number; npix: number }, Props | null];
@@ -27,7 +28,7 @@ export type Answer = { id: number; ok: true; value: unknown } | { id: number; ok
 let data: Data, dpr = 1;
 async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 	switch (m.job) {
-		case "open": data = new Data(m.q.sources); dpr = m.q.dpr; return [await data.open(), []];
+		case "open": useBody(byId.get(m.q.body)!); data = new Data(m.q.sources, m.q.color); dpr = m.q.dpr; return [await data.open(), []];
 		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr); return [g, [g.vertices, g.picture, g.slope.data.buffer as ArrayBuffer, g.heights.buffer as ArrayBuffer, ...g.lines ? [g.lines.segments] : []]]; }
 		case "buildings": { const b = await buildBuildings(data, m.q.order, m.q.npix); return [b, b ? [b.vertices.buffer as ArrayBuffer, b.indices.buffer as ArrayBuffer] : []]; }
 		case "trees": case "power": { const p = await (m.job === "trees" ? buildTrees : buildPower)(data, m.q.order, m.q.npix); return [p, p ? [p.items, ...p.wires ? [p.wires.buffer as ArrayBuffer] : []] : []]; }

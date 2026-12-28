@@ -1,0 +1,50 @@
+// 宇宙：天体の位置と向き・星を替えた時の座標・URL・飛び方・月の地名
+import test, { after } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createServer } from "vite";
+const vite = await createServer({ root: new URL("..", import.meta.url).pathname, server: { middlewareMode: true }, appType: "custom", logLevel: "error" });
+after(() => vite.close());
+const load = p => vite.ssrLoadModule("/src/" + p), math = await load("math.ts"), { byId, EARTH, ALL } = await load("bodies.ts"), { Space, readStars, DOT_STRIDE } = await load("space.ts"), cam = await load("camera.ts");
+const T = Date.UTC(2026, 11, 28, 3), sun = (home, t) => { const s = new Space(); s.place(home, t); return s; };
+const under = (body, dir) => { math.useBody(byId.get(body)); const p = math.toLonLat(math.unit(dir).map(v => v * math.A)); math.useBody(EARTH); return p; };
+
+test("太陽の真下：冬至の頃は南回帰線の近く・正午の経度", () => {
+	const [lon, lat] = under("earth", sun("earth", T).find("sun").at);   // 03:00 UTC＝東経 135° の正午の少し後（均時差 −1 分ほど）
+	assert.ok(Math.abs(lat + 23.3) < 0.2, `lat ${lat}`); assert.ok(Math.abs(lon - 135) < 1.5, `lon ${lon}`);
+});
+test("月：距離・地球から見える面の中心が経緯度 0 の近く（秤動の分だけずれる）", () => {
+	const d = math.len(sun("earth", T).find("moon").at) / 1000; assert.ok(d > 356000 && d < 407000, `${d} km`);
+	for (let k = 0; k < 6; k++) { const [lon, lat] = under("moon", sun("moon", T + k * 5 * 864e5).find("earth").at); assert.ok(Math.abs(lon) < 8.5 && Math.abs(lat) < 7.2, `${lon}, ${lat}`); }
+});
+test("日食：2027-08-02 10:07 UTC、太陽と月が地球から同じ向き", () => {
+	const s = sun("earth", Date.UTC(2027, 7, 2, 10, 7)), a = Math.acos(math.dot(math.unit(s.find("sun").at), math.unit(s.find("moon").at))) * math.R2D;
+	assert.ok(a < 0.6, `${a}° apart`);
+});
+test("どの天体の軸も直交し、右手系", () => {
+	for (const p of sun("earth", T).all) { const [x, y, z] = p.axes; assert.ok(Math.abs(math.dot(x, y)) < 1e-9 && Math.abs(math.dot(x, z)) < 1e-9 && math.dot(math.cross(x, y), z) > 0.999999, p.body.id); }
+});
+test("星を替えると、座標がその星の大きさになり、地球へ戻せる", () => {
+	const at = [137.5, 35.2, 1200], home = math.ecef(...at);
+	for (const b of ALL) { math.useBody(b); const p = math.toLonLat(math.ecef(...at)); at.forEach((v, i) => assert.ok(Math.abs(p[i] - v) < 1e-3, `${b.id}: ${p}`)); }
+	math.useBody(EARTH); assert.deepEqual(math.ecef(...at), home);
+});
+test("URL：星と日時が往復で残る・地球は今までどおり", () => {
+	const v = { lon: 5.5, lat: -3.25, zoom: 6, pitch: 60, bearing: 20 }, h = cam.buildHash(v, "moon", T), r = cam.parseHash(h);
+	assert.equal(r.body, "moon", h); assert.equal(r.time, T); assert.ok(Math.abs(r.lon - v.lon) < 1e-3 && Math.abs(r.zoom - v.zoom) < 0.01, h);
+	const e = cam.parseHash(cam.buildHash(v, "earth")); assert.ok(!e.body || e.body === "earth"); assert.equal(e.time, undefined);
+});
+test("恒星の表：シリウスがいちばん大きい・全部の向きの長さが 1", () => {
+	const f = readFileSync(new URL("../public/sky/stars.bin", import.meta.url)), dv = new DataView(readStars(f.buffer.slice(f.byteOffset, f.byteOffset + f.byteLength))), n = dv.byteLength / DOT_STRIDE;
+	assert.ok(n > 15000); let best = 0, size = 0;
+	for (let i = 0; i < n; i++) { const o = i * DOT_STRIDE, l = Math.hypot(...[0, 4, 8].map(k => dv.getFloat32(o + k, true))); assert.ok(Math.abs(l - 1) < 1e-5); const s = dv.getFloat32(o + 12, true); if (s > size) { size = s; best = i; } }
+	const d = [0, 4, 8].map(k => dv.getFloat32(best * DOT_STRIDE + k, true)), lat = Math.asin(d[2]) * math.R2D, lon = Math.atan2(d[1], d[0]) * math.R2D;
+	assert.ok(Math.abs(lat + 39.6) < 0.2 && Math.abs(lon - 104.1) < 0.2, `${lon}, ${lat}`);   // シリウスの黄道の座標
+});
+test("標高：束より寄った時、隣のタイルとの境に段差が無く、傾きが折れない", async () => {
+	const { Heights } = await load("data.ts"), W = 32, mk = X => ({ W, h: Float32Array.from({ length: W * W }, (_, i) => Math.round(50 * Math.sin((X * W + i % W) / 5) * Math.cos((i / W | 0) / 7))) }), A = mk(0), B = mk(1);
+	const z = (x, y) => { let p = 0; for (let j = 0; j < 3; j++) p += ((x >> j & 1) + 2 * (y >> j & 1)) * 4 ** j; return p; };
+	const a = new Heights(A, 3, z(7, 2), new Map([["1,0", B]])), b = new Heights(B, 3, z(0, 2), new Map([["-1,0", A]])), e = 1 / 64;
+	for (let v = 0; v <= 1; v += 0.1) assert.ok(Math.abs(a.at(1, v) - b.at(0, v)) < 1e-6);
+	for (let u = e; u < 1 - e; u += e) assert.ok(Math.abs(a.at(u + e, 0.4) - 2 * a.at(u, 0.4) + a.at(u - e, 0.4)) / e < 0.5);
+});
