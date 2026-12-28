@@ -15,5 +15,7 @@ const TITLE = "Show / hide constellations and Messier objects", ui = read(new UR
 	ui[lang].Constellations = WORD[lang];
 	ui[lang][TITLE] = read(new URL(`../../apps/solar/i18n/lang/${lang}.json`, import.meta.url))[TITLE + " (C)"].replace(/\s*[(（]C[)）]$/, "");   // v2 の太陽系の頁の文言（キーの案内は外す）
 }
+// 検索の欄の文言（v2 の地球儀の頁と同じ）
+for (const lang of Object.keys(ui)) { const v2 = read(new URL(`../../packages/globe/src/i18n/lang/${lang}.json`, import.meta.url)); for (const k of ["Search places and addresses", "No results", "Search failed (please check your connection)"]) if (v2[k]) ui[lang][k] = v2[k]; }
 writeFileSync(new URL("ui.json", sky), JSON.stringify(ui) + "\n");
 console.log(lines.length, "lines", Object.keys(centers).length, "constellations", messier.length, "Messier objects", Object.keys(names).length, "languages");
