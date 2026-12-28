@@ -32,8 +32,24 @@ class Lru<T> {
 /** タイルを取る fetch。Chrome は同じ URL への Range を 1 本ずつしか送らない（HTTP の控えの鍵が同じ）＝控えを通さずに並べて取る。
  *  v2 の実測：16 本同時が 3.8 秒 → 0.3〜0.4 秒（docs/design/healpix.md 6 節） */
 const parallel: typeof fetch = (u, o) => fetch(u, o?.headers && "Range" in o.headers ? { ...o, cache: "no-store" } : o);
+interface Kept { file: string; bytes?: number }
+const nameOf = (url: string): string => url.slice(url.lastIndexOf("/") + 1);
+/** 版の印を URL に付ける fetch：上げ直した束を、配信の途中やブラウザーに残った前の版で読まない（同じ URL の写しは約 4 時間残る）。
+ *  目録＝5 分ごとに変わる印・中身＝焼いた時刻と大きさ（unmap-equaltiles と同じ形＝エッジの控えも共に使う） */
+export const versioned = (get: typeof fetch): { fetch: typeof fetch; know(catalog: { made?: string; faces?: (number | Kept)[]; parts?: { files: Kept[] } }): void } => {
+	let made = "", bytes = new Map<string, number>(), known = false;
+	return {
+		fetch: (u, o) => {
+			const url = String(u), file = nameOf(url);
+			if (/^index[^/]*\.json$/.test(file)) return get(`${url}?t=${Math.floor(Date.now() / 300e3)}`, o);
+			return get(known ? `${url}?v=${encodeURIComponent(`${made}-${bytes.get(file) ?? 0}`)}` : url, o);
+		},
+		know(c) { known = true; made = c.made ?? ""; bytes = new Map([...c.faces ?? [], ...c.parts?.files ?? []].flatMap(f => typeof f === "number" ? [] : [[nameOf(f.file), f.bytes ?? 0] as [string, number]])); },
+	};
+};
 const openFast = async (url: string): Promise<Bundle> => {
-	const b = await openBundle(url, { fetch: parallel }), parts = b.catalog.parts;
+	const net = versioned(parallel), b = await openBundle(url, { fetch: net.fetch }), parts = b.catalog.parts;
+	net.know(b.catalog as Parameters<typeof net.know>[0]);
 	if (!parts) return b;
 	// 小分けの束（parts）は数万個のファイル＝並びを毎回なめずに番地で引く
 	const { order: P, minOrder, files } = parts as { order: number; minOrder: number; files: { face: number; ix: number; iy: number; file: string }[] };
@@ -42,7 +58,7 @@ const openFast = async (url: string): Promise<Bundle> => {
 		if (order < minOrder) return plain(order, npix);
 		const { face, ix, iy } = cellOf(order, npix), file = at.get(key(face, ix >> order - P, iy >> order - P));
 		if (!file) return null;
-		let a = open.get(file); if (!a) open.set(file, a = new PMTiles(b.base + file, { fetch: parallel }));
+		let a = open.get(file); if (!a) open.set(file, a = new PMTiles(b.base + file, { fetch: net.fetch }));
 		return a.tile(order, ix, iy);
 	};
 	return b;

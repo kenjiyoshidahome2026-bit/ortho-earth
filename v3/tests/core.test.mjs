@@ -7,7 +7,7 @@ import { lonLatToEcef, lonLatToNest } from "equaltiles";
 import { encodeMltMeshLayer } from "../../packages/tile-formats/src/mlt-mesh.ts";
 import { Camera, buildHash, dragGround, flight, hitAt, metersPerPixel, parseHash, toScreen } from "../src/camera.ts";
 import { polygons } from "../src/buildings.ts";
-import { decode } from "../src/data.ts";
+import { decode, versioned } from "../src/data.ts";
 import { ecef, len, sub, tilePoint, toLonLat } from "../src/math.ts";
 
 const cam = v => { const c = new Camera({ lon: 139.7, lat: 35.7, zoom: 14, pitch: 0, bearing: 0, ...v }); c.w = 1000; c.h = 700; return c; };
@@ -71,4 +71,12 @@ test("MLT：面・線・点と、立体の建物の層を読む", () => {
 test("half float：傾きの大きさの数を 0.1 % で保つ・符号・あふれ", () => {
 	const back = h => (h & 0x8000 ? -1 : 1) * ((h >> 10 & 31) ? 2 ** ((h >> 10 & 31) - 15) * (1 + (h & 1023) / 1024) : 0);
 	for (const v of [0, 1, -1, 0.5, 0.0123, -0.0004, 3.7, -88, 1e9]) assert.ok(Math.abs(back(half(v)) - Math.max(-65504, Math.min(65504, v))) <= Math.abs(v) * 1e-3, `${v} → ${back(half(v))}`);
+});
+test("版の印：目録は時刻・中身は焼いた時刻と大きさを URL に付ける", async () => {
+	const seen = [], net = versioned(async u => { seen.push(u); });
+	await net.fetch("https://a/b/index.json"); await net.fetch("https://a/b/face1.pmtiles");
+	net.know({ made: "2026-12-28T06:00:31Z", faces: [0, { file: "face1.pmtiles", bytes: 7 }], parts: { files: [{ file: "parts/face1-5-15-12.pmtiles", bytes: 9 }] } });
+	for (const f of ["face1", "parts/face1-5-15-12", "face0"]) await net.fetch(`https://a/b/${f}.pmtiles`);
+	assert.match(seen[0], /index\.json\?t=\d+$/); assert.equal(seen[1], "https://a/b/face1.pmtiles");
+	assert.deepEqual(seen.slice(2).map(u => u.split("?v=")[1]), [7, 9, 0].map(n => `2026-12-28T06%3A00%3A31Z-${n}`));
 });
