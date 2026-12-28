@@ -10,7 +10,7 @@ try {
 	const globe = await createGlobe({ target: $("globe"), view: parseHash(location.hash) ?? {}, sources: src === "public" ? PUBLIC : src ? folder(src) : DEFAULT, lang: q.get("lang") ?? undefined });
 	const onView = (): void => {
 		const v = globe.view, arrow = $("north").querySelector("svg")!;
-		arrow.style.transform = `rotate(${-v.bearing}deg)`; $("tilt").textContent = v.pitch > 5 ? "2D" : "3D";
+		arrow.style.transform = `perspective(60px) rotateX(${v.pitch}deg) rotate(${-v.bearing}deg)`;   // 針も地面と一緒に寝る
 		showScale($("scale"), metersPerPixel(v.zoom));
 	};
 	globe.on("move", onView); onView();
@@ -18,8 +18,7 @@ try {
 	globe.on("error", e => { console.warn(e); if (/device|GPU/i.test(e)) say("The GPU stopped. Please reload the page."); });
 	addEventListener("hashchange", () => { const v = parseHash(location.hash); if (v) globe.jumpTo(v); });
 	showCredit($("credit"), globe.attribution, (q.get("lang") ?? navigator.language).startsWith("ja"));
-	$("north").onclick = () => void globe.flyTo({ bearing: 0 });
-	$("tilt").onclick = () => void globe.flyTo({ pitch: globe.view.pitch > 5 ? 0 : 55 });
+	$("north").onclick = () => void globe.flyTo({ bearing: 0, pitch: 0 });   // 平面と立体は傾きで連続＝切り替えは置かず、ここで平面へ戻す
 	$("here").onclick = () => navigator.geolocation.getCurrentPosition(
 		p => { say(""); void globe.flyTo({ lon: p.coords.longitude, lat: p.coords.latitude, zoom: Math.max(globe.view.zoom, 15) }); },
 		() => say("Your location is not available."), { enableHighAccuracy: true, timeout: 10000 });
