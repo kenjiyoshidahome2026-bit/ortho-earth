@@ -5,7 +5,7 @@
 // Worker と DOM を使う src/index.ts は通さず、Node でそのまま動く pbf-base / extension/gint を直に叩く。
 // ImageData は Node に無い。エンコード側は pbf-base が存在を見てから使う（1.19〜）ので、ここで補うのは IMAGE 型（型 11）の値が
 // 入ったファイルを読み戻す時（readValue の image()）の器だけ。
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { gunzipSync, gzipSync, deflateSync } from "node:zlib";
 import { GeoPBFBase } from "geopbf/pbf-base";   // 自分の名前で引く＝リポジトリでは src、npm では dist（段 5-9）
 import { t, usageFor } from "./messages.ts";   // 表示文（英語基軸・GEOPBF_LANG=ja で日本語）
@@ -311,6 +311,43 @@ async function parquet2pbf(argv: string[]) {
 	console.log(pbfOut(outPath, out, gzip, s));
 }
 
+async function equalparquet(argv: string[]) {
+	const { toEqualParquet } = await import("geopbf/equalparquet");
+	const { pos: [inPath, outPath], opts } = parseArgs("equalparquet", argv);
+	const rows = numOpt(opts, "row-group", { int: true, min: 1 });
+	if (opts.compression !== undefined && !["zstd", "gzip", "none"].includes(opts.compression)) throw new UsageError(t("numberOption", { opt: "--compression", kind: "zstd|gzip|none", range: "", got: opts.compression }));
+	const r = await toEqualParquet(await openPbf(inPath), { gpu: false, codec: opts.compression as CodecName | undefined, rows, bboxColumn: !!opts.bbox, ...attrOpts(opts) });
+	await writeFile(outPath, r.buffer);
+	const s = r.stats;
+	console.log(t("pqIn", { in: inPath, features: num(s.features), vertices: num(s.vertices) }));
+	console.log(`${outPath}  ${mb(s.bytes!)}  ${r.geo.columns.geometry.geometry_types!.join("/")}  ${s.codec}  ${s.ms.total!.toFixed(0)} ms`);
+}
+
+async function equalsplit(argv: string[]) {
+	const { openEqualParquet, EQUAL_MAX_LEVEL } = await import("geopbf/equalparquet");
+	const { pos: [inPath, outDir], opts } = parseArgs("equalsplit", argv);
+	const order = numOpt(opts, "order", { int: true, min: 0, max: EQUAL_MAX_LEVEL });
+	if (order === undefined) throw new UsageError(t("orderRequired"));
+	const t0 = Date.now(), gzip = !opts["no-gzip"], fh = await open(inPath, "r");
+	try {   // 要る所だけ読む＝大きな原本を丸ごとメモリに載せない
+		const size = (await fh.stat()).size;
+		const eq = await openEqualParquet({ size, read: async (from, len) => { const b = new Uint8Array(len); const { bytesRead } = await fh.read(b, 0, len, from); return b.subarray(0, bytesRead); } });
+		const tiles: [number, number, number, number][] = [], made = new Set<number>();
+		let features = 0, bytes = 0, max = 0;
+		for await (const tile of eq.split(order, { precision: precisionOpt(opts), name: opts.name, ...attrOpts(opts) })) {
+			if (!made.has(tile.order)) { await mkdir(`${outDir}/${tile.order}`, { recursive: true }); made.add(tile.order); }
+			let out = Buffer.from(tile.pbf.arrayBuffer);
+			if (gzip) out = gzipSync(out, { level: 9 });
+			await writeFile(`${outDir}/${tile.order}/${tile.npix}.geopbf`, out);
+			tiles.push([tile.order, tile.npix, tile.features, out.length]); features += tile.features; bytes += out.length; max = Math.max(max, out.length);
+		}
+		await mkdir(outDir, { recursive: true });
+		const kv = eq.parquet.keyValue, head = Object.fromEntries(["name", "description", "license", "attribution"].flatMap(k => kv["geopbf:" + k] ? [[k, kv["geopbf:" + k]]] : []));
+		await writeFile(`${outDir}/index.json`, JSON.stringify({ kind: "geopbf-tiles", ...head, lat: "authalic", maxOrder: order, features, bytes, tiles }));   // tiles＝[段, 番号, 地物の数, バイト数]
+		console.log(t("eqSplit", { out: outDir, tiles: num(tiles.length), features: num(features), size: mb(bytes), max: mb(max), ms: Date.now() - t0 }));
+	} finally { await fh.close(); }
+}
+
 async function gpkg2pbf(argv: string[]) {
 	const { fromGeoPackage, readGeoPackage } = await import("geopbf/gpkg");
 	const { pos: [inPath, outPath], opts } = parseArgs("gpkg2pbf", argv);
@@ -439,7 +476,7 @@ async function gdb2pbf(argv: string[]) {
 // ── entry ─────────────────────────────────────────────────────────────────────
 
 const [cmd, ...argv] = process.argv.slice(2);
-const commands: Record<string, (argv: string[]) => Promise<void>> = { enc, dec, info, lod, cog, pmtiles, parquet, parquet2pbf, gpkg2pbf, spatialite2pbf, dxf2pbf, csv2pbf, gdb2pbf };
+const commands: Record<string, (argv: string[]) => Promise<void>> = { enc, dec, info, lod, cog, pmtiles, parquet, parquet2pbf, equalparquet, equalsplit, gpkg2pbf, spatialite2pbf, dxf2pbf, csv2pbf, gdb2pbf };
 if (!cmd || cmd === "--help" || cmd === "-h") { console.log(t("usage")); process.exit(0); }
 if (!commands[cmd]) { console.error(t("unknownCommand", { cmd })); console.error(t("usage")); process.exit(2); }
 if (argv.includes("--help") || argv.includes("-h")) { console.log(usageFor(cmd)); process.exit(0); }   // <cmd> --help＝そのコマンドの段だけ
