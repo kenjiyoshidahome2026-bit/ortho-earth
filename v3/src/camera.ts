@@ -93,7 +93,7 @@ export function flight(from: View, to: View, px: number): { ms: number; at(t: nu
 	const r = (i: 0 | 1) => { const w = i ? w1 : w0, q = (w1 * w1 - w0 * w0 + (i ? -1 : 1) * rho ** 4 * u1 * u1) / (2 * w * rho * rho * u1); return Math.log(Math.sqrt(q * q + 1) - q); };
 	const still = u1 < 1e-3 * Math.min(w0, w1) , r0 = still ? 0 : r(0), S = still ? Math.abs(Math.log(w1 / w0)) / rho : (r(1) - r0) / rho;
 	return {
-		ms: clamp(S * 900, 300, 6000),
+		ms: clamp(Math.max(S * 900, Math.min(900, (Math.abs(turn) + Math.abs(to.pitch - from.pitch)) * 6)), 300, 6000),   // 向きと傾きだけ変える時も、目で追える速さで回る
 		at(t) {
 			if (t >= 1) return to;
 			const s = S * t;
