@@ -11,15 +11,17 @@ import { CITY } from "./make-demo-places.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright"), root = new URL("..", import.meta.url).pathname, out = new URL("./shots/", import.meta.url).pathname; mkdirSync(out, { recursive: true });
 const TYPE = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webp": "image/webp", ".jpg": "image/jpeg", ".png": "image/png" };
-const serve = dir => new Promise(ok => { const s = createServer((q, r) => {
-	const file = join(dir, decodeURIComponent(new URL(q.url, "http://a").pathname).replace(/\/$/, "/index.html")), h = { "access-control-allow-origin": "*", "access-control-allow-headers": "range", "content-type": TYPE[extname(file)] ?? "application/octet-stream" }; s.count = (s.count ?? 0) + 1;
+/** base＝置き場のパス。公開の時と同じ頭（apps/www/public/_headers の COOP/COEP）を付ける */
+const serve = (dir, base = "/") => new Promise(ok => { const s = createServer((q, r) => {
+	const path = decodeURIComponent(new URL(q.url, "http://a").pathname); if (!path.startsWith(base)) return r.writeHead(404).end();
+	const file = join(dir, path.slice(base.length - 1).replace(/\/$/, "/index.html")), h = { "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "credentialless", "access-control-allow-origin": "*", "access-control-allow-headers": "range", "content-type": TYPE[extname(file)] ?? "application/octet-stream" }; s.count = (s.count ?? 0) + 1;
 	if (q.method === "OPTIONS") return r.writeHead(204, h).end();
 	let size; try { size = statSync(file).size; } catch { return r.writeHead(404, h).end(); }
 	const m = /^bytes=(\d+)-(\d+)$/.exec(q.headers.range ?? ""); if (!m) { r.writeHead(200, { ...h, "content-length": size }); return createReadStream(file).pipe(r); }
 	const a = +m[1], b = Math.min(+m[2], size - 1); r.writeHead(206, { ...h, "content-length": b - a + 1, "content-range": `bytes ${a}-${b}/${size}` }); createReadStream(file, { start: a, end: b }).pipe(r);
 }).listen(0, "127.0.0.1", () => ok(s)); });
-const app = await serve(join(root, "dist")), data = await serve(join(root, "public")), port = s => s.address().port;
-const home = mkdtempSync(join(tmpdir(), "v3-save-")), url = `http://127.0.0.1:${port(app)}/?src=http://127.0.0.1:${port(data)}/demo&lang=ja#16/${CITY[1]}/${CITY[0]}`;
+const app = await serve(join(root, "dist"), "/v3/"), data = await serve(join(root, "public")), port = s => s.address().port;
+const home = mkdtempSync(join(tmpdir(), "v3-save-")), url = `http://127.0.0.1:${port(app)}/v3/?src=http://127.0.0.1:${port(data)}/demo&lang=ja#16/${CITY[1]}/${CITY[0]}`;
 let ctx, page;
 /** ブラウザーを開く。2 度目は閉じてから開き直した形になる（端末の置き場は home に残る） */
 const launch = async () => {
