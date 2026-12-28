@@ -27,7 +27,7 @@ npm run test:save  # 組み立てた頁で範囲を保存し、サーバーを�
 
 公開：https://www.ortho-earth.com/v3/ 。main へのマージで Cloudflare Pages が www と一緒に組む（ルートの `build:all` の中の `build:v3` が `apps/www/dist/v3` へ写す）。検索エンジンには載せない（`noindex`）。
 
-URL：`#zoom/lat/lon/45t/30r`（v2 と同じ目盛り）・`#moon/4/0/0`（地球の他の星）・末尾に `/t=2026-12-28T03:00Z`（時刻）・`?light=0`（太陽光を切る）・`?figures=1`（星座線とメシエ天体）・`?clouds=1`（雲）・`?sat=0`（引いた時も Sentinel-2 を使わず地図のまま）・`?src=public`（公開の束）・`?src=<フォルダ>`（map/ dem/ places/ buildings/ power/）・`?lang=ja`
+URL：`#zoom/lat/lon/45t/30r`（v2 と同じ目盛り）・`#moon/4/0/0`（地球の他の星）・末尾に `/t=2026-12-28T03:00Z`（時刻）・`?light=0`（太陽光を切る）・`?figures=1`（星座線とメシエ天体）・`?clouds=1`（雲）・`?flat=1`（平らな世界地図）・`?sat=0`（引いた時も Sentinel-2 を使わず地図のまま）・`?src=public`（公開の束）・`?src=<フォルダ>`（map/ dem/ places/ buildings/ power/）・`?lang=ja`
 
 ```ts
 import { createGlobe } from "./src/globe.ts";
@@ -40,7 +40,8 @@ await globe.goTo("moon"); globe.setTime(Date.UTC(2027, 7, 2, 10, 7)); globe.setL
 
 ```
 globe.ts   口・1 コマの流れ       input.ts   操作        labels.ts  地名（2D の canvas）・streets.ts 道と川の名前
-camera.ts  視点・飛び方           tiles.ts   どのタイルを描き、どの順に頼むか
+camera.ts  視点・飛び方           chart.ts   平らな世界地図の図法
+tiles.ts   どのタイルを描き、どの順に頼むか
 gpu.ts / shaders.ts  描く（地面・道・建物・木と鉄塔・電線・空）
 worker.ts → data.ts  束を読む → ground.ts  地面の網と地図の絵 / lines.ts  道 / buildings.ts  建物の網 / props.ts  木・鉄塔・電線
 app/hud.ts 出典とスケール（頁の側）
@@ -71,6 +72,7 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 太陽光・地球光・時刻・表と裏は v2 の月の頁と同じ決まり（`style.ts` の `LIGHT`）。引いた地球の昼と夜も同じ。
 - 場所の検索は頁の側（`app/find.ts`・`app/search.ts`）に置き、本体は知らない。世界の地名の索引（v2 と同じ物・初めて探した時に読む）と、日本語の時だけ地理院の住所検索、`緯度, 経度`、天体の名前。履歴は残さない（保存はオプションの側）。
 - 寄った地図の雲（`globe.setClouds(true)`・`?clouds=1`・設定の画面）はオプションで、既定は切。引いた地球と同じ 1 枚の絵（いつも同じ雲で、今の天気ではない）を高さ 8 km の殻に貼り、画素ごとに視線との交わりを解く（`shaders.ts` の `CLOUD`・網もタイルも要らない）。絵は 1 画素が約 20 km なので、縁は細かい模様で崩す。寄るほど透け、殻をくぐると空の雲になる。切の間は何も描かず、何も読まない。
+- 平らな世界地図（`globe.setFlat(true)`・`?flat=1`・設定の画面）は Equal Earth 図法（正積）。描き手もタイルも地球儀と同じで、頂点の行き先だけが変わる（`chart.ts` と `shaders.ts` の `chart()` が同じ式）。中央の経線はいつも画面の中心の経度。端をまたぐタイルは左右に 1 枚ずつ描き、±180 度の外の画素を捨てる。引く限りは地図が横いっぱいになる所、寄る限りは zoom 8 で、それより寄る所へ飛ぶ時（検索・現在地）は地球儀へ戻る。
 - 検索の履歴（`app/recent.ts`）はオプションで、既定は切り。設定の画面で入れると、行った場所を 8 件まで localStorage にだけ残し、空の検索の欄に並べる。切ると消す。
 - 道・鉄道・川の名前は、線に沿って字を 1 つずつ置く（`streets.ts`・決まりは `style.ts` の `STREETS`）。束の同じ名前の線をつなぎ、線の 2 等分・4 等分…の点に置くので、動かしても名前の場所は変わらない。急な線では縦書き。名前は直しの束ではなく元の OSM の束から読む（v2 と同じ）。縁取りした字は 1 度だけ焼いて貼る。
 - 地図にも夜が来る（`style.ts` の `NIGHT`・`shaders.ts` の `dusk` と `dim`）。太陽の高さ 0〜−12 度で暗い紺へ移り、道は街灯の色、zoom 6 より引いた所には街の灯の絵、空には恒星が出る。道と家並みが読める明るさは残す。太陽光を切れば、いつも昼の色。
@@ -111,6 +113,6 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 
 ## 次に移す物（順は未定）
 
-平らな地図（Equal Earth）・MapLibre 風の API。
+MapLibre 風の API。
 
 今の限り：地名は建物に隠れない。

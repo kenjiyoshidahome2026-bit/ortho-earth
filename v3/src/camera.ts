@@ -2,13 +2,15 @@
 // zoom は v2 と同じ目盛り（256 px でその星 1 周・緯度によらず同じ z ＝ 同じ縮尺）＝ URL の #z/lat/lon/45t/30r がそのまま通じる。
 import { A, D2R, R2D, along, clamp, cross, dot, ecef, frameAt, len, rayEllipsoid, slerp, smoothstep, sub, toLonLat, unit, wrapLon } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
+import { CHART_MAX, chartClamp, chartHit, chartMin, dragChart, spread } from "./chart.ts";
+import type { Chart } from "./chart.ts";
 
 export interface View { lon: number; lat: number; zoom: number; /** 度・真上が 0 */ pitch: number; /** 度・北が 0・時計回り */ bearing: number }
 export const FOV = 50 * D2R, /** いちばん引くと、海王星と冥王星の軌道まで入る */ MIN_ZOOM = -17, MAX_ZOOM = 20, MAX_PITCH = 75;
 export const metersPerPixel = (zoom: number): number => 2 * Math.PI * A / 256 / 2 ** zoom;
 
 /** 1 コマぶんの目の位置と向き */
-export interface Eye { pos: V3; right: V3; up: V3; fwd: V3; /** 注視点の上向き */ ground: V3; dist: number; /** 焦点距離（CSS px） */ focal: number; w: number; h: number; /** 楕円体からの目の高さ */ alt: number }
+export interface Eye { pos: V3; right: V3; up: V3; fwd: V3; /** 注視点の上向き */ ground: V3; dist: number; /** 焦点距離（CSS px） */ focal: number; w: number; h: number; /** 楕円体からの目の高さ */ alt: number; /** 平らな世界地図（開きかけも含む） */ flat?: Chart }
 
 export class Camera {
 	view: View; w = 1; h = 1;
@@ -17,8 +19,11 @@ export class Camera {
 	maxPitch: number; maxZoom = MAX_ZOOM;
 	/** 星から星へ渡る間だけ：目の位置と向きをそのまま与える */
 	free: Eye | null = null;
+	/** 平らな世界地図の開き具合（0＝地球儀・1＝平ら） */
+	flat = 0;
 	constructor(view: View, maxPitch = MAX_PITCH) { this.maxPitch = maxPitch; this.view = this.fix(view); }
-	fix(v: View): View {
+	fix(v: View, flat = this.flat > 0): View {
+		if (flat) { const zoom = clamp(v.zoom, Math.min(chartMin(this.w), CHART_MAX), CHART_MAX); return { lon: wrapLon(v.lon), lat: chartClamp(clamp(v.lat, -90, 90), this.h, metersPerPixel(zoom)), zoom, pitch: 0, bearing: 0 }; }
 		return { lon: wrapLon(v.lon), lat: clamp(v.lat, -90, 90), zoom: clamp(v.zoom, MIN_ZOOM, this.maxZoom), pitch: clamp(v.pitch, 0, this.maxPitch), bearing: wrapLon(v.bearing) };
 	}
 	/** その星の見かけの半径（CSS px） */
@@ -32,7 +37,7 @@ export class Camera {
 		const back = along([u[0] * Math.cos(p), u[1] * Math.cos(p), u[2] * Math.cos(p)], ahead, -Math.sin(p));
 		const pos = along(ecef(lon, lat, this.height), back, dist), fwd: V3 = [-back[0], -back[1], -back[2]];
 		const right = cross(ahead, u);
-		return { pos, right, up: cross(right, fwd), fwd, ground: u, dist, focal, w: this.w, h: this.h, alt: toLonLat(pos)[2] };
+		return { pos, right, up: cross(right, fwd), fwd, ground: u, dist, focal, w: this.w, h: this.h, alt: toLonLat(pos)[2], ...this.flat > 0 && { flat: { t: this.flat, lon, lat } } };
 	}
 	/** 注視点を動かさずに、目の位置と向きから視点を付け直す（注視点の高さが変わる時） */
 	aimAt(p: V3): void {
@@ -50,17 +55,19 @@ export function rayAt(eye: Eye, x: number, y: number): V3 {
 }
 /** 画面の点の下の地面（高さ h の楕円体）。空なら null */
 export function hitAt(eye: Eye, x: number, y: number, h = 0): V3 | null {
-	const d = rayAt(eye, x, y), t = rayEllipsoid(eye.pos, d, h);
+	const d = rayAt(eye, x, y); if (eye.flat) return chartHit(eye, d);
+	const t = rayEllipsoid(eye.pos, d, h);
 	return t === null ? null : along(eye.pos, d, t);
 }
 /** 地球の点 → 画面 [x, y, 奥行き m]。目の後ろは null */
 export function toScreen(eye: Eye, p: V3): V3 | null {
-	const r = sub(p, eye.pos), z = dot(r, eye.fwd);
+	const r = sub(spread(eye, p), eye.pos), z = dot(r, eye.fwd);
 	if (z <= 0) return null;
 	return [eye.w / 2 + dot(r, eye.right) / z * eye.focal, eye.h / 2 - dot(r, eye.up) / z * eye.focal, z];
 }
 /** 地面の点 from が to の所へ来るように地球を回す。極の近くか roll なら、方位も一緒に回す（1 回でぴったり合う） */
 export function dragGround(cam: Camera, from: V3, to: V3, roll = false): void {
+	if (cam.flat) { const [lon, lat] = dragChart({ t: 1, lon: cam.view.lon, lat: cam.view.lat }, from, to); cam.view = cam.fix({ ...cam.view, lon, lat }); return; }
 	const f = unit(from), t = unit(to), axis = cross(t, f), s = len(axis), c = dot(t, f);
 	if (s < 1e-15) return;
 	const k = unit(axis), turn = (v: V3): V3 => along(along([v[0] * c, v[1] * c, v[2] * c], cross(k, v), s), k, dot(k, v) * (1 - c));

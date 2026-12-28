@@ -1,5 +1,6 @@
 // タイルの木（基底 12 面の四分木）：見えるタイルを選び、worker に作らせ、GPU の上に置き、古い物から捨てる。
 import { cellOf, lonLatToXYF, nestOf } from "equaltiles";
+import { chartCull } from "./chart.ts";
 import type { Eye } from "./camera.ts";
 import type { BuildingMesh, Drawable, Gpu, GroundMesh, PropMesh } from "./gpu.ts";
 import { GRID, TEX, hasPhoto, tileCenter, tileZoom } from "./ground.ts";
@@ -90,12 +91,12 @@ export class Tiles {
 	/** 目の場所から、描くタイルと頼むタイルを決める */
 	pick(eye: Eye, zoom: number, clearance: number, now = Infinity): Picked {
 		this.frame++; this.wants = []; this.spare.clear();
-		const cull = new Cull(eye), { dpr } = this.o, px = eye.focal * dpr, out: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], streets: [], missing: 0, deep: -1, fading: false }, backs = new Set<Tile>();
+		const cull = eye.flat ? chartCull(eye) : new Cull(eye), { dpr } = this.o, px = eye.focal * dpr, out: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], streets: [], missing: 0, deep: -1, fading: false }, backs = new Set<Tile>();
 		const aim = along(eye.pos, eye.fwd, eye.dist);
 		// 取る順＝画面の中心に近い順（v2 の結論：手前からでも奥からでもなく、見ている所から埋まるのがいちばん綺麗）
 		const rank = (t: Tile) => len(sub(t.center, aim));
 		const want = (t: Tile, job: Want["job"], rank: number, wide = false) => { out.missing++; this.wants.push({ t, job, rank, wide }); };
-		const near = (s: { c: V3; r: number }) => Math.max(len(sub(s.c, eye.pos)) - s.r, clearance, 1);
+		const near = (s: { c: V3; r: number }) => eye.flat ? eye.dist : Math.max(len(sub(s.c, eye.pos)) - s.r, clearance, 1);
 		/** 下に敷く。届いたばかりなら、そのまた下に、前から在る祖先も敷く */
 		const lay = (t: Tile): void => { if (backs.has(t)) return; backs.add(t); out.deep = Math.max(out.deep, t.order); melt(t); };
 		/** 届いたばかりのタイル：前に見えていた絵（細かい子か、粗い祖先）と溶けて替わる */
@@ -110,7 +111,7 @@ export class Tiles {
 			const s = t.sphere();
 			if (cull.hidden(s)) return true;
 			t.used = this.frame;
-			const d = near(s), slant = Math.min(1, Math.abs(dot(unit(sub(eye.pos, t.center)), unit(t.center))) + 0.02);
+			const d = near(s), slant = eye.flat ? 1 : Math.min(1, Math.abs(dot(unit(sub(eye.pos, t.center)), unit(t.center))) + 0.02);
 			// 段 0 の絵は引いた時だけ（地球は湖の無い素の絵・他の星は標高が無いことが在る）
 			const fine = t.order >= this.o.maxOrder || (t.order > 0 || zoom < this.o.whole) && tileSide(t.order) * px / d * slant ** 0.35 <= SPLIT;
 			if (!fine) {
@@ -146,12 +147,12 @@ export class Tiles {
 		return out;
 	}
 	/** depth 段下までの子から、在る物を全部出す。隙間なく埋まれば true */
-	private fromKids(kids: Tile[], cull: Cull, out: Tile[], depth: number): boolean {
+	private fromKids(kids: Tile[], cull: Pick<Cull, "hidden">, out: Tile[], depth: number): boolean {
 		let all = true;
 		for (const k of kids) { if (cull.hidden(k.sphere())) continue; if (k.mesh && !(this.satellite && hasPhoto(this.need, this.o.dpr) && !hasPhoto(k.order, this.o.dpr))) { k.used = this.frame; out.push(k); } else if (depth <= 1 || !k.kids || !this.fromKids(k.kids, cull, out, depth - 1)) all = false; }
 		return all;
 	}
-	private pickStanding(job: Standing, order: number, cull: Cull, eye: Eye, near: (s: { c: V3; r: number }) => number, out: Picked, want: (t: Tile) => void): void {
+	private pickStanding(job: Standing, order: number, cull: Pick<Cull, "hidden">, eye: Eye, near: (s: { c: V3; r: number }) => number, out: Picked, want: (t: Tile) => void): void {
 		const found: { t: Tile; d: number }[] = [], range = eye.dist * BUILDINGS.range;
 		const visit = (t: Tile): void => {
 			const b = t.sphere(), s = { c: b.c, r: b.r + 300 }, d = near(s); if (d > range || cull.hidden(s)) return;

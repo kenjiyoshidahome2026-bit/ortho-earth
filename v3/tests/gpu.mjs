@@ -84,6 +84,22 @@ try {
 		pole: [{ lon: 0, lat: 89.9, zoom: 3.5, pitch: 0, bearing: 0 }],
 	};
 	const green = async (name, view, o) => { if (view) await page.evaluate(([v, o]) => window.shot(v, o), [view, o]); const p = await page.evaluate(([lon, lat]) => window.globe.project([lon - 800 / 90400, lat + 550 / 111000]), CITY); near(await px(Math.round(p[0]), Math.round(p[1])), [0xd6, 0xe6, 0xc8], 14, name); };
+	// 平らな世界地図：開くと、地球の裏側も 1 枚に見える。畳むと元の地球儀。寄る所へ飛べば、ひとりでに地球儀へ戻る
+	if (!only || only.includes("flat")) try {
+		await page.evaluate(() => { globe.setTime(Date.UTC(2026, 11, 28, 3)); globe.jumpTo({ lon: 139, lat: 10, zoom: 2.2, pitch: 0, bearing: 0 }, "earth"); });
+		await page.evaluate(() => globe.setFlat(true)); await page.evaluate(() => window.shot(null)); writeFileSync(new URL("flat.png", out), Buffer.from((await page.evaluate(() => last.toDataURL())).split(",")[1], "base64"));
+		const rio = await page.evaluate(() => globe.project([-75, -5])), land = await px(Math.round(rio[0]), Math.round(rio[1])), sea = await px(560, 330), out_ = await px(5, 5);
+		assert.ok(rio[0] > 850 && rio[0] < 959 && land[0] + land[1] + land[2] > 60, `South America is on the map: ${rio} ${land}`); assert.ok(sea[2] > sea[0] + 20, `the Pacific is blue: ${sea}`); assert.ok(out_[0] + out_[1] + out_[2] < 60, `dark outside the map: ${out_}`);
+		// つまんだ所は指に付き、ホイールはその所を動かさずに寄る
+		await page.evaluate(() => globe.jumpTo({ zoom: 4, lon: 0, lat: 0 })); const held = await page.evaluate(() => globe.unproject(600, 200));
+		await page.mouse.move(600, 200); await page.mouse.down(); await page.mouse.move(400, 330, { steps: 4 }); await page.waitForTimeout(250); await page.mouse.up(); const at = () => page.evaluate(p => globe.project([p[0], p[1]]), held), a = await at();
+		assert.ok(Math.hypot(a[0] - 400, a[1] - 330) < 1, `the point follows the pointer: ${a}`);
+		await page.mouse.wheel(0, -300); await page.waitForTimeout(900); const b = await at(); assert.ok(Math.hypot(b[0] - 400, b[1] - 330) < 1 && await page.evaluate(() => globe.view.zoom > 4.4), `the wheel keeps the point: ${b}`);
+		await page.evaluate(() => globe.jumpTo({ zoom: 2.2, lon: 139, lat: 10 }));
+		await page.evaluate(() => globe.setFlat(false)); assert.deepEqual(await page.evaluate(() => [globe.flat, globe.cam.flat, globe.project([-75, -5])?.[0] > 850]), [false, 0, false]);
+		await page.evaluate(async () => { await globe.setFlat(true, true); await globe.flyTo({ lon: 139.7, lat: 35.7, zoom: 11 }); }); assert.deepEqual(await page.evaluate(() => [globe.flat, Math.round(globe.view.zoom)]), [false, 11]);
+		console.log("flat     ok");
+	} catch (e) { failed++; console.log("flat     FAILED", e.message); }
 	// 引いた直後（何も届かない間）も、描いてあった街が残る
 	try {
 		await page.evaluate(v => window.shot(v), { ...cases.town[0], zoom: 15.2 });
