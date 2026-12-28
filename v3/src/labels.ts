@@ -69,7 +69,7 @@ export class Labels {
 			if (it.alpha > 0 && it.alpha < 1) fading = true;
 			if (it.alpha * veil <= 0.01) continue;
 			g.globalAlpha = it.alpha * veil; const ty = y + it.slot * size; g.strokeText(it.text, cx, ty); g.fillStyle = dark ? NIGHT.text : it.style.color; g.fillText(it.text, cx, ty);
-			if (spot) { g.beginPath(); g.arc(x, y, spot.r, 0, 7); g.stroke(); g.fillStyle = spot.color; g.fill(); }
+			if (spot) { g.beginPath(); g.arc(x, y, spot.r, 0, 7); g.stroke(); g.fillStyle = spot.color; g.fill(); if (spot.ring) { g.strokeStyle = spot.ring; g.lineWidth = 1.3; g.stroke(); g.lineWidth = 3; } }
 		}
 		g.globalAlpha = 1;
 		return fading;
