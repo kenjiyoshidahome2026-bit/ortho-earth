@@ -9,10 +9,13 @@ import { BUILDINGS } from "./style.ts";
 /** 1 頂点＝位置（f32×3・タイルの中心から）＋足元からの高さ＋その棟の高さ（m） */
 export const BUILDING_STRIDE = 20;
 export interface Buildings { vertices: Float32Array; indices: Uint32Array; min: number; max: number }
+/** 1 棟の三角形（indices の中の場所）と、束の言葉 */
+export interface Span { first: number; count: number; layer: string; height: number | null; props(): Record<string, unknown> }
 /** 地面の格子と建物の足元のずれを隠すため、壁を足元と地面の低い方からさらに下へ延ばす（m） */
 const SINK = 4;
 
-export async function buildBuildings(data: Data, order: number, npix: number): Promise<Buildings | null> {
+/** spans を渡すと、棟ごとの場所をそこへ書く（建物を選ぶ時だけ） */
+export async function buildBuildings(data: Data, order: number, npix: number, spans?: Span[]): Promise<Buildings | null> {
 	const tile = await data.buildings(order, npix);
 	if (!tile) return null;
 	const at = tilePoint(order, npix), center = tileCenter(order, npix), v: number[] = [], idx: number[] = [];
@@ -27,7 +30,7 @@ export async function buildBuildings(data: Data, order: number, npix: number): P
 
 	for (const f of tile.get("buildings")?.features ?? []) if (f.type === 2) {
 		const base = Math.max(0, +f.props.min_height || 0), top = Math.max(base + 0.5, +f.props.height || BUILDINGS.defaultHeight);
-		const foot = footOf(f.props.ground, (f.box[0] + f.box[2]) / 2, (f.box[1] + f.box[3]) / 2);
+		const from = idx.length, foot = footOf(f.props.ground, (f.box[0] + f.box[2]) / 2, (f.box[1] + f.box[3]) / 2);
 		for (const rings of polygons(f.parts)) {
 			const flat = rings.flatMap(r => Array.from(r)), n = flat.length / 2, first = v.length / 5;
 			const ll = Array.from({ length: n }, (_, i) => at(flat[2 * i], flat[2 * i + 1]));
@@ -37,10 +40,12 @@ export async function buildBuildings(data: Data, order: number, npix: number): P
 			for (const r of rings) { const m = r.length / 2; for (let i = 0; i < m; i++) { const p = first + a + i, q = first + a + (i + 1) % m; idx.push(p, q, q + n, p, q + n, p + n); } a += m; }
 			for (const i of earcut(flat, rings.slice(0, -1).reduce<number[]>((h, r) => [...h, (h.at(-1) ?? 0) + r.length / 2], []))) idx.push(first + n + i);
 		}
+		spans?.push({ first: from, count: idx.length - from, layer: "buildings", height: +f.props.height || null, props: () => f.props });
 	}
 	for (const [name, layer] of tile) if (name !== "buildings") for (const m of layer.meshes) {
 		const foot = footOf(m.ground, m.xy[0], m.xy[1]), first = v.length / 5, tall = m.z.reduce((a, b) => Math.max(a, b), 0);
 		for (let i = 0; i < m.z.length; i++) put(at(m.xy[2 * i], m.xy[2 * i + 1]), foot, m.z[i] <= 0 ? m.z[i] + under(foot, m.xy[2 * i], m.xy[2 * i + 1]) : m.z[i], tall);
+		spans?.push({ first: idx.length, count: m.tris.length, layer: name, height: tall || null, props: m.props });
 		for (const i of m.tris) idx.push(first + i);
 	}
 	return idx.length ? { vertices: new Float32Array(v), indices: new Uint32Array(idx), min, max } : null;

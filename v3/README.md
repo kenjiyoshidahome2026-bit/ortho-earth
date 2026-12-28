@@ -41,6 +41,7 @@ gpu.ts / shaders.ts  描く（地面・道・建物・木と鉄塔・電線・�
 worker.ts → data.ts  束を読む → ground.ts  地面の網と地図の絵 / lines.ts  道 / buildings.ts  建物の網 / props.ts  木・鉄塔・電線
 app/hud.ts 出典とスケール（頁の側）
 bodies.ts  天体の表       space.ts  天体と恒星の位置    ephem.ts  暦    moonnames.ts  月の地名
+pick.ts    押した所の建物を見つける
 style.ts   色と太さ               sources.ts  束の置き場
 ```
 
@@ -65,6 +66,7 @@ style.ts   色と太さ               sources.ts  束の置き場
 - 届いた地面は、前に見えていた絵と 0.25 秒で溶けて替わる（`tiles.ts` の `melt`・`shaders.ts` の `GROUND_MELT`）。何段も粗い下敷きの陰影は、引き伸ばすほど消す。
 - 引いた地図（`Sources.satellite`・`?sat=0` で切）：zoom 3〜6 は Sentinel-2 の全陸地（`equaltiles-sentinel2`）、6〜7.2 で地図へ溶ける。昼・夜・雲の絵とは 2〜3 の間で一定の割合で溶け合う（海の色が急に変わらない）。太陽光が入なら衛星の絵にも夜が来て、街の灯が出る。昼夜の境は、引いた所では引いた地球の絵と同じ広さ、寄るほど地図の夜と同じになる。海は標高の色、国境と地名は明るい色に替わる（`style.ts` の `SATELLITE`）。
 - 束を読み損ねたら、0.6〜1.2 秒待って 1 度だけ取り直す。それでも駄目なら束を開き直す（`data.ts` の `openFast`。読み手は書庫の頭の失敗を持ち続けるため）。衛星の絵だけが欠けたタイルは、海を隣と同じ色で出したまま、3 秒から間を倍にしながら作り直す（`Tile.lost`）。
+- 建物は、押した時だけ worker が網を作り直して半直線と当て（`pick.ts`）、当たった棟の三角形だけを別の色で描く。押さない間の負荷は無い。`globe.pick(x, y)`・`globe.unpick()`・知らせは `pick`。札（名前・高さ・出どころ）は頁の側（`app/pick.ts`）。
 - 星座線、星座の名前、メシエ天体（110 個・記号は v2 と同じ 4 種）は 1 つのボタンで入り切りする。入れた時に初めて `public/sky/figures.json` を読む。既定は切（`?figures=1`・`globe.setFigures(true)`）。
 - GPU へ渡す座標は「目からの差」だけ。奥行きは逆向きの float32。地面から宇宙まで 1 つの式で描く。
 

@@ -17,5 +17,6 @@ const TITLE = "Show / hide constellations and Messier objects", ui = read(new UR
 }
 // 検索の欄の文言（v2 の地球儀の頁と同じ）
 for (const lang of Object.keys(ui)) { const v2 = read(new URL(`../../packages/globe/src/i18n/lang/${lang}.json`, import.meta.url)); for (const k of ["Search places and addresses", "No results", "Search failed (please check your connection)"]) if (v2[k]) ui[lang][k] = v2[k]; }
+for (const lang of Object.keys(ui)) Object.assign(ui[lang], read(new URL(`../../apps/unmap-equaltiles/i18n/lang/unmap-equaltiles/${lang}.json`, import.meta.url)));   // 選んだ建物の札
 writeFileSync(new URL("ui.json", sky), JSON.stringify(ui) + "\n");
 console.log(lines.length, "lines", Object.keys(centers).length, "constellations", messier.length, "Messier objects", Object.keys(names).length, "languages");

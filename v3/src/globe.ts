@@ -8,13 +8,16 @@ import type { Scene } from "./gpu.ts";
 import { Input } from "./input.ts";
 import { Labels } from "./labels.ts";
 import { Streets } from "./streets.ts";
-import { A, along, apply, clamp, dot, ecef, smoothstep, sub, toLonLat, unit, useBody, wrapLon } from "./math.ts";
+import { A, along, apply, clamp, dot, ecef, len, smoothstep, sub, toLonLat, unit, useBody, wrapLon } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
 import { DEFAULT, credits } from "./sources.ts";
 import type { Credit, Sources } from "./sources.ts";
 import { moonNames } from "./moonnames.ts";
 import { bodyPos } from "./ephem.ts";
 import type { Place } from "./worker.ts";
+import type { SourceNote } from "./data.ts";
+import { hitSphere } from "./pick.ts";
+import type { Building } from "./pick.ts";
 import { Figures, Space, readStars } from "./space.ts";
 import type { FigureFile } from "./space.ts";
 import { BUILDINGS, GREENS, LIGHT, NIGHT, PHOTO, SATELLITE, TREES, WIRES } from "./style.ts";
@@ -24,7 +27,7 @@ import type { Picked, Tile } from "./tiles.ts";
 export { DEFAULT, PUBLIC, folder, mapOnly } from "./sources.ts";
 export { buildHash, parseHash } from "./camera.ts";
 export { NoWebGPU };
-export type { Credit, LonLat, Sources, View };
+export type { Building, Credit, LonLat, SourceNote, Sources, View };
 
 export interface GlobeOptions {
 	target: HTMLElement;
@@ -43,7 +46,7 @@ export interface GlobeOptions {
 	/** false＝画面に出さず snapshot() だけ使う（画面の無い所での検定） */
 	present?: boolean;
 }
-export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った（attribution も替わる） */ body: string; /** 時刻・太陽光・星座線を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean }; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
+export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った（attribution も替わる） */ body: string; /** 時刻・太陽光・星座線を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean }; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
 
 const HOME: View = { lon: 137, lat: 36, zoom: 2.6, pitch: 0, bearing: 0 };
 /** 動きが止まってから、4x の仕上げの 1 枚を描くまで（ms） */
@@ -77,7 +80,7 @@ export class Globe {
 	private cam: Camera; private gpu: Gpu; private labels: Labels; private streets: Streets; private input: Input;
 	private el: HTMLElement; private canvas: HTMLCanvasElement; private text: HTMLCanvasElement; private g: CanvasRenderingContext2D; private dpr: number;
 	private picked: Picked = NONE;
-	private on_: { [K in keyof GlobeEvents]: Set<(v: GlobeEvents[K]) => void> } = { move: new Set(), body: new Set(), sky: new Set(), idle: new Set(), error: new Set() };
+	private on_: { [K in keyof GlobeEvents]: Set<(v: GlobeEvents[K]) => void> } = { move: new Set(), body: new Set(), sky: new Set(), pick: new Set(), idle: new Set(), error: new Set() };
 	private raf = 0; private last = 0; private movedAt = 0; private rest: ReturnType<typeof setTimeout> | 0 = 0; private scale = 0; private gpuMs = 10; private timing = false; private frames = 0; private lastView = ""; private fly: { t0: number; f: ReturnType<typeof flight>; done(): void } | null = null;
 	/** true＝注視点の高さを地面に合わせ続ける（開いた時・飛んだ時）。手で動かしたら止める */
 	private settle = true; private idle = false; private dead = false; private watch: ResizeObserver;
@@ -95,7 +98,7 @@ export class Globe {
 		this.site = this.addSite(EARTH, this.makeTiles(EARTH));
 		// 計算の相手の星はモジュールに 1 つ＝1 頁に 2 つ地球儀が在っても混ざらないよう、手が触れた時にも決め直す
 		for (const t of ["pointerdown", "pointermove", "pointerup", "wheel", "dblclick", "keydown"]) this.el.addEventListener(t, this.use, { capture: true, passive: true });
-		this.input = new Input({ cam: this.cam, el: this.el, start: () => { this.stopFlight(); this.settle = false; }, moved: () => this.wake(), fly: v => void this.flyTo(v), tap: (x, y) => { const id = this.sky && this.space.hit(this.cam.eye(), this.home, x, y); if (id) void this.goTo(id); return !!id; } });
+		this.input = new Input({ cam: this.cam, el: this.el, start: () => { this.stopFlight(); this.settle = false; }, moved: () => this.wake(), fly: v => void this.flyTo(v), tap: (x, y) => { const id = this.sky && this.space.hit(this.cam.eye(), this.home, x, y); if (id) void this.goTo(id); else void this.pick(x, y); return !!id; } });
 		this.watch = new ResizeObserver(() => this.resize()); this.watch.observe(this.el); this.resize();
 	}
 	private use = (): void => useBody(this.site.body);
@@ -119,7 +122,7 @@ export class Globe {
 		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite) };
 		for (const [id, t] of Object.entries(sources.bodies ?? {})) this.terrains[id] = { ...t, dem: abs(t.dem), color: abs(t.color) };
 		const first = await this.openTiles(tiles!, EARTH, s);
-		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.mapOrders = first.mapOrders; tiles!.world = first.world; tiles!.satellite = this.satellite = first.satellite; tiles!.buildingOrder = first.buildingOrder; tiles!.powerOrder = first.powerOrder;
+		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.mapOrders = first.mapOrders; tiles!.world = first.world; tiles!.satellite = this.satellite = first.satellite; tiles!.buildingOrder = first.buildingOrder; this.buildingSources = first.buildingSources; tiles!.powerOrder = first.powerOrder;
 		if (body && body !== "earth" && byId.has(body)) { this.enter(body); this.jumpTo({ ...this.arrival(), ...view }); }
 		// 作ってすぐ on("error") を付けた呼び手にも届くように 1 拍おく
 		if (first.problems.length) setTimeout(() => { for (const p of first.problems) this.emit("error", p); });
@@ -167,7 +170,7 @@ export class Globe {
 			void this.openTiles(tiles, body, { map: [], dem: t.dem, places: null, buildings: [] }, t.color).then(o => { if (this.dead) { tiles.destroy(); return; } site.tiles = tiles; for (const p of o.problems) this.emit("error", p); this.wake(); },
 				e => { tiles.destroy(); site.credit = []; this.emit("error", `${id}: ${e.message}`); });   // 束が読めなければ、絵だけの星として続ける
 		}
-		this.emit("body", id);
+		this.unpick(); this.emit("body", id);
 	}
 	/** 着く時の視点：円盤が短辺の 8 割。前に来た星なら同じ場所、初めてなら（face なら、いつも）表の真ん中 */
 	private arrival(face = false): View {
@@ -236,6 +239,25 @@ export class Globe {
 	/** 画面 → 地点 [経度, 緯度, 高さ]。空は null */
 	unproject(x: number, y: number): [number, number, number] | null { this.use(); const p = this.march(x, y); return p && toLonLat(p); }
 	get stats(): { tiles: number; megabytes: number; loading: number; drawn: number; /** GPU の 1 コマ（ms・ならし） */ gpuMs: number; scale: number; frames: number } { return { tiles: 0, megabytes: 0, loading: 0, ...this.tiles?.stats, drawn: this.picked.ground.length, gpuMs: +this.gpuMs.toFixed(1), scale: SCALES[this.scale], frames: this.frames }; }
+
+	/** 建物の出どころの符号（Building.props.source）→ 名前とライセンス */
+	buildingSources: Record<string, SourceNote> = {};
+	private chosen: { order: number; npix: number; first: number; count: number } | null = null; private asked = 0;
+	/** 画面の点に見えている建物を選ぶ（色が変わり、"pick" が届く）。何も無ければ選ぶのをやめる */
+	async pick(x: number, y: number): Promise<Building | null> {
+		const mine = ++this.asked, { tiles } = this, near = this.picked.buildings; if (!tiles || !near.length) { this.unpick(); return null; }
+		this.use(); const eye = this.cam.eye(), dir = rayAt(eye, x, y), land = this.march(x, y), rise = this.rise, far = land ? len(sub(land, eye.pos)) + 5 / Math.max(-dot(dir, unit(land)), 0.1) : 1e6;   // 足形は地面と数 m ずれる
+		const asks = near.filter(t => { const s = t.sphere(); return hitSphere(eye.pos, dir, s.c, s.r + BUILDINGS.highest) < far; }).map(async t => { const h = await tiles.pool.ask(tiles.pool.home(t), "pick", { order: t.order, npix: t.npix, eye: eye.pos, dir, rise, far }); return h && { ...h, order: t.order, npix: t.npix }; });
+		const hits = (await Promise.all(asks).catch((e: Error) => { this.emit("error", `pick: ${e.message}`); return []; })).flatMap(h => h ? [h] : []).sort((a, b) => a.t - b.t);
+		if (mine !== this.asked || this.dead) return null;
+		if (!hits.length) { this.unpick(); return null; }
+		const { building, ...at } = hits[0]; this.chosen = at; this.emit("pick", building); this.wake(); return building;
+	}
+	private chosenMesh(): Scene["chosen"] { const c = this.chosen, t = c && this.picked.buildings.find(t => t.order === c.order && t.npix === c.npix); return t ? { mesh: t.buildings!, first: c.first, count: c.count } : null; }
+	/** 選ぶのをやめる */
+	unpick(): void { this.asked++; if (!this.chosen) return; this.chosen = null; this.emit("pick", null); this.wake(); }
+	/** 建物の伸び 0〜1 */
+	private get rise(): number { return clamp((this.cam.view.zoom - BUILDINGS.rise[0]) / (BUILDINGS.rise[1] - BUILDINGS.rise[0]), 0, 1); }
 
 	/** 半直線が地形に当たる所：楕円体までの間を刻み、下をくぐったら二分する */
 	private march(x: number, y: number): V3 | null {
@@ -325,8 +347,8 @@ export class Globe {
 		} else { this.picked = NONE; if (tiles?.stats.loading) tiles.land(); }   // 着地を済ませないと、止まった事にならない（URL が書かれない）
 		// 下敷きが在る間は、細かい段を先に描き、その画素に粗い段を重ねない（それより粗い地面も同じ列に入れる＝下敷きを突き抜けない）。奥行きは変えない＝建物の埋めた足元が地面の上に出ない
 		const { backs, deep } = this.picked, ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, fade: t.fade, rank: t.order <= deep ? t.order + 1 : 255 })).sort((a, b) => b.rank - a.rank);
-		return { eye, scene: { ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
-			sky: high && this.gpu.hasSpace ? this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_) : null, rise: clamp((z - BUILDINGS.rise[0]) / (BUILDINGS.rise[1] - BUILDINGS.rise[0]), 0, 1), clearance } };
+		return { eye, scene: { ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen: this.chosenMesh(), props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
+			sky: high && this.gpu.hasSpace ? this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_) : null, rise: this.rise, clearance } };
 	}
 
 	/** 月から見た地球の満ち具合（0＝新・1＝満） */

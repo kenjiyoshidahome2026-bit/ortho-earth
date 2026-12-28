@@ -192,7 +192,7 @@ function buildings() {
 	}
 	for (const t of trees) { const [x, y] = toFace(t.at), id = nestOf(o, face, Math.floor(x * n), Math.floor(y * n)); if (!by.has(id)) by.set(id, { boxes: [], meshes: [] }); (by.get(id).trees ??= []).push({ ...t, x, y }); }
 	const tiles = [...by].map(([npix, { boxes, meshes, trees = [] }]) => {
-		const to = local(cellOf(o, npix), n), parts = [Buffer.from(encodeTile([...layer("buildings", boxes.map(b => feature("Polygon", [b.ring.map(to)], { height: b.h, ground: 4 }))), ...layer("trees", Object.values(Object.groupBy(trees, t => t.kind + "/" + t.h)).map(g => feature("MultiPoint", g.map(t => to([t.x, t.y])), { kind: g[0].kind, h: g[0].h, d: 0, ground: g.map(() => "4").join(",") })))]))];
+		const to = local(cellOf(o, npix), n), parts = [Buffer.from(encodeTile([...layer("buildings", boxes.map(b => feature("Polygon", [b.ring.map(to)], { height: b.h, ground: 4, source: "demo" }))), ...layer("trees", Object.values(Object.groupBy(trees, t => t.kind + "/" + t.h)).map(g => feature("MultiPoint", g.map(t => to([t.x, t.y])), { kind: g[0].kind, h: g[0].h, d: 0, ground: g.map(() => "4").join(",") })))]))];
 		// 切妻の屋根の家：壁 4 枚＋棟（形式は SPEC 5 節の立体の層・枠 16384・z は cm）
 		const ms = meshes.map(b => { const p = b.ring.map(q => { const t = to(q); return [t.x * 4, t.y * 4]; }), mid = (a, c) => [Math.round((a[0] + c[0]) / 2), Math.round((a[1] + c[1]) / 2)], v = [...p, ...p, mid(p[0], p[1]), mid(p[2], p[3])], z = [0, 0, 0, 0, ...Array(4).fill(b.h * 60), b.h * 100, b.h * 100];
 			return { xy: Int32Array.from(v.flat()), z: Int32Array.from(z), tris: Uint32Array.from([0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7, 4, 5, 8, 6, 7, 9, 5, 6, 9, 5, 9, 8, 7, 4, 8, 7, 8, 9]) }; });

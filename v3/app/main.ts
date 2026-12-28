@@ -5,6 +5,7 @@ import { TERRAINS } from "../src/bodies.ts";
 import { metersPerPixel } from "../src/camera.ts";
 import { Finder } from "./find.ts";
 import { buildSearch } from "./search.ts";
+import { buildPick } from "./pick.ts";
 import { buildBodies, buildSky, showCredit, showScale } from "./hud.ts";
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!, q = new URLSearchParams(location.search), src = q.get("src"), lang = (q.get("lang") ?? navigator.language).split("-")[0];
@@ -23,6 +24,7 @@ try {
 	const [names, words] = await Promise.all([globe.names(), lang === "en" ? {} : fetch("sky/ui.json").then(r => r.json()).then(u => u[lang] ?? {}, () => ({}))]);
 	const mark = buildBodies($("bodies"), names, id => void globe.goTo(id)), sky = buildSky($("sky"), globe, words, lang);
 	buildSearch($("find"), $("search"), globe, new Finder(lang, names), words, () => $("globe").focus({ preventScroll: true }));
+	buildPick($("picked"), globe, words, lang, !src || src === "public");
 	const onBody = (): void => { showCredit($("credit"), globe.attribution, lang === "ja"); mark(globe.body); sky(); };
 	globe.on("body", onBody); onBody();
 	globe.on("sky", s => { sky(); const u = new URL(location.href); if (s.light) u.searchParams.delete("light"); else u.searchParams.set("light", "0"); if (s.figures) u.searchParams.set("figures", "1"); else u.searchParams.delete("figures"); u.hash = buildHash(globe.view, globe.body, s.live ? undefined : s.time); history.replaceState(null, "", u); });

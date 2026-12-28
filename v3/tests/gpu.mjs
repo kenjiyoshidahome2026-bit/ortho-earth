@@ -183,6 +183,22 @@ try {
 			const v = g.view, moon = g.body; await g.goTo("earth"); return { moon, v, seen: [...new Set(gaps)], back: g.body, zoom: g.view.zoom };
 		});
 		assert.equal(r.moon, "moon"); assert.equal(r.back, "earth"); assert.ok(r.v.zoom > 0 && Number.isFinite(r.v.lon), JSON.stringify(r)); });
+	await step("pick", async () => {   // 建物を押す：色が変わり、札が出る。何も無い所を押すと消える
+		await page.evaluate(async () => {
+			const [{ buildPick }, words] = await Promise.all([import("/app/pick.ts"), fetch("/sky/ui.json").then(r => r.json())]); if (!document.querySelector("#picked")) { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "/app/style.css"; document.head.append(l); document.body.insertAdjacentHTML("beforeend", `<div id="picked" hidden></div>`); }
+			buildPick(document.getElementById("picked"), window.globe, words.ja, "ja", false);
+		});
+		const D = dpr, blue = async (x, y) => { await page.evaluate(() => window.shot(null, { labels: false })); const c = await page.evaluate(([x, y]) => window.pixel(x, y), [Math.round(x * D), Math.round(y * D)]); return c[2] - c[0] > 60; };
+		for (const pitch of [0, 55]) {
+			await page.evaluate(v => { window.globe.setLight(false); return window.shot(v); }, { lon: clon, lat: clat, zoom: 17.6, pitch, bearing: 20 });
+			let hit = null; for (let y = 200; y < 460 && !hit; y += 23) for (let x = 300; x < 700 && !hit; x += 37) { const b = await page.evaluate(([x, y]) => window.globe.pick(x, y), [x, y]); if (b) hit = { x, y, h: b.height, layer: b.layer, source: b.props.source }; }
+			assert.ok(hit, `a building is found at pitch ${pitch}`); await page.evaluate(() => window.globe.unpick()); assert.ok(!await blue(hit.x, hit.y)); assert.ok(await page.locator("#picked").isHidden());
+			await page.mouse.click(hit.x, hit.y); await page.locator("#picked").waitFor(); assert.match(await page.locator("#picked b").textContent(), new RegExp(`^建物 .*${Math.round(hit.h)} m`)); assert.ok(await blue(hit.x, hit.y), `the picked building turns blue at pitch ${pitch}`);
+			writeFileSync(new URL(`pick${pitch}.png`, out), Buffer.from((await page.evaluate(() => window.last.toDataURL())).split(",")[1], "base64")); await page.screenshot({ path: new URL("pick-card.png", out).pathname });
+			await page.keyboard.press("Escape"); assert.ok(await page.locator("#picked").isHidden()); assert.ok(!await blue(hit.x, hit.y));
+		}
+		await page.evaluate(() => window.globe.setLight(true));
+	});
 	await step("search", async () => {   // 欄を開き、候補を選んで飛ぶ（索引と地理院は手元の答え）
 		const fixture = n => readFileSync(new URL(`../../packages/globe/tests/fixtures/worldsearch/${n}.json`, import.meta.url)), cors = { "access-control-allow-origin": "*" };
 		await page.route("**/globe/search/*.json", r => r.fulfill({ body: fixture(/(\w+)\.json/.exec(r.request().url())[1]), headers: cors }));

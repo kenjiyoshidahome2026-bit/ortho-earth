@@ -10,7 +10,7 @@ import type { Sources } from "./sources.ts";
 /** 地物：座標はタイルの中の 0〜1（y は上向き） */
 export interface Feature { /** 0 点・1 線・2 面 */ type: number; props: Record<string, any>; /** 点の列・線・環。x, y, x, y … */ parts: Float32Array[]; box: [number, number, number, number] }
 /** 三角形のメッシュの建物。xy＝タイルの中の 0〜1・z＝足元からの m */
-export interface Mesh { xy: Float32Array; z: Float32Array; tris: Uint32Array; ground: number | null }
+export interface Mesh { xy: Float32Array; z: Float32Array; tris: Uint32Array; ground: number | null; /** 属性（要る時だけ読む） */ props(): Record<string, unknown> }
 export interface Layer { features: Feature[]; meshes: Mesh[] }
 type Tile = Map<string, Layer>;
 /** 祖先のタイルと、その中でこのタイルが占める窓 */
@@ -91,6 +91,8 @@ class Vectors {
 	orders(order: number): number[] { return this.bundle.orders.filter(k => k <= order).reverse(); }
 }
 
+/** 建物の出どころの符号（属性 source）の意味。束の目録の sources */
+export interface SourceNote { name?: string; license?: string }
 export interface DemTile { W: number; h: Float32Array }
 export class Data {
 	private map: Vectors[] = [];
@@ -131,7 +133,7 @@ export class Data {
 	}
 
 	/** 目録を読む。読めない束は無い物として続け、わけを返す（地図の束だけは必須） */
-	async open(): Promise<{ attribution: string[]; placeOrders: number[]; mapOrders: number[]; world: boolean; satellite: boolean; buildingOrder: number; powerOrder: number; problems: string[] }> {
+	async open(): Promise<{ attribution: string[]; placeOrders: number[]; mapOrders: number[]; world: boolean; satellite: boolean; buildingOrder: number; buildingSources: Record<string, SourceNote>; powerOrder: number; problems: string[] }> {
 		const problems: string[] = [], s = this.src;
 		const open = async (url: string | null, kind: string): Promise<Bundle | null> => {
 			if (!url) return null;
@@ -146,7 +148,7 @@ export class Data {
 		const live = (l: (Bundle | null)[], keep: number) => l[0] ? l.filter(b => !!b).map(b => new Vectors(b, keep)) : [];
 		this.map = live(map, 40); this.blds = live(blds, 6); this.place = place && new Vectors(place, 40); this.demBundle = dem; this.wires = power && new Vectors(power, 24); this.world = world && new Vectors(world, 24);
 		const attribution = [...new Set([...map, ...blds, place, dem, power, world].flatMap(b => b?.attribution ? [b.attribution] : []))];
-		return { attribution, placeOrders: place?.orders ?? [], mapOrders: map[0]?.orders ?? [], world: !!world, satellite: !!this.satellite, buildingOrder: blds[0]?.maxOrder ?? -1, powerOrder: power?.maxOrder ?? -1, problems };
+		return { attribution, placeOrders: place?.orders ?? [], mapOrders: map[0]?.orders ?? [], world: !!world, satellite: !!this.satellite, buildingOrder: blds[0]?.maxOrder ?? -1, buildingSources: Object.assign({}, ...blds.map(b => (b?.catalog as { sources?: unknown } | undefined)?.sources)), powerOrder: power?.maxOrder ?? -1, problems };
 	}
 
 	/** 地図の層。道は一番細かいタイルから、面（陸・緑・水）は持っているタイルが見つかるまで粗い段へさかのぼる */
@@ -283,17 +285,18 @@ export function decode(bytes: Uint8Array): Tile {
 	}
 	return out;
 }
+const reader = (columns: any[]) => (i: number) => (): Record<string, unknown> => Object.fromEntries(columns.flatMap(c => { const v = c?.getValue(i); return v == null ? [] : [[c.name, typeof v === "bigint" ? Number(v) : v]]; }));
 /** 3D のメッシュの層（EqualTiles SPEC 5 節：頂点の列＝全部の (x, y) の後ろに z・cm）。違う形の層なら false */
 function readMeshes(table: any, ext: number, out: Mesh[]): boolean {
 	const g = table.geometryVector, tri: ArrayLike<number> | undefined = g.triangleOffsets, ring: ArrayLike<number> | undefined = g.topologyVector?.ringOffsets, n: number = g.numGeometries;
 	if (!tri || !ring || !g.indexBuffer || ring.length !== n + 1) return false;
 	const N = ring[n], vb: ArrayLike<number> = g.vertexBuffer;
 	if (!N || vb.length !== 2 * N + 2 * Math.ceil(N / 2)) return false;
-	const ground = table.propertyVectors?.find((v: any) => v?.name === "ground");
+	const ground = table.propertyVectors?.find((v: any) => v?.name === "ground"), props = reader(table.propertyVectors ?? []);
 	for (let i = 0; i < n; i++) {
 		const a = ring[i], m = ring[i + 1] - a, xy = new Float32Array(m * 2), z = new Float32Array(m), gr = ground?.getValue(i);
 		for (let k = 0; k < m; k++) { xy[2 * k] = vb[2 * (a + k)] / ext; xy[2 * k + 1] = vb[2 * (a + k) + 1] / ext; z[k] = vb[2 * N + a + k] / 100; }
-		out.push({ xy, z, tris: g.indexBuffer.slice(tri[i] * 3, tri[i + 1] * 3), ground: gr == null ? null : Number(gr) });
+		out.push({ xy, z, tris: g.indexBuffer.slice(tri[i] * 3, tri[i + 1] * 3), ground: gr == null ? null : Number(gr), props: props(i) });
 	}
 	return true;
 }
