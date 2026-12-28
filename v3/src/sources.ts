@@ -1,6 +1,7 @@
 // 束（EqualTiles）の置き場。どれも index.json の在るフォルダの URL。
 import { TERRAINS } from "./bodies.ts";
 import type { Terrain } from "./bodies.ts";
+import type { Overlay } from "./overlay.ts";
 
 /** 出典 1 つ。href・licence＝https の行き先 */
 export interface Credit { text: string; href?: string; licence?: string }
@@ -23,6 +24,8 @@ export interface Sources {
 	satellite?: string | null;
 	/** 地球の他の、地面まで寄れる星（月・火星・水星・金星）の標高と色。無い星は絵だけ */
 	bodies?: Record<string, Terrain>;
+	/** 地図の上に重ねるデータ：`geopbf equalsplit` が書いたフォルダ */
+	overlays?: Overlay[];
 	/** 目録の出典に足す出典（目録に書かれていない物） */
 	credit?: Credit[];
 }

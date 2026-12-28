@@ -26,7 +26,7 @@ interface Standing extends Drawable { born: number }
 export interface PropMesh extends Standing { items: GPUBuffer; ranges: [number, number][]; wires: GPUBuffer | null }
 export interface BuildingMesh extends Standing { vertices: GPUBuffer; indices: GPUBuffer; count: number }
 export interface ModelMesh extends Drawable { vertices: GPUBuffer; indices: GPUBuffer; parts: { first: number; count: number; group: GPUBindGroup }[] }
-export interface Scene { /** 奥行きを残す（この後、字が隠れているかを調べる） */ keep: boolean; /** 寄った地図の雲の濃さ（0＝描かない） */ clouds: number; /** 建物の細かい形。chosen＝選んだ印 */ models: { mesh: ModelMesh; chosen: boolean }[]; /** 細かい形と入れ替わった棟＝描かない三角形 */ holes: Map<BuildingMesh, [number, number][]>; /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 平らな地図の、反対の端に描くもう 1 枚 */ copy?: boolean; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number }[]; buildings: BuildingMesh[]; /** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
+export interface Scene { /** 重ねるデータを見せる */ over: boolean; /** 奥行きを残す（この後、字が隠れているかを調べる） */ keep: boolean; /** 寄った地図の雲の濃さ（0＝描かない） */ clouds: number; /** 建物の細かい形。chosen＝選んだ印 */ models: { mesh: ModelMesh; chosen: boolean }[]; /** 細かい形と入れ替わった棟＝描かない三角形 */ holes: Map<BuildingMesh, [number, number][]>; /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 平らな地図の、反対の端に描くもう 1 枚 */ copy?: boolean; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number }[]; buildings: BuildingMesh[]; /** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
 /** 引いた時の材料（初めて宇宙が見えた時に読む） */
 export interface SkyAssets { stars: ArrayBuffer }
 interface SpacePipes { ball: GPURenderPipeline; ring: GPURenderPipeline; dot: GPURenderPipeline; orbit: GPURenderPipeline; figure: GPURenderPipeline }
@@ -71,7 +71,7 @@ export class Gpu {
 		this.ctx = canvas ? canvas.getContext("webgpu") : null;
 		this.ctx?.configure({ device, format: this.format, alphaMode: "opaque" });
 		const frameLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: {} }, { binding: 1, visibility: 2, sampler: {} }, { binding: 2, visibility: 2, texture: {} }] });
-		const picLayout = this.picLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 2, texture: {} }, { binding: 1, visibility: 2, sampler: {} }, { binding: 2, visibility: 2, texture: {} }, { binding: 3, visibility: 2, texture: {} }] });
+		const picLayout = this.picLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 2, texture: {} }, { binding: 1, visibility: 2, sampler: {} }, { binding: 2, visibility: 2, texture: {} }, { binding: 3, visibility: 2, texture: {} }, { binding: 4, visibility: 2, texture: {} }] });
 		const kindLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: { hasDynamicOffset: true, minBindingSize: 16 } }] });
 		const vec3 = (loc: number, offset = 0): GPUVertexAttribute => ({ shaderLocation: loc, offset, format: "float32x3" });
 		const vec4 = (loc: number, offset = 0): GPUVertexAttribute => ({ shaderLocation: loc, offset, format: "float32x4" });
@@ -229,11 +229,13 @@ export class Gpu {
 		device.queue.copyExternalImageToTexture({ source: g.picture }, { texture: tex }, [TEX, TEX]); g.picture.close();
 		const photo = g.photo ? this.texture("rgba8unorm", TEX) : null;
 		if (photo) { device.queue.copyExternalImageToTexture({ source: g.photo! }, { texture: photo, premultipliedAlpha: true }, [TEX, TEX]); g.photo!.close(); this.shrink(enc, photo); }
+		const over = g.over ? this.texture("rgba8unorm", TEX) : null;
+		if (over) { device.queue.copyExternalImageToTexture({ source: g.over! }, { texture: over, premultipliedAlpha: true }, [TEX, TEX]); g.over!.close(); this.shrink(enc, over); }
 		device.queue.writeTexture({ texture: slope }, g.slope.data as BufferSource, { bytesPerRow: g.slope.size * 4 }, [g.slope.size, g.slope.size]);
 		this.shrink(enc, tex); this.shrink(enc, slope); device.queue.submit([enc.finish()]);
 		const lines = g.lines && { buffer: this.buffer(g.lines.segments, GPUBufferUsage.VERTEX), ranges: g.lines.ranges };
-		const group = device.createBindGroup({ layout: this.picLayout, entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: this.smooth }, { binding: 2, resource: slope.createView() }, { binding: 3, resource: (photo ?? this.clear).createView() }] });
-		return { center, vertices, group, lines, bytes: vertices.size + (lines?.buffer.size ?? 0) + (TEX * TEX * (photo ? 2 : 1) + g.slope.size ** 2) * 4 * 4 / 3, destroy() { vertices.destroy(); lines?.buffer.destroy(); tex.destroy(); photo?.destroy(); slope.destroy(); } };
+		const group = device.createBindGroup({ layout: this.picLayout, entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: this.smooth }, { binding: 2, resource: slope.createView() }, { binding: 3, resource: (photo ?? this.clear).createView() }, { binding: 4, resource: (over ?? this.clear).createView() }] });
+		return { center, vertices, group, lines, bytes: vertices.size + (lines?.buffer.size ?? 0) + (TEX * TEX * (1 + +!!photo + +!!over) + g.slope.size ** 2) * 4 * 4 / 3, destroy() { vertices.destroy(); lines?.buffer.destroy(); tex.destroy(); photo?.destroy(); over?.destroy(); slope.destroy(); } };
 	}
 	addBuildings(center: V3, b: Buildings): BuildingMesh {
 		const vertices = this.buffer(b.vertices, GPUBufferUsage.VERTEX), indices = this.buffer(b.indices, GPUBufferUsage.INDEX);
@@ -262,7 +264,7 @@ export class Gpu {
 		this.device.queue.writeBuffer(this.frame, 0, new Float32Array([
 			sx * r[0], sy * u[0], 0, f[0], sx * r[1], sy * u[1], 0, f[1], sx * r[2], sy * u[2], 0, f[2], 0, 0, near, 0,
 			...r, 1 / sx, ...u, 1 / sy, ...f, horizon, ...top.u, h, ...sun, s.rise, ...TONE, foggy, Math.log2(metersPerPixel(0) * eye.focal), eye.focal, s.green, s.lamps, ...s.grow, s.satellite,
-			...s.light, s.sunlit, ...pos, +s.bare, s.sky?.stars ?? 0, s.bare ? 0 : (1 - spread) * (1 - smoothstep(5e8, 5e9, alt)), s.photo, s.night, ...[0, 1, 2].flatMap(c => s.sky ? [s.sky.turn[0][c], s.sky.turn[1][c], s.sky.turn[2][c], 0] : [0, 0, 0, 0]), s.clouds, 1 / eye.focal, 0, 0, (eye.flat?.lon ?? 0) * D2R, chartY(eye.flat?.lat ?? 0), eye.dist, spread]));
+			...s.light, s.sunlit, ...pos, +s.bare, s.sky?.stars ?? 0, s.bare ? 0 : (1 - spread) * (1 - smoothstep(5e8, 5e9, alt)), s.photo, s.night, ...[0, 1, 2].flatMap(c => s.sky ? [s.sky.turn[0][c], s.sky.turn[1][c], s.sky.turn[2][c], 0] : [0, 0, 0, 0]), s.clouds, 1 / eye.focal, +s.over, 0, (eye.flat?.lon ?? 0) * D2R, chartY(eye.flat?.lat ?? 0), eye.dist, spread]));
 	}
 	/** 1 コマ描く。into＝渡せばその絵へ（無ければ画面へ） */
 	render(eye: Eye, s: Scene, w: number, h: number, n: Samples, into?: GPUTexture): void {

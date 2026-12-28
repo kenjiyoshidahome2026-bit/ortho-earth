@@ -27,7 +27,7 @@ npm run test:save  # 組み立てた頁で範囲を保存し、サーバーを�
 
 公開：https://www.ortho-earth.com/v3/ 。main へのマージで Cloudflare Pages が www と一緒に組む（ルートの `build:all` の中の `build:v3` が `apps/www/dist/v3` へ写す）。検索エンジンには載せない（`noindex`）。
 
-URL：`#zoom/lat/lon/45t/30r`（v2 と同じ目盛り）・`#moon/4/0/0`（地球の他の星）・末尾に `/t=2026-12-28T03:00Z`（時刻）・`?light=0`（太陽光を切る）・`?figures=1`（星座線とメシエ天体）・`?clouds=1`（雲）・`?flat=1`（平らな世界地図）・`?sat=0`（引いた時も Sentinel-2 を使わず地図のまま）・`?src=public`（公開の束）・`?src=<フォルダ>`（map/ dem/ places/ buildings/ power/）・`?lang=ja`
+URL：`#zoom/lat/lon/45t/30r`（v2 と同じ目盛り）・`#moon/4/0/0`（地球の他の星）・末尾に `/t=2026-12-28T03:00Z`（時刻）・`?light=0`（太陽光を切る）・`?over=<URL>`（重ねるデータ）・`?figures=1`（星座線とメシエ天体）・`?clouds=1`（雲）・`?flat=1`（平らな世界地図）・`?sat=0`（引いた時も Sentinel-2 を使わず地図のまま）・`?src=public`（公開の束）・`?src=<フォルダ>`（map/ dem/ places/ buildings/ power/）・`?lang=ja`
 
 ```ts
 import { createGlobe } from "./src/globe.ts";
@@ -44,6 +44,7 @@ camera.ts  視点・飛び方           chart.ts   平らな世界地図の図�
 tiles.ts   どのタイルを描き、どの順に頼むか
 gpu.ts / shaders.ts  描く（地面・道・建物・木と鉄塔・電線・空）
 worker.ts → data.ts  束を読む → ground.ts  地面の網と地図の絵 / lines.ts  道 / buildings.ts  建物の網 / props.ts  木・鉄塔・電線
+          → overlay.ts  重ねるデータの絵（geopbf.ts が読む）
 app/hud.ts 出典とスケール（頁の側）
 app/settings.ts 設定の画面と操作法（Esc）
 bodies.ts  天体の表       space.ts  天体と恒星の位置    ephem.ts  暦    moonnames.ts  月の地名
@@ -82,6 +83,7 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 地図にも夜が来る（`style.ts` の `NIGHT`・`shaders.ts` の `dusk` と `dim`）。太陽の高さ 0〜−12 度で暗い紺へ移り、道は街灯の色、zoom 6 より引いた所には街の灯の絵、空には恒星が出る。道と家並みが読める明るさは残す。太陽光を切れば、いつも昼の色。
 - 届いた地面は、前に見えていた絵と 0.25 秒で溶けて替わる（`tiles.ts` の `melt`・`shaders.ts` の `GROUND_MELT`）。何段も粗い下敷きの陰影は、引き伸ばすほど消す。
 - 引いた地図（`Sources.satellite`・`?sat=0` で切）：zoom 3〜6 は Sentinel-2 の全陸地（`equaltiles-sentinel2`）、6〜7.2 で地図へ溶ける。昼・夜・雲の絵とは 2〜3 の間で一定の割合で溶け合う（海の色が急に変わらない）。太陽光が入なら衛星の絵にも夜が来て、街の灯が出る。昼夜の境は、引いた所では引いた地球の絵と同じ広さ、寄るほど地図の夜と同じになる。海は標高の色、国境と地名は明るい色に替わる（`style.ts` の `SATELLITE`）。
+- 重ねるデータ（`Sources.overlays`・`?over=<URL>`）：`geopbf equalsplit` が書いた GeoPBF のタイル（`index.json` と `<段>/<番号>.geopbf`）を、地図の上に塗り・線・点で描く（`src/geopbf.ts` が読み、`src/overlay.ts` が地面の 1 枚ごとの絵にする＝地形に沿う・寄っても鋭い）。色は属性 1 つの値で決める（`style`：`by`・`colors`・`fill`・`width`・`radius`。渡さなければ `index.json` の `style`）。読むのは画面のタイルの祖先と、はみ出した地物が届く隣（`index.json` のはみ出しの長さで決める）、細かい方へは 1 段先まで＝それより引くと、細かい段の地物は出ない。入り切りは設定の画面。道は塗りの上に乗る。オフラインの保存（`save/`）には入らない
 - 束を読み損ねたら、0.6〜1.2 秒待って 1 度だけ取り直す。それでも駄目なら束を開き直す（`data.ts` の `openFast`。読み手は書庫の頭の失敗を持ち続けるため）。衛星の絵だけが欠けたタイルは、海を隣と同じ色で出したまま、3 秒から間を倍にしながら作り直す（`Tile.lost`）。
 - 建物の細かい形（LoD3・`Sources.models`）は、zoom 17 から、注視点の 800 m 以内の近い 24 棟まで。GLB が載り、掛かるタイルの全部で隠す三角形が分かってから入れ替えるので、二重にも穴にもならない。目録は初めて寄った時に 1 度だけ読む。力の足りない端末（メモリー 4 GB 以下・指で触る画面）では読まない。圧縮の無い GLB だけを読み、読めない棟はタイルの形のまま。
 - 建物は、押した時だけ worker が網を作り直して半直線と当て（`pick.ts`）、当たった棟の三角形だけを別の色で描く。押さない間の負荷は無い。`globe.pick(x, y)`・`globe.unpick()`・知らせは `pick`。札（名前・高さ・出どころ）は頁の側（`app/pick.ts`）。

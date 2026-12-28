@@ -9,7 +9,8 @@ import { toGeoParquet, createRowEncoder } from "./geoparquet.ts";
 import type { FromGeoParquetOptions, RowRun, ToGeoParquetOptions, ToGeoParquetResult } from "./geoparquet.ts";
 import { openParquet } from "./parquet-read.ts";
 import type { ParquetInput } from "./parquet-read.ts";
-import { hpxKeyTile, hpxTileKeys, HPX_KEY_ORDER, HPX_META_KEY } from "./hpx.ts";
+import { hpxKeyTile, hpxNest, hpxTileKeys, hpxToFace, HPX_KEY_ORDER, HPX_META_KEY } from "./hpx.ts";
+import type { Geometry } from "./types.ts";
 import type { HpxParquetMeta } from "./hpx.ts";
 
 /** 大きさの段の上限（セルの幅 約 100 m）。これより小さい地物もこの段に入る */
@@ -30,6 +31,22 @@ export function toEqualParquet(pbf: GeoPBFBase, opts: ToEqualParquetOptions = {}
 export type EqualTileOptions = Pick<FromGeoParquetOptions, "precision" | "name" | "include" | "exclude" | "excludeAll">;
 /** 切り出した 1 枚。どの地物も切らずに丸ごと持つ */
 export interface EqualTile { order: number; npix: number; features: number; pbf: GeoPBFBase }
+/** タイルの中の地物が、升の外へはみ出す長さ（升の 1 辺＝1・小数 3 桁へ切り上げ・中に収まれば 0）。別の基底の面へ出る物が在れば 1。
+ *  読む側は、これを見て要る隣だけを読む（どの地物も升の幅に収まる＝1 を超えない） */
+export function tileReach({ order, npix, pbf }: EqualTile): number {
+	const n = 2 ** order, at = nestToXy(npix % 4 ** order), face = Math.floor(npix / 4 ** order), out = [0, 0], own = 4 ** HPX_KEY_ORDER; let r = 0;
+	const see = (c: unknown[] | undefined): void => {
+		if (!c?.length) return;   // 点の残らなかった形
+		if (typeof c[0] !== "number") { for (const q of c) see(q as unknown[]); return; }
+		const lon = c[0], lat = c[1] as number; if (Math.floor(hpxNest(lon, lat, HPX_KEY_ORDER) / own) !== face) { r = 1; return; }
+		hpxToFace(face, lon, lat, "authalic", out); for (let i = 0; i < 2; i++) { const v = out[i] * n - at[i]; r = Math.max(r, -v, v - 1); }
+	};
+	const walk = (g: Geometry | null): void => { if (!g) return; if (g.type === "GeometryCollection") g.geometries.forEach(walk); else see(g.coordinates as unknown[]); };
+	for (let i = 0; i < pbf.length && r < 1; i++) walk(pbf.getFeature(i).geometry);
+	return Math.min(1, Math.ceil(r * 1000 - 1e-6) / 1000);
+}
+const nestToXy = (n: number): [number, number] => { let x = 0, y = 0; for (let k = 1; n > 0; k *= 2, n = Math.floor(n / 4)) { x += (n & 1) * k; y += (n >> 1 & 1) * k; } return [x, y]; };
+
 export interface EqualParquet {
 	/** 開いた Parquet（列・統計・key-value） */
 	parquet: Awaited<ReturnType<typeof openParquet>>;
@@ -84,8 +101,8 @@ export async function openEqualParquet(src: ParquetInput): Promise<EqualParquet>
 				for (let i = 0; i < key.length; i++) if (key[i] != null && Number(key[i]) >= lo && Number(key[i]) <= hi && Number(level[i]) >= order) push(runs, g, i);
 			}
 			if (!runs.length) return null;
-			const { pbf, stats } = await createRowEncoder(pq, opts)(runs);
-			return { order, npix, features: stats.features, pbf };
+			const { pbf } = await createRowEncoder(pq, opts)(runs);
+			return pbf.length ? { order, npix, features: pbf.length, pbf } : null;
 		},
 		async *split(maxOrder, opts = {}) {
 			checkOrder(maxOrder);
@@ -102,8 +119,8 @@ export async function openEqualParquet(src: ParquetInput): Promise<EqualParquet>
 			const encode = createRowEncoder(pq, opts, memo(EQUAL_MAX_LEVEL + 4));
 			for (const id of [...tiles.keys()].sort((a, b) => a - b)) {
 				const { order, npix, runs } = tiles.get(id)!;
-				const { pbf, stats } = await encode(runs);
-				yield { order, npix, features: stats.features, pbf };
+				const { pbf } = await encode(runs);
+				if (pbf.length) yield { order, npix, features: pbf.length, pbf };   // 丸めて形が無くなった地物は、書かれも数えもしない
 			}
 		},
 	};

@@ -1,5 +1,5 @@
 // 頁：地球儀を開き、URL・ボタン・縮尺・出典をつなぐ。
-// ?src=<URL>＝手元の束（map/ dem/ places/ buildings/ を並べたフォルダ）・?src=public＝公開の束・?lang=<言語>・?flat=1（平らな世界地図）・#zoom/lat/lon/45t/30r・#moon/zoom/lat/lon（地球の他の星）・/t=2026-12-28T00:00Z（時刻）・?light=0（太陽光を切る）・?sat=0（引いた時も Sentinel-2 を使わず地図のまま）・?figures=1（星座線）
+// ?src=<URL>＝手元の束（map/ dem/ places/ buildings/ を並べたフォルダ）・?src=public＝公開の束・?lang=<言語>・?flat=1（平らな世界地図）・#zoom/lat/lon/45t/30r・#moon/zoom/lat/lon（地球の他の星）・/t=2026-12-28T00:00Z（時刻）・?light=0（太陽光を切る）・?sat=0（引いた時も Sentinel-2 を使わず地図のまま）・?figures=1（星座線）・?over=<URL>（重ねる GeoPBF のタイル＝`geopbf equalsplit` のフォルダ。いくつでも）
 import { DEFAULT, NoWebGPU, PUBLIC, buildHash, createGlobe, folder, parseHash } from "../src/globe.ts";
 import { TERRAINS } from "../src/bodies.ts";
 import { metersPerPixel } from "../src/camera.ts";
@@ -15,7 +15,7 @@ const say = (text: string): void => { $("message").textContent = text; $("messag
 /** 開いた時の幕を上げる */
 const lift = (): void => { const c = $("cover"); c.classList.add("gone"); setTimeout(() => c.remove(), 500); };
 try {
-	const at = parseHash(location.hash), sources = src === "public" ? PUBLIC : src ? { ...folder(src), world: "world/", ...src === "demo" && { models: "demo/models/", satellite: "demo/satellite/" }, bodies: src === "demo" ? { moon: { dem: "demo/moon-dem/", color: "demo/moon-color/", credit: [{ text: "Made-up Moon for tests" }] } } : TERRAINS } : DEFAULT, globe = await createGlobe({ target: $("globe"), view: at ?? {}, body: at?.body, time: at?.time, light: q.get("light") !== "0", satellite: q.get("sat") !== "0", sources, lang: q.get("lang") ?? undefined });
+	const at = parseHash(location.hash), base = src === "public" ? PUBLIC : src ? { ...folder(src), world: "world/", ...src === "demo" && { models: "demo/models/", satellite: "demo/satellite/" }, bodies: src === "demo" ? { moon: { dem: "demo/moon-dem/", color: "demo/moon-color/", credit: [{ text: "Made-up Moon for tests" }] } } : TERRAINS } : DEFAULT, overlays = q.getAll("over").map(url => ({ url })), sources = overlays.length ? { ...base, overlays } : base, globe = await createGlobe({ target: $("globe"), view: at ?? {}, body: at?.body, time: at?.time, light: q.get("light") !== "0", satellite: q.get("sat") !== "0", sources, lang: q.get("lang") ?? undefined });
 	const onView = (): void => {
 		const v = globe.view, arrow = $("north").querySelector("svg")!;
 		arrow.style.transform = `perspective(60px) rotateX(${v.pitch}deg) rotate(${-v.bearing}deg)`;   // 針も地面と一緒に寝る

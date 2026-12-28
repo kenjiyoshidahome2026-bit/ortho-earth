@@ -17,7 +17,7 @@ type Tile = Map<string, Layer>;
 export interface Found<T> { order: number; data: T }
 
 /** 使った順に古い物から捨てる控え。失敗した物は残さない */
-class Lru<T> {
+export class Lru<T> {
 	private m = new Map<string, Promise<T>>();
 	private max: number;
 	constructor(max: number) { this.max = max; }

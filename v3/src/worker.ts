@@ -10,6 +10,7 @@ import { loadModel } from "./glb.ts";
 import type { Model, Spot } from "./glb.ts";
 import { hideBuildings, pickBuilding } from "./pick.ts";
 import type { Hit, Ray } from "./pick.ts";
+import { Overlays } from "./overlay.ts";
 import { buildPower, buildTrees } from "./props.ts";
 import type { Props } from "./props.ts";
 import { buildStreets } from "./streets.ts";
@@ -19,11 +20,11 @@ import { byId } from "./bodies.ts";
 import { tilePoint, useBody } from "./math.ts";
 
 export interface Place { lon: number; lat: number; h: number; props: Record<string, any> }
-export interface Opened { attribution: string[]; placeOrders: number[]; /** 地図の束の段 */ mapOrders: number[]; /** 引いた時の地名が段 0 に在る */ world: boolean; /** 衛星の絵が読める */ satellite: boolean; buildingOrder: number; buildingSources: Record<string, SourceNote>; powerOrder: number; problems: string[] }
+export interface Opened { attribution: string[]; placeOrders: number[]; /** 地図の束の段 */ mapOrders: number[]; /** 引いた時の地名が段 0 に在る */ world: boolean; /** 衛星の絵が読める */ satellite: boolean; /** 重ねるデータの名前 */ overlays: string[]; buildingOrder: number; buildingSources: Record<string, SourceNote>; powerOrder: number; problems: string[] }
 /** 頼みの種類 → [渡す物, 返る物] */
 export interface Jobs {
 	open: [{ /** 束を読む星（1 つの worker は 1 つの星だけ） */ body: string; sources: Sources; dpr: number; /** 色の束（地球の他） */ color?: string }, Opened];
-	ground: [{ order: number; npix: number; /** 衛星の絵も読む */ photo?: boolean }, Ground];
+	ground: [{ order: number; npix: number; /** 衛星の絵も読む */ photo?: boolean; /** 重ねるデータも描く */ over?: boolean }, Ground];
 	buildings: [{ order: number; npix: number }, Buildings | null];
 	pick: [Ray, Hit | null];
 	/** 建物の細かい形を 1 つ読む */
@@ -39,12 +40,12 @@ export type Job = keyof Jobs;
 export type Ask = { [K in Job]: { id: number; job: K; q: Jobs[K][0] } }[Job];
 export type Answer = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
 
-let data: Data, dpr = 1, ready: Promise<unknown> = Promise.resolve();
+const overlays = new Overlays(); let data: Data, dpr = 1, ready: Promise<unknown> = Promise.resolve();
 async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 	if (m.job !== "open") await ready;   // 目録がまだの間に届いた頼みは待つ（先に開いた別の worker の答えで、地球儀は動き始める）
 	switch (m.job) {
-		case "open": useBody(byId.get(m.q.body)!); data = new Data(m.q.sources, m.q.color); dpr = m.q.dpr; const o = data.open(); ready = o.catch(() => {}); return [await o, []];
-		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr, m.q.photo); return [g, [g.vertices, g.picture, ...g.photo ? [g.photo] : [], g.slope.data.buffer as ArrayBuffer, g.heights.buffer as ArrayBuffer, ...g.lines ? [g.lines.segments] : []]]; }
+		case "open": useBody(byId.get(m.q.body)!); data = new Data(m.q.sources, m.q.color); dpr = m.q.dpr; const o = data.open().then(async r => { const { names, attribution } = await overlays.open(m.q.sources.overlays ?? [], r.problems); return { ...r, overlays: names, attribution: [...r.attribution, ...attribution] }; }); ready = o.catch(() => {}); return [await o, []];
+		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr, m.q.photo, m.q.over ? overlays : null); return [g, [g.vertices, g.picture, ...g.photo ? [g.photo] : [], ...g.over ? [g.over] : [], g.slope.data.buffer as ArrayBuffer, g.heights.buffer as ArrayBuffer, ...g.lines ? [g.lines.segments] : []]]; }
 		case "buildings": { const b = await buildBuildings(data, m.q.order, m.q.npix); return [b, b ? [b.vertices.buffer as ArrayBuffer, b.indices.buffer as ArrayBuffer] : []]; }
 		case "pick": { const h = await pickBuilding(data, m.q); return [h, h ? [h.building.shape.buffer as ArrayBuffer] : []]; }
 		case "model": { const g = await loadModel(m.q.url, m.q); return [g, [g.vertices, g.indices.buffer as ArrayBuffer, ...g.images]]; }

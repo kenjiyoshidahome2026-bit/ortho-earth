@@ -1,5 +1,6 @@
 // 地面の 1 枚（worker の中）：標高に沿った格子と、そこへ貼る地図の絵を作る。
 // 絵はタイルの番地ごとに描き直す＝束の一番細かい段より寄っても、線は鋭いまま。
+import type { Overlays } from "./overlay.ts";
 import type { Data, Feature, Found, Heights, Layer } from "./data.ts";
 import { clamp, ecef, frameAt, dot, sub, tilePoint, tileSide } from "./math.ts";
 import type { V3 } from "./math.ts";
@@ -13,7 +14,7 @@ export const TEX = 512, GRID = 64;
 /** 1 頂点＝位置（f32×3・タイルの中心から）＋絵の位置（unorm16×2）＋標高（f32・海は深さ＝色を塗るのは shaders.ts） */
 export const GROUND_STRIDE = 20;
 
-export interface Ground { vertices: ArrayBuffer; picture: ImageBitmap; /** 衛星の絵（引いた段だけ・海だけのタイルには無い） */ photo?: ImageBitmap; /** 読めなかった衛星の絵が在る＝後で作り直す */ lost?: boolean; slope: Slope; /** 格子の高さ（m・(GRID+1)²・行＝v） */ heights: Float32Array; min: number; max: number; lines: Lines | null }
+export interface Ground { vertices: ArrayBuffer; picture: ImageBitmap; /** 衛星の絵（引いた段だけ・海だけのタイルには無い） */ photo?: ImageBitmap; /** 重ねるデータの絵（透明の上・何も無いタイルには無い） */ over?: ImageBitmap; /** 読めなかった衛星の絵か、重ねるデータが在る＝後で作り直す */ lost?: boolean; slope: Slope; /** 格子の高さ（m・(GRID+1)²・行＝v） */ heights: Float32Array; min: number; max: number; lines: Lines | null }
 
 /** 地球の他の星：標高はそのまま（海が無い）・絵は色の束から */
 async function bareGround(data: Data, order: number, npix: number): Promise<Ground> {
@@ -25,14 +26,14 @@ async function bareGround(data: Data, order: number, npix: number): Promise<Grou
 	for (const h of heights) { if (h < min) min = h; if (h > max) max = h; }
 	return { vertices: mesh(order, npix, heights, dem), lines: null, picture: cv.transferToImageBitmap(), slope: slopeOf(dem, order, npix), heights, min, max };
 }
-export async function buildGround(data: Data, order: number, npix: number, dpr: number, satellite = true): Promise<Ground> {
+export async function buildGround(data: Data, order: number, npix: number, dpr: number, satellite = true, overlays: Overlays | null = null): Promise<Ground> {
 	if (data.bare) return bareGround(data, order, npix);
-	const [layers, dem, photo] = await Promise.all([data.layers(order, npix), data.heights(order, npix), satellite && hasPhoto(order, dpr) ? data.photo(order, npix, TEX) : null]);
+	const [layers, dem, photo, over] = await Promise.all([data.layers(order, npix), data.heights(order, npix), satellite && hasPhoto(order, dpr) ? data.photo(order, npix, TEX) : null, overlays?.picture(order, npix, dpr)]);
 	const heights = surface(dem, landMask(layers, order, npix));
 	let min = Infinity, max = -Infinity;
 	for (const h of heights) { if (h < min) min = h; if (h > max) max = h; }
 	const vertices = mesh(order, npix, heights, dem);
-	return { vertices, lines: buildLines([layers.get("roads"), layers.get("lines"), layers.get("aerialways")], order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), photo: photo?.image?.transferToImageBitmap(), lost: photo?.lost, slope: slopeOf(dem, order, npix), heights, min, max };
+	return { vertices, lines: buildLines([layers.get("roads"), layers.get("lines"), layers.get("aerialways")], order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), photo: photo?.image?.transferToImageBitmap(), over: over?.image ?? undefined, lost: photo?.lost || over?.lost, slope: slopeOf(dem, order, npix), heights, min, max };
 }
 
 /** 海の上は 0 m（深さは色だけで見せる）。陸は海面より低くてもそのまま（死海・干拓地） */
@@ -94,7 +95,7 @@ function trace(g: Ctx, f: Feature, w: Window): void {
 	}
 }
 /** 絵の座標（u, v）→ 東・北（m）の 2×2。HEALPix の升は場所によって斜めに歪む＝線の太さと光の向きはこれで直す */
-function jacobian(order: number, npix: number, u = 0.5, v = 0.5, d = 0.05): [number, number, number, number] {
+export function jacobian(order: number, npix: number, u = 0.5, v = 0.5, d = 0.05): [number, number, number, number] {
 	const at = tilePoint(order, npix), c = at(u, v), o = ecef(...c), { e, n } = frameAt(...c);
 	const x = sub(ecef(...at(u + d, v)), o), y = sub(ecef(...at(u, v + d)), o);
 	return [dot(x, e) / d, dot(x, n) / d, dot(y, e) / d, dot(y, n) / d];

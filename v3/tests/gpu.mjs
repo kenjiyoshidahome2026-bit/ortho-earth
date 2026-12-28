@@ -162,6 +162,24 @@ try {
 		console.log(name.padEnd(8), r, Date.now() - t, "ms", JSON.stringify(await page.evaluate(() => window.globe.stats)));
 	}
 	await page.evaluate(() => { window.globe.setLight(true); window.globe.setFigures(false); window.globe.setTime(Date.UTC(2026, 11, 28, 3)); });
+	// 重ねるデータ（作り物の区域・GeoPBF のタイル）：値で色が変わる・寄っても引いても同じ所に在る・地形に沿う・切れば地図だけ
+	if (!only || only.includes("overlay")) try {
+		const p = await browser.newPage({ viewport: { width: 960, height: 640 } }); await p.goto(server.resolvedUrls.local[0] + "tests/gpu.html"); await p.waitForFunction(() => window.ready);
+		await p.evaluate(async d => { const { folder } = await import("/src/globe.ts"); await window.start(d, { light: false, sources: { ...folder("/demo/"), overlays: [{ url: "/tests/fixtures/zones", style: { by: "area", colors: { 1: "#f2c200", 2: "#e01b1b", 9: "#1450ff" } } }] } }); }, dpr);
+		const at = async (view, lon, lat) => { await p.evaluate(v => window.shot({ pitch: 0, bearing: 0, ...v }, { labels: false }), view); return p.evaluate(([lon, lat, d]) => { const [x, y] = window.globe.project([lon, lat]); return window.pixel(Math.round(x * d), Math.round(y * d)); }, [lon, lat, dpr]); };
+		const save = async name => writeFileSync(new URL(name + ".png", out), Buffer.from((await p.evaluate(() => window.last.toDataURL())).split(",")[1], "base64"));
+		for (const zoom of [13, 15, 17.5]) { const r = await at({ lon: 139.767, lat: 35.705, zoom }, 139.767, 35.705); assert.ok(r[0] > r[1] + 80, `the red point at zoom ${zoom}: ${r}`); }
+		for (const zoom of [15, 17.5]) { const c = await at({ lon: 139.7655, lat: 35.7, zoom }, 139.7655, 35.7); assert.ok(c[2] > c[0] + 40, `the blue line at zoom ${zoom}: ${c}`); }
+		await at({ lon: 139.767, lat: 35.69, zoom: 14 }, 139.767, 35.69); await save("overlay");
+		await at({ lon: FUJI[0], lat: FUJI[1] - 0.03, zoom: 12.4, pitch: 60 }, ...FUJI); await save("overlay-fuji");
+		// 基底の面の境（経度 90 度・緯度 41.8 度）をまたぐ大きい面と、その穴
+		const yellow = c => c[0] - c[2] > 60, seam = async zoom => { const l = []; for (const q of [[86, 42], [89.99, 37], [90.01, 38], [90.01, 46], [94, 42], [90.01, 42], [97.5, 42], [82.5, 42]]) l.push(yellow(await at({ lon: q[0], lat: q[1], zoom }, ...q))); return l; };
+		assert.deepEqual(await seam(5), [true, true, true, true, true, false, false, false]); await at({ lon: 90, lat: 42, zoom: 4.6 }, 90, 42); await save("overlay-seam");
+		assert.deepEqual(await seam(9), [true, true, true, true, true, false, false, false]);
+		const spot = [{ lon: 86, lat: 42, zoom: 9 }, 86, 42]; await p.evaluate(() => window.globe.setOverlays(false)); assert.ok(!yellow(await at(...spot)), "off"); assert.ok(!yellow(await at({ lon: 86, lat: 40, zoom: 9 }, 86, 40)), "a tile made while it is off");
+		await p.evaluate(() => window.globe.setOverlays(true)); assert.ok(yellow(await at(...spot)), "on again"); assert.ok(yellow(await at({ lon: 86, lat: 40, zoom: 9 }, 86, 40)), "the tile made while it was off gets the data");
+		assert.deepEqual(await p.evaluate(() => [window.globe.overlayNames, window.errors]), [["試しの区域"], []]); await p.close(); console.log("overlay  ok");
+	} catch (e) { failed++; console.log("overlay  FAILED", e.message); }
 	// 引いた時は衛星の絵：海は濃い青・陸は絵の色・海だけのタイルにも穴が空かない・寄れば地図
 	if (!only || only.includes("satellite")) try {
 		const p = await browser.newPage({ viewport: { width: 960, height: 640 } }); await p.goto(server.resolvedUrls.local[0] + "tests/gpu.html"); await p.waitForFunction(() => window.ready);
