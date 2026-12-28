@@ -318,7 +318,7 @@ export class Globe {
 		const sun = home.id === "sun" ? [0, 0, 1] as V3 : unit(this.space.find("sun").at), low = dot(sun, unit(eye.pos)), stars = earth && this.light_ ? 1 - smoothstep(...NIGHT.dusk as [number, number], low) : 0, high = this.high = !earth || eye.alt > SPACE_FROM || stars > 0;
 		if (high) this.openSky();
 		// 引いた地球は写真（昼・夜・雲）。写真だけの間は、地図のタイルを選びも頼みもしない（替わる少し手前からは、先に読んでおく）
-		const photo = earth && high && this.gpu.hasPhoto ? 1 - smoothstep(...this.ball, z) : 0, sat = earth && this.satellite ? 1 - smoothstep(...SATELLITE.fade, z) : 0;
+		const photo = earth && high && this.gpu.hasPhoto ? 1 - clamp((z - this.ball[0]) / (this.ball[1] - this.ball[0]), 0, 1) : 0, sat = earth && this.satellite ? 1 - smoothstep(...SATELLITE.fade, z) : 0;
 		if (tiles && (photo < 1 || z > this.ball[0] - 0.4) && this.cam.radius > 1.5) {
 			if (this.dest) tiles.aim(this.dest.eye(), this.dest.view.zoom);
 			const picked = tiles.pick(eye, z, clearance, now); tiles.pump(); this.picked = photo < 1 ? picked : NONE;
