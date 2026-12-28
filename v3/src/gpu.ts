@@ -19,7 +19,7 @@ export interface GroundMesh extends Drawable { vertices: GPUBuffer; group: GPUBi
 interface Standing extends Drawable { born: number }
 export interface PropMesh extends Standing { items: GPUBuffer; ranges: [number, number][]; wires: GPUBuffer | null }
 export interface BuildingMesh extends Standing { vertices: GPUBuffer; indices: GPUBuffer; count: number }
-export interface Scene { /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 1〜255 */ rank: number }[]; buildings: BuildingMesh[]; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 地面から目までの高さ */ clearance: number }
+export interface Scene { /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 1〜255 */ rank: number }[]; buildings: BuildingMesh[]; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number }
 
 /** 動いている間は 1、止まったら 4（v2 の「遷移時 AA」：画素ごとの 4 倍の読み書きを、動くコマから消す） */
 export type Samples = 1 | 4;
@@ -148,7 +148,7 @@ export class Gpu {
 		const horizon = Math.sqrt(2 * 6371000 * h + h * h), foggy = 0.85 * (1 - smoothstep(2e5, 2e6, alt));
 		this.device.queue.writeBuffer(this.frame, 0, new Float32Array([
 			sx * r[0], sy * u[0], 0, f[0], sx * r[1], sy * u[1], 0, f[1], sx * r[2], sy * u[2], 0, f[2], 0, 0, near, 0,
-			...r, 1 / sx, ...u, 1 / sy, ...f, horizon, ...top.u, h, ...sun, s.rise, ...TONE, foggy, Math.log2(metersPerPixel(0) * eye.focal), eye.focal, 0, 0, ...s.grow, 0]));
+			...r, 1 / sx, ...u, 1 / sy, ...f, horizon, ...top.u, h, ...sun, s.rise, ...TONE, foggy, Math.log2(metersPerPixel(0) * eye.focal), eye.focal, s.green, 0, ...s.grow, 0]));
 	}
 	/** 1 コマ描く。into＝渡せばその絵へ（無ければ画面へ） */
 	render(eye: Eye, s: Scene, w: number, h: number, n: Samples, into?: GPUTexture): void {

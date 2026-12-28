@@ -1,5 +1,5 @@
 // WGSL。座標はどれも「目からの差」（m）＝地球の大きさの数を float32 に載せない。奥行きは逆向き（近い＝1・無限遠＝0）。
-import { BUILDINGS, LAND, RAMP, RAMP_NEAR, ROADS, SEA_RAMP, SHADE, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
+import { BUILDINGS, GREENS, LAND, RAMP, RAMP_NEAR, ROADS, SEA_RAMP, SHADE, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
 import { ROUND } from "./lines.ts";
 import type { Stops } from "./style.ts";
 
@@ -12,7 +12,7 @@ struct Frame {
 	eye: vec4f,          // xyz＝地球の中心から見た目の向き・w＝目の高さ m
 	sun: vec4f,          // xyz＝光の来る向き・w＝建物の伸び 0〜1
 	tone: vec4f,         // rgb＝建物の色・w＝霞の濃さ
-	more: vec4f,         // x＝log2(256 px の世界の 1 画素 m × 焦点距離)：これから log2(距離) を引くと、その画素の zoom・y＝焦点距離（CSS px）
+	more: vec4f,         // x＝log2(256 px の世界の 1 画素 m × 焦点距離)：これから log2(距離) を引くと、その画素の zoom・y＝焦点距離（CSS px）・z＝緑が現れ始める zoom
 	grow: vec4f,         // x＝木の育ち・y＝鉄塔の高さ・z＝電線の濃さ（0〜1）
 };
 @group(0) @binding(0) var<uniform> F: Frame;
@@ -55,7 +55,9 @@ fn shade(c: vec3f, g: vec2f) -> vec3f {
 }
 // 標高の色。濃さは画素ごとの zoom で決まる＝タイルの段の境に色の線が出ない
 // 海か陸かは絵の青さで見る（標高の格子は海岸線より粗い＝格子の正負で分けると岸が白く縁取られる）
-fn tint(land_: vec3f, h: f32, z: f32, slope: vec2f) -> vec3f {
+fn tint(raw: vec3f, h: f32, z: f32, slope: vec2f) -> vec3f {
+	// 絵の中で、地の色でも水でもない所＝緑。引いた所では地の色へ戻す（粗い段の絵には緑が無い）
+	let land_ = mix(${color(LAND)}, raw, max(smoothstep(F.more.z, F.more.z + ${GREENS.fade}, z), smoothstep(-0.035, 0.0, raw.b - raw.r)));
 	let water = smoothstep(0.03, 0.10, land_.b - land_.r); let c = mix(shade(land_, slope * steep(z)), land_, water);
 	let wet = mix(vec3f(1.0), sea(min(h, 0.0)), ${fade(SEA_TINT)});
 	let dry = mix(vec3f(1.0), mix(land(h), landNear(h), smoothstep(${TINT_NEAR_ZOOM - 1}, ${TINT_NEAR_ZOOM + 0.5}, z)), ${fade(TINT)});
@@ -75,14 +77,14 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 }
 `;
 /** 道：線分 1 本を、地面に寝かせた両端の丸い帯で描く。番号 k＝種類 ×2（縁なら ＋1）＝instance の頭に積む */
-export const ROAD = COMMON + byRoad("f32", "width", r => steps(r.width)) + byRoad("f32", "extra", r => r.casing ? steps(r.casing.add) : "0.0") + byRoad("f32", "begin", r => r.from.toFixed(1)) + byRoad("f32", "edged", r => (r.casing?.from ?? 99).toFixed(1)) + byRoad("vec3f", "fill", r => color(r.color)) + byRoad("vec3f", "edge", r => color(r.casing?.color ?? r.color)) + /* wgsl */`
+export const ROAD = COMMON + byRoad("f32", "width", r => steps(r.width)) + byRoad("f32", "extra", r => r.casing ? steps(r.casing.add) : "0.0") + byRoad("f32", "begin", r => r.from.toFixed(1)) + byRoad("f32", "ends", r => (r.to ?? 99).toFixed(1)) + byRoad("f32", "soft", r => (r.soft ?? 1).toFixed(1)) + byRoad("f32", "edged", r => (r.casing?.from ?? 99).toFixed(1)) + byRoad("vec3f", "fill", r => color(r.color)) + byRoad("vec3f", "edge", r => color(r.casing?.color ?? r.color)) + /* wgsl */`
 @group(1) @binding(0) var<uniform> K: vec4u;   // x＝道の種類・y＝縁なら 1
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) @interpolate(flat) size: vec2f, @location(3) @interpolate(flat) run: vec4f };
 @vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec3f, @location(4) up: vec3f) -> V {
 	let a = a0 + offset; let b = b0 + offset; let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
 	let q = vec2f(f32(i & 1u), f32(i >> 1u)); let end = select(a, b, q.x > 0.5);
 	let far = length(end); let z = F.more.x - log2(far); let px = far / F.more.y;   // px＝この場所の 1 画素（CSS）の m
-	var w = width(K.x, z) * smoothstep(begin(K.x, z) - 1.0, begin(K.x, z), z);
+	var w = width(K.x, z) * smoothstep(begin(K.x, z) - soft(K.x, z), begin(K.x, z), z) * (1.0 - smoothstep(ends(K.x, z), ends(K.x, z) + 1.0, z));
 	if (K.y == 1u) { w = select(0.0, (w + extra(K.x, z)) * smoothstep(edged(K.x, z), edged(K.x, z) + 0.5, z), run.y < 0.5); }
 	if (run.y > 0.5 && z < ${TUNNEL.from}.0) { w = 0.0; }
 	let hw = w * 0.5 * px; let flatness = max(abs(dot(normalize(end), up)), 0.08); let pad = hw + 1.0 * px / flatness;

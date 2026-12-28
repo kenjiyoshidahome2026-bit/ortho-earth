@@ -1,43 +1,18 @@
 // 検定と手元の試しに使う小さな束を public/demo/ に作る（map・dem・places・buildings・power）。回線の要らない EqualTiles。
 // 本物なのは海岸線（Natural Earth・world-atlas）だけ。標高・街・建物は作り物＝絵の材料であって地図ではない。
 // 使い方：npm run demo → npm run dev → http://localhost:5173/?src=demo#15.5/35.681/139.767/55t
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { deflateRawSync, gzipSync } from "node:zlib";
+import { readFileSync, rmSync } from "node:fs";
+import { deflateRawSync } from "node:zlib";
 import { createRequire } from "node:module";
 import { encodeTile } from "@maplibre/mlt";
 import { cellOf, hpxPixelLonLat, lonLatToNest, lonLatToXYF, nestOf, xyfToLonLat } from "equaltiles";
 import { encodeHpxDemDiff4, hpxUpsampleSub } from "equaltiles/hpxd";
-import { zxyToTileId } from "equaltiles/reader";
+import { EXT, clipLine, clipPoly, feature, layer, local, writeBundle } from "../tools/bundle.mjs";
 import { CITY, FUJI } from "./make-demo-places.mjs";
 import { encodeMltMeshLayer } from "../../packages/tile-formats/src/mlt-mesh.ts";   // 立体の建物の層の書き手（形式の正本）
 
-const OUT = new URL("../public/demo/", import.meta.url), EXT = 4096;
+const OUT = new URL("../public/demo/", import.meta.url);
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-
-// ── 束を書く（PMTiles v3・索引 1 枚・圧縮は tile ごとに kind で）
-function writeBundle(name, catalog, tiles, tileGzip) {
-	const dir = new URL(name + "/", OUT); mkdirSync(dir, { recursive: true });
-	const faces = [];
-	for (let face = 0; face < 12; face++) {
-		const list = tiles.filter(t => Math.floor(t.npix / 4 ** t.order) === face).map(t => { const c = cellOf(t.order, t.npix); return { bytes: tileGzip ? gzipSync(t.bytes) : t.bytes, id: zxyToTileId(t.order, c.ix, c.iy) }; }).sort((a, b) => a.id - b.id);
-		if (!list.length) continue;
-		const varint = (o, v) => { while (v >= 128) { o.push((v % 128) | 128); v = Math.floor(v / 128); } o.push(v); }, idx = [];
-		varint(idx, list.length); let last = 0, off = 0;
-		for (const t of list) { varint(idx, t.id - last); last = t.id; }
-		for (const _ of list) varint(idx, 1);
-		for (const t of list) varint(idx, t.bytes.length);
-		list.forEach((_, i) => varint(idx, i ? 0 : 1));   // 隙間なく並べる
-		for (const t of list) off += t.bytes.length;
-		const root = gzipSync(Uint8Array.from(idx)), meta = gzipSync("{}"), head = new Uint8Array(127), dv = new DataView(head.buffer);
-		head.set([0x50, 0x4d, 0x54, 0x69, 0x6c, 0x65, 0x73, 3]);
-		[[8, 127], [16, root.length], [24, 127 + root.length], [32, meta.length], [40, 0], [48, 0], [56, 127 + root.length + meta.length], [64, off], [72, list.length], [80, list.length], [88, list.length]].forEach(([o, v]) => dv.setBigUint64(o, BigInt(v), true));
-		head[96] = 1; head[97] = 2; head[98] = tileGzip ? 2 : 1; head[100] = catalog.minOrder; head[101] = catalog.maxOrder;
-		writeFileSync(new URL(`face${face}.pmtiles`, dir), Buffer.concat([head, root, meta, ...list.map(t => t.bytes)]));
-		faces.push({ face, file: `face${face}.pmtiles`, tiles: list.length });
-	}
-	writeFileSync(new URL("index.json", dir), JSON.stringify({ made: "2026-12-28T00:00:00.000Z", lat: "authalic", ellipsoid: "WGS84", ...catalog, faces }) + "\n");
-	return tiles.length;
-}
 
 // ── 陸：経緯度の升目に塗って、ぼかした値の 0.5 の線をなぞる
 const MW = 3600, MH = 1800;
@@ -100,7 +75,7 @@ function dem() {
 	};
 	for (const o of [0, 1, 3]) for (let n = 0; n < 12 * 4 ** o; n++) put(o, n);
 	for (const [o, r] of [[5, 160000], [7, 45000], [9, 14000]]) for (const n of around(FUJI, o, r).concat(around(CITY, o, r / 3)).filter((v, i, a) => a.indexOf(v) === i)) if (recon.has(o - 2 + "/" + Math.floor(n / 16))) put(o, n);
-	return writeBundle("dem", { kind: "raster-dem", format: "hpxd", encoding: "hpxd-v4", width: W, minOrder: 0, maxOrder: 9, rootOrder: 1, orderStep: 2, attribution: "Heights: made up for tests" }, tiles, false);
+	return writeBundle(new URL("dem/", OUT), { made: "2026-12-28T00:00:00.000Z", kind: "raster-dem", format: "hpxd", encoding: "hpxd-v4", width: W, minOrder: 0, maxOrder: 9, rootOrder: 1, orderStep: 2, attribution: "Heights: made up for tests" }, tiles, false);
 }
 /** 点の周り r（m）を覆うタイル */
 function around(at, order, r) {
@@ -136,37 +111,16 @@ for (let k = -4; k <= 4; k++) for (let q = -R; q < R; q += 14) for (const s of [
 for (let i = 0; i < 260; i++) { const at = [-1070 + rnd() * 540, 210 + rnd() * 680]; trees.push({ at, kind: +(rnd() < 0.6), h: Math.round(6 + rnd() * 12), d: 0 }); }
 const area = r => r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0);
 const ccw = r => area(r) < 0 ? [...r].reverse() : r;
-/** 面の座標の形 → タイルの整数座標 */
-const local = (c, n) => ([x, y]) => ({ x: Math.round((x * n - c.ix) * EXT), y: Math.round((y * n - c.iy) * EXT) });
-const PAD = 128;
-function clipLine(p) {   // 少し余らせた枠で切る（Liang–Barsky）
-	const out = []; let cur = null;
-	for (let i = 1; i < p.length; i++) {
-		const a = p[i - 1], b = p[i], dx = b.x - a.x, dy = b.y - a.y; let t0 = 0, t1 = 1, ok = true;
-		for (const [q, r] of [[-dx, a.x + PAD], [dx, EXT + PAD - a.x], [-dy, a.y + PAD], [dy, EXT + PAD - a.y]]) { if (q === 0) { if (r < 0) ok = false; } else if (q < 0) t0 = Math.max(t0, r / q); else t1 = Math.min(t1, r / q); }
-		if (!ok || t0 >= t1) { cur = null; continue; }
-		const at = t => ({ x: Math.round(a.x + dx * t), y: Math.round(a.y + dy * t) });
-		if (!cur || t0 > 0) out.push(cur = [at(t0)]);
-		cur.push(at(t1)); if (t1 < 1) cur = null;
-	}
-	return out;
-}
-function clipPoly(p) {   // Sutherland–Hodgman
-	for (const [k, lim, s] of [["x", -PAD, 1], ["x", EXT + PAD, -1], ["y", -PAD, 1], ["y", EXT + PAD, -1]]) {
-		const o = [], ins = q => (q[k] - lim) * s >= 0;
-		p.forEach((a, i) => { const b = p[(i + 1) % p.length]; if (ins(a)) o.push(a); if (ins(a) !== ins(b)) { const t = (lim - a[k]) / (b[k] - a[k]); o.push({ x: Math.round(a.x + (b.x - a.x) * t), y: Math.round(a.y + (b.y - a.y) * t) }); } });
-		p = o; if (p.length < 3) return null;
-	}
-	return p;
-}
-const feature = (type, coordinates, properties) => ({ geometry: { type, coordinates }, properties });
-const layer = (name, features) => features.length ? [{ name, features, extent: EXT }] : [];
-
 function map() {
 	const tiles = [];
 	for (const o of [0, 2, 4]) for (let n = 0; n < 12 * 4 ** o; n++) {
 		const f = earth(o, n).map(p => feature("Polygon", p, { kind: "earth" }));
 		tiles.push({ order: o, npix: n, bytes: encodeTile(f.length ? layer("earth", f) : layer("water", [feature("Polygon", [[{ x: 0, y: 0 }, { x: EXT, y: 0 }, { x: EXT, y: EXT }, { x: 0, y: EXT }]], { kind: "ocean" })])) });
+	}
+	// 段 6 から入る森（作り物）：粗い段には無い＝緑の切り替わりを見る材料
+	for (const npix of around(CITY, 6, 330000)) {
+		const G = 48, c = cellOf(6, npix), n = 2 ** 6, wood = (x, y) => { const [lon, lat] = xyfToLonLat(c.face, (c.ix + x / G) / n, (c.iy + y / G) / n); return Math.min(1, read(near, lon, lat) * 1.2) * (0.2 + 0.7 * hill(lon * 2, lat * 2)); };
+		const f = polygonsOf(wood, G).map(p => feature("Polygon", p, { kind: "forest" })); if (f.length) tiles.push({ order: 6, npix, bytes: encodeTile(layer("landuse", f)) });
 	}
 	for (const o of [8, 10, 12]) for (const npix of around(CITY, o, R * 1.5)) {
 		const c = cellOf(o, npix), to = local(c, 2 ** o), poly = (rings, kind) => rings.flatMap(r => { const p = clipPoly(ccw(r).map(to)); return p ? [feature("Polygon", [p], { kind })] : []; });
@@ -174,7 +128,7 @@ function map() {
 		const layers = [...layer("landuse", poly([park.map(toFace)], "park")), ...layer("water", poly(water, "water")), ...layer("roads", lines)];
 		if (layers.length) tiles.push({ order: o, npix, bytes: encodeTile(layers) });
 	}
-	return writeBundle("map", { kind: "vector", format: "mlt", extent: EXT, layers: ["earth", "landuse", "water", "roads"], minOrder: 0, maxOrder: 12, levels: { step: 2 }, attribution: "Coastline: Natural Earth. Town: made up for tests" }, tiles, true);
+	return writeBundle(new URL("map/", OUT), { made: "2026-12-28T00:00:00.000Z", kind: "vector", format: "mlt", extent: EXT, layers: ["earth", "landuse", "water", "roads"], minOrder: 0, maxOrder: 12, levels: { step: 2 }, attribution: "Coastline: Natural Earth. Town: made up for tests" }, tiles, true);
 }
 function buildings() {
 	const by = new Map(), o = 12, n = 2 ** o;
@@ -192,28 +146,27 @@ function buildings() {
 		if (ms.length) parts.push(Buffer.from(encodeMltMeshLayer("buildings3d", 16384, ms, ms.map(() => 4))));
 		return { order: o, npix, bytes: Buffer.concat(parts) };
 	});
-	return writeBundle("buildings", { kind: "vector", format: "mlt", extent: EXT, layers: ["buildings", "buildings3d", "trees"], minOrder: 12, maxOrder: 12, attribution: "" }, tiles, true);
+	return writeBundle(new URL("buildings/", OUT), { made: "2026-12-28T00:00:00.000Z", kind: "vector", format: "mlt", extent: EXT, layers: ["buildings", "buildings3d", "trees"], minOrder: 12, maxOrder: 12, attribution: "" }, tiles, true);
 }
 function power() {
 	const o = 12, n = 2 ** o, by = new Map(), add = (id, f) => by.set(id, [...(by.get(id) ?? []), f]), idOf = ([x, y]) => nestOf(o, face, Math.floor(x * n), Math.floor(y * n));
 	for (const p of pylons) { const q = toFace(p.at), id = idOf(q); add(id, feature("Point", local(cellOf(o, id), n)(q), { kind: "tower", h: p.h, az: p.az, t: p.t, n: 6, gnd: 4 })); }
 	pylons.slice(1).forEach((b, i) => { const p = [pylons[i], b].map(t => toFace(t.at)), id = idOf([(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2]); add(id, feature("LineString", p.map(local(cellOf(o, id), n)), { kind: "span", n: 6 })); });
-	return writeBundle("power", { kind: "vector", format: "mlt", extent: EXT, layers: ["power"], minOrder: 12, maxOrder: 12, attribution: "" }, [...by].map(([npix, f]) => ({ order: o, npix, bytes: encodeTile(layer("power", f)) })), true);
+	return writeBundle(new URL("power/", OUT), { made: "2026-12-28T00:00:00.000Z", kind: "vector", format: "mlt", extent: EXT, layers: ["power"], minOrder: 12, maxOrder: 12, attribution: "" }, [...by].map(([npix, f]) => ({ order: o, npix, bytes: encodeTile(layer("power", f)) })), true);
 }
 function places() {
-	const P = [["country", "日本", "Japan", 137.5, 36.2], ["country", "대한민국", "South Korea", 127.8, 36.4], ["country", "中国", "China", 104, 35], ["country", "Australia", "Australia", 134, -25], ["country", "India", "India", 79, 22],
-		["city", "東京", "Tokyo", 139.692, 35.69, 9e6], ["city", "大阪", "Osaka", 135.502, 34.694, 2.7e6], ["city", "名古屋", "Nagoya", 136.907, 35.181, 2.3e6], ["city", "札幌", "Sapporo", 141.354, 43.062, 1.9e6], ["city", "福岡", "Fukuoka", 130.402, 33.59, 1.6e6], ["city", "甲府", "Kofu", 138.568, 35.664, 1.8e5], ["town", "富士吉田", "Fujiyoshida", 138.808, 35.487, 5e4],
+	const P = [["city", "東京", "Tokyo", 139.692, 35.69, 9e6], ["city", "大阪", "Osaka", 135.502, 34.694, 2.7e6], ["city", "名古屋", "Nagoya", 136.907, 35.181, 2.3e6], ["city", "札幌", "Sapporo", 141.354, 43.062, 1.9e6], ["city", "福岡", "Fukuoka", 130.402, 33.59, 1.6e6], ["city", "甲府", "Kofu", 138.568, 35.664, 1.8e5], ["town", "富士吉田", "Fujiyoshida", 138.808, 35.487, 5e4],
 		["station", "中央", "Central", ...move(CITY, 60, 40)], ["suburb", "丸の内", "Marunouchi", ...move(CITY, -300, 60)], ["quarter", "川端", "Riverside", ...move(CITY, 1250, 300)], ["quarter", "公園前", "Parkside", ...move(CITY, -900, 1000)]];
 	const tiles = [];
-	for (const [o, kinds] of [[2, ["country"]], [6, ["city", "town"]], [10, ["station", "suburb", "quarter"]]]) {
+	for (const [o, kinds] of [[6, ["city", "town"]], [10, ["station", "suburb", "quarter"]]]) {
 		const by = new Map();
 		for (const [kind, name, en, lon, lat, population = 0] of P) if (kinds.includes(kind)) {
-			const id = lonLatToNest(lon, lat, o), f = lonLatToXYF(lon, lat), c = cellOf(o, id), props = { kind, name, "name:en": en, population }; if (/[぀-ヿ一-鿿]/.test(name) || kind !== "country") props["name:ja"] = name; else props["name:ja"] = { "South Korea": "韓国", Australia: "オーストラリア", India: "インド" }[en];
+			const id = lonLatToNest(lon, lat, o), f = lonLatToXYF(lon, lat), c = cellOf(o, id), props = { kind, name, "name:en": en, population }; props["name:ja"] = name;
 			by.set(id, [...(by.get(id) ?? []), feature("Point", local(c, 2 ** o)([f.x, f.y]), props)]);
 		}
 		for (const [npix, f] of by) tiles.push({ order: o, npix, bytes: encodeTile(layer("places", f)) });
 	}
-	return writeBundle("places", { kind: "vector", format: "mlt", extent: EXT, layers: ["places"], minOrder: 2, maxOrder: 10, levels: { step: 4 }, attribution: "" }, tiles, true);
+	return writeBundle(new URL("places/", OUT), { made: "2026-12-28T00:00:00.000Z", kind: "vector", format: "mlt", extent: EXT, layers: ["places"], minOrder: 6, maxOrder: 10, levels: { step: 4 }, attribution: "" }, tiles, true);
 }
 rmSync(OUT, { recursive: true, force: true });
 console.log(`map ${map()}, dem ${dem()}, buildings ${buildings()} (${blocks.length} houses), places ${places()}, power ${power()} tiles → v3/public/demo/`);

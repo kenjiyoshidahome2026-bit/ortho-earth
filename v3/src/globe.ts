@@ -9,8 +9,8 @@ import { along, clamp, ecef, smoothstep, toLonLat } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
 import { DEFAULT, credits } from "./sources.ts";
 import type { Credit, Sources } from "./sources.ts";
-import { BUILDINGS, TREES, WIRES } from "./style.ts";
-import { Tiles } from "./tiles.ts";
+import { BUILDINGS, GREENS, TREES, WIRES } from "./style.ts";
+import { Tiles, lastZoom } from "./tiles.ts";
 import type { Picked } from "./tiles.ts";
 
 export { DEFAULT, PUBLIC, folder } from "./sources.ts";
@@ -70,15 +70,15 @@ export class Globe {
 		this.labels = new Labels(o.lang ?? navigator.language.split("-")[0]);
 		const small = ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4 || matchMedia("(pointer: coarse)").matches;
 		this.tiles = new Tiles({ gpu, dpr: this.dpr, workers: small ? 2 : clamp((navigator.hardwareConcurrency || 4) - 1, 2, 4), budget: small ? 256e6 : 700e6, maxOrder: 18, changed: () => this.wake(), failed: w => this.emit("error", w) });
-		this.input = new Input({ cam: this.cam, el: this.el, start: () => { this.stopFlight(); this.settle = false; }, moved: () => this.wake() });
+		this.input = new Input({ cam: this.cam, el: this.el, start: () => { this.stopFlight(); this.settle = false; }, moved: () => this.wake(), fly: v => void this.flyTo(v) });
 		this.watch = new ResizeObserver(() => this.resize()); this.watch.observe(this.el); this.resize();
 	}
 	/** @internal */
 	async open(sources: Sources): Promise<void> {
 		const abs = (u: string) => new URL(u, document.baseURI).href;
-		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), power: sources.power && abs(sources.power) };
+		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), power: sources.power && abs(sources.power), world: sources.world && abs(sources.world) };
 		const [first] = await Promise.all(Array.from({ length: this.tiles.pool.size }, (_, i) => this.tiles.pool.ask(i, "open", { sources: s, dpr: this.dpr })));
-		this.attribution = credits(sources.credit ?? [], first.attribution); this.tiles.placeOrders = first.placeOrders; this.tiles.buildingOrder = first.buildingOrder; this.tiles.powerOrder = first.powerOrder;
+		this.attribution = credits(sources.credit ?? [], first.attribution); this.tiles.placeOrders = first.placeOrders; this.tiles.world = first.world; this.tiles.buildingOrder = first.buildingOrder; this.tiles.powerOrder = first.powerOrder;
 		// 作ってすぐ on("error") を付けた呼び手にも届くように 1 拍おく
 		if (first.problems.length) setTimeout(() => { for (const p of first.problems) this.emit("error", p); });
 		this.wake();
@@ -186,7 +186,7 @@ export class Globe {
 		this.picked = this.tiles.pick(eye, z, clearance); this.tiles.pump();
 		// 下敷きが在る間は、細かい段を先に描き、その画素に粗い段を重ねない（それより粗い地面も同じ列に入れる＝下敷きを突き抜けない）。奥行きは変えない＝建物の埋めた足元が地面の上に出ない
 		const { backs } = this.picked, deep = Math.max(-1, ...backs.map(t => t.order)), ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, rank: t.order <= deep ? t.order + 1 : 255 })).sort((a, b) => b.rank - a.rank);
-		return { eye, scene: { ground, buildings: this.picked.buildings.map(t => t.buildings!), props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], rise: clamp((z - BUILDINGS.rise[0]) / (BUILDINGS.rise[1] - BUILDINGS.rise[0]), 0, 1), clearance } };
+		return { eye, scene: { ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], rise: clamp((z - BUILDINGS.rise[0]) / (BUILDINGS.rise[1] - BUILDINGS.rise[0]), 0, 1), clearance } };
 	}
 
 	/** 今の視点を 1 枚の絵にする。wait＝見える物が全部届くまで待つ（ms・既定 30 秒まで） */

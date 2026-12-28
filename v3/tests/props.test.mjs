@@ -48,7 +48,7 @@ test("建物の直しの束に木が無ければ、元の束の木を残す", as
 test("道：網の目で切った線分は切れ目なく続き、曲がり角は斜めに突き合わせ、端だけ丸い", () => {
 	const size = (GRID + 1) ** 2 + 4 * (GRID + 1), mesh = new Float32Array(size * GROUND_STRIDE / 4), center = tileCenter(O, ID);
 	for (let r = 0, i = 0; r <= GRID; r++) for (let c = 0; c <= GRID; c++, i++) mesh.set(sub(ecef(...at(c / GRID, r / GRID), 5), center), i * 5);
-	const l = buildLines({ order: O, data: layer(feature(1, { kind: "major_road" }, [0.1, 0.1, 0.4, 0.12, 0.6, 0.3])) }, O, ID, 1, mesh.buffer), s = new Float32Array(l.segments), n = s.length / 10;
+	const l = buildLines([{ order: O, data: layer(feature(1, { kind: "major_road" }, [0.1, 0.1, 0.4, 0.12, 0.6, 0.3])) }], O, ID, 1, mesh.buffer), s = new Float32Array(l.segments), n = s.length / 10;
 	assert.ok(n > 10); assert.equal(s[8], ROUND); assert.equal(s[(n - 1) * 10 + 9], ROUND);
 	let turns = 0;
 	for (let i = 1; i < n; i++) { const a = s.subarray((i - 1) * 10, i * 10), b = s.subarray(i * 10, (i + 1) * 10); assert.deepEqual([...a.subarray(3, 6)], [...b.subarray(0, 3)]); assert.equal(a[9], b[8]); if (Math.abs(a[9]) > 0.1) turns++; else assert.ok(Math.abs(a[9]) < 0.01, a[9]); }

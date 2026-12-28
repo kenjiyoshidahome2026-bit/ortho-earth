@@ -55,15 +55,15 @@ export function toScreen(eye: Eye, p: V3): V3 | null {
 	if (z <= 0) return null;
 	return [eye.w / 2 + dot(r, eye.right) / z * eye.focal, eye.h / 2 - dot(r, eye.up) / z * eye.focal, z];
 }
-/** 地面の点 from が to の所へ来るように地球を回す。極でも特別扱いは要らない（極の近くでは方位も一緒に回る） */
-export function dragGround(cam: Camera, from: V3, to: V3): void {
+/** 地面の点 from が to の所へ来るように地球を回す。極の近くか roll なら、方位も一緒に回す（1 回でぴったり合う） */
+export function dragGround(cam: Camera, from: V3, to: V3, roll = false): void {
 	const f = unit(from), t = unit(to), axis = cross(t, f), s = len(axis), c = dot(t, f);
 	if (s < 1e-15) return;
 	const k = unit(axis), turn = (v: V3): V3 => along(along([v[0] * c, v[1] * c, v[2] * c], cross(k, v), s), k, dot(k, v) * (1 - c));
 	const { lon, lat, bearing } = cam.view, fr = frameAt(lon, lat), b = bearing * D2R;
 	const [lo, la] = toLonLat(turn(ecef(lon, lat, cam.height)));
 	let bear = bearing;
-	if (Math.abs(la) > 75) {
+	if (roll || Math.abs(la) > 75) {
 		const ahead = turn(along([fr.e[0] * Math.sin(b), fr.e[1] * Math.sin(b), fr.e[2] * Math.sin(b)], fr.n, Math.cos(b))), g = frameAt(lo, la);
 		bear = Math.atan2(dot(ahead, g.e), dot(ahead, g.n)) * R2D;
 	}
