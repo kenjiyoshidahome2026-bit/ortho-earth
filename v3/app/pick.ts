@@ -2,7 +2,7 @@
 import type { Building, Globe, SourceNote } from "../src/globe.ts";
 
 /** 高いビルの名前の表（v2 と同じ物・60 m 以上のビルと 50 m 以上の煙突）。p＝足形の中の点 [経度, 緯度] */
-const NAMES = "https://r2.equaltiles.org/GIS/hpx/building-names/tokyo.json", NAMED_FROM = 45;
+export const NAMES = "https://r2.equaltiles.org/GIS/hpx/building-names/tokyo.json"; const NAMED_FROM = 45;
 export interface Named { p: [number, number][]; name?: string; names?: Record<string, string>; kind?: string }
 export interface NameTable { local?: string; credit?: string; buildings: Named[] }
 

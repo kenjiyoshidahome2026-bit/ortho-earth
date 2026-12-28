@@ -23,8 +23,14 @@ try {
 	addEventListener("hashchange", () => { const v = parseHash(location.hash); if (v) { globe.jumpTo(v, v.body ?? "earth"); globe.setTime(v.time ?? null); } });
 	const [names, words] = await Promise.all([globe.names(), lang === "en" ? {} : fetch("sky/ui.json").then(r => r.json()).then(u => u[lang] ?? {}, () => ({}))]);
 	const mark = buildBodies($("bodies"), names, id => void globe.goTo(id)), sky = buildSky($("sky"), globe, words, lang);
-	buildSearch($("find"), $("search"), globe, new Finder(lang, names), words, () => $("globe").focus({ preventScroll: true }));
+	const finder = new Finder(lang, names); buildSearch($("find"), $("search"), globe, finder, words, () => $("globe").focus({ preventScroll: true }));
 	buildPick($("picked"), globe, words, lang, !src || src === "public");
+	// 保存とオフライン（save/）は、使う人だけが読む。保存した物が在る＝Service Worker が付いている時だけ、開いた時にも読む
+	if ("serviceWorker" in navigator && "indexedDB" in window) {
+		const keep = () => import("../save/panel.ts").then(m => m.buildSaves($("keep"), $("saves"), globe, sources, finder, lang, () => $("globe").focus({ preventScroll: true }))), label = lang === "ja" ? "オフライン用に保存" : "Save for offline use"; let ready: ReturnType<typeof keep> | null = null;
+		$("keep").title = $("keep").ariaLabel = label; $("keep").onclick = () => void (ready ??= keep()).then(p => p.toggle(), e => { ready = null; say(String(e.message)); });
+		if (navigator.serviceWorker.controller) void (ready = keep());
+	} else $("keep").hidden = true;
 	const onBody = (): void => { showCredit($("credit"), globe.attribution, lang === "ja"); mark(globe.body); sky(); };
 	globe.on("body", onBody); onBody();
 	globe.on("sky", s => { sky(); const u = new URL(location.href); if (s.light) u.searchParams.delete("light"); else u.searchParams.set("light", "0"); if (s.figures) u.searchParams.set("figures", "1"); else u.searchParams.delete("figures"); u.hash = buildHash(globe.view, globe.body, s.live ? undefined : s.time); history.replaceState(null, "", u); });

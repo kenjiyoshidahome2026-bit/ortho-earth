@@ -78,6 +78,8 @@ export function merge(lists: Hit[][], limit = 10): Hit[] {
 }
 export class Finder {
 	private index: Promise<(q: string) => Hit[]> | null = null; private lang: string; private bodies: Record<string, string>;
+	/** 端末に保存した範囲の地名（save/ が差し込む） */
+	saved: ((q: string) => Promise<Hit[]>) | null = null;
 	constructor(lang: string, bodies: Record<string, string>) { this.lang = lang; this.bodies = bodies; }
 	/** 索引は初めて探す時に読む。失敗したら次にまた読む */
 	private load(): Promise<(q: string) => Hit[]> {
@@ -90,9 +92,9 @@ export class Finder {
 		const a = plain(q), bodies = Object.entries(this.bodies).filter(([, n]) => plain(n) === a).map(([body, title]): Hit => ({ title, note: "", lon: 0, lat: 0, body, exact: true }));
 		// 地理院へは、日本語で探した時だけ聞く
 		const jp = /[\u3040-\u30ff\u3400-\u9fff]/.test(q) && !/^(zh|ko)$/.test(this.lang) ? fetch(GSI + encodeURIComponent(q), { signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]) }).then(async r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return japan(q, await r.json()); }) : Promise.resolve([]);
-		const [w, j] = await Promise.allSettled([this.load().then(f => f(q)), jp]); signal.throwIfAborted();
-		if (w.status === "rejected") { console.warn("places:", w.reason); if (!bodies.length && (j.status === "rejected" || !j.value.length)) throw w.reason; }
+		const [w, j, s] = await Promise.allSettled([this.load().then(f => f(q)), jp, this.saved?.(q) ?? []]), mine = s.status === "fulfilled" ? s.value : []; signal.throwIfAborted();
+		if (w.status === "rejected") { console.warn("places:", w.reason); if (!bodies.length && !mine.length && (j.status === "rejected" || !j.value.length)) throw w.reason; }
 		if (j.status === "rejected") console.warn("addresses:", j.reason);
-		return merge([bodies, j.status === "fulfilled" ? j.value : [], w.status === "fulfilled" ? w.value : []]);
+		return merge([bodies, mine, j.status === "fulfilled" ? j.value : [], w.status === "fulfilled" ? w.value : []]);
 	}
 }
