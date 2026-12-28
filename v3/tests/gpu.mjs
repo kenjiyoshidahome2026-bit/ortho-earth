@@ -24,6 +24,10 @@ try {
 	await page.evaluate(() => window.globe.setTime(Date.UTC(2026, 11, 28, 3)));   // 日本の昼・満月の少し後
 	// 土星の夜の側の真上から：手前の環に土星の影が落ちる所の明るさ
 	const shade = async name => { await page.evaluate(() => window.shot({ ...window.globe.view, lon: window.globe.view.lon + 180 })); writeFileSync(new URL(name + ".png", out), Buffer.from((await page.evaluate(() => last.toDataURL())).split(",")[1], "base64")); const c = await px(480, 632); return c[0] + c[1] + c[2]; };
+	// 雲の有無で、画面の [上, 下] の間の画素の 5% 以上が明るくなる
+	const veiled = async (what, [top, bottom], least) => { const part = await page.evaluate(async ([a, b, least]) => {
+		const read = () => { const { width: w, height: h } = last; return last.getContext("2d").getImageData(0, Math.round(h * a), w, Math.round(h * (b - a))).data; }, on = read(); globe.setClouds(false); await window.shot(null); const off = read(); let n = 0;
+		for (let i = 0; i < on.length; i += 4) if (on[i] - off[i] > least) n++; globe.setClouds(true); return n / (on.length / 4); }, [top, bottom, least]); assert.ok(part > 0.05 && part < 0.99, `${what}: ${(part * 100).toFixed(1)}% is brighter`); };
 	const only = process.argv[3]?.split(","), cases = {
 		globe: [{ lon: 137, lat: 30, zoom: 2.3, pitch: 0, bearing: 0 }, async () => { const c = await px(8, 8); assert.ok(c[2] < 80, `space is dark: ${c}`); const s = await px(600, 330); assert.ok(s[2] > s[0] + 20, `the Pacific is blue: ${s}`); }],
 		lakes: [{ lon: -87, lat: 44, zoom: 4.2, pitch: 0, bearing: 0 }, async () => { const p = await page.evaluate(() => window.globe.project([-87, 43.3])), c = await px(Math.round(p[0]), Math.round(p[1])); assert.ok(c[2] > c[0] + 15, `Lake Michigan is water: ${c}`); }],
@@ -47,6 +51,11 @@ try {
 			await page.evaluate(() => window.shot()); const c = await px(x, y); assert.ok(c[2] > c[0], `the chosen building is blue: ${c}`); await page.evaluate(() => window.globe.unpick());
 			await page.evaluate(v => window.shot(v), { ...MODEL, zoom: 16.5, pitch: 60, bearing: 25 }); assert.equal(await page.evaluate(() => window.globe.compose().scene.models.length), 0, "zoomed out, the plain building is back");
 		}],
+		// 寄った地図の雲：引くと海の上に白く、夜は灰色。くぐると空の雲
+		clouds: [{ lon: 137, lat: 36, zoom: 4.2, pitch: 0, bearing: 0 }, () => veiled("clouds", [0, 1], 40), { clouds: true }],
+		cloudsnight: [{ lon: 137, lat: 36, zoom: 4.2, pitch: 0, bearing: 0 }, null, { clouds: true, hour: 12 }],
+		cloudsclose: [{ lon: 152, lat: 38, zoom: 9.5, pitch: 50, bearing: 0 }, () => veiled("clouds up close", [0, 1], 12), { clouds: true }],
+		cloudsky: [{ lon: 152, lat: 38, zoom: 13.5, pitch: 80, bearing: 60 }, () => veiled("clouds in the sky", [0, 0.25], 8), { clouds: true }],
 		plan: [{ lon: clon - 400 / 90400, lat: clat + 1150 / 111000, zoom: 17.6, pitch: 0, bearing: 0 }],
 		// 地図の夜（日本の 21 時）。読める明るさは残す
 		nightcity: [{ lon: clon, lat: clat, zoom: 16.4, pitch: 58, bearing: 30 }, async () => { const c = await px(480, 600); assert.ok(c[0] + c[1] + c[2] < 420, `the city is dark: ${c}`); }, { hour: 12 }],
@@ -125,7 +134,7 @@ try {
 	for (const [name, def] of Object.entries(cases)) {
 		if (only && !only.includes(name)) continue;
 		const [body, view, check, o = {}] = typeof def[0] === "string" ? def : ["earth", ...def];
-		await page.evaluate(([v, b, light, hour, figures]) => { const g = window.globe; g.setLight(light); g.setFigures(figures); g.setTime(Date.UTC(2026, 11, 28, hour)); g.jumpTo(v, b); }, [view, body, o.light ?? true, o.hour ?? 3, !!o.figures]);
+		await page.evaluate(([v, b, light, hour, figures, clouds]) => { const g = window.globe; g.setLight(light); g.setFigures(figures); g.setClouds(clouds); g.setTime(Date.UTC(2026, 11, 28, hour)); g.jumpTo(v, b); }, [view, body, o.light ?? true, o.hour ?? 3, !!o.figures, !!o.clouds]);
 		const t = Date.now(), url = await page.evaluate(() => window.shot(null));
 		writeFileSync(new URL(name + ".png", out), Buffer.from(url.split(",")[1], "base64"));
 		let r = "ok"; try { await check?.(); } catch (e) { r = "FAILED " + e.message; failed++; }
