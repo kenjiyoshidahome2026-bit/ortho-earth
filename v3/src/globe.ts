@@ -7,6 +7,7 @@ import { GROW_MS, Gpu, NoWebGPU } from "./gpu.ts";
 import type { Scene } from "./gpu.ts";
 import { Input } from "./input.ts";
 import { Labels } from "./labels.ts";
+import { Streets } from "./streets.ts";
 import { A, along, apply, clamp, dot, ecef, smoothstep, sub, toLonLat, unit, useBody, wrapLon } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
 import { DEFAULT, credits } from "./sources.ts";
@@ -52,7 +53,7 @@ const SCALES = [1, 0.75, 0.55] as const, SLOW_MS = 20, FAST_MS = 7;
 /** 目は地面からこれより下へ行かない（m） */
 const MIN_CLEARANCE = 20;
 /** これより高い所から見れば、恒星と天体が見える（m） */
-const SPACE_FROM = 3e5, NONE: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], missing: 0, deep: -1, fading: false };
+const SPACE_FROM = 3e5, NONE: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], streets: [], missing: 0, deep: -1, fading: false };
 /** 表＝地球から見える面の星（他は太陽直下） */
 const FROM_EARTH = new Set(["moon", "mercury", "venus"]);
 /** 星ごとの持ち物。tiles＝null なら絵だけの星（か、束をまだ開いていない） */
@@ -73,7 +74,7 @@ export class Globe {
 	/** 天体の名前（id → 名前）。宇宙が 1 度見えるか names() を呼ぶと揃う */
 	private words: Record<string, string> = {}; private wordsReady: Promise<Record<string, string>> | null = null; private lang: string;
 	private site: Site; private sites = new Map<string, Site>(); private terrains: Record<string, Terrain> = {}; private space = new Space(); private opening = false; private figuresOn = false; private marks: Figures | null = null; private high = false; private satellite = false; private time_: number | null; private light_: boolean; private moon: Pick<Tile, "places"> | null = null; private clock: ReturnType<typeof setTimeout> | 0 = 0; private trip: { t0: number; f: ReturnType<typeof voyage>; to: View; done(): void } | null = null;
-	private cam: Camera; private gpu: Gpu; private labels: Labels; private input: Input;
+	private cam: Camera; private gpu: Gpu; private labels: Labels; private streets: Streets; private input: Input;
 	private el: HTMLElement; private canvas: HTMLCanvasElement; private text: HTMLCanvasElement; private g: CanvasRenderingContext2D; private dpr: number;
 	private picked: Picked = NONE;
 	private on_: { [K in keyof GlobeEvents]: Set<(v: GlobeEvents[K]) => void> } = { move: new Set(), body: new Set(), sky: new Set(), idle: new Set(), error: new Set() };
@@ -90,7 +91,7 @@ export class Globe {
 		canvas.after(text); text.style.pointerEvents = "none";
 		this.dpr = o.pixelRatio ?? Math.min(devicePixelRatio || 1, 2);
 		this.cam = new Camera({ ...HOME, ...o.view }, o.maxPitch ?? MAX_PITCH);
-		this.labels = new Labels(this.lang = o.lang ?? navigator.language.split("-")[0]);
+		this.labels = new Labels(this.lang = o.lang ?? navigator.language.split("-")[0]); this.streets = new Streets(this.lang);
 		this.site = this.addSite(EARTH, this.makeTiles(EARTH));
 		// 計算の相手の星はモジュールに 1 つ＝1 頁に 2 つ地球儀が在っても混ざらないよう、手が触れた時にも決め直す
 		for (const t of ["pointerdown", "pointermove", "pointerup", "wheel", "dblclick", "keydown"]) this.el.addEventListener(t, this.use, { capture: true, passive: true });
@@ -118,7 +119,7 @@ export class Globe {
 		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite) };
 		for (const [id, t] of Object.entries(sources.bodies ?? {})) this.terrains[id] = { ...t, dem: abs(t.dem), color: abs(t.color) };
 		const first = await this.openTiles(tiles!, EARTH, s);
-		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.world = first.world; tiles!.satellite = this.satellite = first.satellite; tiles!.buildingOrder = first.buildingOrder; tiles!.powerOrder = first.powerOrder;
+		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.mapOrders = first.mapOrders; tiles!.world = first.world; tiles!.satellite = this.satellite = first.satellite; tiles!.buildingOrder = first.buildingOrder; tiles!.powerOrder = first.powerOrder;
 		if (body && body !== "earth" && byId.has(body)) { this.enter(body); this.jumpTo({ ...this.arrival(), ...view }); }
 		// 作ってすぐ on("error") を付けた呼び手にも届くように 1 拍おく
 		if (first.problems.length) setTimeout(() => { for (const p of first.problems) this.emit("error", p); });
@@ -227,7 +228,7 @@ export class Globe {
 	}
 	private dest: Camera | null = null;
 	private stopFlight(): void { const f = this.fly; this.fly = this.dest = null; this.tiles?.aim(null); f?.done(); const t = this.trip; if (t) { this.trip = null; this.cam.free = null; this.cam.view = t.to; t.done(); } }
-	setLang(lang: string): void { this.labels.setLang(this.lang = lang); if (this.moon) { this.moon = null; if (this.body === "moon") this.loadMoon(); } if (this.wordsReady) { this.wordsReady = null; void this.names(); } this.wake(); }
+	setLang(lang: string): void { this.labels.setLang(this.lang = lang); this.streets.setLang(lang); if (this.moon) { this.moon = null; if (this.body === "moon") this.loadMoon(); } if (this.wordsReady) { this.wordsReady = null; void this.names(); } this.wake(); }
 	/** 地面の高さ（m・読み込んだ一番細かいタイルから）。まだ無ければ null */
 	heightAt(p: LonLat): number | null { this.use(); return this.tiles?.heightAt(p[0], p[1]) ?? null; }
 	/** 地点 → 画面（CSS px）。目の後ろは null */
@@ -274,7 +275,7 @@ export class Globe {
 		const busy = !!this.fly || !!this.trip || this.input.active || now - this.movedAt < REST_MS;
 		const { eye, scene } = this.compose();
 		this.paint(eye, scene, busy);
-		const fading = this.labels.draw(this.g, eye, v.zoom, v.pitch, this.named, this.dpr, false, (a, b) => this.tiles?.heightAt(a, b) ?? null, this.home === EARTH && this.light_ && this.cam.view.zoom > this.ball[0] ? scene.light : undefined, this.dark); this.skyNames(this.g, eye, scene);
+		const fading = this.write(this.g, eye, scene, false);
 		clearTimeout(this.clock); if ((scene.sky || this.home === EARTH && this.light_) && this.time_ === null) this.clock = setTimeout(() => this.wake(), 30000);   // 実時間：自転の分だけ空が回る
 		if (moved) this.emit("move", this.view);
 		clearTimeout(this.rest);
@@ -330,6 +331,13 @@ export class Globe {
 
 	/** 月から見た地球の満ち具合（0＝新・1＝満） */
 	private earthPhase(): number { const d = new Date(this.time), m = bodyPos("moon", d), e = bodyPos("earth", d), g: V3 = [m[0] - e[0], m[1] - e[1], m[2] - e[2]]; return (1 - dot(unit(e), unit(g))) / 2; }
+	/** 字を描く（地名・線の名前・空）。まだ現れる途中の字が在れば true */
+	private write(g: CanvasRenderingContext2D, eye: Eye, scene: Scene, still: boolean): boolean {
+		const { zoom, pitch } = this.cam.view, sun = this.home === EARTH && this.light_ && zoom > this.ball[0] ? scene.light : undefined, dim = this.dark, dusk = (NIGHT.dusk[0] + NIGHT.dusk[1]) / 2;
+		const a = this.labels.draw(g, eye, zoom, pitch, this.named, this.dpr, still, (a, b) => this.tiles?.heightAt(a, b) ?? null, sun, dim);
+		const b = this.streets.draw(g, eye, zoom, pitch, this.picked.streets.map(t => t.streets!), this.dpr, this.labels.boxes, this.labels.veil, still, p => dim || !!sun && dot(unit(p), sun) < dusk);
+		this.skyNames(g, eye, scene); return a || b;
+	}
 	private skyNames(g: CanvasRenderingContext2D, eye: Eye, s: Scene): void {
 		const a = this.home === EARTH ? 1 - smoothstep(1, 2, this.cam.view.zoom) : 1;
 		if (!s.sky) return;
@@ -347,7 +355,7 @@ export class Globe {
 		const { eye, scene } = this.compose(Infinity), w = this.text.width, h = this.text.height, im = await this.gpu.snapshot(eye, scene, w, h);
 		const out = document.createElement("canvas"), over = document.createElement("canvas"); out.width = over.width = w; out.height = over.height = h;
 		const g = out.getContext("2d")!; g.putImageData(im, 0, 0);
-		if (labels) { this.labels.draw(over.getContext("2d")!, eye, this.cam.view.zoom, this.cam.view.pitch, this.named, this.dpr, true, (a, b) => this.tiles?.heightAt(a, b) ?? null, this.home === EARTH && this.light_ && this.cam.view.zoom > this.ball[0] ? scene.light : undefined, this.dark); this.skyNames(over.getContext("2d")!, eye, scene); g.drawImage(over, 0, 0); }
+		if (labels) { this.write(over.getContext("2d")!, eye, scene, true); g.drawImage(over, 0, 0); }
 		return out;
 	}
 	destroy(): void {

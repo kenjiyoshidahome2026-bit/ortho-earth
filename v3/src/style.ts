@@ -84,6 +84,13 @@ export const PLACES: Record<string, PlaceStyle> = {
 	crater: { rank: 3, from: -2, to: 21, size: [[0, 11]], color: "#d7deeb", halo: MOON_HALO, world: true, drape: true },
 	hamlet: { rank: 5, from: 14, to: 21, size: [[14, 11], [18, 12]], color: SOFT },
 };
+/** 線に沿う名前（unmap-equaltiles と同じ）：束の層と kind・出し始める zoom・字の大きさと色。先に書いた物ほど優先 */
+export const STREETS: readonly { layer: "roads" | "water"; kinds?: readonly string[]; from: number; size: number; color: string }[] = [
+	{ layer: "roads", kinds: ["highway"], from: 13, size: 12, color: INK }, { layer: "roads", kinds: ["major_road"], from: 13, size: 12, color: INK },
+	{ layer: "water", from: 13, size: 12, color: "#5f7f99" }, { layer: "roads", kinds: ["rail"], from: 14, size: 11, color: SOFT }, { layer: "roads", kinds: ["minor_road"], from: 15, size: 11, color: SOFT },
+];
+/** 名前を読む束の段 [この zoom から, 段]（無ければ、それより粗い一番近い段）。道の細かさではなく、名前が長くつながる段を選ぶ */
+export const STREET_ORDERS = [[13, 10], [15, 11]] as const;
 /** 建物が立っている時、この傾き（度）の間で文字を消す（深い傾きでは街並みを見せる） */
 export const LABEL_TILT_FADE = [40, 50] as const;
 

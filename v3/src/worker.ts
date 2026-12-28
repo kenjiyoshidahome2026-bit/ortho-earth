@@ -6,12 +6,14 @@ import type { Ground } from "./ground.ts";
 import type { Buildings } from "./buildings.ts";
 import { buildPower, buildTrees } from "./props.ts";
 import type { Props } from "./props.ts";
+import { buildStreets } from "./streets.ts";
+import type { Street } from "./streets.ts";
 import type { Sources } from "./sources.ts";
 import { byId } from "./bodies.ts";
 import { tilePoint, useBody } from "./math.ts";
 
 export interface Place { lon: number; lat: number; h: number; props: Record<string, any> }
-export interface Opened { attribution: string[]; placeOrders: number[]; /** 引いた時の地名が段 0 に在る */ world: boolean; /** 衛星の絵が読める */ satellite: boolean; buildingOrder: number; powerOrder: number; problems: string[] }
+export interface Opened { attribution: string[]; placeOrders: number[]; /** 地図の束の段 */ mapOrders: number[]; /** 引いた時の地名が段 0 に在る */ world: boolean; /** 衛星の絵が読める */ satellite: boolean; buildingOrder: number; powerOrder: number; problems: string[] }
 /** 頼みの種類 → [渡す物, 返る物] */
 export interface Jobs {
 	open: [{ /** 束を読む星（1 つの worker は 1 つの星だけ） */ body: string; sources: Sources; dpr: number; /** 色の束（地球の他） */ color?: string }, Opened];
@@ -20,6 +22,7 @@ export interface Jobs {
 	trees: [{ order: number; npix: number }, Props | null];
 	power: [{ order: number; npix: number }, Props | null];
 	places: [{ order: number; npix: number }, Place[]];
+	streets: [{ order: number; npix: number }, Street[]];
 }
 export type Job = keyof Jobs;
 export type Ask = { [K in Job]: { id: number; job: K; q: Jobs[K][0] } }[Job];
@@ -32,6 +35,7 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr); return [g, [g.vertices, g.picture, ...g.photo ? [g.photo] : [], g.slope.data.buffer as ArrayBuffer, g.heights.buffer as ArrayBuffer, ...g.lines ? [g.lines.segments] : []]]; }
 		case "buildings": { const b = await buildBuildings(data, m.q.order, m.q.npix); return [b, b ? [b.vertices.buffer as ArrayBuffer, b.indices.buffer as ArrayBuffer] : []]; }
 		case "trees": case "power": { const p = await (m.job === "trees" ? buildTrees : buildPower)(data, m.q.order, m.q.npix); return [p, p ? [p.items, ...p.wires ? [p.wires.buffer as ArrayBuffer] : []] : []]; }
+		case "streets": { const l = await buildStreets(data, m.q.order, m.q.npix); return [l, l.map(s => s.line.buffer as ArrayBuffer)]; }
 		case "places": {
 			const { order, npix } = m.q, [fs, dem] = await Promise.all([data.places(order, npix), data.heights(order, npix)]), at = tilePoint(order, npix);
 			return [fs.flatMap(f => f.type ? [] : f.parts.map((p): Place => { const [lon, lat] = at(p[0], p[1]); return { lon, lat, h: Math.max(0, dem.at(p[0], p[1])), props: f.props }; })), []];

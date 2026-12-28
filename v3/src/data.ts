@@ -117,7 +117,7 @@ export class Data {
 	}
 
 	/** 目録を読む。読めない束は無い物として続け、わけを返す（地図の束だけは必須） */
-	async open(): Promise<{ attribution: string[]; placeOrders: number[]; world: boolean; satellite: boolean; buildingOrder: number; powerOrder: number; problems: string[] }> {
+	async open(): Promise<{ attribution: string[]; placeOrders: number[]; mapOrders: number[]; world: boolean; satellite: boolean; buildingOrder: number; powerOrder: number; problems: string[] }> {
 		const problems: string[] = [], s = this.src;
 		const open = async (url: string | null, kind: string): Promise<Bundle | null> => {
 			if (!url) return null;
@@ -132,7 +132,7 @@ export class Data {
 		const live = (l: (Bundle | null)[], keep: number) => l[0] ? l.filter(b => !!b).map(b => new Vectors(b, keep)) : [];
 		this.map = live(map, 40); this.blds = live(blds, 6); this.place = place && new Vectors(place, 40); this.demBundle = dem; this.wires = power && new Vectors(power, 24); this.world = world && new Vectors(world, 24);
 		const attribution = [...new Set([...map, ...blds, place, dem, power, world].flatMap(b => b?.attribution ? [b.attribution] : []))];
-		return { attribution, placeOrders: place?.orders ?? [], world: !!world, satellite: !!this.satellite, buildingOrder: blds[0]?.maxOrder ?? -1, powerOrder: power?.maxOrder ?? -1, problems };
+		return { attribution, placeOrders: place?.orders ?? [], mapOrders: map[0]?.orders ?? [], world: !!world, satellite: !!this.satellite, buildingOrder: blds[0]?.maxOrder ?? -1, powerOrder: power?.maxOrder ?? -1, problems };
 	}
 
 	/** 地図の層。道は一番細かいタイルから、面（陸・緑・水）は持っているタイルが見つかるまで粗い段へさかのぼる */
@@ -169,6 +169,11 @@ export class Data {
 	async places(order: number, npix: number): Promise<Feature[]> {
 		const from = await Promise.all([this.place, order ? null : this.world].map(b => b?.bundle.orders.includes(order) ? b.tile(order, npix) : null));
 		return from.flatMap(t => t?.get("places")?.features ?? []);
+	}
+
+	/** 線の名前を持つ層。直しではなく元の束から＝直しは形だけを替える（v2 と同じ） */
+	async named(order: number, npix: number): Promise<[string, Layer][]> {
+		const t = await this.map[0]?.tile(order, npix); return (["roads", "water"] as const).flatMap(n => { const l = t?.get(n); return l ? [[n, l] as [string, Layer]] : []; });
 	}
 
 	/** 標高のタイル（hpxd＝祖先からの差をほどく・HPXD.md） */
