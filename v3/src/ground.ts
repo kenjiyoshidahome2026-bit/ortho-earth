@@ -139,8 +139,10 @@ function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, d
 /** 標高の傾き（東・北へ 1 m ごとの上がり）の絵：half float の組・縁の外に 1 画素ずつ余分に持つ＝引き伸ばしても隣のタイルとつながる。
  *  陰影は描く時に、画素の zoom で濃さを決めて付ける（shaders.ts）＝段の違うタイルの間で濃さが変わらない */
 export interface Slope { /** 1 辺の画素（余分も入れて） */ size: number; data: Uint16Array }
+/** 陰影の 1 辺の画素。束の段そのもの＝標高の画素のまま（減らすと尾根と谷がぼける）。引き伸ばす時は、滑らかに見えるよう 2 倍（TEX の半分まで） */
+export const slopeSize = (pixels: number): number => clamp(Math.max(Math.round(pixels), Math.min(Math.round(pixels * 2), TEX / 2)), 32, TEX);
 function slopeOf(dem: Heights, order: number, npix: number): Slope {
-	const n = clamp(Math.round(dem.pixels * 2), 32, TEX / 2), m = n + 2, h = new Float32Array(m * m), data = new Uint16Array(m * m * 2);
+	const n = slopeSize(dem.pixels), m = n + 2, h = new Float32Array(m * m), data = new Uint16Array(m * m * 2);
 	for (let r = 0, i = 0; r < m; r++) for (let c = 0; c < m; c++, i++) h[i] = dem.at((c - 0.5) / n, (r - 0.5) / n);
 	const B = 8, step = Math.max(1, Math.ceil(m / B)), J: number[][] = [];
 	for (let r = 0; r < B; r++) for (let c = 0; c < B; c++) J.push(jacobian(order, npix, clamp((c + 0.5) * step / n, 0.05, 0.9), clamp((r + 0.5) * step / n, 0.05, 0.9)));
