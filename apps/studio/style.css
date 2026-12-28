@@ -12,7 +12,7 @@ button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); 
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 input, select { border: 1px solid #b8c3ce; border-radius: 6px; padding: 5px 8px; background: #fff; min-width: 0; width: 100%; }
 input[type="checkbox"], input[type="radio"] { width: auto; }
-header { display: flex; align-items: center; gap: 14px; padding: 8px 14px; background: var(--paper); border-bottom: 1px solid var(--line); }
+header { min-width: 0; display: flex; align-items: center; gap: 14px; padding: 8px 14px; background: var(--paper); border-bottom: 1px solid var(--line); }
 header h1 { font-size: 15px; white-space: nowrap; }
 header nav { display: flex; gap: 4px; }
 #where { color: var(--sub); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -74,3 +74,6 @@ input.tiny { width: 72px; }
 .versions, #diff ul { list-style: none; margin: 0; padding: 0; } .versions { max-height: 300px; overflow-y: auto; } .versions li { padding: 8px 0; border-top: 1px solid var(--line); } #panel .versions .btns { margin-top: 4px; } .versions button, #diff button { padding: 2px 9px; font-size: 13px; }
 #diff { margin-top: 10px; } #diff li { display: flex; justify-content: space-between; align-items: center; padding: 2px 0; }
 #uses { margin: 8px 0; padding-left: 20px; }
+#carry-list { list-style: none; padding: 0; margin: 10px 0; max-height: 46vh; overflow: auto; } #carry-list li { padding: 8px 0; border-bottom: 1px solid var(--line); } #carry-list p { margin: 2px 0 0 22px; }
+header > button, header nav { flex: none; white-space: nowrap; } #where, #saved { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body { grid-template-columns: minmax(0, 1fr); }
