@@ -174,8 +174,13 @@ try {
 		await at({ lon: FUJI[0], lat: FUJI[1] - 0.03, zoom: 12.4, pitch: 60 }, ...FUJI); await save("overlay-fuji");
 		// 基底の面の境（経度 90 度・緯度 41.8 度）をまたぐ大きい面と、その穴
 		const yellow = c => c[0] - c[2] > 60, seam = async zoom => { const l = []; for (const q of [[86, 42], [89.99, 37], [90.01, 38], [90.01, 46], [94, 42], [90.01, 42], [97.5, 42], [82.5, 42]]) l.push(yellow(await at({ lon: q[0], lat: q[1], zoom }, ...q))); return l; };
-		assert.deepEqual(await seam(5), [true, true, true, true, true, false, false, false]); await at({ lon: 90, lat: 42, zoom: 4.6 }, 90, 42); await save("overlay-seam");
+		assert.deepEqual(await seam(5), [true, true, true, true, true, false, false, false], "from the summary"); await at({ lon: 90, lat: 42, zoom: 4.6 }, 90, 42); await save("overlay-seam");
 		assert.deepEqual(await seam(9), [true, true, true, true, true, false, false, false]);
+		// 集計の無いフォルダ：引いても、粗い段のタイルをそのまま描く
+		{ const q = await browser.newPage({ viewport: { width: 960, height: 640 } }); await q.route("**/zones/index.json*", async r => { const j = JSON.parse(readFileSync(new URL("./fixtures/zones/index.json", import.meta.url), "utf8")); delete j.overview; await r.fulfill({ json: j }); }); await q.goto(server.resolvedUrls.local[0] + "tests/gpu.html"); await q.waitForFunction(() => window.ready);
+			await q.evaluate(async d => { const { folder } = await import("/src/globe.ts"); await window.start(d, { light: false, sources: { ...folder("/demo/"), overlays: [{ url: "/tests/fixtures/zones", style: { by: "area", colors: { 1: "#f2c200" } } }] } }); }, dpr);
+			for (const zoom of [5, 9]) { const l = []; for (const c of [[86, 42], [89.99, 37], [90.01, 46], [94, 42], [90.01, 42], [97.5, 42]]) l.push(yellow(await q.evaluate(async ([c, zoom, d]) => { await window.shot({ lon: c[0], lat: c[1], zoom, pitch: 0, bearing: 0 }, { labels: false }); const [x, y] = window.globe.project(c); return window.pixel(Math.round(x * d), Math.round(y * d)); }, [c, zoom, dpr]))); assert.deepEqual(l, [true, true, true, true, false, false], `without the summary, zoom ${zoom}`); }
+			assert.deepEqual(await q.evaluate(() => window.errors), []); await q.close(); }
 		const spot = [{ lon: 86, lat: 42, zoom: 9 }, 86, 42]; await p.evaluate(() => window.globe.setOverlays(false)); assert.ok(!yellow(await at(...spot)), "off"); assert.ok(!yellow(await at({ lon: 86, lat: 40, zoom: 9 }, 86, 40)), "a tile made while it is off");
 		await p.evaluate(() => window.globe.setOverlays(true)); assert.ok(yellow(await at(...spot)), "on again"); assert.ok(yellow(await at({ lon: 86, lat: 40, zoom: 9 }, 86, 40)), "the tile made while it was off gets the data");
 		assert.deepEqual(await p.evaluate(() => [window.globe.overlayNames, window.errors]), [["試しの区域"], []]); await p.close(); console.log("overlay  ok");

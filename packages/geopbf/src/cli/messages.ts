@@ -53,6 +53,7 @@ const USAGE_EN = `geopbf <command>
        [--include a,b] [--exclude a,b] [--exclude-all]  column selection
   equalsplit <in.parquet> <outdir> --order N  EqualParquet → one GeoPBF per EqualTiles tile (<outdir>/<order>/<npix>.geopbf and index.json)
        [--order N]                  finest tile order, 0-16; a feature wider than a tile goes to a coarser one, and each feature to one tile only
+       [--by key]                   overview.geopbf (how much of each cell is covered, drawn when zoomed out) keeps the values of this attribute apart
        [--precision N] [--name name] [--no-gzip]
        [--include a,b] [--exclude a,b] [--exclude-all]  column selection
   gpkg2pbf <in.gpkg> [out.geopbf]   one GeoPackage layer → GeoPBF (own SQLite reader, no GDAL, read-only). Omit out to list layers (features/tiles)
@@ -130,6 +131,7 @@ const USAGE_JA = `geopbf <command>
        [--include a,b] [--exclude a,b] [--exclude-all]  列の選別
   equalsplit <in.parquet> <outdir> --order N  EqualParquet を EqualTiles のタイルごとの GeoPBF へ（<outdir>/<段>/<番号>.geopbf と index.json）
        [--order N]                  一番細かい段（0〜16）。タイルより大きい地物は粗い段へ・どの地物も 1 枚にだけ入る
+       [--by 属性]                  overview.geopbf（升ごとに覆う割合・引いた時に描く）を、この属性の値ごとに分ける
        [--precision N] [--name name] [--no-gzip]
        [--include a,b] [--exclude a,b] [--exclude-all]  列の選別
   gpkg2pbf <in.gpkg> [out.geopbf]   GeoPackage の 1 層を GeoPBF へ（自前 SQLite リーダ・GDAL 不要・読み専用）。out を省くと層（地物/タイル）の一覧

@@ -7,6 +7,8 @@ import type { Shape } from "./geopbf.ts";
 import { TEX, jacobian } from "./ground.ts";
 import { dot, ecef, frameAt, sub, tilePoint, tileSide } from "./math.ts";
 import type { LonLat } from "./math.ts";
+import { paintCells, readCells } from "./overview.ts";
+import type { Cells } from "./overview.ts";
 
 export interface OverlayStyle {
 	/** 塗りと線の色（CSS の色）。by が在れば、どれにも当たらない地物の色。null＝描かない */
@@ -18,7 +20,7 @@ export interface OverlayStyle {
 }
 /** 重ねる物 1 つ。url＝index.json の在るフォルダ。style が無ければ index.json の style */
 export interface Overlay { url: string; style?: OverlayStyle }
-interface Index { kind: string; name?: string; description?: string; license?: string; attribution?: string; style?: OverlayStyle; maxOrder: number; tiles: [order: number, npix: number, features: number, bytes: number, /** 地物が升の外へはみ出す長さ（升の 1 辺＝1）。無ければ 1 と見る */ reach?: number][] }
+interface Index { kind: string; name?: string; description?: string; license?: string; attribution?: string; style?: OverlayStyle; maxOrder: number; /** 引いた時に描く集計（overview.ts） */ overview?: { file: string; order: number }; tiles: [order: number, npix: number, features: number, bytes: number, /** 地物が升の外へはみ出す長さ（升の 1 辺＝1）。無ければ 1 と見る */ reach?: number][] }
 /** 地物。xy＝基底の面の中の 0〜1。面を跨ぐ物だけは null で、代わりに ll＝経緯度を持つ */
 interface Item { type: Shape["type"]; ll: Float64Array[] | null; xy: Float64Array[] | null; face: number; rank: number; color: string | null; box: [number, number, number, number] }
 
@@ -62,10 +64,15 @@ function flat(ll: Float64Array[]): { face: number; at(lon: number, lat: number, 
 	const xx = (a.x - c.x) / (2 * D), xy = (b.x - d.x) / (2 * D), yx = (a.y - c.y) / (2 * D), yy = (b.y - d.y) / (2 * D);
 	return { face: o.face, at(lon, lat, f) { f.face = o.face; f.x = o.x + (lon - u) * xx + (lat - v) * xy; f.y = o.y + (lon - u) * yx + (lat - v) * yy; } };
 }
+const pick = (style: OverlayStyle, order: string[], props: Shape["props"]): { rank: number; color: string | null } => {
+	const v = style.by === undefined ? "" : String(props[style.by]), rank = style.by === undefined ? -1 : order.indexOf(v); return { rank, color: rank >= 0 ? style.colors![v] : style.color === undefined ? COLOR : style.color };
+};
+/** CSS の色 → 赤・緑・青 */
+function rgbOf(color: string): Cells["rgb"] { const g = new OffscreenCanvas(1, 1).getContext("2d")!; g.fillStyle = color; g.fillRect(0, 0, 1, 1); const [r, b, c] = g.getImageData(0, 0, 1, 1).data; return [r, b, c]; }
 export function items(shapes: Shape[], style: OverlayStyle): Item[] {
 	const order = Object.keys(style.colors ?? {}), f = { face: 0, x: 0, y: 0 };
 	return shapes.map(({ type, parts, props }) => {
-		const v = style.by === undefined ? "" : String(props[style.by]), rank = style.by === undefined ? -1 : order.indexOf(v), color = rank >= 0 ? style.colors![v] : style.color === undefined ? COLOR : style.color;
+		const { rank, color } = pick(style, order, props);
 		let face = -1, one = true; const box: Item["box"] = [Infinity, Infinity, -Infinity, -Infinity], ll = type ? parts.map(p => cut(p, type === 2)) : parts;
 		const near = type ? flat(ll) : null; if (near) face = near.face;
 		const xy = ll.map(p => { const q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 2) { if (near) near.at(p[i], p[i + 1], f); else lonLatToXYF(p[i], p[i + 1], f); if (face < 0) face = f.face; else if (face !== f.face) one = false; q[i] = f.x; q[i + 1] = f.y; box[0] = Math.min(box[0], f.x); box[1] = Math.min(box[1], f.y); box[2] = Math.max(box[2], f.x); box[3] = Math.max(box[3], f.y); } return q; });
@@ -91,10 +98,19 @@ export function unfold(order: number, npix: number): (lon: number, lat: number) 
 class Reader {
 	readonly index: Index; private url: string; private get: typeof fetch; private style: OverlayStyle; private kept = new Lru<Item[]>(48); private there: Map<string, number | undefined>; private orders: number[];
 	constructor(o: Overlay, index: Index, get: typeof fetch) { this.url = o.url; this.get = get; this.index = index; this.style = o.style ?? index.style ?? {}; this.there = new Map(index.tiles.map(([o, n, , , reach]) => [has(o, n), reach])); this.orders = [...new Set(index.tiles.map(t => t[0]))].sort((a, b) => a - b); }
-	private async read(key: string): Promise<Item[]> {
-		const r = await this.get(`${this.url}${key}.geopbf`); if (!r.ok) throw new Error(`HTTP ${r.status} for ${key}.geopbf`);
+	private async bytes(file: string): Promise<Uint8Array> {
+		const r = await this.get(this.url + file); if (!r.ok) throw new Error(`HTTP ${r.status} for ${file}`);
 		let b = new Uint8Array(await r.arrayBuffer()); if (b[0] === 0x1f && b[1] === 0x8b) b = new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-		return items(readGeoPBF(b, this.style.by ?? ""), this.style);
+		return b;
+	}
+	private async read(key: string): Promise<Item[]> { return items(readGeoPBF(await this.bytes(key + ".geopbf"), this.style.by ?? ""), this.style); }
+	private far: Promise<Cells[]> | null = null;
+	/** タイルを読まずに、集計で描く段か（引いた時） */
+	coarse(order: number): boolean { return !!this.index.overview && order < this.index.maxOrder - AHEAD; }
+	/** 集計（初めて引いた時に 1 度だけ読む） */
+	cells(): Promise<Cells[]> {
+		const { style } = this, order = Object.keys(style.colors ?? {}), { file, order: finest } = this.index.overview!;
+		return this.far ??= this.bytes(file).then(b => readCells(readGeoPBF(b), finest, p => { const { rank, color } = pick(style, order, p); return color ? { rank, rgb: rgbOf(color) } : null; })).catch(e => { this.far = null; throw e; });
 	}
 	/** 絵に掛かり得る地物を、描く順に。lost＝読めなかったタイルが在る */
 	async around(order: number, npix: number): Promise<{ list: Item[]; lost: boolean }> {
@@ -148,9 +164,9 @@ export class Overlays {
 	/** 地面の 1 枚に貼る絵。何も掛からなければ null */
 	async picture(order: number, npix: number, dpr: number): Promise<{ image: ImageBitmap | null; lost: boolean }> {
 		if (!this.list.length) return { image: null, lost: false };
-		const all = await Promise.all(this.list.map(r => r.around(order, npix))), lost = all.some(a => a.lost); if (!all.some(a => a.list.length)) return { image: null, lost };
+		const all = await Promise.all(this.list.map(async r => r.coarse(order) ? { list: NONE, ...await r.cells().then(cells => ({ cells, lost: false }), () => ({ cells: [], lost: true })) } : { cells: [], ...await r.around(order, npix) })), lost = all.some(a => a.lost); if (!all.some(a => a.list.length || a.cells.length)) return { image: null, lost };
 		const cv = new OffscreenCanvas(TEX, TEX), g = cv.getContext("2d")!; let any = false;
-		this.list.forEach((r, i) => { if (r.paint(g, all[i].list, order, npix, dpr)) any = true; });
+		this.list.forEach((r, i) => { if (all[i].cells.length ? paintCells(g, all[i].cells, r.index.overview!.order, order, npix, TEX) : r.paint(g, all[i].list, order, npix, dpr)) any = true; });
 		return { image: any ? cv.transferToImageBitmap() : null, lost };
 	}
 }
