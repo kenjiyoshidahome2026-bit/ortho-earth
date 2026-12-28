@@ -4,10 +4,10 @@ import { getLang } from "@ortho-earth/globe/i18n.js";
 import type { NameLang } from "./style.ts";
 
 export const BUILDING_NAMES_URL = "https://r2.equaltiles.org/GIS/hpx/building-names/tokyo.json";
-/** これより低い棟は名前の表を見ない（表は 60 m 以上のビル） */
-const NAMED_MIN_M = 55;
-/** p＝点 [経度, 緯度]…・name＝現地の名前・names＝言語 → 名前 */
-export interface NamedBuilding { p: [number, number][]; name: string; names?: Record<string, string> }
+/** これより低い棟は名前の表を見ない（表は 60 m 以上のビルと 50 m 以上の煙突） */
+const NAMED_MIN_M = 45;
+/** p＝点 [経度, 緯度]…・name＝現地の名前・names＝言語 → 名前・kind＝建物でない物の種類（煙突。名前が無くてもよい） */
+export interface NamedBuilding { p: [number, number][]; name?: string; names?: Record<string, string>; kind?: string }
 /** local＝現地の名前（name）の言語・credit＝名前の出典の文（札の正式な出典に足す） */
 export interface BuildingNames { local?: string; credit?: string; buildings: NamedBuilding[] }
 type Geom = { type: string; coordinates: unknown } | null | undefined;
@@ -26,21 +26,21 @@ export function findBuildingName(g: Geom, t: BuildingNames): NamedBuilding | nul
 	return null;
 }
 /** 出す名前：その言語 → 英語 → 現地（現地の言語の人には現地の名前が先）。機械では訳さない */
-export function buildingLabel(b: NamedBuilding, lang: NameLang, ui: string, local?: string): string {
-	return lang === "local" ? b.name : b.names?.[ui] ?? (ui === local ? b.name : b.names?.en) ?? b.name;
+export function buildingLabel(b: NamedBuilding, lang: NameLang, ui: string, local?: string): string | null {
+	return (lang === "local" ? b.name : b.names?.[ui] ?? (ui === local ? b.name : b.names?.en) ?? b.name) ?? null;
 }
 
 let table: Promise<BuildingNames | null> | null = null;
-const load = (): Promise<BuildingNames | null> => table ??= fetch(BUILDING_NAMES_URL).then(async r => {
+const load = (): Promise<BuildingNames | null> => table ??= fetch(BUILDING_NAMES_URL, { cache: "no-cache" }).then(async r => {
 	if (!r.ok) return null;
 	const b = new Uint8Array(await r.arrayBuffer());   // R2 の置き場は gzip のまま返すことがある＝頭の 1f 8b を見てほどく
 	const j = JSON.parse(b[0] === 0x1f && b[1] === 0x8b ? await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).text() : new TextDecoder().decode(b)) as BuildingNames;
 	return Array.isArray(j?.buildings) ? j : null;
 }).catch(() => null);
 
-/** 押した棟の名前と出典。表が無い・低い棟・名前が無い時は null */
-export async function nameOfBuilding(f: { properties?: Record<string, unknown> | null; geometry?: unknown }, lang: NameLang): Promise<{ name: string; credit: string } | null> {
+/** 押した棟の名前・種類と出典。表が無い・低い棟・表に無い棟は null */
+export async function nameOfBuilding(f: { properties?: Record<string, unknown> | null; geometry?: unknown }, lang: NameLang): Promise<{ name: string | null; kind?: string; credit: string } | null> {
 	if (!(Number(f.properties?.height) >= NAMED_MIN_M)) return null;
 	const t = await load(), b = t && findBuildingName(f.geometry as Geom, t);
-	return b ? { name: buildingLabel(b, lang, getLang(), t.local), credit: t.credit ?? "" } : null;
+	return b ? { name: buildingLabel(b, lang, getLang(), t.local), kind: b.kind, credit: t.credit ?? "" } : null;
 }

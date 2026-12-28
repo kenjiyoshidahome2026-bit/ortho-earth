@@ -9,4 +9,5 @@ assert.equal(findBuildingName({ type: "MultiPolygon", coordinates: [tri(139.4, 3
 assert.equal(findBuildingName({ type: "MultiPolygon", coordinates: [] }, T), null); assert.equal(findBuildingName(null, T), null);
 assert.deepEqual(["fr", "de", "ja"].map(l => buildingLabel(A, "en-local", l, "ja")), ["Mairie de Tokyo", "Tokyo City Hall", "東京都庁"]);
 assert.equal(buildingLabel(A, "local", "fr", "ja"), "東京都庁"); assert.equal(buildingLabel(B, "en", "de", "ja"), "名だけ");
+assert.equal(buildingLabel({ p: [[139, 35]], kind: "chimney" }, "local", "ja", "ja"), null, "煙突は名前が無くてもよい");
 console.log("✓ 大きなビルの名前");
