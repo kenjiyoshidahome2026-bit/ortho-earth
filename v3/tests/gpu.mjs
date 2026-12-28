@@ -92,6 +92,15 @@ try {
 		console.log(name.padEnd(8), r, Date.now() - t, "ms", JSON.stringify(await page.evaluate(() => window.globe.stats)));
 	}
 	await page.evaluate(() => { window.globe.setLight(true); window.globe.setFigures(false); window.globe.setTime(Date.UTC(2026, 11, 28, 3)); });
+	// 引いた時は衛星の絵（?sat=1）：海は濃い青・陸は絵の色・海だけのタイルにも穴が空かない・寄れば地図
+	if (!only || only.includes("satellite")) try {
+		const p = await browser.newPage({ viewport: { width: 960, height: 640 } }); await p.goto(server.resolvedUrls.local[0] + "tests/gpu.html"); await p.waitForFunction(() => window.ready);
+		await p.evaluate(async d => { const { folder } = await import("/src/globe.ts"); await window.start(d, { sources: { ...folder("/demo/"), world: "/world/", satellite: "/demo/satellite/" } }); window.globe.setTime(Date.UTC(2026, 11, 28, 14)); }, dpr);
+		const at = async (view, lon, lat) => p.evaluate(async ([v, lon, lat, d]) => { await window.shot({ pitch: 0, bearing: 0, ...v }, { labels: false }); const [x, y] = window.globe.project([lon, lat]); return window.pixel(Math.round(x * d), Math.round(y * d)); }, [view, lon, lat, dpr]);
+		const sea = await at({ lon: 145, lat: 33, zoom: 4.5 }, 155, 25), land = await at({ lon: 110, lat: 45, zoom: 4 }, 105, 48), map = await at({ lon: 145, lat: 33, zoom: 7.4 }, 145, 33);
+		assert.ok(sea[2] > sea[0] + 20 && sea[0] < 60, `the sea is deep blue: ${sea}`); assert.ok(land[1] > land[2] + 15 && land[0] < 150, `land shows the picture, by day even at night: ${land}`); assert.ok(map[0] < 120, `the map has its night: ${map}`);
+		assert.deepEqual(await p.evaluate(() => window.errors), []); await p.close(); console.log("satellite ok");
+	} catch (e) { failed++; console.log("satellite FAILED", e.message); }
 	// 画面 → 地点 → 画面
 	const back = await page.evaluate(v => { window.globe.jumpTo(v); const p = window.globe.unproject(300, 400), s = window.globe.project([p[0], p[1]], p[2]); return Math.hypot(s[0] - 300, s[1] - 400); }, cases.fuji[0]);
 	if (!(back < 0.5)) { failed++; console.log("unproject → project is off by", back, "px"); }

@@ -2,7 +2,7 @@
 import { cellOf, lonLatToXYF, nestOf } from "equaltiles";
 import type { Eye } from "./camera.ts";
 import type { BuildingMesh, Drawable, Gpu, GroundMesh, PropMesh } from "./gpu.ts";
-import { GRID, TEX, tileCenter, tileZoom } from "./ground.ts";
+import { GRID, TEX, hasPhoto, tileCenter, tileZoom } from "./ground.ts";
 import { A, F, LOW, along, dot, ecef, len, sub, tilePoint, tileSide, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
 import { BUILDINGS, TREES, WIRES } from "./style.ts";
@@ -70,7 +70,7 @@ const LAND_MS = 4;
 export class Tiles {
 	readonly roots = Array.from({ length: 12 }, (_, f) => new Tile(0, f, null));
 	readonly pool: Workers;
-	placeOrders: number[] = []; world = false; buildingOrder = -1; powerOrder = -1;
+	placeOrders: number[] = []; world = false; satellite = false; /** 今埋めようとしている段 */ private need = 0; buildingOrder = -1; powerOrder = -1;
 	private o: TilesOptions; private frame = 0; private wants: Want[] = []; private spare = new Set<Tile>(); private ahead: Want[] | null = null; private landed: (() => void)[] = [];
 	private live = new Set<Tile>(); private bytes = 0;
 	constructor(o: TilesOptions) { this.o = o; this.pool = new Workers(o.workers); }
@@ -109,7 +109,7 @@ export class Tiles {
 			want(t, "ground", rank(t));
 			// 近い祖先も 1 枚頼む（1 枚で広く埋まる）
 			const a = t.ancestor(Math.max(0, t.order - 3)); if (!a.mesh && a.used !== -this.frame) { a.used = -this.frame; want(a, "ground", rank(t) * 0.1, true); }
-			return !!t.kids && this.fromKids(t.kids, cull, out.ground, 3);   // 引いた時＝前に描いた細かい子を、在るだけ使う
+			return !!t.kids && (this.need = t.order, this.fromKids(t.kids, cull, out.ground, 3));   // 引いた時＝前に描いた細かい子を、在るだけ使う
 		};
 		for (const r of this.roots) visit(r);
 		// 1〜2 段引いた時のタイルを、手の空いた時に頼んでおく（最後の順・数えない＝待たせない）
@@ -125,7 +125,7 @@ export class Tiles {
 	/** depth 段下までの子から、在る物を全部出す。隙間なく埋まれば true */
 	private fromKids(kids: Tile[], cull: Cull, out: Tile[], depth: number): boolean {
 		let all = true;
-		for (const k of kids) { if (cull.hidden(k.sphere())) continue; if (k.mesh) { k.used = this.frame; out.push(k); } else if (depth <= 1 || !k.kids || !this.fromKids(k.kids, cull, out, depth - 1)) all = false; }
+		for (const k of kids) { if (cull.hidden(k.sphere())) continue; if (k.mesh && !(this.satellite && hasPhoto(this.need, this.o.dpr) && !hasPhoto(k.order, this.o.dpr))) { k.used = this.frame; out.push(k); } else if (depth <= 1 || !k.kids || !this.fromKids(k.kids, cull, out, depth - 1)) all = false; }
 		return all;
 	}
 	private pickStanding(job: Standing, order: number, cull: Cull, eye: Eye, near: (s: { c: V3; r: number }) => number, out: Picked, want: (t: Tile) => void): void {

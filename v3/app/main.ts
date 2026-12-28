@@ -1,6 +1,6 @@
 // 頁：地球儀を開き、URL・ボタン・縮尺・出典をつなぐ。
-// ?src=<URL>＝手元の束（map/ dem/ places/ buildings/ を並べたフォルダ）・?src=public＝公開の束・?lang=<言語>・#zoom/lat/lon/45t/30r・#moon/zoom/lat/lon（地球の他の星）・/t=2026-12-28T00:00Z（時刻）・?light=0（太陽光を切る）
-import { DEFAULT, NoWebGPU, PUBLIC, buildHash, createGlobe, folder, parseHash } from "../src/globe.ts";
+// ?src=<URL>＝手元の束（map/ dem/ places/ buildings/ を並べたフォルダ）・?src=public＝公開の束・?lang=<言語>・#zoom/lat/lon/45t/30r・#moon/zoom/lat/lon（地球の他の星）・/t=2026-12-28T00:00Z（時刻）・?light=0（太陽光を切る）・?sat=1（引いた時は Sentinel-2）
+import { DEFAULT, NoWebGPU, PUBLIC, SENTINEL2, buildHash, createGlobe, folder, parseHash } from "../src/globe.ts";
 import { TERRAINS } from "../src/bodies.ts";
 import { metersPerPixel } from "../src/camera.ts";
 import { buildBodies, buildSky, showCredit, showScale } from "./hud.ts";
@@ -8,7 +8,7 @@ import { buildBodies, buildSky, showCredit, showScale } from "./hud.ts";
 const $ = (id: string): HTMLElement => document.getElementById(id)!, q = new URLSearchParams(location.search), src = q.get("src"), lang = (q.get("lang") ?? navigator.language).split("-")[0];
 const say = (text: string): void => { $("message").textContent = text; $("message").hidden = !text; };
 try {
-	const at = parseHash(location.hash), globe = await createGlobe({ target: $("globe"), view: at ?? {}, body: at?.body, time: at?.time, light: q.get("light") !== "0", sources: src === "public" ? PUBLIC : src ? { ...folder(src), world: "world/", bodies: src === "demo" ? { moon: { dem: "demo/moon-dem/", color: "demo/moon-color/", credit: [{ text: "Made-up Moon for tests" }] } } : TERRAINS } : DEFAULT, lang: q.get("lang") ?? undefined });
+	const at = parseHash(location.hash), sources = src === "public" ? PUBLIC : src ? { ...folder(src), world: "world/", bodies: src === "demo" ? { moon: { dem: "demo/moon-dem/", color: "demo/moon-color/", credit: [{ text: "Made-up Moon for tests" }] } } : TERRAINS } : DEFAULT, globe = await createGlobe({ target: $("globe"), view: at ?? {}, body: at?.body, time: at?.time, light: q.get("light") !== "0", sources: q.get("sat") !== "1" ? sources : src === "demo" ? { ...sources, satellite: "demo/satellite/" } : { ...sources, satellite: SENTINEL2.satellite, credit: [...sources.credit ?? [], SENTINEL2.credit] }, lang: q.get("lang") ?? undefined });
 	const onView = (): void => {
 		const v = globe.view, arrow = $("north").querySelector("svg")!;
 		arrow.style.transform = `perspective(60px) rotateX(${v.pitch}deg) rotate(${-v.bearing}deg)`;   // 針も地面と一緒に寝る

@@ -17,6 +17,8 @@ export interface Sources {
 	power?: string | null;
 	/** 引いた時の地名と線（国名・首都・国境・川・湖＝tools/make-world.mjs が作る）。無ければ出さない */
 	world?: string | null;
+	/** 引いた時に地図の代わりに見せる衛星の絵（陸だけ）。無ければ地図のまま */
+	satellite?: string | null;
 	/** 地球の他の、地面まで寄れる星（月・火星・水星・金星）の標高と色。無い星は絵だけ */
 	bodies?: Record<string, Terrain>;
 	/** 目録の出典に足す出典（目録に書かれていない物） */
@@ -47,6 +49,8 @@ export const PUBLIC: Sources = {
 	map: [HF + "equaltiles-osm-mlt/resolve/main/"], dem: HF + "equaltiles-dem/resolve/main/", places: HF + "equaltiles-osm-mlt/resolve/main/places/",
 	buildings: [HF + "equaltiles-osm/resolve/main/"], world: WORLD, bodies: TERRAINS, credit: [OSM, SELF],
 };
+/** Sentinel-2 の全陸地（段 0〜11）と出典 */
+export const SENTINEL2 = { satellite: HF + "equaltiles-sentinel2/resolve/main/", credit: { text: "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium (CC BY 4.0)", href: "https://esa-worldcover.org/" } as Credit };
 /** 1 つのフォルダの下に map/ dem/ places/ buildings/ power/ を並べた置き場（手元の試し・検定） */
 export const folder = (base: string): Sources => {
 	const b = base.replace(/\/?$/, "/");

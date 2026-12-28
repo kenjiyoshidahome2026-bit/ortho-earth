@@ -16,11 +16,11 @@ import { bodyPos } from "./ephem.ts";
 import type { Place } from "./worker.ts";
 import { Figures, Space, readStars } from "./space.ts";
 import type { FigureFile } from "./space.ts";
-import { BUILDINGS, GREENS, LIGHT, NIGHT, PHOTO, TREES, WIRES } from "./style.ts";
+import { BUILDINGS, GREENS, LIGHT, NIGHT, PHOTO, SATELLITE, TREES, WIRES } from "./style.ts";
 import { Tiles, lastZoom } from "./tiles.ts";
 import type { Picked, Tile } from "./tiles.ts";
 
-export { DEFAULT, PUBLIC, folder } from "./sources.ts";
+export { DEFAULT, PUBLIC, SENTINEL2, folder } from "./sources.ts";
 export { buildHash, parseHash } from "./camera.ts";
 export { NoWebGPU };
 export type { Credit, LonLat, Sources, View };
@@ -72,7 +72,7 @@ export class Globe {
 	get attribution(): Credit[] { return [...this.site.credit, ...SKY_CREDIT]; }
 	/** 天体の名前（id → 名前）。宇宙が 1 度見えるか names() を呼ぶと揃う */
 	private words: Record<string, string> = {}; private wordsReady: Promise<Record<string, string>> | null = null; private lang: string;
-	private site: Site; private sites = new Map<string, Site>(); private terrains: Record<string, Terrain> = {}; private space = new Space(); private opening = false; private figuresOn = false; private marks: Figures | null = null; private high = false; private time_: number | null; private light_: boolean; private moon: Pick<Tile, "places"> | null = null; private clock: ReturnType<typeof setTimeout> | 0 = 0; private trip: { t0: number; f: ReturnType<typeof voyage>; to: View; done(): void } | null = null;
+	private site: Site; private sites = new Map<string, Site>(); private terrains: Record<string, Terrain> = {}; private space = new Space(); private opening = false; private figuresOn = false; private marks: Figures | null = null; private high = false; private satellite = false; private time_: number | null; private light_: boolean; private moon: Pick<Tile, "places"> | null = null; private clock: ReturnType<typeof setTimeout> | 0 = 0; private trip: { t0: number; f: ReturnType<typeof voyage>; to: View; done(): void } | null = null;
 	private cam: Camera; private gpu: Gpu; private labels: Labels; private input: Input;
 	private el: HTMLElement; private canvas: HTMLCanvasElement; private text: HTMLCanvasElement; private g: CanvasRenderingContext2D; private dpr: number;
 	private picked: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], missing: 0 };
@@ -98,6 +98,10 @@ export class Globe {
 		this.watch = new ResizeObserver(() => this.resize()); this.watch.observe(this.el); this.resize();
 	}
 	private use = (): void => useBody(this.site.body);
+	/** 引いた地球の絵へ替わる zoom */
+	private get ball(): [number, number] { return this.satellite ? SATELLITE.ball : PHOTO; }
+	/** 衛星の絵の上に居る＝字は明るく */
+	private get dark(): boolean { return this.satellite && this.home === EARTH && this.cam.view.zoom < (SATELLITE.fade[0] + SATELLITE.fade[1]) / 2; }
 	private get home(): BodyInfo { return this.site.body; }
 	private get tiles(): Tiles | null { return this.site.tiles; }
 	private addSite(body: BodyInfo, tiles: Tiles | null): Site { const s: Site = { body, tiles, credit: [], last: null }; this.sites.set(body.id, s); return s; }
@@ -111,10 +115,10 @@ export class Globe {
 	/** @internal */
 	async open(sources: Sources, body?: string, view?: Partial<View>): Promise<void> {
 		const abs = (u: string) => new URL(u, document.baseURI).href, { tiles } = this.site;
-		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), power: sources.power && abs(sources.power), world: sources.world && abs(sources.world) };
+		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite) };
 		for (const [id, t] of Object.entries(sources.bodies ?? {})) this.terrains[id] = { ...t, dem: abs(t.dem), color: abs(t.color) };
 		const first = await this.openTiles(tiles!, EARTH, s);
-		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.world = first.world; tiles!.buildingOrder = first.buildingOrder; tiles!.powerOrder = first.powerOrder;
+		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.world = first.world; tiles!.satellite = this.satellite = first.satellite; tiles!.buildingOrder = first.buildingOrder; tiles!.powerOrder = first.powerOrder;
 		if (body && body !== "earth" && byId.has(body)) { this.enter(body); this.jumpTo({ ...this.arrival(), ...view }); }
 		// 作ってすぐ on("error") を付けた呼び手にも届くように 1 拍おく
 		if (first.problems.length) setTimeout(() => { for (const p of first.problems) this.emit("error", p); });
@@ -270,7 +274,7 @@ export class Globe {
 		const busy = !!this.fly || !!this.trip || this.input.active || now - this.movedAt < REST_MS;
 		const { eye, scene } = this.compose();
 		this.paint(eye, scene, busy);
-		const fading = this.labels.draw(this.g, eye, v.zoom, v.pitch, this.named, this.dpr, false, (a, b) => this.tiles?.heightAt(a, b) ?? null, this.home === EARTH && this.light_ && this.cam.view.zoom > PHOTO[0] ? scene.light : undefined); this.skyNames(this.g, eye, scene);
+		const fading = this.labels.draw(this.g, eye, v.zoom, v.pitch, this.named, this.dpr, false, (a, b) => this.tiles?.heightAt(a, b) ?? null, this.home === EARTH && this.light_ && this.cam.view.zoom > this.ball[0] ? scene.light : undefined, this.dark); this.skyNames(this.g, eye, scene);
 		clearTimeout(this.clock); if ((scene.sky || this.home === EARTH && this.light_) && this.time_ === null) this.clock = setTimeout(() => this.wake(), 30000);   // 実時間：自転の分だけ空が回る
 		if (moved) this.emit("move", this.view);
 		clearTimeout(this.rest);
@@ -313,14 +317,14 @@ export class Globe {
 		const sun = home.id === "sun" ? [0, 0, 1] as V3 : unit(this.space.find("sun").at), low = dot(sun, unit(eye.pos)), stars = earth && this.light_ ? 1 - smoothstep(...NIGHT.dusk as [number, number], low) : 0, high = this.high = !earth || eye.alt > SPACE_FROM || stars > 0;
 		if (high) this.openSky();
 		// 引いた地球は写真（昼・夜・雲）。写真だけの間は、地図のタイルを選びも頼みもしない（替わる少し手前からは、先に読んでおく）
-		const photo = earth && high && this.gpu.hasPhoto ? 1 - smoothstep(...PHOTO, z) : 0;
-		if (tiles && (photo < 1 || z > PHOTO[0] - 0.4) && this.cam.radius > 1.5) {
+		const photo = earth && high && this.gpu.hasPhoto ? 1 - smoothstep(...this.ball, z) : 0, sat = earth && this.satellite ? 1 - smoothstep(...SATELLITE.fade, z) : 0;
+		if (tiles && (photo < 1 || z > this.ball[0] - 0.4) && this.cam.radius > 1.5) {
 			if (this.dest) tiles.aim(this.dest.eye(), this.dest.view.zoom);
 			const picked = tiles.pick(eye, z, clearance); tiles.pump(); this.picked = photo < 1 ? picked : NONE;
 		} else this.picked = NONE;
 		// 下敷きが在る間は、細かい段を先に描き、その画素に粗い段を重ねない（それより粗い地面も同じ列に入れる＝下敷きを突き抜けない）。奥行きは変えない＝建物の埋めた足元が地面の上に出ない
 		const { backs } = this.picked, deep = Math.max(-1, ...backs.map(t => t.order)), ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, rank: t.order <= deep ? t.order + 1 : 255 })).sort((a, b) => b.rank - a.rank);
-		return { eye, scene: { ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, photo, light: sun, sunlit: this.light_, night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
+		return { eye, scene: { ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? Math.max(photo, 1 - sat) : 0, night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
 			sky: high && this.gpu.hasSpace ? this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_) : null, rise: clamp((z - BUILDINGS.rise[0]) / (BUILDINGS.rise[1] - BUILDINGS.rise[0]), 0, 1), clearance } };
 	}
 
@@ -343,7 +347,7 @@ export class Globe {
 		const { eye, scene } = this.compose(Infinity), w = this.text.width, h = this.text.height, im = await this.gpu.snapshot(eye, scene, w, h);
 		const out = document.createElement("canvas"), over = document.createElement("canvas"); out.width = over.width = w; out.height = over.height = h;
 		const g = out.getContext("2d")!; g.putImageData(im, 0, 0);
-		if (labels) { this.labels.draw(over.getContext("2d")!, eye, this.cam.view.zoom, this.cam.view.pitch, this.named, this.dpr, true, (a, b) => this.tiles?.heightAt(a, b) ?? null, this.home === EARTH && this.light_ && this.cam.view.zoom > PHOTO[0] ? scene.light : undefined); this.skyNames(over.getContext("2d")!, eye, scene); g.drawImage(over, 0, 0); }
+		if (labels) { this.labels.draw(over.getContext("2d")!, eye, this.cam.view.zoom, this.cam.view.pitch, this.named, this.dpr, true, (a, b) => this.tiles?.heightAt(a, b) ?? null, this.home === EARTH && this.light_ && this.cam.view.zoom > this.ball[0] ? scene.light : undefined, this.dark); this.skyNames(over.getContext("2d")!, eye, scene); g.drawImage(over, 0, 0); }
 		return out;
 	}
 	destroy(): void {

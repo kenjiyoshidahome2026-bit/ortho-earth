@@ -1,5 +1,5 @@
 // WGSL。座標はどれも「目からの差」（m）＝地球の大きさの数を float32 に載せない。奥行きは逆向き（近い＝1・無限遠＝0）。
-import { BUILDINGS, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SEA_RAMP, SHADE, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
+import { BUILDINGS, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, SHADE, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
 import { ROUND } from "./lines.ts";
 import type { Stops } from "./style.ts";
 
@@ -13,7 +13,7 @@ struct Frame {
 	sun: vec4f,          // xyz＝光の来る向き・w＝建物の伸び 0〜1
 	tone: vec4f,         // rgb＝建物の色・w＝霞の濃さ
 	more: vec4f,         // x＝log2(256 px の世界の 1 画素 m × 焦点距離)：これから log2(距離) を引くと、その画素の zoom・y＝焦点距離（CSS px）・z＝緑が現れ始める zoom
-	grow: vec4f,         // x＝木の育ち・y＝鉄塔の高さ・z＝電線の濃さ（0〜1）
+	grow: vec4f,         // x＝木の育ち・y＝鉄塔の高さ・z＝電線の濃さ・w＝衛星の絵の濃さ（0〜1）
 	light: vec4f,        // xyz＝今の星から見た本当の太陽・w＝1 なら太陽光・0 なら全体を一様に
 	home: vec4f,         // xyz＝星の中心から見た目（m）・w＝1 なら地球の他の星（絵の色をそのまま使う）
 	space: vec4f,        // x＝恒星の見え方・y＝大気の濃さ・z＝地面を写真に替えた割合・w＝夜の側の明るさ（月は地球光）
@@ -85,13 +85,21 @@ fn tint(raw: vec3f, h: f32, z: f32, slope: vec2f) -> vec3f {
 @group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var smp: sampler;
 @group(1) @binding(2) var slopes: texture_2d<f32>;
+@group(1) @binding(3) var photo: texture_2d<f32>;   // 衛星の絵（色は濃さを掛けた物）
+// 海は深さの色（絵の海は写りがまちまち）・陸と湖は絵・絵の無い陸は、まわりの絵の色・それも無ければ、極に近い所は氷
+fn satellite(raw: vec3f, s: vec4f, around: vec4f, h: f32, g: vec2f, p: vec3f) -> vec3f {
+	let water = smoothstep(0.03, 0.10, raw.b - raw.r); let deep = mix(${color(SATELLITE.sea[0])}, ${color(SATELLITE.sea[1])}, sqrt(clamp(-h / 6000.0, 0.0, 1.0)));
+	let ice = smoothstep(0.86, 0.88, abs(normalize(p + F.home.xyz).z)); let near = mix(${color(SATELLITE.bare)}, around.rgb / max(around.a, 1e-3), smoothstep(0.0, 0.1, around.a)); let bare = mix(mix(near, ${color(SATELLITE.ice)}, ice * (1.0 - smoothstep(0.0, 0.1, around.a))), deep, water);
+	let c = mix(bare, s.rgb / max(s.a, 1e-3), smoothstep(0.02, 0.5, s.a) * smoothstep(0.008, 0.02, max(s.r, max(s.g, s.b))));   // 真っ黒＝写っていない所
+	return mix(shade(c, g), deep, water * (1.0 - smoothstep(0.0, 1.0, h)));
+}
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) h: f32 };
 @vertex fn vs(@location(0) a: vec3f, @location(1) uv: vec2f, @location(2) offset: vec3f, @location(3) h: f32) -> V {
 	let p = a + offset; return V(F.clip * vec4f(p, 1.0), uv, p, h);
 }
 @fragment fn fs(v: V) -> @location(0) vec4f { 
 	let m = vec2f(textureDimensions(slopes)); let slope = textureSample(slopes, smp, (v.uv * (m - 2.0) + 1.0) / m).rg;
-	let raw = textureSample(picture, smp, v.uv).rgb; let z = F.more.x - log2(length(v.p));
+	let seen = textureSample(photo, smp, v.uv); let raw = textureSample(picture, smp, v.uv).rgb; let z = F.more.x - log2(length(v.p));
 	if (F.home.w > 0.5) {   // 地球の他：太陽光なら本当の太陽の明暗と、その向きの陰影。切れば北西からの一様な光
 		let up = normalize(v.p + F.home.xyz); let east = normalize(cross(vec3f(0.0, 0.0, 1.0), up)); let north = cross(up, east);
 		let on = F.light.w > 0.5; let s = F.light.xyz; let side = vec2f(dot(s, east), dot(s, north)); let high = clamp(asin(clamp(dot(s, up), -1.0, 1.0)), 0.0873, 1.0472);   // 陰影の太陽は高さ 5〜60 度に留める
@@ -99,7 +107,9 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 		let c = relief(raw, slope * steep(z), from_, ${steps(LIGHT.shade)});
 		return vec4f(c * select(1.0, sunlight(normalize(up - east * slope.x - north * slope.y), s), on), 1.0);
 	}
-	var c = tint(raw, v.h, z, slope); let k = dusk(v.p);
+	var c = tint(raw, v.h, z, slope); let sat = F.grow.w;
+	if (sat > 0.0 && textureDimensions(photo).x > 1u) { c = mix(c, satellite(raw, seen, textureSampleLevel(photo, smp, v.uv, 4.0), v.h, slope * steep(z) * 0.5, v.p), sat); }
+	let k = dusk(v.p);
 	if (k > 0.0) {
 		let g = normalize((v.p + F.home.xyz) * vec3f(1.0, 1.0, 1.0067));   // 測地緯度の向き
 		let lamps = textureSampleLevel(lampMap, lampSmp, vec2f(atan2(g.y, g.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(g.z, -1.0, 1.0)) / 3.1415927), 0.0).rgb;
@@ -137,6 +147,8 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 		let period = ${(TUNNEL.on + TUNNEL.off).toFixed(2)} * 2.0 * v.size.x; let t = abs(fract((v.run.x + clamp(v.uv.x, 0.0, v.size.y)) / period) - 0.5) * period;
 		cover *= ${TUNNEL.strength} * clamp(0.5 - (t - ${(TUNNEL.on / 2).toFixed(2)} * 2.0 * v.size.x) / max(length(ux), 1e-6), 0.0, 1.0);
 	}
+	let sat = F.grow.w;   // 衛星の絵の上：国境は明るい線・川は絵に写っている
+	if (K.x == 0u) { cover *= 1.0 - sat; } else if (K.x < 3u) { cover *= 1.0 - 0.5 * sat; c = mix(c, ${color(SATELLITE.line)}, sat); } else if (K.x < ${ROADS.findIndex(r => r.kinds[0] === "path")}u) { c = mix(c, ${color(SATELLITE.line)}, sat); }
 	c = mix(c, dim(c) + vec3f(0.52, 0.34, 0.14) * clamp((c.r - c.b) * 4.0, 0.0, 1.0), dusk(v.p));   // 夜の道は街灯の色
 	return vec4f(haze(c, v.p), cover);
 }
