@@ -1,6 +1,8 @@
 // WGSL。座標はどれも「目からの差」（m）＝地球の大きさの数を float32 に載せない。奥行きは逆向き（近い＝1・無限遠＝0）。
 import { BUILDINGS, CHOSEN, CLOUDS, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, RELIEF_SLOPE, SHADE, SHADE_COLORS, SHADE_FROM, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
 import { ROUND } from "./lines.ts";
+import { EE, M } from "./chart.ts";
+import { A } from "./math.ts";
 import type { Stops } from "./style.ts";
 
 const COMMON = /* wgsl */`
@@ -19,11 +21,12 @@ struct Frame {
 	space: vec4f,        // x＝恒星の見え方・y＝大気の濃さ・z＝地面を写真に替えた割合・w＝夜の側の明るさ（月は地球光）
 	turn: mat3x3f,       // 黄道 → 今の星に固定した座標
 	veil: vec4f,         // x＝寄った地図の雲の濃さ・y＝1 画素の角度
+	chart: vec4f,        // 平らな世界地図：xy＝中心の経度（rad）と縦の位置（半径＝1）・z＝目から地図まで m・w＝開き具合（0＝地球のまま）
 };
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var lampSmp: sampler;
 @group(0) @binding(2) var lampMap: texture_2d<f32>;   // 夜の灯（正距円筒）。届くまでは黒
-const R = 6371000.0;
+const R = 6371000.0; const RADIUS = ${A.toFixed(1)}; const MM = ${M.toFixed(8)}; const E1 = ${EE[0]}; const E2 = ${EE[1]}; const E3 = ${EE[2]}; const E4 = ${EE[3]};
 // 空の色：視線がいちばん地面に近づく所の高さで決まる。宇宙から見れば縁の青い光、地上から見れば地平線の白い空
 fn sky(d: vec3f) -> vec3f {
 	let b = dot(F.eye.xyz, d); let r = 1.0 + F.eye.w / R;
@@ -42,6 +45,19 @@ fn dusk(p: vec3f) -> f32 { return F.light.w * (1.0 - smoothstep(${NIGHT.dusk[0].
 fn dim(c: vec3f) -> vec3f { return mix(vec3f(dot(c, vec3f(0.30, 0.59, 0.11))), c, 0.75) * vec3f(0.20, 0.235, 0.34); }
 // 真上から見た鉄塔と電線は、高さを畳んだ平面図＝地面や建物に隠れないよう手前に出す
 fn flat_front() -> f32 { return mix(1.4, 1.0, F.grow.y); }
+// 平らな世界地図（Equal Earth。式は chart.ts と同じ）：地球の点 p の行き先と、中央の経線からの経度の差（rad）。どちらも目からの差。
+// c＝タイルの中心：経度は c から測る＝1 枚のタイルが地図の左右の端に裂けない。copy＝1 なら反対の端に描くもう 1 枚。±π の外は捨てる
+fn turn_(a: f32) -> f32 { return a - 6.2831853 * round(a / 6.2831853); }
+fn chart(p: vec3f, c: vec3f, copy: bool) -> vec4f {
+	if (F.chart.w <= 0.0) { return vec4f(p, 0.0); }
+	let g = p + F.home.xyz; let m = c + F.home.xyz; let lon = atan2(m.y, m.x); let mid = turn_(lon - F.chart.x); let r = length(g.xy);
+	let d = mid + select(0.0, turn_(atan2(g.y, g.x) - lon), r > 100.0) - select(0.0, select(-6.2831853, 6.2831853, mid > 0.0), copy);
+	let s = MM * normalize(vec2f(r, g.z * 1.0067395)).y; let l = atan2(s, sqrt(1.0 - s * s)); let q = l * l; let q3 = q * q * q;
+	let x = d * cos(l) / (MM * (E1 + 3.0 * E2 * q + q3 * (7.0 * E3 + 9.0 * E4 * q))); let y = l * (E1 + E2 * q + q3 * (E3 + E4 * q)) - F.chart.y;
+	return vec4f(mix(p, F.fwd.xyz * F.chart.z + (F.right.xyz * x + F.up.xyz * y) * RADIUS, F.chart.w), d);
+}
+// 目からの遠さ（縮尺を決める）。平らな地図では、どこも同じ
+fn away(p: vec3f) -> f32 { return mix(length(p), F.chart.z, F.chart.w); }
 fn haze(c: vec3f, p: vec3f) -> vec3f {
 	let dist = length(p);
 	return mix(c, sky(normalize(p)), F.tone.w * smoothstep(0.25, 1.0, dist / F.fwd.w));
@@ -105,17 +121,18 @@ fn satellite(raw: vec3f, s: vec4f, around: vec4f, h: f32, g: vec2f, p: vec3f) ->
 	let c = mix(bare, s.rgb / max(s.a, 1e-3), smoothstep(0.02, 0.5, s.a) * smoothstep(0.008, 0.02, max(s.r, max(s.g, s.b))));   // 真っ黒＝写っていない所
 	return mix(shade(c, g), deep, water * (1.0 - smoothstep(0.0, 1.0, h)));
 }
-struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) h: f32, @location(3) @interpolate(flat) fade: f32 };
+struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) h: f32, @location(3) @interpolate(flat) fade: f32, @location(5) lon: f32 };
 @vertex fn vs(@location(0) a: vec3f, @location(1) uv: vec2f, @location(2) offset: vec4f, @location(3) h: f32) -> V {
-	let p = a + offset.xyz; var pos = F.clip * vec4f(p, 1.0);
-	if (dot(normalize(p + F.home.xyz), normalize(p)) > 0.1) { pos.z = -pos.w; }   // 地平線のずっと向こうは描かない（裾の壁は、裏を捨てるだけでは残る）
-	return V(pos, uv, p, h, offset.w);
+	let p = a + offset.xyz; let copy = offset.w > 2.0; let to = chart(p, offset.xyz, copy); var pos = F.clip * vec4f(to.xyz, 1.0);   // offset.w＝溶け具合（反対の端のもう 1 枚は ＋4）
+	if (F.chart.w <= 0.0 && dot(normalize(p + F.home.xyz), normalize(p)) > 0.1) { pos.z = -pos.w; }   // 地平線のずっと向こうは描かない（裾の壁は、裏を捨てるだけでは残る）
+	return V(pos, uv, p, h, select(offset.w, offset.w - 4.0, copy), to.w);
 }
-@fragment fn fs(v: V) -> @location(0) vec4f { 
+@fragment fn fs(v: V) -> @location(0) vec4f {
+	if (abs(v.lon) > 3.1415927) { discard; }
 	let m = vec2f(textureDimensions(slopes)); var slope = textureSample(slopes, smp, (v.uv * (m - 2.0) + 1.0) / m).rg;
 	let stretch = 1.0 / (512.0 * max(length(fwidth(v.uv)), 1e-7));   // 絵の 1 画素が画面の何画素か
 	/*MELT*/
-	 let raw = textureSample(picture, smp, v.uv).rgb; let z = F.more.x - log2(length(v.p));
+	 let raw = textureSample(picture, smp, v.uv).rgb; let z = F.more.x - log2(away(v.p));
 	if (F.home.w > 0.5) {   // 地球の他：太陽光なら本当の太陽の明暗と、その向きの陰影。切れば北西からの一様な光
 		let up = normalize(v.p + F.home.xyz); let east = normalize(cross(vec3f(0.0, 0.0, 1.0), up)); let north = cross(up, east);
 		let on = F.light.w > 0.5; let s = F.light.xyz; let side = vec2f(dot(s, east), dot(s, north)); let high = clamp(asin(clamp(dot(s, up), -1.0, 1.0)), 0.0873, 1.0472);   // 陰影の太陽は高さ 5〜60 度に留める
@@ -146,11 +163,11 @@ export const GROUND_MELT = GROUND.replace("/*MELT*/", "let grain = fract(52.9829
 /** 道：線分 1 本を、地面に寝かせた両端の丸い帯で描く。番号 k＝種類 ×2（縁なら ＋1）＝instance の頭に積む */
 export const ROAD = COMMON + byRoad("f32", "width", r => steps(r.width)) + byRoad("f32", "extra", r => r.casing ? steps(r.casing.add) : "0.0") + byRoad("f32", "begin", r => r.from.toFixed(1)) + byRoad("f32", "ends", r => (r.to ?? 99).toFixed(1)) + byRoad("f32", "soft", r => (r.soft ?? 1).toFixed(1)) + byRoad("f32", "edged", r => (r.casing?.from ?? 99).toFixed(1)) + byRoad("vec3f", "fill", r => color(r.color)) + byRoad("vec3f", "edge", r => color(r.casing?.color ?? r.color)) + /* wgsl */`
 @group(1) @binding(0) var<uniform> K: vec4u;   // x＝道の種類・y＝縁なら 1
-struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) @interpolate(flat) size: vec2f, @location(3) @interpolate(flat) run: vec4f };
-@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec3f, @location(4) up: vec3f) -> V {
-	let a = a0 + offset; let b = b0 + offset; let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
+struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) @interpolate(flat) size: vec2f, @location(3) @interpolate(flat) run: vec4f, @location(4) lon: f32 };
+@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec4f, @location(4) up0: vec3f) -> V {
+	let ca = chart(a0 + offset.xyz, offset.xyz, offset.w > 2.0); let cb = chart(b0 + offset.xyz, offset.xyz, offset.w > 2.0); let a = ca.xyz; let b = cb.xyz; let up = normalize(mix(up0, -F.fwd.xyz, F.chart.w)); let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
 	let q = vec2f(f32(i & 1u), f32(i >> 1u)); let end = select(a, b, q.x > 0.5);
-	let far = length(end); let z = F.more.x - log2(far); let px = far / F.more.y;   // px＝この場所の 1 画素（CSS）の m
+	let far = away(end); let z = F.more.x - log2(far); let px = far / F.more.y;   // px＝この場所の 1 画素（CSS）の m
 	var w = width(K.x, z) * smoothstep(begin(K.x, z) - soft(K.x, z), begin(K.x, z), z) * (1.0 - smoothstep(ends(K.x, z), ends(K.x, z) + 1.0, z));
 	if (K.y == 1u) { w = select(0.0, (w + extra(K.x, z)) * smoothstep(edged(K.x, z), edged(K.x, z) + 0.5, z), run.y < 0.5); }
 	if (run.y > 0.5 && z < ${TUNNEL.from}.0) { w = 0.0; }
@@ -160,9 +177,10 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	let p = end + dir * out + side * across;
 	var pos = F.clip * vec4f(p, 1.0); pos.z *= 1.0015;   // 少しだけ手前へ＝斜面で帯の端が地面に潜らない
 	if (w <= 0.01) { pos = vec4f(2.0, 2.0, 2.0, 1.0); }
-	return V(pos, vec2f(q.x * len + out, across), p, vec2f(hw, len), run);
+	return V(pos, vec2f(q.x * len + out, across), select(p, mix(a0, b0, q.x) + offset.xyz, F.chart.w > 0.0), vec2f(hw, len), run, mix(ca.w, cb.w, q.x));   // 昼夜は、地球の上の場所で決まる
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
+	if (abs(v.lon) > 3.1415927) { discard; }
 	let ux = vec2f(dpdx(v.uv.x), dpdy(v.uv.x)); let vx = vec2f(dpdx(v.uv.y), dpdy(v.uv.y));
 	let q = vec2f(select(0.0, min(v.uv.x, 0.0), v.run.z >= ${ROUND}.0) + select(0.0, max(v.uv.x - v.size.y, 0.0), v.run.w >= ${ROUND}.0), v.uv.y); let d = length(q);
 	let g = select(vec2f(0.0, 1.0), q / d, d > 1e-6); let step = max(length(ux * g.x + vx * g.y), 1e-6);   // 縁の向きに 1 画素（端末）進むと何 m か

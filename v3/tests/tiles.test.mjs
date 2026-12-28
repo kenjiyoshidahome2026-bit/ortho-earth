@@ -31,6 +31,12 @@ test("画面を重なりなく覆う（真上・傾き・極・日付変更線�
 		for (const g of p.ground) for (let a = g.parent; a; a = a.parent) assert.ok(!keys.has(a.order + "/" + a.npix), "a tile and its ancestor are both drawn");
 	}
 });
+test("引いた所では、画面の全部が 1 つの段で揃い、裏側のタイルは選ばない", async () => {
+	for (const v of [{ zoom: 4.13, pitch: 13, lat: 38.95, lon: -121.5 }, { zoom: 5.1 }, { zoom: 5.5, pitch: 60 }]) {
+		const t = make(), c = cam(v), p = await settle(t, c); assert.equal(new Set(p.ground.map(g => g.order)).size, 1, `one level at zoom ${v.zoom}`);
+		const a = ecef(c.view.lon, c.view.lat); for (const g of p.ground) assert.ok(a[0] * g.center[0] + a[1] * g.center[1] + a[2] * g.center[2] > -0.3 * 6.37e6 ** 2, "not on the far side");
+	}
+});
 test("細かいタイルが揃うまでは粗いタイルが埋める", async () => {
 	const t = make(), c = cam({ zoom: 8 }); await settle(t, c);
 	FakeWorker.hold = true; c.view = { ...c.view, zoom: 12 };

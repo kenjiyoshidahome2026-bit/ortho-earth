@@ -126,9 +126,12 @@ export class Data {
 		const read = (o: number, id: number) => tiles.get(o + "/" + id, async () => { const b = await bundle.tile(o, id); return b && createImageBitmap(new Blob([b as BlobPart])); });
 		g.imageSmoothingQuality = "high";
 		await Promise.all(Array.from({ length: m * m }, async (_, i) => {
-			const im = await read(k, d < 0 ? up(npix, -d) : npix * m * m + i).catch(() => { lost = true; return null; }); if (!im) return; any = true;
-			const [x, y] = d < 0 ? cell(npix % 4 ** -d, -d) : cell(i, d), s = d < 0 ? size * 2 ** -d : size / m;
-			g.drawImage(im, d < 0 ? -x * size : x * s, d < 0 ? -y * size : y * s, s, s);
+			const id = d < 0 ? up(npix, -d) : npix * m * m + i, [x, y] = d < 0 ? cell(npix % 4 ** -d, -d) : cell(i, d), s = d < 0 ? size * 2 ** -d : size / m, left = d < 0 ? -x * size : x * s, top = d < 0 ? -y * size : y * s;
+			// 読めなければ、粗い段の同じ所を引き伸ばして埋める（後で作り直すまで、そこだけ色が違って見えないように）
+			for (let o = k, q = id; o >= 0; o--, q = up(q, 1)) {
+				const im = await read(o, q).catch(() => { lost = true; return undefined; }); if (im === undefined) continue; if (!im) return; any = true;
+				const n = 2 ** (k - o), [u, v] = cell(id % 4 ** (k - o), k - o); g.drawImage(im, u * im.width / n, v * im.height / n, im.width / n, im.height / n, left, top, s, s); return;
+			}
 		}));
 		return { image: any ? cv : null, lost };
 	}

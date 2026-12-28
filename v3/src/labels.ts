@@ -47,12 +47,12 @@ export class Labels {
 		const items = new Set<Item>(); for (const t of tiles) if (t.places) for (const it of this.read(t.places, g)) items.add(it);
 		g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, eye.w, eye.h);
 		const veil = zoom >= BUILDINGS.rise[0] ? 1 - smoothstep(LABEL_TILT_FADE[0], LABEL_TILT_FADE[1], pitch) : 1;
-		const low = A * (1 - F) - 3e4, d = len(eye.pos), horizon = Math.sqrt(Math.max(0, d * d - low * low)), list: { it: Item; x: number; y: number; z: number }[] = [];
+		const laid = eye.flat?.t === 1, low = A * (1 - F) - 3e4, d = len(eye.pos), horizon = Math.sqrt(Math.max(0, d * d - low * low)), list: { it: Item; x: number; y: number; z: number }[] = [];
 		for (const it of items) {
 			if (zoom < it.from || zoom > it.style.to) { it.alpha = 0; continue; }
 			if (it.style.drape && zoom > 5 && ground) it.p = ecef(...it.at, ground(...it.at) ?? 0);
-			const top = len(it.p); if (len(sub(it.p, eye.pos)) > horizon + Math.sqrt(Math.max(0, top * top - low * low)) * 0.5) continue;
-			if (it.style.world && dot(unit(it.p), unit(sub(eye.pos, it.p))) < 0.35) continue;
+			const top = len(it.p); if (!laid && len(sub(it.p, eye.pos)) > horizon + Math.sqrt(Math.max(0, top * top - low * low)) * 0.5) continue;
+			if (it.style.world && !laid && dot(unit(it.p), unit(sub(eye.pos, it.p))) < 0.35) continue;
 			const s = toScreen(eye, it.p); if (!s || s[0] < -80 || s[0] > eye.w + 80 || s[1] < -20 || s[1] > eye.h + 20) continue;
 			if (s[2] > eye.dist * 6) continue;   // 奥の遠い字は出さない
 			list.push({ it, x: s[0], y: s[1], z: s[2] });

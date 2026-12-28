@@ -15,6 +15,7 @@ type Pt = { x: number; y: number };
 export const TURN = 0.344, TILT = 0.286, WHEEL_TURN = 0.573, WHEEL_ZOOM = 0.002, PINCH_ZOOM = 0.012;
 /** 星の見かけの半径がこれより小さければ（CSS px）、つまんで動かす代わりに周りを回る・1 px あたりの度 */
 const SMALL = 60, ORBIT = 0.35;
+const tiny = (cam: Camera): boolean => !cam.flat && cam.radius <= SMALL;
 /** 押している間の 1 秒あたり：動かす px・寄り引きの段・回転の度。⌘＋上下 1 回の傾きの度 */
 const KEY = { pan: 540, zoom: 1.68, turn: 75, tilt: 4 };
 /** 離した後の滑り（MapLibre の定数）：効き・速さの上限・減速 */
@@ -84,7 +85,7 @@ export class Input {
 			this.ptrs.set(e.pointerId, now);
 			if (this.ptrs.size > 2) return;
 			if (this.box) { this.drawBox(this.box, now); return; }
-			if (this.mode === "turn") this.turn(dx * TURN, dy * TILT); else if (this.grab && this.host.cam.radius > SMALL) this.pull(now); else this.orbit(dx, dy);
+			if (this.mode === "turn") this.turn(dx * TURN, dy * TILT); else if (this.grab && !tiny(this.host.cam)) this.pull(now); else this.orbit(dx, dy);
 			this.trail.push({ t, x: dx, y: dy }); while (t - this.trail[0].t > WINDOW_MS) this.trail.shift();
 		}
 		this.host.moved();
@@ -141,7 +142,7 @@ export class Input {
 	}
 	/** 画面の中心の地面を (dx, dy) だけ動かす */
 	private slide(dx: number, dy: number): void {
-		const c = this.center; if (this.host.cam.radius <= SMALL) { this.orbit(dx, dy); return; }
+		const c = this.center; if (tiny(this.host.cam)) { this.orbit(dx, dy); return; }
 		this.grab = this.hit(c); this.pull({ x: c.x + dx, y: c.y + dy });
 	}
 	/** つまんだ地面を p の下へ */
@@ -160,11 +161,11 @@ export class Input {
 	}
 	/** p の下の地面を動かさずに変える */
 	private around(p: Pt, change: () => void): void {
-		const { cam } = this.host; if (cam.radius <= SMALL) { change(); return; }
+		const { cam } = this.host; if (tiny(cam)) { change(); return; }
 		const a = this.hit(p), wa = a && grazing(cam.eye().pos, a); change();
 		const b = this.hit(p); if (!a || !b) return;
 		// 地球の縁に近い地面は、わずかな違いで何百 km も動く＝縁へ向かって弱め、縁の外（中心で寄り引き）へなめらかにつなぐ
-		const w = Math.min(wa!, grazing(cam.eye().pos, b)), r = len(a), m = unit(along(b, sub(a, b), w)); this.grab = [m[0] * r, m[1] * r, m[2] * r]; this.pull(p);
+		const w = cam.flat ? 1 : Math.min(wa!, grazing(cam.eye().pos, b)), r = len(a), m = unit(along(b, sub(a, b), w)); this.grab = [m[0] * r, m[1] * r, m[2] * r]; this.pull(p);
 	}
 	private zoomBy(d: number, p: Pt): void { const { cam } = this.host; this.around(p, () => { cam.view = cam.fix({ ...cam.view, zoom: cam.view.zoom + d }); }); }
 	private zoom(d: number, p: Pt): void { this.zoomLeft = clamp(this.zoomLeft + d, -3, 3); this.zoomAt = p; this.host.moved(); }
