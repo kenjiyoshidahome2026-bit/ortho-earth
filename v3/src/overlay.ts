@@ -1,0 +1,133 @@
+// 地図に重ねるデータ（worker の中）：`geopbf equalsplit` が書いた GeoPBF のタイルを、地面の 1 枚に貼る絵にする。
+// 地物は切らずに、代表点のあるタイル 1 枚に丸ごと入っている（大きい物は粗い段）＝自分の祖先と、その隣まで読む。
+import { hpxNeighborsWrap, lonLatToXYF, cellOf } from "equaltiles";
+import { again, Lru, versioned } from "./data.ts";
+import { readGeoPBF } from "./geopbf.ts";
+import type { Shape } from "./geopbf.ts";
+import { TEX, jacobian } from "./ground.ts";
+import { dot, ecef, frameAt, sub, tilePoint, tileSide } from "./math.ts";
+
+export interface OverlayStyle {
+	/** 塗りと線の色（CSS の色）。by が在れば、どれにも当たらない地物の色。null＝描かない */
+	color?: string | null;
+	/** 色を決める属性の名前と、その値 → 色。後ろに書いた値ほど上に描く */
+	by?: string; colors?: Record<string, string>;
+	/** 塗りの濃さ 0〜1（既定 0.4）・線の太さ px（既定 1.2・0＝無し）・点の半径 px（既定 4） */
+	fill?: number; width?: number; radius?: number;
+}
+/** 重ねる物 1 つ。url＝index.json の在るフォルダ。style が無ければ index.json の style */
+export interface Overlay { url: string; style?: OverlayStyle }
+interface Index { kind: string; name?: string; description?: string; license?: string; attribution?: string; style?: OverlayStyle; maxOrder: number; tiles: [order: number, npix: number, features: number, bytes: number][] }
+/** 地物。xy＝基底の面の中の 0〜1（面を跨ぐ物は null） */
+interface Item { type: Shape["type"]; ll: Float64Array[]; xy: Float64Array[] | null; face: number; rank: number; color: string | null; box: [number, number, number, number] }
+
+/** 引いた時、この段数だけ細かい段のタイルまで読む（4² ＝ 16 枚と周り）。それより細かい物は、まだ点にしか見えない */
+const AHEAD = 2;
+/** 長い辺は、経緯度でこの角度（度）ごとに刻む（升の中では曲がるので） */
+const STEP = 0.25;
+const COLOR = "#e0452b", NONE: Item[] = [];
+
+const has = (order: number, npix: number): string => order + "/" + npix;
+/** order/npix の絵に掛かり得る、段 o のタイル */
+export function homes(order: number, npix: number, o: number): number[] {
+	const out = new Set<number>(), n = 4 ** Math.max(0, o - order), first = o <= order ? Math.floor(npix / 4 ** (order - o)) : npix * n;
+	for (let i = 0; i < n; i++) { out.add(first + i); for (const k of hpxNeighborsWrap(o, first + i)) if (k >= 0) out.add(k); }
+	return [...out];
+}
+function cut(p: Float64Array, ring: boolean): Float64Array {
+	const out: number[] = [], n = p.length / 2;
+	for (let i = 0; i < n; i++) {
+		out.push(p[2 * i], p[2 * i + 1]); if (i === n - 1 && !ring) break;
+		const j = (i + 1) % n, dx = p[2 * j] - p[2 * i], dy = p[2 * j + 1] - p[2 * i + 1], m = Math.min(1440, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / STEP));
+		for (let k = 1; k < m; k++) out.push(p[2 * i] + dx * k / m, p[2 * i + 1] + dy * k / m);
+	}
+	return out.length === p.length ? p : new Float64Array(out);
+}
+export function items(shapes: Shape[], style: OverlayStyle): Item[] {
+	const order = Object.keys(style.colors ?? {}), f = { face: 0, x: 0, y: 0 };
+	return shapes.map(({ type, parts, props }) => {
+		const v = style.by === undefined ? "" : String(props[style.by]), rank = style.by === undefined ? -1 : order.indexOf(v), color = rank >= 0 ? style.colors![v] : style.color === undefined ? COLOR : style.color;
+		let face = -1, one = true; const box: Item["box"] = [Infinity, Infinity, -Infinity, -Infinity], ll = type ? parts.map(p => cut(p, type === 2)) : parts;
+		const xy = ll.map(p => { const q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 2) { lonLatToXYF(p[i], p[i + 1], f); if (face < 0) face = f.face; else if (face !== f.face) one = false; q[i] = f.x; q[i + 1] = f.y; box[0] = Math.min(box[0], f.x); box[1] = Math.min(box[1], f.y); box[2] = Math.max(box[2], f.x); box[3] = Math.max(box[3], f.y); } return q; });
+		return { type, ll, xy: one ? xy : null, face, rank, color, box };
+	});
+}
+/** 経緯度 → 段 order のタイルの中の位置（0〜1）。別の面の点は、縁の外へまっすぐ延ばした所 */
+export function unfold(order: number, npix: number): (lon: number, lat: number) => [number, number] {
+	const c = cellOf(order, npix), n = 2 ** order, at = tilePoint(order, npix), clip = (v: number) => Math.min(0.999, Math.max(0.001, v)), J = new Map<string, number[]>();
+	return (lon, lat) => {
+		const f = lonLatToXYF(lon, lat); if (f.face === c.face) return [f.x * n - c.ix, f.y * n - c.iy];
+		let u = 0.5, v = 0.5; const p = ecef(lon, lat);
+		for (let i = 0; i < 4; i++) {
+			const a = clip(u), b = clip(v), o = at(a, b), { e, n: north } = frameAt(...o), d = sub(p, ecef(...o)), x = dot(d, e), y = dot(d, north), key = Math.round(a * 8) + "," + Math.round(b * 8);
+			let j = J.get(key); if (!j) J.set(key, j = jacobian(order, npix, Math.min(0.94, Math.round(a * 8) / 8), Math.min(0.94, Math.round(b * 8) / 8)));
+			const det = j[0] * j[3] - j[1] * j[2]; u = a + (x * j[3] - y * j[2]) / det; v = b + (y * j[0] - x * j[1]) / det;
+		}
+		return [u, v];
+	};
+}
+
+/** 重ねる物 1 つの読み手 */
+class Reader {
+	readonly index: Index; private url: string; private get: typeof fetch; private style: OverlayStyle; private kept = new Lru<Item[]>(150); private there: Set<string>; private orders: number[];
+	constructor(o: Overlay, index: Index, get: typeof fetch) { this.url = o.url; this.get = get; this.index = index; this.style = o.style ?? index.style ?? {}; this.there = new Set(index.tiles.map(([o, n]) => has(o, n))); this.orders = [...new Set(index.tiles.map(t => t[0]))].sort((a, b) => a - b); }
+	private async read(key: string): Promise<Item[]> {
+		const r = await this.get(`${this.url}${key}.geopbf`); if (!r.ok) throw new Error(`HTTP ${r.status} for ${key}.geopbf`);
+		let b = new Uint8Array(await r.arrayBuffer()); if (b[0] === 0x1f && b[1] === 0x8b) b = new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+		return items(readGeoPBF(b), this.style);
+	}
+	/** 絵に掛かり得る地物を、描く順に。lost＝読めなかったタイルが在る */
+	async around(order: number, npix: number): Promise<{ list: Item[]; lost: boolean }> {
+		let lost = false; const keys = this.orders.filter(o => o <= order + AHEAD).flatMap(o => homes(order, npix, o).map(n => has(o, n))).filter(k => this.there.has(k));
+		const got = await Promise.all(keys.map(k => this.kept.get(k, () => this.read(k)).catch(() => { lost = true; return NONE; })));
+		return { list: got.flat().filter(i => i.color).sort((a, b) => a.rank - b.rank), lost };
+	}
+	paint(g: OffscreenCanvasRenderingContext2D, list: Item[], order: number, npix: number, dpr: number): boolean {
+		const { fill = 0.4, width = 1.2, radius = 4 } = this.style, c = cellOf(order, npix), n = 2 ** order, m = 24 / TEX, side = tileSide(order), [ja, jb, jc, jd] = jacobian(order, npix).map(v => v / side), det = ja * jd - jb * jc, z = unfold(order, npix); let any = false;
+		// ペン先と点の丸だけ、升の歪みの逆に変える（地面の上で丸くなる）
+		const pen = (): void => g.setTransform(jd / det, -jb / det, -jc / det, ja / det, 0, 0); g.lineCap = g.lineJoin = "round";
+		for (const it of list) {
+			let parts: Float64Array[];
+			if (it.xy && it.face === c.face) {
+				const [x0, y0, x1, y1] = it.box; if (x0 * n - c.ix > 1 + m || x1 * n - c.ix < -m || y0 * n - c.iy > 1 + m || y1 * n - c.iy < -m) continue;
+				parts = it.xy.map(p => p.map((v, i) => (v * n - (i % 2 ? c.iy : c.ix)) * TEX));
+			} else {
+				let a = Infinity, b = Infinity, d = -Infinity, e = -Infinity;
+				parts = it.ll.map(p => { const q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 2) { const [u, v] = z(p[i], p[i + 1]); q[i] = u * TEX; q[i + 1] = v * TEX; a = Math.min(a, u); b = Math.min(b, v); d = Math.max(d, u); e = Math.max(e, v); } return q; });
+				if (a > 1 + m || d < -m || b > 1 + m || e < -m) continue;
+			}
+			any = true; g.beginPath(); g.fillStyle = g.strokeStyle = it.color!;
+			if (it.type === 0) {
+				for (const p of parts) for (let i = 0; i < p.length; i += 2) { g.save(); g.translate(p[i], p[i + 1]); g.transform(jd / det, -jb / det, -jc / det, ja / det, 0, 0); g.beginPath(); g.arc(0, 0, radius * dpr, 0, 7); g.fill(); g.strokeStyle = "#fff"; g.lineWidth = dpr; g.stroke(); g.restore(); }
+				continue;
+			}
+			for (const p of parts) { for (let i = 0; i < p.length; i += 2) if (i) g.lineTo(p[i], p[i + 1]); else g.moveTo(p[i], p[i + 1]); if (it.type === 2) g.closePath(); }
+			if (it.type === 2 && fill > 0) { g.globalAlpha = fill; g.fill("evenodd"); g.globalAlpha = 1; }
+			if (width > 0) { g.save(); pen(); g.lineWidth = width * dpr; g.stroke(); g.restore(); }
+		}
+		return any;
+	}
+}
+/** 重ねる物の全部 */
+export class Overlays {
+	private list: Reader[] = [];
+	/** 目録を読む。読めない物は無い物として続け、わけを problems に足す */
+	async open(from: Overlay[], problems: string[]): Promise<{ names: string[]; attribution: string[] }> {
+		const got = await Promise.all(from.map(async o => {
+			try {
+				const net = versioned((u, q) => again(() => fetch(u, q))), r = await net.fetch(o.url + "index.json"); if (!r.ok) throw new Error(`HTTP ${r.status}`);
+				const index = await r.json() as Index; if (index.kind !== "geopbf-tiles") throw new Error(`kind is ${index.kind}, not geopbf-tiles`); return new Reader(o, index, net.fetch);
+			} catch (e) { problems.push(`${o.url}: ${(e as Error).message}`); return null; }
+		}));
+		this.list = got.filter(r => !!r);
+		return { names: this.list.map(r => r.index.name ?? ""), attribution: this.list.flatMap(r => r.index.attribution ? [r.index.attribution] : []) };
+	}
+	/** 地面の 1 枚に貼る絵。何も掛からなければ null */
+	async picture(order: number, npix: number, dpr: number): Promise<{ image: ImageBitmap | null; lost: boolean }> {
+		if (!this.list.length) return { image: null, lost: false };
+		const all = await Promise.all(this.list.map(r => r.around(order, npix))), lost = all.some(a => a.lost); if (!all.some(a => a.list.length)) return { image: null, lost };
+		const cv = new OffscreenCanvas(TEX, TEX), g = cv.getContext("2d")!; let any = false;
+		this.list.forEach((r, i) => { if (r.paint(g, all[i].list, order, npix, dpr)) any = true; });
+		return { image: any ? cv.transferToImageBitmap() : null, lost };
+	}
+}

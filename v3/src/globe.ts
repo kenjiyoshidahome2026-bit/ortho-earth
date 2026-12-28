@@ -31,6 +31,7 @@ import type { Picked, Tile } from "./tiles.ts";
 export { DEFAULT, PUBLIC, folder } from "./sources.ts";
 export { buildHash, parseHash } from "./camera.ts";
 export { NoWebGPU };
+export type { Overlay, OverlayStyle } from "./overlay.ts";
 export type { Building, Credit, LonLat, SourceNote, Sources, View };
 
 export interface GlobeOptions {
@@ -129,10 +130,10 @@ export class Globe {
 	/** @internal */
 	async open(sources: Sources, body?: string, view?: Partial<View>): Promise<void> {
 		const abs = (u: string) => new URL(u, document.baseURI).href, { tiles } = this.site;
-		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), models: null, power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite) };
+		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), models: null, power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite), overlays: sources.overlays?.map(o => ({ ...o, url: abs(o.url.replace(/\/?$/, "/")) })) };
 		for (const [id, t] of Object.entries(sources.bodies ?? {})) this.terrains[id] = { ...t, dem: abs(t.dem), color: abs(t.color) };
 		const first = await this.openTiles(tiles!, EARTH, s);
-		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.mapOrders = first.mapOrders; tiles!.world = first.world; this.hasSatellite = first.satellite; tiles!.satellite = this.satellite; tiles!.buildingOrder = first.buildingOrder; this.buildingSources = first.buildingSources; tiles!.powerOrder = first.powerOrder;
+		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.mapOrders = first.mapOrders; tiles!.world = first.world; this.hasSatellite = first.satellite; tiles!.satellite = this.satellite; this.overlayNames = first.overlays; tiles!.over = this.overlays; tiles!.buildingOrder = first.buildingOrder; this.buildingSources = first.buildingSources; tiles!.powerOrder = first.powerOrder;
 		// 建物の細かい形は、力の足りない端末では出さない
 		if (sources.models && !this.small) this.models = new Models({ base: abs(sources.models), gpu: this.gpu, pool: tiles!.pool, changed: () => this.wake(), failed: w => this.emit("error", w), found: l => { const e = this.sites.get("earth")!, had = new Set(e.credit.map(c => c.text)); e.credit = [...e.credit, ...l.filter(t => !had.has(t)).map(text => ({ text }))]; if (this.home === EARTH) this.emit("body", "earth"); } });
 		if (body && body !== "earth" && byId.has(body)) { this.enter(body); this.jumpTo({ ...this.arrival(), ...view }); }
@@ -156,6 +157,11 @@ export class Globe {
 	/** 引いた地図に衛星の絵を使っているか（束が無ければ、いつも false） */
 	get satellite(): boolean { return this.hasSatellite && this.satellite_; }
 	setSatellite(on: boolean): void { this.satellite_ = on; this.sites.get("earth")!.tiles!.setSatellite(this.satellite); this.told(); }
+	/** 重ねるデータ（Sources.overlays）の名前。無ければ空 */
+	overlayNames: string[] = []; private overlays_ = true;
+	/** 重ねるデータを見せているか */
+	get overlays(): boolean { return this.overlays_ && this.overlayNames.length > 0; }
+	setOverlays(on: boolean): void { this.overlays_ = on; this.sites.get("earth")!.tiles!.setOver(this.overlays); this.told(); }
 	/** 星座線・星座の名前・メシエ天体の入り切り（初めて入れた時に読む） */
 	get figures(): boolean { return this.figuresOn; }
 	setFigures(on: boolean): void {
@@ -422,7 +428,7 @@ export class Globe {
 		const { backs, deep } = this.picked, ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, fade: t.fade, rank: t.order <= deep ? t.order + 1 : 255, copy: false, t })).flatMap(g => eye.flat && torn(chartSpan(eye.flat, g.t.sphere())) ? [g, { ...g, copy: true }] : [g]).sort((a, b) => b.rank - a.rank);
 		const chosen = this.chosenMesh(), fine = earth && this.models?.view(this.cam.view, this.picked.buildings, now), mark = fine && chosen ? fine.owner(chosen.mesh, chosen.first) : null;
 		this.sight.on = earth && !eye.flat && z >= BUILDINGS.rise[0] && pitch > SIGHT.pitch && pitch < LABEL_TILT_FADE[1] && this.picked.buildings.length > 0;
-		return { eye, scene: { keep: this.sight.on, clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, models: fine ? fine.models.map(mesh => ({ mesh, chosen: mesh === mark })) : [], holes: fine ? fine.holes : new Map(), ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
+		return { eye, scene: { over: earth && this.overlays, keep: this.sight.on, clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, models: fine ? fine.models.map(mesh => ({ mesh, chosen: mesh === mark })) : [], holes: fine ? fine.holes : new Map(), ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
 			sky: high && this.gpu.hasSpace ? this.alone(this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_), spread) : null, rise: this.rise, clearance } };
 	}
 

@@ -342,7 +342,7 @@ async function equalsplit(argv: string[]) {
 			tiles.push([tile.order, tile.npix, tile.features, out.length]); features += tile.features; bytes += out.length; max = Math.max(max, out.length);
 		}
 		await mkdir(outDir, { recursive: true });
-		const kv = eq.parquet.keyValue, head = Object.fromEntries(["name", "description", "license", "attribution"].flatMap(k => kv["geopbf:" + k] ? [[k, kv["geopbf:" + k]]] : []));
+		const kv = eq.parquet.keyValue, head = Object.fromEntries(["name", "description", "license", "attribution"].flatMap(k => kv["geopbf:" + k] ? [[k, kv["geopbf:" + k]]] : [])); if (opts.name) head.name = opts.name;
 		await writeFile(`${outDir}/index.json`, JSON.stringify({ kind: "geopbf-tiles", ...head, lat: "authalic", maxOrder: order, features, bytes, tiles }));   // tiles＝[段, 番号, 地物の数, バイト数]
 		console.log(t("eqSplit", { out: outDir, tiles: num(tiles.length), features: num(features), size: mb(bytes), max: mb(max), ms: Date.now() - t0 }));
 	} finally { await fh.close(); }

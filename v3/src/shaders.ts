@@ -20,7 +20,7 @@ struct Frame {
 	home: vec4f,         // xyz＝星の中心から見た目（m）・w＝1 なら地球の他の星（絵の色をそのまま使う）
 	space: vec4f,        // x＝恒星の見え方・y＝大気の濃さ・z＝地面を写真に替えた割合・w＝夜の側の明るさ（月は地球光）
 	turn: mat3x3f,       // 黄道 → 今の星に固定した座標
-	veil: vec4f,         // x＝寄った地図の雲の濃さ・y＝1 画素の角度
+	veil: vec4f,         // x＝寄った地図の雲の濃さ・y＝1 画素の角度・z＝1 なら重ねるデータを見せる
 	chart: vec4f,        // 平らな世界地図：xy＝中心の経度（rad）と縦の位置（半径＝1）・z＝目から地図まで m・w＝開き具合（0＝地球のまま）
 };
 @group(0) @binding(0) var<uniform> F: Frame;
@@ -114,6 +114,7 @@ fn tint(raw: vec3f, h: f32, z: f32, slope: vec2f) -> vec3f {
 @group(1) @binding(1) var smp: sampler;
 @group(1) @binding(2) var slopes: texture_2d<f32>;
 @group(1) @binding(3) var photo: texture_2d<f32>;   // 衛星の絵（色は濃さを掛けた物）
+@group(1) @binding(4) var over: texture_2d<f32>;    // 重ねるデータ（同）
 // 海は深さの色（絵の海は写りがまちまち）・陸と湖は絵・絵の無い陸は、まわりの絵の色・それも無ければ、極に近い所は氷
 fn satellite(raw: vec3f, s: vec4f, around: vec4f, h: f32, g: vec2f, p: vec3f) -> vec3f {
 	let water = smoothstep(0.03, 0.10, raw.b - raw.r); let deep = mix(${color(SATELLITE.sea[0])}, ${color(SATELLITE.sea[1])}, sqrt(clamp(-h / 6000.0, 0.0, 1.0)));
@@ -144,6 +145,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	slope *= 1.0 - smoothstep(2.0, 6.0, stretch);
 	var c = tint(raw, v.h, z, slope); let sat = F.grow.w;
 	if (sat > 0.0) { c = mix(c, satellite(raw, textureSample(photo, smp, v.uv), textureSampleLevel(photo, smp, v.uv, 4.0), v.h, slope * steep(z) * 0.5, v.p), sat); }
+	let data = textureSample(over, smp, v.uv) * F.veil.z; c = c * (1.0 - data.a) + data.rgb;   // 陰影は、塗りの下に透けて見える
 	// 衛星の絵：引いた所では、昼夜の境を引いた地球の絵と同じ広さにする（寄るほど地図の夜に合わせる）
 	let k = mix(dusk(v.p), F.light.w * (1.0 - clamp(dot(normalize(v.p + F.home.xyz), F.light.xyz) * ${LIGHT.gain}, 0.0, 1.0)), sat * (1.0 - smoothstep(${SATELLITE.ball[1].toFixed(1)}, ${SATELLITE.fade[0].toFixed(1)}, z)));
 	if (k > 0.0) {
