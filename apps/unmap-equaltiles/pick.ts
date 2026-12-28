@@ -15,22 +15,23 @@ const num = (v: unknown): number | null => { const n = typeof v === "number" ? v
 
 /** 出どころの符号 → 名前とライセンス（建物の束の目録 index.json の sources） */
 export type SourceTable = Record<string, { name?: string; license?: string }>;
+/** 出どころの符号の列。unknown＝出どころの印が無い棟に束が付ける符号＝札には何も出さない */
+const codes = (source: unknown): string[] => typeof source !== "string" ? [] : source.split("+").filter(k => k && k !== "unknown");
 /** 建物 1 棟の出どころとライセンスの行。"a+b"＝a と b から作った形。目録に無い符号はそのまま出す */
-export const sourceLines = (source: unknown, table: SourceTable): string[] => typeof source !== "string" || !source ? [] : source.split("+").map(k => { const s = Object.hasOwn(table, k) ? table[k] : null; return [s?.name ?? k, s?.license].filter(Boolean).join(" · "); });
+export const sourceLines = (source: unknown, table: SourceTable): string[] => codes(source).map(k => { const s = Object.hasOwn(table, k) ? table[k] : null; return [s?.name ?? k, s?.license].filter(Boolean).join(" · "); });
 
 /** 出どころの短い名前（札は 1 行・正式な文は押すと出る）。無い符号は目録の名前のまま */
 const shortName = (k: string): string | null => k === "tokyo-lidar" ? t("Tokyo point cloud") : k === "gsi" ? t("GSI Japan") : k === "plateau" ? "PLATEAU" : k === "osm" ? "OpenStreetMap" : null;
 /** 出どころを 1 行に：同じライセンスはまとめる＝「A · B (CC BY 4.0)」 */
 export function shortSource(source: unknown, table: SourceTable): string {
-	if (typeof source !== "string" || !source) return "";
 	const by = new Map<string, string[]>();
-	for (const k of source.split("+")) { const s = Object.hasOwn(table, k) ? table[k] : null, lic = s?.license ?? "", n = shortName(k) ?? s?.name ?? k; (by.get(lic) ?? by.set(lic, []).get(lic)!).push(n); }
+	for (const k of codes(source)) { const s = Object.hasOwn(table, k) ? table[k] : null, lic = s?.license ?? "", n = shortName(k) ?? s?.name ?? k; (by.get(lic) ?? by.set(lic, []).get(lic)!).push(n); }
 	return [...by].map(([lic, ns]) => ns.join(" · ") + (!lic ? "" : /^(ja|zh)/.test(getLang()) ? `（${lic}）` : ` (${lic})`)).join(" · ");
 }
 
 /** 札に出す中身（名前・種類・高さ・建物の出どころ）。出す物が無ければ null。short＝出どころの短い 1 行・src＝正式な文 */
 export function pickSummary(f: Feat, lang: NameLang, table: SourceTable = {}): { title: string; sub: string; short: string; src: string[] } | null {
-	const p = f.properties || {}, bld = f.layer?.type === "fill-extrusion", bridge = f.layer?.["source-layer"] === "bridges3d", what = bridge ? t("Bridge") : t("Building");
+	const p = f.properties || {}, bld = f.layer?.type === "fill-extrusion", bridge = f.layer?.["source-layer"] === "bridges3d", what = bridge ? t("Bridge") : p.structure === "chimney" ? t("Chimney") : t("Building");
 	const nm = (lang === "local" ? p.name : p["name:en"] ?? p.name) as unknown;
 	const name = typeof nm === "string" && nm.trim() ? nm.trim() : null;
 	if (!name && !bld) return null;
@@ -40,8 +41,8 @@ export function pickSummary(f: Feat, lang: NameLang, table: SourceTable = {}): {
 	return { title: (name ?? what) + (h != null && h >= 1 ? ` \u2066(${Math.round(h)} m)\u2069` : ""), sub: bld ? "" : kind, short: bld ? shortSource(p.source, table) : "", src: bld ? sourceLines(p.source, table) : [] };
 }
 
-/** 棟の名前を別の表から引く口（building-names.ts）。無ければ null */
-export type NameOf = (f: Feat, lang: NameLang) => Promise<{ name: string; credit: string } | null>;
+/** 棟の名前と種類を別の表から引く口（building-names.ts）。無ければ null */
+export type NameOf = (f: Feat, lang: NameLang) => Promise<{ name: string | null; kind?: string; credit: string } | null>;
 /** 押した所の地名・建物を札に出す。layers＝当てる層 id（文字の層と建物） */
 export function mountPick(map: PickMap, host: HTMLElement, layers: string[], lang: () => NameLang, table: () => SourceTable = () => ({}), nameOf: NameOf | null = null): void {
 	const card = document.createElement("div");
@@ -71,7 +72,7 @@ export function mountPick(map: PickMap, host: HTMLElement, layers: string[], lan
 			show(s);   // 名前の表を待たずに先に出す
 			if (nameOf && f.layer?.type === "fill-extrusion" && !f.properties?.name) {
 				const n = await nameOf(f, lang()).catch(() => null);
-				const named = n && mine === seq ? pickSummary({ ...f, properties: { ...f.properties, name: n.name, "name:en": n.name } }, lang(), table()) : null;
+				const named = n && mine === seq ? pickSummary({ ...f, properties: { ...f.properties, structure: n.kind, ...(n.name ? { name: n.name, "name:en": n.name } : {}) } }, lang(), table()) : null;
 				if (named) show(named, n!.credit);
 			}
 			return;
