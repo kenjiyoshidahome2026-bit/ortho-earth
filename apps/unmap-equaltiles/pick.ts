@@ -15,16 +15,17 @@ const num = (v: unknown): number | null => { const n = typeof v === "number" ? v
 
 /** 出どころの符号 → 名前とライセンス（建物の束の目録 index.json の sources） */
 export type SourceTable = Record<string, { name?: string; license?: string }>;
+/** 出どころの符号の列。unknown＝出どころの印が無い棟に束が付ける符号＝札には何も出さない */
+const codes = (source: unknown): string[] => typeof source !== "string" ? [] : source.split("+").filter(k => k && k !== "unknown");
 /** 建物 1 棟の出どころとライセンスの行。"a+b"＝a と b から作った形。目録に無い符号はそのまま出す */
-export const sourceLines = (source: unknown, table: SourceTable): string[] => typeof source !== "string" || !source ? [] : source.split("+").map(k => { const s = Object.hasOwn(table, k) ? table[k] : null; return [s?.name ?? k, s?.license].filter(Boolean).join(" · "); });
+export const sourceLines = (source: unknown, table: SourceTable): string[] => codes(source).map(k => { const s = Object.hasOwn(table, k) ? table[k] : null; return [s?.name ?? k, s?.license].filter(Boolean).join(" · "); });
 
 /** 出どころの短い名前（札は 1 行・正式な文は押すと出る）。無い符号は目録の名前のまま */
 const shortName = (k: string): string | null => k === "tokyo-lidar" ? t("Tokyo point cloud") : k === "gsi" ? t("GSI Japan") : k === "plateau" ? "PLATEAU" : k === "osm" ? "OpenStreetMap" : null;
 /** 出どころを 1 行に：同じライセンスはまとめる＝「A · B (CC BY 4.0)」 */
 export function shortSource(source: unknown, table: SourceTable): string {
-	if (typeof source !== "string" || !source) return "";
 	const by = new Map<string, string[]>();
-	for (const k of source.split("+")) { const s = Object.hasOwn(table, k) ? table[k] : null, lic = s?.license ?? "", n = shortName(k) ?? s?.name ?? k; (by.get(lic) ?? by.set(lic, []).get(lic)!).push(n); }
+	for (const k of codes(source)) { const s = Object.hasOwn(table, k) ? table[k] : null, lic = s?.license ?? "", n = shortName(k) ?? s?.name ?? k; (by.get(lic) ?? by.set(lic, []).get(lic)!).push(n); }
 	return [...by].map(([lic, ns]) => ns.join(" · ") + (!lic ? "" : /^(ja|zh)/.test(getLang()) ? `（${lic}）` : ` (${lic})`)).join(" · ");
 }
 

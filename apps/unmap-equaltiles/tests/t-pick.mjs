@@ -10,4 +10,5 @@ assert.deepEqual(pickSummary(f(undefined), "en").src, []); assert.equal(pickSumm
 assert.deepEqual(pickSummary({ properties: { name: "銀座", kind: "suburb", source: "osm" }, layer: { type: "symbol" } }, "local", T), { title: "銀座", sub: "suburb", short: "", src: [] });
 assert.equal(pickSummary(f("osm", undefined, { height: 130, structure: "chimney" }), "en", T).title, "Chimney \u2066(130 m)\u2069");
 assert.equal(pickSummary(f("osm", undefined, { height: 130, structure: "chimney", name: "都筑工場の煙突" }), "local", T).title, "都筑工場の煙突 \u2066(130 m)\u2069");
+{ const s = pickSummary(f("unknown", undefined, { height: 31 }), "en", { ...T, unknown: { name: "出どころを確認中" } }); assert.equal(s.short, ""); assert.deepEqual(s.src, [], "出どころの分からない棟には行を出さない"); }
 console.log("✓ 建物の札の高さと出どころ");
