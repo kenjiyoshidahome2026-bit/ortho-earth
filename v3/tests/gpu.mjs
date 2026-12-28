@@ -1,7 +1,7 @@
 // 本物の WebGPU（Chromium の SwiftShader）で demo の束を描き、絵の画素を見る。絵は tests/shots/ に残す。
 // Playwright は repo の根の物を使う（別のブラウザなら CHROMIUM=<path>）。node tests/gpu.mjs [dpr] [描く場面,…]
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "vite";
 import { CITY, FUJI } from "./make-demo-places.mjs";
@@ -174,6 +174,23 @@ try {
 			const v = g.view, moon = g.body; await g.goTo("earth"); return { moon, v, seen: [...new Set(gaps)], back: g.body, zoom: g.view.zoom };
 		});
 		assert.equal(r.moon, "moon"); assert.equal(r.back, "earth"); assert.ok(r.v.zoom > 0 && Number.isFinite(r.v.lon), JSON.stringify(r)); });
+	await step("search", async () => {   // 欄を開き、候補を選んで飛ぶ（索引と地理院は手元の答え）
+		const fixture = n => readFileSync(new URL(`../../packages/globe/tests/fixtures/worldsearch/${n}.json`, import.meta.url)), cors = { "access-control-allow-origin": "*" };
+		await page.route("**/globe/search/*.json", r => r.fulfill({ body: fixture(/(\w+)\.json/.exec(r.request().url())[1]), headers: cors }));
+		await page.route("**/AddressSearch?*", r => r.fulfill({ json: /%E5%AF%8C%E5%A3%AB/.test(r.request().url()) ? [{ properties: { title: "静岡県富士市", addressCode: "22210" }, geometry: { coordinates: [138.676, 35.161] } }] : [], headers: cors }));
+		await page.evaluate(async () => {
+			const [{ buildSearch }, { Finder }, words] = await Promise.all([import("/app/search.ts"), import("/app/find.ts"), fetch("/sky/ui.json").then(r => r.json())]);
+			document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "/app/style.css" }));
+			document.body.insertAdjacentHTML("beforeend", `<div id="search" hidden></div><div id="tools"><button id="find"></button></div>`); const $ = i => document.getElementById(i);
+			buildSearch($("find"), $("search"), window.globe, new Finder("ja", { moon: "月" }), words.ja, () => {}); window.globe.jumpTo({ lon: 137, lat: 35, zoom: 4, pitch: 0, bearing: 0 }, "earth");
+		});
+		const titles = () => page.$$eval("#hits [role=option]", l => l.map(e => e.firstChild.textContent)), hits = page.locator("#hits [role=option]").first(), box = page.locator("#search input");
+		await page.keyboard.press("/"); await box.fill("富士"); await hits.waitFor(); assert.deepEqual(await titles(), ["静岡県富士市", "富士山"]); await page.screenshot({ path: new URL("search.png", out).pathname });
+		await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await page.waitForTimeout(7000);
+		const f = await view(); assert.ok(Math.hypot(f.lon - 138.73, f.lat - 35.36) < 0.05 && f.pitch === 55 && f.zoom === 11, JSON.stringify(f)); assert.ok(await page.locator("#search").isHidden());
+		await page.click("#find"); await box.fill("zzzz"); await page.locator("#hits .say").waitFor(); assert.deepEqual(await titles(), []);
+		await box.fill("<img src=x>"); await page.waitForTimeout(500); assert.equal(await page.locator("#hits img").count(), 0); await page.keyboard.press("Escape"); assert.ok(await page.locator("#search").isHidden());
+		await page.keyboard.press("/"); await box.fill("月"); await page.keyboard.press("Enter"); await page.waitForFunction(() => window.globe.body === "moon", null, { timeout: 15000 }); });
 	const errors = await page.evaluate(() => window.errors); if (errors.length) { failed++; console.log("errors:", errors.slice(0, 5)); }
 } finally { await browser.close(); await server.close(); }
 console.log(failed ? `${failed} failed` : "all passed"); process.exit(failed ? 1 : 0);
