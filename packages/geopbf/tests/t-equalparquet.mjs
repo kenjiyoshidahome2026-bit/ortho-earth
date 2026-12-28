@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { GeoPBFBase } from "../src/pbf-base.ts";
-import { toEqualParquet, openEqualParquet } from "../src/convert/equalparquet.ts";
+import { toEqualParquet, openEqualParquet, tileReach } from "../src/convert/equalparquet.ts";
 import { toGeoParquet, fromGeoParquet } from "../src/convert/geoparquet.ts";
 import { hpxNest, hpxLevelDeg } from "../src/convert/hpx.ts";
 
@@ -77,6 +77,7 @@ try {
 	run("equalparquet", join(dir, "a.geopbf"), join(dir, "a.parquet"), "--row-group", "300");
 	run("equalsplit", join(dir, "a.parquet"), join(dir, "out"), "--order", String(T));
 	const idx = JSON.parse(readFileSync(join(dir, "out/index.json"), "utf8")), [o, n, count, len] = idx.tiles.at(-1), f = readFileSync(join(dir, `out/${o}/${n}.geopbf`));
+	const reach = idx.tiles.map(t => t[4]); ok(reach.every(r => r >= 0 && r <= 1) && reach.some(r => r > 0) && reach.some(r => r === 0) && reach.at(-1) === tileReach((await openEqualParquet(buffer).then(e => e.tile(o, n)))), `CLI：index.json のはみ出し（最大 ${Math.max(...reach)}）`);
 	ok(idx.features === feats.length && idx.tiles.length === ids.length && idx.attribution === "出典", "CLI：equalparquet → equalsplit の index.json");
 	ok(f.length === len && (await new GeoPBFBase({ worker: false }).set(new Uint8Array(gunzipSync(f)))).length === count, "CLI：1 枚を GeoPBF として開ける");
 	let code = 0; try { run("equalsplit", join(dir, "a.parquet"), join(dir, "x")); } catch (e) { code = e.status; } ok(code === 2, "CLI：--order が無ければ使い方の誤り");

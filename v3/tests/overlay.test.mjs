@@ -3,9 +3,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { hpxNeighborsWrap, lonLatToNest } from "equaltiles";
+import { hpxNeighborsWrap, lonLatToNest, lonLatToXYF } from "equaltiles";
 import { readGeoPBF } from "../src/geopbf.ts";
-import { homes, items, unfold } from "../src/overlay.ts";
+import { homes, items, touches, unfold } from "../src/overlay.ts";
 import { tilePoint } from "../src/math.ts";
 
 const base = new URL("./fixtures/zones/", import.meta.url), index = JSON.parse(readFileSync(new URL("index.json", base), "utf8"));
@@ -19,6 +19,7 @@ test("GeoPBF：形・属性・件数が読める", () => {
 	assert.deepEqual([big.type, big.parts.length, big.parts[0].length, big.props.area], [2, 2, 8, 1]);   // 輪は閉じる点を持たない・穴も部品
 	assert.deepEqual([...line.parts[0]], [139.76, 35.7, 139.775, 35.7]); assert.equal(line.type, 1);
 	assert.deepEqual([point.type, ...point.parts[0]], [0, 139.767, 35.705]);
+	const [o, n] = index.tiles[1], part = readGeoPBF(new Uint8Array(gunzipSync(readFileSync(new URL(`${o}/${n}.geopbf`, base)))), "area"); assert.deepEqual(part.map(s => s.props), read(o, n).map(s => ({ area: s.props.area })));
 	assert.throws(() => readGeoPBF(new Uint8Array([42, 200, 1, 50])), /cut short/);
 });
 test("読むタイル：自分の祖先とその隣・細かい段は子とその周り", () => {
@@ -38,5 +39,23 @@ test("基底の面の境をまたぐ所も、タイルの中の位置が続く",
 		const npix = lonLatToNest(lon, 45, order), at = tilePoint(order, npix), z = unfold(order, npix);
 		for (const [u, v] of [[0.5, 0.5], [0.1, 0.9], [0, 0.3], [0.7, 1]]) { const p = z(...at(u, v)); assert.ok(Math.hypot(p[0] - u, p[1] - v) < 1e-3, `${order} ${lon}: ${p} is not ${u},${v}`); }
 		const side = 58 / 2 ** order, c = at(0.5, 0.5), q = z(c[0] + (lon > 90 ? -side : side) * 0.8, 45); assert.ok(q.every(Number.isFinite) && Math.hypot(q[0] - 0.5, q[1] - 0.5) < 3, `${order} ${lon}: ${q}`);
+	}
+});
+test("読む隣：はみ出しが届く物だけ。描いた物を落とさない", () => {
+	assert.ok(index.tiles.every(t => t[4] >= 0 && t[4] <= 1)); let fewer = 0;
+	for (const order of [9, 12, 15]) for (const s of all.filter(s => s.type === 2 && s.props.name !== "big")) {   // 地物の掛かるタイルは、その地物の入ったタイルを必ず読む
+		const npix = lonLatToNest(s.parts[0][0], s.parts[0][1], order), home = index.tiles.filter(([o, n]) => read_(o, n).includes(s.props.name)), want = homes(order, npix, 10).filter(n => index.tiles.some(t => t[0] === 10 && t[1] === n && touches(order, npix, 10, n, t[4])));
+		assert.ok(home.some(([, n]) => want.includes(n)), `${order}/${npix} needs ${s.props.name}`); if (want.length === 1) fewer++;
+	}
+	assert.ok(fewer > 300, `${fewer} read one tile only`);
+	assert.ok(touches(3, 0, 3, 700) && !touches(3, 0, 3, 700, 0.5));
+});
+const names_ = new Map(); const read_ = (o, n) => names_.get(o + "/" + n) ?? names_.set(o + "/" + n, read(o, n).map(s => s.props.name)).get(o + "/" + n);
+test("小さい地物を 1 次式で移しても、ずれは 0.3 m まで", () => {
+	const side = 6371007 * Math.sqrt(4 * Math.PI / 12);
+	for (const lat of [-79, -45, -12, 0.5, 26, 35, 41.7, 43, 70]) for (const lon of [139.7, 1, 91]) {
+		const ring = new Float64Array(24); for (let i = 0; i < 12; i++) { ring[2 * i] = lon + 0.0049 * Math.cos(i / 6 * Math.PI); ring[2 * i + 1] = lat + 0.0049 * Math.sin(i / 6 * Math.PI); }
+		const it = items([{ type: 2, parts: [ring], props: {} }], {})[0], f = { face: 0, x: 0, y: 0 };
+		for (let i = 0; i < 24; i += 2) { lonLatToXYF(ring[i], ring[i + 1], f); assert.equal(f.face, it.face); const d = Math.hypot(it.xy[0][i] - f.x, it.xy[0][i + 1] - f.y) * side; assert.ok(d < 0.3, `${lat},${lon}: off by ${d} m`); }
 	}
 });

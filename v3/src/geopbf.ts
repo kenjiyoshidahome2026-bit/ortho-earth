@@ -11,7 +11,16 @@ class Reader {
 	/** 長さの付いた欄の中身。読む位置はその後ろへ進む */
 	sub(): Reader { const n = this.varint(), at = this.pos; this.pos += n; if (this.pos > this.end) throw new Error("the GeoPBF is cut short"); return new Reader(this.b, at, this.pos); }
 	bytes(): Uint8Array { return this.b.subarray(this.pos, this.end); }
-	list(signed = false): number[] { const out: number[] = []; while (this.pos < this.end) out.push(signed ? this.svarint() : this.varint()); return out; }
+	list(): number[] { const out: number[] = []; while (this.pos < this.end) out.push(this.varint()); return out; }
+	/** 座標の列。ほとんどが 1〜4 バイト＝整数の演算だけで読む */
+	deltas(): Float64Array {
+		const { b, end } = this, out = new Float64Array(end - this.pos); let n = 0, p = this.pos;
+		while (p < end) {
+			const from = p; let c = b[p++], v = c & 127, k = 7; while (c > 127 && k < 28 && p < end) { c = b[p++]; v |= (c & 127) << k; k += 7; }
+			if (c > 127) { this.pos = from; out[n++] = this.svarint(); p = this.pos; } else out[n++] = v & 1 ? -(v + 1) / 2 : v / 2;
+		}
+		this.pos = end; return out.subarray(0, n);
+	}
 	/** 欄を順に渡す。fn が読まなかった欄は飛ばす */
 	each(fn: (tag: number, r: Reader) => void): void {
 		while (this.pos < this.end) {
@@ -32,25 +41,26 @@ function value(r: Reader): unknown {
 }
 /** 形 1 つを部品に分けて足す */
 function geometry(r: Reader, scale: number, out: Shape[], props: Shape["props"]): void {
-	let kind = -1, sizes: number[] | null = null, coords: number[] = []; const inner: Reader[] = [];
-	r.each((tag, q) => { if (tag === 8) kind = q.varint(); else if (tag === 9) sizes = q.sub().list(); else if (tag === 10) coords = q.sub().list(true); else if (tag === 13) q.sub().each((t, g) => { if (t === 7) inner.push(g.sub()); }); });
+	let kind = -1, sizes: number[] | null = null, coords: Float64Array | null = null; const inner: Reader[] = [];
+	r.each((tag, q) => { if (tag === 8) kind = q.varint(); else if (tag === 9) sizes = q.sub().list(); else if (tag === 10) coords = q.sub().deltas(); else if (tag === 13) q.sub().each((t, g) => { if (t === 7) inner.push(g.sub()); }); });
 	if (kind === 6) { for (const g of inner) geometry(g, scale, out, props); return; }
-	if (kind < 0 || kind > 5 || !coords.length) return;
+	const list = coords as Float64Array | null; if (kind < 0 || kind > 5 || !list?.length) return;
 	let at = 0; const parts: Float64Array[] = [];
 	/** 差分は部品ごとに (0, 0) から始まる */
-	const take = (n: number): void => { const p = new Float64Array(n * 2); let x = 0, y = 0; if (at + n * 2 > coords.length) throw new Error("the GeoPBF has a broken shape"); for (let i = 0; i < n; i++) { p[2 * i] = (x += coords[at++]) / scale; p[2 * i + 1] = (y += coords[at++]) / scale; } parts.push(p); };
+	const take = (n: number): void => { const p = new Float64Array(n * 2); let x = 0, y = 0; if (at + n * 2 > list.length) throw new Error("the GeoPBF has a broken shape"); for (let i = 0; i < n; i++) { p[2 * i] = (x += list[at++]) / scale; p[2 * i + 1] = (y += list[at++]) / scale; } parts.push(p); };
 	const s = sizes as number[] | null;
 	if (kind === 5 && s) { let i = 1; for (let p = 0; p < s[0]; p++) for (let n = s[i++]; n > 0; n--) take(s[i++]); }
 	else if ((kind === 3 || kind === 4) && s) s.forEach(take);
-	else take(coords.length / 2);
+	else take(list.length / 2);
 	out.push({ type: kind < 2 ? 0 : kind < 4 ? 1 : 2, parts, props });
 }
-export function readGeoPBF(b: Uint8Array): Shape[] {
+/** only＝読む属性（1 つだけ・字の復号が重いので）。無ければ全部 */
+export function readGeoPBF(b: Uint8Array, only?: string): Shape[] {
 	const keys: string[] = [], out: Shape[] = []; let scale = 1e6;
 	const feature = (r: Reader): void => {
-		const shapes: Reader[] = [], values: unknown[] = []; let index: number[] = [];
-		r.each((tag, q) => { if (tag === 7) shapes.push(q.sub()); else if (tag === 11) values.push(value(q.sub())); else if (tag === 12) index = q.sub().list(); });
-		const props = Object.fromEntries(index.flatMap((k, i) => values[i] === undefined ? [] : [[keys[k], values[i]]])); for (const g of shapes) geometry(g, scale, out, props);
+		const shapes: Reader[] = [], values: Reader[] = []; let index: number[] = [];
+		r.each((tag, q) => { if (tag === 7) shapes.push(q.sub()); else if (tag === 11) values.push(q.sub()); else if (tag === 12) index = q.sub().list(); });
+		const props: Shape["props"] = {}; index.forEach((k, i) => { if (!values[i] || only !== undefined && keys[k] !== only) return; const v = value(values[i]); if (v !== undefined) props[keys[k]] = v; }); for (const g of shapes) geometry(g, scale, out, props);
 	};
 	new Reader(b).each((tag, r) => {
 		if (tag === 2) keys.push(text.decode(r.sub().bytes())); else if (tag === 3) scale = 10 ** r.varint();

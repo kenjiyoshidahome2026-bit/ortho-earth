@@ -324,7 +324,7 @@ async function equalparquet(argv: string[]) {
 }
 
 async function equalsplit(argv: string[]) {
-	const { openEqualParquet, EQUAL_MAX_LEVEL } = await import("geopbf/equalparquet");
+	const { openEqualParquet, tileReach, EQUAL_MAX_LEVEL } = await import("geopbf/equalparquet");
 	const { pos: [inPath, outDir], opts } = parseArgs("equalsplit", argv);
 	const order = numOpt(opts, "order", { int: true, min: 0, max: EQUAL_MAX_LEVEL });
 	if (order === undefined) throw new UsageError(t("orderRequired"));
@@ -332,18 +332,18 @@ async function equalsplit(argv: string[]) {
 	try {   // 要る所だけ読む＝大きな原本を丸ごとメモリに載せない
 		const size = (await fh.stat()).size;
 		const eq = await openEqualParquet({ size, read: async (from, len) => { const b = new Uint8Array(len); const { bytesRead } = await fh.read(b, 0, len, from); return b.subarray(0, bytesRead); } });
-		const tiles: [number, number, number, number][] = [], made = new Set<number>();
+		const tiles: [number, number, number, number, number][] = [], made = new Set<number>();
 		let features = 0, bytes = 0, max = 0;
 		for await (const tile of eq.split(order, { precision: precisionOpt(opts), name: opts.name, ...attrOpts(opts) })) {
 			if (!made.has(tile.order)) { await mkdir(`${outDir}/${tile.order}`, { recursive: true }); made.add(tile.order); }
 			let out = Buffer.from(tile.pbf.arrayBuffer);
 			if (gzip) out = gzipSync(out, { level: 9 });
 			await writeFile(`${outDir}/${tile.order}/${tile.npix}.geopbf`, out);
-			tiles.push([tile.order, tile.npix, tile.features, out.length]); features += tile.features; bytes += out.length; max = Math.max(max, out.length);
+			tiles.push([tile.order, tile.npix, tile.features, out.length, tileReach(tile)]); features += tile.features; bytes += out.length; max = Math.max(max, out.length);
 		}
 		await mkdir(outDir, { recursive: true });
 		const kv = eq.parquet.keyValue, head = Object.fromEntries(["name", "description", "license", "attribution"].flatMap(k => kv["geopbf:" + k] ? [[k, kv["geopbf:" + k]]] : [])); if (opts.name) head.name = opts.name;
-		await writeFile(`${outDir}/index.json`, JSON.stringify({ kind: "geopbf-tiles", ...head, lat: "authalic", maxOrder: order, features, bytes, tiles }));   // tiles＝[段, 番号, 地物の数, バイト数]
+		await writeFile(`${outDir}/index.json`, JSON.stringify({ kind: "geopbf-tiles", ...head, lat: "authalic", maxOrder: order, features, bytes, tiles }));   // tiles＝[段, 番号, 地物の数, バイト数, はみ出し]（tileReach）
 		console.log(t("eqSplit", { out: outDir, tiles: num(tiles.length), features: num(features), size: mb(bytes), max: mb(max), ms: Date.now() - t0 }));
 	} finally { await fh.close(); }
 }
