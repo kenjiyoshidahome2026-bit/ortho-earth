@@ -135,6 +135,8 @@ try {
 	const view = () => page.evaluate(() => window.globe.view), rest = () => page.evaluate(() => new Promise(r => { const off = window.globe.on("idle", v => { off(); r(v); }); window.globe.jumpTo({}); }));
 	const step = async (what, fn) => { try { await fn(); console.log(what.padEnd(8), "ok"); } catch (e) { failed++; console.log(what.padEnd(8), "FAILED", e.message); } };
 	await page.evaluate(v => window.globe.jumpTo(v, "earth"), cases.town[0]); await rest();
+	await step("away", async () => {   // 読んでいる途中で写真だけの所まで引いても、止まった事になる
+		const was = await page.evaluate(() => window.globe.view); assert.ok(await page.evaluate(async () => { const g = window.globe; g.jumpTo({ lon: 20, lat: 47, zoom: 5, pitch: 0, bearing: 0 }); await new Promise(r => setTimeout(r, 60)); const idle = new Promise(r => { const off = g.on("idle", () => { off(); r(true); }); }); g.jumpTo({ zoom: 0.8 }); return Promise.race([idle, new Promise(r => setTimeout(() => r(false), 6000))]); }), "came to rest"); await page.evaluate(v => shot(v), was); });
 	await step("drag", async () => {
 		const under = await page.evaluate(() => window.globe.unproject(500, 300)); await page.mouse.move(500, 300); await page.mouse.down(); await page.mouse.move(560, 360, { steps: 6 }); await page.waitForTimeout(150); await page.mouse.up();
 		const p = await page.evaluate(u => window.globe.project([u[0], u[1]], u[2]), under); assert.ok(Math.hypot(p[0] - 560, p[1] - 360) < 3, `the ground went to ${p}`); });

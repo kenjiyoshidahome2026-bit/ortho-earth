@@ -322,7 +322,7 @@ export class Globe {
 		if (tiles && (photo < 1 || z > this.ball[0] - 0.4) && this.cam.radius > 1.5) {
 			if (this.dest) tiles.aim(this.dest.eye(), this.dest.view.zoom);
 			const picked = tiles.pick(eye, z, clearance, now); tiles.pump(); this.picked = photo < 1 ? picked : NONE;
-		} else this.picked = NONE;
+		} else { this.picked = NONE; if (tiles?.stats.loading) tiles.land(); }   // 着地を済ませないと、止まった事にならない（URL が書かれない）
 		// 下敷きが在る間は、細かい段を先に描き、その画素に粗い段を重ねない（それより粗い地面も同じ列に入れる＝下敷きを突き抜けない）。奥行きは変えない＝建物の埋めた足元が地面の上に出ない
 		const { backs, deep } = this.picked, ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, fade: t.fade, rank: t.order <= deep ? t.order + 1 : 255 })).sort((a, b) => b.rank - a.rank);
 		return { eye, scene: { ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? Math.max(photo, 1 - sat) : 0, night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,

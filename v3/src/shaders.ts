@@ -169,7 +169,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	}
 	let sat = F.grow.w;   // 衛星の絵の上：国境は明るい線・川は絵に写っている
 	if (K.x == 0u) { cover *= 1.0 - sat; } else if (K.x < 3u) { cover *= 1.0 - 0.5 * sat; c = mix(c, ${color(SATELLITE.line)}, sat); } else if (K.x < ${ROADS.findIndex(r => r.kinds[0] === "path")}u) { c = mix(c, ${color(SATELLITE.line)}, sat); }
-	c = mix(c, dim(c) + vec3f(0.52, 0.34, 0.14) * clamp((c.r - c.b) * 4.0, 0.0, 1.0), dusk(v.p));   // 夜の道は街灯の色
+	c = mix(c, dim(c) + vec3f(0.32, 0.24, 0.13) * clamp((c.r - c.b) * 4.0, 0.0, 1.0), dusk(v.p));   // 夜の道は、街灯に照らされた落ち着いた茶
 	return vec4f(haze(c, v.p), cover);
 }
 `;
@@ -262,7 +262,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) n
 	if (v.sun.w > 1.5) {
 		let lit = clamp(s * ${LIGHT.gain}, 0.0, 1.0); let veil = smoothstep(0.1, 0.95, cloud);   // 昼夜の作りは月・惑星と同じ
 		let shine = pow(max(dot(reflect(-v.sun.xyz, n), -normalize(v.p)), 0.0), 40.0) * smoothstep(0.02, 0.12, base.b - base.r) * (1.0 - veil);   // 海の照り返し
-		var c = mix(base * 1.25 + vec3f(0.5, 0.45, 0.35) * shine, vec3f(1.0), veil * 0.92) * mix(${LIGHT.night.toFixed(3)}, 1.0, lit);
+		var c = mix(base * 1.25 + vec3f(0.10, 0.09, 0.07) * shine, vec3f(1.0), veil * 0.92) * mix(${LIGHT.night.toFixed(3)}, 1.0, lit);
 		c += pow(lamps, vec3f(1.5)) * vec3f(2.8, 2.3, 1.6) * (1.0 - smoothstep(-0.15, 0.08, s)) * (1.0 - veil * 0.75);
 		let rim = pow(1.0 - face, 3.0) * smoothstep(-0.25, 0.3, s);
 		return vec4f(mix(c, vec3f(0.45, 0.66, 0.90), rim * 0.75), v.color.a);
