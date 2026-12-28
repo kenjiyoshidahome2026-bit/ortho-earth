@@ -14,6 +14,7 @@
 		"demo": "node tests/make-demo.mjs",
 		"test": "npm run typecheck && node --test tests/*.test.mjs",
 		"test:gpu": "node tests/make-demo.mjs && node tests/gpu.mjs",
+		"test:maplibre": "node tests/maplibre.mjs",
 		"test:save": "vite build && node tests/make-demo.mjs && node tests/save.mjs"
 	},
 	"dependencies": {

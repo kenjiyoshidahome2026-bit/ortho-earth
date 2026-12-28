@@ -9,7 +9,7 @@ import type { Scene } from "./gpu.ts";
 import { Input } from "./input.ts";
 import { Labels } from "./labels.ts";
 import { Streets } from "./streets.ts";
-import { A, along, apply, clamp, dot, ecef, len, smoothstep, sub, toLonLat, unit, useBody, wrapLon } from "./math.ts";
+import { A, F, along, apply, clamp, dot, ecef, len, smoothstep, sub, toLonLat, unit, useBody, wrapLon } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
 import { DEFAULT, credits } from "./sources.ts";
 import type { Credit, Sources } from "./sources.ts";
@@ -51,7 +51,7 @@ export interface GlobeOptions {
 	/** false＝画面に出さず snapshot() だけ使う（画面の無い所での検定） */
 	present?: boolean;
 }
-export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean }; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
+export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
 
 const HOME: View = { lon: 137, lat: 36, zoom: 2.6, pitch: 0, bearing: 0 };
 /** 動きが止まってから、4x の仕上げの 1 枚を描くまで（ms） */
@@ -87,7 +87,7 @@ export class Globe {
 	private cam: Camera; private gpu: Gpu; private labels: Labels; private streets: Streets; private input: Input;
 	private el: HTMLElement; private canvas: HTMLCanvasElement; private text: HTMLCanvasElement; private g: CanvasRenderingContext2D; private dpr: number;
 	private picked: Picked = NONE;
-	private on_: { [K in keyof GlobeEvents]: Set<(v: GlobeEvents[K]) => void> } = { move: new Set(), body: new Set(), sky: new Set(), pick: new Set(), idle: new Set(), error: new Set() };
+	private on_: { [K in keyof GlobeEvents]: Set<(v: GlobeEvents[K]) => void> } = { move: new Set(), body: new Set(), sky: new Set(), frame: new Set(), pick: new Set(), idle: new Set(), error: new Set() };
 	private raf = 0; private last = 0; private movedAt = 0; private rest: ReturnType<typeof setTimeout> | 0 = 0; private scale = 0; private gpuMs = 10; private timing = false; private frames = 0; private lastView = ""; private fly: { t0: number; f: ReturnType<typeof flight>; done(): void } | null = null;
 	/** true＝注視点の高さを地面に合わせ続ける（開いた時・飛んだ時）。手で動かしたら止める */
 	private settle = true; private idle = false; private dead = false; private watch: ResizeObserver;
@@ -278,6 +278,15 @@ export class Globe {
 	heightAt(p: LonLat): number | null { this.use(); return this.tiles?.heightAt(p[0], p[1]) ?? null; }
 	/** 地点 → 画面（CSS px）。目の後ろは null */
 	project(p: LonLat, h = this.heightAt(p) ?? 0): [number, number] | null { const s = toScreen(this.cam.eye(), ecef(p[0], p[1], h)); return s && [s[0], s[1]]; }
+	/** 今の 1 コマの間使う、速い project：place() で作った点 → 画面（CSS px）。地球の裏側と目の後ろは null。tear＝平らな地図の左右の端をまたぐ線の見分け（2 点の x がこれより離れたら、またいでいる） */
+	projector(): { at(p: V3): [number, number] | null; tear: number } {
+		const eye = this.cam.eye(), k = 1 / (1 - F), e: V3 = [eye.pos[0], eye.pos[1], eye.pos[2] * k];   // 楕円体を球へ伸ばして、面が目を向いているかを見る
+		return { tear: eye.flat ? Math.PI * A * 0.8 / eye.dist * eye.focal : Infinity, at: p => { const z = p[2] * k; if (!eye.flat && p[0] * (e[0] - p[0]) + p[1] * (e[1] - p[1]) + z * (e[2] - z) < 0) return null; const s = toScreen(eye, p); return s && [s[0], s[1]]; } };
+	}
+	/** 地点 → projector に渡す点 */
+	place(p: LonLat, h = 0): V3 { this.use(); return ecef(p[0], p[1], h); }
+	/** もう 1 コマ描く */
+	repaint(): void { this.wake(); }
 	/** 画面 → 地点 [経度, 緯度, 高さ]。空は null */
 	unproject(x: number, y: number): [number, number, number] | null { this.use(); const p = this.march(x, y); return p && toLonLat(p); }
 	get stats(): { tiles: number; megabytes: number; loading: number; drawn: number; /** GPU の 1 コマ（ms・ならし） */ gpuMs: number; scale: number; frames: number } { return { tiles: 0, megabytes: 0, loading: 0, ...this.tiles?.stats, drawn: this.picked.ground.length, gpuMs: +this.gpuMs.toFixed(1), scale: SCALES[this.scale], frames: this.frames }; }
@@ -346,7 +355,7 @@ export class Globe {
 		this.paint(eye, scene, busy);
 		const fading = this.write(this.g, eye, scene, false);
 		clearTimeout(this.clock); if ((scene.sky || this.home === EARTH && this.light_) && this.time_ === null) this.clock = setTimeout(() => this.wake(), 30000);   // 実時間：自転の分だけ空が回る
-		if (moved) this.emit("move", this.view);
+		this.emit("frame", undefined); if (moved) this.emit("move", this.view);
 		clearTimeout(this.rest);
 		if (busy) this.rest = setTimeout(() => this.wake(), REST_MS + 10);
 		if (this.fly || this.trip || this.fold || this.input.active || fading || moved || this.picked.fading || this.growing(scene)) this.wake();
