@@ -73,7 +73,8 @@ export class Gpu {
 			const module = device.createShaderModule({ code });
 			return (count: Samples) => device.createRenderPipelineAsync({
 				layout: device.createPipelineLayout({ bindGroupLayouts: layouts }), vertex: { module, buffers }, fragment: { module, targets: [{ format: this.format, ...(over ? { blend: { color: { srcFactor: "src-alpha", dstFactor: add ? "one" : "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } as GPUBlendState } : {}) }] },
-				primitive: { topology, cullMode: topology === "triangle-list" && over ? "back" : "none", frontFace: "cw" }, multisample: { count },
+				// 地面も裏を捨てる：地球の向こう側の細かいタイルが、まだ届かない所の下敷きより先に画素を取り、内側から透けて見えるのを防ぐ
+				primitive: { topology, cullMode: topology === "triangle-list" && (over || stencil) ? "back" : "none", frontFace: over ? "cw" : "ccw" }, multisample: { count },
 				depthStencil: { format: this.depthFormat, depthWriteEnabled: depth, depthCompare: depth ? "greater" : "greater-equal", stencilFront: stencil, stencilBack: stencil },
 			});
 		};

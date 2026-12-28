@@ -106,7 +106,9 @@ fn satellite(raw: vec3f, s: vec4f, around: vec4f, h: f32, g: vec2f, p: vec3f) ->
 }
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) h: f32, @location(3) @interpolate(flat) fade: f32 };
 @vertex fn vs(@location(0) a: vec3f, @location(1) uv: vec2f, @location(2) offset: vec4f, @location(3) h: f32) -> V {
-	let p = a + offset.xyz; return V(F.clip * vec4f(p, 1.0), uv, p, h, offset.w);
+	let p = a + offset.xyz; var pos = F.clip * vec4f(p, 1.0);
+	if (dot(normalize(p + F.home.xyz), normalize(p)) > 0.1) { pos.z = -pos.w; }   // 地平線のずっと向こうは描かない（裾の壁は、裏を捨てるだけでは残る）
+	return V(pos, uv, p, h, offset.w);
 }
 @fragment fn fs(v: V) -> @location(0) vec4f { 
 	let m = vec2f(textureDimensions(slopes)); var slope = textureSample(slopes, smp, (v.uv * (m - 2.0) + 1.0) / m).rg;

@@ -82,6 +82,17 @@ try {
 		}, { ...cases.city[0], pitch: 62 });
 		assert.ok(n >= 0, "a coarse tile was laid under"); assert.ok(n < 0.01, `${(n * 100).toFixed(1)}% of the picture changed`); console.log("feet     ok");
 	} catch (e) { failed++; console.log("feet     FAILED", e.message); }
+	// 引いた地球で 1 枚まだの所：下敷きが出る。地球の向こう側（南極の氷）が透けて見えない
+	if (!only || only.includes("melt")) try {
+		const [there, n] = await page.evaluate(async () => {
+			const g = window.globe, px = () => last.getContext("2d").getImageData(0, 0, last.width, last.height).data, v = { lon: 139.7, lat: 35.68, zoom: 3.6, pitch: 0, bearing: 0 };
+			await window.shot(v, { labels: false }); const a = px(), t = g.tiles.roots[9].children()[3], mesh = t.mesh, pool = g.tiles.pool; pool.free = () => false; t.mesh = null;
+			try { await window.shot(null, { labels: false, wait: 0 }); } finally { t.mesh = mesh; delete pool.free; }
+			const b = px(); let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 90) n++;
+			return [!!mesh && g.picked.backs.length > 0, n / (a.length / 4)];
+		});
+		assert.ok(there, "a tile was taken away"); assert.ok(n < 0.004, `${(n * 100).toFixed(2)}% of the picture changed`); console.log("behind   ok");
+	} catch (e) { failed++; console.log("behind   FAILED", e.message); }
 	// 届いたばかりのタイルは、前の絵と溶けて替わる：途中のどの画素も、前の絵か後の絵（穴が空かない・別の物が見えない）
 	if (!only || only.includes("melt")) try {
 		const [melting, odd, left] = await page.evaluate(async v => {
