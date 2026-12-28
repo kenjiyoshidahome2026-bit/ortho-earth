@@ -127,11 +127,12 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	slope *= 1.0 - smoothstep(2.0, 6.0, stretch);
 	var c = tint(raw, v.h, z, slope); let sat = F.grow.w;
 	if (sat > 0.0 && textureDimensions(photo).x > 1u) { c = mix(c, satellite(raw, seen, textureSampleLevel(photo, smp, v.uv, 4.0), v.h, slope * steep(z) * 0.5, v.p), sat); }
-	let k = dusk(v.p);
+	// 衛星の絵：引いた所では、昼夜の境を引いた地球の絵と同じ広さにする（寄るほど地図の夜に合わせる）
+	let k = mix(dusk(v.p), F.light.w * (1.0 - clamp(dot(normalize(v.p + F.home.xyz), F.light.xyz) * ${LIGHT.gain}, 0.0, 1.0)), sat * (1.0 - smoothstep(${SATELLITE.ball[1].toFixed(1)}, ${SATELLITE.fade[0].toFixed(1)}, z)));
 	if (k > 0.0) {
 		let g = normalize((v.p + F.home.xyz) * vec3f(1.0, 1.0, 1.0067));   // 測地緯度の向き
 		let lamps = textureSampleLevel(lampMap, lampSmp, vec2f(atan2(g.y, g.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(g.z, -1.0, 1.0)) / 3.1415927), 0.0).rgb;
-		c = mix(c, dim(c) + pow(lamps, vec3f(1.5)) * vec3f(1.7, 1.35, 0.85) * (1.0 - smoothstep(${NIGHT.lamps[0].toFixed(1)}, ${NIGHT.lamps[1].toFixed(1)}, z)), k);
+		c = mix(c, dim(c) + pow(lamps, vec3f(1.5)) * mix(vec3f(1.7, 1.35, 0.85), vec3f(2.8, 2.3, 1.6), sat) * (1.0 - smoothstep(${NIGHT.lamps[0].toFixed(1)}, ${NIGHT.lamps[1].toFixed(1)}, z)), k);
 	}
 	return vec4f(haze(c, v.p), 1.0);
 }
@@ -169,7 +170,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	}
 	let sat = F.grow.w;   // 衛星の絵の上：国境は明るい線・川は絵に写っている
 	if (K.x == 0u) { cover *= 1.0 - sat; } else if (K.x < 3u) { cover *= 1.0 - 0.5 * sat; c = mix(c, ${color(SATELLITE.line)}, sat); } else if (K.x < ${ROADS.findIndex(r => r.kinds[0] === "path")}u) { c = mix(c, ${color(SATELLITE.line)}, sat); }
-	c = mix(c, dim(c) + vec3f(0.32, 0.24, 0.13) * clamp((c.r - c.b) * 4.0, 0.0, 1.0), dusk(v.p));   // 夜の道は、街灯に照らされた落ち着いた茶
+	c = mix(c, dim(c) + vec3f(0.32, 0.24, 0.13) * clamp((c.r - c.b) * 4.0, 0.0, 1.0), dusk(v.p) * select(1.0, 1.0 - 0.3 * sat, K.x > 0u && K.x < 3u));   // 夜の道は、街灯に照らされた落ち着いた茶。衛星の絵の国境は、夜も読める明るさを残す
 	return vec4f(haze(c, v.p), cover);
 }
 `;
