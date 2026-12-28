@@ -1,5 +1,5 @@
 // WGSL。座標はどれも「目からの差」（m）＝地球の大きさの数を float32 に載せない。奥行きは逆向き（近い＝1・無限遠＝0）。
-import { BUILDINGS, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, RELIEF_SLOPE, SHADE, SHADE_COLORS, SHADE_FROM, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
+import { BUILDINGS, CHOSEN, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, RELIEF_SLOPE, SHADE, SHADE_COLORS, SHADE_FROM, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
 import { ROUND } from "./lines.ts";
 import type { Stops } from "./style.ts";
 
@@ -196,6 +196,8 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) h:
 	return vec4f(haze(mix(c, dim(c) + lit, dusk(v.p)), v.p), 1.0);
 }
 `;
+/** 選んだ建物：色だけが違う。夜も色が分かるよう、暗さは半分 */
+export const BUILDING_CHOSEN = BUILDING.replace("F.tone.rgb", color(CHOSEN)).replace("dusk(v.p))", "0.5 * dusk(v.p))");
 /** 木と鉄塔：型（高さ 1）を、1 本ごとの足元・高さ・向きへ写す */
 export const PROP = COMMON + /* wgsl */`
 struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) color: vec4f };

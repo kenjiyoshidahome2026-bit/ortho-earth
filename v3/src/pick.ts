@@ -1,0 +1,47 @@
+// 押した所の建物を見つける（worker の中）。描いた網と同じ物を作り直し、目からの半直線が最初に当たる棟を返す＝押さない限り、何も持たず何も計算しない。
+import { BUILDING_STRIDE, buildBuildings } from "./buildings.ts";
+import type { Span } from "./buildings.ts";
+import type { Data } from "./data.ts";
+import { tileCenter } from "./ground.ts";
+import { along, clamp, cross, dot, smoothstep, sub, toLonLat, unit } from "./math.ts";
+import type { V3 } from "./math.ts";
+import { BUILDINGS } from "./style.ts";
+
+export interface Building {
+	/** 地面から屋根の上まで（m）。束に高さが無ければ null */
+	height: number | null;
+	/** 束の層の名前（"buildings"・"buildings3d"・"bridges3d" など）と、束が持つ属性（name・class・source など） */
+	layer: string; props: Record<string, unknown>;
+	/** 上から見た形＝三角形の列（経度, 緯度 を 3 組ずつ） */
+	shape: Float64Array;
+}
+/** first・count＝タイルの網の中の、その棟の三角形。t＝目からの距離（m） */
+export interface Hit { t: number; first: number; count: number; building: Building }
+export interface Ray { order: number; npix: number; eye: V3; dir: V3; /** 建物の伸び 0〜1（絵と同じ形に当てる） */ rise: number; /** これより遠い物は地面の向こう */ far: number }
+
+/** 半直線と三角形（表裏を問わない）。当たらなければ Infinity */
+export function hitTriangle(o: V3, d: V3, a: V3, b: V3, c: V3): number {
+	const e = sub(b, a), f = sub(c, a), p = cross(d, f), det = dot(e, p); if (Math.abs(det) < 1e-9) return Infinity;
+	const s = sub(o, a), u = dot(s, p) / det; if (u < 0 || u > 1) return Infinity;
+	const q = cross(s, e), v = dot(d, q) / det; if (v < 0 || u + v > 1) return Infinity;
+	const t = dot(f, q) / det; return t > 0 ? t : Infinity;
+}
+/** 棟の伸び（shaders.ts の BUILDING と同じ式） */
+export const riseOf = (rise: number, tall: number): number => { const least = BUILDINGS.tall * (1 - rise) ** 2; return rise >= 1 ? 1 : smoothstep(least * 0.8, least, tall); };
+
+export async function pickBuilding(data: Data, { order, npix, eye, dir, rise, far }: Ray): Promise<Hit | null> {
+	const spans: Span[] = [], mesh = await buildBuildings(data, order, npix, spans); if (!mesh) return null;
+	const center = tileCenter(order, npix), up = unit(center), o = sub(eye, center), { vertices: v, indices } = mesh, W = BUILDING_STRIDE / 4;
+	const at = (i: number): V3 => { const k = indices[i] * W; return along([v[k], v[k + 1], v[k + 2]], up, -v[k + 3] * (1 - riseOf(rise, v[k + 4]))); };
+	let best: Span | null = null, t = far;
+	for (const s of spans) for (let i = s.first; i < s.first + s.count; i += 3) { const d = hitTriangle(o, dir, at(i), at(i + 1), at(i + 2)); if (d < t) { t = d; best = s; } }
+	if (!best) return null;
+	const shape = new Float64Array(best.count * 2);
+	for (let i = 0; i < best.count; i++) { const k = indices[best.first + i] * W, [lon, lat] = toLonLat([v[k] + center[0], v[k + 1] + center[1], v[k + 2] + center[2]]); shape[2 * i] = lon; shape[2 * i + 1] = lat; }
+	return { t, first: best.first, count: best.count, building: { height: best.height, layer: best.layer, props: best.props(), shape } };
+}
+/** 半直線が球を通る所の手前（通らなければ Infinity） */
+export function hitSphere(o: V3, d: V3, c: V3, r: number): number {
+	const s = sub(c, o), m = dot(s, d), q = dot(s, s) - m * m; if (q > r * r) return Infinity;
+	const h = Math.sqrt(r * r - q); return m + h < 0 ? Infinity : clamp(m - h, 0, Infinity);
+}
