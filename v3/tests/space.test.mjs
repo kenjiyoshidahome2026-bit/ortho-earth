@@ -48,3 +48,12 @@ test("標高：束より寄った時、隣のタイルとの境に段差が無�
 	for (let v = 0; v <= 1; v += 0.1) assert.ok(Math.abs(a.at(1, v) - b.at(0, v)) < 1e-6);
 	for (let u = e; u < 1 - e; u += e) assert.ok(Math.abs(a.at(u + e, 0.4) - 2 * a.at(u, 0.4) + a.at(u - e, 0.4)) / e < 0.5);
 });
+test("月の軌道：輪の内側に居る間は出さず、外へ出たら出す。線はいつも月を通る", () => {
+	const s = new Space(), eye = zoom => { const c = new cam.Camera({ lon: 54, lat: -3, zoom, pitch: 0, bearing: 0 }); c.w = 1600; c.h = 1000; return c.eye(); }, moon = (zoom, t) => { s.place("earth", t); return s.view(eye(zoom), EARTH, 1, false, 1, true).orbits.find(o => o.line.id === "moon"); };
+	assert.equal(moon(1.05, T), undefined); assert.equal(moon(0.4, T), undefined);
+	for (const t of [T, T + 50 * 6e4, T + 3 * 36e5]) {   // 時計が進んでも、線が月から離れない
+		const o = moon(-2.5, t); assert.ok(o, "visible from outside");
+		let near = Infinity; for (let i = 0, p = o.line.points; i + 5 < p.length; i += 3) { const a = [p[i], p[i + 1], p[i + 2]], d = [p[i + 3] - a[0], p[i + 4] - a[1], p[i + 5] - a[2]], k = Math.max(0, Math.min(1, -math.dot(a, d) / math.dot(d, d))); near = Math.min(near, math.len(math.along(a, d, k))); }
+		const e = math.len(math.sub(o.at, s.find("moon").at)); assert.ok(near + e < 1e5, `${near / 1000} km off`);
+	}
+});

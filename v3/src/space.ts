@@ -39,7 +39,7 @@ export class Space {
 			const h = body.id === home ? o : helioAt(body.id, t), at = apply(turn, sub(h, o)), m = flip(axesAt(body.id, t));   // m の行＝その天体の軸（黄道）
 			return { body, at, axes: [apply(turn, m[0]), apply(turn, m[1]), apply(turn, m[2])], sun: body.id === "sun" ? [0, 0, 1] : unit(apply(turn, [-h[0], -h[1], -h[2]])) };
 		});
-		if (!(Math.abs(t - this.lineTime) < 36e5)) { this.lines.clear(); this.lineTime = t; }
+		if (!(Math.abs(t - this.lineTime) < 6e4)) { this.lines.clear(); this.lineTime = t; }
 	}
 	find(id: string): Placed { return this.all.find(p => p.body.id === id)!; }
 	private line(id: string): OrbitLine {
@@ -58,10 +58,11 @@ export class Space {
 		const add = (dir: V3, size: number, color: Dot["color"]) => dots.push({ dir: apply(back, dir), size, color });
 		for (const p of this.all) {
 			const { body } = p, rel = sub(p.at, eye.pos), r = px(p.at, body.a), here = body === home, parent = body.parent && this.find(body.parent), apart = parent ? len(sub(p.at, parent.at)) / len(rel) * eye.focal : Infinity;
-			// 軌道：天体が点に近づくほど引いてから出す。画面よりずっと大きい輪は消す
+			// 軌道：天体が点に近づくほど引いてから出す。画面よりずっと大きい輪は消す。
+			// 輪の内側に居る間も出さない：向こう側の弧だけが、中心の星から外れた 1 本の線に見える（今の星自身の軌道は、星を通るので出す）
 			if (body.id !== "sun") {
-				const ring = px((parent || sun).at, len(sub(p.at, (parent || sun).at))), near = parent && (parent.body === home || here);
-				const a = smoothstep(30, 90, ring) * (1 - smoothstep(8000, 40000, ring)) * smoothstep(...(near ? [3.4, 4.6] : [5, 8]) as [number, number], out);
+				const hub = (parent || sun).at, size = len(sub(p.at, hub)), ring = px(hub, size), near = parent && (parent.body === home || here);
+				const a = smoothstep(30, 90, ring) * (1 - smoothstep(8000, 40000, ring)) * smoothstep(...(near ? [3.4, 4.6] : [5, 8]) as [number, number], out) * (here ? 1 : smoothstep(1.05, 1.6, len(sub(eye.pos, hub)) / size));
 				if (a > 0.01) orbits.push({ line: this.line(body.id), at: p.at, color: [...body.color, a * (parent ? 0.4 : 0.55)] });
 			}
 			if (dot(rel, eye.fwd) < -body.a) continue;

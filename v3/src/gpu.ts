@@ -42,7 +42,7 @@ export class Gpu {
 	private pipes!: Record<Samples, Pipes>; private mips!: Record<"rgba8unorm" | "rg16float", GPURenderPipeline>; private picLayout: GPUBindGroupLayout; private ready: Promise<void>;
 	private frame: GPUBuffer; private frameGroup: GPUBindGroup; private kinds: GPUBindGroup; private grid: GPUBuffer; private gridCount: number;
 	private model: GPUBuffer; private modelRanges: [number, number][];
-	private space: { pipes: Record<Samples, SpacePipes>; stars: GPUBuffer; count: number } | null = null; private makeSpace: () => Promise<Record<Samples, SpacePipes>>; private skyLayout: GPUBindGroupLayout; private blank: GPUTexture; private skins = new Map<string, GPUBindGroup | null>(); private balls: GPUBuffer | null = null; private lines = new WeakMap<OrbitLine, GPUBuffer>();
+	private space: { pipes: Record<Samples, SpacePipes>; stars: GPUBuffer; count: number } | null = null; private makeSpace: () => Promise<Record<Samples, SpacePipes>>; private skyLayout: GPUBindGroupLayout; private blank: GPUTexture; private skins = new Map<string, GPUBindGroup | null>(); private balls: GPUBuffer | null = null; private lines = new Map<string, { line: OrbitLine; buffer: GPUBuffer }>();
 	/** 天体の絵が届いた */
 	changed: () => void = () => {};
 	private offsets: GPUBuffer; private smooth: GPUSampler; private linear: GPUSampler;
@@ -186,7 +186,7 @@ export class Gpu {
 		if (balls.length) { p.setPipeline(set.ball); p.setVertexBuffer(0, buf); balls.forEach((_, i) => { p.setBindGroup(1, skins[i] ?? (this.plain ??= this.skinGroup([]))); p.draw(BALL_CELLS[0] * BALL_CELLS[1] * 6, 1, 0, i); }); }
 		return () => {
 			p.setPipeline(set.orbit); p.setVertexBuffer(1, buf, lines * 4);
-			sky.orbits.forEach((o, i) => { let b = this.lines.get(o.line); if (!b) this.lines.set(o.line, b = this.buffer(o.line.points, GPUBufferUsage.VERTEX)); p.setVertexBuffer(0, b); p.draw(o.line.points.length / 3, 1, 0, i); });
+			sky.orbits.forEach((o, i) => { let b = this.lines.get(o.line.id); if (b?.line !== o.line) { b?.buffer.destroy(); this.lines.set(o.line.id, b = { line: o.line, buffer: this.buffer(o.line.points, GPUBufferUsage.VERTEX) }); } p.setVertexBuffer(0, b!.buffer); p.draw(o.line.points.length / 3, 1, 0, i); });
 			p.setPipeline(set.dot);
 			if (sky.stars > 0) { p.setVertexBuffer(0, stars); p.draw(4, count); }
 			if (sky.dots.length) { p.setVertexBuffer(0, buf, dots * 4); p.draw(4, sky.dots.length); }
