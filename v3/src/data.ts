@@ -62,7 +62,8 @@ const openFast = async (url: string): Promise<Bundle> => {
 	});
 	return b;
 };
-const openOnce = async (url: string): Promise<Bundle> => {
+/** 束を、控えも開き直しも無しに開く（保存の側も使う＝同じ頼み方になる） */
+export const openOnce = async (url: string): Promise<Bundle> => {
 	const net = versioned(parallel), b = await openBundle(url, { fetch: net.fetch }), parts = b.catalog.parts;
 	net.know(b.catalog as Parameters<typeof net.know>[0]);
 	if (!parts) return b;

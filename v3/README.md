@@ -7,7 +7,7 @@ EqualTiles を WebGPU だけで描く、小さな地球儀。v2（この repo �
 - **WebGPU だけ。** WebGL2 の代わりの道は持たない。使えない端末には、その旨を出す。
 - **EqualTiles が基本。** 地図・標高・地名・建物は、どれも EqualTiles の束から読む。番地の計算と束の読み取りは npm の `equaltiles` に任せる。
 - **新しく小さく書く。** v2 のコードは写さず、機能は要る物から順に移す（例外は `ephem.ts`＝天体の暦の数表と式。v2 の `packages/ephem` から要る所だけ写した）。
-- **ローカル保存などはオプション。** 本体（`src/`）は保存を知らない。束の置き場（`Sources`）は URL なので、保存の側が URL で答えれば本体は変わらない。
+- **ローカル保存などはオプション。** 本体（`src/`）は保存を知らない。束の置き場（`Sources`）は URL なので、保存の側が URL で答えれば本体は変わらない。保存は `save/` に在り、使う人だけが読む。
 - **v2 で追い込んだ速さは引き継ぐ**（下の表）。
 
 ## 動かす
@@ -21,6 +21,7 @@ node tools/make-sky.mjs <stars.8.json>   # 恒星・天体の名前・月の地�
 node tools/make-figures.mjs <constellations.lines.json> <constellations.json> <messier.json>   # 星座線・名前・メシエ天体（make-sky の後に）
 npm test           # 型検査と、画面の要らない検定
 npm run test:gpu   # 本物の WebGPU（Chromium の SwiftShader）で描いて画素を見る。絵は tests/shots/
+npm run test:save  # 組み立てた頁で範囲を保存し、サーバーを止めて開き直す
 ```
 
 URL：`#zoom/lat/lon/45t/30r`（v2 と同じ目盛り）・`#moon/4/0/0`（地球の他の星）・末尾に `/t=2026-12-28T03:00Z`（時刻）・`?light=0`（太陽光を切る）・`?figures=1`（星座線とメシエ天体）・`?sat=0`（引いた時も Sentinel-2 を使わず地図のまま）・`?src=public`（公開の束）・`?src=<フォルダ>`（map/ dem/ places/ buildings/ power/）・`?lang=ja`
@@ -43,6 +44,7 @@ app/hud.ts 出典とスケール（頁の側）
 bodies.ts  天体の表       space.ts  天体と恒星の位置    ephem.ts  暦    moonnames.ts  月の地名
 pick.ts    押した所の建物を見つける
 style.ts   色と太さ               sources.ts  束の置き場
+save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
 ```
 
 - 地面は、基底 12 面の四分木のタイル 1 枚ごとに、標高に沿った 64×64 の網と 512×512 の地図の絵（陸・緑・水）と、標高の傾きの絵。陰影と標高の色は描く時に付け、濃さは画素ごとの zoom で決まる＝粗いタイルと細かいタイルの間で濃さが変わらない。
@@ -70,6 +72,15 @@ style.ts   色と太さ               sources.ts  束の置き場
 - 星座線、星座の名前、メシエ天体（110 個・記号は v2 と同じ 4 種）は 1 つのボタンで入り切りする。入れた時に初めて `public/sky/figures.json` を読む。既定は切（`?figures=1`・`globe.setFigures(true)`）。
 - GPU へ渡す座標は「目からの差」だけ。奥行きは逆向きの float32。地面から宇宙まで 1 つの式で描く。
 
+## 保存とオフライン（オプション）
+
+- 右上の保存のボタンを初めて押した時に `save/` を読む。今の画面の範囲（北を上に真上から見た広さ）を、大きさを見せてから端末（IndexedDB）に取る。1 度に段 12 で 3000 枚まで。
+- 取る側は、地図と同じ読み手に同じタイルを頼ませ、その Range の頼みと答えをそのまま覚える。`public/sw.js`（Service Worker）が、同じ頼みに覚えた答えを返す。束の形式も本体も、保存を知らない。
+- Service Worker は最初の保存の後に付け、最後の範囲を消すと外す。保存しない人には何も増えない。
+- 頁そのものは、組み立てた版（`npm run build`）だけが端末に写る。`npm run dev` では、頁は手元のサーバーが返す。
+- 保存した範囲の地名は、いつもの検索の欄に混ざる（同じ場所は 1 つにまとめる）。住所の検索は通信が要る。
+- 範囲の外は、引いた時の粗いタイルだけが出る。月などの他の星は、標高の束を保存しない（絵の球で出る）。
+
 ## v2 から引き継いだ速さ
 
 | v2 で分かった事 | v3 での形 |
@@ -90,6 +101,6 @@ style.ts   色と太さ               sources.ts  束の置き場
 
 ## 次に移す物（順は未定）
 
-検索の履歴（オプション）・建物を選ぶ・保存とオフライン（オプション）・寄った地図の雲（オプション）・索道・LoD3・平らな地図（Equal Earth）・MapLibre 風の API。
+検索の履歴（オプション）・寄った地図の雲（オプション）・索道・LoD3・平らな地図（Equal Earth）・MapLibre 風の API。
 
 今の限り：地名は建物に隠れない。地面の絵は、細かいタイルが届いた時にその場で切り替わる。

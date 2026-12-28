@@ -1,0 +1,52 @@
+// 保存とオフライン：組み立てた頁を本物のブラウザーで開き、範囲を保存し、サーバーを 2 つとも止めてから開き直す（npm run build と npm run demo の後に）。
+import assert from "node:assert/strict";
+import { createReadStream, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
+import { lonLatToNest } from "equaltiles";
+import { boxOf } from "../save/plan.ts";
+import { CITY } from "./make-demo-places.mjs";
+
+const { chromium } = createRequire(import.meta.url)("playwright"), root = new URL("..", import.meta.url).pathname, out = new URL("./shots/", import.meta.url).pathname; mkdirSync(out, { recursive: true });
+const TYPE = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webp": "image/webp", ".jpg": "image/jpeg", ".png": "image/png" };
+const serve = dir => new Promise(ok => { const s = createServer((q, r) => {
+	const file = join(dir, decodeURIComponent(new URL(q.url, "http://a").pathname).replace(/\/$/, "/index.html")), h = { "access-control-allow-origin": "*", "access-control-allow-headers": "range", "content-type": TYPE[extname(file)] ?? "application/octet-stream" }; s.count = (s.count ?? 0) + 1;
+	if (q.method === "OPTIONS") return r.writeHead(204, h).end();
+	let size; try { size = statSync(file).size; } catch { return r.writeHead(404, h).end(); }
+	const m = /^bytes=(\d+)-(\d+)$/.exec(q.headers.range ?? ""); if (!m) { r.writeHead(200, { ...h, "content-length": size }); return createReadStream(file).pipe(r); }
+	const a = +m[1], b = Math.min(+m[2], size - 1); r.writeHead(206, { ...h, "content-length": b - a + 1, "content-range": `bytes ${a}-${b}/${size}` }); createReadStream(file, { start: a, end: b }).pipe(r);
+}).listen(0, "127.0.0.1", () => ok(s)); });
+const app = await serve(join(root, "dist")), data = await serve(join(root, "public")), port = s => s.address().port;
+const home = mkdtempSync(join(tmpdir(), "v3-save-")), url = `http://127.0.0.1:${port(app)}/?src=http://127.0.0.1:${port(data)}/demo&lang=ja#16/${CITY[1]}/${CITY[0]}`;
+let ctx, page;
+/** ブラウザーを開く。2 度目は閉じてから開き直した形になる（端末の置き場は home に残る） */
+const launch = async () => {
+	ctx = await chromium.launchPersistentContext(home, { executablePath: process.env.CHROMIUM, args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"], viewport: { width: 700, height: 480 } });
+	// 画面の無い Chromium は WebGPU の canvas を映すと落ちる＝描く先だけ、映さない絵に替える
+	await ctx.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, ...a) { if (k !== "webgpu") return get.call(this, k, ...a); let c, tex; return { canvas: this, configure(o) { c = o; }, unconfigure() {}, getCurrentTexture: () => { if (!tex || tex.width !== this.width || tex.height !== this.height) { tex?.destroy(); tex = c.device.createTexture({ size: [this.width, this.height], format: c.format, usage: 16 | 1 | 4 }); } return tex; } }; }; });
+	page = await ctx.newPage(); page.on("pageerror", e => { console.log("page error:", e.message); process.exitCode = 1; });
+	await page.goto(url, { timeout: 15000 }); await page.waitForFunction(() => window.globe.view, null, { timeout: 30000 });
+};
+/** 読み込みが落ち着いた時に、画面に出ているタイル（地面・建物）の番地 */
+const shown = async () => { await page.waitForFunction(() => { const l = [...window.globe.site.tiles.live], n = l.filter(t => t.mesh).length + l.filter(t => t.buildings).length, w = window; if (w.n !== n) { w.n = n; w.since = performance.now(); } return n > 5 && performance.now() - w.since > 3000; }, null, { timeout: 60000, polling: 200 }); return page.evaluate(() => [...window.globe.site.tiles.live].flatMap(t => [t.mesh && "g" + t.order + "/" + t.npix, t.buildings && "b" + t.order + "/" + t.npix]).filter(Boolean).sort()); };
+try {
+	await launch(); const before = await shown(); assert.equal(await page.evaluate(() => navigator.serviceWorker.controller), null, "nothing is installed before saving");
+	await page.click("#keep"); await page.getByRole("button", { name: "今の画面の範囲を保存" }).click(); const save = page.getByRole("button", { name: "保存する" }); await save.waitFor({ timeout: 60000 }); console.log(await page.locator("#saves [role=status]").textContent());
+	await page.screenshot({ path: out + "save-size.png" }); await save.click(); await page.locator("#saves li").waitFor({ timeout: 60000 }); await page.waitForFunction(() => /保存しました/.test(document.querySelector("#saves [role=status]").textContent)); await page.screenshot({ path: out + "save-done.png" });
+	console.log(await page.locator("#saves li").textContent());
+	await ctx.close(); app.close(); data.close(); app.closeAllConnections(); data.closeAllConnections(); const asked = data.count;
+	await launch(); const after = await shown(); assert.equal(data.count, asked);
+	// 画面に入る所のタイルは、全部そろう（画面の外の先読みは、保存していないので無くてよい）
+	const v = { lon: CITY[0], lat: CITY[1], zoom: 16 }, b = boxOf(v, 700, 480), on = new Set(); for (let i = -1; i <= 1; i += 0.05) for (let k = -1; k <= 1; k += 0.05) on.add(lonLatToNest(b.lon + b.dx * i, b.lat + b.dy * k, 12));
+	const has = (l, k, n) => l.includes(`${k}12/${n}`) || k === "g" && [0, 1, 2, 3].every(i => l.includes(`g13/${n * 4 + i}`));   // 地面は 1 段細かい 4 枚でもよい
+	for (const n of on) for (const kind of "gb") if (has(before, kind, n)) assert.ok(has(after, kind, n), `${kind}12/${n} comes back offline`);
+	assert.ok(on.size > 1 && [...on].every(n => has(after, "g", n)) && after.some(k => k[0] === "b"), `${after}`);
+	console.log(`offline: ${after.length} tiles`);
+	const name = await page.evaluate(() => new Promise(ok => { const r = indexedDB.open("ortho-v3-saved"); r.onsuccess = () => { const q = r.result.transaction("areas").objectStore("areas").getAll(); q.onsuccess = () => ok(q.result[0].places[0]); }; })); assert.ok(name, "place names are saved");
+	await page.click("#keep"); await page.locator("#saves li").waitFor(); await page.keyboard.press("/"); await page.fill("#search input", name.name); assert.ok(await page.locator("#saves").isHidden()); await page.locator("#hits [role=option]").first().waitFor(); assert.equal(await page.$eval("#hits [role=option]", e => e.firstChild.textContent), name.name); await page.keyboard.press("Escape");
+	await page.click("#keep"); await page.getByRole("button", { name: "消す" }).click(); await page.waitForFunction(async () => !document.querySelector("#saves li") && !await navigator.serviceWorker.getRegistration() && !(await caches.keys()).length);
+	console.log("all passed");
+} catch (e) { console.log(e); await page?.screenshot({ path: out + "save-failed.png" }).catch(() => {}); process.exitCode = 1; }
+finally { await ctx?.close(); rmSync(home, { recursive: true, force: true }); app.close(); data.close(); app.closeAllConnections(); data.closeAllConnections(); }
