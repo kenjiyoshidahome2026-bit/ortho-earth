@@ -1,5 +1,5 @@
 // WGSL。座標はどれも「目からの差」（m）＝地球の大きさの数を float32 に載せない。奥行きは逆向き（近い＝1・無限遠＝0）。
-import { BUILDINGS, GREENS, LAND, RAMP, RAMP_NEAR, ROADS, SEA_RAMP, SHADE, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
+import { BUILDINGS, GREENS, LAND, LIGHT, RAMP, RAMP_NEAR, ROADS, SEA_RAMP, SHADE, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
 import { ROUND } from "./lines.ts";
 import type { Stops } from "./style.ts";
 
@@ -14,17 +14,27 @@ struct Frame {
 	tone: vec4f,         // rgb＝建物の色・w＝霞の濃さ
 	more: vec4f,         // x＝log2(256 px の世界の 1 画素 m × 焦点距離)：これから log2(距離) を引くと、その画素の zoom・y＝焦点距離（CSS px）・z＝緑が現れ始める zoom
 	grow: vec4f,         // x＝木の育ち・y＝鉄塔の高さ・z＝電線の濃さ（0〜1）
+	light: vec4f,        // xyz＝今の星から見た本当の太陽・w＝1 なら太陽光・0 なら全体を一様に
+	home: vec4f,         // xyz＝星の中心から見た目（m）・w＝1 なら地球の他の星（絵の色をそのまま使う）
+	space: vec4f,        // x＝恒星の見え方・y＝大気の濃さ・z＝地面を写真に替えた割合・w＝夜の側の明るさ（月は地球光）
+	turn: mat3x3f,       // 黄道 → 今の星に固定した座標
 };
 @group(0) @binding(0) var<uniform> F: Frame;
 const R = 6371000.0;
 // 空の色：視線がいちばん地面に近づく所の高さで決まる。宇宙から見れば縁の青い光、地上から見れば地平線の白い空
 fn sky(d: vec3f) -> vec3f {
 	let b = dot(F.eye.xyz, d); let r = 1.0 + F.eye.w / R;
-	let low = select(r * sqrt(max(0.0, 1.0 - b * b)) - 1.0, F.eye.w / R + b * 0.02, b > 0.0);
+	let far = mix(vec3f(0.031, 0.043, 0.086), vec3f(0.008, 0.010, 0.020), F.space.x);
+	if (F.space.y <= 0.0) { return far; }
+	let low = select(r * length(cross(F.eye.xyz, d)) - 1.0, F.eye.w / R + b * 0.02, b > 0.0);
 	let h = max(low, 0.0);
-	let blue = exp(-h / 0.016); let white = exp(-h / 0.0032);
-	return mix(mix(vec3f(0.031, 0.043, 0.086), vec3f(0.45, 0.66, 0.90), blue), vec3f(0.90, 0.94, 0.97), white * 0.8);
+	// 引いて写真に替わるにつれ、夜の側の空は暗くなる
+	let day = mix(1.0, smoothstep(-0.25, 0.25, dot(normalize(F.eye.xyz * r + d * max(-b * r, 0.0)), F.light.xyz)), F.space.z) * F.space.y;
+	let blue = exp(-h / 0.016) * day; let white = exp(-h / 0.0032) * day;
+	return mix(mix(far, vec3f(0.45, 0.66, 0.90), blue), vec3f(0.90, 0.94, 0.97), white * 0.8);
 }
+// 太陽光の明るさ：夜の側の底から、太陽高度 24 度で全開まで
+fn sunlight(n: vec3f, s: vec3f) -> f32 { return mix(F.space.w, 1.0, clamp(dot(n, s) * ${LIGHT.gain}, 0.0, 1.0)); }
 // 真上から見た鉄塔と電線は、高さを畳んだ平面図＝地面や建物に隠れないよう手前に出す
 fn flat_front() -> f32 { return mix(1.4, 1.0, F.grow.y); }
 fn haze(c: vec3f, p: vec3f) -> vec3f {
@@ -53,6 +63,11 @@ fn shade(c: vec3f, g: vec2f) -> vec3f {
 	let dark = smoothstep(0.0, 1.1, 1.0 - s) * 0.95; let light = clamp((s - 1.0) * 1.6, 0.0, 0.7);
 	return mix(mix(c, vec3f(0.290, 0.259, 0.220), dark * ${(SHADE + 0.15).toFixed(3)}), vec3f(1.0), light * ${(SHADE + 0.15).toFixed(3)});
 }
+// 他の星の起伏：色を変えずに明るさだけで見せる
+fn relief(c: vec3f, g: vec2f, l: vec3f, k: f32) -> vec3f {
+	let s = (l.z - dot(g, l.xy)) / sqrt(1.0 + dot(g, g)) / l.z;
+	return c * mix(1.0, clamp(s, 0.12, 2.0), k);
+}
 // 標高の色。濃さは画素ごとの zoom で決まる＝タイルの段の境に色の線が出ない
 // 海か陸かは絵の青さで見る（標高の格子は海岸線より粗い＝格子の正負で分けると岸が白く縁取られる）
 fn tint(raw: vec3f, h: f32, z: f32, slope: vec2f) -> vec3f {
@@ -72,7 +87,15 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 }
 @fragment fn fs(v: V) -> @location(0) vec4f { 
 	let m = vec2f(textureDimensions(slopes)); let slope = textureSample(slopes, smp, (v.uv * (m - 2.0) + 1.0) / m).rg;
-	let c = tint(textureSample(picture, smp, v.uv).rgb, v.h, F.more.x - log2(length(v.p)), slope);
+	let raw = textureSample(picture, smp, v.uv).rgb; let z = F.more.x - log2(length(v.p));
+	if (F.home.w > 0.5) {   // 地球の他：太陽光なら本当の太陽の明暗と、その向きの陰影。切れば北西からの一様な光
+		let up = normalize(v.p + F.home.xyz); let east = normalize(cross(vec3f(0.0, 0.0, 1.0), up)); let north = cross(up, east);
+		let on = F.light.w > 0.5; let s = F.light.xyz; let side = vec2f(dot(s, east), dot(s, north)); let high = clamp(asin(clamp(dot(s, up), -1.0, 1.0)), 0.0873, 1.0472);   // 陰影の太陽は高さ 5〜60 度に留める
+		let from_ = select(vec3f(-0.61237, 0.61237, 0.5), vec3f(side / max(length(side), 1e-4) * cos(high), sin(high)), on);
+		let c = relief(raw, slope * steep(z), from_, ${steps(LIGHT.shade)});
+		return vec4f(c * select(1.0, sunlight(normalize(up - east * slope.x - north * slope.y), s), on), 1.0);
+	}
+	let c = tint(raw, v.h, z, slope);
 	return vec4f(haze(c, v.p), 1.0);
 }
 `;
@@ -173,4 +196,67 @@ export const MIP = /* wgsl */`
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 @vertex fn vs(@builtin(vertex_index) i: u32) -> V { let q = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return V(vec4f(q.x * 2.0 - 1.0, 1.0 - q.y * 2.0, 0.0, 1.0), q); }
 @fragment fn fs(v: V) -> @location(0) vec4f { return textureSample(src, smp, v.uv); }
+`;
+
+/** 天体の球：経緯度の網を頂点の番号から作る。instance＝中心・半径・3 つの軸・太陽の向き・色 */
+export const BALL_CELLS = [96, 48] as const;
+export const BALL = COMMON + /* wgsl */`
+@group(1) @binding(0) var smp: sampler;
+@group(1) @binding(1) var day: texture_2d<f32>;
+@group(1) @binding(2) var night: texture_2d<f32>;
+@group(1) @binding(3) var clouds: texture_2d<f32>;
+struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) n: vec3f, @location(2) p: vec3f, @location(3) @interpolate(flat) sun: vec4f, @location(4) @interpolate(flat) color: vec4f, @location(5) @interpolate(flat) even: f32 };
+// sun.w＝1：自分で光る（太陽）・2：地球（夜の灯・雲・大気の縁）
+@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) c: vec4f, @location(1) x: vec4f, @location(2) y: vec4f, @location(3) z: vec4f, @location(4) sun: vec4f, @location(5) color: vec4f) -> V {
+	let cell = i / 6u; let k = i % 6u; let q = vec2f(f32(cell % ${BALL_CELLS[0]}u) + select(0.0, 1.0, k == 1u || k == 3u || k == 4u), f32(cell / ${BALL_CELLS[0]}u) + select(0.0, 1.0, k == 2u || k == 4u || k == 5u)) / vec2f(${BALL_CELLS[0]}.0, ${BALL_CELLS[1]}.0);
+	let lon = (q.x - 0.5) * 6.2831853; let lat = (0.5 - q.y) * 3.1415927; let o = vec3f(cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat));
+	let n = x.xyz * o.x + y.xyz * o.y + z.xyz * o.z; let p = c.xyz + (n - z.xyz * o.z * x.w) * c.w;   // x.w＝扁平率・y.w＝1 なら太陽光を切って一様に
+	return V(F.clip * vec4f(p, 1.0), q, n, p, sun, color, y.w);
+}
+@fragment fn fs(v: V) -> @location(0) vec4f {
+	let n = normalize(v.n); let s = select(dot(n, v.sun.xyz), 1.0, v.even > 0.5); let face = max(dot(n, -normalize(v.p)), 0.0);
+	let base = textureSample(day, smp, v.uv).rgb; let lamps = textureSample(night, smp, v.uv).rgb; let cloud = textureSample(clouds, smp, v.uv).r;
+	if (v.sun.w > 1.5) {
+		let lit = clamp(s * ${LIGHT.gain}, 0.0, 1.0); let veil = smoothstep(0.1, 0.95, cloud);   // 昼夜の作りは月・惑星と同じ
+		let shine = pow(max(dot(reflect(-v.sun.xyz, n), -normalize(v.p)), 0.0), 40.0) * smoothstep(0.02, 0.12, base.b - base.r) * (1.0 - veil);   // 海の照り返し
+		var c = mix(base * 1.25 + vec3f(0.5, 0.45, 0.35) * shine, vec3f(1.0), veil * 0.92) * mix(${LIGHT.night.toFixed(3)}, 1.0, lit);
+		c += pow(lamps, vec3f(1.5)) * vec3f(2.8, 2.3, 1.6) * (1.0 - smoothstep(-0.15, 0.08, s)) * (1.0 - veil * 0.75);
+		let rim = pow(1.0 - face, 3.0) * smoothstep(-0.25, 0.3, s);
+		return vec4f(mix(c, vec3f(0.45, 0.66, 0.90), rim * 0.75), v.color.a);
+	}
+	let c = base * v.color.rgb;
+	if (v.sun.w > 0.5) { return vec4f(c * mix(0.75, 1.25, sqrt(face)), v.color.a); }
+	return vec4f(c * mix(${LIGHT.night.toFixed(3)}, 1.0, clamp(s * ${LIGHT.gain}, 0.0, 1.0)), v.color.a);
+}
+`;
+/** 環：赤道の面の 4 角形に、半径で引いた帯の絵。x.w＝内の半径・y.w＝外の半径（赤道半径の倍率） */
+export const RING = COMMON + /* wgsl */`
+@group(1) @binding(0) var smp: sampler;
+@group(1) @binding(1) var band: texture_2d<f32>;
+struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) edge: vec2f, @location(2) o: vec3f, @location(3) @interpolate(flat) sun: vec3f };
+@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) c: vec4f, @location(1) x: vec4f, @location(2) y: vec4f, @location(3) z: vec4f, @location(4) sun: vec4f, @location(5) color: vec4f) -> V {
+	let q = (vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0) * color.y; let o = x.xyz * q.x + y.xyz * q.y;
+	return V(F.clip * vec4f(c.xyz + o * c.w, 1.0), q, color.xy, o, sun.xyz);
+}
+@fragment fn fs(v: V) -> @location(0) vec4f {
+	let r = length(v.q); let t = textureSample(band, smp, vec2f((r - v.edge.x) / (v.edge.y - v.edge.x), 0.5));
+	if (r < v.edge.x || r > v.edge.y) { discard; }
+	let b = dot(v.o, v.sun); let away = length(v.o - v.sun * b); let shadow = select(1.0, smoothstep(0.97, 1.02, away), b < 0.0);   // 土星の影
+	return vec4f(t.rgb * (0.06 + 0.94 * shadow), t.a);
+}
+`;
+/** 光の点（恒星・遠い天体・太陽の輝き）：空の奥（奥行き 0）に置く＝地面や球の後ろに隠れる */
+export const DOT = COMMON + /* wgsl */`
+struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) color: vec4f };
+@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) dir: vec3f, @location(1) size: f32, @location(2) color: vec4f) -> V {
+	let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0; let c = F.clip * vec4f(F.turn * dir, 0.0); let r = size * 2.0 / F.more.y;
+	return V(vec4f(c.xy + q * r * vec2f(1.0 / F.right.w, 1.0 / F.up.w) * c.w, 0.0, c.w), q, vec4f(color.rgb, color.a * F.space.x));
+}
+@fragment fn fs(v: V) -> @location(0) vec4f { let d = dot(v.q, v.q); return vec4f(v.color.rgb, v.color.a * (exp(-d * 5.0) - 0.0067) * 1.25 * step(d, 1.0)); }
+`;
+/** 軌道：天体を起点にした折れ線 */
+export const ORBIT = COMMON + /* wgsl */`
+struct V { @builtin(position) pos: vec4f, @location(0) color: vec4f };
+@vertex fn vs(@location(0) p: vec3f, @location(1) at: vec4f, @location(2) color: vec4f) -> V { return V(F.clip * vec4f(F.turn * p + at.xyz, 1.0), color); }
+@fragment fn fs(v: V) -> @location(0) vec4f { return v.color; }
 `;

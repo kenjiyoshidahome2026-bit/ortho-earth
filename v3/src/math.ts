@@ -1,12 +1,22 @@
 // 経緯度と高さ ⇄ ECEF（m・float64）と、ベクトルの小道具。GPU へは「目からの差」だけを渡す＝float32 でも地面で震えない。
-import { cellOf, hpxAuthalicRadius, lonLatToEcef, xyfToLonLat } from "equaltiles";
+import { cellOf, hpxAuthalicRadius, setHpxEllipsoid, xyfToLonLat } from "equaltiles";
 
 export type V3 = [number, number, number];
 export type LonLat = [number, number];
 export const D2R = Math.PI / 180, R2D = 180 / Math.PI;
-export const A = 6378137, F = 1 / 298.257223563, E2 = F * (2 - F);
+/** 今計算している星の楕円体（赤道半径 m・扁平率）と、基準面より低い所の深さ m。useBody で替わる */
+export let A = 6378137, F = 1 / 298.257223563, E2 = F * (2 - F), LOW = 0;
+let side0 = Math.sqrt(4 * Math.PI / 12) * hpxAuthalicRadius();
+/** ここから先の計算の相手の星を決める。equaltiles も 1 度に 1 つの楕円体しか持たない＝globe.ts と worker の入口で必ず呼ぶ */
+export function useBody(b: { a: number; f: number; ellipsoid?: string; low?: number }): void {
+	A = b.a; F = b.f; E2 = F * (2 - F); LOW = b.ellipsoid === "WGS84" ? 0 : b.low ?? 0;
+	if (b.ellipsoid) { setHpxEllipsoid(b.ellipsoid); side0 = Math.sqrt(4 * Math.PI / 12) * hpxAuthalicRadius(); }
+}
 
-export const ecef = (lon: number, lat: number, h = 0): V3 => lonLatToEcef(lon, lat, h) as V3;
+export function ecef(lon: number, lat: number, h = 0): V3 {
+	const lo = lon * D2R, la = lat * D2R, s = Math.sin(la), c = Math.cos(la), N = A / Math.sqrt(1 - E2 * s * s);
+	return [(N + h) * c * Math.cos(lo), (N + h) * c * Math.sin(lo), (N * (1 - E2) + h) * s];
+}
 export const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 export const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -42,10 +52,20 @@ export function rayEllipsoid(o: V3, d: V3, h = 0): number | null {
 	return t > 0 ? t : null;
 }
 /** 段 order のタイルの 1 辺（m）＝面積の平方根。等面積＝どのタイルも同じ */
-const SIDE0 = Math.sqrt(4 * Math.PI / 12) * hpxAuthalicRadius();
-export const tileSide = (order: number): number => SIDE0 / 2 ** order;
+export const tileSide = (order: number): number => side0 / 2 ** order;
 /** タイルの中の位置 (u, v)（0〜1・u＝北東へ・v＝北西へ）→ 経緯度 */
 export function tilePoint(order: number, npix: number): (u: number, v: number) => LonLat {
 	const c = cellOf(order, npix), n = 2 ** order;
 	return (u, v) => xyfToLonLat(c.face, (c.ix + u) / n, (c.iy + v) / n) as LonLat;
+}
+
+/** 3×3（行の列） */
+export type M3 = [V3, V3, V3];
+export const apply = (m: M3, v: ArrayLike<number>): V3 => [m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2], m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2], m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2]];
+export const flip = (m: M3): M3 => [[m[0][0], m[1][0], m[2][0]], [m[0][1], m[1][1], m[2][1]], [m[0][2], m[1][2], m[2][2]]];
+/** 2 つの向きの間を t だけ回った向き（真裏どうしなら、適当な軸で回る） */
+export function slerp(a: V3, b: V3, t: number): V3 {
+	const c = clamp(dot(a, b), -1, 1), ang = Math.acos(c); if (ang < 1e-9) return b;
+	const side = unit(ang > Math.PI - 1e-6 ? cross(a, Math.abs(a[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]) : along(b, a, -c));
+	return unit(along([a[0] * Math.cos(ang * t), a[1] * Math.cos(ang * t), a[2] * Math.cos(ang * t)], side, Math.sin(ang * t)));
 }

@@ -3,7 +3,7 @@ import { cellOf, lonLatToXYF, nestOf } from "equaltiles";
 import type { Eye } from "./camera.ts";
 import type { BuildingMesh, Drawable, Gpu, GroundMesh, PropMesh } from "./gpu.ts";
 import { GRID, TEX, tileCenter, tileZoom } from "./ground.ts";
-import { A, F, along, dot, ecef, len, sub, tilePoint, tileSide, unit } from "./math.ts";
+import { A, F, LOW, along, dot, ecef, len, sub, tilePoint, tileSide, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
 import { BUILDINGS, TREES, WIRES } from "./style.ts";
 import type { Answer, Ask, Job, Jobs, Place } from "./worker.ts";
@@ -61,7 +61,7 @@ class Workers {
 }
 
 export interface Picked { ground: Tile[]; /** まだ無い所の下に敷く、粗い祖先（ground に隠れる） */ backs: Tile[]; buildings: Tile[]; trees: Tile[]; power: Tile[]; places: Tile[]; /** まだ届いていない物の数 */ missing: number }
-export interface TilesOptions { gpu: Gpu; dpr: number; workers: number; budget: number; maxOrder: number; changed(): void; failed(what: string): void }
+export interface TilesOptions { gpu: Gpu; dpr: number; workers: number; budget: number; maxOrder: number; /** 段 0 の絵を使うのは、この zoom より引いた時だけ */ whole: number; changed(): void; failed(what: string): void }
 interface Want { t: Tile; job: "ground" | "buildings" | "trees" | "power" | "places"; rank: number; /** 1 枚で広く埋まる粗い祖先 */ wide?: boolean }
 type Standing = "buildings" | "trees" | "power";
 /** 届いた物を GPU へ上げるのに 1 コマで使ってよい時間（ms）。溜まった分は次のコマへ＝着地で引っ掛からない */
@@ -95,8 +95,8 @@ export class Tiles {
 			if (cull.hidden(s)) return true;
 			t.used = this.frame;
 			const d = near(s), slant = Math.min(1, Math.abs(dot(unit(sub(eye.pos, t.center)), unit(t.center))) + 0.02);
-			// 段 0 の絵は zoom 2 より引いた時だけ（湖の無い素の地球）
-			const fine = t.order >= this.o.maxOrder || (t.order > 0 || zoom < 2) && tileSide(t.order) * px / d * slant ** 0.35 <= SPLIT;
+			// 段 0 の絵は引いた時だけ（地球は湖の無い素の絵・他の星は標高が無いことが在る）
+			const fine = t.order >= this.o.maxOrder || (t.order > 0 || zoom < this.o.whole) && tileSide(t.order) * px / d * slant ** 0.35 <= SPLIT;
 			if (!fine) {
 				let all = true;
 				for (const k of t.children()) if (!visit(k)) all = false;
@@ -194,6 +194,8 @@ export class Tiles {
 		const x0 = Math.min(GRID - 1, Math.floor(x)), y0 = Math.min(GRID - 1, Math.floor(y)), fx = x - x0, fy = y - y0, i = y0 * (GRID + 1) + x0, h = best.heights!;
 		return (h[i] * (1 - fx) + h[i + 1] * fx) * (1 - fy) + (h[i + GRID + 1] * (1 - fx) + h[i + GRID + 2] * fx) * fy;
 	}
+	/** 別の星を見ている間：待ち列を空け、持つ量を減らす */
+	rest(): void { this.wants = []; this.spare.clear(); this.ahead = null; this.frame += 2; const b = this.o.budget; this.o.budget = b / 5; this.trim(); this.o.budget = b; }
 	get stats(): { tiles: number; megabytes: number; loading: number } { return { tiles: this.live.size, megabytes: Math.round(this.bytes / 1e6), loading: this.pool.load + this.landed.length }; }
 	destroy(): void { this.pool.stop(); this.landed = []; for (const t of this.live) { t.mesh?.destroy(); t.buildings?.destroy(); t.trees?.destroy(); t.power?.destroy(); } this.live.clear(); }
 }
@@ -208,7 +210,7 @@ const pitched = (eye: Eye): boolean => dot(eye.fwd, eye.ground) > -0.95;
 
 /** 画面の外と地平線の向こうを捨てる */
 class Cull {
-	private planes: V3[]; private eye: Eye; private horizon: number; private low = A * (1 - F);
+	private planes: V3[]; private eye: Eye; private horizon: number; private low = A * (1 - F) - LOW;
 	constructor(eye: Eye) {
 		this.eye = eye;
 		const tx = eye.w / 2 / eye.focal, ty = eye.h / 2 / eye.focal, { fwd: f, right: r, up: u } = eye;
