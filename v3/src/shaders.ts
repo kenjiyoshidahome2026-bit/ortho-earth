@@ -221,6 +221,7 @@ export const ROAD = COMMON + byRoad("f32", "width", r => steps(r.width)) + byRoa
 struct Kind { id: vec4u, /** w＝1 なら、この色で（配色テーマ） */ color: vec4f };
 @group(1) @binding(0) var<uniform> KIND: Kind;   // id.x＝道の種類・y＝縁なら 1
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) @interpolate(flat) size: vec2f, @location(3) @interpolate(flat) run: vec4f, @location(4) lon: f32 };
+fn bore(up: vec3f) -> f32 { return smoothstep(${TUNNEL.steep[0].toFixed(2)}, ${TUNNEL.steep[1].toFixed(2)}, -dot(F.fwd.xyz, up)); }   // 地中のトンネルの濃さ（tunnel.ts の boreFade）
 @vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec4f, @location(4) up0: vec3f) -> V {
 	let K = KIND.id; let ca = chart(a0 + offset.xyz, offset.xyz, offset.w > 2.0); let cb = chart(b0 + offset.xyz, offset.xyz, offset.w > 2.0); let a = ca.xyz; let b = cb.xyz; let up = normalize(mix(up0, -F.fwd.xyz, F.chart.w)); let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
 	let q = vec2f(f32(i & 1u), f32(i >> 1u)); let end = select(a, b, q.x > 0.5);
@@ -228,13 +229,15 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	var w = width(K.x, z) * smoothstep(begin(K.x, z) - soft(K.x, z), begin(K.x, z), z) * (1.0 - smoothstep(ends(K.x, z), ends(K.x, z) + 1.0, z));
 	if (K.y == 1u) { w = select(0.0, (w + extra(K.x, z)) * smoothstep(edged(K.x, z), edged(K.x, z) + 0.5, z), run.y < 0.5); }
 	if (run.y > 0.5 && z < ${TUNNEL.from}.0) { w = 0.0; }
+	let sunk = run.y >= 2.0; let clear = select(1.0, bore(up), sunk); if (clear <= 0.0) { w = 0.0; }
 	let hw = w * 0.5 * px; let flatness = max(abs(dot(normalize(end), up)), 0.08); let pad = hw + 1.0 * px / flatness;
 	let across = (q.y * 2.0 - 1.0) * pad; let turn = select(run.z, run.w, q.x > 0.5); let sign = q.x * 2.0 - 1.0;
 	let out = select(-sign * turn * across, sign * pad, turn >= ${ROUND}.0);   // 端：丸いなら余らせ、継ぎ目なら斜めに突き合わせる
 	let p = end + dir * out + side * across;
 	var pos = F.clip * vec4f(p, 1.0); pos.z *= 1.0015;   // 少しだけ手前へ＝斜面で帯の端が地面に潜らない
+	if (sunk) { pos.z /= 1.0 - min(((run.y - 2.0) * 2.0 + 3.0) / far, 0.9); }   // 地中：上に載る地面だけを透かす＝その上の建物には隠れる
 	if (w <= 0.01) { pos = vec4f(2.0, 2.0, 2.0, 1.0); }
-	return V(pos, vec2f(q.x * len + out, across), select(p, mix(a0, b0, q.x) + offset.xyz, F.chart.w > 0.0), vec2f(hw, len), run, mix(ca.w, cb.w, q.x));   // 昼夜は、地球の上の場所で決まる
+	return V(pos, vec2f(q.x * len + out, across), select(p, mix(a0, b0, q.x) + offset.xyz, F.chart.w > 0.0), vec2f(hw, len), vec4f(run.x, select(run.y, 2.0 + clear, sunk), run.zw), mix(ca.w, cb.w, q.x));   // 昼夜は、地球の上の場所で決まる
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	let ux = vec2f(dpdx(v.uv.x), dpdy(v.uv.x)); let vx = vec2f(dpdx(v.uv.y), dpdy(v.uv.y));
@@ -244,6 +247,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	let K = KIND.id; var c = mix(select(fill(K.x, 0.0), edge(K.x, 0.0), K.y == 1u), KIND.color.rgb, KIND.color.w);
 	if (v.run.y > 0.5) {   // トンネル＝薄い点線
 		let period = ${(TUNNEL.on + TUNNEL.off).toFixed(2)} * 2.0 * v.size.x; let t = abs(fract((v.run.x + clamp(v.uv.x, 0.0, v.size.y)) / period) - 0.5) * period;
+		if (v.run.y >= 2.0) { cover *= v.run.y - 2.0; }
 		cover *= ${TUNNEL.strength} * clamp(0.5 - (t - ${(TUNNEL.on / 2).toFixed(2)} * 2.0 * v.size.x) / max(length(ux), 1e-6), 0.0, 1.0);
 	}
 	let sat = F.grow.w;   // 衛星の絵の上：国境は明るい線・川は絵に写っている
