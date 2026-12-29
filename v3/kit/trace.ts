@@ -22,7 +22,7 @@ export class Trace {
 	constructor(globe: Globe, el: HTMLElement, host: TraceHost) {
 		this.globe = globe; this.host = host; const { signal } = this.off, { canvas } = this;
 		canvas.className = "trace"; el.append(canvas); el.classList.add("tracing");
-		globe.claim((x, y) => this.tap(x, y)); this.undo = [globe.on("frame", () => this.draw()), globe.on("body", () => { this.clear(); host.changed(); })];
+		globe.claim((x, y) => this.tap(x, y)); this.undo = [globe.on("frame", () => this.draw()), globe.on("body", () => { this.clear(); host.changed(); }), globe.stamp(g => this.paint(g))];
 		// 2 度押しで寄る動きは、線を引いている間は止める
 		el.addEventListener("dblclick", e => { e.stopImmediatePropagation(); e.preventDefault(); }, { signal, capture: true });
 		el.addEventListener("pointermove", e => { if (e.pointerType === "touch" || this.done || !this.verts.length) return; const r = el.getBoundingClientRect(), p = globe.unproject(e.clientX - r.left, e.clientY - r.top); this.next = p && [p[0], p[1]]; this.draw(); host.changed(); }, { signal });
@@ -44,8 +44,12 @@ export class Trace {
 	private edge(a: LonLat, b: LonLat): LonLat[] { const k = a + "/" + b; let l = this.cuts.get(k); if (!l) { if (this.cuts.size > 400) this.cuts.clear(); this.cuts.set(k, l = arc(a, b, CUTS)); } return l; }
 	changed(): void { this.host.changed(); }
 	draw(): void {
-		const { canvas: c, globe, host } = this, w = c.clientWidth, h = c.clientHeight, dpr = Math.min(devicePixelRatio || 1, 2); if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
-		const g = c.getContext("2d")!; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h); const { shown, verts } = this; if (!shown.length) return;
+		const { canvas: c } = this, w = c.clientWidth, h = c.clientHeight, dpr = Math.min(devicePixelRatio || 1, 2); if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+		const g = c.getContext("2d")!; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h); this.paint(g);
+	}
+	/** 今の視点で描く（CSS px）。画面の保存と印刷の絵にも、同じ物を描く */
+	private paint(g: CanvasRenderingContext2D): void {
+		const { globe, host, shown, verts } = this; if (!shown.length) return;
 		const eye = globe.projector(), put = (p: LonLat): V3 => globe.place(p, globe.heightAt(p) ?? 0), at = (p: LonLat): Px | null => eye.at(put(p)), closed = !!host.closed && shown.length > 2;
 		g.lineJoin = g.lineCap = "round"; g.lineWidth = 2; g.strokeStyle = host.look.line;
 		const edges = shown.flatMap((a, i): LonLat[][] => { const b = shown[i + 1] ?? (closed ? shown[0] : null); return b ? [this.edge(a, b)] : []; });

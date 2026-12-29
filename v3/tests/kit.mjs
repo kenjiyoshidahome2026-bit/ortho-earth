@@ -1,6 +1,6 @@
 // 地図の道具を、本物の頁で動かす：右クリックの一覧、計測、断面図、長押し、Esc。絵は tests/shots/。使い方：npm run demo → CHROMIUM=… node tests/kit.mjs
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 
@@ -19,7 +19,7 @@ const at = (page, lon, lat) => page.evaluate(p => globe.project(p), [lon, lat]),
 const bar = page => page.locator(".kit-bar output").innerText();
 
 await step("menu", async () => {
-	const page = await open("#12/35.68/139.76"); await page.mouse.click(400, 300, { button: "right" }); const menu = page.locator(".kit-menu"); await menu.waitFor(); assert.deepEqual(await menu.locator("span").allInnerTexts(), ["この地点へ寄る", "座標をコピー", "距離・面積を測る", "断面図"]); await shot(page, "kit-menu");
+	const page = await open("#12/35.68/139.76"); await page.mouse.click(400, 300, { button: "right" }); const menu = page.locator(".kit-menu"); await menu.waitFor(); assert.deepEqual(await menu.locator("span").allInnerTexts(), ["この地点へ寄る", "座標をコピー", "距離・面積を測る", "断面図", "画面を画像で保存", "平面図を印刷", "この視点をQRで共有", "全画面表示"]); await shot(page, "kit-menu");
 	const want = await page.evaluate(() => globe.unproject(400, 300)); await menu.locator("button").nth(1).click(); await page.waitForTimeout(200); const [lat, lon] = (await page.evaluate(() => navigator.clipboard.readText())).split(", ").map(Number); assert.ok(Math.abs(lat - want[1]) < 1e-6 && Math.abs(lon - want[0]) < 1e-6); assert.match(await page.locator("#message").innerText(), /^コピーしました/);
 	await page.mouse.click(5, 690, { button: "right" }); const b = await menu.boundingBox(); assert.ok(b.x >= 0 && b.y + b.height <= 700); await page.keyboard.press("Escape"); assert.equal(await menu.count(), 0); assert.ok(!await page.locator("#settings").evaluate(d => d.open), "Esc closes only the menu");
 	// 右ドラッグは、回す・傾けるまま
@@ -47,4 +47,25 @@ await step("touch", async () => {
 	const tap = async (x, y) => { await t("touchStart", x, y); await t("touchEnd"); }; await tap(120, 300); await page.waitForTimeout(500); await tap(300, 380); await page.waitForTimeout(120); await tap(303, 382); await page.waitForFunction(() => document.querySelector(".kit-bar.open") && !/取得中/.test(document.querySelector(".kit-bar output").innerText), null, { timeout: 60000 }); await shot(page, "kit-phone"); await page.context().close();
 });
 await step("moon", async () => { const page = await open("#moon/3/0/0"); await page.mouse.click(500, 350, { button: "right" }); await page.locator(".kit-menu button").nth(2).click(); await page.locator(".kit-bar").waitFor(); await press(page, 0, 0); await press(page, 10, 0); const [, km] = /L = ([\d.]+) km/.exec(await bar(page)); assert.ok(Math.abs(km - 303.2) < 4, km); await page.context().close(); });
+await step("save", async () => {
+	const page = await open("#12/35.68/139.76"); await page.keyboard.press("m"); await page.locator(".kit-bar").waitFor(); for (const p of [[139.70, 35.65], [139.80, 35.65], [139.80, 35.71]]) await press(page, ...p);
+	const [d] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Control+s")]); assert.match(d.suggestedFilename(), /^ortho-earth-.*\.webp$/); const file = readFileSync(await d.path()); assert.equal(file.subarray(8, 12).toString(), "WEBP"); writeFileSync(new URL("kit-save.webp", out), file); await page.context().close();
+});
+await step("share", async () => {
+	const page = await open("#13.5/35.68/139.76/40t"); await page.mouse.click(400, 300, { button: "right" }); await page.locator(".kit-menu button", { hasText: "QR" }).click(); const card = page.locator(".kit-card"); await card.waitFor(); const url = await card.locator("small").innerText(); assert.match(url, /#13\.50\/35\.68000\/139\.76000\/40t$/); await card.screenshot({ path: new URL("kit-qr.png", out).pathname });
+	await card.getByText("共有URLをコピー").click(); assert.equal(await page.evaluate(() => navigator.clipboard.readText()), url); await page.keyboard.press("Escape"); await page.waitForTimeout(200); assert.equal(await card.count(), 0); assert.ok(!await page.locator("#settings").evaluate(d => d.open)); await page.context().close();
+});
+await step("print", async () => {
+	const page = await open("#14/35.681/139.767/50t/30r", { query: "lang=ja" }), done = () => page.waitForFunction(() => { const i = document.querySelector(".kit-card img"); return i?.src && !i.classList.contains("busy") && !document.querySelector(".kit-card select").disabled; }, null, { timeout: 90000 }), before = await page.evaluate(() => ({ hash: location.hash, v: { ...globe.view } }));
+	await page.keyboard.press("Control+p"); await done(); assert.equal(await page.locator(".kit-card p").innerText(), ""); await page.locator(".kit-card select").nth(2).selectOption("10000"); await page.waitForTimeout(100); await done(); await page.screenshot({ path: new URL("kit-print.png", out).pathname });
+	const src = await page.evaluate(async () => { const b = await (await fetch(document.querySelector(".kit-card img").src)).arrayBuffer(); let s = ""; for (const c of new Uint8Array(b)) s += String.fromCharCode(c); return btoa(s); }); writeFileSync(new URL("kit-sheet.png", out), Buffer.from(src, "base64"));
+	const [d] = await Promise.all([page.waitForEvent("download"), page.getByText("PDF", { exact: false }).click()]), pdf = readFileSync(await d.path()).toString("latin1"); assert.match(d.suggestedFilename(), /^plan-map_1-10000_A4_/); assert.match(pdf, /MediaBox \[0 0 841\.89 595\.28\]/);
+	await page.keyboard.press("Escape"); await page.waitForTimeout(500); const after = await page.evaluate(() => ({ hash: location.hash, v: { ...globe.view }, light: globe.light })); assert.ok(after.light); for (const k of Object.keys(before.v)) assert.ok(Math.abs(after.v[k] - before.v[k]) < 1e-3, `${k}: ${before.v[k]} / ${after.v[k]}`); assert.equal(after.hash, before.hash);
+	// 紙の幅に見合う距離が写っている
+	const span = await page.evaluate(async () => { const r = await globe.plan({ zoom: 15, w: 800, h: 500, ratio: 1 }); return [r.canvas.width, r.canvas.height, ...r.corners[0], ...r.corners[1]]; }), { distance } = await import("../kit/geodesic.ts"), m = distance([span[2], span[3]], [span[4], span[5]]), want = 2 * Math.PI * 6378137 / 256 / 2 ** 15 * 800; assert.deepEqual(span.slice(0, 2), [800, 500]); assert.ok(Math.abs(m / want - 1) < 0.001, `${m} / ${want}`); await page.context().close();
+});
+await step("here", async () => {
+	const page = await open("#5/35.68/139.76", { geolocation: { longitude: 139.767, latitude: 35.681 }, permissions: ["geolocation"] }); await page.locator("#here").click(); await page.waitForFunction(() => globe.view.zoom > 14.99, null, { timeout: 60000 }); await page.waitForTimeout(800); const b = await page.locator(".here").boundingBox(); assert.ok(Math.abs(b.x + 17 - 500) < 3 && Math.abs(b.y + 17 - 350) < 3, JSON.stringify(b)); await shot(page, "kit-here");
+	await page.evaluate(() => globe.jumpTo({ lon: -40, lat: -35, zoom: 2 })); await page.waitForTimeout(300); assert.ok(await page.locator(".here").isHidden(), "behind the globe"); await page.keyboard.press("@"); assert.equal(await page.locator(".here").count(), 0); await page.context().close();
+});
 await browser.close(); await server.close(); process.exit(failed ? 1 : 0);
