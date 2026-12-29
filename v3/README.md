@@ -54,7 +54,7 @@ shadow.ts  影の絵の範囲
 models.ts  建物ごとの細かい形（LoD3）を選んで読み、タイルの棟と入れ替える（glb.ts＝GLB の読み方・footprint.ts＝外形の内外）
 style.ts   色と太さ               sources.ts  束の置き場
 maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts GeoJSON の層 / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
-drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札
+drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / tiles.ts メルカトルのタイルを開く口
 save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
 ```
 
@@ -108,7 +108,16 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 面の境をまたぐ大きい地物は、タイルの周りに切ってから描く（`src/clip.ts`）。
 - 地物が自分で持つ色（GeoJSON の simplestyle＝`fill`・`fill-opacity`・`stroke`・`stroke-opacity`・`stroke-width`・`marker-color`。KML の Style も同じ名前で届く）で描く。無い地物は既定の色。引いた時の間引いた形にも、この 6 つの属性だけは残す。
 - 押した地物は青い印で囲み、属性の札を出す（`globe.pick` → 知らせは `feature`）。点・線・面の順に選び、建物より先。ファイルを読み直して当てるのは押した時だけ＝押さない間の負荷は無い。`?over=` のタイルは対象外。
-- まだ無い物：画像・時刻で動く軌跡・押し出しと模型・点群・メルカトルのタイル。
+- まだ無い物：画像・時刻で動く軌跡・押し出しと模型・点群。
+
+### メルカトルのタイル
+
+- EqualTiles とは別の読み手（`src/mercator.ts`。使う時だけ worker が読み込む）。`.pmtiles`・`.mbtiles` を落とすか、頁の URL に `?xyz=https://…/{z}/{x}/{y}.png`（下から数える `{-y}` も可。`&xyzmin=`・`&xyzmax=` は v2 と同じ、`&xyzattr=` は出典の文）か `?pmtiles=https://…` を付ける。
+- 敷けるのは 1 つで、開いたファイルの下に入る。道の線・地名・建物は、その上に残る（v2 と同じ）。入り切りは重ねるデータのスイッチ、外すのは設定の画面のボタン。
+- 絵のタイルは、地面の 1 枚（HEALPix の升）ごとに画素を引き直す。段は画面の細かさで選び、無いタイルは 4 段まで粗い所を引き伸ばす。緯度 85 度より極の側は、メルカトルに無いので下の地図のまま。
+- ベクトルタイル（MVT）は、層の名前から決めた色で描く（style.json は読まない）。押せば属性の札が出る。v2 は MVT の MBTiles を断る。
+- PMTiles は要る所だけを Range で読む。MBTiles は 1 度だけ全部を読み、番地の順に並べ直す。
+- 相手のサーバーが他の頁からの読み込み（CORS）を許していないと、何も出ない（わけはブラウザのコンソールに出る）。
 
 ## 保存とオフライン（オプション）
 

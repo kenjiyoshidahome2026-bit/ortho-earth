@@ -8,6 +8,7 @@ import type { Shape } from "./geopbf.ts";
 import { TEX, jacobian } from "./ground.ts";
 import { dot, ecef, frameAt, sub, tilePoint, tileSide } from "./math.ts";
 import type { LonLat } from "./math.ts";
+import type { Mercator, MercatorReader } from "./mercator.ts";
 import { paintCells, readCells } from "./overview.ts";
 import type { Cells } from "./overview.ts";
 
@@ -29,13 +30,13 @@ export interface Local {
 }
 interface Index { kind: string; name?: string; description?: string; license?: string; attribution?: string; /** 利用の条件や注意の全文（設定の画面に出す・改行と https の URL はそのまま効く） */ notes?: string; style?: OverlayStyle; maxOrder: number; /** 引いた時に描く集計（overview.ts） */ overview?: { file: string; order: number }; tiles: [order: number, npix: number, features: number, bytes: number, /** 地物が升の外へはみ出す長さ（升の 1 辺＝1）。無ければ 1 と見る */ reach?: number][] }
 /** 地物。xy＝基底の面の中の 0〜1。面を跨ぐ物だけは null で、代わりに ll＝経緯度を持つ */
-interface Item { type: Shape["type"]; ll: Float64Array[] | null; xy: Float64Array[] | null; face: number; rank: number; color: string | null; look?: Look; box: [number, number, number, number] }
+export interface Item { type: Shape["type"]; ll: Float64Array[] | null; xy: Float64Array[] | null; face: number; rank: number; color: string | null; look?: Look; box: [number, number, number, number] }
 
 /** 地物が自分で持つ色（GeoJSON の simplestyle。KML の Style も、geopbf が同じ名前の属性にする）。v2 と同じ名前を読む */
 export const STYLES = ["fill", "fill-opacity", "stroke", "stroke-opacity", "stroke-width", "marker-color"] as const;
 export interface Look { fill: string; alpha: number; line: string; lineAlpha: number; width: number; dot: string }
 /** 押した所の地物。shapes＝選んだ印に描く形（点は多くても数千に間引く） */
-export interface Feature { props: Shape["props"]; shapes: Pick<Shape, "type" | "parts">[] }
+export interface Feature { /** 在った層（ベクトルタイルだけ） */ layer?: string; props: Shape["props"]; shapes: Pick<Shape, "type" | "parts">[] }
 
 /** 引いた時、この段数だけ細かい段のタイルまで読む（4 枚と、要る隣）。それより細かい物は、まだ点にしか見えない */
 const AHEAD = 1;
@@ -133,6 +134,37 @@ export function unfold(order: number, npix: number): (lon: number, lat: number) 
 	};
 }
 
+type Ctx = OffscreenCanvasRenderingContext2D;
+/** 地物を、order/npix の絵に描く。何か描けば true */
+export function paintItems(g: Ctx, list: Item[], { fill: fills = 0.4, width: wide = 1.2, radius = 4 }: OverlayStyle, order: number, npix: number, dpr: number): boolean {
+	const c = cellOf(order, npix), n = 2 ** order, m = PAD, side = tileSide(order), [ja, jb, jc, jd] = jacobian(order, npix).map(v => v / side), det = ja * jd - jb * jc, z = unfold(order, npix), near = around(order, npix); let any = false;
+	// ペン先と点の丸だけ、升の歪みの逆に変える（地面の上で丸くなる）
+	const pen = (): void => g.setTransform(jd / det, -jb / det, -jc / det, ja / det, 0, 0); g.lineCap = g.lineJoin = "round";
+	for (const it of list) {
+		let parts: Float64Array[]; const { look } = it, fill = look?.alpha ?? fills, width = look?.width ?? wide, color = !look ? it.color! : it.type === 0 ? look.dot : it.type === 1 ? look.line : look.fill;
+		if (it.xy && it.face === c.face) {
+			const [x0, y0, x1, y1] = it.box; if (x0 * n - c.ix > 1 + m || x1 * n - c.ix < -m || y0 * n - c.iy > 1 + m || y1 * n - c.iy < -m) continue;
+			// 引いて数画素になった物は、箱で塗る（1 つずつ縁を引くと遅い）
+			if (it.type === 2 && (x1 - x0) * n * TEX < SMALL && (y1 - y0) * n * TEX < SMALL) { any = true; ink(g, look && !fill ? look.line : color); g.globalAlpha = Math.min(1, look && !fill ? look.lineAlpha * 0.5 : fill * 1.7); g.fillRect((x0 * n - c.ix) * TEX, (y0 * n - c.iy) * TEX, Math.max(1, (x1 - x0) * n * TEX), Math.max(1, (y1 - y0) * n * TEX)); g.globalAlpha = 1; continue; }
+			parts = it.xy.map(p => p.map((v, i) => (v * n - (i % 2 ? c.iy : c.ix)) * TEX));
+		} else {
+			let a = Infinity, b = Infinity, d = -Infinity, e = -Infinity;
+			const ll = it.ll ?? it.xy!.map(p => { const q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 2) [q[i], q[i + 1]] = xyfToLonLat(it.face, p[i], p[i + 1]) as LonLat; return q; });
+			parts = (it.type ? ll.flatMap(p => near(p, it.type === 2)) : ll).map(p => { const q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 2) { const [u, v] = z(p[i], p[i + 1]); q[i] = u * TEX; q[i + 1] = v * TEX; a = Math.min(a, u); b = Math.min(b, v); d = Math.max(d, u); e = Math.max(e, v); } return q; });
+			if (!parts.length || a > 1 + m || d < -m || b > 1 + m || e < -m) continue;
+		}
+		any = true; g.beginPath(); ink(g, color);
+		if (it.type === 0) {
+			for (const p of parts) for (let i = 0; i < p.length; i += 2) { g.save(); g.translate(p[i], p[i + 1]); g.transform(jd / det, -jb / det, -jc / det, ja / det, 0, 0); g.beginPath(); g.arc(0, 0, radius * dpr, 0, 7); g.fill(); g.strokeStyle = "#fff"; g.lineWidth = dpr; g.stroke(); g.restore(); }
+			continue;
+		}
+		for (const p of parts) { for (let i = 0; i < p.length; i += 2) if (i) g.lineTo(p[i], p[i + 1]); else g.moveTo(p[i], p[i + 1]); if (it.type === 2) g.closePath(); }
+		if (it.type === 2 && fill > 0) { g.globalAlpha = fill; g.fill("evenodd"); g.globalAlpha = 1; }
+		if (width > 0) { g.save(); if (look) { ink(g, look.line); g.globalAlpha = look.lineAlpha; } pen(); g.lineWidth = width * dpr; g.stroke(); g.restore(); }
+	}
+	return any;
+}
+
 /** 重ねる物 1 つの読み手 */
 class Reader {
 	readonly index: Index; private url: string; private get: typeof fetch; protected style: OverlayStyle; protected kept = new Lru<Item[]>(48); private there: Map<string, number | undefined>; private orders: number[];
@@ -157,34 +189,7 @@ class Reader {
 		const got = await Promise.all(keys.map(k => this.kept.get(k, () => this.read(k)).catch(() => { lost = true; return NONE; })));
 		return { list: got.flat().filter(i => i.color).sort((a, b) => a.rank - b.rank), lost };
 	}
-	paint(g: OffscreenCanvasRenderingContext2D, list: Item[], order: number, npix: number, dpr: number): boolean {
-		const { fill: fills = 0.4, width: wide = 1.2, radius = 4 } = this.style, c = cellOf(order, npix), n = 2 ** order, m = PAD, side = tileSide(order), [ja, jb, jc, jd] = jacobian(order, npix).map(v => v / side), det = ja * jd - jb * jc, z = unfold(order, npix), near = around(order, npix); let any = false;
-		// ペン先と点の丸だけ、升の歪みの逆に変える（地面の上で丸くなる）
-		const pen = (): void => g.setTransform(jd / det, -jb / det, -jc / det, ja / det, 0, 0); g.lineCap = g.lineJoin = "round";
-		for (const it of list) {
-			let parts: Float64Array[]; const { look } = it, fill = look?.alpha ?? fills, width = look?.width ?? wide, color = !look ? it.color! : it.type === 0 ? look.dot : it.type === 1 ? look.line : look.fill;
-			if (it.xy && it.face === c.face) {
-				const [x0, y0, x1, y1] = it.box; if (x0 * n - c.ix > 1 + m || x1 * n - c.ix < -m || y0 * n - c.iy > 1 + m || y1 * n - c.iy < -m) continue;
-				// 引いて数画素になった物は、箱で塗る（1 つずつ縁を引くと遅い）
-				if (it.type === 2 && (x1 - x0) * n * TEX < SMALL && (y1 - y0) * n * TEX < SMALL) { any = true; ink(g, look && !fill ? look.line : color); g.globalAlpha = Math.min(1, look && !fill ? look.lineAlpha * 0.5 : fill * 1.7); g.fillRect((x0 * n - c.ix) * TEX, (y0 * n - c.iy) * TEX, Math.max(1, (x1 - x0) * n * TEX), Math.max(1, (y1 - y0) * n * TEX)); g.globalAlpha = 1; continue; }
-				parts = it.xy.map(p => p.map((v, i) => (v * n - (i % 2 ? c.iy : c.ix)) * TEX));
-			} else {
-				let a = Infinity, b = Infinity, d = -Infinity, e = -Infinity;
-				const ll = it.ll ?? it.xy!.map(p => { const q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 2) [q[i], q[i + 1]] = xyfToLonLat(it.face, p[i], p[i + 1]) as LonLat; return q; });
-				parts = (it.type ? ll.flatMap(p => near(p, it.type === 2)) : ll).map(p => { const q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 2) { const [u, v] = z(p[i], p[i + 1]); q[i] = u * TEX; q[i + 1] = v * TEX; a = Math.min(a, u); b = Math.min(b, v); d = Math.max(d, u); e = Math.max(e, v); } return q; });
-				if (!parts.length || a > 1 + m || d < -m || b > 1 + m || e < -m) continue;
-			}
-			any = true; g.beginPath(); ink(g, color);
-			if (it.type === 0) {
-				for (const p of parts) for (let i = 0; i < p.length; i += 2) { g.save(); g.translate(p[i], p[i + 1]); g.transform(jd / det, -jb / det, -jc / det, ja / det, 0, 0); g.beginPath(); g.arc(0, 0, radius * dpr, 0, 7); g.fill(); g.strokeStyle = "#fff"; g.lineWidth = dpr; g.stroke(); g.restore(); }
-				continue;
-			}
-			for (const p of parts) { for (let i = 0; i < p.length; i += 2) if (i) g.lineTo(p[i], p[i + 1]); else g.moveTo(p[i], p[i + 1]); if (it.type === 2) g.closePath(); }
-			if (it.type === 2 && fill > 0) { g.globalAlpha = fill; g.fill("evenodd"); g.globalAlpha = 1; }
-			if (width > 0) { g.save(); if (look) { ink(g, look.line); g.globalAlpha = look.lineAlpha; } pen(); g.lineWidth = width * dpr; g.stroke(); g.restore(); }
-		}
-		return any;
-	}
+	paint(g: Ctx, list: Item[], order: number, npix: number, dpr: number): boolean { return paintItems(g, list, this.style, order, npix, dpr); }
 }
 const bytesOf = async (b: Blob): Promise<Uint8Array> => new Uint8Array(await b.arrayBuffer());
 /** 頁で開いたファイルの読み手。引いた所は間引いた全部、寄った所は升ごと */
@@ -215,12 +220,14 @@ class LocalReader extends Reader {
 }
 /** 重ねる物の全部 */
 export class Overlays {
-	private fixed: Reader[] = []; private local: LocalReader | null = null;
+	private fixed: Reader[] = []; private local: LocalReader | null = null; private merc: Promise<MercatorReader> | null = null;
 	private get list(): Reader[] { return this.local ? [...this.fixed, this.local] : this.fixed; }
 	/** 頁で開いたファイル（1 つだけ・前の物と入れ替わる）。null＝外す */
 	setLocal(l: Local | null): void { this.local = l && new LocalReader(l); }
-	/** 開いたファイルの、押した所の地物 */
-	async touch(lon: number, lat: number, reach: number): Promise<Feature | null> { return this.local?.touch(lon, lat, reach) ?? null; }
+	/** メルカトルのタイル（1 つだけ・開いたファイルの下に敷く）。読み手は使う時だけ読み込む */
+	setMercator(m: Mercator | null): void { this.merc = m && import("./mercator.ts").then(k => new k.MercatorReader(m)); }
+	/** 開いたファイルか、メルカトルのベクトルタイルの、押した所の地物 */
+	async touch(lon: number, lat: number, reach: number): Promise<Feature | null> { return await this.local?.touch(lon, lat, reach) ?? await (await this.merc)?.touch(lon, lat, reach) ?? null; }
 	/** 目録を読む。読めない物は無い物として続け、わけを problems に足す */
 	async open(from: Overlay[], problems: string[]): Promise<{ names: string[]; attribution: string[]; notes: string[] }> {
 		const got = await Promise.all(from.map(async o => {
@@ -234,9 +241,9 @@ export class Overlays {
 	}
 	/** 地面の 1 枚に貼る絵。何も掛からなければ null */
 	async picture(order: number, npix: number, dpr: number): Promise<{ image: ImageBitmap | null; lost: boolean }> {
-		const { list } = this; if (!list.length) return { image: null, lost: false };   // 待つ間に入れ替わっても、同じ並びで描く
-		const all = await Promise.all(list.map(async r => r.coarse(order) ? { list: NONE, ...await r.cells().then(cells => ({ cells, lost: false }), () => ({ cells: [], lost: true })) } : { cells: [], ...await r.around(order, npix) })), lost = all.some(a => a.lost); if (!all.some(a => a.list.length || a.cells.length)) return { image: null, lost };
-		const cv = new OffscreenCanvas(TEX, TEX), g = cv.getContext("2d")!; let any = false;
+		const { list, merc } = this; if (!list.length && !merc) return { image: null, lost: false };   // 待つ間に入れ替わっても、同じ並びで描く
+		const [under, all] = await Promise.all([merc?.then(m => m.picture(order, npix, dpr)), Promise.all(list.map(async r => r.coarse(order) ? { list: NONE, ...await r.cells().then(cells => ({ cells, lost: false }), () => ({ cells: [], lost: true })) } : { cells: [], ...await r.around(order, npix) }))]), lost = !!under?.lost || all.some(a => a.lost); if (!under?.draw && !all.some(a => a.list.length || a.cells.length)) return { image: null, lost };
+		const cv = new OffscreenCanvas(TEX, TEX), g = cv.getContext("2d")!; let any = under?.draw?.(g) ?? false;
 		list.forEach((r, i) => { if (all[i].cells.length ? paintCells(g, all[i].cells, r.index.overview!.order, order, npix, TEX) : r.paint(g, all[i].list, order, npix, dpr)) any = true; });
 		return { image: any ? cv.transferToImageBitmap() : null, lost };
 	}
