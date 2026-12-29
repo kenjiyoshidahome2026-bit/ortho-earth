@@ -132,7 +132,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	return V(pos, uv, p, h, select(offset.w, offset.w - 4.0, copy), to.w);
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
-	if (abs(v.lon) > 3.1415927) { discard; }
+	/*TORN*/
 	let m = vec2f(textureDimensions(slopes)); var slope = textureSample(slopes, smp, (v.uv * (m - 2.0) + 1.0) / m).rg;
 	let stretch = 1.0 / (512.0 * max(length(fwidth(v.uv)), 1e-7));   // 絵の 1 画素が画面の何画素か
 	/*MELT*/
@@ -162,8 +162,9 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	return vec4f(haze(c, v.p), 1.0);
 }
 `;
-/** 溶けて替わる途中の地面：画素を間引く。現れる側と消える側で同じ模様を使う＝合わせると隙間も重なりも無い（間引いた画素には、下敷きが出る） */
-export const GROUND_MELT = GROUND.replace("/*MELT*/", "let grain = fract(52.9829189 * fract(dot(floor(v.pos.xy), vec2f(0.06711056, 0.00583715)))); let gone = select((grain + v.fade) < 0.0, (grain - v.fade) >= 0.0, v.fade > 0.0); if (gone) { discard; }");
+/** 画素を捨てる地面（discard は、書いてあるだけで GPU の隠面消去を止める＝要る時だけ使う）：平らな世界地図の左右の端の外と、溶けて替わる途中。
+ *  溶ける途中：画素を間引く。現れる側と消える側で同じ模様を使う＝合わせると隙間も重なりも無い（間引いた画素には、下敷きが出る） */
+export const GROUND_MELT = GROUND.replace("/*TORN*/", "if (abs(v.lon) > 3.1415927) { discard; }").replace("/*MELT*/", "let grain = fract(52.9829189 * fract(dot(floor(v.pos.xy), vec2f(0.06711056, 0.00583715)))); let gone = select((grain + v.fade) < 0.0, (grain - v.fade) >= 0.0, v.fade > 0.0); if (gone) { discard; }");
 /** 道：線分 1 本を、地面に寝かせた両端の丸い帯で描く。番号 k＝種類 ×2（縁なら ＋1）＝instance の頭に積む */
 export const ROAD = COMMON + byRoad("f32", "width", r => steps(r.width)) + byRoad("f32", "extra", r => r.casing ? steps(r.casing.add) : "0.0") + byRoad("f32", "begin", r => r.from.toFixed(1)) + byRoad("f32", "ends", r => (r.to ?? 99).toFixed(1)) + byRoad("f32", "soft", r => (r.soft ?? 1).toFixed(1)) + byRoad("f32", "edged", r => (r.casing?.from ?? 99).toFixed(1)) + byRoad("vec3f", "fill", r => color(r.color)) + byRoad("vec3f", "edge", r => color(r.casing?.color ?? r.color)) + /* wgsl */`
 @group(1) @binding(0) var<uniform> K: vec4u;   // x＝道の種類・y＝縁なら 1
@@ -184,7 +185,6 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	return V(pos, vec2f(q.x * len + out, across), select(p, mix(a0, b0, q.x) + offset.xyz, F.chart.w > 0.0), vec2f(hw, len), run, mix(ca.w, cb.w, q.x));   // 昼夜は、地球の上の場所で決まる
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
-	if (abs(v.lon) > 3.1415927) { discard; }
 	let ux = vec2f(dpdx(v.uv.x), dpdy(v.uv.x)); let vx = vec2f(dpdx(v.uv.y), dpdy(v.uv.y));
 	let q = vec2f(select(0.0, min(v.uv.x, 0.0), v.run.z >= ${ROUND}.0) + select(0.0, max(v.uv.x - v.size.y, 0.0), v.run.w >= ${ROUND}.0), v.uv.y); let d = length(q);
 	let g = select(vec2f(0.0, 1.0), q / d, d > 1e-6); let step = max(length(ux * g.x + vx * g.y), 1e-6);   // 縁の向きに 1 画素（端末）進むと何 m か
@@ -197,7 +197,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	let sat = F.grow.w;   // 衛星の絵の上：国境は明るい線・川は絵に写っている
 	if (K.x == 0u) { cover *= 1.0 - sat; } else if (K.x < 3u) { cover *= 1.0 - 0.5 * sat; c = mix(c, ${color(SATELLITE.line)}, sat); } else if (K.x < ${ROADS.findIndex(r => r.kinds[0] === "path")}u) { c = mix(c, ${color(SATELLITE.line)}, sat); }
 	c = mix(c, dim(c) + vec3f(0.32, 0.24, 0.13) * clamp((c.r - c.b) * 4.0, 0.0, 1.0), dusk(v.p) * select(1.0, 1.0 - 0.3 * sat, K.x > 0u && K.x < 3u));   // 夜の道は、街灯に照らされた落ち着いた茶。衛星の絵の国境は、夜も読める明るさを残す
-	return vec4f(haze(c, v.p), cover);
+	return vec4f(haze(c, v.p), select(cover, 0.0, abs(v.lon) > 3.1415927));   // 捨てずに透かす＝discard は GPU の隠面消去を止める
 }
 `;
 export const BUILDING = COMMON + /* wgsl */`

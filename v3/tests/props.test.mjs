@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { cellOf, lonLatToNest, lonLatToXYF } from "equaltiles";
 import { buildBuildings } from "../src/buildings.ts";
 import { Data, Heights } from "../src/data.ts";
-import { GRID, GROUND_STRIDE, tileCenter } from "../src/ground.ts";
-import { ROUND, buildLines } from "../src/lines.ts";
+import { GRID, GROUND_STRIDE, TEX, tileCenter } from "../src/ground.ts";
+import { ROUND, buildLines, thin } from "../src/lines.ts";
 import { ecef, len, sub, tilePoint, tileSide } from "../src/math.ts";
 import { MODELS, TOWER, buildPower, buildTrees, models } from "../src/props.ts";
 
@@ -45,14 +45,24 @@ test("建物の直しの束に木が無ければ、元の束の木を残す", as
 	data.blds = [v(new Map([["buildings", "old"], ["trees", "trees"]])), v(new Map([["buildings", "new"]]))];
 	const t = await data.buildings(O, ID); assert.equal(t.get("buildings"), "new"); assert.equal(t.get("trees"), "trees");
 });
-test("道：網の目で切った線分は切れ目なく続き、曲がり角は斜めに突き合わせ、端だけ丸い", () => {
-	const size = (GRID + 1) ** 2 + 4 * (GRID + 1), mesh = new Float32Array(size * GROUND_STRIDE / 4), center = tileCenter(O, ID);
-	for (let r = 0, i = 0; r <= GRID; r++) for (let c = 0; c <= GRID; c++, i++) mesh.set(sub(ecef(...at(c / GRID, r / GRID), 5), center), i * 5);
-	const l = buildLines([{ order: O, data: layer(feature(1, { kind: "major_road" }, [0.1, 0.1, 0.4, 0.12, 0.6, 0.3])) }], O, ID, 1, mesh.buffer), s = new Float32Array(l.segments), n = s.length / 10;
-	assert.ok(n > 10); assert.equal(s[8], ROUND); assert.equal(s[(n - 1) * 10 + 9], ROUND);
-	let turns = 0;
-	for (let i = 1; i < n; i++) { const a = s.subarray((i - 1) * 10, i * 10), b = s.subarray(i * 10, (i + 1) * 10); assert.deepEqual([...a.subarray(3, 6)], [...b.subarray(0, 3)]); assert.equal(a[9], b[8]); if (Math.abs(a[9]) > 0.1) turns++; else assert.ok(Math.abs(a[9]) < 0.01, a[9]); }
-	assert.equal(turns, 1);
+test("道：線分は切れ目なく続き、曲がり角は斜めに突き合わせ、端だけ丸い。平らな所は間引き、起伏には網の目ごとに沿う", () => {
+	const size = (GRID + 1) ** 2 + 4 * (GRID + 1), center = tileCenter(O, ID), slack = tileSide(O) / TEX * 0.1;
+	const build = height => { const mesh = new Float32Array(size * GROUND_STRIDE / 4); for (let r = 0, i = 0; r <= GRID; r++) for (let c = 0; c <= GRID; c++, i++) mesh.set(sub(ecef(...at(c / GRID, r / GRID), height(c, r)), center), i * 5);
+		const l = buildLines([{ order: O, data: layer(feature(1, { kind: "major_road" }, [0.1, 0.1, 0.4, 0.12, 0.6, 0.3])) }], O, ID, 1, mesh.buffer), s = new Float32Array(l.segments); return { s, n: s.length / 10 }; };
+	const flat = build(() => 5), rough = build((c, r) => 5 + 8 * ((c + r) % 2)); assert.equal(flat.n, 2); assert.ok(rough.n > 40, rough.n);
+	for (const { s, n } of [flat, rough]) {
+		assert.equal(s[8], ROUND); assert.equal(s[(n - 1) * 10 + 9], ROUND);
+		for (let i = 1; i < n; i++) { const a = s.subarray((i - 1) * 10, i * 10), b = s.subarray(i * 10, (i + 1) * 10); assert.deepEqual([...a.subarray(3, 6)], [...b.subarray(0, 3)]); assert.equal(a[9], b[8]); assert.ok(b[6] > a[6]); }
+	}
+	assert.ok(Math.abs(flat.s[9]) > 0.1 && flat.s[9] < ROUND);
+	// 平らな所の間引き：角（0.4, 0.12）は残り、線分の途中も網からずれない
+	assert.ok(len(sub([...flat.s.subarray(3, 6)], sub(ecef(...at(0.4, 0.12), 5), center))) < 2 * slack);
+});
+test("線の間引き：ずれの大きい点だけ残す", () => {
+	const p = l => l.flatMap(([x, y, z]) => [x, y, z, 0, 0]);
+	assert.deepEqual(thin(p([[0, 0, 0], [1, 0.05, 0], [2, 0, 0.05], [3, 0, 0]]), 0.1), [0, 3]);
+	assert.deepEqual(thin(p([[0, 0, 0], [1, 0, 0.5], [2, 0, 0], [3, 0, 0]]), 0.1), [0, 1, 2, 3]);
+	assert.deepEqual(thin(p([[0, 0, 0], [5, 0, 0], [0, 0, 0]]), 0.1), [0, 1, 2]); assert.deepEqual(thin([], 1), []);   // 行って戻る線
 });
 test("建物：坂の下の側でも、壁は地面より下まで届く。足元の高さは束の値のまま", async () => {
 	const slope = { at: x => 100 - 40 * x }, ring = [0.4, 0.4, 0.6, 0.4, 0.6, 0.6, 0.4, 0.6];
