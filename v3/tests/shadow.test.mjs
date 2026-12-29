@@ -24,6 +24,11 @@ test("the window is kept through a small move, and replaced by a large one or a 
 	const sun = sunAt(31, 180), w = sunWindow(look(), sun, null, SIZE);
 	assert.equal(sunWindow(look(), sun, w, SIZE), w); assert.equal(sunWindow(look({ lon: LON + 0.0005, zoom: 17.05 }), sun, w, SIZE), w);
 	for (const [o, s] of [[{ lon: LON + 0.02 }, sun], [{ zoom: 18 }, sun], [{ zoom: 16.5 }, sun], [{ pitch: 0 }, sun], [{}, sunAt(31, 180.5)]]) assert.notEqual(sunWindow(look(o), s, w, SIZE), w);
-	const next = sunWindow(look({ lon: LON + 0.02 }), sun, w, SIZE), step = 2 * w.near[0] / SIZE, k = dot(sub(next.c, w.c), w.x) / step; assert.ok(Math.abs(k - Math.round(k)) < 1e-3, `moved by whole texels: ${k}`);
+	const next = sunWindow(look({ lon: LON + 0.02 }), sun, w, SIZE), step = 2 * w.near.r[0] / SIZE, k = dot(sub(next.near.c, w.near.c), w.x) / step; assert.ok(Math.abs(k - Math.round(k)) < 1e-3, `moved by whole texels: ${k}`);
+});
+test("panning a little further replaces only the near map", () => {
+	const sun = sunAt(31, 180), w = sunWindow(look(), sun, null, SIZE), eye = look({ lon: LON + 0.0035 }), next = sunWindow(eye, sun, w, SIZE); assert.notEqual(next.near, w.near); assert.equal(next.far, w.far);
+	const p = along(ecef(LON, LAT), n, 300), old = look().pos, far = (a, e) => { const r = sunRows(a, e), q = clip(r, e, p); return [q[0] * r[12] + r[14], q[1] * r[13] + r[15], q[2]]; };
+	far(w, old).forEach((v, i) => assert.ok(Math.abs(v - far(next, eye.pos)[i]) < 1e-6, "the far map still reads the same"));
 });
 test("no shadow at night, full by day", () => { assert.equal(sunStrength(sunAt(0.5, 90), u), 0); assert.equal(sunStrength(sunAt(-20, 90), u), 0); assert.equal(sunStrength(sunAt(6, 120), u), 1); });

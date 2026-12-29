@@ -30,7 +30,7 @@ try {
 		for (let i = 0; i < on.length; i += 4) if (on[i] - off[i] > least) n++; globe.setClouds(true); return n / (on.length / 4); }, [top, bottom, least]); assert.ok(part > 0.05 && part < 0.99, `${what}: ${(part * 100).toFixed(1)}% is brighter`); };
 	// 太陽光を切った絵と比べて、暗い所が在る。止まっていれば影の絵は描き直さない
 	const shaded = async what => { const part = await page.evaluate(async () => {
-		await window.shot(null); const read = () => last.getContext("2d").getImageData(0, 0, last.width, last.height).data, on = read(), { range, at } = globe.gpu.sun; await window.shot(null); const kept = range && globe.gpu.sun.range === range && globe.gpu.sun.at === at;
+		await window.shot(null); const read = () => last.getContext("2d").getImageData(0, 0, last.width, last.height).data, on = read(), { range } = globe.gpu.sun, times = () => String(globe.gpu.sun.drawn.map(d => d?.at)), at = times(); await window.shot(null); const kept = range && globe.gpu.sun.range === range && times() === at;
 		globe.setLight(false); await window.shot(null); const off = read(); let n = 0; for (let i = 0; i < on.length; i += 4) if (off[i] - on[i] > 25) n++; globe.setLight(true); return [n / (on.length / 4), kept]; }); assert.ok(part[0] > 0.03 && part[0] < 0.9, `${what}: ${(part[0] * 100).toFixed(1)}% is in shadow`); assert.ok(part[1], "the shadow map is reused"); };
 	const only = process.argv[3]?.split(","), cases = {
 		globe: [{ lon: 137, lat: 30, zoom: 2.3, pitch: 0, bearing: 0 }, async () => { const c = await px(8, 8); assert.ok(c[2] < 80, `space is dark: ${c}`); const s = await px(600, 330); assert.ok(s[2] > s[0] + 20, `the Pacific is blue: ${s}`); }],

@@ -26,7 +26,7 @@ struct Frame {
 	sunY: vec4f,         // 同じく上
 	sunZ: vec4f,         // 同じく奥行き（0＝太陽の側）
 	sunFar: vec4f,       // 手前 → 遠くの 1 枚の倍率と、ずれ（0＝遠くは無い）
-	shade: vec4f,        // x＝影の濃さ 0〜1（0＝影の絵は無い）・yz＝手前と遠くの、影の絵の 1 画素 m
+	shade: vec4f,        // x＝影の濃さ 0〜1（0＝影の絵は無い）・yz＝手前と遠くの、影の絵の 1 画素 m・w＝1 なら縁をなめらかに（止まっている時）
 };
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var lampSmp: sampler;
@@ -137,7 +137,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	return V(pos, uv, p, h, select(offset.w, offset.w - 4.0, copy), to.w);
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
-	if (abs(v.lon) > 3.1415927) { discard; }
+	/*TORN*/
 	let m = vec2f(textureDimensions(slopes)); var slope = textureSample(slopes, smp, (v.uv * (m - 2.0) + 1.0) / m).rg;
 	let stretch = 1.0 / (512.0 * max(length(fwidth(v.uv)), 1e-7));   // 絵の 1 画素が画面の何画素か
 	/*MELT*/
@@ -167,8 +167,9 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	return vec4f(haze(c, v.p), 1.0);
 }
 `;
-/** 溶けて替わる途中の地面：画素を間引く。現れる側と消える側で同じ模様を使う＝合わせると隙間も重なりも無い（間引いた画素には、下敷きが出る） */
-export const GROUND_MELT = GROUND.replace("/*MELT*/", "let grain = fract(52.9829189 * fract(dot(floor(v.pos.xy), vec2f(0.06711056, 0.00583715)))); let gone = select((grain + v.fade) < 0.0, (grain - v.fade) >= 0.0, v.fade > 0.0); if (gone) { discard; }");
+/** 画素を捨てる地面（discard は、書いてあるだけで GPU の隠面消去を止める＝要る時だけ使う）：平らな世界地図の左右の端の外と、溶けて替わる途中。
+ *  溶ける途中：画素を間引く。現れる側と消える側で同じ模様を使う＝合わせると隙間も重なりも無い（間引いた画素には、下敷きが出る） */
+export const GROUND_MELT = GROUND.replace("/*TORN*/", "if (abs(v.lon) > 3.1415927) { discard; }").replace("/*MELT*/", "let grain = fract(52.9829189 * fract(dot(floor(v.pos.xy), vec2f(0.06711056, 0.00583715)))); let gone = select((grain + v.fade) < 0.0, (grain - v.fade) >= 0.0, v.fade > 0.0); if (gone) { discard; }");
 /** 道：線分 1 本を、地面に寝かせた両端の丸い帯で描く。番号 k＝種類 ×2（縁なら ＋1）＝instance の頭に積む */
 export const ROAD = COMMON + byRoad("f32", "width", r => steps(r.width)) + byRoad("f32", "extra", r => r.casing ? steps(r.casing.add) : "0.0") + byRoad("f32", "begin", r => r.from.toFixed(1)) + byRoad("f32", "ends", r => (r.to ?? 99).toFixed(1)) + byRoad("f32", "soft", r => (r.soft ?? 1).toFixed(1)) + byRoad("f32", "edged", r => (r.casing?.from ?? 99).toFixed(1)) + byRoad("vec3f", "fill", r => color(r.color)) + byRoad("vec3f", "edge", r => color(r.casing?.color ?? r.color)) + /* wgsl */`
 @group(1) @binding(0) var<uniform> K: vec4u;   // x＝道の種類・y＝縁なら 1
@@ -189,7 +190,6 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	return V(pos, vec2f(q.x * len + out, across), select(p, mix(a0, b0, q.x) + offset.xyz, F.chart.w > 0.0), vec2f(hw, len), run, mix(ca.w, cb.w, q.x));   // 昼夜は、地球の上の場所で決まる
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
-	if (abs(v.lon) > 3.1415927) { discard; }
 	let ux = vec2f(dpdx(v.uv.x), dpdy(v.uv.x)); let vx = vec2f(dpdx(v.uv.y), dpdy(v.uv.y));
 	let q = vec2f(select(0.0, min(v.uv.x, 0.0), v.run.z >= ${ROUND}.0) + select(0.0, max(v.uv.x - v.size.y, 0.0), v.run.w >= ${ROUND}.0), v.uv.y); let d = length(q);
 	let g = select(vec2f(0.0, 1.0), q / d, d > 1e-6); let step = max(length(ux * g.x + vx * g.y), 1e-6);   // 縁の向きに 1 画素（端末）進むと何 m か
@@ -202,26 +202,27 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	let sat = F.grow.w;   // 衛星の絵の上：国境は明るい線・川は絵に写っている
 	if (K.x == 0u) { cover *= 1.0 - sat; } else if (K.x < 3u) { cover *= 1.0 - 0.5 * sat; c = mix(c, ${color(SATELLITE.line)}, sat); } else if (K.x < ${ROADS.findIndex(r => r.kinds[0] === "path")}u) { c = mix(c, ${color(SATELLITE.line)}, sat); }
 	c = mix(c, dim(c) + vec3f(0.32, 0.24, 0.13) * clamp((c.r - c.b) * 4.0, 0.0, 1.0), dusk(v.p) * select(1.0, 1.0 - 0.3 * sat, K.x > 0u && K.x < 3u));   // 夜の道は、街灯に照らされた落ち着いた茶。衛星の絵の国境は、夜も読める明るさを残す
-	return vec4f(haze(c, v.p), cover);
+	return vec4f(haze(c, v.p), select(cover, 0.0, abs(v.lon) > 3.1415927));   // 捨てずに透かす＝discard は GPU の隠面消去を止める
 }
 `;
 /** 影の絵を読む：1＝日なた・0＝影。手前の範囲の縁から遠くの 1 枚へ移り、その外は日なた */
 const SUNLIT = /* wgsl */`
-@group(0) @binding(4) var sunMap: texture_depth_2d;   // 左半分＝手前・右半分＝遠く
+@group(0) @binding(4) var sunMap: texture_depth_2d_array;   // 0＝手前・1＝遠く
 @group(0) @binding(5) var sunSmp: sampler_comparison;
-fn shaded(q: vec3f, k: f32) -> f32 {   // 4 点（それぞれ 2×2 のならし）
-	let size = f32(textureDimensions(sunMap).y); let e = 1.0 / size; let uv = clamp(vec2f(q.x, -q.y) * 0.5 + 0.5, vec2f(2.0 * e), vec2f(1.0 - 2.0 * e)); var s = 0.0;
-	for (var i = 0; i < 4; i++) { let o = (vec2f(f32(i & 1), f32(i >> 1)) - 0.5) * 1.5 * e; s += textureSampleCompareLevel(sunMap, sunSmp, vec2f((uv.x + o.x + k) * 0.5, uv.y + o.y), q.z); }
+fn shaded(q: vec3f, k: i32) -> f32 {   // 4 点（それぞれ 2×2 のならし）。動いている間は 1 点
+	let uv = vec2f(q.x, -q.y) * 0.5 + 0.5; if (F.shade.w < 0.5) { return textureSampleCompareLevel(sunMap, sunSmp, uv, k, q.z); }
+	let e = 1.0 / f32(textureDimensions(sunMap).y); var s = 0.0;
+	for (var i = 0; i < 4; i++) { let o = (vec2f(f32(i & 1), f32(i >> 1)) - 0.5) * 1.5 * e; s += textureSampleCompareLevel(sunMap, sunSmp, uv + o, k, q.z); }
 	return s * 0.25;
 }
 // n＝面の向き：影の絵の粗さの分だけ面から浮かせて読む＝自分の面に縞が出ない（地面は影を落とさないので 0）
 fn sunlit(p: vec3f, n: vec3f) -> f32 {
 	let a = vec4f(p + n * F.shade.y, 1.0); let q = vec3f(dot(F.sunX, a), dot(F.sunY, a), dot(F.sunZ, a)); let edge = max(abs(q.x), abs(q.y));
-	if (edge < 0.95) { return shaded(q, 0.0); }
+	if (edge < 0.95) { return shaded(q, 0); }
 	var far = 1.0;
-	if (F.sunFar.x > 0.0) { let b = vec4f(p + n * F.shade.z, 1.0); let t = vec3f(vec2f(dot(F.sunX, b), dot(F.sunY, b)) * F.sunFar.xy + F.sunFar.zw, dot(F.sunZ, b)); let rim = max(abs(t.x), abs(t.y)); if (rim < 1.0) { far = mix(shaded(t, 1.0), 1.0, smoothstep(0.85, 1.0, rim)); } }
+	if (F.sunFar.x > 0.0) { let b = vec4f(p + n * F.shade.z, 1.0); let t = vec3f(vec2f(dot(F.sunX, b), dot(F.sunY, b)) * F.sunFar.xy + F.sunFar.zw, dot(F.sunZ, b)); let rim = max(abs(t.x), abs(t.y)); if (rim < 1.0) { far = mix(shaded(t, 1), 1.0, smoothstep(0.85, 1.0, rim)); } }
 	if (edge >= 1.0) { return far; }
-	return mix(shaded(q, 0.0), far, (edge - 0.95) * 20.0);
+	return mix(shaded(q, 0), far, (edge - 0.95) * 20.0);
 }
 // 建物の面に当たる光。背を向けた面はもともと暗い＝読まない
 fn beam(p: vec3f, n: vec3f) -> f32 { let d = max(dot(n, F.sun.xyz), 0.0); if (F.shade.x <= 0.0 || d <= 0.0) { return d; } return d * mix(1.0, sunlit(p, n), F.shade.x); }

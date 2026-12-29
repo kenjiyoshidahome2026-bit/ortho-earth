@@ -1,8 +1,8 @@
 // 道と国境・川の 1 枚（worker の中）：線を地面の網の三角形ごとに切り、網の上にぴったり載る線分の列にする。
 // 太さは描く時に画素の zoom で決まる＝寄っても鋭く、タイルの段の境で太さが変わらない（色と太さは style.ts・描くのは shaders.ts の ROAD）。
 import type { Feature, Found, Layer } from "./data.ts";
-import { GRID, GROUND_STRIDE, tileCenter, tileZoom, windowOf } from "./ground.ts";
-import { cross, dot, unit } from "./math.ts";
+import { GRID, GROUND_STRIDE, TEX, tileCenter, tileZoom, windowOf } from "./ground.ts";
+import { cross, dot, tileSide, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
 import type { Window } from "./ground.ts";
 import { ROADS } from "./style.ts";
@@ -13,6 +13,26 @@ export const LINE_STRIDE = 40, ROUND = 9;
 export interface Lines { segments: ArrayBuffer; ranges: [number, number][] }
 
 const kindOf = (f: Feature): number => ROADS.findIndex(r => r.kinds.includes(f.props.kind) && (!r.detail || r.detail.includes(f.props.kind_detail)));
+
+/** 線の点を間引いてよいずれ（絵の画素）。平らな所の網の目や細かすぎる折れを線分にしない＝頂点の仕事が大きく減る（東京の傾けた眺めで、GPU の 7 割がここだった） */
+const SLACK = 0.1;
+
+/** 残す点の番号（Douglas–Peucker・立体のまま測る＝地面からもずれない）。pts＝1 点 5 個 */
+export function thin(pts: number[], slack: number): number[] {
+	const n = pts.length / 5; if (n < 2) return [];
+	const keep = new Uint8Array(n), todo = [0, n - 1]; keep[0] = keep[n - 1] = 1;
+	while (todo.length) {
+		const b = todo.pop()!, a = todo.pop()!, A = a * 5, B = b * 5, x = pts[B] - pts[A], y = pts[B + 1] - pts[A + 1], z = pts[B + 2] - pts[A + 2], l = x * x + y * y + z * z;
+		let far = slack * slack, at = -1;
+		for (let i = a + 1; i < b; i++) {
+			const p = pts[i * 5] - pts[A], q = pts[i * 5 + 1] - pts[A + 1], r = pts[i * 5 + 2] - pts[A + 2], t = l ? Math.min(1, Math.max(0, (p * x + q * y + r * z) / l)) : 0, d = (p - x * t) ** 2 + (q - y * t) ** 2 + (r - z * t) ** 2;
+			if (d > far) { far = d; at = i; }
+		}
+		if (at > 0) { keep[at] = 1; todo.push(a, at, at, b); }
+	}
+	const out: number[] = []; for (let i = 0; i < n; i++) if (keep[i]) out.push(i);
+	return out;
+}
 
 export function buildLines(layers: (Found<Layer> | undefined)[], order: number, npix: number, dpr: number, vertices: ArrayBuffer): Lines | null {
 	if (!layers.some(l => l)) return null;
@@ -35,28 +55,42 @@ export function buildLines(layers: (Found<Layer> | undefined)[], order: number, 
 		const d = (i: number): V3 => unit([out[i + 3] - out[i], out[i + 4] - out[i + 1], out[i + 5] - out[i + 2]]), p = d(a), q = d(b), c = dot(p, q);
 		if (c > 0.3) out[a + 9] = out[b + 8] = dot(up, cross(p, q)) / (1 + c);
 	};
+	const slack = tileSide(order) / TEX * SLACK;
 	for (const fs of list) {
 		const first = out.length / 10;
 		for (const { f, w } of fs) for (const p of f.parts) {
-			let run = 0, last = -1;   // last＝すぐ前から続く線分
+			// pts＝続いている線の点（位置・線の頭からの長さ・タイルの縁なら 1）
+			let run = 0, pts: number[] = [];
+			const flush = (): void => {
+				let last = -1;
+				const keep = thin(pts, slack), butt = (i: number) => pts[i * 5 + 4] ? 0 : ROUND;   // タイルの縁＝隣のタイルが続きを描く
+				for (let k = 1; k < keep.length; k++) {
+					const i = keep[k - 1], j = keep[k], at = out.length;
+					out.push(pts[i * 5], pts[i * 5 + 1], pts[i * 5 + 2], pts[j * 5], pts[j * 5 + 1], pts[j * 5 + 2], pts[i * 5 + 3], f.props.is_tunnel ? 1 : 0, butt(i), butt(j)); if (last >= 0) join(last, at); last = at;
+				}
+				pts = [];
+			};
+			const add = (q: [number, number, number], rim: boolean): void => {
+				const n = pts.length; if (n) { const d = Math.hypot(q[0] - pts[n - 5], q[1] - pts[n - 4], q[2] - pts[n - 3]); if (d < 1e-4) return; run += d; }
+				pts.push(q[0], q[1], q[2], run, +rim);
+			};
 			for (let i = 2; i < p.length; i += 2) {
 				const x0 = p[i - 2] * w.s + w.x, y0 = p[i - 1] * w.s + w.y, dx = p[i] * w.s + w.x - x0, dy = p[i + 1] * w.s + w.y - y0;
 				let t0 = 0, t1 = 1;
 				for (const [q, r] of [[-dx, x0], [dx, GRID - x0], [-dy, y0], [dy, GRID - y0]]) { if (q === 0) { if (r < 0) t1 = -1; } else if (q < 0) t0 = Math.max(t0, r / q); else t1 = Math.min(t1, r / q); }
-				if (t0 >= t1) { last = -1; continue; }
-				if (t0 > 0) last = -1;
+				if (t0 >= t1) { flush(); continue; }
+				if (t0 > 0) flush();
 				// 網の目（縦・横・斜め）を越える所
 				cut.length = 0; cut.push(t0, t1);
 				for (const [s, d] of [[x0, dx], [y0, dy], [x0 + y0, dx + dy]]) if (d) { const a = s + d * t0, b = s + d * t1; for (let k = Math.ceil(Math.min(a, b)); k <= Math.max(a, b); k++) { const t = (k - s) / d; if (t > t0 && t < t1) cut.push(t); } }
 				cut.sort((a, b) => a - b);
-				for (let k = 1; k < cut.length; k++) {
-					const a = cut[k - 1], b = cut[k]; if (b - a < 1e-7) continue;
-					const m = (a + b) / 2, mx = x0 + dx * m, my = y0 + dy * m, A = on(x0 + dx * a, y0 + dy * a, mx, my), B = on(x0 + dx * b, y0 + dy * b, mx, my);
-					const at = out.length, butt = (t: number) => edge(x0 + dx * t) || edge(y0 + dy * t) ? 0 : ROUND;   // タイルの縁＝隣のタイルが続きを描く
-					out.push(...A, ...B, run, f.props.is_tunnel ? 1 : 0, butt(a), butt(b)); if (last >= 0) join(last, at); last = at; run += Math.hypot(B[0] - A[0], B[1] - A[1], B[2] - A[2]);
+				for (let k = 0; k < cut.length; k++) {
+					const t = cut[k], m = (t + cut[k ? k - 1 : 1]) / 2, x = x0 + dx * t, y = y0 + dy * t;
+					if (k || !pts.length) add(on(x, y, x0 + dx * m, y0 + dy * m), edge(x) || edge(y));
 				}
-				if (t1 < 1) last = -1;
+				if (t1 < 1) flush();
 			}
+			flush();
 		}
 		ranges.push([first, out.length / 10 - first]);
 	}

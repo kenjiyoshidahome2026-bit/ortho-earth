@@ -429,7 +429,7 @@ export class Globe {
 			const picked = tiles.pick(eye, z, clearance, now); tiles.pump(); this.picked = photo < 1 || spread > 0 ? picked : NONE;
 		} else { this.picked = NONE; if (tiles?.stats.loading) tiles.land(); }   // 着地を済ませないと、止まった事にならない（URL が書かれない）
 		// 下敷きが在る間は、細かい段を先に描き、その画素に粗い段を重ねない（それより粗い地面も同じ列に入れる＝下敷きを突き抜けない）。奥行きは変えない＝建物の埋めた足元が地面の上に出ない
-		const { backs, deep } = this.picked, ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, fade: t.fade, rank: t.order <= deep ? t.order + 1 : 255, copy: false, r: t.sphere().r, t })).flatMap(g => eye.flat && torn(chartSpan(eye.flat, g.t.sphere())) ? [g, { ...g, copy: true }] : [g]).sort((a, b) => b.rank - a.rank);
+		const { backs, deep } = this.picked, ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, fade: t.fade, rank: t.order <= deep ? t.order + 1 : 255, copy: false, r: t.sphere().r, zooms: this.zooms(eye, t), t })).flatMap(g => eye.flat && torn(chartSpan(eye.flat, g.t.sphere())) ? [g, { ...g, copy: true }] : [g]).sort((a, b) => b.rank - a.rank);
 		const chosen = this.chosenMesh(), fine = earth && this.models?.view(this.cam.view, this.picked.buildings, now), mark = fine && chosen ? fine.owner(chosen.mesh, chosen.first) : null;
 		this.sight.on = earth && !eye.flat && z >= BUILDINGS.rise[0] && pitch > SIGHT.pitch && pitch < LABEL_TILT_FADE[1] && this.picked.buildings.length > 0;
 		const standing = [...this.picked.buildings, ...this.picked.trees, ...this.picked.power];
@@ -437,6 +437,11 @@ export class Globe {
 			sky: high && this.gpu.hasSpace ? this.alone(this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_), spread) : null, rise: this.rise, clearance } };
 	}
 
+	/** タイルの一番遠い所と近い所の zoom（shaders.ts の F.more.x − log2(距離) と同じ）。開きかけの平らな地図では絞らない */
+	private zooms(eye: Eye, t: Tile): [number, number] {
+		if (eye.flat) return [-Infinity, Infinity];
+		const { c, r } = t.sphere(), d = len(sub(c, eye.pos)), x = Math.log2(metersPerPixel(0) * eye.focal); return [x - Math.log2(d + r), d > r ? x - Math.log2(d - r) : Infinity];
+	}
 	/** 平らな地図の後ろは恒星だけ（他の天体や軌道は、地図と釣り合わない） */
 	private alone(s: Sky, spread: number): Sky { return spread ? { ...s, balls: s.balls.filter(b => b.body === EARTH), dots: [], orbits: [] } : s; }
 

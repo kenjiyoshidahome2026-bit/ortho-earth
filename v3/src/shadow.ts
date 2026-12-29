@@ -7,39 +7,36 @@ import { SHADOW } from "./style.ts";
 
 /** 影の絵の範囲。どれも太陽に向いた面の上で測る（m） */
 export interface SunWindow {
-	/** 手前の範囲の中心（ECEF）・面の右・面の上・太陽の向き */
-	c: V3; x: V3; y: V3; z: V3;
-	/** 手前の半分の幅と高さ */ near: [number, number];
-	/** 遠くの半分の幅と高さ・手前の中心からのずれ。真上から見る時は null（手前だけで画面を覆う） */ far: { r: [number, number]; at: [number, number] } | null;
-	/** 奥行きの半分 */ deep: number; /** 作った時の上向き */ up: V3;
+	/** 面の右・面の上・太陽の向き */
+	x: V3; y: V3; z: V3;
+	/** 手前の 1 枚の中心（ECEF）と、半分の幅と高さ */ near: Patch;
+	/** 遠くの 1 枚。真上から見る時は null（手前だけで画面を覆う） */ far: Patch | null;
+	/** 奥行きの真ん中（ECEF）と、奥行きの半分。2 枚で同じ */ o: V3; deep: number; /** 作った時の上向き */ up: V3;
 }
+export interface Patch { c: V3; r: [number, number] }
 
 /** 影の濃さの割合：太陽が地平線の近くなら 0（影が限りなく延びる前に消す）。sun＝太陽の向き・up＝その場所の上 */
 export const sunStrength = (sun: V3, up: V3): number => smoothstep(Math.sin(SHADOW.low[0] * Math.PI / 180), Math.sin(SHADOW.low[1] * Math.PI / 180), dot(sun, up));
 
-/** 今の視点に要る範囲。old で足りるなら old をそのまま返す */
+/** 今の視点に要る範囲。old で足りる物は、そのまま使う（手前だけ外れたら、手前だけ取り直す）。描き直すのは、near・far が前と別の物になった 1 枚だけ */
 export function sunWindow(eye: Eye, sun: V3, old: SunWindow | null, size: number): SunWindow {
 	const { dist, ground: up } = eye, target = along(eye.pos, eye.fwd, dist), down = dot(eye.fwd, up), tilt = Math.sqrt(Math.max(0, 1 - down * down));
 	const near = dist * Math.max(0.9, 0.55 * eye.w / eye.focal), reach = tilt > 0.2 ? SHADOW.reach * tilt * dist : 0, wide = near + reach, ahead = tilt > 0.2 ? unit(along(eye.fwd, up, -down)) : up, middle = along(target, ahead, reach);
 	const same = !!old && dot(old.z, sun) > 1 - 6e-8;   // 太陽の動き 0.02 度まで
-	if (old && same && !!old.far === reach > 0) {
-		const flat = old.near[1] / old.near[0], fits = (p: V3, need: number, r: number, [ax, ay]: [number, number]) => { const d = sub(p, old.c); return Math.abs(dot(d, old.x) - ax) + need <= r && Math.abs(dot(d, old.y) - ay) + need * flat <= r * flat && r <= need * 1.6; };
-		if (fits(target, near, old.near[0], [0, 0]) && (!old.far || fits(middle, wide, old.far.r[0], old.far.at))) return old;
-	}
+	const fits = (p: V3, need: number, a: Patch): boolean => { const d = sub(p, a.c), flat = a.r[1] / a.r[0]; return Math.abs(dot(d, old!.x)) + need <= a.r[0] && Math.abs(dot(d, old!.y)) + need * flat <= a.r[1] && a.r[0] <= need * 1.6; };
+	const kept = !!old && same && !!old.far === reach > 0 && (!old.far || fits(middle, wide, old.far)); if (kept && fits(target, near, old.near)) return old;
 	// 面の右は水平に取る：太陽が低いほど、地面は面の上の向きに縮んで見える＝その分だけ範囲を薄くして、細かさを稼ぐ
-	const keep = old && same && dot(old.up, up) > 1 - 1e-7, x = keep ? old.x : unit(Math.abs(dot(sun, up)) > 0.9999 ? cross([0, 0, 1], sun) : cross(up, sun)), y = keep ? old.y : cross(sun, x), z = keep ? old.z : sun;
-	const high = Math.max(dot(sun, up), 0.05), thin = Math.min(1, high + SHADOW.relief), r: [number, number] = [near * SHADOW.spare, near * SHADOW.spare * thin], R: [number, number] = [wide * SHADOW.spare, wide * SHADOW.spare * thin];
+	const far = kept ? old.far : null, keep = !!old && same && (!!far || dot(old.up, up) > 1 - 1e-7), x = keep ? old.x : unit(Math.abs(dot(sun, up)) > 0.9999 ? cross([0, 0, 1], sun) : cross(up, sun)), y = keep ? old.y : cross(sun, x), z = keep ? old.z : sun;
+	const high = Math.max(dot(sun, up), 0.05), thin = Math.min(1, high + SHADOW.relief);
 	// 中心は絵の 1 画素の倍数に置く＝取り直しても影の縁が揺れない
-	const snap = (v: number, half: number): number => { const step = 2 * half / size; return Math.round(v / step) * step - v; };
-	const c = along(along(target, x, snap(dot(target, x), r[0])), y, snap(dot(target, y), r[1])), d = sub(middle, c), at: [number, number] = [dot(d, x), dot(d, y)];
-	return { c, x, y, z, up, near: r, far: reach ? { r: R, at: [at[0] + snap(dot(middle, x), R[0]), at[1] + snap(dot(middle, y), R[1])] } : null, deep: (reach ? R[0] * 2 : r[0]) * (1 + SHADOW.relief / high) + 1000 };
+	const patch = (p: V3, need: number): Patch => { const r: [number, number] = [need * SHADOW.spare, need * SHADOW.spare * thin], snap = (v: number, half: number): number => { const step = 2 * half / size; return Math.round(v / step) * step - v; }; return { c: along(along(p, x, snap(dot(p, x), r[0])), y, snap(dot(p, y), r[1])), r }; };
+	if (far) return { ...old!, near: patch(target, near) };
+	return { x, y, z, up, near: patch(target, near), far: reach ? patch(middle, wide) : null, o: target, deep: (reach ? wide * 2 : near) * SHADOW.spare * (1 + SHADOW.relief / high) + 1000 };
 }
 /** 描き手に渡す数（目からの差 → 影の絵）：右・上・奥行き（0＝太陽の側）の 3 行と、手前 → 遠くの倍率とずれ */
 export function sunRows(w: SunWindow, eye: V3): number[] {
-	const d = sub(eye, w.c), row = (a: V3, k: number, plus: number): number[] => [a[0] * k, a[1] * k, a[2] * k, dot(d, a) * k + plus], f = w.far;
-	return [...row(w.x, 1 / w.near[0], 0), ...row(w.y, 1 / w.near[1], 0), ...row(w.z, -0.5 / w.deep, 0.5), ...(f ? [w.near[0] / f.r[0], w.near[1] / f.r[1], -f.at[0] / f.r[0], -f.at[1] / f.r[1]] : [0, 0, 0, 0])];
+	const row = (a: V3, c: V3, k: number, plus: number): number[] => [a[0] * k, a[1] * k, a[2] * k, dot(sub(eye, c), a) * k + plus], { near: n, far: f } = w, d = f && sub(n.c, f.c);
+	return [...row(w.x, n.c, 1 / n.r[0], 0), ...row(w.y, n.c, 1 / n.r[1], 0), ...row(w.z, w.o, -0.5 / w.deep, 0.5), ...(f ? [n.r[0] / f.r[0], n.r[1] / f.r[1], dot(d!, w.x) / f.r[0], dot(d!, w.y) / f.r[1]] : [0, 0, 0, 0])];
 }
-/** 点 p の周り r の物が、範囲（0＝手前・1＝遠く）に掛かるか */
-export function inWindow(w: SunWindow, k: number, p: V3, r: number): boolean {
-	const d = sub(p, w.c), [rx, ry] = k ? w.far!.r : w.near, [ax, ay] = k ? w.far!.at : [0, 0]; return Math.abs(dot(d, w.x) - ax) < rx + r && Math.abs(dot(d, w.y) - ay) < ry + r;
-}
+/** 点 p の周り r の物が、その 1 枚に掛かるか */
+export function inPatch(w: SunWindow, a: Patch, p: V3, r: number): boolean { const d = sub(p, a.c); return Math.abs(dot(d, w.x)) < a.r[0] + r && Math.abs(dot(d, w.y)) < a.r[1] + r; }
