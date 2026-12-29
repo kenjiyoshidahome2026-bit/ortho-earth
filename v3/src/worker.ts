@@ -46,7 +46,7 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 	switch (m.job) {
 		case "open": useBody(byId.get(m.q.body)!); data = new Data(m.q.sources, m.q.color); dpr = m.q.dpr; const o = data.open().then(async r => { const { names, attribution, notes } = await overlays.open(m.q.sources.overlays ?? [], r.problems); return { ...r, overlays: names, overlayNotes: notes, attribution: [...r.attribution, ...attribution] }; }); ready = o.catch(() => {}); return [await o, []];
 		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr, m.q.photo, m.q.over ? overlays : null); return [g, [g.vertices, g.picture, ...g.photo ? [g.photo] : [], ...g.over ? [g.over] : [], g.slope.data.buffer as ArrayBuffer, g.heights.buffer as ArrayBuffer, ...g.lines ? [g.lines.segments] : []]]; }
-		case "buildings": { const b = await buildBuildings(data, m.q.order, m.q.npix); return [b, b ? [b.vertices.buffer as ArrayBuffer, b.indices.buffer as ArrayBuffer] : []]; }
+		case "buildings": { const b = await buildBuildings(data, m.q.order, m.q.npix); return [b, b ? [b.vertices.buffer as ArrayBuffer, b.indices.buffer as ArrayBuffer, b.chunks.buffer as ArrayBuffer] : []]; }
 		case "pick": { const h = await pickBuilding(data, m.q); return [h, h ? [h.building.shape.buffer as ArrayBuffer] : []]; }
 		case "model": { const g = await loadModel(m.q.url, m.q); return [g, [g.vertices, g.indices.buffer as ArrayBuffer, ...g.images]]; }
 		case "hide": return [await hideBuildings(data, m.q.order, m.q.npix, m.q.footprints), []];

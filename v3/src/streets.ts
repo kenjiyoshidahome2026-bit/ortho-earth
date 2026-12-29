@@ -1,4 +1,6 @@
 // 線に沿う名前（道・鉄道・川）。worker が線をつないで渡し、ここで画面の線に沿って字を 1 つずつ置く。
+import { Atlas } from "./atlas.ts";
+import type { Cell } from "./atlas.ts";
 import type { Eye } from "./camera.ts";
 import { toScreen } from "./camera.ts";
 import type { Data } from "./data.ts";
@@ -51,29 +53,26 @@ const FONT = "system-ui, sans-serif";
 /** 縦に組める名前（漢字・かなを含む）と、縦に組む時も線に沿って寝かせる字（数字・英字・長音・括弧） */
 const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/, LIES = /[\u0000-\u024fー〜～（）「」・−]/;
 
-/** 字の版：縁取りした字を 1 度だけ焼き、回して貼る（毎コマ strokeText すると、街では重い） */
+/** 1 字ずつ焼いて、回して貼る */
 class Glyphs {
-	private cv = new OffscreenCanvas(2048, 2048); private g = this.cv.getContext("2d")!; private at = new Map<string, [number, number]>(); private x = 0; private y = 0; private row = 0;
-	private cell(ch: string, size: number, dpr: number, color: string, halo: string): [number, number] {
-		const k = `${ch}|${size}|${dpr}|${color}`, got = this.at.get(k); if (got) return got;
-		const s = Math.ceil(size * 2 * dpr);
-		if (this.x + s > 2048) { this.x = 0; this.y += this.row; this.row = 0; }
-		if (this.y + s > 2048) { this.g.setTransform(1, 0, 0, 1, 0, 0); this.g.clearRect(0, 0, 2048, 2048); this.at.clear(); this.x = this.y = this.row = 0; }
-		const p: [number, number] = [this.x, this.y], { g } = this; this.x += s; this.row = Math.max(this.row, s); this.at.set(k, p);
-		g.setTransform(dpr, 0, 0, dpr, p[0], p[1]); g.font = `500 ${size}px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 2.8;
-		g.strokeStyle = halo; g.strokeText(ch, size, size); g.fillStyle = color; g.fillText(ch, size, size);
-		return p;
+	private atlas = new Atlas();
+	private key(ch: string, size: number, dpr: number, color: string): string { return `${ch}|${size}|${dpr}|${color}`; }
+	private cell(ch: string, size: number, dpr: number, color: string, halo: string): Cell | null {
+		return this.atlas.get(this.key(ch, size, dpr, color), size * 2 * dpr, size * 2 * dpr, g => {
+			g.scale(dpr, dpr); g.font = `500 ${size}px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 2.8;
+			g.strokeStyle = halo; g.strokeText(ch, size, size); g.fillStyle = color; g.fillText(ch, size, size);
+		});
 	}
 	/** このコマで焼いてよい残りの字数。初めての街で一度に焼くと引っ掛かるので、数コマに分ける */
 	left = 0;
 	/** 全部の字が焼けているか。まだなら、残りの数だけ焼いておく */
 	ready(chars: string[], size: number, dpr: number, color: string, halo: string): boolean {
-		for (const ch of chars) if (!this.at.has(`${ch}|${size}|${dpr}|${color}`)) { if (this.left <= 0) return false; this.left--; this.cell(ch, size, dpr, color, halo); }
+		for (const ch of chars) if (!this.atlas.has(this.key(ch, size, dpr, color))) { if (this.left <= 0) return false; this.left--; this.cell(ch, size, dpr, color, halo); }
 		return true;
 	}
 	draw(g: Ctx, ch: string, x: number, y: number, a: number, size: number, dpr: number, color: string, halo: string): void {
-		const [u, v] = this.cell(ch, size, dpr, color, halo), s = Math.ceil(size * 2 * dpr), c = Math.cos(a) * dpr, n = Math.sin(a) * dpr;
-		g.setTransform(c, n, -n, c, x * dpr, y * dpr); g.drawImage(this.cv, u, v, s, s, -size, -size, s / dpr, s / dpr);
+		const q = this.cell(ch, size, dpr, color, halo), c = Math.cos(a) * dpr, n = Math.sin(a) * dpr; if (!q) return;
+		g.setTransform(c, n, -n, c, x * dpr, y * dpr); g.drawImage(q.cv, q.u, q.v, q.w, q.h, -size, -size, q.w / dpr, q.h / dpr);
 	}
 }
 interface Spot { alpha: number; seen: number; back: boolean }
@@ -112,7 +111,7 @@ export class Streets {
 			}
 		}
 		list.sort((a, b) => a.rank - b.rank || (b.spot?.alpha ?? 0) - (a.spot?.alpha ?? 0) || b.it.s.line.length - a.it.s.line.length || a.k - b.k);
-		const placed = new Map<string, [number, number][]>(); let count = 0, tries = 0, fading = false; (this.glyphs ??= new Glyphs()).left = still ? Infinity : 12;
+		const placed = new Map<string, [number, number][]>(); let count = 0, tries = 0, fading = false; const pens: { line: Glyph[]; alpha: number; size: number; color: string; halo: string }[] = []; (this.glyphs ??= new Glyphs()).left = still ? Infinity : 12;
 		for (const { it, k, at, spot } of list) {
 			if (count >= 120 || tries >= 600) break;
 			const st = STREETS[it.s.kind], here = toScreen(eye, at)!, same = placed.get(it.text);
@@ -124,9 +123,10 @@ export class Streets {
 			const night = dark(at), color = night ? NIGHT.text : st.color, halo = night ? NIGHT.halo : "#ffffff"; if (!this.glyphs.ready(it.chars, st.size, dpr, color, halo)) { fading = true; continue; }
 			s.alpha = Math.max(0, Math.min(1, s.alpha + (fits ? step : -step))); s.seen = f; if (s.alpha <= 0) continue;
 			it.spots.set(k, s); if (s.alpha < 1) fading = true;
-			g.globalAlpha = s.alpha * veil;
-			for (const c of line) this.glyphs.draw(g, c.ch, c.x, c.y, c.a, st.size, dpr, color, halo);
+			pens.push({ line, alpha: s.alpha * veil, size: st.size, color, halo });
 		}
+		// 焼くのを全部済ませてから貼る（atlas.ts）
+		for (const { line, alpha, size, color, halo } of pens) { g.globalAlpha = alpha; for (const c of line) this.glyphs.draw(g, c.ch, c.x, c.y, c.a, size, dpr, color, halo); }
 		g.globalAlpha = 1; g.setTransform(dpr, 0, 0, dpr, 0, 0);
 		return fading;
 	}

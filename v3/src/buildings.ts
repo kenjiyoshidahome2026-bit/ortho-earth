@@ -2,13 +2,16 @@
 import earcut from "earcut";
 import type { Data, Heights } from "./data.ts";
 import { tileCenter } from "./ground.ts";
-import { ecef, sub, tilePoint } from "./math.ts";
+import { ecef, sub, tilePoint, unit } from "./math.ts";
 import type { LonLat } from "./math.ts";
 import { BUILDINGS } from "./style.ts";
 
 /** 1 頂点＝位置（f32×3・タイルの中心から）＋足元からの高さ＋その棟の高さ（m） */
 export const BUILDING_STRIDE = 20;
-export interface Buildings { vertices: Float32Array; indices: Uint32Array; min: number; max: number }
+export interface Buildings { vertices: Float32Array; indices: Uint32Array; min: number; max: number; /** 升ごとのまとまり：CHUNK 個ずつ＝三角形の場所（始まり・個数）と包む球（中心・半径。タイルの中心から m） */ chunks: Float64Array }
+export const CHUNK = 6;
+/** タイルを縦横この数の升に分け、升ごとに棟をまとめて並べる＝画面の外の升を描かずに済む */
+const CELLS = 8;
 /** 1 棟の三角形（indices の中の場所）と、束の言葉 */
 export interface Span { first: number; count: number; layer: string; height: number | null; props(): Record<string, unknown> }
 /** 地面の格子と建物の足元のずれを隠すため、壁を足元と地面の低い方からさらに下へ延ばす（m） */
@@ -28,7 +31,10 @@ export async function buildBuildings(data: Data, order: number, npix: number, sp
 	/** 壁の下の端（足元からの高さ）。坂の下の側でも宙に浮かない */
 	const under = (foot: number, x: number, y: number): number => Math.min(0, dem.at(x, y) - foot) - SINK;
 
-	for (const f of tile.get("buildings")?.features ?? []) if (f.type === 2) {
+	// 升の並びは Morton 順＝隣の升が続く（描く時に、続く升を 1 度に描ける）
+	const cells = Array.from({ length: CELLS * CELLS }, (): (() => void)[] => []), side = (t: number): number => { const i = Math.min(CELLS - 1, Math.max(0, Math.floor(t * CELLS))); return i & 1 | (i & 2) << 1 | (i & 4) << 2; };
+	const later = (x: number, y: number, build: () => void): void => { cells[side(x) | side(y) << 1].push(build); };
+	for (const f of tile.get("buildings")?.features ?? []) if (f.type === 2) later((f.box[0] + f.box[2]) / 2, (f.box[1] + f.box[3]) / 2, () => {
 		const base = Math.max(0, +f.props.min_height || 0), top = Math.max(base + 0.5, +f.props.height || BUILDINGS.defaultHeight);
 		const from = idx.length, foot = footOf(f.props.ground, (f.box[0] + f.box[2]) / 2, (f.box[1] + f.box[3]) / 2);
 		for (const rings of polygons(f.parts)) {
@@ -41,14 +47,21 @@ export async function buildBuildings(data: Data, order: number, npix: number, sp
 			for (const i of earcut(flat, rings.slice(0, -1).reduce<number[]>((h, r) => [...h, (h.at(-1) ?? 0) + r.length / 2], []))) idx.push(first + n + i);
 		}
 		spans?.push({ first: from, count: idx.length - from, layer: "buildings", height: +f.props.height || null, props: () => f.props });
-	}
-	for (const [name, layer] of tile) if (name !== "buildings") for (const m of layer.meshes) {
+	});
+	for (const [name, layer] of tile) if (name !== "buildings") for (const m of layer.meshes) later(m.xy[0], m.xy[1], () => {
 		const foot = footOf(m.ground, m.xy[0], m.xy[1]), first = v.length / 5, tall = m.z.reduce((a, b) => Math.max(a, b), 0);
 		for (let i = 0; i < m.z.length; i++) put(at(m.xy[2 * i], m.xy[2 * i + 1]), foot, m.z[i] <= 0 ? m.z[i] + under(foot, m.xy[2 * i], m.xy[2 * i + 1]) : m.z[i], tall);
 		spans?.push({ first: idx.length, count: m.tris.length, layer: name, height: tall || null, props: m.props });
 		for (const i of m.tris) idx.push(first + i);
+	});
+	const chunks: number[] = [], up = unit(center);
+	for (const cell of cells) {
+		const first = idx.length, from = v.length; for (const build of cell) build(); if (idx.length === first) continue;
+		const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+		for (let i = from; i < v.length; i += 5) for (let k = 0; k < 3; k++) { const q = v[i + k], foot = q - up[k] * v[i + 3]; lo[k] = Math.min(lo[k], q, foot); hi[k] = Math.max(hi[k], q, foot); }   // foot＝立つ前の足形
+		chunks.push(first, idx.length - first, (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 + 1);
 	}
-	return idx.length ? { vertices: new Float32Array(v), indices: new Uint32Array(idx), min, max } : null;
+	return idx.length ? { vertices: new Float32Array(v), indices: new Uint32Array(idx), min, max, chunks: new Float64Array(chunks) } : null;
 }
 
 const area = (r: Float32Array): number => { let s = 0; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) s += r[j] * r[i + 1] - r[i] * r[j + 1]; return s / 2; };

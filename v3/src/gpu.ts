@@ -5,7 +5,7 @@ import { metersPerPixel } from "./camera.ts";
 import type { Eye } from "./camera.ts";
 import { GROUND_STRIDE, TEX, gridIndices } from "./ground.ts";
 import type { Ground } from "./ground.ts";
-import { BUILDING_STRIDE } from "./buildings.ts";
+import { BUILDING_STRIDE, CHUNK } from "./buildings.ts";
 import { LINE_STRIDE } from "./lines.ts";
 import { D2R, along, clamp, frameAt, smoothstep, sub, toLonLat, unit } from "./math.ts";
 import { chartY } from "./chart.ts";
@@ -24,16 +24,16 @@ export interface GroundMesh extends Drawable { vertices: GPUBuffer; group: GPUBi
 /** 届いた時刻（performance.now()）から短い間に背が伸びる */
 interface Standing extends Drawable { born: number }
 export interface PropMesh extends Standing { items: GPUBuffer; ranges: [number, number][]; wires: GPUBuffer | null }
-export interface BuildingMesh extends Standing { vertices: GPUBuffer; indices: GPUBuffer; count: number }
+export interface BuildingMesh extends Standing { vertices: GPUBuffer; indices: GPUBuffer; count: number; /** 升ごとのまとまり（Buildings.chunks） */ chunks: Float64Array }
 export interface ModelMesh extends Drawable { vertices: GPUBuffer; indices: GPUBuffer; parts: { first: number; count: number; group: GPUBindGroup }[] }
-export interface Scene { /** 重ねるデータを見せる */ over: boolean; /** 奥行きを残す（この後、字が隠れているかを調べる） */ keep: boolean; /** 寄った地図の雲の濃さ（0＝描かない） */ clouds: number; /** 建物の細かい形。chosen＝選んだ印 */ models: { mesh: ModelMesh; chosen: boolean }[]; /** 細かい形と入れ替わった棟＝描かない三角形 */ holes: Map<BuildingMesh, [number, number][]>; /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 平らな地図の、反対の端に描くもう 1 枚 */ copy?: boolean; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number }[]; buildings: BuildingMesh[]; /** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
+export interface Scene { /** 重ねるデータを見せる */ over: boolean; /** 奥行きを残す（この後、字が隠れているかを調べる） */ keep: boolean; /** 寄った地図の雲の濃さ（0＝描かない） */ clouds: number; /** 建物の細かい形。chosen＝選んだ印 */ models: { mesh: ModelMesh; chosen: boolean }[]; /** 細かい形と入れ替わった棟＝描かない三角形 */ holes: Map<BuildingMesh, [number, number][]>; /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 平らな地図の、反対の端に描くもう 1 枚 */ copy?: boolean; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number; /** このタイルが画面に出る zoom の幅（道の種類を選ぶ） */ zooms: readonly [number, number] }[]; buildings: BuildingMesh[]; /** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
 /** 引いた時の材料（初めて宇宙が見えた時に読む） */
 export interface SkyAssets { stars: ArrayBuffer }
 interface SpacePipes { ball: GPURenderPipeline; ring: GPURenderPipeline; dot: GPURenderPipeline; orbit: GPURenderPipeline; figure: GPURenderPipeline }
 
 /** 動いている間は 1、止まったら 4（v2 の「遷移時 AA」：画素ごとの 4 倍の読み書きを、動くコマから消す） */
 export type Samples = 1 | 4;
-interface Pipes { ground: GPURenderPipeline; /** 溶けて替わる途中の地面（画素を捨てる＝遅いので、その間だけ使う） */ melt: GPURenderPipeline; road: GPURenderPipeline; building: GPURenderPipeline; chosen: GPURenderPipeline; prop: GPURenderPipeline; wire: GPURenderPipeline; sky: GPURenderPipeline }
+interface Pipes { ground: GPURenderPipeline; /** 溶けて替わる途中と、平らな世界地図の地面（画素を捨てる＝遅いので、その間だけ使う） */ melt: GPURenderPipeline; road: GPURenderPipeline; building: GPURenderPipeline; chosen: GPURenderPipeline; prop: GPURenderPipeline; wire: GPURenderPipeline; sky: GPURenderPipeline }
 /** 届いた建物・木・鉄塔が伸びきるまで（ms） */
 export const GROW_MS = 350;
 const PHOTOS = [EARTH_PICTURES.day, EARTH_PICTURES.night, EARTH_PICTURES.clouds];
@@ -239,7 +239,7 @@ export class Gpu {
 	}
 	addBuildings(center: V3, b: Buildings): BuildingMesh {
 		const vertices = this.buffer(b.vertices, GPUBufferUsage.VERTEX), indices = this.buffer(b.indices, GPUBufferUsage.INDEX);
-		return { center, vertices, indices, count: b.indices.length, born: performance.now(), bytes: vertices.size + indices.size, destroy() { vertices.destroy(); indices.destroy(); } };
+		return { center, vertices, indices, count: b.indices.length, chunks: b.chunks, born: performance.now(), bytes: vertices.size + indices.size, destroy() { vertices.destroy(); indices.destroy(); } };
 	}
 	/** 建物の細かい形を描く支度（1 度だけ） */
 	openModels(): Promise<void> { return this.makeModels(); }
@@ -287,8 +287,9 @@ export class Gpu {
 		});
 		p.setBindGroup(0, this.frameGroup); p.setVertexBuffer(1, this.offsets);
 		p.setPipeline(pipes.building);
-		s.buildings.forEach((b, i) => { p.setVertexBuffer(0, b.vertices); p.setIndexBuffer(b.indices, "uint32"); const at = ground.length + i, c = s.chosen, holes = s.holes.get(b), own = c?.mesh === b && !holes?.some(([first, n]) => c.first >= first && c.first < first + n) ? c : null; if (!own && !holes) { p.drawIndexed(b.count, 1, 0, 0, at); return; }
-			let from = 0; for (const [first, n] of [...holes ?? [], ...own ? [[own.first, own.count]] : [], [b.count, 0]].sort((x, y) => x[0] - y[0])) { if (first > from) p.drawIndexed(first - from, 1, from, 0, at); from = Math.max(from, first + n); }
+		const outside = unseen(eye);
+		s.buildings.forEach((b, i) => { p.setVertexBuffer(0, b.vertices); p.setIndexBuffer(b.indices, "uint32"); const at = ground.length + i, c = s.chosen, holes = [...s.holes.get(b) ?? [], ...outside(b)], own = c?.mesh === b && !s.holes.get(b)?.some(([first, n]) => c.first >= first && c.first < first + n) ? c : null;
+			let from = 0; for (const [first, n] of [...holes, ...own ? [[own.first, own.count]] : [], [b.count, 0]].sort((x, y) => x[0] - y[0])) { if (first > from) p.drawIndexed(first - from, 1, from, 0, at); from = Math.max(from, first + n); }
 			if (own) { p.setPipeline(pipes.chosen); p.drawIndexed(own.count, 1, own.first, 0, at); p.setPipeline(pipes.building); } });
 		if (s.models.length && this.modelPipes) { p.setPipeline(this.modelPipes[n]); s.models.forEach(({ mesh: m }, i) => { p.setVertexBuffer(0, m.vertices); p.setIndexBuffer(m.indices, "uint32"); for (const q of m.parts) { p.setBindGroup(1, q.group); p.drawIndexed(q.count, 1, q.first, 0, tail + i); } }); }
 		p.setPipeline(pipes.prop);
@@ -296,13 +297,14 @@ export class Gpu {
 		for (let m = 0; m < MODELS; m++) s.props.forEach((d, i) => { const [first, count] = d.ranges[m], [v, n] = this.modelRanges[m]; if (!count) return; p.setVertexBuffer(0, this.model); p.setVertexBuffer(1, this.offsets, (props + i) * 32, 32); p.setVertexBuffer(2, d.items); p.draw(n, count, v, first); });
 		p.setPipeline(pipes.ground); p.setVertexBuffer(1, this.offsets); p.setIndexBuffer(this.grid, "uint16");
 		let melting = false;
-		ground.forEach((g, i) => { const m = s.ground[i].fade !== 1; if (m !== melting) { p.setPipeline(m ? pipes.melt : pipes.ground); melting = m; } p.setStencilReference(s.ground[i].rank); p.setBindGroup(1, g.group); p.setVertexBuffer(0, g.vertices); p.drawIndexed(this.gridCount, 1, 0, 0, i); });
+		ground.forEach((g, i) => { const m = s.ground[i].fade !== 1 || !!eye.flat; if (m !== melting) { p.setPipeline(m ? pipes.melt : pipes.ground); melting = m; } p.setStencilReference(s.ground[i].rank); p.setBindGroup(1, g.group); p.setVertexBuffer(0, g.vertices); p.drawIndexed(this.gridCount, 1, 0, 0, i); });
 		// 道：縁を全部敷いてから、種類の低い順に中を塗る（タイルを跨いでも重なりの順が同じ）
 		p.setPipeline(pipes.road);
 		for (const edge of [1, 0]) ROADS.forEach((road, k) => {
 			if (edge && !road.casing) return;
 			p.setBindGroup(1, this.kinds, [(k * 2 + edge) * 256]);
-			ground.forEach((g, i) => { const [first, count] = g.lines?.ranges[k] ?? [0, 0]; if (!count) return; p.setStencilReference(s.ground[i].rank); p.setVertexBuffer(0, g.lines!.buffer); p.setVertexBuffer(1, this.offsets, i * 32, 32); p.draw(4, count, 0, first); });
+			ground.forEach((g, i) => { const [first, count] = g.lines?.ranges[k] ?? [0, 0], [far, near] = s.ground[i].zooms; if (!count || near <= (edge ? road.casing!.from : road.from - (road.soft ?? 1)) || far >= (road.to ?? 99) + 1) return;   // 太さが 0 になる所（ROAD の vs と同じ条件）は、頂点の仕事ごと省く
+			 p.setStencilReference(s.ground[i].rank); p.setVertexBuffer(0, g.lines!.buffer); p.setVertexBuffer(1, this.offsets, i * 32, 32); p.draw(4, count, 0, first); });
 		});
 		const beyond = s.sky && this.space ? this.drawSpace(p, eye, s.sky, n) : null;
 		p.setPipeline(pipes.sky); p.draw(3); beyond?.();
@@ -336,4 +338,16 @@ export class Gpu {
 		buf.destroy(); tex.destroy(); return im;
 	}
 	destroy(): void { this.ctx?.unconfigure(); this.device.destroy(); }
+}
+/** 画面の外に在る升の三角形（続く升はつなぐ） */
+function unseen(eye: Eye): (b: BuildingMesh) => [number, number][] {
+	const tx = eye.w / 2 / eye.focal, ty = eye.h / 2 / eye.focal, { fwd: f, right: r, up: u } = eye, planes = [along(r, f, tx), along([-r[0], -r[1], -r[2]], f, tx), along(u, f, ty), along([-u[0], -u[1], -u[2]], f, ty)].map(unit);
+	return ({ center, chunks: c }) => {
+		const o = sub(center, eye.pos), out: [number, number][] = [];
+		for (let i = 0; i < c.length; i += CHUNK) {
+			const x = o[0] + c[i + 2], y = o[1] + c[i + 3], z = o[2] + c[i + 4]; if (!planes.some(n => n[0] * x + n[1] * y + n[2] * z < -c[i + 5])) continue;
+			const last = out.at(-1); if (last && last[0] + last[1] === c[i]) last[1] += c[i + 1]; else out.push([c[i], c[i + 1]]);
+		}
+		return out;
+	};
 }
