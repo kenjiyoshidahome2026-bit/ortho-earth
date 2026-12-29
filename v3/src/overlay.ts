@@ -9,6 +9,7 @@ import { again, Lru, versioned } from "./data.ts";
 import { buildGeoPBF, headOf, readGeoPBF } from "./geopbf.ts";
 import type { Shape } from "./geopbf.ts";
 import { TEX, jacobian } from "./ground.ts";
+import type { Land } from "./ground.ts";
 import { dot, ecef, frameAt, sub, tilePoint, tileSide } from "./math.ts";
 import type { LonLat } from "./math.ts";
 import type { Mercator, MercatorReader } from "./mercator.ts";
@@ -313,9 +314,9 @@ export class Overlays {
 		return { names: this.list.map(r => r.index.name ?? ""), attribution: this.list.flatMap(r => r.index.attribution ? [r.index.attribution] : []), notes: this.list.flatMap(r => r.index.notes ? [r.index.notes] : []) };
 	}
 	/** 地面の 1 枚に貼る絵。何も掛からなければ null */
-	async picture(order: number, npix: number, dpr: number): Promise<{ image: ImageBitmap | null; lost: boolean; /** style の字 */ words?: (height: (u: number, v: number) => number) => Words }> {
+	async picture(order: number, npix: number, dpr: number, land?: Land): Promise<{ image: ImageBitmap | null; lost: boolean; /** style の字 */ words?: (height: (u: number, v: number) => number) => Words }> {
 		const { list, merc } = this; if (!list.length && !merc) return { image: null, lost: false };   // 待つ間に入れ替わっても、同じ並びで描く
-		const [under, all] = await Promise.all([merc?.then(m => m.picture(order, npix, dpr)), Promise.all(list.map(async r => r.coarse(order) ? { list: NONE, ...await r.cells().then(cells => ({ cells, lost: false }), () => ({ cells: [], lost: true })) } : { cells: [], ...await r.around(order, npix) }))]), lost = !!under?.lost || all.some(a => a.lost); const words = under && "words" in under ? under.words as Awaited<ReturnType<SheetReader["picture"]>>["words"] : undefined; if (!under?.draw && !all.some(a => a.list.length || a.cells.length)) return { image: null, lost };
+		const [under, all] = await Promise.all([merc?.then(m => "covers" in m ? m.picture(order, npix, dpr, land) : m.picture(order, npix, dpr)), Promise.all(list.map(async r => r.coarse(order) ? { list: NONE, ...await r.cells().then(cells => ({ cells, lost: false }), () => ({ cells: [], lost: true })) } : { cells: [], ...await r.around(order, npix) }))]), lost = !!under?.lost || all.some(a => a.lost); const words = under && "words" in under ? under.words as Awaited<ReturnType<SheetReader["picture"]>>["words"] : undefined; if (!under?.draw && !all.some(a => a.list.length || a.cells.length)) return { image: null, lost };
 		const cv = new OffscreenCanvas(TEX, TEX), g = cv.getContext("2d")!; let any = under?.draw?.(g) ?? false;
 		list.forEach((r, i) => { if (all[i].cells.length ? paintCells(g, all[i].cells, r.index.overview!.order, order, npix, TEX) : r.paint(g, all[i].list, order, npix, dpr)) any = true; });
 		return { image: any ? cv.transferToImageBitmap() : null, lost, words };

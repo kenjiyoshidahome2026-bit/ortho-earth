@@ -29,19 +29,18 @@ async function spriteOf(spec: Style["sprite"], base: string): Promise<Sprite | u
 /** 開く。供給元が 1 つ読めなくても、他の層は描く */
 export async function fromStyle(spec: string, here: string): Promise<Opened> {
 	const base = open(spec, here), style = await (await get(base)).json() as Style; if (!style || !Array.isArray(style.layers)) throw new Error("this is not a MapLibre style (it has no layers)");
-	const sources = style.sources ?? {}, skipped: Opened["skipped"] = [], layers: StyleLayer[] = [], shown = style.layers.filter(l => l.layout?.visibility !== "none"), kinds: Record<string, RegExp> = { vector: /^(fill|line|circle|symbol)$/, geojson: /^(fill|line|circle|symbol)$/, raster: /^raster$/ };
+	const sources = style.sources ?? {}, skipped: Opened["skipped"] = [], layers: StyleLayer[] = [], shown = style.layers.filter(l => l.layout?.visibility !== "none"), kinds: Record<string, RegExp> = { vector: /^(fill|line|circle|symbol|heatmap)$/, geojson: /^(fill|line|circle|symbol|heatmap)$/, raster: /^raster$/, "raster-dem": /^(hillshade|color-relief)$/ };
 	for (const l of shown) {
 		const s = sources[l.source ?? ""], skip = (why: string): void => { skipped.push({ id: l.id, type: l.type, why }); };
 		if (l.type === "fill-extrusion") continue; if (!DRAWN.has(l.type)) { skip("this kind of layer is not drawn"); continue; }
 		if (l.type !== "background" && !kinds[s?.type ?? ""]?.test(l.type)) { skip(s ? `a source of the kind ${s.type}` : "the source is missing"); continue; }
-		if (l.paint?.["line-pattern"] !== undefined || l.paint?.["line-gradient"] !== undefined) { skip("line patterns and gradients are not drawn"); continue; }
 		try { new Rule(l); layers.push(l); } catch (e) { skip((e as Error).message); }
 	}
-	const tiles: Sheet["tiles"] = {}, geojson: Sheet["geojson"] = {}, broken: string[] = [], used = [...new Set(layers.flatMap(l => l.source ?? []))];
+	const tiles: Sheet["tiles"] = {}, geojson: Sheet["geojson"] = {}, broken: string[] = [], land = (l: StyleLayer): boolean => sources[l.source ?? ""]?.type === "raster-dem", used = [...new Set(layers.flatMap(l => land(l) ? [] : l.source ?? []))];
 	const [sprite] = await Promise.all([spriteOf(style.sprite, base).catch(() => undefined), ...used.map(async id => {
 		const s = sources[id]; try { if (s.type === "geojson") geojson[id] = typeof s.data === "string" ? await (await get(open(s.data, base))).json() as GeoJson : s.data!; else tiles[id] = await tilesOf(id, s, base); } catch (e) { broken.push((e as Error).message); for (const l of layers) if (l.source === id) skipped.push({ id: l.id, type: l.type, why: (e as Error).message }); }
 	})]);
-	const left = layers.filter(l => !l.source || tiles[l.source] || geojson[l.source]); if (!left.some(l => l.source)) throw new Error(broken[0] ?? "nothing in the style can be drawn");
+	const left = layers.filter(l => !l.source || land(l) || tiles[l.source] || geojson[l.source]); if (!left.some(l => l.source)) throw new Error(broken[0] ?? "nothing in the style can be drawn");
 	const credit = [...new Set([...Object.values(tiles).map(t => t.credit), ...Object.keys(geojson).map(id => plain(sources[id].attribution))].filter(c => !!c))].join(" · "), { center: c, zoom } = style, lat = c?.[1] ?? 0;
 	return {
 		tiles: { name: style.name || new URL(base).host, type: "style", minZoom: 0, maxZoom: 22, credit: credit || new URL(base).host, sheet: { layers: left, tiles, geojson, sprite, covers: left.some(l => l.type === "background"), buildings: shown.some(l => l.type === "fill-extrusion") } }, skipped,

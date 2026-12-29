@@ -2,6 +2,9 @@
 // style の zoom は 512 画素の世界の数で、しかも緯度で縮尺が変わる：style の z ＝ V3 の zoom − 1 ＋ log2(cos 緯度)。
 import { featureFilter, isExpression, latest, normalizePropertyExpression } from "@maplibre/maplibre-gl-style-spec";
 import { TEX, jacobian, tileZoom } from "./ground.ts";
+import type { Land } from "./ground.ts";
+import { density, hillshade, ramped } from "./shading.ts";
+import type { Ink } from "./shading.ts";
 import { clamp, ecef, tileSide } from "./math.ts";
 import { MercatorReader, grid, latOf, lonOf, mercX, mercY } from "./mercator.ts";
 import type { Drawn, Mercator } from "./mercator.ts";
@@ -24,9 +27,9 @@ export interface Words { places: Place[]; streets: Street[] }
 type Ctx = OffscreenCanvasRenderingContext2D;
 
 /** 描ける種類 */
-export const DRAWN = new Set(["background", "fill", "line", "circle", "raster", "symbol"]);
+export const DRAWN = new Set(["background", "fill", "line", "circle", "raster", "symbol", "hillshade", "color-relief", "heatmap"]);
 interface Fact { type: 1 | 2 | 3; id?: unknown; properties: Record<string, unknown> }
-type Value = { evaluate(g: { zoom: number }, f?: Fact, state?: object, tile?: undefined, images?: string[]): unknown };
+type Value = { evaluate(g: { zoom: number; elevation?: number; heatmapDensity?: number; lineProgress?: number }, f?: Fact, state?: object, tile?: undefined, images?: string[]): unknown };
 /** 読み解いた層。式の間違いは、作る時に投げる */
 export class Rule {
 	readonly l: StyleLayer; readonly min: number; readonly max: number; private values = new Map<string, Value>(); private pass: (z: number, f: Fact) => boolean; private tokens: boolean;
@@ -44,10 +47,28 @@ export class Rule {
 	has(k: string): boolean { return (this.l.paint?.[k] ?? this.l.layout?.[k]) !== undefined; }
 	on(z: number, f: Fact): boolean { return this.pass(z, f); }
 	at<T>(k: string, z: number, f?: Fact, images?: string[]): T { return this.values.get(k)?.evaluate({ zoom: z }, f, {}, undefined, images) as T; }
+	/** 標高・混み具合・線の上の割合で決まる色 */
+	ink(k: string, z: number, more: { elevation?: number; heatmapDensity?: number; lineProgress?: number }): Ink { return (this.values.get(k)?.evaluate({ zoom: z, ...more }) ?? { r: 0, g: 0, b: 0, a: 0 }) as Ink; }
+	/** 1 つでも並びでも */
+	list<T>(k: string, z: number): T[] { const v = this.at<{ values?: T[] } | T>(k, z); return (v as { values?: T[] })?.values ?? [v as T]; }
 	num(k: string, z: number, f?: Fact): number { return Number(this.at(k, z, f)) || 0; }
 	css(k: string, z: number, f?: Fact): string { return String(this.at(k, z, f) ?? "rgba(0,0,0,0)"); }
 	/** 字（"{name}" の古い書き方も） */
 	text(k: string, z: number, f: Fact): string { const s = String(this.at(k, z, f) ?? ""); return this.tokens || k !== "text-field" ? s.replace(/\{([^{}]+)\}/g, (_, p: string) => String(f.properties[p] ?? "")) : s; }
+}
+/** 標高から作る層 */
+const LAND = /^(hillshade|color-relief)$/;
+/** 混み具合の絵の粗さ（絵の何画素を 1 画素に）と、周りの点を集める幅（タイルの辺の倍） */
+const HEAT = 4, PAD = 0.12;
+/** 模様の高さ（px） */
+const tall = new WeakMap<CanvasPattern, number>();
+const sheetOf = (px: Uint8ClampedArray<ArrayBuffer>, n: number): OffscreenCanvas => { const cv = new OffscreenCanvas(n, n); cv.getContext("2d")!.putImageData(new ImageData(px, n, n), 0, 0); return cv; };
+/** 陰影か標高の色の 1 枚。標高は V3 が地面に使っている物（style の標高タイルは取りに行かない） */
+function landscape(r: Rule, { at, slope }: Awaited<ReturnType<Land>>, z: number): (g: Ctx) => boolean {
+	const m = slope.size, n = m - 2; let px: Uint8ClampedArray<ArrayBuffer>;
+	if (r.l.type === "hillshade") px = hillshade(slope, { method: r.at("hillshade-method", z), exaggeration: clamp(r.num("hillshade-exaggeration", z), 0, 1), directions: r.list("hillshade-illumination-direction", z), altitudes: r.list("hillshade-illumination-altitude", z), shadows: r.list("hillshade-shadow-color", z), highlights: r.list("hillshade-highlight-color", z), accent: r.at("hillshade-accent-color", z) }, z);
+	else { const h = new Float32Array(m * m); let lo = Infinity, hi = -Infinity; for (let i = 0; i < h.length; i++) { h[i] = at((i % m - 0.5) / n, ((i / m | 0) - 0.5) / n); lo = Math.min(lo, h[i]); hi = Math.max(hi, h[i]); } px = ramped(h, lo, hi, elevation => r.ink("color-relief-color", z, { elevation })); }
+	const cv = sheetOf(px, m); return g => { g.imageSmoothingQuality = "high"; g.drawImage(cv, -TEX / n, -TEX / n, TEX * m / n, TEX * m / n); return true; };   // 縁の外の 1 画素も引き伸ばす＝隣のタイルとつながる
 }
 const clear = (css: string): boolean => /^rgba\(.*,\s*0\)$/.test(css);
 
@@ -92,10 +113,11 @@ const ANCHOR: Record<string, [number, number]> = { center: [0, 0], left: [0.5, 0
 const MOST_WORDS = 400;
 
 /** 1 つの供給元の、この絵に掛かるタイル。edge＝自分の枠（無ければ切らない） */
-interface Part { list: Map<string, Drawn[]>; edge: Path2D | null }
+interface Part { list: Map<string, Drawn[]>; edge: Path2D | null; /** このタイルの受け持ち（隣のタイルにも入っている点を、2 度数えない） */ own?(lon: number, lat: number): boolean }
 /** この絵に掛かる地物だけ（p＝絵の画素）。同じ層の表を、style の何十もの層が見る＝初めに 1 度だけ選ぶ */
 type Near = (part: Part, layer: string | undefined) => { d: Drawn; f: Fact; p: Float64Array[] }[];
 export class SheetReader {
+	readonly covers = true;
 	private rules: Rule[]; private readers = new Map<string, MercatorReader>(); private fixed = new Map<string, Drawn[]>(); private sheet: Sheet; private images: string[]; private sprite: Promise<ImageBitmap> | null = null;
 	constructor(s: Sheet) {
 		this.sheet = s; this.images = Object.keys(s.sprite?.index ?? {});
@@ -104,24 +126,47 @@ export class SheetReader {
 	}
 	private async pattern(g: Ctx, name: string): Promise<CanvasPattern | null> {
 		const { sprite } = this.sheet, i = sprite?.index[name]; if (!sprite || !i) return null; const im = await (this.sprite ??= createImageBitmap(sprite.image)), k = i.pixelRatio ?? 1, cv = new OffscreenCanvas(Math.max(1, Math.round(i.width / k)), Math.max(1, Math.round(i.height / k)));
-		cv.getContext("2d")!.drawImage(im, i.x, i.y, i.width, i.height, 0, 0, cv.width, cv.height); return g.createPattern(cv, "repeat");
+		cv.getContext("2d")!.drawImage(im, i.x, i.y, i.width, i.height, 0, 0, cv.width, cv.height); const p = g.createPattern(cv, "repeat"); if (p) tall.set(p, cv.height); return p;
 	}
-	async picture(order: number, npix: number, dpr: number): Promise<{ draw?: (g: Ctx) => boolean; lost: boolean; words?: (height: (u: number, v: number) => number) => Words }> {
+	async picture(order: number, npix: number, dpr: number, land?: Land): Promise<{ draw?: (g: Ctx) => boolean; lost: boolean; words?: (height: (u: number, v: number) => number) => Words }> {
 		const { X, Y, lat } = grid(order, npix), shift = 1 - Math.log2(Math.cos(clamp(lat, -85, 85) * Math.PI / 180)), z = tileZoom(order, dpr) - shift, uv = unfold(order, npix);
 		const live = this.rules.filter(r => r.l.type === "symbol" ? z > r.min - 1.5 && z < r.max + 1 : z >= r.min && z < r.max), used = new Set(live.map(r => r.l.source)), vectors = new Map<string, Part[]>(), pictures = new Map<string, (g: Ctx) => boolean>(); let lost = false;
 		await Promise.all([...used].map(async id => {
 			if (id === undefined) return; const own = this.fixed.get(id), reader = this.readers.get(id), m = this.sheet.tiles[id]; if (own) { vectors.set(id, [{ list: new Map([["", own]]), edge: null }]); return; } if (!reader) return;
-			const image = m.type === "image", at = image ? Math.round(z + Math.log2(512 / (m.size ?? 256) * dpr)) : Math.floor(z + 0.01), need = reader.around(X, Y, at); if (!need) return;
+			const image = m.type === "image", at = image ? Math.round(z + Math.log2(512 / (m.size ?? 256) * dpr)) : Math.floor(z + 0.01), far = live.some(r => r.l.type === "heatmap" && r.l.source === id) ? 1 + 2 * PAD : 1, wide = (a: Float64Array): Float64Array => { const c = (Math.min(...a) + Math.max(...a)) / 2; return far > 1 ? a.map(v => c + (v - c) * far) : a; }, need = reader.around(wide(X), wide(Y), at); if (!need) return;
 			if (image) { const p = await reader.pixels(need.list, need.z, X, Y); if (p.lost) lost = true; if (p.draw) pictures.set(id, p.draw); return; }
 			const n = 2 ** need.z, grow = 0.6 / (n && 40075017 * Math.cos(lat * Math.PI / 180) / n / (tileSide(order) / TEX));   // 切り口に地の色の筋が出ないよう、隣へ少しだけはみ出す
 			vectors.set(id, await Promise.all(need.list.map(async ([x, y]): Promise<Part> => {
 				const list = new Map<string, Drawn[]>(); for (const d of await reader.tile(need.z, (x % n + n) % n, y).catch((): Drawn[] => { lost = true; return []; })) { const l = list.get(d.layer); if (l) l.push(d); else list.set(d.layer, [d]); }
-				const edge = new Path2D(), M = 24, k = 1 + 2 * grow; for (const [a, b, c, d] of [[0, 0, 1, 0], [1, 0, 0, 1], [1, 1, -1, 0], [0, 1, 0, -1]]) for (let i = 0; i < M; i++) { const [u, v] = uv(lonOf((x - grow + (a + c * i / M) * k) / n), latOf(clamp((y - grow + (b + d * i / M) * k) / n, 0, 1))); if (!a && !b && !i) edge.moveTo(u * TEX, v * TEX); else edge.lineTo(u * TEX, v * TEX); } edge.closePath(); return { list, edge };
+				const edge = new Path2D(), M = 24, k = 1 + 2 * grow; for (const [a, b, c, d] of [[0, 0, 1, 0], [1, 0, 0, 1], [1, 1, -1, 0], [0, 1, 0, -1]]) for (let i = 0; i < M; i++) { const [u, v] = uv(lonOf((x - grow + (a + c * i / M) * k) / n), latOf(clamp((y - grow + (b + d * i / M) * k) / n, 0, 1))); if (!a && !b && !i) edge.moveTo(u * TEX, v * TEX); else edge.lineTo(u * TEX, v * TEX); } edge.closePath(); return { list, edge, own: (lon, lat) => { const u = mercX(lon) * n - (x % n + n) % n, v = mercY(lat) * n - y; return u >= 0 && u < 1 && v >= 0 && v < 1; } };
 			})));
 		}));
-		const patterns = new Map<string, CanvasPattern | null>(), scratch = new OffscreenCanvas(1, 1).getContext("2d")!; for (const r of live) for (const k of ["fill-pattern", "background-pattern"]) if (r.has(k) && (r.l.type + "-pattern") === k) for (const f of [undefined, ...(vectors.get(r.l.source ?? "") ?? []).flatMap(p => p.list.get(r.l["source-layer"] ?? "") ?? []).map(factOf)]) { let name = ""; try { name = String(r.at(k, z, f, this.images) ?? ""); } catch { /* 地物が要る式 */ } if (name && !patterns.has(name)) patterns.set(name, await this.pattern(scratch, name)); }
+		const patterns = new Map<string, CanvasPattern | null>(), scratch = new OffscreenCanvas(1, 1).getContext("2d")!; for (const r of live) for (const k of ["fill-pattern", "background-pattern", "line-pattern"]) if (r.has(k) && (r.l.type + "-pattern") === k) for (const f of [undefined, ...(vectors.get(r.l.source ?? "") ?? []).flatMap(p => p.list.get(r.l["source-layer"] ?? "") ?? []).map(factOf)]) { let name = ""; try { name = String(r.at(k, z, f, this.images) ?? ""); } catch { /* 地物が要る式 */ } if (name && !patterns.has(name)) patterns.set(name, await this.pattern(scratch, name)); }
+		const ready = land && live.some(r => LAND.test(r.l.type)) ? await land() : null; for (const r of live) if (ready && LAND.test(r.l.type)) pictures.set(r.l.id, landscape(r, ready, z));
 		const place = placer(order, npix), kept = new Map<Drawn[], ReturnType<Near>>(), near: Near = ({ list }, layer = "") => { const l = list.get(layer); if (!l) return []; let k = kept.get(l); if (!k) kept.set(l, k = l.flatMap(d => { const p = place(d.item); return p ? [{ d, f: factOf(d), p }] : []; })); return k; };
 		return { lost, draw: g => this.draw(g, live.filter(r => r.l.type !== "symbol"), vectors, near, pictures, patterns, z, order, npix, dpr), words: h => this.words(live.filter(r => r.l.type === "symbol"), vectors, near, z, shift, order, npix, h) };
+	}
+	/** 混み具合の絵 */
+	private heat(g: Ctx, r: Rule, parts: Part[], z: number, order: number, npix: number, dpr: number, J: number[]): boolean {
+		const S = TEX / HEAT, uv = unfold(order, npix), spots: [number, number, number, number][] = [], strong = r.num("heatmap-intensity", z), k = HEAT / dpr;
+		for (const { list, own } of parts) for (const d of list.get(r.l["source-layer"] ?? "") ?? []) { const f = factOf(d); if (d.shape.type !== 0 || !r.on(z, f)) continue; const w = r.num("heatmap-weight", z, f) * strong, R = r.num("heatmap-radius", z, f) / k; for (const p of d.shape.parts) for (let i = 0; i < p.length; i += 2) { if (own && !own(p[i], p[i + 1])) continue; const [u, v] = uv(p[i], p[i + 1]); if (u > -0.5 && u < 1.5 && v > -0.5 && v < 1.5) spots.push([u * S, v * S, R, w]); } }
+		if (!spots.length) return false; const im = sheetOf(ramped(density(S, spots, J), 0, 1, v => r.ink("heatmap-color", z, { heatmapDensity: v })), S); g.globalAlpha = r.num("heatmap-opacity", z); g.imageSmoothingQuality = "high"; g.drawImage(im, 0, 0, TEX, TEX); return true;
+	}
+	/** 模様か、始まりから終わりへ色の変わる線：短く切って 1 本ずつ引く */
+	private ribbon(g: Ctx, r: Rule, l: { f: Fact; p: Float64Array[] }[], patterns: Map<string, CanvasPattern | null>, z: number, dpr: number, m: DOMMatrix): boolean {
+		const back = m.inverse(), graded = r.has("line-gradient"); let any = false; g.save(); g.transform(m.a, m.b, m.c, m.d, 0, 0); g.lineCap = "round";
+		for (const { f, p } of l) {
+			const paint = graded ? null : patterns.get(String(r.at("line-pattern", z, f, this.images) ?? "")), wide = r.num("line-width", z, f) * dpr; if (!graded && !paint || !(wide > 0)) continue; g.globalAlpha = r.num("line-opacity", z, f); g.lineWidth = wide; any = true;
+			for (const q of p) {
+				const at = (i: number): [number, number] => [back.a * q[i] + back.c * q[i + 1], back.b * q[i] + back.d * q[i + 1]]; let all = 0, run = 0; for (let i = 2; i < q.length; i += 2) { const [a, b] = at(i - 2), [c, d] = at(i); all += Math.hypot(c - a, d - b); }
+				for (let i = 2; i < q.length; i += 2) {
+					const [a, b] = at(i - 2), [c, d] = at(i), long = Math.hypot(c - a, d - b); if (!long) continue; const n = graded ? Math.min(256, Math.ceil(long / all * 64)) : 1;
+					for (let k = 0; k < n; k++) { g.beginPath(); g.moveTo(a + (c - a) * k / n, b + (d - b) * k / n); g.lineTo(a + (c - a) * (k + 1) / n, b + (d - b) * (k + 1) / n); if (graded) g.strokeStyle = String(r.ink("line-gradient", z, { lineProgress: (run + long * (k + 0.5) / n) / all })); else { paint!.setTransform(new DOMMatrix().translate(a, b).rotate(Math.atan2(d - b, c - a) * 180 / Math.PI).translate(-run, -wide / 2).scale(wide / (tall.get(paint!) ?? wide))); g.strokeStyle = paint!; } g.stroke(); }
+					run += long;
+				}
+			}
+		}
+		g.restore(); return any;
 	}
 	private draw(g: Ctx, rules: Rule[], vectors: Map<string, Part[]>, near: Near, pictures: Map<string, (g: Ctx) => boolean>, patterns: Map<string, CanvasPattern | null>, z: number, order: number, npix: number, dpr: number): boolean {
 		const side = tileSide(order), J = jacobian(order, npix).map(v => v / side), [ja, jb, jc, jd] = J, det = ja * jd - jb * jc; let any = false;
@@ -131,6 +176,8 @@ export class SheetReader {
 			const { type, source = "" } = r.l; g.save();
 			if (type === "background") { const p = r.has("background-pattern") && patterns.get(String(r.at("background-pattern", z, undefined, this.images))); g.globalAlpha = r.num("background-opacity", z); g.fillStyle = p || r.css("background-color", z); g.fillRect(0, 0, TEX, TEX); any = true; }
 			else if (type === "raster") { g.globalAlpha = r.num("raster-opacity", z); if (g.globalAlpha > 0 && pictures.get(source)?.(g)) any = true; }
+			else if (LAND.test(type)) { g.globalAlpha = type === "color-relief" ? r.num("color-relief-opacity", z) : 1; if (pictures.get(r.l.id)?.(g)) any = true; }
+			else if (type === "heatmap") { if (this.heat(g, r, vectors.get(source) ?? [], z, order, npix, dpr, J)) any = true; }
 			else for (const part of vectors.get(source) ?? []) {
 				const { edge } = part; let found = near(part, r.l["source-layer"]).filter(({ d, f }) => (type === "circle" ? d.item.type === 0 : type === "line" ? d.item.type > 0 : d.item.type === 2) && r.on(z, f)); if (!found.length) continue;
 				if (r.has(type + "-sort-key")) found = found.map(q => ({ ...q, k: r.num(type + "-sort-key", z, q.f) })).sort((a, b) => a.k - b.k);
@@ -143,7 +190,8 @@ export class SheetReader {
 				else if (type === "circle") for (const { f, p } of found) {
 					const radius = r.num("circle-radius", z, f) * dpr, w = r.num("circle-stroke-width", z, f) * dpr;
 					for (const q of p) for (let i = 0; i < q.length; i += 2) { g.save(); g.translate(q[i], q[i + 1]); g.transform(jd / det, -jb / det, -jc / det, ja / det, 0, 0); g.beginPath(); g.arc(0, 0, radius, 0, 7); g.globalAlpha = r.num("circle-opacity", z, f); g.fillStyle = r.css("circle-color", z, f); g.fill(); if (w > 0) { g.beginPath(); g.arc(0, 0, radius + w / 2, 0, 7); g.globalAlpha = r.num("circle-stroke-opacity", z, f); g.lineWidth = w; g.strokeStyle = r.css("circle-stroke-color", z, f); g.stroke(); } g.restore(); any = true; }
-				} else {
+				} else if (r.has("line-pattern") || r.has("line-gradient")) { if (this.ribbon(g, r, found, patterns, z, dpr, new DOMMatrix([jd / det, -jb / det, -jc / det, ja / det, 0, 0]))) any = true; }
+				else {
 					// 同じ見た目の線は 1 筆で引く（透ける線が、継ぎ目で濃くならない）
 					const strokes = new Map<string, { path: Path2D; color: string; alpha: number; width: number; dash: number[] }>(), cap = r.at<CanvasLineCap>("line-cap", z), dash = r.has("line-dasharray") ? Array.from(r.at<ArrayLike<number>>("line-dasharray", z) ?? [], Number) : [];
 					for (const { d, f, p } of found) {
@@ -183,7 +231,7 @@ export class SheetReader {
 					const q = uv(...s); if (!inside(q)) continue; const once = `${kind}|${text}|${name}|${along ? "" : q.map(v => Math.round(v * 200))}`; if (seen.has(once)) continue; seen.add(once);
 					const variable = r.at<{ values?: unknown[] } | string[] | undefined>("text-variable-anchor", near, f), first = Array.isArray(variable) ? variable[0] : undefined, a = ANCHOR[first ?? r.at<string>("text-anchor", near, f)] ?? ANCHOR.center, off = first && r.has("text-radial-offset") ? a.map(v => Math.sign(v) * r.num("text-radial-offset", near, f)) : Array.from(r.at<ArrayLike<number>>("text-offset", near, f) ?? [0, 0]), ia = ANCHOR[r.at<string>("icon-anchor", near, f)] ?? ANCHOR.center, io = Array.from(r.at<ArrayLike<number>>("icon-offset", near, f) ?? [0, 0]);
 					const bold = /bold|semibold|black|heavy/i.test(JSON.stringify(r.l.layout?.["text-font"] ?? "")), italic = /italic|oblique/i.test(JSON.stringify(r.l.layout?.["text-font"] ?? ""));
-					const look: PlaceStyle = { rank: kind, from, to, size: size("text-size"), color, halo, bold, italic, shift: [a[0], a[1], off[0], off[1]], ...pic && !pic.sdf && { icon: { name, scale: size("icon-size"), at: [ia[0], ia[1], io[0], io[1]], ...text && fit !== "none" && { fit: Array.from(r.at<{ values?: number[] }>("icon-text-fit-padding", near, f)?.values ?? [0, 0, 0, 0]) } } } }; if (!text && !look.icon) continue;
+					const look: PlaceStyle = { rank: kind, from, to, size: size("text-size"), color, halo, bold, italic, shift: [a[0], a[1], off[0], off[1]], ...pic && { icon: { name, ...pic.sdf && { tint: { color: r.css("icon-color", near, f), halo: r.css("icon-halo-color", near, f), wide: r.num("icon-halo-width", near, f) } }, scale: size("icon-size"), at: [ia[0], ia[1], io[0], io[1]], ...text && fit !== "none" && { fit: Array.from(r.at<{ values?: number[] }>("icon-text-fit-padding", near, f)?.values ?? [0, 0, 0, 0]) } } } }; if (!text && !look.icon) continue;
 					places.push({ lon: s[0], lat: s[1], h: high(...q), props: { kind: r.l.id, name: wrap(text, r.num("text-max-width", near, f)), order: r.has("symbol-sort-key") ? clamp(r.num("symbol-sort-key", near, f) / 1e6, -0.49, 0.49) : 0 }, look });
 				}
 			}
