@@ -60,12 +60,12 @@ function geometry(r: Reader, scale: number, out: Shape[], props: Shape["props"])
 /** 地物 1 つの範囲（欄の印から終わりまで）と形 */
 export interface Piece { from: number; to: number; shapes: Shape[] }
 /** only＝読む属性（1 つだけ・字の復号が重いので）。無ければ全部。each＝地物ごとに受け取る */
-export function readGeoPBF(b: Uint8Array, only?: string, each?: (p: Piece) => void): Shape[] {
-	const keys: string[] = [], out: Shape[] = []; let scale = 1e6;
+export function readGeoPBF(b: Uint8Array, only?: string | readonly string[], each?: (p: Piece) => void): Shape[] {
+	const keys: string[] = [], out: Shape[] = [], wanted = typeof only === "string" ? [only] : only; let scale = 1e6;
 	const feature = (r: Reader): Shape[] => {
 		const shapes: Reader[] = [], values: Reader[] = [], got: Shape[] = []; let index: number[] = [];
 		r.each((tag, q) => { if (tag === 7) shapes.push(q.sub()); else if (tag === 11) values.push(q.sub()); else if (tag === 12) index = q.sub().list(); });
-		const props: Shape["props"] = {}; index.forEach((k, i) => { if (!values[i] || only !== undefined && keys[k] !== only) return; const v = value(values[i]); if (v !== undefined) props[keys[k]] = v; }); for (const g of shapes) geometry(g, scale, got, props); return got;
+		const props: Shape["props"] = {}; index.forEach((k, i) => { if (!values[i] || wanted && !wanted.includes(keys[k])) return; const v = value(values[i]); if (v !== undefined) props[keys[k]] = v; }); for (const g of shapes) geometry(g, scale, got, props); return got;
 	};
 	new Reader(b).each((tag, r) => {
 		if (tag === 2) keys.push(text.decode(r.sub().bytes())); else if (tag === 3) scale = 10 ** r.varint();
@@ -80,9 +80,13 @@ const varint = (v: number, out: number[]): void => { while (v > 127) { out.push(
 const field = (tag: number, body: Uint8Array): Uint8Array => { const h: number[] = [tag * 8 + 2]; varint(body.length, h); return join([new Uint8Array(h), body]); };
 /** 頭と、地物の範囲を写した物から、1 つの GeoPBF を作る */
 export const buildGeoPBF = (head: Uint8Array, features: Uint8Array): Uint8Array => join([head, field(5, features)]);
-/** 形だけの地物 1 つ（引いた時の間引いた形を書く）。精度は小数 6 桁 */
-export function writeShape({ type, parts }: Pick<Shape, "type" | "parts">): Uint8Array {
+/** 属性の名前だけの頭（writeShape の names と同じ並び） */
+export const keysHead = (names: readonly string[]): Uint8Array => join(names.map(n => field(2, new TextEncoder().encode(n))));
+/** 地物 1 つ（引いた時の間引いた形を書く）。精度は小数 6 桁。属性は names の物だけ（字と数） */
+export function writeShape({ type, parts, props }: Pick<Shape, "type" | "parts"> & Partial<Shape>, names: readonly string[] = []): Uint8Array {
 	const nums: number[] = [], sizes: number[] = [];
 	for (const p of parts) { let x = 0, y = 0; varint(p.length / 2, sizes); for (let i = 0; i < p.length; i += 2) { const a = Math.round(p[i] * 1e6), b = Math.round(p[i + 1] * 1e6); for (const d of [a - x, b - y]) varint(d < 0 ? -2 * d - 1 : 2 * d, nums); x = a; y = b; } }
-	return field(6, field(7, join([new Uint8Array([8 * 8, type === 0 ? 1 : type === 1 ? 3 : 4]), ...type ? [field(9, new Uint8Array(sizes))] : [], field(10, new Uint8Array(nums))])));
+	const at: number[] = [], values: Uint8Array[] = [];
+	names.forEach((n, i) => { const v = props?.[n]; if (typeof v === "string") values.push(field(11, field(4, new TextEncoder().encode(v)))); else if (typeof v === "number") values.push(field(11, join([new Uint8Array([3 * 8 + 1]), new Uint8Array(new Float64Array([v]).buffer)]))); else return; at.push(i); });
+	const shape = field(7, join([new Uint8Array([8 * 8, type === 0 ? 1 : type === 1 ? 3 : 4]), ...type ? [field(9, new Uint8Array(sizes))] : [], field(10, new Uint8Array(nums))])); return field(6, at.length ? join([shape, ...values, field(12, new Uint8Array(at))]) : shape);
 }

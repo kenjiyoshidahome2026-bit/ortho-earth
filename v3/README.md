@@ -54,7 +54,7 @@ shadow.ts  影の絵の範囲
 models.ts  建物ごとの細かい形（LoD3）を選んで読み、タイルの棟と入れ替える（glb.ts＝GLB の読み方・footprint.ts＝外形の内外）
 style.ts   色と太さ               sources.ts  束の置き場
 maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts GeoJSON の層 / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
-drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける
+drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札
 save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
 ```
 
@@ -106,7 +106,9 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 本体が知るのは、GeoPBF を入れた `Local`（`src/overlay.ts`）だけ。`globe.setLocal(l)` で全部の worker に渡し、重ねるデータと同じ絵にする。
 - 1.5 MB までは丸ごと 1 つ。それより大きければ、段 6 までは点を間引いた全部、段 7 からは段 8 の升ごとに読む（`drop/pack.ts`）。
 - 面の境をまたぐ大きい地物は、タイルの周りに切ってから描く（`src/clip.ts`）。
-- まだ無い物：地物ごとの色・押した地物の属性・画像・時刻で動く軌跡・押し出しと模型・点群・メルカトルのタイル。
+- 地物が自分で持つ色（GeoJSON の simplestyle＝`fill`・`fill-opacity`・`stroke`・`stroke-opacity`・`stroke-width`・`marker-color`。KML の Style も同じ名前で届く）で描く。無い地物は既定の色。引いた時の間引いた形にも、この 6 つの属性だけは残す。
+- 押した地物は青い印で囲み、属性の札を出す（`globe.pick` → 知らせは `feature`）。点・線・面の順に選び、建物より先。ファイルを読み直して当てるのは押した時だけ＝押さない間の負荷は無い。`?over=` のタイルは対象外。
+- まだ無い物：画像・時刻で動く軌跡・押し出しと模型・点群・メルカトルのタイル。
 
 ## 保存とオフライン（オプション）
 

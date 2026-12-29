@@ -1,8 +1,8 @@
 // 1 つの GeoPBF を、V3 が描ける形（src/overlay.ts の Local）に分ける。小さい物はそのまま 1 つ。大きい物は、引いた時の間引いた形と、寄った時の升ごとの並び。
 import { lonLatToNest, nestOf } from "equaltiles";
-import { buildGeoPBF, headOf, readGeoPBF, writeShape } from "../src/geopbf.ts";
+import { buildGeoPBF, headOf, keysHead, readGeoPBF, writeShape } from "../src/geopbf.ts";
 import type { Shape } from "../src/geopbf.ts";
-import { items } from "../src/overlay.ts";
+import { STYLES, items } from "../src/overlay.ts";
 import type { Local } from "../src/overlay.ts";
 
 /** これより小さければ分けない（バイト）。worker がどのタイルでも全部を見る */
@@ -27,10 +27,10 @@ const coarse = (s: Shape, step: number): Shape => {
 export function pack(b: Uint8Array<ArrayBuffer>, name: string, small = SMALL): Local {
 	const bounds: Local["bounds"] = [Infinity, Infinity, -Infinity, -Infinity], big = b.length > small, levels = LEVELS.map(() => [] as Uint8Array[]), groups = new Map<string, { parts: Uint8Array[]; reach: number }>(); let count = 0;
 	const put = (key: string, reach: number, part: Uint8Array) => { let g = groups.get(key); if (!g) groups.set(key, g = { parts: [], reach: 0 }); g.parts.push(part); g.reach = Math.max(g.reach, reach); };
-	readGeoPBF(b, "", ({ from, to, shapes }) => {
+	readGeoPBF(b, STYLES, ({ from, to, shapes }) => {
 		if (!shapes.length) return; count++;
 		for (const s of shapes) for (const p of s.parts) for (let i = 0; i < p.length; i += 2) { bounds[0] = Math.min(bounds[0], p[i]); bounds[1] = Math.min(bounds[1], p[i + 1]); bounds[2] = Math.max(bounds[2], p[i]); bounds[3] = Math.max(bounds[3], p[i + 1]); }
-		if (!big) return; LEVELS.forEach(([, step], i) => { for (const s of shapes) levels[i].push(writeShape(coarse(s, step))); });
+		if (!big) return; LEVELS.forEach(([, step], i) => { for (const s of shapes) levels[i].push(writeShape(coarse(s, step), STYLES)); });
 		// 点は座標だけで升が決まる。他は、箱の真ん中の升。箱が升より大きければ、どの升でも読む
 		const first = shapes[0], part = b.subarray(from, to); if (shapes.length === 1 && first.type === 0 && first.parts[0].length === 2) return put(`${ORDER}/${lonLatToNest(first.parts[0][0], first.parts[0][1], ORDER)}`, 0, part);
 		const l = items(shapes, {}), { face } = l[0], box = l.reduce((a, i) => [Math.min(a[0], i.box[0]), Math.min(a[1], i.box[1]), Math.max(a[2], i.box[2]), Math.max(a[3], i.box[3])], [Infinity, Infinity, -Infinity, -Infinity]), size = Math.max(box[2] - box[0], box[3] - box[1]) * 2 ** ORDER;
@@ -40,5 +40,5 @@ export function pack(b: Uint8Array<ArrayBuffer>, name: string, small = SMALL): L
 	const base = { name, count, bounds }; if (!big) return { ...base, levels: [{ upTo: Infinity, file: new Blob([b]) }] };
 	const tiles: NonNullable<Local["tiles"]> = [], body: Uint8Array[] = []; let at = 0; for (const [key, g] of groups) { const from = at; for (const p of g.parts) { body.push(p); at += p.length; } tiles.push([key, from, at, g.reach]); }
 	const whole = (l: Uint8Array[]): Uint8Array => { const out = new Uint8Array(l.reduce((n, p) => n + p.length, 0)); let i = 0; for (const p of l) { out.set(p, i); i += p.length; } return out; };
-	return { ...base, levels: LEVELS.map(([upTo], i) => ({ upTo, file: new Blob([buildGeoPBF(new Uint8Array(0), whole(levels[i])) as BlobPart]) })), head: headOf(b), body: new Blob(body as BlobPart[]), tiles };
+	return { ...base, levels: LEVELS.map(([upTo], i) => ({ upTo, file: new Blob([buildGeoPBF(keysHead(STYLES), whole(levels[i])) as BlobPart]) })), head: headOf(b), body: new Blob(body as BlobPart[]), tiles };
 }
