@@ -1,6 +1,6 @@
 // 設定の画面：Esc か右上のボタンで開き、もう一度 Esc で閉じる。表示の入り切りや数の設定は、地図の上には置かず、すべてここに足す。
 import type { Globe } from "../src/globe.ts";
-import { make } from "./hud.ts";
+import { linked, make } from "./hud.ts";
 import type { Recent } from "./recent.ts";
 
 const MAC = /Mac/.test(navigator.platform), MOD = MAC ? "⌘" : "Ctrl", ARROWS = "← ↑ ↓ →";
@@ -17,10 +17,11 @@ export function buildSettings(button: HTMLElement, box: HTMLDialogElement, list:
 	const label = t("Year, month, day, hour, minute (local time)"), when = make("input", { type: "datetime-local", step: "60", min: "1800-01-01T00:00", max: "2049-12-31T23:59", title: label, ariaLabel: label }), zone = make("small"), now = make("button", { type: "button", textContent: t("Now"), title: t("Back to the current time (follows real time)") });
 	const [sunRow, sun] = toggle("Sunlight", "Real sunlight on/off (off = evenly lit everywhere)", on => globe.setLight(on)), [figuresRow, figures] = toggle("Constellations", "Show / hide constellations and Messier objects", on => globe.setFigures(on)), [satelliteRow, satellite] = toggle("Satellite images", "Satellite images", on => globe.setSatellite(on)), [overRow, over] = toggle(globe.overlayNames.filter(Boolean).join(" · ") || "Overlay", "", on => globe.setOverlays(on)), [cloudRow, clouds] = toggle("Clouds", "Clouds", on => globe.setClouds(on)), [recentRow, past] = toggle("Recent searches", "Recent searches", on => recent.set(on)); recentRow.hidden = !recent.usable;
 	const [flatRow, flat] = toggle("Flat world map", "Equal Earth", on => { close(); void globe.setFlat(on); });   // 開いて平らになる所が見えるよう、画面を閉じる
+	const notes = make("details", { className: "notes" }, make("summary", { textContent: t("Sources and notes") }), ...globe.overlayNotes.map(n => make("p", { dir: "auto" }, ...linked(n))));
 	const front = make("button", { type: "button" }), far = make("button", { type: "button", textContent: t("Far side") }), faces = make("div", { className: "row" }, front, far);
 	const shut = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: t("Close") });
 	button.title = `${t("Settings")} (Esc)`; button.ariaLabel = box.ariaLabel = t("Settings"); box.dir = rtl ? "rtl" : "ltr";
-	list.replaceChildren(make("header", {}, make("h2", { textContent: t("Settings") }), shut), row("Date and time", "", zone, now), when, sunRow, figuresRow, satelliteRow, overRow, flatRow, cloudRow, recentRow, faces);
+	list.replaceChildren(make("header", {}, make("h2", { textContent: t("Settings") }), shut), row("Date and time", "", zone, now), when, sunRow, figuresRow, satelliteRow, overRow, notes, flatRow, cloudRow, recentRow, faces);
 	help.replaceChildren(make("summary", { textContent: t("Controls") }), make("dl", {}, ...(matchMedia("(pointer: coarse)").matches ? TOUCH : MOUSE).flatMap(([by, does]) => [make("dt", {}, ...by.flatMap((k, i) => [...i ? ["＋"] : [], make("kbd", { textContent: t(k) })])), make("dd", { textContent: t(does) })])));
 
 	let editing = false, wait: ReturnType<typeof setTimeout> | undefined;
@@ -31,7 +32,7 @@ export function buildSettings(button: HTMLElement, box: HTMLDialogElement, list:
 		zone.textContent = new Intl.DateTimeFormat(lang, { timeZoneName: "short" }).formatToParts(d).find(p => p.type === "timeZoneName")?.value ?? "";
 		now.ariaPressed = String(globe.live); sun.checked = globe.light; figures.checked = globe.figures; satellite.checked = globe.satellite; over.checked = globe.overlays; clouds.checked = globe.clouds; flat.checked = globe.flat; past.checked = recent.on;
 		sunRow.title = t(body === "moon" ? "Real sunlight + earthshine on/off (off = evenly lit everywhere)" : "Real sunlight on/off (off = evenly lit everywhere)");
-		front.textContent = t(body === "moon" ? "Near side" : INNER.has(body) ? "Earth side" : "Day side"); sunRow.hidden = body === "sun"; faces.hidden = body === "sun" || body === "earth" && globe.view.zoom > 3.2; cloudRow.hidden = flatRow.hidden = body !== "earth"; overRow.hidden = !globe.overlayNames.length || body !== "earth"; satelliteRow.hidden = !pictures || body !== "earth";
+		front.textContent = t(body === "moon" ? "Near side" : INNER.has(body) ? "Earth side" : "Day side"); sunRow.hidden = body === "sun"; faces.hidden = body === "sun" || body === "earth" && globe.view.zoom > 3.2; cloudRow.hidden = flatRow.hidden = body !== "earth"; overRow.hidden = !globe.overlayNames.length || body !== "earth"; notes.hidden = overRow.hidden || !globe.overlayNotes.length; satelliteRow.hidden = !pictures || body !== "earth";
 	};
 	const apply = (): void => { const v = new Date(when.value).getTime(); if (Number.isFinite(v) && v !== globe.time) globe.setTime(v); };
 	const close = (): void => box.close(), open = (): void => { box.showModal(); show(); };

@@ -20,7 +20,7 @@ export interface OverlayStyle {
 }
 /** 重ねる物 1 つ。url＝index.json の在るフォルダ。style が無ければ index.json の style */
 export interface Overlay { url: string; style?: OverlayStyle }
-interface Index { kind: string; name?: string; description?: string; license?: string; attribution?: string; style?: OverlayStyle; maxOrder: number; /** 引いた時に描く集計（overview.ts） */ overview?: { file: string; order: number }; tiles: [order: number, npix: number, features: number, bytes: number, /** 地物が升の外へはみ出す長さ（升の 1 辺＝1）。無ければ 1 と見る */ reach?: number][] }
+interface Index { kind: string; name?: string; description?: string; license?: string; attribution?: string; /** 利用の条件や注意の全文（設定の画面に出す・改行と https の URL はそのまま効く） */ notes?: string; style?: OverlayStyle; maxOrder: number; /** 引いた時に描く集計（overview.ts） */ overview?: { file: string; order: number }; tiles: [order: number, npix: number, features: number, bytes: number, /** 地物が升の外へはみ出す長さ（升の 1 辺＝1）。無ければ 1 と見る */ reach?: number][] }
 /** 地物。xy＝基底の面の中の 0〜1。面を跨ぐ物だけは null で、代わりに ll＝経緯度を持つ */
 interface Item { type: Shape["type"]; ll: Float64Array[] | null; xy: Float64Array[] | null; face: number; rank: number; color: string | null; box: [number, number, number, number] }
 
@@ -151,7 +151,7 @@ class Reader {
 export class Overlays {
 	private list: Reader[] = [];
 	/** 目録を読む。読めない物は無い物として続け、わけを problems に足す */
-	async open(from: Overlay[], problems: string[]): Promise<{ names: string[]; attribution: string[] }> {
+	async open(from: Overlay[], problems: string[]): Promise<{ names: string[]; attribution: string[]; notes: string[] }> {
 		const got = await Promise.all(from.map(async o => {
 			try {
 				const net = versioned((u, q) => again(() => fetch(u, q))), r = await net.fetch(o.url + "index.json"); if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -159,7 +159,7 @@ export class Overlays {
 			} catch (e) { problems.push(`${o.url}: ${(e as Error).message}`); return null; }
 		}));
 		this.list = got.filter(r => !!r);
-		return { names: this.list.map(r => r.index.name ?? ""), attribution: this.list.flatMap(r => r.index.attribution ? [r.index.attribution] : []) };
+		return { names: this.list.map(r => r.index.name ?? ""), attribution: this.list.flatMap(r => r.index.attribution ? [r.index.attribution] : []), notes: this.list.flatMap(r => r.index.notes ? [r.index.notes] : []) };
 	}
 	/** 地面の 1 枚に貼る絵。何も掛からなければ null */
 	async picture(order: number, npix: number, dpr: number): Promise<{ image: ImageBitmap | null; lost: boolean }> {

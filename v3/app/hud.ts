@@ -4,6 +4,8 @@ import type { Credit } from "../src/globe.ts";
 export const make = <K extends keyof HTMLElementTagNameMap>(tag: K, set: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => { const e = Object.assign(document.createElement(tag), set); e.append(...kids); return e; };
 /** 目録の文は他人の物＝HTML としては読まず、https の行き先だけをリンクにする */
 const link = (text: string, href?: string): Node | string => href && /^https:\/\//.test(href) ? make("a", { href, target: "_blank", rel: "noopener", textContent: text }) : text;
+/** 文の中の https の URL をリンクにする */
+export const linked = (text: string): (Node | string)[] => text.split(/(https:\/\/[\w\-.~:/?#@!$&*+,;=%]+)/).map((s, i) => i % 2 ? link(s, s) : s);
 const LOGO = `<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="45"/><ellipse cx="50" cy="50" rx="25" ry="45"/><path d="M11 28H88M11 72H88M50 5V95M5 50H95"/></svg>`;
 
 /** 出典：いつも出すのは 1 行の銘だけ。「データ一覧」を押すと、出典の全文の札が上に開く（v2 の #attr と同じ形） */
