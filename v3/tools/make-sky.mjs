@@ -16,6 +16,9 @@ writeFileSync(new URL("stars.bin", OUT), out);
 // 名前：{ 言語: { 天体の id: 名前 } }
 const { bodies } = JSON.parse(readFileSync(new URL("../../packages/world/sky/names.json", import.meta.url), "utf8")), names = {};
 for (const [id, by] of Object.entries(bodies)) for (const [lang, name] of Object.entries(by)) (names[lang] ??= {})[id] = name;
+// v2 に無い準惑星。ここに無い言語は英名
+const DWARFS = {"ja": "ケレス ハウメア マケマケ エリス", "zh": "谷神星 妊神星 鸟神星 阋神星", "ko": "세레스 하우메아 마케마케 에리스", "fr": "Cérès Hauméa Makémaké Éris", "pt": "Ceres Haumea Makemake Éris", "it": "Cerere Haumea Makemake Eris", "ru": "Церера Хаумеа Макемаке Эрида", "uk": "Церера Гаумеа Макемаке Ерида", "el": "Δήμητρα Χαουμέια Μακεμάκε Έρις", "th": "ซีรีส เฮาเมอา มาคีมาคี อีริส", "bn": "সেরেস হাউমেয়া মাকেমাকে এরিস", "hi": "सेरेस हउमेया माकेमाके एरिस", "ar": "سيريس هاوميا ماكيماكي إيريس", "fa": "سرس هائومیا ماکی‌ماکی اریس", "ur": "سیرس ہاؤمیا ماکےماکے ایرس", "he": "קרס האומיאה מאקהמאקה אריס"};
+for (const lang of Object.keys(names)) (DWARFS[lang] ?? "Ceres Haumea Makemake Eris").split(" ").forEach((n, i) => names[lang][["ceres", "haumea", "makemake", "eris"][i]] = n);
 writeFileSync(new URL("names.json", OUT), JSON.stringify(names) + "\n");
 
 // 太陽光・日時の欄などの文言（v2 の月・惑星の頁の 26 言語）

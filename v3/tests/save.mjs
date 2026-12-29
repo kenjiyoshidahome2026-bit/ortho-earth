@@ -49,6 +49,12 @@ try {
 	console.log(await page.locator("#saves li").textContent());
 	// 星へ行くと情報の札が出て、×印でも札を押しても Esc でも消える。同じ星をもう一度選ぶと、また出る。地球では出ない
 	await page.keyboard.press("Escape"); await page.evaluate(() => { delete window.globe.goTo; }); const facts = page.locator("#facts"), choose = async name => { await page.click("#gear"); await page.getByRole("button", { name, exact: true }).click(); }; assert.ok(await facts.isHidden());
+	// 準惑星：設定の一覧には出さず、検索で行ける。英名でも途中まででも見つかる
+	await page.click("#gear"); assert.equal(await page.getByRole("button", { name: /ケレス|ハウメア|マケマケ|エリス/ }).count(), 0); await page.keyboard.press("Escape");
+	for (const [q, name] of [["けれす", "ケレス"], ["Haum", "ハウメア"]]) {
+		await page.keyboard.press("/"); await page.fill("#search input", q); await page.locator("#hits li", { hasText: name }).first().click(); await facts.waitFor({ timeout: 15000 }); await page.waitForFunction(n => document.querySelector("#facts").innerText.startsWith(n), name, { timeout: 15000 }); const said = await facts.innerText(); console.log(said.replaceAll("\n", " / ")); assert.match(said, /準惑星/);
+		await page.waitForFunction(() => !window.globe.input.locked, null, { timeout: 30000 }); await page.screenshot({ path: out + "dwarf.png" }); await page.keyboard.press("Escape"); await facts.waitFor({ state: "hidden" });
+	}
 	await choose("火星"); await facts.waitFor({ timeout: 15000 }); const told = await facts.innerText(); assert.match(told, /^火星\n+半径 3,390 km\n+太陽から .* AU（.* 億km）\n+地球から .* AU・光で .* 分\n+自転 24\.6 時間\n+公転 687\.0 日\n+昼の面/); await page.waitForFunction(() => !window.globe.input.locked && window.globe.lists.get("mars")?.places, null, { timeout: 30000 }); await page.waitForTimeout(1500); await page.screenshot({ path: out + "mars-facts.png" });
 	await page.setViewportSize({ width: 375, height: 667 }); await page.waitForTimeout(1500); await page.screenshot({ path: out + "mars-facts-phone.png" }); await page.setViewportSize({ width: 700, height: 480 });
 	await facts.locator(".close").click(); assert.ok(await facts.isHidden()); await choose("火星"); await facts.waitFor(); await facts.locator("p").first().click(); assert.ok(await facts.isHidden()); await choose("火星"); await facts.waitFor(); await page.keyboard.press("Escape"); assert.ok(await facts.isHidden() && !await open());

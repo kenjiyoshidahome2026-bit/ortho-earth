@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { coordinates, fit, japan, merge, plain, planets, world } from "../app/find.ts";
+import { Finder, coordinates, fit, japan, merge, plain, planets, world } from "../app/find.ts";
 import { metersPerPixel } from "../src/camera.ts";
 
 const read = n => JSON.parse(readFileSync(new URL(`../../packages/globe/tests/fixtures/worldsearch/${n}.json`, import.meta.url), "utf8"));

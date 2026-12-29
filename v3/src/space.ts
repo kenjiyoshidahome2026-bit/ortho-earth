@@ -27,6 +27,7 @@ export function helioAt(id: string, t: number): V3 {
 /** その天体に固定した座標 → 黄道 */
 export const axesAt = (id: string, t: number): M3 => orientation(id, ms(t)) as M3;
 
+const rank = (b: BodyInfo): number => b.parent ? 2 : b.dwarf ? 1 : 0;
 export class Space {
 	/** 今の星から見た全部の天体 */
 	all: Placed[] = []; turn: M3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -63,13 +64,13 @@ export class Space {
 			if (body.id !== "sun") {
 				const hub = (parent || sun).at, size = len(sub(p.at, hub)), ring = px(hub, size), near = parent && (parent.body === home || here);
 				const a = smoothstep(30, 90, ring) * (1 - smoothstep(8000, 40000, ring)) * smoothstep(...(near ? [3.4, 4.6] : [5, 8]) as [number, number], out) * (here ? 1 : smoothstep(1.05, 1.6, len(sub(eye.pos, hub)) / size));
-				if (a > 0.01) orbits.push({ line: this.line(body.id), at: p.at, color: [...body.color, a * (parent ? 0.4 : 0.55)] });
+				if (a > 0.01) orbits.push({ line: this.line(body.id), at: p.at, color: [...body.color, a * (body.dwarf ? 0.25 : parent ? 0.4 : 0.55)] });
 			}
 			if (dot(rel, eye.fwd) < -body.a) continue;
 			const alpha = here ? body.id === "earth" ? photo : covered ? 0 : 1 : 1;
 			if (r > 0.6 && alpha > 0) balls.push({ ...p, alpha, even: here && !sunlight, swell: !here ? 1 : body.id === "earth" ? 1.002 : body.ellipsoid ? 1 - (body.low * 1.5 + 5000) / body.a : 1 });
 			if (body.id === "sun") { add(unit(rel), Math.max(r * 2.6, 26), [1, 0.86, 0.62, 0.55]); if (r < 3) add(unit(rel), 3.4, [1, 0.97, 0.9, 1]); }
-			else if (r < 2.5 && apart > 8) add(unit(rel), parent && body.id !== "moon" ? 1.5 : 2.3, [...body.color.map(c => 0.45 + 0.55 * c) as V3, smoothstep(8, 20, apart)]);
+			else if (r < 2.5 && apart > 8) add(unit(rel), body.dwarf || parent && body.id !== "moon" ? 1.5 : 2.3, [...body.color.map(c => 0.45 + 0.55 * c) as V3, smoothstep(8, 20, apart)]);
 			const s = toScreen(eye, p.at); if (s && apart > 14) this.shown.push({ p, x: s[0], y: s[1], r });
 		}
 		balls.sort((a, b) => len(sub(b.at, eye.pos)) - len(sub(a.at, eye.pos)));
@@ -82,11 +83,11 @@ export class Space {
 		const v = sub(p.at, eye.pos), d = len(v), u = unit(v);
 		return this.shown.some(q => { if (q.p === p || q.r < 4) return false; const w = sub(q.p.at, eye.pos), k = dot(w, u); return k > 0 && k < d && Math.sqrt(Math.max(0, dot(w, w) - k * k)) < q.p.body.a; });
 	}
-	/** 名前を書く（重なったら、太陽・惑星・衛星の順に残す）。書いた所を返す */
+	/** 名前を書く（重なったら、太陽・惑星・準惑星・衛星の順に残す）。書いた所を返す */
 	names(g: CanvasRenderingContext2D, eye: Eye, home: BodyInfo, name: (id: string) => string, alpha: number): number[][] {
 		const boxes: number[][] = []; g.textAlign = "left"; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = "rgba(4,7,16,.75)";
-		for (const s of [...this.shown].sort((a, b) => +!!a.p.body.parent - +!!b.p.body.parent)) {
-			const { p, x, y, r } = s, moon = p.body.parent && p.body.id !== "moon"; if (r > (p.body === home ? 24 : eye.h / 5) || x < 0 || x > eye.w || y < 0 || y > eye.h) continue;
+		for (const s of [...this.shown].sort((a, b) => rank(a.p.body) - rank(b.p.body))) {
+			const { p, x, y, r } = s, moon = p.body.dwarf || p.body.parent && p.body.id !== "moon"; if (r > (p.body === home ? 24 : eye.h / 5) || x < 0 || x > eye.w || y < 0 || y > eye.h) continue;
 			const text = name(p.body.id), size = moon ? 11 : 13; g.font = `${moon ? 500 : 600} ${size}px ${FONT}`;
 			const x0 = x + Math.max(r, 3) + 6, b = [x0 - 4, y - size * 0.7, x0 + g.measureText(text).width + 4, y + size * 0.7];
 			if (boxes.some(q => q[0] < b[2] && q[2] > b[0] && q[1] < b[3] && q[3] > b[1]) || this.behind(eye, p)) continue;
@@ -97,7 +98,7 @@ export class Space {
 	/** 画面の点の下（か、すぐ傍）の天体。今の星は数えない */
 	hit(eye: Eye, home: BodyInfo, x: number, y: number): string | null {
 		let best: string | null = null, near = Infinity;
-		for (const s of this.shown) { const d = Math.hypot(s.x - x, s.y - y) - s.r; if (s.p.body !== home && d < 14 && Math.max(d, 0) + (s.p.body.parent ? 4 : 0) < near && !this.behind(eye, s.p)) { near = Math.max(d, 0) + (s.p.body.parent ? 4 : 0); best = s.p.body.id; } }
+		for (const s of this.shown) { const d = Math.hypot(s.x - x, s.y - y) - s.r; if (s.p.body !== home && d < 14 && Math.max(d, 0) + 2 * rank(s.p.body) < near && !this.behind(eye, s.p)) { near = Math.max(d, 0) + 2 * rank(s.p.body); best = s.p.body.id; } }
 		return best;
 	}
 }

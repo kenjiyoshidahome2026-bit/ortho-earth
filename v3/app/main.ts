@@ -28,7 +28,7 @@ try {
 	globe.on("error", e => { console.warn(e); if (/device|GPU/i.test(e)) say("The GPU stopped. Please reload the page."); });
 	addEventListener("hashchange", () => { const v = parseHash(location.hash); if (v) { globe.jumpTo(v, v.body ?? "earth"); globe.setTime(v.time ?? null); } });
 	const [names, words] = await Promise.all([globe.names(), lang === "en" ? {} : fetch("sky/ui.json").then(r => r.json()).then(u => u[lang] ?? {}, () => ({}))]) as [Record<string, string>, Record<string, string>];
-	const finder = new Finder(lang, names, () => globe.body), recent = new Recent(); buildSearch($("find"), $("search"), globe, finder, recent, words, () => $("globe").focus({ preventScroll: true }));
+	const finder = new Finder(lang, names, () => globe.body), recent = new Recent(); buildSearch($("find"), $("search"), globe, finder, recent, words, () => $("globe").focus({ preventScroll: true }), id => tell(id));
 	buildPick($("picked"), globe, words, lang, !src || src === "public");
 	const tell = buildFacts($("facts"), globe, names, words, lang);
 	const close = buildSettings($("gear"), $("settings") as HTMLDialogElement, $("options"), $("help"), globe, recent, !!sources.satellite, words, lang, () => $("globe").focus({ preventScroll: true })), mark = buildBodies($("bodies"), names, id => { close(); if (id === globe.body) tell(id); void globe.goTo(id); });

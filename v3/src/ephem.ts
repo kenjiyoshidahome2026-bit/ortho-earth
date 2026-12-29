@@ -15,6 +15,7 @@ export interface SyncRotation { Wd: number }
 export interface Ring { inner: number; outer: number }
 export interface Body {
 	id: string; name: string;
+	/** 冥王星の他の準惑星（線と名前を控えめに出す） */ dwarf?: boolean;
 	radiusKm: number; color: Vec3; emissive?: boolean; rot: IauRotation; ring?: Ring;
 	radiusAU: number; periodDays: number; rotHours: number;
 }
@@ -52,6 +53,11 @@ const EL: Record<string, [number[], number[]]> = {
 		[0.00026291, 0.00005105, 0.00035372, 218.45945325, -0.32241464, -0.00508664]],
 	pluto: [[39.48211675, 0.24882730, 17.14001206, 238.92903833, 224.06891629, 110.30393684],
 		[-0.00031596, 0.00005170, 0.00004818, 145.20780515, -0.04062942, -0.01183482]],
+	// 準惑星：JPL Small-Body Database の接触軌道要素（2026-06-08・JD 2461200.5）を J2000 からの平均黄経に直した物。変化率は平均運動だけ＝数十年の内なら分角、百年離れると惑星の引力の分（ケレスで数度）ずれる
+	ceres: [[2.76555260, 0.07969230, 10.58802780, 158.745571, 153.542841, 80.248627], [0, 0, 0, 7827.4700, 0, 0]],
+	haumea: [[43.06029024, 0.19444301, 28.20847393, 192.007666, 2.476603, 121.786056], [0, 0, 0, 127.4029, 0, 0]],
+	makemake: [[45.57093317, 0.15888900, 29.02785604, 155.390330, 16.387107, 79.294834], [0, 0, 0, 117.0206, 0, 0]],
+	eris: [[67.93394688, 0.43823853, 43.92582795, 21.578034, 186.799694, 36.004770], [0, 0, 0, 64.2931, 0, 0]],
 };
 
 // 天体カタログ（描画順もこの順）。rot＝IAU 自転モデル：極(α,δ 赤道J2000, 世紀あたり raT/decT)と
@@ -86,7 +92,15 @@ const BODY_SPECS: BodySpec[] = [
 	// 2006年に惑星の座は降りたが JPL の軌道要素表には現役＝仲間はずれにしない。傾斜17°・海王星の内側に
 	// 入り込む離心軌道は「軌道は円じゃない」の一番の教材。表面＝New Horizons 実写（NASA/JHUAPL/SwRI, PD）
 	{ id: "pluto", name: "Pluto", radiusKm: 1188.3, color: [0.78, 0.65, 0.53],
-		rot: { ra: 132.993, dec: -6.163, W0: 302.695, Wd: 56.3625225 } },
+		rot: { ra: 132.993, dec: -6.163, W0: 302.695, Wd: 56.3625225 } },	// 冥王星の他の準惑星。ケレスの向きは IAU、ハウメアの極は環の面。マケマケとエリスの極は決まっていないので、軌道面に垂直と置く（本初子午線も仮）
+	{ id: "ceres", name: "Ceres", dwarf: true, radiusKm: 469.7, color: [0.58, 0.56, 0.54],
+		rot: { ra: 291.418, dec: 66.764, W0: 170.650, Wd: 952.1532 } },
+	{ id: "haumea", name: "Haumea", dwarf: true, radiusKm: 772, color: [0.86, 0.87, 0.88],
+		rot: { ra: 282.6, dec: -13.0, W0: 0, Wd: 2206.70435 } },
+	{ id: "makemake", name: "Makemake", dwarf: true, radiusKm: 715, color: [0.85, 0.70, 0.58],
+		rot: { ra: 317.92, dec: 50.03, W0: 0, Wd: 378.50578 } },
+	{ id: "eris", name: "Eris", dwarf: true, radiusKm: 1163, color: [0.90, 0.89, 0.86],
+		rot: { ra: 296.97, dec: 25.95, W0: 0, Wd: 22.80502 } },
 ];
 // 公転周期（日）：惑星＝ケプラー第三法則、月＝恒星月。自転周期（時間）＝360/|Wd|·24
 export const BODIES: Body[] = BODY_SPECS.map(b => ({
