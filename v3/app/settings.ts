@@ -1,6 +1,7 @@
 // 設定の画面：Esc か右上のボタンで開き、もう一度 Esc で閉じる。表示の入り切りや数の設定は、地図の上には置かず、すべてここに足す。
 import type { Globe } from "../src/globe.ts";
 import { linked, make } from "./hud.ts";
+import { keepLite } from "./lite.ts";
 import type { Recent } from "./recent.ts";
 
 const MAC = /Mac/.test(navigator.platform), MOD = MAC ? "⌘" : "Ctrl", ARROWS = "← ↑ ↓ →";
@@ -15,12 +16,13 @@ export function buildSettings(button: HTMLElement, box: HTMLDialogElement, list:
 	const toggle = (name: string, title: string, set: (on: boolean) => void): [HTMLElement, HTMLInputElement] => { const i = make("input", { type: "checkbox" }); i.setAttribute("role", "switch"); i.onchange = () => set(i.checked); return [make("label", { className: "row", title: t(title) }, make("span", { textContent: t(name) }), i), i]; };
 	const label = t("Year, month, day, hour, minute (local time)"), day = make("input", { type: "date", min: "1800-01-01", max: "2049-12-31", title: label, ariaLabel: t("Date and time") }), hour = make("input", { type: "range", min: "0", max: "1435", step: "5", title: label, ariaLabel: t("Date and time") }), clock = make("output"), when = make("div", { className: "when" }, day, hour, clock), zone = make("small"), now = make("button", { type: "button", textContent: t("Now"), title: t("Back to the current time (follows real time)") });
 	const [sunRow, sun] = toggle("Sunlight", "Real sunlight on/off (off = evenly lit everywhere)", on => globe.setLight(on)), [figuresRow, figures] = toggle("Constellations", "Show / hide constellations and Messier objects", on => globe.setFigures(on)), [satelliteRow, satellite] = toggle("Satellite images", "Satellite images", on => globe.setSatellite(on)), [overRow, over] = toggle("Overlay", "", on => globe.setOverlays(on)), [cloudRow, clouds] = toggle("Clouds", "Clouds", on => globe.setClouds(on)), [recentRow, past] = toggle("Recent searches", "Recent searches", on => recent.set(on)); recentRow.hidden = !recent.usable; const [hudRow, gauges] = toggle("HUD (instruments)", "", on => hud.set(on));
+	const [liteRow, lite] = toggle("Low-spec mode", "Fewer distant buildings and trees, for smoother motion", on => { keepLite(on, globe.liteDefault); globe.setLite(on === globe.liteDefault ? null : on); });
 	const [flatRow, flat] = toggle("Flat world map", "Equal Earth", on => { close(); void globe.setFlat(on); });   // 開いて平らになる所が見えるよう、画面を閉じる
 	const notes = make("details", { className: "notes" }, make("summary", { textContent: t("Sources and notes") }), ...globe.overlayNotes.map(n => make("p", { dir: "auto" }, ...linked(n))));
 	const front = make("button", { type: "button" }), far = make("button", { type: "button", textContent: t("Far side") }), faces = /* 他の星の分は、情報の札（body.ts）に在る */ make("div", { className: "row" }, front, far);
 	const shut = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: t("Close") });
 	button.title = `${t("Settings")} (Esc)`; button.ariaLabel = box.ariaLabel = t("Settings"); box.dir = rtl ? "rtl" : "ltr";
-	list.replaceChildren(make("header", {}, make("h2", { textContent: t("Settings") }), shut), row("Date and time", "", zone, now), when, sunRow, figuresRow, satelliteRow, overRow, notes, flatRow, cloudRow, recentRow, hudRow, faces);
+	list.replaceChildren(make("header", {}, make("h2", { textContent: t("Settings") }), shut), row("Date and time", "", zone, now), when, sunRow, figuresRow, satelliteRow, overRow, notes, flatRow, cloudRow, liteRow, recentRow, hudRow, faces);
 	help.replaceChildren(make("summary", { textContent: t("Controls") }), make("dl", {}, ...(matchMedia("(pointer: coarse)").matches ? TOUCH : MOUSE).flatMap(([by, does]) => [make("dt", {}, ...by.flatMap((k, i) => [...i ? ["＋"] : [], make("kbd", { textContent: t(k) })])), make("dd", { textContent: t(does) })])));
 
 	let editing = false, sliding = false, wait: ReturnType<typeof setTimeout> | undefined;
@@ -30,7 +32,7 @@ export function buildSettings(button: HTMLElement, box: HTMLDialogElement, list:
 		if (!editing) day.value = `${String(d.getFullYear()).padStart(4, "0")}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 		const at = d.getHours() * 60 + d.getMinutes(); if (!sliding) hour.value = String(at); clock.textContent = hour.ariaValueText = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 		zone.textContent = new Intl.DateTimeFormat(lang, { timeZoneName: "short" }).formatToParts(d).find(p => p.type === "timeZoneName")?.value ?? "";
-		now.ariaPressed = String(globe.live); sun.checked = globe.light; figures.checked = globe.figures; satellite.checked = globe.satellite; over.checked = globe.overlays; overRow.firstElementChild!.textContent = [...globe.overlayNames, globe.mercator?.name, globe.local?.name].filter(Boolean).join(" · ") || "Overlay"; clouds.checked = globe.clouds; flat.checked = globe.flat; past.checked = recent.on; gauges.checked = hud.on;
+		now.ariaPressed = String(globe.live); sun.checked = globe.light; figures.checked = globe.figures; satellite.checked = globe.satellite; over.checked = globe.overlays; overRow.firstElementChild!.textContent = [...globe.overlayNames, globe.mercator?.name, globe.local?.name].filter(Boolean).join(" · ") || "Overlay"; clouds.checked = globe.clouds; flat.checked = globe.flat; lite.checked = globe.lite; past.checked = recent.on; gauges.checked = hud.on;
 		sunRow.title = t(body === "moon" ? "Real sunlight + earthshine on/off (off = evenly lit everywhere)" : "Real sunlight on/off (off = evenly lit everywhere)");
 		front.textContent = t("Day side"); sunRow.hidden = body === "sun"; faces.hidden = body !== "earth" || globe.view.zoom > 3.2; cloudRow.hidden = flatRow.hidden = body !== "earth"; overRow.hidden = !(globe.overlayNames.length || globe.local || globe.mercator) || body !== "earth"; notes.hidden = overRow.hidden || !globe.overlayNotes.length; satelliteRow.hidden = !pictures || body !== "earth";
 	};

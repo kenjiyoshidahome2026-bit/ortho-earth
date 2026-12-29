@@ -12,9 +12,13 @@ export const TOWER = 2, MODELS = 6;
 export const PROP_STRIDE = 28;
 /** 電線の 1 節＝両端の位置と、その下の足元からの高さ */
 export const WIRE_STRIDE = 32;
+/** 升ごとのまとまり：PLOT 個ずつ＝場所（始まり・本数）と包む球（中心・半径。タイルの中心から m）と型。升の中は順不同に混ぜてある＝先頭の何割かを描けば、まばらになる */
+export const PLOT = 7;
+/** タイルを縦横この数の升に分ける */
+const CELLS = 8;
 /** ranges＝型ごとの [始まり, 本数] */
-export interface Props { items: ArrayBuffer; ranges: [number, number][]; wires: Float32Array | null }
-interface Item { model: number; at: V3; height: number; wide: number; turn: number; color: number }
+export interface Props { items: ArrayBuffer; ranges: [number, number][]; plots: Float64Array; wires: Float32Array | null }
+interface Item { model: number; at: V3; height: number; wide: number; turn: number; color: number; /** 升の番号 */ cell?: number }
 
 // ── 型（高さ 1・足元が原点・x＝腕の向き・y＝線の向き・z＝上）。1 頂点＝位置＋法線
 type Shape = { foot: number; waist: number; top: number; arms: { z: number; reach: number; side: number }[]; earth: number[] };
@@ -51,28 +55,37 @@ function tower(s: Shape): number[] {
 	return out;
 }
 /** 8 角の輪を [半径, 高さ] の順に積んだ木。法線は樹冠の芯から外向き＝角が目立たない */
-function tree(rings: [number, number][], core: number): number[] {
-	const out: number[] = [], p = (k: number, i: number): V3 => { const a = i / 8 * Math.PI * 2; return [Math.cos(a) * rings[k][0], Math.sin(a) * rings[k][0], rings[k][1]]; };
+function tree(rings: [number, number][], core: number, sides = 8): number[] {
+	const out: number[] = [], p = (k: number, i: number): V3 => { const a = i / sides * Math.PI * 2; return [Math.cos(a) * rings[k][0], Math.sin(a) * rings[k][0], rings[k][1]]; };
 	const put = (q: V3): void => { const n: V3 = [q[0], q[1], (q[2] - core) * 0.7], l = len(n) || 1; out.push(...q, n[0] / l, n[1] / l, n[2] / l); };
-	for (let k = 1; k < rings.length; k++) for (let i = 0; i < 8; i++) {
+	for (let k = 1; k < rings.length; k++) for (let i = 0; i < sides; i++) {
 		if (rings[k][0]) for (const q of [p(k - 1, i), p(k, i + 1), p(k, i)]) put(q);
 		if (rings[k - 1][0]) for (const q of [p(k - 1, i), p(k - 1, i + 1), p(k, i + 1)]) put(q);
 	}
 	return out;
 }
 const CROWN = [0.2, 0.38];
-/** 全部の型の頂点と、型ごとの [始まり, 頂点の数] */
+/** 全部の型の頂点と、型ごとの [始まり, 頂点の数]。MODELS の後ろの 2 つは、遠くの木（針葉樹・広葉樹）の粗い形 */
 export function models(): { vertices: Float32Array; ranges: [number, number][] } {
-	const all = [tree([[0, 0.1], [CROWN[0], 0.1], [0, 1]], 0.2), tree([[0, 0.2], [CROWN[1], 0.45], [0.36, 0.72], [0, 1]], 0.5), ...TOWERS.map(tower)];
+	const all = [tree([[0, 0.1], [CROWN[0], 0.1], [0, 1]], 0.2), tree([[0, 0.2], [CROWN[1], 0.45], [0.36, 0.72], [0, 1]], 0.5), ...TOWERS.map(tower), tree([[CROWN[0], 0.1], [0, 1]], 0.2, 5), tree([[0, 0.17], [0.4, 0.55], [0, 1]], 0.5, 5)];
 	let n = 0; const ranges = all.map((v): [number, number] => { const r: [number, number] = [n, v.length / 6]; n += r[1]; return r; });
 	return { vertices: new Float32Array(all.flat()), ranges };
 }
 
 function pack(items: Item[], wires: number[]): Props | null {
 	if (!items.length && !wires.length) return null;
-	const buf = new ArrayBuffer(items.length * PROP_STRIDE), f = new Float32Array(buf), u = new Uint32Array(buf), ranges: [number, number][] = []; let k = 0;
-	for (let m = 0; m < MODELS; m++) { const first = k; for (const t of items) if (t.model === m) { f.set([...t.at, t.height, t.wide, t.turn], k * 7); u[k * 7 + 6] = t.color; k++; } ranges.push([first, k - first]); }
-	return { items: buf, ranges, wires: wires.length ? new Float32Array(wires) : null };
+	const buf = new ArrayBuffer(items.length * PROP_STRIDE), f = new Float32Array(buf), u = new Uint32Array(buf), ranges: [number, number][] = [], plots: number[] = []; let k = 0;
+	const order = (a: Item, b: Item): number => (a.cell ?? 0) - (b.cell ?? 0) || a.turn - b.turn;   // 向きは番地から振った数＝場所と関わりなく混ざる
+	for (let m = 0; m < MODELS; m++) {
+		const first = k, own = items.filter(t => t.model === m).sort(order);
+		for (let i = 0; i < own.length;) {
+			const from = i, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; let tall = 0;
+			for (; i < own.length && own[i].cell === own[from].cell; i++) { const t = own[i]; f.set([...t.at, t.height, t.wide, t.turn], k * 7); u[k * 7 + 6] = t.color; k++; tall = Math.max(tall, t.height); for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], t.at[c]); hi[c] = Math.max(hi[c], t.at[c]); } }
+			plots.push(first + from, i - from, (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 + tall * 1.3, m);
+		}
+		ranges.push([first, k - first]);
+	}
+	return { items: buf, ranges, plots: new Float64Array(plots), wires: wires.length ? new Float32Array(wires) : null };
 }
 const rgba = (c: readonly number[], light: number, a: number): number => (c.reduce((s, v, i) => s | Math.round(clamp(v * light, 0, 1) * 255) << i * 8, 0) | a << 24) >>> 0;
 /** 番地 → 0〜1。同じ木は、読み直しても同じ姿 */
@@ -83,7 +96,7 @@ export async function buildTrees(data: Data, order: number, npix: number): Promi
 	const list = (await data.buildings(order, npix))?.get("trees")?.features;
 	if (!list?.length) return null;
 	const [layers, dem] = await Promise.all([data.layers(order, npix), data.heights(order, npix)]);
-	const at = tilePoint(order, npix), center = tileCenter(order, npix), side = tileSide(order), out: Item[] = [];
+	const at = tilePoint(order, npix), center = tileCenter(order, npix), side = tileSide(order), out: Item[] = [], bin = (v: number): number => clamp(Math.floor(v / side * CELLS), 0, CELLS - 1);
 	/** 地図の層を、このタイルの中の m に直す */
 	const metres = (name: string, type: number): { f: Feature; parts: Float32Array[] }[] => {
 		const l = layers.get(name); if (!l) return [];
@@ -103,7 +116,7 @@ export async function buildTrees(data: Data, order: number, npix: number): Promi
 			const q = off(x, y, d0 > 0.5 ? 1 : crown); if (q) [x, y] = q; else if (!(d0 > 0.5)) continue;
 			if (pools.some(rings => inside(rings, x, y))) continue;
 			const foot = parseFloat(feet ? feet[k] : g), [lon, lat] = at(x / side, y / side);
-			out.push({ model: conifer ? 0 : 1, at: sub(ecef(lon, lat, Number.isFinite(foot) ? foot : dem.at(x / side, y / side)), center), height, wide, turn: a * Math.PI * 2, color: rgba(conifer ? TREES.conifer : TREES.broadleaf, 0.95 + 0.08 * a, 255) });
+			out.push({ model: conifer ? 0 : 1, at: sub(ecef(lon, lat, Number.isFinite(foot) ? foot : dem.at(x / side, y / side)), center), height, wide, turn: a * Math.PI * 2, color: rgba(conifer ? TREES.conifer : TREES.broadleaf, 0.95 + 0.08 * a, 255), cell: bin(y) * CELLS + bin(x) });
 		}
 	}
 	return pack(out, []);
