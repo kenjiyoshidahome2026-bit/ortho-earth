@@ -13,9 +13,8 @@ import { A, F, along, apply, clamp, dot, ecef, len, smoothstep, sub, toLonLat, u
 import type { LonLat, V3 } from "./math.ts";
 import { DEFAULT, credits } from "./sources.ts";
 import type { Credit, Sources } from "./sources.ts";
-import { moonNames } from "./moonnames.ts";
+import { NAMED, bodyNames } from "./names.ts";
 import { bodyPos } from "./ephem.ts";
-import type { Place } from "./worker.ts";
 import type { SourceNote } from "./data.ts";
 import { hitSphere } from "./pick.ts";
 import { Sight } from "./sight.ts";
@@ -85,7 +84,7 @@ export class Globe {
 	get attribution(): Credit[] { return [...this.site.credit, ...SKY_CREDIT]; }
 	/** 天体の名前（id → 名前）。宇宙が 1 度見えるか names() を呼ぶと揃う */
 	private words: Record<string, string> = {}; private wordsReady: Promise<Record<string, string>> | null = null; private lang: string;
-	private site: Site; private sites = new Map<string, Site>(); private terrains: Record<string, Terrain> = {}; private space = new Space(); private opening = false; private figuresOn = false; private marks: Figures | null = null; private high = false; private satellite_: boolean; private hasSatellite = false; private time_: number | null; private light_: boolean; private moon: Pick<Tile, "places"> | null = null; private clock: ReturnType<typeof setTimeout> | 0 = 0; private trip: { t0: number; f: ReturnType<typeof voyage>; to: View; done(): void } | null = null;
+	private site: Site; private sites = new Map<string, Site>(); private terrains: Record<string, Terrain> = {}; private space = new Space(); private opening = false; private figuresOn = false; private marks: Figures | null = null; private high = false; private satellite_: boolean; private hasSatellite = false; private time_: number | null; private light_: boolean; private lists = new Map<string, Pick<Tile, "places">>(); private clock: ReturnType<typeof setTimeout> | 0 = 0; private trip: { t0: number; f: ReturnType<typeof voyage>; to: View; done(): void } | null = null;
 	private cam: Camera; private gpu: Gpu; private labels: Labels; private streets: Streets; private input: Input;
 	private el: HTMLElement; private canvas: HTMLCanvasElement; private text: HTMLCanvasElement; private g: CanvasRenderingContext2D; private dpr: number;
 	private picked: Picked = NONE; private sight = new Sight();
@@ -210,7 +209,7 @@ export class Globe {
 	private enter(id: string): void {
 		const old = this.site, body = byId.get(id)!; if (old.body === body) return;
 		old.last = { ...this.cam.view }; old.tiles?.rest();
-		this.site = this.sites.get(id) ?? this.addSite(body, null); this.use(); if (id === "moon") this.loadMoon();
+		this.site = this.sites.get(id) ?? this.addSite(body, null); this.use(); this.loadNames();
 		this.cam.maxZoom = body.maxZoom; this.cam.height = 0; this.picked = NONE;
 		const t = this.terrains[id];
 		if (t && !this.site.tiles && !this.site.credit.length) {
@@ -250,9 +249,9 @@ export class Globe {
 			await new Promise<void>(done => { this.trip = { t0: performance.now(), f, to, done }; this.wake(); });
 		} finally { this.input.locked = false; }
 	}
-	private loadMoon(): void { if (this.moon) return; const m = this.moon = { places: undefined as Place[] | undefined }; moonNames(this.lang).then(p => { m.places = p; this.wake(); }, e => this.emit("error", `moon names: ${e.message}`)); }
-	/** 地名：地球はタイルから・月は 1 つの表から */
-	private get named(): Pick<Tile, "places">[] { return this.home.id === "moon" && this.moon ? [this.moon] : this.picked.places; }
+	private loadNames(): void { const { body } = this; if (!NAMED.has(body) || this.lists.has(body)) return; const m: Pick<Tile, "places"> = { places: undefined }; this.lists.set(body, m); bodyNames(body, this.lang).then(p => { m.places = p; this.wake(); }, e => this.emit("error", `${body} names: ${e.message}`)); }
+	/** 地名：地球はタイルから・他の星は 1 つの表から */
+	private get named(): Pick<Tile, "places">[] { const l = this.lists.get(this.body); return l ? [l] : this.picked.places; }
 	/** 初めて宇宙が見えた時に、恒星と描き手を用意する */
 	private openSky(): void {
 		if (this.opening) return; this.opening = true; void this.names();
@@ -282,7 +281,7 @@ export class Globe {
 	}
 	private dest: Camera | null = null;
 	private stopFlight(): void { const f = this.fly; this.fly = this.dest = null; this.tiles?.aim(null); f?.done(); const t = this.trip; if (t) { this.trip = null; this.cam.free = null; this.cam.view = t.to; t.done(); } }
-	setLang(lang: string): void { this.labels.setLang(this.lang = lang); this.streets.setLang(lang); if (this.moon) { this.moon = null; if (this.body === "moon") this.loadMoon(); } if (this.wordsReady) { this.wordsReady = null; void this.names(); } this.wake(); }
+	setLang(lang: string): void { this.labels.setLang(this.lang = lang); this.streets.setLang(lang); this.lists.clear(); this.loadNames(); if (this.wordsReady) { this.wordsReady = null; void this.names(); } this.wake(); }
 	/** 地面の高さ（m・読み込んだ一番細かいタイルから）。まだ無ければ null */
 	heightAt(p: LonLat): number | null { this.use(); return this.tiles?.heightAt(p[0], p[1]) ?? null; }
 	/** 地点 → 画面（CSS px）。目の後ろは null */
@@ -457,7 +456,7 @@ export class Globe {
 		const end = performance.now() + wait;
 		for (;;) {
 			this.use(); this.follow(1000); const { scene } = this.compose();
-			if ((this.backdrop(scene) && (!this.figuresOn || !!this.marks) && (this.home.id !== "moon" || !!this.moon?.places) && !this.picked.missing && !this.stats.loading && !this.models?.busy && (!this.clouds_ || this.home !== EARTH || this.gpu.openClouds())) || performance.now() > end) break;
+			if ((this.backdrop(scene) && (!this.figuresOn || !!this.marks) && (!NAMED.has(this.body) || !!this.lists.get(this.body)?.places) && !this.picked.missing && !this.stats.loading && !this.models?.busy && (!this.clouds_ || this.home !== EARTH || this.gpu.openClouds())) || performance.now() > end) break;
 			await new Promise(r => setTimeout(r, 30));
 		}
 		const { eye, scene } = this.compose(Infinity), w = this.text.width, h = this.text.height, im = await this.gpu.snapshot(eye, scene, w, h);

@@ -86,14 +86,20 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #saves ul { list-style: none; margin: 10px 0 0; padding: 0; }
 #saves li { padding: 8px 0; border-top: 1px solid var(--border); }
 #saves li p { margin: 0 0 6px; }
-/* 選んだ建物の札：名前と高さ・出どころ */
-#picked { position: fixed; left: 50%; bottom: calc(40px + env(safe-area-inset-bottom)); transform: translateX(-50%); box-sizing: border-box; width: max-content; min-width: 160px; max-width: min(360px, calc(100vw - 24px)); padding: 9px 34px 9px 14px; border: 1px solid var(--border); border-radius: 10px; background: rgba(255, 255, 255, .95); }
-#picked[hidden], #picked [hidden] { display: none; }
-#picked b { display: block; font-size: 14px; line-height: 1.4; }
-#picked button { padding: 0; border: 0; background: none; color: var(--dim); font: inherit; font-size: 11px; text-align: start; cursor: pointer; }
+/* 選んだ建物の札（名前と高さ・出どころ）と、選んだ星の札（大きさ・距離・自転・公転） */
+#picked, #facts { position: fixed; left: 50%; bottom: calc(40px + env(safe-area-inset-bottom)); transform: translateX(-50%); box-sizing: border-box; width: max-content; min-width: 160px; max-width: min(360px, calc(100vw - 24px)); padding: 9px 34px 9px 14px; border: 1px solid var(--border); border-radius: 10px; background: rgba(255, 255, 255, .95); }
+#picked[hidden], #facts[hidden], #picked [hidden], #facts [hidden] { display: none; }
+#picked b, #facts b { display: block; font-size: 14px; line-height: 1.4; }
+#picked button, #facts button { padding: 0; border: 0; background: none; color: var(--dim); font: inherit; font-size: 11px; text-align: start; cursor: pointer; }
 #picked .from { text-decoration: underline dotted; text-underline-offset: 2px; }
-#picked p { margin: 4px 0 0; color: var(--dim); font-size: 11px; white-space: pre-line; }
-#picked .close { position: absolute; top: 2px; right: 2px; width: 28px; height: 28px; font-size: 16px; line-height: 1; text-align: center; }
+#picked p, #facts p { margin: 4px 0 0; color: var(--dim); font-size: 11px; white-space: pre-line; }
+#picked .close, #facts .close { position: absolute; top: 2px; right: 2px; width: 28px; height: 28px; font-size: 16px; line-height: 1; text-align: center; }
+#facts { left: 12px; bottom: auto; top: calc(10px + env(safe-area-inset-top)); transform: none; max-width: calc(100vw - 76px); cursor: pointer; }
+#facts .faces { display: flex; gap: 6px; margin: 8px 0 2px; }
+#facts .faces button { min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--ink); font-weight: 600; font-size: 12px; }
+#facts .faces button:hover { background: #f1f4f9; }
+#facts p { font-size: 12px; line-height: 1.5; }
+#facts b + p { margin-top: 2px; } #facts p + p { margin-top: 0; }
 #message { position: fixed; left: 50%; bottom: 48px; transform: translateX(-50%); box-sizing: border-box; width: max-content; max-width: calc(100vw - 32px); margin: 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: #fff; font-size: 14px; }
 #message[hidden] { display: none; }
 /* 星の並び（設定の中） */

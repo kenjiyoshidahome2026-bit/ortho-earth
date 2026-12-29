@@ -7,6 +7,7 @@ import { Finder } from "./find.ts";
 import { Recent } from "./recent.ts";
 import { buildSearch } from "./search.ts";
 import { buildPick } from "./pick.ts";
+import { buildFacts } from "./body.ts";
 import { buildBodies, showCredit, showScale } from "./hud.ts";
 import { buildSettings } from "./settings.ts";
 
@@ -29,7 +30,8 @@ try {
 	const [names, words] = await Promise.all([globe.names(), lang === "en" ? {} : fetch("sky/ui.json").then(r => r.json()).then(u => u[lang] ?? {}, () => ({}))]) as [Record<string, string>, Record<string, string>];
 	const finder = new Finder(lang, names), recent = new Recent(); buildSearch($("find"), $("search"), globe, finder, recent, words, () => $("globe").focus({ preventScroll: true }));
 	buildPick($("picked"), globe, words, lang, !src || src === "public");
-	const close = buildSettings($("gear"), $("settings") as HTMLDialogElement, $("options"), $("help"), globe, recent, !!sources.satellite, words, lang, () => $("globe").focus({ preventScroll: true })), mark = buildBodies($("bodies"), names, id => { close(); void globe.goTo(id); });
+	const tell = buildFacts($("facts"), globe, names, words, lang);
+	const close = buildSettings($("gear"), $("settings") as HTMLDialogElement, $("options"), $("help"), globe, recent, !!sources.satellite, words, lang, () => $("globe").focus({ preventScroll: true })), mark = buildBodies($("bodies"), names, id => { close(); if (id === globe.body) tell(id); void globe.goTo(id); });
 	// 保存とオフライン（save/）は、使う人だけが読む。保存した物が在る＝Service Worker が付いている時だけ、開いた時にも読む
 	if ("serviceWorker" in navigator && "indexedDB" in window) {
 		const keep = () => import("../save/panel.ts").then(m => m.buildSaves($("keep"), $("saves"), globe, sources, finder, lang, close)), label = lang === "ja" ? "オフライン用に保存" : "Save for offline use"; let ready: ReturnType<typeof keep> | null = null;
