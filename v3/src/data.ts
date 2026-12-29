@@ -31,16 +31,7 @@ export class Lru<T> {
 }
 /** タイルを取る fetch。Chrome は同じ URL への Range を 1 本ずつしか送らない（HTTP の控えの鍵が同じ）＝控えを通さずに並べて取る。
  *  v2 の実測：16 本同時が 3.8 秒 → 0.3〜0.4 秒（docs/design/healpix.md 6 節） */
-const parallel: typeof fetch = (u, o) => patient(() => again(() => fetch(u, o?.headers && "Range" in o.headers ? { ...o, cache: "no-store" } : o)), String(u));
-/** Hugging Face は、1 つの回線から 5 分に 3000 回まで（越えると 429）。断られたら、解けるまで何も頼まない＝頼み続けると、いつまでも解けない。その間は 403 を返す（読み手がすぐにあきらめる答え。429 だと何度も頼み直す） */
-let shut = 0;
-export const patient = async (get: () => Promise<Response>, url: string): Promise<Response> => {
-	if (!url.startsWith("https://huggingface.co/")) return get();
-	if (performance.now() < shut) return new Response(null, { status: 403 });
-	const r = await get(); if (r.status !== 429) return r;
-	const s = +(/\bt=(\d+)/.exec(r.headers.get("ratelimit") ?? "")?.[1] ?? 0) || +(r.headers.get("retry-after") ?? 0) || 60; shut = performance.now() + Math.min(s, 300) * 1000;
-	return new Response(null, { status: 403 });
-};
+const parallel: typeof fetch = (u, o) => again(() => fetch(u, o?.headers && "Range" in o.headers ? { ...o, cache: "no-store" } : o));
 /** 同じ時に頼まれた、同じ書庫の隣り合う Range を 1 本にまとめる（子のタイルは書庫の中で並んでいる）。まとめて取れなければ（オフラインの控えは 1 枚ずつ）、元の形で頼む */
 export const bunched = (get: typeof fetch, gap = 32768, most = 2 ** 20): typeof fetch => {
 	interface Ask { from: number; to: number; o?: RequestInit; ok: (r: Response | Promise<Response>) => void }
@@ -65,7 +56,7 @@ export const bunched = (get: typeof fetch, gap = 32768, most = 2 ** 20): typeof 
 };
 /** 途切れた・混んでいる（429・5xx）なら、少し待って 1 度だけ取り直す */
 export const again = async (get: () => Promise<Response>, wait = 600): Promise<Response> => {
-	const r = await get().catch(() => null); if (r && (r.status !== 429 || r.url.startsWith("https://huggingface.co/")) && r.status < 500) return r;
+	const r = await get().catch(() => null); if (r && r.status !== 429 && r.status < 500) return r;
 	await new Promise(done => setTimeout(done, wait * (1 + Math.random()))); return get();
 };
 interface Kept { file: string; bytes?: number }
@@ -77,7 +68,6 @@ export const versioned = (get: typeof fetch): { fetch: typeof fetch; know(catalo
 	return {
 		fetch: (u, o) => {
 			const url = String(u), file = nameOf(url);
-			if (url.startsWith("https://huggingface.co/")) return get(url, o);   // 置き場が自分で版を管理し、回数の制限も在る＝印を付けない
 			if (/^index[^/]*\.json$/.test(file)) return get(`${url}?t=${Math.floor(Date.now() / 300e3)}`, o);
 			return get(known ? `${url}?v=${encodeURIComponent(`${made}-${bytes.get(file) ?? 0}`)}` : url, o);
 		},
