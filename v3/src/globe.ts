@@ -34,6 +34,10 @@ export { DEFAULT, folder } from "./sources.ts";
 export { buildHash, parseHash } from "./camera.ts";
 export { NoWebGPU };
 import type { Mercator } from "./mercator.ts";
+import { SHOWN, THEMES } from "./themes.ts";
+import type { Shown, ThemeName } from "./themes.ts";
+export { layersToText, parseLayers, themeOf } from "./themes.ts";
+export type { Shown, ThemeName } from "./themes.ts";
 import type { Feature, Local } from "./overlay.ts";
 export type { Mercator } from "./mercator.ts";
 export type { Feature, Local, Overlay, OverlayStyle } from "./overlay.ts";
@@ -70,7 +74,7 @@ export interface Pose { at?: LonLat; height?: number; center?: V3; turn?: Quat }
 export interface Solid { move(p: Pose | null): void; /** 頂点を入れ替える（数と並びは、足した時のまま） */ reshape(v: Float32Array): void; remove(): void }
 /** 見えている所だけを読み続ける物（点群・3D Tiles）。pick＝この視点で描く点（地図を描くたびに呼ぶ）・posed＝pick の後、一緒に描く網・busy＝まだ読んでいる物がある */
 export interface Swarm { pick(eye: Eye, now: number): Speck[]; readonly posed?: Posed[]; /** pick の後、地図に透かして重ねる物 */ readonly veil?: Veil; readonly busy: boolean; readonly credit?: string; /** 画面の点に在る物の札 */ hit?(x: number, y: number): Feature | null; destroy(): void }
-export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean; /** 低スペックモード */ lite: boolean }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 開いたファイルか重ねるデータの地物を選んだ・選ぶのをやめた（null） */ feature: Feature | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
+export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean; /** 低スペックモード */ lite: boolean; /** 配色（null＝標準） */ theme: ThemeName | null; shown: Shown }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 開いたファイルか重ねるデータの地物を選んだ・選ぶのをやめた（null） */ feature: Feature | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
 
 /** 紙に刷る時の望遠の倍率 */
 const PLAN_LENS = 6;
@@ -136,6 +140,13 @@ export class Globe {
 		this.watch = new ResizeObserver(() => this.resize()); this.watch.observe(this.el); this.resize();
 	}
 	private models: Models | null = null; private graticule: boolean;
+	private theme_: ThemeName | null = null; private shown_: Shown = { ...SHOWN };
+	/** 地図の配色（null＝標準）。標準でない間は、引いた所でも衛星の絵を使わない。一番引いた地球の写真は、そのまま */
+	get theme(): ThemeName | null { return this.theme_; }
+	setTheme(t: ThemeName | null): void { this.theme_ = t; this.gpu.dress(t && THEMES[t], this.shown_); this.sites.get("earth")!.tiles!.setSatellite(this.satellite); this.told(); }
+	/** 地名・道路・鉄道・等高線・道路番号の標識の、入り切り（地球だけ） */
+	get shown(): Shown { return { ...this.shown_ }; }
+	setShown(s: Partial<Shown>): void { this.shown_ = { ...this.shown_, ...s }; this.gpu.dress(this.theme_ && THEMES[this.theme_], this.shown_); this.told(); }
 	private use = (): void => useBody(this.site.body);
 	/** 引いた地球の絵へ替わる zoom */
 	private get ball(): [number, number] { return this.satellite ? SATELLITE.ball : PHOTO; }
@@ -226,7 +237,7 @@ export class Globe {
 		else if (this.lite_ === null && this.scale === SCALES.length - 1 && fps < PACE.poor) { this.weak = true; this.told(); }
 		run.n = 0;
 	}
-	get satellite(): boolean { return this.hasSatellite && this.satellite_; }
+	get satellite(): boolean { return this.hasSatellite && this.satellite_ && !this.theme_; }
 	setSatellite(on: boolean): void { this.satellite_ = on; this.sites.get("earth")!.tiles!.setSatellite(this.satellite); this.told(); }
 	/** 重ねるデータ（Sources.overlays）の名前。無ければ空 */
 	overlayNames: string[] = []; private overlays_ = true;
@@ -313,7 +324,7 @@ export class Globe {
 	private flat_ = false; private fold: { t0: number; to: number; done(): void } | null = null;
 	/** 開き具合をすぐに決める（0＝地球儀・1＝平ら） */
 	private open_(t: number): void { this.cam.flat = t; if (t === 0 && this.flat_) { this.flat_ = false; this.told(); } this.cam.view = this.cam.fix(this.cam.view); this.wake(); }
-	private told(): void { this.emit("sky", { time: this.time, live: this.live, light: this.light_, figures: this.figuresOn, satellite: this.satellite, clouds: this.clouds_, flat: this.flat_, lite: this.lite }); this.wake(); }
+	private told(): void { this.emit("sky", { time: this.time, live: this.live, light: this.light_, figures: this.figuresOn, satellite: this.satellite, clouds: this.clouds_, flat: this.flat_, lite: this.lite, theme: this.theme_, shown: this.shown }); this.wake(); }
 	/** 表へ飛ぶ：月・水星・金星＝今、地球から見える面（満ち欠けの円盤）・他＝太陽直下の昼の面。far＝その反対側 */
 	showFace(far = false): Promise<void> {
 		this.use(); const { lon, lat, zoom } = this.arrival(true); return this.flyTo({ zoom, pitch: 0, bearing: 0, ...far ? { lon: wrapLon(lon + 180), lat: -lat } : { lon, lat } });
@@ -638,8 +649,9 @@ export class Globe {
 	/** 字を描く（地名・線の名前・空）。まだ現れる途中の字が在れば true */
 	private write(g: CanvasRenderingContext2D, eye: Eye, scene: Scene, still: boolean): boolean {
 		const { zoom, pitch } = this.cam.view, sun = this.home === EARTH && this.light_ && (this.flat || zoom > this.ball[0]) ? scene.light : undefined, dim = this.dark, dusk = (NIGHT.dusk[0] + NIGHT.dusk[1]) / 2;
-		this.sight.begin(); const a = this.labels.draw(g, eye, zoom, pitch, this.named, this.dpr, still, (a, b) => this.tiles?.heightAt(a, b) ?? null, sun, dim, this.sight);
-		this.mark(g, still); const b = !eye.flat && this.streets.draw(g, eye, zoom, pitch, this.picked.streets.map(t => t.streets!), this.dpr, this.labels.boxes, this.labels.veil, still, p => dim || !!sun && dot(unit(p), sun) < dusk, this.sight);
+		const earth = this.home === EARTH, shown = earth ? this.shown_ : undefined, theme = earth && this.theme_ ? THEMES[this.theme_] : null;
+		this.sight.begin(); const a = this.labels.draw(g, eye, zoom, pitch, this.named, this.dpr, still, (a, b) => this.tiles?.heightAt(a, b) ?? null, sun, dim, this.sight, shown, theme);
+		this.mark(g, still); const b = !eye.flat && this.streets.draw(g, eye, zoom, pitch, this.picked.streets.map(t => t.streets!), this.dpr, this.labels.boxes, this.labels.veil, still, p => dim || !!sun && dot(unit(p), sun) < dusk, this.sight, shown, theme);
 		if (this.drawing && this.home === EARTH) { g.save(); g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); this.drawing.draw(g, still); g.restore(); }
 		this.skyNames(g, eye, scene); return a || b;
 	}

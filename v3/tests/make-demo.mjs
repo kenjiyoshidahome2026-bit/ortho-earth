@@ -141,9 +141,10 @@ const move = ([lon, lat], e, n) => [lon + e / (111320 * Math.cos(lat * Math.PI /
 const R = 2400, face = lonLatToXYF(...CITY).face;
 const toFace = ([e, n]) => { const p = lonLatToXYF(...move(CITY, e, n)); if (p.face !== face) throw new Error("the town crosses a face"); return [p.x, p.y]; };
 const roads = [], blocks = [];
-const line = (kind, detail, pts, name) => roads.push({ kind, detail, name, pts: pts.map(toFace) });
+const line = (kind, detail, pts, name, ref) => roads.push({ kind, detail, name, ref, pts: pts.map(toFace) });
 for (let k = -20; k <= 20; k++) { const major = k % 4 === 0, a = k * 120, l = major ? "major_road" : "minor_road", d = major ? "primary" : "residential"; line(l, d, [[a, -R], [a, R]], major ? `南北${k / 4 + 6}号通り` : `縦${k + 21}番の小路`); line(l, d, [[-R, a], [R, a]], major ? `東西${k / 4 + 6}号通り` : `Lane ${k + 21}`); }
-line("highway", "motorway", Array.from({ length: 41 }, (_, i) => [-R + i * 120, -900 + 500 * Math.sin(i / 7)]), "試し高速ベイライン");
+line("highway", "motorway", Array.from({ length: 41 }, (_, i) => [-R + i * 120, -900 + 500 * Math.sin(i / 7)]), "試し高速ベイライン", "E99A");
+line("major_road", "trunk", [[-R, 240], [R, 240]], "試し街道", "246");
 line("rail", "rail", Array.from({ length: 41 }, (_, i) => [180 + 160 * Math.sin(i / 9), -R + i * 120]), "試し本線");
 const river = Array.from({ length: 41 }, (_, i) => [1500 + 220 * Math.sin(i / 6), -R + i * 120]);
 const water = [[...river.map(([e, n]) => [e - 70, n]), ...river.map(([e, n]) => [e + 70, n]).reverse()].reverse()].map(r => r.map(toFace));
@@ -176,7 +177,7 @@ function map() {
 	}
 	for (const o of [8, 10, 12]) for (const npix of around(CITY, o, R * 1.5)) {
 		const c = cellOf(o, npix), to = local(c, 2 ** o), poly = (rings, kind) => rings.flatMap(r => { const p = clipPoly(ccw(r).map(to)); return p ? [feature("Polygon", [p], { kind })] : []; });
-		const lines = roads.filter(r => o > 8 || r.kind !== "minor_road").flatMap(r => clipLine(r.pts.map(to)).map(p => feature("LineString", p, { kind: r.kind, kind_detail: r.detail, ...r.name && { name: r.name, "name:en": "Road " + r.name } })));
+		const lines = roads.filter(r => o > 8 || r.kind !== "minor_road").flatMap(r => clipLine(r.pts.map(to)).map(p => feature("LineString", p, { kind: r.kind, kind_detail: r.detail, ...r.name && { name: r.name, "name:en": "Road " + r.name }, ...r.ref && { ref: r.ref } })));
 		const flow = clipLine(river.map(toFace).map(to)).map(p => feature("LineString", p, { kind: "river", name: "試し川" }));
 		const layers = [...layer("landuse", poly([park.map(toFace)], "park")), ...layer("water", [...poly(water, "water"), ...flow]), ...layer("roads", lines)];
 		if (layers.length) tiles.push({ order: o, npix, bytes: encodeTile(layers) });

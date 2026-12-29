@@ -22,6 +22,8 @@ import { MODEL_STRIDE } from "./glb.ts";
 import type { Model } from "./glb.ts";
 import { inPatch, sunRows, sunWindow } from "./shadow.ts";
 import type { Patch, SunWindow } from "./shadow.ts";
+import { lineColor, rgb01, roadShown, skinOf } from "./themes.ts";
+import type { Shown, Theme } from "./themes.ts";
 import { BUILDING as TONE, BUILDINGS, LITE, ROADS, SHADOW } from "./style.ts";
 
 export interface Drawable { center: V3; bytes: number; destroy(): void }
@@ -93,7 +95,7 @@ export class Gpu {
 		this.ctx?.configure({ device, format: this.format, alphaMode: "opaque" });
 		const frameLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: {} }, { binding: 1, visibility: 2, sampler: {} }, { binding: 2, visibility: 2, texture: {} }, { binding: 3, visibility: 2, texture: {} }, { binding: 4, visibility: 2, texture: { sampleType: "depth", viewDimension: "2d-array" } }, { binding: 5, visibility: 2, sampler: { type: "comparison" } }] });
 		const picLayout = this.picLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 2, texture: {} }, { binding: 1, visibility: 2, sampler: {} }, { binding: 2, visibility: 2, texture: {} }, { binding: 3, visibility: 2, texture: {} }, { binding: 4, visibility: 2, texture: {} }] });
-		const kindLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: { hasDynamicOffset: true, minBindingSize: 16 } }] });
+		const kindLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: { hasDynamicOffset: true, minBindingSize: 32 } }] });
 		const vec3 = (loc: number, offset = 0): GPUVertexAttribute => ({ shaderLocation: loc, offset, format: "float32x3" });
 		const vec4 = (loc: number, offset = 0): GPUVertexAttribute => ({ shaderLocation: loc, offset, format: "float32x4" });
 		const pipe = (code: string, layouts: GPUBindGroupLayout[], buffers: GPUVertexBufferLayout[], depth: boolean, over = false, stencil?: GPUStencilFaceState, topology: GPUPrimitiveTopology = over ? "triangle-strip" : "triangle-list", add = false, /** 描いてある色に掛ける */ times = false) => {
@@ -160,9 +162,9 @@ export class Gpu {
 		// 最初の絵より前に、全部を並べて組む（描き始めてから組むと、その場で止まる）
 		const set = async (n: Samples): Promise<Pipes> => { const [ground, melt, shadow, road, building, chosen, prop, wire, sky, graticule] = await Promise.all([make.ground(n), make.melt(n), make.shadow(n), make.road(n), make.building(n), make.chosen(n), make.prop(n), make.wire(n), make.sky(n), make.graticule(n)]); return { ground, melt, shadow, road, building, chosen, prop, wire, sky, graticule }; };
 		this.ready = Promise.all([set(1), set(4), mipPipe("rgba8unorm"), mipPipe("rg16float"), casts]).then(([one, four, rgba8unorm, rg16float, [building, prop]]) => { this.sun = { casts: { building, prop }, group: device.createBindGroup({ layout: castLayout, entries: [{ binding: 0, resource: { buffer: this.frame } }] }), map: null, views: [], size: 0, range: null, drawn: [null, null] }; this.pipes = { 1: one, 4: four }; this.mips = { rgba8unorm, rg16float }; });
-		this.frame = device.createBuffer({ size: 400, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+		this.frame = device.createBuffer({ size: 512, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 		const kinds = new Uint32Array(ROADS.length * 2 * 64); ROADS.forEach((_, i) => { kinds[i * 128] = kinds[i * 128 + 64] = i; kinds[i * 128 + 64 + 1] = 1; });
-		this.kinds = device.createBindGroup({ layout: kindLayout, entries: [{ binding: 0, resource: { buffer: this.buffer(kinds, GPUBufferUsage.UNIFORM), size: 16 } }] });
+		this.kinds = device.createBindGroup({ layout: kindLayout, entries: [{ binding: 0, resource: { buffer: this.kindBuffer = this.buffer(kinds, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST), size: 32 } }] });
 		this.linear = device.createSampler({ minFilter: "linear", magFilter: "linear" });
 		this.smooth = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8 });
 		this.blank = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -263,6 +265,12 @@ export class Gpu {
 		};
 	}
 	private skinOf(b: Ball): GPUBindGroup | null { return b.body.id === "earth" ? this.skin(PHOTOS) : b.body.picture ? this.skin([b.body.picture]) : null; }
+	private kindBuffer: GPUBuffer; private theme: Theme | null = null; private contour = false; private shown: boolean[] = ROADS.map(() => true);
+	/** 配色テーマ（null＝標準）と、線の入り切り */
+	dress(theme: Theme | null, shown: Shown): void {
+		this.theme = theme; this.contour = shown.contour; this.shown = roadShown(shown);
+		ROADS.forEach((_, i) => { for (const edge of [0, 1]) { const c = lineColor(theme, i, !!edge); this.device.queue.writeBuffer(this.kindBuffer, (i * 2 + edge) * 256 + 16, new Float32Array(c ? [...c, 1] : [0, 0, 0, 0])); } });
+	}
 	addGround(center: V3, g: Ground): GroundMesh {
 		const { device } = this, vertices = this.buffer(g.vertices, GPUBufferUsage.VERTEX);
 		const enc = device.createCommandEncoder();
@@ -308,9 +316,9 @@ export class Gpu {
 		const horizon = Math.sqrt(2 * 6371000 * h + h * h), spread = eye.flat?.t ?? 0, foggy = s.bare ? 0 : (1 - spread) * 0.85 * (1 - smoothstep(2e5, 2e6, alt));
 		this.device.queue.writeBuffer(this.frame, 0, new Float32Array([
 			sx * r[0], sy * u[0], 0, f[0], sx * r[1], sy * u[1], 0, f[1], sx * r[2], sy * u[2], 0, f[2], 0, 0, near, 0,
-			...r, 1 / sx, ...u, 1 / sy, ...f, horizon, ...top.u, h, ...sun, s.rise, ...TONE, foggy, Math.log2(metersPerPixel(s.bare ? wholeZoom(A) : 0) * eye.focal), eye.focal, s.green, s.lamps, ...s.grow, s.satellite,
+			...r, 1 / sx, ...u, 1 / sy, ...f, horizon, ...top.u, h, ...sun, s.rise, ...this.theme ? rgb01(this.theme.building) : TONE, foggy, Math.log2(metersPerPixel(s.bare ? wholeZoom(A) : 0) * eye.focal), eye.focal, s.green, s.lamps, ...s.grow, s.satellite,
 			...s.light, s.sunlit, ...pos, +s.bare, s.sky?.stars ?? 0, s.bare ? 0 : (1 - spread) * (1 - smoothstep(5e8, 5e9, alt)), s.photo, s.night, ...[0, 1, 2].flatMap(c => s.sky ? [s.sky.turn[0][c], s.sky.turn[1][c], s.sky.turn[2][c], 0] : [0, 0, 0, 0]), s.clouds, 1 / eye.focal, +s.over, s.graticule, (eye.flat?.lon ?? 0) * D2R, chartY(eye.flat?.lat ?? 0), eye.dist, spread,
-			...w ? [...sunRows(w, pos), s.shade, 2 * w.near.r[0] / this.sun.size, w.far ? 2 * w.far.r[0] / this.sun.size : 0, +fine] : new Array<number>(20).fill(0)]));
+			...w ? [...sunRows(w, pos), s.shade, 2 * w.near.r[0] / this.sun.size, w.far ? 2 * w.far.r[0] / this.sun.size : 0, +fine] : new Array<number>(20).fill(0), ...skinOf(s.bare ? null : this.theme, this.contour)]));
 	}
 	/** 影の絵の範囲を決める。影が無ければ null */
 	private aimSun(eye: Eye, s: Scene): void {
@@ -379,7 +387,7 @@ export class Gpu {
 		// 道：縁を全部敷いてから、種類の低い順に中を塗る（タイルを跨いでも重なりの順が同じ）
 		p.setPipeline(pipes.road);
 		if (!s.lineless) for (const edge of [1, 0]) ROADS.forEach((road, k) => {
-			if (edge && !road.casing) return;
+			if (edge && !road.casing || !this.shown[k]) return;
 			p.setBindGroup(1, this.kinds, [(k * 2 + edge) * 256]);
 			ground.forEach((g, i) => { const [first, count] = g.lines?.ranges[k] ?? [0, 0], [far, near] = s.ground[i].zooms; if (!count || near <= (edge ? road.casing!.from : road.from - (road.soft ?? 1)) || far >= (road.to ?? 99) + 1) return;   // 太さが 0 になる所（ROAD の vs と同じ条件）は、頂点の仕事ごと省く
 			 p.setStencilReference(s.ground[i].rank); p.setVertexBuffer(0, g.lines!.buffer); p.setVertexBuffer(1, this.offsets, i * 32, 32); p.draw(4, count, 0, first); this.load += 4 * count; });
