@@ -44,7 +44,7 @@ export class Gpu {
 	private ctx: GPUCanvasContext | null;
 	private format: GPUTextureFormat; private depthFormat: GPUTextureFormat;
 	private pipes!: Record<Samples, Pipes>; private mips!: Record<"rgba8unorm" | "rg16float", GPURenderPipeline>; private picLayout: GPUBindGroupLayout; private ready: Promise<void>;
-	private frame: GPUBuffer; private frameGroup!: GPUBindGroup; /** 地図の夜の灯の絵を替える */ private lamps: (tex: GPUTexture) => void; private kinds: GPUBindGroup; private grid: GPUBuffer; private gridCount: number;
+	private frame: GPUBuffer; private frameGroup!: GPUBindGroup; /** 地図の夜の灯と、衛星の絵の代わりにする昼の絵を替える */ private lamps: (night: GPUTexture, day: GPUTexture) => void; private kinds: GPUBindGroup; private grid: GPUBuffer; private gridCount: number;
 	private model: GPUBuffer; private modelRanges: [number, number][];
 	private space: { pipes: Record<Samples, SpacePipes>; stars: GPUBuffer; count: number } | null = null; private makeSpace: () => Promise<Record<Samples, SpacePipes>>; private skyLayout: GPUBindGroupLayout; private blank: GPUTexture; /** 透明な 1 画素：衛星の絵の無いタイル */ private clear: GPUTexture; private skins = new Map<string, GPUBindGroup | null>(); private balls: GPUBuffer | null = null; private lines = new Map<string, { line: OrbitLine; buffer: GPUBuffer }>();
 	private cloudPipes: Record<Samples, GPURenderPipeline> | null = null; private makeClouds: () => void;
@@ -70,7 +70,7 @@ export class Gpu {
 		this.depthFormat = device.features.has("depth32float-stencil8") ? "depth32float-stencil8" : "depth24plus-stencil8";
 		this.ctx = canvas ? canvas.getContext("webgpu") : null;
 		this.ctx?.configure({ device, format: this.format, alphaMode: "opaque" });
-		const frameLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: {} }, { binding: 1, visibility: 2, sampler: {} }, { binding: 2, visibility: 2, texture: {} }] });
+		const frameLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: {} }, { binding: 1, visibility: 2, sampler: {} }, { binding: 2, visibility: 2, texture: {} }, { binding: 3, visibility: 2, texture: {} }] });
 		const picLayout = this.picLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 2, texture: {} }, { binding: 1, visibility: 2, sampler: {} }, { binding: 2, visibility: 2, texture: {} }, { binding: 3, visibility: 2, texture: {} }, { binding: 4, visibility: 2, texture: {} }] });
 		const kindLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: { hasDynamicOffset: true, minBindingSize: 16 } }] });
 		const vec3 = (loc: number, offset = 0): GPUVertexAttribute => ({ shaderLocation: loc, offset, format: "float32x3" });
@@ -137,8 +137,8 @@ export class Gpu {
 		this.blank = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
 		this.clear = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING });
 		const wrap = device.createSampler({ addressModeU: "repeat", minFilter: "linear", magFilter: "linear" });
-		this.lamps = tex => { this.frameGroup = device.createBindGroup({ layout: frameLayout, entries: [{ binding: 0, resource: { buffer: this.frame } }, { binding: 1, resource: wrap }, { binding: 2, resource: tex.createView() }] }); };
-		this.lamps(device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING }));
+		this.lamps = (night, day) => { this.frameGroup = device.createBindGroup({ layout: frameLayout, entries: [{ binding: 0, resource: { buffer: this.frame } }, { binding: 1, resource: wrap }, { binding: 2, resource: night.createView() }, { binding: 3, resource: day.createView() }] }); };
+		{ const none = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING }); this.lamps(none, none); }
 		const idx = gridIndices(); this.gridCount = idx.length; this.grid = this.buffer(idx, GPUBufferUsage.INDEX);
 		const m = models(); this.model = this.buffer(m.vertices, GPUBufferUsage.VERTEX); this.modelRanges = m.ranges;
 		this.offsets = device.createBuffer({ size: 32 * 256, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
@@ -186,7 +186,7 @@ export class Gpu {
 			this.device.queue.copyExternalImageToTexture({ source: im }, { texture: tex }, [im.width, im.height]); im.close(); this.shrink(enc, tex); this.device.queue.submit([enc.finish()]); return tex;
 		};
 		this.reading++;
-		void Promise.all(urls.map(read)).finally(() => { this.reading--; }).then(t => { this.skins.set(key, this.skinGroup(t)); if (urls === PHOTOS) this.lamps(t[1]); this.changed(); }, e => console.warn(e));
+		void Promise.all(urls.map(read)).finally(() => { this.reading--; }).then(t => { this.skins.set(key, this.skinGroup(t)); if (urls === PHOTOS) this.lamps(t[1], t[0]); this.changed(); }, e => console.warn(e));
 		return null;
 	}
 	private reading = 0;

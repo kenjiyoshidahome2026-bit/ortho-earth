@@ -26,6 +26,8 @@ struct Frame {
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var lampSmp: sampler;
 @group(0) @binding(2) var lampMap: texture_2d<f32>;   // 夜の灯（正距円筒）。届くまでは黒
+@group(0) @binding(3) var dayMap: texture_2d<f32>;    // 昼の地球（同）。届くまでは 1 画素
+fn world(p: vec3f) -> vec2f { let g = normalize((p + F.home.xyz) * vec3f(1.0, 1.0, 1.0067)); return vec2f(atan2(g.y, g.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(g.z, -1.0, 1.0)) / 3.1415927); }   // 測地緯度の向き
 const R = 6371000.0; const RADIUS = ${A.toFixed(1)}; const MM = ${M.toFixed(8)}; const E1 = ${EE[0]}; const E2 = ${EE[1]}; const E3 = ${EE[2]}; const E4 = ${EE[3]};
 // 空の色：視線がいちばん地面に近づく所の高さで決まる。宇宙から見れば縁の青い光、地上から見れば地平線の白い空
 fn sky(d: vec3f) -> vec3f {
@@ -115,10 +117,11 @@ fn tint(raw: vec3f, h: f32, z: f32, slope: vec2f) -> vec3f {
 @group(1) @binding(2) var slopes: texture_2d<f32>;
 @group(1) @binding(3) var photo: texture_2d<f32>;   // 衛星の絵（色は濃さを掛けた物）
 @group(1) @binding(4) var over: texture_2d<f32>;    // 重ねるデータ（同）
-// 海は深さの色（絵の海は写りがまちまち）・陸と湖は絵・絵の無い陸は、まわりの絵の色・それも無ければ、極に近い所は氷
+// 海は深さの色（絵の海は写りがまちまち）・陸と湖は絵・絵の無い陸（束に無い所・まだ読めない所）は、まわりの絵の色・それも無ければ引いた地球の昼の絵（届くまでは、極に近い所は氷）
 fn satellite(raw: vec3f, s: vec4f, around: vec4f, h: f32, g: vec2f, p: vec3f) -> vec3f {
 	let water = smoothstep(0.03, 0.10, raw.b - raw.r); let deep = mix(${color(SATELLITE.sea[0])}, ${color(SATELLITE.sea[1])}, sqrt(clamp(-h / 6000.0, 0.0, 1.0)));
-	let ice = smoothstep(0.86, 0.88, abs(normalize(p + F.home.xyz).z)); let near = mix(${color(SATELLITE.bare)}, around.rgb / max(around.a, 1e-3), smoothstep(0.0, 0.1, around.a)); let bare = mix(mix(near, ${color(SATELLITE.ice)}, ice * (1.0 - smoothstep(0.0, 0.1, around.a))), deep, water);
+	let ice = smoothstep(0.86, 0.88, abs(normalize(p + F.home.xyz).z)); let day = select(mix(${color(SATELLITE.bare)}, ${color(SATELLITE.ice)}, ice), textureSampleLevel(dayMap, lampSmp, world(p), 0.0).rgb, textureDimensions(dayMap).x > 1u);
+	let bare = mix(mix(day, around.rgb / max(around.a, 1e-3), smoothstep(0.0, 0.1, around.a)), deep, water);
 	let c = mix(bare, s.rgb / max(s.a, 1e-3), smoothstep(0.02, 0.5, s.a) * smoothstep(0.008, 0.02, max(s.r, max(s.g, s.b))));   // 真っ黒＝写っていない所
 	return mix(shade(c, g), deep, water * (1.0 - smoothstep(0.0, 1.0, h)));
 }
@@ -151,8 +154,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	if (k > 0.0) {
 		var glow = vec3f(0.0);
 		if (F.more.w > 0.0) {   // 灯の絵は、消える zoom より寄った所では読まない
-			let g = normalize((v.p + F.home.xyz) * vec3f(1.0, 1.0, 1.0067));   // 測地緯度の向き
-			let lamps = textureSampleLevel(lampMap, lampSmp, vec2f(atan2(g.y, g.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(g.z, -1.0, 1.0)) / 3.1415927), 0.0).rgb;
+			let lamps = textureSampleLevel(lampMap, lampSmp, world(v.p), 0.0).rgb;
 			glow = pow(lamps, vec3f(1.5)) * mix(vec3f(1.7, 1.35, 0.85), vec3f(2.8, 2.3, 1.6), sat) * F.more.w;
 		}
 		c = mix(c, dim(c) + glow, k);

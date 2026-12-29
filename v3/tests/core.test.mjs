@@ -85,3 +85,18 @@ test("取り直し：途切れと 429・5xx は 1 度だけ。無い物（404）
 	const { again } = await import("../src/data.ts"), run = async l => { let n = 0; const r = await again(async () => { const s = l[n++]; if (!s) throw new Error("cut"); return new Response(null, { status: s }); }, 1).catch(() => null); return [n, r?.status]; };
 	assert.deepEqual(await run([200]), [1, 200]); assert.deepEqual(await run([404]), [1, 404]); assert.deepEqual(await run([429, 200]), [2, 200]); assert.deepEqual(await run([0, 200]), [2, 200]); assert.deepEqual(await run([503, 503]), [2, 503]);
 });
+
+test("neighbouring ranges asked at the same time are one request", async () => {
+	const { bunched } = await import("../src/data.ts"), file = Uint8Array.from({ length: 200000 }, (_, i) => i * 7), run = async (alive, list) => {
+		const seen = [], net = bunched(async (u, o) => { const [, a, b] = /bytes=(\d+)-(\d+)/.exec(new Headers(o.headers).get("range")); seen.push(`${a}-${b}`); return alive(+a, +b) ? new Response(file.slice(+a, +b + 1), { status: 206 }) : new Response(null, { status: alive(0, 0) === null ? 403 : 404 }); });
+		const got = await Promise.all(list.map(([a, b]) => net("https://x.example/a.pmtiles", { headers: { Range: `bytes=${a}-${b}` } }))); return { seen, got: await Promise.all(got.map(async r => r.ok ? [...new Uint8Array(await r.arrayBuffer())] : r.status)) };
+	}, list = [[300, 399], [100, 299], [150000, 150009], [420, 430]], right = list.map(([a, b]) => [...file.slice(a, b + 1)]);
+	const one = await run(() => true, list); assert.deepEqual(one.seen, ["100-430", "150000-150009"]); assert.deepEqual(one.got, right);
+	const kept = await run((a, b) => list.some(l => l[0] === a && l[1] === b), list); assert.deepEqual(kept.got, right, "saved one by one: asked again one by one"); assert.equal(kept.seen.length, 5);
+	const shut = await run(() => null, list); assert.deepEqual(shut.got, [403, 403, 403, 403]); assert.equal(shut.seen.length, 2, "refused: not asked again");
+});
+test("after a refusal, Hugging Face is left alone until the window ends", async () => {
+	const { patient } = await import("../src/data.ts"), url = "https://huggingface.co/x"; let n = 0; const ask = (status, headers) => patient(async () => { n++; return new Response(null, { status, headers }); }, url).then(r => r.status);
+	assert.equal(await ask(200), 200); assert.equal(await ask(429, { ratelimit: '"resolvers";r=0;t=1' }), 403); assert.equal(await ask(200), 403); assert.equal(n, 2, "nothing is sent while shut");
+	assert.equal(await patient(async () => new Response(null, { status: 429 }), "https://r2.example/x").then(r => r.status), 429, "other hosts as before"); await new Promise(r => setTimeout(r, 1050)); assert.equal(await ask(200), 200); assert.equal(n, 3);
+});
