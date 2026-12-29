@@ -17,6 +17,9 @@ import type { TreeAsk } from "./tree.ts";
 import type { Note } from "./note.ts";
 import type { Notes } from "./notes.ts";
 import { danceFor } from "./dance.ts";
+import { Handles, holdModel, holdPhoto } from "./handles.ts";
+import type { Held } from "./handles.ts";
+import type { Crowd } from "./crowd.ts";
 import { Player } from "./play.ts";
 import type { Timed } from "./track.ts";
 import type { Script } from "./scenes.ts";
@@ -31,6 +34,7 @@ const JA: Record<string, string> = {
 	"{0}: {1} features (nearby ones are read as you move)": "{0}：{1} 件（見ている所の分だけを読みます）", "{0}: too many features here. Zoom in to load them": "{0}：この範囲は件数が多すぎます。寄ると読み込みます", "{0}: loading the features here…": "{0}：この範囲を読んでいます…",
 	"this kind of file is not supported yet": "この種類のファイルには、まだ対応していません", "{0}: a picture on the map": "{0}：絵を地図に置きました", "{0}: a 3D model on the map": "{0}：3D 模型を地図に置きました", "{0}: a 3D model on the map, without some of its pictures": "{0}：3D 模型を地図に置きました（読めない絵は、色だけで描きます）", "the model needs other files; put everything in one .glb": "この模型は別のファイルも要ります。1 つの .glb にまとめてください", "the model has no triangles": "模型に三角形が入っていません", "this TIFF does not say where on Earth it is": "この TIFF には、地球のどこかを示す情報が入っていません", "its coordinate system is not supported": "この座標系には、まだ対応していません", "its tiles are not on the usual Web Mercator grid": "タイルの並びが Web メルカトルの決まった形ではありません", "there is nothing to draw in it": "描ける図形が入っていません", "the file is broken, or not what its name says": "壊れているか、名前と中身が合っていません",
 	"{0}: 3D tiles, read as you move": "{0}：3D のタイル（見ている所の分だけを読みます）", "it is not a 3D Tiles tileset": "3D Tiles の tileset.json ではありません", "this kind of I3S layer is not supported (only 3D objects and integrated meshes, I3S 1.6 or later)": "この種類の I3S の層には対応していません（読めるのは、I3S 1.6 以降の 3D オブジェクトと統合メッシュ）",
+	"Points as": "点の見せ方", "Dots": "点", "Heat map": "混み具合の色", "Groups": "まとめた丸", "{0} points": "{0} 点", "Move or resize": "動かす・大きさを変える", "Resize": "大きさ", "Rotate": "回す", "Move": "動かす", "Move this corner": "この角を動かす", "Done": "終わる",
 	"Play": "再生", "Pause": "一時停止", "Animation": "動き", "{0}: a show in {1} scenes": "{0}：{1} 場面の台本を上演します", "there are no scenes in it": "場面が 1 つも書かれていません",
 	"{0}: a 3D grid, {1}, {2} to {3}{4}": "{0}：格子データ（{1}、{2}〜{3}{4}）", " (the first {0} of {1} times)": "（全 {1} コマのうち、初めの {0} コマ）", "Variable": "変数", "Look": "見せ方", "Colour by": "色分け", "Original colours": "元の色", "Style file": "スタイルの指定", "Could not use the style: {0}": "スタイルを使えませんでした：{0}", "Fog": "霧", "Blocks": "升", "Surface": "値の等しい面",
 	"NetCDF-4 (HDF5) cannot be read yet; convert it with nccopy -k classic in.nc out.nc": "NetCDF-4（HDF5）はまだ読めません。nccopy -k classic in.nc out.nc で変換してください", "its values are not on a latitude and longitude grid": "緯度・経度の格子に並んだデータではありません", "there is no grid of values in it": "描ける格子の値が入っていません", "this Zarr is packed in a way that cannot be read ({0})": "この Zarr の縮め方（{0}）には対応していません", "this Zarr has no list of its contents; add &variable=NAME to this page's address": "この Zarr には中身の一覧がありません。頁の URL に &variable=変数名 を付けてください",
@@ -56,11 +60,20 @@ type Remote = { name: string; tree: TreeAsk; credit?: string; stay: boolean } | 
 const getStyle = async (spec: string): Promise<unknown> => { const r = await fetch(remote(spec, location.href), { credentials: "omit", referrerPolicy: "no-referrer" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
 export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画面の下の知らせ */ say: (text: string) => void, /** 設定の画面を閉じる */ back: () => void): Openers {
 	const t = (s: string, ...v: unknown[]): string => (lang === "ja" && JA[s] || s).replace(/\{(\d)\}/g, (_, i) => String(v[+i]));
-	const input = make("input", { type: "file", hidden: true }), open = make("button", { type: "button", textContent: t("Open a file") }), shut = make("button", { type: "button", hidden: true }), lift = make("button", { type: "button", hidden: true }), grids = make("span", { className: "grids", hidden: true }), zone = make("div", { id: "dropzone", hidden: true, textContent: t("Drop GIS files here") });
-	row.replaceChildren(input, open, shut, lift, grids); document.body.append(zone); let worker: Worker | null = null, wait: ReturnType<typeof setTimeout> | undefined;
+	const input = make("input", { type: "file", hidden: true }), open = make("button", { type: "button", textContent: t("Open a file") }), shut = make("button", { type: "button", hidden: true }), lift = make("button", { type: "button", hidden: true }), nudge = make("button", { type: "button", hidden: true, textContent: t("Move or resize") }), grids = make("span", { className: "grids", hidden: true }), zone = make("div", { id: "dropzone", hidden: true, textContent: t("Drop GIS files here") });
+	row.replaceChildren(input, open, shut, lift, nudge, grids); document.body.append(zone); let worker: Worker | null = null, wait: ReturnType<typeof setTimeout> | undefined;
 	const tell = (text: string, stay = false): void => { clearTimeout(wait); say(text); if (!stay) wait = setTimeout(() => say(""), 5000); };
 	const stop = (): void => { worker?.terminate(); worker = null; };
-	/** 開いたファイルの、模型と浮かせた面 */ let solids: Solid[] = [], model = ""; /** 開いた注釈 */ let notes: Notes | null = null; /** 動く模型と、その棒 */ let dance: { close(): void } | null = null; let unfollow: (() => void) | null = null; const put = (local: Local | null, up: { center: V3; model: Model }[] = [], /** サービスを追う間は、追うのを止めない */ on = false): void => { if (!on) { unfollow?.(); unfollow = null; } for (const s of solids) s.remove(); notes?.close(); notes = null; dance?.close(); dance = null; model = ""; globe.setSwarm(null); globe.setLocal(local); solids = up.map(u => globe.addSolid(u.model, { center: u.center }, true)); };
+	/** 直せる写真か模型と、出ている取っ手 */ let held: (Held & { stop?(): void }) | null = null, handles: Handles | null = null; const grip = (): void => { handles?.close(); if (held) handles = new Handles(globe, held, t, () => { handles = null; }); }, hold = (h: typeof held, now = true): void => { handles?.close(); handles = null; held?.stop?.(); held = h; nudge.hidden = !h; if (now) grip(); };
+	/** 点だけのファイルの、別の見せ方 */ let crowd: Crowd | null = null, thrown = 0; const crowded = (l: Local): void => {
+		const pick = make("select", { ariaLabel: t("Points as") }), label = make("label", { textContent: t("Points as") + " " }), blank: Local = { name: l.name, count: l.count, points: l.points, bounds: l.bounds, credit: l.credit, levels: [{ upTo: Infinity, file: new Blob([]) }] }; let shown = l, read: ReturnType<typeof import("./groups.ts").pointsIn> | null = null;
+		pick.replaceChildren(...[["dots", "Dots"], ["heat", "Heat map"], ["groups", "Groups"]].map(([value, s]) => make("option", { value, textContent: t(s) }))); label.append(pick); grids.replaceChildren(label); grids.hidden = false;
+		pick.onchange = async () => {
+			const how = pick.value, mine = ++thrown; crowd?.close(); crowd = null; globe.setSwarm(null); const to = (x: Local): void => { if (shown !== x) globe.setLocal(shown = x); }; if (how === "dots") return to(l);
+			try { const [{ Crowd, Heat }, { pointsIn }] = await Promise.all([import("./crowd.ts"), import("./groups.ts")]), p = await (read ??= pointsIn(l)); if (mine !== thrown || globe.local !== shown) return; to(blank); if (how === "heat") globe.setSwarm(new Heat(globe, p)); else crowd = new Crowd(globe, p, l.name, n => t("{0} points", n.toLocaleString(lang))); } catch (e) { tell(t("Could not open {0}: {1}", l.name, String((e as Error)?.message ?? e))); }
+		};
+	};
+	/** 開いたファイルの、模型と浮かせた面 */ let solids: Solid[] = [], model = ""; /** 開いた注釈 */ let notes: Notes | null = null; /** 動く模型と、その棒 */ let dance: { close(): void } | null = null; let unfollow: (() => void) | null = null; const put = (local: Local | null, up: { center: V3; model: Model }[] = [], /** サービスを追う間は、追うのを止めない */ on = false): void => { if (!on) { unfollow?.(); unfollow = null; } thrown++; crowd?.close(); crowd = null; if (held && !held.stop) hold(null); for (const s of solids) s.remove(); notes?.close(); notes = null; dance?.close(); dance = null; model = ""; globe.setSwarm(null); globe.setLocal(local); solids = up.map(u => globe.addSolid(u.model, { center: u.center }, true)); };
 	const annotate = async (l: Local | undefined, list: Note[] | undefined): Promise<void> => { if (!l || !list) return; const { Notes } = await import("./notes.ts"); if (globe.local === l) notes = new Notes(globe, l.name, list); };
 	const player: Player = new Player(globe, lang, () => { put(null); show(); });
 	/** 上演中の台本 */ let stage: Stage | null = null; const act = (script: Script, name: string): Promise<void> => import("./stage.ts").then(({ Stage }) => { if (worker) return; stage?.close(); stage = new Stage(globe, script, name, lang, () => { stage = null; }); tell(t("{0}: a show in {1} scenes", name, script.steps.length)); });
@@ -76,7 +89,7 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 		};
 		if (styled) s.paint({ style: styled }); s.told();
 	};
-	const show = (): void => { grids.hidden = !(globe.swarm instanceof Voxels || globe.swarm instanceof Tileset && (globe.swarm.legend.names.length || globe.swarm.scheme)); const name = globe.local?.name ?? player.timed?.name ?? (model || followed); shut.hidden = !name; shut.textContent = name ? t("Close {0}", name) : ""; const m = globe.mercator; lift.hidden = !m; lift.textContent = m ? t("Close {0}", m.name) : ""; };
+	const show = (): void => { grids.hidden = !(globe.local?.points && !followed && !player.timed && grids.childElementCount || globe.swarm instanceof Voxels || globe.swarm instanceof Tileset && (globe.swarm.legend.names.length || globe.swarm.scheme)); const name = globe.local?.name ?? player.timed?.name ?? (model || followed); shut.hidden = !name; shut.textContent = name ? t("Close {0}", name) : ""; const m = globe.mercator; lift.hidden = !m; lift.textContent = m ? t("Close {0}", m.name) : ""; };
 	const go = (v: { lon: number; lat: number; zoom: number }): void => { const to = { ...v, pitch: 0, bearing: 0 }; void (globe.body === "earth" ? globe.flyTo(to) : globe.goTo("earth", to)); };
 	/** 追っているサービスの名前 */ let followed = "";
 	const seen = (): Box | null => {   // 画面の縁と中の地点を囲む。球の外が見える＝決まらない
@@ -107,9 +120,9 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 			const stay = "stay" in file && file.stay;
 			if (m.type === "scenes") { stop(); return void act(m.script, m.script.title || m.name).then(done, e => failed(String(e))); }
 			if (m.type === "follow") { follow(w, m); if (!stay && m.bounds) go(fit(m.bounds, innerWidth, innerHeight, 14)); return done(); }
-			if (m.type === "tiles") { stop(); globe.setMercator(m.tiles); if (m.local || m.timed) { put(m.local ?? null, m.lifted); player.show(m.timed ?? null); void annotate(m.local, m.notes); } show(); tell(/\.(pmtiles|mbtiles|gpkg)$/i.test(file.name) ? t("{0}: map tiles, zoom {1} to {2}", m.tiles.name, m.tiles.minZoom, m.tiles.maxZoom) : t("{0}: a picture on the map", m.tiles.name)); const v = fitTiles(m.tiles, innerWidth, innerHeight); if (m.tour) return void act(m.tour, m.tour.title || file.name).then(done, e => failed(String(e))); if (v && !stay) go(v); return done(); }
+			if (m.type === "tiles") { stop(); hold(null); globe.setMercator(m.tiles); if (m.photo) { const { file: f, corners } = m.photo; void holdPhoto(globe, f, m.tiles.name, corners, () => handles?.place()).then(h => { if (globe.mercator === m.tiles) hold(h, !stay); }, e => console.warn(e)); } if (m.local || m.timed) { put(m.local ?? null, m.lifted); player.show(m.timed ?? null); void annotate(m.local, m.notes); } show(); tell(/\.(pmtiles|mbtiles|gpkg)$/i.test(file.name) ? t("{0}: map tiles, zoom {1} to {2}", m.tiles.name, m.tiles.minZoom, m.tiles.maxZoom) : t("{0}: a picture on the map", m.tiles.name)); const v = fitTiles(m.tiles, innerWidth, innerHeight); if (m.tour) return void act(m.tour, m.tour.title || file.name).then(done, e => failed(String(e))); if (v && !stay) go(v); return done(); }
 			if (m.type === "model") {
-				stop(); player.show(null); put(null); const { model: q } = m; model = q.name; solids = [globe.addSolid(q.model, { at: q.at, height: q.height, turn: q.turn })]; globe.setOverlays(true); if (q.rig) dance = danceFor(globe, solids[0], q.rig, q.size, q.at, t); show(); tell(t(q.plain ? "{0}: a 3D model on the map, without some of its pictures" : "{0}: a 3D model on the map", q.name));
+				stop(); player.show(null); put(null); const { model: q } = m; model = q.name; solids = [globe.addSolid(q.model, { at: q.at, height: q.height, turn: q.turn })]; globe.setOverlays(true); hold(holdModel(solids[0], q), !stay && !q.own); if (q.rig) dance = danceFor(globe, solids[0], q.rig, q.size, q.at, t); show(); tell(t(q.plain ? "{0}: a 3D model on the map, without some of its pictures" : "{0}: a 3D model on the map", q.name));
 				const d = q.size / 2 / 111320, w = d / Math.cos(q.at[1] * Math.PI / 180); if (!stay) go({ ...fit([q.at[0] - w, q.at[1] - d, q.at[0] + w, q.at[1] + d], innerWidth, innerHeight, 20) }); return done();
 			}
 			if (m.type === "splats") {
@@ -135,7 +148,7 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 				tell(t("{0}: 3D tiles, read as you move", i.name)); if (!stay && i.bounds) go(fit(i.bounds, innerWidth, innerHeight, 18)); return done();
 			}
 			if (m.type !== "done") return;
-			stop(); put(m.local ?? null, m.lifted); player.show(m.timed ?? null, m.moments); void annotate(m.local, m.notes); show(); tell(t("{0}: {1} features", file.name, ((m.local?.count ?? 0) + (m.timed ? m.timed.tracks.length + m.timed.stills.length + m.timed.arcs.length : 0)).toLocaleString(lang)));
+			stop(); put(m.local ?? null, m.lifted); player.show(m.timed ?? null, m.moments); void annotate(m.local, m.notes); grids.replaceChildren(); if (m.local && (m.local.points ?? 0) > 1 && !m.timed && !m.moments && !m.notes) crowded(m.local); show(); tell(t("{0}: {1} features", file.name, ((m.local?.count ?? 0) + (m.timed ? m.timed.tracks.length + m.timed.stills.length + m.timed.arcs.length : 0)).toLocaleString(lang)));
 			if (m.tour) return void act(m.tour, m.tour.title || file.name).then(done, e => failed(String(e)));
 			if (!stay) go(fitAll(m.local, m.timed, innerWidth, innerHeight)); done();
 		};
@@ -146,7 +159,7 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 	const all = async (files: File[], at?: [number, number]): Promise<void> => { for (const f of files) await read(f, at); };   // 順に読み、最後の 1 つが残る
 	open.onclick = () => input.click(); input.onchange = () => { back(); void all([...input.files!]); input.value = ""; };
 	globe.on("sky", show);
-	shut.onclick = () => { put(null); player.show(null); show(); }; lift.onclick = () => { globe.setMercator(null); show(); };
+	shut.onclick = () => { put(null); player.show(null); show(); }; lift.onclick = () => { if (held?.stop) hold(null); globe.setMercator(null); show(); }; nudge.onclick = () => { back(); grip(); };
 	globe.on("body", show); show();   // URL で敷いたタイルも、ここで外せる
 	let depth = 0; const files = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files"), on = (type: "dragenter" | "dragover" | "dragleave" | "drop", f: (e: DragEvent) => void) => addEventListener(type, e => { if (files(e)) { e.preventDefault(); f(e); } });
 	on("dragenter", () => { depth++; zone.hidden = false; }); on("dragover", e => { e.dataTransfer!.dropEffect = "copy"; }); on("dragleave", () => { if (--depth <= 0) { depth = 0; zone.hidden = true; } });

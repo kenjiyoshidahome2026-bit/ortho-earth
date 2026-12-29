@@ -40,11 +40,12 @@ export function wishOf(q: URLSearchParams): Wish {
 const FLOOR = 2000, HOUSE = 500;
 
 export function pack(b: Uint8Array<ArrayBuffer>, name: string, small = SMALL, wish: Wish = {}): Local {
-	const bounds: Local["bounds"] = [Infinity, Infinity, -Infinity, -Infinity], big = b.length > small, levels = LEVELS.map(() => [] as Uint8Array[]), groups = new Map<string, { parts: Uint8Array[]; reach: number }>(); let count = 0, high = 0;
+	const bounds: Local["bounds"] = [Infinity, Infinity, -Infinity, -Infinity], big = b.length > small, levels = LEVELS.map(() => [] as Uint8Array[]), groups = new Map<string, { parts: Uint8Array[]; reach: number }>(); let count = 0, high = 0, dots = 0, only = true;
 	const boxes: Prism["box"][] = [], scale = wish.scale ?? 1, keys = wish.off ? STYLES : [...STYLES, ...RAISE_KEYS, ...wish.key ? [wish.key] : []];
 	const put = (key: string, reach: number, part: Uint8Array) => { let g = groups.get(key); if (!g) groups.set(key, g = { parts: [], reach: 0 }); g.parts.push(part); g.reach = Math.max(g.reach, reach); };
 	readGeoPBF(b, keys, ({ from, to, shapes }) => {
 		if (!shapes.length) return; count++; if (!wish.off) for (const p of prismsOf(shapes, { key: wish.key, scale })) { boxes.push(p.box); high = Math.max(high, p.top); }
+		for (const s of shapes) if (s.type === 0) dots += s.parts.reduce((n, p) => n + p.length / 2, 0); else only = false;
 		for (const s of shapes) for (const p of s.parts) for (let i = 0; i < p.length; i += 2) { bounds[0] = Math.min(bounds[0], p[i]); bounds[1] = Math.min(bounds[1], p[i + 1]); bounds[2] = Math.max(bounds[2], p[i]); bounds[3] = Math.max(bounds[3], p[i + 1]); }
 		if (!big) return; LEVELS.forEach(([, step], i) => { for (const s of shapes) levels[i].push(writeShape(coarse(s, step), STYLES)); });
 		// 点は座標だけで升が決まる。他は、箱の真ん中の升。箱が升より大きければ、どの升でも読む
@@ -54,7 +55,7 @@ export function pack(b: Uint8Array<ArrayBuffer>, name: string, small = SMALL, wi
 		put(`${ORDER}/${nestOf(ORDER, face, Math.floor((box[0] + box[2]) / 2 * 2 ** ORDER), Math.floor((box[1] + box[3]) / 2 * 2 ** ORDER))}`, size / 2, part);
 	});
 	const mode = wish.bottom === undefined ? usual(boxes) < HOUSE ? "ground" : "plane" : wish.bottom === "ground" ? "ground" : "plane", raise: Raise | undefined = boxes.length ? { mode, scale, high, lift: mode === "ground" ? 0 : typeof wish.bottom === "number" ? wish.bottom : FLOOR, ...wish.key ? { key: wish.key } : {} } : undefined;
-	const base = { name, count, bounds, ...raise ? { raise } : {} }; if (!big) return { ...base, levels: [{ upTo: Infinity, file: new Blob([b]) }] };
+	const base = { name, count, bounds, ...only && dots ? { points: dots } : {}, ...raise ? { raise } : {} }; if (!big) return { ...base, levels: [{ upTo: Infinity, file: new Blob([b]) }] };
 	const tiles: NonNullable<Local["tiles"]> = [], body: Uint8Array[] = []; let at = 0; for (const [key, g] of groups) { const from = at; for (const p of g.parts) { body.push(p); at += p.length; } tiles.push([key, from, at, g.reach]); }
 	const whole = (l: Uint8Array[]): Uint8Array => { const out = new Uint8Array(l.reduce((n, p) => n + p.length, 0)); let i = 0; for (const p of l) { out.set(p, i); i += p.length; } return out; };
 	return { ...base, levels: LEVELS.map(([upTo], i) => ({ upTo, file: new Blob([buildGeoPBF(keysHead(STYLES), whole(levels[i])) as BlobPart]) })), head: headOf(b), body: new Blob(body as BlobPart[]), tiles };
