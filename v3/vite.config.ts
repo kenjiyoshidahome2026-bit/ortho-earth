@@ -12,4 +12,4 @@ const offline = { name: "offline-list", apply: "build", writeBundle({ dir }) {
 // 天体の絵の中身の印：絵を差し替えたら、端末の控え（src/coarse.ts）が取り直す
 const sky = join(import.meta.dirname, "public/sky"), pictures = Object.fromEntries(readdirSync(sky).filter(f => /\.(webp|png)$/.test(f)).map(f => [f, createHash("sha256").update(readFileSync(join(sky, f))).digest("hex").slice(0, 12)]));
 // base "./"＝どのパスに置いても動く。worker は ES モジュール（equaltiles・MLT の復号を中で読む）
-export default defineConfig({ base: "./", define: { __PICTURES__: JSON.stringify(pictures) }, plugins: [offline], worker: { format: "es" }, build: { target: "es2022", outDir: "dist" } });
+export default defineConfig({ base: "./", define: { __PICTURES__: JSON.stringify(pictures) }, plugins: [offline], worker: { format: "es" }, /* worker を自分の隣のファイルから作る部品は、開発の時も束ねない */ optimizeDeps: { exclude: ["geoedit", "geopbf"] }, build: { target: "es2022", outDir: "dist" } });

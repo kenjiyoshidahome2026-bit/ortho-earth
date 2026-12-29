@@ -128,7 +128,7 @@ async function openFile(data: Extract<Ask, { file: File }>, pose?: { heading: nu
 	}
 	if (/\.json$/i.test(name) && file.size < 2e7) { const text = await file.text(), k = await import("./iiif.ts"); if (k.isGeoreference(text)) return tiles(await k.fromGeoreference(JSON.parse(text), "https://invalid/", name)); }
 	if (/\.kml(\.gz)?$/i.test(name) || /\.kmz$/i.test(name)) tour = await tourIn(file);
-	let pbf = await geopbf(file, { gint: false, nocache: true, eventTarget: events }).catch(e => { if (tour) return null; throw e; }), placed: Mercator | undefined, timed: Timed | undefined; if (!pbf) return done({ lifted: [] }); const moving = /\.(czml|gpx|kml|kmz)(\.gz)?$/i.test(name) && pbf.keys?.some(k => k === "time" || k === "czml"), drawn = pbf.keys?.includes("@image");
+	let pbf = await geopbf(file, { gint: false, nocache: true, eventTarget: events }).catch(e => { if (tour) return null; throw e; }), placed: Mercator | undefined, timed: Timed | undefined; if (!pbf) return done({ lifted: [] }); const source = pbf, moving = /\.(czml|gpx|kml|kmz)(\.gz)?$/i.test(name) && pbf.keys?.some(k => k === "time" || k === "czml"), drawn = pbf.keys?.includes("@image");
 	if (moving || drawn) {   // 時刻の付いた線と、KML の重ね絵（四隅と絵）を抜き、残りの図形だけを GeoPBF に戻す
 		const { features } = pbf.geojson as { features: ImageFeatureLike[] }; let rest = features;
 		if (moving) { const packets = /\.czml$/i.test(name) ? await file.text().then(JSON.parse).catch(() => null) : null, t = timedOf(rest, name, packets); if (t.timed) ({ timed, rest } = t as { timed: Timed; rest: ImageFeatureLike[] }); }
@@ -142,5 +142,6 @@ async function openFile(data: Extract<Ask, { file: File }>, pose?: { heading: nu
 	const marked = isAnno(pbf.keys) ? await annotate((pbf.geojson as { features: Raw[] }).features, name) : null; if (marked && credit) marked.local.credit = credit;
 	const bytes = new Uint8Array(pbf.arrayBuffer as ArrayBuffer), when = timed?.when, d: Drawn = marked ? { ...marked, lifted: [] } : draw(bytes, name, data.wish);
 	if (when && d.local) { d.moments = { ...momentsOf(bytes, name, when, d.local.bounds, data.wish), credit }; d.local = compose(d.moments, outAt(d.moments, timed!.clock.current)); d.lifted = []; }
+	if (d.local && (marked || placed || when)) d.local = { ...d.local, whole: new Blob([(timed ? pbf : source).arrayBuffer as ArrayBuffer]) };
 	if (placed) return port.postMessage({ type: "tiles", tiles: { ...placed, credit: placed.credit ?? credit }, ...d, timed, tour }, held(d)); done(d, timed);
 }

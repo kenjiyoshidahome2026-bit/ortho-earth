@@ -222,3 +222,16 @@ body.playing .kit-bar { bottom: calc(96px + env(safe-area-inset-bottom)); }
 .handles .move { fill: #2f6fed; stroke: #fff; cursor: move; }
 .handles .corner { stroke: #f08c00; }
 .handles button { position: absolute; left: 0; top: 0; width: 32px; height: 32px; border: 1px solid var(--border); border-radius: 50%; background: #fff; color: #2f6fed; font-size: 16px; cursor: pointer; pointer-events: auto; }
+/* 図形の編集（edit/）。道具の並びと札の見た目は geoedit が持つ。ここは地図の側の分だけ */
+.edit-shapes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+body.editing :is(#tools, #facts, #picked, #touched, #hud) { display: none !important; }
+.edit-dock { position: absolute; left: 10px; bottom: calc(64px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 6px; }
+.edit-lead { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; } .edit-lead path { stroke: rgba(0,0,0,.7); stroke-width: 1.5; }
+.edit-pop { position: absolute; max-width: min(320px, 80vw); max-height: 60vh; overflow: auto; padding: 6px 26px 6px 10px; border-radius: 5px; background: rgba(0,0,0,.78); color: #fff; cursor: grab; touch-action: none; overflow-wrap: anywhere; } .edit-pop[hidden] { display: none; } .edit-pop img { max-width: 100%; } .edit-pop a { color: #9cf; }
+.edit-pop .close { all: unset; position: absolute; right: 4px; top: 2px; padding: 2px 6px; cursor: pointer; }
+.edit-table { height: 100%; overflow: auto; outline: none; } .edit-table .head { position: sticky; top: 0; z-index: 1; background: #141b2e; } .edit-table .body { position: relative; } .edit-table .body div { position: absolute; left: 0; width: 100%; cursor: pointer; } .edit-table .body div:hover { background: rgba(255,255,255,.08); } .edit-table .body div.on { background: rgba(120,170,255,.28); }
+.edit-table :is(.head, .body div) { white-space: nowrap; } .edit-table span { display: inline-block; box-sizing: border-box; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; vertical-align: top; } .edit-table .head span { line-height: 26px; cursor: pointer; opacity: .8; } .edit-table [aria-sort=ascending]::after { content: " ▲"; } .edit-table [aria-sort=descending]::after { content: " ▼"; }
+.oj-cloud .head, .oj-cloud .row { display: flex; align-items: center; gap: 6px; margin: 4px 0; } .oj-cloud h3 { flex: 1; margin: 4px 0; font-size: 12px; } .oj-cloud p { margin: 4px 0; } .oj-cloud hr { border: 0; border-top: 1px solid rgba(255,255,255,.12); margin: 8px 0; } .oj-cloud .row input { flex: 1; min-width: 0; } .oj-cloud .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .oj-cloud .meta { opacity: .6; white-space: nowrap; } .oj-cloud .login { display: block; margin: 6px 0; padding: 6px 10px; border-radius: 7px; background: rgba(255,255,255,.08); color: inherit; text-decoration: none; }
+@media (hover: hover) { #globe.qm [data-tip]::after { content: attr(data-tip); position: absolute; padding: 3px 8px; border-radius: 5px; background: rgba(0,0,0,.82); color: #fff; font: 12px/1.5 system-ui, sans-serif; white-space: nowrap; pointer-events: none; opacity: 0; } #globe.qm [data-tip]:hover::after { opacity: 1; transition: opacity .15s .3s; } }
+@media (min-width: 780px) { #globe .ge-panel.ge-dialog { left: 10px; transform: none; } }   /* 右の札と重ならない */
+#globe .ge-toast { pointer-events: none; }

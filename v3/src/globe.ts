@@ -132,7 +132,7 @@ export class Globe {
 		for (const c of [canvas, text]) { c.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block"; this.el.prepend(c); }
 		canvas.after(text); text.style.pointerEvents = "none";
 		this.dpr = o.pixelRatio ?? Math.min(devicePixelRatio || 1, 2);
-		this.cam = new Camera({ ...HOME, ...o.view }, o.maxPitch ?? MAX_PITCH);
+		this.cam = new Camera({ ...HOME, ...o.view }, this.steepest = o.maxPitch ?? MAX_PITCH);
 		this.labels = new Labels(this.lang = o.lang ?? navigator.language.split("-")[0]); this.streets = new Streets(this.lang);
 		this.site = this.addSite(EARTH, this.makeTiles(EARTH));
 		// 計算の相手の星はモジュールに 1 つ＝1 頁に 2 つ地球儀が在っても混ざらないよう、手が触れた時にも決め直す
@@ -432,6 +432,9 @@ export class Globe {
 	setLang(lang: string): void { this.labels.setLang(this.lang = lang); this.streets.setLang(lang); this.lists.clear(); this.loadNames(); if (this.wordsReady) { this.wordsReady = null; void this.names(); } this.wake(); }
 	/** 地面の高さ（m・読み込んだ一番細かいタイルから）。まだ無ければ null */
 	heightAt(p: LonLat): number | null { this.use(); return this.tiles?.heightAt(p[0], p[1]) ?? null; }
+	private steepest: number;
+	/** 傾きの上限（度）。null＝いつもの上限 */
+	setMaxPitch(d: number | null): void { this.stopFlight(); this.cam.maxPitch = d ?? this.steepest; this.cam.view = this.cam.fix(this.cam.view); this.wake(); }
 	private claimed: ((x: number, y: number) => void) | null = null;
 	/** 押した点を、星・建物・地物を選ぶ代わりに受け取る（道具が使っている間）。null＝元に戻す */
 	claim(f: ((x: number, y: number) => void) | null): void { this.claimed = f; if (f) this.unpick(); }
