@@ -233,13 +233,14 @@ export class Globe {
 	async goTo(id: string, view: Partial<View> = {}): Promise<void> {
 		if (!byId.has(id)) throw new Error(`unknown body: ${id}`);
 		this.use(); this.stopFlight();
-		if (id === this.body) { const { last } = this.site; this.site.last = this.view; const v = { ...this.arrival(), ...view }; this.site.last = last; return this.flyTo(v); }
+		if (id === this.body) { if (this.input.locked) { this.voyages++; this.input.locked = false; } const { last } = this.site; this.site.last = this.view; const v = { ...this.arrival(), ...view }; this.site.last = last; return this.flyTo(v); }
+		const turnOf = ++this.voyages;   // 飛ぶ途中で別の星が選ばれたら、前の分はそこでやめる
 		if (this.flat) await this.setFlat(false);
-		this.input.locked = true;
+		if (turnOf !== this.voyages) return; this.input.locked = true;
 		try {
 			// 星が小さく見える所まで、まず引く（大きいまま替わると、地図が急に写真になる）
 			if (this.cam.view.zoom > 0.6) await this.flyTo({ zoom: 0.3, pitch: 0 });
-			if (this.dead) return;
+			if (this.dead || turnOf !== this.voyages) return;
 			this.use(); this.space.place(this.body, this.time);
 			const eye = this.cam.eye(), p = this.space.find(id), turn = (v: V3): V3 => apply(p.axes, v), from: Eye = { ...eye, pos: turn(sub(eye.pos, p.at)), fwd: turn(eye.fwd), up: turn(eye.up), right: turn(eye.right) };
 			this.enter(id);
@@ -247,8 +248,9 @@ export class Globe {
 			if (matchMedia("(prefers-reduced-motion: reduce)").matches) { this.wake(); return; }
 			const f = voyage(from, this.cam.eye()); this.cam.free = from;
 			await new Promise<void>(done => { this.trip = { t0: performance.now(), f, to, done }; this.wake(); });
-		} finally { this.input.locked = false; }
+		} finally { if (turnOf === this.voyages) this.input.locked = false; }
 	}
+	private voyages = 0;
 	private loadNames(): void { const { body } = this; if (!NAMED.has(body) || this.lists.has(body)) return; const m: Pick<Tile, "places"> = { places: undefined }; this.lists.set(body, m); bodyNames(body, this.lang).then(p => { m.places = p; this.wake(); }, e => this.emit("error", `${body} names: ${e.message}`)); }
 	/** 地名：地球はタイルから・他の星は 1 つの表から */
 	private get named(): Pick<Tile, "places">[] { const l = this.lists.get(this.body); return l ? [l] : this.picked.places; }
