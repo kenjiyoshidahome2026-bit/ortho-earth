@@ -52,8 +52,8 @@ export async function fromPictures(list: Placed[], name: string, credit?: string
 	const deg = list.map(l => quadMapping(l.corners).bbox); return { name, ...out, credit, bounds: boundsOf([Math.min(...deg.map(b => b[0])), Math.min(...deg.map(b => b[1])), Math.max(...deg.map(b => b[2])), Math.max(...deg.map(b => b[3]))]) };
 }
 /** 位置を持たない写真：落とした所を真ん中に、横 width メートル・北を上にして置く（v2 と同じ） */
-export async function fromPhoto(file: Blob, name: string, at: [number, number], width: number): Promise<Mercator> {
-	const im = await createImageBitmap(file), aspect = im.height / im.width; im.close(); return fromPictures([{ image: file, corners: placeCorners(at, Math.min(2e6, Math.max(5, width)), aspect) }], name);
+export async function fromPhoto(file: Blob, name: string, at: [number, number], width: number): Promise<{ tiles: Mercator; corners: Corners }> {
+	const im = await createImageBitmap(file), aspect = im.height / im.width; im.close(); const corners = placeCorners(at, Math.min(2e6, Math.max(5, width)), aspect); return { corners, tiles: await fromPictures([{ image: file, corners }], name) };
 }
 
 /** 絵の見せ方と、切れる URL の作り直し方（src/mercator.ts の cog と同じ）・出典 */
