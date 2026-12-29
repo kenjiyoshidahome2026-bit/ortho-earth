@@ -1,8 +1,11 @@
 // ファイルを開く口：地図に落とすか、設定の画面のボタンで選ぶ。読むのは worker（初めて開いた時に読み込む）。開けるのは 1 つで、次を開くと入れ替わる（V2 と同じ）。
 import { make } from "../app/hud.ts";
 import { metersPerPixel } from "../src/camera.ts";
+import type { Local } from "../src/overlay.ts";
 import type { Mercator } from "../src/mercator.ts";
 import type { Globe } from "../src/globe.ts";
+import { Player } from "./play.ts";
+import type { Timed } from "./track.ts";
 import type { Ask, Report } from "./worker.ts";
 
 const JA: Record<string, string> = {
@@ -16,6 +19,10 @@ export function fit([w, s, e, n]: [number, number, number, number], width: numbe
 	const lat = (s + n) / 2, meters = Math.max((e - w) * 111320 * Math.cos(lat * Math.PI / 180) / width, (n - s) * 111320 / height, 1e-3) * 1.3;
 	return { lon: (w + e) / 2, lat, zoom: Math.min(17, Math.max(3.6, Math.log2(metersPerPixel(0) / meters))) };
 }
+/** 図形と軌跡の両方が収まる視点。人工衛星のように高い所を飛ぶ物は、地球ごと見える所まで引く */
+export function fitAll(l: { bounds: Local["bounds"] } | undefined, t: Timed | undefined, width: number, height: number): ReturnType<typeof fit> {
+	const b = [l?.bounds, t?.bounds].filter(b => !!b).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]), v = fit(b, width, height); return t && t.high > 1e5 ? { ...v, lat: 0, zoom: 1.2 } : { ...v, lon: (v.lon + 540) % 360 - 180 };
+}
 /** タイルの範囲が収まる視点。世界全体なら動かない（null）。束の一番粗い段が出る所までは寄る */
 export const fitTiles = (m: Mercator, width: number, height: number): ReturnType<typeof fit> | null => { if (!m.bounds) return null; const v = fit(m.bounds, width, height); return { ...v, zoom: Math.min(17, Math.max(v.zoom, m.minZoom - 1.5)) }; };
 
@@ -25,7 +32,8 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 	row.replaceChildren(input, open, shut, lift); document.body.append(zone); let worker: Worker | null = null, wait: ReturnType<typeof setTimeout> | undefined;
 	const tell = (text: string, stay = false): void => { clearTimeout(wait); say(text); if (!stay) wait = setTimeout(() => say(""), 5000); };
 	const stop = (): void => { worker?.terminate(); worker = null; };
-	const show = (): void => { const l = globe.local; shut.hidden = !l; shut.textContent = l ? t("Close {0}", l.name) : ""; const m = globe.mercator; lift.hidden = !m; lift.textContent = m ? t("Close {0}", m.name) : ""; };
+	const player: Player = new Player(globe, lang, () => { globe.setLocal(null); show(); });
+	const show = (): void => { const l = globe.local ?? player.timed; shut.hidden = !l; shut.textContent = l ? t("Close {0}", l.name) : ""; const m = globe.mercator; lift.hidden = !m; lift.textContent = m ? t("Close {0}", m.name) : ""; };
 	const go = (v: { lon: number; lat: number; zoom: number }): void => { const to = { ...v, pitch: 0, bearing: 0 }; void (globe.body === "earth" ? globe.flyTo(to) : globe.goTo("earth", to)); };
 	const read = (file: File, at?: [number, number]): Promise<void> => new Promise(done => {
 		stop(); const failed = (why: string) => { stop(); tell(t("Could not open {0}: {1}", file.name, why)); done(); };
@@ -35,15 +43,15 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 			if (w !== worker) return done();
 			if (m.type === "progress") return tell(t("Reading {0}…", file.name) + ` ${Math.round(m.share * 100)}%`, true);
 			if (m.type === "error") return failed(/no EPSG|no georeference/.test(m.message) ? t("this TIFF does not say where on Earth it is") : /unsupported CRS/.test(m.message) ? t("its coordinate system is not supported") + (m.message.match(/ \(?(EPSG:\d+)/)?.[1].replace(/^/, "（").concat("）") ?? "") : m.message === "tile grid" ? t("its tiles are not on the usual Web Mercator grid") : m.message === "no shapes" ? t("there is nothing to draw in it") : /could not decode|JSON/.test(m.message) ? t("the file is broken, or not what its name says") : m.message);
-			if (m.type === "tiles") { stop(); globe.setMercator(m.tiles); if (m.local) globe.setLocal(m.local); show(); tell(/\.(pmtiles|mbtiles|gpkg)$/i.test(file.name) ? t("{0}: map tiles, zoom {1} to {2}", m.tiles.name, m.tiles.minZoom, m.tiles.maxZoom) : t("{0}: a picture on the map", m.tiles.name)); const v = fitTiles(m.tiles, innerWidth, innerHeight); if (v) go(v); return done(); }
-			stop(); globe.setLocal(m.local); show(); tell(t("{0}: {1} features", m.local.name, m.local.count.toLocaleString(lang)));
-			go(fit(m.local.bounds, innerWidth, innerHeight)); done();
+			if (m.type === "tiles") { stop(); globe.setMercator(m.tiles); if (m.local || m.timed) { globe.setLocal(m.local ?? null); player.show(m.timed ?? null); } show(); tell(/\.(pmtiles|mbtiles|gpkg)$/i.test(file.name) ? t("{0}: map tiles, zoom {1} to {2}", m.tiles.name, m.tiles.minZoom, m.tiles.maxZoom) : t("{0}: a picture on the map", m.tiles.name)); const v = fitTiles(m.tiles, innerWidth, innerHeight); if (v) go(v); return done(); }
+			stop(); globe.setLocal(m.local ?? null); player.show(m.timed ?? null); show(); tell(t("{0}: {1} features", file.name, ((m.local?.count ?? 0) + (m.timed?.tracks.length ?? 0)).toLocaleString(lang)));
+			go(fitAll(m.local, m.timed, innerWidth, innerHeight)); done();
 		};
 		const v = globe.view; w.postMessage({ file, at: at ?? [v.lon, v.lat], width: metersPerPixel(v.zoom) * innerWidth / 2 } satisfies Ask);
 	});
 	const all = async (files: File[], at?: [number, number]): Promise<void> => { for (const f of files) await read(f, at); };   // 順に読み、最後の 1 つが残る
 	open.onclick = () => input.click(); input.onchange = () => { back(); void all([...input.files!]); input.value = ""; };
-	shut.onclick = () => { globe.setLocal(null); show(); }; lift.onclick = () => { globe.setMercator(null); show(); };
+	shut.onclick = () => { globe.setLocal(null); player.show(null); show(); }; lift.onclick = () => { globe.setMercator(null); show(); };
 	globe.on("body", show); show();   // URL で敷いたタイルも、ここで外せる
 	let depth = 0; const files = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files"), on = (type: "dragenter" | "dragover" | "dragleave" | "drop", f: (e: DragEvent) => void) => addEventListener(type, e => { if (files(e)) { e.preventDefault(); f(e); } });
 	on("dragenter", () => { depth++; zone.hidden = false; }); on("dragover", e => { e.dataTransfer!.dropEffect = "copy"; }); on("dragleave", () => { if (--depth <= 0) { depth = 0; zone.hidden = true; } });

@@ -37,7 +37,7 @@ export interface Item { type: Shape["type"]; ll: Float64Array[] | null; xy: Floa
 export const STYLES = ["fill", "fill-opacity", "stroke", "stroke-opacity", "stroke-width", "marker-color"] as const;
 export interface Look { fill: string; alpha: number; line: string; lineAlpha: number; width: number; dot: string }
 /** 押した所の地物。shapes＝選んだ印に描く形（点は多くても数千に間引く） */
-export interface Feature { /** 重ねるデータ（Sources.overlays）の名前と、題にする属性の値。開いたファイルの地物には無い */ from?: string; title?: string; /** 在った層（ベクトルタイルだけ） */ layer?: string; props: Shape["props"]; shapes: Pick<Shape, "type" | "parts">[] }
+export interface Feature { /** 出どころの名前（無ければ開いたファイル） */ from?: string; /** 札の題。無ければ props から選ぶ */ title?: string; /** 在った層（ベクトルタイルだけ） */ layer?: string; props: Shape["props"]; shapes: Pick<Shape, "type" | "parts">[] }
 
 /** 引いた時、この段数だけ細かい段のタイルまで読む（4 枚と、要る隣）。それより細かい物は、まだ点にしか見えない */
 const AHEAD = 1;

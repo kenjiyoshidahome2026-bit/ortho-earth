@@ -118,3 +118,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #bodies { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 #settings #bodies button { min-height: 32px; padding: 0 10px; font-weight: 500; }
 #settings #bodies button[aria-current="true"] { border-color: var(--ink); background: var(--ink); color: #fff; }
+/* 時刻で動くファイルの時計（drop/play.ts） */
+#player { position: fixed; left: 50%; bottom: calc(40px + env(safe-area-inset-bottom)); transform: translateX(-50%); box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: min(560px, calc(100vw - 24px)); padding: 5px 6px 5px 8px; border: 1px solid var(--border); border-radius: 12px; background: #fff; color: var(--ink); font-size: 12px; }
+#player[hidden] { display: none; }
+#player button { flex: none; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; } #player button:hover { background: #f1f4f9; }
+#player input { flex: 1; min-width: 40px; } #player output { font-variant-numeric: tabular-nums; white-space: nowrap; } #player select { font: inherit; max-width: 96px; min-height: 28px; }
+body.playing #picked, body.playing #touched { bottom: calc(96px + env(safe-area-inset-bottom)); }
+@media (max-width: 520px) { #player { flex-wrap: wrap; justify-content: center; } #player input { order: 1; flex-basis: 100%; } body.playing #picked, body.playing #touched { bottom: calc(126px + env(safe-area-inset-bottom)); } }
