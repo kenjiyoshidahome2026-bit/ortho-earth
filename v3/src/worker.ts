@@ -34,6 +34,8 @@ export interface Jobs {
 	ground: [{ order: number; npix: number; /** 衛星の絵も読む */ photo?: boolean; /** 重ねるデータも描く */ over?: boolean }, Ground];
 	/** 頁で開いたファイルを、重ねるデータに加える・外す */
 	local: [Local | null, null];
+	/** 頁のプログラムが足した層を、置く・外す */
+	sheet: [{ id: string; local: Local | null }, null];
 	/** メルカトルのタイルを敷く・外す */
 	mercator: [Mercator | null, null];
 	/** 開いたファイルの、押した所の地物。reach＝この長さ（m）まで近ければ当たり */
@@ -65,6 +67,7 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr, m.q.photo, m.q.over ? overlays : null); return [g, [g.vertices, g.picture, ...g.photo ? [g.photo] : [], ...g.over ? [g.over] : [], g.slope.data.buffer as ArrayBuffer, g.heights.buffer as ArrayBuffer, ...g.lines ? [g.lines.segments] : []]]; }
 		case "houses": return [await data.houses(), []];
 		case "local": overlays.setLocal(m.q); return [null, []];
+		case "sheet": overlays.setSheet(m.q.id, m.q.local); return [null, []];
 		case "mercator": overlays.setMercator(m.q); return [null, []];
 		case "touch": return [await overlays.touch(m.q.lon, m.q.lat, m.q.reach, m.q.order, m.q.sight), []];
 		case "solids": { const { order, npix } = m.q, r = await overlays.raise(order, npix, (o, n) => data.heights(o, n)); if (!r) return [null, []]; const v: Solids = { model: r.model, cover: await hideUnder(data, order, npix, r.near, m.q.light) }; return [v, r.model ? [r.model.vertices, r.model.indices.buffer as ArrayBuffer] : []]; }
