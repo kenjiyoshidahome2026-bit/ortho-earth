@@ -333,6 +333,16 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n:
 	let c = mood(v.color.rgb * light, v.p); return vec4f(haze(mix(c, dim(c), dusk(v.p)), v.p), 1.0);
 }
 `;
+/** 点群：1 点を、画面に向いた円にする。大きさは点の間が埋まるくらい（半径 1〜4 px）。地面より僅かに手前 */
+export const POINT = COMMON + /* wgsl */`
+struct V { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) color: vec3f, @location(1) at: vec2f };
+@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a: vec3f, @location(1) color: vec4f, @location(2) place: vec4f) -> V {
+	let p = a + place.xyz; var pos = F.clip * vec4f(p, 1.0); let at = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
+	let r = clamp(0.6 * place.w * F.more.y / length(p), 1.0, 4.0); pos = vec4f(pos.xy + at * r * pos.w / (vec2f(F.right.w, F.up.w) * F.more.y), pos.z * (1.002 + 0.5 / max(pos.w, 1.0)), pos.w);
+	let c = mood(color.rgb, p); return V(pos, haze(mix(c, dim(c), dusk(p)), p), at);
+}
+@fragment fn fs(v: V) -> @location(0) vec4f { if (dot(v.at, v.at) > 1.0) { discard; } return vec4f(v.color, 1.0); }
+`;
 /** 電線：1 節を、画面の上で太さの決まった帯にする */
 export const WIRE = COMMON + /* wgsl */`
 struct V { @builtin(position) pos: vec4f, @location(0) @interpolate(linear) d: f32, @location(1) p: vec3f };
