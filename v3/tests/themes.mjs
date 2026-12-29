@@ -1,4 +1,4 @@
-// 配色テーマと表示の入り切りを、本物の WebGPU で描いて画素を見る。絵は tests/shots/theme-*.png。使い方：npm run demo → CHROMIUM=… node tests/themes.mjs [組]（組＝color・layers・page）
+// 配色テーマと表示の入り切りを、本物の WebGPU で描いて画素を見る。絵は tests/shots/theme-*.png。使い方：npm run demo → CHROMIUM=… node tests/themes.mjs [組]（組＝color・layers・windows・page）
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
@@ -29,6 +29,14 @@ await step("layers", async page => {
 	await page.evaluate(() => globe.setShown({ place: true, road: true, rail: true, shield: true })); await save(page, "shield", town); const blue = await page.evaluate(() => { const d = last.getContext("2d").getImageData(0, 0, last.width, last.height).data; let b = 0, g = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] < 30 && d[i + 1] < 90 && d[i + 2] > 230) b++; if (d[i] < 30 && d[i + 1] > 105 && d[i + 1] < 140 && d[i + 2] < 80) g++; } return [b, g]; }); assert.ok(blue[0] > 60 && blue[1] > 60, `the signs are there: ${blue}`);
 	await page.evaluate(() => globe.setShown({ shield: false, facility: false, landform: false })); assert.equal(await page.evaluate(() => window.shot(null, { labels: false })), all, "everything is back as it was");
 	await save(page, "fuji-plain", fuji); await page.evaluate(() => globe.setShown({ contour: true })); await save(page, "contour", fuji); await save(page, "contour-top", { ...fuji, pitch: 0, bearing: 0, zoom: 12.5 }); await save(page, "contour-far", { ...fuji, pitch: 0, bearing: 0, zoom: 9 }); await page.evaluate(() => globe.setTheme("topo")); await save(page, "contour-topo", { ...fuji, pitch: 0, zoom: 11.5 });
+});
+// 夜の窓明かり：URL → 設定のスイッチ → URL。にじみは窓と一緒に入り、低スペックモードと昼光の切で外れる
+await step("windows", async page => {
+	await page.route("**/app/main.ts", async r => { const a = await r.fetch(), t = await a.text(); await r.fulfill({ response: a, body: t.replace("createGlobe({", "createGlobe({ present: false, pixelRatio: 1,") }); });
+	await page.goto(`${base}?src=demo&lang=ja&windows=1#15/35.69/139.75`); await page.waitForFunction(() => window.globe && !document.getElementById("cover"), null, { timeout: 60000 }); const glow = on => page.waitForFunction(on => !!globe.finish_ === on, on, { timeout: 5000 });
+	assert.equal(await page.evaluate(() => globe.windows), true); await page.evaluate(() => globe.setLite(false)); await glow(true); await page.evaluate(() => globe.setLite(true)); await glow(false); await page.evaluate(() => globe.setLite(false)); await glow(true);
+	await page.keyboard.press("Escape"); await page.locator("#settings").waitFor(); const s = page.locator("#settings label.row", { hasText: "夜の窓明かり" }).locator("input"); assert.equal(await s.isChecked(), true); await s.click(); await glow(false); assert.doesNotMatch(page.url(), /windows/); await s.click(); await glow(true); assert.match(page.url(), /windows=1/);
+	await page.evaluate(() => globe.setLight(false)); await glow(false); await page.waitForFunction(() => [...document.querySelectorAll("#settings label.row")].find(r => r.textContent.includes("夜の窓明かり")).hidden, null, { timeout: 5000 });
 });
 await step("page", async page => {
 	await page.route("**/app/main.ts", async r => { const a = await r.fetch(), t = await a.text(); await r.fulfill({ response: a, body: t.replace("createGlobe({", "createGlobe({ present: false, pixelRatio: 1,") }); });

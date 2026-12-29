@@ -5,7 +5,7 @@ import type { Eye, View } from "./camera.ts";
 import { ALL, EARTH, FIGURES, NAMES, SKY_CREDIT, STARS, byId } from "./bodies.ts";
 import type { BodyInfo, Terrain } from "./bodies.ts";
 import { GROW_MS, Gpu, NoWebGPU } from "./gpu.ts";
-import type { ModelMesh, Paint, PointMesh, Posed, Quat, Scene, Speck, Veil } from "./gpu.ts";
+import type { Finish, ModelMesh, Paint, PointMesh, Posed, Quat, Scene, Speck, Veil } from "./gpu.ts";
 import type { Model } from "./glb.ts";
 import { Input } from "./input.ts";
 import type { Place } from "./worker.ts";
@@ -265,7 +265,7 @@ export class Globe {
 	accompany(lead: Globe): () => void {
 		const same = (): void => {
 			if (this.dead) return; if (this.theme_ !== lead.theme_) this.setTheme(lead.theme_); if (layersToText(this.shown_) !== layersToText(lead.shown_)) this.setShown(lead.shown_);
-			if (this.light_ !== lead.light_) this.setLight(lead.light_); if (this.satellite_ !== lead.satellite_) this.setSatellite(lead.satellite_); if (this.clouds_ !== lead.clouds_) this.setClouds(lead.clouds_); if (this.lite !== lead.lite) this.setLite(lead.lite); if (this.local_ !== lead.local_) this.setLocal(lead.local_); this.flat_ = lead.flat_; this.wake();
+			if (this.light_ !== lead.light_) this.setLight(lead.light_); if (this.satellite_ !== lead.satellite_) this.setSatellite(lead.satellite_); if (this.clouds_ !== lead.clouds_) this.setClouds(lead.clouds_); if (this.windows_ !== lead.windows_) this.setWindows(lead.windows_); if (this.polish !== lead.polish) this.setFinish(lead.polish); if (this.lite !== lead.lite) this.setLite(lead.lite); if (this.local_ !== lead.local_) this.setLocal(lead.local_); this.flat_ = lead.flat_; this.wake();
 		}, step = (): void => { if (this.dead || JSON.stringify(lead.cam.view) === this.lastView && lead.cam.height === this.cam.height && lead.cam.flat === this.cam.flat) return; cancelAnimationFrame(this.raf); this.dirty = true; this.tick(performance.now()); };
 		this.stopFlight(); this.lead = lead; this.input.locked = true; same(); const undo = [lead.on("sky", same), lead.on("frame", step)]; return () => { undo.forEach(f => f()); this.lead = null; this.input.locked = false; };
 	}
@@ -276,6 +276,12 @@ export class Globe {
 		return { move: p => { const key = JSON.stringify(p); if (key === one.key) return; one.pose = p; one.key = key; this.wake(); }, reshape: v => { if (this.dead || !this.solids.has(one)) return; this.gpu.bend(one.mesh, v); this.wake(); }, remove: () => { if (this.solids.delete(one) && !this.dead) { one.mesh.destroy(); this.wake(); } } };
 	}
 	private posed(): Posed[] { return !this.overlays_ ? [] : [...this.solids].flatMap(({ mesh, pose: p, flat }) => p ? [{ mesh, flat, chosen: false, turn: p.turn, center: p.at ? ecef(p.at[0], p.at[1], (this.heightAt(p.at) ?? 0) + (p.height ?? 0)) : p.center ?? mesh.center }] : []); }
+	private windows_ = false; private finish_: Finish | null = null; private polish: ((p: Paint) => Finish) | null = null;
+	/** 夜、建物の壁に窓の明かりを点ける（太陽光を入れている時だけ） */
+	get windows(): boolean { return this.windows_; }
+	setWindows(on: boolean): void { if (on === this.windows_) return; this.windows_ = on; this.told(); }
+	/** 描き終えた地図の絵に掛ける仕上げ（kit/finish.ts など）。字と印には掛からない。null＝外す */
+	setFinish(make: ((p: Paint) => Finish) | null): void { this.finish_?.destroy(); this.finish_ = make && make(this.gpu); this.polish = make; this.told(); }
 	private veil_: Veil | null = null;
 	/** 地図に透かして重ねる、道具の絵（日影図など）。開いたデータの物とは別に、いつも一番上 */
 	setVeil(v: Veil | null): void { this.veil_ = v; this.wake(); }
@@ -419,7 +425,7 @@ export class Globe {
 	on<K extends keyof GlobeEvents>(type: K, fn: (v: GlobeEvents[K]) => void): () => void { this.on_[type].add(fn); return () => { this.on_[type].delete(fn); }; }
 	private emit<K extends keyof GlobeEvents>(type: K, v: GlobeEvents[K]): void { for (const fn of this.on_[type]) fn(v); }
 	/** @internal */
-	fail(why: string): void { this.dead = true; cancelAnimationFrame(this.raf); clearTimeout(this.rest); this.emit("error", why); }
+	fail(why: string): void { this.dead = true; this.finish_?.destroy(); cancelAnimationFrame(this.raf); clearTimeout(this.rest); this.emit("error", why); }
 
 	get view(): View { return { ...this.cam.view }; }
 	/** すぐに移る */
@@ -681,7 +687,7 @@ export class Globe {
 		const specks = earth && !spread && photo < 1 && this.overlays_ && this.swarm_?.pick(eye, now) || []; if (earth && !spread && photo < 1) { models.push(...this.posed()); if (this.overlays_) models.push(...this.swarm_?.posed ?? []); for (const { solids: q, buildings } of this.picked.solids) { if (q!.mesh) models.push({ mesh: q!.mesh, chosen: false }); if (buildings && q!.cover.length) holes.set(buildings, [...holes.get(buildings) ?? [], ...q!.cover]); } }
 		this.sight.on = earth && !eye.flat && z >= BUILDINGS.rise[0] && pitch > SIGHT.pitch && pitch < LABEL_TILT_FADE[1] && this.picked.buildings.length > 0;
 		const standing = [...this.picked.buildings, ...this.picked.trees, ...this.picked.power, ...this.picked.solids];
-		return { eye, scene: { small: this.small, lite: this.lite, shade: earth && this.light_ && !spread ? sunStrength(sun, eye.ground) : 0, reach: standing.reduce((r, t) => Math.max(r, t.sphere().r), 0), over: earth && this.overlays, lineless: earth && this.overlays && !!this.mercator_?.sheet?.covers, keep: this.sight.on, clouds: this.overcast && this.gpu.openClouds() ? this.cloudy(eye) * (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, specks, veil: earth && !spread && photo < 1 ? this.veils : undefined, graticule: earth && this.graticule ? GRATICULE.alpha * smoothstep(...GRATICULE.from, z) * (1 - smoothstep(...GRATICULE.to, z)) * (spread < 0.5 ? 1 - smoothstep(0, PEEL, spread) : smoothstep(0.995, 1, spread)) : 0, models, holes, ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
+		return { eye, scene: { finish: spread ? undefined : this.finish_ ?? undefined, windows: +(earth && this.windows_), small: this.small, lite: this.lite, shade: earth && this.light_ && !spread ? sunStrength(sun, eye.ground) : 0, reach: standing.reduce((r, t) => Math.max(r, t.sphere().r), 0), over: earth && this.overlays, lineless: earth && this.overlays && !!this.mercator_?.sheet?.covers, keep: this.sight.on, clouds: this.overcast && this.gpu.openClouds() ? this.cloudy(eye) * (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, specks, veil: earth && !spread && photo < 1 ? this.veils : undefined, graticule: earth && this.graticule ? GRATICULE.alpha * smoothstep(...GRATICULE.from, z) * (1 - smoothstep(...GRATICULE.to, z)) * (spread < 0.5 ? 1 - smoothstep(0, PEEL, spread) : smoothstep(0.995, 1, spread)) : 0, models, holes, ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
 			sky: high && this.gpu.hasSpace ? this.alone(this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_), spread) : null, rise: this.rise, clearance } };
 	}
 

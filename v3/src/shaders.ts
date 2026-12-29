@@ -29,7 +29,7 @@ struct Frame {
 	sunZ: vec4f,         // 同じく奥行き（0＝太陽の側）
 	sunFar: vec4f,       // 手前 → 遠くの 1 枚の倍率と、ずれ（0＝遠くは無い）
 	shade: vec4f,        // x＝0 なら影の絵は無い・yz＝手前と遠くの、影の絵の 1 画素 m・w＝1 なら縁をなめらかに（止まっている時）
-	skin: array<vec4f, 7>,   // 配色テーマ（themes.ts の skinOf）：0＝陸・w＝1 なら塗り替える／1＝水・w＝等高線の濃さ／2＝緑・w＝夜の暗さ／3＝等高線・w＝陰影の濃さ／4＝高い所・w＝1 m ごとの濃さ／5＝空に掛ける色・w＝寄せ切る高さ m／6＝木に掛ける色
+	skin: array<vec4f, 7>,   // 配色テーマ（themes.ts の skinOf）：0＝陸・w＝1 なら塗り替える／1＝水・w＝等高線の濃さ／2＝緑・w＝夜の暗さ／3＝等高線・w＝陰影の濃さ／4＝高い所・w＝1 m ごとの濃さ／5＝空に掛ける色・w＝寄せ切る高さ m／6＝木に掛ける色・w＝夜の窓明かりの濃さ
 };
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var lampSmp: sampler;
@@ -288,21 +288,33 @@ fn risen(tall: f32, grown: f32) -> f32 {
 }
 `;
 export const BUILDING = COMMON + SUNLIT + RISEN + /* wgsl */`
-struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) h: f32 };
+struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) h: f32, @location(2) q: vec3f };   // q＝タイルの中心からの差（窓の格子を、建物に貼り付ける）
+// 夜の窓明かり（V2 の cityWin と同じ）：幅 3.4 m × 階 3.6 m の格子に窓を置き、点く・点かないと色を 1 つずつ決める。高い所ほど多く点き、白い灯りが混じる。日の入りの頃から点き始める。格子が 1〜3 画素を切る遠くは、平均の明るさへ溶かす
+fn dice(c: vec3i) -> f32 { var h = (bitcast<u32>(c.x) * 73856093u) ^ (bitcast<u32>(c.y) * 19349663u) ^ (bitcast<u32>(c.z) * 83492791u); h = (h ^ (h >> 16u)) * 0x7feb352du; h = (h ^ (h >> 15u)) * 0x846ca68bu; h = h ^ (h >> 16u); return f32(h >> 8u) / 16777216.0; }
+fn windows(n: vec3f, v: V, qx: vec3f, qy: vec3f, hx: f32, hy: f32) -> vec4f {
+	let k = F.skin[6].w * F.light.w * (1.0 - smoothstep(-0.139, 0.035, height(v.p))); let up = normalize(v.p + F.home.xyz); if (k <= 0.0 || abs(dot(n, up)) > 0.35) { return vec4f(0.0); }
+	let t = normalize(cross(up, n)); let size = vec2f(3.4, 3.6); let uv = vec2f(dot(v.q, t), v.h) / size; let w = max(vec2f(length(vec2f(dot(qx, t), dot(qy, t))), length(vec2f(hx, hy))) / size, vec2f(1e-4));
+	let cell = vec2i(floor(uv)); let f = fract(uv); let wall = i32(floor(dot(v.q, n) * 0.5)); let one = dice(vec3i(cell, wall)); let two = dice(vec3i(cell.x + 7919, cell.y - 104729, wall + 31));
+	let tall = smoothstep(25.0, 90.0, v.h); let rate = mix(0.28, 0.5, tall); let x = smoothstep(0.10 - w.x, 0.10 + w.x, f.x) * (1.0 - smoothstep(0.90 - w.x, 0.90 + w.x, f.x)); let y = smoothstep(0.28 - w.y, 0.28 + w.y, f.y) * (1.0 - smoothstep(0.73 - w.y, 0.73 + w.y, f.y));
+	let near = mix(vec3f(1.0, 0.70, 0.36), vec3f(0.90, 0.94, 1.0), step(mix(0.85, 0.55, tall), two)) * (0.75 + 0.25 * fract(two * 7.0)); let far = smoothstep(0.35, 0.9, max(w.x, w.y));
+	return vec4f(mix(near, vec3f(0.95, 0.70, 0.40) * (0.35 + 0.65 * dice(vec3i(cell >> vec2u(2u), wall + 97))), far), clamp(mix(select(0.0, 1.0, one < rate) * x * y, rate * 1.1, far) * k, 0.0, 1.0));
+}
 @vertex fn vs(@location(0) a: vec4f, @location(1) offset: vec3f, @location(2) up: vec4f, @location(3) tall: f32) -> V {   // up.w＝届いてからの伸び 0〜1
 	let rise = risen(tall, up.w);
 	// 立つ前は地面に敷いた足形。地面の格子は段ごとに少しずつ高さが違うので、足形は数 m 手前にある物として比べる＝地面と出たり消えたりしない
 	let p = a.xyz + offset - up.xyz * a.w * (1.0 - rise); var pos = F.clip * vec4f(p, 1.0);
 	let lift = min(${BUILDINGS.lift}.0 * (1.0 - rise) / max(-dot(normalize(p), up.xyz), 0.1), pos.w * 0.5); pos.z *= pos.w / (pos.w - lift);
-	return V(pos, p, a.w);
+	return V(pos, p, a.w, a.xyz);
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
+	let qx = dpdx(v.q); let qy = dpdy(v.q); let hx = dpdx(v.h); let hy = dpdy(v.h);
 	var n = normalize(cross(dpdx(v.p), dpdy(v.p))); n = select(n, -n, dot(n, v.p) > 0.0);   // 面の向き＝隣の画素との差から（法線を持たない）
 	let roof = max(dot(n, F.eye.xyz), 0.0);
 	let light = lamp(0.70 + 0.08 * roof + 0.05 * dot(n, normalize(cross(F.eye.xyz, F.sun.xyz))), 0.30 * beam(v.p, n), v.p);   // 最後の項＝陰の 2 面を見分ける
 	let foot = mix(0.86, 1.0, smoothstep(0.0, 14.0, v.h + 60.0 * step(0.9, roof)));   // 壁の根元を少し暗く
 	let c = F.tone.rgb * light * foot; let lit = vec3f(0.13, 0.085, 0.035) * (1.0 - smoothstep(0.0, 16.0, v.h)) * (1.0 - roof);   // 夜は、壁の根元に街灯が当たる
-	return vec4f(haze(mix(c, dim(c) + lit, dusk(v.p)), v.p), 1.0);
+	var wall = mix(c, dim(c) + lit, dusk(v.p)); if (F.skin[6].w > 0.0) { let g = windows(n, v, qx, qy, hx, hy); wall = mix(wall, g.rgb, g.a); }
+	return vec4f(haze(wall, v.p), 1.0);
 }
 `;
 /** 選んだ建物：色だけが違う。夜も色が分かるよう、暗さは半分 */

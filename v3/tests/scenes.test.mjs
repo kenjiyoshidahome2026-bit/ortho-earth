@@ -25,3 +25,8 @@ test("a KML tour", () => {
 	// 800 m 離れて見る＝目から注視点までが 800 m
 	const { zoom } = r.at(0).view; near(2 * Math.PI * 6378137 / 256 / 2 ** zoom * 400 / Math.tan(25 * Math.PI / 180), 800, 1); assert.equal(readTour("<kml><Placemark/></kml>"), null); assert.equal(readTour(kml.replace(/gx:/g, "")).steps.length, 4);
 });
+
+test("a script with light turns the lit windows on, unless it says no", () => {
+	const s = light => readScript({ light, scenes: [{ view: "#15/35/139" }] }).windows;
+	assert.deepEqual([s(true), s({}), s({ cityLights: false }), s(false), s(undefined)], [true, true, false, false, false]);
+});

@@ -62,7 +62,7 @@ maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts G
 drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / anno.ts・notes.ts 注釈つきの GeoPBF を読む・描く / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く / track.ts 時刻の付いた軌跡 / play.ts 軌跡を描いて時計を操る / solid.ts 模型（GLB・glTF）を読む（draco.ts 圧縮を解く） / turn.ts 向きの計算 / cloud.ts 点群を読む（worker の中。crs.ts 座標系 / octree.ts 八分木 / unzip.ts ZIP の中 / laz.ts 圧縮を解く） / swarm.ts 点群のどこを描くかを選ぶ（頁の側）
 japan/     日本のデータ（オプション）：panel.ts 選ぶ札 / data.ts 国勢調査・登記所の地図・農地・鉄道を読んで色を付ける / names.ts 施設と地形の名前
 edit/      図形の編集（オプション）：open.ts geoedit を地図に載せる / layer.ts 編集中の図形の絵 / table.ts 地物の一覧の表 / cloud.ts クラウドの保存と公開の台帳
-kit/       地図の道具（オプション）：menu.ts 右クリックの一覧と入り切り / trace.ts 押して線を引く手と絵 / walk.ts 街を歩く / measure.ts 距離と面積 / profile.ts 断面図 / geodesic.ts 測地線の計算 / shade.ts 日影 / sight.ts 見える範囲 / field.ts・surface.ts・drape.ts その計算と升目と塗り / shot.ts 画面の保存 / print.ts・page.ts 平面図の印刷 / share.ts・qrcode.ts QR コード / here.ts 現在地の印 / words.ts 文言
+kit/       地図の道具（オプション）：finish.ts 仕上げ（にじみ・調子など）・lut.ts 色の表 / menu.ts 右クリックの一覧と入り切り / trace.ts 押して線を引く手と絵 / walk.ts 街を歩く / measure.ts 距離と面積 / profile.ts 断面図 / geodesic.ts 測地線の計算 / shade.ts 日影 / sight.ts 見える範囲 / field.ts・surface.ts・drape.ts その計算と升目と塗り / shot.ts 画面の保存 / print.ts・page.ts 平面図の印刷 / share.ts・qrcode.ts QR コード / here.ts 現在地の印 / words.ts 文言
 save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
 ```
 
@@ -165,7 +165,7 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - `drop/scenes.ts` が台本を「何秒の時に、どこから見るか」に直し、`drop/stage.ts` が毎コマ `jumpTo` で動かす（どちらも、開いた時に読み込む）。だから棒で好きな所へ動かせる。地図をつかむと止まり、▶ で続きの視点へ戻って再開する。別のファイルを開くと終わる。
 - 終わると、始める前の画面へ帰る。× で時刻と太陽光も戻る。動きを減らす設定の端末では、止まった状態で始まる。
 - 動く間は着く所を、着いて全部届いたら次の場面を、先に読む（`globe.expect`）。
-- v2 に在って、まだ無い物：`l=`・`c=`（層と札）・`raster`・`preload`・動画の書き出し。飛行の道と秒は v3 の `flyTo` の物。KML の AnimatedUpdate と音は、v2 と同じく読まない。
+- v2 に在って、まだ無い物：`l=`・`c=`（層と札）・`raster`・`preload`。飛行の道と秒は v3 の `flyTo` の物。KML の AnimatedUpdate と音は、v2 と同じく読まない。
 
 ### メルカトルのタイル
 
@@ -289,6 +289,12 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - **歩く**：右クリックの「この辺りを歩く」。本体は `globe.stand({ lon, lat, bearing, look, eye })` で人の目の高さに立つだけで、鍵と速さは道具が決める（V2 と同じ：1.4 m/秒・Shift で 3 倍）。壁は、進む先へ線を 1 本飛ばして調べ（`globe.wall`。建物を選ぶ時と同じ仕組み）、1 m 手前で止まる。答えが届くまでは進まない。見るのは地図の建物だけで、落とした模型や点群は通り抜ける。検索などで他へ飛べば、歩くのは終わる。
 - **動画**：シーン台本（`.scenes`・KML の Tour）を開いた時の棒の「⤓」。画面の収録ではなく、`globe.studio()` で 1 コマずつ、見える物が届くのを待って描き、WebCodecs の H.264 と `drop/mp4.ts` で MP4 にする。画面より大きい 4K も焼ける。音（音楽の 1 曲）は長さに合わせて切る。出典は、台本と地図の両方を焼き込む。書く間、画面は前の絵のまま止まる。
 - 試し：`node tests/film.mjs`（この試験の Chromium には H.264 が無いので、符号化だけ作り物）。
+
+## 夜の窓明かりと仕上げ（`kit/finish.ts`・オプション）
+
+- **窓明かり**：設定の「夜の窓明かり」か `?windows=1`。既定は切。太陽光を入れた夜に、建物の壁へ窓の灯りを描く（`globe.setWindows()`・`shaders.ts` の `windows`。格子・点く割合・色は V2 の `cityWin` と同じ）。絵は持たず、画素ごとの計算だけ。形の細かい建物・3D Tiles・模型には点かない（V2 と同じ）。`light` のあるシーン台本では自動で入り、閉じると戻る（`light.cityLights: false` で入れない）。
+- **仕上げ**：`globe.setFinish(finish({ bloom, vignette, fxaa, tonemap, lut }))`。設定の名・既定・範囲・掛ける順は V2 の `map.setPostProcess` と同じ。地図の絵だけに掛かり、字と印には掛からない。画面いっぱいの絵を 1 枚挟むので、要らないコマ（`wanted` が偽）では挟まない。平らな世界地図では掛けない。
+- 窓明かりには、灯りのにじみ（`NIGHT_GLOW`）も掛ける。昼と低スペックモードでは掛けない。V2 とは、にじむ明るさの境だけ違う（0.6 → 0.45。窓が小さく、V2 の値ではほとんどにじまない）。
 
 ## 日本のデータ（`japan/`・オプション）
 
