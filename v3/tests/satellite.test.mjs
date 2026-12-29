@@ -1,11 +1,14 @@
 // 公共の画像タイルの並べ方と、衛星画像の検索の読み方・切れる URL の作り直し。台帳は v2 と同じ。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { JP_REGION as JP } from "../../packages/jp/src/region.ts";
+import { readFileSync } from "node:fs";
 import { DATASETS } from "../../packages/globe/src/gadgets/tellus-api.ts";
 import { RASTERS, flip, idsOf, parseIds, stack } from "../kit/rasters.ts";
 import { SOURCES, fromS2, fromTellus, rangeOf, renewOf, search } from "../kit/tellus.ts";
 import { renewing } from "../src/mercator.ts";
+
+/** v2 の台帳は、字から読む（region.ts は、v3 の試験の所に無い包みを読み込む） */
+const JP = { rasters: new Function("return " + /\n\trasters: (\[[^]*?\n\t\]),/.exec(readFileSync(new URL("../../packages/jp/src/region.ts", import.meta.url), "utf8"))[1])() };
 
 test("画像タイルの台帳は v2 と同じ", () => {
 	assert.equal(RASTERS.length, JP.rasters.length);
