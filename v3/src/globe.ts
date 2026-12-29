@@ -77,7 +77,7 @@ const REST_MS = 300;
 /** 動いている間の描画の細かさ（画面の画素に対する倍率）。GPU が遅い時だけ下げ、止まれば必ず 1 に戻す */
 const SCALES = [1, 0.75, 0.55] as const, SLOW_MS = 20, FAST_MS = 7;
 /** 低スペックモードの速さ。judge ms の間、smooth fps に届かなければ「重い場面」＝30 fps にそろえる（gap＝その間隔から、画面の更新の揺れを引いた ms）。描く量が、重いと決めた時の lighter 倍より減るか、zoom が 1 変わるか、again ms たって動かし直したら、もう 1 度見る。watch ms の間、poor fps に届かない端末は低スペックと見る */
-const PACE = { judge: 600, smooth: 45, gap: 29, lighter: 0.6, again: 5000, watch: 3000, poor: 26 } as const;
+const PACE = { judge: 600, smooth: 45, gap: 29, lighter: 0.6, again: 5000, watch: 3000, poor: 26, /** これより寝かせない視点（度）は、真上の地図と見て、間を空けない */ tilt: 20 } as const;
 /** 端末の力の見立て：メモリが 4 GB 以下（分かるブラウザだけ）。分からない端末は、動かした時の速さで決める */
 export const lowSpec = ({ deviceMemory: gb }: { deviceMemory?: number }): boolean => gb !== undefined && gb <= 4;
 /** 目は地面からこれより下へ行かない（m） */
@@ -199,10 +199,10 @@ export class Globe {
 	/** 動く間のコマの速さを見る。低スペックモードなら、60 fps に届かない場面を 30 fps にそろえ、描く量が減ったら（引いた・真上に戻した）戻す。選んでいなければ、絵を一番粗くしても遅い状態が続いた時に、低スペックモードにする */
 	private watchPace(now: number, busy: boolean): void {
 		const { run, gpu: { load } } = this, rested = !busy || now - run.last > 400; run.last = now;
-		if (this.heavy) { if (load > PACE.lighter * run.load && Math.abs(this.cam.view.zoom - run.zoom) < 1 && !(rested && now - run.at > PACE.again)) return; this.heavy = false; run.n = 0; }
+		if (this.heavy) { if (this.cam.view.pitch >= PACE.tilt && load > PACE.lighter * run.load && Math.abs(this.cam.view.zoom - run.zoom) < 1 && !(rested && now - run.at > PACE.again)) return; this.heavy = false; run.n = 0; }
 		if (rested || !run.n) { run.from = now; run.n = 0; }
 		const ms = now - run.from, fps = run.n++ * 1000 / ms; if (ms < (this.lite ? PACE.judge : PACE.watch)) return;
-		if (this.lite) { if (fps < PACE.smooth) { this.heavy = true; run.load = load; run.at = now; run.zoom = this.cam.view.zoom; } }
+		if (this.lite) { if (fps < PACE.smooth && this.cam.view.pitch >= PACE.tilt) { this.heavy = true; run.load = load; run.at = now; run.zoom = this.cam.view.zoom; } }
 		else if (this.lite_ === null && this.scale === SCALES.length - 1 && fps < PACE.poor) { this.weak = true; this.told(); }
 		run.n = 0;
 	}
