@@ -19,6 +19,8 @@ export interface Sources {
 	places: string | null;
 	/** 建物（buildings・buildings3d）。2 つ目からは「直し」＝同じタイルが在れば丸ごと差し替える */
 	buildings: string[];
+	/** 遠い建物用の軽い束（立体を箱にした物・tools/make-far-buildings.mjs が作る）。無い時も、束に無いタイルも、buildings から読む */
+	far?: string | null;
 	/** 建物ごとの細かい形（LoD3）の置き場：index.json の目録と GLB。無ければ出さない */
 	models?: string | null;
 	/** 鉄塔と電線（層 power）・索道（層 aerialways）。無ければ描かない */
@@ -56,7 +58,7 @@ const ESA: Credit = { text: "© ESA WorldCover project 2021 / Contains modified 
 /** 既定＝unmap-equaltiles と同じ束（R2） */
 export const DEFAULT: Sources = {
 	map: [R2 + "jtrial-parts/base/", R2 + "jtrial/world/roads-patch/"], coast: R2 + "jtrial/world/coast/", dem: R2 + "jtrial-parts/dem/", places: R2 + "jtrial/world/places/",
-	buildings: [R2 + "jtrial-parts/buildings/", R2 + "jtrial-parts/buildings-patch/"],
+	buildings: [R2 + "jtrial-parts/buildings/", R2 + "jtrial-parts/buildings-patch/"], far: R2 + "jtrial/world/buildings-far/",
 	models: R2 + "jtrial/world/buildings-lod3/", power: R2 + "jtrial/world/japan-infra/", world: WORLD, satellite: SENTINEL2, bodies: TERRAINS, credit: [OSM, SELF, { text: "索道と送電線の形：国土地理院最適化ベクトルタイルを加工して作成", href: "https://github.com/gsi-cyberjapan/optimal_bvmap" }, ...LOD2, ESA],
 };
 /** 1 つのフォルダの下に map/ dem/ places/ buildings/ power/ を並べた置き場（手元の試し・検定） */

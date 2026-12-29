@@ -17,7 +17,7 @@ import type { Credit, Sources } from "./sources.ts";
 import { NAMED, bodyNames } from "./names.ts";
 import { bodyPos } from "./ephem.ts";
 import type { Houses, SourceNote } from "./data.ts";
-import { hitSphere } from "./pick.ts";
+import { hitSphere, overhead } from "./pick.ts";
 import { sunStrength } from "./shadow.ts";
 import { Sight } from "./sight.ts";
 import type { Building } from "./pick.ts";
@@ -165,7 +165,7 @@ export class Globe {
 	/** @internal */
 	async open(sources: Sources, body?: string, view?: Partial<View>): Promise<void> {
 		const abs = (u: string) => new URL(u, document.baseURI).href, { tiles } = this.site;
-		const s: Sources = { map: sources.map.map(abs), coast: sources.coast && abs(sources.coast), dem: sources.dem && abs(sources.dem), relief: sources.relief, places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), models: null, power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite), overlays: sources.overlays?.map(o => ({ ...o, url: abs(o.url.replace(/\/?$/, "/")) })) };
+		const s: Sources = { map: sources.map.map(abs), coast: sources.coast && abs(sources.coast), dem: sources.dem && abs(sources.dem), relief: sources.relief, places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), far: sources.far && abs(sources.far), models: null, power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite), overlays: sources.overlays?.map(o => ({ ...o, url: abs(o.url.replace(/\/?$/, "/")) })) };
 		for (const [id, t] of Object.entries(sources.bodies ?? {})) this.terrains[id] = { ...t, dem: abs(t.dem), color: abs(t.color) };
 		const opening = this.openTiles(tiles!, EARTH, s); if (s.buildings.length && this.cam.view.zoom >= BUILDINGS.from - 1 && (body ?? "earth") === "earth") this.headStart = this.askHouses(tiles!);
 		const first = await opening;
@@ -438,7 +438,7 @@ export class Globe {
 
 	/** 建物の出どころの符号（Building.props.source）→ 名前とライセンス */
 	buildingSources: Record<string, SourceNote> = {};
-	private chosen: { order: number; npix: number; first: number; count: number } | null = null; private asked = 0;
+	private chosen: { order: number; npix: number; first: number; count: number; light: boolean; shape: Float64Array } | null = null; private seeking = false; private asked = 0;
 	private touched: { feature: Feature; /** 印の頂点（地面の上） */ lines: { type: number; at: V3[] }[]; when: number } | null = null;
 	/** 画面の点に見えている物を選ぶ：開いたファイルと重ねるデータの地物が先（"feature" が届く）、無ければ建物（色が変わり、"pick" が届く）。何も無ければ選ぶのをやめる */
 	async pick(x: number, y: number): Promise<Building | null> {
@@ -446,11 +446,11 @@ export class Globe {
 		if (f) { this.unpick(); this.touched = { feature: f, lines: [], when: -Infinity }; this.emit("feature", f); this.wake(); return null; }
 		const { tiles } = this, near = this.picked.buildings; if (!tiles || !near.length) { this.unpick(); return null; }
 		this.use(); const eye = this.cam.eye(), dir = rayAt(eye, x, y), land = this.march(x, y), rise = this.rise, far = land ? len(sub(land, eye.pos)) + 5 / Math.max(-dot(dir, unit(land)), 0.1) : 1e6;   // 足形は地面と数 m ずれる
-		const asks = near.filter(t => { const s = t.sphere(); return hitSphere(eye.pos, dir, s.c, s.r + BUILDINGS.highest) < far; }).map(async t => { const h = await tiles.pool.ask(tiles.pool.home(t), "pick", { order: t.order, npix: t.npix, eye: eye.pos, dir, rise, far }); return h && { ...h, order: t.order, npix: t.npix }; });
+		const asks = near.filter(t => { const s = t.sphere(); return hitSphere(eye.pos, dir, s.c, s.r + BUILDINGS.highest) < far; }).map(async t => { const { light } = t, h = await tiles.pool.ask(tiles.pool.home(t), "pick", { order: t.order, npix: t.npix, eye: eye.pos, dir, rise, far, light: t.light }); return h && { ...h, order: t.order, npix: t.npix, light }; });
 		const hits = (await Promise.all(asks).catch((e: Error) => { this.emit("error", `pick: ${e.message}`); return []; })).flatMap(h => h ? [h] : []).sort((a, b) => a.t - b.t);
 		if (mine !== this.asked || this.dead) return null;
 		if (!hits.length) { this.unpick(); return null; }
-		this.unpick(); const { building, ...at } = hits[0]; this.chosen = at; this.emit("pick", building); this.wake(); return building;
+		this.unpick(); const { building, ...at } = hits[0]; this.chosen = { ...at, shape: building.shape }; this.emit("pick", building); this.wake(); return building;
 	}
 	/** 開いたファイルか重ねるデータの、画面の点に在る地物（指先から 8 px まで） */
 	private async touch(x: number, y: number): Promise<Feature | null> {
@@ -474,7 +474,12 @@ export class Globe {
 		for (const l of t.lines) { let last: [number, number] | null = null; for (const p of l.at) { const s = at(p); if (s && l.type === 0) { g.moveTo(s[0] + 9, s[1]); g.arc(s[0], s[1], 9, 0, 7); } else if (s && last && Math.abs(s[0] - last[0]) < tear) g.lineTo(s[0], s[1]); else if (s) g.moveTo(s[0], s[1]); last = s; } }
 		for (const [color, width] of [["#fff", 5], ["#1f6fe5", 2.5]] as const) { g.strokeStyle = color; g.lineWidth = width; g.stroke(); } g.restore();
 	}
-	private chosenMesh(): Scene["chosen"] { const c = this.chosen, t = c && this.picked.buildings.find(t => t.order === c.order && t.npix === c.npix); return t ? { mesh: t.buildings!, first: c.first, count: c.count } : null; }
+	/** 選んだ棟のタイルが、軽い箱と細かい形の間で替わった：同じ棟を、新しい網の中で探す */
+	private seek(t: Tile): void {
+		const c = this.chosen, { light } = t, q = c && overhead(c.shape, { order: t.order, npix: t.npix, light }); if (!c || !q || this.seeking || !this.tiles) return; this.seeking = true;
+		void this.tiles.pool.ask(this.tiles.pool.home(t), "pick", q).then(h => { if (this.chosen !== c) return; this.chosen = h && { ...c, first: h.first, count: h.count, light }; }, () => {}).finally(() => { this.seeking = false; this.wake(); });
+	}
+	private chosenMesh(): Scene["chosen"] { const c = this.chosen, t = c && this.picked.buildings.find(t => t.order === c.order && t.npix === c.npix); if (t && t.light !== c.light) { this.seek(t); return null; } return t ? { mesh: t.buildings!, first: c.first, count: c.count } : null; }
 	/** 選ぶのをやめる */
 	unpick(): void {
 		this.asked++; if (this.touched) { this.touched = null; this.emit("feature", null); this.wake(); }

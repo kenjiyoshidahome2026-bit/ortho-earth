@@ -110,3 +110,15 @@ test("建物の束の目録は、建物が要る所の 1 段手前で初めて�
 	assert.equal(pick().missing, 1); assert.ok(!FakeWorker.asked.some(m => m.job === "buildings"));
 	t.unread = false; t.buildingOrder = order; await settle(t, c); assert.ok(FakeWorker.asked.some(m => m.job === "buildings"));
 });
+test("遠いタイルの建物は軽い束から頼み、近づいたら、箱を見せたまま細かい形を頼み直す", async () => {
+	const real = FakeWorker.prototype.postMessage; FakeWorker.prototype.postMessage = function (m) { if (m.job !== "buildings") return real.call(this, m); FakeWorker.asked.push(m); if (!FakeWorker.hold) queueMicrotask(() => this.onmessage({ data: { id: m.id, ok: true, value: { light: m.q.far } } })); };
+	try {
+		const t = make(); t.buildingOrder = 12; const c = cam({ zoom: 16.2, pitch: 70 }), far = await settle(t, c), asks = FakeWorker.asked.filter(m => m.job === "buildings");
+		assert.ok(asks.some(m => m.q.far) && asks.some(m => !m.q.far)); const one = far.buildings.find(q => q.light), box = one.buildings; box.born = 7; assert.ok(far.buildings.every(q => q.light !== q.close));
+		const [lon, lat] = nestToLonLat(12, one.npix), near = cam({ zoom: 16.2, lon, lat }); FakeWorker.hold = true; FakeWorker.asked = [];
+		for (let i = 0; i < 20; i++) { t.pick(near.eye(), 16.2, near.eye().alt); t.pump(); await new Promise(r => setTimeout(r)); }
+		assert.equal(one.buildings, box, "箱は見せたまま"); FakeWorker.hold = false;
+		const t2 = make(); t2.buildingOrder = 12; await settle(t2, c); await settle(t2, near); const two = t2.pick(near.eye(), 16.2, near.eye().alt).buildings.find(q => q.npix === one.npix); assert.ok(two && !two.light);
+		assert.equal(FakeWorker.asked.filter(m => m.job === "buildings" && m.q.npix === one.npix).length, 2);
+	} finally { FakeWorker.prototype.postMessage = real; }
+});
