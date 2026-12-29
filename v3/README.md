@@ -22,6 +22,7 @@ node tools/make-sky.mjs <stars.8.json>   # 恒星・天体の名前・月の地�
 node tools/make-figures.mjs <constellations.lines.json> <constellations.json> <messier.json>   # 星座線・名前・メシエ天体（make-sky の後に）
 node tools/make-settings.mjs   # 設定の画面と操作法の文言（make-figures の後に）
 HPX_AUTHALIC=1 node tools/make-coast.mjs --land=<land_polygons.shp> --out=<フォルダ>   # 海岸の束（材料は osmdata.openstreetmap.de の land-polygons-split-4326・全球で 5 分・約 520 MB）
+npm run size       # 組み立てて、起動の時に読むプログラムの大きさを予算（budget.json）と比べる
 npm test           # 型検査と、画面の要らない検定
 npx playwright install chromium   # 画面を使う検定のブラウザ（初めの 1 度だけ。別の Chromium を使うなら CHROMIUM=<パス>）
 npm run test:gpu   # 本物の WebGPU（Chromium の SwiftShader）で描いて画素を見る。絵は tests/shots/
@@ -125,7 +126,7 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 
 ## ファイルを開く（オプション）
 
-- 地図に落とすか、設定の画面の「ファイルを開く」で選ぶ。開けるのは 1 つで、次を開くと入れ替わり、データの範囲へ寄る（v2 と同じ）。読む worker は、初めて開いた時に読み込む。
+- 地図に落とすか、設定の画面の「ファイルを開く」で選ぶ。開けるのは 1 つで、次を開くと入れ替わり、データの範囲へ寄る（v2 と同じ）。口のプログラム（`drop/zone.ts` と、その先）は、設定を開いた時・ファイルを掴んで地図の上へ来た時・URL や道具が頼んだ時に、初めて読む（`app/main.ts`）。読む worker は、初めて開いた時に読み込む。
 - どの形式も、npm の `geopbf`（v2 と同じ読み手）で GeoPBF にしてから描く。GeoJSON・NDJSON・TopoJSON・Shapefile（zip）・KML/KMZ・GPX・CZML・GML・FlatGeobuf・GeoPackage・GeoParquet・CSV/TSV/Excel・DXF・SpatiaLite・FileGDB（zip）・GeoPBF。`.gz` も可。zstd で縮めた GeoParquet は、`fzstd` をその時だけ読んで解く。
 - 本体が知るのは、GeoPBF を入れた `Local`（`src/overlay.ts`）だけ。`globe.setLocal(l)` で全部の worker に渡し、重ねるデータと同じ絵にする。
 - 1.5 MB までは丸ごと 1 つ。それより大きければ、段 6 までは点を間引いた全部、段 7 からは段 8 の升ごとに読む（`drop/pack.ts`）。
@@ -331,6 +332,21 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 頁そのものは、組み立てた版（`npm run build`）だけが端末に写る。`npm run dev` では、頁は手元のサーバーが返す。
 - 保存した範囲の地名は、いつもの検索の欄に混ざる（同じ場所は 1 つにまとめる）。住所の検索は通信が要る。
 - 範囲の外は、引いた時の粗いタイルだけが出る。月などの他の星は、標高の束を保存しない（絵の球で出る）。
+
+## 起動の大きさの予算
+
+起動の時に読むプログラム（`dist/index.html` が名指しする JS と CSS）には予算が在る：`budget.json`（gzip のバイト数）。`npm run size` が組み立てて測り、部品ごとの大きさも並べる。CI は予算を超えたら落とす（`tools/size.mjs`）。
+
+- 新しい機能は、まず「使う時に読む」（`import()`）形にする。本体 `src/` に足すのは、どの画面でも要る物だけ。
+- 予算を上げる時は、理由を PR に書く。
+
+| 時 | JS | gzip |
+|---|---|---|
+| 2026-12-29（b1e3b83） | 240 kB | 94 kB |
+| 2026-12-30（9921260・v2 の機能を全部入れた後） | 342 kB | 138 kB |
+| ファイルを開く口を、使う時に読む形にした後 | 278 kB | 112 kB |
+
+残りの差（約 38 kB）は、本体（`globe.ts`・`gpu.ts`・`shaders.ts`）に足した口の分。
 
 ## v2 から引き継いだ速さ
 

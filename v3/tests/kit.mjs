@@ -19,6 +19,15 @@ const step = async (name, f) => { if (only && !only.some(o => name.startsWith(o)
 const at = (page, lon, lat) => page.evaluate(p => globe.project(p), [lon, lat]), press = async (page, lon, lat) => { const [x, y] = await at(page, lon, lat); await page.mouse.click(x, y); await page.waitForTimeout(450); };
 const bar = page => page.locator(".kit-bar output").innerText();
 
+// ファイルを開く口は、使う時に読む：開いた時には読まれていない。読む前に落としたファイルも開く。設定を開けば「ファイルを開く」が在る
+await step("lazy", async () => {
+	const zone = page => page.evaluate(() => performance.getEntriesByType("resource").some(r => /\/drop\/zone\.ts/.test(r.name)));
+	const page = await open("#11/35.68/139.75", { query: "lang=en&light=0" }); assert.equal(await zone(page), false, "not read at the start");
+	await page.evaluate(() => { const d = new DataTransfer(); d.items.add(new File([`<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>A</name><Polygon><outerBoundaryIs><LinearRing><coordinates>139.7,35.64 139.8,35.64 139.8,35.72 139.7,35.72 139.7,35.64</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>`], "a.kml")); for (const k of ["dragenter", "dragover", "drop"]) document.body.dispatchEvent(new DragEvent(k, { bubbles: true, cancelable: true, dataTransfer: d, clientX: 500, clientY: 350 })); });
+	await page.waitForFunction(() => globe.local, null, { timeout: 30000 }); assert.deepEqual(await page.evaluate(() => globe.local.bounds.map(v => +v.toFixed(4))), [139.7, 35.64, 139.8, 35.72]); assert.equal(await page.locator("#files button").count() > 1, true, "the file's row is in the settings"); await page.context().close();
+	const q = await open("#11/35.68/139.75", { query: "lang=en&light=0" }); await q.locator("#gear").click(); await q.locator("#files button").first().waitFor({ timeout: 30000 }); assert.equal(await zone(q), true); await q.context().close();
+});
+
 await step("menu", async () => {
 	const page = await open("#12/35.68/139.76"); await page.mouse.click(400, 300, { button: "right" }); const menu = page.locator(".kit-menu"); await menu.waitFor(); assert.deepEqual(await menu.locator("span").allInnerTexts(), ["この地点へ寄る", "座標をコピー", "距離・面積を測る", "断面図", "日影", "見える範囲", "この辺りを歩く", "衛星画像を探す（日付・雲量）", "日本のデータ", "2 枚を比べる", "図形を描く・編集する", "画面を画像で保存", "平面図を印刷", "この視点をQRで共有", "全画面表示"]); await shot(page, "kit-menu");
 	const want = await page.evaluate(() => globe.unproject(400, 300)); await menu.locator("button").nth(1).click(); await page.waitForTimeout(200); const [lat, lon] = (await page.evaluate(() => navigator.clipboard.readText())).split(", ").map(Number); assert.ok(Math.abs(lat - want[1]) < 1e-6 && Math.abs(lon - want[0]) < 1e-6); assert.match(await page.locator("#message").innerText(), /^コピーしました/);
