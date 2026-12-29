@@ -17,12 +17,13 @@ export function buildSettings(button: HTMLElement, box: HTMLDialogElement, list:
 	const label = t("Year, month, day, hour, minute (local time)"), day = make("input", { type: "date", min: "1800-01-01", max: "2049-12-31", title: label, ariaLabel: t("Date and time") }), hour = make("input", { type: "range", min: "0", max: "1435", step: "5", title: label, ariaLabel: t("Date and time") }), clock = make("output"), when = make("div", { className: "when" }, day, hour, clock), zone = make("small"), now = make("button", { type: "button", textContent: t("Now"), title: t("Back to the current time (follows real time)") });
 	const [sunRow, sun] = toggle("Sunlight", "Real sunlight on/off (off = evenly lit everywhere)", on => globe.setLight(on)), [figuresRow, figures] = toggle("Constellations", "Show / hide constellations and Messier objects", on => globe.setFigures(on)), [satelliteRow, satellite] = toggle("Satellite images", "Satellite images", on => globe.setSatellite(on)), [overRow, over] = toggle("Overlay", "", on => globe.setOverlays(on)), [cloudRow, clouds] = toggle("Clouds", "Clouds", on => globe.setClouds(on)), [recentRow, past] = toggle("Recent searches", "Recent searches", on => recent.set(on)); recentRow.hidden = !recent.usable; const [hudRow, gauges] = toggle("HUD (instruments)", "", on => hud.set(on));
 	const [liteRow, lite] = toggle("Low-spec mode", "Fewer distant buildings and trees, for smoother motion", on => { keepLite(on, globe.liteDefault); globe.setLite(on === globe.liteDefault ? null : on); });
-	const [flatRow, flat] = toggle("Flat world map", "Equal Earth", on => { close(); void globe.setFlat(on); });   // 開いて平らになる所が見えるよう、画面を閉じる
+	const [flatRow, flat] = toggle("Equal Earth", "Flat world map", on => { close(); void globe.setFlat(on); });   // 開いて平らになる所が見えるよう、画面を閉じる
 	const notes = make("details", { className: "notes" }, make("summary", { textContent: t("Sources and notes") }), ...globe.overlayNotes.map(n => make("p", { dir: "auto" }, ...linked(n))));
 	const front = make("button", { type: "button" }), far = make("button", { type: "button", textContent: t("Far side") }), faces = /* 他の星の分は、情報の札（body.ts）に在る */ make("div", { className: "row" }, front, far);
 	const shut = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: t("Close") });
 	button.title = `${t("Settings")} (Esc)`; button.ariaLabel = box.ariaLabel = t("Settings"); box.dir = rtl ? "rtl" : "ltr";
-	list.replaceChildren(make("header", {}, make("h2", { textContent: t("Settings") }), shut), row("Date and time", "", zone, now), when, sunRow, figuresRow, satelliteRow, overRow, notes, flatRow, cloudRow, liteRow, recentRow, hudRow, faces);
+	box.prepend(make("header", {}, make("h2", { textContent: t("Settings") }), shut));   // 星の並びは、この見出しのすぐ下（index.html）
+	list.replaceChildren(row("Date and time", "", zone, now), when, sunRow, figuresRow, satelliteRow, overRow, notes, flatRow, cloudRow, liteRow, recentRow, hudRow, faces);
 	help.replaceChildren(make("summary", { textContent: t("Controls") }), make("dl", {}, ...(matchMedia("(pointer: coarse)").matches ? TOUCH : MOUSE).flatMap(([by, does]) => [make("dt", {}, ...by.flatMap((k, i) => [...i ? ["＋"] : [], make("kbd", { textContent: t(k) })])), make("dd", { textContent: t(does) })])));
 
 	let editing = false, sliding = false, wait: ReturnType<typeof setTimeout> | undefined;
@@ -39,7 +40,7 @@ export function buildSettings(button: HTMLElement, box: HTMLDialogElement, list:
 	/** 手元の時刻で、日にちと 0 時からの分を合わせる。日にちが打ちかけなら何もしない */
 	const apply = (minutes: number): void => { const [y, m, d] = day.value.split("-").map(Number); if (!day.validity.valid || !d) return; const v = new Date(y, m - 1, d, 0, minutes).getTime(); if (v !== globe.time) globe.setTime(v); };
 	const kept = (): number => { const d = new Date(globe.time); return d.getHours() * 60 + d.getMinutes(); };   // 日にちだけを変える時は、時刻をそのまま使う
-	const close = (): void => box.close(), open = (): void => { box.showModal(); show(); };
+	const close = (): void => box.close(), open = (): void => { box.showModal(); box.focus(); show(); };
 	day.onfocus = () => { editing = true; }; day.onblur = () => { editing = false; show(); };
 	day.oninput = () => { clearTimeout(wait); wait = setTimeout(() => apply(kept()), 300); };
 	hour.oninput = () => { sliding = true; apply(+hour.value); }; hour.onchange = () => { sliding = false; show(); };   // 引いている間も、昼と夜が動く
