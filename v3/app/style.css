@@ -69,6 +69,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #settings [role="switch"]::after { content: ""; position: absolute; top: 3px; inset-inline-start: 3px; width: 19px; height: 19px; border-radius: 50%; background: #fff; transition: inset-inline-start .15s; }
 #settings [role="switch"]:checked { background: #3d6fd1; }
 #settings [role="switch"]:checked::after { inset-inline-start: 20px; }
+#settings .notes summary { padding: 2px 0 8px; color: var(--dim); font-size: 13px; cursor: pointer; }
+#settings .notes p { margin: 0 0 10px; color: var(--dim); font-size: 12px; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
 #keep { width: 100%; margin-top: 8px; }
 #help { margin-top: 10px; border-top: 1px solid var(--border); }
 #help summary { padding: 10px 0 6px; font-weight: 600; cursor: pointer; }

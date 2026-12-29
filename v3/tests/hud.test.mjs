@@ -13,3 +13,9 @@ test("出典：足す分が先・同じ物は 1 つ・OSM だけの項は重ね�
 	assert.ok(["3DBAG", "swisstopo", "Estonia", "GeoBasis-DE", "GUGiK", "New York"].every(n => text.some(t => t.includes(n))));
 	assert.deepEqual(credits([], ["© OpenStreetMap contributors"]), [{ text: "© OpenStreetMap contributors" }]);
 });
+test("注意の文：https の URL だけがリンクになる", async () => {
+	globalThis.document = { createElement: tag => ({ tag, append() {} }) };
+	const { linked } = await import("../app/hud.ts"), out = linked("表示4.0（https://example.com/a_b?x=1）、http://no.example\n次");
+	assert.deepEqual(out.map(s => typeof s === "string" ? s : [s.tag, s.href]), ["表示4.0（", ["a", "https://example.com/a_b?x=1"], "）、http://no.example\n次"]);
+	delete globalThis.document;
+});

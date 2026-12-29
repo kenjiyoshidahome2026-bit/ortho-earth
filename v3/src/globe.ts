@@ -133,7 +133,7 @@ export class Globe {
 		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), models: null, power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite), overlays: sources.overlays?.map(o => ({ ...o, url: abs(o.url.replace(/\/?$/, "/")) })) };
 		for (const [id, t] of Object.entries(sources.bodies ?? {})) this.terrains[id] = { ...t, dem: abs(t.dem), color: abs(t.color) };
 		const first = await this.openTiles(tiles!, EARTH, s);
-		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.mapOrders = first.mapOrders; tiles!.world = first.world; this.hasSatellite = first.satellite; tiles!.satellite = this.satellite; this.overlayNames = first.overlays; tiles!.over = this.overlays; tiles!.buildingOrder = first.buildingOrder; this.buildingSources = first.buildingSources; tiles!.powerOrder = first.powerOrder;
+		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.mapOrders = first.mapOrders; tiles!.world = first.world; this.hasSatellite = first.satellite; tiles!.satellite = this.satellite; this.overlayNames = first.overlays; this.overlayNotes = first.overlayNotes; tiles!.over = this.overlays; tiles!.buildingOrder = first.buildingOrder; this.buildingSources = first.buildingSources; tiles!.powerOrder = first.powerOrder;
 		// 建物の細かい形は、力の足りない端末では出さない
 		if (sources.models && !this.small) this.models = new Models({ base: abs(sources.models), gpu: this.gpu, pool: tiles!.pool, changed: () => this.wake(), failed: w => this.emit("error", w), found: l => { const e = this.sites.get("earth")!, had = new Set(e.credit.map(c => c.text)); e.credit = [...e.credit, ...l.filter(t => !had.has(t)).map(text => ({ text }))]; if (this.home === EARTH) this.emit("body", "earth"); } });
 		if (body && body !== "earth" && byId.has(body)) { this.enter(body); this.jumpTo({ ...this.arrival(), ...view }); }
@@ -159,6 +159,8 @@ export class Globe {
 	setSatellite(on: boolean): void { this.satellite_ = on; this.sites.get("earth")!.tiles!.setSatellite(this.satellite); this.told(); }
 	/** 重ねるデータ（Sources.overlays）の名前。無ければ空 */
 	overlayNames: string[] = []; private overlays_ = true;
+	/** 重ねるデータの利用の条件や注意（目録の notes）。画面のどこかで読めるようにする */
+	overlayNotes: string[] = [];
 	/** 重ねるデータを見せているか */
 	get overlays(): boolean { return this.overlays_ && this.overlayNames.length > 0; }
 	setOverlays(on: boolean): void { this.overlays_ = on; this.sites.get("earth")!.tiles!.setOver(this.overlays); this.told(); }
