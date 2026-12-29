@@ -19,19 +19,19 @@ export interface Patch { c: V3; r: [number, number] }
 export const sunStrength = (sun: V3, up: V3): number => smoothstep(Math.sin(SHADOW.low[0] * Math.PI / 180), Math.sin(SHADOW.low[1] * Math.PI / 180), dot(sun, up));
 
 /** 今の視点に要る範囲。old で足りる物は、そのまま使う（手前だけ外れたら、手前だけ取り直す）。描き直すのは、near・far が前と別の物になった 1 枚だけ */
-export function sunWindow(eye: Eye, sun: V3, old: SunWindow | null, size: number): SunWindow {
+export function sunWindow(eye: Eye, sun: V3, old: SunWindow | null, size: number, spare: number = SHADOW.spare): SunWindow {
 	const { dist, ground: up } = eye, target = along(eye.pos, eye.fwd, dist), down = dot(eye.fwd, up), tilt = Math.sqrt(Math.max(0, 1 - down * down));
 	const near = dist * Math.max(0.9, 0.55 * eye.w / eye.focal), reach = tilt > 0.2 ? SHADOW.reach * tilt * dist : 0, wide = near + reach, ahead = tilt > 0.2 ? unit(along(eye.fwd, up, -down)) : up, middle = along(target, ahead, reach);
 	const same = !!old && dot(old.z, sun) > 1 - 6e-8;   // 太陽の動き 0.02 度まで
-	const fits = (p: V3, need: number, a: Patch): boolean => { const d = sub(p, a.c), flat = a.r[1] / a.r[0]; return Math.abs(dot(d, old!.x)) + need <= a.r[0] && Math.abs(dot(d, old!.y)) + need * flat <= a.r[1] && a.r[0] <= need * 1.6; };
+	const fits = (p: V3, need: number, a: Patch): boolean => { const d = sub(p, a.c), flat = a.r[1] / a.r[0]; return Math.abs(dot(d, old!.x)) + need <= a.r[0] && Math.abs(dot(d, old!.y)) + need * flat <= a.r[1] && a.r[0] <= need * spare * 4 / 3; };
 	const kept = !!old && same && !!old.far === reach > 0 && (!old.far || fits(middle, wide, old.far)); if (kept && fits(target, near, old.near)) return old;
 	// 面の右は水平に取る：太陽が低いほど、地面は面の上の向きに縮んで見える＝その分だけ範囲を薄くして、細かさを稼ぐ
 	const far = kept ? old.far : null, keep = !!old && same && (!!far || dot(old.up, up) > 1 - 1e-7), x = keep ? old.x : unit(Math.abs(dot(sun, up)) > 0.9999 ? cross([0, 0, 1], sun) : cross(up, sun)), y = keep ? old.y : cross(sun, x), z = keep ? old.z : sun;
 	const high = Math.max(dot(sun, up), 0.05), thin = Math.min(1, high + SHADOW.relief);
 	// 中心は絵の 1 画素の倍数に置く＝取り直しても影の縁が揺れない
-	const patch = (p: V3, need: number): Patch => { const r: [number, number] = [need * SHADOW.spare, need * SHADOW.spare * thin], snap = (v: number, half: number): number => { const step = 2 * half / size; return Math.round(v / step) * step - v; }; return { c: along(along(p, x, snap(dot(p, x), r[0])), y, snap(dot(p, y), r[1])), r }; };
+	const patch = (p: V3, need: number): Patch => { const r: [number, number] = [need * spare, need * spare * thin], snap = (v: number, half: number): number => { const step = 2 * half / size; return Math.round(v / step) * step - v; }; return { c: along(along(p, x, snap(dot(p, x), r[0])), y, snap(dot(p, y), r[1])), r }; };
 	if (far) return { ...old!, near: patch(target, near) };
-	return { x, y, z, up, near: patch(target, near), far: reach ? patch(middle, wide) : null, o: target, deep: (reach ? wide * 2 : near) * SHADOW.spare * (1 + SHADOW.relief / high) + 1000 };
+	return { x, y, z, up, near: patch(target, near), far: reach ? patch(middle, wide) : null, o: target, deep: (reach ? wide * 2 : near) * spare * (1 + SHADOW.relief / high) + 1000 };
 }
 /** 描き手に渡す数（目からの差 → 影の絵）：右・上・奥行き（0＝太陽の側）の 3 行と、手前 → 遠くの倍率とずれ */
 export function sunRows(w: SunWindow, eye: V3): number[] {

@@ -66,11 +66,12 @@ function mesh(order: number, npix: number, heights: Float32Array, dem: Heights):
 	return buf;
 }
 const EDGES = [[0, 0, 1, 0], [GRID, 0, 0, 1], [GRID, GRID, -1, 0], [0, GRID, 0, -1]] as const;
-/** 全部のタイルで同じ添字 */
-export function gridIndices(): Uint16Array {
+/** 全部のタイルで同じ添字。step＝格子を何個おきに使うか */
+export function gridIndices(step = 1): Uint16Array {
 	const n = GRID + 1, out: number[] = [];
-	for (let r = 0; r < GRID; r++) for (let c = 0; c < GRID; c++) { const a = r * n + c; out.push(a, a + 1, a + n, a + 1, a + n + 1, a + n); }
-	EDGES.forEach(([c0, r0, dc, dr], e) => { for (let i = 0; i < GRID; i++) { const a = (r0 + dr * i) * n + c0 + dc * i, b = (r0 + dr * (i + 1)) * n + c0 + dc * (i + 1), s = n * n + e * n + i; out.push(a, s, b, b, s, s + 1); } });
+	const S = step, N = n * S;
+	for (let r = 0; r < GRID; r += S) for (let c = 0; c < GRID; c += S) { const a = r * n + c; out.push(a, a + S, a + N, a + S, a + N + S, a + N); }
+	EDGES.forEach(([c0, r0, dc, dr], e) => { for (let i = 0; i < GRID; i += S) { const a = (r0 + dr * i) * n + c0 + dc * i, b = (r0 + dr * (i + S)) * n + c0 + dc * (i + S), s = n * n + e * n + i; out.push(a, s, b, b, s, s + S); } });
 	return new Uint16Array(out);
 }
 export function tileCenter(order: number, npix: number): V3 { const [lon, lat] = tilePoint(order, npix)(0.5, 0.5); return ecef(lon, lat); }

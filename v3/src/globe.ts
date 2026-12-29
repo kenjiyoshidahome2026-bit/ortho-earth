@@ -10,7 +10,7 @@ import type { Model } from "./glb.ts";
 import { Input } from "./input.ts";
 import { Labels } from "./labels.ts";
 import { Streets } from "./streets.ts";
-import { A, F, R2D, along, apply, clamp, dot, ecef, frameAt, len, rayEllipsoid, smoothstep, sub, toLonLat, unit, useBody, wholeZoom, wrapLon } from "./math.ts";
+import { A, F, R2D, along, apply, clamp, dot, ecef, frameAt, len, rayEllipsoid, smoothstep, sub, tileSide, toLonLat, unit, useBody, wholeZoom, wrapLon } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
 import { DEFAULT, credits } from "./sources.ts";
 import type { Credit, Sources } from "./sources.ts";
@@ -24,7 +24,7 @@ import type { Building } from "./pick.ts";
 import { Figures, Space, readStars } from "./space.ts";
 import type { Sky } from "./space.ts";
 import type { FigureFile } from "./space.ts";
-import { BUILDINGS, CLOUDS, GRATICULE, GREENS, LABEL_TILT_FADE, LIGHT, NIGHT, PHOTO, SATELLITE, SIGHT, TREES, WIRES } from "./style.ts";
+import { BUILDINGS, CLOUDS, GRATICULE, GREENS, LABEL_TILT_FADE, LIGHT, LITE, NIGHT, PHOTO, SATELLITE, SIGHT, TREES, WIRES } from "./style.ts";
 import { Models } from "./models.ts";
 import { Tiles, lastZoom } from "./tiles.ts";
 import type { Picked, Tile } from "./tiles.ts";
@@ -47,6 +47,8 @@ export interface GlobeOptions {
 	time?: number;
 	/** 太陽光（昼と夜・月は地球光も）。false＝全体を一様に照らす。既定 true */
 	light?: boolean;
+	/** 低スペックモード（遠くの小さい建物と木を減らし、重い場面は 30 fps にそろえる）。既定＝端末の力を見て決める */
+	lite?: boolean;
 	/** 引いた地図に衛星の絵を使う（Sources.satellite が在る時）。既定 true */
 	satellite?: boolean;
 	/** 引いた地図に 10 度ごとの経緯線を引く（地球だけ）。既定 true */
@@ -67,13 +69,17 @@ export interface Pose { at?: LonLat; height?: number; center?: V3; turn?: Quat }
 export interface Solid { move(p: Pose | null): void; remove(): void }
 /** 見えている所だけを読み続ける物（点群・3D Tiles）。pick＝この視点で描く点（地図を描くたびに呼ぶ）・posed＝pick の後、一緒に描く網・busy＝まだ読んでいる物がある */
 export interface Swarm { pick(eye: Eye, now: number): Speck[]; readonly posed?: Posed[]; /** pick の後、地図に透かして重ねる物 */ readonly veil?: Veil; readonly busy: boolean; readonly credit?: string; destroy(): void }
-export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 開いたファイルか重ねるデータの地物を選んだ・選ぶのをやめた（null） */ feature: Feature | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
+export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean; /** 低スペックモード */ lite: boolean }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 開いたファイルか重ねるデータの地物を選んだ・選ぶのをやめた（null） */ feature: Feature | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
 
 const HOME: View = { lon: 137, lat: 36, zoom: 2.6, pitch: 0, bearing: 0 };
 /** 動きが止まってから、4x の仕上げの 1 枚を描くまで（ms） */
 const REST_MS = 300;
 /** 動いている間の描画の細かさ（画面の画素に対する倍率）。GPU が遅い時だけ下げ、止まれば必ず 1 に戻す */
 const SCALES = [1, 0.75, 0.55] as const, SLOW_MS = 20, FAST_MS = 7;
+/** 低スペックモードの速さ。judge ms の間、smooth fps に届かなければ「重い場面」＝30 fps にそろえる（gap＝その間隔から、画面の更新の揺れを引いた ms）。描く量が、重いと決めた時の lighter 倍より減るか、zoom が 1 変わるか、again ms たって動かし直したら、もう 1 度見る。watch ms の間、poor fps に届かない端末は低スペックと見る */
+const PACE = { judge: 600, smooth: 45, gap: 29, lighter: 0.6, again: 5000, watch: 3000, poor: 26, /** これより寝かせない視点（度）は、真上の地図と見て、間を空けない */ tilt: 20 } as const;
+/** 端末の力の見立て：メモリが 4 GB 以下（分かるブラウザだけ）。分からない端末は、動かした時の速さで決める */
+export const lowSpec = ({ deviceMemory: gb }: { deviceMemory?: number }): boolean => gb !== undefined && gb <= 4;
 /** 目は地面からこれより下へ行かない（m） */
 const MIN_CLEARANCE = 20;
 /** 地球が開いて平らになるまで */
@@ -110,7 +116,7 @@ export class Globe {
 
 	/** @internal createGlobe から作る */
 	constructor(o: GlobeOptions, gpu: Gpu, canvas: HTMLCanvasElement, text: HTMLCanvasElement) {
-		useBody(EARTH); this.time_ = o.time ?? null; this.light_ = o.light !== false; this.satellite_ = o.satellite !== false; this.graticule = o.graticule !== false; gpu.changed = () => this.wake();
+		useBody(EARTH); this.time_ = o.time ?? null; this.light_ = o.light !== false; this.satellite_ = o.satellite !== false; this.graticule = o.graticule !== false; this.lite_ = o.lite ?? null; gpu.changed = () => this.wake();
 		this.el = o.target; this.gpu = gpu; this.canvas = canvas; this.text = text; this.g = text.getContext("2d")!;
 		if (getComputedStyle(this.el).position === "static") this.el.style.position = "relative";
 		for (const c of [canvas, text]) { c.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block"; this.el.prepend(c); }
@@ -182,6 +188,24 @@ export class Globe {
 	get light(): boolean { return this.light_; }
 	setLight(on: boolean): void { this.light_ = on; this.told(); }
 	/** 引いた地図に衛星の絵を使っているか（束が無ければ、いつも false） */
+	/** 低スペックモード。null を渡すと、端末の力を見て決める */
+	get lite(): boolean { return this.lite_ ?? this.weak; }
+	setLite(on: boolean | null): void { this.lite_ = on; this.heavy = false; this.told(); }
+	/** 端末の力を見て決めた値（選んでいない時の値） */
+	get liteDefault(): boolean { return this.weak; }
+	private lite_: boolean | null; private weak = lowSpec(navigator as { deviceMemory?: number }); private heavy = false; private drawnAt = 0; private run = { from: 0, last: 0, n: 0, load: 0, at: 0, zoom: 0 };
+	/** 低スペックモードの重い場面：前のコマから 1/30 秒を空ける＝コマの間隔がそろい、GPU に仕事を溜めない */
+	private early(now: number): boolean { return this.lite && this.heavy && now - this.drawnAt < PACE.gap; }
+	/** 動く間のコマの速さを見る。低スペックモードなら、60 fps に届かない場面を 30 fps にそろえ、描く量が減ったら（引いた・真上に戻した）戻す。選んでいなければ、絵を一番粗くしても遅い状態が続いた時に、低スペックモードにする */
+	private watchPace(now: number, busy: boolean): void {
+		const { run, gpu: { load } } = this, rested = !busy || now - run.last > 400; run.last = now;
+		if (this.heavy) { if (this.cam.view.pitch >= PACE.tilt && load > PACE.lighter * run.load && Math.abs(this.cam.view.zoom - run.zoom) < 1 && !(rested && now - run.at > PACE.again)) return; this.heavy = false; run.n = 0; }
+		if (rested || !run.n) { run.from = now; run.n = 0; }
+		const ms = now - run.from, fps = run.n++ * 1000 / ms; if (ms < (this.lite ? PACE.judge : PACE.watch)) return;
+		if (this.lite) { if (fps < PACE.smooth && this.cam.view.pitch >= PACE.tilt) { this.heavy = true; run.load = load; run.at = now; run.zoom = this.cam.view.zoom; } }
+		else if (this.lite_ === null && this.scale === SCALES.length - 1 && fps < PACE.poor) { this.weak = true; this.told(); }
+		run.n = 0;
+	}
 	get satellite(): boolean { return this.hasSatellite && this.satellite_; }
 	setSatellite(on: boolean): void { this.satellite_ = on; this.sites.get("earth")!.tiles!.setSatellite(this.satellite); this.told(); }
 	/** 重ねるデータ（Sources.overlays）の名前。無ければ空 */
@@ -255,7 +279,7 @@ export class Globe {
 	private flat_ = false; private fold: { t0: number; to: number; done(): void } | null = null;
 	/** 開き具合をすぐに決める（0＝地球儀・1＝平ら） */
 	private open_(t: number): void { this.cam.flat = t; if (t === 0 && this.flat_) { this.flat_ = false; this.told(); } this.cam.view = this.cam.fix(this.cam.view); this.wake(); }
-	private told(): void { this.emit("sky", { time: this.time, live: this.live, light: this.light_, figures: this.figuresOn, satellite: this.satellite, clouds: this.clouds_, flat: this.flat_ }); this.wake(); }
+	private told(): void { this.emit("sky", { time: this.time, live: this.live, light: this.light_, figures: this.figuresOn, satellite: this.satellite, clouds: this.clouds_, flat: this.flat_, lite: this.lite }); this.wake(); }
 	/** 表へ飛ぶ：月・水星・金星＝今、地球から見える面（満ち欠けの円盤）・他＝太陽直下の昼の面。far＝その反対側 */
 	showFace(far = false): Promise<void> {
 		this.use(); const { lon, lat, zoom } = this.arrival(true); return this.flyTo({ zoom, pitch: 0, bearing: 0, ...far ? { lon: wrapLon(lon + 180), lat: -lat } : { lon, lat } });
@@ -443,7 +467,7 @@ export class Globe {
 	private wake(): void { this.idle = false; this.dirty = true; if (!this.raf && !this.dead) this.raf = requestAnimationFrame(t => this.tick(t)); }
 
 	private tick(now: number): void {
-		this.raf = 0; this.use();
+		this.raf = 0; if (this.early(now)) { this.raf = requestAnimationFrame(t => this.tick(t)); return; } this.drawnAt = now; this.use();
 		const ms = clamp(now - this.last, 1, 50); this.last = now;
 		if (this.fly) {
 			const { t0, f } = this.fly, t = clamp((performance.now() - t0) / f.ms, 0, 1), ease = t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2;
@@ -467,7 +491,7 @@ export class Globe {
 		// 時刻だけが進む間は、地図の絵はそのまま残し、上に描く物だけを描き直す。日の向きは、1 分進むごとに直す
 		const still = !dirty && !moved && !busy && !this.dirty && Math.abs(this.time - this.paintedAt) < 60000;
 		scene.keep = !still && !this.sight.busy && this.sight.on;
-		if (!still) { this.paint(eye, scene, busy); this.paintedAt = this.time; }
+		if (!still) { this.paint(eye, scene, busy); this.paintedAt = this.time; this.watchPace(now, busy); }
 		const fading = this.write(this.g, eye, scene, false);
 		if (scene.keep) this.sight.send(a => this.gpu.behind(a)).then(again => { if (again && !this.dead) this.wake(); }, e => { if (!this.dead) this.emit("error", `sight: ${(e as Error).message}`); });
 		clearTimeout(this.clock); if ((scene.sky || this.home === EARTH && this.light_) && this.time_ === null) this.clock = setTimeout(() => this.wake(), 30000);   // 実時間：自転の分だけ空が回る
@@ -530,16 +554,16 @@ export class Globe {
 		const spread = eye.flat?.t ?? 0, photo = (1 - smoothstep(0, PEEL, spread)) * (earth && high && this.gpu.hasPhoto ? 1 - clamp((z - this.ball[0]) / (this.ball[1] - this.ball[0]), 0, 1) : 0), sat = earth && this.satellite ? 1 - smoothstep(...SATELLITE.fade, z) : 0;
 		if (tiles && (photo < 1 || spread > 0 || z > this.ball[0] - 0.4) && this.cam.radius > 1.5) {
 			if (this.dest) tiles.aim(this.dest.eye(), this.dest.view.zoom);
-			const picked = tiles.pick(eye, z, clearance, now); tiles.pump(); this.picked = photo < 1 || spread > 0 ? picked : NONE;
+			tiles.lite = this.lite; const picked = tiles.pick(eye, z, clearance, now); tiles.pump(); this.picked = photo < 1 || spread > 0 ? picked : NONE;
 		} else { this.picked = NONE; if (tiles?.stats.loading) tiles.land(); }   // 着地を済ませないと、止まった事にならない（URL が書かれない）
 		// 下敷きが在る間は、細かい段を先に描き、その画素に粗い段を重ねない（それより粗い地面も同じ列に入れる＝下敷きを突き抜けない）。奥行きは変えない＝建物の埋めた足元が地面の上に出ない
-		const { backs, deep } = this.picked, ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, fade: t.fade, rank: t.order <= deep ? t.order + 1 : 255, copy: false, r: t.sphere().r, zooms: this.zooms(eye, t), t })).flatMap(g => eye.flat && torn(chartSpan(eye.flat, g.t.sphere())) ? [g, { ...g, copy: true }] : [g]).sort((a, b) => b.rank - a.rank);
+		const { backs, deep } = this.picked, ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, fade: t.fade, rank: t.order <= deep ? t.order + 1 : 255, copy: false, coarse: this.lite && t.order >= LITE.flat[0] && t.relief < LITE.flat[1] * tileSide(t.order), r: t.sphere().r, zooms: this.zooms(eye, t), t })).flatMap(g => eye.flat && torn(chartSpan(eye.flat, g.t.sphere())) ? [g, { ...g, copy: true }] : [g]).sort((a, b) => b.rank - a.rank);
 		const chosen = this.chosenMesh(), fine = earth && this.models?.view(this.cam.view, this.picked.buildings, now), mark = fine && chosen ? fine.owner(chosen.mesh, chosen.first) : null;
 		const models: Posed[] = fine ? fine.models.map(mesh => ({ mesh, chosen: mesh === mark })) : [], holes: Scene["holes"] = new Map(fine ? fine.holes : []);
 		const specks = earth && !spread && photo < 1 && this.overlays_ && this.swarm_?.pick(eye, now) || []; if (earth && !spread && photo < 1) { models.push(...this.posed()); if (this.overlays_) models.push(...this.swarm_?.posed ?? []); for (const { solids: q, buildings } of this.picked.solids) { if (q!.mesh) models.push({ mesh: q!.mesh, chosen: false }); if (buildings && q!.cover.length) holes.set(buildings, [...holes.get(buildings) ?? [], ...q!.cover]); } }
 		this.sight.on = earth && !eye.flat && z >= BUILDINGS.rise[0] && pitch > SIGHT.pitch && pitch < LABEL_TILT_FADE[1] && this.picked.buildings.length > 0;
 		const standing = [...this.picked.buildings, ...this.picked.trees, ...this.picked.power, ...this.picked.solids];
-		return { eye, scene: { small: this.small, shade: earth && this.light_ && !spread ? sunStrength(sun, eye.ground) : 0, reach: standing.reduce((r, t) => Math.max(r, t.sphere().r), 0), over: earth && this.overlays, keep: this.sight.on, clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, specks, veil: earth && !spread && photo < 1 && this.overlays_ ? this.swarm_?.veil : undefined, graticule: earth && this.graticule ? GRATICULE.alpha * smoothstep(...GRATICULE.from, z) * (1 - smoothstep(...GRATICULE.to, z)) * (spread < 0.5 ? 1 - smoothstep(0, PEEL, spread) : smoothstep(0.995, 1, spread)) : 0, models, holes, ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
+		return { eye, scene: { small: this.small, lite: this.lite, shade: earth && this.light_ && !spread ? sunStrength(sun, eye.ground) : 0, reach: standing.reduce((r, t) => Math.max(r, t.sphere().r), 0), over: earth && this.overlays, keep: this.sight.on, clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, specks, veil: earth && !spread && photo < 1 && this.overlays_ ? this.swarm_?.veil : undefined, graticule: earth && this.graticule ? GRATICULE.alpha * smoothstep(...GRATICULE.from, z) * (1 - smoothstep(...GRATICULE.to, z)) * (spread < 0.5 ? 1 - smoothstep(0, PEEL, spread) : smoothstep(0.995, 1, spread)) : 0, models, holes, ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
 			sky: high && this.gpu.hasSpace ? this.alone(this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_), spread) : null, rise: this.rise, clearance } };
 	}
 
