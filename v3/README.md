@@ -55,4 +55,5 @@ await globe.goTo("moon"); globe.setTime(Date.UTC(2027, 7, 2, 10, 7)); globe.setL
 |---|---|
 | [docs/url.md](docs/url.md) | URL の書き方：場所・時刻・引数の全部 |
 | [docs/features.md](docs/features.md) | 機能ごとの説明：ファイルを開く・地図の道具・日本のデータ・編集・保存・データを足す口・MapLibre 風の口 |
+| [docs/api.md](docs/api.md) | `Globe` の口の全部：使う人の口と、道具の口 |
 | [docs/design.md](docs/design.md) | 作り：ファイルの役割・起動の大きさの予算・v2 から引き継いだ速さ |
