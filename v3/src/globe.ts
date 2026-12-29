@@ -37,6 +37,7 @@ import type { Mercator } from "./mercator.ts";
 import { SHOWN, THEMES } from "./themes.ts";
 import type { Shown, ThemeName } from "./themes.ts";
 export { layersToText, parseLayers, themeOf } from "./themes.ts";
+import { layersToText } from "./themes.ts";
 export type { Shown, ThemeName } from "./themes.ts";
 import type { Feature, Local } from "./overlay.ts";
 export type { Mercator } from "./mercator.ts";
@@ -252,6 +253,15 @@ export class Globe {
 	/** 頁で開いたファイル（1 つだけ・前の物と入れ替わる。`drop/` が作る）。null＝外す */
 	get local(): Local | null { return this.local_; }
 	setLocal(l: Local | null): void { this.unpick(); const said = this.local_?.credit; this.local_ = l; if (said !== l?.credit && this.home === EARTH) this.emit("body", this.body); if (l) this.overlays_ = true; if (l?.raise) void this.gpu.openModels().then(() => this.wake()); const tiles = this.sites.get("earth")!.tiles!; tiles.setLocal(l); tiles.setOver(this.overlays); this.told(); }
+	private lead: Globe | null = null;
+	/** 別の地球儀と、同じコマで同じ視点・時刻を見せ続ける（2 枚を並べて比べる時）。配色・出す物・太陽光・開いたファイルも合わせる。自分の手の動きは受けない。戻り値＝やめる */
+	accompany(lead: Globe): () => void {
+		const same = (): void => {
+			if (this.dead) return; if (this.theme_ !== lead.theme_) this.setTheme(lead.theme_); if (layersToText(this.shown_) !== layersToText(lead.shown_)) this.setShown(lead.shown_);
+			if (this.light_ !== lead.light_) this.setLight(lead.light_); if (this.satellite_ !== lead.satellite_) this.setSatellite(lead.satellite_); if (this.clouds_ !== lead.clouds_) this.setClouds(lead.clouds_); if (this.lite !== lead.lite) this.setLite(lead.lite); if (this.local_ !== lead.local_) this.setLocal(lead.local_); this.flat_ = lead.flat_; this.wake();
+		}, step = (): void => { if (this.dead || JSON.stringify(lead.cam.view) === this.lastView && lead.cam.height === this.cam.height && lead.cam.flat === this.cam.flat) return; cancelAnimationFrame(this.raf); this.dirty = true; this.tick(performance.now()); };
+		this.stopFlight(); this.lead = lead; this.input.locked = true; same(); const undo = [lead.on("sky", same), lead.on("frame", step)]; return () => { undo.forEach(f => f()); this.lead = null; this.input.locked = false; };
+	}
 	private solids = new Set<{ mesh: ModelMesh; pose: Pose | null; key: string; flat: boolean }>();
 	/** 模型や、広い面を立てた物を置く（地球だけ。重ねるデータを隠せば、一緒に消える）。flat＝影を落とさない */
 	addSolid(m: Model, pose: Pose | null, flat = false): Solid {
@@ -589,6 +599,7 @@ export class Globe {
 	}
 	/** 注視点の高さ：開いた時・飛ぶ時は地面へなめらかに寄せる。手で動かす間は据え置き、止まったら見えている地面へ付け直す（目は動かない） */
 	private follow(ms: number): void {
+		const { lead } = this; if (lead) { const { view, height, flat, maxZoom } = lead.cam; Object.assign(this.cam, { view, height, flat, maxZoom }); this.time_ = lead.time_; return; }
 		if (this.trip || this.flat) return;
 		const { cam } = this, v = cam.view;
 		if (this.settle) {

@@ -18,7 +18,14 @@ export interface Mercator {
 	url?: string; pmtiles?: string | Blob; packed?: Packed; /** 位置を付けた IIIF の絵 */ charts?: Chart[];
 	/** WMTS の段の名前（段の番号で引く） */ ids?: string[];
 	/** above より細かい段は、GeoTIFF から要る所だけを読んで作る（絵だけ） */
-	cog?: { from: string | Blob; above: number; stretch?: Awaited<ReturnType<BrowserCog["ensureStretch"]>> };
+	cog?: { from: string | Blob; above: number; stretch?: Awaited<ReturnType<BrowserCog["ensureStretch"]>>; look?: { /** 値の範囲 → 色 */ stretch?: [number, number]; colormap?: string; /** "dualpol"＝2 つの偏波から色を作る */ composite?: string }; /** 署名の付いた URL が切れた時に、新しい物を作ってもらう口 */ renew?: string };
+	/** 濃さ（絵だけ・既定 1） */ alpha?: number; /** 無い所が多い束：無いタイルの代わりに、粗い段を読みに行かない */ sparse?: boolean; /** この上に重ねる絵 */ upon?: Mercator[];
+}
+/** 署名の付いた URL を読む。切れて 403 になったら、新しい URL を 1 度だけ作ってもらって読み直す。from が無ければ、初めに作ってもらう */
+export function renewing(renew: string, from?: string): typeof fetch {
+	let url = from, asking: Promise<void> | null = null;
+	const fresh = (): Promise<void> => asking ??= fetch(renew, { credentials: "omit" }).then(async r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); url = new URL("/proxy?url=" + encodeURIComponent((await r.json() as { download_url: string }).download_url), renew).href; }).finally(() => { asking = null; });
+	return async (_, init) => { if (!url) await fresh(); const r = await fetch(url!, init); if (r.status !== 403) return r; await fresh(); return fetch(url!, init); };
 }
 /** keys＝tileKey の小さい順・at＝その [始まり, 長さ] の並び */
 export interface Packed { keys: Float64Array; at: Float64Array; body: Blob }
@@ -90,16 +97,21 @@ export function grid(order: number, npix: number): { X: Float64Array; Y: Float64
 	return { X, Y, lat: lat0 };
 }
 export class MercatorReader {
-	private m: Mercator; private read: Promise<Read>; private images = new Lru<ImageBitmap | null>(96); private shapes = new Lru<Drawn[]>(48);
-	constructor(m: Mercator) { this.m = m; this.read = m.packed ? Promise.resolve(openPacked(m.packed)) : m.pmtiles ? openPMTiles(m.pmtiles).then(p => p.read) : Promise.resolve(m.url ? openUrl(m.url, m.ids) : async () => null); this.read.catch(() => {}); }
+	private m: Mercator; private read: Promise<Read>; private images = new Lru<ImageBitmap | null>(96); private shapes = new Lru<Drawn[]>(48); private upon: MercatorReader[];
+	constructor(m: Mercator) { this.m = m; this.upon = m.upon?.map(u => new MercatorReader(u)) ?? []; this.read = m.packed ? Promise.resolve(openPacked(m.packed)) : m.pmtiles ? openPMTiles(m.pmtiles).then(p => p.read) : Promise.resolve(m.url ? openUrl(m.url, m.ids) : async () => null); this.read.catch(() => {}); }
 	private outside(z: number, x: number, y: number): boolean { const b = this.m.bounds, n = 2 ** z; return y < 0 || y >= n || !!b && (lonOf((x + 1) / n) < b[0] || lonOf(x / n) > b[2] || latOf(y / n) < b[1] || latOf((y + 1) / n) > b[3]); }
 	private charts: Promise<Charts> | null = null;
 	private tiff: Promise<BrowserCog> | null = null;
-	private source(): Promise<BrowserCog> { const { from, stretch } = this.m.cog!; return this.tiff ??= import("geopbf/cog").then(k => k.openCog(from, { worker: false, memBudget: 3.2e7, ...stretch && { stretch } })).catch(e => { this.tiff = null; throw e; }); }
+	private source(): Promise<BrowserCog> { const { from, stretch, look, renew } = this.m.cog!; return this.tiff ??= import("geopbf/cog").then(k => k.openCog(from, { worker: false, memBudget: 3.2e7, ...look, ...stretch && { stretch }, ...renew && { fetch: renewing(renew) } })).catch(e => { this.tiff = null; throw e; }); }
 	private image(z: number, x: number, y: number): Promise<ImageBitmap | null> { return this.images.get(z + "/" + x + "/" + y, async () => { const { cog, charts } = this.m; if (charts) return this.outside(z, x, y) ? null : (await (this.charts ??= import("./georef.ts").then(k => new k.Charts(charts)))).tile(z, x, y); if (cog && z > cog.above) return this.outside(z, x, y) ? null : (await this.source()).renderXYZ(z, x, y, { size: 256, format: "bitmap" }) as Promise<ImageBitmap | null>; const b = this.outside(z, x, y) ? null : await (await this.read)(z, x, y); return b?.length ? createImageBitmap(new Blob([b as BlobPart])) : null; }); }
 
 	/** order/npix の絵に描く口。何も無ければ draw は無い。lost＝読めなかったタイルが在る */
 	async picture(order: number, npix: number, dpr: number): Promise<{ draw?: (g: Ctx) => boolean; lost: boolean }> {
+		const { m: { alpha }, upon } = this; if (!upon.length && alpha === undefined) return this.one(order, npix, dpr);
+		const [own, ...more] = await Promise.all([this.one(order, npix, dpr), ...upon.map(r => r.picture(order, npix, dpr))]), all = [own, ...more].flatMap(p => p.draw ? [p.draw] : []), thin = own.draw;
+		return { lost: own.lost || more.some(p => p.lost), ...all.length && { draw: (g: Ctx) => all.map(d => { g.save(); if (d === thin) g.globalAlpha = alpha ?? 1; const any = d(g); g.restore(); return any; }).some(Boolean) } };
+	}
+	private async one(order: number, npix: number, dpr: number): Promise<{ draw?: (g: Ctx) => boolean; lost: boolean }> {
 		const { m } = this, { X, Y, lat } = grid(order, npix), round = metersPerPixel(0) * 256 * Math.cos(lat * Math.PI / 180), pixel = tileSide(order) / TEX, vector = m.type === "vector";
 		const need = this.around(X, Y, Math.round(Math.log2(round / pixel / (vector ? 512 * dpr : m.size ?? 256)) - (vector ? 0.2 : 0))); if (!need) return { lost: false };
 		return vector ? this.vectors(need.list, need.z, order, npix, dpr) : this.pixels(need.list, need.z, X, Y);
@@ -121,7 +133,7 @@ export class MercatorReader {
 	async pixels(need: [number, number][], z: number, X: Float64Array, Y: Float64Array): Promise<{ draw?: (g: Ctx) => boolean; lost: boolean }> {
 		let lost = false; const n = 2 ** z, x0 = Math.min(...need.map(t => t[0])), y0 = Math.min(...need.map(t => t[1])), w = Math.max(...need.map(t => t[0])) - x0 + 1, h = Math.max(...need.map(t => t[1])) - y0 + 1;
 		const got = await Promise.all(need.map(async ([x, y]) => {   // 無いタイルは、粗い段の同じ所を引き伸ばす
-			const u = (x % n + n) % n; for (let d = 0; d <= Math.min(4, z - this.m.minZoom); d++) { const im = await this.image(z - d, u >> d, y >> d).catch(() => { lost = true; return null; }); if (im) return { x, y, d, im, u }; } return null;
+			const u = (x % n + n) % n; for (let d = 0; d <= (this.m.sparse ? 0 : Math.min(4, z - this.m.minZoom)); d++) { const im = await this.image(z - d, u >> d, y >> d).catch(() => { lost = true; return null; }); if (im) return { x, y, d, im, u }; } return null;
 		})), there = got.filter(g => !!g); if (!there.length) return { lost };
 		const S = Math.min(Math.max(...there.map(t => t.im.width)), Math.floor(4096 / Math.max(w, h))), cv = new OffscreenCanvas(w * S, h * S), g = cv.getContext("2d", { willReadFrequently: true })!;
 		for (const { x, y, d, im, u } of there) { const k = 2 ** d; g.drawImage(im, u % k * im.width / k, y % k * im.height / k, im.width / k, im.height / k, (x - x0) * S, (y - y0) * S, S, S); }

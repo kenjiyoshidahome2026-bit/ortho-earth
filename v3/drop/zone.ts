@@ -135,6 +135,7 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 	});
 	const all = async (files: File[], at?: [number, number]): Promise<void> => { for (const f of files) await read(f, at); };   // 順に読み、最後の 1 つが残る
 	open.onclick = () => input.click(); input.onchange = () => { back(); void all([...input.files!]); input.value = ""; };
+	globe.on("sky", show);
 	shut.onclick = () => { put(null); player.show(null); show(); }; lift.onclick = () => { globe.setMercator(null); show(); };
 	globe.on("body", show); show();   // URL で敷いたタイルも、ここで外せる
 	let depth = 0; const files = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files"), on = (type: "dragenter" | "dragover" | "dragleave" | "drop", f: (e: DragEvent) => void) => addEventListener(type, e => { if (files(e)) { e.preventDefault(); f(e); } });

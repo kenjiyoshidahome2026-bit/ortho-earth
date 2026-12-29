@@ -3,7 +3,7 @@
 import { openCog } from "geopbf/cog";
 import { apply3, drawImageQuad, placeCorners, quadMapping } from "geopbf/edit/imagequad";
 import type { Corners, QuadImage } from "geopbf/edit/imagequad";
-import { mercX, mercY } from "../src/mercator.ts";
+import { mercX, mercY, renewing } from "../src/mercator.ts";
 import type { Mercator } from "../src/mercator.ts";
 import { boundsOf, gather, plain } from "./tiles.ts";
 
@@ -56,11 +56,13 @@ export async function fromPhoto(file: Blob, name: string, at: [number, number], 
 	const im = await createImageBitmap(file), aspect = im.height / im.width; im.close(); return fromPictures([{ image: file, corners: placeCorners(at, Math.min(2e6, Math.max(5, width)), aspect) }], name);
 }
 
+/** 絵の見せ方と、切れる URL の作り直し方（src/mercator.ts の cog と同じ）・出典 */
+export type CogLook = Pick<NonNullable<Mercator["cog"]>, "look" | "renew"> & { credit?: string };
 /** GeoTIFF（COG も普通の物も）。from＝手元のファイルか URL */
-export async function fromTiff(from: Blob | string, name: string): Promise<Mercator> {
-	const cog = await openCog(from, { worker: false }), [w, s, e, n] = cog.bboxLL, box: Plate["box"] = [mercX(w), Math.max(0, mercY(n)), mercX(e), Math.min(1, mercY(s))], stretch = await cog.ensureStretch();
+export async function fromTiff(from: Blob | string, name: string, { look, renew, credit }: CogLook = {}): Promise<Mercator> {
+	const cog = await openCog(from, { worker: false, ...look, ...renew && { fetch: renewing(renew) } }), [w, s, e, n] = cog.bboxLL, box: Plate["box"] = [mercX(w), Math.max(0, mercY(n)), mercX(e), Math.min(1, mercY(s))], stretch = await cog.ensureStretch();
 	const across = box[2] - box[0], down = box[3] - box[1]; if (!(across > 0 && down > 0)) throw new Error("no shapes");
 	const last = Math.min(24, Math.max(0, Math.ceil(Math.log2(Math.max(cog.width / across, cog.height / down) / 256) - 0.1))), fits = (long: number) => Math.max(0, Math.floor(Math.log2(long / Math.max(across, down) / 256) + 1e-9)), z = last <= fits(LONG) ? last : Math.min(last, fits(LONG / 2));
 	const out = await bake([{ box, async paint(g, z, x, y) { const im = await cog.renderXYZ(z, x, y, { size: 256, format: "bitmap" }) as ImageBitmap | null; if (!im) return false; g.drawImage(im, 0, 0); im.close(); return true; } }], z, 256); cog.close();
-	return { name, ...out, credit: plain(typeof from === "string" ? new URL(from).host : undefined), maxZoom: last, bounds: boundsOf([w, s, e, n]), ...z < last && { cog: { from, above: z, stretch } } };
+	return { name, ...out, credit: credit ?? plain(typeof from === "string" ? new URL(from).host : undefined), maxZoom: last, bounds: boundsOf([w, s, e, n]), ...z < last && { cog: { from, above: z, stretch, look, renew } } };
 }
