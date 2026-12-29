@@ -19,3 +19,4 @@ for (const how of [{}, { skin: true }, { bare: true }]) test(`動く箱だけが
 	const b = at(1); for (let i = 0; i < n; i++) { const w = still(i); if (i >= n / 2) { w[0] += 15; w[2] += up; } near(b(i), w); }
 	const twice = resize(rig, 2), big = twice.rest.slice(); bend(twice, twice.clips[0], 1, big); for (let i = 0; i < n; i++) near(Array.from(big.subarray(9 * i, 9 * i + 3)), b(i).slice(0, 3).map(v => 2 * v), 1e-3);
 });
+test("節の番号でない行き先（__proto__ など）は読まない", () => { const b = mover(10, 30), g = openGlb(b), r = readGltf(g, null); g.json.animations[0].channels.push({ sampler: 0, target: { node: "__proto__", path: "translation" } }); const rig = rigOf(g, r.read, r.spans, r.vertices, r.origin); assert.equal(rig.clips[0].channels.length, 1); bend(rig, rig.clips[0], 1, rig.rest.slice()); assert.equal([].translation, undefined); });
