@@ -1,6 +1,6 @@
 // 開いたファイルを読む worker：V2 と同じ geopbf で、どの形式も GeoPBF にしてから、描ける形に分ける。
 import { createGeopbf } from "geopbf";
-import type { Feature, FeatureCollection } from "geojson";
+import type { ImageFeatureLike } from "geopbf/edit/imagequad";
 import type { Local } from "../src/overlay.ts";
 import type { Mercator } from "../src/mercator.ts";
 import { pack } from "./pack.ts";
@@ -23,8 +23,8 @@ port.onmessage = ({ data }) => void (async () => {
 	if (/\.gpkg$/i.test(name)) { const t = await fromGeoPackage(file, name); if (t) return tiles(t); }
 	let pbf = await geopbf(file, { gint: false, nocache: true, eventTarget: events }), placed: Mercator | undefined;
 	if (pbf.keys?.includes("@image")) {   // KML の重ね絵＝四隅と絵。残りの図形だけを GeoPBF に戻す
-		const [{ fromPictures }, { cornersOf, isImageFeature }] = await Promise.all([import("./images.ts"), import("geopbf/edit/imagequad")]), is = (f: Feature) => isImageFeature(f as never) && f.properties?.["@image"] instanceof Blob, { features } = pbf.geojson as FeatureCollection, own = features.filter(is), rest = features.filter(f => !is(f));
-		if (own.length) placed = await fromPictures(own.map(f => { const o = Number(f.properties!["@opacity"]); return { image: f.properties!["@image"] as Blob, corners: cornersOf(f.geometry as never)!, alpha: o > 0 && o <= 1 ? o : 1 }; }), name, plain(own[0].properties!.attribution));
+		const [{ fromPictures }, { cornersOf, isImageFeature }] = await Promise.all([import("./images.ts"), import("geopbf/edit/imagequad")]), is = (f: ImageFeatureLike) => isImageFeature(f) && f.properties?.["@image"] instanceof Blob, { features } = pbf.geojson as { features: ImageFeatureLike[] }, own = features.filter(is), rest = features.filter(f => !is(f));
+		if (own.length) placed = await fromPictures(own.map(f => { const o = Number(f.properties!["@opacity"]); return { image: f.properties!["@image"] as Blob, corners: cornersOf(f.geometry)!, alpha: o > 0 && o <= 1 ? o : 1 }; }), name, plain(own[0].properties!.attribution));
 		if (placed && !rest.length) return tiles(placed); if (placed) pbf = await geopbf({ type: "FeatureCollection", features: rest } as never, { gint: false, nocache: true, name });
 	}
 	const local = pack(new Uint8Array(pbf.arrayBuffer as ArrayBuffer), name); if (placed) return tiles(placed, local.count ? local : undefined);
