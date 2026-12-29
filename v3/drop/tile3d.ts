@@ -8,12 +8,17 @@ import type { V3 } from "../src/math.ts";
 import { open, unpack } from "./solid.ts";
 import { build, fromGltf, upright } from "./splats.ts";
 import type { Splats } from "./splats.ts";
+import type { Grid } from "./grid.ts";
+import { toGrid } from "./tile-grid.ts";
+import type { Said } from "./tile-grid.ts";
 import { moved, mul, normals, ONE, turned } from "./volume.ts";
-import type { M4 } from "./volume.ts";
+import type { M4, Volume } from "./volume.ts";
 
 export interface Dots { center: V3; data: ArrayBuffer; count: number; gap: number }
-export interface Tile3D { solids: { center: V3; model: Model }[]; dots: Dots[]; splats: Splats[]; credits: string[] }
+export interface Tile3D { solids: { center: V3; model: Model }[]; dots: Dots[]; splats: Splats[]; grids: Grid[]; credits: string[] }
 export type Load = (uri: string) => Promise<Uint8Array>;
+/** 格子を読む時の、tileset の側の決まり */
+export interface Around { said: Said | null; volume: { v: Volume; m: M4 } | null; want: string | null }
 /** 並べる模型の数と、並べた後の頂点の上限 */
 const MOST = 5000, VERTICES = 4e6;
 const text = (b: Uint8Array): string => new TextDecoder().decode(b).replace(/[\0 ]+$/, ""), N = MODEL_STRIDE / 4;
@@ -45,13 +50,13 @@ function column(J: any, bin: Uint8Array, name: string, n: number, type = "FLOAT"
 const quantized = (J: any, bin: Uint8Array, n: number): ArrayLike<number> | null => { const p = column(J, bin, "POSITION", n * 3); if (p) return p; const q = column(J, bin, "POSITION_QUANTIZED", n * 3, "UNSIGNED_SHORT"), o = J.QUANTIZED_VOLUME_OFFSET, s = J.QUANTIZED_VOLUME_SCALE; return q && o && s && Float64Array.from(q, (v, i) => o[i % 3] + v / 65535 * s[i % 3]); };
 
 /** upZ＝asset.gltfUpAxis が Z（模型が初めから Z を上に書いてある） */
-export async function decode(b: Uint8Array, m: M4, upZ: boolean, load: Load): Promise<Tile3D> {
-	const out: Tile3D = { solids: [], dots: [], splats: [], credits: [] }; await one(b, m, upZ, load, out); return out;
+export async function decode(b: Uint8Array, m: M4, upZ: boolean, load: Load, near?: Around): Promise<Tile3D> {
+	const out: Tile3D = { solids: [], dots: [], splats: [], grids: [], credits: [] }; await one(b, m, upZ, load, out, near); return out;
 }
-async function one(b: Uint8Array, m: M4, upZ: boolean, load: Load, out: Tile3D): Promise<void> {
+async function one(b: Uint8Array, m: M4, upZ: boolean, load: Load, out: Tile3D, near?: Around): Promise<void> {
 	const v = new DataView(b.buffer, b.byteOffset, b.byteLength), magic = String.fromCharCode(...b.subarray(0, 4));
-	if (magic === "cmpt") { let o = 16; for (let i = v.getUint32(12, true); i > 0; i--) { const n = v.getUint32(o + 8, true); if (n < 12 || o + n > b.length) throw new Error("the tile is cut short"); await one(b.slice(o, o + n), m, upZ, load, out); o += n; } return; }
-	if (magic !== "b3dm" && magic !== "i3dm" && magic !== "pnts") return model(b, [m], [0, 0, 0], upZ, load, out);
+	if (magic === "cmpt") { let o = 16; for (let i = v.getUint32(12, true); i > 0; i--) { const n = v.getUint32(o + 8, true); if (n < 12 || o + n > b.length) throw new Error("the tile is cut short"); await one(b.slice(o, o + n), m, upZ, load, out, near); o += n; } return; }
+	if (magic !== "b3dm" && magic !== "i3dm" && magic !== "pnts") return model(b, [m], [0, 0, 0], upZ, load, out, near);
 	const head = magic === "i3dm" ? 32 : 28, [fj, fb, bj, bb] = [12, 16, 20, 24].map(o => v.getUint32(o, true)), J = JSON.parse(text(b.subarray(head, head + fj)).trim() || "{}"), bin = b.subarray(head + fj, head + fj + fb), body = b.slice(head + fj + fb + bj + bb), rtc: V3 = J.RTC_CENTER ?? [0, 0, 0];
 	if (magic === "b3dm") return model(body, [m], rtc, upZ, load, out);
 	if (magic === "pnts") {
@@ -72,10 +77,11 @@ async function one(b: Uint8Array, m: M4, upZ: boolean, load: Load, out: Tile3D):
 }
 /** 初めから Z が上の模型：readGltf が Y → Z に回した分を戻す（[x, −z, y] → [x, y, z]） */
 const BACK: M4 = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1];
-async function model(b: Uint8Array, places: M4[], rtc: V3, upZ: boolean, load: Load, out: Tile3D): Promise<void> {
-	const g = open(b); await unpack(g, load); const dots: GltfDots[] = [], splats: GltfSplats[] = [], r = readGltf(g, null, dots, splats), own = g.json.extensions?.CESIUM_RTC?.center ?? [0, 0, 0], shift: M4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, rtc[0] + own[0], rtc[1] + own[1], rtc[2] + own[2], 1], all = places.map(p => mul(mul(p, shift), upZ ? BACK : ONE));
+async function model(b: Uint8Array, places: M4[], rtc: V3, upZ: boolean, load: Load, out: Tile3D, near?: Around): Promise<void> {
+	const g = open(b); await unpack(g, load); const dots: GltfDots[] = [], splats: GltfSplats[] = [], grids: GltfSplats[] = [], r = readGltf(g, null, dots, splats, grids), own = g.json.extensions?.CESIUM_RTC?.center ?? [0, 0, 0], shift: M4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, rtc[0] + own[0], rtc[1] + own[1], rtc[2] + own[2], 1], all = places.map(p => mul(mul(p, shift), upZ ? BACK : ONE));
 	if (r.indices.length) out.solids.push(await (async () => { const { center, ...m } = bake(r, r.origin, all); return { center, model: { ...m, images: (await openPictures(r.images)).images } }; })());
 	for (const d of dots) for (const p of all.slice(0, 50)) { const q = dotsOf(d.p, i => d.c.subarray(3 * i, 3 * i + 3), p, [0, 0, 0]); if (q) out.dots.push(q); }
 	for (const s of splats) { const raw = await fromGltf(s); for (const p of all.slice(0, 50)) out.splats.push(build(raw, mul(p, upright(s.m)))); }
+	for (const s of grids) for (const p of all.slice(0, 50)) { const q = toGrid(s, g.json, mul(p, upright(s.m)), near?.said ?? null, near?.volume ?? null, near?.want); if (q) out.grids.push(q); else console.warn("a voxel grid of an unknown shape"); }
 	for (const c of String(g.json.asset?.copyright ?? "").split(";")) if (c.trim() && !out.credits.includes(c.trim())) out.credits.push(c.trim().slice(0, 120));
 }

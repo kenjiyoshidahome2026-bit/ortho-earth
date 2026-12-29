@@ -68,7 +68,7 @@ export interface Pose { at?: LonLat; height?: number; center?: V3; turn?: Quat }
 /** 地図に置いた立体。move(null)＝隠す */
 export interface Solid { move(p: Pose | null): void; /** 頂点を入れ替える（数と並びは、足した時のまま） */ reshape(v: Float32Array): void; remove(): void }
 /** 見えている所だけを読み続ける物（点群・3D Tiles）。pick＝この視点で描く点（地図を描くたびに呼ぶ）・posed＝pick の後、一緒に描く網・busy＝まだ読んでいる物がある */
-export interface Swarm { pick(eye: Eye, now: number): Speck[]; readonly posed?: Posed[]; /** pick の後、地図に透かして重ねる物 */ readonly veil?: Veil; readonly busy: boolean; readonly credit?: string; destroy(): void }
+export interface Swarm { pick(eye: Eye, now: number): Speck[]; readonly posed?: Posed[]; /** pick の後、地図に透かして重ねる物 */ readonly veil?: Veil; readonly busy: boolean; readonly credit?: string; /** 画面の点に在る物の札 */ hit?(x: number, y: number): Feature | null; destroy(): void }
 export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean; /** 低スペックモード */ lite: boolean }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 開いたファイルか重ねるデータの地物を選んだ・選ぶのをやめた（null） */ feature: Feature | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
 
 const HOME: View = { lon: 137, lat: 36, zoom: 2.6, pitch: 0, bearing: 0 };
@@ -441,7 +441,7 @@ export class Globe {
 	}
 	/** 開いたファイルか重ねるデータの、画面の点に在る地物（指先から 8 px まで） */
 	private async touch(x: number, y: number): Promise<Feature | null> {
-		const own = this.body === "earth" && this.drawing?.hit?.(x, y); if (own) return own;
+		const own = this.body === "earth" && (this.drawing?.hit?.(x, y) ?? (this.overlays_ ? this.swarm_?.hit?.(x, y) : null)); if (own) return own;
 		if (!this.local_ && !this.overlayNames.length && this.mercator_?.type !== "vector" || !this.overlays || this.body !== "earth" || !this.tiles) return null;
 		this.use(); const a = this.march(x, y), b = this.march(x + 6, y), sight = this.sightline(x, y, a) ?? undefined; if (!a && !sight) return null;
 		const [lon, lat] = a ? toLonLat(a) : [NaN, NaN], reach = 8 * Math.min(a && b ? len(sub(b, a)) / 6 : Infinity, metersPerPixel(this.cam.view.zoom) * 4);
