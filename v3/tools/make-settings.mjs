@@ -94,6 +94,7 @@ for (const lang of Object.keys(ui)) {
 	for (const k of ["drag = <b>pan</b>", "wheel = <b>zoom</b>", "twist = <b>rotate</b>", "spread / pinch = <b>zoom</b>", "pull up / down = <b>3D view</b> (tilt)"]) { const cut = s => /^(.*?)\s*[=＝]\s*<b>(.*?)<\/b>/.exec(s).slice(1), to = cut(v2[k]); cut(k).forEach((w, i) => { ui[lang][w] = to[i]; }); }
 	ui[lang].Clouds = { zh: "云", de: "Wolken", nl: "Wolken", pl: "Chmury", ru: "Облака", uk: "Хмари", el: "Σύννεφα", he: "עננים" }[lang] ?? v2.cloud[0].toUpperCase() + v2.cloud.slice(1);
 	ui[lang]["Recent searches"] = v2["Recent searches"]; ui[lang].Tilt = lang === "ja" ? "傾き" : v2.Tilt; ui[lang].Copied = v2.Copied;
+	const sky = read(new URL(`../../apps/clouds/i18n/lang/clouds/${lang}.json`, import.meta.url)); for (const k of ["Images for $1", "Could not load cloud images"]) ui[lang][k] = sky[k];
 	for (const k of ["Sunlight ON", "Sunlight OFF"]) delete ui[lang][k];
 }
 writeFileSync(file, JSON.stringify(ui) + "\n");
