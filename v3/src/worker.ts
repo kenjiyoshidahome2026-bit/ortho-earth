@@ -19,6 +19,7 @@ import { buildStreets } from "./streets.ts";
 import type { Street } from "./streets.ts";
 import type { Sources } from "./sources.ts";
 import type { PlaceStyle } from "./style.ts";
+import { lonLatToXYF, nestOf } from "equaltiles";
 import { byId } from "./bodies.ts";
 import { tilePoint, useBody } from "./math.ts";
 
@@ -49,6 +50,8 @@ export interface Jobs {
 	power: [{ order: number; npix: number }, Props | null];
 	places: [{ order: number; npix: number }, Place[]];
 	streets: [{ order: number; npix: number }, Street[]];
+	/** 地点の並び [経度, 緯度, …] の標高（m）。order＝読む段（束に無ければ、在る一番細かい段） */
+	along: [{ order: number; points: Float64Array }, Float32Array];
 }
 export type Job = keyof Jobs;
 export type Ask = { [K in Job]: { id: number; job: K; q: Jobs[K][0] } }[Job];
@@ -71,6 +74,12 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 		case "hide": return [await hideBuildings(data, m.q.order, m.q.npix, m.q.footprints, m.q.light), []];
 		case "trees": case "power": { const p = await (m.job === "trees" ? buildTrees : buildPower)(data, m.q.order, m.q.npix); return [p, p ? [p.items, p.plots.buffer as ArrayBuffer, ...p.wires ? [p.wires.buffer as ArrayBuffer] : []] : []]; }
 		case "streets": { const l = await buildStreets(data, m.q.order, m.q.npix); return [l, l.map(s => s.line.buffer as ArrayBuffer)]; }
+		case "along": {
+			const { order, points } = m.q, n = 2 ** order, out = new Float32Array(points.length / 2), tiles = new Map<number, { i: number; u: number; v: number }[]>();
+			for (let i = 0; i < out.length; i++) { const f = lonLatToXYF(points[2 * i], points[2 * i + 1]), x = Math.min(n - 1, Math.floor(f.x * n)), y = Math.min(n - 1, Math.floor(f.y * n)), k = nestOf(order, f.face, x, y); let l = tiles.get(k); if (!l) tiles.set(k, l = []); l.push({ i, u: f.x * n - x, v: f.y * n - y }); }
+			await Promise.all([...tiles].map(async ([k, l]) => { const dem = await data.heights(order, k); for (const { i, u, v } of l) out[i] = dem.at(u, v); }));
+			return [out, [out.buffer as ArrayBuffer]];
+		}
 		case "places": {
 			const { order, npix } = m.q, [fs, dem] = await Promise.all([data.places(order, npix), data.heights(order, npix)]), at = tilePoint(order, npix);
 			return [fs.flatMap(f => f.type ? [] : f.parts.map((p): Place => { const [lon, lat] = at(p[0], p[1]); return { lon, lat, h: Math.max(0, dem.at(p[0], p[1])), props: f.props }; })), []];

@@ -13,5 +13,5 @@
 		"skipLibCheck": true,
 		"types": ["@webgpu/types", "vite/client"]
 	},
-	"include": ["src", "app", "save", "maplibre", "drop"]
+	"include": ["src", "app", "save", "maplibre", "drop", "kit"]
 }

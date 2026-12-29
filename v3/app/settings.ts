@@ -2,15 +2,16 @@
 import type { Globe } from "../src/globe.ts";
 import { linked, make } from "./hud.ts";
 import { keepLite } from "./lite.ts";
+import type { Kit, Tool } from "../kit/menu.ts";
 import type { Recent } from "./recent.ts";
 
 const MAC = /Mac/.test(navigator.platform), MOD = MAC ? "⌘" : "Ctrl", ARROWS = "← ↑ ↓ →";
 /** 操作法：[手の動き, 起きる事]。割り当ては src/input.ts。字の無い物（キー）は訳さない */
-const TOUCH: [string[], string][] = [[["drag"], "pan"], [["spread / pinch"], "zoom"], [["twist"], "rotate"], [["pull up / down"], "3D view"]];
-const MOUSE: [string[], string][] = [[["drag"], "pan"], [["wheel"], "zoom"], [["double-click"], "zoom"], [[MOD, "wheel"], "rotate"], [["right drag"], "3D view"], [["Shift", "drag"], "zoom to the box"],
-	[[ARROWS], "pan"], [["Shift", "↑ ↓"], "zoom"], [["Shift", "← →"], "rotate"], [[MOD, "↑ ↓"], "3D view"], [["N"], "North up, flat"], [["/"], "Search places and addresses"], [["H"], "HUD (instruments)"], [["Esc"], "Settings"]];
+const TOUCH: [string[], string][] = [[["drag"], "pan"], [["spread / pinch"], "zoom"], [["twist"], "rotate"], [["pull up / down"], "3D view"], [["long press"], "Menu"]];
+const MOUSE: [string[], string][] = [[["drag"], "pan"], [["wheel"], "zoom"], [["double-click"], "zoom"], [[MOD, "wheel"], "rotate"], [["right drag"], "3D view"], [["right click"], "Menu"], [["Shift", "drag"], "zoom to the box"],
+	[[ARROWS], "pan"], [["Shift", "↑ ↓"], "zoom"], [["Shift", "← →"], "rotate"], [[MOD, "↑ ↓"], "3D view"], [["N"], "North up, flat"], [["/"], "Search places and addresses"], [["H"], "HUD (instruments)"], [["M"], "Measure distance and area"], [["Esc"], "Settings"]];
 /** words＝英語 → その言語（無ければ英語のまま）。戻り値＝閉じる */
-export function buildSettings(button: HTMLElement, box: HTMLDialogElement, list: HTMLElement, help: HTMLElement, globe: Globe, recent: Recent, hud: { readonly on: boolean; set(on: boolean): void }, /** 衛星の絵の束が在る */ pictures: boolean, words: Record<string, string>, lang: string, back: () => void): () => void {
+export function buildSettings(button: HTMLElement, box: HTMLDialogElement, list: HTMLElement, help: HTMLElement, globe: Globe, recent: Recent, hud: { readonly on: boolean; set(on: boolean): void }, kit: Kit, /** 衛星の絵の束が在る */ pictures: boolean, words: Record<string, string>, lang: string, back: () => void): () => void {
 	const t = (s: string) => words[s] ?? s, pad = (n: number) => String(n).padStart(2, "0"), rtl = /^(ar|fa|he|ur)$/.test(lang);
 	const row = (name: string, title: string, ...kids: Node[]) => make("div", { className: "row", title }, make("span", { textContent: t(name) }), ...kids);
 	const toggle = (name: string, title: string, set: (on: boolean) => void): [HTMLElement, HTMLInputElement] => { const i = make("input", { type: "checkbox" }); i.setAttribute("role", "switch"); i.onchange = () => set(i.checked); return [make("label", { className: "row", title: t(title) }, make("span", { textContent: t(name) }), i), i]; };
@@ -20,10 +21,11 @@ export function buildSettings(button: HTMLElement, box: HTMLDialogElement, list:
 	const [flatRow, flat] = toggle("Equal Earth", "Flat world map", on => { close(); void globe.setFlat(on); });   // 開いて平らになる所が見えるよう、画面を閉じる
 	const notes = make("details", { className: "notes" }, make("summary", { textContent: t("Sources and notes") }), ...globe.overlayNotes.map(n => make("p", { dir: "auto" }, ...linked(n))));
 	const front = make("button", { type: "button" }), far = make("button", { type: "button", textContent: t("Far side") }), faces = /* 他の星の分は、情報の札（body.ts）に在る */ make("div", { className: "row" }, front, far);
+	const tool = (name: string, id: Tool): HTMLButtonElement => { const b = make("button", { type: "button", textContent: t(name) }); b.onclick = () => { close(); if (kit.active !== id) kit.toggle(id); }; return b; }, slope = tool("Elevation profile", "profile"), tools = make("div", { className: "row" }, tool("Measure distance and area", "measure"), slope);
 	const shut = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: t("Close") });
 	button.title = `${t("Settings")} (Esc)`; button.ariaLabel = box.ariaLabel = t("Settings"); box.dir = rtl ? "rtl" : "ltr";
 	box.prepend(make("header", {}, make("h2", { textContent: t("Settings") }), shut));   // 星の並びは、この見出しのすぐ下（index.html）
-	list.replaceChildren(row("Date and time", "", zone, now), when, sunRow, figuresRow, satelliteRow, overRow, notes, flatRow, cloudRow, liteRow, recentRow, hudRow, faces);
+	list.replaceChildren(row("Date and time", "", zone, now), when, sunRow, figuresRow, satelliteRow, overRow, notes, flatRow, cloudRow, liteRow, recentRow, hudRow, faces, tools);
 	help.replaceChildren(make("summary", { textContent: t("Controls") }), make("dl", {}, ...(matchMedia("(pointer: coarse)").matches ? TOUCH : MOUSE).flatMap(([by, does]) => [make("dt", {}, ...by.flatMap((k, i) => [...i ? ["＋"] : [], make("kbd", { textContent: t(k) })])), make("dd", { textContent: t(does) })])));
 
 	let editing = false, sliding = false, wait: ReturnType<typeof setTimeout> | undefined;
@@ -35,7 +37,7 @@ export function buildSettings(button: HTMLElement, box: HTMLDialogElement, list:
 		zone.textContent = new Intl.DateTimeFormat(lang, { timeZoneName: "short" }).formatToParts(d).find(p => p.type === "timeZoneName")?.value ?? "";
 		now.ariaPressed = String(globe.live); sun.checked = globe.light; figures.checked = globe.figures; satellite.checked = globe.satellite; over.checked = globe.overlays; overRow.firstElementChild!.textContent = [...globe.overlayNames, globe.mercator?.name, globe.local?.name].filter(Boolean).join(" · ") || "Overlay"; clouds.checked = globe.clouds; flat.checked = globe.flat; lite.checked = globe.lite; past.checked = recent.on; gauges.checked = hud.on;
 		sunRow.title = t(body === "moon" ? "Real sunlight + earthshine on/off (off = evenly lit everywhere)" : "Real sunlight on/off (off = evenly lit everywhere)");
-		front.textContent = t("Day side"); sunRow.hidden = body === "sun"; figuresRow.hidden = globe.flat; faces.hidden = body !== "earth" || globe.view.zoom > 3.2; cloudRow.hidden = flatRow.hidden = body !== "earth"; overRow.hidden = !(globe.overlayNames.length || globe.local || globe.mercator) || body !== "earth"; notes.hidden = overRow.hidden || !globe.overlayNotes.length; satelliteRow.hidden = !pictures || body !== "earth";
+		slope.hidden = globe.heightAt([globe.view.lon, globe.view.lat]) === null; front.textContent = t("Day side"); sunRow.hidden = body === "sun"; figuresRow.hidden = globe.flat; faces.hidden = body !== "earth" || globe.view.zoom > 3.2; cloudRow.hidden = flatRow.hidden = body !== "earth"; overRow.hidden = !(globe.overlayNames.length || globe.local || globe.mercator) || body !== "earth"; notes.hidden = overRow.hidden || !globe.overlayNotes.length; satelliteRow.hidden = !pictures || body !== "earth";
 	};
 	/** 手元の時刻で、日にちと 0 時からの分を合わせる。日にちが打ちかけなら何もしない */
 	const apply = (minutes: number): void => { const [y, m, d] = day.value.split("-").map(Number); if (!day.validity.valid || !d) return; const v = new Date(y, m - 1, d, 0, minutes).getTime(); if (v !== globe.time) globe.setTime(v); };

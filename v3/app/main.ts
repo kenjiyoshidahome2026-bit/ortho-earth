@@ -11,6 +11,7 @@ import { buildFacts } from "./body.ts";
 import { buildBodies, showCredit, showScale } from "./hud.ts";
 import { liteChoice } from "./lite.ts";
 import { buildSettings } from "./settings.ts";
+import { buildKit } from "../kit/menu.ts";
 import { buildCard } from "../drop/card.ts";
 import { remote } from "../drop/remote.ts";
 import { buildDrop, fitTiles } from "../drop/zone.ts";
@@ -49,7 +50,8 @@ try {
 	};
 	if (q.get("hud")) hud.set(true, q.get("hud") !== "mini");
 	addEventListener("keydown", e => { if (e.key.toLowerCase() === "h" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !e.isComposing && !document.querySelector("dialog[open]") && !(e.target as Element).closest?.("input, textarea, select")) hud.set(!hud.on); });
-	const close = buildSettings($("gear"), $("settings") as HTMLDialogElement, $("options"), $("help"), globe, recent, hud, !!sources.satellite, words, lang, () => $("globe").focus({ preventScroll: true })), mark = buildBodies($("bodies"), names, id => { close(); if (id === globe.body) tell(id); void globe.goTo(id); });
+	const kit = buildKit($("globe"), globe, lang, say);
+	const close = buildSettings($("gear"), $("settings") as HTMLDialogElement, $("options"), $("help"), globe, recent, hud, kit, !!sources.satellite, words, lang, () => $("globe").focus({ preventScroll: true })), mark = buildBodies($("bodies"), names, id => { close(); if (id === globe.body) tell(id); void globe.goTo(id); });
 	buildCard($("touched"), globe, lang); const open = buildDrop($("files"), globe, lang, say, () => close());
 	const gate = (spec: string, f: (u: URL) => Promise<void>): void => { try { void f(remote(spec, location.href)); } catch (e) { say((e as Error).message); } };
 	// 点群（?copc=<URL>&copcattr=<出典>）
