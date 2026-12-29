@@ -1,4 +1,5 @@
 // 開いたファイルを読む worker：V2 と同じ geopbf で、どの形式も GeoPBF にしてから、描ける形に分ける。
+import type { CogLook } from "./images.ts";
 import { createGeopbf } from "geopbf";
 import type { ImageFeatureLike } from "geopbf/edit/imagequad";
 import type { Local } from "../src/overlay.ts";
@@ -34,7 +35,7 @@ import { fromGeoPackage, fromMBTiles, fromPMTiles, plain } from "./tiles.ts";
 
 export type Report = { type: "grid"; grid: Grid } | { /** シーン台本 */ type: "scenes"; name: string; script: Script } | CloudReport | TreeReport | { /** 件数の多いサービス：見えている所を see で知らせると、view か far が返る */ type: "follow"; name: string; count: number | null; credit: string; bounds: Box | null } | { type: "view"; local?: Local; lifted: { center: V3; model: Model }[]; count: number } | { type: "far" } | { /** 足す物が無い */ type: "near" } | { type: "progress"; share: number } | { type: "model"; model: Placed } | { type: "splats"; name: string; at: [number, number]; splats: Splats; credit?: string } | { type: "done"; /** 時刻で出たり消えたりする図形（local は、始めの時刻の分） */ moments?: Moments; /** 注釈（local に、その面と線の地が在る） */ notes?: Note[]; /** KML の Tour */ tour?: Script; local?: Local; /** 浮かせた広い面 */ lifted?: { center: V3; model: Model }[]; /** 時刻で動く物 */ timed?: Timed } | { type: "tiles"; notes?: Note[]; /** KML の Tour */ tour?: Script; tiles: Mercator; /** 同じファイルに図形も在る（KML の重ね絵） */ local?: Local; lifted?: { center: V3; model: Model }[]; timed?: Timed } | { type: "error"; message: string };
 /** at・width＝写真や模型を置く所と、写真の横の長さ（メートル）。dropped＝地図の上に落とした。url＝模型だけを読む（CZML） */
-export type Ask = TreeAsk | { file: File; at: [number, number]; dropped: boolean; width: number; /** 力の足りない端末 */ small?: boolean; wish: Wish; cloud: CloudWish; grid?: GridWish } | { cog: string } | { /** 点群の URL */ copc: string; cloud: CloudWish } | { url: string } | { /** URL で開くファイルかフィーチャーサービス */ g: string; at: [number, number]; placed: boolean; /** 模型の向き（度・右回り）と倍率 */ heading: number; scale: number; width: number; small?: boolean; wish: Wish; cloud: CloudWish; grid?: GridWish } | { see: Box | null; zoom: number };
+export type Ask = TreeAsk | { file: File; at: [number, number]; dropped: boolean; width: number; /** 力の足りない端末 */ small?: boolean; wish: Wish; cloud: CloudWish; grid?: GridWish } | ({ cog: string; name?: string } & CogLook) | { /** 点群の URL */ copc: string; cloud: CloudWish } | { url: string } | { /** URL で開くファイルかフィーチャーサービス */ g: string; at: [number, number]; placed: boolean; /** 模型の向き（度・右回り）と倍率 */ heading: number; scale: number; width: number; small?: boolean; wish: Wish; cloud: CloudWish; grid?: GridWish } | { see: Box | null; zoom: number };
 const port = self as unknown as { postMessage(m: Report, t?: Transferable[]): void; onmessage: (e: MessageEvent<Ask | CloudAsk | TwigAsk>) => void };
 const events = new EventTarget(), geopbf = createGeopbf(undefined, { workerFactory: name => new Worker(new URL("./decode.ts", import.meta.url), /* @vite-ignore */ { type: "module", name }) }); let why = "";
 events.addEventListener("ConvertProgress", e => { const { loaded, total } = (e as CustomEvent).detail ?? {}; if (total) port.postMessage({ type: "progress", share: loaded / total }); });
@@ -68,7 +69,7 @@ port.onmessage = ({ data }) => "twig" in data ? void branch(data) : "cloud" in d
 	if ("tree" in data) return openTree(data);
 	if ("copc" in data) return openCloud(data.copc, data.cloud);
 	if ("url" in data) { const r = await fetch(data.url, { credentials: "omit", referrerPolicy: "no-referrer" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return solid(await fromModel(new Uint8Array(await r.arrayBuffer()), data.url, [0, 0], true)); }
-	if ("cog" in data) return tiles(await (await import("./images.ts")).fromTiff(data.cog, new URL(data.cog).pathname.split("/").pop() || data.cog));
+	if ("cog" in data) return tiles(await (await import("./images.ts")).fromTiff(data.cog, data.name ?? (new URL(data.cog).pathname.split("/").pop() || data.cog), data));
 	if ("see" in data) return look(data.see, data.zoom);
 	if ("g" in data) return openUrl(data);
 	return openFile(data);

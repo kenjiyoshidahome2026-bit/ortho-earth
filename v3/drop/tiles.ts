@@ -2,6 +2,7 @@
 import { openPMTiles, tileKey } from "../src/mercator.ts";
 import type { Mercator, Packed } from "../src/mercator.ts";
 import type { SqliteDb } from "geopbf/sqlite";
+import type { CogLook } from "./images.ts";
 import type { Report } from "./worker.ts";
 import { remote } from "./remote.ts";
 
@@ -51,6 +52,12 @@ export async function fromGeoPackage(file: Blob, name: string): Promise<Mercator
 	const zooms = [...new Set(addresses(g.db, t.table, false, false).map(a => a.z))].sort((a, b) => a - b); return { name: text(t.identifier) ?? name, type: "image", minZoom: zooms[0], maxZoom: zooms.at(-1)!, bounds: boundsOf(t.bboxLonLat), size: await image(first), packed };
 }
 
+/** URL の GeoTIFF を、worker で開く */
+export const fromCog = (cog: string, more: { name?: string } & CogLook = {}, signal?: AbortSignal): Promise<Mercator> => new Promise((ok, no) => {
+	const w = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }), end = (): void => { signal?.removeEventListener("abort", stop); w.terminate(); }, stop = (): void => { end(); no(signal!.reason); }; signal?.addEventListener("abort", stop);
+	w.onerror = e => { end(); no(new Error(e.message || "worker")); }; w.onmessage = ({ data: m }: MessageEvent<Report>) => { if (m.type === "progress") return; end(); if (m.type === "tiles") ok(m.tiles); else no(new Error(m.type === "error" ? m.message : "no shapes")); }; w.postMessage({ cog, ...more });
+});
+
 /** 頁の URL の ?xyz=<{z}/{x}/{y} の URL>（&xyzmin= &xyzmax= &xyzattr=<出典>）と ?pmtiles=<URL>・?cog=<GeoTIFF の URL>・?wms=<入口>（&wmslayers=）・?wmts=<GetCapabilities>（&wmtslayer=）・?iiif=<位置の注記>。https（手元の試しは同じ置き場も）だけ */
 export async function fromQuery(q: URLSearchParams): Promise<Mercator | null> {
 	const map = q.get("wms"), matrix = q.get("wmts"), notes = q.get("iiif"), xyz = q.get("xyz") ?? map, pm = q.get("pmtiles"), tif = q.get("cog"), spec = xyz ?? pm ?? tif ?? matrix ?? notes; if (!spec) return null;
@@ -58,7 +65,7 @@ export async function fromQuery(q: URLSearchParams): Promise<Mercator | null> {
 	if (spec === notes) return (await import("./iiif.ts")).fromGeoreference(await (await get()).json(), u.href, u.host);
 	if (spec === matrix) { const m = (await import("./ogc.ts")).wmts(new DOMParser().parseFromString(await (await get()).text(), "text/xml"), u.href, q.get("wmtslayer")); return { name: m.name, type: "image", minZoom: m.minZoom, maxZoom: m.maxZoom, bounds: boundsOf(m.bounds), credit: plain(q.get("xyzattr")?.slice(0, 200)) ?? u.host, url: new URL(m.url, u).href.replace(/%7B/gi, "{").replace(/%7D/gi, "}"), ids: m.ids }; }
 	if (!xyz && pm) return fromPMTiles(u.href, u.host);
-	if (!xyz) return new Promise((ok, no) => { const w = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }); w.onerror = e => no(new Error(e.message || "worker")); w.onmessage = ({ data: m }: MessageEvent<Report>) => { if (m.type === "progress") return; w.terminate(); if (m.type === "tiles") ok(m.tiles); else no(new Error(m.type === "error" ? m.message : "no shapes")); }; w.postMessage({ cog: u.href }); });
+	if (!xyz) return fromCog(u.href);
 	const url = (spec === map ? (await import("./ogc.ts")).wms(u.href, q.get("wmslayers")) : u.href).replace(/%7B/gi, "{").replace(/%7D/gi, "}"); if (!(/\{z\}/.test(url) && /\{x\}/.test(url) && /\{-?y\}/.test(url)) && !/\{(q|quadkey|bbox-epsg-3857|TileMatrix)\}/.test(url)) throw new Error("the URL needs {z}, {x} and {y}");
 	const zoom = (k: string, or: number) => { const v = q.get(k); return v !== null && /^\d+$/.test(v) ? Math.min(24, +v) : or; }, minZoom = zoom("xyzmin", 0);
 	return { name: u.host, type: /\.(pbf|mvt|mlt)(\?|$)/i.test(url) ? "vector" : "image", mlt: /\.mlt(\?|$)/i.test(url), minZoom, maxZoom: Math.max(minZoom, zoom("xyzmax", 18)), credit: plain(q.get("xyzattr")?.slice(0, 200)) ?? u.host, url };
