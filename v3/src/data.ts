@@ -170,11 +170,11 @@ export class Data {
 			catch (e) { problems.push(`${url}: ${(e as Error).message}`); return null; }
 		};
 	}
-	private opened: Promise<Houses> | null = null;
+	private opened: Promise<Houses> | null = null; private far: Vectors | null = null;
 	/** 建物の束の目録を読む。大きい（圧縮して約 0.8 MB）ので、開いた時ではなく、建物が要る所まで寄って初めて呼ばれる。元の束が読めなければ、次に呼ばれた時に読み直す */
 	houses(): Promise<Houses> {
 		return this.opened ??= (async () => {
-			const problems: string[] = [], open = this.opener(problems), l = await Promise.all((this.src.buildings ?? []).map(u => open(u, "vector")));
+			const problems: string[] = [], open = this.opener(problems), [far, ...l] = await Promise.all([this.opener([])(this.src.far ?? null, "vector"), ...(this.src.buildings ?? []).map(u => open(u, "vector"))]); this.far = far && new Vectors(far, 24);
 			if (l[0]) this.blds = l.filter(b => !!b).map(b => new Vectors(b, 6)); else if (l.length) this.opened = null;
 			return { order: l[0]?.maxOrder ?? -1, sources: Object.assign({}, ...l.map(b => (b?.catalog as { sources?: unknown } | undefined)?.sources)), attribution: l.flatMap(b => b?.attribution ? [b.attribution] : []), problems };
 		})();
@@ -222,6 +222,10 @@ export class Data {
 	private async coast(order: number, npix: number): Promise<Found<Layer> | null> {
 		for (const k of this.shore?.orders(order) ?? []) { const l = (await this.shore!.tile(k, up(npix, order - k)).catch(() => null))?.get("earth"); if (l) return { order: k, data: l }; }
 		return null;
+	}
+	/** 遠い建物用の軽いタイル。束が無い・タイルが無い・読めない時は null＝元のタイルを使う */
+	async farBuildings(order: number, npix: number): Promise<Tile | null> {
+		await this.houses(); return this.far?.bundle.maxOrder === order ? this.far.tile(order, npix).catch(() => null) : null;
 	}
 	async buildings(order: number, npix: number): Promise<Tile | null> {
 		if (!this.blds.length) await this.houses();
