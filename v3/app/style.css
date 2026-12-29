@@ -106,7 +106,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #touched small { color: var(--dim); font-size: 11px; }
 #touched dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 6px 0 0; max-height: min(40vh, 280px); overflow: auto; font-size: 12px; line-height: 1.45; }
 #touched dt { max-width: 130px; color: var(--dim); overflow-wrap: anywhere; } #touched dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; user-select: text; }
-#facts { left: 12px; bottom: auto; top: calc(10px + env(safe-area-inset-top)); transform: none; max-width: calc(100vw - 76px); cursor: pointer; }
+/* 左上の列：星の札の下に、計器の盤が並ぶ */
+#left { position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top)); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: calc(100vw - 76px); max-height: calc(100dvh - 56px); pointer-events: none; }
+#left > * { pointer-events: auto; }
+#facts { position: relative; left: auto; bottom: auto; flex: none; transform: none; max-width: 100%; cursor: pointer; }
 #facts .faces { display: flex; gap: 6px; margin: 8px 0 2px; }
 #facts .faces button { min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--ink); font-weight: 600; font-size: 12px; }
 #facts .faces button:hover { background: #f1f4f9; }
@@ -125,3 +128,37 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #player input { flex: 1; min-width: 40px; } #player output { font-variant-numeric: tabular-nums; white-space: nowrap; } #player select { font: inherit; max-width: 96px; min-height: 28px; }
 body.playing #picked, body.playing #touched { bottom: calc(96px + env(safe-area-inset-bottom)); }
 @media (max-width: 520px) { #player { flex-wrap: wrap; justify-content: center; } #player input { order: 1; flex-basis: 100%; } body.playing #picked, body.playing #touched { bottom: calc(126px + env(safe-area-inset-bottom)); } }
+/* 計器の盤（status.ts・設定で入れた時だけ）。毎コマ動く地図の上なので、ぼかしは使わない */
+#hud { box-sizing: border-box; width: 292px; max-width: 100%; min-height: 0; overflow: hidden auto; border: 1px solid var(--border); border-radius: 12px; background: rgba(250, 252, 255, .95); font-variant-numeric: tabular-nums; line-height: 1.4; }
+#hud[hidden], #cover:not(.gone) ~ #left #hud { display: none; }
+#hud button { padding: 0; border: 0; background: none; color: var(--dim); font: inherit; cursor: pointer; }
+#hud .close { position: absolute; top: 2px; right: 2px; width: 28px; height: 28px; font-size: 16px; line-height: 1; }
+#hud .head { position: relative; height: 44px; border-bottom: 1px solid var(--border); }
+#hud .tape { position: absolute; inset: 0 30px; overflow: hidden; -webkit-mask: linear-gradient(90deg, transparent, #000 22% 78%, transparent); mask: linear-gradient(90deg, transparent, #000 22% 78%, transparent); }
+#hud .tape i { position: absolute; left: 50%; bottom: 0; width: 1200px; height: 8px; background: repeating-linear-gradient(90deg, #7d879a 0 1px, transparent 1px 20px); }
+#hud .tape i b { position: absolute; bottom: 9px; width: 40px; margin-left: -20px; text-align: center; font: 500 11px/1 system-ui, sans-serif; color: var(--dim); }
+#hud .tape i b.main { font-weight: 700; color: var(--ink); }
+#hud .tape i b.north { color: #c4473a; }
+#hud .head output { position: absolute; left: 50%; top: 4px; transform: translateX(-50%); font-size: 13px; font-weight: 700; line-height: 1; }
+#hud .head::after { content: ""; position: absolute; left: 50%; bottom: 0; width: 2px; height: 11px; margin-left: -1px; border-radius: 1px; background: #c4473a; }
+#hud .where { display: flex; align-items: center; gap: 8px; padding: 8px 12px 2px; }
+#hud .where output { flex: 1; font-size: 13px; font-weight: 600; white-space: nowrap; }
+#hud .copy { min-width: 28px; min-height: 24px; font-size: 11px; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+#hud dl { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin: 0; padding: 4px 12px 9px; }
+#hud dl div { min-width: 0; } #hud dl .wide { grid-column: 1 / -1; }
+#hud dt { color: var(--dim); font-size: 11px; } #hud dd { margin: 0; unicode-bidi: plaintext; font-size: 13px; font-weight: 600; white-space: nowrap; }
+#hud details { border-top: 1px solid var(--border); }
+#hud summary { display: flex; align-items: center; min-height: 32px; padding: 0 12px; cursor: pointer; font-weight: 600; list-style: none; }
+#hud summary::-webkit-details-marker { display: none; }
+#hud summary::before { content: ""; width: 5px; height: 5px; margin-inline: 1px 9px; border: solid var(--dim); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+#hud details[open] summary::before { transform: translateY(-2px) rotate(45deg); }
+#hud summary output { margin-inline-start: auto; color: var(--dim); font-weight: 500; }
+#hud .plots { padding: 0 12px; touch-action: pan-y; }
+#hud .plot { display: grid; grid-template-columns: 84px 52px 1fr; align-items: center; column-gap: 6px; height: 34px; }
+#hud .plot > span { color: var(--dim); font-size: 11px; line-height: 1.2; overflow-wrap: anywhere; } #hud .plot > output { font-size: 13px; font-weight: 600; text-align: end; white-space: nowrap; } #hud .plot small { margin-inline-start: 2px; color: var(--dim); font-size: 10px; font-weight: 500; }
+#hud .chart { position: relative; height: 28px; border-bottom: 1px solid #c3cad6; direction: ltr; }
+#hud svg { display: block; width: 100%; height: 100%; overflow: visible; fill: none; stroke: #3d6fd1; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#hud .plot span small { display: block; margin: 0; }
+#hud .chart u { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink); }
+#hud .chart u[hidden] { display: none; }
+#hud .foot { display: flex; justify-content: space-between; align-items: center; padding: 2px 12px 6px; color: var(--dim); font-size: 11px; }
