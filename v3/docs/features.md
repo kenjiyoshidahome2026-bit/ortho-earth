@@ -1,0 +1,241 @@
+# V3 の機能
+
+本体の外に在る機能（どれもオプション）の説明。URL の引数は [url.md](url.md)、作りは [design.md](design.md)。
+
+## ファイルを開く（オプション）
+
+- 地図に落とすか、設定の画面の「ファイルを開く」で選ぶ。開けるのは 1 つで、次を開くと入れ替わり、データの範囲へ寄る（v2 と同じ）。口のプログラム（`drop/zone.ts` と、その先）は、設定を開いた時・ファイルを掴んで地図の上へ来た時・URL や道具が頼んだ時に、初めて読む（`app/main.ts`）。読む worker は、初めて開いた時に読み込む。
+- どの形式も、npm の `geopbf`（v2 と同じ読み手）で GeoPBF にしてから描く。GeoJSON・NDJSON・TopoJSON・Shapefile（zip）・KML/KMZ・GPX・CZML・GML・FlatGeobuf・GeoPackage・GeoParquet・CSV/TSV/Excel・DXF・SpatiaLite・FileGDB（zip）・GeoPBF。`.gz` も可。zstd で縮めた GeoParquet は、`fzstd` をその時だけ読んで解く。
+- 本体が知るのは、GeoPBF を入れた `Local`（`src/overlay.ts`）だけ。`globe.setLocal(l)` で全部の worker に渡し、重ねるデータと同じ絵にする。
+- 1.5 MB までは丸ごと 1 つ。それより大きければ、段 6 までは点を間引いた全部、段 7 からは段 8 の升ごとに読む（`drop/pack.ts`）。
+- 面の境をまたぐ大きい地物は、タイルの周りに切ってから描く（`src/clip.ts`）。
+- 地物が自分で持つ色（GeoJSON の simplestyle＝`fill`・`fill-opacity`・`stroke`・`stroke-opacity`・`stroke-width`・`marker-color`。KML の Style も同じ名前で届く）で描く。無い地物は既定の色。引いた時の間引いた形にも、この 6 つの属性だけは残す。
+- 押した地物は青い印で囲み、属性の札を出す（`globe.pick` → 知らせは `feature`）。点・線・面の順に選び、建物より先。ファイルを読み直して当てるのは押した時だけ＝押さない間の負荷は無い。`?over=` のタイルも同じ（引いて集計で描いている間は除く）。札に出す属性は `index.json` の `fields`＝`[属性, 見出し, {値: 見せる字}]` の並びで決め、初めの物が題になる（無ければ全部をそのまま）。
+- 注釈つきの GeoPBF（geoedit で描いた、`@shape`・`@icon`・`@text`・`@fill` など `@` で始まる属性を持つ地物。同じ属性の GeoJSON も）は、描いた時の見た目で出す（`drop/anno.ts`・`notes.ts`。形は geoedit と同じ `geopbf/edit/draw`）。面と線は地図に貼り（v2 は画面に描く＝建物の上に被さる）、印・絵・字・3D のピン・帯（`@poly`）・ぼかした面（`@blur`）は、地名と同じ字の画面に描く。`@tip` はマウスを乗せた時、`@pop` は押した時に出る（許した札だけの HTML）。`@pop` は 1 つずつ、属性の札と同じ所に出す（v2 は吹き出しを幾つでも）。指では、`@pop` が無ければ `@tip` を札に出す。
+
+### 高さの押し出しと模型
+
+- 高さの属性（`height`・`building:levels` など、v2 と同じ名前）を持つ面は立体にする（`src/extrude.ts`）。色は地物の色、無ければ高さで変わる v2 の色。押すと屋根の高さで囲む。面の大きさの真ん中の値が 500 m 未満なら地面に立て、下に重なる地図の建物を隠す。それより大きければ（県・国など）2,000 m の平らな台に載せる。
+- 頁の URL の `?extrude=0` で切る。`?extrude=属性名,倍率` で属性と倍率を選ぶ。`?bottom=` は底の高さ（m の数・`ground`・`drape`）。
+- 模型（`.glb`・1 つで完結した `.gltf`）は、位置を持っていればその場所に、無ければ落とした所の地面に置く（`drop/solid.ts`）。meshopt と Draco の圧縮を解く。開けるのは 1 つ。
+- CZML の模型は軌跡の位置と向きで動く。
+- v2 に在って、まだ無い物：模型を押して選ぶこと、形そのものの混ぜ合わせ（morph。v2 も動かさない）。
+- 模型の中の動き（節の移動・回転・伸び縮みと骨組み）は、落とした GLB なら下の棒で再生・一時停止・動きの選びができ、CZML の模型は `runAnimations` が false でなければ動く。`drop/rig.ts` が頂点を計算し、`drop/dance.ts` が 1 秒に 30 回まで（低スペックモードは 15 回）入れ替える。画面の外・小さすぎる間は休み、動きを減らす設定の端末では止まって始まる。
+- KTX2（Basis Universal）の絵は、npm の `three` に入っている変換器（wasm・約 0.5 MB）で素の画素に解く（`drop/ktx2.ts`）。読むのは、KTX2 を初めて開いた時だけ。3D Tiles と I3S の絵も同じ。圧縮したままでは持たないので、絵のメモリは減らない。
+
+### 取っ手（置いた写真と模型を直す）
+
+- 位置を持たない写真か模型を置くと、すぐ取っ手が出る（`drop/handles.ts`）。真ん中＝動かす、輪の丸＝回す、輪の四角＝大きさ、写真の四隅＝形を合わせる、✓＝終わる。設定の「動かす・大きさを変える」で、もう一度出せる。位置を自分で持つ模型は、設定から出した時だけ。
+- 写真は、つまんでいる間は画面に直に描き、離した時に地図のタイルへ焼き直す。四隅は、へこむ形にはならない。直した位置は保存しない。
+
+### 点の見せ方（混み具合の色・まとめた丸）
+
+- 点だけのファイルは、設定の「点の見せ方」で、点・混み具合の色（ヒートマップ）・まとめた丸から選ぶ（`drop/crowd.ts`・`groups.ts`）。時刻や注釈を持つファイルと、見ている所だけを読むサービスでは出ない。
+- まとめ方は v2 と同じ（半径 50 px、段 14 より寄ればばらばら）。丸を押すと、ばらける所まで寄る。1 つだけの点は、押すと札が出る。
+- 混み具合の広がりと色は v2 と同じ。v2 は点が多いと一面の赤になるので、v3 は今の縮尺で一番混んだ所が赤になるように濃さを合わせる。平らな世界地図では出ない。
+
+### 点群
+
+- LAS・LAZ・COPC（`.copc.laz`）と、それが入った ZIP を落とすか、頁の URL に `?copc=https://…`（`&copcattr=` は出典）を付ける。開けるのは 1 つ。選び方と上限は v2 と同じ。
+- COPC は、画面で点の間が 2 px（力の足りない端末は 3 px）より広い所だけ、要る節を範囲で読む（`drop/swarm.ts` が選び、`drop/cloud.ts` が worker で読む）。普通の LAS/LAZ は丸ごと読んで八分木を作る。2,000 万点まで。描くのは一度に 600 万点（同 200 万点）まで。
+- 色：点が持つ色。無ければ高さの色。`?points=height`・`class`（分類）・`intensity`（強さ）で替える。
+- 座標系：`?crs=EPSG:6677` の指定 → ファイルの中の WKT → GeoTIFF のキー。どれも無ければ、平面直角座標の 19 の系のうち、落とした所（ボタンで開いた時は画面の真ん中）から 60 km 以内に来る一番近い系と見なし、その系を知らせに出す。無ければ開かない。
+- 高さ：標高ならそのまま。楕円体からの高さなら、点群の地面の点が地図の地面に合うように、全体を上げ下げする（v2 はジオイドの表で直す）。
+- 描くのは `src/gpu.ts` の `POINT`：画面に向いた円。地図の建物には隠れる。影は落とさない。
+- v2 に在って、まだ無い物：読んだ節の端末への控え・地面の色を付けることと地面からの高さの色・点の大きさや濃さの指定。
+
+### シーン台本（`.scenes`）と KML のツアー
+
+- `.scenes`（gzip も。`"type":"scenes"` と書いた `.json` も）を落とすか、頁の URL に `?scene=https://…` を付けると上演する。書式は v2 と同じ（`apps/japan-map/demo/scene-format.md`）。KML・KMZ に Tour が在れば、図形を開いてから上演する。
+- 読める物：`view`・`glide`・`fade`（`dissolve` も）・`via`・`pre`・`travel`・`hold`・`orbit`・`rise`・`push`・`time`・`slide`・`look`・`sub`・題と字幕（言語ごと）、台本の `opening`・`ending`・`credit`・`light`・`date`・`utcOffset`・`mobile`・`waitLoading`（20 秒まで待つ）。
+- `drop/scenes.ts` が台本を「何秒の時に、どこから見るか」に直し、`drop/stage.ts` が毎コマ `jumpTo` で動かす（どちらも、開いた時に読み込む）。だから棒で好きな所へ動かせる。地図をつかむと止まり、▶ で続きの視点へ戻って再開する。別のファイルを開くと終わる。
+- 終わると、始める前の画面へ帰る。× で時刻と太陽光も戻る。動きを減らす設定の端末では、止まった状態で始まる。
+- 動く間は着く所を、着いて全部届いたら次の場面を、先に読む（`globe.expect`）。
+- v2 に在って、まだ無い物：`l=`・`c=`（層と札）・`raster`・`preload`。飛行の道と秒は v3 の `flyTo` の物。KML の AnimatedUpdate と音は、v2 と同じく読まない。
+
+### メルカトルのタイル
+
+- EqualTiles とは別の読み手（`src/mercator.ts`。使う時だけ worker が読み込む）。`.pmtiles`・`.mbtiles` を落とすか、頁の URL に `?xyz=https://…/{z}/{x}/{y}.png`（下から数える `{-y}` も可。`&xyzmin=`・`&xyzmax=` は v2 と同じ、`&xyzattr=` は出典の文）か `?pmtiles=https://…` を付ける。
+- 敷けるのは 1 つで、開いたファイルの下に入る。道の線・地名・建物は、その上に残る（v2 と同じ）。入り切りは重ねるデータのスイッチ、外すのは設定の画面のボタン。
+- 絵のタイルは、地面の 1 枚（HEALPix の升）ごとに画素を引き直す。段は画面の細かさで選び、無いタイルは 4 段まで粗い所を引き伸ばす。緯度 85 度より極の側は、メルカトルに無いので下の地図のまま。
+- ベクトルタイル（MVT）は、層の名前から決めた色で描く（style.json は読まない）。押せば属性の札が出る。v2 は MVT の MBTiles を断る。MLT のタイル（PMTiles・MBTiles・`.mlt` の URL）も同じに描く。
+- PMTiles は要る所だけを Range で読む。MBTiles は 1 度だけ全部を読み、番地の順に並べ直す。
+- `?xyz=` の型紙には `{quadkey}`・`{s}`（a〜c）・`{bbox-epsg-3857}`・`{TileMatrix}`〜も書ける。
+- WMS は `?wms=<入口の URL>&wmslayers=<層,層>`、WMTS は `?wmts=<GetCapabilities の URL>&wmtslayer=<層>`（省けば最初の層。ウェブメルカトルの升だけ）。`&xyzattr=` は出典の文。
+- 位置を付けた IIIF の絵（古地図など）は `?iiif=<注記の URL>`（Allmaps の注記も）か、注記の `.json` を落とす。写像と枠の切り抜きは v2 と同じ `geopbf/georef`、引き直しは `src/georef.ts`。
+- 相手のサーバーが他の頁からの読み込み（CORS）を許していないと、何も出ない（わけはブラウザのコンソールに出る）。
+
+### URL で開く（`?g=`）
+
+- 落として開けるファイルなら、どれでも `?g=https://…` で開ける。`gh:user/repo[@版]/道` は GitHub のファイル。https だけ・256 MB まで・相手の CORS の許しが要る（どれも v2 と同じ）。名前に種類が無い URL は、中身の頭で JSON か GeoPBF かを決める。`.pmtiles`・`.tif`・`.copc.laz` は、要る所だけを範囲で読む。
+- 頁の URL に視点が在れば、それを保つ。出典の欄には相手のサーバーの名前が出る。模型は `&at=経度,緯度[,向き[,倍率]]` に置く。
+- フィーチャーサービス（ArcGIS の `…/FeatureServer/0`・`…/MapServer/0` と、OGC API – Features の `…/collections/名前`）も `?g=`。5 万件までは丸ごと、それより多ければ、止まるたびに見えている所の升だけを読み足す（`drop/service.ts`。その範囲が 10 万件を超える間は、寄るまで読まない）。
+- v2 に在って、まだ無い物：読んだ升の端末への控え、鍵の要るサービス（`transformRequest`）。
+
+### 3D Tiles と I3S（`?tiles3d=`・`?i3s=`）
+
+- `?tiles3d=<tileset.json の URL>` と `?i3s=<SceneServer の URL>`（層を指さなければ `layers/0`）。`?g=` に渡しても、`tileset.json` と `SceneServer` は見分ける。開くのは点群と同じく 1 つだけ。
+- 木と中身は worker が読み（`drop/tree.ts`・`tile3d.ts`・`i3s.ts`・`implicit.ts`）、どれを描くかは頁の側が選ぶ（`drop/tileset.ts`。`Swarm` の `posed` で網を渡す）。選び方は v2 と同じ：粗さが画面で 16 px（スマホなどは 24 px）を下回るまで細かくし、子が揃うまでは親を出しておく。GPU に置く量は 512 MB（同 160 MB）までで、越えたら全体を粗くする。
+- 読める中身：b3dm・i3dm（5,000 個まで）・pnts（Draco も）・cmpt・GLB・glTF（点・Draco・meshopt・別のファイルの絵も）、外の tileset、複数の中身、implicit tiling（1.1 と 1.0 の拡張）。I3S は 1.6 からの 3D オブジェクトと統合メッシュで、経緯度の物。形は縮めていない方を読む。
+- 高さ：どちらも、書いてある高さが楕円体からの物なら EGM96（`drop/egm96.bin`）で標高に直す（v2 の URL の口は直さない）。`&t3dh=<m>` を付けると v2 と同じく、直さずにその分を足す。
+- 絵を貼った、向き（法線）の無い面は、どこも同じ明るさで描く。
+- 地図の建物は消えない（v2 と同じ）。v2 に在って、まだ無い物：建物ごとの接地（`&i3sground=terrain`）、絵に書いた地物の番号（写真測量の分類）、implicit の subtree に書いた値。
+- 属性（`drop/traits.ts`）：batch table（階層つきも）と `EXT_mesh_features`・`EXT_structural_metadata`、tileset・組・タイル・中身の metadata を読む。押した地物が青くなり、属性の札が出る。当たりは worker が、属性の在る中身の頂点の控え（`drop/kept.ts`。GPU に置く分とほぼ同じメモリ）で調べる。点群の点は押せない。I3S の属性は読まない（v2 と同じ）。
+- 色分け：設定の「ファイル」の「色分け」で属性を選ぶ。数は小さい順に紫から黄（幅は読んだ分から決まる）、字は 10 色。`&t3dstyle=<style.json の URL>` で Cesium の 3D Tiles Styling（`color`・`show`・`defines`）も使える（`drop/tint.ts`）。正規表現・`vec`・`pointSize` は読まず、半透明は不透明で描く。出さない地物は 1 点に潰すので、影も落とさない。
+
+### Gaussian splat
+
+- `.ply`・`.splat`・`.spz`・`.ksplat`・`.sog` を落とすか `?g=` で開く。3D Tiles の中の物（`KHR_gaussian_splatting`・古い草案・SPZ の圧縮）も描く。550 万個まで。開けるのは点群などと合わせて 1 つ。三角形の `.ply` は読まない。
+- 位置を持たないファイルなので、横は真ん中（中央値）を落とした所に、縦は下から 2% の高さを地面に合わせ、1 単位を 1 m と見なして北を上に置く（v2 はファイルの原点を置く所にする）。向きと倍率は `&at=経度,緯度,向き,倍率`。
+- 読み手（`drop/splat-files.ts`）は `sdk/splat` から写した。`drop/splats.ts` が worker で置く形に直し、`drop/splat-draw.ts` が描く。どれも初めて開いた時に読み込む。
+- 地図を描き終えた後に、奥から順に透かして重ねる。地図の建物と地形には隠れる。並べ替えは GPU で、見る向きか数が変わった時だけ。数は、画面で占める画素の 2 倍まで（濃くて大きい物から）。見る向きで変わる色も描き、力の足りない端末では 1 次までにする。
+- 影は落とさず、押しても選べない。平らな世界地図では描かない。
+
+### 絵（GeoTIFF・GeoPackage・写真・KML の重ね絵）
+
+- どれも落とした時に 1 度だけ小さいメルカトルのタイルに焼き（`drop/images.ts`）、上のタイルと同じ口で敷く。だから敷けるのは、タイルと合わせて 1 つ。描く worker は要る 1 枚だけを読むので、大きい写真でも全部を持たない。
+- GeoTIFF（`.tif`・`.tiff`、頁の URL の `?cog=https://…`）は v2 と同じ `geopbf/cog` で読む。長い辺が 4096 画素を超える物は、引いた時の分だけを焼き、寄った時は元のファイルから要る所だけを読む。位置の情報が無い物と、`geopbf/cog` が知らない座標系は開けない。
+- 写真（png・jpg・webp・gif・avif）は、落とした所を真ん中に、画面の半分の幅・北を上にして置く（v2 と同じ）。長い辺は 4096 画素まで。置いた後は、下の取っ手で動かせる。
+- KMZ の重ね絵（GroundOverlay）は、中に入っている絵だけを貼る。外の URL の絵は枠だけ。同じファイルの図形も一緒に描く。
+- GeoPackage は、絵のタイルの表が在ればそれを、無ければ図形を開く（v2 と同じ）。
+
+### 時刻で動く軌跡（CZML・GPX・KML の Track）
+
+- 時刻の付いた線を抜き出して（`drop/track.ts`）、今の時刻の所に点・絵・名前を、通った所に線を描く（`drop/play.ts`）。残りの図形は、いつもの通り。補間・出ている区間・線の範囲・見た目の決まりは v2 と同じ。慣性系の軌道（人工衛星）も読む。
+- 時計は地球の時刻そのもの（`globe.setRate`）なので、太陽光を入れていれば昼と夜も一緒に動く。CZML に時計が在ればそれ、無ければ全部が入る範囲を 2 分で繰り返す。操る棒は、時刻の付いたファイルを開いている間だけ出る。閉じると、時刻は開く前に戻る。
+- 動くのは字と同じ 2D の canvas だけで、地図の絵は描き直さない（日の向きのために、地図の時刻で 1 分ごとに 1 回）。線の点は 1 本 2 万まで。
+- 9 km より低い所は、地面に潜らないよう地面まで上げる。建物や山の後ろでも隠れない。
+- CZML の面と線は、書いてある色・縁・太さ・高さ（`extrudedHeight`）で描く。色が書いてなければ、いつもの色。地面に沿わせない線は、空中に大円で描く。`availability`・`show` で出入りする物は、出入りがあった時だけ、出ている地物の GeoPBF をつなぎ直して地図に貼る（`drop/moments.ts`。1 秒に 4 回まで）。出入りする県ほど大きい立体だけは、台に載せずに地面へ貼る。
+- v2 に在って、まだ無い物：他の軌跡から見た線（`path.relativeTo`）・線の光や縁の模様。
+
+### 別の標高データ（`?dem=`）
+
+- `?dem=<{z}/{x}/{y} の URL>`・`?dem=<.pmtiles>`（MapLibre の raster-dem。`&demenc=terrarium`（既定）`|mapbox|gsi`・`&demmin=`・`&demmax=`（既定 14））と、`?dem=<layer.json>`（Cesium の quantized-mesh。楕円体の高さを EGM96 で標高に直す。標高で配る物は `&demheights=orthometric`）。`&demattr=<出典>`。名前は v2 と同じ。開いた時にだけ決まる（途中で替えられない）。
+- 山の形・陰影・建物や木の足元・地名の高さが、どれもその標高になる。値の無い所（範囲の外・海・無効の画素）は、いつもの標高のまま。月や火星には効かない。
+- worker が、地面の 1 枚ごとに 129 × 129 の格子へ引き直す（`src/relief.ts`）。quantized-mesh はタイルごとに 128 × 128 の画素へ焼いてから、同じ道を通る（`src/qmesh.ts`）。無いタイルは 3 段粗い所まで探す。
+- v2 に在って、まだ無い物：Cesium ion の鍵で開く口、高さの誇張、`&demdtm=1`（V3 では何も変わらないので読まない）。
+
+### 格子データ（ボクセル）
+
+- NetCDF（`.nc`・classic の CDF-1/2/5）を落とすか `?g=` で開く。Zarr（v2・v3）は `?g=https://…/名前.zarr`。3D Tiles の中の格子（`EXT_primitive_voxels`・`3DTILES_content_voxels`、箱・経緯度・円柱）も描く。開けるのは点群などと合わせて 1 つ。
+- 描き方は 3 つ：霧（値を濃さに）・升・等しい値の面。設定の「ファイル」の下で、描き方と変数を選ぶ。時刻の軸があれば、下の再生の棒で動く。押すと、当たった所の値の札が出る。
+- URL：`&variable=` `&render=volume|blocks|iso` `&opacity=` `&colormap=` `&threshold=` `&clip=`（6 つの 0〜1） `&frames=0,24` `&range=` `&heights=`（下と上の m）。名前は v2 と同じ。
+- 気圧の面は標準大気の高さに直す。間が不ぞろいな高さは、等しい間に引き直す。大きい格子は、長い軸から半分に間引く。
+- 読めない物（v2 も同じ）：NetCDF-4（HDF5）、blosc で縮めた Zarr、`.vox`・`.npy`。
+- 読み手は `drop/grid-files.ts`、描き方は `drop/grid-draw.ts`（地図を描き終えた絵の上に、奥行きを見ながら重ねる）、画面との間は `drop/voxels.ts`。初めて開いた時に読み込む。
+
+### 外の地図の style（`?style=`）
+
+- `?style=<MapLibre の style.json の URL>`（https だけ）で、V3 の地図の代わりにその地図を描く。視点が URL に無ければ、style の `center`・`zoom` へ行く。閉じるボタンか設定の画面で、いつもの地図に戻る。メルカトルのタイルと同じ 1 つの席を使う（同時に 1 つだけ）。
+- 描く層：`background`・`fill`（模様も）・`line`（破線・`line-gap-width`・`line-offset` も）・`circle`・`raster`・`symbol`（点の字と絵・線に沿う字。色を塗り替える絵＝SDF も）・`hillshade`・`color-relief`・`heatmap`。`line-pattern` と `line-gradient` も引く。供給元：`vector`（TileJSON・`tiles`・`pmtiles://`。MVT と MLT）・`raster`・`geojson`。式と古い書き方は、MapLibre の本家の評価器（`@maplibre/maplibre-gl-style-spec`）で読む。
+- `fill-extrusion` の層を持つ style では、V3 の建物・木・鉄塔をそのまま立てる（style の立体は描かない）。持たない style では、V3 の建物も出さない。`background` の無い style は、V3 の地図の上に重ねる。
+- 面と線は worker が地面の 1 枚の絵に焼き（`src/sheet.ts`）、字は地名と同じ 2D の canvas に描く。書体は V3 の物を使う（`glyphs` は読まない。太さと斜体だけ `text-font` の名前から）。山の形・昼夜・文字の重なりの処理は、いつもの地図と同じ。引いた地球（zoom 3 より外）は、いつもの写真。
+- 陰影（`hillshade`）と標高の色（`color-relief`）は、V3 が地面に使っている標高から作る（`src/shading.ts`。式は v2 と同じ）＝style の標高タイルは取りに行かない。別の標高を使うなら `?dem=` を足す。`hillshade-illumination-anchor` は見ず、いつも北が上の向き。
+- 混み具合（`heatmap`）は地面の絵に焼く＝地形に沿い、半径は絵の段ごとの px。v2 と MapLibre は画面で足す。
+- 描けない層は数えて知らせ、わけを console に出す：`image`/`video` の供給元など。他に、線の上の絵の繰り返し・`global-state`・`mapbox://` も、まだ無い。
+
+## 配色と、表示の入り切り
+
+設定の画面で選ぶ。中身は `src/themes.ts`（色と入り切り）と `src/signs.ts`（道路番号の標識）。色と名前は v2 から。
+
+- 配色：標準・白地図・ダーク・地形図・セピア。URL は `?c=mono`・`dark`・`topo`・`sepia`。タイルの絵は標準の色のまま持ち、描く時に陸・水・緑の割合を見分けて塗り替える（`shaders.ts` の `themed`）＝切り替えてもタイルを作り直さない。標準でない間は、引いた所の衛星の絵を使わない（zoom 3 より引いた地球の写真は、どの配色でも同じ）
+- 入り切り：地名（国境と川の名前も）・道路・鉄道（駅名と索道も）・等高線・道路番号。URL は `?l=place,road,rail,contour,shield`（出す物の並び。無ければ地名・道路・鉄道）
+- 等高線：地面の網の標高から、画素ごとに引く。間隔は 15 m から、1 つ引くごとに倍。4 本ごとに濃い線。傾けても出る
+- 標識：道の束の `ref` から。日本は国道のおにぎりと高速の緑の札だけ（県道は出さない）、他の国は白い札。zoom 13 から
+
+## 地図の道具（オプション）
+
+- 右クリック（指なら長押し、キーなら Shift＋F10）で一覧が出る：この地点へ寄る、座標をコピー、距離・面積を測る、断面図。計測と断面図は設定の画面からも、計測は M でも始められる。動かした右ドラッグは、いつも通り回す・傾ける。
+- 道具の本体と文言（`public/kit.json`・25 言語）は、初めて使う時に読む。文言は v2 の訳から `node tools/make-kit.mjs` で作る。
+- 線の引き方は共通：押す＝点、続けて 2 度押す＝終わり、Esc＝終わり→消す→閉じる。使っている間は `globe.claim` で押した点を受け取り、建物や地物は選ばない。線は地図の上の別の canvas に描く＝指を動かすだけでは地図を描き直さない。
+- 計算は v2 と同じ測地線（距離は Vincenty、面積は等積緯度の球面過剰）。楕円体は今見ている星の物なので、月や火星でも測れる。
+- 断面図は 10 m に 1 点（120〜1000 点）。画面に出ている地面ではなく、点の間隔に見合う段を worker が束から読む（`globe.elevations`）。`?dem=` の標高も使う。グラフは PNG、経路は高さの付いた GeoJSON で保存できる。
+- 画面の保存（⌘／Ctrl＋S）は、地図・字・計測の線に出典を焼き込んだ webp（Safari は png）。平面図の印刷（⌘／Ctrl＋P）は、今の中心を真上から北を上に、縮尺 1:2,500〜1:250,000・A4／A3 で組み、PDF は紙の実寸なので 100 % で刷れば縮尺が合う。どちらも指の端末には出さない（v2 と同じ）。
+- 刷る絵は `globe.plan` が写す：カメラを一時だけ紙の大きさに替え、6 倍の望遠で見る（建物が外へ倒れない）。太陽光は切る。写す間、画面は前の絵のまま止まる。
+- QR コード（今の視点の URL と、その URL のコピー）、全画面（Z）、現在地（ボタンか @・もう一度で印を消す）。QR に入るのは 134 バイトまで（v2 と同じ）。
+- v2 にあってまだ無い物：断面で地図を立体に切る表示。
+
+### 日影と見える範囲
+
+- 高さの升目（`kit/surface.ts`）：地形は束の細かい段から（`globe.elevations`）、建物と開いた立体は、真上から写した奥行きから（`globe.tops`）。測る間だけ、画面は前の絵のまま止まり、範囲の建物を細かい形で読む。木は入れない
+- 日影（`shade.ts`）：冬至の 8〜16 時（真太陽時）に影になる時間の段か、その時刻の影。zoom 15 から、画面の範囲（一辺 3 km まで）。測る高さは 1.5・4・6.5 m。外の建物の影も入るよう、300 m 外まで測る。建物の中は数えない
+- 見える範囲（`sight.ts`）：押した所（建物なら屋根）から見える所を塗るか、2 点の見通し線。地球の丸みと大気の屈折（0.13）を入れる。6 km を超える見通し線は、地形だけで測る
+- 計算は `field.ts`（画面に依らない・`tests/field.test.mjs`）。結果は `drape.ts` が、地図の奥行きから地点を戻して地面と屋根に貼る（`globe.setVeil`）
+
+## 画像タイル・衛星画像・2 枚の比較
+
+どれも、右クリックのメニューと設定から使う。
+
+- **画像タイル**（`kit/rasters.ts`・`?r=gsi-photo,flood-max`）：地理院の写真・標準地図・淡色地図・色別標高図のどれか 1 つを下敷きに、陰影起伏図と洪水浸水想定を透かして重ねる。台帳は v2 と同じ。1 つの `Mercator` に `upon`（上に重ねる絵）と `alpha`（濃さ）でまとめる＝開いたファイルのタイルと同じ 1 つの場所を使う。
+- **衛星画像を探す**（`kit/satellite.ts`・`kit/tellus.ts`）：画面の真ん中が写っている日を、Sentinel-2（Earth Search）と Tellus（PALSAR-2・PALSAR・AVNIR-2・GCOM-C の海面水温）から探し、COG を要る所だけ読んで敷く。Tellus の URL は 1 時間で切れるので、403 なら 1 度だけ作り直す（`renewing`）。
+- **2 枚を比べる**（`kit/compare.ts`）：左側にもう 1 つの地球儀を重ね、境目のつまみで見比べる。`globe.accompany(lead)` が、同じコマで同じ視点・時刻・配色に合わせる。左には、台帳の画像か、開いている間に右に敷いた画像を選べる。点群・3D Tiles・模型は左には出ない。地図を 2 つ描くので、開いている間だけ負荷が増える。
+
+## 歩く視点と動画（`kit/walk.ts`・`drop/film.ts`）
+
+- **歩く**：右クリックの「この辺りを歩く」。本体は `globe.stand({ lon, lat, bearing, look, eye })` で人の目の高さに立つだけで、鍵と速さは道具が決める（V2 と同じ：1.4 m/秒・Shift で 3 倍）。壁は、進む先へ線を 1 本飛ばして調べ（`globe.wall`。建物を選ぶ時と同じ仕組み）、1 m 手前で止まる。答えが届くまでは進まない。見るのは地図の建物だけで、落とした模型や点群は通り抜ける。検索などで他へ飛べば、歩くのは終わる。
+- **動画**：シーン台本（`.scenes`・KML の Tour）を開いた時の棒の「⤓」。画面の収録ではなく、`globe.studio()` で 1 コマずつ、見える物が届くのを待って描き、WebCodecs の H.264 と `drop/mp4.ts` で MP4 にする。画面より大きい 4K も焼ける。音（音楽の 1 曲）は長さに合わせて切る。出典は、台本と地図の両方を焼き込む。書く間、画面は前の絵のまま止まる。
+- 試し：`node tests/film.mjs`（この試験の Chromium には H.264 が無いので、符号化だけ作り物）。
+
+## 夜の窓明かりと仕上げ（`kit/finish.ts`・オプション）
+
+- **窓明かり**：設定の「夜の窓明かり」か `?windows=1`。既定は切。太陽光を入れた夜に、建物の壁へ窓の灯りを描く（`globe.setWindows()`・`shaders.ts` の `windows`。格子・点く割合・色は V2 の `cityWin` と同じ）。絵は持たず、画素ごとの計算だけ。形の細かい建物・3D Tiles・模型には点かない（V2 と同じ）。`light` のあるシーン台本では自動で入り、閉じると戻る（`light.cityLights: false` で入れない）。
+- **仕上げ**：`globe.setFinish(finish({ bloom, vignette, fxaa, tonemap, lut }))`。設定の名・既定・範囲・掛ける順は V2 の `map.setPostProcess` と同じ。地図の絵だけに掛かり、字と印には掛からない。画面いっぱいの絵を 1 枚挟むので、要らないコマ（`wanted` が偽）では挟まない。平らな世界地図では掛けない。
+- 窓明かりには、灯りのにじみ（`NIGHT_GLOW`）も掛ける。昼と低スペックモードでは掛けない。V2 とは、にじむ明るさの境だけ違う（0.6 → 0.45。窓が小さく、V2 の値ではほとんどにじまない）。
+
+## 日本のデータ（`japan/`・オプション）
+
+右クリックか設定の「日本のデータ」で、左上の札から 1 つ選んで地図に載せる。載せた物は、落としたファイルと同じ道（`Openers.file`）で開く。見た目（`Dress`）だけを札が決める：属性の値で色を引く `style.by`、札の見出し `fields`、出典 `credit`、範囲の外を捨てる `within`。
+
+- **全国の市区町村**：国勢調査の人口・増減・高齢化など。境と数字は `tools/make-cities.mjs` が 1 つの TopoJSON（約 0.8 MB・`public/japan/`）に焼く。数字を替える時は、色の表だけを替える。
+- **真ん中の市区町村**：町丁目（2015・2020 年）、登記所の地図、農地の区画。登記所の地図は G空間情報センターの配布物を読む。任意座標の筆は遠くに散らばるので、市区町村を囲む箱の外を捨てる。荒川区は任意座標だけなので開かない。
+- **鉄道**：国土数値情報の路線と駅を、新幹線・JR・公営と第三セクター・民鉄に色分けする。
+- **施設と地形の名前**（`japan/names.ts`）：設定の「施設」「地形」。地理院の注記と、V2 の施設の台帳から、画面の範囲の分だけ読む。初めは切ってある。
+- 試し：`node tests/japan.mjs`（網の先の本物を読む。登記所の地図だけは作り物）。
+
+## 図形の編集とクラウド（`edit/`・オプション）
+
+右クリックか設定の「図形を描く・編集する」で、V2 と同じ npm の部品 `geoedit` を載せる。本体（`src/`）は知らない。使うまで読まない（約 60 KB・gzip）。
+
+- **受け渡し**（`edit/open.ts`）：開いているファイルが在ればそれを、無ければ geoedit が端末に控えた前の続きを編集する。× で終えると、結果を開いたファイルとして貼る（`Openers.file`）。描くために属性を替えたファイル（注釈・重ね絵・時刻つき）は、元のままの GeoPBF を `Local.whole` に持たせ、編集で属性を失わない。
+- **確定した図形**（`edit/layer.ts`）：編集の間だけ、地図の上の 1 枚の canvas に描く。画面に掛からない物を飛ばし、画素より細かい曲がりを省く。地図は描き直さない。選んだ物・印・取っ手は geoedit が描く。
+- **編集の間**：真上から見る（`globe.setMaxPitch(0)`）。1 文字のキーと Esc は geoedit の物。右クリックの一覧も geoedit の項目に替わる。URL に `edit=1` が付く（ログインから戻った時に、続きから開くため）。
+- **クラウド**（`edit/cloud.ts`）：V2 と同じ置き場の `/auth`・`/me`（www.ortho-earth.com だけに在る）。保存した物は gzip なので、開く時に解く。
+- **大きいファイル**：64 MB か 200 万頂点を超えると、属性・色・頂点の移動だけ（geoedit の大規模モード・V2 と同じ）。V3 では試していない。
+
+## 保存とオフライン（オプション）
+
+- 設定の画面の「オフライン用に保存」を初めて押した時に `save/` を読む。今の画面の範囲（北を上に真上から見た広さ）を、大きさを見せてから端末（IndexedDB）に取る。1 度に段 12 で 3000 枚まで。
+- 取る側は、地図と同じ読み手に同じタイルを頼ませ、その Range の頼みと答えをそのまま覚える。`public/sw.js`（Service Worker）が、同じ頼みに覚えた答えを返す。束の形式も本体も、保存を知らない。
+- Service Worker は最初の保存の後に付け、最後の範囲を消すと外す。保存しない人には何も増えない。
+- 頁そのものは、組み立てた版（`npm run build`）だけが端末に写る。`npm run dev` では、頁は手元のサーバーが返す。
+- 保存した範囲の地名は、いつもの検索の欄に混ざる（同じ場所は 1 つにまとめる）。住所の検索は通信が要る。
+- 範囲の外は、引いた時の粗いタイルだけが出る。月などの他の星は、標高の束を保存しない（絵の球で出る）。
+
+## データを足す口（`data/`・オプション）
+
+プログラムから配列や GeoJSON を渡して描く。名前と読み方は V2 の `map.addData`・`addCells`・`addH3`・`addContour`・`addScreenGrid`・`addAggregate` と同じ。例は `data/example.html`。
+
+```js
+import { dataLayers } from "/data/index.ts";
+const data = dataLayers(globe);
+data.addData(rows, { kind: "arcs", getSourcePosition: d => d.from, getTargetPosition: d => d.to, getColor: [255, 120, 0] });
+await data.addH3(points, { res: 7, extrude: { height: ["*", ["get", "count"], 100] } });
+```
+
+- **上に描く物**（GPU）：`points`・`arcs`・`trips`・画面の升。`setFilter`・`setBrush`・`setMask` は、作り直さずに効く。`trips` は `setCurrentTime`・`animate`・`useClock`（地図の時計）。地形に隠すのは `depthTest: true` の時だけ。平らな世界地図には出ない。
+- **地面に貼る物**：`polygons`・`paths`・升目（`grid`・`mesh`・`geohash`・`quadkey`・`s2`・`h3`）・等高線。開いたファイルと同じ道（GeoPBF）を通る。
+- **立てる物**：`columns`、`getElevation` のある `polygons`、`extrude` のある升目。不透明。
+- `layer.pick(x, y)` と `data.pick(x, y)` は、渡したデータの 1 つ（`object`）を返す。地図で押した時は、いつもの出来事 `feature` に `from`（層の名前）と `index` が付く。
+- **立体の層**（`data/scene.ts`）：`sceneKinds(data)` を呼ぶと、`addData` の `kind` に `instanced`（同じ形をたくさん）・`billboards`（立つ絵）・`labels3d`（立体の字）が増える。名前と読み方は V2 の `@ortho-earth/scene` と同じ。
+- **three.js**（`data/three.ts`）：`addThree(globe, { origin, setup(THREE, scene, h), update(dt, h) })`。地図の GPUDevice を使い、地図の奥行きで隠れる。単位は m で、x＝東・y＝北・z＝上。V2 と違い、いつも WebGPU で描き、`setup` は頁と同じ所（worker でなく）で動く。`update` が `true` を返す間、描き続ける。three は使う時だけ読む。
+- 自分の種類は `data.kinds.set(名前, (globe, data, options) => layer)`。GPU で描くなら `globe.addExtra({ veil, hit })`、地面に貼るなら `globe.setSheet`。
+
+## MapLibre 風の口（`maplibre/`・オプション）
+
+`import * as maplibregl from "./maplibre/index.ts"` で、MapLibre GL JS の形のまま書ける。例は `npm run dev` で `/maplibre/example.html`。本体は `maplibre/` を知らず、頁（`app/`）も読まない。
+
+- 在る物：`Map`（視点・`flyTo`・`fitBounds`・`project`・出来事・`queryRenderedFeatures`・`setFeatureState`）・`Marker`・`Popup`・`NavigationControl`・`LngLat`・`LngLatBounds`・GeoJSON の源と `fill`・`line`・`circle`・`symbol`（文字だけ）の層・式とフィルタ（旧式も）。
+- zoom は MapLibre の目盛り。画面の中心で同じ縮尺になるよう換算する（`geo.ts`）。
+- 無い物：style.json で地図そのものを描き替えること・ベクトルやラスターの源・アイコン・ヒートマップ・押し出し・集約（cluster）・custom layer。使うと、名前を言って止まる。飛ぶ長さと曲線は v3 が決める（`duration: 0` と `animate: false` は効く）。
+- 層は地図に重ねた 1 枚の 2D canvas へ、地図と同じコマで描く。地形や建物には隠れない（地球の裏側は隠れる）。数千の形までを見込む。
+- 本体に無い事（時刻・天体・平らな地図）は `map.globe` から。

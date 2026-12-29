@@ -18,8 +18,10 @@ import { idsOf, parseIds, stack } from "../kit/rasters.ts";
 import { buildCard } from "../drop/card.ts";
 import { remote } from "../drop/remote.ts";
 import type { Openers } from "../drop/zone.ts";
+import { strangers } from "./params.ts";
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!, q = new URLSearchParams(location.search), src = q.get("src"), lang = (q.get("lang") ?? navigator.language).split("-")[0];
+{ const odd = strangers(q); if (odd.length) console.warn(`[v3] unknown URL parameters: ${odd.join(", ")} (the list is in v3/docs/url.md)`); }
 const say = (text: string): void => { $("message").textContent = text; $("message").hidden = !text; };
 /** 開いた時の幕を上げる */
 const lift = (): void => { const c = $("cover"); c.classList.add("gone"); setTimeout(() => c.remove(), 500); };
@@ -98,6 +100,8 @@ try {
 	// キーは地球儀が持つ＝開いた時と、ボタンを押した後に戻す
 	$("globe").focus({ preventScroll: true }); $("tools").addEventListener("click", () => $("globe").focus({ preventScroll: true }));
 	(window as unknown as { globe: unknown }).globe = globe;   // コンソールから触る
+	// 速さを測る（?bench=1・?bench=<1 場面の秒数>）。幕が上がってから始める
+	if (q.has("bench")) void shown.then(() => globe.ready()).then(() => import("./bench.ts")).then(k => k.bench(globe, $("bench"), Math.min(60, Math.max(2, Number(q.get("bench")) || 6)), lang)).catch((e: Error) => say(e.message));
 } catch (e) {
 	console.error(e); lift();
 	say(e instanceof NoWebGPU ? "This map needs WebGPU. Please open it in a recent version of Chrome, Edge, Safari or Firefox." : `The map could not be opened: ${(e as Error).message}`);

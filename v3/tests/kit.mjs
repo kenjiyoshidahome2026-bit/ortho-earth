@@ -28,6 +28,15 @@ await step("lazy", async () => {
 	const q = await open("#11/35.68/139.75", { query: "lang=en&light=0" }); await q.locator("#gear").click(); await q.locator("#files button").first().waitFor({ timeout: 30000 }); assert.equal(await zone(q), true); await q.context().close();
 });
 
+// 速さを測る（?bench=）：場面を順に動かし、表を出し、元の視点へ戻る
+await step("bench", async () => {
+	const page = await open("#12/35.68/139.76", { query: "lang=en&light=0&bench=2" }); await page.waitForFunction(() => window.benched, null, { timeout: 240000 }); const r = await page.evaluate(() => window.benched);
+	assert.equal(r.seconds, 2); assert.ok(r.rows.length >= 8, `${r.rows.length} scenes`); for (const row of r.rows) assert.ok(row.frames > 1 && row.fps > 0 && row.slow > 0, JSON.stringify(row)); assert.equal(new Set(r.rows.map(x => x.name)).size, r.rows.length);
+	assert.equal(await page.locator("#bench tr").count(), r.rows.length + 1); await page.screenshot({ path: new URL("bench.png", out).pathname });
+	const v = await page.evaluate(() => ({ ...globe.view, light: globe.light, live: globe.live })); assert.ok(Math.abs(v.zoom - 12) < 0.01 && Math.abs(v.lat - 35.68) < 0.01 && !v.light && v.live, JSON.stringify(v));
+	await page.locator("#bench button").last().click(); assert.ok(await page.locator("#bench").isHidden()); await page.context().close();
+});
+
 await step("menu", async () => {
 	const page = await open("#12/35.68/139.76"); await page.mouse.click(400, 300, { button: "right" }); const menu = page.locator(".kit-menu"); await menu.waitFor(); assert.deepEqual(await menu.locator("span").allInnerTexts(), ["この地点へ寄る", "座標をコピー", "距離・面積を測る", "断面図", "日影", "見える範囲", "この辺りを歩く", "衛星画像を探す（日付・雲量）", "日本のデータ", "2 枚を比べる", "図形を描く・編集する", "画面を画像で保存", "平面図を印刷", "この視点をQRで共有", "全画面表示"]); await shot(page, "kit-menu");
 	const want = await page.evaluate(() => globe.unproject(400, 300)); await menu.locator("button").nth(1).click(); await page.waitForTimeout(200); const [lat, lon] = (await page.evaluate(() => navigator.clipboard.readText())).split(", ").map(Number); assert.ok(Math.abs(lat - want[1]) < 1e-6 && Math.abs(lon - want[0]) < 1e-6); assert.match(await page.locator("#message").innerText(), /^コピーしました/);
