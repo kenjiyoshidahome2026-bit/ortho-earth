@@ -65,8 +65,8 @@ export interface Drawing { draw(g: CanvasRenderingContext2D, still: boolean): vo
 export interface Pose { at?: LonLat; height?: number; center?: V3; turn?: Quat }
 /** 地図に置いた立体。move(null)＝隠す */
 export interface Solid { move(p: Pose | null): void; remove(): void }
-/** 点群。pick＝この視点で描く物（地図を描くたびに呼ぶ）・busy＝まだ読んでいる物がある */
-export interface Swarm { pick(eye: Eye, now: number): Speck[]; readonly busy: boolean; readonly credit?: string; destroy(): void }
+/** 見えている所だけを読み続ける物（点群・3D Tiles）。pick＝この視点で描く点（地図を描くたびに呼ぶ）・posed＝pick の後、一緒に描く網・busy＝まだ読んでいる物がある */
+export interface Swarm { pick(eye: Eye, now: number): Speck[]; readonly posed?: Posed[]; readonly busy: boolean; readonly credit?: string; destroy(): void }
 export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 開いたファイルか重ねるデータの地物を選んだ・選ぶのをやめた（null） */ feature: Feature | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
 
 const HOME: View = { lon: 137, lat: 36, zoom: 2.6, pitch: 0, bearing: 0 };
@@ -207,6 +207,10 @@ export class Globe {
 	get swarm(): Swarm | null { return this.swarm_; }
 	setSwarm(s: Swarm | null): void { if (s === this.swarm_) return; this.swarm_?.destroy(); this.swarm_ = s; if (s) this.overlays_ = true; this.told(); if (this.home === EARTH) this.emit("body", this.body); }
 	addPoints(center: V3, data: ArrayBuffer, count: number, gap: number): PointMesh { return this.gpu.addPoints(center, data, count, gap); }
+	/** pick の posed に入れる網を、GPU に送る */
+	addMesh(center: V3, m: Model): ModelMesh { void this.gpu.openModels().then(() => this.wake()); return this.gpu.addModel(center, m); }
+	/** swarm の出典が替わった */
+	credited(): void { if (!this.dead && this.home === EARTH) this.emit("body", this.body); }
 	/** 物が届いたので、描き直す */
 	redraw(): void { this.wake(); }
 	private mercator_: Mercator | null = null;
@@ -519,10 +523,10 @@ export class Globe {
 		const { backs, deep } = this.picked, ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, fade: t.fade, rank: t.order <= deep ? t.order + 1 : 255, copy: false, r: t.sphere().r, zooms: this.zooms(eye, t), t })).flatMap(g => eye.flat && torn(chartSpan(eye.flat, g.t.sphere())) ? [g, { ...g, copy: true }] : [g]).sort((a, b) => b.rank - a.rank);
 		const chosen = this.chosenMesh(), fine = earth && this.models?.view(this.cam.view, this.picked.buildings, now), mark = fine && chosen ? fine.owner(chosen.mesh, chosen.first) : null;
 		const models: Posed[] = fine ? fine.models.map(mesh => ({ mesh, chosen: mesh === mark })) : [], holes: Scene["holes"] = new Map(fine ? fine.holes : []);
-		if (earth && !spread && photo < 1) { models.push(...this.posed()); for (const { solids: q, buildings } of this.picked.solids) { if (q!.mesh) models.push({ mesh: q!.mesh, chosen: false }); if (buildings && q!.cover.length) holes.set(buildings, [...holes.get(buildings) ?? [], ...q!.cover]); } }
+		const specks = earth && !spread && photo < 1 && this.overlays_ && this.swarm_?.pick(eye, now) || []; if (earth && !spread && photo < 1) { models.push(...this.posed()); if (this.overlays_) models.push(...this.swarm_?.posed ?? []); for (const { solids: q, buildings } of this.picked.solids) { if (q!.mesh) models.push({ mesh: q!.mesh, chosen: false }); if (buildings && q!.cover.length) holes.set(buildings, [...holes.get(buildings) ?? [], ...q!.cover]); } }
 		this.sight.on = earth && !eye.flat && z >= BUILDINGS.rise[0] && pitch > SIGHT.pitch && pitch < LABEL_TILT_FADE[1] && this.picked.buildings.length > 0;
 		const standing = [...this.picked.buildings, ...this.picked.trees, ...this.picked.power, ...this.picked.solids];
-		return { eye, scene: { small: this.small, shade: earth && this.light_ && !spread ? sunStrength(sun, eye.ground) : 0, reach: standing.reduce((r, t) => Math.max(r, t.sphere().r), 0), over: earth && this.overlays, keep: this.sight.on, clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, specks: earth && !spread && photo < 1 && this.overlays_ && this.swarm_?.pick(eye, now) || [], graticule: earth && this.graticule ? GRATICULE.alpha * smoothstep(...GRATICULE.from, z) * (1 - smoothstep(...GRATICULE.to, z)) * (spread < 0.5 ? 1 - smoothstep(0, PEEL, spread) : smoothstep(0.995, 1, spread)) : 0, models, holes, ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
+		return { eye, scene: { small: this.small, shade: earth && this.light_ && !spread ? sunStrength(sun, eye.ground) : 0, reach: standing.reduce((r, t) => Math.max(r, t.sphere().r), 0), over: earth && this.overlays, keep: this.sight.on, clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, specks, graticule: earth && this.graticule ? GRATICULE.alpha * smoothstep(...GRATICULE.from, z) * (1 - smoothstep(...GRATICULE.to, z)) * (spread < 0.5 ? 1 - smoothstep(0, PEEL, spread) : smoothstep(0.995, 1, spread)) : 0, models, holes, ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
 			sky: high && this.gpu.hasSpace ? this.alone(this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_), spread) : null, rise: this.rise, clearance } };
 	}
 
