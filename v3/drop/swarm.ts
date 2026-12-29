@@ -1,8 +1,10 @@
 // 点群の、どの節を描くかを選ぶ（頁の側）。画面で点の間が広い節から順に、予算まで。読むのは worker（cloud.ts）。選び方は v2 と同じ。
-import { along, dot, len, sub, unit } from "../src/math.ts";
+import { along, dot, frameAt, len, sub, unit } from "../src/math.ts";
+import type { LonLat } from "../src/math.ts";
 import type { Eye } from "../src/camera.ts";
 import type { PointMesh, Speck } from "../src/gpu.ts";
 import type { Globe, Swarm } from "../src/globe.ts";
+import type { SplatMesh, SplatVeil } from "./splat-draw.ts";
 import type { CloudInfo, Node, Page, Specks } from "./cloud.ts";
 import type { CopcPage } from "@ortho-earth/tile-formats/las";
 
@@ -59,4 +61,11 @@ export class Cluster implements Swarm {
 		if (this.loaded > this.most * 1.2) for (const h of [...this.held.values()].filter(h => h.state === "here" && h.used !== turn).sort((a, b) => a.used - b.used)) { if (this.loaded <= this.most) break; this.loaded -= h.node.count; h.mesh!.destroy(); h.mesh = undefined; h.state = "none"; }
 	}
 	destroy(): void { this.worker.terminate(); for (const h of this.held.values()) h.mesh?.destroy(); this.held.clear(); this.shown = []; }
+}
+/** 開いた Gaussian splat 1 つ。地図の地面の高さに付いていく */
+export class Splat implements Swarm {
+	readonly veil: SplatVeil; readonly credit: string | undefined; readonly busy = false; private mesh: SplatMesh; private at: LonLat; private globe: Globe;
+	constructor(globe: Globe, veil: SplatVeil, mesh: SplatMesh, at: LonLat, credit?: string) { this.globe = globe; this.veil = veil; this.mesh = mesh; this.at = at; this.credit = credit; }
+	pick(): Speck[] { const { center } = this.mesh; this.veil.shown = [{ mesh: this.mesh, center: along(center, frameAt(...this.at).u, this.globe.heightAt(this.at) ?? 0) }]; return []; }
+	destroy(): void { this.veil.destroy(); }
 }

@@ -17,7 +17,7 @@ export async function fromPMTiles(from: string | Blob, name: string): Promise<Me
 	const p = await openPMTiles(from); if (!p.type) throw new Error("the tiles are neither images nor MVT");
 	const bounds = boundsOf(p.bounds), c = bounds ? [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2] : [0, 0]; let size = 256;
 	if (p.type === "image") { const n = 2 ** p.minZoom, y = 0.5 - Math.asinh(Math.tan(c[1] * Math.PI / 180)) / (2 * Math.PI), b = await p.read(p.minZoom, Math.min(n - 1, Math.floor((c[0] / 360 + 0.5) * n)), Math.min(n - 1, Math.floor(y * n))); if (b) size = await image(b); }
-	return { name: text(p.metadata.name) ?? name, type: p.type, minZoom: p.minZoom, maxZoom: p.maxZoom, bounds, credit: plain(p.metadata.attribution), size, pmtiles: from };
+	return { name: text(p.metadata.name) ?? name, type: p.type, mlt: p.mlt, minZoom: p.minZoom, maxZoom: p.maxZoom, bounds, credit: plain(p.metadata.attribution), size, pmtiles: from };
 }
 
 interface Address { z: number; x: number; y: number; /** 同じ物を指す番地は、1 つの中身を分け合う */ id: unknown }
@@ -40,8 +40,8 @@ function addresses(db: SqliteDb, table: string, south: boolean, shared: boolean)
 export async function fromMBTiles(file: Blob, name: string): Promise<Mercator> {
 	const [{ openMBTiles }, { openSqlite }] = await Promise.all([import("geopbf/mbtiles"), import("geopbf/sqlite")]), u8 = new Uint8Array(await file.arrayBuffer()), t = openMBTiles(u8), db = openSqlite(u8), plainTable = db.tables.has("tiles");
 	const { packed, first } = gather(addresses(db, plainTable ? "tiles" : "map", true, !plainTable), a => t.get(a.z, a.x, a.y)); if (!first) throw new Error("no shapes");
-	const format = String(t.format ?? "").toLowerCase(), type = format === "pbf" || format === "mvt" || !/^image\//.test(t.mimeOf(first)) ? "vector" : "image";
-	return { name: text(t.name) ?? name, type, minZoom: t.zooms[0], maxZoom: t.zooms.at(-1)!, bounds: boundsOf(t.bboxLonLat), credit: plain(t.metadata.attribution), size: type === "image" ? await image(first) : undefined, packed };
+	const format = String(t.format ?? "").toLowerCase(), type = format === "pbf" || format === "mvt" || format === "mlt" || !/^image\//.test(t.mimeOf(first)) ? "vector" : "image";
+	return { name: text(t.name) ?? name, type, mlt: format === "mlt", minZoom: t.zooms[0], maxZoom: t.zooms.at(-1)!, bounds: boundsOf(t.bboxLonLat), credit: plain(t.metadata.attribution), size: type === "image" ? await image(first) : undefined, packed };
 }
 /** GeoPackage の絵のタイル。タイルの表が無ければ null（＝図形として読む） */
 export async function fromGeoPackage(file: Blob, name: string): Promise<Mercator | null> {
@@ -61,5 +61,5 @@ export async function fromQuery(q: URLSearchParams): Promise<Mercator | null> {
 	if (!xyz) return new Promise((ok, no) => { const w = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }); w.onerror = e => no(new Error(e.message || "worker")); w.onmessage = ({ data: m }: MessageEvent<Report>) => { if (m.type === "progress") return; w.terminate(); if (m.type === "tiles") ok(m.tiles); else no(new Error(m.type === "error" ? m.message : "no shapes")); }; w.postMessage({ cog: u.href }); });
 	const url = (spec === map ? (await import("./ogc.ts")).wms(u.href, q.get("wmslayers")) : u.href).replace(/%7B/gi, "{").replace(/%7D/gi, "}"); if (!(/\{z\}/.test(url) && /\{x\}/.test(url) && /\{-?y\}/.test(url)) && !/\{(q|quadkey|bbox-epsg-3857|TileMatrix)\}/.test(url)) throw new Error("the URL needs {z}, {x} and {y}");
 	const zoom = (k: string, or: number) => { const v = q.get(k); return v !== null && /^\d+$/.test(v) ? Math.min(24, +v) : or; }, minZoom = zoom("xyzmin", 0);
-	return { name: u.host, type: /\.(pbf|mvt)(\?|$)/i.test(url) ? "vector" : "image", minZoom, maxZoom: Math.max(minZoom, zoom("xyzmax", 18)), credit: plain(q.get("xyzattr")?.slice(0, 200)) ?? u.host, url };
+	return { name: u.host, type: /\.(pbf|mvt|mlt)(\?|$)/i.test(url) ? "vector" : "image", mlt: /\.mlt(\?|$)/i.test(url), minZoom, maxZoom: Math.max(minZoom, zoom("xyzmax", 18)), credit: plain(q.get("xyzattr")?.slice(0, 200)) ?? u.host, url };
 }
