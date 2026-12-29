@@ -18,10 +18,11 @@ import type { Props } from "./props.ts";
 import { buildStreets } from "./streets.ts";
 import type { Street } from "./streets.ts";
 import type { Sources } from "./sources.ts";
+import type { PlaceStyle } from "./style.ts";
 import { byId } from "./bodies.ts";
 import { tilePoint, useBody } from "./math.ts";
 
-export interface Place { lon: number; lat: number; h: number; props: Record<string, any> }
+export interface Place { lon: number; lat: number; h: number; props: Record<string, any>; /** 自分で持つ見た目（外の style の字）。無ければ PLACES[kind] */ look?: PlaceStyle }
 export interface Opened { attribution: string[]; placeOrders: number[]; /** 地図の束の段 */ mapOrders: number[]; /** 引いた時の地名が段 0 に在る */ world: boolean; /** 衛星の絵が読める */ satellite: boolean; /** 重ねるデータの名前 */ overlays: string[]; /** その利用の条件や注意 */ overlayNotes: string[]; powerOrder: number; problems: string[] }
 export interface Solids { model: Model | null; cover: [number, number][] }
 /** 頼みの種類 → [渡す物, 返る物] */

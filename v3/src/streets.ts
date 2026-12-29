@@ -10,7 +10,8 @@ import type { Sight } from "./sight.ts";
 import { NIGHT, SIGHT, STREETS } from "./style.ts";
 
 /** 名前を持つ線 1 本。line＝地球の中心からの位置（m・xyz の並び） */
-export interface Street { kind: number; names: Record<string, string>; line: Float64Array }
+export interface Street { kind: number; names: Record<string, string>; line: Float64Array; /** 自分で持つ見た目（外の style の字）。無ければ STREETS[kind] */ look?: { from: number; to: number; size: number; color: string; halo: string } }
+const lookOf = (s: Street): { from: number; to?: number; size: number; color: string; halo?: string } => s.look ?? STREETS[s.kind];
 
 // ───────── worker の中 ─────────
 
@@ -56,9 +57,9 @@ const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/, LIES = /[\u0000-\u024f�
 /** 1 字ずつ焼いて、回して貼る */
 class Glyphs {
 	private atlas = new Atlas();
-	private key(ch: string, size: number, dpr: number, color: string): string { return `${ch}|${size}|${dpr}|${color}`; }
+	private key(ch: string, size: number, dpr: number, color: string, halo: string): string { return `${ch}|${size}|${dpr}|${color}|${halo}`; }
 	private cell(ch: string, size: number, dpr: number, color: string, halo: string): Cell | null {
-		return this.atlas.get(this.key(ch, size, dpr, color), size * 2 * dpr, size * 2 * dpr, g => {
+		return this.atlas.get(this.key(ch, size, dpr, color, halo), size * 2 * dpr, size * 2 * dpr, g => {
 			g.scale(dpr, dpr); g.font = `500 ${size}px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 2.8;
 			g.strokeStyle = halo; g.strokeText(ch, size, size); g.fillStyle = color; g.fillText(ch, size, size);
 		});
@@ -67,7 +68,7 @@ class Glyphs {
 	left = 0;
 	/** 全部の字が焼けているか。まだなら、残りの数だけ焼いておく */
 	ready(chars: string[], size: number, dpr: number, color: string, halo: string): boolean {
-		for (const ch of chars) if (!this.atlas.has(this.key(ch, size, dpr, color))) { if (this.left <= 0) return false; this.left--; this.cell(ch, size, dpr, color, halo); }
+		for (const ch of chars) if (!this.atlas.has(this.key(ch, size, dpr, color, halo))) { if (this.left <= 0) return false; this.left--; this.cell(ch, size, dpr, color, halo); }
 		return true;
 	}
 	draw(g: Ctx, ch: string, x: number, y: number, a: number, size: number, dpr: number, color: string, halo: string): void {
@@ -100,7 +101,7 @@ export class Streets {
 		if (veil <= 0.01 || !tiles.length) return false;
 		const tx = eye.w / 2 / eye.focal, ty = eye.h / 2 / eye.focal, far = eye.dist * (6 - 4.5 * smoothstep(30, 60, pitch)), list: { it: Item; k: number; at: V3; spot: Spot | undefined; rank: number }[] = [];
 		for (const t of tiles) for (const it of this.read(t, g)) {
-			const st = STREETS[it.s.kind]; if (zoom < st.from) continue;
+			const st = lookOf(it.s); if (zoom < st.from || zoom > (st.to ?? 99)) continue;
 			const v = sub(it.center, eye.pos), z = dot(v, eye.fwd), { r } = it, total = it.run[it.run.length - 1], scale = eye.focal / Math.max(eye.dist, len(v) - r);
 			if (total * scale < it.width * st.size || z < -r || len(v) - r > far || Math.abs(dot(v, eye.right)) - r * 1.5 > (z + r) * tx || Math.abs(dot(v, eye.up)) - r * 1.5 > (z + r) * ty) continue;
 			// 置く所は線の 2 等分・4 等分…の点。寄るほど間の点が増えるだけ＝前からの名前は動かない
@@ -114,13 +115,13 @@ export class Streets {
 		const placed = new Map<string, [number, number][]>(); let count = 0, tries = 0, fading = false; const pens: { line: Glyph[]; alpha: number; size: number; color: string; halo: string }[] = []; (this.glyphs ??= new Glyphs()).left = still ? Infinity : 12;
 		for (const { it, k, at, spot } of list) {
 			if (count >= 120 || tries >= 600) break;
-			const st = STREETS[it.s.kind], here = toScreen(eye, at)!, same = placed.get(it.text);
+			const st = lookOf(it.s), here = toScreen(eye, at)!, same = placed.get(it.text);
 			if (same?.some(p => Math.hypot(p[0] - here[0], p[1] - here[1]) < STREETS_GAP * 0.8)) continue;
 			const behind = !!sight?.hidden(`${it.text}|${at.map(Math.round)}`, eye, at, here, SIGHT.street, !!spot && spot.alpha > 0); if (behind && !spot) continue;
 			tries++; const s = spot ?? { alpha: 0, seen: 0, back: false }, line = layout(it, k, eye, st.size, s, !!spot); if (!line) continue;
 			const h = st.size * 0.55, mine = line.map(c => [c.x - h, c.y - h, c.x + h, c.y + h] as const), fits = !behind && !mine.some(m => m[0] < 0 || m[1] < 0 || m[2] > eye.w || m[3] > eye.h || boxes.some(o => o[0] < m[2] && o[2] > m[0] && o[1] < m[3] && o[3] > m[1]));
 			if (fits) { boxes.push(...mine); count++; if (same) same.push([here[0], here[1]]); else placed.set(it.text, [[here[0], here[1]]]); }
-			const night = dark(at), color = night ? NIGHT.text : st.color, halo = night ? NIGHT.halo : "#ffffff"; if (!this.glyphs.ready(it.chars, st.size, dpr, color, halo)) { fading = true; continue; }
+			const night = dark(at), color = night ? NIGHT.text : st.color, halo = night ? NIGHT.halo : st.halo ?? "#ffffff"; if (!this.glyphs.ready(it.chars, st.size, dpr, color, halo)) { fading = true; continue; }
 			s.alpha = Math.max(0, Math.min(1, s.alpha + (fits ? step : -step))); s.seen = f; if (s.alpha <= 0) continue;
 			it.spots.set(k, s); if (s.alpha < 1) fading = true;
 			pens.push({ line, alpha: s.alpha * veil, size: st.size, color, halo });

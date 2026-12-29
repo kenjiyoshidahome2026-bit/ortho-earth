@@ -205,6 +205,14 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - worker が、地面の 1 枚ごとに 129 × 129 の格子へ引き直す（`src/relief.ts`）。quantized-mesh はタイルごとに 128 × 128 の画素へ焼いてから、同じ道を通る（`src/qmesh.ts`）。無いタイルは 3 段粗い所まで探す。
 - v2 に在って、まだ無い物：Cesium ion の鍵で開く口、高さの誇張、`&demdtm=1`（V3 では何も変わらないので読まない）。
 
+### 外の地図の style（`?style=`）
+
+- `?style=<MapLibre の style.json の URL>`（https だけ）で、V3 の地図の代わりにその地図を描く。視点が URL に無ければ、style の `center`・`zoom` へ行く。閉じるボタンか設定の画面で、いつもの地図に戻る。メルカトルのタイルと同じ 1 つの席を使う（同時に 1 つだけ）。
+- 描く層：`background`・`fill`（模様も）・`line`（破線・`line-gap-width`・`line-offset` も）・`circle`・`raster`・`symbol`（点の字と絵・線に沿う字）。供給元：`vector`（TileJSON・`tiles`・`pmtiles://`。MVT と MLT）・`raster`・`geojson`。式と古い書き方は、MapLibre の本家の評価器（`@maplibre/maplibre-gl-style-spec`）で読む。
+- `fill-extrusion` の層を持つ style では、V3 の建物・木・鉄塔をそのまま立てる（style の立体は描かない）。持たない style では、V3 の建物も出さない。`background` の無い style は、V3 の地図の上に重ねる。
+- 面と線は worker が地面の 1 枚の絵に焼き（`src/sheet.ts`）、字は地名と同じ 2D の canvas に描く。書体は V3 の物を使う（`glyphs` は読まない。太さと斜体だけ `text-font` の名前から）。山の形・昼夜・文字の重なりの処理は、いつもの地図と同じ。引いた地球（zoom 3 より外）は、いつもの写真。
+- 描けない層は数えて知らせ、わけを console に出す：`hillshade`・`heatmap`・`color-relief`・`image`/`video` の供給元・`line-pattern`・`line-gradient`。他に、色を塗り替える絵（SDF）・線の上の絵の繰り返し・`global-state`・`mapbox://` も、まだ無い。
+
 ## 保存とオフライン（オプション）
 
 - 設定の画面の「オフライン用に保存」を初めて押した時に `save/` を読む。今の画面の範囲（北を上に真上から見た広さ）を、大きさを見せてから端末（IndexedDB）に取る。1 度に段 12 で 3000 枚まで。

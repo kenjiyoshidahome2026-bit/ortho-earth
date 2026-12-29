@@ -9,9 +9,10 @@ import { distance, items, paintItems, unfold } from "./overlay.ts";
 import type { Feature, Item, Look } from "./overlay.ts";
 import type { BrowserCog } from "geopbf/cog";
 import type { Chart, Charts } from "./georef.ts";
+import type { Sheet } from "./sheet.ts";
 
 export interface Mercator {
-	name: string; type: "image" | "vector"; /** ベクトルタイルの中身が MVT でなく MLT（MapLibre Tile） */ mlt?: boolean; minZoom: number; maxZoom: number; /** 西・南・東・北 */ bounds?: [number, number, number, number]; credit?: string;
+	name: string; /** style＝外の地図の style（sheet.ts） */ type: "image" | "vector" | "style"; sheet?: Sheet; /** ベクトルタイルの中身が MVT でなく MLT（MapLibre Tile） */ mlt?: boolean; minZoom: number; maxZoom: number; /** 西・南・東・北 */ bounds?: [number, number, number, number]; credit?: string;
 	/** 絵のタイルの 1 辺（画素・既定 256） */ size?: number;
 	/** どれか 1 つ：{z} {x} {y}（下から数えるなら {-y}。{quadkey}・{s}・WMS の {bbox-epsg-3857}・WMTS の {TileMatrix} {TileRow} {TileCol} も）の URL・PMTiles の URL か中身・番地の順に並べた中身（MBTiles から作る） */
 	url?: string; pmtiles?: string | Blob; packed?: Packed; /** 位置を付けた IIIF の絵 */ charts?: Chart[];
@@ -27,7 +28,7 @@ type Read = (z: number, x: number, y: number) => Promise<Uint8Array | null>;
 export const tileKey = (z: number, x: number, y: number): number => (4 ** z - 1) / 3 + y * 2 ** z + x;
 export const mercX = (lon: number): number => lon / 360 + 0.5;
 export const mercY = (lat: number): number => 0.5 - Math.asinh(Math.tan(clamp(lat, -89.9, 89.9) * Math.PI / 180)) / (2 * Math.PI);
-const lonOf = (x: number): number => (x - 0.5) * 360, latOf = (y: number): number => Math.atan(Math.sinh((0.5 - y) * 2 * Math.PI)) * 180 / Math.PI;
+export const lonOf = (x: number): number => (x - 0.5) * 360, latOf = (y: number): number => Math.atan(Math.sinh((0.5 - y) * 2 * Math.PI)) * 180 / Math.PI;
 
 export const gunzip = async (b: Uint8Array): Promise<Uint8Array> => b[0] === 0x1f && b[1] === 0x8b ? new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()) : b;
 interface Entry { tileId: number; offset: number; length: number; /** 0＝下の目録 */ runLength: number }
@@ -76,12 +77,18 @@ const KINDS: [RegExp, string][] = [[/water|ocean|river|lake|sea|coast|水|海|�
 export const colorOf = (layer: string): string => KINDS.find(([r]) => r.test(layer))?.[1] ?? OTHERS[[...layer].reduce((n, c) => (n * 31 + c.codePointAt(0)!) >>> 0, 7) % OTHERS.length];
 const lookFor = (layer: string): Look => { const c = colorOf(layer); return { fill: c, alpha: 0.3, line: c, lineAlpha: 0.75, width: 1, dot: c }; };
 
-interface Drawn { item: Item; layer: string; props: Record<string, unknown>; shape: Feature["shapes"][number] }
+export interface Drawn { item: Item; layer: string; props: Record<string, unknown>; id?: unknown; shape: Feature["shapes"][number] }
 /** 絵を引き直す時、メルカトルの位置を正しく出す間隔（画素）。間は 1 次で埋める */
 const STEP = 8, N = TEX / STEP;
 /** 地面の 1 枚のために読むタイルの数の上限。これより多く要る＝束の一番粗い段でも細かすぎる所は、描かない */
 const MOST = 64;
 
+/** 地面の 1 枚の格子の、メルカトルの位置（x は日付変更線の向こうへ続く）と、真ん中の緯度 */
+export function grid(order: number, npix: number): { X: Float64Array; Y: Float64Array; lat: number } {
+	const at = tilePoint(order, npix), [lon0, lat0] = at(0.5, 0.5), X = new Float64Array((N + 1) ** 2), Y = new Float64Array((N + 1) ** 2);
+	for (let r = 0, i = 0; r <= N; r++) for (let c = 0; c <= N; c++, i++) { const [lon, lat] = at(c / N, r / N); X[i] = mercX(lon0 + ((lon - lon0 + 540) % 360 + 360) % 360 - 180); Y[i] = mercY(lat); }
+	return { X, Y, lat: lat0 };
+}
 export class MercatorReader {
 	private m: Mercator; private read: Promise<Read>; private images = new Lru<ImageBitmap | null>(96); private shapes = new Lru<Drawn[]>(48);
 	constructor(m: Mercator) { this.m = m; this.read = m.packed ? Promise.resolve(openPacked(m.packed)) : m.pmtiles ? openPMTiles(m.pmtiles).then(p => p.read) : Promise.resolve(m.url ? openUrl(m.url, m.ids) : async () => null); this.read.catch(() => {}); }
@@ -93,12 +100,13 @@ export class MercatorReader {
 
 	/** order/npix の絵に描く口。何も無ければ draw は無い。lost＝読めなかったタイルが在る */
 	async picture(order: number, npix: number, dpr: number): Promise<{ draw?: (g: Ctx) => boolean; lost: boolean }> {
-		const { m } = this, at = tilePoint(order, npix), [lon0, lat0] = at(0.5, 0.5), X = new Float64Array((N + 1) ** 2), Y = new Float64Array((N + 1) ** 2);
-		for (let r = 0, i = 0; r <= N; r++) for (let c = 0; c <= N; c++, i++) { const [lon, lat] = at(c / N, r / N); X[i] = mercX(lon0 + ((lon - lon0 + 540) % 360 + 360) % 360 - 180); Y[i] = mercY(lat); }
-		const round = metersPerPixel(0) * 256 * Math.cos(lat0 * Math.PI / 180), pixel = tileSide(order) / TEX, vector = m.type === "vector";
-		let z = clamp(Math.round(Math.log2(round / pixel / (vector ? 512 * dpr : m.size ?? 256)) - (vector ? 0.2 : 0)), m.minZoom, m.maxZoom), need = this.need(X, Y, z); while (need.size > MOST && z > m.minZoom) need = this.need(X, Y, --z);
-		if (!need.size || need.size > MOST) return { lost: false };
-		return vector ? this.vectors([...need.values()], z, order, npix, dpr) : this.pixels([...need.values()], z, X, Y);
+		const { m } = this, { X, Y, lat } = grid(order, npix), round = metersPerPixel(0) * 256 * Math.cos(lat * Math.PI / 180), pixel = tileSide(order) / TEX, vector = m.type === "vector";
+		const need = this.around(X, Y, Math.round(Math.log2(round / pixel / (vector ? 512 * dpr : m.size ?? 256)) - (vector ? 0.2 : 0))); if (!need) return { lost: false };
+		return vector ? this.vectors(need.list, need.z, order, npix, dpr) : this.pixels(need.list, need.z, X, Y);
+	}
+	/** 絵に掛かるタイル。want＝欲しい段（束に無ければ近い段・数が多すぎれば粗い段）。無ければ null */
+	around(X: Float64Array, Y: Float64Array, want: number): { z: number; list: [number, number][] } | null {
+		const { m } = this; let z = clamp(want, m.minZoom, m.maxZoom), need = this.need(X, Y, z); while (need.size > MOST && z > m.minZoom) need = this.need(X, Y, --z); return !need.size || need.size > MOST ? null : { z, list: [...need.values()] };
 	}
 	/** 絵に掛かる、段 z のタイル（x は日付変更線の向こうへ続く数） */
 	private need(X: Float64Array, Y: Float64Array, z: number): Map<string, [number, number]> {
@@ -110,7 +118,7 @@ export class MercatorReader {
 		}
 		return out;
 	}
-	private async pixels(need: [number, number][], z: number, X: Float64Array, Y: Float64Array): Promise<{ draw?: (g: Ctx) => boolean; lost: boolean }> {
+	async pixels(need: [number, number][], z: number, X: Float64Array, Y: Float64Array): Promise<{ draw?: (g: Ctx) => boolean; lost: boolean }> {
 		let lost = false; const n = 2 ** z, x0 = Math.min(...need.map(t => t[0])), y0 = Math.min(...need.map(t => t[1])), w = Math.max(...need.map(t => t[0])) - x0 + 1, h = Math.max(...need.map(t => t[1])) - y0 + 1;
 		const got = await Promise.all(need.map(async ([x, y]) => {   // 無いタイルは、粗い段の同じ所を引き伸ばす
 			const u = (x % n + n) % n; for (let d = 0; d <= Math.min(4, z - this.m.minZoom); d++) { const im = await this.image(z - d, u >> d, y >> d).catch(() => { lost = true; return null; }); if (im) return { x, y, d, im, u }; } return null;
@@ -120,16 +128,16 @@ export class MercatorReader {
 		const out = redraw(g.getImageData(0, 0, w * S, h * S), X, Y, n * S, x0 * S, y0 * S);
 		return { lost, draw(t) { const c = new OffscreenCanvas(TEX, TEX); c.getContext("2d")!.putImageData(out, 0, 0); t.drawImage(c, 0, 0); return true; } };
 	}
-	private tile(z: number, x: number, y: number): Promise<Drawn[]> {
+	tile(z: number, x: number, y: number): Promise<Drawn[]> {
 		return this.shapes.get(z + "/" + x + "/" + y, async () => {
 			const b = await (await this.read)(z, x, y), n = 2 ** z; if (!b?.length) return [];
 			return (this.m.mlt ? await fromMlt(await gunzip(b)) : decodeTile(await gunzip(b))).flatMap(l => {
 				const look = lookFor(l.name), shapes = l.features.flatMap(f => {
 					if (f.type < 1 || f.type > 3) return []; let rings = f.geometry; if (f.type === 1) rings = [rings.flat().filter((_, i, a) => { const j = i & ~1; return a[j] >= 0 && a[j] < l.extent && a[j + 1] >= 0 && a[j + 1] < l.extent; })];   // 点は、余白の物を隣のタイルに任せる
 					const parts = rings.filter(p => p.length >= [2, 4, 6][f.type - 1]).map(p => { const q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 2) { q[i] = lonOf((x + p[i] / l.extent) / n); q[i + 1] = latOf((y + p[i + 1] / l.extent) / n); } return q; });
-					return parts.length ? [{ type: f.type - 1 as 0 | 1 | 2, parts, props: f.props as Record<string, unknown> }] : [];
+					return parts.length ? [{ type: f.type - 1 as 0 | 1 | 2, parts, props: f.props as Record<string, unknown>, id: f.id }] : [];
 				});
-				return items(shapes, {}).map((item, i): Drawn => ({ item: { ...item, look }, layer: l.name, props: shapes[i].props, shape: { type: shapes[i].type, parts: shapes[i].parts } }));
+				return items(shapes, {}).map((item, i): Drawn => ({ item: { ...item, look }, layer: l.name, props: shapes[i].props, id: shapes[i].id, shape: { type: shapes[i].type, parts: shapes[i].parts } }));
 			});
 		});
 	}
