@@ -303,7 +303,7 @@ export class Gpu {
 		sun.range = sunWindow(eye, s.light, sun.range, sun.size, s.lite ? LITE.spare : undefined);
 	}
 	/** 影の絵を描く。手前と遠くを別々に見て、範囲も中の物も前と同じなら何もしない（画面から外れただけの物は、影を残す）。物だけが変わったら（届いた・伸びている）、少し間を置いてまとめて描く */
-	private castSun(enc: GPUCommandEncoder, s: Scene, off: Float32Array): void {
+	private castSun(enc: GPUCommandEncoder, eye: Eye, s: Scene, off: Float32Array): void {
 		const { sun } = this, w = sun.range; if (!w) return; this.stale = false;
 		const first = s.ground.length, props = first + s.buildings.length, tail = props + s.props.length, tall = s.reach + BUILDINGS.highest / 3, grown = (i: number): number => off[i * 8 + 7];
 		[w.near, w.far].forEach((a, k) => {
@@ -316,7 +316,7 @@ export class Gpu {
 			p.setBindGroup(0, sun.group); p.setBindGroup(1, this.kinds, [k * 512]);   // 道の種類の番号を、そのまま 0・1 として使う
 			p.setPipeline(sun.casts.building); p.setVertexBuffer(1, this.offsets);
 			for (const { b, i } of buildings) {
-				const out: [number, number][] = [...s.holes.get(b) ?? [], [b.count, 0]], c = b.chunks; for (let q = 0; q < c.length; q += CHUNK) if (!inPatch(w, a, [b.center[0] + c[q + 2], b.center[1] + c[q + 3], b.center[2] + c[q + 4]], c[q + 5])) out.push([c[q], c[q + 1]]); else if (least) { const n = enough(b, q, least); out.push([c[q] + n, c[q + 1] - n]); }   // 範囲の外の升と、影の絵で潰れる棟は描かない
+				const out: [number, number][] = [...s.holes.get(b) ?? [], [b.count, 0]], c = b.chunks; for (let q = 0; q < c.length; q += CHUNK) if (!inPatch(w, a, [b.center[0] + c[q + 2], b.center[1] + c[q + 3], b.center[2] + c[q + 4]], c[q + 5])) out.push([c[q], c[q + 1]]); else if (least) { const n = enough(b, q, Math.max(least, apparent(eye, b, q))); out.push([c[q] + n, c[q + 1] - n]); }   // 範囲の外の升と、影の絵で潰れる棟と、画面に描かない棟は描かない
 				p.setVertexBuffer(0, b.vertices); p.setIndexBuffer(b.indices, "uint32"); let from = 0; for (const [at, n] of out.sort((x, y) => x[0] - y[0])) { if (at > from) p.drawIndexed(at - from, 1, from, 0, first + i); from = Math.max(from, at + n); }
 			}
 			if (s.models.length && this.castModel) { p.setPipeline(this.castModel); s.models.forEach(({ mesh: m, flat }, i) => { if (flat) return; p.setVertexBuffer(0, m.vertices); p.setIndexBuffer(m.indices, "uint32"); for (const q of m.parts) p.drawIndexed(q.count, 1, q.first, 0, tail + i); }); }
@@ -340,7 +340,7 @@ export class Gpu {
 		if (this.offsets.size < off.byteLength) { this.offsets.destroy(); this.offsets = device.createBuffer({ size: off.byteLength * 2, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); }
 		device.queue.writeBuffer(this.offsets, 0, off);
 		const { color } = this.targets, pipes = this.pipes[n], view = out.createView();
-		const enc = device.createCommandEncoder(); this.castSun(enc, s, off);
+		const enc = device.createCommandEncoder(); this.castSun(enc, eye, s, off);
 		const p = enc.beginRenderPass({
 			colorAttachments: [color ? { view: color.createView(), resolveTarget: view, clearValue: [0, 0, 0, 1], loadOp: "clear", storeOp: "discard" } : { view, clearValue: [0, 0, 0, 1], loadOp: "clear", storeOp: "store" }],
 			depthStencilAttachment: { view: this.targets.depth.createView(), depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: s.keep ? "store" : "discard", stencilClearValue: 0, stencilLoadOp: "clear", stencilStoreOp: "discard" },
@@ -407,6 +407,8 @@ export class Gpu {
 function edges(eye: Eye): V3[] { const tx = eye.w / 2 / eye.focal, ty = eye.h / 2 / eye.focal, { fwd: f, right: r, up: u } = eye; return [along(r, f, tx), along([-r[0], -r[1], -r[2]], f, tx), along(u, f, ty), along([-u[0], -u[1], -u[2]], f, ty)].map(unit); }
 /** 升 q の中で、大きさが least m 以上の棟の三角形の数。段の間の棟は残す */
 function enough(b: BuildingMesh, q: number, least: number): number { let k = STEPS.length; while (k && STEPS[k - 1] > least) k--; return k ? b.steps[q / CHUNK * STEPS.length + k - 1] : b.chunks[q + 1]; }
+/** 低スペックモードで、この升に描く棟の大きさの下限（m） */
+function apparent(eye: Eye, { center, chunks: c }: BuildingMesh, i: number): number { const o = sub(center, eye.pos); return LITE.building * Math.max(Math.hypot(o[0] + c[i + 2], o[1] + c[i + 3], o[2] + c[i + 4]) - c[i + 5], 0) / eye.focal; }
 /** 画面の外に在る升の三角形（続く升はつなぐ）。lite＝遠くて小さく見える棟も */
 function unseen(eye: Eye, lite: boolean): (b: BuildingMesh) => [number, number][] {
 	const planes = edges(eye);
@@ -414,7 +416,7 @@ function unseen(eye: Eye, lite: boolean): (b: BuildingMesh) => [number, number][
 		const { center, chunks: c } = b, o = sub(center, eye.pos), out: [number, number][] = [];
 		for (let i = 0; i < c.length; i += CHUNK) {
 			const x = o[0] + c[i + 2], y = o[1] + c[i + 3], z = o[2] + c[i + 4], off = planes.some(n => n[0] * x + n[1] * y + n[2] * z < -c[i + 5]); if (!off && !lite) continue;
-			const n = off ? 0 : enough(b, i, LITE.building * Math.max(Math.hypot(x, y, z) - c[i + 5], 0) / eye.focal); if (n === c[i + 1]) continue;
+			const n = off ? 0 : enough(b, i, apparent(eye, b, i)); if (n === c[i + 1]) continue;
 			const last = out.at(-1); if (last && !n && last[0] + last[1] === c[i]) last[1] += c[i + 1]; else out.push([c[i] + n, c[i + 1] - n]);
 		}
 		return out;
