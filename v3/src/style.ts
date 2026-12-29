@@ -63,6 +63,9 @@ export const LAKES_TO = 7;
 export const MODELS3 = { from: 17, range: 800, max: 24, bytes: 48e6, triangles: 1.5e6 };
 export const BUILDINGS = { from: 16, rise: [16, 17] as const, tall: 150, range: 5, maxTiles: 60, /** 一番高い棟（m）＝選ぶ時に、どのタイルを調べるか */ highest: 900, defaultHeight: 10, /** 立つ前の足形を、何 m 手前の物として地面と比べるか */ lift: 3 };
 
+/** 開いたファイルの、地面に立てた面：出し始める zoom・建物の束が無い時のタイルの段。広い面と模型は、いつも出す */
+export const SOLIDS = { from: 14, order: 13 } as const;
+
 /** 影：日陰の色の倍率・太陽の高さがこの間（度）で現れる（日の入りの側では、同じ割合で日なたも影の色へ沈む＝影が消えた時には全部が日陰）・傾けた時に遠くの 1 枚が延びる割合（注視点までの距離の倍）・範囲の余り（倍）・範囲に見込む起伏の割合・影の絵の 1 辺（力の足りない端末）・届いた建物の影を足す間隔（ms） */
 export const SHADOW = { tone: [0.69, 0.706, 0.752], low: [0.3, 5] as const, reach: 1.8, spare: 1.2, relief: 0.35, size: 2048, small: 1024, every: 120 };
 

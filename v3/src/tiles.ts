@@ -2,16 +2,18 @@
 import { cellOf, lonLatToXYF, nestOf } from "equaltiles";
 import { chartCull } from "./chart.ts";
 import type { Eye } from "./camera.ts";
-import type { BuildingMesh, Drawable, Gpu, GroundMesh, PropMesh } from "./gpu.ts";
+import type { BuildingMesh, Drawable, Gpu, GroundMesh, ModelMesh, PropMesh } from "./gpu.ts";
 import { GRID, TEX, hasPhoto, tileCenter, tileZoom } from "./ground.ts";
 import { A, F, LOW, along, dot, ecef, len, sub, tilePoint, tileSide, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
 import type { Mercator } from "./mercator.ts";
 import type { Local } from "./overlay.ts";
 import type { Street } from "./streets.ts";
-import { BUILDINGS, STREET_ORDERS, TREES, WIRES } from "./style.ts";
+import { BUILDINGS, SOLIDS, STREET_ORDERS, TREES, WIRES } from "./style.ts";
 import type { Answer, Ask, Job, Jobs, Place } from "./worker.ts";
 
+/** cover＝同じ番地の建物の、描かない三角形 */
+export interface SolidMesh extends Drawable { mesh: ModelMesh | null; cover: [number, number][] }
 /** 番地で決まる 1 枚。物（mesh）は worker が作り終えてから入る */
 export class Tile {
 	readonly order: number; readonly npix: number; readonly parent: Tile | null;
@@ -21,6 +23,7 @@ export class Tile {
 	private min = 0; private max = 500;
 	buildings: BuildingMesh | null | undefined = undefined;   // undefined＝まだ・null＝建物が無い
 	trees: PropMesh | null | undefined = undefined; power: PropMesh | null | undefined = undefined;
+	/** 開いたファイルの立てた面 */ solids: SolidMesh | null | undefined = undefined;
 	places: Place[] | undefined = undefined; streets: Street[] | undefined = undefined;
 	/** 最後に使ったコマ・次に頼んでよい時刻（失敗の後） */
 	used = 0; retry = 0;
@@ -68,10 +71,10 @@ export class Workers {
 	stop(): void { for (const { w } of this.list) w.terminate(); this.waits.clear(); }
 }
 
-export interface Picked { ground: Tile[]; /** まだ無い所の下に敷く、粗い祖先（ground に隠れる） */ backs: Tile[]; buildings: Tile[]; trees: Tile[]; power: Tile[]; places: Tile[]; streets: Tile[]; /** まだ届いていない物の数 */ missing: number; /** そのうち、地面 */ bare: number; /** 重ねて描くタイルの、下になる側の一番細かい段（無ければ -1） */ deep: number; /** 溶けて替わる途中のタイルが在る */ fading: boolean }
+export interface Picked { ground: Tile[]; /** まだ無い所の下に敷く、粗い祖先（ground に隠れる） */ backs: Tile[]; buildings: Tile[]; trees: Tile[]; power: Tile[]; solids: Tile[]; places: Tile[]; streets: Tile[]; /** まだ届いていない物の数 */ missing: number; /** そのうち、地面 */ bare: number; /** 重ねて描くタイルの、下になる側の一番細かい段（無ければ -1） */ deep: number; /** 溶けて替わる途中のタイルが在る */ fading: boolean }
 export interface TilesOptions { gpu: Gpu; dpr: number; workers: number; budget: number; maxOrder: number; /** 段 0 の絵を使うのは、この zoom より引いた時だけ */ whole: number; changed(): void; failed(what: string): void }
-interface Want { t: Tile; job: "ground" | "buildings" | "trees" | "power" | "places" | "streets"; rank: number; /** 1 枚で広く埋まる粗い祖先 */ wide?: boolean }
-type Standing = "buildings" | "trees" | "power";
+interface Want { t: Tile; job: "ground" | "buildings" | "trees" | "power" | "solids" | "places" | "streets"; rank: number; /** 1 枚で広く埋まる粗い祖先 */ wide?: boolean }
+type Standing = "buildings" | "trees" | "power" | "solids";
 /** 届いた物を GPU へ上げるのに 1 コマで使ってよい時間（ms）。溜まった分は次のコマへ＝着地で引っ掛からない */
 const LAND_MS = 4;
 /** 届いた地面が、前に見えていた絵と溶けて替わる時間（ms） */
@@ -80,7 +83,7 @@ const FADE_MS = 250;
 export class Tiles {
 	readonly roots = Array.from({ length: 12 }, (_, f) => new Tile(0, f, null));
 	readonly pool: Workers;
-	placeOrders: number[] = []; mapOrders: number[] = []; world = false; satellite = false; /** 重ねるデータも描く */ over = false; /** その中身の版 */ private edition = 1; /** 今埋めようとしている段 */ private need = 0; buildingOrder = -1; powerOrder = -1;
+	placeOrders: number[] = []; mapOrders: number[] = []; world = false; satellite = false; /** 重ねるデータも描く */ over = false; /** その中身の版 */ private edition = 1; /** 開いたファイルに、地面に立てる面が在る */ private stands = false; /** 今埋めようとしている段 */ private need = 0; buildingOrder = -1; powerOrder = -1;
 	private o: TilesOptions; private frame = 0; private wants: Want[] = []; private spare = new Set<Tile>(); private ahead: Want[] | null = null; private landed: (() => void)[] = [];
 	private live = new Set<Tile>(); private bytes = 0;
 	constructor(o: TilesOptions) { this.o = o; this.pool = new Workers(o.workers); }
@@ -93,7 +96,7 @@ export class Tiles {
 	/** 目の場所から、描くタイルと頼むタイルを決める */
 	pick(eye: Eye, zoom: number, clearance: number, now = Infinity): Picked {
 		this.frame++; this.wants = []; this.spare.clear();
-		const cull = eye.flat ? chartCull(eye) : new Cull(eye), { dpr } = this.o, px = eye.focal * dpr, out: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], streets: [], missing: 0, bare: 0, deep: -1, fading: false }, backs = new Set<Tile>();
+		const cull = eye.flat ? chartCull(eye) : new Cull(eye), { dpr } = this.o, px = eye.focal * dpr, out: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], solids: [], places: [], streets: [], missing: 0, bare: 0, deep: -1, fading: false }, backs = new Set<Tile>();
 		const aim = along(eye.pos, eye.fwd, eye.dist);
 		// 引いた所では、画面の全部を 1 つの段で描く（段ごとに絵の調子が少し違う＝混ざると継ぎ目が見える）。寄った所では遠いほど粗くする
 		let even = 0; while (tileSide(even) * px / eye.dist > SPLIT) even++; if (even > EVEN) even = -1;
@@ -146,6 +149,7 @@ export class Tiles {
 		if (pitched(eye)) out.ground.sort((a, b) => len(sub(a.center, eye.pos)) - len(sub(b.center, eye.pos)));
 		const stand = (job: Standing, from: number, order: number) => { if (zoom >= from && order >= 0) this.pickStanding(job, order, cull, eye, near, out, t => want(t, job, rank(t) * 2)); };
 		stand("buildings", BUILDINGS.from, this.buildingOrder); stand("power", WIRES.from, this.powerOrder);
+		if (this.stands && this.over) stand("solids", SOLIDS.from, this.buildingOrder < 0 ? SOLIDS.order : this.buildingOrder);
 		if (dot(eye.fwd, eye.ground) > -0.9998) stand("trees", TREES.grow[0], this.buildingOrder);   // 真上からは木を出さない
 		this.pickPlaces(out, want); this.pickStreets(out, zoom, want);
 		return out;
@@ -195,8 +199,8 @@ export class Tiles {
 		for (const { t, job } of (this.ahead ? [...list.filter(w => w.wide), ...this.ahead.sort(by)] : list).filter(missing)) {   // missing＝選んだ後、上で着地した物をもう 1 度頼まない
 			const at = this.pool.home(t);
 			if (t.busy.has(job) || t.retry > now || !this.pool.free(at)) continue;
-			t.busy.add(job); const photo = this.satellite, over = this.over, edition = over ? this.edition : 0;
-			this.pool.ask(at, job, job === "ground" ? { order: t.order, npix: t.npix, photo, over } : { order: t.order, npix: t.npix }).then(v => { this.landed.push(() => { t.busy.delete(job); if (job === "ground") { t.plain = !photo && hasPhoto(t.order, this.o.dpr); t.drawn = edition; } this.keep(t, job, v); }); }, e => {
+			t.busy.add(job); const photo = this.satellite, over = this.over, edition = over ? this.edition : 0, asked = this.edition;
+			this.pool.ask(at, job, job === "ground" ? { order: t.order, npix: t.npix, photo, over } : { order: t.order, npix: t.npix }).then(v => { this.landed.push(() => { t.busy.delete(job); if (job === "solids" && asked !== this.edition) return; if (job === "ground") { t.plain = !photo && hasPhoto(t.order, this.o.dpr); t.drawn = edition; } this.keep(t, job, v); }); }, e => {
 				t.busy.delete(job); t.retry = performance.now() + 5000; this.o.failed(`${job} ${t.order}/${t.npix}: ${e.message}`); setTimeout(this.o.changed, 5100);
 			}).finally(this.o.changed);
 		}
@@ -207,14 +211,19 @@ export class Tiles {
 	/** 重ねるデータの入り切り（同じ） */
 	setOver(on: boolean): void { this.over = on; if (on) for (const t of this.live) if (t.mesh && t.drawn !== this.edition) { t.lost = 1; t.retry = 0; } }
 	/** 頁で開いたファイルを入れ替える：前の中身の絵は、すぐに外す */
-	setLocal(l: Local | null): void { this.renew("local", l); }
+	setLocal(l: Local | null): void { for (const t of this.live) this.unstand(t); for (const t of this.bare) t.solids = undefined; this.bare.clear(); this.stands = l?.raise?.mode === "ground"; this.renew("local", l); }
+	/** 立てた物の無いタイル（調べ終えた印だけを持つ） */ private bare = new Set<Tile>();
+	private unstand(t: Tile): void { if (t.solids) { this.bytes -= t.solids.bytes; t.solids.destroy(); } t.solids = undefined; }
 	setMercator(m: Mercator | null): void { this.renew("mercator", m); }
 	private renew<K extends "local" | "mercator">(job: K, q: Jobs[K][0]): void { this.edition++; for (const t of this.live) t.mesh?.plain(); for (let i = 0; i < this.pool.size; i++) void this.pool.ask(i, job, q).catch((e: Error) => this.o.failed(e.message)); }
 	private keep(t: Tile, job: Want["job"], v: unknown): void {
 		const add = <T extends Drawable>(d: T): T => { this.bytes += d.bytes; this.live.add(t); return d; };
 		if (job === "places") t.places = v as Place[]; else if (job === "streets") t.streets = v as Street[];
 		else if (job === "buildings") { const b = v as Jobs["buildings"][1]; t.buildings = b && add(this.o.gpu.addBuildings(t.center, b)); }
-		else if (job !== "ground") { const p = v as Jobs["trees"][1]; t[job] = p && add(this.o.gpu.addProps(t.center, p)); }
+		else if (job === "solids") {   // 模型と同じ網。建物を隠すだけのタイルも在る
+			const q = v as Jobs["solids"][1], mesh = q?.model ? this.o.gpu.addModel(t.center, q.model) : null; if (!q || !mesh && !q.cover.length) { t.solids = null; this.bare.add(t); }
+			else t.solids = add({ center: t.center, mesh, cover: q.cover, bytes: mesh?.bytes ?? 0, destroy() { mesh?.destroy(); } });
+		} else if (job !== "ground") { const p = v as Jobs["trees"][1]; t[job] = p && add(this.o.gpu.addProps(t.center, p)); }
 		else { const g = v as Jobs["ground"][1]; 
 			const old = t.mesh; if (old) { this.bytes -= old.bytes; old.destroy(); } else t.born = performance.now();
 			t.heights = g.heights; t.setRange(g.min, g.max); t.mesh = add(this.o.gpu.addGround(t.center, g));
@@ -226,8 +235,8 @@ export class Tiles {
 	private trim(): void {
 		for (const t of [...this.live].filter(t => t.order > 0 && Math.abs(t.used) < this.frame - 1).sort((a, b) => Math.abs(a.used) - Math.abs(b.used))) {
 			if (this.bytes <= this.o.budget * 0.8) break;
-			for (const d of [t.mesh, t.buildings, t.trees, t.power]) if (d) { this.bytes -= d.bytes; d.destroy(); }
-			t.mesh = null; t.lost = 0; t.heights = null; t.buildings = t.trees = t.power = undefined; this.live.delete(t);
+			for (const d of [t.mesh, t.buildings, t.trees, t.power, t.solids]) if (d) { this.bytes -= d.bytes; d.destroy(); }
+			t.mesh = null; t.lost = 0; t.heights = null; t.buildings = t.trees = t.power = t.solids = undefined; this.live.delete(t);
 		}
 	}
 	/** 今ある一番細かい格子から読む地面の高さ（m）。まだ無ければ null */
@@ -249,7 +258,7 @@ export class Tiles {
 	/** 別の星を見ている間：待ち列を空け、持つ量を減らす */
 	rest(): void { this.wants = []; this.spare.clear(); this.ahead = null; this.frame += 2; const b = this.o.budget; this.o.budget = b / 5; this.trim(); this.o.budget = b; }
 	get stats(): { tiles: number; megabytes: number; loading: number } { return { tiles: this.live.size, megabytes: Math.round(this.bytes / 1e6), loading: this.pool.load + this.landed.length }; }
-	destroy(): void { this.pool.stop(); this.landed = []; for (const t of this.live) { t.mesh?.destroy(); t.buildings?.destroy(); t.trees?.destroy(); t.power?.destroy(); } this.live.clear(); }
+	destroy(): void { this.pool.stop(); this.landed = []; for (const t of this.live) { t.mesh?.destroy(); t.buildings?.destroy(); t.trees?.destroy(); t.power?.destroy(); t.solids?.destroy(); } this.live.clear(); }
 }
 /** 画面の上の 1 辺がこの画素数（端末の画素）を超えたら 4 つに割る。絵は 512 画素 */
 const SPLIT = 600, /** この段までは、画面の全部を同じ段で描く（段 3 は 1 辺 約 800 km・世界で 768 枚） */ EVEN = 3;

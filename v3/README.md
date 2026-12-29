@@ -55,7 +55,7 @@ shadow.ts  影の絵の範囲
 models.ts  建物ごとの細かい形（LoD3）を選んで読み、タイルの棟と入れ替える（glb.ts＝GLB の読み方・footprint.ts＝外形の内外）
 style.ts   色と太さ               sources.ts  束の置き場
 maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts GeoJSON の層 / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
-drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く / track.ts 時刻の付いた軌跡 / play.ts 軌跡を描いて時計を操る
+drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く / track.ts 時刻の付いた軌跡 / play.ts 軌跡を描いて時計を操る / solid.ts 模型（GLB・glTF）を読む（draco.ts 圧縮を解く） / turn.ts 向きの計算
 save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
 ```
 
@@ -110,7 +110,15 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 面の境をまたぐ大きい地物は、タイルの周りに切ってから描く（`src/clip.ts`）。
 - 地物が自分で持つ色（GeoJSON の simplestyle＝`fill`・`fill-opacity`・`stroke`・`stroke-opacity`・`stroke-width`・`marker-color`。KML の Style も同じ名前で届く）で描く。無い地物は既定の色。引いた時の間引いた形にも、この 6 つの属性だけは残す。
 - 押した地物は青い印で囲み、属性の札を出す（`globe.pick` → 知らせは `feature`）。点・線・面の順に選び、建物より先。ファイルを読み直して当てるのは押した時だけ＝押さない間の負荷は無い。`?over=` のタイルは対象外。
-- まだ無い物：押し出しと模型・点群。
+- まだ無い物：点群。
+
+### 高さの押し出しと模型
+
+- 高さの属性（`height`・`building:levels` など、v2 と同じ名前）を持つ面は立体にする（`src/extrude.ts`）。色は地物の色、無ければ高さで変わる v2 の色。押すと屋根の高さで囲む。面の大きさの真ん中の値が 500 m 未満なら地面に立て、下に重なる地図の建物を隠す。それより大きければ（県・国など）2,000 m の平らな台に載せる。
+- 頁の URL の `?extrude=0` で切る。`?extrude=属性名,倍率` で属性と倍率を選ぶ。`?bottom=` は底の高さ（m の数・`ground`・`drape`）。
+- 模型（`.glb`・1 つで完結した `.gltf`）は、位置を持っていればその場所に、無ければ落とした所の地面に置く（`drop/solid.ts`）。meshopt と Draco の圧縮を解く。開けるのは 1 つ。
+- CZML の模型は軌跡の位置と向きで動く。
+- v2 に在って、まだ無い物：置いた模型を動かす・回す取っ手、模型の中の動き（animation）、KTX2 の絵（色だけで出る）、模型を押して選ぶこと。
 
 ### メルカトルのタイル
 
@@ -135,7 +143,7 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 時計は地球の時刻そのもの（`globe.setRate`）なので、太陽光を入れていれば昼と夜も一緒に動く。CZML に時計が在ればそれ、無ければ全部が入る範囲を 2 分で繰り返す。操る棒は、時刻の付いたファイルを開いている間だけ出る。閉じると、時刻は開く前に戻る。
 - 動くのは字と同じ 2D の canvas だけで、地図の絵は描き直さない（日の向きのために、地図の時刻で 1 分ごとに 1 回）。線の点は 1 本 2 万まで。
 - 9 km より低い所は、地面に潜らないよう地面まで上げる。建物や山の後ろでも隠れない。
-- v2 に在って、まだ無い物：CZML の模型（代わりに点と線）・出たり消えたりする面と線（いつも出る）・他の軌跡から見た線（`path.relativeTo`）・線の光や縁の模様。
+- v2 に在って、まだ無い物：出たり消えたりする面と線（いつも出る）・他の軌跡から見た線（`path.relativeTo`）・線の光や縁の模様。
 
 ## 保存とオフライン（オプション）
 
