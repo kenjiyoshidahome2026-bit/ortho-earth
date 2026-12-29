@@ -4,13 +4,14 @@ import type { Cell } from "./atlas.ts";
 import type { Eye } from "./camera.ts";
 import { toScreen } from "./camera.ts";
 import type { Data } from "./data.ts";
-import { dot, ecef, len, smoothstep, sub, tilePoint } from "./math.ts";
+import { D2R, dot, ecef, len, smoothstep, sub, tilePoint, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
 import type { Sight } from "./sight.ts";
 import { HALO, NIGHT, SIGHT, STREETS } from "./style.ts";
+import { boreFade, cover, portals } from "./tunnel.ts";
 
 /** 名前を持つ線 1 本。line＝地球の中心からの位置（m・xyz の並び） */
-export interface Street { kind: number; names: Record<string, string>; line: Float64Array; /** 自分で持つ見た目（外の style の字）。無ければ STREETS[kind] */ look?: { from: number; to: number; size: number; color: string; halo: string } }
+export interface Street { kind: number; names: Record<string, string>; line: Float64Array; /** 地中のトンネル：一番深い所の、地面からの深さ（m）。傾けると線と一緒に消える */ deep?: number; /** 自分で持つ見た目（外の style の字）。無ければ STREETS[kind] */ look?: { from: number; to: number; size: number; color: string; halo: string } }
 const lookOf = (s: Street): { from: number; to?: number; size: number; color: string; halo?: string } => s.look ?? STREETS[s.kind];
 
 // ───────── worker の中 ─────────
@@ -31,18 +32,20 @@ export function chain(lines: number[][]): number[][] {
 	return all.filter(l => !!l);
 }
 export async function buildStreets(data: Data, order: number, npix: number): Promise<Street[]> {
-	const [layers, dem] = await Promise.all([data.named(order, npix), data.heights(order, npix)]), at = tilePoint(order, npix), groups = new Map<string, { kind: number; names: Record<string, string>; lines: number[][] }>();
+	const [layers, dem] = await Promise.all([data.named(order, npix), data.heights(order, npix)]), at = tilePoint(order, npix), groups = new Map<string, { kind: number; names: Record<string, string>; lines: number[][]; bore: number[][] | null }>();
 	for (const [layer, l] of layers) for (const f of l.features) {
 		if (f.type !== 1 || !f.props.name) continue;
 		const kind = STREETS.findIndex(s => s.layer === layer && (!s.kinds || s.kinds.includes(f.props.kind))); if (kind < 0) continue;
-		const k = kind + "|" + f.props.name; let g = groups.get(k);
-		if (!g) groups.set(k, g = { kind, names: Object.fromEntries(Object.entries(f.props).filter(([k, v]) => /^name(:|$)/.test(k) && typeof v === "string")) as Record<string, string>, lines: [] });
+		// 地中のトンネルは、口の組ごとに別の線にする（短くて浅い物は、前後の道とつなぐ）
+		let bore = f.props.is_tunnel ? portals(f.props.tun) : null; if (bore) { const p = f.parts[0], i = p.length >> 2 << 1, [u, v] = [p[i], p[i + 1]]; if (cover(bore, ...at(u, v), dem.at(u, v)) === null) bore = null; }
+		const k = kind + "|" + f.props.name + (bore ? "|" + f.props.tun : ""); let g = groups.get(k);
+		if (!g) groups.set(k, g = { kind, names: Object.fromEntries(Object.entries(f.props).filter(([k, v]) => /^name(:|$)/.test(k) && typeof v === "string")) as Record<string, string>, lines: [], bore });
 		for (const p of f.parts) if (p.length > 3) g.lines.push([...p]);
 	}
-	return [...groups.values()].flatMap(({ kind, names, lines }) => chain(lines).map(l => {
-		const line = new Float64Array(l.length / 2 * 3);
-		for (let i = 0; i < l.length / 2; i++) { const u = l[2 * i], v = l[2 * i + 1], [lon, lat] = at(u, v); line.set(ecef(lon, lat, Math.max(0, dem.at(u, v))), i * 3); }
-		return { kind, names, line };
+	return [...groups.values()].flatMap(({ kind, names, lines, bore }) => chain(lines).map(l => {
+		const line = new Float64Array(l.length / 2 * 3); let deep = 0;
+		for (let i = 0; i < l.length / 2; i++) { const u = l[2 * i], v = l[2 * i + 1], [lon, lat] = at(u, v); const h = Math.max(0, dem.at(u, v)), d = cover(bore, lon, lat, h) ?? 0; deep = Math.max(deep, d); line.set(ecef(lon, lat, h - d), i * 3); }
+		return { kind, names, line, ...bore && { deep } };
 	}));
 }
 
@@ -100,8 +103,9 @@ export class Streets {
 		const f = ++this.frame, now = performance.now(), step = still ? 1 : Math.min(0.5, (now - this.last) / 180); this.last = now;
 		if (veil <= 0.01 || !tiles.length) return false;
 		const tx = eye.w / 2 / eye.focal, ty = eye.h / 2 / eye.focal, far = eye.dist * (6 - 4.5 * smoothstep(30, 60, pitch)), list: { it: Item; k: number; at: V3; spot: Spot | undefined; rank: number }[] = [];
+		const sunk = boreFade(-dot(eye.fwd, unit(eye.pos))) < 0.5;   // 地中のトンネルの線が薄くなったら、名前も消す
 		for (const t of tiles) for (const it of this.read(t, g)) {
-			const st = lookOf(it.s); if (zoom < st.from || zoom > (st.to ?? 99)) continue;
+			const st = lookOf(it.s); if (zoom < st.from || zoom > (st.to ?? 99) || it.s.deep !== undefined && sunk) continue;
 			const v = sub(it.center, eye.pos), z = dot(v, eye.fwd), { r } = it, total = it.run[it.run.length - 1], scale = eye.focal / Math.max(eye.dist, len(v) - r);
 			if (total * scale < it.width * st.size || z < -r || len(v) - r > far || Math.abs(dot(v, eye.right)) - r * 1.5 > (z + r) * tx || Math.abs(dot(v, eye.up)) - r * 1.5 > (z + r) * ty) continue;
 			// 置く所は線の 2 等分・4 等分…の点。寄るほど間の点が増えるだけ＝前からの名前は動かない
@@ -117,7 +121,7 @@ export class Streets {
 			if (count >= 120 || tries >= 600) break;
 			const st = lookOf(it.s), here = toScreen(eye, at)!, same = placed.get(it.text);
 			if (same?.some(p => Math.hypot(p[0] - here[0], p[1] - here[1]) < STREETS_GAP * 0.8)) continue;
-			const behind = !!sight?.hidden(`${it.text}|${at.map(Math.round)}`, eye, at, here, SIGHT.street, !!spot && spot.alpha > 0); if (behind && !spot) continue;
+			const behind = !!sight?.hidden(`${it.text}|${at.map(Math.round)}`, eye, at, here, SIGHT.street + (it.s.deep ?? 0) * 2 * Math.tan(pitch * D2R), !!spot && spot.alpha > 0); if (behind && !spot) continue;
 			tries++; const s = spot ?? { alpha: 0, seen: 0, back: false }, line = layout(it, k, eye, st.size, s, !!spot); if (!line) continue;
 			const h = st.size * 0.55, mine = line.map(c => [c.x - h, c.y - h, c.x + h, c.y + h] as const), fits = !behind && !mine.some(m => m[0] < 0 || m[1] < 0 || m[2] > eye.w || m[3] > eye.h || boxes.some(o => o[0] < m[2] && o[2] > m[0] && o[1] < m[3] && o[3] > m[1]));
 			if (fits) { boxes.push(...mine); count++; if (same) same.push([here[0], here[1]]); else placed.set(it.text, [[here[0], here[1]]]); }

@@ -33,8 +33,8 @@ export const SHADE_SLOPE: Stops = [[2, 14], [6, 6.5], [10, 2.8], [12, 2]];
 export const RELIEF_SLOPE: Stops = [[2, 14], [6, 6], [10, 2.2], [13, 1.4]];
 
 export interface Road { kinds: readonly string[]; /** kind_detail で絞る */ detail?: readonly string[]; from: number; /** ここから zoom 1 つ分で消える */ to?: number; /** from の手前の、細く現れる区間（既定 1） */ soft?: number; color: string; width: Stops; casing?: { from: number; color: string; add: Stops } }
-/** トンネル：点線（太さの倍数で、線と間）と濃さ */
-export const TUNNEL = { on: 1, off: 1.6, from: 13, strength: 0.6 };
+/** トンネル：点線（太さの倍数で、線と間）と濃さ。入口と出口の間が short（m）より短く、shallow（m）より浅い所は、地面の上に描く。他は地中の直線で、steep＝視線の下向き（cos）がこの間で消える（傾けると山の中＝見えない） */
+export const TUNNEL = { on: 1, off: 1.6, from: 13, strength: 0.6, short: 300, shallow: 8, steep: [0.5, 0.82] as const };
 /** 下から順に描く */
 export const ROADS: readonly Road[] = [
 	// 引いた時の線（Sources.world）。zoom 2 より引けば出さない

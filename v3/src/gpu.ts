@@ -8,7 +8,7 @@ import { GROUND_STRIDE, TEX, gridIndices } from "./ground.ts";
 import type { Ground } from "./ground.ts";
 import { BUILDING_STRIDE, CHUNK, STEPS } from "./buildings.ts";
 import { LINE_STRIDE } from "./lines.ts";
-import { A, D2R, along, clamp, frameAt, smoothstep, sub, toLonLat, unit, wholeZoom } from "./math.ts";
+import { A, D2R, along, clamp, dot, frameAt, smoothstep, sub, toLonLat, unit, wholeZoom } from "./math.ts";
 import { chartY } from "./chart.ts";
 import type { V3 } from "./math.ts";
 import { MODELS, PLOT, PROP_STRIDE, TOWER, WIRE_STRIDE, models } from "./props.ts";
@@ -20,10 +20,11 @@ import { MODEL_STRIDE } from "./glb.ts";
 import type { Model } from "./glb.ts";
 import { inPatch, sunRows, sunWindow } from "./shadow.ts";
 import type { Patch, SunWindow } from "./shadow.ts";
-import { BUILDING as TONE, BUILDINGS, LITE, ROADS, SHADOW } from "./style.ts";
+import { BUILDING as TONE, BUILDINGS, LITE, ROADS, SHADOW, TUNNEL } from "./style.ts";
+import { boreFade } from "./tunnel.ts";
 
 export interface Drawable { center: V3; bytes: number; destroy(): void }
-export interface GroundMesh extends Drawable { vertices: GPUBuffer; group: GPUBindGroup; lines: { buffer: GPUBuffer; ranges: [number, number][] } | null; /** 重ねるデータの絵を外す */ plain(): void }
+export interface GroundMesh extends Drawable { vertices: GPUBuffer; group: GPUBindGroup; lines: { buffer: GPUBuffer; ranges: [number, number][]; bores: [number, number][] } | null; /** 重ねるデータの絵を外す */ plain(): void }
 /** 届いた時刻（performance.now()）から短い間に背が伸びる */
 interface Standing extends Drawable { born: number }
 export interface PropMesh extends Standing { items: GPUBuffer; ranges: [number, number][]; /** 升ごとのまとまり（Props.plots） */ plots: Float64Array; wires: GPUBuffer | null }
@@ -40,14 +41,14 @@ export type Quat = [number, number, number, number];
 export interface Veil { prepare(enc: GPUCommandEncoder, eye: Eye, w: number, h: number, near: number): void; draw(p: GPURenderPassEncoder, n: Samples): void; /** 全部を描いた後、地図の奥行きを読みながら、出来た絵の上に重ねる */ over?(enc: GPUCommandEncoder, view: GPUTextureView, depth: GPUTexture, eye: Eye, w: number, h: number, near: number, n: Samples): void }
 /** Veil を作るのに要る物 */
 export interface Paint { device: GPUDevice; format: GPUTextureFormat; depthFormat: GPUTextureFormat }
-export interface Scene { /** 最後に重ねる物 */ veil?: Veil; /** 点群 */ specks: Speck[]; /** 力の足りない端末（影の絵を小さくする） */ small: boolean; /** 低スペックモード（遠くの小さい建物と木を減らす） */ lite: boolean; /** 太陽の光と影の効き 0〜1（0＝影は無く、建物の光は北西から） */ shade: number; /** 建物・木・鉄塔のタイルの半径（m） */ reach: number; /** 重ねるデータを見せる */ over: boolean; /** 道・国境・川の線を描かない（外の style の地図） */ lineless?: boolean; /** 奥行きを残す（この後、字が隠れているかを調べる） */ keep: boolean; /** 寄った地図の雲の濃さ（0＝描かない） */ clouds: number; /** 経緯線の濃さ（0＝描かない） */ graticule: number; /** 建物の細かい形。chosen＝選んだ印 */ models: Posed[]; /** 細かい形と入れ替わった棟＝描かない三角形 */ holes: Map<BuildingMesh, [number, number][]>; /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 平らな地図の、反対の端に描くもう 1 枚 */ copy?: boolean; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number; /** 格子を 1 つおきに使う（起伏の小さいタイル） */ coarse?: boolean; /** タイルの半径（m） */ r: number; /** このタイルが画面に出る zoom の幅（道の種類を選ぶ） */ zooms: readonly [number, number] }[]; buildings: BuildingMesh[]; /** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
+export interface Scene { /** 最後に重ねる物 */ veil?: Veil; /** 点群 */ specks: Speck[]; /** 力の足りない端末（影の絵を小さくする） */ small: boolean; /** 低スペックモード（遠くの小さい建物と木を減らす） */ lite: boolean; /** 太陽の光と影の効き 0〜1（0＝影は無く、建物の光は北西から） */ shade: number; /** 建物・木・鉄塔のタイルの半径（m） */ reach: number; /** 重ねるデータを見せる */ over: boolean; /** 道・国境・川の線を描かない（外の style の地図） */ lineless?: boolean; /** 奥行きを残す（この後、字が隠れているかを調べる） */ keep: boolean; /** 寄った地図の雲の濃さ（0＝描かない） */ clouds: number; /** 経緯線の濃さ（0＝描かない） */ graticule: number; /** 建物の細かい形。chosen＝選んだ印 */ models: Posed[]; /** 細かい形と入れ替わった棟＝描かない三角形 */ holes: Map<BuildingMesh, [number, number][]>; /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 下敷き（まだ無い所の、粗い祖先） */ back: boolean; /** 平らな地図の、反対の端に描くもう 1 枚 */ copy?: boolean; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number; /** 格子を 1 つおきに使う（起伏の小さいタイル） */ coarse?: boolean; /** タイルの半径（m） */ r: number; /** このタイルが画面に出る zoom の幅（道の種類を選ぶ） */ zooms: readonly [number, number] }[]; buildings: BuildingMesh[]; /** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
 /** 引いた時の材料（初めて宇宙が見えた時に読む） */
 export interface SkyAssets { stars: ArrayBuffer }
 interface SpacePipes { ball: GPURenderPipeline; ring: GPURenderPipeline; dot: GPURenderPipeline; orbit: GPURenderPipeline; figure: GPURenderPipeline }
 
 /** 動いている間は 1、止まったら 4（v2 の「遷移時 AA」：画素ごとの 4 倍の読み書きを、動くコマから消す） */
 export type Samples = 1 | 4;
-interface Pipes { ground: GPURenderPipeline; /** 溶けて替わる途中と、平らな世界地図の地面（画素を捨てる＝遅いので、その間だけ使う） */ melt: GPURenderPipeline; /** 地面に落ちた影 */ shadow: GPURenderPipeline; road: GPURenderPipeline; building: GPURenderPipeline; chosen: GPURenderPipeline; prop: GPURenderPipeline; wire: GPURenderPipeline; sky: GPURenderPipeline; graticule: GPURenderPipeline }
+interface Pipes { ground: GPURenderPipeline; /** 溶けて替わる途中と、平らな世界地図の地面（画素を捨てる＝遅いので、その間だけ使う） */ melt: GPURenderPipeline; /** 地面に落ちた影 */ shadow: GPURenderPipeline; road: GPURenderPipeline; /** 地中のトンネル */ bore: GPURenderPipeline; building: GPURenderPipeline; chosen: GPURenderPipeline; prop: GPURenderPipeline; wire: GPURenderPipeline; sky: GPURenderPipeline; graticule: GPURenderPipeline }
 /** 届いた建物・木・鉄塔が伸びきるまで（ms） */
 export const GROW_MS = 350;
 const PHOTOS = [EARTH_PICTURES.day, EARTH_PICTURES.night, EARTH_PICTURES.clouds];
@@ -115,6 +116,9 @@ export class Gpu {
 			road: pipe(ROAD, [frameLayout, kindLayout], [
 				{ arrayStride: LINE_STRIDE, stepMode: "instance", attributes: [vec3(0), vec3(1, 12), vec4(2, 24)] },
 				{ arrayStride: 0, stepMode: "instance", attributes: [vec4(3), vec3(4, 16)] }], false, true, { compare: "equal" }),   // 歩幅 0＝1 枚のタイルの線分は、どれも同じ差を読む
+			bore: pipe(ROAD, [frameLayout, kindLayout], [   // 道と同じ。地中の線は隣のタイルの画素へずれる＝タイルの印を見ない
+				{ arrayStride: LINE_STRIDE, stepMode: "instance", attributes: [vec3(0), vec3(1, 12), vec4(2, 24)] },
+				{ arrayStride: 0, stepMode: "instance", attributes: [vec4(3), vec3(4, 16)] }], false, true),
 			prop: pipe(PROP, [frameLayout], [
 				{ arrayStride: 24, attributes: [vec3(0), vec3(1, 12)] },
 				{ arrayStride: 0, stepMode: "instance", attributes: [vec3(5), vec4(6, 16)] },
@@ -156,7 +160,7 @@ export class Gpu {
 		this.white = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
 		const mipPipe = (format: GPUTextureFormat) => device.createRenderPipelineAsync({ layout: "auto", vertex: { module: mip }, fragment: { module: mip, targets: [{ format }] } });
 		// 最初の絵より前に、全部を並べて組む（描き始めてから組むと、その場で止まる）
-		const set = async (n: Samples): Promise<Pipes> => { const [ground, melt, shadow, road, building, chosen, prop, wire, sky, graticule] = await Promise.all([make.ground(n), make.melt(n), make.shadow(n), make.road(n), make.building(n), make.chosen(n), make.prop(n), make.wire(n), make.sky(n), make.graticule(n)]); return { ground, melt, shadow, road, building, chosen, prop, wire, sky, graticule }; };
+		const set = async (n: Samples): Promise<Pipes> => { const [ground, melt, shadow, road, bore, building, chosen, prop, wire, sky, graticule] = await Promise.all([make.ground(n), make.melt(n), make.shadow(n), make.road(n), make.bore(n), make.building(n), make.chosen(n), make.prop(n), make.wire(n), make.sky(n), make.graticule(n)]); return { ground, melt, shadow, road, bore, building, chosen, prop, wire, sky, graticule }; };
 		this.ready = Promise.all([set(1), set(4), mipPipe("rgba8unorm"), mipPipe("rg16float"), casts]).then(([one, four, rgba8unorm, rg16float, [building, prop]]) => { this.sun = { casts: { building, prop }, group: device.createBindGroup({ layout: castLayout, entries: [{ binding: 0, resource: { buffer: this.frame } }] }), map: null, views: [], size: 0, range: null, drawn: [null, null] }; this.pipes = { 1: one, 4: four }; this.mips = { rgba8unorm, rg16float }; });
 		this.frame = device.createBuffer({ size: 400, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 		const kinds = new Uint32Array(ROADS.length * 2 * 64); ROADS.forEach((_, i) => { kinds[i * 128] = kinds[i * 128 + 64] = i; kinds[i * 128 + 64 + 1] = 1; });
@@ -264,7 +268,7 @@ export class Gpu {
 		if (over) { device.queue.copyExternalImageToTexture({ source: g.over! }, { texture: over, premultipliedAlpha: true }, [TEX, TEX]); g.over!.close(); this.shrink(enc, over); }
 		device.queue.writeTexture({ texture: slope }, g.slope.data as BufferSource, { bytesPerRow: g.slope.size * 4 }, [g.slope.size, g.slope.size]);
 		this.shrink(enc, tex); this.shrink(enc, slope); device.queue.submit([enc.finish()]);
-		const lines = g.lines && { buffer: this.buffer(g.lines.segments, GPUBufferUsage.VERTEX), ranges: g.lines.ranges };
+		const lines = g.lines && { buffer: this.buffer(g.lines.segments, GPUBufferUsage.VERTEX), ranges: g.lines.ranges, bores: g.lines.bores };
 		const bind = (data: GPUTexture) => device.createBindGroup({ layout: this.picLayout, entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: this.smooth }, { binding: 2, resource: slope.createView() }, { binding: 3, resource: (photo ?? this.clear).createView() }, { binding: 4, resource: data.createView() }] });
 		const { clear } = this;
 		return { center, vertices, group: bind(over ?? this.clear), lines, plain() { if (over) this.group = bind(clear); }, bytes: vertices.size + (lines?.buffer.size ?? 0) + (TEX * TEX * (1 + +!!photo + +!!over) + g.slope.size ** 2) * 4 * 4 / 3, destroy() { vertices.destroy(); lines?.buffer.destroy(); tex.destroy(); photo?.destroy(); over?.destroy(); slope.destroy(); } };
@@ -366,13 +370,16 @@ export class Gpu {
 		p.setPipeline(pipes.ground); p.setVertexBuffer(1, this.offsets); const cover = (i: number): void => { const [grid, count] = this.grids[+!!s.ground[i].coarse]; p.setIndexBuffer(grid, "uint16"); p.drawIndexed(count, 1, 0, 0, i); this.load += count; };
 		let melting = false;
 		ground.forEach((g, i) => { const m = s.ground[i].fade !== 1 || !!eye.flat; if (m !== melting) { p.setPipeline(m ? pipes.melt : pipes.ground); melting = m; } p.setStencilReference(s.ground[i].rank); p.setBindGroup(1, g.group); p.setVertexBuffer(0, g.vertices); cover(i); });
+		// 地中のトンネル：地上の道の下に。下敷きのタイルの分は、上のタイルの線と重なるので描かない
+		const lined = (g: GroundMesh, i: number, [first, count]: [number, number]): void => { p.setStencilReference(s.ground[i].rank); p.setVertexBuffer(0, g.lines!.buffer); p.setVertexBuffer(1, this.offsets, i * 32, 32); p.draw(4, count, 0, first); this.load += 4 * count; };
+		if (!s.lineless && (eye.flat || boreFade(-dot(eye.fwd, unit(eye.pos))))) { p.setPipeline(pipes.bore); ROADS.forEach((_, k) => { p.setBindGroup(1, this.kinds, [k * 2 * 256]); ground.forEach((g, i) => { const b = g.lines?.bores[k]; if (b?.[1] && !s.ground[i].back && s.ground[i].zooms[1] > TUNNEL.from) lined(g, i, b); }); }); }
 		// 道：縁を全部敷いてから、種類の低い順に中を塗る（タイルを跨いでも重なりの順が同じ）
 		p.setPipeline(pipes.road);
 		if (!s.lineless) for (const edge of [1, 0]) ROADS.forEach((road, k) => {
 			if (edge && !road.casing) return;
 			p.setBindGroup(1, this.kinds, [(k * 2 + edge) * 256]);
 			ground.forEach((g, i) => { const [first, count] = g.lines?.ranges[k] ?? [0, 0], [far, near] = s.ground[i].zooms; if (!count || near <= (edge ? road.casing!.from : road.from - (road.soft ?? 1)) || far >= (road.to ?? 99) + 1) return;   // 太さが 0 になる所（ROAD の vs と同じ条件）は、頂点の仕事ごと省く
-			 p.setStencilReference(s.ground[i].rank); p.setVertexBuffer(0, g.lines!.buffer); p.setVertexBuffer(1, this.offsets, i * 32, 32); p.draw(4, count, 0, first); this.load += 4 * count; });
+			lined(g, i, [first, count]); });
 		});
 		// 影：地面と道の上に 1 度だけ重ねる
 		const sun = this.sun.range; if (sun) { p.setPipeline(pipes.shadow); p.setVertexBuffer(1, this.offsets); ground.forEach((g, i) => { if (!inPatch(sun, sun.far ?? sun.near, g.center, s.ground[i].r)) return; p.setStencilReference(s.ground[i].rank); p.setVertexBuffer(0, g.vertices); cover(i); }); }
