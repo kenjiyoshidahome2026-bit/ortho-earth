@@ -71,6 +71,8 @@ export interface Solid { move(p: Pose | null): void; /** 頂点を入れ替え�
 export interface Swarm { pick(eye: Eye, now: number): Speck[]; readonly posed?: Posed[]; /** pick の後、地図に透かして重ねる物 */ readonly veil?: Veil; readonly busy: boolean; readonly credit?: string; /** 画面の点に在る物の札 */ hit?(x: number, y: number): Feature | null; destroy(): void }
 export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean; /** 低スペックモード */ lite: boolean }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 開いたファイルか重ねるデータの地物を選んだ・選ぶのをやめた（null） */ feature: Feature | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
 
+/** 道のりの標高を読む、一番細かい段 */
+const FINEST = 14;
 const HOME: View = { lon: 137, lat: 36, zoom: 2.6, pitch: 0, bearing: 0 };
 /** 動きが止まってから、4x の仕上げの 1 枚を描くまで（ms） */
 const REST_MS = 300;
@@ -127,7 +129,7 @@ export class Globe {
 		this.site = this.addSite(EARTH, this.makeTiles(EARTH));
 		// 計算の相手の星はモジュールに 1 つ＝1 頁に 2 つ地球儀が在っても混ざらないよう、手が触れた時にも決め直す
 		for (const t of ["pointerdown", "pointermove", "pointerup", "wheel", "dblclick", "keydown"]) this.el.addEventListener(t, this.use, { capture: true, passive: true });
-		this.input = new Input({ cam: this.cam, el: this.el, start: () => { this.stopFlight(); this.settle = false; }, moved: () => this.wake(), fly: v => void this.flyTo(v), tap: (x, y) => { const id = this.sky && !this.flat && this.space.hit(this.cam.eye(), this.home, x, y); if (id) void this.goTo(id); else void this.pick(x, y); return !!id; } });
+		this.input = new Input({ cam: this.cam, el: this.el, start: () => { this.stopFlight(); this.settle = false; }, moved: () => this.wake(), fly: v => void this.flyTo(v), tap: (x, y) => { if (this.claimed) { this.claimed(x, y); return false; } const id = this.sky && !this.flat && this.space.hit(this.cam.eye(), this.home, x, y); if (id) void this.goTo(id); else void this.pick(x, y); return !!id; } });
 		this.watch = new ResizeObserver(() => this.resize()); this.watch.observe(this.el); this.resize();
 	}
 	private models: Models | null = null; private graticule: boolean;
@@ -388,6 +390,15 @@ export class Globe {
 	setLang(lang: string): void { this.labels.setLang(this.lang = lang); this.streets.setLang(lang); this.lists.clear(); this.loadNames(); if (this.wordsReady) { this.wordsReady = null; void this.names(); } this.wake(); }
 	/** 地面の高さ（m・読み込んだ一番細かいタイルから）。まだ無ければ null */
 	heightAt(p: LonLat): number | null { this.use(); return this.tiles?.heightAt(p[0], p[1]) ?? null; }
+	private claimed: ((x: number, y: number) => void) | null = null;
+	/** 押した点を、星・建物・地物を選ぶ代わりに受け取る（道具が使っている間）。null＝元に戻す */
+	claim(f: ((x: number, y: number) => void) | null): void { this.claimed = f; if (f) this.unpick(); }
+	/** 地点の並びの標高（m）。画面の細かさによらず、点の間隔 step（m）に見合う段を読む。標高の無い星では 0 */
+	elevations(points: LonLat[], step: number): Promise<Float32Array> {
+		this.use(); if (!this.tiles || !points.length) return Promise.resolve(new Float32Array(points.length)); let order = 0; while (order < FINEST && tileSide(order) / 512 > step / 4) order++;
+		const { pool } = this.tiles; return pool.ask(this.turn_++ % pool.size, "along", { order, points: new Float64Array(points.flat()) });
+	}
+	private turn_ = 0;
 	/** 地点 → 画面（CSS px）。目の後ろは null */
 	project(p: LonLat, h = this.heightAt(p) ?? 0): [number, number] | null { const s = toScreen(this.cam.eye(), ecef(p[0], p[1], h)); return s && [s[0], s[1]]; }
 	/** 今の 1 コマの間使う、速い project：place() で作った点 → 画面（CSS px）。地球の裏側と目の後ろは null。tear＝平らな地図の左右の端をまたぐ線の見分け（2 点の x がこれより離れたら、またいでいる）。ring＝塗る輪：裏側の点は地球の縁へ寄せ、目の後ろは切る */
