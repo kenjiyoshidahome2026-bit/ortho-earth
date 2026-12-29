@@ -35,6 +35,6 @@ await step("page", async page => {
 	await page.goto(`${base}?src=demo&lang=ja&light=0&c=sepia&l=place,contour#11/35.4/138.8`); await page.waitForFunction(() => window.globe && !document.getElementById("cover"), null, { timeout: 60000 }); assert.deepEqual(await page.evaluate(() => [globe.theme, globe.shown]), ["sepia", { place: true, road: false, rail: false, contour: true, shield: false, facility: false, landform: false }]);
 	await page.keyboard.press("Escape"); await page.locator("#settings").waitFor(); const b = n => page.locator(".look button", { hasText: n }); assert.equal(await b("セピア").getAttribute("aria-pressed"), "true"); await b("ダーク").click(); await b("道路番号").click(); assert.match(page.url(), /c=dark/); assert.match(decodeURIComponent(page.url()), /l=place,contour,shield/);
 	await page.evaluate(async () => { const c = await globe.snapshot(); c.style.cssText = "position:absolute;inset:0;width:100%;height:100%"; document.getElementById("globe").prepend(c); }); await page.screenshot({ path: new URL("theme-settings.png", out).pathname });
-	await b("標準").click(); for (const n of [/^道路$/, "鉄道", "等高線", "道路番号"]) await b(n).click(); assert.doesNotMatch(page.url(), /[?&][cl]=/);
+	await b(/^標準$/).click(); for (const n of [/^道路$/, "鉄道", "等高線", "道路番号"]) await b(n).click(); assert.doesNotMatch(page.url(), /[?&][cl]=/);
 });
 await browser.close(); await server.close(); process.exit(failed ? 1 : 0);
