@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "vite";
+import { skies } from "./make-weather.mjs";
 import { CITY, FUJI } from "./make-demo-places.mjs";
 
 const MODEL = JSON.parse(readFileSync(new URL("../public/demo/models/index.json", import.meta.url), "utf8")).items[0];
@@ -16,6 +17,7 @@ try {
 	const page = await browser.newPage({ viewport: { width: 960, height: 640 } });
 	page.on("console", m => { if (m.type() === "error" || m.type() === "warning") console.log("  page:", m.text()); });
 	page.on("pageerror", e => { failed++; console.log("  page error:", e.message); });
+	await skies(page.context());
 	await page.goto(server.resolvedUrls.local[0] + "tests/gpu.html"); await page.waitForFunction(() => window.ready);
 	await page.evaluate(d => window.start(d), dpr);
 	const px = (x, y) => page.evaluate(([x, y]) => window.pixel(x, y), [x * dpr, y * dpr]);

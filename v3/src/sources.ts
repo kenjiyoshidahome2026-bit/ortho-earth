@@ -48,6 +48,8 @@ const LOD2: Credit[] = [
 	{ text: "Modele 3D budynków LOD2 © GUGiK", href: "https://www.geoportal.gov.pl/" },
 	{ text: "3D Building Model © City of New York", href: "https://opendata.cityofnewyork.us/" },
 ];
+/** 本物の雲を入れた時だけ出す出典。年は、見ている観測の年 */
+export const cloudCredit = (year: number): Credit[] => [{ text: "Clouds: NASA EOSDIS GIBS (Himawari: JMA, GOES: NOAA)", href: "https://www.earthdata.nasa.gov/engage/open-data-services-software/earthdata-developer-portal/gibs-api" }, { text: `Contains modified EUMETSAT Meteosat data ${year}`, href: "https://view.eumetsat.int/" }];
 /** 頁と一緒に置く束（public/world/） */
 const WORLD = "world/";
 /** Sentinel-2 の全陸地。段 0〜9 の軽い版（v3 が使うのは段 8 まで） */

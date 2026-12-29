@@ -1,7 +1,8 @@
 // WGSL。座標はどれも「目からの差」（m）＝地球の大きさの数を float32 に載せない。奥行きは逆向き（近い＝1・無限遠＝0）。
-import { BUILDINGS, CHOSEN, CLOUDS, FLAT_BACK, GOLDEN, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, RELIEF_SLOPE, SHADE, SHADE_COLORS, SHADE_FROM, SHADE_SLOPE, SEA_TINT, SHADOW, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
+import { BUILDINGS, CHOSEN, CLOUDS, FLAT_BACK, GOLDEN, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, RELIEF_SLOPE, SHADE, SHADE_COLORS, SHADE_FROM, SHADE_SLOPE, SEA_TINT, SHADOW, TERMINATOR, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
 import { ROUND } from "./lines.ts";
 import { EE, M } from "./chart.ts";
+import { AIR_WGSL } from "./air.ts";
 import { A, F } from "./math.ts";
 import type { Stops } from "./style.ts";
 
@@ -36,6 +37,8 @@ struct Frame {
 @group(0) @binding(3) var dayMap: texture_2d<f32>;    // 昼の地球（同）。届くまでは 1 画素
 fn world(p: vec3f) -> vec2f { let g = normalize((p + F.home.xyz) * vec3f(1.0, 1.0, 1.0067)); return vec2f(atan2(g.y, g.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(g.z, -1.0, 1.0)) / 3.1415927); }   // 測地緯度の向き
 const R = 6371000.0; const RADIUS = ${A.toFixed(1)}; const MM = ${M.toFixed(8)}; const E1 = ${EE[0]}; const E2 = ${EE[1]}; const E3 = ${EE[2]}; const E4 = ${EE[3]};
+${AIR_WGSL}// 引いた所の昼夜の境（air）へ替わる割合 0〜1
+fn afar() -> f32 { return smoothstep(${TERMINATOR[0].toFixed(1)}, ${TERMINATOR[1].toFixed(1)}, F.eye.w); }
 // 日なたの割合：太陽が沈むにつれて、日なたも日陰の色へ沈む（影の濃さ sunStrength と同じ式）。s＝太陽の高さの正弦
 fn direct(s: f32) -> f32 { return mix(1.0, smoothstep(${sine(SHADOW.low[0])}, ${sine(SHADOW.low[1])}, s), F.light.w); }
 // 朝夕の色付き 0〜1：低い太陽で濃くなり、夜になりきると消える
@@ -44,9 +47,10 @@ fn height(p: vec3f) -> f32 { return dot(normalize(p + F.home.xyz), F.light.xyz);
 // 地面の色の倍率：lit＝日なたの割合（1＝日なた・0＝日陰）。日なたは暖かく、日陰は青紫。日が沈むと全部が日陰の色になり、夜の暗さ（dusk・dim）へ渡して消える
 fn tones(s: f32, lit: f32) -> vec3f {
 	let w = golden(s); let shade = mix(mix(vec3f(${SHADOW.tone.join(", ")}), vec3f(${GOLDEN.shade.join(", ")}), w), vec3f(1.0), F.light.w * (1.0 - smoothstep(${NIGHT.dusk[0].toFixed(2)}, ${NIGHT.dusk[1].toFixed(2)}, s)));
-	return mix(shade, mix(vec3f(1.0), vec3f(${GOLDEN.light.join(", ")}), w), lit);
+	let close = mix(shade, mix(vec3f(1.0), vec3f(${GOLDEN.light.join(", ")}), w), lit); let far = afar() * F.light.w; if (far <= 0.0) { return close; }
+	let a = air(s); return mix(close, mix(vec3f(1.0), a / max(a.g, 1e-3), smoothstep(0.0, 0.2, a.g)), far);   // 引いた所は色みだけ（夜になりきれば無し）。暗さは dusk が受け持つ
 }
-fn mood(c: vec3f, p: vec3f) -> vec3f { let s = height(p); if (F.light.w <= 0.0 || s > ${GOLDEN.sun[1]}) { return c; } return c * tones(s, direct(s)); }
+fn mood(c: vec3f, p: vec3f) -> vec3f { let s = height(p); if (F.light.w <= 0.0 || (s > ${GOLDEN.sun[1]} && afar() <= 0.0)) { return c; } return c * tones(s, direct(s)); }
 // 立っている物の色の倍率：soft＝どの面にも当たる光・sun＝太陽を向いた面の光
 fn lamp(soft: f32, sun: f32, p: vec3f) -> vec3f {
 	let s = height(p); let w = golden(s); return soft * mix(vec3f(1.0), vec3f(${GOLDEN.wall.join(", ")}), w) + sun * mix(direct(s), 1.0, dusk(p)) * mix(vec3f(1.0), vec3f(${GOLDEN.beam.join(", ")}), w);
@@ -70,7 +74,10 @@ fn heaven(d: vec3f) -> vec3f {
 // 太陽光の明るさ：夜の側の底から、太陽高度 24 度で全開まで
 fn sunlight(n: vec3f, s: vec3f) -> f32 { return mix(F.space.w, 1.0, clamp(dot(n, s) * ${LIGHT.gain}, 0.0, 1.0)); }
 // 地図の夜：0＝昼・1＝夜。暗い紺へ沈めるが、道と家並みは読める明るさに留める
-fn dusk(p: vec3f) -> f32 { return F.light.w * F.skin[2].w * (1.0 - smoothstep(${NIGHT.dusk[0].toFixed(2)}, ${NIGHT.dusk[1].toFixed(2)}, dot(normalize(p + F.home.xyz), F.light.xyz))); }
+fn dusk(p: vec3f) -> f32 {
+	let s = height(p); let near = smoothstep(${NIGHT.dusk[0].toFixed(2)}, ${NIGHT.dusk[1].toFixed(2)}, s); let far = afar(); if (F.light.w <= 0.0) { return 0.0; }
+	return F.light.w * F.skin[2].w * (1.0 - select(near, mix(near, air(s).g, far), far > 0.0));
+}
 fn dim(c: vec3f) -> vec3f { return mix(vec3f(dot(c, vec3f(0.30, 0.59, 0.11))), c, 0.75) * vec3f(0.20, 0.235, 0.34); }
 // 真上から見た鉄塔と電線は、高さを畳んだ平面図＝地面や建物に隠れないよう手前に出す
 fn flat_front() -> f32 { return mix(1.4, 1.0, F.grow.y); }
@@ -193,9 +200,8 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	if (F.skin[1].w > 0.0) { let dh = length(vec2f(dpdx(v.h), dpdy(v.h))); c = mix(c, F.skin[3].rgb, contours(raw, v.h, dh, z) * F.skin[1].w * (1.0 - sat)); }
 	if (sat > 0.0) { c = mix(c, satellite(raw, textureSample(photo, smp, v.uv), textureSampleLevel(photo, smp, v.uv, 4.0), v.h, slope * steep(z) * 0.5, v.p), sat); }
 	let data = textureSample(over, smp, v.uv) * F.veil.z; c = c * (1.0 - data.a) + data.rgb;   // 陰影は、塗りの下に透けて見える
-	c = mix(mood(c, v.p), c, sat);
-	// 衛星の絵：引いた所では、昼夜の境を引いた地球の絵と同じ広さにする（寄るほど地図の夜に合わせる）
-	let k = mix(dusk(v.p), F.light.w * (1.0 - clamp(dot(normalize(v.p + F.home.xyz), F.light.xyz) * ${LIGHT.gain}, 0.0, 1.0)), sat * (1.0 - smoothstep(${SATELLITE.ball[1].toFixed(1)}, ${SATELLITE.fade[0].toFixed(1)}, z)));
+	c = mood(c, v.p);
+	let k = dusk(v.p);
 	if (k > 0.0) {
 		var glow = vec3f(0.0);
 		if (F.more.w > 0.0) {   // 灯の絵は、消える zoom より寄った所では読まない
@@ -242,7 +248,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	}
 	let sat = F.grow.w;   // 衛星の絵の上：国境は明るい線・川は絵に写っている
 	if (K.x == 0u) { cover *= 1.0 - sat; } else if (K.x < 3u) { cover *= 1.0 - 0.5 * sat; c = mix(c, ${color(SATELLITE.line)}, sat); } else if (K.x < ${ROADS.findIndex(r => r.kinds[0] === "path")}u) { c = mix(c, ${color(SATELLITE.line)}, sat); }
-	c = mix(mood(c, v.p), c, sat); c = mix(c, dim(c) + vec3f(0.32, 0.24, 0.13) * clamp((c.r - c.b) * 4.0, 0.0, 1.0), dusk(v.p) * select(1.0, 1.0 - 0.3 * sat, K.x > 0u && K.x < 3u));   // 夜の道は、街灯に照らされた落ち着いた茶。衛星の絵の国境は、夜も読める明るさを残す
+	c = mood(c, v.p); c = mix(c, dim(c) + vec3f(0.32, 0.24, 0.13) * clamp((c.r - c.b) * 4.0, 0.0, 1.0), dusk(v.p) * select(1.0, 1.0 - 0.3 * sat, K.x > 0u && K.x < 3u));   // 夜の道は、街灯に照らされた落ち着いた茶。衛星の絵の国境は、夜も読める明るさを残す
 	return vec4f(haze(c, v.p), select(cover, 0.0, abs(v.lon) > 3.1415927));   // 捨てずに透かす＝discard は GPU の隠面消去を止める
 }
 `;
@@ -388,7 +394,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f };
 @fragment fn fs(v: V) -> @location(0) vec4f { return vec4f(sky(normalize(F.fwd.xyz + F.right.xyz * F.right.w * v.q.x + F.up.xyz * F.up.w * v.q.y)), 1.0); }
 `;
 /** 寄った地図の雲：地面から一定の高さの殻と視線の交わる所を、画素ごとに解く（網は要らない）。上からは地図を覆い、下からは空の雲になる。
- *  絵は 1 画素 約 20 km。寄っても塊に見えないよう、絵の雲の縁だけを、地球に貼り付いた細かい模様で崩す */
+ *  絵（weather.ts が読む本物の雲の濃さ）は 1 画素 約 8 km。寄っても塊に見えないよう、絵の雲の縁だけを、地球に貼り付いた細かい模様で崩す */
 export const CLOUD = COMMON + /* wgsl */`
 @group(1) @binding(0) var smp: sampler;
 @group(1) @binding(3) var clouds: texture_2d<f32>;
@@ -408,14 +414,16 @@ const A = ${(6378137 + CLOUDS.height).toFixed(1)}; const FLAT = ${((6378137 + CL
 	let o = F.home.xyz * vec3f(1.0, 1.0, FLAT); let e = d * vec3f(1.0, 1.0, FLAT); let a = dot(e, e); let b = dot(o, e); let l = length(o); let c = (l - A) * (l + A); let disc = b * b - a * c;
 	let above = l > A; let t = (-b + select(1.0, -1.0, above) * sqrt(max(disc, 0.0))) / a; let p = d * t; let n = normalize(F.home.xyz + p);
 	// 絵の読み：日付変更線の継ぎ目で縮めた写しへ落ちないよう、段は距離から決める
-	let uv = vec2f(atan2(n.y, n.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(n.z, -1.0, 1.0)) / 3.1415927); let px = t * F.veil.y; let raw = textureSampleLevel(clouds, smp, uv, max(log2(px / 20000.0), 0.0)).r;
-	var grain = 0.0; var size = 60000.0; var k = 0.5;
+	let uv = world(p); let px = t * F.veil.y; let raw = textureSampleLevel(clouds, smp, uv, max(log2(px / 7800.0), 0.0)).r;
+	var grain = 0.0; var size = 18000.0; var k = 0.5;
 	for (var i = 0; i < 6; i++) { let seen = 1.0 - smoothstep(0.2, 0.6, px / size); if (seen > 0.0) { grain += (noise(n * (6371000.0 / size)) - 0.5) * k * seen; } size *= 0.42; k *= 0.62; }
-	let body = raw * (1.0 - raw) * 4.0; let thick = smoothstep(0.12, 0.92, raw + grain * (body * 1.3 + raw * 0.9 * (1.0 - smoothstep(2000.0, 12000.0, px))));   // 寄るほど、厚い雲の中にも切れ目を作る
+	let body = raw * (1.0 - raw) * 4.0; let thick = smoothstep(0.12, 0.92, raw + grain * (1.0 - 0.75 * smoothstep(300.0, 2500.0, px)) * (body * 1.1 + raw * 0.6 * (1.0 - smoothstep(300.0, 2000.0, px))));   // 寄るほど、厚い雲の中にも切れ目を作る
 	let far = select(exp(-t / 180000.0), 1.0, above);   // 下から見る遠くの雲は、霞に消える
 	let day = mix(${color(CLOUDS.day)} * mix(0.86, 1.0, thick), ${color(CLOUDS.day)} * mix(1.0, 0.88, thick) * (1.0 - grain * 0.35), select(1.0, 0.0, above));   // 見上げた曇り空にも濃淡を付ける
+	// 太陽の側の隣がもっと厚ければ陰る：低い日ほど、雲の凹凸が浮く
+	let side = clamp((textureSampleLevel(clouds, smp, world(p + F.light.xyz * 24000.0), max(log2(px / 7800.0), 0.0)).r - raw) * 0.9, 0.0, 0.4) * F.light.w * select(0.0, 1.0, above);
 	let near = smoothstep(200.0, 6000.0, t);   // くぐる時に、画面が急に白くならない
-	return O(vec4f(haze(mix(day, ${color(CLOUDS.night)}, dusk(p)), p), select(0.0, thick * select(${CLOUDS.alpha[0].toFixed(2)} * min(F.veil.x * 10.0, 1.0), F.veil.x, above) * far * near, disc > 0.0 && t > 0.0)), clamp(F.clip[3].z / max(t * dot(d, F.fwd.xyz), 1.0), 0.0, 1.0));
+	return O(vec4f(haze(mix(day * (1.0 - side * vec3f(1.0, 0.92, 0.78)), ${color(CLOUDS.night)}, dusk(p)), p), select(0.0, thick * select(${CLOUDS.alpha[0].toFixed(2)} * min(F.veil.x * 10.0, 1.0), F.veil.x, above) * far * near, disc > 0.0 && t > 0.0)), clamp(F.clip[3].z / max(t * dot(d, F.fwd.xyz), 1.0), 0.0, 1.0));
 }
 `;
 /** 経緯線：画素ごとに視線と楕円体の交わりの経緯度を解き、線までの距離を画素の数で測る（v2 の fsGrat と同じ線）。平らな世界地図では、図法を逆に解く。全部の上に重ねる */
@@ -468,9 +476,9 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) n
 	let n = normalize(v.n); let s = select(dot(n, v.sun.xyz), 1.0, v.even > 0.5); let face = max(dot(n, -normalize(v.p)), 0.0);
 	let base = textureSample(day, smp, v.uv).rgb; let lamps = textureSample(night, smp, v.uv).rgb; let cloud = textureSample(clouds, smp, v.uv).r;
 	if (v.sun.w > 1.5) {
-		let lit = clamp(s * ${LIGHT.gain}, 0.0, 1.0); let veil = smoothstep(0.1, 0.95, cloud);   // 昼夜の作りは月・惑星と同じ
+		let lit = air(s); let veil = smoothstep(0.1, 0.95, cloud);   // 地球には空気が在る＝境は、月・惑星より柔らかい
 		let shine = pow(max(dot(reflect(-v.sun.xyz, n), -normalize(v.p)), 0.0), 40.0) * smoothstep(0.02, 0.12, base.b - base.r) * (1.0 - veil);   // 海の照り返し
-		var c = mix(base * 1.25 + vec3f(0.10, 0.09, 0.07) * shine, vec3f(1.0), veil * 0.92) * mix(${LIGHT.night.toFixed(3)}, 1.0, lit);
+		var c = mix(base * 1.25 + vec3f(0.10, 0.09, 0.07) * shine, vec3f(1.0), veil * 0.92) * mix(vec3f(${LIGHT.night.toFixed(3)}), vec3f(1.0), lit);
 		c += pow(lamps, vec3f(1.5)) * vec3f(2.8, 2.3, 1.6) * (1.0 - smoothstep(-0.15, 0.08, s)) * (1.0 - veil * 0.75);
 		let rim = pow(1.0 - face, 3.0) * smoothstep(-0.25, 0.3, s);
 		return vec4f(mix(c, vec3f(0.45, 0.66, 0.90), rim * 0.75), v.color.a);
