@@ -74,6 +74,8 @@ export const SHADOW = { tone: [0.69, 0.706, 0.752], low: [0.3, 5] as const, reac
 
 /** 朝焼け・夕焼け：太陽の高さ（正弦）がこの間で色付く（始まりは約 17 度）・日なたの色の倍率・日陰の色の倍率（影もこの色）・建物の、どの面にも当たる光・太陽を向いた面の光・空の低い所と、その上の色 */
 export const GOLDEN = { sun: [0.04, 0.3] as const, light: [1.03, 0.92, 0.77], shade: [0.635, 0.61, 0.705], wall: [0.85, 0.79, 0.89], beam: [2.1, 1.45, 0.8], sky: "#f59a55", high: "#c9788c" } as const;
+/** 引いた所の昼夜の境：目の高さがこの間（m）で、寄った所の朝夕（GOLDEN・NIGHT.dusk）から、空気を通る光の計算（air.ts）へ替わる。境の帯そのものが画面に入る高さでは、日なたと日陰の色を分けない＝2 色の帯に見えない */
+export const TERMINATOR = [1e5, 8e5] as const;
 
 /** 木：育つ zoom の区間（真上からは出さない）・色（薄めに）・道と水の線の半分の幅（m・ここへは立てない） */
 export const TREES = { grow: [17.6, 18.2] as const, conifer: [0.82, 0.89, 0.79], broadleaf: [0.86, 0.92, 0.82], clear: { highway: 7, major_road: 5, minor_road: 3.5, path: 1.5, rail: 3, river: 6, canal: 4, stream: 2, ditch: 1, drain: 1 } as Record<string, number> };
@@ -117,7 +119,7 @@ export const SIGHT = { pitch: 12, place: 50, street: 8 } as const;
 
 /** 色の束がまだ読めない星の地の色 */
 export const BARE = "#77736e";
-/** 衛星の絵（Sources.satellite）：この zoom の間で地図へ溶ける・引いた地球（昼・夜・雲の絵）とはこの間で替わる（夜の作りも、寄るほど引いた地球の物から地図の物へ替わる）・海の色（浅い所・深い所）・氷の地面・その上の線の色 */
+/** 衛星の絵（Sources.satellite）：この zoom の間で地図へ溶ける・引いた地球（昼・夜・雲の絵）とはこの間で替わる・海の色（浅い所・深い所）・氷の地面・その上の線の色 */
 export const SATELLITE = { fade: [6, 7.2] as [number, number], ball: [2, 3] as [number, number], sea: ["#1d4a70", "#081c3a"], ice: "#eef2f6", line: "#f3eef8", bare: "#5b6044" } as const;
 /** 寄った地図の雲（オプション）：殻の高さ m・濃さが移る zoom・その前と後の濃さ（寄るほど、下の地図が読めるように透ける。殻をくぐると空の雲になる） */
 export const CLOUDS = { height: 8000, thin: [6, 10] as [number, number], alpha: [0.9, 0.4], day: "#fbfcfe", night: "#39414f" } as const;
