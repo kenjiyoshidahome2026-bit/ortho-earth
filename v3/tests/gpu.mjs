@@ -55,6 +55,10 @@ try {
 			await page.evaluate(() => window.shot()); const c = await px(x, y); assert.ok(c[2] > c[0], `the chosen building is blue: ${c}`); await page.evaluate(() => window.globe.unpick());
 			await page.evaluate(v => window.shot(v), { ...MODEL, zoom: 16.5, pitch: 60, bearing: 25 }); assert.equal(await page.evaluate(() => window.globe.compose().scene.models.length), 0, "zoomed out, the plain building is back");
 		}],
+		// 経緯線：東経 150 度・北緯 30 度の交わりは、まわりの海より明るい。zoom 7 からは無い
+		graticule: [{ lon: 150, lat: 30, zoom: 4, pitch: 0, bearing: 0 }, async () => {
+			const lift = async v => { await page.evaluate(v => window.shot(v, { labels: false }), v); const row = await page.evaluate(() => { const y = Math.round(last.height / 2 + 40), d = last.getContext("2d").getImageData(0, y, last.width, 1).data; return Array.from({ length: last.width }, (_, x) => d[x * 4]); }), m = row.length / 2; return Math.max(...row.slice(m - 2, m + 3)) - row[m - 12]; };
+			const v = { lon: 150, lat: 30, pitch: 0, bearing: 0 }, seen = await lift({ ...v, zoom: 4 }), gone = await lift({ ...v, zoom: 7.1 }); assert.ok(seen > 25, `the 150E meridian is ${seen} brighter`); assert.ok(gone < 8, `at zoom 7.1 it is gone: ${gone}`); }],
 		// 寄った地図の雲：引くと海の上に白く、夜は灰色。くぐると空の雲
 		clouds: [{ lon: 137, lat: 36, zoom: 4.2, pitch: 0, bearing: 0 }, () => veiled("clouds", [0, 1], 40), { clouds: true }],
 		cloudsnight: [{ lon: 137, lat: 36, zoom: 4.2, pitch: 0, bearing: 0 }, null, { clouds: true, hour: 12 }],

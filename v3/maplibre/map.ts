@@ -41,7 +41,7 @@ export class Map {
 	}
 	private async start(o: MapOptions): Promise<void> {
 		try {
-			const globe = await createGlobe({ target: this.box, view: this.view(this.camera), maxPitch: o.maxPitch, pixelRatio: o.pixelRatio, sources: o.sources, lang: o.lang, present: o.present });
+			const globe = await createGlobe({ target: this.box, view: this.view(this.camera), maxPitch: o.maxPitch, pixelRatio: o.pixelRatio, sources: o.sources, lang: o.lang, present: o.present, graticule: false });
 			if (this.gone) { globe.destroy(); return; }
 			this.globe = globe; if (this.pending) globe.jumpTo(this.pending); this.before = globe.view;
 			const layers = this.layers = new Layers(globe, e => this.fail(e)); this.box.querySelectorAll(":scope > canvas").item(1).after(layers.canvas);
