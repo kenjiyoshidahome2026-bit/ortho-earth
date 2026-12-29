@@ -16,6 +16,7 @@ const SKIP = new Set(["sokutei"]);
 /** 写す先＝[写し, 正本] */
 export const targets = () => {
 	const apps = path.join(ROOT, "apps"), out = [];
+	const v3 = path.join(ROOT, "v3/public/favicon-healpix.svg"); if (fs.existsSync(v3)) out.push([v3, SOURCES["favicon-healpix.svg"]]);   // V3 のロゴも D（2026-12-29・Kenji「V3のロゴはDです」）
 	for (const app of fs.readdirSync(apps).sort()) {
 		if (SKIP.has(app)) continue;
 		for (const dir of [path.join(apps, app, "public"), ...(app === "docs" ? [path.join(apps, app)] : [])])
