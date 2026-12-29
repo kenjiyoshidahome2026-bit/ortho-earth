@@ -8,12 +8,14 @@ import { clamp, tilePoint, tileSide } from "./math.ts";
 import { distance, items, paintItems, unfold } from "./overlay.ts";
 import type { Feature, Item, Look } from "./overlay.ts";
 import type { BrowserCog } from "geopbf/cog";
+import type { Chart, Charts } from "./georef.ts";
 
 export interface Mercator {
 	name: string; type: "image" | "vector"; minZoom: number; maxZoom: number; /** 西・南・東・北 */ bounds?: [number, number, number, number]; credit?: string;
 	/** 絵のタイルの 1 辺（画素・既定 256） */ size?: number;
-	/** どれか 1 つ：{z} {x} {y}（下から数えるなら {-y}）の URL・PMTiles の URL か中身・番地の順に並べた中身（MBTiles から作る） */
-	url?: string; pmtiles?: string | Blob; packed?: Packed;
+	/** どれか 1 つ：{z} {x} {y}（下から数えるなら {-y}。{quadkey}・{s}・WMS の {bbox-epsg-3857}・WMTS の {TileMatrix} {TileRow} {TileCol} も）の URL・PMTiles の URL か中身・番地の順に並べた中身（MBTiles から作る） */
+	url?: string; pmtiles?: string | Blob; packed?: Packed; /** 位置を付けた IIIF の絵 */ charts?: Chart[];
+	/** WMTS の段の名前（段の番号で引く） */ ids?: string[];
 	/** above より細かい段は、GeoTIFF から要る所だけを読んで作る（絵だけ） */
 	cog?: { from: string | Blob; above: number; stretch?: Awaited<ReturnType<BrowserCog["ensureStretch"]>> };
 }
@@ -59,8 +61,13 @@ export async function openPMTiles(from: string | Blob): Promise<{ type: "image" 
 function openPacked({ keys, at, body }: Packed): Read {
 	return async (z, x, y) => { const k = tileKey(z, x, y); let a = 0, b = keys.length - 1; while (a < b) { const m = a + b >> 1; if (keys[m] < k) a = m + 1; else b = m; } return keys[a] === k ? new Uint8Array(await body.slice(at[2 * a], at[2 * a] + at[2 * a + 1]).arrayBuffer()) : null; };
 }
-const openUrl = (url: string): Read => async (z, x, y) => {
-	const r = await again(() => fetch(url.replace(/\{(z|x|y|-y)\}/g, (_, k: string) => String(k === "z" ? z : k === "x" ? x : k === "y" ? y : 2 ** z - 1 - y))));
+/** 型紙に番地を入れる */
+export function address(url: string, z: number, x: number, y: number, ids?: string[]): string {
+	const n = 2 ** z, half = 6378137 * Math.PI, w = 2 * half / n, box = () => [x * w - half, half - (y + 1) * w, (x + 1) * w - half, half - y * w].join(","), quad = () => { let q = ""; for (let i = z - 1; i >= 0; i--) q += (y >> i & 1) * 2 + (x >> i & 1); return q || "0"; };
+	return url.replace(/\{(z|x|y|-y|s|q|quadkey|bbox-epsg-3857|TileMatrix|TileRow|TileCol|width|height)\}/g, (_, k: string) => String(k === "z" ? z : k === "x" || k === "TileCol" ? x : k === "y" || k === "TileRow" ? y : k === "-y" ? n - 1 - y : k === "s" ? "abc"[(x + y) % 3] : k === "TileMatrix" ? encodeURIComponent(ids?.[z] ?? z) : k === "width" || k === "height" ? 256 : k === "bbox-epsg-3857" ? box() : quad()));
+}
+const openUrl = (url: string, ids?: string[]): Read => async (z, x, y) => {
+	const r = await again(() => fetch(address(url, z, x, y, ids)));
 	if (r.status === 404 || r.status === 204 || r.status === 410) return null; if (!r.ok) throw new Error(`HTTP ${r.status}`); return new Uint8Array(await r.arrayBuffer());
 };
 
@@ -77,11 +84,12 @@ const MOST = 64;
 
 export class MercatorReader {
 	private m: Mercator; private read: Promise<Read>; private images = new Lru<ImageBitmap | null>(96); private shapes = new Lru<Drawn[]>(48);
-	constructor(m: Mercator) { this.m = m; this.read = m.packed ? Promise.resolve(openPacked(m.packed)) : m.pmtiles ? openPMTiles(m.pmtiles).then(p => p.read) : Promise.resolve(openUrl(m.url!)); this.read.catch(() => {}); }
+	constructor(m: Mercator) { this.m = m; this.read = m.packed ? Promise.resolve(openPacked(m.packed)) : m.pmtiles ? openPMTiles(m.pmtiles).then(p => p.read) : Promise.resolve(m.url ? openUrl(m.url, m.ids) : async () => null); this.read.catch(() => {}); }
 	private outside(z: number, x: number, y: number): boolean { const b = this.m.bounds, n = 2 ** z; return y < 0 || y >= n || !!b && (lonOf((x + 1) / n) < b[0] || lonOf(x / n) > b[2] || latOf(y / n) < b[1] || latOf((y + 1) / n) > b[3]); }
+	private charts: Promise<Charts> | null = null;
 	private tiff: Promise<BrowserCog> | null = null;
 	private source(): Promise<BrowserCog> { const { from, stretch } = this.m.cog!; return this.tiff ??= import("geopbf/cog").then(k => k.openCog(from, { worker: false, memBudget: 3.2e7, ...stretch && { stretch } })).catch(e => { this.tiff = null; throw e; }); }
-	private image(z: number, x: number, y: number): Promise<ImageBitmap | null> { return this.images.get(z + "/" + x + "/" + y, async () => { const { cog } = this.m; if (cog && z > cog.above) return this.outside(z, x, y) ? null : (await this.source()).renderXYZ(z, x, y, { size: 256, format: "bitmap" }) as Promise<ImageBitmap | null>; const b = this.outside(z, x, y) ? null : await (await this.read)(z, x, y); return b?.length ? createImageBitmap(new Blob([b as BlobPart])) : null; }); }
+	private image(z: number, x: number, y: number): Promise<ImageBitmap | null> { return this.images.get(z + "/" + x + "/" + y, async () => { const { cog, charts } = this.m; if (charts) return this.outside(z, x, y) ? null : (await (this.charts ??= import("./georef.ts").then(k => new k.Charts(charts)))).tile(z, x, y); if (cog && z > cog.above) return this.outside(z, x, y) ? null : (await this.source()).renderXYZ(z, x, y, { size: 256, format: "bitmap" }) as Promise<ImageBitmap | null>; const b = this.outside(z, x, y) ? null : await (await this.read)(z, x, y); return b?.length ? createImageBitmap(new Blob([b as BlobPart])) : null; }); }
 
 	/** order/npix の絵に描く口。何も無ければ draw は無い。lost＝読めなかったタイルが在る */
 	async picture(order: number, npix: number, dpr: number): Promise<{ draw?: (g: Ctx) => boolean; lost: boolean }> {

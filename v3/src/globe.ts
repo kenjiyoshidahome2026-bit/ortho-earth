@@ -96,7 +96,7 @@ export async function createGlobe(o: GlobeOptions): Promise<Globe> {
 
 export class Globe {
 	/** 出典（Sources.credit と束の目録から）。画面に出す */
-	get attribution(): Credit[] { const own = this.site.credit, more = this.body === "earth" ? [this.mercator_?.credit, this.swarm_?.credit].flatMap(c => c ? [c] : []) : []; return [...more.length ? credits(own, more) : own, ...SKY_CREDIT]; }
+	get attribution(): Credit[] { const own = this.site.credit, more = this.body === "earth" ? [this.local_?.credit, this.mercator_?.credit, this.swarm_?.credit].flatMap(c => c ? [c] : []) : []; return [...more.length ? credits(own, more) : own, ...SKY_CREDIT]; }
 	/** 天体の名前（id → 名前）。宇宙が 1 度見えるか names() を呼ぶと揃う */
 	private words: Record<string, string> = {}; private wordsReady: Promise<Record<string, string>> | null = null; private lang: string;
 	private site: Site; private sites = new Map<string, Site>(); private terrains: Record<string, Terrain> = {}; private space = new Space(); private opening = false; private figuresOn = false; private marks: Figures | null = null; private high = false; private satellite_: boolean; private hasSatellite = false; private time_: number | null; private light_: boolean; private lists = new Map<string, Pick<Tile, "places">>(); private clock: ReturnType<typeof setTimeout> | 0 = 0; private trip: { t0: number; f: ReturnType<typeof voyage>; to: View; done(): void } | null = null;
@@ -194,7 +194,7 @@ export class Globe {
 	private local_: Local | null = null;
 	/** 頁で開いたファイル（1 つだけ・前の物と入れ替わる。`drop/` が作る）。null＝外す */
 	get local(): Local | null { return this.local_; }
-	setLocal(l: Local | null): void { this.unpick(); this.local_ = l; if (l) this.overlays_ = true; if (l?.raise) void this.gpu.openModels().then(() => this.wake()); const tiles = this.sites.get("earth")!.tiles!; tiles.setLocal(l); tiles.setOver(this.overlays); this.told(); }
+	setLocal(l: Local | null): void { this.unpick(); const said = this.local_?.credit; this.local_ = l; if (said !== l?.credit && this.home === EARTH) this.emit("body", this.body); if (l) this.overlays_ = true; if (l?.raise) void this.gpu.openModels().then(() => this.wake()); const tiles = this.sites.get("earth")!.tiles!; tiles.setLocal(l); tiles.setOver(this.overlays); this.told(); }
 	private solids = new Set<{ mesh: ModelMesh; pose: Pose | null; key: string; flat: boolean }>();
 	/** 模型や、広い面を立てた物を置く（地球だけ。重ねるデータを隠せば、一緒に消える）。flat＝影を落とさない */
 	addSolid(m: Model, pose: Pose | null, flat = false): Solid {

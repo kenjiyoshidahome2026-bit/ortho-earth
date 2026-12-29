@@ -5,25 +5,30 @@ import type { Local } from "../src/overlay.ts";
 import type { Mercator } from "../src/mercator.ts";
 import { timedOf } from "./track.ts";
 import type { Timed } from "./track.ts";
-import { lifted, pack } from "./pack.ts";
+import { KINDS, lifted, pack } from "./pack.ts";
 import type { Wish } from "./pack.ts";
-import { fromModel } from "./solid.ts";
+import { fromModel, posed } from "./solid.ts";
 import type { Placed } from "./solid.ts";
 import type { Model } from "../src/glb.ts";
 import type { V3 } from "../src/math.ts";
 import type { Cloud, CloudWish } from "./cloud.ts";
 import type { CloudAsk, CloudReport } from "./swarm.ts";
+import { download, nameOf } from "./remote.ts";
+import { Follower, WHOLE } from "./service.ts";
+import type { Box, Feat } from "./service.ts";
+import { isServiceUrl, openFeatureService } from "geopbf/featureservice";
 import { fromGeoPackage, fromMBTiles, fromPMTiles, plain } from "./tiles.ts";
 
-export type Report = CloudReport | { type: "progress"; share: number } | { type: "model"; model: Placed } | { type: "done"; local?: Local; /** 浮かせた広い面 */ lifted?: { center: V3; model: Model }[]; /** 時刻で動く物 */ timed?: Timed } | { type: "tiles"; tiles: Mercator; /** 同じファイルに図形も在る（KML の重ね絵） */ local?: Local; lifted?: { center: V3; model: Model }[]; timed?: Timed } | { type: "error"; message: string };
+export type Report = CloudReport | { /** 件数の多いサービス：見えている所を see で知らせると、view か far が返る */ type: "follow"; name: string; count: number | null; credit: string; bounds: Box | null } | { type: "view"; local?: Local; lifted: { center: V3; model: Model }[]; count: number } | { type: "far" } | { /** 足す物が無い */ type: "near" } | { type: "progress"; share: number } | { type: "model"; model: Placed } | { type: "done"; local?: Local; /** 浮かせた広い面 */ lifted?: { center: V3; model: Model }[]; /** 時刻で動く物 */ timed?: Timed } | { type: "tiles"; tiles: Mercator; /** 同じファイルに図形も在る（KML の重ね絵） */ local?: Local; lifted?: { center: V3; model: Model }[]; timed?: Timed } | { type: "error"; message: string };
 /** at・width＝写真や模型を置く所と、写真の横の長さ（メートル）。dropped＝地図の上に落とした。url＝模型だけを読む（CZML） */
-export type Ask = { file: File; at: [number, number]; dropped: boolean; width: number; wish: Wish; cloud: CloudWish } | { cog: string } | { /** 点群の URL */ copc: string; cloud: CloudWish } | { url: string };
+export type Ask = { file: File; at: [number, number]; dropped: boolean; width: number; wish: Wish; cloud: CloudWish } | { cog: string } | { /** 点群の URL */ copc: string; cloud: CloudWish } | { url: string } | { /** URL で開くファイルかフィーチャーサービス */ g: string; at: [number, number]; placed: boolean; /** 模型の向き（度・右回り）と倍率 */ heading: number; scale: number; width: number; wish: Wish; cloud: CloudWish } | { see: Box | null; zoom: number };
 const port = self as unknown as { postMessage(m: Report, t?: Transferable[]): void; onmessage: (e: MessageEvent<Ask | CloudAsk>) => void };
 const events = new EventTarget(), geopbf = createGeopbf(undefined, { workerFactory: name => new Worker(new URL("./decode.ts", import.meta.url), /* @vite-ignore */ { type: "module", name }) }); let why = "";
 events.addEventListener("ConvertProgress", e => { const { loaded, total } = (e as CustomEvent).detail ?? {}; if (total) port.postMessage({ type: "progress", share: loaded / total }); });
 events.addEventListener("ConvertEnd", e => { why = (e as CustomEvent).detail?.error ?? why; });
 const tiles = (t: Mercator, local?: Local, timed?: Timed): void => port.postMessage({ type: "tiles", tiles: t, local, timed });
 const parts = (m: Model): Transferable[] => [m.vertices, m.indices.buffer as ArrayBuffer, ...m.images], solid = (m: Placed): void => port.postMessage({ type: "model", model: m }, parts(m.model));
+/** 件数の多いサービスを追う物と、開いた物の名前・出典・立て方 */ let follower: Follower | null = null, title = "", credit: string | undefined, wish: Wish = {}, turn = 0;
 // 点群は、開いた後もこの worker が節を読み続ける
 let cloud: Cloud | null = null; const asked = new Map<string, AbortController>();
 const openCloud = async (from: File | string, wish: CloudWish): Promise<void> => { cloud = await (await import("./cloud.ts")).Cloud.open(from, wish, share => port.postMessage({ type: "progress", share })); port.postMessage({ type: "cloud", info: cloud.info, root: cloud.root }); };
@@ -38,14 +43,41 @@ port.onmessage = ({ data }) => "cloud" in data && typeof data.cloud === "string"
 	if ("copc" in data) return openCloud(data.copc, data.cloud);
 	if ("url" in data) { const r = await fetch(data.url, { credentials: "omit", referrerPolicy: "no-referrer" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return solid(await fromModel(new Uint8Array(await r.arrayBuffer()), data.url, [0, 0], true)); }
 	if ("cog" in data) return tiles(await (await import("./images.ts")).fromTiff(data.cog, new URL(data.cog).pathname.split("/").pop() || data.cog));
+	if ("see" in data) return look(data.see, data.zoom);
+	if ("g" in data) return openUrl(data);
+	return openFile(data);
+})(data as Ask).catch(e => port.postMessage({ type: "error", message: String(e?.message ?? e) + (why ? ` (${why})` : "") }));
+
+/** URL で開く：範囲で読める物（タイルの束・大きい GeoTIFF・COPC）はそのまま、サービスは件数を見て、他は落としたファイルと同じに */
+async function openUrl(data: Extract<Ask, { g: string }>): Promise<void> {
+	const { g } = data, { host, pathname } = new URL(g), name = nameOf(g);
+	if (isServiceUrl(g)) {
+		const svc = await openFeatureService(g), label = svc.name || host; credit = plain(svc.attribution) ?? host;
+		if (svc.count === null || svc.count > WHOLE) { follower = new Follower(svc); title = label; wish = data.wish; return port.postMessage({ type: "follow", name: label, count: svc.count, credit, bounds: svc.bbox as Box | null }); }
+		const { features } = await svc.readAll({ max: WHOLE }); return done(await toLocal(features, label, data.wish));
+	}
+	if (/\.pmtiles$/i.test(pathname)) return tiles(await fromPMTiles(g, name)); if (/\.tiff?$/i.test(pathname)) return tiles(await (await import("./images.ts")).fromTiff(g, name)); if (/\.copc\.laz$/i.test(pathname)) return openCloud(g, data.cloud);
+	credit = host; const file = await download(g, KINDS, share => port.postMessage({ type: "progress", share })); return openFile({ file, at: data.at, dropped: data.placed, width: data.width, wish: data.wish, cloud: data.cloud }, data);
+}
+type Drawn = { local?: Local; lifted: { center: V3; model: Model }[] };
+const draw = (bytes: Uint8Array<ArrayBuffer>, name: string, wish: Wish): Drawn => { const all = pack(bytes, name, undefined, wish); return { local: all.count ? { ...all, ...credit && { credit } } : undefined, lifted: all.raise?.mode === "plane" ? lifted(bytes, all.raise) : [] }; };
+const toLocal = async (features: Feat[], name: string, wish: Wish): Promise<Drawn> => features.length ? draw(new Uint8Array((await geopbf({ type: "FeatureCollection", features } as never, { gint: false, nocache: true, name })).arrayBuffer as ArrayBuffer), name, wish) : { lifted: [] };
+const held = (d: Drawn): Transferable[] => d.lifted.flatMap(l => parts(l.model));
+const done = (d: Drawn, timed?: Timed): void => { if (!d.local && !timed) throw new Error("no shapes"); port.postMessage({ type: "done", ...d, timed }, held(d)); };
+async function look(see: Box | null, zoom: number): Promise<void> {
+	const f = follower!, r = await f.see(see, zoom); if (r === null) return; if (r === "far") return port.postMessage({ type: "far" });
+	const n = ++turn, { features } = f; if (r === "same") return port.postMessage({ type: "near" }); const d = await toLocal(features, title, wish); if (n === turn) port.postMessage({ type: "view", ...d, count: features.length }, held(d));
+}
+async function openFile(data: Extract<Ask, { file: File }>, pose?: { heading: number; scale: number }): Promise<void> {
 	const { file } = data, { name } = file;   // メルカトルのタイルと絵は、GeoPBF にはせず、そのまま敷く
 	if (/\.(pm|mb)tiles$/i.test(name)) return tiles(await (/\.pmtiles$/i.test(name) ? fromPMTiles : fromMBTiles)(file, name));
 	if (/\.la[sz]$/i.test(name)) return openCloud(file, data.cloud);
 	if (/\.zip$/i.test(name) && /\.la[sz]/i.test(await file.slice(-65536).text())) return openCloud(file, data.cloud);   // 目録に .las・.laz の名前が在る
-	if (/\.(glb|gltf)$/i.test(name)) return solid(await fromModel(new Uint8Array(await file.arrayBuffer()), name, data.at, data.dropped));
+	if (/\.(glb|gltf)$/i.test(name)) { const m = await fromModel(new Uint8Array(await file.arrayBuffer()), name, data.at, data.dropped); return solid(pose ? posed(m, pose.heading, pose.scale) : m); }
 	if (/\.tiff?$/i.test(name)) return tiles(await (await import("./images.ts")).fromTiff(file, name));
 	if (/\.(png|jpe?g|webp|gif|avif)$/i.test(name)) return tiles(await (await import("./images.ts")).fromPhoto(file, name, data.at, data.width));
 	if (/\.gpkg$/i.test(name)) { const t = await fromGeoPackage(file, name); if (t) return tiles(t); }
+	if (/\.json$/i.test(name) && file.size < 2e7) { const text = await file.text(), k = await import("./iiif.ts"); if (k.isGeoreference(text)) return tiles(await k.fromGeoreference(JSON.parse(text), "https://invalid/", name)); }
 	let pbf = await geopbf(file, { gint: false, nocache: true, eventTarget: events }), placed: Mercator | undefined, timed: Timed | undefined; const moving = /\.(czml|gpx|kml|kmz)(\.gz)?$/i.test(name) && pbf.keys?.some(k => k === "time" || k === "czml"), drawn = pbf.keys?.includes("@image");
 	if (moving || drawn) {   // 時刻の付いた線と、KML の重ね絵（四隅と絵）を抜き、残りの図形だけを GeoPBF に戻す
 		const { features } = pbf.geojson as { features: ImageFeatureLike[] }; let rest = features;
@@ -57,6 +89,5 @@ port.onmessage = ({ data }) => "cloud" in data && typeof data.cloud === "string"
 		if ((placed || timed) && !rest.length) return placed ? tiles(placed, undefined, timed) : port.postMessage({ type: "done", timed });
 		if (placed || timed) pbf = await geopbf({ type: "FeatureCollection", features: rest } as never, { gint: false, nocache: true, name });
 	}
-	const bytes = new Uint8Array(pbf.arrayBuffer as ArrayBuffer), all = pack(bytes, name, undefined, data.wish), up = all.raise?.mode === "plane" ? lifted(bytes, all.raise) : [], local = all.count ? all : undefined; if (placed) return port.postMessage({ type: "tiles", tiles: placed, local, lifted: up, timed }, up.flatMap(l => parts(l.model)));
-	if (!local && !timed) throw new Error("no shapes"); port.postMessage({ type: "done", local, lifted: up, timed }, up.flatMap(l => parts(l.model)));
-})(data as Ask).catch(e => port.postMessage({ type: "error", message: String(e?.message ?? e) + (why ? ` (${why})` : "") }));
+	const d = draw(new Uint8Array(pbf.arrayBuffer as ArrayBuffer), name, data.wish); if (placed) return port.postMessage({ type: "tiles", tiles: { ...placed, credit: placed.credit ?? credit }, ...d, timed }, held(d)); done(d, timed);
+}
