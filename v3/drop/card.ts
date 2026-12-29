@@ -1,4 +1,5 @@
-// 開いたファイルか重ねるデータの、押した地物の札：名前と属性の一覧。値はどれも外から来た字＝HTML として入れない。
+// 開いたファイルか重ねるデータの、押した地物の札：名前と属性の一覧。値はどれも外から来た字＝HTML として入れない。注釈の吹き出し（@pop・@tip）だけは、許した札だけを残した HTML で出す。
+import { sanitizeHTML } from "geopbf/sanitize";
 import { make } from "../app/hud.ts";
 import { STYLES } from "../src/overlay.ts";
 import type { Globe } from "../src/globe.ts";
@@ -11,16 +12,17 @@ export function show(v: unknown): string {
 }
 /** 題と、残りの属性。色の属性は、絵に出ているので並べない */
 export function rows(props: Record<string, unknown>): { title: string; rows: [string, string][] } {
-	const all = Object.entries(props).filter(([k]) => !LOOKS.has(k)).map(([k, v]): [string, string] => [k, show(v)]).filter(([, v]) => v), at = TITLES.map(t => all.findIndex(([k]) => k.toLowerCase() === t)).find(i => i >= 0) ?? -1;
+	const all = Object.entries(props).filter(([k]) => !LOOKS.has(k) && !k.startsWith("@")).map(([k, v]): [string, string] => [k, show(v)]).filter(([, v]) => v), at = TITLES.map(t => all.findIndex(([k]) => k.toLowerCase() === t)).find(i => i >= 0) ?? -1;
 	return { title: at < 0 ? "" : all[at][1], rows: all.filter((_, i) => i !== at) };
 }
 export function buildCard(box: HTMLElement, globe: Globe, lang: string): void {
-	const title = make("b", {}), from = make("small", {}), list = make("dl", { tabIndex: 0 }), close = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: lang === "ja" ? "閉じる" : "Close" });
-	box.replaceChildren(title, from, list, close); close.onclick = () => globe.unpick();
+	const title = make("b", {}), from = make("small", {}), list = make("dl", { tabIndex: 0 }), words = make("div", { className: "balloon", tabIndex: 0 }), close = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: lang === "ja" ? "閉じる" : "Close" });
+	box.replaceChildren(title, from, words, list, close); close.onclick = () => globe.unpick();
 	addEventListener("keydown", e => { if (e.key === "Escape" && !box.hidden && !e.defaultPrevented && !document.querySelector("dialog[open]")) { e.preventDefault(); globe.unpick(); } });
 	globe.on("feature", f => {
 		box.hidden = !f; if (!f) return; const r = f.title ? { title: f.title, rows: rows(f.props).rows } : rows(f.props), file = f.from ?? (f.layer !== undefined ? `${globe.mercator?.name ?? ""} · ${f.layer}` : globe.local?.name ?? "");
-		title.textContent = r.title || file; from.textContent = r.title ? file : r.rows.length ? "" : lang === "ja" ? "属性はありません" : "No attributes"; from.hidden = !from.textContent; list.hidden = !r.rows.length; list.scrollTop = 0;
+		const pop = [f.props["@pop"], f.props["@tip"]].find(v => typeof v === "string" && v.trim()), named = r.title || show(f.props["@text"]); words.hidden = !pop; words.replaceChildren(); if (pop) { const t = make("template", { innerHTML: sanitizeHTML(pop) }); for (const i of t.content.querySelectorAll("img")) i.referrerPolicy = "no-referrer"; words.append(t.content); words.scrollTop = 0; }
+		title.textContent = named || file; from.textContent = named ? file : pop || r.rows.length ? "" : lang === "ja" ? "属性はありません" : "No attributes"; from.hidden = !from.textContent; list.hidden = !!pop || !r.rows.length; list.scrollTop = 0;
 		list.replaceChildren(...r.rows.flatMap(([k, v]) => { const d = make("dd", {}); if (/^https?:\/\/\S+$/.test(v)) d.append(make("a", { href: v, target: "_blank", rel: "noopener noreferrer", textContent: v })); else d.textContent = v; return [make("dt", { textContent: k }), d]; }));
 	});
 }

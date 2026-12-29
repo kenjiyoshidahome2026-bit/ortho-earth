@@ -1,6 +1,7 @@
 // I3S（ArcGIS の Indexed 3D Scene Layer）の層を読む（worker の中）：節の頁（nodepages・1.6 から）と、縮めていない形、jpg・png の絵。
 // 読めるのは V2 と同じく、経緯度で書かれた 3D Object と IntegratedMesh。点群の層と、節の頁の無い古い層は断る。
-import { MODEL_STRIDE, openImages } from "../src/glb.ts";
+import { MODEL_STRIDE } from "../src/glb.ts";
+import { openPictures } from "./ktx2.ts";
 import { ecef, frameAt, sub, unit, cross } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
 import type { Load, Tile3D } from "./tile3d.ts";
@@ -21,7 +22,7 @@ export class Layer {
 	/** lift＝足す高さ（m） */
 	async mesh(i: number, lift: (lon: number, lat: number) => number): Promise<Tile3D> {
 		const none: Tile3D = { solids: [], dots: [], splats: [], credits: [] }, n = await this.node(i), { geometry: g, material: q } = n.mesh!, defs = this.J.geometryDefinitions?.[g!.definition ?? 0]?.geometryBuffers ?? [], k = defs.findIndex((b: any) => !b.compressedAttributes); if (k < 0) throw new Error("the shape is only in a compressed form");
-		const mat = this.J.materialDefinitions?.[q?.definition ?? -1] ?? {}, pbr = mat.pbrMetallicRoughness ?? {}, set = pbr.baseColorTexture?.textureSetDefinitionId, f = this.J.textureSetDefinitions?.[set]?.formats?.find((f: any) => /^(jpe?g|png)$/i.test(f.format));
+		const mat = this.J.materialDefinitions?.[q?.definition ?? -1] ?? {}, pbr = mat.pbrMetallicRoughness ?? {}, set = pbr.baseColorTexture?.textureSetDefinitionId, l = this.J.textureSetDefinitions?.[set]?.formats, f = l?.find((f: any) => /^(jpe?g|png)$/i.test(f.format)) ?? l?.find((f: any) => /^ktx2$/i.test(f.format));
 		const [b, image] = await Promise.all([this.load(`nodes/${g!.resource}/geometries/${k}`), f && q?.resource !== undefined ? this.load(`nodes/${q.resource}/textures/${f.name}`).catch(() => null) : null]);
 		// 並び：頂点の数・地物の数・位置・法線・絵の座標・色・絵の中の窓。在る物だけが、この順に続く
 		const def = defs[k], v = new DataView(b.buffer, b.byteOffset, b.byteLength), count = v.getUint32(0, true), at: Record<string, number> = {}; let o = def.offset ?? 8; if (!count) return none;
@@ -35,6 +36,6 @@ export class Layer {
 				[...p[j], ...face, s, t].forEach((x, k) => out.setFloat32(w + 4 * k, x, true)); for (let k = 0; k < 4; k++) out.setUint8(w + 32 + k, Math.round(Math.min(1, base[k]) * (at.color === undefined ? 255 : v.getUint8(at.color + 4 * (i + j) + k))));
 			}
 		}
-		const images = image ? await openImages([new Blob([image as BlobPart])]).catch(() => []) : []; return { ...none, solids: [{ center, model: { vertices: out.buffer, indices, parts: [{ first: 0, count: tris, image: images.length ? 0 : -1 }], images } }] };
+		const images = image ? await openPictures([new Blob([image as BlobPart])]).then(p => p.images, () => []) : []; return { ...none, solids: [{ center, model: { vertices: out.buffer, indices, parts: [{ first: 0, count: tris, image: images.length ? 0 : -1 }], images } }] };
 	}
 }

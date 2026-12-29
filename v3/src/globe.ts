@@ -66,7 +66,7 @@ export interface Drawing { draw(g: CanvasRenderingContext2D, still: boolean): vo
 /** 立体の置き方。at＝地点と、地面からの高さ（細かい地面が届けば合わせ直す）か、center＝地球の中心から測った座標。turn＝向き（四元数・長さの 2 乗が倍率） */
 export interface Pose { at?: LonLat; height?: number; center?: V3; turn?: Quat }
 /** 地図に置いた立体。move(null)＝隠す */
-export interface Solid { move(p: Pose | null): void; remove(): void }
+export interface Solid { move(p: Pose | null): void; /** 頂点を入れ替える（数と並びは、足した時のまま） */ reshape(v: Float32Array): void; remove(): void }
 /** 見えている所だけを読み続ける物（点群・3D Tiles）。pick＝この視点で描く点（地図を描くたびに呼ぶ）・posed＝pick の後、一緒に描く網・busy＝まだ読んでいる物がある */
 export interface Swarm { pick(eye: Eye, now: number): Speck[]; readonly posed?: Posed[]; /** pick の後、地図に透かして重ねる物 */ readonly veil?: Veil; readonly busy: boolean; readonly credit?: string; destroy(): void }
 export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean; /** 低スペックモード */ lite: boolean }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 開いたファイルか重ねるデータの地物を選んだ・選ぶのをやめた（null） */ feature: Feature | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
@@ -164,7 +164,7 @@ export class Globe {
 	/** @internal */
 	async open(sources: Sources, body?: string, view?: Partial<View>): Promise<void> {
 		const abs = (u: string) => new URL(u, document.baseURI).href, { tiles } = this.site;
-		const s: Sources = { map: sources.map.map(abs), coast: sources.coast && abs(sources.coast), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), far: sources.far && abs(sources.far), models: null, power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite), overlays: sources.overlays?.map(o => ({ ...o, url: abs(o.url.replace(/\/?$/, "/")) })) };
+		const s: Sources = { map: sources.map.map(abs), coast: sources.coast && abs(sources.coast), dem: sources.dem && abs(sources.dem), relief: sources.relief, places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), far: sources.far && abs(sources.far), models: null, power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite), overlays: sources.overlays?.map(o => ({ ...o, url: abs(o.url.replace(/\/?$/, "/")) })) };
 		for (const [id, t] of Object.entries(sources.bodies ?? {})) this.terrains[id] = { ...t, dem: abs(t.dem), color: abs(t.color) };
 		const opening = this.openTiles(tiles!, EARTH, s); if (s.buildings.length && this.cam.view.zoom >= BUILDINGS.from - 1 && (body ?? "earth") === "earth") this.headStart = this.askHouses(tiles!);
 		const first = await opening;
@@ -229,6 +229,8 @@ export class Globe {
 	overlayNotes: string[] = [];
 	/** 重ねるデータを見せているか */
 	get overlays(): boolean { return this.overlays_ && (this.overlayNames.length > 0 || !!this.local_ || !!this.mercator_); }
+	/** 開いたファイルを見せているか（ファイルが模型だけの時も） */
+	get showing(): boolean { return this.overlays_; }
 	setOverlays(on: boolean): void { this.overlays_ = on; if (!on) this.unpick(); this.sites.get("earth")!.tiles!.setOver(this.overlays); this.told(); }
 	private local_: Local | null = null;
 	/** 頁で開いたファイル（1 つだけ・前の物と入れ替わる。`drop/` が作る）。null＝外す */
@@ -238,7 +240,7 @@ export class Globe {
 	/** 模型や、広い面を立てた物を置く（地球だけ。重ねるデータを隠せば、一緒に消える）。flat＝影を落とさない */
 	addSolid(m: Model, pose: Pose | null, flat = false): Solid {
 		void this.gpu.openModels().then(() => this.wake()); const one = { mesh: this.gpu.addModel(pose?.center ?? [0, 0, 0], m), pose, key: JSON.stringify(pose), flat }; this.solids.add(one); this.wake();
-		return { move: p => { const key = JSON.stringify(p); if (key === one.key) return; one.pose = p; one.key = key; this.wake(); }, remove: () => { if (this.solids.delete(one) && !this.dead) { one.mesh.destroy(); this.wake(); } } };
+		return { move: p => { const key = JSON.stringify(p); if (key === one.key) return; one.pose = p; one.key = key; this.wake(); }, reshape: v => { if (this.dead || !this.solids.has(one)) return; this.gpu.bend(one.mesh, v); this.wake(); }, remove: () => { if (this.solids.delete(one) && !this.dead) { one.mesh.destroy(); this.wake(); } } };
 	}
 	private posed(): Posed[] { return !this.overlays_ ? [] : [...this.solids].flatMap(({ mesh, pose: p, flat }) => p ? [{ mesh, flat, chosen: false, turn: p.turn, center: p.at ? ecef(p.at[0], p.at[1], (this.heightAt(p.at) ?? 0) + (p.height ?? 0)) : p.center ?? mesh.center }] : []); }
 	private swarm_: Swarm | null = null;
@@ -388,12 +390,20 @@ export class Globe {
 	heightAt(p: LonLat): number | null { this.use(); return this.tiles?.heightAt(p[0], p[1]) ?? null; }
 	/** 地点 → 画面（CSS px）。目の後ろは null */
 	project(p: LonLat, h = this.heightAt(p) ?? 0): [number, number] | null { const s = toScreen(this.cam.eye(), ecef(p[0], p[1], h)); return s && [s[0], s[1]]; }
-	/** 今の 1 コマの間使う、速い project：place() で作った点 → 画面（CSS px）。地球の裏側と目の後ろは null。tear＝平らな地図の左右の端をまたぐ線の見分け（2 点の x がこれより離れたら、またいでいる） */
-	projector(): { at(p: V3): [number, number] | null; tear: number } {
+	/** 今の 1 コマの間使う、速い project：place() で作った点 → 画面（CSS px）。地球の裏側と目の後ろは null。tear＝平らな地図の左右の端をまたぐ線の見分け（2 点の x がこれより離れたら、またいでいる）。ring＝塗る輪：裏側の点は地球の縁へ寄せ、目の後ろは切る */
+	projector(): { at(p: V3): [number, number] | null; ring(l: V3[]): [number, number][]; tear: number } {
 		const eye = this.cam.eye(), k = 1 / (1 - F), e: V3 = [eye.pos[0], eye.pos[1], eye.pos[2] * k];   // 楕円体を球へ伸ばして、面が目を向いているかを見る
-		return { tear: eye.flat ? Math.PI * A * 0.8 / eye.dist * eye.focal : Infinity, at: p => {
+		const at = (p: V3): [number, number] | null => {
 			if (!eye.flat) { const z = p[2] * k, a = p[0] - e[0], b = p[1] - e[1], c = z - e[2], l = a * a + b * b + c * c, t = -(e[0] * a + e[1] * b + e[2] * c) / l; if (t > 0 && t < 1 && (e[0] + a * t) ** 2 + (e[1] + b * t) ** 2 + (e[2] + c * t) ** 2 < A * A) return null; }   // 目からの線が、先に地球へ入る（高い所の物は、縁の外にも見える）
 			const s = toScreen(eye, p); return s && [s[0], s[1]];
+		}, tear = eye.flat ? Math.PI * A * 0.8 / eye.dist * eye.focal : Infinity;
+		return { tear, at, ring: l => {
+			if (eye.flat) { const s = l.flatMap(p => at(p) ?? []), q: [number, number][] = []; for (let i = 0; i < s.length; i += 2) q.push([s[i], s[i + 1]]); return q.some((p, i) => i && Math.abs(p[0] - q[i - 1][0]) > tear) ? [] : q; }
+			const d2 = dot(e, e); let any = false; const c = l.map((p): V3 => {   // 目の座標（右・上・前）
+				const s: V3 = [p[0], p[1], p[2] * k], m = dot(s, e) / d2, near = A * A / d2, r = s.map((v, i) => v - e[i] * m) as V3, w = A * Math.sqrt(Math.max(0, 1 - near)) / (len(r) || 1);
+				const o = m >= near ? (any = true, p) : [e[0] * near + r[0] * w, e[1] * near + r[1] * w, (e[2] * near + r[2] * w) / k] as V3, v = sub(o, eye.pos); return [dot(v, eye.right), dot(v, eye.up), dot(v, eye.fwd)];
+			}), z0 = eye.dist * 1e-3, out: [number, number][] = [], put = (q: V3): void => { out.push([eye.w / 2 + q[0] / q[2] * eye.focal, eye.h / 2 - q[1] / q[2] * eye.focal]); };
+			if (any) c.forEach((b, i) => { const a = c[(i || c.length) - 1]; if (a[2] < z0 !== b[2] < z0) { const t = (z0 - a[2]) / (b[2] - a[2]); put([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, z0]); } if (b[2] >= z0) put(b); }); return out;
 		} };
 	}
 	/** 地点 → projector に渡す点 */

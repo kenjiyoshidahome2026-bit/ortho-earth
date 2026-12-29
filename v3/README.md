@@ -56,7 +56,7 @@ shadow.ts  影の絵の範囲
 models.ts  建物ごとの細かい形（LoD3）を選んで読み、タイルの棟と入れ替える（glb.ts＝GLB の読み方・footprint.ts＝外形の内外）
 style.ts   色と太さ               sources.ts  束の置き場
 maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts GeoJSON の層 / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
-drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く / track.ts 時刻の付いた軌跡 / play.ts 軌跡を描いて時計を操る / solid.ts 模型（GLB・glTF）を読む（draco.ts 圧縮を解く） / turn.ts 向きの計算 / cloud.ts 点群を読む（worker の中。crs.ts 座標系 / octree.ts 八分木 / unzip.ts ZIP の中 / laz.ts 圧縮を解く） / swarm.ts 点群のどこを描くかを選ぶ（頁の側）
+drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / anno.ts・notes.ts 注釈つきの GeoPBF を読む・描く / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く / track.ts 時刻の付いた軌跡 / play.ts 軌跡を描いて時計を操る / solid.ts 模型（GLB・glTF）を読む（draco.ts 圧縮を解く） / turn.ts 向きの計算 / cloud.ts 点群を読む（worker の中。crs.ts 座標系 / octree.ts 八分木 / unzip.ts ZIP の中 / laz.ts 圧縮を解く） / swarm.ts 点群のどこを描くかを選ぶ（頁の側）
 save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
 ```
 
@@ -114,6 +114,7 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 面の境をまたぐ大きい地物は、タイルの周りに切ってから描く（`src/clip.ts`）。
 - 地物が自分で持つ色（GeoJSON の simplestyle＝`fill`・`fill-opacity`・`stroke`・`stroke-opacity`・`stroke-width`・`marker-color`。KML の Style も同じ名前で届く）で描く。無い地物は既定の色。引いた時の間引いた形にも、この 6 つの属性だけは残す。
 - 押した地物は青い印で囲み、属性の札を出す（`globe.pick` → 知らせは `feature`）。点・線・面の順に選び、建物より先。ファイルを読み直して当てるのは押した時だけ＝押さない間の負荷は無い。`?over=` のタイルも同じ（引いて集計で描いている間は除く）。札に出す属性は `index.json` の `fields`＝`[属性, 見出し, {値: 見せる字}]` の並びで決め、初めの物が題になる（無ければ全部をそのまま）。
+- 注釈つきの GeoPBF（geoedit で描いた、`@shape`・`@icon`・`@text`・`@fill` など `@` で始まる属性を持つ地物。同じ属性の GeoJSON も）は、描いた時の見た目で出す（`drop/anno.ts`・`notes.ts`。形は geoedit と同じ `geopbf/edit/draw`）。面と線は地図に貼り（v2 は画面に描く＝建物の上に被さる）、印・絵・字・3D のピン・帯（`@poly`）・ぼかした面（`@blur`）は、地名と同じ字の画面に描く。`@tip` はマウスを乗せた時、`@pop` は押した時に出る（許した札だけの HTML）。`@pop` は 1 つずつ、属性の札と同じ所に出す（v2 は吹き出しを幾つでも）。指では、`@pop` が無ければ `@tip` を札に出す。
 
 ### 高さの押し出しと模型
 
@@ -121,7 +122,9 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 頁の URL の `?extrude=0` で切る。`?extrude=属性名,倍率` で属性と倍率を選ぶ。`?bottom=` は底の高さ（m の数・`ground`・`drape`）。
 - 模型（`.glb`・1 つで完結した `.gltf`）は、位置を持っていればその場所に、無ければ落とした所の地面に置く（`drop/solid.ts`）。meshopt と Draco の圧縮を解く。開けるのは 1 つ。
 - CZML の模型は軌跡の位置と向きで動く。
-- v2 に在って、まだ無い物：置いた模型を動かす・回す取っ手、模型の中の動き（animation）、KTX2 の絵（色だけで出る）、模型を押して選ぶこと。
+- v2 に在って、まだ無い物：置いた模型を動かす・回す取っ手、模型を押して選ぶこと、形そのものの混ぜ合わせ（morph。v2 も動かさない）。
+- 模型の中の動き（節の移動・回転・伸び縮みと骨組み）は、落とした GLB なら下の棒で再生・一時停止・動きの選びができ、CZML の模型は `runAnimations` が false でなければ動く。`drop/rig.ts` が頂点を計算し、`drop/dance.ts` が 1 秒に 30 回まで（低スペックモードは 15 回）入れ替える。画面の外・小さすぎる間は休み、動きを減らす設定の端末では止まって始まる。
+- KTX2（Basis Universal）の絵は、npm の `three` に入っている変換器（wasm・約 0.5 MB）で素の画素に解く（`drop/ktx2.ts`）。読むのは、KTX2 を初めて開いた時だけ。3D Tiles と I3S の絵も同じ。圧縮したままでは持たないので、絵のメモリは減らない。
 
 ### 点群
 
@@ -168,7 +171,7 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 読める中身：b3dm・i3dm（5,000 個まで）・pnts（Draco も）・cmpt・GLB・glTF（点・Draco・meshopt・別のファイルの絵も）、外の tileset、複数の中身、implicit tiling（1.1 と 1.0 の拡張）。I3S は 1.6 からの 3D オブジェクトと統合メッシュで、経緯度の物。形は縮めていない方を読む。
 - 高さ：どちらも、書いてある高さが楕円体からの物なら EGM96（`drop/egm96.bin`）で標高に直す（v2 の URL の口は直さない）。`&t3dh=<m>` を付けると v2 と同じく、直さずにその分を足す。
 - 絵を貼った、向き（法線）の無い面は、どこも同じ明るさで描く。
-- 地図の建物は消えない（v2 と同じ）。v2 に在って、まだ無い物：スタイルと属性（押しても札は出ない）、ボクセル、建物ごとの接地（`&i3sground=terrain`）、KTX2 の絵（色だけで描く）。
+- 地図の建物は消えない（v2 と同じ）。v2 に在って、まだ無い物：スタイルと属性（押しても札は出ない）、ボクセル、建物ごとの接地（`&i3sground=terrain`）。
 
 ### Gaussian splat
 
@@ -192,7 +195,15 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 時計は地球の時刻そのもの（`globe.setRate`）なので、太陽光を入れていれば昼と夜も一緒に動く。CZML に時計が在ればそれ、無ければ全部が入る範囲を 2 分で繰り返す。操る棒は、時刻の付いたファイルを開いている間だけ出る。閉じると、時刻は開く前に戻る。
 - 動くのは字と同じ 2D の canvas だけで、地図の絵は描き直さない（日の向きのために、地図の時刻で 1 分ごとに 1 回）。線の点は 1 本 2 万まで。
 - 9 km より低い所は、地面に潜らないよう地面まで上げる。建物や山の後ろでも隠れない。
-- v2 に在って、まだ無い物：出たり消えたりする面と線（いつも出る）・他の軌跡から見た線（`path.relativeTo`）・線の光や縁の模様。
+- CZML の面と線は、書いてある色・縁・太さ・高さ（`extrudedHeight`）で描く。色が書いてなければ、いつもの色。地面に沿わせない線は、空中に大円で描く。`availability`・`show` で出入りする物は、出入りがあった時だけ、出ている地物の GeoPBF をつなぎ直して地図に貼る（`drop/moments.ts`。1 秒に 4 回まで）。出入りする県ほど大きい立体だけは、台に載せずに地面へ貼る。
+- v2 に在って、まだ無い物：他の軌跡から見た線（`path.relativeTo`）・線の光や縁の模様。
+
+### 別の標高データ（`?dem=`）
+
+- `?dem=<{z}/{x}/{y} の URL>`・`?dem=<.pmtiles>`（MapLibre の raster-dem。`&demenc=terrarium`（既定）`|mapbox|gsi`・`&demmin=`・`&demmax=`（既定 14））と、`?dem=<layer.json>`（Cesium の quantized-mesh。楕円体の高さを EGM96 で標高に直す。標高で配る物は `&demheights=orthometric`）。`&demattr=<出典>`。名前は v2 と同じ。開いた時にだけ決まる（途中で替えられない）。
+- 山の形・陰影・建物や木の足元・地名の高さが、どれもその標高になる。値の無い所（範囲の外・海・無効の画素）は、いつもの標高のまま。月や火星には効かない。
+- worker が、地面の 1 枚ごとに 129 × 129 の格子へ引き直す（`src/relief.ts`）。quantized-mesh はタイルごとに 128 × 128 の画素へ焼いてから、同じ道を通る（`src/qmesh.ts`）。無いタイルは 3 段粗い所まで探す。
+- v2 に在って、まだ無い物：Cesium ion の鍵で開く口、高さの誇張、`&demdtm=1`（V3 では何も変わらないので読まない）。
 
 ## 保存とオフライン（オプション）
 

@@ -29,7 +29,7 @@ export const mercX = (lon: number): number => lon / 360 + 0.5;
 export const mercY = (lat: number): number => 0.5 - Math.asinh(Math.tan(clamp(lat, -89.9, 89.9) * Math.PI / 180)) / (2 * Math.PI);
 const lonOf = (x: number): number => (x - 0.5) * 360, latOf = (y: number): number => Math.atan(Math.sinh((0.5 - y) * 2 * Math.PI)) * 180 / Math.PI;
 
-const gunzip = async (b: Uint8Array): Promise<Uint8Array> => b[0] === 0x1f && b[1] === 0x8b ? new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()) : b;
+export const gunzip = async (b: Uint8Array): Promise<Uint8Array> => b[0] === 0x1f && b[1] === 0x8b ? new Uint8Array(await new Response(new Blob([b as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()) : b;
 interface Entry { tileId: number; offset: number; length: number; /** 0＝下の目録 */ runLength: number }
 /** PMTiles の目録：番地の差・続く数・長さ・始まり、の 4 列 */
 export function directory(b: Uint8Array): Entry[] {

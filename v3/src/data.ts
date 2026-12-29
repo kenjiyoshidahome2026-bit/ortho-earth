@@ -7,6 +7,7 @@ import type { Bundle } from "equaltiles/reader";
 import { COARSE_BODY, keepCoarse } from "./coarse.ts";
 import { clamp } from "./math.ts";
 import { decodeMvt } from "./mvt.ts";
+import type { ReliefReader } from "./relief.ts";
 import type { Sources } from "./sources.ts";
 
 /** 地物：座標はタイルの中の 0〜1（y は上向き） */
@@ -30,6 +31,7 @@ export class Lru<T> {
 		if (this.m.size > this.max) this.m.delete(this.m.keys().next().value!);
 		return p;
 	}
+	drop(key: string): void { this.m.delete(key); }
 }
 /** タイルを取る fetch。Chrome は同じ URL への Range を 1 本ずつしか送らない（HTTP の控えの鍵が同じ）＝控えを通さずに並べて取る。
  *  v2 の実測：16 本同時が 3.8 秒 → 0.3〜0.4 秒（docs/design/healpix.md 6 節） */
@@ -130,6 +132,7 @@ export class Data {
 	private demBundle: Bundle | null = null;
 	private dems = new Lru<DemTile | null>(48);
 	private src: Sources;
+	/** 別の標高データ（使う時だけ読む・relief.ts） */ private relief: ReliefReader | null = null;
 	/** 色の束（地球の他の星）の 1 枚を開く口と、束の一番細かい段 */
 	private paint: { bundle: Bundle; tiles: Lru<ImageBitmap | null> } | null = null; private color?: string;
 	private satellite: { bundle: Bundle; tiles: Lru<ImageBitmap | null> } | null = null;
@@ -191,6 +194,7 @@ export class Data {
 		const live = (l: (Bundle | null)[], keep: number) => l[0] ? l.filter(b => !!b).map(b => new Vectors(b, keep)) : [];
 		this.map = live(map, 40); this.place = place && new Vectors(place, 40); this.demBundle = dem; this.wires = power && new Vectors(power, 24); this.world = world && new Vectors(world, 24); this.shore = coast && new Vectors(coast, 40);
 		const attribution = [...new Set([...map, place, dem, power, world, coast].flatMap(b => b?.attribution ? [b.attribution] : []))];
+		if (s.relief && !this.bare) try { const { ReliefReader } = await import("./relief.ts"), r = new ReliefReader(s.relief), credit = await r.open(); this.relief = r; if (credit) attribution.push(credit); } catch (e) { problems.push(`elevation: ${(e as Error).message}`); }
 		return { attribution, placeOrders: place?.orders ?? [], mapOrders: map[0]?.orders ?? [], world: !!world, satellite: !!this.satellite, powerOrder: power?.maxOrder ?? -1, problems };
 	}
 
@@ -274,7 +278,8 @@ export class Data {
 		})));
 		return out;
 	}
-	async heights(order: number, npix: number): Promise<Heights> {
+	async heights(order: number, npix: number): Promise<Heights> { const own = (): Promise<Heights> => this.bundled(order, npix); return this.relief ? this.relief.heights(order, npix, own) : own(); }
+	private async bundled(order: number, npix: number): Promise<Heights> {
 		for (const k of this.demBundle ? this.demBundle.orders.filter(k => k <= order).reverse() : []) {
 			const t = await this.dem(k, up(npix, order - k));
 			if (t) return new Heights(t, order - k, npix, await this.beside(k, order - k, npix));
