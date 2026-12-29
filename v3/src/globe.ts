@@ -31,7 +31,8 @@ import type { Picked, Tile } from "./tiles.ts";
 export { DEFAULT, folder } from "./sources.ts";
 export { buildHash, parseHash } from "./camera.ts";
 export { NoWebGPU };
-export type { Overlay, OverlayStyle } from "./overlay.ts";
+import type { Local } from "./overlay.ts";
+export type { Local, Overlay, OverlayStyle } from "./overlay.ts";
 export type { Building, Credit, LonLat, SourceNote, Sources, View };
 
 export interface GlobeOptions {
@@ -164,8 +165,12 @@ export class Globe {
 	/** 重ねるデータの利用の条件や注意（目録の notes）。画面のどこかで読めるようにする */
 	overlayNotes: string[] = [];
 	/** 重ねるデータを見せているか */
-	get overlays(): boolean { return this.overlays_ && this.overlayNames.length > 0; }
+	get overlays(): boolean { return this.overlays_ && (this.overlayNames.length > 0 || !!this.local_); }
 	setOverlays(on: boolean): void { this.overlays_ = on; this.sites.get("earth")!.tiles!.setOver(this.overlays); this.told(); }
+	private local_: Local | null = null;
+	/** 頁で開いたファイル（1 つだけ・前の物と入れ替わる。`drop/` が作る）。null＝外す */
+	get local(): Local | null { return this.local_; }
+	setLocal(l: Local | null): void { this.local_ = l; if (l) this.overlays_ = true; const tiles = this.sites.get("earth")!.tiles!; tiles.setLocal(l); tiles.setOver(this.overlays); this.told(); }
 	/** 星座線・星座の名前・メシエ天体の入り切り（初めて入れた時に読む） */
 	get figures(): boolean { return this.figuresOn; }
 	setFigures(on: boolean): void {

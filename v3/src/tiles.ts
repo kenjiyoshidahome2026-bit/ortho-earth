@@ -6,6 +6,7 @@ import type { BuildingMesh, Drawable, Gpu, GroundMesh, PropMesh } from "./gpu.ts
 import { GRID, TEX, hasPhoto, tileCenter, tileZoom } from "./ground.ts";
 import { A, F, LOW, along, dot, ecef, len, sub, tilePoint, tileSide, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
+import type { Local } from "./overlay.ts";
 import type { Street } from "./streets.ts";
 import { BUILDINGS, STREET_ORDERS, TREES, WIRES } from "./style.ts";
 import type { Answer, Ask, Job, Jobs, Place } from "./worker.ts";
@@ -23,7 +24,7 @@ export class Tile {
 	/** 最後に使ったコマ・次に頼んでよい時刻（失敗の後） */
 	used = 0; retry = 0;
 	/** 衛星の絵が読めなかった回数（0＝揃っている）。地面は出したまま、間を空けて作り直す */
-	lost = 0; /** 衛星の絵を切っている間に作った＝入れた時に作り直す */ plain = false; /** 重ねるデータを切っている間に作った */ bare = false;
+	lost = 0; /** 衛星の絵を切っている間に作った＝入れた時に作り直す */ plain = false; /** 描いた重ねるデータの版（0＝切っている間に作った） */ drawn = 0;
 	/** 地面が届いた時刻・このコマの溶け具合（1＝全部見える・0〜1＝現れる途中・負＝その分だけ消えた、替わられる側） */
 	born = -Infinity; fade = 1;
 	busy = new Set<Job>();
@@ -78,7 +79,7 @@ const FADE_MS = 250;
 export class Tiles {
 	readonly roots = Array.from({ length: 12 }, (_, f) => new Tile(0, f, null));
 	readonly pool: Workers;
-	placeOrders: number[] = []; mapOrders: number[] = []; world = false; satellite = false; /** 重ねるデータも描く */ over = false; /** 今埋めようとしている段 */ private need = 0; buildingOrder = -1; powerOrder = -1;
+	placeOrders: number[] = []; mapOrders: number[] = []; world = false; satellite = false; /** 重ねるデータも描く */ over = false; /** その中身の版 */ private edition = 1; /** 今埋めようとしている段 */ private need = 0; buildingOrder = -1; powerOrder = -1;
 	private o: TilesOptions; private frame = 0; private wants: Want[] = []; private spare = new Set<Tile>(); private ahead: Want[] | null = null; private landed: (() => void)[] = [];
 	private live = new Set<Tile>(); private bytes = 0;
 	constructor(o: TilesOptions) { this.o = o; this.pool = new Workers(o.workers); }
@@ -193,8 +194,8 @@ export class Tiles {
 		for (const { t, job } of (this.ahead ? [...list.filter(w => w.wide), ...this.ahead.sort(by)] : list).filter(missing)) {   // missing＝選んだ後、上で着地した物をもう 1 度頼まない
 			const at = this.pool.home(t);
 			if (t.busy.has(job) || t.retry > now || !this.pool.free(at)) continue;
-			t.busy.add(job); const photo = this.satellite, over = this.over;
-			this.pool.ask(at, job, job === "ground" ? { order: t.order, npix: t.npix, photo, over } : { order: t.order, npix: t.npix }).then(v => { this.landed.push(() => { t.busy.delete(job); if (job === "ground") { t.plain = !photo && hasPhoto(t.order, this.o.dpr); t.bare = !over; } this.keep(t, job, v); }); }, e => {
+			t.busy.add(job); const photo = this.satellite, over = this.over, edition = over ? this.edition : 0;
+			this.pool.ask(at, job, job === "ground" ? { order: t.order, npix: t.npix, photo, over } : { order: t.order, npix: t.npix }).then(v => { this.landed.push(() => { t.busy.delete(job); if (job === "ground") { t.plain = !photo && hasPhoto(t.order, this.o.dpr); t.drawn = edition; } this.keep(t, job, v); }); }, e => {
 				t.busy.delete(job); t.retry = performance.now() + 5000; this.o.failed(`${job} ${t.order}/${t.npix}: ${e.message}`); setTimeout(this.o.changed, 5100);
 			}).finally(this.o.changed);
 		}
@@ -203,7 +204,9 @@ export class Tiles {
 	/** 衛星の絵の入り切り。切っても作った絵は残し、入れた時は、絵の無いタイルだけ作り直す */
 	setSatellite(on: boolean): void { this.satellite = on; if (on) for (const t of this.live) if (t.mesh && t.plain) { t.lost = 1; t.retry = 0; } }
 	/** 重ねるデータの入り切り（同じ） */
-	setOver(on: boolean): void { this.over = on; if (on) for (const t of this.live) if (t.mesh && t.bare) { t.lost = 1; t.retry = 0; } }
+	setOver(on: boolean): void { this.over = on; if (on) for (const t of this.live) if (t.mesh && t.drawn !== this.edition) { t.lost = 1; t.retry = 0; } }
+	/** 頁で開いたファイルを入れ替える：前の中身の絵は、すぐに外す */
+	setLocal(l: Local | null): void { this.edition++; for (const t of this.live) t.mesh?.plain(); for (let i = 0; i < this.pool.size; i++) void this.pool.ask(i, "local", l).catch((e: Error) => this.o.failed(e.message)); }
 	private keep(t: Tile, job: Want["job"], v: unknown): void {
 		const add = <T extends Drawable>(d: T): T => { this.bytes += d.bytes; this.live.add(t); return d; };
 		if (job === "places") t.places = v as Place[]; else if (job === "streets") t.streets = v as Street[];
@@ -213,7 +216,7 @@ export class Tiles {
 			const old = t.mesh; if (old) { this.bytes -= old.bytes; old.destroy(); } else t.born = performance.now();
 			t.heights = g.heights; t.setRange(g.min, g.max); t.mesh = add(this.o.gpu.addGround(t.center, g));
 			t.lost = g.lost ? t.lost + 1 : 0; if (t.lost) { const wait = Math.min(3000 * 2 ** (t.lost - 1), 60000); t.retry = performance.now() + wait; setTimeout(this.o.changed, wait + 50); }
-			else if (t.plain && this.satellite || t.bare && this.over) t.lost = 1;   // 作っている間に入れた
+			else if (t.plain && this.satellite || this.over && t.drawn !== this.edition) t.lost = 1;   // 作っている間に入れた
 		}
 	}
 	/** 予算を超えたら、しばらく使っていない物から捨てる。基底の 12 枚は残す */

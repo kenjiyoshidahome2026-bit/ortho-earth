@@ -10,6 +10,7 @@ import { buildPick } from "./pick.ts";
 import { buildFacts } from "./body.ts";
 import { buildBodies, showCredit, showScale } from "./hud.ts";
 import { buildSettings } from "./settings.ts";
+import { buildDrop } from "../drop/zone.ts";
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!, q = new URLSearchParams(location.search), src = q.get("src"), lang = (q.get("lang") ?? navigator.language).split("-")[0];
 const say = (text: string): void => { $("message").textContent = text; $("message").hidden = !text; };
@@ -32,6 +33,7 @@ try {
 	buildPick($("picked"), globe, words, lang, !src);
 	const tell = buildFacts($("facts"), globe, names, words, lang);
 	const close = buildSettings($("gear"), $("settings") as HTMLDialogElement, $("options"), $("help"), globe, recent, !!sources.satellite, words, lang, () => $("globe").focus({ preventScroll: true })), mark = buildBodies($("bodies"), names, id => { close(); if (id === globe.body) tell(id); void globe.goTo(id); });
+	buildDrop($("files"), globe, lang, say, () => close());
 	// 保存とオフライン（save/）は、使う人だけが読む。保存した物が在る＝Service Worker が付いている時だけ、開いた時にも読む
 	if ("serviceWorker" in navigator && "indexedDB" in window) {
 		const keep = () => import("../save/panel.ts").then(m => m.buildSaves($("keep"), $("saves"), globe, sources, finder, lang, close)), label = lang === "ja" ? "オフライン用に保存" : "Save for offline use"; let ready: ReturnType<typeof keep> | null = null;

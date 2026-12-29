@@ -22,6 +22,7 @@ node tools/make-figures.mjs <constellations.lines.json> <constellations.json> <m
 node tools/make-settings.mjs   # 設定の画面と操作法の文言（make-figures の後に）
 npm test           # 型検査と、画面の要らない検定
 npm run test:gpu   # 本物の WebGPU（Chromium の SwiftShader）で描いて画素を見る。絵は tests/shots/
+npm run test:drop  # ファイルを形式ごとに落として、描けた画素を見る
 npm run test:save  # 組み立てた頁で範囲を保存し、サーバーを止めて開き直す
 ```
 
@@ -53,6 +54,7 @@ shadow.ts  影の絵の範囲
 models.ts  建物ごとの細かい形（LoD3）を選んで読み、タイルの棟と入れ替える（glb.ts＝GLB の読み方・footprint.ts＝外形の内外）
 style.ts   色と太さ               sources.ts  束の置き場
 maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts GeoJSON の層 / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
+drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける
 save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
 ```
 
@@ -96,6 +98,15 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 建物は、押した時だけ worker が網を作り直して半直線と当て（`pick.ts`）、当たった棟の三角形だけを別の色で描く。押さない間の負荷は無い。`globe.pick(x, y)`・`globe.unpick()`・知らせは `pick`。札（名前・高さ・出どころ）は頁の側（`app/pick.ts`）。
 - 星座線、星座の名前、メシエ天体（110 個・記号は v2 と同じ 4 種）は 1 つのボタンで入り切りする。入れた時に初めて `public/sky/figures.json` を読む。既定は切（`?figures=1`・`globe.setFigures(true)`）。
 - GPU へ渡す座標は「目からの差」だけ。奥行きは逆向きの float32。地面から宇宙まで 1 つの式で描く。
+
+## ファイルを開く（オプション）
+
+- 地図に落とすか、設定の画面の「ファイルを開く」で選ぶ。開けるのは 1 つで、次を開くと入れ替わり、データの範囲へ寄る（v2 と同じ）。読む worker は、初めて開いた時に読み込む。
+- どの形式も、npm の `geopbf`（v2 と同じ読み手）で GeoPBF にしてから描く。GeoJSON・NDJSON・TopoJSON・Shapefile（zip）・KML/KMZ・GPX・CZML・GML・FlatGeobuf・GeoPackage・GeoParquet・CSV/TSV/Excel・DXF・SpatiaLite・FileGDB（zip）・GeoPBF。`.gz` も可。
+- 本体が知るのは、GeoPBF を入れた `Local`（`src/overlay.ts`）だけ。`globe.setLocal(l)` で全部の worker に渡し、重ねるデータと同じ絵にする。
+- 1.5 MB までは丸ごと 1 つ。それより大きければ、段 6 までは点を間引いた全部、段 7 からは段 8 の升ごとに読む（`drop/pack.ts`）。
+- 面の境をまたぐ大きい地物は、タイルの周りに切ってから描く（`src/clip.ts`）。
+- まだ無い物：地物ごとの色・押した地物の属性・画像・時刻で動く軌跡・押し出しと模型・点群・メルカトルのタイル。
 
 ## 保存とオフライン（オプション）
 
