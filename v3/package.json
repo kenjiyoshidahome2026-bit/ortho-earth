@@ -28,6 +28,7 @@
 	},
 	"devDependencies": {
 		"@webgpu/types": "^0.1.60",
+		"polygon-clipping": "^0.15.7",
 		"typescript": "^6.0.3",
 		"vite": "^8.3.8",
 		"world-atlas": "^2.0.2"

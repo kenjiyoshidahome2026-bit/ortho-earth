@@ -133,7 +133,7 @@ export class Globe {
 	/** @internal */
 	async open(sources: Sources, body?: string, view?: Partial<View>): Promise<void> {
 		const abs = (u: string) => new URL(u, document.baseURI).href, { tiles } = this.site;
-		const s: Sources = { map: sources.map.map(abs), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), models: null, power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite), overlays: sources.overlays?.map(o => ({ ...o, url: abs(o.url.replace(/\/?$/, "/")) })) };
+		const s: Sources = { map: sources.map.map(abs), coast: sources.coast && abs(sources.coast), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), models: null, power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite), overlays: sources.overlays?.map(o => ({ ...o, url: abs(o.url.replace(/\/?$/, "/")) })) };
 		for (const [id, t] of Object.entries(sources.bodies ?? {})) this.terrains[id] = { ...t, dem: abs(t.dem), color: abs(t.color) };
 		const first = await this.openTiles(tiles!, EARTH, s);
 		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.mapOrders = first.mapOrders; tiles!.world = first.world; this.hasSatellite = first.satellite; tiles!.satellite = this.satellite; this.overlayNames = first.overlays; this.overlayNotes = first.overlayNotes; tiles!.over = this.overlays; tiles!.buildingOrder = first.buildingOrder; this.buildingSources = first.buildingSources; tiles!.powerOrder = first.powerOrder;

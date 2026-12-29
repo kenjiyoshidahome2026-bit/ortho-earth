@@ -20,6 +20,7 @@ node tools/make-world.mjs   # 引いた時の地名と線の束 public/world/ �
 node tools/make-sky.mjs <stars.8.json>   # 恒星・天体の名前・月の地名・絵の組 public/sky/ を作り直す（できた物は repo に在る）
 node tools/make-figures.mjs <constellations.lines.json> <constellations.json> <messier.json>   # 星座線・名前・メシエ天体（make-sky の後に）
 node tools/make-settings.mjs   # 設定の画面と操作法の文言（make-figures の後に）
+HPX_AUTHALIC=1 node tools/make-coast.mjs --land=<land_polygons.shp> --out=<フォルダ>   # 海岸の束（材料は osmdata.openstreetmap.de の land-polygons-split-4326・全球で十数分）
 npm test           # 型検査と、画面の要らない検定
 npm run test:gpu   # 本物の WebGPU（Chromium の SwiftShader）で描いて画素を見る。絵は tests/shots/
 npm run test:drop  # ファイルを形式ごとに落として、描けた画素を見る
@@ -59,6 +60,7 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 ```
 
 - 地面は、基底 12 面の四分木のタイル 1 枚ごとに、標高に沿った 64×64 の網と 512×512 の地図の絵（陸・緑・水）と、標高の傾きの絵。陰影と標高の色は描く時に付け、濃さは画素ごとの zoom で決まる＝粗いタイルと細かいタイルの間で濃さが変わらない。
+- 海岸：地図の束の陸は段 8 までで、約 50 m の許しで間引いてある（道と建物は段 12）。寄っても海岸線と防波堤が崩れないよう、海岸の在るタイルの陸だけを段 9 と 12 で持つ束（`Sources.coast`・`tools/make-coast.mjs`）から、番地に在る一番細かい物を使う。海岸の隣には「全部陸」「全部海」の小さなタイルも在る（粗い線が境からのぞかないように）。無い所は地図の束の陸のまま。
 - 森の緑は、束の段 6 からしか無い。粗いタイルとの境に線が出ないよう、緑の濃さも画素ごとの zoom で決める（段 5 が画面に出なくなる所から 1.2 段かけて濃くなる・`style.ts` の `GREENS`）。緑は絵の色から見分けるので、絵も通信も増えない。
 - まだ届いていない所には、持っている一番近い祖先を下に敷く。在る細かいタイルは残し、それが覆った画素に祖先は描かない（stencil）。奥行きは変えないので、建物の埋めた足元は埋まったまま。だから、引いた時に全体が粗くならない。止まっている間に、1〜2 段引いた分も読んでおく。
 - 建物の壁は、足元と地面の低い方からさらに 4 m 下まで延ばす。立つ前の足形は、地面より 3 m 手前の物として比べる。地面の網は段ごとに少しずつ高さが違うので、こうしないと寄り引きのたびに足形が出たり消えたりする。

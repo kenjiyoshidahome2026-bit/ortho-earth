@@ -8,6 +8,8 @@ export interface Credit { text: string; href?: string; licence?: string }
 export interface Sources {
 	/** 地図（earth・landuse・water・roads）。2 つ目からは「直し」＝同じタイルが在れば、持っている層を差し替える */
 	map: string[];
+	/** 海岸の在る所だけの、細かい陸（層 earth・tools/make-coast.mjs が作る）。無ければ地図の束の陸のまま */
+	coast?: string | null;
 	/** 標高（hpxd）。null＝平らな地球 */
 	dem: string | null;
 	/** 地名の点 */
@@ -48,7 +50,7 @@ const SENTINEL2 = R2 + "jtrial/world/sentinel2/";
 const ESA: Credit = { text: "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium (CC BY 4.0)", href: "https://esa-worldcover.org/" };
 /** 既定＝unmap-equaltiles と同じ束（R2） */
 export const DEFAULT: Sources = {
-	map: [R2 + "jtrial-parts/base/", R2 + "jtrial/world/roads-patch/"], dem: R2 + "jtrial-parts/dem/", places: R2 + "jtrial/world/places/",
+	map: [R2 + "jtrial-parts/base/", R2 + "jtrial/world/roads-patch/"], coast: R2 + "jtrial/world/coast/", dem: R2 + "jtrial-parts/dem/", places: R2 + "jtrial/world/places/",
 	buildings: [R2 + "jtrial-parts/buildings/", R2 + "jtrial-parts/buildings-patch/"],
 	models: R2 + "jtrial/world/buildings-lod3/", power: R2 + "jtrial/world/japan-infra/", world: WORLD, satellite: SENTINEL2, bodies: TERRAINS, credit: [OSM, SELF, { text: "索道と送電線の形：国土地理院最適化ベクトルタイルを加工して作成", href: "https://github.com/gsi-cyberjapan/optimal_bvmap" }, ...LOD2, ESA],
 };
