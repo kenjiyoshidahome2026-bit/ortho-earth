@@ -1,4 +1,4 @@
-// 開いたファイルの、押した地物の札：名前と属性の一覧。値はどれも外から来た字＝HTML として入れない。
+// 開いたファイルか重ねるデータの、押した地物の札：名前と属性の一覧。値はどれも外から来た字＝HTML として入れない。
 import { make } from "../app/hud.ts";
 import { STYLES } from "../src/overlay.ts";
 import type { Globe } from "../src/globe.ts";
@@ -19,7 +19,7 @@ export function buildCard(box: HTMLElement, globe: Globe, lang: string): void {
 	box.replaceChildren(title, from, list, close); close.onclick = () => globe.unpick();
 	addEventListener("keydown", e => { if (e.key === "Escape" && !box.hidden && !e.defaultPrevented && !document.querySelector("dialog[open]")) { e.preventDefault(); globe.unpick(); } });
 	globe.on("feature", f => {
-		box.hidden = !f; if (!f) return; const r = rows(f.props), file = f.from ?? (f.layer !== undefined ? `${globe.mercator?.name ?? ""} · ${f.layer}` : globe.local?.name ?? "");
+		box.hidden = !f; if (!f) return; const r = f.title ? { title: f.title, rows: rows(f.props).rows } : rows(f.props), file = f.from ?? (f.layer !== undefined ? `${globe.mercator?.name ?? ""} · ${f.layer}` : globe.local?.name ?? "");
 		title.textContent = r.title || file; from.textContent = r.title ? file : r.rows.length ? "" : lang === "ja" ? "属性はありません" : "No attributes"; from.hidden = !from.textContent; list.hidden = !r.rows.length; list.scrollTop = 0;
 		list.replaceChildren(...r.rows.flatMap(([k, v]) => { const d = make("dd", {}); if (/^https?:\/\/\S+$/.test(v)) d.append(make("a", { href: v, target: "_blank", rel: "noopener noreferrer", textContent: v })); else d.textContent = v; return [make("dt", { textContent: k }), d]; }));
 	});
