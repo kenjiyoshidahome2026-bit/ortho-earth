@@ -30,6 +30,13 @@ ok("折れ点の拾い：3 m のふらつきは残さない・50 m の角は残�
 	ok("OSM：どことも分け合わない端（変電所など）には足さない", e.towers.length === 2 && e.spans.length === 1);
 }
 {
+	const N = [[1, 0, 0, T], [2, 300, 0, T], [3, 600, 0, T], [4, 300, 300, T]], live = [1, [2, 4]], gsi = [[[0, 5], [600, 5]]];
+	const g = await run(N, [live, [2, [1, 2, 3], "power=line,voltage=66000,demolished:power=line"]], gsi);
+	ok("撤去の印がある線：電線も、その線だけの鉄塔も出さない・ほかの線と分け合う鉄塔は残る", g.spans.length === 1 && g.towers.length === 2 && g.stats.gone.join() === "2" && g.stats.goneTowers === 2 && g.stats.gsiWays === 0, JSON.stringify([g.towers.length, g.spans.length]));
+	const d = await run(N, [live, [2, [1, 2, 3], "power=line,voltage=66000,disused=yes"]]);
+	ok("廃線（撤去の印なし）：今まで通り、鉄塔は立てて電線は張らない", d.spans.length === 1 && d.towers.length === 4);
+}
+{
 	const osm = [[1, 0, 0, T], [2, 300, 0, T]], w = [[1, [1, 2]]];
 	const r = await run(osm, w, [[[0, 5], [300, 5], [600, 5], [900, 400], [1200, 400]]], null, true);
 	ok("地理院の線だけの続き：折れ点と端に足して、在る鉄塔へつなぐ", r.stats.gsiWays === 1 && r.towers.length === 5 && r.spans.length === 4, JSON.stringify([r.towers.length, r.spans.length]));

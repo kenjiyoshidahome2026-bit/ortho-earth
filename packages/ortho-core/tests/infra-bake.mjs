@@ -18,6 +18,8 @@ const BOX = [138.84, 36.90, 138.86, 36.92], EXT = 4096;   // 苗場のあたり�
 const merc = (lon, lat, z) => { const n = 2 ** z, s = Math.sin(lat * Math.PI / 180); return [(lon + 180) / 360 * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n]; };
 
 ok(classifyGsi("RailCL", { vt_rtcode: "索道" }, "LineString")?.layer === "aerialways", "RailCL の索道 → aerialways");
+ok(["トンネル", "地下"].every(s => classifyGsi("RailCL", { vt_rtcode: "索道", vt_railstate: s }, "LineString") === null), "索道のトンネル・地下の区間は描かない");
+ok(classifyGsi("RailCL", { vt_rtcode: "索道", vt_railstate: "橋・高架" }, "LineString")?.layer === "aerialways" && classifyGsi("RailCL", { vt_rtcode: "JR", vt_railstate: "トンネル" }, "LineString")?.props.is_tunnel, "地上に出る索道と、鉄道のトンネルは今まで通り");
 ok(classifyGsi("RailCL", { vt_rtcode: "JR" }, "LineString")?.layer === "roads", "RailCL の JR は今まで通り roads");
 
 const lift = [[138.842, 36.905], [138.858, 36.915]], rail = [[138.842, 36.902], [138.858, 36.902]];

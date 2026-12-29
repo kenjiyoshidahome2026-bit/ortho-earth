@@ -7,6 +7,7 @@
 //   5 電線の本数＝cables・無ければ circuits×3・それも無ければ電圧から（154 kV 以上は 6 本）
 //   6 腕の向き＝前後の鉄塔の方向の二等分に直角（分岐の鉄塔は電圧の一番高い way）
 //   7 張らない鉄塔＝廃線（name・note に「廃線」・disused 等）と、どの way にも属さない鉄塔は立てるが wire＝0
+//     撤去の印（demolished:power・removed:power・razed:power）がある way は線も、その線だけの鉄塔も出さない（Kenji 2026-12-29「描かない」だけ＝元のデータは残る）
 //   8 地面＝鉄塔の足元の標高（height(lon, lat) を渡された時・建物の ground と同じ）
 //   9 2D の線の印＝地理院の線のうち 3D の径間から AIR_M（40 m）以内を通る部分に air＝1（描く側が z15 以上で消す）
 //  10 折れ曲がりの鉄塔＝線が曲がる所には必ず支えがある（Kenji 2026-12-26「線が折れ曲がっているところに鉄塔が無い場合、鉄塔を挿入しましょう」）：
@@ -32,6 +33,8 @@ const tagsOf = s => Object.fromEntries(s.split(",").filter(Boolean).map(kv => { 
 export const kvOf = v => Math.max(0, ...String(v ?? "").split(/[;,]/).map(x => parseFloat(x)).filter(Number.isFinite)) / 1000;
 export const cablesOf = (t, kv) => { const c = parseInt(String(t.cables ?? "").split(/[;,]/)[0], 10); if (c > 0) return c; const k = parseInt(String(t.circuits ?? "").split(/[;,]/)[0], 10); if (k > 0) return k * 3; return kv >= 154 ? 6 : 3; };
 export const isDisused = t => /廃線|廃止/.test(`${t.name ?? ""} ${t.note ?? ""} ${t.description ?? ""}`) || !!(t.disused || t["disused:power"] || t.abandoned || t["abandoned:power"]) || t.line === "disused";
+/** 撤去済みの印（power=line が残っていても、もう無い） */
+export const isGone = t => ["demolished", "removed", "razed"].some(k => t[`${k}:power`] && t[`${k}:power`] !== "no");
 
 /** 線分の格子（cell 度）：線分 [x0,y0,x1,y1,…] を外接矩形の升へ */
 function grid(cell) {
@@ -93,7 +96,7 @@ export async function power3d({ opl, gsiLines = [], gsiOnly = false, height = nu
 	for (const f of gsiLines) for (const part of f.geometry.type === "LineString" ? [f.geometry.coordinates] : f.geometry.coordinates) for (let i = 1; i < part.length; i++) gl.add(part[i - 1], part[i], f.properties);
 	const kvNear = p => { let best = KV_NEAR_M, kv = 0; gl.near(p, ([a, b, pr]) => { const d = segDist(p, a, b), v = kvOf(pr.voltage); if (v > 0 && d < best) { best = d; kv = v; } }); return kv; };
 	// way ごとの電圧・本数・廃線
-	const st = { ways: ways.length, towers: 0, spans: 0, tooLong: 0, disused: 0, lonely: 0, kvBorrowed: 0, junction: 0, gnd: 0, airParts: 0, bendOsm: 0, pole: 0, bendGsi: 0, gsiWays: 0, gsiKm: 0, gsiOnlyKm: 0, twinKm: 0, gsiTooLong: 0, missing: 0, missingGsi: 0, sagCut: 0, lifted: 0, stillLow: 0 };
+	const st = { ways: ways.length, towers: 0, spans: 0, tooLong: 0, disused: 0, lonely: 0, kvBorrowed: 0, junction: 0, gnd: 0, airParts: 0, bendOsm: 0, pole: 0, bendGsi: 0, gsiWays: 0, gsiKm: 0, gsiOnlyKm: 0, twinKm: 0, gsiTooLong: 0, missing: 0, missingGsi: 0, sagCut: 0, lifted: 0, stillLow: 0, gone: [], goneTowers: 0 };
 	// 足す鉄塔（在る鉄塔・足した鉄塔の NEW_GAP_M 以内には足さず、その鉄塔を使う）
 	const tg = grid(0.005), addT = q => { tg.add(q.p, q.p, q); return q; };
 	for (const q of nodes.values()) if (q.t.power === "tower") addT(q);
@@ -117,7 +120,7 @@ export async function power3d({ opl, gsiLines = [], gsiOnly = false, height = nu
 		w.ts = ts.filter((q, i) => q !== ts[i - 1]);
 		w.kv = kvOf(w.t.voltage);
 		if (!w.kv && w.ts.length >= 2) { const a = w.ts[0].p, b = w.ts[Math.min(1, w.ts.length - 1)].p; w.kv = kvNear([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); if (w.kv) st.kvBorrowed++; }
-		w.cables = cablesOf(w.t, w.kv); w.off = isDisused(w.t);
+		w.cables = cablesOf(w.t, w.kv); w.gone = isGone(w.t); w.off = w.gone || isDisused(w.t); if (w.gone) st.gone.push(w.id);
 	}
 	const pairKey = (a, b) => a.id < b.id ? `${a.id}-${b.id}` : `${b.id}-${a.id}`, skip = new Set();   // skip＝張らない組（地理院の線の折れ点を通る方で張った長い組）
 	// 地理院の線だけがある区間（10 の b）：径間から AIR_M より離れた続き → 折れ点に鉄塔
@@ -208,7 +211,8 @@ export async function power3d({ opl, gsiLines = [], gsiOnly = false, height = nu
 	const T = new Map(), deg = new Map();
 	for (const w of ways) for (let i = 0; i < w.ts.length; i++) {
 		const q = w.ts[i]; deg.set(q.id, (deg.get(q.id) ?? 0) + 1);
-		let o = T.get(q.id); if (!o) T.set(q.id, o = { q, best: null, prev: null, next: null });
+		let o = T.get(q.id); if (!o) T.set(q.id, o = { q, best: null, prev: null, next: null, live: false });
+		if (!w.gone) o.live = true;
 		const better = !o.best || (o.best.off && !w.off) || (o.best.off === w.off && w.kv > o.best.kv);
 		if (better) { o.best = w; o.prev = w.ts[i - 1] ?? null; o.next = w.ts[i + 1] ?? null; }
 	}
@@ -264,6 +268,7 @@ export async function power3d({ opl, gsiLines = [], gsiOnly = false, height = nu
 	for (const o of T.values()) {
 		const { q } = o;
 		if (!inBox(q.p)) continue;
+		if (o.best && !o.live) { st.goneTowers++; continue; }   // 撤去された線だけの鉄塔
 		await gndOf(o);
 		const props = { ...q.t, power: "tower", h: o.h, az: o.az, t: o.t, n: o.n, wire: o.wire }; if (o.gnd !== undefined) props.gnd = o.gnd;
 		out.push({ type: "Feature", properties: props, geometry: { type: "Point", coordinates: q.p } }); st.towers++;
