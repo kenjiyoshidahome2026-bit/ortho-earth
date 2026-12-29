@@ -17,7 +17,7 @@ export function facts(id: string, at: Date, names: Record<string, string>, t: (s
 	const pos = satById[id] ? satPos(id, at) : bodyPos(id, at), sun = far(pos), earth = far(pos, bodyPos("earth", at)), light = earth * LIGHT_MIN, time = light < 1.5 ? say("$1 s", n(light * 60, 1)) : say("$1 min", n(light, 1));
 	const turn = b.rotHours < 48 ? say("$1 h", n(b.rotHours, 1)) : say("$1 days", n(b.rotHours / 24, 1)), orbit = b.periodDays < 1000 ? say("$1 days", n(b.periodDays, b.periodDays < 30 ? 2 : 1)) : say("$1 years", n(b.periodDays / 365.25, 1));
 	return [
-		id === "pluto" ? t("Dwarf planet") : parent ? say("Moon of $1", name(parent)) : "",
+		id === "pluto" || byId[id]?.dwarf ? t("Dwarf planet") : parent ? say("Moon of $1", name(parent)) : "",
 		say("Radius $1 km", n(b.radiusKm, b.radiusKm < 100 ? 1 : 0)),
 		id === "moon" ? say("$1 · light $2", say("From $1: $2 km", name("earth"), n(earth * AU_KM)), time) : parent ? say("From $1: $2 km", name(parent), n(satById[id].aKm)) : "",
 		say("From Sun $1 AU ($2)", n(sun, 2), MYRIAD.test(lang) ? say("$1 hundred million km", n(sun * AU_KM / 1e8, 2)) : say("$1 million km", n(sun * AU_KM / 1e6))),

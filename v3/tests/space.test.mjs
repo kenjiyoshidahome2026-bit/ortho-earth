@@ -70,3 +70,13 @@ test("メシエ天体：110 個・v2 と同じ名前・正しい所に在る", a
 	const near = (text, kind, ra, dec) => { const m = messier.find(m => m.text === text); assert.equal(m?.kind, kind, text); assert.ok(math.dot(m.dir, eqToEcl(ra, dec)) > Math.cos(0.2 * Math.PI / 180), text); };
 	near("M31 アンドロメダ銀河", "galaxy", 10.685, 41.269); near("M45 プレアデス星団", "open", 56.75, 24.12); near("M13 ヘルクレス座球状星団", "globular", 250.42, 36.46); near("M42 オリオン大星雲", "nebula", 83.82, -5.39);
 });
+test("準惑星：2026-12-29 の空での場所と距離が、JPL の要素から作った暦（TheSkyLive）と合う", async () => {
+	const { helioAt } = await load("space.ts"), { eqToEcl } = await load("ephem.ts");
+	const t = Date.UTC(2026, 11, 29), e = helioAt("earth", t), AU = 149597870700, years = 26.99;
+	for (const [id, h, d, au] of [["ceres", [7, 29, 25], [28, 51, 14], 1.648], ["haumea", [14, 48, 16], [13, 11, 5], 50.127], ["makemake", [13, 33, 24], [19, 29, 16], 52.826], ["eris", [1, 47, 18], [-0, -3, -13], 95.140]]) {
+		const p = helioAt(id, t), v = p.map((x, i) => x - e[i]), len = Math.hypot(...v); let ra = (h[0] + h[1] / 60 + h[2] / 3600) * 15, dec = d[0] + d[1] / 60 + d[2] / 3600; const r = Math.PI / 180;
+		const ra0 = ra - (3.0750 + 1.3362 * Math.sin(ra * r) * Math.tan(dec * r)) * 15 / 3600 * years; dec -= 20.043 / 3600 * Math.cos(ra * r) * years;   // その日の分点 → J2000
+		const s = eqToEcl(ra0, dec), off = Math.acos(Math.min(1, s.reduce((a, x, i) => a + x * v[i] / len, 0))) / r;
+		assert.ok(off < (id === "ceres" ? 0.3 : 0.03), `${id}: ${off} deg off`); assert.ok(Math.abs(len / AU / au - 1) < (id === "ceres" ? 0.006 : 0.0005), `${id}: ${len / AU} AU`);
+	}
+});

@@ -8,7 +8,7 @@ export interface Terrain { dem: string; color: string; credit: Credit[] }
 export interface BodyInfo {
 	id: string; name: string; /** 赤道半径（m）・扁平率 */ a: number; f: number; /** equaltiles の楕円体の名前（束が在る物だけ） */ ellipsoid?: string;
 	color: [number, number, number]; /** 絵（正距円筒）。無ければ色だけ */ picture?: string; ring?: { inner: number; outer: number };
-	/** 衛星なら親 */ parent?: string; /** 一番低い所（基準面から下へ m）と一番高い所 */ low: number; high: number; maxZoom: number;
+	/** 冥王星の他の準惑星（控えめに出す） */ dwarf?: boolean; /** 衛星なら親 */ parent?: string; /** 一番低い所（基準面から下へ m）と一番高い所 */ low: number; high: number; maxZoom: number;
 }
 const SKY = "sky/", R2 = "https://r2.equaltiles.org/GIS/hpx/";
 /** 引いた地球に貼る絵（正距円筒・左端＝西経 180 度）。大きい絵に替えるなら、ここの URL だけ */
@@ -26,9 +26,11 @@ export const TERRAINS: Record<string, Terrain> = {
 export const SKY_CREDIT: Credit[] = [{ text: "Planet textures: Solar System Scope (CC BY 4.0)", href: "https://www.solarsystemscope.com/textures/" }, { text: "Pluto: NASA/JHUAPL/SwRI" }, { text: "Stars, constellation lines and Messier objects: d3-celestial © Olaf Frohn (BSD)", href: "https://github.com/ofrohn/d3-celestial" }];
 
 const RANGE: Record<string, [number, number]> = { earth: [500, 9000], moon: [9500, 11000], mars: [8500, 22000], mercury: [6000, 5000], venus: [3000, 11500] };
-const info = (b: { id: string; name: string; radiusKm: number; color: readonly number[] }, parent?: string): BodyInfo => {
+/** 絵の無い星：衛星と、まだ誰も全体を写していない準惑星（ケレスは絵が在るが、まだ入れていない）は色だけ */
+const info = (b: { id: string; name: string; radiusKm: number; color: readonly number[]; dwarf?: boolean }, parent?: string): BodyInfo => {
 	const key = b.id === "earth" ? "WGS84" : b.id.toUpperCase(), e = (HPX_ELLIPSOIDS as Record<string, { a: number; b: number }>)[key], [low, high] = RANGE[b.id] ?? [0, 0];
-	return { id: b.id, name: b.name, a: e?.a ?? b.radiusKm * 1000, f: e ? 1 - e.b / e.a : 0, ...e && { ellipsoid: key }, color: [...b.color] as [number, number, number], ...parent ? { parent } : { picture: SKY + b.id + ".webp" }, low, high, maxZoom: b.id === "earth" ? 20 : e ? 16 : 4 };
+	const egg = b.id === "haumea";   // 速い自転で潰れた形：2,122×1,688×1,036 km の、赤道の 2 軸はならす
+	return { id: b.id, name: b.name, a: egg ? 952500 : e?.a ?? b.radiusKm * 1000, f: egg ? 1 - 518 / 952.5 : e ? 1 - e.b / e.a : 0, ...e && { ellipsoid: key }, color: [...b.color] as [number, number, number], ...b.dwarf && { dwarf: true }, ...parent ? { parent } : b.dwarf ? {} : { picture: SKY + b.id + ".webp" }, low, high, maxZoom: b.id === "earth" ? 20 : e ? 16 : 4 };
 };
 export const ALL: BodyInfo[] = [...BODIES.map(b => ({ ...info(b, b.id === "moon" ? "earth" : undefined), ...b.id === "moon" && { picture: SKY + "moon.webp" }, ...b.ring && { ring: b.ring } })), ...SATELLITES.map(b => info(b, b.parent))];
 export const byId: ReadonlyMap<string, BodyInfo> = new Map(ALL.map(b => [b.id, b]));

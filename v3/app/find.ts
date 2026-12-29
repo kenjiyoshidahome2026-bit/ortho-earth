@@ -111,7 +111,7 @@ export class Finder {
 	/** 候補。どこにもつながらない時だけ投げる */
 	async find(q: string, signal: AbortSignal): Promise<Hit[]> {
 		const at = coordinates(q); if (at) return [at];
-		const a = plain(q), bodies = Object.entries(this.bodies).filter(([, n]) => plain(n) === a).map(([body, title]): Hit => ({ title, note: "", lon: 0, lat: 0, body, exact: true }));
+		const a = plain(q), bodies = Object.entries(this.bodies).map(([body, title]) => ({ body, title, keys: [plain(title), plain(byId.get(body)?.name ?? "")] })).filter(({ keys }) => keys.includes(a) || a.length > 1 && keys.some(k => k.startsWith(a))).map(({ body, title, keys }): Hit => ({ title, note: "", lon: 0, lat: 0, body, exact: keys.includes(a) })).sort((x, y) => +y.exact! - +x.exact!).slice(0, 4);
 		// 地理院へは、日本語で探した時だけ聞く
 		const jp = /[\u3040-\u30ff\u3400-\u9fff]/.test(q) && !/^(zh|ko)$/.test(this.lang) ? fetch(GSI + encodeURIComponent(q), { signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]) }).then(async r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return japan(q, await r.json()); }) : Promise.resolve([]);
 		const here = this.here(), [w, j, s, p] = await Promise.allSettled([this.load().then(f => f(q)), jp, this.saved?.(q) ?? [], this.planets().then(f => f(q, here))]), mine = s.status === "fulfilled" ? s.value : [], space = p.status === "fulfilled" ? p.value : []; signal.throwIfAborted();

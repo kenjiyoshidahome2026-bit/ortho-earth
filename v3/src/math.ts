@@ -32,7 +32,8 @@ export const wrapLon = (lon: number): number => ((lon + 180) % 360 + 360) % 360 
 export function toLonLat(p: V3): [number, number, number] {
 	const r = Math.hypot(p[0], p[1]);
 	let lat = Math.atan2(p[2], r * (1 - E2));
-	for (let i = 0; i < 2; i++) { const s = Math.sin(lat), N = A / Math.sqrt(1 - E2 * s * s); lat = Math.atan2(p[2] + E2 * N * s, r); }
+	// 地球は 2 回で足りる。大きく潰れた星（ハウメア）は落ち着くまで
+	for (let i = 0, n = E2 < 0.1 ? 2 : 60; i < n; i++) { const s = Math.sin(lat), N = A / Math.sqrt(1 - E2 * s * s), next = Math.atan2(p[2] + E2 * N * s, r), done = Math.abs(next - lat) < 1e-13; lat = next; if (done) break; }
 	const s = Math.sin(lat), c = Math.cos(lat), N = A / Math.sqrt(1 - E2 * s * s);
 	return [Math.atan2(p[1], p[0]) * R2D, lat * R2D, r * c + p[2] * s - N * (1 - E2 * s * s)];
 }

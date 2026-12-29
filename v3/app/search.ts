@@ -4,7 +4,7 @@ import { fit } from "./find.ts";
 import type { Finder, Hit } from "./find.ts";
 import type { Recent } from "./recent.ts";
 
-export function buildSearch(button: HTMLElement, box: HTMLElement, globe: Globe, finder: Finder, recent: Recent, words: Record<string, string>, back: () => void): void {
+export function buildSearch(button: HTMLElement, box: HTMLElement, globe: Globe, finder: Finder, recent: Recent, words: Record<string, string>, back: () => void, /** 今居る星をもう一度選んだ */ again: (body: string) => void = () => {}): void {
 	const t = (s: string) => words[s] ?? s, input = document.createElement("input"), list = document.createElement("ul"), label = t("Search places and addresses");
 	Object.assign(input, { type: "search", placeholder: label, ariaLabel: label, autocomplete: "off", spellcheck: false, enterKeyHint: "search" }); button.title = label + " (/)"; button.ariaLabel = label;
 	list.id = "hits"; list.setAttribute("role", "listbox"); list.hidden = true; input.setAttribute("role", "combobox"); input.setAttribute("aria-controls", "hits"); input.ariaExpanded = "false"; box.replaceChildren(input, list);
@@ -29,7 +29,7 @@ export function buildSearch(button: HTMLElement, box: HTMLElement, globe: Globe,
 		catch { if (!signal.aborted) { asked = ""; show([], t("Search failed (please check your connection)")); } }
 	};
 	const go = (h: Hit): void => {
-		recent.add(h); close(); back(); if (h.body) return void globe.goTo(h.body, h.zoom === undefined ? {} : { lon: h.lon, lat: h.lat, zoom: h.zoom, pitch: 0 });
+		recent.add(h); close(); back(); if (h.body && h.body === globe.body) again(h.body); if (h.body) return void globe.goTo(h.body, h.zoom === undefined ? {} : { lon: h.lon, lat: h.lat, zoom: h.zoom, pitch: 0 });
 		const v = h.box ? fit(h.box, innerWidth, innerHeight) : { lon: h.lon, lat: h.lat, zoom: h.zoom ?? 12 }; void globe.goTo("earth", { ...v, pitch: h.pitch ?? 0 });
 	};
 	button.onclick = e => { e.stopPropagation(); if (box.hidden) open(); else { close(); back(); } };
