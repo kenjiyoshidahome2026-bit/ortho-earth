@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { coordinates, fit, japan, merge, plain, world } from "../app/find.ts";
+import { coordinates, fit, japan, merge, plain, planets, world } from "../app/find.ts";
 import { metersPerPixel } from "../src/camera.ts";
 
 const read = n => JSON.parse(readFileSync(new URL(`../../packages/globe/tests/fixtures/worldsearch/${n}.json`, import.meta.url), "utf8"));
@@ -35,4 +35,11 @@ test("混ぜ方：ぴったりが先・同じ場所は 1 つ・後ろの組に�
 test("範囲は画面に収まる。日付変更線をまたいでもよい", () => {
 	const v = fit([136, 34, 140, 37], 1000, 700); assert.ok(3 * 111000 / metersPerPixel(v.zoom) <= 621); assert.ok(v.zoom > 5 && v.zoom < 9);
 	const f = fit([177, -19, 182, -12], 1000, 700); assert.ok(Math.abs(f.lon - 179.5) < 1e-9); assert.ok(fit([-180, -60, 180, 80], 400, 700).zoom >= 1.5);
+});
+test("月と惑星の地名：日本語でも英語でも・同じ名前はどの星かが分かる・居る星が先", () => {
+	const sky = n => JSON.parse(readFileSync(new URL(`../public/sky/${n}.json`, import.meta.url), "utf8")), f = planets(["moon", "mercury", "venus", "mars"].map(body => ({ body, name: body, list: sky(body + "-names"), words: sky(body + "-names/ja") })));
+	for (const q of ["オリンポス山", "olympus mons", "おりんぽす"]) { const h = f(q)[0]; assert.equal(h.title, "オリンポス山"); assert.equal(h.body, "mars"); assert.ok(Math.abs(h.lon + 133.8) < 0.1 && h.zoom > 1.5 && h.zoom < 6); }
+	assert.equal(f("静かの海")[0].body, "moon"); assert.equal(f("カロリス")[0].body, "mercury"); assert.equal(f("マクスウェル山")[0].note, "venus");
+	const twice = f("コペルニクス", "mars"); assert.deepEqual(twice.slice(0, 2).map(h => h.body), ["mars", "moon"]); assert.equal(f("コペルニクス", "moon")[0].body, "moon");
+	assert.deepEqual(f(" "), []); assert.equal(merge([[], f("ゲール")])[0].title, "ゲール");
 });

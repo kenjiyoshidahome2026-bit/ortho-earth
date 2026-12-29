@@ -1,7 +1,10 @@
-// 場所を探す：世界の地名の索引（v2 と同じ物・26 言語）と、日本の地名・住所（地理院）と、座標と、天体の名前。画面は search.ts。
+// 場所を探す：世界の地名の索引（v2 と同じ物・26 言語）と、日本の地名・住所（地理院）と、月・水星・金星・火星の地名と、座標と、天体の名前。画面は search.ts。
+import { byId } from "../src/bodies.ts";
 import { metersPerPixel } from "../src/camera.ts";
+import { NAMED, nameTable, zoomFor } from "../src/names.ts";
+import type { Row } from "../src/names.ts";
 
-export interface Hit { title: string; note: string; lon: number; lat: number; zoom?: number; pitch?: number; /** 国や州の範囲 [西, 南, 東, 北]（日付変更線をまたぐ時は東＞180） */ box?: [number, number, number, number]; /** 地球の他の星 */ body?: string; /** 名前がぴったり同じ */ exact?: boolean; /** 地理院の答え */ gsi?: boolean }
+export interface Hit { title: string; note: string; lon: number; lat: number; zoom?: number; pitch?: number; /** 国や州の範囲 [西, 南, 東, 北]（日付変更線をまたぐ時は東＞180） */ box?: [number, number, number, number]; /** 地球の他の星。zoom が在れば、その星の lon・lat の地名 */ body?: string; /** 名前がぴったり同じ */ exact?: boolean; /** 地理院の答え */ gsi?: boolean }
 export const INDEX = "https://kenjiyoshidahome2026-bit.github.io/ortho-data/globe/search/", GSI = "https://msearch.gsi.go.jp/address-search/AddressSearch?q=";
 
 // ───────── 照合 ─────────
@@ -25,6 +28,24 @@ export function fit([west, south, east, north]: [number, number, number, number]
 	return { lon: ((west + east) / 2 + 540) % 360 - 180, lat, zoom: Math.max(1.5, Math.min(12, Math.log2(metersPerPixel(0) / m))) };
 }
 
+/** 名前の表を探す：[揃えた名前, 番号] から、番号 → 0＝同じ・1＝語の頭・2＝途中 */
+function match(keys: readonly [string, number][], q: string): Map<number, number> {
+	const a = plain(q), c = a.replace(/ /g, ""), best = new Map<number, number>(); if (!c) return best;
+	const inside = c.length > 1 || /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(c);
+	for (const [k, i] of keys) { const s = k.replace(/ /g, ""), t = s === c ? 0 : s.startsWith(c) || (" " + k).includes(" " + a) ? 1 : inside && s.includes(c) ? 2 : 3; if (t < (best.get(i) ?? 3)) best.set(i, t); }
+	return best;
+}
+
+// ───────── 月と惑星の地名 ─────────
+
+/** 表を束ねて、探す関数を返す。here＝今居る星（同じ段なら先に出す）。大きい所ほど先 */
+export function planets(tables: { body: string; name: string; list: Row[]; words: Record<string, string> }[]): (q: string, here?: string, limit?: number) => Hit[] {
+	const all = tables.flatMap(({ body, name, list, words }) => list.map(r => ({ body, note: name, r, title: words[r[5]] ?? r[0] }))), keys: [string, number][] = [];
+	all.forEach(({ r, title }, i) => { for (const s of new Set([plain(r[0]), plain(title)])) if (s) keys.push([s, i]); });
+	return (q, here, limit = 6) => [...match(keys, q)].sort(([a, s], [b, t]) => s - t || +(all[b].body === here) - +(all[a].body === here) || all[b].r[2] - all[a].r[2] || a - b).slice(0, limit)
+		.map(([i, t]) => { const { body, note, title, r: [, , km, lon, lat] } = all[i]; return { title, note, lon, lat, body, exact: t === 0, zoom: Math.max(1.5, Math.min(11, zoomFor(km, 240, byId.get(body)!.a))) }; });
+}
+
 // ───────── 世界の地名の索引 ─────────
 
 interface Base { v: number; n: number; lon: number[]; lat: number[]; en: string[]; alt?: [number, ...string[]][]; kinds: string[]; kindNames?: string[]; kind: number[]; nation: number[]; parent: number[]; view: unknown[]; imp: number[] }
@@ -41,10 +62,7 @@ export function world(base: Base, by: Names | null): (q: string, limit?: number)
 		return h;
 	};
 	return (q, limit = 8) => {
-		const a = plain(q), c = a.replace(/ /g, ""), best = new Map<number, number>(); if (!c) return [];
-		const inside = c.length > 1 || /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(c);
-		for (const [k, i] of keys) { const s = k.replace(/ /g, ""), t = s === c ? 0 : s.startsWith(c) || (" " + k).includes(" " + a) ? 1 : inside && s.includes(c) ? 2 : 3; if (t < (best.get(i) ?? 3)) best.set(i, t); }
-		return [...best].sort((p, q) => p[1] - q[1] || base.imp[q[0]] - base.imp[p[0]] || p[0] - q[0]).slice(0, limit).map(([i, t]) => hit(i, t === 0));
+		return [...match(keys, q)].sort((p, q) => p[1] - q[1] || base.imp[q[0]] - base.imp[p[0]] || p[0] - q[0]).slice(0, limit).map(([i, t]) => hit(i, t === 0));
 	};
 }
 
@@ -77,10 +95,14 @@ export function merge(lists: Hit[][], limit = 10): Hit[] {
 	return out.slice(0, limit);
 }
 export class Finder {
-	private index: Promise<(q: string) => Hit[]> | null = null; private lang: string; private bodies: Record<string, string>;
+	private index: Promise<(q: string) => Hit[]> | null = null; private far: Promise<ReturnType<typeof planets>> | null = null; private lang: string; private bodies: Record<string, string>; private here: () => string;
 	/** 端末に保存した範囲の地名（save/ が差し込む） */
 	saved: ((q: string) => Promise<Hit[]>) | null = null;
-	constructor(lang: string, bodies: Record<string, string>) { this.lang = lang; this.bodies = bodies; }
+	constructor(lang: string, bodies: Record<string, string>, here = () => "earth") { this.lang = lang; this.bodies = bodies; this.here = here; }
+	private planets(): Promise<ReturnType<typeof planets>> {
+		if (this.far) return this.far;
+		const p = Promise.all([...NAMED].map(async body => ({ body, name: this.bodies[body] ?? byId.get(body)!.name, ...await nameTable(body, this.lang) }))).then(planets); p.catch(() => this.far = null); return this.far = p;
+	}
 	/** 索引は初めて探す時に読む。失敗したら次にまた読む */
 	private load(): Promise<(q: string) => Hit[]> {
 		const get = async (name: string) => { const r = await fetch(INDEX + name); if (!r.ok) throw new Error(`HTTP ${r.status} for ${name}`); const b = new Uint8Array(await r.arrayBuffer()); return JSON.parse(await (b[0] === 0x1f && b[1] === 0x8b ? new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))) : new Response(b)).text()); };
@@ -92,9 +114,11 @@ export class Finder {
 		const a = plain(q), bodies = Object.entries(this.bodies).filter(([, n]) => plain(n) === a).map(([body, title]): Hit => ({ title, note: "", lon: 0, lat: 0, body, exact: true }));
 		// 地理院へは、日本語で探した時だけ聞く
 		const jp = /[\u3040-\u30ff\u3400-\u9fff]/.test(q) && !/^(zh|ko)$/.test(this.lang) ? fetch(GSI + encodeURIComponent(q), { signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]) }).then(async r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return japan(q, await r.json()); }) : Promise.resolve([]);
-		const [w, j, s] = await Promise.allSettled([this.load().then(f => f(q)), jp, this.saved?.(q) ?? []]), mine = s.status === "fulfilled" ? s.value : []; signal.throwIfAborted();
-		if (w.status === "rejected") { console.warn("places:", w.reason); if (!bodies.length && !mine.length && (j.status === "rejected" || !j.value.length)) throw w.reason; }
+		const here = this.here(), [w, j, s, p] = await Promise.allSettled([this.load().then(f => f(q)), jp, this.saved?.(q) ?? [], this.planets().then(f => f(q, here))]), mine = s.status === "fulfilled" ? s.value : [], space = p.status === "fulfilled" ? p.value : []; signal.throwIfAborted();
+		if (w.status === "rejected") { console.warn("places:", w.reason); if (!bodies.length && !mine.length && !space.length && (j.status === "rejected" || !j.value.length)) throw w.reason; }
 		if (j.status === "rejected") console.warn("addresses:", j.reason);
-		return merge([bodies, mine, j.status === "fulfilled" ? j.value : [], w.status === "fulfilled" ? w.value : []]);
+		if (p.status === "rejected") console.warn("planets:", p.reason);
+		const earth = [mine, j.status === "fulfilled" ? j.value : [], w.status === "fulfilled" ? w.value : []];
+		return merge(here === "earth" ? [bodies, ...earth, space] : [bodies, space, ...earth]);   // 他の星に居る時は、星の地名を先に
 	}
 }

@@ -21,8 +21,10 @@ export function toPlace(body: string, [name, code, km, lon, lat, id]: Row, words
 	const kind = moon && id === TYCHO || famous ? "tycho" : (WIDE[body] ?? PLAINS).has(code) ? "sea" : moon && SITES.has(code) ? "site" : "crater";
 	return { lon, lat, h: 0, props: { kind, name: words[id] ?? name, minzoom: famous ? zoomFor(km, 12, a) : kind === "tycho" ? 0 : kind === "site" ? 3.5 : zoomFor(km, kind === "sea" ? 16 : LINES.has(code) ? 70 : 36, a), population: km * 1e5 } };
 }
-export async function bodyNames(body: string, lang: string): Promise<Place[]> {
+/** 表と訳（検索も同じ物を読む） */
+export async function nameTable(body: string, lang: string): Promise<{ list: Row[]; words: Record<string, string> }> {
 	const known = lang !== "en" && (body === "moon" || lang === "ja");   // 惑星の訳は日本語だけ＝他の言語は IAU の名前のまま
 	const [list, words] = await Promise.all([load(`${body}-names.json`) as Promise<Row[]>, known ? load(`${body}-names/${lang}.json`).catch(() => ({})) : {}]);
-	return list.map(r => toPlace(body, r, words));
+	return { list, words };
 }
+export async function bodyNames(body: string, lang: string): Promise<Place[]> { const { list, words } = await nameTable(body, lang); return list.map(r => toPlace(body, r, words)); }

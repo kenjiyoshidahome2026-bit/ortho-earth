@@ -3,7 +3,7 @@ import type { Hit } from "./find.ts";
 
 const KEY = "v3.recent", MAX = 8;
 type Box = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-const same = (a: Hit, b: Hit): boolean => a.body || b.body ? a.body === b.body : a.title === b.title && Math.abs(a.lon - b.lon) < 1e-3 && Math.abs(a.lat - b.lat) < 1e-3;
+const same = (a: Hit, b: Hit): boolean => a.body !== b.body ? false : a.body && a.zoom === undefined && b.zoom === undefined ? true : a.title === b.title && Math.abs(a.lon - b.lon) < 1e-3 && Math.abs(a.lat - b.lat) < 1e-3;
 export class Recent {
 	private box: Box | null;
 	/** 置き場を使えない時（私用の窓など）は、いつも切り */
