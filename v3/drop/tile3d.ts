@@ -1,15 +1,17 @@
 // 3D Tiles の中身 1 つ → 描ける形（worker の中）。b3dm・i3dm・pnts・cmpt と、GLB・glTF。決まりは V2（packages/globe の tiles3d-decode.ts）と同じ。
 // 頂点は、地球の中心から測った座標（真ん中 center からの差）まで直しておく＝描く時に回さない。
 import { MODEL_STRIDE, openImages, readGltf } from "../src/glb.ts";
-import type { GltfDots, Model } from "../src/glb.ts";
+import type { GltfDots, GltfSplats, Model } from "../src/glb.ts";
 import { frameAt, toLonLat, unit } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
 import { open, unpack } from "./solid.ts";
+import { build, fromGltf, upright } from "./splats.ts";
+import type { Splats } from "./splats.ts";
 import { moved, mul, normals, ONE, turned } from "./volume.ts";
 import type { M4 } from "./volume.ts";
 
 export interface Dots { center: V3; data: ArrayBuffer; count: number; gap: number }
-export interface Tile3D { solids: { center: V3; model: Model }[]; dots: Dots[]; credits: string[] }
+export interface Tile3D { solids: { center: V3; model: Model }[]; dots: Dots[]; splats: Splats[]; credits: string[] }
 export type Load = (uri: string) => Promise<Uint8Array>;
 /** 並べる模型の数と、並べた後の頂点の上限 */
 const MOST = 5000, VERTICES = 4e6;
@@ -43,7 +45,7 @@ const quantized = (J: any, bin: Uint8Array, n: number): ArrayLike<number> | null
 
 /** upZ＝asset.gltfUpAxis が Z（模型が初めから Z を上に書いてある） */
 export async function decode(b: Uint8Array, m: M4, upZ: boolean, load: Load): Promise<Tile3D> {
-	const out: Tile3D = { solids: [], dots: [], credits: [] }; await one(b, m, upZ, load, out); return out;
+	const out: Tile3D = { solids: [], dots: [], splats: [], credits: [] }; await one(b, m, upZ, load, out); return out;
 }
 async function one(b: Uint8Array, m: M4, upZ: boolean, load: Load, out: Tile3D): Promise<void> {
 	const v = new DataView(b.buffer, b.byteOffset, b.byteLength), magic = String.fromCharCode(...b.subarray(0, 4));
@@ -70,8 +72,9 @@ async function one(b: Uint8Array, m: M4, upZ: boolean, load: Load, out: Tile3D):
 /** 初めから Z が上の模型：readGltf が Y → Z に回した分を戻す（[x, −z, y] → [x, y, z]） */
 const BACK: M4 = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1];
 async function model(b: Uint8Array, places: M4[], rtc: V3, upZ: boolean, load: Load, out: Tile3D): Promise<void> {
-	const g = open(b); await unpack(g, load); const dots: GltfDots[] = [], r = readGltf(g, null, dots), own = g.json.extensions?.CESIUM_RTC?.center ?? [0, 0, 0], shift: M4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, rtc[0] + own[0], rtc[1] + own[1], rtc[2] + own[2], 1], all = places.map(p => mul(mul(p, shift), upZ ? BACK : ONE));
+	const g = open(b); await unpack(g, load); const dots: GltfDots[] = [], splats: GltfSplats[] = [], r = readGltf(g, null, dots, splats), own = g.json.extensions?.CESIUM_RTC?.center ?? [0, 0, 0], shift: M4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, rtc[0] + own[0], rtc[1] + own[1], rtc[2] + own[2], 1], all = places.map(p => mul(mul(p, shift), upZ ? BACK : ONE));
 	if (r.indices.length) out.solids.push(await (async () => { const { center, ...m } = bake(r, r.origin, all); return { center, model: { ...m, images: await openImages(r.images) } }; })());
 	for (const d of dots) for (const p of all.slice(0, 50)) { const q = dotsOf(d.p, i => d.c.subarray(3 * i, 3 * i + 3), p, [0, 0, 0]); if (q) out.dots.push(q); }
+	for (const s of splats) { const raw = await fromGltf(s); for (const p of all.slice(0, 50)) out.splats.push(build(raw, mul(p, upright(s.m)))); }
 	for (const c of String(g.json.asset?.copyright ?? "").split(";")) if (c.trim() && !out.credits.includes(c.trim())) out.credits.push(c.trim().slice(0, 120));
 }

@@ -70,10 +70,10 @@ export class Tree {
 	/** 中身。拡張子の無い外の tileset は、読んでから分かる＝枝が返る */
 	async tile(id: number, signal: AbortSignal): Promise<Tile3D | Sheet[]> {
 		const b = this.all.get(id)!; if (b.knot !== undefined) { const l = this.lift, g = this.geoid; return this.layer!.mesh(b.knot, (lon, lat) => g ? l - g(lon, lat) : l); }
-		const out: Tile3D = { solids: [], dots: [], credits: [] }, got = await Promise.allSettled(b.contents.map(async uri => {
+		const out: Tile3D = { solids: [], dots: [], splats: [], credits: [] }, got = await Promise.allSettled(b.contents.map(async uri => {
 			const url = kidUrl(uri, b.base), bytes = await get(url, signal); if (bytes[0] === 0x7b) { const J = parse(bytes); if (J.root && !J.meshes) return this.outside(b, id, url, J); } return decode(bytes, b.m, b.upZ, async u => get(kidUrl(u, url), signal));
 		}));
-		const twigs: Sheet[] = []; for (const r of got) if (r.status === "fulfilled") { if (Array.isArray(r.value)) twigs.push(...r.value); else { out.solids.push(...r.value.solids); out.dots.push(...r.value.dots); out.credits.push(...r.value.credits); } }
-		if (twigs.length) return twigs; const bad = got.find(r => r.status === "rejected"); if (bad && !out.solids.length && !out.dots.length) throw bad.reason; for (const s of [...out.solids, ...out.dots]) s.center = this.raised(s.center); return out;
+		const twigs: Sheet[] = []; for (const r of got) if (r.status === "fulfilled") { if (Array.isArray(r.value)) twigs.push(...r.value); else { out.solids.push(...r.value.solids); out.dots.push(...r.value.dots); out.splats.push(...r.value.splats); out.credits.push(...r.value.credits); } }
+		if (twigs.length) return twigs; const bad = got.find(r => r.status === "rejected"); if (bad && !out.solids.length && !out.dots.length && !out.splats.length) throw bad.reason; for (const s of [...out.solids, ...out.dots, ...out.splats]) s.center = this.raised(s.center); return out;
 	}
 }
