@@ -29,7 +29,8 @@
 		"fzstd": "^0.1.1",
 		"geopbf": "^2.2.0",
 		"laz-perf": "^0.0.7",
-		"meshoptimizer": "^1.3.0"
+		"meshoptimizer": "^1.3.0",
+		"three": "^0.187.0"
 	},
 	"devDependencies": {
 		"@webgpu/types": "^0.1.60",

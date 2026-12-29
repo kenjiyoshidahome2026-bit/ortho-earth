@@ -5,6 +5,9 @@ import { toLonLat } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
 import { inside, pathSpan, pathTimes, positionAt, rawAt, shownAt, spin, turn, turnOf } from "./track.ts";
 import type { Shape3, Still, Timed, Track } from "./track.ts";
+import { Dance } from "./dance.ts";
+import { compose, outAt } from "./moments.ts";
+import type { Moments } from "./moments.ts";
 import type { Ask, Report } from "./worker.ts";
 
 /** これより低い所は、地面の下に潜らないよう、地面の高さまで上げる（m） */
@@ -30,8 +33,8 @@ export class Player {
 		globe.on("frame", () => { const now = performance.now(); if (this.runs && now - this.shown > 100) { this.shown = now; this.tell(); } }); globe.on("sky", () => { if (this.runs) this.tell(); }); globe.on("body", () => { this.bar.hidden = !this.runs || globe.body !== "earth"; });
 	}
 	/** 出す・入れ替える・片付ける（null）。片付けると、時刻は開く前に戻る */
-	show(timed: Timed | null): void {
-		const { globe } = this, had = !!this.timed; if (!timed && !had) return; if (!had) this.before = globe.live ? null : globe.time; for (const i of this.images.values()) i?.close(); this.images.clear(); this.worker?.terminate(); this.worker = null; for (const f of this.figures) f.solid?.remove(); this.figures = []; this.timed = timed; this.spots = [];
+	show(timed: Timed | null, moments: Moments | null = null): void {
+		const { globe } = this, had = !!this.timed; if (!timed && !had) return; if (!had) this.before = globe.live ? null : globe.time; for (const i of this.images.values()) i?.close(); this.images.clear(); this.worker?.terminate(); this.worker = null; for (const f of this.figures) { f.dance?.close(); f.solid?.remove(); } clearTimeout(this.late); this.moments = moments; this.out = moments && timed ? outAt(moments, timed.clock.current).join() : ""; this.figures = []; this.timed = timed; this.spots = [];
 		document.body.classList.toggle("playing", this.runs); this.bar.hidden = !this.runs || globe.body !== "earth" && had; if (!timed) { this.paths = []; globe.setDrawing(null); globe.setRate(0); globe.setTime(this.before); return; }
 		this.paths = timed.tracks.map(k => this.path(k)); for (const k of timed.tracks) if (k.look.image) void this.load(k.look.image.src);
 		for (const k of timed.tracks) if (k.model) this.figures.push({ track: k, model: k.model, solid: null }); for (const k of timed.stills) this.figures.push({ still: k, model: k.model, solid: null }); if (this.figures.length) void this.fetch(this.figures.slice(0, MODELS), timed);
@@ -40,17 +43,25 @@ export class Player {
 	}
 	/** 動く時刻が在る（動かない模型だけのファイルには、時計の棒を出さない） */
 	private get runs(): boolean { return !!this.timed && this.timed.clock.end > this.timed.clock.start; }
-	private figures: { track?: Track; still?: Still; model: Shape3; solid: Solid | null }[] = []; private worker: Worker | null = null;
+	private figures: { track?: Track; still?: Still; model: Shape3; solid: Solid | null; dance?: Dance }[] = []; private moments: Moments | null = null; /** 今出ている図形 */ private out = ""; private swapped = 0; private late: ReturnType<typeof setTimeout> | undefined; private worker: Worker | null = null;
 	/** 模型を順に読む。読めない物は、無いまま続ける */
 	private async fetch(list: Player["figures"], mine: Timed): Promise<void> {
 		for (const f of list) {
 			const w = this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 			const m = await new Promise<Report>(ok => { w.onmessage = e => ok(e.data); w.onerror = e => ok({ type: "error", message: e.message }); w.postMessage({ url: f.model.url } satisfies Ask); }); w.terminate(); if (this.timed !== mine) return;
-			if (m.type === "model") { f.solid = this.globe.addSolid(m.model.model, null); this.globe.repaint(); } else if (m.type === "error") console.warn("[czml] model", f.model.url.slice(0, 200), m.message);
+			if (m.type === "model") {
+				f.solid = this.globe.addSolid(m.model.model, null); this.globe.repaint(); const { rig, size } = m.model; if (!rig) continue;
+				f.dance = new Dance(this.globe, f.solid, rig, size * f.model.scale, () => { const p = this.pose(f, this.globe.time); if (!p) return null; const [lon, lat] = p.at ?? toLonLat(p.center!); return [lon, lat]; }); f.dance.seek(0); f.dance.play(f.model.animate && !matchMedia("(prefers-reduced-motion: reduce)").matches);
+			} else if (m.type === "error") console.warn("[czml] model", f.model.url.slice(0, 200), m.message);
 		}
 		this.worker = null;
 	}
-	private step(ms: number): void { for (const f of this.figures) f.solid?.move(this.pose(f, ms)); }
+	private step(ms: number): void { this.swap(ms); for (const f of this.figures) f.solid?.move(this.pose(f, ms)); }
+	/** 出入りがあれば、地図に貼る図形を組み直す。速く進めている間は、1 秒に 4 回まで */
+	private swap(ms: number): void {
+		const { moments: m, globe } = this; if (!m) return; const l = outAt(m, ms), key = l.join(); if (key === this.out) return; const wait = 250 - (performance.now() - this.swapped); clearTimeout(this.late);
+		if (wait > 0) { this.late = setTimeout(() => globe.repaint(), wait); return; } this.swapped = performance.now(); this.out = key; const on = globe.showing; globe.setLocal(compose(m, l)); if (!on) globe.setOverlays(false);
+	}
 	private pose({ track: k, still, model: m }: Player["figures"][number], ms: number): Pose | null {
 		const q = k ? positionAt(k, ms) : inside(still!.avail, ms) ? still!.at : null; if (!q || !shownAt(m.show, ms)) return null; const turn = turnOf(m, q, ms, k && (t => positionAt(k, t))), [lon, lat, h] = toLonLat(q);
 		return m.ground ? { at: [lon, lat], height: m.ground === "clamp" ? 0 : h, turn } : { center: h < LOW ? this.ground(lon, lat, h) : q, turn };
@@ -75,6 +86,9 @@ export class Player {
 			let last: [number, number] | null = null; const step = (q: V3 | null, turn1 = true): void => { const s = q && at(turn1 && k.inertial ? turn(turned!, ...q) : q); if (s && last && Math.abs(s[0] - last[0]) < tear) { if (Math.abs(s[0] - last[0]) + Math.abs(s[1] - last[1]) < 0.7) return; g.lineTo(s[0], s[1]); } else if (s) g.moveTo(s[0], s[1]); last = s; }, end = (x: number): V3 | null => k.inertial ? rawAt(k, x) : this.at(k, x);
 			g.beginPath(); step(end(span[0])); for (let j = a; j < p.t.length && p.t[j] < span[1]; j++) step(p.at[j]); const tail = end(span[1]), s = tail && at(k.inertial ? turn(turned!, ...tail) : tail); if (s && last && Math.abs(s[0] - last[0]) < tear) g.lineTo(s[0], s[1]); g.strokeStyle = h.color; g.lineWidth = h.width; g.stroke();
 		});
+		for (const a of this.timed!.arcs) {
+			if (!inside(a.avail, ms) || !shownAt(a.show, ms)) continue; let last: [number, number] | null = null; g.beginPath(); for (const p of a.at) { const s = at(p); if (s) if (last && Math.abs(s[0] - last[0]) < tear) g.lineTo(s[0], s[1]); else g.moveTo(s[0], s[1]); last = s; } g.strokeStyle = a.color; g.lineWidth = a.width; g.stroke();
+		}
 		for (const k of this.timed!.tracks) {
 			const q = this.at(k, ms), s = q && at(q); if (!s) continue; const { point, image, label } = k.look, [x, y] = s, im = image && shownAt(image.show, ms) ? this.images.get(image.src) : null; let r = 4;
 			if (im) { const w = im.width * image!.scale, h = im.height * image!.scale; g.drawImage(im, x + image!.offset[0] - w / 2, y + image!.offset[1] - h / 2, w, h); r = Math.max(r, Math.min(w, h) / 2); }

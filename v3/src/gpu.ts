@@ -28,7 +28,7 @@ export interface GroundMesh extends Drawable { vertices: GPUBuffer; group: GPUBi
 interface Standing extends Drawable { born: number }
 export interface PropMesh extends Standing { items: GPUBuffer; ranges: [number, number][]; /** 升ごとのまとまり（Props.plots） */ plots: Float64Array; wires: GPUBuffer | null }
 export interface BuildingMesh extends Standing { vertices: GPUBuffer; indices: GPUBuffer; count: number; /** 升ごとのまとまり（Buildings.chunks・steps） */ chunks: Float64Array; steps: Uint32Array }
-export interface ModelMesh extends Drawable { vertices: GPUBuffer; indices: GPUBuffer; parts: { first: number; count: number; group: GPUBindGroup }[] }
+export interface ModelMesh extends Drawable { /** 形を変えた回数（影を作り直す印） */ bent: number; vertices: GPUBuffer; indices: GPUBuffer; parts: { first: number; count: number; group: GPUBindGroup }[] }
 /** 点の集まり（1 点 16 byte：真ん中からの差 float32×3・色 unorm8×4）。gap＝点の間隔（m） */
 export interface PointMesh extends Drawable { points: GPUBuffer; count: number; gap: number }
 /** 描く点の集まりと、その真ん中 */
@@ -276,12 +276,14 @@ export class Gpu {
 	/** 建物の細かい形を描く支度（1 度だけ） */
 	openModels(): Promise<void> { return this.makeModels(); }
 	addModel(center: V3, m: Model): ModelMesh {
-		const vertices = this.buffer(m.vertices, GPUBufferUsage.VERTEX), indices = this.buffer(m.indices, GPUBufferUsage.INDEX), enc = this.device.createCommandEncoder();
+		const vertices = this.buffer(m.vertices, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST), indices = this.buffer(m.indices, GPUBufferUsage.INDEX), enc = this.device.createCommandEncoder();
 		const pics = m.images.map(im => { const t = this.texture("rgba8unorm", im.width, im.height); this.device.queue.copyExternalImageToTexture({ source: im }, { texture: t }, [im.width, im.height]); this.shrink(enc, t); return t; }); this.device.queue.submit([enc.finish()]);
 		const group = (t: GPUTexture) => this.device.createBindGroup({ layout: this.modelLayout, entries: [{ binding: 0, resource: t.createView() }, { binding: 1, resource: this.repeat }] });
 		const bytes = vertices.size + indices.size + pics.reduce((s, t) => s + t.width * t.height * 16 / 3, 0); for (const im of m.images) im.close();
-		return { center, vertices, indices, parts: m.parts.map(p => ({ first: p.first, count: p.count, group: group(pics[p.image] ?? this.white) })), bytes, destroy() { vertices.destroy(); indices.destroy(); for (const t of pics) t.destroy(); } };
+		return { bent: 0, center, vertices, indices, parts: m.parts.map(p => ({ first: p.first, count: p.count, group: group(pics[p.image] ?? this.white) })), bytes, destroy() { vertices.destroy(); indices.destroy(); for (const t of pics) t.destroy(); } };
 	}
+	/** 頂点を入れ替える（数は同じ） */
+	bend(m: ModelMesh, v: Float32Array): void { m.bent++; this.device.queue.writeBuffer(m.vertices, 0, v as BufferSource); }
 	addPoints(center: V3, data: ArrayBuffer, count: number, gap: number): PointMesh { this.makePoints(); const points = this.buffer(data, GPUBufferUsage.VERTEX); return { center, points, count, gap, bytes: points.size, destroy() { points.destroy(); } }; }
 	addProps(center: V3, q: Props): PropMesh {
 		const items = this.buffer(q.items, GPUBufferUsage.VERTEX), wires = q.wires && this.buffer(q.wires, GPUBufferUsage.VERTEX);
@@ -314,7 +316,7 @@ export class Gpu {
 		[w.near, w.far].forEach((a, k) => {
 			if (!a) return; const least = s.lite ? LITE.cast * 2 * a.r[0] / sun.size : 0, old = sun.drawn[k], now = new Map<unknown, unknown>([["rise", s.rise], ["tree", s.grow[0]], ["pylon", s.grow[1]], ["lite", s.lite]]);
 			const buildings = s.buildings.flatMap((b, i) => inPatch(w, a, b.center, tall) ? [{ b, i }] : []), planted = s.props.flatMap((d, i) => inPatch(w, a, d.center, tall) ? [{ d, i }] : []);
-			for (const { b, i } of buildings) now.set(b, grown(first + i) + (s.holes.get(b)?.length ?? 0) * 2); for (const { d, i } of planted) now.set(d, grown(props + i)); for (const m of s.models) if (!m.flat) now.set(m.mesh, m.center ? [...m.center, ...m.turn ?? []].reduce((a, v) => a + v, 1) : 1);
+			for (const { b, i } of buildings) now.set(b, grown(first + i) + (s.holes.get(b)?.length ?? 0) * 2); for (const { d, i } of planted) now.set(d, grown(props + i)); for (const m of s.models) if (!m.flat) now.set(m.mesh, (m.center ? [...m.center, ...m.turn ?? []].reduce((a, v) => a + v, 1) : 1) + m.mesh.bent * Math.PI);
 			if (old?.patch === a) { if ([...now].every(([t, v]) => old.what.get(t) === v)) return; if (s.now - old.at < (s.lite ? LITE.every : SHADOW.every)) { this.stale = true; return; } }
 			sun.drawn[k] = { patch: a, what: now, at: performance.now() };
 			const p = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: sun.views[k], depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "store" } });
