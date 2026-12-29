@@ -58,7 +58,7 @@ models.ts  建物ごとの細かい形（LoD3）を選んで読み、タイル�
 style.ts   色と太さ               sources.ts  束の置き場
 maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts GeoJSON の層 / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
 drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / anno.ts・notes.ts 注釈つきの GeoPBF を読む・描く / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く / track.ts 時刻の付いた軌跡 / play.ts 軌跡を描いて時計を操る / solid.ts 模型（GLB・glTF）を読む（draco.ts 圧縮を解く） / turn.ts 向きの計算 / cloud.ts 点群を読む（worker の中。crs.ts 座標系 / octree.ts 八分木 / unzip.ts ZIP の中 / laz.ts 圧縮を解く） / swarm.ts 点群のどこを描くかを選ぶ（頁の側）
-kit/       地図の道具（オプション）：menu.ts 右クリックの一覧と入り切り / trace.ts 押して線を引く手と絵 / measure.ts 距離と面積 / profile.ts 断面図 / geodesic.ts 測地線の計算 / words.ts 文言
+kit/       地図の道具（オプション）：menu.ts 右クリックの一覧と入り切り / trace.ts 押して線を引く手と絵 / measure.ts 距離と面積 / profile.ts 断面図 / geodesic.ts 測地線の計算 / shot.ts 画面の保存 / print.ts・page.ts 平面図の印刷 / share.ts・qrcode.ts QR コード / here.ts 現在地の印 / words.ts 文言
 save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
 ```
 
@@ -235,6 +235,9 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 線の引き方は共通：押す＝点、続けて 2 度押す＝終わり、Esc＝終わり→消す→閉じる。使っている間は `globe.claim` で押した点を受け取り、建物や地物は選ばない。線は地図の上の別の canvas に描く＝指を動かすだけでは地図を描き直さない。
 - 計算は v2 と同じ測地線（距離は Vincenty、面積は等積緯度の球面過剰）。楕円体は今見ている星の物なので、月や火星でも測れる。
 - 断面図は 10 m に 1 点（120〜1000 点）。画面に出ている地面ではなく、点の間隔に見合う段を worker が束から読む（`globe.elevations`）。`?dem=` の標高も使う。グラフは PNG、経路は高さの付いた GeoJSON で保存できる。
+- 画面の保存（⌘／Ctrl＋S）は、地図・字・計測の線に出典を焼き込んだ webp（Safari は png）。平面図の印刷（⌘／Ctrl＋P）は、今の中心を真上から北を上に、縮尺 1:2,500〜1:250,000・A4／A3 で組み、PDF は紙の実寸なので 100 % で刷れば縮尺が合う。どちらも指の端末には出さない（v2 と同じ）。
+- 刷る絵は `globe.plan` が写す：カメラを一時だけ紙の大きさに替え、6 倍の望遠で見る（建物が外へ倒れない）。太陽光は切る。写す間、画面は前の絵のまま止まる。
+- QR コード（今の視点の URL と、その URL のコピー）、全画面（Z）、現在地（ボタンか @・もう一度で印を消す）。QR に入るのは 134 バイトまで（v2 と同じ）。
 - v2 にあってまだ無い物：断面で地図を立体に切る表示。
 
 ## 保存とオフライン（オプション）

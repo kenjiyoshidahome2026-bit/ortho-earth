@@ -3,6 +3,7 @@ import { make } from "../app/hud.ts";
 import type { Globe } from "../src/globe.ts";
 import type { LonLat } from "../src/math.ts";
 import { arc, comma, distText, distance } from "./geodesic.ts";
+import { save } from "./shot.ts";
 import { Trace } from "./trace.ts";
 import type { Words } from "./words.ts";
 
@@ -23,7 +24,7 @@ export function scale(lo: number, hi: number, zero: boolean): { lo: number; hi: 
 	const a = zero ? Math.min(0, lo) : lo, b = Math.max(hi, a + 10), step = nice((b - a) / 5), low = Math.floor(a / step) * step; return { lo: low, hi: Math.ceil(Math.max(b, low + step) / step) * step, step };
 }
 const num = (v: number): string => comma(Math.round(v * 100) / 100);
-const save = (blob: Blob, name: string): void => { const a = make("a", { href: URL.createObjectURL(blob), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+
 
 export function profile(globe: Globe, el: HTMLElement, t: Words, say: (s: string) => void, close: () => void): { destroy(): void } {
 	const text = make("output"), shut = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: t("Close") }), chart = make("canvas", { tabIndex: 0, ariaLabel: t("Elevation profile") }), base = make("select", { ariaLabel: t("Lowest") }, make("option", { value: "low", textContent: t("Lowest") }), make("option", { value: "zero", textContent: "0 m" }));

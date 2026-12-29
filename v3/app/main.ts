@@ -11,6 +11,7 @@ import { buildFacts } from "./body.ts";
 import { buildBodies, showCredit, showScale } from "./hud.ts";
 import { liteChoice } from "./lite.ts";
 import { buildSettings } from "./settings.ts";
+import { buildHere } from "../kit/here.ts";
 import { buildKit } from "../kit/menu.ts";
 import { buildCard } from "../drop/card.ts";
 import { remote } from "../drop/remote.ts";
@@ -79,9 +80,7 @@ try {
 	globe.on("sky", s => { const u = new URL(location.href); if (s.light) u.searchParams.delete("light"); else u.searchParams.set("light", "0"); if (s.figures) u.searchParams.set("figures", "1"); else u.searchParams.delete("figures"); if (s.flat) u.searchParams.set("flat", "1"); else u.searchParams.delete("flat"); if (sources.satellite && !s.satellite) u.searchParams.set("sat", "0"); else u.searchParams.delete("sat"); if (s.clouds) u.searchParams.set("clouds", "1"); else u.searchParams.delete("clouds"); u.hash = buildHash(globe.view, globe.body, s.live ? undefined : s.time); history.replaceState(null, "", u); });
 	if (q.get("figures") === "1") globe.setFigures(true); if (q.get("clouds") === "1") globe.setClouds(true);
 	$("north").title = $("north").ariaLabel = words["North up, flat"] ?? "North up, flat"; $("north").onclick = () => void globe.flyTo({ bearing: 0, pitch: 0 });   // 平面と立体は傾きで連続＝切り替えは置かず、ここで平面へ戻す
-	$("here").onclick = () => navigator.geolocation.getCurrentPosition(
-		p => { say(""); const to = { lon: p.coords.longitude, lat: p.coords.latitude }; if (globe.body === "earth") void globe.flyTo({ ...to, zoom: Math.max(globe.view.zoom, 15) }); else void globe.goTo("earth", to).then(() => globe.flyTo({ zoom: 15 })); },
-		() => say("Your location is not available."), { enableHighAccuracy: true, timeout: 10000 });
+	buildHere($("here"), $("globe"), globe, say, "Your location is not available.");
 	// キーは地球儀が持つ＝開いた時と、ボタンを押した後に戻す
 	$("globe").focus({ preventScroll: true }); $("tools").addEventListener("click", () => $("globe").focus({ preventScroll: true }));
 	(window as unknown as { globe: unknown }).globe = globe;   // コンソールから触る
