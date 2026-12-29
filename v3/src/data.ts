@@ -31,10 +31,41 @@ export class Lru<T> {
 }
 /** タイルを取る fetch。Chrome は同じ URL への Range を 1 本ずつしか送らない（HTTP の控えの鍵が同じ）＝控えを通さずに並べて取る。
  *  v2 の実測：16 本同時が 3.8 秒 → 0.3〜0.4 秒（docs/design/healpix.md 6 節） */
-const parallel: typeof fetch = (u, o) => again(() => fetch(u, o?.headers && "Range" in o.headers ? { ...o, cache: "no-store" } : o));
+const parallel: typeof fetch = (u, o) => patient(() => again(() => fetch(u, o?.headers && "Range" in o.headers ? { ...o, cache: "no-store" } : o)), String(u));
+/** Hugging Face は、1 つの回線から 5 分に 3000 回まで（越えると 429）。断られたら、解けるまで何も頼まない＝頼み続けると、いつまでも解けない。その間は 403 を返す（読み手がすぐにあきらめる答え。429 だと何度も頼み直す） */
+let shut = 0;
+export const patient = async (get: () => Promise<Response>, url: string): Promise<Response> => {
+	if (!url.startsWith("https://huggingface.co/")) return get();
+	if (performance.now() < shut) return new Response(null, { status: 403 });
+	const r = await get(); if (r.status !== 429) return r;
+	const s = +(/\bt=(\d+)/.exec(r.headers.get("ratelimit") ?? "")?.[1] ?? 0) || +(r.headers.get("retry-after") ?? 0) || 60; shut = performance.now() + Math.min(s, 300) * 1000;
+	return new Response(null, { status: 403 });
+};
+/** 同じ時に頼まれた、同じ書庫の隣り合う Range を 1 本にまとめる（子のタイルは書庫の中で並んでいる）。まとめて取れなければ（オフラインの控えは 1 枚ずつ）、元の形で頼む */
+export const bunched = (get: typeof fetch, gap = 32768, most = 2 ** 20): typeof fetch => {
+	interface Ask { from: number; to: number; o?: RequestInit; ok: (r: Response | Promise<Response>) => void }
+	const waiting = new Map<string, Ask[]>();
+	const flush = (url: string): void => {
+		const list = waiting.get(url)!.sort((a, b) => a.from - b.from); waiting.delete(url);
+		for (let i = 0; i < list.length;) {
+			const first = list[i], group = [first]; let end = first.to;
+			while (++i < list.length && list[i].from - end <= gap && Math.max(end, list[i].to) - first.from < most) { group.push(list[i]); end = Math.max(end, list[i].to); }
+			const alone = (a: Ask) => a.ok(get(url, a.o)); if (group.length === 1) { alone(first); continue; }
+			void get(url, { ...first.o, headers: { Range: `bytes=${first.from}-${end}` } }).then(async r => {
+				if (r.status === 403) { for (const a of group) a.ok(new Response(null, { status: 403 })); return; }
+				if (r.status !== 206) throw new Error(`HTTP ${r.status}`);
+				const b = await r.arrayBuffer(); for (const a of group) a.ok(new Response(b.slice(a.from - first.from, a.to - first.from + 1), { status: 206 }));
+			}).catch(() => group.forEach(alone));
+		}
+	};
+	return (u, o) => {
+		const url = String(u), m = /^bytes=(\d+)-(\d+)$/.exec(new Headers(o?.headers).get("range") ?? ""); if (!m) return get(u, o);
+		return new Promise(ok => { const l = waiting.get(url), a = { from: +m[1], to: +m[2], o, ok }; if (l) l.push(a); else { waiting.set(url, [a]); setTimeout(flush, 4, url); } });
+	};
+};
 /** 途切れた・混んでいる（429・5xx）なら、少し待って 1 度だけ取り直す */
 export const again = async (get: () => Promise<Response>, wait = 600): Promise<Response> => {
-	const r = await get().catch(() => null); if (r && r.status !== 429 && r.status < 500) return r;
+	const r = await get().catch(() => null); if (r && (r.status !== 429 || r.url.startsWith("https://huggingface.co/")) && r.status < 500) return r;
 	await new Promise(done => setTimeout(done, wait * (1 + Math.random()))); return get();
 };
 interface Kept { file: string; bytes?: number }
@@ -54,17 +85,17 @@ export const versioned = (get: typeof fetch): { fetch: typeof fetch; know(catalo
 	};
 };
 /** 束を開く。equaltiles の読み手は、書庫の頭を読み損ねるとその失敗を持ち続ける＝1 度途切れた所が二度と出ない。失敗したら開き直した物に替える */
-const openFast = async (url: string): Promise<Bundle> => {
-	const b = await openOnce(url); let read = b.tile.bind(b), opening = false;
+const openFast = async (url: string, get?: typeof fetch): Promise<Bundle> => {
+	const b = await openOnce(url, get); let read = b.tile.bind(b), opening = false;
 	b.tile = (order, npix) => read(order, npix).catch(e => {
-		if (!opening) { opening = true; void openOnce(url).then(n => { read = n.tile.bind(n); }, () => {}).finally(() => { opening = false; }); }
+		if (!opening) { opening = true; void openOnce(url, get).then(n => { read = n.tile.bind(n); }, () => {}).finally(() => { opening = false; }); }
 		throw e;
 	});
 	return b;
 };
 /** 束を、控えも開き直しも無しに開く（保存の側も使う＝同じ頼み方になる） */
-export const openOnce = async (url: string): Promise<Bundle> => {
-	const net = versioned(parallel), b = await openBundle(url, { fetch: net.fetch }), parts = b.catalog.parts;
+export const openOnce = async (url: string, get: typeof fetch = parallel): Promise<Bundle> => {
+	const net = versioned(get), b = await openBundle(url, { fetch: net.fetch }), parts = b.catalog.parts;
 	net.know(b.catalog as Parameters<typeof net.know>[0]);
 	if (!parts) return b;
 	// 小分けの束（parts）は数万個のファイル＝並びを毎回なめずに番地で引く
@@ -139,14 +170,14 @@ export class Data {
 	/** 目録を読む。読めない束は無い物として続け、わけを返す（地図の束だけは必須） */
 	async open(): Promise<{ attribution: string[]; placeOrders: number[]; mapOrders: number[]; world: boolean; satellite: boolean; buildingOrder: number; buildingSources: Record<string, SourceNote>; powerOrder: number; problems: string[] }> {
 		const problems: string[] = [], s = this.src;
-		const open = async (url: string | null, kind: string): Promise<Bundle | null> => {
+		const open = async (url: string | null, kind: string, get?: typeof fetch): Promise<Bundle | null> => {
 			if (!url) return null;
-			try { const b = await openFast(url); if (b.kind !== kind) throw new Error(`kind is ${b.kind}, not ${kind}`); return b; }
+			try { const b = await openFast(url, get); if (b.kind !== kind) throw new Error(`kind is ${b.kind}, not ${kind}`); return b; }
 			catch (e) { problems.push(`${url}: ${(e as Error).message}`); return null; }
 		};
 		const [map, blds, place, dem, power, world] = await Promise.all([Promise.all(s.map.map(u => open(u, "vector"))), Promise.all(s.buildings.map(u => open(u, "vector"))), open(s.places, "vector"), open(s.dem, "raster-dem"), open(s.power ?? null, "vector"), open(s.world ?? null, "vector")]);
 		if (this.color) { const b = await open(this.color, "raster"); this.paint = b && { bundle: b, tiles: new Lru(32) }; }
-		if (s.satellite) { const b = await open(s.satellite, "raster"); this.satellite = b && { bundle: b, tiles: new Lru(64) }; }
+		if (s.satellite) { const b = await open(s.satellite, "raster", bunched(parallel)); this.satellite = b && { bundle: b, tiles: new Lru(64) }; }
 		if (this.bare) { if (!dem && !this.paint) throw new Error(problems.join("; ")); }
 		else if (!map[0]) throw new Error(`the map bundle cannot be read (${problems.join("; ")})`);
 		const live = (l: (Bundle | null)[], keep: number) => l[0] ? l.filter(b => !!b).map(b => new Vectors(b, keep)) : [];
