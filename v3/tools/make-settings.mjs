@@ -28,14 +28,43 @@ const WORDS = {
 	ur: ["تاریخ اور وقت", "سیٹلائٹ تصاویر", "سورج کی روشنی", "ڈبل کلک", "فریم پر زوم", "شمال اوپر، ہموار", "ہموار عالمی نقشہ", "ماخذ اور نوٹس"],
 	he: ["תאריך ושעה", "תמונות לוויין", "אור השמש", "לחיצה כפולה", "התקרבות למסגרת", "צפון למעלה, שטוח", "מפת עולם שטוחה", "מקורות והערות"],
 };
+// 計器の盤（app/status.ts）。Tilt・Copied は v2 の訳を使う
+const HUD = ["HUD (instruments)", "Eye altitude", "Sun altitude", "Pointer", "Performance", "Memory", "Loading", "Copy", "Elevation"], HUD_WORDS = {
+	ja: ["HUD（計器）", "目の高さ", "太陽の高さ", "ポインター", "描画の様子", "メモリー", "読み込み", "コピー", "標高"],
+	zh: ["HUD（仪表）", "视点高度", "太阳高度", "指针", "性能", "内存", "加载", "复制", "海拔"],
+	ko: ["HUD(계기)", "시점 높이", "태양 고도", "포인터", "성능", "메모리", "로딩", "복사", "표고"],
+	fr: ["HUD (instruments)", "Altitude de l’œil", "Hauteur du Soleil", "Pointeur", "Performances", "Mémoire", "Chargement", "Copier", "Altitude"],
+	de: ["HUD (Instrumente)", "Augenhöhe", "Sonnenhöhe", "Zeiger", "Leistung", "Speicher", "Laden", "Kopieren", "Höhe ü. M."],
+	es: ["HUD (instrumentos)", "Altitud del ojo", "Altura del Sol", "Puntero", "Rendimiento", "Memoria", "Cargando", "Copiar", "Elevación"],
+	pt: ["HUD (instrumentos)", "Altitude do olho", "Altura do Sol", "Ponteiro", "Desempenho", "Memória", "Carregando", "Copiar", "Elevação"],
+	it: ["HUD (strumenti)", "Quota dell’occhio", "Altezza del Sole", "Puntatore", "Prestazioni", "Memoria", "Caricamento", "Copia", "Quota"],
+	nl: ["HUD (instrumenten)", "Ooghoogte", "Zonshoogte", "Aanwijzer", "Prestaties", "Geheugen", "Laden", "Kopiëren", "Hoogte"],
+	pl: ["HUD (przyrządy)", "Wysokość oka", "Wysokość Słońca", "Wskaźnik", "Wydajność", "Pamięć", "Wczytywanie", "Kopiuj", "Wysokość"],
+	ru: ["HUD (приборы)", "Высота обзора", "Высота Солнца", "Указатель", "Производительность", "Память", "Загрузка", "Копировать", "Высота"],
+	uk: ["HUD (прилади)", "Висота огляду", "Висота Сонця", "Вказівник", "Продуктивність", "Пам’ять", "Завантаження", "Копіювати", "Висота"],
+	hu: ["HUD (műszerek)", "Szemmagasság", "Napmagasság", "Mutató", "Teljesítmény", "Memória", "Betöltés", "Másolás", "Magasság"],
+	sv: ["HUD (instrument)", "Ögats höjd", "Solhöjd", "Pekare", "Prestanda", "Minne", "Laddar", "Kopiera", "Höjd"],
+	tr: ["HUD (göstergeler)", "Göz yüksekliği", "Güneş yüksekliği", "İmleç", "Performans", "Bellek", "Yükleniyor", "Kopyala", "Yükseklik"],
+	el: ["HUD (όργανα)", "Ύψος ματιού", "Ύψος Ήλιου", "Δείκτης", "Απόδοση", "Μνήμη", "Φόρτωση", "Αντιγραφή", "Υψόμετρο"],
+	id: ["HUD (instrumen)", "Ketinggian mata", "Tinggi Matahari", "Penunjuk", "Kinerja", "Memori", "Memuat", "Salin", "Elevasi"],
+	vi: ["HUD (đồng hồ đo)", "Độ cao mắt", "Độ cao Mặt Trời", "Con trỏ", "Hiệu năng", "Bộ nhớ", "Đang tải", "Sao chép", "Cao độ"],
+	th: ["HUD (มาตรวัด)", "ความสูงของมุมมอง", "มุมสูงดวงอาทิตย์", "ตัวชี้", "ประสิทธิภาพ", "หน่วยความจำ", "กำลังโหลด", "คัดลอก", "ความสูง"],
+	bn: ["HUD (যন্ত্রাদি)", "চোখের উচ্চতা", "সূর্যের উচ্চতা", "পয়েন্টার", "কর্মক্ষমতা", "মেমরি", "লোডিং", "কপি", "উচ্চতা"],
+	hi: ["HUD (उपकरण)", "दृष्टि की ऊँचाई", "सूर्य की ऊँचाई", "पॉइंटर", "प्रदर्शन", "मेमोरी", "लोडिंग", "कॉपी करें", "ऊँचाई"],
+	ar: ["HUD (العدادات)", "ارتفاع العين", "ارتفاع الشمس", "المؤشر", "الأداء", "الذاكرة", "التحميل", "نسخ", "الارتفاع"],
+	fa: ["HUD (نشانگرها)", "ارتفاع دید", "ارتفاع خورشید", "نشانگر", "کارایی", "حافظه", "بارگذاری", "کپی", "ارتفاع"],
+	ur: ["HUD (آلات)", "نظر کی بلندی", "سورج کی بلندی", "پوائنٹر", "کارکردگی", "میموری", "لوڈنگ", "کاپی کریں", "بلندی"],
+	he: ["HUD (מחוונים)", "גובה העין", "גובה השמש", "מצביע", "ביצועים", "זיכרון", "טעינה", "העתקה", "גובה"],
+};
 for (const lang of Object.keys(ui)) {
+	HUD.forEach((k, i) => { ui[lang][k] = HUD_WORDS[lang][i]; });
 	KEYS.forEach((k, i) => { ui[lang][k] = WORDS[lang][i]; });
 	for (const [app, k] of [["apps/himekuri/i18n/lang/himekuri", "Settings"], ["packages/geoedit/i18n/lang", "Close"]]) { const w = read(new URL(`../../${app}/${lang}.json`, import.meta.url))[k]; if (w) ui[lang][k] = w; }
 	// 操作法：v2 の操作の札の文（「ドラッグ＝<b>移動</b>」）を、手の動きと、起きる事に分ける
 	const v2 = read(new URL(`../../packages/globe/src/i18n/lang/${lang}.json`, import.meta.url)); ui[lang]["right drag"] = v2["right drag"]; ui[lang].Controls = lang === "ja" ? "操作法" : v2.Controls;
 	for (const k of ["drag = <b>pan</b>", "wheel = <b>zoom</b>", "twist = <b>rotate</b>", "spread / pinch = <b>zoom</b>", "pull up / down = <b>3D view</b> (tilt)"]) { const cut = s => /^(.*?)\s*[=＝]\s*<b>(.*?)<\/b>/.exec(s).slice(1), to = cut(v2[k]); cut(k).forEach((w, i) => { ui[lang][w] = to[i]; }); }
 	ui[lang].Clouds = { zh: "云", de: "Wolken", nl: "Wolken", pl: "Chmury", ru: "Облака", uk: "Хмари", el: "Σύννεφα", he: "עננים" }[lang] ?? v2.cloud[0].toUpperCase() + v2.cloud.slice(1);
-	ui[lang]["Recent searches"] = v2["Recent searches"];
+	ui[lang]["Recent searches"] = v2["Recent searches"]; ui[lang].Tilt = lang === "ja" ? "傾き" : v2.Tilt; ui[lang].Copied = v2.Copied;
 	for (const k of ["Sunlight ON", "Sunlight OFF"]) delete ui[lang][k];
 }
 writeFileSync(file, JSON.stringify(ui) + "\n");
