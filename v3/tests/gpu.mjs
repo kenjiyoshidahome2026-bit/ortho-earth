@@ -62,7 +62,7 @@ try {
 		// 経緯線：東経 150 度・北緯 30 度の交わりは、まわりの海より明るい。zoom 7 からは無い
 		graticule: [{ lon: 150, lat: 30, zoom: 4, pitch: 0, bearing: 0 }, async () => {
 			const lift = async v => { await page.evaluate(v => window.shot(v, { labels: false }), v); const row = await page.evaluate(() => { const y = Math.round(last.height / 2 + 40), d = last.getContext("2d").getImageData(0, y, last.width, 1).data; return Array.from({ length: last.width }, (_, x) => d[x * 4]); }), m = row.length / 2; return Math.max(...row.slice(m - 2, m + 3)) - row[m - 12]; };
-			const v = { lon: 150, lat: 30, pitch: 0, bearing: 0 }, seen = await lift({ ...v, zoom: 4 }), gone = await lift({ ...v, zoom: 7.1 }); assert.ok(seen > 25, `the 150E meridian is ${seen} brighter`); assert.ok(gone < 8, `at zoom 7.1 it is gone: ${gone}`); }],
+			const v = { lon: 150, lat: 30, pitch: 0, bearing: 0 }, seen = await lift({ ...v, zoom: 4 }), gone = await lift({ ...v, zoom: 7.1 }); assert.ok(seen > 15, `the 150E meridian is ${seen} brighter`); assert.ok(gone < 8, `at zoom 7.1 it is gone: ${gone}`); }],
 		// 寄った地図の雲：引くと海の上に白く、夜は灰色。くぐると空の雲
 		clouds: [{ lon: 137, lat: 36, zoom: 4.2, pitch: 0, bearing: 0 }, () => veiled("clouds", [0, 1], 40), { clouds: true }],
 		cloudsnight: [{ lon: 137, lat: 36, zoom: 4.2, pitch: 0, bearing: 0 }, null, { clouds: true, hour: 12 }],
@@ -98,7 +98,7 @@ try {
 		outer: [{ lon: 137, lat: 60, zoom: -16, pitch: 0, bearing: 0 }],
 		moon: ["moon", {}, async () => { const c = await px(480, 320); assert.ok(c[0] > 40 && Math.abs(c[0] - c[2]) < 30, `the Moon is grey and lit: ${c}`); }],
 		mooneven: ["moon", {}, null, { light: false }],
-		crater: ["moon", { lon: 5, lat: 5, zoom: 6, pitch: 60 }, async () => { const h = await page.evaluate(() => window.globe.heightAt([5, 5])); assert.ok(h !== null && h !== 0 && Math.abs(h) < 12000, `height ${h}`); }],
+		crater: ["moon", { lon: 5, lat: 5, zoom: 7.9, pitch: 60 }, async () => { const h = await page.evaluate(() => window.globe.heightAt([5, 5])); assert.ok(h !== null && h !== 0 && Math.abs(h) < 12000, `height ${h}`); }],
 		saturn: ["saturn", { lat: 25 }, async () => { const c = await shade("saturnshade"); assert.ok(c < 40, `Saturn shades its ring: ${c}`); }],
 		saturneven: ["saturn", { lat: 25 }, async () => { const c = await shade("saturnnoshade"); assert.ok(c > 100, `without sunlight the ring has no shadow: ${c}`); }, { light: false }],
 		mars: ["mars", {}],

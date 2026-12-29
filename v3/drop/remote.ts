@@ -5,6 +5,8 @@ export function remote(spec: string, here: string): URL {
 }
 const last = (u: string): string => { const p = new URL(u).pathname.split("/").filter(Boolean).pop() ?? ""; try { return decodeURIComponent(p); } catch { return p; } };
 export const nameOf = (u: string): string => last(u) || new URL(u).host;
+/** 3D Tiles の tileset.json か、I3S の SceneServer */
+export const treeKind = (u: string): "3dtiles" | "i3s" | null => { const p = new URL(u).pathname; return /\/SceneServer(\/|$)/i.test(p) ? "i3s" : /(^|\/)tileset[^/]*\.json$/i.test(p) ? "3dtiles" : null; };
 /** V2 と同じ上限 */
 const LARGEST = 256e6;
 /** 1 つのファイルとして取ってくる。名前に種類が無ければ（…/data・…?f=geojson）、中身の頭で JSON か GeoPBF かを決める */

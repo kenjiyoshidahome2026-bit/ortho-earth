@@ -1,6 +1,7 @@
 // 場所を探す：世界の地名の索引（v2 と同じ物・26 言語）と、日本の地名・住所（地理院）と、月・水星・金星・火星の地名と、座標と、天体の名前。画面は search.ts。
 import { byId } from "../src/bodies.ts";
 import { metersPerPixel } from "../src/camera.ts";
+import { wholeZoom } from "../src/math.ts";
 import { NAMED, nameTable, zoomFor } from "../src/names.ts";
 import type { Row } from "../src/names.ts";
 
@@ -43,7 +44,7 @@ export function planets(tables: { body: string; name: string; list: Row[]; words
 	const all = tables.flatMap(({ body, name, list, words }) => list.map(r => ({ body, note: name, r, title: words[r[5]] ?? r[0] }))), keys: [string, number][] = [];
 	all.forEach(({ r, title }, i) => { for (const s of new Set([plain(r[0]), plain(title)])) if (s) keys.push([s, i]); });
 	return (q, here, limit = 6) => [...match(keys, q)].sort(([a, s], [b, t]) => s - t || +(all[b].body === here) - +(all[a].body === here) || all[b].r[2] - all[a].r[2] || a - b).slice(0, limit)
-		.map(([i, t]) => { const { body, note, title, r: [, , km, lon, lat] } = all[i]; return { title, note, lon, lat, body, exact: t === 0, zoom: Math.max(1.5, Math.min(11, zoomFor(km, 240, byId.get(body)!.a))) }; });
+		.map(([i, t]) => { const { body, note, title, r: [, , km, lon, lat] } = all[i], whole = wholeZoom(byId.get(body)!.a); return { title, note, lon, lat, body, exact: t === 0, zoom: Math.max(whole + 1.5, Math.min(whole + 11, zoomFor(km, 240))) }; });
 }
 
 // ───────── 世界の地名の索引 ─────────

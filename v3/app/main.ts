@@ -40,6 +40,8 @@ try {
 	const gate = (spec: string, f: (u: URL) => Promise<void>): void => { try { void f(remote(spec, location.href)); } catch (e) { say((e as Error).message); } };
 	// 点群（?copc=<URL>&copcattr=<出典>）
 	if (q.get("copc")) gate(q.get("copc")!, u => open.cloud(u.href, q.get("copcattr")?.slice(0, 200) || (u.host === location.host ? undefined : u.host), !!at));
+	// 3D Tiles（?tiles3d=<tileset.json>）と I3S（?i3s=<SceneServer>）。&t3dh=<m>＝書いてある高さに、そのまま足す（無ければ、楕円体の高さを標高に直す）
+	for (const [k, kind] of [["tiles3d", "3dtiles"], ["i3s", "i3s"]] as const) if (q.get(k)) gate(q.get(k)!, u => open.tree({ tree: u.href, kind, lift: q.get("t3dh") === null ? null : Number(q.get("t3dh")) || 0 }, u.host === location.host ? undefined : u.host, !!at));
 	if (q.get("g")) { const [lon, lat, heading, scale] = (q.get("at") ?? "").split(",").map(Number); gate(q.get("g")!, u => open.url(u.href, q.get("at") && Math.abs(lon) <= 360 && Math.abs(lat) <= 90 ? { lon, lat, heading: heading || 0, scale: scale > 0 ? scale : 1 } : null, !!at)); }
 	// メルカトルのタイル（?xyz= ・?pmtiles= ・?cog= ・?wms= ・?wmts= ・?iiif=）。視点が URL に無ければ、範囲へ寄る
 	if (["xyz", "pmtiles", "cog", "wms", "wmts", "iiif"].some(k => q.has(k))) void import("../drop/tiles.ts").then(k => k.fromQuery(q)).then(m => { if (!m) return; globe.setMercator(m); const v = !at && fitTiles(m, innerWidth, innerHeight); if (v) globe.jumpTo({ ...v, pitch: 0, bearing: 0 }); }).catch((e: Error) => say(`${lang === "ja" ? "タイルを開けませんでした" : "Could not open the tiles"}: ${e.message}`));

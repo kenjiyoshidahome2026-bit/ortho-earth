@@ -13,16 +13,18 @@ import type { Model } from "../src/glb.ts";
 import type { V3 } from "../src/math.ts";
 import type { Cloud, CloudWish } from "./cloud.ts";
 import type { CloudAsk, CloudReport } from "./swarm.ts";
-import { download, nameOf } from "./remote.ts";
+import type { TreeReport, TwigAsk } from "./tileset.ts";
+import type { Tree, TreeAsk } from "./tree.ts";
+import { download, nameOf, treeKind } from "./remote.ts";
 import { Follower, WHOLE } from "./service.ts";
 import type { Box, Feat } from "./service.ts";
 import { isServiceUrl, openFeatureService } from "geopbf/featureservice";
 import { fromGeoPackage, fromMBTiles, fromPMTiles, plain } from "./tiles.ts";
 
-export type Report = CloudReport | { /** 件数の多いサービス：見えている所を see で知らせると、view か far が返る */ type: "follow"; name: string; count: number | null; credit: string; bounds: Box | null } | { type: "view"; local?: Local; lifted: { center: V3; model: Model }[]; count: number } | { type: "far" } | { /** 足す物が無い */ type: "near" } | { type: "progress"; share: number } | { type: "model"; model: Placed } | { type: "done"; local?: Local; /** 浮かせた広い面 */ lifted?: { center: V3; model: Model }[]; /** 時刻で動く物 */ timed?: Timed } | { type: "tiles"; tiles: Mercator; /** 同じファイルに図形も在る（KML の重ね絵） */ local?: Local; lifted?: { center: V3; model: Model }[]; timed?: Timed } | { type: "error"; message: string };
+export type Report = CloudReport | TreeReport | { /** 件数の多いサービス：見えている所を see で知らせると、view か far が返る */ type: "follow"; name: string; count: number | null; credit: string; bounds: Box | null } | { type: "view"; local?: Local; lifted: { center: V3; model: Model }[]; count: number } | { type: "far" } | { /** 足す物が無い */ type: "near" } | { type: "progress"; share: number } | { type: "model"; model: Placed } | { type: "done"; local?: Local; /** 浮かせた広い面 */ lifted?: { center: V3; model: Model }[]; /** 時刻で動く物 */ timed?: Timed } | { type: "tiles"; tiles: Mercator; /** 同じファイルに図形も在る（KML の重ね絵） */ local?: Local; lifted?: { center: V3; model: Model }[]; timed?: Timed } | { type: "error"; message: string };
 /** at・width＝写真や模型を置く所と、写真の横の長さ（メートル）。dropped＝地図の上に落とした。url＝模型だけを読む（CZML） */
-export type Ask = { file: File; at: [number, number]; dropped: boolean; width: number; wish: Wish; cloud: CloudWish } | { cog: string } | { /** 点群の URL */ copc: string; cloud: CloudWish } | { url: string } | { /** URL で開くファイルかフィーチャーサービス */ g: string; at: [number, number]; placed: boolean; /** 模型の向き（度・右回り）と倍率 */ heading: number; scale: number; width: number; wish: Wish; cloud: CloudWish } | { see: Box | null; zoom: number };
-const port = self as unknown as { postMessage(m: Report, t?: Transferable[]): void; onmessage: (e: MessageEvent<Ask | CloudAsk>) => void };
+export type Ask = TreeAsk | { file: File; at: [number, number]; dropped: boolean; width: number; wish: Wish; cloud: CloudWish } | { cog: string } | { /** 点群の URL */ copc: string; cloud: CloudWish } | { url: string } | { /** URL で開くファイルかフィーチャーサービス */ g: string; at: [number, number]; placed: boolean; /** 模型の向き（度・右回り）と倍率 */ heading: number; scale: number; width: number; wish: Wish; cloud: CloudWish } | { see: Box | null; zoom: number };
+const port = self as unknown as { postMessage(m: Report, t?: Transferable[]): void; onmessage: (e: MessageEvent<Ask | CloudAsk | TwigAsk>) => void };
 const events = new EventTarget(), geopbf = createGeopbf(undefined, { workerFactory: name => new Worker(new URL("./decode.ts", import.meta.url), /* @vite-ignore */ { type: "module", name }) }); let why = "";
 events.addEventListener("ConvertProgress", e => { const { loaded, total } = (e as CustomEvent).detail ?? {}; if (total) port.postMessage({ type: "progress", share: loaded / total }); });
 events.addEventListener("ConvertEnd", e => { why = (e as CustomEvent).detail?.error ?? why; });
@@ -39,7 +41,17 @@ async function serve(m: CloudAsk): Promise<void> {
 		await new Promise(r => setTimeout(r)); stop.signal.throwIfAborted(); const specks = await cloud!.node(m.node, stop.signal); port.postMessage({ type: "specks", id: m.id, specks }, [specks.data]);
 	} catch (e) { port.postMessage({ type: "lost", id: m.id, why: stop.signal.aborted ? null : String((e as Error)?.message ?? e) }); } finally { asked.delete(m.id); }
 }
-port.onmessage = ({ data }) => "cloud" in data && typeof data.cloud === "string" ? void serve(data as CloudAsk) : void (async (data: Ask) => {
+// 3D Tiles・I3S も、開いた後にこの worker が枝と中身を読み続ける
+let tree: Tree | null = null; const twigs = new Map<number, AbortController>();
+const openTree = async (a: TreeAsk): Promise<void> => { const { Tree } = await import("./tree.ts"); tree = await Tree.open(a, async () => { const [{ geoidOf }, { default: url }] = await Promise.all([import("./geoid.ts"), import("./egm96.bin?url")]), r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); return geoidOf(await r.arrayBuffer()); }); port.postMessage({ type: "tree", info: tree.info, first: tree.first }); };
+async function branch({ twig, id }: TwigAsk): Promise<void> {
+	if (twig === "drop") return twigs.get(id)?.abort(); const stop = new AbortController(); if (twig === "tile") twigs.set(id, stop);
+	try {
+		if (twig === "more") return port.postMessage({ type: "twigs", id, instead: false, twigs: await tree!.more(id) }); const t = await tree!.tile(id, stop.signal); if (Array.isArray(t)) return port.postMessage({ type: "twigs", id, instead: true, twigs: t }); port.postMessage({ type: "tile", id, tile: t }, [...t.solids.flatMap(s => parts(s.model)), ...t.dots.map(d => d.data)]);
+	} catch (e) { port.postMessage({ type: "gone", id, what: twig, why: stop.signal.aborted ? null : String((e as Error)?.message ?? e) }); } finally { if (twig === "tile") twigs.delete(id); }
+}
+port.onmessage = ({ data }) => "twig" in data ? void branch(data) : "cloud" in data && typeof data.cloud === "string" ? void serve(data as CloudAsk) : void (async (data: Ask) => {
+	if ("tree" in data) return openTree(data);
 	if ("copc" in data) return openCloud(data.copc, data.cloud);
 	if ("url" in data) { const r = await fetch(data.url, { credentials: "omit", referrerPolicy: "no-referrer" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return solid(await fromModel(new Uint8Array(await r.arrayBuffer()), data.url, [0, 0], true)); }
 	if ("cog" in data) return tiles(await (await import("./images.ts")).fromTiff(data.cog, new URL(data.cog).pathname.split("/").pop() || data.cog));
@@ -51,6 +63,7 @@ port.onmessage = ({ data }) => "cloud" in data && typeof data.cloud === "string"
 /** URL で開く：範囲で読める物（タイルの束・大きい GeoTIFF・COPC）はそのまま、サービスは件数を見て、他は落としたファイルと同じに */
 async function openUrl(data: Extract<Ask, { g: string }>): Promise<void> {
 	const { g } = data, { host, pathname } = new URL(g), name = nameOf(g);
+	const kind = treeKind(g); if (kind) return openTree({ tree: g, kind, lift: null });
 	if (isServiceUrl(g)) {
 		const svc = await openFeatureService(g), label = svc.name || host; credit = plain(svc.attribution) ?? host;
 		if (svc.count === null || svc.count > WHOLE) { follower = new Follower(svc); title = label; wish = data.wish; return port.postMessage({ type: "follow", name: label, count: svc.count, credit, bounds: svc.bbox as Box | null }); }
