@@ -1,10 +1,11 @@
 // 時刻で動く軌跡を描き、時計を操る棒を出す。棒が出るのは、時刻の付いたファイルを開いている間だけ。
 import { make } from "../app/hud.ts";
-import type { Drawing, Globe } from "../src/globe.ts";
+import type { Drawing, Globe, Pose, Solid } from "../src/globe.ts";
 import { toLonLat } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
-import { pathSpan, pathTimes, positionAt, rawAt, shownAt, spin, turn } from "./track.ts";
-import type { Timed, Track } from "./track.ts";
+import { inside, pathSpan, pathTimes, positionAt, rawAt, shownAt, spin, turn, turnOf } from "./track.ts";
+import type { Shape3, Still, Timed, Track } from "./track.ts";
+import type { Ask, Report } from "./worker.ts";
 
 /** これより低い所は、地面の下に潜らないよう、地面の高さまで上げる（m） */
 const LOW = 9000;
@@ -13,6 +14,8 @@ const RATES = [1, 2, 5, 10, 30, 60, 120, 300, 600, 1800, 3600, 21600, 86400, 604
 const JA: Record<string, string> = { Play: "再生", Pause: "一時停止", Time: "時刻", Speed: "速さ", Close: "閉じる" };
 export const nearRate = (r: number): number => RATES.reduce((a, b) => Math.abs(Math.log(b / Math.max(Math.abs(r), 0.1))) < Math.abs(Math.log(a / Math.max(Math.abs(r), 0.1))) ? b : a);
 
+/** 同時に読む CZML の模型の上限 */
+const MODELS = 60;
 /** 線の点。low＝地面に合わせる点の、番号と経緯度と高さ */
 interface Path { t: Float64Array; at: V3[]; low: [number, number, number, number][]; when: number }
 export class Player {
@@ -24,14 +27,33 @@ export class Player {
 		this.speed.replaceChildren(...RATES.map(r => make("option", { value: String(r), textContent: `×${r.toLocaleString(lang)}` }))); this.bar.replaceChildren(this.play, this.slide, this.when, this.speed, shut); document.body.append(this.bar);
 		this.play.onclick = () => this.run(!globe.rate); this.speed.onchange = () => { this.rate = Number(this.speed.value); if (globe.rate) this.run(true); }; shut.onclick = () => { this.show(null); closed(); };
 		this.slide.oninput = () => { const c = this.timed!.clock; globe.setTime(c.start + (c.end - c.start) * Number(this.slide.value) / 1000); };
-		globe.on("frame", () => { const now = performance.now(); if (this.timed && now - this.shown > 100) { this.shown = now; this.tell(); } }); globe.on("sky", () => { if (this.timed) this.tell(); }); globe.on("body", () => { this.bar.hidden = !this.timed || globe.body !== "earth"; });
+		globe.on("frame", () => { const now = performance.now(); if (this.runs && now - this.shown > 100) { this.shown = now; this.tell(); } }); globe.on("sky", () => { if (this.runs) this.tell(); }); globe.on("body", () => { this.bar.hidden = !this.runs || globe.body !== "earth"; });
 	}
 	/** 出す・入れ替える・片付ける（null）。片付けると、時刻は開く前に戻る */
 	show(timed: Timed | null): void {
-		const { globe } = this, had = !!this.timed; if (!timed && !had) return; if (!had) this.before = globe.live ? null : globe.time; for (const i of this.images.values()) i?.close(); this.images.clear(); this.timed = timed; this.spots = [];
-		document.body.classList.toggle("playing", !!timed); this.bar.hidden = !timed || globe.body !== "earth" && had; if (!timed) { this.paths = []; globe.setDrawing(null); globe.setRate(0); globe.setTime(this.before); return; }
+		const { globe } = this, had = !!this.timed; if (!timed && !had) return; if (!had) this.before = globe.live ? null : globe.time; for (const i of this.images.values()) i?.close(); this.images.clear(); this.worker?.terminate(); this.worker = null; for (const f of this.figures) f.solid?.remove(); this.figures = []; this.timed = timed; this.spots = [];
+		document.body.classList.toggle("playing", this.runs); this.bar.hidden = !this.runs || globe.body !== "earth" && had; if (!timed) { this.paths = []; globe.setDrawing(null); globe.setRate(0); globe.setTime(this.before); return; }
 		this.paths = timed.tracks.map(k => this.path(k)); for (const k of timed.tracks) if (k.look.image) void this.load(k.look.image.src);
-		const c = timed.clock; this.rate = nearRate(c.rate); this.speed.value = String(this.rate); globe.setTime(c.current); const drawing: Drawing = { draw: (g, still) => this.draw(g, still), hit: (x, y) => this.hit(x, y) }; globe.setDrawing(drawing); this.run(!matchMedia("(prefers-reduced-motion: reduce)").matches);
+		for (const k of timed.tracks) if (k.model) this.figures.push({ track: k, model: k.model, solid: null }); for (const k of timed.stills) this.figures.push({ still: k, model: k.model, solid: null }); if (this.figures.length) void this.fetch(this.figures.slice(0, MODELS), timed);
+		const drawing: Drawing = { draw: (g, still) => this.draw(g, still), hit: (x, y) => this.hit(x, y), step: ms => this.step(ms) }; globe.setDrawing(drawing); if (!this.runs) return;
+		const c = timed.clock; this.rate = nearRate(c.rate); this.speed.value = String(this.rate); globe.setTime(c.current); this.run(!matchMedia("(prefers-reduced-motion: reduce)").matches);
+	}
+	/** 動く時刻が在る（動かない模型だけのファイルには、時計の棒を出さない） */
+	private get runs(): boolean { return !!this.timed && this.timed.clock.end > this.timed.clock.start; }
+	private figures: { track?: Track; still?: Still; model: Shape3; solid: Solid | null }[] = []; private worker: Worker | null = null;
+	/** 模型を順に読む。読めない物は、無いまま続ける */
+	private async fetch(list: Player["figures"], mine: Timed): Promise<void> {
+		for (const f of list) {
+			const w = this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+			const m = await new Promise<Report>(ok => { w.onmessage = e => ok(e.data); w.onerror = e => ok({ type: "error", message: e.message }); w.postMessage({ url: f.model.url } satisfies Ask); }); w.terminate(); if (this.timed !== mine) return;
+			if (m.type === "model") { f.solid = this.globe.addSolid(m.model.model, null); this.globe.repaint(); } else if (m.type === "error") console.warn("[czml] model", f.model.url.slice(0, 200), m.message);
+		}
+		this.worker = null;
+	}
+	private step(ms: number): void { for (const f of this.figures) f.solid?.move(this.pose(f, ms)); }
+	private pose({ track: k, still, model: m }: Player["figures"][number], ms: number): Pose | null {
+		const q = k ? positionAt(k, ms) : inside(still!.avail, ms) ? still!.at : null; if (!q || !shownAt(m.show, ms)) return null; const turn = turnOf(m, q, ms, k && (t => positionAt(k, t))), [lon, lat, h] = toLonLat(q);
+		return m.ground ? { at: [lon, lat], height: m.ground === "clamp" ? 0 : h, turn } : { center: h < LOW ? this.ground(lon, lat, h) : q, turn };
 	}
 	private run(on: boolean): void { const c = this.timed!.clock, { globe } = this; if (on && (globe.time >= c.end || globe.time < c.start)) globe.setTime(c.start); globe.setRate(on ? this.rate : 0, { start: c.start, end: c.end, loop: c.loop }); }
 	private tell(): void {

@@ -65,5 +65,5 @@ test("大きい面をどのタイルの周りに切っても、タイルの真�
 });
 test("範囲に寄る視点と、開ける名前", () => {
 	const v = fit([139, 35, 140, 36], 1000, 800); assert.deepEqual([v.lon, v.lat], [139.5, 35.5]); assert.ok(v.zoom > 8 && v.zoom < 10, String(v.zoom)); assert.equal(fit([0, 0, 0, 0], 1000, 800).zoom, 17); assert.equal(fit([-180, -90, 180, 90], 1000, 800).zoom, 3.6);
-	for (const n of ["a.GeoJSON", "b.zip", "c.kml", "d.geojson.gz", "e.geopbf"]) assert.ok(KINDS.test(n), n); for (const n of ["a.heic", "b.las", "c.glb"]) assert.ok(!KINDS.test(n), n);
+	for (const n of ["a.GeoJSON", "b.zip", "c.kml", "d.geojson.gz", "e.geopbf", "f.glb"]) assert.ok(KINDS.test(n), n); for (const n of ["a.heic", "b.las"]) assert.ok(!KINDS.test(n), n);
 });

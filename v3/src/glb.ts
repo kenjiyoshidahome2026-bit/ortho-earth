@@ -1,6 +1,6 @@
 // GLB（glTF 2.0）1 つ → 描ける網（worker の中）。建物の細かい形（models.ts）が使う。
 // 読むのは、圧縮の無い三角形と、基本の色・基本の色の絵だけ。知らない拡張が要る物・アニメーションは扱わない（読めなければ、タイルの建物がそのまま見える）。
-import { cross, ecef, frameAt, unit } from "./math.ts";
+import { cross, ecef, frameAt, sub, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
 
 /** 1 頂点＝位置（f32×3・原点から）＋法線（f32×3）＋絵の座標（f32×2）＋色（unorm8×4） */
@@ -10,9 +10,11 @@ export interface Model { vertices: ArrayBuffer; indices: Uint32Array; /** 絵ご
 export interface Spot { lon: number; lat: number; ground: number }
 
 /** 読める拡張（材質の細かい見え方は使わないので、無視して読める物も含む） */
-const KNOWN = new Set(["KHR_mesh_quantization", "KHR_materials_unlit", "KHR_texture_transform", "EXT_texture_webp", "KHR_materials_specular", "KHR_materials_ior"]);
+const KNOWN = new Set(["KHR_mesh_quantization", "KHR_materials_unlit", "KHR_texture_transform", "EXT_texture_webp", "EXT_texture_avif", "KHR_materials_specular", "KHR_materials_ior"]);
 /** 絵の 1 辺の上限（画素） */
 const LARGEST = 2048;
+/** これより遠い座標（m）は、地球の中心から測った物とみなす */
+const FAR = 1e5;
 type M4 = number[];
 const ONE: M4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const mul = (a: M4, b: M4): M4 => Array.from({ length: 16 }, (_, i) => { const r = i % 4, c = i - r; return a[r] * b[c] + a[r + 4] * b[c + 1] + a[r + 8] * b[c + 2] + a[r + 12] * b[c + 3]; });
@@ -29,58 +31,77 @@ const READ: Record<number, [number, (v: DataView, o: number) => number, number]>
 	5120: [1, (v, o) => v.getInt8(o), 127], 5121: [1, (v, o) => v.getUint8(o), 255], 5122: [2, (v, o) => v.getInt16(o, true), 32767], 5123: [2, (v, o) => v.getUint16(o, true), 65535], 5125: [4, (v, o) => v.getUint32(o, true), 1], 5126: [4, (v, o) => v.getFloat32(o, true), 1],
 };
 
-/** 絵はまだ開かない（bytes のまま返す） */
-export function readGlb(glb: Uint8Array, at: Spot): Omit<Model, "images"> & { images: Blob[] } {
+/** glTF の中身：JSON と、buffers の並び */
+export interface Gltf { json: any; buffers: Uint8Array[] }
+export function openGlb(glb: Uint8Array): Gltf {
 	const dv = new DataView(glb.buffer, glb.byteOffset, glb.byteLength); if (glb.length < 20 || dv.getUint32(0, true) !== 0x46546c67 || dv.getUint32(4, true) !== 2) throw new Error("not a glTF 2.0 binary");
-	const jl = dv.getUint32(12, true), J = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jl))), from = 20 + jl + 8;
+	const jl = dv.getUint32(12, true); return { json: JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jl))), buffers: [glb.subarray(20 + jl + 8)] };
+}
+type Read = Omit<Model, "images"> & { images: Blob[]; /** at が null の時：引いた原点と、残りの箱（東・北・上） */ origin: V3; box: [V3, V3] };
+export const readGlb = (glb: Uint8Array, at: Spot): Read => readGltf(openGlb(glb), at);
+/** 三角形の番号の並び。帯と扇は三角形に開き、線と点は null */
+function triangles(mode: number, l: number[]): number[] | null {
+	if (mode === 4) return l; if (mode !== 5 && mode !== 6) return null;
+	const out: number[] = []; for (let i = 0; i + 2 < l.length; i++) out.push(...mode === 6 ? [l[0], l[i + 1], l[i + 2]] : i % 2 ? [l[i + 1], l[i], l[i + 2]] : [l[i], l[i + 1], l[i + 2]]); return out;
+}
+/** 絵はまだ開かない（bytes のまま返す）。at が null なら、向きは +X 東・+Y 北・+Z 上（置く向きは描く時に回す）で、大きい座標（地球の中心から測った物）は箱の真ん中を引く */
+export function readGltf({ json: J, buffers }: Gltf, at: Spot | null): Read {
 	const odd = (J.extensionsRequired ?? []).filter((e: string) => !KNOWN.has(e)); if (odd.length) throw new Error(`needs ${odd.join(", ")}`);
-	const slice = (i: number): Uint8Array<ArrayBuffer> => { const b = J.bufferViews[i], o = from + (b.byteOffset ?? 0); if ((b.buffer ?? 0) !== 0 || o + b.byteLength > glb.length) throw new Error("the data is cut short"); return glb.slice(o, o + b.byteLength); };
+	const place = (i: number, most = 0): { b: Uint8Array; o: number; step?: number } => { const v = J.bufferViews[i], b = buffers[v.buffer ?? 0], o = v.byteOffset ?? 0; if (!b || o + Math.max(v.byteLength, most) > b.length) throw new Error("the data is cut short"); return { b, o, step: v.byteStride }; };
 	const read = (i: number): { n: number; k: number; a: Float64Array } => {
 		const c = J.accessors[i], k = SIZE[c.type], [w, get, max] = READ[c.componentType] ?? []; if (!k || !w || c.sparse || c.bufferView === undefined) throw new Error("unsupported vertex data");
-		const b = J.bufferViews[c.bufferView], step = b.byteStride ?? k * w, o = from + (b.byteOffset ?? 0) + (c.byteOffset ?? 0), a = new Float64Array(c.count * k), d = c.normalized ? max! : 1;
-		for (let p = 0; p < c.count; p++) for (let q = 0; q < k; q++) a[p * k + q] = Math.max(get!(dv, o + p * step + q * w) / d, c.normalized ? -1 : -Infinity);
+		const v = place(c.bufferView), step = v.step ?? k * w, o = v.o + (c.byteOffset ?? 0), dv = new DataView(v.b.buffer, v.b.byteOffset, v.b.byteLength), a = new Float64Array(c.count * k), d = c.normalized ? max! : 1;
+		for (let p = 0; p < c.count; p++) for (let q = 0; q < k; q++) { const x = get!(dv, o + p * step + q * w) / d; a[p * k + q] = c.normalized && x < -1 ? -1 : x; }
 		return { n: c.count, k, a };
 	};
 	// 使う絵だけを、使う順に並べる
-	const used: number[] = [], imageOf = (t?: { index: number }): number => { if (!t) return -1; const x = J.textures?.[t.index], s = x?.extensions?.EXT_texture_webp?.source ?? x?.source; if (s === undefined) return -1; if (!used.includes(s)) used.push(s); return used.indexOf(s); };
-	const { e, n: north, u } = frameAt(at.lon, at.lat), turn = (x: number, y: number, z: number): V3 => [e[0] * x + u[0] * y - north[0] * z, e[1] * x + u[1] * y - north[1] * z, e[2] * x + u[2] * y - north[2] * z];
-	const verts: { p: V3; n: V3; uv: [number, number]; c: number[] }[][] = [], tris: { image: number; idx: number[] }[] = [];
+	const used: number[] = [], imageOf = (t?: { index: number }): number => { if (!t) return -1; const x = J.textures?.[t.index], s = x?.extensions?.EXT_texture_webp?.source ?? x?.extensions?.EXT_texture_avif?.source ?? x?.source; if (s === undefined) return -1; if (!used.includes(s)) used.push(s); return used.indexOf(s); };
+	const f = at && frameAt(at.lon, at.lat), turn = (x: number, y: number, z: number): V3 => f ? [f.e[0] * x + f.u[0] * y - f.n[0] * z, f.e[1] * x + f.u[1] * y - f.n[1] * z, f.e[2] * x + f.u[2] * y - f.n[2] * z] : [x, -z, y];
+	/** 1 頂点 12 個の数：位置・法線・絵の座標・色 */
+	const lists: { image: number; v: Float64Array; idx: ArrayLike<number> }[] = [], W = 12; let lines = false;
 	const add = (id: number, M: M4): void => {
 		for (const P of J.meshes[id].primitives) {
-			if ((P.mode ?? 4) !== 4) throw new Error("only triangles can be read");
 			const m = J.materials?.[P.material], pbr = m?.pbrMetallicRoughness ?? {}, tex = pbr.baseColorTexture, move = tex?.extensions?.KHR_texture_transform, image = imageOf(tex), base = pbr.baseColorFactor ?? [1, 1, 1, 1];
-			const pos = read(P.attributes.POSITION), idx = P.indices === undefined ? Array.from({ length: pos.n }, (_, i) => i) : Array.from(read(P.indices).a), nor = P.attributes.NORMAL === undefined ? null : read(P.attributes.NORMAL), uv = image < 0 ? undefined : P.attributes[`TEXCOORD_${move?.texCoord ?? tex.texCoord ?? 0}`], st = uv === undefined ? null : read(uv), col = P.attributes.COLOR_0 === undefined ? null : read(P.attributes.COLOR_0);
+			const pos = read(P.attributes.POSITION), idx = triangles(P.mode ?? 4, P.indices === undefined ? Array.from({ length: pos.n }, (_, i) => i) : Array.from(read(P.indices).a)); if (!idx) { lines = true; continue; }
+			const nor = P.attributes.NORMAL === undefined ? null : read(P.attributes.NORMAL), uv = image < 0 ? undefined : P.attributes[`TEXCOORD_${move?.texCoord ?? tex.texCoord ?? 0}`], st = uv === undefined ? null : read(uv), col = P.attributes.COLOR_0 === undefined ? null : read(P.attributes.COLOR_0);
 			if (idx.some(i => i >= pos.n)) throw new Error("an index is out of range");
 			const [ox, oy] = move?.offset ?? [0, 0], [sx, sy] = move?.scale ?? [1, 1], cs = Math.cos(move?.rotation ?? 0), sn = Math.sin(move?.rotation ?? 0);
 			// 法線は逆転置で移す（行列の余因子）。裏返しの行列では三角形の向きも返る
-			const [a, b, c, , d, f, g, , h, i, j] = M, C = [f * j - g * i, g * h - d * j, d * i - f * h, c * i - b * j, a * j - c * h, b * h - a * i, b * g - c * f, c * d - a * g, a * f - b * d], det = a * C[0] + b * C[1] + c * C[2]; if (det < 0) for (let q = 0; q + 2 < idx.length; q += 3) [idx[q + 1], idx[q + 2]] = [idx[q + 2], idx[q + 1]];
-			const vs = Array.from({ length: pos.n }, (_, q) => {
-				const [x, y, z] = [pos.a[3 * q], pos.a[3 * q + 1], pos.a[3 * q + 2]], [k, l, w] = nor ? [nor.a[3 * q], nor.a[3 * q + 1], nor.a[3 * q + 2]] : [0, 0, 0], s = st ? st.a[2 * q] * sx : 0, t = st ? st.a[2 * q + 1] * sy : 0, tint = [0, 1, 2, 3].map(r => base[r] * (col && r < col.k ? col.a[q * col.k + r] : 1));
-				return { p: turn(a * x + d * y + h * z + M[12], b * x + f * y + i * z + M[13], c * x + g * y + j * z + M[14]), n: unit(turn((C[0] * k + C[3] * l + C[6] * w) * Math.sign(det), (C[1] * k + C[4] * l + C[7] * w) * Math.sign(det), (C[2] * k + C[5] * l + C[8] * w) * Math.sign(det))), uv: [ox + cs * s + sn * t, oy - sn * s + cs * t] as [number, number], c: [srgb(tint[0]), srgb(tint[1]), srgb(tint[2]), Math.round(255 * Math.min(1, m?.alphaMode && m.alphaMode !== "OPAQUE" ? tint[3] : 1))] };
-			});
-			if (nor) { verts.push(vs); tris.push({ image, idx }); continue; }
+			const [a, b, c, , d, f, g, , h, i, j] = M, C = [f * j - g * i, g * h - d * j, d * i - f * h, c * i - b * j, a * j - c * h, b * h - a * i, b * g - c * f, c * d - a * g, a * f - b * d], det = a * C[0] + b * C[1] + c * C[2], side = Math.sign(det) || 1; if (det < 0) for (let q = 0; q + 2 < idx.length; q += 3) [idx[q + 1], idx[q + 2]] = [idx[q + 2], idx[q + 1]];
+			const v = new Float64Array(pos.n * W);
+			for (let q = 0; q < pos.n; q++) {
+				const x = pos.a[3 * q], y = pos.a[3 * q + 1], z = pos.a[3 * q + 2], s = st ? st.a[2 * q] * sx : 0, t = st ? st.a[2 * q + 1] * sy : 0, o = q * W;
+				v.set(turn(a * x + d * y + h * z + M[12], b * x + f * y + i * z + M[13], c * x + g * y + j * z + M[14]), o);
+				if (nor) { const k = nor.a[3 * q], l = nor.a[3 * q + 1], w = nor.a[3 * q + 2]; v.set(unit(turn((C[0] * k + C[3] * l + C[6] * w) * side, (C[1] * k + C[4] * l + C[7] * w) * side, (C[2] * k + C[5] * l + C[8] * w) * side)), o + 3); }
+				v[o + 6] = ox + cs * s + sn * t; v[o + 7] = oy - sn * s + cs * t; for (let r = 0; r < 4; r++) { const p = base[r] * (col && r < col.k ? col.a[q * col.k + r] : 1); v[o + 8 + r] = r < 3 ? srgb(p) : Math.round(255 * Math.min(1, p)); }
+			}
+			if (nor) { lists.push({ image, v, idx }); continue; }
 			// 法線が無ければ、面ごとの向き（頂点を分ける）
-			const flat = idx.map(q => ({ ...vs[q] })); for (let q = 0; q + 2 < flat.length; q += 3) { const [A, B, D] = [flat[q].p, flat[q + 1].p, flat[q + 2].p], N = unit(cross([B[0] - A[0], B[1] - A[1], B[2] - A[2]], [D[0] - A[0], D[1] - A[1], D[2] - A[2]])); flat[q].n = flat[q + 1].n = flat[q + 2].n = N; }
-			verts.push(flat); tris.push({ image, idx: flat.map((_, q) => q) });
+			const flat = new Float64Array(idx.length * W); idx.forEach((q, i) => flat.set(v.subarray(q * W, q * W + W), i * W));
+			for (let q = 0; q + 2 < idx.length; q += 3) { const [A, B, D] = [0, 1, 2].map(i => flat.subarray((q + i) * W, (q + i) * W + 3)), N = unit(cross([B[0] - A[0], B[1] - A[1], B[2] - A[2]], [D[0] - A[0], D[1] - A[1], D[2] - A[2]])); for (let i = 0; i < 3; i++) flat.set(N, (q + i) * W + 3); }
+			lists.push({ image, v: flat, idx: Array.from(idx, (_, q) => q) });
 		}
 	};
 	const visit = (id: number, M: M4, deep: number): void => { if (deep > 32) throw new Error("the nodes are nested too deep"); const n: Node = J.nodes[id], m = mul(M, local(n)); if (n.mesh !== undefined) add(n.mesh, m); for (const c of n.children ?? []) visit(c, m, deep + 1); };
-	for (const n of J.scenes?.[J.scene ?? 0]?.nodes ?? []) visit(n, ONE, 0);
-	if (!tris.length) throw new Error("there are no triangles");
-	const count = verts.reduce((s, v) => s + v.length, 0), out = new DataView(new ArrayBuffer(count * MODEL_STRIDE)), start: number[] = []; let o = 0;
-	for (const vs of verts) { start.push(o / MODEL_STRIDE); for (const v of vs) { [...v.p, ...v.n, ...v.uv].forEach((x, i) => out.setFloat32(o + 4 * i, x, true)); v.c.forEach((x, i) => out.setUint8(o + 32 + i, x)); o += MODEL_STRIDE; } }
-	const parts: Model["parts"] = [], indices: number[] = [];
-	for (const image of new Set(tris.map(t => t.image))) { const first = indices.length; tris.forEach((t, i) => { if (t.image === image) for (const q of t.idx) indices.push(q + start[i]); }); parts.push({ first, count: indices.length - first, image }); }
-	return { vertices: out.buffer, indices: Uint32Array.from(indices), parts, images: used.map(i => { const im = J.images[i]; if (im.bufferView === undefined) throw new Error("a picture is outside the file"); return new Blob([slice(im.bufferView)], { type: im.mimeType }); }) };
+	const under = new Set((J.nodes ?? []).flatMap((n: Node) => n.children ?? [])), roots: number[] = (J.scenes?.[J.scene ?? 0] ?? J.scenes?.[0])?.nodes ?? (J.nodes ?? []).map((_: Node, i: number) => i).filter((i: number) => !under.has(i)); for (const n of roots) visit(n, ONE, 0);
+	if (!lists.some(l => l.idx.length)) throw new Error(lines ? "only triangles can be read" : "there are no triangles");
+	const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity]; for (const { v } of lists) for (let o = 0; o < v.length; o += W) for (let k = 0; k < 3; k++) { const x = v[o + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
+	const mid = [0, 1, 2].map(k => (lo[k] + hi[k]) / 2) as V3, origin: V3 = !at && Math.hypot(...mid) > FAR ? mid : [0, 0, 0];
+	const count = lists.reduce((s, l) => s + l.v.length / W, 0), out = new DataView(new ArrayBuffer(count * MODEL_STRIDE)), indices = new Uint32Array(lists.reduce((s, l) => s + l.idx.length, 0)), start: number[] = []; let o = 0;
+	for (const { v } of lists) { start.push(o / MODEL_STRIDE); for (let q = 0; q < v.length; q += W) { for (let i = 0; i < 8; i++) out.setFloat32(o + 4 * i, i < 3 ? v[q + i] - origin[i] : v[q + i], true); for (let i = 0; i < 4; i++) out.setUint8(o + 32 + i, v[q + 8 + i]); o += MODEL_STRIDE; } }
+	const parts: Model["parts"] = []; let n = 0;
+	for (const image of new Set(lists.map(t => t.image))) { const first = n; lists.forEach((t, i) => { if (t.image === image) for (let q = 0; q < t.idx.length; q++) indices[n++] = t.idx[q] + start[i]; }); parts.push({ first, count: n - first, image }); }
+	return { vertices: out.buffer, indices, parts, origin, box: [sub(lo, origin), sub(hi, origin)], images: used.map(i => { const im = J.images[i]; if (im.bufferView === undefined) throw new Error("a picture is outside the file"); const { b, o } = place(im.bufferView); return new Blob([b.slice(o, o + J.bufferViews[im.bufferView].byteLength)], { type: im.mimeType }); }) };
 }
 /** 原点（描く時の中心） */
 export const originOf = (s: Spot): V3 => ecef(s.lon, s.lat, s.ground);
+/** 絵を開く。大きすぎれば縮める */
+export const openImages = (l: Blob[]): Promise<ImageBitmap[]> => Promise.all(l.map(async b => {
+	const o: ImageBitmapOptions = { premultiplyAlpha: "none", colorSpaceConversion: "none" }, im = await createImageBitmap(b, o), k = LARGEST / Math.max(im.width, im.height); if (k >= 1) return im;
+	im.close(); return createImageBitmap(b, { ...o, resizeWidth: Math.max(1, Math.round(im.width * k)), resizeHeight: Math.max(1, Math.round(im.height * k)), resizeQuality: "high" });
+}));
 
 export async function loadModel(url: string, at: Spot): Promise<Model> {
 	const r = await fetch(url, { credentials: "omit" }); if (!r.ok) throw new Error(`HTTP ${r.status}`);
-	const m = readGlb(new Uint8Array(await r.arrayBuffer()), at);
-	return { ...m, images: await Promise.all(m.images.map(async b => {
-		const o: ImageBitmapOptions = { premultiplyAlpha: "none", colorSpaceConversion: "none" }, im = await createImageBitmap(b, o), k = LARGEST / Math.max(im.width, im.height); if (k >= 1) return im;
-		im.close(); return createImageBitmap(b, { ...o, resizeWidth: Math.max(1, Math.round(im.width * k)), resizeHeight: Math.max(1, Math.round(im.height * k)), resizeQuality: "high" });
-	})) };
+	const { vertices, indices, parts, images } = readGlb(new Uint8Array(await r.arrayBuffer()), at); return { vertices, indices, parts, images: await openImages(images) };
 }

@@ -2,6 +2,9 @@
 // 地物は切らずに、代表点のあるタイル 1 枚に丸ごと入っている（大きい物は粗い段）＝自分の祖先と、その隣まで読む。
 import { cellOf, hpxNeighborsWrap, lonLatToNest, lonLatToXYF, xyfToLonLat } from "equaltiles";
 import { around } from "./clip.ts";
+import { covers, extrude, prismsOf, RAISE_KEYS } from "./extrude.ts";
+import type { Prism, Raise } from "./extrude.ts";
+import type { Model } from "./glb.ts";
 import { again, Lru, versioned } from "./data.ts";
 import { buildGeoPBF, headOf, readGeoPBF } from "./geopbf.ts";
 import type { Shape } from "./geopbf.ts";
@@ -24,7 +27,7 @@ export interface OverlayStyle {
 export interface Overlay { url: string; style?: OverlayStyle }
 /** 頁で開いたファイル（`drop/` が作る GeoPBF）。通信は無く、中身は Blob の中に在る */
 export interface Local {
-	name: string; count: number; /** 西・南・東・北 */ bounds: [number, number, number, number]; style?: OverlayStyle;
+	name: string; count: number; /** 西・南・東・北 */ bounds: [number, number, number, number]; style?: OverlayStyle; /** 高さの属性を持つ面を立てる */ raise?: Raise;
 	/** 段 upTo までの絵に使う、全部入りの GeoPBF（引くほど間引いた形）。細かい順の最後＝残り全部なら upTo は Infinity */ levels: { upTo: number; file: Blob }[];
 	/** それより寄った時：頭と、地物を升ごとに並べた物・升 → [始まり, 終わり, はみ出す長さ]・"all"＝どの升でも読む大きい地物 */ head?: Uint8Array; body?: Blob; tiles?: [key: string, from: number, to: number, reach: number][];
 }
@@ -36,7 +39,9 @@ export interface Item { type: Shape["type"]; ll: Float64Array[] | null; xy: Floa
 export const STYLES = ["fill", "fill-opacity", "stroke", "stroke-opacity", "stroke-width", "marker-color"] as const;
 export interface Look { fill: string; alpha: number; line: string; lineAlpha: number; width: number; dot: string }
 /** 押した所の地物。shapes＝選んだ印に描く形（点は多くても数千に間引く） */
-export interface Feature { /** 在った層（ベクトルタイルだけ） */ layer?: string; /** 出どころの名前（無ければ開いたファイル） */ from?: string; props: Shape["props"]; shapes: Pick<Shape, "type" | "parts">[] }
+export interface Feature { /** 在った層（ベクトルタイルだけ） */ layer?: string; /** 出どころの名前（無ければ開いたファイル） */ from?: string; props: Shape["props"]; shapes: Pick<Shape, "type" | "parts">[]; /** 立てた面の屋根の高さ（m）。over＝地面から・無ければ海面から */ roof?: { h: number; over: boolean } }
+/** 押した所の、目からの線：[経度, 緯度, 高さ] の並び。目に近い順。高さは、地面に立てた物なら地面から、浮かせた物なら海面から */
+export type Sight = Float64Array;
 
 /** 引いた時、この段数だけ細かい段のタイルまで読む（4 枚と、要る隣）。それより細かい物は、まだ点にしか見えない */
 const AHEAD = 1;
@@ -46,6 +51,9 @@ const STEP = 0.25;
 const PAD = 24 / TEX;
 /** これより小さい面は箱で塗る（絵の画素） */
 const SMALL = 4;
+/** 立てた物を並べる升の段・壁を地面の下へ延ばす長さ（m・buildings.ts と同じ） */
+const SORT = 13, SINK = 4;
+interface Stood { file: Uint8Array; /** 地物の範囲 */ pieces: [number, number][]; prisms: Prism[]; cells: Map<number, Prism[]> }
 const COLOR = "#e0452b", NONE: Item[] = [];
 
 const has = (order: number, npix: number): string => order + "/" + npix;
@@ -197,25 +205,54 @@ class LocalReader extends Reader {
 	private l: Local; private at: Map<string, [number, number, number]>; private steps: number[];
 	constructor(l: Local) { super({ url: "", style: l.style }, { kind: "geopbf-tiles", name: l.name, maxOrder: 0, tiles: [] }, fetch); this.l = l; this.at = new Map(l.tiles?.map(([k, a, b, r]) => [k, [a, b, r]])); this.steps = [...new Set([...this.at.keys()].filter(k => k !== "all").map(k => +k.split("/")[0]))]; }
 	private async open(b: Uint8Array): Promise<Item[]> { return items(readGeoPBF(b, STYLES), this.style, true); }
+	/** その絵に掛かり得る、寄った時の中身の並び */
+	private keys(order: number, npix: number): string[] { return [...this.at.has("all") ? ["all"] : [], ...this.steps.filter(o => o <= order + AHEAD).flatMap(o => homes(order, npix, o).filter(n => { const t = this.at.get(has(o, n)); return t && touches(order, npix, o, n, t[2]); }).map(n => has(o, n)))]; }
+	/** 並びの 1 つ（body の無い小さいファイルは、いつも全部） */
+	private async part(k: string): Promise<Uint8Array> { const { l } = this; if (!l.body) return bytesOf(l.levels[0].file); const [from, to] = this.at.get(k)!; return buildGeoPBF(l.head!, await bytesOf(l.body.slice(from, to))); }
 	async around(order: number, npix: number): Promise<{ list: Item[]; lost: boolean }> {
 		const { l } = this, level = l.levels.find(v => order <= v.upTo); let got: Item[][];
 		if (level) got = [await this.kept.get("level" + level.upTo, async () => this.open(await bytesOf(level.file)))];
-		else {
-			const keys = [...this.at.has("all") ? ["all"] : [], ...this.steps.filter(o => o <= order + AHEAD).flatMap(o => homes(order, npix, o).filter(n => { const t = this.at.get(has(o, n)); return t && touches(order, npix, o, n, t[2]); }).map(n => has(o, n)))];
-			got = await Promise.all(keys.map(k => this.kept.get(k, async () => { const [from, to] = this.at.get(k)!; return this.open(buildGeoPBF(l.head!, await bytesOf(l.body!.slice(from, to)))); })));
-		}
+		else got = await Promise.all(this.keys(order, npix).map(k => this.kept.get(k, async () => this.open(await this.part(k)))));
 		return { list: got.flat().filter(i => i.color).sort((a, b) => a.rank - b.rank), lost: false };
 	}
-	/** 点（lon, lat）から reach（m）までに在る地物。点・線・面の順に選び、点と線は近い物、面は後に描いた（上の）物。形だけを見て、当たった 1 つの属性だけを読む */
-	async touch(lon: number, lat: number, reach: number): Promise<Feature | null> {
-		const { l } = this, files: Uint8Array[] = [];
-		if (!l.body) files.push(await bytesOf(l.levels[0].file));
-		else for (const k of ["all", ...this.steps.flatMap(o => homes(o, lonLatToNest(lon, lat, o), o).map(n => has(o, n)))]) { const t = this.at.get(k); if (t) files.push(buildGeoPBF(l.head!, await bytesOf(l.body.slice(t[0], t[1])))); }
+	private stood = new Lru<Stood>(12);
+	/** 柱と、段 SORT の升ごとの索引 */
+	private stand(k: string): Promise<Stood> {
+		return this.stood.get(k, async () => {
+			const file = await this.part(k), pieces: Stood["pieces"] = [], prisms: Prism[] = [], raise = this.l.raise!, cells = new Map<number, Prism[]>();
+			readGeoPBF(file, raise.key ? [...RAISE_KEYS, raise.key] : RAISE_KEYS, ({ from, to, shapes }) => { const p = prismsOf(shapes, raise, pieces.length); if (p.length) { pieces.push([from, to]); for (const q of p) prisms.push(q); } });
+			for (const p of prisms) { const n = lonLatToNest(...p.mid, SORT), c = cells.get(n); if (c) c.push(p); else cells.set(n, [p]); } return { file, pieces, prisms, cells };
+		});
+	}
+	/** 段 order のタイル npix に立つ物の網と、その辺りの全部の柱（地図の建物を隠すため）。無ければ null */
+	async raise(order: number, npix: number, heights: (order: number, npix: number) => Promise<{ at(x: number, y: number): number }>): Promise<{ model: Model | null; near: Prism[] } | null> {
+		if (this.l.raise?.mode !== "ground") return null; const { l } = this, sets = await Promise.all((l.body ? this.keys(order, npix) : ["all"]).map(k => this.stand(k)));
+		const of = (n: number): Prism[] => sets.flatMap(({ cells }) => order <= SORT ? [...cells].flatMap(([c, p]) => Math.floor(c / 4 ** (SORT - order)) === n ? p : []) : (cells.get(Math.floor(n / 4 ** (order - SORT))) ?? []).filter(p => lonLatToNest(...p.mid, order) === n)), own = of(npix), near = [...own, ...hpxNeighborsWrap(order, npix).flatMap(n => n >= 0 ? of(n) : [])];
+		if (!near.length) return null; if (!own.length) return { model: null, near };
+		const dem = await heights(order, npix), at = unfold(order, npix), h = (lon: number, lat: number): number => dem.at(...at(lon, lat));
+		return { near, model: extrude(own, ecef(...tilePoint(order, npix)(0.5, 0.5)), { foot: p => h(...p.mid), under: (_, foot, lon, lat) => Math.min(0, h(lon, lat) - foot) - SINK }) };
+	}
+	/** 目からの線が、最初に入る柱の地物 */
+	private async struck(sight: Sight): Promise<Feature | null> {
+		const { l } = this, keys = new Set<string>(l.body ? this.at.has("all") ? ["all"] : [] : ["all"]);
+		if (l.body) for (const o of this.steps) { let last = -1; for (let i = 0; i < sight.length; i += 3) { const n = lonLatToNest(sight[i], sight[i + 1], o); if (n !== last) for (const m of homes(o, last = n, o)) if (this.at.has(has(o, m))) keys.add(has(o, m)); } }
+		let best: { i: number; p: Prism; s: Stood } | null = null, end = sight.length; const lift = l.raise!.lift;
+		for (const k of keys) { const s = await this.stand(k); for (const p of s.prisms) for (let i = 0; i < end; i += 3) { const h = sight[i + 2] - lift; if (h <= p.top && h >= p.base && covers(p, sight[i], sight[i + 1])) { best = { i, p, s }; end = i; break; } } }
+		if (!best) return null; const { p, s } = best as { p: Prism; s: Stood }, [from, to] = s.pieces[p.piece], shapes: Pick<Shape, "type" | "parts">[] = [{ type: 2, parts: p.rings }];
+		return { ...this.feature(s.file, from, to, shapes), roof: { h: p.top + lift, over: l.raise!.mode === "ground" } };
+	}
+	private feature(file: Uint8Array, from: number, to: number, shapes: Pick<Shape, "type" | "parts">[]): Feature {
+		const total = shapes.reduce((n, s) => n + s.parts.reduce((m, p) => m + p.length / 2, 0), 0), every = Math.ceil(total / 4000);
+		return { props: readGeoPBF(buildGeoPBF(headOf(file), file.slice(from, to)))[0].props, shapes: shapes.map(({ type, parts }) => ({ type, parts: parts.map(p => { const q = type && every > 1 ? p.filter((_, i) => !((i >> 1) % every) || i >= p.length - 2) : p; return type ? cut(q, type === 2) : q; }) })) };
+	}
+	/** 点（lon, lat）から reach（m）までに在る地物。点・線・面の順に選び、点と線は近い物、面は後に描いた（上の）物。形だけを見て、当たった 1 つの属性だけを読む。立てた面は、見えている壁と屋根で先に当てる */
+	async touch(lon: number, lat: number, reach: number, sight?: Sight): Promise<Feature | null> {
+		const { l } = this, files: Uint8Array[] = [], up = l.raise && sight ? await this.struck(sight) : null; if (up) return up; if (!Number.isFinite(lon)) return null;
+		if (!l.body) files.push(await this.part("all"));
+		else for (const k of ["all", ...this.steps.flatMap(o => homes(o, lonLatToNest(lon, lat, o), o).map(n => has(o, n)))]) if (this.at.has(k)) files.push(await this.part(k));
 		let best: { type: number; d: number; file: Uint8Array; from: number; to: number; shapes: Shape[] } | null = null;
 		for (const file of files) readGeoPBF(file, "", ({ from, to, shapes }) => { for (const s of shapes) { const d = distance(s, lon, lat); if (d <= reach && (!best || s.type < best.type || s.type === best.type && d <= best.d)) best = { type: s.type, d, file, from, to, shapes }; } });
-		const b = best as { file: Uint8Array; from: number; to: number; shapes: Shape[] } | null; if (!b) return null;
-		const total = b.shapes.reduce((n, s) => n + s.parts.reduce((m, p) => m + p.length / 2, 0), 0), every = Math.ceil(total / 4000);
-		return { props: readGeoPBF(buildGeoPBF(headOf(b.file), b.file.slice(b.from, b.to)))[0].props, shapes: b.shapes.map(({ type, parts }) => ({ type, parts: parts.map(p => { const q = type && every > 1 ? p.filter((_, i) => !((i >> 1) % every) || i >= p.length - 2) : p; return type ? cut(q, type === 2) : q; }) })) };
+		const b = best as { file: Uint8Array; from: number; to: number; shapes: Shape[] } | null; return b && this.feature(b.file, b.from, b.to, b.shapes);
 	}
 }
 /** 重ねる物の全部 */
@@ -227,7 +264,8 @@ export class Overlays {
 	/** メルカトルのタイル（1 つだけ・開いたファイルの下に敷く）。読み手は使う時だけ読み込む */
 	setMercator(m: Mercator | null): void { this.merc = m && import("./mercator.ts").then(k => new k.MercatorReader(m)); }
 	/** 開いたファイルか、メルカトルのベクトルタイルの、押した所の地物 */
-	async touch(lon: number, lat: number, reach: number): Promise<Feature | null> { return await this.local?.touch(lon, lat, reach) ?? await (await this.merc)?.touch(lon, lat, reach) ?? null; }
+	raise(...q: Parameters<LocalReader["raise"]>): ReturnType<LocalReader["raise"]> { return this.local?.raise(...q) ?? Promise.resolve(null); }
+	async touch(lon: number, lat: number, reach: number, sight?: Sight): Promise<Feature | null> { return await this.local?.touch(lon, lat, reach, sight) ?? (Number.isFinite(lon) ? await (await this.merc)?.touch(lon, lat, reach) : null) ?? null; }
 	/** 目録を読む。読めない物は無い物として続け、わけを problems に足す */
 	async open(from: Overlay[], problems: string[]): Promise<{ names: string[]; attribution: string[]; notes: string[] }> {
 		const got = await Promise.all(from.map(async o => {

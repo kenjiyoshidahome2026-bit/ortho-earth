@@ -28,7 +28,10 @@ interface Standing extends Drawable { born: number }
 export interface PropMesh extends Standing { items: GPUBuffer; ranges: [number, number][]; wires: GPUBuffer | null }
 export interface BuildingMesh extends Standing { vertices: GPUBuffer; indices: GPUBuffer; count: number; /** 升ごとのまとまり（Buildings.chunks） */ chunks: Float64Array }
 export interface ModelMesh extends Drawable { vertices: GPUBuffer; indices: GPUBuffer; parts: { first: number; count: number; group: GPUBindGroup }[] }
-export interface Scene { /** 力の足りない端末（影の絵を小さくする） */ small: boolean; /** 太陽の光と影の効き 0〜1（0＝影は無く、建物の光は北西から） */ shade: number; /** 建物・木・鉄塔のタイルの半径（m） */ reach: number; /** 重ねるデータを見せる */ over: boolean; /** 奥行きを残す（この後、字が隠れているかを調べる） */ keep: boolean; /** 寄った地図の雲の濃さ（0＝描かない） */ clouds: number; /** 経緯線の濃さ（0＝描かない） */ graticule: number; /** 建物の細かい形。chosen＝選んだ印 */ models: { mesh: ModelMesh; chosen: boolean }[]; /** 細かい形と入れ替わった棟＝描かない三角形 */ holes: Map<BuildingMesh, [number, number][]>; /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 平らな地図の、反対の端に描くもう 1 枚 */ copy?: boolean; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number; /** タイルの半径（m） */ r: number; /** このタイルが画面に出る zoom の幅（道の種類を選ぶ） */ zooms: readonly [number, number] }[]; buildings: BuildingMesh[]; /** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
+/** 描く模型。turn＝向き（四元数・長さの 2 乗が倍率。無ければそのまま）・center＝動く物の今の場所・flat＝影を落とさない */
+export interface Posed { mesh: ModelMesh; chosen: boolean; center?: V3; turn?: Quat; flat?: boolean }
+export type Quat = [number, number, number, number];
+export interface Scene { /** 力の足りない端末（影の絵を小さくする） */ small: boolean; /** 太陽の光と影の効き 0〜1（0＝影は無く、建物の光は北西から） */ shade: number; /** 建物・木・鉄塔のタイルの半径（m） */ reach: number; /** 重ねるデータを見せる */ over: boolean; /** 奥行きを残す（この後、字が隠れているかを調べる） */ keep: boolean; /** 寄った地図の雲の濃さ（0＝描かない） */ clouds: number; /** 経緯線の濃さ（0＝描かない） */ graticule: number; /** 建物の細かい形。chosen＝選んだ印 */ models: Posed[]; /** 細かい形と入れ替わった棟＝描かない三角形 */ holes: Map<BuildingMesh, [number, number][]>; /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 平らな地図の、反対の端に描くもう 1 枚 */ copy?: boolean; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number; /** タイルの半径（m） */ r: number; /** このタイルが画面に出る zoom の幅（道の種類を選ぶ） */ zooms: readonly [number, number] }[]; buildings: BuildingMesh[]; /** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
 /** 引いた時の材料（初めて宇宙が見えた時に読む） */
 export interface SkyAssets { stars: ArrayBuffer }
 interface SpacePipes { ball: GPURenderPipeline; ring: GPURenderPipeline; dot: GPURenderPipeline; orbit: GPURenderPipeline; figure: GPURenderPipeline }
@@ -133,7 +136,7 @@ export class Gpu {
 		// 建物の細かい形も、在る所へ初めて寄った時に組む
 		const modelLayout = this.modelLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 2, texture: {} }, { binding: 1, visibility: 2, sampler: {} }] }); let making: Promise<void> | null = null;
 		this.makeModels = () => making ??= (async () => {
-			const make = pipe(MODEL, [frameLayout, modelLayout], [{ arrayStride: MODEL_STRIDE, attributes: [vec3(0), vec3(1, 12), { shaderLocation: 2, offset: 24, format: "float32x2" }, { shaderLocation: 3, offset: 32, format: "unorm8x4" }] }, { arrayStride: 32, stepMode: "instance", attributes: [vec4(4)] }], true), [one, four, shade] = await Promise.all([make(1), make(4), cast(CAST_MODEL, [{ arrayStride: MODEL_STRIDE, attributes: [vec3(0)] }, { arrayStride: 32, stepMode: "instance", attributes: [vec4(4)] }])]);
+			const make = pipe(MODEL, [frameLayout, modelLayout], [{ arrayStride: MODEL_STRIDE, attributes: [vec3(0), vec3(1, 12), { shaderLocation: 2, offset: 24, format: "float32x2" }, { shaderLocation: 3, offset: 32, format: "unorm8x4" }] }, { arrayStride: 32, stepMode: "instance", attributes: [vec4(4), vec4(5, 16)] }], true), [one, four, shade] = await Promise.all([make(1), make(4), cast(CAST_MODEL, [{ arrayStride: MODEL_STRIDE, attributes: [vec3(0)] }, { arrayStride: 32, stepMode: "instance", attributes: [vec4(4), vec4(5, 16)] }])]);
 			this.castModel = shade;
 			device.queue.writeTexture({ texture: this.white }, new Uint8Array([255, 255, 255, 255]), {}, [1, 1]); this.modelPipes = { 1: one, 4: four };
 		})();
@@ -286,7 +289,7 @@ export class Gpu {
 	}
 	/** 影の絵の範囲を決める。影が無ければ null */
 	private aimSun(eye: Eye, s: Scene): void {
-		const { sun, device } = this; if (!(s.shade > 0) || !s.buildings.length && !s.props.length) { sun.range = null; this.stale = false; return; }
+		const { sun, device } = this; if (!(s.shade > 0) || !s.buildings.length && !s.props.length && !s.models.some(m => !m.flat)) { sun.range = null; this.stale = false; return; }
 		if (!sun.map) { sun.size = s.small ? SHADOW.small : SHADOW.size; const map = sun.map = device.createTexture({ size: [sun.size, sun.size, 2], format: "depth32float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }); sun.views = [0, 1].map(baseArrayLayer => map.createView({ dimension: "2d", baseArrayLayer, arrayLayerCount: 1 })); this.useSun(map); }
 		sun.range = sunWindow(eye, s.light, sun.range, sun.size);
 	}
@@ -297,7 +300,7 @@ export class Gpu {
 		[w.near, w.far].forEach((a, k) => {
 			if (!a) return; const old = sun.drawn[k], now = new Map<unknown, unknown>([["rise", s.rise], ["tree", s.grow[0]], ["pylon", s.grow[1]]]);
 			const buildings = s.buildings.flatMap((b, i) => inPatch(w, a, b.center, tall) ? [{ b, i }] : []), planted = s.props.flatMap((d, i) => inPatch(w, a, d.center, tall) ? [{ d, i }] : []);
-			for (const { b, i } of buildings) now.set(b, grown(first + i) + (s.holes.get(b)?.length ?? 0) * 2); for (const { d, i } of planted) now.set(d, grown(props + i)); for (const { mesh } of s.models) now.set(mesh, 1);
+			for (const { b, i } of buildings) now.set(b, grown(first + i) + (s.holes.get(b)?.length ?? 0) * 2); for (const { d, i } of planted) now.set(d, grown(props + i)); for (const m of s.models) if (!m.flat) now.set(m.mesh, m.center ? [...m.center, ...m.turn ?? []].reduce((a, v) => a + v, 1) : 1);
 			if (old?.patch === a) { if ([...now].every(([t, v]) => old.what.get(t) === v)) return; if (s.now - old.at < SHADOW.every) { this.stale = true; return; } }
 			sun.drawn[k] = { patch: a, what: now, at: performance.now() };
 			const p = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: sun.views[k], depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "store" } });
@@ -307,7 +310,7 @@ export class Gpu {
 				const out: [number, number][] = [...s.holes.get(b) ?? [], [b.count, 0]], c = b.chunks; for (let q = 0; q < c.length; q += CHUNK) if (!inPatch(w, a, [b.center[0] + c[q + 2], b.center[1] + c[q + 3], b.center[2] + c[q + 4]], c[q + 5])) out.push([c[q], c[q + 1]]);   // 範囲の外の升は描かない
 				p.setVertexBuffer(0, b.vertices); p.setIndexBuffer(b.indices, "uint32"); let from = 0; for (const [at, n] of out.sort((x, y) => x[0] - y[0])) { if (at > from) p.drawIndexed(at - from, 1, from, 0, first + i); from = Math.max(from, at + n); }
 			}
-			if (s.models.length && this.castModel) { p.setPipeline(this.castModel); s.models.forEach(({ mesh: m }, i) => { p.setVertexBuffer(0, m.vertices); p.setIndexBuffer(m.indices, "uint32"); for (const q of m.parts) p.drawIndexed(q.count, 1, q.first, 0, tail + i); }); }
+			if (s.models.length && this.castModel) { p.setPipeline(this.castModel); s.models.forEach(({ mesh: m, flat }, i) => { if (flat) return; p.setVertexBuffer(0, m.vertices); p.setIndexBuffer(m.indices, "uint32"); for (const q of m.parts) p.drawIndexed(q.count, 1, q.first, 0, tail + i); }); }
 			p.setPipeline(sun.casts.prop); p.setVertexBuffer(0, this.model);
 			for (const { d, i } of planted) { p.setVertexBuffer(1, this.offsets, (props + i) * 32, 32); p.setVertexBuffer(2, d.items); d.ranges.forEach(([at, count], m) => { const [v, n] = this.modelRanges[m]; if (count) p.draw(n, count, v, at); }); }
 			p.end();
@@ -324,7 +327,7 @@ export class Gpu {
 		}
 		this.aimSun(eye, s); this.writeFrame(eye, s, n > 1);
 		const ground = s.ground.map(g => g.mesh), all: Drawable[] = [...ground, ...s.buildings, ...s.props, ...s.models.map(m => m.mesh)], tail = all.length - s.models.length, off = new Float32Array(all.length * 8);
-		all.forEach((d, i) => { off.set(sub(d.center, eye.pos), i * 8); off[i * 8 + 3] = i >= tail ? +s.models[i - tail].chosen : s.ground[i] ? s.ground[i].fade + (s.ground[i].copy ? 4 : 0) : 1; off.set(unit(d.center), i * 8 + 4); off[i * 8 + 7] = "born" in d ? smoothstep(0, GROW_MS, s.now - (d as Standing).born) : 1; });
+		all.forEach((d, i) => { const m = i >= tail ? s.models[i - tail] : null; off.set(sub(m?.center ?? d.center, eye.pos), i * 8); if (m) { off[i * 8 + 3] = +m.chosen; off.set(m.turn ?? [0, 0, 0, 1], i * 8 + 4); return; } off[i * 8 + 3] = s.ground[i] ? s.ground[i].fade + (s.ground[i].copy ? 4 : 0) : 1; off.set(unit(d.center), i * 8 + 4); off[i * 8 + 7] = "born" in d ? smoothstep(0, GROW_MS, s.now - (d as Standing).born) : 1; });
 		if (this.offsets.size < off.byteLength) { this.offsets.destroy(); this.offsets = device.createBuffer({ size: off.byteLength * 2, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); }
 		device.queue.writeBuffer(this.offsets, 0, off);
 		const { color } = this.targets, pipes = this.pipes[n], view = out.createView();
