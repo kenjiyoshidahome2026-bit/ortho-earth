@@ -51,6 +51,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #gear.changed::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: #d9822b; }
 #settings { box-sizing: border-box; width: min(340px, calc(100vw - 20px)); max-height: calc(100dvh - 20px); margin: calc(10px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) auto auto; overflow: auto; padding: 10px 16px 14px; border: 1px solid var(--border); border-radius: 12px; background: rgba(246, 249, 253, .66); -webkit-backdrop-filter: blur(5px) saturate(1.3); backdrop-filter: blur(5px) saturate(1.3); --dim: #3f4757; color: var(--ink); font-size: 14px; }
 /* 開いている間は地図を触れない＝時刻を動かしても位置は変わらない。後ろは暗くしない（影の動きをそのまま見せる） */
+/* 開いている間は使えないボタンを、板の後ろに透かさない */
+body:has(#settings[open]) #tools { visibility: hidden; }
+/* 開いた時の焦点は板そのものに置く（× に置くと枠が付く）。× は枠も地も付けず、色だけで示す */
+#settings:focus-visible { outline: none; }
 #settings::backdrop { background: none; cursor: default; }
 #settings [hidden] { display: none !important; }
 #settings header { display: flex; align-items: center; justify-content: space-between; }
@@ -64,6 +68,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #settings button[aria-pressed="true"] { border-color: #3d6fd1; color: #2f5cb8; }
 #settings button:disabled { opacity: .5; cursor: default; }
 #settings .close { min-width: 36px; margin-inline-end: -8px; padding: 0; border: 0; background: none; font-size: 20px; font-weight: 400; }
+#settings .close:hover, #settings .close:focus-visible { outline: none; background: none; color: #2f5cb8; }
 #settings input[type="date"] { box-sizing: border-box; width: 100%; height: 40px; margin-bottom: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--ink); font: 16px system-ui, sans-serif; font-variant-numeric: tabular-nums; }
 #settings .when { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 12px; margin-bottom: 6px; }
 #settings .when input[type="date"] { grid-column: 1 / -1; }
@@ -120,7 +125,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #message { position: fixed; left: 50%; bottom: 48px; transform: translateX(-50%); box-sizing: border-box; width: max-content; max-width: calc(100vw - 32px); margin: 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: #fff; font-size: 14px; }
 #message[hidden] { display: none; }
 /* 星の並び（設定の中） */
-#bodies { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+#bodies { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
 #settings #bodies button { min-height: 32px; padding: 0 10px; font-weight: 500; }
 #settings #bodies button[aria-current="true"] { border-color: var(--ink); background: var(--ink); color: #fff; }
 /* 時刻で動くファイルの時計（drop/play.ts） */

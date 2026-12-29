@@ -23,6 +23,7 @@ export class Tile {
 	mesh: GroundMesh | null = null; heights: Float32Array | null = null;
 	private min = 0; private max = 500;
 	buildings: BuildingMesh | null | undefined = undefined;   // undefined＝まだ・null＝建物が無い
+	/** 今の建物は、遠い建物用の軽い箱 */ light = false; /** 細かい建物が要る近さ */ close = false;
 	trees: PropMesh | null | undefined = undefined; power: PropMesh | null | undefined = undefined;
 	/** 開いたファイルの立てた面 */ solids: SolidMesh | null | undefined = undefined;
 	places: Place[] | undefined = undefined; streets: Street[] | undefined = undefined; /** 外の style の字 */ words: Words | null = null;
@@ -176,9 +177,11 @@ export class Tiles {
 			found.push({ t, d });
 		};
 		for (const r of this.roots) visit(r);
-		for (const { t } of found.sort((a, b) => a.d - b.d).slice(0, BUILDINGS.maxTiles)) {
+		for (const { t, d } of found.sort((a, b) => a.d - b.d).slice(0, BUILDINGS.maxTiles)) {
 			t.used = this.frame;
-			if (t[job] === undefined) want(t); else if (t[job]) out[job].push(t);
+			if (job === "buildings") t.close = d <= BUILDINGS.near;
+			if (t[job]) out[job].push(t);
+			if (missing({ t, job })) want(t);   // 近づいた軽い箱も＝細かい形が届くまで、箱を見せておく
 		}
 	}
 	private pickPlaces(out: Picked, want: (t: Tile, j: "places", rank: number) => void): void {
@@ -207,8 +210,8 @@ export class Tiles {
 		for (const { t, job } of (this.ahead ? [...list.filter(w => w.wide), ...this.ahead.sort(by)] : list).filter(missing)) {   // missing＝選んだ後、上で着地した物をもう 1 度頼まない
 			const at = this.pool.home(t);
 			if (t.busy.has(job) || t.retry > now || !this.pool.free(at)) continue;
-			t.busy.add(job); const photo = this.satellite, over = this.over, edition = over ? this.edition : 0, asked = this.edition;
-			this.pool.ask(at, job, job === "ground" ? { order: t.order, npix: t.npix, photo, over } : { order: t.order, npix: t.npix }).then(v => { this.landed.push(() => { t.busy.delete(job); if (job === "solids" && asked !== this.edition) return; if (job === "ground") { t.plain = !photo && hasPhoto(t.order, this.o.dpr); t.drawn = edition; } this.keep(t, job, v); }); }, e => {
+			t.busy.add(job); const photo = this.satellite, over = this.over, edition = over ? this.edition : 0, asked = this.edition, light = t.light;
+			this.pool.ask(at, job, job === "ground" ? { order: t.order, npix: t.npix, photo, over } : job === "buildings" ? { order: t.order, npix: t.npix, far: !t.close } : job === "solids" ? { order: t.order, npix: t.npix, light } : { order: t.order, npix: t.npix }).then(v => { this.landed.push(() => { t.busy.delete(job); if (job === "solids" && (asked !== this.edition || light !== t.light)) return; if (job === "ground") { t.plain = !photo && hasPhoto(t.order, this.o.dpr); t.drawn = edition; } this.keep(t, job, v); }); }, e => {
 				t.busy.delete(job); t.retry = performance.now() + 5000; this.o.failed(`${job} ${t.order}/${t.npix}: ${e.message}`); setTimeout(this.o.changed, 5100);
 			}).finally(this.o.changed);
 		}
@@ -228,7 +231,10 @@ export class Tiles {
 	private keep(t: Tile, job: Want["job"], v: unknown): void {
 		const add = <T extends Drawable>(d: T): T => { this.bytes += d.bytes; this.live.add(t); return d; };
 		if (job === "places") t.places = v as Place[]; else if (job === "streets") t.streets = v as Street[];
-		else if (job === "buildings") { const b = v as Jobs["buildings"][1]; t.buildings = b && add(this.o.gpu.addBuildings(t.center, b)); }
+		else if (job === "buildings") { const b = v as Jobs["buildings"][1], old = t.buildings, light = !!b?.light; t.buildings = b && add(this.o.gpu.addBuildings(t.center, b));
+			if (old) { this.bytes -= old.bytes; old.destroy(); if (t.buildings) t.buildings.born = old.born; }   // 立ち上がりを、もう 1 度見せない
+			if (light !== t.light) { t.light = light; this.unstand(t); this.bare.delete(t); }   // 隠す三角形の番号は、網ごとに違う
+		}
 		else if (job === "solids") {   // 模型と同じ網。建物を隠すだけのタイルも在る
 			const q = v as Jobs["solids"][1], mesh = q?.model ? this.o.gpu.addModel(t.center, q.model) : null; if (!q || !mesh && !q.cover.length) { t.solids = null; this.bare.add(t); }
 			else t.solids = add({ center: t.center, mesh, cover: q.cover, bytes: mesh?.bytes ?? 0, destroy() { mesh?.destroy(); } });
@@ -245,7 +251,7 @@ export class Tiles {
 		for (const t of [...this.live].filter(t => t.order > 0 && Math.abs(t.used) < this.frame - 1).sort((a, b) => Math.abs(a.used) - Math.abs(b.used))) {
 			if (this.bytes <= this.o.budget * 0.8) break;
 			for (const d of [t.mesh, t.buildings, t.trees, t.power, t.solids]) if (d) { this.bytes -= d.bytes; d.destroy(); }
-			t.mesh = null; t.words = null; t.lost = 0; t.heights = null; t.buildings = t.trees = t.power = t.solids = undefined; this.live.delete(t);
+			t.mesh = null; t.words = null; t.lost = 0; t.heights = null; t.buildings = t.trees = t.power = t.solids = undefined; t.light = false; this.live.delete(t);
 		}
 	}
 	/** 今ある一番細かい格子から読む地面の高さ（m）。まだ無ければ null */
@@ -275,7 +281,7 @@ const SPLIT = 600, /** この段までは、画面の全部を同じ段で描く
 /** この段のタイルが画面に出る、いちばん寄った zoom（傾き 60 度くらいまで）。これより寄った画素は、必ず 1 つ細かい段から先 */
 export const lastZoom = (order: number, dpr: number): number => tileZoom(order, dpr) + Math.log2(SPLIT / TEX) + 0.5;
 
-const missing = ({ t, job }: Want): boolean => job === "ground" ? !t.mesh || t.lost > 0 : t[job] === undefined;
+const missing = ({ t, job }: Pick<Want, "t" | "job">): boolean => job === "ground" ? !t.mesh || t.lost > 0 : t[job] === undefined || job === "buildings" && t.light && t.close;
 const pitched = (eye: Eye): boolean => dot(eye.fwd, eye.ground) > -0.95;
 
 /** 地平線の向こうに頭が見える山の分（rad）：火星のオリンポス山でも足りる */
