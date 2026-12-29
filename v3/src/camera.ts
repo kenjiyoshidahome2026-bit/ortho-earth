@@ -1,13 +1,14 @@
 // カメラ：地面の 1 点（注視点）を、ある距離・方位・傾きから見る。
-// zoom は v2 と同じ目盛り（256 px でその星 1 周・緯度によらず同じ z ＝ 同じ縮尺）＝ URL の #z/lat/lon/45t/30r がそのまま通じる。
-import { A, D2R, R2D, along, clamp, cross, dot, ecef, frameAt, len, rayEllipsoid, slerp, smoothstep, sub, toLonLat, unit, wrapLon } from "./math.ts";
+// zoom は v2 の地球と同じ目盛り（256 px で地球 1 周・緯度によらず同じ z ＝ 同じ縮尺）＝ URL の #z/lat/lon/45t/30r がそのまま通じる。
+// どの星でも地球の目盛りのまま＝同じ z なら、月でも火星でも画面の 1 px は同じ m。
+import { A, D2R, EARTH_A, R2D, along, clamp, cross, dot, ecef, frameAt, len, rayEllipsoid, slerp, smoothstep, sub, toLonLat, unit, wrapLon } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
 import { CHART_MAX, chartClamp, chartHit, chartMin, dragChart, spread } from "./chart.ts";
 import type { Chart } from "./chart.ts";
 
 export interface View { lon: number; lat: number; zoom: number; /** 度・真上が 0 */ pitch: number; /** 度・北が 0・時計回り */ bearing: number }
 export const FOV = 50 * D2R, /** いちばん引くと、海王星と冥王星の軌道まで入る */ MIN_ZOOM = -17, MAX_ZOOM = 20, MAX_PITCH = 75;
-export const metersPerPixel = (zoom: number): number => 2 * Math.PI * A / 256 / 2 ** zoom;
+export const metersPerPixel = (zoom: number): number => 2 * Math.PI * EARTH_A / 256 / 2 ** zoom;
 
 /** 1 コマぶんの目の位置と向き */
 export interface Eye { pos: V3; right: V3; up: V3; fwd: V3; /** 注視点の上向き */ ground: V3; dist: number; /** 焦点距離（CSS px） */ focal: number; w: number; h: number; /** 楕円体からの目の高さ */ alt: number; /** 平らな世界地図（開きかけも含む） */ flat?: Chart }
@@ -27,7 +28,7 @@ export class Camera {
 		return { lon: wrapLon(v.lon), lat: clamp(v.lat, -90, 90), zoom: clamp(v.zoom, MIN_ZOOM, this.maxZoom), pitch: clamp(v.pitch, 0, this.maxPitch), bearing: wrapLon(v.bearing) };
 	}
 	/** その星の見かけの半径（CSS px） */
-	get radius(): number { return 128 / Math.PI * 2 ** this.view.zoom; }
+	get radius(): number { return A / metersPerPixel(this.view.zoom); }
 	eye(): Eye {
 		if (this.free) return this.free;
 		const { lon, lat, zoom, pitch, bearing } = this.view, { e, n, u } = frameAt(lon, lat);

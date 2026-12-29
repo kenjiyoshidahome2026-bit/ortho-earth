@@ -94,7 +94,7 @@ try {
 		outer: [{ lon: 137, lat: 60, zoom: -16, pitch: 0, bearing: 0 }],
 		moon: ["moon", {}, async () => { const c = await px(480, 320); assert.ok(c[0] > 40 && Math.abs(c[0] - c[2]) < 30, `the Moon is grey and lit: ${c}`); }],
 		mooneven: ["moon", {}, null, { light: false }],
-		crater: ["moon", { lon: 5, lat: 5, zoom: 6, pitch: 60 }, async () => { const h = await page.evaluate(() => window.globe.heightAt([5, 5])); assert.ok(h !== null && h !== 0 && Math.abs(h) < 12000, `height ${h}`); }],
+		crater: ["moon", { lon: 5, lat: 5, zoom: 7.9, pitch: 60 }, async () => { const h = await page.evaluate(() => window.globe.heightAt([5, 5])); assert.ok(h !== null && h !== 0 && Math.abs(h) < 12000, `height ${h}`); }],
 		saturn: ["saturn", { lat: 25 }, async () => { const c = await shade("saturnshade"); assert.ok(c < 40, `Saturn shades its ring: ${c}`); }],
 		saturneven: ["saturn", { lat: 25 }, async () => { const c = await shade("saturnnoshade"); assert.ok(c > 100, `without sunlight the ring has no shadow: ${c}`); }, { light: false }],
 		mars: ["mars", {}],

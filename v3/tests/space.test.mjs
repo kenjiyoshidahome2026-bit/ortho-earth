@@ -80,3 +80,13 @@ test("準惑星：2026-12-29 の空での場所と距離が、JPL の要素か�
 		assert.ok(off < (id === "ceres" ? 0.3 : 0.03), `${id}: ${off} deg off`); assert.ok(Math.abs(len / AU / au - 1) < (id === "ceres" ? 0.006 : 0.0005), `${id}: ${len / AU} AU`);
 	}
 });
+test("zoom はどの星でも地球の目盛り：同じ z なら 1 px は同じ m・寄れる深さは星の大きさに合わせる", () => {
+	try {
+		for (const id of ["earth", "moon", "mars", "jupiter", "ceres", "sun"]) {
+			const b = byId.get(id); math.useBody(b); const c = new cam.Camera({ lon: 20, lat: 0, zoom: 0, pitch: 0, bearing: 0 }); c.w = 1000; c.h = 700; c.maxZoom = b.maxZoom;
+			c.view = c.fix({ ...c.view, zoom: b.maxZoom }); const p = cam.hitAt(c.eye(), 500, 350), q = cam.hitAt(c.eye(), 501, 350), m = 2 * Math.PI * 6378137 / 256 / 2 ** b.maxZoom;
+			assert.ok(Math.abs(Math.hypot(...p.map((v, i) => v - q[i])) / m - 1) < 0.01, id); assert.ok(Math.abs(c.radius - b.a / m) < 1e-6 * c.radius, id);
+		}
+		assert.ok(byId.get("moon").maxZoom > 17.8 && byId.get("jupiter").maxZoom < 0.6);
+	} finally { math.useBody(byId.get("earth")); }
+});

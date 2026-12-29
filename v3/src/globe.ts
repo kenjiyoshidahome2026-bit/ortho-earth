@@ -10,7 +10,7 @@ import type { Model } from "./glb.ts";
 import { Input } from "./input.ts";
 import { Labels } from "./labels.ts";
 import { Streets } from "./streets.ts";
-import { A, F, along, apply, clamp, dot, ecef, len, rayEllipsoid, smoothstep, sub, toLonLat, unit, useBody, wrapLon } from "./math.ts";
+import { A, F, along, apply, clamp, dot, ecef, len, rayEllipsoid, smoothstep, sub, toLonLat, unit, useBody, wholeZoom, wrapLon } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
 import { DEFAULT, credits } from "./sources.ts";
 import type { Credit, Sources } from "./sources.ts";
@@ -136,7 +136,7 @@ export class Globe {
 	private small = ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4 || matchMedia("(pointer: coarse)").matches;
 	private makeTiles(body: BodyInfo): Tiles {
 		const { small } = this, earth = body === EARTH;
-		return new Tiles({ gpu: this.gpu, dpr: this.dpr, workers: small || !earth ? 2 : clamp((navigator.hardwareConcurrency || 4) - 1, 2, 4), budget: small ? 256e6 : 700e6, maxOrder: earth ? 18 : 14, whole: earth ? 2 : -1, changed: () => this.wake(), failed: w => this.emit("error", w) });
+		return new Tiles({ gpu: this.gpu, dpr: this.dpr, workers: small || !earth ? 2 : clamp((navigator.hardwareConcurrency || 4) - 1, 2, 4), budget: small ? 256e6 : 700e6, maxOrder: earth ? 18 : 14, whole: earth ? 2 : wholeZoom(body.a) - 1, changed: () => this.wake(), failed: w => this.emit("error", w) });
 	}
 	private openTiles(tiles: Tiles, body: BodyInfo, sources: Sources, color?: string) {
 		return Promise.all(Array.from({ length: tiles.pool.size }, (_, i) => tiles.pool.ask(i, "open", { body: body.id, sources, dpr: this.dpr, color }))).then(l => l[0]);
@@ -292,7 +292,7 @@ export class Globe {
 		if (turnOf !== this.voyages) return; this.input.locked = true;
 		try {
 			// 星が小さく見える所まで、まず引く（大きいまま替わると、地図が急に写真になる）
-			if (this.cam.view.zoom > 0.6) await this.flyTo({ zoom: 0.3, pitch: 0 });
+			const whole = wholeZoom(this.home.a); if (this.cam.view.zoom > whole + 0.6) await this.flyTo({ zoom: whole + 0.3, pitch: 0 });
 			if (this.dead || turnOf !== this.voyages) return;
 			this.use(); this.space.place(this.body, this.time);
 			const eye = this.cam.eye(), p = this.space.find(id), turn = (v: V3): V3 => apply(p.axes, v), from: Eye = { ...eye, pos: turn(sub(eye.pos, p.at)), fwd: turn(eye.fwd), up: turn(eye.up), right: turn(eye.right) };

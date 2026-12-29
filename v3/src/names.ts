@@ -1,5 +1,7 @@
 // 月・水星・金星・火星の地名（IAU 採択名・tools/make-sky.mjs と make-planet-names.mjs）。月の出す順と大きさの閾値は v2 の月の頁と同じで、惑星も同じ決まり。
 import { byId } from "./bodies.ts";
+import { metersPerPixel } from "./camera.ts";
+import { wholeZoom } from "./math.ts";
 import type { Place } from "./worker.ts";
 
 /** 地名の表が在る星 */
@@ -13,13 +15,13 @@ const FAMOUS: Record<string, ReadonlySet<string>> = {
 	mercury: new Set(["Caloris Planitia", "Rembrandt", "Beethoven"]), venus: new Set(["Aphrodite Terra", "Ishtar Terra", "Maxwell Montes", "Maat Mons"]),
 };
 const load = (path: string): Promise<any> => fetch(new URL("sky/" + path, document.baseURI)).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status} for ${path}`); return r.json(); });
-/** 画面での直径が px を越える zoom。radius＝星の半径（m） */
-export const zoomFor = (km: number, px: number, radius = 1737400): number => Math.max(-2, Math.log2(px * 2 * Math.PI * radius / (Math.max(km, 0.1) * 256e3)));
+/** 画面での直径が px を越える zoom（どの星でも同じ） */
+export const zoomFor = (km: number, px: number): number => Math.max(-2, Math.log2(px * metersPerPixel(0) / (Math.max(km, 0.1) * 1000)));
 export type Row = [name: string, code: string, km: number, lon: number, lat: number, id: number];
 export function toPlace(body: string, [name, code, km, lon, lat, id]: Row, words: Record<string, string>): Place {
-	const moon = body === "moon", famous = FAMOUS[body]?.has(name), { a } = byId.get(body)!;
+	const moon = body === "moon", famous = FAMOUS[body]?.has(name), whole = wholeZoom(byId.get(body)!.a);
 	const kind = moon && id === TYCHO || famous ? "tycho" : (WIDE[body] ?? PLAINS).has(code) ? "sea" : moon && SITES.has(code) ? "site" : "crater";
-	return { lon, lat, h: 0, props: { kind, name: words[id] ?? name, minzoom: famous ? zoomFor(km, 12, a) : kind === "tycho" ? 0 : kind === "site" ? 3.5 : zoomFor(km, kind === "sea" ? 16 : LINES.has(code) ? 70 : 36, a), population: km * 1e5 } };
+	return { lon, lat, h: 0, props: { kind, name: words[id] ?? name, minzoom: famous ? zoomFor(km, 12) : kind === "tycho" ? whole : kind === "site" ? 3.5 + whole : zoomFor(km, kind === "sea" ? 16 : LINES.has(code) ? 70 : 36), population: km * 1e5 } };
 }
 /** 表と訳（検索も同じ物を読む） */
 export async function nameTable(body: string, lang: string): Promise<{ list: Row[]; words: Record<string, string> }> {
