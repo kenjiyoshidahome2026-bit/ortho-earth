@@ -43,8 +43,9 @@ const LOD2: Credit[] = [
 ];
 /** 頁と一緒に置く束（public/world/） */
 const WORLD = "world/";
-/** Sentinel-2 の全陸地（段 0〜11）と出典 */
-const SENTINEL2 = HF + "equaltiles-sentinel2/resolve/main/", ESA: Credit = { text: "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium (CC BY 4.0)", href: "https://esa-worldcover.org/" };
+/** Sentinel-2 の全陸地。R2＝段 0〜9 の軽い版（v3 が使うのは段 8 まで）・Hugging Face＝段 0〜11 の全部。絵は同じ */
+const SENTINEL2 = R2 + "jtrial/world/sentinel2/", SENTINEL2_PUBLIC = HF + "equaltiles-sentinel2/resolve/main/";
+const ESA: Credit = { text: "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium (CC BY 4.0)", href: "https://esa-worldcover.org/" };
 /** 既定＝unmap-equaltiles と同じ束（R2） */
 export const DEFAULT: Sources = {
 	map: [R2 + "jtrial-parts/base/", R2 + "jtrial/world/roads-patch/"], dem: R2 + "jtrial-parts/dem/", places: R2 + "jtrial/world/places/",
@@ -54,7 +55,7 @@ export const DEFAULT: Sources = {
 /** 誰でも読める公開の束（Hugging Face） */
 export const PUBLIC: Sources = {
 	map: [HF + "equaltiles-osm-mlt/resolve/main/"], dem: HF + "equaltiles-dem/resolve/main/", places: HF + "equaltiles-osm-mlt/resolve/main/places/",
-	buildings: [HF + "equaltiles-osm/resolve/main/"], world: WORLD, satellite: SENTINEL2, bodies: TERRAINS, credit: [OSM, SELF, ESA],
+	buildings: [HF + "equaltiles-osm/resolve/main/"], world: WORLD, satellite: SENTINEL2_PUBLIC, bodies: TERRAINS, credit: [OSM, SELF, ESA],
 };
 /** 1 つのフォルダの下に map/ dem/ places/ buildings/ power/ を並べた置き場（手元の試し・検定） */
 export const folder = (base: string): Sources => {
