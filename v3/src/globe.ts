@@ -373,12 +373,20 @@ export class Globe {
 	heightAt(p: LonLat): number | null { this.use(); return this.tiles?.heightAt(p[0], p[1]) ?? null; }
 	/** 地点 → 画面（CSS px）。目の後ろは null */
 	project(p: LonLat, h = this.heightAt(p) ?? 0): [number, number] | null { const s = toScreen(this.cam.eye(), ecef(p[0], p[1], h)); return s && [s[0], s[1]]; }
-	/** 今の 1 コマの間使う、速い project：place() で作った点 → 画面（CSS px）。地球の裏側と目の後ろは null。tear＝平らな地図の左右の端をまたぐ線の見分け（2 点の x がこれより離れたら、またいでいる） */
-	projector(): { at(p: V3): [number, number] | null; tear: number } {
+	/** 今の 1 コマの間使う、速い project：place() で作った点 → 画面（CSS px）。地球の裏側と目の後ろは null。tear＝平らな地図の左右の端をまたぐ線の見分け（2 点の x がこれより離れたら、またいでいる）。ring＝塗る輪：裏側の点は地球の縁へ寄せ、目の後ろは切る */
+	projector(): { at(p: V3): [number, number] | null; ring(l: V3[]): [number, number][]; tear: number } {
 		const eye = this.cam.eye(), k = 1 / (1 - F), e: V3 = [eye.pos[0], eye.pos[1], eye.pos[2] * k];   // 楕円体を球へ伸ばして、面が目を向いているかを見る
-		return { tear: eye.flat ? Math.PI * A * 0.8 / eye.dist * eye.focal : Infinity, at: p => {
+		const at = (p: V3): [number, number] | null => {
 			if (!eye.flat) { const z = p[2] * k, a = p[0] - e[0], b = p[1] - e[1], c = z - e[2], l = a * a + b * b + c * c, t = -(e[0] * a + e[1] * b + e[2] * c) / l; if (t > 0 && t < 1 && (e[0] + a * t) ** 2 + (e[1] + b * t) ** 2 + (e[2] + c * t) ** 2 < A * A) return null; }   // 目からの線が、先に地球へ入る（高い所の物は、縁の外にも見える）
 			const s = toScreen(eye, p); return s && [s[0], s[1]];
+		}, tear = eye.flat ? Math.PI * A * 0.8 / eye.dist * eye.focal : Infinity;
+		return { tear, at, ring: l => {
+			if (eye.flat) { const s = l.flatMap(p => at(p) ?? []), q: [number, number][] = []; for (let i = 0; i < s.length; i += 2) q.push([s[i], s[i + 1]]); return q.some((p, i) => i && Math.abs(p[0] - q[i - 1][0]) > tear) ? [] : q; }
+			const d2 = dot(e, e); let any = false; const c = l.map((p): V3 => {   // 目の座標（右・上・前）
+				const s: V3 = [p[0], p[1], p[2] * k], m = dot(s, e) / d2, near = A * A / d2, r = s.map((v, i) => v - e[i] * m) as V3, w = A * Math.sqrt(Math.max(0, 1 - near)) / (len(r) || 1);
+				const o = m >= near ? (any = true, p) : [e[0] * near + r[0] * w, e[1] * near + r[1] * w, (e[2] * near + r[2] * w) / k] as V3, v = sub(o, eye.pos); return [dot(v, eye.right), dot(v, eye.up), dot(v, eye.fwd)];
+			}), z0 = eye.dist * 1e-3, out: [number, number][] = [], put = (q: V3): void => { out.push([eye.w / 2 + q[0] / q[2] * eye.focal, eye.h / 2 - q[1] / q[2] * eye.focal]); };
+			if (any) c.forEach((b, i) => { const a = c[(i || c.length) - 1]; if (a[2] < z0 !== b[2] < z0) { const t = (z0 - a[2]) / (b[2] - a[2]); put([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, z0]); } if (b[2] >= z0) put(b); }); return out;
 		} };
 	}
 	/** 地点 → projector に渡す点 */

@@ -14,6 +14,8 @@ import type { CloudReport } from "./swarm.ts";
 import { Tileset } from "./tileset.ts";
 import type { TreeReport } from "./tileset.ts";
 import type { TreeAsk } from "./tree.ts";
+import type { Note } from "./note.ts";
+import type { Notes } from "./notes.ts";
 import { Player } from "./play.ts";
 import type { Timed } from "./track.ts";
 import type { Script } from "./scenes.ts";
@@ -50,7 +52,8 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 	row.replaceChildren(input, open, shut, lift); document.body.append(zone); let worker: Worker | null = null, wait: ReturnType<typeof setTimeout> | undefined;
 	const tell = (text: string, stay = false): void => { clearTimeout(wait); say(text); if (!stay) wait = setTimeout(() => say(""), 5000); };
 	const stop = (): void => { worker?.terminate(); worker = null; };
-	/** 開いたファイルの、模型と浮かせた面 */ let solids: Solid[] = [], model = ""; let unfollow: (() => void) | null = null; const put = (local: Local | null, up: { center: V3; model: Model }[] = [], /** サービスを追う間は、追うのを止めない */ on = false): void => { if (!on) { unfollow?.(); unfollow = null; } for (const s of solids) s.remove(); model = ""; globe.setSwarm(null); globe.setLocal(local); solids = up.map(u => globe.addSolid(u.model, { center: u.center }, true)); };
+	/** 開いたファイルの、模型と浮かせた面 */ let solids: Solid[] = [], model = ""; /** 開いた注釈 */ let notes: Notes | null = null; let unfollow: (() => void) | null = null; const put = (local: Local | null, up: { center: V3; model: Model }[] = [], /** サービスを追う間は、追うのを止めない */ on = false): void => { if (!on) { unfollow?.(); unfollow = null; } for (const s of solids) s.remove(); notes?.close(); notes = null; model = ""; globe.setSwarm(null); globe.setLocal(local); solids = up.map(u => globe.addSolid(u.model, { center: u.center }, true)); };
+	const annotate = async (l: Local | undefined, list: Note[] | undefined): Promise<void> => { if (!l || !list) return; const { Notes } = await import("./notes.ts"); if (globe.local === l) notes = new Notes(globe, l.name, list); };
 	const player: Player = new Player(globe, lang, () => { put(null); show(); });
 	/** 上演中の台本 */ let stage: Stage | null = null; const act = (script: Script, name: string): Promise<void> => import("./stage.ts").then(({ Stage }) => { if (worker) return; stage?.close(); stage = new Stage(globe, script, name, lang, () => { stage = null; }); tell(t("{0}: a show in {1} scenes", name, script.steps.length)); });
 	const show = (): void => { const name = globe.local?.name ?? player.timed?.name ?? (model || followed); shut.hidden = !name; shut.textContent = name ? t("Close {0}", name) : ""; const m = globe.mercator; lift.hidden = !m; lift.textContent = m ? t("Close {0}", m.name) : ""; };
@@ -84,7 +87,7 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 			const stay = "stay" in file && file.stay;
 			if (m.type === "scenes") { stop(); return void act(m.script, m.script.title || m.name).then(done, e => failed(String(e))); }
 			if (m.type === "follow") { follow(w, m); if (!stay && m.bounds) go(fit(m.bounds, innerWidth, innerHeight, 14)); return done(); }
-			if (m.type === "tiles") { stop(); globe.setMercator(m.tiles); if (m.local || m.timed) { put(m.local ?? null, m.lifted); player.show(m.timed ?? null); } show(); tell(/\.(pmtiles|mbtiles|gpkg)$/i.test(file.name) ? t("{0}: map tiles, zoom {1} to {2}", m.tiles.name, m.tiles.minZoom, m.tiles.maxZoom) : t("{0}: a picture on the map", m.tiles.name)); const v = fitTiles(m.tiles, innerWidth, innerHeight); if (m.tour) return void act(m.tour, m.tour.title || file.name).then(done, e => failed(String(e))); if (v && !stay) go(v); return done(); }
+			if (m.type === "tiles") { stop(); globe.setMercator(m.tiles); if (m.local || m.timed) { put(m.local ?? null, m.lifted); player.show(m.timed ?? null); void annotate(m.local, m.notes); } show(); tell(/\.(pmtiles|mbtiles|gpkg)$/i.test(file.name) ? t("{0}: map tiles, zoom {1} to {2}", m.tiles.name, m.tiles.minZoom, m.tiles.maxZoom) : t("{0}: a picture on the map", m.tiles.name)); const v = fitTiles(m.tiles, innerWidth, innerHeight); if (m.tour) return void act(m.tour, m.tour.title || file.name).then(done, e => failed(String(e))); if (v && !stay) go(v); return done(); }
 			if (m.type === "model") {
 				stop(); player.show(null); put(null); const { model: q } = m; model = q.name; solids = [globe.addSolid(q.model, { at: q.at, height: q.height, turn: q.turn })]; globe.setOverlays(true); show(); tell(t(q.plain ? "{0}: a 3D model on the map, without some of its pictures" : "{0}: a 3D model on the map", q.name));
 				const d = q.size / 2 / 111320, w = d / Math.cos(q.at[1] * Math.PI / 180); if (!stay) go({ ...fit([q.at[0] - w, q.at[1] - d, q.at[0] + w, q.at[1] + d], innerWidth, innerHeight, 20) }); return done();
@@ -105,7 +108,7 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 				tell(t("{0}: 3D tiles, read as you move", i.name)); if (!stay && i.bounds) go(fit(i.bounds, innerWidth, innerHeight, 18)); return done();
 			}
 			if (m.type !== "done") return;
-			stop(); put(m.local ?? null, m.lifted); player.show(m.timed ?? null); show(); tell(t("{0}: {1} features", file.name, ((m.local?.count ?? 0) + (m.timed ? m.timed.tracks.length + m.timed.stills.length : 0)).toLocaleString(lang)));
+			stop(); put(m.local ?? null, m.lifted); player.show(m.timed ?? null); void annotate(m.local, m.notes); show(); tell(t("{0}: {1} features", file.name, ((m.local?.count ?? 0) + (m.timed ? m.timed.tracks.length + m.timed.stills.length : 0)).toLocaleString(lang)));
 			if (m.tour) return void act(m.tour, m.tour.title || file.name).then(done, e => failed(String(e)));
 			if (!stay) go(fitAll(m.local, m.timed, innerWidth, innerHeight)); done();
 		};

@@ -56,7 +56,7 @@ shadow.ts  影の絵の範囲
 models.ts  建物ごとの細かい形（LoD3）を選んで読み、タイルの棟と入れ替える（glb.ts＝GLB の読み方・footprint.ts＝外形の内外）
 style.ts   色と太さ               sources.ts  束の置き場
 maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts GeoJSON の層 / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
-drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く / track.ts 時刻の付いた軌跡 / play.ts 軌跡を描いて時計を操る / solid.ts 模型（GLB・glTF）を読む（draco.ts 圧縮を解く） / turn.ts 向きの計算 / cloud.ts 点群を読む（worker の中。crs.ts 座標系 / octree.ts 八分木 / unzip.ts ZIP の中 / laz.ts 圧縮を解く） / swarm.ts 点群のどこを描くかを選ぶ（頁の側）
+drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / anno.ts・notes.ts 注釈つきの GeoPBF を読む・描く / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く / track.ts 時刻の付いた軌跡 / play.ts 軌跡を描いて時計を操る / solid.ts 模型（GLB・glTF）を読む（draco.ts 圧縮を解く） / turn.ts 向きの計算 / cloud.ts 点群を読む（worker の中。crs.ts 座標系 / octree.ts 八分木 / unzip.ts ZIP の中 / laz.ts 圧縮を解く） / swarm.ts 点群のどこを描くかを選ぶ（頁の側）
 save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
 ```
 
@@ -114,6 +114,7 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 面の境をまたぐ大きい地物は、タイルの周りに切ってから描く（`src/clip.ts`）。
 - 地物が自分で持つ色（GeoJSON の simplestyle＝`fill`・`fill-opacity`・`stroke`・`stroke-opacity`・`stroke-width`・`marker-color`。KML の Style も同じ名前で届く）で描く。無い地物は既定の色。引いた時の間引いた形にも、この 6 つの属性だけは残す。
 - 押した地物は青い印で囲み、属性の札を出す（`globe.pick` → 知らせは `feature`）。点・線・面の順に選び、建物より先。ファイルを読み直して当てるのは押した時だけ＝押さない間の負荷は無い。`?over=` のタイルも同じ（引いて集計で描いている間は除く）。札に出す属性は `index.json` の `fields`＝`[属性, 見出し, {値: 見せる字}]` の並びで決め、初めの物が題になる（無ければ全部をそのまま）。
+- 注釈つきの GeoPBF（geoedit で描いた、`@shape`・`@icon`・`@text`・`@fill` など `@` で始まる属性を持つ地物。同じ属性の GeoJSON も）は、描いた時の見た目で出す（`drop/anno.ts`・`notes.ts`。形は geoedit と同じ `geopbf/edit/draw`）。面と線は地図に貼り（v2 は画面に描く＝建物の上に被さる）、印・絵・字・3D のピン・帯（`@poly`）・ぼかした面（`@blur`）は、地名と同じ字の画面に描く。`@tip` はマウスを乗せた時、`@pop` は押した時に出る（許した札だけの HTML）。`@pop` は 1 つずつ、属性の札と同じ所に出す（v2 は吹き出しを幾つでも）。指では、`@pop` が無ければ `@tip` を札に出す。
 
 ### 高さの押し出しと模型
 

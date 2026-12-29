@@ -106,6 +106,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #touched small { color: var(--dim); font-size: 11px; }
 #touched dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 6px 0 0; max-height: min(40vh, 280px); overflow: auto; font-size: 12px; line-height: 1.45; }
 #touched dt { max-width: 130px; color: var(--dim); overflow-wrap: anywhere; } #touched dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; user-select: text; }
+#touched .balloon, #tip { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; } #touched .balloon { max-height: min(40vh, 320px); margin-top: 6px; overflow: auto; user-select: text; } #touched .balloon :first-child, #tip :first-child { margin-top: 0; } #touched .balloon :last-child, #tip :last-child { margin-bottom: 0; } #touched .balloon img, #tip img { max-width: 100%; height: auto; }
+#tip { position: fixed; z-index: 2; box-sizing: border-box; max-width: min(280px, calc(100vw - 24px)); max-height: 50vh; overflow: hidden; padding: 5px 10px; border: 1px solid var(--border); border-radius: 8px; background: rgba(255, 255, 255, .95); pointer-events: none; } #tip[hidden] { display: none; }
 /* 左上の列：星の札の下に、計器の盤が並ぶ */
 #left { position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(10px + env(safe-area-inset-top)); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: calc(100vw - 76px); max-height: calc(100dvh - 56px); pointer-events: none; }
 #left > * { pointer-events: auto; }
