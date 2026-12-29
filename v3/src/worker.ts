@@ -4,7 +4,7 @@ import { Data } from "./data.ts";
 import { buildGround } from "./ground.ts";
 import type { Ground } from "./ground.ts";
 import type { Buildings } from "./buildings.ts";
-import type { SourceNote } from "./data.ts";
+import type { Houses } from "./data.ts";
 import type { Footprint } from "./footprint.ts";
 import { loadModel } from "./glb.ts";
 import type { Model, Spot } from "./glb.ts";
@@ -22,11 +22,13 @@ import { byId } from "./bodies.ts";
 import { tilePoint, useBody } from "./math.ts";
 
 export interface Place { lon: number; lat: number; h: number; props: Record<string, any> }
-export interface Opened { attribution: string[]; placeOrders: number[]; /** 地図の束の段 */ mapOrders: number[]; /** 引いた時の地名が段 0 に在る */ world: boolean; /** 衛星の絵が読める */ satellite: boolean; /** 重ねるデータの名前 */ overlays: string[]; /** その利用の条件や注意 */ overlayNotes: string[]; buildingOrder: number; buildingSources: Record<string, SourceNote>; powerOrder: number; problems: string[] }
+export interface Opened { attribution: string[]; placeOrders: number[]; /** 地図の束の段 */ mapOrders: number[]; /** 引いた時の地名が段 0 に在る */ world: boolean; /** 衛星の絵が読める */ satellite: boolean; /** 重ねるデータの名前 */ overlays: string[]; /** その利用の条件や注意 */ overlayNotes: string[]; powerOrder: number; problems: string[] }
 export interface Solids { model: Model | null; cover: [number, number][] }
 /** 頼みの種類 → [渡す物, 返る物] */
 export interface Jobs {
 	open: [{ /** 束を読む星（1 つの worker は 1 つの星だけ） */ body: string; sources: Sources; dpr: number; /** 色の束（地球の他） */ color?: string }, Opened];
+	/** 建物の束の目録を読む（寄った時に 1 度） */
+	houses: [null, Houses];
 	ground: [{ order: number; npix: number; /** 衛星の絵も読む */ photo?: boolean; /** 重ねるデータも描く */ over?: boolean }, Ground];
 	/** 頁で開いたファイルを、重ねるデータに加える・外す */
 	local: [Local | null, null];
@@ -53,10 +55,11 @@ export type Answer = { id: number; ok: true; value: unknown } | { id: number; ok
 
 const overlays = new Overlays(); let data: Data, dpr = 1, ready: Promise<unknown> = Promise.resolve();
 async function run(m: Ask): Promise<[unknown, Transferable[]]> {
-	if (m.job !== "open") await ready;   // 目録がまだの間に届いた頼みは待つ（先に開いた別の worker の答えで、地球儀は動き始める）
+	if (m.job !== "open" && m.job !== "houses") await ready;   // 目録がまだの間に届いた頼みは待つ（建物の目録だけは、並べて読む）（先に開いた別の worker の答えで、地球儀は動き始める）
 	switch (m.job) {
 		case "open": useBody(byId.get(m.q.body)!); data = new Data(m.q.sources, m.q.color); dpr = m.q.dpr; const o = data.open().then(async r => { const { names, attribution, notes } = await overlays.open(m.q.sources.overlays ?? [], r.problems); return { ...r, overlays: names, overlayNotes: notes, attribution: [...r.attribution, ...attribution] }; }); ready = o.catch(() => {}); return [await o, []];
 		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr, m.q.photo, m.q.over ? overlays : null); return [g, [g.vertices, g.picture, ...g.photo ? [g.photo] : [], ...g.over ? [g.over] : [], g.slope.data.buffer as ArrayBuffer, g.heights.buffer as ArrayBuffer, ...g.lines ? [g.lines.segments] : []]]; }
+		case "houses": return [await data.houses(), []];
 		case "local": overlays.setLocal(m.q); return [null, []];
 		case "mercator": overlays.setMercator(m.q); return [null, []];
 		case "touch": return [await overlays.touch(m.q.lon, m.q.lat, m.q.reach, m.q.order, m.q.sight), []];
