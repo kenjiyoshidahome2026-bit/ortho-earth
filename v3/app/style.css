@@ -85,6 +85,8 @@ body:has(#settings[open]) #tools { visibility: hidden; }
 #files .grids { display: flex; gap: 8px; }
 #files .grids[hidden] { display: none; }
 #files .grids > * { flex: 1; min-width: 0; }
+#files .ramp { display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: 12px; }
+#files .ramp i { flex: 1; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #440154, #3b528b, #21918c, #5ec962, #fde725); }
 #dropzone { position: fixed; inset: 12px; z-index: 3; display: grid; place-items: center; border: 2px dashed #fff; border-radius: 12px; background: rgba(20, 28, 40, .4); color: #fff; font-size: 16px; font-weight: 600; pointer-events: none; }
 #dropzone[hidden] { display: none; }
 #keep { width: 100%; margin-top: 8px; }

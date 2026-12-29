@@ -7,7 +7,7 @@ import type { V3 } from "../src/math.ts";
 import type { Mercator } from "../src/mercator.ts";
 import type { Globe, Solid } from "../src/globe.ts";
 import { KINDS, wishOf } from "./pack.ts";
-import { nameOf } from "./remote.ts";
+import { nameOf, remote } from "./remote.ts";
 import type { Box } from "./service.ts";
 import { Cluster, Splat } from "./swarm.ts";
 import type { CloudReport } from "./swarm.ts";
@@ -32,7 +32,7 @@ const JA: Record<string, string> = {
 	"this kind of file is not supported yet": "この種類のファイルには、まだ対応していません", "{0}: a picture on the map": "{0}：絵を地図に置きました", "{0}: a 3D model on the map": "{0}：3D 模型を地図に置きました", "{0}: a 3D model on the map, without some of its pictures": "{0}：3D 模型を地図に置きました（読めない絵は、色だけで描きます）", "the model needs other files; put everything in one .glb": "この模型は別のファイルも要ります。1 つの .glb にまとめてください", "the model has no triangles": "模型に三角形が入っていません", "this TIFF does not say where on Earth it is": "この TIFF には、地球のどこかを示す情報が入っていません", "its coordinate system is not supported": "この座標系には、まだ対応していません", "its tiles are not on the usual Web Mercator grid": "タイルの並びが Web メルカトルの決まった形ではありません", "there is nothing to draw in it": "描ける図形が入っていません", "the file is broken, or not what its name says": "壊れているか、名前と中身が合っていません",
 	"{0}: 3D tiles, read as you move": "{0}：3D のタイル（見ている所の分だけを読みます）", "it is not a 3D Tiles tileset": "3D Tiles の tileset.json ではありません", "this kind of I3S layer is not supported (only 3D objects and integrated meshes, I3S 1.6 or later)": "この種類の I3S の層には対応していません（読めるのは、I3S 1.6 以降の 3D オブジェクトと統合メッシュ）",
 	"Play": "再生", "Pause": "一時停止", "Animation": "動き", "{0}: a show in {1} scenes": "{0}：{1} 場面の台本を上演します", "there are no scenes in it": "場面が 1 つも書かれていません",
-	"{0}: a 3D grid, {1}, {2} to {3}{4}": "{0}：格子データ（{1}、{2}〜{3}{4}）", " (the first {0} of {1} times)": "（全 {1} コマのうち、初めの {0} コマ）", "Variable": "変数", "Look": "見せ方", "Fog": "霧", "Blocks": "升", "Surface": "値の等しい面",
+	"{0}: a 3D grid, {1}, {2} to {3}{4}": "{0}：格子データ（{1}、{2}〜{3}{4}）", " (the first {0} of {1} times)": "（全 {1} コマのうち、初めの {0} コマ）", "Variable": "変数", "Look": "見せ方", "Colour by": "色分け", "Original colours": "元の色", "Style file": "スタイルの指定", "Could not use the style: {0}": "スタイルを使えませんでした：{0}", "Fog": "霧", "Blocks": "升", "Surface": "値の等しい面",
 	"NetCDF-4 (HDF5) cannot be read yet; convert it with nccopy -k classic in.nc out.nc": "NetCDF-4（HDF5）はまだ読めません。nccopy -k classic in.nc out.nc で変換してください", "its values are not on a latitude and longitude grid": "緯度・経度の格子に並んだデータではありません", "there is no grid of values in it": "描ける格子の値が入っていません", "this Zarr is packed in a way that cannot be read ({0})": "この Zarr の縮め方（{0}）には対応していません", "this Zarr has no list of its contents; add &variable=NAME to this page's address": "この Zarr には中身の一覧がありません。頁の URL に &variable=変数名 を付けてください",
 	"{0}: a Gaussian splat scene, {1} splats": "{0}：ガウシアンスプラット（{1} 個）", "the .ply is a mesh, not a Gaussian splat": "この .ply は面の模型で、ガウシアンスプラットではありません",
 	"{0}: a point cloud, {1} points": "{0}：点群（{1} 点）", "{0}: a point cloud, {1} points. The file has no coordinate system, so it is placed in Japan's plane rectangular zone {2} (EPSG:{3})": "{0}：点群（{1} 点）。座標系が書かれていないので、平面直角座標の {2} 系（EPSG:{3}）として置きました", "the file has no coordinate system. Look at its place on the map first, or add ?crs=EPSG:6677 to this page's address": "座標系が書かれていません。先に地図でその場所の近くを表示してから開くか、この頁の URL に ?crs=EPSG:6677 のように付けてください", "too many points; convert it to COPC (.copc.laz)": "点が多すぎます。COPC（.copc.laz）に変換すると開けます"
@@ -52,6 +52,8 @@ export const fitTiles = (m: Mercator, width: number, height: number): ReturnType
 /** URL から開く口。stay＝視点を動かさない */
 export interface Openers { cloud(copc: string, credit: string | undefined, stay: boolean): Promise<void>; /** ファイルかフィーチャーサービス。at＝模型を置く所と、向き・倍率 */ url(url: string, at: { lon: number; lat: number; heading: number; scale: number } | null, stay: boolean): Promise<void>; /** 3D Tiles の tileset.json か I3S の SceneServer */ tree(ask: TreeAsk, credit: string | undefined, stay: boolean): Promise<void> }
 type Remote = { name: string; tree: TreeAsk; credit?: string; stay: boolean } | { name: string; copc: string; credit?: string; stay: boolean } | { name: string; g: string; spot: Parameters<Openers["url"]>[1]; stay: boolean };
+/** Cesium のスタイル（?t3dstyle=） */
+const getStyle = async (spec: string): Promise<unknown> => { const r = await fetch(remote(spec, location.href), { credentials: "omit", referrerPolicy: "no-referrer" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
 export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画面の下の知らせ */ say: (text: string) => void, /** 設定の画面を閉じる */ back: () => void): Openers {
 	const t = (s: string, ...v: unknown[]): string => (lang === "ja" && JA[s] || s).replace(/\{(\d)\}/g, (_, i) => String(v[+i]));
 	const input = make("input", { type: "file", hidden: true }), open = make("button", { type: "button", textContent: t("Open a file") }), shut = make("button", { type: "button", hidden: true }), lift = make("button", { type: "button", hidden: true }), grids = make("span", { className: "grids", hidden: true }), zone = make("div", { id: "dropzone", hidden: true, textContent: t("Drop GIS files here") });
@@ -66,7 +68,15 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 		const pick = (label: string, l: [string, string][], now: string, f: (v: string) => void): HTMLElement => { const s = make("select", { ariaLabel: t(label) }); s.replaceChildren(...l.map(([value, textContent]) => make("option", { value, textContent }))); s.value = now; s.onchange = () => f(s.value); const b = make("label", { textContent: t(label) + " " }); b.append(s); return b; };
 		grids.replaceChildren(pick("Look", [["volume", t("Fog")], ["blocks", t("Blocks")], ["iso", t("Surface")]], v.mode, m => { v.mode = m as Mode; }), ...v.grid.vars.length > 1 ? [pick("Variable", v.grid.vars.map(n => [n, n]), v.grid.vars[0], again)] : []);
 	};
-	const show = (): void => { grids.hidden = !(globe.swarm instanceof Voxels); const name = globe.local?.name ?? player.timed?.name ?? (model || followed); shut.hidden = !name; shut.textContent = name ? t("Close {0}", name) : ""; const m = globe.mercator; lift.hidden = !m; lift.textContent = m ? t("Close {0}", m.name) : ""; };
+	/** 3D Tiles の、色分けに使う属性を選ぶ欄。数で塗っている間は、色の幅も出す */ const tinted = (s: Tileset, styled: unknown): void => {
+		s.told = why => {
+			if (globe.swarm !== s) return; if (why) { styled = undefined; tell(t("Could not use the style: {0}", why.replace(/^style: /, ""))); } const { names, range } = s.legend, now = s.scheme && ("by" in s.scheme ? "." + s.scheme.by : "style") || ""; if (!names.length && !styled) return;
+			const pick = make("select", { ariaLabel: t("Colour by") }), label = make("label", { textContent: t("Colour by") + " " }), n = (v: number): string => v.toLocaleString(lang, { maximumSignificantDigits: 4 }); pick.replaceChildren(make("option", { value: "", textContent: t("Original colours") }), ...styled ? [make("option", { value: "style", textContent: t("Style file") })] : [], ...names.map(k => make("option", { value: "." + k, textContent: k }))); pick.value = now;
+			pick.onchange = () => s.paint(pick.value === "" ? null : pick.value === "style" ? { style: styled } : { by: pick.value.slice(1) }); label.append(pick); const bar = make("span", { className: "ramp" }); if (range) bar.append(n(range[0]), make("i", {}), n(range[1])); grids.replaceChildren(label, ...range ? [bar] : []); grids.hidden = false;
+		};
+		if (styled) s.paint({ style: styled }); s.told();
+	};
+	const show = (): void => { grids.hidden = !(globe.swarm instanceof Voxels || globe.swarm instanceof Tileset && (globe.swarm.legend.names.length || globe.swarm.scheme)); const name = globe.local?.name ?? player.timed?.name ?? (model || followed); shut.hidden = !name; shut.textContent = name ? t("Close {0}", name) : ""; const m = globe.mercator; lift.hidden = !m; lift.textContent = m ? t("Close {0}", m.name) : ""; };
 	const go = (v: { lon: number; lat: number; zoom: number }): void => { const to = { ...v, pitch: 0, bearing: 0 }; void (globe.body === "earth" ? globe.flyTo(to) : globe.goTo("earth", to)); };
 	/** 追っているサービスの名前 */ let followed = "";
 	const seen = (): Box | null => {   // 画面の縁と中の地点を囲む。球の外が見える＝決まらない
@@ -121,7 +131,7 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 				tell(i.guess ? t("{0}: a point cloud, {1} points. The file has no coordinate system, so it is placed in Japan's plane rectangular zone {2} (EPSG:{3})", i.name, count(i.count), i.guess, 6668 + i.guess) : t("{0}: a point cloud, {1} points", i.name, count(i.count))); if (!stay) go(fit(i.bounds, innerWidth, innerHeight, 18)); return done();
 			}
 			if (m.type === "tree") {
-				worker = null; player.show(null); put(null); const { info: i } = m, s = new Tileset(globe, w, i, m.first, small, lookOf(new URLSearchParams(location.search)), lang, "tree" in file ? file.credit : "g" in file ? new URL(file.g).host : undefined); w.onmessage = ({ data }: MessageEvent<TreeReport>) => s.heard(data); w.onerror = e => console.warn(e.message); model = i.name; globe.setSwarm(s); show();
+				worker = null; player.show(null); put(null); const { info: i } = m, s = new Tileset(globe, w, i, m.first, small, lookOf(new URLSearchParams(location.search)), lang, "tree" in file ? file.credit : "g" in file ? new URL(file.g).host : undefined); w.onmessage = ({ data }: MessageEvent<TreeReport>) => s.heard(data); w.onerror = e => console.warn(e.message); model = i.name; globe.setSwarm(s); tinted(s, undefined); show(); const look = new URLSearchParams(location.search).get("t3dstyle"); if (look) void getStyle(look).then(j => { if (globe.swarm === s) tinted(s, j); }, e => tell(t("Could not use the style: {0}", String(e?.message ?? e))));
 				tell(t("{0}: 3D tiles, read as you move", i.name)); if (!stay && i.bounds) go(fit(i.bounds, innerWidth, innerHeight, 18)); return done();
 			}
 			if (m.type !== "done") return;

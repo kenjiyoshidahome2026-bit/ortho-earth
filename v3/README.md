@@ -180,7 +180,9 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 読める中身：b3dm・i3dm（5,000 個まで）・pnts（Draco も）・cmpt・GLB・glTF（点・Draco・meshopt・別のファイルの絵も）、外の tileset、複数の中身、implicit tiling（1.1 と 1.0 の拡張）。I3S は 1.6 からの 3D オブジェクトと統合メッシュで、経緯度の物。形は縮めていない方を読む。
 - 高さ：どちらも、書いてある高さが楕円体からの物なら EGM96（`drop/egm96.bin`）で標高に直す（v2 の URL の口は直さない）。`&t3dh=<m>` を付けると v2 と同じく、直さずにその分を足す。
 - 絵を貼った、向き（法線）の無い面は、どこも同じ明るさで描く。
-- 地図の建物は消えない（v2 と同じ）。v2 に在って、まだ無い物：スタイルと属性（押しても札は出ない）、ボクセル、建物ごとの接地（`&i3sground=terrain`）。
+- 地図の建物は消えない（v2 と同じ）。v2 に在って、まだ無い物：建物ごとの接地（`&i3sground=terrain`）、絵に書いた地物の番号（写真測量の分類）、implicit の subtree に書いた値。
+- 属性（`drop/traits.ts`）：batch table（階層つきも）と `EXT_mesh_features`・`EXT_structural_metadata`、tileset・組・タイル・中身の metadata を読む。押した地物が青くなり、属性の札が出る。当たりは worker が、属性の在る中身の頂点の控え（`drop/kept.ts`。GPU に置く分とほぼ同じメモリ）で調べる。点群の点は押せない。I3S の属性は読まない（v2 と同じ）。
+- 色分け：設定の「ファイル」の「色分け」で属性を選ぶ。数は小さい順に紫から黄（幅は読んだ分から決まる）、字は 10 色。`&t3dstyle=<style.json の URL>` で Cesium の 3D Tiles Styling（`color`・`show`・`defines`）も使える（`drop/tint.ts`）。正規表現・`vec`・`pointSize` は読まず、半透明は不透明で描く。出さない地物は 1 点に潰すので、影も落とさない。
 
 ### Gaussian splat
 
