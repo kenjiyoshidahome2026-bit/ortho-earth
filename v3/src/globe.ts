@@ -294,7 +294,7 @@ export class Globe {
 	setSheet(id: string, l: Local | null, propsOf: (index: number) => Feature["props"] = () => ({})): void { if (this.dead) return; this.unpick(); if (l) this.sheets.set(id, propsOf); else if (!this.sheets.delete(id)) return; if (l) this.overlays_ = true; const tiles = this.sites.get("earth")!.tiles!; tiles.setSheet(id, l); tiles.setOver(this.overlays); this.told(); }
 	private get veils(): Veil | undefined {
 		const all = [...this.overlays_ ? [this.swarm_?.veil, ...[...this.extras].map(e => e.veil)] : [], this.veil_].filter(v => !!v); if (all.length < 2) return all[0]; const over = all.filter(v => v.over);
-		return { prepare: (...q) => all.forEach(v => v.prepare(...q)), draw: (...q) => all.forEach(v => v.draw(...q)), ...over.length ? { over: (...q: Parameters<NonNullable<Veil["over"]>>) => over.forEach(v => v.over!(...q)) } : {} };
+		return { prepare: (...q) => all.forEach(v => v.prepare(...q)), draw: (...q) => all.forEach(v => v.draw(...q)), ...over.length ? { over: (...q: Parameters<NonNullable<Veil["over"]>>) => over.forEach(v => v.over!(...q)), apart: over.some(v => v.apart) } : {} };
 	}
 	private swarm_: Swarm | null = null;
 	/** 点群（1 つだけ。前の物は片付ける）。null＝外す */

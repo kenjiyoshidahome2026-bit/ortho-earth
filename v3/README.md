@@ -361,6 +361,8 @@ await data.addH3(points, { res: 7, extrude: { height: ["*", ["get", "count"], 10
 - **地面に貼る物**：`polygons`・`paths`・升目（`grid`・`mesh`・`geohash`・`quadkey`・`s2`・`h3`）・等高線。開いたファイルと同じ道（GeoPBF）を通る。
 - **立てる物**：`columns`、`getElevation` のある `polygons`、`extrude` のある升目。不透明。
 - `layer.pick(x, y)` と `data.pick(x, y)` は、渡したデータの 1 つ（`object`）を返す。地図で押した時は、いつもの出来事 `feature` に `from`（層の名前）と `index` が付く。
+- **立体の層**（`data/scene.ts`）：`sceneKinds(data)` を呼ぶと、`addData` の `kind` に `instanced`（同じ形をたくさん）・`billboards`（立つ絵）・`labels3d`（立体の字）が増える。名前と読み方は V2 の `@ortho-earth/scene` と同じ。
+- **three.js**（`data/three.ts`）：`addThree(globe, { origin, setup(THREE, scene, h), update(dt, h) })`。地図の GPUDevice を使い、地図の奥行きで隠れる。単位は m で、x＝東・y＝北・z＝上。V2 と違い、いつも WebGPU で描き、`setup` は頁と同じ所（worker でなく）で動く。`update` が `true` を返す間、描き続ける。three は使う時だけ読む。
 - 自分の種類は `data.kinds.set(名前, (globe, data, options) => layer)`。GPU で描くなら `globe.addExtra({ veil, hit })`、地面に貼るなら `globe.setSheet`。
 
 ## MapLibre 風の口（`maplibre/`・オプション）
