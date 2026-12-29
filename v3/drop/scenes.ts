@@ -11,7 +11,7 @@ export interface Step {
 	/** 着く所。null＝動かない（紙の札だけの行） */ to: View | null; how: How; /** かける秒（無ければ自動）。path は、着くまでの点とその区間の秒 */ travel?: number; path?: { to: View; travel?: number }[]; /** 先にここへ飛び、1 秒見せてから to へ切り替える */ pre?: View;
 	hold?: number; words: Record<string, string>; sub?: Words; look: "top" | "lower" | "center" | "pin"; slide?: string; slideHold?: number; mobile?: number; time?: string; /** 止まっている間の動き：向き・傾き（度）・ズームの増分 */ orbit: number; rise: number; push: number;
 }
-export interface Script { title: string; hold: number; slideHold: number; mobile: number; wait: boolean; light: boolean | null; date?: string; utcOffset?: number; opening: Title | null; ending: Title | null; credit?: Words; steps: Step[]; /** ズームが画面の高さ 1 画素の時の値（KML は距離で書いてある） */ range?: boolean }
+export interface Script { title: string; hold: number; slideHold: number; mobile: number; wait: boolean; light: boolean | null; /** 夜は建物の窓を灯す（V2 と同じく、light の台本では入る。light.cityLights: false で切る） */ windows: boolean; date?: string; utcOffset?: number; opening: Title | null; ending: Title | null; credit?: Words; steps: Step[]; /** ズームが画面の高さ 1 画素の時の値（KML は距離で書いてある） */ range?: boolean }
 
 const num = (v: unknown): number | undefined => typeof v === "number" && Number.isFinite(v) ? v : undefined, secs = (v: unknown): number | undefined => { const n = num(v); return n !== undefined && n >= 0 ? Math.min(n, 3600) : undefined; };
 const view = (v: unknown): View | null => { const h = typeof v === "string" ? parseHash(v) : null; return h && Math.abs(h.lat) <= 90 ? { lon: wrapLon(h.lon), lat: h.lat, zoom: h.zoom, pitch: h.pitch, bearing: h.bearing } : null; };
@@ -34,7 +34,7 @@ export function readScript(o: Record<string, unknown>): Script | null {
 		steps.push({ to, how, travel, path, pre: how === "fly" ? view(r.pre) ?? undefined : undefined, hold: secs(r.hold), words: Object.fromEntries(Object.entries(r).filter((e): e is [string, string] => typeof e[1] === "string" && /^(title|caption|[a-z]{2,3})$/.test(e[0]) && e[0] !== "via" && e[0] !== "pre" && e[0] !== "sub")), sub: words(r.sub), look: (["lower", "center", "pin"] as const).find(k => k === r.look) ?? "top", slide, slideHold: secs(r.slideHold), mobile: num(r.mobile), time: typeof r.time === "string" ? r.time : undefined, orbit: num(r.orbit) ?? 0, rise: num(r.rise) ?? 0, push: num(r.push) ?? 0 });
 	}
 	if (!steps.length) return null;
-	return { title: typeof o.title === "string" ? o.title : "", hold: secs(o.hold) ?? 3, slideHold: secs(o.slideHold) ?? 4, mobile: num(o.mobile) ?? 0, wait: o.waitLoading === true, light: !!o.light, date: typeof o.date === "string" ? o.date : undefined, utcOffset: num(o.utcOffset), opening: title(o.opening), ending: title(o.ending), credit: words(o.credit), steps };
+	return { title: typeof o.title === "string" ? o.title : "", hold: secs(o.hold) ?? 3, slideHold: secs(o.slideHold) ?? 4, mobile: num(o.mobile) ?? 0, wait: o.waitLoading === true, light: !!o.light, windows: !!o.light && (o.light as { cityLights?: unknown }).cityLights !== false, date: typeof o.date === "string" ? o.date : undefined, utcOffset: num(o.utcOffset), opening: title(o.opening), ending: title(o.ending), credit: words(o.credit), steps };
 }
 
 /** "HH:MM" か日付つきの時刻 → ms。土地の時刻（offset 時間）で書いてある */
@@ -115,5 +115,5 @@ export function readTour(kml: string): Script | null {
 		if (m[1] === "Wait") { land(); if (steps.length) steps.at(-1)!.hold! += secs; continue; } const to = seen(body); if (!to) continue;
 		if (!steps.length) add(to, "cut"); else if (text(body, "flyToMode") === "smooth") via.push({ to, travel: secs || undefined }); else { land(); add(to, "fly"); }
 	}
-	land(); const i = tour.indexOf("<Playlist"); return steps.length ? { title: text(i < 0 ? tour : tour.slice(0, i), "name"), hold: 0, slideHold: 4, mobile: 0, wait: false, light: null, opening: null, ending: null, steps, range: true } : null;
+	land(); const i = tour.indexOf("<Playlist"); return steps.length ? { title: text(i < 0 ? tour : tour.slice(0, i), "name"), hold: 0, slideHold: 4, mobile: 0, wait: false, light: null, windows: false, opening: null, ending: null, steps, range: true } : null;
 }
