@@ -9,7 +9,7 @@ import type { V3 } from "./math.ts";
 import type { Mercator } from "./mercator.ts";
 import type { Local } from "./overlay.ts";
 import type { Street } from "./streets.ts";
-import { BUILDINGS, SOLIDS, STREET_ORDERS, TREES, WIRES } from "./style.ts";
+import { BUILDINGS, LITE, SOLIDS, STREET_ORDERS, TREES, WIRES } from "./style.ts";
 import type { Answer, Ask, Job, Jobs, Place } from "./worker.ts";
 
 /** cover＝同じ番地の建物の、描かない三角形 */
@@ -40,6 +40,8 @@ export class Tile {
 	}
 	children(): Tile[] { return this.kids ??= [0, 1, 2, 3].map(i => new Tile(this.order + 1, this.npix * 4 + i, this)); }
 	setRange(min: number, max: number): void { this.min = min; this.max = max; }
+	/** 起伏（m）。地面が届く前は、大きい数 */
+	get relief(): number { return this.heights ? this.max - this.min : Infinity; }
 	/** 標高の幅。自分がまだなら、作り終えた一番近い祖先の幅 */
 	range(): [number, number] { let t: Tile = this; while (!t.heights && t.parent) t = t.parent; return [t.min, t.max]; }
 	/** 包む球 */
@@ -84,6 +86,7 @@ export class Tiles {
 	readonly roots = Array.from({ length: 12 }, (_, f) => new Tile(0, f, null));
 	readonly pool: Workers;
 	placeOrders: number[] = []; mapOrders: number[] = []; world = false; satellite = false; /** 重ねるデータも描く */ over = false; /** その中身の版 */ private edition = 1; /** 開いたファイルに、地面に立てる面が在る */ private stands = false; /** 今埋めようとしている段 */ private need = 0; buildingOrder = -1; /** 建物の束の目録をまだ読んでいない */ unread = false; powerOrder = -1;
+	/** 低スペックモード：注視点より遠い地面ほど、粗い段で描く */ lite = false;
 	private o: TilesOptions; private frame = 0; private wants: Want[] = []; private spare = new Set<Tile>(); private ahead: Want[] | null = null; private landed: (() => void)[] = [];
 	private live = new Set<Tile>(); private bytes = 0;
 	constructor(o: TilesOptions) { this.o = o; this.pool = new Workers(o.workers); }
@@ -120,7 +123,7 @@ export class Tiles {
 			t.used = this.frame;
 			const d = near(s), slant = eye.flat ? 1 : Math.min(1, Math.abs(dot(unit(sub(eye.pos, t.center)), unit(t.center))) + 0.02);
 			// 段 0 の絵は引いた時だけ（地球は湖の無い素の絵・他の星は標高が無いことが在る）
-			const fine = t.order >= this.o.maxOrder || (t.order > 0 || zoom < this.o.whole) && (even >= 0 ? t.order >= even : tileSide(t.order) * px / d * slant ** 0.35 <= SPLIT);
+			const fine = t.order >= this.o.maxOrder || (t.order > 0 || zoom < this.o.whole) && (even >= 0 ? t.order >= even : tileSide(t.order) * px / d * slant ** 0.35 * (this.lite && d > eye.dist ? (eye.dist / d) ** LITE.far : 1) <= SPLIT);
 			if (!fine) {
 				let all = true;
 				for (const k of t.children()) if (!visit(k)) all = false;

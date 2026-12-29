@@ -42,6 +42,10 @@ try {
 		streets: [{ lon: clon, lat: clat, zoom: 15.8, pitch: 35, bearing: 25 }],
 		town: [{ lon: clon, lat: clat, zoom: 14.6, pitch: 0, bearing: 0 }, () => green("the park is green")],
 		city: [{ lon: clon, lat: clat, zoom: 16.4, pitch: 58, bearing: 30 }],
+		// 低スペックモード：描く量が減り、手前の街は残る
+		lite: [{ lon: clon, lat: clat, zoom: 16.4, pitch: 58, bearing: 30 }, async () => {
+			const r = await page.evaluate(async () => { const g = window.globe, read = () => last.getContext("2d").getImageData(0, last.height * 0.5, last.width, last.height * 0.5).data; g.setLite(false); await window.shot(null); const full = g.gpu.load, a = read(); g.setLite(true); await window.shot(null); const less = g.gpu.load, b = read(); g.setLite(false); let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) > 40) n++; return [less / full, n / (a.length / 4)]; });
+			assert.ok(r[0] < 0.7, `it draws ${(r[0] * 100).toFixed(0)}%`); assert.ok(r[1] < 0.05, `${(r[1] * 100).toFixed(1)}% of the near half differs`); }],
 		street: [{ lon: clon + 0.002, lat: clat, zoom: 18.6, pitch: 35, bearing: -20 }],
 		avenue: [{ lon: clon - 480 / 90400, lat: clat + 300 / 111000, zoom: 19, pitch: 62, bearing: 8 }, async () => {
 			const p = await page.evaluate(([lon, lat]) => window.globe.project([lon, lat], 9), [clon - 471 / 90400, clat + 308 / 111000]); assert.ok(p, "a tree is in view"); }],

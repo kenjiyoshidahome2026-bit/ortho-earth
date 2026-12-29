@@ -28,6 +28,34 @@ const WORDS = {
 	ur: ["تاریخ اور وقت", "سیٹلائٹ تصاویر", "سورج کی روشنی", "ڈبل کلک", "فریم پر زوم", "شمال اوپر، ہموار", "ہموار عالمی نقشہ", "ماخذ اور نوٹس"],
 	he: ["תאריך ושעה", "תמונות לוויין", "אור השמש", "לחיצה כפולה", "התקרבות למסגרת", "צפון למעלה, שטוח", "מפת עולם שטוחה", "מקורות והערות"],
 };
+/** 低スペックモード：[名前, 説明] */
+const LITE = {
+	ja: ["低スペックモード", "遠くの建物と木を減らして、動きをなめらかにする"],
+	zh: ["低配置模式", "减少远处的建筑和树木，使移动更流畅"],
+	ko: ["저사양 모드", "먼 곳의 건물과 나무를 줄여 더 부드럽게 움직입니다"],
+	fr: ["Mode allégé", "Moins de bâtiments et d’arbres au loin, pour plus de fluidité"],
+	de: ["Sparmodus für schwache Geräte", "Weniger entfernte Gebäude und Bäume für flüssigere Bewegung"],
+	es: ["Modo ligero", "Menos edificios y árboles lejanos, para un movimiento más fluido"],
+	pt: ["Modo leve", "Menos edifícios e árvores distantes, para um movimento mais fluido"],
+	it: ["Modalità leggera", "Meno edifici e alberi lontani, per un movimento più fluido"],
+	nl: ["Lichte modus", "Minder verre gebouwen en bomen, voor vloeiendere beweging"],
+	pl: ["Tryb lekki", "Mniej odległych budynków i drzew, by ruch był płynniejszy"],
+	ru: ["Облегчённый режим", "Меньше дальних зданий и деревьев для более плавного движения"],
+	uk: ["Полегшений режим", "Менше далеких будівель і дерев для плавнішого руху"],
+	hu: ["Könnyített mód", "Kevesebb távoli épület és fa a simább mozgásért"],
+	sv: ["Lätt läge", "Färre avlägsna byggnader och träd för mjukare rörelse"],
+	tr: ["Hafif mod", "Daha akıcı hareket için uzaktaki bina ve ağaçları azaltır"],
+	el: ["Ελαφριά λειτουργία", "Λιγότερα μακρινά κτίρια και δέντρα για πιο ομαλή κίνηση"],
+	id: ["Mode ringan", "Lebih sedikit bangunan dan pohon jauh agar gerakan lebih mulus"],
+	vi: ["Chế độ nhẹ", "Bớt nhà và cây ở xa để chuyển động mượt hơn"],
+	th: ["โหมดเครื่องสเปกต่ำ", "ลดอาคารและต้นไม้ที่อยู่ไกลเพื่อให้เคลื่อนไหวลื่นขึ้น"],
+	bn: ["হালকা মোড", "মসৃণ চলাচলের জন্য দূরের ভবন ও গাছ কমায়"],
+	hi: ["हल्का मोड", "सहज गति के लिए दूर की इमारतें और पेड़ कम करता है"],
+	ar: ["الوضع الخفيف", "مبانٍ وأشجار بعيدة أقل لحركة أكثر سلاسة"],
+	fa: ["حالت سبک", "ساختمان‌ها و درختان دور کمتر برای حرکت روان‌تر"],
+	ur: ["ہلکا موڈ", "ہموار حرکت کے لیے دور کی عمارتیں اور درخت کم"],
+	he: ["מצב קל", "פחות בניינים ועצים רחוקים לתנועה חלקה יותר"],
+};
 // 計器の盤（app/status.ts）。Tilt・Copied は v2 の訳を使う
 const HUD = ["HUD (instruments)", "Eye altitude", "Sun altitude", "Pointer", "Performance", "Memory", "Loading", "Copy", "Elevation"], HUD_WORDS = {
 	ja: ["HUD（計器）", "目の高さ", "太陽の高さ", "ポインター", "描画の様子", "メモリー", "読み込み", "コピー", "標高"],
@@ -58,6 +86,7 @@ const HUD = ["HUD (instruments)", "Eye altitude", "Sun altitude", "Pointer", "Pe
 };
 for (const lang of Object.keys(ui)) {
 	HUD.forEach((k, i) => { ui[lang][k] = HUD_WORDS[lang][i]; });
+	[ui[lang]["Low-spec mode"], ui[lang]["Fewer distant buildings and trees, for smoother motion"]] = LITE[lang];
 	KEYS.forEach((k, i) => { ui[lang][k] = WORDS[lang][i]; });
 	for (const [app, k] of [["apps/himekuri/i18n/lang/himekuri", "Settings"], ["packages/geoedit/i18n/lang", "Close"]]) { const w = read(new URL(`../../${app}/${lang}.json`, import.meta.url))[k]; if (w) ui[lang][k] = w; }
 	// 操作法：v2 の操作の札の文（「ドラッグ＝<b>移動</b>」）を、手の動きと、起きる事に分ける

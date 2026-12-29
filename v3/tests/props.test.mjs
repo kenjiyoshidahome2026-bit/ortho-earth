@@ -2,12 +2,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cellOf, lonLatToNest, lonLatToXYF } from "equaltiles";
-import { CHUNK, buildBuildings } from "../src/buildings.ts";
+import { CHUNK, STEPS, buildBuildings } from "../src/buildings.ts";
 import { Data, Heights } from "../src/data.ts";
-import { GRID, GROUND_STRIDE, TEX, tileCenter } from "../src/ground.ts";
+import { GRID, GROUND_STRIDE, TEX, gridIndices, tileCenter } from "../src/ground.ts";
 import { ROUND, buildLines, thin } from "../src/lines.ts";
 import { ecef, len, sub, tilePoint, tileSide } from "../src/math.ts";
-import { MODELS, TOWER, buildPower, buildTrees, models } from "../src/props.ts";
+import { MODELS, PLOT, TOWER, buildPower, buildTrees, models } from "../src/props.ts";
 
 const O = 12, ID = lonLatToNest(139.7, 35.7, O), SIDE = tileSide(O), at = tilePoint(O, ID);
 const feature = (type, props, ...parts) => { const p = parts.map(q => Float32Array.from(q)), xs = p.flatMap(q => [...q].filter((_, i) => !(i & 1))), ys = p.flatMap(q => [...q].filter((_, i) => i & 1)); return { type, props, parts: p, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }; };
@@ -18,7 +18,7 @@ const items = p => Array.from({ length: p.items.byteLength / 28 }, (_, i) => { c
 const place = (x, y, h) => sub(ecef(...at(x, y), h), tileCenter(O, ID));
 
 test("型は高さ 1 に収まり、番号ごとに並ぶ", () => {
-	const { vertices, ranges } = models(); assert.equal(ranges.length, MODELS); assert.equal(ranges.at(-1)[0] + ranges.at(-1)[1], vertices.length / 6);
+	const { vertices, ranges } = models(); assert.equal(ranges.length, MODELS + 2); assert.equal(ranges.at(-1)[0] + ranges.at(-1)[1], vertices.length / 6);
 	for (let i = 0; i < vertices.length; i += 6) { assert.ok(vertices[i + 2] > -0.01 && vertices[i + 2] < 1.01); assert.ok(Math.abs(Math.hypot(...vertices.subarray(i + 3, i + 6)) - 1) < 1e-5); }
 });
 test("木：足元の標高は点の順・道からはよける・水の上と道に挟まれた所には立てない", async () => {
@@ -89,4 +89,20 @@ test("建物の目録は 1 度だけ読む。読めなければ、次に頼ま�
 		up = true; const [a, b] = await Promise.all([data.houses(), data.houses()]); assert.equal(a, b); assert.deepEqual([a.order, a.attribution, a.sources, a.problems], [12, ["A"], { x: { name: "X" } }, []]);
 		const n = asked.length; await data.houses(); assert.equal(asked.length, n);
 	} finally { globalThis.fetch = real; }
+});
+test("建物：升の中は大きい棟から並び、段ごとの三角形の数が合う", async () => {
+	const box = (x, height) => feature(2, { height, ground: 10 }, [x, 0.1, x + 1 / SIDE, 0.1, x + 1 / SIDE, 0.1 + 1 / SIDE, x, 0.1 + 1 / SIDE]);
+	const b = await buildBuildings(fake({ buildings: async () => new Map([["buildings", layer(box(0.02, 5), box(0.04, 70), box(0.06, 12))]]) }), O, ID), one = b.indices.length / 3;
+	assert.equal(b.chunks.length, CHUNK); assert.deepEqual([...b.steps].map(n => n / one), STEPS.map(s => [5, 70, 12].filter(h => h >= s).length));
+	assert.equal(Math.round(b.vertices[b.indices[0] * 5 + 4]), 70);
+});
+test("木：升のまとまりは、木を漏れなく分け、包む球からはみ出さない", async () => {
+	const spots = Array.from({ length: 40 }, (_, i) => [0.05 + i % 8 * 0.12, 0.05 + Math.floor(i / 8) * 0.18]);
+	const p = await buildTrees(fake({ buildings: async () => new Map([["trees", layer(...spots.map((s, i) => feature(0, { kind: i % 2, h: 10, d: 4, ground: 5 }, s)))]]) }), O, ID), t = items(p); let next = 0;
+	for (let i = 0; i < p.plots.length; i += PLOT) { const [first, count, x, y, z, r] = p.plots.subarray(i, i + PLOT); assert.equal(first, next); next += count; for (const q of t.slice(first, next)) assert.ok(len(sub(q.at, [x, y, z])) + q.height <= r); }
+	assert.equal(next, 40);
+});
+test("地面：1 つおきの添字は、同じ範囲を 1/4 の三角形で覆う", () => {
+	const n = GRID + 1, area = idx => { let s = 0; for (let i = 0; i < idx.length; i += 3) { const [a, b, c] = idx.subarray(i, i + 3); if (Math.max(a, b, c) >= n * n) continue; const p = k => [k % n, Math.floor(k / n)], [A, B, C] = [p(a), p(b), p(c)]; s += Math.abs((B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])) / 2; } return s; };
+	const all = gridIndices(), half = gridIndices(2); assert.equal(area(all), GRID ** 2); assert.equal(area(half), GRID ** 2); assert.ok(half.length < all.length / 3); assert.ok(Math.max(...half) < n * n + 4 * n);
 });
