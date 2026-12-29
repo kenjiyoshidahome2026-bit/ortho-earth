@@ -63,8 +63,11 @@ export const LAKES_TO = 7;
 export const MODELS3 = { from: 17, range: 800, max: 24, bytes: 48e6, triangles: 1.5e6 };
 export const BUILDINGS = { from: 16, rise: [16, 17] as const, tall: 150, range: 5, maxTiles: 60, /** 一番高い棟（m）＝選ぶ時に、どのタイルを調べるか */ highest: 900, defaultHeight: 10, /** 立つ前の足形を、何 m 手前の物として地面と比べるか */ lift: 3 };
 
-/** 影：濃さと色・太陽の高さがこの間（度）で現れる・傾けた時に遠くの 1 枚が延びる割合（注視点までの距離の倍）・範囲の余り（倍）・範囲に見込む起伏の割合・影の絵の 1 辺（力の足りない端末）・届いた建物の影を足す間隔（ms） */
-export const SHADOW = { alpha: 0.36, color: "#232c48", low: [1, 5] as const, reach: 1.8, spare: 1.2, relief: 0.35, size: 2048, small: 1024, every: 120 };
+/** 影：日陰の色の倍率・太陽の高さがこの間（度）で現れる（日の入りの側では、同じ割合で日なたも影の色へ沈む＝影が消えた時には全部が日陰）・傾けた時に遠くの 1 枚が延びる割合（注視点までの距離の倍）・範囲の余り（倍）・範囲に見込む起伏の割合・影の絵の 1 辺（力の足りない端末）・届いた建物の影を足す間隔（ms） */
+export const SHADOW = { tone: [0.69, 0.706, 0.752], low: [0.3, 5] as const, reach: 1.8, spare: 1.2, relief: 0.35, size: 2048, small: 1024, every: 120 };
+
+/** 朝焼け・夕焼け：太陽の高さ（正弦）がこの間で色付く（始まりは約 17 度）・日なたの色の倍率・日陰の色の倍率（影もこの色）・建物の、どの面にも当たる光・太陽を向いた面の光・空の低い所と、その上の色 */
+export const GOLDEN = { sun: [0.04, 0.3] as const, light: [1.03, 0.92, 0.77], shade: [0.635, 0.61, 0.705], wall: [0.85, 0.79, 0.89], beam: [2.1, 1.45, 0.8], sky: "#f59a55", high: "#c9788c" } as const;
 
 /** 木：育つ zoom の区間（真上からは出さない）・色（薄めに）・道と水の線の半分の幅（m・ここへは立てない） */
 export const TREES = { grow: [17.6, 18.2] as const, conifer: [0.82, 0.89, 0.79], broadleaf: [0.86, 0.92, 0.82], clear: { highway: 7, major_road: 5, minor_road: 3.5, path: 1.5, rail: 3, river: 6, canal: 4, stream: 2, ditch: 1, drain: 1 } as Record<string, number> };

@@ -31,4 +31,4 @@ test("panning a little further replaces only the near map", () => {
 	const p = along(ecef(LON, LAT), n, 300), old = look().pos, far = (a, e) => { const r = sunRows(a, e), q = clip(r, e, p); return [q[0] * r[12] + r[14], q[1] * r[13] + r[15], q[2]]; };
 	far(w, old).forEach((v, i) => assert.ok(Math.abs(v - far(next, eye.pos)[i]) < 1e-6, "the far map still reads the same"));
 });
-test("no shadow at night, full by day", () => { assert.equal(sunStrength(sunAt(0.5, 90), u), 0); assert.equal(sunStrength(sunAt(-20, 90), u), 0); assert.equal(sunStrength(sunAt(6, 120), u), 1); });
+test("no shadow at night, full by day", () => { assert.equal(sunStrength(sunAt(0.2, 90), u), 0); assert.ok(sunStrength(sunAt(2, 90), u) > 0.1, "long shadows are still there near sunset"); assert.equal(sunStrength(sunAt(-20, 90), u), 0); assert.equal(sunStrength(sunAt(6, 120), u), 1); });

@@ -81,10 +81,10 @@ export class Gpu {
 		const kindLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: { hasDynamicOffset: true, minBindingSize: 16 } }] });
 		const vec3 = (loc: number, offset = 0): GPUVertexAttribute => ({ shaderLocation: loc, offset, format: "float32x3" });
 		const vec4 = (loc: number, offset = 0): GPUVertexAttribute => ({ shaderLocation: loc, offset, format: "float32x4" });
-		const pipe = (code: string, layouts: GPUBindGroupLayout[], buffers: GPUVertexBufferLayout[], depth: boolean, over = false, stencil?: GPUStencilFaceState, topology: GPUPrimitiveTopology = over ? "triangle-strip" : "triangle-list", add = false) => {
+		const pipe = (code: string, layouts: GPUBindGroupLayout[], buffers: GPUVertexBufferLayout[], depth: boolean, over = false, stencil?: GPUStencilFaceState, topology: GPUPrimitiveTopology = over ? "triangle-strip" : "triangle-list", add = false, /** 描いてある色に掛ける */ times = false) => {
 			const module = device.createShaderModule({ code });
 			return (count: Samples) => device.createRenderPipelineAsync({
-				layout: device.createPipelineLayout({ bindGroupLayouts: layouts }), vertex: { module, buffers }, fragment: { module, targets: [{ format: this.format, ...(over ? { blend: { color: { srcFactor: "src-alpha", dstFactor: add ? "one" : "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } as GPUBlendState } : {}) }] },
+				layout: device.createPipelineLayout({ bindGroupLayouts: layouts }), vertex: { module, buffers }, fragment: { module, targets: [{ format: this.format, ...(times ? { blend: { color: { srcFactor: "dst", dstFactor: "zero" }, alpha: { srcFactor: "zero", dstFactor: "one" } } as GPUBlendState } : over ? { blend: { color: { srcFactor: "src-alpha", dstFactor: add ? "one" : "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } as GPUBlendState } : {}) }] },
 				// 地面も裏を捨てる：地球の向こう側の細かいタイルが、まだ届かない所の下敷きより先に画素を取り、内側から透けて見えるのを防ぐ
 				primitive: { topology, cullMode: topology === "triangle-list" && (over || stencil) ? "back" : "none", frontFace: over && !stencil ? "cw" : "ccw" }, multisample: { count },
 				depthStencil: { format: this.depthFormat, depthWriteEnabled: depth, depthCompare: depth ? "greater" : "greater-equal", stencilFront: stencil, stencilBack: stencil },
@@ -98,7 +98,7 @@ export class Gpu {
 			...Object.fromEntries(Object.entries({ building: BUILDING, chosen: BUILDING_CHOSEN }).map(([k, code]) => [k, pipe(code, [frameLayout], [
 				{ arrayStride: BUILDING_STRIDE, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }, { shaderLocation: 3, offset: 16, format: "float32" }] },
 				{ arrayStride: 32, stepMode: "instance", attributes: [vec3(1), vec4(2, 16)] }], true)])) as Record<"building" | "chosen", ReturnType<typeof pipe>>,
-			shadow: pipe(GROUND_SHADOW, [frameLayout], [{ arrayStride: GROUND_STRIDE, attributes: [vec3(0)] }, { arrayStride: 32, stepMode: "instance", attributes: [vec4(2)] }], false, true, { compare: "equal" }, "triangle-list"),
+			shadow: pipe(GROUND_SHADOW, [frameLayout], [{ arrayStride: GROUND_STRIDE, attributes: [vec3(0)] }, { arrayStride: 32, stepMode: "instance", attributes: [vec4(2)] }], false, true, { compare: "equal" }, "triangle-list", false, true),
 			road: pipe(ROAD, [frameLayout, kindLayout], [
 				{ arrayStride: LINE_STRIDE, stepMode: "instance", attributes: [vec3(0), vec3(1, 12), vec4(2, 24)] },
 				{ arrayStride: 0, stepMode: "instance", attributes: [vec4(3), vec3(4, 16)] }], false, true, { compare: "equal" }),   // 歩幅 0＝1 枚のタイルの線分は、どれも同じ差を読む
@@ -275,7 +275,7 @@ export class Gpu {
 		const { right: r, up: u, fwd: f, pos } = eye, sx = 2 * eye.focal / eye.w, sy = 2 * eye.focal / eye.h, near = this.near = clamp(s.clearance * 0.2, 0.5, 1e5);
 		const [lon, lat, alt] = toLonLat(pos), top = frameAt(lon, lat), h = Math.max(alt, 2);
 		// 建物の光は、太陽が出ていれば太陽から（影と合う）・無ければ北西の上から（地面の陰影と同じ向き）
-		const g = toLonLat(along(pos, f, eye.dist)), k = frameAt(g[0], g[1]), still = unit(along(along([k.u[0] * 0.8, k.u[1] * 0.8, k.u[2] * 0.8], k.n, 0.45), k.e, -0.55)), sun = s.shade > 0 ? unit(along([still[0] * (1 - s.shade), still[1] * (1 - s.shade), still[2] * (1 - s.shade)], s.light, s.shade)) : still, w = this.sun.range;
+		const g = toLonLat(along(pos, f, eye.dist)), k = frameAt(g[0], g[1]), still = unit(along(along([k.u[0] * 0.8, k.u[1] * 0.8, k.u[2] * 0.8], k.n, 0.45), k.e, -0.55)), turn = smoothstep(0, 0.15, s.shade), sun = turn > 0 ? unit(along([still[0] * (1 - turn), still[1] * (1 - turn), still[2] * (1 - turn)], s.light, turn)) : still, w = this.sun.range;
 		const horizon = Math.sqrt(2 * 6371000 * h + h * h), spread = eye.flat?.t ?? 0, foggy = s.bare ? 0 : (1 - spread) * 0.85 * (1 - smoothstep(2e5, 2e6, alt));
 		this.device.queue.writeBuffer(this.frame, 0, new Float32Array([
 			sx * r[0], sy * u[0], 0, f[0], sx * r[1], sy * u[1], 0, f[1], sx * r[2], sy * u[2], 0, f[2], 0, 0, near, 0,

@@ -1,10 +1,11 @@
 // WGSL。座標はどれも「目からの差」（m）＝地球の大きさの数を float32 に載せない。奥行きは逆向き（近い＝1・無限遠＝0）。
-import { BUILDINGS, CHOSEN, CLOUDS, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, RELIEF_SLOPE, SHADE, SHADE_COLORS, SHADE_FROM, SHADE_SLOPE, SEA_TINT, SHADOW, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
+import { BUILDINGS, CHOSEN, CLOUDS, GOLDEN, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, RELIEF_SLOPE, SHADE, SHADE_COLORS, SHADE_FROM, SHADE_SLOPE, SEA_TINT, SHADOW, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
 import { ROUND } from "./lines.ts";
 import { EE, M } from "./chart.ts";
 import { A } from "./math.ts";
 import type { Stops } from "./style.ts";
 
+const hex = (c: string): string => `vec3f(${[1, 3, 5].map(i => (parseInt(c.slice(i, i + 2), 16) / 255).toFixed(4)).join(", ")})`, sine = (deg: number): string => Math.sin(deg * Math.PI / 180).toFixed(4);
 const COMMON = /* wgsl */`
 struct Frame {
 	clip: mat4x4f,       // 目からの差 → clip
@@ -26,7 +27,7 @@ struct Frame {
 	sunY: vec4f,         // 同じく上
 	sunZ: vec4f,         // 同じく奥行き（0＝太陽の側）
 	sunFar: vec4f,       // 手前 → 遠くの 1 枚の倍率と、ずれ（0＝遠くは無い）
-	shade: vec4f,        // x＝影の濃さ 0〜1（0＝影の絵は無い）・yz＝手前と遠くの、影の絵の 1 画素 m・w＝1 なら縁をなめらかに（止まっている時）
+	shade: vec4f,        // x＝0 なら影の絵は無い・yz＝手前と遠くの、影の絵の 1 画素 m・w＝1 なら縁をなめらかに（止まっている時）
 };
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var lampSmp: sampler;
@@ -34,6 +35,21 @@ struct Frame {
 @group(0) @binding(3) var dayMap: texture_2d<f32>;    // 昼の地球（同）。届くまでは 1 画素
 fn world(p: vec3f) -> vec2f { let g = normalize((p + F.home.xyz) * vec3f(1.0, 1.0, 1.0067)); return vec2f(atan2(g.y, g.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(g.z, -1.0, 1.0)) / 3.1415927); }   // 測地緯度の向き
 const R = 6371000.0; const RADIUS = ${A.toFixed(1)}; const MM = ${M.toFixed(8)}; const E1 = ${EE[0]}; const E2 = ${EE[1]}; const E3 = ${EE[2]}; const E4 = ${EE[3]};
+// 日なたの割合：太陽が沈むにつれて、日なたも日陰の色へ沈む（影の濃さ sunStrength と同じ式）。s＝太陽の高さの正弦
+fn direct(s: f32) -> f32 { return mix(1.0, smoothstep(${sine(SHADOW.low[0])}, ${sine(SHADOW.low[1])}, s), F.light.w); }
+// 朝夕の色付き 0〜1：低い太陽で濃くなり、夜になりきると消える
+fn golden(s: f32) -> f32 { return F.light.w * (1.0 - smoothstep(${GOLDEN.sun[0].toFixed(2)}, ${GOLDEN.sun[1].toFixed(2)}, s)) * smoothstep(${NIGHT.dusk[0].toFixed(2)}, ${(NIGHT.dusk[1] - 0.02).toFixed(2)}, s); }
+fn height(p: vec3f) -> f32 { return dot(normalize(p + F.home.xyz), F.light.xyz); }
+// 地面の色の倍率：lit＝日なたの割合（1＝日なた・0＝日陰）。日なたは暖かく、日陰は青紫。日が沈むと全部が日陰の色になり、夜の暗さ（dusk・dim）へ渡して消える
+fn tones(s: f32, lit: f32) -> vec3f {
+	let w = golden(s); let shade = mix(mix(vec3f(${SHADOW.tone.join(", ")}), vec3f(${GOLDEN.shade.join(", ")}), w), vec3f(1.0), F.light.w * (1.0 - smoothstep(${NIGHT.dusk[0].toFixed(2)}, ${NIGHT.dusk[1].toFixed(2)}, s)));
+	return mix(shade, mix(vec3f(1.0), vec3f(${GOLDEN.light.join(", ")}), w), lit);
+}
+fn mood(c: vec3f, p: vec3f) -> vec3f { let s = height(p); if (F.light.w <= 0.0 || s > ${GOLDEN.sun[1]}) { return c; } return c * tones(s, direct(s)); }
+// 立っている物の色の倍率：soft＝どの面にも当たる光・sun＝太陽を向いた面の光
+fn lamp(soft: f32, sun: f32, p: vec3f) -> vec3f {
+	let s = height(p); let w = golden(s); return soft * mix(vec3f(1.0), vec3f(${GOLDEN.wall.join(", ")}), w) + sun * mix(direct(s), 1.0, dusk(p)) * mix(vec3f(1.0), vec3f(${GOLDEN.beam.join(", ")}), w);
+}
 // 空の色：視線がいちばん地面に近づく所の高さで決まる。宇宙から見れば縁の青い光、地上から見れば地平線の白い空
 fn sky(d: vec3f) -> vec3f {
 	let b = dot(F.eye.xyz, d); let r = 1.0 + F.eye.w / R;
@@ -43,7 +59,11 @@ fn sky(d: vec3f) -> vec3f {
 	let h = max(low, 0.0);
 	let day = mix(1.0, smoothstep(mix(-0.2, -0.25, F.space.z), mix(0.05, 0.25, F.space.z), dot(normalize(F.eye.xyz * r + d * max(-b * r, 0.0)), F.light.xyz)), F.light.w) * F.space.y;
 	let blue = exp(-h / 0.016) * day; let white = exp(-h / 0.0032) * day;
-	return mix(mix(far, vec3f(0.45, 0.66, 0.90), blue), vec3f(0.90, 0.94, 0.97), white * 0.8);
+	let c = mix(mix(far, vec3f(0.45, 0.66, 0.90), blue), vec3f(0.90, 0.94, 0.97), white * 0.8);
+	// 朝焼け・夕焼け：太陽の側の低い空ほど濃い。地上から見る時だけ
+	let w = golden(dot(F.eye.xyz, F.light.xyz)) * F.space.y * (1.0 - F.space.z) * (1.0 - smoothstep(0.003, 0.03, F.eye.w / R)); if (w <= 0.0) { return c; }
+	let side = 0.5 + 0.5 * dot(normalize(d - F.eye.xyz * b + 1e-6), normalize(F.light.xyz - F.eye.xyz * dot(F.eye.xyz, F.light.xyz) + 1e-6)); let toward = 0.25 + 0.75 * side * side;
+	return mix(mix(c, ${hex(GOLDEN.high)}, w * toward * 0.6 * exp(-h / 0.02)), ${hex(GOLDEN.sky)}, w * toward * 0.75 * exp(-h / 0.005));
 }
 // 太陽光の明るさ：夜の側の底から、太陽高度 24 度で全開まで
 fn sunlight(n: vec3f, s: vec3f) -> f32 { return mix(F.space.w, 1.0, clamp(dot(n, s) * ${LIGHT.gain}, 0.0, 1.0)); }
@@ -154,6 +174,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	var c = tint(raw, v.h, z, slope); let sat = F.grow.w;
 	if (sat > 0.0) { c = mix(c, satellite(raw, textureSample(photo, smp, v.uv), textureSampleLevel(photo, smp, v.uv, 4.0), v.h, slope * steep(z) * 0.5, v.p), sat); }
 	let data = textureSample(over, smp, v.uv) * F.veil.z; c = c * (1.0 - data.a) + data.rgb;   // 陰影は、塗りの下に透けて見える
+	c = mix(mood(c, v.p), c, sat);
 	// 衛星の絵：引いた所では、昼夜の境を引いた地球の絵と同じ広さにする（寄るほど地図の夜に合わせる）
 	let k = mix(dusk(v.p), F.light.w * (1.0 - clamp(dot(normalize(v.p + F.home.xyz), F.light.xyz) * ${LIGHT.gain}, 0.0, 1.0)), sat * (1.0 - smoothstep(${SATELLITE.ball[1].toFixed(1)}, ${SATELLITE.fade[0].toFixed(1)}, z)));
 	if (k > 0.0) {
@@ -201,7 +222,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	}
 	let sat = F.grow.w;   // 衛星の絵の上：国境は明るい線・川は絵に写っている
 	if (K.x == 0u) { cover *= 1.0 - sat; } else if (K.x < 3u) { cover *= 1.0 - 0.5 * sat; c = mix(c, ${color(SATELLITE.line)}, sat); } else if (K.x < ${ROADS.findIndex(r => r.kinds[0] === "path")}u) { c = mix(c, ${color(SATELLITE.line)}, sat); }
-	c = mix(c, dim(c) + vec3f(0.32, 0.24, 0.13) * clamp((c.r - c.b) * 4.0, 0.0, 1.0), dusk(v.p) * select(1.0, 1.0 - 0.3 * sat, K.x > 0u && K.x < 3u));   // 夜の道は、街灯に照らされた落ち着いた茶。衛星の絵の国境は、夜も読める明るさを残す
+	c = mix(mood(c, v.p), c, sat); c = mix(c, dim(c) + vec3f(0.32, 0.24, 0.13) * clamp((c.r - c.b) * 4.0, 0.0, 1.0), dusk(v.p) * select(1.0, 1.0 - 0.3 * sat, K.x > 0u && K.x < 3u));   // 夜の道は、街灯に照らされた落ち着いた茶。衛星の絵の国境は、夜も読める明るさを残す
 	return vec4f(haze(c, v.p), select(cover, 0.0, abs(v.lon) > 3.1415927));   // 捨てずに透かす＝discard は GPU の隠面消去を止める
 }
 `;
@@ -225,7 +246,7 @@ fn sunlit(p: vec3f, n: vec3f) -> f32 {
 	return mix(shaded(q, 0), far, (edge - 0.95) * 20.0);
 }
 // 建物の面に当たる光。背を向けた面はもともと暗い＝読まない
-fn beam(p: vec3f, n: vec3f) -> f32 { let d = max(dot(n, F.sun.xyz), 0.0); if (F.shade.x <= 0.0 || d <= 0.0) { return d; } return d * mix(1.0, sunlit(p, n), F.shade.x); }
+fn beam(p: vec3f, n: vec3f) -> f32 { let d = max(dot(n, F.sun.xyz), 0.0); if (F.shade.x <= 0.0 || d <= 0.0) { return d; } return d * sunlit(p, n); }
 `;
 /** 地面の影：地面と道を描き終えた上に、地面の網をもう 1 度、影の色で重ねる＝道の描き方は影を知らず、読むのも 1 画素に 1 度で済む */
 export const GROUND_SHADOW = COMMON + SUNLIT + /* wgsl */`
@@ -233,7 +254,8 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f };
 @vertex fn vs(@location(0) a: vec3f, @location(2) offset: vec4f) -> V { let p = a + offset.xyz; var pos = F.clip * vec4f(p, 1.0); pos.z *= 1.00002; return V(pos, p); }
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	let clear = 1.0 - F.tone.w * smoothstep(0.25, 1.0, length(v.p) / F.fwd.w);   // 霞の中では薄い
-	return vec4f(${color(SHADOW.color)}, (1.0 - sunlit(v.p, vec3f(0.0))) * F.shade.x * ${SHADOW.alpha} * clear);
+	let s = height(v.p); let d = direct(s); let lit = sunlit(v.p, vec3f(0.0));
+	return vec4f(mix(vec3f(1.0), tones(s, d * lit) / tones(s, d), clear), 1.0);   // 描いてある色に掛ける（mood で付けた日なたの色を、日陰の色へ直す）
 }
 `;
 /** 建物の伸び（描く時と影で同じ）。grown＝届いてからの伸び 0〜1 */
@@ -255,7 +277,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) h:
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	var n = normalize(cross(dpdx(v.p), dpdy(v.p))); n = select(n, -n, dot(n, v.p) > 0.0);   // 面の向き＝隣の画素との差から（法線を持たない）
 	let roof = max(dot(n, F.eye.xyz), 0.0);
-	let light = 0.70 + 0.30 * beam(v.p, n) + 0.08 * roof + 0.05 * dot(n, normalize(cross(F.eye.xyz, F.sun.xyz)));   // 最後の項＝陰の 2 面を見分ける
+	let light = lamp(0.70 + 0.08 * roof + 0.05 * dot(n, normalize(cross(F.eye.xyz, F.sun.xyz))), 0.30 * beam(v.p, n), v.p);   // 最後の項＝陰の 2 面を見分ける
 	let foot = mix(0.86, 1.0, smoothstep(0.0, 14.0, v.h + 60.0 * step(0.9, roof)));   // 壁の根元を少し暗く
 	let c = F.tone.rgb * light * foot; let lit = vec3f(0.13, 0.085, 0.035) * (1.0 - smoothstep(0.0, 16.0, v.h)) * (1.0 - roof);   // 夜は、壁の根元に街灯が当たる
 	return vec4f(haze(mix(c, dim(c) + lit, dusk(v.p)), v.p), 1.0);
@@ -272,7 +294,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n:
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	let t = textureSample(map, smp, v.uv) * v.color; if (t.a < 0.5) { discard; }
 	var n = normalize(v.n); n = select(n, -n, dot(n, v.p) > 0.0);
-	let light = 0.72 + 0.32 * beam(v.p, n) + 0.08 * max(dot(n, F.eye.xyz), 0.0);
+	let light = lamp(0.72 + 0.08 * max(dot(n, F.eye.xyz), 0.0), 0.32 * beam(v.p, n), v.p);
 	let c = mix(t.rgb, ${color(CHOSEN)}, 0.6 * v.chosen) * light;
 	return vec4f(haze(mix(c, dim(c), dusk(v.p) * (1.0 - 0.5 * v.chosen)), v.p), 1.0);
 }
@@ -305,7 +327,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n:
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	let n = normalize(v.n); let light = 0.93 + 0.09 * dot(n, F.sun.xyz) + 0.04 * dot(n, F.eye.xyz);
-	let c = v.color.rgb * light; return vec4f(haze(mix(c, dim(c), dusk(v.p)), v.p), 1.0);
+	let c = mood(v.color.rgb * light, v.p); return vec4f(haze(mix(c, dim(c), dusk(v.p)), v.p), 1.0);
 }
 `;
 /** 電線：1 節を、画面の上で太さの決まった帯にする */
@@ -324,7 +346,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) @interpolate(linear) d: f
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	let gap = ${WIRES.gap}.0 * F.more.y / length(v.p);   // 電線どうしの間（CSS px）
 	let cover = clamp((${(WIRES.width / 2).toFixed(2)} - abs(v.d)) / max(fwidth(v.d), 1e-6) + 0.5, 0.0, 1.0);
-	let c = ${color(WIRES.wire)}; return vec4f(haze(mix(c, dim(c), dusk(v.p)), v.p), cover * F.grow.z * smoothstep(${WIRES.fade[0]}, ${WIRES.fade[1]}.0, gap));
+	let c = mood(${color(WIRES.wire)}, v.p); return vec4f(haze(mix(c, dim(c), dusk(v.p)), v.p), cover * F.grow.z * smoothstep(${WIRES.fade[0]}, ${WIRES.fade[1]}.0, gap));
 }
 `;
 export const SKY = COMMON + /* wgsl */`
