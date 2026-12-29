@@ -1,5 +1,5 @@
 // 頁：地球儀を開き、URL・ボタン・縮尺・出典をつなぐ。
-// ?src=<URL>＝手元の束（map/ dem/ places/ buildings/ を並べたフォルダ）・?lang=<言語>・?flat=1（平らな世界地図）・#zoom/lat/lon/45t/30r・#moon/zoom/lat/lon（地球の他の星）・/t=2026-12-28T00:00Z（時刻）・?light=0（太陽光を切る）・?sat=0（引いた時も Sentinel-2 を使わず地図のまま）・?lite=1・0（低スペックモード。無ければ、設定で選んだ値か、端末の力を見て決める）・?figures=1（星座線）・?over=<URL>（重ねる GeoPBF のタイル＝`geopbf equalsplit` のフォルダ。いくつでも）・?g=<URL>（開けるファイルならどれでも。フィーチャーサービスも。模型は &at=経度,緯度[,向き[,倍率]] に置く）
+// ?src=<URL>＝手元の束（map/ dem/ places/ buildings/ を並べたフォルダ）・?lang=<言語>・?flat=1（平らな世界地図）・#zoom/lat/lon/45t/30r・#moon/zoom/lat/lon（地球の他の星）・/t=2026-12-28T00:00Z（時刻）・?light=0（太陽光を切る）・?sat=0（引いた時も Sentinel-2 を使わず地図のまま）・?lite=1・0（低スペックモード。無ければ、設定で選んだ値か、端末の力を見て決める）・?figures=1（星座線）・?hud=1（計器の盤。mini＝畳んで）・?over=<URL>（重ねる GeoPBF のタイル＝`geopbf equalsplit` のフォルダ。いくつでも）・?g=<URL>（開けるファイルならどれでも。フィーチャーサービスも。模型は &at=経度,緯度[,向き[,倍率]] に置く）
 import { DEFAULT, NoWebGPU, buildHash, createGlobe, folder, parseHash } from "../src/globe.ts";
 import { TERRAINS } from "../src/bodies.ts";
 import { metersPerPixel } from "../src/camera.ts";
@@ -35,7 +35,19 @@ try {
 	const finder = new Finder(lang, names, () => globe.body), recent = new Recent(); buildSearch($("find"), $("search"), globe, finder, recent, words, () => $("globe").focus({ preventScroll: true }), id => tell(id));
 	buildPick($("picked"), globe, words, lang, !src);
 	const tell = buildFacts($("facts"), globe, names, words, lang);
-	const close = buildSettings($("gear"), $("settings") as HTMLDialogElement, $("options"), $("help"), globe, recent, !!sources.satellite, words, lang, () => $("globe").focus({ preventScroll: true })), mark = buildBodies($("bodies"), names, id => { close(); if (id === globe.body) tell(id); void globe.goTo(id); });
+	// 計器の盤（status.ts）は、使う人だけが読む。入り切りと畳んだかは URL に残す
+	const panel = { box: $("hud"), built: null as Promise<void> | null }, hud = {
+		get on() { return !panel.box.hidden; },
+		set(on: boolean, open = innerWidth >= 600 && innerHeight >= 600) {
+			const keep = (how: string | null): void => { const u = new URL(location.href); if (how) u.searchParams.set("hud", how); else u.searchParams.delete("hud"); history.replaceState(null, "", u); };
+			panel.box.hidden = !on; if (!on) { keep(null); return; }
+			if (!panel.built) { keep(open ? "1" : "mini"); panel.built = import("./status.ts").then(m => m.buildStatus(panel.box, globe, words, lang, open, how => keep(how === null ? null : how ? "1" : "mini")), e => { panel.built = null; panel.box.hidden = true; say(String(e.message)); }); }
+			else keep(panel.box.querySelector("details")?.open ? "1" : "mini");
+		},
+	};
+	if (q.get("hud")) hud.set(true, q.get("hud") !== "mini");
+	addEventListener("keydown", e => { if (e.key.toLowerCase() === "h" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !e.isComposing && !document.querySelector("dialog[open]") && !(e.target as Element).closest?.("input, textarea, select")) hud.set(!hud.on); });
+	const close = buildSettings($("gear"), $("settings") as HTMLDialogElement, $("options"), $("help"), globe, recent, hud, !!sources.satellite, words, lang, () => $("globe").focus({ preventScroll: true })), mark = buildBodies($("bodies"), names, id => { close(); if (id === globe.body) tell(id); void globe.goTo(id); });
 	buildCard($("touched"), globe, lang); const open = buildDrop($("files"), globe, lang, say, () => close());
 	const gate = (spec: string, f: (u: URL) => Promise<void>): void => { try { void f(remote(spec, location.href)); } catch (e) { say((e as Error).message); } };
 	// 点群（?copc=<URL>&copcattr=<出典>）
