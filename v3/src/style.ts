@@ -121,6 +121,8 @@ export const SATELLITE = { fade: [6, 7.2] as [number, number], ball: [2, 3] as [
 export const CLOUDS = { height: 8000, thin: [6, 10] as [number, number], alpha: [0.9, 0.4], day: "#fbfcfe", night: "#39414f" } as const;
 /** 引いた地球：この zoom より引けば昼・夜・雲の絵だけ、寄れば地図だけ（間はなめらかに替わる） */
 export const PHOTO: [number, number] = [3, 3.5];
+/** 平らな世界地図の外側：宇宙ではなく、無地の台紙 */
+export const FLAT_BACK = "#2a313d";
 /** 経緯線（v2 のレチクルと同じ線：10 度ごと・白。濃さは v2 の 0.5 より少し薄い。経線は南北 80 度まで、90 度ごとの 4 本だけが極へ届く）：現れる zoom・消える zoom */
 export const GRATICULE = { from: [1.7, 2.2] as [number, number], to: [6.5, 7] as [number, number], alpha: 0.35 } as const;
 /** 太陽光（v2 の月・惑星の頁と同じ）：昼側の強め（太陽高度 24 度以上で全開）・夜の側の明るさ・月の夜の側の地球光（満地球の時）・陰影の濃さ [zoom, 濃さ] */

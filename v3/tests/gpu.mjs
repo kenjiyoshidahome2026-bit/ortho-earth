@@ -110,7 +110,10 @@ try {
 		await page.evaluate(() => { globe.setTime(Date.UTC(2026, 11, 28, 3)); globe.jumpTo({ lon: 139, lat: 10, zoom: 2.2, pitch: 0, bearing: 0 }, "earth"); });
 		await page.evaluate(() => globe.setFlat(true)); await page.evaluate(() => window.shot(null)); writeFileSync(new URL("flat.png", out), Buffer.from((await page.evaluate(() => last.toDataURL())).split(",")[1], "base64"));
 		const rio = await page.evaluate(() => globe.project([-75, -5])), land = await px(Math.round(rio[0]), Math.round(rio[1])), sea = await px(560, 330), out_ = await px(5, 5);
-		assert.ok(rio[0] > 850 && rio[0] < 959 && land[0] + land[1] + land[2] > 60, `South America is on the map: ${rio} ${land}`); assert.ok(sea[2] > sea[0] + 20, `the Pacific is blue: ${sea}`); assert.ok(out_[0] + out_[1] + out_[2] < 60, `dark outside the map: ${out_}`);
+		assert.ok(rio[0] > 850 && rio[0] < 959 && land[0] + land[1] + land[2] > 60, `South America is on the map: ${rio} ${land}`); assert.ok(sea[2] > sea[0] + 20, `the Pacific is blue: ${sea}`); near(out_, [0x2a, 0x31, 0x3d], 1, "plain outside the map");
+		// 宇宙は無い：星座を入れても、地図の外は無地のまま
+		await page.evaluate(() => globe.setFigures(true)); await page.evaluate(() => window.shot(null, { labels: false })); const strewn = await page.evaluate(() => { const d = last.getContext("2d").getImageData(0, 0, last.width, 30).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - d[0]) + Math.abs(d[i + 1] - d[1]) + Math.abs(d[i + 2] - d[2]) > 3) n++; return n; });
+		await page.evaluate(() => globe.setFigures(false)); assert.equal(strewn, 0, "no stars or constellations behind the flat map");
 		// つまんだ所は指に付き、ホイールはその所を動かさずに寄る
 		await page.evaluate(() => globe.jumpTo({ zoom: 4, lon: 0, lat: 0 })); const held = await page.evaluate(() => globe.unproject(600, 200));
 		await page.mouse.move(600, 200); await page.mouse.down(); await page.mouse.move(400, 330, { steps: 4 }); await page.waitForTimeout(250); await page.mouse.up(); const at = () => page.evaluate(p => globe.project([p[0], p[1]]), held), a = await at();
