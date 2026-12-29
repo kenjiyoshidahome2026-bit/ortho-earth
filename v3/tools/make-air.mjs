@@ -1,13 +1,11 @@
 // 太陽の高さごとに地面へ届く光を、大気の散乱の積分で求め、画面で使う短い式（src/air.ts の CURVE）を当てはめて、ずれを見せる。node tools/make-air.mjs
 // 積分：丸い地球・指数で薄くなる空気・高さ 10〜40 km のオゾン層。太陽 → 空気 → 地面の 1 回の散乱だけ（2 回目からと、霞・大気の曲がりは数えない）
-import { AIR, air, daylight } from "../src/air.ts";
+import { AIR, SKY, air, beam, shadeTone, beamTone, skyShare } from "../src/air.ts";
 const R = 6371, TOP = 90, { exp, sqrt, cos, sin, log, PI } = Math;
-/** 空気の分子の散乱・オゾンの吸収（真上から通る時に失われる割合。赤・緑・青＝sRGB の 3 色の主波長 611・549・464 nm）・この高さ（km）ごとに空気が 1/e になる */
-export const SKY = { scatter: [0.065, 0.1, 0.2], ozone: [0.037, 0.027, 0.003], thick: 8 };
 const ozone = h => Math.max(0, 1 - Math.abs(h - 25) / 15) / 15;   // 縦に足すと 1
 const fade = (a, o) => SKY.scatter.map((t, i) => exp(-t * a - SKY.ozone[i] * o));
 /** 高さ h から、鉛直との余弦 mu の向きへ大気の外まで：残る光（赤・緑・青）。地球に遮られれば null */
-function sunward(h, mu, n) {
+export function sunward(h, mu, n) {
 	const r = R + h; if (mu < 0 && r * r * (1 - mu * mu) < R * R) return null;
 	const end = -r * mu + sqrt(r * r * (mu * mu - 1) + (R + TOP) ** 2), low = Math.max(0, -r * mu); let a = 0, o = 0;
 	for (const to of [0, end]) for (let i = 0; i < n && to !== low; i++) {   // 一番低い所のまわりほど細かく
@@ -40,4 +38,8 @@ if (import.meta.main) {
 	for (let n = 0; n < 6; n++) console.log(`\t[${curve.map(c => c[n].toFixed(4)).join(", ")}],`);
 	console.log("度   緑の光を lux で（空気の外＝133,000）   画面の倍率：積分 赤 緑 青 / 今の CURVE 赤 緑 青");
 	for (const deg of [60, 30, 15, 10, 5, 2, 0, -0.83, -2, -4, -6, -9, -12]) { const s = sin(deg * PI / 180), e = integrate(s); console.log(String(deg).padStart(5), (e[1] * 133000).toPrecision(3).padStart(10), " ", e.map((v, i) => seen(log(v / top[i])).toFixed(3)).join(" "), "/", air(s).map(v => v.toFixed(3)).join(" ")); }
+}
+if (import.meta.main) {
+	console.log("度   直射：積分 / 式   空から来る割合：積分 / 式   日陰の倍率   太陽を向いた面の倍率"); const t = v => v.map(x => x.toFixed(3)).join(" ");
+	for (const deg of [90, 60, 37, 30, 15, 10, 5, 3, 2, 1, 0.3, 0]) { const s = sin(deg * PI / 180), b = sunward(0, Math.max(s, 1e-6), 80), e = integrate(s); console.log(String(deg).padStart(4), t(b), "/", t(beam(s)), " ", t(e.map((v, i) => 1 - s * b[i] / v)), "/", t(skyShare(s)), " ", t(shadeTone(s)), " ", t(beamTone(s))); }
 }

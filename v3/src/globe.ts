@@ -648,7 +648,7 @@ export class Globe {
 	private earthPhase(): number { const d = new Date(this.time), m = bodyPos("moon", d), e = bodyPos("earth", d), g: V3 = [m[0] - e[0], m[1] - e[1], m[2] - e[2]]; return (1 - dot(unit(e), unit(g))) / 2; }
 	/** 字を描く（地名・線の名前・空）。まだ現れる途中の字が在れば true */
 	private write(g: CanvasRenderingContext2D, eye: Eye, scene: Scene, still: boolean): boolean {
-		const { zoom, pitch } = this.cam.view, sun = this.home === EARTH && this.light_ && (this.flat || zoom > this.ball[0]) ? scene.light : undefined, dim = this.dark, dusk = (NIGHT.dusk[0] + NIGHT.dusk[1]) / 2;
+		const { zoom, pitch } = this.cam.view, sun = this.home === EARTH && this.light_ && (this.flat || zoom > this.ball[0]) ? scene.light : undefined, dim = this.dark, dusk = NIGHT.words;
 		const earth = this.home === EARTH, shown = earth ? this.shown_ : undefined, theme = earth && this.theme_ ? THEMES[this.theme_] : null;
 		this.sight.begin(); const a = this.labels.draw(g, eye, zoom, pitch, this.named, this.dpr, still, (a, b) => this.tiles?.heightAt(a, b) ?? null, sun, dim, this.sight, shown, theme);
 		this.mark(g, still); const b = !eye.flat && this.streets.draw(g, eye, zoom, pitch, this.picked.streets.map(t => t.streets!), this.dpr, this.labels.boxes, this.labels.veil, still, p => dim || !!sun && dot(unit(p), sun) < dusk, this.sight, shown, theme);

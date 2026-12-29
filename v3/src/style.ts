@@ -69,13 +69,8 @@ export const LITE = { building: 11, tree: 8, fine: 45, thin: 16, least: 0.25, ca
 /** 開いたファイルの、地面に立てた面：出し始める zoom・建物の束が無い時のタイルの段。広い面と模型は、いつも出す */
 export const SOLIDS = { from: 14, order: 13 } as const;
 
-/** 影：日陰の色の倍率・太陽の高さがこの間（度）で現れる（日の入りの側では、同じ割合で日なたも影の色へ沈む＝影が消えた時には全部が日陰）・傾けた時に遠くの 1 枚が延びる割合（注視点までの距離の倍）・範囲の余り（倍）・範囲に見込む起伏の割合・影の絵の 1 辺（力の足りない端末）・届いた建物の影を足す間隔（ms） */
-export const SHADOW = { tone: [0.69, 0.706, 0.752], low: [0.3, 5] as const, reach: 1.8, spare: 1.2, relief: 0.35, size: 2048, small: 1024, every: 120 };
-
-/** 朝焼け・夕焼け：太陽の高さ（正弦）がこの間で色付く（始まりは約 17 度）・日なたの色の倍率・日陰の色の倍率（影もこの色）・建物の、どの面にも当たる光・太陽を向いた面の光・空の低い所と、その上の色 */
-export const GOLDEN = { sun: [0.04, 0.3] as const, light: [1.03, 0.92, 0.77], shade: [0.635, 0.61, 0.705], wall: [0.85, 0.79, 0.89], beam: [2.1, 1.45, 0.8], sky: "#f59a55", high: "#c9788c" } as const;
-/** 引いた所の昼夜の境：目の高さがこの間（m）で、寄った所の朝夕（GOLDEN・NIGHT.dusk）から、空気を通る光の計算（air.ts）へ替わる。境の帯そのものが画面に入る高さでは、日なたと日陰の色を分けない＝2 色の帯に見えない */
-export const TERMINATOR = [1e5, 8e5] as const;
+/** 影（色は air.ts の shadeTone）：太陽の高さがこの間（度）で現れる（日の入りの側では、同じ割合で日なたも影の色へ沈む＝影が消えた時には全部が日陰）・傾けた時に遠くの 1 枚が延びる割合（注視点までの距離の倍）・範囲の余り（倍）・範囲に見込む起伏の割合・影の絵の 1 辺（力の足りない端末）・届いた建物の影を足す間隔（ms） */
+export const SHADOW = { low: [0.3, 5] as const, reach: 1.8, spare: 1.2, relief: 0.35, size: 2048, small: 1024, every: 120 };
 
 /** 木：育つ zoom の区間（真上からは出さない）・色（薄めに）・道と水の線の半分の幅（m・ここへは立てない） */
 export const TREES = { grow: [17.6, 18.2] as const, conifer: [0.82, 0.89, 0.79], broadleaf: [0.86, 0.92, 0.82], clear: { highway: 7, major_road: 5, minor_road: 3.5, path: 1.5, rail: 3, river: 6, canal: 4, stream: 2, ditch: 1, drain: 1 } as Record<string, number> };
@@ -130,6 +125,6 @@ export const FLAT_BACK = "#2a313d";
 /** 経緯線（v2 のレチクルと同じ線：10 度ごと・白。濃さは v2 の 0.5 より少し薄い。経線は南北 80 度まで、90 度ごとの 4 本だけが極へ届く）：現れる zoom・消える zoom */
 export const GRATICULE = { from: [1.7, 2.2] as [number, number], to: [6.5, 7] as [number, number], alpha: 0.35 } as const;
 /** 太陽光（v2 の月・惑星の頁と同じ）：昼側の強め（太陽高度 24 度以上で全開）・夜の側の明るさ・月の夜の側の地球光（満地球の時）・陰影の濃さ [zoom, 濃さ] */
-/** 地図の夜：太陽の高さの正弦がこの間で昼から夜へ（0°〜−12°）・灯の絵が消える zoom（絵の細かさは約 20 km＝これより寄るとぼける。6 からは街道の線が引き継ぐ） */
-export const NIGHT = { dusk: [-0.2, 0], lamps: [4.4, 6], text: "#e4e8f2", halo: "rgba(8,12,24,.85)" };
+/** 地図の夜（地面の暗さは air.ts）：太陽の高さの正弦がこの間（0°〜−12°）で星と空が夜へ・これより低ければ字を夜の色に・灯の絵が消える zoom（絵の細かさは約 20 km＝これより寄るとぼける。6 からは街道の線が引き継ぐ） */
+export const NIGHT = { dusk: [-0.2, 0], words: -0.05, lamps: [4.4, 6], text: "#e4e8f2", halo: "rgba(8,12,24,.85)" };
 export const LIGHT = { gain: 2.5, night: 0.02, earthshine: 0.09, shade: [[2, 0.27], [5, 0.9]] as Stops };
