@@ -34,7 +34,7 @@ export function rigOf({ json: J }: Gltf, read: GltfRead, spans: GltfSpan[], vert
 	const nodes: Rig["nodes"] = (J.nodes ?? []).map((n: Node) => ({ matrix: n.matrix, translation: n.translation, rotation: n.rotation, scale: n.scale, parent: -1 })); (J.nodes ?? []).forEach((n: Node, i: number) => { for (const c of n.children ?? []) if (nodes[c]) nodes[c].parent = i; });
 	const clips = (J.animations ?? []).map((a: any, i: number): Clip => {
 		const channels = (a.channels ?? []).flatMap((c: any): Channel[] => {
-			const s = a.samplers?.[c.sampler], { node, path } = c.target ?? {}; if (!s || !nodes[node] || !["translation", "rotation", "scale"].includes(path)) return []; const times = read(s.input).a, values = read(s.output).a, how = s.interpolation ?? "LINEAR";
+			const s = a.samplers?.[c.sampler], { node, path } = c.target ?? {}; if (!s || !Number.isInteger(node) || !nodes[node] || !["translation", "rotation", "scale"].includes(path)) return []; const times = read(s.input).a, values = read(s.output).a, how = s.interpolation ?? "LINEAR";
 			return times.length && values.length >= times.length * (path === "rotation" ? 4 : 3) * (how === "CUBICSPLINE" ? 3 : 1) ? [{ node, path, how, times, values }] : [];
 		}); return { name: typeof a.name === "string" && a.name ? a.name : String(i + 1), duration: Math.max(0, ...channels.map((c: Channel) => c.times[c.times.length - 1])), channels };
 	}).filter((c: Clip) => c.channels.length && c.duration > 0);

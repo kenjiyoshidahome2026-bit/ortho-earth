@@ -53,7 +53,7 @@ async function serve(m: CloudAsk): Promise<void> {
 }
 // 3D Tiles・I3S も、開いた後にこの worker が枝と中身を読み続ける
 let tree: Tree | null = null; const twigs = new Map<number, AbortController>();
-const openTree = async (a: TreeAsk): Promise<void> => { const { Tree } = await import("./tree.ts"); tree = await Tree.open(a, async () => { const [{ geoidOf }, { default: url }] = await Promise.all([import("./geoid.ts"), import("./egm96.bin?url")]), r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); return geoidOf(await r.arrayBuffer()); }); port.postMessage({ type: "tree", info: tree.info, first: tree.first }); };
+const openTree = async (a: TreeAsk): Promise<void> => { const { Tree } = await import("./tree.ts"); tree = await Tree.open(a, async () => { const [{ geoidOf }, { default: url }] = await Promise.all([import("../src/geoid.ts"), import("./egm96.bin?url")]), r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); return geoidOf(await r.arrayBuffer()); }); port.postMessage({ type: "tree", info: tree.info, first: tree.first }); };
 async function branch({ twig, id }: TwigAsk): Promise<void> {
 	if (twig === "drop") return twigs.get(id)?.abort(); const stop = new AbortController(); if (twig === "tile") twigs.set(id, stop);
 	try {

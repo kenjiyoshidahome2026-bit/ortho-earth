@@ -19,8 +19,9 @@ const $ = (id: string): HTMLElement => document.getElementById(id)!, q = new URL
 const say = (text: string): void => { $("message").textContent = text; $("message").hidden = !text; };
 /** 開いた時の幕を上げる */
 const lift = (): void => { const c = $("cover"); c.classList.add("gone"); setTimeout(() => c.remove(), 500); };
+let trouble = "";
 try {
-	const at = parseHash(location.hash), base = src ? { ...folder(src), world: "world/", ...src === "demo" && { models: "demo/models/", satellite: "demo/satellite/" }, bodies: src === "demo" ? { moon: { dem: "demo/moon-dem/", color: "demo/moon-color/", credit: [{ text: "Made-up Moon for tests" }] } } : TERRAINS } : DEFAULT, overlays = q.getAll("over").map(url => ({ url })), sources = overlays.length ? { ...base, overlays } : base, globe = await createGlobe({ target: $("globe"), view: at ?? {}, body: at?.body, time: at?.time, light: q.get("light") !== "0", satellite: q.get("sat") !== "0", lite: liteChoice(q), sources, lang: q.get("lang") ?? undefined });
+	const at = parseHash(location.hash), base = src ? { ...folder(src), world: "world/", ...src === "demo" && { models: "demo/models/", satellite: "demo/satellite/" }, bodies: src === "demo" ? { moon: { dem: "demo/moon-dem/", color: "demo/moon-color/", credit: [{ text: "Made-up Moon for tests" }] } } : TERRAINS } : DEFAULT, overlays = q.getAll("over").map(url => ({ url })), relief = q.get("dem") ? await Promise.all([import("../drop/relief.ts"), import("../drop/egm96.bin?url")]).then(([k, u]) => k.fromQuery(q, location.href, new URL(u.default, location.href).href)).catch((e: Error) => { trouble = e.message; return null; }) : null, sources = { ...base, ...overlays.length && { overlays }, ...relief && { relief } }, globe = await createGlobe({ target: $("globe"), view: at ?? {}, body: at?.body, time: at?.time, light: q.get("light") !== "0", satellite: q.get("sat") !== "0", lite: liteChoice(q), sources, lang: q.get("lang") ?? undefined });
 	const onView = (): void => {
 		const v = globe.view, arrow = $("north").querySelector("svg")!;
 		arrow.style.transform = `perspective(60px) rotateX(${v.pitch}deg) rotate(${-v.bearing}deg)`;   // 針も地面と一緒に寝る
@@ -29,7 +30,8 @@ try {
 	const shown = globe.setFlat(q.get("flat") === "1", true); void shown.then(() => globe.ready(n => $("cover").style.setProperty("--share", String(n)))).finally(lift);
 	globe.on("move", onView); onView();
 	globe.on("idle", v => history.replaceState(null, "", buildHash(v, globe.body, globe.live ? undefined : globe.time)));   // 止まってから書く（動く間に書くと Android で引っ掛かる）
-	globe.on("error", e => { console.warn(e); if (/device|GPU/i.test(e)) say("The GPU stopped. Please reload the page."); });
+	const bad = (why: string): void => say(`${lang === "ja" ? "標高を開けませんでした" : "Could not open the elevation"}: ${why}`);
+	globe.on("error", e => { console.warn(e); if (/device|GPU/i.test(e)) say("The GPU stopped. Please reload the page."); else if (e.startsWith("elevation: ")) bad(e.slice(11)); }); if (trouble) bad(trouble);
 	addEventListener("hashchange", () => { const v = parseHash(location.hash); if (v) { globe.jumpTo(v, v.body ?? "earth"); globe.setTime(v.time ?? null); } });
 	const [names, words] = await Promise.all([globe.names(), lang === "en" ? {} : fetch("sky/ui.json").then(r => r.json()).then(u => u[lang] ?? {}, () => ({}))]) as [Record<string, string>, Record<string, string>];
 	const finder = new Finder(lang, names, () => globe.body), recent = new Recent(); buildSearch($("find"), $("search"), globe, finder, recent, words, () => $("globe").focus({ preventScroll: true }), id => tell(id));

@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { MODEL_STRIDE } from "../src/glb.ts";
 import { ecef, frameAt, len, sub, toLonLat, dot } from "../src/math.ts";
-import { geoidOf } from "../drop/geoid.ts";
+import { geoidOf } from "../src/geoid.ts";
 import { morton } from "../drop/implicit.ts";
 import { treeKind } from "../drop/remote.ts";
 import { decode } from "../drop/tile3d.ts";
