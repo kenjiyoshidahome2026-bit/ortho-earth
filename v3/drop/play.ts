@@ -20,7 +20,7 @@ const MODELS = 60;
 interface Path { t: Float64Array; at: V3[]; low: [number, number, number, number][]; when: number }
 export class Player {
 	timed: Timed | null = null; private paths: (Path | null)[] = []; private spots: { x: number; y: number; r: number; k: Track }[] = []; private images = new Map<string, ImageBitmap | null>();
-	private bar = make("div", { id: "player", hidden: true }); private play = make("button", { type: "button" }); private slide = make("input", { type: "range", min: "0", max: "1000", step: "any" }); private when = make("output"); private speed = make("select"); private before: number | null = null; private rate = 1; private shown = 0;
+	private bar = make("div", { id: "player", className: "player", hidden: true }); private play = make("button", { type: "button" }); private slide = make("input", { type: "range", min: "0", max: "1000", step: "any" }); private when = make("output"); private speed = make("select"); private before: number | null = null; private rate = 1; private shown = 0;
 	private globe: Globe; private lang: string; private t: (s: string) => string;
 	constructor(globe: Globe, lang: string, /** × を押した */ closed: () => void) {
 		this.globe = globe; this.lang = lang; const t = this.t = s => lang === "ja" && JA[s] || s, shut = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: t("Close") }); this.slide.ariaLabel = t("Time"); this.speed.ariaLabel = this.speed.title = t("Speed");

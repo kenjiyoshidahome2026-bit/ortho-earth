@@ -1,5 +1,5 @@
 // 頁：地球儀を開き、URL・ボタン・縮尺・出典をつなぐ。
-// ?src=<URL>＝手元の束（map/ dem/ places/ buildings/ を並べたフォルダ）・?lang=<言語>・?flat=1（平らな世界地図）・#zoom/lat/lon/45t/30r・#moon/zoom/lat/lon（地球の他の星）・/t=2026-12-28T00:00Z（時刻）・?light=0（太陽光を切る）・?sat=0（引いた時も Sentinel-2 を使わず地図のまま）・?lite=1・0（低スペックモード。無ければ、設定で選んだ値か、端末の力を見て決める）・?figures=1（星座線）・?hud=1（計器の盤。mini＝畳んで）・?over=<URL>（重ねる GeoPBF のタイル＝`geopbf equalsplit` のフォルダ。いくつでも）・?g=<URL>（開けるファイルならどれでも。フィーチャーサービスも。模型は &at=経度,緯度[,向き[,倍率]] に置く）
+// ?src=<URL>＝手元の束（map/ dem/ places/ buildings/ を並べたフォルダ）・?lang=<言語>・?flat=1（平らな世界地図）・#zoom/lat/lon/45t/30r・#moon/zoom/lat/lon（地球の他の星）・/t=2026-12-28T00:00Z（時刻）・?light=0（太陽光を切る）・?sat=0（引いた時も Sentinel-2 を使わず地図のまま）・?lite=1・0（低スペックモード。無ければ、設定で選んだ値か、端末の力を見て決める）・?figures=1（星座線）・?hud=1（計器の盤。mini＝畳んで）・?scene=<URL>（シーン台本）・?over=<URL>（重ねる GeoPBF のタイル＝`geopbf equalsplit` のフォルダ。いくつでも）・?g=<URL>（開けるファイルならどれでも。フィーチャーサービスも。模型は &at=経度,緯度[,向き[,倍率]] に置く）
 import { DEFAULT, NoWebGPU, buildHash, createGlobe, folder, parseHash } from "../src/globe.ts";
 import { TERRAINS } from "../src/bodies.ts";
 import { metersPerPixel } from "../src/camera.ts";
@@ -54,6 +54,8 @@ try {
 	if (q.get("copc")) gate(q.get("copc")!, u => open.cloud(u.href, q.get("copcattr")?.slice(0, 200) || (u.host === location.host ? undefined : u.host), !!at));
 	// 3D Tiles（?tiles3d=<tileset.json>）と I3S（?i3s=<SceneServer>）。&t3dh=<m>＝書いてある高さに、そのまま足す（無ければ、楕円体の高さを標高に直す）
 	for (const [k, kind] of [["tiles3d", "3dtiles"], ["i3s", "i3s"]] as const) if (q.get(k)) gate(q.get(k)!, u => open.tree({ tree: u.href, kind, lift: q.get("t3dh") === null ? null : Number(q.get("t3dh")) || 0 }, u.host === location.host ? undefined : u.host, !!at));
+	// シーン台本（?scene=<.scenes の URL>）
+	if (q.get("scene")) gate(q.get("scene")!, u => open.url(u.href, null, true));
 	if (q.get("g")) { const [lon, lat, heading, scale] = (q.get("at") ?? "").split(",").map(Number); gate(q.get("g")!, u => open.url(u.href, q.get("at") && Math.abs(lon) <= 360 && Math.abs(lat) <= 90 ? { lon, lat, heading: heading || 0, scale: scale > 0 ? scale : 1 } : null, !!at)); }
 	// メルカトルのタイル（?xyz= ・?pmtiles= ・?cog= ・?wms= ・?wmts= ・?iiif=）。視点が URL に無ければ、範囲へ寄る
 	if (["xyz", "pmtiles", "cog", "wms", "wmts", "iiif"].some(k => q.has(k))) void import("../drop/tiles.ts").then(k => k.fromQuery(q)).then(m => { if (!m) return; globe.setMercator(m); const v = !at && fitTiles(m, innerWidth, innerHeight); if (v) globe.jumpTo({ ...v, pitch: 0, bearing: 0 }); }).catch((e: Error) => say(`${lang === "ja" ? "タイルを開けませんでした" : "Could not open the tiles"}: ${e.message}`));
