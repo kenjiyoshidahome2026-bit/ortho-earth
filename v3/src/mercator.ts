@@ -11,7 +11,7 @@ import type { BrowserCog } from "geopbf/cog";
 import type { Chart, Charts } from "./georef.ts";
 
 export interface Mercator {
-	name: string; type: "image" | "vector"; minZoom: number; maxZoom: number; /** 西・南・東・北 */ bounds?: [number, number, number, number]; credit?: string;
+	name: string; type: "image" | "vector"; /** ベクトルタイルの中身が MVT でなく MLT（MapLibre Tile） */ mlt?: boolean; minZoom: number; maxZoom: number; /** 西・南・東・北 */ bounds?: [number, number, number, number]; credit?: string;
 	/** 絵のタイルの 1 辺（画素・既定 256） */ size?: number;
 	/** どれか 1 つ：{z} {x} {y}（下から数えるなら {-y}。{quadkey}・{s}・WMS の {bbox-epsg-3857}・WMTS の {TileMatrix} {TileRow} {TileCol} も）の URL・PMTiles の URL か中身・番地の順に並べた中身（MBTiles から作る） */
 	url?: string; pmtiles?: string | Blob; packed?: Packed; /** 位置を付けた IIIF の絵 */ charts?: Chart[];
@@ -38,7 +38,7 @@ export function directory(b: Uint8Array): Entry[] {
 	for (const e of out) e.runLength = next(); for (const e of out) e.length = next(); out.forEach((e, i) => { const v = next(); e.offset = v ? v - 1 : out[i - 1].offset + out[i - 1].length; }); return out;
 }
 /** PMTiles（v3）の頭と読み口。要る所だけを Range で（手元の Blob は切り出しで）読む */
-export async function openPMTiles(from: string | Blob): Promise<{ type: "image" | "vector" | null; minZoom: number; maxZoom: number; bounds: [number, number, number, number]; metadata: Record<string, unknown>; read: Read }> {
+export async function openPMTiles(from: string | Blob): Promise<{ type: "image" | "vector" | null; mlt: boolean; minZoom: number; maxZoom: number; bounds: [number, number, number, number]; metadata: Record<string, unknown>; read: Read }> {
 	const range = async (at: number, n: number): Promise<Uint8Array> => {
 		if (from instanceof Blob) return new Uint8Array(await from.slice(at, at + n).arrayBuffer());
 		const r = await again(() => fetch(from, { headers: { Range: `bytes=${at}-${at + n - 1}` }, cache: "no-store" })); if (r.status !== 206) { void r.body?.cancel(); throw new Error(r.ok ? "the server does not answer range requests" : `HTTP ${r.status}`); } return new Uint8Array(await r.arrayBuffer());
@@ -50,7 +50,7 @@ export async function openPMTiles(from: string | Blob): Promise<{ type: "image" 
 	const find = (l: typeof root, id: number) => { let a = 0, b = l.length - 1; while (a <= b) { const m = a + b >> 1; if (l[m].tileId <= id) a = m + 1; else b = m - 1; } const e = l[b]; return e && (!e.runLength || id < e.tileId + e.runLength) ? e : null; };
 	const metadata = await part(n(24), n(32)).then(b => JSON.parse(new TextDecoder().decode(b)) as Record<string, unknown>).catch(() => ({}));
 	return {
-		type: h[99] === 1 ? "vector" : h[99] >= 2 && h[99] <= 5 ? "image" : null, minZoom: h[100], maxZoom: h[101], bounds: [deg(102), deg(106), deg(110), deg(114)], metadata,
+		mlt: h[99] === 6, type: h[99] === 1 || h[99] === 6 ? "vector" : h[99] >= 2 && h[99] <= 5 ? "image" : null, minZoom: h[100], maxZoom: h[101], bounds: [deg(102), deg(106), deg(110), deg(114)], metadata,
 		async read(z, x, y) {
 			const id = zxyToTileId(z, x, y); let e = find(root, id);
 			for (let i = 0; e && !e.runLength && i < 3; i++) { const { offset, length } = e; e = find(await leaves.get(String(offset), async () => directory(await part(leafAt + offset, length))), id); }
@@ -123,7 +123,7 @@ export class MercatorReader {
 	private tile(z: number, x: number, y: number): Promise<Drawn[]> {
 		return this.shapes.get(z + "/" + x + "/" + y, async () => {
 			const b = await (await this.read)(z, x, y), n = 2 ** z; if (!b?.length) return [];
-			return decodeTile(await gunzip(b)).flatMap(l => {
+			return (this.m.mlt ? await fromMlt(await gunzip(b)) : decodeTile(await gunzip(b))).flatMap(l => {
 				const look = lookFor(l.name), shapes = l.features.flatMap(f => {
 					if (f.type < 1 || f.type > 3) return []; let rings = f.geometry; if (f.type === 1) rings = [rings.flat().filter((_, i, a) => { const j = i & ~1; return a[j] >= 0 && a[j] < l.extent && a[j + 1] >= 0 && a[j + 1] < l.extent; })];   // 点は、余白の物を隣のタイルに任せる
 					const parts = rings.filter(p => p.length >= [2, 4, 6][f.type - 1]).map(p => { const q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 2) { q[i] = lonOf((x + p[i] / l.extent) / n); q[i + 1] = latOf((y + p[i + 1] / l.extent) / n); } return q; });
@@ -157,6 +157,11 @@ export class MercatorReader {
 		for (const it of await this.tile(z, (x % n + n) % n, y)) { const d = distance(it.shape, lon, lat); if (d <= reach && (!best || it.shape.type < best.it.shape.type || it.shape.type === best.it.shape.type && d <= best.d)) best = { d, it }; }
 		return best && { layer: best.it.layer, props: best.it.props, shapes: [best.it.shape] };
 	}
+}
+/** MLT を、MVT を解いた物と同じ形に */
+async function fromMlt(b: Uint8Array): Promise<Pick<ReturnType<typeof decodeTile>[number], "name" | "extent" | "features">[]> {
+	const { decodeMLT } = await import("@ortho-earth/tile-formats/decode");
+	return Object.entries(decodeMLT(b)).map(([name, l]) => ({ name, extent: l.extent, features: l.features.map(({ type, props, id, geom: { coords, ends } }) => ({ id, type: { Point: 1, LineString: 2, Polygon: 3 }[type], props, geometry: ends.map((e, i) => Array.from(coords.subarray(ends[i - 1] ?? 0, e))) })) })) as never;
 }
 /** 絵を引き直す。X・Y＝間隔 STEP の格子の、メルカトルの位置（0〜1）。k＝世界の 1 辺の画素・ox, oy＝元の絵の左上 */
 export function redraw(from: ImageData, X: Float64Array, Y: Float64Array, k: number, ox: number, oy: number): ImageData {

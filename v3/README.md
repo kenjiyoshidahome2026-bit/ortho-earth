@@ -104,7 +104,7 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 ## ファイルを開く（オプション）
 
 - 地図に落とすか、設定の画面の「ファイルを開く」で選ぶ。開けるのは 1 つで、次を開くと入れ替わり、データの範囲へ寄る（v2 と同じ）。読む worker は、初めて開いた時に読み込む。
-- どの形式も、npm の `geopbf`（v2 と同じ読み手）で GeoPBF にしてから描く。GeoJSON・NDJSON・TopoJSON・Shapefile（zip）・KML/KMZ・GPX・CZML・GML・FlatGeobuf・GeoPackage・GeoParquet・CSV/TSV/Excel・DXF・SpatiaLite・FileGDB（zip）・GeoPBF。`.gz` も可。
+- どの形式も、npm の `geopbf`（v2 と同じ読み手）で GeoPBF にしてから描く。GeoJSON・NDJSON・TopoJSON・Shapefile（zip）・KML/KMZ・GPX・CZML・GML・FlatGeobuf・GeoPackage・GeoParquet・CSV/TSV/Excel・DXF・SpatiaLite・FileGDB（zip）・GeoPBF。`.gz` も可。zstd で縮めた GeoParquet は、`fzstd` をその時だけ読んで解く。
 - 本体が知るのは、GeoPBF を入れた `Local`（`src/overlay.ts`）だけ。`globe.setLocal(l)` で全部の worker に渡し、重ねるデータと同じ絵にする。
 - 1.5 MB までは丸ごと 1 つ。それより大きければ、段 6 までは点を間引いた全部、段 7 からは段 8 の升ごとに読む（`drop/pack.ts`）。
 - 面の境をまたぐ大きい地物は、タイルの周りに切ってから描く（`src/clip.ts`）。
@@ -134,7 +134,7 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - EqualTiles とは別の読み手（`src/mercator.ts`。使う時だけ worker が読み込む）。`.pmtiles`・`.mbtiles` を落とすか、頁の URL に `?xyz=https://…/{z}/{x}/{y}.png`（下から数える `{-y}` も可。`&xyzmin=`・`&xyzmax=` は v2 と同じ、`&xyzattr=` は出典の文）か `?pmtiles=https://…` を付ける。
 - 敷けるのは 1 つで、開いたファイルの下に入る。道の線・地名・建物は、その上に残る（v2 と同じ）。入り切りは重ねるデータのスイッチ、外すのは設定の画面のボタン。
 - 絵のタイルは、地面の 1 枚（HEALPix の升）ごとに画素を引き直す。段は画面の細かさで選び、無いタイルは 4 段まで粗い所を引き伸ばす。緯度 85 度より極の側は、メルカトルに無いので下の地図のまま。
-- ベクトルタイル（MVT）は、層の名前から決めた色で描く（style.json は読まない）。押せば属性の札が出る。v2 は MVT の MBTiles を断る。
+- ベクトルタイル（MVT）は、層の名前から決めた色で描く（style.json は読まない）。押せば属性の札が出る。v2 は MVT の MBTiles を断る。MLT のタイル（PMTiles・MBTiles・`.mlt` の URL）も同じに描く。
 - PMTiles は要る所だけを Range で読む。MBTiles は 1 度だけ全部を読み、番地の順に並べ直す。
 - `?xyz=` の型紙には `{quadkey}`・`{s}`（a〜c）・`{bbox-epsg-3857}`・`{TileMatrix}`〜も書ける。
 - WMS は `?wms=<入口の URL>&wmslayers=<層,層>`、WMTS は `?wmts=<GetCapabilities の URL>&wmtslayer=<層>`（省けば最初の層。ウェブメルカトルの升だけ）。`&xyzattr=` は出典の文。
@@ -155,7 +155,15 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 読める中身：b3dm・i3dm（5,000 個まで）・pnts（Draco も）・cmpt・GLB・glTF（点・Draco・meshopt・別のファイルの絵も）、外の tileset、複数の中身、implicit tiling（1.1 と 1.0 の拡張）。I3S は 1.6 からの 3D オブジェクトと統合メッシュで、経緯度の物。形は縮めていない方を読む。
 - 高さ：どちらも、書いてある高さが楕円体からの物なら EGM96（`drop/egm96.bin`）で標高に直す（v2 の URL の口は直さない）。`&t3dh=<m>` を付けると v2 と同じく、直さずにその分を足す。
 - 絵を貼った、向き（法線）の無い面は、どこも同じ明るさで描く。
-- 地図の建物は消えない（v2 と同じ）。v2 に在って、まだ無い物：スタイルと属性（押しても札は出ない）、ガウシアンスプラットとボクセル、建物ごとの接地（`&i3sground=terrain`）、KTX2 の絵（色だけで描く）。
+- 地図の建物は消えない（v2 と同じ）。v2 に在って、まだ無い物：スタイルと属性（押しても札は出ない）、ボクセル、建物ごとの接地（`&i3sground=terrain`）、KTX2 の絵（色だけで描く）。
+
+### Gaussian splat
+
+- `.ply`・`.splat`・`.spz`・`.ksplat`・`.sog` を落とすか `?g=` で開く。3D Tiles の中の物（`KHR_gaussian_splatting`・古い草案・SPZ の圧縮）も描く。550 万個まで。開けるのは点群などと合わせて 1 つ。三角形の `.ply` は読まない。
+- 位置を持たないファイルなので、横は真ん中（中央値）を落とした所に、縦は下から 2% の高さを地面に合わせ、1 単位を 1 m と見なして北を上に置く（v2 はファイルの原点を置く所にする）。向きと倍率は `&at=経度,緯度,向き,倍率`。
+- 読み手（`drop/splat-files.ts`）は `sdk/splat` から写した。`drop/splats.ts` が worker で置く形に直し、`drop/splat-draw.ts` が描く。どれも初めて開いた時に読み込む。
+- 地図を描き終えた後に、奥から順に透かして重ねる。地図の建物と地形には隠れる。並べ替えは GPU で、見る向きか数が変わった時だけ。数は、画面で占める画素の 2 倍まで（濃くて大きい物から）。見る向きで変わる色も描き、力の足りない端末では 1 次までにする。
+- 影は落とさず、押しても選べない。平らな世界地図では描かない。
 
 ### 絵（GeoTIFF・GeoPackage・写真・KML の重ね絵）
 

@@ -4,6 +4,7 @@ import type { V3 } from "../src/math.ts";
 import type { Eye } from "../src/camera.ts";
 import type { ModelMesh, PointMesh, Posed, Speck } from "../src/gpu.ts";
 import type { Globe, Swarm } from "../src/globe.ts";
+import type { SplatMesh, SplatVeil } from "./splat-draw.ts";
 import type { Tile3D } from "./tile3d.ts";
 import type { Sheet, TreeInfo } from "./tree.ts";
 
@@ -11,13 +12,14 @@ import type { Sheet, TreeInfo } from "./tree.ts";
 export type TwigAsk = { twig: "more" | "tile" | "drop"; id: number };
 /** worker → 頁 */
 export type TreeReport = { type: "tree"; info: TreeInfo; first: Sheet[] } | { type: "twigs"; id: number; /** 中身を頼んだら、枝だった */ instead: boolean; twigs: Sheet[] } | { type: "tile"; id: number; tile: Tile3D } | { type: "gone"; id: number; /** 頼んだ物 */ what: "more" | "tile"; /** null＝取り消した */ why: string | null };
-interface Twig extends Sheet { kids: Twig[]; state: "none" | "asked" | "here" | "lost"; grown: "none" | "asked" | "here" | "lost"; solids: ModelMesh[]; dots: PointMesh[]; credits: string[]; bytes: number; used: number }
+interface Twig extends Sheet { kids: Twig[]; state: "none" | "asked" | "here" | "lost"; grown: "none" | "asked" | "here" | "lost"; solids: ModelMesh[]; dots: PointMesh[]; splats: SplatMesh[]; credits: string[]; bytes: number; used: number }
 interface Want { n: Twig; own: number; group: number; parent: number }
 
 /** 目から箱までの近さ */
 export const gapTo = (o: V3, axes: V3[]): number => Math.sqrt(axes.reduce((s, a) => { const l = len(a); if (l < 1e-9) return s; const e = Math.abs(dot(o, a)) / l - l; return e > 0 ? s + e * e : s; }, 0));
 
 export class Tileset implements Swarm {
+	/** Gaussian splat を描く物（初めて届いた時に作る） */ veil?: SplatVeil;
 	readonly info: TreeInfo; posed: Posed[] = []; private worker: Worker; private globe: Globe; private all = new Map<number, Twig>(); private root!: Twig; private small: boolean; private most: number;
 	private asked = 0; private loaded = 0; private turn = 0; private eye = ""; private stale = true; private specks: Speck[] = []; private shown = new Set<Twig>(); private said: string; private host: string | undefined;
 	/** 重くなり過ぎた時に、粗くする倍率 */ private rough = 1;
@@ -27,13 +29,14 @@ export class Tileset implements Swarm {
 	/** 描いているタイルの数 */
 	get tiles(): number { return this.shown.size; }
 	private words(more: string[]): string { return [...new Set([this.info.credit, ...more].filter(Boolean))].slice(0, 12).join("; ") || this.host || ""; }
-	private add(l: Sheet[]): void { for (const s of l) { const t: Twig = { ...s, kids: [], state: "none", grown: s.more ? "none" : "here", solids: [], dots: [], credits: [], bytes: 0, used: 0 }; this.all.set(s.id, t); this.all.get(s.parent)?.kids.push(t); } }
+	private add(l: Sheet[]): void { for (const s of l) { const t: Twig = { ...s, kids: [], state: "none", grown: s.more ? "none" : "here", solids: [], dots: [], splats: [], credits: [], bytes: 0, used: 0 }; this.all.set(s.id, t); this.all.get(s.parent)?.kids.push(t); } }
 	private ask(twig: TwigAsk["twig"], id: number): void { if (twig !== "drop") this.asked++; this.worker.postMessage({ twig, id } satisfies TwigAsk); }
 	/** worker の答え */
 	heard(m: TreeReport): void {
+		if (m.type === "tile" && m.tile.splats.length && !this.veil) return void import("./splat-draw.ts").then(({ veilFor }) => { if (this.over) return; this.veil ??= veilFor(this.globe); this.heard(m); }, e => { if (!this.over) this.heard({ type: "gone", id: m.id, what: "tile", why: String(e) }); });
 		if (m.type === "tree") return; const t = this.all.get(m.id)!; this.asked--; this.stale = true;
 		if (m.type === "twigs") { if (m.instead) { t.state = "none"; t.has = false; } this.add(m.twigs); t.grown = "here"; }
-		else if (m.type === "tile") { t.solids = m.tile.solids.map(s => this.globe.addMesh(s.center, s.model)); t.dots = m.tile.dots.map(d => this.globe.addPoints(d.center, d.data, d.count, d.gap)); t.credits = m.tile.credits; t.bytes = [...t.solids, ...t.dots].reduce((s, q) => s + q.bytes, 0); t.state = "here"; this.loaded += t.bytes; }
+		else if (m.type === "tile") { t.solids = m.tile.solids.map(s => this.globe.addMesh(s.center, s.model)); t.dots = m.tile.dots.map(d => this.globe.addPoints(d.center, d.data, d.count, d.gap)); t.splats = m.tile.splats.map(s => this.veil!.add(s)); t.credits = m.tile.credits; t.bytes = [...t.solids, ...t.dots, ...t.splats].reduce((s, q) => s + q.bytes, 0); t.state = "here"; this.loaded += t.bytes; }
 		else { if (m.why) console.warn(`${this.info.name}: ${m.why}`); if (m.what === "more") t.grown = m.why ? "lost" : "none"; else t.state = m.why ? "lost" : "none"; }
 		this.globe.redraw();
 	}
@@ -57,7 +60,7 @@ export class Tileset implements Swarm {
 			out.length = mark; need(n, wide, group); put(); return n.state === "here";   // 子が揃うまでは親
 		};
 		const out: Twig[] = []; walk(this.root, out, Infinity, false); this.shown = new Set(out);
-		this.posed = out.flatMap(n => n.solids.map(mesh => ({ mesh, chosen: false }))); this.specks = out.flatMap(n => n.dots.map(mesh => ({ mesh, center: mesh.center }))); const words = this.words(out.flatMap(n => n.credits)); if (words !== this.said) { this.said = words; queueMicrotask(() => this.globe.credited()); }
+		this.posed = out.flatMap(n => n.solids.map(mesh => ({ mesh, chosen: false }))); this.specks = out.flatMap(n => n.dots.map(mesh => ({ mesh, center: mesh.center }))); if (this.veil) this.veil.shown = out.flatMap(n => n.splats.map(mesh => ({ mesh, center: mesh.center }))); const words = this.words(out.flatMap(n => n.credits)); if (words !== this.said) { this.said = words; queueMicrotask(() => this.globe.credited()); }
 		for (const n of this.all.values()) if (n.state === "asked" && n.used !== turn) this.ask("drop", n.id);
 		let left = (this.small ? 3 : 6) - [...this.all.values()].reduce((s, n) => s + +(n.state === "asked"), 0); want.sort((a, b) => b.group - a.group || a.parent - b.parent || b.own - a.own); for (const { n } of want) { if (left-- <= 0) break; n.state = "asked"; this.ask("tile", n.id); }
 		// 使っていない物を、古い順に捨てる。それでも越える時は、全体を粗くする
@@ -65,6 +68,7 @@ export class Tileset implements Swarm {
 		const live = this.loaded > this.most ? this.loaded : [...this.all.values()].reduce((s, n) => s + (n.used === turn ? n.bytes : 0), 0);
 		if (live > this.most && this.rough < 16) { this.rough *= 1.25; this.stale = true; queueMicrotask(() => this.globe.redraw()); } else if (moved && this.rough > 1 && live < this.most / 2) this.rough = Math.max(1, this.rough / 1.25);
 	}
-	private drop(n: Twig): void { this.loaded -= n.bytes; for (const q of [...n.solids, ...n.dots]) q.destroy(); n.solids = []; n.dots = []; n.bytes = 0; n.state = "none"; }
-	destroy(): void { this.worker.terminate(); for (const n of this.all.values()) for (const q of [...n.solids, ...n.dots]) q.destroy(); this.all.clear(); this.posed = []; this.specks = []; this.shown.clear(); }
+	private drop(n: Twig): void { this.loaded -= n.bytes; for (const q of [...n.solids, ...n.dots, ...n.splats]) q.destroy(); n.solids = []; n.dots = []; n.splats = []; n.bytes = 0; n.state = "none"; }
+	private over = false;
+	destroy(): void { this.over = true; this.worker.terminate(); this.veil?.destroy(); for (const n of this.all.values()) for (const q of [...n.solids, ...n.dots]) q.destroy(); this.all.clear(); this.posed = []; this.specks = []; this.shown.clear(); }
 }
