@@ -10,7 +10,7 @@ import type { Model } from "./glb.ts";
 import { Input } from "./input.ts";
 import { Labels } from "./labels.ts";
 import { Streets } from "./streets.ts";
-import { A, F, along, apply, clamp, dot, ecef, len, rayEllipsoid, smoothstep, sub, toLonLat, unit, useBody, wrapLon } from "./math.ts";
+import { A, F, R2D, along, apply, clamp, dot, ecef, frameAt, len, rayEllipsoid, smoothstep, sub, toLonLat, unit, useBody, wrapLon } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
 import { DEFAULT, credits } from "./sources.ts";
 import type { Credit, Sources } from "./sources.ts";
@@ -353,6 +353,15 @@ export class Globe {
 	place(p: LonLat, h = 0): V3 { this.use(); return ecef(p[0], p[1], h); }
 	/** もう 1 コマ描く */
 	repaint(): void { this.wake(); }
+	/** 目の高さ（その星の楕円体から・m）。平らな世界地図では null */
+	get altitude(): number | null { this.use(); return this.flat ? null : this.cam.eye().alt; }
+	/** 注視点から見た太陽の高さ（度・大気の曲がりは入れない）。太陽の上では null */
+	get sunAltitude(): number | null {
+		if (this.body === "sun") return null; this.use(); this.space.place(this.body, this.time);
+		return Math.asin(clamp(dot(unit(this.space.find("sun").at), frameAt(this.cam.view.lon, this.cam.view.lat).u), -1, 1)) * R2D;
+	}
+	/** 次のコマも続けて描く所か（"frame" の知らせの後に見る。false＝止まった） */
+	get running(): boolean { return this.raf !== 0; }
 	/** 画面 → 地点 [経度, 緯度, 高さ]。空は null */
 	unproject(x: number, y: number): [number, number, number] | null { this.use(); const p = this.march(x, y); return p && toLonLat(p); }
 	get stats(): { tiles: number; megabytes: number; loading: number; drawn: number; /** GPU の 1 コマ（ms・ならし） */ gpuMs: number; scale: number; frames: number } { return { tiles: 0, megabytes: 0, loading: 0, ...this.tiles?.stats, drawn: this.picked.ground.length, gpuMs: +this.gpuMs.toFixed(1), scale: SCALES[this.scale], frames: this.frames }; }
