@@ -4,6 +4,7 @@ import { decodeHpxDemDiff, hpxDemDiffDiv, hpxDemDiffV3, hpxDemDiffWidth, hpxUpsa
 import { cellOf } from "equaltiles";
 import { PMTiles, openBundle } from "equaltiles/reader";
 import type { Bundle } from "equaltiles/reader";
+import { keepCoarse } from "./coarse.ts";
 import { clamp } from "./math.ts";
 import { decodeMvt } from "./mvt.ts";
 import type { Sources } from "./sources.ts";
@@ -164,7 +165,7 @@ export class Data {
 		const problems: string[] = [], s = this.src;
 		const open = async (url: string | null, kind: string, get?: typeof fetch): Promise<Bundle | null> => {
 			if (!url) return null;
-			try { const b = await openFast(url, get); if (b.kind !== kind) throw new Error(`kind is ${b.kind}, not ${kind}`); return b; }
+			try { const b = await openFast(url, get); if (b.kind !== kind) throw new Error(`kind is ${b.kind}, not ${kind}`); return this.bare ? b : keepCoarse(b, url); }
 			catch (e) { problems.push(`${url}: ${(e as Error).message}`); return null; }
 		};
 		const [map, blds, place, dem, power, world, coast] = await Promise.all([Promise.all(s.map.map(u => open(u, "vector"))), Promise.all(s.buildings.map(u => open(u, "vector"))), open(s.places, "vector"), open(s.dem, "raster-dem"), open(s.power ?? null, "vector"), open(s.world ?? null, "vector"), open(s.coast ?? null, "vector")]);
