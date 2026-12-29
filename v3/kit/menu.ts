@@ -6,7 +6,10 @@ import type { Words } from "./words.ts";
 /** これより動いたら、回す・傾ける動き（CSS px）。指は震えるので広め。長押しと見る間（ms） */
 const SLOP = 6, TOUCH_SLOP = 10, HOLD = 550;
 export type Tool = "measure" | "profile";
-export interface Kit { /** 使う・やめる（使っている物をもう一度＝やめる） */ toggle(tool: Tool): void; readonly active: Tool | null }
+/** 1 度きりの物。save＝画面を絵で保存・print＝平面図・share＝QR コード・full＝全画面 */
+export type Once = "save" | "print" | "share" | "full";
+const MAC = /Mac/.test(navigator.platform), FINE = !matchMedia("(pointer: coarse)").matches;
+export interface Kit { /** 使う・やめる（使っている物をもう一度＝やめる） */ toggle(tool: Tool): void; /** 出せる物だけ：名前とキー */ readonly offers: [Once, string, string][]; once(what: Once): void; readonly active: Tool | null }
 export function buildKit(el: HTMLElement, globe: Globe, lang: string, say: (text: string) => void): Kit {
 	let on: { tool: Tool; it: { destroy(): void } | null } | null = null, menu: HTMLElement | null = null, press: { x: number; y: number; id: number; timer?: ReturnType<typeof setTimeout> } | null = null;
 	const words = (): Promise<Words> => import("./words.ts").then(m => m.wordsOf(lang)), focus = (): void => el.focus({ preventScroll: true });
@@ -15,13 +18,19 @@ export function buildKit(el: HTMLElement, globe: Globe, lang: string, say: (text
 		const was = on?.tool; stop(); if (was === tool) return; const me: NonNullable<typeof on> = on = { tool, it: null }, close = (): void => { if (on === me) stop(); focus(); };
 		void (async () => { const t = await words(), it = tool === "measure" ? (await import("./measure.ts")).measure : (await import("./profile.ts")).profile; if (on !== me) return; me.it = tool === "measure" ? (it as typeof import("./measure.ts").measure)(globe, el, t, close) : (it as typeof import("./profile.ts").profile)(globe, el, t, say, close); document.body.classList.add("kitting"); })().catch((e: Error) => { if (on === me) stop(); say(e.message); });
 	};
+	// 指の端末は、画面の写しも紙も端末の側に在る（v2 と同じ）。全画面を持たないブラウザ（iPhone）では出さない
+	const offers: Kit["offers"] = [...FINE ? [["save", "Save view as image", MAC ? "⌘S" : "Ctrl+S"], ["print", "Print plan map", MAC ? "⌘P" : "Ctrl+P"]] as Kit["offers"] : [], ["share", "Share this view via QR", ""], ...document.fullscreenEnabled ? [["full", "Full screen", "Z"]] as Kit["offers"] : []]; let busy = false;
+	const once = (what: Once): void => {
+		if (what === "full") { void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}); return; }
+		if (busy) return; busy = true; void (async () => { if (what === "save") await (await import("./shot.ts")).shot(globe); else { const t = await words(); if (what === "share") (await import("./share.ts")).share(globe, t, say); else (await import("./print.ts")).print(globe, t); } })().catch((e: Error) => say(e.message)).finally(() => { busy = false; });
+	};
 	const shut = (): void => { menu?.remove(); menu = null; };
 	async function open(x: number, y: number): Promise<void> {
 		shut(); const p = globe.unproject(x, y), t = await words(); shut(); const { body } = globe;
 		const item = (text: string, does: () => void, note = ""): HTMLElement => { const b = make("button", { type: "button", role: "menuitem" }, make("span", { textContent: t(text) }), ...note ? [make("small", { textContent: note })] : []); b.onclick = () => { shut(); focus(); does(); }; return b; };
 		const at = p && `${p[1].toFixed(6)}, ${p[0].toFixed(6)}`, items = [
 			...p ? [item("Zoom to this point", () => { if (globe.body === body) void globe.flyTo({ lon: p[0], lat: p[1], zoom: Math.max(globe.view.zoom, 15) }); }), item("Copy coordinates", () => void navigator.clipboard.writeText(at!).then(() => { say(`${t("Copied")}: ${at}`); setTimeout(() => say(""), 2000); }, (e: Error) => say(e.message)), at!)] : [],
-			item("Measure distance and area", () => toggle("measure"), "M"), ...globe.heightAt([globe.view.lon, globe.view.lat]) !== null ? [item("Elevation profile", () => toggle("profile"))] : []];
+			item("Measure distance and area", () => toggle("measure"), "M"), ...globe.heightAt([globe.view.lon, globe.view.lat]) !== null ? [item("Elevation profile", () => toggle("profile"))] : [], ...offers.filter(([id]) => id !== "print" || !globe.flat).map(([id, name, key]) => item(id === "full" && document.fullscreenElement ? "Exit full screen" : name, () => once(id), key))];
 		const r = el.getBoundingClientRect(), box = menu = make("div", { className: "kit-menu", dir: /^(ar|fa|he|ur)$/.test(lang) ? "rtl" : "ltr" }, ...items); box.setAttribute("role", "menu"); document.body.append(box);
 		box.style.left = Math.max(8, Math.min(r.left + x, innerWidth - box.offsetWidth - 8)) + "px"; box.style.top = Math.max(8, Math.min(r.top + y, innerHeight - box.offsetHeight - 8)) + "px"; items[0].focus({ preventScroll: true });
 		box.oncontextmenu = e => e.preventDefault(); box.onkeydown = e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); items[(items.indexOf(document.activeElement as HTMLElement) + d + items.length) % items.length].focus(); } else if (e.key === "Tab") { shut(); focus(); } };
@@ -38,8 +47,11 @@ export function buildKit(el: HTMLElement, globe: Globe, lang: string, say: (text
 	addEventListener("keydown", e => {
 		if (e.key === "Escape" && menu && !e.defaultPrevented) { e.preventDefault(); shut(); focus(); return; }
 		if (e.isComposing || e.repeat || document.querySelector("dialog[open]") || (e.target as Element).closest?.("input, textarea, select")) return;
+		const key = e.key.toLowerCase(), cmd = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey;
+		if (FINE && cmd && (key === "s" || key === "p" && !globe.flat)) { e.preventDefault(); once(key === "s" ? "save" : "print"); return; }
+		if (key === "z" && document.fullscreenEnabled && !e.metaKey && !e.ctrlKey && !e.altKey) { once("full"); return; }
 		if ((e.key === "ContextMenu" || e.key === "F10" && e.shiftKey) && el.contains(document.activeElement)) { e.preventDefault(); void open(el.clientWidth / 2, el.clientHeight / 2); }
-		else if (e.key.toLowerCase() === "m" && !e.metaKey && !e.ctrlKey && !e.altKey) toggle("measure");
+		else if (key === "m" && !e.metaKey && !e.ctrlKey && !e.altKey) toggle("measure");
 	}, { capture: true });
-	return { toggle, get active() { return on?.tool ?? null; } };
+	return { toggle, offers, once, get active() { return on?.tool ?? null; } };
 }
