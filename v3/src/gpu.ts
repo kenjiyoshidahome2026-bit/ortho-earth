@@ -14,7 +14,7 @@ import { MODELS, PROP_STRIDE, WIRE_STRIDE, models } from "./props.ts";
 import type { Props } from "./props.ts";
 import type { Ball, Dot, OrbitLine, Sky } from "./space.ts";
 import { DOT_STRIDE, writeDot } from "./space.ts";
-import { CLOUD, MODEL, BALL, BALL_CELLS, BUILDING, BUILDING_CHOSEN, CAST_BUILDING, CAST_MODEL, CAST_PROP, DOT, FIGURE, GROUND, GROUND_MELT, GROUND_SHADOW, MIP, ORBIT, RING, PROP, ROAD, SIGHT_TEST, SKY, WIRE } from "./shaders.ts";
+import { CLOUD, MODEL, BALL, BALL_CELLS, BUILDING, BUILDING_CHOSEN, CAST_BUILDING, CAST_MODEL, CAST_PROP, DOT, FIGURE, GRATICULE, GROUND, GROUND_MELT, GROUND_SHADOW, MIP, ORBIT, RING, PROP, ROAD, SIGHT_TEST, SKY, WIRE } from "./shaders.ts";
 import { MODEL_STRIDE } from "./glb.ts";
 import type { Model } from "./glb.ts";
 import { inPatch, sunRows, sunWindow } from "./shadow.ts";
@@ -28,14 +28,14 @@ interface Standing extends Drawable { born: number }
 export interface PropMesh extends Standing { items: GPUBuffer; ranges: [number, number][]; wires: GPUBuffer | null }
 export interface BuildingMesh extends Standing { vertices: GPUBuffer; indices: GPUBuffer; count: number; /** 升ごとのまとまり（Buildings.chunks） */ chunks: Float64Array }
 export interface ModelMesh extends Drawable { vertices: GPUBuffer; indices: GPUBuffer; parts: { first: number; count: number; group: GPUBindGroup }[] }
-export interface Scene { /** 力の足りない端末（影の絵を小さくする） */ small: boolean; /** 太陽の光と影の効き 0〜1（0＝影は無く、建物の光は北西から） */ shade: number; /** 建物・木・鉄塔のタイルの半径（m） */ reach: number; /** 重ねるデータを見せる */ over: boolean; /** 奥行きを残す（この後、字が隠れているかを調べる） */ keep: boolean; /** 寄った地図の雲の濃さ（0＝描かない） */ clouds: number; /** 建物の細かい形。chosen＝選んだ印 */ models: { mesh: ModelMesh; chosen: boolean }[]; /** 細かい形と入れ替わった棟＝描かない三角形 */ holes: Map<BuildingMesh, [number, number][]>; /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 平らな地図の、反対の端に描くもう 1 枚 */ copy?: boolean; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number; /** タイルの半径（m） */ r: number; /** このタイルが画面に出る zoom の幅（道の種類を選ぶ） */ zooms: readonly [number, number] }[]; buildings: BuildingMesh[]; /** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
+export interface Scene { /** 力の足りない端末（影の絵を小さくする） */ small: boolean; /** 太陽の光と影の効き 0〜1（0＝影は無く、建物の光は北西から） */ shade: number; /** 建物・木・鉄塔のタイルの半径（m） */ reach: number; /** 重ねるデータを見せる */ over: boolean; /** 奥行きを残す（この後、字が隠れているかを調べる） */ keep: boolean; /** 寄った地図の雲の濃さ（0＝描かない） */ clouds: number; /** 経緯線の濃さ（0＝描かない） */ graticule: number; /** 建物の細かい形。chosen＝選んだ印 */ models: { mesh: ModelMesh; chosen: boolean }[]; /** 細かい形と入れ替わった棟＝描かない三角形 */ holes: Map<BuildingMesh, [number, number][]>; /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 平らな地図の、反対の端に描くもう 1 枚 */ copy?: boolean; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number; /** タイルの半径（m） */ r: number; /** このタイルが画面に出る zoom の幅（道の種類を選ぶ） */ zooms: readonly [number, number] }[]; buildings: BuildingMesh[]; /** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
 /** 引いた時の材料（初めて宇宙が見えた時に読む） */
 export interface SkyAssets { stars: ArrayBuffer }
 interface SpacePipes { ball: GPURenderPipeline; ring: GPURenderPipeline; dot: GPURenderPipeline; orbit: GPURenderPipeline; figure: GPURenderPipeline }
 
 /** 動いている間は 1、止まったら 4（v2 の「遷移時 AA」：画素ごとの 4 倍の読み書きを、動くコマから消す） */
 export type Samples = 1 | 4;
-interface Pipes { ground: GPURenderPipeline; /** 溶けて替わる途中と、平らな世界地図の地面（画素を捨てる＝遅いので、その間だけ使う） */ melt: GPURenderPipeline; /** 地面に落ちた影 */ shadow: GPURenderPipeline; road: GPURenderPipeline; building: GPURenderPipeline; chosen: GPURenderPipeline; prop: GPURenderPipeline; wire: GPURenderPipeline; sky: GPURenderPipeline }
+interface Pipes { ground: GPURenderPipeline; /** 溶けて替わる途中と、平らな世界地図の地面（画素を捨てる＝遅いので、その間だけ使う） */ melt: GPURenderPipeline; /** 地面に落ちた影 */ shadow: GPURenderPipeline; road: GPURenderPipeline; building: GPURenderPipeline; chosen: GPURenderPipeline; prop: GPURenderPipeline; wire: GPURenderPipeline; sky: GPURenderPipeline; graticule: GPURenderPipeline }
 /** 届いた建物・木・鉄塔が伸びきるまで（ms） */
 export const GROW_MS = 350;
 const PHOTOS = [EARTH_PICTURES.day, EARTH_PICTURES.night, EARTH_PICTURES.clouds];
@@ -109,7 +109,7 @@ export class Gpu {
 			wire: pipe(WIRE, [frameLayout], [
 				{ arrayStride: WIRE_STRIDE, stepMode: "instance", attributes: [vec4(0), vec4(1, 16)] },
 				{ arrayStride: 0, stepMode: "instance", attributes: [vec3(2), vec4(3, 16)] }], false, true),
-			sky: pipe(SKY, [frameLayout], [], false),
+			sky: pipe(SKY, [frameLayout], [], false), graticule: pipe(GRATICULE, [frameLayout], [], false, true),
 		};
 		// 影の絵を描く組（奥行きだけ）
 		const castLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 1, buffer: {} }] });
@@ -141,7 +141,7 @@ export class Gpu {
 		this.white = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
 		const mipPipe = (format: GPUTextureFormat) => device.createRenderPipelineAsync({ layout: "auto", vertex: { module: mip }, fragment: { module: mip, targets: [{ format }] } });
 		// 最初の絵より前に、全部を並べて組む（描き始めてから組むと、その場で止まる）
-		const set = async (n: Samples): Promise<Pipes> => { const [ground, melt, shadow, road, building, chosen, prop, wire, sky] = await Promise.all([make.ground(n), make.melt(n), make.shadow(n), make.road(n), make.building(n), make.chosen(n), make.prop(n), make.wire(n), make.sky(n)]); return { ground, melt, shadow, road, building, chosen, prop, wire, sky }; };
+		const set = async (n: Samples): Promise<Pipes> => { const [ground, melt, shadow, road, building, chosen, prop, wire, sky, graticule] = await Promise.all([make.ground(n), make.melt(n), make.shadow(n), make.road(n), make.building(n), make.chosen(n), make.prop(n), make.wire(n), make.sky(n), make.graticule(n)]); return { ground, melt, shadow, road, building, chosen, prop, wire, sky, graticule }; };
 		this.ready = Promise.all([set(1), set(4), mipPipe("rgba8unorm"), mipPipe("rg16float"), casts]).then(([one, four, rgba8unorm, rg16float, [building, prop]]) => { this.sun = { casts: { building, prop }, group: device.createBindGroup({ layout: castLayout, entries: [{ binding: 0, resource: { buffer: this.frame } }] }), map: null, views: [], size: 0, range: null, drawn: [null, null] }; this.pipes = { 1: one, 4: four }; this.mips = { rgba8unorm, rg16float }; });
 		this.frame = device.createBuffer({ size: 400, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 		const kinds = new Uint32Array(ROADS.length * 2 * 64); ROADS.forEach((_, i) => { kinds[i * 128] = kinds[i * 128 + 64] = i; kinds[i * 128 + 64 + 1] = 1; });
@@ -280,7 +280,7 @@ export class Gpu {
 		this.device.queue.writeBuffer(this.frame, 0, new Float32Array([
 			sx * r[0], sy * u[0], 0, f[0], sx * r[1], sy * u[1], 0, f[1], sx * r[2], sy * u[2], 0, f[2], 0, 0, near, 0,
 			...r, 1 / sx, ...u, 1 / sy, ...f, horizon, ...top.u, h, ...sun, s.rise, ...TONE, foggy, Math.log2(metersPerPixel(0) * eye.focal), eye.focal, s.green, s.lamps, ...s.grow, s.satellite,
-			...s.light, s.sunlit, ...pos, +s.bare, s.sky?.stars ?? 0, s.bare ? 0 : (1 - spread) * (1 - smoothstep(5e8, 5e9, alt)), s.photo, s.night, ...[0, 1, 2].flatMap(c => s.sky ? [s.sky.turn[0][c], s.sky.turn[1][c], s.sky.turn[2][c], 0] : [0, 0, 0, 0]), s.clouds, 1 / eye.focal, +s.over, 0, (eye.flat?.lon ?? 0) * D2R, chartY(eye.flat?.lat ?? 0), eye.dist, spread,
+			...s.light, s.sunlit, ...pos, +s.bare, s.sky?.stars ?? 0, s.bare ? 0 : (1 - spread) * (1 - smoothstep(5e8, 5e9, alt)), s.photo, s.night, ...[0, 1, 2].flatMap(c => s.sky ? [s.sky.turn[0][c], s.sky.turn[1][c], s.sky.turn[2][c], 0] : [0, 0, 0, 0]), s.clouds, 1 / eye.focal, +s.over, s.graticule, (eye.flat?.lon ?? 0) * D2R, chartY(eye.flat?.lat ?? 0), eye.dist, spread,
 			...w ? [...sunRows(w, pos), s.shade, 2 * w.near.r[0] / this.sun.size, w.far ? 2 * w.far.r[0] / this.sun.size : 0, +fine] : new Array<number>(20).fill(0)]));
 	}
 	/** 影の絵の範囲を決める。影が無ければ null */
@@ -358,6 +358,7 @@ export class Gpu {
 		const beyond = s.sky && this.space ? this.drawSpace(p, eye, s.sky, n) : null;
 		p.setPipeline(pipes.sky); p.draw(3); beyond?.();
 		const veil = s.clouds > 0 && this.cloudPipes ? this.skin(PHOTOS) : null; if (veil) { p.setPipeline(this.cloudPipes![n]); p.setBindGroup(1, veil); p.draw(3); }
+		if (s.graticule > 0) { p.setPipeline(pipes.graticule); p.draw(3); }
 		// 電線は空の後（透ける線が空の上にも乗る）
 		if (s.grow[2]) { p.setPipeline(pipes.wire); s.props.forEach((d, i) => { if (!d.wires) return; p.setVertexBuffer(0, d.wires); p.setVertexBuffer(1, this.offsets, (props + i) * 32, 32); p.draw(4, d.wires.size / WIRE_STRIDE); }); }
 		p.end(); device.queue.submit([enc.finish()]);

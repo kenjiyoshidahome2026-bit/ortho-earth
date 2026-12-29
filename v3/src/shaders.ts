@@ -2,7 +2,7 @@
 import { BUILDINGS, CHOSEN, CLOUDS, GOLDEN, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, RELIEF_SLOPE, SHADE, SHADE_COLORS, SHADE_FROM, SHADE_SLOPE, SEA_TINT, SHADOW, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
 import { ROUND } from "./lines.ts";
 import { EE, M } from "./chart.ts";
-import { A } from "./math.ts";
+import { A, F } from "./math.ts";
 import type { Stops } from "./style.ts";
 
 const hex = (c: string): string => `vec3f(${[1, 3, 5].map(i => (parseInt(c.slice(i, i + 2), 16) / 255).toFixed(4)).join(", ")})`, sine = (deg: number): string => Math.sin(deg * Math.PI / 180).toFixed(4);
@@ -21,7 +21,7 @@ struct Frame {
 	home: vec4f,         // xyz＝星の中心から見た目（m）・w＝1 なら地球の他の星（絵の色をそのまま使う）
 	space: vec4f,        // x＝恒星の見え方・y＝大気の濃さ・z＝地面を写真に替えた割合・w＝夜の側の明るさ（月は地球光）
 	turn: mat3x3f,       // 黄道 → 今の星に固定した座標
-	veil: vec4f,         // x＝寄った地図の雲の濃さ・y＝1 画素の角度・z＝1 なら重ねるデータを見せる
+	veil: vec4f,         // x＝寄った地図の雲の濃さ・y＝1 画素の角度・z＝1 なら重ねるデータを見せる・w＝経緯線の濃さ
 	chart: vec4f,        // 平らな世界地図：xy＝中心の経度（rad）と縦の位置（半径＝1）・z＝目から地図まで m・w＝開き具合（0＝地球のまま）
 	sunX: vec4f,         // 影の絵：目からの差 → 手前の 1 枚の右（−1〜1）
 	sunY: vec4f,         // 同じく上
@@ -383,6 +383,29 @@ const A = ${(6378137 + CLOUDS.height).toFixed(1)}; const FLAT = ${((6378137 + CL
 	let day = mix(${color(CLOUDS.day)} * mix(0.86, 1.0, thick), ${color(CLOUDS.day)} * mix(1.0, 0.88, thick) * (1.0 - grain * 0.35), select(1.0, 0.0, above));   // 見上げた曇り空にも濃淡を付ける
 	let near = smoothstep(200.0, 6000.0, t);   // くぐる時に、画面が急に白くならない
 	return O(vec4f(haze(mix(day, ${color(CLOUDS.night)}, dusk(p)), p), select(0.0, thick * select(${CLOUDS.alpha[0].toFixed(2)} * min(F.veil.x * 10.0, 1.0), F.veil.x, above) * far * near, disc > 0.0 && t > 0.0)), clamp(F.clip[3].z / max(t * dot(d, F.fwd.xyz), 1.0), 0.0, 1.0));
+}
+`;
+/** 経緯線：画素ごとに視線と楕円体の交わりの経緯度を解き、線までの距離を画素の数で測る（v2 の fsGrat と同じ線）。平らな世界地図では、図法を逆に解く。全部の上に重ねる */
+export const GRATICULE = COMMON + /* wgsl */`
+struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> V { let q = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0; return V(vec4f(q, 1.0, 1.0), q); }
+const DEG = 57.29577951; const FLAT = ${(1 / (1 - F)).toFixed(9)};
+// 幅 every 度の格子の線の濃さ。g の上限は、極や継ぎ目で fw が大きくなり、線が面に化けるのを防ぐ
+fn rule(a: f32, every: f32, fw: f32) -> f32 { let g = abs(fract(a / every + 0.5) - 0.5) * every; return (1.0 - smoothstep(0.25, 0.75, g / fw)) * (1.0 - smoothstep(0.8, 1.6, g)); }
+@fragment fn fs(v: V) -> @location(0) vec4f {
+	let s = v.q * vec2f(F.right.w, F.up.w); var ll: vec2f; var on: bool;
+	if (F.chart.w > 0.5) {
+		let to = s * F.chart.z / RADIUS + vec2f(0.0, F.chart.y); var l = to.y / E1; var k = E1;
+		for (var i = 0; i < 6; i++) { let q = l * l; let q3 = q * q * q; k = E1 + 3.0 * E2 * q + q3 * (7.0 * E3 + 9.0 * E4 * q); l -= (l * (E1 + E2 * q + q3 * (E3 + E4 * q)) - to.y) / k; }
+		let d = to.x * MM * k / max(cos(l), 1e-4); ll = vec2f(d + F.chart.x, asin(clamp(sin(l) / MM, -1.0, 1.0))) * DEG; on = abs(d) <= 3.1415927 && abs(l) <= 1.0471976;
+	} else {
+		let d = normalize(F.fwd.xyz + F.right.xyz * s.x + F.up.xyz * s.y); let o = F.home.xyz * vec3f(1.0, 1.0, FLAT); let e = d * vec3f(1.0, 1.0, FLAT);
+		let a = dot(e, e); let b = dot(o, e); let l = length(o); let disc = b * b - a * (l - RADIUS) * (l + RADIUS); let t = (-b - sqrt(max(disc, 0.0))) / a;
+		let n = normalize((F.home.xyz + d * t) * vec3f(1.0, 1.0, FLAT * FLAT)); ll = vec2f(atan2(n.y, n.x), asin(clamp(n.z, -1.0, 1.0))) * DEG; on = disc > 0.0 && t > 0.0;
+	}
+	let fw = max(fwidth(ll), vec2f(1e-6)); let mid = abs(ll.y) <= 80.0;
+	let line = max(rule(ll.x, select(90.0, 10.0, mid), fw.x), select(0.0, rule(ll.y, 10.0, fw.y), mid));
+	return vec4f(1.0, 1.0, 1.0, select(0.0, line * F.veil.w, on));
 }
 `;
 export const MIP = /* wgsl */`

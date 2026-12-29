@@ -23,7 +23,7 @@ import type { Building } from "./pick.ts";
 import { Figures, Space, readStars } from "./space.ts";
 import type { Sky } from "./space.ts";
 import type { FigureFile } from "./space.ts";
-import { BUILDINGS, CLOUDS, GREENS, LABEL_TILT_FADE, LIGHT, NIGHT, PHOTO, SATELLITE, SIGHT, TREES, WIRES } from "./style.ts";
+import { BUILDINGS, CLOUDS, GRATICULE, GREENS, LABEL_TILT_FADE, LIGHT, NIGHT, PHOTO, SATELLITE, SIGHT, TREES, WIRES } from "./style.ts";
 import { Models } from "./models.ts";
 import { Tiles, lastZoom } from "./tiles.ts";
 import type { Picked, Tile } from "./tiles.ts";
@@ -45,6 +45,8 @@ export interface GlobeOptions {
 	light?: boolean;
 	/** 引いた地図に衛星の絵を使う（Sources.satellite が在る時）。既定 true */
 	satellite?: boolean;
+	/** 引いた地図に 10 度ごとの経緯線を引く（地球だけ）。既定 true */
+	graticule?: boolean;
 	sources?: Sources;
 	/** 地名の言語。"local"＝土地の名前。既定＝ブラウザの言語 */
 	lang?: string;
@@ -96,7 +98,7 @@ export class Globe {
 
 	/** @internal createGlobe から作る */
 	constructor(o: GlobeOptions, gpu: Gpu, canvas: HTMLCanvasElement, text: HTMLCanvasElement) {
-		useBody(EARTH); this.time_ = o.time ?? null; this.light_ = o.light !== false; this.satellite_ = o.satellite !== false; gpu.changed = () => this.wake();
+		useBody(EARTH); this.time_ = o.time ?? null; this.light_ = o.light !== false; this.satellite_ = o.satellite !== false; this.graticule = o.graticule !== false; gpu.changed = () => this.wake();
 		this.el = o.target; this.gpu = gpu; this.canvas = canvas; this.text = text; this.g = text.getContext("2d")!;
 		if (getComputedStyle(this.el).position === "static") this.el.style.position = "relative";
 		for (const c of [canvas, text]) { c.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block"; this.el.prepend(c); }
@@ -110,7 +112,7 @@ export class Globe {
 		this.input = new Input({ cam: this.cam, el: this.el, start: () => { this.stopFlight(); this.settle = false; }, moved: () => this.wake(), fly: v => void this.flyTo(v), tap: (x, y) => { const id = this.sky && !this.flat && this.space.hit(this.cam.eye(), this.home, x, y); if (id) void this.goTo(id); else void this.pick(x, y); return !!id; } });
 		this.watch = new ResizeObserver(() => this.resize()); this.watch.observe(this.el); this.resize();
 	}
-	private models: Models | null = null;
+	private models: Models | null = null; private graticule: boolean;
 	private use = (): void => useBody(this.site.body);
 	/** 引いた地球の絵へ替わる zoom */
 	private get ball(): [number, number] { return this.satellite ? SATELLITE.ball : PHOTO; }
@@ -433,7 +435,7 @@ export class Globe {
 		const chosen = this.chosenMesh(), fine = earth && this.models?.view(this.cam.view, this.picked.buildings, now), mark = fine && chosen ? fine.owner(chosen.mesh, chosen.first) : null;
 		this.sight.on = earth && !eye.flat && z >= BUILDINGS.rise[0] && pitch > SIGHT.pitch && pitch < LABEL_TILT_FADE[1] && this.picked.buildings.length > 0;
 		const standing = [...this.picked.buildings, ...this.picked.trees, ...this.picked.power];
-		return { eye, scene: { small: this.small, shade: earth && this.light_ && !spread ? sunStrength(sun, eye.ground) : 0, reach: standing.reduce((r, t) => Math.max(r, t.sphere().r), 0), over: earth && this.overlays, keep: this.sight.on, clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, models: fine ? fine.models.map(mesh => ({ mesh, chosen: mesh === mark })) : [], holes: fine ? fine.holes : new Map(), ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
+		return { eye, scene: { small: this.small, shade: earth && this.light_ && !spread ? sunStrength(sun, eye.ground) : 0, reach: standing.reduce((r, t) => Math.max(r, t.sphere().r), 0), over: earth && this.overlays, keep: this.sight.on, clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, graticule: earth && this.graticule ? GRATICULE.alpha * smoothstep(...GRATICULE.from, z) * (1 - smoothstep(...GRATICULE.to, z)) * (spread < 0.5 ? 1 - smoothstep(0, PEEL, spread) : smoothstep(0.995, 1, spread)) : 0, models: fine ? fine.models.map(mesh => ({ mesh, chosen: mesh === mark })) : [], holes: fine ? fine.holes : new Map(), ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
 			sky: high && this.gpu.hasSpace ? this.alone(this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_), spread) : null, rise: this.rise, clearance } };
 	}
 
