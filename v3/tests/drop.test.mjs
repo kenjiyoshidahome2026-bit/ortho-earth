@@ -5,15 +5,15 @@ import { lonLatToNest } from "equaltiles";
 import { pack, thin } from "../drop/pack.ts";
 import { KINDS, fit } from "../drop/zone.ts";
 import { around } from "../src/clip.ts";
-import { buildGeoPBF, headOf, readGeoPBF, writeShape } from "../src/geopbf.ts";
+import { buildGeoPBF, headOf, keysHead, readGeoPBF, writeShape } from "../src/geopbf.ts";
 import { tilePoint } from "../src/math.ts";
-import { homes, touches } from "../src/overlay.ts";
+import { STYLES, distance, homes, lookOf, touches } from "../src/overlay.ts";
 
 const ring = (lon, lat, r, n = 240) => new Float64Array(Array.from({ length: n * 2 }, (_, i) => { const a = (i >> 1) / n * 2 * Math.PI; return i % 2 ? lat + r * Math.sin(a) : lon + r * Math.cos(a); }));
 const cat = l => { const o = new Uint8Array(l.reduce((n, p) => n + p.length, 0)); let i = 0; for (const p of l) { o.set(p, i); i += p.length; } return o; };
 const shapes = []; for (let i = 0; i < 2000; i++) shapes.push({ type: 2, parts: [ring(130 + i % 50 * 0.3, 31 + Math.floor(i / 50) * 0.3, i % 9 ? 0.02 : 0.2)] });
 shapes.push({ type: 0, parts: [new Float64Array([139.7, 35.6])] }, { type: 1, parts: [new Float64Array([120, 20, 150, 45])] }, { type: 2, parts: [ring(10, 50, 8), ring(10, 50, 2)] });
-const file = buildGeoPBF(new Uint8Array(0), cat(shapes.map(writeShape)));
+const file = buildGeoPBF(new Uint8Array(0), cat(shapes.map(s => writeShape(s))));
 
 test("書いた形が、そのまま読める", () => {
 	const got = readGeoPBF(file); assert.equal(got.length, shapes.length);
@@ -32,6 +32,19 @@ test("大きいファイル：升に分けても全部が在り、引いた形�
 		const npix = lonLatToNest(s.parts[0][i], s.parts[0][i + 1], order), keys = homes(order, npix, 8).filter(n => at.has("8/" + n) && touches(order, npix, 8, n, at.get("8/" + n)[3]));
 		assert.ok(keys.some(n => read(at.get("8/" + n)).some(q => q.parts[0][0].toFixed(5) + q.parts[0][1].toFixed(5) === id)), `${order}/${npix}`); if (i > 160) break;
 	}
+});
+test("地物が自分で持つ色：無い物は既定・# の無い色も読む・塗り無しは 0", () => {
+	assert.equal(lookOf({ name: "a" }), undefined); const l = lookOf({ fill: "00ff00", "fill-opacity": 0, "stroke-width": "3" }); assert.deepEqual([l.fill, l.line, l.alpha, l.width, l.lineAlpha], ["#00ff00", "#00ff00", 0, 3, 1]);
+	assert.equal(lookOf({ fill: "#123" }).alpha, 0.6); assert.equal(lookOf({ stroke: "red" }).alpha, 0.4); assert.equal(lookOf({ "marker-color": "#00f", "stroke-width": "x" }).width, 1.2);
+});
+test("形までの長さ：面の中は 0・穴は外・線は一番近い所・日付変更線の向こうへ続けて書いた形も", () => {
+	const sq = (a, b, r) => new Float64Array([a - r, b - r, a + r, b - r, a + r, b + r, a - r, b + r, a - r, b - r]), face = { type: 2, parts: [sq(10, 0, 1), sq(10, 0, 0.5)] };
+	assert.equal(distance(face, 10.7, 0), 0); assert.ok(Math.abs(distance(face, 10, 0) - 55660) < 1); assert.ok(Math.abs(distance(face, 12, 0) - 111320) < 1); assert.equal(distance({ type: 2, parts: [sq(180, 0, 1)] }, -179.5, 0), 0);
+	assert.ok(Math.abs(distance({ type: 1, parts: [new Float64Array([0, 0, 10, 0])] }, 5, 0.1) - 11132) < 1); assert.equal(distance({ type: 0, parts: [new Float64Array([3, 4])] }, 3, 4), 0);
+});
+test("間引いた形にも、色の属性だけが残る", () => {
+	const shape = { type: 1, parts: [new Float64Array([1, 2, 3, 4])], props: { stroke: "#00f", "stroke-width": 2.5, name: "x" } }, [s] = readGeoPBF(buildGeoPBF(keysHead(STYLES), writeShape(shape, STYLES)));
+	assert.deepEqual(s.props, { stroke: "#00f", "stroke-width": 2.5 }); assert.deepEqual([...s.parts[0]], [1, 2, 3, 4]);
 });
 test("間引き：輪は 3 点、線は両端を残す", () => { assert.equal(thin(ring(0, 0, 0.001), 1, true).length, 6); assert.deepEqual([...thin(new Float64Array([0, 0, 0.1, 0, 0.2, 0.1]), 1, false)], [0, 0, 0.2, 0.1]); assert.ok(thin(ring(0, 0, 1), 0.3, true).length < 80); });
 test("タイルの周りに切る：遠い所は落ち、近い所と、囲む面は残る", () => {

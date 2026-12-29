@@ -31,8 +31,8 @@ import type { Picked, Tile } from "./tiles.ts";
 export { DEFAULT, folder } from "./sources.ts";
 export { buildHash, parseHash } from "./camera.ts";
 export { NoWebGPU };
-import type { Local } from "./overlay.ts";
-export type { Local, Overlay, OverlayStyle } from "./overlay.ts";
+import type { Feature, Local } from "./overlay.ts";
+export type { Feature, Local, Overlay, OverlayStyle } from "./overlay.ts";
 export type { Building, Credit, LonLat, SourceNote, Sources, View };
 
 export interface GlobeOptions {
@@ -56,7 +56,7 @@ export interface GlobeOptions {
 	/** false＝画面に出さず snapshot() だけ使う（画面の無い所での検定） */
 	present?: boolean;
 }
-export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
+export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 開いたファイルの地物を選んだ・選ぶのをやめた（null） */ feature: Feature | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
 
 const HOME: View = { lon: 137, lat: 36, zoom: 2.6, pitch: 0, bearing: 0 };
 /** 動きが止まってから、4x の仕上げの 1 枚を描くまで（ms） */
@@ -92,7 +92,7 @@ export class Globe {
 	private cam: Camera; private gpu: Gpu; private labels: Labels; private streets: Streets; private input: Input;
 	private el: HTMLElement; private canvas: HTMLCanvasElement; private text: HTMLCanvasElement; private g: CanvasRenderingContext2D; private dpr: number;
 	private picked: Picked = NONE; private sight = new Sight();
-	private on_: { [K in keyof GlobeEvents]: Set<(v: GlobeEvents[K]) => void> } = { move: new Set(), body: new Set(), sky: new Set(), frame: new Set(), pick: new Set(), idle: new Set(), error: new Set() };
+	private on_: { [K in keyof GlobeEvents]: Set<(v: GlobeEvents[K]) => void> } = { move: new Set(), body: new Set(), sky: new Set(), frame: new Set(), pick: new Set(), feature: new Set(), idle: new Set(), error: new Set() };
 	private raf = 0; private last = 0; private movedAt = 0; private rest: ReturnType<typeof setTimeout> | 0 = 0; private scale = 0; private gpuMs = 10; private timing = false; private frames = 0; private lastView = ""; private fly: { t0: number; f: ReturnType<typeof flight>; done(): void } | null = null;
 	/** true＝注視点の高さを地面に合わせ続ける（開いた時・飛んだ時）。手で動かしたら止める */
 	private settle = true; private idle = false; private dead = false; private watch: ResizeObserver;
@@ -166,11 +166,11 @@ export class Globe {
 	overlayNotes: string[] = [];
 	/** 重ねるデータを見せているか */
 	get overlays(): boolean { return this.overlays_ && (this.overlayNames.length > 0 || !!this.local_); }
-	setOverlays(on: boolean): void { this.overlays_ = on; this.sites.get("earth")!.tiles!.setOver(this.overlays); this.told(); }
+	setOverlays(on: boolean): void { this.overlays_ = on; if (!on) this.unpick(); this.sites.get("earth")!.tiles!.setOver(this.overlays); this.told(); }
 	private local_: Local | null = null;
 	/** 頁で開いたファイル（1 つだけ・前の物と入れ替わる。`drop/` が作る）。null＝外す */
 	get local(): Local | null { return this.local_; }
-	setLocal(l: Local | null): void { this.local_ = l; if (l) this.overlays_ = true; const tiles = this.sites.get("earth")!.tiles!; tiles.setLocal(l); tiles.setOver(this.overlays); this.told(); }
+	setLocal(l: Local | null): void { this.unpick(); this.local_ = l; if (l) this.overlays_ = true; const tiles = this.sites.get("earth")!.tiles!; tiles.setLocal(l); tiles.setOver(this.overlays); this.told(); }
 	/** 星座線・星座の名前・メシエ天体の入り切り（初めて入れた時に読む） */
 	get figures(): boolean { return this.figuresOn; }
 	setFigures(on: boolean): void {
@@ -312,19 +312,40 @@ export class Globe {
 	/** 建物の出どころの符号（Building.props.source）→ 名前とライセンス */
 	buildingSources: Record<string, SourceNote> = {};
 	private chosen: { order: number; npix: number; first: number; count: number } | null = null; private asked = 0;
-	/** 画面の点に見えている建物を選ぶ（色が変わり、"pick" が届く）。何も無ければ選ぶのをやめる */
+	private touched: { feature: Feature; /** 印の頂点（地面の上） */ lines: { type: number; at: V3[] }[]; when: number } | null = null;
+	/** 画面の点に見えている物を選ぶ：開いたファイルの地物が先（"feature" が届く）、無ければ建物（色が変わり、"pick" が届く）。何も無ければ選ぶのをやめる */
 	async pick(x: number, y: number): Promise<Building | null> {
-		const mine = ++this.asked, { tiles } = this, near = this.picked.buildings; if (!tiles || !near.length) { this.unpick(); return null; }
+		const mine = ++this.asked, f = await this.touch(x, y); if (mine !== this.asked || this.dead) return null;
+		if (f) { this.unpick(); this.touched = { feature: f, lines: [], when: -Infinity }; this.emit("feature", f); this.wake(); return null; }
+		const { tiles } = this, near = this.picked.buildings; if (!tiles || !near.length) { this.unpick(); return null; }
 		this.use(); const eye = this.cam.eye(), dir = rayAt(eye, x, y), land = this.march(x, y), rise = this.rise, far = land ? len(sub(land, eye.pos)) + 5 / Math.max(-dot(dir, unit(land)), 0.1) : 1e6;   // 足形は地面と数 m ずれる
 		const asks = near.filter(t => { const s = t.sphere(); return hitSphere(eye.pos, dir, s.c, s.r + BUILDINGS.highest) < far; }).map(async t => { const h = await tiles.pool.ask(tiles.pool.home(t), "pick", { order: t.order, npix: t.npix, eye: eye.pos, dir, rise, far }); return h && { ...h, order: t.order, npix: t.npix }; });
 		const hits = (await Promise.all(asks).catch((e: Error) => { this.emit("error", `pick: ${e.message}`); return []; })).flatMap(h => h ? [h] : []).sort((a, b) => a.t - b.t);
 		if (mine !== this.asked || this.dead) return null;
 		if (!hits.length) { this.unpick(); return null; }
-		const { building, ...at } = hits[0]; this.chosen = at; this.emit("pick", building); this.wake(); return building;
+		this.unpick(); const { building, ...at } = hits[0]; this.chosen = at; this.emit("pick", building); this.wake(); return building;
+	}
+	/** 開いたファイルの、画面の点に在る地物（指先から 8 px まで） */
+	private async touch(x: number, y: number): Promise<Feature | null> {
+		if (!this.local_ || !this.overlays || this.body !== "earth" || !this.tiles) return null;
+		this.use(); const a = this.march(x, y), b = this.march(x + 6, y); if (!a) return null;
+		const [lon, lat] = toLonLat(a), reach = 8 * Math.min(b ? len(sub(b, a)) / 6 : Infinity, metersPerPixel(this.cam.view.zoom) * 4);
+		return this.tiles.pool.ask(0, "touch", { lon, lat, reach }).catch((e: Error) => { this.emit("error", `touch: ${e.message}`); return null; });
+	}
+	/** 選んだ地物の印：白い縁の青い線。頂点の高さは、細かい地面が届くので 0.5 秒ごとに読み直す */
+	private mark(g: CanvasRenderingContext2D, still: boolean): void {
+		const t = this.touched; if (!t || this.body !== "earth") return;
+		const now = performance.now(); if (still || now - t.when > 500) { t.when = now; t.lines = t.feature.shapes.flatMap(s => s.parts.map(p => { const at: V3[] = [], n = p.length / 2; for (let i = 0; i < n + (s.type === 2 ? 1 : 0); i++) { const q: LonLat = [p[2 * (i % n)], p[2 * (i % n) + 1]]; at.push(this.place(q, this.heightAt(q) ?? 0)); } return { type: s.type, at }; })); }
+		const { at, tear } = this.projector(); g.save(); g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); g.lineCap = g.lineJoin = "round"; g.beginPath();
+		for (const l of t.lines) { let last: [number, number] | null = null; for (const p of l.at) { const s = at(p); if (s && l.type === 0) { g.moveTo(s[0] + 9, s[1]); g.arc(s[0], s[1], 9, 0, 7); } else if (s && last && Math.abs(s[0] - last[0]) < tear) g.lineTo(s[0], s[1]); else if (s) g.moveTo(s[0], s[1]); last = s; } }
+		for (const [color, width] of [["#fff", 5], ["#1f6fe5", 2.5]] as const) { g.strokeStyle = color; g.lineWidth = width; g.stroke(); } g.restore();
 	}
 	private chosenMesh(): Scene["chosen"] { const c = this.chosen, t = c && this.picked.buildings.find(t => t.order === c.order && t.npix === c.npix); return t ? { mesh: t.buildings!, first: c.first, count: c.count } : null; }
 	/** 選ぶのをやめる */
-	unpick(): void { this.asked++; if (!this.chosen) return; this.chosen = null; this.emit("pick", null); this.wake(); }
+	unpick(): void {
+		this.asked++; if (this.touched) { this.touched = null; this.emit("feature", null); this.wake(); }
+		if (!this.chosen) return; this.chosen = null; this.emit("pick", null); this.wake();
+	}
 	/** 建物の伸び 0〜1 */
 	private get rise(): number { return clamp((this.cam.view.zoom - BUILDINGS.rise[0]) / (BUILDINGS.rise[1] - BUILDINGS.rise[0]), 0, 1); }
 
@@ -458,7 +479,7 @@ export class Globe {
 	private write(g: CanvasRenderingContext2D, eye: Eye, scene: Scene, still: boolean): boolean {
 		const { zoom, pitch } = this.cam.view, sun = this.home === EARTH && this.light_ && (this.flat || zoom > this.ball[0]) ? scene.light : undefined, dim = this.dark, dusk = (NIGHT.dusk[0] + NIGHT.dusk[1]) / 2;
 		this.sight.begin(); const a = this.labels.draw(g, eye, zoom, pitch, this.named, this.dpr, still, (a, b) => this.tiles?.heightAt(a, b) ?? null, sun, dim, this.sight);
-		const b = !eye.flat && this.streets.draw(g, eye, zoom, pitch, this.picked.streets.map(t => t.streets!), this.dpr, this.labels.boxes, this.labels.veil, still, p => dim || !!sun && dot(unit(p), sun) < dusk, this.sight);
+		this.mark(g, still); const b = !eye.flat && this.streets.draw(g, eye, zoom, pitch, this.picked.streets.map(t => t.streets!), this.dpr, this.labels.boxes, this.labels.veil, still, p => dim || !!sun && dot(unit(p), sun) < dusk, this.sight);
 		this.skyNames(g, eye, scene); return a || b;
 	}
 	private skyNames(g: CanvasRenderingContext2D, eye: Eye, s: Scene): void {
