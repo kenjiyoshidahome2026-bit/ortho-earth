@@ -4,8 +4,12 @@ import { cellOf, hpxAuthalicRadius, setHpxEllipsoid, xyfToLonLat } from "equalti
 export type V3 = [number, number, number];
 export type LonLat = [number, number];
 export const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+/** 地球の赤道半径 m。zoom の目盛りは、どの星でもこれで決まる */
+export const EARTH_A = 6378137;
+/** 半径 a m の星が 256 px で 1 周になる zoom（地球なら 0・小さい星ほど大きい）。星の見かけの大きさで決める値は、これに足して使う */
+export const wholeZoom = (a: number): number => Math.log2(EARTH_A / a);
 /** 今計算している星の楕円体（赤道半径 m・扁平率）と、基準面より低い所の深さ m。useBody で替わる */
-export let A = 6378137, F = 1 / 298.257223563, E2 = F * (2 - F), LOW = 0;
+export let A = EARTH_A, F = 1 / 298.257223563, E2 = F * (2 - F), LOW = 0;
 let side0 = Math.sqrt(4 * Math.PI / 12) * hpxAuthalicRadius();
 /** ここから先の計算の相手の星を決める。equaltiles も 1 度に 1 つの楕円体しか持たない＝globe.ts と worker の入口で必ず呼ぶ */
 export function useBody(b: { a: number; f: number; ellipsoid?: string; low?: number }): void {

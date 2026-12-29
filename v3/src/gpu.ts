@@ -7,7 +7,7 @@ import { GROUND_STRIDE, TEX, gridIndices } from "./ground.ts";
 import type { Ground } from "./ground.ts";
 import { BUILDING_STRIDE, CHUNK } from "./buildings.ts";
 import { LINE_STRIDE } from "./lines.ts";
-import { D2R, along, clamp, frameAt, smoothstep, sub, toLonLat, unit } from "./math.ts";
+import { A, D2R, along, clamp, frameAt, smoothstep, sub, toLonLat, unit, wholeZoom } from "./math.ts";
 import { chartY } from "./chart.ts";
 import type { V3 } from "./math.ts";
 import { MODELS, PROP_STRIDE, WIRE_STRIDE, models } from "./props.ts";
@@ -291,7 +291,7 @@ export class Gpu {
 		const horizon = Math.sqrt(2 * 6371000 * h + h * h), spread = eye.flat?.t ?? 0, foggy = s.bare ? 0 : (1 - spread) * 0.85 * (1 - smoothstep(2e5, 2e6, alt));
 		this.device.queue.writeBuffer(this.frame, 0, new Float32Array([
 			sx * r[0], sy * u[0], 0, f[0], sx * r[1], sy * u[1], 0, f[1], sx * r[2], sy * u[2], 0, f[2], 0, 0, near, 0,
-			...r, 1 / sx, ...u, 1 / sy, ...f, horizon, ...top.u, h, ...sun, s.rise, ...TONE, foggy, Math.log2(metersPerPixel(0) * eye.focal), eye.focal, s.green, s.lamps, ...s.grow, s.satellite,
+			...r, 1 / sx, ...u, 1 / sy, ...f, horizon, ...top.u, h, ...sun, s.rise, ...TONE, foggy, Math.log2(metersPerPixel(s.bare ? wholeZoom(A) : 0) * eye.focal), eye.focal, s.green, s.lamps, ...s.grow, s.satellite,
 			...s.light, s.sunlit, ...pos, +s.bare, s.sky?.stars ?? 0, s.bare ? 0 : (1 - spread) * (1 - smoothstep(5e8, 5e9, alt)), s.photo, s.night, ...[0, 1, 2].flatMap(c => s.sky ? [s.sky.turn[0][c], s.sky.turn[1][c], s.sky.turn[2][c], 0] : [0, 0, 0, 0]), s.clouds, 1 / eye.focal, +s.over, s.graticule, (eye.flat?.lon ?? 0) * D2R, chartY(eye.flat?.lat ?? 0), eye.dist, spread,
 			...w ? [...sunRows(w, pos), s.shade, 2 * w.near.r[0] / this.sun.size, w.far ? 2 * w.far.r[0] / this.sun.size : 0, +fine] : new Array<number>(20).fill(0)]));
 	}

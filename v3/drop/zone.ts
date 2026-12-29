@@ -11,6 +11,9 @@ import { nameOf } from "./remote.ts";
 import type { Box } from "./service.ts";
 import { Cluster } from "./swarm.ts";
 import type { CloudReport } from "./swarm.ts";
+import { Tileset } from "./tileset.ts";
+import type { TreeReport } from "./tileset.ts";
+import type { TreeAsk } from "./tree.ts";
 import { Player } from "./play.ts";
 import type { Timed } from "./track.ts";
 import type { Ask, Report } from "./worker.ts";
@@ -19,6 +22,7 @@ const JA: Record<string, string> = {
 	"Open a file": "ファイルを開く", "Close {0}": "{0} を閉じる", "Drop GIS files here": "GIS ファイルをここに落とす", "Reading {0}…": "{0} を読んでいます…", "{0}: {1} features": "{0}：{1} 件", "{0}: map tiles, zoom {1} to {2}": "{0}：地図のタイル（ズーム {1}〜{2}）", "Could not open {0}: {1}": "{0} を開けませんでした：{1}",
 	"{0}: {1} features (nearby ones are read as you move)": "{0}：{1} 件（見ている所の分だけを読みます）", "{0}: too many features here. Zoom in to load them": "{0}：この範囲は件数が多すぎます。寄ると読み込みます", "{0}: loading the features here…": "{0}：この範囲を読んでいます…",
 	"this kind of file is not supported yet": "この種類のファイルには、まだ対応していません", "{0}: a picture on the map": "{0}：絵を地図に置きました", "{0}: a 3D model on the map": "{0}：3D 模型を地図に置きました", "{0}: a 3D model on the map, without some of its pictures": "{0}：3D 模型を地図に置きました（読めない絵は、色だけで描きます）", "the model needs other files; put everything in one .glb": "この模型は別のファイルも要ります。1 つの .glb にまとめてください", "the model has no triangles": "模型に三角形が入っていません", "this TIFF does not say where on Earth it is": "この TIFF には、地球のどこかを示す情報が入っていません", "its coordinate system is not supported": "この座標系には、まだ対応していません", "its tiles are not on the usual Web Mercator grid": "タイルの並びが Web メルカトルの決まった形ではありません", "there is nothing to draw in it": "描ける図形が入っていません", "the file is broken, or not what its name says": "壊れているか、名前と中身が合っていません",
+	"{0}: 3D tiles, read as you move": "{0}：3D のタイル（見ている所の分だけを読みます）", "it is not a 3D Tiles tileset": "3D Tiles の tileset.json ではありません", "this kind of I3S layer is not supported (only 3D objects and integrated meshes, I3S 1.6 or later)": "この種類の I3S の層には対応していません（読めるのは、I3S 1.6 以降の 3D オブジェクトと統合メッシュ）",
 	"{0}: a point cloud, {1} points": "{0}：点群（{1} 点）", "{0}: a point cloud, {1} points. The file has no coordinate system, so it is placed in Japan's plane rectangular zone {2} (EPSG:{3})": "{0}：点群（{1} 点）。座標系が書かれていないので、平面直角座標の {2} 系（EPSG:{3}）として置きました", "the file has no coordinate system. Look at its place on the map first, or add ?crs=EPSG:6677 to this page's address": "座標系が書かれていません。先に地図でその場所の近くを表示してから開くか、この頁の URL に ?crs=EPSG:6677 のように付けてください", "too many points; convert it to COPC (.copc.laz)": "点が多すぎます。COPC（.copc.laz）に変換すると開けます"
 };
 /** 範囲が画面に収まる視点（3 割の余白）。引きすぎると地図でなくなり、寄りすぎると周りが分からない */
@@ -34,8 +38,8 @@ export function fitAll(l: { bounds: Local["bounds"] } | undefined, t: Timed | un
 export const fitTiles = (m: Mercator, width: number, height: number): ReturnType<typeof fit> | null => { if (!m.bounds) return null; const v = fit(m.bounds, width, height); return { ...v, zoom: Math.min(17, Math.max(v.zoom, m.minZoom - 1.5)) }; };
 
 /** URL から開く口。stay＝視点を動かさない */
-export interface Openers { cloud(copc: string, credit: string | undefined, stay: boolean): Promise<void>; /** ファイルかフィーチャーサービス。at＝模型を置く所と、向き・倍率 */ url(url: string, at: { lon: number; lat: number; heading: number; scale: number } | null, stay: boolean): Promise<void> }
-type Remote = { name: string; copc: string; credit?: string; stay: boolean } | { name: string; g: string; spot: Parameters<Openers["url"]>[1]; stay: boolean };
+export interface Openers { cloud(copc: string, credit: string | undefined, stay: boolean): Promise<void>; /** ファイルかフィーチャーサービス。at＝模型を置く所と、向き・倍率 */ url(url: string, at: { lon: number; lat: number; heading: number; scale: number } | null, stay: boolean): Promise<void>; /** 3D Tiles の tileset.json か I3S の SceneServer */ tree(ask: TreeAsk, credit: string | undefined, stay: boolean): Promise<void> }
+type Remote = { name: string; tree: TreeAsk; credit?: string; stay: boolean } | { name: string; copc: string; credit?: string; stay: boolean } | { name: string; g: string; spot: Parameters<Openers["url"]>[1]; stay: boolean };
 export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画面の下の知らせ */ say: (text: string) => void, /** 設定の画面を閉じる */ back: () => void): Openers {
 	const t = (s: string, ...v: unknown[]): string => (lang === "ja" && JA[s] || s).replace(/\{(\d)\}/g, (_, i) => String(v[+i]));
 	const input = make("input", { type: "file", hidden: true }), open = make("button", { type: "button", textContent: t("Open a file") }), shut = make("button", { type: "button", hidden: true }), lift = make("button", { type: "button", hidden: true }), zone = make("div", { id: "dropzone", hidden: true, textContent: t("Drop GIS files here") });
@@ -71,7 +75,7 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 		w.onerror = e => failed(e.message || "worker"); w.onmessage = ({ data: m }: MessageEvent<Report>) => {
 			if (w !== worker) return done();
 			if (m.type === "progress") return tell(t("Reading {0}…", file.name) + ` ${Math.round(m.share * 100)}%`, true);
-			if (m.type === "error") return failed(m.message === "no CRS" ? t("the file has no coordinate system. Look at its place on the map first, or add ?crs=EPSG:6677 to this page's address") : /too many points/.test(m.message) ? t("too many points; convert it to COPC (.copc.laz)") : /no EPSG|no georeference/.test(m.message) ? t("this TIFF does not say where on Earth it is") : /unsupported CRS/.test(m.message) ? t("its coordinate system is not supported") + (m.message.match(/ \(?(EPSG:\d+)/)?.[1].replace(/^/, "（").concat("）") ?? "") : m.message === "outside files" ? t("the model needs other files; put everything in one .glb") : /triangles/.test(m.message) ? t("the model has no triangles") : m.message === "tile grid" ? t("its tiles are not on the usual Web Mercator grid") : m.message === "no shapes" ? t("there is nothing to draw in it") : /could not decode|JSON/.test(m.message) ? t("the file is broken, or not what its name says") : m.message);
+			if (m.type === "error") return failed(m.message === "not a 3D Tiles tileset" ? t("it is not a 3D Tiles tileset") : /I3S/.test(m.message) ? t("this kind of I3S layer is not supported (only 3D objects and integrated meshes, I3S 1.6 or later)") : m.message === "no CRS" ? t("the file has no coordinate system. Look at its place on the map first, or add ?crs=EPSG:6677 to this page's address") : /too many points/.test(m.message) ? t("too many points; convert it to COPC (.copc.laz)") : /no EPSG|no georeference/.test(m.message) ? t("this TIFF does not say where on Earth it is") : /unsupported CRS/.test(m.message) ? t("its coordinate system is not supported") + (m.message.match(/ \(?(EPSG:\d+)/)?.[1].replace(/^/, "（").concat("）") ?? "") : m.message === "outside files" ? t("the model needs other files; put everything in one .glb") : /triangles/.test(m.message) ? t("the model has no triangles") : m.message === "tile grid" ? t("its tiles are not on the usual Web Mercator grid") : m.message === "no shapes" ? t("there is nothing to draw in it") : /could not decode|JSON/.test(m.message) ? t("the file is broken, or not what its name says") : m.message);
 			const stay = "stay" in file && file.stay;
 			if (m.type === "follow") { follow(w, m); if (!stay && m.bounds) go(fit(m.bounds, innerWidth, innerHeight, 14)); return done(); }
 			if (m.type === "tiles") { stop(); globe.setMercator(m.tiles); if (m.local || m.timed) { put(m.local ?? null, m.lifted); player.show(m.timed ?? null); } show(); tell(/\.(pmtiles|mbtiles|gpkg)$/i.test(file.name) ? t("{0}: map tiles, zoom {1} to {2}", m.tiles.name, m.tiles.minZoom, m.tiles.maxZoom) : t("{0}: a picture on the map", m.tiles.name)); const v = fitTiles(m.tiles, innerWidth, innerHeight); if (v && !stay) go(v); return done(); }
@@ -83,11 +87,15 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 				worker = null; player.show(null); put(null); const { info: i } = m, c = new Cluster(globe, w, i, m.root, small, "copc" in file ? file.credit : undefined); w.onmessage = ({ data }: MessageEvent<CloudReport>) => c.heard(data); w.onerror = e => console.warn(e.message); model = i.name; globe.setSwarm(c); show();
 				tell(i.guess ? t("{0}: a point cloud, {1} points. The file has no coordinate system, so it is placed in Japan's plane rectangular zone {2} (EPSG:{3})", i.name, count(i.count), i.guess, 6668 + i.guess) : t("{0}: a point cloud, {1} points", i.name, count(i.count))); if (!stay) go(fit(i.bounds, innerWidth, innerHeight, 18)); return done();
 			}
+			if (m.type === "tree") {
+				worker = null; player.show(null); put(null); const { info: i } = m, s = new Tileset(globe, w, i, m.first, small, "tree" in file ? file.credit : "g" in file ? new URL(file.g).host : undefined); w.onmessage = ({ data }: MessageEvent<TreeReport>) => s.heard(data); w.onerror = e => console.warn(e.message); model = i.name; globe.setSwarm(s); show();
+				tell(t("{0}: 3D tiles, read as you move", i.name)); if (!stay && i.bounds) go(fit(i.bounds, innerWidth, innerHeight, 18)); return done();
+			}
 			if (m.type !== "done") return;
 			stop(); put(m.local ?? null, m.lifted); player.show(m.timed ?? null); show(); tell(t("{0}: {1} features", file.name, ((m.local?.count ?? 0) + (m.timed ? m.timed.tracks.length + m.timed.stills.length : 0)).toLocaleString(lang)));
 			if (!stay) go(fitAll(m.local, m.timed, innerWidth, innerHeight)); done();
 		};
-		const v = globe.view, q = new URLSearchParams(location.search), cloud = { crs: q.get("crs"), paint: q.get("points"), near: at ?? [v.lon, v.lat] as [number, number] }; const width = metersPerPixel(v.zoom) * innerWidth / 2, wish = wishOf(q); if ("copc" in file) return w.postMessage({ copc: file.copc, cloud } satisfies Ask);
+		const v = globe.view, q = new URLSearchParams(location.search), cloud = { crs: q.get("crs"), paint: q.get("points"), near: at ?? [v.lon, v.lat] as [number, number] }; const width = metersPerPixel(v.zoom) * innerWidth / 2, wish = wishOf(q); if ("tree" in file) return w.postMessage(file.tree satisfies Ask); if ("copc" in file) return w.postMessage({ copc: file.copc, cloud } satisfies Ask);
 		if ("g" in file) { const { spot: s } = file; return w.postMessage({ g: file.g, at: s ? [s.lon, s.lat] : [v.lon, v.lat], placed: !!s, heading: s?.heading ?? 0, scale: s?.scale ?? 1, width, wish, cloud } satisfies Ask); }
 		 w.postMessage({ file, cloud, at: at ?? [v.lon, v.lat], dropped: !!at, width, wish } satisfies Ask);
 	});
@@ -98,5 +106,5 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 	let depth = 0; const files = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files"), on = (type: "dragenter" | "dragover" | "dragleave" | "drop", f: (e: DragEvent) => void) => addEventListener(type, e => { if (files(e)) { e.preventDefault(); f(e); } });
 	on("dragenter", () => { depth++; zone.hidden = false; }); on("dragover", e => { e.dataTransfer!.dropEffect = "copy"; }); on("dragleave", () => { if (--depth <= 0) { depth = 0; zone.hidden = true; } });
 	on("drop", e => { depth = 0; zone.hidden = true; back(); const p = globe.body === "earth" ? globe.unproject(e.clientX, e.clientY) : null; void all([...e.dataTransfer!.files], p ? [p[0], p[1]] : undefined); });
-	return { cloud: (copc, credit, stay) => read({ name: nameOf(copc), copc, credit, stay }), url: (g, spot, stay) => read({ name: nameOf(g), g, spot, stay }) };
+	return { tree: (tree, credit, stay) => read({ name: nameOf(tree.tree), tree, credit, stay }), cloud: (copc, credit, stay) => read({ name: nameOf(copc), copc, credit, stay }), url: (g, spot, stay) => read({ name: nameOf(g), g, spot, stay }) };
 }

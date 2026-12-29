@@ -37,7 +37,9 @@ export function openGlb(glb: Uint8Array): Gltf {
 	const dv = new DataView(glb.buffer, glb.byteOffset, glb.byteLength); if (glb.length < 20 || dv.getUint32(0, true) !== 0x46546c67 || dv.getUint32(4, true) !== 2) throw new Error("not a glTF 2.0 binary");
 	const jl = dv.getUint32(12, true); return { json: JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jl))), buffers: [glb.subarray(20 + jl + 8)] };
 }
-type Read = Omit<Model, "images"> & { images: Blob[]; /** at が null の時：引いた原点と、残りの箱（東・北・上） */ origin: V3; box: [V3, V3] };
+/** 点の集まり（置く前の座標 +X 東・+Y 北・+Z 上 と、色） */
+export interface GltfDots { p: Float64Array; c: Uint8Array }
+export type Read = Omit<Model, "images"> & { images: Blob[]; /** at が null の時：引いた原点と、残りの箱（東・北・上） */ origin: V3; box: [V3, V3] };
 export const readGlb = (glb: Uint8Array, at: Spot): Read => readGltf(openGlb(glb), at);
 /** 三角形の番号の並び。帯と扇は三角形に開き、線と点は null */
 function triangles(mode: number, l: number[]): number[] | null {
@@ -45,7 +47,8 @@ function triangles(mode: number, l: number[]): number[] | null {
 	const out: number[] = []; for (let i = 0; i + 2 < l.length; i++) out.push(...mode === 6 ? [l[0], l[i + 1], l[i + 2]] : i % 2 ? [l[i + 1], l[i], l[i + 2]] : [l[i], l[i + 1], l[i + 2]]); return out;
 }
 /** 絵はまだ開かない（bytes のまま返す）。at が null なら、向きは +X 東・+Y 北・+Z 上（置く向きは描く時に回す）で、大きい座標（地球の中心から測った物）は箱の真ん中を引く */
-export function readGltf({ json: J, buffers }: Gltf, at: Spot | null): Read {
+/** dots を渡すと（3D Tiles の中身）、点も読んで足し、絵を貼った面と照らさない材質は、面ごとの向きを作らず法線を 0 のまま返す */
+export function readGltf({ json: J, buffers }: Gltf, at: Spot | null, dots?: GltfDots[]): Read {
 	const odd = (J.extensionsRequired ?? []).filter((e: string) => !KNOWN.has(e)); if (odd.length) throw new Error(`needs ${odd.join(", ")}`);
 	const place = (i: number, most = 0): { b: Uint8Array; o: number; step?: number } => { const v = J.bufferViews[i], b = buffers[v.buffer ?? 0], o = v.byteOffset ?? 0; if (!b || o + Math.max(v.byteLength, most) > b.length) throw new Error("the data is cut short"); return { b, o, step: v.byteStride }; };
 	const read = (i: number): { n: number; k: number; a: Float64Array } => {
@@ -62,8 +65,9 @@ export function readGltf({ json: J, buffers }: Gltf, at: Spot | null): Read {
 	const add = (id: number, M: M4): void => {
 		for (const P of J.meshes[id].primitives) {
 			const m = J.materials?.[P.material], pbr = m?.pbrMetallicRoughness ?? {}, tex = pbr.baseColorTexture, move = tex?.extensions?.KHR_texture_transform, image = imageOf(tex), base = pbr.baseColorFactor ?? [1, 1, 1, 1];
+			if (dots && P.mode === 0) { const q = read(P.attributes.POSITION), col = P.attributes.COLOR_0 === undefined ? null : read(P.attributes.COLOR_0), p = new Float64Array(q.n * 3), c = new Uint8Array(q.n * 3); for (let i = 0; i < q.n; i++) { const [x, y, z] = [0, 1, 2].map(k => q.a[3 * i + k]); p.set(turn(M[0] * x + M[4] * y + M[8] * z + M[12], M[1] * x + M[5] * y + M[9] * z + M[13], M[2] * x + M[6] * y + M[10] * z + M[14]), 3 * i); for (let k = 0; k < 3; k++) c[3 * i + k] = srgb(base[k] * (col ? col.a[i * col.k + k] : 1)); } dots.push({ p, c }); continue; }
 			const pos = read(P.attributes.POSITION), idx = triangles(P.mode ?? 4, P.indices === undefined ? Array.from({ length: pos.n }, (_, i) => i) : Array.from(read(P.indices).a)); if (!idx) { lines = true; continue; }
-			const nor = P.attributes.NORMAL === undefined ? null : read(P.attributes.NORMAL), uv = image < 0 ? undefined : P.attributes[`TEXCOORD_${move?.texCoord ?? tex.texCoord ?? 0}`], st = uv === undefined ? null : read(uv), col = P.attributes.COLOR_0 === undefined ? null : read(P.attributes.COLOR_0);
+			const bare = !!dots && (!!m?.extensions?.KHR_materials_unlit || P.attributes.NORMAL === undefined && image >= 0), nor = bare || P.attributes.NORMAL === undefined ? null : read(P.attributes.NORMAL), uv = image < 0 ? undefined : P.attributes[`TEXCOORD_${move?.texCoord ?? tex.texCoord ?? 0}`], st = uv === undefined ? null : read(uv), col = P.attributes.COLOR_0 === undefined ? null : read(P.attributes.COLOR_0);
 			if (idx.some(i => i >= pos.n)) throw new Error("an index is out of range");
 			const [ox, oy] = move?.offset ?? [0, 0], [sx, sy] = move?.scale ?? [1, 1], cs = Math.cos(move?.rotation ?? 0), sn = Math.sin(move?.rotation ?? 0);
 			// 法線は逆転置で移す（行列の余因子）。裏返しの行列では三角形の向きも返る
@@ -75,7 +79,7 @@ export function readGltf({ json: J, buffers }: Gltf, at: Spot | null): Read {
 				if (nor) { const k = nor.a[3 * q], l = nor.a[3 * q + 1], w = nor.a[3 * q + 2]; v.set(unit(turn((C[0] * k + C[3] * l + C[6] * w) * side, (C[1] * k + C[4] * l + C[7] * w) * side, (C[2] * k + C[5] * l + C[8] * w) * side)), o + 3); }
 				v[o + 6] = ox + cs * s + sn * t; v[o + 7] = oy - sn * s + cs * t; for (let r = 0; r < 4; r++) { const p = base[r] * (col && r < col.k ? col.a[q * col.k + r] : 1); v[o + 8 + r] = r < 3 ? srgb(p) : Math.round(255 * Math.min(1, p)); }
 			}
-			if (nor) { lists.push({ image, v, idx }); continue; }
+			if (nor || bare) { lists.push({ image, v, idx }); continue; }
 			// 法線が無ければ、面ごとの向き（頂点を分ける）
 			const flat = new Float64Array(idx.length * W); idx.forEach((q, i) => flat.set(v.subarray(q * W, q * W + W), i * W));
 			for (let q = 0; q + 2 < idx.length; q += 3) { const [A, B, D] = [0, 1, 2].map(i => flat.subarray((q + i) * W, (q + i) * W + 3)), N = unit(cross([B[0] - A[0], B[1] - A[1], B[2] - A[2]], [D[0] - A[0], D[1] - A[1], D[2] - A[2]])); for (let i = 0; i < 3; i++) flat.set(N, (q + i) * W + 3); }
@@ -84,7 +88,7 @@ export function readGltf({ json: J, buffers }: Gltf, at: Spot | null): Read {
 	};
 	const visit = (id: number, M: M4, deep: number): void => { if (deep > 32) throw new Error("the nodes are nested too deep"); const n: Node = J.nodes[id], m = mul(M, local(n)); if (n.mesh !== undefined) add(n.mesh, m); for (const c of n.children ?? []) visit(c, m, deep + 1); };
 	const under = new Set((J.nodes ?? []).flatMap((n: Node) => n.children ?? [])), roots: number[] = (J.scenes?.[J.scene ?? 0] ?? J.scenes?.[0])?.nodes ?? (J.nodes ?? []).map((_: Node, i: number) => i).filter((i: number) => !under.has(i)); for (const n of roots) visit(n, ONE, 0);
-	if (!lists.some(l => l.idx.length)) throw new Error(lines ? "only triangles can be read" : "there are no triangles");
+	if (!lists.some(l => l.idx.length) && !dots?.length) throw new Error(lines ? "only triangles can be read" : "there are no triangles");
 	const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity]; for (const { v } of lists) for (let o = 0; o < v.length; o += W) for (let k = 0; k < 3; k++) { const x = v[o + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
 	const mid = [0, 1, 2].map(k => (lo[k] + hi[k]) / 2) as V3, origin: V3 = !at && Math.hypot(...mid) > FAR ? mid : [0, 0, 0];
 	const count = lists.reduce((s, l) => s + l.v.length / W, 0), out = new DataView(new ArrayBuffer(count * MODEL_STRIDE)), indices = new Uint32Array(lists.reduce((s, l) => s + l.idx.length, 0)), start: number[] = []; let o = 0;

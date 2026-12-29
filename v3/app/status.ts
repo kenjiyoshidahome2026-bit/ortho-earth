@@ -1,5 +1,7 @@
 // 計器の盤（HUD・設定か H で出す）：方位の帯、今見ている所と目の高さ、直近 60 秒の描画の様子。出している間だけ測り、地図は起こさない。
 import type { Globe } from "../src/globe.ts";
+import { byId } from "../src/bodies.ts";
+import { wholeZoom } from "../src/math.ts";
 import { make } from "./hud.ts";
 
 /** 字を直す間・測る間・残す長さ（ms） */
@@ -9,7 +11,7 @@ const PER_DEG = 2;
 
 /** 方位 0〜359 */
 export const heading = (bearing: number): number => (Math.round(bearing) % 360 + 360) % 360;
-/** "35.68124° N 139.76713° E"。寄るほど細かく */
+/** "35.68124° N 139.76713° E"。寄るほど細かく。zoom＝その星 1 周が 256 px の目盛り */
 export function place(lon: number, lat: number, zoom: number): string {
 	const d = zoom >= 13 ? 5 : zoom >= 7 ? 3 : 2, one = (v: number, [a, b]: string): string => { const s = Math.abs(v).toFixed(d); return `${s}° ${v < 0 && +s ? b : a}`; };
 	return `${one(lat, "NS")}  ${one(lon, "EW")}`;
@@ -85,11 +87,11 @@ export function buildStatus(box: HTMLElement, globe: Globe, words: Record<string
 	let at: [number, number] | null = null, wait: ReturnType<typeof setTimeout> | 0 = 0;
 	const turn = (): void => { strip.style.transform = `translateX(${-(((globe.view.bearing + 180) % 360 + 360) % 360 - 180 + 240) * PER_DEG}px)`; };
 	const read = (): void => {
-		wait = 0; if (box.hidden) return; const v = globe.view, flat = globe.flat, h = (m: number | null): string => m === null ? "–" : height(m, lang), deg = (n: number): string => `${n.toLocaleString(lang, { maximumFractionDigits: 0 }).replace(/^-0$/, "0")}°`;
-		turn(); set(dial, `${String(heading(v.bearing)).padStart(3, "0")}°`); set(where, place(v.lon, v.lat, v.zoom));
-		const rough = v.zoom < 5; set(land, rough ? "–" : h(globe.heightAt([v.lon, v.lat])));   // 引いた所の網は粗すぎて、その地点の標高にならない
+		wait = 0; if (box.hidden) return; const v = globe.view, own = v.zoom - wholeZoom(byId.get(globe.body)!.a), /* zoom は地球の目盛り＝1 度の見え方と網の粗さは、星の大きさの分を引いて決める */ flat = globe.flat, h = (m: number | null): string => m === null ? "–" : height(m, lang), deg = (n: number): string => `${n.toLocaleString(lang, { maximumFractionDigits: 0 }).replace(/^-0$/, "0")}°`;
+		turn(); set(dial, `${String(heading(v.bearing)).padStart(3, "0")}°`); set(where, place(v.lon, v.lat, own));
+		const rough = own < 5; set(land, rough ? "–" : h(globe.heightAt([v.lon, v.lat])));   // 引いた所の網は粗すぎて、その地点の標高にならない
 		set(eye, h(globe.altitude)); set(tilt, deg(v.pitch)); const s = globe.sunAltitude; set(sun, s === null ? "–" : deg(s)); set(time, stamp.format(globe.time));
-		const p = at && !flat ? globe.unproject(...at) : null; if (at) { mouseBox.hidden = false; set(mouse, p ? place(p[0], p[1], v.zoom) + (rough ? "" : `  ${h(globe.heightAt([p[0], p[1]]))}`) : "–"); }
+		const p = at && !flat ? globe.unproject(...at) : null; if (at) { mouseBox.hidden = false; set(mouse, p ? place(p[0], p[1], own) + (rough ? "" : `  ${h(globe.heightAt([p[0], p[1]]))}`) : "–"); }
 	};
 	const soon = (): void => { if (!wait && !box.hidden) wait = setTimeout(read, READ_MS); };
 

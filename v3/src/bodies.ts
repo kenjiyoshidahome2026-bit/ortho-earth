@@ -1,6 +1,7 @@
 // 描ける天体の表。楕円体・色・絵・標高の束・寄れる深さ。地球の他は、標高と色の束が在れば地面まで寄れる。
 import { HPX_ELLIPSOIDS } from "equaltiles";
 import { BODIES, SATELLITES } from "./ephem.ts";
+import { wholeZoom } from "./math.ts";
 import type { Credit } from "./sources.ts";
 
 /** 標高の束（hpxd）と色の束（面ごとの PMTiles・WebP） */
@@ -8,7 +9,7 @@ export interface Terrain { dem: string; color: string; credit: Credit[] }
 export interface BodyInfo {
 	id: string; name: string; /** 赤道半径（m）・扁平率 */ a: number; f: number; /** equaltiles の楕円体の名前（束が在る物だけ） */ ellipsoid?: string;
 	color: [number, number, number]; /** 絵（正距円筒）。無ければ色だけ */ picture?: string; ring?: { inner: number; outer: number };
-	/** 冥王星の他の準惑星（控えめに出す） */ dwarf?: boolean; /** 衛星なら親 */ parent?: string; /** 一番低い所（基準面から下へ m）と一番高い所 */ low: number; high: number; maxZoom: number;
+	/** 冥王星の他の準惑星（控えめに出す） */ dwarf?: boolean; /** 衛星なら親 */ parent?: string; /** 一番低い所（基準面から下へ m）と一番高い所 */ low: number; high: number; /** 寄れる深さ（地球の目盛り）。星の大きさに対して、どれも同じ所まで */ maxZoom: number;
 }
 const SKY = "sky/", R2 = "https://r2.equaltiles.org/GIS/hpx/";
 /** 引いた地球に貼る絵（正距円筒・左端＝西経 180 度）。大きい絵に替えるなら、ここの URL だけ */
@@ -30,7 +31,8 @@ const RANGE: Record<string, [number, number]> = { earth: [500, 9000], moon: [950
 const info = (b: { id: string; name: string; radiusKm: number; color: readonly number[]; dwarf?: boolean }, parent?: string): BodyInfo => {
 	const key = b.id === "earth" ? "WGS84" : b.id.toUpperCase(), e = (HPX_ELLIPSOIDS as Record<string, { a: number; b: number }>)[key], [low, high] = RANGE[b.id] ?? [0, 0];
 	const egg = b.id === "haumea";   // 速い自転で潰れた形：2,122×1,688×1,036 km の、赤道の 2 軸はならす
-	return { id: b.id, name: b.name, a: egg ? 952500 : e?.a ?? b.radiusKm * 1000, f: egg ? 1 - 518 / 952.5 : e ? 1 - e.b / e.a : 0, ...e && { ellipsoid: key }, color: [...b.color] as [number, number, number], ...b.dwarf && { dwarf: true }, ...parent ? { parent } : b.dwarf ? {} : { picture: SKY + b.id + ".webp" }, low, high, maxZoom: b.id === "earth" ? 20 : e ? 16 : 4 };
+	const a = egg ? 952500 : e?.a ?? b.radiusKm * 1000;
+	return { id: b.id, name: b.name, a, f: egg ? 1 - 518 / 952.5 : e ? 1 - e.b / e.a : 0, ...e && { ellipsoid: key }, color: [...b.color] as [number, number, number], ...b.dwarf && { dwarf: true }, ...parent ? { parent } : b.dwarf ? {} : { picture: SKY + b.id + ".webp" }, low, high, maxZoom: b.id === "earth" ? 20 : (e ? 16 : 4) + wholeZoom(a) };
 };
 export const ALL: BodyInfo[] = [...BODIES.map(b => ({ ...info(b, b.id === "moon" ? "earth" : undefined), ...b.id === "moon" && { picture: SKY + "moon.webp" }, ...b.ring && { ring: b.ring } })), ...SATELLITES.map(b => info(b, b.parent))];
 export const byId: ReadonlyMap<string, BodyInfo> = new Map(ALL.map(b => [b.id, b]));

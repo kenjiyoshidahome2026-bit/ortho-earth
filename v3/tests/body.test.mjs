@@ -19,7 +19,7 @@ test("星の札：どの星・どの言語でも、穴が残らない", () => {
 });
 test("惑星の地名：場所と日本語の名前、名所は先に出る", () => {
 	const get = (body, en) => { const words = read(`${body}-names/ja.json`), r = read(`${body}-names.json`).find(r => r[0] === en); return toPlace(body, r, words); };
-	const o = get("mars", "Olympus Mons"); assert.equal(o.props.name, "オリンポス山"); assert.ok(Math.abs(o.lon + 133.8) < 0.1 && Math.abs(o.lat - 18.65) < 0.1); assert.ok(o.props.minzoom < 1);
+	const o = get("mars", "Olympus Mons"); assert.equal(o.props.name, "オリンポス山"); assert.ok(Math.abs(o.lon + 133.8) < 0.1 && Math.abs(o.lat - 18.65) < 0.1); assert.ok(o.props.minzoom < 2);
 	assert.equal(get("mercury", "Caloris Planitia").props.name, "カロリス平原"); assert.equal(get("venus", "Maxwell Montes").props.name, "マクスウェル山"); assert.equal(get("venus", "Lada Terra").props.kind, "sea");
 	for (const b of ["mars", "mercury", "venus"]) for (const r of read(`${b}-names.json`)) assert.ok(r[0] && Math.abs(r[3]) <= 180 && Math.abs(r[4]) <= 90 && r[2] >= 0 && r[5] > 0, `${b} ${r}`);
 });
