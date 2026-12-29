@@ -13,15 +13,16 @@ const LARGEST = 256e6;
 
 const inline = (uri: string): Uint8Array => { const m = /^data:[^,]*?(;base64)?,([^]*)$/i.exec(uri); if (!m) throw new Error("outside files"); return m[1] ? Uint8Array.from(atob(m[2]), c => c.charCodeAt(0)) : new TextEncoder().encode(decodeURIComponent(m[2])); };
 /** 外のファイルを要る物は読めない（1 つのファイルに全部が入った glTF だけ） */
-function open(b: Uint8Array): Gltf {
+export function open(b: Uint8Array): Gltf {
 	if (b.length > 20 && new DataView(b.buffer, b.byteOffset).getUint32(0, true) === 0x46546c67) return openGlb(b);
 	const json = JSON.parse(new TextDecoder().decode(b)); if (!json?.asset?.version || !Array.isArray(json.meshes)) throw new Error("not a glTF model"); return { json, buffers: [] };
 }
 const addView = (g: Gltf, b: Uint8Array): number => { g.buffers.push(b); return g.json.bufferViews.push({ buffer: g.buffers.length - 1, byteOffset: 0, byteLength: b.length }) - 1; };
-/** 縮めた形を、素の glTF に直す */
-async function unpack(g: Gltf): Promise<{ plain: boolean }> {
+/** 縮めた形を、素の glTF に直す。load＝別のファイルの読み方（無ければ断る） */
+export async function unpack(g: Gltf, load?: (uri: string) => Promise<Uint8Array>): Promise<{ plain: boolean }> {
 	const { json: J } = g, bin = g.buffers[0]; J.bufferViews ??= []; let plain = false;
-	g.buffers = (J.buffers ?? []).map((b: { uri?: string; extensions?: Record<string, { fallback?: boolean }> }, i: number) => b.uri ? inline(b.uri) : i === 0 && bin ? bin : new Uint8Array(0));   // 中身の無い buffer＝meshopt の、解いた後の場所取り
+	if (load) for (const q of [...J.buffers ?? [], ...J.images ?? []]) if (q.uri && !/^data:/i.test(q.uri)) { q.bytes = await load(q.uri); if (J.images?.includes(q)) { q.mimeType ??= ""; delete q.uri; } }
+	g.buffers = (J.buffers ?? []).map((b: { uri?: string; bytes?: Uint8Array; extensions?: Record<string, { fallback?: boolean }> }, i: number) => b.bytes ? b.bytes : b.uri ? inline(b.uri) : i === 0 && bin ? bin : new Uint8Array(0));   // 中身の無い buffer＝meshopt の、解いた後の場所取り
 	const tight = J.bufferViews.map((v: any, i: number) => [i, v.extensions?.EXT_meshopt_compression ?? v.extensions?.KHR_meshopt_compression]).filter(([, e]: [number, unknown]) => e);
 	if (tight.length) {
 		const { MeshoptDecoder: d } = await import("meshoptimizer/decoder"); await d.ready;
@@ -37,7 +38,7 @@ async function unpack(g: Gltf): Promise<{ plain: boolean }> {
 			p.indices = put(r.indices, "SCALAR", 1); p.mode = 4;
 		}
 	}
-	for (const im of J.images ?? []) if (im.uri) { if (/^data:/i.test(im.uri)) { im.mimeType ??= /^data:([^;,]+)/i.exec(im.uri)![1]; im.bufferView = addView(g, inline(im.uri)); } else im.outside = true; }
+	for (const im of J.images ?? []) if (im.bytes) im.bufferView = addView(g, im.bytes); else if (im.uri) { if (/^data:/i.test(im.uri)) { im.mimeType ??= /^data:([^;,]+)/i.exec(im.uri)![1]; im.bufferView = addView(g, inline(im.uri)); } else im.outside = true; }
 	// KTX2 と、別のファイルの絵は読めない＝色だけで描く
 	for (const t of J.textures ?? []) { if (t.source === undefined && t.extensions?.KHR_texture_basisu) plain = true; for (const o of [t, t.extensions?.EXT_texture_webp, t.extensions?.EXT_texture_avif]) if (o && J.images?.[o.source]?.outside) { plain = true; delete o.source; } }
 	const done = new Set(["EXT_meshopt_compression", "KHR_meshopt_compression", DRACO, "KHR_texture_basisu", "CESIUM_RTC"]); J.extensionsRequired = (J.extensionsRequired ?? []).filter((e: string) => !done.has(e) && !/^KHR_materials_|^EXT_(mesh_features|structural_metadata)$/.test(e)); return { plain };

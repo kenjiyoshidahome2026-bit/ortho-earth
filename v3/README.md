@@ -146,7 +146,16 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 落として開けるファイルなら、どれでも `?g=https://…` で開ける。`gh:user/repo[@版]/道` は GitHub のファイル。https だけ・256 MB まで・相手の CORS の許しが要る（どれも v2 と同じ）。名前に種類が無い URL は、中身の頭で JSON か GeoPBF かを決める。`.pmtiles`・`.tif`・`.copc.laz` は、要る所だけを範囲で読む。
 - 頁の URL に視点が在れば、それを保つ。出典の欄には相手のサーバーの名前が出る。模型は `&at=経度,緯度[,向き[,倍率]]` に置く。
 - フィーチャーサービス（ArcGIS の `…/FeatureServer/0`・`…/MapServer/0` と、OGC API – Features の `…/collections/名前`）も `?g=`。5 万件までは丸ごと、それより多ければ、止まるたびに見えている所の升だけを読み足す（`drop/service.ts`。その範囲が 10 万件を超える間は、寄るまで読まない）。
-- v2 に在って、まだ無い物：3D Tiles と I3S、読んだ升の端末への控え、鍵の要るサービス（`transformRequest`）、`?scene=`。
+- v2 に在って、まだ無い物：読んだ升の端末への控え、鍵の要るサービス（`transformRequest`）、`?scene=`。
+
+### 3D Tiles と I3S（`?tiles3d=`・`?i3s=`）
+
+- `?tiles3d=<tileset.json の URL>` と `?i3s=<SceneServer の URL>`（層を指さなければ `layers/0`）。`?g=` に渡しても、`tileset.json` と `SceneServer` は見分ける。開くのは点群と同じく 1 つだけ。
+- 木と中身は worker が読み（`drop/tree.ts`・`tile3d.ts`・`i3s.ts`・`implicit.ts`）、どれを描くかは頁の側が選ぶ（`drop/tileset.ts`。`Swarm` の `posed` で網を渡す）。選び方は v2 と同じ：粗さが画面で 16 px（スマホなどは 24 px）を下回るまで細かくし、子が揃うまでは親を出しておく。GPU に置く量は 512 MB（同 160 MB）までで、越えたら全体を粗くする。
+- 読める中身：b3dm・i3dm（5,000 個まで）・pnts（Draco も）・cmpt・GLB・glTF（点・Draco・meshopt・別のファイルの絵も）、外の tileset、複数の中身、implicit tiling（1.1 と 1.0 の拡張）。I3S は 1.6 からの 3D オブジェクトと統合メッシュで、経緯度の物。形は縮めていない方を読む。
+- 高さ：どちらも、書いてある高さが楕円体からの物なら EGM96（`drop/egm96.bin`）で標高に直す（v2 の URL の口は直さない）。`&t3dh=<m>` を付けると v2 と同じく、直さずにその分を足す。
+- 絵を貼った、向き（法線）の無い面は、どこも同じ明るさで描く。
+- 地図の建物は消えない（v2 と同じ）。v2 に在って、まだ無い物：スタイルと属性（押しても札は出ない）、ガウシアンスプラットとボクセル、建物ごとの接地（`&i3sground=terrain`）、KTX2 の絵（色だけで描く）。
 
 ### 絵（GeoTIFF・GeoPackage・写真・KML の重ね絵）
 
