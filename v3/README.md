@@ -60,7 +60,7 @@ models.ts  建物ごとの細かい形（LoD3）を選んで読み、タイル�
 style.ts   色と太さ               sources.ts  束の置き場
 maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts GeoJSON の層 / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
 drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / anno.ts・notes.ts 注釈つきの GeoPBF を読む・描く / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く / track.ts 時刻の付いた軌跡 / play.ts 軌跡を描いて時計を操る / solid.ts 模型（GLB・glTF）を読む（draco.ts 圧縮を解く） / turn.ts 向きの計算 / cloud.ts 点群を読む（worker の中。crs.ts 座標系 / octree.ts 八分木 / unzip.ts ZIP の中 / laz.ts 圧縮を解く） / swarm.ts 点群のどこを描くかを選ぶ（頁の側）
-kit/       地図の道具（オプション）：menu.ts 右クリックの一覧と入り切り / trace.ts 押して線を引く手と絵 / measure.ts 距離と面積 / profile.ts 断面図 / geodesic.ts 測地線の計算 / shot.ts 画面の保存 / print.ts・page.ts 平面図の印刷 / share.ts・qrcode.ts QR コード / here.ts 現在地の印 / words.ts 文言
+kit/       地図の道具（オプション）：menu.ts 右クリックの一覧と入り切り / trace.ts 押して線を引く手と絵 / measure.ts 距離と面積 / profile.ts 断面図 / geodesic.ts 測地線の計算 / shade.ts 日影 / sight.ts 見える範囲 / field.ts・surface.ts・drape.ts その計算と升目と塗り / shot.ts 画面の保存 / print.ts・page.ts 平面図の印刷 / share.ts・qrcode.ts QR コード / here.ts 現在地の印 / words.ts 文言
 save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
 ```
 
@@ -251,6 +251,13 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 刷る絵は `globe.plan` が写す：カメラを一時だけ紙の大きさに替え、6 倍の望遠で見る（建物が外へ倒れない）。太陽光は切る。写す間、画面は前の絵のまま止まる。
 - QR コード（今の視点の URL と、その URL のコピー）、全画面（Z）、現在地（ボタンか @・もう一度で印を消す）。QR に入るのは 134 バイトまで（v2 と同じ）。
 - v2 にあってまだ無い物：断面で地図を立体に切る表示。
+
+### 日影と見える範囲
+
+- 高さの升目（`kit/surface.ts`）：地形は束の細かい段から（`globe.elevations`）、建物と開いた立体は、真上から写した奥行きから（`globe.tops`）。測る間だけ、画面は前の絵のまま止まり、範囲の建物を細かい形で読む。木は入れない
+- 日影（`shade.ts`）：冬至の 8〜16 時（真太陽時）に影になる時間の段か、その時刻の影。zoom 15 から、画面の範囲（一辺 3 km まで）。測る高さは 1.5・4・6.5 m。外の建物の影も入るよう、300 m 外まで測る。建物の中は数えない
+- 見える範囲（`sight.ts`）：押した所（建物なら屋根）から見える所を塗るか、2 点の見通し線。地球の丸みと大気の屈折（0.13）を入れる。6 km を超える見通し線は、地形だけで測る
+- 計算は `field.ts`（画面に依らない・`tests/field.test.mjs`）。結果は `drape.ts` が、地図の奥行きから地点を戻して地面と屋根に貼る（`globe.setVeil`）
 
 ## 保存とオフライン（オプション）
 

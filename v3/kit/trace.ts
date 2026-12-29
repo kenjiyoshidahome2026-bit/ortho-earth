@@ -11,16 +11,17 @@ const CUTS = 64;
 export interface Look { line: string; fill?: string; dot: string }
 /** 描く時に渡す道具 */
 export interface Pen { g: CanvasRenderingContext2D; /** 地点 → 画面 */ at(p: LonLat): Px | null; dot(p: LonLat, r: number, color: string): void; text(p: LonLat, s: string): void }
-export interface TraceHost { look: Look; /** 3 点から、閉じた輪として塗る */ closed?: boolean; /** 点か終わりが変わった */ changed(): void; /** 線の上に足す絵 */ over?(pen: Pen): void; close(): void }
+export interface TraceHost { look: Look; /** 3 点から、閉じた輪として塗る */ closed?: boolean; /** この数の点で終わる（次に押すと、始めから） */ most?: number; /** 点か終わりが変わった */ changed(): void; /** 線の上に足す絵 */ over?(pen: Pen): void; close(): void }
 
 export class Trace {
 	verts: LonLat[] = []; done = false;
 	/** 今の点と、次に押す所（終わっていれば点だけ） */
 	get shown(): LonLat[] { return this.done || !this.next || !this.verts.length ? this.verts : [...this.verts, this.next]; }
 	readonly canvas = document.createElement("canvas");
+	/** この数の点で終わる（次に押すと、始めから） */ most: number | undefined;
 	private next: LonLat | null = null; private last = { t: -1e9, x: 0, y: 0 }; private off = new AbortController(); private undo: (() => void)[]; private globe: Globe; private host: TraceHost; private cuts = new Map<string, LonLat[]>();
 	constructor(globe: Globe, el: HTMLElement, host: TraceHost) {
-		this.globe = globe; this.host = host; const { signal } = this.off, { canvas } = this;
+		this.globe = globe; this.host = host; this.most = host.most; const { signal } = this.off, { canvas } = this;
 		canvas.className = "trace"; el.append(canvas); el.classList.add("tracing");
 		globe.claim((x, y) => this.tap(x, y)); this.undo = [globe.on("frame", () => this.draw()), globe.on("body", () => { this.clear(); host.changed(); }), globe.stamp(g => this.paint(g))];
 		// 2 度押しで寄る動きは、線を引いている間は止める
@@ -34,9 +35,9 @@ export class Trace {
 	}
 	private tap(x: number, y: number): void {
 		const t = performance.now(), { last } = this, twice = t - last.t < TWICE && Math.hypot(x - last.x, y - last.y) < NEAR; this.last = { t: twice ? -1e9 : t, x, y };
-		if (twice) { if (!this.done && this.verts.length > 1) this.finish(); this.host.changed(); return; }
+		if (twice && !this.most) { if (!this.done && this.verts.length > 1) this.finish(); this.host.changed(); return; }
 		const p = this.globe.unproject(x, y); if (!p) return;
-		if (this.done) this.clear(); this.verts.push([p[0], p[1]]); this.next = null; this.draw(); this.host.changed();
+		if (this.done) this.clear(); this.verts.push([p[0], p[1]]); this.next = null; if (this.verts.length === this.most) this.done = true; this.draw(); this.host.changed();
 	}
 	private finish(): void { this.done = true; this.next = null; this.draw(); }
 	clear(): void { this.verts = []; this.done = false; this.next = null; this.cuts.clear(); this.draw(); }

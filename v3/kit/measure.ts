@@ -8,7 +8,7 @@ import type { Words } from "./words.ts";
 
 /** 重心：球の上の向きの平均 */
 const middle = (l: LonLat[]): LonLat => { let x = 0, y = 0, z = 0; for (const [a, b] of l) { const p = a * Math.PI / 180, q = b * Math.PI / 180; x += Math.cos(q) * Math.cos(p); y += Math.cos(q) * Math.sin(p); z += Math.sin(q); } return [Math.atan2(y, x) * 180 / Math.PI, Math.atan2(z, Math.hypot(x, y)) * 180 / Math.PI]; };
-export function measure(globe: Globe, el: HTMLElement, t: Words, close: () => void): { destroy(): void } {
+export function measure(globe: Globe, el: HTMLElement, t: Words, _say: (s: string) => void, close: () => void): { destroy(): void } {
 	const text = make("output"), clear = make("button", { type: "button", textContent: t("Clear") }), shut = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: t("Close") }), box = make("div", { className: "kit-bar" }, text, clear, shut);
 	const sums = (): { l: number; s: number } => { const { shown } = trace, l = shown.reduce((n, p, i) => i ? n + distance(shown[i - 1], p) : 0, 0); return { l: shown.length > 2 ? l + distance(shown.at(-1)!, shown[0]) : l, s: area(shown) }; };
 	const trace = new Trace(globe, el, {

@@ -169,6 +169,7 @@ export class Tiles {
 		for (const k of kids) { if (cull.hidden(k.sphere())) continue; if (k.mesh && !(this.satellite && hasPhoto(this.need, this.o.dpr) && !hasPhoto(k.order, this.o.dpr))) { k.used = this.frame; out.push(k); } else if (depth <= 1 || !k.kids || !this.fromKids(k.kids, cull, out, depth - 1)) all = false; }
 		return all;
 	}
+	/** 測るための間だけ true：建物を、遠くまで細かい形で読む */ whole = false;
 	private pickStanding(job: Standing, order: number, cull: Pick<Cull, "hidden">, eye: Eye, near: (s: { c: V3; r: number }) => number, out: Picked, want: (t: Tile) => void): void {
 		const found: { t: Tile; d: number }[] = [], range = eye.dist * BUILDINGS.range;
 		const visit = (t: Tile): void => {
@@ -177,9 +178,9 @@ export class Tiles {
 			found.push({ t, d });
 		};
 		for (const r of this.roots) visit(r);
-		for (const { t, d } of found.sort((a, b) => a.d - b.d).slice(0, BUILDINGS.maxTiles)) {
+		for (const { t, d } of found.sort((a, b) => a.d - b.d).slice(0, this.whole ? 240 : BUILDINGS.maxTiles)) {
 			t.used = this.frame;
-			if (job === "buildings") t.close = d <= BUILDINGS.near;
+			if (job === "buildings") t.close = this.whole || d <= BUILDINGS.near;
 			if (t[job]) out[job].push(t);
 			if (missing({ t, job })) want(t);   // 近づいた軽い箱も＝細かい形が届くまで、箱を見せておく
 		}
