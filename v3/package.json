@@ -46,6 +46,7 @@
 	},
 	"devDependencies": {
 		"@maplibre/geojson-vt": "^7.1.1",
+		"@maplibre/vt-pbf": "^4.3.5",
 		"@webgpu/types": "^0.1.60",
 		"playwright": "1.63.0",
 		"polygon-clipping": "^0.15.7",

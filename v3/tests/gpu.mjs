@@ -18,6 +18,8 @@ try {
 	page.on("console", m => { if (m.type() === "error" || m.type() === "warning") console.log("  page:", m.text()); });
 	page.on("pageerror", e => { failed++; console.log("  page error:", e.message); });
 	await skies(page.context());
+	// 記憶の少ない機械（CI の 7 GB など＝deviceMemory 4）では、本体は細かい形（LoD3）を読まない。検定は、機械によらず同じ物を描く
+	await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "deviceMemory", { get: () => 8 }));
 	await page.goto(server.resolvedUrls.local[0] + "tests/gpu.html"); await page.waitForFunction(() => window.ready);
 	await page.evaluate(d => window.start(d), dpr);
 	const px = (x, y) => page.evaluate(([x, y]) => window.pixel(x, y), [x * dpr, y * dpr]);
