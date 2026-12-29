@@ -11,7 +11,7 @@ import { Input } from "./input.ts";
 import type { Place } from "./worker.ts";
 import { Labels } from "./labels.ts";
 import { Streets } from "./streets.ts";
-import { A, F, R2D, along, apply, clamp, dot, ecef, frameAt, len, rayEllipsoid, smoothstep, sub, tileSide, toLonLat, unit, useBody, wholeZoom, wrapLon } from "./math.ts";
+import { A, D2R, F, R2D, along, apply, clamp, dot, ecef, frameAt, len, rayEllipsoid, smoothstep, sub, tileSide, toLonLat, unit, useBody, wholeZoom, wrapLon } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
 import { DEFAULT, cloudCredit, credits } from "./sources.ts";
 import type { Credit, Sources } from "./sources.ts";
@@ -95,6 +95,10 @@ const PACE = { judge: 600, smooth: 45, gap: 29, lighter: 0.6, again: 5000, watch
 export const lowSpec = ({ deviceMemory: gb }: { deviceMemory?: number }): boolean => gb !== undefined && gb <= 4;
 /** 目は地面からこれより下へ行かない（m） */
 const MIN_CLEARANCE = 20;
+/** 立っている時の、目から注視点まで（m） */
+const REACH = 30;
+/** 立つ所と向き。look＝見下ろす度（負は見上げる）・eye＝地面からの目の高さ m */
+export interface Stance { lon: number; lat: number; bearing: number; look: number; eye: number }
 /** 地球が開いて平らになるまで */
 const FOLD_MS = 1300, /** 開く前に、引いた地球の絵から地図の絵へ替わる時間。その間の開き具合 0〜PEEL は、見た目には球のまま */ PEEL_MS = 250, PEEL = 1e-4;
 /** これより高い所から見れば、恒星と天体が見える（m） */
@@ -377,7 +381,7 @@ export class Globe {
 		return { ...v, lon, lat };
 	}
 	/** 別の星へ飛ぶ（"moon"・"mars"・"jupiter"・"earth" など） */
-	async goTo(id: string, view: Partial<View> = {}): Promise<void> {
+	async goTo(id: string, view: Partial<View> = {}): Promise<void> { this.stand(null);
 		if (!byId.has(id)) throw new Error(`unknown body: ${id}`);
 		this.use(); this.stopFlight();
 		if (id === this.body) { if (this.input.locked) { this.voyages++; this.input.locked = false; } const { last } = this.site; this.site.last = this.view; const v = { ...this.arrival(), ...view }; this.site.last = last; return this.flyTo(v); }
@@ -419,10 +423,10 @@ export class Globe {
 
 	get view(): View { return { ...this.cam.view }; }
 	/** すぐに移る */
-	jumpTo(v: Partial<View>, body = this.body): void { this.use(); this.stopFlight(); if (this.flat && (body !== "earth" || (v.zoom ?? 0) > CHART_MAX)) this.open_(0);
+	jumpTo(v: Partial<View>, body = this.body): void { this.stand(null); this.use(); this.stopFlight(); if (this.flat && (body !== "earth" || (v.zoom ?? 0) > CHART_MAX)) this.open_(0);
 		if (body !== this.body && byId.has(body)) { this.enter(body); this.cam.view = this.cam.fix(this.arrival()); } this.cam.view = this.cam.fix({ ...this.cam.view, ...v }); this.settle = true; this.wake(); }
 	/** 飛んで行く。着いたら（または途中で止められたら）解決する */
-	flyTo(v: Partial<View>): Promise<void> {
+	flyTo(v: Partial<View>): Promise<void> { this.stand(null);
 		if (this.flat && (v.zoom ?? 0) > CHART_MAX + 0.01) return this.setFlat(false).then(() => this.flyTo(v));   // 平らな地図より寄る所へは、地球儀で行く
 		this.use(); this.stopFlight();
 		const to = this.cam.fix({ ...this.cam.view, ...v });
@@ -548,6 +552,20 @@ export class Globe {
 		for (let i = 1; i <= 200; i++) { b = a + (end - a) * (i / 200) ** 2; if (under(b) <= 0) { let lo = a + (end - a) * ((i - 1) / 200) ** 2; for (let k = 0; k < 30; k++) { const m = (lo + b) / 2; if (under(m) > 0) lo = m; else b = m; } return at(b); } }
 		return null;
 	}
+	private foot: (Stance & { ground: number }) | null = null;
+	/** 人の目の高さに立つ（地球の街を歩く）。呼ぶたびに居場所と向きを替える。その間、地図の手と飛行は受けない。null＝立つのをやめ、少し上から見る */
+	stand(s: Stance | null): void {
+		const { foot, cam } = this; if (s && (this.flat || this.trip || this.fold || this.posing || !this.tiles)) throw new Error("the map is moving"); if (!s && !foot) return;
+		if (s) { if (!foot) { this.stopFlight(); this.unpick(); cam.maxPitch = 150; cam.maxZoom = 24; this.input.locked = true; } this.foot = { ...s, look: clamp(s.look, -60, 80), ground: foot?.ground ?? this.tiles!.heightAt(s.lon, s.lat) ?? cam.height }; }
+		else { this.foot = null; cam.maxPitch = this.steepest; cam.maxZoom = byId.get(this.body)!.maxZoom; this.input.locked = false; cam.view = cam.fix({ lon: foot!.lon, lat: foot!.lat, zoom: 18, pitch: 60, bearing: foot!.bearing }); cam.height = foot!.ground; this.settle = true; }
+		this.wake();
+	}
+	get standing(): boolean { return !!this.foot; }
+	/** 地点の、地面から up m の所から、方位 bearing へ水平に進んで建物に当たるまでの m（無ければ Infinity）。描いてある建物だけを見る */
+	async wall(at: LonLat, up: number, bearing: number): Promise<number> {
+		const { tiles } = this, near = this.picked.buildings; if (!tiles || !near.length) return Infinity; this.use(); const eye = ecef(at[0], at[1], (this.heightAt(at) ?? 0) + up), { e, n } = frameAt(at[0], at[1]), b = bearing * D2R, dir = along([e[0] * Math.sin(b), e[1] * Math.sin(b), e[2] * Math.sin(b)], n, Math.cos(b)), far = 50;
+		const hits = await Promise.all(near.filter(t => { const s = t.sphere(); return hitSphere(eye, dir, s.c, s.r + BUILDINGS.highest) < far; }).map(t => tiles.pool.ask(tiles.pool.home(t), "pick", { order: t.order, npix: t.npix, eye, dir, rise: this.rise, far, light: t.light }))); return Math.min(Infinity, ...hits.map(h => h ? h.t : Infinity));
+	}
 	private clearance(): number { const e = this.cam.eye(), [lon, lat, h] = toLonLat(e.pos); return h - (this.tiles?.heightAt(lon, lat) ?? 0); }
 
 	private resize(): void {
@@ -612,7 +630,12 @@ export class Globe {
 	private follow(ms: number): void {
 		const { lead } = this; if (lead) { const { view, height, flat, maxZoom } = lead.cam; Object.assign(this.cam, { view, height, flat, maxZoom }); this.time_ = lead.time_; return; }
 		if (this.trip || this.flat) return;
-		const { cam } = this, v = cam.view;
+		const { cam } = this, v = cam.view, { foot } = this;
+		if (foot) {   // 目から REACH m 先を注視点にする。見下ろす向きが負＝見上げる
+			const { lon, lat, bearing, look, eye } = foot, g = this.tiles?.heightAt(lon, lat) ?? foot.ground, near = Math.abs(g - foot.ground) < 0.01; foot.ground = near ? g : foot.ground + (g - foot.ground) * (1 - Math.exp(-ms / 120)); if (!near) this.wake();
+			const o = ecef(lon, lat), { e, n } = frameAt(lon, lat), b = bearing * D2R, p = look * D2R, far = REACH * Math.cos(p), to = toLonLat(along(along(o, e, Math.sin(b) * far), n, Math.cos(b) * far));
+			cam.view = cam.fix({ lon: to[0], lat: to[1], zoom: Math.log2(metersPerPixel(0) * cam.eye().focal / REACH), pitch: 90 - look, bearing }); cam.height = foot.ground + eye - REACH * Math.sin(p); return;
+		}
 		if (this.settle) {
 			const g = this.tiles?.heightAt(v.lon, v.lat) ?? null;
 			if (g !== null && Math.abs(g - cam.height) > 0.05) { cam.height += (g - cam.height) * (this.fly ? 1 - Math.exp(-ms / 150) : 1); this.wake(); }
@@ -703,6 +726,10 @@ export class Globe {
 		for (const f of this.stamps) { g.save(); g.scale(this.dpr, this.dpr); f(g); g.restore(); }
 		return out;
 	}
+	/** 画面とは別の大きさで、視点を替えながら何枚も写す（動画）。写す間、画面は前の絵のまま止まる。frame の wait＝見える物が届くのを待つ上限（ms） */
+	studio<T>({ w, h, ratio }: { w: number; h: number; ratio: number }, f: (frame: (v: View, wait: number) => Promise<HTMLCanvasElement>) => Promise<T>): Promise<T> {
+		return this.pose({ zoom: this.cam.view.zoom, w, h, ratio, light: this.light_ }, cam => f((v, wait) => { cam.view = cam.fix(v); this.settle = true; return this.snapshot({ wait }); }));
+	}
 	private stamps = new Set<(g: CanvasRenderingContext2D) => void>(); private posing = false;
 	/** 写し（snapshot・plan）の上に、道具の線などを描き足す（CSS px）。戻り値＝やめる */
 	stamp(f: (g: CanvasRenderingContext2D) => void): () => void { this.stamps.add(f); return () => { this.stamps.delete(f); }; }
@@ -714,11 +741,11 @@ export class Globe {
 		});
 	}
 	/** 画面を前の絵のまま止めて、真上からの別の視点で f をする。終われば元の視点に戻す */
-	private async pose<T>({ zoom, w, h, ratio, lens, at }: { zoom: number; w: number; h: number; ratio: number; lens?: number; at?: LonLat }, f: (cam: Camera) => Promise<T>): Promise<T> {
-		if (this.posing || this.trip || this.fold || this.flat) throw new Error("the map is moving"); this.use(); this.stopFlight();
+	private async pose<T>({ zoom, w, h, ratio, lens, at, light = false }: { zoom: number; w: number; h: number; ratio: number; lens?: number; at?: LonLat; light?: boolean }, f: (cam: Camera) => Promise<T>): Promise<T> {
+		if (this.posing || this.trip || this.fold || this.flat || this.foot) throw new Error("the map is moving"); this.use(); this.stopFlight();
 		const { cam } = this, was = { view: cam.view, w: cam.w, h: cam.h, height: cam.height, lens: cam.lens }, { dpr, light_, settle } = this;
 		this.posing = this.input.locked = true; cancelAnimationFrame(this.raf); this.raf = 0;
-		try { Object.assign(cam, { w, h, ...lens && { lens } }); cam.view = cam.fix({ ...cam.view, ...at && { lon: at[0], lat: at[1] }, zoom, pitch: 0, bearing: 0 }); this.dpr = ratio; this.light_ = false; this.settle = true; return await f(cam); }
+		try { Object.assign(cam, { w, h, ...lens && { lens } }); cam.view = cam.fix({ ...cam.view, ...at && { lon: at[0], lat: at[1] }, zoom, pitch: 0, bearing: 0 }); this.dpr = ratio; this.light_ = light; this.settle = true; return await f(cam); }
 		finally { Object.assign(cam, was); this.dpr = dpr; this.light_ = light_; this.settle = settle; this.posing = this.input.locked = false; this.resize(); }
 	}
 	/** 地点の周り half m 四方の、建物と開いた立体のてっぺんの標高（m・size × size・行 0 が北・何も無い升は NaN）。地形は入らない。読む間、画面は前の絵のまま止まる */

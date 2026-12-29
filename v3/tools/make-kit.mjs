@@ -46,13 +46,41 @@ const PAIR = {
 };
 // 図形の編集の入口（edit/）。中の文言は geoedit が持っている
 const DRAW = {"ja": "図形を描く・編集する", "zh": "绘制和编辑图形", "ko": "도형 그리기·편집", "fr": "Dessiner et modifier des formes", "de": "Formen zeichnen und bearbeiten", "es": "Dibujar y editar formas", "pt": "Desenhar e editar formas", "it": "Disegna e modifica forme", "nl": "Vormen tekenen en bewerken", "pl": "Rysuj i edytuj kształty", "ru": "Рисовать и править фигуры", "uk": "Малювати й редагувати фігури", "hu": "Alakzatok rajzolása és szerkesztése", "sv": "Rita och redigera former", "tr": "Şekil çiz ve düzenle", "el": "Σχεδίαση και επεξεργασία σχημάτων", "id": "Gambar dan sunting bentuk", "vi": "Vẽ và chỉnh sửa hình", "th": "วาดและแก้ไขรูปทรง", "bn": "আকৃতি আঁকুন ও সম্পাদনা করুন", "hi": "आकृतियाँ बनाएँ और संपादित करें", "ar": "رسم الأشكال وتحريرها", "fa": "رسم و ویرایش شکل‌ها", "ur": "اشکال بنائیں اور ترمیم کریں", "he": "ציור ועריכת צורות"};
+// 街を歩く（kit/walk.ts）
+const WALK = {
+	ja: ["この辺りを歩く", "W A S D か矢印＝歩く・ドラッグ＝見回す・Shift＝速く・Esc＝終わる", "▲ を押している間、歩きます。ドラッグで見回します"],
+	zh: ["在此处步行", "W A S D 或方向键：步行；拖动：环顾；Shift：加速；Esc：结束", "按住 ▲ 步行，拖动环顾四周"],
+	ko: ["이 주변 걷기", "W A S D 또는 화살표: 걷기 · 드래그: 둘러보기 · Shift: 빠르게 · Esc: 종료", "▲를 누르고 있으면 걷습니다. 드래그하여 둘러보세요"],
+	fr: ["Se promener ici", "W A S D ou flèches : marcher. Glisser : regarder. Maj : courir. Échap : quitter", "Maintenez ▲ pour marcher. Glissez pour regarder"],
+	de: ["Hier umhergehen", "W A S D oder Pfeile: gehen. Ziehen: umsehen. Umschalt: laufen. Esc: beenden", "▲ halten zum Gehen. Ziehen zum Umsehen"],
+	es: ["Caminar por aquí", "W A S D o flechas: caminar. Arrastrar: mirar. Mayús: correr. Esc: salir", "Mantén ▲ para caminar. Arrastra para mirar"],
+	pt: ["Caminhar por aqui", "W A S D ou setas: caminhar. Arrastar: olhar. Shift: correr. Esc: sair", "Segure ▲ para caminhar. Arraste para olhar"],
+	it: ["Cammina qui", "W A S D o frecce: camminare. Trascina: guardare. Maiusc: correre. Esc: uscire", "Tieni premuto ▲ per camminare. Trascina per guardare"],
+	nl: ["Hier rondlopen", "W A S D of pijlen: lopen. Slepen: rondkijken. Shift: rennen. Esc: stoppen", "Houd ▲ ingedrukt om te lopen. Sleep om rond te kijken"],
+	pl: ["Spaceruj tutaj", "W A S D lub strzałki: idź. Przeciągnij: rozglądaj się. Shift: biegnij. Esc: zakończ", "Przytrzymaj ▲, aby iść. Przeciągnij, aby się rozejrzeć"],
+	ru: ["Прогуляться здесь", "W A S D или стрелки: идти. Перетаскивание: осмотреться. Shift: бег. Esc: выход", "Удерживайте ▲, чтобы идти. Перетаскивайте, чтобы осмотреться"],
+	uk: ["Прогулятися тут", "W A S D або стрілки: йти. Перетягування: озирнутися. Shift: біг. Esc: вихід", "Утримуйте ▲, щоб іти. Перетягуйте, щоб озирнутися"],
+	hu: ["Séta itt", "W A S D vagy nyilak: séta. Húzás: körülnézés. Shift: futás. Esc: kilépés", "Tartsd nyomva a ▲ gombot a sétához. Húzd a körülnézéshez"],
+	sv: ["Gå runt här", "W A S D eller pilar: gå. Dra: se dig om. Skift: spring. Esc: avsluta", "Håll ▲ för att gå. Dra för att se dig om"],
+	tr: ["Burada yürü", "W A S D veya oklar: yürü. Sürükle: etrafa bak. Shift: koş. Esc: bitir", "Yürümek için ▲ basılı tutun. Etrafa bakmak için sürükleyin"],
+	el: ["Περπατήστε εδώ", "W A S D ή βέλη: περπάτημα. Σύρσιμο: κοιτάξτε γύρω. Shift: τρέξιμο. Esc: τέλος", "Κρατήστε το ▲ για περπάτημα. Σύρετε για να κοιτάξετε γύρω"],
+	id: ["Berjalan di sini", "W A S D atau panah: berjalan. Seret: melihat sekeliling. Shift: berlari. Esc: selesai", "Tahan ▲ untuk berjalan. Seret untuk melihat sekeliling"],
+	vi: ["Đi bộ quanh đây", "W A S D hoặc mũi tên: đi. Kéo: nhìn quanh. Shift: chạy. Esc: kết thúc", "Giữ ▲ để đi. Kéo để nhìn quanh"],
+	th: ["เดินแถวนี้", "W A S D หรือลูกศร: เดิน · ลาก: มองรอบ ๆ · Shift: วิ่ง · Esc: จบ", "กด ▲ ค้างไว้เพื่อเดิน ลากเพื่อมองรอบ ๆ"],
+	bn: ["এখানে হাঁটুন", "W A S D বা তীর: হাঁটা। টানুন: চারপাশ দেখা। Shift: দৌড়। Esc: শেষ", "হাঁটতে ▲ চেপে রাখুন। চারপাশ দেখতে টানুন"],
+	hi: ["यहाँ पैदल चलें", "W A S D या तीर: चलें। खींचें: चारों ओर देखें। Shift: दौड़ें। Esc: समाप्त", "चलने के लिए ▲ दबाए रखें। देखने के लिए खींचें"],
+	ar: ["تجوّل هنا", "W A S D أو الأسهم: المشي. السحب: النظر حولك. Shift: الجري. Esc: إنهاء", "اضغط مطولاً على ▲ للمشي. اسحب للنظر حولك"],
+	fa: ["اینجا قدم بزنید", "W A S D یا پیکان‌ها: راه رفتن. کشیدن: نگاه به اطراف. Shift: دویدن. Esc: پایان", "برای راه رفتن ▲ را نگه دارید. برای نگاه به اطراف بکشید"],
+	ur: ["یہاں چہل قدمی کریں", "W A S D یا تیر: چلیں۔ گھسیٹیں: ارد گرد دیکھیں۔ Shift: دوڑیں۔ Esc: ختم", "چلنے کے لیے ▲ دبائے رکھیں۔ دیکھنے کے لیے گھسیٹیں"],
+	he: ["לטייל כאן", "W A S D או חצים: הליכה. גרירה: להביט סביב. Shift: ריצה. Esc: סיום", "החזיקו ▲ כדי ללכת. גררו כדי להביט סביב"],
+};
 // 日本のデータの入口（japan/）
 const JAPAN = {"ja": "日本のデータ", "zh": "日本的数据", "ko": "일본 데이터", "fr": "Données du Japon", "de": "Daten zu Japan", "es": "Datos de Japón", "pt": "Dados do Japão", "it": "Dati del Giappone", "nl": "Gegevens van Japan", "pl": "Dane o Japonii", "ru": "Данные о Японии", "uk": "Дані про Японію", "hu": "Japán adatai", "sv": "Data om Japan", "tr": "Japonya verileri", "el": "Δεδομένα Ιαπωνίας", "id": "Data Jepang", "vi": "Dữ liệu Nhật Bản", "th": "ข้อมูลญี่ปุ่น", "bn": "জাপানের তথ্য", "hi": "जापान का डेटा", "ar": "بيانات اليابان", "fa": "داده‌های ژاپن", "ur": "جاپان کا ڈیٹا", "he": "נתוני יפן"};
 // 公共の画像タイルの名前と出典
 const TILES = ["GSI Aerial Photo","GSI Standard Map","GSI Pale Map","GSI Relief Map","GSI Hillshade","Flood inundation (maximum assumed)","GSI Tiles (Seamless Photo)","GSI Tiles (Standard Map)","GSI Tiles (Pale Map)","GSI Tiles (Relief Map)","GSI Tiles (Hillshade Map)","Hazard Map Portal Site (MLIT)"];
 for (const lang of Object.keys(ui)) {
 	const v2 = read(new URL(`../../packages/globe/src/i18n/lang/${lang}.json`, import.meta.url)); out[lang] = Object.fromEntries(KEYS.filter(k => v2[k]).map(k => [k.replace(/ ##.*/, ""), v2[k]]));
-	[out[lang]["The sun is below the horizon"], out[lang]["terrain only"]] = SUN[lang]; ["Compare two maps", "Map only", "Left", "Right"].forEach((k, i) => { out[lang][k] = PAIR[lang][i]; }); ui[lang]["Compare two maps"] = PAIR[lang][0]; out[lang]["Draw and edit shapes"] = ui[lang]["Draw and edit shapes"] = DRAW[lang]; out[lang]["Data of Japan"] = ui[lang]["Data of Japan"] = JAPAN[lang];
+	[out[lang]["The sun is below the horizon"], out[lang]["terrain only"]] = SUN[lang]; ["Compare two maps", "Map only", "Left", "Right"].forEach((k, i) => { out[lang][k] = PAIR[lang][i]; }); ui[lang]["Compare two maps"] = PAIR[lang][0]; out[lang]["Draw and edit shapes"] = ui[lang]["Draw and edit shapes"] = DRAW[lang]; ["Walk around here", "W A S D or arrows: walk. Drag: look around. Shift: run. Esc: end", "Hold \u25b2 to walk. Drag to look around"].forEach((k, i) => { out[lang][k] = WALK[lang][i]; }); out[lang]["Data of Japan"] = ui[lang]["Data of Japan"] = JAPAN[lang];
 	["right click", "long press", "Menu"].forEach((k, i) => { ui[lang][k] = WORDS[lang][i]; }); ["Standard", "Contours", "Route numbers"].forEach((k, i) => { ui[lang][k] = MORE[lang][i]; }); for (const k of [...LOOK, "Facilities", "Terrain", ...TILES, "Image layers", "Find satellite imagery (date, clouds)", "Sun & shadow", "Visibility", "Measure distance and area", "Elevation profile", "Save view as image", "Print plan map", "Share this view via QR", "Full screen", "Go to current location (GPS)"]) if (v2[k]) ui[lang][k] = v2[k];
 }
 writeFileSync(file, JSON.stringify(ui) + "\n"); writeFileSync(new URL("../public/kit.json", import.meta.url), JSON.stringify(out) + "\n");
