@@ -9,5 +9,7 @@ const offline = { name: "offline-list", apply: "build", writeBundle({ dir }) {
 	const sum = createHash("sha256"); for (const f of [...files, "index.html"]) sum.update(f).update(readFileSync(join(dir, f)));
 	writeFileSync(join(dir, "offline.json"), JSON.stringify({ build: sum.digest("hex").slice(0, 12), files }));
 } };
+// 天体の絵の中身の印：絵を差し替えたら、端末の控え（src/coarse.ts）が取り直す
+const sky = join(import.meta.dirname, "public/sky"), pictures = Object.fromEntries(readdirSync(sky).filter(f => /\.(webp|png)$/.test(f)).map(f => [f, createHash("sha256").update(readFileSync(join(sky, f))).digest("hex").slice(0, 12)]));
 // base "./"＝どのパスに置いても動く。worker は ES モジュール（equaltiles・MLT の復号を中で読む）
-export default defineConfig({ base: "./", plugins: [offline], worker: { format: "es" }, build: { target: "es2022", outDir: "dist" } });
+export default defineConfig({ base: "./", define: { __PICTURES__: JSON.stringify(pictures) }, plugins: [offline], worker: { format: "es" }, build: { target: "es2022", outDir: "dist" } });

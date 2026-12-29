@@ -81,6 +81,15 @@ test("建物：升ごとのまとまりは、三角形を漏れなく重なり�
 	}
 	assert.equal(next, b.indices.length); assert.equal(spans.reduce((n, s) => n + s.count, 0), next);
 });
+test("建物の目録は 1 度だけ読む。読めなければ、次に頼まれた時に読み直す", async () => {
+	const real = globalThis.fetch, asked = []; let up = false;
+	globalThis.fetch = async u => { asked.push(String(u)); return up ? Response.json({ lat: "authalic", kind: "vector", format: "mlt", minOrder: 12, maxOrder: 12, attribution: "A", sources: { x: { name: "X" } }, faces: [] }) : new Response(null, { status: 404 }); };
+	try {
+		const data = new Data({ buildings: ["https://example.com/b/"] }), lost = await data.houses(); assert.equal(lost.order, -1); assert.equal(lost.problems.length, 1);
+		up = true; const [a, b] = await Promise.all([data.houses(), data.houses()]); assert.equal(a, b); assert.deepEqual([a.order, a.attribution, a.sources, a.problems], [12, ["A"], { x: { name: "X" } }, []]);
+		const n = asked.length; await data.houses(); assert.equal(asked.length, n);
+	} finally { globalThis.fetch = real; }
+});
 test("建物：升の中は大きい棟から並び、段ごとの三角形の数が合う", async () => {
 	const box = (x, height) => feature(2, { height, ground: 10 }, [x, 0.1, x + 1 / SIDE, 0.1, x + 1 / SIDE, 0.1 + 1 / SIDE, x, 0.1 + 1 / SIDE]);
 	const b = await buildBuildings(fake({ buildings: async () => new Map([["buildings", layer(box(0.02, 5), box(0.04, 70), box(0.06, 12))]]) }), O, ID), one = b.indices.length / 3;

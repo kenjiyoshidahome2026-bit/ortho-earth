@@ -1,4 +1,5 @@
 // WebGPU の描き手。地面・道・建物・木と鉄塔・電線・空を描く。地図のことは知らない（受け取るのは頂点と絵と、目からの差）。
+import { keptPicture } from "./coarse.ts";
 import { EARTH_PICTURES, RING_PICTURE } from "./bodies.ts";
 import type { Buildings } from "./buildings.ts";
 import { metersPerPixel } from "./camera.ts";
@@ -197,6 +198,7 @@ export class Gpu {
 		const stars = this.buffer(a.stars, GPUBufferUsage.VERTEX), pipes = await this.makeSpace();
 		this.device.queue.writeTexture({ texture: this.blank }, new Uint8Array([255, 255, 255, 255]), {}, [1, 1]);
 		this.space = { pipes, stars, count: a.stars.byteLength / DOT_STRIDE };
+		this.skin(PHOTOS);   // 昼・夜・雲の絵は、寄った所から開いても先に読む＝引いた時や夜になった時に待たせない
 	}
 	private figures: GPUBuffer | null = null;
 	/** 星座線の線分（黄道の向きの組）。null＝消す */
@@ -211,8 +213,7 @@ export class Gpu {
 		const key = urls.join(), got = this.skins.get(key); if (got !== undefined) return got;
 		this.skins.set(key, null);
 		const read = async (url: string): Promise<GPUTexture> => {
-			const r = await fetch(new URL(url, document.baseURI)); if (!r.ok) throw new Error(`HTTP ${r.status} for ${url}`);
-			const im = await createImageBitmap(await r.blob()), tex = this.texture("rgba8unorm", im.width, im.height), enc = this.device.createCommandEncoder();
+			const im = await createImageBitmap(await keptPicture(new URL(url, document.baseURI).href)), tex = this.texture("rgba8unorm", im.width, im.height), enc = this.device.createCommandEncoder();
 			this.device.queue.copyExternalImageToTexture({ source: im }, { texture: tex }, [im.width, im.height]); im.close(); this.shrink(enc, tex); this.device.queue.submit([enc.finish()]); return tex;
 		};
 		this.reading++;

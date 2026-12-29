@@ -74,7 +74,7 @@ export class Workers {
 }
 
 export interface Picked { ground: Tile[]; /** まだ無い所の下に敷く、粗い祖先（ground に隠れる） */ backs: Tile[]; buildings: Tile[]; trees: Tile[]; power: Tile[]; solids: Tile[]; places: Tile[]; streets: Tile[]; /** まだ届いていない物の数 */ missing: number; /** そのうち、地面 */ bare: number; /** 重ねて描くタイルの、下になる側の一番細かい段（無ければ -1） */ deep: number; /** 溶けて替わる途中のタイルが在る */ fading: boolean }
-export interface TilesOptions { gpu: Gpu; dpr: number; workers: number; budget: number; maxOrder: number; /** 段 0 の絵を使うのは、この zoom より引いた時だけ */ whole: number; changed(): void; failed(what: string): void }
+export interface TilesOptions { gpu: Gpu; dpr: number; workers: number; budget: number; maxOrder: number; /** 段 0 の絵を使うのは、この zoom より引いた時だけ */ whole: number; changed(): void; failed(what: string): void; /** 建物が要る所まで寄った（unread の間、選ぶたびに呼ぶ） */ close?(): void }
 interface Want { t: Tile; job: "ground" | "buildings" | "trees" | "power" | "solids" | "places" | "streets"; rank: number; /** 1 枚で広く埋まる粗い祖先 */ wide?: boolean }
 type Standing = "buildings" | "trees" | "power" | "solids";
 /** 届いた物を GPU へ上げるのに 1 コマで使ってよい時間（ms）。溜まった分は次のコマへ＝着地で引っ掛からない */
@@ -85,7 +85,7 @@ const FADE_MS = 250;
 export class Tiles {
 	readonly roots = Array.from({ length: 12 }, (_, f) => new Tile(0, f, null));
 	readonly pool: Workers;
-	placeOrders: number[] = []; mapOrders: number[] = []; world = false; satellite = false; /** 重ねるデータも描く */ over = false; /** その中身の版 */ private edition = 1; /** 開いたファイルに、地面に立てる面が在る */ private stands = false; /** 今埋めようとしている段 */ private need = 0; buildingOrder = -1; powerOrder = -1;
+	placeOrders: number[] = []; mapOrders: number[] = []; world = false; satellite = false; /** 重ねるデータも描く */ over = false; /** その中身の版 */ private edition = 1; /** 開いたファイルに、地面に立てる面が在る */ private stands = false; /** 今埋めようとしている段 */ private need = 0; buildingOrder = -1; /** 建物の束の目録をまだ読んでいない */ unread = false; powerOrder = -1;
 	/** 低スペックモード：注視点より遠い地面ほど、粗い段で描く */ lite = false;
 	private o: TilesOptions; private frame = 0; private wants: Want[] = []; private spare = new Set<Tile>(); private ahead: Want[] | null = null; private landed: (() => void)[] = [];
 	private live = new Set<Tile>(); private bytes = 0;
@@ -151,8 +151,11 @@ export class Tiles {
 		// 近い物から描く＝後ろの画素は深度で落ちる
 		if (pitched(eye)) out.ground.sort((a, b) => len(sub(a.center, eye.pos)) - len(sub(b.center, eye.pos)));
 		const stand = (job: Standing, from: number, order: number) => { if (zoom >= from && order >= 0) this.pickStanding(job, order, cull, eye, near, out, t => want(t, job, rank(t) * 2)); };
+		// 建物の目録は、要る所の 1 段手前で読み始める。要る所で待つ間は「揃っていない」と数える
+		const raised = this.stands && this.over, close = raised ? SOLIDS.from : BUILDINGS.from;
+		if (this.unread && zoom >= close - 1) { this.o.close?.(); if (zoom >= close) out.missing++; }
 		stand("buildings", BUILDINGS.from, this.buildingOrder); stand("power", WIRES.from, this.powerOrder);
-		if (this.stands && this.over) stand("solids", SOLIDS.from, this.buildingOrder < 0 ? SOLIDS.order : this.buildingOrder);
+		if (raised && !this.unread) stand("solids", SOLIDS.from, this.buildingOrder < 0 ? SOLIDS.order : this.buildingOrder);
 		if (dot(eye.fwd, eye.ground) > -0.9998) stand("trees", TREES.grow[0], this.buildingOrder);   // 真上からは木を出さない
 		this.pickPlaces(out, want); this.pickStreets(out, zoom, want);
 		return out;

@@ -101,3 +101,12 @@ test("衛星の絵を読み損ねたタイル：地面は出したまま、間�
 	assert.equal(ask(), 0); const old = g.mesh; g.lost = 1; g.retry = performance.now() + 1e4; assert.equal(ask(), 0, "not yet");
 	g.retry = 0; assert.equal(ask(), 1); await new Promise(r => setTimeout(r, 5)); ask(); assert.ok(g.mesh && g.mesh !== old); assert.equal(g.lost, 0); assert.equal(ask(), 0);
 });
+test("建物の束の目録は、建物が要る所の 1 段手前で初めて頼む。要る所で待つ間は「揃っていない」と数える", async () => {
+	let close = 0; const t = make({ close: () => { close++; } }), order = 12; t.unread = true;
+	await settle(t, cam({ zoom: 14.9 })); assert.equal(close, 0);
+	const near = await settle(t, cam({ zoom: 15.1 })); assert.ok(close > 0); assert.equal(near.missing, 0);
+	const c = cam({ zoom: 16.2 }), pick = () => t.pick(c.eye(), c.view.zoom, c.eye().alt);
+	for (let i = 0; i < 100; i++) { pick(); t.pump(); await new Promise(r => setTimeout(r)); }
+	assert.equal(pick().missing, 1); assert.ok(!FakeWorker.asked.some(m => m.job === "buildings"));
+	t.unread = false; t.buildingOrder = order; await settle(t, c); assert.ok(FakeWorker.asked.some(m => m.job === "buildings"));
+});

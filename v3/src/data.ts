@@ -4,7 +4,7 @@ import { decodeHpxDemDiff, hpxDemDiffDiv, hpxDemDiffV3, hpxDemDiffWidth, hpxUpsa
 import { cellOf } from "equaltiles";
 import { PMTiles, openBundle } from "equaltiles/reader";
 import type { Bundle } from "equaltiles/reader";
-import { keepCoarse } from "./coarse.ts";
+import { COARSE_BODY, keepCoarse } from "./coarse.ts";
 import { clamp } from "./math.ts";
 import { decodeMvt } from "./mvt.ts";
 import type { Sources } from "./sources.ts";
@@ -117,6 +117,8 @@ class Vectors {
 
 /** 建物の出どころの符号（属性 source）の意味。束の目録の sources */
 export interface SourceNote { name?: string; license?: string }
+/** 建物の束の目録から要る物 */
+export interface Houses { /** 束の段。-1＝読めない */ order: number; /** 出どころの符号の意味 */ sources: Record<string, SourceNote>; attribution: string[]; problems: string[] }
 export interface DemTile { W: number; h: Float32Array }
 export class Data {
 	private map: Vectors[] = [];
@@ -160,23 +162,36 @@ export class Data {
 		return { image: any ? cv : null, lost };
 	}
 
-	/** 目録を読む。読めない束は無い物として続け、わけを返す（地図の束だけは必須） */
-	async open(): Promise<{ attribution: string[]; placeOrders: number[]; mapOrders: number[]; world: boolean; satellite: boolean; buildingOrder: number; buildingSources: Record<string, SourceNote>; powerOrder: number; problems: string[] }> {
-		const problems: string[] = [], s = this.src;
-		const open = async (url: string | null, kind: string, get?: typeof fetch): Promise<Bundle | null> => {
+	/** 束を 1 つ開く口。読めなければ null を返し、わけを problems に足す */
+	private opener(problems: string[]) {
+		return async (url: string | null, kind: string, get?: typeof fetch): Promise<Bundle | null> => {
 			if (!url) return null;
-			try { const b = await openFast(url, get); if (b.kind !== kind) throw new Error(`kind is ${b.kind}, not ${kind}`); return this.bare ? b : keepCoarse(b, url); }
+			try { const b = await openFast(url, get); if (b.kind !== kind) throw new Error(`kind is ${b.kind}, not ${kind}`); return keepCoarse(b, url, undefined, this.bare ? COARSE_BODY : undefined); }
 			catch (e) { problems.push(`${url}: ${(e as Error).message}`); return null; }
 		};
-		const [map, blds, place, dem, power, world, coast] = await Promise.all([Promise.all(s.map.map(u => open(u, "vector"))), Promise.all(s.buildings.map(u => open(u, "vector"))), open(s.places, "vector"), open(s.dem, "raster-dem"), open(s.power ?? null, "vector"), open(s.world ?? null, "vector"), open(s.coast ?? null, "vector")]);
+	}
+	private opened: Promise<Houses> | null = null;
+	/** 建物の束の目録を読む。大きい（圧縮して約 0.8 MB）ので、開いた時ではなく、建物が要る所まで寄って初めて呼ばれる。元の束が読めなければ、次に呼ばれた時に読み直す */
+	houses(): Promise<Houses> {
+		return this.opened ??= (async () => {
+			const problems: string[] = [], open = this.opener(problems), l = await Promise.all((this.src.buildings ?? []).map(u => open(u, "vector")));
+			if (l[0]) this.blds = l.filter(b => !!b).map(b => new Vectors(b, 6)); else if (l.length) this.opened = null;
+			return { order: l[0]?.maxOrder ?? -1, sources: Object.assign({}, ...l.map(b => (b?.catalog as { sources?: unknown } | undefined)?.sources)), attribution: l.flatMap(b => b?.attribution ? [b.attribution] : []), problems };
+		})();
+	}
+
+	/** 目録を読む（建物の束は houses）。読めない束は無い物として続け、わけを返す（地図の束だけは必須） */
+	async open(): Promise<{ attribution: string[]; placeOrders: number[]; mapOrders: number[]; world: boolean; satellite: boolean; powerOrder: number; problems: string[] }> {
+		const problems: string[] = [], s = this.src, open = this.opener(problems);
+		const [map, place, dem, power, world, coast] = await Promise.all([Promise.all(s.map.map(u => open(u, "vector"))), open(s.places, "vector"), open(s.dem, "raster-dem"), open(s.power ?? null, "vector"), open(s.world ?? null, "vector"), open(s.coast ?? null, "vector")]);
 		if (this.color) { const b = await open(this.color, "raster"); this.paint = b && { bundle: b, tiles: new Lru(32) }; }
 		if (s.satellite) { const b = await open(s.satellite, "raster", bunched(parallel)); this.satellite = b && { bundle: b, tiles: new Lru(64) }; }
 		if (this.bare) { if (!dem && !this.paint) throw new Error(problems.join("; ")); }
 		else if (!map[0]) throw new Error(`the map bundle cannot be read (${problems.join("; ")})`);
 		const live = (l: (Bundle | null)[], keep: number) => l[0] ? l.filter(b => !!b).map(b => new Vectors(b, keep)) : [];
-		this.map = live(map, 40); this.blds = live(blds, 6); this.place = place && new Vectors(place, 40); this.demBundle = dem; this.wires = power && new Vectors(power, 24); this.world = world && new Vectors(world, 24); this.shore = coast && new Vectors(coast, 40);
-		const attribution = [...new Set([...map, ...blds, place, dem, power, world, coast].flatMap(b => b?.attribution ? [b.attribution] : []))];
-		return { attribution, placeOrders: place?.orders ?? [], mapOrders: map[0]?.orders ?? [], world: !!world, satellite: !!this.satellite, buildingOrder: blds[0]?.maxOrder ?? -1, buildingSources: Object.assign({}, ...blds.map(b => (b?.catalog as { sources?: unknown } | undefined)?.sources)), powerOrder: power?.maxOrder ?? -1, problems };
+		this.map = live(map, 40); this.place = place && new Vectors(place, 40); this.demBundle = dem; this.wires = power && new Vectors(power, 24); this.world = world && new Vectors(world, 24); this.shore = coast && new Vectors(coast, 40);
+		const attribution = [...new Set([...map, place, dem, power, world, coast].flatMap(b => b?.attribution ? [b.attribution] : []))];
+		return { attribution, placeOrders: place?.orders ?? [], mapOrders: map[0]?.orders ?? [], world: !!world, satellite: !!this.satellite, powerOrder: power?.maxOrder ?? -1, problems };
 	}
 
 	/** 地図の層。道は一番細かいタイルから、面（陸・緑・水）は持っているタイルが見つかるまで粗い段へさかのぼる */
@@ -209,6 +224,7 @@ export class Data {
 		return null;
 	}
 	async buildings(order: number, npix: number): Promise<Tile | null> {
+		if (!this.blds.length) await this.houses();
 		for (const b of this.blds.slice(1).reverse()) {
 			const t = b.bundle.maxOrder === order ? await b.tile(order, npix) : null; if (!t) continue;
 			const trees = t.has("trees") ? null : (await this.blds[0].tile(order, npix))?.get("trees");   // 直しが持つのは建物＝木は元の束から

@@ -16,7 +16,7 @@ import { DEFAULT, credits } from "./sources.ts";
 import type { Credit, Sources } from "./sources.ts";
 import { NAMED, bodyNames } from "./names.ts";
 import { bodyPos } from "./ephem.ts";
-import type { SourceNote } from "./data.ts";
+import type { Houses, SourceNote } from "./data.ts";
 import { hitSphere } from "./pick.ts";
 import { sunStrength } from "./shadow.ts";
 import { Sight } from "./sight.ts";
@@ -142,18 +142,33 @@ export class Globe {
 	private small = ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4 || matchMedia("(pointer: coarse)").matches;
 	private makeTiles(body: BodyInfo): Tiles {
 		const { small } = this, earth = body === EARTH;
-		return new Tiles({ gpu: this.gpu, dpr: this.dpr, workers: small || !earth ? 2 : clamp((navigator.hardwareConcurrency || 4) - 1, 2, 4), budget: small ? 256e6 : 700e6, maxOrder: earth ? 18 : 14, whole: earth ? 2 : wholeZoom(body.a) - 1, changed: () => this.wake(), failed: w => this.emit("error", w) });
+		return new Tiles({ gpu: this.gpu, dpr: this.dpr, workers: small || !earth ? 2 : clamp((navigator.hardwareConcurrency || 4) - 1, 2, 4), budget: small ? 256e6 : 700e6, maxOrder: earth ? 18 : 14, whole: earth ? 2 : wholeZoom(body.a) - 1, changed: () => this.wake(), failed: w => this.emit("error", w), close: () => void this.openHouses() });
 	}
 	private openTiles(tiles: Tiles, body: BodyInfo, sources: Sources, color?: string) {
 		return Promise.all(Array.from({ length: tiles.pool.size }, (_, i) => tiles.pool.ask(i, "open", { body: body.id, sources, dpr: this.dpr, color }))).then(l => l[0]);
+	}
+	private asking = false; private patience = 10000;
+	private askHouses(tiles: Tiles): Promise<Houses> { return tiles.pool.ask(0, "houses", null).catch((e: Error) => ({ order: -1, sources: {}, attribution: [], problems: [e.message] })); }
+	/** 寄った所から開いた時に、地図の目録と並べて頼んだ物 */
+	private headStart: Promise<Houses> | null = null;
+	/** 建物の束の目録を読む。読めなければ建物なしで続け、間を置いて（10 秒から倍々）、また寄っていれば読み直す */
+	private async openHouses(): Promise<void> {
+		const earth = this.sites.get("earth")!, tiles = earth.tiles!; if (this.asking) return; this.asking = true;
+		const h = await (this.headStart ?? this.askHouses(tiles)); this.headStart = null; if (this.dead) return;
+		tiles.unread = false; tiles.buildingOrder = h.order; this.buildingSources = h.sources; earth.credit = credits(earth.credit, h.attribution);
+		if (h.order < 0) { setTimeout(() => { this.asking = false; tiles.unread = true; }, this.patience); this.patience *= 2; }
+		for (const p of h.problems) this.emit("error", p);
+		if (h.attribution.length && this.home === EARTH) this.emit("body", "earth");
+		this.wake();
 	}
 	/** @internal */
 	async open(sources: Sources, body?: string, view?: Partial<View>): Promise<void> {
 		const abs = (u: string) => new URL(u, document.baseURI).href, { tiles } = this.site;
 		const s: Sources = { map: sources.map.map(abs), coast: sources.coast && abs(sources.coast), dem: sources.dem && abs(sources.dem), places: sources.places && abs(sources.places), buildings: sources.buildings.map(abs), models: null, power: sources.power && abs(sources.power), world: sources.world && abs(sources.world), satellite: sources.satellite && abs(sources.satellite), overlays: sources.overlays?.map(o => ({ ...o, url: abs(o.url.replace(/\/?$/, "/")) })) };
 		for (const [id, t] of Object.entries(sources.bodies ?? {})) this.terrains[id] = { ...t, dem: abs(t.dem), color: abs(t.color) };
-		const first = await this.openTiles(tiles!, EARTH, s);
-		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.mapOrders = first.mapOrders; tiles!.world = first.world; this.hasSatellite = first.satellite; tiles!.satellite = this.satellite; this.overlayNames = first.overlays; this.overlayNotes = first.overlayNotes; tiles!.over = this.overlays; tiles!.buildingOrder = first.buildingOrder; this.buildingSources = first.buildingSources; tiles!.powerOrder = first.powerOrder;
+		const opening = this.openTiles(tiles!, EARTH, s); if (s.buildings.length && this.cam.view.zoom >= BUILDINGS.from - 1 && (body ?? "earth") === "earth") this.headStart = this.askHouses(tiles!);
+		const first = await opening;
+		this.site.credit = credits(sources.credit ?? [], first.attribution); tiles!.placeOrders = first.placeOrders; tiles!.mapOrders = first.mapOrders; tiles!.world = first.world; this.hasSatellite = first.satellite; tiles!.satellite = this.satellite; this.overlayNames = first.overlays; this.overlayNotes = first.overlayNotes; tiles!.over = this.overlays; tiles!.unread = s.buildings.length > 0; tiles!.powerOrder = first.powerOrder;
 		// 建物の細かい形は、力の足りない端末では出さない
 		if (sources.models && !this.small) this.models = new Models({ base: abs(sources.models), gpu: this.gpu, pool: tiles!.pool, changed: () => this.wake(), failed: w => this.emit("error", w), found: l => { const e = this.sites.get("earth")!, had = new Set(e.credit.map(c => c.text)); e.credit = [...e.credit, ...l.filter(t => !had.has(t)).map(text => ({ text }))]; if (this.home === EARTH) this.emit("body", "earth"); } });
 		if (body && body !== "earth" && byId.has(body)) { this.enter(body); this.jumpTo({ ...this.arrival(), ...view }); }
