@@ -1,5 +1,5 @@
 // WGSL。座標はどれも「目からの差」（m）＝地球の大きさの数を float32 に載せない。奥行きは逆向き（近い＝1・無限遠＝0）。
-import { BUILDINGS, CHOSEN, CLOUDS, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, RELIEF_SLOPE, SHADE, SHADE_COLORS, SHADE_FROM, SHADE_SLOPE, SEA_TINT, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
+import { BUILDINGS, CHOSEN, CLOUDS, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, RELIEF_SLOPE, SHADE, SHADE_COLORS, SHADE_FROM, SHADE_SLOPE, SEA_TINT, SHADOW, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
 import { ROUND } from "./lines.ts";
 import { EE, M } from "./chart.ts";
 import { A } from "./math.ts";
@@ -22,6 +22,11 @@ struct Frame {
 	turn: mat3x3f,       // 黄道 → 今の星に固定した座標
 	veil: vec4f,         // x＝寄った地図の雲の濃さ・y＝1 画素の角度・z＝1 なら重ねるデータを見せる
 	chart: vec4f,        // 平らな世界地図：xy＝中心の経度（rad）と縦の位置（半径＝1）・z＝目から地図まで m・w＝開き具合（0＝地球のまま）
+	sunX: vec4f,         // 影の絵：目からの差 → 手前の 1 枚の右（−1〜1）
+	sunY: vec4f,         // 同じく上
+	sunZ: vec4f,         // 同じく奥行き（0＝太陽の側）
+	sunFar: vec4f,       // 手前 → 遠くの 1 枚の倍率と、ずれ（0＝遠くは無い）
+	shade: vec4f,        // x＝影の濃さ 0〜1（0＝影の絵は無い）・yz＝手前と遠くの、影の絵の 1 画素 m・w＝1 なら縁をなめらかに（止まっている時）
 };
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var lampSmp: sampler;
@@ -200,11 +205,48 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	return vec4f(haze(c, v.p), select(cover, 0.0, abs(v.lon) > 3.1415927));   // 捨てずに透かす＝discard は GPU の隠面消去を止める
 }
 `;
-export const BUILDING = COMMON + /* wgsl */`
+/** 影の絵を読む：1＝日なた・0＝影。手前の範囲の縁から遠くの 1 枚へ移り、その外は日なた */
+const SUNLIT = /* wgsl */`
+@group(0) @binding(4) var sunMap: texture_depth_2d_array;   // 0＝手前・1＝遠く
+@group(0) @binding(5) var sunSmp: sampler_comparison;
+fn shaded(q: vec3f, k: i32) -> f32 {   // 4 点（それぞれ 2×2 のならし）。動いている間は 1 点
+	let uv = vec2f(q.x, -q.y) * 0.5 + 0.5; if (F.shade.w < 0.5) { return textureSampleCompareLevel(sunMap, sunSmp, uv, k, q.z); }
+	let e = 1.0 / f32(textureDimensions(sunMap).y); var s = 0.0;
+	for (var i = 0; i < 4; i++) { let o = (vec2f(f32(i & 1), f32(i >> 1)) - 0.5) * 1.5 * e; s += textureSampleCompareLevel(sunMap, sunSmp, uv + o, k, q.z); }
+	return s * 0.25;
+}
+// n＝面の向き：影の絵の粗さの分だけ面から浮かせて読む＝自分の面に縞が出ない（地面は影を落とさないので 0）
+fn sunlit(p: vec3f, n: vec3f) -> f32 {
+	let a = vec4f(p + n * F.shade.y, 1.0); let q = vec3f(dot(F.sunX, a), dot(F.sunY, a), dot(F.sunZ, a)); let edge = max(abs(q.x), abs(q.y));
+	if (edge < 0.95) { return shaded(q, 0); }
+	var far = 1.0;
+	if (F.sunFar.x > 0.0) { let b = vec4f(p + n * F.shade.z, 1.0); let t = vec3f(vec2f(dot(F.sunX, b), dot(F.sunY, b)) * F.sunFar.xy + F.sunFar.zw, dot(F.sunZ, b)); let rim = max(abs(t.x), abs(t.y)); if (rim < 1.0) { far = mix(shaded(t, 1), 1.0, smoothstep(0.85, 1.0, rim)); } }
+	if (edge >= 1.0) { return far; }
+	return mix(shaded(q, 0), far, (edge - 0.95) * 20.0);
+}
+// 建物の面に当たる光。背を向けた面はもともと暗い＝読まない
+fn beam(p: vec3f, n: vec3f) -> f32 { let d = max(dot(n, F.sun.xyz), 0.0); if (F.shade.x <= 0.0 || d <= 0.0) { return d; } return d * mix(1.0, sunlit(p, n), F.shade.x); }
+`;
+/** 地面の影：地面と道を描き終えた上に、地面の網をもう 1 度、影の色で重ねる＝道の描き方は影を知らず、読むのも 1 画素に 1 度で済む */
+export const GROUND_SHADOW = COMMON + SUNLIT + /* wgsl */`
+struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f };
+@vertex fn vs(@location(0) a: vec3f, @location(2) offset: vec4f) -> V { let p = a + offset.xyz; var pos = F.clip * vec4f(p, 1.0); pos.z *= 1.00002; return V(pos, p); }
+@fragment fn fs(v: V) -> @location(0) vec4f {
+	let clear = 1.0 - F.tone.w * smoothstep(0.25, 1.0, length(v.p) / F.fwd.w);   // 霞の中では薄い
+	return vec4f(${color(SHADOW.color)}, (1.0 - sunlit(v.p, vec3f(0.0))) * F.shade.x * ${SHADOW.alpha} * clear);
+}
+`;
+/** 建物の伸び（描く時と影で同じ）。grown＝届いてからの伸び 0〜1 */
+const RISEN = /* wgsl */`
+fn risen(tall: f32, grown: f32) -> f32 {
+	let least = ${BUILDINGS.tall}.0 * (1.0 - F.sun.w) * (1.0 - F.sun.w);   // 今の zoom で立つ棟の高さの下限
+	return select(smoothstep(least * 0.8, least, tall), 1.0, F.sun.w >= 1.0) * grown;
+}
+`;
+export const BUILDING = COMMON + SUNLIT + RISEN + /* wgsl */`
 struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) h: f32 };
 @vertex fn vs(@location(0) a: vec4f, @location(1) offset: vec3f, @location(2) up: vec4f, @location(3) tall: f32) -> V {   // up.w＝届いてからの伸び 0〜1
-	let least = ${BUILDINGS.tall}.0 * (1.0 - F.sun.w) * (1.0 - F.sun.w);   // 今の zoom で立つ棟の高さの下限
-	let rise = select(smoothstep(least * 0.8, least, tall), 1.0, F.sun.w >= 1.0) * up.w;
+	let rise = risen(tall, up.w);
 	// 立つ前は地面に敷いた足形。地面の格子は段ごとに少しずつ高さが違うので、足形は数 m 手前にある物として比べる＝地面と出たり消えたりしない
 	let p = a.xyz + offset - up.xyz * a.w * (1.0 - rise); var pos = F.clip * vec4f(p, 1.0);
 	let lift = min(${BUILDINGS.lift}.0 * (1.0 - rise) / max(-dot(normalize(p), up.xyz), 0.1), pos.w * 0.5); pos.z *= pos.w / (pos.w - lift);
@@ -213,7 +255,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) h:
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	var n = normalize(cross(dpdx(v.p), dpdy(v.p))); n = select(n, -n, dot(n, v.p) > 0.0);   // 面の向き＝隣の画素との差から（法線を持たない）
 	let roof = max(dot(n, F.eye.xyz), 0.0);
-	let light = 0.70 + 0.30 * max(dot(n, F.sun.xyz), 0.0) + 0.08 * roof + 0.05 * dot(n, normalize(cross(F.eye.xyz, F.sun.xyz)));   // 最後の項＝陰の 2 面を見分ける
+	let light = 0.70 + 0.30 * beam(v.p, n) + 0.08 * roof + 0.05 * dot(n, normalize(cross(F.eye.xyz, F.sun.xyz)));   // 最後の項＝陰の 2 面を見分ける
 	let foot = mix(0.86, 1.0, smoothstep(0.0, 14.0, v.h + 60.0 * step(0.9, roof)));   // 壁の根元を少し暗く
 	let c = F.tone.rgb * light * foot; let lit = vec3f(0.13, 0.085, 0.035) * (1.0 - smoothstep(0.0, 16.0, v.h)) * (1.0 - roof);   // 夜は、壁の根元に街灯が当たる
 	return vec4f(haze(mix(c, dim(c) + lit, dusk(v.p)), v.p), 1.0);
@@ -222,7 +264,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) h:
 /** 選んだ建物：色だけが違う。夜も色が分かるよう、暗さは半分 */
 export const BUILDING_CHOSEN = BUILDING.replace("F.tone.rgb", color(CHOSEN)).replace("dusk(v.p))", "0.5 * dusk(v.p))");
 /** 建物の細かい形（GLB）：絵と法線を持つ。光は建物と同じ。place.w＝選んだ印 */
-export const MODEL = COMMON + /* wgsl */`
+export const MODEL = COMMON + SUNLIT + /* wgsl */`
 @group(1) @binding(0) var map: texture_2d<f32>;
 @group(1) @binding(1) var smp: sampler;
 struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f, @location(3) color: vec4f, @location(4) @interpolate(flat) chosen: f32 };
@@ -230,22 +272,36 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n:
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	let t = textureSample(map, smp, v.uv) * v.color; if (t.a < 0.5) { discard; }
 	var n = normalize(v.n); n = select(n, -n, dot(n, v.p) > 0.0);
-	let light = 0.72 + 0.32 * max(dot(n, F.sun.xyz), 0.0) + 0.08 * max(dot(n, F.eye.xyz), 0.0);
+	let light = 0.72 + 0.32 * beam(v.p, n) + 0.08 * max(dot(n, F.eye.xyz), 0.0);
 	let c = mix(t.rgb, ${color(CHOSEN)}, 0.6 * v.chosen) * light;
 	return vec4f(haze(mix(c, dim(c), dusk(v.p) * (1.0 - 0.5 * v.chosen)), v.p), 1.0);
 }
 `;
+/** 型の向きと置き場所（描く時と影で同じ）。x, y＝型の x・y の向き */
+const PLANTED = /* wgsl */`
+struct Planted { p: vec3f, x: vec3f, y: vec3f };
+fn planted(a: vec3f, foot: vec3f, size: vec3f, tree: bool, up: vec4f) -> Planted {
+	let e = normalize(vec3f(-up.y, up.x, 0.0)); let north = cross(up.xyz, e); let c = cos(size.z); let s = sin(size.z);
+	let grow = up.w * select(F.grow.y, F.grow.x, tree); let x = e * c + north * s; let y = north * c - e * s;
+	let wide = size.x * size.y * select(1.0, grow, tree);   // 木は全体が育つ。鉄塔は高さだけ＝真上からは平面図の形
+	return Planted(foot + (x * a.x + y * a.y) * wide + up.xyz * a.z * size.x * max(grow, 0.02), x, y);
+}
+`;
+/** 影の絵：太陽から見た奥行きだけを描く。K.x＝0 なら手前・1 なら遠くの 1 枚 */
+const CAST = COMMON + /* wgsl */`
+@group(1) @binding(0) var<uniform> K: vec4u;
+fn toSun(p: vec3f) -> vec4f { let a = vec4f(p, 1.0); let q = vec2f(dot(F.sunX, a), dot(F.sunY, a)); return vec4f(select(q, q * F.sunFar.xy + F.sunFar.zw, K.x == 1u), dot(F.sunZ, a), 1.0); }
+`;
+export const CAST_BUILDING = CAST + RISEN + /* wgsl */`@vertex fn vs(@location(0) a: vec4f, @location(1) offset: vec3f, @location(2) up: vec4f, @location(3) tall: f32) -> @builtin(position) vec4f { return toSun(a.xyz + offset - up.xyz * a.w * (1.0 - risen(tall, up.w))); }`;
+export const CAST_MODEL = CAST + /* wgsl */`@vertex fn vs(@location(0) a: vec3f, @location(4) place: vec4f) -> @builtin(position) vec4f { return toSun(a + place.xyz); }`;
+export const CAST_PROP = CAST + PLANTED + /* wgsl */`@vertex fn vs(@location(0) a: vec3f, @location(2) foot: vec3f, @location(3) size: vec3f, @location(4) color: vec4f, @location(5) offset: vec3f, @location(6) up: vec4f) -> @builtin(position) vec4f { return toSun(planted(a, foot + offset, size, color.a > 0.5, up).p); }`;
 /** 木と鉄塔：型（高さ 1）を、1 本ごとの足元・高さ・向きへ写す */
-export const PROP = COMMON + /* wgsl */`
+export const PROP = COMMON + PLANTED + /* wgsl */`
 struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) color: vec4f };
 @vertex fn vs(@location(0) a: vec3f, @location(1) n: vec3f, @location(2) foot: vec3f, @location(3) size: vec3f, @location(4) color: vec4f, @location(5) offset: vec3f, @location(6) up: vec4f) -> V {
-	let e = normalize(vec3f(-up.y, up.x, 0.0)); let north = cross(up.xyz, e); let c = cos(size.z); let s = sin(size.z);
-	let tree = color.a > 0.5; let grow = up.w * select(F.grow.y, F.grow.x, tree);
-	let x = e * c + north * s; let y = north * c - e * s;   // 型の x・y の向き
-	let wide = size.x * size.y * select(1.0, grow, tree);   // 木は全体が育つ。鉄塔は高さだけ＝真上からは平面図の形
-	let p = foot + offset + (x * a.x + y * a.y) * wide + up.xyz * a.z * size.x * max(grow, 0.02);
+	let tree = color.a > 0.5; let at = planted(a, foot + offset, size, tree, up); let p = at.p;
 	var pos = F.clip * vec4f(p, 1.0); pos.z *= select(flat_front(), 0.99, tree);   // 木は 1% 奥として比べる＝樹冠が壁にめり込む所は建物が前
-	return V(pos, p, x * n.x + y * n.y + up.xyz * n.z, color);
+	return V(pos, p, at.x * n.x + at.y * n.y + up.xyz * n.z, color);
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	let n = normalize(v.n); let light = 0.93 + 0.09 * dot(n, F.sun.xyz) + 0.04 * dot(n, F.eye.xyz);

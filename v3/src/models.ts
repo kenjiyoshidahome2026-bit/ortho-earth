@@ -46,7 +46,7 @@ export class Models {
 	view(v: { lon: number; lat: number; zoom: number }, tiles: Tile[], now: number): { models: ModelMesh[]; holes: Map<BuildingMesh, Ranges>; /** その三角形を隠した棟 */ owner(mesh: BuildingMesh, first: number): ModelMesh | null } {
 		const holes = new Map<BuildingMesh, Ranges>(), models: ModelMesh[] = [], shown = new Map<string, ModelMesh>();
 		if (v.zoom >= LIMIT.from && !this.asked) this.index();
-		if (this.items?.length && (now - this.at.t > 250 || v.zoom < LIMIT.from)) { this.at.t = now; this.choose(v); }
+		if (this.items?.length && (now - this.at.t > 250 || v.zoom < LIMIT.from)) { this.at.t = Math.min(now, performance.now()); this.choose(v); }   // snapshot() の now は Infinity
 		const ready = [...this.live.values()].filter(l => l.mesh); if (!ready.length) return { models, holes, owner: () => null };
 		const near = tiles.map(t => { const s = t.sphere(); return ready.filter(l => len(sub(l.at, s.c)) < s.r + l.reach); });
 		tiles.forEach((t, i) => this.ask(t, near[i]));
