@@ -29,7 +29,7 @@ export interface OverlayStyle {
 export interface Overlay { url: string; style?: OverlayStyle }
 /** 頁で開いたファイル（`drop/` が作る GeoPBF）。通信は無く、中身は Blob の中に在る */
 export interface Local {
-	name: string; count: number; /** 点だけのファイルの、点の数 */ points?: number; /** 押しても選ばない（選ぶのは、上に描く物が受け持つ） */ mute?: boolean; /** 出典（URL で開いた物） */ credit?: string; /** 西・南・東・北 */ bounds: [number, number, number, number]; style?: OverlayStyle; /** 高さの属性を持つ面を立てる */ raise?: Raise;
+	name: string; count: number; /** 点だけのファイルの、点の数 */ points?: number; /** 押しても選ばない（選ぶのは、上に描く物が受け持つ） */ mute?: boolean; /** 出典（URL で開いた物） */ credit?: string; /** 描くために属性か形を替えた時だけ：元のままの GeoPBF（編集で使う） */ whole?: Blob; /** 西・南・東・北 */ bounds: [number, number, number, number]; style?: OverlayStyle; /** 高さの属性を持つ面を立てる */ raise?: Raise;
 	/** 段 upTo までの絵に使う、全部入りの GeoPBF（引くほど間引いた形）。細かい順の最後＝残り全部なら upTo は Infinity */ levels: { upTo: number; file: Blob }[];
 	/** それより寄った時：頭と、地物を升ごとに並べた物・升 → [始まり, 終わり, はみ出す長さ]・"all"＝どの升でも読む大きい地物 */ head?: Uint8Array; body?: Blob; tiles?: [key: string, from: number, to: number, reach: number][];
 }

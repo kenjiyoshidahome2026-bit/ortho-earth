@@ -19,6 +19,7 @@
 		"test:drop": "node tests/make-demo.mjs && node tests/drop.mjs",
 		"test:look": "node tests/make-demo.mjs && node tests/themes.mjs",
 		"test:kit": "node tests/make-demo.mjs && node tests/kit.mjs",
+		"test:edit": "node tests/make-demo.mjs && node tests/edit.mjs",
 		"test:maplibre": "node tests/maplibre.mjs",
 		"test:save": "vite build && node tests/make-demo.mjs && node tests/save.mjs"
 	},
@@ -30,6 +31,7 @@
 		"earcut": "^3.2.4",
 		"equaltiles": "^0.1.0",
 		"fzstd": "^0.1.1",
+		"geoedit": "^0.4.1",
 		"geopbf": "^2.2.0",
 		"laz-perf": "^0.0.7",
 		"meshoptimizer": "^1.3.0",

@@ -53,8 +53,8 @@ try {
 		},
 	};
 	if (q.get("hud")) hud.set(true, q.get("hud") !== "mini");
-	addEventListener("keydown", e => { if (e.key.toLowerCase() === "h" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !e.isComposing && !document.querySelector("dialog[open]") && !(e.target as Element).closest?.("input, textarea, select")) hud.set(!hud.on); });
-	const kit = buildKit($("globe"), globe, lang, say, el => start(el, globe.view));
+	addEventListener("keydown", e => { if (e.key.toLowerCase() === "h" && !document.body.classList.contains("editing") && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !e.isComposing && !document.querySelector("dialog[open]") && !(e.target as Element).closest?.("input, textarea, select")) hud.set(!hud.on); });
+	const kit = buildKit($("globe"), globe, lang, say, el => start(el, globe.view), () => open);
 	const close = buildSettings($("gear"), $("settings") as HTMLDialogElement, $("options"), $("help"), globe, recent, hud, kit, !!sources.satellite, words, lang, () => $("globe").focus({ preventScroll: true })), mark = buildBodies($("bodies"), names, id => { close(); if (id === globe.body) tell(id); void globe.goTo(id); });
 	buildCard($("touched"), globe, lang); const open = buildDrop($("files"), globe, lang, say, () => close());
 	const gate = (spec: string, f: (u: URL) => Promise<void>): void => { try { void f(remote(spec, location.href)); } catch (e) { say((e as Error).message); } };
@@ -64,7 +64,7 @@ try {
 	for (const [k, kind] of [["tiles3d", "3dtiles"], ["i3s", "i3s"]] as const) if (q.get(k)) gate(q.get(k)!, u => open.tree({ tree: u.href, kind, lift: q.get("t3dh") === null ? null : Number(q.get("t3dh")) || 0 }, u.host === location.host ? undefined : u.host, !!at));
 	// シーン台本（?scene=<.scenes の URL>）
 	if (q.get("scene")) gate(q.get("scene")!, u => open.url(u.href, null, true));
-	if (q.get("g")) { const [lon, lat, heading, scale] = (q.get("at") ?? "").split(",").map(Number); gate(q.get("g")!, u => open.url(u.href, q.get("at") && Math.abs(lon) <= 360 && Math.abs(lat) <= 90 ? { lon, lat, heading: heading || 0, scale: scale > 0 ? scale : 1 } : null, !!at)); }
+	if (q.has("edit")) kit.toggle("edit"); else if (q.get("g")) { const [lon, lat, heading, scale] = (q.get("at") ?? "").split(",").map(Number); gate(q.get("g")!, u => open.url(u.href, q.get("at") && Math.abs(lon) <= 360 && Math.abs(lat) <= 90 ? { lon, lat, heading: heading || 0, scale: scale > 0 ? scale : 1 } : null, !!at)); }
 	// 公共の画像タイル（?r=gsi-photo,flood-max。名前は kit/rasters.ts）
 	if (q.get("r")) globe.setMercator(stack(parseIds(q.get("r")), s => words[s] ?? s));
 	// メルカトルのタイル（?xyz= ・?pmtiles= ・?cog= ・?wms= ・?wmts= ・?iiif=）。視点が URL に無ければ、範囲へ寄る
