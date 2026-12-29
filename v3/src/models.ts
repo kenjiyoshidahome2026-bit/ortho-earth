@@ -69,7 +69,7 @@ export class Models {
 	private ask(t: Tile, near: Live[]): void {
 		const mesh = t.buildings!; let known = this.hidden.get(mesh); const list = near.filter(l => !known?.has(l.item.file)); if (!list.length) return;
 		if (!known) this.hidden.set(mesh, known = new Map()); for (const l of list) known.set(l.item.file, null);
-		void this.wait(this.pool.ask(this.pool.home(t), "hide", { order: t.order, npix: t.npix, footprints: list.map(l => l.item.footprint) })).then(r => list.forEach((l, i) => known.set(l.item.file, r[i])), (e: Error) => { for (const l of list) known.delete(l.item.file); this.failed(`hide: ${e.message}`); });
+		void this.wait(this.pool.ask(this.pool.home(t), "hide", { order: t.order, npix: t.npix, light: t.light, footprints: list.map(l => l.item.footprint) })).then(r => list.forEach((l, i) => known.set(l.item.file, r[i])), (e: Error) => { for (const l of list) known.delete(l.item.file); this.failed(`hide: ${e.message}`); });
 	}
 	destroy(): void { this.dead = true; for (const l of this.live.values()) l.mesh?.destroy(); this.live.clear(); }
 }

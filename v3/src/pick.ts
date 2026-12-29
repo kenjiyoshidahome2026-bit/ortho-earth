@@ -5,7 +5,7 @@ import type { Data } from "./data.ts";
 import { covers } from "./extrude.ts";
 import type { Prism } from "./extrude.ts";
 import { tileCenter } from "./ground.ts";
-import { along, clamp, cross, dot, smoothstep, sub, toLonLat, unit } from "./math.ts";
+import { along, clamp, cross, dot, ecef, smoothstep, sub, toLonLat, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
 import { within } from "./footprint.ts";
 import type { Footprint } from "./footprint.ts";
@@ -21,7 +21,7 @@ export interface Building {
 }
 /** first・count＝タイルの網の中の、その棟の三角形。t＝目からの距離（m） */
 export interface Hit { t: number; first: number; count: number; building: Building }
-export interface Ray { order: number; npix: number; eye: V3; dir: V3; /** 建物の伸び 0〜1（絵と同じ形に当てる） */ rise: number; /** これより遠い物は地面の向こう */ far: number }
+export interface Ray { order: number; npix: number; eye: V3; dir: V3; /** 建物の伸び 0〜1（絵と同じ形に当てる） */ rise: number; /** これより遠い物は地面の向こう */ far: number; /** 描いた網が、遠い建物用の軽い箱 */ light?: boolean }
 
 /** 半直線と三角形（表裏を問わない）。当たらなければ Infinity */
 export function hitTriangle(o: V3, d: V3, a: V3, b: V3, c: V3): number {
@@ -33,8 +33,8 @@ export function hitTriangle(o: V3, d: V3, a: V3, b: V3, c: V3): number {
 /** 棟の伸び（shaders.ts の BUILDING と同じ式） */
 export const riseOf = (rise: number, tall: number): number => { const least = BUILDINGS.tall * (1 - rise) ** 2; return rise >= 1 ? 1 : smoothstep(least * 0.8, least, tall); };
 
-export async function pickBuilding(data: Data, { order, npix, eye, dir, rise, far }: Ray): Promise<Hit | null> {
-	const spans: Span[] = [], mesh = await buildBuildings(data, order, npix, spans); if (!mesh) return null;
+export async function pickBuilding(data: Data, { order, npix, eye, dir, rise, far, light }: Ray): Promise<Hit | null> {
+	const spans: Span[] = [], mesh = await buildBuildings(data, order, npix, spans, light); if (!mesh) return null;
 	const center = tileCenter(order, npix), up = unit(center), o = sub(eye, center), { vertices: v, indices } = mesh, W = BUILDING_STRIDE / 4;
 	const at = (i: number): V3 => { const k = indices[i] * W; return along([v[k], v[k + 1], v[k + 2]], up, -v[k + 3] * (1 - riseOf(rise, v[k + 4]))); };
 	let best: Span | null = null, t = far;
@@ -45,15 +45,15 @@ export async function pickBuilding(data: Data, { order, npix, eye, dir, rise, fa
 	return { t, first: best.first, count: best.count, building: { height: best.height, layer: best.layer, props: best.props(), shape } };
 }
 /** 真ん中が外形の中に在る棟の三角形を、外形ごとに集める（細かい形と入れ替える所） */
-export async function hideBuildings(data: Data, order: number, npix: number, footprints: Footprint[]): Promise<[number, number][][]> {
-	const out = footprints.map((): [number, number][] => []); await eachMiddle(data, order, npix, (s, lon, lat) => footprints.forEach((f, i) => { if (within(f, lon, lat)) out[i].push([s.first, s.count]); })); return out;
+export async function hideBuildings(data: Data, order: number, npix: number, footprints: Footprint[], light = false): Promise<[number, number][][]> {
+	const out = footprints.map((): [number, number][] => []); await eachMiddle(data, order, npix, (s, lon, lat) => footprints.forEach((f, i) => { if (within(f, lon, lat)) out[i].push([s.first, s.count]); }), light); return out;
 }
 /** 真ん中が、開いたファイルの立てた面の中に在る棟の三角形（二重に描かない） */
-export async function hideUnder(data: Data, order: number, npix: number, list: Prism[]): Promise<[number, number][]> {
-	const out: [number, number][] = []; await eachMiddle(data, order, npix, (s, lon, lat) => { if (list.some(p => covers(p, lon, lat))) out.push([s.first, s.count]); }); return out;
+export async function hideUnder(data: Data, order: number, npix: number, list: Prism[], light = false): Promise<[number, number][]> {
+	const out: [number, number][] = []; await eachMiddle(data, order, npix, (s, lon, lat) => { if (list.some(p => covers(p, lon, lat))) out.push([s.first, s.count]); }, light); return out;
 }
-async function eachMiddle(data: Data, order: number, npix: number, each: (s: Span, lon: number, lat: number) => void): Promise<void> {
-	const spans: Span[] = [], mesh = await buildBuildings(data, order, npix, spans), center = tileCenter(order, npix), W = BUILDING_STRIDE / 4; if (!mesh) return;
+async function eachMiddle(data: Data, order: number, npix: number, each: (s: Span, lon: number, lat: number) => void, light: boolean): Promise<void> {
+	const spans: Span[] = [], mesh = await buildBuildings(data, order, npix, spans, light), center = tileCenter(order, npix), W = BUILDING_STRIDE / 4; if (!mesh) return;
 	for (const s of spans) {
 		const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity];
 		for (let i = s.first; i < s.first + s.count; i++) for (let k = 0; k < 3; k++) { const v = mesh.vertices[mesh.indices[i] * W + k]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
@@ -64,4 +64,10 @@ async function eachMiddle(data: Data, order: number, npix: number, each: (s: Spa
 export function hitSphere(o: V3, d: V3, c: V3, r: number): number {
 	const s = sub(c, o), m = dot(s, d), q = dot(s, s) - m * m; if (q > r * r) return Infinity;
 	const h = Math.sqrt(r * r - q); return m + h < 0 ? Infinity : clamp(m - h, 0, Infinity);
+}
+/** 前に選んだ棟を、作り直した網の中で見つける頼み：一番広い三角形の真ん中へ、真上から下ろす */
+export function overhead(shape: Float64Array, at: { order: number; npix: number; light: boolean }): Ray | null {
+	let best = 0, spot: [number, number] | null = null;
+	for (let i = 0; i + 5 < shape.length; i += 6) { const [a, b, c, d, e, f] = shape.subarray(i, i + 6), s = Math.abs((c - a) * (f - b) - (e - a) * (d - b)); if (s > best) { best = s; spot = [(a + c + e) / 3, (b + d + f) / 3]; } }
+	if (!spot) return null; const eye = ecef(spot[0], spot[1], 9e3); return { ...at, eye, dir: unit(sub(ecef(spot[0], spot[1], 0), eye)), rise: 1, far: 2e4 };   // 楕円体の鉛直（地球の中心の向きだと、30 m ずれる）
 }

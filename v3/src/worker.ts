@@ -37,13 +37,13 @@ export interface Jobs {
 	/** 開いたファイルの、押した所の地物。reach＝この長さ（m）まで近ければ当たり */
 	touch: [{ /** NaN＝空 */ lon: number; lat: number; reach: number; /** 画面に出ている地面の、一番細かい段 */ order: number; sight?: Sight }, Feature | null];
 	/** 開いたファイルの、立てた面。cover＝同じ番地の建物の、描かない三角形 */
-	solids: [{ order: number; npix: number }, Solids | null];
-	buildings: [{ order: number; npix: number }, Buildings | null];
+	solids: [{ order: number; npix: number; light?: boolean }, Solids | null];
+	buildings: [{ order: number; npix: number; /** 遠い＝軽い束から */ far?: boolean }, Buildings | null];
 	pick: [Ray, Hit | null];
 	/** 建物の細かい形を 1 つ読む */
 	model: [Spot & { url: string }, Model];
 	/** 細かい形と入れ替える棟の三角形（外形ごと） */
-	hide: [{ order: number; npix: number; footprints: Footprint[] }, [number, number][][]];
+	hide: [{ order: number; npix: number; footprints: Footprint[]; light?: boolean }, [number, number][][]];
 	trees: [{ order: number; npix: number }, Props | null];
 	power: [{ order: number; npix: number }, Props | null];
 	places: [{ order: number; npix: number }, Place[]];
@@ -63,11 +63,11 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 		case "local": overlays.setLocal(m.q); return [null, []];
 		case "mercator": overlays.setMercator(m.q); return [null, []];
 		case "touch": return [await overlays.touch(m.q.lon, m.q.lat, m.q.reach, m.q.order, m.q.sight), []];
-		case "solids": { const { order, npix } = m.q, r = await overlays.raise(order, npix, (o, n) => data.heights(o, n)); if (!r) return [null, []]; const v: Solids = { model: r.model, cover: await hideUnder(data, order, npix, r.near) }; return [v, r.model ? [r.model.vertices, r.model.indices.buffer as ArrayBuffer] : []]; }
-		case "buildings": { const b = await buildBuildings(data, m.q.order, m.q.npix); return [b, b ? [b.vertices.buffer as ArrayBuffer, b.indices.buffer as ArrayBuffer, b.chunks.buffer as ArrayBuffer, b.steps.buffer as ArrayBuffer] : []]; }
+		case "solids": { const { order, npix } = m.q, r = await overlays.raise(order, npix, (o, n) => data.heights(o, n)); if (!r) return [null, []]; const v: Solids = { model: r.model, cover: await hideUnder(data, order, npix, r.near, m.q.light) }; return [v, r.model ? [r.model.vertices, r.model.indices.buffer as ArrayBuffer] : []]; }
+		case "buildings": { const b = await buildBuildings(data, m.q.order, m.q.npix, undefined, m.q.far); return [b, b ? [b.vertices.buffer as ArrayBuffer, b.indices.buffer as ArrayBuffer, b.chunks.buffer as ArrayBuffer, b.steps.buffer as ArrayBuffer] : []]; }
 		case "pick": { const h = await pickBuilding(data, m.q); return [h, h ? [h.building.shape.buffer as ArrayBuffer] : []]; }
 		case "model": { const g = await loadModel(m.q.url, m.q); return [g, [g.vertices, g.indices.buffer as ArrayBuffer, ...g.images]]; }
-		case "hide": return [await hideBuildings(data, m.q.order, m.q.npix, m.q.footprints), []];
+		case "hide": return [await hideBuildings(data, m.q.order, m.q.npix, m.q.footprints, m.q.light), []];
 		case "trees": case "power": { const p = await (m.job === "trees" ? buildTrees : buildPower)(data, m.q.order, m.q.npix); return [p, p ? [p.items, p.plots.buffer as ArrayBuffer, ...p.wires ? [p.wires.buffer as ArrayBuffer] : []] : []]; }
 		case "streets": { const l = await buildStreets(data, m.q.order, m.q.npix); return [l, l.map(s => s.line.buffer as ArrayBuffer)]; }
 		case "places": {
