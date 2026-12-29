@@ -4,7 +4,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #globe { position: fixed; inset: 0; outline: none; user-select: none; -webkit-user-select: none; }
 /* 開いた時：地図が揃うまでの幕（揃い具合の棒）。ボタンはこの上に在る */
 #cover { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 18px; background: #080b16; color: #8fa3c8; transition: opacity .4s; --share: 0; }
-#cover svg { width: 56px; height: 56px; }
+/* 印は EqualTiles のマーク（public/favicon.svg と同じ形） */
+#cover svg { width: 72px; height: 72px; }
+#cover b { font: 600 20px/1 system-ui, sans-serif; letter-spacing: .02em; color: #dfe6f3; }
 #cover i { width: 120px; height: 2px; border-radius: 1px; background: linear-gradient(#8fa3c8 0 0) 0 / calc(var(--share) * 100%) 100% no-repeat, rgba(143, 163, 200, .22); }
 #cover.gone { opacity: 0; pointer-events: none; }
 #tools { position: fixed; top: calc(10px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); display: grid; gap: 8px; }
