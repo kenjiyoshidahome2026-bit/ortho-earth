@@ -53,8 +53,8 @@ function triangles(mode: number, l: number[]): number[] | null {
 }
 /** 絵はまだ開かない（bytes のまま返す）。at が null なら、向きは +X 東・+Y 北・+Z 上（置く向きは描く時に回す）で、大きい座標（地球の中心から測った物）は箱の真ん中を引く */
 /** dots を渡すと（3D Tiles の中身）、点も読んで足し、絵を貼った面と照らさない材質は、面ごとの向きを作らず法線を 0 のまま返す */
-export function readGltf({ json: J, buffers }: Gltf, at: Spot | null, dots?: GltfDots[], splats?: GltfSplats[]): Read {
-	const odd = (J.extensionsRequired ?? []).filter((e: string) => !KNOWN.has(e) && !(splats && e.startsWith("KHR_gaussian_splatting"))); if (odd.length) throw new Error(`needs ${odd.join(", ")}`);
+export function readGltf({ json: J, buffers }: Gltf, at: Spot | null, dots?: GltfDots[], splats?: GltfSplats[], /** 格子（ボクセル） */ grids?: GltfSplats[]): Read {
+	const odd = (J.extensionsRequired ?? []).filter((e: string) => !KNOWN.has(e) && !(splats && e.startsWith("KHR_gaussian_splatting")) && !(grids && /^(EXT_primitive_voxels|KHR_implicit_shapes|EXT_implicit_(ellipsoid|cylinder)_region)$/.test(e))); if (odd.length) throw new Error(`needs ${odd.join(", ")}`);
 	const place = (i: number, most = 0): { b: Uint8Array; o: number; step?: number } => { const v = J.bufferViews[i], b = buffers[v.buffer ?? 0], o = v.byteOffset ?? 0; if (!b || o + Math.max(v.byteLength, most) > b.length) throw new Error("the data is cut short"); return { b, o, step: v.byteStride }; };
 	const read = (i: number): { n: number; k: number; a: Float64Array } => {
 		const c = J.accessors[i], k = SIZE[c.type], [w, get, max] = READ[c.componentType] ?? []; if (!k || !w || c.sparse || c.bufferView === undefined) throw new Error("unsupported vertex data");
@@ -71,6 +71,7 @@ export function readGltf({ json: J, buffers }: Gltf, at: Spot | null, dots?: Glt
 		for (const P of J.meshes[id].primitives) {
 			const m = J.materials?.[P.material], pbr = m?.pbrMetallicRoughness ?? {}, tex = pbr.baseColorTexture, move = tex?.extensions?.KHR_texture_transform, image = imageOf(tex), base = pbr.baseColorFactor ?? [1, 1, 1, 1];
 			if (splats && P.extensions?.KHR_gaussian_splatting) { splats.push({ prim: P, m: M, read, bytes: i => { const { b, o } = place(i); return b.slice(o, o + J.bufferViews[i].byteLength); } }); continue; }
+			if (grids && (P.extensions?.EXT_primitive_voxels || P.mode === 2147483647)) { grids.push({ prim: P, m: M, read, bytes: () => new Uint8Array() }); continue; }
 			if (dots && P.mode === 0) { const q = read(P.attributes.POSITION), col = P.attributes.COLOR_0 === undefined ? null : read(P.attributes.COLOR_0), p = new Float64Array(q.n * 3), c = new Uint8Array(q.n * 3); for (let i = 0; i < q.n; i++) { const [x, y, z] = [0, 1, 2].map(k => q.a[3 * i + k]); p.set(turn(M[0] * x + M[4] * y + M[8] * z + M[12], M[1] * x + M[5] * y + M[9] * z + M[13], M[2] * x + M[6] * y + M[10] * z + M[14]), 3 * i); for (let k = 0; k < 3; k++) c[3 * i + k] = srgb(base[k] * (col ? col.a[i * col.k + k] : 1)); } dots.push({ p, c }); continue; }
 			const pos = read(P.attributes.POSITION), idx = triangles(P.mode ?? 4, P.indices === undefined ? Array.from({ length: pos.n }, (_, i) => i) : Array.from(read(P.indices).a)); if (!idx) { lines = true; continue; }
 			const bare = !!dots && (!!m?.extensions?.KHR_materials_unlit || P.attributes.NORMAL === undefined && image >= 0), nor = bare || P.attributes.NORMAL === undefined ? null : read(P.attributes.NORMAL), uv = image < 0 ? undefined : P.attributes[`TEXCOORD_${move?.texCoord ?? tex.texCoord ?? 0}`], st = uv === undefined ? null : read(uv), col = P.attributes.COLOR_0 === undefined ? null : read(P.attributes.COLOR_0);
@@ -95,7 +96,7 @@ export function readGltf({ json: J, buffers }: Gltf, at: Spot | null, dots?: Glt
 	};
 	const visit = (id: number, M: M4, deep: number): void => { if (deep > 32) throw new Error("the nodes are nested too deep"); const n: Node = J.nodes[id], m = mul(M, local(n)); if (n.mesh !== undefined) add(n.mesh, m, id, n.skin ?? -1); for (const c of n.children ?? []) visit(c, m, deep + 1); };
 	const under = new Set((J.nodes ?? []).flatMap((n: Node) => n.children ?? [])), roots: number[] = (J.scenes?.[J.scene ?? 0] ?? J.scenes?.[0])?.nodes ?? (J.nodes ?? []).map((_: Node, i: number) => i).filter((i: number) => !under.has(i)); for (const n of roots) visit(n, ONE, 0);
-	if (!lists.some(l => l.idx.length) && !dots?.length && !splats?.length) throw new Error(lines ? "only triangles can be read" : "there are no triangles");
+	if (!lists.some(l => l.idx.length) && !dots?.length && !splats?.length && !grids?.length) throw new Error(lines ? "only triangles can be read" : "there are no triangles");
 	const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity]; for (const { v } of lists) for (let o = 0; o < v.length; o += W) for (let k = 0; k < 3; k++) { const x = v[o + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
 	const mid = [0, 1, 2].map(k => (lo[k] + hi[k]) / 2) as V3, origin: V3 = !at && Math.hypot(...mid) > FAR ? mid : [0, 0, 0];
 	const count = lists.reduce((s, l) => s + l.v.length / W, 0), out = new DataView(new ArrayBuffer(count * MODEL_STRIDE)), indices = new Uint32Array(lists.reduce((s, l) => s + l.idx.length, 0)), start: number[] = []; let o = 0;

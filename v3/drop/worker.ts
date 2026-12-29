@@ -22,17 +22,19 @@ import type { V3 } from "../src/math.ts";
 import type { Cloud, CloudWish } from "./cloud.ts";
 import type { CloudAsk, CloudReport } from "./swarm.ts";
 import type { Splats } from "./splats.ts";
+import type { Grid, GridWish } from "./grid.ts";
+import type { Source } from "./grid-files.ts";
 import type { TreeReport, TwigAsk } from "./tileset.ts";
 import type { Tree, TreeAsk } from "./tree.ts";
-import { download, nameOf, treeKind } from "./remote.ts";
+import { download, isZarr, nameOf, treeKind } from "./remote.ts";
 import { Follower, WHOLE } from "./service.ts";
 import type { Box, Feat } from "./service.ts";
 import { isServiceUrl, openFeatureService } from "geopbf/featureservice";
 import { fromGeoPackage, fromMBTiles, fromPMTiles, plain } from "./tiles.ts";
 
-export type Report = { /** シーン台本 */ type: "scenes"; name: string; script: Script } | CloudReport | TreeReport | { /** 件数の多いサービス：見えている所を see で知らせると、view か far が返る */ type: "follow"; name: string; count: number | null; credit: string; bounds: Box | null } | { type: "view"; local?: Local; lifted: { center: V3; model: Model }[]; count: number } | { type: "far" } | { /** 足す物が無い */ type: "near" } | { type: "progress"; share: number } | { type: "model"; model: Placed } | { type: "splats"; name: string; at: [number, number]; splats: Splats; credit?: string } | { type: "done"; /** 時刻で出たり消えたりする図形（local は、始めの時刻の分） */ moments?: Moments; /** 注釈（local に、その面と線の地が在る） */ notes?: Note[]; /** KML の Tour */ tour?: Script; local?: Local; /** 浮かせた広い面 */ lifted?: { center: V3; model: Model }[]; /** 時刻で動く物 */ timed?: Timed } | { type: "tiles"; notes?: Note[]; /** KML の Tour */ tour?: Script; tiles: Mercator; /** 同じファイルに図形も在る（KML の重ね絵） */ local?: Local; lifted?: { center: V3; model: Model }[]; timed?: Timed } | { type: "error"; message: string };
+export type Report = { type: "grid"; grid: Grid } | { /** シーン台本 */ type: "scenes"; name: string; script: Script } | CloudReport | TreeReport | { /** 件数の多いサービス：見えている所を see で知らせると、view か far が返る */ type: "follow"; name: string; count: number | null; credit: string; bounds: Box | null } | { type: "view"; local?: Local; lifted: { center: V3; model: Model }[]; count: number } | { type: "far" } | { /** 足す物が無い */ type: "near" } | { type: "progress"; share: number } | { type: "model"; model: Placed } | { type: "splats"; name: string; at: [number, number]; splats: Splats; credit?: string } | { type: "done"; /** 時刻で出たり消えたりする図形（local は、始めの時刻の分） */ moments?: Moments; /** 注釈（local に、その面と線の地が在る） */ notes?: Note[]; /** KML の Tour */ tour?: Script; local?: Local; /** 浮かせた広い面 */ lifted?: { center: V3; model: Model }[]; /** 時刻で動く物 */ timed?: Timed } | { type: "tiles"; notes?: Note[]; /** KML の Tour */ tour?: Script; tiles: Mercator; /** 同じファイルに図形も在る（KML の重ね絵） */ local?: Local; lifted?: { center: V3; model: Model }[]; timed?: Timed } | { type: "error"; message: string };
 /** at・width＝写真や模型を置く所と、写真の横の長さ（メートル）。dropped＝地図の上に落とした。url＝模型だけを読む（CZML） */
-export type Ask = TreeAsk | { file: File; at: [number, number]; dropped: boolean; width: number; /** 力の足りない端末 */ small?: boolean; wish: Wish; cloud: CloudWish } | { cog: string } | { /** 点群の URL */ copc: string; cloud: CloudWish } | { url: string } | { /** URL で開くファイルかフィーチャーサービス */ g: string; at: [number, number]; placed: boolean; /** 模型の向き（度・右回り）と倍率 */ heading: number; scale: number; width: number; small?: boolean; wish: Wish; cloud: CloudWish } | { see: Box | null; zoom: number };
+export type Ask = TreeAsk | { file: File; at: [number, number]; dropped: boolean; width: number; /** 力の足りない端末 */ small?: boolean; wish: Wish; cloud: CloudWish; grid?: GridWish } | { cog: string } | { /** 点群の URL */ copc: string; cloud: CloudWish } | { url: string } | { /** URL で開くファイルかフィーチャーサービス */ g: string; at: [number, number]; placed: boolean; /** 模型の向き（度・右回り）と倍率 */ heading: number; scale: number; width: number; small?: boolean; wish: Wish; cloud: CloudWish; grid?: GridWish } | { see: Box | null; zoom: number };
 const port = self as unknown as { postMessage(m: Report, t?: Transferable[]): void; onmessage: (e: MessageEvent<Ask | CloudAsk | TwigAsk>) => void };
 const events = new EventTarget(), geopbf = createGeopbf(undefined, { workerFactory: name => new Worker(new URL("./decode.ts", import.meta.url), /* @vite-ignore */ { type: "module", name }) }); let why = "";
 events.addEventListener("ConvertProgress", e => { const { loaded, total } = (e as CustomEvent).detail ?? {}; if (total) port.postMessage({ type: "progress", share: loaded / total }); });
@@ -44,6 +46,8 @@ const SPLATS = /\.(ply|splat|spz|ksplat|sog)$/i;
 // 点群は、開いた後もこの worker が節を読み続ける
 let cloud: Cloud | null = null; const asked = new Map<string, AbortController>();
 const openCloud = async (from: File | string, wish: CloudWish): Promise<void> => { cloud = await (await import("./cloud.ts")).Cloud.open(from, wish, share => port.postMessage({ type: "progress", share })); port.postMessage({ type: "cloud", info: cloud.info, root: cloud.root }); };
+/** 格子データ（NetCDF・Zarr） */
+const openGrid = async (name: string, small: boolean | undefined, w: GridWish | undefined, from: (k: typeof import("./grid-files.ts")) => Promise<Source>): Promise<void> => { const k = await import("./grid-files.ts"), grid = await k.gridOf(await from(k), name, w ?? { variable: null, frames: null, range: null, heights: null }, k.roomFor(!!small), share => port.postMessage({ type: "progress", share })); port.postMessage({ type: "grid", grid: { ...grid, credit } }, grid.frames.map(f => f.buffer)); };
 async function serve(m: CloudAsk): Promise<void> {
 	if (m.cloud === "drop") return asked.get(m.id)?.abort(); const stop = new AbortController(); if (m.cloud === "node") asked.set(m.id, stop);
 	try {
@@ -57,7 +61,7 @@ const openTree = async (a: TreeAsk): Promise<void> => { const { Tree } = await i
 async function branch({ twig, id }: TwigAsk): Promise<void> {
 	if (twig === "drop") return twigs.get(id)?.abort(); const stop = new AbortController(); if (twig === "tile") twigs.set(id, stop);
 	try {
-		if (twig === "more") return port.postMessage({ type: "twigs", id, instead: false, twigs: await tree!.more(id) }); const t = await tree!.tile(id, stop.signal); if (Array.isArray(t)) return port.postMessage({ type: "twigs", id, instead: true, twigs: t }); port.postMessage({ type: "tile", id, tile: t }, [...t.solids.flatMap(s => parts(s.model)), ...t.dots.map(d => d.data), ...t.splats.flatMap(transfer)]);
+		if (twig === "more") return port.postMessage({ type: "twigs", id, instead: false, twigs: await tree!.more(id) }); const t = await tree!.tile(id, stop.signal); if (Array.isArray(t)) return port.postMessage({ type: "twigs", id, instead: true, twigs: t }); port.postMessage({ type: "tile", id, tile: t }, [...t.solids.flatMap(s => parts(s.model)), ...t.dots.map(d => d.data), ...t.splats.flatMap(transfer), ...t.grids.flatMap(g => g.frames.map(f => f.buffer))]);
 	} catch (e) { port.postMessage({ type: "gone", id, what: twig, why: stop.signal.aborted ? null : String((e as Error)?.message ?? e) }); } finally { if (twig === "tile") twigs.delete(id); }
 }
 port.onmessage = ({ data }) => "twig" in data ? void branch(data) : "cloud" in data && typeof data.cloud === "string" ? void serve(data as CloudAsk) : void (async (data: Ask) => {
@@ -73,6 +77,7 @@ port.onmessage = ({ data }) => "twig" in data ? void branch(data) : "cloud" in d
 /** URL で開く：範囲で読める物（タイルの束・大きい GeoTIFF・COPC）はそのまま、サービスは件数を見て、他は落としたファイルと同じに */
 async function openUrl(data: Extract<Ask, { g: string }>): Promise<void> {
 	const { g } = data, { host, pathname } = new URL(g), name = nameOf(g);
+	if (isZarr(g)) { credit = host; return openGrid(nameOf(g.replace(/\/(zarr\.json|\.zmetadata)(?=$|[?#])/, "")), data.small, data.grid, k => k.readZarr(k.webStore(g), data.grid?.variable ?? null)); }
 	const kind = treeKind(g); if (kind) return openTree({ tree: g, kind, lift: null });
 	if (isServiceUrl(g)) {
 		const svc = await openFeatureService(g), label = svc.name || host; credit = plain(svc.attribution) ?? host;
@@ -80,7 +85,7 @@ async function openUrl(data: Extract<Ask, { g: string }>): Promise<void> {
 		const { features } = await svc.readAll({ max: WHOLE }); return done(await toLocal(features, label, data.wish));
 	}
 	if (/\.pmtiles$/i.test(pathname)) return tiles(await fromPMTiles(g, name)); if (/\.tiff?$/i.test(pathname)) return tiles(await (await import("./images.ts")).fromTiff(g, name)); if (/\.copc\.laz$/i.test(pathname)) return openCloud(g, data.cloud);
-	credit = host; const file = await download(g, KINDS, share => port.postMessage({ type: "progress", share })); return openFile({ file, at: data.at, dropped: data.placed, width: data.width, small: data.small, wish: data.wish, cloud: data.cloud }, data);
+	credit = host; const file = await download(g, KINDS, share => port.postMessage({ type: "progress", share })); return openFile({ file, at: data.at, dropped: data.placed, width: data.width, small: data.small, wish: data.wish, cloud: data.cloud, grid: data.grid }, data);
 }
 type Drawn = { local?: Local; moments?: Moments; notes?: Note[]; lifted: { center: V3; model: Model }[] };
 const draw = (bytes: Uint8Array<ArrayBuffer>, name: string, wish: Wish): Drawn => { const all = pack(bytes, name, undefined, wish); return { local: all.count ? { ...all, ...credit && { credit } } : undefined, lifted: all.raise?.mode === "plane" ? lifted(bytes, all.raise) : [] }; };
@@ -101,6 +106,7 @@ async function tourIn(file: File): Promise<Script | undefined> {
 async function openFile(data: Extract<Ask, { file: File }>, pose?: { heading: number; scale: number }): Promise<void> {
 	const { file } = data, { name } = file;   // メルカトルのタイルと絵は、GeoPBF にはせず、そのまま敷く
 	if (/\.(pm|mb)tiles$/i.test(name)) return tiles(await (/\.pmtiles$/i.test(name) ? fromPMTiles : fromMBTiles)(file, name));
+	if (/\.(nc|nc3|cdf)$/i.test(name)) { const b = new Uint8Array(await file.arrayBuffer()); return openGrid(name, data.small, data.grid, async k => k.readNetCDF(b)); }
 	if (/\.la[sz]$/i.test(name)) return openCloud(file, data.cloud);
 	if (/\.zip$/i.test(name) && /\.la[sz]/i.test(await file.slice(-65536).text())) return openCloud(file, data.cloud);   // 目録に .las・.laz の名前が在る
 	if (/\.(glb|gltf)$/i.test(name)) { const m = await fromModel(new Uint8Array(await file.arrayBuffer()), name, data.at, data.dropped); return solid(pose ? posed(m, pose.heading, pose.scale) : m); }

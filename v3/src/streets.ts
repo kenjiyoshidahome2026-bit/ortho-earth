@@ -7,7 +7,7 @@ import type { Data } from "./data.ts";
 import { dot, ecef, len, smoothstep, sub, tilePoint } from "./math.ts";
 import type { V3 } from "./math.ts";
 import type { Sight } from "./sight.ts";
-import { NIGHT, SIGHT, STREETS } from "./style.ts";
+import { HALO, NIGHT, SIGHT, STREETS } from "./style.ts";
 
 /** 名前を持つ線 1 本。line＝地球の中心からの位置（m・xyz の並び） */
 export interface Street { kind: number; names: Record<string, string>; line: Float64Array; /** 自分で持つ見た目（外の style の字）。無ければ STREETS[kind] */ look?: { from: number; to: number; size: number; color: string; halo: string } }
@@ -121,7 +121,7 @@ export class Streets {
 			tries++; const s = spot ?? { alpha: 0, seen: 0, back: false }, line = layout(it, k, eye, st.size, s, !!spot); if (!line) continue;
 			const h = st.size * 0.55, mine = line.map(c => [c.x - h, c.y - h, c.x + h, c.y + h] as const), fits = !behind && !mine.some(m => m[0] < 0 || m[1] < 0 || m[2] > eye.w || m[3] > eye.h || boxes.some(o => o[0] < m[2] && o[2] > m[0] && o[1] < m[3] && o[3] > m[1]));
 			if (fits) { boxes.push(...mine); count++; if (same) same.push([here[0], here[1]]); else placed.set(it.text, [[here[0], here[1]]]); }
-			const night = dark(at), color = night ? NIGHT.text : st.color, halo = night ? NIGHT.halo : st.halo ?? "#ffffff"; if (!this.glyphs.ready(it.chars, st.size, dpr, color, halo)) { fading = true; continue; }
+			const night = dark(at), color = night ? NIGHT.text : st.color, halo = night ? NIGHT.halo : st.halo ?? HALO; if (!this.glyphs.ready(it.chars, st.size, dpr, color, halo)) { fading = true; continue; }
 			s.alpha = Math.max(0, Math.min(1, s.alpha + (fits ? step : -step))); s.seen = f; if (s.alpha <= 0) continue;
 			it.spots.set(k, s); if (s.alpha < 1) fading = true;
 			pens.push({ line, alpha: s.alpha * veil, size: st.size, color, halo });

@@ -81,16 +81,18 @@ export const TREES = { grow: [17.6, 18.2] as const, conifer: [0.82, 0.89, 0.79],
 export const WIRES = { from: 16, rise: [16, 16.5] as const, show: [16.5, 17] as const, pylon: [0.64, 0.65, 0.67], wire: "#b0b2b6", sag: 0.035, width: 1.2, gap: 8, fade: [2.5, 9] as const };
 
 export interface PlaceStyle { rank: number; from: number; to: number; size: Stops; color: string; bold?: boolean; /** 字をずらす：[自分の幅・高さの倍, 字の大きさの倍] を横・縦に */ shift?: [number, number, number, number]; /** 点の所の絵（名前は Labels.sprite の）。fit＝字に合わせて伸ばす余白（上右下左 px） */ icon?: { name: string; scale: Stops; at: [number, number, number, number]; fit?: number[] }; /** 点（色と半径 px・ring＝縁の色。無ければ字の縁取りと同じ）。字は点の右に置く */ dot?: { color: string; r: number; ring?: string }; /** 字の縁取り（既定＝白） */ halo?: string; italic?: boolean; /** 地面の高さに合わせて置き直す */ drape?: boolean; /** 引いた地球の縁では出さない */ world?: boolean }
-const INK = "#3b3a40", SOFT = "#5d5a63", MOON_HALO = "rgba(0,0,0,.85)";
+/** 昼の地図の字：真っ黒でも灰でもなく、地の色と陰影（SHADE_COLORS）に合う暖かい濃い茶。大事な名前ほど濃い。縁は地の色より少し明るいだけ */
+export const INK = "#575049", MID = "#5e5750", SOFT = "#665f58", HALO = "rgba(250,248,243,.9)";
+const MOON_HALO = "rgba(0,0,0,.85)";
 export const PLACES: Record<string, PlaceStyle> = {
 	// 引いた時の地名（Sources.world）。出始めと字の大きさは 1 件ごとに束が持つ（minzoom・size）
-	country: { rank: 0, from: 2, to: 7, size: [[0, 12]], color: "#3a3f4a", bold: true, world: true },
-	capital: { rank: 1, from: 2, to: 5.5, size: [[0, 10.5]], color: "#2b3b57", dot: { color: "#c8443c", r: 3 }, world: true },
-	metro: { rank: 2, from: 2, to: 5.5, size: [[0, 10]], color: "#2b3b57", dot: { color: "#ffffff", r: 2.6, ring: "#2b3b57" }, world: true },
+	country: { rank: 0, from: 2, to: 7, size: [[0, 12]], color: INK, bold: true, world: true },
+	capital: { rank: 1, from: 2, to: 5.5, size: [[0, 10.5]], color: INK, dot: { color: "#c8443c", r: 3 }, world: true },
+	metro: { rank: 2, from: 2, to: 5.5, size: [[0, 10]], color: INK, dot: { color: "#ffffff", r: 2.6, ring: INK }, world: true },
 	city: { rank: 1, from: 5.5, to: 16, size: [[5, 12], [8, 13], [13, 17]], color: INK, bold: true },
 	town: { rank: 2, from: 9, to: 17, size: [[10, 12], [15, 15]], color: INK },
-	village: { rank: 3, from: 11, to: 18, size: [[13, 11], [16, 13]], color: "#4a4850" },
-	suburb: { rank: 3, from: 12, to: 18, size: [[13, 11], [16, 13]], color: "#4a4850" },
+	village: { rank: 3, from: 11, to: 18, size: [[13, 11], [16, 13]], color: MID },
+	suburb: { rank: 3, from: 12, to: 18, size: [[13, 11], [16, 13]], color: MID },
 	station: { rank: 4, from: 13, to: 21, size: [[13, 11], [18, 13]], color: SOFT },
 	quarter: { rank: 5, from: 14, to: 21, size: [[14, 11], [18, 12]], color: SOFT },
 	neighbourhood: { rank: 5, from: 14, to: 21, size: [[14, 11], [18, 12]], color: SOFT },

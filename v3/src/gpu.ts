@@ -39,7 +39,7 @@ export interface Speck { mesh: PointMesh; center: V3 }
 export interface Posed { mesh: ModelMesh; chosen: boolean; center?: V3; turn?: Quat; flat?: boolean }
 export type Quat = [number, number, number, number];
 /** 地図の全部を描いた後に、透かして重ねる物（作るのは本体の外）。prepare＝描く前の仕事（計算）・near＝奥行きの元（奥行き＝near ÷ 目からの深さ）・n＝何倍で描くか */
-export interface Veil { prepare(enc: GPUCommandEncoder, eye: Eye, w: number, h: number, near: number): void; draw(p: GPURenderPassEncoder, n: Samples): void }
+export interface Veil { prepare(enc: GPUCommandEncoder, eye: Eye, w: number, h: number, near: number): void; draw(p: GPURenderPassEncoder, n: Samples): void; /** 全部を描いた後、地図の奥行きを読みながら、出来た絵の上に重ねる */ over?(enc: GPUCommandEncoder, view: GPUTextureView, depth: GPUTexture, eye: Eye, w: number, h: number, near: number, n: Samples): void }
 /** Veil を作るのに要る物 */
 export interface Paint { device: GPUDevice; format: GPUTextureFormat; depthFormat: GPUTextureFormat }
 export interface Scene { /** 最後に重ねる物 */ veil?: Veil; /** 点群 */ specks: Speck[]; /** 力の足りない端末（影の絵を小さくする） */ small: boolean; /** 低スペックモード（遠くの小さい建物と木を減らす） */ lite: boolean; /** 太陽の光と影の効き 0〜1（0＝影は無く、建物の光は北西から） */ shade: number; /** 建物・木・鉄塔のタイルの半径（m） */ reach: number; /** 重ねるデータを見せる */ over: boolean; /** 道・国境・川の線を描かない（外の style の地図） */ lineless?: boolean; /** 奥行きを残す（この後、字が隠れているかを調べる） */ keep: boolean; /** 寄った地図の雲の濃さ（0＝描かない） */ clouds: number; /** 経緯線の濃さ（0＝描かない） */ graticule: number; /** 建物の細かい形。chosen＝選んだ印 */ models: Posed[]; /** 細かい形と入れ替わった棟＝描かない三角形 */ holes: Map<BuildingMesh, [number, number][]>; /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 平らな地図の、反対の端に描くもう 1 枚 */ copy?: boolean; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number; /** 格子を 1 つおきに使う（起伏の小さいタイル） */ coarse?: boolean; /** タイルの半径（m） */ r: number; /** このタイルが画面に出る zoom の幅（道の種類を選ぶ） */ zooms: readonly [number, number] }[]; buildings: BuildingMesh[]; /** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
@@ -360,7 +360,7 @@ export class Gpu {
 		const enc = device.createCommandEncoder(); this.castSun(enc, eye, s, off); s.veil?.prepare(enc, eye, w, h, this.near);
 		const p = enc.beginRenderPass({
 			colorAttachments: [color ? { view: color.createView(), resolveTarget: view, clearValue: [0, 0, 0, 1], loadOp: "clear", storeOp: "discard" } : { view, clearValue: [0, 0, 0, 1], loadOp: "clear", storeOp: "store" }],
-			depthStencilAttachment: { view: this.targets.depth.createView(), depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: s.keep ? "store" : "discard", stencilClearValue: 0, stencilLoadOp: "clear", stencilStoreOp: "discard" },
+			depthStencilAttachment: { view: this.targets.depth.createView(), depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: s.keep || s.veil?.over ? "store" : "discard", stencilClearValue: 0, stencilLoadOp: "clear", stencilStoreOp: "discard" },
 		});
 		p.setBindGroup(0, this.frameGroup); p.setVertexBuffer(1, this.offsets);
 		p.setPipeline(pipes.building);
@@ -393,7 +393,7 @@ export class Gpu {
 		// 電線は空の後（透ける線が空の上にも乗る）
 		if (s.grow[2]) { p.setPipeline(pipes.wire); s.props.forEach((d, i) => { if (!d.wires) return; p.setVertexBuffer(0, d.wires); p.setVertexBuffer(1, this.offsets, (props + i) * 32, 32); p.draw(4, d.wires.size / WIRE_STRIDE); }); }
 		s.veil?.draw(p, n);
-		p.end(); device.queue.submit([enc.finish()]);
+		p.end(); s.veil?.over?.(enc, view, this.targets.depth, eye, w, h, this.near, n); device.queue.submit([enc.finish()]);
 	}
 	/** 直前のコマ（Scene.keep で描いた物）の奥行きと比べる。asks＝画面の点 0〜1 の x, y・奥行きの限り・0。限りより手前に何か在れば 1 */
 	async behind(asks: Float32Array<ArrayBuffer>): Promise<Uint32Array> {

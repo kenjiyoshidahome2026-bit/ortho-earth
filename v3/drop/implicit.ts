@@ -1,4 +1,5 @@
 // 3D Tiles の implicit tiling（1.1 と、1.0 の拡張 3DTILES_implicit_tiling）：subtree に書かれた在り無しから、タイルの木を起こす。
+import { DRUM, cylinderOf } from "./volume.ts";
 import type { Volume } from "./volume.ts";
 
 export interface Tiling { n: 4 | 8; levels: number; subtree: string }
@@ -25,6 +26,7 @@ export function volumeAt(v: Volume, c: Coord, n: 4 | 8): Volume | null {
 	const f = 2 ** c.level, h = n === 8 ? f : 1, z = n === 8 ? c.z : 0;
 	if (v.box) { const b = v.box, o = b.slice(0, 3), s = [(2 * c.x + 1) / f - 1, (2 * c.y + 1) / f - 1, (2 * z + 1) / h - 1], k = [f, f, h]; for (let a = 0; a < 3; a++) for (let i = 0; i < 3; i++) { o[i] += b[3 + a * 3 + i] * s[a]; o.push(b[3 + a * 3 + i] / k[a]); } return { box: o }; }
 	if (v.region) { const [w, s, e, t, lo, hi] = v.region, dx = (e >= w ? e - w : e - w + 2 * Math.PI) / f, dy = (t - s) / f, dh = (hi - lo) / h, wrap = (a: number) => a > Math.PI ? a - 2 * Math.PI : a; return { region: [wrap(w + dx * c.x), s + dy * c.y, wrap(w + dx * (c.x + 1)), s + dy * (c.y + 1), lo + dh * z, lo + dh * (z + 1)] }; }
+	const d = cylinderOf(v); if (d) { const at = ([a, b]: [number, number], i: number, k: number): [number, number] => [a + (b - a) * i / k, a + (b - a) * (i + 1) / k], [r0, r1] = at(d.radius, c.x, f), [a0, a1] = at(d.angle, c.y, f), [h0, h1] = at(d.height, z, h); return { extensions: { [DRUM]: { ...v.extensions![DRUM], minRadius: r0, maxRadius: r1, minAngle: a0, maxAngle: a1, minHeight: h0, maxHeight: h1 } } }; }
 	return null;
 }
 export async function readSubtree(b: Uint8Array, t: Tiling, load: (uri: string) => Promise<Uint8Array>): Promise<Subtree> {

@@ -5,7 +5,7 @@ import { toScreen } from "./camera.ts";
 import type { Eye } from "./camera.ts";
 import { A, F, dot, ecef, len, smoothstep, sub, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
-import { BUILDINGS, LABEL_TILT_FADE, NIGHT, PLACES, SIGHT, at } from "./style.ts";
+import { BUILDINGS, HALO, LABEL_TILT_FADE, NIGHT, PLACES, SIGHT, at } from "./style.ts";
 import type { Sprite } from "./sheet.ts";
 import type { Sight } from "./sight.ts";
 import type { PlaceStyle } from "./style.ts";
@@ -69,7 +69,7 @@ export class Labels {
 		const boxes: Box[] = this.boxes = []; this.veil = veil; let fading = false;
 		const pens: (() => void)[] = [], zooming = !still && zoom !== this.zoom; this.zoom = zoom;
 		for (const { it, x, y, z } of list) {
-			const size = it.size || at(it.style.size, zoom), spot = it.style.dot, dark = dim || !!sun && dot(unit(it.p), sun) < (NIGHT.dusk[0] + NIGHT.dusk[1]) / 2, color = dark ? NIGHT.text : it.style.color, halo = (dark && it.style.shift ? null : it.style.halo) ?? (dark ? NIGHT.halo : "rgba(255,255,255,.9)"), drawn = zooming ? Math.round(size * 2) / 2 : size, font = `${it.style.italic ? "italic " : ""}${it.style.bold ? 600 : 500} ${drawn}px ${FONT}`;   // 拡大縮小の間だけ、0.5 px 刻みの字を使い回す
+			const size = it.size || at(it.style.size, zoom), spot = it.style.dot, dark = dim || !!sun && dot(unit(it.p), sun) < (NIGHT.dusk[0] + NIGHT.dusk[1]) / 2, color = dark ? NIGHT.text : it.style.color, halo = (dark && it.style.shift ? null : it.style.halo) ?? (dark ? NIGHT.halo : HALO), drawn = zooming ? Math.round(size * 2) / 2 : size, font = `${it.style.italic ? "italic " : ""}${it.style.bold ? 600 : 500} ${drawn}px ${FONT}`;   // 拡大縮小の間だけ、0.5 px 刻みの字を使い回す
 			const rows = it.rows.length, tall = (rows - 1) * 1.2, w = it.width * size / 2 + 6, h = size * (1 + tall) / 2 + 5, [ax, ay, ox, oy] = it.style.shift ?? [0, 0, 0, 0], cx = spot ? x + spot.r + w : x + (ax * it.width + ox) * size, cy = y + (ay * (1 + tall) + oy) * size;
 			// 絵：字に合わせて伸ばすか、点の所に置く
 			const { icon } = it.style, pic = icon && this.sprite?.index[icon.name], k = pic ? at(icon.scale, zoom) / (pic.pixelRatio ?? 1) : 0, art: Box | null = !pic ? null : icon.fit ? [cx - w + 6 - icon.fit[3], cy - h + 5 - icon.fit[0], cx + w - 6 + icon.fit[1], cy + h - 5 + icon.fit[2]] : [0, 1].flatMap(e => [x + ((icon.at[0] - 0.5 + e) * pic.width + icon.at[2] * (pic.pixelRatio ?? 1)) * k, y + ((icon.at[1] - 0.5 + e) * pic.height + icon.at[3] * (pic.pixelRatio ?? 1)) * k]) as Box; if (!it.text && !art) continue;
