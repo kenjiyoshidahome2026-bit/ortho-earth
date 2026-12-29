@@ -42,7 +42,7 @@ export interface Item { type: Shape["type"]; ll: Float64Array[] | null; xy: Floa
 export const STYLES = ["fill", "fill-opacity", "stroke", "stroke-opacity", "stroke-width", "marker-color"] as const;
 export interface Look { fill: string; alpha: number; line: string; lineAlpha: number; width: number; dot: string }
 /** 押した所の地物。shapes＝選んだ印に描く形（点は多くても数千に間引く） */
-export interface Feature { /** 在った層（ベクトルタイルだけ） */ layer?: string; /** 出どころの名前（無ければ開いたファイル） */ from?: string; /** 札の題。無ければ props から選ぶ */ title?: string; props: Shape["props"]; shapes: Pick<Shape, "type" | "parts">[]; /** 立てた面の屋根の高さ（m）。over＝地面から・無ければ海面から */ roof?: { h: number; over: boolean } }
+export interface Feature { /** 在った層（ベクトルタイルだけ） */ layer?: string; /** 頁が足した層（setSheet・addExtra）の物なら、渡した並びでの番号 */ index?: number; /** 出どころの名前（無ければ開いたファイル） */ from?: string; /** 札の題。無ければ props から選ぶ */ title?: string; props: Shape["props"]; shapes: Pick<Shape, "type" | "parts">[]; /** 立てた面の屋根の高さ（m）。over＝地面から・無ければ海面から */ roof?: { h: number; over: boolean } }
 /** 押した所の、目からの線：[経度, 緯度, 高さ] の並び。目に近い順。高さは、地面に立てた物なら地面から、浮かせた物なら海面から */
 export type Sight = Float64Array;
 
@@ -289,16 +289,19 @@ class LocalReader extends Reader {
 }
 /** 重ねる物の全部 */
 export class Overlays {
-	private fixed: Reader[] = []; private local: LocalReader | null = null; private merc: Promise<MercatorReader | SheetReader> | null = null;
-	private get list(): Reader[] { return this.local ? [...this.fixed, this.local] : this.fixed; }
+	private fixed: Reader[] = []; private local: LocalReader | null = null; /** 頁のプログラムが足した層。後の物ほど上 */ private sheets = new Map<string, LocalReader>(); private merc: Promise<MercatorReader | SheetReader> | null = null;
+	private get list(): Reader[] { return this.local || this.sheets.size ? [...this.fixed, ...this.local ? [this.local] : [], ...this.sheets.values()] : this.fixed; }
 	/** 頁で開いたファイル（1 つだけ・前の物と入れ替わる）。null＝外す */
 	setLocal(l: Local | null): void { this.local = l && new LocalReader(l); }
+	/** 頁のプログラムが足した層を、置く・入れ替える・外す */
+	setSheet(id: string, l: Local | null): void { if (l) this.sheets.set(id, new LocalReader(l)); else this.sheets.delete(id); }
 	/** メルカトルのタイル（1 つだけ・開いたファイルの下に敷く）。読み手は使う時だけ読み込む */
 	setMercator(m: Mercator | null): void { this.merc = m && (m.sheet ? import("./sheet.ts").then(k => new k.SheetReader(m.sheet!)) : import("./mercator.ts").then(k => new k.MercatorReader(m))); }
 	/** 開いたファイルの、立てた面 */
 	raise(...q: Parameters<LocalReader["raise"]>): ReturnType<LocalReader["raise"]> { return this.local?.raise(...q) ?? Promise.resolve(null); }
 	/** 押した所の地物。上に描いた物から探す：開いたファイル・重ねるデータ・メルカトルのベクトルタイル */
 	async touch(lon: number, lat: number, reach: number, order: number, sight?: Sight): Promise<Feature | null> {
+		if (Number.isFinite(lon)) for (const [id, r] of [...this.sheets].reverse()) { const f = await r.touch(lon, lat, reach, order); if (f) return { ...f, from: id, index: Number(f.props["@i"]) }; }
 		let f = await this.local?.touch(lon, lat, reach, order, sight) ?? null; if (f || !Number.isFinite(lon)) return f; for (const r of [...this.fixed].reverse()) f ??= await r.touch(lon, lat, reach, order);
 		const m = await this.merc; return f ?? (m && "touch" in m ? await m.touch(lon, lat, reach) : null);
 	}

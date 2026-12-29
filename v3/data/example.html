@@ -1,0 +1,13 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><title>データを足す口の例</title>
+<style>html,body,#map{margin:0;height:100%;background:#000}</style><div id="map"></div>
+<script type="module">
+	// npm run dev で /data/example.html を開く
+	import { createGlobe } from "/src/globe.ts"; import { dataLayers } from "/data/index.ts";
+	const globe = window.globe = await createGlobe({ target: document.getElementById("map"), view: { lon: 138, lat: 36.5, zoom: 6, bearing: 0, pitch: 40 } }), data = window.data = dataLayers(globe);
+	const city = (name, lon, lat, size) => ({ name, at: [lon, lat], size }), cities = [city("東京", 139.77, 35.68, 14), city("大阪", 135.5, 34.69, 9), city("札幌", 141.35, 43.06, 2), city("福岡", 130.4, 33.59, 1.6), city("仙台", 140.87, 38.27, 1.1), city("名古屋", 136.9, 35.18, 2.3)];
+	data.addData(cities, { kind: "points", getPosition: d => d.at, getRadius: d => 4 + 3 * Math.sqrt(d.size), getColor: [228, 87, 46, 220] });
+	data.addData(cities.slice(1), { kind: "arcs", getSourcePosition: () => cities[0].at, getTargetPosition: d => d.at, getSourceColor: "#e4572e", getTargetColor: "#2e86ab" });
+	const around = Array.from({ length: 4000 }, () => { const c = cities[Math.floor(Math.random() * cities.length)].at, r = () => Math.random() + Math.random() + Math.random() - 1.5; return [c[0] + r(), c[1] + r()]; });
+	await data.addH3(around, { res: 5, extrude: { height: ["*", ["get", "count"], 600] }, paint: { "fill-color": ["interpolate", ["linear"], ["get", "count"], 1, "#ffffb2", 40, "#bd0026"], "fill-opacity": 1 } });
+	globe.element.addEventListener("click", async e => console.log(await data.pick(e.clientX, e.clientY)));
+</script></html>

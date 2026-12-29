@@ -224,11 +224,13 @@ export class Tiles {
 	setOver(on: boolean): void { this.over = on; if (on) for (const t of this.live) if (t.mesh && t.drawn !== this.edition) { t.lost = 1; t.retry = 0; } }
 	/** 頁で開いたファイルを入れ替える：前の中身の絵は、すぐに外す */
 	setLocal(l: Local | null): void { for (const t of this.live) this.unstand(t); for (const t of this.bare) t.solids = undefined; this.bare.clear(); this.stands = l?.raise?.mode === "ground"; this.renew("local", l); }
+	/** 頁のプログラムが足した層 */
+	setSheet(id: string, local: Local | null): void { this.renew("sheet", { id, local }); }
 	/** 立てた物の無いタイル（調べ終えた印だけを持つ） */ private bare = new Set<Tile>();
 	private unstand(t: Tile): void { if (t.solids) { this.bytes -= t.solids.bytes; t.solids.destroy(); } t.solids = undefined; }
 	/** 外の style（地図の代わりになる） */ private sheet: Sheet | null = null;
 	setMercator(m: Mercator | null): void { this.sheet = m?.sheet ?? null; for (const t of this.live) t.words = null; this.renew("mercator", m); }
-	private renew<K extends "local" | "mercator">(job: K, q: Jobs[K][0]): void { this.edition++; for (const t of this.live) t.mesh?.plain(); for (let i = 0; i < this.pool.size; i++) void this.pool.ask(i, job, q).catch((e: Error) => this.o.failed(e.message)); }
+	private renew<K extends "local" | "mercator" | "sheet">(job: K, q: Jobs[K][0]): void { this.edition++; for (const t of this.live) t.mesh?.plain(); for (let i = 0; i < this.pool.size; i++) void this.pool.ask(i, job, q).catch((e: Error) => this.o.failed(e.message)); }
 	private keep(t: Tile, job: Want["job"], v: unknown): void {
 		const add = <T extends Drawable>(d: T): T => { this.bytes += d.bytes; this.live.add(t); return d; };
 		if (job === "places") t.places = v as Place[]; else if (job === "streets") t.streets = v as Street[];

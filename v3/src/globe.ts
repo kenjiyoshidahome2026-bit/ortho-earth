@@ -68,6 +68,8 @@ export interface GlobeOptions {
 	/** false＝画面に出さず snapshot() だけ使う（画面の無い所での検定） */
 	present?: boolean;
 }
+/** 頁のプログラムが足す層（`data/` など）。veil＝GPU で描く物（draw の時、地図の奥行きがそのまま使える）・hit＝画面の点に在る物 */
+export interface Extra { veil?: Veil; hit?(x: number, y: number, eye: Eye): Feature | null }
 /** setDrawing に渡す物。draw＝CSS px で描く（still＝動きが止まった仕上げの絵）・hit＝画面の点に在る物 */
 export interface Drawing { draw(g: CanvasRenderingContext2D, still: boolean): void; hit?(x: number, y: number): Feature | null; /** 地図を描く前に、その時刻の所へ物を動かす */ step?(ms: number): void }
 /** 頁が足す字の組（組ごとに、中身を変えない）と、その出典 */
@@ -252,7 +254,7 @@ export class Globe {
 	/** 重ねるデータの利用の条件や注意（目録の notes）。画面のどこかで読めるようにする */
 	overlayNotes: string[] = [];
 	/** 重ねるデータを見せているか */
-	get overlays(): boolean { return this.overlays_ && (this.overlayNames.length > 0 || !!this.local_ || !!this.mercator_); }
+	get overlays(): boolean { return this.overlays_ && (this.overlayNames.length > 0 || !!this.local_ || !!this.mercator_ || this.sheets.size > 0); }
 	/** 開いたファイルを見せているか（ファイルが模型だけの時も） */
 	get showing(): boolean { return this.overlays_; }
 	setOverlays(on: boolean): void { this.overlays_ = on; if (!on) this.unpick(); this.sites.get("earth")!.tiles!.setOver(this.overlays); this.told(); }
@@ -285,7 +287,15 @@ export class Globe {
 	private veil_: Veil | null = null;
 	/** 地図に透かして重ねる、道具の絵（日影図など）。開いたデータの物とは別に、いつも一番上 */
 	setVeil(v: Veil | null): void { this.veil_ = v; this.wake(); }
-	private get veils(): Veil | undefined { const a = this.overlays_ ? this.swarm_?.veil : undefined, b = this.veil_; return a && b ? { prepare: (...q) => { a.prepare(...q); b.prepare(...q); }, draw: (...q) => { a.draw(...q); b.draw(...q); }, over: (...q) => { a.over?.(...q); b.over?.(...q); } } : a ?? b ?? undefined; }
+	private extras = new Set<Extra>(); /** 層の名前 → 番号から属性を引く口 */ private sheets = new Map<string, (index: number) => Feature["props"]>();
+	/** 頁のプログラムが GPU で描く層を足す（後の物ほど上。平らな世界地図では描かない）。戻り値＝外す */
+	addExtra(e: Extra): () => void { this.extras.add(e); this.overlays_ = true; this.told(); return () => { if (this.extras.delete(e) && !this.dead) this.wake(); }; }
+	/** 頁のプログラムが、地面に貼る層を置く（同じ名前なら入れ替え・null＝外す）。propsOf＝押した物の番号 → 属性 */
+	setSheet(id: string, l: Local | null, propsOf: (index: number) => Feature["props"] = () => ({})): void { if (this.dead) return; this.unpick(); if (l) this.sheets.set(id, propsOf); else if (!this.sheets.delete(id)) return; if (l) this.overlays_ = true; const tiles = this.sites.get("earth")!.tiles!; tiles.setSheet(id, l); tiles.setOver(this.overlays); this.told(); }
+	private get veils(): Veil | undefined {
+		const all = [...this.overlays_ ? [this.swarm_?.veil, ...[...this.extras].map(e => e.veil)] : [], this.veil_].filter(v => !!v); if (all.length < 2) return all[0]; const over = all.filter(v => v.over);
+		return { prepare: (...q) => all.forEach(v => v.prepare(...q)), draw: (...q) => all.forEach(v => v.draw(...q)), ...over.length ? { over: (...q: Parameters<NonNullable<Veil["over"]>>) => over.forEach(v => v.over!(...q)) } : {} };
+	}
 	private swarm_: Swarm | null = null;
 	/** 点群（1 つだけ。前の物は片付ける）。null＝外す */
 	get swarm(): Swarm | null { return this.swarm_; }
@@ -299,6 +309,10 @@ export class Globe {
 	get brush(): Paint { const { device, format, depthFormat } = this.gpu; return { device, format, depthFormat }; }
 	/** swarm の出典が替わった */
 	credited(): void { if (!this.dead && this.home === EARTH) this.emit("body", this.body); }
+	/** 地図を入れた要素 */
+	get element(): HTMLElement { return this.el; }
+	/** 今の視点の、目の位置と向き */
+	get eye(): Eye { this.use(); return this.cam.eye(); }
 	/** 物が届いたので、描き直す */
 	redraw(): void { this.wake(); }
 	private mercator_: Mercator | null = null;
@@ -513,11 +527,12 @@ export class Globe {
 	}
 	/** 開いたファイルか重ねるデータの、画面の点に在る地物（指先から 8 px まで） */
 	private async touch(x: number, y: number): Promise<Feature | null> {
+		if (this.body === "earth" && this.overlays_ && !this.flat_) for (const e of [...this.extras].reverse()) { const f = e.hit?.(x, y, this.cam.eye()); if (f) return f; }
 		const own = this.body === "earth" && (this.drawing?.hit?.(x, y) ?? (this.overlays_ ? await this.swarm_?.hit?.(x, y) : null)); if (own) return own;
-		if (!this.local_ && !this.overlayNames.length && this.mercator_?.type !== "vector" || !this.overlays || this.body !== "earth" || !this.tiles) return null;
+		if (!this.local_ && !this.sheets.size && !this.overlayNames.length && this.mercator_?.type !== "vector" || !this.overlays || this.body !== "earth" || !this.tiles) return null;
 		this.use(); const a = this.march(x, y), b = this.march(x + 6, y), sight = this.sightline(x, y, a) ?? undefined; if (!a && !sight) return null;
 		const [lon, lat] = a ? toLonLat(a) : [NaN, NaN], reach = 8 * Math.min(a && b ? len(sub(b, a)) / 6 : Infinity, metersPerPixel(this.cam.view.zoom) * 4);
-		return this.tiles.pool.ask(0, "touch", { lon, lat, reach, order: this.picked.ground.reduce((o, t) => Math.max(o, t.order), 0), sight }).catch((e: Error) => { this.emit("error", `touch: ${e.message}`); return null; });
+		return this.tiles.pool.ask(0, "touch", { lon, lat, reach, order: this.picked.ground.reduce((o, t) => Math.max(o, t.order), 0), sight }).then(f => f?.index === undefined ? f : { ...f, props: this.sheets.get(f.from!)?.(f.index) ?? {} }).catch((e: Error) => { this.emit("error", `touch: ${e.message}`); return null; });
 	}
 	/** 立てた面を押すための、目からの線の上の点。end＝地面に当たった所（null＝空） */
 	private sightline(x: number, y: number, end: V3 | null): Float64Array | null {

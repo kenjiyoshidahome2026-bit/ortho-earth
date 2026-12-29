@@ -346,6 +346,23 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 
 まだ引き継いでいない物：描画そのものを worker へ移す事・遠くの小さい建物を間引く事。実機で測ってから決める。
 
+## データを足す口（`data/`・オプション）
+
+プログラムから配列や GeoJSON を渡して描く。名前と読み方は V2 の `map.addData`・`addCells`・`addH3`・`addContour`・`addScreenGrid`・`addAggregate` と同じ。例は `data/example.html`。
+
+```js
+import { dataLayers } from "/data/index.ts";
+const data = dataLayers(globe);
+data.addData(rows, { kind: "arcs", getSourcePosition: d => d.from, getTargetPosition: d => d.to, getColor: [255, 120, 0] });
+await data.addH3(points, { res: 7, extrude: { height: ["*", ["get", "count"], 100] } });
+```
+
+- **上に描く物**（GPU）：`points`・`arcs`・`trips`・画面の升。`setFilter`・`setBrush`・`setMask` は、作り直さずに効く。`trips` は `setCurrentTime`・`animate`・`useClock`（地図の時計）。地形に隠すのは `depthTest: true` の時だけ。平らな世界地図には出ない。
+- **地面に貼る物**：`polygons`・`paths`・升目（`grid`・`mesh`・`geohash`・`quadkey`・`s2`・`h3`）・等高線。開いたファイルと同じ道（GeoPBF）を通る。
+- **立てる物**：`columns`、`getElevation` のある `polygons`、`extrude` のある升目。不透明。
+- `layer.pick(x, y)` と `data.pick(x, y)` は、渡したデータの 1 つ（`object`）を返す。地図で押した時は、いつもの出来事 `feature` に `from`（層の名前）と `index` が付く。
+- 自分の種類は `data.kinds.set(名前, (globe, data, options) => layer)`。GPU で描くなら `globe.addExtra({ veil, hit })`、地面に貼るなら `globe.setSheet`。
+
 ## MapLibre 風の口（`maplibre/`・オプション）
 
 `import * as maplibregl from "./maplibre/index.ts"` で、MapLibre GL JS の形のまま書ける。例は `npm run dev` で `/maplibre/example.html`。本体は `maplibre/` を知らず、頁（`app/`）も読まない。
