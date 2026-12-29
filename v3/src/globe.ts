@@ -258,6 +258,10 @@ export class Globe {
 		return { move: p => { const key = JSON.stringify(p); if (key === one.key) return; one.pose = p; one.key = key; this.wake(); }, reshape: v => { if (this.dead || !this.solids.has(one)) return; this.gpu.bend(one.mesh, v); this.wake(); }, remove: () => { if (this.solids.delete(one) && !this.dead) { one.mesh.destroy(); this.wake(); } } };
 	}
 	private posed(): Posed[] { return !this.overlays_ ? [] : [...this.solids].flatMap(({ mesh, pose: p, flat }) => p ? [{ mesh, flat, chosen: false, turn: p.turn, center: p.at ? ecef(p.at[0], p.at[1], (this.heightAt(p.at) ?? 0) + (p.height ?? 0)) : p.center ?? mesh.center }] : []); }
+	private veil_: Veil | null = null;
+	/** 地図に透かして重ねる、道具の絵（日影図など）。開いたデータの物とは別に、いつも一番上 */
+	setVeil(v: Veil | null): void { this.veil_ = v; this.wake(); }
+	private get veils(): Veil | undefined { const a = this.overlays_ ? this.swarm_?.veil : undefined, b = this.veil_; return a && b ? { prepare: (...q) => { a.prepare(...q); b.prepare(...q); }, draw: (...q) => { a.draw(...q); b.draw(...q); }, over: (...q) => { a.over?.(...q); b.over?.(...q); } } : a ?? b ?? undefined; }
 	private swarm_: Swarm | null = null;
 	/** 点群（1 つだけ。前の物は片付ける）。null＝外す */
 	get swarm(): Swarm | null { return this.swarm_; }
@@ -618,7 +622,7 @@ export class Globe {
 		const specks = earth && !spread && photo < 1 && this.overlays_ && this.swarm_?.pick(eye, now) || []; if (earth && !spread && photo < 1) { models.push(...this.posed()); if (this.overlays_) models.push(...this.swarm_?.posed ?? []); for (const { solids: q, buildings } of this.picked.solids) { if (q!.mesh) models.push({ mesh: q!.mesh, chosen: false }); if (buildings && q!.cover.length) holes.set(buildings, [...holes.get(buildings) ?? [], ...q!.cover]); } }
 		this.sight.on = earth && !eye.flat && z >= BUILDINGS.rise[0] && pitch > SIGHT.pitch && pitch < LABEL_TILT_FADE[1] && this.picked.buildings.length > 0;
 		const standing = [...this.picked.buildings, ...this.picked.trees, ...this.picked.power, ...this.picked.solids];
-		return { eye, scene: { small: this.small, lite: this.lite, shade: earth && this.light_ && !spread ? sunStrength(sun, eye.ground) : 0, reach: standing.reduce((r, t) => Math.max(r, t.sphere().r), 0), over: earth && this.overlays, lineless: earth && this.overlays && !!this.mercator_?.sheet?.covers, keep: this.sight.on, clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, specks, veil: earth && !spread && photo < 1 && this.overlays_ ? this.swarm_?.veil : undefined, graticule: earth && this.graticule ? GRATICULE.alpha * smoothstep(...GRATICULE.from, z) * (1 - smoothstep(...GRATICULE.to, z)) * (spread < 0.5 ? 1 - smoothstep(0, PEEL, spread) : smoothstep(0.995, 1, spread)) : 0, models, holes, ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
+		return { eye, scene: { small: this.small, lite: this.lite, shade: earth && this.light_ && !spread ? sunStrength(sun, eye.ground) : 0, reach: standing.reduce((r, t) => Math.max(r, t.sphere().r), 0), over: earth && this.overlays, lineless: earth && this.overlays && !!this.mercator_?.sheet?.covers, keep: this.sight.on, clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, specks, veil: earth && !spread && photo < 1 ? this.veils : undefined, graticule: earth && this.graticule ? GRATICULE.alpha * smoothstep(...GRATICULE.from, z) * (1 - smoothstep(...GRATICULE.to, z)) * (spread < 0.5 ? 1 - smoothstep(0, PEEL, spread) : smoothstep(0.995, 1, spread)) : 0, models, holes, ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
 			sky: high && this.gpu.hasSpace ? this.alone(this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_), spread) : null, rise: this.rise, clearance } };
 	}
 
@@ -668,14 +672,28 @@ export class Globe {
 	stamp(f: (g: CanvasRenderingContext2D) => void): () => void { this.stamps.add(f); return () => { this.stamps.delete(f); }; }
 	/** 画面とは別の大きさで、今の中心を真上から北を上に写す（紙に刷る絵）。w・h＝CSS px、ratio＝1 CSS px の画素の数。写す間、画面は前の絵のまま止まる。corners＝左上・右上・左下・右下の [経度, 緯度] */
 	async plan({ zoom, w, h, ratio }: { zoom: number; w: number; h: number; ratio: number }): Promise<{ canvas: HTMLCanvasElement; corners: (LonLat | null)[] }> {
+		return this.pose({ zoom, w, h, ratio, lens: PLAN_LENS }, async cam => {
+			const canvas = await this.snapshot({ wait: 40000 }), eye = cam.eye();
+			return { canvas, corners: [[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => { const p = hitAt(eye, x, y, cam.height); if (!p) return null; const [lon, lat] = toLonLat(p); return [lon, lat]; }) };
+		});
+	}
+	/** 画面を前の絵のまま止めて、真上からの別の視点で f をする。終われば元の視点に戻す */
+	private async pose<T>({ zoom, w, h, ratio, lens, at }: { zoom: number; w: number; h: number; ratio: number; lens?: number; at?: LonLat }, f: (cam: Camera) => Promise<T>): Promise<T> {
 		if (this.posing || this.trip || this.fold || this.flat) throw new Error("the map is moving"); this.use(); this.stopFlight();
 		const { cam } = this, was = { view: cam.view, w: cam.w, h: cam.h, height: cam.height, lens: cam.lens }, { dpr, light_, settle } = this;
 		this.posing = this.input.locked = true; cancelAnimationFrame(this.raf); this.raf = 0;
-		try {
-			Object.assign(cam, { w, h, lens: PLAN_LENS }); cam.view = cam.fix({ ...cam.view, zoom, pitch: 0, bearing: 0 }); this.dpr = ratio; this.light_ = false; this.settle = true;
-			const canvas = await this.snapshot({ wait: 40000 }), eye = cam.eye();
-			return { canvas, corners: [[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => { const p = hitAt(eye, x, y, cam.height); if (!p) return null; const [lon, lat] = toLonLat(p); return [lon, lat]; }) };
-		} finally { Object.assign(cam, was); this.dpr = dpr; this.light_ = light_; this.settle = settle; this.posing = this.input.locked = false; this.resize(); }
+		try { Object.assign(cam, { w, h, ...lens && { lens } }); cam.view = cam.fix({ ...cam.view, ...at && { lon: at[0], lat: at[1] }, zoom, pitch: 0, bearing: 0 }); this.dpr = ratio; this.light_ = false; this.settle = true; return await f(cam); }
+		finally { Object.assign(cam, was); this.dpr = dpr; this.light_ = light_; this.settle = settle; this.posing = this.input.locked = false; this.resize(); }
+	}
+	/** 地点の周り half m 四方の、建物と開いた立体のてっぺんの標高（m・size × size・行 0 が北・何も無い升は NaN）。地形は入らない。読む間、画面は前の絵のまま止まる */
+	async tops({ at, half, size, wait = 25000 }: { at: LonLat; half: number; size: number; wait?: number }): Promise<Float32Array> {
+		if (this.home !== EARTH) throw new Error("only on the Earth"); const zoom = BUILDINGS.from + 0.05, side = Math.ceil(2.1 * half / metersPerPixel(zoom)), tiles = this.tiles!, end = performance.now() + wait;
+		return this.pose({ zoom, w: side, h: side, ratio: 1, at }, async () => {
+			tiles.whole = true; try { for (;;) { this.use(); this.follow(1000); this.compose(); if (!this.picked.missing && !this.stats.loading && !this.models?.busy && !this.swarm_?.busy || performance.now() > end || this.dead) break; await new Promise(r => setTimeout(r, 30)); } } finally { tiles.whole = false; }
+			const { eye, scene } = this.compose(Infinity), o = ecef(at[0], at[1]), out = await this.gpu.tops(eye, scene, o, frameAt(at[0], at[1]), half, size), k = 2 * half / size;
+			for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) out[y * size + x] += (((x + 0.5) * k - half) ** 2 + ((y + 0.5) * k - half) ** 2) / (2 * A);   // 地球の丸みの分、端ほど面から下がっている
+			return out;
+		});
 	}
 	destroy(): void {
 		this.dead = true; cancelAnimationFrame(this.raf); clearTimeout(this.rest); clearTimeout(this.clock); this.stopFlight(); this.watch.disconnect(); this.input.destroy(); this.models?.destroy(); for (const o of this.solids) o.mesh.destroy(); this.solids.clear(); this.swarm_?.destroy(); for (const s of this.sites.values()) s.tiles?.destroy(); for (const t of ["pointerdown", "pointermove", "pointerup", "wheel", "dblclick", "keydown"]) this.el.removeEventListener(t, this.use, { capture: true }); this.gpu.destroy(); this.canvas.remove(); this.text.remove();

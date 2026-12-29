@@ -340,6 +340,26 @@ export class Gpu {
 			p.end();
 		});
 	}
+	/** 描く物の並びごとに、目からの差・濃さ・上向き（模型は向き）・伸びを GPU へ */
+	private place(eye: Eye, s: Scene): Float32Array {
+		const { device } = this, all: Drawable[] = [...s.ground.map(g => g.mesh), ...s.buildings, ...s.props, ...s.models.map(m => m.mesh), ...s.specks.map(k => k.mesh)], dots = all.length - s.specks.length, tail = dots - s.models.length, off = new Float32Array(all.length * 8);
+		all.forEach((d, i) => { if (i >= dots) { const k = s.specks[i - dots]; off.set([...sub(k.center, eye.pos), k.mesh.gap], i * 8); return; } const m = i >= tail ? s.models[i - tail] : null; off.set(sub(m?.center ?? d.center, eye.pos), i * 8); if (m) { off[i * 8 + 3] = +m.chosen; off.set(m.turn ?? [0, 0, 0, 1], i * 8 + 4); return; } off[i * 8 + 3] = s.ground[i] ? s.ground[i].fade + (s.ground[i].copy ? 4 : 0) : 1; off.set(unit(d.center), i * 8 + 4); off[i * 8 + 7] = "born" in d ? smoothstep(0, GROW_MS, s.now - (d as Standing).born) : 1; });
+		if (this.offsets.size < off.byteLength) { this.offsets.destroy(); this.offsets = device.createBuffer({ size: off.byteLength * 2, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); }
+		device.queue.writeBuffer(this.offsets, 0, off);
+		return off;
+	}
+	/** 真上から見た、建物と置いた立体の高さ（m・中心 o を通り u に垂直な面から）。何も無い升は NaN。size × size・行 0 が北。half＝中心から端まで（m） */
+	async tops(eye: Eye, s: Scene, o: V3, { e, n, u }: { e: V3; n: V3; u: V3 }, half: number, size: number): Promise<Float32Array> {
+		const { device, sun } = this, deep = 12000, patch: Patch = { c: o, r: [half, half] }, w: SunWindow = { x: e, y: n, z: u, near: patch, far: null, o, deep, up: u }, was = sun.range;
+		sun.range = w; this.writeFrame(eye, { ...s, rise: 1 }, false); sun.range = was; this.place(eye, s);
+		const tex = device.createTexture({ size: [size, size], format: "depth32float", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC }), row = Math.ceil(size * 4 / 256) * 256, buf = device.createBuffer({ size: row * size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+		const enc = device.createCommandEncoder(), p = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: tex.createView(), depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "store" } });
+		p.setBindGroup(0, sun.group); p.setBindGroup(1, this.kinds, [0]); p.setPipeline(sun.casts.building); p.setVertexBuffer(1, this.offsets); const first = s.ground.length, tail = first + s.buildings.length + s.props.length;
+		s.buildings.forEach((b, i) => { p.setVertexBuffer(0, b.vertices); p.setIndexBuffer(b.indices, "uint32"); let from = 0; for (const [at, k] of [...s.holes.get(b) ?? [], [b.count, 0] as [number, number]].sort((x, y) => x[0] - y[0])) { if (at > from) p.drawIndexed(at - from, 1, from, 0, first + i); from = Math.max(from, at + k); } });
+		if (s.models.length && this.castModel) { p.setPipeline(this.castModel); s.models.forEach(({ mesh: m, flat }, i) => { if (flat) return; p.setVertexBuffer(0, m.vertices); p.setIndexBuffer(m.indices, "uint32"); for (const q of m.parts) p.drawIndexed(q.count, 1, q.first, 0, tail + i); }); }
+		p.end(); enc.copyTextureToBuffer({ texture: tex, aspect: "depth-only" }, { buffer: buf, bytesPerRow: row }, [size, size]); device.queue.submit([enc.finish()]);
+		try { await buf.mapAsync(GPUMapMode.READ); const src = new Float32Array(buf.getMappedRange()), out = new Float32Array(size * size); for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const z = src[y * row / 4 + x]; out[y * size + x] = z >= 1 ? NaN : (0.5 - z) * 2 * deep; } return out; } finally { buf.destroy(); tex.destroy(); }
+	}
 	/** 1 コマ描く。into＝渡せばその絵へ（無ければ画面へ） */
 	render(eye: Eye, s: Scene, w: number, h: number, n: Samples, into?: GPUTexture): void {
 		const { device } = this, out = into ?? this.ctx?.getCurrentTexture();
@@ -349,11 +369,8 @@ export class Gpu {
 			const t = (format: GPUTextureFormat, more = 0) => device.createTexture({ size: [w, h], format, sampleCount: n, usage: GPUTextureUsage.RENDER_ATTACHMENT | more });
 			this.targets = { w, h, n, color: n > 1 ? t(this.format) : null, depth: t(this.depthFormat, GPUTextureUsage.TEXTURE_BINDING) };
 		}
-		this.load = 0; this.aimSun(eye, s); this.writeFrame(eye, s, n > 1);
-		const ground = s.ground.map(g => g.mesh), all: Drawable[] = [...ground, ...s.buildings, ...s.props, ...s.models.map(m => m.mesh), ...s.specks.map(k => k.mesh)], dots = all.length - s.specks.length, tail = dots - s.models.length, off = new Float32Array(all.length * 8);
-		all.forEach((d, i) => { if (i >= dots) { const k = s.specks[i - dots]; off.set([...sub(k.center, eye.pos), k.mesh.gap], i * 8); return; } const m = i >= tail ? s.models[i - tail] : null; off.set(sub(m?.center ?? d.center, eye.pos), i * 8); if (m) { off[i * 8 + 3] = +m.chosen; off.set(m.turn ?? [0, 0, 0, 1], i * 8 + 4); return; } off[i * 8 + 3] = s.ground[i] ? s.ground[i].fade + (s.ground[i].copy ? 4 : 0) : 1; off.set(unit(d.center), i * 8 + 4); off[i * 8 + 7] = "born" in d ? smoothstep(0, GROW_MS, s.now - (d as Standing).born) : 1; });
-		if (this.offsets.size < off.byteLength) { this.offsets.destroy(); this.offsets = device.createBuffer({ size: off.byteLength * 2, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); }
-		device.queue.writeBuffer(this.offsets, 0, off);
+		this.load = 0; this.aimSun(eye, s); this.writeFrame(eye, s, n > 1); const off = this.place(eye, s);
+		const ground = s.ground.map(g => g.mesh), all: Drawable[] = [...ground, ...s.buildings, ...s.props, ...s.models.map(m => m.mesh), ...s.specks.map(k => k.mesh)], dots = all.length - s.specks.length, tail = dots - s.models.length;
 		const { color } = this.targets, pipes = this.pipes[n], view = out.createView();
 		const enc = device.createCommandEncoder(); this.castSun(enc, eye, s, off); s.veil?.prepare(enc, eye, w, h, this.near);
 		const p = enc.beginRenderPass({
