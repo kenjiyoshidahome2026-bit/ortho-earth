@@ -1,0 +1,56 @@
+// 開いたファイルを分ける所：何も失わない・引いた形は軽い・どのタイルからも届く
+import test from "node:test";
+import assert from "node:assert/strict";
+import { lonLatToNest } from "equaltiles";
+import { pack, thin } from "../drop/pack.ts";
+import { KINDS, fit } from "../drop/zone.ts";
+import { around } from "../src/clip.ts";
+import { buildGeoPBF, headOf, readGeoPBF, writeShape } from "../src/geopbf.ts";
+import { tilePoint } from "../src/math.ts";
+import { homes, touches } from "../src/overlay.ts";
+
+const ring = (lon, lat, r, n = 240) => new Float64Array(Array.from({ length: n * 2 }, (_, i) => { const a = (i >> 1) / n * 2 * Math.PI; return i % 2 ? lat + r * Math.sin(a) : lon + r * Math.cos(a); }));
+const cat = l => { const o = new Uint8Array(l.reduce((n, p) => n + p.length, 0)); let i = 0; for (const p of l) { o.set(p, i); i += p.length; } return o; };
+const shapes = []; for (let i = 0; i < 2000; i++) shapes.push({ type: 2, parts: [ring(130 + i % 50 * 0.3, 31 + Math.floor(i / 50) * 0.3, i % 9 ? 0.02 : 0.2)] });
+shapes.push({ type: 0, parts: [new Float64Array([139.7, 35.6])] }, { type: 1, parts: [new Float64Array([120, 20, 150, 45])] }, { type: 2, parts: [ring(10, 50, 8), ring(10, 50, 2)] });
+const file = buildGeoPBF(new Uint8Array(0), cat(shapes.map(writeShape)));
+
+test("書いた形が、そのまま読める", () => {
+	const got = readGeoPBF(file); assert.equal(got.length, shapes.length);
+	got.forEach((s, i) => { assert.equal(s.type, shapes[i].type); assert.equal(s.parts.length, shapes[i].parts.length); s.parts.forEach((p, k) => p.forEach((v, j) => assert.ok(Math.abs(v - shapes[i].parts[k][j]) < 1e-6))); });
+	assert.equal(headOf(file).length, 0);
+});
+test("小さいファイルは 1 つのまま", async () => { const l = pack(file, "a", 1e9); assert.deepEqual([l.count, l.levels.length, l.levels[0].upTo, l.tiles], [shapes.length, 1, Infinity, undefined]); assert.equal(l.levels[0].file.size, file.length); });
+test("大きいファイル：升に分けても全部が在り、引いた形は軽く、どのタイルからも届く", async () => {
+	const l = pack(file, "a", 1), body = new Uint8Array(await l.body.arrayBuffer()), at = new Map(l.tiles.map(t => [t[0], t])), read = ([, a, b]) => readGeoPBF(buildGeoPBF(l.head, body.subarray(a, b)));
+	assert.equal(l.tiles.reduce((n, t) => n + read(t).length, 0), shapes.length);
+	for (const { file: f } of l.levels) assert.equal(readGeoPBF(new Uint8Array(await f.arrayBuffer())).length, shapes.length);
+	assert.ok(l.levels[0].file.size < l.levels[1].file.size && l.levels[1].file.size < file.length);
+	const all = new Set(read(at.get("all")).map(s => s.parts[0][0].toFixed(5) + s.parts[0][1].toFixed(5)));
+	for (const order of [7, 10]) for (const s of shapes) for (let i = 0; i < s.parts[0].length; i += 80) {   // 縁の点の在るタイルは、その地物の升を読む
+		const id = s.parts[0][0].toFixed(5) + s.parts[0][1].toFixed(5); if (all.has(id)) break;
+		const npix = lonLatToNest(s.parts[0][i], s.parts[0][i + 1], order), keys = homes(order, npix, 8).filter(n => at.has("8/" + n) && touches(order, npix, 8, n, at.get("8/" + n)[3]));
+		assert.ok(keys.some(n => read(at.get("8/" + n)).some(q => q.parts[0][0].toFixed(5) + q.parts[0][1].toFixed(5) === id)), `${order}/${npix}`); if (i > 160) break;
+	}
+});
+test("間引き：輪は 3 点、線は両端を残す", () => { assert.equal(thin(ring(0, 0, 0.001), 1, true).length, 6); assert.deepEqual([...thin(new Float64Array([0, 0, 0.1, 0, 0.2, 0.1]), 1, false)], [0, 0, 0.2, 0.1]); assert.ok(thin(ring(0, 0, 1), 0.3, true).length < 80); });
+test("タイルの周りに切る：遠い所は落ち、近い所と、囲む面は残る", () => {
+	const npix = lonLatToNest(139.7, 35.6, 4), near = around(4, npix), small = ring(139.7, 35.6, 0.5); assert.deepEqual(near(small, true), [small]);
+	assert.deepEqual(near(ring(-40, -20, 5), true), []); const [w] = near(ring(139.7, 35.6, 40, 720), true); assert.ok(w.length >= 6); for (let i = 0; i < w.length; i += 2) assert.ok(Math.abs(w[i] - 139.7) < 12 && Math.abs(w[i + 1] - 35.6) < 10, `${w[i]}, ${w[i + 1]}`);
+	const line = new Float64Array(722); for (let i = 0; i < 361; i++) { line[2 * i] = i - 180; line[2 * i + 1] = 35.6; } const l = near(line, false); assert.equal(l.length, 1); assert.ok(l[0].length < 40 && l[0].some((v, i) => !(i % 2) && Math.abs(v - 140) < 1));
+});
+test("大きい面をどのタイルの周りに切っても、タイルの真ん中が内か外かは変わらない", () => {
+	const D = Math.PI / 180, vec = (a, b) => [Math.cos(b * D) * Math.cos(a * D), Math.cos(b * D) * Math.sin(a * D), Math.sin(b * D)], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit = a => a.map(v => v / Math.hypot(...a));
+	const pole = []; for (let a = -180; a <= 180; a += 2) pole.push(a, -70 + 5 * Math.sin(a * D * 3)); for (let b = -70; b >= -90; b -= 2) pole.push(180, b); for (let a = 180; a >= -180; a -= 2) pole.push(a, -90); for (let b = -90; b <= -70; b += 2) pole.push(-180, b);
+	/** 球の上の丸（中心と半径）と、極を囲む面 */
+	const disc = (lon, lat, r) => { const c = vec(lon, lat), e = unit(cross([0, 0, 1], c)), n = cross(c, e), p = new Float64Array(1440); for (let i = 0; i < 720; i++) { const a = i / 2 * D, v = c.map((q, k) => q * Math.cos(r * D) + (e[k] * Math.cos(a) + n[k] * Math.sin(a)) * Math.sin(r * D)); p[2 * i] = Math.atan2(v[1], v[0]) / D; p[2 * i + 1] = Math.asin(v[2]) / D; } return [p, (a, b) => Math.acos(dot(vec(a, b), c)) / D - r]; };
+	const areas = [[new Float64Array(pole), (a, b) => b + 70 - 5 * Math.sin(a * D * 3)], ...[[100, 60, 40], [-100, 50, 25], [20, 5, 35], [135, -25, 18], [-60, -15, 60], [0, 90, 30], [170, 60, 50]].map(a => disc(...a))];
+	for (const order of [1, 2, 3]) for (let npix = 0; npix < 12 * 4 ** order; npix += 1) { const near = around(order, npix), [lon, lat] = tilePoint(order, npix)(0.5, 0.5), c = vec(lon, lat), e = unit(cross([0, 0, 1], c)), n = cross(c, e);
+		areas.forEach(([ring, gap], k) => { const g = gap(lon, lat); if (Math.abs(g) < 1) return; let inside = false;
+			for (const p of near(ring, true)) { const q = []; for (let i = 0; i < p.length; i += 2) { const v = vec(p[i], p[i + 1]), z = dot(v, c); assert.ok(z > 0, "on the near side"); q.push([dot(v, e) / z, dot(v, n) / z]); } for (let i = 0, j = q.length - 1; i < q.length; j = i++) if (q[i][1] > 0 !== q[j][1] > 0 && 0 < (q[j][0] - q[i][0]) * -q[i][1] / (q[j][1] - q[i][1]) + q[i][0]) inside = !inside; }
+			assert.equal(inside, g < 0, `area ${k}, tile ${order}/${npix} at ${lon}, ${lat}`); }); }
+});
+test("範囲に寄る視点と、開ける名前", () => {
+	const v = fit([139, 35, 140, 36], 1000, 800); assert.deepEqual([v.lon, v.lat], [139.5, 35.5]); assert.ok(v.zoom > 8 && v.zoom < 10, String(v.zoom)); assert.equal(fit([0, 0, 0, 0], 1000, 800).zoom, 17); assert.equal(fit([-180, -90, 180, 90], 1000, 800).zoom, 3.6);
+	for (const n of ["a.GeoJSON", "b.zip", "c.kml", "d.geojson.gz", "e.geopbf"]) assert.ok(KINDS.test(n), n); for (const n of ["a.tif", "b.las", "c.glb"]) assert.ok(!KINDS.test(n), n);
+});

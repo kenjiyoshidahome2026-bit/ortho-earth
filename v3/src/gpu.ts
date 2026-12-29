@@ -22,7 +22,7 @@ import type { Patch, SunWindow } from "./shadow.ts";
 import { BUILDING as TONE, BUILDINGS, ROADS, SHADOW } from "./style.ts";
 
 export interface Drawable { center: V3; bytes: number; destroy(): void }
-export interface GroundMesh extends Drawable { vertices: GPUBuffer; group: GPUBindGroup; lines: { buffer: GPUBuffer; ranges: [number, number][] } | null }
+export interface GroundMesh extends Drawable { vertices: GPUBuffer; group: GPUBindGroup; lines: { buffer: GPUBuffer; ranges: [number, number][] } | null; /** 重ねるデータの絵を外す */ plain(): void }
 /** 届いた時刻（performance.now()）から短い間に背が伸びる */
 interface Standing extends Drawable { born: number }
 export interface PropMesh extends Standing { items: GPUBuffer; ranges: [number, number][]; wires: GPUBuffer | null }
@@ -250,8 +250,9 @@ export class Gpu {
 		device.queue.writeTexture({ texture: slope }, g.slope.data as BufferSource, { bytesPerRow: g.slope.size * 4 }, [g.slope.size, g.slope.size]);
 		this.shrink(enc, tex); this.shrink(enc, slope); device.queue.submit([enc.finish()]);
 		const lines = g.lines && { buffer: this.buffer(g.lines.segments, GPUBufferUsage.VERTEX), ranges: g.lines.ranges };
-		const group = device.createBindGroup({ layout: this.picLayout, entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: this.smooth }, { binding: 2, resource: slope.createView() }, { binding: 3, resource: (photo ?? this.clear).createView() }, { binding: 4, resource: (over ?? this.clear).createView() }] });
-		return { center, vertices, group, lines, bytes: vertices.size + (lines?.buffer.size ?? 0) + (TEX * TEX * (1 + +!!photo + +!!over) + g.slope.size ** 2) * 4 * 4 / 3, destroy() { vertices.destroy(); lines?.buffer.destroy(); tex.destroy(); photo?.destroy(); over?.destroy(); slope.destroy(); } };
+		const bind = (data: GPUTexture) => device.createBindGroup({ layout: this.picLayout, entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: this.smooth }, { binding: 2, resource: slope.createView() }, { binding: 3, resource: (photo ?? this.clear).createView() }, { binding: 4, resource: data.createView() }] });
+		const { clear } = this;
+		return { center, vertices, group: bind(over ?? this.clear), lines, plain() { if (over) this.group = bind(clear); }, bytes: vertices.size + (lines?.buffer.size ?? 0) + (TEX * TEX * (1 + +!!photo + +!!over) + g.slope.size ** 2) * 4 * 4 / 3, destroy() { vertices.destroy(); lines?.buffer.destroy(); tex.destroy(); photo?.destroy(); over?.destroy(); slope.destroy(); } };
 	}
 	addBuildings(center: V3, b: Buildings): BuildingMesh {
 		const vertices = this.buffer(b.vertices, GPUBufferUsage.VERTEX), indices = this.buffer(b.indices, GPUBufferUsage.INDEX);

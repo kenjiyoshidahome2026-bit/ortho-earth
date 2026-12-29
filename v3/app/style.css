@@ -75,6 +75,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #settings [role="switch"]:checked::after { inset-inline-start: 20px; }
 #settings .notes summary { padding: 2px 0 8px; color: var(--dim); font-size: 13px; cursor: pointer; }
 #settings .notes p { margin: 0 0 10px; color: var(--dim); font-size: 12px; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
+#files { display: grid; gap: 8px; margin-top: 8px; }
+#files button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dropzone { position: fixed; inset: 12px; z-index: 3; display: grid; place-items: center; border: 2px dashed #fff; border-radius: 12px; background: rgba(20, 28, 40, .4); color: #fff; font-size: 16px; font-weight: 600; pointer-events: none; }
+#dropzone[hidden] { display: none; }
 #keep { width: 100%; margin-top: 8px; }
 #help { margin-top: 10px; border-top: 1px solid var(--border); }
 #help summary { padding: 10px 0 6px; font-weight: 600; cursor: pointer; }

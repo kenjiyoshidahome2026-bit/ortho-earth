@@ -24,10 +24,13 @@ class Reader {
 	/** 欄を順に渡す。fn が読まなかった欄は飛ばす */
 	each(fn: (tag: number, r: Reader) => void): void {
 		while (this.pos < this.end) {
-			const k = this.varint(), wire = k % 8, at = this.pos; fn(Math.floor(k / 8), this); if (this.pos !== at) continue;
-			if (wire === 0) this.varint(); else if (wire === 1) this.pos += 8; else if (wire === 2) this.sub(); else if (wire === 5) this.pos += 4; else throw new Error("this is not a GeoPBF");
+			const k = this.varint(), wire = k % 8, at = this.pos; this.wire = wire; fn(Math.floor(k / 8), this); if (this.pos !== at) continue;
+			this.skip();
 		}
 	}
+	private wire = 2;
+	/** 今の欄を飛ばす */
+	skip(): void { const { wire } = this; if (wire === 0) this.varint(); else if (wire === 1) this.pos += 8; else if (wire === 2) this.sub(); else if (wire === 5) this.pos += 4; else throw new Error("this is not a GeoPBF"); }
 	double(): number { const v = new DataView(this.b.buffer, this.b.byteOffset + this.pos, 8).getFloat64(0, true); this.pos += 8; return v; }
 }
 /** 属性の値。色・絵・関数などは描くのに要らない＝undefined */
@@ -54,17 +57,32 @@ function geometry(r: Reader, scale: number, out: Shape[], props: Shape["props"])
 	else take(list.length / 2);
 	out.push({ type: kind < 2 ? 0 : kind < 4 ? 1 : 2, parts, props });
 }
-/** only＝読む属性（1 つだけ・字の復号が重いので）。無ければ全部 */
-export function readGeoPBF(b: Uint8Array, only?: string): Shape[] {
+/** 地物 1 つの範囲（欄の印から終わりまで）と形 */
+export interface Piece { from: number; to: number; shapes: Shape[] }
+/** only＝読む属性（1 つだけ・字の復号が重いので）。無ければ全部。each＝地物ごとに受け取る */
+export function readGeoPBF(b: Uint8Array, only?: string, each?: (p: Piece) => void): Shape[] {
 	const keys: string[] = [], out: Shape[] = []; let scale = 1e6;
-	const feature = (r: Reader): void => {
-		const shapes: Reader[] = [], values: Reader[] = []; let index: number[] = [];
+	const feature = (r: Reader): Shape[] => {
+		const shapes: Reader[] = [], values: Reader[] = [], got: Shape[] = []; let index: number[] = [];
 		r.each((tag, q) => { if (tag === 7) shapes.push(q.sub()); else if (tag === 11) values.push(q.sub()); else if (tag === 12) index = q.sub().list(); });
-		const props: Shape["props"] = {}; index.forEach((k, i) => { if (!values[i] || only !== undefined && keys[k] !== only) return; const v = value(values[i]); if (v !== undefined) props[keys[k]] = v; }); for (const g of shapes) geometry(g, scale, out, props);
+		const props: Shape["props"] = {}; index.forEach((k, i) => { if (!values[i] || only !== undefined && keys[k] !== only) return; const v = value(values[i]); if (v !== undefined) props[keys[k]] = v; }); for (const g of shapes) geometry(g, scale, got, props); return got;
 	};
 	new Reader(b).each((tag, r) => {
 		if (tag === 2) keys.push(text.decode(r.sub().bytes())); else if (tag === 3) scale = 10 ** r.varint();
-		else if (tag === 5) r.sub().each((t, q) => { if (t === 6) feature(q.sub()); });
+		else if (tag === 5) r.sub().each((t, q) => { if (t !== 6) return; const from = q.pos - 1, shapes = feature(q.sub()); if (each) each({ from, to: q.pos, shapes }); else for (const s of shapes) out.push(s); });
 	});
 	return out;
+}
+/** 地物の並びより前（名前・キー・精度など） */
+export function headOf(b: Uint8Array): Uint8Array { const r = new Reader(b), out: Uint8Array[] = []; let at = 0; r.each((tag, q) => { q.skip(); if (tag !== 5) out.push(b.subarray(at, q.pos)); at = q.pos; }); return join(out); }
+const join = (l: Uint8Array[]): Uint8Array => { const out = new Uint8Array(l.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of l) { out.set(p, at); at += p.length; } return out; };
+const varint = (v: number, out: number[]): void => { while (v > 127) { out.push(v % 128 + 128); v = Math.floor(v / 128); } out.push(v); };
+const field = (tag: number, body: Uint8Array): Uint8Array => { const h: number[] = [tag * 8 + 2]; varint(body.length, h); return join([new Uint8Array(h), body]); };
+/** 頭と、地物の範囲を写した物から、1 つの GeoPBF を作る */
+export const buildGeoPBF = (head: Uint8Array, features: Uint8Array): Uint8Array => join([head, field(5, features)]);
+/** 形だけの地物 1 つ（引いた時の間引いた形を書く）。精度は小数 6 桁 */
+export function writeShape({ type, parts }: Pick<Shape, "type" | "parts">): Uint8Array {
+	const nums: number[] = [], sizes: number[] = [];
+	for (const p of parts) { let x = 0, y = 0; varint(p.length / 2, sizes); for (let i = 0; i < p.length; i += 2) { const a = Math.round(p[i] * 1e6), b = Math.round(p[i + 1] * 1e6); for (const d of [a - x, b - y]) varint(d < 0 ? -2 * d - 1 : 2 * d, nums); x = a; y = b; } }
+	return field(6, field(7, join([new Uint8Array([8 * 8, type === 0 ? 1 : type === 1 ? 3 : 4]), ...type ? [field(9, new Uint8Array(sizes))] : [], field(10, new Uint8Array(nums))])));
 }
