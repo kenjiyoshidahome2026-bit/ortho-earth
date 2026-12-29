@@ -1,11 +1,11 @@
 // 別の標高データ（?dem=）を、本物の頁と WebGPU で：作り物の山を、XYZ・PMTiles・quantized-mesh で。node tests/relief.mjs（npm run demo の後に）。絵は tests/shots/
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
-import { createRequire } from "node:module";
 import { createServer } from "vite";
 import { encodeQuantizedMesh } from "../../packages/ortho-core/src/qmesh.ts";
 import { png, pmtiles } from "./make-tiles.mjs";
-const { chromium } = createRequire(import.meta.url)("playwright"), out = new URL("./shots/", import.meta.url); mkdirSync(out, { recursive: true });
+import { chromium } from "playwright";
+const out = new URL("./shots/", import.meta.url); mkdirSync(out, { recursive: true });
 const server = await (await createServer({ root: new URL("..", import.meta.url).pathname, logLevel: "error", server: { port: 0 } })).listen(), browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"] });
 const lonOf = x => x * 360 - 180, latOf = y => Math.atan(Math.sinh((0.5 - y) * 2 * Math.PI)) * 180 / Math.PI, IN = [139.6, 35.55, 139.9, 35.8], inside = (lon, lat) => lon > IN[0] && lon < IN[2] && lat > IN[1] && lat < IN[3];
 const hill = (lon, lat) => 900 + 700 * Math.sin(lon * 60) * Math.cos(lat * 70), rgb = h => { const v = Math.round((h + 32768) * 256); return [v >> 16 & 255, v >> 8 & 255, v & 255, 255]; };

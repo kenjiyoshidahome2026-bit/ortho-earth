@@ -1,7 +1,6 @@
 // 開いたファイルを、本物の頁と WebGPU で：形式ごとに落として、描けた画素を見る。node tests/drop.mjs（npm run demo の後に）。絵は tests/shots/
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { createServer } from "vite";
 import { crsFromWKT } from "geopbf/proj";
 import { epsgToWKT } from "geopbf/epsg";
@@ -13,21 +12,24 @@ import { b3dm, meta, tileset } from "./make-traits.mjs";
 import { FILES, ply } from "./make-splats.mjs";
 import { nc, zarr } from "./make-grid.mjs";
 import { around, BOX, boxMvt, boxTile, geotiff, mbtiles, png, pmtiles, worldColor, worldTile, zip } from "./make-tiles.mjs";
-const { chromium } = createRequire(import.meta.url)("playwright"), out = new URL("./shots/", import.meta.url); mkdirSync(out, { recursive: true });
-const server = await (await createServer({ root: new URL("..", import.meta.url).pathname, logLevel: "error", server: { port: 0 } })).listen(), browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"] });
+import { chromium } from "playwright";
+const out = new URL("./shots/", import.meta.url); mkdirSync(out, { recursive: true });
+const server = await (await createServer({ root: new URL("..", import.meta.url).pathname, logLevel: "error", server: { port: 0 } })).listen(), /* WebAssemblyTrapHandler を切る＝画面の無い Chromium（headless shell）は、wasm の範囲外の読み書きを例外にできずに頁ごと落ちる。切れば、普通のブラウザと同じ例外になる */ browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--disable-features=WebAssemblyTrapHandler"] });
 const FIX = new URL("../../packages/geopbf/tests/fixtures/", import.meta.url), fixture = p => readFileSync(new URL(p, FIX)).toString("base64"); let failed = 0;
 const kml = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>A</name><Polygon><outerBoundaryIs><LinearRing><coordinates>139.7,35.64 139.8,35.64 139.8,35.72 139.7,35.72 139.7,35.64</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>`;
 try {
-	const page = await browser.newPage({ viewport: { width: 960, height: 640 } }); page.on("pageerror", e => { failed++; console.log("  page error:", e.message); }); page.on("console", m => { if (m.type() === "error") console.log("  page:", m.text().slice(0, 200)); });
-	await page.route("**/drop.html", r => r.fulfill({ contentType: "text/html", body: `<!doctype html><base href="/"><link rel="stylesheet" href="/app/style.css"><div id="globe" style="width:960px;height:640px"></div><section id="files"></section><div id="touched" hidden></div><script type="module">
+	// 頁は作り直せる：1 つの段で頁が落ちても、残りの段は新しい頁で続ける（頁をまたぐ決まり＝route は context に置く）
+	const ctx = await browser.newContext({ viewport: { width: 960, height: 640 } }); let page, crashed = false;
+	const boot = async () => { await page?.close().catch(() => {}); crashed = false; page = await ctx.newPage(); page.on("crash", () => { crashed = true; }); page.on("pageerror", e => { failed++; console.log("  page error:", e.message); }); page.on("console", m => { if (m.type() === "error") console.log("  page:", m.text().slice(0, 200)); }); await page.goto(server.resolvedUrls.local[0] + "drop.html"); await page.waitForFunction(() => window.up, null, { timeout: 40000 }); };
+	await ctx.route("**/drop.html", r => r.fulfill({ contentType: "text/html", body: `<!doctype html><base href="/"><link rel="stylesheet" href="/app/style.css"><div id="globe" style="width:960px;height:640px"></div><section id="files"></section><div id="touched" hidden></div><script type="module">
 		import { createGlobe, folder } from "/src/globe.ts"; import { buildDrop } from "/drop/zone.ts"; import { buildCard } from "/drop/card.ts"; import { createGeopbf } from "/node_modules/geopbf/dist/index.js"; window.said = [];
 		window.globe = await createGlobe({ target: document.getElementById("globe"), sources: { ...folder("/demo/"), world: "/world/" }, light: false, lang: "en", present: false, pixelRatio: 1 }); buildCard(document.getElementById("touched"), globe, "en"); window.openers = buildDrop(document.getElementById("files"), globe, "en", s => said.push(s), () => {});
 		window.b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)); window.make = createGeopbf();
 		window.drop = async (name, body) => { said.length = 0; const d = new DataTransfer(); d.items.add(new File([body], name)); for (const k of ["dragenter", "dragover", "drop"]) document.body.dispatchEvent(new DragEvent(k, { bubbles: true, cancelable: true, dataTransfer: d, clientX: 480, clientY: 320 })); while (!said.some(s => /features|map tiles|a picture on|a 3D model|a point cloud|Gaussian splat|a 3D grid|a show in|not open/.test(s))) await new Promise(r => setTimeout(r, 50)); return said.at(-1); };
 		window.at = async (lon, lat, zoom) => { globe.jumpTo({ lon, lat, zoom, pitch: 0, bearing: 0 }); window.last = await globe.snapshot({ labels: false }); const [x, y] = globe.project([lon, lat]); return [...last.getContext("2d").getImageData(Math.round(x), Math.round(y), 1, 1).data]; }; window.up = true;
 	</script>` }));
-	await page.goto(server.resolvedUrls.local[0] + "drop.html"); await page.waitForFunction(() => window.up, null, { timeout: 40000 });
-	const red = async (lon, lat, zoom) => { const c = await page.evaluate(([a, b, z]) => at(a, b, z), [lon, lat, zoom]); return c[0] > c[2] + 45; }, only = process.argv[2]?.split(","), step = async (name, f) => { if (only && !only.some(o => name.startsWith(o))) return; const t = Date.now(); try { await f(); console.log(name.padEnd(10), "ok", Date.now() - t, "ms"); } catch (e) { failed++; console.log(name.padEnd(10), "FAILED", e.message); } }, shot = async n => writeFileSync(new URL(n + ".png", out), Buffer.from((await page.evaluate(() => last.toDataURL())).split(",")[1], "base64"));
+	await boot();
+	const red = async (lon, lat, zoom) => { const c = await page.evaluate(([a, b, z]) => at(a, b, z), [lon, lat, zoom]); return c[0] > c[2] + 45; }, only = process.argv[2]?.split(","), step = async (name, f) => { if (only && !only.some(o => name.startsWith(o))) return; const t = Date.now(); try { await f(); console.log(name.padEnd(10), "ok", Date.now() - t, "ms"); } catch (e) { failed++; console.log(name.padEnd(10), "FAILED", e.message); } if (crashed || page.isClosed()) { console.log("  the page crashed: opening a new one"); await boot(); } }, shot = async n => writeFileSync(new URL(n + ".png", out), Buffer.from((await page.evaluate(() => last.toDataURL())).split(",")[1], "base64"));
 	const inside = async (name, n) => { assert.match(await page.evaluate(() => said.at(-1)), new RegExp(`: ${n} features`), name); assert.ok(await red(139.75, 35.68, 11), "inside"); assert.ok(!await red(139.85, 35.68, 11), "outside"); };
 	await step("kml", async () => { await page.evaluate(k => drop("a.kml", k), kml); await inside("kml", 1); const l = await page.evaluate(() => globe.local.bounds); assert.deepEqual(l.map(v => +v.toFixed(4)), [139.7, 35.64, 139.8, 35.72]); await shot("drop-kml"); });
 	const made = { "a.geojson": "geojsonFile", "a.topojson": "topojsonFile", "a.zip": "shapeFile", "a.kmz": "kmzFile", "a.gml": "gmlFile", "a.fgb": "fgbFile", "a.czml": "czmlFile" };

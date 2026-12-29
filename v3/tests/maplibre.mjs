@@ -1,9 +1,9 @@
 // MapLibre 風の口を、本物のブラウザで動かす（地図の絵は出さず、重ねた層・出来事・目印を見る）。node tests/maplibre.mjs
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { createServer } from "vite";
-const { chromium } = createRequire(import.meta.url)("playwright"), server = await (await createServer({ root: new URL("..", import.meta.url).pathname, logLevel: "error", server: { port: 0 } })).listen();
+import { chromium } from "playwright";
+const server = await (await createServer({ root: new URL("..", import.meta.url).pathname, logLevel: "error", server: { port: 0 } })).listen();
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"] }); let failed = 0;
 try {
 	const page = await browser.newPage({ viewport: { width: 800, height: 600 } }), wrong = []; page.on("pageerror", e => { failed++; console.log("  page error:", e.message); });
@@ -38,7 +38,7 @@ try {
 	await step("marker", async () => {
 		await page.evaluate(() => { map.jumpTo({ center: [140, 36], zoom: 4 }); window.pin = new maplibregl.Marker({ draggable: true }).setLngLat([140, 36]).setPopup(new maplibregl.Popup().setText("<b>here</b>")).addTo(map); window.far = new maplibregl.Marker().setLngLat([-40, -36]).addTo(map); map.addControl(new maplibregl.NavigationControl()); }); await frame();
 		const box = await page.locator(".maplibregl-marker").first().boundingBox(); near(box.x + box.width / 2, 400, 1, "x"); near(box.y + box.height, 300, 1.5, "y"); assert.equal(await page.evaluate(() => far.getElement().style.visibility), "hidden");
-		writeFileSync(new URL("./shots/maplibre.png", import.meta.url), await page.screenshot().catch(() => Buffer.alloc(0)));
+		mkdirSync(new URL("./shots/", import.meta.url), { recursive: true }); writeFileSync(new URL("./shots/maplibre.png", import.meta.url), await page.screenshot().catch(() => Buffer.alloc(0)));
 		await page.mouse.click(400, 280); assert.equal(await page.locator(".maplibregl-popup-content").innerText().then(s => s.replace(/\s*×$/, "")), "<b>here</b>"); await page.mouse.click(100, 500); assert.equal(await page.locator(".maplibregl-popup").count(), 0, "a click on the map closes it");
 		await page.mouse.move(400, 280); await page.mouse.down(); await page.mouse.move(500, 200, { steps: 4 }); await page.mouse.up(); const s = await page.evaluate(() => map.project(pin.getLngLat())); near(s.x, 500, 1, "dragged x"); near(s.y, 220, 1, "dragged y"); near(await page.evaluate(() => map.getCenter().lng), 140, 1e-6, "the map stays");
 		await page.click(".maplibregl-ctrl-zoom-in"); await page.waitForFunction(() => map.getZoom() > 4.99); await page.evaluate(() => map.remove()); assert.equal(await page.evaluate(() => document.getElementById("map").querySelectorAll("canvas, .maplibregl-marker, .maplibregl-ctrl").length), 0, "nothing is left");
