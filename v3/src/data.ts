@@ -5,6 +5,7 @@ import { cellOf } from "equaltiles";
 import { PMTiles, openBundle } from "equaltiles/reader";
 import type { Bundle } from "equaltiles/reader";
 import { clamp } from "./math.ts";
+import { decodeMvt } from "./mvt.ts";
 import type { Sources } from "./sources.ts";
 
 /** 地物：座標はタイルの中の 0〜1（y は上向き） */
@@ -107,7 +108,7 @@ class Vectors {
 	private tiles: Lru<Tile | null>;
 	constructor(bundle: Bundle, keep: number) { this.bundle = bundle; this.tiles = new Lru(keep); }
 	tile(order: number, npix: number): Promise<Tile | null> {
-		return this.tiles.get(order + "/" + npix, async () => { const b = await this.bundle.tile(order, npix); return b && decode(b); });
+		return this.tiles.get(order + "/" + npix, async () => { const b = await this.bundle.tile(order, npix); return b && decode(b, this.bundle.catalog.format === "mvt"); });
 	}
 	/** order 以下で束が持つ段（細かい順） */
 	orders(order: number): number[] { return this.bundle.orders.filter(k => k <= order).reverse(); }
@@ -299,12 +300,12 @@ export class Heights {
 }
 const weights = (f: number): [number, number, number] => [(0.5 - f) ** 2 / 2, 0.75 - f * f, (0.5 + f) ** 2 / 2];
 
-/** MLT → 層 */
-export function decode(bytes: Uint8Array): Tile {
+/** タイル（MLT。mvt＝目録が MVT と書く束）→ 層 */
+export function decode(bytes: Uint8Array, mvt = false): Tile {
 	const out: Tile = new Map();
-	for (const table of decodeTile(bytes, undefined, true, true)) {
+	for (const table of mvt ? decodeMvt(bytes) : decodeTile(bytes, undefined, true, true)) {
 		const ext = table.extent || 4096, layer: Layer = { features: [], meshes: [] };
-		if (!readMeshes(table, ext, layer.meshes)) for (const f of table.getFeatures()) {
+		if (mvt || !readMeshes(table, ext, layer.meshes)) for (const f of table.getFeatures()) {
 			const parts: Float32Array[] = [], box: Feature["box"] = [Infinity, Infinity, -Infinity, -Infinity];
 			for (const ring of f.geometry.coordinates as { x: number; y: number }[][]) {
 				const a = new Float32Array(ring.length * 2);

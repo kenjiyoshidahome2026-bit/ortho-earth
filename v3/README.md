@@ -45,7 +45,7 @@ globe.ts   口・1 コマの流れ       input.ts   操作        labels.ts  地
 camera.ts  視点・飛び方           chart.ts   平らな世界地図の図法
 tiles.ts   どのタイルを描き、どの順に頼むか
 gpu.ts / shaders.ts  描く（地面・道・建物・木と鉄塔・電線・空）
-worker.ts → data.ts  束を読む → ground.ts  地面の網と地図の絵 / lines.ts  道 / buildings.ts  建物の網 / props.ts  木・鉄塔・電線
+worker.ts → data.ts  束を読む（MLT。小さな直しの束の MVT は mvt.ts）→ ground.ts  地面の網と地図の絵 / lines.ts  道 / buildings.ts  建物の網 / props.ts  木・鉄塔・電線
           → overlay.ts  重ねるデータの絵（geopbf.ts が読む）
 app/hud.ts 出典とスケール（頁の側）
 app/settings.ts 設定の画面と操作法（Esc）
