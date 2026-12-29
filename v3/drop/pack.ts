@@ -18,7 +18,7 @@ const LEVELS: [upTo: number, step: number][] = [[3, 0.012], [6, 0.0015]];
 const ORDER = 8;
 
 /** 開ける物（名前の終わり）。.gz も可 */
-export const KINDS = /\.(geojson|json|topojson|ndjson|geojsonl|geojsons|jsonl|zip|kml|kmz|gpx|czml|gml|xml|fgb|gpkg|parquet|geoparquet|csv|tsv|xlsx|dxf|sqlite|sqlite3|spatialite|db|geopbf|pbf|scenes)(\.gz)?$|\.(pmtiles|mbtiles|tiff?|png|jpe?g|webp|gif|avif|glb|gltf|la[sz]|ply|splat|spz|ksplat|sog)$/i;
+export const KINDS = /\.(geojson|json|topojson|ndjson|geojsonl|geojsons|jsonl|zip|kml|kmz|gpx|czml|gml|xml|fgb|gpkg|parquet|geoparquet|csv|tsv|xlsx|dxf|sqlite|sqlite3|spatialite|db|geopbf|pbf|scenes)(\.gz)?$|\.(pmtiles|mbtiles|tiff?|png|jpe?g|webp|gif|avif|glb|gltf|la[sz]|ply|splat|spz|ksplat|sog|nc|nc3|cdf)$/i;
 /** 前に残した点から step より離れた点だけを残す。小さい輪も、3 点は残す */
 export function thin(p: Float64Array, step: number, ring: boolean): Float64Array {
 	const n = p.length / 2, least = ring ? 3 : 2; if (n <= least) return p;

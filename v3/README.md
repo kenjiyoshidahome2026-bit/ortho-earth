@@ -205,6 +205,15 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - worker が、地面の 1 枚ごとに 129 × 129 の格子へ引き直す（`src/relief.ts`）。quantized-mesh はタイルごとに 128 × 128 の画素へ焼いてから、同じ道を通る（`src/qmesh.ts`）。無いタイルは 3 段粗い所まで探す。
 - v2 に在って、まだ無い物：Cesium ion の鍵で開く口、高さの誇張、`&demdtm=1`（V3 では何も変わらないので読まない）。
 
+### 格子データ（ボクセル）
+
+- NetCDF（`.nc`・classic の CDF-1/2/5）を落とすか `?g=` で開く。Zarr（v2・v3）は `?g=https://…/名前.zarr`。3D Tiles の中の格子（`EXT_primitive_voxels`・`3DTILES_content_voxels`、箱・経緯度・円柱）も描く。開けるのは点群などと合わせて 1 つ。
+- 描き方は 3 つ：霧（値を濃さに）・升・等しい値の面。設定の「ファイル」の下で、描き方と変数を選ぶ。時刻の軸があれば、下の再生の棒で動く。押すと、当たった所の値の札が出る。
+- URL：`&variable=` `&render=volume|blocks|iso` `&opacity=` `&colormap=` `&threshold=` `&clip=`（6 つの 0〜1） `&frames=0,24` `&range=` `&heights=`（下と上の m）。名前は v2 と同じ。
+- 気圧の面は標準大気の高さに直す。間が不ぞろいな高さは、等しい間に引き直す。大きい格子は、長い軸から半分に間引く。
+- 読めない物（v2 も同じ）：NetCDF-4（HDF5）、blosc で縮めた Zarr、`.vox`・`.npy`。
+- 読み手は `drop/grid-files.ts`、描き方は `drop/grid-draw.ts`（地図を描き終えた絵の上に、奥行きを見ながら重ねる）、画面との間は `drop/voxels.ts`。初めて開いた時に読み込む。
+
 ### 外の地図の style（`?style=`）
 
 - `?style=<MapLibre の style.json の URL>`（https だけ）で、V3 の地図の代わりにその地図を描く。視点が URL に無ければ、style の `center`・`zoom` へ行く。閉じるボタンか設定の画面で、いつもの地図に戻る。メルカトルのタイルと同じ 1 つの席を使う（同時に 1 つだけ）。
