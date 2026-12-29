@@ -28,6 +28,7 @@ struct Frame {
 	sunZ: vec4f,         // 同じく奥行き（0＝太陽の側）
 	sunFar: vec4f,       // 手前 → 遠くの 1 枚の倍率と、ずれ（0＝遠くは無い）
 	shade: vec4f,        // x＝0 なら影の絵は無い・yz＝手前と遠くの、影の絵の 1 画素 m・w＝1 なら縁をなめらかに（止まっている時）
+	skin: array<vec4f, 7>,   // 配色テーマ（themes.ts の skinOf）：0＝陸・w＝1 なら塗り替える／1＝水・w＝等高線の濃さ／2＝緑・w＝夜の暗さ／3＝等高線・w＝陰影の濃さ／4＝高い所・w＝1 m ごとの濃さ／5＝空に掛ける色・w＝寄せ切る高さ m／6＝木に掛ける色
 };
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var lampSmp: sampler;
@@ -51,7 +52,8 @@ fn lamp(soft: f32, sun: f32, p: vec3f) -> vec3f {
 	let s = height(p); let w = golden(s); return soft * mix(vec3f(1.0), vec3f(${GOLDEN.wall.join(", ")}), w) + sun * mix(direct(s), 1.0, dusk(p)) * mix(vec3f(1.0), vec3f(${GOLDEN.beam.join(", ")}), w);
 }
 // 空の色：視線がいちばん地面に近づく所の高さで決まる。宇宙から見れば縁の青い光、地上から見れば地平線の白い空
-fn sky(d: vec3f) -> vec3f {
+fn sky(d: vec3f) -> vec3f { return heaven(d) * mix(vec3f(1.0), F.skin[5].rgb, F.space.y); }
+fn heaven(d: vec3f) -> vec3f {
 	let b = dot(F.eye.xyz, d); let r = 1.0 + F.eye.w / R;
 	let far = mix(mix(vec3f(0.031, 0.043, 0.086), vec3f(0.008, 0.010, 0.020), F.space.x), ${hex(FLAT_BACK)}, F.chart.w);
 	if (F.space.y <= 0.0) { return far; }
@@ -68,7 +70,7 @@ fn sky(d: vec3f) -> vec3f {
 // 太陽光の明るさ：夜の側の底から、太陽高度 24 度で全開まで
 fn sunlight(n: vec3f, s: vec3f) -> f32 { return mix(F.space.w, 1.0, clamp(dot(n, s) * ${LIGHT.gain}, 0.0, 1.0)); }
 // 地図の夜：0＝昼・1＝夜。暗い紺へ沈めるが、道と家並みは読める明るさに留める
-fn dusk(p: vec3f) -> f32 { return F.light.w * (1.0 - smoothstep(${NIGHT.dusk[0].toFixed(2)}, ${NIGHT.dusk[1].toFixed(2)}, dot(normalize(p + F.home.xyz), F.light.xyz))); }
+fn dusk(p: vec3f) -> f32 { return F.light.w * F.skin[2].w * (1.0 - smoothstep(${NIGHT.dusk[0].toFixed(2)}, ${NIGHT.dusk[1].toFixed(2)}, dot(normalize(p + F.home.xyz), F.light.xyz))); }
 fn dim(c: vec3f) -> vec3f { return mix(vec3f(dot(c, vec3f(0.30, 0.59, 0.11))), c, 0.75) * vec3f(0.20, 0.235, 0.34); }
 // 真上から見た鉄塔と電線は、高さを畳んだ平面図＝地面や建物に隠れないよう手前に出す
 fn flat_front() -> f32 { return mix(1.4, 1.0, F.grow.y); }
@@ -107,6 +109,8 @@ const fade = ([[a, p], [b, q]]: Stops): string => `mix(${p.toFixed(3)}, ${q.toFi
 const SHADE_BASE = 1.875 - SHADE * 1.75, SHADE_DIR = `vec2f(${Math.sin(SHADE_FROM * Math.PI / 180).toFixed(5)}, ${Math.cos(SHADE_FROM * Math.PI / 180).toFixed(5)})`;
 const ink = ([r, g, b, a]: readonly [number, number, number, number]): string => `vec4f(${[r / 255 * a, g / 255 * a, b / 255 * a, a].map(v => v.toFixed(4)).join(", ")})`;
 const SHADE_INK = { shadow: ink(SHADE_COLORS.shadow), light: ink(SHADE_COLORS.light), accent: ink(SHADE_COLORS.accent) };
+/** 陸と水の色の青さ（b − r）と、陸と水を混ぜた色の緑（g − r）が乗る直線 */
+const D = (c: string, i: number): number => (rgb(c)[i] - rgb(c)[0]) / 255, BLUE = [D(LAND, 2), D(WATER, 2)], TILT = (D(WATER, 1) - D(LAND, 1)) / (BLUE[1] - BLUE[0]), LEAF = D(LAND, 1) - BLUE[0] * TILT;
 export const GROUND = COMMON + ramp("land", RAMP, LAND) + ramp("landNear", RAMP_NEAR, LAND) + ramp("sea", SEA_RAMP, WATER) + /* wgsl */`
 // 北西からの光の陰影（MapLibre の hillshade の standard と同じ式）。引くほど傾きを強める分も、画素ごとの zoom で決まる
 fn steepOther(z: f32) -> f32 { return ${steps(RELIEF_SLOPE)}; }
@@ -136,6 +140,20 @@ fn tint(raw: vec3f, h: f32, z: f32, slope: vec2f) -> vec3f {
 	let wet = mix(vec3f(1.0), sea(min(h, 0.0)), ${fade(SEA_TINT)});
 	let dry = mix(vec3f(1.0), mix(land(h), landNear(h), smoothstep(${TINT_NEAR_ZOOM - 1}, ${TINT_NEAR_ZOOM + 0.5}, z)), ${fade(TINT)});
 	return mix(shade(land_ * dry, slope * steep(z)), land_ * wet, water);   // 陰影は標高の色の上
+}
+// 配色テーマ：標準の色で描いた絵の「陸・水・緑」の割合を見分け、テーマの色で混ぜ直す。陸と水の境の混ざった画素は、その割合のまま（緑とは見ない）
+fn themed(raw: vec3f, h: f32, slope: vec2f, z: f32) -> vec3f {
+	let blue = raw.b - raw.r; let wet = clamp((blue - ${BLUE[0].toFixed(4)}) / ${(BLUE[1] - BLUE[0]).toFixed(4)}, 0.0, 1.0);
+	let leaf = clamp((raw.g - raw.r - blue * ${TILT.toFixed(4)} - ${(LEAF + 0.004).toFixed(4)}) / 0.05, 0.0, 1.0) * smoothstep(F.more.z, F.more.z + ${GREENS.fade}, z);
+	var c = mix(F.skin[0].rgb, F.skin[2].rgb, leaf); c = mix(c, F.skin[4].rgb, clamp(h, 0.0, F.skin[5].w) * F.skin[4].w);
+	return mix(mix(c, shade(c, slope * steep(z)), F.skin[3].w), F.skin[1].rgb, wet);
+}
+// 等高線：間隔は、画素の zoom が 1 つ引くごとに倍（15 m から）。4 本ごとに濃い線。消える線は少しずつ薄れる。混み過ぎる所（急な崖・遠く）では消す
+fn iso(h: f32, step: f32, gap: f32) -> f32 { let g = h / gap; let w = step / gap; return (1.0 - smoothstep(0.3, 1.1, abs(fract(g + 0.5) - 0.5) / max(w, 1e-6))) * (1.0 - smoothstep(0.12, 0.35, w)); }
+fn contours(raw: vec3f, h: f32, step: f32, z: f32) -> f32 {
+	let x = clamp(14.0 - z, 0.0, 7.0); let n = floor(x); let f = x - n; let gap = 15.0 * exp2(n);
+	let a = max(max(iso(h, step, gap) * 0.45 * (1.0 - f), iso(h, step, gap * 2.0) * 0.45), max(iso(h, step, gap * 4.0) * (0.45 + 0.35 * (1.0 - f)), iso(h, step, gap * 8.0) * 0.8));
+	return a * smoothstep(0.5, 4.0, h) * (1.0 - smoothstep(0.03, 0.10, raw.b - raw.r)) * smoothstep(0.0, 1e-3, step) * smoothstep(6.5, 8.0, z) * (1.0 - smoothstep(17.5, 19.0, z));
 }
 @group(1) @binding(0) var picture: texture_2d<f32>;
 @group(1) @binding(1) var smp: sampler;
@@ -171,7 +189,8 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	}
 	// 何段も粗い下敷きの陰影は、ぼけた染みに見える＝引き伸ばすほど消す
 	slope *= 1.0 - smoothstep(2.0, 6.0, stretch);
-	var c = tint(raw, v.h, z, slope); let sat = F.grow.w;
+	let sat = F.grow.w; var c: vec3f; if (F.skin[0].w > 0.0) { c = themed(raw, v.h, slope, z); } else { c = tint(raw, v.h, z, slope); }
+	if (F.skin[1].w > 0.0) { let dh = length(vec2f(dpdx(v.h), dpdy(v.h))); c = mix(c, F.skin[3].rgb, contours(raw, v.h, dh, z) * F.skin[1].w * (1.0 - sat)); }
 	if (sat > 0.0) { c = mix(c, satellite(raw, textureSample(photo, smp, v.uv), textureSampleLevel(photo, smp, v.uv, 4.0), v.h, slope * steep(z) * 0.5, v.p), sat); }
 	let data = textureSample(over, smp, v.uv) * F.veil.z; c = c * (1.0 - data.a) + data.rgb;   // 陰影は、塗りの下に透けて見える
 	c = mix(mood(c, v.p), c, sat);
@@ -193,11 +212,12 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 export const GROUND_MELT = GROUND.replace("/*TORN*/", "if (abs(v.lon) > 3.1415927) { discard; }").replace("/*MELT*/", "let grain = fract(52.9829189 * fract(dot(floor(v.pos.xy), vec2f(0.06711056, 0.00583715)))); let gone = select((grain + v.fade) < 0.0, (grain - v.fade) >= 0.0, v.fade > 0.0); if (gone) { discard; }");
 /** 道：線分 1 本を、地面に寝かせた両端の丸い帯で描く。番号 k＝種類 ×2（縁なら ＋1）＝instance の頭に積む */
 export const ROAD = COMMON + byRoad("f32", "width", r => steps(r.width)) + byRoad("f32", "extra", r => r.casing ? steps(r.casing.add) : "0.0") + byRoad("f32", "begin", r => r.from.toFixed(1)) + byRoad("f32", "ends", r => (r.to ?? 99).toFixed(1)) + byRoad("f32", "soft", r => (r.soft ?? 1).toFixed(1)) + byRoad("f32", "edged", r => (r.casing?.from ?? 99).toFixed(1)) + byRoad("vec3f", "fill", r => color(r.color)) + byRoad("vec3f", "edge", r => color(r.casing?.color ?? r.color)) + /* wgsl */`
-@group(1) @binding(0) var<uniform> K: vec4u;   // x＝道の種類・y＝縁なら 1
+struct Kind { id: vec4u, /** w＝1 なら、この色で（配色テーマ） */ color: vec4f };
+@group(1) @binding(0) var<uniform> KIND: Kind;   // id.x＝道の種類・y＝縁なら 1
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) @interpolate(flat) size: vec2f, @location(3) @interpolate(flat) run: vec4f, @location(4) lon: f32 };
 fn bore(up: vec3f) -> f32 { return smoothstep(${TUNNEL.steep[0].toFixed(2)}, ${TUNNEL.steep[1].toFixed(2)}, -dot(F.fwd.xyz, up)); }   // 地中のトンネルの濃さ（tunnel.ts の boreFade）
 @vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec4f, @location(4) up0: vec3f) -> V {
-	let ca = chart(a0 + offset.xyz, offset.xyz, offset.w > 2.0); let cb = chart(b0 + offset.xyz, offset.xyz, offset.w > 2.0); let a = ca.xyz; let b = cb.xyz; let up = normalize(mix(up0, -F.fwd.xyz, F.chart.w)); let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
+	let K = KIND.id; let ca = chart(a0 + offset.xyz, offset.xyz, offset.w > 2.0); let cb = chart(b0 + offset.xyz, offset.xyz, offset.w > 2.0); let a = ca.xyz; let b = cb.xyz; let up = normalize(mix(up0, -F.fwd.xyz, F.chart.w)); let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
 	let q = vec2f(f32(i & 1u), f32(i >> 1u)); let end = select(a, b, q.x > 0.5);
 	let far = away(end); let z = F.more.x - log2(far); let px = far / F.more.y;   // px＝この場所の 1 画素（CSS）の m
 	var w = width(K.x, z) * smoothstep(begin(K.x, z) - soft(K.x, z), begin(K.x, z), z) * (1.0 - smoothstep(ends(K.x, z), ends(K.x, z) + 1.0, z));
@@ -218,7 +238,7 @@ fn bore(up: vec3f) -> f32 { return smoothstep(${TUNNEL.steep[0].toFixed(2)}, ${T
 	let q = vec2f(select(0.0, min(v.uv.x, 0.0), v.run.z >= ${ROUND}.0) + select(0.0, max(v.uv.x - v.size.y, 0.0), v.run.w >= ${ROUND}.0), v.uv.y); let d = length(q);
 	let g = select(vec2f(0.0, 1.0), q / d, d > 1e-6); let step = max(length(ux * g.x + vx * g.y), 1e-6);   // 縁の向きに 1 画素（端末）進むと何 m か
 	var cover = clamp(0.5 - (d - v.size.x) / step, 0.0, 1.0) * min(1.0, 2.0 * v.size.x / max(length(vx), 1e-6));
-	var c = select(fill(K.x, 0.0), edge(K.x, 0.0), K.y == 1u);
+	let K = KIND.id; var c = mix(select(fill(K.x, 0.0), edge(K.x, 0.0), K.y == 1u), KIND.color.rgb, KIND.color.w);
 	if (v.run.y > 0.5) {   // トンネル＝薄い点線
 		let period = ${(TUNNEL.on + TUNNEL.off).toFixed(2)} * 2.0 * v.size.x; let t = abs(fract((v.run.x + clamp(v.uv.x, 0.0, v.size.y)) / period) - 0.5) * period;
 		if (v.run.y >= 2.0) { cover *= v.run.y - 2.0; }
@@ -334,7 +354,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n:
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	let n = normalize(v.n); let light = 0.93 + 0.09 * dot(n, F.sun.xyz) + 0.04 * dot(n, F.eye.xyz);
-	let c = mood(v.color.rgb * light, v.p); return vec4f(haze(mix(c, dim(c), dusk(v.p)), v.p), 1.0);
+	let c = mood(v.color.rgb * F.skin[6].rgb * light, v.p); return vec4f(haze(mix(c, dim(c), dusk(v.p)), v.p), 1.0);
 }
 `;
 /** 点群：1 点を、画面に向いた円にする。大きさは点の間が埋まるくらい（半径 1〜4 px）。地面より僅かに手前 */

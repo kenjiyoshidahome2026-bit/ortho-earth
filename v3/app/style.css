@@ -131,6 +131,10 @@ body:has(#settings[open]) #tools { visibility: hidden; }
 #bodies { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
 #settings #bodies button { min-height: 32px; padding: 0 10px; font-weight: 500; }
 #settings #bodies button[aria-current="true"] { border-color: var(--ink); background: var(--ink); color: #fff; }
+/* 配色と、表示の入り切り（設定の中） */
+.look { padding: 6px 0; } .look .chips { display: flex; flex-wrap: wrap; gap: 6px; } .look .chips + .chips { margin-top: 12px; } .look[hidden] { display: none; }
+#settings .chips button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; font-weight: 500; } #settings .chips button[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: #fff; }
+.chips i { width: 18px; height: 14px; border: 1px solid var(--border); border-radius: 4px; }
 /* 時刻で動くファイルの時計（drop/play.ts） */
 .player { position: fixed; left: 50%; bottom: calc(40px + env(safe-area-inset-bottom)); transform: translateX(-50%); box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: min(560px, calc(100vw - 24px)); padding: 5px 6px 5px 8px; border: 1px solid var(--border); border-radius: 12px; background: #fff; color: var(--ink); font-size: 12px; }
 .player[hidden] { display: none; }
