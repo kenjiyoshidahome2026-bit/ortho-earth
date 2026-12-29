@@ -1,6 +1,7 @@
 // 3D Tiles の中身 1 つ → 描ける形（worker の中）。b3dm・i3dm・pnts・cmpt と、GLB・glTF。決まりは V2（packages/globe の tiles3d-decode.ts）と同じ。
 // 頂点は、地球の中心から測った座標（真ん中 center からの差）まで直しておく＝描く時に回さない。
-import { MODEL_STRIDE, openImages, readGltf } from "../src/glb.ts";
+import { MODEL_STRIDE, readGltf } from "../src/glb.ts";
+import { openPictures } from "./ktx2.ts";
 import type { GltfDots, GltfSplats, Model } from "../src/glb.ts";
 import { frameAt, toLonLat, unit } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
@@ -73,7 +74,7 @@ async function one(b: Uint8Array, m: M4, upZ: boolean, load: Load, out: Tile3D):
 const BACK: M4 = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1];
 async function model(b: Uint8Array, places: M4[], rtc: V3, upZ: boolean, load: Load, out: Tile3D): Promise<void> {
 	const g = open(b); await unpack(g, load); const dots: GltfDots[] = [], splats: GltfSplats[] = [], r = readGltf(g, null, dots, splats), own = g.json.extensions?.CESIUM_RTC?.center ?? [0, 0, 0], shift: M4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, rtc[0] + own[0], rtc[1] + own[1], rtc[2] + own[2], 1], all = places.map(p => mul(mul(p, shift), upZ ? BACK : ONE));
-	if (r.indices.length) out.solids.push(await (async () => { const { center, ...m } = bake(r, r.origin, all); return { center, model: { ...m, images: await openImages(r.images) } }; })());
+	if (r.indices.length) out.solids.push(await (async () => { const { center, ...m } = bake(r, r.origin, all); return { center, model: { ...m, images: (await openPictures(r.images)).images } }; })());
 	for (const d of dots) for (const p of all.slice(0, 50)) { const q = dotsOf(d.p, i => d.c.subarray(3 * i, 3 * i + 3), p, [0, 0, 0]); if (q) out.dots.push(q); }
 	for (const s of splats) { const raw = await fromGltf(s); for (const p of all.slice(0, 50)) out.splats.push(build(raw, mul(p, upright(s.m)))); }
 	for (const c of String(g.json.asset?.copyright ?? "").split(";")) if (c.trim() && !out.credits.includes(c.trim())) out.credits.push(c.trim().slice(0, 120));

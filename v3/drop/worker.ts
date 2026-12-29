@@ -10,6 +10,8 @@ import type { Timed } from "./track.ts";
 import { annotate, isAnno } from "./anno.ts";
 import type { Raw } from "./anno.ts";
 import type { Note } from "./note.ts";
+import { compose, momentsOf, outAt } from "./moments.ts";
+import type { Moments } from "./moments.ts";
 import { KINDS, lifted, pack } from "./pack.ts";
 import type { Wish } from "./pack.ts";
 import { transfer } from "./splats.ts";
@@ -28,7 +30,7 @@ import type { Box, Feat } from "./service.ts";
 import { isServiceUrl, openFeatureService } from "geopbf/featureservice";
 import { fromGeoPackage, fromMBTiles, fromPMTiles, plain } from "./tiles.ts";
 
-export type Report = { /** シーン台本 */ type: "scenes"; name: string; script: Script } | CloudReport | TreeReport | { /** 件数の多いサービス：見えている所を see で知らせると、view か far が返る */ type: "follow"; name: string; count: number | null; credit: string; bounds: Box | null } | { type: "view"; local?: Local; lifted: { center: V3; model: Model }[]; count: number } | { type: "far" } | { /** 足す物が無い */ type: "near" } | { type: "progress"; share: number } | { type: "model"; model: Placed } | { type: "splats"; name: string; at: [number, number]; splats: Splats; credit?: string } | { type: "done"; /** 注釈（local に、その面と線の地が在る） */ notes?: Note[]; /** KML の Tour */ tour?: Script; local?: Local; /** 浮かせた広い面 */ lifted?: { center: V3; model: Model }[]; /** 時刻で動く物 */ timed?: Timed } | { type: "tiles"; notes?: Note[]; /** KML の Tour */ tour?: Script; tiles: Mercator; /** 同じファイルに図形も在る（KML の重ね絵） */ local?: Local; lifted?: { center: V3; model: Model }[]; timed?: Timed } | { type: "error"; message: string };
+export type Report = { /** シーン台本 */ type: "scenes"; name: string; script: Script } | CloudReport | TreeReport | { /** 件数の多いサービス：見えている所を see で知らせると、view か far が返る */ type: "follow"; name: string; count: number | null; credit: string; bounds: Box | null } | { type: "view"; local?: Local; lifted: { center: V3; model: Model }[]; count: number } | { type: "far" } | { /** 足す物が無い */ type: "near" } | { type: "progress"; share: number } | { type: "model"; model: Placed } | { type: "splats"; name: string; at: [number, number]; splats: Splats; credit?: string } | { type: "done"; /** 時刻で出たり消えたりする図形（local は、始めの時刻の分） */ moments?: Moments; /** 注釈（local に、その面と線の地が在る） */ notes?: Note[]; /** KML の Tour */ tour?: Script; local?: Local; /** 浮かせた広い面 */ lifted?: { center: V3; model: Model }[]; /** 時刻で動く物 */ timed?: Timed } | { type: "tiles"; notes?: Note[]; /** KML の Tour */ tour?: Script; tiles: Mercator; /** 同じファイルに図形も在る（KML の重ね絵） */ local?: Local; lifted?: { center: V3; model: Model }[]; timed?: Timed } | { type: "error"; message: string };
 /** at・width＝写真や模型を置く所と、写真の横の長さ（メートル）。dropped＝地図の上に落とした。url＝模型だけを読む（CZML） */
 export type Ask = TreeAsk | { file: File; at: [number, number]; dropped: boolean; width: number; /** 力の足りない端末 */ small?: boolean; wish: Wish; cloud: CloudWish } | { cog: string } | { /** 点群の URL */ copc: string; cloud: CloudWish } | { url: string } | { /** URL で開くファイルかフィーチャーサービス */ g: string; at: [number, number]; placed: boolean; /** 模型の向き（度・右回り）と倍率 */ heading: number; scale: number; width: number; small?: boolean; wish: Wish; cloud: CloudWish } | { see: Box | null; zoom: number };
 const port = self as unknown as { postMessage(m: Report, t?: Transferable[]): void; onmessage: (e: MessageEvent<Ask | CloudAsk | TwigAsk>) => void };
@@ -80,7 +82,7 @@ async function openUrl(data: Extract<Ask, { g: string }>): Promise<void> {
 	if (/\.pmtiles$/i.test(pathname)) return tiles(await fromPMTiles(g, name)); if (/\.tiff?$/i.test(pathname)) return tiles(await (await import("./images.ts")).fromTiff(g, name)); if (/\.copc\.laz$/i.test(pathname)) return openCloud(g, data.cloud);
 	credit = host; const file = await download(g, KINDS, share => port.postMessage({ type: "progress", share })); return openFile({ file, at: data.at, dropped: data.placed, width: data.width, small: data.small, wish: data.wish, cloud: data.cloud }, data);
 }
-type Drawn = { local?: Local; notes?: Note[]; lifted: { center: V3; model: Model }[] };
+type Drawn = { local?: Local; moments?: Moments; notes?: Note[]; lifted: { center: V3; model: Model }[] };
 const draw = (bytes: Uint8Array<ArrayBuffer>, name: string, wish: Wish): Drawn => { const all = pack(bytes, name, undefined, wish); return { local: all.count ? { ...all, ...credit && { credit } } : undefined, lifted: all.raise?.mode === "plane" ? lifted(bytes, all.raise) : [] }; };
 const toLocal = async (features: Feat[], name: string, wish: Wish): Promise<Drawn> => features.length ? draw(new Uint8Array((await geopbf({ type: "FeatureCollection", features } as never, { gint: false, nocache: true, name })).arrayBuffer as ArrayBuffer), name, wish) : { lifted: [] };
 const held = (d: Drawn): Transferable[] => [...d.lifted.flatMap(l => parts(l.model)), ...(d.notes ?? []).flatMap(n => n.icon ?? [])];
@@ -123,5 +125,7 @@ async function openFile(data: Extract<Ask, { file: File }>, pose?: { heading: nu
 		if (placed || timed) pbf = await geopbf({ type: "FeatureCollection", features: rest } as never, { gint: false, nocache: true, name });
 	}
 	const marked = isAnno(pbf.keys) ? await annotate((pbf.geojson as { features: Raw[] }).features, name) : null; if (marked && credit) marked.local.credit = credit;
-	const d: Drawn = marked ? { ...marked, lifted: [] } : draw(new Uint8Array(pbf.arrayBuffer as ArrayBuffer), name, data.wish); if (placed) return port.postMessage({ type: "tiles", tiles: { ...placed, credit: placed.credit ?? credit }, ...d, timed, tour }, held(d)); done(d, timed);
+	const bytes = new Uint8Array(pbf.arrayBuffer as ArrayBuffer), when = timed?.when, d: Drawn = marked ? { ...marked, lifted: [] } : draw(bytes, name, data.wish);
+	if (when && d.local) { d.moments = { ...momentsOf(bytes, name, when, d.local.bounds, data.wish), credit }; d.local = compose(d.moments, outAt(d.moments, timed!.clock.current)); d.lifted = []; }
+	if (placed) return port.postMessage({ type: "tiles", tiles: { ...placed, credit: placed.credit ?? credit }, ...d, timed, tour }, held(d)); done(d, timed);
 }

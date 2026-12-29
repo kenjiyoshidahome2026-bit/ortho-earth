@@ -1,17 +1,20 @@
 // 時刻の付いた位置（CZML・GPX・KML の軌跡）を引く、画面を使わない関数。V2 の czml-time.ts と同じ決まり：地球固定の直交座標（m）で補間し、標本の範囲の外は「無い」。
 // 慣性系の軌道（人工衛星など）は、慣性系で補間してから、引いた時刻で地球固定へ回す。
 import { FRAME_KEY, inertialToFixed, isoMs } from "geopbf/czml";
+import { angleBetween, slerp, toLL, toVec } from "geopbf/edit/sphere";
 import { cross, ecef, frameAt, len, sub, toLonLat, unit } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
 import { around, fromAxes, sized, stand, times } from "./turn.ts";
 import type { Quat } from "./turn.ts";
 
 type Loose = Record<string, unknown>;
-type Interval = [number, number];
+export type Interval = [number, number];
 /** t＝標本の時刻（ms・昇順）・p＝その位置（3 つずつ）・degree＝補間の次数（1＝線形）・avail＝出ている区間（null＝いつも） */
 export interface Track { name: string; props: Loose; t: Float64Array; p: Float64Array; degree: number; inertial: boolean; avail: Interval[] | null; look: Look; model: Shape3 | null }
 /** CZML の模型。ground＝高さを地面から測る（CLAMP なら 0）・orientation＝向き */
-export interface Shape3 { url: string; scale: number; ground: "clamp" | "above" | null; show: unknown; orientation: Loose | null }
+export interface Shape3 { url: string; scale: number; ground: "clamp" | "above" | null; show: unknown; orientation: Loose | null; /** 模型の中の動きを再生する */ animate: boolean }
+/** 空中に浮く線（地面に沿わせない CZML の polyline） */
+export interface Arc { at: V3[]; color: string; width: number; avail: Interval[] | null; show: unknown }
 /** 動かない模型 */
 export interface Still { at: V3; avail: Interval[] | null; model: Shape3 }
 /** 時刻で変わる値（show・lead・trail）は CZML のまま持ち、描く時に引く */
@@ -23,7 +26,7 @@ export interface Look {
 }
 export interface Clock { start: number; end: number; current: number; rate: number; loop: boolean }
 /** 時刻で動く物の入ったファイル */
-export interface Timed { name: string; tracks: Track[]; /** 動かない模型 */ stills: Still[]; clock: Clock; bounds: [number, number, number, number]; /** 一番高い所（m） */ high: number }
+export interface Timed { name: string; tracks: Track[]; /** 動かない模型 */ stills: Still[]; arcs: Arc[]; /** 残りの地物が出ている時（番号順）。どれもいつも出ていれば null */ when: ({ avail: Interval[] | null; show: unknown } | null)[] | null; clock: Clock; bounds: [number, number, number, number]; /** 一番高い所（m） */ high: number }
 interface FeatureLike { geometry?: { type?: string; coordinates?: unknown } | null; properties?: Loose | null }
 
 /** "始まり/終わり" かその並び → ms。null＝いつも */
@@ -54,7 +57,7 @@ function colorOf(c: unknown): string | null {
 /** 模型。ファイルの中の相対の道は、落としたファイルからは辿れない */
 export function modelOf(props: Loose): Shape3 | null {
 	const m = (props.czml as Loose | undefined)?.model as Loose | undefined, url = inner(m?.gltf, "uri"); if (!m || !url || !/^(https:\/\/|data:)/i.test(url)) return null; const h = String(m.heightReference ?? "NONE").toUpperCase(), o = (props.czml as Loose).orientation;
-	return { url, scale: Number(m.scale) > 0 ? Number(m.scale) : 1, ground: h.startsWith("CLAMP") ? "clamp" : h.startsWith("RELATIVE") ? "above" : null, show: m.show, orientation: o && typeof o === "object" ? o as Loose : null };
+	return { url, scale: Number(m.scale) > 0 ? Number(m.scale) : 1, ground: h.startsWith("CLAMP") ? "clamp" : h.startsWith("RELATIVE") ? "above" : null, show: m.show, animate: flag(m.runAnimations, true), orientation: o && typeof o === "object" ? o as Loose : null };
 }
 /** 時刻付きの向き（地球の軸での四元数）。標本の間は、近い回り方で混ぜる */
 export function quaternionAt(o: Loose | null, ms: number): Quat | null {
@@ -67,6 +70,29 @@ export function turnOf(m: Shape3, p: V3, ms: number, near?: (ms: number) => V3 |
 	const [lon, lat] = toLonLat(p), q = quaternionAt(m.orientation, ms), ahead = around([0, 0, 1], 90); let r = stand(lon, lat);
 	if (q) r = times(q, ahead); else if (m.orientation?.velocityReference && near) { const a = near(ms - 500) ?? near(ms), b = near(ms + 500) ?? near(ms), d = a && b && sub(b, a); if (d && len(d) > 1e-6) { const x = unit(d), y = unit(cross(frameAt(lon, lat).u, x)); r = times(fromAxes(x, y, cross(x, y)), ahead); } }
 	return sized(r, m.scale);
+}
+/** 時刻によらない真偽。CZML は { boolean: … } とも書く */
+function flag(v: unknown, or: boolean): boolean { if (typeof v === "boolean") return v; const b = (v as Loose | undefined)?.boolean; return typeof b === "boolean" ? b : or; }
+const paint = (c: unknown): { color: string; alpha: number } | null => { const m = /^rgba\((\d+),(\d+),(\d+),([\d.e-]+)\)$/.exec(colorOf(c) ?? ""); return m && { color: "#" + [1, 2, 3].map(i => Math.min(255, Number(m[i])).toString(16).padStart(2, "0")).join(""), alpha: Math.min(1, Number(m[4])) }; };
+const level = (v: unknown): number | null => { const n = Number(v && typeof v === "object" ? (v as Loose).number : v ?? NaN); return Number.isFinite(n) ? n : null; };
+/** CZML の面と線 → V3 が読む属性（色・太さ・高さ）と、出ている時。色の指定が無ければ、いつもの色。空中の線は arc */
+export function dress(f: FeatureLike): { feature: FeatureLike | null; when: { avail: Interval[] | null; show: unknown } | null; arc?: Arc } {
+	const { czml, ...props } = f.properties ?? {}, z = (czml ?? {}) as Record<string, Loose | undefined>, g = f.geometry, area = /Polygon$/.test(g?.type ?? "") ? z.polygon ?? z.rectangle : undefined, line = /LineString$/.test(g?.type ?? "") ? z.polyline : undefined, own = area ?? line ?? z.point ?? z.billboard ?? z.label, avail = intervals(props.availability), show = own?.show, when = avail || show !== undefined && show !== true ? { avail, show } : null, out: Loose = { ...props };
+	if (area) {
+		const fill = paint(area.material), edge = paint(area.outlineColor), top = level(area.extrudedHeight), low = level(area.height) ?? 0; if (fill) { out.fill = fill.color; out["fill-opacity"] = fill.alpha; } if (!flag(area.fill, true)) out["fill-opacity"] = 0;
+		if (flag(area.outline, false)) { out.stroke = edge?.color ?? "#000000"; out["stroke-opacity"] = edge?.alpha ?? 1; out["stroke-width"] = Math.max(1, level(area.outlineWidth) ?? 1); } else if (fill) out["stroke-opacity"] = 0;
+		if (top !== null && Math.abs(top - low) > 0.01) { out.height = Math.max(top, low); out.min_height = Math.max(0, Math.min(top, low)); }
+	}
+	if (line) {
+		const c = paint(line.material), width = level(line.width) ?? 1, flat = !flag(line.clampToGround, false) && Array.isArray(props.ele) ? (props.ele as unknown[]).flat().map(Number) : [];
+		if (flat.some(h => Math.abs(h) > 0.01)) {
+			const straight = String(line.arcType ?? "").toUpperCase() === "NONE", at: V3[] = []; let k = 0; const l = ((g!.type === "LineString" ? [g!.coordinates] : g!.coordinates) as number[][][]).flat().map(p => [p[0], p[1], flat[k++] || 0]);
+			l.forEach((b, i) => { if (i) { const a = l[i - 1], p = toVec(a[0], a[1]), q = toVec(b[0], b[1]), n = straight ? 1 : Math.min(256, Math.ceil(angleBetween(p, q) * 180 / Math.PI)); for (let j = 1; j < n; j++) { const [lon, lat] = toLL(slerp(p, q, j / n)); at.push(ecef(lon, lat, a[2] + (b[2] - a[2]) * j / n)); } } at.push(ecef(b[0], b[1], b[2])); });
+			return { feature: null, when, arc: { at, color: colorOf(line.material) ?? "#fff", width, avail, show } };
+		}
+		if (c) { out.stroke = c.color; out["stroke-opacity"] = c.alpha; } out["stroke-width"] = Math.max(1, width);
+	}
+	return { feature: { ...f, properties: out }, when };
 }
 const inner = (v: unknown, k: string): string | null => typeof v === "string" ? v : Array.isArray(v) ? inner(v[0], k) : v && typeof (v as Loose)[k] === "string" ? (v as Loose)[k] as string : null;
 const offset = (v: unknown): [number, number] => { const c = (v as Loose | undefined)?.cartesian2; return Array.isArray(c) ? [Number(c[0]) || 0, Number(c[1]) || 0] : [0, 0]; };
@@ -121,18 +147,20 @@ export function pathTimes(k: Track, most = 20000): Float64Array {
 	for (let i = 0; i < n; i += every) { const a = t[i], b = t[Math.min(n - 1, i + every)]; out.push(a); if (b - a > step) for (let x = a + step; x < b - 1; x += step) out.push(x); } if (out.at(-1) !== t[n - 1]) out.push(t[n - 1]); return Float64Array.from(out);
 }
 /** 時計：CZML の document に在ればそれ。無ければ全部が入る範囲を、2 分で見終わる速さで繰り返す */
-export function clockOf(tracks: Track[], packets: unknown): Clock {
+export function clockOf(tracks: Track[], packets: unknown, /** 時刻の付いた、他の物 */ others: (Interval[] | null)[] = []): Clock {
 	const c = (Array.isArray(packets) ? packets.find(p => p?.id === "document")?.clock : null) as Loose | null | undefined, v = intervals(c?.interval)?.[0];
 	if (c && v) { const at = Date.parse(String(c.currentTime)), rate = Number(c.multiplier); return { start: v[0], end: v[1], current: at >= v[0] && at <= v[1] ? at : v[0], rate: Number.isFinite(rate) ? rate : 1, loop: (c.range ?? "LOOP_STOP") === "LOOP_STOP" }; }
-	if (!tracks.length) return { start: 0, end: 0, current: 0, rate: 1, loop: false };   // 時刻が無い
-	const start = Math.min(...tracks.map(k => k.avail ? Math.min(...k.avail.map(a => a[0])) : k.t[0])), end = Math.max(...tracks.map(k => k.avail ? Math.max(...k.avail.map(a => a[1])) : k.t[k.t.length - 1])); return { start, end, current: start, rate: Math.min(5184000, Math.max(1, Math.round((end - start) / 120000))), loop: true };
+	const more = others.flatMap(l => l ?? []).flat().filter(v => Math.abs(v) < 6e13);   // 9999 年まで、のような書き方は「ずっと」
+	if (!tracks.length && new Set(more).size < 2) return { start: 0, end: 0, current: 0, rate: 1, loop: false };   // 時刻が無い
+	const start = Math.min(...more, ...tracks.map(k => k.avail ? Math.min(...k.avail.map(a => a[0])) : k.t[0])), end = Math.max(...more, ...tracks.map(k => k.avail ? Math.max(...k.avail.map(a => a[1])) : k.t[k.t.length - 1])); return { start, end, current: start, rate: Math.min(5184000, Math.max(1, Math.round((end - start) / 120000))), loop: true };
 }
 export function timedOf(features: FeatureLike[], name: string, packets: unknown = null): { timed: Timed | null; rest: FeatureLike[] } {
-	const tracks: Track[] = [], stills: Still[] = [], rest: FeatureLike[] = []; for (const f of features) {
-		const k = trackOf(f), m = !k && f.geometry?.type === "Point" ? modelOf(f.properties ?? {}) : null; if (k) tracks.push(k); else if (m) { const c = f.geometry!.coordinates as number[], h = f.properties!.ele; stills.push({ at: ecef(c[0], c[1], Number(h ?? c[2]) || 0), avail: intervals(f.properties!.availability), model: m }); } else rest.push(f);
-	} if (!tracks.length && !stills.length) return { timed: null, rest };
+	const tracks: Track[] = [], stills: Still[] = [], arcs: Arc[] = [], rest: FeatureLike[] = [], when: NonNullable<Timed["when"]> = []; for (const f of features) {
+		const k = trackOf(f), m = !k && f.geometry?.type === "Point" ? modelOf(f.properties ?? {}) : null; if (k) tracks.push(k); else if (m) { const c = f.geometry!.coordinates as number[], h = f.properties!.ele; stills.push({ at: ecef(c[0], c[1], Number(h ?? c[2]) || 0), avail: intervals(f.properties!.availability), model: m }); } else if (packets) { const d = dress(f); if (d.arc) arcs.push(d.arc); else { rest.push(d.feature!); when.push(d.when); } } else rest.push(f);
+	} const some = when.some(w => w); if (!tracks.length && !stills.length && !arcs.length && !some) return { timed: null, rest };
 	const lons: number[] = [], b = [Infinity, Infinity, -Infinity, -Infinity]; let high = 0; for (const k of tracks) for (let i = 0; i < k.t.length; i++) { const q: V3 = [k.p[3 * i], k.p[3 * i + 1], k.p[3 * i + 2]], [lon, lat, h] = toLonLat(k.inertial ? turn(spin(k.t[i]), ...q) : q); lons.push(lon); b[1] = Math.min(b[1], lat); b[3] = Math.max(b[3], lat); high = Math.max(high, h); }
-	for (const { at } of stills) { const [lon, lat] = toLonLat(at); lons.push(lon); b[1] = Math.min(b[1], lat); b[3] = Math.max(b[3], lat); }
+	for (const at of [...stills.map(s => s.at), ...arcs.flatMap(a => a.at)]) { const [lon, lat] = toLonLat(at); lons.push(lon); b[1] = Math.min(b[1], lat); b[3] = Math.max(b[3], lat); }
 	const ends = (l: number[]) => l.reduce(([a, b], v) => [Math.min(a, v), Math.max(b, v)], [Infinity, -Infinity]); let [w, e] = ends(lons); if (e - w > 180) { const [p, q] = ends(lons.map(v => v < 0 ? v + 360 : v)); if (q - p < e - w) [w, e] = [p, q]; }   // 日付変更線をまたぐ
-	return { rest, timed: { name, tracks, stills, clock: clockOf(tracks, packets), bounds: [w, b[1], e, b[3]], high } };
+	if (some) rest.forEach((f, i) => { f.properties = { ...f.properties, "@i": i }; });
+	return { rest, timed: { name, tracks, stills, arcs, when: some ? when : null, clock: clockOf(tracks, packets, [...arcs, ...stills, ...when].map(w => w?.avail ?? null)), bounds: [w, b[1], e, b[3]], high } };
 }

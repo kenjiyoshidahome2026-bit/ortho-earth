@@ -12,21 +12,21 @@ export interface Spot { lon: number; lat: number; ground: number }
 /** 読める拡張（材質の細かい見え方は使わないので、無視して読める物も含む） */
 const KNOWN = new Set(["KHR_mesh_quantization", "KHR_materials_unlit", "KHR_texture_transform", "EXT_texture_webp", "EXT_texture_avif", "KHR_materials_specular", "KHR_materials_ior"]);
 /** 絵の 1 辺の上限（画素） */
-const LARGEST = 2048;
+export const LARGEST = 2048;
 /** これより遠い座標（m）は、地球の中心から測った物とみなす */
 const FAR = 1e5;
-type M4 = number[];
-const ONE: M4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-const mul = (a: M4, b: M4): M4 => Array.from({ length: 16 }, (_, i) => { const r = i % 4, c = i - r; return a[r] * b[c] + a[r + 4] * b[c + 1] + a[r + 8] * b[c + 2] + a[r + 12] * b[c + 3]; });
-interface Node { matrix?: M4; translation?: V3; rotation?: [number, number, number, number]; scale?: V3; children?: number[]; mesh?: number }
-const local = (n: Node): M4 => {
+export type M4 = number[];
+export const ONE: M4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+export const mul = (a: M4, b: M4): M4 => Array.from({ length: 16 }, (_, i) => { const r = i % 4, c = i - r; return a[r] * b[c] + a[r + 4] * b[c + 1] + a[r + 8] * b[c + 2] + a[r + 12] * b[c + 3]; });
+export interface Node { matrix?: M4; translation?: V3; rotation?: [number, number, number, number]; scale?: V3; children?: number[]; mesh?: number; skin?: number }
+export const local = (n: Node): M4 => {
 	if (n.matrix) return n.matrix;
 	const [x, y, z, w] = n.rotation ?? [0, 0, 0, 1], [a, b, c] = n.scale ?? [1, 1, 1], t = n.translation ?? [0, 0, 0];
 	return [(1 - 2 * (y * y + z * z)) * a, 2 * (x * y + z * w) * a, 2 * (x * z - y * w) * a, 0, 2 * (x * y - z * w) * b, (1 - 2 * (x * x + z * z)) * b, 2 * (y * z + x * w) * b, 0, 2 * (x * z + y * w) * c, 2 * (y * z - x * w) * c, (1 - 2 * (x * x + y * y)) * c, 0, ...t, 1];
 };
 const srgb = (v: number): number => Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.min(1, v) ** (1 / 2.4) - 0.055));
 
-const SIZE: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+const SIZE: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
 const READ: Record<number, [number, (v: DataView, o: number) => number, number]> = {   // 型 → [バイト, 読み方, 正規化の割り算]
 	5120: [1, (v, o) => v.getInt8(o), 127], 5121: [1, (v, o) => v.getUint8(o), 255], 5122: [2, (v, o) => v.getInt16(o, true), 32767], 5123: [2, (v, o) => v.getUint16(o, true), 65535], 5125: [4, (v, o) => v.getUint32(o, true), 1], 5126: [4, (v, o) => v.getFloat32(o, true), 1],
 };
@@ -41,7 +41,10 @@ export function openGlb(glb: Uint8Array): Gltf {
 export interface GltfDots { p: Float64Array; c: Uint8Array }
 /** Gaussian splat の点の集まり（読み方は drop/splats.ts）。m＝節の行列・read＝accessor の数・bytes＝bufferView の中身 */
 export interface GltfSplats { prim: any; m: ArrayLike<number>; read(accessor: number): { n: number; k: number; a: Float64Array }; bytes(view: number): Uint8Array }
-export type Read = Omit<Model, "images"> & { images: Blob[]; /** at が null の時：引いた原点と、残りの箱（東・北・上） */ origin: V3; box: [V3, V3] };
+/** 節 1 つが持つ頂点の区間（動く模型だけが使う・drop/rig.ts）。joints・weights＝骨の番号と重み（1 頂点に 4 つずつ） */
+export interface GltfSpan { node: number; first: number; count: number; skin: number; joints?: Uint16Array; weights?: Float32Array }
+export type GltfRead = (accessor: number) => { n: number; k: number; a: Float64Array };
+export type Read = Omit<Model, "images"> & { images: Blob[]; /** at が null の時：引いた原点と、残りの箱（東・北・上） */ origin: V3; box: [V3, V3]; spans: GltfSpan[]; read: GltfRead };
 export const readGlb = (glb: Uint8Array, at: Spot): Read => readGltf(openGlb(glb), at);
 /** 三角形の番号の並び。帯と扇は三角形に開き、線と点は null */
 function triangles(mode: number, l: number[]): number[] | null {
@@ -63,8 +66,8 @@ export function readGltf({ json: J, buffers }: Gltf, at: Spot | null, dots?: Glt
 	const used: number[] = [], imageOf = (t?: { index: number }): number => { if (!t) return -1; const x = J.textures?.[t.index], s = x?.extensions?.EXT_texture_webp?.source ?? x?.extensions?.EXT_texture_avif?.source ?? x?.source; if (s === undefined) return -1; if (!used.includes(s)) used.push(s); return used.indexOf(s); };
 	const f = at && frameAt(at.lon, at.lat), turn = (x: number, y: number, z: number): V3 => f ? [f.e[0] * x + f.u[0] * y - f.n[0] * z, f.e[1] * x + f.u[1] * y - f.n[1] * z, f.e[2] * x + f.u[2] * y - f.n[2] * z] : [x, -z, y];
 	/** 1 頂点 12 個の数：位置・法線・絵の座標・色 */
-	const lists: { image: number; v: Float64Array; idx: ArrayLike<number> }[] = [], W = 12; let lines = false;
-	const add = (id: number, M: M4): void => {
+	const lists: { image: number; v: Float64Array; idx: ArrayLike<number>; node: number; skin: number; bones?: [Float64Array, Float64Array]; /** 頂点を分けた時の、元の番号 */ from?: ArrayLike<number> }[] = [], W = 12; let lines = false;
+	const add = (id: number, M: M4, node: number, skin: number): void => {
 		for (const P of J.meshes[id].primitives) {
 			const m = J.materials?.[P.material], pbr = m?.pbrMetallicRoughness ?? {}, tex = pbr.baseColorTexture, move = tex?.extensions?.KHR_texture_transform, image = imageOf(tex), base = pbr.baseColorFactor ?? [1, 1, 1, 1];
 			if (splats && P.extensions?.KHR_gaussian_splatting) { splats.push({ prim: P, m: M, read, bytes: i => { const { b, o } = place(i); return b.slice(o, o + J.bufferViews[i].byteLength); } }); continue; }
@@ -82,14 +85,15 @@ export function readGltf({ json: J, buffers }: Gltf, at: Spot | null, dots?: Glt
 				if (nor) { const k = nor.a[3 * q], l = nor.a[3 * q + 1], w = nor.a[3 * q + 2]; v.set(unit(turn((C[0] * k + C[3] * l + C[6] * w) * side, (C[1] * k + C[4] * l + C[7] * w) * side, (C[2] * k + C[5] * l + C[8] * w) * side)), o + 3); }
 				v[o + 6] = ox + cs * s + sn * t; v[o + 7] = oy - sn * s + cs * t; for (let r = 0; r < 4; r++) { const p = base[r] * (col && r < col.k ? col.a[q * col.k + r] : 1); v[o + 8 + r] = r < 3 ? srgb(p) : Math.round(255 * Math.min(1, p)); }
 			}
-			if (nor || bare) { lists.push({ image, v, idx }); continue; }
+			const bones: [Float64Array, Float64Array] | undefined = skin >= 0 && !dots && P.attributes.JOINTS_0 !== undefined && P.attributes.WEIGHTS_0 !== undefined ? [read(P.attributes.JOINTS_0).a, read(P.attributes.WEIGHTS_0).a] : undefined, own = { image, node, skin, bones };
+			if (nor || bare) { lists.push({ ...own, v, idx }); continue; }
 			// 法線が無ければ、面ごとの向き（頂点を分ける）
 			const flat = new Float64Array(idx.length * W); idx.forEach((q, i) => flat.set(v.subarray(q * W, q * W + W), i * W));
 			for (let q = 0; q + 2 < idx.length; q += 3) { const [A, B, D] = [0, 1, 2].map(i => flat.subarray((q + i) * W, (q + i) * W + 3)), N = unit(cross([B[0] - A[0], B[1] - A[1], B[2] - A[2]], [D[0] - A[0], D[1] - A[1], D[2] - A[2]])); for (let i = 0; i < 3; i++) flat.set(N, (q + i) * W + 3); }
-			lists.push({ image, v: flat, idx: Array.from(idx, (_, q) => q) });
+			lists.push({ ...own, v: flat, idx: Array.from(idx, (_, q) => q), from: idx });
 		}
 	};
-	const visit = (id: number, M: M4, deep: number): void => { if (deep > 32) throw new Error("the nodes are nested too deep"); const n: Node = J.nodes[id], m = mul(M, local(n)); if (n.mesh !== undefined) add(n.mesh, m); for (const c of n.children ?? []) visit(c, m, deep + 1); };
+	const visit = (id: number, M: M4, deep: number): void => { if (deep > 32) throw new Error("the nodes are nested too deep"); const n: Node = J.nodes[id], m = mul(M, local(n)); if (n.mesh !== undefined) add(n.mesh, m, id, n.skin ?? -1); for (const c of n.children ?? []) visit(c, m, deep + 1); };
 	const under = new Set((J.nodes ?? []).flatMap((n: Node) => n.children ?? [])), roots: number[] = (J.scenes?.[J.scene ?? 0] ?? J.scenes?.[0])?.nodes ?? (J.nodes ?? []).map((_: Node, i: number) => i).filter((i: number) => !under.has(i)); for (const n of roots) visit(n, ONE, 0);
 	if (!lists.some(l => l.idx.length) && !dots?.length && !splats?.length) throw new Error(lines ? "only triangles can be read" : "there are no triangles");
 	const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity]; for (const { v } of lists) for (let o = 0; o < v.length; o += W) for (let k = 0; k < 3; k++) { const x = v[o + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
@@ -98,7 +102,8 @@ export function readGltf({ json: J, buffers }: Gltf, at: Spot | null, dots?: Glt
 	for (const { v } of lists) { start.push(o / MODEL_STRIDE); for (let q = 0; q < v.length; q += W) { for (let i = 0; i < 8; i++) out.setFloat32(o + 4 * i, i < 3 ? v[q + i] - origin[i] : v[q + i], true); for (let i = 0; i < 4; i++) out.setUint8(o + 32 + i, v[q + 8 + i]); o += MODEL_STRIDE; } }
 	const parts: Model["parts"] = []; let n = 0;
 	for (const image of new Set(lists.map(t => t.image))) { const first = n; lists.forEach((t, i) => { if (t.image === image) for (let q = 0; q < t.idx.length; q++) indices[n++] = t.idx[q] + start[i]; }); parts.push({ first, count: n - first, image }); }
-	return { vertices: out.buffer, indices, parts, origin, box: [sub(lo, origin), sub(hi, origin)], images: used.map(i => { const im = J.images[i]; if (im.bufferView === undefined) throw new Error("a picture is outside the file"); const { b, o } = place(im.bufferView); return new Blob([b.slice(o, o + J.bufferViews[im.bufferView].byteLength)], { type: im.mimeType }); }) };
+	const spans = lists.map(({ node, skin, bones, from, v }, i): GltfSpan => { const c = v.length / W, q = <T extends Uint16Array | Float32Array>(a: Float64Array, to: T): T => { for (let p = 0; p < c; p++) for (let k = 0; k < 4; k++) to[4 * p + k] = a[4 * (from ? from[p] : p) + k]; return to; }; return { node, skin, first: start[i], count: c, ...bones && { joints: q(bones[0], new Uint16Array(4 * c)), weights: q(bones[1], new Float32Array(4 * c)) } }; });
+	return { spans, read, vertices: out.buffer, indices, parts, origin, box: [sub(lo, origin), sub(hi, origin)], images: used.map(i => { const im = J.images[i]; if (im.bufferView === undefined) throw new Error("a picture is outside the file"); const { b, o } = place(im.bufferView); return new Blob([b.slice(o, o + J.bufferViews[im.bufferView].byteLength)], { type: im.mimeType }); }) };
 }
 /** 原点（描く時の中心） */
 export const originOf = (s: Spot): V3 => ecef(s.lon, s.lat, s.ground);

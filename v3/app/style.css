@@ -169,6 +169,7 @@ body.playing .stage { bottom: calc(88px + env(safe-area-inset-bottom)); }
 body.staged #picked, body.staged #touched { bottom: calc(96px + env(safe-area-inset-bottom)); }
 .curtain, .melt { position: fixed; inset: 0; pointer-events: none; } .curtain { display: grid; place-items: center; background: #000; } .melt { width: 100%; height: 100%; }
 .player.stage { z-index: 2; }
+#dance { width: auto; } #dance select { max-width: 200px; }
 .title { display: grid; gap: 10px; justify-items: center; padding: 24px; color: #fff; text-align: center; opacity: 0; transition: opacity .8s; } .title b { font-size: clamp(24px, 5vh, 52px); } .title span { font-size: clamp(14px, 2.4vh, 24px); } .title small { opacity: .75; font-size: clamp(12px, 1.8vh, 18px); }
 .words { position: fixed; inset: 0; pointer-events: none; color: #fff; text-shadow: 0 0 3px rgba(0, 0, 0, .9), 0 1px 8px rgba(0, 0, 0, .7); } .words p { position: absolute; margin: 0; display: grid; gap: 4px; max-width: calc(100vw - 140px); opacity: 0; transition: opacity .4s; }
 .words b { font-size: clamp(18px, 3.4vh, 34px); } .words span { font-size: clamp(13px, 2vh, 20px); } .words small { position: absolute; left: calc(12px + env(safe-area-inset-left)); bottom: calc(38px + env(safe-area-inset-bottom)); font-size: 11px; max-width: 50vw; }

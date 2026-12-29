@@ -66,7 +66,7 @@ export interface Drawing { draw(g: CanvasRenderingContext2D, still: boolean): vo
 /** 立体の置き方。at＝地点と、地面からの高さ（細かい地面が届けば合わせ直す）か、center＝地球の中心から測った座標。turn＝向き（四元数・長さの 2 乗が倍率） */
 export interface Pose { at?: LonLat; height?: number; center?: V3; turn?: Quat }
 /** 地図に置いた立体。move(null)＝隠す */
-export interface Solid { move(p: Pose | null): void; remove(): void }
+export interface Solid { move(p: Pose | null): void; /** 頂点を入れ替える（数と並びは、足した時のまま） */ reshape(v: Float32Array): void; remove(): void }
 /** 見えている所だけを読み続ける物（点群・3D Tiles）。pick＝この視点で描く点（地図を描くたびに呼ぶ）・posed＝pick の後、一緒に描く網・busy＝まだ読んでいる物がある */
 export interface Swarm { pick(eye: Eye, now: number): Speck[]; readonly posed?: Posed[]; /** pick の後、地図に透かして重ねる物 */ readonly veil?: Veil; readonly busy: boolean; readonly credit?: string; destroy(): void }
 export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean; /** 低スペックモード */ lite: boolean }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 開いたファイルか重ねるデータの地物を選んだ・選ぶのをやめた（null） */ feature: Feature | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
@@ -229,6 +229,8 @@ export class Globe {
 	overlayNotes: string[] = [];
 	/** 重ねるデータを見せているか */
 	get overlays(): boolean { return this.overlays_ && (this.overlayNames.length > 0 || !!this.local_ || !!this.mercator_); }
+	/** 開いたファイルを見せているか（ファイルが模型だけの時も） */
+	get showing(): boolean { return this.overlays_; }
 	setOverlays(on: boolean): void { this.overlays_ = on; if (!on) this.unpick(); this.sites.get("earth")!.tiles!.setOver(this.overlays); this.told(); }
 	private local_: Local | null = null;
 	/** 頁で開いたファイル（1 つだけ・前の物と入れ替わる。`drop/` が作る）。null＝外す */
@@ -238,7 +240,7 @@ export class Globe {
 	/** 模型や、広い面を立てた物を置く（地球だけ。重ねるデータを隠せば、一緒に消える）。flat＝影を落とさない */
 	addSolid(m: Model, pose: Pose | null, flat = false): Solid {
 		void this.gpu.openModels().then(() => this.wake()); const one = { mesh: this.gpu.addModel(pose?.center ?? [0, 0, 0], m), pose, key: JSON.stringify(pose), flat }; this.solids.add(one); this.wake();
-		return { move: p => { const key = JSON.stringify(p); if (key === one.key) return; one.pose = p; one.key = key; this.wake(); }, remove: () => { if (this.solids.delete(one) && !this.dead) { one.mesh.destroy(); this.wake(); } } };
+		return { move: p => { const key = JSON.stringify(p); if (key === one.key) return; one.pose = p; one.key = key; this.wake(); }, reshape: v => { if (this.dead || !this.solids.has(one)) return; this.gpu.bend(one.mesh, v); this.wake(); }, remove: () => { if (this.solids.delete(one) && !this.dead) { one.mesh.destroy(); this.wake(); } } };
 	}
 	private posed(): Posed[] { return !this.overlays_ ? [] : [...this.solids].flatMap(({ mesh, pose: p, flat }) => p ? [{ mesh, flat, chosen: false, turn: p.turn, center: p.at ? ecef(p.at[0], p.at[1], (this.heightAt(p.at) ?? 0) + (p.height ?? 0)) : p.center ?? mesh.center }] : []); }
 	private swarm_: Swarm | null = null;
