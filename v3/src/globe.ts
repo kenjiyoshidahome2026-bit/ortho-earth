@@ -76,7 +76,7 @@ const HOME: View = { lon: 137, lat: 36, zoom: 2.6, pitch: 0, bearing: 0 };
 const REST_MS = 300;
 /** 動いている間の描画の細かさ（画面の画素に対する倍率）。GPU が遅い時だけ下げ、止まれば必ず 1 に戻す */
 const SCALES = [1, 0.75, 0.55] as const, SLOW_MS = 20, FAST_MS = 7;
-/** 低スペックモードの速さ。judge ms の間、smooth fps に届かなければ「重い場面」＝30 fps にそろえる（gap＝その間隔から、画面の更新の揺れを引いた ms）。描く量が、重いと決めた時の lighter 倍より減るか、again ms たって動かし直したら、もう 1 度見る。watch ms の間、poor fps に届かない端末は低スペックと見る */
+/** 低スペックモードの速さ。judge ms の間、smooth fps に届かなければ「重い場面」＝30 fps にそろえる（gap＝その間隔から、画面の更新の揺れを引いた ms）。描く量が、重いと決めた時の lighter 倍より減るか、zoom が 1 変わるか、again ms たって動かし直したら、もう 1 度見る。watch ms の間、poor fps に届かない端末は低スペックと見る */
 const PACE = { judge: 600, smooth: 45, gap: 29, lighter: 0.6, again: 5000, watch: 3000, poor: 26 } as const;
 /** 端末の力の見立て：メモリが 4 GB 以下（分かるブラウザだけ）。分からない端末は、動かした時の速さで決める */
 export const lowSpec = ({ deviceMemory: gb }: { deviceMemory?: number }): boolean => gb !== undefined && gb <= 4;
@@ -193,16 +193,16 @@ export class Globe {
 	setLite(on: boolean | null): void { this.lite_ = on; this.heavy = false; this.told(); }
 	/** 端末の力を見て決めた値（選んでいない時の値） */
 	get liteDefault(): boolean { return this.weak; }
-	private lite_: boolean | null; private weak = lowSpec(navigator as { deviceMemory?: number }); private heavy = false; private drawnAt = 0; private run = { from: 0, last: 0, n: 0, load: 0, at: 0 };
+	private lite_: boolean | null; private weak = lowSpec(navigator as { deviceMemory?: number }); private heavy = false; private drawnAt = 0; private run = { from: 0, last: 0, n: 0, load: 0, at: 0, zoom: 0 };
 	/** 低スペックモードの重い場面：前のコマから 1/30 秒を空ける＝コマの間隔がそろい、GPU に仕事を溜めない */
 	private early(now: number): boolean { return this.lite && this.heavy && now - this.drawnAt < PACE.gap; }
 	/** 動く間のコマの速さを見る。低スペックモードなら、60 fps に届かない場面を 30 fps にそろえ、描く量が減ったら（引いた・真上に戻した）戻す。選んでいなければ、絵を一番粗くしても遅い状態が続いた時に、低スペックモードにする */
 	private watchPace(now: number, busy: boolean): void {
 		const { run, gpu: { load } } = this, rested = !busy || now - run.last > 400; run.last = now;
-		if (this.heavy) { if (load > PACE.lighter * run.load && !(rested && now - run.at > PACE.again)) return; this.heavy = false; run.n = 0; }
+		if (this.heavy) { if (load > PACE.lighter * run.load && Math.abs(this.cam.view.zoom - run.zoom) < 1 && !(rested && now - run.at > PACE.again)) return; this.heavy = false; run.n = 0; }
 		if (rested || !run.n) { run.from = now; run.n = 0; }
 		const ms = now - run.from, fps = run.n++ * 1000 / ms; if (ms < (this.lite ? PACE.judge : PACE.watch)) return;
-		if (this.lite) { if (fps < PACE.smooth) { this.heavy = true; run.load = load; run.at = now; } }
+		if (this.lite) { if (fps < PACE.smooth) { this.heavy = true; run.load = load; run.at = now; run.zoom = this.cam.view.zoom; } }
 		else if (this.lite_ === null && this.scale === SCALES.length - 1 && fps < PACE.poor) { this.weak = true; this.told(); }
 		run.n = 0;
 	}
@@ -537,7 +537,7 @@ export class Globe {
 		const spread = eye.flat?.t ?? 0, photo = (1 - smoothstep(0, PEEL, spread)) * (earth && high && this.gpu.hasPhoto ? 1 - clamp((z - this.ball[0]) / (this.ball[1] - this.ball[0]), 0, 1) : 0), sat = earth && this.satellite ? 1 - smoothstep(...SATELLITE.fade, z) : 0;
 		if (tiles && (photo < 1 || spread > 0 || z > this.ball[0] - 0.4) && this.cam.radius > 1.5) {
 			if (this.dest) tiles.aim(this.dest.eye(), this.dest.view.zoom);
-			const picked = tiles.pick(eye, z, clearance, now); tiles.pump(); this.picked = photo < 1 || spread > 0 ? picked : NONE;
+			tiles.lite = this.lite; const picked = tiles.pick(eye, z, clearance, now); tiles.pump(); this.picked = photo < 1 || spread > 0 ? picked : NONE;
 		} else { this.picked = NONE; if (tiles?.stats.loading) tiles.land(); }   // 着地を済ませないと、止まった事にならない（URL が書かれない）
 		// 下敷きが在る間は、細かい段を先に描き、その画素に粗い段を重ねない（それより粗い地面も同じ列に入れる＝下敷きを突き抜けない）。奥行きは変えない＝建物の埋めた足元が地面の上に出ない
 		const { backs, deep } = this.picked, ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, fade: t.fade, rank: t.order <= deep ? t.order + 1 : 255, copy: false, coarse: this.lite && t.order >= LITE.flat[0] && t.relief < LITE.flat[1] * tileSide(t.order), r: t.sphere().r, zooms: this.zooms(eye, t), t })).flatMap(g => eye.flat && torn(chartSpan(eye.flat, g.t.sphere())) ? [g, { ...g, copy: true }] : [g]).sort((a, b) => b.rank - a.rank);

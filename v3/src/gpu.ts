@@ -300,7 +300,7 @@ export class Gpu {
 		const { sun, device } = this; if (!(s.shade > 0) || !s.buildings.length && !s.props.length && !s.models.some(m => !m.flat)) { sun.range = null; this.stale = false; return; }
 		const size = s.small || s.lite ? SHADOW.small : SHADOW.size; if (sun.map && sun.size !== size) { sun.map.destroy(); sun.map = sun.range = null; sun.drawn = [null, null]; }
 		if (!sun.map) { sun.size = size; const map = sun.map = device.createTexture({ size: [sun.size, sun.size, 2], format: "depth32float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }); sun.views = [0, 1].map(baseArrayLayer => map.createView({ dimension: "2d", baseArrayLayer, arrayLayerCount: 1 })); this.useSun(map); }
-		sun.range = sunWindow(eye, s.light, sun.range, sun.size);
+		sun.range = sunWindow(eye, s.light, sun.range, sun.size, s.lite ? LITE.spare : undefined);
 	}
 	/** 影の絵を描く。手前と遠くを別々に見て、範囲も中の物も前と同じなら何もしない（画面から外れただけの物は、影を残す）。物だけが変わったら（届いた・伸びている）、少し間を置いてまとめて描く */
 	private castSun(enc: GPUCommandEncoder, s: Scene, off: Float32Array): void {
