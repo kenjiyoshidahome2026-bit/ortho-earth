@@ -597,8 +597,8 @@ export class Globe {
 		if (eye.flat) return [-Infinity, Infinity];
 		const { c, r } = t.sphere(), d = len(sub(c, eye.pos)), x = Math.log2(metersPerPixel(0) * eye.focal); return [x - Math.log2(d + r), d > r ? x - Math.log2(d - r) : Infinity];
 	}
-	/** 平らな地図の後ろは恒星だけ（他の天体や軌道は、地図と釣り合わない） */
-	private alone(s: Sky, spread: number): Sky { return spread ? { ...s, balls: s.balls.filter(b => b.body === EARTH), dots: [], orbits: [] } : s; }
+	/** 平らな世界地図に宇宙は要らない：開き始めたら天体と軌道を外し、恒星と星座線は開くにつれて消す */
+	private alone(s: Sky, spread: number): Sky { return spread ? { ...s, balls: s.balls.filter(b => b.body === EARTH), dots: [], orbits: [], stars: s.stars * (1 - smoothstep(0, 0.6, spread)) } : s; }
 
 	/** 月から見た地球の満ち具合（0＝新・1＝満） */
 	private earthPhase(): number { const d = new Date(this.time), m = bodyPos("moon", d), e = bodyPos("earth", d), g: V3 = [m[0] - e[0], m[1] - e[1], m[2] - e[2]]; return (1 - dot(unit(e), unit(g))) / 2; }
