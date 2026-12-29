@@ -12,6 +12,7 @@ import { TEX, jacobian } from "./ground.ts";
 import { dot, ecef, frameAt, sub, tilePoint, tileSide } from "./math.ts";
 import type { LonLat } from "./math.ts";
 import type { Mercator, MercatorReader } from "./mercator.ts";
+import type { SheetReader, Words } from "./sheet.ts";
 import { paintCells, readCells } from "./overview.ts";
 import type { Cells } from "./overview.ts";
 
@@ -161,24 +162,33 @@ export function unfold(order: number, npix: number): (lon: number, lat: number) 
 }
 
 type Ctx = OffscreenCanvasRenderingContext2D;
+/** 地物の形 → order/npix の絵の画素。掛からなければ null */
+export function placer(order: number, npix: number): (it: Item) => Float64Array[] | null {
+	const c = cellOf(order, npix), n = 2 ** order, m = PAD, z = unfold(order, npix), near = around(order, npix);
+	return it => {
+		if (it.xy && it.face === c.face) {
+			const [x0, y0, x1, y1] = it.box; if (x0 * n - c.ix > 1 + m || x1 * n - c.ix < -m || y0 * n - c.iy > 1 + m || y1 * n - c.iy < -m) return null;
+			return it.xy.map(p => p.map((v, i) => (v * n - (i % 2 ? c.iy : c.ix)) * TEX));
+		}
+		let a = Infinity, b = Infinity, d = -Infinity, e = -Infinity;
+		const ll = it.ll ?? it.xy!.map(p => { const q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 2) [q[i], q[i + 1]] = xyfToLonLat(it.face, p[i], p[i + 1]) as LonLat; return q; });
+		const parts = (it.type ? ll.flatMap(p => near(p, it.type === 2)) : ll).map(p => { const q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 2) { const [u, v] = z(p[i], p[i + 1]); q[i] = u * TEX; q[i + 1] = v * TEX; a = Math.min(a, u); b = Math.min(b, v); d = Math.max(d, u); e = Math.max(e, v); } return q; });
+		return !parts.length || a > 1 + m || d < -m || b > 1 + m || e < -m ? null : parts;
+	};
+}
 /** 地物を、order/npix の絵に描く。何か描けば true */
 export function paintItems(g: Ctx, list: Item[], { fill: fills = 0.4, width: wide = 1.2, radius = 4 }: OverlayStyle, order: number, npix: number, dpr: number): boolean {
-	const c = cellOf(order, npix), n = 2 ** order, m = PAD, side = tileSide(order), [ja, jb, jc, jd] = jacobian(order, npix).map(v => v / side), det = ja * jd - jb * jc, z = unfold(order, npix), near = around(order, npix); let any = false;
+	const c = cellOf(order, npix), n = 2 ** order, m = PAD, side = tileSide(order), [ja, jb, jc, jd] = jacobian(order, npix).map(v => v / side), det = ja * jd - jb * jc, place = placer(order, npix); let any = false;
 	// ペン先と点の丸だけ、升の歪みの逆に変える（地面の上で丸くなる）
 	const pen = (): void => g.setTransform(jd / det, -jb / det, -jc / det, ja / det, 0, 0); g.lineCap = g.lineJoin = "round";
 	for (const it of list) {
-		let parts: Float64Array[]; const { look } = it, fill = look?.alpha ?? fills, width = look?.width ?? wide, color = !look ? it.color! : it.type === 0 ? look.dot : it.type === 1 ? look.line : look.fill;
+		const { look } = it, fill = look?.alpha ?? fills, width = look?.width ?? wide, color = !look ? it.color! : it.type === 0 ? look.dot : it.type === 1 ? look.line : look.fill;
 		if (it.xy && it.face === c.face) {
 			const [x0, y0, x1, y1] = it.box; if (x0 * n - c.ix > 1 + m || x1 * n - c.ix < -m || y0 * n - c.iy > 1 + m || y1 * n - c.iy < -m) continue;
 			// 引いて数画素になった物は、箱で塗る（1 つずつ縁を引くと遅い）
 			if (it.type === 2 && (x1 - x0) * n * TEX < SMALL && (y1 - y0) * n * TEX < SMALL) { any = true; ink(g, look && !fill ? look.line : color); g.globalAlpha = Math.min(1, look && !fill ? look.lineAlpha * 0.5 : fill * 1.7); g.fillRect((x0 * n - c.ix) * TEX, (y0 * n - c.iy) * TEX, Math.max(1, (x1 - x0) * n * TEX), Math.max(1, (y1 - y0) * n * TEX)); g.globalAlpha = 1; continue; }
-			parts = it.xy.map(p => p.map((v, i) => (v * n - (i % 2 ? c.iy : c.ix)) * TEX));
-		} else {
-			let a = Infinity, b = Infinity, d = -Infinity, e = -Infinity;
-			const ll = it.ll ?? it.xy!.map(p => { const q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 2) [q[i], q[i + 1]] = xyfToLonLat(it.face, p[i], p[i + 1]) as LonLat; return q; });
-			parts = (it.type ? ll.flatMap(p => near(p, it.type === 2)) : ll).map(p => { const q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 2) { const [u, v] = z(p[i], p[i + 1]); q[i] = u * TEX; q[i + 1] = v * TEX; a = Math.min(a, u); b = Math.min(b, v); d = Math.max(d, u); e = Math.max(e, v); } return q; });
-			if (!parts.length || a > 1 + m || d < -m || b > 1 + m || e < -m) continue;
 		}
+		const parts = place(it); if (!parts) continue;
 		any = true; g.beginPath(); ink(g, color);
 		if (it.type === 0) {
 			for (const p of parts) for (let i = 0; i < p.length; i += 2) { g.save(); g.translate(p[i], p[i + 1]); g.transform(jd / det, -jb / det, -jc / det, ja / det, 0, 0); g.beginPath(); g.arc(0, 0, radius * dpr, 0, 7); g.fill(); g.strokeStyle = "#fff"; g.lineWidth = dpr; g.stroke(); g.restore(); }
@@ -278,18 +288,18 @@ class LocalReader extends Reader {
 }
 /** 重ねる物の全部 */
 export class Overlays {
-	private fixed: Reader[] = []; private local: LocalReader | null = null; private merc: Promise<MercatorReader> | null = null;
+	private fixed: Reader[] = []; private local: LocalReader | null = null; private merc: Promise<MercatorReader | SheetReader> | null = null;
 	private get list(): Reader[] { return this.local ? [...this.fixed, this.local] : this.fixed; }
 	/** 頁で開いたファイル（1 つだけ・前の物と入れ替わる）。null＝外す */
 	setLocal(l: Local | null): void { this.local = l && new LocalReader(l); }
 	/** メルカトルのタイル（1 つだけ・開いたファイルの下に敷く）。読み手は使う時だけ読み込む */
-	setMercator(m: Mercator | null): void { this.merc = m && import("./mercator.ts").then(k => new k.MercatorReader(m)); }
+	setMercator(m: Mercator | null): void { this.merc = m && (m.sheet ? import("./sheet.ts").then(k => new k.SheetReader(m.sheet!)) : import("./mercator.ts").then(k => new k.MercatorReader(m))); }
 	/** 開いたファイルの、立てた面 */
 	raise(...q: Parameters<LocalReader["raise"]>): ReturnType<LocalReader["raise"]> { return this.local?.raise(...q) ?? Promise.resolve(null); }
 	/** 押した所の地物。上に描いた物から探す：開いたファイル・重ねるデータ・メルカトルのベクトルタイル */
 	async touch(lon: number, lat: number, reach: number, order: number, sight?: Sight): Promise<Feature | null> {
 		let f = await this.local?.touch(lon, lat, reach, order, sight) ?? null; if (f || !Number.isFinite(lon)) return f; for (const r of [...this.fixed].reverse()) f ??= await r.touch(lon, lat, reach, order);
-		return f ?? await (await this.merc)?.touch(lon, lat, reach) ?? null;
+		const m = await this.merc; return f ?? (m && "touch" in m ? await m.touch(lon, lat, reach) : null);
 	}
 	/** 目録を読む。読めない物は無い物として続け、わけを problems に足す */
 	async open(from: Overlay[], problems: string[]): Promise<{ names: string[]; attribution: string[]; notes: string[] }> {
@@ -303,11 +313,11 @@ export class Overlays {
 		return { names: this.list.map(r => r.index.name ?? ""), attribution: this.list.flatMap(r => r.index.attribution ? [r.index.attribution] : []), notes: this.list.flatMap(r => r.index.notes ? [r.index.notes] : []) };
 	}
 	/** 地面の 1 枚に貼る絵。何も掛からなければ null */
-	async picture(order: number, npix: number, dpr: number): Promise<{ image: ImageBitmap | null; lost: boolean }> {
+	async picture(order: number, npix: number, dpr: number): Promise<{ image: ImageBitmap | null; lost: boolean; /** style の字 */ words?: (height: (u: number, v: number) => number) => Words }> {
 		const { list, merc } = this; if (!list.length && !merc) return { image: null, lost: false };   // 待つ間に入れ替わっても、同じ並びで描く
-		const [under, all] = await Promise.all([merc?.then(m => m.picture(order, npix, dpr)), Promise.all(list.map(async r => r.coarse(order) ? { list: NONE, ...await r.cells().then(cells => ({ cells, lost: false }), () => ({ cells: [], lost: true })) } : { cells: [], ...await r.around(order, npix) }))]), lost = !!under?.lost || all.some(a => a.lost); if (!under?.draw && !all.some(a => a.list.length || a.cells.length)) return { image: null, lost };
+		const [under, all] = await Promise.all([merc?.then(m => m.picture(order, npix, dpr)), Promise.all(list.map(async r => r.coarse(order) ? { list: NONE, ...await r.cells().then(cells => ({ cells, lost: false }), () => ({ cells: [], lost: true })) } : { cells: [], ...await r.around(order, npix) }))]), lost = !!under?.lost || all.some(a => a.lost); const words = under && "words" in under ? under.words as Awaited<ReturnType<SheetReader["picture"]>>["words"] : undefined; if (!under?.draw && !all.some(a => a.list.length || a.cells.length)) return { image: null, lost };
 		const cv = new OffscreenCanvas(TEX, TEX), g = cv.getContext("2d")!; let any = under?.draw?.(g) ?? false;
 		list.forEach((r, i) => { if (all[i].cells.length ? paintCells(g, all[i].cells, r.index.overview!.order, order, npix, TEX) : r.paint(g, all[i].list, order, npix, dpr)) any = true; });
-		return { image: any ? cv.transferToImageBitmap() : null, lost };
+		return { image: any ? cv.transferToImageBitmap() : null, lost, words };
 	}
 }
