@@ -131,6 +131,15 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 描くのは `src/gpu.ts` の `POINT`：画面に向いた円。地図の建物には隠れる。影は落とさない。
 - v2 に在って、まだ無い物：読んだ節の端末への控え・地面の色を付けることと地面からの高さの色・点の大きさや濃さの指定。
 
+### シーン台本（`.scenes`）と KML のツアー
+
+- `.scenes`（gzip も。`"type":"scenes"` と書いた `.json` も）を落とすか、頁の URL に `?scene=https://…` を付けると上演する。書式は v2 と同じ（`apps/japan-map/demo/scene-format.md`）。KML・KMZ に Tour が在れば、図形を開いてから上演する。
+- 読める物：`view`・`glide`・`fade`（`dissolve` も）・`via`・`pre`・`travel`・`hold`・`orbit`・`rise`・`push`・`time`・`slide`・`look`・`sub`・題と字幕（言語ごと）、台本の `opening`・`ending`・`credit`・`light`・`date`・`utcOffset`・`mobile`・`waitLoading`（20 秒まで待つ）。
+- `drop/scenes.ts` が台本を「何秒の時に、どこから見るか」に直し、`drop/stage.ts` が毎コマ `jumpTo` で動かす（どちらも、開いた時に読み込む）。だから棒で好きな所へ動かせる。地図をつかむと止まり、▶ で続きの視点へ戻って再開する。別のファイルを開くと終わる。
+- 終わると、始める前の画面へ帰る。× で時刻と太陽光も戻る。動きを減らす設定の端末では、止まった状態で始まる。
+- 動く間は着く所を、着いて全部届いたら次の場面を、先に読む（`globe.expect`）。
+- v2 に在って、まだ無い物：`l=`・`c=`（層と札）・`raster`・`preload`・動画の書き出し。飛行の道と秒は v3 の `flyTo` の物。KML の AnimatedUpdate と音は、v2 と同じく読まない。
+
 ### メルカトルのタイル
 
 - EqualTiles とは別の読み手（`src/mercator.ts`。使う時だけ worker が読み込む）。`.pmtiles`・`.mbtiles` を落とすか、頁の URL に `?xyz=https://…/{z}/{x}/{y}.png`（下から数える `{-y}` も可。`&xyzmin=`・`&xyzmax=` は v2 と同じ、`&xyzattr=` は出典の文）か `?pmtiles=https://…` を付ける。
@@ -148,7 +157,7 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 落として開けるファイルなら、どれでも `?g=https://…` で開ける。`gh:user/repo[@版]/道` は GitHub のファイル。https だけ・256 MB まで・相手の CORS の許しが要る（どれも v2 と同じ）。名前に種類が無い URL は、中身の頭で JSON か GeoPBF かを決める。`.pmtiles`・`.tif`・`.copc.laz` は、要る所だけを範囲で読む。
 - 頁の URL に視点が在れば、それを保つ。出典の欄には相手のサーバーの名前が出る。模型は `&at=経度,緯度[,向き[,倍率]]` に置く。
 - フィーチャーサービス（ArcGIS の `…/FeatureServer/0`・`…/MapServer/0` と、OGC API – Features の `…/collections/名前`）も `?g=`。5 万件までは丸ごと、それより多ければ、止まるたびに見えている所の升だけを読み足す（`drop/service.ts`。その範囲が 10 万件を超える間は、寄るまで読まない）。
-- v2 に在って、まだ無い物：読んだ升の端末への控え、鍵の要るサービス（`transformRequest`）、`?scene=`。
+- v2 に在って、まだ無い物：読んだ升の端末への控え、鍵の要るサービス（`transformRequest`）。
 
 ### 3D Tiles と I3S（`?tiles3d=`・`?i3s=`）
 

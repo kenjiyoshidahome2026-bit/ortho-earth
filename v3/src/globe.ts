@@ -336,9 +336,11 @@ export class Globe {
 		this.use(); this.stopFlight();
 		const to = this.cam.fix({ ...this.cam.view, ...v });
 		if (matchMedia("(prefers-reduced-motion: reduce)").matches) { this.jumpTo(to); return Promise.resolve(); }
-		return new Promise(done => { this.fly = { t0: performance.now(), f: flight(this.cam.view, to, this.cam.h), done }; this.settle = true;
-			const c = new Camera(to, this.cam.maxPitch); c.maxZoom = this.cam.maxZoom; c.view = to; c.w = this.cam.w; c.h = this.cam.h; c.flat = this.cam.flat; c.height = this.tiles?.heightAt(to.lon, to.lat) ?? 0; this.dest = c;
-			this.wake(); });
+		return new Promise(done => { this.fly = { t0: performance.now(), f: flight(this.cam.view, to, this.cam.h), done }; this.settle = true; this.expect(to); this.wake(); });
+	}
+	/** これから行く所のタイルを先に読む（jumpTo を続けて動かす時に。flyTo は自分でする）。その間、今の所は粗いタイルしか読まない。null＝やめる */
+	expect(v: View | null): void {
+		this.wake(); if (!v) { this.dest = null; this.tiles?.aim(null); return; } const to = this.cam.fix(v), c = new Camera(to, this.cam.maxPitch); c.maxZoom = this.cam.maxZoom; c.view = to; c.w = this.cam.w; c.h = this.cam.h; c.flat = this.cam.flat; c.height = this.tiles?.heightAt(to.lon, to.lat) ?? 0; this.dest = c;
 	}
 	private dest: Camera | null = null;
 	private stopFlight(): void { const f = this.fly; this.fly = this.dest = null; this.tiles?.aim(null); f?.done(); const t = this.trip; if (t) { this.trip = null; this.cam.free = null; this.cam.view = t.to; t.done(); } }
