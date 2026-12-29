@@ -8,6 +8,7 @@ import { GROW_MS, Gpu, NoWebGPU } from "./gpu.ts";
 import type { ModelMesh, Paint, PointMesh, Posed, Quat, Scene, Speck, Veil } from "./gpu.ts";
 import type { Model } from "./glb.ts";
 import { Input } from "./input.ts";
+import type { Place } from "./worker.ts";
 import { Labels } from "./labels.ts";
 import { Streets } from "./streets.ts";
 import { A, F, R2D, along, apply, clamp, dot, ecef, frameAt, len, rayEllipsoid, smoothstep, sub, tileSide, toLonLat, unit, useBody, wholeZoom, wrapLon } from "./math.ts";
@@ -69,6 +70,8 @@ export interface GlobeOptions {
 }
 /** setDrawing に渡す物。draw＝CSS px で描く（still＝動きが止まった仕上げの絵）・hit＝画面の点に在る物 */
 export interface Drawing { draw(g: CanvasRenderingContext2D, still: boolean): void; hit?(x: number, y: number): Feature | null; /** 地図を描く前に、その時刻の所へ物を動かす */ step?(ms: number): void }
+/** 頁が足す字の組（組ごとに、中身を変えない）と、その出典 */
+export interface Names { sets: Place[][]; credit?: string[] }
 /** 立体の置き方。at＝地点と、地面からの高さ（細かい地面が届けば合わせ直す）か、center＝地球の中心から測った座標。turn＝向き（四元数・長さの 2 乗が倍率） */
 export interface Pose { at?: LonLat; height?: number; center?: V3; turn?: Quat }
 /** 地図に置いた立体。move(null)＝隠す */
@@ -112,7 +115,7 @@ export async function createGlobe(o: GlobeOptions): Promise<Globe> {
 
 export class Globe {
 	/** 出典（Sources.credit と束の目録から）。画面に出す */
-	get attribution(): Credit[] { const own = this.site.credit, more = this.body === "earth" ? [this.local_?.credit, this.mercator_?.credit, this.swarm_?.credit].flatMap(c => c ? [c] : []) : []; return [...more.length ? credits(own, more) : own, ...this.clouds_ && this.body === "earth" ? cloudCredit(new Date(this.cloudTimes?.[1] ?? this.time).getUTCFullYear()) : [], ...SKY_CREDIT]; }
+	get attribution(): Credit[] { const own = this.site.credit, more = this.body === "earth" ? [this.local_?.credit, this.mercator_?.credit, this.swarm_?.credit, ...this.names_?.credit ?? []].flatMap(c => c ? [c] : []) : []; return [...more.length ? credits(own, more) : own, ...this.clouds_ && this.body === "earth" ? cloudCredit(new Date(this.cloudTimes?.[1] ?? this.time).getUTCFullYear()) : [], ...SKY_CREDIT]; }
 	/** 天体の名前（id → 名前）。宇宙が 1 度見えるか names() を呼ぶと揃う */
 	private words: Record<string, string> = {}; private wordsReady: Promise<Record<string, string>> | null = null; private lang: string;
 	private site: Site; private sites = new Map<string, Site>(); private terrains: Record<string, Terrain> = {}; private space = new Space(); private opening = false; private figuresOn = false; private marks: Figures | null = null; private high = false; private satellite_: boolean; private hasSatellite = false; private time_: number | null; private light_: boolean; private lists = new Map<string, Pick<Tile, "places">>(); private clock: ReturnType<typeof setTimeout> | 0 = 0; private trip: { t0: number; f: ReturnType<typeof voyage>; to: View; done(): void } | null = null;
@@ -397,7 +400,10 @@ export class Globe {
 	private voyages = 0;
 	private loadNames(): void { const { body } = this; if (!NAMED.has(body) || this.lists.has(body)) return; const m: Pick<Tile, "places"> = { places: undefined }; this.lists.set(body, m); bodyNames(body, this.lang).then(p => { m.places = p; this.wake(); }, e => this.emit("error", `${body} names: ${e.message}`)); }
 	/** 地名：地球はタイルから・他の星は 1 つの表から */
-	private get named(): Pick<Tile, "places">[] { const l = this.lists.get(this.body); return l ? [l] : this.picked.places; }
+	private get named(): Pick<Tile, "places">[] { const l = this.lists.get(this.body); return l ? [l] : this.names_ && this.body === "earth" ? [...this.picked.places, ...this.names_.sets.map(places => ({ places }))] : this.picked.places; }
+	private names_: Names | null = null;
+	/** 地球の地図に足す字（それぞれが見た目 look を持つ）。null＝外す */
+	setNames(n: Names | null): void { const said = this.names_?.credit?.join(); this.names_ = n; if (said !== n?.credit?.join() && this.home === EARTH) this.emit("body", this.body); this.wake(); }
 	/** 初めて宇宙が見えた時に、恒星と描き手を用意する */
 	private openSky(): void {
 		if (this.opening) return; this.opening = true; void this.names();

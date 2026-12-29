@@ -68,7 +68,7 @@ export class Labels {
 		const veil = zoom >= BUILDINGS.rise[0] ? 1 - smoothstep(LABEL_TILT_FADE[0], LABEL_TILT_FADE[1], pitch) : 1;
 		const laid = eye.flat?.t === 1, low = A * (1 - F) - 3e4, d = len(eye.pos), horizon = Math.sqrt(Math.max(0, d * d - low * low)), list: { it: Item; x: number; y: number; z: number }[] = [];
 		for (const it of items) {
-			if (zoom < it.from || zoom > it.style.to || shown && !it.look && !(it.style === PLACES.station ? shown.rail : shown.place)) { it.alpha = 0; continue; }
+			if (zoom < it.from || zoom > it.style.to || shown && (it.style.group ? !shown[it.style.group] : !it.look && !(it.style === PLACES.station ? shown.rail : shown.place))) { it.alpha = 0; continue; }
 			if (it.style.drape && zoom > 5 && ground) it.p = ecef(...it.at, ground(...it.at) ?? 0);
 			const top = len(it.p); if (!laid && len(sub(it.p, eye.pos)) > horizon + Math.sqrt(Math.max(0, top * top - low * low)) * 0.5) continue;
 			if (it.style.world && !laid && dot(unit(it.p), unit(sub(eye.pos, it.p))) < 0.35) continue;
@@ -77,7 +77,7 @@ export class Labels {
 			list.push({ it, x: s[0], y: s[1], z: s[2] });
 		}
 		list.sort((a, b) => a.it.weight - b.it.weight || b.it.alpha - a.it.alpha);
-		const boxes: Box[] = this.boxes = []; this.veil = veil; let fading = false;
+		const said = new Map<string, [number, number]>(), twin = (t: string, x: number, y: number): boolean => { const p = said.get(t); return !!p && Math.hypot(p[0] - x, p[1] - y) < 160; }, boxes: Box[] = this.boxes = []; this.veil = veil; let fading = false;
 		const pens: (() => void)[] = [], zooming = !still && zoom !== this.zoom; this.zoom = zoom;
 		for (const { it, x, y, z } of list) {
 			const size = it.size || at(it.style.size, zoom), spot = it.style.dot, dark = dim || !!sun && dot(unit(it.p), sun) < NIGHT.words, skin = it.look || it.style.halo ? null : theme, color = dark ? NIGHT.text : skin?.ink ?? it.style.color, halo = (dark && it.style.shift ? null : it.style.halo) ?? (dark ? NIGHT.halo : skin?.halo ?? HALO), drawn = zooming ? Math.round(size * 2) / 2 : size, font = `${it.style.italic ? "italic " : ""}${it.style.bold ? 600 : 500} ${drawn}px ${FONT}`;   // 拡大縮小の間だけ、0.5 px 刻みの字を使い回す
@@ -86,8 +86,8 @@ export class Labels {
 			const { icon } = it.style, pic = icon && this.sprite?.index[icon.name], k = pic ? at(icon.scale, zoom) / (pic.pixelRatio ?? 1) : 0, art: Box | null = !pic ? null : icon.fit ? [cx - w + 6 - icon.fit[3], cy - h + 5 - icon.fit[0], cx + w - 6 + icon.fit[1], cy + h - 5 + icon.fit[2]] : [0, 1].flatMap(e => [x + ((icon.at[0] - 0.5 + e) * pic.width + icon.at[2] * (pic.pixelRatio ?? 1)) * k, y + ((icon.at[1] - 0.5 + e) * pic.height + icon.at[3] * (pic.pixelRatio ?? 1)) * k]) as Box; if (!it.text && !art) continue;
 			const box = (slot: number): Box => { const b: Box = !it.text ? art! : [spot ? x - spot.r - 2 : cx - w, cy - h + slot * size, cx + w, cy + h + slot * size]; return art ? [Math.min(b[0], art[0]), Math.min(b[1], art[1]), Math.max(b[2], art[2]), Math.max(b[3], art[3])] : b; }, free = (b: Box) => !boxes.some(o => o[0] < b[2] && o[2] > b[0] && o[1] < b[3] && o[3] > b[1]);
 			// 国名は前のコマの位置から試す＝動かしても上下に跳ねない
-			const slot = boxes.length >= 250 || sight?.hidden(it.key, eye, it.p, [x, y, z], SIGHT.place, it.seen === f - 1 && it.alpha > 0) ? undefined : (it.style.world && !spot ? [it.slot, ...SLOTS] : [0]).find(s => free(box(s))), fits = slot !== undefined;
-			if (fits) { boxes.push(box(slot)); it.slot = slot; }
+			const slot = boxes.length >= 250 || it.style.once && twin(it.text, x, y) || sight?.hidden(it.key, eye, it.p, [x, y, z], SIGHT.place, it.seen === f - 1 && it.alpha > 0) ? undefined : (it.style.world && !spot ? [it.slot, ...SLOTS] : [0]).find(s => free(box(s))), fits = slot !== undefined;
+			if (fits) { boxes.push(box(slot)); it.slot = slot; if (it.text) said.set(it.text, [x, y]); }
 			it.alpha = Math.max(0, Math.min(1, (it.seen === f - 1 || still ? it.alpha : 0) + (fits ? step : -step))); it.seen = f;
 			if (it.alpha > 0 && it.alpha < 1) fading = true;
 			if (it.alpha * veil <= 0.01) continue;

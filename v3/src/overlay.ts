@@ -29,7 +29,7 @@ export interface OverlayStyle {
 export interface Overlay { url: string; style?: OverlayStyle }
 /** 頁で開いたファイル（`drop/` が作る GeoPBF）。通信は無く、中身は Blob の中に在る */
 export interface Local {
-	name: string; count: number; /** 点だけのファイルの、点の数 */ points?: number; /** 押しても選ばない（選ぶのは、上に描く物が受け持つ） */ mute?: boolean; /** 出典（URL で開いた物） */ credit?: string; /** 描くために属性か形を替えた時だけ：元のままの GeoPBF（編集で使う） */ whole?: Blob; /** 西・南・東・北 */ bounds: [number, number, number, number]; style?: OverlayStyle; /** 高さの属性を持つ面を立てる */ raise?: Raise;
+	name: string; count: number; /** 点だけのファイルの、点の数 */ points?: number; /** 押しても選ばない（選ぶのは、上に描く物が受け持つ） */ mute?: boolean; /** 出典（URL で開いた物） */ credit?: string; /** 描くために属性か形を替えた時だけ：元のままの GeoPBF（編集で使う） */ whole?: Blob; /** 西・南・東・北 */ bounds: [number, number, number, number]; style?: OverlayStyle; /** 押した地物の札に出す属性（無ければ全部をそのまま） */ fields?: Field[]; /** 高さの属性を持つ面を立てる */ raise?: Raise;
 	/** 段 upTo までの絵に使う、全部入りの GeoPBF（引くほど間引いた形）。細かい順の最後＝残り全部なら upTo は Infinity */ levels: { upTo: number; file: Blob }[];
 	/** それより寄った時：頭と、地物を升ごとに並べた物・升 → [始まり, 終わり, はみ出す長さ]・"all"＝どの升でも読む大きい地物 */ head?: Uint8Array; body?: Blob; tiles?: [key: string, from: number, to: number, reach: number][];
 }
@@ -241,7 +241,7 @@ const bytesOf = async (b: Blob): Promise<Uint8Array> => new Uint8Array(await b.a
 class LocalReader extends Reader {
 	private l: Local; private at: Map<string, [number, number, number]>; private steps: number[];
 	constructor(l: Local) { super({ url: "", style: l.style }, { kind: "geopbf-tiles", name: l.name, maxOrder: 0, tiles: [] }, fetch); this.l = l; this.at = new Map(l.tiles?.map(([k, a, b, r]) => [k, [a, b, r]])); this.steps = [...new Set([...this.at.keys()].filter(k => k !== "all").map(k => +k.split("/")[0]))]; }
-	private async open(b: Uint8Array): Promise<Item[]> { return items(readGeoPBF(b, STYLES), this.style, true); }
+	private async open(b: Uint8Array): Promise<Item[]> { return items(readGeoPBF(b, this.style.by ? [...STYLES, this.style.by] : STYLES), this.style, true); }
 	/** その絵に掛かり得る、寄った時の中身の並び */
 	private keys(order: number, npix: number): string[] { return [...this.at.has("all") ? ["all"] : [], ...this.steps.filter(o => o <= order + AHEAD).flatMap(o => homes(order, npix, o).filter(n => { const t = this.at.get(has(o, n)); return t && touches(order, npix, o, n, t[2]); }).map(n => has(o, n)))]; }
 	/** 並びの 1 つ（body の無い小さいファイルは、いつも全部） */
@@ -284,7 +284,7 @@ class LocalReader extends Reader {
 		const { l } = this, files: Uint8Array[] = [], up = l.raise && sight ? await this.struck(sight) : null; if (up) return up; if (!Number.isFinite(lon)) return null;
 		if (!l.body) files.push(await this.part("all"));
 		else for (const k of ["all", ...this.steps.flatMap(o => homes(o, lonLatToNest(lon, lat, o), o).map(n => has(o, n)))]) if (this.at.has(k)) files.push(await this.part(k));
-		return nearest(files, lon, lat, reach);
+		const f = nearest(files, lon, lat, reach); return f && l.fields ? { ...f, ...worded(f.props, l.fields) } : f;
 	}
 }
 /** 重ねる物の全部 */
