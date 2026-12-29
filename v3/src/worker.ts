@@ -61,11 +61,11 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 		case "mercator": overlays.setMercator(m.q); return [null, []];
 		case "touch": return [await overlays.touch(m.q.lon, m.q.lat, m.q.reach, m.q.order, m.q.sight), []];
 		case "solids": { const { order, npix } = m.q, r = await overlays.raise(order, npix, (o, n) => data.heights(o, n)); if (!r) return [null, []]; const v: Solids = { model: r.model, cover: await hideUnder(data, order, npix, r.near) }; return [v, r.model ? [r.model.vertices, r.model.indices.buffer as ArrayBuffer] : []]; }
-		case "buildings": { const b = await buildBuildings(data, m.q.order, m.q.npix); return [b, b ? [b.vertices.buffer as ArrayBuffer, b.indices.buffer as ArrayBuffer, b.chunks.buffer as ArrayBuffer] : []]; }
+		case "buildings": { const b = await buildBuildings(data, m.q.order, m.q.npix); return [b, b ? [b.vertices.buffer as ArrayBuffer, b.indices.buffer as ArrayBuffer, b.chunks.buffer as ArrayBuffer, b.steps.buffer as ArrayBuffer] : []]; }
 		case "pick": { const h = await pickBuilding(data, m.q); return [h, h ? [h.building.shape.buffer as ArrayBuffer] : []]; }
 		case "model": { const g = await loadModel(m.q.url, m.q); return [g, [g.vertices, g.indices.buffer as ArrayBuffer, ...g.images]]; }
 		case "hide": return [await hideBuildings(data, m.q.order, m.q.npix, m.q.footprints), []];
-		case "trees": case "power": { const p = await (m.job === "trees" ? buildTrees : buildPower)(data, m.q.order, m.q.npix); return [p, p ? [p.items, ...p.wires ? [p.wires.buffer as ArrayBuffer] : []] : []]; }
+		case "trees": case "power": { const p = await (m.job === "trees" ? buildTrees : buildPower)(data, m.q.order, m.q.npix); return [p, p ? [p.items, p.plots.buffer as ArrayBuffer, ...p.wires ? [p.wires.buffer as ArrayBuffer] : []] : []]; }
 		case "streets": { const l = await buildStreets(data, m.q.order, m.q.npix); return [l, l.map(s => s.line.buffer as ArrayBuffer)]; }
 		case "places": {
 			const { order, npix } = m.q, [fs, dem] = await Promise.all([data.places(order, npix), data.heights(order, npix)]), at = tilePoint(order, npix);

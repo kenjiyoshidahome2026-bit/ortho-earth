@@ -40,6 +40,8 @@ export class Tile {
 	}
 	children(): Tile[] { return this.kids ??= [0, 1, 2, 3].map(i => new Tile(this.order + 1, this.npix * 4 + i, this)); }
 	setRange(min: number, max: number): void { this.min = min; this.max = max; }
+	/** 起伏（m）。地面が届く前は、大きい数 */
+	get relief(): number { return this.heights ? this.max - this.min : Infinity; }
 	/** 標高の幅。自分がまだなら、作り終えた一番近い祖先の幅 */
 	range(): [number, number] { let t: Tile = this; while (!t.heights && t.parent) t = t.parent; return [t.min, t.max]; }
 	/** 包む球 */

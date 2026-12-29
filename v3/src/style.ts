@@ -63,6 +63,9 @@ export const LAKES_TO = 7;
 export const MODELS3 = { from: 17, range: 800, max: 24, bytes: 48e6, triangles: 1.5e6 };
 export const BUILDINGS = { from: 16, rise: [16, 17] as const, tall: 150, range: 5, maxTiles: 60, /** 一番高い棟（m）＝選ぶ時に、どのタイルを調べるか */ highest: 900, defaultHeight: 10, /** 立つ前の足形を、何 m 手前の物として地面と比べるか */ lift: 3 };
 
+/** 低スペックモード：画面の上でこの高さ（CSS px）に満たない建物は描かない・木の細かい形を使う高さと、これより小さく見える所から間引く高さ（px。木は tree m と見る）・間引いても残す割合・影の絵の画素のこの倍に満たない建物は影を落とさない・届いた建物の影を足す間隔（ms）・地面の格子を 1 つおきにする段と起伏（タイルの幅に対する割合） */
+export const LITE = { building: 9, tree: 8, fine: 45, thin: 16, least: 0.25, cast: 3, every: 500, flat: [10, 0.05] };
+
 /** 開いたファイルの、地面に立てた面：出し始める zoom・建物の束が無い時のタイルの段。広い面と模型は、いつも出す */
 export const SOLIDS = { from: 14, order: 13 } as const;
 

@@ -5,12 +5,12 @@ import { metersPerPixel } from "./camera.ts";
 import type { Eye } from "./camera.ts";
 import { GROUND_STRIDE, TEX, gridIndices } from "./ground.ts";
 import type { Ground } from "./ground.ts";
-import { BUILDING_STRIDE, CHUNK } from "./buildings.ts";
+import { BUILDING_STRIDE, CHUNK, STEPS } from "./buildings.ts";
 import { LINE_STRIDE } from "./lines.ts";
 import { D2R, along, clamp, frameAt, smoothstep, sub, toLonLat, unit } from "./math.ts";
 import { chartY } from "./chart.ts";
 import type { V3 } from "./math.ts";
-import { MODELS, PROP_STRIDE, WIRE_STRIDE, models } from "./props.ts";
+import { MODELS, PLOT, PROP_STRIDE, TOWER, WIRE_STRIDE, models } from "./props.ts";
 import type { Props } from "./props.ts";
 import type { Ball, Dot, OrbitLine, Sky } from "./space.ts";
 import { DOT_STRIDE, writeDot } from "./space.ts";
@@ -19,14 +19,14 @@ import { MODEL_STRIDE } from "./glb.ts";
 import type { Model } from "./glb.ts";
 import { inPatch, sunRows, sunWindow } from "./shadow.ts";
 import type { Patch, SunWindow } from "./shadow.ts";
-import { BUILDING as TONE, BUILDINGS, ROADS, SHADOW } from "./style.ts";
+import { BUILDING as TONE, BUILDINGS, LITE, ROADS, SHADOW } from "./style.ts";
 
 export interface Drawable { center: V3; bytes: number; destroy(): void }
 export interface GroundMesh extends Drawable { vertices: GPUBuffer; group: GPUBindGroup; lines: { buffer: GPUBuffer; ranges: [number, number][] } | null; /** 重ねるデータの絵を外す */ plain(): void }
 /** 届いた時刻（performance.now()）から短い間に背が伸びる */
 interface Standing extends Drawable { born: number }
-export interface PropMesh extends Standing { items: GPUBuffer; ranges: [number, number][]; wires: GPUBuffer | null }
-export interface BuildingMesh extends Standing { vertices: GPUBuffer; indices: GPUBuffer; count: number; /** 升ごとのまとまり（Buildings.chunks） */ chunks: Float64Array }
+export interface PropMesh extends Standing { items: GPUBuffer; ranges: [number, number][]; /** 升ごとのまとまり（Props.plots） */ plots: Float64Array; wires: GPUBuffer | null }
+export interface BuildingMesh extends Standing { vertices: GPUBuffer; indices: GPUBuffer; count: number; /** 升ごとのまとまり（Buildings.chunks・steps） */ chunks: Float64Array; steps: Uint32Array }
 export interface ModelMesh extends Drawable { vertices: GPUBuffer; indices: GPUBuffer; parts: { first: number; count: number; group: GPUBindGroup }[] }
 /** 点の集まり（1 点 16 byte：真ん中からの差 float32×3・色 unorm8×4）。gap＝点の間隔（m） */
 export interface PointMesh extends Drawable { points: GPUBuffer; count: number; gap: number }
@@ -35,7 +35,7 @@ export interface Speck { mesh: PointMesh; center: V3 }
 /** 描く模型。turn＝向き（四元数・長さの 2 乗が倍率。無ければそのまま）・center＝動く物の今の場所・flat＝影を落とさない */
 export interface Posed { mesh: ModelMesh; chosen: boolean; center?: V3; turn?: Quat; flat?: boolean }
 export type Quat = [number, number, number, number];
-export interface Scene { /** 点群 */ specks: Speck[]; /** 力の足りない端末（影の絵を小さくする） */ small: boolean; /** 太陽の光と影の効き 0〜1（0＝影は無く、建物の光は北西から） */ shade: number; /** 建物・木・鉄塔のタイルの半径（m） */ reach: number; /** 重ねるデータを見せる */ over: boolean; /** 奥行きを残す（この後、字が隠れているかを調べる） */ keep: boolean; /** 寄った地図の雲の濃さ（0＝描かない） */ clouds: number; /** 経緯線の濃さ（0＝描かない） */ graticule: number; /** 建物の細かい形。chosen＝選んだ印 */ models: Posed[]; /** 細かい形と入れ替わった棟＝描かない三角形 */ holes: Map<BuildingMesh, [number, number][]>; /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 平らな地図の、反対の端に描くもう 1 枚 */ copy?: boolean; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number; /** タイルの半径（m） */ r: number; /** このタイルが画面に出る zoom の幅（道の種類を選ぶ） */ zooms: readonly [number, number] }[]; buildings: BuildingMesh[]; /** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
+export interface Scene { /** 点群 */ specks: Speck[]; /** 力の足りない端末（影の絵を小さくする） */ small: boolean; /** 低スペックモード（遠くの小さい建物と木を減らす） */ lite: boolean; /** 太陽の光と影の効き 0〜1（0＝影は無く、建物の光は北西から） */ shade: number; /** 建物・木・鉄塔のタイルの半径（m） */ reach: number; /** 重ねるデータを見せる */ over: boolean; /** 奥行きを残す（この後、字が隠れているかを調べる） */ keep: boolean; /** 寄った地図の雲の濃さ（0＝描かない） */ clouds: number; /** 経緯線の濃さ（0＝描かない） */ graticule: number; /** 建物の細かい形。chosen＝選んだ印 */ models: Posed[]; /** 細かい形と入れ替わった棟＝描かない三角形 */ holes: Map<BuildingMesh, [number, number][]>; /** 地面。rank の大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先など）を描かない */ ground: { mesh: GroundMesh; /** 平らな地図の、反対の端に描くもう 1 枚 */ copy?: boolean; /** 溶け具合（Tile.fade） */ fade: number; /** 1〜255 */ rank: number; /** 格子を 1 つおきに使う（起伏の小さいタイル） */ coarse?: boolean; /** タイルの半径（m） */ r: number; /** このタイルが画面に出る zoom の幅（道の種類を選ぶ） */ zooms: readonly [number, number] }[]; buildings: BuildingMesh[]; /** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null; props: PropMesh[]; /** 今の時刻（born と比べる） */ now: number; /** 建物の伸び 0〜1 */ rise: number; /** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number]; /** 緑が現れ始める zoom */ green: number; /** 地面から目までの高さ */ clearance: number; /** 宇宙（見えない時は null） */ sky: Sky | null; /** 今の星から見た太陽の向き */ light: V3; /** 太陽光の効き 0〜1 */ sunlit: number; /** 夜の側の明るさ */ night: number; /** 地図に重ねる街の灯の濃さ 0〜1 */ lamps: number; /** 地球の他の星か */ bare: boolean; /** 衛星の絵の濃さ 0〜1 */ satellite: number; /** 地面を写真に替えた割合 */ photo: number }
 /** 引いた時の材料（初めて宇宙が見えた時に読む） */
 export interface SkyAssets { stars: ArrayBuffer }
 interface SpacePipes { ball: GPURenderPipeline; ring: GPURenderPipeline; dot: GPURenderPipeline; orbit: GPURenderPipeline; figure: GPURenderPipeline }
@@ -53,7 +53,7 @@ export class Gpu {
 	private ctx: GPUCanvasContext | null;
 	private format: GPUTextureFormat; private depthFormat: GPUTextureFormat;
 	private pipes!: Record<Samples, Pipes>; private mips!: Record<"rgba8unorm" | "rg16float", GPURenderPipeline>; private picLayout: GPUBindGroupLayout; private ready: Promise<void>;
-	private frame: GPUBuffer; private frameGroup!: GPUBindGroup; /** 地図の夜の灯と、衛星の絵の代わりにする昼の絵を替える */ private lamps: (night: GPUTexture, day: GPUTexture) => void; private kinds: GPUBindGroup; private grid: GPUBuffer; private gridCount: number;
+	private frame: GPUBuffer; private frameGroup!: GPUBindGroup; /** 地図の夜の灯と、衛星の絵の代わりにする昼の絵を替える */ private lamps: (night: GPUTexture, day: GPUTexture) => void; private kinds: GPUBindGroup; /** 今のコマで描いた量（頂点の数。影の絵は数えない） */ load = 0; /** 地面の添字：[全部, 1 つおき] */ private grids: [GPUBuffer, number][];
 	private model: GPUBuffer; private modelRanges: [number, number][];
 	private space: { pipes: Record<Samples, SpacePipes>; stars: GPUBuffer; count: number } | null = null; private makeSpace: () => Promise<Record<Samples, SpacePipes>>; private skyLayout: GPUBindGroupLayout; private blank: GPUTexture; /** 透明な 1 画素：衛星の絵の無いタイル */ private clear: GPUTexture; private skins = new Map<string, GPUBindGroup | null>(); private balls: GPUBuffer | null = null; private lines = new Map<string, { line: OrbitLine; buffer: GPUBuffer }>();
 	private cloudPipes: Record<Samples, GPURenderPipeline> | null = null; private makeClouds: () => void;
@@ -165,7 +165,7 @@ export class Gpu {
 		this.useSun = map => { shade = map; this.lamps(...lit); };
 		this.lamps = (night, day) => { lit = [night, day]; this.frameGroup = device.createBindGroup({ layout: frameLayout, entries: [{ binding: 0, resource: { buffer: this.frame } }, { binding: 1, resource: wrap }, { binding: 2, resource: night.createView() }, { binding: 3, resource: day.createView() }, { binding: 4, resource: shade.createView({ dimension: "2d-array" }) }, { binding: 5, resource: compare }] }); };
 		{ const none = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING }); this.lamps(none, none); }
-		const idx = gridIndices(); this.gridCount = idx.length; this.grid = this.buffer(idx, GPUBufferUsage.INDEX);
+		this.grids = [1, 2].map(step => { const idx = gridIndices(step); return [this.buffer(idx, GPUBufferUsage.INDEX), idx.length]; });
 		const m = models(); this.model = this.buffer(m.vertices, GPUBufferUsage.VERTEX); this.modelRanges = m.ranges;
 		this.offsets = device.createBuffer({ size: 32 * 256, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
 	}
@@ -266,7 +266,7 @@ export class Gpu {
 	}
 	addBuildings(center: V3, b: Buildings): BuildingMesh {
 		const vertices = this.buffer(b.vertices, GPUBufferUsage.VERTEX), indices = this.buffer(b.indices, GPUBufferUsage.INDEX);
-		return { center, vertices, indices, count: b.indices.length, chunks: b.chunks, born: performance.now(), bytes: vertices.size + indices.size, destroy() { vertices.destroy(); indices.destroy(); } };
+		return { center, vertices, indices, count: b.indices.length, chunks: b.chunks, steps: b.steps, born: performance.now(), bytes: vertices.size + indices.size, destroy() { vertices.destroy(); indices.destroy(); } };
 	}
 	/** 建物の細かい形を描く支度（1 度だけ） */
 	openModels(): Promise<void> { return this.makeModels(); }
@@ -280,7 +280,7 @@ export class Gpu {
 	addPoints(center: V3, data: ArrayBuffer, count: number, gap: number): PointMesh { this.makePoints(); const points = this.buffer(data, GPUBufferUsage.VERTEX); return { center, points, count, gap, bytes: points.size, destroy() { points.destroy(); } }; }
 	addProps(center: V3, q: Props): PropMesh {
 		const items = this.buffer(q.items, GPUBufferUsage.VERTEX), wires = q.wires && this.buffer(q.wires, GPUBufferUsage.VERTEX);
-		return { center, items, wires, ranges: q.ranges, born: performance.now(), bytes: items.size + (wires?.size ?? 0), destroy() { items.destroy(); wires?.destroy(); } };
+		return { center, items, wires, ranges: q.ranges, plots: q.plots, born: performance.now(), bytes: items.size + (wires?.size ?? 0), destroy() { items.destroy(); wires?.destroy(); } };
 	}
 
 	private writeFrame(eye: Eye, s: Scene, /** 影の縁をなめらかに */ fine: boolean): void {
@@ -298,7 +298,8 @@ export class Gpu {
 	/** 影の絵の範囲を決める。影が無ければ null */
 	private aimSun(eye: Eye, s: Scene): void {
 		const { sun, device } = this; if (!(s.shade > 0) || !s.buildings.length && !s.props.length && !s.models.some(m => !m.flat)) { sun.range = null; this.stale = false; return; }
-		if (!sun.map) { sun.size = s.small ? SHADOW.small : SHADOW.size; const map = sun.map = device.createTexture({ size: [sun.size, sun.size, 2], format: "depth32float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }); sun.views = [0, 1].map(baseArrayLayer => map.createView({ dimension: "2d", baseArrayLayer, arrayLayerCount: 1 })); this.useSun(map); }
+		const size = s.small || s.lite ? SHADOW.small : SHADOW.size; if (sun.map && sun.size !== size) { sun.map.destroy(); sun.map = sun.range = null; sun.drawn = [null, null]; }
+		if (!sun.map) { sun.size = size; const map = sun.map = device.createTexture({ size: [sun.size, sun.size, 2], format: "depth32float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }); sun.views = [0, 1].map(baseArrayLayer => map.createView({ dimension: "2d", baseArrayLayer, arrayLayerCount: 1 })); this.useSun(map); }
 		sun.range = sunWindow(eye, s.light, sun.range, sun.size);
 	}
 	/** 影の絵を描く。手前と遠くを別々に見て、範囲も中の物も前と同じなら何もしない（画面から外れただけの物は、影を残す）。物だけが変わったら（届いた・伸びている）、少し間を置いてまとめて描く */
@@ -306,21 +307,21 @@ export class Gpu {
 		const { sun } = this, w = sun.range; if (!w) return; this.stale = false;
 		const first = s.ground.length, props = first + s.buildings.length, tail = props + s.props.length, tall = s.reach + BUILDINGS.highest / 3, grown = (i: number): number => off[i * 8 + 7];
 		[w.near, w.far].forEach((a, k) => {
-			if (!a) return; const old = sun.drawn[k], now = new Map<unknown, unknown>([["rise", s.rise], ["tree", s.grow[0]], ["pylon", s.grow[1]]]);
+			if (!a) return; const least = s.lite ? LITE.cast * 2 * a.r[0] / sun.size : 0, old = sun.drawn[k], now = new Map<unknown, unknown>([["rise", s.rise], ["tree", s.grow[0]], ["pylon", s.grow[1]], ["lite", s.lite]]);
 			const buildings = s.buildings.flatMap((b, i) => inPatch(w, a, b.center, tall) ? [{ b, i }] : []), planted = s.props.flatMap((d, i) => inPatch(w, a, d.center, tall) ? [{ d, i }] : []);
 			for (const { b, i } of buildings) now.set(b, grown(first + i) + (s.holes.get(b)?.length ?? 0) * 2); for (const { d, i } of planted) now.set(d, grown(props + i)); for (const m of s.models) if (!m.flat) now.set(m.mesh, m.center ? [...m.center, ...m.turn ?? []].reduce((a, v) => a + v, 1) : 1);
-			if (old?.patch === a) { if ([...now].every(([t, v]) => old.what.get(t) === v)) return; if (s.now - old.at < SHADOW.every) { this.stale = true; return; } }
+			if (old?.patch === a) { if ([...now].every(([t, v]) => old.what.get(t) === v)) return; if (s.now - old.at < (s.lite ? LITE.every : SHADOW.every)) { this.stale = true; return; } }
 			sun.drawn[k] = { patch: a, what: now, at: performance.now() };
 			const p = enc.beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: sun.views[k], depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "store" } });
 			p.setBindGroup(0, sun.group); p.setBindGroup(1, this.kinds, [k * 512]);   // 道の種類の番号を、そのまま 0・1 として使う
 			p.setPipeline(sun.casts.building); p.setVertexBuffer(1, this.offsets);
 			for (const { b, i } of buildings) {
-				const out: [number, number][] = [...s.holes.get(b) ?? [], [b.count, 0]], c = b.chunks; for (let q = 0; q < c.length; q += CHUNK) if (!inPatch(w, a, [b.center[0] + c[q + 2], b.center[1] + c[q + 3], b.center[2] + c[q + 4]], c[q + 5])) out.push([c[q], c[q + 1]]);   // 範囲の外の升は描かない
+				const out: [number, number][] = [...s.holes.get(b) ?? [], [b.count, 0]], c = b.chunks; for (let q = 0; q < c.length; q += CHUNK) if (!inPatch(w, a, [b.center[0] + c[q + 2], b.center[1] + c[q + 3], b.center[2] + c[q + 4]], c[q + 5])) out.push([c[q], c[q + 1]]); else if (least) { const n = enough(b, q, least); out.push([c[q] + n, c[q + 1] - n]); }   // 範囲の外の升と、影の絵で潰れる棟は描かない
 				p.setVertexBuffer(0, b.vertices); p.setIndexBuffer(b.indices, "uint32"); let from = 0; for (const [at, n] of out.sort((x, y) => x[0] - y[0])) { if (at > from) p.drawIndexed(at - from, 1, from, 0, first + i); from = Math.max(from, at + n); }
 			}
 			if (s.models.length && this.castModel) { p.setPipeline(this.castModel); s.models.forEach(({ mesh: m, flat }, i) => { if (flat) return; p.setVertexBuffer(0, m.vertices); p.setIndexBuffer(m.indices, "uint32"); for (const q of m.parts) p.drawIndexed(q.count, 1, q.first, 0, tail + i); }); }
 			p.setPipeline(sun.casts.prop); p.setVertexBuffer(0, this.model);
-			for (const { d, i } of planted) { p.setVertexBuffer(1, this.offsets, (props + i) * 32, 32); p.setVertexBuffer(2, d.items); d.ranges.forEach(([at, count], m) => { const [v, n] = this.modelRanges[m]; if (count) p.draw(n, count, v, at); }); }
+			for (const { d, i } of planted) { p.setVertexBuffer(1, this.offsets, (props + i) * 32, 32); p.setVertexBuffer(2, d.items); if (s.lite && k && !d.wires) continue; d.ranges.forEach(([at, count], m) => { const [v, n] = this.modelRanges[s.lite && m < TOWER ? MODELS + m : m]; if (count) p.draw(n, count, v, at); }); }   // 低スペック：木の影は手前だけ
 			p.end();
 		});
 	}
@@ -333,7 +334,7 @@ export class Gpu {
 			const t = (format: GPUTextureFormat, more = 0) => device.createTexture({ size: [w, h], format, sampleCount: n, usage: GPUTextureUsage.RENDER_ATTACHMENT | more });
 			this.targets = { w, h, n, color: n > 1 ? t(this.format) : null, depth: t(this.depthFormat, GPUTextureUsage.TEXTURE_BINDING) };
 		}
-		this.aimSun(eye, s); this.writeFrame(eye, s, n > 1);
+		this.load = 0; this.aimSun(eye, s); this.writeFrame(eye, s, n > 1);
 		const ground = s.ground.map(g => g.mesh), all: Drawable[] = [...ground, ...s.buildings, ...s.props, ...s.models.map(m => m.mesh), ...s.specks.map(k => k.mesh)], dots = all.length - s.specks.length, tail = dots - s.models.length, off = new Float32Array(all.length * 8);
 		all.forEach((d, i) => { if (i >= dots) { const k = s.specks[i - dots]; off.set([...sub(k.center, eye.pos), k.mesh.gap], i * 8); return; } const m = i >= tail ? s.models[i - tail] : null; off.set(sub(m?.center ?? d.center, eye.pos), i * 8); if (m) { off[i * 8 + 3] = +m.chosen; off.set(m.turn ?? [0, 0, 0, 1], i * 8 + 4); return; } off[i * 8 + 3] = s.ground[i] ? s.ground[i].fade + (s.ground[i].copy ? 4 : 0) : 1; off.set(unit(d.center), i * 8 + 4); off[i * 8 + 7] = "born" in d ? smoothstep(0, GROW_MS, s.now - (d as Standing).born) : 1; });
 		if (this.offsets.size < off.byteLength) { this.offsets.destroy(); this.offsets = device.createBuffer({ size: off.byteLength * 2, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); }
@@ -346,28 +347,28 @@ export class Gpu {
 		});
 		p.setBindGroup(0, this.frameGroup); p.setVertexBuffer(1, this.offsets);
 		p.setPipeline(pipes.building);
-		const outside = unseen(eye);
+		const outside = unseen(eye, s.lite), inside = seen(eye, s.lite);
 		s.buildings.forEach((b, i) => { p.setVertexBuffer(0, b.vertices); p.setIndexBuffer(b.indices, "uint32"); const at = ground.length + i, c = s.chosen, holes = [...s.holes.get(b) ?? [], ...outside(b)], own = c?.mesh === b && !s.holes.get(b)?.some(([first, n]) => c.first >= first && c.first < first + n) ? c : null;
-			let from = 0; for (const [first, n] of [...holes, ...own ? [[own.first, own.count]] : [], [b.count, 0]].sort((x, y) => x[0] - y[0])) { if (first > from) p.drawIndexed(first - from, 1, from, 0, at); from = Math.max(from, first + n); }
+			let from = 0; for (const [first, n] of [...holes, ...own ? [[own.first, own.count]] : [], [b.count, 0]].sort((x, y) => x[0] - y[0])) { if (first > from) { p.drawIndexed(first - from, 1, from, 0, at); this.load += first - from; } from = Math.max(from, first + n); }
 			if (own) { p.setPipeline(pipes.chosen); p.drawIndexed(own.count, 1, own.first, 0, at); p.setPipeline(pipes.building); } });
 		if (s.models.length && this.modelPipes) { p.setPipeline(this.modelPipes[n]); s.models.forEach(({ mesh: m }, i) => { p.setVertexBuffer(0, m.vertices); p.setIndexBuffer(m.indices, "uint32"); for (const q of m.parts) { p.setBindGroup(1, q.group); p.drawIndexed(q.count, 1, q.first, 0, tail + i); } }); }
 		if (s.specks.length && this.pointPipes) { p.setPipeline(this.pointPipes[n]); s.specks.forEach(({ mesh: m }, i) => { p.setVertexBuffer(0, m.points); p.setVertexBuffer(1, this.offsets, (dots + i) * 32, 32); p.draw(4, m.count); }); }
 		p.setPipeline(pipes.prop);
 		const props = ground.length + s.buildings.length;
-		for (let m = 0; m < MODELS; m++) s.props.forEach((d, i) => { const [first, count] = d.ranges[m], [v, n] = this.modelRanges[m]; if (!count) return; p.setVertexBuffer(0, this.model); p.setVertexBuffer(1, this.offsets, (props + i) * 32, 32); p.setVertexBuffer(2, d.items); p.draw(n, count, v, first); });
-		p.setPipeline(pipes.ground); p.setVertexBuffer(1, this.offsets); p.setIndexBuffer(this.grid, "uint16");
+		p.setVertexBuffer(0, this.model); s.props.forEach((d, i) => { const draws = inside(d); if (!draws.length) return; p.setVertexBuffer(1, this.offsets, (props + i) * 32, 32); p.setVertexBuffer(2, d.items); for (const [m, first, count] of draws) { const [v, n] = this.modelRanges[m]; p.draw(n, count, v, first); this.load += n * count; } });
+		p.setPipeline(pipes.ground); p.setVertexBuffer(1, this.offsets); const cover = (i: number): void => { const [grid, count] = this.grids[+!!s.ground[i].coarse]; p.setIndexBuffer(grid, "uint16"); p.drawIndexed(count, 1, 0, 0, i); this.load += count; };
 		let melting = false;
-		ground.forEach((g, i) => { const m = s.ground[i].fade !== 1 || !!eye.flat; if (m !== melting) { p.setPipeline(m ? pipes.melt : pipes.ground); melting = m; } p.setStencilReference(s.ground[i].rank); p.setBindGroup(1, g.group); p.setVertexBuffer(0, g.vertices); p.drawIndexed(this.gridCount, 1, 0, 0, i); });
+		ground.forEach((g, i) => { const m = s.ground[i].fade !== 1 || !!eye.flat; if (m !== melting) { p.setPipeline(m ? pipes.melt : pipes.ground); melting = m; } p.setStencilReference(s.ground[i].rank); p.setBindGroup(1, g.group); p.setVertexBuffer(0, g.vertices); cover(i); });
 		// 道：縁を全部敷いてから、種類の低い順に中を塗る（タイルを跨いでも重なりの順が同じ）
 		p.setPipeline(pipes.road);
 		for (const edge of [1, 0]) ROADS.forEach((road, k) => {
 			if (edge && !road.casing) return;
 			p.setBindGroup(1, this.kinds, [(k * 2 + edge) * 256]);
 			ground.forEach((g, i) => { const [first, count] = g.lines?.ranges[k] ?? [0, 0], [far, near] = s.ground[i].zooms; if (!count || near <= (edge ? road.casing!.from : road.from - (road.soft ?? 1)) || far >= (road.to ?? 99) + 1) return;   // 太さが 0 になる所（ROAD の vs と同じ条件）は、頂点の仕事ごと省く
-			 p.setStencilReference(s.ground[i].rank); p.setVertexBuffer(0, g.lines!.buffer); p.setVertexBuffer(1, this.offsets, i * 32, 32); p.draw(4, count, 0, first); });
+			 p.setStencilReference(s.ground[i].rank); p.setVertexBuffer(0, g.lines!.buffer); p.setVertexBuffer(1, this.offsets, i * 32, 32); p.draw(4, count, 0, first); this.load += 4 * count; });
 		});
 		// 影：地面と道の上に 1 度だけ重ねる
-		const sun = this.sun.range; if (sun) { p.setPipeline(pipes.shadow); p.setVertexBuffer(1, this.offsets); p.setIndexBuffer(this.grid, "uint16"); ground.forEach((g, i) => { if (!inPatch(sun, sun.far ?? sun.near, g.center, s.ground[i].r)) return; p.setStencilReference(s.ground[i].rank); p.setVertexBuffer(0, g.vertices); p.drawIndexed(this.gridCount, 1, 0, 0, i); }); }
+		const sun = this.sun.range; if (sun) { p.setPipeline(pipes.shadow); p.setVertexBuffer(1, this.offsets); ground.forEach((g, i) => { if (!inPatch(sun, sun.far ?? sun.near, g.center, s.ground[i].r)) return; p.setStencilReference(s.ground[i].rank); p.setVertexBuffer(0, g.vertices); cover(i); }); }
 		const beyond = s.sky && this.space ? this.drawSpace(p, eye, s.sky, n) : null;
 		p.setPipeline(pipes.sky); p.draw(3); beyond?.();
 		const veil = s.clouds > 0 && this.cloudPipes ? this.skin(PHOTOS) : null; if (veil) { p.setPipeline(this.cloudPipes![n]); p.setBindGroup(1, veil); p.draw(3); }
@@ -402,14 +403,32 @@ export class Gpu {
 	}
 	destroy(): void { this.ctx?.unconfigure(); this.device.destroy(); }
 }
-/** 画面の外に在る升の三角形（続く升はつなぐ） */
-function unseen(eye: Eye): (b: BuildingMesh) => [number, number][] {
-	const tx = eye.w / 2 / eye.focal, ty = eye.h / 2 / eye.focal, { fwd: f, right: r, up: u } = eye, planes = [along(r, f, tx), along([-r[0], -r[1], -r[2]], f, tx), along(u, f, ty), along([-u[0], -u[1], -u[2]], f, ty)].map(unit);
-	return ({ center, chunks: c }) => {
-		const o = sub(center, eye.pos), out: [number, number][] = [];
+/** 画面の 4 辺。内側が正 */
+function edges(eye: Eye): V3[] { const tx = eye.w / 2 / eye.focal, ty = eye.h / 2 / eye.focal, { fwd: f, right: r, up: u } = eye; return [along(r, f, tx), along([-r[0], -r[1], -r[2]], f, tx), along(u, f, ty), along([-u[0], -u[1], -u[2]], f, ty)].map(unit); }
+/** 升 q の中で、大きさが least m 以上の棟の三角形の数。段の間の棟は残す */
+function enough(b: BuildingMesh, q: number, least: number): number { let k = STEPS.length; while (k && STEPS[k - 1] > least) k--; return k ? b.steps[q / CHUNK * STEPS.length + k - 1] : b.chunks[q + 1]; }
+/** 画面の外に在る升の三角形（続く升はつなぐ）。lite＝遠くて小さく見える棟も */
+function unseen(eye: Eye, lite: boolean): (b: BuildingMesh) => [number, number][] {
+	const planes = edges(eye);
+	return b => {
+		const { center, chunks: c } = b, o = sub(center, eye.pos), out: [number, number][] = [];
 		for (let i = 0; i < c.length; i += CHUNK) {
-			const x = o[0] + c[i + 2], y = o[1] + c[i + 3], z = o[2] + c[i + 4]; if (!planes.some(n => n[0] * x + n[1] * y + n[2] * z < -c[i + 5])) continue;
-			const last = out.at(-1); if (last && last[0] + last[1] === c[i]) last[1] += c[i + 1]; else out.push([c[i], c[i + 1]]);
+			const x = o[0] + c[i + 2], y = o[1] + c[i + 3], z = o[2] + c[i + 4], off = planes.some(n => n[0] * x + n[1] * y + n[2] * z < -c[i + 5]); if (!off && !lite) continue;
+			const n = off ? 0 : enough(b, i, LITE.building * Math.max(Math.hypot(x, y, z) - c[i + 5], 0) / eye.focal); if (n === c[i + 1]) continue;
+			const last = out.at(-1); if (last && !n && last[0] + last[1] === c[i]) last[1] += c[i + 1]; else out.push([c[i] + n, c[i + 1] - n]);
+		}
+		return out;
+	};
+}
+/** 画面に入る升の木と鉄塔：[型, 始まり, 本数]（続く升はつなぐ）。lite＝遠くの木は粗い形にし、小さく見える所ほどまばらにする */
+function seen(eye: Eye, lite: boolean): (d: PropMesh) => [number, number, number][] {
+	const planes = edges(eye);
+	return ({ center, plots: c }) => {
+		const o = sub(center, eye.pos), out: [number, number, number][] = [];
+		for (let i = 0; i < c.length; i += PLOT) {
+			const x = o[0] + c[i + 2], y = o[1] + c[i + 3], z = o[2] + c[i + 4]; if (planes.some(n => n[0] * x + n[1] * y + n[2] * z < -c[i + 5])) continue;
+			let m = c[i + 6], n = c[i + 1]; if (lite && m < TOWER) { const px = LITE.tree * eye.focal / Math.max(Math.hypot(x, y, z), 1); if (px < LITE.fine) m += MODELS; n = Math.ceil(n * Math.min(1, Math.max(LITE.least, px / LITE.thin))); }
+			const last = out.at(-1); if (last && last[0] === m && last[1] + last[2] === c[i]) last[2] += n; else out.push([m, c[i], n]);
 		}
 		return out;
 	};
