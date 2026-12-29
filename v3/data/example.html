@@ -9,5 +9,9 @@
 	data.addData(cities.slice(1), { kind: "arcs", getSourcePosition: () => cities[0].at, getTargetPosition: d => d.at, getSourceColor: "#e4572e", getTargetColor: "#2e86ab" });
 	const around = Array.from({ length: 4000 }, () => { const c = cities[Math.floor(Math.random() * cities.length)].at, r = () => Math.random() + Math.random() + Math.random() - 1.5; return [c[0] + r(), c[1] + r()]; });
 	await data.addH3(around, { res: 5, extrude: { height: ["*", ["get", "count"], 600] }, paint: { "fill-color": ["interpolate", ["linear"], ["get", "count"], 1, "#ffffb2", 40, "#bd0026"], "fill-opacity": 1 } });
+	// 立体の字と、three.js
+	const { sceneKinds } = await import("/data/scene.ts"), { addThree } = await import("/data/three.ts"); sceneKinds(data);
+	data.addData(cities, { kind: "labels3d", getPosition: d => [...d.at, 60000], getText: d => d.name, getSize: 18 });
+	addThree(globe, { origin: [138.73, 35.36, 0], setup(THREE, scene) { scene.add(new THREE.AmbientLight(0xffffff, 1), new THREE.DirectionalLight(0xffffff, 2)); this.knot = new THREE.Mesh(new THREE.TorusKnotGeometry(15000, 4000, 160, 24), new THREE.MeshStandardNodeMaterial({ color: 0xffaa00, roughness: 0.4 })); this.knot.position.z = 60000; scene.add(this.knot); }, update(dt) { this.knot.rotation.z += dt; return true; } });
 	globe.element.addEventListener("click", async e => console.log(await data.pick(e.clientX, e.clientY)));
 </script></html>

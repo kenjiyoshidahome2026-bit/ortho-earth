@@ -42,7 +42,7 @@ export interface Speck { mesh: PointMesh; center: V3 }
 export interface Posed { mesh: ModelMesh; chosen: boolean; center?: V3; turn?: Quat; flat?: boolean }
 export type Quat = [number, number, number, number];
 /** 地図の全部を描いた後に、透かして重ねる物（作るのは本体の外）。prepare＝描く前の仕事（計算）・near＝奥行きの元（奥行き＝near ÷ 目からの深さ）・n＝何倍で描くか */
-export interface Veil { prepare(enc: GPUCommandEncoder, eye: Eye, w: number, h: number, near: number): void; draw(p: GPURenderPassEncoder, n: Samples): void; /** 全部を描いた後、地図の奥行きを読みながら、出来た絵の上に重ねる */ over?(enc: GPUCommandEncoder, view: GPUTextureView, depth: GPUTexture, eye: Eye, w: number, h: number, near: number, n: Samples): void }
+export interface Veil { prepare(enc: GPUCommandEncoder, eye: Eye, w: number, h: number, near: number): void; draw(p: GPURenderPassEncoder, n: Samples): void; /** 全部を描いた後、地図の奥行きを読みながら、出来た絵の上に重ねる */ over?(enc: GPUCommandEncoder, view: GPUTextureView, depth: GPUTexture, eye: Eye, w: number, h: number, near: number, n: Samples): void; /** over の中で自分の命令を GPU に送る（three.js など）。その前に、地図の絵を送り終えておく */ apart?: boolean }
 /** 描き終えた絵の仕上げ（作るのは本体の外）。wanted＝このコマに要るか（night＝見ている所の夜の深さ 0〜1）。要らないコマは、間の絵を挟まない＝負荷は無い */
 export interface Finish { wanted(night: number): boolean; run(enc: GPUCommandEncoder, from: GPUTextureView, to: GPUTextureView, w: number, h: number, night: number): void; destroy(): void }
 /** Veil を作るのに要る物 */
@@ -389,7 +389,7 @@ export class Gpu {
 		const ground = s.ground.map(g => g.mesh), all: Drawable[] = [...ground, ...s.buildings, ...s.props, ...s.models.map(m => m.mesh), ...s.specks.map(k => k.mesh)], dots = all.length - s.specks.length, tail = dots - s.models.length;
 		const { color } = this.targets, pipes = this.pipes[n], last = out.createView(), night = s.sunlit * (1 - smoothstep(-0.139, 0.035, dot(eye.ground, s.light))), finish = s.finish?.wanted(night) ? s.finish : null;   // 太陽の高さ +2 度〜−8 度（sin）
 		if (finish ? this.mid?.width !== w || this.mid.height !== h : this.mid) { this.mid?.destroy(); this.mid = finish ? device.createTexture({ size: [w, h], format: this.format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }) : null; } const view = finish ? this.mid!.createView() : last;
-		const enc = device.createCommandEncoder(); this.castSun(enc, eye, s, off); s.veil?.prepare(enc, eye, w, h, this.near);
+		let enc = device.createCommandEncoder(); this.castSun(enc, eye, s, off); s.veil?.prepare(enc, eye, w, h, this.near);
 		const p = enc.beginRenderPass({
 			colorAttachments: [color ? { view: color.createView(), resolveTarget: view, clearValue: [0, 0, 0, 1], loadOp: "clear", storeOp: "discard" } : { view, clearValue: [0, 0, 0, 1], loadOp: "clear", storeOp: "store" }],
 			depthStencilAttachment: { view: this.targets.depth.createView(), depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: s.keep || s.veil?.over ? "store" : "discard", stencilClearValue: 0, stencilLoadOp: "clear", stencilStoreOp: "discard" },
@@ -428,7 +428,7 @@ export class Gpu {
 		// 電線は空の後（透ける線が空の上にも乗る）
 		if (s.grow[2]) { p.setPipeline(pipes.wire); s.props.forEach((d, i) => { if (!d.wires) return; p.setVertexBuffer(0, d.wires); p.setVertexBuffer(1, this.offsets, (props + i) * 32, 32); p.draw(4, d.wires.size / WIRE_STRIDE); }); }
 		s.veil?.draw(p, n);
-		p.end(); s.veil?.over?.(enc, view, this.targets.depth, eye, w, h, this.near, n); finish?.run(enc, view, last, w, h, night); device.queue.submit([enc.finish()]);
+		p.end(); if (s.veil?.apart) { device.queue.submit([enc.finish()]); enc = device.createCommandEncoder(); } s.veil?.over?.(enc, view, this.targets.depth, eye, w, h, this.near, n); finish?.run(enc, view, last, w, h, night); device.queue.submit([enc.finish()]);
 	}
 	/** 直前のコマ（Scene.keep で描いた物）の奥行きと比べる。asks＝画面の点 0〜1 の x, y・奥行きの限り・0。限りより手前に何か在れば 1 */
 	async behind(asks: Float32Array<ArrayBuffer>): Promise<Uint32Array> {

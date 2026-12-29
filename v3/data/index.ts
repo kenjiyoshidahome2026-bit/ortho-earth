@@ -84,6 +84,8 @@ class Ground {
 	remove(): void { this.turn++; this.off(); for (const s of this.solids) s.remove(); this.solids = []; this.stood = []; this.globe.setSheet(this.id, null); }
 }
 
+/** その行の属性：getProperties か、GeoJSON の properties */
+export const propertiesOf = (get: Accessors["getProperties"], d: any, i: number): Record<string, unknown> => (typeof get === "function" ? get(d, i) : get) ?? (d?.type === "Feature" ? d.properties : null) ?? {};
 export type Data = ReturnType<typeof make>;
 const known = new WeakMap<Globe, Data>();
 export const dataLayers = (globe: Globe): Data => { let d = known.get(globe); if (!d) known.set(globe, d = make(globe)); return d; };
@@ -91,7 +93,7 @@ function make(globe: Globe) {
 	let seq = 0; const layers = new Map<string, Layer>(), name = (id: string | undefined, kind: string): string => { const s = id ?? `${kind}${++seq}`; if (layers.has(s)) throw new Error(`there is already a layer "${s}"`); return s; }, redraw = () => globe.redraw();
 	/** 自分で足す種類：名前 → 作り方（addData の kind に書ける） */
 	const kinds = new Map<string, (globe: Globe, data: unknown, o: DataOptions & { id: string }) => Layer>();
-	const propsIn = (get: Accessors["getProperties"], d: any, i: number): Record<string, unknown> => (typeof get === "function" ? get(d, i) : get) ?? (d?.type === "Feature" ? d.properties : null) ?? {};
+	const propsIn = propertiesOf;
 
 	function addData(data: unknown, options: DataOptions & { kind: "trips" }): TripsLayer;
 	function addData(data: unknown, options?: DataOptions & { kind?: "points" | "arcs" }): StrokeLayer;
@@ -99,7 +101,7 @@ function make(globe: Globe) {
 	function addData(data: unknown, options: DataOptions): Layer;
 	function addData(data: unknown, options: DataOptions = {}): Layer {
 		const { kind = "points" } = options, make = kinds.get(kind), id = name(options.id, kind);
-		if (make) { const l = make(globe, data, { ...options, id }); layers.set(id, l); return l; }
+		if (make) { const l = make(globe, data, { ...options, id }), remove = l.remove.bind(l); l.remove = () => { remove(); layers.delete(id); }; layers.set(id, l); return l; }
 		if (kind === "points" || kind === "arcs" || kind === "trips") return stroke(id, kind as Baked["kind"], data, options);
 		if (kind !== "polygons" && kind !== "paths" && kind !== "columns") throw new Error(`addData: unknown kind "${kind}" (points, arcs, trips, polygons, paths, columns${[...kinds.keys()].map(k => ", " + k).join("")})`);
 		let list = rows(data), o = options; const g = new Ground(globe, id, i => propsIn(o.getProperties, list[i], i)), put = (): Promise<void> => g.set(pieces(kind as "polygons" | "paths" | "columns", list, o)), l: DataLayer = {
