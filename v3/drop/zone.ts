@@ -7,6 +7,7 @@ import type { V3 } from "../src/math.ts";
 import type { Mercator } from "../src/mercator.ts";
 import type { Globe, Solid } from "../src/globe.ts";
 import { KINDS, wishOf } from "./pack.ts";
+import type { Dress } from "./pack.ts";
 import { nameOf, remote } from "./remote.ts";
 import type { Box } from "./service.ts";
 import { Cluster, Splat } from "./swarm.ts";
@@ -54,7 +55,7 @@ export function fitAll(l: { bounds: Local["bounds"] } | undefined, t: Timed | un
 export const fitTiles = (m: Mercator, width: number, height: number): ReturnType<typeof fit> | null => { if (!m.bounds) return null; const v = fit(m.bounds, width, height); return { ...v, zoom: Math.min(17, Math.max(v.zoom, m.minZoom - 1.5)) }; };
 
 /** 開く口。stay＝視点を動かさない */
-export interface Openers { /** 手元のファイル */ file(f: File, stay: boolean): Promise<void>; /** 開いているファイルを閉じる */ shut(): void; /** 編集の間は、落ちたファイルを受けない（編集する道具が受ける） */ hold(on: boolean): void; cloud(copc: string, credit: string | undefined, stay: boolean): Promise<void>; /** ファイルかフィーチャーサービス。at＝模型を置く所と、向き・倍率 */ url(url: string, at: { lon: number; lat: number; heading: number; scale: number } | null, stay: boolean): Promise<void>; /** 3D Tiles の tileset.json か I3S の SceneServer */ tree(ask: TreeAsk, credit: string | undefined, stay: boolean): Promise<void> }
+export interface Openers { /** 手元のファイル。dress＝頁の道具が決める見た目 */ file(f: File, stay: boolean, dress?: Dress): Promise<void>; /** 開いているファイルを閉じる */ shut(): void; /** 編集の間は、落ちたファイルを受けない（編集する道具が受ける） */ hold(on: boolean): void; cloud(copc: string, credit: string | undefined, stay: boolean): Promise<void>; /** ファイルかフィーチャーサービス。at＝模型を置く所と、向き・倍率 */ url(url: string, at: { lon: number; lat: number; heading: number; scale: number } | null, stay: boolean): Promise<void>; /** 3D Tiles の tileset.json か I3S の SceneServer */ tree(ask: TreeAsk, credit: string | undefined, stay: boolean): Promise<void> }
 type Remote = { name: string; tree: TreeAsk; credit?: string; stay: boolean } | { name: string; copc: string; credit?: string; stay: boolean } | { name: string; g: string; spot: Parameters<Openers["url"]>[1]; stay: boolean };
 /** Cesium のスタイル（?t3dstyle=） */
 const getStyle = async (spec: string): Promise<unknown> => { const r = await fetch(remote(spec, location.href), { credentials: "omit", referrerPolicy: "no-referrer" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
@@ -109,13 +110,14 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 		show(); ask();
 	};
 	const small = ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4 || matchMedia("(pointer: coarse)").matches, count = (n: number): string => n.toLocaleString(lang);
-	const read = (file: File | Remote, at?: [number, number], /** 格子の、選び直した変数 */ variable?: string, still = false): Promise<void> => new Promise(done => {
-		stop(); stage?.close(); stage = null; const failed = (why: string) => { stop(); tell(t("Could not open {0}: {1}", file.name, why)); done(); };
+	const read = (file: File | Remote, at?: [number, number], /** 格子の、選び直した変数 */ variable?: string, still = false, dress?: Dress): Promise<void> => new Promise(done => {
+		const called = dress?.name ?? file.name;
+		stop(); stage?.close(); stage = null; const failed = (why: string) => { stop(); tell(t("Could not open {0}: {1}", called, why)); done(); };
 		if (file instanceof File && !KINDS.test(file.name)) return failed(t("this kind of file is not supported yet"));
-		tell(t("Reading {0}…", file.name), true); const w = worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+		tell(t("Reading {0}…", called), true); const w = worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 		w.onerror = e => failed(e.message || "worker"); w.onmessage = ({ data: m }: MessageEvent<Report>) => {
 			if (w !== worker) return done();
-			if (m.type === "progress") return tell(t("Reading {0}…", file.name) + ` ${Math.round(m.share * 100)}%`, true);
+			if (m.type === "progress") return tell(t("Reading {0}…", called) + ` ${Math.round(m.share * 100)}%`, true);
 			if (m.type === "error") return failed(m.message === "not a 3D Tiles tileset" ? t("it is not a 3D Tiles tileset") : /I3S/.test(m.message) ? t("this kind of I3S layer is not supported (only 3D objects and integrated meshes, I3S 1.6 or later)") : m.message === "NetCDF-4" ? t("NetCDF-4 (HDF5) cannot be read yet; convert it with nccopy -k classic in.nc out.nc") : /^(no coordinates|grid order)$/.test(m.message) ? t("its values are not on a latitude and longitude grid") : m.message === "no grid" ? t("there is no grid of values in it") : m.message.startsWith("no list in the Zarr") ? t("this Zarr has no list of its contents; add &variable=NAME to this page's address") : m.message.startsWith("Zarr ") ? t("this Zarr is packed in a way that cannot be read ({0})", m.message.slice(5)) : m.message === "no scenes" ? t("there are no scenes in it") : m.message === "no CRS" ? t("the file has no coordinate system. Look at its place on the map first, or add ?crs=EPSG:6677 to this page's address") : /too many points/.test(m.message) ? t("too many points; convert it to COPC (.copc.laz)") : /no EPSG|no georeference/.test(m.message) ? t("this TIFF does not say where on Earth it is") : /unsupported CRS/.test(m.message) ? t("its coordinate system is not supported") + (m.message.match(/ \(?(EPSG:\d+)/)?.[1].replace(/^/, "（").concat("）") ?? "") : /is a mesh/.test(m.message) ? t("the .ply is a mesh, not a Gaussian splat") : m.message === "outside files" ? t("the model needs other files; put everything in one .glb") : /triangles/.test(m.message) ? t("the model has no triangles") : m.message === "tile grid" ? t("its tiles are not on the usual Web Mercator grid") : m.message === "no shapes" ? t("there is nothing to draw in it") : /could not decode|JSON/.test(m.message) ? t("the file is broken, or not what its name says") : m.message);
 			const stay = still || "stay" in file && file.stay;
 			if (m.type === "scenes") { stop(); return void act(m.script, m.script.title || m.name).then(done, e => failed(String(e))); }
@@ -148,13 +150,13 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 				tell(t("{0}: 3D tiles, read as you move", i.name)); if (!stay && i.bounds) go(fit(i.bounds, innerWidth, innerHeight, 18)); return done();
 			}
 			if (m.type !== "done") return;
-			stop(); put(m.local ?? null, m.lifted); player.show(m.timed ?? null, m.moments); void annotate(m.local, m.notes); grids.replaceChildren(); if (m.local && (m.local.points ?? 0) > 1 && !m.timed && !m.moments && !m.notes) crowded(m.local); show(); tell(t("{0}: {1} features", file.name, ((m.local?.count ?? 0) + (m.timed ? m.timed.tracks.length + m.timed.stills.length + m.timed.arcs.length : 0)).toLocaleString(lang)));
+			stop(); put(m.local ?? null, m.lifted); player.show(m.timed ?? null, m.moments); void annotate(m.local, m.notes); grids.replaceChildren(); if (m.local && (m.local.points ?? 0) > 1 && !m.timed && !m.moments && !m.notes) crowded(m.local); show(); tell(t("{0}: {1} features", called, ((m.local?.count ?? 0) + (m.timed ? m.timed.tracks.length + m.timed.stills.length + m.timed.arcs.length : 0)).toLocaleString(lang)));
 			if (m.tour) return void act(m.tour, m.tour.title || file.name).then(done, e => failed(String(e)));
 			if (!stay) go(fitAll(m.local, m.timed, innerWidth, innerHeight)); done();
 		};
 		const v = globe.view, q = new URLSearchParams(location.search), cloud = { crs: q.get("crs"), paint: q.get("points"), near: at ?? [v.lon, v.lat] as [number, number] }; const width = metersPerPixel(v.zoom) * innerWidth / 2, wish = wishOf(q), gridWish: GridWish = { ...gridWishOf(q), ...variable && { variable, range: null } }; if ("tree" in file) return w.postMessage({ ...file.tree, grid: gridWish } satisfies Ask); if ("copc" in file) return w.postMessage({ copc: file.copc, cloud } satisfies Ask);
 		if ("g" in file) { const { spot: s } = file; return w.postMessage({ g: file.g, at: s ? [s.lon, s.lat] : [v.lon, v.lat], placed: !!s, heading: s?.heading ?? 0, scale: s?.scale ?? 1, width, small, wish, cloud, grid: gridWish } satisfies Ask); }
-		 w.postMessage({ file, cloud, at: at ?? [v.lon, v.lat], dropped: !!at, width, small, wish, grid: gridWish } satisfies Ask);
+		 w.postMessage({ file, dress, cloud, at: at ?? [v.lon, v.lat], dropped: !!at, width, small, wish, grid: gridWish } satisfies Ask);
 	});
 	const all = async (files: File[], at?: [number, number]): Promise<void> => { for (const f of files) await read(f, at); };   // 順に読み、最後の 1 つが残る
 	open.onclick = () => input.click(); input.onchange = () => { back(); void all([...input.files!]); input.value = ""; };
@@ -164,5 +166,5 @@ export function buildDrop(row: HTMLElement, globe: Globe, lang: string, /** 画�
 	let depth = 0; const files = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files"), on = (type: "dragenter" | "dragover" | "dragleave" | "drop", f: (e: DragEvent) => void) => addEventListener(type, e => { if (!away && files(e)) { e.preventDefault(); f(e); } });
 	on("dragenter", () => { depth++; zone.hidden = false; }); on("dragover", e => { e.dataTransfer!.dropEffect = "copy"; }); on("dragleave", () => { if (--depth <= 0) { depth = 0; zone.hidden = true; } });
 	on("drop", e => { depth = 0; zone.hidden = true; back(); const p = globe.body === "earth" ? globe.unproject(e.clientX, e.clientY) : null; void all([...e.dataTransfer!.files], p ? [p[0], p[1]] : undefined); });
-	return { file: (f, stay) => read(f, undefined, undefined, stay), shut: close, hold: on => { away = on; }, tree: (tree, credit, stay) => read({ name: nameOf(tree.tree), tree, credit, stay }), cloud: (copc, credit, stay) => read({ name: nameOf(copc), copc, credit, stay }), url: (g, spot, stay) => read({ name: nameOf(g), g, spot, stay }) };
+	return { file: (f, stay, dress) => read(f, undefined, undefined, stay, dress), shut: close, hold: on => { away = on; }, tree: (tree, credit, stay) => read({ name: nameOf(tree.tree), tree, credit, stay }), cloud: (copc, credit, stay) => read({ name: nameOf(copc), copc, credit, stay }), url: (g, spot, stay) => read({ name: nameOf(g), g, spot, stay }) };
 }

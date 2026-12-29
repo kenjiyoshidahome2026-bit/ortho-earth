@@ -27,6 +27,8 @@ let trouble = "";
 try {
 	const at = parseHash(location.hash), base = src ? { ...folder(src), world: "world/", ...src === "demo" && { models: "demo/models/", satellite: "demo/satellite/" }, bodies: src === "demo" ? { moon: { dem: "demo/moon-dem/", color: "demo/moon-color/", credit: [{ text: "Made-up Moon for tests" }] } } : TERRAINS } : DEFAULT, overlays = q.getAll("over").map(url => ({ url })), relief = q.get("dem") ? await Promise.all([import("../drop/relief.ts"), import("../drop/egm96.bin?url")]).then(([k, u]) => k.fromQuery(q, location.href, new URL(u.default, location.href).href)).catch((e: Error) => { trouble = e.message; return null; }) : null, sources = { ...base, ...overlays.length && { overlays }, ...relief && { relief } }, start = (target: HTMLElement, at: ReturnType<typeof parseHash> | View | null) => createGlobe({ target, view: at ?? {}, ...at && "body" in at && { body: at.body, time: at.time }, light: q.get("light") !== "0", satellite: q.get("sat") !== "0", lite: liteChoice(q), sources, lang: q.get("lang") ?? undefined }), globe = await start($("globe"), at);
 	if (themeOf(q.get("c"))) globe.setTheme(themeOf(q.get("c"))); if (q.has("l")) globe.setShown(parseLayers(q.get("l")));
+	// 施設と地形の名前（日本だけ）は、使う時に読む
+	let named = false; const naming = (): void => { const s = globe.shown; if (named || !s.facility && !s.landform) return; named = true; void import("../japan/names.ts").then(k => k.names(globe), e => { named = false; console.warn(e); }); }; globe.on("sky", naming); naming();
 	const onView = (): void => {
 		const v = globe.view, arrow = $("north").querySelector("svg")!;
 		arrow.style.transform = `perspective(60px) rotateX(${v.pitch}deg) rotate(${-v.bearing}deg)`;   // 針も地面と一緒に寝る

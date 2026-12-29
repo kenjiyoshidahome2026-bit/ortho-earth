@@ -30,13 +30,13 @@ export const THEMES: Record<ThemeName, Theme> = {
 /** v2 の古い名前も読む */
 export const themeOf = (name: string | null | undefined): ThemeName | null => name === "gsi" ? "topo" : name && Object.hasOwn(THEMES, name) ? name as ThemeName : null;
 
-/** 表示の入り切り：地名（と国境・川の名前）・道路・鉄道・等高線・道路番号の標識 */
-export const LAYERS = ["place", "road", "rail", "contour", "shield"] as const;
+/** 表示の入り切り：地名（と国境・川の名前）・道路・鉄道・等高線・道路番号の標識・施設の名前・地形の名前（後の 2 つは、頁が setNames で足す字） */
+export const LAYERS = ["place", "road", "rail", "contour", "shield", "facility", "landform"] as const;
 export type LayerName = typeof LAYERS[number];
 export type Shown = Record<LayerName, boolean>;
-export const SHOWN: Shown = { place: true, road: true, rail: true, contour: false, shield: false };
-/** URL の l=（出す物の並び）。無ければ標準。v2 の terrain は等高線 */
-export const parseLayers = (l: string | null): Shown => l === null ? { ...SHOWN } : Object.fromEntries(LAYERS.map(k => [k, l.split(/[,.\s]+/).some(w => w === k || k === "contour" && w === "terrain")])) as Shown;
+export const SHOWN: Shown = { place: true, road: true, rail: true, contour: false, shield: false, facility: false, landform: false };
+/** URL の l=（出す物の並び）。無ければ標準。v2 の terrain は、等高線と地形の名前 */
+export const parseLayers = (l: string | null): Shown => l === null ? { ...SHOWN } : Object.fromEntries(LAYERS.map(k => [k, l.split(/[,.\s]+/).some(w => w === k || (k === "contour" || k === "landform") && w === "terrain")])) as Shown;
 /** 標準のままなら null */
 export const layersToText = (s: Shown): string | null => LAYERS.every(k => s[k] === SHOWN[k]) ? null : LAYERS.filter(k => s[k]).join(",");
 

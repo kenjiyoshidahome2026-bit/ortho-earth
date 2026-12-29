@@ -7,7 +7,7 @@ import { ROADS } from "../src/style.ts";
 
 test("URL の c= と l=", () => {
 	assert.deepEqual([themeOf("dark"), themeOf("gsi"), themeOf("toString"), themeOf(null)], ["dark", "topo", null, null]);
-	assert.equal(layersToText(SHOWN), null); const s = parseLayers("place,terrain"); assert.deepEqual(LAYERS.filter(k => s[k]), ["place", "contour"]); assert.equal(layersToText(s), "place,contour"); assert.deepEqual(parseLayers(layersToText(s)), s); assert.equal(layersToText(parseLayers("")), "");
+	assert.equal(layersToText(SHOWN), null); const s = parseLayers("place,terrain"); assert.deepEqual(LAYERS.filter(k => s[k]), ["place", "contour", "landform"]); assert.equal(layersToText(s), "place,contour,landform"); assert.deepEqual(parseLayers(layersToText(s)), s); assert.equal(layersToText(parseLayers("")), "");
 });
 test("どの線にも、どのテーマでも色が在る", () => {
 	for (const t of Object.values(THEMES)) { ROADS.forEach((r, i) => { assert.ok(lineColor(t, i, false).every(v => v >= 0 && v <= 1), r.kinds[0]); if (r.casing) assert.equal(lineColor(t, i, true)?.length, 3); }); assert.equal(skinOf(t, true).length, 28); assert.ok(skinOf(t, true).every(Number.isFinite)); }

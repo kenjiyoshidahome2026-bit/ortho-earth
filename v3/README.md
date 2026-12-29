@@ -60,6 +60,7 @@ models.ts  建物ごとの細かい形（LoD3）を選んで読み、タイル�
 style.ts   色と太さ               sources.ts  束の置き場
 maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts GeoJSON の層 / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
 drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / anno.ts・notes.ts 注釈つきの GeoPBF を読む・描く / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く / track.ts 時刻の付いた軌跡 / play.ts 軌跡を描いて時計を操る / solid.ts 模型（GLB・glTF）を読む（draco.ts 圧縮を解く） / turn.ts 向きの計算 / cloud.ts 点群を読む（worker の中。crs.ts 座標系 / octree.ts 八分木 / unzip.ts ZIP の中 / laz.ts 圧縮を解く） / swarm.ts 点群のどこを描くかを選ぶ（頁の側）
+japan/     日本のデータ（オプション）：panel.ts 選ぶ札 / data.ts 国勢調査・登記所の地図・農地・鉄道を読んで色を付ける / names.ts 施設と地形の名前
 edit/      図形の編集（オプション）：open.ts geoedit を地図に載せる / layer.ts 編集中の図形の絵 / table.ts 地物の一覧の表 / cloud.ts クラウドの保存と公開の台帳
 kit/       地図の道具（オプション）：menu.ts 右クリックの一覧と入り切り / trace.ts 押して線を引く手と絵 / measure.ts 距離と面積 / profile.ts 断面図 / geodesic.ts 測地線の計算 / shade.ts 日影 / sight.ts 見える範囲 / field.ts・surface.ts・drape.ts その計算と升目と塗り / shot.ts 画面の保存 / print.ts・page.ts 平面図の印刷 / share.ts・qrcode.ts QR コード / here.ts 現在地の印 / words.ts 文言
 save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
@@ -282,6 +283,16 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - **画像タイル**（`kit/rasters.ts`・`?r=gsi-photo,flood-max`）：地理院の写真・標準地図・淡色地図・色別標高図のどれか 1 つを下敷きに、陰影起伏図と洪水浸水想定を透かして重ねる。台帳は v2 と同じ。1 つの `Mercator` に `upon`（上に重ねる絵）と `alpha`（濃さ）でまとめる＝開いたファイルのタイルと同じ 1 つの場所を使う。
 - **衛星画像を探す**（`kit/satellite.ts`・`kit/tellus.ts`）：画面の真ん中が写っている日を、Sentinel-2（Earth Search）と Tellus（PALSAR-2・PALSAR・AVNIR-2・GCOM-C の海面水温）から探し、COG を要る所だけ読んで敷く。Tellus の URL は 1 時間で切れるので、403 なら 1 度だけ作り直す（`renewing`）。
 - **2 枚を比べる**（`kit/compare.ts`）：左側にもう 1 つの地球儀を重ね、境目のつまみで見比べる。`globe.accompany(lead)` が、同じコマで同じ視点・時刻・配色に合わせる。左には、台帳の画像か、開いている間に右に敷いた画像を選べる。点群・3D Tiles・模型は左には出ない。地図を 2 つ描くので、開いている間だけ負荷が増える。
+
+## 日本のデータ（`japan/`・オプション）
+
+右クリックか設定の「日本のデータ」で、左上の札から 1 つ選んで地図に載せる。載せた物は、落としたファイルと同じ道（`Openers.file`）で開く。見た目（`Dress`）だけを札が決める：属性の値で色を引く `style.by`、札の見出し `fields`、出典 `credit`、範囲の外を捨てる `within`。
+
+- **全国の市区町村**：国勢調査の人口・増減・高齢化など。境と数字は `tools/make-cities.mjs` が 1 つの TopoJSON（約 0.8 MB・`public/japan/`）に焼く。数字を替える時は、色の表だけを替える。
+- **真ん中の市区町村**：町丁目（2015・2020 年）、登記所の地図、農地の区画。登記所の地図は G空間情報センターの配布物を読む。任意座標の筆は遠くに散らばるので、市区町村を囲む箱の外を捨てる。荒川区は任意座標だけなので開かない。
+- **鉄道**：国土数値情報の路線と駅を、新幹線・JR・公営と第三セクター・民鉄に色分けする。
+- **施設と地形の名前**（`japan/names.ts`）：設定の「施設」「地形」。地理院の注記と、V2 の施設の台帳から、画面の範囲の分だけ読む。初めは切ってある。
+- 試し：`node tests/japan.mjs`（網の先の本物を読む。登記所の地図だけは作り物）。
 
 ## 図形の編集とクラウド（`edit/`・オプション）
 

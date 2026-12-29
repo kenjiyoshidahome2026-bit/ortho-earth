@@ -18,7 +18,7 @@ export function rows(props: Record<string, unknown>): { title: string; rows: [st
 export function buildCard(box: HTMLElement, globe: Globe, lang: string): void {
 	const title = make("b", {}), from = make("small", {}), list = make("dl", { tabIndex: 0 }), words = make("div", { className: "balloon", tabIndex: 0 }), close = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: lang === "ja" ? "閉じる" : "Close" });
 	box.replaceChildren(title, from, words, list, close); close.onclick = () => globe.unpick();
-	addEventListener("keydown", e => { if (e.key === "Escape" && !box.hidden && !e.defaultPrevented && !document.querySelector("dialog[open]")) { e.preventDefault(); globe.unpick(); } });
+	addEventListener("keydown", e => { if (e.key === "Escape" && !box.hidden && !e.defaultPrevented && !document.querySelector("dialog[open]")) { e.preventDefault(); globe.unpick(); } }, true);   // 後から読まれるので、設定より先に聞く
 	globe.on("feature", f => {
 		box.hidden = !f; if (!f) return; const r = f.title ? { title: f.title, rows: rows(f.props).rows } : rows(f.props), file = f.from ?? (f.layer !== undefined ? `${globe.mercator?.name ?? ""} · ${f.layer}` : globe.local?.name ?? "");
 		const pop = [f.props["@pop"], f.props["@tip"]].find(v => typeof v === "string" && v.trim()), named = r.title || show(f.props["@text"]); words.hidden = !pop; words.replaceChildren(); if (pop) { const t = make("template", { innerHTML: sanitizeHTML(pop) }); for (const i of t.content.querySelectorAll("img")) i.referrerPolicy = "no-referrer"; words.append(t.content); words.scrollTop = 0; }

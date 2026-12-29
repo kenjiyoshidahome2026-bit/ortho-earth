@@ -8,7 +8,7 @@ import type { Model } from "../src/glb.ts";
 import { ecef } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
 import { STYLES, items } from "../src/overlay.ts";
-import type { Local } from "../src/overlay.ts";
+import type { Field, Local, OverlayStyle } from "../src/overlay.ts";
 
 /** これより小さければ分けない（バイト）。worker がどのタイルでも全部を見る */
 const SMALL = 1.5e6;
@@ -39,15 +39,23 @@ export function wishOf(q: URLSearchParams): Wish {
 /** 市区町村のような広い面を浮かせる高さ（m）と、建物とみなす大きさ（対角の中央値 m） */
 const FLOOR = 2000, HOUSE = 500;
 
-export function pack(b: Uint8Array<ArrayBuffer>, name: string, small = SMALL, wish: Wish = {}): Local {
+/** 頁の道具が開くファイルの、名前・色の付け方・札の見出し・出典（地物が自分で持つ色が、先に効く） */
+export interface Dress { name: string; style?: OverlayStyle; fields?: Field[]; credit?: string; /** この範囲（経緯度）の外の地物を捨てる */ within?: Local["bounds"] }
+/** 始めの点が範囲の中に在る地物だけにする */
+export function clipped(b: Uint8Array<ArrayBuffer>, [w, s, e, n]: Local["bounds"]): Uint8Array<ArrayBuffer> {
+	const kept: Uint8Array[] = []; readGeoPBF(b, [], ({ from, to, shapes }) => { const p = shapes[0]?.parts[0]; if (p && p[0] >= w && p[0] <= e && p[1] >= s && p[1] <= n) kept.push(b.subarray(from, to)); });
+	const out = new Uint8Array(kept.reduce((k, p) => k + p.length, 0)); let at = 0; for (const p of kept) { out.set(p, at); at += p.length; } return buildGeoPBF(headOf(b), out) as Uint8Array<ArrayBuffer>;
+}
+export function pack(b: Uint8Array<ArrayBuffer>, name: string, small = SMALL, wish: Wish = {}, /** 色を決める属性 */ by?: string): Local {
+	const own = by ? [...STYLES, by] : STYLES;
 	const bounds: Local["bounds"] = [Infinity, Infinity, -Infinity, -Infinity], big = b.length > small, levels = LEVELS.map(() => [] as Uint8Array[]), groups = new Map<string, { parts: Uint8Array[]; reach: number }>(); let count = 0, high = 0, dots = 0, only = true;
-	const boxes: Prism["box"][] = [], scale = wish.scale ?? 1, keys = wish.off ? STYLES : [...STYLES, ...RAISE_KEYS, ...wish.key ? [wish.key] : []];
+	const boxes: Prism["box"][] = [], scale = wish.scale ?? 1, keys = wish.off ? own : [...own, ...RAISE_KEYS, ...wish.key ? [wish.key] : []];
 	const put = (key: string, reach: number, part: Uint8Array) => { let g = groups.get(key); if (!g) groups.set(key, g = { parts: [], reach: 0 }); g.parts.push(part); g.reach = Math.max(g.reach, reach); };
 	readGeoPBF(b, keys, ({ from, to, shapes }) => {
 		if (!shapes.length) return; count++; if (!wish.off) for (const p of prismsOf(shapes, { key: wish.key, scale })) { boxes.push(p.box); high = Math.max(high, p.top); }
 		for (const s of shapes) if (s.type === 0) dots += s.parts.reduce((n, p) => n + p.length / 2, 0); else only = false;
 		for (const s of shapes) for (const p of s.parts) for (let i = 0; i < p.length; i += 2) { bounds[0] = Math.min(bounds[0], p[i]); bounds[1] = Math.min(bounds[1], p[i + 1]); bounds[2] = Math.max(bounds[2], p[i]); bounds[3] = Math.max(bounds[3], p[i + 1]); }
-		if (!big) return; LEVELS.forEach(([, step], i) => { for (const s of shapes) levels[i].push(writeShape(coarse(s, step), STYLES)); });
+		if (!big) return; LEVELS.forEach(([, step], i) => { for (const s of shapes) levels[i].push(writeShape(coarse(s, step), own)); });
 		// 点は座標だけで升が決まる。他は、箱の真ん中の升。箱が升より大きければ、どの升でも読む
 		const first = shapes[0], part = b.subarray(from, to); if (shapes.length === 1 && first.type === 0 && first.parts[0].length === 2) return put(`${ORDER}/${lonLatToNest(first.parts[0][0], first.parts[0][1], ORDER)}`, 0, part);
 		const l = items(shapes, {}), { face } = l[0], box = l.reduce((a, i) => [Math.min(a[0], i.box[0]), Math.min(a[1], i.box[1]), Math.max(a[2], i.box[2]), Math.max(a[3], i.box[3])], [Infinity, Infinity, -Infinity, -Infinity]), size = Math.max(box[2] - box[0], box[3] - box[1]) * 2 ** ORDER;
@@ -58,7 +66,7 @@ export function pack(b: Uint8Array<ArrayBuffer>, name: string, small = SMALL, wi
 	const base = { name, count, bounds, ...only && dots ? { points: dots } : {}, ...raise ? { raise } : {} }; if (!big) return { ...base, levels: [{ upTo: Infinity, file: new Blob([b]) }] };
 	const tiles: NonNullable<Local["tiles"]> = [], body: Uint8Array[] = []; let at = 0; for (const [key, g] of groups) { const from = at; for (const p of g.parts) { body.push(p); at += p.length; } tiles.push([key, from, at, g.reach]); }
 	const whole = (l: Uint8Array[]): Uint8Array => { const out = new Uint8Array(l.reduce((n, p) => n + p.length, 0)); let i = 0; for (const p of l) { out.set(p, i); i += p.length; } return out; };
-	return { ...base, levels: LEVELS.map(([upTo], i) => ({ upTo, file: new Blob([buildGeoPBF(keysHead(STYLES), whole(levels[i])) as BlobPart]) })), head: headOf(b), body: new Blob(body as BlobPart[]), tiles };
+	return { ...base, levels: LEVELS.map(([upTo], i) => ({ upTo, file: new Blob([buildGeoPBF(keysHead(own), whole(levels[i])) as BlobPart]) })), head: headOf(b), body: new Blob(body as BlobPart[]), tiles };
 }
 
 /** 浮かせた面の網の、頂点の元になる点の上限（1 点が 5 頂点・180 バイトほどになる） */
