@@ -5,6 +5,7 @@ import { cellOf } from "equaltiles";
 import { PMTiles, openBundle } from "equaltiles/reader";
 import type { Bundle } from "equaltiles/reader";
 import { clamp } from "./math.ts";
+import { decodeMvt } from "./mvt.ts";
 import type { Sources } from "./sources.ts";
 
 /** 地物：座標はタイルの中の 0〜1（y は上向き） */
@@ -107,7 +108,7 @@ class Vectors {
 	private tiles: Lru<Tile | null>;
 	constructor(bundle: Bundle, keep: number) { this.bundle = bundle; this.tiles = new Lru(keep); }
 	tile(order: number, npix: number): Promise<Tile | null> {
-		return this.tiles.get(order + "/" + npix, async () => { const b = await this.bundle.tile(order, npix); return b && decode(b); });
+		return this.tiles.get(order + "/" + npix, async () => { const b = await this.bundle.tile(order, npix); return b && decode(b, this.bundle.catalog.format === "mvt"); });
 	}
 	/** order 以下で束が持つ段（細かい順） */
 	orders(order: number): number[] { return this.bundle.orders.filter(k => k <= order).reverse(); }
@@ -121,6 +122,7 @@ export class Data {
 	private blds: Vectors[] = [];
 	private place: Vectors | null = null;
 	private wires: Vectors | null = null;
+	private shore: Vectors | null = null;
 	private world: Vectors | null = null;
 	private demBundle: Bundle | null = null;
 	private dems = new Lru<DemTile | null>(48);
@@ -165,20 +167,20 @@ export class Data {
 			try { const b = await openFast(url, get); if (b.kind !== kind) throw new Error(`kind is ${b.kind}, not ${kind}`); return b; }
 			catch (e) { problems.push(`${url}: ${(e as Error).message}`); return null; }
 		};
-		const [map, blds, place, dem, power, world] = await Promise.all([Promise.all(s.map.map(u => open(u, "vector"))), Promise.all(s.buildings.map(u => open(u, "vector"))), open(s.places, "vector"), open(s.dem, "raster-dem"), open(s.power ?? null, "vector"), open(s.world ?? null, "vector")]);
+		const [map, blds, place, dem, power, world, coast] = await Promise.all([Promise.all(s.map.map(u => open(u, "vector"))), Promise.all(s.buildings.map(u => open(u, "vector"))), open(s.places, "vector"), open(s.dem, "raster-dem"), open(s.power ?? null, "vector"), open(s.world ?? null, "vector"), open(s.coast ?? null, "vector")]);
 		if (this.color) { const b = await open(this.color, "raster"); this.paint = b && { bundle: b, tiles: new Lru(32) }; }
 		if (s.satellite) { const b = await open(s.satellite, "raster", bunched(parallel)); this.satellite = b && { bundle: b, tiles: new Lru(64) }; }
 		if (this.bare) { if (!dem && !this.paint) throw new Error(problems.join("; ")); }
 		else if (!map[0]) throw new Error(`the map bundle cannot be read (${problems.join("; ")})`);
 		const live = (l: (Bundle | null)[], keep: number) => l[0] ? l.filter(b => !!b).map(b => new Vectors(b, keep)) : [];
-		this.map = live(map, 40); this.blds = live(blds, 6); this.place = place && new Vectors(place, 40); this.demBundle = dem; this.wires = power && new Vectors(power, 24); this.world = world && new Vectors(world, 24);
-		const attribution = [...new Set([...map, ...blds, place, dem, power, world].flatMap(b => b?.attribution ? [b.attribution] : []))];
+		this.map = live(map, 40); this.blds = live(blds, 6); this.place = place && new Vectors(place, 40); this.demBundle = dem; this.wires = power && new Vectors(power, 24); this.world = world && new Vectors(world, 24); this.shore = coast && new Vectors(coast, 40);
+		const attribution = [...new Set([...map, ...blds, place, dem, power, world, coast].flatMap(b => b?.attribution ? [b.attribution] : []))];
 		return { attribution, placeOrders: place?.orders ?? [], mapOrders: map[0]?.orders ?? [], world: !!world, satellite: !!this.satellite, buildingOrder: blds[0]?.maxOrder ?? -1, buildingSources: Object.assign({}, ...blds.map(b => (b?.catalog as { sources?: unknown } | undefined)?.sources)), powerOrder: power?.maxOrder ?? -1, problems };
 	}
 
 	/** 地図の層。道は一番細かいタイルから、面（陸・緑・水）は持っているタイルが見つかるまで粗い段へさかのぼる */
 	async layers(order: number, npix: number): Promise<Map<string, Found<Layer>>> {
-		const out = new Map<string, Found<Layer>>(), [base, ...patches] = this.map;
+		const out = new Map<string, Found<Layer>>(), [base, ...patches] = this.map, coast = this.coast(order, npix);
 		let first = true;
 		for (const k of base.orders(order)) {
 			const id = up(npix, order - k), t = await base.tile(k, id);
@@ -191,6 +193,7 @@ export class Data {
 			first = false;
 			if (out.has("earth")) break;
 		}
+		const c = await coast; if (c) out.set("earth", c);
 		// 国境・川・湖：一番細かい段だけを見る（そこに無ければ、線も湖も無い）
 		const k = this.world?.orders(order)[0], t = k ? await this.world!.tile(k, up(npix, order - k)) : null;
 		if (t) for (const [name, data] of t) out.set(name, { order: k!, data });
@@ -198,6 +201,11 @@ export class Data {
 		const w = this.wires?.orders(order)[0], ways = w ? (await this.wires!.tile(w, up(npix, order - w)).catch(() => null))?.get("aerialways") : null;
 		if (ways) out.set("aerialways", { order: w!, data: ways });
 		return out;
+	}
+	/** 細かい陸：番地に在る一番細かい段の物。海岸から離れた所には無い（地図の束の陸で足りる）。読めなくても地図は出す */
+	private async coast(order: number, npix: number): Promise<Found<Layer> | null> {
+		for (const k of this.shore?.orders(order) ?? []) { const l = (await this.shore!.tile(k, up(npix, order - k)).catch(() => null))?.get("earth"); if (l) return { order: k, data: l }; }
+		return null;
 	}
 	async buildings(order: number, npix: number): Promise<Tile | null> {
 		for (const b of this.blds.slice(1).reverse()) {
@@ -292,12 +300,12 @@ export class Heights {
 }
 const weights = (f: number): [number, number, number] => [(0.5 - f) ** 2 / 2, 0.75 - f * f, (0.5 + f) ** 2 / 2];
 
-/** MLT → 層 */
-export function decode(bytes: Uint8Array): Tile {
+/** タイル（MLT。mvt＝目録が MVT と書く束）→ 層 */
+export function decode(bytes: Uint8Array, mvt = false): Tile {
 	const out: Tile = new Map();
-	for (const table of decodeTile(bytes, undefined, true, true)) {
+	for (const table of mvt ? decodeMvt(bytes) : decodeTile(bytes, undefined, true, true)) {
 		const ext = table.extent || 4096, layer: Layer = { features: [], meshes: [] };
-		if (!readMeshes(table, ext, layer.meshes)) for (const f of table.getFeatures()) {
+		if (mvt || !readMeshes(table, ext, layer.meshes)) for (const f of table.getFeatures()) {
 			const parts: Float32Array[] = [], box: Feature["box"] = [Infinity, Infinity, -Infinity, -Infinity];
 			for (const ring of f.geometry.coordinates as { x: number; y: number }[][]) {
 				const a = new Float32Array(ring.length * 2);

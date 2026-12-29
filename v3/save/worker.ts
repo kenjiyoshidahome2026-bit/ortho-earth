@@ -51,7 +51,7 @@ const cut = (b: ArrayBuffer, status: number, from: number, to: number): ArrayBuf
 let named: { sources: Sources; cells: [number, number][] } | null = null;
 async function plan(o: Extract<Order, { type: "plan" }>): Promise<void> {
 	await sweep(); have = await keys(); counting = true;
-	const s = o.sources, urls: [Kind, string | null | undefined][] = [...s.map.map(u => ["map", u] as [Kind, string]), ["dem", s.dem], ["places", s.places], ...s.buildings.map(u => ["buildings", u] as [Kind, string]), ["power", s.power], ["satellite", s.satellite]];
+	const s = o.sources, urls: [Kind, string | null | undefined][] = [...s.map.map(u => ["map", u] as [Kind, string]), ["coast", s.coast], ["dem", s.dem], ["places", s.places], ...s.buildings.map(u => ["buildings", u] as [Kind, string]), ["power", s.power], ["satellite", s.satellite]];
 	const jobs: { b: Bundle; c: [number, number] }[] = [];
 	for (const [kind, url] of urls) {
 		if (!url) continue;

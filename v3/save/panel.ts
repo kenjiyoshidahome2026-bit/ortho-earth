@@ -33,7 +33,7 @@ export async function buildSaves(button: HTMLElement, box: HTMLElement, globe: G
 	const now = make("p"), bar = make("progress", { max: 1, value: 0, hidden: true }), acts = make("div", { className: "row" }), list = make("ul");
 	now.setAttribute("role", "status"); box.setAttribute("aria-label", t("Save for offline use")); box.replaceChildren(now, bar, acts, list);
 	const abs = (u: string) => new URL(u, document.baseURI).href, opt = (u?: string | null) => u ? abs(u) : null;
-	const src: Sources = { map: sources.map.map(abs), dem: opt(sources.dem), places: opt(sources.places), buildings: sources.buildings.map(abs), power: opt(sources.power), satellite: opt(sources.satellite) };   // world＝頁と一緒に置く
+	const src: Sources = { map: sources.map.map(abs), coast: opt(sources.coast), dem: opt(sources.dem), places: opt(sources.places), buildings: sources.buildings.map(abs), power: opt(sources.power), satellite: opt(sources.satellite) };   // world＝頁と一緒に置く
 	const files = [INDEX + "base.json", ...lang === "en" ? [] : [`${INDEX}${lang}.json`], ...src.map[0].startsWith("https://r2.") ? [NAMES] : []];
 	let worker: Worker | null = null, all: Area[] = [];
 	const load = async (): Promise<void> => { all = await areas(); const places = all.flatMap(a => a.places); finder.saved = places.length ? async q => lookup(places, q, lang) : null; };

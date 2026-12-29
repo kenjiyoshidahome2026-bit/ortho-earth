@@ -30,9 +30,9 @@ export function cells(b: Box, order: number, max = Infinity): number[] | null {
 export const LIMIT = 3000;
 export const fits = (b: Box): boolean => cells(b, 12, LIMIT) !== null;
 
-export type Kind = "map" | "dem" | "places" | "buildings" | "power" | "satellite";
+export type Kind = "map" | "coast" | "dem" | "places" | "buildings" | "power" | "satellite";
 /** 範囲の外でも、地球が抜けないように置く粗い段（ここまで全部） */
-const WORLD: Record<Kind, number> = { map: 2, dem: 3, places: -1, buildings: -1, power: -1, satellite: 2 };
+const WORLD: Record<Kind, number> = { map: 2, coast: -1, dem: 3, places: -1, buildings: -1, power: -1, satellite: 2 };
 /** 1 つの束から要るタイル [段, 番地]。orders＝束が持つ段・width＝衛星の絵の 1 辺 */
 export function wanted(kind: Kind, orders: number[], b: Box, dpr: number, width = 256): [number, number][] {
 	const all = (k: number): [number, number][] => Array.from({ length: 12 * 4 ** k }, (_, i) => [k, i]), out: [number, number][] = [];
