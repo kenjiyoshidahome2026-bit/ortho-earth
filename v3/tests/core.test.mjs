@@ -77,7 +77,6 @@ test("版の印：目録は時刻・中身は焼いた時刻と大きさを URL 
 	await net.fetch("https://a/b/index.json"); await net.fetch("https://a/b/face1.pmtiles");
 	net.know({ made: "2026-12-28T06:00:31Z", faces: [0, { file: "face1.pmtiles", bytes: 7 }], parts: { files: [{ file: "parts/face1-5-15-12.pmtiles", bytes: 9 }] } });
 	for (const f of ["face1", "parts/face1-5-15-12", "face0"]) await net.fetch(`https://a/b/${f}.pmtiles`);
-	await net.fetch("https://huggingface.co/x/index.json"); assert.equal(seen.pop(), "https://huggingface.co/x/index.json");
 	assert.match(seen[0], /index\.json\?t=\d+$/); assert.equal(seen[1], "https://a/b/face1.pmtiles");
 	assert.deepEqual(seen.slice(2).map(u => u.split("?v=")[1]), [7, 9, 0].map(n => `2026-12-28T06%3A00%3A31Z-${n}`));
 });
@@ -94,9 +93,4 @@ test("neighbouring ranges asked at the same time are one request", async () => {
 	const one = await run(() => true, list); assert.deepEqual(one.seen, ["100-430", "150000-150009"]); assert.deepEqual(one.got, right);
 	const kept = await run((a, b) => list.some(l => l[0] === a && l[1] === b), list); assert.deepEqual(kept.got, right, "saved one by one: asked again one by one"); assert.equal(kept.seen.length, 5);
 	const shut = await run(() => null, list); assert.deepEqual(shut.got, [403, 403, 403, 403]); assert.equal(shut.seen.length, 2, "refused: not asked again");
-});
-test("after a refusal, Hugging Face is left alone until the window ends", async () => {
-	const { patient } = await import("../src/data.ts"), url = "https://huggingface.co/x"; let n = 0; const ask = (status, headers) => patient(async () => { n++; return new Response(null, { status, headers }); }, url).then(r => r.status);
-	assert.equal(await ask(200), 200); assert.equal(await ask(429, { ratelimit: '"resolvers";r=0;t=1' }), 403); assert.equal(await ask(200), 403); assert.equal(n, 2, "nothing is sent while shut");
-	assert.equal(await patient(async () => new Response(null, { status: 429 }), "https://r2.example/x").then(r => r.status), 429, "other hosts as before"); await new Promise(r => setTimeout(r, 1050)); assert.equal(await ask(200), 200); assert.equal(n, 3);
 });

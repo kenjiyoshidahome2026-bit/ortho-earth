@@ -28,7 +28,7 @@ import { Models } from "./models.ts";
 import { Tiles, lastZoom } from "./tiles.ts";
 import type { Picked, Tile } from "./tiles.ts";
 
-export { DEFAULT, PUBLIC, folder } from "./sources.ts";
+export { DEFAULT, folder } from "./sources.ts";
 export { buildHash, parseHash } from "./camera.ts";
 export { NoWebGPU };
 export type { Overlay, OverlayStyle } from "./overlay.ts";
