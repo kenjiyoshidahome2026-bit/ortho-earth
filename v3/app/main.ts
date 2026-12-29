@@ -35,8 +35,8 @@ try {
 	const tell = buildFacts($("facts"), globe, names, words, lang);
 	const close = buildSettings($("gear"), $("settings") as HTMLDialogElement, $("options"), $("help"), globe, recent, !!sources.satellite, words, lang, () => $("globe").focus({ preventScroll: true })), mark = buildBodies($("bodies"), names, id => { close(); if (id === globe.body) tell(id); void globe.goTo(id); });
 	buildCard($("touched"), globe, lang); buildDrop($("files"), globe, lang, say, () => close());
-	// メルカトルのタイル（?xyz= ・?pmtiles=）。視点が URL に無ければ、範囲へ寄る
-	if (q.has("xyz") || q.has("pmtiles")) void import("../drop/tiles.ts").then(k => k.fromQuery(q)).then(m => { if (!m) return; globe.setMercator(m); const v = !at && fitTiles(m, innerWidth, innerHeight); if (v) globe.jumpTo({ ...v, pitch: 0, bearing: 0 }); }).catch((e: Error) => say(`${lang === "ja" ? "タイルを開けませんでした" : "Could not open the tiles"}: ${e.message}`));
+	// メルカトルのタイル（?xyz= ・?pmtiles= ・?cog=）。視点が URL に無ければ、範囲へ寄る
+	if (q.has("xyz") || q.has("pmtiles") || q.has("cog")) void import("../drop/tiles.ts").then(k => k.fromQuery(q)).then(m => { if (!m) return; globe.setMercator(m); const v = !at && fitTiles(m, innerWidth, innerHeight); if (v) globe.jumpTo({ ...v, pitch: 0, bearing: 0 }); }).catch((e: Error) => say(`${lang === "ja" ? "タイルを開けませんでした" : "Could not open the tiles"}: ${e.message}`));
 	// 保存とオフライン（save/）は、使う人だけが読む。保存した物が在る＝Service Worker が付いている時だけ、開いた時にも読む
 	if ("serviceWorker" in navigator && "indexedDB" in window) {
 		const keep = () => import("../save/panel.ts").then(m => m.buildSaves($("keep"), $("saves"), globe, sources, finder, lang, close)), label = lang === "ja" ? "オフライン用に保存" : "Save for offline use"; let ready: ReturnType<typeof keep> | null = null;

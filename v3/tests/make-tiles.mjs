@@ -40,3 +40,19 @@ export function mbtiles(tiles, format, view = false) {
 	else { db.exec("create table tiles (zoom_level int, tile_column int, tile_row int, tile_data blob)"); const a = db.prepare("insert into tiles values (?, ?, ?, ?)"); for (const t of tiles) a.run(t.z, t.x, 2 ** t.z - 1 - t.y, body(t)); }
 	db.close(); const out = readFileSync(file); rmSync(dir, { recursive: true }); return out;
 }
+/** GeoTIFF（RGB・deflate の帯・縦横 S 画素）。epsg が無ければ、位置の無い TIFF */
+export function geotiff([w, s, e, n], S, color, epsg = 4326) {
+	const rows = 256, strips = []; for (let y = 0; y < S; y += rows) { const h = Math.min(rows, S - y), b = Buffer.alloc(S * h * 3); for (let j = 0; j < h; j++) for (let x = 0; x < S; x++) b.set(color(x + 0.5, y + j + 0.5), (j * S + x) * 3); strips.push(deflateSync(b, { level: 1 })); }
+	const tags = [[256, 4, [S]], [257, 4, [S]], [258, 3, [8, 8, 8]], [259, 3, [8]], [262, 3, [2]], [273, 4, strips.map(() => 0)], [277, 3, [3]], [278, 4, [rows]], [279, 4, strips.map(b => b.length)], [284, 3, [1]], ...epsg ? [[33550, 12, [(e - w) / S, (n - s) / S, 0]], [33922, 12, [0, 0, 0, w, n, 0]], [34735, 3, [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, epsg]]] : []];
+	const size = { 3: 2, 4: 4, 12: 8 }, long = tags.map(([, t, v]) => size[t] * v.length > 4 ? size[t] * v.length : 0); let at = 8 + 2 + tags.length * 12 + 4, data = at + long.reduce((a, b) => a + b, 0); const head = Buffer.alloc(data); head.write("II"); head.writeUInt16LE(42, 2); head.writeUInt32LE(8, 4); head.writeUInt16LE(tags.length, 8);
+	let k = data; tags[5][2] = strips.map(b => { const o = k; k += b.length; return o; }); tags.forEach(([id, t, v], i) => { const p = 10 + i * 12; head.writeUInt16LE(id, p); head.writeUInt16LE(t, p + 2); head.writeUInt32LE(v.length, p + 4); let q = p + 8; if (long[i]) { head.writeUInt32LE(at, q); q = at; at += long[i]; } v.forEach((x, j) => t === 3 ? head.writeUInt16LE(x, q + j * 2) : t === 4 ? head.writeUInt32LE(x, q + j * 4) : head.writeDoubleLE(x, q + j * 8)); });
+	return Buffer.concat([head, ...strips]);
+}
+/** 縮めない ZIP */
+export function zip(files) {
+	let at = 0; const body = [], list = []; for (const [name, data] of Object.entries(files)) {
+		const n = Buffer.from(name), d = Buffer.from(data), h = Buffer.alloc(30), c = Buffer.alloc(46); h.writeUInt32LE(0x04034b50); h.writeUInt16LE(20, 4); h.writeUInt32LE(crc32(d), 14); h.writeUInt32LE(d.length, 18); h.writeUInt32LE(d.length, 22); h.writeUInt16LE(n.length, 26);
+		c.writeUInt32LE(0x02014b50); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); h.copy(c, 16, 14, 28); c.writeUInt32LE(at, 42); body.push(h, n, d); list.push(c, n); at += 30 + n.length + d.length;
+	}
+	const cd = Buffer.concat(list), end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50); end.writeUInt16LE(list.length / 2, 8); end.writeUInt16LE(list.length / 2, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(at, 16); return Buffer.concat([...body, cd, end]);
+}

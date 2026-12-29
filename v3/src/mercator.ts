@@ -7,12 +7,15 @@ import { TEX } from "./ground.ts";
 import { clamp, tilePoint, tileSide } from "./math.ts";
 import { distance, items, paintItems, unfold } from "./overlay.ts";
 import type { Feature, Item, Look } from "./overlay.ts";
+import type { BrowserCog } from "geopbf/cog";
 
 export interface Mercator {
 	name: string; type: "image" | "vector"; minZoom: number; maxZoom: number; /** 西・南・東・北 */ bounds?: [number, number, number, number]; credit?: string;
 	/** 絵のタイルの 1 辺（画素・既定 256） */ size?: number;
 	/** どれか 1 つ：{z} {x} {y}（下から数えるなら {-y}）の URL・PMTiles の URL か中身・番地の順に並べた中身（MBTiles から作る） */
 	url?: string; pmtiles?: string | Blob; packed?: Packed;
+	/** above より細かい段は、GeoTIFF から要る所だけを読んで作る（絵だけ） */
+	cog?: { from: string | Blob; above: number; stretch?: Awaited<ReturnType<BrowserCog["ensureStretch"]>> };
 }
 /** keys＝tileKey の小さい順・at＝その [始まり, 長さ] の並び */
 export interface Packed { keys: Float64Array; at: Float64Array; body: Blob }
@@ -76,7 +79,9 @@ export class MercatorReader {
 	private m: Mercator; private read: Promise<Read>; private images = new Lru<ImageBitmap | null>(96); private shapes = new Lru<Drawn[]>(48);
 	constructor(m: Mercator) { this.m = m; this.read = m.packed ? Promise.resolve(openPacked(m.packed)) : m.pmtiles ? openPMTiles(m.pmtiles).then(p => p.read) : Promise.resolve(openUrl(m.url!)); this.read.catch(() => {}); }
 	private outside(z: number, x: number, y: number): boolean { const b = this.m.bounds, n = 2 ** z; return y < 0 || y >= n || !!b && (lonOf((x + 1) / n) < b[0] || lonOf(x / n) > b[2] || latOf(y / n) < b[1] || latOf((y + 1) / n) > b[3]); }
-	private image(z: number, x: number, y: number): Promise<ImageBitmap | null> { return this.images.get(z + "/" + x + "/" + y, async () => { const b = this.outside(z, x, y) ? null : await (await this.read)(z, x, y); return b?.length ? createImageBitmap(new Blob([b as BlobPart])) : null; }); }
+	private tiff: Promise<BrowserCog> | null = null;
+	private source(): Promise<BrowserCog> { const { from, stretch } = this.m.cog!; return this.tiff ??= import("geopbf/cog").then(k => k.openCog(from, { worker: false, memBudget: 3.2e7, ...stretch && { stretch } })).catch(e => { this.tiff = null; throw e; }); }
+	private image(z: number, x: number, y: number): Promise<ImageBitmap | null> { return this.images.get(z + "/" + x + "/" + y, async () => { const { cog } = this.m; if (cog && z > cog.above) return this.outside(z, x, y) ? null : (await this.source()).renderXYZ(z, x, y, { size: 256, format: "bitmap" }) as Promise<ImageBitmap | null>; const b = this.outside(z, x, y) ? null : await (await this.read)(z, x, y); return b?.length ? createImageBitmap(new Blob([b as BlobPart])) : null; }); }
 
 	/** order/npix の絵に描く口。何も無ければ draw は無い。lost＝読めなかったタイルが在る */
 	async picture(order: number, npix: number, dpr: number): Promise<{ draw?: (g: Ctx) => boolean; lost: boolean }> {
@@ -89,10 +94,11 @@ export class MercatorReader {
 	}
 	/** 絵に掛かる、段 z のタイル（x は日付変更線の向こうへ続く数） */
 	private need(X: Float64Array, Y: Float64Array, z: number): Map<string, [number, number]> {
-		const n = 2 ** z, out = new Map<string, [number, number]>(), W = N + 1;
+		const n = 2 ** z, out = new Map<string, [number, number]>(), W = N + 1, b = this.m.bounds, w = b ? mercX(b[0]) : 0, e = b ? mercX(b[2]) : 0, top = b ? mercY(b[3]) : 0, low = b ? mercY(b[1]) : 1;
 		for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
-			const i = r * W + c, k = [i, i + 1, i + W, i + W + 1], x0 = Math.min(...k.map(j => X[j])), x1 = Math.max(...k.map(j => X[j])), y0 = Math.min(...k.map(j => Y[j])), y1 = Math.max(...k.map(j => Y[j])); if (y1 < 0 || y0 > 1 || x1 - x0 > 0.1) continue;
-			for (let y = Math.floor(y0 * n); y <= Math.floor(y1 * n); y++) for (let x = Math.floor(x0 * n); x <= Math.floor(x1 * n); x++) { if (!this.outside(z, (x % n + n) % n, y)) out.set(x + "/" + y, [x, y]); if (out.size > MOST) return out; }
+			const i = r * W + c, k = [i, i + 1, i + W, i + W + 1], x0 = Math.min(...k.map(j => X[j])), x1 = Math.max(...k.map(j => X[j])), y0 = Math.min(...k.map(j => Y[j])), y1 = Math.max(...k.map(j => Y[j])); if (y1 < top || y0 > low || x1 - x0 > 0.1) continue;
+			const t = b ? Math.ceil(x0 - e) : 0, l = b ? Math.max(x0, w + t) : x0, r1 = b ? Math.min(x1, e + t) : x1;   // 範囲の外は数えない（升がタイルよりずっと大きい時に、回りすぎない）
+			for (let y = Math.floor(Math.max(y0, top) * n); y <= Math.floor(Math.min(y1, low) * n); y++) for (let x = Math.floor(l * n); x <= Math.floor(r1 * n); x++) { if (!this.outside(z, (x % n + n) % n, y)) out.set(x + "/" + y, [x, y]); if (out.size > MOST) return out; }
 		}
 		return out;
 	}

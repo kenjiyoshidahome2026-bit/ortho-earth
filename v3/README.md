@@ -54,7 +54,7 @@ shadow.ts  影の絵の範囲
 models.ts  建物ごとの細かい形（LoD3）を選んで読み、タイルの棟と入れ替える（glb.ts＝GLB の読み方・footprint.ts＝外形の内外）
 style.ts   色と太さ               sources.ts  束の置き場
 maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts GeoJSON の層 / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
-drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / tiles.ts メルカトルのタイルを開く口
+drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く
 save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
 ```
 
@@ -108,7 +108,7 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 面の境をまたぐ大きい地物は、タイルの周りに切ってから描く（`src/clip.ts`）。
 - 地物が自分で持つ色（GeoJSON の simplestyle＝`fill`・`fill-opacity`・`stroke`・`stroke-opacity`・`stroke-width`・`marker-color`。KML の Style も同じ名前で届く）で描く。無い地物は既定の色。引いた時の間引いた形にも、この 6 つの属性だけは残す。
 - 押した地物は青い印で囲み、属性の札を出す（`globe.pick` → 知らせは `feature`）。点・線・面の順に選び、建物より先。ファイルを読み直して当てるのは押した時だけ＝押さない間の負荷は無い。`?over=` のタイルは対象外。
-- まだ無い物：画像・時刻で動く軌跡・押し出しと模型・点群。
+- まだ無い物：時刻で動く軌跡・押し出しと模型・点群。
 
 ### メルカトルのタイル
 
@@ -118,6 +118,14 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - ベクトルタイル（MVT）は、層の名前から決めた色で描く（style.json は読まない）。押せば属性の札が出る。v2 は MVT の MBTiles を断る。
 - PMTiles は要る所だけを Range で読む。MBTiles は 1 度だけ全部を読み、番地の順に並べ直す。
 - 相手のサーバーが他の頁からの読み込み（CORS）を許していないと、何も出ない（わけはブラウザのコンソールに出る）。
+
+### 絵（GeoTIFF・GeoPackage・写真・KML の重ね絵）
+
+- どれも落とした時に 1 度だけ小さいメルカトルのタイルに焼き（`drop/images.ts`）、上のタイルと同じ口で敷く。だから敷けるのは、タイルと合わせて 1 つ。描く worker は要る 1 枚だけを読むので、大きい写真でも全部を持たない。
+- GeoTIFF（`.tif`・`.tiff`、頁の URL の `?cog=https://…`）は v2 と同じ `geopbf/cog` で読む。長い辺が 4096 画素を超える物は、引いた時の分だけを焼き、寄った時は元のファイルから要る所だけを読む。位置の情報が無い物と、`geopbf/cog` が知らない座標系は開けない。
+- 写真（png・jpg・webp・gif・avif）は、落とした所を真ん中に、画面の半分の幅・北を上にして置く（v2 と同じ）。長い辺は 4096 画素まで。置いた後に動かす道具は無い（v2 は四隅を編集で動かせる）。
+- KMZ の重ね絵（GroundOverlay）は、中に入っている絵だけを貼る。外の URL の絵は枠だけ。同じファイルの図形も一緒に描く。
+- GeoPackage は、絵のタイルの表が在ればそれを、無ければ図形を開く（v2 と同じ）。
 
 ## 保存とオフライン（オプション）
 
