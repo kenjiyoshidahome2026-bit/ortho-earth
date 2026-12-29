@@ -1,6 +1,6 @@
 // 頁：地球儀を開き、URL・ボタン・縮尺・出典をつなぐ。
-// ?src=<URL>＝手元の束（map/ dem/ places/ buildings/ を並べたフォルダ）・?lang=<言語>・?flat=1（平らな世界地図）・#zoom/lat/lon/45t/30r・#moon/zoom/lat/lon（地球の他の星）・/t=2026-12-28T00:00Z（時刻）・?light=0（太陽光を切る）・?sat=0（引いた時も Sentinel-2 を使わず地図のまま）・?lite=1・0（低スペックモード。無ければ、設定で選んだ値か、端末の力を見て決める）・?figures=1（星座線）・?hud=1（計器の盤。mini＝畳んで）・?scene=<URL>（シーン台本）・?over=<URL>（重ねる GeoPBF のタイル＝`geopbf equalsplit` のフォルダ。いくつでも）・?g=<URL>（開けるファイルならどれでも。フィーチャーサービスも。模型は &at=経度,緯度[,向き[,倍率]] に置く）
-import { DEFAULT, NoWebGPU, buildHash, createGlobe, folder, parseHash } from "../src/globe.ts";
+// ?src=<URL>＝手元の束（map/ dem/ places/ buildings/ を並べたフォルダ）・?lang=<言語>・?flat=1（平らな世界地図）・#zoom/lat/lon/45t/30r・#moon/zoom/lat/lon（地球の他の星）・/t=2026-12-28T00:00Z（時刻）・?light=0（太陽光を切る）・?sat=0（引いた時も Sentinel-2 を使わず地図のまま）・?lite=1・0（低スペックモード。無ければ、設定で選んだ値か、端末の力を見て決める）・?figures=1（星座線）・?c=mono・dark・topo・sepia（配色）・?l=place,road,rail,contour,shield（出す物）・?hud=1（計器の盤。mini＝畳んで）・?scene=<URL>（シーン台本）・?over=<URL>（重ねる GeoPBF のタイル＝`geopbf equalsplit` のフォルダ。いくつでも）・?g=<URL>（開けるファイルならどれでも。フィーチャーサービスも。模型は &at=経度,緯度[,向き[,倍率]] に置く）
+import { DEFAULT, NoWebGPU, buildHash, createGlobe, folder, layersToText, parseHash, parseLayers, themeOf } from "../src/globe.ts";
 import { TERRAINS } from "../src/bodies.ts";
 import { metersPerPixel } from "../src/camera.ts";
 import { Finder } from "./find.ts";
@@ -24,6 +24,7 @@ const lift = (): void => { const c = $("cover"); c.classList.add("gone"); setTim
 let trouble = "";
 try {
 	const at = parseHash(location.hash), base = src ? { ...folder(src), world: "world/", ...src === "demo" && { models: "demo/models/", satellite: "demo/satellite/" }, bodies: src === "demo" ? { moon: { dem: "demo/moon-dem/", color: "demo/moon-color/", credit: [{ text: "Made-up Moon for tests" }] } } : TERRAINS } : DEFAULT, overlays = q.getAll("over").map(url => ({ url })), relief = q.get("dem") ? await Promise.all([import("../drop/relief.ts"), import("../drop/egm96.bin?url")]).then(([k, u]) => k.fromQuery(q, location.href, new URL(u.default, location.href).href)).catch((e: Error) => { trouble = e.message; return null; }) : null, sources = { ...base, ...overlays.length && { overlays }, ...relief && { relief } }, globe = await createGlobe({ target: $("globe"), view: at ?? {}, body: at?.body, time: at?.time, light: q.get("light") !== "0", satellite: q.get("sat") !== "0", lite: liteChoice(q), sources, lang: q.get("lang") ?? undefined });
+	if (themeOf(q.get("c"))) globe.setTheme(themeOf(q.get("c"))); if (q.has("l")) globe.setShown(parseLayers(q.get("l")));
 	const onView = (): void => {
 		const v = globe.view, arrow = $("north").querySelector("svg")!;
 		arrow.style.transform = `perspective(60px) rotateX(${v.pitch}deg) rotate(${-v.bearing}deg)`;   // 針も地面と一緒に寝る
@@ -77,7 +78,7 @@ try {
 	} else $("keep").hidden = true;
 	const onBody = (): void => { showCredit($("credit"), globe.attribution, lang === "ja"); mark(globe.body); };
 	globe.on("body", onBody); onBody();
-	globe.on("sky", s => { const u = new URL(location.href); if (s.light) u.searchParams.delete("light"); else u.searchParams.set("light", "0"); if (s.figures) u.searchParams.set("figures", "1"); else u.searchParams.delete("figures"); if (s.flat) u.searchParams.set("flat", "1"); else u.searchParams.delete("flat"); if (sources.satellite && !s.satellite) u.searchParams.set("sat", "0"); else u.searchParams.delete("sat"); if (s.clouds) u.searchParams.set("clouds", "1"); else u.searchParams.delete("clouds"); u.hash = buildHash(globe.view, globe.body, s.live ? undefined : s.time); history.replaceState(null, "", u); });
+	globe.on("sky", s => { const u = new URL(location.href); if (s.light) u.searchParams.delete("light"); else u.searchParams.set("light", "0"); if (s.figures) u.searchParams.set("figures", "1"); else u.searchParams.delete("figures"); if (s.flat) u.searchParams.set("flat", "1"); else u.searchParams.delete("flat"); if (!s.theme) { if (sources.satellite && !s.satellite) u.searchParams.set("sat", "0"); else u.searchParams.delete("sat"); } for (const [k, v] of [["c", s.theme], ["l", layersToText(s.shown)]] as const) if (v === null) u.searchParams.delete(k); else u.searchParams.set(k, v); if (s.clouds) u.searchParams.set("clouds", "1"); else u.searchParams.delete("clouds"); u.hash = buildHash(globe.view, globe.body, s.live ? undefined : s.time); history.replaceState(null, "", u); });
 	if (q.get("figures") === "1") globe.setFigures(true); if (q.get("clouds") === "1") globe.setClouds(true);
 	$("north").title = $("north").ariaLabel = words["North up, flat"] ?? "North up, flat"; $("north").onclick = () => void globe.flyTo({ bearing: 0, pitch: 0 });   // 平面と立体は傾きで連続＝切り替えは置かず、ここで平面へ戻す
 	buildHere($("here"), $("globe"), globe, say, "Your location is not available.");
