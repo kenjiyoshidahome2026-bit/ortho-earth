@@ -31,7 +31,9 @@ import type { Picked, Tile } from "./tiles.ts";
 export { DEFAULT, folder } from "./sources.ts";
 export { buildHash, parseHash } from "./camera.ts";
 export { NoWebGPU };
+import type { Mercator } from "./mercator.ts";
 import type { Feature, Local } from "./overlay.ts";
+export type { Mercator } from "./mercator.ts";
 export type { Feature, Local, Overlay, OverlayStyle } from "./overlay.ts";
 export type { Building, Credit, LonLat, SourceNote, Sources, View };
 
@@ -85,7 +87,7 @@ export async function createGlobe(o: GlobeOptions): Promise<Globe> {
 
 export class Globe {
 	/** 出典（Sources.credit と束の目録から）。画面に出す */
-	get attribution(): Credit[] { return [...this.site.credit, ...SKY_CREDIT]; }
+	get attribution(): Credit[] { const own = this.site.credit, m = this.body === "earth" && this.mercator_?.credit; return [...m ? credits(own, [m]) : own, ...SKY_CREDIT]; }
 	/** 天体の名前（id → 名前）。宇宙が 1 度見えるか names() を呼ぶと揃う */
 	private words: Record<string, string> = {}; private wordsReady: Promise<Record<string, string>> | null = null; private lang: string;
 	private site: Site; private sites = new Map<string, Site>(); private terrains: Record<string, Terrain> = {}; private space = new Space(); private opening = false; private figuresOn = false; private marks: Figures | null = null; private high = false; private satellite_: boolean; private hasSatellite = false; private time_: number | null; private light_: boolean; private lists = new Map<string, Pick<Tile, "places">>(); private clock: ReturnType<typeof setTimeout> | 0 = 0; private trip: { t0: number; f: ReturnType<typeof voyage>; to: View; done(): void } | null = null;
@@ -165,12 +167,19 @@ export class Globe {
 	/** 重ねるデータの利用の条件や注意（目録の notes）。画面のどこかで読めるようにする */
 	overlayNotes: string[] = [];
 	/** 重ねるデータを見せているか */
-	get overlays(): boolean { return this.overlays_ && (this.overlayNames.length > 0 || !!this.local_); }
+	get overlays(): boolean { return this.overlays_ && (this.overlayNames.length > 0 || !!this.local_ || !!this.mercator_); }
 	setOverlays(on: boolean): void { this.overlays_ = on; if (!on) this.unpick(); this.sites.get("earth")!.tiles!.setOver(this.overlays); this.told(); }
 	private local_: Local | null = null;
 	/** 頁で開いたファイル（1 つだけ・前の物と入れ替わる。`drop/` が作る）。null＝外す */
 	get local(): Local | null { return this.local_; }
 	setLocal(l: Local | null): void { this.unpick(); this.local_ = l; if (l) this.overlays_ = true; const tiles = this.sites.get("earth")!.tiles!; tiles.setLocal(l); tiles.setOver(this.overlays); this.told(); }
+	private mercator_: Mercator | null = null;
+	/** メルカトルのタイル（XYZ・PMTiles・MBTiles。1 つだけ・開いたファイルの下に敷く）。null＝外す */
+	get mercator(): Mercator | null { return this.mercator_; }
+	setMercator(m: Mercator | null): void {
+		this.unpick(); this.mercator_ = m; if (m) this.overlays_ = true;
+		const e = this.sites.get("earth")!; e.tiles!.setMercator(m); e.tiles!.setOver(this.overlays); this.told(); if (this.home === EARTH) this.emit("body", this.body);   // 出典が替わる
+	}
 	/** 星座線・星座の名前・メシエ天体の入り切り（初めて入れた時に読む） */
 	get figures(): boolean { return this.figuresOn; }
 	setFigures(on: boolean): void {
@@ -327,7 +336,7 @@ export class Globe {
 	}
 	/** 開いたファイルの、画面の点に在る地物（指先から 8 px まで） */
 	private async touch(x: number, y: number): Promise<Feature | null> {
-		if (!this.local_ || !this.overlays || this.body !== "earth" || !this.tiles) return null;
+		if (!this.local_ && this.mercator_?.type !== "vector" || !this.overlays || this.body !== "earth" || !this.tiles) return null;
 		this.use(); const a = this.march(x, y), b = this.march(x + 6, y); if (!a) return null;
 		const [lon, lat] = toLonLat(a), reach = 8 * Math.min(b ? len(sub(b, a)) / 6 : Infinity, metersPerPixel(this.cam.view.zoom) * 4);
 		return this.tiles.pool.ask(0, "touch", { lon, lat, reach }).catch((e: Error) => { this.emit("error", `touch: ${e.message}`); return null; });

@@ -19,7 +19,7 @@ export function buildCard(box: HTMLElement, globe: Globe, lang: string): void {
 	box.replaceChildren(title, from, list, close); close.onclick = () => globe.unpick();
 	addEventListener("keydown", e => { if (e.key === "Escape" && !box.hidden && !e.defaultPrevented && !document.querySelector("dialog[open]")) { e.preventDefault(); globe.unpick(); } });
 	globe.on("feature", f => {
-		box.hidden = !f; if (!f) return; const r = rows(f.props), file = globe.local?.name ?? "";
+		box.hidden = !f; if (!f) return; const r = rows(f.props), file = f.layer !== undefined ? `${globe.mercator?.name ?? ""} · ${f.layer}` : globe.local?.name ?? "";
 		title.textContent = r.title || file; from.textContent = r.title ? file : r.rows.length ? "" : lang === "ja" ? "属性はありません" : "No attributes"; from.hidden = !from.textContent; list.hidden = !r.rows.length; list.scrollTop = 0;
 		list.replaceChildren(...r.rows.flatMap(([k, v]) => { const d = make("dd", {}); if (/^https?:\/\/\S+$/.test(v)) d.append(make("a", { href: v, target: "_blank", rel: "noopener noreferrer", textContent: v })); else d.textContent = v; return [make("dt", { textContent: k }), d]; }));
 	});

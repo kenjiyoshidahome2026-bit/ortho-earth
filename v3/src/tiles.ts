@@ -6,6 +6,7 @@ import type { BuildingMesh, Drawable, Gpu, GroundMesh, PropMesh } from "./gpu.ts
 import { GRID, TEX, hasPhoto, tileCenter, tileZoom } from "./ground.ts";
 import { A, F, LOW, along, dot, ecef, len, sub, tilePoint, tileSide, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
+import type { Mercator } from "./mercator.ts";
 import type { Local } from "./overlay.ts";
 import type { Street } from "./streets.ts";
 import { BUILDINGS, STREET_ORDERS, TREES, WIRES } from "./style.ts";
@@ -206,7 +207,9 @@ export class Tiles {
 	/** 重ねるデータの入り切り（同じ） */
 	setOver(on: boolean): void { this.over = on; if (on) for (const t of this.live) if (t.mesh && t.drawn !== this.edition) { t.lost = 1; t.retry = 0; } }
 	/** 頁で開いたファイルを入れ替える：前の中身の絵は、すぐに外す */
-	setLocal(l: Local | null): void { this.edition++; for (const t of this.live) t.mesh?.plain(); for (let i = 0; i < this.pool.size; i++) void this.pool.ask(i, "local", l).catch((e: Error) => this.o.failed(e.message)); }
+	setLocal(l: Local | null): void { this.renew("local", l); }
+	setMercator(m: Mercator | null): void { this.renew("mercator", m); }
+	private renew<K extends "local" | "mercator">(job: K, q: Jobs[K][0]): void { this.edition++; for (const t of this.live) t.mesh?.plain(); for (let i = 0; i < this.pool.size; i++) void this.pool.ask(i, job, q).catch((e: Error) => this.o.failed(e.message)); }
 	private keep(t: Tile, job: Want["job"], v: unknown): void {
 		const add = <T extends Drawable>(d: T): T => { this.bytes += d.bytes; this.live.add(t); return d; };
 		if (job === "places") t.places = v as Place[]; else if (job === "streets") t.streets = v as Street[];
