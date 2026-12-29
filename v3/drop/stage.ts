@@ -6,7 +6,7 @@ import { clamp } from "../src/math.ts";
 import { captionOf, reel, say } from "./scenes.ts";
 import type { Reel, Script, Title } from "./scenes.ts";
 
-const JA: Record<string, string> = { Play: "再生", Pause: "一時停止", Time: "時間", Close: "閉じる", Previous: "前の場面", Next: "次の場面" };
+const JA: Record<string, string> = { Play: "再生", Pause: "一時停止", Time: "時間", Close: "閉じる", Previous: "前の場面", Next: "次の場面", "Save as video": "動画に書き出す", Size: "大きさ", "Frames per second": "毎秒のコマ数", Music: "音楽", "Write the video": "書き出す", Stop: "やめる", "{0}% · about {1} left": "{0}%・残り約 {1}", "Saving {0}": "{0} を保存しました", "The music could not be added; the video has no sound": "音楽を入れられなかったので、音の無い動画です", "Keep this page in front while it is written": "終わるまで、この頁を前に出しておいてください" };
 /** 1 コマで進める時間の上限（秒）。遅い端末では、飛ばさずに、ゆっくり進む（V2 と同じ考え） */
 const STEP = 0.05;
 /** 幕を上げ下げする秒と、最初の場面が届くのを待つ上限（ms） */
@@ -19,7 +19,7 @@ export class Stage {
 	constructor(globe: Globe, script: Script, name: string, lang: string, /** × を押した */ closed: () => void) {
 		this.globe = globe; this.script = script; this.name = name; this.lang = lang; const t = this.t = s => lang === "ja" && JA[s] || s, button = (textContent: string, label: string, f: () => void): HTMLButtonElement => { const b = make("button", { type: "button", textContent, title: t(label), ariaLabel: t(label) }); b.onclick = f; return b; };
 		this.before = { view: globe.view, body: globe.body, time: globe.live ? null : globe.time, light: globe.light, flat: globe.flat }; this.reel = reel(script, innerWidth, innerHeight); this.slide.ariaLabel = t("Time"); this.cover.style.opacity = "0";
-		const credit = make("small", { textContent: say(script.credit, lang) }); this.words.append(credit); document.body.append(this.cover, this.words, this.paper, this.bar); document.body.classList.add("staged"); this.bar.replaceChildren(button("‹", "Previous", () => this.jump(-1)), this.play, button("›", "Next", () => this.jump(1)), this.slide, this.count, button("×", "Close", () => { this.close(); closed(); }));
+		const credit = make("small", { textContent: say(script.credit, lang) }); this.words.append(credit); document.body.append(this.cover, this.words, this.paper, this.bar); document.body.classList.add("staged"); this.bar.replaceChildren(button("‹", "Previous", () => this.jump(-1)), this.play, button("›", "Next", () => this.jump(1)), this.slide, this.count, ...typeof VideoEncoder === "undefined" ? [] : [button("⤓", "Save as video", () => this.filming())], button("×", "Close", () => { this.close(); closed(); }));
 		this.play.onclick = () => this.on ? this.pause() : void this.run(); this.slide.oninput = () => { this.pause(); this.s = Number(this.slide.value) / 1000 * this.reel.secs; this.show(); }; addEventListener("resize", this.resize); this.off = globe.on("idle", () => { if (this.s >= this.reel.marks[Math.max(0, this.step)].land) { this.full = this.step; if (this.on) this.show(); } }); this.tell(); void this.open();
 	}
 	private resize = (): void => { const i = this.s / this.reel.secs; this.reel = reel(this.script, innerWidth, innerHeight); this.s = i * this.reel.secs; };
@@ -38,7 +38,7 @@ export class Stage {
 		const box = make("div", { className: "title" }); box.append(...lines.map(([k, textContent]) => make(k, { textContent }))); this.cover.append(box); void box.offsetWidth; box.style.opacity = "1"; await sleep((0.8 + (t!.hold ?? 3.5)) * 1000); box.style.opacity = "0"; await sleep(800); box.remove();
 	}
 	private async run(): Promise<void> {
-		if (this.busy || this.on || this.gone) return; if (this.s >= this.reel.secs) { this.s = 0; this.step = -1; }
+		if (this.busy || this.on || this.gone || this.desk) return; if (this.s >= this.reel.secs) { this.s = 0; this.step = -1; }
 		const to = this.reel.at(this.s).view; if (this.put && !same(this.globe.view, this.put)) { this.busy = true; await this.globe.flyTo(to); this.busy = false; if (this.gone) return; }   // 人が動かした所から、続きの視点へ戻る
 		this.on = true; this.last = performance.now(); this.show(); this.tell(); this.raf = requestAnimationFrame(this.tick);
 	}
@@ -77,8 +77,22 @@ export class Stage {
 		if (url) { const im = make("img", { alt: "" }); im.referrerPolicy = "no-referrer"; im.src = url; this.paper.replaceChildren(im); } else this.paper.textContent = s;
 	}
 	private tell(): void { const { steps } = this.script; this.play.textContent = this.on ? "❚❚" : "▶"; this.play.ariaLabel = this.play.title = this.t(this.on ? "Pause" : "Play"); if (this.on || document.activeElement !== this.slide) this.slide.value = String(this.s / Math.max(1e-6, this.reel.secs) * 1000); const said = captionOf(steps[Math.max(0, this.step)], this.lang); this.slide.ariaValueText = said; this.count.textContent = `${Math.max(0, this.step) + 1}/${steps.length}`; }
+	private desk: HTMLElement | null = null; private cut: AbortController | null = null;
+	/** 動画に書き出す札 */
+	private filming(): void {
+		if (this.cut) return; if (this.desk) { this.desk.remove(); this.desk = null; return this.tell(); } this.pause(); const { t, globe, lang } = this;
+		const pick = (label: string, list: [string, string][]): HTMLSelectElement => { const s = make("select", { ariaLabel: t(label), title: t(label) }); s.append(...list.map(([value, textContent]) => make("option", { value, textContent }))); return s; };
+		const size = pick("Size", [["1080", "1920×1080"], ["720", "1280×720"], ["1440", "2560×1440"], ["2160", "3840×2160"]]), rate = pick("Frames per second", [["30", "30 fps"], ["60", "60 fps"]]), music = make("input", { type: "file", accept: "audio/*" }), go = make("button", { type: "button", textContent: t("Write the video") }), note = make("output", { textContent: t("Keep this page in front while it is written") });
+		const desk = this.desk = make("div", { className: "film" }, size, rate, make("label", {}, make("span", { textContent: t("Music") }), music), go, note); desk.role = "group"; desk.ariaLabel = t("Save as video"); this.bar.before(desk);
+		go.onclick = () => {
+			if (this.cut) return this.cut.abort(); const cut = this.cut = new AbortController(), high = Number(size.value); let mute = false; this.busy = true; go.textContent = t("Stop"); size.disabled = rate.disabled = music.disabled = true; this.bar.inert = true;
+			void import("./film.ts").then(({ film }) => film(globe, this.script, { width: high * 16 / 9, height: high, fps: Number(rate.value), lang, credits: ["ortho-earth", ...new Set(globe.attribution.map(c => c.text))], audio: music.files?.[0], signal: cut.signal, mute: () => { mute = true; }, told: (n, all, left) => { note.textContent = t("{0}% · about {1} left").replace("{0}", String(Math.floor(100 * n / all))).replace("{1}", `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")}`); } })).then(b => {
+				const name = `${(this.script.title || this.name.replace(/\.[^.]*$/, "")).replace(/[\\/:*?"<>|]/g, "_") || "scenes"}.mp4`, a = make("a", { href: URL.createObjectURL(b), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); note.textContent = t("Saving {0}").replace("{0}", name) + (mute ? ` · ${t("The music could not be added; the video has no sound")}` : "");
+			}, (e: Error) => { note.textContent = e.name === "AbortError" ? "" : e.message; }).finally(() => { this.cut = null; this.busy = false; this.bar.inert = false; size.disabled = rate.disabled = music.disabled = false; go.textContent = t("Write the video"); this.put = null; if (!this.gone) this.show(); });
+		};
+	}
 	/** 片付ける。見ている所はそのまま、時刻と太陽光は始める前に戻す */
 	close(): void {
-		if (this.gone) return; this.gone = true; this.on = false; cancelAnimationFrame(this.raf); removeEventListener("resize", this.resize); const { globe, before } = this; this.off(); globe.expect(null); if (this.script.steps.some(q => q.time)) globe.setTime(before.time); if (globe.light !== before.light) globe.setLight(before.light); if (before.flat && this.reel.at(this.s).view.zoom < 4) void globe.setFlat(true); for (const e of [this.bar, this.cover, this.words, this.paper, this.melt]) e?.remove(); document.body.classList.remove("staged");
+		if (this.gone) return; this.gone = true; this.cut?.abort(); this.desk?.remove(); this.on = false; cancelAnimationFrame(this.raf); removeEventListener("resize", this.resize); const { globe, before } = this; this.off(); globe.expect(null); if (this.script.steps.some(q => q.time)) globe.setTime(before.time); if (globe.light !== before.light) globe.setLight(before.light); if (before.flat && this.reel.at(this.s).view.zoom < 4) void globe.setFlat(true); for (const e of [this.bar, this.cover, this.words, this.paper, this.melt]) e?.remove(); document.body.classList.remove("staged");
 	}
 }
