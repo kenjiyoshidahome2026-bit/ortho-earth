@@ -65,6 +65,10 @@ try {
 		shadownoon: [{ lon: clon, lat: clat, zoom: 17.2, pitch: 50, bearing: 10 }, () => shaded("noon"), { hour: 3 }],
 		shadowpm: [{ lon: clon, lat: clat, zoom: 17.2, pitch: 50, bearing: 10 }, () => shaded("afternoon"), { hour: 5 }],
 		shadowplan: [{ lon: clon, lat: clat, zoom: 16.8, pitch: 0, bearing: 0 }, () => shaded("from above"), { hour: 5 }],
+		// 日の入りから夜まで：ひと続きに暗くなる（影が消えた後に、明るい時間が挟まらない）
+		sunset: [{ lon: clon, lat: clat, zoom: 17.2, pitch: 50, bearing: 10 }, async () => {
+			const l = await page.evaluate(async () => { const out = []; for (const t of ["15:30", "15:50", "16:05", "16:15", "16:25", "16:35", "16:50", "17:05", "17:20", "17:40"]) { globe.setTime(Date.parse(`2026-12-28T${t}:00+09:00`)); await window.shot(null, { labels: false }); const d = last.getContext("2d").getImageData(0, 0, last.width, last.height).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2]; out.push(s / (d.length / 4) / 3); } return out; });
+			console.log("  ", l.map(v => v.toFixed(0)).join(" ")); l.forEach((v, i) => assert.ok(!i || v < l[i - 1] + 1.5 && v > l[i - 1] - 45, `darker step by step: ${l.map(v => v.toFixed(0))}`)); }],
 		plan: [{ lon: clon - 400 / 90400, lat: clat + 1150 / 111000, zoom: 17.6, pitch: 0, bearing: 0 }],
 		// 地図の夜（日本の 21 時）。読める明るさは残す
 		nightcity: [{ lon: clon, lat: clat, zoom: 16.4, pitch: 58, bearing: 30 }, async () => { const c = await px(480, 600); assert.ok(c[0] + c[1] + c[2] < 420, `the city is dark: ${c}`); }, { hour: 12 }],
