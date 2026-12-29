@@ -1,6 +1,8 @@
-// メルカトルのタイルを開く口：落とした .pmtiles・.mbtiles と、URL（?xyz= ・?pmtiles=）。読んで描くのは src/mercator.ts。
+// メルカトルのタイルを開く口：落とした .pmtiles・.mbtiles・.gpkg と、URL（?xyz= ・?pmtiles= ・?cog=）。読んで描くのは src/mercator.ts。
 import { openPMTiles, tileKey } from "../src/mercator.ts";
-import type { Mercator } from "../src/mercator.ts";
+import type { Mercator, Packed } from "../src/mercator.ts";
+import type { SqliteDb } from "geopbf/sqlite";
+import type { Report } from "./worker.ts";
 
 const text = (v: unknown): string | undefined => typeof v === "string" && v.trim() ? v.trim() : undefined;
 /** 出典は HTML で書かれていることがある＝字だけにする（worker の中でも使うので DOM は使わない） */
@@ -17,28 +19,43 @@ export async function fromPMTiles(from: string | Blob, name: string): Promise<Me
 	return { name: text(p.metadata.name) ?? name, type: p.type, minZoom: p.minZoom, maxZoom: p.maxZoom, bounds, credit: plain(p.metadata.attribution), size, pmtiles: from };
 }
 
-/** MBTiles（SQLite）は一部だけを読めない＝1 度だけ全部を読み、番地の順に並べ直した Blob にする（どの worker も、要る所だけを切り出して読む） */
-export async function fromMBTiles(file: Blob, name: string): Promise<Mercator> {
-	const [{ openMBTiles }, { openSqlite }] = await Promise.all([import("geopbf/mbtiles"), import("geopbf/sqlite")]), u8 = new Uint8Array(await file.arrayBuffer()), t = openMBTiles(u8), db = openSqlite(u8);
-	// 番地の一覧は表から直接読む（tiles が無ければ map。同じ絵を指す番地は、1 つの中身を分け合う）
-	const table = db.tables.has("tiles") ? "tiles" : "map", names = db.table(table).columns.map(c => c.name), [z, x, y, id] = ["zoom_level", "tile_column", "tile_row", "tile_id"].map(k => names.indexOf(k)), all: { key: number; z: number; x: number; y: number; id: unknown }[] = [];
-	for (const { values: v } of db.rowsProjected(table, [z, x, y, ...table === "map" ? [id] : []])) { const Z = Number(v[z]), X = Number(v[x]), Y = 2 ** Z - 1 - Number(v[y]); all.push({ key: tileKey(Z, X, Y), z: Z, x: X, y: Y, id: table === "map" ? v[id] : null }); }
-	all.sort((a, b) => a.key - b.key); const keys = new Float64Array(all.length), at = new Float64Array(all.length * 2), body: Blob[] = [], same = new Map<unknown, [number, number]>(); let part: Uint8Array[] = [], waiting = 0, end = 0, n = 0, first: Uint8Array | null = null;
+interface Address { z: number; x: number; y: number; /** 同じ物を指す番地は、1 つの中身を分け合う */ id: unknown }
+/** 番地の順に並べた 1 つの Blob にする（どの worker も、要る所だけを切り出して読む） */
+export function gather(list: Address[], get: (a: Address) => Uint8Array | null): { packed: Packed; first: Uint8Array | null } {
+	const all = list.map(a => ({ ...a, key: tileKey(a.z, a.x, a.y) })).sort((a, b) => a.key - b.key), keys = new Float64Array(all.length), at = new Float64Array(all.length * 2), body: Blob[] = [], same = new Map<unknown, [number, number]>(); let part: Uint8Array[] = [], waiting = 0, end = 0, n = 0, first: Uint8Array | null = null;
 	for (const a of all) {
 		let p = a.id === null ? undefined : same.get(a.id);
-		if (!p) { const b = t.get(a.z, a.x, a.y); if (!b?.length) continue; first ??= b.slice(); part.push(b.slice()); waiting += b.length; p = [end, b.length]; end += b.length; if (a.id !== null) same.set(a.id, p); if (waiting > 3.2e7) { body.push(new Blob(part as BlobPart[])); part = []; waiting = 0; } }
+		if (!p) { const b = get(a); if (!b?.length) continue; first ??= b.slice(); part.push(b.slice()); waiting += b.length; p = [end, b.length]; end += b.length; if (a.id !== null) same.set(a.id, p); if (waiting > 3.2e7) { body.push(new Blob(part as BlobPart[])); part = []; waiting = 0; } }
 		keys[n] = a.key; at.set(p, 2 * n++);
 	}
-	if (!first) throw new Error("no shapes"); body.push(new Blob(part as BlobPart[]));
+	body.push(new Blob(part as BlobPart[])); return { first, packed: { keys: keys.slice(0, n), at: at.slice(0, 2 * n), body: new Blob(body) } };
+}
+/** 番地の一覧は表から直接読む。south＝下から数えた番地 */
+function addresses(db: SqliteDb, table: string, south: boolean, shared: boolean): Address[] {
+	const names = db.table(table).columns.map(c => c.name), [z, x, y, id] = ["zoom_level", "tile_column", "tile_row", "tile_id"].map(k => names.indexOf(k)), out: Address[] = [];
+	for (const { values: v } of db.rowsProjected(table, [z, x, y, ...shared ? [id] : []])) { const Z = Number(v[z]), Y = Number(v[y]); out.push({ z: Z, x: Number(v[x]), y: south ? 2 ** Z - 1 - Y : Y, id: shared ? v[id] : null }); } return out;
+}
+/** MBTiles（SQLite）は一部だけを読めない＝1 度だけ全部を読み、並べ直す */
+export async function fromMBTiles(file: Blob, name: string): Promise<Mercator> {
+	const [{ openMBTiles }, { openSqlite }] = await Promise.all([import("geopbf/mbtiles"), import("geopbf/sqlite")]), u8 = new Uint8Array(await file.arrayBuffer()), t = openMBTiles(u8), db = openSqlite(u8), plainTable = db.tables.has("tiles");
+	const { packed, first } = gather(addresses(db, plainTable ? "tiles" : "map", true, !plainTable), a => t.get(a.z, a.x, a.y)); if (!first) throw new Error("no shapes");
 	const format = String(t.format ?? "").toLowerCase(), type = format === "pbf" || format === "mvt" || !/^image\//.test(t.mimeOf(first)) ? "vector" : "image";
-	return { name: text(t.name) ?? name, type, minZoom: t.zooms[0], maxZoom: t.zooms.at(-1)!, bounds: boundsOf(t.bboxLonLat), credit: plain(t.metadata.attribution), size: type === "image" ? await image(first) : undefined, packed: { keys: keys.slice(0, n), at: at.slice(0, 2 * n), body: new Blob(body) } };
+	return { name: text(t.name) ?? name, type, minZoom: t.zooms[0], maxZoom: t.zooms.at(-1)!, bounds: boundsOf(t.bboxLonLat), credit: plain(t.metadata.attribution), size: type === "image" ? await image(first) : undefined, packed };
+}
+/** GeoPackage の絵のタイル。タイルの表が無ければ null（＝図形として読む） */
+export async function fromGeoPackage(file: Blob, name: string): Promise<Mercator | null> {
+	const { openGpkgTiles, readGeoPackage } = await import("geopbf/gpkg"), u8 = new Uint8Array(await file.arrayBuffer()), g = readGeoPackage(u8); if (!g.tiles.length) return null;
+	const t = openGpkgTiles(u8); if (!t.xyz) { if (g.layers.length) return null; throw new Error("tile grid"); }
+	const { packed, first } = gather(addresses(g.db, t.table, false, false), a => t.get(a.z, a.x, a.y)); if (!first) { if (g.layers.length) return null; throw new Error("no shapes"); }
+	const zooms = [...new Set(addresses(g.db, t.table, false, false).map(a => a.z))].sort((a, b) => a - b); return { name: text(t.identifier) ?? name, type: "image", minZoom: zooms[0], maxZoom: zooms.at(-1)!, bounds: boundsOf(t.bboxLonLat), size: await image(first), packed };
 }
 
-/** 頁の URL の ?xyz=<{z}/{x}/{y} の URL>（&xyzmin= &xyzmax= &xyzattr=<出典>）と ?pmtiles=<URL>。https（手元の試しは同じ置き場も）だけ */
+/** 頁の URL の ?xyz=<{z}/{x}/{y} の URL>（&xyzmin= &xyzmax= &xyzattr=<出典>）と ?pmtiles=<URL>・?cog=<GeoTIFF の URL>。https（手元の試しは同じ置き場も）だけ */
 export async function fromQuery(q: URLSearchParams): Promise<Mercator | null> {
-	const xyz = q.get("xyz"), pm = q.get("pmtiles"), spec = xyz ?? pm; if (!spec) return null;
+	const xyz = q.get("xyz"), pm = q.get("pmtiles"), tif = q.get("cog"), spec = xyz ?? pm ?? tif; if (!spec) return null;
 	const u = new URL(spec, location.href); if (u.protocol !== "https:" && u.origin !== location.origin) throw new Error("only https URLs can be opened");
-	if (!xyz) return fromPMTiles(u.href, u.host);
+	if (!xyz && pm) return fromPMTiles(u.href, u.host);
+	if (!xyz) return new Promise((ok, no) => { const w = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }); w.onerror = e => no(new Error(e.message || "worker")); w.onmessage = ({ data: m }: MessageEvent<Report>) => { if (m.type === "progress") return; w.terminate(); if (m.type === "tiles") ok(m.tiles); else no(new Error(m.type === "error" ? m.message : "no shapes")); }; w.postMessage({ cog: u.href }); });
 	const url = u.href.replace(/%7B/gi, "{").replace(/%7D/gi, "}"); if (!["{z}", "{x}"].every(k => url.includes(k)) || !/\{-?y\}/.test(url)) throw new Error("the URL needs {z}, {x} and {y}");
 	const zoom = (k: string, or: number) => { const v = q.get(k); return v !== null && /^\d+$/.test(v) ? Math.min(24, +v) : or; }, minZoom = zoom("xyzmin", 0);
 	return { name: u.host, type: /\.(pbf|mvt)(\?|$)/i.test(url) ? "vector" : "image", minZoom, maxZoom: Math.max(minZoom, zoom("xyzmax", 18)), credit: plain(q.get("xyzattr")?.slice(0, 200)) ?? u.host, url };
