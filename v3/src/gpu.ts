@@ -1,6 +1,8 @@
 // WebGPU の描き手。地面・道・建物・木と鉄塔・電線・空を描く。地図のことは知らない（受け取るのは頂点と絵と、目からの差）。
 import { keptPicture } from "./coarse.ts";
 import { EARTH_PICTURES, RING_PICTURE } from "./bodies.ts";
+import { COLS, ROWS, TILE } from "./weather-grid.ts";
+import type { Sheet } from "./weather.ts";
 import type { Buildings } from "./buildings.ts";
 import { metersPerPixel } from "./camera.ts";
 import type { Eye } from "./camera.ts";
@@ -209,7 +211,15 @@ export class Gpu {
 	/** 引いた地球の絵が揃っているか（まだなら読み始める） */
 	get hasPhoto(): boolean { return !!this.space && !!this.skin(PHOTOS); }
 	/** 雲を描く支度。揃っていれば true（まだなら始める） */
-	openClouds(): boolean { this.makeClouds(); return !!this.skin(PHOTOS) && !!this.cloudPipes; }
+	openClouds(): boolean { this.makeClouds(); return !!this.cloudPipes; }
+	/** 本物の雲の濃さの絵（全球の正距円筒・1 画素 1 バイト・約 17 MB）。put で升ごとに書く */
+	cloudSheet(): Sheet & { destroy(): void } {
+		const { device } = this, last = Math.log2(TILE), tex = device.createTexture({ size: [COLS * TILE, ROWS * TILE], format: "r8unorm", mipLevelCount: last + 1, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+		const put = (row: number, col: number, levels: Uint8Array[]): void => levels.forEach((l, i) => { const n = TILE >> i; device.queue.writeTexture({ texture: tex, mipLevel: i, origin: [col * n, row * n] }, l as Uint8Array<ArrayBuffer>, { bytesPerRow: n }, [n, n]); });
+		const smp = device.createSampler({ addressModeU: "repeat", minFilter: "linear", magFilter: "linear", mipmapFilter: "linear" }); this.cloudGroup = device.createBindGroup({ layout: this.skyLayout, entries: [{ binding: 0, resource: smp }, { binding: 1, resource: this.blank.createView() }, { binding: 2, resource: this.blank.createView() }, { binding: 3, resource: tex.createView() }] });
+		return { put, clear() { for (let i = 0; i <= last; i++) device.queue.writeTexture({ texture: tex, mipLevel: i }, new Uint8Array(COLS * ROWS * (TILE >> i) ** 2), { bytesPerRow: COLS * (TILE >> i) }, [COLS * (TILE >> i), ROWS * (TILE >> i)]); }, destroy: () => { this.cloudGroup = null; tex.destroy(); } };
+	}
+	private cloudGroup: GPUBindGroup | null = null;
 	/** 絵（1〜3 枚）の組。初めて使う時に読み始め、届くまでは色だけの球（null） */
 	private skin(urls: string[]): GPUBindGroup | null {
 		const key = urls.join(), got = this.skins.get(key); if (got !== undefined) return got;
@@ -386,7 +396,7 @@ export class Gpu {
 		const sun = this.sun.range; if (sun) { p.setPipeline(pipes.shadow); p.setVertexBuffer(1, this.offsets); ground.forEach((g, i) => { if (!inPatch(sun, sun.far ?? sun.near, g.center, s.ground[i].r)) return; p.setStencilReference(s.ground[i].rank); p.setVertexBuffer(0, g.vertices); cover(i); }); }
 		const beyond = s.sky && this.space ? this.drawSpace(p, eye, s.sky, n) : null;
 		p.setPipeline(pipes.sky); p.draw(3); beyond?.();
-		const veil = s.clouds > 0 && this.cloudPipes ? this.skin(PHOTOS) : null; if (veil) { p.setPipeline(this.cloudPipes![n]); p.setBindGroup(1, veil); p.draw(3); }
+		const veil = s.clouds > 0 && this.cloudPipes ? this.cloudGroup : null; if (veil) { p.setPipeline(this.cloudPipes![n]); p.setBindGroup(1, veil); p.draw(3); }
 		if (s.graticule > 0) { p.setPipeline(pipes.graticule); p.draw(3); }
 		// 電線は空の後（透ける線が空の上にも乗る）
 		if (s.grow[2]) { p.setPipeline(pipes.wire); s.props.forEach((d, i) => { if (!d.wires) return; p.setVertexBuffer(0, d.wires); p.setVertexBuffer(1, this.offsets, (props + i) * 32, 32); p.draw(4, d.wires.size / WIRE_STRIDE); }); }

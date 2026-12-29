@@ -388,7 +388,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f };
 @fragment fn fs(v: V) -> @location(0) vec4f { return vec4f(sky(normalize(F.fwd.xyz + F.right.xyz * F.right.w * v.q.x + F.up.xyz * F.up.w * v.q.y)), 1.0); }
 `;
 /** 寄った地図の雲：地面から一定の高さの殻と視線の交わる所を、画素ごとに解く（網は要らない）。上からは地図を覆い、下からは空の雲になる。
- *  絵は 1 画素 約 20 km。寄っても塊に見えないよう、絵の雲の縁だけを、地球に貼り付いた細かい模様で崩す */
+ *  絵（weather.ts が読む本物の雲の濃さ）は 1 画素 約 8 km。寄っても塊に見えないよう、絵の雲の縁だけを、地球に貼り付いた細かい模様で崩す */
 export const CLOUD = COMMON + /* wgsl */`
 @group(1) @binding(0) var smp: sampler;
 @group(1) @binding(3) var clouds: texture_2d<f32>;
@@ -408,14 +408,16 @@ const A = ${(6378137 + CLOUDS.height).toFixed(1)}; const FLAT = ${((6378137 + CL
 	let o = F.home.xyz * vec3f(1.0, 1.0, FLAT); let e = d * vec3f(1.0, 1.0, FLAT); let a = dot(e, e); let b = dot(o, e); let l = length(o); let c = (l - A) * (l + A); let disc = b * b - a * c;
 	let above = l > A; let t = (-b + select(1.0, -1.0, above) * sqrt(max(disc, 0.0))) / a; let p = d * t; let n = normalize(F.home.xyz + p);
 	// 絵の読み：日付変更線の継ぎ目で縮めた写しへ落ちないよう、段は距離から決める
-	let uv = vec2f(atan2(n.y, n.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(n.z, -1.0, 1.0)) / 3.1415927); let px = t * F.veil.y; let raw = textureSampleLevel(clouds, smp, uv, max(log2(px / 20000.0), 0.0)).r;
-	var grain = 0.0; var size = 60000.0; var k = 0.5;
+	let uv = world(p); let px = t * F.veil.y; let raw = textureSampleLevel(clouds, smp, uv, max(log2(px / 7800.0), 0.0)).r;
+	var grain = 0.0; var size = 18000.0; var k = 0.5;
 	for (var i = 0; i < 6; i++) { let seen = 1.0 - smoothstep(0.2, 0.6, px / size); if (seen > 0.0) { grain += (noise(n * (6371000.0 / size)) - 0.5) * k * seen; } size *= 0.42; k *= 0.62; }
-	let body = raw * (1.0 - raw) * 4.0; let thick = smoothstep(0.12, 0.92, raw + grain * (body * 1.3 + raw * 0.9 * (1.0 - smoothstep(2000.0, 12000.0, px))));   // 寄るほど、厚い雲の中にも切れ目を作る
+	let body = raw * (1.0 - raw) * 4.0; let thick = smoothstep(0.12, 0.92, raw + grain * (1.0 - 0.75 * smoothstep(300.0, 2500.0, px)) * (body * 1.1 + raw * 0.6 * (1.0 - smoothstep(300.0, 2000.0, px))));   // 寄るほど、厚い雲の中にも切れ目を作る
 	let far = select(exp(-t / 180000.0), 1.0, above);   // 下から見る遠くの雲は、霞に消える
 	let day = mix(${color(CLOUDS.day)} * mix(0.86, 1.0, thick), ${color(CLOUDS.day)} * mix(1.0, 0.88, thick) * (1.0 - grain * 0.35), select(1.0, 0.0, above));   // 見上げた曇り空にも濃淡を付ける
+	// 太陽の側の隣がもっと厚ければ陰る：低い日ほど、雲の凹凸が浮く
+	let side = clamp((textureSampleLevel(clouds, smp, world(p + F.light.xyz * 24000.0), max(log2(px / 7800.0), 0.0)).r - raw) * 0.9, 0.0, 0.4) * F.light.w * select(0.0, 1.0, above);
 	let near = smoothstep(200.0, 6000.0, t);   // くぐる時に、画面が急に白くならない
-	return O(vec4f(haze(mix(day, ${color(CLOUDS.night)}, dusk(p)), p), select(0.0, thick * select(${CLOUDS.alpha[0].toFixed(2)} * min(F.veil.x * 10.0, 1.0), F.veil.x, above) * far * near, disc > 0.0 && t > 0.0)), clamp(F.clip[3].z / max(t * dot(d, F.fwd.xyz), 1.0), 0.0, 1.0));
+	return O(vec4f(haze(mix(day * (1.0 - side * vec3f(1.0, 0.92, 0.78)), ${color(CLOUDS.night)}, dusk(p)), p), select(0.0, thick * select(${CLOUDS.alpha[0].toFixed(2)} * min(F.veil.x * 10.0, 1.0), F.veil.x, above) * far * near, disc > 0.0 && t > 0.0)), clamp(F.clip[3].z / max(t * dot(d, F.fwd.xyz), 1.0), 0.0, 1.0));
 }
 `;
 /** 経緯線：画素ごとに視線と楕円体の交わりの経緯度を解き、線までの距離を画素の数で測る（v2 の fsGrat と同じ線）。平らな世界地図では、図法を逆に解く。全部の上に重ねる */
