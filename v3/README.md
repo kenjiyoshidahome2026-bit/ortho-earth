@@ -136,7 +136,17 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 絵のタイルは、地面の 1 枚（HEALPix の升）ごとに画素を引き直す。段は画面の細かさで選び、無いタイルは 4 段まで粗い所を引き伸ばす。緯度 85 度より極の側は、メルカトルに無いので下の地図のまま。
 - ベクトルタイル（MVT）は、層の名前から決めた色で描く（style.json は読まない）。押せば属性の札が出る。v2 は MVT の MBTiles を断る。
 - PMTiles は要る所だけを Range で読む。MBTiles は 1 度だけ全部を読み、番地の順に並べ直す。
+- `?xyz=` の型紙には `{quadkey}`・`{s}`（a〜c）・`{bbox-epsg-3857}`・`{TileMatrix}`〜も書ける。
+- WMS は `?wms=<入口の URL>&wmslayers=<層,層>`、WMTS は `?wmts=<GetCapabilities の URL>&wmtslayer=<層>`（省けば最初の層。ウェブメルカトルの升だけ）。`&xyzattr=` は出典の文。
+- 位置を付けた IIIF の絵（古地図など）は `?iiif=<注記の URL>`（Allmaps の注記も）か、注記の `.json` を落とす。写像と枠の切り抜きは v2 と同じ `geopbf/georef`、引き直しは `src/georef.ts`。
 - 相手のサーバーが他の頁からの読み込み（CORS）を許していないと、何も出ない（わけはブラウザのコンソールに出る）。
+
+### URL で開く（`?g=`）
+
+- 落として開けるファイルなら、どれでも `?g=https://…` で開ける。`gh:user/repo[@版]/道` は GitHub のファイル。https だけ・256 MB まで・相手の CORS の許しが要る（どれも v2 と同じ）。名前に種類が無い URL は、中身の頭で JSON か GeoPBF かを決める。`.pmtiles`・`.tif`・`.copc.laz` は、要る所だけを範囲で読む。
+- 頁の URL に視点が在れば、それを保つ。出典の欄には相手のサーバーの名前が出る。模型は `&at=経度,緯度[,向き[,倍率]]` に置く。
+- フィーチャーサービス（ArcGIS の `…/FeatureServer/0`・`…/MapServer/0` と、OGC API – Features の `…/collections/名前`）も `?g=`。5 万件までは丸ごと、それより多ければ、止まるたびに見えている所の升だけを読み足す（`drop/service.ts`。その範囲が 10 万件を超える間は、寄るまで読まない）。
+- v2 に在って、まだ無い物：3D Tiles と I3S、読んだ升の端末への控え、鍵の要るサービス（`transformRequest`）、`?scene=`。
 
 ### 絵（GeoTIFF・GeoPackage・写真・KML の重ね絵）
 

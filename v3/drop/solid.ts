@@ -44,6 +44,11 @@ async function unpack(g: Gltf): Promise<{ plain: boolean }> {
 }
 const ZERO: V3 = [0, 0, 0];
 /** at＝置く所。dropped＝人が地図の上に落とした所（模型の書いた場所 orthoEarth より勝つ） */
+/** 大きさを変え、右へ heading 度まわす（自分の位置を持つ模型は、そのまま） */
+export function posed(m: Placed, heading: number, scale: number): Placed {
+	if (m.own) return m; const v = new Float32Array(m.model.vertices), step = MODEL_STRIDE / 4; for (let i = 0; i < v.length; i += step) { v[i] *= scale; v[i + 1] *= scale; v[i + 2] *= scale; }
+	return { ...m, height: m.height * scale, size: m.size * scale, turn: times(m.turn, around([0, 0, 1], -heading)) };
+}
 export async function fromModel(b: Uint8Array, name: string, at: [number, number], dropped = false): Promise<Placed> {
 	if (b.length > LARGEST) throw new Error("the model is too large"); const g = open(b), { json: J } = g, { plain } = await unpack(g), { origin, box: [lo, hi], images, vertices, indices, parts } = readGltf(g, null);
 	const model: Model = { vertices, indices, parts, images: await openImages(images) }, size = Math.max(hi[0] - lo[0], hi[1] - lo[1]), rtc = (J.extensions?.CESIUM_RTC?.center ?? null) as V3 | null, base = { name, model, plain }, far = [0, 1, 2].map(k => origin[k] + (rtc ?? ZERO)[k]) as V3, r = Math.hypot(...far);
