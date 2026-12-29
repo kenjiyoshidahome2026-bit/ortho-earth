@@ -1,5 +1,5 @@
 // Gaussian splat を、描ける並びに直す（worker の中）：中心と共分散を地球の向きで持ち、重い（濃くて大きい）順に並べる＝先頭から何個か描けば、粗い絵になる。
-import type { Gltf, GltfSplats } from "../src/glb.ts";
+import type { GltfSplats } from "../src/glb.ts";
 import { ecef, frameAt } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
 import { parseSpz, SH_C0 } from "./splat-files.ts";
