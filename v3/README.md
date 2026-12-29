@@ -25,6 +25,8 @@ HPX_AUTHALIC=1 node tools/make-coast.mjs --land=<land_polygons.shp> --out=<フ�
 npm test           # 型検査と、画面の要らない検定
 npm run test:gpu   # 本物の WebGPU（Chromium の SwiftShader）で描いて画素を見る。絵は tests/shots/
 npm run test:drop  # ファイルを形式ごとに落として、描けた画素を見る
+npm run test:look  # 配色と表示の入り切りを描いて、画素を見る
+npm run test:kit   # 地図の道具（右クリックの一覧・計測・断面図）を頁で動かす
 npm run test:save  # 組み立てた頁で範囲を保存し、サーバーを止めて開き直す
 ```
 
@@ -58,6 +60,7 @@ models.ts  建物ごとの細かい形（LoD3）を選んで読み、タイル�
 style.ts   色と太さ               sources.ts  束の置き場
 maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts GeoJSON の層 / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
 drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / anno.ts・notes.ts 注釈つきの GeoPBF を読む・描く / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く / track.ts 時刻の付いた軌跡 / play.ts 軌跡を描いて時計を操る / solid.ts 模型（GLB・glTF）を読む（draco.ts 圧縮を解く） / turn.ts 向きの計算 / cloud.ts 点群を読む（worker の中。crs.ts 座標系 / octree.ts 八分木 / unzip.ts ZIP の中 / laz.ts 圧縮を解く） / swarm.ts 点群のどこを描くかを選ぶ（頁の側）
+kit/       地図の道具（オプション）：menu.ts 右クリックの一覧と入り切り / trace.ts 押して線を引く手と絵 / measure.ts 距離と面積 / profile.ts 断面図 / geodesic.ts 測地線の計算 / shot.ts 画面の保存 / print.ts・page.ts 平面図の印刷 / share.ts・qrcode.ts QR コード / here.ts 現在地の印 / words.ts 文言
 save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
 ```
 
@@ -207,6 +210,15 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - worker が、地面の 1 枚ごとに 129 × 129 の格子へ引き直す（`src/relief.ts`）。quantized-mesh はタイルごとに 128 × 128 の画素へ焼いてから、同じ道を通る（`src/qmesh.ts`）。無いタイルは 3 段粗い所まで探す。
 - v2 に在って、まだ無い物：Cesium ion の鍵で開く口、高さの誇張、`&demdtm=1`（V3 では何も変わらないので読まない）。
 
+### 格子データ（ボクセル）
+
+- NetCDF（`.nc`・classic の CDF-1/2/5）を落とすか `?g=` で開く。Zarr（v2・v3）は `?g=https://…/名前.zarr`。3D Tiles の中の格子（`EXT_primitive_voxels`・`3DTILES_content_voxels`、箱・経緯度・円柱）も描く。開けるのは点群などと合わせて 1 つ。
+- 描き方は 3 つ：霧（値を濃さに）・升・等しい値の面。設定の「ファイル」の下で、描き方と変数を選ぶ。時刻の軸があれば、下の再生の棒で動く。押すと、当たった所の値の札が出る。
+- URL：`&variable=` `&render=volume|blocks|iso` `&opacity=` `&colormap=` `&threshold=` `&clip=`（6 つの 0〜1） `&frames=0,24` `&range=` `&heights=`（下と上の m）。名前は v2 と同じ。
+- 気圧の面は標準大気の高さに直す。間が不ぞろいな高さは、等しい間に引き直す。大きい格子は、長い軸から半分に間引く。
+- 読めない物（v2 も同じ）：NetCDF-4（HDF5）、blosc で縮めた Zarr、`.vox`・`.npy`。
+- 読み手は `drop/grid-files.ts`、描き方は `drop/grid-draw.ts`（地図を描き終えた絵の上に、奥行きを見ながら重ねる）、画面との間は `drop/voxels.ts`。初めて開いた時に読み込む。
+
 ### 外の地図の style（`?style=`）
 
 - `?style=<MapLibre の style.json の URL>`（https だけ）で、V3 の地図の代わりにその地図を描く。視点が URL に無ければ、style の `center`・`zoom` へ行く。閉じるボタンか設定の画面で、いつもの地図に戻る。メルカトルのタイルと同じ 1 つの席を使う（同時に 1 つだけ）。
@@ -214,6 +226,27 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - `fill-extrusion` の層を持つ style では、V3 の建物・木・鉄塔をそのまま立てる（style の立体は描かない）。持たない style では、V3 の建物も出さない。`background` の無い style は、V3 の地図の上に重ねる。
 - 面と線は worker が地面の 1 枚の絵に焼き（`src/sheet.ts`）、字は地名と同じ 2D の canvas に描く。書体は V3 の物を使う（`glyphs` は読まない。太さと斜体だけ `text-font` の名前から）。山の形・昼夜・文字の重なりの処理は、いつもの地図と同じ。引いた地球（zoom 3 より外）は、いつもの写真。
 - 描けない層は数えて知らせ、わけを console に出す：`hillshade`・`heatmap`・`color-relief`・`image`/`video` の供給元・`line-pattern`・`line-gradient`。他に、色を塗り替える絵（SDF）・線の上の絵の繰り返し・`global-state`・`mapbox://` も、まだ無い。
+
+## 配色と、表示の入り切り
+
+設定の画面で選ぶ。中身は `src/themes.ts`（色と入り切り）と `src/signs.ts`（道路番号の標識）。色と名前は v2 から。
+
+- 配色：標準・白地図・ダーク・地形図・セピア。URL は `?c=mono`・`dark`・`topo`・`sepia`。タイルの絵は標準の色のまま持ち、描く時に陸・水・緑の割合を見分けて塗り替える（`shaders.ts` の `themed`）＝切り替えてもタイルを作り直さない。標準でない間は、引いた所の衛星の絵を使わない（zoom 3 より引いた地球の写真は、どの配色でも同じ）
+- 入り切り：地名（国境と川の名前も）・道路・鉄道（駅名と索道も）・等高線・道路番号。URL は `?l=place,road,rail,contour,shield`（出す物の並び。無ければ地名・道路・鉄道）
+- 等高線：地面の網の標高から、画素ごとに引く。間隔は 15 m から、1 つ引くごとに倍。4 本ごとに濃い線。傾けても出る
+- 標識：道の束の `ref` から。日本は国道のおにぎりと高速の緑の札だけ（県道は出さない）、他の国は白い札。zoom 13 から
+
+## 地図の道具（オプション）
+
+- 右クリック（指なら長押し、キーなら Shift＋F10）で一覧が出る：この地点へ寄る、座標をコピー、距離・面積を測る、断面図。計測と断面図は設定の画面からも、計測は M でも始められる。動かした右ドラッグは、いつも通り回す・傾ける。
+- 道具の本体と文言（`public/kit.json`・25 言語）は、初めて使う時に読む。文言は v2 の訳から `node tools/make-kit.mjs` で作る。
+- 線の引き方は共通：押す＝点、続けて 2 度押す＝終わり、Esc＝終わり→消す→閉じる。使っている間は `globe.claim` で押した点を受け取り、建物や地物は選ばない。線は地図の上の別の canvas に描く＝指を動かすだけでは地図を描き直さない。
+- 計算は v2 と同じ測地線（距離は Vincenty、面積は等積緯度の球面過剰）。楕円体は今見ている星の物なので、月や火星でも測れる。
+- 断面図は 10 m に 1 点（120〜1000 点）。画面に出ている地面ではなく、点の間隔に見合う段を worker が束から読む（`globe.elevations`）。`?dem=` の標高も使う。グラフは PNG、経路は高さの付いた GeoJSON で保存できる。
+- 画面の保存（⌘／Ctrl＋S）は、地図・字・計測の線に出典を焼き込んだ webp（Safari は png）。平面図の印刷（⌘／Ctrl＋P）は、今の中心を真上から北を上に、縮尺 1:2,500〜1:250,000・A4／A3 で組み、PDF は紙の実寸なので 100 % で刷れば縮尺が合う。どちらも指の端末には出さない（v2 と同じ）。
+- 刷る絵は `globe.plan` が写す：カメラを一時だけ紙の大きさに替え、6 倍の望遠で見る（建物が外へ倒れない）。太陽光は切る。写す間、画面は前の絵のまま止まる。
+- QR コード（今の視点の URL と、その URL のコピー）、全画面（Z）、現在地（ボタンか @・もう一度で印を消す）。QR に入るのは 134 バイトまで（v2 と同じ）。
+- v2 にあってまだ無い物：断面で地図を立体に切る表示。
 
 ## 保存とオフライン（オプション）
 

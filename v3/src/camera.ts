@@ -22,6 +22,8 @@ export class Camera {
 	free: Eye | null = null;
 	/** 平らな世界地図の開き具合（0＝地球儀・1＝平ら） */
 	flat = 0;
+	/** 望遠の倍率：大きいほど遠くから見る＝真上から見た建物が外へ倒れない。見えている広さは変わらない（紙に刷る時） */
+	lens = 1;
 	constructor(view: View, maxPitch = MAX_PITCH) { this.maxPitch = maxPitch; this.view = this.fix(view); }
 	fix(v: View, flat = this.flat > 0): View {
 		if (flat) { const zoom = clamp(v.zoom, Math.min(chartMin(this.w), CHART_MAX), CHART_MAX); return { lon: wrapLon(v.lon), lat: chartClamp(clamp(v.lat, -90, 90), this.h, metersPerPixel(zoom)), zoom, pitch: 0, bearing: 0 }; }
@@ -32,7 +34,7 @@ export class Camera {
 	eye(): Eye {
 		if (this.free) return this.free;
 		const { lon, lat, zoom, pitch, bearing } = this.view, { e, n, u } = frameAt(lon, lat);
-		const focal = this.h / 2 / Math.tan(FOV / 2), dist = metersPerPixel(zoom) * focal;
+		const focal = this.h / 2 / Math.tan(FOV / 2) * this.lens, dist = metersPerPixel(zoom) * focal;
 		const b = bearing * D2R, p = pitch * D2R;
 		const ahead = along([e[0] * Math.sin(b), e[1] * Math.sin(b), e[2] * Math.sin(b)], n, Math.cos(b));
 		const back = along([u[0] * Math.cos(p), u[1] * Math.cos(p), u[2] * Math.cos(p)], ahead, -Math.sin(p));

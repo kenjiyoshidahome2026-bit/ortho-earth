@@ -7,10 +7,13 @@ import type { Data } from "./data.ts";
 import { dot, ecef, len, smoothstep, sub, tilePoint } from "./math.ts";
 import type { V3 } from "./math.ts";
 import type { Sight } from "./sight.ts";
-import { NIGHT, SIGHT, STREETS } from "./style.ts";
+import { drawSign, inJapan, signSize, signsOf } from "./signs.ts";
+import type { Sign } from "./signs.ts";
+import { HALO, NIGHT, SIGHT, STREETS } from "./style.ts";
+import type { Shown, Theme } from "./themes.ts";
 
 /** 名前を持つ線 1 本。line＝地球の中心からの位置（m・xyz の並び） */
-export interface Street { kind: number; names: Record<string, string>; line: Float64Array; /** 自分で持つ見た目（外の style の字）。無ければ STREETS[kind] */ look?: { from: number; to: number; size: number; color: string; halo: string } }
+export interface Street { /** 名前ではなく、道路番号の標識を並べる線 */ signs?: Sign[]; kind: number; names: Record<string, string>; line: Float64Array; /** 自分で持つ見た目（外の style の字）。無ければ STREETS[kind] */ look?: { from: number; to: number; size: number; color: string; halo: string } }
 const lookOf = (s: Street): { from: number; to?: number; size: number; color: string; halo?: string } => s.look ?? STREETS[s.kind];
 
 // ───────── worker の中 ─────────
@@ -31,18 +34,21 @@ export function chain(lines: number[][]): number[][] {
 	return all.filter(l => !!l);
 }
 export async function buildStreets(data: Data, order: number, npix: number): Promise<Street[]> {
-	const [layers, dem] = await Promise.all([data.named(order, npix), data.heights(order, npix)]), at = tilePoint(order, npix), groups = new Map<string, { kind: number; names: Record<string, string>; lines: number[][] }>();
+	const [layers, dem] = await Promise.all([data.named(order, npix), data.heights(order, npix)]), at = tilePoint(order, npix), groups = new Map<string, { kind: number; names: Record<string, string>; signs?: Sign[]; lines: number[][] }>(), japan = inJapan(...at(0.5, 0.5));
 	for (const [layer, l] of layers) for (const f of l.features) {
-		if (f.type !== 1 || !f.props.name) continue;
+		if (f.type !== 1 || !f.props.name && !f.props.ref) continue;
 		const kind = STREETS.findIndex(s => s.layer === layer && (!s.kinds || s.kinds.includes(f.props.kind))); if (kind < 0) continue;
+		const signs = f.props.kind === "highway" || f.props.kind === "major_road" ? signsOf(f.props, japan) : [];
+		if (signs.length) { const k = "#" + kind + signs.map(s => s.kind + s.text); let g = groups.get(k); if (!g) groups.set(k, g = { kind, names: {}, signs, lines: [] }); for (const p of f.parts) if (p.length > 3) g.lines.push([...p]); }
+		if (!f.props.name) continue;
 		const k = kind + "|" + f.props.name; let g = groups.get(k);
 		if (!g) groups.set(k, g = { kind, names: Object.fromEntries(Object.entries(f.props).filter(([k, v]) => /^name(:|$)/.test(k) && typeof v === "string")) as Record<string, string>, lines: [] });
 		for (const p of f.parts) if (p.length > 3) g.lines.push([...p]);
 	}
-	return [...groups.values()].flatMap(({ kind, names, lines }) => chain(lines).map(l => {
+	return [...groups.values()].flatMap(({ kind, names, signs, lines }) => chain(lines).map(l => {
 		const line = new Float64Array(l.length / 2 * 3);
 		for (let i = 0; i < l.length / 2; i++) { const u = l[2 * i], v = l[2 * i + 1], [lon, lat] = at(u, v); line.set(ecef(lon, lat, Math.max(0, dem.at(u, v))), i * 3); }
-		return { kind, names, line };
+		return signs ? { kind, names, line, signs } : { kind, names, line };
 	}));
 }
 
@@ -88,7 +94,7 @@ export class Streets {
 		let out = this.byTile.get(list); if (out) return out;
 		const width = (c: string) => { let w = this.wide.get(c); if (w === undefined) { g.font = `500 100px ${FONT}`; this.wide.set(c, w = g.measureText(c).width / 100); } return w; };
 		out = list.map(s => {
-			const text = (this.lang === "local" ? undefined : s.names["name:" + this.lang]) ?? s.names.name, chars = [...text], widths = chars.map(width), { line } = s, n = line.length / 3, run = new Float64Array(n);
+			const text = s.signs ? "#" + s.signs.map(q => q.text) : (this.lang === "local" ? undefined : s.names["name:" + this.lang]) ?? s.names.name, chars = [...text], widths = chars.map(width), { line } = s, n = line.length / 3, run = new Float64Array(n);
 			for (let i = 1; i < n; i++) run[i] = run[i - 1] + Math.hypot(line[3 * i] - line[3 * i - 3], line[3 * i + 1] - line[3 * i - 2], line[3 * i + 2] - line[3 * i - 1]);
 			const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; line.forEach((v, i) => { lo[i % 3] = Math.min(lo[i % 3], v); hi[i % 3] = Math.max(hi[i % 3], v); });
 			return { s, text, chars, widths, width: widths.reduce((a, b) => a + b, 0), upright: CJK.test(text), run, center: lo.map((v, i) => (v + hi[i]) / 2) as V3, r: Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2, spots: new Map() };
@@ -96,42 +102,54 @@ export class Streets {
 		this.byTile.set(list, out); return out;
 	}
 	/** 描く。boxes＝地名が取った所（置いた分を足す）・veil＝全体の濃さ・dark＝その場所では明るい字にする。まだ現れる途中の字が在れば true */
-	draw(g: Ctx, eye: Eye, zoom: number, pitch: number, tiles: Street[][], dpr: number, boxes: Box[], veil: number, still: boolean, dark: (p: V3) => boolean, sight?: Sight): boolean {
+	draw(g: Ctx, eye: Eye, zoom: number, pitch: number, tiles: Street[][], dpr: number, boxes: Box[], veil: number, still: boolean, dark: (p: V3) => boolean, sight?: Sight, shown?: Shown, theme?: Theme | null): boolean {
 		const f = ++this.frame, now = performance.now(), step = still ? 1 : Math.min(0.5, (now - this.last) / 180); this.last = now;
 		if (veil <= 0.01 || !tiles.length) return false;
 		const tx = eye.w / 2 / eye.focal, ty = eye.h / 2 / eye.focal, far = eye.dist * (6 - 4.5 * smoothstep(30, 60, pitch)), list: { it: Item; k: number; at: V3; spot: Spot | undefined; rank: number }[] = [];
 		for (const t of tiles) for (const it of this.read(t, g)) {
-			const st = lookOf(it.s); if (zoom < st.from || zoom > (st.to ?? 99)) continue;
+			const st = lookOf(it.s), { signs } = it.s; if (zoom < st.from || zoom > (st.to ?? 99)) continue;
+			if (shown && !it.s.look && !(signs ? shown.road && shown.shield : shown[LAYER[it.s.kind]])) continue;
 			const v = sub(it.center, eye.pos), z = dot(v, eye.fwd), { r } = it, total = it.run[it.run.length - 1], scale = eye.focal / Math.max(eye.dist, len(v) - r);
-			if (total * scale < it.width * st.size || z < -r || len(v) - r > far || Math.abs(dot(v, eye.right)) - r * 1.5 > (z + r) * tx || Math.abs(dot(v, eye.up)) - r * 1.5 > (z + r) * ty) continue;
+			if (total * scale < (signs ? 60 : it.width * st.size) || z < -r || len(v) - r > far || Math.abs(dot(v, eye.right)) - r * 1.5 > (z + r) * tx || Math.abs(dot(v, eye.up)) - r * 1.5 > (z + r) * ty) continue;
 			// 置く所は線の 2 等分・4 等分…の点。寄るほど間の点が増えるだけ＝前からの名前は動かない
 			const n = 2 ** Math.max(1, Math.round(Math.log2(total * eye.focal / eye.dist / STREETS_GAP)));
 			for (let i = 1; i < n; i++) {
 				const k = i / n, at = pointAt(it, k * total), s = toScreen(eye, at); if (!s || s[0] < 0 || s[0] > eye.w || s[1] < 0 || s[1] > eye.h || s[2] > far) continue;
-				const spot = it.spots.get(k); list.push({ it, k, at, spot: spot && spot.seen === f - 1 ? spot : undefined, rank: it.s.kind });
+				const spot = it.spots.get(k); list.push({ it, k, at, spot: spot && spot.seen === f - 1 ? spot : undefined, rank: it.s.kind + (signs ? 0.5 : 0) });
 			}
 		}
 		list.sort((a, b) => a.rank - b.rank || (b.spot?.alpha ?? 0) - (a.spot?.alpha ?? 0) || b.it.s.line.length - a.it.s.line.length || a.k - b.k);
-		const placed = new Map<string, [number, number][]>(); let count = 0, tries = 0, fading = false; const pens: { line: Glyph[]; alpha: number; size: number; color: string; halo: string }[] = []; (this.glyphs ??= new Glyphs()).left = still ? Infinity : 12;
+		const placed = new Map<string, [number, number][]>(); let count = 0, tries = 0, fading = false; const pens: { line: Glyph[]; alpha: number; size: number; color: string; halo: string }[] = [], plates: { signs: Sign[]; x: number; y: number; alpha: number }[] = []; (this.glyphs ??= new Glyphs()).left = still ? Infinity : 12;
 		for (const { it, k, at, spot } of list) {
 			if (count >= 120 || tries >= 600) break;
 			const st = lookOf(it.s), here = toScreen(eye, at)!, same = placed.get(it.text);
 			if (same?.some(p => Math.hypot(p[0] - here[0], p[1] - here[1]) < STREETS_GAP * 0.8)) continue;
 			const behind = !!sight?.hidden(`${it.text}|${at.map(Math.round)}`, eye, at, here, SIGHT.street, !!spot && spot.alpha > 0); if (behind && !spot) continue;
-			tries++; const s = spot ?? { alpha: 0, seen: 0, back: false }, line = layout(it, k, eye, st.size, s, !!spot); if (!line) continue;
+			tries++; const s = spot ?? { alpha: 0, seen: 0, back: false };
+			if (it.s.signs) {   // 標識：線の上に、横に並べて立てる
+				const { signs } = it.s, w = signs.reduce((a, q) => a + signSize(q)[0] + 2, -2), b = [here[0] - w / 2 - 3, here[1] - 13, here[0] + w / 2 + 3, here[1] + 13] as const, fits = !behind && b[0] > 0 && b[1] > 0 && b[2] < eye.w && b[3] < eye.h && !boxes.some(o => o[0] < b[2] && o[2] > b[0] && o[1] < b[3] && o[3] > b[1]);
+				if (fits) { boxes.push(b); count++; if (same) same.push([here[0], here[1]]); else placed.set(it.text, [[here[0], here[1]]]); }
+				s.alpha = Math.max(0, Math.min(1, s.alpha + (fits ? step : -step))); s.seen = f; if (s.alpha <= 0) continue; it.spots.set(k, s); if (s.alpha < 1) fading = true;
+				plates.push({ signs, x: here[0], y: here[1], alpha: s.alpha * veil }); continue;
+			}
+			const line = layout(it, k, eye, st.size, s, !!spot); if (!line) continue;
 			const h = st.size * 0.55, mine = line.map(c => [c.x - h, c.y - h, c.x + h, c.y + h] as const), fits = !behind && !mine.some(m => m[0] < 0 || m[1] < 0 || m[2] > eye.w || m[3] > eye.h || boxes.some(o => o[0] < m[2] && o[2] > m[0] && o[1] < m[3] && o[3] > m[1]));
 			if (fits) { boxes.push(...mine); count++; if (same) same.push([here[0], here[1]]); else placed.set(it.text, [[here[0], here[1]]]); }
-			const night = dark(at), color = night ? NIGHT.text : st.color, halo = night ? NIGHT.halo : st.halo ?? "#ffffff"; if (!this.glyphs.ready(it.chars, st.size, dpr, color, halo)) { fading = true; continue; }
+			const night = dark(at), skin = it.s.look ? null : theme, color = night ? NIGHT.text : skin ? STREETS[it.s.kind].layer === "water" ? skin.river : skin.ink : st.color, halo = night ? NIGHT.halo : st.halo ?? skin?.halo ?? HALO; if (!this.glyphs.ready(it.chars, st.size, dpr, color, halo)) { fading = true; continue; }
 			s.alpha = Math.max(0, Math.min(1, s.alpha + (fits ? step : -step))); s.seen = f; if (s.alpha <= 0) continue;
 			it.spots.set(k, s); if (s.alpha < 1) fading = true;
 			pens.push({ line, alpha: s.alpha * veil, size: st.size, color, halo });
 		}
 		// 焼くのを全部済ませてから貼る（atlas.ts）
 		for (const { line, alpha, size, color, halo } of pens) { g.globalAlpha = alpha; for (const c of line) this.glyphs.draw(g, c.ch, c.x, c.y, c.a, size, dpr, color, halo); }
-		g.globalAlpha = 1; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+		g.setTransform(dpr, 0, 0, dpr, 0, 0);
+		for (const { signs, x, y, alpha } of plates) { g.globalAlpha = alpha; let l = x - (signs.reduce((a, q) => a + signSize(q)[0] + 2, -2)) / 2; for (const q of signs) { const [w] = signSize(q); drawSign(g, q, l + w / 2, y); l += w + 2; } }
+		g.globalAlpha = 1;
 		return fading;
 	}
 }
+/** 線の名前が、どの入り切りに従うか（STREETS の番号ごと） */
+const LAYER = STREETS.map(s => s.layer === "water" ? "place" as const : s.kinds?.includes("rail") ? "rail" as const : "road" as const);
 /** 同じ線の名前の間隔（CSS px） */
 const STREETS_GAP = 300;
 

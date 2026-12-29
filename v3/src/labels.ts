@@ -5,16 +5,17 @@ import { toScreen } from "./camera.ts";
 import type { Eye } from "./camera.ts";
 import { A, F, dot, ecef, len, smoothstep, sub, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
-import { BUILDINGS, LABEL_TILT_FADE, NIGHT, PLACES, SIGHT, at } from "./style.ts";
+import { BUILDINGS, HALO, LABEL_TILT_FADE, NIGHT, PLACES, SIGHT, at } from "./style.ts";
 import type { Sprite } from "./sheet.ts";
 import type { Sight } from "./sight.ts";
 import type { PlaceStyle } from "./style.ts";
+import type { Shown, Theme } from "./themes.ts";
 import type { Tile } from "./tiles.ts";
 import type { Place } from "./worker.ts";
 
 /** 位置を試す順（字の高さの倍）。国名だけ、ぶつかったら上下へ逃がす */
 const SLOTS = [0, -1.3, 1.3];
-interface Item { key: string; at: [number, number]; /** 字の大きさ（束が決めた物） */ size: number; slot: number; text: string; p: V3; style: PlaceStyle; from: number; weight: number; alpha: number; seen: number; /** 1 px の字での幅 */ width: number; /** 行 */ rows: string[]; /** 前のコマで描いた所 */ x: number; y: number }
+interface Item { /** 外の style の字 */ look: boolean; key: string; at: [number, number]; /** 字の大きさ（束が決めた物） */ size: number; slot: number; text: string; p: V3; style: PlaceStyle; from: number; weight: number; alpha: number; seen: number; /** 1 px の字での幅 */ width: number; /** 行 */ rows: string[]; /** 前のコマで描いた所 */ x: number; y: number }
 type Box = [number, number, number, number];
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 const FONT = "system-ui, sans-serif";
@@ -42,7 +43,7 @@ export class Labels {
 			// 同じ地名が粗い段と細かい段の両方のタイルに在る＝1 つにまとめる
 			const key = `${props.kind}|${local}|${lon.toFixed(look ? 3 : 2)}|${lat.toFixed(look ? 3 : 2)}`;
 			let it = this.byKey.get(key)?.deref();
-			if (!it) { g.font = `${style.italic ? "italic " : ""}${style.bold ? 600 : 500} 100px ${FONT}`; this.byKey.set(key, new WeakRef(it = { key, at: [lon, lat], text, p: ecef(lon, lat, h), style, size: +props.size || 0, slot: 0, from: Math.max(style.from, +props.minzoom || 0), weight: (style.rank + (+props.order || 0)) * 1e9 - Math.min(+props.population || 0, 9e8), alpha: 0, seen: 0, x: NaN, y: NaN, rows: text.split("\n"), width: Math.max(...text.split("\n").map(t => g.measureText(t).width)) / 100 })); }
+			if (!it) { g.font = `${style.italic ? "italic " : ""}${style.bold ? 600 : 500} 100px ${FONT}`; this.byKey.set(key, new WeakRef(it = { look: !!look, key, at: [lon, lat], text, p: ecef(lon, lat, h), style, size: +props.size || 0, slot: 0, from: Math.max(style.from, +props.minzoom || 0), weight: (style.rank + (+props.order || 0)) * 1e9 - Math.min(+props.population || 0, 9e8), alpha: 0, seen: 0, x: NaN, y: NaN, rows: text.split("\n"), width: Math.max(...text.split("\n").map(t => g.measureText(t).width)) / 100 })); }
 			if (look) it.style = look;   // 細かい段のタイルが決めた大きさと色へ
 			out.push(it);
 		}
@@ -50,14 +51,14 @@ export class Labels {
 		return out;
 	}
 	/** 描く。sun＝太陽の向き（地図の夜を描く時だけ）：夜の所の字は、明るい字に暗い縁（dim＝どこでもそうする）。まだ薄れていく途中の字が在れば true。still＝途中を省いて仕上がりを描く */
-	draw(g: Ctx, eye: Eye, zoom: number, pitch: number, tiles: Pick<Tile, "places">[], dpr: number, still = false, ground?: (lon: number, lat: number) => number | null, sun?: V3, dim = false, sight?: Sight): boolean {
+	draw(g: Ctx, eye: Eye, zoom: number, pitch: number, tiles: Pick<Tile, "places">[], dpr: number, still = false, ground?: (lon: number, lat: number) => number | null, sun?: V3, dim = false, sight?: Sight, shown?: Shown, theme?: Theme | null): boolean {
 		const f = ++this.frame, now = performance.now(), step = still ? 1 : Math.min(0.5, (now - this.last) / 180); this.last = now;
 		const items = new Set<Item>(); for (const t of tiles) if (t.places) for (const it of this.read(t.places, g)) items.add(it);
 		g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, eye.w, eye.h);
 		const veil = zoom >= BUILDINGS.rise[0] ? 1 - smoothstep(LABEL_TILT_FADE[0], LABEL_TILT_FADE[1], pitch) : 1;
 		const laid = eye.flat?.t === 1, low = A * (1 - F) - 3e4, d = len(eye.pos), horizon = Math.sqrt(Math.max(0, d * d - low * low)), list: { it: Item; x: number; y: number; z: number }[] = [];
 		for (const it of items) {
-			if (zoom < it.from || zoom > it.style.to) { it.alpha = 0; continue; }
+			if (zoom < it.from || zoom > it.style.to || shown && !it.look && !(it.style === PLACES.station ? shown.rail : shown.place)) { it.alpha = 0; continue; }
 			if (it.style.drape && zoom > 5 && ground) it.p = ecef(...it.at, ground(...it.at) ?? 0);
 			const top = len(it.p); if (!laid && len(sub(it.p, eye.pos)) > horizon + Math.sqrt(Math.max(0, top * top - low * low)) * 0.5) continue;
 			if (it.style.world && !laid && dot(unit(it.p), unit(sub(eye.pos, it.p))) < 0.35) continue;
@@ -69,7 +70,7 @@ export class Labels {
 		const boxes: Box[] = this.boxes = []; this.veil = veil; let fading = false;
 		const pens: (() => void)[] = [], zooming = !still && zoom !== this.zoom; this.zoom = zoom;
 		for (const { it, x, y, z } of list) {
-			const size = it.size || at(it.style.size, zoom), spot = it.style.dot, dark = dim || !!sun && dot(unit(it.p), sun) < (NIGHT.dusk[0] + NIGHT.dusk[1]) / 2, color = dark ? NIGHT.text : it.style.color, halo = (dark && it.style.shift ? null : it.style.halo) ?? (dark ? NIGHT.halo : "rgba(255,255,255,.9)"), drawn = zooming ? Math.round(size * 2) / 2 : size, font = `${it.style.italic ? "italic " : ""}${it.style.bold ? 600 : 500} ${drawn}px ${FONT}`;   // 拡大縮小の間だけ、0.5 px 刻みの字を使い回す
+			const size = it.size || at(it.style.size, zoom), spot = it.style.dot, dark = dim || !!sun && dot(unit(it.p), sun) < (NIGHT.dusk[0] + NIGHT.dusk[1]) / 2, skin = it.look || it.style.halo ? null : theme, color = dark ? NIGHT.text : skin?.ink ?? it.style.color, halo = (dark && it.style.shift ? null : it.style.halo) ?? (dark ? NIGHT.halo : skin?.halo ?? HALO), drawn = zooming ? Math.round(size * 2) / 2 : size, font = `${it.style.italic ? "italic " : ""}${it.style.bold ? 600 : 500} ${drawn}px ${FONT}`;   // 拡大縮小の間だけ、0.5 px 刻みの字を使い回す
 			const rows = it.rows.length, tall = (rows - 1) * 1.2, w = it.width * size / 2 + 6, h = size * (1 + tall) / 2 + 5, [ax, ay, ox, oy] = it.style.shift ?? [0, 0, 0, 0], cx = spot ? x + spot.r + w : x + (ax * it.width + ox) * size, cy = y + (ay * (1 + tall) + oy) * size;
 			// 絵：字に合わせて伸ばすか、点の所に置く
 			const { icon } = it.style, pic = icon && this.sprite?.index[icon.name], k = pic ? at(icon.scale, zoom) / (pic.pixelRatio ?? 1) : 0, art: Box | null = !pic ? null : icon.fit ? [cx - w + 6 - icon.fit[3], cy - h + 5 - icon.fit[0], cx + w - 6 + icon.fit[1], cy + h - 5 + icon.fit[2]] : [0, 1].flatMap(e => [x + ((icon.at[0] - 0.5 + e) * pic.width + icon.at[2] * (pic.pixelRatio ?? 1)) * k, y + ((icon.at[1] - 0.5 + e) * pic.height + icon.at[3] * (pic.pixelRatio ?? 1)) * k]) as Box; if (!it.text && !art) continue;

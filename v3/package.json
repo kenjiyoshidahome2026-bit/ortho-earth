@@ -17,6 +17,8 @@
 		"test": "npm run typecheck && node --test tests/*.test.mjs",
 		"test:gpu": "node tests/make-demo.mjs && node tests/gpu.mjs",
 		"test:drop": "node tests/make-demo.mjs && node tests/drop.mjs",
+		"test:look": "node tests/make-demo.mjs && node tests/themes.mjs",
+		"test:kit": "node tests/make-demo.mjs && node tests/kit.mjs",
 		"test:maplibre": "node tests/maplibre.mjs",
 		"test:save": "vite build && node tests/make-demo.mjs && node tests/save.mjs"
 	},
