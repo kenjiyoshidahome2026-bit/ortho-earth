@@ -14,12 +14,13 @@ const SKY = "sky/", R2 = "https://r2.equaltiles.org/GIS/hpx/";
 /** 引いた地球に貼る絵（正距円筒・左端＝西経 180 度）。大きい絵に替えるなら、ここの URL だけ */
 export const EARTH_PICTURES = { day: SKY + "earth.webp", night: SKY + "earth-night.webp", clouds: SKY + "earth-clouds.webp" };
 export const STARS = SKY + "stars.bin", NAMES = SKY + "names.json", FIGURES = SKY + "figures.json", RING_PICTURE = SKY + "saturn-ring.png";
+const NOMENCLATURE: Credit = { text: "Place names: IAU / USGS Gazetteer of Planetary Nomenclature" };
 /** 標高の在る星。束と出典は v2 の moon・mars・mercury・venus の頁と同じ */
 export const TERRAINS: Record<string, Terrain> = {
 	moon: { dem: R2 + "jtrial-parts/moon-dem/", color: R2 + "moon-color/", credit: [{ text: "LOLA: NASA LRO LOLA Team" }, { text: "SLDEM2015: NASA/JAXA (Barker et al. 2016)" }, { text: "South pole: Barker et al. 2023" }, { text: "Colour: NASA SVS CGI Moon Kit (LROC: NASA/GSFC/ASU)" }] },
-	mars: { dem: R2 + "mars-dem/", color: R2 + "mars-color/", credit: [{ text: "Elevation: NASA/GSFC MGS MOLA Science Team" }, { text: "ESA/DLR/FU Berlin Mars Express HRSC (CC BY-SA 3.0 IGO)" }, { text: "Fergason, Hare & Laura 2018 (USGS)" }, { text: "Colour: NASA/JPL Viking Orbiter, USGS MDIM 2.1, colorization NASA Ames" }] },
-	mercury: { dem: R2 + "mercury-dem/", color: R2 + "mercury-color/", credit: [{ text: "Elevation: NASA/JHUAPL/Carnegie Institution of Washington MESSENGER, USGS Astrogeology (Becker et al. 2016)" }, { text: "Colour: MESSENGER MDIS enhanced colour (NASA/JHUAPL/CIW), USGS Astrogeology" }] },
-	venus: { dem: R2 + "venus-dem/", color: R2 + "venus-color/", credit: [{ text: "Elevation: NASA/JPL Magellan, USGS Astrogeology" }, { text: "Radar: NASA/JPL Magellan SAR, USGS Astrogeology" }] },
+	mars: { dem: R2 + "mars-dem/", color: R2 + "mars-color/", credit: [NOMENCLATURE, { text: "Elevation: NASA/GSFC MGS MOLA Science Team" }, { text: "ESA/DLR/FU Berlin Mars Express HRSC (CC BY-SA 3.0 IGO)" }, { text: "Fergason, Hare & Laura 2018 (USGS)" }, { text: "Colour: NASA/JPL Viking Orbiter, USGS MDIM 2.1, colorization NASA Ames" }] },
+	mercury: { dem: R2 + "mercury-dem/", color: R2 + "mercury-color/", credit: [NOMENCLATURE, { text: "Elevation: NASA/JHUAPL/Carnegie Institution of Washington MESSENGER, USGS Astrogeology (Becker et al. 2016)" }, { text: "Colour: MESSENGER MDIS enhanced colour (NASA/JHUAPL/CIW), USGS Astrogeology" }] },
+	venus: { dem: R2 + "venus-dem/", color: R2 + "venus-color/", credit: [NOMENCLATURE, { text: "Elevation: NASA/JPL Magellan, USGS Astrogeology" }, { text: "Radar: NASA/JPL Magellan SAR, USGS Astrogeology" }] },
 };
 /** 恒星と天体の絵の出典（いつも出す） */
 export const SKY_CREDIT: Credit[] = [{ text: "Planet textures: Solar System Scope (CC BY 4.0)", href: "https://www.solarsystemscope.com/textures/" }, { text: "Pluto: NASA/JHUAPL/SwRI" }, { text: "Stars, constellation lines and Messier objects: d3-celestial © Olaf Frohn (BSD)", href: "https://github.com/ofrohn/d3-celestial" }];

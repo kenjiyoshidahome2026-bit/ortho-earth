@@ -18,5 +18,8 @@ const TITLE = "Show / hide constellations and Messier objects", ui = read(new UR
 // 検索の欄の文言（v2 の地球儀の頁と同じ）
 for (const lang of Object.keys(ui)) { const v2 = read(new URL(`../../packages/globe/src/i18n/lang/${lang}.json`, import.meta.url)); for (const k of ["Search places and addresses", "No results", "Search failed (please check your connection)"]) if (v2[k]) ui[lang][k] = v2[k]; }
 for (const lang of Object.keys(ui)) Object.assign(ui[lang], read(new URL(`../../apps/unmap-equaltiles/i18n/lang/unmap-equaltiles/${lang}.json`, import.meta.url)));   // 選んだ建物の札
+// 選んだ星の札（v2 の太陽系の頁と同じ）
+const FACTS = ["Dwarf planet", "Moon of $1", "Radius $1 km", "From $1: $2 km", "From Sun $1 AU ($2)", "$1 hundred million km", "$1 million km", "From Earth $1 AU · light $2", "$1 · light $2", "$1 s", "$1 min", "$1 h", "$1 days", "$1 years", "Rotation $1", "Rotation $1 (retrograde)", "Rotation ≈ 25 days (equator)", "Orbit $1", "Spectral type G2V"];
+for (const lang of Object.keys(ui)) { const v2 = read(new URL(`../../apps/solar/i18n/lang/${lang}.json`, import.meta.url)); for (const k of FACTS) if (v2[k]) ui[lang][k] = v2[k]; }
 writeFileSync(new URL("ui.json", sky), JSON.stringify(ui) + "\n");
 console.log(lines.length, "lines", Object.keys(centers).length, "constellations", messier.length, "Messier objects", Object.keys(names).length, "languages");

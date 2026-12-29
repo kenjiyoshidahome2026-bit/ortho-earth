@@ -46,6 +46,16 @@ try {
 	await page.click("#keep"); await page.getByRole("button", { name: "今の画面の範囲を保存" }).click(); const save = page.getByRole("button", { name: "保存する" }); await save.waitFor({ timeout: 60000 }); console.log(await page.locator("#saves [role=status]").textContent());
 	await page.screenshot({ path: out + "save-size.png" }); await save.click(); await page.locator("#saves li").waitFor({ timeout: 60000 }); await page.waitForFunction(() => /保存しました/.test(document.querySelector("#saves [role=status]").textContent)); await page.screenshot({ path: out + "save-done.png" });
 	console.log(await page.locator("#saves li").textContent());
+	// 星へ行くと情報の札が出て、×印でも札を押しても Esc でも消える。同じ星をもう一度選ぶと、また出る。地球では出ない
+	await page.keyboard.press("Escape"); await page.evaluate(() => { delete window.globe.goTo; }); const facts = page.locator("#facts"), choose = async name => { await page.click("#gear"); await page.getByRole("button", { name, exact: true }).click(); }; assert.ok(await facts.isHidden());
+	await choose("火星"); await facts.waitFor({ timeout: 15000 }); const told = await facts.innerText(); assert.match(told, /^火星\n+半径 3,390 km\n+太陽から .* AU（.* 億km）\n+地球から .* AU・光で .* 分\n+自転 24\.6 時間\n+公転 687\.0 日\n+昼の面/); await page.waitForFunction(() => !window.globe.input.locked && window.globe.lists.get("mars")?.places, null, { timeout: 30000 }); await page.waitForTimeout(1500); await page.screenshot({ path: out + "mars-facts.png" });
+	await page.setViewportSize({ width: 375, height: 667 }); await page.waitForTimeout(1500); await page.screenshot({ path: out + "mars-facts-phone.png" }); await page.setViewportSize({ width: 700, height: 480 });
+	await facts.locator(".close").click(); assert.ok(await facts.isHidden()); await choose("火星"); await facts.waitFor(); await facts.locator("p").first().click(); assert.ok(await facts.isHidden()); await choose("火星"); await facts.waitFor(); await page.keyboard.press("Escape"); assert.ok(await facts.isHidden() && !await open());
+	// 月の表と裏は札のボタンで切り替わり、札は出たまま。設定の中には無い
+	await choose("月"); await page.waitForFunction(() => window.globe.body === "moon" && !window.globe.input.locked, null, { timeout: 40000 }); const far = () => page.evaluate(() => Math.abs(window.globe.view.lon) > 90); assert.ok(!await far()); await page.waitForTimeout(1500); await page.screenshot({ path: out + "moon-facts.png" });
+	await facts.getByRole("button", { name: "裏" }).click(); await page.waitForFunction(() => Math.abs(window.globe.view.lon) > 150, null, { timeout: 20000 }); assert.ok(await facts.isVisible()); await facts.getByRole("button", { name: "表" }).click(); await page.waitForFunction(() => Math.abs(window.globe.view.lon) < 20, null, { timeout: 20000 });
+	await page.click("#gear"); assert.ok(await page.locator("#options").getByRole("button", { name: "裏" }).isHidden()); await page.keyboard.press("Escape"); assert.ok(!await open() && await facts.isVisible(), "Esc closes the dialog first");
+	await choose("火星"); await facts.waitFor(); await choose("地球"); await facts.waitFor({ state: "hidden", timeout: 30000 });
 	await ctx.close(); app.close(); data.close(); app.closeAllConnections(); data.closeAllConnections(); const asked = data.count;
 	await launch(true); const after = await shown(); assert.equal(data.count, asked);
 	// 画面に入る所のタイルは、全部そろう（画面の外の先読みは、保存していないので無くてよい）

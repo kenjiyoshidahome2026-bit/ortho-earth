@@ -82,7 +82,7 @@ export const PLACES: Record<string, PlaceStyle> = {
 	station: { rank: 4, from: 13, to: 21, size: [[13, 11], [18, 13]], color: SOFT },
 	quarter: { rank: 5, from: 14, to: 21, size: [[14, 11], [18, 12]], color: SOFT },
 	neighbourhood: { rank: 5, from: 14, to: 21, size: [[14, 11], [18, 12]], color: SOFT },
-	// 月の地名（v2 の月の頁と同じ：ティコだけはいつも・海・着陸地点・他。出始めは大きさで決まる＝moonnames.ts）
+	// 月と惑星の地名（v2 の月の頁と同じ：ティコと惑星の名所が先・海・着陸地点・他。出始めは大きさで決まる＝names.ts）
 	tycho: { rank: 0, from: -2, to: 21, size: [[0, 12.5]], color: "#ffffff", halo: MOON_HALO, world: true, drape: true },
 	sea: { rank: 1, from: -2, to: 21, size: [[0, 13]], color: "#ebf0fa", halo: MOON_HALO, italic: true, world: true, drape: true },
 	site: { rank: 2, from: 3.5, to: 21, size: [[0, 11.5]], color: "#ffd68c", halo: MOON_HALO, world: true, drape: true },
