@@ -2,13 +2,13 @@
 // Playwright は repo の根の物を使う（別のブラウザなら CHROMIUM=<path>）。node tests/gpu.mjs [dpr] [描く場面,…]
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { createServer } from "vite";
 import { skies } from "./make-weather.mjs";
 import { CITY, FUJI } from "./make-demo-places.mjs";
 
 const MODEL = JSON.parse(readFileSync(new URL("../public/demo/models/index.json", import.meta.url), "utf8")).items[0];
-const { chromium } = createRequire(import.meta.url)("playwright"), dpr = +(process.argv[2] ?? 1), out = new URL("./shots/", import.meta.url);
+import { chromium } from "playwright";
+const dpr = +(process.argv[2] ?? 1), out = new URL("./shots/", import.meta.url);
 mkdirSync(out, { recursive: true });
 const server = await (await createServer({ root: new URL("..", import.meta.url).pathname, logLevel: "error", server: { port: 0 } })).listen();
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"] });

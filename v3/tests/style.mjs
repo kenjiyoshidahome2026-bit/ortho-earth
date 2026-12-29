@@ -1,12 +1,12 @@
 // 外の地図の style（?style=）を、本物の頁と WebGPU で：作り物の街のベクトルタイルと style.json で。node tests/style.mjs（npm run demo の後に）。絵は tests/shots/
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { GeoJSONVT } from "@maplibre/geojson-vt";
 import { fromGeojsonVt } from "@maplibre/vt-pbf";
 import { createServer } from "vite";
 import { png } from "./make-tiles.mjs";
-const { chromium } = createRequire(import.meta.url)("playwright"), out = new URL("./shots/", import.meta.url); mkdirSync(out, { recursive: true });
+import { chromium } from "playwright";
+const out = new URL("./shots/", import.meta.url); mkdirSync(out, { recursive: true });
 const server = await (await createServer({ root: new URL("..", import.meta.url).pathname, logLevel: "error", server: { port: 0 } })).listen(), browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"] });
 const f = (type, coordinates, properties = {}) => ({ type: "Feature", properties, geometry: { type, coordinates } }), box = (w, s, e, n, p) => f("Polygon", [[[w, s], [e, s], [e, n], [w, n], [w, s]]], p), fc = features => ({ type: "FeatureCollection", features });
 const roads = []; for (let i = -6; i <= 6; i++) { const major = i % 3 === 0; roads.push(f("LineString", [[139.6, 35.68 + i * 0.01], [139.9, 35.68 + i * 0.01]], { class: major ? "major" : "minor", name: major ? `Avenue ${i + 7}` : "" }), f("LineString", [[139.75 + i * 0.012, 35.58], [139.75 + i * 0.012, 35.78]], { class: major ? "major" : "minor", name: major ? `大通り${i + 7}` : "" })); }

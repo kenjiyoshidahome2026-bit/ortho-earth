@@ -1,11 +1,11 @@
-# v3/ は v2 と別のパッケージ＝v3 が変わった時だけ、型検査・検定・組み立てを走らせる（WebGPU の絵の検定は手元で：npm run test:gpu）
+# v3/ は v2 と別のパッケージ＝v3 が変わった時だけ、型検査・検定・組み立てと、画面を使う検定（browser）を走らせる
 name: v3
 on:
   pull_request:
-    paths: ["v3/**", "packages/tile-formats/src/mlt-mesh.ts", ".github/workflows/v3.yml"]
+    paths: ["v3/**", "packages/tile-formats/src/mlt-mesh.ts", "packages/geopbf/tests/fixtures/**", ".github/workflows/v3.yml"]
   push:
     branches: [main]
-    paths: ["v3/**", "packages/tile-formats/src/mlt-mesh.ts", ".github/workflows/v3.yml"]
+    paths: ["v3/**", "packages/tile-formats/src/mlt-mesh.ts", "packages/geopbf/tests/fixtures/**", ".github/workflows/v3.yml"]
 permissions:
   contents: read
 jobs:
@@ -23,3 +23,22 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm test
       - run: npm run build
+  # 画面を使う検定：本物の頁を Chromium（WebGPU は SwiftShader）で描いて画素を見る。長い 2 本は分けて並べる。japan は外のサーバーを読むので、ここでは走らせない
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: ["gpu", "drop", "maplibre themes data style relief film edit kit save"]
+    defaults:
+      run:
+        working-directory: v3
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/all.mjs ${{ matrix.tests }}

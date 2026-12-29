@@ -2,14 +2,14 @@
 import assert from "node:assert/strict";
 import { createReadStream, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { lonLatToNest } from "equaltiles";
 import { boxOf } from "../save/plan.ts";
 import { CITY } from "./make-demo-places.mjs";
 
-const { chromium } = createRequire(import.meta.url)("playwright"), root = new URL("..", import.meta.url).pathname, out = new URL("./shots/", import.meta.url).pathname; mkdirSync(out, { recursive: true });
+import { chromium } from "playwright";
+const root = new URL("..", import.meta.url).pathname, out = new URL("./shots/", import.meta.url).pathname; mkdirSync(out, { recursive: true });
 const TYPE = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webp": "image/webp", ".jpg": "image/jpeg", ".png": "image/png" };
 /** base＝置き場のパス。公開の時と同じ頭（apps/www/public/_headers の COOP/COEP）を付ける */
 const serve = (dir, base = "/") => new Promise(ok => { const s = createServer((q, r) => {

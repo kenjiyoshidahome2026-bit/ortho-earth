@@ -23,11 +23,18 @@ node tools/make-figures.mjs <constellations.lines.json> <constellations.json> <m
 node tools/make-settings.mjs   # 設定の画面と操作法の文言（make-figures の後に）
 HPX_AUTHALIC=1 node tools/make-coast.mjs --land=<land_polygons.shp> --out=<フォルダ>   # 海岸の束（材料は osmdata.openstreetmap.de の land-polygons-split-4326・全球で 5 分・約 520 MB）
 npm test           # 型検査と、画面の要らない検定
+npx playwright install chromium   # 画面を使う検定のブラウザ（初めの 1 度だけ。別の Chromium を使うなら CHROMIUM=<パス>）
 npm run test:gpu   # 本物の WebGPU（Chromium の SwiftShader）で描いて画素を見る。絵は tests/shots/
 npm run test:drop  # ファイルを形式ごとに落として、描けた画素を見る
 npm run test:look  # 配色と表示の入り切りを描いて、画素を見る
 npm run test:kit   # 地図の道具（右クリックの一覧・計測・断面図）を頁で動かす
 npm run test:save  # 組み立てた頁で範囲を保存し、サーバーを止めて開き直す
+npm run test:data   # データを足す口（点・弧・軌跡・面・柱・H3・等値線・three.js）
+npm run test:style  # 外の地図の style（?style=）
+npm run test:relief # 別の標高データ（?dem=）
+npm run test:film   # 歩く視点と、シーン台本の動画
+npm run test:japan  # 日本のデータ（外の本物のサーバーを読む）
+npm run test:browser  # 画面を使う検定を全部（japan の他）。名前を付ければその分だけ：npm run test:browser -- gpu drop
 ```
 
 公開：https://www.ortho-earth.com/v3/ 。main へのマージで Cloudflare Pages が www と一緒に組む（ルートの `build:all` の中の `build:v3` が `apps/www/dist/v3` へ写す）。検索エンジンには載せない（`noindex`）。

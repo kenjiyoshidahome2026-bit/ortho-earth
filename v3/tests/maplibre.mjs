@@ -1,9 +1,9 @@
 // MapLibre 風の口を、本物のブラウザで動かす（地図の絵は出さず、重ねた層・出来事・目印を見る）。node tests/maplibre.mjs
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { createServer } from "vite";
-const { chromium } = createRequire(import.meta.url)("playwright"), server = await (await createServer({ root: new URL("..", import.meta.url).pathname, logLevel: "error", server: { port: 0 } })).listen();
+import { chromium } from "playwright";
+const server = await (await createServer({ root: new URL("..", import.meta.url).pathname, logLevel: "error", server: { port: 0 } })).listen();
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"] }); let failed = 0;
 try {
 	const page = await browser.newPage({ viewport: { width: 800, height: 600 } }), wrong = []; page.on("pageerror", e => { failed++; console.log("  page error:", e.message); });

@@ -21,7 +21,13 @@
 		"test:kit": "node tests/make-demo.mjs && node tests/kit.mjs",
 		"test:edit": "node tests/make-demo.mjs && node tests/edit.mjs",
 		"test:maplibre": "node tests/maplibre.mjs",
-		"test:save": "vite build && node tests/make-demo.mjs && node tests/save.mjs"
+		"test:save": "vite build && node tests/make-demo.mjs && node tests/save.mjs",
+		"test:data": "node tests/make-demo.mjs && node tests/data.mjs",
+		"test:film": "node tests/make-demo.mjs && node tests/film.mjs",
+		"test:japan": "node tests/make-demo.mjs && node tests/japan.mjs",
+		"test:relief": "node tests/make-demo.mjs && node tests/relief.mjs",
+		"test:style": "node tests/make-demo.mjs && node tests/style.mjs",
+		"test:browser": "node tests/all.mjs"
 	},
 	"dependencies": {
 		"@maplibre/maplibre-gl-style-spec": "^27.7.0",
@@ -39,7 +45,9 @@
 		"three": "^0.187.0"
 	},
 	"devDependencies": {
+		"@maplibre/geojson-vt": "^7.1.1",
 		"@webgpu/types": "^0.1.60",
+		"playwright": "1.63.0",
 		"polygon-clipping": "^0.15.7",
 		"typescript": "^6.0.3",
 		"vite": "^8.3.8",
