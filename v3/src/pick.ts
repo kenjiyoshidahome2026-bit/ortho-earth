@@ -2,6 +2,8 @@
 import { BUILDING_STRIDE, buildBuildings } from "./buildings.ts";
 import type { Span } from "./buildings.ts";
 import type { Data } from "./data.ts";
+import { covers } from "./extrude.ts";
+import type { Prism } from "./extrude.ts";
 import { tileCenter } from "./ground.ts";
 import { along, clamp, cross, dot, smoothstep, sub, toLonLat, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
@@ -44,13 +46,19 @@ export async function pickBuilding(data: Data, { order, npix, eye, dir, rise, fa
 }
 /** 真ん中が外形の中に在る棟の三角形を、外形ごとに集める（細かい形と入れ替える所） */
 export async function hideBuildings(data: Data, order: number, npix: number, footprints: Footprint[]): Promise<[number, number][][]> {
-	const spans: Span[] = [], mesh = await buildBuildings(data, order, npix, spans), center = tileCenter(order, npix), W = BUILDING_STRIDE / 4, out = footprints.map((): [number, number][] => []); if (!mesh) return out;
+	const out = footprints.map((): [number, number][] => []); await eachMiddle(data, order, npix, (s, lon, lat) => footprints.forEach((f, i) => { if (within(f, lon, lat)) out[i].push([s.first, s.count]); })); return out;
+}
+/** 真ん中が、開いたファイルの立てた面の中に在る棟の三角形（二重に描かない） */
+export async function hideUnder(data: Data, order: number, npix: number, list: Prism[]): Promise<[number, number][]> {
+	const out: [number, number][] = []; await eachMiddle(data, order, npix, (s, lon, lat) => { if (list.some(p => covers(p, lon, lat))) out.push([s.first, s.count]); }); return out;
+}
+async function eachMiddle(data: Data, order: number, npix: number, each: (s: Span, lon: number, lat: number) => void): Promise<void> {
+	const spans: Span[] = [], mesh = await buildBuildings(data, order, npix, spans), center = tileCenter(order, npix), W = BUILDING_STRIDE / 4; if (!mesh) return;
 	for (const s of spans) {
 		const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity];
 		for (let i = s.first; i < s.first + s.count; i++) for (let k = 0; k < 3; k++) { const v = mesh.vertices[mesh.indices[i] * W + k]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
-		const [lon, lat] = toLonLat([0, 1, 2].map(k => center[k] + (lo[k] + hi[k]) / 2) as V3); footprints.forEach((f, i) => { if (within(f, lon, lat)) out[i].push([s.first, s.count]); });
+		const [lon, lat] = toLonLat([0, 1, 2].map(k => center[k] + (lo[k] + hi[k]) / 2) as V3); each(s, lon, lat);
 	}
-	return out;
 }
 /** 半直線が球を通る所の手前（通らなければ Infinity） */
 export function hitSphere(o: V3, d: V3, c: V3, r: number): number {

@@ -1,6 +1,6 @@
 // GeoPBF を読む（描くのに要る所だけ：名前・キー・精度と、地物の形と属性）。形式の正本は packages/geopbf の「pbf spec.md」。
 /** 形：0 点・1 線・2 面（穴も部品の 1 つ＝偶奇で塗る）。parts＝経度, 緯度 の列 */
-export interface Shape { type: 0 | 1 | 2; parts: Float64Array[]; props: Record<string, unknown> }
+export interface Shape { type: 0 | 1 | 2; parts: Float64Array[]; props: Record<string, unknown>; /** 面の外の輪の番号（その後ろは、次の外の輪まで穴） */ outer?: number[] }
 
 const text = new TextDecoder();
 class Reader {
@@ -48,14 +48,14 @@ function geometry(r: Reader, scale: number, out: Shape[], props: Shape["props"])
 	r.each((tag, q) => { if (tag === 8) kind = q.varint(); else if (tag === 9) sizes = q.sub().list(); else if (tag === 10) coords = q.sub().deltas(); else if (tag === 13) q.sub().each((t, g) => { if (t === 7) inner.push(g.sub()); }); });
 	if (kind === 6) { for (const g of inner) geometry(g, scale, out, props); return; }
 	const list = coords as Float64Array | null; if (kind < 0 || kind > 5 || !list?.length) return;
-	let at = 0; const parts: Float64Array[] = [];
+	let at = 0; const parts: Float64Array[] = [], outer = [0];
 	/** 差分は部品ごとに (0, 0) から始まる */
 	const take = (n: number): void => { const p = new Float64Array(n * 2); let x = 0, y = 0; if (at + n * 2 > list.length) throw new Error("the GeoPBF has a broken shape"); for (let i = 0; i < n; i++) { p[2 * i] = (x += list[at++]) / scale; p[2 * i + 1] = (y += list[at++]) / scale; } parts.push(p); };
 	const s = sizes as number[] | null;
-	if (kind === 5 && s) { let i = 1; for (let p = 0; p < s[0]; p++) for (let n = s[i++]; n > 0; n--) take(s[i++]); }
+	if (kind === 5 && s) { let i = 1; outer.pop(); for (let p = 0; p < s[0]; p++) { outer.push(parts.length); for (let n = s[i++]; n > 0; n--) take(s[i++]); } }
 	else if ((kind === 3 || kind === 4) && s) s.forEach(take);
 	else take(list.length / 2);
-	out.push({ type: kind < 2 ? 0 : kind < 4 ? 1 : 2, parts, props });
+	out.push({ type: kind < 2 ? 0 : kind < 4 ? 1 : 2, parts, props, ...kind > 3 ? { outer } : {} });
 }
 /** 地物 1 つの範囲（欄の印から終わりまで）と形 */
 export interface Piece { from: number; to: number; shapes: Shape[] }

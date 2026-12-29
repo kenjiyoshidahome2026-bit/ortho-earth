@@ -8,11 +8,11 @@ import type { SourceNote } from "./data.ts";
 import type { Footprint } from "./footprint.ts";
 import { loadModel } from "./glb.ts";
 import type { Model, Spot } from "./glb.ts";
-import { hideBuildings, pickBuilding } from "./pick.ts";
+import { hideBuildings, hideUnder, pickBuilding } from "./pick.ts";
 import type { Hit, Ray } from "./pick.ts";
 import { Overlays } from "./overlay.ts";
 import type { Mercator } from "./mercator.ts";
-import type { Feature, Local } from "./overlay.ts";
+import type { Feature, Local, Sight } from "./overlay.ts";
 import { buildPower, buildTrees } from "./props.ts";
 import type { Props } from "./props.ts";
 import { buildStreets } from "./streets.ts";
@@ -23,6 +23,7 @@ import { tilePoint, useBody } from "./math.ts";
 
 export interface Place { lon: number; lat: number; h: number; props: Record<string, any> }
 export interface Opened { attribution: string[]; placeOrders: number[]; /** 地図の束の段 */ mapOrders: number[]; /** 引いた時の地名が段 0 に在る */ world: boolean; /** 衛星の絵が読める */ satellite: boolean; /** 重ねるデータの名前 */ overlays: string[]; /** その利用の条件や注意 */ overlayNotes: string[]; buildingOrder: number; buildingSources: Record<string, SourceNote>; powerOrder: number; problems: string[] }
+export interface Solids { model: Model | null; cover: [number, number][] }
 /** 頼みの種類 → [渡す物, 返る物] */
 export interface Jobs {
 	open: [{ /** 束を読む星（1 つの worker は 1 つの星だけ） */ body: string; sources: Sources; dpr: number; /** 色の束（地球の他） */ color?: string }, Opened];
@@ -32,7 +33,9 @@ export interface Jobs {
 	/** メルカトルのタイルを敷く・外す */
 	mercator: [Mercator | null, null];
 	/** 開いたファイルの、押した所の地物。reach＝この長さ（m）まで近ければ当たり */
-	touch: [{ lon: number; lat: number; reach: number; /** 画面に出ている地面の、一番細かい段 */ order: number }, Feature | null];
+	touch: [{ /** NaN＝空 */ lon: number; lat: number; reach: number; /** 画面に出ている地面の、一番細かい段 */ order: number; sight?: Sight }, Feature | null];
+	/** 開いたファイルの、立てた面。cover＝同じ番地の建物の、描かない三角形 */
+	solids: [{ order: number; npix: number }, Solids | null];
 	buildings: [{ order: number; npix: number }, Buildings | null];
 	pick: [Ray, Hit | null];
 	/** 建物の細かい形を 1 つ読む */
@@ -56,7 +59,8 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr, m.q.photo, m.q.over ? overlays : null); return [g, [g.vertices, g.picture, ...g.photo ? [g.photo] : [], ...g.over ? [g.over] : [], g.slope.data.buffer as ArrayBuffer, g.heights.buffer as ArrayBuffer, ...g.lines ? [g.lines.segments] : []]]; }
 		case "local": overlays.setLocal(m.q); return [null, []];
 		case "mercator": overlays.setMercator(m.q); return [null, []];
-		case "touch": return [await overlays.touch(m.q.lon, m.q.lat, m.q.reach, m.q.order), []];
+		case "touch": return [await overlays.touch(m.q.lon, m.q.lat, m.q.reach, m.q.order, m.q.sight), []];
+		case "solids": { const { order, npix } = m.q, r = await overlays.raise(order, npix, (o, n) => data.heights(o, n)); if (!r) return [null, []]; const v: Solids = { model: r.model, cover: await hideUnder(data, order, npix, r.near) }; return [v, r.model ? [r.model.vertices, r.model.indices.buffer as ArrayBuffer] : []]; }
 		case "buildings": { const b = await buildBuildings(data, m.q.order, m.q.npix); return [b, b ? [b.vertices.buffer as ArrayBuffer, b.indices.buffer as ArrayBuffer, b.chunks.buffer as ArrayBuffer] : []]; }
 		case "pick": { const h = await pickBuilding(data, m.q); return [h, h ? [h.building.shape.buffer as ArrayBuffer] : []]; }
 		case "model": { const g = await loadModel(m.q.url, m.q); return [g, [g.vertices, g.indices.buffer as ArrayBuffer, ...g.images]]; }

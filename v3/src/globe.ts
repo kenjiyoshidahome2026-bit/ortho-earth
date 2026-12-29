@@ -5,11 +5,12 @@ import type { Eye, View } from "./camera.ts";
 import { ALL, EARTH, FIGURES, NAMES, SKY_CREDIT, STARS, byId } from "./bodies.ts";
 import type { BodyInfo, Terrain } from "./bodies.ts";
 import { GROW_MS, Gpu, NoWebGPU } from "./gpu.ts";
-import type { Scene } from "./gpu.ts";
+import type { ModelMesh, Posed, Quat, Scene } from "./gpu.ts";
+import type { Model } from "./glb.ts";
 import { Input } from "./input.ts";
 import { Labels } from "./labels.ts";
 import { Streets } from "./streets.ts";
-import { A, F, along, apply, clamp, dot, ecef, len, smoothstep, sub, toLonLat, unit, useBody, wrapLon } from "./math.ts";
+import { A, F, along, apply, clamp, dot, ecef, len, rayEllipsoid, smoothstep, sub, toLonLat, unit, useBody, wrapLon } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
 import { DEFAULT, credits } from "./sources.ts";
 import type { Credit, Sources } from "./sources.ts";
@@ -59,7 +60,11 @@ export interface GlobeOptions {
 	present?: boolean;
 }
 /** setDrawing に渡す物。draw＝CSS px で描く（still＝動きが止まった仕上げの絵）・hit＝画面の点に在る物 */
-export interface Drawing { draw(g: CanvasRenderingContext2D, still: boolean): void; hit?(x: number, y: number): Feature | null }
+export interface Drawing { draw(g: CanvasRenderingContext2D, still: boolean): void; hit?(x: number, y: number): Feature | null; /** 地図を描く前に、その時刻の所へ物を動かす */ step?(ms: number): void }
+/** 立体の置き方。at＝地点と、地面からの高さ（細かい地面が届けば合わせ直す）か、center＝地球の中心から測った座標。turn＝向き（四元数・長さの 2 乗が倍率） */
+export interface Pose { at?: LonLat; height?: number; center?: V3; turn?: Quat }
+/** 地図に置いた立体。move(null)＝隠す */
+export interface Solid { move(p: Pose | null): void; remove(): void }
 export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 開いたファイルか重ねるデータの地物を選んだ・選ぶのをやめた（null） */ feature: Feature | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
 
 const HOME: View = { lon: 137, lat: 36, zoom: 2.6, pitch: 0, bearing: 0 };
@@ -72,7 +77,7 @@ const MIN_CLEARANCE = 20;
 /** 地球が開いて平らになるまで */
 const FOLD_MS = 1300, /** 開く前に、引いた地球の絵から地図の絵へ替わる時間。その間の開き具合 0〜PEEL は、見た目には球のまま */ PEEL_MS = 250, PEEL = 1e-4;
 /** これより高い所から見れば、恒星と天体が見える（m） */
-const SPACE_FROM = 3e5, NONE: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], places: [], streets: [], missing: 0, bare: 0, deep: -1, fading: false };
+const SPACE_FROM = 3e5, NONE: Picked = { ground: [], backs: [], buildings: [], trees: [], power: [], solids: [], places: [], streets: [], missing: 0, bare: 0, deep: -1, fading: false };
 /** 表＝地球から見える面の星（他は太陽直下） */
 const FROM_EARTH = new Set(["moon", "mercury", "venus"]);
 /** 星ごとの持ち物。tiles＝null なら絵だけの星（か、束をまだ開いていない） */
@@ -187,7 +192,14 @@ export class Globe {
 	private local_: Local | null = null;
 	/** 頁で開いたファイル（1 つだけ・前の物と入れ替わる。`drop/` が作る）。null＝外す */
 	get local(): Local | null { return this.local_; }
-	setLocal(l: Local | null): void { this.unpick(); this.local_ = l; if (l) this.overlays_ = true; const tiles = this.sites.get("earth")!.tiles!; tiles.setLocal(l); tiles.setOver(this.overlays); this.told(); }
+	setLocal(l: Local | null): void { this.unpick(); this.local_ = l; if (l) this.overlays_ = true; if (l?.raise) void this.gpu.openModels().then(() => this.wake()); const tiles = this.sites.get("earth")!.tiles!; tiles.setLocal(l); tiles.setOver(this.overlays); this.told(); }
+	private solids = new Set<{ mesh: ModelMesh; pose: Pose | null; key: string; flat: boolean }>();
+	/** 模型や、広い面を立てた物を置く（地球だけ。重ねるデータを隠せば、一緒に消える）。flat＝影を落とさない */
+	addSolid(m: Model, pose: Pose | null, flat = false): Solid {
+		void this.gpu.openModels().then(() => this.wake()); const one = { mesh: this.gpu.addModel(pose?.center ?? [0, 0, 0], m), pose, key: JSON.stringify(pose), flat }; this.solids.add(one); this.wake();
+		return { move: p => { const key = JSON.stringify(p); if (key === one.key) return; one.pose = p; one.key = key; this.wake(); }, remove: () => { if (this.solids.delete(one) && !this.dead) { one.mesh.destroy(); this.wake(); } } };
+	}
+	private posed(): Posed[] { return !this.overlays_ ? [] : [...this.solids].flatMap(({ mesh, pose: p, flat }) => p ? [{ mesh, flat, chosen: false, turn: p.turn, center: p.at ? ecef(p.at[0], p.at[1], (this.heightAt(p.at) ?? 0) + (p.height ?? 0)) : p.center ?? mesh.center }] : []); }
 	private mercator_: Mercator | null = null;
 	/** メルカトルのタイル（XYZ・PMTiles・MBTiles。1 つだけ・開いたファイルの下に敷く）。null＝外す */
 	get mercator(): Mercator | null { return this.mercator_; }
@@ -356,14 +368,20 @@ export class Globe {
 	private async touch(x: number, y: number): Promise<Feature | null> {
 		const own = this.body === "earth" && this.drawing?.hit?.(x, y); if (own) return own;
 		if (!this.local_ && !this.overlayNames.length && this.mercator_?.type !== "vector" || !this.overlays || this.body !== "earth" || !this.tiles) return null;
-		this.use(); const a = this.march(x, y), b = this.march(x + 6, y); if (!a) return null;
-		const [lon, lat] = toLonLat(a), reach = 8 * Math.min(b ? len(sub(b, a)) / 6 : Infinity, metersPerPixel(this.cam.view.zoom) * 4);
-		return this.tiles.pool.ask(0, "touch", { lon, lat, reach, order: this.picked.ground.reduce((o, t) => Math.max(o, t.order), 0) }).catch((e: Error) => { this.emit("error", `touch: ${e.message}`); return null; });
+		this.use(); const a = this.march(x, y), b = this.march(x + 6, y), sight = this.sightline(x, y, a) ?? undefined; if (!a && !sight) return null;
+		const [lon, lat] = a ? toLonLat(a) : [NaN, NaN], reach = 8 * Math.min(a && b ? len(sub(b, a)) / 6 : Infinity, metersPerPixel(this.cam.view.zoom) * 4);
+		return this.tiles.pool.ask(0, "touch", { lon, lat, reach, order: this.picked.ground.reduce((o, t) => Math.max(o, t.order), 0), sight }).catch((e: Error) => { this.emit("error", `touch: ${e.message}`); return null; });
+	}
+	/** 立てた面を押すための、目からの線の上の点。end＝地面に当たった所（null＝空） */
+	private sightline(x: number, y: number, end: V3 | null): Float64Array | null {
+		const r = this.local_?.raise, eye = this.cam.eye(); if (!r || eye.flat) return null; const dir = rayAt(eye, x, y), over = r.mode === "ground", ground = end ? toLonLat(end)[2] : this.heightAt([this.cam.view.lon, this.cam.view.lat]) ?? 0;
+		const top = r.high + r.lift + (over ? ground + 300 : 0), from = eye.alt < top ? 0 : rayEllipsoid(eye.pos, dir, top); if (from === null) return null; const to = end ? len(sub(end, eye.pos)) : from + Math.sqrt(2 * A * top), n = 600, out = new Float64Array(3 * n + 3); if (to <= from) return null;
+		for (let i = 0; i <= n; i++) { const p = toLonLat(along(eye.pos, dir, from + (to - from) * i / n)); out.set([p[0], p[1], over ? p[2] - (this.tiles?.heightAt(p[0], p[1]) ?? 0) : p[2]], 3 * i); } return out;
 	}
 	/** 選んだ地物の印：白い縁の青い線。頂点の高さは、細かい地面が届くので 0.5 秒ごとに読み直す */
 	private mark(g: CanvasRenderingContext2D, still: boolean): void {
 		const t = this.touched; if (!t || this.body !== "earth") return;
-		const now = performance.now(); if (still || now - t.when > 500) { t.when = now; t.lines = t.feature.shapes.flatMap(s => s.parts.map(p => { const at: V3[] = [], n = p.length / 2; for (let i = 0; i < n + (s.type === 2 ? 1 : 0); i++) { const q: LonLat = [p[2 * (i % n)], p[2 * (i % n) + 1]]; at.push(this.place(q, this.heightAt(q) ?? 0)); } return { type: s.type, at }; })); }
+		const now = performance.now(); if (still || now - t.when > 500) { t.when = now; const { roof } = t.feature; t.lines = t.feature.shapes.flatMap(s => s.parts.map(p => { const at: V3[] = [], n = p.length / 2; for (let i = 0; i < n + (s.type === 2 ? 1 : 0); i++) { const q: LonLat = [p[2 * (i % n)], p[2 * (i % n) + 1]]; at.push(this.place(q, roof ? roof.h + (roof.over ? this.heightAt(q) ?? 0 : 0) : this.heightAt(q) ?? 0)); } return { type: s.type, at }; })); }
 		const { at, tear } = this.projector(); g.save(); g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); g.lineCap = g.lineJoin = "round"; g.beginPath();
 		for (const l of t.lines) { let last: [number, number] | null = null; for (const p of l.at) { const s = at(p); if (s && l.type === 0) { g.moveTo(s[0] + 9, s[1]); g.arc(s[0], s[1], 9, 0, 7); } else if (s && last && Math.abs(s[0] - last[0]) < tear) g.lineTo(s[0], s[1]); else if (s) g.moveTo(s[0], s[1]); last = s; } }
 		for (const [color, width] of [["#fff", 5], ["#1f6fe5", 2.5]] as const) { g.strokeStyle = color; g.lineWidth = width; g.stroke(); } g.restore();
@@ -478,7 +496,7 @@ export class Globe {
 	private growing(s: Scene): boolean { return [...s.buildings, ...s.props].some(d => s.now - d.born < GROW_MS); }
 	private compose(now = performance.now()): { eye: Eye; scene: Scene } {
 		const eye = this.cam.eye(), clearance = Math.max(this.clearance(), 1), { zoom: z, pitch } = this.cam.view, tilt = smoothstep(1, 8, pitch);
-		const { home, tiles } = this, earth = home === EARTH; this.space.place(home.id, this.time);
+		const { home, tiles } = this, earth = home === EARTH; this.space.place(home.id, this.time); if (earth) this.drawing?.step?.(this.time);
 		// 地図の夜は、空に恒星が出る。引いた時と同じ支度が要る
 		const sun = home.id === "sun" ? [0, 0, 1] as V3 : unit(this.space.find("sun").at), low = dot(sun, unit(eye.pos)), stars = earth && this.light_ ? 1 - smoothstep(...NIGHT.dusk as [number, number], low) : 0, high = this.high = !earth || eye.alt > SPACE_FROM || stars > 0;
 		if (high) this.openSky();
@@ -491,9 +509,11 @@ export class Globe {
 		// 下敷きが在る間は、細かい段を先に描き、その画素に粗い段を重ねない（それより粗い地面も同じ列に入れる＝下敷きを突き抜けない）。奥行きは変えない＝建物の埋めた足元が地面の上に出ない
 		const { backs, deep } = this.picked, ground = [...this.picked.ground, ...backs].map(t => ({ mesh: t.mesh!, fade: t.fade, rank: t.order <= deep ? t.order + 1 : 255, copy: false, r: t.sphere().r, zooms: this.zooms(eye, t), t })).flatMap(g => eye.flat && torn(chartSpan(eye.flat, g.t.sphere())) ? [g, { ...g, copy: true }] : [g]).sort((a, b) => b.rank - a.rank);
 		const chosen = this.chosenMesh(), fine = earth && this.models?.view(this.cam.view, this.picked.buildings, now), mark = fine && chosen ? fine.owner(chosen.mesh, chosen.first) : null;
+		const models: Posed[] = fine ? fine.models.map(mesh => ({ mesh, chosen: mesh === mark })) : [], holes: Scene["holes"] = new Map(fine ? fine.holes : []);
+		if (earth && !spread && photo < 1) { models.push(...this.posed()); for (const { solids: q, buildings } of this.picked.solids) { if (q!.mesh) models.push({ mesh: q!.mesh, chosen: false }); if (buildings && q!.cover.length) holes.set(buildings, [...holes.get(buildings) ?? [], ...q!.cover]); } }
 		this.sight.on = earth && !eye.flat && z >= BUILDINGS.rise[0] && pitch > SIGHT.pitch && pitch < LABEL_TILT_FADE[1] && this.picked.buildings.length > 0;
-		const standing = [...this.picked.buildings, ...this.picked.trees, ...this.picked.power];
-		return { eye, scene: { small: this.small, shade: earth && this.light_ && !spread ? sunStrength(sun, eye.ground) : 0, reach: standing.reduce((r, t) => Math.max(r, t.sphere().r), 0), over: earth && this.overlays, keep: this.sight.on, clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, graticule: earth && this.graticule ? GRATICULE.alpha * smoothstep(...GRATICULE.from, z) * (1 - smoothstep(...GRATICULE.to, z)) * (spread < 0.5 ? 1 - smoothstep(0, PEEL, spread) : smoothstep(0.995, 1, spread)) : 0, models: fine ? fine.models.map(mesh => ({ mesh, chosen: mesh === mark })) : [], holes: fine ? fine.holes : new Map(), ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
+		const standing = [...this.picked.buildings, ...this.picked.trees, ...this.picked.power, ...this.picked.solids];
+		return { eye, scene: { small: this.small, shade: earth && this.light_ && !spread ? sunStrength(sun, eye.ground) : 0, reach: standing.reduce((r, t) => Math.max(r, t.sphere().r), 0), over: earth && this.overlays, keep: this.sight.on, clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, graticule: earth && this.graticule ? GRATICULE.alpha * smoothstep(...GRATICULE.from, z) * (1 - smoothstep(...GRATICULE.to, z)) * (spread < 0.5 ? 1 - smoothstep(0, PEEL, spread) : smoothstep(0.995, 1, spread)) : 0, models, holes, ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
 			sky: high && this.gpu.hasSpace ? this.alone(this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_), spread) : null, rise: this.rise, clearance } };
 	}
 
@@ -537,6 +557,6 @@ export class Globe {
 		return out;
 	}
 	destroy(): void {
-		this.dead = true; cancelAnimationFrame(this.raf); clearTimeout(this.rest); clearTimeout(this.clock); this.stopFlight(); this.watch.disconnect(); this.input.destroy(); this.models?.destroy(); for (const s of this.sites.values()) s.tiles?.destroy(); for (const t of ["pointerdown", "pointermove", "pointerup", "wheel", "dblclick", "keydown"]) this.el.removeEventListener(t, this.use, { capture: true }); this.gpu.destroy(); this.canvas.remove(); this.text.remove();
+		this.dead = true; cancelAnimationFrame(this.raf); clearTimeout(this.rest); clearTimeout(this.clock); this.stopFlight(); this.watch.disconnect(); this.input.destroy(); this.models?.destroy(); for (const o of this.solids) o.mesh.destroy(); this.solids.clear(); for (const s of this.sites.values()) s.tiles?.destroy(); for (const t of ["pointerdown", "pointermove", "pointerup", "wheel", "dblclick", "keydown"]) this.el.removeEventListener(t, this.use, { capture: true }); this.gpu.destroy(); this.canvas.remove(); this.text.remove();
 	}
 }
