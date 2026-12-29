@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { hpxNeighborsWrap, lonLatToNest, lonLatToXYF } from "equaltiles";
 import { readGeoPBF } from "../src/geopbf.ts";
-import { homes, items, touches, unfold } from "../src/overlay.ts";
+import { homes, items, nearest, touches, unfold, worded } from "../src/overlay.ts";
 import { tilePoint } from "../src/math.ts";
 import { cellsAt, readCells, shade } from "../src/overview.ts";
 
@@ -66,4 +66,21 @@ test("引いた時の集計：値ごとに分かれ、粗い段でも広さの�
 	const sum = (c, o) => [...cellsAt(c, o).values()].reduce((a, b) => a + b, 0) / 4 ** o; for (const c of [yellow, red]) for (const o of [order - 1, order - 5, 0]) assert.ok(Math.abs(sum(c, o) / sum(c, order) - 1) < 1e-6);
 	assert.ok(cellsAt(yellow, 5).has(lonLatToNest(86, 42, 5)) && !cellsAt(red, 5).has(lonLatToNest(86, 42, 5)) && cellsAt(red, 8).has(lonLatToNest(139.767, 35.681, 8)));
 	assert.ok(shade(0) === 0 && shade(0.02) > 0.05 && shade(0.02) < shade(0.1) && shade(1) < 1);
+});
+test("押した所：点・線・面の順。重なった面は上に描いた物で、描いていない物は選ばない", () => {
+	const files = index.tiles.map(([o, n]) => new Uint8Array(gunzipSync(readFileSync(new URL(`${o}/${n}.geopbf`, base))))), hit = (lon, lat, reach, by, rank) => nearest(files, lon, lat, reach, by, rank)?.props.name;
+	assert.equal(hit(139.767, 35.705, 5), "point"); assert.equal(hit(139.7655, 35.7, 5), "line"); assert.equal(hit(86, 42, 5), "big"); assert.equal(hit(90.01, 42, 5), undefined, "in the hole"); assert.equal(hit(150, 20, 5), undefined);
+	assert.equal(hit(86, 42, 5, "area", p => p.area === 1 ? null : 0), undefined);
+	const inside = (s, lon, lat) => s.type === 2 && s.parts[0].reduce((c, _, i, p) => { if (i % 2) return c; const j = (i + p.length - 2) % p.length; return p[i + 1] > lat !== p[j + 1] > lat && lon < (p[j] - p[i]) * (lat - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i] ? !c : c; }, false);
+	let both = 0;
+	for (const red of all.filter(s => s.type === 2 && s.props.area === 2)) { const p = red.parts[0]; let lon = 0, lat = 0; for (let i = 0; i < p.length; i += 2) { lon += p[i] / p.length * 2; lat += p[i + 1] / p.length * 2; }
+		const under = all.filter(s => inside(s, lon, lat)); if (!under.some(s => s.props.area === 1) || !under.includes(red)) continue; both++;
+		assert.equal(nearest(files, lon, lat, 0, "area", q => q.area === 2 ? 1 : 0).props.area, 2); assert.equal(nearest(files, lon, lat, 0, "area", q => q.area === 1 ? 1 : 0).props.area, 1); }
+	assert.ok(both > 10, `${both} overlaps`);
+});
+test("札の字：目録の並びと見出しで、番号は字に。無い番号はそのまま", () => {
+	const fields = [["n", "区域名"], ["k", "種類", { 1: "急傾斜地の崩壊" }], ["z", "区分", { 1: "警戒" }]];
+	assert.deepEqual(worded({ z: 9, k: 1, n: "谷", other: 1 }, fields), { title: "谷", props: { 種類: "急傾斜地の崩壊", 区分: 9 } });
+	assert.deepEqual(worded({ k: 1 }, fields), { props: { 区域名: undefined, 種類: "急傾斜地の崩壊", 区分: undefined } });
+	assert.deepEqual(worded({ k: 1 }), { props: { k: 1 } });
 });

@@ -32,7 +32,7 @@ export interface Jobs {
 	/** メルカトルのタイルを敷く・外す */
 	mercator: [Mercator | null, null];
 	/** 開いたファイルの、押した所の地物。reach＝この長さ（m）まで近ければ当たり */
-	touch: [{ lon: number; lat: number; reach: number }, Feature | null];
+	touch: [{ lon: number; lat: number; reach: number; /** 画面に出ている地面の、一番細かい段 */ order: number }, Feature | null];
 	buildings: [{ order: number; npix: number }, Buildings | null];
 	pick: [Ray, Hit | null];
 	/** 建物の細かい形を 1 つ読む */
@@ -56,7 +56,7 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 		case "ground": { const g = await buildGround(data, m.q.order, m.q.npix, dpr, m.q.photo, m.q.over ? overlays : null); return [g, [g.vertices, g.picture, ...g.photo ? [g.photo] : [], ...g.over ? [g.over] : [], g.slope.data.buffer as ArrayBuffer, g.heights.buffer as ArrayBuffer, ...g.lines ? [g.lines.segments] : []]]; }
 		case "local": overlays.setLocal(m.q); return [null, []];
 		case "mercator": overlays.setMercator(m.q); return [null, []];
-		case "touch": return [await overlays.touch(m.q.lon, m.q.lat, m.q.reach), []];
+		case "touch": return [await overlays.touch(m.q.lon, m.q.lat, m.q.reach, m.q.order), []];
 		case "buildings": { const b = await buildBuildings(data, m.q.order, m.q.npix); return [b, b ? [b.vertices.buffer as ArrayBuffer, b.indices.buffer as ArrayBuffer, b.chunks.buffer as ArrayBuffer] : []]; }
 		case "pick": { const h = await pickBuilding(data, m.q); return [h, h ? [h.building.shape.buffer as ArrayBuffer] : []]; }
 		case "model": { const g = await loadModel(m.q.url, m.q); return [g, [g.vertices, g.indices.buffer as ArrayBuffer, ...g.images]]; }

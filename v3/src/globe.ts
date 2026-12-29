@@ -58,7 +58,7 @@ export interface GlobeOptions {
 	/** false＝画面に出さず snapshot() だけ使う（画面の無い所での検定） */
 	present?: boolean;
 }
-export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 開いたファイルの地物を選んだ・選ぶのをやめた（null） */ feature: Feature | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
+export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 開いたファイルか重ねるデータの地物を選んだ・選ぶのをやめた（null） */ feature: Feature | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
 
 const HOME: View = { lon: 137, lat: 36, zoom: 2.6, pitch: 0, bearing: 0 };
 /** 動きが止まってから、4x の仕上げの 1 枚を描くまで（ms） */
@@ -322,7 +322,7 @@ export class Globe {
 	buildingSources: Record<string, SourceNote> = {};
 	private chosen: { order: number; npix: number; first: number; count: number } | null = null; private asked = 0;
 	private touched: { feature: Feature; /** 印の頂点（地面の上） */ lines: { type: number; at: V3[] }[]; when: number } | null = null;
-	/** 画面の点に見えている物を選ぶ：開いたファイルの地物が先（"feature" が届く）、無ければ建物（色が変わり、"pick" が届く）。何も無ければ選ぶのをやめる */
+	/** 画面の点に見えている物を選ぶ：開いたファイルと重ねるデータの地物が先（"feature" が届く）、無ければ建物（色が変わり、"pick" が届く）。何も無ければ選ぶのをやめる */
 	async pick(x: number, y: number): Promise<Building | null> {
 		const mine = ++this.asked, f = await this.touch(x, y); if (mine !== this.asked || this.dead) return null;
 		if (f) { this.unpick(); this.touched = { feature: f, lines: [], when: -Infinity }; this.emit("feature", f); this.wake(); return null; }
@@ -334,12 +334,12 @@ export class Globe {
 		if (!hits.length) { this.unpick(); return null; }
 		this.unpick(); const { building, ...at } = hits[0]; this.chosen = at; this.emit("pick", building); this.wake(); return building;
 	}
-	/** 開いたファイルの、画面の点に在る地物（指先から 8 px まで） */
+	/** 開いたファイルか重ねるデータの、画面の点に在る地物（指先から 8 px まで） */
 	private async touch(x: number, y: number): Promise<Feature | null> {
-		if (!this.local_ && this.mercator_?.type !== "vector" || !this.overlays || this.body !== "earth" || !this.tiles) return null;
+		if (!this.local_ && !this.overlayNames.length && this.mercator_?.type !== "vector" || !this.overlays || this.body !== "earth" || !this.tiles) return null;
 		this.use(); const a = this.march(x, y), b = this.march(x + 6, y); if (!a) return null;
 		const [lon, lat] = toLonLat(a), reach = 8 * Math.min(b ? len(sub(b, a)) / 6 : Infinity, metersPerPixel(this.cam.view.zoom) * 4);
-		return this.tiles.pool.ask(0, "touch", { lon, lat, reach }).catch((e: Error) => { this.emit("error", `touch: ${e.message}`); return null; });
+		return this.tiles.pool.ask(0, "touch", { lon, lat, reach, order: this.picked.ground.reduce((o, t) => Math.max(o, t.order), 0) }).catch((e: Error) => { this.emit("error", `touch: ${e.message}`); return null; });
 	}
 	/** 選んだ地物の印：白い縁の青い線。頂点の高さは、細かい地面が届くので 0.5 秒ごとに読み直す */
 	private mark(g: CanvasRenderingContext2D, still: boolean): void {

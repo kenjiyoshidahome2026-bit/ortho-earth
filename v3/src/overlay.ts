@@ -28,7 +28,8 @@ export interface Local {
 	/** 段 upTo までの絵に使う、全部入りの GeoPBF（引くほど間引いた形）。細かい順の最後＝残り全部なら upTo は Infinity */ levels: { upTo: number; file: Blob }[];
 	/** それより寄った時：頭と、地物を升ごとに並べた物・升 → [始まり, 終わり, はみ出す長さ]・"all"＝どの升でも読む大きい地物 */ head?: Uint8Array; body?: Blob; tiles?: [key: string, from: number, to: number, reach: number][];
 }
-interface Index { kind: string; name?: string; description?: string; license?: string; attribution?: string; /** 利用の条件や注意の全文（設定の画面に出す・改行と https の URL はそのまま効く） */ notes?: string; style?: OverlayStyle; maxOrder: number; /** 引いた時に描く集計（overview.ts） */ overview?: { file: string; order: number }; tiles: [order: number, npix: number, features: number, bytes: number, /** 地物が升の外へはみ出す長さ（升の 1 辺＝1）。無ければ 1 と見る */ reach?: number][] }
+interface Index { kind: string; name?: string; description?: string; license?: string; attribution?: string; /** 利用の条件や注意の全文（設定の画面に出す・改行と https の URL はそのまま効く） */ notes?: string; /** 押した地物の札に出す属性：[属性, 見出し, 値 → 見せる字]。並べた順で、初めの物は札の題。無ければ全部をそのまま */ fields?: Field[]; style?: OverlayStyle; maxOrder: number; /** 引いた時に描く集計（overview.ts） */ overview?: { file: string; order: number }; tiles: [order: number, npix: number, features: number, bytes: number, /** 地物が升の外へはみ出す長さ（升の 1 辺＝1）。無ければ 1 と見る */ reach?: number][] }
+export type Field = [key: string, label: string, values?: Record<string, string>];
 /** 地物。xy＝基底の面の中の 0〜1。面を跨ぐ物だけは null で、代わりに ll＝経緯度を持つ */
 export interface Item { type: Shape["type"]; ll: Float64Array[] | null; xy: Float64Array[] | null; face: number; rank: number; color: string | null; look?: Look; box: [number, number, number, number] }
 
@@ -36,7 +37,7 @@ export interface Item { type: Shape["type"]; ll: Float64Array[] | null; xy: Floa
 export const STYLES = ["fill", "fill-opacity", "stroke", "stroke-opacity", "stroke-width", "marker-color"] as const;
 export interface Look { fill: string; alpha: number; line: string; lineAlpha: number; width: number; dot: string }
 /** 押した所の地物。shapes＝選んだ印に描く形（点は多くても数千に間引く） */
-export interface Feature { /** 在った層（ベクトルタイルだけ） */ layer?: string; props: Shape["props"]; shapes: Pick<Shape, "type" | "parts">[] }
+export interface Feature { /** 重ねるデータ（Sources.overlays）の名前と、題にする属性の値。開いたファイルの地物には無い */ from?: string; title?: string; /** 在った層（ベクトルタイルだけ） */ layer?: string; props: Shape["props"]; shapes: Pick<Shape, "type" | "parts">[] }
 
 /** 引いた時、この段数だけ細かい段のタイルまで読む（4 枚と、要る隣）。それより細かい物は、まだ点にしか見えない */
 const AHEAD = 1;
@@ -105,6 +106,20 @@ export function distance({ type, parts }: Pick<Shape, "type" | "parts">, lon: nu
 		if (inside) return 0;
 	}
 	return best;
+}
+/** 点（lon, lat）から reach（m）までに在る地物。点・線・面の順に選び、点と線は近い物、面は後に描いた（上の）物。形と by だけを見て、当たった 1 つの属性だけを読む。rankOf＝描く順（描かない物は null） */
+export function nearest(files: Uint8Array[], lon: number, lat: number, reach: number, by = "", rankOf: (props: Shape["props"]) => number | null = () => 0): Feature | null {
+	let best: { type: number; d: number; rank: number; file: Uint8Array; from: number; to: number; shapes: Shape[] } | null = null;
+	for (const file of files) readGeoPBF(file, by, ({ from, to, shapes }) => { const rank = shapes.length ? rankOf(shapes[0].props) : null; if (rank === null) return; for (const s of shapes) { const d = distance(s, lon, lat); if (d <= reach && (!best || s.type < best.type || s.type === best.type && (d < best.d || d === best.d && rank >= best.rank))) best = { type: s.type, d, rank, file, from, to, shapes }; } });
+	const b = best as { file: Uint8Array; from: number; to: number; shapes: Shape[] } | null; if (!b) return null;
+	const total = b.shapes.reduce((n, s) => n + s.parts.reduce((m, p) => m + p.length / 2, 0), 0), every = Math.ceil(total / 4000);
+	return { props: readGeoPBF(buildGeoPBF(headOf(b.file), b.file.slice(b.from, b.to)))[0].props, shapes: b.shapes.map(({ type, parts }) => ({ type, parts: parts.map(p => { const q = type && every > 1 ? p.filter((_, i) => !((i >> 1) % every) || i >= p.length - 2) : p; return type ? cut(q, type === 2) : q; }) })) };
+}
+/** 目録の fields で、属性を札に出す形にする */
+export function worded(props: Shape["props"], fields?: Field[]): Pick<Feature, "props" | "title"> {
+	if (!fields?.length) return { props };
+	const all = fields.map(([k, label, values]): [string, unknown] => { const v = props[k]; return [label, values && Object.hasOwn(values, String(v)) ? values[String(v)] : v]; }), [, top] = all[0], title = top === null || top === undefined ? "" : String(top).trim();
+	return { ...title && { title }, props: Object.fromEntries(all.slice(title ? 1 : 0)) };
 }
 /** CSS の色 → 赤・緑・青 */
 function rgbOf(color: string): Cells["rgb"] { const g = new OffscreenCanvas(1, 1).getContext("2d")!; g.fillStyle = color; g.fillRect(0, 0, 1, 1); const [r, b, c] = g.getImageData(0, 0, 1, 1).data; return [r, b, c]; }
@@ -183,9 +198,17 @@ class Reader {
 		const { style } = this, order = Object.keys(style.colors ?? {}), { file, order: finest } = this.index.overview!;
 		return this.far ??= this.bytes(file).then(b => readCells(readGeoPBF(b), finest, p => { const { rank, color } = pick(style, order, p); return color ? { rank, rgb: rgbOf(color) } : null; })).catch(e => { this.far = null; throw e; });
 	}
+	/** 段 order の絵に掛かり得るタイル */
+	private near(order: number, npix: number): string[] { return this.orders.filter(o => o <= order + AHEAD).flatMap(o => homes(order, npix, o).filter(n => { const k = has(o, n); return this.there.has(k) && touches(order, npix, o, n, this.there.get(k)); }).map(n => has(o, n))); }
+	/** 押した所の地物（画面に出ている段が order の時）。集計で描いている間は、形が見えない＝選ばない */
+	async touch(lon: number, lat: number, reach: number, order: number): Promise<Feature | null> {
+		if (this.coarse(order)) return null; const { style } = this, ranks = Object.keys(style.colors ?? {});
+		const f = nearest(await Promise.all(this.near(order, lonLatToNest(lon, lat, order)).map(k => this.bytes(k + ".geopbf"))), lon, lat, reach, style.by ?? "", p => { const { rank, color } = pick(style, ranks, p); return color ? rank : null; });
+		return f && { ...f, from: this.index.name ?? "", ...worded(f.props, this.index.fields) };
+	}
 	/** 絵に掛かり得る地物を、描く順に。lost＝読めなかったタイルが在る */
 	async around(order: number, npix: number): Promise<{ list: Item[]; lost: boolean }> {
-		let lost = false; const keys = this.orders.filter(o => o <= order + AHEAD).flatMap(o => homes(order, npix, o).filter(n => { const k = has(o, n); return this.there.has(k) && touches(order, npix, o, n, this.there.get(k)); }).map(n => has(o, n)));
+		let lost = false; const keys = this.near(order, npix);
 		const got = await Promise.all(keys.map(k => this.kept.get(k, () => this.read(k)).catch(() => { lost = true; return NONE; })));
 		return { list: got.flat().filter(i => i.color).sort((a, b) => a.rank - b.rank), lost };
 	}
@@ -211,11 +234,7 @@ class LocalReader extends Reader {
 		const { l } = this, files: Uint8Array[] = [];
 		if (!l.body) files.push(await bytesOf(l.levels[0].file));
 		else for (const k of ["all", ...this.steps.flatMap(o => homes(o, lonLatToNest(lon, lat, o), o).map(n => has(o, n)))]) { const t = this.at.get(k); if (t) files.push(buildGeoPBF(l.head!, await bytesOf(l.body.slice(t[0], t[1])))); }
-		let best: { type: number; d: number; file: Uint8Array; from: number; to: number; shapes: Shape[] } | null = null;
-		for (const file of files) readGeoPBF(file, "", ({ from, to, shapes }) => { for (const s of shapes) { const d = distance(s, lon, lat); if (d <= reach && (!best || s.type < best.type || s.type === best.type && d <= best.d)) best = { type: s.type, d, file, from, to, shapes }; } });
-		const b = best as { file: Uint8Array; from: number; to: number; shapes: Shape[] } | null; if (!b) return null;
-		const total = b.shapes.reduce((n, s) => n + s.parts.reduce((m, p) => m + p.length / 2, 0), 0), every = Math.ceil(total / 4000);
-		return { props: readGeoPBF(buildGeoPBF(headOf(b.file), b.file.slice(b.from, b.to)))[0].props, shapes: b.shapes.map(({ type, parts }) => ({ type, parts: parts.map(p => { const q = type && every > 1 ? p.filter((_, i) => !((i >> 1) % every) || i >= p.length - 2) : p; return type ? cut(q, type === 2) : q; }) })) };
+		return nearest(files, lon, lat, reach);
 	}
 }
 /** 重ねる物の全部 */
@@ -226,8 +245,11 @@ export class Overlays {
 	setLocal(l: Local | null): void { this.local = l && new LocalReader(l); }
 	/** メルカトルのタイル（1 つだけ・開いたファイルの下に敷く）。読み手は使う時だけ読み込む */
 	setMercator(m: Mercator | null): void { this.merc = m && import("./mercator.ts").then(k => new k.MercatorReader(m)); }
-	/** 開いたファイルか、メルカトルのベクトルタイルの、押した所の地物 */
-	async touch(lon: number, lat: number, reach: number): Promise<Feature | null> { return await this.local?.touch(lon, lat, reach) ?? await (await this.merc)?.touch(lon, lat, reach) ?? null; }
+	/** 押した所の地物。上に描いた物から探す：開いたファイル・重ねるデータ・メルカトルのベクトルタイル */
+	async touch(lon: number, lat: number, reach: number, order: number): Promise<Feature | null> {
+		let f = await this.local?.touch(lon, lat, reach) ?? null; for (const r of [...this.fixed].reverse()) f ??= await r.touch(lon, lat, reach, order);
+		return f ?? await (await this.merc)?.touch(lon, lat, reach) ?? null;
+	}
 	/** 目録を読む。読めない物は無い物として続け、わけを problems に足す */
 	async open(from: Overlay[], problems: string[]): Promise<{ names: string[]; attribution: string[]; notes: string[] }> {
 		const got = await Promise.all(from.map(async o => {
