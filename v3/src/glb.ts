@@ -38,11 +38,11 @@ export function openGlb(glb: Uint8Array): Gltf {
 	const jl = dv.getUint32(12, true); return { json: JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jl))), buffers: [glb.subarray(20 + jl + 8)] };
 }
 /** 点の集まり（置く前の座標 +X 東・+Y 北・+Z 上 と、色） */
-export interface GltfDots { p: Float64Array; c: Uint8Array }
+export interface GltfDots { p: Float64Array; c: Uint8Array; prim: any; read: GltfRead }
 /** Gaussian splat の点の集まり（読み方は drop/splats.ts）。m＝節の行列・read＝accessor の数・bytes＝bufferView の中身 */
 export interface GltfSplats { prim: any; m: ArrayLike<number>; read(accessor: number): { n: number; k: number; a: Float64Array }; bytes(view: number): Uint8Array }
 /** 節 1 つが持つ頂点の区間（動く模型だけが使う・drop/rig.ts）。joints・weights＝骨の番号と重み（1 頂点に 4 つずつ） */
-export interface GltfSpan { node: number; first: number; count: number; skin: number; joints?: Uint16Array; weights?: Float32Array }
+export interface GltfSpan { node: number; first: number; count: number; skin: number; joints?: Uint16Array; weights?: Float32Array; /** 元の primitive と、頂点を分けた時の元の番号（地物の番号を読む時に使う） */ prim: any; from?: ArrayLike<number> }
 export type GltfRead = (accessor: number) => { n: number; k: number; a: Float64Array };
 export type Read = Omit<Model, "images"> & { images: Blob[]; /** at が null の時：引いた原点と、残りの箱（東・北・上） */ origin: V3; box: [V3, V3]; spans: GltfSpan[]; read: GltfRead };
 export const readGlb = (glb: Uint8Array, at: Spot): Read => readGltf(openGlb(glb), at);
@@ -66,13 +66,13 @@ export function readGltf({ json: J, buffers }: Gltf, at: Spot | null, dots?: Glt
 	const used: number[] = [], imageOf = (t?: { index: number }): number => { if (!t) return -1; const x = J.textures?.[t.index], s = x?.extensions?.EXT_texture_webp?.source ?? x?.extensions?.EXT_texture_avif?.source ?? x?.source; if (s === undefined) return -1; if (!used.includes(s)) used.push(s); return used.indexOf(s); };
 	const f = at && frameAt(at.lon, at.lat), turn = (x: number, y: number, z: number): V3 => f ? [f.e[0] * x + f.u[0] * y - f.n[0] * z, f.e[1] * x + f.u[1] * y - f.n[1] * z, f.e[2] * x + f.u[2] * y - f.n[2] * z] : [x, -z, y];
 	/** 1 頂点 12 個の数：位置・法線・絵の座標・色 */
-	const lists: { image: number; v: Float64Array; idx: ArrayLike<number>; node: number; skin: number; bones?: [Float64Array, Float64Array]; /** 頂点を分けた時の、元の番号 */ from?: ArrayLike<number> }[] = [], W = 12; let lines = false;
+	const lists: { prim: any; image: number; v: Float64Array; idx: ArrayLike<number>; node: number; skin: number; bones?: [Float64Array, Float64Array]; /** 頂点を分けた時の、元の番号 */ from?: ArrayLike<number> }[] = [], W = 12; let lines = false;
 	const add = (id: number, M: M4, node: number, skin: number): void => {
 		for (const P of J.meshes[id].primitives) {
 			const m = J.materials?.[P.material], pbr = m?.pbrMetallicRoughness ?? {}, tex = pbr.baseColorTexture, move = tex?.extensions?.KHR_texture_transform, image = imageOf(tex), base = pbr.baseColorFactor ?? [1, 1, 1, 1];
 			if (splats && P.extensions?.KHR_gaussian_splatting) { splats.push({ prim: P, m: M, read, bytes: i => { const { b, o } = place(i); return b.slice(o, o + J.bufferViews[i].byteLength); } }); continue; }
 			if (grids && (P.extensions?.EXT_primitive_voxels || P.mode === 2147483647)) { grids.push({ prim: P, m: M, read, bytes: () => new Uint8Array() }); continue; }
-			if (dots && P.mode === 0) { const q = read(P.attributes.POSITION), col = P.attributes.COLOR_0 === undefined ? null : read(P.attributes.COLOR_0), p = new Float64Array(q.n * 3), c = new Uint8Array(q.n * 3); for (let i = 0; i < q.n; i++) { const [x, y, z] = [0, 1, 2].map(k => q.a[3 * i + k]); p.set(turn(M[0] * x + M[4] * y + M[8] * z + M[12], M[1] * x + M[5] * y + M[9] * z + M[13], M[2] * x + M[6] * y + M[10] * z + M[14]), 3 * i); for (let k = 0; k < 3; k++) c[3 * i + k] = srgb(base[k] * (col ? col.a[i * col.k + k] : 1)); } dots.push({ p, c }); continue; }
+			if (dots && P.mode === 0) { const q = read(P.attributes.POSITION), col = P.attributes.COLOR_0 === undefined ? null : read(P.attributes.COLOR_0), p = new Float64Array(q.n * 3), c = new Uint8Array(q.n * 3); for (let i = 0; i < q.n; i++) { const [x, y, z] = [0, 1, 2].map(k => q.a[3 * i + k]); p.set(turn(M[0] * x + M[4] * y + M[8] * z + M[12], M[1] * x + M[5] * y + M[9] * z + M[13], M[2] * x + M[6] * y + M[10] * z + M[14]), 3 * i); for (let k = 0; k < 3; k++) c[3 * i + k] = srgb(base[k] * (col ? col.a[i * col.k + k] : 1)); } dots.push({ p, c, prim: P, read }); continue; }
 			const pos = read(P.attributes.POSITION), idx = triangles(P.mode ?? 4, P.indices === undefined ? Array.from({ length: pos.n }, (_, i) => i) : Array.from(read(P.indices).a)); if (!idx) { lines = true; continue; }
 			const bare = !!dots && (!!m?.extensions?.KHR_materials_unlit || P.attributes.NORMAL === undefined && image >= 0), nor = bare || P.attributes.NORMAL === undefined ? null : read(P.attributes.NORMAL), uv = image < 0 ? undefined : P.attributes[`TEXCOORD_${move?.texCoord ?? tex.texCoord ?? 0}`], st = uv === undefined ? null : read(uv), col = P.attributes.COLOR_0 === undefined ? null : read(P.attributes.COLOR_0);
 			if (idx.some(i => i >= pos.n)) throw new Error("an index is out of range");
@@ -86,7 +86,7 @@ export function readGltf({ json: J, buffers }: Gltf, at: Spot | null, dots?: Glt
 				if (nor) { const k = nor.a[3 * q], l = nor.a[3 * q + 1], w = nor.a[3 * q + 2]; v.set(unit(turn((C[0] * k + C[3] * l + C[6] * w) * side, (C[1] * k + C[4] * l + C[7] * w) * side, (C[2] * k + C[5] * l + C[8] * w) * side)), o + 3); }
 				v[o + 6] = ox + cs * s + sn * t; v[o + 7] = oy - sn * s + cs * t; for (let r = 0; r < 4; r++) { const p = base[r] * (col && r < col.k ? col.a[q * col.k + r] : 1); v[o + 8 + r] = r < 3 ? srgb(p) : Math.round(255 * Math.min(1, p)); }
 			}
-			const bones: [Float64Array, Float64Array] | undefined = skin >= 0 && !dots && P.attributes.JOINTS_0 !== undefined && P.attributes.WEIGHTS_0 !== undefined ? [read(P.attributes.JOINTS_0).a, read(P.attributes.WEIGHTS_0).a] : undefined, own = { image, node, skin, bones };
+			const bones: [Float64Array, Float64Array] | undefined = skin >= 0 && !dots && P.attributes.JOINTS_0 !== undefined && P.attributes.WEIGHTS_0 !== undefined ? [read(P.attributes.JOINTS_0).a, read(P.attributes.WEIGHTS_0).a] : undefined, own = { prim: P, image, node, skin, bones };
 			if (nor || bare) { lists.push({ ...own, v, idx }); continue; }
 			// 法線が無ければ、面ごとの向き（頂点を分ける）
 			const flat = new Float64Array(idx.length * W); idx.forEach((q, i) => flat.set(v.subarray(q * W, q * W + W), i * W));
@@ -103,7 +103,7 @@ export function readGltf({ json: J, buffers }: Gltf, at: Spot | null, dots?: Glt
 	for (const { v } of lists) { start.push(o / MODEL_STRIDE); for (let q = 0; q < v.length; q += W) { for (let i = 0; i < 8; i++) out.setFloat32(o + 4 * i, i < 3 ? v[q + i] - origin[i] : v[q + i], true); for (let i = 0; i < 4; i++) out.setUint8(o + 32 + i, v[q + 8 + i]); o += MODEL_STRIDE; } }
 	const parts: Model["parts"] = []; let n = 0;
 	for (const image of new Set(lists.map(t => t.image))) { const first = n; lists.forEach((t, i) => { if (t.image === image) for (let q = 0; q < t.idx.length; q++) indices[n++] = t.idx[q] + start[i]; }); parts.push({ first, count: n - first, image }); }
-	const spans = lists.map(({ node, skin, bones, from, v }, i): GltfSpan => { const c = v.length / W, q = <T extends Uint16Array | Float32Array>(a: Float64Array, to: T): T => { for (let p = 0; p < c; p++) for (let k = 0; k < 4; k++) to[4 * p + k] = a[4 * (from ? from[p] : p) + k]; return to; }; return { node, skin, first: start[i], count: c, ...bones && { joints: q(bones[0], new Uint16Array(4 * c)), weights: q(bones[1], new Float32Array(4 * c)) } }; });
+	const spans = lists.map(({ prim, node, skin, bones, from, v }, i): GltfSpan => { const c = v.length / W, q = <T extends Uint16Array | Float32Array>(a: Float64Array, to: T): T => { for (let p = 0; p < c; p++) for (let k = 0; k < 4; k++) to[4 * p + k] = a[4 * (from ? from[p] : p) + k]; return to; }; return { prim, from, node, skin, first: start[i], count: c, ...bones && { joints: q(bones[0], new Uint16Array(4 * c)), weights: q(bones[1], new Float32Array(4 * c)) } }; });
 	return { spans, read, vertices: out.buffer, indices, parts, origin, box: [sub(lo, origin), sub(hi, origin)], images: used.map(i => { const im = J.images[i]; if (im.bufferView === undefined) throw new Error("a picture is outside the file"); const { b, o } = place(im.bufferView); return new Blob([b.slice(o, o + J.bufferViews[im.bufferView].byteLength)], { type: im.mimeType }); }) };
 }
 /** 原点（描く時の中心） */

@@ -27,6 +27,8 @@ import type { Grid, GridWish } from "./grid.ts";
 import type { Source } from "./grid-files.ts";
 import type { TreeReport, TwigAsk } from "./tileset.ts";
 import type { Tree, TreeAsk } from "./tree.ts";
+import { Kept } from "./kept.ts";
+import type { Painted } from "./kept.ts";
 import { download, isZarr, nameOf, treeKind } from "./remote.ts";
 import { Follower, WHOLE } from "./service.ts";
 import type { Box, Feat } from "./service.ts";
@@ -57,12 +59,16 @@ async function serve(m: CloudAsk): Promise<void> {
 	} catch (e) { port.postMessage({ type: "lost", id: m.id, why: stop.signal.aborted ? null : String((e as Error)?.message ?? e) }); } finally { asked.delete(m.id); }
 }
 // 3D Tiles・I3S も、開いた後にこの worker が枝と中身を読み続ける
-let tree: Tree | null = null; const twigs = new Map<number, AbortController>();
+let tree: Tree | null = null; const kept = new Kept(), twigs = new Map<number, AbortController>();
 const openTree = async (a: TreeAsk): Promise<void> => { const { Tree } = await import("./tree.ts"); tree = await Tree.open(a, async () => { const [{ geoidOf }, { default: url }] = await Promise.all([import("../src/geoid.ts"), import("./egm96.bin?url")]), r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); return geoidOf(await r.arrayBuffer()); }); port.postMessage({ type: "tree", info: tree.info, first: tree.first }); };
-async function branch({ twig, id }: TwigAsk): Promise<void> {
-	if (twig === "drop") return twigs.get(id)?.abort(); const stop = new AbortController(); if (twig === "tile") twigs.set(id, stop);
+const paint = (l: Painted[]): void => { if (l.length) port.postMessage({ type: "paint", list: l }, l.map(p => "vertices" in p ? p.vertices : p.dots)); }, tell = (): void => { if (kept.fresh) { kept.fresh = false; port.postMessage({ type: "legend", legend: kept.legend }); } };
+let turns = Promise.resolve();   // 色分けは、頼まれた順に
+async function branch(a: TwigAsk): Promise<void> {
+	if (a.twig === "free") return kept.free(a.id); if (a.twig === "mark") return paint(kept.choose(a.spot)); if (a.twig === "hit") return port.postMessage({ type: "hit", seq: a.seq, ...kept.hit(a.eye, a.dir, a.ids, a.far) ?? { spot: null, props: {} } });
+	if (a.twig === "scheme") { const { scheme } = a; turns = turns.then(async () => { paint(await kept.use(scheme)); tell(); }).catch(e => port.postMessage({ type: "refused", why: String((e as Error)?.message ?? e) })); return turns; }
+	const { twig, id } = a; if (twig === "drop") return twigs.get(id)?.abort(); const stop = new AbortController(); if (twig === "tile") twigs.set(id, stop);
 	try {
-		if (twig === "more") return port.postMessage({ type: "twigs", id, instead: false, twigs: await tree!.more(id) }); const t = await tree!.tile(id, stop.signal); if (Array.isArray(t)) return port.postMessage({ type: "twigs", id, instead: true, twigs: t }); port.postMessage({ type: "tile", id, tile: t }, [...t.solids.flatMap(s => parts(s.model)), ...t.dots.map(d => d.data), ...t.splats.flatMap(transfer), ...t.grids.flatMap(g => g.frames.map(f => f.buffer))]);
+		if (twig === "more") return port.postMessage({ type: "twigs", id, instead: false, twigs: await tree!.more(id) }); const t = await tree!.tile(id, stop.signal); if (Array.isArray(t)) return port.postMessage({ type: "twigs", id, instead: true, twigs: t }); const wide = kept.take(id, t); port.postMessage({ type: "tile", id, tile: t }, [...t.solids.flatMap(s => parts(s.model)), ...t.dots.map(d => d.data), ...t.splats.flatMap(transfer), ...t.grids.flatMap(g => g.frames.map(f => f.buffer))]); if (wide) paint(kept.repaint()); tell();
 	} catch (e) { port.postMessage({ type: "gone", id, what: twig, why: stop.signal.aborted ? null : String((e as Error)?.message ?? e) }); } finally { if (twig === "tile") twigs.delete(id); }
 }
 port.onmessage = ({ data }) => "twig" in data ? void branch(data) : "cloud" in data && typeof data.cloud === "string" ? void serve(data as CloudAsk) : void (async (data: Ask) => {
