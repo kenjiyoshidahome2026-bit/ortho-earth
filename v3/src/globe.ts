@@ -5,7 +5,7 @@ import type { Eye, View } from "./camera.ts";
 import { ALL, EARTH, FIGURES, NAMES, SKY_CREDIT, STARS, byId } from "./bodies.ts";
 import type { BodyInfo, Terrain } from "./bodies.ts";
 import { GROW_MS, Gpu, NoWebGPU } from "./gpu.ts";
-import type { ModelMesh, Posed, Quat, Scene } from "./gpu.ts";
+import type { ModelMesh, PointMesh, Posed, Quat, Scene, Speck } from "./gpu.ts";
 import type { Model } from "./glb.ts";
 import { Input } from "./input.ts";
 import { Labels } from "./labels.ts";
@@ -65,6 +65,8 @@ export interface Drawing { draw(g: CanvasRenderingContext2D, still: boolean): vo
 export interface Pose { at?: LonLat; height?: number; center?: V3; turn?: Quat }
 /** 地図に置いた立体。move(null)＝隠す */
 export interface Solid { move(p: Pose | null): void; remove(): void }
+/** 点群。pick＝この視点で描く物（地図を描くたびに呼ぶ）・busy＝まだ読んでいる物がある */
+export interface Swarm { pick(eye: Eye, now: number): Speck[]; readonly busy: boolean; readonly credit?: string; destroy(): void }
 export interface GlobeEvents { /** 視点が動いた */ move: View; /** 別の星へ移った・出典が増えた（attribution が替わる） */ body: string; /** 時刻・太陽光・星座線・衛星の絵・雲を変えた */ sky: { time: number; live: boolean; light: boolean; figures: boolean; satellite: boolean; clouds: boolean; /** 平らな世界地図 */ flat: boolean }; /** 1 コマ描いた（上に重ねる物を、同じコマで描くため） */ frame: void; /** 建物を選んだ・選ぶのをやめた（null） */ pick: Building | null; /** 開いたファイルの地物を選んだ・選ぶのをやめた（null） */ feature: Feature | null; /** 動きが止まり、見える物が全部届いた */ idle: View; /** 束が読めない・GPU を失った */ error: string }
 
 const HOME: View = { lon: 137, lat: 36, zoom: 2.6, pitch: 0, bearing: 0 };
@@ -94,7 +96,7 @@ export async function createGlobe(o: GlobeOptions): Promise<Globe> {
 
 export class Globe {
 	/** 出典（Sources.credit と束の目録から）。画面に出す */
-	get attribution(): Credit[] { const own = this.site.credit, m = this.body === "earth" && this.mercator_?.credit; return [...m ? credits(own, [m]) : own, ...SKY_CREDIT]; }
+	get attribution(): Credit[] { const own = this.site.credit, more = this.body === "earth" ? [this.mercator_?.credit, this.swarm_?.credit].flatMap(c => c ? [c] : []) : []; return [...more.length ? credits(own, more) : own, ...SKY_CREDIT]; }
 	/** 天体の名前（id → 名前）。宇宙が 1 度見えるか names() を呼ぶと揃う */
 	private words: Record<string, string> = {}; private wordsReady: Promise<Record<string, string>> | null = null; private lang: string;
 	private site: Site; private sites = new Map<string, Site>(); private terrains: Record<string, Terrain> = {}; private space = new Space(); private opening = false; private figuresOn = false; private marks: Figures | null = null; private high = false; private satellite_: boolean; private hasSatellite = false; private time_: number | null; private light_: boolean; private lists = new Map<string, Pick<Tile, "places">>(); private clock: ReturnType<typeof setTimeout> | 0 = 0; private trip: { t0: number; f: ReturnType<typeof voyage>; to: View; done(): void } | null = null;
@@ -200,6 +202,13 @@ export class Globe {
 		return { move: p => { const key = JSON.stringify(p); if (key === one.key) return; one.pose = p; one.key = key; this.wake(); }, remove: () => { if (this.solids.delete(one) && !this.dead) { one.mesh.destroy(); this.wake(); } } };
 	}
 	private posed(): Posed[] { return !this.overlays_ ? [] : [...this.solids].flatMap(({ mesh, pose: p, flat }) => p ? [{ mesh, flat, chosen: false, turn: p.turn, center: p.at ? ecef(p.at[0], p.at[1], (this.heightAt(p.at) ?? 0) + (p.height ?? 0)) : p.center ?? mesh.center }] : []); }
+	private swarm_: Swarm | null = null;
+	/** 点群（1 つだけ。前の物は片付ける）。null＝外す */
+	get swarm(): Swarm | null { return this.swarm_; }
+	setSwarm(s: Swarm | null): void { if (s === this.swarm_) return; this.swarm_?.destroy(); this.swarm_ = s; if (s) this.overlays_ = true; this.told(); if (this.home === EARTH) this.emit("body", this.body); }
+	addPoints(center: V3, data: ArrayBuffer, count: number, gap: number): PointMesh { return this.gpu.addPoints(center, data, count, gap); }
+	/** 物が届いたので、描き直す */
+	redraw(): void { this.wake(); }
 	private mercator_: Mercator | null = null;
 	/** メルカトルのタイル（XYZ・PMTiles・MBTiles。1 つだけ・開いたファイルの下に敷く）。null＝外す */
 	get mercator(): Mercator | null { return this.mercator_; }
@@ -449,7 +458,7 @@ export class Globe {
 		clearTimeout(this.rest);
 		if (busy) this.rest = setTimeout(() => this.wake(), REST_MS + 10);
 		if (this.fly || this.trip || this.fold || this.input.active || fading || moved || this.picked.fading || this.growing(scene) || this.gpu.stale) this.wake();
-		else if (!busy && !this.picked.missing && !this.stats.loading && !this.idle) { this.idle = true; this.emit("idle", this.view); }
+		else if (!busy && !this.picked.missing && !this.stats.loading && !this.swarm_?.busy && !this.idle) { this.idle = true; this.emit("idle", this.view); }
 		if (this.rate_ && !this.raf && !this.dead) this.raf = requestAnimationFrame(t => this.tick(t));   // 時刻が進む間
 	}
 	private paint(eye: Eye, scene: Scene, busy: boolean): void {
@@ -513,7 +522,7 @@ export class Globe {
 		if (earth && !spread && photo < 1) { models.push(...this.posed()); for (const { solids: q, buildings } of this.picked.solids) { if (q!.mesh) models.push({ mesh: q!.mesh, chosen: false }); if (buildings && q!.cover.length) holes.set(buildings, [...holes.get(buildings) ?? [], ...q!.cover]); } }
 		this.sight.on = earth && !eye.flat && z >= BUILDINGS.rise[0] && pitch > SIGHT.pitch && pitch < LABEL_TILT_FADE[1] && this.picked.buildings.length > 0;
 		const standing = [...this.picked.buildings, ...this.picked.trees, ...this.picked.power, ...this.picked.solids];
-		return { eye, scene: { small: this.small, shade: earth && this.light_ && !spread ? sunStrength(sun, eye.ground) : 0, reach: standing.reduce((r, t) => Math.max(r, t.sphere().r), 0), over: earth && this.overlays, keep: this.sight.on, clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, graticule: earth && this.graticule ? GRATICULE.alpha * smoothstep(...GRATICULE.from, z) * (1 - smoothstep(...GRATICULE.to, z)) * (spread < 0.5 ? 1 - smoothstep(0, PEEL, spread) : smoothstep(0.995, 1, spread)) : 0, models, holes, ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
+		return { eye, scene: { small: this.small, shade: earth && this.light_ && !spread ? sunStrength(sun, eye.ground) : 0, reach: standing.reduce((r, t) => Math.max(r, t.sphere().r), 0), over: earth && this.overlays, keep: this.sight.on, clouds: earth && this.clouds_ && !spread && photo < 1 && this.gpu.openClouds() ? (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo) : 0, specks: earth && !spread && photo < 1 && this.overlays_ && this.swarm_?.pick(eye, now) || [], graticule: earth && this.graticule ? GRATICULE.alpha * smoothstep(...GRATICULE.from, z) * (1 - smoothstep(...GRATICULE.to, z)) * (spread < 0.5 ? 1 - smoothstep(0, PEEL, spread) : smoothstep(0.995, 1, spread)) : 0, models, holes, ground, green: lastZoom(GREENS.order - 1, this.dpr), buildings: this.picked.buildings.map(t => t.buildings!), chosen, props: [...this.picked.trees.map(t => t.trees!), ...this.picked.power.map(t => t.power!)], now, grow: [smoothstep(...TREES.grow, z) * tilt, smoothstep(...WIRES.rise, z) * tilt, smoothstep(...WIRES.show, z)], bare: !earth, satellite: sat, photo, light: sun, sunlit: this.light_ ? 1 : 0, lamps: 1 - smoothstep(...NIGHT.lamps as [number, number], z), night: home.id === "moon" ? LIGHT.earthshine * this.earthPhase() : LIGHT.night,
 			sky: high && this.gpu.hasSpace ? this.alone(this.space.view(eye, home, photo, !!tiles && ground.length > 0 && !this.picked.missing, earth ? Math.max(smoothstep(SPACE_FROM, SPACE_FROM * 10, eye.alt), stars) : 1, this.light_), spread) : null, rise: this.rise, clearance } };
 	}
 
@@ -557,6 +566,6 @@ export class Globe {
 		return out;
 	}
 	destroy(): void {
-		this.dead = true; cancelAnimationFrame(this.raf); clearTimeout(this.rest); clearTimeout(this.clock); this.stopFlight(); this.watch.disconnect(); this.input.destroy(); this.models?.destroy(); for (const o of this.solids) o.mesh.destroy(); this.solids.clear(); for (const s of this.sites.values()) s.tiles?.destroy(); for (const t of ["pointerdown", "pointermove", "pointerup", "wheel", "dblclick", "keydown"]) this.el.removeEventListener(t, this.use, { capture: true }); this.gpu.destroy(); this.canvas.remove(); this.text.remove();
+		this.dead = true; cancelAnimationFrame(this.raf); clearTimeout(this.rest); clearTimeout(this.clock); this.stopFlight(); this.watch.disconnect(); this.input.destroy(); this.models?.destroy(); for (const o of this.solids) o.mesh.destroy(); this.solids.clear(); this.swarm_?.destroy(); for (const s of this.sites.values()) s.tiles?.destroy(); for (const t of ["pointerdown", "pointermove", "pointerup", "wheel", "dblclick", "keydown"]) this.el.removeEventListener(t, this.use, { capture: true }); this.gpu.destroy(); this.canvas.remove(); this.text.remove();
 	}
 }

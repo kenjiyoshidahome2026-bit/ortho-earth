@@ -34,7 +34,9 @@ try {
 	buildPick($("picked"), globe, words, lang, !src);
 	const tell = buildFacts($("facts"), globe, names, words, lang);
 	const close = buildSettings($("gear"), $("settings") as HTMLDialogElement, $("options"), $("help"), globe, recent, !!sources.satellite, words, lang, () => $("globe").focus({ preventScroll: true })), mark = buildBodies($("bodies"), names, id => { close(); if (id === globe.body) tell(id); void globe.goTo(id); });
-	buildCard($("touched"), globe, lang); buildDrop($("files"), globe, lang, say, () => close());
+	buildCard($("touched"), globe, lang); const openCloud = buildDrop($("files"), globe, lang, say, () => close());
+	// 点群（?copc=<URL>&copcattr=<出典>）
+	if (q.get("copc")) { const u = new URL(q.get("copc")!, location.href); if (u.protocol === "https:" || u.origin === location.origin) void openCloud(u.href, q.get("copcattr")?.slice(0, 200) || (u.host === location.host ? undefined : u.host), !!at); else say("only https URLs can be opened"); }
 	// メルカトルのタイル（?xyz= ・?pmtiles= ・?cog=）。視点が URL に無ければ、範囲へ寄る
 	if (q.has("xyz") || q.has("pmtiles") || q.has("cog")) void import("../drop/tiles.ts").then(k => k.fromQuery(q)).then(m => { if (!m) return; globe.setMercator(m); const v = !at && fitTiles(m, innerWidth, innerHeight); if (v) globe.jumpTo({ ...v, pitch: 0, bearing: 0 }); }).catch((e: Error) => say(`${lang === "ja" ? "タイルを開けませんでした" : "Could not open the tiles"}: ${e.message}`));
 	// 保存とオフライン（save/）は、使う人だけが読む。保存した物が在る＝Service Worker が付いている時だけ、開いた時にも読む

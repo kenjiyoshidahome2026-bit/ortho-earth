@@ -55,7 +55,7 @@ shadow.ts  影の絵の範囲
 models.ts  建物ごとの細かい形（LoD3）を選んで読み、タイルの棟と入れ替える（glb.ts＝GLB の読み方・footprint.ts＝外形の内外）
 style.ts   色と太さ               sources.ts  束の置き場
 maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts GeoJSON の層 / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
-drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く / track.ts 時刻の付いた軌跡 / play.ts 軌跡を描いて時計を操る / solid.ts 模型（GLB・glTF）を読む（draco.ts 圧縮を解く） / turn.ts 向きの計算
+drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く / track.ts 時刻の付いた軌跡 / play.ts 軌跡を描いて時計を操る / solid.ts 模型（GLB・glTF）を読む（draco.ts 圧縮を解く） / turn.ts 向きの計算 / cloud.ts 点群を読む（worker の中。crs.ts 座標系 / octree.ts 八分木 / unzip.ts ZIP の中 / laz.ts 圧縮を解く） / swarm.ts 点群のどこを描くかを選ぶ（頁の側）
 save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
 ```
 
@@ -110,8 +110,6 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 面の境をまたぐ大きい地物は、タイルの周りに切ってから描く（`src/clip.ts`）。
 - 地物が自分で持つ色（GeoJSON の simplestyle＝`fill`・`fill-opacity`・`stroke`・`stroke-opacity`・`stroke-width`・`marker-color`。KML の Style も同じ名前で届く）で描く。無い地物は既定の色。引いた時の間引いた形にも、この 6 つの属性だけは残す。
 - 押した地物は青い印で囲み、属性の札を出す（`globe.pick` → 知らせは `feature`）。点・線・面の順に選び、建物より先。ファイルを読み直して当てるのは押した時だけ＝押さない間の負荷は無い。`?over=` のタイルは対象外。
-- まだ無い物：点群。
-
 ### 高さの押し出しと模型
 
 - 高さの属性（`height`・`building:levels` など、v2 と同じ名前）を持つ面は立体にする（`src/extrude.ts`）。色は地物の色、無ければ高さで変わる v2 の色。押すと屋根の高さで囲む。面の大きさの真ん中の値が 500 m 未満なら地面に立て、下に重なる地図の建物を隠す。それより大きければ（県・国など）2,000 m の平らな台に載せる。
@@ -119,6 +117,16 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - 模型（`.glb`・1 つで完結した `.gltf`）は、位置を持っていればその場所に、無ければ落とした所の地面に置く（`drop/solid.ts`）。meshopt と Draco の圧縮を解く。開けるのは 1 つ。
 - CZML の模型は軌跡の位置と向きで動く。
 - v2 に在って、まだ無い物：置いた模型を動かす・回す取っ手、模型の中の動き（animation）、KTX2 の絵（色だけで出る）、模型を押して選ぶこと。
+
+### 点群
+
+- LAS・LAZ・COPC（`.copc.laz`）と、それが入った ZIP を落とすか、頁の URL に `?copc=https://…`（`&copcattr=` は出典）を付ける。開けるのは 1 つ。選び方と上限は v2 と同じ。
+- COPC は、画面で点の間が 2 px（力の足りない端末は 3 px）より広い所だけ、要る節を範囲で読む（`drop/swarm.ts` が選び、`drop/cloud.ts` が worker で読む）。普通の LAS/LAZ は丸ごと読んで八分木を作る。2,000 万点まで。描くのは一度に 600 万点（同 200 万点）まで。
+- 色：点が持つ色。無ければ高さの色。`?points=height`・`class`（分類）・`intensity`（強さ）で替える。
+- 座標系：`?crs=EPSG:6677` の指定 → ファイルの中の WKT → GeoTIFF のキー。どれも無ければ、平面直角座標の 19 の系のうち、落とした所（ボタンで開いた時は画面の真ん中）から 60 km 以内に来る一番近い系と見なし、その系を知らせに出す。無ければ開かない。
+- 高さ：標高ならそのまま。楕円体からの高さなら、点群の地面の点が地図の地面に合うように、全体を上げ下げする（v2 はジオイドの表で直す）。
+- 描くのは `src/gpu.ts` の `POINT`：画面に向いた円。地図の建物には隠れる。影は落とさない。
+- v2 に在って、まだ無い物：読んだ節の端末への控え・地面の色を付けることと地面からの高さの色・点の大きさや濃さの指定。
 
 ### メルカトルのタイル
 
