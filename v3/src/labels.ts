@@ -19,7 +19,7 @@ type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 const FONT = "system-ui, sans-serif";
 
 export class Labels {
-	private atlas = new Atlas();
+	private atlas = new Atlas(); private zoom = NaN;
 	/** 前の draw() で字が取った所と、傾けた時の全体の濃さ（線の名前がこれを避けて続きを描く） */
 	boxes: Box[] = []; veil = 1;
 	/** 名前の言語（"ja" など）。その言語の名前が無ければ土地の名前。"local"＝いつも土地の名前 */
@@ -63,9 +63,9 @@ export class Labels {
 		}
 		list.sort((a, b) => a.it.weight - b.it.weight || b.it.alpha - a.it.alpha);
 		const boxes: Box[] = this.boxes = []; this.veil = veil; let fading = false;
-		const pens: (() => void)[] = [];
+		const pens: (() => void)[] = [], zooming = !still && zoom !== this.zoom; this.zoom = zoom;
 		for (const { it, x, y, z } of list) {
-			const size = Math.round((it.size || at(it.style.size, zoom)) * 2) / 2, spot = it.style.dot, dark = dim || !!sun && dot(unit(it.p), sun) < (NIGHT.dusk[0] + NIGHT.dusk[1]) / 2, color = dark ? NIGHT.text : it.style.color, halo = it.style.halo ?? (dark ? NIGHT.halo : "rgba(255,255,255,.9)"), font = `${it.style.italic ? "italic " : ""}${it.style.bold ? 600 : 500} ${size}px ${FONT}`;
+			const size = it.size || at(it.style.size, zoom), spot = it.style.dot, dark = dim || !!sun && dot(unit(it.p), sun) < (NIGHT.dusk[0] + NIGHT.dusk[1]) / 2, color = dark ? NIGHT.text : it.style.color, halo = it.style.halo ?? (dark ? NIGHT.halo : "rgba(255,255,255,.9)"), drawn = zooming ? Math.round(size * 2) / 2 : size, font = `${it.style.italic ? "italic " : ""}${it.style.bold ? 600 : 500} ${drawn}px ${FONT}`;   // 拡大縮小の間だけ、0.5 px 刻みの字を使い回す
 			const w = it.width * size / 2 + 6, h = size / 2 + 5, cx = spot ? x + spot.r + w : x;
 			const box = (slot: number): Box => [spot ? x - spot.r - 2 : x - w, y - h + slot * size, cx + w, y + h + slot * size], free = (b: Box) => !boxes.some(o => o[0] < b[2] && o[2] > b[0] && o[1] < b[3] && o[3] > b[1]);
 			// 国名は前のコマの位置から試す＝動かしても上下に跳ねない
@@ -77,7 +77,7 @@ export class Labels {
 			const alpha = it.alpha * veil, ty = y + it.slot * size, still_ = still || it.x === x && it.y === y; it.x = x; it.y = y;
 			/** 縁取りした字を (x, y) を真ん中に書く */
 			const ink = (g: Ctx, x: number, y: number): void => { g.font = font; g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 3; g.strokeStyle = halo; g.strokeText(it.text, x, y); g.fillStyle = color; g.fillText(it.text, x, y); };
-			const W = Math.ceil((it.width * size + 10) * dpr), H = Math.ceil((size * 1.6 + 8) * dpr), cell = this.atlas.get(`${it.text}|${font}|${color}|${halo}|${dpr}`, W, H, q => { q.scale(dpr, dpr); ink(q, W / 2 / dpr, H / 2 / dpr); });
+			const W = Math.ceil((it.width * drawn + 10) * dpr), H = Math.ceil((drawn * 1.6 + 8) * dpr), cell = this.atlas.get(`${it.text}|${font}|${color}|${halo}|${dpr}`, W, H, q => { q.scale(dpr, dpr); ink(q, W / 2 / dpr, H / 2 / dpr); });
 			pens.push(() => {
 				g.globalAlpha = alpha; if (cell) paste(g, cell, cx, ty, dpr, still_); else ink(g, cx, ty);
 				if (spot) { g.beginPath(); g.arc(x, y, spot.r, 0, 7); g.lineWidth = 3; g.strokeStyle = halo; g.stroke(); g.fillStyle = spot.color; g.fill(); if (spot.ring) { g.strokeStyle = spot.ring; g.lineWidth = 1.3; g.stroke(); } }

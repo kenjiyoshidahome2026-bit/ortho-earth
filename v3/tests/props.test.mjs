@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cellOf, lonLatToNest, lonLatToXYF } from "equaltiles";
-import { buildBuildings } from "../src/buildings.ts";
+import { CHUNK, buildBuildings } from "../src/buildings.ts";
 import { Data, Heights } from "../src/data.ts";
 import { GRID, GROUND_STRIDE, TEX, tileCenter } from "../src/ground.ts";
 import { ROUND, buildLines, thin } from "../src/lines.ts";
@@ -70,4 +70,14 @@ test("建物：坂の下の側でも、壁は地面より下まで届く。足�
 	const above = Array.from({ length: v.length / 5 }, (_, i) => v[5 * i + 3]);
 	assert.deepEqual(above.slice(0, 4).map(h => Math.round(h)), [-4, -12, -12, -4]); assert.deepEqual(above.slice(4), [20, 20, 20, 20]);
 	assert.ok(len(sub([v[5], v[6], v[7]], place(0.6, 0.4, 72))) < 0.01);
+});
+test("建物：升ごとのまとまりは、三角形を漏れなく重なりなく分け、包む球からはみ出さない", async () => {
+	const box = (x, y) => feature(2, { height: 30, ground: 10 }, [x, y, x + 0.01, y, x + 0.01, y + 0.01, x, y + 0.01]), spans = [];
+	const b = await buildBuildings(fake({ buildings: async () => new Map([["buildings", layer(box(0.9, 0.9), box(0.1, 0.1), box(0.92, 0.9), box(0.1, 0.6))]]) }), O, ID, spans);
+	assert.equal(b.chunks.length / CHUNK, 3); let next = 0;
+	for (let i = 0; i < b.chunks.length; i += CHUNK) {
+		const [first, count, x, y, z, r] = b.chunks.subarray(i, i + CHUNK); assert.equal(first, next); next = first + count;
+		for (let k = first; k < next; k++) { const v = b.indices[k] * 5; assert.ok(len(sub([b.vertices[v], b.vertices[v + 1], b.vertices[v + 2]], [x, y, z])) <= r); }
+	}
+	assert.equal(next, b.indices.length); assert.equal(spans.reduce((n, s) => n + s.count, 0), next);
 });
