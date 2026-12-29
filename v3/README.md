@@ -24,6 +24,7 @@ HPX_AUTHALIC=1 node tools/make-coast.mjs --land=<land_polygons.shp> --out=<フ�
 npm test           # 型検査と、画面の要らない検定
 npm run test:gpu   # 本物の WebGPU（Chromium の SwiftShader）で描いて画素を見る。絵は tests/shots/
 npm run test:drop  # ファイルを形式ごとに落として、描けた画素を見る
+npm run test:look  # 配色と表示の入り切りを描いて、画素を見る
 npm run test:kit   # 地図の道具（右クリックの一覧・計測・断面図）を頁で動かす
 npm run test:save  # 組み立てた頁で範囲を保存し、サーバーを止めて開き直す
 ```
@@ -223,6 +224,15 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 - `fill-extrusion` の層を持つ style では、V3 の建物・木・鉄塔をそのまま立てる（style の立体は描かない）。持たない style では、V3 の建物も出さない。`background` の無い style は、V3 の地図の上に重ねる。
 - 面と線は worker が地面の 1 枚の絵に焼き（`src/sheet.ts`）、字は地名と同じ 2D の canvas に描く。書体は V3 の物を使う（`glyphs` は読まない。太さと斜体だけ `text-font` の名前から）。山の形・昼夜・文字の重なりの処理は、いつもの地図と同じ。引いた地球（zoom 3 より外）は、いつもの写真。
 - 描けない層は数えて知らせ、わけを console に出す：`hillshade`・`heatmap`・`color-relief`・`image`/`video` の供給元・`line-pattern`・`line-gradient`。他に、色を塗り替える絵（SDF）・線の上の絵の繰り返し・`global-state`・`mapbox://` も、まだ無い。
+
+## 配色と、表示の入り切り
+
+設定の画面で選ぶ。中身は `src/themes.ts`（色と入り切り）と `src/signs.ts`（道路番号の標識）。色と名前は v2 から。
+
+- 配色：標準・白地図・ダーク・地形図・セピア。URL は `?c=mono`・`dark`・`topo`・`sepia`。タイルの絵は標準の色のまま持ち、描く時に陸・水・緑の割合を見分けて塗り替える（`shaders.ts` の `themed`）＝切り替えてもタイルを作り直さない。標準でない間は、引いた所の衛星の絵を使わない（zoom 3 より引いた地球の写真は、どの配色でも同じ）
+- 入り切り：地名（国境と川の名前も）・道路・鉄道（駅名と索道も）・等高線・道路番号。URL は `?l=place,road,rail,contour,shield`（出す物の並び。無ければ地名・道路・鉄道）
+- 等高線：地面の網の標高から、画素ごとに引く。間隔は 15 m から、1 つ引くごとに倍。4 本ごとに濃い線。傾けても出る
+- 標識：道の束の `ref` から。日本は国道のおにぎりと高速の緑の札だけ（県道は出さない）、他の国は白い札。zoom 13 から
 
 ## 地図の道具（オプション）
 
