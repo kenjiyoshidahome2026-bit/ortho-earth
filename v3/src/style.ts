@@ -80,7 +80,7 @@ export const TREES = { grow: [17.6, 18.2] as const, conifer: [0.82, 0.89, 0.79],
 /** 鉄塔と電線：鉄塔が立つ区間・電線が現れる区間・色・たるみ（径間に対する割合）・電線の太さ（CSS px）・電線の間隔 gap m が fade px より細かく見える遠くでは消す */
 export const WIRES = { from: 16, rise: [16, 16.5] as const, show: [16.5, 17] as const, pylon: [0.64, 0.65, 0.67], wire: "#b0b2b6", sag: 0.035, width: 1.2, gap: 8, fade: [2.5, 9] as const };
 
-export interface PlaceStyle { rank: number; from: number; to: number; size: Stops; color: string; bold?: boolean; /** 点（色と半径 px・ring＝縁の色。無ければ字の縁取りと同じ）。字は点の右に置く */ dot?: { color: string; r: number; ring?: string }; /** 字の縁取り（既定＝白） */ halo?: string; italic?: boolean; /** 地面の高さに合わせて置き直す */ drape?: boolean; /** 引いた地球の縁では出さない */ world?: boolean }
+export interface PlaceStyle { rank: number; from: number; to: number; size: Stops; color: string; bold?: boolean; /** 字をずらす：[自分の幅・高さの倍, 字の大きさの倍] を横・縦に */ shift?: [number, number, number, number]; /** 点の所の絵（名前は Labels.sprite の）。fit＝字に合わせて伸ばす余白（上右下左 px） */ icon?: { name: string; scale: Stops; at: [number, number, number, number]; fit?: number[] }; /** 点（色と半径 px・ring＝縁の色。無ければ字の縁取りと同じ）。字は点の右に置く */ dot?: { color: string; r: number; ring?: string }; /** 字の縁取り（既定＝白） */ halo?: string; italic?: boolean; /** 地面の高さに合わせて置き直す */ drape?: boolean; /** 引いた地球の縁では出さない */ world?: boolean }
 const INK = "#3b3a40", SOFT = "#5d5a63", MOON_HALO = "rgba(0,0,0,.85)";
 export const PLACES: Record<string, PlaceStyle> = {
 	// 引いた時の地名（Sources.world）。出始めと字の大きさは 1 件ごとに束が持つ（minzoom・size）

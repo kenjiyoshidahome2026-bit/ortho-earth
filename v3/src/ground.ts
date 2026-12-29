@@ -6,6 +6,7 @@ import { clamp, ecef, frameAt, dot, sub, tilePoint, tileSide } from "./math.ts";
 import type { V3 } from "./math.ts";
 import { buildLines } from "./lines.ts";
 import type { Lines } from "./lines.ts";
+import type { Words } from "./sheet.ts";
 import { metersPerPixel } from "./camera.ts";
 import { BARE, GREEN, GREENS, LAKES_TO, LAND, RIVER, RIVERS, SATELLITE, WATER, at } from "./style.ts";
 
@@ -14,7 +15,7 @@ export const TEX = 512, GRID = 64;
 /** 1 頂点＝位置（f32×3・タイルの中心から）＋絵の位置（unorm16×2）＋標高（f32・海は深さ＝色を塗るのは shaders.ts） */
 export const GROUND_STRIDE = 20;
 
-export interface Ground { vertices: ArrayBuffer; picture: ImageBitmap; /** 衛星の絵（引いた段だけ・海だけのタイルには無い） */ photo?: ImageBitmap; /** 重ねるデータの絵（透明の上・何も無いタイルには無い） */ over?: ImageBitmap; /** 読めなかった衛星の絵か、重ねるデータが在る＝後で作り直す */ lost?: boolean; slope: Slope; /** 格子の高さ（m・(GRID+1)²・行＝v） */ heights: Float32Array; min: number; max: number; lines: Lines | null }
+export interface Ground { vertices: ArrayBuffer; picture: ImageBitmap; /** 衛星の絵（引いた段だけ・海だけのタイルには無い） */ photo?: ImageBitmap; /** 重ねるデータの絵（透明の上・何も無いタイルには無い） */ over?: ImageBitmap; /** 読めなかった衛星の絵か、重ねるデータが在る＝後で作り直す */ lost?: boolean; slope: Slope; /** 格子の高さ（m・(GRID+1)²・行＝v） */ heights: Float32Array; min: number; max: number; lines: Lines | null; /** 外の style の字（使っている時だけ） */ words?: Words }
 
 /** 地球の他の星：標高はそのまま（海が無い）・絵は色の束から */
 async function bareGround(data: Data, order: number, npix: number): Promise<Ground> {
@@ -33,7 +34,7 @@ export async function buildGround(data: Data, order: number, npix: number, dpr: 
 	let min = Infinity, max = -Infinity;
 	for (const h of heights) { if (h < min) min = h; if (h > max) max = h; }
 	const vertices = mesh(order, npix, heights, dem);
-	return { vertices, lines: buildLines([layers.get("roads"), layers.get("lines"), layers.get("aerialways")], order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), photo: photo?.image?.transferToImageBitmap(), over: over?.image ?? undefined, lost: photo?.lost || over?.lost, slope: slopeOf(dem, order, npix), heights, min, max };
+	return { words: over?.words?.((u, v) => dem.at(u, v)), vertices, lines: buildLines([layers.get("roads"), layers.get("lines"), layers.get("aerialways")], order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), photo: photo?.image?.transferToImageBitmap(), over: over?.image ?? undefined, lost: photo?.lost || over?.lost, slope: slopeOf(dem, order, npix), heights, min, max };
 }
 
 /** 海の上は 0 m（深さは色だけで見せる）。陸は海面より低くてもそのまま（死海・干拓地） */

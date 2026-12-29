@@ -21,6 +21,7 @@
 		"test:save": "vite build && node tests/make-demo.mjs && node tests/save.mjs"
 	},
 	"dependencies": {
+		"@maplibre/maplibre-gl-style-spec": "^27.7.0",
 		"@maplibre/mlt": "^1.6.1",
 		"@ortho-earth/tile-formats": "^0.2.0",
 		"draco3dgltf": "^1.5.9",

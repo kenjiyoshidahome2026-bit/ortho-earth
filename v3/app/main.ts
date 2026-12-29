@@ -61,6 +61,11 @@ try {
 	if (q.get("g")) { const [lon, lat, heading, scale] = (q.get("at") ?? "").split(",").map(Number); gate(q.get("g")!, u => open.url(u.href, q.get("at") && Math.abs(lon) <= 360 && Math.abs(lat) <= 90 ? { lon, lat, heading: heading || 0, scale: scale > 0 ? scale : 1 } : null, !!at)); }
 	// メルカトルのタイル（?xyz= ・?pmtiles= ・?cog= ・?wms= ・?wmts= ・?iiif=）。視点が URL に無ければ、範囲へ寄る
 	if (["xyz", "pmtiles", "cog", "wms", "wmts", "iiif"].some(k => q.has(k))) void import("../drop/tiles.ts").then(k => k.fromQuery(q)).then(m => { if (!m) return; globe.setMercator(m); const v = !at && fitTiles(m, innerWidth, innerHeight); if (v) globe.jumpTo({ ...v, pitch: 0, bearing: 0 }); }).catch((e: Error) => say(`${lang === "ja" ? "タイルを開けませんでした" : "Could not open the tiles"}: ${e.message}`));
+	// 外の地図の style（?style=<MapLibre の style.json>）
+	if (q.get("style")) void import("../drop/style.ts").then(k => k.fromStyle(q.get("style")!, location.href)).then(({ tiles, skipped, view }) => {
+		globe.setMercator(tiles); if (!at && view) globe.jumpTo({ ...view, pitch: 0, bearing: 0 }); if (!skipped.length) return;
+		console.info(`[style] ${tiles.name}: ${skipped.length} layers are not drawn`, skipped); say(lang === "ja" ? `${tiles.name}：描けない層が ${skipped.length} あります` : `${tiles.name}: ${skipped.length} layers are not drawn`);
+	}).catch((e: Error) => say(`${lang === "ja" ? "地図の style を開けませんでした" : "Could not open the map style"}: ${e.message}`));
 	// 保存とオフライン（save/）は、使う人だけが読む。保存した物が在る＝Service Worker が付いている時だけ、開いた時にも読む
 	if ("serviceWorker" in navigator && "indexedDB" in window) {
 		const keep = () => import("../save/panel.ts").then(m => m.buildSaves($("keep"), $("saves"), globe, sources, finder, lang, close)), label = lang === "ja" ? "オフライン用に保存" : "Save for offline use"; let ready: ReturnType<typeof keep> | null = null;
