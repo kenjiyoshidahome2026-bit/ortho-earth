@@ -4,7 +4,7 @@ import type { Mercator } from "../src/mercator.ts";
 
 const text = (v: unknown): string | undefined => typeof v === "string" && v.trim() ? v.trim() : undefined;
 /** 出典は HTML で書かれていることがある＝字だけにする（worker の中でも使うので DOM は使わない） */
-export const plain = (v: unknown): string | undefined => text(text(v)?.replace(/<[^>]*>/g, "").replace(/&(copy|amp|lt|gt|quot|#39|nbsp);/g, (_, k: string) => ({ copy: "©", amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", nbsp: " " })[k]!).replace(/\s+/g, " "));
+export const plain = (v: unknown): string | undefined => text(text(v)?.split("<").map((p, i) => i ? p.slice(p.indexOf(">") + 1) : p).join("").replace(/&(copy|amp|lt|gt|quot|#39|nbsp);/g, (_, k: string) => ({ copy: "©", amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", nbsp: " " })[k]!).replace(/\s+/g, " "));
 const image = async (b: Uint8Array): Promise<number> => { const im = await createImageBitmap(new Blob([b as BlobPart])), w = im.width; im.close(); return w; };
 
 /** 範囲が壊れている（逆さ・世界の外）か、世界全体なら、無い物とする */
