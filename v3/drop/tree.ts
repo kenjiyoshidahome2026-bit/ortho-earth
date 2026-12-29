@@ -1,7 +1,7 @@
 // 3D Tiles・I3S の木（worker の中）。頁の側（tileset.ts）が選ぶのに要る見出しだけを渡し、頼まれた枝と中身を読む。
 import { along, ecef, toLonLat, unit } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
-import type { Geoid } from "./geoid.ts";
+import type { Geoid } from "../src/geoid.ts";
 import { childIndex, expandUri, indexIn, kidOf, readSubtree, tilingOf, volumeAt } from "./implicit.ts";
 import type { Coord, Tiling } from "./implicit.ts";
 import type { Layer } from "./i3s.ts";

@@ -2,6 +2,7 @@
 import { TERRAINS } from "./bodies.ts";
 import type { Terrain } from "./bodies.ts";
 import type { Overlay } from "./overlay.ts";
+import type { Relief } from "./relief.ts";
 
 /** 出典 1 つ。href・licence＝https の行き先 */
 export interface Credit { text: string; href?: string; licence?: string }
@@ -12,6 +13,8 @@ export interface Sources {
 	coast?: string | null;
 	/** 標高（hpxd）。null＝平らな地球 */
 	dem: string | null;
+	/** 別の標高データ。在る所だけ dem に代える */
+	relief?: Relief | null;
 	/** 地名の点 */
 	places: string | null;
 	/** 建物（buildings・buildings3d）。2 つ目からは「直し」＝同じタイルが在れば丸ごと差し替える */
