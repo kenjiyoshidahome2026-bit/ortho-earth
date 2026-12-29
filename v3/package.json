@@ -12,6 +12,7 @@
 		"dev": "vite",
 		"build": "vite build",
 		"preview": "vite preview",
+		"size": "vite build && node tools/size.mjs --list",
 		"typecheck": "tsc -p .",
 		"demo": "node tests/make-demo.mjs",
 		"test": "npm run typecheck && node --test tests/*.test.mjs",

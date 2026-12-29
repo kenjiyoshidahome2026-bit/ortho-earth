@@ -23,14 +23,16 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm test
       - run: npm run build
-  # 画面を使う検定：本物の頁を Chromium（WebGPU は SwiftShader）で描いて画素を見る。長い 2 本は分けて並べる。japan は外のサーバーを読むので、ここでは走らせない
+      # 起動の時に読むプログラムが、予算（v3/budget.json）を超えていないか
+      - run: node tools/size.mjs
+  # 画面を使う検定：本物の頁を Chromium（WebGPU は SwiftShader）で描いて画素を見る。長い物は分けて並べる（drop は段を 2 組に）。japan は外のサーバーを読むので、ここでは走らせない
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        tests: ["gpu", "drop", "maplibre themes data style relief film edit kit save"]
+        tests: ["gpu", "drop@1/2", "drop@2/2", "maplibre themes data style relief film edit kit save"]
     defaults:
       run:
         working-directory: v3

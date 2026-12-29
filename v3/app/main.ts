@@ -17,7 +17,7 @@ import { buildKit } from "../kit/menu.ts";
 import { idsOf, parseIds, stack } from "../kit/rasters.ts";
 import { buildCard } from "../drop/card.ts";
 import { remote } from "../drop/remote.ts";
-import { buildDrop, fitTiles } from "../drop/zone.ts";
+import type { Openers } from "../drop/zone.ts";
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!, q = new URLSearchParams(location.search), src = q.get("src"), lang = (q.get("lang") ?? navigator.language).split("-")[0];
 const say = (text: string): void => { $("message").textContent = text; $("message").hidden = !text; };
@@ -56,21 +56,26 @@ try {
 	};
 	if (q.get("hud")) hud.set(true, q.get("hud") !== "mini");
 	addEventListener("keydown", e => { if (e.key.toLowerCase() === "h" && !document.body.classList.contains("editing") && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !e.isComposing && !document.querySelector("dialog[open]") && !(e.target as Element).closest?.("input, textarea, select")) hud.set(!hud.on); });
-	const kit = buildKit($("globe"), globe, lang, say, el => start(el, globe.view), () => open);
+	const kit = buildKit($("globe"), globe, lang, say, el => start(el, globe.view), () => open());
 	const close = buildSettings($("gear"), $("settings") as HTMLDialogElement, $("options"), $("help"), globe, recent, hud, kit, !!sources.satellite, words, lang, () => $("globe").focus({ preventScroll: true })), mark = buildBodies($("bodies"), names, id => { close(); if (id === globe.body) tell(id); void globe.goTo(id); });
-	buildCard($("touched"), globe, lang); const open = buildDrop($("files"), globe, lang, say, () => close());
+	buildCard($("touched"), globe, lang);
+	// ファイルを開く口（drop/zone.ts と、その先の読み手）は、使う時に読む：設定を開いた時・ファイルを掴んで来た時・URL や道具が頼んだ時
+	let opened: Promise<Openers> | null = null, built = false; const zone = () => import("../drop/zone.ts"), open = (): Promise<Openers> => opened ??= zone().then(k => { const o = k.buildDrop($("files"), globe, lang, say, () => close()); built = true; return o; }).catch((e: Error) => { opened = null; say(e.message); throw e; });
+	new MutationObserver(() => { if (($("settings") as HTMLDialogElement).open) void open().catch(() => {}); }).observe($("settings"), { attributes: true, attributeFilter: ["open"] });
+	// 読み終わる前に落ちたファイルは、ここで受けて渡す（読んだ後は、口が自分で受ける）
+	for (const type of ["dragenter", "dragover", "drop"] as const) addEventListener(type, e => { if (built || !e.dataTransfer?.types.includes("Files")) return; e.preventDefault(); if (type !== "drop") { void open().catch(() => {}); return; } const files = [...e.dataTransfer.files], p = globe.body === "earth" ? globe.unproject(e.clientX, e.clientY) : null; void open().then(o => o.drop(files, p ? [p[0], p[1]] : undefined), () => {}); });
 	const gate = (spec: string, f: (u: URL) => Promise<void>): void => { try { void f(remote(spec, location.href)); } catch (e) { say((e as Error).message); } };
 	// 点群（?copc=<URL>&copcattr=<出典>）
-	if (q.get("copc")) gate(q.get("copc")!, u => open.cloud(u.href, q.get("copcattr")?.slice(0, 200) || (u.host === location.host ? undefined : u.host), !!at));
+	if (q.get("copc")) gate(q.get("copc")!, u => open().then(o => o.cloud(u.href, q.get("copcattr")?.slice(0, 200) || (u.host === location.host ? undefined : u.host), !!at)));
 	// 3D Tiles（?tiles3d=<tileset.json>）と I3S（?i3s=<SceneServer>）。&t3dh=<m>＝書いてある高さに、そのまま足す（無ければ、楕円体の高さを標高に直す）
-	for (const [k, kind] of [["tiles3d", "3dtiles"], ["i3s", "i3s"]] as const) if (q.get(k)) gate(q.get(k)!, u => open.tree({ tree: u.href, kind, lift: q.get("t3dh") === null ? null : Number(q.get("t3dh")) || 0 }, u.host === location.host ? undefined : u.host, !!at));
+	for (const [k, kind] of [["tiles3d", "3dtiles"], ["i3s", "i3s"]] as const) if (q.get(k)) gate(q.get(k)!, u => open().then(o => o.tree({ tree: u.href, kind, lift: q.get("t3dh") === null ? null : Number(q.get("t3dh")) || 0 }, u.host === location.host ? undefined : u.host, !!at)));
 	// シーン台本（?scene=<.scenes の URL>）
-	if (q.get("scene")) gate(q.get("scene")!, u => open.url(u.href, null, true));
-	if (q.has("edit")) kit.toggle("edit"); else if (q.get("g")) { const [lon, lat, heading, scale] = (q.get("at") ?? "").split(",").map(Number); gate(q.get("g")!, u => open.url(u.href, q.get("at") && Math.abs(lon) <= 360 && Math.abs(lat) <= 90 ? { lon, lat, heading: heading || 0, scale: scale > 0 ? scale : 1 } : null, !!at)); }
+	if (q.get("scene")) gate(q.get("scene")!, u => open().then(o => o.url(u.href, null, true)));
+	if (q.has("edit")) kit.toggle("edit"); else if (q.get("g")) { const [lon, lat, heading, scale] = (q.get("at") ?? "").split(",").map(Number); gate(q.get("g")!, u => open().then(o => o.url(u.href, q.get("at") && Math.abs(lon) <= 360 && Math.abs(lat) <= 90 ? { lon, lat, heading: heading || 0, scale: scale > 0 ? scale : 1 } : null, !!at))); }
 	// 公共の画像タイル（?r=gsi-photo,flood-max。名前は kit/rasters.ts）
 	if (q.get("r")) globe.setMercator(stack(parseIds(q.get("r")), s => words[s] ?? s));
 	// メルカトルのタイル（?xyz= ・?pmtiles= ・?cog= ・?wms= ・?wmts= ・?iiif=）。視点が URL に無ければ、範囲へ寄る
-	if (["xyz", "pmtiles", "cog", "wms", "wmts", "iiif"].some(k => q.has(k))) void import("../drop/tiles.ts").then(k => k.fromQuery(q)).then(m => { if (!m) return; globe.setMercator(m); const v = !at && fitTiles(m, innerWidth, innerHeight); if (v) globe.jumpTo({ ...v, pitch: 0, bearing: 0 }); }).catch((e: Error) => say(`${lang === "ja" ? "タイルを開けませんでした" : "Could not open the tiles"}: ${e.message}`));
+	if (["xyz", "pmtiles", "cog", "wms", "wmts", "iiif"].some(k => q.has(k))) void import("../drop/tiles.ts").then(k => k.fromQuery(q)).then(async m => { if (!m) return; globe.setMercator(m); const v = !at && (await zone()).fitTiles(m, innerWidth, innerHeight); if (v) globe.jumpTo({ ...v, pitch: 0, bearing: 0 }); }).catch((e: Error) => say(`${lang === "ja" ? "タイルを開けませんでした" : "Could not open the tiles"}: ${e.message}`));
 	// 外の地図の style（?style=<MapLibre の style.json>）
 	if (q.get("style")) void import("../drop/style.ts").then(k => k.fromStyle(q.get("style")!, location.href)).then(({ tiles, skipped, view }) => {
 		globe.setMercator(tiles); if (!at && view) globe.jumpTo({ ...view, pitch: 0, bearing: 0 }); if (!skipped.length) return;
