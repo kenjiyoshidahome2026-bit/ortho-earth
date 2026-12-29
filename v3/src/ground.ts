@@ -29,12 +29,13 @@ async function bareGround(data: Data, order: number, npix: number): Promise<Grou
 }
 export async function buildGround(data: Data, order: number, npix: number, dpr: number, satellite = true, overlays: Overlays | null = null): Promise<Ground> {
 	if (data.bare) return bareGround(data, order, npix);
-	const [layers, dem, photo, over] = await Promise.all([data.layers(order, npix), data.heights(order, npix), satellite && hasPhoto(order, dpr) ? data.photo(order, npix, TEX) : null, overlays?.picture(order, npix, dpr)]);
+	const high = data.heights(order, npix); let slope: Slope | undefined; const slopes = (dem: Heights): Slope => slope ??= slopeOf(dem, order, npix), land: Land = () => high.then(dem => ({ at: (u, v) => dem.at(u, v), slope: slopes(dem) }));
+	const [layers, dem, photo, over] = await Promise.all([data.layers(order, npix), high, satellite && hasPhoto(order, dpr) ? data.photo(order, npix, TEX) : null, overlays?.picture(order, npix, dpr, land)]);
 	const heights = surface(dem, landMask(layers, order, npix));
 	let min = Infinity, max = -Infinity;
 	for (const h of heights) { if (h < min) min = h; if (h > max) max = h; }
 	const vertices = mesh(order, npix, heights, dem);
-	return { words: over?.words?.((u, v) => dem.at(u, v)), vertices, lines: buildLines([layers.get("roads"), layers.get("lines"), layers.get("aerialways")], order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), photo: photo?.image?.transferToImageBitmap(), over: over?.image ?? undefined, lost: photo?.lost || over?.lost, slope: slopeOf(dem, order, npix), heights, min, max };
+	return { words: over?.words?.((u, v) => dem.at(u, v)), vertices, lines: buildLines([layers.get("roads"), layers.get("lines"), layers.get("aerialways")], order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), photo: photo?.image?.transferToImageBitmap(), over: over?.image ?? undefined, lost: photo?.lost || over?.lost, slope: slopes(dem), heights, min, max };
 }
 
 /** 海の上は 0 m（深さは色だけで見せる）。陸は海面より低くてもそのまま（死海・干拓地） */
@@ -144,6 +145,8 @@ function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, d
 
 /** 標高の傾き（東・北へ 1 m ごとの上がり）の絵：half float の組・縁の外に 1 画素ずつ余分に持つ＝引き伸ばしても隣のタイルとつながる。
  *  陰影は描く時に、画素の zoom で濃さを決めて付ける（shaders.ts）＝段の違うタイルの間で濃さが変わらない */
+/** 重ねる絵が使う、このタイルの標高と傾き（使う時にだけ計算する） */
+export type Land = () => Promise<{ at(u: number, v: number): number; slope: Slope }>;
 export interface Slope { /** 1 辺の画素（余分も入れて） */ size: number; data: Uint16Array }
 function slopeOf(dem: Heights, order: number, npix: number): Slope {
 	// TEX の半分まで：標高の画素のまま（512）にすると、引いた時に山がざらつき、メモリーも 3 割ほど増える（2026-12-28 実データで比べた）

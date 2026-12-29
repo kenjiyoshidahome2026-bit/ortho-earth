@@ -239,10 +239,12 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 ### 外の地図の style（`?style=`）
 
 - `?style=<MapLibre の style.json の URL>`（https だけ）で、V3 の地図の代わりにその地図を描く。視点が URL に無ければ、style の `center`・`zoom` へ行く。閉じるボタンか設定の画面で、いつもの地図に戻る。メルカトルのタイルと同じ 1 つの席を使う（同時に 1 つだけ）。
-- 描く層：`background`・`fill`（模様も）・`line`（破線・`line-gap-width`・`line-offset` も）・`circle`・`raster`・`symbol`（点の字と絵・線に沿う字）。供給元：`vector`（TileJSON・`tiles`・`pmtiles://`。MVT と MLT）・`raster`・`geojson`。式と古い書き方は、MapLibre の本家の評価器（`@maplibre/maplibre-gl-style-spec`）で読む。
+- 描く層：`background`・`fill`（模様も）・`line`（破線・`line-gap-width`・`line-offset` も）・`circle`・`raster`・`symbol`（点の字と絵・線に沿う字。色を塗り替える絵＝SDF も）・`hillshade`・`color-relief`・`heatmap`。`line-pattern` と `line-gradient` も引く。供給元：`vector`（TileJSON・`tiles`・`pmtiles://`。MVT と MLT）・`raster`・`geojson`。式と古い書き方は、MapLibre の本家の評価器（`@maplibre/maplibre-gl-style-spec`）で読む。
 - `fill-extrusion` の層を持つ style では、V3 の建物・木・鉄塔をそのまま立てる（style の立体は描かない）。持たない style では、V3 の建物も出さない。`background` の無い style は、V3 の地図の上に重ねる。
 - 面と線は worker が地面の 1 枚の絵に焼き（`src/sheet.ts`）、字は地名と同じ 2D の canvas に描く。書体は V3 の物を使う（`glyphs` は読まない。太さと斜体だけ `text-font` の名前から）。山の形・昼夜・文字の重なりの処理は、いつもの地図と同じ。引いた地球（zoom 3 より外）は、いつもの写真。
-- 描けない層は数えて知らせ、わけを console に出す：`hillshade`・`heatmap`・`color-relief`・`image`/`video` の供給元・`line-pattern`・`line-gradient`。他に、色を塗り替える絵（SDF）・線の上の絵の繰り返し・`global-state`・`mapbox://` も、まだ無い。
+- 陰影（`hillshade`）と標高の色（`color-relief`）は、V3 が地面に使っている標高から作る（`src/shading.ts`。式は v2 と同じ）＝style の標高タイルは取りに行かない。別の標高を使うなら `?dem=` を足す。`hillshade-illumination-anchor` は見ず、いつも北が上の向き。
+- 混み具合（`heatmap`）は地面の絵に焼く＝地形に沿い、半径は絵の段ごとの px。v2 と MapLibre は画面で足す。
+- 描けない層は数えて知らせ、わけを console に出す：`image`/`video` の供給元など。他に、線の上の絵の繰り返し・`global-state`・`mapbox://` も、まだ無い。
 
 ## 配色と、表示の入り切り
 

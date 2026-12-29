@@ -6,6 +6,7 @@ import type { Eye } from "./camera.ts";
 import { A, F, dot, ecef, len, smoothstep, sub, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
 import { BUILDINGS, HALO, LABEL_TILT_FADE, NIGHT, PLACES, SIGHT, at } from "./style.ts";
+import { tinted } from "./shading.ts";
 import type { Sprite } from "./sheet.ts";
 import type { Sight } from "./sight.ts";
 import type { PlaceStyle } from "./style.ts";
@@ -26,6 +27,15 @@ export class Labels {
 	boxes: Box[] = []; veil = 1;
 	/** 外の style の絵 */
 	sprite: { image: ImageBitmap; index: Sprite["index"] } | null = null;
+	private inked = new WeakMap<object, Map<string, OffscreenCanvas>>();
+	/** 絵の元と、その中の場所。形だけの絵は、色を付けた物を 1 度だけ作る */
+	private picture(p: Sprite["index"][string], { name, tint }: NonNullable<PlaceStyle["icon"]>, k: number): [CanvasImageSource, number, number, number, number] {
+		const { image } = this.sprite!; if (!tint) return [image, p.x, p.y, p.width, p.height]; let all = this.inked.get(image); if (!all) this.inked.set(image, all = new Map()); const wide = Math.round(tint.wide / Math.max(k, 0.05) * 4) / 4, id = [name, tint.color, tint.halo, wide].join("|"); let cv = all.get(id);
+		if (!cv) {   // 2 倍に伸ばしてから縁を決める＝縁が滑らか
+			const w = p.width * 2, h = p.height * 2, g = (cv = new OffscreenCanvas(w, h)).getContext("2d", { willReadFrequently: true })!, rgb = (s: string): number[] => { const v = (s.match(/[\d.]+/g) ?? []).map(Number); return [v[0] / 255, v[1] / 255, v[2] / 255, v[3] ?? 1]; }; g.drawImage(image, p.x, p.y, p.width, p.height, 0, 0, w, h); const d = g.getImageData(0, 0, w, h); g.putImageData(new ImageData(tinted(d.data, rgb(tint.color), rgb(tint.halo), wide), w, h), 0, 0); if (all.size > 500) all.clear(); all.set(id, cv);
+		}
+		return [cv, 0, 0, cv.width, cv.height];
+	}
 	/** 名前の言語（"ja" など）。その言語の名前が無ければ土地の名前。"local"＝いつも土地の名前 */
 	lang: string;
 	private byTile = new WeakMap<Place[], Item[]>(); private byKey = new Map<string, WeakRef<Item>>(); private frame = 0; private last = 0;
@@ -86,7 +96,7 @@ export class Labels {
 			const ink = (g: Ctx, x: number, y: number): void => { g.font = font; g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 3; it.rows.forEach((t, i) => { const v = y + (i * 1.2 - tall / 2) * drawn; g.strokeStyle = halo; g.strokeText(t, x, v); g.fillStyle = color; g.fillText(t, x, v); }); };
 			const W = Math.ceil((it.width * drawn + 10) * dpr), H = Math.ceil((drawn * (1.6 + tall) + 8) * dpr), cell = !it.text ? null : this.atlas.get(`${it.text}|${font}|${color}|${halo}|${dpr}`, W, H, q => { q.scale(dpr, dpr); ink(q, W / 2 / dpr, H / 2 / dpr); });
 			pens.push(() => {
-				g.globalAlpha = alpha; if (art && pic) g.drawImage(this.sprite!.image, pic.x, pic.y, pic.width, pic.height, art[0], art[1], art[2] - art[0], art[3] - art[1]); if (!it.text) return; if (cell) paste(g, cell, cx, ty, dpr, still_); else ink(g, cx, ty);
+				g.globalAlpha = alpha; if (art && pic) g.drawImage(...this.picture(pic, icon!, k), art[0], art[1], art[2] - art[0], art[3] - art[1]); if (!it.text) return; if (cell) paste(g, cell, cx, ty, dpr, still_); else ink(g, cx, ty);
 				if (spot) { g.beginPath(); g.arc(x, y, spot.r, 0, 7); g.lineWidth = 3; g.strokeStyle = halo; g.stroke(); g.fillStyle = spot.color; g.fill(); if (spot.ring) { g.strokeStyle = spot.ring; g.lineWidth = 1.3; g.stroke(); } }
 			});
 		}
