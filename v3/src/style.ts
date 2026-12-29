@@ -63,6 +63,9 @@ export const LAKES_TO = 7;
 export const MODELS3 = { from: 17, range: 800, max: 24, bytes: 48e6, triangles: 1.5e6 };
 export const BUILDINGS = { from: 16, rise: [16, 17] as const, tall: 150, range: 5, maxTiles: 60, /** 一番高い棟（m）＝選ぶ時に、どのタイルを調べるか */ highest: 900, defaultHeight: 10, /** 立つ前の足形を、何 m 手前の物として地面と比べるか */ lift: 3 };
 
+/** 影：濃さと色・太陽の高さがこの間（度）で現れる・傾けた時に遠くの 1 枚が延びる割合（注視点までの距離の倍）・範囲の余り（倍）・範囲に見込む起伏の割合・影の絵の 1 辺（力の足りない端末）・届いた建物の影を足す間隔（ms） */
+export const SHADOW = { alpha: 0.36, color: "#232c48", low: [1, 5] as const, reach: 1.8, spare: 1.2, relief: 0.35, size: 2048, small: 1024, every: 120 };
+
 /** 木：育つ zoom の区間（真上からは出さない）・色（薄めに）・道と水の線の半分の幅（m・ここへは立てない） */
 export const TREES = { grow: [17.6, 18.2] as const, conifer: [0.82, 0.89, 0.79], broadleaf: [0.86, 0.92, 0.82], clear: { highway: 7, major_road: 5, minor_road: 3.5, path: 1.5, rail: 3, river: 6, canal: 4, stream: 2, ditch: 1, drain: 1 } as Record<string, number> };
 /** 鉄塔と電線：鉄塔が立つ区間・電線が現れる区間・色・たるみ（径間に対する割合）・電線の太さ（CSS px）・電線の間隔 gap m が fade px より細かく見える遠くでは消す */

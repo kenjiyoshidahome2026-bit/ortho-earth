@@ -46,12 +46,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #sources[hidden] { display: none; }
 #credit .close { position: absolute; top: 0; right: 0; padding: 0 2px; font-size: 14px; line-height: 1; }
 #credit:has(#sources:not([hidden])) { background-color: rgba(238, 243, 250, .82); }
-/* 設定：地図の変わり方が見えるよう、右に寄せて後ろは薄く暗くするだけ */
+/* 設定：時刻を動かしながら影や昼夜が見えるよう、右に寄せて、板も透かす */
 #gear { position: relative; }
 #gear.changed::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: #d9822b; }
-#settings { box-sizing: border-box; width: min(340px, calc(100vw - 20px)); max-height: calc(100dvh - 20px); margin: calc(10px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) auto auto; overflow: auto; padding: 10px 16px 14px; border: 1px solid var(--border); border-radius: 12px; background: rgba(255, 255, 255, .96); color: var(--ink); font-size: 14px; }
-/* 開いている間は地図を触れない：膜ではっきり沈める（設定の効き目は透けて見える濃さ） */
-#settings::backdrop { background: rgba(10, 16, 30, .42); cursor: default; }
+#settings { box-sizing: border-box; width: min(340px, calc(100vw - 20px)); max-height: calc(100dvh - 20px); margin: calc(10px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) auto auto; overflow: auto; padding: 10px 16px 14px; border: 1px solid var(--border); border-radius: 12px; background: rgba(246, 249, 253, .66); -webkit-backdrop-filter: blur(5px) saturate(1.3); backdrop-filter: blur(5px) saturate(1.3); --dim: #3f4757; color: var(--ink); font-size: 14px; }
+/* 開いている間は地図を触れない＝時刻を動かしても位置は変わらない。後ろは暗くしない（影の動きをそのまま見せる） */
+#settings::backdrop { background: none; cursor: default; }
 #settings [hidden] { display: none !important; }
 #settings header { display: flex; align-items: center; justify-content: space-between; }
 #settings h2 { margin: 0; font-size: 15px; }
@@ -69,7 +69,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: non
 #settings .when input[type="date"] { grid-column: 1 / -1; }
 #settings .when input[type="range"] { width: 100%; height: 32px; margin: 0; accent-color: #3d6fd1; cursor: pointer; }
 #settings .when output { min-width: 3em; text-align: end; font-weight: 600; font-variant-numeric: tabular-nums; }
-#settings [role="switch"] { appearance: none; flex: none; position: relative; width: 42px; height: 25px; margin: 0; border-radius: 13px; background: #b4bccb; cursor: pointer; transition: background .15s; }
+#settings [role="switch"] { appearance: none; flex: none; position: relative; width: 42px; height: 25px; margin: 0; border-radius: 13px; background: #808a9e; cursor: pointer; transition: background .15s; }
 #settings [role="switch"]::after { content: ""; position: absolute; top: 3px; inset-inline-start: 3px; width: 19px; height: 19px; border-radius: 50%; background: #fff; transition: inset-inline-start .15s; }
 #settings [role="switch"]:checked { background: #3d6fd1; }
 #settings [role="switch"]:checked::after { inset-inline-start: 20px; }

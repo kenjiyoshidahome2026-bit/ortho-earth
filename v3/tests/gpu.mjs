@@ -28,6 +28,10 @@ try {
 	const veiled = async (what, [top, bottom], least) => { const part = await page.evaluate(async ([a, b, least]) => {
 		const read = () => { const { width: w, height: h } = last; return last.getContext("2d").getImageData(0, Math.round(h * a), w, Math.round(h * (b - a))).data; }, on = read(); globe.setClouds(false); await window.shot(null); const off = read(); let n = 0;
 		for (let i = 0; i < on.length; i += 4) if (on[i] - off[i] > least) n++; globe.setClouds(true); return n / (on.length / 4); }, [top, bottom, least]); assert.ok(part > 0.05 && part < 0.99, `${what}: ${(part * 100).toFixed(1)}% is brighter`); };
+	// 太陽光を切った絵と比べて、暗い所が在る。止まっていれば影の絵は描き直さない
+	const shaded = async what => { const part = await page.evaluate(async () => {
+		await window.shot(null); const read = () => last.getContext("2d").getImageData(0, 0, last.width, last.height).data, on = read(), { range, at } = globe.gpu.sun; await window.shot(null); const kept = range && globe.gpu.sun.range === range && globe.gpu.sun.at === at;
+		globe.setLight(false); await window.shot(null); const off = read(); let n = 0; for (let i = 0; i < on.length; i += 4) if (off[i] - on[i] > 25) n++; globe.setLight(true); return [n / (on.length / 4), kept]; }); assert.ok(part[0] > 0.03 && part[0] < 0.9, `${what}: ${(part[0] * 100).toFixed(1)}% is in shadow`); assert.ok(part[1], "the shadow map is reused"); };
 	const only = process.argv[3]?.split(","), cases = {
 		globe: [{ lon: 137, lat: 30, zoom: 2.3, pitch: 0, bearing: 0 }, async () => { const c = await px(8, 8); assert.ok(c[2] < 80, `space is dark: ${c}`); const s = await px(600, 330); assert.ok(s[2] > s[0] + 20, `the Pacific is blue: ${s}`); }],
 		lakes: [{ lon: -87, lat: 44, zoom: 4.2, pitch: 0, bearing: 0 }, async () => { const p = await page.evaluate(() => window.globe.project([-87, 43.3])), c = await px(Math.round(p[0]), Math.round(p[1])); assert.ok(c[2] > c[0] + 15, `Lake Michigan is water: ${c}`); }],
@@ -56,6 +60,11 @@ try {
 		cloudsnight: [{ lon: 137, lat: 36, zoom: 4.2, pitch: 0, bearing: 0 }, null, { clouds: true, hour: 12 }],
 		cloudsclose: [{ lon: 152, lat: 38, zoom: 9.5, pitch: 50, bearing: 0 }, () => veiled("clouds up close", [0, 1], 12), { clouds: true }],
 		cloudsky: [{ lon: 152, lat: 38, zoom: 13.5, pitch: 80, bearing: 60 }, () => veiled("clouds in the sky", [0, 0.25], 8), { clouds: true }],
+		// 影：冬至の頃の朝・昼・夕（日本時間 10・12・14 時）。向きが時刻で変わる
+		shadowam: [{ lon: clon, lat: clat, zoom: 17.2, pitch: 50, bearing: 10 }, () => shaded("morning"), { hour: 1 }],
+		shadownoon: [{ lon: clon, lat: clat, zoom: 17.2, pitch: 50, bearing: 10 }, () => shaded("noon"), { hour: 3 }],
+		shadowpm: [{ lon: clon, lat: clat, zoom: 17.2, pitch: 50, bearing: 10 }, () => shaded("afternoon"), { hour: 5 }],
+		shadowplan: [{ lon: clon, lat: clat, zoom: 16.8, pitch: 0, bearing: 0 }, () => shaded("from above"), { hour: 5 }],
 		plan: [{ lon: clon - 400 / 90400, lat: clat + 1150 / 111000, zoom: 17.6, pitch: 0, bearing: 0 }],
 		// 地図の夜（日本の 21 時）。読める明るさは残す
 		nightcity: [{ lon: clon, lat: clat, zoom: 16.4, pitch: 58, bearing: 30 }, async () => { const c = await px(480, 600); assert.ok(c[0] + c[1] + c[2] < 420, `the city is dark: ${c}`); }, { hour: 12 }],
