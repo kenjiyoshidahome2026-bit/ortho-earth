@@ -10,8 +10,8 @@ export type Words = (text: string, ...fill: (string | number)[]) => string;
 const q = new URLSearchParams(location.search);
 export const lang = (q.get("lang") ?? navigator.language).split("-")[0].toLowerCase();
 /** public/pages/<file> の言葉の表（言語 → 英語 → 訳）を読む。無い言葉は英語のまま */
-async function wordsIn(file: string): Promise<Words> {
-	const all: Record<string, Record<string, string>> = lang === "en"
+async function wordsIn(file: string | null): Promise<Words> {
+	const all: Record<string, Record<string, string>> = !file || lang === "en"
 			? {}
 			: await fetch(asset(`pages/${file}`))
 					.then((r) => (r.ok ? r.json() : {}))
@@ -26,8 +26,8 @@ export interface Page {
 }
 /** 地球全体が、画面の短い方の 4 分の 3 に収まる zoom */
 export const wholeEarth = (): number => 2.4 + Math.log2((0.75 * Math.min(innerWidth, innerHeight)) / 350);
-/** 頁を始める。開けない時は、理由を画面に出す */
-export async function startPage(words: string, options: Partial<PageOptions>, run: (p: Page) => unknown): Promise<void> {
+/** 頁を始める（words＝言葉の表。無ければ、書いた言葉のまま）。開けない時は、理由を画面に出す */
+export async function startPage(words: string | null, options: Partial<PageOptions>, run: (p: Page) => unknown): Promise<void> {
 	document.documentElement.lang = lang;
 	const say = (text: string): void => document.body.append(make("p", { id: "message", role: "alert", textContent: text }));
 	const src = q.get("src");

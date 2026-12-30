@@ -255,6 +255,55 @@ await step(
 		);
 	},
 );
+// 鳥獣の捕獲記録：台帳は小さい作り物で
+await step(
+	"choju",
+	"#11/36.6/138.6",
+	async (page) => {
+		const text = (sel) => page.locator(sel).innerText();
+		await page.waitForFunction(() => window.chojuReady);
+		assert.match(await text("#panel"), /2 件を表示中[\s\S]*イノシシ\s+1[\s\S]*シカ\s+1/);
+		const near = async (name) => (await colors(page, name, [[138.62, 36.62]]))[0];
+		let [r, g, b] = await near("choju");
+		assert.ok(r > 150 && b < 100, `a boar is brown: ${[r, g, b]}`);
+		assert.match(await hover(page, [138.62, 36.62]), /イノシシ 2024\/12\/07 15:10[\s\S]*群馬県草津町[\s\S]*廃棄/);
+		assert.match(await hover(page, [138.55, 36.56]), /作り物の森 鳥獣保護区[\s\S]*県指定/, "the protected area under the pointer");
+		const [x, y] = await page.evaluate(() => globe.project([138.62, 36.62]));
+		await page.mouse.click(x, y);
+		assert.match(await text(".detail"), /イノシシ[\s\S]*体重\s+40 kg[\s\S]*捕獲地点/);
+		await page.keyboard.press("Escape");
+		await page.locator("#panel label", { hasText: "イノシシ" }).click();
+		assert.match(await text("#panel"), /1 件を表示中/);
+		[r, g, b] = await near("choju-off");
+		assert.ok(b > 100, `it goes away with its species: ${[r, g, b]}`);
+	},
+	async (page) => {
+		const head = "hkk_tm,市区町村コード,緯度,経度,座標の出所,獣種,利用区分,estimate_length,estimate_weight,receipt_no,hkk_user_id",
+			ring = [
+				[138.5, 36.5],
+				[138.6, 36.5],
+				[138.6, 36.6],
+				[138.5, 36.6],
+				[138.5, 36.5],
+			],
+			files = {
+				"captures.csv": `\uFEFF${head}\n2024-12-07 15:10:47,10426,36.62,138.62,捕獲地点,イノシシ,廃棄（埋設・焼却）,,40,r1,\n2025-01-08 09:00:00,10426,36.65,138.7,送信位置,シカ,ジビエ（施設搬入）,,,r2,\n`,
+				"munis.csv": "\uFEFF市区町村コード,都道府県,市区町村名\n10426,群馬県,群馬県草津町\n",
+				"hogoku.geojson": JSON.stringify({
+					type: "FeatureCollection",
+					features: [
+						{
+							type: "Feature",
+							properties: { n: "作り物の森", p: 10, a: 2, k: 1, d0: "2010-11-01", d1: "2030-10-31", y: 2015 },
+							geometry: { type: "Polygon", coordinates: [ring] },
+						},
+					],
+				}),
+			};
+		await page.route("**/japan/choju/*", (r) => r.fulfill({ body: files[new URL(r.request().url()).pathname.split("/").pop()] }));
+	},
+);
+
 // 温泉：台帳は小さい作り物で
 await step(
 	"onsen",

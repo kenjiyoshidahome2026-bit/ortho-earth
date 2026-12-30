@@ -275,6 +275,7 @@ V2 の頁（`apps/`）を V3 へ移した物。`<名前>.html` を `v3/` の直�
 | `/v3/parks` | `/japan/parks`・`/globe/parks` | 国立公園。日本 35 とアメリカ合衆国 63 を 1 つの頁に（`?in=jp\|us`・`?p=<id>`）。写真の一覧・検索・並べ替え・公園の札・Wikipedia。地種区分（10 MB）と他の NPS ユニットは、押した時だけ読む。区域と台帳は v2 と同じ ortho-data から。言葉は `node tools/make-parks.mjs` |
 | `/v3/terrain` | `/globe/physical`・`/japan/terrain` | 地形。世界 約 1,000 件と日本 約 1,500 件を 1 つの頁に（`?in=world\|jp`・`?q=<Wikidata の番号>`）。山脈と海溝の帯・川・湖・海流の矢印・プレート境界・気候区分・順位・高さや長さを比べる図。台帳と形は v2 と同じ ortho-data から。言葉と気候区分の名前は `node tools/make-terrain.mjs` |
 | `/v3/onsen` | `/japan/onsen` | 日本の温泉。温泉 約 5,200 件と温泉郷 100 件を泉質の色で、有名な物ほど遠くから。温泉の札・一覧（温度・pH・湯量・深さの順）・離れた源泉・秘湯の宿・温泉番付（現代と江戸、`?o=<id>`）。台帳は v2 と同じ ortho-data から。言葉と番付は `node tools/make-onsen.mjs` |
+| `/v3/choju` | `/choju/` | 鳥獣の捕獲記録（日本語だけ。どの一覧にも載せない）。獣種か大分類の色・利用区分と捕獲日の絞り込み・市区町村へ飛ぶ（`?m=<コード>`）・鳥獣保護区。台帳は v2 と同じ ortho-data から |
 
 ## Cesium の口（`cesium/`・オプション）
 

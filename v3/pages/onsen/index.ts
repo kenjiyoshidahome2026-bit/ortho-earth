@@ -14,6 +14,7 @@ import type { Page } from "../page.ts";
 import { articleOf, buildReader } from "../wiki.ts";
 import type { Titles } from "../wiki.ts";
 import { onsenName } from "./names.ts";
+import "../rich.css";
 import "./onsen.css";
 
 const DATA = "https://kenjiyoshidahome2026-bit.github.io/ortho-data/japan/onsen.json";
@@ -131,7 +132,7 @@ async function onsen({ globe, t, lang }: Page): Promise<void> {
 		body = make("div"),
 		tip = make("div", { id: "tip", hidden: true }),
 		panel = buildPanel(t("Hot springs of Japan"), t, card, ranks, tabs, body);
-	panel.classList.add("onsen");
+	panel.classList.add("rich", "onsen");
 	document.body.append(tip);
 	body.textContent = t("Loading…");
 
