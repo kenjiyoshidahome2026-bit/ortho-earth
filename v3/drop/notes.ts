@@ -81,6 +81,7 @@ export class Notes {
 	private pen = document.createElement("canvas").getContext("2d")!;
 	private tip = make("div", { id: "tip", hidden: true });
 	private off = new AbortController();
+	private shut: () => void;
 	private said = "";
 	private globe: Globe;
 	private name: string;
@@ -89,7 +90,7 @@ export class Notes {
 		this.globe = globe;
 		this.name = name;
 		this.notes = notes;
-		globe.setDrawing({ draw: (g, still) => this.draw(g, still), hit: (x, y) => this.hit(x, y) });
+		this.shut = globe.addDrawing({ draw: (g, still) => this.draw(g, still), hit: (x, y) => this.hit(x, y) });
 		if (!notes.some((n) => word(n.props["@tip"]))) return;
 		document.body.append(this.tip); // マウスを乗せた時の札。指では、押した時の札に出る
 		addEventListener(
@@ -108,7 +109,7 @@ export class Notes {
 	close(): void {
 		this.off.abort();
 		this.tip.remove();
-		this.globe.setDrawing(null);
+		this.shut();
 		for (const n of this.notes) n.icon?.close();
 		this.notes = [];
 	}

@@ -109,7 +109,7 @@ export interface Extra {
 	veil?: Veil;
 	hit?(x: number, y: number, eye: Eye): Feature | null;
 }
-/** setDrawing に渡す物。draw＝CSS px で描く（still＝動きが止まった仕上げの絵）・hit＝画面の点に在る物 */
+/** addDrawing に渡す物。draw＝CSS px で描く（still＝動きが止まった仕上げの絵）・hit＝画面の点に在る物 */
 export interface Drawing {
 	draw(g: CanvasRenderingContext2D, still: boolean): void;
 	hit?(x: number, y: number): Feature | null;
@@ -395,6 +395,16 @@ export class Globe {
 		this.gpu.dress(this.theme_ && THEMES[this.theme_], this.shown_);
 		this.told();
 	}
+	/** 建物・木・鉄塔を立てるか（地球だけ）。開いたファイルの立体には関わらない */
+	get buildings(): boolean {
+		return this.sites.get("earth")!.tiles!.standing;
+	}
+	setBuildings(on: boolean): void {
+		if (on === this.buildings) return;
+		this.unpick();
+		this.sites.get("earth")!.tiles!.standing = on;
+		this.told();
+	}
 	private use = (): void => useBody(this.site.body);
 	/** 引いた地球の絵へ替わる zoom */
 	private get ball(): [number, number] {
@@ -575,12 +585,17 @@ export class Globe {
 			this.told();
 		}
 	}
-	private drawing: Drawing | null = null;
-	/** 地図の字の上に、毎コマ自分で描く物（時刻で動く軌跡など。地球だけ）。null＝外す */
-	setDrawing(d: Drawing | null): void {
+	private drawings = new Set<Drawing>();
+	/** 地図の字の上に、毎コマ自分で描く物（時刻で動く軌跡など。地球だけ・後の物ほど上）を足す。戻り値＝外す */
+	addDrawing(d: Drawing): () => void {
 		this.unpick();
-		this.drawing = d;
+		this.drawings.add(d);
 		this.wake();
+		return () => {
+			if (!this.drawings.delete(d) || this.dead) return;
+			this.unpick();
+			this.wake();
+		};
 	}
 	/** 時刻を決めずに、実時間で追っているか */
 	get live(): boolean {
@@ -711,6 +726,7 @@ export class Globe {
 				if (this.satellite_ !== lead.satellite_) this.setSatellite(lead.satellite_);
 				if (this.clouds_ !== lead.clouds_) this.setClouds(lead.clouds_);
 				if (this.windows_ !== lead.windows_) this.setWindows(lead.windows_);
+				this.setBuildings(lead.buildings);
 				if (this.polish !== lead.polish) this.setFinish(lead.polish);
 				if (this.lite !== lead.lite) this.setLite(lead.lite);
 				if (this.local_ !== lead.local_) this.setLocal(lead.local_);
@@ -1571,7 +1587,12 @@ export class Globe {
 				const f = e.hit?.(x, y, this.cam.eye());
 				if (f) return f;
 			}
-		const own = this.body === "earth" && (this.drawing?.hit?.(x, y) ?? (this.overlays_ ? await this.swarm_?.hit?.(x, y) : null));
+		if (this.body === "earth")
+			for (const d of [...this.drawings].reverse()) {
+				const f = d.hit?.(x, y);
+				if (f) return f;
+			}
+		const own = this.body === "earth" && this.overlays_ ? await this.swarm_?.hit?.(x, y) : null;
 		if (own) return own;
 		if (
 			(!this.local_ && !this.sheets.size && !this.overlayNames.length && this.mercator_?.type !== "vector") ||
@@ -2041,7 +2062,7 @@ export class Globe {
 		const { home, tiles } = this,
 			earth = home === EARTH;
 		this.space.place(home.id, this.time);
-		if (earth) this.drawing?.step?.(this.time);
+		if (earth) for (const d of this.drawings) d.step?.(this.time);
 		// 地図の夜は、空に恒星が出る。引いた時と同じ支度が要る
 		const sun = home.id === "sun" ? ([0, 0, 1] as V3) : unit(this.space.find("sun").at),
 			low = dot(sun, unit(eye.pos)),
@@ -2239,12 +2260,13 @@ export class Globe {
 				shown,
 				theme,
 			);
-		if (this.drawing && this.home === EARTH) {
-			g.save();
-			g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-			this.drawing.draw(g, still);
-			g.restore();
-		}
+		if (this.home === EARTH)
+			for (const d of this.drawings) {
+				g.save();
+				g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+				d.draw(g, still);
+				g.restore();
+			}
 		this.skyNames(g, eye, scene);
 		return a || b;
 	}

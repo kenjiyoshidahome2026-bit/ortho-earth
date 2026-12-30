@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "vite";
 import { chromium } from "playwright";
+import { png } from "./make-tiles.mjs";
 const only = process.argv.slice(2).flatMap((a) => a.split(",")),
 	server = await (await createServer({ root: new URL("..", import.meta.url).pathname, logLevel: "error", server: { port: 0 } })).listen();
 mkdirSync(new URL("shots/", import.meta.url), { recursive: true });
@@ -442,6 +443,92 @@ try {
 		await page.evaluate(() => t3.remove());
 		await shot("three-off", near);
 		assert.ok((await see(138, 36, 60).catch(() => [[0, 255, 0]]))[0][1] > 60, "gone");
+	});
+	await step("focus", async () => {
+		const box = [136, 34, 140, 38];
+		await page.evaluate(async ([w, s, e, n]) => {
+			const { focusOn } = await import("/data/focus.ts");
+			window.f = focusOn(globe);
+			window.sq = { type: "Polygon", coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] }; // prettier-ignore
+		}, box);
+		await shot("focus-none");
+		const lum = (c) => c[0] + c[1] + c[2],
+			spots = [
+				[138, 35.5],
+				[142, 36],
+			],
+			before = await Promise.all(spots.map(pixel));
+		const b = await page.evaluate(() => {
+			f.outline(sq, { color: "#f00", width: 6 });
+			return f.spotlight(sq);
+		});
+		assert.deepEqual(b, box);
+		await shot("focus");
+		const after = await Promise.all(spots.map(pixel));
+		assert.ok(Math.abs(lum(after[0]) - lum(before[0])) < 12, `inside stays: ${before[0]} ${after[0]}`);
+		assert.ok(lum(after[1]) < lum(before[1]) * 0.6, `outside is dimmed: ${before[1]} ${after[1]}`);
+		red(await pixel([136, 36]), "edge");
+		// 引いた地球と、平らな地図でも
+		const far = { lon: 138, lat: 36, zoom: 2, bearing: 0, pitch: 0 };
+		await shot("focus-far", far);
+		red(await pixel([136, 36]), "edge, far");
+		await shot("focus-behind", { ...far, lon: -40, lat: -30 });
+		await page.evaluate(() => globe.setFlat(true, true));
+		await shot("focus-flat", far);
+		red(await pixel([136, 36]), "edge, flat");
+		await page.evaluate(() => globe.setFlat(false, true));
+		await page.evaluate(() => f.remove());
+		await shot("focus-off");
+		assert.ok(Math.abs(lum(await pixel(spots[1])) - lum(before[1])) < 12, "gone");
+	});
+	await step("pictures", async () => {
+		await page.context().route("**/pic/*/*/*/*.png", (r) => {
+			const c = { red: [255, 0, 0, 255], blue: [0, 0, 255, 255] }[r.request().url().split("/pic/")[1].split("/")[0]];
+			return r.fulfill({ contentType: "image/png", body: png(() => c) });
+		});
+		const lay = (f) => page.evaluate(f);
+		await lay(async () => {
+			const { pictures } = await import("/data/pictures.ts");
+			window.p = pictures(globe);
+			const m = (name) => ({ name, type: "image", url: `/pic/${name}/{z}/{x}/{y}.png`, minZoom: 0, maxZoom: 8, credit: name });
+			p.add("red", m("red"));
+			p.add("blue", m("blue"), { opacity: 0.5 });
+		});
+		const look = async (name) => {
+			await shot(`pictures-${name}`);
+			return pixel([138.3, 35.7]);
+		};
+		let c = await look("both");
+		assert.ok(c[0] > 70 && c[2] > 70 && c[1] < 60, `mixed: ${c}`);
+		await lay(() => p.set("blue", { visible: false }));
+		c = await look("red");
+		assert.ok(c[0] > 150 && c[2] < 60, `red alone: ${c}`);
+		await lay(() => {
+			p.set("blue", { visible: true, opacity: 1 });
+		});
+		c = await look("blue");
+		assert.ok(c[2] > 150 && c[0] < 60, `blue on top: ${c}`);
+		await lay(() => p.order(["blue", "red"]));
+		c = await look("order");
+		assert.ok(c[0] > 150 && c[2] < 60, `red on top: ${c}`);
+		await lay(() => {
+			p.remove("red");
+			p.remove("blue");
+		});
+		await look("off");
+		assert.equal(await lay(() => globe.mercator), null);
+	});
+	await step("buildings", async () => {
+		const count = () => page.evaluate(() => [globe.picked.buildings.length, globe.picked.trees.length]),
+			town = { lon: 139.767, lat: 35.681, zoom: 16.4, bearing: 0, pitch: 58 };
+		await shot("buildings", town);
+		assert.ok((await count())[0] > 0, "standing at first");
+		await page.evaluate(() => globe.setBuildings(false));
+		await shot("buildings-off", town);
+		assert.deepEqual(await count(), [0, 0]);
+		await page.evaluate(() => globe.setBuildings(true));
+		await shot("buildings", town);
+		assert.ok((await count())[0] > 0, "back again");
 	});
 	assert.deepEqual(await page.evaluate(() => errors.map(String)), []);
 } catch (e) {
