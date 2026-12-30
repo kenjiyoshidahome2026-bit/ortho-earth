@@ -92,6 +92,7 @@ export function buildDrop(
 	lang: string,
 	/** 画面の下の知らせ */ say: (text: string) => void,
 	/** 設定の画面を閉じる */ back: () => void,
+	/** 場所の列の無い CSV（国ごとの数字など）を受ける所。無ければ、ほかのファイルと同じに読む */ nations?: (f: File) => void,
 ): Openers {
 	const t = sayIn(lang);
 	const input = make("input", { type: "file", hidden: true }),
@@ -687,7 +688,16 @@ export function buildDrop(
 			} satisfies Ask);
 		});
 	const all = async (files: File[], at?: [number, number]): Promise<void> => {
-		for (const f of files) await read(f, at);
+		for (const f of files) {
+			if (nations && /\.(csv|tsv)$/i.test(f.name)) {
+				const k = await import("../choro/csv.ts");
+				if (!k.placed(k.textOf(await f.slice(0, 1e5).arrayBuffer()))) {
+					nations(f);
+					continue;
+				}
+			}
+			await read(f, at);
+		}
 	}; // 順に読み、最後の 1 つが残る
 	open.onclick = () => input.click();
 	input.onchange = () => {

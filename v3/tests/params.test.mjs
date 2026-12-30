@@ -8,7 +8,7 @@ const root = new URL("..", import.meta.url),
 	text = (p) => readFileSync(new URL(p, root), "utf8");
 test("URL の引数：表の名前は、どれも docs/url.md に説明が在り、説明の在る名前は、どれも表に在る", () => {
 	const doc = text("docs/url.md"),
-		told = new Set([...doc.matchAll(/`[?&]([a-z0-9]+)(?:=[^`]*)?`/g)].map((m) => m[1]));
+		told = new Set([...doc.matchAll(/`[?&]([A-Za-z0-9]+)(?:=[^`]*)?`/g)].map((m) => m[1]));
 	assert.deepEqual(
 		PARAMS.filter((k) => !told.has(k)),
 		[],

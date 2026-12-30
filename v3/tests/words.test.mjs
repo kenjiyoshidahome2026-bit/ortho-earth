@@ -74,6 +74,7 @@ test("頁と道具の言葉：25 言語に、どの言葉も在る", () => {
 	compare("quiz", split("pages/quiz"));
 	compare("geopbf", split("pages/geopbf"));
 	compare("world", split("pages/world"));
+	compare("nations", split("pages/nations"));
 	/** 英語と同じ綴りの言葉は、表に無い */
 	compare("scene", split("pages/scene"), (k) => ["s", "auto", "via $1", "☁ Cloud"].includes(k));
 	/** 街の区・名所の名前は、ローマ字のままの言葉が在る（v2 と同じ） */
