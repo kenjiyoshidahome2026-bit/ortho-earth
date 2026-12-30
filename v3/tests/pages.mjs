@@ -439,6 +439,71 @@ await step(
 	},
 	"&data=https://quakes.test/a.pbf",
 );
+// 世界の国：探す・並べる・大きな旗・地球儀で指す。台帳と旗は作り物
+await step(
+	"world",
+	"",
+	async (page) => {
+		const names = () => page.locator(".nation h2").allInnerTexts();
+		assert.deepEqual(
+			(await names()).map((s) => s.trim()),
+			["FranceG7", "JapanG7"],
+		);
+		await page.getByRole("button", { name: "Population" }).click();
+		assert.match((await names())[0], /Japan/);
+		await page.getByRole("searchbox").fill("paris");
+		await page.waitForFunction(() => document.querySelectorAll(".nation").length === 1);
+		await page.getByRole("searchbox").fill("");
+		await page.waitForFunction(() => document.querySelectorAll(".nation").length === 2);
+		await page.getByRole("button", { name: "table" }).click();
+		assert.match(await page.locator("tbody tr").first().innerText(), /123,000,000[\s\S]*Tokyo/);
+		await page.getByRole("button", { name: "Show the flag of 'Japan'" }).click();
+		await page.locator(".about", { hasText: "3:2 · 2 colors" }).waitFor();
+		assert.match(page.url(), /open=JP/);
+		await page.locator("#flag .shape").click();
+		await page.waitForFunction(() => world.map()?.then((m) => m.globe.view.lon > 130));
+		assert.equal(await page.locator("#map b").innerText(), "Japan");
+		await page.keyboard.press("Escape");
+		assert.equal(await page.locator("#map").isVisible(), false);
+	},
+	(page) =>
+		page.route("https://kenjiyoshidahome2026-bit.github.io/ortho-data/globe/**", (r) => {
+			const path = new URL(r.request().url()).pathname.split("/globe/")[1],
+				nation = (key, a3, name, capital, coord, people) => ({
+					key,
+					iso: [key, a3, 1],
+					name: { en: name },
+					capital,
+					region: 3,
+					un: "1956-12-18",
+					area: 1000,
+					coord,
+					population: [2025, people],
+				}),
+				files = {
+					"NationDB.json": {
+						items: [nation("JP", "JPN", "Japan", "Q1", [138, 36], 123e6), nation("FR", "FRA", "France", "Q2", [2, 47], 68e6)],
+					},
+					"CityDB.json": {
+						items: [
+							{ qid: "Q1", name: { en: "Tokyo" } },
+							{ qid: "Q2", name: { en: "Paris" } },
+						],
+					},
+					"LanguageDB.json": { items: [] },
+					"CurrencyDB.json": { items: [] },
+					"manifest.json": { files: { "flags/JP.svg": "1", "flags/FR.svg": "1" } },
+				},
+				headers = { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" };
+			return files[path]
+				? r.fulfill({ json: files[path], headers })
+				: r.fulfill({
+						headers,
+						contentType: "image/svg+xml",
+						body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600"><path fill="#fff" d="M0 0h900v600H0z"/><circle fill="#bc002d" cx="450" cy="300" r="180"/></svg>',
+					});
+		}),
+);
 // 世界クイズ：国を押して答える問（日本だけの台帳）と、地形の問。台帳と旗は作り物
 await step(
 	"quiz",
