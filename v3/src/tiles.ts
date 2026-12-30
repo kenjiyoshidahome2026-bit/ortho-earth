@@ -1,4 +1,5 @@
 // タイルの木（基底 12 面の四分木）：見えるタイルを選び、worker に作らせ、GPU の上に置き、古い物から捨てる。
+import { add } from "./missed.ts";
 import { cellOf, lonLatToXYF, nestOf } from "equaltiles";
 import { chartCull } from "./chart.ts";
 import type { Eye } from "./camera.ts";
@@ -110,6 +111,7 @@ export class Workers {
 			w.onmessage = (e: MessageEvent<Answer>) => {
 				const m = e.data,
 					q = this.waits.get(m.id);
+				if (m.missed) add(m.missed);
 				if (!q) return;
 				this.waits.delete(m.id);
 				this.list[at].load--;

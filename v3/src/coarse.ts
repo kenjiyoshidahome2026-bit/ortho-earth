@@ -1,6 +1,7 @@
 // 粗い段の控え：標高と絵（地球の衛星の絵・訪れた他の星の色）の粗いタイルだけを IndexedDB に残し、次に開いた時は通信せずに読む。
 // 引いた地球の絵（昼・夜・雲）などの、頁と一緒に置いた絵も残す（keptPicture）。
 // 起動でいつも要る物だけを持つ＝段の上限が、そのまま大きさの上限（標高は段 3 までの全球で約 115 MB・衛星の絵は段 6 までで約 11 MB。使った所だけが入る）。
+import { missed } from "./missed.ts";
 import type { Bundle } from "equaltiles/reader";
 
 /** 種類ごとの、控える一番細かい段 */
@@ -58,7 +59,7 @@ export async function keptPicture(
 	shelf: Shelf = idb,
 ): Promise<Blob> {
 	const key: Key = [url, mark ?? "", 0, 0],
-		kept = mark && (await shelf.get(key).catch(() => undefined));
+		kept = mark && (await shelf.get(key).catch(missed(undefined, "shelf read")));
 	if (kept) return new Blob([kept as BlobPart]);
 	const r = await fetch(url);
 	if (!r.ok) throw new Error(`HTTP ${r.status} for ${url}`);
@@ -68,7 +69,7 @@ export async function keptPicture(
 			.arrayBuffer()
 			.then((a) => shelf.put(key, new Uint8Array(a)))
 			.then(() => shelf.sweep(url, mark))
-			.catch(() => {});
+			.catch(missed(undefined, "shelf write"));
 	return b;
 }
 /** 束の粗い段を控えから読むようにする。控えが使えない時（プライベートの窓・容量切れ）は、いつも通り通信で読む */
@@ -78,14 +79,14 @@ export function keepCoarse(b: Bundle, url: string, shelf: Shelf = idb, limits = 
 		version = `${c.made ?? ""}-${c.bytes ?? 0}`,
 		read = b.tile.bind(b);
 	if (!c.made) return b; // 版が分からない束は、上げ直しに気付けない
-	void shelf.sweep(url, version).catch(() => {});
+	void shelf.sweep(url, version).catch(missed(undefined, "shelf sweep"));
 	b.tile = async (order, npix) => {
 		if (order > max) return read(order, npix);
 		const key: Key = [url, version, order, npix],
-			kept = await shelf.get(key).catch(() => undefined);
+			kept = await shelf.get(key).catch(missed(undefined, "shelf read"));
 		if (kept) return kept;
 		const got = await read(order, npix);
-		if (got) void shelf.put(key, got.slice()).catch(() => {}); // slice＝大きい塊の一部だった時に、塊ごと残さない
+		if (got) void shelf.put(key, got.slice()).catch(missed(undefined, "shelf write")); // slice＝大きい塊の一部だった時に、塊ごと残さない
 		return got;
 	};
 	return b;

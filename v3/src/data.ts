@@ -1,4 +1,5 @@
 // 束を読む（worker の中）：地図の層・標高・建物を、「この番地のタイル」に要る形で渡す。
+import { missed } from "./missed.ts";
 import { decodeTile } from "@maplibre/mlt";
 import { decodeHpxDemDiff, hpxDemDiffDiv, hpxDemDiffV3, hpxDemDiffWidth, hpxUpsampleQuadrant, hpxUpsampleSub } from "equaltiles/hpxd";
 import { cellOf } from "equaltiles";
@@ -116,7 +117,7 @@ export const bunched = (get: typeof fetch, gap = 32768, most = 2 ** 20): typeof 
 };
 /** 途切れた・混んでいる（429・5xx）なら、少し待って 1 度だけ取り直す */
 export const again = async (get: () => Promise<Response>, wait = 600): Promise<Response> => {
-	const r = await get().catch(() => null);
+	const r = await get().catch(missed(null, "catalog"));
 	if (r && r.status !== 429 && r.status < 500) return r;
 	await new Promise((done) => setTimeout(done, wait * (1 + Math.random())));
 	return get();
@@ -446,14 +447,14 @@ export class Data {
 		if (t) for (const [name, data] of t) out.set(name, { order: k!, data });
 		// 索道：送電線と同じ束の一番細かい段。読めなくても地図は出す
 		const w = this.wires?.orders(order)[0],
-			ways = w ? (await this.wires!.tile(w, up(npix, order - w)).catch(() => null))?.get("aerialways") : null;
+			ways = w ? (await this.wires!.tile(w, up(npix, order - w)).catch(missed(null, "wires")))?.get("aerialways") : null;
 		if (ways) out.set("aerialways", { order: w!, data: ways });
 		return out;
 	}
 	/** 細かい陸：番地に在る一番細かい段の物。海岸から離れた所には無い（地図の束の陸で足りる）。読めなくても地図は出す */
 	private async coast(order: number, npix: number): Promise<Found<Layer> | null> {
 		for (const k of this.shore?.orders(order) ?? []) {
-			const l = (await this.shore!.tile(k, up(npix, order - k)).catch(() => null))?.get("earth");
+			const l = (await this.shore!.tile(k, up(npix, order - k)).catch(missed(null, "coast")))?.get("earth");
 			if (l) return { order: k, data: l };
 		}
 		return null;
@@ -461,7 +462,7 @@ export class Data {
 	/** 遠い建物用の軽いタイル。束が無い・タイルが無い・読めない時は null＝元のタイルを使う */
 	async farBuildings(order: number, npix: number): Promise<Tile | null> {
 		await this.houses();
-		return this.far?.bundle.maxOrder === order ? this.far.tile(order, npix).catch(() => null) : null;
+		return this.far?.bundle.maxOrder === order ? this.far.tile(order, npix).catch(missed(null, "far buildings")) : null;
 	}
 	async buildings(order: number, npix: number): Promise<Tile | null> {
 		if (!this.blds.length) await this.houses();
@@ -539,7 +540,7 @@ export class Data {
 					const nx = bx + dx,
 						ny = by + dy;
 					if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= n || ny >= n) return;
-					const t = await this.dem(k, face * 4 ** k + zorder(nx, ny, k)).catch(() => null);
+					const t = await this.dem(k, face * 4 ** k + zorder(nx, ny, k)).catch(missed(null, "dem"));
 					if (t) out.set(dx + "," + dy, t);
 				}),
 			),

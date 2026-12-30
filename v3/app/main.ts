@@ -407,7 +407,7 @@ try {
 	lift();
 	say(
 		e instanceof NoWebGPU
-			? "This map needs WebGPU. Please open it in a recent version of Chrome, Edge, Safari or Firefox."
+			? "This map needs WebGPU. It is tested in Chrome on desktop and Android; Edge 113+, Safari 26+ and Firefox 141+ (Windows) also have WebGPU. Please update your browser, or try Chrome."
 			: `The map could not be opened: ${(e as Error).message}`,
 	);
 }

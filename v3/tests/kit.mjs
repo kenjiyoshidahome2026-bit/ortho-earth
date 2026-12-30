@@ -105,6 +105,99 @@ await step("lazy", async () => {
 	await q.context().close();
 });
 
+// キーボードだけで：検索・設定・右クリックの一覧を開き、動かし、閉じる。閉じたら地図へ戻る
+await step("keys", async () => {
+	const page = await open("#12/35.68/139.76", { query: "lang=en" }),
+		active = () =>
+			page.evaluate(() => {
+				const a = document.activeElement;
+				return {
+					tag: a?.tagName,
+					id: a?.id,
+					role: a?.getAttribute("role"),
+					inDialog: !!a?.closest("dialog"),
+					inMenu: !!a?.closest(".kit-menu"),
+					inMap: !!a?.closest("#globe") || a?.id === "globe",
+				};
+			});
+	await page.locator("#globe").focus();
+	assert.ok((await active()).inMap, "the map takes focus");
+	// 検索
+	await page.keyboard.press("/");
+	let a = await active();
+	assert.equal(a.role, "combobox", `"/" opens the search: ${JSON.stringify(a)}`);
+	await page.keyboard.press("Escape");
+	a = await active();
+	assert.ok(a.role !== "combobox" && !a.inDialog, `Escape leaves the search: ${JSON.stringify(a)}`);
+	// 設定：Esc で開く・Tab は中を回る・どれも見える印が付く・Esc で閉じて元へ
+	await page.locator("#globe").focus();
+	await page.keyboard.press("Escape");
+	await page.waitForSelector("dialog#settings[open]");
+	const seen = new Set();
+	for (let i = 0; i < 60; i++) {
+		await page.keyboard.press("Tab");
+		const f = await page.evaluate(() => {
+			const e = document.activeElement,
+				c = getComputedStyle(e);
+			return {
+				key: e.tagName + "#" + e.id + "." + e.className + ":" + (e.textContent || e.getAttribute("aria-label") || "").slice(0, 20),
+				inDialog: !!e.closest("dialog"),
+				ring:
+					e.type === "date" /* 中の欄（年・月・日）を Chrome が自分で塗る */ ||
+					c.outlineStyle !== "none" ||
+					c.boxShadow !== "none" ||
+					c.color === "rgb(47, 92, 184)" /* × は枠でなく色で示す（Kenji の指定） */,
+				why: [e.type, c.outline, c.boxShadow, e.matches(":focus-visible")],
+				named: !!(
+					e.textContent?.trim() ||
+					e.getAttribute("aria-label") ||
+					e.getAttribute("title") ||
+					e.labels?.length ||
+					e.getAttribute("aria-labelledby")
+				),
+			};
+		});
+		assert.ok(f.inDialog, `Tab stays in the settings: ${f.key}`);
+		assert.ok(f.ring, `focus is visible on ${f.key} ${JSON.stringify(f.why)}`);
+		assert.ok(f.named, `it has a name: ${f.key}`);
+		seen.add(f.key);
+	}
+	assert.ok(seen.size >= 8, `${seen.size} controls reached`);
+	await page.keyboard.press("Escape");
+	await page.waitForSelector("dialog#settings:not([open])", { state: "attached" });
+	// 右クリックの一覧：Shift+F10 で開く・矢印で動く・Esc で閉じて地図へ
+	await page.locator("#globe").focus();
+	await page.keyboard.press("Shift+F10");
+	await page.waitForSelector(".kit-menu");
+	a = await active();
+	assert.ok(a.inMenu && a.role === "menuitem", JSON.stringify(a));
+	const first = await page.evaluate(() => document.activeElement.textContent);
+	await page.keyboard.press("ArrowDown");
+	assert.notEqual(await page.evaluate(() => document.activeElement.textContent), first);
+	await page.keyboard.press("ArrowUp");
+	assert.equal(await page.evaluate(() => document.activeElement.textContent), first);
+	await page.keyboard.press("Escape");
+	assert.equal(await page.locator(".kit-menu").count(), 0);
+	assert.ok((await active()).inMap, "focus is back on the map");
+	await page.context().close();
+});
+
+// HUD のグラフ：6 本（最後は、読めなかった数）
+await step("hud", async () => {
+	const page = await open("#12/35.68/139.76", { query: "lang=ja&hud=1" });
+	if (!(await page.evaluate(() => document.querySelector("#hud details").open))) await page.locator("#hud details summary").click();
+	await page.waitForTimeout(2500);
+	await page.waitForFunction(() => document.querySelectorAll("#hud .plot path[d^=M]").length === 6, null, { timeout: 60000 });
+	const names = await page.locator("#hud .plot > span").allTextContents();
+	assert.equal(names.length, 6);
+	assert.ok(names[5].startsWith("読めなかった数"), names[5]);
+	const s = await page.evaluate(() => window.globe.stats);
+	assert.equal(typeof s.missed, "number");
+	assert.equal(typeof s.missedLast, "string");
+	await page.screenshot({ path: new URL("hud.png", out).pathname });
+	await page.context().close();
+});
+
 // 速さを測る（?bench=）：場面を順に動かし、表を出し、元の視点へ戻る
 await step("bench", async () => {
 	const page = await open("#12/35.68/139.76", { query: "lang=en&light=0&bench=2" });

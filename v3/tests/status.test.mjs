@@ -61,6 +61,7 @@ test("文言は全部の言語に在る", () => {
 			"Performance",
 			"Memory",
 			"Loading",
+			"Failures",
 			"Copy",
 			"Copied",
 		])
