@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Camera } from "../src/camera.ts";
 import { along, dot, ecef, frameAt, sub, unit } from "../src/math.ts";
-import { sunRows, sunStrength, sunWindow } from "../src/shadow.ts";
+import { sunRows, sunStrength, sunWindow, windowsLit } from "../src/shadow.ts";
 
 const LON = 139.7,
 	LAT = 35.7,
@@ -99,4 +99,20 @@ test("no shadow at night, full by day", () => {
 	assert.ok(sunStrength(sunAt(2, 90), u) > 0.1, "long shadows are still there near sunset");
 	assert.equal(sunStrength(sunAt(-20, 90), u), 0);
 	assert.equal(sunStrength(sunAt(6, 120), u), 1);
+});
+
+test("lit windows go from all to half by the small hours, and come back by morning", () => {
+	// 太陽の時刻 h（南中＝12）の、太陽の向き。冬至と夏至のどちらでも同じ
+	const at = (h, dec, lon = LON) => windowsLit(ecef(lon - (h - 12) * 15, dec), frameAt(lon, LAT).u);
+	for (const dec of [-23.4, 23.4])
+		for (const lon of [LON, -179, 179]) {
+			for (const h of [7.1, 12, 17, 18.9]) assert.ok(Math.abs(at(h, dec, lon) - 1) < 1e-6, `${h}: ${at(h, dec, lon)}`);
+			for (const h of [1.1, 3, 4.9]) assert.ok(Math.abs(at(h, dec, lon) - 0.5) < 1e-6, `${h}: ${at(h, dec, lon)}`);
+			assert.ok(Math.abs(at(22, dec, lon) - 0.75) < 0.01);
+			for (let h = 12, was = 1; h <= 28; h += 0.25) {
+				const now = at(h, dec, lon);
+				assert.ok(now <= was + 1e-9 && was - now < 0.04, `little by little at ${h}: ${was} to ${now}`);
+				was = now;
+			}
+		}
 });

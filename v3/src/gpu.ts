@@ -149,6 +149,7 @@ export interface Scene {
 	/** 切り抜く形 */ cut?: CutShape;
 	/** 仕上げ */ finish?: Finish;
 	/** 夜の窓明かりの濃さ 0〜1 */ windows: number;
+	/** そのうち、まだ点いている窓の割合 0〜1 */ windowsLit: number;
 	/** 模型と点群を地形の前に出す */ ahead: boolean;
 	/** 最後に重ねる物 */ veil?: Veil;
 	/** 点群 */ specks: Speck[];
@@ -1343,7 +1344,7 @@ export class Gpu {
 				s.windows,
 				...this.ridgeRows(pos, s.ridge),
 				+(s.ahead && this.depthFormat !== "depth24plus-stencil8"),
-				0,
+				s.windowsLit,
 				0,
 				0,
 			]),
