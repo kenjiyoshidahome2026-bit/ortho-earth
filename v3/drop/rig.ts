@@ -127,7 +127,7 @@ export function rigOf({ json: J }: Gltf, read: GltfRead, spans: GltfSpan[], vert
 		parent: -1,
 	}));
 	(J.nodes ?? []).forEach((n: Node, i: number) => {
-		for (const c of n.children ?? []) if (nodes[c]) nodes[c].parent = i;
+		for (const c of n.children ?? []) if (Number.isInteger(c) && nodes[c]) nodes[c].parent = i;
 	});
 	const clips = (J.animations ?? [])
 		.map((a: any, i: number): Clip => {
