@@ -16,8 +16,7 @@ test("captures: quoted CSV, bad rows left out, towns that have records", () => {
 		[20241207, "2024/12/07 15:10", 1, 113.42, null],
 	);
 	assert.equal(list[0].receipt, 'a "b",\nc');
-	assert.equal(list[0].hunter, "", "the number is not kept where the place is the sender's");
-	assert.equal(capturesOf([{ ...rows[0], 座標の出所: "捕獲地点" }])[0].hunter, "u1");
+	assert.equal(list[0].hunter, "u1");
 	assert.equal(groupOf(list[0].use).name, "捕獲（廃棄・不明）");
 	const towns = townsOf(
 		[

@@ -12,7 +12,7 @@ export interface Capture {
 	length: number | null;
 	weight: number | null;
 	receipt: string;
-	/** 捕獲者の番号。捕獲地点でない所（送信位置・住所）の記録では空：同じ番号の人の、いつもの居場所が分かるため */ hunter: string;
+	hunter: string;
 }
 export interface Town {
 	code: string;
@@ -84,7 +84,7 @@ export function capturesOf(rows: Row[]): Capture[] {
 			length: amount(r.estimate_length),
 			weight: amount(r.estimate_weight),
 			receipt: r.receipt_no ?? "",
-			hunter: origin ? "" : (r.hkk_user_id ?? ""),
+			hunter: r.hkk_user_id ?? "",
 		};
 	});
 }
