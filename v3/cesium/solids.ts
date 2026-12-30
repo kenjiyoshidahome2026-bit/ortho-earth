@@ -8,7 +8,7 @@ import type { Globe, Pose, Solid } from "../src/globe.ts";
 import { MODEL_STRIDE } from "../src/glb.ts";
 import { ecef, frameAt, sub } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
-import type { Quat } from "../src/gpu.ts";
+import type { Dress, Quat } from "../src/gpu.ts";
 
 export interface Stance {
 	at?: [number, number];
@@ -33,6 +33,9 @@ export interface ModelHandle {
 	play(a?: Playing): void;
 	stop(): void;
 	strike: Struck;
+	/** Model.color と colorBlendMode（highlight＝掛ける・replace＝塗る・mix＝amount だけ寄せる） */
+	setColor(t: { color: [number, number, number, number]; blend: "highlight" | "replace" | "mix"; amount: number } | null): void;
+	setSilhouette(s: { color: [number, number, number, number]; size: number } | null): void;
 }
 /** 四元数で回す */
 export const swing = ([x, y, z, w]: Quat, v: V3): V3 => {
@@ -132,6 +135,7 @@ function strike(m: Placed, p: { center: V3; turn: Quat }, from: V3, dir: V3): nu
 }
 export function place(globe: Globe, m: Placed, s: Stance): ModelHandle {
 	let now: Stance = { ...s },
+		wear: Dress = {},
 		speed = 1;
 	const pose = (): Pose => (m.own ? { center: m.from, turn: [0, 0, 0, 1] } : poseOf(now, m.from)),
 		solid: Solid = globe.addSolid(m.model, pose()),
@@ -158,6 +162,11 @@ export function place(globe: Globe, m: Placed, s: Stance): ModelHandle {
 		setAnimation: set,
 		play: (a) => set({ ...a, playing: true }),
 		stop: () => dance?.play(false),
+		setColor: (t) =>
+			solid.dress(
+				(wear = { ...wear, tint: t && { color: t.color, mix: t.blend === "highlight" ? null : t.blend === "mix" ? t.amount : 1 } }),
+			),
+		setSilhouette: (rim) => solid.dress((wear = { ...wear, rim })),
 		strike: (from, dir) => {
 			const p = pose(),
 				[lon, lat] = p.at ?? [0, 0];

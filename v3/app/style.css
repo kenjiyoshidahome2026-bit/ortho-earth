@@ -1,9 +1,15 @@
-/* ortho の標準（Quiet Mono）：白い硝子・灰の枠・インク #2b3b57 */
+/* V2 の白抜きの家具・案内パネル・geoedit と同じ：黒い地に白い字とアイコン（地色は V2 の common/panel と同じ値） */
 :root {
-	--ink: #2b3b57;
-	--dim: #5f6675;
-	--panel: rgba(255, 255, 255, 0.88);
-	--border: rgba(120, 130, 150, 0.45);
+	color-scheme: dark;
+	--ink: #e7ecf5;
+	--dim: #a9b4c8;
+	--panel: rgba(12, 17, 32, 0.88);
+	--solid: rgba(12, 17, 32, 0.96);
+	--border: rgba(255, 255, 255, 0.22);
+	--field: rgba(255, 255, 255, 0.08);
+	--hover: rgba(255, 255, 255, 0.16);
+	--on: rgba(120, 170, 255, 0.28);
+	--blue: #7aa5ff;
 }
 html,
 body {
@@ -84,14 +90,14 @@ body {
 	cursor: pointer;
 }
 #tools button:hover {
-	background: #fff;
+	background: #2a3247;
 }
 #tools svg {
 	width: 24px;
 	height: 24px;
 }
 :focus-visible {
-	outline: 2px solid #3d6fd1;
+	outline: 2px solid #5b8ef0;
 	outline-offset: 2px;
 }
 #globe:focus-visible {
@@ -116,7 +122,7 @@ body {
 	padding: 0 12px;
 	border: 1px solid var(--border);
 	border-radius: 10px;
-	background: #fff;
+	background: var(--solid);
 	color: var(--ink);
 	font:
 		16px system-ui,
@@ -130,7 +136,7 @@ body {
 	overflow: auto;
 	border: 1px solid var(--border);
 	border-radius: 10px;
-	background: #fff;
+	background: var(--solid);
 }
 #hits li {
 	display: flex;
@@ -146,7 +152,7 @@ body {
 }
 #hits [role="option"]:hover,
 #hits [aria-selected="true"] {
-	background: #e9eef7;
+	background: var(--hover);
 }
 #hits small,
 #hits .say {
@@ -161,19 +167,18 @@ body {
 	font-size: 11px;
 	justify-content: flex-end;
 }
-/* 下辺の計器：地図が透ける薄い硝子（v2 の #attr と同じ材質） */
+/* 下辺の計器：地図が透ける黒い硝子（v2 の #attr と同じ材質） */
 #scale,
 #credit,
 #brand {
-	border: 1px solid rgba(255, 255, 255, 0.62);
+	border: 1px solid var(--border);
 	border-radius: 8px;
-	background: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.28)), rgba(213, 226, 242, 0.55);
+	background: rgba(10, 14, 22, 0.74);
 	-webkit-backdrop-filter: blur(14px) saturate(1.5);
 	backdrop-filter: blur(14px) saturate(1.5);
 	box-shadow:
-		0 1px 1px rgba(20, 30, 50, 0.06),
-		0 3px 10px rgba(20, 30, 50, 0.14),
-		inset 0 1px 0 rgba(255, 255, 255, 0.7);
+		0 1px 1px rgba(0, 0, 0, 0.25),
+		0 3px 10px rgba(0, 0, 0, 0.35);
 }
 #scale,
 #credit {
@@ -206,7 +211,7 @@ body {
 	margin-left: 2px;
 	font-size: 10px;
 	font-weight: 500;
-	color: #4a5264;
+	color: #c3ccdc;
 }
 #scale b {
 	min-width: 3.2em;
@@ -214,7 +219,7 @@ body {
 		600 11px/1 system-ui,
 		sans-serif;
 	font-variant-numeric: tabular-nums;
-	color: #4a5264;
+	color: #c3ccdc;
 	white-space: nowrap;
 }
 #scale i {
@@ -222,13 +227,13 @@ body {
 	height: 5px;
 	border: 1px solid var(--ink);
 	border-radius: 1.5px;
-	background: repeating-linear-gradient(90deg, var(--ink) 0 calc(var(--part) / 2), #fff calc(var(--part) / 2) var(--part));
+	background: repeating-linear-gradient(90deg, var(--ink) 0 calc(var(--part) / 2), #1a2233 calc(var(--part) / 2) var(--part));
 }
 #credit {
 	right: calc(8px + env(safe-area-inset-right));
 	z-index: 1;
 	padding: 3px 8px;
-	color: #4a5264;
+	color: var(--ink);
 	font-size: 11px;
 	line-height: 1.5;
 	text-align: end;
@@ -253,11 +258,11 @@ body {
 	gap: 3px;
 }
 #credit svg {
-	width: 1.1em;
-	height: 1.1em;
+	width: 15px;
+	height: 15px;
 	fill: none;
 	stroke: currentColor;
-	stroke-width: 7;
+	stroke-width: 4.5;
 }
 #credit button {
 	padding: 0;
@@ -279,7 +284,7 @@ body {
 	box-sizing: border-box;
 	margin-bottom: 6px;
 	padding: 2px 18px 6px 0;
-	border-bottom: 1px solid rgba(255, 255, 255, 0.62);
+	border-bottom: 1px solid var(--border);
 }
 #sources[hidden] {
 	display: none;
@@ -293,7 +298,7 @@ body {
 	line-height: 1;
 }
 #credit:has(#sources:not([hidden])) {
-	background-color: rgba(238, 243, 250, 0.82);
+	background-color: var(--panel);
 }
 /* 設定：時刻を動かしながら影や昼夜が見えるよう、右に寄せて、板も透かす */
 #gear {
@@ -318,10 +323,10 @@ body {
 	padding: 10px 16px 14px;
 	border: 1px solid var(--border);
 	border-radius: 12px;
-	background: rgba(246, 249, 253, 0.66);
+	background: rgba(12, 17, 32, 0.74);
 	-webkit-backdrop-filter: blur(5px) saturate(1.3);
 	backdrop-filter: blur(5px) saturate(1.3);
-	--dim: #3f4757;
+	--dim: #c3ccdc;
 	color: var(--ink);
 	font-size: 14px;
 }
@@ -371,7 +376,7 @@ body:has(#settings[open]) #tools {
 	padding: 0 12px;
 	border: 1px solid var(--border);
 	border-radius: 8px;
-	background: #fff;
+	background: var(--field);
 	color: var(--ink);
 	font:
 		600 13px system-ui,
@@ -379,11 +384,11 @@ body:has(#settings[open]) #tools {
 	cursor: pointer;
 }
 #settings button:hover {
-	background: #f1f4f9;
+	background: var(--hover);
 }
 #settings button[aria-pressed="true"] {
 	border-color: #3d6fd1;
-	color: #2f5cb8;
+	color: var(--blue);
 }
 #settings button:disabled {
 	opacity: 0.5;
@@ -402,7 +407,7 @@ body:has(#settings[open]) #tools {
 #settings .close:focus-visible {
 	outline: none;
 	background: none;
-	color: #2f5cb8;
+	color: var(--blue);
 }
 #settings input[type="date"] {
 	box-sizing: border-box;
@@ -412,7 +417,7 @@ body:has(#settings[open]) #tools {
 	padding: 0 10px;
 	border: 1px solid var(--border);
 	border-radius: 8px;
-	background: #fff;
+	background: var(--field);
 	color: var(--ink);
 	font:
 		16px system-ui,
@@ -433,7 +438,7 @@ body:has(#settings[open]) #tools {
 	width: 100%;
 	height: 32px;
 	margin: 0;
-	accent-color: #3d6fd1;
+	accent-color: var(--blue);
 	cursor: pointer;
 }
 #settings .when output {
@@ -569,7 +574,7 @@ body:has(#settings[open]) #tools {
 	padding: 1px 6px;
 	border: 1px solid var(--border);
 	border-radius: 5px;
-	background: #fff;
+	background: var(--field);
 	color: var(--ink);
 	font:
 		12px/1.5 system-ui,
@@ -589,7 +594,7 @@ body:has(#settings[open]) #tools {
 #saves progress {
 	width: 100%;
 	height: 8px;
-	accent-color: #3d6fd1;
+	accent-color: var(--blue);
 }
 #saves .row {
 	flex-wrap: wrap;
@@ -622,7 +627,7 @@ body:has(#settings[open]) #tools {
 	padding: 9px 34px 9px 14px;
 	border: 1px solid var(--border);
 	border-radius: 10px;
-	background: rgba(255, 255, 255, 0.95);
+	background: var(--solid);
 }
 #picked[hidden],
 #touched[hidden],
@@ -735,7 +740,7 @@ body:has(#settings[open]) #tools {
 	padding: 5px 10px;
 	border: 1px solid var(--border);
 	border-radius: 8px;
-	background: rgba(255, 255, 255, 0.95);
+	background: var(--solid);
 	pointer-events: none;
 }
 #tip[hidden] {
@@ -796,13 +801,13 @@ body:has(.kit-side) #brand {
 	padding: 0 12px;
 	border: 1px solid var(--border);
 	border-radius: 8px;
-	background: #fff;
+	background: var(--field);
 	color: var(--ink);
 	font-weight: 600;
 	font-size: 12px;
 }
 #facts .faces button:hover {
-	background: #f1f4f9;
+	background: var(--hover);
 }
 #facts p {
 	font-size: 12px;
@@ -826,7 +831,7 @@ body:has(.kit-side) #brand {
 	padding: 10px 14px;
 	border: 1px solid var(--border);
 	border-radius: 10px;
-	background: #fff;
+	background: var(--solid);
 	font-size: 14px;
 }
 #message[hidden] {
@@ -847,7 +852,7 @@ body:has(.kit-side) #brand {
 #settings #bodies button[aria-current="true"] {
 	border-color: var(--ink);
 	background: var(--ink);
-	color: #fff;
+	color: #0c1120;
 }
 /* 配色と、表示の入り切り（設定の中） */
 .look {
@@ -880,7 +885,7 @@ body:has(.kit-side) #brand {
 #settings .chips button[aria-pressed="true"] {
 	border-color: var(--ink);
 	background: var(--ink);
-	color: #fff;
+	color: #0c1120;
 }
 .chips i {
 	width: 18px;
@@ -902,7 +907,7 @@ body:has(.kit-side) #brand {
 	padding: 5px 6px 5px 8px;
 	border: 1px solid var(--border);
 	border-radius: 12px;
-	background: #fff;
+	background: var(--solid);
 	color: var(--ink);
 	font-size: 12px;
 }
@@ -923,7 +928,7 @@ body:has(.kit-side) #brand {
 	cursor: pointer;
 }
 .player button:hover {
-	background: #f1f4f9;
+	background: var(--hover);
 }
 .player input {
 	flex: 1;
@@ -965,7 +970,7 @@ body.playing #touched {
 	overflow: hidden auto;
 	border: 1px solid var(--border);
 	border-radius: 12px;
-	background: rgba(250, 252, 255, 0.95);
+	background: var(--solid);
 	font-variant-numeric: tabular-nums;
 	line-height: 1.4;
 }
@@ -1026,7 +1031,7 @@ body.playing #touched {
 	color: var(--ink);
 }
 #hud .tape i b.north {
-	color: #c4473a;
+	color: #f0705f;
 }
 #hud .head output {
 	position: absolute;
@@ -1046,7 +1051,7 @@ body.playing #touched {
 	height: 11px;
 	margin-left: -1px;
 	border-radius: 1px;
-	background: #c4473a;
+	background: #f0705f;
 }
 #hud .where {
 	display: flex;
@@ -1156,7 +1161,7 @@ body.playing #touched {
 #hud .chart {
 	position: relative;
 	height: 28px;
-	border-bottom: 1px solid #c3cad6;
+	border-bottom: 1px solid var(--border);
 	direction: ltr;
 }
 #hud svg {
@@ -1165,7 +1170,7 @@ body.playing #touched {
 	height: 100%;
 	overflow: visible;
 	fill: none;
-	stroke: #3d6fd1;
+	stroke: var(--blue);
 	stroke-width: 1.5;
 	stroke-linecap: round;
 	stroke-linejoin: round;
@@ -1243,7 +1248,7 @@ body.staged #touched {
 	padding: 10px;
 	border: 1px solid var(--border);
 	border-radius: 12px;
-	background: #fff;
+	background: var(--solid);
 	color: var(--ink);
 	font-size: 12px;
 }
@@ -1269,7 +1274,7 @@ body.staged #touched {
 	padding: 0 12px;
 	border: 1px solid var(--border);
 	border-radius: 7px;
-	background: #fff;
+	background: var(--field);
 	color: var(--ink);
 	cursor: pointer;
 }
@@ -1377,6 +1382,7 @@ body.playing .film {
 	box-shadow: 0 0 4px rgba(0, 0, 0, 0.6);
 }
 .paper {
+	color-scheme: light;
 	position: fixed;
 	left: 50%;
 	top: 46%;
@@ -1388,7 +1394,7 @@ body.playing .film {
 	padding: 28px 32px;
 	border-radius: 8px;
 	background: #fff;
-	color: var(--ink);
+	color: #2b3b57;
 	font-size: clamp(18px, 3.4vh, 32px);
 	white-space: pre-wrap;
 	box-shadow: 0 8px 40px rgba(0, 0, 0, 0.35);
@@ -1421,7 +1427,7 @@ body.playing .film {
 	padding: 5px;
 	border: 1px solid var(--border);
 	border-radius: 10px;
-	background: rgba(255, 255, 255, 0.96);
+	background: var(--solid);
 	box-shadow: 0 6px 24px rgba(20, 30, 60, 0.22);
 }
 .kit-menu button {
@@ -1443,7 +1449,7 @@ body.playing .film {
 }
 .kit-menu button:hover,
 .kit-menu button:focus-visible {
-	background: #eaf0fa;
+	background: var(--hover);
 	outline: none;
 }
 .kit-menu small {
@@ -1468,7 +1474,7 @@ body.playing .film {
 	padding: 6px 38px 6px 14px;
 	border: 1px solid var(--border);
 	border-radius: 10px;
-	background: rgba(255, 255, 255, 0.95);
+	background: var(--solid);
 }
 .kit-bar output {
 	display: flex;
@@ -1488,13 +1494,13 @@ body.playing .film {
 	padding: 0 10px;
 	border: 1px solid var(--border);
 	border-radius: 7px;
-	background: #fff;
+	background: var(--field);
 	color: var(--ink);
 	font: inherit;
 	cursor: pointer;
 }
 .kit-bar button:hover {
-	background: #f1f4f9;
+	background: var(--hover);
 }
 .kit-bar button:disabled {
 	opacity: 0.5;
@@ -1524,7 +1530,7 @@ body.playing .film {
 	padding: 0 8px;
 	border: 1px solid var(--border);
 	border-radius: 7px;
-	background: #fff;
+	background: var(--field);
 	color: var(--ink);
 	font: inherit;
 }
@@ -1557,7 +1563,7 @@ body.playing .film {
 	padding: 10px 12px;
 	border: 1px solid var(--border);
 	border-radius: 12px;
-	background: rgba(255, 255, 255, 0.95);
+	background: var(--solid);
 	color: var(--ink);
 	font-size: 13px;
 }
@@ -1571,7 +1577,7 @@ body.playing .film {
 	padding: 0 8px;
 	border: 1px solid var(--border);
 	border-radius: 7px;
-	background: #fff;
+	background: var(--field);
 	color: var(--ink);
 	font: inherit;
 }
@@ -1634,17 +1640,17 @@ body.playing .film {
 }
 .scenes button:hover,
 .scenes button:focus-visible {
-	background: #eef2f8;
+	background: var(--hover);
 }
 .scenes button[aria-pressed="true"] {
-	background: #dce8fc;
+	background: var(--on);
 }
 .scenes img {
 	flex: none;
 	width: 44px;
 	height: 44px;
 	border-radius: 6px;
-	background: #dfe3ea;
+	background: var(--field);
 	object-fit: cover;
 }
 .scenes small {
@@ -1680,20 +1686,20 @@ body.playing .film {
 	padding: 0 9px;
 	border: 1px solid var(--border);
 	border-radius: 7px;
-	background: #fff;
+	background: var(--field);
 	color: var(--ink);
 	font: inherit;
 }
 .kit-side .acts button:hover {
-	background: #f1f4f9;
+	background: var(--hover);
 }
 .kit-side .acts button:disabled {
 	opacity: 0.5;
 	cursor: default;
 }
 .kit-side .acts button[aria-pressed="true"] {
-	border-color: #5c9ef5;
-	background: #dce8fc;
+	border-color: var(--blue);
+	background: var(--on);
 }
 .steps {
 	display: grid;
@@ -1713,7 +1719,7 @@ body.playing .film {
 	flex: none;
 	width: 18px;
 	height: 12px;
-	border: 1px solid rgba(0, 0, 0, 0.15);
+	border: 1px solid var(--border);
 	border-radius: 2px;
 }
 .kit-side.japan select {
@@ -1771,8 +1777,8 @@ body.playing .film {
 	margin-top: -22px;
 	border: 1px solid var(--border);
 	border-radius: 50%;
-	background: #fff
-		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233f4757' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 7l-5 5 5 5M15 7l5 5-5 5'/%3E%3C/svg%3E")
+	background: #141b2e
+		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23e7ecf5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 7l-5 5 5 5M15 7l5 5-5 5'/%3E%3C/svg%3E")
 		center / 24px no-repeat;
 	box-shadow: 0 2px 8px rgba(20, 30, 60, 0.3);
 	cursor: ew-resize;
@@ -1857,7 +1863,7 @@ body.playing .kit-bar {
 	}
 }
 #here[aria-pressed="true"] {
-	color: #c00;
+	color: #ff7b7b;
 }
 .kit-card {
 	box-sizing: border-box;
@@ -1867,7 +1873,7 @@ body.playing .kit-bar {
 	padding: 18px 20px;
 	border: 1px solid var(--border);
 	border-radius: 14px;
-	background: #fff;
+	background: var(--solid);
 	color: var(--ink);
 	text-align: center;
 }
@@ -1896,7 +1902,7 @@ body.playing .kit-bar {
 	padding: 0 12px;
 	border: 1px solid var(--border);
 	border-radius: 8px;
-	background: #fff;
+	background: var(--field);
 	color: var(--ink);
 	font: inherit;
 }
@@ -1904,7 +1910,7 @@ body.playing .kit-bar {
 	cursor: pointer;
 }
 .kit-card button:hover {
-	background: #f1f4f9;
+	background: var(--hover);
 }
 .kit-card :disabled {
 	opacity: 0.5;
@@ -1918,9 +1924,12 @@ body.playing .kit-bar {
 	width: 32px;
 	padding: 0;
 	border: 0;
+	background: #1d2437;
 	font-size: 17px;
 }
+/* 札は黒でも QR の地は白＝真ん中のロゴ（favicon）が明るい側の黒で出るように */
 .qr {
+	color-scheme: light;
 	position: relative;
 	width: min(320px, 70vw);
 	margin: 0 auto;
@@ -1962,7 +1971,7 @@ body.playing .kit-bar {
 	place-items: center;
 	height: min(58dvh, 560px);
 	margin: 12px 0 6px;
-	background: #e8ebf1;
+	background: rgba(0, 0, 0, 0.35);
 }
 .print .sheet img {
 	max-width: calc(100% - 20px);
@@ -2020,6 +2029,7 @@ body.playing .kit-bar {
 	stroke: #f08c00;
 }
 .handles button {
+	color-scheme: light;
 	position: absolute;
 	left: 0;
 	top: 0;

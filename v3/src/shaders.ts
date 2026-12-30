@@ -2,7 +2,6 @@
 import {
 	BUILDINGS,
 	CHOSEN,
-	CLOUDS,
 	FLAT_BACK,
 	GREENS,
 	LAND,
@@ -34,7 +33,7 @@ import type { Stops } from "./style.ts";
 
 const hex = (c: string): string => `vec3f(${[1, 3, 5].map((i) => (parseInt(c.slice(i, i + 2), 16) / 255).toFixed(4)).join(", ")})`,
 	sine = (deg: number): string => Math.sin((deg * Math.PI) / 180).toFixed(4);
-const COMMON = /* wgsl */ `
+export const COMMON = /* wgsl */ `
 struct Frame {
 	clip: mat4x4f,       // 目からの差 → clip
 	right: vec4f,        // xyz＝画面の右（w＝画面の半分の tan）
@@ -57,6 +56,7 @@ struct Frame {
 	sunFar: vec4f,       // 手前 → 遠くの 1 枚の倍率と、ずれ（0＝遠くは無い）
 	shade: vec4f,        // x＝0 なら影の絵は無い・yz＝手前と遠くの、影の絵の 1 画素 m・w＝1 なら縁をなめらかに（止まっている時）
 	skin: array<vec4f, 7>,   // 配色テーマ（themes.ts の skinOf）：0＝陸・w＝1 なら塗り替える／1＝水・w＝等高線の濃さ／2＝緑・w＝夜の暗さ／3＝等高線・w＝陰影の濃さ／4＝高い所・w＝1 m ごとの濃さ／5＝空に掛ける色・w＝寄せ切る高さ m／6＝木に掛ける色・w＝夜の窓明かりの濃さ
+	over: vec4f,         // x＝1 なら、模型と点群を地形の前に出す（地球の裏側だけ隠す）
 };
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var lampSmp: sampler;
@@ -64,6 +64,13 @@ struct Frame {
 @group(0) @binding(3) var dayMap: texture_2d<f32>;    // 昼の地球（同）。届くまでは 1 画素
 fn world(p: vec3f) -> vec2f { let g = normalize((p + F.home.xyz) * vec3f(1.0, 1.0, 1.0067)); return vec2f(atan2(g.y, g.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(g.z, -1.0, 1.0)) / 3.1415927); }   // 測地緯度の向き
 const R = 6371000.0; const RADIUS = ${A.toFixed(1)}; const MM = ${M.toFixed(8)}; const E1 = ${EE[0]}; const E2 = ${EE[1]}; const E3 = ${EE[2]}; const E4 = ${EE[3]};
+// 地形の奥行きを押し下げる倍率と、地平線の向こう（目から見て球に隠れる所）か：模型を地形の前に出す時だけ
+fn sink() -> f32 { return select(1.0, 1e-6, F.over.x > 0.0); }
+fn beneath(p: vec3f) -> bool {
+	if (F.over.x <= 0.0) { return false; }
+	let k = vec3f(1.0, 1.0, 1.0033641); let e = F.home.xyz * k / RADIUS; let q = p * k / RADIUS; let a = dot(q, q); let b = dot(e, q); let c = dot(e, e) - 1.0;
+	return c > 1e-6 && -b > c && b * b > a * c;
+}
 ${AIR_WGSL}fn height(p: vec3f) -> f32 { return dot(normalize(p + F.home.xyz), F.light.xyz); }
 // 太陽が見えている割合：影の絵が消える高さ（shadow.ts の sunStrength）と揃える
 fn direct(s: f32) -> f32 { return mix(1.0, smoothstep(${sine(SHADOW.low[0])}, ${sine(SHADOW.low[1])}, s), F.light.w); }
@@ -139,7 +146,7 @@ const steps = (s: Stops): string =>
 			(e, [z, v], i) => `mix(${e}, ${v.toFixed(3)}, clamp((z - ${s[i][0]}.0) / ${(z - s[i][0]).toFixed(1)}, 0.0, 1.0))`,
 			s[0][1].toFixed(3),
 		);
-const color = (hex: string): string =>
+export const color = (hex: string): string =>
 	`vec3f(${rgb(hex)
 		.map((v) => (v / 255).toFixed(4))
 		.join(", ")})`;
@@ -225,7 +232,7 @@ fn satellite(raw: vec3f, s: vec4f, around: vec4f, h: f32, g: vec2f, p: vec3f) ->
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) h: f32, @location(3) @interpolate(flat) fade: f32, @location(5) lon: f32 };
 @vertex fn vs(@location(0) a: vec3f, @location(1) uv: vec2f, @location(2) offset: vec4f, @location(3) h: f32) -> V {
 	let p = a + offset.xyz; let copy = offset.w > 2.0; let to = chart(p, offset.xyz, copy); var pos = F.clip * vec4f(to.xyz, 1.0);   // offset.w＝溶け具合（反対の端のもう 1 枚は ＋4）
-	if (F.chart.w <= 0.0 && dot(normalize(p + F.home.xyz), normalize(p)) > 0.1) { pos.z = -pos.w; }   // 地平線のずっと向こうは描かない（裾の壁は、裏を捨てるだけでは残る）
+	if (F.chart.w <= 0.0 && dot(normalize(p + F.home.xyz), normalize(p)) > 0.1) { pos.z = -pos.w; } else { pos.z *= sink(); }   // 地平線のずっと向こうは描かない（裾の壁は、裏を捨てるだけでは残る）
 	return V(pos, uv, p, h, select(offset.w, offset.w - 4.0, copy), to.w);
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
@@ -294,7 +301,7 @@ fn bore(up: vec3f) -> f32 { return smoothstep(${TUNNEL.steep[0].toFixed(2)}, ${T
 	let across = (q.y * 2.0 - 1.0) * pad; let turn = select(run.z, run.w, q.x > 0.5); let sign = q.x * 2.0 - 1.0;
 	let out = select(-sign * turn * across, sign * pad, turn >= ${ROUND}.0);   // 端：丸いなら余らせ、継ぎ目なら斜めに突き合わせる
 	let p = end + dir * out + side * across;
-	var pos = F.clip * vec4f(p, 1.0); pos.z *= 1.0015;   // 少しだけ手前へ＝斜面で帯の端が地面に潜らない
+	var pos = F.clip * vec4f(p, 1.0); pos.z *= 1.0015 * sink();   // 少しだけ手前へ＝斜面で帯の端が地面に潜らない
 	if (sunk) { pos.z /= 1.0 - min(((run.y - 2.0) * 2.0 + 3.0) / far, 0.9); }   // 地中：上に載る地面だけを透かす＝その上の建物には隠れる
 	if (w <= 0.01) { pos = vec4f(2.0, 2.0, 2.0, 1.0); }
 	return V(pos, vec2f(q.x * len + out, across), select(p, mix(a0, b0, q.x) + offset.xyz, F.chart.w > 0.0), vec2f(hw, len), vec4f(run.x, select(run.y, 2.0 + clear, sunk), run.zw), mix(ca.w, cb.w, q.x));   // 昼夜は、地球の上の場所で決まる
@@ -395,7 +402,7 @@ fn windows(n: vec3f, v: V, qx: vec3f, qy: vec3f, hx: f32, hy: f32) -> vec4f {
 export const BUILDING_CHOSEN = BUILDING.replace("F.tone.rgb", color(CHOSEN)).replace("dusk(v.p))", "0.5 * dusk(v.p))");
 /** 建物の細かい形（GLB）：絵と法線を持つ。光は建物と同じ。place.w＝選んだ印 */
 /** 四元数で回す。長さの 2 乗が倍率 */
-const TURNED = /* wgsl */ `fn turned(q: vec4f, v: vec3f) -> vec3f { return 2.0 * dot(q.xyz, v) * q.xyz + (q.w * q.w - dot(q.xyz, q.xyz)) * v + 2.0 * q.w * cross(q.xyz, v); }`;
+export const TURNED = /* wgsl */ `fn turned(q: vec4f, v: vec3f) -> vec3f { return 2.0 * dot(q.xyz, v) * q.xyz + (q.w * q.w - dot(q.xyz, q.xyz)) * v + 2.0 * q.w * cross(q.xyz, v); }`;
 export const MODEL =
 	COMMON +
 	SUNLIT +
@@ -406,15 +413,13 @@ ${TURNED}
 struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f, @location(3) color: vec4f, @location(4) @interpolate(flat) chosen: f32 };
 @vertex fn vs(@location(0) a: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f, @location(3) color: vec4f, @location(4) place: vec4f, @location(5) turn: vec4f) -> V { let p = turned(turn, a) + place.xyz; return V(F.clip * vec4f(p, 1.0), p, turned(turn, n), uv, color, place.w); }
 @fragment fn fs(v: V) -> @location(0) vec4f {
-	let t = textureSample(map, smp, v.uv) * v.color; if (t.a < 0.5) { discard; }
+	let t = textureSample(map, smp, v.uv) * v.color; if (t.a < 0.5) { discard; } if (beneath(v.p)) { discard; }
 	var n = normalize(v.n); n = select(n, -n, dot(n, v.p) > 0.0);
 	let light = lamp(0.72 + 0.08 * max(dot(n, F.eye.xyz), 0.0), 0.32 * beam(v.p, n), v.p);
 	let c = mix(t.rgb, ${color(CHOSEN)}, 0.6 * v.chosen) * light;
 	return vec4f(haze(mix(c, dim(c), dusk(v.p) * (1.0 - 0.5 * v.chosen)), v.p), 1.0);
 }
 `;
-/** 透ける模型：奥の物の上に、濃さの分だけ重ねる */
-export const MODEL_THIN = MODEL.replace("if (t.a < 0.5) { discard; }", "").replace("v.p), 1.0);\n}", "v.p), t.a);\n}");
 /** 型の向きと置き場所（描く時と影で同じ）。x, y＝型の x・y の向き */
 const PLANTED = /* wgsl */ `
 struct Planted { p: vec3f, x: vec3f, y: vec3f };
@@ -466,7 +471,7 @@ export const POINT =
 	/* wgsl */ `
 struct V { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) color: vec3f, @location(1) at: vec2f };
 @vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a: vec3f, @location(1) color: vec4f, @location(2) place: vec4f) -> V {
-	let p = a + place.xyz; var pos = F.clip * vec4f(p, 1.0); let at = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
+	let p = a + place.xyz; var pos = F.clip * vec4f(p, 1.0); if (beneath(p)) { return V(vec4f(2.0, 2.0, 2.0, 1.0), vec3f(0.0), vec2f(0.0)); } let at = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
 	let r = clamp(0.6 * place.w * F.more.y / length(p), 1.0, 4.0); pos = vec4f(pos.xy + at * r * pos.w / (vec2f(F.right.w, F.up.w) * F.more.y), pos.z * (1.002 + 0.5 / max(pos.w, 1.0)), pos.w);
 	let c = mood(color.rgb, p); return V(pos, haze(mix(c, dim(c), dusk(p)), p), at);
 }
@@ -507,39 +512,6 @@ export const SKY_CUT = SKY.replace(
 );
 /** 寄った地図の雲：地面から一定の高さの殻と視線の交わる所を、画素ごとに解く（網は要らない）。上からは地図を覆い、下からは空の雲になる。
  *  絵（weather.ts が読む本物の雲の濃さ）は 1 画素 約 8 km。寄っても塊に見えないよう、絵の雲の縁だけを、地球に貼り付いた細かい模様で崩す */
-export const CLOUD =
-	COMMON +
-	/* wgsl */ `
-@group(1) @binding(0) var smp: sampler;
-@group(1) @binding(3) var clouds: texture_2d<f32>;
-struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f };
-struct O { @location(0) color: vec4f, @builtin(frag_depth) depth: f32 };
-@vertex fn vs(@builtin(vertex_index) i: u32) -> V { let q = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0; return V(vec4f(q, 0.0, 1.0), q); }
-fn hash(p: vec3i) -> f32 { var h = u32(p.x) * 374761393u + u32(p.y) * 668265263u + u32(p.z) * 2147483647u; h = (h ^ (h >> 13u)) * 1274126177u; return f32((h ^ (h >> 16u)) & 0xffffu) / 65535.0; }
-fn noise(p: vec3f) -> f32 {
-	let i = vec3i(floor(p)); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); var c = array<f32, 4>();
-	for (var k = 0; k < 4; k++) { let o = i + vec3i(0, k & 1, k >> 1); c[k] = mix(hash(o), hash(o + vec3i(1, 0, 0)), u.x); }
-	return mix(mix(c[0], c[1], u.y), mix(c[2], c[3], u.y), u.z);
-}
-const A = ${(6378137 + CLOUDS.height).toFixed(1)}; const FLAT = ${((6378137 + CLOUDS.height) / (6356752.314 + CLOUDS.height)).toFixed(9)};   // 地球だけに出す
-@fragment fn fs(v: V) -> O {
-	let d = normalize(F.fwd.xyz + F.right.xyz * F.right.w * v.q.x + F.up.xyz * F.up.w * v.q.y);
-	// 扁平を z に掛けて、球との交わりにする。目が殻の上なら手前、下なら奥の交点
-	let o = F.home.xyz * vec3f(1.0, 1.0, FLAT); let e = d * vec3f(1.0, 1.0, FLAT); let a = dot(e, e); let b = dot(o, e); let l = length(o); let c = (l - A) * (l + A); let disc = b * b - a * c;
-	let above = l > A; let t = (-b + select(1.0, -1.0, above) * sqrt(max(disc, 0.0))) / a; let p = d * t; let n = normalize(F.home.xyz + p);
-	// 絵の読み：日付変更線の継ぎ目で縮めた写しへ落ちないよう、段は距離から決める
-	let uv = world(p); let px = t * F.veil.y; let raw = textureSampleLevel(clouds, smp, uv, max(log2(px / 7800.0), 0.0)).r;
-	var grain = 0.0; var size = 18000.0; var k = 0.5;
-	for (var i = 0; i < 6; i++) { let seen = 1.0 - smoothstep(0.2, 0.6, px / size); if (seen > 0.0) { grain += (noise(n * (6371000.0 / size)) - 0.5) * k * seen; } size *= 0.42; k *= 0.62; }
-	let body = raw * (1.0 - raw) * 4.0; let thick = smoothstep(0.12, 0.92, raw + grain * (1.0 - 0.75 * smoothstep(300.0, 2500.0, px)) * (body * 1.1 + raw * 0.6 * (1.0 - smoothstep(300.0, 2000.0, px))));   // 寄るほど、厚い雲の中にも切れ目を作る
-	let far = select(exp(-t / 180000.0), 1.0, above);   // 下から見る遠くの雲は、霞に消える
-	let day = mix(${color(CLOUDS.day)} * mix(0.86, 1.0, thick), ${color(CLOUDS.day)} * mix(1.0, 0.88, thick) * (1.0 - grain * 0.35), select(1.0, 0.0, above));   // 見上げた曇り空にも濃淡を付ける
-	// 太陽の側の隣がもっと厚ければ陰る：低い日ほど、雲の凹凸が浮く
-	let side = clamp((textureSampleLevel(clouds, smp, world(p + F.light.xyz * 24000.0), max(log2(px / 7800.0), 0.0)).r - raw) * 0.9, 0.0, 0.4) * F.light.w * select(0.0, 1.0, above);
-	let near = smoothstep(200.0, 6000.0, t);   // くぐる時に、画面が急に白くならない
-	return O(vec4f(haze(mix(day * (1.0 - side * vec3f(1.0, 0.92, 0.78)), ${color(CLOUDS.night)}, dusk(p)), p), select(0.0, thick * select(${CLOUDS.alpha[0].toFixed(2)} * min(F.veil.x * 10.0, 1.0), F.veil.x, above) * far * near, disc > 0.0 && t > 0.0)), clamp(F.clip[3].z / max(t * dot(d, F.fwd.xyz), 1.0), 0.0, 1.0));
-}
-`;
 /** 経緯線：画素ごとに視線と楕円体の交わりの経緯度を解き、線までの距離を画素の数で測る（v2 の fsGrat と同じ線）。平らな世界地図では、図法を逆に解く。全部の上に重ねる */
 export const GRATICULE =
 	COMMON +

@@ -269,6 +269,10 @@ export class Host extends Base {
 		this.clear ??= import("../data/clear.ts").then(({ seeThrough }) => seeThrough(this.core, 0));
 		void this.clear.then((c) => c.set(1 - n));
 	}
+	/** Cesium の既定：地形は模型を隠さない */
+	setMeshOverGround(on: boolean): void {
+		this.core.setAhead(on);
+	}
 	/** 縦の筒で切る多角形 1 つだけ。面で切る物は、まだ無い */
 	setClipping(spec: false | Clip | Clip[]): void {
 		const l = spec ? [spec].flat() : [],

@@ -131,6 +131,76 @@ try {
 		near(hit.height, 5e5, 2000, "the top of the box");
 		assert.ok(h !== undefined);
 	});
+	await step("flat", async () => {
+		// 高さ 0 の面は、地球の丸みとまだらに混ざらない。大きい絵も、縮めて貼る
+		await page.evaluate(([lon, lat]) => {
+			viewer.entities.removeAll();
+			const c = document.createElement("canvas");
+			c.width = 4096;
+			c.height = 2048;
+			const g = c.getContext("2d");
+			g.fillStyle = "rgb(255,160,0)";
+			g.fillRect(0, 0, 4096, 2048);
+			const face = (dx, material) =>
+				viewer.entities.add({
+					rectangle: {
+						coordinates: Cesium.Rectangle.fromDegrees(lon + dx - 5, lat - 5, lon + dx + 5, lat + 5),
+						height: 0,
+						material,
+					},
+				});
+			face(-7, Cesium.Color.RED);
+			face(7, new Cesium.ImageMaterialProperty({ image: c.toDataURL() }));
+		}, HERE);
+		await until(() => viewer.orthoMap.globe.solids.size === 2, "the faces did not come");
+		const spots = [-9, -7, -5].flatMap((dx) => [-3, 0, 3].map((dy) => [dx, dy])),
+			at = await page.evaluate(
+				([[lon, lat], spots]) =>
+					spots.map(([dx, dy]) => {
+						const p = Cesium.SceneTransforms.worldToWindowCoordinates(
+							viewer.scene,
+							Cesium.Cartesian3.fromDegrees(lon + dx, lat + dy, 0),
+						);
+						return [p.x, p.y];
+					}),
+				[HERE, [...spots, [7, 0]]],
+			),
+			px = await colors("flat", ...at),
+			image = px.pop();
+		for (const p of px) assert.ok(p[0] > 150 && p[1] < 60 && p[2] < 60, `a red face all over, not ${p}`);
+		assert.ok(image[0] > 180 && image[1] > 90 && image[1] < 200 && image[2] < 70, `an orange picture, not ${image}`);
+	});
+	await step("dress", async () => {
+		// 模型の色替え（掛ける・塗る）と縁取り
+		const lay = (o) =>
+			page.evaluate(
+				([[lon, lat], o]) => {
+					const { red, green, blue, alpha } = Cesium.Color.fromCssColorString(o.color);
+					viewer.entities.removeAll();
+					viewer.entities.add({
+						position: Cesium.Cartesian3.fromDegrees(lon, lat, 0),
+						model: {
+							uri: "/cesium-test/a.glb",
+							scale: 5000,
+							color: new Cesium.Color(red, green, blue, alpha),
+							colorBlendMode: Cesium.ColorBlendMode[o.mode],
+							silhouetteColor: Cesium.Color.YELLOW,
+							silhouetteSize: o.rim,
+						},
+					});
+				},
+				[HERE, o],
+			);
+		await lay({ color: "lime", mode: "REPLACE", rim: 12 });
+		await until(() => viewer.orthoMap.globe.solids.size === 1, "the model did not come");
+		await until(() => [...viewer.orthoMap.globe.solids][0]?.dress?.rim, "the colours did not reach the globe");
+		const row = Array.from({ length: 160 }, (_, i) => [240 + i, 240]),
+			px = await colors("dress", ...row),
+			lime = px.filter(([r, g, b]) => g > 120 && r < 90 && b < 90).length,
+			rim = px.filter(([r, g, b]) => r > 200 && g > 200 && b < 90).length;
+		assert.ok(lime > 5, `a green model: ${lime} pixels`);
+		assert.ok(rim > 5, `a yellow rim: ${rim} pixels`);
+	});
 	await step("marks", async () => {
 		await page.evaluate(([lon, lat]) => {
 			viewer.entities.removeAll();
