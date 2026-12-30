@@ -1,0 +1,28 @@
+.fireworks .row.pick {
+	flex-wrap: wrap;
+}
+.fireworks .row.pick button {
+	flex: 1 1 auto;
+}
+.fireworks .row.pick small {
+	display: block;
+	color: inherit;
+	opacity: 0.7;
+}
+.fireworks .row.pick button.sw {
+	flex: none;
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border: 1px solid rgba(0, 0, 0, 0.2);
+	border-radius: 50%;
+}
+.fireworks .row.pick button.sw[aria-pressed="true"] {
+	outline: 2px solid var(--ink);
+	outline-offset: 2px;
+}
+#panel.fireworks button.fire {
+	background: #ff8c1a;
+	color: #1a0d00;
+	font-weight: 700;
+}

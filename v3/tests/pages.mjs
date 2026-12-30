@@ -423,6 +423,51 @@ await step(
 		});
 	},
 );
+// 花火：粒は、建物の屋根の下では見えず、上では見える
+await step("fireworks", "#17/35.681/139.767", async (page) => {
+	await page.waitForFunction(() => show.busy);
+	assert.match(await page.locator("#panel").innerText(), /Launched: 1/);
+	await page.getByRole("button", { name: "Willow" }).click();
+	await page.getByRole("button", { name: "Launch", exact: true }).click();
+	assert.match(await page.locator("#panel").innerText(), /Launched: 2/);
+	await page.getByRole("button", { name: "Clear" }).click();
+	assert.equal(await page.evaluate(() => show.busy), false);
+	const spot = await page.evaluate(async () => {
+		await globe.snapshot({ wait: 30000 });
+		for (let x = 200; x < 600; x += 25)
+			for (let y = 150; y < 550; y += 25) if (await globe.pick(x, y)) return globe.unproject(x, y).slice(0, 2);
+		return null;
+	});
+	assert.ok(spot, "a building is in view");
+	const put = (z) =>
+		page.evaluate(
+			([[lon, lat], z]) => {
+				const m = 111320,
+					x = (lon - 139.8065) * m * Math.cos((35.7 * Math.PI) / 180),
+					y = (lat - 35.7195) * m;
+				show.data.set([x, y, z, 40, 1, 0.1, 0.1, 1]);
+				show.count = 1;
+			},
+			[spot, z],
+		);
+	await put(0);
+	const [under] = await colors(page, "fireworks-under", [spot]);
+	await put(150);
+	const { lit } = await page.evaluate(async () => {
+		const c = await globe.snapshot({ labels: false }),
+			e = document.createElement("canvas"),
+			g = e.getContext("2d");
+		e.width = c.width;
+		e.height = c.height;
+		g.drawImage(c, 0, 0);
+		const d = g.getImageData(0, 0, c.width, c.height).data;
+		let lit = 0;
+		for (let i = 0; i < d.length; i += 4) if (d[i] > d[i + 1] + 80) lit++;
+		return { lit };
+	});
+	assert.ok(under[0] < under[1] + 40, `hidden under the roof: ${under}`);
+	assert.ok(lit > 20, `it shines above the roof: ${lit}`);
+});
 await browser.close();
 await dev.close();
 process.exit(failed ? 1 : 0);

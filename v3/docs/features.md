@@ -278,6 +278,7 @@ V2 の頁（`apps/`）を V3 へ移した物。`<名前>.html` を `v3/` の直�
 | `/v3/onsen` | `/japan/onsen` | 日本の温泉。温泉 約 5,200 件と温泉郷 100 件を泉質の色で、有名な物ほど遠くから。温泉の札・一覧（温度・pH・湯量・深さの順）・離れた源泉・秘湯の宿・温泉番付（現代と江戸、`?o=<id>`）。台帳は v2 と同じ ortho-data から。言葉と番付は `node tools/make-onsen.mjs` |
 | `/v3/choju` | `/choju/` | 鳥獣の捕獲記録（日本語だけ。どの一覧にも載せない）。獣種か大分類の色・利用区分と捕獲日の絞り込み・市区町村へ飛ぶ（`?m=<コード>`）・鳥獣保護区。台帳は v2 と同じ ortho-data から |
 | `/v3/kawazu` | `/kawazu/` | 河津七滝ループ橋。点群の円盤（kind `surfels`・Hugging Face の束・`?data=` で差し替え）と、測って組んだ模型の切り替え・樹木の入り切り・一周。模型は `apps/kawazu/public` の物を組み込む |
+| `/v3/fireworks` | `/fireworks/` | 隅田川の花火。実寸の玉（3〜40 号）を種類と色で打ち上げる・連発・Space キー。粒は頁の層（`addExtra`）が描き、建物の後ろに隠れる。言葉は `node tools/make-words.mjs fireworks fireworks Stop Clear` |
 
 ## Cesium の口（`cesium/`・オプション）
 
