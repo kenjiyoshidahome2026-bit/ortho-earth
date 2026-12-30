@@ -234,7 +234,7 @@ try {
 		open = (): Promise<Openers> =>
 			(opened ??= zone()
 				.then((k) => {
-					const o = k.buildDrop($("files"), globe, lang, say, () => close());
+					const o = k.buildDrop($("files"), globe, lang, say, () => close(), kit.nations);
 					built = true;
 					return o;
 				})
@@ -292,6 +292,7 @@ try {
 			);
 	// シーン台本（?scene=<.scenes の URL>）
 	if (q.get("scene")) gate(q.get("scene")!, (u) => open().then((o) => o.url(u.href, null, true)));
+	if (q.get("choro") || q.get("csv")) kit.toggle("nations");
 	if (q.has("edit")) kit.toggle("edit");
 	else if (q.get("g")) {
 		const [lon, lat, heading, scale] = (q.get("at") ?? "").split(",").map(Number);

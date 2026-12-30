@@ -256,6 +256,34 @@ const PAIR = {
 	he: ["השוואת שתי מפות", "מפה בלבד", "שמאל", "ימין"],
 };
 // 図形の編集の入口（edit/）。中の文言は geoedit が持っている
+// 国の塗り分け（choro/）の入口。中の文言は tools/make-nations.mjs
+const CHORO = {
+	ja: "国別データの塗り分け",
+	zh: "按数据为国家着色",
+	ko: "데이터로 국가 색칠",
+	fr: "Colorer les pays selon des données",
+	de: "Länder nach Daten einfärben",
+	es: "Colorear países según datos",
+	pt: "Colorir países por dados",
+	it: "Colora i paesi in base ai dati",
+	nl: "Landen kleuren op basis van gegevens",
+	pl: "Koloruj kraje według danych",
+	ru: "Раскрасить страны по данным",
+	uk: "Розфарбувати країни за даними",
+	hu: "Országok színezése adatok szerint",
+	sv: "Färglägg länder efter data",
+	tr: "Ülkeleri verilere göre renklendir",
+	el: "Χρωματισμός χωρών βάσει δεδομένων",
+	id: "Warnai negara menurut data",
+	vi: "Tô màu quốc gia theo dữ liệu",
+	th: "ลงสีประเทศตามข้อมูล",
+	bn: "তথ্য অনুযায়ী দেশ রঙ করুন",
+	hi: "आँकड़ों से देशों को रंगें",
+	ar: "تلوين البلدان حسب البيانات",
+	fa: "رنگ‌آمیزی کشورها بر پایهٔ داده",
+	ur: "اعداد و شمار سے ممالک رنگیں",
+	he: "צביעת מדינות לפי נתונים",
+};
 const DRAW = {
 	ja: "図形の作成・編集",
 	zh: "绘制和编辑图形",
@@ -530,6 +558,7 @@ for (const lang of Object.keys(ui)) {
 	].forEach((k, i) => {
 		out[lang][k] = WALK[lang][i];
 	});
+	out[lang]["Color countries by data"] = ui[lang]["Color countries by data"] = CHORO[lang];
 	out[lang]["Data of Japan"] = ui[lang]["Data of Japan"] = JAPAN[lang];
 	ui[lang]["Lit windows at night"] = LIT[lang];
 	ui[lang]["Mountain shadows"] = RIDGES[lang];

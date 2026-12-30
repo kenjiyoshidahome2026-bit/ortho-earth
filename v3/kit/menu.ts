@@ -12,9 +12,9 @@ import { inJapan } from "../src/signs.ts";
 const SLOP = 6,
 	TOUCH_SLOP = 10,
 	HOLD = 550;
-export type Tool = "measure" | "profile" | "shade" | "sight" | "satellite" | "compare" | "edit" | "japan" | "walk";
+export type Tool = "measure" | "profile" | "shade" | "sight" | "satellite" | "compare" | "edit" | "japan" | "walk" | "nations";
 /** 他の道具と一緒に使える物の置き場（置き場ごとに 1 つ。左上の札は 1 枚だけ）。残りは、どれか 1 つだけ */
-const APART: Partial<Record<Tool, string>> = { satellite: "side", japan: "side", compare: "compare" };
+const APART: Partial<Record<Tool, string>> = { satellite: "side", japan: "side", nations: "side", compare: "compare" };
 /** 1 度きりの物。save＝画面を絵で保存・print＝平面図・share＝QR コード・full＝全画面 */
 export type Once = "save" | "print" | "share" | "full";
 const MAC = /Mac/.test(navigator.platform),
@@ -22,6 +22,7 @@ const MAC = /Mac/.test(navigator.platform),
 export interface Kit {
 	/** 使う・やめる（使っている物をもう一度＝やめる） */ toggle(tool: Tool): void;
 	/** 出せる物だけ：名前とキー */ readonly offers: [Once, string, string][];
+	/** 国の塗り分けを開く。file＝塗る CSV */ nations(file: File): void;
 	once(what: Once): void;
 	active(tool: Tool): boolean;
 }
@@ -33,10 +34,11 @@ export function buildKit(
 	twin: Twin,
 	files: () => Promise<Openers>,
 ): Kit {
+	/** 国の塗り分けが開く CSV */ let sheet: File | null = null;
 	/** 歩き始める所（一覧を開いた所） */ let foot: LonLat | null = null;
 	interface On {
 		tool: Tool;
-		it: { destroy(): void } | null;
+		it: { destroy(): void; open?(f: File): Promise<void> } | null;
 	}
 	const used = new Map<string, On>(),
 		slot = (tool: Tool): string => APART[tool] ?? "hand";
@@ -81,34 +83,45 @@ export function buildKit(
 										(k) => (g: Globe, e: HTMLElement, t: Words, _say: (s: string) => void, close: () => void) =>
 											k.walk(g, e, t, close, foot),
 									)
-								: tool === "japan"
-									? await import("../japan/panel.ts").then(
-											(k) => (g: Globe, _e: HTMLElement, _t: Words, _say: (s: string) => void, close: () => void) =>
-												k.japan(g, opener!, lang, close),
+								: tool === "nations"
+									? await import("../choro/panel.ts").then(
+											(k) => (g: Globe, _e: HTMLElement, t: Words, _say: (s: string) => void, close: () => void) => {
+												const c = k.choropleth(g, t, lang, close);
+												if (sheet) void c.open(sheet);
+												sheet = null;
+												return c;
+											},
 										)
-									: tool === "edit"
-										? await import("../edit/open.ts").then(
-												(k) => (g: Globe, e: HTMLElement, t: Words, say: (s: string) => void, close: () => void) =>
-													k.edit(
-														g,
-														e,
-														t,
-														say,
-														close,
-														opener!,
-														(m) => {
-															lent = m;
-														},
-														lang,
-													),
+									: tool === "japan"
+										? await import("../japan/panel.ts").then(
+												(k) =>
+													(g: Globe, _e: HTMLElement, _t: Words, _say: (s: string) => void, close: () => void) =>
+														k.japan(g, opener!, lang, close),
 											)
-										: tool === "measure"
-											? (await import("./measure.ts")).measure
-											: tool === "profile"
-												? (await import("./profile.ts")).profile
-												: tool === "shade"
-													? (await import("./shade.ts")).shade
-													: (await import("./sight.ts")).sight;
+										: tool === "edit"
+											? await import("../edit/open.ts").then(
+													(k) =>
+														(g: Globe, e: HTMLElement, t: Words, say: (s: string) => void, close: () => void) =>
+															k.edit(
+																g,
+																e,
+																t,
+																say,
+																close,
+																opener!,
+																(m) => {
+																	lent = m;
+																},
+																lang,
+															),
+												)
+											: tool === "measure"
+												? (await import("./measure.ts")).measure
+												: tool === "profile"
+													? (await import("./profile.ts")).profile
+													: tool === "shade"
+														? (await import("./shade.ts")).shade
+														: (await import("./sight.ts")).sight;
 			if (!mine()) return;
 			me.it = use(globe, el, t, say, close);
 			if (s === "hand") document.body.classList.add("kitting");
@@ -128,6 +141,12 @@ export function buildKit(
 		["share", "Share this view via QR", ""],
 		...(document.fullscreenEnabled ? ([["full", "Full screen", "Z"]] as Kit["offers"]) : []),
 	];
+	const nations = (file: File): void => {
+		const on = used.get("side");
+		if (on?.tool === "nations" && on.it) return void on.it.open!(file);
+		sheet = file;
+		if (on?.tool !== "nations") toggle("nations");
+	};
 	let busy = false;
 	const once = (what: Once): void => {
 		if (what === "full") {
@@ -350,5 +369,5 @@ export function buildKit(
 		},
 		{ capture: true },
 	);
-	return { toggle, offers, once, active: (tool) => used.get(slot(tool))?.tool === tool };
+	return { toggle, offers, once, nations, active: (tool) => used.get(slot(tool))?.tool === tool };
 }

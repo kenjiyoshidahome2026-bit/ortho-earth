@@ -25,6 +25,11 @@ export const PARAMS: readonly string[] = [
 	"crs",
 	"extrude",
 	"bottom",
+	// 国の塗り分け
+	"choro",
+	"choroA",
+	"year",
+	"csv",
 	// 点群・3D Tiles・I3S
 	"copc",
 	"copcattr",

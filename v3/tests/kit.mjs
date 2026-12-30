@@ -16,7 +16,7 @@ const browser = await chromium.launch({
 	executablePath: process.env.CHROMIUM,
 	args: ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-webgpu-adapter=swiftshader"],
 });
-const open = async (hash, { query = "lang=ja&light=0", ...o } = {}) => {
+const open = async (hash, { query = "lang=ja&light=0", routes, ...o } = {}) => {
 	const page = await (
 		await browser.newContext({
 			viewport: { width: 1000, height: 700 },
@@ -35,6 +35,7 @@ const open = async (hash, { query = "lang=ja&light=0", ...o } = {}) => {
 		assert.ok(t.includes("createGlobe({"));
 		await r.fulfill({ response: a, body: t.replace("createGlobe({", "createGlobe({ present: false, pixelRatio: 1,") });
 	});
+	await routes?.(page);
 	await page.goto(`${base}?src=demo&${query}${hash}`);
 	await page.waitForFunction(() => window.globe && !document.getElementById("cover"), null, { timeout: 90000 });
 	await page.evaluate(() => globe.snapshot().then(() => {}));
@@ -705,6 +706,79 @@ const range = (r, body) => {
 		headers: { ...headers, "content-range": `bytes ${a}-${b}/${body.length}` },
 	});
 };
+// 国の塗り分け：台帳の数字で塗り、押すと値が出る。場所の列の無い CSV を落とすと、国に結び付く。閉じると、元の見た目に戻る
+await step("nations", async () => {
+	const page = await open("#2/10/20", {
+		query: "lang=en",
+		routes: async (page) => {
+			await page.route("**/ortho-data/globe/NationDB.json", (r) =>
+				r.fulfill({
+					json: {
+						updated: "2026-10-11",
+						items: [
+							["DZ", "DZA", "Algeria", 46e6, 2],
+							["CD", "COD", "Congo", 105e6, 2],
+							["EG", "EGY", "Egypt", 116e6, 2],
+						].map(([key, a3, en, n, region]) => ({
+							key,
+							iso: [key, a3],
+							name: { en },
+							region,
+							area: 1e6,
+							population: [2025, n, null, n / 2],
+						})),
+					},
+				}),
+			);
+			await page.route("**/ortho-data/globe/NationDB.i18n/*", (r) => r.fulfill({ json: { nations: { EG: { name: "エジプト" } } } }));
+		},
+	});
+	const look = () => page.evaluate(() => [globe.light, globe.theme, globe.flat]),
+		pixel = (lon, lat) =>
+			page.evaluate(
+				async (p) => {
+					const c = await globe.snapshot({ labels: false }),
+						e = document.createElement("canvas").getContext("2d", { willReadFrequently: true }),
+						[x, y] = globe.project(p),
+						k = c.width / innerWidth;
+					e.canvas.width = c.width;
+					e.canvas.height = c.height;
+					e.drawImage(c, 0, 0);
+					return [...e.getImageData(x * k, y * k, 1, 1).data].slice(0, 3);
+				},
+				[lon, lat],
+			),
+		near = (a, b) => assert.ok(Math.hypot(...a.map((v, i) => v - b[i])) < 60, `${a} is near ${b}`);
+	await page.locator("#gear").click();
+	await page.getByRole("button", { name: "Color countries by data" }).click();
+	const box = page.locator(".nations");
+	await box.locator(".steps span").first().waitFor();
+	assert.deepEqual(await look(), [false, "mono", true]);
+	assert.match(page.url(), /choro=population/);
+	await page.waitForTimeout(1200);
+	const low = await pixel(3, 27),
+		high = await pixel(29, 26);
+	assert.ok(high[0] < low[0] - 60, `more people, darker: ${low} / ${high}`);
+	await press(page, 29, 26);
+	assert.match(await page.locator("#touched").innerText(), /Egypt[^]*116,000,000 \(2025\)/);
+	await box.locator("input[type=range]").first().fill("2024");
+	assert.match(await box.innerText(), /Year: 2024[^]*No data \(3\)/);
+	await shot(page, "kit-nations");
+	await page.evaluate(() => {
+		const d = new DataTransfer();
+		d.items.add(new File(["国名,変化\nエジプト,-5\nDZA,5\n火星,1\n"], "a.csv"));
+		for (const k of ["dragenter", "dragover", "drop"])
+			document.body.dispatchEvent(new DragEvent(k, { bubbles: true, cancelable: true, dataTransfer: d, clientX: 500, clientY: 350 }));
+	});
+	await page.waitForFunction(() => /2\/3 rows matched/.test(document.querySelector(".nations").innerText));
+	await page.waitForTimeout(800);
+	near(await pixel(29, 26), [43, 95, 147]);
+	near(await pixel(3, 27), [138, 61, 23]);
+	await box.locator(".close").click();
+	assert.deepEqual((await look()).slice(0, 2), [true, null]);
+	assert.doesNotMatch(page.url(), /choro|year=/);
+	await page.close();
+});
 await step("satellite", async () => {
 	const page = await open("#11/35.68/139.76"),
 		cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },

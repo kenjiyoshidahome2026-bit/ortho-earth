@@ -116,6 +116,7 @@ export function buildSettings(
 		finder = tool("Find satellite imagery (date, clouds)", "satellite"),
 		pair = tool("Compare two maps", "compare"),
 		draw = tool("Draw and edit shapes", "edit"),
+		nations = tool("Color countries by data", "nations"),
 		tools = make(
 			"div",
 			{ className: "row tools" },
@@ -126,6 +127,7 @@ export function buildSettings(
 			finder,
 			pair,
 			draw,
+			nations,
 			...kit.offers.map(([id, name]) => {
 				const b = make("button", { type: "button", textContent: t(name) });
 				b.onclick = () => {
@@ -246,7 +248,7 @@ export function buildSettings(
 				? "Real sunlight + earthshine on/off (off = evenly lit everywhere)"
 				: "Real sunlight on/off (off = evenly lit everywhere)",
 		);
-		themes.hidden = finder.hidden = pair.hidden = body !== "earth";
+		themes.hidden = finder.hidden = pair.hidden = nations.hidden = body !== "earth";
 		for (const { id, el } of theme) el.ariaPressed = String(globe.theme === id);
 		for (const { id, el, i } of layer) {
 			el.hidden = body !== "earth";

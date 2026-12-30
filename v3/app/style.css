@@ -1761,6 +1761,33 @@ body.playing .film {
 .kit-side.japan select {
 	margin: 0;
 }
+.kit-side.nations {
+	overflow-y: auto;
+}
+.kit-side.nations select {
+	margin: 0;
+}
+.nations label:not([hidden]) {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	align-items: center;
+	gap: 8px;
+	min-height: 32px;
+}
+.nations summary {
+	cursor: pointer;
+}
+.nations summary h3 {
+	display: inline;
+}
+.nations details[open] {
+	display: grid;
+	gap: 8px;
+}
+.nations input[type="range"] {
+	padding: 0;
+	border: 0;
+}
 .kit-side footer {
 	display: flex;
 	align-items: center;
