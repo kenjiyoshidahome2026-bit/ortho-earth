@@ -522,6 +522,121 @@ await step("geopbf", "", async (page) => {
 	await file.setInputFiles({ name: "bad.geojson", mimeType: "application/json", buffer: Buffer.from("{") });
 	await page.waitForFunction(() => /^Failed to load/.test(document.getElementById("note").textContent));
 });
+// 日本の公開 GIS データ：探す → ファイルを選ぶ（zip の中の要る所だけを読む）→ 描く・戻る・市区町村・アメダス
+{
+	const API = "https://api.ortho-earth.com",
+		SET = {
+			dataset_code: "T01",
+			title: "試しの区域",
+			license: "CC_BY_4.0",
+			attributes: { T_001: "番号", T_002: "区域名" },
+			files: [
+				{
+					target: "https://nlftp.mlit.go.jp/t.zip#t_13.geojson",
+					format: "geojson",
+					scope: "都道府県",
+					pref_code: "13",
+					year: 2020,
+				},
+				{
+					target: "https://nlftp.mlit.go.jp/t.zip#t_14.geojson",
+					format: "geojson",
+					scope: "都道府県",
+					pref_code: "14",
+					year: 2020,
+				},
+			],
+		},
+		square = (name) =>
+			JSON.stringify({
+				type: "FeatureCollection",
+				features: [
+					{
+						type: "Feature",
+						properties: { T_001: "1", T_002: name },
+						geometry: {
+							type: "Polygon",
+							coordinates: [
+								[
+									[139.6, 35.6],
+									[139.8, 35.6],
+									[139.8, 35.8],
+									[139.6, 35.6],
+								],
+							],
+						},
+					},
+				],
+			}),
+		CORS = { "access-control-allow-origin": "*", "access-control-expose-headers": "content-range" };
+	let ranges = 0;
+	await step(
+		"gishub",
+		"",
+		async (page) => {
+			const press = (name) => page.locator("#panel").getByRole("button", { name }),
+				loaded = () => page.waitForFunction(() => globe.local || /失敗/.test(document.getElementById("note").textContent));
+			await page.getByPlaceholder("データを探す").fill("区域");
+			assert.equal(await press("アメダス").count(), 0);
+			await press("試しの区域").click();
+			assert.match(page.url(), /d=T01/);
+			await page.getByLabel("都道府県").selectOption("14");
+			await press("神奈川").click();
+			await loaded();
+			assert.deepEqual(await page.evaluate(() => [globe.local.count, globe.local.fields[0][0], globe.local.credit]), [
+				1,
+				"T_002",
+				"国土数値情報（試しの区域）（国土交通省）を加工",
+			]);
+			assert.ok(ranges > 2, "only parts of the zip were read");
+			assert.equal(await page.locator("#panel h2:visible").first().innerText(), "試しの区域 · 神奈川（2020）");
+			await press("終わる").click();
+			await press("← 戻る").click();
+			await page.getByPlaceholder("データを探す").fill("市区町村の");
+			await press("市区町村のオープンデータ").click();
+			await page.getByPlaceholder("市区町村").fill("静岡市");
+			await press("静岡 静岡市").click();
+			await page.getByText("地番図・地籍").first().waitFor();
+			await press("← 戻る").click();
+			await press("← 戻る").click();
+			await page.getByPlaceholder("データを探す").fill("");
+			await press("アメダス観測所").click();
+			await loaded();
+			await page.getByText("有線ロボット雨量計").waitFor();
+		},
+		async (page) => {
+			const { encodeZIP } = await import("geopbf/encodeZIP"),
+				files = ["t_13", "t_14"].map((n) => new File([square(n)], `${n}.geojson`)),
+				zip = Buffer.from(await (await encodeZIP(files)).arrayBuffer());
+			await page.route(`${API}/bucket/catalog/**`, (r) =>
+				/index/.test(r.request().url())
+					? r.fulfill({ headers: CORS, json: [{ dataset_code: "T01", title: SET.title, license: SET.license, file_count: 2 }] })
+					: r.fulfill({ headers: CORS, json: SET }),
+			);
+			await page.route("https://nlftp.mlit.go.jp/**", (r) => r.abort());
+			await page.route(`${API}/proxy/**`, (r) => {
+				const m = r
+					.request()
+					.headers()
+					.range?.match(/(\d+)-(\d+)/);
+				if (!m) return r.fulfill({ headers: CORS, body: zip });
+				ranges++;
+				const to = Math.min(zip.length - 1, +m[2]);
+				return r.fulfill({
+					status: 206,
+					headers: { ...CORS, "content-range": `bytes ${m[1]}-${to}/${zip.length}` },
+					body: zip.subarray(+m[1], to + 1),
+				});
+			});
+			await page.route("https://kenjiyoshidahome2026-bit.github.io/**", (r) =>
+				r.fulfill({
+					headers: CORS,
+					body: readFileSync(new URL("../public/pages/clock-zones.geopbf", import.meta.url)),
+				}),
+			);
+		},
+	);
+}
 // シーンの編集：撮る・通過点・直す・やり直す・秒の線・試し見・貼る
 await step("scene", "#12/35.68/139.75/40t/20r", async (page) => {
 	const doc = () => page.evaluate(() => scene.doc()),
