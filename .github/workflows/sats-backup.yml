@@ -2,11 +2,14 @@
 # 衛星の頁（apps/sats・v3/pages/sats）はふだん CelesTrak をブラウザから直接読む。同じ IP から 2 時間に 1 回しか返らない（学校・会社の共有 IP で断られる）時だけ、この控えを読む：
 #   https://raw.githubusercontent.com/kenjiyoshidahome2026-bit/ortho-earth/sats-data/active.csv
 # 前は Cloudflare Worker（apps/sats-mirror）が 2 時間ごとに取っていたが、Cloudflare からは CelesTrak につながらない（522）。
-# 掟（celestrak.org/usage-policy.php）：200 以外は止めて人に知らせる＝取り直さない・ジョブを赤くする（GitHub が知らせる）。前の控えはそのまま残る。
+# 起きるのは 6 時間ごと・取るのは 1 日 1 回（20 時間以内の控えがあれば何もしない）。GitHub の runner は IP を他の利用者と共有する＝その IP で誰かが
+#   2 時間以内に同じ一覧を取っていると断られる（403「has not updated since…」・2026-12-30 実測）。その時は見送り、6 時間後の別の runner に任せる。
+# 掟（celestrak.org/usage-policy.php）：1 回の実行で取るのは 1 回だけ＝取り直さない。断り以外の 200 以外と、控えが 2 日より古い時はジョブを赤くする
+#   （GitHub が知らせる）。前の控えはそのまま残る。
 name: sats-backup
 on:
   schedule:
-    - cron: "17 21 * * *"   # 毎日 06:17（日本時間）
+    - cron: "17 3,9,15,21 * * *"   # 06:17・12:17・18:17・00:17（日本時間）
   workflow_dispatch:
 concurrency:
   group: sats-backup
@@ -19,17 +22,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: 今の控えの古さ（時間）
+        id: old
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          at=$(gh api "repos/$GITHUB_REPOSITORY/commits/sats-data" --jq .commit.committer.date)
+          echo "hours=$((($(date +%s) - $(date -d "$at" +%s)) / 3600))" | tee -a "$GITHUB_OUTPUT"
       - name: 取る（1 回だけ）
+        id: get
+        if: fromJSON(steps.old.outputs.hours) >= 20
+        env:
+          HOURS: ${{ steps.old.outputs.hours }}
         run: |
           mkdir out && cd out
           code=$(curl -sS --compressed -m 120 -A "ortho-earth sats-backup/1.0 (+https://www.ortho-earth.com/)" -o active.csv -w '%{http_code}' \
             "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv")
+          if [ "$code" = 403 ] && grep -qi 'has not updated since your last successful' active.csv; then
+            [ "$HOURS" -lt 48 ] || { echo "::error::断られ続けて、控えが $HOURS 時間前のまま"; exit 1; }
+            echo "::warning::この runner の IP では 2 時間以内に取得済み＝見送り（控えは $HOURS 時間前）"; exit 0
+          fi
           [ "$code" = 200 ] || { echo "::error::CelesTrak HTTP $code — 取り直さず、原因を見る"; head -c 500 active.csv; exit 1; }
           rows=$(($(wc -l < active.csv) - 1))
           [ "$(head -c 12 active.csv)" = "OBJECT_NAME," ] && [ "$rows" -gt 10000 ] || { echo "::error::軌道要素の一覧でない（$rows 行）"; head -c 500 active.csv; exit 1; }
           echo "$rows 機" >> "$GITHUB_STEP_SUMMARY"
+          echo "new=1" >> "$GITHUB_OUTPUT"
           printf '%s\n' '# sats-data' '' 'Daily backup of the active-satellite list from [CelesTrak](https://celestrak.org/) (GP data, CSV, unmodified).' 'Written by `.github/workflows/sats-backup.yml` on `main`; this branch always holds a single commit.' > README.md
       - name: 枝 sats-data へ置く（1 コミットだけ・上書き）
+        if: steps.get.outputs.new == '1'
         env:
           TOKEN: ${{ github.token }}
         run: |
