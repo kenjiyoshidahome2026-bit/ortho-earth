@@ -150,7 +150,7 @@ await step("keys", async () => {
 					e.type === "date" /* 中の欄（年・月・日）を Chrome が自分で塗る */ ||
 					c.outlineStyle !== "none" ||
 					c.boxShadow !== "none" ||
-					c.color === "rgb(47, 92, 184)" /* × は枠でなく色で示す（Kenji の指定） */,
+					c.color === "rgb(122, 165, 255)" /* × は枠でなく色で示す（Kenji の指定） */,
 				why: [e.type, c.outline, c.boxShadow, e.matches(":focus-visible")],
 				named: !!(
 					e.textContent?.trim() ||
