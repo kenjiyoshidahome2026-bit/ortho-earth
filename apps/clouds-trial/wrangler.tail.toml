@@ -1,0 +1,7 @@
+name = "clouds-trial-tail"
+main = "tail.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+[[r2_buckets]]
+binding = "OUT"
+bucket_name = "clouds-trial"
