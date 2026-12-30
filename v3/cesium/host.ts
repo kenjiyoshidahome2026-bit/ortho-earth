@@ -11,6 +11,7 @@ import { Shelf, place } from "./solids.ts";
 import type { ModelHandle, Stance } from "./solids.ts";
 import type { Fleet, TilesHandle, TilesOptions } from "./tiles.ts";
 import { Sparks } from "./sparks.ts";
+import type { Stage, Stages } from "./stages.ts";
 import { Strokes } from "./strokes.ts";
 
 /** 注視点（楕円体からの高さ height）と、そこからの距離・向き。pitch＝真下が 0 */
@@ -286,8 +287,29 @@ export class Host extends Base {
 		}
 		this.core.setCut(c ? { polygon: c.polygon![0], keep: c.inverse ? "inside" : "outside" } : null);
 	}
-	setPostChain(chain: unknown[] | null): void {
-		if (chain?.length) this.say("post-processing stages");
+	private stages: Promise<Stages> | null = null;
+	private chain: Stage[] = [];
+	/** scene.postProcessStages の中身（変わったコマだけ呼ばれる） */
+	setPostChain(chain: { type: string }[] | null): void {
+		if (!chain && !this.stages) return;
+		if (chain?.some((s) => s.type === "glsl")) this.say("post-processing stages written in GLSL");
+		void import("./stages.ts").then(({ Stages, drawable }) => {
+			this.chain = (chain ?? []).filter(drawable);
+			this.stages ??= new Promise((ok) =>
+				this.core.setFinish((paint) => {
+					const s = new Stages(paint, () => this.core.repaint());
+					ok(s);
+					return s;
+				}),
+			);
+			void this.stages.then((s) => {
+				s.set(this.chain);
+				this.core.repaint();
+			});
+		});
+	}
+	setRenderFx({ ao }: { ao?: boolean }): void {
+		if (ao) this.say("ambient occlusion");
 	}
 	addClassification(): { remove(): void } {
 		this.say("classification primitives");

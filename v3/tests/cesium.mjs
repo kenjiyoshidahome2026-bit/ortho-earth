@@ -249,6 +249,36 @@ try {
 		const [q] = await colors("particles-gone", at);
 		assert.ok(q[0] < 60, `no particle left, not ${q}`);
 	});
+	await step("stages", async () => {
+		await page.evaluate(([lon, lat]) => {
+			const lib = Cesium.PostProcessStageLibrary,
+				add = (s) => viewer.scene.postProcessStages.add(s);
+			viewer.entities.add({
+				position: Cesium.Cartesian3.fromDegrees(lon, lat, 2e4),
+				box: { dimensions: new Cesium.Cartesian3(3e4, 3e4, 4e4), material: Cesium.Color.RED },
+			});
+			window.grey = add(lib.createBlackAndWhiteStage());
+			window.edge = add(lib.createSilhouetteStage());
+			edge.uniforms.color = Cesium.Color.LIME;
+			edge.uniforms.length = 0.1;
+			grey.enabled = edge.enabled = false;
+		}, HERE);
+		await above(2e5);
+		const middle = [320, 240],
+			row = Array.from({ length: 200 }, (_, i) => [320 + i, 240]),
+			green = (l) => l.filter(([r, g, b]) => g > 200 && r < 60 && b < 60).length,
+			soon = async (name, at, good, what) => {
+				for (let i = 0; i < 12; i++) if (good(await colors(`stages-${name}`, ...at))) return;
+				assert.fail(what);
+			};
+		await soon("off", [middle], ([[r, g]]) => r > g + 60, "no red box");
+		await page.evaluate(() => (grey.enabled = true));
+		await soon("grey", [middle], ([[r, g, b]]) => Math.abs(r - g) < 3 && Math.abs(g - b) < 3, "not grey");
+		await page.evaluate(() => ((grey.enabled = false), (edge.enabled = true)));
+		await soon("edge", row, (l) => green(l) > 0 && green(l) < 20, "no outline");
+		await page.evaluate(() => viewer.scene.postProcessStages.removeAll());
+		await soon("gone", [middle, ...row], (l) => !green(l) && l[0][0] > l[0][1] + 60, "the stages stay");
+	});
 	await step("tiles", async () => {
 		await page.evaluate(async () => {
 			viewer.entities.removeAll();

@@ -307,7 +307,8 @@ export default defineConfig({ plugins: [v3Part()], optimizeDeps: { include: CESI
 - 地形は模型と点群を隠さない（Cesium の既定 `depthTestAgainstTerrain: false` と同じ＝`globe.setAhead`）。
 - 地図は、頁が `imageryLayer` を足すまで青い球だけ。太陽・月のほかの星は出さない。
 - 粒（`ParticleSystem`）は、動きを Cesium が計算し、V3 は字と同じ画面に描く（`cesium/sparks.ts`）。山や建物の後ろでも隠れない。
-- まだ描かない物（1 度だけ警告して、先へ進む）：立体の雲・仕上げの効果（post process）・平面や 2 つ以上の多角形での切り抜き・分類・3D Tiles の独自の shader。`sampleHeight` は 3D Tiles には当たらない。
+- 仕上げの段（`scene.postProcessStages`）：にじみ・被写界深度・縁取り・レンズフレア・白黒・明るさ・暗視を、V2 と同じ式で掛ける（`cesium/stages.ts`）。字と印には掛からない。FXAA は、V3 が 4 倍の標本で縁を均しているので掛けない。
+- まだ描かない物（1 度だけ警告して、先へ進む）：立体の雲・GLSL で書いた仕上げの段と環境遮蔽・平面や 2 つ以上の多角形での切り抜き・分類・3D Tiles の独自の shader。`sampleHeight` は 3D Tiles には当たらない。
 - 公式例での確かめ：`tests/csexamples/`（CI では走らせない）。検定は `node tests/cesium.mjs`。
 
 ## MapLibre 風の口（`maplibre/`・オプション）
