@@ -9,14 +9,16 @@ import "./page.css";
 export type Words = (text: string, ...fill: (string | number)[]) => string;
 const q = new URLSearchParams(location.search);
 export const lang = (q.get("lang") ?? navigator.language).split("-")[0].toLowerCase();
-/** public/pages/<file> の言葉の表（言語 → 英語 → 訳）を読む。無い言葉は英語のまま */
+/** public/pages/<file> の言葉の表（言語 → 英語 → 訳。名前に {lang} が在れば、その言語だけの表）を読む。無い言葉は英語のまま */
 async function wordsIn(file: string | null): Promise<Words> {
-	const all: Record<string, Record<string, string>> = !file || lang === "en"
-			? {}
-			: await fetch(asset(`pages/${file}`))
-					.then((r) => (r.ok ? r.json() : {}))
-					.catch(() => ({})),
-		l = all[lang] ?? {};
+	const own = !!file?.includes("{lang}"),
+		all: Record<string, never> =
+			!file || lang === "en"
+				? {}
+				: await fetch(asset(`pages/${file.replace("{lang}", lang)}`))
+						.then((r) => (r.ok ? r.json() : {}))
+						.catch(() => ({})),
+		l: Record<string, string> = (own ? all : all[lang]) ?? {};
 	return (text, ...fill) => (l[text] ?? text).replace(/\$(\d)/g, (_, i: string) => String(fill[+i - 1] ?? ""));
 }
 export interface Page {
