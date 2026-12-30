@@ -13,10 +13,11 @@ import type { Sat } from "./orbits.ts";
 import "../rich.css";
 import "./sats.css";
 
-const MIRROR = "https://www.ortho-earth.com/sats/active.csv",
-	SOURCE = "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv",
+const SOURCE = "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv",
+	/** 控え（.github/workflows/sats-backup.yml が 1 日 1 回置く） */ BACKUP =
+		"https://raw.githubusercontent.com/kenjiyoshidahome2026-bit/ortho-earth/sats-data/active.csv",
 	KEEP = "v3-sats",
-	FRESH = 30 * 60000,
+	FRESH = 2 * 3600000,
 	/** 時刻の進み方（1 秒に何秒）と、その名前 */ RATES: [number, string][] = [
 		[-86400, "1 day/s"],
 		[-3600, "1 hour/s"],
@@ -29,14 +30,14 @@ const MIRROR = "https://www.ortho-earth.com/sats/active.csv",
 		[86400, "1 day/s"],
 	];
 
-/** 軌道要素を取る：v2 の置き場 → 古いか読めなければ CelesTrak → 前に取った物。CelesTrak は同じ相手に 2 時間に 1 回しか返さないので、30 分は手元の物を使う */
+/** 軌道要素を取る：CelesTrak → 断られたら控え → 前に取った物。CelesTrak は同じ相手（IP）に 2 時間に 1 回しか返さないので、2 時間は手元の物を使う */
 async function load(own: string | null): Promise<Sat[]> {
 	const cache = own ? null : await caches.open(KEEP).catch(() => null),
 		kept = await cache?.match(SOURCE);
 	if (kept && Date.now() - Number(kept.headers.get("x-at")) < FRESH) return readSats(await kept.text());
 	let best: Sat[] = [],
 		text = "";
-	for (const url of own ? [own] : [MIRROR, SOURCE])
+	for (const url of own ? [own] : [SOURCE, BACKUP])
 		try {
 			const r = await fetch(url),
 				got = r.ok ? await r.text() : "",

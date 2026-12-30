@@ -1,0 +1,41 @@
+# 人工衛星の軌道要素（CelesTrak GP・active）の控え＝1 日 1 回取り、枝 sats-data に 1 つだけ置く（毎回上書き＝履歴は溜めない。2026-12-31 本人裁定）。
+# 衛星の頁（apps/sats・v3/pages/sats）はふだん CelesTrak をブラウザから直接読む。同じ IP から 2 時間に 1 回しか返らない（学校・会社の共有 IP で断られる）時だけ、この控えを読む：
+#   https://raw.githubusercontent.com/kenjiyoshidahome2026-bit/ortho-earth/sats-data/active.csv
+# 前は Cloudflare Worker（apps/sats-mirror）が 2 時間ごとに取っていたが、Cloudflare からは CelesTrak につながらない（522）。
+# 掟（celestrak.org/usage-policy.php）：200 以外は止めて人に知らせる＝取り直さない・ジョブを赤くする（GitHub が知らせる）。前の控えはそのまま残る。
+name: sats-backup
+on:
+  schedule:
+    - cron: "17 21 * * *"   # 毎日 06:17（日本時間）
+  workflow_dispatch:
+concurrency:
+  group: sats-backup
+  cancel-in-progress: false
+permissions:
+  contents: write   # 枝 sats-data へ押す
+jobs:
+  backup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 取る（1 回だけ）
+        run: |
+          mkdir out && cd out
+          code=$(curl -sS --compressed -m 120 -A "ortho-earth sats-backup/1.0 (+https://www.ortho-earth.com/)" -o active.csv -w '%{http_code}' \
+            "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv")
+          [ "$code" = 200 ] || { echo "::error::CelesTrak HTTP $code — 取り直さず、原因を見る"; head -c 500 active.csv; exit 1; }
+          rows=$(($(wc -l < active.csv) - 1))
+          [ "$(head -c 12 active.csv)" = "OBJECT_NAME," ] && [ "$rows" -gt 10000 ] || { echo "::error::軌道要素の一覧でない（$rows 行）"; head -c 500 active.csv; exit 1; }
+          echo "$rows 機" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '# sats-data' '' 'Daily backup of the active-satellite list from [CelesTrak](https://celestrak.org/) (GP data, CSV, unmodified).' 'Written by `.github/workflows/sats-backup.yml` on `main`; this branch always holds a single commit.' > README.md
+      - name: 枝 sats-data へ置く（1 コミットだけ・上書き）
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          git init -q -b sats-data
+          git add active.csv README.md
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "[skip ci] active satellites $(date -u +%FT%RZ)"   # [skip ci]＝Cloudflare Pages も組まない
+          git push -q --force "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" sats-data

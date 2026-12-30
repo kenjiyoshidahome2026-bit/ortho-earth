@@ -62,4 +62,4 @@ Every page under `apps/*` is a shell over the packages. All URLs are on `https:/
 
 ## Internal
 
-`apps/uploader` (bakes data and uploads it to R2), `apps/account` (sign-in and per-user storage at `/auth`, `/me`), `apps/quakes-mirror` and `apps/sats-mirror` (mirror the USGS and CelesTrak feeds).
+`apps/uploader` (bakes data and uploads it to R2), `apps/account` (sign-in and per-user storage at `/auth`, `/me`), `apps/quakes-mirror` (mirrors the USGS feed), `apps/sats-mirror` (redirects the old satellite-data URL to the daily copy).

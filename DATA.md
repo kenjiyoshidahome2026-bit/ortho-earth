@@ -103,8 +103,8 @@ npm run publish:pages -w world-data -- --scope=japan --write
 
 1. **出し直す**：ortho-globe（/globe/parks）・japan・gishub-jp＝`us/`・`japan/` の読み先が入る（データは Pages に置いてある＝
    順番はどれからでもよい）。japan は下の 3 と同じ出し直しで済む。
-2. **人工衛星のミラーが止まっている**：`/sats/status` が「10/5 に 503 を受けて停止」の札を返し、8 日前の軌道要素を
-   配っている。原因を確かめてから `apps/sats-mirror` で `wrangler kv key delete halt`（手順は worker.js の冒頭）。
+2. **人工衛星のミラーが止まっている** → 2026-12-31 済：頁が CelesTrak を直接読み、控えは GitHub の枝 `sats-data`
+   （`.github/workflows/sats-backup.yml`・1 日 1 回）。Worker の自動取得はやめた。
 3. **japan・nl・census2020 を出し直す**：新しい読み先・wasm の直し・`llms.txt` が入る。
 4. **`japan/` の残り**：bucket `GIS/pbf/nps_all`（日本の自然公園 10MB・/japan/parks の地種区分）。鍵が要る置き場に
    残っているのはこれ＝移す値打ちがある。
