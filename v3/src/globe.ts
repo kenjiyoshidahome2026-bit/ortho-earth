@@ -45,7 +45,7 @@ import { NAMED, bodyNames } from "./names.ts";
 import { bodyPos } from "./ephem.ts";
 import type { Houses, SourceNote } from "./data.ts";
 import { hitSphere, overhead } from "./pick.ts";
-import { sunStrength } from "./shadow.ts";
+import { sunStrength, windowsLit } from "./shadow.ts";
 import { Sight } from "./sight.ts";
 import type { Building } from "./pick.ts";
 import { Figures, Space, readStars } from "./space.ts";
@@ -2349,6 +2349,7 @@ export class Globe {
 			scene: {
 				finish: spread ? undefined : (this.finish_ ?? undefined),
 				windows: +(earth && this.windows_),
+				windowsLit: windowsLit(sun, eye.ground),
 				ahead: this.ahead && !spread,
 				small: this.small,
 				rich: this.rich === true,
