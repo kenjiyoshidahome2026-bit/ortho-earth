@@ -236,7 +236,7 @@ fn satellite(raw: vec3f, s: vec4f, around: vec4f, h: f32, g: vec2f, p: vec3f) ->
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) h: f32, @location(3) @interpolate(flat) fade: f32, @location(5) lon: f32 };
 @vertex fn vs(@location(0) a: vec3f, @location(1) uv: vec2f, @location(2) offset: vec4f, @location(3) h: f32) -> V {
 	let p = a + offset.xyz; let copy = offset.w > 2.0; let to = chart(p, offset.xyz, copy); var pos = F.clip * vec4f(to.xyz, 1.0);   // offset.w＝溶け具合（反対の端のもう 1 枚は ＋4）
-	if (F.chart.w <= 0.0 && dot(normalize(p + F.home.xyz), normalize(p)) > 0.1) { pos.z = -pos.w; } else { pos.z *= sink(); }   // 地平線のずっと向こうは描かない（裾の壁は、裏を捨てるだけでは残る）
+	if (F.chart.w <= 0.0 && dot(F.home.xyz, p) < 0.0 && dot(normalize(p + F.home.xyz), normalize(p)) > 0.1) { pos.z = -pos.w; } else { pos.z *= sink(); }   // 地平線のずっと向こうは描かない（裾の壁は、裏を捨てるだけでは残る）。目より高い所は、星の向こう側ではなく、見上げる山
 	return V(pos, uv, p, h, select(offset.w, offset.w - 4.0, copy), to.w);
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
