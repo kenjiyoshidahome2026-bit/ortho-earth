@@ -663,6 +663,10 @@ export class Tiles {
 			} else if ((t.plain && this.satellite) || (this.over && t.drawn !== this.edition)) t.lost = 1; // 作っている間に入れた
 		}
 	}
+	/** 山の影。元の標高を使い回すので、いつも同じ worker へ */
+	ridge(q: Jobs["ridge"][0]): Promise<Jobs["ridge"][1]> {
+		return this.pool.ask(this.pool.size - 1, "ridge", q);
+	}
 	/** 予算を超えたら、しばらく使っていない物から捨てる。基底の 12 枚は残す */
 	private trim(): void {
 		for (const t of [...this.live]

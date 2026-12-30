@@ -61,6 +61,7 @@ import {
 	LITE,
 	NIGHT,
 	PHOTO,
+	RIDGE,
 	SATELLITE,
 	SIGHT,
 	TREES,
@@ -1018,6 +1019,7 @@ export class Globe {
 	/** 別の標高データに替える（null＝開いた時の標高に戻す）。読めなければ投げ、前のまま */
 	async setRelief(r: Relief | null): Promise<void> {
 		await this.sites.get("earth")!.tiles!.setRelief(r ?? this.relief ?? null);
+		this.gpu.setRidge(null);
 		this.wake();
 	}
 	setMercator(m: Mercator | null): void {
@@ -2225,6 +2227,47 @@ export class Globe {
 	private growing(s: Scene): boolean {
 		return this.gathering || [...s.buildings, ...s.props].some((d) => s.now - d.born < GROW_MS);
 	}
+	private raising = false;
+	/** 山の影：要る所と太陽の向きで作り直しを頼み、今在る物の効き（0〜1）を返す。できるまでは前の物のまま。力の足りない端末では使わない */
+	private crests(eye: Eye, sun: V3, day: boolean): number {
+		const { gpu, tiles } = this,
+			on =
+				day && !this.small && !this.lite && tiles
+					? smoothstep(RIDGE.show[0], RIDGE.show[1], this.cam.view.zoom) * +(sunStrength(sun, eye.ground) > 0)
+					: 0;
+		if (!on) return 0;
+		const need = eye.dist * Math.max(0.9, (0.55 * eye.w) / eye.focal),
+			half = Math.max(RIDGE.least, 2 ** Math.ceil(Math.log2(need * 1.5))),
+			old = gpu.ridge,
+			at = along(eye.pos, eye.fwd, eye.dist);
+		if (
+			!this.raising &&
+			!(old?.half === half && len(sub(at, ecef(old.lon, old.lat))) < half * 0.35 && dot(old.sun, sun) > Math.cos(RIDGE.turn * D2R))
+		) {
+			// 太陽だけが動いた時は、真ん中を変えない＝標高の格子を使い回す
+			const stay = old?.half === half && len(sub(at, ecef(old.lon, old.lat))) < half * 0.35,
+				[lon, lat] = stay ? [old.lon, old.lat] : toLonLat(at);
+			this.raising = true;
+			tiles!
+				.ridge({ lon, lat, half, sun })
+				.then(
+					(r) => {
+						if (!this.dead) gpu.setRidge(r);
+					},
+					(e: Error) => {
+						// 読めなければ、この所の分は影なしで済ませる（毎コマ頼み直さない）
+						const none: V3 = [0, 0, 0];
+						gpu.setRidge({ lon, lat, half, sun, any: false, data: new Uint16Array(0), x: none, y: none, u: none, fall: 0 });
+						this.emit("error", `ridge: ${e.message}`);
+					},
+				)
+				.finally(() => {
+					this.raising = false;
+					if (!this.dead) this.wake();
+				});
+		}
+		return on;
+	}
 	private compose(now = performance.now()): { eye: Eye; scene: Scene } {
 		const eye = this.cam.eye(),
 			clearance = Math.max(this.clearance(), 1),
@@ -2306,6 +2349,7 @@ export class Globe {
 				ahead: this.ahead && !spread,
 				small: this.small,
 				rich: this.rich === true,
+				ridge: this.crests(eye, sun, earth && this.light_ && !spread && !this.cutter && photo < 1),
 				lite: this.lite,
 				cut: spread ? undefined : this.cutter,
 				shade: earth && this.light_ && !spread && !this.cutter ? sunStrength(sun, eye.ground) : 0,

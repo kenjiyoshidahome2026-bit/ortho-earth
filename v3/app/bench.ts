@@ -17,6 +17,7 @@ const SCENES: Scene[] = [
 	{ name: "world-spin", at: { lon: 139, lat: 30, zoom: 2.2, pitch: 0, bearing: 0 }, east: 1.2e6, time: "2026-06-21T03:00:00Z" },
 	{ name: "japan-pan", at: { lon: 137.5, lat: 36, zoom: 6.5, pitch: 0, bearing: 0 }, east: 40000 },
 	{ name: "fuji-turn", at: { lon: 138.727, lat: 35.361, zoom: 11.5, pitch: 62, bearing: 0 }, turn: 20 },
+	{ name: "fuji-shadow", at: { lon: 138.727, lat: 35.361, zoom: 11.5, pitch: 62, bearing: 0 }, turn: 20, time: "2026-12-20T22:30:00Z" },
 	{ name: "tokyo-plan", at: { lon: 139.7671, lat: 35.6812, zoom: 15.5, pitch: 0, bearing: 0 }, east: 250 },
 	{ name: "tokyo-pan", at: { lon: 139.7671, lat: 35.6812, zoom: 17, pitch: 60, bearing: 0 }, east: 120 },
 	{ name: "tokyo-turn", at: { lon: 139.7671, lat: 35.6812, zoom: 16.5, pitch: 70, bearing: 0 }, turn: 25 },
