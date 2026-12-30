@@ -16,6 +16,7 @@ interface Sample {
 	license: string;
 }
 function converter({ globe, t }: Page): void {
+	globe.setLight(false); // 夜の側でも、形が見えるように
 	const worker = new Worker(new URL("./convert.worker.ts", import.meta.url), { type: "module" }),
 		send = (a: Ask): void => worker.postMessage(a),
 		button = (text: string, f: () => unknown, title = ""): HTMLButtonElement => {

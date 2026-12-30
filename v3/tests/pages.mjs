@@ -583,7 +583,8 @@ await step(
 	"world",
 	"",
 	async (page) => {
-		const names = () => page.locator(".nation h2").allInnerTexts();
+		// 札は画面に入ってから組まれる（content-visibility）ので、画面に出る字でなく中身を読む
+		const names = () => page.locator(".nation h2").allTextContents();
 		assert.deepEqual(
 			(await names()).map((s) => s.trim()),
 			["FranceG7", "JapanG7"],
