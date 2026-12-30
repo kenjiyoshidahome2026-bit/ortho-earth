@@ -56,6 +56,7 @@ export function chooseModels(items: readonly ModelItem[], v: { lon: number; lat:
 	return out;
 }
 
+const keyOf = (v: { lon: number; lat: number; zoom: number }): string => `${v.lon.toFixed(5)},${v.lat.toFixed(5)},${v.zoom >= LIMIT.from}`;
 type Ranges = [first: number, count: number][];
 interface Live {
 	item: ModelItem;
@@ -76,6 +77,7 @@ export class Models {
 	private bad = new Set<string>();
 	private at = { t: -1e9, key: "" };
 	private waiting = 0;
+	/** 選び直しの間を空けている途中＝今の視点の棟は、これから決まる */ private late = false;
 	private dead = false;
 	/** タイルの網ごとに、どの棟（file）が、どの三角形を隠すか。null＝調べている */
 	private hidden = new WeakMap<BuildingMesh, Map<string, Ranges | null>>();
@@ -94,9 +96,9 @@ export class Models {
 		this.failed = o.failed;
 		this.found = o.found;
 	}
-	/** まだ読んでいる物が在るか */
+	/** まだ読んでいる物が在るか、今の視点の棟をまだ選んでいないか */
 	get busy(): boolean {
-		return this.waiting > 0;
+		return this.waiting > 0 || this.late;
 	}
 	private wait<T>(p: Promise<T>): Promise<T> {
 		this.waiting++;
@@ -141,6 +143,7 @@ export class Models {
 			this.at.t = Math.min(now, performance.now());
 			this.choose(v);
 		} // snapshot() の now は Infinity
+		this.late = !!this.items?.length && this.at.key !== keyOf(v);
 		const ready = [...this.live.values()].filter((l) => l.mesh);
 		if (!ready.length) return { models, holes, owner: () => null };
 		const near = tiles.map((t) => {
@@ -170,7 +173,7 @@ export class Models {
 		};
 	}
 	private choose(v: { lon: number; lat: number; zoom: number }): void {
-		const key = `${v.lon.toFixed(5)},${v.lat.toFixed(5)},${v.zoom >= LIMIT.from}`;
+		const key = keyOf(v);
 		if (key === this.at.key) return;
 		this.at.key = key;
 		const want = new Map(chooseModels(this.items!, v).map((i) => [i.file, i]));

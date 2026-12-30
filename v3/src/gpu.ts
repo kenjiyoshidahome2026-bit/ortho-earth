@@ -1,7 +1,7 @@
 // WebGPU の描き手。地面・道・建物・木と鉄塔・電線・空を描く。地図のことは知らない（受け取るのは頂点と絵と、目からの差）。
 import { asset } from "./home.ts";
 import { keptPicture } from "./coarse.ts";
-import { EARTH_PICTURES, RING_PICTURE } from "./bodies.ts";
+import { EARTH_FINE, EARTH_PICTURES, RING_PICTURE } from "./bodies.ts";
 import { COLS, ROWS, TILE } from "./weather-grid.ts";
 import type { Sheet } from "./weather.ts";
 import type { Buildings } from "./buildings.ts";
@@ -880,31 +880,56 @@ export class Gpu {
 		};
 	}
 	private cloudGroup: GPUBindGroup | null = null;
+	/** 頁と一緒に置いた絵を読み、縮めた写しも作る */
+	private async picture(url: string): Promise<GPUTexture> {
+		const im = await createImageBitmap(await keptPicture(asset(url))),
+			tex = this.texture("rgba8unorm", im.width, im.height),
+			enc = this.device.createCommandEncoder();
+		this.device.queue.copyExternalImageToTexture({ source: im }, { texture: tex }, [im.width, im.height]);
+		im.close();
+		this.shrink(enc, tex);
+		this.device.queue.submit([enc.finish()]);
+		return tex;
+	}
+	private photos: GPUTexture[] | null = null;
+	private refined = false;
+	/** 地球の昼・夜・雲を、細かい絵に替える（1 度だけ）。1 枚ずつ読み、揃ってから一緒に替える。読めなければ今の絵のまま */
+	async refine(): Promise<void> {
+		const old = this.photos;
+		if (this.refined || !old) return;
+		this.refined = true;
+		const t: GPUTexture[] = [];
+		try {
+			for (const url of EARTH_FINE) t.push(await this.picture(url));
+		} catch (e) {
+			for (const x of t) x.destroy();
+			console.warn(e);
+			return;
+		}
+		this.photos = t;
+		this.skins.set(PHOTOS.join(), this.skinGroup(t));
+		this.lamps(t[1], t[0]);
+		for (const x of old) x.destroy();
+		this.changed();
+	}
 	/** 絵（1〜3 枚）の組。初めて使う時に読み始め、届くまでは色だけの球（null） */
 	private skin(urls: string[]): GPUBindGroup | null {
 		const key = urls.join(),
 			got = this.skins.get(key);
 		if (got !== undefined) return got;
 		this.skins.set(key, null);
-		const read = async (url: string): Promise<GPUTexture> => {
-			const im = await createImageBitmap(await keptPicture(asset(url))),
-				tex = this.texture("rgba8unorm", im.width, im.height),
-				enc = this.device.createCommandEncoder();
-			this.device.queue.copyExternalImageToTexture({ source: im }, { texture: tex }, [im.width, im.height]);
-			im.close();
-			this.shrink(enc, tex);
-			this.device.queue.submit([enc.finish()]);
-			return tex;
-		};
 		this.reading++;
-		void Promise.all(urls.map(read))
+		void Promise.all(urls.map((u) => this.picture(u)))
 			.finally(() => {
 				this.reading--;
 			})
 			.then(
 				(t) => {
 					this.skins.set(key, this.skinGroup(t));
-					if (urls === PHOTOS) this.lamps(t[1], t[0]);
+					if (urls === PHOTOS) {
+						this.photos = t;
+						this.lamps(t[1], t[0]);
+					}
 					this.changed();
 				},
 				(e) => console.warn(e),
