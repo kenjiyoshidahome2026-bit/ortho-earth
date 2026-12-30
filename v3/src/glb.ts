@@ -438,13 +438,14 @@ export const openImages = (l: Blob[]): Promise<ImageBitmap[]> =>
 		l.map(async (b) => {
 			const o: ImageBitmapOptions = { premultiplyAlpha: "none", colorSpaceConversion: "none" },
 				im = await createImageBitmap(b, o),
-				k = LARGEST / Math.max(im.width, im.height);
+				{ width, height } = im, // 閉じると 0 になる
+				k = LARGEST / Math.max(width, height);
 			if (k >= 1) return im;
 			im.close();
 			return createImageBitmap(b, {
 				...o,
-				resizeWidth: Math.max(1, Math.round(im.width * k)),
-				resizeHeight: Math.max(1, Math.round(im.height * k)),
+				resizeWidth: Math.max(1, Math.round(width * k)),
+				resizeHeight: Math.max(1, Math.round(height * k)),
 				resizeQuality: "high",
 			});
 		}),
