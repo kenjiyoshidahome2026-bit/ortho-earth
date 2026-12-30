@@ -438,6 +438,61 @@ await step(
 	},
 	"&data=https://quakes.test/a.pbf",
 );
+// 世界クイズ：国を押して答える問（日本だけの台帳）と、地形の問。台帳と旗は作り物
+await step(
+	"quiz",
+	"",
+	async (page) => {
+		const tap = async (at) => {
+			const [x, y] = await page.evaluate((p) => quiz.mapView.globe.project(p), at),
+				b = await page.locator("#map").boundingBox();
+			await page.mouse.click(b.x + x, b.y + y);
+		};
+		assert.match(await page.locator("#view-quiz").innerText(), /Japan[\s\S]*Tap this country/);
+		await page.locator(".q-map-hint", { hasText: "Tap the country" }).waitFor({ timeout: 60000 });
+		await page.evaluate(() => quiz.mapView.globe.snapshot({ labels: false, wait: 20000 }).then(() => 0));
+		await tap([138.2, 36.3]);
+		await page.locator(".q-verdict.ok").waitFor();
+		assert.match(await page.locator(".q-fact").innerText(), /Capital: Tokyo/);
+		await page.locator(".q-next").click();
+		assert.match(await page.locator(".q-score").innerText(), /1 \/ 1 correct/);
+		// 地形：正解でない名前を選ぶと、正解が出る
+		await page.locator(".q-home-btn").click();
+		await page.locator(".q-mode").nth(3).click();
+		await page.locator("#view-home .q-start").click();
+		await page.locator(".q-choice").nth(1).waitFor();
+		const right = await page.evaluate(() => quiz.set[0].answer.name);
+		await page.locator(".q-choice", { hasNotText: right }).click();
+		await page.locator(".q-verdict.ng").waitFor();
+		assert.match(await page.locator(".q-fact").innerText(), new RegExp(`${right}[\\s\\S]*You picked`));
+	},
+	(page) =>
+		page.route("https://kenjiyoshidahome2026-bit.github.io/ortho-data/globe/**", (r) => {
+			const peak = (qid, en, coord) => ({ qid, category: "peak", rank: 0, name: { en }, coord, elevation: 3000 }),
+				japan = {
+					key: "JP",
+					iso: ["JP"],
+					name: { en: "Japan" },
+					capital: "Q1490",
+					region: 3,
+					un: "1956-12-18",
+					population: [2025, 123e6],
+					area: 377975,
+					coord: [138, 36],
+				},
+				files = {
+					"NationDB.json": { items: [japan] },
+					"CityDB.json": { items: [{ qid: "Q1490", name: { en: "Tokyo" } }] },
+					"manifest.json": { files: { "flags/JP.svg": "1" } },
+					"TerrainDB.json": { items: [peak("Q1", "Mount One", [138, 36]), peak("Q2", "Mount Two", [137, 35])] },
+				},
+				f = new URL(r.request().url()).pathname.split("/globe/")[1];
+			if (files[f]) return r.fulfill({ json: files[f] });
+			if (f === "ne-physical.geopbf") return r.fulfill({ body: Buffer.from(buildGeoPBF(keysHead(["qid"]), [])) });
+			return r.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"/>' });
+		}),
+	"&start&mode=map&level=3",
+);
 // 人工衛星：4 機だけの作り物の軌道要素。時刻は、その軌道要素の時刻に合わせる
 await step(
 	"sats",

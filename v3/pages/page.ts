@@ -3,25 +3,13 @@
 import { DEFAULT, NoWebGPU, folder, make, openPage } from "../part/index.ts";
 import type { Globe, PageOptions } from "../part/index.ts";
 import { metersPerPixel } from "../src/camera.ts";
-import { asset } from "../src/home.ts";
+import { lang, wordsIn } from "./words.ts";
+import type { Words } from "./words.ts";
 import "./page.css";
 
-export type Words = (text: string, ...fill: (string | number)[]) => string;
+export { lang, share, wordsIn } from "./words.ts";
+export type { Words } from "./words.ts";
 const q = new URLSearchParams(location.search);
-export const lang = (q.get("lang") ?? navigator.language).split("-")[0].toLowerCase();
-/** public/pages/<file> の言葉の表（言語 → 英語 → 訳。名前に {lang} が在れば、その言語だけの表）を読む。無い言葉は英語のまま */
-export async function wordsIn(file: string | null): Promise<Words> {
-	const own = !!file?.includes("{lang}"),
-		all: Record<string, never> =
-			!file || lang === "en"
-				? {}
-				: await fetch(asset(`pages/${file.replace("{lang}", lang)}`))
-						.then((r) => (r.ok ? r.json() : {}))
-						.catch(() => ({})),
-		l: Record<string, string> = (own ? all : all[lang]) ?? {};
-	// 訳の無い言葉は英語の鍵のまま出す（" ##…" は同じ綴りを分ける印なので落とす）
-	return (text, ...fill) => (l[text] ?? text.replace(/ ?##.*$/, "")).replace(/\$(\d)/g, (_, i: string) => String(fill[+i - 1] ?? ""));
-}
 export interface Page {
 	globe: Globe;
 	t: Words;
@@ -76,9 +64,3 @@ export function beside(v: { lon: number; lat: number; zoom: number }): { lon: nu
 		? { ...v, lon: v.lon + (210 * deg) / Math.cos((v.lat * Math.PI) / 180) }
 		: { ...v, lat: Math.max(-80, v.lat - innerHeight * 0.24 * deg) };
 }
-/** URL の ? を書き換える（null＝消す） */
-export const share = (set: Record<string, string | null>): void => {
-	const u = new URL(location.href);
-	for (const [k, v] of Object.entries(set)) v === null ? u.searchParams.delete(k) : u.searchParams.set(k, v);
-	history.replaceState(null, "", u);
-};
