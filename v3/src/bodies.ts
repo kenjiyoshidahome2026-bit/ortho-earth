@@ -27,8 +27,10 @@ export interface BodyInfo {
 }
 const SKY = "sky/",
 	R2 = "https://r2.equaltiles.org/GIS/hpx/";
-/** 引いた地球に貼る絵（正距円筒・左端＝西経 180 度）。大きい絵に替えるなら、ここの URL だけ */
+/** 引いた地球に貼る絵（正距円筒・左端＝西経 180 度・横 2048） */
 export const EARTH_PICTURES = { day: SKY + "earth.webp", night: SKY + "earth-night.webp", clouds: SKY + "earth-clouds.webp" };
+/** 同じ絵の横 4096（計 1.9 MB）。起動では読まず、地図が落ち着いてから替える（Gpu.refine） */
+export const EARTH_FINE = [SKY + "earth-4k.webp", SKY + "earth-night-4k.webp", SKY + "earth-clouds-4k.webp"];
 export const STARS = SKY + "stars.bin",
 	NAMES = SKY + "names.json",
 	FIGURES = SKY + "figures.json",

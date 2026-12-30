@@ -20,6 +20,7 @@ node tools/make-world.mjs   # 引いた時の地名と線の束 public/world/ �
 node tools/make-air.mjs   # 朝夕の光の式（src/air.ts の係数）を、大気の散乱の積分から出し直す
 node tools/make-sky.mjs <stars.8.json>   # 恒星・天体の名前・月の地名・絵の組 public/sky/ を作り直す（できた物は repo に在る）
 node tools/make-figures.mjs <constellations.lines.json> <constellations.json> <messier.json>   # 星座線・名前・メシエ天体（make-sky の後に）
+node tools/make-earth.mjs <8k の絵の置き場>   # 地球の細かい絵（昼・夜・雲、横 4096）を作り直す
 node tools/make-settings.mjs   # 設定の画面と操作法の文言（make-figures の後に）
 HPX_AUTHALIC=1 node tools/make-coast.mjs --land=<land_polygons.shp> --out=<フォルダ>   # 海岸の束（材料は osmdata.openstreetmap.de の land-polygons-split-4326・全球で 5 分・約 520 MB）
 npm run size       # 組み立てて、起動の時に読むプログラムの大きさを予算（budget.json）と比べる

@@ -192,6 +192,8 @@ const PACE = {
 	poor: 26,
 	/** これより寝かせない視点（度）は、真上の地図と見て、間を空けない */ tilt: 20,
 } as const;
+/** 地球の細かい絵を読み始める、引き具合 */
+const FINE_BELOW = 8;
 /** 端末の力の見立て：メモリが 4 GB 以下（分かるブラウザだけ）。分からない端末は、動かした時の速さで決める */
 export const lowSpec = ({ deviceMemory: gb }: { deviceMemory?: number }): boolean => gb !== undefined && gb <= 4;
 /** 目は地面からこれより下へ行かない（m） */
@@ -1970,6 +1972,7 @@ export class Globe {
 			this.wake();
 		else if (!busy && !this.picked.missing && !this.stats.loading && !this.swarm_?.busy && !this.idle) {
 			this.idle = true;
+			if (this.finer) void this.gpu.refine();
 			this.emit("idle", this.view);
 		}
 		if (this.rate_ && !this.raf && !this.dead) this.raf = requestAnimationFrame((t) => this.tick(t)); // 時刻が進む間
@@ -2049,6 +2052,11 @@ export class Globe {
 		}
 		const c = this.clearance();
 		if (c < MIN_CLEARANCE) cam.height += MIN_CLEARANCE - c;
+	}
+	/** 地球の細かい絵を使うか：引いた地球と、広い範囲の夜の灯だけに効く。低スペックモードと、通信を節約する設定では読まない */
+	private get finer(): boolean {
+		const net = (navigator as { connection?: { saveData?: boolean } }).connection;
+		return this.body === "earth" && this.cam.view.zoom < FINE_BELOW && !this.lite && !net?.saveData;
 	}
 	/** 空の材料が届き、星の束が開いているか */
 	private backdrop(s: Scene): boolean {

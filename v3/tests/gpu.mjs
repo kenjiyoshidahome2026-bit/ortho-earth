@@ -728,6 +728,70 @@ try {
 		window.globe.setFigures(false);
 		window.globe.setTime(Date.UTC(2026, 11, 28, 3));
 	});
+	// 地球の細かい絵：起動では読まず、落ち着いてから 3 枚とも替わり、街の灯が細かくなる。低スペックモードでは読まない
+	if (!only || only.includes("fine"))
+		try {
+			const open = async (lite) => {
+				const p = await browser.newPage({ viewport: { width: 960, height: 640 } }),
+					asked = [];
+				let free;
+				const held = new Promise((ok) => (free = ok));
+				// 細かい絵は、軽い絵で測り終えるまで届けない
+				await p.route(/-4k\.webp/, async (r) => {
+					asked.push(r.request().url());
+					await held;
+					await r.continue();
+				});
+				await p.goto(server.resolvedUrls.local[0] + "tests/gpu.html");
+				await p.waitForFunction(() => window.ready);
+				await p.evaluate(
+					async ([d, lite]) => {
+						await window.start(d, { lite });
+						globe.setTime(Date.UTC(2026, 11, 28, 15));
+						window.rested = new Promise((ok) => globe.on("idle", ok));
+						await window.shot({ lon: 125, lat: 33, zoom: 2.4, pitch: 0, bearing: 0 }, { labels: false });
+					},
+					[2, lite],
+				);
+				return { p, asked, free };
+			};
+			/** 隣り合う点の明るさの差の合計＝細かさ */
+			const detail = (p) =>
+				p.evaluate(async () => {
+					await window.shot(null, { labels: false });
+					let sum = 0,
+						last = 0;
+					for (let y = 440; y < 840; y += 4)
+						for (let x = 760; x < 1160; x++) {
+							const v = window.pixel(x, y)[0];
+							if (x > 760) sum += Math.abs(v - last);
+							last = v;
+						}
+					return sum;
+				});
+			const { p, asked, free } = await open(false),
+				rough = await detail(p);
+			free();
+			await p.evaluate(() => (globe.jumpTo({ lon: 125, lat: 33, zoom: 2.4 }), window.rested));
+			await p.waitForFunction(() => globe.gpu.photos?.[0].width === 4096, null, { timeout: 60000 });
+			const fine = await detail(p);
+			writeFileSync(
+				new URL("fine.png", out),
+				Buffer.from((await p.evaluate(() => window.shot(null, { labels: false }))).split(",")[1], "base64"),
+			);
+			await p.close();
+			const low = await open(true);
+			await low.p.evaluate(() => (globe.jumpTo({ lon: 125, lat: 33, zoom: 2.4 }), window.rested));
+			await low.p.waitForTimeout(500);
+			await low.p.close();
+			console.log("fine", { asked: asked.length, rough, fine, low: low.asked.length });
+			assert.equal(asked.length, 3, "three finer pictures, once each");
+			assert.equal(low.asked.length, 0, "low-spec mode keeps the light pictures");
+			assert.ok(fine > rough * 1.05, `the lamps get finer: ${rough} -> ${fine}`);
+		} catch (e) {
+			failed++;
+			console.log("fine FAILED", e.message);
+		}
 	// 重ねるデータ（作り物の区域・GeoPBF のタイル）：値で色が変わる・寄っても引いても同じ所に在る・地形に沿う・切れば地図だけ
 	if (!only || only.includes("overlay"))
 		try {
