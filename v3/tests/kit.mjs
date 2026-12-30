@@ -638,14 +638,21 @@ await step("raster", async () => {
 					body: Buffer.from(png(() => (flood ? [255, 0, 0, 255] : [40, 90, 40, 255]))),
 				});
 	});
+	// 地理院のタイルなど日本だけの物は、URL で敷く。設定の画面には出さない
+	const lay = (ids) =>
+		page.evaluate(async (ids) => {
+			const { parseIds, stack } = await import("/kit/rasters.ts"),
+				words = (await (await fetch("/sky/ui.json")).json()).ja;
+			globe.setMercator(stack(parseIds(ids), (s) => words[s] ?? s));
+		}, ids);
 	await page.keyboard.press("Escape");
-	const chip = (name) => page.locator("#settings .chips button", { hasText: name });
-	await chip("全国最新写真").click();
-	assert.equal(await chip("全国最新写真").getAttribute("aria-pressed"), "true");
+	await page.locator("#settings .chips").first().waitFor();
+	assert.doesNotMatch(await page.locator("#settings").innerText(), /日本|地理院|全国|淡色|洪水|施設|地形(?!図)/);
+	await lay("gsi-photo");
 	assert.match(page.url(), /r=gsi-photo/);
 	const photo = await tint(page, 500, 350);
 	assert.ok(photo[1] > photo[0] + 20 && Math.abs(photo[1] - plain[1]) > 30, `${plain} ${photo}`);
-	await chip("洪水").click();
+	await lay("gsi-photo,flood-max");
 	assert.match(page.url(), /r=gsi-photo%2Cflood-max/);
 	const both = await page.evaluate(async () => {
 		const c = await globe.snapshot({ labels: false }),
@@ -658,9 +665,7 @@ await step("raster", async () => {
 		return [(red / d.length) * 4, (green / d.length) * 4];
 	});
 	assert.ok(both[0] > 0.2 && both[1] > 0.2, `the photo shows where the flood map has no tile: ${both}`);
-	await chip("淡色地図").click();
-	assert.equal(await chip("全国最新写真").getAttribute("aria-pressed"), "false");
-	assert.equal(await chip("洪水").getAttribute("aria-pressed"), "true");
+	await lay("gsi-pale,flood-max");
 	assert.match(
 		await page
 			.locator("#credit")
