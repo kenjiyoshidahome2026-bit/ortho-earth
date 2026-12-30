@@ -317,10 +317,10 @@ async function openUrl(data: Extract<Ask, { g: string }>): Promise<void> {
 	);
 }
 type Drawn = { local?: Local; moments?: Moments; notes?: Note[]; lifted: { center: V3; model: Model }[] };
-const draw = (given: Uint8Array<ArrayBuffer>, name: string, wish: Wish, dress?: Dress): Drawn => {
+const draw = (given: Uint8Array<ArrayBuffer>, name: string, wish: Wish, dress?: Dress, drawn = false): Drawn => {
 	const { within, ...look }: Partial<Dress> = dress ?? {},
 		bytes = within ? clipped(given, within) : given,
-		all = { ...pack(bytes, name, undefined, wish, look.style?.by), ...look };
+		all = { ...pack(bytes, name, undefined, wish, look.style?.by, drawn), ...look };
 	return {
 		local: all.count ? { ...all, ...(credit && { credit }) } : undefined,
 		lifted: all.raise?.mode === "plane" ? lifted(bytes, all.raise) : [],
@@ -481,7 +481,7 @@ async function openFile(data: Extract<Ask, { file: File }>, pose?: { heading: nu
 	if (marked && credit) marked.local.credit = credit;
 	const bytes = new Uint8Array(pbf.arrayBuffer as ArrayBuffer),
 		when = timed?.when,
-		d: Drawn = marked ? { ...marked, lifted: [] } : draw(bytes, name, data.wish, data.dress);
+		d: Drawn = marked ? { ...marked, lifted: [] } : draw(bytes, name, data.wish, data.dress, !!pbf.keys?.includes("__eid"));
 	if (when && d.local) {
 		d.moments = { ...momentsOf(bytes, name, when, d.local.bounds, data.wish), credit };
 		d.local = compose(d.moments, outAt(d.moments, timed!.clock.current));

@@ -28,6 +28,12 @@ export function bent(p: Float64Array): Float64Array {
 	}
 	return out ? Float64Array.from(out) : p;
 }
+const joined = (p: Float64Array): Float64Array => {
+	const q = new Float64Array(p.length + 2);
+	q.set(p);
+	q.set(p.subarray(0, 2), p.length);
+	return q;
+};
 export function heldOf(type: Held["type"], parts: Float64Array[]): Held {
 	const box: Held["box"] = [Infinity, Infinity, -Infinity, -Infinity];
 	for (const p of parts)
@@ -37,7 +43,9 @@ export function heldOf(type: Held["type"], parts: Float64Array[]): Held {
 			box[2] = Math.max(box[2], p[i]);
 			box[3] = Math.max(box[3], p[i + 1]);
 		}
-	return { type, parts: type ? parts.map(bent) : parts, box };
+	/** 輪は、始めの点へ戻る辺も曲げる（GeoPBF の輪は、閉じる点を持たない） */
+	const shut = (p: Float64Array): Float64Array => (type < 2 || (p[0] === p[p.length - 2] && p[1] === p[p.length - 1]) ? p : joined(p));
+	return { type, parts: type ? parts.map((p) => bent(shut(p))) : parts, box };
 }
 /** GeoPBF の地物を、書いてある順（＝geoedit の番号の順）に。種類の混ざった地物は、いちばん広がる種類で描く */
 export function heldIn(b: Uint8Array): Held[] {

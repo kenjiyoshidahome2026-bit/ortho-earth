@@ -129,7 +129,10 @@ function capped(p: Float64Array): Float64Array {
 	}
 	const end = p[0] - Math.sign(gap) * 360,
 		pole = lat > 0 ? 90 : -90;
-	return Float64Array.of(...p, end, p[1], end, pole, p[0], pole);
+	const q = new Float64Array(n + 6);
+	q.set(p);
+	q.set([end, p[1], end, pole, p[0], pole], n);
+	return q;
 }
 /** 穴を、日付変更線の向こうへ続けた外の輪と同じ周に置く */
 function beside(hole: Float64Array, ring: Float64Array): void {

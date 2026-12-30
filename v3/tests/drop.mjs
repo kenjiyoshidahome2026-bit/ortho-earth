@@ -118,7 +118,7 @@ try {
 			],
 			p = await new GeoPBFBase({ name: "t", cut: false }).set({
 				type: "FeatureCollection",
-				features: [{ type: "Feature", properties: { __eid: 1 }, geometry: { type: "Polygon", coordinates: [ring] } }],
+				features: [{ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [ring] } }],
 			});
 		await page.evaluate((s) => drop("a.geopbf", b64(s)), Buffer.from(p.arrayBuffer).toString("base64"));
 		/** 海の青の上の赤 */ const over = async (lon, lat) => {

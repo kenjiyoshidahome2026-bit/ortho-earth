@@ -108,7 +108,14 @@ export function clipped(b: Uint8Array<ArrayBuffer>, [w, s, e, n]: Local["bounds"
 	}
 	return buildGeoPBF(headOf(b), out) as Uint8Array<ArrayBuffer>;
 }
-export function pack(b: Uint8Array<ArrayBuffer>, name: string, small = SMALL, wish: Wish = {}, /** 色を決める属性 */ by?: string): Local {
+export function pack(
+	b: Uint8Array<ArrayBuffer>,
+	name: string,
+	small = SMALL,
+	wish: Wish = {},
+	/** 色を決める属性 */ by?: string,
+	/** 編集が作った物 */ drawn = false,
+): Local {
 	const own = by ? [...KEYS, by] : [...KEYS];
 	const bounds: Local["bounds"] = [Infinity, Infinity, -Infinity, -Infinity],
 		big = b.length > small,
@@ -155,7 +162,7 @@ export function pack(b: Uint8Array<ArrayBuffer>, name: string, small = SMALL, wi
 			part = b.subarray(from, to);
 		if (shapes.length === 1 && first.type === 0 && first.parts[0].length === 2)
 			return put(`${ORDER}/${lonLatToNest(first.parts[0][0], first.parts[0][1], ORDER)}`, 0, part);
-		const l = items(shapes, {}),
+		const l = items(shapes, {}, false, drawn),
 			{ face } = l[0],
 			box = l.reduce(
 				(a, i) => [Math.min(a[0], i.box[0]), Math.min(a[1], i.box[1]), Math.max(a[2], i.box[2]), Math.max(a[3], i.box[3])],
@@ -179,7 +186,14 @@ export function pack(b: Uint8Array<ArrayBuffer>, name: string, small = SMALL, wi
 					...(wish.key ? { key: wish.key } : {}),
 				}
 			: undefined;
-	const base = { name, count, bounds, ...(only && dots ? { points: dots } : {}), ...(raise ? { raise } : {}) };
+	const base = {
+		name,
+		count,
+		bounds,
+		...(only && dots ? { points: dots } : {}),
+		...(raise ? { raise } : {}),
+		...(drawn ? { drawn } : {}),
+	};
 	if (!big) return { ...base, levels: [{ upTo: Infinity, file: new Blob([b]) }] };
 	const tiles: NonNullable<Local["tiles"]> = [],
 		body: Uint8Array[] = [];

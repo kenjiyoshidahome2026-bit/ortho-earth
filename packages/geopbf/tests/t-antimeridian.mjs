@@ -110,5 +110,22 @@ const mixed = [[[179.9, 35.0], [-179.9, 35.0], [-179.9, 35.2], [179.9, 35.2], [1
 	ok(JSON.stringify(q.properties.time) === '["a"]', "点数と合わない time は触らない");
 }
 
+// ⑪ 切らずに書く環（cut:false＝編集の保存・結果）が縫い目を跨いでも、頂点を落とさない（2026-12-30）。旧＝掃除（cleanCoords）が ±360° の跳びを自己交差と見て落とした
+{
+	const wrap = x => x > 180 ? x - 360 : x < -180 ? x + 360 : x;
+	const raw = async r => (await new GeoPBFBase({ name: "t-am", cut: false }).set({ type: "FeatureCollection", features: [F("Polygon", [[...r, r[0]]])] })).features[0]?.geometry.coordinates[0] ?? [];
+	let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+	const jag = (c, n) => { const o = rnd() * 6; return Array.from({ length: n }, (_, i) => { const a = o + i / n * 2 * Math.PI, r = 5 + 15 * rnd(); return [+wrap(c + r * Math.cos(a)).toFixed(4), +(r * Math.sin(a)).toFixed(4)]; }); };
+	const same = (a, b) => a.length === b.length + 1 && b.every((p, i) => a[i][0] === p[0] && a[i][1] === p[1]);
+	let bad = 0;
+	for (let k = 0; k < 600; k++) { const r = jag(180, 4 + k % 6); if (!same(await raw(r), r)) bad++; }
+	ok(bad === 0, `縫い目を跨ぐギザギザの環 600 個＝どれも頂点がそのまま（欠けた物 ${bad}）`);
+	bad = 0;
+	for (let k = 0; k < 100; k++) { const n = 3 + k % 6, r = Array.from({ length: n }, (_, i) => [+wrap(20 + i * 360 / n).toFixed(4), k % 2 ? 80 : +(75 + 5 * rnd()).toFixed(4)]); if (!same(await raw(r), r)) bad++; }
+	ok(bad === 0, `極を囲む環 100 個＝どれも頂点がそのまま（欠けた物 ${bad}）`);
+	const spike = await raw([[170, 0], [-170, 0], [-160, 0], [-170, 0], [-170, 10], [170, 10]]);
+	ok(spike.length === 5, `跨ぐ環のひげ（行って戻る辺）は、今まで通り掃除する（${JSON.stringify(spike)}）`);
+}
+
 console.log(fails ? `FAIL (${fails})` : "PASS");
 process.exit(fails ? 1 : 0);
