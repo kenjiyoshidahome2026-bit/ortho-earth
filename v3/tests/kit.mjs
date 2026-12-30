@@ -647,7 +647,17 @@ await step("raster", async () => {
 		}, ids);
 	await page.keyboard.press("Escape");
 	await page.locator("#settings .chips").first().waitFor();
-	assert.doesNotMatch(await page.locator("#settings").innerText(), /日本|地理院|全国|淡色|洪水|施設|地形(?!図)/);
+	// 時間帯の一覧の「日本標準時」は、世界の時間帯の 1 つなので数えない
+	const told = await page.locator("#settings").evaluate((d) => {
+		const zones = d.querySelector(".zone select").textContent;
+		return d.innerText
+			.replace(zones, "")
+			.split("\n")
+			.filter((l) => !zones.includes(l.trim()))
+			.join("\n");
+	});
+	assert.match(told, /計器盤/);
+	assert.doesNotMatch(told, /日本|地理院|全国|淡色|洪水|施設|地形(?!図)/);
 	await lay("gsi-photo");
 	assert.match(page.url(), /r=gsi-photo/);
 	const photo = await tint(page, 500, 350);
