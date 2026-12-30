@@ -3,6 +3,7 @@
 import { decodeTile, zxyToTileId } from "geopbf/convert";
 import { metersPerPixel } from "./camera.ts";
 import { again, Lru } from "./data.ts";
+import { pull } from "./pull.ts";
 import { TEX } from "./ground.ts";
 import { clamp, tilePoint, tileSide } from "./math.ts";
 import { distance, items, paintItems, unfold } from "./overlay.ts";
@@ -227,7 +228,7 @@ export function address(url: string, z: number, x: number, y: number, ids?: stri
 const openUrl =
 	(url: string, ids?: string[]): Read =>
 	async (z, x, y) => {
-		const r = await again(() => fetch(address(url, z, x, y, ids)));
+		const r = await again(() => pull(address(url, z, x, y, ids)));
 		if (r.status === 404 || r.status === 204 || r.status === 410) return null;
 		if (!r.ok) throw new Error(`HTTP ${r.status}`);
 		return new Uint8Array(await r.arrayBuffer());

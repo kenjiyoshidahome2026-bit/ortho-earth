@@ -40,7 +40,7 @@ const get = async (u: string): Promise<Response> => {
 };
 const open = (u: string, base: string): string => {
 	if (/^mapbox:/.test(u)) throw new Error("mapbox:// needs a Mapbox access token");
-	return braces(remote(u, base).href);
+	return u.startsWith("page:") ? u : braces(remote(u, base).href);
 };
 
 /** 1 つの供給元 → タイルの束 */
@@ -97,6 +97,10 @@ async function spriteOf(spec: Style["sprite"], base: string): Promise<Sprite | u
 export async function fromStyle(spec: string, here: string): Promise<Opened> {
 	const base = open(spec, here),
 		style = (await (await get(base)).json()) as Style;
+	return fromDoc(style, base);
+}
+/** 読み終えた style から。whole＝地図の代わり（背景の層が無くても V3 の地図を出さない・描く物が無くても断らない） */
+export async function fromDoc(style: Style, base: string, whole = false): Promise<Opened> {
 	if (!style || !Array.isArray(style.layers)) throw new Error("this is not a MapLibre style (it has no layers)");
 	const sources = style.sources ?? {},
 		skipped: Opened["skipped"] = [],
@@ -149,7 +153,7 @@ export async function fromStyle(spec: string, here: string): Promise<Opened> {
 		}),
 	]);
 	const left = layers.filter((l) => !l.source || land(l) || tiles[l.source] || geojson[l.source]);
-	if (!left.some((l) => l.source)) throw new Error(broken[0] ?? "nothing in the style can be drawn");
+	if (!left.some((l) => l.source) && (!whole || broken.length)) throw new Error(broken[0] ?? "nothing in the style can be drawn");
 	const credit = [
 			...new Set(
 				[...Object.values(tiles).map((t) => t.credit), ...Object.keys(geojson).map((id) => plain(sources[id].attribution))].filter(
@@ -171,7 +175,8 @@ export async function fromStyle(spec: string, here: string): Promise<Opened> {
 				tiles,
 				geojson,
 				sprite,
-				covers: left.some((l) => l.type === "background"),
+				whole,
+				covers: whole || left.some((l) => l.type === "background"),
 				buildings: shown.some((l) => l.type === "fill-extrusion"),
 			},
 		},

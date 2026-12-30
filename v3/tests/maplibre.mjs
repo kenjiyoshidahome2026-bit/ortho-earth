@@ -154,7 +154,7 @@ try {
 		assert.match(
 			await page.evaluate(() => {
 				try {
-					map.addLayer({ id: "h", type: "heatmap", source: "s" });
+					map.addLayer({ id: "h", type: "sky", source: "s" });
 				} catch (e) {
 					return e.message;
 				}
@@ -392,6 +392,295 @@ try {
 		await page.waitForTimeout(200);
 		await page.mouse.up();
 		assert.ok(!(await page.evaluate(() => hits)).some((h) => /map|dot/.test(h)), "a drag is not a click");
+	});
+	await step("controls", async () => {
+		const got = await page.evaluate(async () => {
+			const { ScaleControl, FullscreenControl, GeolocateControl, GlobeControl, AttributionControl, MercatorCoordinate } = maplibregl,
+				start = map.getCenter(),
+				all = [
+					new ScaleControl({ maxWidth: 80 }),
+					new FullscreenControl(),
+					new GeolocateControl(),
+					new GlobeControl(),
+					new AttributionControl({ customAttribution: "<b>me</b><img src=x onerror=alert(1)>" }),
+				];
+			for (const c of all) map.addControl(c);
+			const q = (n) => document.querySelector(`.maplibregl-ctrl-${n}`),
+				wide = parseFloat(q("scale").style.width),
+				text = q("scale").textContent,
+				mine = [...document.querySelectorAll(".maplibregl-ctrl-attrib")].map((e) => e.innerHTML),
+				m = MercatorCoordinate.fromLngLat([139.7, 35.6], 100),
+				b = m.toLngLat(),
+				// 縮尺の棒の長さを、画面の 2 点の間の距離と比べる
+				w = map.getContainer().clientWidth / 2,
+				h = map.getContainer().clientHeight / 2,
+				far = map.unproject([w - wide / 2, h]).distanceTo(map.unproject([w + wide / 2, h]));
+			for (const c of all) map.removeControl(c);
+			const left = !!q("scale") || !!q("fullscreen");
+			map.setProjection({ type: "equalEarth" });
+			const flat = map.getProjection().type;
+			map.setProjection({ type: "globe" });
+			const before = map.getCenter().lng;
+			map.panBy([100, 0], { duration: 0 });
+			const east = map.getCenter().lng - before;
+			map.panBy([-100, 0], { duration: 0 });
+			map.setCenter(start);
+			await map.turned;
+			return { wide, text, mine, back: [b.lng, b.lat, m.toAltitude()], far, left, flat, east };
+		});
+		assert.ok(got.wide > 20 && got.wide <= 80, `scale ${got.wide}`);
+		near(got.far / (parseFloat(got.text) * 1000), 1, 0.03, `the bar and "${got.text}"`);
+		assert.ok(got.mine.includes("me"), "attribution is text: " + got.mine);
+		near(got.back[0], 139.7, 1e-9, "lng");
+		near(got.back[1], 35.6, 1e-9, "lat");
+		near(got.back[2], 100, 1e-6, "altitude");
+		assert.ok(!got.left, "removed");
+		assert.equal(got.flat, "equalEarth");
+		assert.ok(got.east > 0, "panBy goes east");
+	});
+	await step("sources", async () => {
+		const got = await page.evaluate(async () => {
+			const out = {},
+				until = async (f) => {
+					for (let i = 0; i < 100; i++) {
+						if (f()) return true;
+						map.triggerRepaint();
+						await new Promise((r) => setTimeout(r, 50));
+					}
+					return false;
+				},
+				pt = (id, x, y, more) => ({
+					type: "Feature",
+					id,
+					properties: { v: id, ...more },
+					geometry: { type: "Point", coordinates: [x, y] },
+				});
+			map.jumpTo({ center: [140, 36], zoom: 3, pitch: 0, bearing: 0 });
+			// 点のまとめ
+			map.addSource("crowd", {
+				type: "geojson",
+				cluster: true,
+				clusterProperties: { sum: ["+", ["get", "v"]] },
+				data: { type: "FeatureCollection", features: [pt(1, 140, 36), pt(2, 140.01, 36), pt(3, 145, 40)] },
+			});
+			map.addLayer({
+				id: "crowd",
+				type: "circle",
+				source: "crowd",
+				paint: { "circle-radius": ["case", ["has", "cluster_id"], 20, 5] },
+			});
+			await until(() => map.queryRenderedFeatures({ layers: ["crowd"] }).length);
+			const both = map.queryRenderedFeatures({ layers: ["crowd"] }).find((f) => f.properties.cluster),
+				src = map.getSource("crowd");
+			out.cluster = [both.properties.point_count, both.properties.sum, (await src.getClusterLeaves(both.id, 9, 0)).length];
+			map.jumpTo({ center: [140, 36], zoom: await src.getClusterExpansionZoom(both.id) });
+			out.apart = await until(
+				() => map.queryRenderedFeatures({ layers: ["crowd"] }).filter((f) => !f.properties.cluster).length === 2,
+			);
+			map.removeLayer("crowd").removeSource("crowd");
+			map.jumpTo({ center: [140, 36], zoom: 3 });
+			// 差し引きと、地図全体の値
+			map.addSource("few", { type: "geojson", data: { type: "FeatureCollection", features: [pt(1, 140, 36), pt(2, 141, 36)] } });
+			map.addLayer({ id: "few", type: "circle", source: "few", filter: [">", ["get", "v"], ["global-state", "least"]] });
+			map.setGlobalStateProperty("least", 5);
+			map.getSource("few").updateData({
+				add: [pt(9, 142, 36)],
+				remove: [2],
+				update: [{ id: 1, addOrUpdateProperties: [{ key: "v", value: 7 }] }],
+			});
+			out.all = map.querySourceFeatures("few").map((f) => f.properties.v);
+			await until(() => map.queryRenderedFeatures({ layers: ["few"] }).length === 2);
+			map.setGlobalStateProperty("least", 8);
+			out.some = await until(() => map.queryRenderedFeatures({ layers: ["few"] }).length === 1);
+			map.removeLayer("few").removeSource("few");
+			// 四隅で置く絵：canvas の赤が、画面の真ん中に出る
+			const c = document.createElement("canvas");
+			c.width = c.height = 8;
+			c.getContext("2d").fillStyle = "#ff0000";
+			c.getContext("2d").fillRect(0, 0, 8, 8);
+			map.addSource("frame", {
+				type: "canvas",
+				canvas: c,
+				animate: false,
+				coordinates: [
+					[130, 45],
+					[150, 45],
+					[150, 25],
+					[130, 25],
+				],
+			});
+			map.addLayer({ id: "frame", type: "raster", source: "frame" });
+			const over = document.querySelectorAll("#map > canvas")[1],
+				red = () => {
+					const l = [...document.querySelectorAll("#map > canvas")].filter((x) => x !== over && x.getContext("2d"));
+					return l.some((x) => {
+						const [r, g, , a] = x.getContext("2d").getImageData(x.width >> 1, x.height >> 1, 1, 1).data;
+						return r > 240 && g < 20 && a > 240;
+					});
+				};
+			out.frame = await until(red);
+			map.removeLayer("frame").removeSource("frame");
+			// 頁のプログラムが作るタイル
+			const asked = [];
+			maplibregl.addProtocol("mine", async ({ url, type }) => {
+				asked.push([type, url]);
+				const o = new OffscreenCanvas(256, 256),
+					g = o.getContext("2d");
+				g.fillStyle = "#00ff00";
+				g.fillRect(0, 0, 256, 256);
+				return { data: await (await o.convertToBlob()).arrayBuffer() };
+			});
+			map.addSource("made", { type: "raster", tiles: ["mine://{z}/{x}/{y}"], tileSize: 256, maxzoom: 4 });
+			map.addLayer({ id: "made", type: "raster", source: "made" });
+			await until(() => asked.length);
+			const shot = await map.globe.snapshot({ labels: false });
+			out.tile = [...shot.getContext("2d").getImageData(shot.width >> 1, shot.height >> 1, 1, 1).data];
+			out.asked = asked[0];
+			map.removeLayer("made").removeSource("made");
+			maplibregl.removeProtocol("mine");
+			map.setStyle(null);
+			// 無い絵を、その場で作る
+			await new Promise((r) => map.once("style.load", r));
+			const wanted = [];
+			map.setMissingStyleImageResolver((id) => {
+				wanted.push(id);
+				map.addImage(id, { width: 8, height: 8, data: new Uint8Array(256).fill(255) });
+			});
+			map.addSource("icon", { type: "geojson", data: pt(1, 140, 36) });
+			map.addLayer({ id: "icon", type: "symbol", source: "icon", layout: { "icon-image": "later" } });
+			out.icon = await until(() => map.queryRenderedFeatures({ layers: ["icon"] }).length === 1);
+			out.wanted = wanted;
+			map.removeLayer("icon").removeSource("icon");
+			// 範囲と寄りの限り
+			map.setMaxBounds([139, 35, 141, 37]).setMinZoom(5);
+			map.jumpTo({ center: [100, 0], zoom: 2 });
+			await until(() => map.getZoom() > 4.9);
+			out.held = [map.getCenter().lng, map.getCenter().lat, map.getZoom()];
+			map.setMaxBounds(null).setMinZoom(null);
+			map.jumpTo({ center: [140, 36], zoom: 4 });
+			return out;
+		});
+		assert.deepEqual(got.cluster, [2, 3, 2], "cluster: count, sum, leaves");
+		assert.ok(got.apart, "the cluster comes apart");
+		assert.deepEqual(got.all, [7, 9], "updateData");
+		assert.ok(got.some, "global-state");
+		assert.ok(got.frame, "canvas source");
+		assert.equal(got.asked[0], "image");
+		assert.match(got.asked[1], /^mine:\/\/\d+\/\d+\/\d+$/);
+		assert.ok(got.tile[1] > 150 && got.tile[0] < 90, `a tile from addProtocol: ${got.tile}`);
+		assert.deepEqual(got.wanted, ["later"]);
+		assert.ok(got.icon, "an image made on demand");
+		near(got.held[0], 139, 1e-6, "maxBounds lng");
+		near(got.held[1], 35, 1e-6, "maxBounds lat");
+		near(got.held[2], 5, 1e-6, "minZoom");
+	});
+	await step("custom", async () => {
+		// WebGL で点を 1 つ打ち、地図が答える場所と比べる
+		const got = await page.evaluate(async () => {
+			const spot = async (type, zoom, p) => {
+				map.setProjection({ type });
+				map.jumpTo({ center: [140, 36], zoom, pitch: 40, bearing: 20 });
+				await map.turned;
+				const q = maplibregl.MercatorCoordinate.fromLngLat(p);
+				return new Promise((done) => {
+					let n = 0;
+					map.addLayer({
+						id: "dot",
+						type: "custom",
+						render(gl, args) {
+							const { vertexShaderPrelude: head, define, variantName } = args.shaderData,
+								prog = gl.createProgram(),
+								d = args.defaultProjectionData;
+							for (const [t, text] of [
+								[
+									gl.VERTEX_SHADER,
+									`#version 300 es\n${head}\n${define}\nin vec2 a;\nvoid main() { gl_Position = projectTile(a); gl_PointSize = 9.0; }`,
+								],
+								[gl.FRAGMENT_SHADER, `#version 300 es\nprecision highp float; out vec4 c; void main() { c = vec4(1.0); }`],
+							]) {
+								const s = gl.createShader(t);
+								gl.shaderSource(s, text);
+								gl.compileShader(s);
+								if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+								gl.attachShader(prog, s);
+							}
+							gl.linkProgram(prog);
+							gl.useProgram(prog);
+							const u = (k) => gl.getUniformLocation(prog, "u_projection_" + k);
+							gl.uniformMatrix4fv(u("matrix"), false, new Float32Array(d.mainMatrix));
+							gl.uniformMatrix4fv(u("fallback_matrix"), false, new Float32Array(d.fallbackMatrix));
+							gl.uniform4f(u("tile_mercator_coords"), ...d.tileMercatorCoords);
+							gl.uniform4f(u("clipping_plane"), ...d.clippingPlane);
+							gl.uniform1f(u("transition"), d.projectionTransition);
+							gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+							gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([q.x, q.y]), gl.STATIC_DRAW);
+							gl.enableVertexAttribArray(gl.getAttribLocation(prog, "a"));
+							gl.vertexAttribPointer(gl.getAttribLocation(prog, "a"), 2, gl.FLOAT, false, 0, 0);
+							gl.drawArrays(gl.POINTS, 0, 1);
+							if (++n < 3) return map.triggerRepaint();
+							const { width: w, height: h } = gl.canvas,
+								px = new Uint8Array(w * h * 4);
+							gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+							let x = 0,
+								y = 0,
+								m = 0;
+							for (let i = 0; i < w * h; i++) if (px[4 * i + 3]) (m++, (x += i % w), (y += Math.floor(i / w)));
+							const k = w / map.getContainer().clientWidth,
+								at = map.project(p);
+							setTimeout(() => {
+								map.removeLayer("dot");
+								done({ variantName, m, off: Math.hypot((x / m + 0.5) / k - at.x, (h - y / m - 0.5) / k - at.y) });
+							});
+						},
+					});
+				});
+			};
+			const out = [
+				await spot("globe", 3, [130, 30]),
+				await spot("globe", 7, [140.5, 35.5]),
+				await spot("mercator", 14, [140.005, 36.004]),
+			];
+			map.setProjection({ type: "globe" });
+			map.jumpTo({ center: [140, 36], zoom: 4, pitch: 0, bearing: 0 });
+			return out;
+		});
+		assert.deepEqual(
+			got.map((g) => g.variantName),
+			["globe", "globe", "mercator"],
+		);
+		for (const g of got) assert.ok(g.m > 0 && g.off < 2.5, `custom layer: ${JSON.stringify(got)}`);
+	});
+	await step("hands", async () => {
+		await page.mouse.move(400, 300);
+		const zoom = () => page.evaluate(() => map.getZoom()),
+			lng = () => page.evaluate(() => map.getCenter().lng),
+			drag = async () => {
+				await page.mouse.move(400, 300);
+				await page.mouse.down();
+				await page.mouse.move(460, 300, { steps: 4 });
+				await page.mouse.up();
+				await page.waitForTimeout(400);
+			},
+			z = await zoom(),
+			x = await lng();
+		await page.evaluate(() => (map.scrollZoom.disable(), map.dragPan.disable()));
+		await page.mouse.wheel(0, -300);
+		await drag();
+		assert.equal(await zoom(), z, "scrollZoom off");
+		assert.equal(await lng(), x, "dragPan off");
+		await page.evaluate(() => {
+			map.scrollZoom.enable();
+			map.dragPan.enable();
+			map.once("mousedown", (e) => e.preventDefault());
+		});
+		await drag();
+		assert.equal(await lng(), x, "preventDefault on mousedown keeps the map still");
+		await drag();
+		assert.ok((await lng()) < x - 0.5, "dragPan on");
+		await page.mouse.wheel(0, -300);
+		await page.waitForTimeout(600);
+		assert.ok((await zoom()) > z + 0.2, "scrollZoom on");
+		await page.evaluate(() => map.jumpTo({ center: [140, 36], zoom: 4 }));
 	});
 	await step("marker", async () => {
 		await page.evaluate(() => {

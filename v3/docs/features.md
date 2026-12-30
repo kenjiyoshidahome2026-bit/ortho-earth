@@ -262,9 +262,14 @@ const globe = await openPage({ target: document.getElementById("globe"), view: {
 
 `import * as maplibregl from "./maplibre/index.ts"` で、MapLibre GL JS の形のまま書ける。例は `npm run dev` で `/maplibre/example.html`。本体は `maplibre/` を知らず、頁（`app/`）も読まない。
 
-- 在る物：`Map`（視点・`flyTo`・`fitBounds`・`project`・出来事・`queryRenderedFeatures`・`setFeatureState`）・`Marker`・`Popup`・`NavigationControl`・`LngLat`・`LngLatBounds`・GeoJSON の源と `fill`・`line`・`circle`・`symbol`・`fill-extrusion` の層・式とフィルタ（旧式も）。
+- `style` には、MapLibre の style（URL か物）を渡せる。その地図を V3 の地図の代わりに、どこまで引いても描く（`base.ts`。読む所と描く所は `?style=` と同じ＝`drop/style.ts`・`src/sheet.ts`）。昼と夜は掛けない。省くと、下は V3 の地図。`setStyle`（`transformStyle` も）・`getStyle` も在る。
+- 在る物：視点・範囲と寄りの限り・`hash`・出来事・`queryRenderedFeatures`・`querySourceFeatures`・`setFeatureState`・`setGlobalStateProperty`・操作の入り切り（`map.scrollZoom` など。`cooperativeGestures` も）・`Marker`・`Popup`・部品（`NavigationControl`・`ScaleControl`・`FullscreenControl`・`GeolocateControl`・`GlobeControl`・`TerrainControl`・`AttributionControl`）・式とフィルタ（旧式も）。
+- 源：`geojson`（`cluster`・`updateData` も）・`vector`・`raster`・`raster-dem`（陰影と標高の色。地形は V3 の標高のまま）・`image`・`canvas`・`video`。`addProtocol` と `transformRequest` も効く（worker が読むタイルは、`src/pull.ts` を通して頁に頼む）。
+- `custom` の層（`custom.ts`）：地図の上に透明な WebGL2 の canvas を重ね、MapLibre と同じ形の行列を渡す。地図と奥行きを共有しない＝模型は建物や山に隠れない。
 - zoom は MapLibre の目盛り。画面の中心で同じ縮尺になるよう換算する（`geo.ts`）。
-- 無い物：style.json で地図そのものを描き替えること・ベクトルやラスターの源（`globe.setMercator` か `data/pictures.ts`）・ヒートマップ（`drop/` に在る）・集約（cluster）・色を塗り替えるアイコン（SDF）・custom layer。使うと、名前を言って止まる。飛ぶ長さと曲線は v3 が決める（`duration: 0` と `animate: false` は効く）。
+- 効かない物（1 度だけ警告して、先へ進む）：高さの強調・`setSky`・`setLight`・余白で消失点をずらすこと（`setPadding`）・タイルの細かさの指定・メルカトルの平らな地図（いつも地球儀）。GeoJSON の層の `line-offset`・`line-blur`・`line-pattern` なども。飛ぶ長さと曲線は V3 が決める（`duration: 0` と `animate: false` は効く）。
+- 敷いた style の層は `queryRenderedFeatures` に出ない。後から足した GeoJSON の層は、いつも敷いた style の上に出る（`heatmap` だけは地面に敷く）。
+- 公式例での確かめ：`node tests/examples.mjs`（外のサーバーを読むので CI では走らせない）。`REAL=1` を付けると、本物の MapLibre で同じ例を撮る。
 - `symbol`（`symbols.ts`）：絵は `map.addImage(名前, canvas や画像, { pixelRatio })` で登録して `icon-image` で使う。`symbol-sort-key` の小さい物から置き、重なる物は出さない。折り返し・`text-variable-anchor`・`text-radial-offset`・`text-optional` も効く。`symbol-placement` の `line`・`line-center` は、線の真ん中に 1 つ、線の向きに回して置く（字は曲げない）。
 - 層は地図に重ねた 1 枚の 2D canvas へ、地図と同じコマで描く。地形や建物には隠れない（地球の裏側は隠れる）。
 - **地面に貼る層**（`ground.ts`）：供給元の頂点が 2 万を超える `fill` と `line` は、毎コマ引かずに GeoPBF に焼いて地面の絵に入れる。山と建物に隠れ、canvas に描く層の下になる。`fill-extrusion` はいつも立体で置く（`fill-extrusion-opacity` は効かない）。色だけの変更（`setPaintProperty`・`setFeatureState`）は、形を焼き直さずに色の表だけを渡す。フィルタ・データ・太さ・高さを替えると、層をまるごと焼き直す。式が `zoom` を読む時は、zoom 0.5 ごとに見直す。破線は引かない。

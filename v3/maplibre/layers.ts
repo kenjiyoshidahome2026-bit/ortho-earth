@@ -3,14 +3,21 @@ import type { Globe } from "../src/globe.ts";
 import { evaluate, matches } from "./expr.ts";
 import type { Context, Feature, Geometry } from "./expr.ts";
 import { wrap } from "../src/wrap.ts";
+import { fromGlobeZoom } from "./geo.ts";
 import { Laid, laid } from "./ground.ts";
-import { Taken, place } from "./symbols.ts";
+import { Taken, drawIcon, place } from "./symbols.ts";
 import type { Box, Image } from "./symbols.ts";
+import { Clusters } from "./cluster.ts";
+import type { ClusterSpec } from "./cluster.ts";
+import { Frames } from "./frames.ts";
 
 export const KINDS = ["fill", "line", "circle", "symbol", "fill-extrusion"] as const;
+/** GeoJSON の層で効く指定。他は、知らせて先へ進む */
+const READ =
+	/^(fill-(color|opacity|outline-color|pattern|antialias|sort-key)|line-(color|opacity|width|cap|join|dasharray|gradient|sort-key)|circle-(color|radius|opacity|stroke-(color|width|opacity))|fill-extrusion-(color|height|base|opacity)|(icon|text)-(opacity|size|offset|anchor|rotate|overlap|allow-overlap|ignore-placement|optional|rotation-alignment|pitch-alignment|padding)|icon-(image|text-fit|text-fit-padding)|text-(field|font|color|halo-color|halo-width|max-width|line-height|justify|transform|variable-anchor|radial-offset)|symbol-(placement|sort-key|spacing|avoid-edges|z-order)|visibility|raster-(opacity|fade-duration))$/;
 export interface Layer {
 	id: string;
-	type: (typeof KINDS)[number];
+	type: (typeof KINDS)[number] | "raster";
 	source: string;
 	minzoom?: number;
 	maxzoom?: number;
@@ -19,6 +26,7 @@ export interface Layer {
 	layout?: Record<string, unknown>;
 }
 type P3 = [number, number, number];
+const NOBODY: Feature = { type: "Feature", properties: {}, geometry: null };
 /** 1 つの線か輪。at＝projector に渡す点・ll＝経緯度 */
 interface Part {
 	ll: [number, number][];
@@ -41,6 +49,9 @@ export interface Source {
 	/** 頂点の数 */ points: number;
 	/** データか feature-state を替えた回数・データを替えた時の数 */ version: number;
 	loaded: number;
+	/** 点をまとめる源 */ tree?: Clusters;
+	level?: number;
+	promote?: string;
 }
 export interface Rendered extends Feature {
 	layer: Layer;
@@ -129,16 +140,40 @@ export class Layers {
 	private bad = new Set<string>();
 	private down = new Map<string, Laid>();
 	private widths = new Map<string, number>();
+	/** 四隅で置いた絵・canvas・動画 */ readonly frames: Frames;
+	/** 地図全体の値（global-state） */ global: Record<string, unknown> = {};
 	private globe: Globe;
 	private failed: (e: Error) => void;
-	constructor(globe: Globe, failed: (e: Error) => void) {
+	private lacks: (what: string) => void;
+	private missing: (id: string) => void;
+	private asked = new Set<string>();
+	constructor(globe: Globe, failed: (e: Error) => void, lacks: (what: string) => void, missing: (id: string) => void) {
 		this.globe = globe;
 		this.failed = failed;
+		this.lacks = lacks;
+		this.missing = missing;
+		this.frames = new Frames(globe);
 		this.canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
 	}
-	load(id: string, data: unknown, promote?: string): void {
-		const old = this.sources.get(id),
-			shapes = read(data, promote, (p, h) => this.globe.place(p, h));
+	/** 効かない指定を、層を足した時に知らせる */
+	check(l: Layer): void {
+		for (const k of [...Object.keys(l.paint ?? {}), ...Object.keys(l.layout ?? {})])
+			if (!READ.test(k) && !k.endsWith("-transition")) this.lacks(`${k} on a GeoJSON layer`);
+	}
+	load(id: string, data: unknown, promote?: string, group?: ClusterSpec): void {
+		const old = this.sources.get(id);
+		let tree: Clusters | undefined, level: number | undefined;
+		if (group?.cluster) {
+			const l = read(data, promote).map((q) => q.feature);
+			tree = new Clusters(
+				l.filter((f) => f.geometry!.type === "Point"),
+				group,
+			);
+			level = tree.level(fromGlobeZoom(this.globe.view.zoom, this.globe.view.lat));
+		}
+		const shapes = read(tree ? { type: "FeatureCollection", features: tree.at(level!) } : data, tree ? undefined : promote, (p, h) =>
+			this.globe.place(p, h),
+		);
 		this.sources.set(id, {
 			data,
 			shapes,
@@ -148,8 +183,21 @@ export class Layers {
 			states: old?.states ?? new Map(),
 			lifted: 0,
 			turn: 0,
+			tree,
+			level,
+			promote,
 		});
 		this.globe.repaint();
+	}
+	/** まとめた点を、今の段の物に替える */
+	private regroup(s: Source, zoom: number): void {
+		const level = s.tree!.level(zoom);
+		if (level === s.level) return;
+		s.level = level;
+		s.shapes = read({ type: "FeatureCollection", features: s.tree!.at(level) }, undefined, (p, h) => this.globe.place(p, h));
+		s.lifted = 0;
+		s.version++;
+		s.loaded++;
 	}
 
 	/** 寄った所では、線と点を地面の高さに載せる。画面に掛かる物だけを、少しずつ */
@@ -184,6 +232,8 @@ export class Layers {
 		g.setTransform(dpr, 0, 0, dpr, 0, 0);
 		g.clearRect(0, 0, w, h);
 		this.drawn = [];
+		for (const s of this.sources.values()) if (s.tree) this.regroup(s, zoom);
+		for (const im of this.images.values()) im.render?.();
 		this.settle(zoom);
 		if (!this.list.length || this.globe.body !== "earth") return;
 		const { at, tear } = this.globe.projector(),
@@ -200,13 +250,18 @@ export class Layers {
 				zoom >= (layer.maxzoom ?? 99)
 			)
 				continue;
+			if (layer.type === "raster") {
+				const alpha = evaluate(layer.paint?.["raster-opacity"], { zoom, feature: NOBODY, global: this.global }) ?? 1;
+				this.frames.draw(g, layer.source, +alpha, at, tear);
+				continue;
+			}
 			const s = this.sources.get(layer.source);
 			if (!s || laid(layer, s)) continue;
 			try {
 				const words: { key: number; run(): void }[] = [];
 				for (const q of s.shapes) {
 					if (v.zoom > 8 && !near(q.box)) continue;
-					const c: Context = { zoom, feature: q.feature, state: s.states.get(q.feature.id!) };
+					const c: Context = { zoom, feature: q.feature, state: s.states.get(q.feature.id!), global: this.global };
 					if (!matches(layer.filter, c)) continue;
 					const paint = (k: string, or: unknown) => evaluate(layer.paint?.[k], c) ?? or,
 						layout = (k: string, or: unknown) => {
@@ -335,6 +390,10 @@ export class Layers {
 			field = fill("text-field"),
 			name = fill("icon-image"),
 			image = (name && this.images.get(name)) || null;
+		if (name && !image && !this.asked.has(name)) {
+			this.asked.add(name);
+			this.missing(name);
+		}
 		if (!field && !image) return;
 		const size = layout("text-size", 16),
 			caps = layout("text-transform", "none"),
@@ -387,9 +446,7 @@ export class Layers {
 		const { icon, text } = put;
 		if (icon) {
 			g.globalAlpha = paint("icon-opacity", 1);
-			about(icon.turn, () =>
-				g.drawImage(icon.image.source, icon.box[0], icon.box[1], icon.box[2] - icon.box[0], icon.box[3] - icon.box[1]),
-			);
+			about(icon.turn, () => drawIcon(g, icon.image, icon.box));
 			touch(icon.box, icon.turn);
 		}
 		if (text) {
@@ -458,7 +515,15 @@ export class Layers {
 		let width = 1;
 		if (area) {
 			g.globalAlpha = paint("fill-opacity", 1);
-			g.fillStyle = paint("fill-color", "#000000");
+			const tile = paint("fill-pattern", null),
+				ink = tile ? this.images.get(tile) : null,
+				weave = ink && g.createPattern(ink.source as CanvasImageSource, "repeat");
+			if (weave) weave.setTransform(new DOMMatrix().scale(ink.wide / (ink.source as { width: number }).width));
+			if (tile && !ink && !this.asked.has(tile)) {
+				this.asked.add(tile);
+				this.missing(tile);
+			}
+			g.fillStyle = weave ?? paint("fill-color", tile ? "rgba(0,0,0,0)" : "#000000");
 			g.fill(path, "evenodd");
 			const edge = paint("fill-outline-color", null);
 			if (edge) {
@@ -475,9 +540,40 @@ export class Layers {
 			g.lineCap = layout("line-cap", "butt");
 			g.lineJoin = layout("line-join", "miter");
 			g.setLineDash((paint("line-dasharray", []) as number[]).map((v) => v * width));
-			if (width > 0) g.stroke(path);
+			const ramp = layer.paint?.["line-gradient"];
+			if (width > 0 && ramp) this.ramp(ramp, q, at, tear);
+			else if (width > 0) g.stroke(path);
 		}
 		this.drawn.push({ layer, feature: q.feature, source: layer.source, path, fill: area, width, box });
+	}
+	/** line-gradient：線の長さに沿って、短く切って色を替える */
+	private ramp(e: unknown, q: Shape, at: (p: P3) => [number, number] | null, tear: number): void {
+		const { g } = this,
+			color = (p: number): string => evaluate(e, { zoom: 0, feature: NOBODY, progress: p, global: this.global });
+		for (const part of q.parts) {
+			if (part.point) continue;
+			const long = part.ll.map((p, i) =>
+					i ? Math.hypot((p[0] - part.ll[i - 1][0]) * Math.cos((p[1] * Math.PI) / 180), p[1] - part.ll[i - 1][1]) : 0,
+				),
+				all = long.reduce((a, b) => a + b, 0) || 1;
+			let gone = 0;
+			for (let i = 1; i < part.at.length; i++) {
+				const a = at(part.at[i - 1]),
+					b = at(part.at[i]),
+					from = gone / all,
+					to = (gone += long[i]) / all;
+				if (!a || !b || Math.abs(a[0] - b[0]) >= tear) continue;
+				const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4));
+				for (let k = 0; k < n; k++) {
+					const p = (t: number): [number, number] => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+					g.strokeStyle = color(from + ((to - from) * (k + 0.5)) / n);
+					g.beginPath();
+					g.moveTo(...p(k / n));
+					g.lineTo(...p(Math.min(1, (k + 1.15) / n))); // 継ぎ目を空けない
+					g.stroke();
+				}
+			}
+		}
 	}
 	/** 描いた物から、点か四角に掛かる物を上から順に。at＝無ければ画面の全部 */
 	query(at?: [number, number] | [[number, number], [number, number]], ids?: string[], filter?: unknown, zoom = 0): Rendered[] {
