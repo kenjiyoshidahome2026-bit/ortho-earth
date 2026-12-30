@@ -10,6 +10,7 @@ export const PARAMS: readonly string[] = [
 	"figures",
 	"clouds",
 	"windows",
+	"ridge",
 	"lite",
 	"hud",
 	"lang",

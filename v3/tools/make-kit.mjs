@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 const read = (u) => JSON.parse(readFileSync(u, "utf8")),
 	file = new URL("../public/sky/ui.json", import.meta.url),
 	ui = read(file),
+	/** 世界時計の頁の文言 */ CLOCK = read(new URL("../public/pages/clock.json", import.meta.url)),
 	out = {};
 const KEYS = [
 	"Each file is limited to 200MB",
@@ -228,7 +229,7 @@ const SUN = {
 };
 // 2 枚を比べる道具。v2 に訳の無い 4 つ
 const PAIR = {
-	ja: ["2 枚を比べる", "地図だけ", "左", "右"],
+	ja: ["2 枚の比較", "地図だけ", "左", "右"],
 	zh: ["对比两幅地图", "仅地图", "左", "右"],
 	ko: ["두 지도 비교", "지도만", "왼쪽", "오른쪽"],
 	fr: ["Comparer deux cartes", "Carte seule", "Gauche", "Droite"],
@@ -256,7 +257,7 @@ const PAIR = {
 };
 // 図形の編集の入口（edit/）。中の文言は geoedit が持っている
 const DRAW = {
-	ja: "図形を描く・編集する",
+	ja: "図形の作成・編集",
 	zh: "绘制和编辑图形",
 	ko: "도형 그리기·편집",
 	fr: "Dessiner et modifier des formes",
@@ -406,6 +407,34 @@ const LIT = {
 	ur: "رات کو روشن کھڑکیاں",
 	he: "חלונות מוארים בלילה",
 };
+// 山の影
+const RIDGES = {
+	ja: "山の影",
+	zh: "山体阴影",
+	ko: "산 그림자",
+	fr: "Ombres des montagnes",
+	de: "Bergschatten",
+	es: "Sombras de las montañas",
+	pt: "Sombras das montanhas",
+	it: "Ombre delle montagne",
+	nl: "Bergschaduwen",
+	pl: "Cienie gór",
+	ru: "Тени гор",
+	uk: "Тіні гір",
+	hu: "Hegyek árnyéka",
+	sv: "Bergsskuggor",
+	tr: "Dağ gölgeleri",
+	el: "Σκιές βουνών",
+	id: "Bayangan gunung",
+	vi: "Bóng núi",
+	th: "เงาภูเขา",
+	bn: "পাহাড়ের ছায়া",
+	hi: "पहाड़ों की छाया",
+	ar: "ظلال الجبال",
+	fa: "سایهٔ کوه‌ها",
+	ur: "پہاڑوں کے سائے",
+	he: "צללי הרים",
+};
 // 日本のデータの入口（japan/）
 const JAPAN = {
 	ja: "日本のデータ",
@@ -449,6 +478,14 @@ const TILES = [
 	"GSI Tiles (Hillshade Map)",
 	"Hazard Map Portal Site (MLIT)",
 ];
+/** 日本語のボタンの名前は、名詞の形に揃える（v2 の訳は「〜する」の形） */
+const NOUNS = {
+	"Measure distance and area": "距離・面積の測定",
+	"Find satellite imagery (date, clouds)": "衛星画像の検索（日付・雲量）",
+	"Save view as image": "画面の画像保存",
+	"Print plan map": "平面図の印刷",
+	"Share this view via QR": "視点のQR共有",
+};
 for (const lang of Object.keys(ui)) {
 	const v2 = read(new URL(`../../packages/globe/src/i18n/lang/${lang}.json`, import.meta.url));
 	out[lang] = Object.fromEntries(KEYS.filter((k) => v2[k]).map((k) => [k.replace(/ ##.*/, ""), v2[k]]));
@@ -467,6 +504,8 @@ for (const lang of Object.keys(ui)) {
 	});
 	out[lang]["Data of Japan"] = ui[lang]["Data of Japan"] = JAPAN[lang];
 	ui[lang]["Lit windows at night"] = LIT[lang];
+	ui[lang]["Mountain shadows"] = RIDGES[lang];
+	ui[lang]["Time zones"] = CLOCK[lang]["Time zones"];
 	["right click", "long press", "Menu"].forEach((k, i) => {
 		ui[lang][k] = WORDS[lang][i];
 	});
@@ -491,6 +530,7 @@ for (const lang of Object.keys(ui)) {
 		"Go to current location (GPS)",
 	])
 		if (v2[k]) ui[lang][k] = v2[k];
+	if (lang === "ja") for (const [k, v] of Object.entries(NOUNS)) out.ja[k] = ui.ja[k] = v;
 }
 writeFileSync(file, JSON.stringify(ui) + "\n");
 writeFileSync(new URL("../public/kit.json", import.meta.url), JSON.stringify(out) + "\n");

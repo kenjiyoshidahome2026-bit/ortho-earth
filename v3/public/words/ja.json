@@ -1,5 +1,5 @@
 {
-	"Open a file": "ファイルを開く",
+	"Open a file": "ファイルの読み込み",
 	"Close {0}": "{0} を閉じる",
 	"Drop GIS files here": "GIS ファイルをここに落とす",
 	"Reading {0}…": "{0} を読んでいます…",
@@ -76,7 +76,7 @@
 	"The music could not be added; the video has no sound": "音楽を入れられなかったので、音の無い動画です",
 	"Keep this page in front while it is written": "終わるまで、この頁を前に出しておいてください",
 	"Speed": "速さ",
-	"Save for offline use": "オフライン用に保存",
+	"Save for offline use": "オフライン用の保存",
 	"Save this view": "今の画面の範囲を保存",
 	"about {0} × {1} km": "約 {0} × {1} km",
 	"This view is too wide. Zoom in to save it.": "範囲が広すぎます。もう少し寄ると保存できます。",

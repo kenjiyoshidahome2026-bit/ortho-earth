@@ -378,6 +378,8 @@ try {
 		else u.searchParams.delete("clouds");
 		if (globe.windows) u.searchParams.set("windows", "1");
 		else u.searchParams.delete("windows");
+		if (globe.ridges) u.searchParams.delete("ridge");
+		else u.searchParams.set("ridge", "0");
 		u.hash = buildHash(globe.view, globe.body, s.live ? undefined : s.time);
 		history.replaceState(null, "", u);
 	});
@@ -395,6 +397,7 @@ try {
 		});
 	});
 	if (q.get("windows") === "1") globe.setWindows(true);
+	if (q.get("ridge") === "0") globe.setRidges(false);
 	$("north").title = $("north").ariaLabel = words["North up, flat"] ?? "North up, flat";
 	$("north").onclick = () => void globe.flyTo({ bearing: 0, pitch: 0 }); // 平面と立体は傾きで連続＝切り替えは置かず、ここで平面へ戻す
 	buildHere($("here"), $("globe"), globe, say, t("Your location is not available."));

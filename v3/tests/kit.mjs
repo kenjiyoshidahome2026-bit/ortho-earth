@@ -256,18 +256,18 @@ await step("menu", async () => {
 	assert.deepEqual(await menu.locator("span").allInnerTexts(), [
 		"この地点へ寄る",
 		"座標をコピー",
-		"距離・面積を測る",
+		"距離・面積の測定",
 		"断面図",
 		"日影",
 		"見える範囲",
 		"この辺りを歩く",
-		"衛星画像を探す（日付・雲量）",
+		"衛星画像の検索（日付・雲量）",
 		"日本のデータ",
-		"2 枚を比べる",
-		"図形を描く・編集する",
-		"画面を画像で保存",
-		"平面図を印刷",
-		"この視点をQRで共有",
+		"2 枚の比較",
+		"図形の作成・編集",
+		"画面の画像保存",
+		"平面図の印刷",
+		"視点のQR共有",
 		"全画面表示",
 	]);
 	await shot(page, "kit-menu");
@@ -753,7 +753,7 @@ await step("satellite", async () => {
 			: range(r, tif);
 	});
 	await page.mouse.click(500, 300, { button: "right" });
-	await page.locator(".kit-menu button", { hasText: "衛星画像を探す" }).click();
+	await page.locator(".kit-menu button", { hasText: "衛星画像の検索" }).click();
 	const rows = page.locator(".scenes button");
 	await rows.nth(1).waitFor();
 	assert.deepEqual(
@@ -810,7 +810,7 @@ await step("compare", async () => {
 	);
 	// 2 つ目の地球儀を外から見る
 	await page.mouse.click(500, 300, { button: "right" });
-	await page.locator(".kit-menu button", { hasText: "2 枚を比べる" }).click();
+	await page.locator(".kit-menu button", { hasText: "2 枚の比較" }).click();
 	await page.waitForFunction(
 		() => document.querySelector(".beside canvas") && document.querySelector(".beside").style.opacity === "",
 		null,
@@ -818,7 +818,7 @@ await step("compare", async () => {
 	);
 	// 日本だけの地図は選択肢に出さない。画像が無い間は、探すボタンが在る
 	const left = page.locator(".kit-bar.compare select"),
-		seek = page.locator(".kit-bar.compare button", { hasText: "衛星画像を探す" });
+		seek = page.locator(".kit-bar.compare button", { hasText: "衛星画像の検索" });
 	assert.deepEqual(await left.locator("option").allInnerTexts(), ["地図だけ"]);
 	await seek.click();
 	await page.locator(".kit-side").waitFor();
