@@ -25,6 +25,7 @@ jobs:
       - run: npm run build
       # 起動の時に読むプログラムが、予算（v3/budget.json）を超えていないか
       - run: node tools/size.mjs
+      - run: npm run format:check
   # 画面を使う検定：本物の頁を Chromium（WebGPU は SwiftShader）で描いて画素を見る。長い物は分けて並べる（drop は段を 2 組に）。japan は外のサーバーを読むので、ここでは走らせない
   browser:
     runs-on: ubuntu-latest

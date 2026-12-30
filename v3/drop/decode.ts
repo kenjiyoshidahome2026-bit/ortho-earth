@@ -3,6 +3,9 @@ import "geopbf/worker";
 import { setZstdDecoder } from "geopbf/parquet";
 
 // zstd で縮めた GeoParquet は、ブラウザ自身では解けない＝要る時だけ、解く部品を読む
-setZstdDecoder(async b => (await import("fzstd")).decompress(b));
+setZstdDecoder(async (b) => (await import("fzstd")).decompress(b));
 
-addEventListener("unhandledrejection", e => { e.preventDefault(); (self as unknown as { postMessage(m: null): void }).postMessage(null); });
+addEventListener("unhandledrejection", (e) => {
+	e.preventDefault();
+	(self as unknown as { postMessage(m: null): void }).postMessage(null);
+});

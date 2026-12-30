@@ -1,13 +1,40 @@
 // WGSL。座標はどれも「目からの差」（m）＝地球の大きさの数を float32 に載せない。奥行きは逆向き（近い＝1・無限遠＝0）。
-import { BUILDINGS, CHOSEN, CLOUDS, FLAT_BACK, GREENS, LAND, LIGHT, NIGHT, RAMP, RAMP_NEAR, ROADS, SATELLITE, SEA_RAMP, RELIEF_SLOPE, SHADE, SHADE_COLORS, SHADE_FROM, SHADE_SLOPE, SEA_TINT, SHADOW, TINT, TINT_NEAR_ZOOM, TUNNEL, WATER, WIRES } from "./style.ts";
+import {
+	BUILDINGS,
+	CHOSEN,
+	CLOUDS,
+	FLAT_BACK,
+	GREENS,
+	LAND,
+	LIGHT,
+	NIGHT,
+	RAMP,
+	RAMP_NEAR,
+	ROADS,
+	SATELLITE,
+	SEA_RAMP,
+	RELIEF_SLOPE,
+	SHADE,
+	SHADE_COLORS,
+	SHADE_FROM,
+	SHADE_SLOPE,
+	SEA_TINT,
+	SHADOW,
+	TINT,
+	TINT_NEAR_ZOOM,
+	TUNNEL,
+	WATER,
+	WIRES,
+} from "./style.ts";
 import { ROUND } from "./lines.ts";
 import { EE, M } from "./chart.ts";
 import { AIR, AIR_WGSL, shadeTone, v3 } from "./air.ts";
 import { A, F } from "./math.ts";
 import type { Stops } from "./style.ts";
 
-const hex = (c: string): string => `vec3f(${[1, 3, 5].map(i => (parseInt(c.slice(i, i + 2), 16) / 255).toFixed(4)).join(", ")})`, sine = (deg: number): string => Math.sin(deg * Math.PI / 180).toFixed(4);
-const COMMON = /* wgsl */`
+const hex = (c: string): string => `vec3f(${[1, 3, 5].map((i) => (parseInt(c.slice(i, i + 2), 16) / 255).toFixed(4)).join(", ")})`,
+	sine = (deg: number): string => Math.sin((deg * Math.PI) / 180).toFixed(4);
+const COMMON = /* wgsl */ `
 struct Frame {
 	clip: mat4x4f,       // 目からの差 → clip
 	right: vec4f,        // xyz＝画面の右（w＝画面の半分の tan）
@@ -93,25 +120,52 @@ fn haze(c: vec3f, p: vec3f) -> vec3f {
 }
 `;
 /** style.ts の [標高, 色] の並び → 「地の色に対する倍率」を返す WGSL の関数 */
-const rgb = (hex: string): number[] => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-const ramp = (name: string, stops: typeof RAMP, ground: string): string => `fn ${name}(h: f32) -> vec3f {\n${stops.map(([m, c], i) => {
-	const k = `vec3f(${rgb(c).map((v, q) => (v / rgb(ground)[q]).toFixed(4)).join(", ")})`, p = i ? stops[i - 1][0] : 0;
-	return i ? `	c = mix(c, ${k}, clamp((h - ${p}.0) / ${m - p}.0, 0.0, 1.0));` : `	var c = ${k};`;
-}).join("\n")}\n	return c;\n}\n`;
+const rgb = (hex: string): number[] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const ramp = (name: string, stops: typeof RAMP, ground: string): string =>
+	`fn ${name}(h: f32) -> vec3f {\n${stops
+		.map(([m, c], i) => {
+			const k = `vec3f(${rgb(c)
+					.map((v, q) => (v / rgb(ground)[q]).toFixed(4))
+					.join(", ")})`,
+				p = i ? stops[i - 1][0] : 0;
+			return i ? `	c = mix(c, ${k}, clamp((h - ${p}.0) / ${m - p}.0, 0.0, 1.0));` : `	var c = ${k};`;
+		})
+		.join("\n")}\n	return c;\n}\n`;
 /** [z, 値] の並び → WGSL の式（at() と同じ） */
-const steps = (s: Stops): string => s.slice(1).reduce((e, [z, v], i) => `mix(${e}, ${v.toFixed(3)}, clamp((z - ${s[i][0]}.0) / ${(z - s[i][0]).toFixed(1)}, 0.0, 1.0))`, s[0][1].toFixed(3));
-const color = (hex: string): string => `vec3f(${rgb(hex).map(v => (v / 255).toFixed(4)).join(", ")})`;
+const steps = (s: Stops): string =>
+	s
+		.slice(1)
+		.reduce(
+			(e, [z, v], i) => `mix(${e}, ${v.toFixed(3)}, clamp((z - ${s[i][0]}.0) / ${(z - s[i][0]).toFixed(1)}, 0.0, 1.0))`,
+			s[0][1].toFixed(3),
+		);
+const color = (hex: string): string =>
+	`vec3f(${rgb(hex)
+		.map((v) => (v / 255).toFixed(4))
+		.join(", ")})`;
 /** 道の種類ごとの値を選ぶ switch */
-const byRoad = (type: string, name: string, value: (r: typeof ROADS[number]) => string): string => `fn ${name}(k: u32, z: f32) -> ${type} { switch k {\n${ROADS.map((r, i) => `	case ${i}u: { return ${value(r)}; }`).join("\n")}\n	default: { return ${type}(0.0); }\n} }\n`;
+const byRoad = (type: string, name: string, value: (r: (typeof ROADS)[number]) => string): string =>
+	`fn ${name}(k: u32, z: f32) -> ${type} { switch k {\n${ROADS.map((r, i) => `	case ${i}u: { return ${value(r)}; }`).join("\n")}\n	default: { return ${type}(0.0); }\n} }\n`;
 /** [z, 値] の 2 点 → WGSL の式 */
-const fade = ([[a, p], [b, q]]: Stops): string => `mix(${p.toFixed(3)}, ${q.toFixed(3)}, clamp((z - ${a}.0) / ${(b - a).toFixed(1)}, 0.0, 1.0))`;
+const fade = ([[a, p], [b, q]]: Stops): string =>
+	`mix(${p.toFixed(3)}, ${q.toFixed(3)}, clamp((z - ${a}.0) / ${(b - a).toFixed(1)}, 0.0, 1.0))`;
 /** 陰影の定数 */
-const SHADE_BASE = 1.875 - SHADE * 1.75, SHADE_DIR = `vec2f(${Math.sin(SHADE_FROM * Math.PI / 180).toFixed(5)}, ${Math.cos(SHADE_FROM * Math.PI / 180).toFixed(5)})`;
-const ink = ([r, g, b, a]: readonly [number, number, number, number]): string => `vec4f(${[r / 255 * a, g / 255 * a, b / 255 * a, a].map(v => v.toFixed(4)).join(", ")})`;
+const SHADE_BASE = 1.875 - SHADE * 1.75,
+	SHADE_DIR = `vec2f(${Math.sin((SHADE_FROM * Math.PI) / 180).toFixed(5)}, ${Math.cos((SHADE_FROM * Math.PI) / 180).toFixed(5)})`;
+const ink = ([r, g, b, a]: readonly [number, number, number, number]): string =>
+	`vec4f(${[(r / 255) * a, (g / 255) * a, (b / 255) * a, a].map((v) => v.toFixed(4)).join(", ")})`;
 const SHADE_INK = { shadow: ink(SHADE_COLORS.shadow), light: ink(SHADE_COLORS.light), accent: ink(SHADE_COLORS.accent) };
 /** 陸と水の色の青さ（b − r）と、陸と水を混ぜた色の緑（g − r）が乗る直線 */
-const D = (c: string, i: number): number => (rgb(c)[i] - rgb(c)[0]) / 255, BLUE = [D(LAND, 2), D(WATER, 2)], TILT = (D(WATER, 1) - D(LAND, 1)) / (BLUE[1] - BLUE[0]), LEAF = D(LAND, 1) - BLUE[0] * TILT;
-export const GROUND = COMMON + ramp("land", RAMP, LAND) + ramp("landNear", RAMP_NEAR, LAND) + ramp("sea", SEA_RAMP, WATER) + /* wgsl */`
+const D = (c: string, i: number): number => (rgb(c)[i] - rgb(c)[0]) / 255,
+	BLUE = [D(LAND, 2), D(WATER, 2)],
+	TILT = (D(WATER, 1) - D(LAND, 1)) / (BLUE[1] - BLUE[0]),
+	LEAF = D(LAND, 1) - BLUE[0] * TILT;
+export const GROUND =
+	COMMON +
+	ramp("land", RAMP, LAND) +
+	ramp("landNear", RAMP_NEAR, LAND) +
+	ramp("sea", SEA_RAMP, WATER) +
+	/* wgsl */ `
 // 北西からの光の陰影（MapLibre の hillshade の standard と同じ式）。引くほど傾きを強める分も、画素ごとの zoom で決まる
 fn steepOther(z: f32) -> f32 { return ${steps(RELIEF_SLOPE)}; }
 fn steep(z: f32) -> f32 { return ${steps(SHADE_SLOPE)}; }
@@ -208,9 +262,22 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 `;
 /** 画素を捨てる地面（discard は、書いてあるだけで GPU の隠面消去を止める＝要る時だけ使う）：平らな世界地図の左右の端の外と、溶けて替わる途中。
  *  溶ける途中：画素を間引く。現れる側と消える側で同じ模様を使う＝合わせると隙間も重なりも無い（間引いた画素には、下敷きが出る） */
-export const GROUND_MELT = GROUND.replace("/*TORN*/", "if (abs(v.lon) > 3.1415927) { discard; }").replace("/*MELT*/", "let grain = fract(52.9829189 * fract(dot(floor(v.pos.xy), vec2f(0.06711056, 0.00583715)))); let gone = select((grain + v.fade) < 0.0, (grain - v.fade) >= 0.0, v.fade > 0.0); if (gone) { discard; }");
+export const GROUND_MELT = GROUND.replace("/*TORN*/", "if (abs(v.lon) > 3.1415927) { discard; }").replace(
+	"/*MELT*/",
+	"let grain = fract(52.9829189 * fract(dot(floor(v.pos.xy), vec2f(0.06711056, 0.00583715)))); let gone = select((grain + v.fade) < 0.0, (grain - v.fade) >= 0.0, v.fade > 0.0); if (gone) { discard; }",
+);
 /** 道：線分 1 本を、地面に寝かせた両端の丸い帯で描く。番号 k＝種類 ×2（縁なら ＋1）＝instance の頭に積む */
-export const ROAD = COMMON + byRoad("f32", "width", r => steps(r.width)) + byRoad("f32", "extra", r => r.casing ? steps(r.casing.add) : "0.0") + byRoad("f32", "begin", r => r.from.toFixed(1)) + byRoad("f32", "ends", r => (r.to ?? 99).toFixed(1)) + byRoad("f32", "soft", r => (r.soft ?? 1).toFixed(1)) + byRoad("f32", "edged", r => (r.casing?.from ?? 99).toFixed(1)) + byRoad("vec3f", "fill", r => color(r.color)) + byRoad("vec3f", "edge", r => color(r.casing?.color ?? r.color)) + /* wgsl */`
+export const ROAD =
+	COMMON +
+	byRoad("f32", "width", (r) => steps(r.width)) +
+	byRoad("f32", "extra", (r) => (r.casing ? steps(r.casing.add) : "0.0")) +
+	byRoad("f32", "begin", (r) => r.from.toFixed(1)) +
+	byRoad("f32", "ends", (r) => (r.to ?? 99).toFixed(1)) +
+	byRoad("f32", "soft", (r) => (r.soft ?? 1).toFixed(1)) +
+	byRoad("f32", "edged", (r) => (r.casing?.from ?? 99).toFixed(1)) +
+	byRoad("vec3f", "fill", (r) => color(r.color)) +
+	byRoad("vec3f", "edge", (r) => color(r.casing?.color ?? r.color)) +
+	/* wgsl */ `
 struct Kind { id: vec4u, /** w＝1 なら、この色で（配色テーマ） */ color: vec4f };
 @group(1) @binding(0) var<uniform> KIND: Kind;   // id.x＝道の種類・y＝縁なら 1
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) @interpolate(flat) size: vec2f, @location(3) @interpolate(flat) run: vec4f, @location(4) lon: f32 };
@@ -244,13 +311,13 @@ fn bore(up: vec3f) -> f32 { return smoothstep(${TUNNEL.steep[0].toFixed(2)}, ${T
 		cover *= ${TUNNEL.strength} * clamp(0.5 - (t - ${(TUNNEL.on / 2).toFixed(2)} * 2.0 * v.size.x) / max(length(ux), 1e-6), 0.0, 1.0);
 	}
 	let sat = F.grow.w;   // 衛星の絵の上：国境は明るい線・川は絵に写っている
-	if (K.x == 0u) { cover *= 1.0 - sat; } else if (K.x < 3u) { cover *= 1.0 - 0.5 * sat; c = mix(c, ${color(SATELLITE.line)}, sat); } else if (K.x < ${ROADS.findIndex(r => r.kinds[0] === "path")}u) { c = mix(c, ${color(SATELLITE.line)}, sat); }
+	if (K.x == 0u) { cover *= 1.0 - sat; } else if (K.x < 3u) { cover *= 1.0 - 0.5 * sat; c = mix(c, ${color(SATELLITE.line)}, sat); } else if (K.x < ${ROADS.findIndex((r) => r.kinds[0] === "path")}u) { c = mix(c, ${color(SATELLITE.line)}, sat); }
 	c = mood(c, v.p); c = mix(c, dim(c) + vec3f(0.32, 0.24, 0.13) * clamp((c.r - c.b) * 4.0, 0.0, 1.0), dusk(v.p) * select(1.0, 1.0 - 0.3 * sat, K.x > 0u && K.x < 3u));   // 夜の道は、街灯に照らされた落ち着いた茶。衛星の絵の国境は、夜も読める明るさを残す
 	return vec4f(haze(c, v.p), select(cover, 0.0, abs(v.lon) > 3.1415927));   // 捨てずに透かす＝discard は GPU の隠面消去を止める
 }
 `;
 /** 影の絵を読む：1＝日なた・0＝影。手前の範囲の縁から遠くの 1 枚へ移り、その外は日なた */
-const SUNLIT = /* wgsl */`
+const SUNLIT = /* wgsl */ `
 @group(0) @binding(4) var sunMap: texture_depth_2d_array;   // 0＝手前・1＝遠く
 @group(0) @binding(5) var sunSmp: sampler_comparison;
 fn shaded(q: vec3f, k: i32) -> f32 {   // 4 点（それぞれ 2×2 のならし）。動いている間は 1 点
@@ -272,7 +339,10 @@ fn sunlit(p: vec3f, n: vec3f) -> f32 {
 fn beam(p: vec3f, n: vec3f) -> f32 { let d = max(dot(n, F.sun.xyz), 0.0); if (F.shade.x <= 0.0 || d <= 0.0) { return d; } return d * sunlit(p, n); }
 `;
 /** 地面の影：地面と道を描き終えた上に、地面の網をもう 1 度、影の色で重ねる＝道の描き方は影を知らず、読むのも 1 画素に 1 度で済む */
-export const GROUND_SHADOW = COMMON + SUNLIT + /* wgsl */`
+export const GROUND_SHADOW =
+	COMMON +
+	SUNLIT +
+	/* wgsl */ `
 struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f };
 @vertex fn vs(@location(0) a: vec3f, @location(2) offset: vec4f) -> V { let p = a + offset.xyz; var pos = F.clip * vec4f(p, 1.0); pos.z *= 1.00002; return V(pos, p); }
 @fragment fn fs(v: V) -> @location(0) vec4f {
@@ -281,13 +351,17 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f };
 }
 `;
 /** 建物の伸び（描く時と影で同じ）。grown＝届いてからの伸び 0〜1 */
-const RISEN = /* wgsl */`
+const RISEN = /* wgsl */ `
 fn risen(tall: f32, grown: f32) -> f32 {
 	let least = ${BUILDINGS.tall}.0 * (1.0 - F.sun.w) * (1.0 - F.sun.w);   // 今の zoom で立つ棟の高さの下限
 	return select(smoothstep(least * 0.8, least, tall), 1.0, F.sun.w >= 1.0) * grown;
 }
 `;
-export const BUILDING = COMMON + SUNLIT + RISEN + /* wgsl */`
+export const BUILDING =
+	COMMON +
+	SUNLIT +
+	RISEN +
+	/* wgsl */ `
 struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) h: f32, @location(2) q: vec3f };   // q＝タイルの中心からの差（窓の格子を、建物に貼り付ける）
 // 夜の窓明かり（V2 の cityWin と同じ）：幅 3.4 m × 階 3.6 m の格子に窓を置き、点く・点かないと色を 1 つずつ決める。高い所ほど多く点き、白い灯りが混じる。日の入りの頃から点き始める。格子が 1〜3 画素を切る遠くは、平均の明るさへ溶かす
 fn dice(c: vec3i) -> f32 { var h = (bitcast<u32>(c.x) * 73856093u) ^ (bitcast<u32>(c.y) * 19349663u) ^ (bitcast<u32>(c.z) * 83492791u); h = (h ^ (h >> 16u)) * 0x7feb352du; h = (h ^ (h >> 15u)) * 0x846ca68bu; h = h ^ (h >> 16u); return f32(h >> 8u) / 16777216.0; }
@@ -321,8 +395,11 @@ fn windows(n: vec3f, v: V, qx: vec3f, qy: vec3f, hx: f32, hy: f32) -> vec4f {
 export const BUILDING_CHOSEN = BUILDING.replace("F.tone.rgb", color(CHOSEN)).replace("dusk(v.p))", "0.5 * dusk(v.p))");
 /** 建物の細かい形（GLB）：絵と法線を持つ。光は建物と同じ。place.w＝選んだ印 */
 /** 四元数で回す。長さの 2 乗が倍率 */
-const TURNED = /* wgsl */`fn turned(q: vec4f, v: vec3f) -> vec3f { return 2.0 * dot(q.xyz, v) * q.xyz + (q.w * q.w - dot(q.xyz, q.xyz)) * v + 2.0 * q.w * cross(q.xyz, v); }`;
-export const MODEL = COMMON + SUNLIT + /* wgsl */`
+const TURNED = /* wgsl */ `fn turned(q: vec4f, v: vec3f) -> vec3f { return 2.0 * dot(q.xyz, v) * q.xyz + (q.w * q.w - dot(q.xyz, q.xyz)) * v + 2.0 * q.w * cross(q.xyz, v); }`;
+export const MODEL =
+	COMMON +
+	SUNLIT +
+	/* wgsl */ `
 @group(1) @binding(0) var map: texture_2d<f32>;
 @group(1) @binding(1) var smp: sampler;
 ${TURNED}
@@ -337,7 +414,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n:
 }
 `;
 /** 型の向きと置き場所（描く時と影で同じ）。x, y＝型の x・y の向き */
-const PLANTED = /* wgsl */`
+const PLANTED = /* wgsl */ `
 struct Planted { p: vec3f, x: vec3f, y: vec3f };
 fn planted(a: vec3f, foot: vec3f, size: vec3f, tree: bool, up: vec4f) -> Planted {
 	let e = normalize(vec3f(-up.y, up.x, 0.0)); let north = cross(up.xyz, e); let c = cos(size.z); let s = sin(size.z);
@@ -347,15 +424,29 @@ fn planted(a: vec3f, foot: vec3f, size: vec3f, tree: bool, up: vec4f) -> Planted
 }
 `;
 /** 影の絵：太陽から見た奥行きだけを描く。K.x＝0 なら手前・1 なら遠くの 1 枚 */
-const CAST = COMMON + /* wgsl */`
+const CAST =
+	COMMON +
+	/* wgsl */ `
 @group(1) @binding(0) var<uniform> K: vec4u;
 fn toSun(p: vec3f) -> vec4f { let a = vec4f(p, 1.0); let q = vec2f(dot(F.sunX, a), dot(F.sunY, a)); return vec4f(select(q, q * F.sunFar.xy + F.sunFar.zw, K.x == 1u), dot(F.sunZ, a), 1.0); }
 `;
-export const CAST_BUILDING = CAST + RISEN + /* wgsl */`@vertex fn vs(@location(0) a: vec4f, @location(1) offset: vec3f, @location(2) up: vec4f, @location(3) tall: f32) -> @builtin(position) vec4f { return toSun(a.xyz + offset - up.xyz * a.w * (1.0 - risen(tall, up.w))); }`;
-export const CAST_MODEL = CAST + TURNED + /* wgsl */`@vertex fn vs(@location(0) a: vec3f, @location(4) place: vec4f, @location(5) turn: vec4f) -> @builtin(position) vec4f { return toSun(turned(turn, a) + place.xyz); }`;
-export const CAST_PROP = CAST + PLANTED + /* wgsl */`@vertex fn vs(@location(0) a: vec3f, @location(2) foot: vec3f, @location(3) size: vec3f, @location(4) color: vec4f, @location(5) offset: vec3f, @location(6) up: vec4f) -> @builtin(position) vec4f { return toSun(planted(a, foot + offset, size, color.a > 0.5, up).p); }`;
+export const CAST_BUILDING =
+	CAST +
+	RISEN +
+	/* wgsl */ `@vertex fn vs(@location(0) a: vec4f, @location(1) offset: vec3f, @location(2) up: vec4f, @location(3) tall: f32) -> @builtin(position) vec4f { return toSun(a.xyz + offset - up.xyz * a.w * (1.0 - risen(tall, up.w))); }`;
+export const CAST_MODEL =
+	CAST +
+	TURNED +
+	/* wgsl */ `@vertex fn vs(@location(0) a: vec3f, @location(4) place: vec4f, @location(5) turn: vec4f) -> @builtin(position) vec4f { return toSun(turned(turn, a) + place.xyz); }`;
+export const CAST_PROP =
+	CAST +
+	PLANTED +
+	/* wgsl */ `@vertex fn vs(@location(0) a: vec3f, @location(2) foot: vec3f, @location(3) size: vec3f, @location(4) color: vec4f, @location(5) offset: vec3f, @location(6) up: vec4f) -> @builtin(position) vec4f { return toSun(planted(a, foot + offset, size, color.a > 0.5, up).p); }`;
 /** 木と鉄塔：型（高さ 1）を、1 本ごとの足元・高さ・向きへ写す */
-export const PROP = COMMON + PLANTED + /* wgsl */`
+export const PROP =
+	COMMON +
+	PLANTED +
+	/* wgsl */ `
 struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) color: vec4f };
 @vertex fn vs(@location(0) a: vec3f, @location(1) n: vec3f, @location(2) foot: vec3f, @location(3) size: vec3f, @location(4) color: vec4f, @location(5) offset: vec3f, @location(6) up: vec4f) -> V {
 	let tree = color.a > 0.5; let at = planted(a, foot + offset, size, tree, up); let p = at.p;
@@ -368,7 +459,9 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n:
 }
 `;
 /** 点群：1 点を、画面に向いた円にする。大きさは点の間が埋まるくらい（半径 1〜4 px）。地面より僅かに手前 */
-export const POINT = COMMON + /* wgsl */`
+export const POINT =
+	COMMON +
+	/* wgsl */ `
 struct V { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) color: vec3f, @location(1) at: vec2f };
 @vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a: vec3f, @location(1) color: vec4f, @location(2) place: vec4f) -> V {
 	let p = a + place.xyz; var pos = F.clip * vec4f(p, 1.0); let at = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0;
@@ -378,7 +471,9 @@ struct V { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) color:
 @fragment fn fs(v: V) -> @location(0) vec4f { if (dot(v.at, v.at) > 1.0) { discard; } return vec4f(v.color, 1.0); }
 `;
 /** 電線：1 節を、画面の上で太さの決まった帯にする */
-export const WIRE = COMMON + /* wgsl */`
+export const WIRE =
+	COMMON +
+	/* wgsl */ `
 struct V { @builtin(position) pos: vec4f, @location(0) @interpolate(linear) d: f32, @location(1) p: vec3f };
 @vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec4f, @location(1) b0: vec4f, @location(2) offset: vec3f, @location(3) up: vec4f) -> V {
 	var a = a0.xyz + offset - up.xyz * a0.w * (1.0 - F.grow.y); var b = b0.xyz + offset - up.xyz * b0.w * (1.0 - F.grow.y);
@@ -396,14 +491,18 @@ struct V { @builtin(position) pos: vec4f, @location(0) @interpolate(linear) d: f
 	let c = mood(${color(WIRES.wire)}, v.p); return vec4f(haze(mix(c, dim(c), dusk(v.p)), v.p), cover * F.grow.z * smoothstep(${WIRES.fade[0]}, ${WIRES.fade[1]}.0, gap));
 }
 `;
-export const SKY = COMMON + /* wgsl */`
+export const SKY =
+	COMMON +
+	/* wgsl */ `
 struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f };
 @vertex fn vs(@builtin(vertex_index) i: u32) -> V { let q = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0; return V(vec4f(q, 0.0, 1.0), q); }
 @fragment fn fs(v: V) -> @location(0) vec4f { return vec4f(sky(normalize(F.fwd.xyz + F.right.xyz * F.right.w * v.q.x + F.up.xyz * F.up.w * v.q.y)), 1.0); }
 `;
 /** 寄った地図の雲：地面から一定の高さの殻と視線の交わる所を、画素ごとに解く（網は要らない）。上からは地図を覆い、下からは空の雲になる。
  *  絵（weather.ts が読む本物の雲の濃さ）は 1 画素 約 8 km。寄っても塊に見えないよう、絵の雲の縁だけを、地球に貼り付いた細かい模様で崩す */
-export const CLOUD = COMMON + /* wgsl */`
+export const CLOUD =
+	COMMON +
+	/* wgsl */ `
 @group(1) @binding(0) var smp: sampler;
 @group(1) @binding(3) var clouds: texture_2d<f32>;
 struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f };
@@ -435,7 +534,9 @@ const A = ${(6378137 + CLOUDS.height).toFixed(1)}; const FLAT = ${((6378137 + CL
 }
 `;
 /** 経緯線：画素ごとに視線と楕円体の交わりの経緯度を解き、線までの距離を画素の数で測る（v2 の fsGrat と同じ線）。平らな世界地図では、図法を逆に解く。全部の上に重ねる */
-export const GRATICULE = COMMON + /* wgsl */`
+export const GRATICULE =
+	COMMON +
+	/* wgsl */ `
 struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f };
 @vertex fn vs(@builtin(vertex_index) i: u32) -> V { let q = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0; return V(vec4f(q, 1.0, 1.0), q); }
 const DEG = 57.29577951; const FLAT = ${(1 / (1 - F)).toFixed(9)};
@@ -457,7 +558,7 @@ fn rule(a: f32, every: f32, fw: f32) -> f32 { let g = abs(fract(a / every + 0.5)
 	return vec4f(1.0, 1.0, 1.0, select(0.0, line * F.veil.w, on));
 }
 `;
-export const MIP = /* wgsl */`
+export const MIP = /* wgsl */ `
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
@@ -467,7 +568,9 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 
 /** 天体の球：経緯度の網を頂点の番号から作る。instance＝中心・半径・3 つの軸・太陽の向き・色 */
 export const BALL_CELLS = [96, 48] as const;
-export const BALL = COMMON + /* wgsl */`
+export const BALL =
+	COMMON +
+	/* wgsl */ `
 @group(1) @binding(0) var smp: sampler;
 @group(1) @binding(1) var day: texture_2d<f32>;
 @group(1) @binding(2) var night: texture_2d<f32>;
@@ -497,7 +600,9 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) n
 }
 `;
 /** 環：赤道の面の 4 角形に、半径で引いた帯の絵。x.w＝内の半径・y.w＝外の半径（赤道半径の倍率） */
-export const RING = COMMON + /* wgsl */`
+export const RING =
+	COMMON +
+	/* wgsl */ `
 @group(1) @binding(0) var smp: sampler;
 @group(1) @binding(1) var band: texture_2d<f32>;
 struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) edge: vec2f, @location(2) o: vec3f, @location(3) @interpolate(flat) sun: vec3f, @location(4) @interpolate(flat) even: f32 };
@@ -513,7 +618,9 @@ struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) @i
 }
 `;
 /** 光の点（恒星・遠い天体・太陽の輝き）：空の奥（奥行き 0）に置く＝地面や球の後ろに隠れる */
-export const DOT = COMMON + /* wgsl */`
+export const DOT =
+	COMMON +
+	/* wgsl */ `
 struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) color: vec4f };
 @vertex fn vs(@builtin(vertex_index) i: u32, @location(0) dir: vec3f, @location(1) size: f32, @location(2) color: vec4f) -> V {
 	let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0; let c = F.clip * vec4f(F.turn * dir, 0.0); let r = size * 2.0 / F.more.y;
@@ -522,18 +629,22 @@ struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) co
 @fragment fn fs(v: V) -> @location(0) vec4f { let d = dot(v.q, v.q); return vec4f(v.color.rgb, v.color.a * (exp(-d * 5.0) - 0.0067) * 1.25 * step(d, 1.0)); }
 `;
 /** 星座線：無限遠の線分 */
-export const FIGURE = COMMON + /* wgsl */`
+export const FIGURE =
+	COMMON +
+	/* wgsl */ `
 @vertex fn vs(@location(0) dir: vec3f) -> @builtin(position) vec4f { return F.clip * vec4f(F.turn * dir, 0.0); }
 @fragment fn fs() -> @location(0) vec4f { return vec4f(0.44, 0.58, 0.90, 0.26 * F.space.x); }
 `;
 /** 軌道：天体を起点にした折れ線 */
-export const ORBIT = COMMON + /* wgsl */`
+export const ORBIT =
+	COMMON +
+	/* wgsl */ `
 struct V { @builtin(position) pos: vec4f, @location(0) color: vec4f };
 @vertex fn vs(@location(0) p: vec3f, @location(1) at: vec4f, @location(2) color: vec4f) -> V { return V(F.clip * vec4f(F.turn * p + at.xyz, 1.0), color); }
 @fragment fn fs(v: V) -> @location(0) vec4f { return v.color; }
 `;
 /** 字の足元が隠れているか（sight.ts）。奥行きの値は near / 目からの奥行き */
-export const SIGHT_TEST = (samples: 1 | 4): string => /* wgsl */`
+export const SIGHT_TEST = (samples: 1 | 4): string => /* wgsl */ `
 @group(0) @binding(0) var depth: ${samples > 1 ? "texture_depth_multisampled_2d" : "texture_depth_2d"};
 @group(0) @binding(1) var<storage, read> asks: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> hidden: array<u32>;

@@ -49,6 +49,10 @@ await globe.flyTo({ lon: 138.727, lat: 35.361, zoom: 11, pitch: 60 });
 await globe.goTo("moon"); globe.setTime(Date.UTC(2027, 7, 2, 10, 7)); globe.setLight(false);
 ```
 
+## 書き方
+
+行の折り方と字下げは Prettier に任せる（`.prettierrc.json`：タブ・1 行 140 字まで）。直したら `npm run format`。CI は `npm run format:check` で見る。
+
 ## 文書
 
 | 読む物 | 中身 |

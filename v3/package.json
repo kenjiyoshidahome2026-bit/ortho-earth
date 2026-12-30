@@ -13,6 +13,8 @@
 		"build": "vite build",
 		"preview": "vite preview",
 		"size": "vite build && node tools/size.mjs --list",
+		"format": "prettier --write \"**/*.{ts,mjs,css}\"",
+		"format:check": "prettier --check \"**/*.{ts,mjs,css}\"",
 		"typecheck": "tsc -p .",
 		"demo": "node tests/make-demo.mjs",
 		"test": "npm run typecheck && node --test tests/*.test.mjs",
@@ -51,6 +53,7 @@
 		"@webgpu/types": "^0.1.60",
 		"playwright": "1.63.0",
 		"polygon-clipping": "^0.15.7",
+		"prettier": "3.10.2",
 		"typescript": "^6.0.3",
 		"vite": "^8.3.8",
 		"world-atlas": "^2.0.2"

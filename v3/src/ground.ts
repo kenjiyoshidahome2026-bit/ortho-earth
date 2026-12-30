@@ -11,134 +11,304 @@ import { metersPerPixel } from "./camera.ts";
 import { BARE, GREEN, GREENS, LAKES_TO, LAND, RIVER, RIVERS, SATELLITE, WATER, at } from "./style.ts";
 
 /** 絵の 1 辺（画素）と、格子の分割 */
-export const TEX = 512, GRID = 64;
+export const TEX = 512,
+	GRID = 64;
 /** 1 頂点＝位置（f32×3・タイルの中心から）＋絵の位置（unorm16×2）＋標高（f32・海は深さ＝色を塗るのは shaders.ts） */
 export const GROUND_STRIDE = 20;
 
-export interface Ground { vertices: ArrayBuffer; picture: ImageBitmap; /** 衛星の絵（引いた段だけ・海だけのタイルには無い） */ photo?: ImageBitmap; /** 重ねるデータの絵（透明の上・何も無いタイルには無い） */ over?: ImageBitmap; /** 読めなかった衛星の絵か、重ねるデータが在る＝後で作り直す */ lost?: boolean; slope: Slope; /** 格子の高さ（m・(GRID+1)²・行＝v） */ heights: Float32Array; min: number; max: number; lines: Lines | null; /** 外の style の字（使っている時だけ） */ words?: Words }
+export interface Ground {
+	vertices: ArrayBuffer;
+	picture: ImageBitmap;
+	/** 衛星の絵（引いた段だけ・海だけのタイルには無い） */ photo?: ImageBitmap;
+	/** 重ねるデータの絵（透明の上・何も無いタイルには無い） */ over?: ImageBitmap;
+	/** 読めなかった衛星の絵か、重ねるデータが在る＝後で作り直す */ lost?: boolean;
+	slope: Slope;
+	/** 格子の高さ（m・(GRID+1)²・行＝v） */ heights: Float32Array;
+	min: number;
+	max: number;
+	lines: Lines | null;
+	/** 外の style の字（使っている時だけ） */ words?: Words;
+}
 
 /** 地球の他の星：標高はそのまま（海が無い）・絵は色の束から */
 async function bareGround(data: Data, order: number, npix: number): Promise<Ground> {
-	const [pic, dem] = await Promise.all([data.picture(order, npix), data.heights(order, npix)]), heights = surface(dem, () => true);
-	const cv = new OffscreenCanvas(TEX, TEX), g = cv.getContext("2d", { alpha: false })!;
-	g.fillStyle = BARE; g.fillRect(0, 0, TEX, TEX);
-	if (pic) { const w = windowOf(order, npix, pic.order, TEX); g.imageSmoothingQuality = "high"; g.drawImage(pic.data, w.x, w.y, w.s, w.s); }
-	let min = Infinity, max = -Infinity;
-	for (const h of heights) { if (h < min) min = h; if (h > max) max = h; }
-	return { vertices: mesh(order, npix, heights, dem), lines: null, picture: cv.transferToImageBitmap(), slope: slopeOf(dem, order, npix), heights, min, max };
+	const [pic, dem] = await Promise.all([data.picture(order, npix), data.heights(order, npix)]),
+		heights = surface(dem, () => true);
+	const cv = new OffscreenCanvas(TEX, TEX),
+		g = cv.getContext("2d", { alpha: false })!;
+	g.fillStyle = BARE;
+	g.fillRect(0, 0, TEX, TEX);
+	if (pic) {
+		const w = windowOf(order, npix, pic.order, TEX);
+		g.imageSmoothingQuality = "high";
+		g.drawImage(pic.data, w.x, w.y, w.s, w.s);
+	}
+	let min = Infinity,
+		max = -Infinity;
+	for (const h of heights) {
+		if (h < min) min = h;
+		if (h > max) max = h;
+	}
+	return {
+		vertices: mesh(order, npix, heights, dem),
+		lines: null,
+		picture: cv.transferToImageBitmap(),
+		slope: slopeOf(dem, order, npix),
+		heights,
+		min,
+		max,
+	};
 }
-export async function buildGround(data: Data, order: number, npix: number, dpr: number, satellite = true, overlays: Overlays | null = null): Promise<Ground> {
+export async function buildGround(
+	data: Data,
+	order: number,
+	npix: number,
+	dpr: number,
+	satellite = true,
+	overlays: Overlays | null = null,
+): Promise<Ground> {
 	if (data.bare) return bareGround(data, order, npix);
-	const high = data.heights(order, npix); let slope: Slope | undefined; const slopes = (dem: Heights): Slope => slope ??= slopeOf(dem, order, npix), land: Land = () => high.then(dem => ({ at: (u, v) => dem.at(u, v), slope: slopes(dem) }));
-	const [layers, dem, photo, over] = await Promise.all([data.layers(order, npix), high, satellite && hasPhoto(order, dpr) ? data.photo(order, npix, TEX) : null, overlays?.picture(order, npix, dpr, land)]);
+	const high = data.heights(order, npix);
+	let slope: Slope | undefined;
+	const slopes = (dem: Heights): Slope => (slope ??= slopeOf(dem, order, npix)),
+		land: Land = () => high.then((dem) => ({ at: (u, v) => dem.at(u, v), slope: slopes(dem) }));
+	const [layers, dem, photo, over] = await Promise.all([
+		data.layers(order, npix),
+		high,
+		satellite && hasPhoto(order, dpr) ? data.photo(order, npix, TEX) : null,
+		overlays?.picture(order, npix, dpr, land),
+	]);
 	const heights = surface(dem, landMask(layers, order, npix));
-	let min = Infinity, max = -Infinity;
-	for (const h of heights) { if (h < min) min = h; if (h > max) max = h; }
+	let min = Infinity,
+		max = -Infinity;
+	for (const h of heights) {
+		if (h < min) min = h;
+		if (h > max) max = h;
+	}
 	const vertices = mesh(order, npix, heights, dem);
-	return { words: over?.words?.((u, v) => dem.at(u, v)), vertices, lines: buildLines([layers.get("roads"), layers.get("lines"), layers.get("aerialways")], order, npix, dpr, vertices), picture: paint(layers, order, npix, dpr), photo: photo?.image?.transferToImageBitmap(), over: over?.image ?? undefined, lost: photo?.lost || over?.lost, slope: slopes(dem), heights, min, max };
+	return {
+		words: over?.words?.((u, v) => dem.at(u, v)),
+		vertices,
+		lines: buildLines([layers.get("roads"), layers.get("lines"), layers.get("aerialways")], order, npix, dpr, vertices),
+		picture: paint(layers, order, npix, dpr),
+		photo: photo?.image?.transferToImageBitmap(),
+		over: over?.image ?? undefined,
+		lost: photo?.lost || over?.lost,
+		slope: slopes(dem),
+		heights,
+		min,
+		max,
+	};
 }
 
 /** 海の上は 0 m（深さは色だけで見せる）。陸は海面より低くてもそのまま（死海・干拓地） */
 function surface(dem: Heights, land: (i: number) => boolean): Float32Array {
-	const n = GRID + 1, out = new Float32Array(n * n);
-	for (let r = 0, i = 0; r < n; r++) for (let c = 0; c < n; c++, i++) { const h = dem.at(c / GRID, r / GRID); out[i] = h < 0 && !land(i) ? 0 : h; }
+	const n = GRID + 1,
+		out = new Float32Array(n * n);
+	for (let r = 0, i = 0; r < n; r++)
+		for (let c = 0; c < n; c++, i++) {
+			const h = dem.at(c / GRID, r / GRID);
+			out[i] = h < 0 && !land(i) ? 0 : h;
+		}
 	return out;
 }
 function landMask(layers: Map<string, Found<Layer>>, order: number, npix: number): (i: number) => boolean {
-	const earth = layers.get("earth"), n = GRID + 1;
+	const earth = layers.get("earth"),
+		n = GRID + 1;
 	if (!earth) return () => false;
-	const g = new OffscreenCanvas(n, n).getContext("2d", { willReadFrequently: true })!, w = windowOf(order, npix, earth.order, GRID, 0.5);
-	for (const f of earth.data.features) if (f.type === 2) { trace(g, f, w); g.fill("evenodd"); }
+	const g = new OffscreenCanvas(n, n).getContext("2d", { willReadFrequently: true })!,
+		w = windowOf(order, npix, earth.order, GRID, 0.5);
+	for (const f of earth.data.features)
+		if (f.type === 2) {
+			trace(g, f, w);
+			g.fill("evenodd");
+		}
 	const px = g.getImageData(0, 0, n, n).data;
-	return i => px[i * 4 + 3] > 127;
+	return (i) => px[i * 4 + 3] > 127;
 }
 
 /** 格子の頂点。縁には、隣の段との隙間を塞ぐ裾を下ろす（添字は gridIndices） */
 function mesh(order: number, npix: number, heights: Float32Array, dem: Heights): ArrayBuffer {
-	const n = GRID + 1, total = n * n + 4 * n, buf = new ArrayBuffer(total * GROUND_STRIDE), f = new Float32Array(buf), u16 = new Uint16Array(buf);
-	const at = tilePoint(order, npix), center = tileCenter(order, npix), skirt = tileSide(order) / GRID * 1.5 + 5;
+	const n = GRID + 1,
+		total = n * n + 4 * n,
+		buf = new ArrayBuffer(total * GROUND_STRIDE),
+		f = new Float32Array(buf),
+		u16 = new Uint16Array(buf);
+	const at = tilePoint(order, npix),
+		center = tileCenter(order, npix),
+		skirt = (tileSide(order) / GRID) * 1.5 + 5;
 	let k = 0;
 	const put = (c: number, r: number, drop: number) => {
-		const [lon, lat] = at(c / GRID, r / GRID), p = sub(ecef(lon, lat, heights[r * n + c] - drop), center);
-		f[k * 5] = p[0]; f[k * 5 + 1] = p[1]; f[k * 5 + 2] = p[2]; f[k * 5 + 4] = dem.at(c / GRID, r / GRID);
-		u16[k * 10 + 6] = Math.round(c / GRID * 65535); u16[k * 10 + 7] = Math.round(r / GRID * 65535); k++;
+		const [lon, lat] = at(c / GRID, r / GRID),
+			p = sub(ecef(lon, lat, heights[r * n + c] - drop), center);
+		f[k * 5] = p[0];
+		f[k * 5 + 1] = p[1];
+		f[k * 5 + 2] = p[2];
+		f[k * 5 + 4] = dem.at(c / GRID, r / GRID);
+		u16[k * 10 + 6] = Math.round((c / GRID) * 65535);
+		u16[k * 10 + 7] = Math.round((r / GRID) * 65535);
+		k++;
 	};
 	for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) put(c, r, 0);
 	for (const [c0, r0, dc, dr] of EDGES) for (let i = 0; i < n; i++) put(c0 + dc * i, r0 + dr * i, skirt);
 	return buf;
 }
-const EDGES = [[0, 0, 1, 0], [GRID, 0, 0, 1], [GRID, GRID, -1, 0], [0, GRID, 0, -1]] as const;
+const EDGES = [
+	[0, 0, 1, 0],
+	[GRID, 0, 0, 1],
+	[GRID, GRID, -1, 0],
+	[0, GRID, 0, -1],
+] as const;
 /** 全部のタイルで同じ添字。step＝格子を何個おきに使うか */
 export function gridIndices(step = 1): Uint16Array {
-	const n = GRID + 1, out: number[] = [];
-	const S = step, N = n * S;
-	for (let r = 0; r < GRID; r += S) for (let c = 0; c < GRID; c += S) { const a = r * n + c; out.push(a, a + S, a + N, a + S, a + N + S, a + N); }
-	EDGES.forEach(([c0, r0, dc, dr], e) => { for (let i = 0; i < GRID; i += S) { const a = (r0 + dr * i) * n + c0 + dc * i, b = (r0 + dr * (i + S)) * n + c0 + dc * (i + S), s = n * n + e * n + i; out.push(a, s, b, b, s, s + S); } });
+	const n = GRID + 1,
+		out: number[] = [];
+	const S = step,
+		N = n * S;
+	for (let r = 0; r < GRID; r += S)
+		for (let c = 0; c < GRID; c += S) {
+			const a = r * n + c;
+			out.push(a, a + S, a + N, a + S, a + N + S, a + N);
+		}
+	EDGES.forEach(([c0, r0, dc, dr], e) => {
+		for (let i = 0; i < GRID; i += S) {
+			const a = (r0 + dr * i) * n + c0 + dc * i,
+				b = (r0 + dr * (i + S)) * n + c0 + dc * (i + S),
+				s = n * n + e * n + i;
+			out.push(a, s, b, b, s, s + S);
+		}
+	});
 	return new Uint16Array(out);
 }
-export function tileCenter(order: number, npix: number): V3 { const [lon, lat] = tilePoint(order, npix)(0.5, 0.5); return ecef(lon, lat); }
+export function tileCenter(order: number, npix: number): V3 {
+	const [lon, lat] = tilePoint(order, npix)(0.5, 0.5);
+	return ecef(lon, lat);
+}
 
 // ───────── 絵 ─────────
 
 type Ctx = OffscreenCanvasRenderingContext2D;
 /** 祖先のタイルの座標（0〜1）→ この絵の画素 */
-export interface Window { s: number; x: number; y: number; /** この絵が占める範囲（祖先の座標・縁に少し余り） */ box: [number, number, number, number] }
+export interface Window {
+	s: number;
+	x: number;
+	y: number;
+	/** この絵が占める範囲（祖先の座標・縁に少し余り） */ box: [number, number, number, number];
+}
 export function windowOf(order: number, npix: number, from: number, size: number, pad = 0): Window {
-	const d = order - from, n = 2 ** d; let ix = 0, iy = 0;
-	for (let j = 0, q = npix; j < d; j++, q = Math.floor(q / 4)) { ix += (q % 4 & 1) * 2 ** j; iy += (q % 4 >> 1) * 2 ** j; }
+	const d = order - from,
+		n = 2 ** d;
+	let ix = 0,
+		iy = 0;
+	for (let j = 0, q = npix; j < d; j++, q = Math.floor(q / 4)) {
+		ix += ((q % 4) & 1) * 2 ** j;
+		iy += ((q % 4) >> 1) * 2 ** j;
+	}
 	const m = 24 / size;
 	return { s: size * n, x: pad - ix * size, y: pad - iy * size, box: [(ix - m) / n, (iy - m) / n, (ix + 1 + m) / n, (iy + 1 + m) / n] };
 }
-const inside = (f: Feature, w: Window): boolean => f.box[0] <= w.box[2] && f.box[2] >= w.box[0] && f.box[1] <= w.box[3] && f.box[3] >= w.box[1];
+const inside = (f: Feature, w: Window): boolean =>
+	f.box[0] <= w.box[2] && f.box[2] >= w.box[0] && f.box[1] <= w.box[3] && f.box[3] >= w.box[1];
 function trace(g: Ctx, f: Feature, w: Window): void {
 	g.beginPath();
 	for (const p of f.parts) {
-		for (let i = 0; i < p.length; i += 2) { const x = p[i] * w.s + w.x, y = p[i + 1] * w.s + w.y; if (i) g.lineTo(x, y); else g.moveTo(x, y); }
+		for (let i = 0; i < p.length; i += 2) {
+			const x = p[i] * w.s + w.x,
+				y = p[i + 1] * w.s + w.y;
+			if (i) g.lineTo(x, y);
+			else g.moveTo(x, y);
+		}
 		if (f.type === 2) g.closePath();
 	}
 }
 /** 絵の座標（u, v）→ 東・北（m）の 2×2。HEALPix の升は場所によって斜めに歪む＝線の太さと光の向きはこれで直す */
 export function jacobian(order: number, npix: number, u = 0.5, v = 0.5, d = 0.05): [number, number, number, number] {
-	const at = tilePoint(order, npix), c = at(u, v), o = ecef(...c), { e, n } = frameAt(...c);
-	const x = sub(ecef(...at(u + d, v)), o), y = sub(ecef(...at(u, v + d)), o);
+	const at = tilePoint(order, npix),
+		c = at(u, v),
+		o = ecef(...c),
+		{ e, n } = frameAt(...c);
+	const x = sub(ecef(...at(u + d, v)), o),
+		y = sub(ecef(...at(u, v + d)), o);
 	return [dot(x, e) / d, dot(x, n) / d, dot(y, e) / d, dot(y, n) / d];
 }
 
 /** 絵の 1 画素＝画面の 1 画素になる zoom */
-export const tileZoom = (order: number, dpr: number): number => Math.log2(metersPerPixel(0) / (tileSide(order) / TEX * dpr));
+export const tileZoom = (order: number, dpr: number): number => Math.log2(metersPerPixel(0) / ((tileSide(order) / TEX) * dpr));
 
 /** 衛星の絵を見せる zoom に出る段か（傾けた時の手前の分も見込む） */
 export const hasPhoto = (order: number, dpr: number): boolean => tileZoom(order - 1, dpr) < SATELLITE.fade[1] + 0.35;
 
 function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, dpr: number): ImageBitmap {
-	const cv = new OffscreenCanvas(TEX, TEX), g = cv.getContext("2d", { alpha: false })!;
-	const side = tileSide(order), z = tileZoom(order, dpr);
+	const cv = new OffscreenCanvas(TEX, TEX),
+		g = cv.getContext("2d", { alpha: false })!;
+	const side = tileSide(order),
+		z = tileZoom(order, dpr);
 	const each = (name: string, type: number, fn: (f: Feature, w: Window) => void) => {
-		const l = layers.get(name); if (!l) return;
+		const l = layers.get(name);
+		if (!l) return;
 		const w = windowOf(order, npix, l.order, TEX);
 		for (const f of l.data.features) if (f.type === type && inside(f, w)) fn(f, w);
 	};
 	// 海 → 陸 → 緑 → 水（道は lines.ts。標高の色と陰影は描く時に掛ける＝段の違うタイルの間に色の境が出ない）
-	g.fillStyle = WATER; g.fillRect(0, 0, TEX, TEX);
+	g.fillStyle = WATER;
+	g.fillRect(0, 0, TEX, TEX);
 	g.save();
 	g.beginPath();
-	each("earth", 2, (f, w) => { for (const p of f.parts) { for (let i = 0; i < p.length; i += 2) { const x = p[i] * w.s + w.x, y = p[i + 1] * w.s + w.y; if (i) g.lineTo(x, y); else g.moveTo(x, y); } g.closePath(); } });
-	g.fillStyle = LAND; g.fill("evenodd"); g.clip("evenodd");
-	each("landuse", 2, (f, w) => { trace(g, f, w); g.globalAlpha = f.props.kind === "forest" ? 1 : GREENS.small[Math.min(2, Math.max(0, order - GREENS.smallOrder))]; g.fillStyle = GREEN[f.props.kind] ?? GREEN.grass; g.fill("evenodd"); });
+	each("earth", 2, (f, w) => {
+		for (const p of f.parts) {
+			for (let i = 0; i < p.length; i += 2) {
+				const x = p[i] * w.s + w.x,
+					y = p[i + 1] * w.s + w.y;
+				if (i) g.lineTo(x, y);
+				else g.moveTo(x, y);
+			}
+			g.closePath();
+		}
+	});
+	g.fillStyle = LAND;
+	g.fill("evenodd");
+	g.clip("evenodd");
+	each("landuse", 2, (f, w) => {
+		trace(g, f, w);
+		g.globalAlpha = f.props.kind === "forest" ? 1 : GREENS.small[Math.min(2, Math.max(0, order - GREENS.smallOrder))];
+		g.fillStyle = GREEN[f.props.kind] ?? GREEN.grass;
+		g.fill("evenodd");
+	});
 	g.globalAlpha = 1;
 	g.restore();
 
-	const [a, b, c, d] = jacobian(order, npix).map(v => v / side), det = a * d - b * c;
+	const [a, b, c, d] = jacobian(order, npix).map((v) => v / side),
+		det = a * d - b * c;
 	/** 太さを地面の上で同じにして引く：形は絵の座標でなぞり、ペン先だけ升の歪みの逆に変える */
 	const stroke = (color: string, width: number) => {
-		g.save(); g.setTransform(d / det, -b / det, -c / det, a / det, 0, 0);
-		g.strokeStyle = color; g.lineWidth = width * dpr; g.stroke(); g.restore();
+		g.save();
+		g.setTransform(d / det, -b / det, -c / det, a / det, 0, 0);
+		g.strokeStyle = color;
+		g.lineWidth = width * dpr;
+		g.stroke();
+		g.restore();
 	};
 	g.lineCap = g.lineJoin = "round";
-	each("water", 1, (f, w) => { const r = RIVERS[f.props.kind]; if (r && z >= r.from - 0.5) { trace(g, f, w); stroke(RIVER, at(r.width, z)); } });
-	each("water", 2, (f, w) => { trace(g, f, w); g.fillStyle = WATER; g.fill("evenodd"); });
+	each("water", 1, (f, w) => {
+		const r = RIVERS[f.props.kind];
+		if (r && z >= r.from - 0.5) {
+			trace(g, f, w);
+			stroke(RIVER, at(r.width, z));
+		}
+	});
+	each("water", 2, (f, w) => {
+		trace(g, f, w);
+		g.fillStyle = WATER;
+		g.fill("evenodd");
+	});
 	// 湖は引いた絵だけ（寄れば地図の束の水が細かい）。段 0 の絵には無い＝zoom 2 より引けば素の地球（tiles.ts）
-	if (z < LAKES_TO) each("lakes", 2, (f, w) => { if (z < f.props.minzoom - 1.2) return; trace(g, f, w); g.fillStyle = f.props.kind === "island" ? LAND : WATER; g.fill("evenodd"); });
+	if (z < LAKES_TO)
+		each("lakes", 2, (f, w) => {
+			if (z < f.props.minzoom - 1.2) return;
+			trace(g, f, w);
+			g.fillStyle = f.props.kind === "island" ? LAND : WATER;
+			g.fill("evenodd");
+		});
 
 	return cv.transferToImageBitmap();
 }
@@ -147,27 +317,57 @@ function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, d
  *  陰影は描く時に、画素の zoom で濃さを決めて付ける（shaders.ts）＝段の違うタイルの間で濃さが変わらない */
 /** 重ねる絵が使う、このタイルの標高と傾き（使う時にだけ計算する） */
 export type Land = () => Promise<{ at(u: number, v: number): number; slope: Slope }>;
-export interface Slope { /** 1 辺の画素（余分も入れて） */ size: number; data: Uint16Array }
+export interface Slope {
+	/** 1 辺の画素（余分も入れて） */ size: number;
+	data: Uint16Array;
+}
 function slopeOf(dem: Heights, order: number, npix: number): Slope {
 	// TEX の半分まで：標高の画素のまま（512）にすると、引いた時に山がざらつき、メモリーも 3 割ほど増える（2026-12-28 実データで比べた）
-	const n = clamp(Math.round(dem.pixels * 2), 32, TEX / 2), m = n + 2, h = new Float32Array(m * m), data = new Uint16Array(m * m * 2);
+	const n = clamp(Math.round(dem.pixels * 2), 32, TEX / 2),
+		m = n + 2,
+		h = new Float32Array(m * m),
+		data = new Uint16Array(m * m * 2);
 	for (let r = 0, i = 0; r < m; r++) for (let c = 0; c < m; c++, i++) h[i] = dem.at((c - 0.5) / n, (r - 0.5) / n);
-	const B = 8, step = Math.max(1, Math.ceil(m / B)), J: number[][] = [];
-	for (let r = 0; r < B; r++) for (let c = 0; c < B; c++) J.push(jacobian(order, npix, clamp((c + 0.5) * step / n, 0.05, 0.9), clamp((r + 0.5) * step / n, 0.05, 0.9)));
-	const us = Array.from({ length: m }, (_, i) => dem.clampU((i - 0.5) / n)), vs = Array.from({ length: m }, (_, i) => dem.clampV((i - 0.5) / n));
+	const B = 8,
+		step = Math.max(1, Math.ceil(m / B)),
+		J: number[][] = [];
+	for (let r = 0; r < B; r++)
+		for (let c = 0; c < B; c++)
+			J.push(jacobian(order, npix, clamp(((c + 0.5) * step) / n, 0.05, 0.9), clamp(((r + 0.5) * step) / n, 0.05, 0.9)));
+	const us = Array.from({ length: m }, (_, i) => dem.clampU((i - 0.5) / n)),
+		vs = Array.from({ length: m }, (_, i) => dem.clampV((i - 0.5) / n));
 	// 差を取る両隣。標高のタイルの縁の外は縁へ丸めてある＝同じ場所どうしになったら、内側へ 1 つずらす（ずらさないと縁に明るい線が出る）
-	const pair = (x: number[], i: number): [number, number] => { let a = Math.max(0, i - 1), b = Math.min(m - 1, i + 1); if (x[a] === x[b]) { if (a > 0) a--; else b++; } return [a, b]; };
-	const cols = us.map((_, c) => pair(us, c)), rows = vs.map((_, r) => pair(vs, r));
-	for (let r = 0, i = 0; r < m; r++) for (let c = 0; c < m; c++, i++) {
-		const [c0, c1] = cols[c], [r0, r1] = rows[r], hu = (h[r * m + c1] - h[r * m + c0]) / (us[c1] - us[c0] || 1), hv = (h[r1 * m + c] - h[r0 * m + c]) / (vs[r1] - vs[r0] || 1);
-		const [ue, un, ve, vn] = J[Math.min(B - 1, r / step | 0) * B + Math.min(B - 1, c / step | 0)], det = ue * vn - un * ve;
-		data[2 * i] = half((hu * vn - hv * un) / det); data[2 * i + 1] = half((hv * ue - hu * ve) / det);
-	}
+	const pair = (x: number[], i: number): [number, number] => {
+		let a = Math.max(0, i - 1),
+			b = Math.min(m - 1, i + 1);
+		if (x[a] === x[b]) {
+			if (a > 0) a--;
+			else b++;
+		}
+		return [a, b];
+	};
+	const cols = us.map((_, c) => pair(us, c)),
+		rows = vs.map((_, r) => pair(vs, r));
+	for (let r = 0, i = 0; r < m; r++)
+		for (let c = 0; c < m; c++, i++) {
+			const [c0, c1] = cols[c],
+				[r0, r1] = rows[r],
+				hu = (h[r * m + c1] - h[r * m + c0]) / (us[c1] - us[c0] || 1),
+				hv = (h[r1 * m + c] - h[r0 * m + c]) / (vs[r1] - vs[r0] || 1);
+			const [ue, un, ve, vn] = J[Math.min(B - 1, (r / step) | 0) * B + Math.min(B - 1, (c / step) | 0)],
+				det = ue * vn - un * ve;
+			data[2 * i] = half((hu * vn - hv * un) / det);
+			data[2 * i + 1] = half((hv * ue - hu * ve) / det);
+		}
 	return { size: m, data };
 }
-const F32 = new Float32Array(1), U32 = new Uint32Array(F32.buffer);
+const F32 = new Float32Array(1),
+	U32 = new Uint32Array(F32.buffer);
 /** float → half float（丸めは切り捨て・小さすぎる数は 0） */
 export function half(v: number): number {
-	F32[0] = v; const b = U32[0], e = (b >>> 23 & 255) - 112, s = b >>> 16 & 0x8000;
-	return e <= 0 ? s : e >= 31 ? s | 0x7bff : s | e << 10 | b >>> 13 & 0x3ff;
+	F32[0] = v;
+	const b = U32[0],
+		e = ((b >>> 23) & 255) - 112,
+		s = (b >>> 16) & 0x8000;
+	return e <= 0 ? s : e >= 31 ? s | 0x7bff : s | (e << 10) | ((b >>> 13) & 0x3ff);
 }
