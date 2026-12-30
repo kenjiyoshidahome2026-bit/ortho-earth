@@ -438,6 +438,64 @@ await step(
 	},
 	"&data=https://quakes.test/a.pbf",
 );
+// 人工衛星：4 機だけの作り物の軌道要素。時刻は、その軌道要素の時刻に合わせる
+await step(
+	"sats",
+	"#1/0/140/t=2026-10-05T12:00Z",
+	async (page) => {
+		const text = (sel) => page.locator(sel).innerText();
+		assert.match(await text("#panel"), /Showing 4\b[\s\S]*Starlink\s+1[\s\S]*Geostationary orbit\s+1/);
+		assert.match(await text(".sats .card"), /ISS \(ZARYA\)\s*Altitude 4\d\d km · speed 7\.6\d km\/s\s*In (sunlight|Earth's shadow)/);
+		// 静止衛星は、赤道の上で動かない
+		const drift = await page.evaluate(() => {
+			const i = 3,
+				p = dots.place(i);
+			return [Math.hypot(...p) / 1000, Math.hypot(...dots.data.subarray(i * 8 + 4, i * 8 + 7))];
+		});
+		assert.ok(Math.abs(drift[0] - 42164) < 60 && drift[1] < 30, `a geostationary satellite stands still: ${drift}`);
+		await page.locator(".sats input[type=search]").fill("himawari");
+		await page.locator(".sats .hits button").click();
+		await page.waitForTimeout(2500);
+		await page.evaluate(() => globe.jumpTo({ ...globe.view, lon: globe.view.lon + 30, zoom: 0.4 }));
+		const [x, y] = await page.evaluate(async () => {
+			await globe.snapshot({ labels: false, wait: 20000 });
+			return dots.where(3);
+		});
+		const px = await page.evaluate(
+			async ([x, y]) => {
+				const c = await globe.snapshot({ labels: false, wait: 20000 }),
+					e = document.createElement("canvas");
+				Object.assign(e, { width: c.width, height: c.height });
+				const g = e.getContext("2d"),
+					k = c.width / innerWidth;
+				g.drawImage(c, 0, 0);
+				return [...g.getImageData(x * k, y * k, 1, 1).data];
+			},
+			[x, y],
+		);
+		assert.ok(px[0] > 200 && px[1] < 130, `the chosen one is a red dot beside the Earth: ${px}`);
+		assert.match(await text(".sat:not([hidden]):last-of-type"), /HIMAWARI/);
+		const t = await page.evaluate(() => globe.time);
+		await page.getByRole("button", { name: "Faster" }).click();
+		await page.getByRole("button", { name: "Faster" }).click();
+		await page.waitForFunction((t) => globe.time - t > 600000, t, { timeout: 20000 });
+		await page.getByRole("button", { name: "Play / pause" }).click();
+		assert.equal(await page.evaluate(() => globe.rate), 0);
+	},
+	(page) =>
+		page.route("https://sats.test/**", (r) =>
+			r.fulfill({
+				headers: { "access-control-allow-origin": "*" },
+				body: `OBJECT_NAME,OBJECT_ID,EPOCH,MEAN_MOTION,ECCENTRICITY,INCLINATION,RA_OF_ASC_NODE,ARG_OF_PERICENTER,MEAN_ANOMALY,EPHEMERIS_TYPE,CLASSIFICATION_TYPE,NORAD_CAT_ID,ELEMENT_SET_NO,REV_AT_EPOCH,BSTAR,MEAN_MOTION_DOT,MEAN_MOTION_DDOT
+ISS (ZARYA),1998-067A,2026-10-05T12:00:00,15.49,.0005,51.63,100,200,160,0,U,25544,999,1,.0002,0,0
+"STARLINK-1, TEST",2020-001A,2026-10-05T12:00:00,15.06,.0001,53.05,10,90,270,0,U,44713,999,1,.0001,0,0
+NAVSTAR 43,1997-035A,2026-10-05T12:00:00,2.00564,.0106,56.06,94,59,301,0,U,24876,999,1,0,0,0
+HIMAWARI-9,2016-064A,2026-10-05T12:00:00,1.00273,.0001,.02,90,0,245,0,U,41836,999,1,0,0,0
+`,
+			}),
+		),
+	"&data=https://sats.test/a.csv",
+);
 // 温泉：台帳は小さい作り物で
 await step(
 	"onsen",
