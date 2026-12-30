@@ -1,4 +1,5 @@
 // v3 の口。createGlobe() が地球儀を 1 つ作る。描くのは WebGPU だけ・地図は EqualTiles だけ。
+import { missing } from "./missed.ts";
 import { CHART_MAX, chartSpan, torn } from "./chart.ts";
 import { Camera, MAX_PITCH, flight, hitAt, metersPerPixel, rayAt, toScreen, voyage } from "./camera.ts";
 import type { Eye, View } from "./camera.ts";
@@ -1477,7 +1478,10 @@ export class Globe {
 		/** GPU の 1 コマ（ms・ならし） */ gpuMs: number;
 		scale: number;
 		frames: number;
+		/** 黙って諦めた読み込みの数（今まで）と、最後の 1 件 */ missed: number;
+		missedLast: string;
 	} {
+		const lost = missing();
 		return {
 			tiles: 0,
 			megabytes: 0,
@@ -1487,6 +1491,8 @@ export class Globe {
 			gpuMs: +this.gpuMs.toFixed(1),
 			scale: SCALES[this.scale],
 			frames: this.frames,
+			missed: lost.count,
+			missedLast: lost.last,
 		};
 	}
 

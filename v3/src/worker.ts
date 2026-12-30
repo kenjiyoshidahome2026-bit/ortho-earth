@@ -1,4 +1,5 @@
 // タイルを作る worker の入口。頼み（id つき）を受けて、作った物を transfer で返す。
+import { fresh } from "./missed.ts";
 import { buildBuildings } from "./buildings.ts";
 import { Data } from "./data.ts";
 import { buildGround } from "./ground.ts";
@@ -87,7 +88,10 @@ export interface Jobs {
 }
 export type Job = keyof Jobs;
 export type Ask = { [K in Job]: { id: number; job: K; q: Jobs[K][0] } }[Job];
-export type Answer = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
+/** missed＝前の答えの後に、黙って諦めた読み込み（missed.ts） */
+export type Answer = ({ id: number; ok: true; value: unknown } | { id: number; ok: false; error: string }) & {
+	missed?: { count: number; last: string };
+};
 
 const overlays = new Overlays();
 let data: Data,
@@ -217,6 +221,6 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 const port = self as unknown as { onmessage: (e: MessageEvent<Ask>) => void; postMessage(m: Answer, t?: Transferable[]): void };
 port.onmessage = ({ data: m }) =>
 	void run(m).then(
-		([value, t]) => port.postMessage({ id: m.id, ok: true, value }, t),
-		(e) => port.postMessage({ id: m.id, ok: false, error: String(e?.message ?? e) }),
+		([value, t]) => port.postMessage({ id: m.id, ok: true, value, missed: fresh() }, t),
+		(e) => port.postMessage({ id: m.id, ok: false, error: String(e?.message ?? e), missed: fresh() }),
 	);

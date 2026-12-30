@@ -49,6 +49,20 @@ await globe.flyTo({ lon: 138.727, lat: 35.361, zoom: 11, pitch: 60 });
 await globe.goTo("moon"); globe.setTime(Date.UTC(2027, 7, 2, 10, 7)); globe.setLight(false);
 ```
 
+## 動くブラウザ
+
+WebGPU だけで描く（WebGL へは落とさない）。WebGPU の無いブラウザでは、地図の代わりに案内を出す。
+
+| ブラウザ | WebGPU | この地図を確かめたか |
+|---|---|---|
+| Chrome（Mac・Windows・Linux） | 113 から | 確かめた：Chrome 159・macOS（M5 Pro）・2026-12-30。CI は毎回、ヘッドレスの Chromium（ソフトウェア描画） |
+| Chrome（Android） | 121 から | 確かめた：Chrome 159・Android 16（Galaxy Tab A11+）・2026-12-30。低スペックモードで動く |
+| Edge | 113 から | 未確認（Chrome と同じ中身） |
+| Safari（macOS・iOS・iPadOS） | 26 から | 未確認 |
+| Firefox | Windows は 141 から。他は順次 | 未確認 |
+
+WebGPU の列は [web.dev の記事](https://web.dev/blog/webgpu-supported-major-browsers)（2025-11）と [caniuse](https://caniuse.com/webgpu) から。確かめたら、この表に版と日付を書き足す。速さは `?bench=1` で測れる（[docs/design.md](docs/design.md)）。
+
 ## 書き方
 
 行の折り方と字下げは Prettier に任せる（`.prettierrc.json`：タブ・1 行 140 字まで）。直したら `npm run format`。CI は `npm run format:check` で見る。

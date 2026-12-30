@@ -118,6 +118,7 @@ const PLOTS: Plot[] = [
 	{ key: "map_mb", name: "Memory", unit: "MB", digits: 0, floor: 100 },
 	{ key: "js_mb", name: "Memory JS", unit: "MB", digits: 0, floor: 100 },
 	{ key: "loading", name: "Loading", unit: "", digits: 0, floor: 10 },
+	{ key: "missed", name: "Failures", unit: "", digits: 0, floor: 5 },
 ];
 type Heap = { memory?: { usedJSHeapSize: number } };
 
@@ -317,7 +318,7 @@ export function buildStatus(
 		frames = s.frames;
 		log.add({
 			at: performance.now(),
-			v: [fps, fps !== null && painted ? s.gpuMs : null, s.megabytes, m ? m.usedJSHeapSize / 1e6 : null, s.loading],
+			v: [fps, fps !== null && painted ? s.gpuMs : null, s.megabytes, m ? m.usedJSHeapSize / 1e6 : null, s.loading, s.missed],
 		});
 		draw();
 	};
