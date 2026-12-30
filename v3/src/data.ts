@@ -8,7 +8,7 @@ import type { Bundle } from "equaltiles/reader";
 import { COARSE_BODY, keepCoarse } from "./coarse.ts";
 import { clamp } from "./math.ts";
 import { decodeMvt } from "./mvt.ts";
-import type { ReliefReader } from "./relief.ts";
+import type { Relief, ReliefReader } from "./relief.ts";
 import type { Sources } from "./sources.ts";
 
 /** 地物：座標はタイルの中の 0〜1（y は上向き） */
@@ -401,10 +401,7 @@ export class Data {
 		const attribution = [...new Set([...map, place, dem, power, world, coast].flatMap((b) => (b?.attribution ? [b.attribution] : [])))];
 		if (s.relief && !this.bare)
 			try {
-				const { ReliefReader } = await import("./relief.ts"),
-					r = new ReliefReader(s.relief),
-					credit = await r.open();
-				this.relief = r;
+				const credit = await this.setRelief(s.relief);
 				if (credit) attribution.push(credit);
 			} catch (e) {
 				problems.push(`elevation: ${(e as Error).message}`);
@@ -546,6 +543,18 @@ export class Data {
 			),
 		);
 		return out;
+	}
+	/** 別の標高データに替える（null＝いつもの標高）。読めなければ投げ、前のまま。返り＝出典 */
+	async setRelief(to: Relief | null): Promise<string | undefined> {
+		if (!to) {
+			this.relief = null;
+			return undefined;
+		}
+		const { ReliefReader } = await import("./relief.ts"),
+			r = new ReliefReader(to),
+			credit = await r.open();
+		this.relief = r;
+		return credit;
 	}
 	async heights(order: number, npix: number): Promise<Heights> {
 		const own = (): Promise<Heights> => this.bundled(order, npix);

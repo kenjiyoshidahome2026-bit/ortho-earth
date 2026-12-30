@@ -39,6 +39,7 @@
 | `setBuildings` | 呼ぶ | `buildings` を変える |
 | `windows` | 値 | 夜、建物の壁に窓の明かりを点ける（太陽光を入れている時だけ） |
 | `setWindows` | 呼ぶ | `windows` を変える |
+| `setRelief` | 呼ぶ | 地面の標高のデータを、別の物に替える（null＝開いた時の物に戻す） |
 | `mercator` | 値 | メルカトルのタイル（XYZ・PMTiles・MBTiles。1 つだけ・開いたファイルの下に敷く）。null＝外す |
 | `setMercator` | 呼ぶ | `mercator` を変える |
 | `figures` | 値 | 星座線・星座の名前・メシエ天体の入り切り（初めて入れた時に読む） |

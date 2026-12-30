@@ -577,6 +577,12 @@ export class SheetReader {
 					else t.moveTo(p[i], p[i + 1]);
 				if (close) t.closePath();
 			};
+		if (this.sheet.whole && !rules.some((r) => r.l.type === "background")) {
+			// 地の色を持たない style：V3 の地図の色を透かさず、白い紙に描く
+			g.fillStyle = "#fff";
+			g.fillRect(0, 0, TEX, TEX);
+			any = true;
+		}
 		for (const r of rules) {
 			const { type, source = "" } = r.l;
 			g.save();

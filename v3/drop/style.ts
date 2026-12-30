@@ -2,6 +2,7 @@
 import { DRAWN, Rule } from "../src/sheet.ts";
 import type { GeoJson, Sheet, Sprite, StyleLayer } from "../src/sheet.ts";
 import type { Mercator } from "../src/mercator.ts";
+import type { Encoding, Relief } from "../src/relief.ts";
 import { remote } from "./remote.ts";
 import { boundsOf, fromPMTiles, plain } from "./tiles.ts";
 
@@ -70,6 +71,37 @@ async function tilesOf(id: string, s: Source, base: string): Promise<Mercator> {
 		credit: plain(t.attribution),
 		size: t.tileSize ?? 512,
 		url: t.scheme === "tms" ? url.replace("{y}", "{-y}") : url,
+	};
+}
+/** raster-dem の源 → 地面の標高 */
+export async function reliefOf(s: Source, base: string, stretch = 1): Promise<Relief> {
+	let at = base,
+		t = s;
+	const own = { type: "raster" as const, stretch };
+	if (s.url?.startsWith("pmtiles://"))
+		return {
+			...own,
+			url: open(s.url.slice(10), base),
+			encoding: (s.encoding ?? "mapbox") as Encoding,
+			size: s.tileSize ?? 512,
+			credit: plain(s.attribution),
+		};
+	if (!s.tiles && s.url) {
+		at = open(s.url, base);
+		t = { ...((await (await get(at)).json()) as Source), ...Object.fromEntries(Object.entries(s).filter(([k]) => k !== "url")) };
+	}
+	if (!t.tiles?.length) throw new Error("the source has no tiles");
+	const how = t.encoding ?? "mapbox";
+	if (how !== "mapbox" && how !== "terrarium") throw new Error(`elevation in the encoding "${how}" is not read`);
+	const url = open(t.tiles[0], at);
+	return {
+		...own,
+		url: t.scheme === "tms" ? url.replace("{y}", "{-y}") : url,
+		encoding: how,
+		size: t.tileSize ?? 512,
+		credit: plain(t.attribution),
+		minZoom: t.minzoom ?? 0,
+		maxZoom: Math.min(24, t.maxzoom ?? 22),
 	};
 }
 async function spriteOf(spec: Style["sprite"], base: string): Promise<Sprite | undefined> {

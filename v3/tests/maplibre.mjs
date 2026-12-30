@@ -574,6 +574,40 @@ try {
 		near(got.held[1], 35, 1e-6, "maxBounds lat");
 		near(got.held[2], 5, 1e-6, "minZoom");
 	});
+	await step("terrain", async () => {
+		const got = await page.evaluate(async () => {
+			const at = [139, 36],
+				until = async (f) => {
+					for (let i = 0; i < 200; i++) {
+						if (f()) return true;
+						map.triggerRepaint();
+						await new Promise((r) => setTimeout(r, 50));
+					}
+					return false;
+				},
+				near = (h) => until(() => Math.abs((map.queryTerrainElevation(at) ?? 0) - h) < 5);
+			maplibregl.addProtocol("high", async () => {
+				const c = new OffscreenCanvas(256, 256),
+					g = c.getContext("2d");
+				g.fillStyle = "rgb(131,232,0)"; // terrarium で 1000 m
+				g.fillRect(0, 0, 256, 256);
+				return { data: await c.convertToBlob() };
+			});
+			map.jumpTo({ center: at, zoom: 9 });
+			const out = [];
+			map.addSource("high", { type: "raster-dem", tiles: ["high://{z}/{x}/{y}"], encoding: "terrarium", tileSize: 256, maxzoom: 10 });
+			map.setTerrain({ source: "high" });
+			out.push(await near(1000));
+			map.setTerrain({ source: "high", exaggeration: 2 });
+			out.push(await near(2000));
+			map.setTerrain(null);
+			out.push(await until(() => (map.queryTerrainElevation(at) ?? 0) < 900));
+			map.removeSource("high");
+			maplibregl.removeProtocol("high");
+			return out;
+		});
+		assert.deepEqual(got, [true, true, true]);
+	});
 	await step("custom", async () => {
 		// WebGL で点を 1 つ打ち、地図が答える場所と比べる
 		const got = await page.evaluate(async () => {
