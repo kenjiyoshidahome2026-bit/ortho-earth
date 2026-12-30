@@ -816,7 +816,21 @@ await step("compare", async () => {
 		null,
 		{ timeout: 90000 },
 	);
-	assert.equal(await page.locator(".kit-bar.compare select").inputValue(), "gsi-photo");
+	// 日本だけの地図は選択肢に出さない。画像が無い間は、探すボタンが在る
+	const left = page.locator(".kit-bar.compare select"),
+		seek = page.locator(".kit-bar.compare button", { hasText: "衛星画像を探す" });
+	assert.deepEqual(await left.locator("option").allInnerTexts(), ["地図だけ"]);
+	await seek.click();
+	await page.locator(".kit-side").waitFor();
+	await page.locator(".kit-side .close").click();
+	// 右に敷いた画像は、右から外しても左に選べる
+	await page.evaluate(async () => {
+		const { stack } = await import("/kit/rasters.ts");
+		globe.setMercator(stack(["gsi-photo"], (s) => s));
+	});
+	assert.ok(await seek.isHidden());
+	await page.evaluate(() => globe.setMercator(null));
+	await left.selectOption("=0");
 	const save = async (name) => {
 			const [d] = await Promise.all([page.waitForEvent("download", { timeout: 60000 }), page.keyboard.press("Control+s")]);
 			const b = readFileSync(await d.path());
