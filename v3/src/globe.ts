@@ -2356,7 +2356,7 @@ export class Globe {
 			!eye.flat &&
 			z >= BUILDINGS.rise[0] &&
 			pitch > SIGHT.pitch &&
-			pitch < LABEL_TILT_FADE[1] &&
+			(z < BUILDINGS.feet || pitch < LABEL_TILT_FADE[1]) &&
 			this.picked.buildings.length > 0;
 		const standing = [...this.picked.buildings, ...this.picked.trees, ...this.picked.power, ...this.picked.solids];
 		return {
@@ -2422,6 +2422,7 @@ export class Globe {
 							)
 						: null,
 				rise: this.rise,
+				feet: z >= BUILDINGS.feet,
 				clearance: this.posed_ === this.cam.view ? Math.min(clearance, eye.dist) : clearance, // 空の高い所の物のすぐ傍に、目を置ける
 			},
 		};
@@ -2666,7 +2667,7 @@ export class Globe {
 	/** 地点の周り half m 四方の、建物と開いた立体のてっぺんの標高（m・size × size・行 0 が北・何も無い升は NaN）。地形は入らない。読む間、画面は前の絵のまま止まる */
 	async tops({ at, half, size, wait = 25000 }: { at: LonLat; half: number; size: number; wait?: number }): Promise<Float32Array> {
 		if (this.home !== EARTH) throw new Error("only on the Earth");
-		const zoom = BUILDINGS.from + 0.05,
+		const zoom = BUILDINGS.feet + 0.05,
 			side = Math.ceil((2.1 * half) / metersPerPixel(zoom)),
 			tiles = this.tiles!,
 			end = performance.now() + wait;

@@ -356,7 +356,8 @@ export class Tiles {
 		// 近い物から描く＝後ろの画素は深度で落ちる
 		if (pitched(eye)) out.ground.sort((a, b) => len(sub(a.center, eye.pos)) - len(sub(b.center, eye.pos)));
 		const stand = (job: Standing, from: number, order: number) => {
-			if (zoom >= from && order >= 0) this.pickStanding(job, order, cull, eye, near, out, (t) => want(t, job, rank(t) * 2));
+			if (zoom >= from && order >= 0)
+				this.pickStanding(job, order, zoom >= BUILDINGS.feet, cull, eye, near, out, (t) => want(t, job, rank(t) * 2));
 		};
 		// 建物の目録は、要る所の 1 段手前で読み始める。要る所で待つ間は「揃っていない」と数える
 		const raised = this.stands && this.over,
@@ -401,6 +402,7 @@ export class Tiles {
 	private pickStanding(
 		job: Standing,
 		order: number,
+		fine: boolean,
 		cull: Pick<Cull, "hidden">,
 		eye: Eye,
 		near: (s: { c: V3; r: number }) => number,
@@ -423,7 +425,7 @@ export class Tiles {
 		for (const r of this.roots) visit(r);
 		for (const { t, d } of found.sort((a, b) => a.d - b.d).slice(0, this.whole ? 240 : BUILDINGS.maxTiles)) {
 			t.used = this.frame;
-			if (job === "buildings") t.close = this.whole || d <= BUILDINGS.near;
+			if (job === "buildings") t.close = this.whole || (fine && d <= BUILDINGS.near);
 			if (t[job]) out[job].push(t);
 			if (missing({ t, job })) want(t); // 近づいた軽い箱も＝細かい形が届くまで、箱を見せておく
 		}

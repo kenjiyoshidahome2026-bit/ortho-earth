@@ -286,13 +286,15 @@ export const RIVERS: Record<string, { from: number; width: Stops }> = {
 /** 引いた時の湖を絵に入れるのは、この zoom の絵まで */
 export const LAKES_TO = 7;
 
-/** 建物：出し始める zoom・立てる区間（rise の始めは tall m より高い棟だけが立ち、寄るほど下限が下がって終わりで全部立つ。低い棟は足形だけ）・遠くまで出す範囲（注視点までの距離の倍）・高さの無い建物の高さ（m） */
+/** 建物：出し始める zoom・立つ前の足形も出す zoom（feet。それより引いた所は、立つ棟だけを、軽い束から読んで描く）・立てる区間（rise の始めは tall m より高い棟だけが立ち、寄るほど下限が下がって終わりで全部立つ。下がり方は bend 乗＝真ん中の z16 で 50 m）・遠くまで出す範囲（注視点までの距離の倍）・高さの無い建物の高さ（m） */
 /** 建物ごとの細かい形：出す zoom・注視点からの距離（m）・同時に出す棟、バイト、三角形の上限（v2 と同じ） */
 export const MODELS3 = { from: 17, range: 800, max: 24, bytes: 48e6, triangles: 1.5e6 };
 export const BUILDINGS = {
-	from: 16,
-	rise: [16, 17] as const,
+	from: 15,
+	feet: 16,
+	rise: [15, 17] as const,
 	tall: 150,
+	bend: Math.log2(3),
 	range: 5,
 	maxTiles: 60,
 	/** 目からこれより遠い（m）タイルは、軽い箱の束（Sources.far）から読む */ near: 2000,
@@ -300,6 +302,9 @@ export const BUILDINGS = {
 	defaultHeight: 10,
 	/** 立つ前の足形を、何 m 手前の物として地面と比べるか */ lift: 3,
 };
+
+/** 伸び 0〜1 の時に立つ、一番低い棟の高さ（m）。立ち始めはこの 0.8 倍から（shaders.ts の risen と同じ式） */
+export const leastTall = (rise: number): number => (rise >= 1 ? 0 : BUILDINGS.tall * (1 - rise) ** BUILDINGS.bend);
 
 /** 低スペックモード：画面の上でこの高さ（CSS px）に満たない建物は描かない・木の細かい形を使う高さと、これより小さく見える所から間引く高さ（px。木は tree m と見る）・間引いても残す割合・影の絵の画素のこの倍に満たない建物は影を落とさない・届いた建物の影を足す間隔（ms）・影の絵の範囲の余り（倍。広いほど、動く間に描き直す回数が減る）・地面の格子を 1 つおきにする段と起伏（タイルの幅に対する割合）・注視点より遠い地面のタイルを粗くする強さ（0＝しない） */
 export const LITE = {

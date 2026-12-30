@@ -9,7 +9,7 @@ import { along, clamp, cross, dot, ecef, smoothstep, sub, toLonLat, unit } from 
 import type { V3 } from "./math.ts";
 import { within } from "./footprint.ts";
 import type { Footprint } from "./footprint.ts";
-import { BUILDINGS } from "./style.ts";
+import { leastTall } from "./style.ts";
 
 export interface Building {
 	/** 地面から屋根の上まで（m）。束に高さが無ければ null */
@@ -55,7 +55,7 @@ export function hitTriangle(o: V3, d: V3, a: V3, b: V3, c: V3): number {
 }
 /** 棟の伸び（shaders.ts の BUILDING と同じ式） */
 export const riseOf = (rise: number, tall: number): number => {
-	const least = BUILDINGS.tall * (1 - rise) ** 2;
+	const least = leastTall(rise);
 	return rise >= 1 ? 1 : smoothstep(least * 0.8, least, tall);
 };
 
