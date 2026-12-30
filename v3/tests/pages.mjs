@@ -1,4 +1,5 @@
 // V3 の頁（pages/）：それぞれを開き、描けた事と、操作に答える事を見る。node tests/pages.mjs [名前…]
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
@@ -701,6 +702,57 @@ await step(
 		const cells = gridDisk(latLngToCell(36, 138, 4), 2).map((c) => [c, 1000]);
 		await page.route("**/people/r4.h3p.gz", (r) => r.fulfill({ body: Buffer.from(hexFile(cells)) }));
 		await page.route("**/people/r6/index.json", (r) => r.fulfill({ json: {} }));
+	},
+);
+// 点群：区画を押すと図郭が並び、図郭を押すと点群が出て、もう一度押すと外れる。置き場は作り物
+await step(
+	"pointcloud",
+	"#13/34.985/138.385",
+	async (page) => {
+		await page.waitForFunction(() => /1 blocks/.test(document.querySelector("#panel").innerText));
+		const at = await page.evaluate(() => globe.project([138.375, 34.99]));
+		await page.mouse.click(at[0], at[1]);
+		const sheet = page.locator(".sheets button", { hasText: "ND7704" });
+		await sheet.waitFor();
+		assert.equal(await page.locator(".sheets button").count(), 2);
+		assert.match(await page.locator(".sheets .big").innerText(), /ND7705/);
+		await sheet.click();
+		await page.waitForFunction(() => [...cloudPage.opened.values()][0]?.cloud?.info.count > 0);
+		assert.equal(await sheet.getAttribute("aria-pressed"), "true");
+		await sheet.click();
+		assert.deepEqual(await page.evaluate(() => cloudPage.opened.size), 0);
+		assert.equal(await sheet.getAttribute("aria-pressed"), "false");
+	},
+	async (page) => {
+		const dir = "2021/LP/Original/08/ND/",
+			cloud = readFileSync(new URL("../../packages/globe/tests/fixtures/copc/ellipsoid.copc.laz", import.meta.url)),
+			list = (inner) => `<ListBucketResult><IsTruncated>false</IsTruncated>${inner}</ListBucketResult>`,
+			file = (code, size) => `<Contents><Key>${dir}77/08${code}.zip</Key><Size>${size}</Size></Contents>`;
+		await page.route("https://virtual-shizuoka.s3.ap-northeast-1.amazonaws.com/**", (r) => {
+			const p = new URL(r.request().url()).searchParams.get("prefix");
+			return r.fulfill({
+				contentType: "application/xml",
+				body: list(
+					p === `${dir}77/`
+						? file("ND7704", 9e6) + file("ND7705", 9e8)
+						: `<CommonPrefixes><Prefix>${p === dir ? `${dir}77/` : dir}</Prefix></CommonPrefixes>`,
+				),
+			});
+		});
+		await page.route("https://huggingface.co/**", (r) => {
+			const u = r.request().url();
+			if (u.endsWith("index.json"))
+				return r.fulfill({ json: { version: 1, sets: { "2021/LP/Original": { "08ND7704": cloud.length } } } });
+			if (!u.endsWith("08ND7704.copc.laz")) return r.fulfill({ status: 206, body: Buffer.alloc(200) }); // 広域表示は無し
+			const m = /bytes=(\d+)-(\d*)/.exec(r.request().headers().range ?? "");
+			if (!m) return r.fulfill({ body: cloud });
+			const to = Math.min(m[2] ? +m[2] : Infinity, cloud.length - 1);
+			return r.fulfill({
+				status: 206,
+				headers: { "content-range": `bytes ${m[1]}-${to}/${cloud.length}` },
+				body: cloud.subarray(+m[1], to + 1),
+			});
+		});
 	},
 );
 // 花火：粒は、建物の屋根の下では見えず、上では見える
