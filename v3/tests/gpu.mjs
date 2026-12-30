@@ -122,6 +122,18 @@ try {
 					assert.ok(c[2] >= c[0], `sky above: ${c}`);
 				},
 			],
+			// 山腹から見上げる：目よりずっと高い頂上も、途切れない
+			lookup: [
+				{ lon: flon, lat: flat - 0.03, zoom: 15.8, pitch: 75, bearing: 0 },
+				async () => {
+					const p = await page.evaluate((p) => window.globe.project(p, window.globe.heightAt(p)), FUJI);
+					assert.ok(p && p[1] > 4 && p[1] < 320, `the summit is in view: ${p}`);
+					const above = await px(Math.round(p[0]), Math.max(1, Math.round(p[1]) - 25)),
+						c = await px(Math.round(p[0]), Math.round(p[1]) + 12);
+					assert.ok(above[2] > above[0] + 20, `sky above the summit: ${above}`);
+					assert.ok(c[2] < c[0] + 10, `the summit is ground, not sky: ${c}`);
+				},
+			],
 			streets: [{ lon: clon, lat: clat, zoom: 15.8, pitch: 35, bearing: 25 }],
 			town: [{ lon: clon, lat: clat, zoom: 14.6, pitch: 0, bearing: 0 }, () => green("the park is green")],
 			city: [{ lon: clon, lat: clat, zoom: 16.4, pitch: 58, bearing: 30 }],
