@@ -266,6 +266,7 @@ const globe = await openPage({ target: document.getElementById("globe"), view: {
 - 在る物：視点・範囲と寄りの限り・`hash`・出来事・`queryRenderedFeatures`・`querySourceFeatures`・`setFeatureState`・`setGlobalStateProperty`・操作の入り切り（`map.scrollZoom` など。`cooperativeGestures` も）・`Marker`・`Popup`・部品（`NavigationControl`・`ScaleControl`・`FullscreenControl`・`GeolocateControl`・`GlobeControl`・`TerrainControl`・`AttributionControl`）・式とフィルタ（旧式も）。
 - 源：`geojson`（`cluster`・`updateData` も）・`vector`・`raster`・`raster-dem`（`setTerrain` に渡した源の標高で、地面を立て直す。渡さなければ、陰影か標高の色の層が使う源。どちらも無ければ V3 の標高のまま。`null` でも平らにはならない）・`image`・`canvas`・`video`。`addProtocol` と `transformRequest` も効く（worker が読むタイルは、`src/pull.ts` を通して頁に頼む）。
 - `custom` の層（`custom.ts`）：地図の上に透明な WebGL2 の canvas を重ね、MapLibre と同じ形の行列を渡す。地図と奥行きを共有しない＝模型は建物や山に隠れない。
+- deck.gl の `MapboxOverlay` は、そのまま `addControl` で重なる（`interleaved: true` は効かない）。
 - zoom は MapLibre の目盛り。画面の中心で同じ縮尺になるよう換算する（`geo.ts`）。
 - 効かない物（1 度だけ警告して、先へ進む）：`setSky`・`setLight`・余白で消失点をずらすこと（`setPadding`）・タイルの細かさの指定・メルカトルの平らな地図（いつも地球儀）。GeoJSON の層の `line-offset`・`line-blur`・`line-pattern` なども。飛ぶ長さと曲線は V3 が決める（`duration: 0` と `animate: false` は効く）。
 - 敷いた style の層は `queryRenderedFeatures` に出ない。後から足した GeoJSON の層は、いつも敷いた style の上に出る（`heatmap` だけは地面に敷く）。

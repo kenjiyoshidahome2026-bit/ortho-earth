@@ -438,6 +438,20 @@ try {
 		assert.equal(got.flat, "equalEarth");
 		assert.ok(got.east > 0, "panBy goes east");
 	});
+	await step("overlay", async () => {
+		// deck.gl の重ねのような、地図の全面を覆う部品
+		const got = await page.evaluate(() => {
+			const el = document.createElement("div"),
+				c = { onAdd: () => el, onRemove: () => el.remove(), getDefaultPosition: () => "top-left" };
+			Object.assign(el.style, { position: "absolute", left: 0, top: 0, width: "800px", height: "600px", pointerEvents: "none" });
+			map.addControl(c);
+			const { x, y } = el.getBoundingClientRect(),
+				through = !el.contains(document.elementFromPoint(400, 300));
+			map.removeControl(c);
+			return [x, y, through, el.isConnected];
+		});
+		assert.deepEqual(got, [0, 0, true, false]);
+	});
 	await step("sources", async () => {
 		const got = await page.evaluate(async () => {
 			const out = {},
@@ -603,10 +617,13 @@ try {
 			map.setTerrain(null);
 			out.push(await until(() => (map.queryTerrainElevation(at) ?? 0) < 900));
 			map.removeSource("high");
+			map.addSource("__proto__", { type: "raster", tiles: ["https://example.com/{z}/{x}/{y}.png"] });
+			out.push({}.tiles === undefined && map.getSource("constructor") === undefined);
+			map.removeSource("__proto__");
 			maplibregl.removeProtocol("high");
 			return out;
 		});
-		assert.deepEqual(got, [true, true, true]);
+		assert.deepEqual(got, [true, true, true, true]);
 	});
 	await step("custom", async () => {
 		// WebGL で点を 1 つ打ち、地図が答える場所と比べる
