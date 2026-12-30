@@ -29,6 +29,8 @@ export interface MapOptions extends CameraOptions {
 	lang?: string;
 	/** false＝画面に出さない（検定） */ present?: boolean;
 }
+export type MapImage =
+	HTMLCanvasElement | OffscreenCanvas | HTMLImageElement | ImageBitmap | { width: number; height: number; data: ArrayLike<number> };
 export interface SourceSpec {
 	type: string;
 	data?: unknown;
@@ -469,7 +471,7 @@ export class Map {
 		if (this.specs.has(id)) throw new Error(`Source "${id}" already exists.`);
 		if (s.type !== "geojson") throw new Error(`Source "${id}": the type "${s.type}" is not supported here. Use "geojson".`);
 		this.specs.set(id, s);
-		l.sources.set(id, { data: null, shapes: [], states: new globalThis.Map(), lifted: 0, turn: 0 });
+		l.sources.set(id, { data: null, shapes: [], states: new globalThis.Map(), lifted: 0, turn: 0, points: 0, version: 0, loaded: 0 });
 		this.fill(id, s, s.data);
 		return this;
 	}
@@ -581,6 +583,7 @@ export class Map {
 		const s = this.ready.sources.get(f.source);
 		if (!s) throw new Error(`The source '${f.source}' does not exist in the map's style.`);
 		s.states.set(f.id, { ...s.states.get(f.id), ...state });
+		s.version++;
 		this.globe!.repaint();
 		return this;
 	}
@@ -588,11 +591,41 @@ export class Map {
 		return { ...this.ready.sources.get(f.source)?.states.get(f.id) };
 	}
 	removeFeatureState(f: { source: string; id?: string | number }): this {
-		const s = this.ready.sources.get(f.source)?.states;
-		if (f.id === undefined) s?.clear();
-		else s?.delete(f.id);
+		const s = this.ready.sources.get(f.source);
+		if (f.id === undefined) s?.states.clear();
+		else s?.states.delete(f.id);
+		if (s) s.version++;
 		this.globe!.repaint();
 		return this;
+	}
+	/** symbol の icon-image が使う絵。pixelRatio＝CSS 1 px に何画素 */
+	addImage(id: string, image: MapImage, { pixelRatio = 1 }: { pixelRatio?: number } = {}): this {
+		const { images } = this.ready;
+		if (images.has(id)) throw new Error(`An image named "${id}" already exists.`);
+		let source: CanvasImageSource, w: number, h: number;
+		if ("data" in image) {
+			const c = new OffscreenCanvas((w = image.width), (h = image.height));
+			c.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(image.data), w, h), 0, 0);
+			source = c;
+		} else {
+			source = image;
+			w = image instanceof HTMLImageElement ? image.naturalWidth : image.width;
+			h = image instanceof HTMLImageElement ? image.naturalHeight : image.height;
+		}
+		images.set(id, { source, wide: w / pixelRatio, tall: h / pixelRatio });
+		this.globe!.repaint();
+		return this;
+	}
+	hasImage(id: string): boolean {
+		return !!this.layers?.images.has(id);
+	}
+	removeImage(id: string): this {
+		this.ready.images.delete(id);
+		this.globe!.repaint();
+		return this;
+	}
+	listImages(): string[] {
+		return [...this.ready.images.keys()];
 	}
 	/** 描いた層から（下の地図の道や建物は、ここには出ない） */
 	queryRenderedFeatures(
@@ -654,6 +687,7 @@ export class Map {
 		this.abort.abort();
 		for (const p of [...this.pins]) p.remove();
 		for (const c of [...this.controls.keys()]) this.removeControl(c);
+		this.layers?.remove();
 		this.layers?.canvas.remove();
 		for (const c of Object.values(this.corners)) c.remove();
 		this.globe?.destroy();

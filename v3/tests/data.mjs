@@ -235,6 +235,49 @@ try {
 		await shot("hidden");
 		assert.ok((await pixel([138, 36]))[1] > 90, "hidden");
 	});
+	await step("recolour", async () => {
+		// 4 万の面。形を焼き直さずに、色の表だけを替える
+		const first = await page.evaluate(async () => {
+			const t = performance.now();
+			window.cells = [];
+			for (let i = 0; i < 200; i++)
+				for (let j = 0; j < 200; j++) {
+					const x = 137 + i * 0.01,
+						y = 35 + j * 0.01;
+					cells.push([
+						[x, y],
+						[x + 0.01, y],
+						[x + 0.01, y + 0.01],
+						[x, y + 0.01],
+					]);
+				}
+			window.l = data.addData(cells, { kind: "polygons", getPolygon: (d) => d, getFillColor: [255, 0, 0, 255] });
+			await l.ready;
+			return performance.now() - t;
+		});
+		await shot("recolour-before");
+		red(await pixel([138, 36]), "before");
+		const again = await page.evaluate(async () => {
+			const t = performance.now();
+			await l.setColors({ getFillColor: (_, i) => (i < 20000 ? [0, 0, 255, 255] : i < 30000 ? [0, 255, 0, 255] : [0, 0, 0, 0]) });
+			return performance.now() - t;
+		});
+		await shot("recolour");
+		const blue = await pixel([137.5, 36]),
+			green = await pixel([138.2, 36]),
+			bare = await pixel([138.8, 36]);
+		assert.ok(blue[2] > 180 && blue[0] < 90, `blue ${blue}`);
+		assert.ok(green[1] > 180 && green[0] < 90, `green ${green}`);
+		assert.ok(bare[0] > 90 && bare[2] > 60, `nothing there ${bare}`);
+		console.log(`  first ${Math.round(first)} ms, new colours ${Math.round(again)} ms`);
+		assert.ok(again < first, "faster than the first time");
+		await page.evaluate(() => {
+			l.setVisible(false);
+			l.setVisible(true);
+		});
+		await shot("recolour-shown");
+		assert.ok((await pixel([137.5, 36]))[2] > 180, "the colours stay when it is shown again");
+	});
 	await step("columns", async () => {
 		await page.evaluate(async () => {
 			window.l = data.addData(

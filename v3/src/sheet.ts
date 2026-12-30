@@ -8,6 +8,7 @@ import type { Ink } from "./shading.ts";
 import { clamp, ecef, tileSide } from "./math.ts";
 import { MercatorReader, grid, latOf, lonOf, mercX, mercY } from "./mercator.ts";
 import type { Drawn, Mercator } from "./mercator.ts";
+import { wrap } from "./wrap.ts";
 import { items, placer, unfold } from "./overlay.ts";
 import { chain } from "./streets.ts";
 import type { Street } from "./streets.ts";
@@ -230,33 +231,6 @@ function middle(parts: Float64Array[]): [number, number] {
 		}
 	}
 	return at;
-}
-/** 長い字を折る（1 行の長さは em。漢字とかなは 1 em、他は半分と見る） */
-export function wrap(s: string, most: number): string {
-	const wide = (t: string): number => [...t].reduce((n, c) => n + (c > "\u2e7f" ? 1 : 0.55), 0);
-	return s
-		.split("\n")
-		.map((row) => {
-			const all = wide(row);
-			if (all <= most * 1.2 || !(most > 0)) return row;
-			const count = Math.ceil(all / most),
-				words = row.match(/[\u2e80-\uffff]|[^\s\u2e80-\uffff]+\s*|\s+/g) ?? [];
-			for (let goal = (all / count) * 1.05; ; goal *= 1.1) {
-				// どの行も同じくらいの長さに
-				const out: string[] = [];
-				let line = "";
-				for (const w of words) {
-					if (line && wide(line + w.trimEnd()) > goal) {
-						out.push(line.trimEnd());
-						line = "";
-					}
-					line += w;
-				}
-				if (line) out.push(line.trimEnd());
-				if (out.length <= count || goal > most) return out.join("\n");
-			}
-		})
-		.join("\n");
 }
 /** 線を、地面の上で右へ d（画素）ずらす。m＝絵の座標 → 地面の向きの 2×2 */
 function beside(p: Float64Array, d: number, [a, b, c, e]: number[]): Float64Array {

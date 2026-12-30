@@ -13,7 +13,7 @@ import { hideBuildings, hideUnder, pickBuilding } from "./pick.ts";
 import type { Hit, Ray } from "./pick.ts";
 import { Overlays } from "./overlay.ts";
 import type { Mercator } from "./mercator.ts";
-import type { Feature, Local, Sight } from "./overlay.ts";
+import type { Dye, Feature, Local, Sight } from "./overlay.ts";
 import { buildPower, buildTrees } from "./props.ts";
 import type { Props } from "./props.ts";
 import { buildStreets } from "./streets.ts";
@@ -64,6 +64,8 @@ export interface Jobs {
 	local: [Local | null, null];
 	/** 頁のプログラムが足した層を、置く・外す */
 	sheet: [{ id: string; local: Local | null }, null];
+	/** 足した層の色を替える */
+	dye: [{ id: string; dye: Dye | null }, null];
 	/** メルカトルのタイルを敷く・外す */
 	mercator: [Mercator | null, null];
 	/** 開いたファイルの、押した所の地物。reach＝この長さ（m）まで近ければ当たり */
@@ -132,6 +134,9 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 			return [null, []];
 		case "sheet":
 			overlays.setSheet(m.q.id, m.q.local);
+			return [null, []];
+		case "dye":
+			overlays.setDye(m.q.id, m.q.dye);
 			return [null, []];
 		case "mercator":
 			overlays.setMercator(m.q);

@@ -1,9 +1,13 @@
-// GeoJSON の層：地図の上に重ねた 1 枚の canvas へ、地図と同じコマで描く。塗り・線・点・文字だけ（他の種類は、名前を言って止める）。
+// GeoJSON の層：地図の上に重ねた 1 枚の canvas へ、地図と同じコマで描く（他の種類は、名前を言って止める）。形の多い面と線・立体は、地面に貼る（ground.ts）。
 import type { Globe } from "../src/globe.ts";
 import { evaluate, matches } from "./expr.ts";
 import type { Context, Feature, Geometry } from "./expr.ts";
+import { wrap } from "../src/wrap.ts";
+import { Laid, laid } from "./ground.ts";
+import { Taken, place } from "./symbols.ts";
+import type { Box, Image } from "./symbols.ts";
 
-export const KINDS = ["fill", "line", "circle", "symbol"] as const;
+export const KINDS = ["fill", "line", "circle", "symbol", "fill-extrusion"] as const;
 export interface Layer {
 	id: string;
 	type: (typeof KINDS)[number];
@@ -34,6 +38,9 @@ export interface Source {
 	states: Map<string | number, Record<string, unknown>>;
 	/** 高さを読んだ時刻 */ lifted: number;
 	turn: number;
+	/** 頂点の数 */ points: number;
+	/** データか feature-state を替えた回数・データを替えた時の数 */ version: number;
+	loaded: number;
 }
 export interface Rendered extends Feature {
 	layer: Layer;
@@ -44,10 +51,11 @@ interface Drawn {
 	layer: Layer;
 	feature: Feature;
 	source: string;
-	path: Path2D;
+	/** 当たりを見る形。無ければ box の丸 */ path: Path2D | null;
 	fill: boolean;
 	/** 線の太さ（当たりを見る幅） */ width: number;
 	box: [number, number, number, number];
+	/** 重なった所も中と見る */ solid?: boolean;
 }
 
 /** 線は、経緯度でまっすぐに 2 度ごとに刻む（粗い線が地面に潜らない） */
@@ -111,25 +119,16 @@ export function read(data: unknown, promote?: string, place: (p: [number, number
 			return { feature: promote ? { ...f, id: f.properties?.[promote] as string } : f, parts, box };
 		});
 }
-const ANCHOR: Record<string, [number, number]> = {
-	center: [0.5, 0.5],
-	left: [0, 0.5],
-	right: [1, 0.5],
-	top: [0.5, 0],
-	bottom: [0.5, 1],
-	"top-left": [0, 0],
-	"top-right": [1, 0],
-	"bottom-left": [0, 1],
-	"bottom-right": [1, 1],
-};
-
 export class Layers {
 	readonly canvas = document.createElement("canvas");
 	readonly sources = new Map<string, Source>();
 	list: Layer[] = [];
 	private g = this.canvas.getContext("2d")!;
 	private drawn: Drawn[] = [];
+	readonly images = new Map<string, Image>();
 	private bad = new Set<string>();
+	private down = new Map<string, Laid>();
+	private widths = new Map<string, number>();
 	private globe: Globe;
 	private failed: (e: Error) => void;
 	constructor(globe: Globe, failed: (e: Error) => void) {
@@ -138,10 +137,14 @@ export class Layers {
 		this.canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
 	}
 	load(id: string, data: unknown, promote?: string): void {
-		const old = this.sources.get(id);
+		const old = this.sources.get(id),
+			shapes = read(data, promote, (p, h) => this.globe.place(p, h));
 		this.sources.set(id, {
 			data,
-			shapes: read(data, promote, (p, h) => this.globe.place(p, h)),
+			shapes,
+			points: shapes.reduce((n, q) => n + q.parts.reduce((m, p) => m + p.ll.length, 0), 0),
+			version: (old?.version ?? 0) + 1,
+			loaded: (old?.version ?? 0) + 1,
 			states: old?.states ?? new Map(),
 			lifted: 0,
 			turn: 0,
@@ -181,13 +184,14 @@ export class Layers {
 		g.setTransform(dpr, 0, 0, dpr, 0, 0);
 		g.clearRect(0, 0, w, h);
 		this.drawn = [];
+		this.settle(zoom);
 		if (!this.list.length || this.globe.body !== "earth") return;
 		const { at, tear } = this.globe.projector(),
 			v = this.globe.view,
 			reach = 360 / 2 ** Math.max(0, v.zoom - 3),
 			near = (b: Shape["box"]) => b[0] - reach < v.lon && b[2] + reach > v.lon && b[1] - reach < v.lat && b[3] + reach > v.lat;
 		if (v.zoom > 8) for (const s of this.sources.values()) this.lift(s, near);
-		const taken: [number, number, number, number][] = [];
+		const taken = new Taken();
 		for (const layer of this.list) {
 			if (
 				this.bad.has(layer.id) ||
@@ -197,29 +201,90 @@ export class Layers {
 			)
 				continue;
 			const s = this.sources.get(layer.source);
-			if (!s) continue;
+			if (!s || laid(layer, s)) continue;
 			try {
+				const words: { key: number; run(): void }[] = [];
 				for (const q of s.shapes) {
 					if (v.zoom > 8 && !near(q.box)) continue;
 					const c: Context = { zoom, feature: q.feature, state: s.states.get(q.feature.id!) };
 					if (!matches(layer.filter, c)) continue;
 					const paint = (k: string, or: unknown) => evaluate(layer.paint?.[k], c) ?? or,
-						layout = (k: string, or: unknown) => evaluate(layer.layout?.[k], c) ?? or;
-					if (layer.type === "circle" || layer.type === "symbol")
+						layout = (k: string, or: unknown) => {
+							const v = layer.layout?.[k];
+							return (k === "text-variable-anchor" && Array.isArray(v) && v[0] !== "literal" ? v : evaluate(v, c)) ?? or; // 向きの名の並びは、式ではない
+						};
+					if (layer.type === "circle") {
 						for (const part of q.parts) {
-							const p = part.point ? at(part.at[0]) : layer.type === "symbol" ? at(part.at[part.at.length >> 1]) : null;
-							if (!p || p[0] < -200 || p[0] > w + 200 || p[1] < -200 || p[1] > h + 200) continue;
-							if (layer.type === "circle") this.circle(layer, q.feature, p, paint);
-							else this.word(layer, q.feature, p, paint, layout, taken);
+							const p = part.point ? at(part.at[0]) : null;
+							if (p && p[0] > -200 && p[0] < w + 200 && p[1] > -200 && p[1] < h + 200)
+								this.circle(layer, q.feature, p, paint);
 						}
-					else this.path(layer, q, at, tear, w, h, paint, layout);
+					} else if (layer.type === "symbol") {
+						const along = String(layout("symbol-placement", "point")).startsWith("line");
+						for (const part of q.parts) {
+							const m = part.at.length >> 1,
+								p = at(part.at[m]);
+							if (!p || p[0] < -200 || p[0] > w + 200 || p[1] < -200 || p[1] > h + 200) continue;
+							let turn = 0;
+							const a = along && m ? at(part.at[m - 1]) : null;
+							if (a) {
+								turn = Math.atan2(p[1] - a[1], p[0] - a[0]);
+								if (Math.abs(turn) > Math.PI / 2) turn -= Math.sign(turn) * Math.PI; // 字は、いつも左から読める向きに
+							}
+							words.push({
+								key: +layout("symbol-sort-key", 0) || 0,
+								run: () => this.word(layer, q.feature, p, paint, layout, taken, turn),
+							});
+						}
+					} else this.path(layer, q, at, tear, w, h, paint, layout);
 				}
+				words.sort((a, b) => a.key - b.key);
+				for (const q of words) q.run();
 			} catch (e) {
 				this.bad.add(layer.id);
 				this.failed(new Error(`layer ${layer.id}: ${(e as Error).message}`));
 			} // 1 つの層の誤りで、他の層を止めない
 		}
 		g.globalAlpha = 1;
+	}
+	/** 地面に貼る層を、今の指定に合わせる */
+	private settle(zoom: number): void {
+		const live = new Set<string>();
+		for (const l of this.list) {
+			const s = this.sources.get(l.source);
+			if (!s || !laid(l, s) || this.bad.has(l.id)) continue;
+			live.add(l.id);
+			let d = this.down.get(l.id);
+			if (!d)
+				this.down.set(l.id, (d = new Laid(this.globe, l, (i) => this.sources.get(l.source)?.shapes[i]?.feature.properties ?? {})));
+			const failed = (e: Error): void => {
+				this.bad.add(l.id);
+				this.failed(new Error(`layer ${l.id}: ${e.message}`));
+			};
+			try {
+				d.sync(
+					l,
+					s,
+					zoom,
+					this.globe.body === "earth" &&
+						l.layout?.visibility !== "none" &&
+						zoom >= (l.minzoom ?? -99) &&
+						zoom < (l.maxzoom ?? 99),
+					failed,
+				);
+			} catch (e) {
+				failed(e as Error);
+			}
+		}
+		for (const [id, d] of this.down)
+			if (!live.has(id)) {
+				d.remove();
+				this.down.delete(id);
+			}
+	}
+	remove(): void {
+		for (const d of this.down.values()) d.remove();
+		this.down.clear();
 	}
 	/** 層を直した＝もう 1 度試す */
 	retry(id: string): void {
@@ -230,28 +295,26 @@ export class Layers {
 		const { g } = this,
 			r = paint("circle-radius", 5),
 			edge = paint("circle-stroke-width", 0),
-			path = new Path2D(),
 			all = r + edge;
-		path.arc(x, y, r, 0, 2 * Math.PI);
+		g.beginPath();
+		g.arc(x, y, r, 0, 2 * Math.PI);
 		g.globalAlpha = paint("circle-opacity", 1);
 		g.fillStyle = paint("circle-color", "#000000");
-		g.fill(path);
+		g.fill();
 		if (edge > 0) {
-			const ring = new Path2D();
-			ring.arc(x, y, r + edge / 2, 0, 2 * Math.PI);
+			g.beginPath();
+			g.arc(x, y, r + edge / 2, 0, 2 * Math.PI);
 			g.globalAlpha = paint("circle-stroke-opacity", 1);
 			g.strokeStyle = paint("circle-stroke-color", "#000000");
 			g.lineWidth = edge;
 			g.setLineDash([]);
-			g.stroke(ring);
+			g.stroke();
 		}
-		const hit = new Path2D();
-		hit.arc(x, y, all, 0, 2 * Math.PI);
 		this.drawn.push({
 			layer,
 			feature,
 			source: layer.source,
-			path: hit,
+			path: null,
 			fill: true,
 			width: 0,
 			box: [x - all, y - all, x + all, y + all],
@@ -263,45 +326,98 @@ export class Layers {
 		[x, y]: [number, number],
 		paint: (k: string, or: unknown) => any,
 		layout: (k: string, or: unknown) => any,
-		taken: Drawn["box"][],
+		taken: Taken,
+		turn: number,
 	): void {
 		const { g } = this,
 			props = feature.properties ?? {},
-			field = String(layout("text-field", "") ?? "").replace(/\{([^}]+)\}/g, (_, k) => String(props[k] ?? ""));
-		if (!field) return;
+			fill = (k: string) => String(layout(k, "") ?? "").replace(/\{([^}]+)\}/g, (_, n) => String(props[n] ?? "")),
+			field = fill("text-field"),
+			name = fill("icon-image"),
+			image = (name && this.images.get(name)) || null;
+		if (!field && !image) return;
 		const size = layout("text-size", 16),
-			lines = field.split("\n"),
-			[ax, ay] = ANCHOR[layout("text-anchor", "center")] ?? ANCHOR.center,
-			[ox, oy] = layout("text-offset", [0, 0]);
-		g.font = `${/bold/i.test(String(layout("text-font", ""))) ? 700 : 500} ${size}px system-ui, sans-serif`;
-		const wide = Math.max(...lines.map((l) => g.measureText(l).width)),
-			tall = lines.length * size * 1.2,
-			left = x + ox * size - wide * ax,
-			top = y + oy * size - tall * ay,
-			box: Drawn["box"] = [left, top, left + wide, top + tall];
-		if (!layout("text-allow-overlap", false) && taken.some((b) => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1]))
-			return;
-		taken.push(box);
-		g.globalAlpha = paint("text-opacity", 1);
-		g.textAlign = "center";
-		g.textBaseline = "middle";
-		g.lineJoin = "round";
-		const halo = paint("text-halo-width", 0);
-		lines.forEach((l, i) => {
-			const cx = left + wide / 2,
-				cy = top + (i + 0.5) * size * 1.2;
-			if (halo > 0) {
-				g.setLineDash([]);
-				g.lineWidth = halo * 2;
-				g.strokeStyle = paint("text-halo-color", "rgba(0,0,0,0)");
-				g.strokeText(l, cx, cy);
-			}
-			g.fillStyle = paint("text-color", "#000000");
-			g.fillText(l, cx, cy);
-		});
-		const hit = new Path2D();
-		hit.rect(left, top, wide, tall);
-		this.drawn.push({ layer, feature, source: layer.source, path: hit, fill: true, width: 0, box });
+			caps = layout("text-transform", "none"),
+			said = caps === "uppercase" ? field.toUpperCase() : caps === "lowercase" ? field.toLowerCase() : field,
+			lines = said ? (turn ? said : wrap(said, layout("text-max-width", 10))).split("\n") : [],
+			font = `${/bold/i.test(String(layout("text-font", ""))) ? 700 : 500} ${size}px system-ui, sans-serif`;
+		g.font = font;
+		const measure = (l: string): number => {
+				const k = font + l;
+				let n = this.widths.get(k);
+				if (n === undefined) {
+					if (this.widths.size > 5000) this.widths.clear();
+					this.widths.set(k, (n = g.measureText(l).width));
+				}
+				return n;
+			},
+			put = place(x, y, image, lines, measure, layout, taken, turn);
+		if (!put) return;
+		const about = (a: number, f: () => void): void => {
+				if (!a) return f();
+				g.save();
+				g.translate(x, y);
+				g.rotate(a);
+				g.translate(-x, -y);
+				f();
+				g.restore();
+			},
+			hit = new Path2D(),
+			box: Box = [Infinity, Infinity, -Infinity, -Infinity],
+			touch = (b: Box, a: number): void => {
+				const c = Math.cos(a),
+					s = Math.sin(a);
+				[
+					[b[0], b[1]],
+					[b[2], b[1]],
+					[b[2], b[3]],
+					[b[0], b[3]],
+				].forEach(([px, py], i) => {
+					const qx = x + (px - x) * c - (py - y) * s,
+						qy = y + (px - x) * s + (py - y) * c;
+					if (i) hit.lineTo(qx, qy);
+					else hit.moveTo(qx, qy);
+					box[0] = Math.min(box[0], qx);
+					box[1] = Math.min(box[1], qy);
+					box[2] = Math.max(box[2], qx);
+					box[3] = Math.max(box[3], qy);
+				});
+				hit.closePath();
+			};
+		const { icon, text } = put;
+		if (icon) {
+			g.globalAlpha = paint("icon-opacity", 1);
+			about(icon.turn, () =>
+				g.drawImage(icon.image.source, icon.box[0], icon.box[1], icon.box[2] - icon.box[0], icon.box[3] - icon.box[1]),
+			);
+			touch(icon.box, icon.turn);
+		}
+		if (text) {
+			g.globalAlpha = paint("text-opacity", 1);
+			g.textAlign = text.align;
+			g.textBaseline = "middle";
+			g.lineJoin = "round";
+			g.setLineDash([]);
+			const halo = paint("text-halo-width", 0),
+				[left, top, right, bottom] = text.box,
+				cx = text.align === "left" ? left : text.align === "right" ? right : (left + right) / 2,
+				step = (bottom - top) / text.lines.length;
+			about(text.turn, () =>
+				text.lines.forEach((l, i) => {
+					const cy = top + (i + 0.5) * step;
+					if (halo > 0) {
+						g.lineWidth = halo * 2;
+						g.strokeStyle = paint("text-halo-color", "rgba(0,0,0,0)");
+						g.strokeText(l, cx, cy);
+					}
+					g.fillStyle = paint("text-color", "#000000");
+					g.fillText(l, cx, cy);
+				}),
+			);
+			touch(text.box, text.turn);
+		}
+		// 絵と字の枠が重なっても、穴にしない
+		this.drawn.push({ layer, feature, source: layer.source, path: hit, fill: true, width: 0, box, solid: true });
 	}
 	private path(
 		layer: Layer,
@@ -388,7 +504,11 @@ export class Layers {
 			g.lineWidth = Math.max(1, d.width);
 			g.setLineDash([]);
 			const on = (x: number, y: number) =>
-				d.fill ? g.isPointInPath(d.path, x * dpr, y * dpr, "evenodd") : g.isPointInStroke(d.path, x * dpr, y * dpr);
+				!d.path
+					? Math.hypot(x - (d.box[0] + d.box[2]) / 2, y - (d.box[1] + d.box[3]) / 2) <= (d.box[2] - d.box[0]) / 2
+					: d.fill
+						? g.isPointInPath(d.path, x * dpr, y * dpr, d.solid ? "nonzero" : "evenodd")
+						: g.isPointInStroke(d.path, x * dpr, y * dpr);
 			if (p) return on(p[0], p[1]);
 			if (d.box[0] >= x0 && d.box[2] <= x1 && d.box[1] >= y0 && d.box[3] <= y1) return true;
 			const n = 8;
@@ -408,6 +528,25 @@ export class Layers {
 				source: d.source,
 				state: this.sources.get(d.source)?.states.get(d.feature.id!) ?? {},
 			});
+		}
+		// 地面に貼った層は、canvas に描いた物より下
+		for (const layer of [...this.list].reverse()) {
+			const d = this.down.get(layer.id),
+				s = this.sources.get(layer.source);
+			if (!d || !s || (ids && !ids.includes(layer.id)) || !d.shown) continue;
+			for (const i of p
+				? d.at(p[0], p[1])
+				: d.within(s, area ? [x0, y0, x1, y1] : [0, 0, this.canvas.clientWidth, this.canvas.clientHeight])) {
+				const { feature } = s.shapes[i] ?? {};
+				if (!feature || (filter && !matches(filter, { zoom, feature }))) continue;
+				out.push({
+					...feature,
+					properties: { ...feature.properties },
+					layer,
+					source: layer.source,
+					state: s.states.get(feature.id!) ?? {},
+				});
+			}
 		}
 		return out;
 	}

@@ -851,6 +851,14 @@ export class Globe {
 		tiles.setOver(this.overlays);
 		this.told();
 	}
+	/** 足した層の、物ごとの色だけを替える（形は渡し直さない）。colors＝番号の順に、塗りと線の色を 2 つずつ（赤が下の桁の RGBA）。null＝元の色 */
+	paintSheet(id: string, colors: Uint32Array | null): void {
+		if (this.dead || !this.sheets.has(id)) return;
+		const tiles = this.sites.get("earth")!.tiles!;
+		tiles.setDye(id, colors);
+		tiles.setOver(this.overlays);
+		this.wake();
+	}
 	private get veils(): Veil | undefined {
 		const all = [...(this.overlays_ ? [this.swarm_?.veil, ...[...this.extras].map((e) => e.veil)] : []), this.veil_].filter((v) => !!v);
 		if (all.length < 2) return all[0];

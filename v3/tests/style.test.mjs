@@ -2,7 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fromStyle } from "../drop/style.ts";
-import { Rule, shapesOf, wrap } from "../src/sheet.ts";
+import { Rule, shapesOf } from "../src/sheet.ts";
+import { wrap } from "../src/wrap.ts";
 
 const road = { type: 2, id: 1, properties: { class: "major", name: "国道1号", "name:latin": "Route 1" } };
 test("新しい式と古い書き方の、どちらも読む", () => {

@@ -153,6 +153,7 @@ const OPS: Record<string, Op> = {
 	e: () => Math.E,
 	concat: (a, x) => a.map((e) => text(x(e))).join(""),
 	"to-string": ([a], x) => text(x(a)),
+	image: ([a], x) => x(a),
 	upcase: ([a], x) => text(x(a)).toUpperCase(),
 	downcase: ([a], x) => text(x(a)).toLowerCase(),
 	"to-number": (a, x) => {

@@ -82,11 +82,14 @@ export interface Item {
 	rank: number;
 	color: string | null;
 	look?: Look;
+	/** 頁が足した層の、渡した並びでの番号 */ index?: number;
 	box: [number, number, number, number];
 }
 
 /** 地物が自分で持つ色（GeoJSON の simplestyle。KML の Style も、geopbf が同じ名前の属性にする）。v2 と同じ名前を読む */
 export const STYLES = ["fill", "fill-opacity", "stroke", "stroke-opacity", "stroke-width", "marker-color"] as const;
+/** 開いたファイルと足した層から読む属性。@i＝足した層の、渡した並びでの番号 */
+export const KEYS: readonly string[] = [...STYLES, "@i"];
 export interface Look {
 	fill: string;
 	alpha: number;
@@ -94,6 +97,20 @@ export interface Look {
 	lineAlpha: number;
 	width: number;
 	dot: string;
+}
+/** 番号 → 塗りと線の色（2 つずつ・赤が下の桁の RGBA）。形を渡し直さずに、色だけを替える */
+export type Dye = Uint32Array;
+const hue = (v: number): string => `rgb(${v & 255},${(v >> 8) & 255},${(v >> 16) & 255})`;
+/** 色を替えた物。塗りも線も透けていれば null */
+export function dyed(it: Item, dye: Dye): Item | null {
+	const i = it.index;
+	if (i === undefined || 2 * i + 1 >= dye.length) return it;
+	const a = dye[2 * i],
+		b = dye[2 * i + 1],
+		alpha = (a >>> 24) / 255,
+		lineAlpha = (b >>> 24) / 255;
+	if (!alpha && !lineAlpha) return null;
+	return { ...it, look: { fill: hue(a), alpha, line: hue(b), lineAlpha, width: lineAlpha ? (it.look?.width ?? 1.2) : 0, dot: hue(a) } };
 }
 /** 押した所の地物。shapes＝選んだ印に描く形（点は多くても数千に間引く） */
 export interface Feature {
@@ -355,7 +372,17 @@ export function items(shapes: Shape[], style: OverlayStyle, own = false): Item[]
 			}
 			return q;
 		});
-		return { type, ll: one ? null : ll, xy: one ? xy : null, face, rank, color, look: own ? lookOf(props) : undefined, box };
+		return {
+			type,
+			ll: one ? null : ll,
+			xy: one ? xy : null,
+			face,
+			rank,
+			color,
+			look: own ? lookOf(props) : undefined,
+			index: props["@i"] as number | undefined,
+			box,
+		};
 	});
 }
 /** 経緯度 → 段 order のタイルの中の位置（0〜1）。別の面の点は、縁の外へまっすぐ延ばした所 */
@@ -631,6 +658,7 @@ class Reader {
 const bytesOf = async (b: Blob): Promise<Uint8Array> => new Uint8Array(await b.arrayBuffer());
 /** 頁で開いたファイルの読み手。引いた所は間引いた全部、寄った所は升ごと */
 class LocalReader extends Reader {
+	dye: Dye | null = null;
 	private l: Local;
 	private at: Map<string, [number, number, number]>;
 	private steps: number[];
@@ -641,7 +669,7 @@ class LocalReader extends Reader {
 		this.steps = [...new Set([...this.at.keys()].filter((k) => k !== "all").map((k) => +k.split("/")[0]))];
 	}
 	private async open(b: Uint8Array): Promise<Item[]> {
-		return items(readGeoPBF(b, this.style.by ? [...STYLES, this.style.by] : STYLES), this.style, true);
+		return items(readGeoPBF(b, this.style.by ? [...KEYS, this.style.by] : KEYS), this.style, true);
 	}
 	/** その絵に掛かり得る、寄った時の中身の並び */
 	private keys(order: number, npix: number): string[] {
@@ -667,15 +695,15 @@ class LocalReader extends Reader {
 		return buildGeoPBF(l.head!, await bytesOf(l.body.slice(from, to)));
 	}
 	async around(order: number, npix: number): Promise<{ list: Item[]; lost: boolean }> {
-		const { l } = this,
+		const { l, dye } = this,
 			level = l.levels.find((v) => order <= v.upTo);
 		let got: Item[][];
 		if (level) got = [await this.kept.get("level" + level.upTo, async () => this.open(await bytesOf(level.file)))];
 		else got = await Promise.all(this.keys(order, npix).map((k) => this.kept.get(k, async () => this.open(await this.part(k)))));
 		return {
 			list: got
-				.flat()
-				.filter((i) => i.color)
+				.flatMap((l) => (dye ? l.map((i) => dyed(i, dye)) : l))
+				.filter((i): i is Item => !!i?.color)
 				.sort((a, b) => a.rank - b.rank),
 			lost: false,
 		};
@@ -801,6 +829,11 @@ export class Overlays {
 	setSheet(id: string, l: Local | null): void {
 		if (l) this.sheets.set(id, new LocalReader(l));
 		else this.sheets.delete(id);
+	}
+	/** 足した層の色だけを替える（層を入れ替えるまで続く） */
+	setDye(id: string, dye: Dye | null): void {
+		const r = this.sheets.get(id);
+		if (r) r.dye = dye;
 	}
 	/** メルカトルのタイル（1 つだけ・開いたファイルの下に敷く）。読み手は使う時だけ読み込む */
 	setMercator(m: Mercator | null): void {

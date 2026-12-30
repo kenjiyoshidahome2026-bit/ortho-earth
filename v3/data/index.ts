@@ -10,7 +10,7 @@ import type { LonLat } from "../src/math.ts";
 import type { Feature, Local } from "../src/overlay.ts";
 import { evaluate, parseColor } from "../maplibre/expr.ts";
 import type { Feature as GeoFeature } from "../maplibre/expr.ts";
-import { bake, inside, pieces, prisms, rgba, ringsOf, rows, sheet } from "./bake.ts";
+import { bake, dyes, inside, pieces, prisms, rgba, ringsOf, rows, sheet } from "./bake.ts";
 import type { Accessors, Baked, Piece } from "./bake.ts";
 import { KINDS, binPoints, cellsToGeoJSON, resForZoom } from "./cells.ts";
 import type { CellKind, CellRes, CellWeight, PointSrc } from "./cells.ts";
@@ -58,6 +58,10 @@ export interface Layer {
 export interface DataLayer extends Layer {
 	setData(data: unknown): Promise<unknown>;
 	setProps(o: DataOptions): Promise<unknown>;
+}
+export interface ShapeLayer extends DataLayer {
+	/** 地面に貼った面と線の、色だけを替える（形を焼き直さないので速い。立てた物と点は、作り直す） */
+	setColors(o: Pick<DataOptions, "getFillColor" | "getLineColor">): Promise<unknown>;
 }
 export interface StrokeLayer extends DataLayer {
 	setFilter(range: [number, number] | null): StrokeLayer;
@@ -127,7 +131,7 @@ const BIG = 1.5e6;
 const REACH = 400000;
 
 /** 地面に貼るか、立てる層の、置く・外す・選ぶ */
-class Ground {
+export class Ground {
 	private globe: Globe;
 	private id: string;
 	private propsOf: (i: number) => Record<string, unknown>;
@@ -196,13 +200,26 @@ class Ground {
 		});
 		this.centers = groups.map((g) => g.center);
 		this.local = local;
-		globe.setSheet(id, this.on ? local : null, this.propsOf);
+		this.dye = null;
+		this.lay();
+	}
+	/** 色だけを替える。立てた物が在れば false＝作り直しが要る */
+	paint(colors: Uint32Array): boolean {
+		if (this.laid.up.length) return false;
+		this.dye = colors;
+		if (this.on && this.local) this.globe.paintSheet(this.id, colors);
+		return true;
+	}
+	private dye: Uint32Array | null = null;
+	private lay(): void {
+		this.globe.setSheet(this.id, this.on ? this.local : null, this.propsOf);
+		if (this.on && this.local && this.dye) this.globe.paintSheet(this.id, this.dye);
 	}
 	private centers: ReturnType<typeof ecef>[] = [];
 	show(on: boolean): void {
 		if (on === this.on) return;
 		this.on = on;
-		this.globe.setSheet(this.id, on ? this.local : null, this.propsOf);
+		this.lay();
 		this.solids.forEach((s, i) => s.move(on ? { center: this.centers[i] } : null));
 	}
 	/** 立てた物：屋根か壁が画面の点に掛かる中で、一番手前 */
@@ -303,7 +320,7 @@ function make(globe: Globe) {
 
 	function addData(data: unknown, options: DataOptions & { kind: "trips" }): TripsLayer;
 	function addData(data: unknown, options?: DataOptions & { kind?: "points" | "arcs" }): StrokeLayer;
-	function addData(data: unknown, options: DataOptions & { kind: "polygons" | "paths" | "columns" }): DataLayer;
+	function addData(data: unknown, options: DataOptions & { kind: "polygons" | "paths" | "columns" }): ShapeLayer;
 	function addData(data: unknown, options: DataOptions): Layer;
 	function addData(data: unknown, options: DataOptions = {}): Layer {
 		const { kind = "points" } = options,
@@ -328,7 +345,7 @@ function make(globe: Globe) {
 			o = options;
 		const g = new Ground(globe, id, (i) => propsIn(o.getProperties, list[i], i)),
 			put = (): Promise<void> => g.set(pieces(kind as "polygons" | "paths" | "columns", list, o)),
-			l: DataLayer = {
+			l: ShapeLayer = {
 				id,
 				kind,
 				get n() {
@@ -346,6 +363,11 @@ function make(globe: Globe) {
 				setProps(p) {
 					o = { ...o, ...p };
 					return (l.ready = put());
+				},
+				async setColors(p) {
+					o = { ...o, ...p };
+					await l.ready;
+					if (!g.paint(dyes(list, o, kind === "paths"))) await (l.ready = put());
 				},
 				async pick(x, y, r = 5) {
 					const f = g.pick(x, y, r);
