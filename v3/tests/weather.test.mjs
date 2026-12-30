@@ -19,6 +19,20 @@ test("GIBS の色を温度に戻す：表の色・灰色の 2 つの意味・混
 	assert.ok(Number.isNaN(one([10, 10, 10, 0])[0]));
 	assert.throws(() => paletteOf("<ColorMaps/>"));
 });
+test("とても高い雲の芯：灰色が何画素も続いても、まわりが冷たい色なら、中ほどまで冷たい", () => {
+	const read = paletteOf(tableXml),
+		w = 15,
+		draw = (rim, sea) =>
+			px(
+				Array.from({ length: w * w }, (_, i) => {
+					const d = Math.max(Math.abs((i % w) - 7), Math.abs(Math.floor(i / w) - 7));
+					return d < 4 ? [102, 102, 102] : d === 4 ? rim : sea;
+				}),
+			),
+		mid = 7 * w + 7;
+	near(read(draw([90, 0, 0], [0, 255, 255]), w, w)[mid], -73, 1, "the core of a deep cloud");
+	near(read(draw([0, 255, 255], [90, 0, 0]), w, w)[mid], 56 - (102 / 197) * 56, 1, "warm sea ringed by thin cloud");
+});
 test("1 画素だけの飛び抜けた温度は、まわりに合わせる", () => {
 	const t = new Float32Array(25).fill(10);
 	t[12] = -70;
