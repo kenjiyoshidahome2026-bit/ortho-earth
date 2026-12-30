@@ -235,7 +235,7 @@ await data.addH3(points, { res: 7, extrude: { height: ["*", ["get", "count"], 10
 - **画像のタイルを重ねる**（`data/pictures.ts`）：`const p = pictures(globe); p.add("flood", m, { opacity: 0.6 })`。`p.set`・`p.order`・`p.remove` で、濃さ・入り切り・順を替える。`m` は `src/mercator.ts` の `Mercator`。`globe.setMercator` と同じ席を使うので、頁で両方は使わない。濃さを替えると、地面の絵を作り直す。
 - 建物を隠すのは `globe.setBuildings(false)`、字の上に自分で描くのは `globe.addDrawing({ draw, hit, step })`（いくつでも足せる）。
 - **たくさんの面の色を替える**：`polygons` と `paths` の層の `l.setColors({ getFillColor, getLineColor })` は、番号ごとの色の表だけを worker に渡し、地面の絵を描き直す（V2 の `map.paintTable` に当たる）。新しい絵ができるまで、前の色が残る。立てた物は作り直す。自分で色の表を作るなら `globe.paintSheet(id, Uint32Array)`。
-- **切り抜く**（`globe.setCut`・`data/cut.ts`）：多角形（64 点まで）の内側だけを残すか、内側を消す。地面・道・建物・木・電線・模型・地名に効き、点群と頁が足した層には効かない。切っている間、太陽の影は出さない。切った画素を捨てる描き方は、初めて切る時に組む＝使わない人の負荷は無い。`await cutOut(globe, { box: { center, size: [500, 500] } })` は、箱の形にして切り口に土の壁を付ける。戻り値を呼ぶと元に戻る。
+- **切り抜く**（`globe.setCut`・`data/cut.ts`）：多角形（64 点まで）の内側だけを残すか、内側を消す。面の列（`planes`・16 まで）でも切れ、切り口に線を引ける（`edge`）。配列で渡せば 8 つまで重ねられる。`ground: false` なら模型だけを切る。地面・道・建物・木・電線・模型・地名に効き、点群と頁が足した層には効かない。切っている間、太陽の影は出さない。切った画素を捨てる描き方は、初めて切る時に組む＝使わない人の負荷は無い。`await cutOut(globe, { box: { center, size: [500, 500] } })` は、箱の形にして切り口に土の壁を付ける。戻り値を呼ぶと元に戻る。
 - **地球を透かす**（`data/clear.ts`）：`const c = seeThrough(globe, 0.7)`。地面の絵を暗い色へ寄せ、地下に置いた点や弧（`altitude: "absolute"` で高さを負に）を見せる。`c.set(0.3)`・`c.remove()`。
 - 自分の種類は `data.kinds.set(名前, (globe, data, options) => layer)`。GPU で描くなら `globe.addExtra({ veil, hit })`、地面に貼るなら `globe.setSheet`。
 
@@ -308,7 +308,7 @@ export default defineConfig({ plugins: [v3Part()], optimizeDeps: { include: CESI
 - 地図は、頁が `imageryLayer` を足すまで青い球だけ。太陽・月のほかの星は出さない。
 - 粒（`ParticleSystem`）は、動きを Cesium が計算し、V3 は字と同じ画面に描く（`cesium/sparks.ts`）。山や建物の後ろでも隠れない。
 - 仕上げの段（`scene.postProcessStages`）：にじみ・被写界深度・縁取り・レンズフレア・白黒・明るさ・暗視を、V2 と同じ式で掛ける（`cesium/stages.ts`）。字と印には掛からない。FXAA は、V3 が 4 倍の標本で縁を均しているので掛けない。
-- まだ描かない物（1 度だけ警告して、先へ進む）：立体の雲・GLSL で書いた仕上げの段と環境遮蔽・平面や 2 つ以上の多角形での切り抜き・分類・3D Tiles の独自の shader。`sampleHeight` は 3D Tiles には当たらない。
+- まだ描かない物（1 度だけ警告して、先へ進む）：立体の雲・GLSL で書いた仕上げの段と環境遮蔽・色を替えた模型の切り抜き・分類・3D Tiles の独自の shader。`sampleHeight` は 3D Tiles には当たらない。
 - 公式例での確かめ：`tests/csexamples/`（CI では走らせない）。検定は `node tests/cesium.mjs`。
 
 ## MapLibre 風の口（`maplibre/`・オプション）

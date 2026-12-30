@@ -293,6 +293,71 @@ try {
 			viewer.scene.primitives.remove(set);
 		});
 	});
+	await step("clip", async () => {
+		await page.evaluate(async ([lon, lat]) => {
+			window.set = viewer.scene.primitives.add(await Cesium.Cesium3DTileset.fromUrl("/cesium-test/tileset.json"));
+			viewer.scene.globe.clippingPolygons = new Cesium.ClippingPolygonCollection({
+				polygons: [-0.01, 0.01].map(
+					(d) =>
+						new Cesium.ClippingPolygon({
+							positions: Cesium.Cartesian3.fromDegreesArray(
+								[-1, -1, 1, -1, 1, 1, -1, 1].map((v, i) => (i % 2 ? lat + v * 0.003 : lon + d + v * 0.003)),
+							),
+						}),
+				),
+			});
+		}, HERE);
+		const at = [-0.01, 0, 0.01].map((d) => [HERE[0] + d, HERE[1]]);
+		await above(4000);
+		const px = await page.evaluate(
+				(at) =>
+					at.map(([lon, lat]) => {
+						const p = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, Cesium.Cartesian3.fromDegrees(lon, lat));
+						return [p.x, p.y + 40];
+					}),
+				at,
+			),
+			blue = ([r, g, b]) => r < 20 && g < 20 && b > 100;
+		let got;
+		for (let i = 0; i < 12; i++) {
+			got = (await colors("clip-holes", ...px)).map(blue);
+			if (!got[0]) break;
+		}
+		assert.deepEqual(got, [false, true, false], "two holes, and the ground between them");
+		await page.evaluate(() => {
+			viewer.scene.globe.clippingPolygons = undefined;
+			set.clippingPlanes = new Cesium.ClippingPlaneCollection({
+				planes: [new Cesium.ClippingPlane(new Cesium.Cartesian3(0, 0, -1), -1e5)],
+			});
+		});
+		const cut = () => page.evaluate(() => viewer.orthoMap.globe.cut);
+		await until(() => viewer.orthoMap.globe.cut?.[0].planes, "the planes were not told");
+		const [c] = await cut();
+		assert.deepEqual([c.ground, c.models], [false, true]);
+		// 西の半分を消し、切り口に緑の線を引く
+		const white = (l) => l.filter(([r, g, b]) => r > 120 && g > 120 && b > 120).length,
+			row = Array.from({ length: 81 }, (_, i) => [280 + i, 240]);
+		await page.evaluate(([lon]) => {
+			const a = (lon * Math.PI) / 180;
+			viewer.orthoMap.globe.setCut({
+				planes: [[-Math.sin(a), Math.cos(a), 0, 0]],
+				edge: { width: 3, color: [0, 1, 0] },
+				ground: false,
+			});
+		}, HERE);
+		const half = await colors("clip-models", ...row);
+		assert.equal(white(half.slice(0, 38)), 0, "nothing left in the west");
+		assert.ok(white(half.slice(44)) > 3, "the east stays");
+		assert.ok(
+			half.slice(38, 46).some(([r, g, b]) => g > 200 && r < 60 && b < 60),
+			"a line along the section",
+		);
+		await page.evaluate(() => {
+			viewer.orthoMap.globe.setCut(null);
+			viewer.scene.primitives.remove(set);
+		});
+		await until(() => !viewer.orthoMap.globe.cut, "the cut stays");
+	});
 	await step("destroy", async () => {
 		await page.evaluate(() => viewer.destroy());
 		assert.equal(await page.evaluate(() => document.querySelectorAll(".ortho-earth-v3").length), 0);

@@ -447,13 +447,13 @@ export class Globe {
 		this.sites.get("earth")!.tiles!.standing = on;
 		this.told();
 	}
-	private cut_: { spec: Cut; shape: CutShape } | null = null;
+	private cut_: { spec: Cut | Cut[]; shape: CutShape } | null = null;
 	/** 切り抜き（地球だけ・平らな世界地図では効かない） */
-	get cut(): Cut | null {
+	get cut(): Cut | Cut[] | null {
 		return this.cut_?.spec ?? null;
 	}
-	/** 地図を切り抜く：多角形の内側だけを残すか、内側を消す。地面・道・建物・木・模型・地名に効く。点群と、頁が足した層には効かない。切っている間、太陽の影は出さない。null＝やめる */
-	setCut(c: Cut | null): void {
+	/** 地図を切り抜く：多角形の内側だけを残すか、内側を消す（面で切ることも、いくつか重ねることもできる）。地面・道・建物・木・模型・地名に効く。点群と、頁が足した層には効かない。切っている間、太陽の影は出さない。null＝やめる */
+	setCut(c: Cut | Cut[] | null): void {
 		if (c === this.cut) return;
 		this.cut_ = c && { spec: c, shape: new CutShape(c) };
 		if (c) this.gpu.openCut();

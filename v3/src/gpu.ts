@@ -712,8 +712,8 @@ export class Gpu {
 		this.makeCut = () => {
 			if (cutted) return;
 			cutted = true;
-			const make = { ...makers(cutting), sky: pipe(SKY_CUT, [frameLayout], [], false) },
-				model = modelPipe(cutting(MODEL)),
+			const make = { ...makers((c) => cutting(c)), sky: pipe(SKY_CUT, [frameLayout], [], false) },
+				model = modelPipe(cutting(MODEL, true)),
 				all = async (n: Samples) => {
 					const [pipes, m] = await Promise.all([set(n, make), model(n)]);
 					return { ...pipes, model: m };
@@ -1612,7 +1612,7 @@ export class Gpu {
 		this.load = 0;
 		this.aimSun(eye, s);
 		this.writeFrame(eye, s, this.sun.size === SHADOW.fine ? 2 : +(n > 1));
-		if (s.cut) device.queue.writeBuffer(this.cutter, 0, s.cut.pack(eye.pos));
+		if (s.cut) device.queue.writeBuffer(this.cutter, 0, s.cut.pack(eye.pos, 1 / eye.focal));
 		const off = this.place(eye, s);
 		const ground = s.ground.map((g) => g.mesh),
 			all: Drawable[] = [...ground, ...s.buildings, ...s.props, ...s.models.map((m) => m.mesh), ...s.specks.map((k) => k.mesh)],
@@ -1620,7 +1620,7 @@ export class Gpu {
 			tail = dots - s.models.length;
 		const { color } = this.targets,
 			cut = s.cut ? this.cutPipes : null,
-			pipes = cut ? cut[n] : this.pipes[n],
+			pipes = cut && s.cut!.ground ? cut[n] : this.pipes[n],
 			last = out.createView(),
 			night = s.sunlit * (1 - smoothstep(-0.139, 0.035, dot(eye.ground, s.light))),
 			finish = s.finish?.wanted(night) ? s.finish : null; // 太陽の高さ +2 度〜−8 度（sin）

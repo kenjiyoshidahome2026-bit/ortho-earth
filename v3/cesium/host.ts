@@ -4,7 +4,8 @@ import { addProtocol, Map as Base } from "../maplibre/index.ts";
 import type { LngLatLike, MapOptions, ProtocolHandler, SourceSpec, StyleDoc } from "../maplibre/index.ts";
 import type { Globe, Sources } from "../src/globe.ts";
 import { rayAt } from "../src/camera.ts";
-import { CUT_POINTS } from "../src/cut.ts";
+import { CUT_PARTS, CUT_PLANES, CUT_POINTS } from "../src/cut.ts";
+import type { Cut } from "../src/cut.ts";
 import { along, ecef, len, sub, toLonLat, unit } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
 import { Shelf, place } from "./solids.ts";
@@ -50,8 +51,11 @@ export interface Hit {
 	id: string;
 }
 interface Clip {
-	polygon?: [number, number][][];
+	/** 輪の列（縦の筒で切る） */ polygon?: [number, number][][];
 	inverse?: boolean;
+	/** 面の列（地球の中心からの座標） */ ecef?: [number, number, number, number][];
+	targets?: string[];
+	edge?: false | { width: number; color: V3 };
 }
 class Clock {
 	private of: () => Globe;
@@ -277,15 +281,21 @@ export class Host extends Base {
 	setMeshOverGround(on: boolean): void {
 		this.core.setAhead(on);
 	}
-	/** 縦の筒で切る多角形 1 つだけ。面で切る物は、まだ無い */
 	setClipping(spec: false | Clip | Clip[]): void {
-		const l = spec ? [spec].flat() : [],
-			[c] = l;
-		if (l.length > 1 || (c && (c.polygon?.length !== 1 || c.polygon[0].length > CUT_POINTS))) {
-			this.say("clipping by planes or by several polygons");
+		const cuts = (spec ? [spec].flat() : []).flatMap((c): Cut[] => {
+			const on = { models: !c.targets || c.targets.includes("models"), ground: !c.targets || c.targets.includes("terrain") };
+			if (c.ecef) return [{ ...on, planes: c.ecef.slice(0, CUT_PLANES), edge: c.edge || undefined }];
+			return (c.polygon ?? []).map((polygon) => ({ ...on, polygon, keep: c.inverse ? "inside" : "outside" }));
+		});
+		if (
+			cuts.some((c) => (c.polygon?.length ?? 0) > CUT_POINTS) ||
+			cuts.length > CUT_PARTS ||
+			cuts.filter((c) => c.keep === "inside").length > 1
+		) {
+			this.say("clipping by so many planes or polygons");
 			return this.core.setCut(null);
 		}
-		this.core.setCut(c ? { polygon: c.polygon![0], keep: c.inverse ? "inside" : "outside" } : null);
+		this.core.setCut(cuts.length ? cuts : null);
 	}
 	private stages: Promise<Stages> | null = null;
 	private chain: Stage[] = [];
