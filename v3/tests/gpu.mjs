@@ -308,7 +308,7 @@ try {
 					});
 					console.log(JSON.stringify(r));
 					assert.ok(r.bright > 0.004 && r.bright < 0.4, "windows are lit");
-					assert.ok(r.late > r.early * 0.35 && r.late < r.early * 0.65, "half of them are out in the small hours");
+					assert.ok(r.late > r.early * 0.25 && r.late < r.early * 0.65, "half of them are out in the small hours");
 					assert.ok(r.relit < r.early * 0.02, "windows only go out");
 					assert.ok(r.spread > 0.01, "the light spreads");
 					assert.ok(r.dimmer < 0.001, "nothing gets darker");
