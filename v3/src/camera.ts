@@ -67,6 +67,10 @@ export class Camera {
 	flat = 0;
 	/** 望遠の倍率：大きいほど遠くから見る＝真上から見た建物が外へ倒れない。見えている広さは変わらない（紙に刷る時） */
 	lens = 1;
+	/** 縦の画角（rad） */
+	fov = FOV;
+	/** 視線のまわりの傾き（rad・上向きが右へ倒れるのが正）。頁のプログラムが look で決めた時だけ 0 でない */
+	roll = 0;
 	constructor(view: View, maxPitch = MAX_PITCH) {
 		this.maxPitch = maxPitch;
 		this.view = this.fix(view);
@@ -98,7 +102,7 @@ export class Camera {
 		if (this.free) return this.free;
 		const { lon, lat, zoom, pitch, bearing } = this.view,
 			{ e, n, u } = frameAt(lon, lat);
-		const focal = (this.h / 2 / Math.tan(FOV / 2)) * this.lens,
+		const focal = (this.h / 2 / Math.tan(this.fov / 2)) * this.lens,
 			dist = metersPerPixel(zoom) * focal;
 		const b = bearing * D2R,
 			p = pitch * D2R;
@@ -106,11 +110,14 @@ export class Camera {
 		const back = along([u[0] * Math.cos(p), u[1] * Math.cos(p), u[2] * Math.cos(p)], ahead, -Math.sin(p));
 		const pos = along(ecef(lon, lat, this.height), back, dist),
 			fwd: V3 = [-back[0], -back[1], -back[2]];
-		const right = cross(ahead, u);
+		const level = cross(ahead, u),
+			above = cross(level, fwd),
+			c = Math.cos(this.roll),
+			s = Math.sin(this.roll);
 		return {
 			pos,
-			right,
-			up: cross(right, fwd),
+			right: this.roll ? along([level[0] * c, level[1] * c, level[2] * c], above, -s) : level,
+			up: this.roll ? along([above[0] * c, above[1] * c, above[2] * c], level, s) : above,
 			fwd,
 			ground: u,
 			dist,
@@ -124,11 +131,13 @@ export class Camera {
 	/** 注視点を動かさずに、目の位置と向きから視点を付け直す（注視点の高さが変わる時） */
 	aimAt(p: V3): void {
 		const eye = this.eye(),
+			roll = this.roll,
 			[lon, lat, h] = toLonLat(p),
 			{ e, n, u } = frameAt(lon, lat);
 		const back = unit(sub(eye.pos, p)),
 			dist = len(sub(eye.pos, p));
-		const flat: V3 = along(eye.up, eye.fwd, 1); // 真上からでも向きが決まる（上向きと前向きの和の水平成分）
+		const above = along(eye.up.map((v) => v * Math.cos(roll)) as V3, eye.right, -Math.sin(roll)),
+			flat: V3 = along(above, eye.fwd, 1); // 真上からでも向きが決まる（上向きと前向きの和の水平成分）
 		this.height = h;
 		this.view = this.fix({
 			lon,

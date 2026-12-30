@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 
 /** 順＝軽い物から。build＝組み立てた頁が要る */
-const ALL = ["part", "maplibre", "themes", "data", "style", "relief", "film", "edit", "kit", "save", "gpu", "drop"],
+const ALL = ["part", "maplibre", "cesium", "themes", "data", "style", "relief", "film", "edit", "kit", "save", "gpu", "drop"],
 	EXTRA = ["japan"],
 	BUILT = new Set(["save"]);
 const asked = process.argv

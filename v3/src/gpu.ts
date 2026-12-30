@@ -21,6 +21,7 @@ import { DOT_STRIDE, writeDot } from "./space.ts";
 import {
 	CLOUD,
 	MODEL,
+	MODEL_THIN,
 	BALL,
 	BALL_CELLS,
 	BUILDING,
@@ -88,7 +89,7 @@ export interface ModelMesh extends Drawable {
 	/** 形を変えた回数（影を作り直す印） */ bent: number;
 	vertices: GPUBuffer;
 	indices: GPUBuffer;
-	parts: { first: number; count: number; group: GPUBindGroup }[];
+	parts: { first: number; count: number; thin: boolean; group: GPUBindGroup }[];
 }
 /** 点の集まり（1 点 16 byte：真ん中からの差 float32×3・色 unorm8×4）。gap＝点の間隔（m） */
 export interface PointMesh extends Drawable {
@@ -246,6 +247,8 @@ export class Gpu {
 	private pointPipes: Record<Samples, GPURenderPipeline> | null = null;
 	private makePoints: () => void;
 	private modelPipes: Record<Samples, GPURenderPipeline> | null = null;
+	/** 透ける所の描き方（在る模型を初めて置いた時に組む） */ private thinPipes: Record<Samples, GPURenderPipeline> | null = null;
+	private makeThin!: () => void;
 	/** 切り抜く時の描き方（初めて切り抜く時に組む） */ private cutPipes: Record<Samples, Pipes & { model: GPURenderPipeline }> | null =
 		null;
 	private makeCut: () => void;
@@ -333,6 +336,7 @@ export class Gpu {
 			topology: GPUPrimitiveTopology = over ? "triangle-strip" : "triangle-list",
 			add = false,
 			/** 描いてある色に掛ける */ times = false,
+			/** 裏も描く */ both = false,
 		) => {
 			const module = device.createShaderModule({ code });
 			return (count: Samples) =>
@@ -365,7 +369,7 @@ export class Gpu {
 					// 地面も裏を捨てる：地球の向こう側の細かいタイルが、まだ届かない所の下敷きより先に画素を取り、内側から透けて見えるのを防ぐ
 					primitive: {
 						topology,
-						cullMode: topology === "triangle-list" && (over || stencil) ? "back" : "none",
+						cullMode: !both && topology === "triangle-list" && (over || stencil) ? "back" : "none",
 						frontFace: over && !stencil ? "cw" : "ccw",
 					},
 					multisample: { count },
@@ -603,7 +607,7 @@ export class Gpu {
 				{ binding: 1, visibility: 2, sampler: {} },
 			],
 		}));
-		const modelPipe = (code: string) =>
+		const modelPipe = (code: string, thin = false) =>
 			pipe(
 				code,
 				[frameLayout, modelLayout],
@@ -619,8 +623,24 @@ export class Gpu {
 					},
 					{ arrayStride: 32, stepMode: "instance", attributes: [vec4(4), vec4(5, 16)] },
 				],
-				true,
+				!thin,
+				thin,
+				undefined,
+				"triangle-list",
+				false,
+				false,
+				thin,
 			);
+		let thinning = false;
+		this.makeThin = () => {
+			if (thinning) return;
+			thinning = true;
+			const make = modelPipe(MODEL_THIN, true);
+			void Promise.all([make(1), make(4)]).then(([one, four]) => {
+				this.thinPipes = { 1: one, 4: four };
+				this.changed();
+			});
+		};
 		let making: Promise<void> | null = null;
 		this.makeModels = () =>
 			(making ??= (async () => {
@@ -1139,6 +1159,7 @@ export class Gpu {
 		return this.makeModels();
 	}
 	addModel(center: V3, m: Model): ModelMesh {
+		if (m.parts.some((p) => p.thin)) this.makeThin();
 		const vertices = this.buffer(m.vertices, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST),
 			indices = this.buffer(m.indices, GPUBufferUsage.INDEX),
 			enc = this.device.createCommandEncoder();
@@ -1158,13 +1179,13 @@ export class Gpu {
 				],
 			});
 		const bytes = vertices.size + indices.size + pics.reduce((s, t) => s + (t.width * t.height * 16) / 3, 0);
-		for (const im of m.images) im.close();
+		if (!m.keep) for (const im of m.images) im.close();
 		return {
 			bent: 0,
 			center,
 			vertices,
 			indices,
-			parts: m.parts.map((p) => ({ first: p.first, count: p.count, group: group(pics[p.image] ?? this.white) })),
+			parts: m.parts.map((p) => ({ first: p.first, count: p.count, thin: !!p.thin, group: group(pics[p.image] ?? this.white) })),
 			bytes,
 			destroy() {
 				vertices.destroy();
@@ -1598,6 +1619,7 @@ export class Gpu {
 				p.setVertexBuffer(0, m.vertices);
 				p.setIndexBuffer(m.indices, "uint32");
 				for (const q of m.parts) {
+					if (q.thin) continue;
 					p.setBindGroup(1, q.group);
 					p.drawIndexed(q.count, 1, q.first, 0, tail + i);
 				}
@@ -1714,6 +1736,22 @@ export class Gpu {
 				p.setVertexBuffer(1, this.offsets, (props + i) * 32, 32);
 				p.draw(4, d.wires.size / WIRE_STRIDE);
 			});
+		}
+		// 透ける模型：遠い物から
+		const thin = this.thinPipes && s.models.map((m, i) => ({ ...m, i })).filter(({ mesh }) => mesh.parts.some((q) => q.thin));
+		if (thin?.length) {
+			const far = (m: Posed): number => dot(eye.fwd, sub(m.center ?? m.mesh.center, eye.pos));
+			p.setPipeline(this.thinPipes![n]);
+			p.setVertexBuffer(1, this.offsets);
+			for (const { mesh: m, i } of thin.sort((a, b) => far(b) - far(a))) {
+				p.setVertexBuffer(0, m.vertices);
+				p.setIndexBuffer(m.indices, "uint32");
+				for (const q of m.parts) {
+					if (!q.thin) continue;
+					p.setBindGroup(1, q.group);
+					p.drawIndexed(q.count, 1, q.first, 0, tail + i);
+				}
+			}
 		}
 		s.veil?.draw(p, n);
 		p.end();

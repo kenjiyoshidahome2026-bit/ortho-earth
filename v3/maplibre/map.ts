@@ -63,6 +63,7 @@ export interface MapOptions extends CameraOptions {
 	/** MapLibre の style（URL か物）。無い時と、GeoJSON の源だけの時は、下に V3 の地図を描く */ style?: string | StyleDoc;
 	/** v3 のデータの源と地名の言語 */ sources?: Sources;
 	lang?: string;
+	/** 太陽と月の他の天体も出す（既定 true） */ planets?: boolean;
 	/** false＝画面に出さない（検定） */ present?: boolean;
 }
 export type MapImage =
@@ -279,6 +280,7 @@ export class Map {
 				lang: o.lang,
 				present: o.present,
 				graticule: false,
+				planets: o.planets,
 			});
 			if (this.gone) {
 				globe.destroy();

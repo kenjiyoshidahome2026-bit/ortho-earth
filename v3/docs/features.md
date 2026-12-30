@@ -258,6 +258,21 @@ const globe = await openPage({ target: document.getElementById("globe"), view: {
 - V3 のプログラムは、使う頁ごとに束ねる。頁の間で 1 つを分け合う仕組み（v2 の共有エンジン）は、まだ無い。
 - 見本は `part/example/`。検定は `npm run test:part`（開発の時と、別のパスへ組み立てた時の両方で開く）。
 
+## Cesium の口（`cesium/`・オプション）
+
+`import * as Cesium from "ortho-earth-v3/cesium"` で、CesiumJS の形のまま書ける。API は npm の `@ortho-earth/cesium`（V2 と同じ物）で、下の地図だけを V3 に替える（`package.json` が `@ortho-earth/globe` を `cesium/globe/` へ向ける）。大きいので、使う頁だけが読む。
+
+```js
+// vite.config.js
+import { CESIUM, v3Part } from "../../v3/part/vite.mjs";
+export default defineConfig({ plugins: [v3Part()], optimizeDeps: { include: CESIUM } });
+```
+
+- 在る物：視点（傾きと高さをそのまま＝`globe.look`）・点・字・絵・線・面・箱・筒・球・壁・模型（動きも）・CZML・KML・GeoJSON・3D Tiles（色分けと札も。いくつも同時に）・I3S・模型に当てる計測（`sampleHeight`・`pickPosition` など）・多角形 1 つでの切り抜き・地球を透かす。
+- 地図は、頁が `imageryLayer` を足すまで青い球だけ。太陽・月のほかの星は出さない。
+- まだ描かない物（1 度だけ警告して、先へ進む）：粒子と雲・仕上げの効果（post process）・平面や 2 つ以上の多角形での切り抜き・分類・3D Tiles の独自の shader。`sampleHeight` は 3D Tiles には当たらない。
+- 公式例での確かめ：`tests/csexamples/`（CI では走らせない）。検定は `node tests/cesium.mjs`。
+
 ## MapLibre 風の口（`maplibre/`・オプション）
 
 `import * as maplibregl from "./maplibre/index.ts"` で、MapLibre GL JS の形のまま書ける。例は `npm run dev` で `/maplibre/example.html`。本体は `maplibre/` を知らず、頁（`app/`）も読まない。

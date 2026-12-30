@@ -632,6 +632,7 @@ try {
 				map.setProjection({ type });
 				map.jumpTo({ center: [140, 36], zoom, pitch: 40, bearing: 20 });
 				await map.turned;
+				for (let i = 0; i < 100 && !map.areTilesLoaded(); i++) await new Promise((r) => setTimeout(r, 100)); // 標高が届くと、目の高さが変わる
 				const q = maplibregl.MercatorCoordinate.fromLngLat(p);
 				return new Promise((done) => {
 					let n = 0;

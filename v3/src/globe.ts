@@ -101,6 +101,8 @@ export interface GlobeOptions {
 	satellite?: boolean;
 	/** 引いた地図に 10 度ごとの経緯線を引く（地球だけ）。既定 true */
 	graticule?: boolean;
+	/** 太陽と月の他の天体と軌道も出す。既定 true */
+	planets?: boolean;
 	sources?: Sources;
 	/** 地名の言語。"local"＝土地の名前。既定＝ブラウザの言語 */
 	lang?: string;
@@ -199,6 +201,19 @@ const FINE_BELOW = 8;
 export const lowSpec = ({ deviceMemory: gb }: { deviceMemory?: number }): boolean => gb !== undefined && gb <= 4;
 /** 目は地面からこれより下へ行かない（m） */
 const MIN_CLEARANCE = 20;
+/** 目の置き方を、そのまま決める（look）。height＝注視点の、楕円体からの高さ・distance＝目までの m・pitch＝真上が 0、90 で水平、それより上は空・roll と fov は度 */
+export interface Gaze {
+	lon: number;
+	lat: number;
+	height: number;
+	distance: number;
+	bearing: number;
+	pitch: number;
+	roll?: number;
+	fov?: number;
+}
+/** look の時に寄れる深さ（注視点まで 1 m ほど） */
+const NEAREST = 27;
 /** 立っている時の、目から注視点まで（m） */
 const REACH = 30;
 /** 立つ所と向き。look＝見下ろす度（負は見上げる）・eye＝地面からの目の高さ m */
@@ -334,6 +349,7 @@ export class Globe {
 		this.light_ = o.light !== false;
 		this.satellite_ = o.satellite !== false;
 		this.graticule = o.graticule !== false;
+		this.planets = o.planets !== false;
 		this.lite_ = o.lite ?? null;
 		gpu.changed = () => this.wake();
 		this.el = o.target;
@@ -382,6 +398,7 @@ export class Globe {
 	}
 	private models: Models | null = null;
 	private graticule: boolean;
+	private planets: boolean;
 	private theme_: ThemeName | null = null;
 	private shown_: Shown = { ...SHOWN };
 	/** 地図の配色（null＝標準）。標準でない間は、引いた所でも衛星の絵を使わない。一番引いた地球の写真は、そのまま */
@@ -1330,6 +1347,43 @@ export class Globe {
 	get view(): View {
 		return { ...this.cam.view };
 	}
+	/** look で決めた視点。人が動かすと、いつもの決まり（地面に寄せる・傾きの上限）に戻る */ private posed_: View | null = null;
+	/** 目を、その場所と向きに置く（地球だけ）。地面に合わせて高さを直さず、傾きの上限も掛けない。ほかの地図のプログラムのカメラを写す時に */
+	look(g: Gaze): void {
+		if (this.home !== EARTH || this.flat || this.trip) throw new Error("look needs the globe of the Earth");
+		this.stand(null);
+		this.stopFlight();
+		this.settle = false;
+		const { cam } = this;
+		if (g.fov) cam.fov = clamp(g.fov, 1, 150) * D2R;
+		cam.maxZoom = NEAREST;
+		cam.roll = (g.roll ?? 0) * D2R;
+		cam.height = g.height;
+		cam.view = this.posed_ = {
+			lon: wrapLon(g.lon),
+			lat: clamp(g.lat, -90, 90),
+			zoom: Math.log2((metersPerPixel(0) * (cam.h / 2 / Math.tan(cam.fov / 2))) / Math.max(1, g.distance)),
+			pitch: clamp(g.pitch, 0, 179),
+			bearing: wrapLon(g.bearing),
+		};
+		this.wake();
+	}
+	/** 今の目の置き方（look に渡せる形） */
+	get gaze(): Required<Gaze> {
+		this.use();
+		const { cam } = this,
+			{ lon, lat, bearing, pitch } = cam.view;
+		return {
+			lon,
+			lat,
+			bearing,
+			pitch,
+			height: cam.height,
+			distance: cam.eye().dist,
+			roll: cam.roll / D2R,
+			fov: cam.fov / D2R,
+		};
+	}
 	/** すぐに移る */
 	jumpTo(v: Partial<View>, body = this.body): void {
 		this.stand(null);
@@ -1340,6 +1394,7 @@ export class Globe {
 			this.enter(body);
 			this.cam.view = this.cam.fix(this.arrival());
 		}
+		this.cam.roll = 0;
 		this.cam.view = this.cam.fix({ ...this.cam.view, ...v });
 		this.settle = true;
 		this.wake();
@@ -2020,12 +2075,12 @@ export class Globe {
 	private follow(ms: number): void {
 		const { lead } = this;
 		if (lead) {
-			const { view, height, flat, maxZoom } = lead.cam;
-			Object.assign(this.cam, { view, height, flat, maxZoom });
+			const { view, height, flat, maxZoom, roll, fov } = lead.cam;
+			Object.assign(this.cam, { view, height, flat, maxZoom, roll, fov });
 			this.time_ = lead.time_;
 			return;
 		}
-		if (this.trip || this.flat) return;
+		if (this.trip || this.flat || (this.posed_ && this.posed_ === this.cam.view)) return;
 		const { cam } = this,
 			v = cam.view,
 			{ foot } = this;
@@ -2240,7 +2295,7 @@ export class Globe {
 							)
 						: null,
 				rise: this.rise,
-				clearance,
+				clearance: this.posed_ === this.cam.view ? Math.min(clearance, eye.dist) : clearance, // 空の高い所の物のすぐ傍に、目を置ける
 			},
 		};
 	}
@@ -2255,6 +2310,10 @@ export class Globe {
 	}
 	/** 平らな世界地図に宇宙は要らない：開き始めたら天体と軌道を外し、恒星と星座線は開くにつれて消す */
 	private alone(s: Sky, spread: number): Sky {
+		if (!this.planets) {
+			const near = ({ body: { id } }: { body: BodyInfo }): boolean => id === "sun" || id === "moon" || id === this.home.id;
+			s = { ...s, balls: s.balls.filter(near), dots: [], orbits: [] };
+		}
 		return spread
 			? {
 					...s,

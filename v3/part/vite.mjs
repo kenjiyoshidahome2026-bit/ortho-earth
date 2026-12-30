@@ -27,8 +27,12 @@ export const pictures = () =>
 export const settings = (home) => ({
 	define: { __PICTURES__: JSON.stringify(pictures()), __V3_HOME__: JSON.stringify(home) },
 	worker: { format: "es" },
-	/* worker を自分の隣のファイルから作る部品は、開発の時も束ねない */ optimizeDeps: { exclude: ["geoedit", "geopbf"] },
+	/* worker を自分の隣のファイルから作る部品は、開発の時も束ねない */ optimizeDeps: {
+		exclude: ["geoedit", "geopbf", "@ortho-earth/cesium", "@ortho-earth/globe"],
+	},
 });
+/** Cesium の口を使う頁の optimizeDeps.include（CommonJS の部品が入っている） */
+export const CESIUM = ["core", "engine", "widgets"].map((n) => `@ortho-earth/cesium > @cesium/${n}`).concat("@ortho-earth/cesium > lerc");
 export function v3Part() {
 	const entries = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).exports;
 	let out = "",

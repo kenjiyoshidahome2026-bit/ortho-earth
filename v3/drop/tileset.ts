@@ -5,7 +5,7 @@ import type { Eye } from "../src/camera.ts";
 import type { ModelMesh, PointMesh, Posed, Speck, Veil } from "../src/gpu.ts";
 import type { Globe, Swarm } from "../src/globe.ts";
 import { rayAt } from "../src/camera.ts";
-import type { Legend, Painted, Scheme, Spot } from "./kept.ts";
+import type { Legend, Painted, Scheme, Spot, State } from "./kept.ts";
 import type { Props } from "./traits.ts";
 import { hitGrid } from "./voxels.ts";
 import type { Look } from "./grid.ts";
@@ -20,6 +20,7 @@ export type TwigAsk =
 	| { twig: "more" | "tile" | "drop" | /** 頁が捨てた */ "free"; id: number }
 	| { twig: "scheme"; scheme: Scheme }
 	| { twig: "mark"; spot: Spot | null }
+	| { /** 1 つの地物の色と、出すかどうか */ twig: "state"; spot: Spot; state: State }
 	| { twig: "hit"; seq: number; eye: V3; dir: V3; ids: number[]; far: number };
 /** worker → 頁 */
 export type TreeReport =
@@ -84,6 +85,7 @@ export class Tileset implements Swarm {
 	private shown = new Set<Twig>();
 	private said: string;
 	private host: string | undefined;
+	/** 画面でこの画素を下回る粗さまで、細かくする */ sse = 16;
 	/** 重くなり過ぎた時に、粗くする倍率 */ private rough = 1;
 	constructor(globe: Globe, worker: Worker, info: TreeInfo, first: Sheet[], small: boolean, look: Look, lang: string, host?: string) {
 		this.look = look;
@@ -144,6 +146,27 @@ export class Tileset implements Swarm {
 	}
 	get credit(): string {
 		return this.said;
+	}
+	/** 今の視点の分が、読み終わった */
+	get settled(): boolean {
+		return !this.asked && !this.stale && !!this.last;
+	}
+	/** 端末に在るタイルと、その球 */
+	get here(): { id: number; center: V3; radius: number; shown: boolean }[] {
+		return [...this.all.values()]
+			.filter((n) => n.state === "here")
+			.map((n) => ({ id: n.id, center: n.c, radius: n.r, shown: this.shown.has(n) }));
+	}
+	get bytes(): number {
+		return this.loaded;
+	}
+	/** 答えた札の、中身の中での番地 */
+	spotOf(f: Feature): Spot | undefined {
+		return this.spots.get(f);
+	}
+	/** 1 つの地物だけ、色を替えるか隠す */
+	dress(spot: Spot, state: State): void {
+		this.worker.postMessage({ twig: "state", spot, state } satisfies TwigAsk);
 	}
 	/** 描いているタイルの数 */
 	get tiles(): number {
@@ -276,7 +299,7 @@ export class Tileset implements Swarm {
 			top = unit(eye.pos),
 			edge = 6.35e6 ** 2 / Math.max(high, 6.35e6),
 			turn = ++this.turn,
-			most = (this.small ? 24 : 16) * this.rough,
+			most = Math.max(this.sse, this.small ? 24 : 1) * this.rough,
 			want: Want[] = [];
 		/** 目からの近さ。画面の外と、地平線の向こうは null */
 		const near = (n: Twig): { d: number; mid: number } | null => {

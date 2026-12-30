@@ -37,6 +37,8 @@ export interface TreeAsk {
 	tree: string;
 	kind: "3dtiles" | "i3s";
 	lift: number | null;
+	/** 全体を動かす行列（縦の並び） */ base?: number[];
+	/** 同じ置き場に頼む時に付ける見出し */ headers?: Record<string, string>;
 	/** 格子の、描く値の名前と、値の幅 */ grid?: { variable: string | null; range: [number, number] | null };
 }
 interface Branch {
@@ -65,8 +67,14 @@ const kidUrl = (uri: string, base: string): string => {
 		for (const [k, v] of b.searchParams) if (!u.searchParams.has(k)) u.searchParams.set(k, v);
 	return u.href;
 };
+let extra: { origin: string; headers: Record<string, string> } | null = null;
 const get = async (url: string, signal?: AbortSignal): Promise<Uint8Array> => {
-	const r = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer", signal });
+	const r = await fetch(url, {
+		credentials: "omit",
+		referrerPolicy: "no-referrer",
+		signal,
+		...(extra && new URL(url).origin === extra.origin ? { headers: extra.headers } : {}),
+	});
 	if (!r.ok) throw new Error(`HTTP ${r.status}`);
 	return new Uint8Array(await r.arrayBuffer());
 };
@@ -114,12 +122,13 @@ export class Tree {
 		this.info = { name, credit, bounds: r > 1e6 || Math.hypot(...c) < 6e6 ? null : [lon - w, lat - d, lon + w, lat + d] };
 	}
 	/** geoid＝格子の読み方（要る時だけ呼ぶ） */
-	static async open({ tree: url, kind, lift, grid }: TreeAsk, geoid: () => Promise<Geoid>): Promise<Tree> {
+	static async open({ tree: url, kind, lift, grid, base, headers }: TreeAsk, geoid: () => Promise<Geoid>): Promise<Tree> {
 		const last = (u: string): string => {
 			const l = new URL(u).pathname.split("/").filter(Boolean);
 			if (/\.json$/i.test(l.at(-1) ?? "")) l.pop();
 			return decodeURIComponent(l.at(-1) ?? new URL(u).host);
 		};
+		extra = headers ? { origin: new URL(url).origin, headers } : null;
 		if (kind === "i3s") {
 			const u = new URL(url),
 				{ search } = u;
@@ -143,7 +152,7 @@ export class Tree {
 			t.said = voxels || grid?.range ? { ...voxels, range: grid?.range } : null;
 			t.want = grid?.variable ?? null;
 			t.heads.set(url, J);
-			return t.grow(J.root, 0, ONE, url, false, J.asset.gltfUpAxis === "Z", null, 0);
+			return t.grow(J.root, 0, base ?? ONE, url, false, J.asset.gltfUpAxis === "Z", null, 0);
 		});
 	}
 	private up(c: V3): number {
