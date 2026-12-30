@@ -70,6 +70,30 @@ const hover = async (page, at) => {
 	return page.locator("#tip").innerText();
 };
 
+// WebGPU の無いブラウザでは、V2 の同じ所への道を出す
+for (const [path, href] of [
+	["index.html?lang=ja#16/35.68/139.77/60t", "https://www.ortho-earth.com/japan/?lang=ja#16/35.68/139.77/60t"],
+	["clock.html?lang=ja", "https://www.ortho-earth.com/globe/clock?lang=ja"],
+	["city.html?lang=ja&city=kyoto", "https://www.ortho-earth.com/kyoto/?lang=ja"],
+]) {
+	if (asked.length && !asked.includes("older")) break;
+	const page = await browser.newPage();
+	try {
+		await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined }));
+		await page.goto(base + path);
+		const link = page.locator("#message a");
+		await link.waitFor({ timeout: 30000 });
+		assert.equal(await link.getAttribute("href"), href);
+		assert.match(await page.locator("#message").innerText(), /WebGPU が要ります[^]*前の版/);
+		await page.screenshot({ path: new URL(`shots/older-${path.split(".")[0]}.png`, import.meta.url).pathname });
+		console.log("ok older", path);
+	} catch (e) {
+		failed++;
+		console.log("not ok older", path, e.message);
+	} finally {
+		await page.close();
+	}
+}
 await step("clock", "#3/20/20/t=2026-07-15T12:00Z", async (page) => {
 	const seas = await colors(page, "clock", [
 		[-38, 0],

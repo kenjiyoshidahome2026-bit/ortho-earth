@@ -118,5 +118,6 @@
 	"The GPU stopped. Please reload the page.": "Η GPU σταμάτησε. Φορτώστε ξανά τη σελίδα.",
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "Αυτή η σελίδα χρειάζεται WebGPU. Χρησιμοποιήστε πρόσφατη έκδοση του Chrome, του Edge, του Safari ή του Firefox.",
 	"The map could not be opened: {0}": "Δεν ήταν δυνατό το άνοιγμα του χάρτη: {0}",
-	"City": "Πόλη"
+	"City": "Πόλη",
+	"Open the previous version (V2), which works without WebGPU": "Άνοιγμα της προηγούμενης έκδοσης (V2), που λειτουργεί χωρίς WebGPU"
 }

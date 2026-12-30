@@ -39,13 +39,13 @@ test("外枠・ファイル・保存・上演の言葉：25 言語に、どの�
 			"drop/voxels.ts",
 			"drop/handles.ts",
 			"save/panel.ts",
-			"pages/page.ts",
+			"kit/older.ts",
 			"pages/city/index.ts",
 		]),
 		text = files.map(code).join("\n"),
 		keys = Object.keys(tables.ja),
 		asked = files
-			.filter((f) => /^(drop|save)|main|hud/.test(f))
+			.filter((f) => /^(drop|save)|main|hud|older/.test(f))
 			.flatMap((f) => [...code(f).matchAll(/\b(?:t|say)\(\s*("(?:[^"\\]|\\.)*")/g)].map((m) => JSON.parse(m[1])))
 			.filter(Boolean);
 	assert.ok(asked.length > 60);

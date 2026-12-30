@@ -888,6 +888,9 @@ body:has(.kit-side) #brand {
 	background: var(--solid);
 	font-size: 14px;
 }
+#message a {
+	color: inherit;
+}
 #message[hidden] {
 	display: none;
 }
