@@ -151,7 +151,10 @@ export default {
 	async scheduled(ev: { scheduledTime: number }, env: Env) {
 		if (Date.now() > Date.parse(env.STOP)) return;
 		const at = iso(ev.scheduledTime), slot = Math.floor(ev.scheduledTime / (6 * MIN)) % 5, job = env.JOB.get(env.JOB.idFromName("clouds"));
-		try { await job.read(at, slot); } finally { if (slot === 4) await job.sheet(at); }
+		// 途中で落ちた回（Durable Object の中断など）も、失敗に数える
+		const go = (p: Promise<void>, what: string) => p.catch((e) => tally(env, what, at, "stopped: " + why(e)));
+		await go(job.read(at, slot), SATS[slot].id);
+		if (slot === 4) await go(job.sheet(at), "sheet");
 	},
 	async fetch(req: Request, env: Env) {
 		const p = new URL(req.url).pathname;

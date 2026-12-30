@@ -107,7 +107,8 @@ export function paletteOf(xml: string): ToHeat {
 		const out = new Float32Array(w * h).fill(NaN),
 			key = (p: number) => (px[p] << 16) | (px[p + 1] << 8) | px[p + 2],
 			grey = (p: number) => px[p] === px[p + 1] && px[p] === px[p + 2],
-			mark = new Uint8Array(w * h);
+			odd: number[] = [],
+			greys: number[] = [];
 		const around = (i: number, f: (t: number) => void): void => {
 			const x = i % w,
 				y = (i - x) / w;
@@ -118,26 +119,55 @@ export function paletteOf(xml: string): ToHeat {
 		for (let i = 0; i < out.length; i++) {
 			const p = i * 4;
 			if (px[p + 3] < 128) continue;
-			if (grey(p)) mark[i] = 1;
+			if (grey(p)) greys.push(i);
 			else {
 				const t = exact.get(key(p));
-				if (t === undefined) mark[i] = 2;
+				if (t === undefined) odd.push(i);
 				else {
 					out[i] = t;
 					sure[i] = 1;
 				}
 			}
 		}
-		for (let i = 0; i < out.length; i++) if (mark[i] === 1) {
-			let by = px[i * 4] > most;
-			if (!by) around(i, (t) => { by ||= t < -60; });
-			if (by) mark[i] = 3;
+		const ice = new Set(
+			greys.filter((i) => {
+				if (px[i * 4] > most) return true;
+				let by = false;
+				around(i, (t) => {
+					by ||= t < -60;
+				});
+				return by;
+			}),
+		);
+		// 冷たい側の灰色が何画素も続く所（とても高い雲の芯）は、中ほどが色に触れない：灰色の塊ごとに、まわりの色がほとんど冷たければ、塊ごと冷たい側と見る
+		const seen = new Uint8Array(w * h);
+		for (const from of greys) {
+			if (seen[from] || ice.has(from)) continue;
+			const lump = [from];
+			let cold = 0,
+				other = 0;
+			seen[from] = 1;
+			for (let k = 0; k < lump.length; k++) {
+				const i = lump[k],
+					x = i % w;
+				for (const n of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) {
+					if (n < 0 || n >= out.length || seen[n] || px[n * 4 + 3] < 128) continue;
+					if (ice.has(n)) cold++;
+					else if (grey(n * 4)) {
+						seen[n] = 1;
+						lump.push(n);
+					} else if ((sure[n] ? out[n] : find(key(n * 4))) < -60) cold++;
+					else other++;
+				}
+			}
+			if (cold > 3 * other) for (const i of lump) ice.add(i);
 		}
-		for (let i = 0; i < out.length; i++) if (mark[i] === 1 || mark[i] === 3) {
-			out[i] = mark[i] === 3 ? icy[px[i * 4]] : hot[px[i * 4]];
+		for (const i of greys) {
+			out[i] = ice.has(i) ? icy[px[i * 4]] : hot[px[i * 4]];
 			sure[i] = 1;
 		}
-		for (let i = 0; i < out.length; i++) if (mark[i] === 2) {
+		// 混ざった色は、隣の確かな温度の間に収める（離れた 2 色の混ざりは、間の別の色に見える）
+		for (const i of odd) {
 			let lo = Infinity,
 				hi = -Infinity;
 			around(i, (t) => {
