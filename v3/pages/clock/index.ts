@@ -2,13 +2,11 @@
 // 乗せる＝その時間帯の時刻。Shift を押す間（か「国」を選ぶと）＝その国の時間帯の一覧。押す＝盤に留める。盤の棒で時刻を動かすと、夏時間も夜の側も一緒に動く。
 // 時間帯の面と国の形は tools/make-clock.mjs が作る。時刻と夏時間は、ブラウザの Intl が決める。
 import { focusOn } from "../../data/focus.ts";
-import type { FocusShape } from "../../data/focus.ts";
-import { inside } from "../../data/bake.ts";
 import { dataLayers } from "../../data/index.ts";
-import { readGeoPBF } from "../../src/geopbf.ts";
-import type { Shape } from "../../src/geopbf.ts";
 import { asset } from "../../src/home.ts";
 import { make } from "../../part/index.ts";
+import { areasOf } from "../areas.ts";
+import type { Area } from "../areas.ts";
 import { buildPanel, startPage, wholeEarth } from "../page.ts";
 import type { Page } from "../page.ts";
 import { cityOf, createResolver, describe, groupZones } from "./zones.ts";
@@ -28,39 +26,6 @@ const COLORS = [
 	[227, 185, 143],
 	[185, 207, 138],
 ];
-interface Area {
-	props: Record<string, unknown>;
-	box: [number, number, number, number];
-	shape: FocusShape & { coordinates: number[][][][] };
-	has(lon: number, lat: number): boolean;
-}
-const pairs = (r: Float64Array): number[][] => {
-	const out = Array.from({ length: r.length / 2 }, (_, i) => [r[2 * i], r[2 * i + 1]]);
-	return [...out, out[0]];
-};
-function area({ parts, outer = [0], props }: Shape): Area {
-	const rings = parts.map(pairs),
-		box: Area["box"] = [180, 90, -180, -90];
-	for (const [x, y] of rings.flat()) {
-		box[0] = Math.min(box[0], x);
-		box[1] = Math.min(box[1], y);
-		box[2] = Math.max(box[2], x);
-		box[3] = Math.max(box[3], y);
-	}
-	const coordinates = outer.map((a, i) => rings.slice(a, outer[i + 1])),
-		tests = coordinates.map(inside);
-	return {
-		props,
-		box,
-		shape: { type: "MultiPolygon", coordinates },
-		has: (x, y) => x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3] && tests.some((f) => f(x, y)),
-	};
-}
-const areas = async (file: string): Promise<Area[]> => {
-	const r = await fetch(asset(`pages/${file}`));
-	if (!r.ok) throw new Error(`${file}: ${r.status}`);
-	return readGeoPBF(new Uint8Array(await r.arrayBuffer())).map(area);
-};
 interface Place {
 	at: [number, number];
 	zone: Area | null;
@@ -259,7 +224,7 @@ async function clock({ globe, t, lang }: Page): Promise<void> {
 	tick();
 
 	try {
-		[zones, nations] = await Promise.all([areas("clock-zones.geopbf"), areas("clock-lands.geopbf")]);
+		[zones, nations] = await Promise.all([areasOf(asset("pages/clock-zones.geopbf")), areasOf(asset("pages/clock-lands.geopbf"))]);
 	} catch (e) {
 		status.textContent = `${t("Failed to load")}: ${(e as Error).message}`;
 		return;
