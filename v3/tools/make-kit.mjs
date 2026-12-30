@@ -407,6 +407,34 @@ const LIT = {
 	ur: "رات کو روشن کھڑکیاں",
 	he: "חלונות מוארים בלילה",
 };
+// 実時間を追っている時の、雲のスイッチ
+const CLOUDS = {
+	ja: "今の雲",
+	zh: "实时云图",
+	ko: "현재 구름",
+	fr: "Nuages actuels",
+	de: "Aktuelle Wolken",
+	es: "Nubes actuales",
+	pt: "Nuvens atuais",
+	it: "Nuvole attuali",
+	nl: "Actuele wolken",
+	pl: "Aktualne chmury",
+	ru: "Облака сейчас",
+	uk: "Хмари зараз",
+	hu: "Jelenlegi felhőzet",
+	sv: "Aktuella moln",
+	tr: "Güncel bulutlar",
+	el: "Τρέχοντα σύννεφα",
+	id: "Awan saat ini",
+	vi: "Mây hiện tại",
+	th: "เมฆปัจจุบัน",
+	bn: "বর্তমান মেঘ",
+	hi: "वर्तमान बादल",
+	ar: "الغيوم الحالية",
+	fa: "ابرهای کنونی",
+	ur: "موجودہ بادل",
+	he: "עננים כעת",
+};
 // 山の影
 const RIDGES = {
 	ja: "山の影",
@@ -505,6 +533,7 @@ for (const lang of Object.keys(ui)) {
 	out[lang]["Data of Japan"] = ui[lang]["Data of Japan"] = JAPAN[lang];
 	ui[lang]["Lit windows at night"] = LIT[lang];
 	ui[lang]["Mountain shadows"] = RIDGES[lang];
+	ui[lang]["Live clouds"] = CLOUDS[lang];
 	ui[lang]["Time zones"] = CLOCK[lang]["Time zones"];
 	["right click", "long press", "Menu"].forEach((k, i) => {
 		ui[lang][k] = WORDS[lang][i];

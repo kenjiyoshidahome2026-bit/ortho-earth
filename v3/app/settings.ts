@@ -232,6 +232,7 @@ export function buildSettings(
 		overRow.firstElementChild!.textContent =
 			[...globe.overlayNames, globe.mercator?.name, globe.local?.name].filter(Boolean).join(" · ") || sayIn(lang)("Overlay");
 		clouds.checked = globe.clouds;
+		cloudRow.firstElementChild!.firstChild!.nodeValue = t(globe.live ? "Live clouds" : "Clouds"); // 時刻を動かしている間は、その時刻の雲
 		{
 			const seen = globe.cloudTimes;
 			taken.textContent = seen

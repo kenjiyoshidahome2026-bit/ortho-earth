@@ -198,7 +198,9 @@ await step("page", async (page) => {
 		});
 	assert.deepEqual(await lines(), [2, true]);
 	// 時間帯を替えても時刻は動かず、読み方だけが変わる。日付と棒は、選んだ時間帯で読む
+	assert.equal(await page.getByRole("switch", { name: "今の雲", exact: true }).count(), 1);
 	await page.evaluate(() => globe.setTime(Date.UTC(2026, 11, 30, 20, 42)));
+	assert.equal(await page.getByRole("switch", { name: "雲", exact: true }).count(), 1);
 	const read = () =>
 		page.evaluate(() => [
 			document.querySelector("#options input[type=date]").value,
