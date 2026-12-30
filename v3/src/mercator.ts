@@ -277,6 +277,9 @@ export function grid(order: number, npix: number): { X: Float64Array; Y: Float64
 		}
 	return { X, Y, lat: lat0 };
 }
+const CAP = 1 / 512;
+/** メルカトルの絵の端（緯度 85.05 度）より極の側は、端の画素を極まで引き伸ばす */
+const capped = (y: number): number => (y < CAP ? CAP * Math.exp((y - CAP) / 0.3) : y);
 export class MercatorReader {
 	private m: Mercator;
 	private read: Promise<Read>;
@@ -363,9 +366,17 @@ export class MercatorReader {
 			}),
 		};
 	}
+	/** 絵のタイルが極まで続く時に、端の画素を極まで引き伸ばした Y */
+	poles(Y: Float64Array): Float64Array {
+		const { type, bounds } = this.m,
+			[w, s, e, n] = bounds ?? [-180, -90, 180, 90];
+		if (type === "vector" || e - w < 359.9) return Y;
+		return Y.map((y) => (y > 0.5 ? (s < -85 ? 1 - capped(1 - y) : y) : n > 85 ? capped(y) : y));
+	}
 	private async one(order: number, npix: number, dpr: number): Promise<{ draw?: (g: Ctx) => boolean; lost: boolean }> {
 		const { m } = this,
-			{ X, Y, lat } = grid(order, npix),
+			{ X, Y: flat, lat } = grid(order, npix),
+			Y = this.poles(flat),
 			round = metersPerPixel(0) * 256 * Math.cos((lat * Math.PI) / 180),
 			pixel = tileSide(order) / TEX,
 			vector = m.type === "vector";

@@ -341,10 +341,11 @@ export class SheetReader {
 						const c = (Math.min(...a) + Math.max(...a)) / 2;
 						return far > 1 ? a.map((v) => c + (v - c) * far) : a;
 					},
-					need = reader.around(wide(X), wide(Y), at);
+					polar = image ? reader.poles(Y) : Y,
+					need = reader.around(wide(X), wide(polar), at);
 				if (!need) return;
 				if (image) {
-					const p = await reader.pixels(need.list, need.z, X, Y);
+					const p = await reader.pixels(need.list, need.z, X, polar);
 					if (p.lost) lost = true;
 					if (p.draw) pictures.set(id, p.draw);
 					return;

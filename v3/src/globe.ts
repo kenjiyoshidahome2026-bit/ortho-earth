@@ -9,7 +9,7 @@ import type { Eye, View } from "./camera.ts";
 import { ALL, EARTH, FIGURES, NAMES, SKY_CREDIT, STARS, byId } from "./bodies.ts";
 import type { BodyInfo, Terrain } from "./bodies.ts";
 import { GROW_MS, Gpu, NoWebGPU } from "./gpu.ts";
-import type { Finish, ModelMesh, Paint, PointMesh, Posed, Quat, Scene, Speck, Veil } from "./gpu.ts";
+import type { Dress, Finish, ModelMesh, Paint, PointMesh, Posed, Quat, Scene, Speck, Veil } from "./gpu.ts";
 import type { Model } from "./glb.ts";
 import { Input } from "./input.ts";
 import type { Place } from "./worker.ts";
@@ -139,6 +139,7 @@ export interface Pose {
 export interface Solid {
 	move(p: Pose | null): void;
 	/** 頂点を入れ替える（数と並びは、足した時のまま） */ reshape(v: Float32Array): void;
+	/** 色を替える・縁取る（null＝元のまま） */ dress(d: Dress | null): void;
 	remove(): void;
 }
 /** 見えている所だけを読み続ける物（点群・3D Tiles）。pick＝この視点で描く点（地図を描くたびに呼ぶ）・posed＝pick の後、一緒に描く網・busy＝まだ読んでいる物がある */
@@ -803,11 +804,17 @@ export class Globe {
 			this.input.locked = false;
 		};
 	}
-	private solids = new Set<{ mesh: ModelMesh; pose: Pose | null; key: string; flat: boolean }>();
+	private solids = new Set<{ mesh: ModelMesh; pose: Pose | null; key: string; flat: boolean; dress: Dress | null }>();
 	/** 模型や、広い面を立てた物を置く（地球だけ。重ねるデータを隠せば、一緒に消える）。flat＝影を落とさない */
 	addSolid(m: Model, pose: Pose | null, flat = false): Solid {
 		void this.gpu.openModels().then(() => this.wake());
-		const one = { mesh: this.gpu.addModel(pose?.center ?? [0, 0, 0], m), pose, key: JSON.stringify(pose), flat };
+		const one = {
+			mesh: this.gpu.addModel(pose?.center ?? [0, 0, 0], m),
+			pose,
+			key: JSON.stringify(pose),
+			flat,
+			dress: null as Dress | null,
+		};
 		this.solids.add(one);
 		this.wake();
 		return {
@@ -823,6 +830,11 @@ export class Globe {
 				this.gpu.bend(one.mesh, v);
 				this.wake();
 			},
+			dress: (d) => {
+				one.dress = d;
+				if (d?.tint || d?.rim) this.gpu.sew();
+				this.wake();
+			},
 			remove: () => {
 				if (this.solids.delete(one) && !this.dead) {
 					one.mesh.destroy();
@@ -834,12 +846,13 @@ export class Globe {
 	private posed(): Posed[] {
 		return !this.overlays_
 			? []
-			: [...this.solids].flatMap(({ mesh, pose: p, flat }) =>
+			: [...this.solids].flatMap(({ mesh, pose: p, flat, dress }) =>
 					p
 						? [
 								{
 									mesh,
 									flat,
+									dress,
 									chosen: false,
 									turn: p.turn,
 									center: p.at
@@ -849,6 +862,14 @@ export class Globe {
 							]
 						: [],
 				);
+	}
+	private ahead = false;
+	/** 模型と点群を、いつも地形の前に描く（地球の裏側だけ隠す）。地面の高さちょうどに置く薄い面が、地面と混ざらない */
+	setAhead(on: boolean): void {
+		if (on === this.ahead) return;
+		this.ahead = on;
+		this.told();
+		this.wake();
 	}
 	private windows_ = false;
 	private finish_: Finish | null = null;
@@ -2241,6 +2262,7 @@ export class Globe {
 			scene: {
 				finish: spread ? undefined : (this.finish_ ?? undefined),
 				windows: +(earth && this.windows_),
+				ahead: this.ahead && !spread,
 				small: this.small,
 				lite: this.lite,
 				cut: spread ? undefined : this.cutter,
@@ -2392,7 +2414,7 @@ export class Globe {
 	private skyNames(g: CanvasRenderingContext2D, eye: Eye, s: Scene): void {
 		const a = this.home === EARTH ? 1 - smoothstep(1, 2, this.cam.view.zoom) : 1;
 		if (!s.sky || eye.flat) return;
-		const boxes = a > 0 ? this.space.names(g, eye, this.home, (id) => this.words[id] ?? byId.get(id)!.name, a) : [];
+		const boxes = a > 0 && this.planets ? this.space.names(g, eye, this.home, (id) => this.words[id] ?? byId.get(id)!.name, a) : [];
 		if (this.figuresOn) this.marks?.draw(g, eye, s.sky, (x, y) => this.space.covers(x, y), boxes);
 	}
 	/** 今の視点を 1 枚の絵にする。wait＝見える物が全部届くまで待つ（ms・既定 30 秒まで） */
@@ -2409,6 +2431,7 @@ export class Globe {
 					!this.picked.missing &&
 					!this.stats.loading &&
 					!this.models?.busy &&
+					!this.gpu.sewing &&
 					(!this.overcast || (this.cloudsSettled && !this.gathering))) ||
 				performance.now() > end
 			)

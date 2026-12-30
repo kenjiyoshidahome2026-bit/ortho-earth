@@ -1,4 +1,5 @@
 // WebGPU の描き手。地面・道・建物・木と鉄塔・電線・空を描く。地図のことは知らない（受け取るのは頂点と絵と、目からの差）。
+import type { Gowns } from "./dress.ts";
 import { asset } from "./home.ts";
 import { keptPicture } from "./coarse.ts";
 import { EARTH_FINE, EARTH_PICTURES, RING_PICTURE } from "./bodies.ts";
@@ -19,9 +20,7 @@ import type { Props } from "./props.ts";
 import type { Ball, Dot, OrbitLine, Sky } from "./space.ts";
 import { DOT_STRIDE, writeDot } from "./space.ts";
 import {
-	CLOUD,
 	MODEL,
-	MODEL_THIN,
 	BALL,
 	BALL_CELLS,
 	BUILDING,
@@ -109,6 +108,12 @@ export interface Posed {
 	center?: V3;
 	turn?: Quat;
 	flat?: boolean;
+	dress?: Dress | null;
+}
+/** 模型の装い。tint：mix＝色へ寄せる割合（null＝元の色に掛ける）・rim：縁取り（size＝CSS px） */
+export interface Dress {
+	tint?: { color: [number, number, number, number]; mix: number | null } | null;
+	rim?: { color: [number, number, number, number]; size: number } | null;
 }
 export type Quat = [number, number, number, number];
 /** 地図の全部を描いた後に、透かして重ねる物（作るのは本体の外）。prepare＝描く前の仕事（計算）・near＝奥行きの元（奥行き＝near ÷ 目からの深さ）・n＝何倍で描くか */
@@ -143,6 +148,7 @@ export interface Scene {
 	/** 切り抜く形 */ cut?: CutShape;
 	/** 仕上げ */ finish?: Finish;
 	/** 夜の窓明かりの濃さ 0〜1 */ windows: number;
+	/** 模型と点群を地形の前に出す */ ahead: boolean;
 	/** 最後に重ねる物 */ veil?: Veil;
 	/** 点群 */ specks: Speck[];
 	/** 力の足りない端末（影の絵を小さくする） */ small: boolean;
@@ -247,8 +253,9 @@ export class Gpu {
 	private pointPipes: Record<Samples, GPURenderPipeline> | null = null;
 	private makePoints: () => void;
 	private modelPipes: Record<Samples, GPURenderPipeline> | null = null;
-	/** 透ける所の描き方（在る模型を初めて置いた時に組む） */ private thinPipes: Record<Samples, GPURenderPipeline> | null = null;
-	private makeThin!: () => void;
+	/** 透ける模型・模型の色替えと縁取り（dress.ts。初めて使う時に読む） */ private gowns: Gowns | null = null;
+	/** 装いの描き方を組んでいる */ sewing = false;
+	sew!: () => void;
 	/** 切り抜く時の描き方（初めて切り抜く時に組む） */ private cutPipes: Record<Samples, Pipes & { model: GPURenderPipeline }> | null =
 		null;
 	private makeCut: () => void;
@@ -572,8 +579,11 @@ export class Gpu {
 		this.makeClouds = () => {
 			if (cloudy) return;
 			cloudy = true;
-			const make = pipe(CLOUD, [frameLayout, skyLayout], [], false, true);
-			void Promise.all([make(1), make(4)]).then(([one, four]) => {
+			const made = import("./cloud.wgsl.ts").then(({ CLOUD }) => {
+				const make = pipe(CLOUD, [frameLayout, skyLayout], [], false, true);
+				return Promise.all([make(1), make(4)]);
+			});
+			void made.then(([one, four]) => {
 				this.cloudPipes = { 1: one, 4: four };
 				this.changed();
 			});
@@ -607,7 +617,7 @@ export class Gpu {
 				{ binding: 1, visibility: 2, sampler: {} },
 			],
 		}));
-		const modelPipe = (code: string, thin = false) =>
+		const modelPipe = (code: string, thin = false, more: GPUVertexBufferLayout[] = []) =>
 			pipe(
 				code,
 				[frameLayout, modelLayout],
@@ -622,6 +632,7 @@ export class Gpu {
 						],
 					},
 					{ arrayStride: 32, stepMode: "instance", attributes: [vec4(4), vec4(5, 16)] },
+					...more,
 				],
 				!thin,
 				thin,
@@ -631,15 +642,23 @@ export class Gpu {
 				false,
 				thin,
 			);
-		let thinning = false;
-		this.makeThin = () => {
-			if (thinning) return;
-			thinning = true;
-			const make = modelPipe(MODEL_THIN, true);
-			void Promise.all([make(1), make(4)]).then(([one, four]) => {
-				this.thinPipes = { 1: one, 4: four };
-				this.changed();
-			});
+		this.sew = () => {
+			if (this.gowns || this.sewing) return;
+			this.sewing = true;
+			void import("./dress.ts")
+				.then(({ Gowns }) =>
+					Gowns.open({
+						device,
+						model: (code, thin, more) => modelPipe(code, thin, [more]),
+						rim: (code, buffers, stencil) =>
+							pipe(code, [frameLayout], buffers, false, true, stencil, "triangle-list", false, false, true),
+					}),
+				)
+				.then((g) => (this.gowns = g))
+				.finally(() => {
+					this.sewing = false;
+					this.changed();
+				});
 		};
 		let making: Promise<void> | null = null;
 		this.makeModels = () =>
@@ -720,7 +739,7 @@ export class Gpu {
 				this.mips = { rgba8unorm, rg16float };
 			},
 		);
-		this.frame = device.createBuffer({ size: 512, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+		this.frame = device.createBuffer({ size: 528, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 		const kinds = new Uint32Array(ROADS.length * 2 * 64);
 		ROADS.forEach((_, i) => {
 			kinds[i * 128] = kinds[i * 128 + 64] = i;
@@ -1159,7 +1178,7 @@ export class Gpu {
 		return this.makeModels();
 	}
 	addModel(center: V3, m: Model): ModelMesh {
-		if (m.parts.some((p) => p.thin)) this.makeThin();
+		if (m.parts.some((p) => p.thin)) this.sew();
 		const vertices = this.buffer(m.vertices, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST),
 			indices = this.buffer(m.indices, GPUBufferUsage.INDEX),
 			enc = this.device.createCommandEncoder();
@@ -1309,6 +1328,10 @@ export class Gpu {
 					: new Array<number>(20).fill(0)),
 				...skinOf(s.bare ? null : this.theme, this.contour).slice(0, 27),
 				s.windows,
+				+(s.ahead && this.depthFormat !== "depth24plus-stencil8"),
+				0,
+				0,
+				0,
 			]),
 		);
 	}
@@ -1589,6 +1612,7 @@ export class Gpu {
 		});
 		p.setBindGroup(0, this.frameGroup);
 		p.setVertexBuffer(1, this.offsets);
+		const worn = this.gowns?.fit(s.models, n, this.offsets, tail);
 		p.setPipeline(pipes.building);
 		const outside = unseen(eye, s.lite),
 			inside = seen(eye, s.lite);
@@ -1616,6 +1640,7 @@ export class Gpu {
 		if (s.models.length && this.modelPipes) {
 			p.setPipeline(cut ? cut[n].model : this.modelPipes[n]);
 			s.models.forEach(({ mesh: m }, i) => {
+				if (worn?.dyed(i)) return;
 				p.setVertexBuffer(0, m.vertices);
 				p.setIndexBuffer(m.indices, "uint32");
 				for (const q of m.parts) {
@@ -1624,6 +1649,8 @@ export class Gpu {
 					p.drawIndexed(q.count, 1, q.first, 0, tail + i);
 				}
 			});
+			worn?.solid(p);
+			p.setVertexBuffer(1, this.offsets);
 		}
 		if (s.specks.length && this.pointPipes) {
 			p.setPipeline(this.pointPipes[n]);
@@ -1737,22 +1764,8 @@ export class Gpu {
 				p.draw(4, d.wires.size / WIRE_STRIDE);
 			});
 		}
-		// 透ける模型：遠い物から
-		const thin = this.thinPipes && s.models.map((m, i) => ({ ...m, i })).filter(({ mesh }) => mesh.parts.some((q) => q.thin));
-		if (thin?.length) {
-			const far = (m: Posed): number => dot(eye.fwd, sub(m.center ?? m.mesh.center, eye.pos));
-			p.setPipeline(this.thinPipes![n]);
-			p.setVertexBuffer(1, this.offsets);
-			for (const { mesh: m, i } of thin.sort((a, b) => far(b) - far(a))) {
-				p.setVertexBuffer(0, m.vertices);
-				p.setIndexBuffer(m.indices, "uint32");
-				for (const q of m.parts) {
-					if (!q.thin) continue;
-					p.setBindGroup(1, q.group);
-					p.drawIndexed(q.count, 1, q.first, 0, tail + i);
-				}
-			}
-		}
+		worn?.clear(p, (m) => dot(eye.fwd, sub(m.center ?? m.mesh.center, eye.pos))); // 透ける模型：遠い物から
+		worn?.rims(p);
 		s.veil?.draw(p, n);
 		p.end();
 		if (s.veil?.apart) {

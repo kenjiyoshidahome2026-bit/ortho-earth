@@ -268,7 +268,8 @@ import { CESIUM, v3Part } from "../../v3/part/vite.mjs";
 export default defineConfig({ plugins: [v3Part()], optimizeDeps: { include: CESIUM } });
 ```
 
-- 在る物：視点（傾きと高さをそのまま＝`globe.look`）・点・字・絵・線・面・箱・筒・球・壁・模型（動きも）・CZML・KML・GeoJSON・3D Tiles（色分けと札も。いくつも同時に）・I3S・模型に当てる計測（`sampleHeight`・`pickPosition` など）・多角形 1 つでの切り抜き・地球を透かす。
+- 在る物：視点（傾きと高さをそのまま＝`globe.look`）・点・字・絵・線・面・箱・筒・球・壁・模型（動き・色替え `color`・縁取り `silhouetteColor` も）・CZML・KML・GeoJSON・3D Tiles（色分けと札も。いくつも同時に）・I3S・模型に当てる計測（`sampleHeight`・`pickPosition` など）・多角形 1 つでの切り抜き・地球を透かす。
+- 地形は模型と点群を隠さない（Cesium の既定 `depthTestAgainstTerrain: false` と同じ＝`globe.setAhead`）。
 - 地図は、頁が `imageryLayer` を足すまで青い球だけ。太陽・月のほかの星は出さない。
 - まだ描かない物（1 度だけ警告して、先へ進む）：粒子と雲・仕上げの効果（post process）・平面や 2 つ以上の多角形での切り抜き・分類・3D Tiles の独自の shader。`sampleHeight` は 3D Tiles には当たらない。
 - 公式例での確かめ：`tests/csexamples/`（CI では走らせない）。検定は `node tests/cesium.mjs`。
