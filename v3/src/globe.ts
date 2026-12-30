@@ -187,8 +187,9 @@ const REST_MS = 300;
 const SCALES = [1, 0.75, 0.55] as const,
 	SLOW_MS = 20,
 	FAST_MS = 7;
-/** きれいな影：街の影を描くコマが ease ms で終わる端末で始め、動かした時に tired ms を超えたら、そのページではやめる（行き来して影がちらつかない） */
-const RICH = { ease: 10, tired: 15 } as const;
+/** きれいな影：止まった街のコマが ease ms で終わるか、街を動かして run コマの間 smooth ms の間隔を保てた端末で始める。始めてから遅れたら（late）、そのページではやめる（行き来して影がちらつかない）。
+ * late＝コマの間隔（ms・ならし）がこれより長く、GPU も SLOW_MS を超えた時だけ、GPU が追い付いていないと見る：余力のある GPU は 60 fps を保ったまま遅く回るので、GPU の時間だけでは分からない（M5 Pro で 16 ms） */
+const RICH = { ease: 10, run: 60, smooth: 18.5, late: 20 } as const;
 /** 低スペックモードの速さ。judge ms の間、smooth fps に届かなければ「重い場面」＝30 fps にそろえる（gap＝その間隔から、画面の更新の揺れを引いた ms）。描く量が、重いと決めた時の lighter 倍より減るか、zoom が 1 変わるか、again ms たって動かし直したら、もう 1 度見る。watch ms の間、poor fps に届かない端末は低スペックと見る */
 const PACE = {
 	judge: 600,
@@ -340,6 +341,10 @@ export class Globe {
 	/** 街の影を描くコマの GPU の ms（ならし。測るまでは遅いと見る）・きれいな影：null＝まだ決めていない・false＝やめた */
 	private ease = 20;
 	private rich: boolean | null = null;
+	/** 動かしている間のコマの間隔（ms・ならし）と、続けて描いたコマの数 */
+	private gap = 1000 / 60;
+	private streak = 0;
+	private lastPaint = 0;
 	private timing = false;
 	private frames = 0;
 	private lastView = "";
@@ -2086,7 +2091,16 @@ export class Globe {
 		}
 		this.gpu.render(eye, scene, w, h, busy ? 1 : 4);
 		this.frames++;
-		const town = scene.shade > 0 && scene.buildings.length > 0 && !this.small && !this.lite;
+		const town = scene.shade > 0 && scene.buildings.length > 0 && !this.small && !this.lite,
+			at = performance.now(),
+			since = at - this.lastPaint;
+		this.lastPaint = at;
+		if (!busy || since > 400) this.streak = 0;
+		else {
+			this.streak++;
+			this.gap += (since - this.gap) * 0.05;
+		}
+		if (town && this.rich === null && this.scale === 0 && this.streak > RICH.run && this.gap < RICH.smooth) this.rich = true;
 		if ((!busy && !(town && this.rich === null)) || this.timing) return;
 		// GPU が 1 コマを終えるまでを測る（画面の更新の間隔では、30 Hz の画面と遅い GPU を見分けられない）
 		this.timing = true;
@@ -2104,8 +2118,13 @@ export class Globe {
 				}
 				if (!busy) return;
 				this.gpuMs += (ms - this.gpuMs) * 0.15;
-				if (town && this.rich && this.gpuMs > RICH.tired) this.rich = false;
-				const to = clamp(this.scale + (this.gpuMs > SLOW_MS ? 1 : this.gpuMs < FAST_MS ? -1 : 0), 0, SCALES.length - 1);
+				const slow = this.gpuMs > SLOW_MS && this.gap > RICH.late;
+				if (slow && town && this.rich) {
+					this.rich = false; // 絵を粗くする前に、影を元に戻す
+					this.gpuMs = (SLOW_MS + FAST_MS) / 2;
+					return;
+				}
+				const to = clamp(this.scale + (slow ? 1 : this.gpuMs < FAST_MS ? -1 : 0), 0, SCALES.length - 1);
 				if (to !== this.scale) {
 					this.scale = to;
 					this.gpuMs = (SLOW_MS + FAST_MS) / 2;
