@@ -134,7 +134,11 @@ await step("keys", async () => {
 	await page.keyboard.press("Escape");
 	await page.waitForSelector("dialog#settings[open]");
 	const seen = new Set();
-	for (let i = 0; i < 60; i++) {
+	// 押せる物の数は時による（標高が届くまで断面図は出ない、など）。最後の物の次は、ブラウザの側（頁では body）を通って最初へ戻る
+	let round = false,
+		first0 = "",
+		last = "";
+	for (let i = 0; i < 120 && !round; i++) {
 		await page.keyboard.press("Tab");
 		const f = await page.evaluate(() => {
 			const e = document.activeElement,
@@ -157,11 +161,24 @@ await step("keys", async () => {
 				),
 			};
 		});
+		if (f.key.startsWith("BODY") || (i && f.key === first0)) {
+			assert.ok(last.startsWith("SUMMARY"), `every control comes before the end: ${last}`);
+			if (f.key.startsWith("BODY")) await page.keyboard.press("Tab");
+			assert.ok(
+				await page.evaluate(() => !!document.activeElement.closest("dialog#settings .close")),
+				"Tab comes back to the first control",
+			);
+			round = true;
+			break;
+		}
+		first0 ||= f.key;
+		last = f.key;
 		assert.ok(f.inDialog, `Tab stays in the settings: ${f.key}`);
 		assert.ok(f.ring, `focus is visible on ${f.key} ${JSON.stringify(f.why)}`);
 		assert.ok(f.named, `it has a name: ${f.key}`);
 		seen.add(f.key);
 	}
+	assert.ok(round, "Tab goes round");
 	assert.ok(seen.size >= 8, `${seen.size} controls reached`);
 	await page.keyboard.press("Escape");
 	await page.waitForSelector("dialog#settings:not([open])", { state: "attached" });
