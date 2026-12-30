@@ -9,9 +9,7 @@ const link = (text: string, href?: string): Node | string =>
 /** 文の中の https の URL をリンクにする */
 export const linked = (text: string): (Node | string)[] =>
 	text.split(/(https:\/\/[\w\-.~:/?#@!$&*+,;=%]+)/).map((s, i) => (i % 2 ? link(s, s) : s));
-/** V3 のロゴ D（EqualTiles の升目の球）。16px で読めるよう、favicon の絵を線だけに直した物 */
-const LOGO = `<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="46"/><path d="M82 50L50 20M84 20L77 14L68 9L59 6L50 5M82 50L87 42L89 34L88 27L84 20M50 20L50 5M16 20L23 14L32 9L41 6L50 5M18 50L13 42L11 34L12 27L16 20M18 50L50 20M50 80L18 50M50 80L82 50M84 80L88 73L89 66L87 58L82 50M16 80L12 73L11 66L13 58L18 50M50 95L50 80M50 95L59 94L68 91L77 86L84 80M50 95L41 94L32 91L23 86L16 80"/></svg>`,
-	YEARS = "© 2026–2027 ";
+const YEARS = "© 2026–2027 ";
 
 /** 出典：いつも出すのは 1 行の銘だけ。「データ一覧」を押すと、出典の全文の札が上に開く（v2 の #attr と同じ形） */
 export function showCredit(el: HTMLElement, list: Credit[], t: Say): void {
@@ -29,9 +27,7 @@ export function showCredit(el: HTMLElement, list: Credit[], t: Say): void {
 		body.append(i ? " · " : "", link(c.text, c.href), ...(c.licence ? [" (", link(t("licence"), c.licence), ")"] : [])),
 	);
 	body.append(make("br"), say.note, YEARS, link("Kenji Yoshida", "https://www.ortho-earth.com/docs/introduction.html"));
-	const brand = link("ortho-earth", "https://www.ortho-earth.com/") as HTMLAnchorElement;
-	brand.className = "brand";
-	brand.insertAdjacentHTML("afterbegin", LOGO);
+	const brand = link("ortho-earth", "https://www.ortho-earth.com/");
 	const more = make("button", { type: "button", className: "more", textContent: say.more, ariaExpanded: "false" });
 	more.setAttribute("aria-controls", "sources");
 	const open = (on: boolean): void => {
