@@ -678,10 +678,13 @@ try {
 								m = 0;
 							for (let i = 0; i < w * h; i++) if (px[4 * i + 3]) (m++, (x += i % w), (y += Math.floor(i / w)));
 							const k = w / map.getContainer().clientWidth,
-								at = map.project(p);
+								at = map.project(p),
+								off = Math.hypot((x / m + 0.5) / k - at.x, (h - y / m - 0.5) / k - at.y);
+							// 標高が今届いた所なら、目の高さが次のコマで合う。合わないままなら、下で落ちる
+							if (!(off < 2.5) && n < 100) return map.triggerRepaint();
 							setTimeout(() => {
 								map.removeLayer("dot");
-								done({ variantName, m, off: Math.hypot((x / m + 0.5) / k - at.x, (h - y / m - 0.5) / k - at.y) });
+								done({ variantName, m, off, n });
 							});
 						},
 					});
