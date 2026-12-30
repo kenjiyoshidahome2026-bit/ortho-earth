@@ -1,4 +1,4 @@
-// 検索の履歴：既定は残さない・新しい順・同じ場所は 1 つ・切ると消える・壊れた中身や使えない置き場で止まらない。
+// 検索の履歴：既定は残す・新しい順・同じ場所は 1 つ・残さない事を選ぶと消える・壊れた中身や使えない置き場で止まらない。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Recent } from "../app/recent.ts";
@@ -8,13 +8,11 @@ const store = () => {
 		return { m, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) };
 	},
 	hit = (title, lon, o = {}) => ({ title, note: "", lon, lat: 35, ...o });
-test("切りの間は残さない。入れると新しい順に 8 件まで、同じ場所は 1 つ。切ると消える", () => {
+test("何もしなくても、新しい順に 8 件まで、同じ場所は 1 つ。残さない事を選ぶと消え、開き直しても残らない", () => {
 	const s = store(),
 		r = new Recent(s);
-	r.add(hit("A", 1));
-	assert.equal(s.m.size, 0);
-	r.set(true);
 	assert.ok(r.on);
+	assert.equal(s.m.size, 0);
 	for (const h of [
 		hit("A", 1),
 		hit("B", 2),
@@ -34,8 +32,15 @@ test("切りの間は残さない。入れると新しい順に 8 件まで、�
 	for (let i = 20; i < 40; i++) r.add(hit("x", i));
 	assert.equal(r.list.length, 8);
 	r.set(false);
+	assert.deepEqual([...s.m.values()], ['"off"']);
+	const again = new Recent(s);
+	assert.ok(!again.on);
+	again.add(hit("A", 1));
+	assert.deepEqual(again.list, []);
+	again.set(true);
 	assert.equal(s.m.size, 0);
-	assert.deepEqual(r.list, []);
+	again.add(hit("A", 1));
+	assert.equal(r.list.length, 1);
 });
 test("壊れた中身・使えない置き場", () => {
 	const s = store(),

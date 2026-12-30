@@ -72,10 +72,28 @@ export function buildSearch(
 		input.ariaExpanded = String(!!h.length);
 		mark(-1);
 	};
+	/** 履歴を残すかどうかを選ぶ行。履歴の一覧の下に在る（設定の画面には置かない） */
+	const choice = (on: boolean): HTMLElement => {
+		const li = document.createElement("li"),
+			b = document.createElement("button");
+		li.className = "say";
+		b.type = "button";
+		b.textContent = t(on ? "Keep search history" : "Clear and stop keeping history");
+		b.onclick = () => {
+			recent.set(on);
+			input.focus();
+			past();
+		};
+		li.append(b);
+		return li;
+	};
 	/** 欄が空の時：前に行った場所 */
 	const past = (): void => {
 		const l = recent.list;
 		show(l, "", l.length ? t("Recent searches") : "");
+		if (!recent.usable || (recent.on && !l.length)) return;
+		list.append(choice(!recent.on));
+		list.hidden = false;
 	};
 	const close = (): void => {
 		clearTimeout(wait);
@@ -144,16 +162,18 @@ export function buildSearch(
 			const q = input.value.trim();
 			await look();
 			if (input.value.trim() === q && asked === q && hits.length && (q || at >= 0)) go(hits[Math.max(0, at)]);
-		} else if (e.key === "Escape") {
-			e.preventDefault();
-			close();
-			back();
 		} else if (/^Arrow(Up|Down)$/.test(e.key) && hits.length) {
 			e.preventDefault();
 			const n = hits.length;
 			mark(e.key === "ArrowDown" ? (at + 1) % n : at < 1 ? n - 1 : at - 1);
 		}
 	});
+	box.addEventListener("keydown", (e) => {
+		if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
+		e.preventDefault();
+		close();
+		back();
+	}); // 欄の下の行に焦点が在る時も閉じる
 	addEventListener("keydown", (e) => {
 		if (
 			e.key === "/" &&

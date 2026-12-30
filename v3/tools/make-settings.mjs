@@ -338,6 +338,34 @@ const HUD = ["HUD (instruments)", "Eye altitude", "Sun altitude", "Pointer", "Pe
 		ur: ["HUD (آلات)", "نظر کی بلندی", "سورج کی بلندی", "پوائنٹر", "کارکردگی", "میموری", "لوڈنگ", "کاپی کریں", "بلندی"],
 		he: ["HUD (מחוונים)", "גובה העין", "גובה השמש", "מצביע", "ביצועים", "זיכרון", "טעינה", "העתקה", "גובה"],
 	};
+/** 検索の履歴：残さない・残す */
+const HISTORY = {
+	ja: ["履歴を消して、今後は残さない", "検索の履歴を残す"],
+	zh: ["清除历史记录，今后不再保留", "保留搜索历史"],
+	ko: ["기록을 지우고 앞으로 남기지 않기", "검색 기록 남기기"],
+	fr: ["Effacer l’historique et ne plus le conserver", "Conserver l’historique des recherches"],
+	de: ["Verlauf löschen und nicht mehr speichern", "Suchverlauf speichern"],
+	es: ["Borrar el historial y no guardarlo más", "Guardar el historial de búsqueda"],
+	pt: ["Limpar o histórico e não o guardar mais", "Guardar o histórico de pesquisa"],
+	it: ["Cancella la cronologia e non conservarla più", "Conserva la cronologia delle ricerche"],
+	nl: ["Geschiedenis wissen en niet meer bewaren", "Zoekgeschiedenis bewaren"],
+	pl: ["Wyczyść historię i nie zapisuj jej więcej", "Zapisuj historię wyszukiwania"],
+	ru: ["Очистить историю и больше не сохранять", "Сохранять историю поиска"],
+	uk: ["Очистити історію й більше не зберігати", "Зберігати історію пошуку"],
+	hu: ["Előzmények törlése, és ne őrizze meg többé", "Keresési előzmények megőrzése"],
+	sv: ["Rensa historiken och spara den inte längre", "Spara sökhistoriken"],
+	tr: ["Geçmişi temizle ve artık saklama", "Arama geçmişini sakla"],
+	el: ["Διαγραφή ιστορικού και να μη διατηρείται πλέον", "Διατήρηση ιστορικού αναζήτησης"],
+	id: ["Hapus riwayat dan jangan simpan lagi", "Simpan riwayat pencarian"],
+	vi: ["Xóa lịch sử và không lưu nữa", "Lưu lịch sử tìm kiếm"],
+	th: ["ล้างประวัติและไม่เก็บอีกต่อไป", "เก็บประวัติการค้นหา"],
+	bn: ["ইতিহাস মুছুন এবং আর রাখবেন না", "অনুসন্ধানের ইতিহাস রাখুন"],
+	hi: ["इतिहास मिटाएँ और आगे न रखें", "खोज इतिहास रखें"],
+	ar: ["مسح السجل وعدم الاحتفاظ به بعد الآن", "الاحتفاظ بسجل البحث"],
+	fa: ["پاک کردن تاریخچه و نگه نداشتن آن از این پس", "نگه داشتن تاریخچهٔ جست‌وجو"],
+	ur: ["سرگزشت مٹائیں اور آئندہ نہ رکھیں", "تلاش کی سرگزشت رکھیں"],
+	he: ["ניקוי ההיסטוריה והפסקת השמירה", "שמירת היסטוריית החיפוש"],
+};
 for (const lang of Object.keys(ui)) {
 	HUD.forEach((k, i) => {
 		ui[lang][k] = HUD_WORDS[lang][i];
@@ -374,6 +402,7 @@ for (const lang of Object.keys(ui)) {
 		{ zh: "云", de: "Wolken", nl: "Wolken", pl: "Chmury", ru: "Облака", uk: "Хмари", el: "Σύννεφα", he: "עננים" }[lang] ??
 		v2.cloud[0].toUpperCase() + v2.cloud.slice(1);
 	ui[lang]["Recent searches"] = v2["Recent searches"];
+	[ui[lang]["Clear and stop keeping history"], ui[lang]["Keep search history"]] = HISTORY[lang];
 	ui[lang].Tilt = lang === "ja" ? "傾き" : v2.Tilt;
 	ui[lang].Copied = v2.Copied;
 	const sky = read(new URL(`../../apps/clouds/i18n/lang/clouds/${lang}.json`, import.meta.url));
