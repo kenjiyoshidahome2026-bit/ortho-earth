@@ -30,6 +30,7 @@ try {
 	);
 	await page.goto(server.resolvedUrls.local[0] + "api.html");
 	await page.waitForFunction(() => window.seen?.includes("load"), null, { timeout: 30000 });
+	await page.evaluate(() => map.globe.setTime(Date.UTC(2026, 11, 28, 3))); // 日本の昼：走らせた時刻で、地図が夕方や夜の色にならない
 	const step = async (name, f) => {
 			try {
 				await f();
