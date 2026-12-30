@@ -64,8 +64,11 @@ import {
 	RIDGE,
 	SATELLITE,
 	SIGHT,
+	TALL,
 	TREES,
 	WIRES,
+	riseFrom,
+	standing,
 } from "./style.ts";
 import { Models } from "./models.ts";
 import { Tiles, lastZoom } from "./tiles.ts";
@@ -560,7 +563,7 @@ export class Globe {
 		};
 		for (const [id, t] of Object.entries(sources.bodies ?? {})) this.terrains[id] = { ...t, dem: abs(t.dem), color: abs(t.color) };
 		const opening = this.openTiles(tiles!, EARTH, s);
-		if (s.buildings.length && this.cam.view.zoom >= BUILDINGS.from - 1 && (body ?? "earth") === "earth")
+		if (s.buildings.length && this.cam.view.zoom >= riseFrom(this.lite) - 1 && (body ?? "earth") === "earth")
 			this.headStart = this.askHouses(tiles!);
 		const first = await opening;
 		this.site.credit = credits(sources.credit ?? [], first.attribution);
@@ -1673,7 +1676,7 @@ export class Globe {
 
 	/** 建物の出どころの符号（Building.props.source）→ 名前とライセンス */
 	buildingSources: Record<string, SourceNote> = {};
-	private chosen: { order: number; npix: number; first: number; count: number; light: boolean; shape: Float64Array } | null = null;
+	private chosen: { order: number; npix: number; first: number; count: number; make: number; shape: Float64Array } | null = null;
 	private seeking = false;
 	private asked = 0;
 	private touched: { feature: Feature; /** 印の頂点（地面の上） */ lines: { type: number; at: V3[] }[]; when: number } | null = null;
@@ -1700,7 +1703,7 @@ export class Globe {
 		const eye = this.cam.eye(),
 			dir = rayAt(eye, x, y),
 			land = this.march(x, y),
-			rise = this.rise,
+			stand = this.least,
 			far = land ? len(sub(land, eye.pos)) + 5 / Math.max(-dot(dir, unit(land)), 0.1) : 1e6; // 足形は地面と数 m ずれる
 		const asks = near
 			.filter((t) => {
@@ -1708,17 +1711,17 @@ export class Globe {
 				return hitSphere(eye.pos, dir, s.c, s.r + BUILDINGS.highest) < far;
 			})
 			.map(async (t) => {
-				const { light } = t,
+				const { make } = t,
 					h = await tiles.pool.ask(tiles.pool.home(t), "pick", {
 						order: t.order,
 						npix: t.npix,
 						eye: eye.pos,
 						dir,
-						rise,
+						stand,
 						far,
-						light: t.light,
+						make: t.make,
 					});
-				return h && { ...h, order: t.order, npix: t.npix, light };
+				return h && { ...h, order: t.order, npix: t.npix, make };
 			});
 		const hits = (
 			await Promise.all(asks).catch((e: Error) => {
@@ -1847,8 +1850,8 @@ export class Globe {
 	/** 選んだ棟のタイルが、軽い箱と細かい形の間で替わった：同じ棟を、新しい網の中で探す */
 	private seek(t: Tile): void {
 		const c = this.chosen,
-			{ light } = t,
-			q = c && overhead(c.shape, { order: t.order, npix: t.npix, light });
+			{ make } = t,
+			q = c && overhead(c.shape, { order: t.order, npix: t.npix, make });
 		if (!c || !q || this.seeking || !this.tiles) return;
 		this.seeking = true;
 		void this.tiles.pool
@@ -1856,7 +1859,8 @@ export class Globe {
 			.then(
 				(h) => {
 					if (this.chosen !== c) return;
-					this.chosen = h && { ...c, first: h.first, count: h.count, light };
+					if (h) this.chosen = { ...c, first: h.first, count: h.count, make };
+					else this.chosen = make & TALL ? { ...c, first: 0, count: 0, make } : null; // 引いた所の網には、低い棟が無い＝寄るまで色を付けない
 				},
 				() => {},
 			)
@@ -1868,11 +1872,11 @@ export class Globe {
 	private chosenMesh(): Scene["chosen"] {
 		const c = this.chosen,
 			t = c && this.picked.buildings.find((t) => t.order === c.order && t.npix === c.npix);
-		if (t && t.light !== c.light) {
+		if (t && t.make !== c.make) {
 			this.seek(t);
 			return null;
 		}
-		return t ? { mesh: t.buildings!, first: c.first, count: c.count } : null;
+		return t && c.count ? { mesh: t.buildings!, first: c.first, count: c.count } : null;
 	}
 	/** 選ぶのをやめる */
 	unpick(): void {
@@ -1887,9 +1891,9 @@ export class Globe {
 		this.emit("pick", null);
 		this.wake();
 	}
-	/** 建物の伸び 0〜1 */
-	private get rise(): number {
-		return clamp((this.cam.view.zoom - BUILDINGS.rise[0]) / (BUILDINGS.rise[1] - BUILDINGS.rise[0]), 0, 1);
+	/** 立つ棟の下限（m・style.ts の standing） */
+	private get least(): number {
+		return standing(this.cam.view.zoom, this.lite);
 	}
 
 	/** 半直線が地形に当たる所：楕円体までの間を刻み、下をくぐったら二分する */
@@ -1975,9 +1979,9 @@ export class Globe {
 						npix: t.npix,
 						eye,
 						dir,
-						rise: this.rise,
+						stand: this.least,
 						far,
-						light: t.light,
+						make: t.make,
 					}),
 				),
 		);
@@ -2354,7 +2358,7 @@ export class Globe {
 		this.sight.on =
 			earth &&
 			!eye.flat &&
-			z >= BUILDINGS.rise[0] &&
+			z >= riseFrom(this.lite) &&
 			pitch > SIGHT.pitch &&
 			(z < BUILDINGS.feet || pitch < LABEL_TILT_FADE[1]) &&
 			this.picked.buildings.length > 0;
@@ -2421,8 +2425,7 @@ export class Globe {
 								spread,
 							)
 						: null,
-				rise: this.rise,
-				feet: z >= BUILDINGS.feet,
+				stand: this.least,
 				clearance: this.posed_ === this.cam.view ? Math.min(clearance, eye.dist) : clearance, // 空の高い所の物のすぐ傍に、目を置ける
 			},
 		};

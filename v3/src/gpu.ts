@@ -54,7 +54,7 @@ import { inPatch, sunRows, sunWindow } from "./shadow.ts";
 import type { Patch, SunWindow } from "./shadow.ts";
 import { lineColor, rgb01, roadShown, skinOf } from "./themes.ts";
 import type { Shown, Theme } from "./themes.ts";
-import { BUILDING as TONE, BUILDINGS, LITE, RIDGE, ROADS, SHADOW, TUNNEL, leastTall } from "./style.ts";
+import { BUILDING as TONE, BUILDINGS, LITE, RIDGE, ROADS, SHADOW, TUNNEL } from "./style.ts";
 import { boreFade } from "./tunnel.ts";
 
 export interface Drawable {
@@ -188,8 +188,7 @@ export interface Scene {
 	/** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null;
 	props: PropMesh[];
 	/** 今の時刻（born と比べる） */ now: number;
-	/** 建物の伸び 0〜1 */ rise: number;
-	/** 立つ前の足形も出すか */ feet: boolean;
+	/** 立つ棟の下限（m・style.ts の standing） */ stand: number;
 	/** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number];
 	/** 緑が現れ始める zoom */ green: number;
 	/** 地面から目までの高さ */ clearance: number;
@@ -1320,7 +1319,7 @@ export class Gpu {
 				...top.u,
 				h,
 				...sun,
-				s.rise,
+				s.stand,
 				...(this.theme ? rgb01(this.theme.building) : TONE),
 				foggy,
 				Math.log2(metersPerPixel(s.bare ? wholeZoom(A) : 0) * eye.focal),
@@ -1419,11 +1418,11 @@ export class Gpu {
 			grown = (i: number): number => off[i * 8 + 7];
 		[w.near, w.far].forEach((a, k) => {
 			if (!a) return;
-			const stand = 0.8 * leastTall(s.rise), // 寝ている棟は影を落とさない
+			const stand = 0.8 * Math.abs(s.stand), // 寝ている棟は影を落とさない
 				least = s.lite ? (LITE.cast * 2 * a.r[0]) / sun.size : 0,
 				old = sun.drawn[k],
 				now = new Map<unknown, unknown>([
-					["rise", s.rise],
+					["stand", Math.abs(s.stand)],
 					["tree", s.grow[0]],
 					["pylon", s.grow[1]],
 					["lite", s.lite],
@@ -1537,7 +1536,7 @@ export class Gpu {
 			w: SunWindow = { x: e, y: n, z: u, near: patch, far: null, o, deep, up: u },
 			was = sun.range;
 		sun.range = w;
-		this.writeFrame(eye, { ...s, rise: 1 }, 0);
+		this.writeFrame(eye, { ...s, stand: 0 }, 0);
 		sun.range = was;
 		this.place(eye, s);
 		const tex = device.createTexture({
@@ -1660,7 +1659,7 @@ export class Gpu {
 		p.setVertexBuffer(1, this.offsets);
 		const worn = this.gowns?.fit(s.models, n, this.offsets, tail);
 		p.setPipeline(pipes.building);
-		const outside = unseen(eye, s.lite, s.feet ? 0 : 0.8 * leastTall(s.rise)),
+		const outside = unseen(eye, s.lite, Math.max(0, -0.8 * s.stand)),
 			inside = seen(eye, s.lite);
 		s.buildings.forEach((b, i) => {
 			p.setVertexBuffer(0, b.vertices);

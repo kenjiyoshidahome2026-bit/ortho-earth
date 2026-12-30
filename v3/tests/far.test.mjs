@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildBuildings } from "../src/buildings.ts";
+import { FAR, TALL } from "../src/style.ts";
 import { overhead, pickBuilding } from "../src/pick.ts";
 import { outline, simplify, splitHeights, toBoxes } from "../tools/make-far-buildings.mjs";
 
@@ -89,16 +90,30 @@ const data = {
 		n % 2 ? null : new Map([["buildings", { features: [box({ height: 100, min_height: 20, tall: 160, name: "far" })], meshes: [] }]]),
 };
 test("遠いと言われたら軽い束から作り、在ったかどうかを返す。無いタイルは元の束から", async () => {
-	const a = await buildBuildings(data, 12, 20797702, undefined, true),
-		b = await buildBuildings(data, 12, 20797703, undefined, true),
+	const a = await buildBuildings(data, 12, 20797702, undefined, FAR),
+		b = await buildBuildings(data, 12, 20797703, undefined, FAR),
 		c = await buildBuildings(data, 12, 20797702);
-	assert.deepEqual([a.light, b.light, c.light], [true, false, false]);
+	assert.deepEqual([a.make, b.make, c.make], [FAR, 0, 0]);
 	assert.ok(a.vertices.filter((_, i) => i % 5 === 4).every((v) => v === 160));
+});
+test("引いた所の網には、高い棟だけを入れる。無ければ null", async () => {
+	const [far, full] = [
+		await buildBuildings(data, 12, 20797702, undefined, FAR | TALL),
+		await buildBuildings(data, 12, 20797703, undefined, FAR | TALL),
+	];
+	assert.deepEqual([far.make, full.make], [FAR | TALL, TALL]);
+	assert.ok(full.vertices.length && full.vertices.filter((_, i) => i % 5 === 4).every((v) => v === 100));
+	const low = {
+		...data,
+		farBuildings: async () => null,
+		buildings: async () => new Map([["buildings", { features: [box({ height: 9 })], meshes: [] }]]),
+	};
+	assert.equal(await buildBuildings(low, 12, 20797702, undefined, TALL), null);
 });
 test("選んだ棟を、作り直した網の中で見つける", async () => {
 	const at = { order: 12, npix: 20797702 },
-		far = await pickBuilding(data, { ...overhead(await shapeOf(at), { ...at, light: true }) }),
-		full = await pickBuilding(data, overhead(far.building.shape, { ...at, light: false }));
+		far = await pickBuilding(data, { ...overhead(await shapeOf(at), { ...at, make: FAR }) }),
+		full = await pickBuilding(data, overhead(far.building.shape, { ...at, make: 0 }));
 	assert.equal(far.building.props.name, "far");
 	assert.equal(far.building.height, 160);
 	assert.equal(full.building.props.name, "full");

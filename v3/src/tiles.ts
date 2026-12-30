@@ -12,7 +12,7 @@ import type { Relief } from "./relief.ts";
 import type { Sheet, Words } from "./sheet.ts";
 import type { Dye, Local } from "./overlay.ts";
 import type { Street } from "./streets.ts";
-import { BUILDINGS, LITE, SOLIDS, STREET_ORDERS, TREES, WIRES } from "./style.ts";
+import { BUILDINGS, FAR, LITE, SOLIDS, STREET_ORDERS, TALL, TREES, WIRES, riseFrom } from "./style.ts";
 import type { Answer, Ask, Job, Jobs, Place } from "./worker.ts";
 
 /** cover＝同じ番地の建物の、描かない三角形 */
@@ -33,8 +33,8 @@ export class Tile {
 	private min = 0;
 	private max = 500;
 	buildings: BuildingMesh | null | undefined = undefined; // undefined＝まだ・null＝建物が無い
-	/** 今の建物は、遠い建物用の軽い箱 */ light = false;
-	/** 細かい建物が要る近さ */ close = false;
+	/** 今の建物の網の作り方（style.ts の FAR・TALL） */ make = 0;
+	/** 要る建物の網に、在ってもよい作り方（遠ければ FAR・引いた所では TALL） */ allow = 0;
 	trees: PropMesh | null | undefined = undefined;
 	power: PropMesh | null | undefined = undefined;
 	/** 開いたファイルの立てた面 */ solids: SolidMesh | null | undefined = undefined;
@@ -361,7 +361,7 @@ export class Tiles {
 		};
 		// 建物の目録は、要る所の 1 段手前で読み始める。要る所で待つ間は「揃っていない」と数える
 		const raised = this.stands && this.over,
-			close = raised ? SOLIDS.from : BUILDINGS.from;
+			close = raised ? SOLIDS.from : riseFrom(this.lite);
 		if (this.unread && zoom >= close - 1) {
 			this.o.close?.();
 			if (zoom >= close) out.missing++;
@@ -369,7 +369,7 @@ export class Tiles {
 		const sheet = this.over ? this.sheet : null,
 			built = this.standing && (!sheet?.covers || sheet.buildings);
 		if (built) {
-			stand("buildings", BUILDINGS.from, this.buildingOrder);
+			stand("buildings", riseFrom(this.lite), this.buildingOrder);
 			stand("power", WIRES.from, this.powerOrder);
 		}
 		if (raised && !this.unread) stand("solids", SOLIDS.from, this.buildingOrder < 0 ? SOLIDS.order : this.buildingOrder);
@@ -425,7 +425,7 @@ export class Tiles {
 		for (const r of this.roots) visit(r);
 		for (const { t, d } of found.sort((a, b) => a.d - b.d).slice(0, this.whole ? 240 : BUILDINGS.maxTiles)) {
 			t.used = this.frame;
-			if (job === "buildings") t.close = this.whole || (fine && d <= BUILDINGS.near);
+			if (job === "buildings") t.allow = this.whole ? 0 : fine ? (d <= BUILDINGS.near ? 0 : FAR) : FAR | TALL;
 			if (t[job]) out[job].push(t);
 			if (missing({ t, job })) want(t); // 近づいた軽い箱も＝細かい形が届くまで、箱を見せておく
 		}
@@ -488,7 +488,7 @@ export class Tiles {
 				over = this.over,
 				edition = over ? this.edition : 0,
 				asked = this.edition,
-				light = t.light;
+				make = job === "buildings" ? t.allow : t.make;
 			this.pool
 				.ask(
 					at,
@@ -496,21 +496,21 @@ export class Tiles {
 					job === "ground"
 						? { order: t.order, npix: t.npix, photo, over }
 						: job === "buildings"
-							? { order: t.order, npix: t.npix, far: !t.close }
+							? { order: t.order, npix: t.npix, make }
 							: job === "solids"
-								? { order: t.order, npix: t.npix, light }
+								? { order: t.order, npix: t.npix, make }
 								: { order: t.order, npix: t.npix },
 				)
 				.then(
 					(v) => {
 						this.landed.push(() => {
 							t.busy.delete(job);
-							if (job === "solids" && (asked !== this.edition || light !== t.light)) return;
+							if (job === "solids" && (asked !== this.edition || make !== t.make)) return;
 							if (job === "ground") {
 								t.plain = !photo && hasPhoto(t.order, this.o.dpr);
 								t.drawn = edition;
 							}
-							this.keep(t, job, v);
+							this.keep(t, job, v, make);
 						});
 					},
 					(e) => {
@@ -591,7 +591,7 @@ export class Tiles {
 			}
 			this.unstand(t);
 			this.bare.delete(t);
-			t.light = false;
+			t.make = 0;
 			t.words = null;
 			t.places = undefined;
 			t.streets = undefined;
@@ -603,7 +603,7 @@ export class Tiles {
 		if (!stay) for (const t of this.live) t.mesh?.plain();
 		for (let i = 0; i < this.pool.size; i++) void this.pool.ask(i, job, q).catch((e: Error) => this.o.failed(e.message));
 	}
-	private keep(t: Tile, job: Want["job"], v: unknown): void {
+	private keep(t: Tile, job: Want["job"], v: unknown, asked: number): void {
 		const add = <T extends Drawable>(d: T): T => {
 			this.bytes += d.bytes;
 			this.live.add(t);
@@ -614,15 +614,15 @@ export class Tiles {
 		else if (job === "buildings") {
 			const b = v as Jobs["buildings"][1],
 				old = t.buildings,
-				light = !!b?.light;
+				make = b ? b.make : asked & TALL;
 			t.buildings = b && add(this.o.gpu.addBuildings(t.center, b));
 			if (old) {
 				this.bytes -= old.bytes;
 				old.destroy();
 				if (t.buildings) t.buildings.born = old.born;
 			} // 立ち上がりを、もう 1 度見せない
-			if (light !== t.light) {
-				t.light = light;
+			if (make !== t.make) {
+				t.make = make;
 				this.unstand(t);
 				this.bare.delete(t);
 			} // 隠す三角形の番号は、網ごとに違う
@@ -685,7 +685,7 @@ export class Tiles {
 			t.lost = 0;
 			t.heights = null;
 			t.buildings = t.trees = t.power = t.solids = undefined;
-			t.light = false;
+			t.make = 0;
 			this.live.delete(t);
 		}
 	}
@@ -755,7 +755,7 @@ const SPLIT = 600,
 export const lastZoom = (order: number, dpr: number): number => tileZoom(order, dpr) + Math.log2(SPLIT / TEX) + 0.5;
 
 const missing = ({ t, job }: Pick<Want, "t" | "job">): boolean =>
-	job === "ground" ? !t.mesh || t.lost > 0 : t[job] === undefined || (job === "buildings" && t.light && t.close);
+	job === "ground" ? !t.mesh || t.lost > 0 : t[job] === undefined || (job === "buildings" && (t.make & ~t.allow) !== 0);
 const pitched = (eye: Eye): boolean => dot(eye.fwd, eye.ground) > -0.95;
 
 /** 地平線の向こうに頭が見える山の分（rad）：火星のオリンポス山でも足りる */
