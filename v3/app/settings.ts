@@ -5,7 +5,6 @@ import { make } from "../kit/make.ts";
 import { sayIn } from "../kit/say.ts";
 import { keepLite } from "./lite.ts";
 import type { Kit, Tool } from "../kit/menu.ts";
-import type { Recent } from "./recent.ts";
 import { ZONES, fromWall, wall, zoneName } from "./zone.ts";
 
 const MAC = /Mac/.test(navigator.platform),
@@ -48,7 +47,6 @@ export function buildSettings(
 	list: HTMLElement,
 	help: HTMLElement,
 	globe: Globe,
-	recent: Recent,
 	hud: { readonly on: boolean; set(on: boolean): void },
 	kit: Kit,
 	/** 衛星の絵の束が在る */ pictures: boolean,
@@ -84,9 +82,7 @@ export function buildSettings(
 		[cloudRow, clouds] = toggle("Clouds", "Clouds", (on) => globe.setClouds(on)),
 		[ridgeRow, ridges] = toggle("Mountain shadows", "Mountain shadows", (on) => globe.setRidges(on)),
 		[windowRow, windows] = toggle("Lit windows at night", "Lit windows at night", (on) => globe.setWindows(on)),
-		taken = /* 雲の観測の時刻 */ make("small"),
-		[recentRow, past] = toggle("Recent searches", "Recent searches", (on) => recent.set(on));
-	recentRow.hidden = !recent.usable;
+		taken = /* 雲の観測の時刻 */ make("small");
 	const [hudRow, gauges] = toggle("Instruments", "", (on) => hud.set(on));
 	const [liteRow, lite] = toggle("Low-spec mode", "Fewer distant buildings and trees, for smoother motion", (on) => {
 		keepLite(on, globe.liteDefault);
@@ -192,7 +188,6 @@ export function buildSettings(
 		flatRow,
 		cloudRow,
 		liteRow,
-		recentRow,
 		hudRow,
 		faces,
 		tools,
@@ -248,7 +243,6 @@ export function buildSettings(
 		}
 		flat.checked = globe.flat;
 		lite.checked = globe.lite;
-		past.checked = recent.on;
 		gauges.checked = hud.on;
 		sunRow.title = t(
 			body === "moon"

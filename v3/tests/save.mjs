@@ -335,11 +335,9 @@ try {
 			}),
 	);
 	assert.ok(name, "place names are saved");
-	// 検索の履歴：既定は切り。入れると行った場所が空の欄に並び、切ると消える
+	// 検索の履歴：既定で残り、行った場所が空の欄に並ぶ。一覧の下の行で、消して残さない・また残す、を選ぶ。設定の画面には無い
 	await page.click("#gear");
-	const recent = page.getByRole("switch", { name: "最近の検索" });
-	assert.ok(!(await recent.isChecked()));
-	await recent.click();
+	assert.equal(await page.getByRole("switch", { name: "最近の検索" }).count(), 0);
 	await page.keyboard.press("Escape");
 	await page.evaluate(() => {
 		window.goTo = window.globe.goTo;
@@ -347,16 +345,24 @@ try {
 	});
 	await page.keyboard.press("/");
 	await page.fill("#search input", name.name);
-	await page.locator("#hits [role=option]").first().click();
+	await page.locator("#hits [role=option]", { hasText: name.name }).first().click();
 	await page.keyboard.press("/");
 	assert.equal(await page.$eval("#hits .say", (e) => e.textContent), "最近の検索");
 	assert.equal(await page.$eval("#hits [role=option]", (e) => e.firstChild.textContent), name.name);
 	await page.screenshot({ path: out + "recent.png" });
-	await page.keyboard.press("Escape");
-	await page.click("#gear");
-	await recent.click();
-	await page.keyboard.press("Escape");
+	await page.getByRole("button", { name: "履歴を消して、今後は残さない" }).click();
+	assert.equal(await page.locator("#hits [role=option]").count(), 0);
+	await page.fill("#search input", name.name);
+	await page.locator("#hits [role=option]").first().click();
 	await page.keyboard.press("/");
+	assert.equal(await page.locator("#hits [role=option]").count(), 0);
+	await page.screenshot({ path: out + "recent-off.png" });
+	const keep = page.getByRole("button", { name: "検索の履歴を残す" });
+	await keep.focus();
+	await page.keyboard.press("Escape");
+	assert.ok((await page.locator("#search").isHidden()) && !(await open()));
+	await page.keyboard.press("/");
+	await keep.click();
 	assert.equal(await page.locator("#hits li").count(), 0);
 	await page.keyboard.press("Escape");
 	await page.evaluate(() => {

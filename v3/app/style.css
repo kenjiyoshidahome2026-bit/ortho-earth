@@ -167,6 +167,20 @@ body {
 	font-size: 11px;
 	justify-content: flex-end;
 }
+#hits button {
+	padding: 4px 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+#hits button:hover {
+	color: var(--ink);
+}
 /* 下辺の計器：地図が透ける黒い硝子（v2 の #attr と同じ材質） */
 #scale,
 #credit,
