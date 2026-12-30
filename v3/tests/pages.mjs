@@ -307,6 +307,79 @@ await step(
 	},
 );
 
+// 都市：見本の街の上に、横浜の台帳を小さい作り物で
+await step(
+	"city",
+	"#17/35.681/139.767/0/40",
+	async (page) => {
+		const text = (sel) => page.locator(sel).innerText(),
+			button = (name) => page.locator(".yk-panel").getByRole("button", { name });
+		assert.match(await text(".yk-panel"), /Yokohama/);
+		assert.equal(await page.locator(".town option").count(), 8, "eight towns to choose from");
+		assert.ok(await page.evaluate(() => Math.abs(globe.view.zoom - 17) < 0.1), "a link with a view is kept");
+		await page.waitForFunction(() => /1/.test(document.querySelector(".fac-n").innerText));
+		await page.waitForTimeout(500);
+		// 点は、地図の上に重ねた 2D の層に描かれる
+		const [r, g, b] = await page.evaluate(() => {
+			const [x, y] = globe.project([139.767, 35.681]);
+			for (const c of document.querySelectorAll("#globe canvas")) {
+				const k = c.width / innerWidth,
+					d = c.getContext("2d")?.getImageData(x * k, y * k, 1, 1).data;
+				if (d?.[3] === 255) return [...d];
+			}
+			return [];
+		});
+		assert.ok(r > 180 && g < 120 && b < 90, `the town hall is a red dot: ${[r, g, b]}`);
+		const at = await page.evaluate(() => globe.project([139.767, 35.681]));
+		await page.mouse.click(...at);
+		await page.locator(".yk-pop").waitFor();
+		assert.match(await text(".yk-pop"), /Test Hall/, "a dot tells its name");
+		for (const [tab, says] of [
+			["transit", "Walking distance"],
+			["sight", "Landmark"],
+			["risk", "Flood"],
+			["tools", "Viewshed"],
+		]) {
+			await page.locator(`[data-tab=${tab}]`).click();
+			await page.waitForFunction((t) => document.querySelector(".yk-panel").innerText.includes(t), says);
+		}
+		await button(/^Viewshed/).click();
+		await button(/Clear the viewshed/).waitFor({ timeout: 30000 });
+		await button(/^Clip/).click();
+		assert.ok(await page.evaluate(() => !!globe.cut), "a square of the town is cut out");
+	},
+	async (page) => {
+		const box = [139.7, 35.65, 139.82, 35.72],
+			[a, b, c, d] = box,
+			files = {
+				"wards.json": {
+					type: "FeatureCollection",
+					features: [
+						{
+							type: "Feature",
+							properties: { code: "14101", name: "鶴見区", bbox: box },
+							geometry: {
+								type: "MultiPolygon",
+								coordinates: [
+									[
+										[
+											[a, b],
+											[c, b],
+											[c, d],
+											[a, d],
+											[a, b],
+										],
+									],
+								],
+							},
+						},
+					],
+				},
+				"facilities.json": { cats: ["区役所・行政"], rows: [[139.767, 35.681, "Test Hall", 0, "1-1", "区役所"]] },
+			};
+		await page.route(/ortho-data\/japan\/yokohama\//, (r) => r.fulfill({ json: files[r.request().url().split("/").pop()] ?? null }));
+	},
+);
 // 温泉：台帳は小さい作り物で
 await step(
 	"onsen",

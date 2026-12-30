@@ -280,6 +280,7 @@ V2 の頁（`apps/`）を V3 へ移した物。`<名前>.html` を `v3/` の直�
 | `/v3/kawazu` | `/kawazu/` | 河津七滝ループ橋。点群の円盤（kind `surfels`・Hugging Face の束・`?data=` で差し替え）と、測って組んだ模型の切り替え・樹木の入り切り・一周。模型は `apps/kawazu/public` の物を組み込む |
 | `/v3/fireworks` | `/fireworks/` | 隅田川の花火。実寸の玉（3〜40 号）を種類と色で打ち上げる・連発・Space キー。粒は頁の層（`addExtra`）が描き、建物の後ろに隠れる。言葉は `node tools/make-words.mjs fireworks fireworks Stop Clear` |
 | `/v3/hex` | `/globe/hex/` | 世界の人口（Kontur）を H3 の六角形の柱で。寄ると段 3→6 と細かくなり、柱の高さ・下限の密度・五角形 12 個の印。CSV・GeoJSON・GeoPBF などを落とすと、H3・S2・Geohash・Quadkey・経緯度の升で数えて柱にする。`?data=` で束の置き場。束の読みは worker（`pages/hex/population.ts`）。言葉は `node tools/make-words.mjs hex hex "Loading…"` |
+| `/v3/city` | `/sapporo`・`/asahikawa`・`/kusatsu`・`/kawaba`・`/yokohama`・`/kyoto`・`/fukuoka`・`/asakura` | 8 つの街のデジタルツインを 1 つの頁に（`?city=<街>`）。暮らし（施設・区域・国勢調査）・交通（駅・路線・バス停・徒歩圏）・観光（名所・ツアー・歴史）・防災（災害の想定・避難場所・地点の調べ）・解析（可視域・切り取り・歩く・計測・影・日影図）。中身は v2 の `packages/citytwin` の写しで、地図への頼みは `pages/city/map.ts` が V3 の MapLibre 風の口につなぐ。街の設定は `pages/city/towns/`、台帳は v2 と同じ ortho-data から（`?data=` で差し替え）。言葉は `node tools/make-city-words.mjs`。v2 に在って無い物：オフライン保存・地名の検索の箱・言語のボタン |
 
 ## Cesium の口（`cesium/`・オプション）
 

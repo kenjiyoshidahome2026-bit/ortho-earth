@@ -10,7 +10,7 @@ export type Words = (text: string, ...fill: (string | number)[]) => string;
 const q = new URLSearchParams(location.search);
 export const lang = (q.get("lang") ?? navigator.language).split("-")[0].toLowerCase();
 /** public/pages/<file> の言葉の表（言語 → 英語 → 訳。名前に {lang} が在れば、その言語だけの表）を読む。無い言葉は英語のまま */
-async function wordsIn(file: string | null): Promise<Words> {
+export async function wordsIn(file: string | null): Promise<Words> {
 	const own = !!file?.includes("{lang}"),
 		all: Record<string, never> =
 			!file || lang === "en"

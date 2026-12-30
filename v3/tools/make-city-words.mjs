@@ -13,5 +13,21 @@ for (const f of readdirSync(at(shared))) {
 			if (words[k] === undefined) words[k] = v;
 			else if (words[k] !== v) words[`${c}:${k}`] = v;
 		}
+	// 道具の言葉は、v2 では地図の本体が訳を持っていた
+	const map = read(`../../packages/globe/src/i18n/lang/${f}`);
+	for (const k of [
+		"Date",
+		"Time",
+		"Elevation profile",
+		"Close",
+		"Collapse panel",
+		"Expand panel",
+		"Computing…",
+		"Stop",
+		"Loading…",
+		"Hazard Map Portal Site (MLIT)",
+		"Max $1 h · winter solstice 8–16 (solar time)",
+	])
+		if (words[k] === undefined && map[k]) words[k] = map[k];
 	writeFileSync(at(`../public/pages/city/${f}`), JSON.stringify(words));
 }
