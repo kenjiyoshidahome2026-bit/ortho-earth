@@ -1,6 +1,6 @@
 // 地物の一覧の表（geoedit に渡す）：見えている行だけを置くので、数万行でも軽い。見出しを押すと並べ替える。
 import type { ListTableFactory } from "geoedit";
-import { make } from "../app/hud.ts";
+import { make } from "../kit/make.ts";
 
 /** 絞って並べた、行の番号。字は大文字と小文字を分けない。数の列は数として、空は後ろへ */
 export function order(rows: unknown[][], query: string, by: { index: number; numeric?: boolean; down: boolean } | null): number[] {

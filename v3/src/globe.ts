@@ -1,4 +1,7 @@
 // v3 の口。createGlobe() が地球儀を 1 つ作る。描くのは WebGPU だけ・地図は EqualTiles だけ。
+import { asset } from "./home.ts";
+import { CutShape } from "./cut.ts";
+import type { Cut } from "./cut.ts";
 import { missing } from "./missed.ts";
 import { CHART_MAX, chartSpan, torn } from "./chart.ts";
 import { Camera, MAX_PITCH, flight, hitAt, metersPerPixel, rayAt, toScreen, voyage } from "./camera.ts";
@@ -35,7 +38,7 @@ import {
 	wrapLon,
 } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
-import { DEFAULT, cloudCredit, credits } from "./sources.ts";
+import { DEFAULT, WORLD, cloudCredit, credits } from "./sources.ts";
 import type { Credit, Sources } from "./sources.ts";
 import { NAMED, bodyNames } from "./names.ts";
 import { bodyPos } from "./ephem.ts";
@@ -77,6 +80,7 @@ export { layersToText, parseLayers, themeOf } from "./themes.ts";
 import { layersToText } from "./themes.ts";
 export type { Shown, ThemeName } from "./themes.ts";
 import type { Feature, Local } from "./overlay.ts";
+export type { Cut } from "./cut.ts";
 export type { Mercator } from "./mercator.ts";
 export type { Feature, Local, Overlay, OverlayStyle } from "./overlay.ts";
 export type { Building, Credit, LonLat, SourceNote, Sources, View };
@@ -107,6 +111,7 @@ export interface GlobeOptions {
 /** 頁のプログラムが足す層（`data/` など）。veil＝GPU で描く物（draw の時、地図の奥行きがそのまま使える）・hit＝画面の点に在る物 */
 export interface Extra {
 	veil?: Veil;
+	/** 先に足した物よりも前に描く（下に敷く） */ under?: boolean;
 	hit?(x: number, y: number, eye: Eye): Feature | null;
 }
 /** addDrawing に渡す物。draw＝CSS px で描く（still＝動きが止まった仕上げの絵）・hit＝画面の点に在る物 */
@@ -405,6 +410,22 @@ export class Globe {
 		this.sites.get("earth")!.tiles!.standing = on;
 		this.told();
 	}
+	private cut_: { spec: Cut; shape: CutShape } | null = null;
+	/** 切り抜き（地球だけ・平らな世界地図では効かない） */
+	get cut(): Cut | null {
+		return this.cut_?.spec ?? null;
+	}
+	/** 地図を切り抜く：多角形の内側だけを残すか、内側を消す。地面・道・建物・木・模型・地名に効く。点群と、頁が足した層には効かない。切っている間、太陽の影は出さない。null＝やめる */
+	setCut(c: Cut | null): void {
+		if (c === this.cut) return;
+		this.cut_ = c && { spec: c, shape: new CutShape(c) };
+		if (c) this.gpu.openCut();
+		this.unpick();
+		this.told();
+	}
+	private get cutter(): CutShape | undefined {
+		return this.home === EARTH && !this.flat_ ? this.cut_?.shape : undefined;
+	}
 	private use = (): void => useBody(this.site.body);
 	/** 引いた地球の絵へ替わる zoom */
 	private get ball(): [number, number] {
@@ -491,7 +512,7 @@ export class Globe {
 			far: sources.far && abs(sources.far),
 			models: null,
 			power: sources.power && abs(sources.power),
-			world: sources.world && abs(sources.world),
+			world: sources.world === WORLD ? asset(WORLD) : sources.world && abs(sources.world),
 			satellite: sources.satellite && abs(sources.satellite),
 			overlays: sources.overlays?.map((o) => ({ ...o, url: abs(o.url.replace(/\/?$/, "/")) })),
 		};
@@ -727,6 +748,7 @@ export class Globe {
 				if (this.clouds_ !== lead.clouds_) this.setClouds(lead.clouds_);
 				if (this.windows_ !== lead.windows_) this.setWindows(lead.windows_);
 				this.setBuildings(lead.buildings);
+				this.setCut(lead.cut);
 				if (this.polish !== lead.polish) this.setFinish(lead.polish);
 				if (this.lite !== lead.lite) this.setLite(lead.lite);
 				if (this.local_ !== lead.local_) this.setLocal(lead.local_);
@@ -851,8 +873,19 @@ export class Globe {
 		tiles.setOver(this.overlays);
 		this.told();
 	}
+	/** 足した層の、物ごとの色だけを替える（形は渡し直さない）。colors＝番号の順に、塗りと線の色を 2 つずつ（赤が下の桁の RGBA）。null＝元の色 */
+	paintSheet(id: string, colors: Uint32Array | null): void {
+		if (this.dead || !this.sheets.has(id)) return;
+		const tiles = this.sites.get("earth")!.tiles!;
+		tiles.setDye(id, colors);
+		tiles.setOver(this.overlays);
+		this.wake();
+	}
 	private get veils(): Veil | undefined {
-		const all = [...(this.overlays_ ? [this.swarm_?.veil, ...[...this.extras].map((e) => e.veil)] : []), this.veil_].filter((v) => !!v);
+		const all = [
+			...(this.overlays_ ? [this.swarm_?.veil, ...[...this.extras].sort((a, b) => +!!b.under - +!!a.under).map((e) => e.veil)] : []),
+			this.veil_,
+		].filter((v) => !!v);
 		if (all.length < 2) return all[0];
 		const over = all.filter((v) => v.over);
 		return {
@@ -955,7 +988,7 @@ export class Globe {
 			this.wake();
 		};
 		if (on && !this.marks)
-			fetch(new URL(FIGURES, document.baseURI))
+			fetch(asset(FIGURES))
 				.then((r) => {
 					if (!r.ok) throw new Error(`HTTP ${r.status} for ${FIGURES}`);
 					return r.json();
@@ -1098,7 +1131,7 @@ export class Globe {
 	}
 	/** 天体の名前の表（id → 名前） */
 	names(): Promise<Record<string, string>> {
-		return (this.wordsReady ??= fetch(new URL(NAMES, document.baseURI))
+		return (this.wordsReady ??= fetch(asset(NAMES))
 			.then((r) => r.json())
 			.then((all: Record<string, Record<string, string>>) => {
 				this.words = { ...all.en, ...all[this.lang] };
@@ -1244,7 +1277,7 @@ export class Globe {
 		if (this.opening) return;
 		this.opening = true;
 		void this.names();
-		fetch(new URL(STARS, document.baseURI))
+		fetch(asset(STARS))
 			.then((r) => {
 				if (!r.ok) throw new Error(`HTTP ${r.status} for ${STARS}`);
 				return r.arrayBuffer();
@@ -1521,7 +1554,8 @@ export class Globe {
 	/** 画面の点に見えている物を選ぶ：開いたファイルと重ねるデータの地物が先（"feature" が届く）、無ければ建物（色が変わり、"pick" が届く）。何も無ければ選ぶのをやめる */
 	async pick(x: number, y: number): Promise<Building | null> {
 		const mine = ++this.asked,
-			f = await this.touch(x, y);
+			spot = this.cutter && this.march(x, y),
+			f = spot && this.cutter!.gone(spot) ? null : await this.touch(x, y);
 		if (mine !== this.asked || this.dead) return null;
 		if (f) {
 			this.unpick();
@@ -2132,7 +2166,8 @@ export class Globe {
 				windows: +(earth && this.windows_),
 				small: this.small,
 				lite: this.lite,
-				shade: earth && this.light_ && !spread ? sunStrength(sun, eye.ground) : 0,
+				cut: spread ? undefined : this.cutter,
+				shade: earth && this.light_ && !spread && !this.cutter ? sunStrength(sun, eye.ground) : 0,
 				reach: standing.reduce((r, t) => Math.max(r, t.sphere().r), 0),
 				over: earth && this.overlays,
 				lineless: earth && this.overlays && !!this.mercator_?.sheet?.covers,
@@ -2227,6 +2262,7 @@ export class Globe {
 			shown = earth ? this.shown_ : undefined,
 			theme = earth && this.theme_ ? THEMES[this.theme_] : null;
 		this.sight.begin();
+		const cut = this.cutter;
 		const a = this.labels.draw(
 			g,
 			eye,
@@ -2241,6 +2277,7 @@ export class Globe {
 			this.sight,
 			shown,
 			theme,
+			cut && ((p) => cut.gone(p)),
 		);
 		this.mark(g, still);
 		const b =
@@ -2259,6 +2296,7 @@ export class Globe {
 				this.sight,
 				shown,
 				theme,
+				cut && ((p) => cut.gone(p)),
 			);
 		if (this.home === EARTH)
 			for (const d of this.drawings) {

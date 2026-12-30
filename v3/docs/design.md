@@ -17,13 +17,16 @@ app/status.ts 計器の盤（HUD・オプション）
 bodies.ts  天体の表       space.ts  天体と恒星の位置    ephem.ts  暦    names.ts  月・水星・金星・火星の地名
 pick.ts    押した所の建物を見つける
 shadow.ts  影の絵の範囲
+cut.ts     地図を多角形で切り抜く計算と、描く命令への差し込み・wrap.ts 字の折り返し
 models.ts  建物ごとの細かい形（LoD3）を選んで読み、タイルの棟と入れ替える（glb.ts＝GLB の読み方・footprint.ts＝外形の内外）
-style.ts   色と太さ               sources.ts  束の置き場
-maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts GeoJSON の層 / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
+style.ts   色と太さ               sources.ts  束の置き場・home.ts 頁と一緒に配る物の URL
+maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / layers.ts GeoJSON の層（ground.ts 地面に焼く面と線・立体 / symbols.ts 絵と字の印の置き方） / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
 drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / anno.ts・notes.ts 注釈つきの GeoPBF を読む・描く / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く / track.ts 時刻の付いた軌跡 / play.ts 軌跡を描いて時計を操る / solid.ts 模型（GLB・glTF）を読む（draco.ts 圧縮を解く） / turn.ts 向きの計算 / cloud.ts 点群を読む（worker の中。crs.ts 座標系 / octree.ts 八分木 / unzip.ts ZIP の中 / laz.ts 圧縮を解く） / swarm.ts 点群のどこを描くかを選ぶ（頁の側）
 japan/     日本のデータ（オプション）：panel.ts 選ぶ札 / data.ts 国勢調査・登記所の地図・農地・鉄道を読んで色を付ける / names.ts 施設と地形の名前
 edit/      図形の編集（オプション）：open.ts geoedit を地図に載せる / layer.ts 編集中の図形の絵 / table.ts 地物の一覧の表 / cloud.ts クラウドの保存と公開の台帳
 kit/       地図の道具（オプション）：finish.ts 仕上げ（にじみ・調子など）・lut.ts 色の表 / menu.ts 右クリックの一覧と入り切り / trace.ts 押して線を引く手と絵 / walk.ts 街を歩く / measure.ts 距離と面積 / profile.ts 断面図 / geodesic.ts 測地線の計算 / shade.ts 日影 / sight.ts 見える範囲 / field.ts・surface.ts・drape.ts その計算と升目と塗り / shot.ts 画面の保存 / print.ts・page.ts 平面図の印刷 / share.ts・qrcode.ts QR コード / here.ts 現在地の印 / words.ts 文言
+data/      プログラムからデータを足す口（オプション）：index.ts 層 / bake.ts 地面に焼く / focus.ts 国や公園の縁取りと周りを暗くする強調 / pictures.ts 絵の重ね / cut.ts 箱や多角形の切り抜きと断面の壁 / clear.ts 地球を透かす / three.ts・scene.ts 立体
+part/      ほかの頁の部品として使う入口（オプション）：index.ts openPage（地球儀と出典・縮尺・札・URL の視点）/ vite.mjs 使う頁の vite に入れる決まり / example/ 見本
 save/      保存とオフライン（オプション）：plan.ts 範囲とタイルの番地 / worker.ts 取る / store.ts 置き場 / pack.ts 頁の写し / panel.ts 画面・public/sw.js 答える
 ```
 

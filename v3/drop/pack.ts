@@ -7,7 +7,7 @@ import type { Prism, Raise } from "../src/extrude.ts";
 import type { Model } from "../src/glb.ts";
 import { ecef } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
-import { STYLES, items } from "../src/overlay.ts";
+import { KEYS, items } from "../src/overlay.ts";
 import type { Field, Local, OverlayStyle } from "../src/overlay.ts";
 
 /** これより小さければ分けない（バイト）。worker がどのタイルでも全部を見る */
@@ -109,7 +109,7 @@ export function clipped(b: Uint8Array<ArrayBuffer>, [w, s, e, n]: Local["bounds"
 	return buildGeoPBF(headOf(b), out) as Uint8Array<ArrayBuffer>;
 }
 export function pack(b: Uint8Array<ArrayBuffer>, name: string, small = SMALL, wish: Wish = {}, /** 色を決める属性 */ by?: string): Local {
-	const own = by ? [...STYLES, by] : STYLES;
+	const own = by ? [...KEYS, by] : [...KEYS];
 	const bounds: Local["bounds"] = [Infinity, Infinity, -Infinity, -Infinity],
 		big = b.length > small,
 		levels = LEVELS.map(() => [] as Uint8Array[]),

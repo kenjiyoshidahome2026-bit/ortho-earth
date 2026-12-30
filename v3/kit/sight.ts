@@ -1,5 +1,5 @@
 // 見える範囲：押した所から見える所（可視域）と、2 点の間の見通し線。地形と建物の上を、地球の丸みと大気の屈折を入れて測る（v2 と同じ）。
-import { make } from "../app/hud.ts";
+import { make } from "./make.ts";
 import type { Globe } from "../src/globe.ts";
 import { sub, dot, ecef, frameAt } from "../src/math.ts";
 import type { LonLat } from "../src/math.ts";

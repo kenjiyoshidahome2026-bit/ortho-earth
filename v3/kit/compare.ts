@@ -1,5 +1,5 @@
 // 2 枚を比べる：今の地図の左側に、別の画像を敷いた地図を重ね、境目のつまみで見比べる（v2 の Compare と同じ形）。手の動きは、いつも元の地図が受ける。
-import { make } from "../app/hud.ts";
+import { make } from "./make.ts";
 import type { Globe, Mercator } from "../src/globe.ts";
 import { RASTERS, idsOf, stack } from "./rasters.ts";
 import type { Words } from "./words.ts";

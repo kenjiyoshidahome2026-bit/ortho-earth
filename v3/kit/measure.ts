@@ -1,5 +1,5 @@
 // 距離と面積：押した点を大円で結び、辺ごとの距離、全部の長さ（L）、3 点からは囲んだ面積（S）を出す。見た目は v2 の計測と同じ。
-import { make } from "../app/hud.ts";
+import { make } from "./make.ts";
 import type { Globe } from "../src/globe.ts";
 import type { LonLat } from "../src/math.ts";
 import { arc, area, areaText, distText, distance } from "./geodesic.ts";

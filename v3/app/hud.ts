@@ -1,15 +1,7 @@
 // 頁の計器：右下の出典と、左下のスケールと、設定の画面に入る星の並び。
+import { make } from "../kit/make.ts";
 import type { Credit } from "../src/globe.ts";
 
-export const make = <K extends keyof HTMLElementTagNameMap>(
-	tag: K,
-	set: Partial<HTMLElementTagNameMap[K]> = {},
-	...kids: (Node | string)[]
-): HTMLElementTagNameMap[K] => {
-	const e = Object.assign(document.createElement(tag), set);
-	e.append(...kids);
-	return e;
-};
 /** 目録の文は他人の物＝HTML としては読まず、https の行き先だけをリンクにする */
 const link = (text: string, href?: string): Node | string =>
 	href && /^https:\/\//.test(href) ? make("a", { href, target: "_blank", rel: "noopener", textContent: text }) : text;

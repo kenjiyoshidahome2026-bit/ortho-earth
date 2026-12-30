@@ -2,7 +2,7 @@
 // 開いているファイルが在ればそれを、無ければ前の続きを編集する。終えると、結果を開いたファイルとして地図に貼る。
 import { initEditor, setLang } from "geoedit";
 import { sanitizeHTML } from "geopbf/sanitize";
-import { make } from "../app/hud.ts";
+import { make } from "../kit/make.ts";
 import { fit } from "../drop/zone.ts";
 import type { Openers } from "../drop/zone.ts";
 import { buildHash } from "../src/globe.ts";

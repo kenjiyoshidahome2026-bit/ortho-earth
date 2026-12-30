@@ -309,6 +309,17 @@ export function sheet(list: Piece[], name: string): { bytes: Uint8Array<ArrayBuf
 	const bytes = buildGeoPBF(keysHead(NAMES), all) as Uint8Array<ArrayBuffer>;
 	return { bytes, local: { name, count: parts.length, bounds: b, levels: [{ upTo: Infinity, file: new Blob([bytes]) }] } };
 }
+/** 面と線の色の表（globe.paintSheet に渡す形） */
+export function dyes(list: Datum[], o: Accessors, paths: boolean): Uint32Array {
+	const fill = read<Color>(o.getFillColor, null),
+		line = read<Color>(o.getLineColor, null),
+		out = new Uint32Array(list.length * 2);
+	list.forEach((d, i) => {
+		if (!paths) out[2 * i] = packed(rgba(fill(d, i), BLUE));
+		if (paths || o.getLineColor !== undefined) out[2 * i + 1] = packed(rgba(line(d, i), NAVY));
+	});
+	return out;
+}
 /** 立てる層の柱 */
 export const prisms = (list: Piece[]): Prism[] =>
 	list.flatMap((p) =>

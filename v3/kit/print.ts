@@ -1,5 +1,5 @@
 // 平面図を刷る：今の中心を真上から北を上に写し（globe.plan）、紙の寸法で組んで（page.ts）、見本を見せてから印刷か PDF に。
-import { make } from "../app/hud.ts";
+import { make } from "./make.ts";
 import type { Globe } from "../src/globe.ts";
 import { DPIS, SCALES, composePage, layoutFor, pdfFromCanvas, zoomForScale } from "./page.ts";
 import { creditOf, save } from "./shot.ts";

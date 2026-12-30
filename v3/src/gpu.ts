@@ -1,4 +1,5 @@
 // WebGPU の描き手。地面・道・建物・木と鉄塔・電線・空を描く。地図のことは知らない（受け取るのは頂点と絵と、目からの差）。
+import { asset } from "./home.ts";
 import { keptPicture } from "./coarse.ts";
 import { EARTH_PICTURES, RING_PICTURE } from "./bodies.ts";
 import { COLS, ROWS, TILE } from "./weather-grid.ts";
@@ -41,9 +42,12 @@ import {
 	ROAD,
 	SIGHT_TEST,
 	SKY,
+	SKY_CUT,
 	WIRE,
 } from "./shaders.ts";
 import { MODEL_STRIDE } from "./glb.ts";
+import { CUT_FLOATS, cutting } from "./cut.ts";
+import type { CutShape } from "./cut.ts";
 import type { Model } from "./glb.ts";
 import { inPatch, sunRows, sunWindow } from "./shadow.ts";
 import type { Patch, SunWindow } from "./shadow.ts";
@@ -135,6 +139,7 @@ export interface Paint {
 	depthFormat: GPUTextureFormat;
 }
 export interface Scene {
+	/** 切り抜く形 */ cut?: CutShape;
 	/** 仕上げ */ finish?: Finish;
 	/** 夜の窓明かりの濃さ 0〜1 */ windows: number;
 	/** 最後に重ねる物 */ veil?: Veil;
@@ -241,6 +246,10 @@ export class Gpu {
 	private pointPipes: Record<Samples, GPURenderPipeline> | null = null;
 	private makePoints: () => void;
 	private modelPipes: Record<Samples, GPURenderPipeline> | null = null;
+	/** 切り抜く時の描き方（初めて切り抜く時に組む） */ private cutPipes: Record<Samples, Pipes & { model: GPURenderPipeline }> | null =
+		null;
+	private makeCut: () => void;
+	private cutter: GPUBuffer;
 	private makeModels: () => Promise<void>;
 	private modelLayout: GPUBindGroupLayout;
 	private castModel: GPURenderPipeline | null = null;
@@ -297,6 +306,7 @@ export class Gpu {
 				{ binding: 3, visibility: 2, texture: {} },
 				{ binding: 4, visibility: 2, texture: { sampleType: "depth", viewDimension: "2d-array" } },
 				{ binding: 5, visibility: 2, sampler: { type: "comparison" } },
+				{ binding: 6, visibility: 2, buffer: {} },
 			],
 		});
 		const picLayout = (this.picLayout = device.createBindGroupLayout({
@@ -369,12 +379,13 @@ export class Gpu {
 				});
 		};
 		const mip = device.createShaderModule({ code: MIP });
-		const make = {
+		this.cutter = device.createBuffer({ size: CUT_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+		const makers = (own: (code: string) => string) => ({
 			...(Object.fromEntries(
 				Object.entries({ ground: GROUND, melt: GROUND_MELT }).map(([k, code]) => [
 					k,
 					pipe(
-						code,
+						own(code),
 						[frameLayout, picLayout],
 						[
 							{
@@ -397,7 +408,7 @@ export class Gpu {
 				Object.entries({ building: BUILDING, chosen: BUILDING_CHOSEN }).map(([k, code]) => [
 					k,
 					pipe(
-						code,
+						own(code),
 						[frameLayout],
 						[
 							{
@@ -428,7 +439,7 @@ export class Gpu {
 				true,
 			),
 			road: pipe(
-				ROAD,
+				own(ROAD),
 				[frameLayout, kindLayout],
 				[
 					{ arrayStride: LINE_STRIDE, stepMode: "instance", attributes: [vec3(0), vec3(1, 12), vec4(2, 24)] },
@@ -439,7 +450,7 @@ export class Gpu {
 				{ compare: "equal" },
 			), // 歩幅 0＝1 枚のタイルの線分は、どれも同じ差を読む
 			bore: pipe(
-				ROAD,
+				own(ROAD),
 				[frameLayout, kindLayout],
 				[
 					// 道と同じ。地中の線は隣のタイルの画素へずれる＝タイルの印を見ない
@@ -450,7 +461,7 @@ export class Gpu {
 				true,
 			),
 			prop: pipe(
-				PROP,
+				own(PROP),
 				[frameLayout],
 				[
 					{ arrayStride: 24, attributes: [vec3(0), vec3(1, 12)] },
@@ -464,7 +475,7 @@ export class Gpu {
 				true,
 			),
 			wire: pipe(
-				WIRE,
+				own(WIRE),
 				[frameLayout],
 				[
 					{ arrayStride: WIRE_STRIDE, stepMode: "instance", attributes: [vec4(0), vec4(1, 16)] },
@@ -475,7 +486,7 @@ export class Gpu {
 			),
 			sky: pipe(SKY, [frameLayout], [], false),
 			graticule: pipe(GRATICULE, [frameLayout], [], false, true),
-		};
+		});
 		// 影の絵を描く組（奥行きだけ）
 		const castLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 1, buffer: {} }] });
 		const cast = (code: string, buffers: GPUVertexBufferLayout[]) =>
@@ -592,26 +603,28 @@ export class Gpu {
 				{ binding: 1, visibility: 2, sampler: {} },
 			],
 		}));
+		const modelPipe = (code: string) =>
+			pipe(
+				code,
+				[frameLayout, modelLayout],
+				[
+					{
+						arrayStride: MODEL_STRIDE,
+						attributes: [
+							vec3(0),
+							vec3(1, 12),
+							{ shaderLocation: 2, offset: 24, format: "float32x2" },
+							{ shaderLocation: 3, offset: 32, format: "unorm8x4" },
+						],
+					},
+					{ arrayStride: 32, stepMode: "instance", attributes: [vec4(4), vec4(5, 16)] },
+				],
+				true,
+			);
 		let making: Promise<void> | null = null;
 		this.makeModels = () =>
 			(making ??= (async () => {
-				const make = pipe(
-						MODEL,
-						[frameLayout, modelLayout],
-						[
-							{
-								arrayStride: MODEL_STRIDE,
-								attributes: [
-									vec3(0),
-									vec3(1, 12),
-									{ shaderLocation: 2, offset: 24, format: "float32x2" },
-									{ shaderLocation: 3, offset: 32, format: "unorm8x4" },
-								],
-							},
-							{ arrayStride: 32, stepMode: "instance", attributes: [vec4(4), vec4(5, 16)] },
-						],
-						true,
-					),
+				const make = modelPipe(MODEL),
 					[one, four, shade] = await Promise.all([
 						make(1),
 						make(4),
@@ -639,8 +652,24 @@ export class Gpu {
 		});
 		const mipPipe = (format: GPUTextureFormat) =>
 			device.createRenderPipelineAsync({ layout: "auto", vertex: { module: mip }, fragment: { module: mip, targets: [{ format }] } });
+		const plain = makers((c) => c);
+		let cutted = false;
+		this.makeCut = () => {
+			if (cutted) return;
+			cutted = true;
+			const make = { ...makers(cutting), sky: pipe(SKY_CUT, [frameLayout], [], false) },
+				model = modelPipe(cutting(MODEL)),
+				all = async (n: Samples) => {
+					const [pipes, m] = await Promise.all([set(n, make), model(n)]);
+					return { ...pipes, model: m };
+				};
+			void Promise.all([all(1), all(4)]).then(([one, four]) => {
+				this.cutPipes = { 1: one, 4: four };
+				this.changed();
+			});
+		};
 		// 最初の絵より前に、全部を並べて組む（描き始めてから組むと、その場で止まる）
-		const set = async (n: Samples): Promise<Pipes> => {
+		const set = async (n: Samples, make = plain): Promise<Pipes> => {
 			const [ground, melt, shadow, road, bore, building, chosen, prop, wire, sky, graticule] = await Promise.all([
 				make.ground(n),
 				make.melt(n),
@@ -720,6 +749,7 @@ export class Gpu {
 					{ binding: 3, resource: day.createView() },
 					{ binding: 4, resource: shade.createView({ dimension: "2d-array" }) },
 					{ binding: 5, resource: compare },
+					{ binding: 6, resource: { buffer: this.cutter } },
 				],
 			});
 		};
@@ -857,7 +887,7 @@ export class Gpu {
 		if (got !== undefined) return got;
 		this.skins.set(key, null);
 		const read = async (url: string): Promise<GPUTexture> => {
-			const im = await createImageBitmap(await keptPicture(new URL(url, document.baseURI).href)),
+			const im = await createImageBitmap(await keptPicture(asset(url))),
 				tex = this.texture("rgba8unorm", im.width, im.height),
 				enc = this.device.createCommandEncoder();
 			this.device.queue.copyExternalImageToTexture({ source: im }, { texture: tex }, [im.width, im.height]);
@@ -1449,6 +1479,11 @@ export class Gpu {
 			tex.destroy();
 		}
 	}
+	/** 切り抜く描き方を組み始める。組み終えていれば true */
+	openCut(): boolean {
+		this.makeCut();
+		return !!this.cutPipes;
+	}
 	/** 1 コマ描く。into＝渡せばその絵へ（無ければ画面へ） */
 	render(eye: Eye, s: Scene, w: number, h: number, n: Samples, into?: GPUTexture): void {
 		const { device } = this,
@@ -1464,13 +1499,15 @@ export class Gpu {
 		this.load = 0;
 		this.aimSun(eye, s);
 		this.writeFrame(eye, s, n > 1);
+		if (s.cut) device.queue.writeBuffer(this.cutter, 0, s.cut.pack(eye.pos));
 		const off = this.place(eye, s);
 		const ground = s.ground.map((g) => g.mesh),
 			all: Drawable[] = [...ground, ...s.buildings, ...s.props, ...s.models.map((m) => m.mesh), ...s.specks.map((k) => k.mesh)],
 			dots = all.length - s.specks.length,
 			tail = dots - s.models.length;
 		const { color } = this.targets,
-			pipes = this.pipes[n],
+			cut = s.cut ? this.cutPipes : null,
+			pipes = cut ? cut[n] : this.pipes[n],
 			last = out.createView(),
 			night = s.sunlit * (1 - smoothstep(-0.139, 0.035, dot(eye.ground, s.light))),
 			finish = s.finish?.wanted(night) ? s.finish : null; // 太陽の高さ +2 度〜−8 度（sin）
@@ -1531,7 +1568,7 @@ export class Gpu {
 			}
 		});
 		if (s.models.length && this.modelPipes) {
-			p.setPipeline(this.modelPipes[n]);
+			p.setPipeline(cut ? cut[n].model : this.modelPipes[n]);
 			s.models.forEach(({ mesh: m }, i) => {
 				p.setVertexBuffer(0, m.vertices);
 				p.setIndexBuffer(m.indices, "uint32");

@@ -9,7 +9,7 @@ import { A, F, LOW, along, dot, ecef, len, sub, tilePoint, tileSide, unit } from
 import type { V3 } from "./math.ts";
 import type { Mercator } from "./mercator.ts";
 import type { Sheet, Words } from "./sheet.ts";
-import type { Local } from "./overlay.ts";
+import type { Dye, Local } from "./overlay.ts";
 import type { Street } from "./streets.ts";
 import { BUILDINGS, LITE, SOLIDS, STREET_ORDERS, TREES, WIRES } from "./style.ts";
 import type { Answer, Ask, Job, Jobs, Place } from "./worker.ts";
@@ -553,6 +553,10 @@ export class Tiles {
 	setSheet(id: string, local: Local | null): void {
 		this.renew("sheet", { id, local });
 	}
+	/** 足した層の色を替える：新しい絵ができるまで、前の絵を残す */
+	setDye(id: string, dye: Dye | null): void {
+		this.renew("dye", { id, dye }, true);
+	}
 	/** 立てた物の無いタイル（調べ終えた印だけを持つ） */ private bare = new Set<Tile>();
 	private unstand(t: Tile): void {
 		if (t.solids) {
@@ -567,9 +571,9 @@ export class Tiles {
 		for (const t of this.live) t.words = null;
 		this.renew("mercator", m);
 	}
-	private renew<K extends "local" | "mercator" | "sheet">(job: K, q: Jobs[K][0]): void {
+	private renew<K extends "local" | "mercator" | "sheet" | "dye">(job: K, q: Jobs[K][0], stay = false): void {
 		this.edition++;
-		for (const t of this.live) t.mesh?.plain();
+		if (!stay) for (const t of this.live) t.mesh?.plain();
 		for (let i = 0; i < this.pool.size; i++) void this.pool.ask(i, job, q).catch((e: Error) => this.o.failed(e.message));
 	}
 	private keep(t: Tile, job: Want["job"], v: unknown): void {

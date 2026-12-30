@@ -157,6 +157,7 @@ export class Labels {
 		sight?: Sight,
 		shown?: Shown,
 		theme?: Theme | null,
+		/** 切り取られた所か */ gone?: (p: V3) => boolean,
 	): boolean {
 		const f = ++this.frame,
 			now = performance.now(),
@@ -185,6 +186,10 @@ export class Labels {
 			const top = len(it.p);
 			if (!laid && len(sub(it.p, eye.pos)) > horizon + Math.sqrt(Math.max(0, top * top - low * low)) * 0.5) continue;
 			if (it.style.world && !laid && dot(unit(it.p), unit(sub(eye.pos, it.p))) < 0.35) continue;
+			if (gone?.(it.p)) {
+				it.alpha = 0;
+				continue;
+			}
 			const s = toScreen(eye, it.p);
 			if (!s || s[0] < -80 || s[0] > eye.w + 80 || s[1] < -20 || s[1] > eye.h + 20) continue;
 			if (s[2] > eye.dist * 6) continue; // 奥の遠い字は出さない

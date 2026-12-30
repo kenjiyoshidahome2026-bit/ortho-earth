@@ -169,6 +169,206 @@ try {
 		assert.deepEqual(await pixel(400, 300), [0, 0, 255, 255], "one wrong layer does not stop the others");
 		await page.evaluate(() => map.removeLayer("wrong"));
 	});
+	await step("symbols", async () => {
+		await page.evaluate(() => {
+			const box = (color) => {
+				const c = new OffscreenCanvas(40, 40),
+					g = c.getContext("2d");
+				g.fillStyle = color;
+				g.fillRect(0, 0, 40, 40);
+				return c;
+			};
+			map.addImage("red", box("#f00"), { pixelRatio: 2 });
+			map.addImage("blue", box("#00f"), { pixelRatio: 2 });
+			const pt = (lon, lat, p) => ({ type: "Feature", properties: p, geometry: { type: "Point", coordinates: [lon, lat] } });
+			map.addSource("sym", {
+				type: "geojson",
+				data: {
+					type: "FeatureCollection",
+					features: [
+						pt(135, 36, { i: "red", n: 2 }),
+						pt(135, 36, { i: "blue", n: 1 }),
+						pt(145, 36, { i: "red", n: 3, t: "とても長い山の名前" }),
+						{
+							type: "Feature",
+							properties: { along: "N", i: "none" },
+							geometry: {
+								type: "LineString",
+								coordinates: [
+									[132, 30],
+									[135, 32],
+									[138, 34],
+								],
+							},
+						},
+					],
+				},
+			});
+			map.addLayer({
+				id: "sym",
+				type: "symbol",
+				source: "sym",
+				filter: ["has", "n"],
+				layout: {
+					"icon-image": ["get", "i"],
+					"symbol-sort-key": ["get", "n"],
+					"text-field": ["get", "t"],
+					"text-size": 12,
+					"text-max-width": 4,
+					"text-variable-anchor": ["left", "right"],
+					"text-radial-offset": 1.2,
+				},
+			});
+			map.addLayer({
+				id: "way",
+				type: "symbol",
+				source: "sym",
+				filter: ["has", "along"],
+				layout: { "text-field": "{along}{along}{along}{along}{along}{along}", "symbol-placement": "line-center" },
+			});
+		});
+		await frame();
+		assert.deepEqual(await page.evaluate(() => seen.filter((s) => /layer (sym|way)/.test(s))), []);
+		const at = (p) => page.evaluate((p) => map.project(p), p),
+			a = await at([135, 36]);
+		assert.deepEqual(await pixel(Math.round(a.x), Math.round(a.y)), [0, 0, 255, 255], "the smaller sort key is placed first");
+		const hit = (q, id) =>
+				page.evaluate(
+					([q, id]) => map.queryRenderedFeatures([q.x, q.y], { layers: [id] }).map((f) => f.properties.n ?? "way"),
+					[q, id],
+				),
+			b = await at([145, 36]);
+		assert.deepEqual(await hit(a, "sym"), [1], "the other icon has no room");
+		assert.deepEqual(await hit({ x: b.x + 25, y: b.y }, "sym"), [3], "the name stands to the right");
+		assert.deepEqual(await hit({ x: b.x + 25, y: b.y + 14 }, "sym"), [3], "in two lines or more");
+		assert.deepEqual(await hit({ x: b.x - 25, y: b.y }, "sym"), []);
+		const [m, e] = [await at([135, 32]), await at([136, 32.67])],
+			d = Math.hypot(e.x - m.x, e.y - m.y),
+			on = { x: m.x + ((e.x - m.x) / d) * 24, y: m.y + ((e.y - m.y) / d) * 24 };
+		assert.deepEqual(await hit(on, "way"), ["way"], "the word follows the line");
+		assert.deepEqual(await hit({ x: m.x + 28, y: m.y + 8 }, "way"), []);
+		writeFileSync(new URL("./shots/maplibre-symbols.png", import.meta.url), await page.screenshot());
+		await page.evaluate(() => {
+			map.removeLayer("sym");
+			map.removeLayer("way");
+		});
+	});
+	await step("ground", async () => {
+		const color = (p) =>
+			page.evaluate(async (p) => {
+				const shot = await map.globe.snapshot(),
+					b = await createImageBitmap(shot),
+					c = new OffscreenCanvas(b.width, b.height),
+					g = c.getContext("2d"),
+					q = map.project(p),
+					k = b.width / 800;
+				g.drawImage(b, 0, 0);
+				return [...g.getImageData(Math.round(q.x * k), Math.round(q.y * k), 1, 1).data].slice(0, 3);
+			}, p);
+		await page.evaluate(() => {
+			map.jumpTo({ center: [139.7, 35.7], zoom: 8 });
+			const features = [];
+			for (let i = 0; i < 70; i++)
+				for (let j = 0; j < 70; j++) {
+					const x = 139 + i * 0.02,
+						y = 35 + j * 0.02;
+					features.push({
+						type: "Feature",
+						id: i * 70 + j,
+						properties: { i },
+						geometry: {
+							type: "Polygon",
+							coordinates: [
+								[
+									[x, y],
+									[x + 0.02, y],
+									[x + 0.02, y + 0.02],
+									[x, y + 0.02],
+									[x, y],
+								],
+							],
+						},
+					});
+				}
+			map.addSource("many", { type: "geojson", data: { type: "FeatureCollection", features } });
+			map.addLayer({
+				id: "many",
+				type: "fill",
+				source: "many",
+				paint: { "fill-color": ["case", ["<", ["get", "i"], 35], "#ff0000", "#0000ff"] },
+			});
+		});
+		const until = async (p, test, what) => {
+			let c;
+			for (let i = 0; i < 40; i++) {
+				await frame();
+				c = await color(p);
+				if (test(c)) return;
+				await page.waitForTimeout(150);
+			}
+			assert.fail(`${what}: ${c}`);
+		};
+		await until([139.5, 35.7], (c) => c[0] > 180 && c[2] < 90, "red on the ground");
+		await until([139.9, 35.7], (c) => c[2] > 180 && c[0] < 90, "blue on the ground");
+		const s = await page.evaluate(() => map.project([139.51, 35.71]));
+		assert.deepEqual(
+			await page.evaluate(([x, y]) => map.queryRenderedFeatures([x, y], { layers: ["many"] }).map((f) => f.properties.i), [s.x, s.y]),
+			[25],
+		);
+		const few = await page.evaluate(
+			() =>
+				map.queryRenderedFeatures(
+					[
+						[390, 290],
+						[410, 310],
+					],
+					{ layers: ["many"] },
+				).length,
+		);
+		assert.ok(few > 0 && few < 60, `only those in the box: ${few}`);
+		await page.evaluate(() => map.setPaintProperty("many", "fill-color", "#00ff00"));
+		await until([139.5, 35.7], (c) => c[1] > 180 && c[0] < 90, "painted again");
+		await page.evaluate(() => map.setFilter("many", ["<", ["get", "i"], 35]));
+		await until([139.9, 35.7], (c) => !(c[1] > 180 && c[0] < 90), "filtered out");
+		await page.evaluate(() => {
+			map.setLayoutProperty("many", "visibility", "none");
+			map.addSource("up", {
+				type: "geojson",
+				data: {
+					type: "Feature",
+					id: 1,
+					properties: { h: 300 },
+					geometry: {
+						type: "Polygon",
+						coordinates: [
+							[
+								[139.89, 35.39],
+								[139.91, 35.39],
+								[139.91, 35.41],
+								[139.89, 35.41],
+								[139.89, 35.39],
+							],
+						],
+					},
+				},
+			});
+			map.addLayer({
+				id: "up",
+				type: "fill-extrusion",
+				source: "up",
+				paint: { "fill-extrusion-color": "#ff0000", "fill-extrusion-height": ["get", "h"] },
+			});
+			map.jumpTo({ center: [139.9, 35.4], zoom: 12, pitch: 50 });
+		});
+		await until([139.9, 35.4], (c) => c[0] > 120 && c[1] < 90 && c[2] < 90, "the block stands");
+		assert.deepEqual(await page.evaluate(() => map.queryRenderedFeatures([400, 300]).map((f) => f.layer.id)), ["up"]);
+		await page.evaluate(() => {
+			map.removeLayer("up");
+			map.removeLayer("many");
+			map.jumpTo({ center: [140, 36], zoom: 4, pitch: 0 });
+		});
+		await until([139.9, 35.4], (c) => !(c[0] > 120 && c[1] < 90), "gone");
+	});
 	await step("events", async () => {
 		await page.evaluate(() => {
 			window.hits = [];

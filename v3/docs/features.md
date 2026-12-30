@@ -231,14 +231,41 @@ await data.addH3(points, { res: 7, extrude: { height: ["*", ["get", "count"], 10
 - **1 つの形を指す**（`data/focus.ts`）：`const f = focusOn(globe)`。`f.spotlight(面)` は周りを暗く覆い、範囲を返す。`f.outline(面か線, { color, width })` は縁を引く。null で消える。GeoJSON をそのまま渡す（国の形は V3 が持たない）。引いた地球・平らな地図でも出る。範囲へ寄るなら `globe.flyTo(fitView(範囲, 幅, 高さ))`（`src/camera.ts`）。面どうしが重なる集まりは、重なった所も覆われる。
 - **画像のタイルを重ねる**（`data/pictures.ts`）：`const p = pictures(globe); p.add("flood", m, { opacity: 0.6 })`。`p.set`・`p.order`・`p.remove` で、濃さ・入り切り・順を替える。`m` は `src/mercator.ts` の `Mercator`。`globe.setMercator` と同じ席を使うので、頁で両方は使わない。濃さを替えると、地面の絵を作り直す。
 - 建物を隠すのは `globe.setBuildings(false)`、字の上に自分で描くのは `globe.addDrawing({ draw, hit, step })`（いくつでも足せる）。
+- **たくさんの面の色を替える**：`polygons` と `paths` の層の `l.setColors({ getFillColor, getLineColor })` は、番号ごとの色の表だけを worker に渡し、地面の絵を描き直す（V2 の `map.paintTable` に当たる）。新しい絵ができるまで、前の色が残る。立てた物は作り直す。自分で色の表を作るなら `globe.paintSheet(id, Uint32Array)`。
+- **切り抜く**（`globe.setCut`・`data/cut.ts`）：多角形（64 点まで）の内側だけを残すか、内側を消す。地面・道・建物・木・電線・模型・地名に効き、点群と頁が足した層には効かない。切っている間、太陽の影は出さない。切った画素を捨てる描き方は、初めて切る時に組む＝使わない人の負荷は無い。`await cutOut(globe, { box: { center, size: [500, 500] } })` は、箱の形にして切り口に土の壁を付ける。戻り値を呼ぶと元に戻る。
+- **地球を透かす**（`data/clear.ts`）：`const c = seeThrough(globe, 0.7)`。地面の絵を暗い色へ寄せ、地下に置いた点や弧（`altitude: "absolute"` で高さを負に）を見せる。`c.set(0.3)`・`c.remove()`。
 - 自分の種類は `data.kinds.set(名前, (globe, data, options) => layer)`。GPU で描くなら `globe.addExtra({ veil, hit })`、地面に貼るなら `globe.setSheet`。
+
+## ほかの頁の部品として使う（`part/`・オプション）
+
+同じリポジトリの頁（`apps/` など）が、V3 を部品として使うための入口。先に `npm ci --prefix v3`。
+
+```js
+// vite.config.js
+import { v3Part } from "../../v3/part/vite.mjs";
+export default defineConfig({ base: "/onsen/", plugins: [v3Part()] });
+```
+
+```js
+import { openPage } from "ortho-earth-v3";
+import { cutOut } from "ortho-earth-v3/data/cut";
+const globe = await openPage({ target: document.getElementById("globe"), view: { lon: 139.7, lat: 35.7, zoom: 12 }, lang: "ja" });
+```
+
+- import できる物の一覧は `package.json` の `exports`。一覧に無い名前は、組み立てが止まって知らせる。
+- `openPage` は、地球儀に、出典・縮尺・押した地物の札・URL の `#` の視点だけを付ける。検索・設定の画面・ファイルを開く口は付けない。何も要らない頁は `createGlobe` を使う。
+- V3 が頁と一緒に配る物（空の絵・粗い世界・言葉の表＝約 5.6 MB）は、組み立てた頁の `<base>v3/` に写る。使う時にだけ読む。
+- V3 のプログラムは、使う頁ごとに束ねる。頁の間で 1 つを分け合う仕組み（v2 の共有エンジン）は、まだ無い。
+- 見本は `part/example/`。検定は `npm run test:part`（開発の時と、別のパスへ組み立てた時の両方で開く）。
 
 ## MapLibre 風の口（`maplibre/`・オプション）
 
 `import * as maplibregl from "./maplibre/index.ts"` で、MapLibre GL JS の形のまま書ける。例は `npm run dev` で `/maplibre/example.html`。本体は `maplibre/` を知らず、頁（`app/`）も読まない。
 
-- 在る物：`Map`（視点・`flyTo`・`fitBounds`・`project`・出来事・`queryRenderedFeatures`・`setFeatureState`）・`Marker`・`Popup`・`NavigationControl`・`LngLat`・`LngLatBounds`・GeoJSON の源と `fill`・`line`・`circle`・`symbol`（文字だけ）の層・式とフィルタ（旧式も）。
+- 在る物：`Map`（視点・`flyTo`・`fitBounds`・`project`・出来事・`queryRenderedFeatures`・`setFeatureState`）・`Marker`・`Popup`・`NavigationControl`・`LngLat`・`LngLatBounds`・GeoJSON の源と `fill`・`line`・`circle`・`symbol`・`fill-extrusion` の層・式とフィルタ（旧式も）。
 - zoom は MapLibre の目盛り。画面の中心で同じ縮尺になるよう換算する（`geo.ts`）。
-- 無い物：style.json で地図そのものを描き替えること・ベクトルやラスターの源・アイコン・ヒートマップ・押し出し・集約（cluster）・custom layer。使うと、名前を言って止まる。飛ぶ長さと曲線は v3 が決める（`duration: 0` と `animate: false` は効く）。
-- 層は地図に重ねた 1 枚の 2D canvas へ、地図と同じコマで描く。地形や建物には隠れない（地球の裏側は隠れる）。数千の形までを見込む。
+- 無い物：style.json で地図そのものを描き替えること・ベクトルやラスターの源（`globe.setMercator` か `data/pictures.ts`）・ヒートマップ（`drop/` に在る）・集約（cluster）・色を塗り替えるアイコン（SDF）・custom layer。使うと、名前を言って止まる。飛ぶ長さと曲線は v3 が決める（`duration: 0` と `animate: false` は効く）。
+- `symbol`（`symbols.ts`）：絵は `map.addImage(名前, canvas や画像, { pixelRatio })` で登録して `icon-image` で使う。`symbol-sort-key` の小さい物から置き、重なる物は出さない。折り返し・`text-variable-anchor`・`text-radial-offset`・`text-optional` も効く。`symbol-placement` の `line`・`line-center` は、線の真ん中に 1 つ、線の向きに回して置く（字は曲げない）。
+- 層は地図に重ねた 1 枚の 2D canvas へ、地図と同じコマで描く。地形や建物には隠れない（地球の裏側は隠れる）。
+- **地面に貼る層**（`ground.ts`）：供給元の頂点が 2 万を超える `fill` と `line` は、毎コマ引かずに GeoPBF に焼いて地面の絵に入れる。山と建物に隠れ、canvas に描く層の下になる。`fill-extrusion` はいつも立体で置く（`fill-extrusion-opacity` は効かない）。色だけの変更（`setPaintProperty`・`setFeatureState`）は、形を焼き直さずに色の表だけを渡す。フィルタ・データ・太さ・高さを替えると、層をまるごと焼き直す。式が `zoom` を読む時は、zoom 0.5 ごとに見直す。破線は引かない。
 - 本体に無い事（時刻・天体・平らな地図）は `map.globe` から。

@@ -1,5 +1,5 @@
 // 画面を絵で保存：地図・字・計測の線を 1 枚にし、右下に出典を焼き込む。
-import { make } from "../app/hud.ts";
+import { make } from "./make.ts";
 import type { Globe } from "../src/globe.ts";
 
 export const save = (blob: Blob, name: string): void => {

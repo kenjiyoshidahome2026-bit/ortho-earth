@@ -1,5 +1,5 @@
 // 地図の道具の入口（オプション）：右クリック・長押し・メニューのキーで開く一覧と、道具の入り切り。道具の本体と文言は、初めて使う時に読む。
-import { make } from "../app/hud.ts";
+import { make } from "./make.ts";
 import type { Globe } from "../src/globe.ts";
 import type { Beside, Twin } from "./compare.ts";
 import type { Words } from "./words.ts";
