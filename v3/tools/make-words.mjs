@@ -1,6 +1,6 @@
 // 頁の言葉の表を v2 の訳（apps/<v2 の名前>/i18n）から作る。使い方：node tools/make-words.mjs <頁の名前> <v2 の名前> [地図の訳から足す言葉…] → public/pages/<頁の名前>.json
 // 頁の名前に {lang} を入れると、言語ごとに分けて書く（例：quiz/{lang}）。足す言葉は、地図の訳 → World の訳の順に探す
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 const [page, from, ...asked] = process.argv.slice(2),
 	// @<ファイル>＝その中の t("…") の言葉を全部
 	more = asked.flatMap((a) =>
@@ -13,11 +13,13 @@ const [page, from, ...asked] = process.argv.slice(2),
 const world = JSON.parse(readFileSync(at("../../packages/world/i18n/ui.json"), "utf8")),
 	kinds = Object.fromEntries(Object.values(world.categories).map((v) => [v.en, v])),
 	words = {};
-// 自分の表の無い頁：world＝World の訳をそのまま・map＝地図の訳から足す言葉だけ
-if (from === "world" || from === "map") {
+// 言語ごとの表の無い頁：world＝World の訳をそのまま・map＝地図の訳から足す言葉だけ・他は 1 枚の ui.json
+if (!existsSync(at(dir))) {
 	const lang = "../../packages/globe/src/i18n/lang/";
 	for (const f of readdirSync(at(lang))) words[f.slice(0, -5)] = {};
-	if (from === "world") for (const [k, v] of Object.entries(world.ui)) for (const [l, w] of Object.entries(v)) words[l][k] = w;
+	const own =
+		from === "world" ? world.ui : from === "map" ? {} : JSON.parse(readFileSync(at(`../../apps/${from}/i18n/ui.json`), "utf8")).ui;
+	for (const [k, v] of Object.entries(own)) for (const [l, w] of Object.entries(v)) if (words[l]) words[l][k] = w;
 	for (const [l, w] of Object.entries(words)) {
 		const map = JSON.parse(readFileSync(at(`${lang}${l}.json`), "utf8"));
 		for (const k of more) if (!(w[k] ??= map[k] ?? world.ui[k]?.[l])) console.warn(l, "no word for", k);

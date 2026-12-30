@@ -440,6 +440,88 @@ await step(
 	"&data=https://quakes.test/a.pbf",
 );
 // 世界の国：探す・並べる・大きな旗・地球儀で指す。台帳と旗は作り物
+// 変換：落とす → 属性の表 → 14 の形式で書き出す → 書いた物を読み戻す
+await step("geopbf", "", async (page) => {
+	const press = (name) => page.locator("#panel").getByRole("button", { name, exact: true }),
+		note = page.locator("#note"),
+		about = page.locator("#panel .dim", { hasText: "GeoPBF" });
+	const shapes = {
+		type: "FeatureCollection",
+		features: [
+			{
+				type: "Feature",
+				properties: { code: "01", name: "川" },
+				geometry: {
+					type: "LineString",
+					coordinates: [
+						[139, 35],
+						[139.5, 35.2],
+					],
+				},
+			},
+			{
+				type: "Feature",
+				properties: { code: "02", name: "池" },
+				geometry: {
+					type: "Polygon",
+					coordinates: [
+						[
+							[140, 35],
+							[140.2, 35],
+							[140, 35.2],
+							[140, 35],
+						],
+					],
+				},
+			},
+		],
+	};
+	const file = page.locator("body > input[type=file]");
+	await file.setInputFiles({ name: "waters.geojson", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(shapes)) });
+	await about.waitFor();
+	assert.match(await about.innerText(), /^2 · /);
+	assert.equal(await page.evaluate(() => globe.local.count), 2);
+	await press("Property table").click();
+	await page.locator("#table .body div", { hasText: "池" }).waitFor();
+	await page.keyboard.press("Escape");
+	const made = {};
+	for (const name of [
+		"GeoPBF",
+		"GeoJSON",
+		"NDJSON",
+		"TopoJSON",
+		"FlatGeobuf",
+		"Shapefile",
+		"KML / KMZ",
+		"GPX",
+		"GML",
+		"CZML",
+		"GeoParquet",
+		"PMTiles",
+		"CSV",
+		"Excel",
+	]) {
+		if (name === "PMTiles") await page.locator("#panel input[type=number]").fill("6");
+		const [d] = await Promise.all([
+			page.waitForEvent("download", { timeout: 20000 }).catch(async () => assert.fail(`${name}: ${await note.innerText()}`)),
+			press(name).click(),
+		]);
+		made[name] = { name: d.suggestedFilename(), buffer: readFileSync(await d.path()) };
+		assert.ok(made[name].buffer.length > 50, name);
+		await page.waitForFunction(() => !document.querySelector(".chips button:disabled"));
+	}
+	assert.match(made.CSV.buffer.toString(), /"01",川,"LINESTRING \(139 35,139\.5 35\.2\)"/);
+	for (const name of ["GeoPBF", "FlatGeobuf", "Shapefile", "KML / KMZ", "GeoParquet", "CSV", "Excel"]) {
+		await press("Done").click();
+		assert.equal(await page.evaluate(() => globe.local), null);
+		await file.setInputFiles({ mimeType: "application/octet-stream", ...made[name] });
+		await page.waitForFunction(() => globe.local || /Failed/.test(document.getElementById("note").textContent));
+		assert.equal(await page.evaluate(() => globe.local?.count), 2, `${name}: ${await note.innerText()}`);
+	}
+	await press("Done").click();
+	await file.setInputFiles({ name: "bad.geojson", mimeType: "application/json", buffer: Buffer.from("{") });
+	await page.waitForFunction(() => /^Failed to load/.test(document.getElementById("note").textContent));
+});
 // シーンの編集：撮る・通過点・直す・やり直す・秒の線・試し見・貼る
 await step("scene", "#12/35.68/139.75/40t/20r", async (page) => {
 	const doc = () => page.evaluate(() => scene.doc()),
