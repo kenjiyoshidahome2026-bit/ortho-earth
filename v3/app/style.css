@@ -866,11 +866,6 @@ body:has(.kit-side) #brand {
 .look .chips + .chips {
 	margin-top: 12px;
 }
-.look small {
-	display: block;
-	margin: 12px 0 6px;
-	color: var(--dim);
-}
 .look[hidden] {
 	display: none;
 }

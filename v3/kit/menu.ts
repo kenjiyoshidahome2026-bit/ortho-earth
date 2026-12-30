@@ -72,7 +72,9 @@ export function buildKit(
 						: tool === "compare"
 							? await import("./compare.ts").then(
 									(k) => (g: Globe, e: HTMLElement, t: Words, say: (s: string) => void, close: () => void) =>
-										k.compare(g, e, twin, t, say, close),
+										k.compare(g, e, twin, t, say, close, () => {
+											if (used.get("side")?.tool !== "satellite") toggle("satellite");
+										}),
 								)
 							: tool === "walk"
 								? await import("./walk.ts").then(

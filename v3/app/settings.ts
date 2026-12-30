@@ -1,10 +1,9 @@
-// 設定の画面：Esc か右上のボタンで開き、もう一度 Esc で閉じる。表示の入り切りや数の設定は、地図の上には置かず、すべてここに足す。
+// 設定の画面：Esc か右上のボタンで開き、もう一度 Esc で閉じる。表示の入り切りや数の設定は、地図の上には置かず、すべてここに足す。1 つの国だけの物（日本のデータ・地理院のタイルなど）は、ここには出さない。
 import type { Globe, Shown, ThemeName } from "../src/globe.ts";
 import { linked } from "./hud.ts";
 import { make } from "../kit/make.ts";
 import { keepLite } from "./lite.ts";
 import type { Kit, Tool } from "../kit/menu.ts";
-import { RASTERS, flip, idsOf, stack } from "../kit/rasters.ts";
 import type { Recent } from "./recent.ts";
 
 const MAC = /Mac/.test(navigator.platform),
@@ -115,7 +114,6 @@ export function buildSettings(
 		finder = tool("Find satellite imagery (date, clouds)", "satellite"),
 		pair = tool("Compare two maps", "compare"),
 		draw = tool("Draw and edit shapes", "edit"),
-		nippon = tool("Data of Japan", "japan"),
 		tools = make(
 			"div",
 			{ className: "row tools" },
@@ -125,7 +123,6 @@ export function buildSettings(
 			seen,
 			finder,
 			pair,
-			nippon,
 			draw,
 			...kit.offers.map(([id, name]) => {
 				const b = make("button", { type: "button", textContent: t(name) });
@@ -161,8 +158,6 @@ export function buildSettings(
 				["Rail", "rail"],
 				["Contours", "contour"],
 				["Route numbers", "shield"],
-				["Facilities", "facility"],
-				["Terrain", "landform"],
 			] as [string, keyof Shown][]
 		).map(([name, id]) => {
 			const el = make("button", { type: "button", textContent: t(name) });
@@ -170,13 +165,7 @@ export function buildSettings(
 			return { id, el };
 		}),
 		layers = make("div", { className: "chips", role: "group", ariaLabel: t("Layers & themes") }, ...layer.map((k) => k.el)),
-		raster = RASTERS.map(({ id, name }) => {
-			const el = make("button", { type: "button", textContent: t(name) });
-			el.onclick = () => globe.setMercator(stack(flip(idsOf(globe.mercator), id), t));
-			return { id, el };
-		}),
-		rasters = make("div", { className: "chips", role: "group", ariaLabel: t("Image layers") }, ...raster.map((k) => k.el)),
-		look = make("div", { className: "look" }, themes, layers, make("small", { textContent: t("Image layers") }), rasters);
+		look = make("div", { className: "look" }, themes, layers);
 	const shut = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: t("Close") });
 	button.title = `${t("Settings")} (Esc)`;
 	button.ariaLabel = box.ariaLabel = t("Settings");
@@ -258,13 +247,9 @@ export function buildSettings(
 				? "Real sunlight + earthshine on/off (off = evenly lit everywhere)"
 				: "Real sunlight on/off (off = evenly lit everywhere)",
 		);
-		look.hidden = finder.hidden = pair.hidden = nippon.hidden = body !== "earth";
+		look.hidden = finder.hidden = pair.hidden = body !== "earth";
 		for (const { id, el } of theme) el.ariaPressed = String(globe.theme === id);
 		for (const { id, el } of layer) el.ariaPressed = String(globe.shown[id]);
-		{
-			const ids = globe.overlays ? idsOf(globe.mercator) : [];
-			for (const { id, el } of raster) el.ariaPressed = String(ids.includes(id));
-		}
 		if (plan) plan.hidden = globe.flat;
 		shady.hidden = seen.hidden = globe.flat || globe.body !== "earth";
 		slope.hidden = globe.heightAt([globe.view.lon, globe.view.lat]) === null;

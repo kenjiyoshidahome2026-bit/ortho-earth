@@ -1,7 +1,6 @@
 // 2 枚を比べる：今の地図の左側に、別の画像を敷いた地図を重ね、境目のつまみで見比べる（v2 の Compare と同じ形）。手の動きは、いつも元の地図が受ける。
 import { make } from "./make.ts";
 import type { Globe, Mercator } from "../src/globe.ts";
-import { RASTERS, idsOf, stack } from "./rasters.ts";
 import type { Words } from "./words.ts";
 
 /** 地図をもう 1 つ作る口（頁と同じ束で） */
@@ -12,15 +11,25 @@ export interface Beside {
 }
 /** これまでに敷いた画像を、左に選べるように覚えておく数 */
 const KEEP = 6;
-export function compare(globe: Globe, el: HTMLElement, twin: Twin, t: Words, say: (s: string) => void, close: () => void): Beside {
+export function compare(
+	globe: Globe,
+	el: HTMLElement,
+	twin: Twin,
+	t: Words,
+	say: (s: string) => void,
+	close: () => void,
+	/** 衛星画像を探す札を出す */ find: () => void,
+): Beside {
 	const pane = make("div", { className: "beside" }),
 		knob = make("div", { className: "knob", tabIndex: 0 }),
 		line = make("div", { className: "divide" }, knob),
 		pick = make("select", { ariaLabel: t("Left") }),
 		shut = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: t("Close") }),
 		right = make("output"),
+		// 比べる画像がまだ無い間だけ出す
+		seek = make("button", { type: "button", textContent: t("Find satellite imagery (date, clouds)"), onclick: find }),
 		credit = make("small");
-	const bar = make("div", { className: "kit-bar compare" }, make("label", {}, `${t("Left")} `, pick), right, credit, shut);
+	const bar = make("div", { className: "kit-bar compare" }, make("label", {}, `${t("Left")} `, pick), right, credit, seek, shut);
 	el.querySelector("canvas ~ canvas")!.after(pane);
 	document.body.append(line, bar);
 	const kept: Mercator[] = [];
@@ -32,12 +41,12 @@ export function compare(globe: Globe, el: HTMLElement, twin: Twin, t: Words, say
 		const v = pick.value;
 		pick.replaceChildren(
 			make("option", { value: "", textContent: t("Map only") }),
-			...RASTERS.filter((r) => !r.over).map((r) => make("option", { value: r.id, textContent: t(r.name) })),
 			...kept.map((m, i) => make("option", { value: `=${i}`, textContent: m.name })),
 		);
 		pick.value = v;
+		seek.hidden = kept.length > 0;
 	};
-	const chosen = (): Mercator | null => (pick.value[0] === "=" ? kept[+pick.value.slice(1)] : pick.value ? stack([pick.value], t) : null),
+	const chosen = (): Mercator | null => (pick.value ? kept[+pick.value.slice(1)] : null),
 		put = (): void => {
 			const m = chosen();
 			left?.setMercator(m);
@@ -47,10 +56,10 @@ export function compare(globe: Globe, el: HTMLElement, twin: Twin, t: Words, say
 		// 右の画像が替わったら、前の画像も左に選べる
 		const m = globe.mercator;
 		right.textContent = `${t("Right")} ${m?.name ?? t("Map only")}`;
-		if (!m || (idsOf(m).length === 1 && !RASTERS.find((r) => r.id === idsOf(m)[0])!.over) || kept.includes(m)) return;
+		if (!m || kept.includes(m)) return;
 		if (kept.length < KEEP) kept.push(m);
 		else {
-			const held = pick.value[0] === "=" ? +pick.value.slice(1) : -1,
+			const held = pick.value ? +pick.value.slice(1) : -1,
 				i = held === 0 ? 1 : 0;
 			kept.splice(i, 1);
 			kept.push(m);
@@ -94,7 +103,6 @@ export function compare(globe: Globe, el: HTMLElement, twin: Twin, t: Words, say
 	};
 	seen();
 	list();
-	pick.value = globe.mercator ? "" : "gsi-photo";
 	pick.onchange = put;
 	shut.onclick = close;
 	const offs = [

@@ -18,8 +18,8 @@
 | `?light=0` | 太陽光を切る（昼夜と影を出さない） |
 | `?sat=0` | 引いた時も Sentinel-2 を使わず、地図のままにする |
 | `?c=<名前>` | 配色（設定の「配色」と同じ名前） |
-| `?l=<層,層>` | 表示の入り切り（設定の「表示」と同じ） |
-| `?r=gsi-photo,flood-max` | 公共の画像タイル。名前は `kit/rasters.ts` |
+| `?l=<層,層>` | 表示の入り切り：`place` `road` `rail` `contour` `shield`（設定の「表示」と同じ）と、日本だけの `facility` `landform`（設定には出ない） |
+| `?r=gsi-photo,flood-max` | 公共の画像タイル（日本だけ。設定の画面には出ない）。名前は `kit/rasters.ts` |
 | `?flat=1` | 平らな世界地図（Equal Earth） |
 | `?figures=1` | 星座線とメシエ天体 |
 | `?clouds=1` | 雲 |
