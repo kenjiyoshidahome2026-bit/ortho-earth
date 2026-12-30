@@ -248,12 +248,12 @@ test("建物の束の目録は、建物が要る所の 1 段手前で初めて�
 		}),
 		order = 12;
 	t.unread = true;
-	await settle(t, cam({ zoom: 14.9 }));
+	await settle(t, cam({ zoom: 13.9 }));
 	assert.equal(close, 0);
-	const near = await settle(t, cam({ zoom: 15.1 }));
+	const near = await settle(t, cam({ zoom: 14.1 }));
 	assert.ok(close > 0);
 	assert.equal(near.missing, 0);
-	const c = cam({ zoom: 16.2 }),
+	const c = cam({ zoom: 15.2 }),
 		pick = () => t.pick(c.eye(), c.view.zoom, c.eye().alt);
 	for (let i = 0; i < 100; i++) {
 		pick();
