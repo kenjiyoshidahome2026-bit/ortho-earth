@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "vite";
 import { crsFromWKT } from "geopbf/proj";
 import { epsgToWKT } from "geopbf/epsg";
+import { GeoPBFBase } from "geopbf/pbf-base";
 import { block, las } from "./make-cloud.mjs";
 import { layer } from "./make-i3s.mjs";
 import { board, mover } from "./make-moves.mjs";
@@ -105,6 +106,33 @@ try {
 			[139.7, 35.64, 139.8, 35.72],
 		);
 		await shot("drop-kml");
+	});
+	await step("dateline", async () => {
+		// 編集を終えた時の GeoPBF は、日付変更線をまたぐ面を切らずに持つ
+		const ring = [
+				[170, 5],
+				[-165, 5],
+				[-165, -8],
+				[170, -8],
+				[170, 5],
+			],
+			p = await new GeoPBFBase({ name: "t", cut: false }).set({
+				type: "FeatureCollection",
+				features: [{ type: "Feature", properties: { __eid: 1 }, geometry: { type: "Polygon", coordinates: [ring] } }],
+			});
+		await page.evaluate((s) => drop("a.geopbf", b64(s)), Buffer.from(p.arrayBuffer).toString("base64"));
+		/** 海の青の上の赤 */ const over = async (lon, lat) => {
+			const c = await page.evaluate(([a, b]) => at(a, b, 4), [lon, lat]);
+			return c[0] > c[2];
+		};
+		for (const lon of [172, 179, -179, -167]) assert.ok(await over(lon, 0), `inside at ${lon}`);
+		await shot("drop-dateline");
+		for (const [lon, lat] of [
+			[160, 0],
+			[-155, 0],
+			[178, 20],
+		])
+			assert.ok(!(await over(lon, lat)), `outside at ${lon}, ${lat}`);
 	});
 	const made = {
 		"a.geojson": "geojsonFile",

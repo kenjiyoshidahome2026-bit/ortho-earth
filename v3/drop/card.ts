@@ -22,10 +22,10 @@ export function show(v: unknown): string {
 		.replace(/\s*\n\s*/g, "\n")
 		.trim();
 }
-/** 題と、残りの属性。色の属性は、絵に出ているので並べない */
+/** 題と、残りの属性。色の属性は絵に出ているので、__eid は編集の部品が付けた内部の番号なので、並べない */
 export function rows(props: Record<string, unknown>): { title: string; rows: [string, string][] } {
 	const all = Object.entries(props)
-			.filter(([k]) => !LOOKS.has(k) && !k.startsWith("@"))
+			.filter(([k]) => !LOOKS.has(k) && !k.startsWith("@") && k !== "__eid")
 			.map(([k, v]): [string, string] => [k, show(v)])
 			.filter(([, v]) => v),
 		at = TITLES.map((t) => all.findIndex(([k]) => k.toLowerCase() === t)).find((i) => i >= 0) ?? -1;
