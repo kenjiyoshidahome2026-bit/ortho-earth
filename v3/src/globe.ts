@@ -101,6 +101,8 @@ export interface GlobeOptions {
 	satellite?: boolean;
 	/** 引いた地図に 10 度ごとの経緯線を引く（地球だけ）。既定 true */
 	graticule?: boolean;
+	/** 一番引いた時に、写真の地球（昼・夜・雲の絵）へ替わる。false＝どこまで引いても地図のまま（頁が敷いた面が、地球全体で見える）。既定 true */
+	photo?: boolean;
 	/** 太陽と月の他の天体と軌道も出す。既定 true */
 	planets?: boolean;
 	sources?: Sources;
@@ -350,6 +352,7 @@ export class Globe {
 		this.light_ = o.light !== false;
 		this.satellite_ = o.satellite !== false;
 		this.graticule = o.graticule !== false;
+		this.mapOnly = o.photo === false;
 		this.planets = o.planets !== false;
 		this.lite_ = o.lite ?? null;
 		gpu.changed = () => this.wake();
@@ -399,6 +402,7 @@ export class Globe {
 	}
 	private models: Models | null = null;
 	private graticule: boolean;
+	private mapOnly: boolean;
 	private planets: boolean;
 	private theme_: ThemeName | null = null;
 	private shown_: Shown = { ...SHOWN };
@@ -450,7 +454,7 @@ export class Globe {
 	private use = (): void => useBody(this.site.body);
 	/** どこまで引いても、頁が敷いた地図のまま（写真の地球を出さない） */
 	private get dressed(): boolean {
-		return this.home === EARTH && this.overlays_ && !!this.mercator_?.sheet?.whole;
+		return this.home === EARTH && (this.mapOnly || (this.overlays_ && !!this.mercator_?.sheet?.whole));
 	}
 	/** 引いた地球の絵へ替わる zoom */
 	private get ball(): [number, number] {

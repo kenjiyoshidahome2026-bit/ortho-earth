@@ -1,0 +1,69 @@
+/* 頁の案内の盤。色は app/style.css の変数 */
+#panel,
+#tip {
+	position: fixed;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	background: rgba(255, 255, 255, 0.92);
+	box-shadow: 0 4px 18px rgba(20, 30, 50, 0.18);
+	color: var(--ink);
+	font-size: 13px;
+}
+#panel {
+	z-index: 1;
+	top: calc(10px + env(safe-area-inset-top));
+	right: calc(10px + env(safe-area-inset-right));
+	box-sizing: border-box;
+	width: 300px;
+	max-height: calc(100dvh - 80px);
+	overflow: auto;
+	padding: 10px 14px 12px;
+}
+#panel header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+#panel h1 {
+	margin: 0;
+	font-size: 15px;
+}
+#panel button {
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: #fff;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+#panel .fold {
+	width: 28px;
+	height: 28px;
+	padding: 0;
+}
+#panel .fold::before {
+	content: "▴";
+}
+#panel .fold[aria-expanded="false"]::before {
+	content: "▾";
+}
+#panel small {
+	color: var(--dim);
+	font-size: 11px;
+}
+#tip {
+	z-index: 2;
+	max-width: 320px;
+	padding: 7px 10px;
+	pointer-events: none;
+}
+@media (max-width: 640px) {
+	#panel {
+		top: auto;
+		right: 8px;
+		bottom: calc(40px + env(safe-area-inset-bottom));
+		left: 8px;
+		width: auto;
+		max-height: 45dvh;
+	}
+}

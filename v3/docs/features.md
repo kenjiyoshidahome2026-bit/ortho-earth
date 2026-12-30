@@ -258,6 +258,20 @@ const globe = await openPage({ target: document.getElementById("globe"), view: {
 - V3 のプログラムは、使う頁ごとに束ねる。頁の間で 1 つを分け合う仕組み（v2 の共有エンジン）は、まだ無い。
 - 見本は `part/example/`。検定は `npm run test:part`（開発の時と、別のパスへ組み立てた時の両方で開く）。
 
+## V3 の頁（`pages/`）
+
+V2 の頁（`apps/`）を V3 へ移した物。`<名前>.html` を `v3/` の直下に、プログラムを `pages/<名前>/` に置く。組み立てると `/v3/<名前>` で開く。
+
+- 共通の器は `pages/page.ts`：`startPage(言葉の表, openPage に渡す物, 頁のプログラム)`・`buildPanel`（案内の盤。広い画面では右上、狭い画面では下）・`wholeEarth()`（地球全体が収まる zoom）。
+- URL：`?lang=`・`?src=`・`#` の視点。
+- V3 自身とは別に組み立てる（`vite build --mode pages`）。一緒に組み立てると、V3 の起動に読む量が増える。頁の間では本体を分け合う。通信なしの控え（`offline.json`）には入れない。
+- 地球全体に面を敷く頁は、`openPage({ photo: false })`：どこまで引いても、写真の地球に替わらない。
+- 検定は `node tests/pages.mjs`。
+
+| 頁 | 元 | 何をするか |
+|---|---|---|
+| `/v3/clock` | `/globe/clock` | 世界時計。乗せた所の時刻・国の時間帯の一覧・夏時間・夜の側。時間帯と国の形は `node tools/make-clock.mjs` が作る（v2 は毎回 2.8 MB を外から読んでいたのが、約 0.5 MB） |
+
 ## Cesium の口（`cesium/`・オプション）
 
 `import * as Cesium from "ortho-earth-v3/cesium"` で、CesiumJS の形のまま書ける。API は npm の `@ortho-earth/cesium`（V2 と同じ物）で、下の地図だけを V3 に替える（`package.json` が `@ortho-earth/globe` を `cesium/globe/` へ向ける）。大きいので、使う頁だけが読む。

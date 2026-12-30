@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: ["gpu", "drop@1/2", "drop@2/2", "part maplibre cesium themes data style relief film edit kit save"]
+        tests: ["gpu", "drop@1/2", "drop@2/2", "part pages maplibre cesium themes data style relief film edit kit save"]
     defaults:
       run:
         working-directory: v3
