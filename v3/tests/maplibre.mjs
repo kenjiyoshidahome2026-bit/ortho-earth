@@ -393,6 +393,51 @@ try {
 		await page.mouse.up();
 		assert.ok(!(await page.evaluate(() => hits)).some((h) => /map|dot/.test(h)), "a drag is not a click");
 	});
+	await step("controls", async () => {
+		const got = await page.evaluate(async () => {
+			const { ScaleControl, FullscreenControl, GeolocateControl, GlobeControl, AttributionControl, MercatorCoordinate } = maplibregl,
+				start = map.getCenter(),
+				all = [
+					new ScaleControl({ maxWidth: 80 }),
+					new FullscreenControl(),
+					new GeolocateControl(),
+					new GlobeControl(),
+					new AttributionControl({ customAttribution: "<b>me</b><img src=x onerror=alert(1)>" }),
+				];
+			for (const c of all) map.addControl(c);
+			const q = (n) => document.querySelector(`.maplibregl-ctrl-${n}`),
+				wide = parseFloat(q("scale").style.width),
+				text = q("scale").textContent,
+				mine = [...document.querySelectorAll(".maplibregl-ctrl-attrib")].map((e) => e.innerHTML),
+				m = MercatorCoordinate.fromLngLat([139.7, 35.6], 100),
+				b = m.toLngLat(),
+				// 縮尺の棒の長さを、画面の 2 点の間の距離と比べる
+				w = map.getContainer().clientWidth / 2,
+				h = map.getContainer().clientHeight / 2,
+				far = map.unproject([w - wide / 2, h]).distanceTo(map.unproject([w + wide / 2, h]));
+			for (const c of all) map.removeControl(c);
+			const left = !!q("scale") || !!q("fullscreen");
+			map.setProjection({ type: "equalEarth" });
+			const flat = map.getProjection().type;
+			map.setProjection({ type: "globe" });
+			const before = map.getCenter().lng;
+			map.panBy([100, 0], { duration: 0 });
+			const east = map.getCenter().lng - before;
+			map.panBy([-100, 0], { duration: 0 });
+			map.setCenter(start);
+			await map.turned;
+			return { wide, text, mine, back: [b.lng, b.lat, m.toAltitude()], far, left, flat, east };
+		});
+		assert.ok(got.wide > 20 && got.wide <= 80, `scale ${got.wide}`);
+		near(got.far / (parseFloat(got.text) * 1000), 1, 0.03, `the bar and "${got.text}"`);
+		assert.ok(got.mine.includes("me"), "attribution is text: " + got.mine);
+		near(got.back[0], 139.7, 1e-9, "lng");
+		near(got.back[1], 35.6, 1e-9, "lat");
+		near(got.back[2], 100, 1e-6, "altitude");
+		assert.ok(!got.left, "removed");
+		assert.equal(got.flat, "equalEarth");
+		assert.ok(got.east > 0, "panBy goes east");
+	});
 	await step("marker", async () => {
 		await page.evaluate(() => {
 			map.jumpTo({ center: [140, 36], zoom: 4 });

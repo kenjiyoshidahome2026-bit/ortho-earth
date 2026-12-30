@@ -529,6 +529,63 @@ export class Map {
 		return this.globe?.heightAt([lng, lat]) ?? null;
 	}
 
+	panBy([x, y]: [number, number], o: MoveOptions = {}): this {
+		const p = this.unproject([this.box.clientWidth / 2 + x, this.box.clientHeight / 2 + y]);
+		return p ? this.panTo(p, o) : this;
+	}
+	private flat = false;
+	private turned: Promise<void> = Promise.resolve();
+	/** 球（globe）か、平らな世界地図（equalEarth）。V3 にメルカトルの図法は無いので、mercator は球のまま */
+	setProjection(p: { type: string } | string | null): this {
+		const type = (typeof p === "string" ? p : p?.type) ?? "globe";
+		if (type !== "globe" && type !== "equalEarth") this.lacks(`projection "${type}" (the globe is drawn)`);
+		// 続けて頼まれても、頼まれた順に替える
+		const flat = (this.flat = type === "equalEarth");
+		this.turned = this.turned.then(() => (this.gone ? undefined : this.globe?.setFlat(flat)));
+		this.fire("projectiontransition");
+		return this;
+	}
+	getProjection(): { type: string } {
+		return { type: this.flat ? "equalEarth" : "globe" };
+	}
+	private relief: { source?: string; exaggeration?: number } | null = null;
+	/** 地形はいつも実の高さで立っている。高さの強調と、別の標高の源は、この口からは効かない */
+	setTerrain(t: { source?: string; exaggeration?: number } | null): this {
+		this.relief = t;
+		if (!t || (t.exaggeration ?? 1) !== 1) this.lacks("setTerrain (the terrain always stands at its true height)");
+		this.fire("terrain");
+		return this;
+	}
+	getTerrain(): { source?: string; exaggeration?: number } | null {
+		return this.relief;
+	}
+	/** 空と光は V3 が時刻から決める */
+	setSky(): this {
+		this.lacks("setSky");
+		return this;
+	}
+	setLight(): this {
+		this.lacks("setLight");
+		return this;
+	}
+	/** 地球は 1 つなので、繰り返しは無い */
+	setRenderWorldCopies(): this {
+		return this;
+	}
+	getRenderWorldCopies(): boolean {
+		return false;
+	}
+	areTilesLoaded(): boolean {
+		return this.open && !this.isMoving();
+	}
+	private told = new Set<string>();
+	/** 効かない頼みは、1 度だけ知らせて、先へ進む */
+	private lacks(what: string): void {
+		if (this.told.has(what)) return;
+		this.told.add(what);
+		console.warn(`[maplibre] not supported: ${what}`);
+	}
+
 	// ───────── 源と層 ─────────
 
 	addSource(id: string, s: SourceSpec): this {
@@ -605,7 +662,10 @@ export class Map {
 		if (this.getLayer(l.id)) throw new Error(`Layer "${l.id}" already exists on this map.`);
 		const under = this.base?.layers.findIndex((x) => x.id === before) ?? -1,
 			spec = typeof l.source === "string" ? this.base?.sources[l.source] : l.source;
-		if ((l.type as string) === "background" || (spec && spec !== this.specs.get(l.id) && (laid(spec) || typeof l.source === "string"))) {
+		if (
+			(l.type as string) === "background" ||
+			(spec && spec !== this.specs.get(l.id) && (laid(spec) || typeof l.source === "string"))
+		) {
 			if (typeof l.source === "object") this.addSource(l.id, l.source);
 			this.base ??= new Base(this.globe!, (e) => this.fail(e), {});
 			if (before && under < 0 && !list.some((x) => x.id === before))
@@ -723,6 +783,19 @@ export class Map {
 		images.set(id, { source, wide: w / pixelRatio, tall: h / pixelRatio });
 		this.globe!.repaint();
 		return this;
+	}
+	/** 絵を読む（addImage に渡す） */
+	async loadImage(url: string): Promise<{ data: ImageBitmap }> {
+		const r = await fetch(url);
+		if (!r.ok) throw new Error(`HTTP ${r.status} for ${url}`);
+		return { data: await createImageBitmap(await r.blob()) };
+	}
+	updateImage(id: string, image: MapImage): this {
+		const was = this.ready.images.get(id);
+		if (!was) throw new Error(`The map has no image with id "${id}".`);
+		const wide = "naturalWidth" in image ? image.naturalWidth : image.width;
+		this.ready.images.delete(id);
+		return this.addImage(id, image, { pixelRatio: wide / was.wide });
 	}
 	hasImage(id: string): boolean {
 		return !!this.layers?.images.has(id);

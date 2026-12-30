@@ -110,3 +110,33 @@ export function fit(b: LngLatBounds, w: number, h: number, pad = 0, maxZoom = 22
 		zoom: Math.min(room(w, (b.getEast() - b.getWest()) / 360), room(h, n - s), maxZoom),
 	};
 }
+
+const EARTH = 40075016.686;
+/** メルカトルの 0〜1 の座標。z＝高さ（同じ目盛り） */
+export class MercatorCoordinate {
+	x: number;
+	y: number;
+	z: number;
+	constructor(x: number, y: number, z = 0) {
+		this.x = +x;
+		this.y = +y;
+		this.z = +z;
+	}
+	static fromLngLat(p: LngLatLike, altitude = 0): MercatorCoordinate {
+		const { lng, lat } = LngLat.convert(p);
+		return new MercatorCoordinate(
+			(lng + 180) / 360,
+			(1 - Math.log(Math.tan(Math.PI / 4 + (lat * D) / 2)) / Math.PI) / 2,
+			altitude / EARTH / Math.cos(lat * D),
+		);
+	}
+	toLngLat(): LngLat {
+		return new LngLat(this.x * 360 - 180, Math.atan(Math.sinh((1 - 2 * this.y) * Math.PI)) / D);
+	}
+	toAltitude(): number {
+		return this.z * EARTH * Math.cos(this.toLngLat().lat * D);
+	}
+	meterInMercatorCoordinateUnits(): number {
+		return 1 / EARTH / Math.cos(this.toLngLat().lat * D);
+	}
+}
