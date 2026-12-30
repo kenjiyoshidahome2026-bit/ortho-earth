@@ -438,6 +438,20 @@ try {
 		assert.equal(got.flat, "equalEarth");
 		assert.ok(got.east > 0, "panBy goes east");
 	});
+	await step("overlay", async () => {
+		// deck.gl の重ねのような、地図の全面を覆う部品
+		const got = await page.evaluate(() => {
+			const el = document.createElement("div"),
+				c = { onAdd: () => el, onRemove: () => el.remove(), getDefaultPosition: () => "top-left" };
+			Object.assign(el.style, { position: "absolute", left: 0, top: 0, width: "800px", height: "600px", pointerEvents: "none" });
+			map.addControl(c);
+			const { x, y } = el.getBoundingClientRect(),
+				through = !el.contains(document.elementFromPoint(400, 300));
+			map.removeControl(c);
+			return [x, y, through, el.isConnected];
+		});
+		assert.deepEqual(got, [0, 0, true, false]);
+	});
 	await step("sources", async () => {
 		const got = await page.evaluate(async () => {
 			const out = {},

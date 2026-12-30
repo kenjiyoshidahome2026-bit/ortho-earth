@@ -118,6 +118,7 @@ export interface DataChange {
 export interface IControl {
 	onAdd(map: Map): HTMLElement;
 	onRemove(map: Map): void;
+	/** 置く隅を頼まれない時の場所 */ getDefaultPosition?(): string;
 }
 export interface MapEvent {
 	type: string;
@@ -1290,10 +1291,11 @@ export class Map {
 
 	// ───────── 器 ─────────
 
-	addControl(c: IControl, at = "top-right"): this {
+	addControl(c: IControl, at = c.getDefaultPosition?.() ?? "top-right"): this {
 		const el = c.onAdd(this),
 			into = this.corners[at];
-		el.style.pointerEvents = "auto";
+		// 地図の全面を覆う部品（deck.gl の重ね）は、自分で操作を素通しにしている
+		el.style.pointerEvents ||= "auto";
 		if (at.startsWith("bottom")) into.prepend(el);
 		else into.append(el);
 		this.controls.set(c, el);
