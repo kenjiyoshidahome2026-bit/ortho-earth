@@ -139,6 +139,29 @@ export function paletteOf(xml: string): ToHeat {
 				return by;
 			}),
 		);
+		// 冷たい側の灰色が何画素も続く所（とても高い雲の芯）は、中ほどが色に触れない：灰色の塊ごとに、まわりの色がほとんど冷たければ、塊ごと冷たい側と見る
+		const seen = new Uint8Array(w * h);
+		for (const from of greys) {
+			if (seen[from] || ice.has(from)) continue;
+			const lump = [from];
+			let cold = 0,
+				other = 0;
+			seen[from] = 1;
+			for (let k = 0; k < lump.length; k++) {
+				const i = lump[k],
+					x = i % w;
+				for (const n of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) {
+					if (n < 0 || n >= out.length || seen[n] || px[n * 4 + 3] < 128) continue;
+					if (ice.has(n)) cold++;
+					else if (grey(n * 4)) {
+						seen[n] = 1;
+						lump.push(n);
+					} else if ((sure[n] ? out[n] : find(key(n * 4))) < -60) cold++;
+					else other++;
+				}
+			}
+			if (cold > 3 * other) for (const i of lump) ice.add(i);
+		}
 		for (const i of greys) {
 			out[i] = ice.has(i) ? icy[px[i * 4]] : hot[px[i * 4]];
 			sure[i] = 1;
