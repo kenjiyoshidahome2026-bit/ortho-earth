@@ -6,8 +6,11 @@ import { loadLUT } from "./lut.ts";
 
 export type Tone = "linear" | "reinhard" | "aces" | "agx" | "filmic";
 export interface FinishOptions {
-	/** threshold＝これより明るい所だけがにじむ（輝度 0〜1）・strength＝足す量・radius＝ぼかしの広さ */ bloom?: true | { threshold?: number; strength?: number; radius?: number };
-	vignette?: true | { strength?: number; radius?: number; softness?: number }; fxaa?: boolean; tonemap?: true | { mode?: Tone; exposure?: number };
+	/** threshold＝これより明るい所だけがにじむ（輝度 0〜1）・strength＝足す量・radius＝ぼかしの広さ */ bloom?:
+		true | { threshold?: number; strength?: number; radius?: number };
+	vignette?: true | { strength?: number; radius?: number; softness?: number };
+	fxaa?: boolean;
+	tonemap?: true | { mode?: Tone; exposure?: number };
 	/** 色の表：.cube か、size² × size の画像 */ lut?: { url: string; size?: number; intensity?: number };
 	/** 夜だけ：夜の深さ（0〜1）に応じて、にじみを強める。昼は何もしない（負荷も無い） */ atNight?: boolean;
 }
@@ -22,7 +25,10 @@ const HEAD = `struct PostP { b: vec4f, vig: vec4f, size: vec4f, dir: vec4f, tm: 
 @group(0) @binding(1) var src: texture_2d<f32>;
 @group(0) @binding(2) var smp: sampler;
 `;
-const BRIGHT = HEAD + FULL_VS + `
+const BRIGHT =
+	HEAD +
+	FULL_VS +
+	`
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 	let p = vec2i(pos.xy) * 2;
 	let c = (textureLoad(src, p, 0).rgb + textureLoad(src, p + vec2i(1, 0), 0).rgb + textureLoad(src, p + vec2i(0, 1), 0).rgb + textureLoad(src, p + vec2i(1, 1), 0).rgb) * 0.25;
@@ -30,7 +36,10 @@ const BRIGHT = HEAD + FULL_VS + `
 	let k = max(l - U.b.x, 0.0) / max(l, 1e-4);
 	return vec4f(c * k, 1.0);
 }`;
-const BLUR = HEAD + FULL_VS + `
+const BLUR =
+	HEAD +
+	FULL_VS +
+	`
 const W = array<f32, 5>(0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 	let ts = 1.0 / vec2f(textureDimensions(src));
@@ -39,9 +48,13 @@ const W = array<f32, 5>(0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
 	for (var i = 1; i < 5; i++) { let d = U.dir.xy * f32(i) * ts; s += textureSample(src, smp, uv + d).rgb * W[i]; s += textureSample(src, smp, uv - d).rgb * W[i]; }
 	return vec4f(s, 1.0);
 }`;
-const COMP = HEAD + `@group(0) @binding(3) var bloom: texture_2d<f32>;
+const COMP =
+	HEAD +
+	`@group(0) @binding(3) var bloom: texture_2d<f32>;
 @group(0) @binding(4) var lut: texture_2d<f32>;
-` + FULL_VS + `
+` +
+	FULL_VS +
+	`
 fn tmReinhard(x: vec3f) -> vec3f { return x / (1.0 + x); }
 fn tmAces(x: vec3f) -> vec3f { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3f(0.0), vec3f(1.0)); }
 fn tmFilmic(x: vec3f) -> vec3f {   // Hable（Uncharted 2）・白点 11.2
@@ -102,37 +115,181 @@ fn lut3(c0: vec3f) -> vec3f {   // 帯＝x に B の板×size＋R・y に G
 	return c;
 }`;
 
-
 const num = (v: unknown, d: number, lo: number, hi: number): number => clamp(typeof v === "number" && Number.isFinite(v) ? v : d, lo, hi);
 /** 書いていない所を既定で埋める。掛ける物が 1 つも無ければ null */
-export function settled(o: FinishOptions | null): { bloom: number[] | null; vignette: number[] | null; fxaa: boolean; tone: number[] | null; lut: { url: string; size: number; intensity: number } | null; atNight: boolean } | null {
-	if (!o) return null; const b = o.bloom === true ? {} : o.bloom, v = o.vignette === true ? {} : o.vignette, t = o.tonemap === true ? {} : o.tonemap, l = o.lut;
-	const bloom = b ? [num(b.threshold, 0.75, 0, 1), num(b.strength, 0.5, 0, 4), num(b.radius, 1, 0.25, 4)] : null, vignette = v ? [num(v.strength, 0.5, 0, 1), num(v.radius, 0.8, 0, 1.5), num(v.softness, 0.5, 0.01, 1.5)] : null;
-	const out = { bloom: bloom?.[1] ? bloom : null, vignette: vignette?.[0] ? vignette : null, fxaa: !!o.fxaa, tone: t ? [Math.max(0, MODES.indexOf(t.mode ?? "aces")), num(t.exposure, 1, 0, 16)] : null, lut: l?.url ? { url: l.url, size: [16, 32, 64].includes(l.size!) ? l.size! : 32, intensity: num(l.intensity, 1, 0, 1) } : null, atNight: !!o.atNight };
+export function settled(o: FinishOptions | null): {
+	bloom: number[] | null;
+	vignette: number[] | null;
+	fxaa: boolean;
+	tone: number[] | null;
+	lut: { url: string; size: number; intensity: number } | null;
+	atNight: boolean;
+} | null {
+	if (!o) return null;
+	const b = o.bloom === true ? {} : o.bloom,
+		v = o.vignette === true ? {} : o.vignette,
+		t = o.tonemap === true ? {} : o.tonemap,
+		l = o.lut;
+	const bloom = b ? [num(b.threshold, 0.75, 0, 1), num(b.strength, 0.5, 0, 4), num(b.radius, 1, 0.25, 4)] : null,
+		vignette = v ? [num(v.strength, 0.5, 0, 1), num(v.radius, 0.8, 0, 1.5), num(v.softness, 0.5, 0.01, 1.5)] : null;
+	const out = {
+		bloom: bloom?.[1] ? bloom : null,
+		vignette: vignette?.[0] ? vignette : null,
+		fxaa: !!o.fxaa,
+		tone: t ? [Math.max(0, MODES.indexOf(t.mode ?? "aces")), num(t.exposure, 1, 0, 16)] : null,
+		lut: l?.url ? { url: l.url, size: [16, 32, 64].includes(l.size!) ? l.size! : 32, intensity: num(l.intensity, 1, 0, 1) } : null,
+		atNight: !!o.atNight,
+	};
 	return out.bloom || out.vignette || out.fxaa || out.tone || out.lut ? out : null;
 }
 /** globe.setFinish に渡す物を作る。drawn＝色の表が届いた */
 export function finish(options: FinishOptions, drawn: () => void = () => {}): (paint: Paint) => Finish {
 	const o = settled(options);
 	return ({ device, format }) => {
-		const F = GPUShaderStage.FRAGMENT, texture = {}, plain = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: F, buffer: {} }, { binding: 1, visibility: F, texture }, { binding: 2, visibility: F, sampler: {} }] }), whole = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: F, buffer: {} }, { binding: 1, visibility: F, texture }, { binding: 2, visibility: F, sampler: {} }, { binding: 3, visibility: F, texture }, { binding: 4, visibility: F, texture }] });
-		const pipe = (code: string, layout: GPUBindGroupLayout, target: GPUTextureFormat): GPURenderPipeline => { const module = device.createShaderModule({ code }); return device.createRenderPipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }), vertex: { module }, fragment: { module, targets: [{ format: target }] } }); };
-		const last = pipe(COMP, whole, format), soft = o?.bloom ? [pipe(BRIGHT, plain, "rgba8unorm"), pipe(BLUR, plain, "rgba8unorm")] : null, smp = device.createSampler({ magFilter: "linear", minFilter: "linear" }), uniforms = [0, 1, 2, 3].map(() => device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
-		const none = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING }); let half: GPUTexture[] = [], table: GPUTexture | null = null, side = 0, gone = false;
-		if (o?.lut) loadLUT(o.lut.url, o.lut.size).then(r => { if (gone) return; table = device.createTexture({ size: [r.size * r.size, r.size], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); device.queue.writeTexture({ texture: table }, r.data as Uint8Array<ArrayBuffer>, { bytesPerRow: r.size * r.size * 4 }, [r.size * r.size, r.size]); side = r.size; drawn(); }, (e: Error) => console.warn(e.message));
+		const F = GPUShaderStage.FRAGMENT,
+			texture = {},
+			plain = device.createBindGroupLayout({
+				entries: [
+					{ binding: 0, visibility: F, buffer: {} },
+					{ binding: 1, visibility: F, texture },
+					{ binding: 2, visibility: F, sampler: {} },
+				],
+			}),
+			whole = device.createBindGroupLayout({
+				entries: [
+					{ binding: 0, visibility: F, buffer: {} },
+					{ binding: 1, visibility: F, texture },
+					{ binding: 2, visibility: F, sampler: {} },
+					{ binding: 3, visibility: F, texture },
+					{ binding: 4, visibility: F, texture },
+				],
+			});
+		const pipe = (code: string, layout: GPUBindGroupLayout, target: GPUTextureFormat): GPURenderPipeline => {
+			const module = device.createShaderModule({ code });
+			return device.createRenderPipeline({
+				layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+				vertex: { module },
+				fragment: { module, targets: [{ format: target }] },
+			});
+		};
+		const last = pipe(COMP, whole, format),
+			soft = o?.bloom ? [pipe(BRIGHT, plain, "rgba8unorm"), pipe(BLUR, plain, "rgba8unorm")] : null,
+			smp = device.createSampler({ magFilter: "linear", minFilter: "linear" }),
+			uniforms = [0, 1, 2, 3].map(() => device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+		const none = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING });
+		let half: GPUTexture[] = [],
+			table: GPUTexture | null = null,
+			side = 0,
+			gone = false;
+		if (o?.lut)
+			loadLUT(o.lut.url, o.lut.size).then(
+				(r) => {
+					if (gone) return;
+					table = device.createTexture({
+						size: [r.size * r.size, r.size],
+						format: "rgba8unorm",
+						usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+					});
+					device.queue.writeTexture({ texture: table }, r.data as Uint8Array<ArrayBuffer>, { bytesPerRow: r.size * r.size * 4 }, [
+						r.size * r.size,
+						r.size,
+					]);
+					side = r.size;
+					drawn();
+				},
+				(e: Error) => console.warn(e.message),
+			);
 		return {
-			wanted: night => !!o && (!o.atNight || night > 0.01),
+			wanted: (night) => !!o && (!o.atNight || night > 0.01),
 			run(enc, from, to, w, h, night) {
-				const b = o!.bloom && [o!.bloom[0], o!.bloom[1] * (o!.atNight ? night : 1), o!.bloom[2]], v = o!.vignette, t = o!.tone, hw = Math.ceil(w / 2), hh = Math.ceil(h / 2);
-				if (b && (half[0]?.width !== hw || half[0].height !== hh)) { for (const x of half) x.destroy(); half = [0, 1, 2].map(() => device.createTexture({ size: [hw, hh], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT })); }
-				const pass = (i: number, p: GPURenderPipeline, source: GPUTextureView, target: GPUTextureView, dir: number[], more: GPUBindGroupEntry[] = []): void => {
-					device.queue.writeBuffer(uniforms[i], 0, new Float32Array([...b ?? [1, 0, 1], 0, ...v ? [...v, 1] : [0, 1, 0.5, 0], w, h, 1 / w, 1 / h, ...dir, 0, 0, ...t ?? [0, 1], +!!t, +o!.fxaa, side || 1, o!.lut?.intensity ?? 0, +!!table, 0]));
-					const q = enc.beginRenderPass({ colorAttachments: [{ view: target, loadOp: "clear", clearValue: [0, 0, 0, 1], storeOp: "store" }] }); q.setPipeline(p); q.setBindGroup(0, device.createBindGroup({ layout: more.length ? whole : plain, entries: [{ binding: 0, resource: { buffer: uniforms[i] } }, { binding: 1, resource: source }, { binding: 2, resource: smp }, ...more] })); q.draw(3); q.end();
+				const b = o!.bloom && [o!.bloom[0], o!.bloom[1] * (o!.atNight ? night : 1), o!.bloom[2]],
+					v = o!.vignette,
+					t = o!.tone,
+					hw = Math.ceil(w / 2),
+					hh = Math.ceil(h / 2);
+				if (b && (half[0]?.width !== hw || half[0].height !== hh)) {
+					for (const x of half) x.destroy();
+					half = [0, 1, 2].map(() =>
+						device.createTexture({
+							size: [hw, hh],
+							format: "rgba8unorm",
+							usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
+						}),
+					);
+				}
+				const pass = (
+					i: number,
+					p: GPURenderPipeline,
+					source: GPUTextureView,
+					target: GPUTextureView,
+					dir: number[],
+					more: GPUBindGroupEntry[] = [],
+				): void => {
+					device.queue.writeBuffer(
+						uniforms[i],
+						0,
+						new Float32Array([
+							...(b ?? [1, 0, 1]),
+							0,
+							...(v ? [...v, 1] : [0, 1, 0.5, 0]),
+							w,
+							h,
+							1 / w,
+							1 / h,
+							...dir,
+							0,
+							0,
+							...(t ?? [0, 1]),
+							+!!t,
+							+o!.fxaa,
+							side || 1,
+							o!.lut?.intensity ?? 0,
+							+!!table,
+							0,
+						]),
+					);
+					const q = enc.beginRenderPass({
+						colorAttachments: [{ view: target, loadOp: "clear", clearValue: [0, 0, 0, 1], storeOp: "store" }],
+					});
+					q.setPipeline(p);
+					q.setBindGroup(
+						0,
+						device.createBindGroup({
+							layout: more.length ? whole : plain,
+							entries: [
+								{ binding: 0, resource: { buffer: uniforms[i] } },
+								{ binding: 1, resource: source },
+								{ binding: 2, resource: smp },
+								...more,
+							],
+						}),
+					);
+					q.draw(3);
+					q.end();
 				};
-				const views = b ? half.map(x => x.createView()) : []; if (b && soft) { pass(0, soft[0], from, views[0], [0, 0]); pass(1, soft[1], views[0], views[1], [b[2], 0]); pass(2, soft[1], views[1], views[2], [0, b[2]]); }
-				pass(3, last, from, to, [0, 0], [{ binding: 3, resource: b ? views[2] : none.createView() }, { binding: 4, resource: (table ?? none).createView() }]);
+				const views = b ? half.map((x) => x.createView()) : [];
+				if (b && soft) {
+					pass(0, soft[0], from, views[0], [0, 0]);
+					pass(1, soft[1], views[0], views[1], [b[2], 0]);
+					pass(2, soft[1], views[1], views[2], [0, b[2]]);
+				}
+				pass(
+					3,
+					last,
+					from,
+					to,
+					[0, 0],
+					[
+						{ binding: 3, resource: b ? views[2] : none.createView() },
+						{ binding: 4, resource: (table ?? none).createView() },
+					],
+				);
 			},
-			destroy() { gone = true; for (const x of [...half, none, table]) x?.destroy(); for (const u of uniforms) u.destroy(); },
+			destroy() {
+				gone = true;
+				for (const x of [...half, none, table]) x?.destroy();
+				for (const u of uniforms) u.destroy();
+			},
 		};
 	};
 }

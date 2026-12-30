@@ -9,7 +9,7 @@ import { by, cellSize, inverse, ramp } from "./grid.ts";
 import type { Grid, Look, M9, Place } from "./grid.ts";
 
 // o・rot＝箱と円柱は、目の位置と向きを格子の座標へ（箱は升・円柱は m）。経緯度の格子は、地球の半径を 1 とした座標のまま
-const CODE = (n: Samples): string => /* wgsl */`
+const CODE = (n: Samples): string => /* wgsl */ `
 // right.w・up.w＝画面の画素・fwd.w＝向きを測る時のずらし（m）・west.w＝東西の端が在る・east.w＝どの値も同じ濃さ
 struct Uni { o: vec3f, kind: u32, r0: vec3f, mode: u32, r1: vec3f, rgba: u32, r2: vec3f, opacity: f32, dims: vec3f, least: f32, lo: vec3f, near: f32, hi: vec3f, most: f32, a: vec4f, b: vec4f, west: vec4f, east: vec4f, ball: vec4f, right: vec4f, up: vec4f, fwd: vec4f, light: vec4f, span: vec4f }
 @group(0) @binding(0) var<uniform> U: Uni;
@@ -92,58 +92,276 @@ fn facing(d: vec3f, w: vec3f, t: f32, k: vec3f) -> vec3f {
 
 /** 32 ビットの小数では、地球の半径を 1 とした座標は 0.5m ほど震える。小さい経緯度の格子（1.5km まで・丸みは 0.3m に満たない）は、箱とみなす */
 function slab(p: Place, r: number): GridMesh["near"] {
-	if (p.type !== "region" || r > 1500) return null; const lon = p.west + p.wide / 2, lat = p.south + p.tall / 2, mid = (p.low + p.high) / 2, x = sub(ecef(p.west + p.wide, lat, mid), ecef(p.west, lat, mid)), y = sub(ecef(lon, p.south + p.tall, mid), ecef(lon, p.south, mid)), z = sub(ecef(lon, lat, p.high), ecef(lon, lat, p.low)), c = ecef(lon, lat, mid);
+	if (p.type !== "region" || r > 1500) return null;
+	const lon = p.west + p.wide / 2,
+		lat = p.south + p.tall / 2,
+		mid = (p.low + p.high) / 2,
+		x = sub(ecef(p.west + p.wide, lat, mid), ecef(p.west, lat, mid)),
+		y = sub(ecef(lon, p.south + p.tall, mid), ecef(lon, p.south, mid)),
+		z = sub(ecef(lon, lat, p.high), ecef(lon, lat, p.low)),
+		c = ecef(lon, lat, mid);
 	return { type: "box", m: [...x, 0, ...y, 0, ...z, 0, ...c.map((v, i) => v - (x[i] + y[i] + z[i]) / 2), 1] };
 }
-interface GridMesh { grid: Grid; /** 小さい経緯度の格子を、箱とみなした物 */ near: Extract<Place, { type: "box" }> | null; bytes: number; tex: GPUTexture; tint: GPUTexture; uni: GPUBuffer; inv: M9 | null; cell: number; frame: number; group: GPUBindGroup | null; depth: GPUTexture | null; destroy(): void }
-const D = Math.PI / 180, A = 6378137, OPACITY = 0.35, /** 光の当たる向き（北西の上） */ SUN: V3 = [-0.35, 0.45, 0.82];
+interface GridMesh {
+	grid: Grid;
+	/** 小さい経緯度の格子を、箱とみなした物 */ near: Extract<Place, { type: "box" }> | null;
+	bytes: number;
+	tex: GPUTexture;
+	tint: GPUTexture;
+	uni: GPUBuffer;
+	inv: M9 | null;
+	cell: number;
+	frame: number;
+	group: GPUBindGroup | null;
+	depth: GPUTexture | null;
+	destroy(): void;
+}
+const D = Math.PI / 180,
+	A = 6378137,
+	OPACITY = 0.35,
+	/** 光の当たる向き（北西の上） */ SUN: V3 = [-0.35, 0.45, 0.82];
 /** 円い範囲が収まる、画面の四角（画素）。目が中に在れば、画面の全部。画面の外は null */
 export function patchOf(eye: Eye, center: V3, r: number, w: number, h: number): [number, number, number, number] | null {
-	const o = sub(center, eye.pos), z = dot(o, eye.fwd), k = eye.focal * w / eye.w, side = (x: number, most: number): [number, number] | null => {
-		const d = Math.hypot(x, z); if (d <= r) return [0, most]; const a = Math.atan2(x, z), b = Math.asin(r / d), at = (q: number, end: number): number => Math.abs(q) >= Math.PI / 2 ? end : Math.min(most, Math.max(0, most / 2 + k * Math.tan(q))); if (a - b >= Math.PI / 2 || a + b <= -Math.PI / 2) return null; const lo = Math.floor(at(a - b, a - b < 0 ? 0 : most)), hi = Math.ceil(at(a + b, a + b > 0 ? most : 0)); return hi > lo ? [lo, hi] : null;
-	};
-	const x = side(dot(o, eye.right), w), y = side(-dot(o, eye.up), h); return x && y && [x[0], y[0], x[1] - x[0], y[1] - y[0]];
+	const o = sub(center, eye.pos),
+		z = dot(o, eye.fwd),
+		k = (eye.focal * w) / eye.w,
+		side = (x: number, most: number): [number, number] | null => {
+			const d = Math.hypot(x, z);
+			if (d <= r) return [0, most];
+			const a = Math.atan2(x, z),
+				b = Math.asin(r / d),
+				at = (q: number, end: number): number =>
+					Math.abs(q) >= Math.PI / 2 ? end : Math.min(most, Math.max(0, most / 2 + k * Math.tan(q)));
+			if (a - b >= Math.PI / 2 || a + b <= -Math.PI / 2) return null;
+			const lo = Math.floor(at(a - b, a - b < 0 ? 0 : most)),
+				hi = Math.ceil(at(a + b, a + b > 0 ? most : 0));
+			return hi > lo ? [lo, hi] : null;
+		};
+	const x = side(dot(o, eye.right), w),
+		y = side(-dot(o, eye.up), h);
+	return x && y && [x[0], y[0], x[1] - x[0], y[1] - y[0]];
 }
 export class GridVeil implements Veil {
-	/** 今描く物 */ shown: GridMesh[] = []; look: Look;
-	private device: GPUDevice; private pipes: Record<Samples, GPURenderPipeline> | null = null; private layouts: Record<Samples, GPUBindGroupLayout>; private samplers: GPUSampler[]; private list = new Set<GridMesh>(); private dead = false;
+	/** 今描く物 */ shown: GridMesh[] = [];
+	look: Look;
+	private device: GPUDevice;
+	private pipes: Record<Samples, GPURenderPipeline> | null = null;
+	private layouts: Record<Samples, GPUBindGroupLayout>;
+	private samplers: GPUSampler[];
+	private list = new Set<GridMesh>();
+	private dead = false;
 	constructor({ device, format }: Paint, look: Look, ready: () => void) {
-		this.device = device; this.look = look; const F = GPUShaderStage.FRAGMENT, V = GPUShaderStage.VERTEX, layout = (n: Samples) => device.createBindGroupLayout({ entries: [{ binding: 0, visibility: F | V, buffer: {} }, { binding: 1, visibility: F, texture: { viewDimension: "3d" } }, { binding: 2, visibility: F, texture: {} }, { binding: 3, visibility: F, sampler: {} }, { binding: 4, visibility: F, texture: { sampleType: "depth", multisampled: n > 1 } }] });
-		this.layouts = { 1: layout(1), 4: layout(4) }; this.samplers = (["clamp-to-edge", "repeat"] as const).map(addressModeU => device.createSampler({ addressModeU, minFilter: "linear", magFilter: "linear" })); const blend: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
-		const pipe = (n: Samples) => { const module = device.createShaderModule({ code: CODE(n) }); return device.createRenderPipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [this.layouts[n]] }), vertex: { module }, fragment: { module, targets: [{ format, blend: { color: blend, alpha: blend } }] } }); };
-		void Promise.all([pipe(1), pipe(4)]).then(([one, four]) => { if (this.dead) return; this.pipes = { 1: one, 4: four }; ready(); }).catch(e => { if (!this.dead) console.warn(`Grid: ${e}`); });
+		this.device = device;
+		this.look = look;
+		const F = GPUShaderStage.FRAGMENT,
+			V = GPUShaderStage.VERTEX,
+			layout = (n: Samples) =>
+				device.createBindGroupLayout({
+					entries: [
+						{ binding: 0, visibility: F | V, buffer: {} },
+						{ binding: 1, visibility: F, texture: { viewDimension: "3d" } },
+						{ binding: 2, visibility: F, texture: {} },
+						{ binding: 3, visibility: F, sampler: {} },
+						{ binding: 4, visibility: F, texture: { sampleType: "depth", multisampled: n > 1 } },
+					],
+				});
+		this.layouts = { 1: layout(1), 4: layout(4) };
+		this.samplers = (["clamp-to-edge", "repeat"] as const).map((addressModeU) =>
+			device.createSampler({ addressModeU, minFilter: "linear", magFilter: "linear" }),
+		);
+		const blend: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
+		const pipe = (n: Samples) => {
+			const module = device.createShaderModule({ code: CODE(n) });
+			return device.createRenderPipelineAsync({
+				layout: device.createPipelineLayout({ bindGroupLayouts: [this.layouts[n]] }),
+				vertex: { module },
+				fragment: { module, targets: [{ format, blend: { color: blend, alpha: blend } }] },
+			});
+		};
+		void Promise.all([pipe(1), pipe(4)])
+			.then(([one, four]) => {
+				if (this.dead) return;
+				this.pipes = { 1: one, 4: four };
+				ready();
+			})
+			.catch((e) => {
+				if (!this.dead) console.warn(`Grid: ${e}`);
+			});
 	}
 	add(grid: Grid): GridMesh {
-		const { device } = this, { dims, place: p } = grid, usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST, tex = device.createTexture({ size: dims, dimension: "3d", format: grid.rgba ? "rgba8unorm" : "rg8unorm", usage }), tint = device.createTexture({ size: [256, 1], format: "rgba8unorm", usage }), uni = device.createBuffer({ size: 288, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-		device.queue.writeTexture({ texture: tint }, ramp(this.look.colors), {}, [256, 1]); const small = slab(p, grid.r), m: GridMesh = { grid, bytes: dims[0] * dims[1] * dims[2] * (grid.rgba ? 4 : 2), tex, tint, uni, near: small, inv: small ? inverse(small.m) : p.type === "region" ? null : inverse(p.m), cell: Math.min(...cellSize(p, dims)), frame: -1, group: null, depth: null, destroy: () => { this.list.delete(m); this.shown = this.shown.filter(q => q !== m); tex.destroy(); tint.destroy(); uni.destroy(); } }; this.list.add(m); this.show(m, 0); return m;
+		const { device } = this,
+			{ dims, place: p } = grid,
+			usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+			tex = device.createTexture({ size: dims, dimension: "3d", format: grid.rgba ? "rgba8unorm" : "rg8unorm", usage }),
+			tint = device.createTexture({ size: [256, 1], format: "rgba8unorm", usage }),
+			uni = device.createBuffer({ size: 288, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+		device.queue.writeTexture({ texture: tint }, ramp(this.look.colors), {}, [256, 1]);
+		const small = slab(p, grid.r),
+			m: GridMesh = {
+				grid,
+				bytes: dims[0] * dims[1] * dims[2] * (grid.rgba ? 4 : 2),
+				tex,
+				tint,
+				uni,
+				near: small,
+				inv: small ? inverse(small.m) : p.type === "region" ? null : inverse(p.m),
+				cell: Math.min(...cellSize(p, dims)),
+				frame: -1,
+				group: null,
+				depth: null,
+				destroy: () => {
+					this.list.delete(m);
+					this.shown = this.shown.filter((q) => q !== m);
+					tex.destroy();
+					tint.destroy();
+					uni.destroy();
+				},
+			};
+		this.list.add(m);
+		this.show(m, 0);
+		return m;
 	}
 	/** コマを替える。空の升の色が隣に滲まないよう、空かどうかも一緒に入れる */
 	show(m: GridMesh, frame: number): void {
-		if (m.frame === frame) return; m.frame = frame; const a = m.grid.frames[frame], [w, h, d] = m.grid.dims, k = m.grid.rgba ? 4 : 2, sheet = w * h, some = Math.max(1, Math.min(d, Math.floor(16e6 / sheet))), out = new Uint8Array(sheet * some * k);
+		if (m.frame === frame) return;
+		m.frame = frame;
+		const a = m.grid.frames[frame],
+			[w, h, d] = m.grid.dims,
+			k = m.grid.rgba ? 4 : 2,
+			sheet = w * h,
+			some = Math.max(1, Math.min(d, Math.floor(16e6 / sheet))),
+			out = new Uint8Array(sheet * some * k);
 		for (let z = 0; z < d; z += some) {
-			const n = Math.min(some, d - z), from = z * sheet; if (m.grid.rgba) for (let i = 0; i < sheet * n; i++) { const o = 4 * (from + i), q = a[o + 3]; for (let c = 0; c < 3; c++) out[4 * i + c] = Math.round(a[o + c] * q / 255); out[4 * i + 3] = q; } else for (let i = 0; i < sheet * n; i++) { const v = a[from + i]; out[2 * i] = v ? Math.round((v - 1) * 255 / 254) : 0; out[2 * i + 1] = v ? 255 : 0; }
+			const n = Math.min(some, d - z),
+				from = z * sheet;
+			if (m.grid.rgba)
+				for (let i = 0; i < sheet * n; i++) {
+					const o = 4 * (from + i),
+						q = a[o + 3];
+					for (let c = 0; c < 3; c++) out[4 * i + c] = Math.round((a[o + c] * q) / 255);
+					out[4 * i + 3] = q;
+				}
+			else
+				for (let i = 0; i < sheet * n; i++) {
+					const v = a[from + i];
+					out[2 * i] = v ? Math.round(((v - 1) * 255) / 254) : 0;
+					out[2 * i + 1] = v ? 255 : 0;
+				}
 			this.device.queue.writeTexture({ texture: m.tex, origin: [0, 0, z] }, out, { bytesPerRow: w * k, rowsPerImage: h }, [w, h, n]);
 		}
 	}
 	prepare(): void {}
 	draw(): void {}
 	over(enc: GPUCommandEncoder, view: GPUTextureView, depth: GPUTexture, eye: Eye, w: number, h: number, near: number, n: Samples): void {
-		if (!this.pipes || !this.shown.length) return; const far = (m: GridMesh): number => len(sub(m.grid.center, eye.pos)); let p: GPURenderPassEncoder | null = null; const span: [number, number] = [Math.min(...this.shown.map(m => m.grid.range[0])), Math.max(...this.shown.map(m => m.grid.range[1]))];
+		if (!this.pipes || !this.shown.length) return;
+		const far = (m: GridMesh): number => len(sub(m.grid.center, eye.pos));
+		let p: GPURenderPassEncoder | null = null;
+		const span: [number, number] = [
+			Math.min(...this.shown.map((m) => m.grid.range[0])),
+			Math.max(...this.shown.map((m) => m.grid.range[1])),
+		];
 		for (const m of this.shown.sort((a, b) => far(b) - far(a))) {
-			const box = patchOf(eye, m.grid.center, m.grid.r, w, h); if (!box) continue; if (m.depth !== depth) { m.depth = depth; const turns = !m.near && m.grid.place.type === "region" && m.grid.place.wide > 359.9; m.group = this.device.createBindGroup({ layout: this.layouts[n], entries: [{ binding: 0, resource: { buffer: m.uni } }, { binding: 1, resource: m.tex.createView() }, { binding: 2, resource: m.tint.createView() }, { binding: 3, resource: this.samplers[+turns] }, { binding: 4, resource: depth.createView({ aspect: "depth-only" }) }] }); }
-			this.aim(m, span, eye, w, h, near, n); if (!p) { p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: "load", storeOp: "store" }] }); p.setPipeline(this.pipes[n]); } p.setScissorRect(...box); p.setBindGroup(0, m.group!); p.draw(3);
+			const box = patchOf(eye, m.grid.center, m.grid.r, w, h);
+			if (!box) continue;
+			if (m.depth !== depth) {
+				m.depth = depth;
+				const turns = !m.near && m.grid.place.type === "region" && m.grid.place.wide > 359.9;
+				m.group = this.device.createBindGroup({
+					layout: this.layouts[n],
+					entries: [
+						{ binding: 0, resource: { buffer: m.uni } },
+						{ binding: 1, resource: m.tex.createView() },
+						{ binding: 2, resource: m.tint.createView() },
+						{ binding: 3, resource: this.samplers[+turns] },
+						{ binding: 4, resource: depth.createView({ aspect: "depth-only" }) },
+					],
+				});
+			}
+			this.aim(m, span, eye, w, h, near, n);
+			if (!p) {
+				p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: "load", storeOp: "store" }] });
+				p.setPipeline(this.pipes[n]);
+			}
+			p.setScissorRect(...box);
+			p.setBindGroup(0, m.group!);
+			p.draw(3);
 		}
 		p?.end();
 	}
-	private aim({ grid: g, near: small, inv, cell, uni }: GridMesh, [from, to]: [number, number], eye: Eye, w: number, h: number, near: number, n: Samples): void {
-		const { look: l } = this, { dims: d, range: [lo, hi] } = g, p = small ?? g.place, f = new Float32Array(72), u = new Uint32Array(f.buffer), mode = ["volume", "blocks", "iso"].indexOf(l.mode), put = (i: number, ...v: number[]): void => f.set(v, i), flat = d[2] === 1 && !g.rgba, tx = eye.w / 2 / eye.focal, ty = eye.h / 2 / eye.focal;
-		if (p.type === "region") { put(0, ...eye.pos.map(v => v / A)); put(4, 1 / A); put(9, 1 / A); put(14, 1 / A); put(28, p.west, d[0] / p.wide, p.south, d[1] / p.tall); put(32, p.low, d[2] / (p.high - p.low), p.high); const e = (p.west + p.wide) * D, s = p.west * D; if (p.wide < 179) { put(36, -Math.sin(s), Math.cos(s), 0, 1); put(40, Math.sin(e), -Math.cos(e), 0); } }
-		else { const k = p.type === "box" ? d : [1, 1, 1], o = by(inv!, sub(eye.pos, p.m.slice(12, 15) as V3)); for (let i = 0; i < 3; i++) { f[i] = o[i] * k[i]; put(4 + 4 * i, ...[0, 1, 2].map(j => inv![3 * i + j] * k[i])); } if (p.type === "cylinder") { put(28, p.radius[0], d[0] / (p.radius[1] - p.radius[0]), p.from, d[1] / p.turn); put(32, p.low, d[2] / (p.high - p.low), p.high, p.radius[1]); } }
-		u[3] = p.type === "box" ? 0 : p.type === "cylinder" ? 1 : 2; u[7] = mode; u[11] = +g.rgba; f[15] = l.opacity ?? (mode ? 1 : flat ? 0.75 : g.rgba ? 1 : OPACITY); put(16, ...d, g.rgba ? 0.5 : l.least === null ? mode === 2 ? ((from + to) / 2 - lo) / (hi - lo) : 0 : (l.least - lo) / (hi - lo)); const c = l.clip ?? [0, 1, 0, 1, 0, 1]; put(20, ...d.map((v, i) => v * c[2 * i]), near); put(24, ...d.map((v, i) => v * c[2 * i + 1]), n > 1 ? 640 : 256);
-		f[43] = +flat; put(44, ...sub(g.center, eye.pos), g.r); put(48, ...eye.right.map(v => v * tx), w); put(52, ...eye.up.map(v => v * ty), h); put(56, ...eye.fwd, p.type === "region" ? Math.max(8, 0.05 * cell) : 0.05 * cell); const { e, n: north, u: top } = this.frame(g); put(60, ...unit([0, 1, 2].map(i => e[i] * SUN[0] + north[i] * SUN[1] + top[i] * SUN[2]) as V3)); put(64, (hi - lo) / (to - from), (lo - from) / (to - from)); this.device.queue.writeBuffer(uni, 0, f);
+	private aim(
+		{ grid: g, near: small, inv, cell, uni }: GridMesh,
+		[from, to]: [number, number],
+		eye: Eye,
+		w: number,
+		h: number,
+		near: number,
+		n: Samples,
+	): void {
+		const { look: l } = this,
+			{
+				dims: d,
+				range: [lo, hi],
+			} = g,
+			p = small ?? g.place,
+			f = new Float32Array(72),
+			u = new Uint32Array(f.buffer),
+			mode = ["volume", "blocks", "iso"].indexOf(l.mode),
+			put = (i: number, ...v: number[]): void => f.set(v, i),
+			flat = d[2] === 1 && !g.rgba,
+			tx = eye.w / 2 / eye.focal,
+			ty = eye.h / 2 / eye.focal;
+		if (p.type === "region") {
+			put(0, ...eye.pos.map((v) => v / A));
+			put(4, 1 / A);
+			put(9, 1 / A);
+			put(14, 1 / A);
+			put(28, p.west, d[0] / p.wide, p.south, d[1] / p.tall);
+			put(32, p.low, d[2] / (p.high - p.low), p.high);
+			const e = (p.west + p.wide) * D,
+				s = p.west * D;
+			if (p.wide < 179) {
+				put(36, -Math.sin(s), Math.cos(s), 0, 1);
+				put(40, Math.sin(e), -Math.cos(e), 0);
+			}
+		} else {
+			const k = p.type === "box" ? d : [1, 1, 1],
+				o = by(inv!, sub(eye.pos, p.m.slice(12, 15) as V3));
+			for (let i = 0; i < 3; i++) {
+				f[i] = o[i] * k[i];
+				put(4 + 4 * i, ...[0, 1, 2].map((j) => inv![3 * i + j] * k[i]));
+			}
+			if (p.type === "cylinder") {
+				put(28, p.radius[0], d[0] / (p.radius[1] - p.radius[0]), p.from, d[1] / p.turn);
+				put(32, p.low, d[2] / (p.high - p.low), p.high, p.radius[1]);
+			}
+		}
+		u[3] = p.type === "box" ? 0 : p.type === "cylinder" ? 1 : 2;
+		u[7] = mode;
+		u[11] = +g.rgba;
+		f[15] = l.opacity ?? (mode ? 1 : flat ? 0.75 : g.rgba ? 1 : OPACITY);
+		put(16, ...d, g.rgba ? 0.5 : l.least === null ? (mode === 2 ? ((from + to) / 2 - lo) / (hi - lo) : 0) : (l.least - lo) / (hi - lo));
+		const c = l.clip ?? [0, 1, 0, 1, 0, 1];
+		put(20, ...d.map((v, i) => v * c[2 * i]), near);
+		put(24, ...d.map((v, i) => v * c[2 * i + 1]), n > 1 ? 640 : 256);
+		f[43] = +flat;
+		put(44, ...sub(g.center, eye.pos), g.r);
+		put(48, ...eye.right.map((v) => v * tx), w);
+		put(52, ...eye.up.map((v) => v * ty), h);
+		put(56, ...eye.fwd, p.type === "region" ? Math.max(8, 0.05 * cell) : 0.05 * cell);
+		const { e, n: north, u: top } = this.frame(g);
+		put(60, ...unit([0, 1, 2].map((i) => e[i] * SUN[0] + north[i] * SUN[1] + top[i] * SUN[2]) as V3));
+		put(64, (hi - lo) / (to - from), (lo - from) / (to - from));
+		this.device.queue.writeBuffer(uni, 0, f);
 	}
-	private frame(g: Grid): { e: V3; n: V3; u: V3 } { const [w, s, e, n] = g.bounds; return frameAt((w + e) / 2, (s + n) / 2); }
-	destroy(): void { this.dead = true; for (const m of [...this.list]) m.destroy(); this.shown = []; }
+	private frame(g: Grid): { e: V3; n: V3; u: V3 } {
+		const [w, s, e, n] = g.bounds;
+		return frameAt((w + e) / 2, (s + n) / 2);
+	}
+	destroy(): void {
+		this.dead = true;
+		for (const m of [...this.list]) m.destroy();
+		this.shown = [];
+	}
 }
 export type { GridMesh };
 export const gridVeil = (globe: Globe, look: Look): GridVeil => new GridVeil(globe.brush, look, () => globe.redraw());

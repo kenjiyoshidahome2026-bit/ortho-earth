@@ -7,7 +7,7 @@ import type { Paint, Samples, Veil } from "../src/gpu.ts";
 import type { Globe } from "../src/globe.ts";
 import type { Splats } from "./splats.ts";
 
-const DRAW = /* wgsl */`
+const DRAW = /* wgsl */ `
 struct Uni { clip: mat4x4f, rot: mat3x3f, vp: vec2f, near: f32, scale: f32, degree: u32, words: u32 }
 @group(0) @binding(0) var<uniform> U: Uni;
 @group(0) @binding(1) var<storage, read> ctr: array<vec4f>;
@@ -42,7 +42,7 @@ fn tint(i: u32, d: vec3f) -> vec3f {
 }
 @fragment fn fs(v: V) -> @location(0) vec4f { let r = dot(v.p, v.p); if (r > 9.0) { discard; } let a = exp(-0.5 * r) * v.color.a; if (a < 1.0 / 255.0) { discard; } return vec4f(v.color.rgb * a, a); }`;
 // 奥が小さい鍵。遠くに散った物が在っても近くの目が粗くならないよう、真ん中から離れるほど詰める
-const SORT = /* wgsl */`
+const SORT = /* wgsl */ `
 struct Uni { row: vec3f, r: f32, n: u32 }
 @group(0) @binding(0) var<uniform> U: Uni;
 @group(0) @binding(1) var<storage, read> ctr: array<vec4f>;
@@ -58,39 +58,207 @@ var<workgroup> part: array<u32, 256>;
 }
 @compute @workgroup_size(256) fn scatter(@builtin(global_invocation_id) g: vec3u) { let i = g.x; if (i >= U.n) { return; } order[atomicAdd(&counts[keys[i]], 1u)] = i; }`;
 
-export interface SplatMesh { center: V3; r: number; count: number; bytes: number; draw: GPUBindGroup; sort: GPUBindGroup | null; own: { ctr: GPUBuffer; order: GPUBuffer; uni: GPUBuffer; sorting: GPUBuffer }; rot: number[]; sh: [number, number, number]; /** 並べた時の向きと数 */ aim: V3 | null; n: number; destroy(): void }
-const STEP = 1.25, LEAST = 4096;
+export interface SplatMesh {
+	center: V3;
+	r: number;
+	count: number;
+	bytes: number;
+	draw: GPUBindGroup;
+	sort: GPUBindGroup | null;
+	own: { ctr: GPUBuffer; order: GPUBuffer; uni: GPUBuffer; sorting: GPUBuffer };
+	rot: number[];
+	sh: [number, number, number];
+	/** 並べた時の向きと数 */ aim: V3 | null;
+	n: number;
+	destroy(): void;
+}
+const STEP = 1.25,
+	LEAST = 4096;
 /** 描く数：画面で占める画素の 2 倍まで（1.25 倍刻み＝少し動くたびに並べ直さない） */
-export const enough = (area: number, n: number): number => { const want = Math.max(LEAST, 2 * area); return want >= n ? n : Math.min(n, Math.round(STEP ** Math.ceil(Math.log(want) / Math.log(STEP)))); };
+export const enough = (area: number, n: number): number => {
+	const want = Math.max(LEAST, 2 * area);
+	return want >= n ? n : Math.min(n, Math.round(STEP ** Math.ceil(Math.log(want) / Math.log(STEP))));
+};
 
 export class SplatVeil implements Veil {
 	/** 今描く物と、その真ん中 */ shown: { mesh: SplatMesh; center: V3 }[] = [];
-	private device: GPUDevice; private pipes: Record<Samples, GPURenderPipeline> | null = null; private sorts: GPUComputePipeline[] = []; private sortLayout: GPUBindGroupLayout; private drawLayout: GPUBindGroupLayout; private counts: GPUBuffer; private keys: GPUBuffer | null = null; private none: GPUBuffer; private list: SplatMesh[] = []; private dead = false;
+	private device: GPUDevice;
+	private pipes: Record<Samples, GPURenderPipeline> | null = null;
+	private sorts: GPUComputePipeline[] = [];
+	private sortLayout: GPUBindGroupLayout;
+	private drawLayout: GPUBindGroupLayout;
+	private counts: GPUBuffer;
+	private keys: GPUBuffer | null = null;
+	private none: GPUBuffer;
+	private list: SplatMesh[] = [];
+	private dead = false;
 	constructor({ device, format, depthFormat }: Paint, ready: () => void) {
-		this.device = device; const kinds = (n: number, types: GPUBufferBindingType[], visibility: number): GPUBindGroupLayout => device.createBindGroupLayout({ entries: types.slice(0, n).map((type, binding) => ({ binding, visibility, buffer: { type } })) }), read = "read-only-storage", write = "storage";
-		this.drawLayout = kinds(5, ["uniform", read, read, read, read], GPUShaderStage.VERTEX); this.sortLayout = kinds(5, ["uniform", read, write, write, write], GPUShaderStage.COMPUTE);
-		this.counts = device.createBuffer({ size: 65536 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); this.none = device.createBuffer({ size: 4, usage: GPUBufferUsage.STORAGE });
-		const module = device.createShaderModule({ code: DRAW }), sort = device.createShaderModule({ code: SORT }), over: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
-		const pipe = (count: Samples) => device.createRenderPipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [this.drawLayout] }), vertex: { module }, fragment: { module, targets: [{ format, blend: { color: over, alpha: over } }] }, primitive: { topology: "triangle-strip" }, multisample: { count }, depthStencil: { format: depthFormat, depthWriteEnabled: false, depthCompare: "greater-equal" } });
-		void Promise.all([pipe(1), pipe(4), Promise.all(["count", "scan", "scatter"].map(entryPoint => device.createComputePipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [this.sortLayout] }), compute: { module: sort, entryPoint } })))]).then(([one, four, sorts]) => { if (this.dead) return; this.pipes = { 1: one, 4: four }; this.sorts = sorts; ready(); }).catch(e => { if (!this.dead) console.warn(`Gaussian splats: ${e.message}`); });
+		this.device = device;
+		const kinds = (n: number, types: GPUBufferBindingType[], visibility: number): GPUBindGroupLayout =>
+				device.createBindGroupLayout({
+					entries: types.slice(0, n).map((type, binding) => ({ binding, visibility, buffer: { type } })),
+				}),
+			read = "read-only-storage",
+			write = "storage";
+		this.drawLayout = kinds(5, ["uniform", read, read, read, read], GPUShaderStage.VERTEX);
+		this.sortLayout = kinds(5, ["uniform", read, write, write, write], GPUShaderStage.COMPUTE);
+		this.counts = device.createBuffer({ size: 65536 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+		this.none = device.createBuffer({ size: 4, usage: GPUBufferUsage.STORAGE });
+		const module = device.createShaderModule({ code: DRAW }),
+			sort = device.createShaderModule({ code: SORT }),
+			over: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
+		const pipe = (count: Samples) =>
+			device.createRenderPipelineAsync({
+				layout: device.createPipelineLayout({ bindGroupLayouts: [this.drawLayout] }),
+				vertex: { module },
+				fragment: { module, targets: [{ format, blend: { color: over, alpha: over } }] },
+				primitive: { topology: "triangle-strip" },
+				multisample: { count },
+				depthStencil: { format: depthFormat, depthWriteEnabled: false, depthCompare: "greater-equal" },
+			});
+		void Promise.all([
+			pipe(1),
+			pipe(4),
+			Promise.all(
+				["count", "scan", "scatter"].map((entryPoint) =>
+					device.createComputePipelineAsync({
+						layout: device.createPipelineLayout({ bindGroupLayouts: [this.sortLayout] }),
+						compute: { module: sort, entryPoint },
+					}),
+				),
+			),
+		])
+			.then(([one, four, sorts]) => {
+				if (this.dead) return;
+				this.pipes = { 1: one, 4: four };
+				this.sorts = sorts;
+				ready();
+			})
+			.catch((e) => {
+				if (!this.dead) console.warn(`Gaussian splats: ${e.message}`);
+			});
 	}
 	add(s: Splats): SplatMesh {
-		const { device } = this, put = (d: ArrayBufferView<ArrayBuffer>): GPUBuffer => { const b = device.createBuffer({ size: d.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, d); return b; }, uniform = (size: number): GPUBuffer => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-		const ctr = put(s.ctr), cov = put(s.cov), sh = s.sh ? put(s.sh.data) : null, order = device.createBuffer({ size: s.count * 4, usage: GPUBufferUsage.STORAGE }), uni = uniform(144), sorting = uniform(32), group = device.createBindGroup({ layout: this.drawLayout, entries: [uni, ctr, cov, order, sh ?? this.none].map((buffer, binding) => ({ binding, resource: { buffer } })) });
-		const mesh: SplatMesh = { center: s.center, r: s.r, count: s.count, bytes: ctr.size + cov.size + order.size + (sh?.size ?? 0), draw: group, sort: null, own: { ctr, order, uni, sorting }, rot: s.rot, sh: s.sh ? [s.sh.scale, s.sh.degree, s.sh.words] : [0, 0, 0], aim: null, n: 0, destroy: () => { this.list = this.list.filter(m => m !== mesh); this.shown = this.shown.filter(m => m.mesh !== mesh); for (const b of [ctr, cov, sh, order, uni, sorting]) b?.destroy(); } }; this.list.push(mesh); return mesh;
+		const { device } = this,
+			put = (d: ArrayBufferView<ArrayBuffer>): GPUBuffer => {
+				const b = device.createBuffer({ size: d.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+				device.queue.writeBuffer(b, 0, d);
+				return b;
+			},
+			uniform = (size: number): GPUBuffer => device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+		const ctr = put(s.ctr),
+			cov = put(s.cov),
+			sh = s.sh ? put(s.sh.data) : null,
+			order = device.createBuffer({ size: s.count * 4, usage: GPUBufferUsage.STORAGE }),
+			uni = uniform(144),
+			sorting = uniform(32),
+			group = device.createBindGroup({
+				layout: this.drawLayout,
+				entries: [uni, ctr, cov, order, sh ?? this.none].map((buffer, binding) => ({ binding, resource: { buffer } })),
+			});
+		const mesh: SplatMesh = {
+			center: s.center,
+			r: s.r,
+			count: s.count,
+			bytes: ctr.size + cov.size + order.size + (sh?.size ?? 0),
+			draw: group,
+			sort: null,
+			own: { ctr, order, uni, sorting },
+			rot: s.rot,
+			sh: s.sh ? [s.sh.scale, s.sh.degree, s.sh.words] : [0, 0, 0],
+			aim: null,
+			n: 0,
+			destroy: () => {
+				this.list = this.list.filter((m) => m !== mesh);
+				this.shown = this.shown.filter((m) => m.mesh !== mesh);
+				for (const b of [ctr, cov, sh, order, uni, sorting]) b?.destroy();
+			},
+		};
+		this.list.push(mesh);
+		return mesh;
 	}
 	prepare(enc: GPUCommandEncoder, eye: Eye, w: number, h: number, near: number): void {
-		if (!this.pipes || !this.shown.length) return; const { device } = this, { right: r, up: u, fwd: f } = eye, sx = 2 * eye.focal / eye.w, sy = 2 * eye.focal / eye.h; this.shown.sort((a, b) => len(sub(b.center, eye.pos)) - len(sub(a.center, eye.pos)));
-		const most = this.shown.reduce((m, s) => Math.max(m, s.mesh.count), 0); if (!this.keys || this.keys.size < most * 4) { this.keys?.destroy(); this.keys = device.createBuffer({ size: most * 4, usage: GPUBufferUsage.STORAGE }); for (const m of this.list) m.sort = null; }
+		if (!this.pipes || !this.shown.length) return;
+		const { device } = this,
+			{ right: r, up: u, fwd: f } = eye,
+			sx = (2 * eye.focal) / eye.w,
+			sy = (2 * eye.focal) / eye.h;
+		this.shown.sort((a, b) => len(sub(b.center, eye.pos)) - len(sub(a.center, eye.pos)));
+		const most = this.shown.reduce((m, s) => Math.max(m, s.mesh.count), 0);
+		if (!this.keys || this.keys.size < most * 4) {
+			this.keys?.destroy();
+			this.keys = device.createBuffer({ size: most * 4, usage: GPUBufferUsage.STORAGE });
+			for (const m of this.list) m.sort = null;
+		}
 		for (const { mesh: m, center } of this.shown) {
-			const o = sub(center, eye.pos), data = new ArrayBuffer(144), v = new Float32Array(data); v.set([sx * r[0], sy * u[0], 0, f[0], sx * r[1], sy * u[1], 0, f[1], sx * r[2], sy * u[2], 0, f[2], sx * dot(r, o), sy * dot(u, o), near, dot(f, o)]);
-			for (let k = 0; k < 3; k++) for (let c = 0; c < 3; c++) v[16 + 4 * c + k] = m.rot[3 * k + c]; v.set([w, h, near, m.sh[0]], 28); new Uint32Array(data).set([m.sh[1], m.sh[2]], 32); device.queue.writeBuffer(m.own.uni, 0, data);
-			const d = len(o), px = m.r * eye.focal * (w / eye.w) / Math.sqrt(Math.max(d * d - m.r * m.r, 1e-6)), n = enough(d <= m.r ? w * h : Math.min(w * h, Math.PI * px * px), m.count); if (m.aim && n === m.n && dot(m.aim, f) > 1 - 1e-6) continue;
-			m.aim = [...f]; m.n = n; const s = new ArrayBuffer(32); new Float32Array(s).set([...f, m.r]); new Uint32Array(s)[4] = n; device.queue.writeBuffer(m.own.sorting, 0, s); m.sort ??= device.createBindGroup({ layout: this.sortLayout, entries: [m.own.sorting, m.own.ctr, this.keys, this.counts, m.own.order].map((buffer, binding) => ({ binding, resource: { buffer } })) });
-			enc.clearBuffer(this.counts); const p = enc.beginComputePass(), groups = Math.ceil(n / 256); p.setBindGroup(0, m.sort); this.sorts.forEach((pipe, i) => { p.setPipeline(pipe); p.dispatchWorkgroups(i === 1 ? 1 : groups); }); p.end();
+			const o = sub(center, eye.pos),
+				data = new ArrayBuffer(144),
+				v = new Float32Array(data);
+			v.set([
+				sx * r[0],
+				sy * u[0],
+				0,
+				f[0],
+				sx * r[1],
+				sy * u[1],
+				0,
+				f[1],
+				sx * r[2],
+				sy * u[2],
+				0,
+				f[2],
+				sx * dot(r, o),
+				sy * dot(u, o),
+				near,
+				dot(f, o),
+			]);
+			for (let k = 0; k < 3; k++) for (let c = 0; c < 3; c++) v[16 + 4 * c + k] = m.rot[3 * k + c];
+			v.set([w, h, near, m.sh[0]], 28);
+			new Uint32Array(data).set([m.sh[1], m.sh[2]], 32);
+			device.queue.writeBuffer(m.own.uni, 0, data);
+			const d = len(o),
+				px = (m.r * eye.focal * (w / eye.w)) / Math.sqrt(Math.max(d * d - m.r * m.r, 1e-6)),
+				n = enough(d <= m.r ? w * h : Math.min(w * h, Math.PI * px * px), m.count);
+			if (m.aim && n === m.n && dot(m.aim, f) > 1 - 1e-6) continue;
+			m.aim = [...f];
+			m.n = n;
+			const s = new ArrayBuffer(32);
+			new Float32Array(s).set([...f, m.r]);
+			new Uint32Array(s)[4] = n;
+			device.queue.writeBuffer(m.own.sorting, 0, s);
+			m.sort ??= device.createBindGroup({
+				layout: this.sortLayout,
+				entries: [m.own.sorting, m.own.ctr, this.keys, this.counts, m.own.order].map((buffer, binding) => ({
+					binding,
+					resource: { buffer },
+				})),
+			});
+			enc.clearBuffer(this.counts);
+			const p = enc.beginComputePass(),
+				groups = Math.ceil(n / 256);
+			p.setBindGroup(0, m.sort);
+			this.sorts.forEach((pipe, i) => {
+				p.setPipeline(pipe);
+				p.dispatchWorkgroups(i === 1 ? 1 : groups);
+			});
+			p.end();
 		}
 	}
-	draw(p: GPURenderPassEncoder, n: Samples): void { if (!this.pipes || !this.shown.length) return; p.setPipeline(this.pipes[n]); for (const { mesh: m } of this.shown) { p.setBindGroup(0, m.draw); p.draw(4, m.n); } }
-	destroy(): void { this.dead = true; for (const m of [...this.list]) m.destroy(); this.shown = []; this.counts.destroy(); this.keys?.destroy(); this.none.destroy(); }
+	draw(p: GPURenderPassEncoder, n: Samples): void {
+		if (!this.pipes || !this.shown.length) return;
+		p.setPipeline(this.pipes[n]);
+		for (const { mesh: m } of this.shown) {
+			p.setBindGroup(0, m.draw);
+			p.draw(4, m.n);
+		}
+	}
+	destroy(): void {
+		this.dead = true;
+		for (const m of [...this.list]) m.destroy();
+		this.shown = [];
+		this.counts.destroy();
+		this.keys?.destroy();
+		this.none.destroy();
+	}
 }
 export const veilFor = (globe: Globe): SplatVeil => new SplatVeil(globe.brush, () => globe.redraw());

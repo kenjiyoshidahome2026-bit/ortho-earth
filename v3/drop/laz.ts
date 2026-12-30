@@ -5,4 +5,8 @@ import wasm from "laz-perf/lib/web/laz-perf.wasm?url";
 export { decodeLazChunk, decodeLazFile } from "@ortho-earth/tile-formats/laz";
 
 let ready: Promise<LazPerf> | null = null;
-export const laz = (): Promise<LazPerf> => ready ??= createLazPerf({ locateFile: () => new URL(wasm, self.location.href).href }).catch((e: Error) => { ready = null; throw e; });
+export const laz = (): Promise<LazPerf> =>
+	(ready ??= createLazPerf({ locateFile: () => new URL(wasm, self.location.href).href }).catch((e: Error) => {
+		ready = null;
+		throw e;
+	}));

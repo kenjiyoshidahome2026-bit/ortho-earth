@@ -2,6 +2,14 @@
 export type Words = (text: string, ...fill: (string | number)[]) => string;
 let table: Promise<Record<string, Record<string, string>>> | undefined;
 export async function wordsOf(lang: string): Promise<Words> {
-	const l = lang === "en" ? {} : (await (table ??= fetch("kit.json").then(r => r.json())).catch(() => { table = undefined; return {} as Record<string, Record<string, string>>; }))[lang] ?? {};
+	const l =
+		lang === "en"
+			? {}
+			: ((
+					await (table ??= fetch("kit.json").then((r) => r.json())).catch(() => {
+						table = undefined;
+						return {} as Record<string, Record<string, string>>;
+					})
+				)[lang] ?? {});
 	return (text, ...fill) => (l[text] ?? text).replace(/\$(\d)/g, (_: string, i: string) => String(fill[+i - 1] ?? ""));
 }

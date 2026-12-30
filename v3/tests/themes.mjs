@@ -6,43 +6,180 @@ import { createServer } from "vite";
 import { CITY, FUJI } from "./make-demo-places.mjs";
 import { THEMES } from "../src/themes.ts";
 
-const out = new URL("./shots/", import.meta.url), only = process.argv[2]?.split(","); mkdirSync(out, { recursive: true }); let failed = 0;
-const server = await createServer({ root: new URL("..", import.meta.url).pathname, logLevel: "error", server: { port: 0 } }); await server.listen(); const base = server.resolvedUrls.local[0];
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"] });
-const step = async (name, f) => { if (only && !only.includes(name)) return; const t = Date.now(), page = await browser.newPage({ viewport: { width: 960, height: 640 } }); page.on("pageerror", e => { failed++; console.log("  page error:", e.message); }); page.on("console", m => { if (/error|warning/.test(m.type())) console.log("  page:", m.text().slice(0, 400)); }); try { await f(page); console.log("ok", name, Date.now() - t, "ms"); } catch (e) { failed++; console.log("not ok", name, e.message.slice(0, 700)); } await page.close(); };
-const open = async page => { await page.goto(base + "tests/gpu.html"); await page.waitForFunction(() => window.ready); await page.evaluate(() => window.start(1, { light: false })); };
-const save = async (page, name, view) => { const d = await page.evaluate(v => window.shot(v), view); writeFileSync(new URL(`theme-${name}.png`, out), Buffer.from(d.split(",")[1], "base64")); }, hex = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
-const near = (c, want, tol, what) => assert.ok(c.slice(0, 3).every((v, i) => Math.abs(v - want[i]) <= tol), `${what}: ${c.slice(0, 3)} is not near ${want}`);
-const [lon, lat] = CITY, town = { lon, lat, zoom: 14.4, pitch: 0, bearing: 0 }, fuji = { lon: FUJI[0], lat: FUJI[1], zoom: 11.3, pitch: 45, bearing: 20 };
-
-await step("color", async page => {
-	await open(page); await save(page, "standard", town); const sea = { lon: 140.6, lat: 34.6, zoom: 9, pitch: 0, bearing: 0 }, before = await page.evaluate(v => window.shot(v, { labels: false }), sea);
-	for (const [name, t] of Object.entries(THEMES)) {
-		await page.evaluate(n => globe.setTheme(n), name); await page.evaluate(v => window.shot(v, { labels: false }), sea); near(await page.evaluate(() => window.pixel(480, 320)), hex(t.water), 3, `${name}: the sea`);
-		await save(page, name, town); await save(page, name + "-city", { ...town, zoom: 16.6, pitch: 50, bearing: 30 }); assert.equal(await page.evaluate(() => globe.satellite), false);
-	}
-	await page.evaluate(() => globe.setTheme(null)); assert.equal(await page.evaluate(v => window.shot(v, { labels: false }), sea), before, "back to the standard colours, pixel by pixel");
+const out = new URL("./shots/", import.meta.url),
+	only = process.argv[2]?.split(",");
+mkdirSync(out, { recursive: true });
+let failed = 0;
+const server = await createServer({ root: new URL("..", import.meta.url).pathname, logLevel: "error", server: { port: 0 } });
+await server.listen();
+const base = server.resolvedUrls.local[0];
+const browser = await chromium.launch({
+	executablePath: process.env.CHROMIUM,
+	args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"],
 });
-await step("layers", async page => {
-	await open(page); const all = await page.evaluate(v => window.shot(v, { labels: false }), town), count = () => page.evaluate(() => { const d = last.getContext("2d").getImageData(0, 0, last.width, last.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i] - d[i + 2] > 70 && d[i + 1] < 185) n++; return n; }), orange = await count();
-	await page.evaluate(() => globe.setShown({ road: false })); await save(page, "noroad", town); assert.ok(await count() < orange / 10, "the highway is gone"); await page.evaluate(() => globe.setShown({ place: false, rail: false })); await save(page, "bare", town);
-	await page.evaluate(() => globe.setShown({ place: true, road: true, rail: true, shield: true })); await save(page, "shield", town); const blue = await page.evaluate(() => { const d = last.getContext("2d").getImageData(0, 0, last.width, last.height).data; let b = 0, g = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] < 30 && d[i + 1] < 90 && d[i + 2] > 230) b++; if (d[i] < 30 && d[i + 1] > 105 && d[i + 1] < 140 && d[i + 2] < 80) g++; } return [b, g]; }); assert.ok(blue[0] > 60 && blue[1] > 60, `the signs are there: ${blue}`);
-	await page.evaluate(() => globe.setShown({ shield: false, facility: false, landform: false })); assert.equal(await page.evaluate(() => window.shot(null, { labels: false })), all, "everything is back as it was");
-	await save(page, "fuji-plain", fuji); await page.evaluate(() => globe.setShown({ contour: true })); await save(page, "contour", fuji); await save(page, "contour-top", { ...fuji, pitch: 0, bearing: 0, zoom: 12.5 }); await save(page, "contour-far", { ...fuji, pitch: 0, bearing: 0, zoom: 9 }); await page.evaluate(() => globe.setTheme("topo")); await save(page, "contour-topo", { ...fuji, pitch: 0, zoom: 11.5 });
+const step = async (name, f) => {
+	if (only && !only.includes(name)) return;
+	const t = Date.now(),
+		page = await browser.newPage({ viewport: { width: 960, height: 640 } });
+	page.on("pageerror", (e) => {
+		failed++;
+		console.log("  page error:", e.message);
+	});
+	page.on("console", (m) => {
+		if (/error|warning/.test(m.type())) console.log("  page:", m.text().slice(0, 400));
+	});
+	try {
+		await f(page);
+		console.log("ok", name, Date.now() - t, "ms");
+	} catch (e) {
+		failed++;
+		console.log("not ok", name, e.message.slice(0, 700));
+	}
+	await page.close();
+};
+const open = async (page) => {
+	await page.goto(base + "tests/gpu.html");
+	await page.waitForFunction(() => window.ready);
+	await page.evaluate(() => window.start(1, { light: false }));
+};
+const save = async (page, name, view) => {
+		const d = await page.evaluate((v) => window.shot(v), view);
+		writeFileSync(new URL(`theme-${name}.png`, out), Buffer.from(d.split(",")[1], "base64"));
+	},
+	hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+const near = (c, want, tol, what) =>
+	assert.ok(
+		c.slice(0, 3).every((v, i) => Math.abs(v - want[i]) <= tol),
+		`${what}: ${c.slice(0, 3)} is not near ${want}`,
+	);
+const [lon, lat] = CITY,
+	town = { lon, lat, zoom: 14.4, pitch: 0, bearing: 0 },
+	fuji = { lon: FUJI[0], lat: FUJI[1], zoom: 11.3, pitch: 45, bearing: 20 };
+
+await step("color", async (page) => {
+	await open(page);
+	await save(page, "standard", town);
+	const sea = { lon: 140.6, lat: 34.6, zoom: 9, pitch: 0, bearing: 0 },
+		before = await page.evaluate((v) => window.shot(v, { labels: false }), sea);
+	for (const [name, t] of Object.entries(THEMES)) {
+		await page.evaluate((n) => globe.setTheme(n), name);
+		await page.evaluate((v) => window.shot(v, { labels: false }), sea);
+		near(await page.evaluate(() => window.pixel(480, 320)), hex(t.water), 3, `${name}: the sea`);
+		await save(page, name, town);
+		await save(page, name + "-city", { ...town, zoom: 16.6, pitch: 50, bearing: 30 });
+		assert.equal(await page.evaluate(() => globe.satellite), false);
+	}
+	await page.evaluate(() => globe.setTheme(null));
+	assert.equal(
+		await page.evaluate((v) => window.shot(v, { labels: false }), sea),
+		before,
+		"back to the standard colours, pixel by pixel",
+	);
+});
+await step("layers", async (page) => {
+	await open(page);
+	const all = await page.evaluate((v) => window.shot(v, { labels: false }), town),
+		count = () =>
+			page.evaluate(() => {
+				const d = last.getContext("2d").getImageData(0, 0, last.width, last.height).data;
+				let n = 0;
+				for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i] - d[i + 2] > 70 && d[i + 1] < 185) n++;
+				return n;
+			}),
+		orange = await count();
+	await page.evaluate(() => globe.setShown({ road: false }));
+	await save(page, "noroad", town);
+	assert.ok((await count()) < orange / 10, "the highway is gone");
+	await page.evaluate(() => globe.setShown({ place: false, rail: false }));
+	await save(page, "bare", town);
+	await page.evaluate(() => globe.setShown({ place: true, road: true, rail: true, shield: true }));
+	await save(page, "shield", town);
+	const blue = await page.evaluate(() => {
+		const d = last.getContext("2d").getImageData(0, 0, last.width, last.height).data;
+		let b = 0,
+			g = 0;
+		for (let i = 0; i < d.length; i += 4) {
+			if (d[i] < 30 && d[i + 1] < 90 && d[i + 2] > 230) b++;
+			if (d[i] < 30 && d[i + 1] > 105 && d[i + 1] < 140 && d[i + 2] < 80) g++;
+		}
+		return [b, g];
+	});
+	assert.ok(blue[0] > 60 && blue[1] > 60, `the signs are there: ${blue}`);
+	await page.evaluate(() => globe.setShown({ shield: false, facility: false, landform: false }));
+	assert.equal(await page.evaluate(() => window.shot(null, { labels: false })), all, "everything is back as it was");
+	await save(page, "fuji-plain", fuji);
+	await page.evaluate(() => globe.setShown({ contour: true }));
+	await save(page, "contour", fuji);
+	await save(page, "contour-top", { ...fuji, pitch: 0, bearing: 0, zoom: 12.5 });
+	await save(page, "contour-far", { ...fuji, pitch: 0, bearing: 0, zoom: 9 });
+	await page.evaluate(() => globe.setTheme("topo"));
+	await save(page, "contour-topo", { ...fuji, pitch: 0, zoom: 11.5 });
 });
 // 夜の窓明かり：URL → 設定のスイッチ → URL。にじみは窓と一緒に入り、低スペックモードと昼光の切で外れる
-await step("windows", async page => {
-	await page.route("**/app/main.ts", async r => { const a = await r.fetch(), t = await a.text(); await r.fulfill({ response: a, body: t.replace("createGlobe({", "createGlobe({ present: false, pixelRatio: 1,") }); });
-	await page.goto(`${base}?src=demo&lang=ja&windows=1#15/35.69/139.75`); await page.waitForFunction(() => window.globe && !document.getElementById("cover"), null, { timeout: 60000 }); const glow = on => page.waitForFunction(on => !!globe.finish_ === on, on, { timeout: 5000 });
-	assert.equal(await page.evaluate(() => globe.windows), true); await page.evaluate(() => globe.setLite(false)); await glow(true); await page.evaluate(() => globe.setLite(true)); await glow(false); await page.evaluate(() => globe.setLite(false)); await glow(true);
-	await page.keyboard.press("Escape"); await page.locator("#settings").waitFor(); const s = page.locator("#settings label.row", { hasText: "夜の窓明かり" }).locator("input"); assert.equal(await s.isChecked(), true); await s.click(); await glow(false); assert.doesNotMatch(page.url(), /windows/); await s.click(); await glow(true); assert.match(page.url(), /windows=1/);
-	await page.evaluate(() => globe.setLight(false)); await glow(false); await page.waitForFunction(() => [...document.querySelectorAll("#settings label.row")].find(r => r.textContent.includes("夜の窓明かり")).hidden, null, { timeout: 5000 });
+await step("windows", async (page) => {
+	await page.route("**/app/main.ts", async (r) => {
+		const a = await r.fetch(),
+			t = await a.text();
+		await r.fulfill({ response: a, body: t.replace("createGlobe({", "createGlobe({ present: false, pixelRatio: 1,") });
+	});
+	await page.goto(`${base}?src=demo&lang=ja&windows=1#15/35.69/139.75`);
+	await page.waitForFunction(() => window.globe && !document.getElementById("cover"), null, { timeout: 60000 });
+	const glow = (on) => page.waitForFunction((on) => !!globe.finish_ === on, on, { timeout: 5000 });
+	assert.equal(await page.evaluate(() => globe.windows), true);
+	await page.evaluate(() => globe.setLite(false));
+	await glow(true);
+	await page.evaluate(() => globe.setLite(true));
+	await glow(false);
+	await page.evaluate(() => globe.setLite(false));
+	await glow(true);
+	await page.keyboard.press("Escape");
+	await page.locator("#settings").waitFor();
+	const s = page.locator("#settings label.row", { hasText: "夜の窓明かり" }).locator("input");
+	assert.equal(await s.isChecked(), true);
+	await s.click();
+	await glow(false);
+	assert.doesNotMatch(page.url(), /windows/);
+	await s.click();
+	await glow(true);
+	assert.match(page.url(), /windows=1/);
+	await page.evaluate(() => globe.setLight(false));
+	await glow(false);
+	await page.waitForFunction(
+		() => [...document.querySelectorAll("#settings label.row")].find((r) => r.textContent.includes("夜の窓明かり")).hidden,
+		null,
+		{ timeout: 5000 },
+	);
 });
-await step("page", async page => {
-	await page.route("**/app/main.ts", async r => { const a = await r.fetch(), t = await a.text(); await r.fulfill({ response: a, body: t.replace("createGlobe({", "createGlobe({ present: false, pixelRatio: 1,") }); });
-	await page.goto(`${base}?src=demo&lang=ja&light=0&c=sepia&l=place,contour#11/35.4/138.8`); await page.waitForFunction(() => window.globe && !document.getElementById("cover"), null, { timeout: 60000 }); assert.deepEqual(await page.evaluate(() => [globe.theme, globe.shown]), ["sepia", { place: true, road: false, rail: false, contour: true, shield: false, facility: false, landform: false }]);
-	await page.keyboard.press("Escape"); await page.locator("#settings").waitFor(); const b = n => page.locator(".look button", { hasText: n }); assert.equal(await b("セピア").getAttribute("aria-pressed"), "true"); await b("ダーク").click(); await b("道路番号").click(); assert.match(page.url(), /c=dark/); assert.match(decodeURIComponent(page.url()), /l=place,contour,shield/);
-	await page.evaluate(async () => { const c = await globe.snapshot(); c.style.cssText = "position:absolute;inset:0;width:100%;height:100%"; document.getElementById("globe").prepend(c); }); await page.screenshot({ path: new URL("theme-settings.png", out).pathname });
-	await b(/^標準$/).click(); for (const n of [/^道路$/, "鉄道", "等高線", "道路番号"]) await b(n).click(); assert.doesNotMatch(page.url(), /[?&][cl]=/);
+await step("page", async (page) => {
+	await page.route("**/app/main.ts", async (r) => {
+		const a = await r.fetch(),
+			t = await a.text();
+		await r.fulfill({ response: a, body: t.replace("createGlobe({", "createGlobe({ present: false, pixelRatio: 1,") });
+	});
+	await page.goto(`${base}?src=demo&lang=ja&light=0&c=sepia&l=place,contour#11/35.4/138.8`);
+	await page.waitForFunction(() => window.globe && !document.getElementById("cover"), null, { timeout: 60000 });
+	assert.deepEqual(await page.evaluate(() => [globe.theme, globe.shown]), [
+		"sepia",
+		{ place: true, road: false, rail: false, contour: true, shield: false, facility: false, landform: false },
+	]);
+	await page.keyboard.press("Escape");
+	await page.locator("#settings").waitFor();
+	const b = (n) => page.locator(".look button", { hasText: n });
+	assert.equal(await b("セピア").getAttribute("aria-pressed"), "true");
+	await b("ダーク").click();
+	await b("道路番号").click();
+	assert.match(page.url(), /c=dark/);
+	assert.match(decodeURIComponent(page.url()), /l=place,contour,shield/);
+	await page.evaluate(async () => {
+		const c = await globe.snapshot();
+		c.style.cssText = "position:absolute;inset:0;width:100%;height:100%";
+		document.getElementById("globe").prepend(c);
+	});
+	await page.screenshot({ path: new URL("theme-settings.png", out).pathname });
+	await b(/^標準$/).click();
+	for (const n of [/^道路$/, "鉄道", "等高線", "道路番号"]) await b(n).click();
+	assert.doesNotMatch(page.url(), /[?&][cl]=/);
 });
-await browser.close(); await server.close(); process.exit(failed ? 1 : 0);
+await browser.close();
+await server.close();
+process.exit(failed ? 1 : 0);
