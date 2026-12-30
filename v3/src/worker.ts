@@ -79,13 +79,13 @@ export interface Jobs {
 		Feature | null,
 	];
 	/** 開いたファイルの、立てた面。cover＝同じ番地の建物の、描かない三角形 */
-	solids: [{ order: number; npix: number; light?: boolean }, Solids | null];
-	buildings: [{ order: number; npix: number; /** 遠い＝軽い束から */ far?: boolean }, Buildings | null];
+	solids: [{ order: number; npix: number; make?: number }, Solids | null];
+	buildings: [{ order: number; npix: number; /** 作り方（style.ts の FAR・TALL） */ make?: number }, Buildings | null];
 	pick: [Ray, Hit | null];
 	/** 建物の細かい形を 1 つ読む */
 	model: [Spot & { url: string }, Model];
 	/** 細かい形と入れ替える棟の三角形（外形ごと） */
-	hide: [{ order: number; npix: number; footprints: Footprint[]; light?: boolean }, [number, number][][]];
+	hide: [{ order: number; npix: number; footprints: Footprint[]; make?: number }, [number, number][][]];
 	trees: [{ order: number; npix: number }, Props | null];
 	power: [{ order: number; npix: number }, Props | null];
 	places: [{ order: number; npix: number }, Place[]];
@@ -157,11 +157,11 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 			const { order, npix } = m.q,
 				r = await overlays.raise(order, npix, (o, n) => data.heights(o, n));
 			if (!r) return [null, []];
-			const v: Solids = { model: r.model, cover: await hideUnder(data, order, npix, r.near, m.q.light) };
+			const v: Solids = { model: r.model, cover: await hideUnder(data, order, npix, r.near, m.q.make) };
 			return [v, r.model ? [r.model.vertices, r.model.indices.buffer as ArrayBuffer] : []];
 		}
 		case "buildings": {
-			const b = await buildBuildings(data, m.q.order, m.q.npix, undefined, m.q.far);
+			const b = await buildBuildings(data, m.q.order, m.q.npix, undefined, m.q.make);
 			return [
 				b,
 				b
@@ -183,7 +183,7 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 			return [g, [g.vertices, g.indices.buffer as ArrayBuffer, ...g.images]];
 		}
 		case "hide":
-			return [await hideBuildings(data, m.q.order, m.q.npix, m.q.footprints, m.q.light), []];
+			return [await hideBuildings(data, m.q.order, m.q.npix, m.q.footprints, m.q.make), []];
 		case "trees":
 		case "power": {
 			const p = await (m.job === "trees" ? buildTrees : buildPower)(data, m.q.order, m.q.npix);

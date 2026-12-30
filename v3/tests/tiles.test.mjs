@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { lonLatToNest, nestToLonLat } from "equaltiles";
 import { Camera, metersPerPixel, toScreen } from "../src/camera.ts";
 import { ecef, len, sub, tilePoint } from "../src/math.ts";
-import { GREENS } from "../src/style.ts";
+import { FAR, GREENS, TALL, riseFrom, standing } from "../src/style.ts";
 import { Tiles, lastZoom } from "../src/tiles.ts";
 
 class FakeWorker {
@@ -248,12 +248,12 @@ test("建物の束の目録は、建物が要る所の 1 段手前で初めて�
 		}),
 		order = 12;
 	t.unread = true;
-	await settle(t, cam({ zoom: 14.9 }));
+	await settle(t, cam({ zoom: 13.9 }));
 	assert.equal(close, 0);
-	const near = await settle(t, cam({ zoom: 15.1 }));
+	const near = await settle(t, cam({ zoom: 14.1 }));
 	assert.ok(close > 0);
 	assert.equal(near.missing, 0);
-	const c = cam({ zoom: 16.2 }),
+	const c = cam({ zoom: 15.2 }),
 		pick = () => t.pick(c.eye(), c.view.zoom, c.eye().alt);
 	for (let i = 0; i < 100; i++) {
 		pick();
@@ -272,7 +272,7 @@ test("遠いタイルの建物は軽い束から頼み、近づいたら、箱�
 	FakeWorker.prototype.postMessage = function (m) {
 		if (m.job !== "buildings") return real.call(this, m);
 		FakeWorker.asked.push(m);
-		if (!FakeWorker.hold) queueMicrotask(() => this.onmessage({ data: { id: m.id, ok: true, value: { light: m.q.far } } }));
+		if (!FakeWorker.hold) queueMicrotask(() => this.onmessage({ data: { id: m.id, ok: true, value: { make: m.q.make } } }));
 	};
 	try {
 		const t = make();
@@ -280,11 +280,11 @@ test("遠いタイルの建物は軽い束から頼み、近づいたら、箱�
 		const c = cam({ zoom: 16.2, pitch: 70 }),
 			far = await settle(t, c),
 			asks = FakeWorker.asked.filter((m) => m.job === "buildings");
-		assert.ok(asks.some((m) => m.q.far) && asks.some((m) => !m.q.far));
-		const one = far.buildings.find((q) => q.light),
+		assert.ok(asks.some((m) => m.q.make & FAR) && asks.some((m) => !m.q.make));
+		const one = far.buildings.find((q) => q.make & FAR),
 			box = one.buildings;
 		box.born = 7;
-		assert.ok(far.buildings.every((q) => q.light !== q.close));
+		assert.ok(far.buildings.every((q) => q.make === q.allow));
 		const [lon, lat] = nestToLonLat(12, one.npix),
 			near = cam({ zoom: 16.2, lon, lat });
 		FakeWorker.hold = true;
@@ -301,9 +301,32 @@ test("遠いタイルの建物は軽い束から頼み、近づいたら、箱�
 		await settle(t2, c);
 		await settle(t2, near);
 		const two = t2.pick(near.eye(), 16.2, near.eye().alt).buildings.find((q) => q.npix === one.npix);
-		assert.ok(two && !two.light);
+		assert.ok(two && !two.make);
 		assert.equal(FakeWorker.asked.filter((m) => m.job === "buildings" && m.q.npix === one.npix).length, 2);
+		// z16 より引くと高い棟だけ（TALL）、寄ると全部を頼み直す。低スペックモードは z16 まで頼まない
+		const t3 = make(),
+			wide = cam({ zoom: 15.2 });
+		t3.buildingOrder = 12;
+		t3.lite = true;
+		assert.equal((await settle(t3, wide)).buildings.length, 0);
+		t3.lite = false;
+		assert.ok((await settle(t3, wide)).buildings.every((q) => q.make & TALL));
+		const all = (await settle(t3, cam({ zoom: 16.2 }))).buildings;
+		assert.ok(all.length && all.every((q) => !(q.make & TALL)));
 	} finally {
 		FakeWorker.prototype.postMessage = real;
 	}
+});
+
+test("建物の立つ区間：z15 で 150 m、z16 で 50 m、z17 で全部。低スペックモードは z16 から", () => {
+	const round = (z, lite) => Math.round(standing(z, lite));
+	assert.deepEqual(
+		[15, 16, 17].map((z) => round(z, false)),
+		[-150, 50, 0],
+	);
+	assert.deepEqual(
+		[16, 16.5, 17].map((z) => round(z, true)),
+		[150, 38, 0],
+	);
+	assert.deepEqual([riseFrom(false), riseFrom(true)], [15, 16]);
 });

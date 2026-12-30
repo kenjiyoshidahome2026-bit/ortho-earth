@@ -188,7 +188,7 @@ export interface Scene {
 	/** 選んだ棟：その網と、三角形の場所 */ chosen: { mesh: BuildingMesh; first: number; count: number } | null;
 	props: PropMesh[];
 	/** 今の時刻（born と比べる） */ now: number;
-	/** 建物の伸び 0〜1 */ rise: number;
+	/** 立つ棟の下限（m・style.ts の standing） */ stand: number;
 	/** 木・鉄塔・電線の出方 0〜1 */ grow: [number, number, number];
 	/** 緑が現れ始める zoom */ green: number;
 	/** 地面から目までの高さ */ clearance: number;
@@ -1319,7 +1319,7 @@ export class Gpu {
 				...top.u,
 				h,
 				...sun,
-				s.rise,
+				s.stand,
 				...(this.theme ? rgb01(this.theme.building) : TONE),
 				foggy,
 				Math.log2(metersPerPixel(s.bare ? wholeZoom(A) : 0) * eye.focal),
@@ -1418,10 +1418,11 @@ export class Gpu {
 			grown = (i: number): number => off[i * 8 + 7];
 		[w.near, w.far].forEach((a, k) => {
 			if (!a) return;
-			const least = s.lite ? (LITE.cast * 2 * a.r[0]) / sun.size : 0,
+			const stand = 0.8 * Math.abs(s.stand), // 寝ている棟は影を落とさない
+				least = s.lite ? (LITE.cast * 2 * a.r[0]) / sun.size : 0,
 				old = sun.drawn[k],
 				now = new Map<unknown, unknown>([
-					["rise", s.rise],
+					["stand", Math.abs(s.stand)],
 					["tree", s.grow[0]],
 					["pylon", s.grow[1]],
 					["lite", s.lite],
@@ -1455,8 +1456,8 @@ export class Gpu {
 				for (let q = 0; q < c.length; q += CHUNK)
 					if (!inPatch(w, a, [b.center[0] + c[q + 2], b.center[1] + c[q + 3], b.center[2] + c[q + 4]], c[q + 5]))
 						out.push([c[q], c[q + 1]]);
-					else if (least) {
-						const n = enough(b, q, Math.max(least, apparent(eye, b, q)));
+					else if (least || stand) {
+						const n = enough(b, q, Math.max(stand, least && Math.max(least, apparent(eye, b, q))));
 						out.push([c[q] + n, c[q + 1] - n]);
 					} // 範囲の外の升と、影の絵で潰れる棟と、画面に描かない棟は描かない
 				p.setVertexBuffer(0, b.vertices);
@@ -1535,7 +1536,7 @@ export class Gpu {
 			w: SunWindow = { x: e, y: n, z: u, near: patch, far: null, o, deep, up: u },
 			was = sun.range;
 		sun.range = w;
-		this.writeFrame(eye, { ...s, rise: 1 }, 0);
+		this.writeFrame(eye, { ...s, stand: 0 }, 0);
 		sun.range = was;
 		this.place(eye, s);
 		const tex = device.createTexture({
@@ -1658,7 +1659,7 @@ export class Gpu {
 		p.setVertexBuffer(1, this.offsets);
 		const worn = this.gowns?.fit(s.models, n, this.offsets, tail);
 		p.setPipeline(pipes.building);
-		const outside = unseen(eye, s.lite),
+		const outside = unseen(eye, s.lite, Math.max(0, -0.8 * s.stand)),
 			inside = seen(eye, s.lite);
 		s.buildings.forEach((b, i) => {
 			p.setVertexBuffer(0, b.vertices);
@@ -1926,7 +1927,7 @@ function apparent(eye: Eye, { center, chunks: c }: BuildingMesh, i: number): num
 	return (LITE.building * Math.max(Math.hypot(o[0] + c[i + 2], o[1] + c[i + 3], o[2] + c[i + 4]) - c[i + 5], 0)) / eye.focal;
 }
 /** 画面の外に在る升の三角形（続く升はつなぐ）。lite＝遠くて小さく見える棟も */
-function unseen(eye: Eye, lite: boolean): (b: BuildingMesh) => [number, number][] {
+function unseen(eye: Eye, lite: boolean, least: number): (b: BuildingMesh) => [number, number][] {
 	const planes = edges(eye);
 	return (b) => {
 		const { center, chunks: c } = b,
@@ -1937,8 +1938,8 @@ function unseen(eye: Eye, lite: boolean): (b: BuildingMesh) => [number, number][
 				y = o[1] + c[i + 3],
 				z = o[2] + c[i + 4],
 				off = planes.some((n) => n[0] * x + n[1] * y + n[2] * z < -c[i + 5]);
-			if (!off && !lite) continue;
-			const n = off ? 0 : enough(b, i, apparent(eye, b, i));
+			if (!off && !lite && !least) continue;
+			const n = off ? 0 : enough(b, i, Math.max(least, lite ? apparent(eye, b, i) : 0));
 			if (n === c[i + 1]) continue;
 			const last = out.at(-1);
 			if (last && !n && last[0] + last[1] === c[i]) last[1] += c[i + 1];

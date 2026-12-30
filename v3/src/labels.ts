@@ -167,7 +167,7 @@ export class Labels {
 		for (const t of tiles) if (t.places) for (const it of this.read(t.places, g)) items.add(it);
 		g.setTransform(dpr, 0, 0, dpr, 0, 0);
 		g.clearRect(0, 0, eye.w, eye.h);
-		const veil = zoom >= BUILDINGS.rise[0] ? 1 - smoothstep(LABEL_TILT_FADE[0], LABEL_TILT_FADE[1], pitch) : 1;
+		const veil = zoom >= BUILDINGS.feet ? 1 - smoothstep(LABEL_TILT_FADE[0], LABEL_TILT_FADE[1], pitch) : 1;
 		const laid = eye.flat?.t === 1,
 			low = A * (1 - F) - 3e4,
 			d = len(eye.pos),

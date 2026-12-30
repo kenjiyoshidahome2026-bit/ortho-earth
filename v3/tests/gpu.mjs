@@ -137,9 +137,9 @@ try {
 			streets: [{ lon: clon, lat: clat, zoom: 15.8, pitch: 35, bearing: 25 }],
 			town: [{ lon: clon, lat: clat, zoom: 14.6, pitch: 0, bearing: 0 }, () => green("the park is green")],
 			city: [{ lon: clon, lat: clat, zoom: 16.4, pitch: 58, bearing: 30 }],
-			// 低スペックモード：描く量が減り、手前の街は残る
+			// 低スペックモード：描く量が減り、手前の街は残る（立ち方が同じになる zoom 17 で比べる）
 			lite: [
-				{ lon: clon, lat: clat, zoom: 16.4, pitch: 58, bearing: 30 },
+				{ lon: clon, lat: clat, zoom: 17, pitch: 58, bearing: 30 },
 				async () => {
 					const r = await page.evaluate(async () => {
 						const g = window.globe,

@@ -286,12 +286,11 @@ export const RIVERS: Record<string, { from: number; width: Stops }> = {
 /** 引いた時の湖を絵に入れるのは、この zoom の絵まで */
 export const LAKES_TO = 7;
 
-/** 建物：出し始める zoom・立てる区間（rise の始めは tall m より高い棟だけが立ち、寄るほど下限が下がって終わりで全部立つ。低い棟は足形だけ）・遠くまで出す範囲（注視点までの距離の倍）・高さの無い建物の高さ（m） */
 /** 建物ごとの細かい形：出す zoom・注視点からの距離（m）・同時に出す棟、バイト、三角形の上限（v2 と同じ） */
 export const MODELS3 = { from: 17, range: 800, max: 24, bytes: 48e6, triangles: 1.5e6 };
+/** 建物：立つ前の足形も出す zoom（feet。それより引いた所は、立つ棟だけを、軽い束から読んで GPU に置く）・立ち始めに立つ棟の高さ（tall m）・遠くまで出す範囲（注視点までの距離の倍）・高さの無い建物の高さ（m） */
 export const BUILDINGS = {
-	from: 16,
-	rise: [16, 17] as const,
+	feet: 16,
 	tall: 150,
 	range: 5,
 	maxTiles: 60,
@@ -300,6 +299,23 @@ export const BUILDINGS = {
 	defaultHeight: 10,
 	/** 立つ前の足形を、何 m 手前の物として地面と比べるか */ lift: 3,
 };
+
+/** 建物を立てる区間（zoom）：from で BUILDINGS.tall より高い棟だけが立ち、寄るほど下限が下がって all で全部立つ。下がり方は bend 乗（usual は真ん中の z16 で 50 m）。lite＝低スペックモード */
+export const RISE = { usual: { from: 15, all: 17, bend: Math.log2(3) }, lite: { from: 16, all: 17, bend: 2 } } as const;
+export const riseFrom = (lite: boolean): number => (lite ? RISE.lite : RISE.usual).from;
+/** この zoom で立つ、一番低い棟の高さ（m）。この 0.8 倍から伸び始める */
+export const leastTall = (zoom: number, lite: boolean): number => {
+	const { from, all, bend } = lite ? RISE.lite : RISE.usual;
+	return BUILDINGS.tall * Math.min(1, Math.max(0, (all - zoom) / (all - from))) ** bend;
+};
+/** 描く側と選ぶ側に渡す、立つ棟の下限（m）。負＝立たない棟の足形は出さない */
+export const standing = (zoom: number, lite: boolean): number => leastTall(zoom, lite) * (zoom < BUILDINGS.feet ? -1 : 1);
+/** 引いた所で GPU に置く棟の高さ（m）＝足形を出す zoom までに伸び始める棟 */
+export const TALL_ONLY = 0.8 * leastTall(BUILDINGS.feet, false);
+
+/** 網の作り方（足し合わせる）：遠い建物用の軽い箱から・引いた所で立つ高い棟だけ。三角形の番号は、作り方ごとに違う */
+export const FAR = 1,
+	TALL = 2;
 
 /** 低スペックモード：画面の上でこの高さ（CSS px）に満たない建物は描かない・木の細かい形を使う高さと、これより小さく見える所から間引く高さ（px。木は tree m と見る）・間引いても残す割合・影の絵の画素のこの倍に満たない建物は影を落とさない・届いた建物の影を足す間隔（ms）・影の絵の範囲の余り（倍。広いほど、動く間に描き直す回数が減る）・地面の格子を 1 つおきにする段と起伏（タイルの幅に対する割合）・注視点より遠い地面のタイルを粗くする強さ（0＝しない） */
 export const LITE = {

@@ -4,12 +4,12 @@ import type { Data, Heights } from "./data.ts";
 import { tileCenter } from "./ground.ts";
 import { ecef, sub, tilePoint, tileSide, unit } from "./math.ts";
 import type { LonLat } from "./math.ts";
-import { BUILDINGS } from "./style.ts";
+import { BUILDINGS, FAR, TALL, TALL_ONLY } from "./style.ts";
 
 /** 1 頂点＝位置（f32×3・タイルの中心から）＋足元からの高さ＋その棟の高さ（m） */
 export const BUILDING_STRIDE = 20;
 export interface Buildings {
-	/** 遠い建物用の軽い箱で作った */ light: boolean;
+	/** 作り方。軽い箱が無ければ FAR は外れる */ make: number;
 	vertices: Float32Array;
 	indices: Uint32Array;
 	min: number;
@@ -33,9 +33,9 @@ export interface Span {
 /** 地面の格子と建物の足元のずれを隠すため、壁を足元と地面の低い方からさらに下へ延ばす（m） */
 const SINK = 4;
 
-/** spans を渡すと、棟ごとの場所をそこへ書く（建物を選ぶ時だけ）。far＝軽い束に在れば、そちらで作る */
-export async function buildBuildings(data: Data, order: number, npix: number, spans?: Span[], far = false): Promise<Buildings | null> {
-	const light = far ? await data.farBuildings(order, npix) : null,
+/** spans を渡すと、棟ごとの場所をそこへ書く（建物を選ぶ時だけ） */
+export async function buildBuildings(data: Data, order: number, npix: number, spans?: Span[], make = 0): Promise<Buildings | null> {
+	const light = make & FAR ? await data.farBuildings(order, npix) : null,
 		tile = light ?? (await data.buildings(order, npix));
 	if (!tile) return null;
 	const at = tilePoint(order, npix),
@@ -66,7 +66,7 @@ export async function buildBuildings(data: Data, order: number, npix: number, sp
 			cells[side(x) | (side(y) << 1)].push({ size, build });
 		};
 	for (const f of tile.get("buildings")?.features ?? [])
-		if (f.type === 2)
+		if (f.type === 2 && !(make & TALL && (+f.props.tall || +f.props.height || BUILDINGS.defaultHeight) <= TALL_ONLY))
 			later(
 				(f.box[0] + f.box[2]) / 2,
 				(f.box[1] + f.box[3]) / 2,
@@ -114,11 +114,12 @@ export async function buildBuildings(data: Data, order: number, npix: number, sp
 			);
 	for (const [name, layer] of tile)
 		if (name !== "buildings")
-			for (const m of layer.meshes)
+			for (const m of layer.meshes) {
+				const tall = m.z.reduce((a, b) => Math.max(a, b), 0);
+				if (make & TALL && tall <= TALL_ONLY) continue;
 				later(m.xy[0], m.xy[1], sizeOf(m.xy, m.z, wide), () => {
 					const foot = footOf(m.ground, m.xy[0], m.xy[1]),
-						first = v.length / 5,
-						tall = m.z.reduce((a, b) => Math.max(a, b), 0);
+						first = v.length / 5;
 					for (let i = 0; i < m.z.length; i++)
 						put(
 							at(m.xy[2 * i], m.xy[2 * i + 1]),
@@ -129,6 +130,7 @@ export async function buildBuildings(data: Data, order: number, npix: number, sp
 					spans?.push({ first: idx.length, count: m.tris.length, layer: name, height: tall || null, props: m.props });
 					for (const i of m.tris) idx.push(first + i);
 				});
+			}
 	const chunks: number[] = [],
 		steps: number[] = [],
 		up = unit(center);
@@ -164,7 +166,7 @@ export async function buildBuildings(data: Data, order: number, npix: number, sp
 	}
 	return idx.length
 		? {
-				light: !!light,
+				make: (light ? FAR : 0) | (make & TALL),
 				vertices: new Float32Array(v),
 				indices: new Uint32Array(idx),
 				min,

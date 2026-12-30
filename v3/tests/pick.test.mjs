@@ -38,7 +38,8 @@ const data = {
 			["buildings3d", { features: [], meshes: [mesh] }],
 		]),
 };
-const look = (from, to, rise = 1, far = 1e6) => pickBuilding(data, { order: O, npix: ID, eye: from, dir: unit(sub(to, from)), rise, far });
+const look = (from, to, stand = 0, far = 1e6) =>
+	pickBuilding(data, { order: O, npix: ID, eye: from, dir: unit(sub(to, from)), stand, far });
 
 test("真上から：下に在る棟だけに当たる。無い所は null。束に高さが無ければ null", async () => {
 	const down = (x, y) => look(place(x, y, 2000), place(x, y, 0));
@@ -58,8 +59,11 @@ test("横から：手前の高い棟が勝つ。立つ前は隠さない。地�
 	assert.equal((await look(eye, to)).building.props.name, "A");
 	const low = [place(0.45, 0.5, 20), place(0.56, 0.5, 20)];
 	assert.equal((await look(...low)).building.height, 20);
-	assert.equal(await look(...low, 0), null);
-	assert.equal(await look(eye, to, 1, 50), null);
+	assert.equal(await look(...low, 150), null);
+	assert.equal(await look(eye, to, 0, 50), null);
+	const down = [place(0.502, 0.503, 2000), place(0.502, 0.503, 0)];
+	assert.equal((await look(...down, 150)).building.height, 20); // 立つ前の足形
+	assert.equal(await look(...down, -150), null); // 足形も出ていない
 });
 test("足形の形から名前を引く。球の外は通らない", async () => {
 	const { shape } = (await look(place(0.4, 0.5, 2000), place(0.4, 0.5, 0))).building,

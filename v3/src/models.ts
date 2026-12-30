@@ -229,7 +229,7 @@ export class Models {
 			this.pool.ask(this.pool.home(t), "hide", {
 				order: t.order,
 				npix: t.npix,
-				light: t.light,
+				make: t.make,
 				footprints: list.map((l) => l.item.footprint),
 			}),
 		).then(

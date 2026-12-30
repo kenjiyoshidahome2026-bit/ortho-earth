@@ -397,8 +397,8 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f };
 /** 建物の伸び（描く時と影で同じ）。grown＝届いてからの伸び 0〜1 */
 const RISEN = /* wgsl */ `
 fn risen(tall: f32, grown: f32) -> f32 {
-	let least = ${BUILDINGS.tall}.0 * (1.0 - F.sun.w) * (1.0 - F.sun.w);   // 今の zoom で立つ棟の高さの下限
-	return select(smoothstep(least * 0.8, least, tall), 1.0, F.sun.w >= 1.0) * grown;
+	let least = abs(F.sun.w);   // 今の zoom で立つ棟の高さの下限（style.ts の standing。負＝足形は出さない）
+	return select(smoothstep(least * 0.8, least, tall), 1.0, least <= 0.0) * grown;
 }
 `;
 export const BUILDING =
@@ -421,6 +421,7 @@ fn windows(n: vec3f, v: V, qx: vec3f, qy: vec3f, hx: f32, hy: f32) -> vec4f {
 	let rise = risen(tall, up.w);
 	// 立つ前は地面に敷いた足形。地面の格子は段ごとに少しずつ高さが違うので、足形は数 m 手前にある物として比べる＝地面と出たり消えたりしない
 	let p = a.xyz + offset - up.xyz * a.w * (1.0 - rise); var pos = F.clip * vec4f(p, 1.0);
+	if (F.sun.w < 0.0 && tall <= -0.8 * F.sun.w) { return V(vec4f(2.0, 2.0, 2.0, 1.0), p, 0.0, a.xyz); }   // 引いた所では、立たない棟の足形は出さない
 	let lift = min(${BUILDINGS.lift}.0 * (1.0 - rise) / max(-dot(normalize(p), up.xyz), 0.1), pos.w * 0.5); pos.z *= pos.w / (pos.w - lift);
 	return V(pos, p, a.w, a.xyz);
 }
