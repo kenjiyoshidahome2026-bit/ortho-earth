@@ -318,7 +318,7 @@ body {
 }
 #settings {
 	box-sizing: border-box;
-	width: min(340px, calc(100vw - 20px));
+	width: min(440px, calc(100vw - 20px));
 	max-height: calc(100dvh - 20px);
 	margin: calc(10px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) auto auto;
 	overflow: auto;
@@ -366,8 +366,29 @@ body:has(#settings[open]) #tools {
 #settings label.row {
 	cursor: pointer;
 }
+/* スイッチは 2 列。スマホの縦の幅では 1 列 */
+#options {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	column-gap: 28px;
+}
+#options > :not(label),
+#options > .wide {
+	grid-column: 1 / -1;
+}
+@media (max-width: 459px) {
+	#options {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+#settings label.row small {
+	display: block;
+}
 #settings .row > span {
 	flex: 1;
+	min-width: 0;
+	line-height: 1.3;
+	overflow-wrap: break-word;
 }
 #settings small {
 	color: var(--dim);
@@ -413,10 +434,10 @@ body:has(#settings[open]) #tools {
 }
 #settings input[type="date"] {
 	box-sizing: border-box;
-	width: 100%;
-	height: 40px;
-	margin-bottom: 6px;
-	padding: 0 10px;
+	flex: none;
+	width: 146px;
+	height: 36px;
+	padding: 0 8px;
 	border: 1px solid var(--border);
 	border-radius: 8px;
 	background: var(--field);
@@ -433,8 +454,39 @@ body:has(#settings[open]) #tools {
 	gap: 0 12px;
 	margin-bottom: 6px;
 }
-#settings .when input[type="date"] {
-	grid-column: 1 / -1;
+/* 時間帯：短い名前の上に、透かした一覧（select）を重ねる */
+#settings .zone {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	min-height: 36px;
+	padding: 0 4px;
+	border-radius: 8px;
+}
+#settings .zone:focus-within {
+	outline: 2px solid var(--blue);
+}
+#settings .zone::after {
+	content: "";
+	width: 5px;
+	height: 5px;
+	margin-top: -3px;
+	border: solid var(--dim);
+	border-width: 0 1.5px 1.5px 0;
+	transform: rotate(45deg);
+}
+#settings .zone select {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	opacity: 0;
+	font-size: 16px;
+	cursor: pointer;
+}
+#settings .zone option {
+	background: #fff;
+	color: #000;
 }
 #settings .when input[type="range"] {
 	width: 100%;
@@ -856,39 +908,23 @@ body:has(.kit-side) #brand {
 	background: var(--ink);
 	color: #0c1120;
 }
-/* 配色と、表示の入り切り（設定の中） */
-.look {
-	padding: 6px 0;
-}
-.look .chips {
+/* 配色（設定の中） */
+#options > .chips {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 6px;
-}
-.look .chips + .chips {
-	margin-top: 12px;
-}
-.look[hidden] {
-	display: none;
+	padding: 6px 0;
 }
 #settings .chips button {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
+	flex: 1 1 auto;
 	min-height: 32px;
-	padding: 0 10px;
+	padding: 0 8px;
 	font-weight: 500;
 }
 #settings .chips button[aria-pressed="true"] {
 	border-color: var(--ink);
 	background: var(--ink);
 	color: #0c1120;
-}
-.chips i {
-	width: 18px;
-	height: 14px;
-	border: 1px solid var(--border);
-	border-radius: 4px;
 }
 /* 時刻で動くファイルの時計（drop/play.ts） */
 .player {

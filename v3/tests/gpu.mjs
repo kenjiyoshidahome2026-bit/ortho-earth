@@ -425,11 +425,15 @@ try {
 							globe.setLite(true);
 							const off = await read();
 							globe.setLite(false);
-							return { on, off, any: globe.gpu.ridge?.any };
+							globe.setRidges(false);
+							const cut = await read();
+							globe.setRidges(true);
+							return { on, off, cut, any: globe.gpu.ridge?.any };
 						},
 						[flon, flat],
 					);
 					assert.ok(r.any && r.off[0] - r.on[0] > 12, `a shadow to the north-west: ${JSON.stringify(r)}`);
+					assert.ok(r.cut[0] - r.on[0] > 12, `the switch takes it away: ${JSON.stringify(r)}`);
 					assert.ok(Math.abs(r.off[1] - r.on[1]) < 6, `none to the south-east: ${JSON.stringify(r)}`);
 				},
 				{ hour: 23 },

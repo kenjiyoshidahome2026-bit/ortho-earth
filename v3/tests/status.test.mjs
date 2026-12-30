@@ -52,7 +52,7 @@ test("文言は全部の言語に在る", () => {
 	const ui = JSON.parse(readFileSync(new URL("../public/sky/ui.json", import.meta.url), "utf8"));
 	for (const [lang, w] of Object.entries(ui))
 		for (const k of [
-			"HUD (instruments)",
+			"Instruments",
 			"Elevation",
 			"Eye altitude",
 			"Tilt",

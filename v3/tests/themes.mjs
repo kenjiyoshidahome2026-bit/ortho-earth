@@ -112,8 +112,8 @@ await step("layers", async (page) => {
 	await save(page, "contour", fuji);
 	await save(page, "contour-top", { ...fuji, pitch: 0, bearing: 0, zoom: 12.5 });
 	await save(page, "contour-far", { ...fuji, pitch: 0, bearing: 0, zoom: 9 });
-	await page.evaluate(() => globe.setTheme("topo"));
-	await save(page, "contour-topo", { ...fuji, pitch: 0, zoom: 11.5 });
+	await page.evaluate(() => globe.setTheme("sepia"));
+	await save(page, "contour-sepia", { ...fuji, pitch: 0, zoom: 11.5 });
 });
 // 夜の窓明かり：URL → 設定のスイッチ → URL。にじみは窓と一緒に入り、低スペックモードと昼光の切で外れる
 await step("windows", async (page) => {
@@ -142,8 +142,16 @@ await step("windows", async (page) => {
 	await s.click();
 	await glow(true);
 	assert.match(page.url(), /windows=1/);
+	const ridge = page.getByRole("switch", { name: "山の影" });
+	assert.equal(await ridge.isChecked(), true);
+	await ridge.click();
+	assert.equal(await page.evaluate(() => globe.ridges), false);
+	assert.match(page.url(), /ridge=0/);
+	await ridge.click();
+	assert.doesNotMatch(page.url(), /ridge/);
 	await page.evaluate(() => globe.setLight(false));
 	await glow(false);
+	assert.ok(await ridge.isHidden(), "no mountain shadows without sunlight");
 	await page.waitForFunction(
 		() => [...document.querySelectorAll("#settings label.row")].find((r) => r.textContent.includes("夜の窓明かり")).hidden,
 		null,
@@ -164,10 +172,12 @@ await step("page", async (page) => {
 	]);
 	await page.keyboard.press("Escape");
 	await page.locator("#settings").waitFor();
-	const b = (n) => page.locator(".look button", { hasText: n });
+	const b = (n) => page.locator("#options .chips button", { hasText: n }),
+		s = (name) => page.getByRole("switch", { name, exact: true });
 	assert.equal(await b("セピア").getAttribute("aria-pressed"), "true");
 	await b("ダーク").click();
-	await b("道路番号").click();
+	assert.deepEqual([await s("地名").isChecked(), await s("道路").isChecked(), await s("道路番号").isChecked()], [true, false, false]);
+	await s("道路番号").click();
 	assert.match(page.url(), /c=dark/);
 	assert.match(decodeURIComponent(page.url()), /l=place,contour,shield/);
 	await page.evaluate(async () => {
@@ -176,8 +186,44 @@ await step("page", async (page) => {
 		document.getElementById("globe").prepend(c);
 	});
 	await page.screenshot({ path: new URL("theme-settings.png", out).pathname });
+	// スイッチは 2 列、スマホの縦の幅では 1 列。どれも板からはみ出さない
+	const lines = () =>
+		page.evaluate(() => {
+			const box = document.getElementById("settings"),
+				l = [...document.querySelectorAll("#options > label.row:not(.wide)")].filter((e) => !e.hidden);
+			return [
+				new Set(l.map((e) => e.offsetLeft)).size,
+				box.scrollWidth <= box.clientWidth && l.every((e) => e.scrollWidth <= e.clientWidth),
+			];
+		});
+	assert.deepEqual(await lines(), [2, true]);
+	const rows = () => page.evaluate(() => new Set([...document.querySelectorAll("#options .chips button")].map((b) => b.offsetTop)).size);
+	assert.equal(await rows(), 1, "the color themes sit in one line");
+	// 時間帯を替えても時刻は動かず、読み方だけが変わる。日付と棒は、選んだ時間帯で読む
+	assert.equal(await page.getByRole("switch", { name: "今の雲", exact: true }).count(), 1);
+	await page.evaluate(() => globe.setTime(Date.UTC(2026, 11, 30, 20, 42)));
+	assert.equal(await page.getByRole("switch", { name: "雲", exact: true }).count(), 1);
+	const read = () =>
+		page.evaluate(() => [
+			document.querySelector("#options input[type=date]").value,
+			document.querySelector("#options output").textContent,
+		]);
+	const zone = page.locator("#options .zone select");
+	await zone.selectOption("Asia/Tokyo");
+	assert.deepEqual(await read(), ["2026-12-31", "05:42"]);
+	assert.equal(await page.locator("#options .zone small").textContent(), "JST");
+	assert.equal(await page.evaluate(() => globe.time), Date.UTC(2026, 11, 30, 20, 42));
+	await page.locator("#options input[type=range]").fill("720");
+	assert.equal(await page.evaluate(() => globe.time), Date.UTC(2026, 11, 31, 3));
+	await zone.selectOption("America/New_York");
+	assert.deepEqual(await read(), ["2026-12-30", "22:00"]);
+	await page.setViewportSize({ width: 390, height: 844 });
+	assert.deepEqual(await lines(), [1, true]);
+	assert.equal(await rows(), 1);
+	await page.screenshot({ path: new URL("theme-settings-phone.png", out).pathname });
+	await page.setViewportSize({ width: 960, height: 640 });
 	await b(/^標準$/).click();
-	for (const n of [/^道路$/, "鉄道", "等高線", "道路番号"]) await b(n).click();
+	for (const n of ["道路", "鉄道", "等高線", "道路番号"]) await s(n).click();
 	assert.doesNotMatch(page.url(), /[?&][cl]=/);
 });
 await browser.close();

@@ -1,5 +1,5 @@
 // 頁：地球儀を開き、URL・ボタン・縮尺・出典をつなぐ。
-// ?src=<URL>＝手元の束（map/ dem/ places/ buildings/ を並べたフォルダ）・?lang=<言語>・?flat=1（平らな世界地図）・#zoom/lat/lon/45t/30r・#moon/zoom/lat/lon（地球の他の星）・/t=2026-12-28T00:00Z（時刻）・?light=0（太陽光を切る）・?sat=0（引いた時も Sentinel-2 を使わず地図のまま）・?lite=1・0（低スペックモード。無ければ、設定で選んだ値か、端末の力を見て決める）・?figures=1（星座線）・?c=mono・dark・topo・sepia（配色）・?l=place,road,rail,contour,shield（出す物）・?r=gsi-photo,flood-max（公共の画像タイル）・?hud=1（計器の盤。mini＝畳んで）・?scene=<URL>（シーン台本）・?over=<URL>（重ねる GeoPBF のタイル＝`geopbf equalsplit` のフォルダ。いくつでも）・?g=<URL>（開けるファイルならどれでも。フィーチャーサービスも。模型は &at=経度,緯度[,向き[,倍率]] に置く）
+// ?src=<URL>＝手元の束（map/ dem/ places/ buildings/ を並べたフォルダ）・?lang=<言語>・?flat=1（平らな世界地図）・#zoom/lat/lon/45t/30r・#moon/zoom/lat/lon（地球の他の星）・/t=2026-12-28T00:00Z（時刻）・?light=0（太陽光を切る）・?sat=0（引いた時も Sentinel-2 を使わず地図のまま）・?lite=1・0（低スペックモード。無ければ、設定で選んだ値か、端末の力を見て決める）・?figures=1（星座線）・?c=mono・dark・sepia（配色）・?l=place,road,rail,contour,shield（出す物）・?r=gsi-photo,flood-max（公共の画像タイル）・?hud=1（計器の盤。mini＝畳んで）・?scene=<URL>（シーン台本）・?over=<URL>（重ねる GeoPBF のタイル＝`geopbf equalsplit` のフォルダ。いくつでも）・?g=<URL>（開けるファイルならどれでも。フィーチャーサービスも。模型は &at=経度,緯度[,向き[,倍率]] に置く）
 import { DEFAULT, NoWebGPU, buildHash, createGlobe, folder, layersToText, parseHash, parseLayers, themeOf } from "../src/globe.ts";
 import { TERRAINS } from "../src/bodies.ts";
 import { metersPerPixel } from "../src/camera.ts";
@@ -377,6 +377,8 @@ try {
 		else u.searchParams.delete("clouds");
 		if (globe.windows) u.searchParams.set("windows", "1");
 		else u.searchParams.delete("windows");
+		if (globe.ridges) u.searchParams.delete("ridge");
+		else u.searchParams.set("ridge", "0");
 		u.hash = buildHash(globe.view, globe.body, s.live ? undefined : s.time);
 		history.replaceState(null, "", u);
 	});
@@ -394,6 +396,7 @@ try {
 		});
 	});
 	if (q.get("windows") === "1") globe.setWindows(true);
+	if (q.get("ridge") === "0") globe.setRidges(false);
 	$("north").title = $("north").ariaLabel = words["North up, flat"] ?? "North up, flat";
 	$("north").onclick = () => void globe.flyTo({ bearing: 0, pitch: 0 }); // 平面と立体は傾きで連続＝切り替えは置かず、ここで平面へ戻す
 	buildHere($("here"), $("globe"), globe, say, t("Your location is not available."));

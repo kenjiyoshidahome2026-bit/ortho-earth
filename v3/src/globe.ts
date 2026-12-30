@@ -789,6 +789,7 @@ export class Globe {
 				if (this.satellite_ !== lead.satellite_) this.setSatellite(lead.satellite_);
 				if (this.clouds_ !== lead.clouds_) this.setClouds(lead.clouds_);
 				if (this.windows_ !== lead.windows_) this.setWindows(lead.windows_);
+				if (this.ridges_ !== lead.ridges_) this.setRidges(lead.ridges_);
 				this.setBuildings(lead.buildings);
 				this.setCut(lead.cut);
 				if (this.polish !== lead.polish) this.setFinish(lead.polish);
@@ -898,6 +899,20 @@ export class Globe {
 		if (on === this.windows_) return;
 		this.windows_ = on;
 		this.told();
+	}
+	private ridges_ = true;
+	/** 山の影を落とす（太陽光を入れている時だけ。低スペックモードと力の足りない端末では、入でも落とさない） */
+	get ridges(): boolean {
+		return this.ridges_;
+	}
+	setRidges(on: boolean): void {
+		if (on === this.ridges_) return;
+		this.ridges_ = on;
+		this.told();
+	}
+	/** 今、山の影を落とせるか（地球で、太陽光が入で、端末の力が足りる） */
+	get ridgeable(): boolean {
+		return this.body === "earth" && this.light_ && !this.flat && !this.small && !this.lite;
 	}
 	/** 描き終えた地図の絵に掛ける仕上げ（kit/finish.ts など）。字と印には掛からない。null＝外す */
 	setFinish(make: ((p: Paint) => Finish) | null): void {
@@ -2235,7 +2250,7 @@ export class Globe {
 	private crests(eye: Eye, sun: V3, day: boolean): number {
 		const { gpu, tiles } = this,
 			on =
-				day && !this.small && !this.lite && tiles
+				day && this.ridges_ && !this.small && !this.lite && tiles
 					? smoothstep(RIDGE.show[0], RIDGE.show[1], this.cam.view.zoom) * +(sunStrength(sun, eye.ground) > 0)
 					: 0;
 		if (!on) return 0;

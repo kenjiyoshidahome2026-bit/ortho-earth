@@ -5,6 +5,7 @@ import { make } from "../kit/make.ts";
 import { sayIn } from "../kit/say.ts";
 import { keepLite } from "./lite.ts";
 import type { Kit, Tool } from "../kit/menu.ts";
+import { ZONES, fromWall, wall, zoneName } from "./zone.ts";
 
 const MAC = /Mac/.test(navigator.platform),
 	MOD = MAC ? "⌘" : "Ctrl",
@@ -31,7 +32,7 @@ const MOUSE: [string[], string][] = [
 	[[MOD, "↑ ↓"], "3D view"],
 	[["N"], "North up, flat"],
 	[["/"], "Search places and addresses"],
-	[["H"], "HUD (instruments)"],
+	[["H"], "Instruments"],
 	[["M"], "Measure distance and area"],
 	[[MOD, "S"], "Save view as image"],
 	[[MOD, "P"], "Print plan map"],
@@ -64,21 +65,25 @@ export function buildSettings(
 		i.onchange = () => set(i.checked);
 		return [make("label", { className: "row", title: t(title) }, make("span", { textContent: t(name) }), i), i];
 	};
-	const label = t("Year, month, day, hour, minute (local time)"),
-		day = make("input", { type: "date", min: "1800-01-01", max: "2049-12-31", title: label, ariaLabel: t("Date and time") }),
-		hour = make("input", { type: "range", min: "0", max: "1435", step: "5", title: label, ariaLabel: t("Date and time") }),
+	const label = t("Date and time"),
+		day = make("input", { type: "date", min: "1800-01-01", max: "2049-12-31", title: label, ariaLabel: label }),
+		hour = make("input", { type: "range", min: "0", max: "1435", step: "5", title: label, ariaLabel: label }),
 		clock = make("output"),
-		when = make("div", { className: "when" }, day, hour, clock),
+		when = make("div", { className: "when" }, hour, clock),
+		/** 端末の時間帯。開くたび、ここから始まる */ home = Intl.DateTimeFormat().resolvedOptions().timeZone,
+		zones = make("select", { title: t("Time zones"), ariaLabel: t("Time zones") }),
 		zone = make("small"),
+		where = /* 板には短い名前（JST）だけを見せ、開くと一覧が出る */ make("label", { className: "zone" }, zone, zones),
 		now = make("button", { type: "button", textContent: t("Now"), title: t("Back to the current time (follows real time)") });
 	const [sunRow, sun] = toggle("Sunlight", "Real sunlight on/off (off = evenly lit everywhere)", (on) => globe.setLight(on)),
 		[figuresRow, figures] = toggle("Constellations", "Show / hide constellations and Messier objects", (on) => globe.setFigures(on)),
 		[satelliteRow, satellite] = toggle("Satellite images", "Satellite images", (on) => globe.setSatellite(on)),
 		[overRow, over] = toggle("Overlay", "", (on) => globe.setOverlays(on)),
 		[cloudRow, clouds] = toggle("Clouds", "Clouds", (on) => globe.setClouds(on)),
+		[ridgeRow, ridges] = toggle("Mountain shadows", "Mountain shadows", (on) => globe.setRidges(on)),
 		[windowRow, windows] = toggle("Lit windows at night", "Lit windows at night", (on) => globe.setWindows(on)),
 		taken = /* 雲の観測の時刻 */ make("small");
-	const [hudRow, gauges] = toggle("HUD (instruments)", "", (on) => hud.set(on));
+	const [hudRow, gauges] = toggle("Instruments", "", (on) => hud.set(on));
 	const [liteRow, lite] = toggle("Low-spec mode", "Fewer distant buildings and trees, for smoother motion", (on) => {
 		keepLite(on, globe.liteDefault);
 		globe.setLite(on === globe.liteDefault ? null : on);
@@ -131,54 +136,52 @@ export function buildSettings(
 				return b;
 			}),
 		);
-	// 配色と、表示の入り切り。色の見本は、陸・水・道の 3 色
+	// 配色と、表示の入り切り
 	const theme = (
 			[
-				["Standard", null, "#f2efe8", "#b2cad9", "#e0a66f"],
-				["Blank map", "mono", "#f6f6f4", "#e2e6ea", "#b4b4b1"],
-				["Dark", "dark", "#191d24", "#2b6d80", "#3f6fd8"],
-				["Topographic", "topo", "#fefeff", "#bed2ff", "#3d9738"],
-				["Sepia", "sepia", "#f0e6d3", "#b9c8c1", "#5f82a0"],
-			] as [string, ThemeName | null, string, string, string][]
-		).map(([name, id, a, b, c]) => {
-			const dot = make("i", { ariaHidden: "true" });
-			dot.style.background = `linear-gradient(90deg, ${a} 40%, ${c} 40% 60%, ${b} 60%)`;
-			const el = make("button", { type: "button" }, dot, t(name));
+				["Standard", null],
+				["Blank map", "mono"],
+				["Dark", "dark"],
+				["Sepia", "sepia"],
+			] as [string, ThemeName | null][]
+		).map(([name, id]) => {
+			const el = make("button", { type: "button", textContent: t(name) });
 			el.onclick = () => globe.setTheme(id);
 			return { id, el };
 		}),
 		themes = make("div", { className: "chips", role: "group", ariaLabel: t("Color themes") }, ...theme.map((k) => k.el));
 	const layer = (
-			[
-				["Places", "place"],
-				["Roads", "road"],
-				["Rail", "rail"],
-				["Contours", "contour"],
-				["Route numbers", "shield"],
-			] as [string, keyof Shown][]
-		).map(([name, id]) => {
-			const el = make("button", { type: "button", textContent: t(name) });
-			el.onclick = () => globe.setShown({ [id]: !globe.shown[id] });
-			return { id, el };
-		}),
-		layers = make("div", { className: "chips", role: "group", ariaLabel: t("Layers & themes") }, ...layer.map((k) => k.el)),
-		look = make("div", { className: "look" }, themes, layers);
+		[
+			["Places", "place"],
+			["Roads", "road"],
+			["Rail", "rail"],
+			["Contours", "contour"],
+			["Route numbers", "shield"],
+		] as [string, keyof Shown][]
+	).map(([name, id]) => {
+		const [el, i] = toggle(name, name, (on) => globe.setShown({ [id]: on }));
+		return { id, el, i };
+	});
 	const shut = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: t("Close") });
 	button.title = `${t("Settings")} (Esc)`;
 	button.ariaLabel = box.ariaLabel = t("Settings");
 	box.dir = rtl ? "rtl" : "ltr";
-	clouds.before(taken);
+	cloudRow.firstElementChild!.append(taken);
+	overRow.classList.add("wide"); // 名前が長くなる
 	box.prepend(make("header", {}, make("h2", { textContent: t("Settings") }), shut)); // 星の並びは、この見出しのすぐ下（index.html）
+	// スイッチ（label）は 2 列に並び、他の物は横いっぱい（style.css の #options）
 	list.replaceChildren(
-		row("Date and time", "", zone, now),
+		row("Date and time", "", day, where, now),
 		when,
-		look,
+		themes,
+		overRow,
+		notes,
+		...layer.map((k) => k.el),
 		sunRow,
+		ridgeRow,
 		windowRow,
 		figuresRow,
 		satelliteRow,
-		overRow,
-		notes,
 		flatRow,
 		cloudRow,
 		liteRow,
@@ -198,22 +201,22 @@ export function buildSettings(
 		),
 	);
 
-	let editing = false,
+	let tz = home,
+		editing = false,
 		sliding = false,
 		wait: ReturnType<typeof setTimeout> | undefined;
 	const show = (): void => {
 		button.classList.toggle("changed", !globe.live); // 時刻を止めている間は、ボタンに印を付ける
 		if (!box.open) return;
-		const d = new Date(globe.time),
-			{ body } = globe;
-		if (!editing) day.value = `${String(d.getFullYear()).padStart(4, "0")}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-		const at = d.getHours() * 60 + d.getMinutes();
+		const { body } = globe;
+		const { day: date, minutes: at } = wall(globe.time, tz);
+		if (!editing) day.value = date;
 		if (!sliding) hour.value = String(at);
-		clock.textContent = hour.ariaValueText = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-		zone.textContent =
-			new Intl.DateTimeFormat(lang, { timeZoneName: "short" }).formatToParts(d).find((p) => p.type === "timeZoneName")?.value ?? "";
+		clock.textContent = hour.ariaValueText = `${pad(Math.floor(at / 60))}:${pad(at % 60)}`;
+		zone.textContent = zoneName(globe.time, tz, lang, "short");
 		now.ariaPressed = String(globe.live);
 		sun.checked = globe.light;
+		ridges.checked = globe.ridges;
 		windows.checked = globe.windows;
 		figures.checked = globe.figures;
 		satellite.checked = globe.satellite;
@@ -221,6 +224,7 @@ export function buildSettings(
 		overRow.firstElementChild!.textContent =
 			[...globe.overlayNames, globe.mercator?.name, globe.local?.name].filter(Boolean).join(" · ") || sayIn(lang)("Overlay");
 		clouds.checked = globe.clouds;
+		cloudRow.firstElementChild!.firstChild!.nodeValue = t(globe.live ? "Live clouds" : "Clouds"); // 時刻を動かしている間は、その時刻の雲
 		{
 			const seen = globe.cloudTimes;
 			taken.textContent = seen
@@ -242,14 +246,18 @@ export function buildSettings(
 				? "Real sunlight + earthshine on/off (off = evenly lit everywhere)"
 				: "Real sunlight on/off (off = evenly lit everywhere)",
 		);
-		look.hidden = finder.hidden = pair.hidden = body !== "earth";
+		themes.hidden = finder.hidden = pair.hidden = body !== "earth";
 		for (const { id, el } of theme) el.ariaPressed = String(globe.theme === id);
-		for (const { id, el } of layer) el.ariaPressed = String(globe.shown[id]);
+		for (const { id, el, i } of layer) {
+			el.hidden = body !== "earth";
+			i.checked = globe.shown[id];
+		}
 		if (plan) plan.hidden = globe.flat;
 		shady.hidden = seen.hidden = globe.flat || globe.body !== "earth";
 		slope.hidden = globe.heightAt([globe.view.lon, globe.view.lat]) === null;
 		front.textContent = t("Day side");
 		sunRow.hidden = body === "sun";
+		ridgeRow.hidden = !globe.ridgeable;
 		windowRow.hidden = body !== "earth" || !globe.light || globe.flat;
 		figuresRow.hidden = globe.flat;
 		faces.hidden = body !== "earth" || globe.view.zoom > 3.2;
@@ -260,17 +268,31 @@ export function buildSettings(
 	};
 	/** 手元の時刻で、日にちと 0 時からの分を合わせる。日にちが打ちかけなら何もしない */
 	const apply = (minutes: number): void => {
-		const [y, m, d] = day.value.split("-").map(Number);
-		if (!day.validity.valid || !d) return;
-		const v = new Date(y, m - 1, d, 0, minutes).getTime();
+		if (!day.validity.valid || !day.value) return;
+		const v = fromWall(day.value, minutes, tz);
 		if (v !== globe.time) globe.setTime(v);
 	};
-	const kept = (): number => {
-		const d = new Date(globe.time);
-		return d.getHours() * 60 + d.getMinutes();
-	}; // 日にちだけを変える時は、時刻をそのまま使う
+	const kept = (): number => wall(globe.time, tz).minutes; // 日にちだけを変える時は、時刻をそのまま使う
+	/** 時間帯の一覧：端末の時間帯が一番上。夏時間で名前が変わるので、開くたびに書く */
+	const listZones = (): void =>
+		zones.replaceChildren(
+			...[home, ...ZONES.filter((z) => z !== home)].map((value) =>
+				make("option", {
+					value,
+					selected: value === tz,
+					textContent: `${zoneName(globe.time, value, lang, "long")} (${zoneName(globe.time, value, "en", "shortOffset")})`,
+				}),
+			),
+		);
+	zones.onchange = () => {
+		tz = zones.value;
+		editing = false;
+		show();
+	}; // 時刻はそのまま、読み方だけが変わる
 	const close = (): void => box.close(),
 		open = (): void => {
+			tz = home;
+			listZones();
 			box.showModal();
 			box.focus();
 			show();

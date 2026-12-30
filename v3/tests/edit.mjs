@@ -64,7 +64,7 @@ const step = async (name, f) => {
 };
 const begin = async (page) => {
 	await page.mouse.click(400, 300, { button: "right" });
-	await page.locator(".kit-menu button", { hasText: "図形を描く・編集する" }).click();
+	await page.locator(".kit-menu button", { hasText: "図形の作成・編集" }).click();
 	await page.locator("#ge-toolbar:not([hidden])").waitFor({ timeout: 60000 });
 	await page.waitForTimeout(500);
 };

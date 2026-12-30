@@ -39,6 +39,9 @@
 | `setBuildings` | 呼ぶ | `buildings` を変える |
 | `windows` | 値 | 夜、建物の壁に窓の明かりを点ける（太陽光を入れている時だけ） |
 | `setWindows` | 呼ぶ | `windows` を変える |
+| `ridges` | 値 | 山の影を落とす（太陽光を入れている時だけ。既定は入） |
+| `setRidges` | 呼ぶ | `ridges` を変える |
+| `ridgeable` | 値 | 今、山の影を落とせるか（地球で、太陽光が入で、端末の力が足りる） |
 | `setRelief` | 呼ぶ | 地面の標高のデータを、別の物に替える（null＝開いた時の物に戻す） |
 | `mercator` | 値 | メルカトルのタイル（XYZ・PMTiles・MBTiles。1 つだけ・開いたファイルの下に敷く）。null＝外す |
 | `setMercator` | 呼ぶ | `mercator` を変える |
