@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { along, corners, walls } from "../data/cut.ts";
-import { CutShape, cutting } from "../src/cut.ts";
+import { CUT_PARTS, CutShape, cutting } from "../src/cut.ts";
 import { BUILDING, GROUND, GROUND_MELT, MODEL, PROP, ROAD, SKY, WIRE } from "../src/shaders.ts";
-import { ecef, len, sub } from "../src/math.ts";
+import { dot, ecef, len, sub, unit } from "../src/math.ts";
 
 const square = [
 	[139, 35],
@@ -28,6 +28,32 @@ test("inside, outside and the height band", () => {
 test("too few or too many points are refused", () => {
 	assert.throws(() => new CutShape({ polygon: square.slice(0, 2) }), /3 to 64/);
 	assert.throws(() => new CutShape({ polygon: Array.from({ length: 65 }, (_, i) => [i, i % 2]) }), /3 to 64/);
+});
+test("planes, several cuts at once, and what they cut", () => {
+	const up = unit(ecef(139.5, 35.5)),
+		top = [...up, -dot(up, ecef(139.5, 35.5, 100))],
+		below = [...up.map((v) => -v), dot(up, ecef(139.5, 35.5, 200))],
+		slab = new CutShape({ planes: [top, below] });
+	assert.deepEqual(
+		[50, 150, 250].map((h) => slab.gone(ecef(139.5, 35.5, h))),
+		[true, false, true],
+	);
+	assert.equal(new CutShape({ planes: [top], ground: false }).gone(ecef(139.5, 35.5, 50)), false, "only models are cut");
+	const holes = new CutShape([
+		{ polygon: square, keep: "outside" },
+		{ polygon: square.map(([x, y]) => [x + 3, y]), keep: "outside" },
+	]);
+	assert.deepEqual(
+		[139.5, 141.5, 142.5].map((x) => holes.gone(ecef(x, 35.5))),
+		[true, false, true],
+	);
+	const eye = ecef(139.5, 35.5, 1000),
+		out = slab.pack(eye, 0.001);
+	assert.equal(out[0], 1);
+	const at = 4 + 20 * CUT_PARTS;
+	assert.ok(Math.abs(out[at + 3] - 900) < 0.01, "the distance is told from the eye");
+	assert.throws(() => new CutShape({ planes: [] }), /1 to 16 planes/);
+	assert.throws(() => new CutShape(Array(9).fill({ polygon: square })), /1 to 8 cuts/);
 });
 test("every shader that is cut has the place to put it", () => {
 	for (const s of [GROUND, GROUND_MELT, ROAD, BUILDING, MODEL, PROP, WIRE]) assert.match(cutting(s), /if \(cut\(v\.p\)\) \{ discard; \}/);

@@ -3,7 +3,7 @@
 import type { Eye } from "./camera.ts";
 import { along, cross, dot, smoothstep, sub, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
-import { SHADOW } from "./style.ts";
+import { SHADOW, WINDOWS } from "./style.ts";
 
 /** 影の絵の範囲。どれも太陽に向いた面の上で測る（m） */
 export interface SunWindow {
@@ -25,6 +25,13 @@ export interface Patch {
 /** 影の濃さの割合：太陽が地平線の近くなら 0（影が限りなく延びる前に消す）。sun＝太陽の向き・up＝その場所の上 */
 export const sunStrength = (sun: V3, up: V3): number =>
 	smoothstep(Math.sin((SHADOW.low[0] * Math.PI) / 180), Math.sin((SHADOW.low[1] * Math.PI) / 180), dot(sun, up));
+
+/** 夜の窓明かりのうち、まだ点いている割合：暗くなった頃は 1・深夜に WINDOWS.least・夜明け前に 1 へ戻る。時刻は時計ではなく、太陽との経度の差から（白夜・極夜の土地でも、1 日を切れ目なく回る） */
+export function windowsLit(sun: V3, up: V3): number {
+	const past = Math.atan2(sun[0] * up[1] - sun[1] * up[0], sun[0] * up[0] + sun[1] * up[1]) / (2 * Math.PI), // 南中から（日。−0.5〜0.5）
+		hour = 12 + 24 * (past < 0 ? past + 1 : past);
+	return 1 - (1 - WINDOWS.least) * smoothstep(...WINDOWS.off, hour) * (1 - smoothstep(...WINDOWS.on, hour));
+}
 
 /** 今の視点に要る範囲。old で足りる物は、そのまま使う（手前だけ外れたら、手前だけ取り直す）。描き直すのは、near・far が前と別の物になった 1 枚だけ */
 export function sunWindow(eye: Eye, sun: V3, old: SunWindow | null, size: number, spare: number = SHADOW.spare): SunWindow {

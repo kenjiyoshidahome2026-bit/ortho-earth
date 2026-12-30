@@ -522,6 +522,8 @@ export const GRATICULE = { from: [1.7, 2.2] as [number, number], to: [6.5, 7] as
 /** 太陽光（v2 の月・惑星の頁と同じ）：昼側の強め（太陽高度 24 度以上で全開）・夜の側の明るさ・月の夜の側の地球光（満地球の時）・陰影の濃さ [zoom, 濃さ] */
 /** 地図の夜（地面の暗さは air.ts）：太陽の高さの正弦がこの間（0°〜−12°）で星と空が夜へ・これより低ければ字を夜の色に・灯の絵が消える zoom（絵の細かさは約 20 km＝これより寄るとぼける。6 からは街道の線が引き継ぐ） */
 export const NIGHT = { dusk: [-0.2, 0], words: -0.05, lamps: [4.4, 6], text: "#e4e8f2", halo: "rgba(8,12,24,.85)" };
+/** 夜の窓明かりの数：その場所の太陽の時刻（時。24 より先は翌日）で、off の間に least 倍まで減り、on の間に元へ戻る */
+export const WINDOWS = { off: [19, 25] as [number, number], on: [29, 31] as [number, number], least: 0.5 };
 export const LIGHT = {
 	gain: 2.5,
 	night: 0.02,

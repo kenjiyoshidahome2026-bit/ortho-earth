@@ -86,4 +86,8 @@
 		width: calc(100vw - 20px);
 		box-sizing: border-box;
 	}
+	/* 上は時計が使う */
+	body:has(#clock) #scale {
+		display: none;
+	}
 }

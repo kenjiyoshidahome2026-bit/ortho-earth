@@ -267,6 +267,11 @@ try {
 						const dark = await read();
 						g.setWindows(true);
 						const lit = await read();
+						g.setTime(Date.UTC(2026, 11, 28, 9));
+						const early = await read();
+						g.setTime(Date.UTC(2026, 11, 28, 16, 30));
+						const late = await read();
+						g.setTime(Date.UTC(2026, 11, 28, 12));
 						g.setFinish(k.finish(k.NIGHT_GLOW));
 						const glow = await read();
 						const between = !!g.gpu.mid;
@@ -281,6 +286,9 @@ try {
 						g.setFinish(k.finish(k.NIGHT_GLOW));
 						await read();
 						const out = {
+							early: sum(early, (i) => +(lum(early, i) > lum(dark, i) + 40)),
+							late: sum(late, (i) => +(lum(late, i) > lum(dark, i) + 40)),
+							relit: sum(late, (i) => +(lum(late, i) > lum(early, i) + 40)),
 							bright: sum(lit, (i) => +(lum(lit, i) > lum(dark, i) + 40)),
 							spread: sum(glow, (i) => +(lum(glow, i) > lum(lit, i) + 4)),
 							dimmer: sum(glow, (i) => +(lum(glow, i) < lum(lit, i) - 4)),
@@ -300,6 +308,8 @@ try {
 					});
 					console.log(JSON.stringify(r));
 					assert.ok(r.bright > 0.004 && r.bright < 0.4, "windows are lit");
+					assert.ok(r.late > r.early * 0.25 && r.late < r.early * 0.65, "half of them are out in the small hours");
+					assert.ok(r.relit < r.early * 0.02, "windows only go out");
 					assert.ok(r.spread > 0.01, "the light spreads");
 					assert.ok(r.dimmer < 0.001, "nothing gets darker");
 					assert.ok(r.between && !r.dayMid, "the extra picture is only used at night");

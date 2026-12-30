@@ -136,8 +136,16 @@ export interface Veil {
 /** 描き終えた絵の仕上げ（作るのは本体の外）。wanted＝このコマに要るか（night＝見ている所の夜の深さ 0〜1）。要らないコマは、間の絵を挟まない＝負荷は無い */
 export interface Finish {
 	wanted(night: number): boolean;
-	run(enc: GPUCommandEncoder, from: GPUTextureView, to: GPUTextureView, w: number, h: number, night: number): void;
+	/** 奥行きも読む（要る時だけ残す） */ readonly deep?: boolean;
+	run(enc: GPUCommandEncoder, from: GPUTextureView, to: GPUTextureView, w: number, h: number, night: number, behind: Behind): void;
 	destroy(): void;
+}
+/** 描き終えた絵の奥行き：値は near ÷ 距離（何も無い所は 0）・n＝1 画素の標本の数・sunk＝地形の値は 1e-6 倍（Scene.ahead） */
+export interface Behind {
+	depth: GPUTexture;
+	near: number;
+	n: Samples;
+	sunk: boolean;
 }
 /** Veil を作るのに要る物 */
 export interface Paint {
@@ -149,6 +157,7 @@ export interface Scene {
 	/** 切り抜く形 */ cut?: CutShape;
 	/** 仕上げ */ finish?: Finish;
 	/** 夜の窓明かりの濃さ 0〜1 */ windows: number;
+	/** そのうち、まだ点いている窓の割合 0〜1 */ windowsLit: number;
 	/** 模型と点群を地形の前に出す */ ahead: boolean;
 	/** 最後に重ねる物 */ veil?: Veil;
 	/** 点群 */ specks: Speck[];
@@ -703,8 +712,8 @@ export class Gpu {
 		this.makeCut = () => {
 			if (cutted) return;
 			cutted = true;
-			const make = { ...makers(cutting), sky: pipe(SKY_CUT, [frameLayout], [], false) },
-				model = modelPipe(cutting(MODEL)),
+			const make = { ...makers((c) => cutting(c)), sky: pipe(SKY_CUT, [frameLayout], [], false) },
+				model = modelPipe(cutting(MODEL, true)),
 				all = async (n: Samples) => {
 					const [pipes, m] = await Promise.all([set(n, make), model(n)]);
 					return { ...pipes, model: m };
@@ -1343,7 +1352,7 @@ export class Gpu {
 				s.windows,
 				...this.ridgeRows(pos, s.ridge),
 				+(s.ahead && this.depthFormat !== "depth24plus-stencil8"),
-				0,
+				s.windowsLit,
 				0,
 				0,
 			]),
@@ -1603,7 +1612,7 @@ export class Gpu {
 		this.load = 0;
 		this.aimSun(eye, s);
 		this.writeFrame(eye, s, this.sun.size === SHADOW.fine ? 2 : +(n > 1));
-		if (s.cut) device.queue.writeBuffer(this.cutter, 0, s.cut.pack(eye.pos));
+		if (s.cut) device.queue.writeBuffer(this.cutter, 0, s.cut.pack(eye.pos, 1 / eye.focal));
 		const off = this.place(eye, s);
 		const ground = s.ground.map((g) => g.mesh),
 			all: Drawable[] = [...ground, ...s.buildings, ...s.props, ...s.models.map((m) => m.mesh), ...s.specks.map((k) => k.mesh)],
@@ -1611,7 +1620,7 @@ export class Gpu {
 			tail = dots - s.models.length;
 		const { color } = this.targets,
 			cut = s.cut ? this.cutPipes : null,
-			pipes = cut ? cut[n] : this.pipes[n],
+			pipes = cut && s.cut!.ground ? cut[n] : this.pipes[n],
 			last = out.createView(),
 			night = s.sunlit * (1 - smoothstep(-0.139, 0.035, dot(eye.ground, s.light))),
 			finish = s.finish?.wanted(night) ? s.finish : null; // 太陽の高さ +2 度〜−8 度（sin）
@@ -1639,7 +1648,7 @@ export class Gpu {
 				view: this.targets.depth.createView(),
 				depthClearValue: 0,
 				depthLoadOp: "clear",
-				depthStoreOp: s.keep || s.veil?.over ? "store" : "discard",
+				depthStoreOp: s.keep || s.veil?.over || finish?.deep ? "store" : "discard",
 				stencilClearValue: 0,
 				stencilLoadOp: "clear",
 				stencilStoreOp: "discard",
@@ -1809,7 +1818,12 @@ export class Gpu {
 			enc = device.createCommandEncoder();
 		}
 		s.veil?.over?.(enc, view, this.targets.depth, eye, w, h, this.near, n);
-		finish?.run(enc, view, last, w, h, night);
+		finish?.run(enc, view, last, w, h, night, {
+			depth: this.targets.depth,
+			near: this.near,
+			n,
+			sunk: s.ahead && this.depthFormat !== "depth24plus-stencil8",
+		});
 		device.queue.submit([enc.finish()]);
 	}
 	/** 直前のコマ（Scene.keep で描いた物）の奥行きと比べる。asks＝画面の点 0〜1 の x, y・奥行きの限り・0。限りより手前に何か在れば 1 */

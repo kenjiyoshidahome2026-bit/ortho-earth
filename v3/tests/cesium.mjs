@@ -214,6 +214,98 @@ try {
 		const [p] = await colors("marks", [320, 240]);
 		assert.ok(p[0] > 200 && p[1] > 200 && p[2] < 90, `a yellow point, not ${p}`);
 	});
+	await step("particles", async () => {
+		await page.evaluate(([lon, lat]) => {
+			viewer.entities.removeAll();
+			viewer.clock.shouldAnimate = true;
+			window.sparks = viewer.scene.primitives.add(
+				new Cesium.ParticleSystem({
+					image: (() => {
+						const c = document.createElement("canvas");
+						c.width = c.height = 4;
+						c.getContext("2d").fillStyle = "white";
+						c.getContext("2d").fillRect(0, 0, 4, 4);
+						return c;
+					})(),
+					startColor: Cesium.Color.RED,
+					endColor: Cesium.Color.RED,
+					speed: 0,
+					emissionRate: 20,
+					particleLife: 1000,
+					imageSize: new Cesium.Cartesian2(60, 60),
+					emitter: new Cesium.CircleEmitter(1),
+					modelMatrix: Cesium.Transforms.eastNorthUpToFixedFrame(Cesium.Cartesian3.fromDegrees(lon, lat, 1e5)),
+				}),
+			);
+		}, HERE);
+		await until(() => sparks._particles.length > 2, "no particle was born");
+		const at = await page.evaluate(([lon, lat]) => {
+				const p = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, Cesium.Cartesian3.fromDegrees(lon, lat, 1e5));
+				return [p.x, p.y];
+			}, HERE),
+			[p] = await colors("particles", at);
+		assert.ok(p[0] > 200 && p[1] < 60 && p[2] < 60, `red particles, not ${p}`);
+		await page.evaluate(() => viewer.scene.primitives.remove(sparks));
+		const [q] = await colors("particles-gone", at);
+		assert.ok(q[0] < 60, `no particle left, not ${q}`);
+	});
+	await step("clouds", async () => {
+		await page.evaluate(([lon, lat]) => {
+			viewer.entities.removeAll();
+			window.clouds = viewer.scene.primitives.add(new Cesium.CloudCollection());
+			window.cloud = clouds.add({
+				position: Cesium.Cartesian3.fromDegrees(lon, lat, 1e5),
+				scale: new Cesium.Cartesian2(1e5, 5e4),
+				maximumSize: new Cesium.Cartesian3(50, 25, 20),
+				color: Cesium.Color.RED,
+			});
+		}, HERE);
+		await above(4e5);
+		const box = Array.from({ length: 81 }, (_, i) => [280 + 10 * (i % 9), 220 + 5 * Math.floor(i / 9)]),
+			red = (l) => l.filter(([r, g, b]) => r > 90 && r > g + 60 && r > b + 60).length,
+			soon = async (name, good, what) => {
+				let n;
+				for (let i = 0; i < 12; i++) if (good((n = red(await colors(`clouds-${name}`, ...box))))) return;
+				assert.fail(`${what}: ${n}`);
+			};
+		await soon("red", (n) => n > 20, "no red cloud");
+		await page.evaluate(() => (clouds.show = false));
+		await soon("off", (n) => !n, "the hidden cloud stays");
+		await page.evaluate(() => (clouds.show = true));
+		await soon("on", (n) => n > 20, "the cloud does not come back");
+		await page.evaluate(() => viewer.scene.primitives.remove(clouds));
+		await soon("gone", (n) => !n, "the removed cloud stays");
+	});
+	await step("stages", async () => {
+		await page.evaluate(([lon, lat]) => {
+			const lib = Cesium.PostProcessStageLibrary,
+				add = (s) => viewer.scene.postProcessStages.add(s);
+			viewer.entities.add({
+				position: Cesium.Cartesian3.fromDegrees(lon, lat, 2e4),
+				box: { dimensions: new Cesium.Cartesian3(3e4, 3e4, 4e4), material: Cesium.Color.RED },
+			});
+			window.grey = add(lib.createBlackAndWhiteStage());
+			window.edge = add(lib.createSilhouetteStage());
+			edge.uniforms.color = Cesium.Color.LIME;
+			edge.uniforms.length = 0.1;
+			grey.enabled = edge.enabled = false;
+		}, HERE);
+		await above(2e5);
+		const middle = [320, 240],
+			row = Array.from({ length: 200 }, (_, i) => [320 + i, 240]),
+			green = (l) => l.filter(([r, g, b]) => g > 200 && r < 60 && b < 60).length,
+			soon = async (name, at, good, what) => {
+				for (let i = 0; i < 12; i++) if (good(await colors(`stages-${name}`, ...at))) return;
+				assert.fail(what);
+			};
+		await soon("off", [middle], ([[r, g]]) => r > g + 60, "no red box");
+		await page.evaluate(() => (grey.enabled = true));
+		await soon("grey", [middle], ([[r, g, b]]) => Math.abs(r - g) < 3 && Math.abs(g - b) < 3, "not grey");
+		await page.evaluate(() => ((grey.enabled = false), (edge.enabled = true)));
+		await soon("edge", row, (l) => green(l) > 0 && green(l) < 20, "no outline");
+		await page.evaluate(() => viewer.scene.postProcessStages.removeAll());
+		await soon("gone", [middle, ...row], (l) => !green(l) && l[0][0] > l[0][1] + 60, "the stages stay");
+	});
 	await step("tiles", async () => {
 		await page.evaluate(async () => {
 			viewer.entities.removeAll();
@@ -227,6 +319,71 @@ try {
 			set.show = true;
 			viewer.scene.primitives.remove(set);
 		});
+	});
+	await step("clip", async () => {
+		await page.evaluate(async ([lon, lat]) => {
+			window.set = viewer.scene.primitives.add(await Cesium.Cesium3DTileset.fromUrl("/cesium-test/tileset.json"));
+			viewer.scene.globe.clippingPolygons = new Cesium.ClippingPolygonCollection({
+				polygons: [-0.01, 0.01].map(
+					(d) =>
+						new Cesium.ClippingPolygon({
+							positions: Cesium.Cartesian3.fromDegreesArray(
+								[-1, -1, 1, -1, 1, 1, -1, 1].map((v, i) => (i % 2 ? lat + v * 0.003 : lon + d + v * 0.003)),
+							),
+						}),
+				),
+			});
+		}, HERE);
+		const at = [-0.01, 0, 0.01].map((d) => [HERE[0] + d, HERE[1]]);
+		await above(4000);
+		const px = await page.evaluate(
+				(at) =>
+					at.map(([lon, lat]) => {
+						const p = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, Cesium.Cartesian3.fromDegrees(lon, lat));
+						return [p.x, p.y + 40];
+					}),
+				at,
+			),
+			blue = ([r, g, b]) => r < 20 && g < 20 && b > 100;
+		let got;
+		for (let i = 0; i < 12; i++) {
+			got = (await colors("clip-holes", ...px)).map(blue);
+			if (!got[0]) break;
+		}
+		assert.deepEqual(got, [false, true, false], "two holes, and the ground between them");
+		await page.evaluate(() => {
+			viewer.scene.globe.clippingPolygons = undefined;
+			set.clippingPlanes = new Cesium.ClippingPlaneCollection({
+				planes: [new Cesium.ClippingPlane(new Cesium.Cartesian3(0, 0, -1), -1e5)],
+			});
+		});
+		const cut = () => page.evaluate(() => viewer.orthoMap.globe.cut);
+		await until(() => viewer.orthoMap.globe.cut?.[0].planes, "the planes were not told");
+		const [c] = await cut();
+		assert.deepEqual([c.ground, c.models], [false, true]);
+		// 西の半分を消し、切り口に緑の線を引く
+		const white = (l) => l.filter(([r, g, b]) => r > 120 && g > 120 && b > 120).length,
+			row = Array.from({ length: 81 }, (_, i) => [280 + i, 240]);
+		await page.evaluate(([lon]) => {
+			const a = (lon * Math.PI) / 180;
+			viewer.orthoMap.globe.setCut({
+				planes: [[-Math.sin(a), Math.cos(a), 0, 0]],
+				edge: { width: 3, color: [0, 1, 0] },
+				ground: false,
+			});
+		}, HERE);
+		const half = await colors("clip-models", ...row);
+		assert.equal(white(half.slice(0, 38)), 0, "nothing left in the west");
+		assert.ok(white(half.slice(44)) > 3, "the east stays");
+		assert.ok(
+			half.slice(38, 46).some(([r, g, b]) => g > 200 && r < 60 && b < 60),
+			"a line along the section",
+		);
+		await page.evaluate(() => {
+			viewer.orthoMap.globe.setCut(null);
+			viewer.scene.primitives.remove(set);
+		});
+		await until(() => !viewer.orthoMap.globe.cut, "the cut stays");
 	});
 	await step("destroy", async () => {
 		await page.evaluate(() => viewer.destroy());

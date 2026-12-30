@@ -4,12 +4,15 @@ import { addProtocol, Map as Base } from "../maplibre/index.ts";
 import type { LngLatLike, MapOptions, ProtocolHandler, SourceSpec, StyleDoc } from "../maplibre/index.ts";
 import type { Globe, Sources } from "../src/globe.ts";
 import { rayAt } from "../src/camera.ts";
-import { CUT_POINTS } from "../src/cut.ts";
+import { CUT_PARTS, CUT_PLANES, CUT_POINTS } from "../src/cut.ts";
+import type { Cut } from "../src/cut.ts";
 import { along, ecef, len, sub, toLonLat, unit } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
 import { Shelf, place } from "./solids.ts";
 import type { ModelHandle, Stance } from "./solids.ts";
 import type { Fleet, TilesHandle, TilesOptions } from "./tiles.ts";
+import { Sparks } from "./sparks.ts";
+import type { Stage, Stages } from "./stages.ts";
 import { Strokes } from "./strokes.ts";
 
 /** 注視点（楕円体からの高さ height）と、そこからの距離・向き。pitch＝真下が 0 */
@@ -48,8 +51,11 @@ export interface Hit {
 	id: string;
 }
 interface Clip {
-	polygon?: [number, number][][];
+	/** 輪の列（縦の筒で切る） */ polygon?: [number, number][][];
 	inverse?: boolean;
+	/** 面の列（地球の中心からの座標） */ ecef?: [number, number, number, number][];
+	targets?: string[];
+	edge?: false | { width: number; color: V3 };
 }
 class Clock {
 	private of: () => Globe;
@@ -68,6 +74,7 @@ export class Host extends Base {
 	private core!: Globe;
 	private shelf = new Shelf();
 	private strokes = new Set<Strokes>();
+	private sparks = new Set<Sparks>();
 	private slots = new globalThis.Map<string, ModelHandle>();
 	private degrees: number | null = null;
 	private ground: SourceSpec | null = null;
@@ -182,11 +189,12 @@ export class Host extends Base {
 
 	// ───────── 点・線・模型 ─────────
 
-	/** Cesium の側が使うのは czml（点・字・軌跡・線）。粒と雲を描く sprites は、まだ無い */
-	overlay({ builtin }: { builtin: string }): Pick<Strokes, "post" | "remove"> {
+	/** Cesium の側が使うのは czml（点・字・軌跡・線）と sprites（粒）と、立体の雲 */
+	overlay({ builtin }: { builtin: string }): Pick<Strokes, "post" | "remove"> | Sparks {
 		if (builtin !== "czml") {
-			this.say(`the "${builtin}" overlay (particles and clouds)`);
-			return { post: () => {}, remove: () => {} };
+			const s = new Sparks(this.core);
+			this.sparks.add(s);
+			return s;
 		}
 		const s = new Strokes(this.core);
 		this.strokes.add(s);
@@ -273,18 +281,45 @@ export class Host extends Base {
 	setMeshOverGround(on: boolean): void {
 		this.core.setAhead(on);
 	}
-	/** 縦の筒で切る多角形 1 つだけ。面で切る物は、まだ無い */
 	setClipping(spec: false | Clip | Clip[]): void {
-		const l = spec ? [spec].flat() : [],
-			[c] = l;
-		if (l.length > 1 || (c && (c.polygon?.length !== 1 || c.polygon[0].length > CUT_POINTS))) {
-			this.say("clipping by planes or by several polygons");
+		const cuts = (spec ? [spec].flat() : []).flatMap((c): Cut[] => {
+			const on = { models: !c.targets || c.targets.includes("models"), ground: !c.targets || c.targets.includes("terrain") };
+			if (c.ecef) return [{ ...on, planes: c.ecef.slice(0, CUT_PLANES), edge: c.edge || undefined }];
+			return (c.polygon ?? []).map((polygon) => ({ ...on, polygon, keep: c.inverse ? "inside" : "outside" }));
+		});
+		if (
+			cuts.some((c) => (c.polygon?.length ?? 0) > CUT_POINTS) ||
+			cuts.length > CUT_PARTS ||
+			cuts.filter((c) => c.keep === "inside").length > 1
+		) {
+			this.say("clipping by so many planes or polygons");
 			return this.core.setCut(null);
 		}
-		this.core.setCut(c ? { polygon: c.polygon![0], keep: c.inverse ? "inside" : "outside" } : null);
+		this.core.setCut(cuts.length ? cuts : null);
 	}
-	setPostChain(chain: unknown[] | null): void {
-		if (chain?.length) this.say("post-processing stages");
+	private stages: Promise<Stages> | null = null;
+	private chain: Stage[] = [];
+	/** scene.postProcessStages の中身（変わったコマだけ呼ばれる） */
+	setPostChain(chain: { type: string }[] | null): void {
+		if (!chain && !this.stages) return;
+		if (chain?.some((s) => s.type === "glsl")) this.say("post-processing stages written in GLSL");
+		void import("./stages.ts").then(({ Stages, drawable }) => {
+			this.chain = (chain ?? []).filter(drawable);
+			this.stages ??= new Promise((ok) =>
+				this.core.setFinish((paint) => {
+					const s = new Stages(paint, () => this.core.repaint());
+					ok(s);
+					return s;
+				}),
+			);
+			void this.stages.then((s) => {
+				s.set(this.chain);
+				this.core.repaint();
+			});
+		});
+	}
+	setRenderFx({ ao }: { ao?: boolean }): void {
+		if (ao) this.say("ambient occlusion");
 	}
 	addClassification(): { remove(): void } {
 		this.say("classification primitives");
@@ -299,7 +334,7 @@ export class Host extends Base {
 	destroy(): void {
 		this.stop.abort();
 		this.shelf.close();
-		for (const s of this.strokes) s.remove();
+		for (const s of [...this.strokes, ...this.sparks]) s.remove();
 		this.remove();
 	}
 }

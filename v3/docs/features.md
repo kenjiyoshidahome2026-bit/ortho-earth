@@ -181,6 +181,7 @@
 ## 夜の窓明かりと仕上げ（`kit/finish.ts`・オプション）
 
 - **窓明かり**：設定の「夜の窓明かり」か `?windows=1`。既定は切。太陽光を入れた夜に、建物の壁へ窓の灯りを描く（`globe.setWindows()`・`shaders.ts` の `windows`。格子・点く割合・色は V2 の `cityWin` と同じ）。絵は持たず、画素ごとの計算だけ。形の細かい建物・3D Tiles・模型には点かない（V2 と同じ）。`light` のあるシーン台本では自動で入り、閉じると戻る（`light.cityLights: false` で入れない）。
+- **夜更けの窓**：窓は、暗くなった頃の数を 100% として、19 時から深夜 1 時にかけて 1 つずつ消えて 50% になり、朝 5〜7 時に戻る（数は `style.ts` の `WINDOWS`、式は `shadow.ts` の `windowsLit`）。時刻は、見ている場所の太陽の時刻。消える順は窓ごとに決まっているので、時刻を動かしてもちらつかない。引いた時の街の灯の絵・道・壁の根元の街灯は、朝まで変わらない。
 - **仕上げ**：`globe.setFinish(finish({ bloom, vignette, fxaa, tonemap, lut }))`。設定の名・既定・範囲・掛ける順は V2 の `map.setPostProcess` と同じ。地図の絵だけに掛かり、字と印には掛からない。画面いっぱいの絵を 1 枚挟むので、要らないコマ（`wanted` が偽）では挟まない。平らな世界地図では掛けない。
 - 窓明かりには、灯りのにじみ（`NIGHT_GLOW`）も掛ける。昼と低スペックモードでは掛けない。V2 とは、にじむ明るさの境だけ違う（0.6 → 0.45。窓が小さく、V2 の値ではほとんどにじまない）。
 
@@ -234,7 +235,7 @@ await data.addH3(points, { res: 7, extrude: { height: ["*", ["get", "count"], 10
 - **画像のタイルを重ねる**（`data/pictures.ts`）：`const p = pictures(globe); p.add("flood", m, { opacity: 0.6 })`。`p.set`・`p.order`・`p.remove` で、濃さ・入り切り・順を替える。`m` は `src/mercator.ts` の `Mercator`。`globe.setMercator` と同じ席を使うので、頁で両方は使わない。濃さを替えると、地面の絵を作り直す。
 - 建物を隠すのは `globe.setBuildings(false)`、字の上に自分で描くのは `globe.addDrawing({ draw, hit, step })`（いくつでも足せる）。
 - **たくさんの面の色を替える**：`polygons` と `paths` の層の `l.setColors({ getFillColor, getLineColor })` は、番号ごとの色の表だけを worker に渡し、地面の絵を描き直す（V2 の `map.paintTable` に当たる）。新しい絵ができるまで、前の色が残る。立てた物は作り直す。自分で色の表を作るなら `globe.paintSheet(id, Uint32Array)`。
-- **切り抜く**（`globe.setCut`・`data/cut.ts`）：多角形（64 点まで）の内側だけを残すか、内側を消す。地面・道・建物・木・電線・模型・地名に効き、点群と頁が足した層には効かない。切っている間、太陽の影は出さない。切った画素を捨てる描き方は、初めて切る時に組む＝使わない人の負荷は無い。`await cutOut(globe, { box: { center, size: [500, 500] } })` は、箱の形にして切り口に土の壁を付ける。戻り値を呼ぶと元に戻る。
+- **切り抜く**（`globe.setCut`・`data/cut.ts`）：多角形（64 点まで）の内側だけを残すか、内側を消す。面の列（`planes`・16 まで）でも切れ、切り口に線を引ける（`edge`）。配列で渡せば 8 つまで重ねられる。`ground: false` なら模型だけを切る。地面・道・建物・木・電線・模型・地名に効き、点群と頁が足した層には効かない。切っている間、太陽の影は出さない。切った画素を捨てる描き方は、初めて切る時に組む＝使わない人の負荷は無い。`await cutOut(globe, { box: { center, size: [500, 500] } })` は、箱の形にして切り口に土の壁を付ける。戻り値を呼ぶと元に戻る。
 - **地球を透かす**（`data/clear.ts`）：`const c = seeThrough(globe, 0.7)`。地面の絵を暗い色へ寄せ、地下に置いた点や弧（`altitude: "absolute"` で高さを負に）を見せる。`c.set(0.3)`・`c.remove()`。
 - 自分の種類は `data.kinds.set(名前, (globe, data, options) => layer)`。GPU で描くなら `globe.addExtra({ veil, hit })`、地面に貼るなら `globe.setSheet`。
 
@@ -285,6 +286,7 @@ V2 の頁（`apps/`）を V3 へ移した物。`<名前>.html` を `v3/` の直�
 | `/v3/world` | `/world` | 世界の国：262 の国と地域の旗・首都・統計を、札か表で見る。言葉で探し、地域や組織で絞り、12 の量で並べる。旗を押すと大きく出て国歌を聞け、形を押すと地球儀がその国を指す。26 の言語。台帳は World の ortho-data |
 | `/v3/scene` | `/japan/scene` | シーン台本（`.scenes`）の編集：構図を決めて「撮影」すると 1 行になり、秒・移り方・字幕を直して、枠の中で試し見し、台本か動画（MP4）で持ち出す。通過点・道の記録・秒の線のつまみ・やり直し・雛形・共有 URL の貼り付け・クラウド。v2 の画面の録画（🎥）と、行ごとの配色・表示・重ねる画像の欄は無い（書かれていれば、そのまま残す） |
 | `/v3/geopbf` | `/geopbf` | GIS ファイルの変換：18 の形式を読み、地球儀で確かめ、属性の表を見て、14 の形式で書き出す。全部その端末の中で済む。`?g=<URL>` でも開く。v2 の変換の図・開いた物の控え・保存先のフォルダ選びは無い（ふつうのダウンロード） |
+| `/v3/gishub` | `/gishub-jp` | 日本の公開 GIS データの目録（日本語だけ）：国土数値情報 133 種・登記所の地図・農地の区画・小地域の境界・アメダス・地震の観測施設と震源断層・市区町村のオープンデータ。探して押すと地球儀に描き、属性の表と 14 の形式での書き出しは `/v3/geopbf` と同じ。zip の中の 1 ファイルは、要る所だけを範囲で読む。`?d=<番号>`（市区町村は `&c=<コード>`）で開く。まとめて端末に貯める事と、土地利用のラスタ版の専用の画面は無い。国勢調査と国立公園は、それぞれの頁へ。台帳は `tools/make-gishub.mjs` |
 | `/v3/pointcloud` | `/pointcloud` | 静岡県の点群（VIRTUAL SHIZUOKA）：静岡市の全域（写真・標高・円盤の束）と、計測・区画・図郭を選んで開く点群（COPC は要る所だけ、無ければ県の ZIP）。色は 4 通り、同時に 6 枚（低スペックは 2 枚）まで。v2 の splat への変換・書き出し・高さの調整・端末への保存は無い |
 | `/v3/census` | `/japan/census2020` | 日本の国勢調査：全国 → 都道府県 → 市区町村 → 町丁目を、盤と地図のどちらからでも降りる（数字と図は v2 と同じ）。塗り分け 7 種、都道府県・振興局の単位、Wikipedia の冒頭。街に入ると、災害の想定区域・指定緊急避難場所・農地の区画。想定区域は v2 の面でなく、ハザードマップポータルサイトのタイルなので、全国で出る代わりに、押しても区分は出ない。町丁目の数字（約 9 MB）は、要る時に 1 度だけ読む。登記所の地図は V3 本体の札で開く。`?area=<コード>` |
 | `/v3/sats` | `/globe/sats/` | いま動いている人工衛星 約 1 万 6 千機を、軌道要素（CelesTrak）から SGP4 で計算して地球のまわりに。分類の色と入り切り、検索、選んだ衛星の軌道・真下の跡・高さと速さ、地球の影、時刻の早送りと逆再生。描き方は `pages/sats/dots.ts`、計算は `sgp4.ts`（v2 の写し）と `orbits.ts`。置き場のデータが 3 日より古ければ CelesTrak も見る。`?data=<OMM の CSV>`。言葉は `node tools/make-words.mjs sats sats "Loading…" "Paused" "Real time" "1 min/s" "1 hour/s" "1 day/s" "Faster" "Play / pause" "Now" "Time" "Back to the present" "Slower — keep pressing to run time backwards"` |
@@ -304,7 +306,10 @@ export default defineConfig({ plugins: [v3Part()], optimizeDeps: { include: CESI
 - 在る物：視点（傾きと高さをそのまま＝`globe.look`）・点・字・絵・線・面・箱・筒・球・壁・模型（動き・色替え `color`・縁取り `silhouetteColor` も）・CZML・KML・GeoJSON・3D Tiles（色分けと札も。いくつも同時に）・I3S・模型に当てる計測（`sampleHeight`・`pickPosition` など）・多角形 1 つでの切り抜き・地球を透かす。
 - 地形は模型と点群を隠さない（Cesium の既定 `depthTestAgainstTerrain: false` と同じ＝`globe.setAhead`）。
 - 地図は、頁が `imageryLayer` を足すまで青い球だけ。太陽・月のほかの星は出さない。
-- まだ描かない物（1 度だけ警告して、先へ進む）：粒子と雲・仕上げの効果（post process）・平面や 2 つ以上の多角形での切り抜き・分類・3D Tiles の独自の shader。`sampleHeight` は 3D Tiles には当たらない。
+- 粒（`ParticleSystem`）は、動きを Cesium が計算し、V3 は字と同じ画面に描く（`cesium/sparks.ts`）。山や建物の後ろでも隠れない。
+- 立体の雲（`CloudCollection`）：CesiumJS と同じ式で描く（`cesium/clouds.ts`。初めて使う時に読む）。模型の後ろでは隠れるが、地形の後ろでは隠れない。
+- 仕上げの段（`scene.postProcessStages`）：にじみ・被写界深度・縁取り・レンズフレア・白黒・明るさ・暗視を、V2 と同じ式で掛ける（`cesium/stages.ts`）。字と印には掛からない。FXAA は、V3 が 4 倍の標本で縁を均しているので掛けない。
+- まだ描かない物（1 度だけ警告して、先へ進む）：GLSL で書いた仕上げの段と環境遮蔽・色を替えた模型の切り抜き・分類・3D Tiles の独自の shader。`sampleHeight` は 3D Tiles には当たらない。
 - 公式例での確かめ：`tests/csexamples/`（CI では走らせない）。検定は `node tests/cesium.mjs`。
 
 ## MapLibre 風の口（`maplibre/`・オプション）
