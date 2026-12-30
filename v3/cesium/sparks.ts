@@ -1,4 +1,5 @@
 // Cesium の粒（ParticleSystem）を、地図の上に描く。粒の生まれ方と動きは Cesium が計算し、ここは届いた所・色・大きさで絵を並べるだけ
+import type { Clouds, CloudLayer } from "./clouds.ts";
 import { len, sub } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
 import type { Drawing, Globe } from "../src/globe.ts";
@@ -16,7 +17,7 @@ type Message =
 	| { type: "image"; q: string; image: ImageBitmap | null }
 	| { type: "vis"; q: string; on: boolean }
 	| { type: "remove"; q: string }
-	| { type: "clouds"; q: string }
+	| ({ type: "clouds"; q: string } & CloudLayer)
 	| { type: "clear" };
 interface Batch {
 	on: boolean;
@@ -34,11 +35,11 @@ export class Sparks implements Drawing {
 	/** 描き終えたら知らせる（Cesium の側は、それまで次を送らない） */ onmessage: ((m: { type: string }) => void) | null = null;
 	private batches = new Map<string, Batch>();
 	private globe: Globe;
-	private clouds: () => void;
+	/** 立体の雲。初めて頼まれた時に読む */ private clouds: Promise<Clouds> | null = null;
+	private far: (() => void) | null = null;
 	private off: () => void;
-	constructor(globe: Globe, clouds: () => void) {
+	constructor(globe: Globe) {
 		this.globe = globe;
-		this.clouds = clouds;
 		this.off = globe.addDrawing(this);
 	}
 	private batch(q: string): Batch {
@@ -47,7 +48,8 @@ export class Sparks implements Drawing {
 		return b;
 	}
 	post(m: Message): void {
-		if (m.type === "clouds") return this.clouds();
+		if (m.type === "clouds" || (this.clouds && (m.type === "vis" || m.type === "remove"))) void this.cloudy(m);
+		if (m.type === "clouds") return;
 		if (m.type === "layer") this.batch(m.q).layer = m;
 		else if (m.type === "vis") this.batch(m.q).on = m.on;
 		else if (m.type === "image") {
@@ -61,6 +63,20 @@ export class Sparks implements Drawing {
 		} else this.clear();
 		this.globe.repaint();
 	}
+	private async cloudy(m: Message): Promise<void> {
+		const c = await (this.clouds ??= import("./clouds.ts").then(({ Clouds }) => {
+			const it = new Clouds(this.globe.brush);
+			if (this.gone) it.destroy();
+			else this.far = this.globe.addExtra(it);
+			return it;
+		}));
+		if (this.gone) return;
+		if (m.type === "clouds") c.set(m.q, m);
+		else if (m.type === "vis") c.show(m.q, m.on);
+		else if (m.type === "remove") c.remove(m.q);
+		this.globe.redraw();
+	}
+	private gone = false;
 	/** 絵に色を掛ける。絵が無ければ、四角 */
 	private dye(b: Batch, r: number, g: number, bl: number): CanvasImageSource {
 		const key = dyeOf(r, g, bl);
@@ -116,7 +132,10 @@ export class Sparks implements Drawing {
 		this.batches.clear();
 	}
 	remove(): void {
+		this.gone = true;
 		this.off();
+		this.far?.();
+		void this.clouds?.then((c) => c.destroy());
 		this.clear();
 	}
 }
