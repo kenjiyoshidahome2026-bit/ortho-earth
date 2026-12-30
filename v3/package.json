@@ -2,7 +2,7 @@
 	"name": "ortho-earth-v3",
 	"version": "3.0.0-alpha.0",
 	"private": true,
-	"description": "Ortho Earth v3: a small WebGPU globe that draws EqualTiles.",
+	"description": "Ortho Earth V3: a small WebGPU globe that draws EqualTiles.",
 	"license": "GPL-3.0-or-later",
 	"type": "module",
 	"engines": {
