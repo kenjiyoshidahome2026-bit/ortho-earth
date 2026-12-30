@@ -117,6 +117,31 @@ function value(r: Reader): unknown {
 	});
 	return v;
 }
+/** 極を囲む輪（1 周して 360 度ずれる）を、極まで上がって戻る形に閉じる。GeoPBF の輪は、閉じる点を持たないことが在る */
+function capped(p: Float64Array): Float64Array {
+	const n = p.length,
+		gap = p[0] - p[n - 2];
+	if (n < 6 || Math.abs(gap) <= 180 || Math.abs(gap) > 360) return p;
+	let lat = 0;
+	for (let i = 0; i < n; i += 2) {
+		lat += p[i + 1];
+		if (i && Math.abs(p[i] - p[i - 2]) === 360) return p; // 世界を囲む四角など、360 度の辺を書いてある輪
+	}
+	const end = p[0] - Math.sign(gap) * 360,
+		pole = lat > 0 ? 90 : -90;
+	return Float64Array.of(...p, end, p[1], end, pole, p[0], pole);
+}
+/** 穴を、日付変更線の向こうへ続けた外の輪と同じ周に置く */
+function beside(hole: Float64Array, ring: Float64Array): void {
+	let w = Infinity,
+		e = -Infinity;
+	for (let i = 0; i < ring.length; i += 2) {
+		w = Math.min(w, ring[i]);
+		e = Math.max(e, ring[i]);
+	}
+	const turn = w < -180 || e > 180 ? Math.round(((w + e) / 2 - hole[0]) / 360) * 360 : 0;
+	if (turn) for (let i = 0; i < hole.length; i += 2) hole[i] += turn;
+}
 /** 形 1 つを部品に分けて足す */
 function geometry(r: Reader, scale: number, out: Shape[], props: Shape["props"]): void {
 	let kind = -1,
@@ -141,14 +166,17 @@ function geometry(r: Reader, scale: number, out: Shape[], props: Shape["props"])
 	let at = 0;
 	const parts: Float64Array[] = [],
 		outer = [0];
-	/** 差分は部品ごとに (0, 0) から始まる */
+	const half = 180 * scale;
+	/** 差分は部品ごとに (0, 0) から始まる。180 度を超えて跳ぶ辺は、日付変更線をまたぐ近い方へ続ける（179 → -179 は 181。V2 と同じ）。ちょうど 360 度の辺はそのまま */
 	const take = (n: number): void => {
 		const p = new Float64Array(n * 2);
 		let x = 0,
 			y = 0;
 		if (at + n * 2 > list.length) throw new Error("the GeoPBF has a broken shape");
 		for (let i = 0; i < n; i++) {
-			p[2 * i] = (x += list[at++]) / scale;
+			const d = list[at++],
+				far = i > 0 && kind > 1 && Math.abs(d) > half && Math.abs(d) < 2 * half;
+			p[2 * i] = (x += far ? d - Math.sign(d) * 2 * half : d) / scale;
 			p[2 * i + 1] = (y += list[at++]) / scale;
 		}
 		parts.push(p);
@@ -163,6 +191,13 @@ function geometry(r: Reader, scale: number, out: Shape[], props: Shape["props"])
 		}
 	} else if ((kind === 3 || kind === 4) && s) s.forEach(take);
 	else take(list.length / 2);
+	if (kind > 3)
+		outer.forEach((from, i) => {
+			for (let k = from; k < (outer[i + 1] ?? parts.length); k++) {
+				parts[k] = capped(parts[k]);
+				if (k > from) beside(parts[k], parts[from]);
+			}
+		});
 	out.push({ type: kind < 2 ? 0 : kind < 4 ? 1 : 2, parts, props, ...(kind > 3 ? { outer } : {}) });
 }
 /** 地物 1 つの範囲（欄の印から終わりまで）と形 */

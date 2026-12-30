@@ -8,7 +8,8 @@ import { KINDS } from "../drop/pack.ts";
 import { around } from "../src/clip.ts";
 import { buildGeoPBF, headOf, keysHead, readGeoPBF, writeShape } from "../src/geopbf.ts";
 import { tilePoint } from "../src/math.ts";
-import { STYLES, distance, homes, lookOf, touches } from "../src/overlay.ts";
+import { GeoPBFBase } from "geopbf/pbf-base";
+import { STYLES, distance, homes, items, lookOf, placer, touches } from "../src/overlay.ts";
 
 const ring = (lon, lat, r, n = 240) =>
 	new Float64Array(
@@ -198,4 +199,54 @@ test("範囲に寄る視点と、開ける名前", () => {
 	for (const n of ["a.GeoJSON", "b.zip", "c.kml", "d.geojson.gz", "e.geopbf", "f.glb", "g.las", "h.copc.laz"])
 		assert.ok(KINDS.test(n), n);
 	for (const n of ["a.heic", "b.e57"]) assert.ok(!KINDS.test(n), n);
+});
+/** 編集を終えた時と同じ、日付変更線で切らない GeoPBF */
+const uncut = async (type, coordinates) =>
+	readGeoPBF(
+		new Uint8Array(
+			(
+				await new GeoPBFBase({ name: "t", cut: false }).set({
+					type: "FeatureCollection",
+					features: [{ type: "Feature", properties: {}, geometry: { type, coordinates } }],
+				})
+			).arrayBuffer,
+		),
+	)[0];
+const box = (w, s, e, n) => [
+	[w, s],
+	[e, s],
+	[e, n],
+	[w, n],
+	[w, s],
+];
+test("日付変更線をまたぐ形は、切っていなくても近い方へつながる（地球を反対に回らない）", async () => {
+	const face = await uncut("Polygon", [box(170, -8, -165, 5), box(-178, -3, -172, 2)]),
+		far = (lon, lat) => distance(face, lon, lat);
+	for (const lon of [172, 179.9, -179.9, -167]) assert.equal(far(lon, 0), 0, `inside at ${lon}`);
+	assert.ok(far(-175, 0) > 1e5, "the hole");
+	for (const lon of [0, 100, -100, 160]) assert.ok(far(lon, 0) > 1e5, `outside at ${lon}`);
+	const line = await uncut("LineString", [
+		[-170, 10],
+		[175, 10],
+		[-175, 20],
+	]);
+	assert.deepEqual([...line.parts[0]], [-170, 10, -185, 10, -175, 20]);
+	const { bounds } = pack(buildGeoPBF(new Uint8Array(0), writeShape(face)), "a");
+	assert.deepEqual(bounds, [170, -8, 195, 5]);
+	const l = items([face], {})[0],
+		on = (lon) => placer(3, lonLatToNest(lon, 0, 3))(l) !== null;
+	assert.ok(on(171) && on(-166));
+	for (const lon of [0, 100, -100]) assert.ok(!on(lon), `no band at ${lon}`);
+});
+test("極を囲む形は極まで塗り、世界を囲む四角はそのまま", async () => {
+	const [cap] = readGeoPBF(
+		buildGeoPBF(new Uint8Array(0), writeShape({ type: 2, parts: [Float64Array.of(0, 70, 90, 75, 170, 70, -90, 75)] })),
+	);
+	for (const lon of [-170, -45, 45, 179]) {
+		assert.equal(distance(cap, lon, 85), 0, `${lon}`);
+		assert.ok(distance(cap, lon, 50) > 1e5);
+	}
+	const world = await uncut("Polygon", [box(-180, -60, 180, 60)]);
+	assert.equal(world.parts[0].length, 8);
+	assert.equal(distance(world, 20, 0), 0);
 });
