@@ -279,6 +279,7 @@ V2 の頁（`apps/`）を V3 へ移した物。`<名前>.html` を `v3/` の直�
 | `/v3/choju` | `/choju/` | 鳥獣の捕獲記録（日本語だけ。どの一覧にも載せない）。獣種か大分類の色・利用区分と捕獲日の絞り込み・市区町村へ飛ぶ（`?m=<コード>`）・鳥獣保護区。台帳は v2 と同じ ortho-data から |
 | `/v3/kawazu` | `/kawazu/` | 河津七滝ループ橋。点群の円盤（kind `surfels`・Hugging Face の束・`?data=` で差し替え）と、測って組んだ模型の切り替え・樹木の入り切り・一周。模型は `apps/kawazu/public` の物を組み込む |
 | `/v3/fireworks` | `/fireworks/` | 隅田川の花火。実寸の玉（3〜40 号）を種類と色で打ち上げる・連発・Space キー。粒は頁の層（`addExtra`）が描き、建物の後ろに隠れる。言葉は `node tools/make-words.mjs fireworks fireworks Stop Clear` |
+| `/v3/hex` | `/globe/hex/` | 世界の人口（Kontur）を H3 の六角形の柱で。寄ると段 3→6 と細かくなり、柱の高さ・下限の密度・五角形 12 個の印。CSV・GeoJSON・GeoPBF などを落とすと、H3・S2・Geohash・Quadkey・経緯度の升で数えて柱にする。`?data=` で束の置き場。束の読みは worker（`pages/hex/population.ts`）。言葉は `node tools/make-words.mjs hex hex "Loading…"` |
 
 ## Cesium の口（`cesium/`・オプション）
 

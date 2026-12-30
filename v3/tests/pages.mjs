@@ -5,6 +5,8 @@ import { chromium } from "playwright";
 import { createServer } from "vite";
 import { buildGeoPBF, keysHead, writeShape } from "../src/geopbf.ts";
 import { surfelBundle } from "./make-surfels.mjs";
+import { hexFile } from "./make-hexes.mjs";
+import { gridDisk, latLngToCell } from "h3-js";
 
 const root = new URL("..", import.meta.url).pathname,
 	asked = process.argv.slice(2);
@@ -421,6 +423,40 @@ await step(
 				headers: { "access-control-allow-origin": "*", "content-range": `bytes ${a}-${end}/${face.length}` },
 			});
 		});
+	},
+);
+// 人口の六角形：柱が立ち、指すと数字が出る。落とした CSV の点は、升ごとに数える
+await step(
+	"hex",
+	"&data=/people/#4/36/138",
+	async (page) => {
+		assert.match(await page.locator("#panel").innerText(), /19,000 people · 19 hexagons/);
+		const spot = await page.evaluate(async () => {
+			await globe.snapshot({ wait: 30000 });
+			return globe.project([138, 36]);
+		});
+		await page.mouse.move(spot[0] + 3, spot[1]);
+		await page.waitForFunction(() => /7,000 people/.test(document.querySelector("#tip").innerText));
+		await page.locator("summary").click();
+		await page.locator("input[type=file]").setInputFiles({
+			name: "shops.csv",
+			mimeType: "text/csv",
+			buffer: Buffer.from("name,lat,lon,sales\na,36,138,5\nb,36.01,138.01,7\nc,-10,20,100\n"),
+		});
+		await page.waitForFunction(() => hex.mine.layer?.n === 2);
+		assert.match(await page.locator("#panel").innerText(), /3 points from shops.csv/);
+		assert.equal(await page.evaluate(() => hex.people.layer), null, "the people step aside");
+		await page.getByLabel("Weight").selectOption("sales");
+		await page.waitForFunction(() => [...hex.mine.layer.cells.values()].some((c) => c.sum === 12));
+		await page.getByLabel("Grid").selectOption("quadkey");
+		await page.waitForFunction(() => hex.mine.layer.kind === "quadkey");
+		await page.getByRole("button", { name: "Remove the points" }).click();
+		await page.waitForFunction(() => !hex.mine.layer && hex.people.layer);
+	},
+	async (page) => {
+		const cells = gridDisk(latLngToCell(36, 138, 4), 2).map((c) => [c, 1000]);
+		await page.route("**/people/r4.h3p.gz", (r) => r.fulfill({ body: Buffer.from(hexFile(cells)) }));
+		await page.route("**/people/r6/index.json", (r) => r.fulfill({ json: {} }));
 	},
 );
 // 花火：粒は、建物の屋根の下では見えず、上では見える
