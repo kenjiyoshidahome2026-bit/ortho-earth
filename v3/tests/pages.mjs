@@ -255,6 +255,82 @@ await step(
 		);
 	},
 );
+// 温泉：台帳は小さい作り物で
+await step(
+	"onsen",
+	"#10/36.6/138.6",
+	async (page) => {
+		const text = (sel) => page.locator(sel).innerText(),
+			label = (name) => page.locator("#panel label", { hasText: name });
+		assert.match(await text("#panel"), /Chloride spring\s+1[\s\S]*Sulfur spring\s+1/);
+		const near = async (name, at) => (await colors(page, name, [at]))[0];
+		let [r, g, b] = await near("onsen", [138.6, 36.62]);
+		assert.ok(r > 190 && g > 150 && b < 90, `a sulfur spring is yellow: ${[r, g, b]}`);
+		await label("Sulfur spring").click();
+		[r, g, b] = await near("onsen-off", [138.6, 36.62]);
+		assert.ok(b > 90, `it goes away with its type: ${[r, g, b]}`);
+		await label("Sulfur spring").click();
+		assert.match(await hover(page, [138.6, 36.62]), /Kusatsu Onsen Gunma[\s\S]*Sulfur spring[\s\S]*52 °C/);
+		const [x, y] = await page.evaluate(() => globe.project([138.6, 36.62]));
+		await page.mouse.click(x, y);
+		await page.waitForFunction(() => /o=a/.test(location.search));
+		assert.match(await text(".detail"), /Kusatsu Onsen[\s\S]*Natural flow[\s\S]*about 2 km[\s\S]*An Inn/);
+		await page.getByRole("button", { name: "List", exact: true }).click();
+		await page.locator("#panel input[type=search]").fill("nowhere");
+		assert.deepEqual(await page.locator(".onsen ol li span").allInnerTexts(), ["Nowhere Onsen"], "search by name");
+		await page.getByRole("button", { name: "Modern" }).click();
+		await page.locator("#banzuke [data-id]").first().waitFor();
+		assert.equal(await page.locator("#banzuke [data-id]").count(), 1, "the sheet knows the springs of the ledger");
+		await page.keyboard.press("Escape");
+		assert.ok(await page.locator("#banzuke").isHidden(), "Esc closes the sheet first");
+	},
+	async (page) => {
+		const items = [
+			{
+				id: "a",
+				k: "o",
+				n: "草津温泉",
+				r: "くさつおんせん",
+				en: "Kusatsu Onsen",
+				p: 10,
+				c: [138.6, 36.62],
+				a: 0,
+				qc: [8],
+				t: 52,
+				x: [{ n: "草津", dp: -1, fl: 32300 }],
+				s: { c: [138.62, 36.63], d: 2000, k: "遠隔" },
+				h: [0],
+				f: 0,
+			},
+			{ id: "b", k: "o", n: "無名温泉", en: "Nowhere Onsen", p: 10, c: [138.5, 36.55], a: 3000, e: "addr", qc: [1] },
+			{
+				id: "c",
+				k: "g",
+				n: "作り物温泉郷",
+				en: "Made-up District",
+				p: 10,
+				c: [138.7, 36.5],
+				a: 0,
+				poly: [
+					[138.6, 36.4],
+					[138.8, 36.4],
+					[138.8, 36.6],
+					[138.6, 36.4],
+				],
+			},
+		];
+		await page.context().route(/ortho-data\/japan\/onsen\.json/, (r) =>
+			r.fulfill({
+				json: {
+					items,
+					inns: [{ n: "An Inn", c: [138.6, 36.63], o: "a", u: "https://inn.test/" }],
+					prefNames: { 10: { ja: "群馬県", en: "Gunma" } },
+				},
+				headers: { "access-control-allow-origin": "*" },
+			}),
+		);
+	},
+);
 await browser.close();
 await dev.close();
 process.exit(failed ? 1 : 0);
