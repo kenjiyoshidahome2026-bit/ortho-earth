@@ -473,12 +473,13 @@ const SCRIPT: Record<string, (ms: Mora[]) => string> = {
 	bn: (ms) => indic(ms, true),
 	th: thai,
 };
-export const transliterates = (lang: string) => lang in SCRIPT;
+export const transliterates = (lang: string) => Object.hasOwn(SCRIPT, lang);
 
 // よみ → その言語の文字の名前。音写しない言語・よみが無い時は ""
 export function onsenName(lang: string, reading: string | undefined): string {
-	const f = SCRIPT[lang];
-	if (!f || !reading) return "";
+	// lang は URL から来る＝表に在る言語だけ
+	const f = Object.hasOwn(SCRIPT, lang) ? SCRIPT[lang] : null;
+	if (typeof f !== "function" || !reading) return "";
 	const m = reading.match(/^(.*?)(おんせん|こうせん)(きょう|ぐん|ごう)?$/);
 	const words = m ? [m[1], m[2] + (m[3] || "")] : [reading];
 	return words

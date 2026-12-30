@@ -17,6 +17,14 @@ for (const f of readdirSync(at(dir))) {
 	const none = Object.keys(words[l]).filter((k) => !words[l][k]);
 	if (none.length) console.warn(l, "no word for", none.join(" / "));
 }
+/** <style> を、残らず外す */
+function bare(svg) {
+	for (let was = ""; was !== svg;) {
+		was = svg;
+		svg = svg.replace(/<style[\s\S]*?<\/style>\s*/g, "");
+	}
+	return svg;
+}
 writeFileSync(at("../public/pages/onsen.json"), JSON.stringify(words));
 for (const [file, era, svg] of [
 	["onsen-modern", "現代", 温泉番付()],
@@ -24,7 +32,7 @@ for (const [file, era, svg] of [
 ])
 	writeFileSync(
 		at(`../public/pages/${file}.svg`),
-		svg.replace(/<style[\s\S]*?<\/style>\s*/, "").replace(/class="hover" name="([^"]*)"/g, (_, n) => {
+		bare(svg).replace(/class="hover" name="([^"]*)"/g, (_, n) => {
 			const r = 番付の比定(era, n);
 			return `class="spa" data-n="${n}"${r ? ` data-r="${r}"` : ""}`;
 		}),
