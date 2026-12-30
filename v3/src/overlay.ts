@@ -12,6 +12,8 @@ import { TEX, jacobian } from "./ground.ts";
 import type { Land } from "./ground.ts";
 import { dot, ecef, frameAt, sub, tilePoint, tileSide } from "./math.ts";
 import type { LonLat } from "./math.ts";
+import { arc } from "./arc.ts";
+import { STYLES } from "./looks.ts";
 import type { Mercator, MercatorReader } from "./mercator.ts";
 import type { SheetReader, Words } from "./sheet.ts";
 import { paintCells, readCells } from "./overview.ts";
@@ -40,6 +42,7 @@ export interface Local {
 	/** 点だけのファイルの、点の数 */ points?: number;
 	/** 押しても選ばない（選ぶのは、上に描く物が受け持つ） */ mute?: boolean;
 	/** 出典（URL で開いた物） */ credit?: string;
+	/** 編集（geoedit）が作った物：編集中と同じ色で、長い辺を大円に沿わせる */ drawn?: boolean;
 	/** 描くために属性か形を替えた時だけ：元のままの GeoPBF（編集で使う） */ whole?: Blob;
 	/** 西・南・東・北 */ bounds: [number, number, number, number];
 	style?: OverlayStyle;
@@ -86,8 +89,6 @@ export interface Item {
 	box: [number, number, number, number];
 }
 
-/** 地物が自分で持つ色（GeoJSON の simplestyle。KML の Style も、geopbf が同じ名前の属性にする）。v2 と同じ名前を読む */
-export const STYLES = ["fill", "fill-opacity", "stroke", "stroke-opacity", "stroke-width", "marker-color"] as const;
 /** 開いたファイルと足した層から読む属性。@i＝足した層の、渡した並びでの番号 */
 export const KEYS: readonly string[] = [...STYLES, "@i"];
 export interface Look {
@@ -166,7 +167,8 @@ export function touches(order: number, npix: number, o: number, n: number, reach
 	const gap = (i: number, j: number) => Math.max(j - (i + 1) * s, i * s - (j + 1));
 	return Math.max(gap(a.ix, b.ix), gap(a.iy, b.iy)) <= reach + PAD * s;
 }
-function cut(p: Float64Array, ring: boolean): Float64Array {
+/** round＝大円に沿わせる。360 度の辺と、極へ上がる辺は、経緯度のまま */
+function cut(p: Float64Array, ring: boolean, round = false): Float64Array {
 	const out: number[] = [],
 		n = p.length / 2;
 	for (let i = 0; i < n; i++) {
@@ -176,6 +178,11 @@ function cut(p: Float64Array, ring: boolean): Float64Array {
 			dx = p[2 * j] - p[2 * i],
 			dy = p[2 * j + 1] - p[2 * i + 1],
 			m = Math.min(1440, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / STEP));
+		if (round && m > 1 && dx && Math.abs(dx) < 180) {
+			for (const [lon, lat] of arc([p[2 * i], p[2 * i + 1]], [p[2 * j], p[2 * j + 1]], m).slice(1, -1))
+				out.push(lon + Math.round((p[2 * i] + dx / 2 - lon) / 360) * 360, lat);
+			continue;
+		}
 		for (let k = 1; k < m; k++) out.push(p[2 * i] + (dx * k) / m, p[2 * i + 1] + (dy * k) / m);
 	}
 	return out.length === p.length ? p : new Float64Array(out);
@@ -224,6 +231,8 @@ const pick = (style: OverlayStyle, order: string[], props: Shape["props"]): { ra
 		rank = style.by === undefined ? -1 : order.indexOf(v);
 	return { rank, color: rank >= 0 ? style.colors![v] : style.color === undefined ? COLOR : style.color };
 };
+/** 編集中の図形の色（geoedit の既定の色） */
+export const DRAWN: Look = { fill: "rgb(120,170,221)", alpha: 0.25, line: "#2b5f8f", lineAlpha: 1, width: 1.5, dot: "#cc4444" };
 /** 属性の色 → 描き方。色の属性が 1 つも無ければ undefined＝既定の見た目 */
 export function lookOf(p: Shape["props"]): Look | undefined {
 	if (!STYLES.some((k) => p[k] !== undefined && p[k] !== null && p[k] !== "")) return undefined;
@@ -284,7 +293,7 @@ export function distance({ type, parts }: Pick<Shape, "type" | "parts">, lon: nu
 	}
 	return best;
 }
-function featureOf(file: Uint8Array, from: number, to: number, shapes: Pick<Shape, "type" | "parts">[]): Feature {
+function featureOf(file: Uint8Array, from: number, to: number, shapes: Pick<Shape, "type" | "parts">[], round = false): Feature {
 	const total = shapes.reduce((n, s) => n + s.parts.reduce((m, p) => m + p.length / 2, 0), 0),
 		every = Math.ceil(total / 4000);
 	return {
@@ -293,7 +302,7 @@ function featureOf(file: Uint8Array, from: number, to: number, shapes: Pick<Shap
 			type,
 			parts: parts.map((p) => {
 				const q = type && every > 1 ? p.filter((_, i) => !((i >> 1) % every) || i >= p.length - 2) : p;
-				return type ? cut(q, type === 2) : q;
+				return type ? cut(q, type === 2, round) : q;
 			}),
 		})),
 	};
@@ -306,6 +315,7 @@ export function nearest(
 	reach: number,
 	by = "",
 	rankOf: (props: Shape["props"]) => number | null = () => 0,
+	round = false,
 ): Feature | null {
 	let best: { type: number; d: number; rank: number; file: Uint8Array; from: number; to: number; shapes: Shape[] } | null = null;
 	for (const file of files)
@@ -313,7 +323,7 @@ export function nearest(
 			const rank = shapes.length ? rankOf(shapes[0].props) : null;
 			if (rank === null) return;
 			for (const s of shapes) {
-				const d = distance(s, lon, lat);
+				const d = distance(round && s.type ? { type: s.type, parts: s.parts.map((p) => cut(p, s.type === 2, true)) } : s, lon, lat);
 				if (
 					d <= reach &&
 					(!best || s.type < best.type || (s.type === best.type && (d < best.d || (d === best.d && rank >= best.rank))))
@@ -323,7 +333,7 @@ export function nearest(
 		});
 	const b = best as { file: Uint8Array; from: number; to: number; shapes: Shape[] } | null;
 	if (!b) return null;
-	return featureOf(b.file, b.from, b.to, b.shapes);
+	return featureOf(b.file, b.from, b.to, b.shapes, round);
 }
 /** 目録の fields で、属性を札に出す形にする */
 export function worded(props: Shape["props"], fields?: Field[]): Pick<Feature, "props" | "title"> {
@@ -344,8 +354,8 @@ function rgbOf(color: string): Cells["rgb"] {
 	const [r, b, c] = g.getImageData(0, 0, 1, 1).data;
 	return [r, b, c];
 }
-/** own＝地物が自分で持つ色で描く */
-export function items(shapes: Shape[], style: OverlayStyle, own = false): Item[] {
+/** own＝地物が自分で持つ色で描く。drawn＝編集が作った物 */
+export function items(shapes: Shape[], style: OverlayStyle, own = false, drawn = false): Item[] {
 	const order = Object.keys(style.colors ?? {}),
 		f = { face: 0, x: 0, y: 0 };
 	return shapes.map(({ type, parts, props }) => {
@@ -353,7 +363,7 @@ export function items(shapes: Shape[], style: OverlayStyle, own = false): Item[]
 		let face = -1,
 			one = true;
 		const box: Item["box"] = [Infinity, Infinity, -Infinity, -Infinity],
-			ll = type ? parts.map((p) => cut(p, type === 2)) : parts;
+			ll = type ? parts.map((p) => cut(p, type === 2, drawn)) : parts;
 		const near = type ? flat(ll) : null;
 		if (near) face = near.face;
 		const xy = ll.map((p) => {
@@ -379,7 +389,7 @@ export function items(shapes: Shape[], style: OverlayStyle, own = false): Item[]
 			face,
 			rank,
 			color,
-			look: own ? lookOf(props) : undefined,
+			look: own ? (lookOf(props) ?? (drawn ? DRAWN : undefined)) : undefined,
 			index: props["@i"] as number | undefined,
 			box,
 		};
@@ -669,7 +679,7 @@ class LocalReader extends Reader {
 		this.steps = [...new Set([...this.at.keys()].filter((k) => k !== "all").map((k) => +k.split("/")[0]))];
 	}
 	private async open(b: Uint8Array): Promise<Item[]> {
-		return items(readGeoPBF(b, this.style.by ? [...KEYS, this.style.by] : KEYS), this.style, true);
+		return items(readGeoPBF(b, this.style.by ? [...KEYS, this.style.by] : KEYS), this.style, true, this.l.drawn);
 	}
 	/** その絵に掛かり得る、寄った時の中身の並び */
 	private keys(order: number, npix: number): string[] {
@@ -808,7 +818,7 @@ class LocalReader extends Reader {
 		else
 			for (const k of ["all", ...this.steps.flatMap((o) => homes(o, lonLatToNest(lon, lat, o), o).map((n) => has(o, n)))])
 				if (this.at.has(k)) files.push(await this.part(k));
-		const f = nearest(files, lon, lat, reach);
+		const f = nearest(files, lon, lat, reach, undefined, undefined, l.drawn);
 		return f && l.fields ? { ...f, ...worded(f.props, l.fields) } : f;
 	}
 }

@@ -595,6 +595,16 @@ function writeGeometry<T extends GeoPBFBase>(self: T, q: Geometry): T {
 		function write1(): void { c = diff(c as Position[]); }
 		function write2(): void { c = (c as Position[][]).map(diff).filter(r => r.length > 0); pbf.writePackedVarint(TAGS.LENGTH, len2()); }
 		function write3(): void { c = (c as Position[][][]).map(t => t.map(diff).filter(r => r.length > 0)).filter(p => p.length > 0); pbf.writePackedVarint(TAGS.LENGTH, len3()); }
+		// 掃除（cleanCoords）は平面の交差で判定する＝切らずに書く環（cut:false）が縫い目を跨ぐと、±360° の跳びが他の辺と交わって見え、頂点を落としていた（2026-12-30）。
+		// 跳び（180° 超・ちょうど 360° は世界を囲む環の辺＝除く）が在れば、経度を続き番号にして掃除し、±180 へ畳んで戻す。跳びの無い環は今までと同じ byte
+		function cleanRing(src: number[][]): number[][] {
+			const turn = 360 * e, jump = (d: number): number => Math.abs(d) > turn / 2 && Math.abs(d) < turn ? -Math.sign(d) * turn : 0;
+			let off = 0, hit = false;
+			const flat = src.map(([x, y], i) => { if (i) { const j = jump(x - src[i - 1][0]); if (j) { off += j; hit = true; } } return [x + off, y]; });
+			if (!hit) return cleanCoords(src);
+			if (off !== 0) return src;   // 1 周ずれる＝極を囲む環（平面では閉じない＝掃除しない）
+			return cleanCoords(flat).map(([x, y]) => { while (x < -turn / 2) x += turn; while (x > turn / 2) x -= turn; return [x, y]; });
+		}
 		function diff(line: Position[]): number[][] {
 			if (!line || !line.length) return [];
 			let sum = [0, 0], src: number[][] = [], p: number[][] = [];
@@ -603,7 +613,7 @@ function writeGeometry<T extends GeoPBFBase>(self: T, q: Geometry): T {
 				if (src.length > 0 && src[src.length - 1][0] === x && src[src.length - 1][1] === y) continue;
 				src.push([x, y]);
 			}
-			if (type > 3 && src.length >= 3) src = cleanCoords(src);
+			if (type > 3 && src.length >= 3) src = cleanRing(src);
 			for (let i = 0; i < src.length; i++) {
 				let t = src[i]; p.push([t[0] - sum[0], t[1] - sum[1]]);
 				sum[0] = t[0]; sum[1] = t[1];

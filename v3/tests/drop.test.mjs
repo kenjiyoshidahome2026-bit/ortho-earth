@@ -9,7 +9,8 @@ import { around } from "../src/clip.ts";
 import { buildGeoPBF, headOf, keysHead, readGeoPBF, writeShape } from "../src/geopbf.ts";
 import { tilePoint } from "../src/math.ts";
 import { GeoPBFBase } from "geopbf/pbf-base";
-import { STYLES, distance, homes, items, lookOf, placer, touches } from "../src/overlay.ts";
+import { STYLES } from "../src/looks.ts";
+import { DRAWN, distance, homes, items, lookOf, nearest, placer, touches } from "../src/overlay.ts";
 
 const ring = (lon, lat, r, n = 240) =>
 	new Float64Array(
@@ -249,4 +250,21 @@ test("極を囲む形は極まで塗り、世界を囲む四角はそのまま",
 	const world = await uncut("Polygon", [box(-180, -60, 180, 60)]);
 	assert.equal(world.parts[0].length, 8);
 	assert.equal(distance(world, 20, 0), 0);
+});
+test("編集が作った物：長い辺は大円に沿い、日付変更線の向こうへも続く。色は編集中と同じで、自分の色が在ればそれ", () => {
+	const s = { type: 2, parts: [Float64Array.of(150, 40, 210, 40, 210, 20, 150, 20)], props: {} },
+		[plain] = items([s], {}, true),
+		[drawn] = items([s], {}, true, true),
+		top = (it) => Math.max(...it.ll[0].filter((_, i) => i % 2));
+	assert.equal(top(plain), 40);
+	assert.ok(top(drawn) > 43 && top(drawn) < 45, String(top(drawn)));
+	const lon = drawn.ll[0].filter((_, i) => !(i % 2));
+	assert.ok(Math.min(...lon) >= 150 - 1e-9 && Math.max(...lon) <= 210 + 1e-9);
+	assert.equal(plain.look, undefined);
+	assert.deepEqual(drawn.look, DRAWN);
+	assert.equal(items([{ ...s, props: { fill: "#0f0" } }], {}, true, true)[0].look.fill, "#0f0");
+	const file = buildGeoPBF(new Uint8Array(0), writeShape(s));
+	assert.equal(nearest([file], 180, 42, 10), null);
+	assert.ok(nearest([file], 180, 42, 10, undefined, undefined, true), "tapped inside the bulge");
+	assert.equal(pack(file, "a", undefined, {}, undefined, true).drawn, true);
 });

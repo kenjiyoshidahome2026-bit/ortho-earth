@@ -3,6 +3,12 @@
 Release notes for the Ortho Earth npm packages. Each release also has a longer article on
 ortho-earth.com and an entry on [GitHub Releases](https://github.com/kenjiyoshidahome2026-bit/ortho-earth/releases).
 
+## geopbf 2.3.0 — 2026-12-30
+
+- **Rings across the date line keep every vertex** when they are written uncut (`cut: false`, as geoedit does for its
+  result and autosave). The clean-up step took the jump from 179 to -179 for a self-intersection and dropped points.
+- **New commands** `equalparquet` and `equalsplit`, and the entry `geopbf/equalparquet`.
+
 ## 2.5.1 — 2026-12-01
 
 **@ortho-earth/globe 2.5.1 · @ortho-earth/core 2.5.1** (also geopbf 2.2.0 and geoedit 0.4.1). Same API as 2.5.0,

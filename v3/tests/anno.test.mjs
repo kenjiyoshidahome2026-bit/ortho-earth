@@ -3,7 +3,7 @@ import test from "node:test";
 import { annotate, bend, isAnno, lookFor, noteOf } from "../drop/anno.ts";
 import { items } from "../src/overlay.ts";
 import { readGeoPBF } from "../src/geopbf.ts";
-import { STYLES } from "../src/overlay.ts";
+import { STYLES } from "../src/looks.ts";
 
 const at = (type, coordinates, properties = {}) => ({ geometry: { type, coordinates }, properties });
 test("only @ keys of geoedit make a file an annotation", () => {

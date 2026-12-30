@@ -2,7 +2,7 @@
 import { angleBetween, slerp, toLL, toVec } from "geopbf/edit/sphere";
 import { smoothRing, unwrapLons } from "geopbf/edit/spline";
 import { buildGeoPBF, keysHead, writeShape } from "../src/geopbf.ts";
-import { STYLES } from "../src/overlay.ts";
+import { STYLES } from "../src/looks.ts";
 import type { Local } from "../src/overlay.ts";
 import { DEF, size, word } from "./note.ts";
 import type { Note } from "./note.ts";

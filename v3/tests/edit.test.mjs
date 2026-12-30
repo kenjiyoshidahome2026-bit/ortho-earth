@@ -27,6 +27,8 @@ test("long edges bend along the great circle, short ones are left alone", () => 
 	assert.ok(l[61] > 53, "goes north of the parallel");
 	assert.deepEqual([...l.slice(-2)], [60, 50]);
 	assert.deepEqual(heldOf(2, [Float64Array.of(1, 2, 3, 5, 0, 4)]).box, [0, 2, 3, 5]);
+	const [r] = heldOf(2, [Float64Array.of(0, 50, 0, 20, 60, 20, 60, 50)]).parts;
+	assert.ok(Math.max(...r.filter((_, i) => i % 2)) > 53, "the edge back to the start bends too");
 });
 test("features keep the order they are written in, holes and empty ones included", async () => {
 	const f = (type, coordinates, n) => ({ type: "Feature", properties: { n }, geometry: { type, coordinates } }),

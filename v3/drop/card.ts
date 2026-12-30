@@ -1,7 +1,7 @@
 // 開いたファイルか重ねるデータの、押した地物の札：名前と属性の一覧。値はどれも外から来た字＝HTML として入れない。注釈の吹き出し（@pop・@tip）だけは、許した札だけを残した HTML で出す。
 import { sanitizeHTML } from "geopbf/sanitize";
 import { make } from "../kit/make.ts";
-import { STYLES } from "../src/overlay.ts";
+import { STYLES } from "../src/looks.ts";
 import type { Globe } from "../src/globe.ts";
 
 const TITLES = ["name", "title", "名称", "名前", "label"],
