@@ -12,7 +12,7 @@ import { GROUND_STRIDE, TEX, gridIndices } from "./ground.ts";
 import type { Ground } from "./ground.ts";
 import { BUILDING_STRIDE, CHUNK, STEPS } from "./buildings.ts";
 import { LINE_STRIDE } from "./lines.ts";
-import { A, D2R, along, clamp, dot, frameAt, smoothstep, sub, toLonLat, unit, wholeZoom } from "./math.ts";
+import { A, D2R, along, clamp, dot, ecef, frameAt, smoothstep, sub, toLonLat, unit, wholeZoom } from "./math.ts";
 import { chartY } from "./chart.ts";
 import type { V3 } from "./math.ts";
 import { MODELS, PLOT, PROP_STRIDE, TOWER, WIRE_STRIDE, models } from "./props.ts";
@@ -49,11 +49,12 @@ import { MODEL_STRIDE } from "./glb.ts";
 import { CUT_FLOATS, cutting } from "./cut.ts";
 import type { CutShape } from "./cut.ts";
 import type { Model } from "./glb.ts";
+import type { Ridge } from "./ridge.ts";
 import { inPatch, sunRows, sunWindow } from "./shadow.ts";
 import type { Patch, SunWindow } from "./shadow.ts";
 import { lineColor, rgb01, roadShown, skinOf } from "./themes.ts";
 import type { Shown, Theme } from "./themes.ts";
-import { BUILDING as TONE, BUILDINGS, LITE, ROADS, SHADOW, TUNNEL } from "./style.ts";
+import { BUILDING as TONE, BUILDINGS, LITE, RIDGE, ROADS, SHADOW, TUNNEL } from "./style.ts";
 import { boreFade } from "./tunnel.ts";
 
 export interface Drawable {
@@ -152,6 +153,7 @@ export interface Scene {
 	/** 最後に重ねる物 */ veil?: Veil;
 	/** 点群 */ specks: Speck[];
 	/** 力の足りない端末（影の絵を小さくする） */ small: boolean;
+	/** 山の影の効き 0〜1 */ ridge: number;
 	/** 力のある端末（影の絵を細かくし、縁を太陽の大きさの分だけやわらかく） */ rich: boolean;
 	/** 低スペックモード（遠くの小さい建物と木を減らす） */ lite: boolean;
 	/** 太陽の光と影の効き 0〜1（0＝影は無く、建物の光は北西から） */ shade: number;
@@ -277,6 +279,9 @@ export class Gpu {
 		drawn: ({ patch: Patch; what: Map<unknown, unknown>; at: number } | null)[];
 	};
 	private useSun: (map: GPUTexture) => void;
+	private useRidge: (map: GPUTexture) => void;
+	private ridgeMap: GPUTexture | null = null;
+	/** 今の山の影（ridge.ts） */ ridge: Ridge | null = null;
 	/** 影の絵が、届いたばかりの物にまだ追い付いていない（もう 1 コマ描く） */
 	stale = false;
 	/** 天体の絵が届いた */
@@ -318,6 +323,7 @@ export class Gpu {
 				{ binding: 4, visibility: 2, texture: { sampleType: "depth", viewDimension: "2d-array" } },
 				{ binding: 5, visibility: 2, sampler: { type: "comparison" } },
 				{ binding: 6, visibility: 2, buffer: {} },
+				{ binding: 7, visibility: 2, texture: { viewDimension: "2d-array" } },
 			],
 		});
 		const picLayout = (this.picLayout = device.createBindGroupLayout({
@@ -740,7 +746,7 @@ export class Gpu {
 				this.mips = { rgba8unorm, rg16float };
 			},
 		);
-		this.frame = device.createBuffer({ size: 528, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+		this.frame = device.createBuffer({ size: 592, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 		const kinds = new Uint32Array(ROADS.length * 2 * 64);
 		ROADS.forEach((_, i) => {
 			kinds[i * 128] = kinds[i * 128 + 64] = i;
@@ -774,6 +780,11 @@ export class Gpu {
 				format: "depth32float",
 				usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
 			});
+		let crest = device.createTexture({ size: [1, 1, 2], format: "rg16float", usage: GPUTextureUsage.TEXTURE_BINDING });
+		this.useRidge = (map) => {
+			crest = map;
+			this.lamps(...lit);
+		};
 		this.useSun = (map) => {
 			shade = map;
 			this.lamps(...lit);
@@ -790,6 +801,7 @@ export class Gpu {
 					{ binding: 4, resource: shade.createView({ dimension: "2d-array" }) },
 					{ binding: 5, resource: compare },
 					{ binding: 6, resource: { buffer: this.cutter } },
+					{ binding: 7, resource: crest.createView({ dimension: "2d-array" }) },
 				],
 			});
 		};
@@ -1329,12 +1341,34 @@ export class Gpu {
 					: new Array<number>(20).fill(0)),
 				...skinOf(s.bare ? null : this.theme, this.contour).slice(0, 27),
 				s.windows,
+				...this.ridgeRows(pos, s.ridge),
 				+(s.ahead && this.depthFormat !== "depth24plus-stencil8"),
 				0,
 				0,
 				0,
 			]),
 		);
+	}
+	setRidge(r: Ridge | null): void {
+		this.ridge = r;
+		if (!r?.any) return;
+		const n = RIDGE.size;
+		if (!this.ridgeMap)
+			this.useRidge(
+				(this.ridgeMap = this.device.createTexture({
+					size: [n, n, 2],
+					format: "rg16float",
+					usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+				})),
+			);
+		this.device.queue.writeTexture({ texture: this.ridgeMap }, r.data, { bytesPerRow: n * 4, rowsPerImage: n }, [n, n, 2]);
+	}
+	private ridgeRows(eye: V3, on: number): number[] {
+		const { ridge: r } = this;
+		if (!r?.any || !on) return new Array<number>(16).fill(0);
+		const d = sub(eye, ecef(r.lon, r.lat)),
+			row = (a: V3, k: number): number[] => [a[0] * k, a[1] * k, a[2] * k, dot(d, a) * k];
+		return [...row(r.x, 1 / r.half), ...row(r.y, 1 / r.half), ...row(r.u, 1), on, 1 / RIDGE.step, r.half, r.fall * RIDGE.soft];
 	}
 	/** 影の絵の範囲を決める。影が無ければ null */
 	private aimSun(eye: Eye, s: Scene): void {
@@ -1730,12 +1764,13 @@ export class Gpu {
 					});
 				});
 		// 影：地面と道の上に 1 度だけ重ねる
-		const sun = this.sun.range;
-		if (sun) {
+		const sun = this.sun.range,
+			crests = s.ridge > 0 && !!this.ridge?.any;
+		if (sun || crests) {
 			p.setPipeline(pipes.shadow);
 			p.setVertexBuffer(1, this.offsets);
 			ground.forEach((g, i) => {
-				if (!inPatch(sun, sun.far ?? sun.near, g.center, s.ground[i].r)) return;
+				if (!crests && !inPatch(sun!, sun!.far ?? sun!.near, g.center, s.ground[i].r)) return;
 				p.setStencilReference(s.ground[i].rank);
 				p.setVertexBuffer(0, g.vertices);
 				cover(i);

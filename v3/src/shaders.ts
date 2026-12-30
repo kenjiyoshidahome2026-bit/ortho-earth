@@ -56,6 +56,10 @@ struct Frame {
 	sunFar: vec4f,       // 手前 → 遠くの 1 枚の倍率と、ずれ（0＝遠くは無い）
 	shade: vec4f,        // x＝0 なら影の絵は無い・yz＝手前と遠くの、影の絵の 1 画素 m・w＝1 なら縁をなめらかに（止まっている時）・2 なら太陽の大きさの分だけやわらかく（力のある端末）
 	skin: array<vec4f, 7>,   // 配色テーマ（themes.ts の skinOf）：0＝陸・w＝1 なら塗り替える／1＝水・w＝等高線の濃さ／2＝緑・w＝夜の暗さ／3＝等高線・w＝陰影の濃さ／4＝高い所・w＝1 m ごとの濃さ／5＝空に掛ける色・w＝寄せ切る高さ m／6＝木に掛ける色・w＝夜の窓明かりの濃さ
+	ridgeX: vec4f,       // 山の影の格子（ridge.ts）：目からの差 → 手前の格子の横（太陽の方。−1〜1）
+	ridgeY: vec4f,       // 同じく縦
+	ridgeU: vec4f,       // 同じく、真ん中の地面に接する面からの高さ（m）
+	ridge: vec4f,        // x＝効き（0＝無い）・y＝手前 → 遠くの格子の倍率・z＝手前の格子の半分の幅（m）・w＝縁をぼかす高さ（m）
 	over: vec4f,         // x＝1 なら、模型と点群を地形の前に出す（地球の裏側だけ隠す）
 };
 @group(0) @binding(0) var<uniform> F: Frame;
@@ -363,8 +367,20 @@ fn sunlit(p: vec3f, n: vec3f) -> f32 {
 	if (edge >= 1.0) { return far; }
 	return mix(cover(q, 0, p, n), far, (edge - 0.95) * 20.0);
 }
+@group(0) @binding(7) var ridgeMap: texture_2d_array<f32>;   // 0＝手前・1＝遠く。x＝影の高さ − 地面・y＝地面（m）
+fn crest(q: vec2f, k: i32, h: f32, soft: f32) -> f32 { let t = textureSampleLevel(ridgeMap, lampSmp, q * 0.5 + 0.5, k, 0.0).xy; return 1.0 - smoothstep(-soft, soft, t.x - max(h - t.y, 0.0)); }
+// 山の影：1＝日なた・0＝影。tall＝地面より高い所かもしれない（建物）
+fn ridge(p: vec3f, tall: bool) -> f32 {
+	if (F.ridge.x <= 0.0) { return 1.0; }
+	let a = vec4f(p, 1.0); let q = vec2f(dot(F.ridgeX, a), dot(F.ridgeY, a)); let edge = max(abs(q.x), abs(q.y)); let r = q * F.ridge.z;
+	let h = select(-1e5, dot(F.ridgeU, a) + dot(r, r) / (2.0 * RADIUS), tall); var s = 1.0;
+	if (edge < 1.0) { s = crest(q, 0, h, F.ridge.w); }
+	if (edge > 0.9) { let t = q * F.ridge.y; let rim = max(abs(t.x), abs(t.y)); s = mix(s, mix(crest(t, 1, h, F.ridge.w / F.ridge.y), 1.0, smoothstep(0.85, 1.0, rim)), smoothstep(0.9, 1.0, edge)); }
+	return mix(1.0, s, F.ridge.x);
+}
+fn lit(p: vec3f, n: vec3f) -> f32 { var s = ridge(p, dot(n, n) > 0.0); if (F.shade.x > 0.0 && s > 0.0) { s = min(s, sunlit(p, n)); } return s; }
 // 建物の面に当たる光。背を向けた面はもともと暗い＝読まない
-fn beam(p: vec3f, n: vec3f) -> f32 { let d = max(dot(n, F.sun.xyz), 0.0); if (F.shade.x <= 0.0 || d <= 0.0) { return d; } return d * sunlit(p, n); }
+fn beam(p: vec3f, n: vec3f) -> f32 { let d = max(dot(n, F.sun.xyz), 0.0); if (d <= 0.0) { return d; } return d * lit(p, n); }
 `;
 /** 地面の影：地面と道を描き終えた上に、地面の網をもう 1 度、影の色で重ねる＝道の描き方は影を知らず、読むのも 1 画素に 1 度で済む */
 export const GROUND_SHADOW =
@@ -375,7 +391,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f };
 @vertex fn vs(@location(0) a: vec3f, @location(2) offset: vec4f) -> V { let p = a + offset.xyz; var pos = F.clip * vec4f(p, 1.0); pos.z *= 1.00002; return V(pos, p); }
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	let clear = 1.0 - F.tone.w * smoothstep(0.25, 1.0, length(v.p) / F.fwd.w);   // 霞の中では薄い
-	return vec4f(mix(vec3f(1.0), mix(shadeTone(height(v.p)), vec3f(1.0), sunlit(v.p, vec3f(0.0))), clear), 1.0);   // 描いてある色に掛ける
+	return vec4f(mix(vec3f(1.0), mix(shadeTone(height(v.p)), vec3f(1.0), lit(v.p, vec3f(0.0))), clear), 1.0);   // 描いてある色に掛ける
 }
 `;
 /** 建物の伸び（描く時と影で同じ）。grown＝届いてからの伸び 0〜1 */
