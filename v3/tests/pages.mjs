@@ -1,4 +1,5 @@
 // V3 の頁（pages/）：それぞれを開き、描けた事と、操作に答える事を見る。node tests/pages.mjs [名前…]
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
@@ -701,6 +702,140 @@ await step(
 		const cells = gridDisk(latLngToCell(36, 138, 4), 2).map((c) => [c, 1000]);
 		await page.route("**/people/r4.h3p.gz", (r) => r.fulfill({ body: Buffer.from(hexFile(cells)) }));
 		await page.route("**/people/r6/index.json", (r) => r.fulfill({ json: {} }));
+	},
+);
+// 点群：区画を押すと図郭が並び、図郭を押すと点群が出て、もう一度押すと外れる。置き場は作り物
+await step(
+	"pointcloud",
+	"#13/34.985/138.385",
+	async (page) => {
+		await page.waitForFunction(() => /1 blocks/.test(document.querySelector("#panel").innerText));
+		const at = await page.evaluate(() => globe.project([138.375, 34.99]));
+		await page.mouse.click(at[0], at[1]);
+		const sheet = page.locator(".sheets button", { hasText: "ND7704" });
+		await sheet.waitFor();
+		assert.equal(await page.locator(".sheets button").count(), 2);
+		assert.match(await page.locator(".sheets .big").innerText(), /ND7705/);
+		await sheet.click();
+		await page.waitForFunction(() => [...cloudPage.opened.values()][0]?.cloud?.info.count > 0);
+		assert.equal(await sheet.getAttribute("aria-pressed"), "true");
+		await sheet.click();
+		assert.deepEqual(await page.evaluate(() => cloudPage.opened.size), 0);
+		assert.equal(await sheet.getAttribute("aria-pressed"), "false");
+	},
+	async (page) => {
+		const dir = "2021/LP/Original/08/ND/",
+			cloud = readFileSync(new URL("../../packages/globe/tests/fixtures/copc/ellipsoid.copc.laz", import.meta.url)),
+			list = (inner) => `<ListBucketResult><IsTruncated>false</IsTruncated>${inner}</ListBucketResult>`,
+			file = (code, size) => `<Contents><Key>${dir}77/08${code}.zip</Key><Size>${size}</Size></Contents>`;
+		await page.route("https://virtual-shizuoka.s3.ap-northeast-1.amazonaws.com/**", (r) => {
+			const p = new URL(r.request().url()).searchParams.get("prefix");
+			return r.fulfill({
+				contentType: "application/xml",
+				body: list(
+					p === `${dir}77/`
+						? file("ND7704", 9e6) + file("ND7705", 9e8)
+						: `<CommonPrefixes><Prefix>${p === dir ? `${dir}77/` : dir}</Prefix></CommonPrefixes>`,
+				),
+			});
+		});
+		await page.route("https://huggingface.co/**", (r) => {
+			const u = r.request().url();
+			if (u.endsWith("index.json"))
+				return r.fulfill({ json: { version: 1, sets: { "2021/LP/Original": { "08ND7704": cloud.length } } } });
+			if (!u.endsWith("08ND7704.copc.laz")) return r.fulfill({ status: 206, body: Buffer.alloc(200) }); // 広域表示は無し
+			const m = /bytes=(\d+)-(\d*)/.exec(r.request().headers().range ?? "");
+			if (!m) return r.fulfill({ body: cloud });
+			const to = Math.min(m[2] ? +m[2] : Infinity, cloud.length - 1);
+			return r.fulfill({
+				status: 206,
+				headers: { "content-range": `bytes ${m[1]}-${to}/${cloud.length}` },
+				body: cloud.subarray(+m[1], to + 1),
+			});
+		});
+	},
+);
+// 国勢調査：町丁目・避難場所・区域の絵は外に在るので、小さい作り物で答える
+await step(
+	"census",
+	"",
+	async (page) => {
+		const panel = page.locator("#panel"),
+			button = (name) => page.getByRole("button", { name, exact: true });
+		assert.match(await panel.innerText(), /126,146,099/, "the population of Japan");
+		await button("人口").click();
+		await button("都道府県").click();
+		const [tokyo, tottori] = await colors(page, "census", [
+			[139.3, 35.7],
+			[133.85, 35.42],
+		]);
+		assert.ok(tokyo[2] - tokyo[0] > 30 && tokyo[0] < tottori[0] - 60, `more people, darker: ${tokyo} / ${tottori}`);
+		await page.locator(".cs-drill-chip", { hasText: "神奈川" }).click();
+		await page.locator(".cs-drill-chip", { hasText: "横浜市" }).click();
+		await page.locator(".cs-drill-chip", { hasText: "港北区" }).click();
+		assert.ok(await page.evaluate(() => ready()), "its towns are read");
+		assert.match(page.url(), /area=14109/);
+		assert.match(await panel.innerText(), /358,530/);
+		await page.waitForFunction(() => /A ward/.test(document.querySelector("#panel").innerText));
+		await button("避難場所").click();
+		await page.waitForFunction(() => /避難場所 1 か所/.test(document.querySelector("#panel").innerText));
+		await button("洪水（想定最大）").click();
+		assert.equal(await button("洪水（想定最大）").getAttribute("aria-pressed"), "true");
+		await page.evaluate(() => globe.jumpTo({ lon: 139.633, lat: 35.515, zoom: 13 }));
+		const [wet] = await colors(page, "census-ward", [[139.628, 35.51]]);
+		assert.ok(wet[0] > wet[1] + 40, `the flood zone is painted: ${wet}`);
+		assert.match(await hover(page, [139.633, 35.515]), /A school[\s\S]*対応：洪水・土砂災害/);
+		assert.match(await hover(page, [139.628, 35.51]), /One[\s\S]*1,234/);
+		await page.locator(".cs-crumb", { hasText: "全国" }).click();
+		assert.equal(await button("洪水（想定最大）").count(), 0, "the layers of the ward are gone");
+		assert.ok(await page.evaluate(() => !globe.mercator));
+	},
+	async (page) => {
+		const town = {
+				type: "Feature",
+				properties: { KEY_CODE: "14109001001", S_NAME: "One", JINKO: 1234, SETAI: 600, AREA: 1e6 },
+				geometry: {
+					type: "Polygon",
+					coordinates: [
+						[
+							[139.62, 35.5],
+							[139.65, 35.5],
+							[139.65, 35.53],
+							[139.62, 35.53],
+							[139.62, 35.5],
+						],
+					],
+				},
+			},
+			tile = await page.evaluate(() => {
+				const c = document.createElement("canvas");
+				c.width = c.height = 256;
+				const g = c.getContext("2d");
+				g.fillStyle = "#ff3030";
+				g.fillRect(0, 0, 256, 256);
+				return c.toDataURL().split(",")[1];
+			});
+		await page.route("https://api.ortho-earth.com/bucket/**", (r) => {
+			const u = r.request().url();
+			return r.fulfill(
+				/estat\/2020/.test(u)
+					? { body: JSON.stringify(town) + "\n" }
+					: /hinan\/14/.test(u)
+						? {
+								json: [
+									[139.633, 35.515, "A school", "1 Street", 3],
+									[139.5, 35.2, "Another town", "", 1],
+								],
+							}
+						: { json: {} },
+			);
+		});
+		await page.route("https://disaportaldata.gsi.go.jp/**", (r) =>
+			r.fulfill({ contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: Buffer.from(tile, "base64") }),
+		);
+		await page.route(/wikipedia\.org/, (r) =>
+			r.fulfill({ json: { extract: "A ward." }, headers: { "access-control-allow-origin": "*" } }),
+		);
 	},
 );
 // 花火：粒は、建物の屋根の下では見えず、上では見える

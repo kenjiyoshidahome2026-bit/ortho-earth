@@ -34,7 +34,7 @@ onmessage = async ({ data: { url, by, keep } }: MessageEvent<{ url: string; by: 
 	try {
 		const r = await fetch(url, { credentials: "omit" });
 		if (!r.ok) throw new Error(`HTTP ${r.status}`);
-		const b = /\.geojson$/.test(url)
+		const b = /\.geojson$/.test(url) /* blob: の URL には、頁が後ろに #.geojson を付ける */
 			? fromJSON(await r.text())
 			: ((await gunzip(new Uint8Array(await r.arrayBuffer()))) as Uint8Array<ArrayBuffer>);
 		const shapes: Shape[] | undefined = keep ? readGeoPBF(b) : undefined;

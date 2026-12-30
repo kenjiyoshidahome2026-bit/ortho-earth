@@ -1,0 +1,559 @@
+/* 国勢調査の頁。盤の中（cs-…）は v2 の apps/census2020/styles/_census.scss と同じ形で、色は page.css の変数 */
+#panel.rich.census {
+	width: 400px;
+}
+#panel.census h2 {
+	font-size: 18px;
+}
+#panel.census .layers h2 {
+	font-size: 12px;
+}
+#panel.census h3 {
+	margin: 0 0 8px;
+}
+#panel.census .key {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 1px 10px;
+	font-size: 11px;
+}
+#panel.census .key i {
+	display: inline-block;
+	width: 14px;
+	height: 10px;
+	margin-inline-end: 6px;
+	border-radius: 2px;
+}
+#panel.census .tabs {
+	flex-wrap: wrap;
+}
+#panel.census .tabs button {
+	flex: 0 1 auto;
+	font-size: 12px;
+}
+#panel.census .layers {
+	margin: 8px 0 0;
+}
+#panel.census .wiki {
+	margin: 10px 0 0;
+	padding: 8px 10px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--field);
+}
+#panel.census .wiki p {
+	margin: 4px 0 0;
+	line-height: 1.7;
+}
+.pop-chg {
+	font-weight: 600;
+}
+.pop-chg.pos {
+	color: #4c8;
+}
+.pop-chg.neg {
+	color: #f86;
+}
+@media (max-width: 640px) {
+	#panel.rich.census {
+		width: auto;
+	}
+}
+#panel .census-detail {
+	padding: 8px 12px 24px;
+	overflow-y: auto;
+}
+#panel .census-detail .cs-svg-wrap h3 {
+	margin-bottom: 6px;
+}
+#panel .census-detail .cs-svg-wrap svg {
+	width: 100%;
+	max-width: 300px;
+	height: auto;
+	display: block;
+	border-radius: 4px;
+}
+#panel .census-detail .cs-pyramid-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 16px;
+	margin-top: 8px;
+	font-size: 10px;
+	color: var(--dim);
+}
+#panel .census-detail .cs-pyramid-legend .cs-pl-item {
+	display: flex;
+	align-items: center;
+	gap: 3px;
+}
+#panel .census-detail .cs-pyramid-legend .cs-pl-sw {
+	display: inline-block;
+	width: 10px;
+	height: 8px;
+	border-radius: 1px;
+}
+#panel .census-detail .cs-pyramid-legend .cs-pl-ref {
+	gap: 5px;
+}
+#panel .census-detail .cs-pyramid-legend .cs-pl-line {
+	display: inline-block;
+	width: 16px;
+	border-top: 2px solid #8f0;
+}
+#panel .census-detail .cs-section {
+	margin-bottom: 20px;
+}
+#panel .census-detail .cs-section h3 {
+	font-size: 13px;
+	color: #4b90ff;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+	padding-bottom: 4px;
+	margin-bottom: 8px;
+}
+#panel .census-detail .cs-section h3 .cs-year {
+	font-size: 11px;
+	color: var(--dim);
+	font-weight: 400;
+	margin-left: 6px;
+}
+#panel .census-detail .cs-kv-grid {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 4px 12px;
+}
+#panel .census-detail .cs-kv {
+	display: flex;
+	justify-content: space-between;
+	font-size: 12px;
+	padding: 2px 0;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+#panel .census-detail .cs-kv .cs-k {
+	color: var(--dim);
+}
+#panel .census-detail .cs-kv .cs-v {
+	color: var(--ink);
+	font-family: ui-monospace, Menlo, monospace;
+}
+#panel .census-detail .cs-bar-chart {
+	margin-top: 4px;
+}
+#panel .census-detail .cs-bar-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-bottom: 3px;
+	font-size: 11px;
+}
+#panel .census-detail .cs-bar-row .cs-bar-label {
+	width: 120px;
+	flex-shrink: 0;
+	color: var(--dim);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+#panel .census-detail .cs-bar-row .cs-bar-wrap {
+	flex: 1;
+	background: rgba(255, 255, 255, 0.06);
+	border-radius: 2px;
+	height: 10px;
+	overflow: hidden;
+}
+#panel .census-detail .cs-bar-row .cs-bar {
+	height: 100%;
+	border-radius: 2px;
+	min-width: 2px;
+}
+#panel .census-detail .cs-bar-row .cs-bar-val {
+	width: 60px;
+	text-align: right;
+	color: var(--ink);
+	font-family: ui-monospace, Menlo, monospace;
+}
+#panel .census-detail .cs-bar-row .cs-bar-pct {
+	width: 40px;
+	text-align: right;
+	color: var(--dim);
+}
+#panel .census-detail .cs-note {
+	font-size: 11px;
+	color: var(--dim);
+	margin-top: 4px;
+}
+#panel .census-detail .cs-hist .cs-hist-list {
+	list-style: none;
+	font-size: 12px;
+	line-height: 1.65;
+	color: var(--ink);
+	max-width: 520px;
+}
+#panel .census-detail .cs-hist .cs-hist-list li {
+	padding: 5px 0;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+#panel .census-detail .cs-hist .cs-hist-list .cs-hist-date {
+	font-family: ui-monospace, Menlo, monospace;
+	font-size: 11px;
+	color: #4b90ff;
+	margin-right: 6px;
+}
+#panel .census-detail.cs-drill-wrap,
+#panel .census-detail .cs-drill-wrap {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+#panel .census-detail.cs-drill-wrap {
+	padding: 0;
+}
+#panel .census-detail .cs-drill-head {
+	padding: 10px 14px 8px;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+#panel .census-detail .cs-drill-display {
+	padding: 12px 14px 24px;
+}
+#panel .census-detail .cs-drill-display .cs-svg-wrap {
+	max-width: 360px;
+	margin: 10px 0 0;
+}
+#panel .census-detail .cs-drill-display .cs-svg-wrap svg {
+	max-width: 360px;
+}
+#panel .census-detail .cs-drill-display .cs-kv-grid {
+	grid-auto-flow: column;
+	grid-template-rows: repeat(3, auto);
+	column-gap: 28px;
+	max-width: 500px;
+	margin-bottom: 16px;
+}
+#panel .census-detail .cs-drill-title-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+#panel .census-detail .cs-drill-title-row h2 {
+	margin: 0;
+}
+#panel .census-detail .cs-drill-title-row h2 rt {
+	font-size: 0.42em;
+	color: var(--dim);
+	font-weight: 400;
+	letter-spacing: 0.02em;
+}
+#panel .census-detail .cs-drill-title-row h2 .cs-gun {
+	font-size: 0.62em;
+	color: var(--dim);
+	font-weight: 400;
+	margin-right: 2px;
+}
+#panel .census-detail .cs-drill-title-row h2 .cs-shicho {
+	font-size: 0.5em;
+	color: var(--dim);
+	font-weight: 400;
+}
+#panel .census-detail .cs-sa-code {
+	font-family: ui-monospace, Menlo, monospace;
+	font-size: 12px;
+	color: var(--dim);
+	margin-bottom: 8px;
+}
+#panel .census-detail .cs-zip {
+	font-family: ui-monospace, Menlo, monospace;
+	color: #e0b050;
+	white-space: nowrap;
+}
+#panel .census-detail .cs-zip .cs-zip-note {
+	margin-left: 4px;
+	padding: 0 4px;
+	border-radius: 6px;
+	background: rgba(255, 255, 255, 0.08);
+	color: var(--dim);
+	font-size: 0.82em;
+}
+#panel .census-detail .cs-zip.cs-zip-approx {
+	color: #b79a5a;
+}
+#panel .census-detail .cs-sa-ziprow {
+	display: block;
+	margin-top: 1px;
+	font-size: 10px;
+}
+#panel .census-detail .cs-sa-ziprow .cs-zip {
+	font-size: 10px;
+}
+#panel .census-detail .cs-sa-table tr.has-sub {
+	cursor: pointer;
+}
+#panel .census-detail .cs-sa-table tr.has-sub .cs-sa-chev {
+	color: #4b90ff;
+	font-size: 10px;
+	margin-left: 2px;
+}
+#panel .census-detail .cs-sa-table tr.has-sub:hover {
+	background: rgba(100, 140, 200, 0.12);
+}
+#panel .census-detail .cs-sa-suppressed {
+	font-size: 13px;
+	line-height: 1.7;
+	color: var(--ink);
+	background: rgba(255, 255, 255, 0.04);
+	border-left: 3px solid rgba(200, 150, 90, 0.6);
+	border-radius: 3px;
+	padding: 12px 14px;
+	margin: 4px 0 8px;
+}
+#panel .census-detail .cs-sa-suppressed b {
+	color: #e0b070;
+}
+#panel .census-detail .cs-crumbs {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px;
+	margin-bottom: 8px;
+	font-size: 14px;
+	line-height: 1.5;
+}
+#panel .census-detail .cs-crumb {
+	background: none;
+	border: none;
+	padding: 2px 7px;
+	border-radius: 4px;
+	font-size: 14px;
+	font-family: inherit;
+	color: var(--dim);
+	cursor: pointer;
+	white-space: nowrap;
+	max-width: 14em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+#panel .census-detail .cs-crumb:hover {
+	color: var(--ink);
+	background: rgba(255, 255, 255, 0.08);
+}
+#panel .census-detail .cs-crumb-cur {
+	color: var(--ink);
+	font-weight: 600;
+	cursor: default;
+}
+#panel .census-detail .cs-crumb-cur:hover {
+	background: none;
+}
+#panel .census-detail .cs-crumb-sep {
+	color: var(--dim);
+	font-size: 13px;
+	user-select: none;
+}
+#panel .census-detail .cs-drill-list {
+	padding: 8px 14px 24px;
+}
+#panel .census-detail .cs-notice {
+	font-size: 11px;
+	color: var(--dim);
+	background: rgba(255, 200, 0, 0.06);
+	border: 1px solid rgba(255, 200, 0, 0.25);
+	border-radius: 4px;
+	padding: 6px 10px;
+	margin-bottom: 10px;
+}
+#panel .census-detail .cs-drill-sec-h3 {
+	font-size: 13px;
+	color: #4b90ff;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+	padding-bottom: 4px;
+	margin: 12px 0 8px;
+}
+#panel .census-detail .cs-drill-sec-h3 .cs-year {
+	font-size: 11px;
+	color: var(--dim);
+	font-weight: 400;
+	margin-left: 6px;
+}
+#panel .census-detail .cs-drill-sub {
+	font-size: 10px;
+	color: var(--dim);
+	margin-left: 6px;
+}
+#panel .census-detail .cs-drill-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	padding: 4px 0;
+}
+#panel .census-detail .cs-drill-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	background: rgba(255, 255, 255, 0.06);
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-radius: 3px;
+	padding: 3px 8px;
+	font-size: 12px;
+	color: var(--ink);
+	cursor: pointer;
+	white-space: nowrap;
+}
+#panel .census-detail .cs-drill-chip:hover {
+	background: rgba(100, 140, 200, 0.15);
+	border-color: rgba(100, 140, 200, 0.3);
+}
+#panel .census-detail .cs-drill-chip .pop-chg {
+	font-size: 10px;
+	font-family: ui-monospace, Menlo, monospace;
+}
+#panel .census-detail .cs-chip-sub {
+	font-size: 10px;
+	color: var(--dim);
+	font-family: ui-monospace, Menlo, monospace;
+}
+#panel .census-detail .cs-sa-section .cs-sa-load,
+#panel .census-detail .cs-drill-list .cs-sa-load {
+	background: var(--field);
+	border: 1px solid rgba(255, 255, 255, 0.2);
+	color: var(--ink);
+	padding: 5px 12px;
+	border-radius: 4px;
+	cursor: pointer;
+	font-size: 12px;
+}
+#panel .census-detail .cs-sa-section .cs-sa-load:hover,
+#panel .census-detail .cs-drill-list .cs-sa-load:hover {
+	background: var(--hover);
+}
+#panel .census-detail .cs-sa-section .cs-sa-loading,
+#panel .census-detail .cs-drill-list .cs-sa-loading {
+	font-size: 12px;
+	color: var(--dim);
+}
+#panel .census-detail .cs-sa-section .cs-sa-scroll,
+#panel .census-detail .cs-drill-list .cs-sa-scroll {
+	max-height: 320px;
+	overflow-y: auto;
+	border: 1px solid rgba(255, 255, 255, 0.08);
+	border-radius: 4px;
+}
+#panel .census-detail .cs-sa-section .cs-sa-hdleg,
+#panel .census-detail .cs-drill-list .cs-sa-hdleg {
+	font-size: 10px;
+	font-weight: 400;
+}
+#panel .census-detail .cs-sa-section .cs-sa-hdleg .y,
+#panel .census-detail .cs-drill-list .cs-sa-hdleg .y {
+	color: #5cae8c;
+}
+#panel .census-detail .cs-sa-section .cs-sa-hdleg .w,
+#panel .census-detail .cs-drill-list .cs-sa-hdleg .w {
+	color: #7d9fd6;
+}
+#panel .census-detail .cs-sa-section .cs-sa-hdleg .o,
+#panel .census-detail .cs-drill-list .cs-sa-hdleg .o {
+	color: #c98a5f;
+}
+#panel .census-detail .cs-sa-section .cs-sa-table,
+#panel .census-detail .cs-drill-list .cs-sa-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 12px;
+}
+#panel .census-detail .cs-sa-section .cs-sa-table thead tr th,
+#panel .census-detail .cs-drill-list .cs-sa-table thead tr th {
+	position: sticky;
+	top: 0;
+	background: var(--solid);
+	color: var(--dim);
+	padding: 7px 18px;
+	text-align: left;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+	font-weight: 500;
+	white-space: nowrap;
+}
+#panel .census-detail .cs-sa-section .cs-sa-table thead tr th.cs-sa-pop,
+#panel .census-detail .cs-drill-list .cs-sa-table thead tr th.cs-sa-pop {
+	text-align: right;
+}
+#panel .census-detail .cs-sa-section .cs-sa-table tbody tr,
+#panel .census-detail .cs-drill-list .cs-sa-table tbody tr {
+	cursor: default;
+}
+#panel .census-detail .cs-sa-section .cs-sa-table tbody tr.has-pyr,
+#panel .census-detail .cs-drill-list .cs-sa-table tbody tr.has-pyr {
+	cursor: pointer;
+}
+#panel .census-detail .cs-sa-section .cs-sa-table tbody tr.active,
+#panel .census-detail .cs-drill-list .cs-sa-table tbody tr.active {
+	background: rgba(100, 140, 200, 0.12);
+}
+#panel .census-detail .cs-sa-section .cs-sa-table tbody tr:hover,
+#panel .census-detail .cs-drill-list .cs-sa-table tbody tr:hover {
+	background: rgba(255, 255, 255, 0.04);
+}
+#panel .census-detail .cs-sa-section .cs-sa-table tbody tr.has-pyr:hover,
+#panel .census-detail .cs-drill-list .cs-sa-table tbody tr.has-pyr:hover {
+	background: rgba(100, 140, 200, 0.1);
+}
+#panel .census-detail .cs-sa-section .cs-sa-table tbody tr td,
+#panel .census-detail .cs-drill-list .cs-sa-table tbody tr td {
+	padding: 6px 18px;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+	color: var(--ink);
+	vertical-align: middle;
+}
+#panel .census-detail .cs-sa-section .cs-sa-table .cs-sa-name,
+#panel .census-detail .cs-drill-list .cs-sa-table .cs-sa-name {
+	width: 100%;
+}
+#panel .census-detail .cs-sa-section .cs-sa-table .cs-sa-codecol,
+#panel .census-detail .cs-drill-list .cs-sa-table .cs-sa-codecol {
+	font-family: ui-monospace, Menlo, monospace;
+	color: #7f9bc0;
+	font-size: 10px;
+	white-space: nowrap;
+}
+#panel .census-detail .cs-sa-section .cs-sa-table .cs-sa-pop,
+#panel .census-detail .cs-drill-list .cs-sa-table .cs-sa-pop {
+	font-family: ui-monospace, Menlo, monospace;
+	text-align: right;
+	white-space: nowrap;
+}
+#panel .census-detail .cs-sa-section .cs-sa-table .cs-sa-bar,
+#panel .census-detail .cs-drill-list .cs-sa-table .cs-sa-bar {
+	white-space: nowrap;
+	width: 150px;
+}
+#panel .census-detail .cs-sa-section .cs-sa-pyramid-wrap,
+#panel .census-detail .cs-drill-list .cs-sa-pyramid-wrap {
+	margin-top: 10px;
+	padding: 10px 12px;
+	background: rgba(255, 255, 255, 0.04);
+	border-radius: 6px;
+	border: 1px solid rgba(255, 255, 255, 0.08);
+}
+#panel .census-detail .cs-sa-section .cs-sa-pyramid-wrap .cs-sa-py-name,
+#panel .census-detail .cs-drill-list .cs-sa-pyramid-wrap .cs-sa-py-name {
+	font-size: 12px;
+	color: var(--ink);
+	margin-bottom: 6px;
+	font-weight: 500;
+}
+#panel .census-detail .cs-sa-section .cs-sa-pyramid-wrap .cs-sa-py-name .cs-sa-py-pop,
+#panel .census-detail .cs-drill-list .cs-sa-pyramid-wrap .cs-sa-py-name .cs-sa-py-pop {
+	display: block;
+	font-size: 11px;
+	color: var(--dim);
+	font-weight: 400;
+	font-family: ui-monospace, Menlo, monospace;
+}
+
+/* 盤の幅を使い切る */
+#panel.census .cs-drill-head,
+#panel.census .cs-drill-display,
+#panel.census .cs-drill-list {
+	padding-inline: 0;
+}
+#panel.census .cs-drill-title-row h2 rt {
+	font-size: 10px;
+}

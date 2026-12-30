@@ -1,0 +1,26 @@
+/* 図郭の一覧 */
+.pointcloud .sheets {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
+	gap: 4px;
+	max-height: 30dvh;
+	overflow: auto;
+}
+.pointcloud .sheets button {
+	padding: 3px 5px;
+	text-align: start;
+}
+.pointcloud .sheets small {
+	display: block;
+}
+.pointcloud .sheets .big small {
+	color: #ffb36b;
+}
+#panel.pointcloud select {
+	max-width: 100%;
+	min-width: 0;
+}
+#panel.pointcloud button[aria-pressed="true"] small {
+	color: inherit;
+	opacity: 0.8;
+}

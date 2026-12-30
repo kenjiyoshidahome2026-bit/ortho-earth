@@ -2,7 +2,7 @@
 // 絵のタイルは画素を引き直す。ベクトルタイル（MVT）は経緯度に戻して、重ねるデータと同じ筆（overlay.ts）で描く。
 import { decodeTile, zxyToTileId } from "geopbf/convert";
 import { metersPerPixel } from "./camera.ts";
-import { again, Lru } from "./data.ts";
+import { again, bunched, Lru } from "./data.ts";
 import { pull } from "./pull.ts";
 import { TEX } from "./ground.ts";
 import { clamp, tilePoint, tileSide } from "./math.ts";
@@ -116,6 +116,8 @@ export function directory(b: Uint8Array): Entry[] {
 	});
 	return out;
 }
+/** 隣り合うタイルは 1 本にまとめる（配り手には、頼みの数に上限の在る物が在る）。同じ URL への Range は控えを通さずに並べて取る */
+const net = bunched((u, o) => again(() => fetch(u, o)));
 /** PMTiles（v3）の頭と読み口。要る所だけを Range で（手元の Blob は切り出しで）読む */
 export async function openPMTiles(from: string | Blob): Promise<{
 	type: "image" | "vector" | null;
@@ -128,7 +130,7 @@ export async function openPMTiles(from: string | Blob): Promise<{
 }> {
 	const range = async (at: number, n: number): Promise<Uint8Array> => {
 		if (from instanceof Blob) return new Uint8Array(await from.slice(at, at + n).arrayBuffer());
-		const r = await again(() => fetch(from, { headers: { Range: `bytes=${at}-${at + n - 1}` }, cache: "no-store" }));
+		const r = await net(from, { headers: { Range: `bytes=${at}-${at + n - 1}` }, cache: "no-store" });
 		if (r.status !== 206) {
 			void r.body?.cancel();
 			throw new Error(r.ok ? "the server does not answer range requests" : `HTTP ${r.status}`);
