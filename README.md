@@ -151,7 +151,7 @@ Every page under `apps/*` is a shell over the packages above. The ones that are 
 | [/gishub-jp/](https://www.ortho-earth.com/gishub-jp/) | `apps/gishub-jp` | Japan's open GIS data: view and convert |
 | [/](https://www.ortho-earth.com/) | `apps/www` | Top page, demo cards, the `/maplibre/` gallery and `/docs/` |
 
-`apps/uploader` (bakes data and puts it in the bucket), `apps/account` (per-user file storage Worker), `apps/quakes-mirror` and `apps/sats-mirror` (Workers that mirror the USGS and CelesTrak feeds) are internal.
+`apps/uploader` (bakes data and puts it in the bucket), `apps/account` (per-user file storage Worker), `apps/quakes-mirror` (a Worker that mirrors the USGS feed) and `apps/sats-mirror` (a Worker that redirects the old satellite-data URL) are internal.
 
 ## Development
 

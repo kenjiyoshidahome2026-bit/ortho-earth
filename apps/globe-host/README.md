@@ -8,7 +8,7 @@ The `/globe/` Worker (its Cloudflare name stays `ortho-globe`). It holds no page
 | Page | URL | App | Data |
 |---|---|---|---|
 | Globe ⇄ Equal Earth | `/globe/` (`?start=equal` opens on the Equal Earth side) | [`apps/globe-map`](../globe-map) | bucket `GIS/world/` (rules: `@ortho-earth/core/worldcontent`) |
-| Satellites | `/globe/sats` | [`apps/sats`](../sats) | `/sats/active.csv` (`apps/sats-mirror`), CelesTrak as fallback |
+| Satellites | `/globe/sats` | [`apps/sats`](../sats) | CelesTrak, read by the browser; a daily copy on the `sats-data` branch as fallback |
 | The shortest way is an arc | `/globe/arcs` (`?mode=cmp\|air\|csv` · `?csv=URL`) | [`apps/arcs`](../arcs) | Capitals from the world ledger (`NationDB` + `CityDB`, GitHub Pages `ortho-data/globe/`); airports and routes from OpenFlights (`airports.dat`, `routes.dat`, ODbL, frozen in June 2014) read by the browser from raw.githubusercontent.com and kept in the Cache API; country shapes = NE admin_0 50m (the engine's own geopbf). Arcs, lights and dots are `map.addData` (`arcs` / `trips` / `points`) |
 | Landforms of the World | `/globe/physical` (`?data=URL` swaps the catalogue) | [`apps/physical`](../physical) | GitHub Pages `ortho-data/globe/` (`packages/world` TerrainDB + `ne-physical.geopbf`), Köppen grid, PB2002 plates |
 | National Parks of the United States | `/globe/parks` (`?p=<id>` opens a park, e.g. `?p=yellowstone`) | [`apps/parks-us`](../parks-us) | `ortho-data/us/parks-us.json` + `ortho-data/us/parks-us.geopbf` (NPS boundaries, public domain) + `ortho-data/us/nps-units.geopbf`; names from Wikidata, photos from Wikimedia Commons, Wikipedia read by the browser. Built by `scripts/parks-ledger/` — same shape as `/japan/parks` |

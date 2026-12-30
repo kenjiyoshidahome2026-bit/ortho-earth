@@ -1,5 +1,4 @@
-# 人工衛星の軌道要素（CelesTrak GP・active）の素通しミラー専用 Worker（worker.ts 冒頭が仕様の正本）。
-# 読み手＝ortho-globe の人工衛星ビューア（/globe/sats・同一オリジン /sats/active.csv）。native-bucket とは無関係（本人裁定 2026-09-19）。
+# 旧い読み先 www.ortho-earth.com/sats/active.csv を控えへ送るだけの Worker（worker.ts 冒頭が仕様の正本）。
 # ⚠route は "/sats/*"（スラッシュ付き）＝"sats*" だと www の /sats… で始まる別アセットまで横取りする（japan* と同じ轍）。
 name = "sats-mirror"
 main = "worker.ts"
@@ -10,11 +9,6 @@ routes = [
 	{ pattern = "www.ortho-earth.com/sats/*", zone_name = "ortho-earth.com" }
 ]
 
-# 毎時 25 分。成功は 110 分に 1 回まで・200 以外は停止札で止まる（worker.ts）
+# 自動取得はやめた（2026-12-31）。⚠空の配列を残す＝行ごと消すと、前に配った cron が Cloudflare 側に残る
 [triggers]
-crons = ["25 * * * *"]
-
-# 置き場＝KV（本体 gzip 約 0.7 MB＋meta＋停止札）。id は `npx wrangler kv namespace create SATS` の出力
-[[kv_namespaces]]
-binding = "SATS"
-id = "f7339d0e9a6d4a4ab08980af7be194e6"
+crons = []

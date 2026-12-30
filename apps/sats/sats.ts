@@ -2,10 +2,10 @@
 // 地震（quakes.js＝地下）と対の「3D の地上」＝同じ器・同じ骨格：器＝sats.html／UI と伝播と pick＝ここ／GPU 描画＝sats-gl.js（レンダーワーカー内・同一フレーム）。
 //
 // データ：CelesTrak の GP（米宇宙軍の公開カタログの再配布・OMM の CSV）。active 一本だけ取り、分類は名前（Starlink）と軌道の形（高度帯・離心率）で手元で付ける。
-//   読む先はミラー（www.ortho-earth.com/sats/active.csv＝専用 Worker apps/sats-mirror が 2 時間に 1 回だけ CelesTrak から素通しで KV に置く）。
-//   ⚠CelesTrak は同じグループを同一 IP から 2 時間に 1 回しか返さない（間は CSV でなく断り文・実測 2026-09-19）＝学校など IP を共有する所では
-//   直読みだと 2 人目以降が読めない（本人裁定 9/19＝ミラー）。ミラーが無い/壊れた時だけ CelesTrak 直読みへ落ちる。?src=URL で差し替え可。
-//   手元は Cache API に 30 分置く（開き直しで 0.7 MB を取り直さない）。全部だめなら古い手元の要素で回す（数日なら km 級）。
+//   ブラウザが CelesTrak を直接読む（CORS 開放）。⚠CelesTrak は同じグループを同一 IP から 2 時間に 1 回しか返さない（間は断り文・実測 2026-09-19）
+//   ＝学校など IP を共有する所では 2 人目以降が断られる → その時だけ控え（GitHub の枝 sats-data＝.github/workflows/sats-backup.yml が 1 日 1 回置く）を読む
+//   （本人裁定 2026-12-31。旧＝Worker のミラーが先・Cloudflare から CelesTrak につながらず 10/5 で止まった）。?src=URL で差し替え可。
+//   手元は Cache API に 2 時間置く（CelesTrak の更新の間隔＝その間は取りに行かない）。全部だめなら古い手元の要素で回す（数日なら km 級）。
 // 伝播：ephem/sgp4（自前の SGP4/SDP4＝参照実装の移植・satellite.js と全機 cm 一致を検定済み）。全機の伝播は 1 秒に 1 回（約 6 ms）。
 //   間のフレームは GPU が位置＋速度×経過で直線外挿（1 秒で数 m の誤差＝画面では 0 px）。
 // 表現の決め事
@@ -27,9 +27,9 @@ import type { CameraState } from "@ortho-earth/core";
 import type { OMM, Satrec, Vec3 } from "@ortho-earth/ephem/sgp4";
 const t = tr();
 
-export const MIRROR = "https://www.ortho-earth.com/sats/active.csv";   // 専用 Worker apps/sats-mirror（CORS 開放＝開発機からも読める）
-export const CELESTRAK = "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv";   // 本家（ミラーが無い時だけ）
-const CACHE = "ortho-sats-v1", CACHE_KEY = CELESTRAK, FRESH_MS = 30 * 60e3;
+export const CELESTRAK = "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv";
+export const BACKUP = "https://raw.githubusercontent.com/kenjiyoshidahome2026-bit/ortho-earth/sats-data/active.csv";   // 控え（1 日 1 回）＝CelesTrak に断られた時だけ
+const CACHE = "ortho-sats-v1", CACHE_KEY = CELESTRAK, FRESH_MS = 2 * 3600e3;
 const PROP_MS = 1000, TAG_MS = 100, PATH_MS = 15000, PROP_TICK = 250, DT_MAX = 30;   // PROP_TICK＝伝播の見回り（実 ms）・DT_MAX＝直線外挿の上限（秒・時計の早送り中の飛び出し止め）   // 全機の伝播間隔／札の追従間隔／選択衛星の軌道の引き直し
 const STATIONS = new Map([[25544, "ISS"], [48274, "Tiangong"]]);   // 有人の宇宙ステーション（NORAD 番号→表示名）＝常に名前つき
 const DEFAULT_PICK = 25544;
@@ -47,7 +47,7 @@ const catLabel: Record<string, () => string> = { starlink: () => "Starlink", leo
 const cssColor = (c: number[]) => `rgb(${c.join(",")})`;
 
 // ── 本体 ─────────────────────────────────────────────────────────────────────
-export async function mountSats(map: GlobeMap, { src = [MIRROR, CELESTRAK], panelHost }: { src?: string | string[]; panelHost?: HTMLElement | null } = {}) {
+export async function mountSats(map: GlobeMap, { src = [CELESTRAK, BACKUP], panelHost }: { src?: string | string[]; panelHost?: HTMLElement | null } = {}) {
 	await setLang(); await loadPage(c => import(`./i18n/lang/sats/${c}.json`));   // 本番はこのチャンクの i18n.js が SDK と別実体＝自分で訳を用意してから UI を組む。ページの辞書（i18n/pages/sats.json）も足す
 	document.title = t("Satellites in orbit now — ortho-globe");   // 器（sats.html）の題名と説明もここで＝i18n の走査器が読む頁の本体（.ts）に置く
 	document.querySelector('meta[name="description"]')?.setAttribute("content", t("About 16,000 active satellites (CelesTrak GP) propagated in your browser with SGP4 and shown in 3D around the globe in real time."));
@@ -309,7 +309,7 @@ export async function mountSats(map: GlobeMap, { src = [MIRROR, CELESTRAK], pane
 			try {
 				const r = await fetch(url, { signal });
 				if (!r.ok) { console.warn(`[sats] ${url}: HTTP ${r.status}`); continue; }
-				const text = await (await gunzip(await r.blob())).text();   // ミラーは gzip 配信＝通常はブラウザが解く。解かれずに届いても gunzip が解く（平文は素通し）
+				const text = await (await gunzip(await r.blob())).text();   // ?src= が .gz でも読める（平文は素通し）
 				if (!isCsv(text)) { console.warn(`[sats] ${url} did not return CSV (rate limit?):`, text.slice(0, 120)); continue; }
 				cache?.put(CACHE_KEY, new Response(text, { headers: { "content-type": "text/csv", "x-fetched-at": String(Date.now()) } })).catch(() => {});
 				return text;

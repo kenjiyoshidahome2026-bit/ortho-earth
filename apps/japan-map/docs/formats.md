@@ -51,7 +51,7 @@ CLI（`npx geopbf …`）：`enc`（→GeoPBF）・`dec`（→GeoJSON）・`info
 | ドロップ | ラスタ GeoPackage（gpkg_tile_matrix が Web Mercator XYZ 同型の表）・MBTiles（画像） | プロバイダ worker（rastertiles-worker.js＝geopbf openGpkgTiles/openMBTiles）→ MessagePort → 画像タイル層。地物層だけの gpkg はベクタ本道へ・ベクタ MBTiles は理由を言って断る |
 | 地域宣言（jp/nl region） | 3D Tiles（b3dm / glb・Draco・KHR_mesh_quantization・CESIUM_RTC） | PLATEAU / PDOK 3D Basisvoorziening の建物台帳（自動ロード・IDB/OPFS 焼き） |
 | ガジェット | STAC（Earth Search・Sentinel-2 → COG）・Tellus（PALSAR-2 / AVNIR-2 / GCOM-C の COG） | 衛星画像を球へ |
-| ガジェット | USGS 地震 GeoJSON・衛星 TLE（sats-mirror）・e-Stat 小地域・国土数値情報（KSJ 直読み→IDB） | データ直読み（鯖焼きなし） |
+| ガジェット | USGS 地震 GeoJSON・衛星 GP（CelesTrak）・e-Stat 小地域・国土数値情報（KSJ 直読み→IDB） | データ直読み（鯖焼きなし） |
 
 未対応：非メルカトル（gpkg_tile_matrix が XYZ 同型でない）タイル行列・ベクタ MBTiles（MVT）の表示・glTF の
 metallic/roughness/normal/emissive・KHR_texture_basisu・EXT_texture_webp のテクスチャ（worker で解けない＝形だけ）。
