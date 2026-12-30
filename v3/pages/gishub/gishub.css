@@ -1,0 +1,100 @@
+/* 目録の面。開いたファイルの面は ../geopbf/geopbf.css */
+#panel .filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 8px 0;
+}
+#panel .filters :is(input, select) {
+	box-sizing: border-box;
+	min-width: 0;
+	max-width: 100%;
+	padding: 5px 8px;
+	border: 1px solid var(--border);
+	border-radius: 7px;
+	background: var(--field);
+	color: inherit;
+	font: inherit;
+}
+#panel .filters input {
+	flex: 1 1 130px;
+}
+#panel .filters [hidden] {
+	display: none;
+}
+#panel details > summary {
+	margin-top: 8px;
+	cursor: pointer;
+	font-weight: 600;
+}
+#panel .codes > summary {
+	margin: 0;
+	font-weight: 400;
+}
+#panel details p {
+	margin: 2px 0 2px 12px;
+}
+#panel .rows button {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	width: 100%;
+	margin-top: 3px;
+	padding: 4px 9px;
+	border: 1px solid transparent;
+	border-radius: 7px;
+	background: var(--field);
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+	overflow-wrap: anywhere;
+}
+#panel .rows button:hover {
+	background: var(--hover);
+}
+#panel .rows button[hidden] {
+	display: none;
+}
+#panel .rows small {
+	flex: none;
+	color: var(--dim);
+}
+#panel .rows [data-free="bound"] small,
+#panel .bound {
+	color: #ffb27a;
+}
+#panel .shelfset {
+	margin: 6px 0 10px;
+}
+#panel .shelfset small {
+	display: block;
+	margin: 1px 0 4px;
+	color: var(--dim);
+}
+#panel a {
+	color: var(--blue);
+}
+#panel .key {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	margin: 3px 0;
+}
+#panel .key i {
+	width: 10px;
+	height: 10px;
+	border-radius: 50%;
+}
+#panel .quakes div {
+	margin: 5px 0;
+	padding-inline-start: 9px;
+	border-inline-start: 3px solid var(--border);
+}
+#panel .quakes .hit {
+	border-color: #ffc24b;
+}
+#panel .quakes small {
+	display: block;
+	color: var(--dim);
+}

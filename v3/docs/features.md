@@ -286,6 +286,7 @@ V2 の頁（`apps/`）を V3 へ移した物。`<名前>.html` を `v3/` の直�
 | `/v3/world` | `/world` | 世界の国：262 の国と地域の旗・首都・統計を、札か表で見る。言葉で探し、地域や組織で絞り、12 の量で並べる。旗を押すと大きく出て国歌を聞け、形を押すと地球儀がその国を指す。26 の言語。台帳は World の ortho-data |
 | `/v3/scene` | `/japan/scene` | シーン台本（`.scenes`）の編集：構図を決めて「撮影」すると 1 行になり、秒・移り方・字幕を直して、枠の中で試し見し、台本か動画（MP4）で持ち出す。通過点・道の記録・秒の線のつまみ・やり直し・雛形・共有 URL の貼り付け・クラウド。v2 の画面の録画（🎥）と、行ごとの配色・表示・重ねる画像の欄は無い（書かれていれば、そのまま残す） |
 | `/v3/geopbf` | `/geopbf` | GIS ファイルの変換：18 の形式を読み、地球儀で確かめ、属性の表を見て、14 の形式で書き出す。全部その端末の中で済む。`?g=<URL>` でも開く。v2 の変換の図・開いた物の控え・保存先のフォルダ選びは無い（ふつうのダウンロード） |
+| `/v3/gishub` | `/gishub-jp` | 日本の公開 GIS データの目録（日本語だけ）：国土数値情報 133 種・登記所の地図・農地の区画・小地域の境界・アメダス・地震の観測施設と震源断層・市区町村のオープンデータ。探して押すと地球儀に描き、属性の表と 14 の形式での書き出しは `/v3/geopbf` と同じ。zip の中の 1 ファイルは、要る所だけを範囲で読む。`?d=<番号>`（市区町村は `&c=<コード>`）で開く。まとめて端末に貯める事と、土地利用のラスタ版の専用の画面は無い。国勢調査と国立公園は、それぞれの頁へ。台帳は `tools/make-gishub.mjs` |
 | `/v3/pointcloud` | `/pointcloud` | 静岡県の点群（VIRTUAL SHIZUOKA）：静岡市の全域（写真・標高・円盤の束）と、計測・区画・図郭を選んで開く点群（COPC は要る所だけ、無ければ県の ZIP）。色は 4 通り、同時に 6 枚（低スペックは 2 枚）まで。v2 の splat への変換・書き出し・高さの調整・端末への保存は無い |
 | `/v3/census` | `/japan/census2020` | 日本の国勢調査：全国 → 都道府県 → 市区町村 → 町丁目を、盤と地図のどちらからでも降りる（数字と図は v2 と同じ）。塗り分け 7 種、都道府県・振興局の単位、Wikipedia の冒頭。街に入ると、災害の想定区域・指定緊急避難場所・農地の区画。想定区域は v2 の面でなく、ハザードマップポータルサイトのタイルなので、全国で出る代わりに、押しても区分は出ない。町丁目の数字（約 9 MB）は、要る時に 1 度だけ読む。登記所の地図は V3 本体の札で開く。`?area=<コード>` |
 | `/v3/sats` | `/globe/sats/` | いま動いている人工衛星 約 1 万 6 千機を、軌道要素（CelesTrak）から SGP4 で計算して地球のまわりに。分類の色と入り切り、検索、選んだ衛星の軌道・真下の跡・高さと速さ、地球の影、時刻の早送りと逆再生。描き方は `pages/sats/dots.ts`、計算は `sgp4.ts`（v2 の写し）と `orbits.ts`。置き場のデータが 3 日より古ければ CelesTrak も見る。`?data=<OMM の CSV>`。言葉は `node tools/make-words.mjs sats sats "Loading…" "Paused" "Real time" "1 min/s" "1 hour/s" "1 day/s" "Faster" "Play / pause" "Now" "Time" "Back to the present" "Slower — keep pressing to run time backwards"` |
@@ -305,7 +306,8 @@ export default defineConfig({ plugins: [v3Part()], optimizeDeps: { include: CESI
 - 在る物：視点（傾きと高さをそのまま＝`globe.look`）・点・字・絵・線・面・箱・筒・球・壁・模型（動き・色替え `color`・縁取り `silhouetteColor` も）・CZML・KML・GeoJSON・3D Tiles（色分けと札も。いくつも同時に）・I3S・模型に当てる計測（`sampleHeight`・`pickPosition` など）・多角形 1 つでの切り抜き・地球を透かす。
 - 地形は模型と点群を隠さない（Cesium の既定 `depthTestAgainstTerrain: false` と同じ＝`globe.setAhead`）。
 - 地図は、頁が `imageryLayer` を足すまで青い球だけ。太陽・月のほかの星は出さない。
-- まだ描かない物（1 度だけ警告して、先へ進む）：粒子と雲・仕上げの効果（post process）・平面や 2 つ以上の多角形での切り抜き・分類・3D Tiles の独自の shader。`sampleHeight` は 3D Tiles には当たらない。
+- 粒（`ParticleSystem`）は、動きを Cesium が計算し、V3 は字と同じ画面に描く（`cesium/sparks.ts`）。山や建物の後ろでも隠れない。
+- まだ描かない物（1 度だけ警告して、先へ進む）：立体の雲・仕上げの効果（post process）・平面や 2 つ以上の多角形での切り抜き・分類・3D Tiles の独自の shader。`sampleHeight` は 3D Tiles には当たらない。
 - 公式例での確かめ：`tests/csexamples/`（CI では走らせない）。検定は `node tests/cesium.mjs`。
 
 ## MapLibre 風の口（`maplibre/`・オプション）

@@ -69,8 +69,13 @@ test("頁と道具の言葉：25 言語に、どの言葉も在る", () => {
 	compare("sky/names", read("public/sky/names.json"));
 	compare("figures", read("public/sky/figures.json").names);
 	for (const f of readdirSync(new URL("public/pages/", root)))
-		if (f.endsWith(".json") && f !== "climate.json") compare(f, read(`public/pages/${f}`), (k) => /##|^Name$|^M\$1|^USGS ANSS/.test(k));
+		if (f.endsWith(".json") && !["climate.json", "geopbf-samples.json"].includes(f))
+			compare(f, read(`public/pages/${f}`), (k) => /##|^Name$|^M\$1|^USGS ANSS/.test(k));
 	compare("quiz", split("pages/quiz"));
+	compare("geopbf", split("pages/geopbf"));
+	compare("world", split("pages/world"));
+	/** 英語と同じ綴りの言葉は、表に無い */
+	compare("scene", split("pages/scene"), (k) => ["s", "auto", "via $1", "☁ Cloud"].includes(k));
 	/** 街の区・名所の名前は、ローマ字のままの言葉が在る（v2 と同じ） */
 	const places =
 		/-ku$|Yokohama|Fukuoka|Hakata|Nakasu|Pier$|Hakkeijima|Kohoku New Town|Minato Mirai|Sankeien|Yamashita|^Hazard Map|^sapporo:Bus$/;

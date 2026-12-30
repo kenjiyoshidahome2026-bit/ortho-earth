@@ -214,6 +214,41 @@ try {
 		const [p] = await colors("marks", [320, 240]);
 		assert.ok(p[0] > 200 && p[1] > 200 && p[2] < 90, `a yellow point, not ${p}`);
 	});
+	await step("particles", async () => {
+		await page.evaluate(([lon, lat]) => {
+			viewer.entities.removeAll();
+			viewer.clock.shouldAnimate = true;
+			window.sparks = viewer.scene.primitives.add(
+				new Cesium.ParticleSystem({
+					image: (() => {
+						const c = document.createElement("canvas");
+						c.width = c.height = 4;
+						c.getContext("2d").fillStyle = "white";
+						c.getContext("2d").fillRect(0, 0, 4, 4);
+						return c;
+					})(),
+					startColor: Cesium.Color.RED,
+					endColor: Cesium.Color.RED,
+					speed: 0,
+					emissionRate: 20,
+					particleLife: 1000,
+					imageSize: new Cesium.Cartesian2(60, 60),
+					emitter: new Cesium.CircleEmitter(1),
+					modelMatrix: Cesium.Transforms.eastNorthUpToFixedFrame(Cesium.Cartesian3.fromDegrees(lon, lat, 1e5)),
+				}),
+			);
+		}, HERE);
+		await until(() => sparks._particles.length > 2, "no particle was born");
+		const at = await page.evaluate(([lon, lat]) => {
+				const p = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, Cesium.Cartesian3.fromDegrees(lon, lat, 1e5));
+				return [p.x, p.y];
+			}, HERE),
+			[p] = await colors("particles", at);
+		assert.ok(p[0] > 200 && p[1] < 60 && p[2] < 60, `red particles, not ${p}`);
+		await page.evaluate(() => viewer.scene.primitives.remove(sparks));
+		const [q] = await colors("particles-gone", at);
+		assert.ok(q[0] < 60, `no particle left, not ${q}`);
+	});
 	await step("tiles", async () => {
 		await page.evaluate(async () => {
 			viewer.entities.removeAll();

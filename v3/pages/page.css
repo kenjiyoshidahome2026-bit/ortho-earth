@@ -68,4 +68,9 @@
 		width: auto;
 		max-height: 45dvh;
 	}
+	/* 狭い画面では、縮尺の棒が出典と重なるので、上へ */
+	body:has(> #panel) #scale {
+		top: calc(8px + env(safe-area-inset-top));
+		bottom: auto;
+	}
 }

@@ -14,7 +14,14 @@ export interface Options {
 	encoding: string;
 	maxZoom: number;
 }
-export type Ask = { open: File | string } | { table: true } | ({ write: string } & Options);
+/** 読み方。by＝色を決める属性・format と crs＝形式と、.prj の無い Shapefile の座標系・as＝URL の物の、ファイルとしての名前 */
+export interface Reading {
+	by?: string;
+	format?: "moj";
+	crs?: string | number;
+	as?: string;
+}
+export type Ask = ({ open: File | string } & Reading) | { table: true } | ({ write: string } & Options);
 export type Answer =
 	| { type: "share"; share: number }
 	| {
@@ -37,29 +44,53 @@ const port = self as unknown as { postMessage(m: Answer): void; onmessage: (e: M
 	PROXY = "https://api.ortho-earth.com/proxy/?url=";
 let why = "",
 	pbf: GeoPBF | null = null;
-events.addEventListener("ConvertProgress", (e) => {
-	const { loaded, total } = (e as CustomEvent).detail ?? {};
-	if (total) port.postMessage({ type: "share", share: loaded / total });
-});
+for (const type of ["FetchProgress", "ConvertProgress"])
+	events.addEventListener(type, (e) => {
+		const { loaded, total } = (e as CustomEvent).detail ?? {};
+		if (total) port.postMessage({ type: "share", share: loaded / total });
+	});
 events.addEventListener("ConvertEnd", (e) => {
 	why = (e as CustomEvent).detail?.error ?? why;
 });
-/** URL のファイル。ほかの頁からの読み取りを許さない配布元は、V2 と同じ中継を通す。#の後ろ＝zip の中のファイル */
-async function fetched(spec: string): Promise<File> {
+/** URL のファイル。ほかの頁からの読み取りを許さない配布元は、V2 と同じ中継を通す。#の後ろ＝zip の中のファイル（要る所だけを読む） */
+async function fetched(spec: string, as?: string): Promise<File> {
 	const u = new URL(spec),
-		inner = decodeURIComponent(u.hash.slice(1));
+		inner = decodeURIComponent(u.hash.slice(1)),
+		plain: RequestInit = { credentials: "omit", referrerPolicy: "no-referrer" };
 	u.hash = "";
-	const ask = (url: string): Promise<Response> => fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" }),
-		r = await ask(u.href).catch(() => ask(PROXY + encodeURIComponent(u.href)));
+	const relay = PROXY + encodeURIComponent(u.href);
+	if (inner) {
+		// 1 バイトだけ頼んで、直に読めるかと、全体の大きさを知る
+		const ask = (url: string): Promise<Response> => fetch(url, { ...plain, headers: { Range: "bytes=0-0" } }),
+			direct = await ask(u.href).catch(() => null),
+			r = direct ?? (await ask(relay));
+		void r.body?.cancel();
+		if (!r.ok) throw new Error(`HTTP ${r.status}`);
+		return within(direct ? u.href : relay, inner, Number(r.headers.get("content-range")?.split("/")[1]) || 0);
+	}
+	const r = await fetch(u, plain).catch(() => fetch(relay, plain));
 	if (!r.ok) throw new Error(`HTTP ${r.status}`);
-	const file = new File([await r.blob()], decodeURIComponent(u.pathname.split("/").pop() || u.host));
-	return inner ? within(file, inner) : file;
+	const name = as || decodeURIComponent(u.pathname.split("/").pop() || u.host);
+	if (/html/.test(r.headers.get("content-type") ?? "") && !/\.html?$/i.test(name))
+		throw new Error("the server sent a web page, not a file");
+	return new File([await r.blob()], name);
 }
-async function within(file: File, inner: string): Promise<File> {
+/** zip の中の 1 つ。Shapefile は、組のファイルをまとめて */
+async function within(zip: string, inner: string, totalLength: number): Promise<File> {
 	const { decodeZIP } = await import("geopbf/decodeZIP"),
-		f = (await decodeZIP(file))?.find((f) => f.name === inner || f.name.endsWith(`/${inner}`));
-	if (!f) throw new Error(`${inner}?`);
-	return new File([f], f.name.split("/").pop()!);
+		all = (await decodeZIP(zip, { target: false, totalLength } as never)) ?? [],
+		found = all.find((f) => f.name === inner || f.name.endsWith(`/${inner}`))?.name,
+		short = (name: string): string => name.split("/").pop()!;
+	if (!found) throw new Error(`${inner}?`);
+	const stem = found.replace(/\.[^.]*$/, "."),
+		wanted = /\.shp$/i.test(found) ? all.map((f) => f.name).filter((n) => n.startsWith(stem)) : [found],
+		files: File[] = [];
+	for (const n of wanted) {
+		const f = await decodeZIP(zip, { target: n, eventTarget: events, totalLength });
+		if (!(f instanceof File)) throw new Error(`${short(n)}?`);
+		files.push(new File([f], short(n)));
+	}
+	return files.length > 1 ? (await import("geopbf/encodeZIP")).encodeZIP(files, `${short(stem)}zip`) : files[0];
 }
 /** zip の中に zip だけが並ぶ＝法務省の地図 XML（配布のまま） */
 async function isRegistry(file: File): Promise<boolean> {
@@ -68,16 +99,17 @@ async function isRegistry(file: File): Promise<boolean> {
 		names = ((await decodeZIP(file, false).catch(() => null)) ?? []).map((f) => f.name.toLowerCase());
 	return !names.some((n) => /\.(shp|gdbtable)$/.test(n)) && names.some((n) => n.endsWith(".zip"));
 }
-async function open(from: File | string): Promise<void> {
+async function open({ open: from, by, format, crs, as }: { open: File | string } & Reading): Promise<void> {
 	why = "";
 	pbf?.destroy();
 	pbf = null;
-	const file = typeof from === "string" ? await fetched(from) : from,
-		p = await geopbf(file, { nocache: true, eventTarget: events, ...((await isRegistry(file)) && { format: "moj" }) });
+	const file = typeof from === "string" ? await fetched(from, as) : from,
+		kind = format ?? ((await isRegistry(file)) ? ("moj" as const) : undefined),
+		p = await geopbf(file, { nocache: true, eventTarget: events, ...(kind && { format: kind }), ...(crs && { crs }) });
 	if (!p?.length) throw new Error(why || "no features");
 	pbf = p;
 	const bytes = new Uint8Array(p.arrayBuffer as ArrayBuffer),
-		local = pack(bytes, file.name);
+		local = pack(bytes, file.name, undefined, by ? { off: true } : {}, by);
 	const [w, , e] = local.bounds,
 		lons = e - w > 180 ? readGeoPBF(bytes).flatMap((s) => s.parts) : null;
 	port.postMessage({
@@ -143,7 +175,7 @@ async function write(p: GeoPBF, key: string, o: Options): Promise<{ file: Blob |
 }
 port.onmessage = async ({ data }) => {
 	try {
-		if ("open" in data) return await open(data.open);
+		if ("open" in data) return await open(data);
 		if (!pbf) return;
 		if ("table" in data)
 			return port.postMessage({
