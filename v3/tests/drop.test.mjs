@@ -9,7 +9,8 @@ import { around } from "../src/clip.ts";
 import { buildGeoPBF, headOf, keysHead, readGeoPBF, writeShape } from "../src/geopbf.ts";
 import { tilePoint } from "../src/math.ts";
 import { GeoPBFBase } from "geopbf/pbf-base";
-import { DRAWN, STYLES, distance, homes, items, lookOf, nearest, placer, touches } from "../src/overlay.ts";
+import { STYLES } from "../src/looks.ts";
+import { DRAWN, distance, homes, items, lookOf, nearest, placer, touches } from "../src/overlay.ts";
 
 const ring = (lon, lat, r, n = 240) =>
 	new Float64Array(

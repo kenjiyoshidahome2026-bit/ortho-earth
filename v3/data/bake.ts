@@ -1,7 +1,7 @@
 // 配列と読み方（accessor）→ 描ける形。読み方は V2 の map.addData（deck.gl の Layer props）と同じ＝(d, i) → 値 か、定数。色は [r, g, b, a?]（0〜255）か CSS の色。
 import { buildGeoPBF, keysHead, writeShape } from "../src/geopbf.ts";
 import type { Prism } from "../src/extrude.ts";
-import { STYLES } from "../src/overlay.ts";
+import { STYLES } from "../src/looks.ts";
 import type { Local } from "../src/overlay.ts";
 import { parseColor } from "../maplibre/expr.ts";
 import type { Geometry } from "../maplibre/expr.ts";

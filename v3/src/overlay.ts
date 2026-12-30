@@ -13,6 +13,7 @@ import type { Land } from "./ground.ts";
 import { dot, ecef, frameAt, sub, tilePoint, tileSide } from "./math.ts";
 import type { LonLat } from "./math.ts";
 import { arc } from "./arc.ts";
+import { STYLES } from "./looks.ts";
 import type { Mercator, MercatorReader } from "./mercator.ts";
 import type { SheetReader, Words } from "./sheet.ts";
 import { paintCells, readCells } from "./overview.ts";
@@ -88,8 +89,6 @@ export interface Item {
 	box: [number, number, number, number];
 }
 
-/** 地物が自分で持つ色（GeoJSON の simplestyle。KML の Style も、geopbf が同じ名前の属性にする）。v2 と同じ名前を読む */
-export const STYLES = ["fill", "fill-opacity", "stroke", "stroke-opacity", "stroke-width", "marker-color"] as const;
 /** 開いたファイルと足した層から読む属性。@i＝足した層の、渡した並びでの番号 */
 export const KEYS: readonly string[] = [...STYLES, "@i"];
 export interface Look {
