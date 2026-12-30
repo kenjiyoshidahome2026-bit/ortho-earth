@@ -8,7 +8,13 @@ import { extname, join, resolve, sep } from "node:path";
 const ROOT = resolve(import.meta.dirname, ".."),
 	PUBLIC = join(ROOT, "public"),
 	NAME = "ortho-earth-v3",
-	/** public/ の中の、頁と一緒に配る物（試しの束と、V3 自身の頁だけの物は除く） */ SHIPPED = ["sky", "world", "japan", "kit.json"],
+	/** public/ の中の、頁と一緒に配る物（試しの束と、V3 自身の頁だけの物は除く） */ SHIPPED = [
+		"sky",
+		"world",
+		"japan",
+		"words",
+		"kit.json",
+	],
 	TYPE = { ".json": "application/json", ".webp": "image/webp", ".png": "image/png" };
 /** 天体の絵の中身の印：絵を差し替えたら、端末の控え（src/coarse.ts）が取り直す */
 export const pictures = () =>

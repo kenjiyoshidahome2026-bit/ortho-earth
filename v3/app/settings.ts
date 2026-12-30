@@ -2,6 +2,7 @@
 import type { Globe, Shown, ThemeName } from "../src/globe.ts";
 import { linked } from "./hud.ts";
 import { make } from "../kit/make.ts";
+import { sayIn } from "../kit/say.ts";
 import { keepLite } from "./lite.ts";
 import type { Kit, Tool } from "../kit/menu.ts";
 import { RASTERS, flip, idsOf, stack } from "../kit/rasters.ts";
@@ -234,7 +235,7 @@ export function buildSettings(
 		satellite.checked = globe.satellite;
 		over.checked = globe.overlays;
 		overRow.firstElementChild!.textContent =
-			[...globe.overlayNames, globe.mercator?.name, globe.local?.name].filter(Boolean).join(" · ") || "Overlay";
+			[...globe.overlayNames, globe.mercator?.name, globe.local?.name].filter(Boolean).join(" · ") || sayIn(lang)("Overlay");
 		clouds.checked = globe.clouds;
 		{
 			const seen = globe.cloudTimes;

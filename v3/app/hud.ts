@@ -1,5 +1,6 @@
 // 頁の計器：右下の出典と、左下のスケールと、設定の画面に入る星の並び。
 import { make } from "../kit/make.ts";
+import type { Say } from "../kit/say.ts";
 import type { Credit } from "../src/globe.ts";
 
 /** 目録の文は他人の物＝HTML としては読まず、https の行き先だけをリンクにする */
@@ -13,19 +14,19 @@ const LOGO = `<svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="
 	YEARS = "© 2026–2027 ";
 
 /** 出典：いつも出すのは 1 行の銘だけ。「データ一覧」を押すと、出典の全文の札が上に開く（v2 の #attr と同じ形） */
-export function showCredit(el: HTMLElement, list: Credit[], ja: boolean): void {
-	const say = ja
-		? { more: "データ一覧", close: "閉じる", from: "出典：", note: "（各データを加工して作成）" }
-		: { more: "Data sources", close: "Close", from: "Source: ", note: "(processed from each source) " };
+export function showCredit(el: HTMLElement, list: Credit[], t: Say): void {
+	const from = t("Source:"),
+		say = {
+			more: t("Data sources"),
+			close: t("Close"),
+			from: from.endsWith("：") ? from : from + " ",
+			note: t("(processed from each source)") + " ",
+		};
 	const body = make("div", {}, say.from),
 		shut = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: say.close }),
 		full = make("div", { id: "sources", hidden: true }, shut, body);
 	list.forEach((c, i) =>
-		body.append(
-			i ? " · " : "",
-			link(c.text, c.href),
-			...(c.licence ? [" (", link(ja ? "ライセンス" : "licence", c.licence), ")"] : []),
-		),
+		body.append(i ? " · " : "", link(c.text, c.href), ...(c.licence ? [" (", link(t("licence"), c.licence), ")"] : [])),
 	);
 	body.append(make("br"), say.note, YEARS, link("Kenji Yoshida", "https://www.ortho-earth.com/docs/introduction.html"));
 	const brand = link("ortho-earth", "https://www.ortho-earth.com/") as HTMLAnchorElement;

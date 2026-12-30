@@ -4,6 +4,7 @@ import "../app/style.css";
 import { showCredit, showScale } from "../app/hud.ts";
 import { buildCard } from "../drop/card.ts";
 import { make } from "../kit/make.ts";
+import { loadWords, sayIn } from "../kit/say.ts";
 import { metersPerPixel } from "../src/camera.ts";
 import { buildHash, createGlobe, parseHash } from "../src/globe.ts";
 import type { Globe, GlobeOptions } from "../src/globe.ts";
@@ -22,12 +23,12 @@ export interface PageOptions extends GlobeOptions {
 export async function openPage({ hash = true, card = true, ...o }: PageOptions): Promise<Globe> {
 	const at = hash ? parseHash(location.hash) : null,
 		lang = (o.lang ?? navigator.language).split("-")[0],
-		globe = await createGlobe({ ...o, ...(at && { view: at, body: at.body, time: at.time }) }),
+		[globe] = await Promise.all([createGlobe({ ...o, ...(at && { view: at, body: at.body, time: at.time }) }), loadWords(lang)]),
 		scale = make("div", { id: "scale" }),
 		credit = make("div", { id: "credit" }),
 		touched = make("div", { id: "touched", role: "status", hidden: true });
 	document.body.append(scale, credit, touched);
-	const credits = (): void => showCredit(credit, globe.attribution, lang === "ja"),
+	const credits = (): void => showCredit(credit, globe.attribution, sayIn(lang)),
 		measure = (): void => showScale(scale, metersPerPixel(globe.view.zoom), globe.view.zoom);
 	credits();
 	globe.on("body", credits);
