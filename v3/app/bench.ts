@@ -38,6 +38,7 @@ export interface Row {
 	frames: number;
 	/** GPU の 1 コマ（ms・ならし）・解像度の倍率・読んだタイルの量（MB）は、場面の終わりの値 */ gpuMs: number;
 	scale: number;
+	/** 影をきれいに描いたか */ rich: boolean;
 	megabytes: number;
 	/** 動き始めた時に、まだ読んでいたタイル */ loading: number;
 }
@@ -82,7 +83,7 @@ async function run(globe: Globe, s: Scene, seconds: number): Promise<Row> {
 		});
 	}
 	off();
-	const { gpuMs, scale, megabytes } = globe.stats,
+	const { gpuMs, scale, rich, megabytes } = globe.stats,
 		sorted = [...gaps].sort((a, b) => a - b),
 		sum = gaps.reduce((a, b) => a + b, 0);
 	return {
@@ -93,6 +94,7 @@ async function run(globe: Globe, s: Scene, seconds: number): Promise<Row> {
 		frames: gaps.length,
 		gpuMs,
 		scale,
+		rich,
 		megabytes: Math.round(megabytes),
 		loading,
 	};
@@ -137,6 +139,7 @@ export async function bench(globe: Globe, box: HTMLElement, seconds: number, lan
 			["worst", ja ? "最長（ms）" : "worst (ms)"],
 			["gpuMs", "GPU (ms)"],
 			["scale", ja ? "解像度" : "scale"],
+			["rich", ja ? "きれいな影" : "fine shadows"],
 			["megabytes", "MB"],
 			["loading", ja ? "読み残し" : "loading"],
 		];

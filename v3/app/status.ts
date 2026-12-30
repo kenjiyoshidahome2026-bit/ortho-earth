@@ -376,7 +376,7 @@ export function buildStatus(
 				`Ortho Earth V3 HUD ${new Date().toISOString()}`,
 				location.href,
 				navigator.userAgent,
-				`GPU ${gpu} / ${innerWidth}x${innerHeight} @${devicePixelRatio} / tiles ${s.tiles}, drawn ${s.drawn}, scale ${s.scale}`,
+				`GPU ${gpu} / ${innerWidth}x${innerHeight} @${devicePixelRatio} / tiles ${s.tiles}, drawn ${s.drawn}, scale ${s.scale}${s.rich ? ", fine shadows" : ""}`,
 				["s", ...PLOTS.map((p) => p.key)].join("\t"),
 				...log.list.map((l) =>
 					[((l.at - end) / 1000).toFixed(1), ...l.v.map((v, i) => (v === null ? "" : v.toFixed(PLOTS[i].digits)))].join("\t"),
