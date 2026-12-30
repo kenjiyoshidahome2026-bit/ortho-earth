@@ -276,6 +276,7 @@ V2 の頁（`apps/`）を V3 へ移した物。`<名前>.html` を `v3/` の直�
 | `/v3/parks` | `/japan/parks`・`/globe/parks` | 国立公園。日本 35 とアメリカ合衆国 63 を 1 つの頁に（`?in=jp\|us`・`?p=<id>`）。写真の一覧・検索・並べ替え・公園の札・Wikipedia。地種区分（10 MB）と他の NPS ユニットは、押した時だけ読む。区域と台帳は v2 と同じ ortho-data から。言葉は `node tools/make-parks.mjs` |
 | `/v3/terrain` | `/globe/physical`・`/japan/terrain` | 地形。世界 約 1,000 件と日本 約 1,500 件を 1 つの頁に（`?in=world\|jp`・`?q=<Wikidata の番号>`）。山脈と海溝の帯・川・湖・海流の矢印・プレート境界・気候区分・順位・高さや長さを比べる図。台帳と形は v2 と同じ ortho-data から。言葉と気候区分の名前は `node tools/make-terrain.mjs` |
 | `/v3/onsen` | `/japan/onsen` | 日本の温泉。温泉 約 5,200 件と温泉郷 100 件を泉質の色で、有名な物ほど遠くから。温泉の札・一覧（温度・pH・湯量・深さの順）・離れた源泉・秘湯の宿・温泉番付（現代と江戸、`?o=<id>`）。台帳は v2 と同じ ortho-data から。言葉と番付は `node tools/make-onsen.mjs` |
+| `/v3/choju` | `/choju/` | 鳥獣の捕獲記録（日本語だけ。どの一覧にも載せない）。獣種か大分類の色・利用区分と捕獲日の絞り込み・市区町村へ飛ぶ（`?m=<コード>`）・鳥獣保護区。台帳は v2 と同じ ortho-data から |
 | `/v3/kawazu` | `/kawazu/` | 河津七滝ループ橋。点群の円盤（kind `surfels`・Hugging Face の束・`?data=` で差し替え）と、測って組んだ模型の切り替え・樹木の入り切り・一周。模型は `apps/kawazu/public` の物を組み込む |
 | `/v3/fireworks` | `/fireworks/` | 隅田川の花火。実寸の玉（3〜40 号）を種類と色で打ち上げる・連発・Space キー。粒は頁の層（`addExtra`）が描き、建物の後ろに隠れる。言葉は `node tools/make-words.mjs fireworks fireworks Stop Clear` |
 | `/v3/hex` | `/globe/hex/` | 世界の人口（Kontur）を H3 の六角形の柱で。寄ると段 3→6 と細かくなり、柱の高さ・下限の密度・五角形 12 個の印。CSV・GeoJSON・GeoPBF などを落とすと、H3・S2・Geohash・Quadkey・経緯度の升で数えて柱にする。`?data=` で束の置き場。束の読みは worker（`pages/hex/population.ts`）。言葉は `node tools/make-words.mjs hex hex "Loading…"` |
