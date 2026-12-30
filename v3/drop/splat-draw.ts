@@ -93,6 +93,7 @@ export class SplatVeil implements Veil {
 	private none: GPUBuffer;
 	private list: SplatMesh[] = [];
 	private dead = false;
+	/** 描く準備の途中か（作れなかった時も、待たせない） */ waiting = true;
 	constructor({ device, format, depthFormat }: Paint, ready: () => void) {
 		this.device = device;
 		const kinds = (n: number, types: GPUBufferBindingType[], visibility: number): GPUBindGroupLayout =>
@@ -133,10 +134,14 @@ export class SplatVeil implements Veil {
 				if (this.dead) return;
 				this.pipes = { 1: one, 4: four };
 				this.sorts = sorts;
+				this.waiting = false;
 				ready();
 			})
 			.catch((e) => {
-				if (!this.dead) console.warn(`Gaussian splats: ${e.message}`);
+				if (this.dead) return;
+				console.warn(`Gaussian splats: ${e.message}`);
+				this.waiting = false;
+				ready();
 			});
 	}
 	add(s: Splats): SplatMesh {
