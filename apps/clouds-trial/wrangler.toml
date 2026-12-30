@@ -2,11 +2,10 @@ name = "clouds-trial"
 main = "worker.ts"
 compatibility_date = "2026-12-01"
 workers_dev = true
-tail_consumers = [{ service = "clouds-trial-tail" }]
 [triggers]
-crons = ["*/6 * * * *"]
-[limits]
-cpu_ms = 60000
+crons = ["* * * * *"]
+[observability]
+enabled = true
 [vars]
 STOP = "2026-12-31T11:00:00Z"
 GIBS = "https://gibs.earthdata.nasa.gov/"
