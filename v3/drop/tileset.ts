@@ -142,14 +142,14 @@ export class Tileset implements Swarm {
 		this.worker.postMessage({ twig: "scheme", scheme: s } satisfies TwigAsk);
 	}
 	get busy(): boolean {
-		return this.asked > 0;
+		return this.asked > 0 || !!this.splats?.waiting;
 	}
 	get credit(): string {
 		return this.said;
 	}
 	/** 今の視点の分が、読み終わった */
 	get settled(): boolean {
-		return !this.asked && !this.stale && !!this.last;
+		return !this.busy && !this.stale && !!this.last;
 	}
 	/** 端末に在るタイルと、その球 */
 	get here(): { id: number; center: V3; radius: number; shown: boolean }[] {

@@ -3,22 +3,13 @@
 import { DEFAULT, NoWebGPU, folder, make, openPage } from "../part/index.ts";
 import type { Globe, PageOptions } from "../part/index.ts";
 import { metersPerPixel } from "../src/camera.ts";
-import { asset } from "../src/home.ts";
+import { lang, wordsIn } from "./words.ts";
+import type { Words } from "./words.ts";
 import "./page.css";
 
-export type Words = (text: string, ...fill: (string | number)[]) => string;
+export { lang, share, wordsIn } from "./words.ts";
+export type { Words } from "./words.ts";
 const q = new URLSearchParams(location.search);
-export const lang = (q.get("lang") ?? navigator.language).split("-")[0].toLowerCase();
-/** public/pages/<file> の言葉の表（言語 → 英語 → 訳）を読む。無い言葉は英語のまま */
-async function wordsIn(file: string): Promise<Words> {
-	const all: Record<string, Record<string, string>> = lang === "en"
-			? {}
-			: await fetch(asset(`pages/${file}`))
-					.then((r) => (r.ok ? r.json() : {}))
-					.catch(() => ({})),
-		l = all[lang] ?? {};
-	return (text, ...fill) => (l[text] ?? text).replace(/\$(\d)/g, (_, i: string) => String(fill[+i - 1] ?? ""));
-}
 export interface Page {
 	globe: Globe;
 	t: Words;
@@ -26,8 +17,8 @@ export interface Page {
 }
 /** 地球全体が、画面の短い方の 4 分の 3 に収まる zoom */
 export const wholeEarth = (): number => 2.4 + Math.log2((0.75 * Math.min(innerWidth, innerHeight)) / 350);
-/** 頁を始める。開けない時は、理由を画面に出す */
-export async function startPage(words: string, options: Partial<PageOptions>, run: (p: Page) => unknown): Promise<void> {
+/** 頁を始める（words＝言葉の表。無ければ、書いた言葉のまま）。開けない時は、理由を画面に出す */
+export async function startPage(words: string | null, options: Partial<PageOptions>, run: (p: Page) => unknown): Promise<void> {
 	document.documentElement.lang = lang;
 	const say = (text: string): void => document.body.append(make("p", { id: "message", role: "alert", textContent: text }));
 	const src = q.get("src");
@@ -73,9 +64,3 @@ export function beside(v: { lon: number; lat: number; zoom: number }): { lon: nu
 		? { ...v, lon: v.lon + (210 * deg) / Math.cos((v.lat * Math.PI) / 180) }
 		: { ...v, lat: Math.max(-80, v.lat - innerHeight * 0.24 * deg) };
 }
-/** URL の ? を書き換える（null＝消す） */
-export const share = (set: Record<string, string | null>): void => {
-	const u = new URL(location.href);
-	for (const [k, v] of Object.entries(set)) v === null ? u.searchParams.delete(k) : u.searchParams.set(k, v);
-	history.replaceState(null, "", u);
-};

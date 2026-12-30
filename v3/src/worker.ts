@@ -17,6 +17,8 @@ import type { Relief } from "./relief.ts";
 import type { Dye, Feature, Local, Sight } from "./overlay.ts";
 import { buildPower, buildTrees } from "./props.ts";
 import type { Props } from "./props.ts";
+import { buildRidge, forgetRidges } from "./ridge.ts";
+import type { Ridge, RidgeAsk } from "./ridge.ts";
 import { buildStreets } from "./streets.ts";
 import type { Street } from "./streets.ts";
 import type { Sources } from "./sources.ts";
@@ -88,6 +90,7 @@ export interface Jobs {
 	power: [{ order: number; npix: number }, Props | null];
 	places: [{ order: number; npix: number }, Place[]];
 	streets: [{ order: number; npix: number }, Street[]];
+	/** 山の影の高さ */ ridge: [RidgeAsk, Ridge];
 	/** 地点の並び [経度, 緯度, …] の標高（m）。order＝読む段（束に無ければ、在る一番細かい段） */
 	along: [{ order: number; points: Float64Array }, Float32Array];
 }
@@ -146,6 +149,7 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 			return [null, []];
 		case "relief":
 			await data.setRelief(m.q);
+			forgetRidges();
 			return [null, []];
 		case "touch":
 			return [await overlays.touch(m.q.lon, m.q.lat, m.q.reach, m.q.order, m.q.sight), []];
@@ -188,6 +192,10 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 		case "streets": {
 			const l = await buildStreets(data, m.q.order, m.q.npix);
 			return [l, l.map((s) => s.line.buffer as ArrayBuffer)];
+		}
+		case "ridge": {
+			const r = await buildRidge(data, m.q);
+			return [r, [r.data.buffer]];
 		}
 		case "along": {
 			const { order, points } = m.q,

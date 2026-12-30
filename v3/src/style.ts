@@ -334,6 +334,9 @@ export const SHADOW = {
 	soft: 24,
 };
 
+/** 山の影（ridge.ts）：現れる zoom の区間・格子の升の数（1 辺）と、元の標高の格子・遠くの格子の広さ（倍）・手前の格子の半分の幅の下限と、一番広い格子が届く所（m）・作り直す太陽の動き（度）・影の縁のぼかし（1 升で光が下る高さに対する割合） */
+export const RIDGE = { show: [9.5, 11] as const, size: 512, base: 768, step: 4, least: 8192, reach: 120000, turn: 0.25, soft: 0.35 };
+
 /** 木：育つ zoom の区間（真上からは出さない）・色（薄めに）・道と水の線の半分の幅（m・ここへは立てない） */
 export const TREES = {
 	grow: [17.6, 18.2] as const,

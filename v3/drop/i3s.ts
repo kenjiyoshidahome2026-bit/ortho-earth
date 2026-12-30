@@ -5,6 +5,7 @@ import { openPictures } from "./ktx2.ts";
 import { ecef, frameAt, sub, unit, cross } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
 import type { Load, Tile3D } from "./tile3d.ts";
+import type { Knot, Source } from "./tree.ts";
 
 interface Page {
 	index: number;
@@ -17,19 +18,11 @@ interface Page {
 		material?: { definition?: number; resource?: number };
 	};
 }
-export interface Knot {
-	index: number;
-	at: V3;
-	r: number;
-	/** この直径（画素）より大きく見えたら、子に替える */ px: number;
-	kids: number[];
-	mesh: boolean;
-}
 const SIZE: Record<string, number> = { UInt8: 1, UInt16: 2, UInt32: 4, UInt64: 8, Float32: 4, Float64: 8 },
 	json = (b: Uint8Array): any => JSON.parse(new TextDecoder().decode(b)),
 	linear = (v: number): number => (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.min(1, v) ** (1 / 2.4) - 0.055);
 
-export class Layer {
+export class Layer implements Source {
 	readonly name: string;
 	readonly credit: string | undefined;
 	/** 高さが、楕円体から測った物 */ readonly ellipsoidal: boolean;
@@ -75,9 +68,12 @@ export class Layer {
 			at: n.obb?.center ?? (m!.slice(0, 3) as V3),
 			r: m ? m[3] : Math.hypot(...n.obb!.halfSize),
 			px: this.J.nodePages.lodSelectionMetricType === "maxScreenThresholdSQ" ? Math.sqrt(t / (Math.PI / 4)) : t,
-			kids: n.children ?? [],
+			more: !!n.children?.length,
 			mesh: n.mesh?.geometry?.resource !== undefined && !!n.mesh.geometry.vertexCount,
 		};
+	}
+	async kids(i: number): Promise<number[]> {
+		return (await this.node(i)).children ?? [];
 	}
 	/** lift＝足す高さ（m） */
 	async mesh(i: number, lift: (lon: number, lat: number) => number): Promise<Tile3D> {

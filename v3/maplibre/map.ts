@@ -280,6 +280,7 @@ export class Map {
 				lang: o.lang,
 				present: o.present,
 				graticule: false,
+				light: false, // MapLibre の地図に昼夜は無い。入れると、塗った色が時刻で暗くなる
 				planets: o.planets,
 			});
 			if (this.gone) {

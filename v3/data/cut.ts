@@ -104,7 +104,7 @@ export function walls(
 export async function cutOut(globe: Globe, o: CutOptions): Promise<() => void> {
 	const ring = o.polygon ?? (o.box && corners(o.box));
 	if (!ring) throw new Error("cutOut: give a polygon or a box");
-	const spec: Cut = { polygon: ring, keep: o.keep, low: o.low, high: o.high };
+	const spec: Cut = { polygon: ring, keep: o.keep, low: o.low, high: o.high, models: o.models };
 	globe.setCut(spec);
 	let solid: Solid | null = null,
 		off = false;

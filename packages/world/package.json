@@ -12,7 +12,7 @@
 	},
 	"scripts": {
 		"build": "node build/cli.js",
-		"test": "node sky/tests/t-names.mjs && node sky/tests/t-moon.mjs",
+		"test": "node sky/tests/t-names.mjs && node sky/tests/t-moon.mjs && node tests/t-terrain-fix.mjs",
 		"build:fresh": "node build/cli.js --fresh",
 		"ne:cultural": "node scripts/ne-cultural.mjs",
 		"terrains": "node scripts/terrains-from-ne.mjs",

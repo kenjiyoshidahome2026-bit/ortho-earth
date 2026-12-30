@@ -1,0 +1,157 @@
+.quakes .news span {
+	display: block;
+	color: var(--dim);
+}
+.quakes input[type="range"] {
+	width: 100%;
+	accent-color: #ff8c1a;
+}
+.quakes h2 b {
+	float: inline-end;
+	font-weight: 600;
+}
+.quakes label {
+	white-space: nowrap;
+}
+.quakes label b {
+	min-width: 6em;
+	text-align: end;
+}
+/* 2 つのつまみを 1 本の溝に */
+.quakes .two {
+	position: relative;
+	height: 22px;
+}
+.quakes .two::before {
+	content: "";
+	position: absolute;
+	inset: 10px 0 auto;
+	height: 3px;
+	border-radius: 2px;
+	background: var(--border);
+}
+.quakes .two input {
+	position: absolute;
+	inset: 0;
+	height: 22px;
+	margin: 0;
+	background: none;
+	-webkit-appearance: none;
+	appearance: none;
+	pointer-events: none;
+}
+.quakes .two input::-webkit-slider-thumb {
+	width: 16px;
+	height: 16px;
+	border: 2px solid #fff;
+	border-radius: 50%;
+	background: #ff8c1a;
+	-webkit-appearance: none;
+	pointer-events: auto;
+	cursor: pointer;
+}
+.quakes .two input::-moz-range-thumb {
+	width: 13px;
+	height: 13px;
+	border: 2px solid #fff;
+	border-radius: 50%;
+	background: #ff8c1a;
+	pointer-events: auto;
+	cursor: pointer;
+}
+.quakes .bar {
+	height: 10px;
+	margin: 4px 0 2px;
+	border-radius: 5px;
+}
+.quakes .ticks {
+	position: relative;
+	height: 15px;
+	font-size: 10.5px;
+}
+.quakes .ticks span {
+	position: absolute;
+	transform: translateX(-50%);
+	white-space: nowrap;
+}
+.quakes .ticks span:first-child {
+	transform: none;
+}
+.quakes .ticks span:last-child {
+	transform: translateX(-100%);
+}
+.quakes[dir="rtl"] .ticks span {
+	transform: translateX(50%);
+}
+.quakes[dir="rtl"] .ticks span:first-child {
+	transform: none;
+}
+.quakes[dir="rtl"] .ticks span:last-child {
+	transform: translateX(100%);
+}
+#clock,
+#info,
+.quake {
+	position: fixed;
+	z-index: 2;
+	border-radius: 10px;
+	background: rgba(12, 17, 32, 0.86);
+	color: #fff;
+	pointer-events: none;
+}
+#clock[hidden],
+#info[hidden],
+.quake[hidden] {
+	display: none;
+}
+#clock {
+	bottom: 56px;
+	left: 50%;
+	padding: 8px 18px;
+	font-size: 32px;
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	transform: translateX(-50%);
+}
+#clock small,
+.quake small {
+	display: block;
+	color: #b9c3d6;
+	font-size: 11px;
+	font-weight: 400;
+}
+#clock small {
+	text-align: center;
+}
+#info {
+	padding: 9px 12px;
+	font-size: 12px;
+	line-height: 1.55;
+}
+#info b,
+.quake b {
+	color: #ffb35c;
+	font-size: 15px;
+}
+#info i {
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	margin-inline: 4px;
+	border-radius: 50%;
+}
+.quake {
+	z-index: 1;
+	padding: 5px 9px;
+	font-size: 12px;
+	white-space: nowrap;
+	transform: translate(-50%, -100%);
+}
+@media (max-width: 640px) {
+	#clock {
+		top: 10px;
+		bottom: auto;
+		font-size: 24px;
+	}
+}
