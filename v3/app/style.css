@@ -266,18 +266,6 @@ body {
 	gap: 8px;
 	white-space: nowrap;
 }
-#credit .brand {
-	display: inline-flex;
-	align-items: center;
-	gap: 3px;
-}
-#credit svg {
-	width: 15px;
-	height: 15px;
-	fill: none;
-	stroke: currentColor;
-	stroke-width: 4.5;
-}
 #credit button {
 	padding: 0;
 	border: 0;
