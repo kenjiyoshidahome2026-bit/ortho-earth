@@ -427,13 +427,17 @@ export class Globe {
 		return this.home === EARTH && !this.flat_ ? this.cut_?.shape : undefined;
 	}
 	private use = (): void => useBody(this.site.body);
+	/** どこまで引いても、頁が敷いた地図のまま（写真の地球を出さない） */
+	private get dressed(): boolean {
+		return this.home === EARTH && this.overlays_ && !!this.mercator_?.sheet?.whole;
+	}
 	/** 引いた地球の絵へ替わる zoom */
 	private get ball(): [number, number] {
 		return this.satellite ? SATELLITE.ball : PHOTO;
 	}
 	/** 衛星の絵の上に居る＝字は明るく */
 	private get dark(): boolean {
-		return this.satellite && this.home === EARTH && this.cam.view.zoom < (SATELLITE.fade[0] + SATELLITE.fade[1]) / 2;
+		return this.satellite && this.home === EARTH && !this.dressed && this.cam.view.zoom < (SATELLITE.fade[0] + SATELLITE.fade[1]) / 2;
 	}
 	private get home(): BodyInfo {
 		return this.site.body;
@@ -2107,11 +2111,13 @@ export class Globe {
 		const spread = eye.flat?.t ?? 0,
 			photo =
 				(1 - smoothstep(0, PEEL, spread)) *
-				(earth && high && this.gpu.hasPhoto ? 1 - clamp((z - this.ball[0]) / (this.ball[1] - this.ball[0]), 0, 1) : 0),
-			sat = earth && this.satellite ? 1 - smoothstep(...SATELLITE.fade, z) : 0;
+				(earth && high && this.gpu.hasPhoto && !this.dressed
+					? 1 - clamp((z - this.ball[0]) / (this.ball[1] - this.ball[0]), 0, 1)
+					: 0),
+			sat = earth && this.satellite && !this.dressed ? 1 - smoothstep(...SATELLITE.fade, z) : 0;
 		this.gathering = false;
 		this.overcast = earth && this.clouds_ && !spread && photo < 1;
-		if (tiles && (photo < 1 || spread > 0 || z > this.ball[0] - 0.4) && this.cam.radius > 1.5) {
+		if (tiles && (photo < 1 || spread > 0 || z > this.ball[0] - 0.4 || this.dressed) && this.cam.radius > 1.5) {
 			if (this.dest) tiles.aim(this.dest.eye(), this.dest.view.zoom);
 			tiles.lite = this.lite;
 			const picked = tiles.pick(eye, z, clearance, now);

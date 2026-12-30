@@ -40,7 +40,7 @@ const get = async (u: string): Promise<Response> => {
 };
 const open = (u: string, base: string): string => {
 	if (/^mapbox:/.test(u)) throw new Error("mapbox:// needs a Mapbox access token");
-	return braces(remote(u, base).href);
+	return u.startsWith("page:") ? u : braces(remote(u, base).href);
 };
 
 /** 1 つの供給元 → タイルの束 */
@@ -175,6 +175,7 @@ export async function fromDoc(style: Style, base: string, whole = false): Promis
 				tiles,
 				geojson,
 				sprite,
+				whole,
 				covers: whole || left.some((l) => l.type === "background"),
 				buildings: shown.some((l) => l.type === "fill-extrusion"),
 			},

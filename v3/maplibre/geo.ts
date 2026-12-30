@@ -99,15 +99,23 @@ export class LngLatBounds {
 		];
 	}
 }
+type Pad = number | { top?: number; bottom?: number; left?: number; right?: number };
 /** 範囲が画面（余白を引いた分）に収まる中心と MapLibre の zoom */
-export function fit(b: LngLatBounds, w: number, h: number, pad = 0, maxZoom = 22): { center: LngLat; zoom: number } {
+export function fit(b: LngLatBounds, w: number, h: number, pad: Pad = 0, maxZoom = 22): { center: LngLat; zoom: number } {
 	const y = (lat: number) => Math.asinh(Math.tan(Math.max(-85, Math.min(85, lat)) * D)) / (2 * Math.PI),
 		s = y(b.getSouth()),
 		n = y(b.getNorth());
-	const room = (px: number, span: number) => Math.log2(Math.max(px - 2 * pad, 1) / (512 * Math.max(span, 1e-12)));
+	const { left = 0, right = 0, top = 0, bottom = 0 } = typeof pad === "number" ? { left: pad, right: pad, top: pad, bottom: pad } : pad,
+		room = (px: number, span: number) => Math.log2(Math.max(px, 1) / (512 * Math.max(span, 1e-12))),
+		zoom = Math.min(room(w - left - right, (b.getEast() - b.getWest()) / 360), room(h - top - bottom, n - s), maxZoom),
+		// 余白が片寄っていれば、中心もその分ずらす
+		px = 1 / (512 * 2 ** zoom);
 	return {
-		center: new LngLat((b.getWest() + b.getEast()) / 2, Math.atan(Math.sinh((s + n) * Math.PI)) / D),
-		zoom: Math.min(room(w, (b.getEast() - b.getWest()) / 360), room(h, n - s), maxZoom),
+		center: new LngLat(
+			(b.getWest() + b.getEast()) / 2 + ((right - left) / 2) * px * 360,
+			Math.atan(Math.sinh((s + n + (top - bottom) * px) * Math.PI)) / D,
+		),
+		zoom,
 	};
 }
 

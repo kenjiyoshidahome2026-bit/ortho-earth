@@ -4,8 +4,13 @@ export type { CameraOptions, GeoJSONSource, IControl, MapEvent, MapImage, MapOpt
 export { Marker, NavigationControl, Popup } from "./marker.ts";
 export type { MarkerOptions, PopupOptions } from "./marker.ts";
 export { LngLat, LngLatBounds, MercatorCoordinate } from "./geo.ts";
-export { AttributionControl, FullscreenControl, GeolocateControl, GlobeControl, ScaleControl } from "./controls.ts";
+export { AttributionControl, FullscreenControl, GeolocateControl, GlobeControl, ScaleControl, TerrainControl } from "./controls.ts";
 export type { GeolocateOptions } from "./controls.ts";
+export { addProtocol, removeProtocol } from "./protocol.ts";
+export type { ProtocolHandler, RequestParameters, TransformRequest } from "./protocol.ts";
+export { createTileMesh, SubdivisionGranularityExpression, SubdivisionGranularitySetting } from "./tilemesh.ts";
+export type { CustomArgs, CustomLayer } from "./custom.ts";
+export type { StyleImage } from "./images.ts";
 export type { StyleDoc } from "./base.ts";
 export type { BoundsLike, LngLatLike } from "./geo.ts";
 export type { Layer, Rendered } from "./layers.ts";

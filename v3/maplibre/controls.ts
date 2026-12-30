@@ -118,7 +118,21 @@ export class GlobeControl extends Key {
 	protected label = "Toggle globe";
 	protected press(): void {
 		const m = this.map!;
-		m.setProjection({ type: m.getProjection().type === "globe" ? "equalEarth" : "globe" });
+		m.setProjection({ type: m.getProjection().type !== "equalEarth" ? "equalEarth" : "globe" });
+	}
+}
+/** 地形の入り切りの印。地形はいつも実の高さで立っているので、getTerrain の答えだけが変わる */
+export class TerrainControl extends Key {
+	protected name = "terrain";
+	protected sign = "⛰";
+	protected label = "Toggle terrain";
+	private o: { source?: string; exaggeration?: number };
+	constructor(o: { source?: string; exaggeration?: number } = {}) {
+		super();
+		this.o = o;
+	}
+	protected press(): void {
+		this.map!.setTerrain(this.map!.getTerrain() ? null : this.o);
 	}
 }
 /** 縮尺（画面の中央の、横の長さ） */

@@ -12,6 +12,9 @@ export interface Context {
 	zoom: number;
 	feature: Feature;
 	state?: Record<string, unknown>;
+	/** 地図全体の値（global-state） */ global?: Record<string, unknown>;
+	/** 線の始まりからの割合（line-progress） */ progress?: number;
+	/** clusterProperties でまとめる途中の値 */ sum?: unknown;
 }
 type V = any;
 type RGBA = [number, number, number, number];
@@ -94,6 +97,9 @@ const OPS: Record<string, Op> = {
 	zoom: (_, __, c) => c.zoom,
 	"geometry-type": (_, __, c) => c.feature.geometry?.type ?? null,
 	"feature-state": ([k], x, c) => c.state?.[x(k)] ?? null,
+	"global-state": ([k], _, c) => c.global?.[k] ?? null,
+	"line-progress": (_, __, c) => c.progress ?? 0,
+	accumulated: (_, __, c) => c.sum ?? null,
 	"==": compare((a, b) => a === b),
 	"!=": compare((a, b) => a !== b),
 	"<": compare((a, b) => a < b),

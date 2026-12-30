@@ -7,6 +7,7 @@ export interface Image {
 	source: CanvasImageSource;
 	wide: number;
 	tall: number;
+	/** 毎コマ呼ぶ。絵を描き替えたら true */ render?(): void;
 }
 /** anchor＝その名の側が点に付く。[左から, 上から] の割合 */
 const ANCHOR: Record<string, [number, number]> = {
@@ -73,6 +74,7 @@ export function place(
 	taken: Taken,
 	turn = 0,
 ): Placed | null {
+	const always = (k: string): boolean => layout(`${k}-overlap`, null) === "always" || !!layout(`${k}-allow-overlap`, false);
 	let icon: Placed["icon"] = null,
 		text: Placed["text"] = null;
 	if (image) {
@@ -85,7 +87,7 @@ export function place(
 			top = y + oy * k - h * ay,
 			box: Box = [left, top, left + w, top + h],
 			own = turn + (layout("icon-rotate", 0) * Math.PI) / 180;
-		if (layout("icon-allow-overlap", false) || taken.free(around(box, x, y, own))) icon = { image, box, turn: own };
+		if (always("icon") || taken.free(around(box, x, y, own))) icon = { image, box, turn: own };
 		else if (!lines.length || !layout("icon-optional", false)) return null;
 	}
 	if (lines.length) {
@@ -95,7 +97,7 @@ export function place(
 			many = layout("text-variable-anchor", null) as string[] | null,
 			radial = layout("text-radial-offset", 0) as number,
 			[ox, oy] = layout("text-offset", [0, 0]) as [number, number],
-			over = layout("text-allow-overlap", false) as boolean,
+			over = always("text"),
 			own = turn + (layout("text-rotate", 0) * Math.PI) / 180;
 		for (const name of many ?? [layout("text-anchor", "center") as string]) {
 			const [ax, ay] = anchorOf(name),

@@ -46,6 +46,7 @@ export interface Sheet {
 	geojson: Record<string, GeoJson>;
 	sprite?: Sprite;
 	/** 地の色を持つ＝V3 の道・地名の代わりになる（無ければ、V3 の地図に重ねる） */ covers: boolean;
+	/** 引いた所でも、写真の地球に替えない */ whole?: boolean;
 	/** 立体の建物の層を持つ＝V3 の建物・木・鉄塔を残す */ buildings: boolean;
 }
 export interface Words {
