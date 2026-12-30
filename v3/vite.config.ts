@@ -17,7 +17,10 @@ const offline = {
 					.replaceAll("\\", "/"),
 			)
 			.filter(
-				(f) => !/^(demo\/|sw\.js$|offline\.json$|index\.html$|_headers$|share-card\.jpg$|apple-touch-icon\.png$)|\.map$/.test(f),
+				(f) =>
+					!/^(demo\/|pages\/|sw\.js$|offline\.json$|index\.html$|_headers$|share-card\.jpg$|apple-touch-icon\.png$)|\.map$/.test(
+						f,
+					),
 			)
 			.sort();
 		const sum = createHash("sha256");
@@ -26,9 +29,23 @@ const offline = {
 	},
 };
 // base "./"＝どのパスに置いても動く。worker は ES モジュール（equaltiles・MLT の復号を中で読む）
-export default defineConfig({
-	base: "./",
-	...settings(""),
-	plugins: [offline],
-	build: { target: "es2022", outDir: "dist" },
+// --mode pages＝pages/ の頁（<名前>.html → /v3/<名前>）。V3 自身と別に組み立てる：一緒にすると、分け合うために部品が細かく割れて、V3 の起動に読む量が増える。頁どうしは本体を分け合う
+export default defineConfig(({ mode, command }) => {
+	const pages = command === "build" && mode === "pages";
+	return {
+		base: "./",
+		...settings(""),
+		plugins: pages ? [] : [offline],
+		build: {
+			target: "es2022",
+			outDir: "dist",
+			...(pages && {
+				emptyOutDir: false,
+				copyPublicDir: false,
+				rollupOptions: {
+					input: readdirSync(import.meta.dirname).filter((f) => f.endsWith(".html") && f !== "index.html"),
+				},
+			}),
+		},
+	};
 });

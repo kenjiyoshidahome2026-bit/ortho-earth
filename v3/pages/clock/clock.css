@@ -1,0 +1,67 @@
+#panel .you {
+	margin-top: 6px;
+}
+#panel .you small {
+	display: block;
+}
+#panel .you b {
+	font-size: 28px;
+	line-height: 1.2;
+	font-variant-numeric: tabular-nums;
+}
+#panel .switch {
+	display: flex;
+	gap: 6px;
+	margin: 10px 0 6px;
+}
+#panel .switch button {
+	flex: 1;
+	padding: 6px 8px;
+}
+#panel .switch [aria-pressed="true"] {
+	background: var(--ink);
+	color: #fff;
+}
+#panel .when {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 8px 0;
+}
+#panel .when input {
+	flex: 1;
+	min-width: 0;
+}
+#panel .when button {
+	padding: 3px 9px;
+}
+#panel .pin:not(:empty) {
+	margin: 8px 0;
+	padding-top: 8px;
+	border-top: 1px solid var(--border);
+}
+.place b.time {
+	font-size: 20px;
+	font-variant-numeric: tabular-nums;
+}
+.place .row {
+	display: flex;
+	gap: 8px;
+	align-items: baseline;
+}
+.place .row b {
+	min-width: 4.4em;
+	font-variant-numeric: tabular-nums;
+}
+.place small {
+	color: var(--dim);
+	font-size: 11px;
+}
+.place .dst {
+	padding: 0 5px;
+	border-radius: 5px;
+	background: #f2c46d;
+	color: #2b2005;
+	font-size: 10.5px;
+	font-weight: 700;
+}
