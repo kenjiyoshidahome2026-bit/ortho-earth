@@ -345,6 +345,18 @@ await step(
 			await page.locator(`[data-tab=${tab}]`).click();
 			await page.waitForFunction((t) => document.querySelector(".yk-panel").innerText.includes(t), says);
 		}
+		// 自宅のまわりを調べた地点を、名前を付けて残す
+		const kept = () => page.evaluate(() => JSON.parse(localStorage.getItem("yk-places") ?? "[]").map((p) => p.n));
+		await page.locator(".hm-tap").click();
+		assert.ok(await page.locator(".home-out").isHidden(), "the button is not a tap on the map under it");
+		await page.mouse.click(...(await page.evaluate(() => globe.project([139.768, 35.682]))));
+		await page.locator(".hm-svf input").fill("Home");
+		assert.match(await text(".hm-sv"), /shared device/);
+		await page.locator(".hm-svf button").click();
+		assert.match(await text(".hm-saved"), /Home/);
+		assert.deepEqual(await kept(), ["Home"]);
+		await page.locator(".pl-del").click();
+		assert.deepEqual(await kept(), [], "removed from the device too");
 		await button(/^Viewshed/).click();
 		await button(/Clear the viewshed/).waitFor({ timeout: 30000 });
 		await button(/^Clip/).click();
@@ -379,6 +391,14 @@ await step(
 				},
 				"facilities.json": { cats: ["区役所・行政"], rows: [[139.767, 35.681, "Test Hall", 0, "1-1", "区役所"]] },
 			};
+		// 地点の調べは、国の地図の画素と住所も見る：外へは出さず、色の無い絵と空の答えを返す
+		const clear = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+		await page.route(/\.gsi\.go\.jp\//, (r) =>
+			r.fulfill({
+				headers: { "access-control-allow-origin": "*" },
+				...(/\.png/.test(r.request().url()) ? { contentType: "image/png", body: Buffer.from(clear, "base64") } : { json: {} }),
+			}),
+		);
 		await page.route(/ortho-data\/japan\/yokohama\//, (r) => r.fulfill({ json: files[r.request().url().split("/").pop()] ?? null }));
 	},
 );
