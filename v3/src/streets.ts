@@ -285,6 +285,7 @@ export class Streets {
 		sight?: Sight,
 		shown?: Shown,
 		theme?: Theme | null,
+		/** 切り取られた所か */ gone?: (p: V3) => boolean,
 	): boolean {
 		const f = ++this.frame,
 			now = performance.now(),
@@ -321,7 +322,7 @@ export class Streets {
 					const k = i / n,
 						at = pointAt(it, k * total),
 						s = toScreen(eye, at);
-					if (!s || s[0] < 0 || s[0] > eye.w || s[1] < 0 || s[1] > eye.h || s[2] > far) continue;
+					if (!s || s[0] < 0 || s[0] > eye.w || s[1] < 0 || s[1] > eye.h || s[2] > far || gone?.(at)) continue;
 					const spot = it.spots.get(k);
 					list.push({ it, k, at, spot: spot && spot.seen === f - 1 ? spot : undefined, rank: it.s.kind + (signs ? 0.5 : 0) });
 				}

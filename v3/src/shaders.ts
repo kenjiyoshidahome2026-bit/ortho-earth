@@ -496,8 +496,13 @@ export const SKY =
 	/* wgsl */ `
 struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f };
 @vertex fn vs(@builtin(vertex_index) i: u32) -> V { let q = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0; return V(vec4f(q, 0.0, 1.0), q); }
-@fragment fn fs(v: V) -> @location(0) vec4f { return vec4f(sky(normalize(F.fwd.xyz + F.right.xyz * F.right.w * v.q.x + F.up.xyz * F.up.w * v.q.y)), 1.0); }
+@fragment fn fs(v: V) -> @location(0) vec4f { let d = normalize(F.fwd.xyz + F.right.xyz * F.right.w * v.q.x + F.up.xyz * F.up.w * v.q.y); /*LOW*/ return vec4f(sky(d), 1.0); }
 `;
+/** 切り抜いた地図の背景：地平線より下も、地平線と同じ色で続ける（いつもは地面に隠れて見えない所） */
+export const SKY_CUT = SKY.replace(
+	"/*LOW*/ return vec4f(sky(d)",
+	"let up = normalize(F.home.xyz); return vec4f(sky(normalize(d - up * min(dot(d, up), 0.0)))",
+);
 /** 寄った地図の雲：地面から一定の高さの殻と視線の交わる所を、画素ごとに解く（網は要らない）。上からは地図を覆い、下からは空の雲になる。
  *  絵（weather.ts が読む本物の雲の濃さ）は 1 画素 約 8 km。寄っても塊に見えないよう、絵の雲の縁だけを、地球に貼り付いた細かい模様で崩す */
 export const CLOUD =

@@ -573,6 +573,76 @@ try {
 		await shot("buildings", town);
 		assert.ok((await count())[0] > 0, "back again");
 	});
+	await step("cut", async () => {
+		const town = { lon: 139.767, lat: 35.681, zoom: 16.3, bearing: 20, pitch: 58 },
+			size = 500;
+		await shot("cut-before", town);
+		const before = await pixel([139.7705, 35.681]);
+		await page.evaluate(async (size) => {
+			const { cutOut } = await import("/data/cut.ts");
+			window.undo = await cutOut(globe, { box: { center: [139.767, 35.681], size: [size, size] }, wall: [200, 40, 40] });
+		}, size);
+		await page.waitForFunction(() => globe.gpu.openCut() && globe.gpu.modelPipes);
+		await shot("cut-box", town);
+		const inside = await pixel([139.767, 35.681]),
+			away = await pixel([139.7705, 35.681]);
+		assert.ok(Math.hypot(...away.map((v, i) => v - before[i])) > 30, `cut away: ${before} -> ${away}`);
+		assert.ok(inside[0] > 60, `the middle stays: ${inside}`);
+		const wall = await page.evaluate(() => {
+			const { width: w, height: h } = last,
+				d = last.getContext("2d").getImageData(0, 0, w, h).data;
+			let n = 0;
+			for (let i = 0; i < d.length; i += 4) if (d[i] > 90 && d[i + 1] < d[i] * 0.45 && d[i + 2] < d[i] * 0.45) n++;
+			return n;
+		});
+		assert.ok(wall > 500, `the wall shows: ${wall}`);
+		await page.evaluate(() => {
+			undo();
+			globe.setCut({
+				polygon: [
+					[139.765, 35.68],
+					[139.769, 35.68],
+					[139.769, 35.683],
+					[139.765, 35.683],
+				],
+				keep: "outside",
+			});
+		});
+		await shot("cut-hole", town);
+		assert.equal(await page.evaluate(() => globe.pick(...at([139.767, 35.6815]))), null);
+		await page.evaluate(() => globe.setCut(null));
+		await shot("cut-after", town);
+		assert.ok(Math.hypot(...(await pixel([139.7705, 35.681])).map((v, i) => v - before[i])) < 12, "back again");
+	});
+	await step("clear", async () => {
+		await page.evaluate(async () => {
+			window.l = data.addData([[139.5, 36.5, -300000]], {
+				getPosition: (d) => d,
+				getRadius: 8,
+				getColor: [255, 0, 0],
+				altitude: "absolute",
+			});
+			await l.ready;
+			const { seeThrough } = await import("/data/clear.ts");
+			window.view = { lon: 139.5, lat: 33, zoom: 5, bearing: 0, pitch: 55 };
+			globe.jumpTo(view);
+			window.clear = seeThrough(globe, 0);
+		});
+		await shot("clear-0", { lon: 139.5, lat: 33, zoom: 5, bearing: 0, pitch: 55 });
+		const deep = () =>
+				page.evaluate(() => {
+					const s = globe.project([139.5, 36.5], -300000);
+					return pixel(Math.round(s[0]), Math.round(s[1]));
+				}),
+			sum = (c) => c[0] + c[1] + c[2],
+			a = sum(await pixel([138, 34]));
+		red(await deep(), "the deep point is not hidden");
+		await page.evaluate(() => clear.set(0.8));
+		await shot("clear", { lon: 139.5, lat: 33, zoom: 5, bearing: 0, pitch: 55 });
+		assert.ok(sum(await pixel([138, 34])) < a * 0.5, "the ground is dim");
+		red(await deep(), "the point is not dimmed");
+		await page.evaluate(() => clear.remove());
+	});
 	assert.deepEqual(await page.evaluate(() => errors.map(String)), []);
 } catch (e) {
 	failed++;
