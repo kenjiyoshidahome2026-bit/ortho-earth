@@ -118,5 +118,6 @@
 	"The GPU stopped. Please reload the page.": "Графический процессор остановился. Перезагрузите страницу.",
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "Для этой страницы нужен WebGPU. Используйте свежую версию Chrome, Edge, Safari или Firefox.",
 	"The map could not be opened: {0}": "Не удалось открыть карту: {0}",
-	"City": "Город"
+	"City": "Город",
+	"Open the previous version (V2), which works without WebGPU": "Открыть предыдущую версию (V2), которая работает без WebGPU"
 }

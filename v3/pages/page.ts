@@ -3,7 +3,7 @@
 import { DEFAULT, NoWebGPU, folder, make, openPage } from "../part/index.ts";
 import type { Globe, PageOptions } from "../part/index.ts";
 import { metersPerPixel } from "../src/camera.ts";
-import { loadWords, sayIn } from "../kit/say.ts";
+import { sayIn } from "../kit/say.ts";
 import { lang, wordsIn } from "./words.ts";
 import type { Words } from "./words.ts";
 import "./page.css";
@@ -18,10 +18,15 @@ export interface Page {
 }
 /** 地球全体が、画面の短い方の 4 分の 3 に収まる zoom */
 export const wholeEarth = (): number => 2.4 + Math.log2((0.75 * Math.min(innerWidth, innerHeight)) / 350);
+/** 開けなかったわけを画面に出す。WebGPU が無ければ、V2 への道も */
+export async function sayWhy(e: Error): Promise<void> {
+	const p = make("p", { id: "message", role: "alert", textContent: e.message });
+	if (e instanceof NoWebGPU) await (await import("../kit/older.ts")).sayOlder(p, lang);
+	document.body.append(p);
+}
 /** 頁を始める（words＝言葉の表。無ければ、書いた言葉のまま）。開けない時は、理由を画面に出す */
 export async function startPage(words: string | null, options: Partial<PageOptions>, run: (p: Page) => unknown): Promise<void> {
 	document.documentElement.lang = lang;
-	const say = (text: string): void => document.body.append(make("p", { id: "message", role: "alert", textContent: text }));
 	const src = q.get("src");
 	try {
 		const [t, globe] = await Promise.all([
@@ -39,12 +44,7 @@ export async function startPage(words: string | null, options: Partial<PageOptio
 		Object.assign(window, { globe });
 		await run({ globe, t, lang });
 	} catch (e) {
-		await loadWords(lang);
-		say(
-			e instanceof NoWebGPU
-				? sayIn(lang)("This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.")
-				: (e as Error).message,
-		);
+		await sayWhy(e as Error);
 		throw e;
 	}
 }

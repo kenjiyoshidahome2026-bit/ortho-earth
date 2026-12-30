@@ -118,5 +118,6 @@
 	"The GPU stopped. Please reload the page.": "GPU หยุดทำงาน โปรดโหลดหน้านี้ใหม่",
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "หน้านี้ต้องใช้ WebGPU โปรดใช้ Chrome, Edge, Safari หรือ Firefox เวอร์ชันใหม่",
 	"The map could not be opened: {0}": "เปิดแผนที่ไม่ได้: {0}",
-	"City": "เมือง"
+	"City": "เมือง",
+	"Open the previous version (V2), which works without WebGPU": "เปิดเวอร์ชันก่อนหน้า (V2) ซึ่งทำงานได้โดยไม่ต้องใช้ WebGPU"
 }

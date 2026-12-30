@@ -118,5 +118,6 @@
 	"The GPU stopped. Please reload the page.": "GPU থেমে গেছে। পাতাটি আবার লোড করুন।",
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "এই পাতার জন্য WebGPU দরকার। Chrome, Edge, Safari বা Firefox-এর সাম্প্রতিক সংস্করণ ব্যবহার করুন।",
 	"The map could not be opened: {0}": "মানচিত্র খোলা যায়নি: {0}",
-	"City": "শহর"
+	"City": "শহর",
+	"Open the previous version (V2), which works without WebGPU": "আগের সংস্করণ (V2) খুলুন, যা WebGPU ছাড়াই চলে"
 }

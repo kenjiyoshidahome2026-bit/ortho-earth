@@ -2,8 +2,8 @@
 // URL：?city=<街>（無ければ横浜）・?data=<台帳のフォルダ>・ほかは twin.ts
 import { loadWords, sayIn } from "../../kit/say.ts";
 import { wordsOf } from "../../kit/words.ts";
-import { NoWebGPU, make } from "../../part/index.ts";
-import { lang, share, wordsIn } from "../page.ts";
+import { make } from "../../part/index.ts";
+import { lang, sayWhy, share, wordsIn } from "../page.ts";
 import type { CityConfig } from "./core.ts";
 import { CityMap } from "./map.ts";
 import { mountTwin } from "./twin.ts";
@@ -30,7 +30,6 @@ const JA: Record<string, string> = {
 	asakura: "朝倉市",
 };
 const DATA = "https://kenjiyoshidahome2026-bit.github.io/ortho-data/japan/";
-const say = (text: string): void => document.body.append(make("p", { id: "message", role: "alert", textContent: text }));
 
 document.documentElement.lang = lang;
 try {
@@ -57,11 +56,6 @@ try {
 	document.querySelector(".oe-panel-fold")!.before(pick);
 	Object.assign(window, { cityReady: true });
 } catch (e) {
-	await loadWords(lang);
-	say(
-		e instanceof NoWebGPU
-			? sayIn(lang)("This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.")
-			: (e as Error).message,
-	);
+	await sayWhy(e as Error);
 	throw e;
 }

@@ -118,5 +118,6 @@
 	"The GPU stopped. Please reload the page.": "GPU رک گیا۔ براہ کرم صفحہ دوبارہ لوڈ کریں۔",
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "اس صفحے کو WebGPU درکار ہے۔ براہ کرم Chrome، Edge، Safari یا Firefox کا نیا ورژن استعمال کریں۔",
 	"The map could not be opened: {0}": "نقشہ نہیں کھل سکا: {0}",
-	"City": "شہر"
+	"City": "شہر",
+	"Open the previous version (V2), which works without WebGPU": "پچھلا ورژن (V2) کھولیں، جو WebGPU کے بغیر چلتا ہے"
 }

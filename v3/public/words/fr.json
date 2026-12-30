@@ -118,5 +118,6 @@
 	"The GPU stopped. Please reload the page.": "Le GPU s’est arrêté. Rechargez la page.",
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "Cette page nécessite WebGPU. Utilisez une version récente de Chrome, Edge, Safari ou Firefox.",
 	"The map could not be opened: {0}": "La carte n’a pas pu être ouverte : {0}",
-	"City": "Ville"
+	"City": "Ville",
+	"Open the previous version (V2), which works without WebGPU": "Ouvrir la version précédente (V2), qui fonctionne sans WebGPU"
 }

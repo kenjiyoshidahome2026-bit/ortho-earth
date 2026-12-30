@@ -415,9 +415,6 @@ try {
 	console.error(e);
 	await worded;
 	lift();
-	say(
-		e instanceof NoWebGPU
-			? t("This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.")
-			: t("The map could not be opened: {0}", (e as Error).message),
-	);
+	if (e instanceof NoWebGPU) await import("../kit/older.ts").then((k) => k.sayOlder($("message"), lang));
+	else say(t("The map could not be opened: {0}", (e as Error).message));
 }
