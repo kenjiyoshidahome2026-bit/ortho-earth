@@ -1,5 +1,5 @@
 // 衛星画像を探す：画面の真ん中が写っている日を一覧にし、選んだ日の絵を地図に敷く。一覧に触れている間は、写っている範囲を線で示す。2 枚目からは視点を動かさない＝同じ所の別の日を見比べられる。
-import { make } from "../app/hud.ts";
+import { make } from "./make.ts";
 import { fromCog } from "../drop/tiles.ts";
 import { fitTiles } from "../drop/zone.ts";
 import type { Globe, Mercator } from "../src/globe.ts";

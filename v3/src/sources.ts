@@ -69,7 +69,7 @@ export const cloudCredit = (year: number): Credit[] => [
 	{ text: `Contains modified EUMETSAT Meteosat data ${year}`, href: "https://view.eumetsat.int/" },
 ];
 /** 頁と一緒に置く束（public/world/） */
-const WORLD = "world/";
+export const WORLD = "world/";
 /** Sentinel-2 の全陸地。段 0〜9 の軽い版（v3 が使うのは段 8 まで） */
 const SENTINEL2 = R2 + "jtrial/world/sentinel2/";
 const ESA: Credit = {

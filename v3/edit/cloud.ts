@@ -1,5 +1,5 @@
 // クラウドの保存と公開の台帳：V2（packages/globe の gadgets/cloud.ts）と同じ相手（同じ置き場の /auth と /me）と、同じ中身。ログインは頁ごと移る（作業は geoedit が端末に控えているので、戻ると続きから）。
-import { make } from "../app/hud.ts";
+import { make } from "../kit/make.ts";
 import type { Globe } from "../src/globe.ts";
 import type { Words } from "../kit/words.ts";
 

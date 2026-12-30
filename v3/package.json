@@ -5,6 +5,33 @@
 	"description": "Ortho Earth v3: a small WebGPU globe that draws EqualTiles.",
 	"license": "GPL-3.0-or-later",
 	"type": "module",
+	"exports": {
+		".": "./part/index.ts",
+		"./vite": "./part/vite.mjs",
+		"./data": "./data/index.ts",
+		"./data/focus": "./data/focus.ts",
+		"./data/pictures": "./data/pictures.ts",
+		"./data/cut": "./data/cut.ts",
+		"./data/clear": "./data/clear.ts",
+		"./data/three": "./data/three.ts",
+		"./data/h3": "./data/h3.ts",
+		"./data/contour": "./data/contour.ts",
+		"./data/cells": "./data/cells.ts",
+		"./files": "./drop/zone.ts",
+		"./kit/menu": "./kit/menu.ts",
+		"./kit/words": "./kit/words.ts",
+		"./kit/measure": "./kit/measure.ts",
+		"./kit/profile": "./kit/profile.ts",
+		"./kit/walk": "./kit/walk.ts",
+		"./kit/share": "./kit/share.ts",
+		"./kit/shot": "./kit/shot.ts",
+		"./kit/print": "./kit/print.ts",
+		"./kit/finish": "./kit/finish.ts",
+		"./kit/rasters": "./kit/rasters.ts",
+		"./japan": "./japan/panel.ts",
+		"./edit": "./edit/open.ts",
+		"./maplibre": "./maplibre/index.ts"
+	},
 	"engines": {
 		"node": ">=22.18"
 	},
@@ -30,7 +57,8 @@
 		"test:japan": "node tests/make-demo.mjs && node tests/japan.mjs",
 		"test:relief": "node tests/make-demo.mjs && node tests/relief.mjs",
 		"test:style": "node tests/make-demo.mjs && node tests/style.mjs",
-		"test:browser": "node tests/all.mjs"
+		"test:browser": "node tests/all.mjs",
+		"test:part": "node tests/make-demo.mjs && node tests/part.mjs"
 	},
 	"dependencies": {
 		"@maplibre/maplibre-gl-style-spec": "^27.7.0",

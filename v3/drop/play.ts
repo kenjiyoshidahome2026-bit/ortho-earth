@@ -1,5 +1,5 @@
 // 時刻で動く軌跡を描き、時計を操る棒を出す。棒が出るのは、時刻の付いたファイルを開いている間だけ。
-import { make } from "../app/hud.ts";
+import { make } from "../kit/make.ts";
 import type { Drawing, Globe, Pose, Solid } from "../src/globe.ts";
 import { toLonLat } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";

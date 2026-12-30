@@ -1,5 +1,5 @@
 // 日本のデータの札：国勢調査を塗り分け、登記所の地図・農地の区画・鉄道を開く。開いた物は、落としたファイルと同じ 1 つの置き場に入る（押せば札が出て、編集もできる）。数字の切り替えは、形を読み直さず色だけを替える。
-import { make } from "../app/hud.ts";
+import { make } from "../kit/make.ts";
 import type { Openers } from "../drop/zone.ts";
 import type { Globe, Local } from "../src/globe.ts";
 import { CITY, FARM, NONE, RAILS, TOWN, cities, openCities, openFarm, openLots, openRails, openTowns, paint } from "./data.ts";

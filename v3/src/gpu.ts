@@ -1,4 +1,5 @@
 // WebGPU の描き手。地面・道・建物・木と鉄塔・電線・空を描く。地図のことは知らない（受け取るのは頂点と絵と、目からの差）。
+import { asset } from "./home.ts";
 import { keptPicture } from "./coarse.ts";
 import { EARTH_PICTURES, RING_PICTURE } from "./bodies.ts";
 import { COLS, ROWS, TILE } from "./weather-grid.ts";
@@ -886,7 +887,7 @@ export class Gpu {
 		if (got !== undefined) return got;
 		this.skins.set(key, null);
 		const read = async (url: string): Promise<GPUTexture> => {
-			const im = await createImageBitmap(await keptPicture(new URL(url, document.baseURI).href)),
+			const im = await createImageBitmap(await keptPicture(asset(url))),
 				tex = this.texture("rgba8unorm", im.width, im.height),
 				enc = this.device.createCommandEncoder();
 			this.device.queue.copyExternalImageToTexture({ source: im }, { texture: tex }, [im.width, im.height]);

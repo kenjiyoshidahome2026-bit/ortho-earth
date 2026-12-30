@@ -1,5 +1,5 @@
 // 動きを持つ模型を動かす。描き直しは 1 秒に 30 回まで（低スペックモードは 15 回）、画面に見えていない間と、小さすぎて分からない間は休む。
-import { make } from "../app/hud.ts";
+import { make } from "../kit/make.ts";
 import { metersPerPixel } from "../src/camera.ts";
 import type { Globe, Solid } from "../src/globe.ts";
 import { bend } from "./rig.ts";

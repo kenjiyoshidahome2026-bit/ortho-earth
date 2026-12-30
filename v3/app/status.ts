@@ -2,7 +2,7 @@
 import type { Globe } from "../src/globe.ts";
 import { byId } from "../src/bodies.ts";
 import { wholeZoom } from "../src/math.ts";
-import { make } from "./hud.ts";
+import { make } from "../kit/make.ts";
 
 /** 字を直す間・測る間・残す長さ（ms） */
 const READ_MS = 100,

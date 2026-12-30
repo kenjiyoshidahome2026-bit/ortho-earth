@@ -1,4 +1,5 @@
 // 日本の公開データの読み方と塗り方：国勢調査（市区町村と町丁目）・登記所の地図・農地の筆・鉄道。置き場は v2 と同じ bucket。段の決め方と色も v2（apps/census2020 の choropleth.ts・bousai.ts、packages/jp の n02.ts）と同じ。
+import { asset } from "../src/home.ts";
 import type { Dress } from "../drop/pack.ts";
 import { gunzip } from "../src/mercator.ts";
 import type { Field, OverlayStyle } from "../src/overlay.ts";
@@ -173,7 +174,7 @@ export interface Cities {
 /** 市区町村の境と数字（tools/make-cities.mjs が作る） */
 export const cities = (): Promise<Cities> =>
 	once("cities", async () => {
-		const s = await text("japan/cities.topojson.gz"),
+		const s = await text(asset("japan/cities.topojson.gz")),
 			t = JSON.parse(s) as Topology;
 		return { file: new File([s], "cities.topojson"), list: t.objects.cities.geometries.map((g) => g.properties), at: finder(t) };
 	});
@@ -246,7 +247,7 @@ interface Lots {
 	/** 登記所の地図：コード → 置き場の後ろ */ moj: Record<string, string>;
 	/** 筆ポリゴンの在る 6 桁 */ farm: string[];
 }
-const lots = (): Promise<Lots> => once("lots", async () => JSON.parse(await text("japan/lots.json.gz")) as Lots);
+const lots = (): Promise<Lots> => once("lots", async () => JSON.parse(await text(asset("japan/lots.json.gz"))) as Lots);
 /** 筆が任意座標だけで、地図の上の場所が決まらない市区町村（荒川区） */
 const NOWHERE = ["13118"];
 export async function openLots(t: Say, city: City, signal?: AbortSignal): Promise<Opened> {

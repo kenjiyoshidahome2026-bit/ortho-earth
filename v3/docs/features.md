@@ -236,6 +236,28 @@ await data.addH3(points, { res: 7, extrude: { height: ["*", ["get", "count"], 10
 - **地球を透かす**（`data/clear.ts`）：`const c = seeThrough(globe, 0.7)`。地面の絵を暗い色へ寄せ、地下に置いた点や弧（`altitude: "absolute"` で高さを負に）を見せる。`c.set(0.3)`・`c.remove()`。
 - 自分の種類は `data.kinds.set(名前, (globe, data, options) => layer)`。GPU で描くなら `globe.addExtra({ veil, hit })`、地面に貼るなら `globe.setSheet`。
 
+## ほかの頁の部品として使う（`part/`・オプション）
+
+同じリポジトリの頁（`apps/` など）が、V3 を部品として使うための入口。先に `npm ci --prefix v3`。
+
+```js
+// vite.config.js
+import { v3Part } from "../../v3/part/vite.mjs";
+export default defineConfig({ base: "/onsen/", plugins: [v3Part()] });
+```
+
+```js
+import { openPage } from "ortho-earth-v3";
+import { cutOut } from "ortho-earth-v3/data/cut";
+const globe = await openPage({ target: document.getElementById("globe"), view: { lon: 139.7, lat: 35.7, zoom: 12 }, lang: "ja" });
+```
+
+- import できる物の一覧は `package.json` の `exports`。一覧に無い名前は、組み立てが止まって知らせる。
+- `openPage` は、地球儀に、出典・縮尺・押した地物の札・URL の `#` の視点だけを付ける。検索・設定の画面・ファイルを開く口は付けない。何も要らない頁は `createGlobe` を使う。
+- V3 が頁と一緒に配る物（空の絵・粗い世界・言葉の表＝約 5.6 MB）は、組み立てた頁の `<base>v3/` に写る。使う時にだけ読む。
+- V3 のプログラムは、使う頁ごとに束ねる。頁の間で 1 つを分け合う仕組み（v2 の共有エンジン）は、まだ無い。
+- 見本は `part/example/`。検定は `npm run test:part`（開発の時と、別のパスへ組み立てた時の両方で開く）。
+
 ## MapLibre 風の口（`maplibre/`・オプション）
 
 `import * as maplibregl from "./maplibre/index.ts"` で、MapLibre GL JS の形のまま書ける。例は `npm run dev` で `/maplibre/example.html`。本体は `maplibre/` を知らず、頁（`app/`）も読まない。

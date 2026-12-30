@@ -1,6 +1,7 @@
 // 設定の画面：Esc か右上のボタンで開き、もう一度 Esc で閉じる。表示の入り切りや数の設定は、地図の上には置かず、すべてここに足す。
 import type { Globe, Shown, ThemeName } from "../src/globe.ts";
-import { linked, make } from "./hud.ts";
+import { linked } from "./hud.ts";
+import { make } from "../kit/make.ts";
 import { keepLite } from "./lite.ts";
 import type { Kit, Tool } from "../kit/menu.ts";
 import { RASTERS, flip, idsOf, stack } from "../kit/rasters.ts";

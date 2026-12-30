@@ -1,4 +1,5 @@
 // 月・水星・金星・火星の地名（IAU 採択名・tools/make-sky.mjs と make-planet-names.mjs）。月の出す順と大きさの閾値は v2 の月の頁と同じで、惑星も同じ決まり。
+import { asset } from "./home.ts";
 import { byId } from "./bodies.ts";
 import { metersPerPixel } from "./camera.ts";
 import { wholeZoom } from "./math.ts";
@@ -19,7 +20,7 @@ const FAMOUS: Record<string, ReadonlySet<string>> = {
 	venus: new Set(["Aphrodite Terra", "Ishtar Terra", "Maxwell Montes", "Maat Mons"]),
 };
 const load = (path: string): Promise<any> =>
-	fetch(new URL("sky/" + path, document.baseURI)).then((r) => {
+	fetch(asset("sky/" + path)).then((r) => {
 		if (!r.ok) throw new Error(`HTTP ${r.status} for ${path}`);
 		return r.json();
 	});

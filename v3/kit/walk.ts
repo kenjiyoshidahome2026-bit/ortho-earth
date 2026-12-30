@@ -1,5 +1,5 @@
 // 街を歩く：人の目の高さに立って、キーで進む。鍵と速さは V2（packages/globe/src/walk.ts）と同じ。壁は、進む先へ線を 1 本飛ばして見る（globe.wall）。
-import { make } from "../app/hud.ts";
+import { make } from "./make.ts";
 import type { Globe, Stance } from "../src/globe.ts";
 import { D2R, wrapLon } from "../src/math.ts";
 import type { LonLat } from "../src/math.ts";

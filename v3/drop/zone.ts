@@ -1,5 +1,5 @@
 // ファイルを開く口：地図に落とすか、設定の画面のボタンで選ぶ。読むのは worker（初めて開いた時に読み込む）。開けるのは 1 つで、次を開くと入れ替わる（V2 と同じ）。
-import { make } from "../app/hud.ts";
+import { make } from "../kit/make.ts";
 import { metersPerPixel } from "../src/camera.ts";
 import type { Local } from "../src/overlay.ts";
 import type { Model } from "../src/glb.ts";

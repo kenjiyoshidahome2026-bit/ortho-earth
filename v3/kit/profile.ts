@@ -1,5 +1,5 @@
 // 断面図：押した点を結ぶ道のりに沿って標高を読み、グラフにする。標高は画面に出ている地面からではなく、束の細かい段から読む（globe.elevations）。見た目と目盛は v2 と同じ。
-import { make } from "../app/hud.ts";
+import { make } from "./make.ts";
 import type { Globe } from "../src/globe.ts";
 import type { LonLat } from "../src/math.ts";
 import { arc, comma, distText, distance } from "./geodesic.ts";

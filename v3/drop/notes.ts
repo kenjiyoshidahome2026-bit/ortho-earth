@@ -1,7 +1,7 @@
 // 注釈（anno.ts）のうち、画面の大きさで決まる物を描く：印・絵・字・3D のピン・帯・ぼかした面。形は V2 と geoedit と同じ geopbf/edit/draw。面と線の地は、地図に貼ってある。
 import { BOTTOM_ANCHOR, PICTO, SHAPE_SCALE, buildLinePath } from "geopbf/edit/draw";
 import { sanitizeHTML } from "geopbf/sanitize";
-import { make } from "../app/hud.ts";
+import { make } from "../kit/make.ts";
 import { metersPerPixel } from "../src/camera.ts";
 import type { Drawing, Globe } from "../src/globe.ts";
 import type { V3 } from "../src/math.ts";

@@ -1,4 +1,5 @@
 // v3 の口。createGlobe() が地球儀を 1 つ作る。描くのは WebGPU だけ・地図は EqualTiles だけ。
+import { asset } from "./home.ts";
 import { CutShape } from "./cut.ts";
 import type { Cut } from "./cut.ts";
 import { missing } from "./missed.ts";
@@ -37,7 +38,7 @@ import {
 	wrapLon,
 } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
-import { DEFAULT, cloudCredit, credits } from "./sources.ts";
+import { DEFAULT, WORLD, cloudCredit, credits } from "./sources.ts";
 import type { Credit, Sources } from "./sources.ts";
 import { NAMED, bodyNames } from "./names.ts";
 import { bodyPos } from "./ephem.ts";
@@ -511,7 +512,7 @@ export class Globe {
 			far: sources.far && abs(sources.far),
 			models: null,
 			power: sources.power && abs(sources.power),
-			world: sources.world && abs(sources.world),
+			world: sources.world === WORLD ? asset(WORLD) : sources.world && abs(sources.world),
 			satellite: sources.satellite && abs(sources.satellite),
 			overlays: sources.overlays?.map((o) => ({ ...o, url: abs(o.url.replace(/\/?$/, "/")) })),
 		};
@@ -987,7 +988,7 @@ export class Globe {
 			this.wake();
 		};
 		if (on && !this.marks)
-			fetch(new URL(FIGURES, document.baseURI))
+			fetch(asset(FIGURES))
 				.then((r) => {
 					if (!r.ok) throw new Error(`HTTP ${r.status} for ${FIGURES}`);
 					return r.json();
@@ -1130,7 +1131,7 @@ export class Globe {
 	}
 	/** 天体の名前の表（id → 名前） */
 	names(): Promise<Record<string, string>> {
-		return (this.wordsReady ??= fetch(new URL(NAMES, document.baseURI))
+		return (this.wordsReady ??= fetch(asset(NAMES))
 			.then((r) => r.json())
 			.then((all: Record<string, Record<string, string>>) => {
 				this.words = { ...all.en, ...all[this.lang] };
@@ -1276,7 +1277,7 @@ export class Globe {
 		if (this.opening) return;
 		this.opening = true;
 		void this.names();
-		fetch(new URL(STARS, document.baseURI))
+		fetch(asset(STARS))
 			.then((r) => {
 				if (!r.ok) throw new Error(`HTTP ${r.status} for ${STARS}`);
 				return r.arrayBuffer();
