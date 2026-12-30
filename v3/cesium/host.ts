@@ -189,10 +189,10 @@ export class Host extends Base {
 
 	// ───────── 点・線・模型 ─────────
 
-	/** Cesium の側が使うのは czml（点・字・軌跡・線）と sprites（粒）。立体の雲は、まだ描かない */
+	/** Cesium の側が使うのは czml（点・字・軌跡・線）と sprites（粒）と、立体の雲 */
 	overlay({ builtin }: { builtin: string }): Pick<Strokes, "post" | "remove"> | Sparks {
 		if (builtin !== "czml") {
-			const s = new Sparks(this.core, () => this.say("volumetric cumulus clouds"));
+			const s = new Sparks(this.core);
 			this.sparks.add(s);
 			return s;
 		}

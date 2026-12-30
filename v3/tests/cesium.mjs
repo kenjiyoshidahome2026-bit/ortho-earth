@@ -249,6 +249,33 @@ try {
 		const [q] = await colors("particles-gone", at);
 		assert.ok(q[0] < 60, `no particle left, not ${q}`);
 	});
+	await step("clouds", async () => {
+		await page.evaluate(([lon, lat]) => {
+			viewer.entities.removeAll();
+			window.clouds = viewer.scene.primitives.add(new Cesium.CloudCollection());
+			window.cloud = clouds.add({
+				position: Cesium.Cartesian3.fromDegrees(lon, lat, 1e5),
+				scale: new Cesium.Cartesian2(1e5, 5e4),
+				maximumSize: new Cesium.Cartesian3(50, 25, 20),
+				color: Cesium.Color.RED,
+			});
+		}, HERE);
+		await above(4e5);
+		const box = Array.from({ length: 81 }, (_, i) => [280 + 10 * (i % 9), 220 + 5 * Math.floor(i / 9)]),
+			red = (l) => l.filter(([r, g, b]) => r > 90 && r > g + 60 && r > b + 60).length,
+			soon = async (name, good, what) => {
+				let n;
+				for (let i = 0; i < 12; i++) if (good((n = red(await colors(`clouds-${name}`, ...box))))) return;
+				assert.fail(`${what}: ${n}`);
+			};
+		await soon("red", (n) => n > 20, "no red cloud");
+		await page.evaluate(() => (clouds.show = false));
+		await soon("off", (n) => !n, "the hidden cloud stays");
+		await page.evaluate(() => (clouds.show = true));
+		await soon("on", (n) => n > 20, "the cloud does not come back");
+		await page.evaluate(() => viewer.scene.primitives.remove(clouds));
+		await soon("gone", (n) => !n, "the removed cloud stays");
+	});
 	await step("stages", async () => {
 		await page.evaluate(([lon, lat]) => {
 			const lib = Cesium.PostProcessStageLibrary,
