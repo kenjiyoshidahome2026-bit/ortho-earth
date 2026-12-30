@@ -1712,15 +1712,25 @@ export class Globe {
 			})
 			.map(async (t) => {
 				const { make } = t,
-					h = await tiles.pool.ask(tiles.pool.home(t), "pick", {
-						order: t.order,
-						npix: t.npix,
-						eye: eye.pos,
-						dir,
-						stand,
-						far,
-						make: t.make,
-					});
+					ask = (skip: number) =>
+						tiles.pool.ask(tiles.pool.home(t), "pick", {
+							order: t.order,
+							npix: t.npix,
+							eye: along(eye.pos, dir, skip),
+							dir,
+							stand,
+							far: far - skip,
+							make,
+						});
+				let skip = 0,
+					h = await ask(0);
+				// 切り抜かれて見えない所に当たったら、その先から探し直す
+				for (let n = 0; h && n < 40 && this.cutter?.gone(along(eye.pos, dir, skip + h.t)); n++) {
+					skip += h.t + 0.5;
+					h = await ask(skip);
+				}
+				if (h) h.t += skip;
+				if (h && this.cutter?.gone(along(eye.pos, dir, h.t))) return null;
 				return h && { ...h, order: t.order, npix: t.npix, make };
 			});
 		const hits = (
