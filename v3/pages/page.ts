@@ -3,6 +3,7 @@
 import { DEFAULT, NoWebGPU, folder, make, openPage } from "../part/index.ts";
 import type { Globe, PageOptions } from "../part/index.ts";
 import { metersPerPixel } from "../src/camera.ts";
+import { loadWords, sayIn } from "../kit/say.ts";
 import { lang, wordsIn } from "./words.ts";
 import type { Words } from "./words.ts";
 import "./page.css";
@@ -34,11 +35,15 @@ export async function startPage(words: string | null, options: Partial<PageOptio
 			}),
 		]);
 		globe.on("error", (e) => console.warn(e));
+		document.getElementById("globe")!.ariaLabel = sayIn(lang)("Globe");
 		Object.assign(window, { globe });
 		await run({ globe, t, lang });
 	} catch (e) {
+		await loadWords(lang);
 		say(
-			e instanceof NoWebGPU ? "This page needs WebGPU. Please use a recent version of Chrome, Edge or Safari." : (e as Error).message,
+			e instanceof NoWebGPU
+				? sayIn(lang)("This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.")
+				: (e as Error).message,
 		);
 		throw e;
 	}

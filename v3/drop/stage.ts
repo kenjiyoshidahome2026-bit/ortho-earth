@@ -1,29 +1,12 @@
 // シーン台本を上演する（初めて開いた時に読み込む）：時間の棒、字幕、紙の札、黒い幕。視点は reel（scenes.ts）が秒から決め、毎コマ地球儀に渡す。
 import { make } from "../kit/make.ts";
+import { sayIn } from "../kit/say.ts";
 import type { View } from "../src/camera.ts";
 import type { Globe } from "../src/globe.ts";
 import { clamp } from "../src/math.ts";
 import { captionOf, reel, say } from "./scenes.ts";
 import type { Reel, Script, Title } from "./scenes.ts";
 
-const JA: Record<string, string> = {
-	Play: "再生",
-	Pause: "一時停止",
-	Time: "時間",
-	Close: "閉じる",
-	Previous: "前の場面",
-	Next: "次の場面",
-	"Save as video": "動画に書き出す",
-	Size: "大きさ",
-	"Frames per second": "毎秒のコマ数",
-	Music: "音楽",
-	"Write the video": "書き出す",
-	Stop: "やめる",
-	"{0}% · about {1} left": "{0}%・残り約 {1}",
-	"Saving {0}": "{0} を保存しました",
-	"The music could not be added; the video has no sound": "音楽を入れられなかったので、音の無い動画です",
-	"Keep this page in front while it is written": "終わるまで、この頁を前に出しておいてください",
-};
 /** 1 コマで進める時間の上限（秒）。遅い端末では、飛ばさずに、ゆっくり進む（V2 と同じ考え） */
 const STEP = 0.05;
 /** 幕を上げ下げする秒と、最初の場面が届くのを待つ上限（ms） */
@@ -68,7 +51,7 @@ export class Stage {
 		this.script = script;
 		this.name = name;
 		this.lang = lang;
-		const t = (this.t = (s) => (lang === "ja" && JA[s]) || s),
+		const t = (this.t = sayIn(lang)),
 			button = (textContent: string, label: string, f: () => void): HTMLButtonElement => {
 				const b = make("button", { type: "button", textContent, title: t(label), ariaLabel: t(label) });
 				b.onclick = f;

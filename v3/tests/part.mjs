@@ -107,7 +107,7 @@ try {
 	await step("dev", () => look(dev.resolvedUrls.local[0], "dev"));
 	await step("build", async () => {
 		await build({ configFile: config, logLevel: "error", build: { outDir: out, emptyOutDir: true } });
-		assert.deepEqual(readdirSync(join(out, "v3")).sort(), ["japan", "kit.json", "sky", "world"]);
+		assert.deepEqual(readdirSync(join(out, "v3")).sort(), ["japan", "kit.json", "sky", "words", "world"]);
 		await look(`http://localhost:${port}${BASE}`, "build");
 	});
 } finally {

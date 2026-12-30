@@ -95,7 +95,7 @@ export function buildPick(box: HTMLElement, globe: Globe, words: Record<string, 
 	const title = make("b", {}),
 		from = make("button", { type: "button", className: "from", title: t("Show the full credit"), ariaExpanded: "false" }),
 		full = make("p", { hidden: true }),
-		close = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: "Close" });
+		close = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: t("Close") });
 	box.replaceChildren(title, from, full, close);
 	const open = (on: boolean): void => {
 		full.hidden = !on;

@@ -29,76 +29,8 @@ import { gridWishOf, lookOf } from "./grid.ts";
 import type { GridWish, Mode } from "./grid.ts";
 import { Voxels, clockOf } from "./voxels.ts";
 import type { Ask, Report } from "./worker.ts";
+import { sayIn } from "../kit/say.ts";
 
-const JA: Record<string, string> = {
-	"Open a file": "ファイルを開く",
-	"Close {0}": "{0} を閉じる",
-	"Drop GIS files here": "GIS ファイルをここに落とす",
-	"Reading {0}…": "{0} を読んでいます…",
-	"{0}: {1} features": "{0}：{1} 件",
-	"{0}: map tiles, zoom {1} to {2}": "{0}：地図のタイル（ズーム {1}〜{2}）",
-	"Could not open {0}: {1}": "{0} を開けませんでした：{1}",
-	"{0}: {1} features (nearby ones are read as you move)": "{0}：{1} 件（見ている所の分だけを読みます）",
-	"{0}: too many features here. Zoom in to load them": "{0}：この範囲は件数が多すぎます。寄ると読み込みます",
-	"{0}: loading the features here…": "{0}：この範囲を読んでいます…",
-	"this kind of file is not supported yet": "この種類のファイルには、まだ対応していません",
-	"{0}: a picture on the map": "{0}：絵を地図に置きました",
-	"{0}: a 3D model on the map": "{0}：3D 模型を地図に置きました",
-	"{0}: a 3D model on the map, without some of its pictures": "{0}：3D 模型を地図に置きました（読めない絵は、色だけで描きます）",
-	"the model needs other files; put everything in one .glb": "この模型は別のファイルも要ります。1 つの .glb にまとめてください",
-	"the model has no triangles": "模型に三角形が入っていません",
-	"this TIFF does not say where on Earth it is": "この TIFF には、地球のどこかを示す情報が入っていません",
-	"its coordinate system is not supported": "この座標系には、まだ対応していません",
-	"its tiles are not on the usual Web Mercator grid": "タイルの並びが Web メルカトルの決まった形ではありません",
-	"there is nothing to draw in it": "描ける図形が入っていません",
-	"the file is broken, or not what its name says": "壊れているか、名前と中身が合っていません",
-	"{0}: 3D tiles, read as you move": "{0}：3D のタイル（見ている所の分だけを読みます）",
-	"it is not a 3D Tiles tileset": "3D Tiles の tileset.json ではありません",
-	"this kind of I3S layer is not supported (only 3D objects and integrated meshes, I3S 1.6 or later)":
-		"この種類の I3S の層には対応していません（読めるのは、I3S 1.6 以降の 3D オブジェクトと統合メッシュ）",
-	"Points as": "点の見せ方",
-	Dots: "点",
-	"Heat map": "混み具合の色",
-	Groups: "まとめた丸",
-	"{0} points": "{0} 点",
-	"Move or resize": "動かす・大きさを変える",
-	Resize: "大きさ",
-	Rotate: "回す",
-	Move: "動かす",
-	"Move this corner": "この角を動かす",
-	Done: "終わる",
-	Play: "再生",
-	Pause: "一時停止",
-	Animation: "動き",
-	"{0}: a show in {1} scenes": "{0}：{1} 場面の台本を上演します",
-	"there are no scenes in it": "場面が 1 つも書かれていません",
-	"{0}: a 3D grid, {1}, {2} to {3}{4}": "{0}：格子データ（{1}、{2}〜{3}{4}）",
-	" (the first {0} of {1} times)": "（全 {1} コマのうち、初めの {0} コマ）",
-	Variable: "変数",
-	Look: "見せ方",
-	"Colour by": "色分け",
-	"Original colours": "元の色",
-	"Style file": "スタイルの指定",
-	"Could not use the style: {0}": "スタイルを使えませんでした：{0}",
-	Fog: "霧",
-	Blocks: "升",
-	Surface: "値の等しい面",
-	"NetCDF-4 (HDF5) cannot be read yet; convert it with nccopy -k classic in.nc out.nc":
-		"NetCDF-4（HDF5）はまだ読めません。nccopy -k classic in.nc out.nc で変換してください",
-	"its values are not on a latitude and longitude grid": "緯度・経度の格子に並んだデータではありません",
-	"there is no grid of values in it": "描ける格子の値が入っていません",
-	"this Zarr is packed in a way that cannot be read ({0})": "この Zarr の縮め方（{0}）には対応していません",
-	"this Zarr has no list of its contents; add &variable=NAME to this page's address":
-		"この Zarr には中身の一覧がありません。頁の URL に &variable=変数名 を付けてください",
-	"{0}: a Gaussian splat scene, {1} splats": "{0}：ガウシアンスプラット（{1} 個）",
-	"the .ply is a mesh, not a Gaussian splat": "この .ply は面の模型で、ガウシアンスプラットではありません",
-	"{0}: a point cloud, {1} points": "{0}：点群（{1} 点）",
-	"{0}: a point cloud, {1} points. The file has no coordinate system, so it is placed in Japan's plane rectangular zone {2} (EPSG:{3})":
-		"{0}：点群（{1} 点）。座標系が書かれていないので、平面直角座標の {2} 系（EPSG:{3}）として置きました",
-	"the file has no coordinate system. Look at its place on the map first, or add ?crs=EPSG:6677 to this page's address":
-		"座標系が書かれていません。先に地図でその場所の近くを表示してから開くか、この頁の URL に ?crs=EPSG:6677 のように付けてください",
-	"too many points; convert it to COPC (.copc.laz)": "点が多すぎます。COPC（.copc.laz）に変換すると開けます",
-};
 /** 範囲が画面に収まる視点（3 割の余白）。引きすぎると地図でなくなり、寄りすぎると周りが分からない */
 export function fit(
 	[w, s, e, n]: [number, number, number, number],
@@ -161,7 +93,7 @@ export function buildDrop(
 	/** 画面の下の知らせ */ say: (text: string) => void,
 	/** 設定の画面を閉じる */ back: () => void,
 ): Openers {
-	const t = (s: string, ...v: unknown[]): string => ((lang === "ja" && JA[s]) || s).replace(/\{(\d)\}/g, (_, i) => String(v[+i]));
+	const t = sayIn(lang);
 	const input = make("input", { type: "file", hidden: true }),
 		open = make("button", { type: "button", textContent: t("Open a file") }),
 		shut = make("button", { type: "button", hidden: true }),

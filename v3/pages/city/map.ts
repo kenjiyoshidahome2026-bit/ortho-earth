@@ -5,6 +5,7 @@ import { Map as Ground, LngLat, Marker, Popup } from "../../maplibre/index.ts";
 import { fromGlobeZoom, toGlobeZoom } from "../../maplibre/geo.ts";
 import { compose } from "../../data/pictures.ts";
 import { showCredit, showScale } from "../../app/hud.ts";
+import { sayIn } from "../../kit/say.ts";
 import { Drape } from "../../kit/drape.ts";
 import { addShade, paintShade, solstice, viewshed } from "../../kit/field.ts";
 import type { Painted } from "../../kit/field.ts";
@@ -242,7 +243,7 @@ export class CityMap {
 	}
 	/** いつも出すのは 1 行の銘だけ。足した出典は、押すと開く全文の並びに続ける */
 	private showCredits(): void {
-		showCredit(this.credit, this.globe.attribution, document.documentElement.lang === "ja");
+		showCredit(this.credit, this.globe.attribution, sayIn(document.documentElement.lang));
 		const end = this.credit.querySelector("#sources br")!;
 		for (const innerHTML of this.credits) end.before(" · ", make("span", { innerHTML }));
 	}

@@ -10,30 +10,8 @@ import type { Box } from "./plan.ts";
 import { areas, dropArea, sweep } from "./store.ts";
 import type { Area, SavedPlace } from "./store.ts";
 import type { Order, Report } from "./worker.ts";
+import { sayIn } from "../kit/say.ts";
 
-const JA: Record<string, string> = {
-	"Save for offline use": "オフライン用に保存",
-	"Save this view": "今の画面の範囲を保存",
-	"about {0} × {1} km": "約 {0} × {1} km",
-	"This view is too wide. Zoom in to save it.": "範囲が広すぎます。もう少し寄ると保存できます。",
-	"Only the Earth can be saved.": "保存できるのは地球だけです。",
-	"Checking the size… {0}%": "大きさを調べています… {0}%",
-	"{0} to download. {1} free on this device.": "ダウンロードは {0} です。端末の空きは {1} です。",
-	"{0} to download.": "ダウンロードは {0} です。",
-	"There is not enough free space.": "端末の空きが足りません。",
-	Save: "保存する",
-	Cancel: "やめる",
-	"Saving… {0} of {1}": "保存しています… {0} / {1}",
-	"Saved. The map now opens here without a connection.": "保存しました。この範囲は、通信が無くても開けます。",
-	"Saving failed: {0}": "保存できませんでした：{0}",
-	"The next load of this page starts using it.": "次にこの頁を開いた時から使われます。",
-	Go: "見る",
-	Delete: "消す",
-	Update: "新しくする",
-	Continue: "続きを保存",
-	"Not finished": "途中まで",
-	"Newer map data is saved elsewhere": "他の範囲より古い版です",
-};
 /** 保存した地名から探す（前方一致を先に、大きい町を先に） */
 export function lookup(list: SavedPlace[], q: string, lang: string, limit = 5): Hit[] {
 	const a = plain(q);
@@ -77,7 +55,7 @@ export async function buildSaves(
 	lang: string,
 	/** 設定の画面を閉じる */ back: () => void,
 ): Promise<{ toggle(): void }> {
-	const t = (s: string, ...v: unknown[]): string => ((lang === "ja" && JA[s]) || s).replace(/\{(\d)\}/g, (_, i) => String(v[+i]));
+	const t = sayIn(lang);
 	const make = <K extends keyof HTMLElementTagNameMap>(tag: K, o: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: Node[]) => {
 		const e = Object.assign(document.createElement(tag), o);
 		e.append(...kids);

@@ -1,6 +1,7 @@
 // 開いたファイルか重ねるデータの、押した地物の札：名前と属性の一覧。値はどれも外から来た字＝HTML として入れない。注釈の吹き出し（@pop・@tip）だけは、許した札だけを残した HTML で出す。
 import { sanitizeHTML } from "geopbf/sanitize";
 import { make } from "../kit/make.ts";
+import { sayIn } from "../kit/say.ts";
 import { STYLES } from "../src/looks.ts";
 import type { Globe } from "../src/globe.ts";
 
@@ -32,11 +33,12 @@ export function rows(props: Record<string, unknown>): { title: string; rows: [st
 	return { title: at < 0 ? "" : all[at][1], rows: all.filter((_, i) => i !== at) };
 }
 export function buildCard(box: HTMLElement, globe: Globe, lang: string): void {
-	const title = make("b", {}),
+	const t = sayIn(lang),
+		title = make("b", {}),
 		from = make("small", {}),
 		list = make("dl", { tabIndex: 0 }),
 		words = make("div", { className: "balloon", tabIndex: 0 }),
-		close = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: lang === "ja" ? "閉じる" : "Close" });
+		close = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: t("Close") });
 	box.replaceChildren(title, from, words, list, close);
 	close.onclick = () => globe.unpick();
 	addEventListener(
@@ -65,7 +67,7 @@ export function buildCard(box: HTMLElement, globe: Globe, lang: string): void {
 			words.scrollTop = 0;
 		}
 		title.textContent = named || file;
-		from.textContent = named ? file : pop || r.rows.length ? "" : lang === "ja" ? "属性はありません" : "No attributes";
+		from.textContent = named ? file : pop || r.rows.length ? "" : t("No attributes");
 		from.hidden = !from.textContent;
 		list.hidden = !!pop || !r.rows.length;
 		list.scrollTop = 0;

@@ -1,5 +1,6 @@
 // 都市のデジタルツイン（V2 では街ごとに別の頁だった /yokohama・/kyoto など 8 つ）：1 つの頁で、街を選んで見る。
 // URL：?city=<街>（無ければ横浜）・?data=<台帳のフォルダ>・ほかは twin.ts
+import { loadWords, sayIn } from "../../kit/say.ts";
 import { wordsOf } from "../../kit/words.ts";
 import { NoWebGPU, make } from "../../part/index.ts";
 import { lang, share, wordsIn } from "../page.ts";
@@ -36,14 +37,15 @@ try {
 	const q = new URLSearchParams(location.search),
 		asked = q.get("city") ?? "",
 		id = Object.hasOwn(TOWNS, asked) ? asked : "yokohama",
-		[{ CITY }, words, kit] = await Promise.all([TOWNS[id].load(), wordsIn("city/{lang}.json"), wordsOf(lang)]),
+		[{ CITY }, words, kit] = await Promise.all([TOWNS[id].load(), wordsIn("city/{lang}.json"), wordsOf(lang), loadWords(lang)]),
 		map = await CityMap.open(document.getElementById("globe")!, CITY.view, lang, kit);
 	Object.assign(window, { globe: map.globe, city: map });
+	document.getElementById("globe")!.ariaLabel = sayIn(lang)("Globe");
 	await mountTwin(map, CITY, words, lang, q.get("data") ?? `${DATA}${id}/`);
 	// 街を替える＝台帳も名所も丸ごと替わるので、開き直す
 	const pick = make(
 		"select",
-		{ className: "town", ariaLabel: "City" },
+		{ className: "town", ariaLabel: sayIn(lang)("City") },
 		...Object.entries(TOWNS).map(([value, { name }]) => make("option", { value, textContent: lang === "ja" ? JA[value] : name })),
 	);
 	pick.value = id;
@@ -55,6 +57,11 @@ try {
 	document.querySelector(".oe-panel-fold")!.before(pick);
 	Object.assign(window, { cityReady: true });
 } catch (e) {
-	say(e instanceof NoWebGPU ? "This page needs WebGPU. Please use a recent version of Chrome, Edge or Safari." : (e as Error).message);
+	await loadWords(lang);
+	say(
+		e instanceof NoWebGPU
+			? sayIn(lang)("This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.")
+			: (e as Error).message,
+	);
 	throw e;
 }

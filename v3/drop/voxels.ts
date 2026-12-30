@@ -1,4 +1,5 @@
 // 開いた格子データ 1 つを地図に置く（頁の側）。時刻の付いた物は、地図の時計に合わせてコマを替える。押すと、そこの値を札に出す。
+import { sayIn } from "../kit/say.ts";
 import { along, len, sub } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
 import { rayAt } from "../src/camera.ts";
@@ -101,7 +102,7 @@ export function hitGrid(globe: Globe, eye: Eye, list: GridMesh[], look: Look, x:
 	if (!l) return null;
 	const { g, h, frame } = l,
 		[lon, lat, up] = toLonLat(h.at),
-		ja = lang === "ja",
+		say = sayIn(lang),
 		n = (v: number, d: number): string => v.toLocaleString(lang, { maximumFractionDigits: d }),
 		digits = Math.max(0, Math.min(6, 2 - Math.floor(Math.log10(g.range[1] - g.range[0])))),
 		t = g.times?.[frame];
@@ -110,10 +111,10 @@ export function hitGrid(globe: Globe, eye: Eye, list: GridMesh[], look: Look, x:
 		title: g.what,
 		shapes: [],
 		props: {
-			...(h.value !== null && { [ja ? "値" : "Value"]: `${n(h.value, digits)}${g.units && " " + g.units}` }),
-			...(g.dims[2] > 1 && { [ja ? "高さ" : "Height"]: `${n(up, 0)} m` }),
-			[ja ? "緯度・経度" : "Latitude, longitude"]: `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
-			...(t !== undefined && { [ja ? "時刻" : "Time"]: new Date(t).toLocaleString(lang) }),
+			...(h.value !== null && { [say("Value")]: `${n(h.value, digits)}${g.units && " " + g.units}` }),
+			...(g.dims[2] > 1 && { [say("Height")]: `${n(up, 0)} m` }),
+			[say("Latitude, longitude")]: `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+			...(t !== undefined && { [say("Time")]: new Date(t).toLocaleString(lang) }),
 		},
 	};
 }

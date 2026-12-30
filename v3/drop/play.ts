@@ -1,5 +1,6 @@
 // 時刻で動く軌跡を描き、時計を操る棒を出す。棒が出るのは、時刻の付いたファイルを開いている間だけ。
 import { make } from "../kit/make.ts";
+import { sayIn } from "../kit/say.ts";
 import type { Drawing, Globe, Pose, Solid } from "../src/globe.ts";
 import { toLonLat } from "../src/math.ts";
 import type { V3 } from "../src/math.ts";
@@ -14,7 +15,6 @@ import type { Ask, Report } from "./worker.ts";
 const LOW = 9000;
 /** 選べる速さ（実時間の何倍か） */
 const RATES = [1, 2, 5, 10, 30, 60, 120, 300, 600, 1800, 3600, 21600, 86400, 604800, 2592000];
-const JA: Record<string, string> = { Play: "再生", Pause: "一時停止", Time: "時刻", Speed: "速さ", Close: "閉じる" };
 export const nearRate = (r: number): number =>
 	RATES.reduce((a, b) =>
 		Math.abs(Math.log(b / Math.max(Math.abs(r), 0.1))) < Math.abs(Math.log(a / Math.max(Math.abs(r), 0.1))) ? b : a,
@@ -48,7 +48,7 @@ export class Player {
 	constructor(globe: Globe, lang: string, /** × を押した */ closed: () => void) {
 		this.globe = globe;
 		this.lang = lang;
-		const t = (this.t = (s) => (lang === "ja" && JA[s]) || s),
+		const t = (this.t = sayIn(lang)),
 			shut = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: t("Close") });
 		this.slide.ariaLabel = t("Time");
 		this.speed.ariaLabel = this.speed.title = t("Speed");

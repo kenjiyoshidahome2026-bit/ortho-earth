@@ -13,6 +13,7 @@ import { buildBodies, showCredit, showScale } from "./hud.ts";
 import { liteChoice } from "./lite.ts";
 import { buildSettings } from "./settings.ts";
 import { buildHere } from "../kit/here.ts";
+import { loadWords, sayIn } from "../kit/say.ts";
 import { buildKit } from "../kit/menu.ts";
 import { idsOf, parseIds, stack } from "../kit/rasters.ts";
 import { buildCard } from "../drop/card.ts";
@@ -23,7 +24,18 @@ import { benchSeconds, strangers } from "./params.ts";
 const $ = (id: string): HTMLElement => document.getElementById(id)!,
 	q = new URLSearchParams(location.search),
 	src = q.get("src"),
-	lang = (q.get("lang") ?? navigator.language).split("-")[0];
+	lang = (q.get("lang") ?? navigator.language).split("-")[0].toLowerCase(),
+	t = sayIn(lang),
+	worded = loadWords(lang).then(() => {
+		const name = (el: Element | null, text: string): void => el?.setAttribute("aria-label", t(text));
+		name($("globe"), "Globe");
+		name($("bodies"), "Solar System");
+		name($("here"), "My location");
+		$("here").title = t("My location");
+		const c = document.getElementById("cover");
+		if (c) c.querySelector("b")!.textContent = t("Loading EqualTiles...");
+	});
+document.documentElement.lang = lang;
 {
 	const odd = strangers(q);
 	if (odd.length) console.warn(`[v3] unknown URL parameters: ${odd.join(", ")} (the list is in v3/docs/url.md)`);
@@ -73,7 +85,7 @@ try {
 				sources,
 				lang: q.get("lang") ?? undefined,
 			}),
-		globe = await start($("globe"), at);
+		[globe] = await Promise.all([start($("globe"), at), worded]);
 	if (themeOf(q.get("c"))) globe.setTheme(themeOf(q.get("c")));
 	if (q.has("l")) globe.setShown(parseLayers(q.get("l")));
 	// 施設と地形の名前（日本だけ）は、使う時に読む
@@ -103,10 +115,10 @@ try {
 	globe.on("move", onView);
 	onView();
 	globe.on("idle", (v) => history.replaceState(null, "", buildHash(v, globe.body, globe.live ? undefined : globe.time))); // 止まってから書く（動く間に書くと Android で引っ掛かる）
-	const bad = (why: string): void => say(`${lang === "ja" ? "標高を開けませんでした" : "Could not open the elevation"}: ${why}`);
+	const bad = (why: string): void => say(t("Could not open the elevation: {0}", why));
 	globe.on("error", (e) => {
 		console.warn(e);
-		if (/device|GPU/i.test(e)) say("The GPU stopped. Please reload the page.");
+		if (/device|GPU/i.test(e)) say(t("The GPU stopped. Please reload the page."));
 		else if (e.startsWith("elevation: ")) bad(e.slice(11));
 	});
 	if (trouble) bad(trouble);
@@ -308,7 +320,7 @@ try {
 				const v = !at && (await zone()).fitTiles(m, innerWidth, innerHeight);
 				if (v) globe.jumpTo({ ...v, pitch: 0, bearing: 0 });
 			})
-			.catch((e: Error) => say(`${lang === "ja" ? "タイルを開けませんでした" : "Could not open the tiles"}: ${e.message}`));
+			.catch((e: Error) => say(t("Could not open the tiles: {0}", e.message)));
 	// 外の地図の style（?style=<MapLibre の style.json>）
 	if (q.get("style"))
 		void import("../drop/style.ts")
@@ -318,19 +330,13 @@ try {
 				if (!at && view) globe.jumpTo({ ...view, pitch: 0, bearing: 0 });
 				if (!skipped.length) return;
 				console.info(`[style] ${tiles.name}: ${skipped.length} layers are not drawn`, skipped);
-				say(
-					lang === "ja"
-						? `${tiles.name}：描けない層が ${skipped.length} あります`
-						: `${tiles.name}: ${skipped.length} layers are not drawn`,
-				);
+				say(t("{0}: {1} layers are not drawn", tiles.name, skipped.length));
 			})
-			.catch((e: Error) =>
-				say(`${lang === "ja" ? "地図の style を開けませんでした" : "Could not open the map style"}: ${e.message}`),
-			);
+			.catch((e: Error) => say(t("Could not open the map style: {0}", e.message)));
 	// 保存とオフライン（save/）は、使う人だけが読む。保存した物が在る＝Service Worker が付いている時だけ、開いた時にも読む
 	if ("serviceWorker" in navigator && "indexedDB" in window) {
 		const keep = () => import("../save/panel.ts").then((m) => m.buildSaves($("keep"), $("saves"), globe, sources, finder, lang, close)),
-			label = lang === "ja" ? "オフライン用に保存" : "Save for offline use";
+			label = t("Save for offline use");
 		let ready: ReturnType<typeof keep> | null = null;
 		$("keep").textContent = label;
 		$("keep").onclick = () =>
@@ -344,7 +350,7 @@ try {
 		if (navigator.serviceWorker.controller) void (ready = keep());
 	} else $("keep").hidden = true;
 	const onBody = (): void => {
-		showCredit($("credit"), globe.attribution, lang === "ja");
+		showCredit($("credit"), globe.attribution, t);
 		mark(globe.body);
 	};
 	globe.on("body", onBody);
@@ -391,7 +397,7 @@ try {
 	if (q.get("windows") === "1") globe.setWindows(true);
 	$("north").title = $("north").ariaLabel = words["North up, flat"] ?? "North up, flat";
 	$("north").onclick = () => void globe.flyTo({ bearing: 0, pitch: 0 }); // 平面と立体は傾きで連続＝切り替えは置かず、ここで平面へ戻す
-	buildHere($("here"), $("globe"), globe, say, "Your location is not available.");
+	buildHere($("here"), $("globe"), globe, say, t("Your location is not available."));
 	// キーは地球儀が持つ＝開いた時と、ボタンを押した後に戻す
 	$("globe").focus({ preventScroll: true });
 	$("tools").addEventListener("click", () => $("globe").focus({ preventScroll: true }));
@@ -405,10 +411,11 @@ try {
 			.catch((e: Error) => say(e.message));
 } catch (e) {
 	console.error(e);
+	await worded;
 	lift();
 	say(
 		e instanceof NoWebGPU
-			? "This map needs WebGPU. It is tested in Chrome on desktop and Android; Edge 113+, Safari 26+ and Firefox 141+ (Windows) also have WebGPU. Please update your browser, or try Chrome."
-			: `The map could not be opened: ${(e as Error).message}`,
+			? t("This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.")
+			: t("The map could not be opened: {0}", (e as Error).message),
 	);
 }
