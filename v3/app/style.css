@@ -169,9 +169,8 @@ body {
 }
 /* 下辺の計器：地図が透ける黒い硝子（v2 の #attr と同じ材質） */
 #scale,
-#credit {
-	position: fixed;
-	bottom: calc(6px + env(safe-area-inset-bottom));
+#credit,
+#brand {
 	border: 1px solid var(--border);
 	border-radius: 8px;
 	background: rgba(10, 14, 22, 0.74);
@@ -180,6 +179,11 @@ body {
 	box-shadow:
 		0 1px 1px rgba(0, 0, 0, 0.25),
 		0 3px 10px rgba(0, 0, 0, 0.35);
+}
+#scale,
+#credit {
+	position: fixed;
+	bottom: calc(6px + env(safe-area-inset-bottom));
 }
 #scale:empty,
 #credit:empty {
@@ -742,7 +746,7 @@ body:has(#settings[open]) #tools {
 #tip[hidden] {
 	display: none;
 }
-/* 左上の列：星の札の下に、計器の盤が並ぶ */
+/* 左上の列：名前・星の札・計器の盤の順に並ぶ */
 #left {
 	position: fixed;
 	left: calc(12px + env(safe-area-inset-left));
@@ -757,6 +761,26 @@ body:has(#settings[open]) #tools {
 }
 #left > * {
 	pointer-events: auto;
+}
+/* 名前（app/brand.svg＝ロゴ D と、輪郭にした Orbitron の字）。地図の操作は通す。幕に名前が出ている間は隠す */
+#left > #brand {
+	flex: none;
+	height: 16px;
+	padding: 4px 9px;
+	pointer-events: none;
+	transition: opacity 0.4s;
+}
+#cover:not(.gone) ~ #left > #brand {
+	opacity: 0;
+}
+/* 左上に札を開いている間と、狭い画面で 2 枚の比較の帯が上に在る間は、名前を引っ込める */
+body:has(.kit-side) #brand {
+	visibility: hidden;
+}
+@media (max-width: 640px) {
+	body:has(.kit-bar.compare) #brand {
+		visibility: hidden;
+	}
 }
 #facts {
 	position: relative;
@@ -2027,7 +2051,7 @@ body.playing .kit-bar {
 	height: 100%;
 	pointer-events: none;
 }
-body.editing :is(#tools, #facts, #picked, #touched, #hud) {
+body.editing :is(#tools, #brand, #facts, #picked, #touched, #hud) {
 	display: none !important;
 }
 .edit-dock {

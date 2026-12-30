@@ -77,6 +77,21 @@ const at = (page, lon, lat) => page.evaluate((p) => globe.project(p), [lon, lat]
 const bar = (page) => page.locator(".kit-bar output").innerText();
 
 // ファイルを開く口は、使う時に読む：開いた時には読まれていない。読む前に落としたファイルも開く。設定を開けば「ファイルを開く」が在る
+await step("name", async () => {
+	const page = await open("#16/35.681/139.767", { viewport: { width: 360, height: 640 } }),
+		at = () =>
+			page.evaluate(() => {
+				const b = document.getElementById("brand"),
+					r = b.getBoundingClientRect(),
+					hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+				return { loaded: b.naturalWidth > 0, seen: getComputedStyle(b).opacity, right: r.right, map: !!hit?.closest("#globe") };
+			}),
+		r = await at();
+	assert.ok(r.loaded && r.seen === "1", "the name is on the map");
+	assert.ok(r.right < (await page.locator("#tools").boundingBox()).x, "it leaves room for the buttons on a narrow screen");
+	assert.ok(r.map, "a drag that starts on it moves the map");
+	await page.close();
+});
 await step("lazy", async () => {
 	const zone = (page) => page.evaluate(() => performance.getEntriesByType("resource").some((r) => /\/drop\/zone\.ts/.test(r.name)));
 	const page = await open("#11/35.68/139.75", { query: "lang=en&light=0" });
