@@ -1,0 +1,89 @@
+.sats input[type="search"] {
+	width: 100%;
+	margin: 4px 0;
+}
+.sats .hits button {
+	display: flex;
+	gap: 8px;
+	width: 100%;
+	margin-top: 2px;
+	text-align: start;
+}
+.sats .honest {
+	color: #ffd479;
+}
+.sats .honest[hidden],
+.sats .card[hidden] {
+	display: none;
+}
+.sats .honest span,
+.sats .card span {
+	display: block;
+}
+.sats .card {
+	margin: 8px 0;
+	padding-top: 8px;
+	border-top: 1px solid var(--border);
+	font-variant-numeric: tabular-nums;
+}
+.sat {
+	position: fixed;
+	z-index: 1;
+	top: -10px;
+	left: 9px;
+	padding: 1px 7px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--panel);
+	color: var(--ink);
+	font-size: 11px;
+	font-weight: 600;
+	white-space: nowrap;
+	pointer-events: none;
+}
+.sat[hidden] {
+	display: none;
+}
+#clock {
+	position: fixed;
+	z-index: 2;
+	bottom: 44px;
+	left: 50%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	max-width: calc(100vw - 20px);
+	padding: 6px 10px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--panel);
+	color: var(--ink);
+	font-size: 12px;
+	white-space: nowrap;
+	transform: translateX(-50%);
+}
+#clock button,
+#clock input {
+	padding: 4px 8px;
+	border: 1px solid var(--border);
+	border-radius: 7px;
+	background: var(--field);
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+#clock span {
+	min-width: 5.5em;
+	text-align: center;
+}
+/* 狭い画面では、盤が下に在るので上へ */
+@media (max-width: 640px) {
+	#clock {
+		top: 10px;
+		bottom: auto;
+		flex-wrap: wrap;
+		width: calc(100vw - 20px);
+		box-sizing: border-box;
+	}
+}

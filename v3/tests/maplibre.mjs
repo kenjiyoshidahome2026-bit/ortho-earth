@@ -24,7 +24,7 @@ try {
 			body: `<!doctype html><base href="/"><style>body{margin:0}#map{width:800px;height:600px}</style><div id="map"></div><script type="module">
 		import * as maplibregl from "/maplibre/index.ts"; import { folder } from "/src/globe.ts"; window.maplibregl = maplibregl; window.seen = [];
 		const map = window.map = new maplibregl.Map({ container: "map", center: [140, 36], zoom: 3, present: false, sources: { ...folder("/demo/"), world: "/world/" }, lang: "ja" });
-		map.setZoom(4); map.on("error", e => seen.push("error: " + e.error.message)); for (const t of ["load", "movestart", "moveend", "zoomend"]) map.on(t, () => seen.push(t));
+		map.setZoom(4); map.on("load", () => map.globe.setTime(Date.UTC(2026, 11, 30, 15))); map.on("error", e => seen.push("error: " + e.error.message)); for (const t of ["load", "movestart", "moveend", "zoomend"]) map.on(t, () => seen.push(t));
 	</script>`,
 		}),
 	);
@@ -636,6 +636,7 @@ try {
 				for (let i = 0; i < 100 && !map.areTilesLoaded(); i++) await new Promise((r) => setTimeout(r, 100)); // 標高が届くと、目の高さが変わる
 				const q = maplibregl.MercatorCoordinate.fromLngLat(p);
 				return new Promise((done) => {
+					const from = performance.now();
 					let n = 0;
 					map.addLayer({
 						id: "dot",
@@ -679,10 +680,13 @@ try {
 								m = 0;
 							for (let i = 0; i < w * h; i++) if (px[4 * i + 3]) (m++, (x += i % w), (y += Math.floor(i / w)));
 							const k = w / map.getContainer().clientWidth,
-								at = map.project(p);
+								at = map.project(p),
+								off = Math.hypot((x / m + 0.5) / k - at.x, (h - y / m - 0.5) / k - at.y);
+							// 標高が今届いた所なら、目の高さが次のコマで合う。合わないままなら、下で落ちる
+							if (!(off < 2.5) && performance.now() - from < 15000) return map.triggerRepaint();
 							setTimeout(() => {
 								map.removeLayer("dot");
-								done({ variantName, m, off: Math.hypot((x / m + 0.5) / k - at.x, (h - y / m - 0.5) / k - at.y) });
+								done({ variantName, m, off, n });
 							});
 						},
 					});

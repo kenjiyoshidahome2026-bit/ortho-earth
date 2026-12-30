@@ -1470,6 +1470,7 @@ try {
 				globe.setLight(false);
 			});
 			await web("t3/**", (u) => readFileSync(new URL(u.pathname.slice(4), T3)));
+			await look(view(), []);
 			const g = await ground();
 			assert.match(await tree("t3/" + f, "3dtiles", g - 40), /3D tiles, read as you move$/);
 			assert.ok(await credited("files.example"));
@@ -1516,6 +1517,7 @@ try {
 				globe.setTime(null);
 				globe.setLight(false);
 			});
+			await look(view(), []);
 			const g = await ground();
 			await web("tr/**", (u) => (u.pathname.endsWith("tileset.json") ? tileset(HERE, g, "a." + name) : Buffer.from(body)));
 			assert.match(await tree("tr/tileset.json", "3dtiles", 0), /3D tiles, read as you move$/);
@@ -1565,6 +1567,7 @@ try {
 		});
 	await step("url-i3s", async () => {
 		await off();
+		await look(view(), []);
 		const g = await ground(),
 			files = layer([HERE[0], HERE[1], g]);
 		await web("s/SceneServer/**", (u) => files[u.pathname.split("/layers/0")[1].slice(1)]);
@@ -1692,12 +1695,13 @@ try {
 	});
 	await step("url-tiles3dsplat", async () => {
 		await off();
+		await look(view(), []); // 標高は、その場所の細かいタイルが届いてから読む
+		const g = await ground();
 		await calm();
 		await web("t3/**", (u) => readFileSync(new URL(u.pathname.slice(4), T3)));
-		const g = await ground();
 		assert.match(await tree("t3/tiles3d-splat/tileset.json", "3dtiles", g + 110), /3D tiles, read as you move$/);
 		await tint({ zoom: 13, pitch: 0 }, []);
-		await page.waitForTimeout(1500);
+		await page.waitForFunction(() => globe.swarm.settled, null, { timeout: 60000 });
 		const [far] = await tint({ zoom: 13, pitch: 0 }, [away(0, 0, g + 116)]);
 		await shot("url-splat3d-far");
 		assert.ok(far[0] > far[2] + 50, `the parent ${far}`);

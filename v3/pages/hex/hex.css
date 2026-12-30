@@ -1,0 +1,61 @@
+.hex .dim {
+	color: var(--dim);
+	font-size: 11px;
+}
+.hex .slide {
+	display: block;
+	margin: 6px 0;
+}
+.hex .slide span,
+.hex .choice {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+}
+.hex .slide input {
+	width: 100%;
+	margin: 3px 0 0;
+}
+.hex .choice select {
+	max-width: 170px;
+}
+/* 色の段：境の数字を、色の変わり目に置く */
+.hex .scale {
+	display: flex;
+	margin: 8px 0 18px;
+}
+.hex .scale span {
+	position: relative;
+	flex: 1;
+	height: 10px;
+	background: var(--c);
+}
+.hex .scale small {
+	position: absolute;
+	top: 11px;
+	left: 0;
+	transform: translateX(-50%);
+}
+.hex details {
+	margin: 8px 0;
+}
+.hex summary {
+	cursor: pointer;
+	font-weight: 600;
+}
+#dropping {
+	position: fixed;
+	z-index: 3;
+	inset: 12px;
+	display: grid;
+	place-items: center;
+	border: 2.5px dashed #fff;
+	border-radius: 14px;
+	background: rgba(20, 28, 40, 0.5);
+	color: #fff;
+	font: 600 16px system-ui;
+	pointer-events: none;
+}
+#dropping[hidden] {
+	display: none;
+}

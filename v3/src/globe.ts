@@ -118,6 +118,7 @@ export interface GlobeOptions {
 export interface Extra {
 	veil?: Veil;
 	/** 先に足した物よりも前に描く（下に敷く） */ under?: boolean;
+	/** 地図が写真の地球に替わるほど引いても描く（衛星など、宙に在る物） */ aloft?: boolean;
 	hit?(x: number, y: number, eye: Eye): Feature | null;
 }
 /** addDrawing に渡す物。draw＝CSS px で描く（still＝動きが止まった仕上げの絵）・hit＝画面の点に在る物 */
@@ -942,11 +943,13 @@ export class Globe {
 		tiles.setOver(this.overlays);
 		this.wake();
 	}
-	private get veils(): Veil | undefined {
-		const all = [
-			...(this.overlays_ ? [this.swarm_?.veil, ...[...this.extras].sort((a, b) => +!!b.under - +!!a.under).map((e) => e.veil)] : []),
-			this.veil_,
-		].filter((v) => !!v);
+	/** 重ねる物。far＝引いて写真の地球だけになった時：宙に在る物だけ */
+	private veils(far: boolean): Veil | undefined {
+		const extras = [...this.extras].filter((e) => !far || e.aloft).sort((a, b) => +!!b.under - +!!a.under),
+			all = [
+				...(this.overlays_ ? [far ? null : this.swarm_?.veil, ...extras.map((e) => e.veil)] : []),
+				far ? null : this.veil_,
+			].filter((v) => !!v);
 		if (all.length < 2) return all[0];
 		const over = all.filter((v) => v.over);
 		return {
@@ -2364,7 +2367,7 @@ export class Globe {
 							(1 - photo)
 						: 0,
 				specks,
-				veil: earth && !spread && photo < 1 ? this.veils : undefined,
+				veil: earth && !spread ? this.veils(photo >= 1) : undefined,
 				graticule:
 					earth && this.graticule
 						? GRATICULE.alpha *

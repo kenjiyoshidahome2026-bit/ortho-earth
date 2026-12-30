@@ -52,6 +52,7 @@
 | `?points=height` `class` `intensity` | 点の色の決め方 |
 | `?tiles3d=<tileset.json>` | 3D Tiles |
 | `?i3s=<SceneServer>` | I3S |
+| `?surfels=<フォルダー>` | 点群から作った円盤の束（EqualTiles の kind `surfels`） |
 | `&t3dh=<m>` | 高さを直さず、書いてある高さにそのまま足す |
 | `&t3dstyle=<style.json>` | Cesium の 3D Tiles Styling で色分けする |
 

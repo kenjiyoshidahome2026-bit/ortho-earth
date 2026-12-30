@@ -4,12 +4,13 @@ import { make } from "../kit/make.ts";
 export type Titles = Record<string, string | undefined>;
 /** 自分の言語 → 英語 → 日本語の順で、最初に在る記事 */
 export const articleOf = (titles: Titles | undefined, lang: string): { lang: string; title: string } | null => {
-	for (const l of [lang, "en", "ja"]) if (titles?.[l]) return { lang: l, title: titles[l] };
+	for (const l of [lang, "en", "ja"]) if (titles && Object.hasOwn(titles, l) && titles[l]) return { lang: l, title: titles[l] };
 	return null;
 };
 const path = (title: string): string => encodeURIComponent(title.trim().replaceAll(" ", "_"));
+/** 言語は URL の ?lang= から来るので、ホストの名前に入れる前に、文字を確かめる */
 export const articleUrl = ({ lang, title }: { lang: string; title: string }, mobile = false): string =>
-	`https://${lang}${mobile ? ".m" : ""}.wikipedia.org/wiki/${path(title)}`;
+	`https://${/^[a-z]{2,3}$/.test(lang) ? lang : "en"}${mobile ? ".m" : ""}.wikipedia.org/wiki/${path(title)}`;
 const read = new Map<string, Promise<string>>();
 /** 記事の冒頭。取れなければ空 */
 export function summaryOf(a: { lang: string; title: string }): Promise<string> {
