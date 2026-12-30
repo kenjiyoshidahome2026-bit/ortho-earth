@@ -617,10 +617,13 @@ try {
 			map.setTerrain(null);
 			out.push(await until(() => (map.queryTerrainElevation(at) ?? 0) < 900));
 			map.removeSource("high");
+			map.addSource("__proto__", { type: "raster", tiles: ["https://example.com/{z}/{x}/{y}.png"] });
+			out.push({}.tiles === undefined && map.getSource("constructor") === undefined);
+			map.removeSource("__proto__");
 			maplibregl.removeProtocol("high");
 			return out;
 		});
-		assert.deepEqual(got, [true, true, true]);
+		assert.deepEqual(got, [true, true, true, true]);
 	});
 	await step("custom", async () => {
 		// WebGL で点を 1 つ打ち、地図が答える場所と比べる

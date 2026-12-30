@@ -37,7 +37,12 @@ export class Base {
 		this.lit = globe.light;
 		globe.setLight(false); // style の色のまま（V3 の昼と夜を掛けない）
 		this.failed = failed;
-		this.doc = { ...doc, sources: { ...doc.sources }, layers: (doc.layers ?? []).map(own) };
+		// 源の名は頁が決める＝"__proto__" という名でも、ただの名として持つ
+		this.doc = {
+			...doc,
+			sources: Object.assign(Object.create(null) as Record<string, SourceSpec>, doc.sources),
+			layers: (doc.layers ?? []).map(own),
+		};
 		this.url = url;
 	}
 	get layers(): Layer[] {
