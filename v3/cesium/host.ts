@@ -10,6 +10,7 @@ import type { V3 } from "../src/math.ts";
 import { Shelf, place } from "./solids.ts";
 import type { ModelHandle, Stance } from "./solids.ts";
 import type { Fleet, TilesHandle, TilesOptions } from "./tiles.ts";
+import { Sparks } from "./sparks.ts";
 import { Strokes } from "./strokes.ts";
 
 /** 注視点（楕円体からの高さ height）と、そこからの距離・向き。pitch＝真下が 0 */
@@ -68,6 +69,7 @@ export class Host extends Base {
 	private core!: Globe;
 	private shelf = new Shelf();
 	private strokes = new Set<Strokes>();
+	private sparks = new Set<Sparks>();
 	private slots = new globalThis.Map<string, ModelHandle>();
 	private degrees: number | null = null;
 	private ground: SourceSpec | null = null;
@@ -182,11 +184,12 @@ export class Host extends Base {
 
 	// ───────── 点・線・模型 ─────────
 
-	/** Cesium の側が使うのは czml（点・字・軌跡・線）。粒と雲を描く sprites は、まだ無い */
-	overlay({ builtin }: { builtin: string }): Pick<Strokes, "post" | "remove"> {
+	/** Cesium の側が使うのは czml（点・字・軌跡・線）と sprites（粒）。立体の雲は、まだ描かない */
+	overlay({ builtin }: { builtin: string }): Pick<Strokes, "post" | "remove"> | Sparks {
 		if (builtin !== "czml") {
-			this.say(`the "${builtin}" overlay (particles and clouds)`);
-			return { post: () => {}, remove: () => {} };
+			const s = new Sparks(this.core, () => this.say("volumetric cumulus clouds"));
+			this.sparks.add(s);
+			return s;
 		}
 		const s = new Strokes(this.core);
 		this.strokes.add(s);
@@ -299,7 +302,7 @@ export class Host extends Base {
 	destroy(): void {
 		this.stop.abort();
 		this.shelf.close();
-		for (const s of this.strokes) s.remove();
+		for (const s of [...this.strokes, ...this.sparks]) s.remove();
 		this.remove();
 	}
 }
