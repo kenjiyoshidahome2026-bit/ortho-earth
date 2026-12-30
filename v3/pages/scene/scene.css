@@ -1,0 +1,279 @@
+/* シーンの編集：左＝舞台、右＝盤。狭い画面では縦に積む */
+body {
+	display: flex;
+	height: 100dvh;
+	margin: 0;
+	background: #444;
+}
+#set {
+	display: grid;
+	flex: 1;
+	grid-template-rows: 1fr auto;
+	place-items: center;
+	min-width: 0;
+	min-height: 0;
+}
+/* transform＝中の position: fixed の物（地図・字幕・幕）が、画面でなくこの枠に収まる */
+#frame {
+	position: relative;
+	width: 70%;
+	height: 70%;
+	overflow: hidden;
+	transform: translateZ(0);
+	background: #0b1021;
+	box-shadow: 0 12px 42px rgba(0, 0, 0, 0.45);
+}
+#scale {
+	display: none;
+}
+#line {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	box-sizing: border-box;
+	width: 100%;
+	padding: 4px 16px 12px;
+	color: #fff;
+}
+#line output {
+	min-width: 92px;
+	font-variant-numeric: tabular-nums;
+	text-align: end;
+}
+.track {
+	position: relative;
+	flex: 1;
+	height: 26px;
+	cursor: pointer;
+	touch-action: none;
+}
+.track > * {
+	position: absolute;
+}
+.track .go,
+.track .stay {
+	top: 11px;
+	height: 5px;
+	border-radius: 2px;
+	background: rgba(255, 255, 255, 0.5);
+}
+.track .go {
+	background: #7db4ff;
+}
+.track b {
+	top: 5px;
+	width: 9px;
+	height: 16px;
+	margin-left: -5px;
+	border-radius: 3px;
+	background: #fff;
+	cursor: ew-resize;
+	touch-action: none;
+}
+.track b.travel {
+	background: #7db4ff;
+}
+.track .needle {
+	top: 0;
+	width: 2px;
+	height: 26px;
+	background: #ffd24a;
+	pointer-events: none;
+}
+#desk {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	box-sizing: border-box;
+	width: 400px;
+	padding: 12px;
+	overflow-y: auto;
+	background: var(--solid);
+	color: var(--ink);
+	font-size: 12.5px;
+}
+#desk h1 {
+	margin: 0;
+	font-size: 15px;
+}
+#desk button,
+#desk select,
+#desk input {
+	box-sizing: border-box;
+	min-width: 0;
+	padding: 5px 8px;
+	border: 1px solid var(--border);
+	border-radius: 7px;
+	background: #1a2136;
+	color: inherit;
+	font: inherit;
+}
+#desk button {
+	cursor: pointer;
+}
+#desk button:hover:not(:disabled) {
+	background: #2a3350;
+}
+#desk button:disabled {
+	opacity: 0.4;
+}
+#desk button[aria-pressed="true"] {
+	background: #7a2b2b;
+}
+#desk [hidden] {
+	display: none;
+}
+.bar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+#desk label {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+#desk details {
+	flex: none;
+}
+#desk summary {
+	cursor: pointer;
+	color: var(--dim);
+}
+#desk details label {
+	margin-top: 5px;
+}
+#desk details label > span,
+.three > span {
+	flex: 0 0 118px;
+	color: var(--dim);
+}
+#desk details input:not([type="checkbox"]) {
+	flex: 1;
+}
+.three {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-top: 5px;
+}
+#rows details label > span,
+#rows .three > span {
+	flex-basis: 84px;
+}
+#rows {
+	flex: 1 0 200px;
+	margin: 0;
+	padding: 0;
+	overflow-y: auto;
+	list-style: none;
+	outline: none;
+}
+#rows li {
+	display: grid;
+	grid-template-columns: 18px 64px minmax(0, 1fr) 30px;
+	gap: 8px;
+	margin-bottom: 6px;
+	padding: 7px;
+	border: 1px solid var(--border);
+	border-radius: 9px;
+	cursor: pointer;
+}
+#rows li.via {
+	margin-inline-start: 18px;
+	border-style: dashed;
+}
+#rows li.sel {
+	border-color: var(--blue);
+	background: rgba(120, 170, 255, 0.14);
+}
+#rows li.live {
+	box-shadow: inset 3px 0 #ffd24a;
+}
+#rows li[data-over="before"] {
+	border-top: 3px solid var(--blue);
+}
+#rows li[data-over="after"] {
+	border-bottom: 3px solid var(--blue);
+}
+#rows li.empty {
+	display: block;
+	border-style: dashed;
+	color: var(--dim);
+	cursor: default;
+}
+.n {
+	color: var(--dim);
+	text-align: end;
+}
+.thumb {
+	height: 36px;
+	border-radius: 5px;
+	background: #0d1117 center / cover;
+}
+#rows li > div:not(.ops) {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 5px;
+}
+#rows li > div > input {
+	width: 100%;
+}
+#rows .ctl {
+	display: flex;
+	gap: 5px;
+}
+#rows .ctl input,
+#rows .via label input {
+	width: 46px;
+	padding: 3px 5px;
+}
+#rows .ctl select {
+	flex: 1;
+	padding: 3px 5px;
+}
+.when {
+	color: var(--dim);
+	font-variant-numeric: tabular-nums;
+}
+.when.bad {
+	color: #ff9a8f;
+}
+.ops {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 3px;
+}
+#desk .ops button {
+	padding: 2px 5px;
+	border: 0;
+	background: none;
+}
+.grip {
+	color: var(--dim);
+	cursor: grab;
+	touch-action: none;
+}
+#note {
+	min-height: 1.5em;
+	color: #9ec5ff;
+}
+#desk.busy #rows {
+	pointer-events: none;
+	opacity: 0.6;
+}
+@media (max-width: 640px) {
+	body {
+		flex-direction: column;
+	}
+	#set {
+		flex: none;
+		height: 46dvh;
+	}
+	#desk {
+		flex: 1;
+		width: auto;
+		min-height: 0;
+	}
+}

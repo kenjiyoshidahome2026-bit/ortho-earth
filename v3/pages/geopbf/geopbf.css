@@ -1,0 +1,151 @@
+#panel h2 {
+	margin: 12px 0 6px;
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+#panel h3 {
+	margin: 8px 0 2px;
+	color: var(--dim);
+	font-size: 11px;
+}
+#panel .dim,
+#table .dim {
+	color: var(--dim);
+}
+.chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 5px;
+}
+.chips > *,
+.from button,
+.samples button {
+	padding: 4px 9px;
+	border: 1px solid var(--border);
+	border-radius: 7px;
+	background: var(--field);
+	color: inherit;
+	font: inherit;
+}
+.start > .chips span {
+	border-style: dashed;
+	background: none;
+}
+#panel :is(.chips, .from, .samples) button {
+	cursor: pointer;
+}
+#panel :is(.chips, .from, .samples) button:hover:not(:disabled) {
+	background: var(--hover);
+}
+#panel button:disabled {
+	opacity: 0.45;
+}
+.from {
+	display: flex;
+	gap: 6px;
+	margin-top: 10px;
+}
+#panel :is(.from, .shelf, .options) input:not([type="checkbox"]),
+#panel .options select,
+#table input {
+	box-sizing: border-box;
+	min-width: 0;
+	padding: 4px 8px;
+	border: 1px solid var(--border);
+	border-radius: 7px;
+	background: var(--field);
+	color: inherit;
+	font: inherit;
+}
+.from input {
+	flex: 1;
+}
+.shelf summary {
+	cursor: pointer;
+}
+.shelf input {
+	width: 100%;
+	margin-top: 6px;
+}
+.samples {
+	max-height: 260px;
+	overflow-y: auto;
+}
+#panel .samples button {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	width: 100%;
+	margin-top: 4px;
+	text-align: start;
+}
+#panel .samples button[hidden] {
+	display: none;
+}
+.samples small {
+	flex: none;
+	color: var(--dim);
+}
+.options {
+	display: grid;
+	gap: 5px;
+	margin-top: 10px;
+}
+.options label {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.options input[type="number"] {
+	width: 56px;
+}
+#panel progress {
+	width: 100%;
+}
+#note {
+	display: block;
+	min-height: 1.4em;
+	overflow-wrap: anywhere;
+}
+body.over #globe {
+	outline: 4px dashed #7db4ff;
+	outline-offset: -10px;
+}
+#table {
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	width: min(1100px, 94vw);
+	height: 80vh;
+	padding: 12px;
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	background: var(--solid);
+	color: var(--ink);
+}
+#table::backdrop {
+	background: rgba(0, 0, 0, 0.45);
+}
+#table header {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin-bottom: 8px;
+}
+#table header b {
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+#table .close {
+	border: 0;
+	background: none;
+	color: inherit;
+	font-size: 20px;
+	cursor: pointer;
+}
+#table .box {
+	flex: 1;
+	min-height: 0;
+}

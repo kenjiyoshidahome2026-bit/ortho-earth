@@ -207,6 +207,11 @@ export async function openMap(host: HTMLElement, lang: string) {
 			if (REGION[r]) go(REGION[r], 1, 4);
 			else void globe.flyTo({ lon: 10, lat: 20, zoom: 1.6, bearing: 0, pitch: 0 });
 		},
+		/** 画面の点の国の鍵 */
+		keyAt(x: number, y: number): string | null {
+			const a = landAt(globe.unproject(x, y));
+			return a && keyOf(a);
+		},
 		/** 押した所の国を当てる用意。false＝国の形が読めない */
 		async arm(f: (key: string | null, at: [number, number]) => void): Promise<boolean> {
 			await needLands().catch(() => {});
