@@ -6,12 +6,12 @@ import type { FocusShape } from "../../data/focus.ts";
 import { dataLayers } from "../../data/index.ts";
 import type { ShapeLayer } from "../../data/index.ts";
 import { fit } from "../../drop/zone.ts";
-import { metersPerPixel } from "../../src/camera.ts";
 import { make } from "../../part/index.ts";
-import type { Local, OverlayStyle } from "../../src/overlay.ts";
+import type { OverlayStyle } from "../../src/overlay.ts";
 import { areasOf } from "../areas.ts";
 import type { Area } from "../areas.ts";
-import { buildPanel, startPage } from "../page.ts";
+import { beside, buildPanel, share, startPage } from "../page.ts";
+import { openSheet } from "../sheet.ts";
 import type { Page, Words } from "../page.ts";
 import { articleOf, buildReader, summaryOf } from "../wiki.ts";
 import type { Titles } from "../wiki.ts";
@@ -125,20 +125,8 @@ const landsOf = (t: Words): Record<Where, Land> => ({
 		},
 	},
 });
-/** 盤（広い画面＝右の 420px・狭い画面＝下半分）を避けて、その場所が残りの真ん中に来る視点 */
-function beside(v: { lon: number; lat: number; zoom: number }): { lon: number; lat: number; zoom: number } {
-	const deg = metersPerPixel(v.zoom) / 111320;
-	return innerWidth > 640
-		? { ...v, lon: v.lon + (210 * deg) / Math.cos((v.lat * Math.PI) / 180) }
-		: { ...v, lat: Math.max(-80, v.lat - innerHeight * 0.24 * deg) };
-}
 const HOME = { jp: { lon: 137.2, lat: 36.8, zoom: 4.6 }, us: { lon: -108, lat: 44, zoom: 3.4 } };
 const rgb = (hex: string, alpha: number): number[] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).concat(alpha);
-const share = (set: Record<string, string | null>): void => {
-	const u = new URL(location.href);
-	for (const [k, v] of Object.entries(set)) v === null ? u.searchParams.delete(k) : u.searchParams.set(k, v);
-	history.replaceState(null, "", u);
-};
 
 async function parks({ globe, t, lang }: Page): Promise<void> {
 	const lands = landsOf(t),
@@ -351,13 +339,7 @@ async function parks({ globe, t, lang }: Page): Promise<void> {
 			return { show: (on) => l.setVisible(on), remove: () => l.remove() };
 		}
 		say(t("Loading zone types… (10 MB, first time only)"));
-		const w = new Worker(new URL("./zones.worker.ts", import.meta.url), { type: "module" }),
-			local = await new Promise<Local>((ok, no) => {
-				w.onmessage = ({ data }: MessageEvent<{ local?: Local; error?: string }>) =>
-					data.local ? ok(data.local) : no(new Error(data.error));
-				w.onerror = (e) => no(new Error(e.message));
-				w.postMessage({ url: ZONES, by });
-			}).finally(() => w.terminate()),
+		const local = await openSheet(ZONES, by),
 			style: OverlayStyle = {
 				by,
 				color: null,

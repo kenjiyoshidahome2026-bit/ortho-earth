@@ -198,6 +198,63 @@ await step(
 		await page.route(/wikipedia\.org/, (r) => r.fulfill(json({ extract: "A park with a volcano." })));
 	},
 );
+// 地形：台帳と形は小さい作り物で
+await step(
+	"terrain",
+	"#5/30/100",
+	async (page) => {
+		const text = (sel) => page.locator(sel).innerText();
+		assert.match(await text("#panel"), /Mountains & relief\s+3/);
+		const [band, land] = await colors(page, "terrain", [
+			[100, 30],
+			[100, 34],
+		]);
+		assert.ok(Math.hypot(...[0, 1, 2].map((i) => band[i] - land[i])) > 20, `the range has a band: ${band} / ${land}`);
+		await page.getByRole("button", { name: "Ranking" }).click();
+		assert.deepEqual(await page.locator(".terrain li span").allInnerTexts(), ["High Peak", "Low Peak"], "by height");
+		await page.locator(".terrain li").first().click();
+		assert.match(await text(".detail"), /High Peak[\s\S]*8,000 m/);
+		assert.match(page.url(), /q=Q1/);
+		await page.keyboard.press("Escape");
+		assert.ok(await page.locator(".detail").isHidden());
+		await page.getByRole("button", { name: "Compare" }).click();
+		assert.equal(await page.locator("#chart path").count(), 2);
+		await page.evaluate(() => globe.jumpTo({ lon: 100, lat: 24, zoom: 5 }));
+		await page.waitForTimeout(300);
+		assert.match(await hover(page, [103, 24]), /Long River river[\s\S]*3,000 km/);
+		await page.getByRole("button", { name: "Japan" }).click();
+		await page.waitForFunction(
+			() => /Landforms of Japan/.test(document.title) && /Highest volcanoes/.test(document.querySelector("#panel").innerText),
+		);
+	},
+	async (page) => {
+		const headers = { "access-control-allow-origin": "*" },
+			names = ["qid", "category", "shape", "width"],
+			form = (type, at, props) => writeShape({ type, parts: [Float64Array.from(at)], props }, names),
+			world = {
+				items: [
+					{ qid: "Q1", category: "peak", rank: 0, name: { en: "High Peak" }, coord: [90, 28], elevation: 8000 },
+					{ qid: "Q2", category: "peak", rank: 0, name: { en: "Low Peak" }, coord: [95, 38], elevation: 3000 },
+					{ qid: "Q3", category: "range", rank: 0, name: { en: "Some Range" }, coord: [100, 30] },
+					{ qid: "Q4", category: "river", rank: 0, name: { en: "Long River" }, coord: [100, 24], length: 3000 },
+				],
+			},
+			forms = Buffer.from(
+				buildGeoPBF(
+					keysHead(names),
+					Buffer.concat([
+						form(1, [96, 30, 100, 30, 104, 30], { qid: "Q3", category: "range", shape: "axis", width: 200 }),
+						form(1, [96, 24, 100, 24, 104, 24], { qid: "Q4", category: "river", shape: "line" }),
+					]),
+				),
+			);
+		await page.route(/ortho-data\//, (r) =>
+			/json$/.test(r.request().url())
+				? r.fulfill({ json: world, headers })
+				: r.fulfill({ body: forms, contentType: "application/octet-stream", headers }),
+		);
+	},
+);
 await browser.close();
 await dev.close();
 process.exit(failed ? 1 : 0);

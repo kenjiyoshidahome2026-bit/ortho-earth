@@ -2,6 +2,7 @@
 // URL：?lang=<言語>・?src=<束を並べたフォルダ>・#zoom/lat/lon（視点）・/t=2026-12-28T00:00Z（時刻）
 import { DEFAULT, NoWebGPU, folder, make, openPage } from "../part/index.ts";
 import type { Globe, PageOptions } from "../part/index.ts";
+import { metersPerPixel } from "../src/camera.ts";
 import { asset } from "../src/home.ts";
 import "./page.css";
 
@@ -65,3 +66,16 @@ export function buildPanel(title: string, t: Words, ...kids: (Node | string)[]):
 	document.body.append(el);
 	return el;
 }
+/** 盤（広い画面＝右の 420px・狭い画面＝下半分）を避けて、その場所が残りの真ん中に来る視点 */
+export function beside(v: { lon: number; lat: number; zoom: number }): { lon: number; lat: number; zoom: number } {
+	const deg = metersPerPixel(v.zoom) / 111320;
+	return innerWidth > 640
+		? { ...v, lon: v.lon + (210 * deg) / Math.cos((v.lat * Math.PI) / 180) }
+		: { ...v, lat: Math.max(-80, v.lat - innerHeight * 0.24 * deg) };
+}
+/** URL の ? を書き換える（null＝消す） */
+export const share = (set: Record<string, string | null>): void => {
+	const u = new URL(location.href);
+	for (const [k, v] of Object.entries(set)) v === null ? u.searchParams.delete(k) : u.searchParams.set(k, v);
+	history.replaceState(null, "", u);
+};
