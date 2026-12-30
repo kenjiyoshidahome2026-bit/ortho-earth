@@ -12,8 +12,6 @@ import {
 	FACILITY_CATS,
 	FACILITY_SUBS,
 	HINAN_FLAGS,
-	PLACES_MAX,
-	PLACE_NAME_MAX,
 	SUBWAY_MIN_ZOOM,
 	TABS,
 	TAB_NAMES,
@@ -36,10 +34,8 @@ import {
 	nearestRows,
 	nearestSites,
 	normJa,
-	parsePlaces,
 	parseState,
 	railLinesEn,
-	samePlace,
 	sampleLine,
 	sheltersIn,
 	shiftInto,
@@ -65,7 +61,6 @@ import type {
 	FacilityRow,
 	HinanRow,
 	Photo,
-	SavedPlace,
 	Spot,
 	StationRow,
 	Tab,
@@ -324,7 +319,6 @@ export async function mountTwin(map: CityMap, city: CityConfig, words: Words, la
 				<!-- わが家のまわり＝暮らしの面ではかさばるので解析へ（本人 2026-10-26） -->
 				<h2>${esc(t("Around my home"))}</h2>
 				<div class="hm-btns"><button type="button" class="act hm-tap">${esc(t("Tap the map at your home"))}</button><button type="button" class="act hm-gps">${esc(t("Use my current location"))}</button></div>
-				<div class="hm-saved" role="group" aria-label="${esc(t("Saved places"))}" hidden></div>
 				<p class="sub flat hm-msg">${esc(hasArea("school-e") ? t("One card shows your school districts, nearest stations, flood risk, evacuation site and nearby facilities.") : t("One card shows your nearest stations, flood risk, evacuation site and nearby facilities."))}</p>
 				<div class="detail home-out" hidden></div>
 				<h2>${esc(t("At the center of the screen"))}</h2>
@@ -2561,73 +2555,10 @@ export async function mountTwin(map: CityMap, city: CityConfig, words: Words, la
 		profRun++;
 		prof.hidden = true;
 	};
-	// 保存した地点＝自宅・実家・職場など名前を付けて 3 か所まで。押せばその地点のカードへ（この端末だけ＝localStorage・Kenji 2026-10-27「2〜3 点登録できると便利」）
-	const PLACES_KEY = `${city.key}-places`,
-		savedEl = $<HTMLElement>(".hm-saved");
-	let places: SavedPlace[] = [],
-		homeNow: [number, number] | null = null;
-	try {
-		places = parsePlaces(localStorage.getItem(PLACES_KEY), CITY_BBOX);
-	} catch {
-		/* 読めない端末＝空 */
-	}
-	const paintPlaces = () => {
-		savedEl.hidden = !places.length;
-		savedEl.innerHTML = places
-			.map(
-				(p, i) =>
-					`<span class="pl"><button type="button" class="pl-go" data-i="${i}">${esc(p.n)}</button><button type="button" class="pl-del" data-i="${i}" aria-label="${esc(t("Remove $1", p.n))}">×</button></span>`,
-			)
-			.join("");
-	};
-	const putPlaces = () => {
-		try {
-			localStorage.setItem(PLACES_KEY, JSON.stringify(places));
-		} catch {
-			/* 保存できない端末＝この回だけ */
-		}
-		paintPlaces();
-		if (homeNow) paintSave(homeNow);
-	};
-	// カードの「この地点を保存」＝保存済みなら名前、3 か所埋まっていれば一言、それ以外は名前の欄と保存ボタン
-	function paintSave(at: [number, number]) {
-		const slot = homeOut.querySelector<HTMLElement>(".hm-sv");
-		if (!slot) return;
-		const p = places.find((q) => samePlace(q.at, at));
-		slot.innerHTML = p
-			? `<p class="hm-is">★ ${esc(p.n)}</p>`
-			: places.length >= PLACES_MAX
-				? `<p class="sub flat">${esc(t("You can save up to $1 places. Remove one to add another.", PLACES_MAX))}</p>`
-				: `<form class="hm-svf"><input type="text" class="fq" maxlength="${PLACE_NAME_MAX}" placeholder="${esc(t("Name (e.g. Home, Parents, Work)"))}" aria-label="${esc(t("Place name"))}" enterkeyhint="done"><button type="submit" class="act">${esc(t("Save this place"))}</button></form>`;
-	}
+	let homeNow: [number, number] | null = null;
 	const goHome = (ll: LonLat) => {
 		homeAt(ll, flyNear(ll));
 	};
-	savedEl.addEventListener("click", (e) => {
-		const el = e.target as HTMLElement,
-			go = el.closest<HTMLElement>(".pl-go"),
-			del = el.closest<HTMLElement>(".pl-del");
-		if (go) {
-			const p = places[+go.dataset.i!];
-			if (p) {
-				hmMsg.textContent = "";
-				goHome(p.at);
-			}
-		} else if (del) {
-			places.splice(+del.dataset.i!, 1);
-			putPlaces();
-		}
-	});
-	homeOut.addEventListener("submit", (e) => {
-		const f = (e.target as HTMLElement).closest<HTMLFormElement>(".hm-svf");
-		if (!f || !homeNow) return;
-		e.preventDefault();
-		if (places.length >= PLACES_MAX || places.some((q) => samePlace(q.at, homeNow!))) return;
-		const n = (f.querySelector("input")!.value.trim() || t("Place $1", places.length + 1)).slice(0, PLACE_NAME_MAX);
-		places.push({ n, at: homeNow });
-		putPlaces();
-	});
-	paintPlaces();
 	async function homeAt(ll: LonLat, settled?: Promise<unknown>) {
 		const at: [number, number] = [ll[0], ll[1]];
 		homeNow = null;
@@ -2815,7 +2746,6 @@ export async function mountTwin(map: CityMap, city: CityConfig, words: Words, la
 		);
 		homeOut.innerHTML = out.join("");
 		homeNow = at;
-		paintSave(at);
 		if (sta[0]?.w.k >= 0) {
 			showRoute(sta[0].w.k);
 			revealRoute(sta[0].w.k, at, settled);

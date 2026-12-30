@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { buildGeoPBF, keysHead, writeShape } from "../src/geopbf.ts";
+import { buildGeoPBF as quakeFile } from "../pages/quakes/usgs.ts";
 import { surfelBundle } from "./make-surfels.mjs";
 import { hexFile } from "./make-hexes.mjs";
 import { gridDisk, latLngToCell } from "h3-js";
@@ -18,7 +19,7 @@ const dev = await (await createServer({ root, logLevel: "error", server: { port:
 		args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"],
 	});
 let failed = 0;
-const step = async (name, hash, run, before) => {
+const step = async (name, hash, run, before, more = "") => {
 	if (asked.length && !asked.includes(name)) return;
 	const t = Date.now(),
 		page = await browser.newPage({ viewport: { width: 1000, height: 700 }, timezoneId: "Asia/Tokyo" }),
@@ -27,7 +28,7 @@ const step = async (name, hash, run, before) => {
 	page.on("response", (r) => r.status() >= 400 && !/favicon/.test(r.url()) && bad.push(`${r.status()} ${r.url()}`));
 	try {
 		await before?.(page);
-		await page.goto(`${base}${name}.html?test&lang=en&src=${base}demo${hash}`);
+		await page.goto(`${base}${name}.html?test&lang=en&src=${base}demo${more}${hash}`);
 		await page.waitForFunction((n) => window[`${n}Ready`], name, { timeout: 60000 });
 		await run(page);
 		assert.deepEqual(bad, [], "nothing is missing");
@@ -379,6 +380,63 @@ await step(
 			};
 		await page.route(/ortho-data\/japan\/yokohama\//, (r) => r.fulfill({ json: files[r.request().url().split("/").pop()] ?? null }));
 	},
+);
+// 地震：作り物の GeoPBF 4 件。深い震源も、地面を透かして見える
+await step(
+	"quakes",
+	"#5/20/160",
+	async (page) => {
+		const text = (sel) => page.locator(sel).innerText();
+		await page.waitForFunction(() => /Showing 4/.test(document.querySelector("#panel").innerText));
+		assert.match(await text("#panel"), /1967–\d{4}\n/);
+		assert.match(await text("#panel"), /Showing 4[\s\S]*of which 2 spheres above M6[\s\S]*4 total/);
+		const [shallow, deep, none] = await colors(page, "quakes", [
+			[168, 20],
+			[160, 20],
+			[150, 25],
+		]);
+		assert.ok(shallow[0] > 200 && shallow[2] < 140, `a shallow one is red: ${shallow}`);
+		assert.ok(deep[2] > 100 && deep[2] > deep[0] + 40, `a deep one is blue, seen through the ground: ${deep}`);
+		assert.ok(Math.max(...none.slice(0, 3)) < 90, `the ground is dark: ${none}`);
+		const [x, y] = await page.evaluate(() => globe.project([160, 20]));
+		await page.mouse.click(x, y);
+		await page.locator("#info").waitFor({ timeout: 5000 });
+		assert.match(await text("#info"), /M7\.5[\s\S]*Depth 600\.0 km[\s\S]*Deep under a test[\s\S]*2001-05-01 00:00:00 UTC/);
+		await page.locator("#panel .two input").nth(3).fill("5");
+		await page.waitForFunction(() => /Showing 2/.test(document.querySelector("#panel").innerText));
+		await page.locator("#panel .two input").nth(3).fill("9.5");
+		await page.getByRole("button", { name: "Play" }).click();
+		await page.locator(".quake", { hasText: "M8.0" }).waitFor({ timeout: 30000 });
+		assert.match(await text("#clock"), /2001/, "played year by year, with a tag on the great ones");
+		await page.keyboard.press("Escape");
+		assert.ok(await page.locator("#clock").isHidden());
+	},
+	async (page) => {
+		const rows = [
+			["2001-02-03T04:05:06Z", 168, 20, 10, 8, "Off a test"],
+			["2001-05-01T00:00:00Z", 160, 20, 600, 7.5, "Deep under a test"],
+			["2001-06-01T00:00:00Z", 162, 15, 30, 4, null],
+			["2003-01-01T00:00:00Z", 165, 12, 30, 4.5, null],
+		];
+		const body = Buffer.from(
+			await quakeFile(
+				{
+					N: rows.length,
+					order: rows.map((_, i) => i),
+					T: rows.map((r) => Date.parse(r[0])),
+					LON: rows.map((r) => r[1]),
+					LAT: rows.map((r) => r[2]),
+					DEP: rows.map((r) => r[3]),
+					MAG: rows.map((r) => r[4]),
+					X: [rows.map((r) => r[5])],
+					extra: ["place"],
+				},
+				{ minmag: 2, start: "2001-01-01", end: "2003-01-01" },
+			),
+		);
+		await page.route("https://quakes.test/**", (r) => r.fulfill({ body, headers: { "access-control-allow-origin": "*" } }));
+	},
+	"&data=https://quakes.test/a.pbf",
 );
 // 温泉：台帳は小さい作り物で
 await step(

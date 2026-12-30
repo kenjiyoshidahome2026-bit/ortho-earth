@@ -16,7 +16,7 @@
 }
 #panel.terrain button[aria-pressed="true"] {
 	background: var(--ink);
-	color: #fff;
+	color: #0b1021;
 }
 .terrain label {
 	display: flex;
@@ -68,7 +68,7 @@
 	padding: 5px 7px;
 	border: 1px solid var(--border);
 	border-radius: 8px;
-	background: #fff;
+	background: var(--field);
 	color: inherit;
 	font: inherit;
 }
@@ -83,12 +83,12 @@
 	gap: 7px;
 	padding: 4px 4px 5px;
 	border-radius: 5px;
-	background: linear-gradient(rgba(43, 59, 87, 0.35), rgba(43, 59, 87, 0.35)) 0 100% / var(--bar, 0) 2px no-repeat;
+	background: linear-gradient(rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0.4)) 0 100% / var(--bar, 0) 2px no-repeat;
 	cursor: pointer;
 }
 .terrain li:hover,
 .terrain li.on {
-	background-color: rgba(43, 59, 87, 0.12);
+	background-color: var(--hover);
 }
 .terrain li small:first-child {
 	width: 22px;
@@ -102,7 +102,7 @@
 	padding: 8px 10px;
 	border: 1px solid var(--border);
 	border-radius: 10px;
-	background: #fff;
+	background: var(--field);
 }
 .terrain .detail header {
 	display: flex;
@@ -136,7 +136,7 @@
 	box-sizing: border-box;
 	padding: 8px 12px;
 	border-radius: 12px;
-	background: rgba(255, 255, 255, 0.97);
+	background: var(--solid);
 	box-shadow: 0 2px 10px rgba(10, 20, 40, 0.25);
 	color: var(--ink);
 	font-size: 12px;
@@ -192,7 +192,7 @@
 }
 #chart .bars button:hover,
 #chart .bars button.on {
-	background: rgba(43, 59, 87, 0.12);
+	background: var(--hover);
 }
 #chart .bars span {
 	overflow: hidden;

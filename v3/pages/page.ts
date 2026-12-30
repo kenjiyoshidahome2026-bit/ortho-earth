@@ -19,7 +19,8 @@ export async function wordsIn(file: string | null): Promise<Words> {
 						.then((r) => (r.ok ? r.json() : {}))
 						.catch(() => ({})),
 		l: Record<string, string> = (own ? all : all[lang]) ?? {};
-	return (text, ...fill) => (l[text] ?? text).replace(/\$(\d)/g, (_, i: string) => String(fill[+i - 1] ?? ""));
+	// 訳の無い言葉は英語の鍵のまま出す（" ##…" は同じ綴りを分ける印なので落とす）
+	return (text, ...fill) => (l[text] ?? text.replace(/ ?##.*$/, "")).replace(/\$(\d)/g, (_, i: string) => String(fill[+i - 1] ?? ""));
 }
 export interface Page {
 	globe: Globe;
