@@ -3,6 +3,8 @@ import { createGlobe } from "../src/globe.ts";
 import type { Globe, Sources, View } from "../src/globe.ts";
 import { LngLat, LngLatBounds, fit, fromGlobeZoom, toGlobeZoom } from "./geo.ts";
 import type { BoundsLike, LngLatLike } from "./geo.ts";
+import { Base, laid, own, readStyle } from "./base.ts";
+import type { StyleDoc } from "./base.ts";
 import { KINDS, Layers } from "./layers.ts";
 import type { Layer, Rendered } from "./layers.ts";
 import type { Marker, Popup } from "./marker.ts";
@@ -24,7 +26,7 @@ export interface MapOptions extends CameraOptions {
 	fitBoundsOptions?: { padding?: number; maxZoom?: number };
 	maxPitch?: number;
 	pixelRatio?: number;
-	/** 層と GeoJSON の源だけを読む（地図そのものは v3 が描く） */ style?: { sources?: Record<string, SourceSpec>; layers?: Layer[] };
+	/** MapLibre の style（URL か物）。無い時と、GeoJSON の源だけの時は、下に V3 の地図を描く */ style?: string | StyleDoc;
 	/** v3 のデータの源と地名の言語 */ sources?: Sources;
 	lang?: string;
 	/** false＝画面に出さない（検定） */ present?: boolean;
@@ -35,9 +37,10 @@ export interface SourceSpec {
 	type: string;
 	data?: unknown;
 	promoteId?: string;
+	[key: string]: unknown;
 }
 export interface GeoJSONSource {
-	type: "geojson";
+	type: string;
 	id: string;
 	setData(data: unknown): GeoJSONSource;
 	getData(): Promise<unknown>;
@@ -76,6 +79,7 @@ export class Map {
 	private corners: Record<string, HTMLElement> = {};
 	private hooks: Hook[] = [];
 	private layers: Layers | null = null;
+	/** 地面に敷いた style。null＝V3 の地図 */ private base: Base | null = null;
 	private controls = new globalThis.Map<IControl, HTMLElement>();
 	private specs = new globalThis.Map<string, SourceSpec>();
 	private camera: { center: LngLat; zoom: number; bearing: number; pitch: number };
@@ -159,8 +163,8 @@ export class Map {
 			globe.on("idle", () => this.fire("idle"));
 			globe.on("error", (e) => this.fail(new Error(e)));
 			this.listen();
-			for (const [id, s] of Object.entries(o.style?.sources ?? {})) this.addSource(id, s);
-			for (const l of o.style?.layers ?? []) this.addLayer(l);
+			if (o.style) await this.dress(o.style, !o.center && !o.bounds, o.zoom === undefined).catch((e) => this.fail(e));
+			if (this.gone) return;
 			this.open = true;
 			this.fire("style.load");
 			this.fire("load");
@@ -168,6 +172,67 @@ export class Map {
 		} catch (e) {
 			this.fail(e as Error);
 		}
+	}
+	private turn = 0;
+	/** style を読んで着せる。look・near＝視点・寄りを style の値から決める */
+	private async dress(style: string | StyleDoc, look = false, near = false): Promise<void> {
+		const mine = ++this.turn,
+			{ doc, url } = await readStyle(style);
+		if (this.gone || mine !== this.turn) return;
+		const { sources = {}, layers = [] } = doc;
+		if (look && doc.center)
+			this.jumpTo({ center: doc.center, ...(near && { zoom: doc.zoom }), bearing: doc.bearing, pitch: doc.pitch });
+		if (typeof style === "string" || Object.values(sources).some(laid) || layers.some((l) => (l.type as string) === "background")) {
+			// 住所の style は、丸ごと敷く。物の style の GeoJSON は、後から書き換えられるように、上の層の側へ
+			const top = (id?: string): boolean => typeof style !== "string" && sources[id ?? ""]?.type === "geojson";
+			this.base = new Base(
+				this.globe!,
+				(e) => this.fail(e),
+				{
+					...doc,
+					sources: Object.fromEntries(Object.entries(sources).filter(([id]) => !top(id))),
+					layers: layers.filter((l) => !top(l.source)),
+				},
+				url,
+			);
+			for (const [id, s] of Object.entries(sources)) if (top(id)) this.addSource(id, s);
+			for (const l of layers) if (top(l.source)) this.addLayer(l);
+			await this.base.change();
+			return;
+		}
+		for (const [id, s] of Object.entries(sources)) this.addSource(id, s);
+		for (const l of layers) this.addLayer(l);
+	}
+	/** 地図を着せ替える。足した源と層は無くなる */
+	setStyle(style: string | StyleDoc | null): this {
+		const l = this.ready;
+		l.list = [];
+		for (const id of this.specs.keys()) l.sources.delete(id);
+		this.specs.clear();
+		this.base?.destroy();
+		this.base = null;
+		this.globe!.repaint();
+		const done = (): void => {
+			this.open = true;
+			this.fire("styledata");
+			this.fire("style.load");
+		};
+		this.open = false;
+		if (style) void this.dress(style).then(done, (e) => this.fail(e));
+		else {
+			this.turn++;
+			setTimeout(done);
+		}
+		return this;
+	}
+	getStyle(): StyleDoc {
+		const b = this.base?.doc;
+		return structuredClone({
+			version: 8,
+			...b,
+			sources: { ...b?.sources, ...Object.fromEntries(this.specs) },
+			layers: [...(b?.layers ?? []), ...(this.layers?.list ?? [])],
+		});
 	}
 	private fail(error: Error): void {
 		if (this.hooks.some((h) => h.type === "error")) this.fire("error", { error });
@@ -468,8 +533,13 @@ export class Map {
 
 	addSource(id: string, s: SourceSpec): this {
 		const l = this.ready;
-		if (this.specs.has(id)) throw new Error(`Source "${id}" already exists.`);
-		if (s.type !== "geojson") throw new Error(`Source "${id}": the type "${s.type}" is not supported here. Use "geojson".`);
+		if (this.specs.has(id) || this.base?.sources[id]) throw new Error(`Source "${id}" already exists.`);
+		if (laid(s)) {
+			if (!["vector", "raster", "raster-dem"].includes(s.type))
+				throw new Error(`Source "${id}": the type "${s.type}" is not supported here. Use geojson, vector, raster or raster-dem.`);
+			(this.base ??= new Base(this.globe!, (e) => this.fail(e), {})).sources[id] = s;
+			return this;
+		}
 		this.specs.set(id, s);
 		l.sources.set(id, { data: null, shapes: [], states: new globalThis.Map(), lifted: 0, turn: 0, points: 0, version: 0, loaded: 0 });
 		this.fill(id, s, s.data);
@@ -495,7 +565,21 @@ export class Map {
 			.catch((e) => this.fail(new Error(`source ${id}: ${e.message}`)));
 	}
 	getSource(id: string): GeoJSONSource | undefined {
-		const s = this.specs.get(id);
+		const under = this.base?.sources[id],
+			s = this.specs.get(id);
+		if (under) {
+			const me: GeoJSONSource = {
+				type: under.type,
+				id,
+				setData: (d) => {
+					under.data = d;
+					void this.base?.change();
+					return me;
+				},
+				getData: async () => under.data,
+			};
+			return me;
+		}
 		if (!s) return undefined;
 		const me: GeoJSONSource = {
 			type: "geojson",
@@ -509,15 +593,31 @@ export class Map {
 		return me;
 	}
 	removeSource(id: string): this {
-		const used = this.ready.list.find((l) => l.source === id);
+		const used = [...this.ready.list, ...(this.base?.layers ?? [])].find((l) => l.source === id);
 		if (used) throw new Error(`Source "${id}" cannot be removed while layer "${used.id}" is using it.`);
 		this.specs.delete(id);
 		this.ready.sources.delete(id);
+		delete this.base?.sources[id];
 		return this;
 	}
 	addLayer(l: Omit<Layer, "source"> & { source: string | SourceSpec }, before?: string): this {
 		const { list } = this.ready;
-		if (list.some((x) => x.id === l.id)) throw new Error(`Layer "${l.id}" already exists on this map.`);
+		if (this.getLayer(l.id)) throw new Error(`Layer "${l.id}" already exists on this map.`);
+		const under = this.base?.layers.findIndex((x) => x.id === before) ?? -1,
+			spec = typeof l.source === "string" ? this.base?.sources[l.source] : l.source;
+		if ((l.type as string) === "background" || (spec && spec !== this.specs.get(l.id) && (laid(spec) || typeof l.source === "string"))) {
+			if (typeof l.source === "object") this.addSource(l.id, l.source);
+			this.base ??= new Base(this.globe!, (e) => this.fail(e), {});
+			if (before && under < 0 && !list.some((x) => x.id === before))
+				throw new Error(`Cannot add layer "${l.id}" before non-existing layer "${before}".`);
+			this.base.layers.splice(
+				under < 0 ? this.base.layers.length : under,
+				0,
+				own({ ...l, source: typeof l.source === "object" ? l.id : l.source } as Layer),
+			);
+			void this.base.change();
+			return this;
+		}
 		if (!KINDS.includes(l.type))
 			throw new Error(`Layer "${l.id}": the type "${l.type}" is not supported here. Use one of ${KINDS.join(", ")}.`);
 		let { source } = l;
@@ -526,30 +626,38 @@ export class Map {
 			source = l.id;
 		}
 		if (!this.specs.has(source)) throw new Error(`Source "${source}" not found.`);
-		const at = before ? list.findIndex((x) => x.id === before) : list.length;
+		// 敷いた style の層より下を頼まれた時は、上に描く物の一番下へ（敷いた物の下には描けない）
+		const at = under >= 0 ? 0 : before ? list.findIndex((x) => x.id === before) : list.length;
 		if (at < 0) throw new Error(`Cannot add layer "${l.id}" before non-existing layer "${before}".`);
 		list.splice(at, 0, { ...l, source, paint: { ...l.paint }, layout: { ...l.layout } });
 		this.globe!.repaint();
 		return this;
 	}
 	private layer(id: string): Layer {
+		const under = this.base?.layers.find((x) => x.id === id);
+		if (under) {
+			void this.base!.change();
+			return under;
+		}
 		const l = this.ready.list.find((x) => x.id === id);
 		if (!l) throw new Error(`The layer '${id}' does not exist in the map's style.`);
 		this.ready.retry(id);
 		return l;
 	}
 	getLayer(id: string): Layer | undefined {
-		return this.layers?.list.find((l) => l.id === id);
+		return this.layers?.list.find((l) => l.id === id) ?? this.base?.layers.find((l) => l.id === id);
 	}
 	removeLayer(id: string): this {
 		const l = this.layer(id);
 		this.ready.list = this.ready.list.filter((x) => x !== l);
+		if (this.base) this.base.doc.layers = this.base.layers.filter((x) => x !== l);
 		return this;
 	}
 	moveLayer(id: string, before?: string): this {
-		const l = this.layer(id);
+		const l = this.layer(id),
+			under = this.base?.layers.includes(l);
 		this.removeLayer(id);
-		const { list } = this.ready,
+		const list = under ? this.base!.layers : this.ready.list,
 			at = before ? list.findIndex((x) => x.id === before) : -1;
 		list.splice(at < 0 ? list.length : at, 0, l);
 		return this;

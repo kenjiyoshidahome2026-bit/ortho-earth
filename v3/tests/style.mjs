@@ -452,6 +452,94 @@ try {
 		assert.ok(await page.evaluate(() => !globe.picked.ground.some((t) => t.words)));
 	});
 	assert.deepEqual(await page.evaluate(() => errors), []);
+	// MapLibre 風の口（maplibre/）に、同じ style を URL で渡す
+	await page.route(/^[^?]*\/map\.html/, (r) =>
+		r.fulfill({
+			contentType: "text/html",
+			body: `<!doctype html><base href="/"><style>body{margin:0}#map{width:960px;height:640px}</style><div id="map"></div><script type="module">
+		import * as maplibregl from "/maplibre/index.ts"; import { folder } from "/src/globe.ts"; window.errors = []; window.seen = [];
+		const map = window.map = new maplibregl.Map({ container: "map", style: "/st/style.json", present: false, sources: { ...folder("/demo/"), world: "/world/" }, lang: "ja" });
+		map.on("error", (e) => errors.push(e.error.message)); for (const t of ["load", "style.load"]) map.on(t, () => seen.push(t));
+		window.look = async () => { await globe().ready(); window.last = await globe().snapshot(); }; const globe = () => map.globe;
+		window.at = (lng, lat) => { const p = map.project([lng, lat]); return [...last.getContext("2d").getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data].slice(0, 3); };
+	</script>`,
+		}),
+	);
+	await step("map", async () => {
+		style = STYLE;
+		await page.goto(base + "map.html");
+		await page.waitForFunction(() => window.seen?.includes("load"), null, { timeout: 40000 });
+		await page.evaluate(() => look());
+		const c = await page.evaluate(() => [map.getCenter().lng, map.getCenter().lat, map.getZoom()]);
+		assert.ok(Math.abs(c[0] - STYLE.center[0]) < 1e-6 && Math.abs(c[2] - STYLE.zoom) < 0.01, `the style's own view: ${c}`);
+		await page.evaluate(() => (map.jumpTo({ center: [139.75, 35.68], zoom: 11 }), look()));
+		assert.ok(near(await at(139.745, 35.665), [244, 239, 230]), "ground");
+		assert.ok(near(await at(139.782, 35.642), [51, 119, 204]), "water");
+	});
+	await step("map-edit", async () => {
+		// 敷いた層の色を変える・隠す・GeoJSON を上へ足す・タイルの源を足す
+		const n = await page.evaluate(async () => {
+			map.setPaintProperty("water", "fill-color", "#cc2020");
+			map.setLayoutProperty("park", "visibility", "none");
+			const f = (w, s, e, n) => ({
+				type: "Feature",
+				properties: {},
+				geometry: {
+					type: "Polygon",
+					coordinates: [
+						[
+							[w, s],
+							[e, s],
+							[e, n],
+							[w, n],
+							[w, s],
+						],
+					],
+				},
+			});
+			map.addSource("mine", { type: "geojson", data: f(139.742, 35.662, 139.748, 35.668) });
+			map.addLayer({ id: "mine", type: "fill", source: "mine", paint: { "fill-color": "#20cc20" } }, "city");
+			await new Promise((r) => setTimeout(r, 50));
+			await look();
+			return [map.getStyle().layers.length, !!map.getLayer("water"), map.getPaintProperty("water", "fill-color")];
+		});
+		assert.deepEqual(n, [STYLE.layers.length + 1, true, "#cc2020"]);
+		await page.waitForFunction(async () => (await look(), at(139.782, 35.642)[0] > 180), null, { timeout: 15000 });
+		assert.ok(near(await at(139.733, 35.698), [244, 239, 230]), "the park is hidden: " + (await at(139.733, 35.698)));
+		assert.equal(await page.evaluate(() => map.queryRenderedFeatures(map.project([139.745, 35.665]), { layers: ["mine"] }).length), 1);
+		const why = await page.evaluate(() => {
+			try {
+				map.addLayer({ id: "x", type: "fill", source: "v", "source-layer": "park" }, "nowhere");
+				return "";
+			} catch (e) {
+				return e.message;
+			}
+		});
+		assert.match(why, /non-existing layer/);
+	});
+	await step("map-raster", async () => {
+		// 物の style に、画像のタイルだけ
+		await page.evaluate(async () => {
+			map.setStyle({
+				version: 8,
+				sources: { r: { type: "raster", tiles: [location.origin + "/st/r/{z}/{x}/{y}.png"], tileSize: 256, maxzoom: 14 } },
+				layers: [{ id: "photo", type: "raster", source: "r" }],
+			});
+			await map.once("style.load");
+			map.jumpTo({ center: [139.64, 35.72], zoom: 11.5 });
+			await look();
+		});
+		assert.ok(near(await at(139.641, 35.721), [20, 200, 200]), "raster " + (await at(139.641, 35.721)));
+		assert.equal(await page.evaluate(() => map.getLayer("mine")), undefined);
+		// style を外すと V3 の地図に戻る
+		await page.evaluate(async () => {
+			map.setStyle(null);
+			await map.once("style.load");
+			await look();
+		});
+		assert.ok(!near(await at(139.641, 35.721), [20, 200, 200]));
+		assert.deepEqual(await page.evaluate(() => errors), []);
+	});
 } catch (e) {
 	failed++;
 	console.log("FAILED", e.message);
