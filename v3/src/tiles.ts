@@ -205,6 +205,7 @@ export class Tiles {
 	/** 今埋めようとしている段 */ private need = 0;
 	buildingOrder = -1;
 	/** 建物の束の目録をまだ読んでいない */ unread = false;
+	/** 建物・木・鉄塔を立てる */ standing = true;
 	powerOrder = -1;
 	/** 低スペックモード：注視点より遠い地面ほど、粗い段で描く */ lite = false;
 	private o: TilesOptions;
@@ -364,7 +365,7 @@ export class Tiles {
 			if (zoom >= close) out.missing++;
 		}
 		const sheet = this.over ? this.sheet : null,
-			built = !sheet?.covers || sheet.buildings;
+			built = this.standing && (!sheet?.covers || sheet.buildings);
 		if (built) {
 			stand("buildings", BUILDINGS.from, this.buildingOrder);
 			stand("power", WIRES.from, this.powerOrder);

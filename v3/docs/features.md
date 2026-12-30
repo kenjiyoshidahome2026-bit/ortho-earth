@@ -228,6 +228,9 @@ await data.addH3(points, { res: 7, extrude: { height: ["*", ["get", "count"], 10
 - `layer.pick(x, y)` と `data.pick(x, y)` は、渡したデータの 1 つ（`object`）を返す。地図で押した時は、いつもの出来事 `feature` に `from`（層の名前）と `index` が付く。
 - **立体の層**（`data/scene.ts`）：`sceneKinds(data)` を呼ぶと、`addData` の `kind` に `instanced`（同じ形をたくさん）・`billboards`（立つ絵）・`labels3d`（立体の字）が増える。名前と読み方は V2 の `@ortho-earth/scene` と同じ。
 - **three.js**（`data/three.ts`）：`addThree(globe, { origin, setup(THREE, scene, h), update(dt, h) })`。地図の GPUDevice を使い、地図の奥行きで隠れる。単位は m で、x＝東・y＝北・z＝上。V2 と違い、いつも WebGPU で描き、`setup` は頁と同じ所（worker でなく）で動く。`update` が `true` を返す間、描き続ける。three は使う時だけ読む。
+- **1 つの形を指す**（`data/focus.ts`）：`const f = focusOn(globe)`。`f.spotlight(面)` は周りを暗く覆い、範囲を返す。`f.outline(面か線, { color, width })` は縁を引く。null で消える。GeoJSON をそのまま渡す（国の形は V3 が持たない）。引いた地球・平らな地図でも出る。範囲へ寄るなら `globe.flyTo(fitView(範囲, 幅, 高さ))`（`src/camera.ts`）。面どうしが重なる集まりは、重なった所も覆われる。
+- **画像のタイルを重ねる**（`data/pictures.ts`）：`const p = pictures(globe); p.add("flood", m, { opacity: 0.6 })`。`p.set`・`p.order`・`p.remove` で、濃さ・入り切り・順を替える。`m` は `src/mercator.ts` の `Mercator`。`globe.setMercator` と同じ席を使うので、頁で両方は使わない。濃さを替えると、地面の絵を作り直す。
+- 建物を隠すのは `globe.setBuildings(false)`、字の上に自分で描くのは `globe.addDrawing({ draw, hit, step })`（いくつでも足せる）。
 - 自分の種類は `data.kinds.set(名前, (globe, data, options) => layer)`。GPU で描くなら `globe.addExtra({ veil, hit })`、地面に貼るなら `globe.setSheet`。
 
 ## MapLibre 風の口（`maplibre/`・オプション）

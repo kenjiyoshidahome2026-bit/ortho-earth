@@ -1,6 +1,6 @@
 // 場所を探す：世界の地名の索引（v2 と同じ物・26 言語）と、日本の地名・住所（地理院）と、月・水星・金星・火星の地名と、座標と、天体の名前。画面は search.ts。
 import { byId } from "../src/bodies.ts";
-import { metersPerPixel } from "../src/camera.ts";
+import { fitView } from "../src/camera.ts";
 import { wholeZoom } from "../src/math.ts";
 import { NAMED, nameTable, zoomFor } from "../src/names.ts";
 import type { Row } from "../src/names.ts";
@@ -52,17 +52,8 @@ export function coordinates(q: string): Hit | null {
 	return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { title: `${lat}, ${lon}`, note: "", lon, lat, zoom: 15, exact: true } : null;
 }
 /** 範囲が w×h の画面に収まる視点 */
-export function fit(
-	[west, south, east, north]: [number, number, number, number],
-	w: number,
-	h: number,
-): { lon: number; lat: number; zoom: number } {
-	const lat = (south + north) / 2,
-		dx = Math.min(180, east - west) * 111320 * Math.cos((lat * Math.PI) / 180),
-		dy = Math.min(150, north - south) * 111000,
-		m = Math.max(dx / Math.max(80, w - 80), dy / Math.max(80, h - 80), 1e-3);
-	return { lon: (((west + east) / 2 + 540) % 360) - 180, lat, zoom: Math.max(1.5, Math.min(12, Math.log2(metersPerPixel(0) / m))) };
-}
+export const fit = (b: [number, number, number, number], w: number, h: number): { lon: number; lat: number; zoom: number } =>
+	fitView(b, w, h);
 
 /** 名前の表を探す：[揃えた名前, 番号] から、番号 → 0＝同じ・1＝語の頭・2＝途中 */
 function match(keys: readonly [string, number][], q: string): Map<number, number> {

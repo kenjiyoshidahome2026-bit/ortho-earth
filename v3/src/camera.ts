@@ -296,3 +296,21 @@ export function flight(from: View, to: View, px: number): { ms: number; at(t: nu
 		},
 	};
 }
+
+/** 範囲 [西, 南, 東, 北] が w×h の画面に収まる、真上からの視点。pad＝縁の余白（px） */
+export function fitView(
+	[west, south, east, north]: [number, number, number, number],
+	w: number,
+	h: number,
+	{ pad = 40, zooms = [1.5, 12] }: { pad?: number; zooms?: [number, number] } = {},
+): { lon: number; lat: number; zoom: number } {
+	const lat = (south + north) / 2,
+		dx = Math.min(180, east - west) * 111320 * Math.cos((lat * Math.PI) / 180),
+		dy = Math.min(150, north - south) * 111000,
+		m = Math.max(dx / Math.max(80, w - 2 * pad), dy / Math.max(80, h - 2 * pad), 1e-3);
+	return {
+		lon: (((west + east) / 2 + 540) % 360) - 180,
+		lat,
+		zoom: Math.max(zooms[0], Math.min(zooms[1], Math.log2(metersPerPixel(0) / m))),
+	};
+}

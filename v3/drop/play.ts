@@ -82,12 +82,15 @@ export class Player {
 			this.bar.hidden = !this.runs || globe.body !== "earth";
 		});
 	}
+	private shut = (): void => {};
 	/** 出す・入れ替える・片付ける（null）。片付けると、時刻は開く前に戻る */
 	show(timed: Timed | null, moments: Moments | null = null): void {
 		const { globe } = this,
 			had = !!this.timed;
 		if (!timed && !had) return;
 		if (!had) this.before = globe.live ? null : globe.time;
+		this.shut();
+		this.shut = () => {};
 		for (const i of this.images.values()) i?.close();
 		this.images.clear();
 		this.worker?.terminate();
@@ -106,7 +109,6 @@ export class Player {
 		this.bar.hidden = !this.runs || (globe.body !== "earth" && had);
 		if (!timed) {
 			this.paths = [];
-			globe.setDrawing(null);
 			globe.setRate(0);
 			globe.setTime(this.before);
 			return;
@@ -117,7 +119,7 @@ export class Player {
 		for (const k of timed.stills) this.figures.push({ still: k, model: k.model, solid: null });
 		if (this.figures.length) void this.fetch(this.figures.slice(0, MODELS), timed);
 		const drawing: Drawing = { draw: (g, still) => this.draw(g, still), hit: (x, y) => this.hit(x, y), step: (ms) => this.step(ms) };
-		globe.setDrawing(drawing);
+		this.shut = globe.addDrawing(drawing);
 		if (!this.runs) return;
 		const c = timed.clock;
 		this.rate = nearRate(c.rate);

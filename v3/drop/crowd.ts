@@ -237,13 +237,14 @@ export class Crowd {
 	private high = new Map<Group, V3>();
 	private when = 0;
 	private say: (n: number) => string;
+	private shut: () => void;
 	constructor(globe: Globe, points: Points, name: string, /** 束の札の題 */ say: (n: number) => string) {
 		this.say = say;
 		this.globe = globe;
 		this.points = points;
 		this.name = name;
 		this.levels = groups(points.at);
-		globe.setDrawing({ draw: (g, still) => this.draw(g, still), hit: (x, y) => this.hit(x, y) });
+		this.shut = globe.addDrawing({ draw: (g, still) => this.draw(g, still), hit: (x, y) => this.hit(x, y) });
 	}
 	/** 今の縮尺の段 */
 	get level(): number {
@@ -318,6 +319,6 @@ export class Crowd {
 			: { from: this.name, props: this.points.props(q.i), shapes: [{ type: 0, parts: [Float64Array.from(ll)] }] };
 	}
 	close(): void {
-		this.globe.setDrawing(null);
+		this.shut();
 	}
 }

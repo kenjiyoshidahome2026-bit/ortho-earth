@@ -909,7 +909,7 @@ try {
 		assert.ok(mid[0] > mid[2] + 60, `hot in the middle ${mid}`);
 		assert.ok(Math.hypot(...(await see(139.75, 35.62, 10.5)).map((v, i) => v - plain[i])) < 25, "nothing far from the points");
 		await pick.selectOption("groups");
-		await page.waitForFunction(() => globe.drawing);
+		await page.waitForFunction(() => globe.drawings.size);
 		await page.evaluate(() => globe.jumpTo({ lon: 139.78, lat: 35.68, zoom: 10.5, pitch: 0, bearing: 0 }));
 		await page.waitForTimeout(600);
 		await page.evaluate(async () => {
@@ -922,7 +922,7 @@ try {
 		await page.waitForTimeout(2500);
 		assert.ok((await page.evaluate(() => globe.view.zoom)) > 11.4, "flies in");
 		await pick.selectOption("dots");
-		assert.ok(await page.evaluate(() => !globe.drawing && !globe.swarm));
+		assert.ok(await page.evaluate(() => !globe.drawings.size && !globe.swarm));
 		assert.ok(await red(139.85, 35.68, 13), "the dots are back");
 	});
 	// KTX2 の絵：左上が赤・右上が緑・左下が青・右下が黄（上が北）
