@@ -5,7 +5,7 @@ import type { Context, Feature, Geometry } from "./expr.ts";
 import { wrap } from "../src/wrap.ts";
 import { fromGlobeZoom } from "./geo.ts";
 import { Laid, laid } from "./ground.ts";
-import { Taken, place } from "./symbols.ts";
+import { Taken, drawIcon, place } from "./symbols.ts";
 import type { Box, Image } from "./symbols.ts";
 import { Clusters } from "./cluster.ts";
 import type { ClusterSpec } from "./cluster.ts";
@@ -14,7 +14,7 @@ import { Frames } from "./frames.ts";
 export const KINDS = ["fill", "line", "circle", "symbol", "fill-extrusion"] as const;
 /** GeoJSON の層で効く指定。他は、知らせて先へ進む */
 const READ =
-	/^(fill-(color|opacity|outline-color|pattern|antialias|sort-key)|line-(color|opacity|width|cap|join|dasharray|gradient|sort-key)|circle-(color|radius|opacity|stroke-(color|width|opacity))|fill-extrusion-(color|height|base|opacity)|(icon|text)-(opacity|size|offset|anchor|rotate|overlap|allow-overlap|ignore-placement|optional|rotation-alignment|pitch-alignment|padding)|icon-(image|text-fit)|text-(field|font|color|halo-color|halo-width|max-width|line-height|justify|transform|variable-anchor|radial-offset)|symbol-(placement|sort-key|spacing|avoid-edges|z-order)|visibility|raster-(opacity|fade-duration))$/;
+	/^(fill-(color|opacity|outline-color|pattern|antialias|sort-key)|line-(color|opacity|width|cap|join|dasharray|gradient|sort-key)|circle-(color|radius|opacity|stroke-(color|width|opacity))|fill-extrusion-(color|height|base|opacity)|(icon|text)-(opacity|size|offset|anchor|rotate|overlap|allow-overlap|ignore-placement|optional|rotation-alignment|pitch-alignment|padding)|icon-(image|text-fit|text-fit-padding)|text-(field|font|color|halo-color|halo-width|max-width|line-height|justify|transform|variable-anchor|radial-offset)|symbol-(placement|sort-key|spacing|avoid-edges|z-order)|visibility|raster-(opacity|fade-duration))$/;
 export interface Layer {
 	id: string;
 	type: (typeof KINDS)[number] | "raster";
@@ -446,9 +446,7 @@ export class Layers {
 		const { icon, text } = put;
 		if (icon) {
 			g.globalAlpha = paint("icon-opacity", 1);
-			about(icon.turn, () =>
-				g.drawImage(icon.image.source, icon.box[0], icon.box[1], icon.box[2] - icon.box[0], icon.box[3] - icon.box[1]),
-			);
+			about(icon.turn, () => drawIcon(g, icon.image, icon.box));
 			touch(icon.box, icon.turn);
 		}
 		if (text) {

@@ -72,6 +72,12 @@ export type MapImage =
 	| ImageBitmap
 	| StyleImage
 	| { width: number; height: number; data: ArrayLike<number> };
+export interface ImageOptions {
+	pixelRatio?: number;
+	/** 伸びてよい所（画素） */ stretchX?: [number, number][];
+	stretchY?: [number, number][];
+	/** 字を入れる所（画素） */ content?: [number, number, number, number];
+}
 export interface SourceSpec {
 	type: string;
 	data?: unknown;
@@ -1042,18 +1048,18 @@ export class Map {
 		delete this.base?.sources[id];
 		return this;
 	}
-	addLayer(l: Omit<Layer, "source"> & { source: string | SourceSpec }, before?: string): this {
+	addLayer(l: (Omit<Layer, "source"> & { source: string | SourceSpec }) | CustomLayer, before?: string): this {
 		const { list } = this.ready;
 		if (this.getLayer(l.id)) throw new Error(`Layer "${l.id}" already exists on this map.`);
+		if ("render" in l) {
+			this.customs ??= new Customs(this, this.globe!, this.ready.canvas, (e) => this.fail(e));
+			const at = this.customs.list.findIndex((x) => x.id === before);
+			this.customs.add(l, at < 0 ? undefined : at);
+			return this;
+		}
 		const under = this.base?.layers.findIndex((x) => x.id === before) ?? -1,
 			spec = typeof l.source === "string" ? this.base?.sources[l.source] : l.source,
 			heat = (l.type as string) === "heatmap";
-		if ((l.type as string) === "custom") {
-			this.customs ??= new Customs(this, this.globe!, this.ready.canvas, (e) => this.fail(e));
-			const at = this.customs.list.findIndex((x) => x.id === before);
-			this.customs.add(l as unknown as CustomLayer, at < 0 ? undefined : at);
-			return this;
-		}
 		// ヒートマップは、地面に敷く側が描く
 		if (heat && typeof l.source === "string" && this.specs.has(l.source))
 			this.under.sources[l.source] ??= { ...this.specs.get(l.source)!, cluster: undefined };
@@ -1176,7 +1182,8 @@ export class Map {
 		return this;
 	}
 	/** symbol の icon-image が使う絵。pixelRatio＝CSS 1 px に何画素 */
-	addImage(id: string, image: MapImage, { pixelRatio = 1 }: { pixelRatio?: number } = {}): this {
+	addImage(id: string, image: MapImage, o: ImageOptions = {}): this {
+		const { pixelRatio = 1, stretchX, stretchY, content } = o;
 		const { images } = this.ready;
 		if (images.has(id)) throw new Error(`An image named "${id}" already exists.`);
 		let source: CanvasImageSource, w: number, h: number;
@@ -1194,7 +1201,19 @@ export class Map {
 			w = image instanceof HTMLImageElement ? image.naturalWidth : image.width;
 			h = image instanceof HTMLImageElement ? image.naturalHeight : image.height;
 		}
-		images.set(id, { source, wide: w / pixelRatio, tall: h / pixelRatio });
+		const own = (l?: [number, number][]): [number, number][] => (l ?? []).map(([a, b]) => [a / pixelRatio, b / pixelRatio]);
+		images.set(id, {
+			source,
+			wide: w / pixelRatio,
+			tall: h / pixelRatio,
+			...((stretchX || stretchY || content) && {
+				stretch: {
+					x: own(stretchX),
+					y: own(stretchY),
+					content: (content ?? [0, 0, w, h]).map((v) => v / pixelRatio) as [number, number, number, number],
+				},
+			}),
+		});
 		this.globe!.repaint();
 		return this;
 	}
