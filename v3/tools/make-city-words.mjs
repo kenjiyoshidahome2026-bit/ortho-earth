@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 const at = (u) => new URL(u, import.meta.url),
 	read = (u) => JSON.parse(readFileSync(at(u), "utf8")),
 	towns = readdirSync(at("../pages/city/towns/")).map((f) => f.slice(0, -3)),
+	own = read("./city-words.json"),
 	shared = "../../packages/citytwin/i18n/lang/citytwin/";
 mkdirSync(at("../public/pages/city/"), { recursive: true });
 for (const f of readdirSync(at(shared))) {
@@ -29,5 +30,7 @@ for (const f of readdirSync(at(shared))) {
 		"Max $1 h · winter solstice 8–16 (solar time)",
 	])
 		if (words[k] === undefined && map[k]) words[k] = map[k];
+	// V3 で足した言葉
+	for (const [k, v] of Object.entries(own)) words[k] = v[f.slice(0, -5)];
 	writeFileSync(at(`../public/pages/city/${f}`), JSON.stringify(words));
 }
