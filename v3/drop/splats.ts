@@ -16,6 +16,7 @@ export interface Splats {
 	cov: Float32Array<ArrayBuffer>;
 	sh: { data: Uint32Array<ArrayBuffer>; degree: number; words: number; scale: number } | null;
 	rot: number[];
+	/** 地図の物が、これだけ手前に在っても隠れない（m） */ ahead?: number;
 }
 /** 1 つの束の上限（GPU の束ね方の既定の限り 128 MB に収まる数） */
 export const MOST = 5.5e6,

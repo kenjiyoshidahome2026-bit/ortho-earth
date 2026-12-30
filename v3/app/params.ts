@@ -30,6 +30,7 @@ export const PARAMS: readonly string[] = [
 	"points",
 	"tiles3d",
 	"i3s",
+	"surfels",
 	"t3dh",
 	"t3dstyle",
 	// メルカトルのタイルと絵

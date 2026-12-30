@@ -1638,7 +1638,7 @@ export class Gpu {
 			}
 		});
 		if (s.models.length && this.modelPipes) {
-			p.setPipeline(cut ? cut[n].model : this.modelPipes[n]);
+			p.setPipeline(cut && s.cut!.models ? cut[n].model : this.modelPipes[n]);
 			s.models.forEach(({ mesh: m }, i) => {
 				if (worn?.dyed(i)) return;
 				p.setVertexBuffer(0, m.vertices);

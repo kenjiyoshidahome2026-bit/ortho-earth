@@ -263,10 +263,11 @@ try {
 		gate(q.get("copc")!, (u) =>
 			open().then((o) => o.cloud(u.href, q.get("copcattr")?.slice(0, 200) || (u.host === location.host ? undefined : u.host), !!at)),
 		);
-	// 3D Tiles（?tiles3d=<tileset.json>）と I3S（?i3s=<SceneServer>）。&t3dh=<m>＝書いてある高さに、そのまま足す（無ければ、楕円体の高さを標高に直す）
+	// 3D Tiles（?tiles3d=<tileset.json>）と I3S（?i3s=<SceneServer>）と、EqualTiles の円盤の束（?surfels=<フォルダー>）。&t3dh=<m>＝書いてある高さに、そのまま足す（無ければ、楕円体の高さを標高に直す）
 	for (const [k, kind] of [
 		["tiles3d", "3dtiles"],
 		["i3s", "i3s"],
+		["surfels", "surfels"],
 	] as const)
 		if (q.get(k))
 			gate(q.get(k)!, (u) =>

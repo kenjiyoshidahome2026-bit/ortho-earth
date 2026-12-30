@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { buildGeoPBF, keysHead, writeShape } from "../src/geopbf.ts";
+import { surfelBundle } from "./make-surfels.mjs";
 
 const root = new URL("..", import.meta.url).pathname,
 	asked = process.argv.slice(2);
@@ -378,6 +379,48 @@ await step(
 				headers: { "access-control-allow-origin": "*" },
 			}),
 		);
+	},
+);
+// ループ橋：円盤の束は小さい作り物で、模型は本物で
+await step(
+	"kawazu",
+	"#17.5/34.79174/138.93883",
+	async (page) => {
+		const status = () => page.locator("#panel [role=status]").innerText(),
+			press = (name) => page.getByRole("button", { name, exact: true }).click(),
+			ready = (order) =>
+				page.waitForFunction((n) => relay.now?.settled && !relay.next && relay.now.tiles >= n, order, { timeout: 60000 }),
+			at = [138.93883, 34.79174];
+		await ready(1);
+		let [[r, g, b]] = await colors(page, "kawazu", [at]);
+		assert.ok(b > 150 && r < 90, `close up, the finer discs are drawn: ${[r, g, b]}`);
+		assert.match(await page.locator("#credit").innerText(), /Data|Made-up/);
+		const tree = await page.evaluate(() => relay.now.bytes);
+		await press("Trees");
+		await page.waitForFunction((n) => relay.now.bytes < n && !relay.next, tree);
+		await press("3D model");
+		await page.waitForFunction(() => globe.cut);
+		await page.waitForTimeout(2000);
+		assert.match(await status(), /measuring the point cloud/);
+		[[r, g, b]] = await colors(page, "kawazu-model", [at]);
+		assert.ok(Math.max(r, g, b) - Math.min(r, g, b) < 40 && r > 60, `the model stands in the hole: ${[r, g, b]}`);
+		await press("Points");
+		assert.equal(await page.evaluate(() => globe.cut), null, "the map is whole again");
+	},
+	async (page) => {
+		const { index, face } = await surfelBundle(138.93883, 34.79174, 14, 60);
+		await page.context().route(/equaltiles-surfels-kawazu/, (r) => {
+			if (/index\.json$/.test(r.request().url())) return r.fulfill({ json: index, headers: { "access-control-allow-origin": "*" } });
+			if (r.request().method() === "OPTIONS")
+				return r.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "range" } });
+			const [, a, z] = /bytes=(\d+)-(\d+)/.exec(r.request().headers().range).map(Number),
+				end = Math.min(z, face.length - 1);
+			return r.fulfill({
+				status: 206,
+				body: Buffer.from(face.subarray(a, end + 1)),
+				headers: { "access-control-allow-origin": "*", "content-range": `bytes ${a}-${end}/${face.length}` },
+			});
+		});
 	},
 );
 await browser.close();

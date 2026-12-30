@@ -7,6 +7,7 @@ export interface Cut {
 	/** inside＝内側だけを残す（既定）・outside＝内側を消す */ keep?: "inside" | "outside";
 	/** 切り抜く高さの幅（海抜 m）。無ければ限りなし */ low?: number;
 	high?: number;
+	/** 模型は切らない（地図を抜いた所へ模型を置く時） */ models?: boolean;
 }
 export const CUT_POINTS = 64;
 const FAR = 1e9,
@@ -16,11 +17,12 @@ const FAR = 1e9,
 export class CutShape {
 	readonly center: V3;
 	readonly keep: "inside" | "outside";
+	readonly models: boolean;
 	readonly xy: [number, number][];
 	private axes: ReturnType<typeof frameAt>;
 	private low: number;
 	private high: number;
-	constructor({ polygon, keep = "inside", low = -FAR, high = FAR }: Cut) {
+	constructor({ polygon, keep = "inside", low = -FAR, high = FAR, models = true }: Cut) {
 		const l = polygon.slice(),
 			a = l[0],
 			z = l[l.length - 1];
@@ -32,6 +34,7 @@ export class CutShape {
 		this.center = ecef(at[0], at[1]);
 		this.axes = frameAt(at[0], at[1]);
 		this.keep = keep;
+		this.models = models;
 		this.low = low;
 		this.high = high;
 		this.xy = l.map((p) => this.flat(ecef(p[0], p[1])).slice(0, 2) as [number, number]);

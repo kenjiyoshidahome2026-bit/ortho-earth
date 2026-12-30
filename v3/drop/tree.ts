@@ -4,7 +4,6 @@ import type { V3 } from "../src/math.ts";
 import type { Geoid } from "../src/geoid.ts";
 import { childIndex, expandUri, indexIn, kidOf, readSubtree, tilingOf, volumeAt } from "./implicit.ts";
 import type { Coord, Tiling } from "./implicit.ts";
-import type { Layer } from "./i3s.ts";
 import { decode } from "./tile3d.ts";
 import type { Tile3D } from "./tile3d.ts";
 import { lifted } from "./grid.ts";
@@ -14,7 +13,24 @@ import type { Props } from "./traits.ts";
 import { bulkOf, mul, ONE } from "./volume.ts";
 import type { Bulk, M4, Volume } from "./volume.ts";
 
-/** タイルの見出し。ge＝粗さ（m）・px＝I3S の替え時（直径の画素。3D Tiles は null）・add＝子と一緒に描く・has＝中身が在る・more＝この先は、頼まれてから読む */
+/** 頁の番号で枝を読む束（I3S の層・EqualTiles の円盤の束）の節。at＝経緯度と高さ */
+export interface Knot {
+	index: number;
+	at: V3;
+	r: number;
+	/** この直径（画素）より大きく見えたら、子に替える */ px: number;
+	more: boolean;
+	mesh: boolean;
+}
+export interface Source {
+	readonly name: string;
+	readonly credit: string | undefined;
+	/** 高さが、楕円体から測った物 */ readonly ellipsoidal: boolean;
+	knot(i: number): Promise<Knot>;
+	kids(i: number): Promise<number[]>;
+	/** lift＝足す高さ（m） */ mesh(i: number, lift: (lon: number, lat: number) => number): Promise<Tile3D>;
+}
+/** タイルの見出し。ge＝粗さ（m）・px＝I3S と円盤の束の替え時（直径の画素。3D Tiles は null）・add＝子と一緒に描く・has＝中身が在る・more＝この先は、頼まれてから読む */
 export interface Sheet {
 	id: number;
 	parent: number;
@@ -35,10 +51,11 @@ export interface TreeInfo {
 /** lift＝足す高さ（m）。null＝書いてある高さを見て、楕円体の高さなら標高に直す */
 export interface TreeAsk {
 	tree: string;
-	kind: "3dtiles" | "i3s";
+	kind: "3dtiles" | "i3s" | "surfels";
 	lift: number | null;
 	/** 全体を動かす行列（縦の並び） */ base?: number[];
 	/** 同じ置き場に頼む時に付ける見出し */ headers?: Record<string, string>;
+	/** 円盤の束の、樹木も描く（既定 true） */ trees?: boolean;
 	/** 格子の、描く値の名前と、値の幅 */ grid?: { variable: string | null; range: [number, number] | null };
 }
 interface Branch {
@@ -99,7 +116,7 @@ export class Tree {
 	private next = 1;
 	private geoid: Geoid | null;
 	private lift: number;
-	private layer: Layer | null;
+	private layer: Source | null;
 	/** 格子の升の数（根に書いてあれば） */ private said: Said | null = null;
 	private want: string | null = null;
 	/** 開いた tileset の JSON（場所ごと） */ private heads = new Map<string, any>();
@@ -108,7 +125,7 @@ export class Tree {
 		credit: string | null,
 		geoid: Geoid | null,
 		lift: number,
-		layer: Layer | null,
+		layer: Source | null,
 		root: (t: Tree) => Sheet[],
 	) {
 		this.geoid = geoid;
@@ -122,13 +139,19 @@ export class Tree {
 		this.info = { name, credit, bounds: r > 1e6 || Math.hypot(...c) < 6e6 ? null : [lon - w, lat - d, lon + w, lat + d] };
 	}
 	/** geoid＝格子の読み方（要る時だけ呼ぶ） */
-	static async open({ tree: url, kind, lift, grid, base, headers }: TreeAsk, geoid: () => Promise<Geoid>): Promise<Tree> {
+	static async open({ tree: url, kind, lift, grid, base, headers, trees = true }: TreeAsk, geoid: () => Promise<Geoid>): Promise<Tree> {
 		const last = (u: string): string => {
 			const l = new URL(u).pathname.split("/").filter(Boolean);
 			if (/\.json$/i.test(l.at(-1) ?? "")) l.pop();
 			return decodeURIComponent(l.at(-1) ?? new URL(u).host);
 		};
 		extra = headers ? { origin: new URL(url).origin, headers } : null;
+		if (kind === "surfels") {
+			const { Surfels } = await import("./surfels.ts"),
+				layer = await Surfels.open(url, trees),
+				k = await layer.knot(0);
+			return new Tree(layer.name, layer.credit ?? null, null, lift ?? 0, layer, (t) => [t.knot(k, 0)]);
+		}
 		if (kind === "i3s") {
 			const u = new URL(url),
 				{ search } = u;
@@ -179,7 +202,7 @@ export class Tree {
 			more: !!(b.outside || b.buds),
 		};
 	}
-	private knot(k: { index: number; at: V3; r: number; px: number; kids: number[]; mesh: boolean }, parent: number): Sheet {
+	private knot(k: Knot, parent: number): Sheet {
 		const id = this.next++,
 			bulk: Bulk = { c: ecef(...k.at), r: k.r, axes: null };
 		this.all.set(id, { m: ONE, base: "", add: false, upZ: false, bulk, contents: [], ge: 0, deep: 0, knot: k.index });
@@ -193,7 +216,7 @@ export class Tree {
 			px: k.px,
 			add: false,
 			has: k.mesh,
-			more: k.kids.length > 0,
+			more: k.more,
 		};
 	}
 	/** タイルの JSON から下を、見出しの並びに。外の tileset と subtree の手前で止まる */
@@ -239,7 +262,7 @@ export class Tree {
 	async more(id: number): Promise<Sheet[]> {
 		const b = this.all.get(id)!;
 		if (b.knot !== undefined) {
-			const { kids } = await this.layer!.knot(b.knot);
+			const kids = await this.layer!.kids(b.knot);
 			return (await Promise.all(kids.map((k) => this.layer!.knot(k)))).map((k) => this.knot(k, id));
 		}
 		if (b.outside) {

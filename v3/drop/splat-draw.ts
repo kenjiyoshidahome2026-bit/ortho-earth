@@ -8,7 +8,7 @@ import type { Globe } from "../src/globe.ts";
 import type { Splats } from "./splats.ts";
 
 const DRAW = /* wgsl */ `
-struct Uni { clip: mat4x4f, rot: mat3x3f, vp: vec2f, near: f32, scale: f32, degree: u32, words: u32 }
+struct Uni { clip: mat4x4f, rot: mat3x3f, vp: vec2f, near: f32, scale: f32, degree: u32, words: u32, ahead: f32 }
 @group(0) @binding(0) var<uniform> U: Uni;
 @group(0) @binding(1) var<storage, read> ctr: array<vec4f>;
 @group(0) @binding(2) var<storage, read> cov: array<f32>;
@@ -36,7 +36,7 @@ fn tint(i: u32, d: vec3f) -> vec3f {
 	let xx = dot(jx, S * jx) + 0.3; let xy = dot(jx, S * jy); let yy = dot(jy, S * jy) + 0.3; let mid = 0.5 * (xx + yy); let rad = length(vec2f(0.5 * (xx - yy), xy)); if (mid - rad <= 0.0) { return o; }
 	var a = select(vec2f(0.0, 1.0), vec2f(1.0, 0.0), xx >= yy); if (abs(xy) > 1e-12) { a = normalize(vec2f(xy, mid + rad - xx)); }
 	let p = vec2f(f32(v & 1u), f32(v >> 1u)) * 6.0 - 3.0; let s = min(sqrt(vec2f(mid + rad, mid - rad)), vec2f(1024.0));
-	o.pos = vec4f(ndc + (p.x * s.x * a + p.y * s.y * vec2f(-a.y, a.x)) * 2.0 / U.vp, U.near / q.w, 1.0); o.p = p; o.color = unpack4x8unorm(bitcast<u32>(ctr[i].w));
+	o.pos = vec4f(ndc + (p.x * s.x * a + p.y * s.y * vec2f(-a.y, a.x)) * 2.0 / U.vp, U.near / max(q.w - U.ahead, U.near), 1.0); o.p = p; o.color = unpack4x8unorm(bitcast<u32>(ctr[i].w));
 	if (U.degree > 0u) { let e = vec3f(dot(m[0].xyz, m[0].xyz), dot(m[1].xyz, m[1].xyz), 1.0); let t = m[0].xyz * q.x / e.x + m[1].xyz * q.y / e.y + m[3].xyz * q.w; o.color = vec4f(clamp(o.color.rgb + tint(i, normalize(U.rot * normalize(t))), vec3f(0.0), vec3f(1.0)), o.color.a); }
 	return o;
 }
@@ -68,6 +68,7 @@ export interface SplatMesh {
 	own: { ctr: GPUBuffer; order: GPUBuffer; uni: GPUBuffer; sorting: GPUBuffer };
 	rot: number[];
 	sh: [number, number, number];
+	ahead: number;
 	/** 並べた時の向きと数 */ aim: V3 | null;
 	n: number;
 	destroy(): void;
@@ -166,6 +167,7 @@ export class SplatVeil implements Veil {
 			own: { ctr, order, uni, sorting },
 			rot: s.rot,
 			sh: s.sh ? [s.sh.scale, s.sh.degree, s.sh.words] : [0, 0, 0],
+			ahead: s.ahead ?? 0,
 			aim: null,
 			n: 0,
 			destroy: () => {
@@ -215,6 +217,7 @@ export class SplatVeil implements Veil {
 			for (let k = 0; k < 3; k++) for (let c = 0; c < 3; c++) v[16 + 4 * c + k] = m.rot[3 * k + c];
 			v.set([w, h, near, m.sh[0]], 28);
 			new Uint32Array(data).set([m.sh[1], m.sh[2]], 32);
+			v[34] = m.ahead;
 			device.queue.writeBuffer(m.own.uni, 0, data);
 			const d = len(o),
 				px = (m.r * eye.focal * (w / eye.w)) / Math.sqrt(Math.max(d * d - m.r * m.r, 1e-6)),
