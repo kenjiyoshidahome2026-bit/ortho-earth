@@ -1,4 +1,4 @@
-# Ortho Earth v3
+# Ortho Earth V3
 
 EqualTiles を WebGPU だけで描く、小さな地球儀。v2（この repo の `apps/`・`packages/`）とは別のパッケージで、互いに読み込まない（検定だけは、立体の建物の書き手 `packages/tile-formats/src/mlt-mesh.ts` を借りる）。手本は `apps/unmap-equaltiles`。
 

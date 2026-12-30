@@ -15,7 +15,9 @@ const offline = {
 					.slice(dir.length + 1)
 					.replaceAll("\\", "/"),
 			)
-			.filter((f) => !/^(demo\/|sw\.js$|offline\.json$|index\.html$|_headers$)|\.map$/.test(f))
+			.filter(
+				(f) => !/^(demo\/|sw\.js$|offline\.json$|index\.html$|_headers$|share-card\.jpg$|apple-touch-icon\.png$)|\.map$/.test(f),
+			)
 			.sort();
 		const sum = createHash("sha256");
 		for (const f of [...files, "index.html"]) sum.update(f).update(readFileSync(join(dir, f)));

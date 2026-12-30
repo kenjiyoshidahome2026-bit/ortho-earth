@@ -373,7 +373,7 @@ export function buildStatus(
 		void copy(
 			copyLog,
 			[
-				`Ortho Earth v3 HUD ${new Date().toISOString()}`,
+				`Ortho Earth V3 HUD ${new Date().toISOString()}`,
 				location.href,
 				navigator.userAgent,
 				`GPU ${gpu} / ${innerWidth}x${innerHeight} @${devicePixelRatio} / tiles ${s.tiles}, drawn ${s.drawn}, scale ${s.scale}`,
