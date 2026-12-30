@@ -152,6 +152,7 @@ export interface Scene {
 	/** 最後に重ねる物 */ veil?: Veil;
 	/** 点群 */ specks: Speck[];
 	/** 力の足りない端末（影の絵を小さくする） */ small: boolean;
+	/** 力のある端末（影の絵を細かくし、縁を太陽の大きさの分だけやわらかく） */ rich: boolean;
 	/** 低スペックモード（遠くの小さい建物と木を減らす） */ lite: boolean;
 	/** 太陽の光と影の効き 0〜1（0＝影は無く、建物の光は北西から） */ shade: number;
 	/** 建物・木・鉄塔のタイルの半径（m） */ reach: number;
@@ -1250,7 +1251,7 @@ export class Gpu {
 		};
 	}
 
-	private writeFrame(eye: Eye, s: Scene, /** 影の縁をなめらかに */ fine: boolean): void {
+	private writeFrame(eye: Eye, s: Scene, /** 影の縁：0＝1 点・1＝なめらかに・2＝太陽の大きさの分だけやわらかく */ edge: number): void {
 		const { right: r, up: u, fwd: f, pos } = eye,
 			sx = (2 * eye.focal) / eye.w,
 			sy = (2 * eye.focal) / eye.h,
@@ -1324,7 +1325,7 @@ export class Gpu {
 				eye.dist,
 				spread,
 				...(w
-					? [...sunRows(w, pos), s.shade, (2 * w.near.r[0]) / this.sun.size, w.far ? (2 * w.far.r[0]) / this.sun.size : 0, +fine]
+					? [...sunRows(w, pos), s.shade, (2 * w.near.r[0]) / this.sun.size, w.far ? (2 * w.far.r[0]) / this.sun.size : 0, edge]
 					: new Array<number>(20).fill(0)),
 				...skinOf(s.bare ? null : this.theme, this.contour).slice(0, 27),
 				s.windows,
@@ -1343,7 +1344,7 @@ export class Gpu {
 			this.stale = false;
 			return;
 		}
-		const size = s.small || s.lite ? SHADOW.small : SHADOW.size;
+		const size = s.small || s.lite ? SHADOW.small : s.rich ? SHADOW.fine : SHADOW.size;
 		if (sun.map && sun.size !== size) {
 			sun.map.destroy();
 			sun.map = sun.range = null;
@@ -1491,7 +1492,7 @@ export class Gpu {
 			w: SunWindow = { x: e, y: n, z: u, near: patch, far: null, o, deep, up: u },
 			was = sun.range;
 		sun.range = w;
-		this.writeFrame(eye, { ...s, rise: 1 }, false);
+		this.writeFrame(eye, { ...s, rise: 1 }, 0);
 		sun.range = was;
 		this.place(eye, s);
 		const tex = device.createTexture({
@@ -1567,7 +1568,7 @@ export class Gpu {
 		}
 		this.load = 0;
 		this.aimSun(eye, s);
-		this.writeFrame(eye, s, n > 1);
+		this.writeFrame(eye, s, this.sun.size === SHADOW.fine ? 2 : +(n > 1));
 		if (s.cut) device.queue.writeBuffer(this.cutter, 0, s.cut.pack(eye.pos));
 		const off = this.place(eye, s);
 		const ground = s.ground.map((g) => g.mesh),

@@ -187,6 +187,8 @@ const REST_MS = 300;
 const SCALES = [1, 0.75, 0.55] as const,
 	SLOW_MS = 20,
 	FAST_MS = 7;
+/** きれいな影：街の影を描くコマが ease ms で終わる端末で始め、動かした時に tired ms を超えたら、そのページではやめる（行き来して影がちらつかない） */
+const RICH = { ease: 10, tired: 15 } as const;
 /** 低スペックモードの速さ。judge ms の間、smooth fps に届かなければ「重い場面」＝30 fps にそろえる（gap＝その間隔から、画面の更新の揺れを引いた ms）。描く量が、重いと決めた時の lighter 倍より減るか、zoom が 1 変わるか、again ms たって動かし直したら、もう 1 度見る。watch ms の間、poor fps に届かない端末は低スペックと見る */
 const PACE = {
 	judge: 600,
@@ -335,6 +337,9 @@ export class Globe {
 	private rest: ReturnType<typeof setTimeout> | 0 = 0;
 	private scale = 0;
 	private gpuMs = 10;
+	/** 街の影を描くコマの GPU の ms（ならし。測るまでは遅いと見る）・きれいな影：null＝まだ決めていない・false＝やめた */
+	private ease = 20;
+	private rich: boolean | null = null;
 	private timing = false;
 	private frames = 0;
 	private lastView = "";
@@ -1620,6 +1625,7 @@ export class Globe {
 		drawn: number;
 		/** GPU の 1 コマ（ms・ならし） */ gpuMs: number;
 		scale: number;
+		/** 影をきれいに描いているか（力のある端末） */ rich: boolean;
 		frames: number;
 		/** 黙って諦めた読み込みの数（今まで）と、最後の 1 件 */ missed: number;
 		missedLast: string;
@@ -1633,6 +1639,7 @@ export class Globe {
 			drawn: this.picked.ground.length,
 			gpuMs: +this.gpuMs.toFixed(1),
 			scale: SCALES[this.scale],
+			rich: this.rich === true && !this.small && !this.lite,
 			frames: this.frames,
 			missed: lost.count,
 			missedLast: lost.last,
@@ -2079,14 +2086,25 @@ export class Globe {
 		}
 		this.gpu.render(eye, scene, w, h, busy ? 1 : 4);
 		this.frames++;
-		if (!busy || this.timing) return;
+		const town = scene.shade > 0 && scene.buildings.length > 0 && !this.small && !this.lite;
+		if ((!busy && !(town && this.rich === null)) || this.timing) return;
 		// GPU が 1 コマを終えるまでを測る（画面の更新の間隔では、30 Hz の画面と遅い GPU を見分けられない）
 		this.timing = true;
 		const t = performance.now();
 		void this.gpu.done().then(
 			() => {
 				this.timing = false;
-				this.gpuMs += (performance.now() - t - this.gpuMs) * 0.15;
+				const ms = performance.now() - t;
+				if (town && this.rich === null) {
+					this.ease += (ms - this.ease) * 0.15;
+					if (this.ease < RICH.ease) {
+						this.rich = true;
+						this.wake();
+					}
+				}
+				if (!busy) return;
+				this.gpuMs += (ms - this.gpuMs) * 0.15;
+				if (town && this.rich && this.gpuMs > RICH.tired) this.rich = false;
 				const to = clamp(this.scale + (this.gpuMs > SLOW_MS ? 1 : this.gpuMs < FAST_MS ? -1 : 0), 0, SCALES.length - 1);
 				if (to !== this.scale) {
 					this.scale = to;
@@ -2268,6 +2286,7 @@ export class Globe {
 				windows: +(earth && this.windows_),
 				ahead: this.ahead && !spread,
 				small: this.small,
+				rich: this.rich === true,
 				lite: this.lite,
 				cut: spread ? undefined : this.cutter,
 				shade: earth && this.light_ && !spread && !this.cutter ? sunStrength(sun, eye.ground) : 0,

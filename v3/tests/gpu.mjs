@@ -354,6 +354,37 @@ try {
 			shadownoon: [{ lon: clon, lat: clat, zoom: 17.2, pitch: 50, bearing: 10 }, () => shaded("noon"), { hour: 3 }],
 			shadowpm: [{ lon: clon, lat: clat, zoom: 17.2, pitch: 50, bearing: 10 }, () => shaded("afternoon"), { hour: 5 }],
 			shadowplan: [{ lon: clon, lat: clat, zoom: 16.8, pitch: 0, bearing: 0 }, () => shaded("from above"), { hour: 5 }],
+			// 力のある端末の影：影の絵が細かくなり、影の広さは変わらない（や抜けが無い）
+			shadowrich: [
+				{ lon: clon, lat: clat, zoom: 17.2, pitch: 50, bearing: 10 },
+				async () => {
+					const r = await page.evaluate(async () => {
+						const read = async () => {
+								await window.shot(null, { labels: false });
+								return last.getContext("2d").getImageData(0, 0, last.width, last.height).data;
+							},
+							size = () => globe.gpu.sun.size;
+						globe.rich = false;
+						const plain = await read(),
+							a = size();
+						globe.rich = true;
+						const fine = await read(),
+							b = size();
+						globe.setLight(false);
+						const off = await read();
+						globe.setLight(true);
+						const dark = (px) => {
+							let n = 0;
+							for (let i = 0; i < px.length; i += 4) if (off[i] - px[i] > 25) n++;
+							return n / (px.length / 4);
+						};
+						return { a, b, plain: dark(plain), fine: dark(fine) };
+					});
+					assert.deepEqual([r.a, r.b], [2048, 4096]);
+					assert.ok(r.fine > 0.03 && Math.abs(r.fine - r.plain) < 0.02, `as much shadow as before: ${JSON.stringify(r)}`);
+				},
+				{ hour: 3 },
+			],
 			// 日の入りから夜まで：ひと続きに暗くなる（影が消えた後に、明るい時間が挟まらない）
 			sunset: [
 				{ lon: clon, lat: clat, zoom: 17.2, pitch: 50, bearing: 10 },
