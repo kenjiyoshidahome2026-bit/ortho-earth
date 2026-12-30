@@ -16,6 +16,7 @@ interface Source {
 	bounds?: number[];
 	attribution?: string;
 	encoding?: string;
+	/** WMTS の段の名（{TileMatrix} に入れる） */ matrixIds?: string[];
 	tileSize?: number;
 	data?: string | GeoJson;
 }
@@ -70,6 +71,7 @@ async function tilesOf(id: string, s: Source, base: string): Promise<Mercator> {
 		bounds: boundsOf(t.bounds),
 		credit: plain(t.attribution),
 		size: t.tileSize ?? 512,
+		ids: t.matrixIds,
 		url: t.scheme === "tms" ? url.replace("{y}", "{-y}") : url,
 	};
 }

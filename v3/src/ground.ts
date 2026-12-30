@@ -90,7 +90,7 @@ export async function buildGround(
 		words: over?.words?.((u, v) => dem.at(u, v)),
 		vertices,
 		lines: buildLines([layers.get("roads"), layers.get("lines"), layers.get("aerialways")], order, npix, dpr, vertices),
-		picture: paint(layers, order, npix, dpr),
+		picture: paint(layers, order, npix, dpr, data.plain),
 		photo: photo?.image?.transferToImageBitmap(),
 		over: over?.image ?? undefined,
 		lost: photo?.lost || over?.lost,
@@ -238,7 +238,7 @@ export const tileZoom = (order: number, dpr: number): number => Math.log2(meters
 /** 衛星の絵を見せる zoom に出る段か（傾けた時の手前の分も見込む） */
 export const hasPhoto = (order: number, dpr: number): boolean => tileZoom(order - 1, dpr) < SATELLITE.fade[1] + 0.35;
 
-function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, dpr: number): ImageBitmap {
+function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, dpr: number, plain = WATER): ImageBitmap {
 	const cv = new OffscreenCanvas(TEX, TEX),
 		g = cv.getContext("2d", { alpha: false })!;
 	const side = tileSide(order),
@@ -250,7 +250,7 @@ function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, d
 		for (const f of l.data.features) if (f.type === type && inside(f, w)) fn(f, w);
 	};
 	// 海 → 陸 → 緑 → 水（道は lines.ts。標高の色と陰影は描く時に掛ける＝段の違うタイルの間に色の境が出ない）
-	g.fillStyle = WATER;
+	g.fillStyle = plain;
 	g.fillRect(0, 0, TEX, TEX);
 	g.save();
 	g.beginPath();

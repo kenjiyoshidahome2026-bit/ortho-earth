@@ -8,8 +8,15 @@ export const MODEL_STRIDE = 36;
 export interface Model {
 	vertices: ArrayBuffer;
 	indices: Uint32Array;
-	/** 絵ごとの三角形。image＝images の番号（-1＝色だけ） */ parts: { first: number; count: number; image: number }[];
+	/** 絵ごとの三角形。image＝images の番号（-1＝色だけ） */ parts: {
+		first: number;
+		count: number;
+		image: number;
+		/** 透ける（奥の物の上に重ねる） */ thin?: boolean;
+	}[];
 	images: ImageBitmap[];
+	/** 絵を GPU に渡した後も閉じない＝同じ模型を何度も置く側が持つ */
+	keep?: boolean;
 }
 /** 原点の置き場所：経度・緯度・海抜（m）。東＝+X・上＝+Y・南＝+Z */
 export interface Spot {
@@ -377,12 +384,19 @@ export function readGltf(
 	}
 	const parts: Model["parts"] = [];
 	let n = 0;
-	for (const image of new Set(lists.map((t) => t.image))) {
-		const first = n;
+	const kinds = lists.map(({ prim, image, v }) => {
+		const { alphaMode } = J.materials?.[prim.material] ?? {};
+		let thin = false;
+		if (alphaMode === "BLEND") for (let q = 11; q < v.length && !thin; q += W) thin = v[q] < 250;
+		return image + (thin ? "+" : "");
+	});
+	for (const kind of new Set(kinds)) {
+		const first = n,
+			thin = kind.endsWith("+");
 		lists.forEach((t, i) => {
-			if (t.image === image) for (let q = 0; q < t.idx.length; q++) indices[n++] = t.idx[q] + start[i];
+			if (kinds[i] === kind) for (let q = 0; q < t.idx.length; q++) indices[n++] = t.idx[q] + start[i];
 		});
-		parts.push({ first, count: n - first, image });
+		parts.push({ first, count: n - first, image: parseInt(kind), ...(thin && { thin }) });
 	}
 	const spans = lists.map(({ prim, node, skin, bones, from, v }, i): GltfSpan => {
 		const c = v.length / W,

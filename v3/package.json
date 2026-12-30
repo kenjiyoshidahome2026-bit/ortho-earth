@@ -30,7 +30,8 @@
 		"./kit/rasters": "./kit/rasters.ts",
 		"./japan": "./japan/panel.ts",
 		"./edit": "./edit/open.ts",
-		"./maplibre": "./maplibre/index.ts"
+		"./maplibre": "./maplibre/index.ts",
+		"./cesium": "./cesium/index.ts"
 	},
 	"engines": {
 		"node": ">=22.18"
@@ -63,6 +64,8 @@
 	"dependencies": {
 		"@maplibre/maplibre-gl-style-spec": "^27.7.0",
 		"@maplibre/mlt": "^1.6.1",
+		"@ortho-earth/cesium": "^0.3.1",
+		"@ortho-earth/globe": "file:./cesium/globe",
 		"@ortho-earth/tile-formats": "^0.2.0",
 		"draco3dgltf": "^1.5.9",
 		"earcut": "^3.2.4",

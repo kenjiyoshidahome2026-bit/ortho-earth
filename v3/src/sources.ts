@@ -11,8 +11,9 @@ export interface Credit {
 	licence?: string;
 }
 export interface Sources {
-	/** 地図（earth・landuse・water・roads）。2 つ目からは「直し」＝同じタイルが在れば、持っている層を差し替える */
+	/** 地図（earth・landuse・water・roads）。2 つ目からは「直し」＝同じタイルが在れば、持っている層を差し替える。空＝地図の無い海の色の球（上に絵を重ねて使う） */
 	map: string[];
+	/** map が空の時の、球の色（既定＝海の色） */ plain?: string;
 	/** 海岸の在る所だけの、細かい陸（層 earth・tools/make-coast.mjs が作る）。無ければ地図の束の陸のまま */
 	coast?: string | null;
 	/** 標高（hpxd）。null＝平らな地球 */

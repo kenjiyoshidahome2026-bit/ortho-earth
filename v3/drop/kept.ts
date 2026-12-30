@@ -22,6 +22,11 @@ export interface Spot {
 	i: number;
 	row: number;
 }
+/** 1 つの地物に、色分けより強く効く色と、出すかどうか */
+export interface State {
+	color?: Paint;
+	show?: boolean;
+}
 interface Shape {
 	i: number;
 	center: V3;
@@ -41,6 +46,7 @@ export class Kept {
 	private scheme: Scheme = null;
 	private tint: Tint | null = null;
 	private mark: Spot | null = null;
+	private states = new Map<string, State>();
 	/** 色分けの言葉が増えたか、幅が変わった */ fresh = false;
 	get legend(): Legend {
 		const r = this.scheme && "by" in this.scheme ? this.ranges.get(this.scheme.by) : undefined;
@@ -135,6 +141,13 @@ export class Kept {
 			return s ? [this.paint(m.id, s)] : [];
 		});
 	}
+	/** 1 つの地物の色と、出すかどうか。書かなかった方は、前のまま */
+	state(at: Spot, to: State): Painted[] {
+		const key = `${at.id}/${at.i}/${at.row}`;
+		this.states.set(key, { ...this.states.get(key), ...to });
+		const s = this.all.get(at.id)?.find((s) => s.i === at.i);
+		return s ? [this.paint(at.id, s)] : [];
+	}
 	private paint(id: number, s: Shape): Painted {
 		const { tint, mark } = this,
 			made = new Map<number, Paint>(),
@@ -144,6 +157,9 @@ export class Kept {
 				let c = made.get(row);
 				if (c === undefined) {
 					c = tint ? tint(s.traits.props(row)) : null;
+					const own = this.states.size ? this.states.get(`${id}/${s.i}/${row}`) : undefined;
+					if (own?.show === false) c = false;
+					else if (own?.color) c = own.color;
 					if (row === chosen && c !== false) c = MARK;
 					made.set(row, c);
 				}
@@ -207,7 +223,7 @@ const reach = (b: ArrayBuffer): number => {
 	return Math.sqrt(r);
 };
 /** 線と三角形（裏からも当たる） */
-function through(o: V3, d: V3, v: Float32Array, a: number, b: number, c: number): number | null {
+export function through(o: V3, d: V3, v: Float32Array, a: number, b: number, c: number): number | null {
 	const A: V3 = [v[a], v[a + 1], v[a + 2]],
 		e: V3 = [v[b] - A[0], v[b + 1] - A[1], v[b + 2] - A[2]],
 		f: V3 = [v[c] - A[0], v[c + 1] - A[1], v[c + 2] - A[2]],

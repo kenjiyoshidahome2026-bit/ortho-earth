@@ -21,6 +21,7 @@ export interface Placed {
 	own: boolean;
 	plain: boolean;
 	rig?: Rig;
+	/** 頂点の列から引いてある原点（m）。own が地球の中心から測った模型なら、その座標 */ from: V3;
 }
 const LARGEST = 256e6;
 
@@ -186,10 +187,10 @@ export async function fromModel(b: Uint8Array, name: string, at: [number, number
 	const model: Model = { vertices, indices, parts, images: pics.images },
 		size = Math.max(hi[0] - lo[0], hi[1] - lo[1]),
 		rtc = (J.extensions?.CESIUM_RTC?.center ?? null) as V3 | null,
-		base = { name, model, plain: plain || pics.plain, ...(rig?.clips.length ? { rig } : {}) },
+		base = { name, model, from: origin, plain: plain || pics.plain, ...(rig?.clips.length ? { rig } : {}) },
 		far = [0, 1, 2].map((k) => origin[k] + (rtc ?? ZERO)[k]) as V3,
 		r = Math.hypot(...far);
-	if (r > 6.2e6 && r < 6.5e6) {
+	if (rtc || (r > 6.2e6 && r < 6.5e6)) {
 		// 軸は地球のまま。一番低い点を地面に
 		const [lon, lat] = toLonLat(far),
 			{ u } = frameAt(lon, lat),
@@ -202,7 +203,7 @@ export async function fromModel(b: Uint8Array, name: string, at: [number, number
 			low = Math.min(low, h);
 			wide = Math.max(wide, Math.hypot(...p));
 		}
-		return { ...base, at: [lon, lat], height: -low, turn: [0, 0, 0, 1], size: wide * 2, own: true };
+		return { ...base, from: far, at: [lon, lat], height: -low, turn: [0, 0, 0, 1], size: wide * 2, own: true };
 	}
 	const oe = J.asset?.extras?.orthoEarth,
 		a = oe?.anchor,

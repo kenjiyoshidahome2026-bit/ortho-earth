@@ -261,6 +261,10 @@ export class Data {
 		this.src = src;
 		this.color = color;
 	}
+	/** 地図の無い球の色 */
+	get plain(): string | undefined {
+		return this.src.map.length ? undefined : this.src.plain;
+	}
 	/** 地球の他の星か（地図は無く、色の絵を貼る） */
 	get bare(): boolean {
 		return this.color !== undefined;
@@ -390,7 +394,7 @@ export class Data {
 		}
 		if (this.bare) {
 			if (!dem && !this.paint) throw new Error(problems.join("; "));
-		} else if (!map[0]) throw new Error(`the map bundle cannot be read (${problems.join("; ")})`);
+		} else if (s.map.length && !map[0]) throw new Error(`the map bundle cannot be read (${problems.join("; ")})`);
 		const live = (l: (Bundle | null)[], keep: number) => (l[0] ? l.filter((b) => !!b).map((b) => new Vectors(b, keep)) : []);
 		this.map = live(map, 40);
 		this.place = place && new Vectors(place, 40);
@@ -423,7 +427,7 @@ export class Data {
 			[base, ...patches] = this.map,
 			coast = this.coast(order, npix);
 		let first = true;
-		for (const k of base.orders(order)) {
+		for (const k of base?.orders(order) ?? []) {
 			const id = up(npix, order - k),
 				t = await base.tile(k, id);
 			if (!t) continue;

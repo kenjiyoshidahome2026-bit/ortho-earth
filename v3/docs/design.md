@@ -20,6 +20,7 @@ shadow.ts  影の絵の範囲
 cut.ts     地図を多角形で切り抜く計算と、描く命令への差し込み・wrap.ts 字の折り返し
 models.ts  建物ごとの細かい形（LoD3）を選んで読み、タイルの棟と入れ替える（glb.ts＝GLB の読み方・footprint.ts＝外形の内外）
 style.ts   色と太さ               sources.ts  束の置き場・home.ts 頁と一緒に配る物の URL
+cesium/    Cesium の口（オプション）：host.ts 地図の口 / solids.ts 模型と箱 / strokes.ts 点・字・線 / tiles.ts 3D Tiles / globe/ @ortho-earth/globe の代わり
 maplibre/  MapLibre 風の口（オプション）：map.ts 地図 / base.ts 地面に敷く style / hands.ts 操作の入り切り / protocol.ts 取り寄せ / cluster.ts 点のまとめ / frames.ts 四隅で置く絵 / custom.ts WebGL の層（tilemesh.ts） / controls.ts 隅の部品 / images.ts 頁が描く絵 / layers.ts GeoJSON の層（ground.ts 地面に焼く面と線・立体 / symbols.ts 絵と字の印の置き方） / expr.ts 式 / marker.ts 目印・吹き出し・ボタン / geo.ts 経緯度と zoom の換算
 drop/      ファイルを開く（オプション）：zone.ts 落とす・選ぶ口 / worker.ts geopbf で GeoPBF にする（decode.ts＝形式ごとの読み手の入口） / pack.ts 描ける形に分ける / card.ts 押した地物の属性の札 / anno.ts・notes.ts 注釈つきの GeoPBF を読む・描く / tiles.ts メルカトルのタイルを開く口 / images.ts 位置の付いた絵をタイルに焼く / track.ts 時刻の付いた軌跡 / play.ts 軌跡を描いて時計を操る / solid.ts 模型（GLB・glTF）を読む（draco.ts 圧縮を解く） / turn.ts 向きの計算 / cloud.ts 点群を読む（worker の中。crs.ts 座標系 / octree.ts 八分木 / unzip.ts ZIP の中 / laz.ts 圧縮を解く） / swarm.ts 点群のどこを描くかを選ぶ（頁の側）
 japan/     日本のデータ（オプション）：panel.ts 選ぶ札 / data.ts 国勢調査・登記所の地図・農地・鉄道を読んで色を付ける / names.ts 施設と地形の名前

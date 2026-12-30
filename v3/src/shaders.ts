@@ -413,6 +413,8 @@ struct V { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n:
 	return vec4f(haze(mix(c, dim(c), dusk(v.p) * (1.0 - 0.5 * v.chosen)), v.p), 1.0);
 }
 `;
+/** 透ける模型：奥の物の上に、濃さの分だけ重ねる */
+export const MODEL_THIN = MODEL.replace("if (t.a < 0.5) { discard; }", "").replace("v.p), 1.0);\n}", "v.p), t.a);\n}");
 /** 型の向きと置き場所（描く時と影で同じ）。x, y＝型の x・y の向き */
 const PLANTED = /* wgsl */ `
 struct Planted { p: vec3f, x: vec3f, y: vec3f };

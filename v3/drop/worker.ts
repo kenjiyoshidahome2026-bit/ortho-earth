@@ -205,6 +205,7 @@ let turns = Promise.resolve(); // 色分けは、頼まれた順に
 async function branch(a: TwigAsk): Promise<void> {
 	if (a.twig === "free") return kept.free(a.id);
 	if (a.twig === "mark") return paint(kept.choose(a.spot));
+	if (a.twig === "state") return paint(kept.state(a.spot, a.state));
 	if (a.twig === "hit")
 		return port.postMessage({ type: "hit", seq: a.seq, ...(kept.hit(a.eye, a.dir, a.ids, a.far) ?? { spot: null, props: {} }) });
 	if (a.twig === "scheme") {

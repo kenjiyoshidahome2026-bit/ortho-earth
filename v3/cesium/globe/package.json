@@ -1,0 +1,11 @@
+{
+	"name": "@ortho-earth/globe",
+	"version": "2.99.0",
+	"private": true,
+	"description": "What @ortho-earth/cesium asks of the globe, answered by Ortho Earth V3. Only for v3/cesium.",
+	"license": "GPL-3.0-or-later",
+	"type": "module",
+	"exports": {
+		".": "./index.ts"
+	}
+}

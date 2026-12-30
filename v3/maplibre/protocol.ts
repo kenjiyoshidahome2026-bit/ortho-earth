@@ -23,9 +23,11 @@ async function bytes(data: unknown): Promise<ArrayBuffer | null> {
 	if (data instanceof ArrayBuffer) return data.byteLength ? data : null;
 	if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice().buffer;
 	if (data instanceof Blob) return data.arrayBuffer();
-	const im = data as ImageBitmap,
-		c = new OffscreenCanvas(im.width, im.height);
-	c.getContext("2d")!.drawImage(im, 0, 0);
+	const im = data as ImageBitmap | ImageData,
+		c = new OffscreenCanvas(im.width, im.height),
+		g = c.getContext("2d")!;
+	if (im instanceof ImageData) g.putImageData(im, 0, 0);
+	else g.drawImage(im, 0, 0);
 	return (await c.convertToBlob()).arrayBuffer();
 }
 /** 地図 1 つの取り寄せ口 */

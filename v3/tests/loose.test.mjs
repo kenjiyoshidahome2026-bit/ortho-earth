@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
-const LIMIT = { src: 16, app: 3, drop: 79, kit: 0, data: 23, edit: 2, japan: 2, maplibre: 2, save: 1 };
+const LIMIT = { src: 16, app: 3, drop: 79, kit: 0, data: 23, edit: 2, japan: 2, maplibre: 2, cesium: 1, save: 1 };
 const loose = /: any\b|<any>|as any\b|any\[\]|as unknown as/g;
 
 test("places without types do not grow", () => {
