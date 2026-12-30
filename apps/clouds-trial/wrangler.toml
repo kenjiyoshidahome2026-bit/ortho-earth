@@ -3,7 +3,7 @@ main = "worker.ts"
 compatibility_date = "2026-12-01"
 workers_dev = true
 [triggers]
-crons = ["* * * * *"]
+crons = ["*/6 * * * *"]
 [observability]
 enabled = true
 [vars]
@@ -13,3 +13,9 @@ EUMET = "https://view.eumetsat.int/"
 [[r2_buckets]]
 binding = "OUT"
 bucket_name = "clouds-trial"
+[[durable_objects.bindings]]
+name = "JOB"
+class_name = "CloudJob"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CloudJob"]
