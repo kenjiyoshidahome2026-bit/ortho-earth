@@ -755,6 +755,89 @@ await step(
 		});
 	},
 );
+// 国勢調査：町丁目・避難場所・区域の絵は外に在るので、小さい作り物で答える
+await step(
+	"census",
+	"",
+	async (page) => {
+		const panel = page.locator("#panel"),
+			button = (name) => page.getByRole("button", { name, exact: true });
+		assert.match(await panel.innerText(), /126,146,099/, "the population of Japan");
+		await button("人口").click();
+		await button("都道府県").click();
+		const [tokyo, tottori] = await colors(page, "census", [
+			[139.3, 35.7],
+			[133.85, 35.42],
+		]);
+		assert.ok(tokyo[2] - tokyo[0] > 30 && tokyo[0] < tottori[0] - 60, `more people, darker: ${tokyo} / ${tottori}`);
+		await page.locator(".cs-drill-chip", { hasText: "神奈川" }).click();
+		await page.locator(".cs-drill-chip", { hasText: "横浜市" }).click();
+		await page.locator(".cs-drill-chip", { hasText: "港北区" }).click();
+		assert.ok(await page.evaluate(() => ready()), "its towns are read");
+		assert.match(page.url(), /area=14109/);
+		assert.match(await panel.innerText(), /358,530/);
+		await page.waitForFunction(() => /A ward/.test(document.querySelector("#panel").innerText));
+		await button("避難場所").click();
+		await page.waitForFunction(() => /避難場所 1 か所/.test(document.querySelector("#panel").innerText));
+		await button("洪水（想定最大）").click();
+		assert.equal(await button("洪水（想定最大）").getAttribute("aria-pressed"), "true");
+		await page.evaluate(() => globe.jumpTo({ lon: 139.633, lat: 35.515, zoom: 13 }));
+		const [wet] = await colors(page, "census-ward", [[139.628, 35.51]]);
+		assert.ok(wet[0] > wet[1] + 40, `the flood zone is painted: ${wet}`);
+		assert.match(await hover(page, [139.633, 35.515]), /A school[\s\S]*対応：洪水・土砂災害/);
+		assert.match(await hover(page, [139.628, 35.51]), /One[\s\S]*1,234/);
+		await page.locator(".cs-crumb", { hasText: "全国" }).click();
+		assert.equal(await button("洪水（想定最大）").count(), 0, "the layers of the ward are gone");
+		assert.ok(await page.evaluate(() => !globe.mercator));
+	},
+	async (page) => {
+		const town = {
+				type: "Feature",
+				properties: { KEY_CODE: "14109001001", S_NAME: "One", JINKO: 1234, SETAI: 600, AREA: 1e6 },
+				geometry: {
+					type: "Polygon",
+					coordinates: [
+						[
+							[139.62, 35.5],
+							[139.65, 35.5],
+							[139.65, 35.53],
+							[139.62, 35.53],
+							[139.62, 35.5],
+						],
+					],
+				},
+			},
+			tile = await page.evaluate(() => {
+				const c = document.createElement("canvas");
+				c.width = c.height = 256;
+				const g = c.getContext("2d");
+				g.fillStyle = "#ff3030";
+				g.fillRect(0, 0, 256, 256);
+				return c.toDataURL().split(",")[1];
+			});
+		await page.route("https://api.ortho-earth.com/bucket/**", (r) => {
+			const u = r.request().url();
+			return r.fulfill(
+				/estat\/2020/.test(u)
+					? { body: JSON.stringify(town) + "\n" }
+					: /hinan\/14/.test(u)
+						? {
+								json: [
+									[139.633, 35.515, "A school", "1 Street", 3],
+									[139.5, 35.2, "Another town", "", 1],
+								],
+							}
+						: { json: {} },
+			);
+		});
+		await page.route("https://disaportaldata.gsi.go.jp/**", (r) =>
+			r.fulfill({ contentType: "image/png", headers: { "access-control-allow-origin": "*" }, body: Buffer.from(tile, "base64") }),
+		);
+		await page.route(/wikipedia\.org/, (r) =>
+			r.fulfill({ json: { extract: "A ward." }, headers: { "access-control-allow-origin": "*" } }),
+		);
+	},
+);
 // 花火：粒は、建物の屋根の下では見えず、上では見える
 await step("fireworks", "#17/35.681/139.767", async (page) => {
 	await page.waitForFunction(() => show.busy);
