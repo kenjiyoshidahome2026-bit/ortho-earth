@@ -268,3 +268,15 @@ test("編集が作った物：長い辺は大円に沿い、日付変更線の�
 	assert.ok(nearest([file], 180, 42, 10, undefined, undefined, true), "tapped inside the bulge");
 	assert.equal(pack(file, "a", undefined, {}, undefined, true).drawn, true);
 });
+test("編集が渡す切らない形でも、日付変更線をまたぐギザギザの面の頂点が欠けない（geopbf 2.3.0 から）", async () => {
+	const wrap = (x) => (x > 180 ? x - 360 : x);
+	for (let k = 0; k < 60; k++) {
+		const n = 4 + (k % 6),
+			ring = Array.from({ length: n }, (_, i) => {
+				const a = k + (i / n) * 2 * Math.PI,
+					r = 5 + ((k * 7 + i * 11) % 15);
+				return [wrap(180 + r * Math.cos(a)), r * Math.sin(a)];
+			});
+		assert.equal((await uncut("Polygon", [[...ring, ring[0]]])).parts[0].length, 2 * n, `ring ${k}`);
+	}
+});
