@@ -6,7 +6,7 @@ import { inJapan, signsOf } from "../src/signs.ts";
 import { ROADS } from "../src/style.ts";
 
 test("URL の c= と l=", () => {
-	assert.deepEqual([themeOf("dark"), themeOf("gsi"), themeOf("toString"), themeOf(null)], ["dark", "topo", null, null]);
+	assert.deepEqual([themeOf("dark"), themeOf("gsi"), themeOf("toString"), themeOf(null)], ["dark", null, null, null]);
 	assert.equal(layersToText(SHOWN), null);
 	const s = parseLayers("place,terrain");
 	assert.deepEqual(

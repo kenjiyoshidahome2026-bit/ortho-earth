@@ -136,19 +136,16 @@ export function buildSettings(
 				return b;
 			}),
 		);
-	// 配色と、表示の入り切り。色の見本は、陸・水・道の 3 色
+	// 配色と、表示の入り切り
 	const theme = (
 			[
-				["Standard", null, "#f2efe8", "#b2cad9", "#e0a66f"],
-				["Blank map", "mono", "#f6f6f4", "#e2e6ea", "#b4b4b1"],
-				["Dark", "dark", "#191d24", "#2b6d80", "#3f6fd8"],
-				["Topographic", "topo", "#fefeff", "#bed2ff", "#3d9738"],
-				["Sepia", "sepia", "#f0e6d3", "#b9c8c1", "#5f82a0"],
-			] as [string, ThemeName | null, string, string, string][]
-		).map(([name, id, a, b, c]) => {
-			const dot = make("i", { ariaHidden: "true" });
-			dot.style.background = `linear-gradient(90deg, ${a} 40%, ${c} 40% 60%, ${b} 60%)`;
-			const el = make("button", { type: "button" }, dot, t(name));
+				["Standard", null],
+				["Blank map", "mono"],
+				["Dark", "dark"],
+				["Sepia", "sepia"],
+			] as [string, ThemeName | null][]
+		).map(([name, id]) => {
+			const el = make("button", { type: "button", textContent: t(name) });
 			el.onclick = () => globe.setTheme(id);
 			return { id, el };
 		}),

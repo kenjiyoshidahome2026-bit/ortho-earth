@@ -33,7 +33,7 @@ export interface Theme {
 	};
 	/** 道の縁 */ edge: { major_road: string; highway: string };
 }
-export type ThemeName = "mono" | "dark" | "topo" | "sepia";
+export type ThemeName = "mono" | "dark" | "sepia";
 export const THEMES: Record<ThemeName, Theme> = {
 	mono: {
 		land: "#f6f6f4",
@@ -86,31 +86,6 @@ export const THEMES: Record<ThemeName, Theme> = {
 		},
 		edge: { major_road: "#40365e", highway: "#2a4583" },
 	},
-	topo: {
-		land: "#fefeff",
-		water: "#bed2ff",
-		green: "#e8f3df",
-		building: "#ffe6be",
-		ink: "#444444",
-		halo: "rgba(255,255,255,.92)",
-		river: "#0086b8",
-		contour: "#c8a03c",
-		shade: 0.8,
-		night: 1,
-		sky: "#ffffff",
-		tree: "#ffffff",
-		line: {
-			ne_river: "#4fc0ea",
-			border: "#440080",
-			path: "#cfcfcf",
-			minor_road: "#b8b8b8",
-			rail: "#6f6f6f",
-			major_road: "#e69212",
-			highway: "#3d9738",
-			aerialway: "#6f6f6f",
-		},
-		edge: { major_road: "#b87410", highway: "#2c7028" },
-	},
 	sepia: {
 		land: "#f0e6d3",
 		water: "#d6ddd7",
@@ -138,9 +113,9 @@ export const THEMES: Record<ThemeName, Theme> = {
 		edge: { major_road: "#768ca2", highway: "#476880" },
 	},
 };
-/** v2 の古い名前も読む */
+/** 知らない名前（v2 の gsi も）は、標準 */
 export const themeOf = (name: string | null | undefined): ThemeName | null =>
-	name === "gsi" ? "topo" : name && Object.hasOwn(THEMES, name) ? (name as ThemeName) : null;
+	name && Object.hasOwn(THEMES, name) ? (name as ThemeName) : null;
 
 /** 表示の入り切り：地名（と国境・川の名前）・道路・鉄道・等高線・道路番号の標識・施設の名前・地形の名前（後の 2 つは、頁が setNames で足す字） */
 export const LAYERS = ["place", "road", "rail", "contour", "shield", "facility", "landform"] as const;

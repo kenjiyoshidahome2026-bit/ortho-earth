@@ -171,7 +171,7 @@ const WORDS = {
 	he: ["לחיצה ימנית", "לחיצה ארוכה", "תפריט"],
 };
 // 設定の、配色と表示の入り切り。v2 に訳の無い 3 つ
-const LOOK = ["Color themes", "Layers & themes", "Blank map", "Dark", "Topographic", "Sepia", "Places", "Roads", "Rail"],
+const LOOK = ["Color themes", "Layers & themes", "Blank map", "Dark", "Sepia", "Places", "Roads", "Rail"],
 	MORE = {
 		ja: ["標準", "等高線", "道路番号"],
 		zh: ["标准", "等高线", "道路编号"],

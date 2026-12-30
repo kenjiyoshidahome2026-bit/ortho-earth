@@ -928,23 +928,15 @@ body:has(.kit-side) #brand {
 	padding: 6px 0;
 }
 #settings .chips button {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
+	flex: 1 1 auto;
 	min-height: 32px;
-	padding: 0 10px;
+	padding: 0 8px;
 	font-weight: 500;
 }
 #settings .chips button[aria-pressed="true"] {
 	border-color: var(--ink);
 	background: var(--ink);
 	color: #0c1120;
-}
-.chips i {
-	width: 18px;
-	height: 14px;
-	border: 1px solid var(--border);
-	border-radius: 4px;
 }
 /* 時刻で動くファイルの時計（drop/play.ts） */
 .player {

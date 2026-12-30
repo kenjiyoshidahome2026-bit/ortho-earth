@@ -41,7 +41,6 @@ const INKS: Record<ThemeName | "standard", Record<Group, string>> = {
 	standard: { facility: "#6a3d9a", landform: "#754c24" },
 	mono: { facility: "#6a3d9a", landform: "#754c24" },
 	dark: { facility: "#b58ce0", landform: "#c7a173" },
-	topo: { facility: "#601986", landform: "#754c24" },
 	sepia: { facility: "#7a596b", landform: "#735433" },
 };
 interface Name {

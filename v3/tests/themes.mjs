@@ -112,8 +112,8 @@ await step("layers", async (page) => {
 	await save(page, "contour", fuji);
 	await save(page, "contour-top", { ...fuji, pitch: 0, bearing: 0, zoom: 12.5 });
 	await save(page, "contour-far", { ...fuji, pitch: 0, bearing: 0, zoom: 9 });
-	await page.evaluate(() => globe.setTheme("topo"));
-	await save(page, "contour-topo", { ...fuji, pitch: 0, zoom: 11.5 });
+	await page.evaluate(() => globe.setTheme("sepia"));
+	await save(page, "contour-sepia", { ...fuji, pitch: 0, zoom: 11.5 });
 });
 // 夜の窓明かり：URL → 設定のスイッチ → URL。にじみは窓と一緒に入り、低スペックモードと昼光の切で外れる
 await step("windows", async (page) => {
@@ -197,6 +197,8 @@ await step("page", async (page) => {
 			];
 		});
 	assert.deepEqual(await lines(), [2, true]);
+	const rows = () => page.evaluate(() => new Set([...document.querySelectorAll("#options .chips button")].map((b) => b.offsetTop)).size);
+	assert.equal(await rows(), 1, "the color themes sit in one line");
 	// 時間帯を替えても時刻は動かず、読み方だけが変わる。日付と棒は、選んだ時間帯で読む
 	assert.equal(await page.getByRole("switch", { name: "今の雲", exact: true }).count(), 1);
 	await page.evaluate(() => globe.setTime(Date.UTC(2026, 11, 30, 20, 42)));
@@ -217,6 +219,7 @@ await step("page", async (page) => {
 	assert.deepEqual(await read(), ["2026-12-30", "22:00"]);
 	await page.setViewportSize({ width: 390, height: 844 });
 	assert.deepEqual(await lines(), [1, true]);
+	assert.equal(await rows(), 1);
 	await page.screenshot({ path: new URL("theme-settings-phone.png", out).pathname });
 	await page.setViewportSize({ width: 960, height: 640 });
 	await b(/^標準$/).click();
