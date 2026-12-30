@@ -18,7 +18,7 @@ import { idsOf, parseIds, stack } from "../kit/rasters.ts";
 import { buildCard } from "../drop/card.ts";
 import { remote } from "../drop/remote.ts";
 import type { Openers } from "../drop/zone.ts";
-import { strangers } from "./params.ts";
+import { benchSeconds, strangers } from "./params.ts";
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!,
 	q = new URLSearchParams(location.search),
@@ -400,7 +400,7 @@ try {
 		void shown
 			.then(() => globe.ready())
 			.then(() => import("./bench.ts"))
-			.then((k) => k.bench(globe, $("bench"), Math.min(60, Math.max(2, Number(q.get("bench")) || 6)), lang))
+			.then((k) => k.bench(globe, $("bench"), benchSeconds(q.get("bench")), lang))
 			.catch((e: Error) => say(e.message));
 } catch (e) {
 	console.error(e);

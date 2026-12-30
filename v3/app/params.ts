@@ -65,3 +65,9 @@ export const PARAMS: readonly string[] = [
 ];
 /** この頁が知らない引数の名前（綴りの間違いに気付けるように、コンソールへ知らせる） */
 export const strangers = (q: URLSearchParams): string[] => [...new Set(q.keys())].filter((k) => !PARAMS.includes(k));
+
+/** ?bench= の、1 場面の秒数：1（ただ点けただけ）と数でない物は 6 秒。数は 2〜60 秒に収める */
+export const benchSeconds = (v: string | null): number => {
+	const n = Number(v);
+	return !Number.isFinite(n) || n <= 1 ? 6 : Math.min(60, Math.max(2, n));
+};

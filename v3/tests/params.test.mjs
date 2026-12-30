@@ -35,3 +35,8 @@ test("URL の引数：頁の問い合わせ（q）から読む名前は、どれ
 });
 test("URL の引数：知らない名前だけを返す", () =>
 	assert.deepEqual(strangers(new URLSearchParams("light=0&ligth=0&x=1&x=2&dem=a")), ["ligth", "x"]));
+
+test("?bench=1 means six seconds a scene, a number means that many", async () => {
+	const { benchSeconds } = await import("../app/params.ts");
+	assert.deepEqual(["1", "", null, "x", "0", "2", "10", "999"].map(benchSeconds), [6, 6, 6, 6, 6, 2, 10, 60]);
+});
