@@ -214,7 +214,6 @@ try {
 			$("options"),
 			$("help"),
 			globe,
-			recent,
 			hud,
 			kit,
 			!!sources.satellite,

@@ -1443,7 +1443,7 @@ try {
 		assert.ok(await page.locator("#search").isHidden());
 		await page.click("#find");
 		await box.fill("zzzz");
-		await page.locator("#hits .say").waitFor();
+		await page.locator("#hits .say", { hasText: "見つかりませんでした" }).waitFor();
 		assert.deepEqual(await titles(), []);
 		await box.fill("<img src=x>");
 		await page.waitForTimeout(500);
