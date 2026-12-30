@@ -38,6 +38,11 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
 			Math.abs(a.pitch - b.pitch) +
 			Math.abs(a.bearing - b.bearing) <
 		1e-9;
+export interface Place {
+	/** 上演する箱（既定は画面の全体）。中の position: fixed の物が、この箱に収まる事（transform か contain を付ける） */ host?: HTMLElement;
+	/** 試し見：この行から、幕も題の札も無しで始め、終わりで止まる */ from?: number;
+	/** 何行目の何秒かが変わった */ told?(step: number, s: number): void;
+}
 export class Stage {
 	readonly name: string;
 	private script: Script;
@@ -63,7 +68,9 @@ export class Stage {
 	private paper = make("div", { className: "paper", hidden: true });
 	private melt: HTMLElement | null = null;
 	private t: (s: string) => string;
-	constructor(globe: Globe, script: Script, name: string, lang: string, /** × を押した */ closed: () => void) {
+	private place: Place;
+	constructor(globe: Globe, script: Script, name: string, lang: string, /** × を押した */ closed: () => void, place: Place = {}) {
+		this.place = place;
 		this.globe = globe;
 		this.script = script;
 		this.name = name;
@@ -82,12 +89,12 @@ export class Stage {
 			windows: globe.windows,
 			flat: globe.flat,
 		};
-		this.reel = reel(script, innerWidth, innerHeight);
+		this.reel = this.cutting();
 		this.slide.ariaLabel = t("Time");
 		this.cover.style.opacity = "0";
 		const credit = make("small", { textContent: say(script.credit, lang) });
 		this.words.append(credit);
-		document.body.append(this.cover, this.words, this.paper, this.bar);
+		(place.host ?? document.body).append(this.cover, this.words, this.paper, this.bar);
 		document.body.classList.add("staged");
 		this.bar.replaceChildren(
 			button("‹", "Previous", () => this.jump(-1)),
@@ -119,23 +126,33 @@ export class Stage {
 	}
 	private resize = (): void => {
 		const i = this.s / this.reel.secs;
-		this.reel = reel(this.script, innerWidth, innerHeight);
+		this.reel = this.cutting();
 		this.s = i * this.reel.secs;
 	};
+	private cutting(): Reel {
+		const { host } = this.place;
+		return reel(this.script, host?.clientWidth ?? innerWidth, host?.clientHeight ?? innerHeight);
+	}
 	private get still(): boolean {
 		return matchMedia("(prefers-reduced-motion: reduce)").matches;
 	}
 	/** 幕を下ろし、最初の場面が届くのを待ってから始める */
 	private async open(): Promise<void> {
 		const { globe, script } = this;
+		const { from } = this.place;
 		this.busy = true;
-		this.cover.style.opacity = "1";
+		if (from === undefined) this.cover.style.opacity = "1";
 		if (globe.flat) await globe.setFlat(false);
 		if (this.gone) return;
 		if (script.light !== null) globe.setLight(script.light);
 		if (script.windows) globe.setWindows(true);
-		globe.jumpTo(this.reel.at(0).view, "earth");
+		if (from !== undefined) this.s = this.reel.marks[clamp(from, 0, this.reel.marks.length - 1)].from;
+		globe.jumpTo(this.reel.at(this.s).view, "earth");
 		this.show();
+		if (from !== undefined) {
+			this.busy = false;
+			return this.run();
+		}
 		const end = performance.now() + (script.wait ? WAIT_LONG : WAIT);
 		let off = (): void => {};
 		await Promise.race([
@@ -259,6 +276,7 @@ export class Stage {
 	/** 最後まで来た：幕を下ろし、始める前の画面へ帰る（V2 と同じ）。棒は残り、もう一度見られる */
 	private async finish(): Promise<void> {
 		this.pause();
+		if (this.place.from !== undefined) return;
 		this.busy = true;
 		await this.lift(true);
 		if (this.gone) return;
@@ -363,6 +381,7 @@ export class Stage {
 		if (this.on || document.activeElement !== this.slide) this.slide.value = String((this.s / Math.max(1e-6, this.reel.secs)) * 1000);
 		const said = captionOf(steps[Math.max(0, this.step)], this.lang);
 		this.slide.ariaValueText = said;
+		this.place.told?.(Math.max(0, this.step), this.s);
 		this.count.textContent = `${Math.max(0, this.step) + 1}/${steps.length}`;
 	}
 	private desk: HTMLElement | null = null;

@@ -13,10 +13,11 @@ export interface Title {
 }
 export type How = "cut" | "fly" | "glide" | "path" | "fade" | "dissolve";
 export interface Step {
+	/** 台本の scenes の何番目か */ row?: number;
 	/** 着く所。null＝動かない（紙の札だけの行） */ to: View | null;
 	how: How;
 	/** かける秒（無ければ自動）。path は、着くまでの点とその区間の秒 */ travel?: number;
-	path?: { to: View; travel?: number }[];
+	path?: { to: View; travel?: number; row?: number }[];
 	/** 先にここへ飛び、1 秒見せてから to へ切り替える */ pre?: View;
 	hold?: number;
 	words: Record<string, string>;
@@ -79,15 +80,15 @@ export const isScript = (o: unknown): boolean => (o as { type?: unknown } | null
 /** 台本の JSON を読む。視点の書いていない行と、出発点か着点の無い通過点（via）は捨てる。1 行も無ければ null */
 export function readScript(o: Record<string, unknown>): Script | null {
 	const steps: Step[] = [];
-	let via: { to: View; travel?: number }[] = [];
-	for (const r of (Array.isArray(o.scenes) ? o.scenes : []) as (Record<string, unknown> | null)[]) {
+	let via: NonNullable<Step["path"]> = [];
+	for (const [row, r] of ((Array.isArray(o.scenes) ? o.scenes : []) as (Record<string, unknown> | null)[]).entries()) {
 		if (!r || typeof r !== "object") continue;
 		const key = (["view", "glide", "fade"] as const).find((k) => r[k]),
 			to = key ? view(r[key]) : null,
 			slide = typeof r.slide === "string" && r.slide ? r.slide : undefined;
 		if (!key && r.via !== undefined) {
 			const p = view(r.via);
-			if (p && steps.some((s) => s.to)) via.push({ to: p, travel: secs(r.travel) });
+			if (p && steps.some((s) => s.to)) via.push({ to: p, travel: secs(r.travel), row });
 			continue;
 		}
 		if (!to && !slide) continue;
@@ -108,6 +109,7 @@ export function readScript(o: Record<string, unknown>): Script | null {
 							? "glide"
 							: "fly";
 		steps.push({
+			row,
 			to,
 			how,
 			travel,
@@ -173,7 +175,7 @@ export function clockOf(v: string | undefined, date: string | undefined, offset:
 
 const ease = (t: number): number => smoothstep(0, 1, t),
 	mix = (a: number, b: number, t: number): number => a + (b - a) * t;
-type Way = { secs: number; at(t: number): View };
+type Way = { secs: number; at(t: number): View; /** 途中の点に着く秒 */ knots?: number[] };
 /** 滑る：場所とズーム → 向き → 傾き の順に動く。近い所どうしのための道（V2 と同じ） */
 function glide(a: View, b: View, width: number): Way {
 	const dx = wrapLon(b.lon - a.lon),
@@ -221,8 +223,11 @@ export function along(from: View, list: { to: View; travel?: number }[], width: 
 		each = each.map((s) => s * k);
 	}
 	const all = each.reduce((a, b) => a + b, 0);
+	let sum = 0;
 	return {
 		secs: all,
+		// ease（smoothstep）の逆
+		knots: each.slice(0, -1).map((s) => all * (0.5 - Math.sin(Math.asin(1 - (2 * (sum += s)) / all) / 3))),
 		at: (t) => {
 			let u = ease(t / all) * all,
 				i = 0;
@@ -264,7 +269,13 @@ export interface Shot {
 }
 export interface Reel {
 	secs: number;
-	/** 行ごとの、始まり・着く時・終わり */ marks: { from: number; land: number; to: number; view: View }[];
+	/** 行ごとの、始まり・着く時・終わり */ marks: {
+		from: number;
+		land: number;
+		to: number;
+		view: View;
+		/** 途中の点に着く時 */ knots: number[];
+	}[];
 	at(s: number): Shot;
 }
 /** 切り替えの間（秒） */
@@ -295,9 +306,11 @@ export function reel(s: Script, width: number, height: number): Reel {
 			from = at,
 			to = q.to ? set(q.to) : at;
 		let secs = 0,
+			knots: number[] = [],
 			way: (typeof marks)[number]["way"] = null;
 		const show = (w: Way): void => {
 			secs = w.secs;
+			knots = (q.how === "path" && w.knots) || [];
 			way = (t) => ({ view: w.at(t), cover: 0 });
 		};
 		if (q.how === "path")
@@ -334,6 +347,7 @@ export function reel(s: Script, width: number, height: number): Reel {
 			land,
 			to: land + stay,
 			view: to,
+			knots: knots.map((k) => now + k),
 			step: q,
 			way,
 			clock: [clock ?? next, next],

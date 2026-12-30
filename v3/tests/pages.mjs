@@ -440,6 +440,63 @@ await step(
 	"&data=https://quakes.test/a.pbf",
 );
 // 世界の国：探す・並べる・大きな旗・地球儀で指す。台帳と旗は作り物
+// シーンの編集：撮る・通過点・直す・やり直す・秒の線・試し見・貼る
+await step("scene", "#12/35.68/139.75/40t/20r", async (page) => {
+	const doc = () => page.evaluate(() => scene.doc()),
+		button = (name) => page.getByRole("button", { name, exact: true }),
+		look = (lon) => page.evaluate((lon) => globe.jumpTo({ ...globe.view, lon }, "earth"), lon);
+	await button("📷 Shoot").click();
+	await look(139.78);
+	await button("◇ Waypoint").click();
+	await look(139.8);
+	await button("📷 Shoot").click();
+	assert.deepEqual(
+		(await doc()).scenes.map((r) => Object.keys(r).at(-1)),
+		["view", "via", "view"],
+	);
+	// 通過点は字幕を持たない
+	await page.getByPlaceholder("Caption").nth(1).fill("The end");
+	assert.equal((await doc()).scenes[2].title, "The end");
+	await page.keyboard.press("Tab");
+	await button("↶ Undo").click();
+	assert.equal((await doc()).scenes[2].title, "");
+	await button("↷ Redo").click();
+	assert.equal((await doc()).scenes[2].title, "The end");
+	// つまみを右へ引くと、その行の止まる秒が延びる
+	const grip = page.locator(".track b.hold").first(),
+		b = await grip.boundingBox();
+	await page.mouse.move(b.x + 4, b.y + 8);
+	await page.mouse.down();
+	await page.mouse.move(b.x + 80, b.y + 8, { steps: 4 });
+	await page.mouse.up();
+	assert.ok((await doc()).scenes[0].hold > 3.4, "the hold grew");
+	// 秒の線の終わりを押す＝最後の構図
+	const t = await page.locator(".track").boundingBox();
+	await page.mouse.click(t.x + t.width - 2, t.y + 3);
+	assert.ok(Math.abs((await page.evaluate(() => globe.view.lon)) - 139.8) < 0.001);
+	// 試し見：枠の中で始まり、■ で終わる
+	await page
+		.locator("#rows li")
+		.last()
+		.click({ position: { x: 5, y: 5 } });
+	await button("▶ From here").click();
+	await page.waitForFunction(() => /The end/.test(document.getElementById("frame").innerText));
+	await page.locator("#rows li.live").first().waitFor();
+	await button("■ Stop").click();
+	assert.equal(await page.locator("#rows li.live").count(), 0);
+	// 共有の URL を貼ると、行が増える
+	await page.evaluate(() => {
+		const d = new DataTransfer();
+		d.setData("text", "https://example.com/v3/#9/35.4/138.7/30t #9/34.7/135.5");
+		document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true }));
+	});
+	assert.equal((await doc()).scenes.length, 5);
+	// 下書きが残る
+	await page.waitForFunction(() => JSON.parse(localStorage.getItem("v3.scene"))?.scenes.length === 5);
+	// 雛形
+	await page.locator("select", { hasText: "Templates…" }).selectOption({ index: 1 });
+	assert.ok(await page.evaluate(() => scene.plan().reel.secs > 10));
+});
 await step(
 	"world",
 	"",
