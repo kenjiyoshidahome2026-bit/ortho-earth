@@ -79,6 +79,7 @@
 - 読める中身：b3dm・i3dm（5,000 個まで）・pnts（Draco も）・cmpt・GLB・glTF（点・Draco・meshopt・別のファイルの絵も）、外の tileset、複数の中身、implicit tiling（1.1 と 1.0 の拡張）。I3S は 1.6 からの 3D オブジェクトと統合メッシュで、経緯度の物。形は縮めていない方を読む。
 - 高さ：どちらも、書いてある高さが楕円体からの物なら EGM96（`drop/egm96.bin`）で標高に直す（v2 の URL の口は直さない）。`&t3dh=<m>` を付けると v2 と同じく、直さずにその分を足す。
 - 絵を貼った、向き（法線）の無い面は、どこも同じ明るさで描く。
+- `?surfels=<束のフォルダー>` は、EqualTiles の kind `surfels`（点群から作った円盤・`drop/surfels.ts`）。木の選び方は I3S と同じで、描くのは Gaussian splat と同じ。円盤も地面を持っているので、地図の地面が 12 m 手前に在っても隠れない（v2 は、山の向こうの物も隠さない）。
 - 地図の建物は消えない（v2 と同じ）。v2 に在って、まだ無い物：建物ごとの接地（`&i3sground=terrain`）、絵に書いた地物の番号（写真測量の分類）、implicit の subtree に書いた値。
 - 属性（`drop/traits.ts`）：batch table（階層つきも）と `EXT_mesh_features`・`EXT_structural_metadata`、tileset・組・タイル・中身の metadata を読む。押した地物が青くなり、属性の札が出る。当たりは worker が、属性の在る中身の頂点の控え（`drop/kept.ts`。GPU に置く分とほぼ同じメモリ）で調べる。点群の点は押せない。I3S の属性は読まない（v2 と同じ）。
 - 色分け：設定の「ファイル」の「色分け」で属性を選ぶ。数は小さい順に紫から黄（幅は読んだ分から決まる）、字は 10 色。`&t3dstyle=<style.json の URL>` で Cesium の 3D Tiles Styling（`color`・`show`・`defines`）も使える（`drop/tint.ts`）。正規表現・`vec`・`pointSize` は読まず、半透明は不透明で描く。出さない地物は 1 点に潰すので、影も落とさない。
@@ -274,6 +275,15 @@ V2 の頁（`apps/`）を V3 へ移した物。`<名前>.html` を `v3/` の直�
 | `/v3/clock` | `/globe/clock` | 世界時計。乗せた所の時刻・国の時間帯の一覧・夏時間・夜の側。時間帯と国の形は `node tools/make-clock.mjs` が作る（v2 は毎回 2.8 MB を外から読んでいたのが、約 0.5 MB） |
 | `/v3/parks` | `/japan/parks`・`/globe/parks` | 国立公園。日本 35 とアメリカ合衆国 63 を 1 つの頁に（`?in=jp\|us`・`?p=<id>`）。写真の一覧・検索・並べ替え・公園の札・Wikipedia。地種区分（10 MB）と他の NPS ユニットは、押した時だけ読む。区域と台帳は v2 と同じ ortho-data から。言葉は `node tools/make-parks.mjs` |
 | `/v3/terrain` | `/globe/physical`・`/japan/terrain` | 地形。世界 約 1,000 件と日本 約 1,500 件を 1 つの頁に（`?in=world\|jp`・`?q=<Wikidata の番号>`）。山脈と海溝の帯・川・湖・海流の矢印・プレート境界・気候区分・順位・高さや長さを比べる図。台帳と形は v2 と同じ ortho-data から。言葉と気候区分の名前は `node tools/make-terrain.mjs` |
+| `/v3/onsen` | `/japan/onsen` | 日本の温泉。温泉 約 5,200 件と温泉郷 100 件を泉質の色で、有名な物ほど遠くから。温泉の札・一覧（温度・pH・湯量・深さの順）・離れた源泉・秘湯の宿・温泉番付（現代と江戸、`?o=<id>`）。台帳は v2 と同じ ortho-data から。言葉と番付は `node tools/make-onsen.mjs` |
+| `/v3/choju` | `/choju/` | 鳥獣の捕獲記録（日本語だけ。どの一覧にも載せない）。獣種か大分類の色・利用区分と捕獲日の絞り込み・市区町村へ飛ぶ（`?m=<コード>`）・鳥獣保護区。台帳は v2 と同じ ortho-data から |
+| `/v3/kawazu` | `/kawazu/` | 河津七滝ループ橋。点群の円盤（kind `surfels`・Hugging Face の束・`?data=` で差し替え）と、測って組んだ模型の切り替え・樹木の入り切り・一周。模型は `apps/kawazu/public` の物を組み込む |
+| `/v3/fireworks` | `/fireworks/` | 隅田川の花火。実寸の玉（3〜40 号）を種類と色で打ち上げる・連発・Space キー。粒は頁の層（`addExtra`）が描き、建物の後ろに隠れる。言葉は `node tools/make-words.mjs fireworks fireworks Stop Clear` |
+| `/v3/hex` | `/globe/hex/` | 世界の人口（Kontur）を H3 の六角形の柱で。寄ると段 3→6 と細かくなり、柱の高さ・下限の密度・五角形 12 個の印。CSV・GeoJSON・GeoPBF などを落とすと、H3・S2・Geohash・Quadkey・経緯度の升で数えて柱にする。`?data=` で束の置き場。束の読みは worker（`pages/hex/population.ts`）。言葉は `node tools/make-words.mjs hex hex "Loading…"` |
+| `/v3/quiz` | `/quiz` | 世界クイズ：首都・国旗・地図・地形の 4 つを、3 つの難しさと地域で 10 問ずつ。地球儀が指す国や地形の名前を選ぶ、国を押して答える（小さい国は、近ければ正解）。星・バッジ・間違えた国の復習は端末の中だけ（v2 と同じ置き場＝続きから）。26 言語（`node tools/make-words.mjs "quiz/{lang}" quiz …`） |
+| `/v3/sats` | `/globe/sats/` | いま動いている人工衛星 約 1 万 6 千機を、軌道要素（CelesTrak）から SGP4 で計算して地球のまわりに。分類の色と入り切り、検索、選んだ衛星の軌道・真下の跡・高さと速さ、地球の影、時刻の早送りと逆再生。描き方は `pages/sats/dots.ts`、計算は `sgp4.ts`（v2 の写し）と `orbits.ts`。置き場のデータが 3 日より古ければ CelesTrak も見る。`?data=<OMM の CSV>`。言葉は `node tools/make-words.mjs sats sats "Loading…" "Paused" "Real time" "1 min/s" "1 hour/s" "1 day/s" "Faster" "Play / pause" "Now" "Time" "Back to the present" "Slower — keep pressing to run time backwards"` |
+| `/v3/quakes` | `/quakes` | 1967 年からの世界の地震 M2 以上、約 150 万件を震源の深さに置く（USGS）。半径 = マグニチュード、色 = 深さ。期間・規模で絞り、年・月ごとに再生。押すと詳細。過去分は GeoPBF、その後の月は USGS から取って端末に控える。描き方は `pages/quakes/balls.ts`（地面に幕を掛け、奥の震源も見える）、読みは worker。`?data=<GeoPBF>` で自分のデータ。言葉は `node tools/make-words.mjs quakes quakes "Loading…" "Period" "■ Stop" 'Source: $1'` |
+| `/v3/city` | `/sapporo`・`/asahikawa`・`/kusatsu`・`/kawaba`・`/yokohama`・`/kyoto`・`/fukuoka`・`/asakura` | 8 つの街のデジタルツインを 1 つの頁に（`?city=<街>`）。暮らし（施設・区域・国勢調査）・交通（駅・路線・バス停・徒歩圏）・観光（名所・ツアー・歴史）・防災（災害の想定・避難場所・地点の調べ）・解析（可視域・切り取り・歩く・計測・影・日影図）。中身は v2 の `packages/citytwin` の写しで、地図への頼みは `pages/city/map.ts` が V3 の MapLibre 風の口につなぐ。街の設定は `pages/city/towns/`、台帳は v2 と同じ ortho-data から（`?data=` で差し替え）。言葉は `node tools/make-city-words.mjs`。v2 に在って無い物：オフライン保存・地名の検索の箱・言語のボタン |
 
 ## Cesium の口（`cesium/`・オプション）
 

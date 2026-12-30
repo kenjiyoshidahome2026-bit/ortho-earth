@@ -2,6 +2,7 @@
 //   正本＝seed/（key・QID・英語名・地域・帰属・例外）。取得＝Wikidata（構造化項目）＋統計 API（stats.js）。合成＝ここ 1 か所。
 //   出力＝NationDB / CityDB / TerrainDB / LanguageDB / CurrencyDB / Conflicts / i18n/<lang>（英語以外の名前・記事名）/ rivers（川の形状 GeoJSON＝Natural Earth）/ ranges（山脈の軸線 GeoJSON）。
 //   取得元ごとに独立（順番依存なし）・全て QID/ISO で結合（日本語名の名寄せ無し）・保存前に validate。
+import { fixTerrains } from "./terrain-fix.js";
 import { entities, ids, idsNational, strings, label, nameEn, sitelink, quantity, areaKm2, coord, latestByTime, membershipSince, anthemFile } from "./wikidata.js";
 import { allStats } from "./stats.js";
 import { validate } from "./validate.js";
@@ -89,6 +90,7 @@ export async function buildAll(seed, env) {
 		if (!xy) { warn(`地形: 位置なし＝除外 ${t.qid} ${t.name_en}`); return null; }   // 「場所が特定できないものはいらない」
 		return clean({ qid: t.qid, category: t.category, rank: t.rank, name: { en: t.name_en || nameEn(e) }, coord: xy, area: a == null ? null : a > 10 ? Math.round(a) : +a.toFixed(2), elevation: h == null ? null : Math.round(h), length: L == null ? null : Math.round(L), ...phys, wiki: { en: sitelink(e, "en") } });
 	}).filter(Boolean);
+	fixTerrains(TerrainDB, seed.terrainsFix);
 	// 4c) 川の形状（Natural Earth）: seed の川 QID（＋ne_extra）に一致する wikidataid の線分を全部集めて 1 本の MultiLineString に（座標は小数 4 桁）
 	const riverSeeds = seed.terrains.filter(t => t.category == "river");
 	let rivers = null;

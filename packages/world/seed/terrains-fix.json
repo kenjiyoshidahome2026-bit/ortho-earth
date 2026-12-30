@@ -1,0 +1,39 @@
+{
+ "_doc": "地形の物理量の直し（build/index.js が Wikidata の値の上に重ねる）。null＝その値を捨てる。Wikidata の桁区切りの取り違え（8.400＝8,400）と単位違い（ha）を直す物。why＝出典",
+ "Q3503": {
+  "basin": 4014500,
+  "why": "Congo River: 401,450,000 は ha。4,014,500 km²＝en.wikipedia Congo River（2026-12-30 確認）"
+ },
+ "Q26271": {
+  "discharge": 10970,
+  "why": "Purus River: 8.400。河口近く 1973–1990 の平均＝en.wikipedia Purus River"
+ },
+ "Q18278": {
+  "discharge": 7058,
+  "why": "Uruguay River: 4.622。河口近く Nueva Palmira 1971–2010＝en.wikipedia Uruguay River"
+ },
+ "Q142148": {
+  "discharge": 2943,
+  "why": "São Francisco River: 2.943＝en.wikipedia São Francisco River"
+ },
+ "Q60974": {
+  "discharge": 1950,
+  "why": "Ottawa River: 5.351。Carillon dam の平均＝en.wikipedia Ottawa River"
+ },
+ "Q179396": {
+  "discharge": 4696,
+  "why": "Paraguay River: 2.7。Puerto Bermejo 1971–2010＝Wikidata の今の値・en.wikipedia"
+ },
+ "Q1139679": {
+  "discharge": null,
+  "why": "Usumacinta River: 6.5。出典ごとに 2,400〜4,000 と割れて決められない"
+ },
+ "Q81150": {
+  "basin": 70000,
+  "why": "Uvs Lake: 700,000。70,000 km²＝en.wikipedia Uvs Lake Basin"
+ },
+ "Q192215": {
+  "basin": null,
+  "why": "Lake Khövsgöl: 184,000 は出典なし・湖の面積 2,760 km² に対して大きすぎる。正しい値は未確認"
+ }
+}

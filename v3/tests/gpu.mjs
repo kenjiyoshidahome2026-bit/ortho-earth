@@ -385,6 +385,33 @@ try {
 				},
 				{ hour: 3 },
 			],
+			// 山の影：冬の朝の富士山は、北西の側に影を落とし、南東の側には落とさない。低スペックモードでは無い
+			ridge: [
+				{ lon: flon, lat: flat, zoom: 11.3, pitch: 0, bearing: 0 },
+				async () => {
+					const r = await page.evaluate(
+						async ([lon, lat]) => {
+							const spots = [globe.project([lon - 0.09, lat + 0.05, 0]), globe.project([lon + 0.09, lat - 0.05, 0])];
+							const read = async () => {
+								await window.shot(null, { labels: false });
+								const g = last.getContext("2d"),
+									k = last.width / 960;
+								return spots.map(([x, y]) => g.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data[0]);
+							};
+							await window.shot(null);
+							const on = await read();
+							globe.setLite(true);
+							const off = await read();
+							globe.setLite(false);
+							return { on, off, any: globe.gpu.ridge?.any };
+						},
+						[flon, flat],
+					);
+					assert.ok(r.any && r.off[0] - r.on[0] > 12, `a shadow to the north-west: ${JSON.stringify(r)}`);
+					assert.ok(Math.abs(r.off[1] - r.on[1]) < 6, `none to the south-east: ${JSON.stringify(r)}`);
+				},
+				{ hour: 23 },
+			],
 			// 日の入りから夜まで：ひと続きに暗くなる（影が消えた後に、明るい時間が挟まらない）
 			sunset: [
 				{ lon: clon, lat: clat, zoom: 17.2, pitch: 50, bearing: 10 },

@@ -7,7 +7,7 @@
 }
 #panel.parks button[aria-pressed="true"] {
 	background: var(--ink);
-	color: #fff;
+	color: #0b1021;
 }
 .parks .tabs,
 .parks .row,
@@ -27,7 +27,7 @@
 .parks .chips button {
 	border: 1px solid var(--border);
 	border-radius: 8px;
-	background: #fff;
+	background: var(--field);
 	color: inherit;
 	padding: 5px 8px;
 	font: inherit;
@@ -153,7 +153,7 @@
 	padding: 5px 12px;
 	border: 1px solid var(--border);
 	border-radius: 8px;
-	background: #fff;
+	background: var(--field);
 	color: inherit;
 	font-weight: 600;
 	text-decoration: none;
@@ -170,7 +170,7 @@
 	width: min(640px, calc(100vw - 450px));
 	overflow: hidden;
 	border-radius: 12px;
-	background: #fff;
+	background: var(--solid);
 	box-shadow: 0 8px 30px rgba(10, 20, 40, 0.35);
 }
 #reader[hidden] {

@@ -1,0 +1,18 @@
+{
+	"ja": {
+		"Loading…": "読み込み中…",
+		"Made from a point cloud. It gets finer as you move closer.": "点群から作りました。寄るほど細かくなります。",
+		"Could not read the point cloud.": "点群を読めませんでした。",
+		"A 3D model built by measuring the point cloud (median error 1.9 cm).": "点群を測って組んだ3Dモデルです（実測とのずれ：中央値 1.9 cm）。",
+		"Could not load the 3D model.": "3Dモデルを読めませんでした。",
+		"Points": "点群",
+		"3D model": "3Dモデル",
+		"Trees": "樹木",
+		"Orbit": "一周する",
+		"Back to the bridge": "橋へ戻る",
+		"Kawazu-Nanadaru Loop Bridge": "河津七滝ループ橋",
+		"Point cloud: Shizuoka Prefecture,": "点群：静岡県",
+		", processed.": "を加工。",
+		"Discs:": "円盤にした道具："
+	}
+}

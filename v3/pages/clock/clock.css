@@ -20,7 +20,7 @@
 }
 #panel .switch [aria-pressed="true"] {
 	background: var(--ink);
-	color: #fff;
+	color: #0b1021;
 }
 #panel .when {
 	display: flex;

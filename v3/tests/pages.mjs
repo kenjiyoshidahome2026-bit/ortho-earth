@@ -4,6 +4,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 import { buildGeoPBF, keysHead, writeShape } from "../src/geopbf.ts";
+import { buildGeoPBF as quakeFile } from "../pages/quakes/usgs.ts";
+import { surfelBundle } from "./make-surfels.mjs";
+import { hexFile } from "./make-hexes.mjs";
+import { gridDisk, latLngToCell } from "h3-js";
 
 const root = new URL("..", import.meta.url).pathname,
 	asked = process.argv.slice(2);
@@ -15,7 +19,7 @@ const dev = await (await createServer({ root, logLevel: "error", server: { port:
 		args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"],
 	});
 let failed = 0;
-const step = async (name, hash, run, before) => {
+const step = async (name, hash, run, before, more = "") => {
 	if (asked.length && !asked.includes(name)) return;
 	const t = Date.now(),
 		page = await browser.newPage({ viewport: { width: 1000, height: 700 }, timezoneId: "Asia/Tokyo" }),
@@ -24,7 +28,7 @@ const step = async (name, hash, run, before) => {
 	page.on("response", (r) => r.status() >= 400 && !/favicon/.test(r.url()) && bad.push(`${r.status()} ${r.url()}`));
 	try {
 		await before?.(page);
-		await page.goto(`${base}${name}.html?test&lang=en&src=${base}demo${hash}`);
+		await page.goto(`${base}${name}.html?test&lang=en&src=${base}demo${more}${hash}`);
 		await page.waitForFunction((n) => window[`${n}Ready`], name, { timeout: 60000 });
 		await run(page);
 		assert.deepEqual(bad, [], "nothing is missing");
@@ -255,6 +259,495 @@ await step(
 		);
 	},
 );
+// 鳥獣の捕獲記録：台帳は小さい作り物で
+await step(
+	"choju",
+	"#11/36.6/138.6",
+	async (page) => {
+		const text = (sel) => page.locator(sel).innerText();
+		await page.waitForFunction(() => window.chojuReady);
+		assert.match(await text("#panel"), /2 件を表示中[\s\S]*イノシシ\s+1[\s\S]*シカ\s+1/);
+		const near = async (name) => (await colors(page, name, [[138.62, 36.62]]))[0];
+		let [r, g, b] = await near("choju");
+		assert.ok(r > 150 && b < 100, `a boar is brown: ${[r, g, b]}`);
+		assert.match(await hover(page, [138.62, 36.62]), /イノシシ 2024\/12\/07 15:10[\s\S]*群馬県草津町[\s\S]*廃棄/);
+		assert.match(await hover(page, [138.55, 36.56]), /作り物の森 鳥獣保護区[\s\S]*県指定/, "the protected area under the pointer");
+		const [x, y] = await page.evaluate(() => globe.project([138.62, 36.62]));
+		await page.mouse.click(x, y);
+		assert.match(await text(".detail"), /イノシシ[\s\S]*体重\s+40 kg[\s\S]*捕獲地点/);
+		await page.keyboard.press("Escape");
+		await page.locator("#panel label", { hasText: "イノシシ" }).click();
+		assert.match(await text("#panel"), /1 件を表示中/);
+		[r, g, b] = await near("choju-off");
+		assert.ok(b > 100, `it goes away with its species: ${[r, g, b]}`);
+	},
+	async (page) => {
+		const head = "hkk_tm,市区町村コード,緯度,経度,座標の出所,獣種,利用区分,estimate_length,estimate_weight,receipt_no,hkk_user_id",
+			ring = [
+				[138.5, 36.5],
+				[138.6, 36.5],
+				[138.6, 36.6],
+				[138.5, 36.6],
+				[138.5, 36.5],
+			],
+			files = {
+				"captures.csv": `\uFEFF${head}\n2024-12-07 15:10:47,10426,36.62,138.62,捕獲地点,イノシシ,廃棄（埋設・焼却）,,40,r1,\n2025-01-08 09:00:00,10426,36.65,138.7,送信位置,シカ,ジビエ（施設搬入）,,,r2,\n`,
+				"munis.csv": "\uFEFF市区町村コード,都道府県,市区町村名\n10426,群馬県,群馬県草津町\n",
+				"hogoku.geojson": JSON.stringify({
+					type: "FeatureCollection",
+					features: [
+						{
+							type: "Feature",
+							properties: { n: "作り物の森", p: 10, a: 2, k: 1, d0: "2010-11-01", d1: "2030-10-31", y: 2015 },
+							geometry: { type: "Polygon", coordinates: [ring] },
+						},
+					],
+				}),
+			};
+		await page.route("**/japan/choju/*", (r) => r.fulfill({ body: files[new URL(r.request().url()).pathname.split("/").pop()] }));
+	},
+);
+
+// 都市：見本の街の上に、横浜の台帳を小さい作り物で
+await step(
+	"city",
+	"#17/35.681/139.767/0/40",
+	async (page) => {
+		const text = (sel) => page.locator(sel).innerText(),
+			button = (name) => page.locator(".yk-panel").getByRole("button", { name });
+		assert.match(await text(".yk-panel"), /Yokohama/);
+		assert.equal(await page.locator(".town option").count(), 8, "eight towns to choose from");
+		assert.ok(await page.evaluate(() => Math.abs(globe.view.zoom - 17) < 0.1), "a link with a view is kept");
+		await page.waitForFunction(() => /1/.test(document.querySelector(".fac-n").innerText));
+		await page.waitForTimeout(500);
+		// 点は、地図の上に重ねた 2D の層に描かれる
+		const [r, g, b] = await page.evaluate(() => {
+			const [x, y] = globe.project([139.767, 35.681]);
+			for (const c of document.querySelectorAll("#globe canvas")) {
+				const k = c.width / innerWidth,
+					d = c.getContext("2d")?.getImageData(x * k, y * k, 1, 1).data;
+				if (d?.[3] === 255) return [...d];
+			}
+			return [];
+		});
+		assert.ok(r > 180 && g < 120 && b < 90, `the town hall is a red dot: ${[r, g, b]}`);
+		const at = await page.evaluate(() => globe.project([139.767, 35.681]));
+		await page.mouse.click(...at);
+		await page.locator(".yk-pop").waitFor();
+		assert.match(await text(".yk-pop"), /Test Hall/, "a dot tells its name");
+		for (const [tab, says] of [
+			["transit", "Walking distance"],
+			["sight", "Landmark"],
+			["risk", "Flood"],
+			["tools", "Viewshed"],
+		]) {
+			await page.locator(`[data-tab=${tab}]`).click();
+			await page.waitForFunction((t) => document.querySelector(".yk-panel").innerText.includes(t), says);
+		}
+		await button(/^Viewshed/).click();
+		await button(/Clear the viewshed/).waitFor({ timeout: 30000 });
+		await button(/^Clip/).click();
+		assert.ok(await page.evaluate(() => !!globe.cut), "a square of the town is cut out");
+	},
+	async (page) => {
+		const box = [139.7, 35.65, 139.82, 35.72],
+			[a, b, c, d] = box,
+			files = {
+				"wards.json": {
+					type: "FeatureCollection",
+					features: [
+						{
+							type: "Feature",
+							properties: { code: "14101", name: "鶴見区", bbox: box },
+							geometry: {
+								type: "MultiPolygon",
+								coordinates: [
+									[
+										[
+											[a, b],
+											[c, b],
+											[c, d],
+											[a, d],
+											[a, b],
+										],
+									],
+								],
+							},
+						},
+					],
+				},
+				"facilities.json": { cats: ["区役所・行政"], rows: [[139.767, 35.681, "Test Hall", 0, "1-1", "区役所"]] },
+			};
+		await page.route(/ortho-data\/japan\/yokohama\//, (r) => r.fulfill({ json: files[r.request().url().split("/").pop()] ?? null }));
+	},
+);
+// 地震：作り物の GeoPBF 4 件。深い震源も、地面を透かして見える
+await step(
+	"quakes",
+	"#5/20/160",
+	async (page) => {
+		const text = (sel) => page.locator(sel).innerText();
+		await page.waitForFunction(() => /Showing 4/.test(document.querySelector("#panel").innerText));
+		assert.match(await text("#panel"), /1967–\d{4}\n/);
+		assert.match(await text("#panel"), /Showing 4[\s\S]*of which 2 spheres above M6[\s\S]*4 total/);
+		const [shallow, deep, none] = await colors(page, "quakes", [
+			[168, 20],
+			[160, 20],
+			[150, 25],
+		]);
+		assert.ok(shallow[0] > 200 && shallow[2] < 140, `a shallow one is red: ${shallow}`);
+		assert.ok(deep[2] > 100 && deep[2] > deep[0] + 40, `a deep one is blue, seen through the ground: ${deep}`);
+		assert.ok(Math.max(...none.slice(0, 3)) < 90, `the ground is dark: ${none}`);
+		const [x, y] = await page.evaluate(() => globe.project([160, 20]));
+		await page.mouse.click(x, y);
+		await page.locator("#info").waitFor({ timeout: 5000 });
+		assert.match(await text("#info"), /M7\.5[\s\S]*Depth 600\.0 km[\s\S]*Deep under a test[\s\S]*2001-05-01 00:00:00 UTC/);
+		await page.locator("#panel .two input").nth(3).fill("5");
+		await page.waitForFunction(() => /Showing 2/.test(document.querySelector("#panel").innerText));
+		await page.locator("#panel .two input").nth(3).fill("9.5");
+		await page.getByRole("button", { name: "Play" }).click();
+		await page.locator(".quake", { hasText: "M8.0" }).waitFor({ timeout: 30000 });
+		assert.match(await text("#clock"), /2001/, "played year by year, with a tag on the great ones");
+		await page.keyboard.press("Escape");
+		assert.ok(await page.locator("#clock").isHidden());
+	},
+	async (page) => {
+		const rows = [
+			["2001-02-03T04:05:06Z", 168, 20, 10, 8, "Off a test"],
+			["2001-05-01T00:00:00Z", 160, 20, 600, 7.5, "Deep under a test"],
+			["2001-06-01T00:00:00Z", 162, 15, 30, 4, null],
+			["2003-01-01T00:00:00Z", 165, 12, 30, 4.5, null],
+		];
+		const body = Buffer.from(
+			await quakeFile(
+				{
+					N: rows.length,
+					order: rows.map((_, i) => i),
+					T: rows.map((r) => Date.parse(r[0])),
+					LON: rows.map((r) => r[1]),
+					LAT: rows.map((r) => r[2]),
+					DEP: rows.map((r) => r[3]),
+					MAG: rows.map((r) => r[4]),
+					X: [rows.map((r) => r[5])],
+					extra: ["place"],
+				},
+				{ minmag: 2, start: "2001-01-01", end: "2003-01-01" },
+			),
+		);
+		await page.route("https://quakes.test/**", (r) => r.fulfill({ body, headers: { "access-control-allow-origin": "*" } }));
+	},
+	"&data=https://quakes.test/a.pbf",
+);
+// 世界クイズ：国を押して答える問（日本だけの台帳）と、地形の問。台帳と旗は作り物
+await step(
+	"quiz",
+	"",
+	async (page) => {
+		const tap = async (at) => {
+			const [x, y] = await page.evaluate((p) => quiz.mapView.globe.project(p), at),
+				b = await page.locator("#map").boundingBox();
+			await page.mouse.click(b.x + x, b.y + y);
+		};
+		assert.match(await page.locator("#view-quiz").innerText(), /Japan[\s\S]*Tap this country/);
+		await page.locator(".q-map-hint", { hasText: "Tap the country" }).waitFor({ timeout: 60000 });
+		await page.evaluate(() => quiz.mapView.globe.snapshot({ labels: false, wait: 20000 }).then(() => 0));
+		await tap([138.2, 36.3]);
+		await page.locator(".q-verdict.ok").waitFor();
+		assert.match(await page.locator(".q-fact").innerText(), /Capital: Tokyo/);
+		await page.locator(".q-next").click();
+		assert.match(await page.locator(".q-score").innerText(), /1 \/ 1 correct/);
+		// 地形：正解でない名前を選ぶと、正解が出る
+		await page.locator(".q-home-btn").click();
+		await page.locator(".q-mode").nth(3).click();
+		await page.locator("#view-home .q-start").click();
+		await page.locator(".q-choice").nth(1).waitFor();
+		const right = await page.evaluate(() => quiz.set[0].answer.name);
+		await page.locator(".q-choice", { hasNotText: right }).click();
+		await page.locator(".q-verdict.ng").waitFor();
+		assert.match(await page.locator(".q-fact").innerText(), new RegExp(`${right}[\\s\\S]*You picked`));
+	},
+	(page) =>
+		page.route("https://kenjiyoshidahome2026-bit.github.io/ortho-data/globe/**", (r) => {
+			const peak = (qid, en, coord) => ({ qid, category: "peak", rank: 0, name: { en }, coord, elevation: 3000 }),
+				japan = {
+					key: "JP",
+					iso: ["JP"],
+					name: { en: "Japan" },
+					capital: "Q1490",
+					region: 3,
+					un: "1956-12-18",
+					population: [2025, 123e6],
+					area: 377975,
+					coord: [138, 36],
+				},
+				files = {
+					"NationDB.json": { items: [japan] },
+					"CityDB.json": { items: [{ qid: "Q1490", name: { en: "Tokyo" } }] },
+					"manifest.json": { files: { "flags/JP.svg": "1" } },
+					"TerrainDB.json": { items: [peak("Q1", "Mount One", [138, 36]), peak("Q2", "Mount Two", [137, 35])] },
+				},
+				f = new URL(r.request().url()).pathname.split("/globe/")[1];
+			if (files[f]) return r.fulfill({ json: files[f] });
+			if (f === "ne-physical.geopbf") return r.fulfill({ body: Buffer.from(buildGeoPBF(keysHead(["qid"]), [])) });
+			return r.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"/>' });
+		}),
+	"&start&mode=map&level=3",
+);
+// 人工衛星：4 機だけの作り物の軌道要素。時刻は、その軌道要素の時刻に合わせる
+await step(
+	"sats",
+	"#1/0/140/t=2026-10-05T12:00Z",
+	async (page) => {
+		const text = (sel) => page.locator(sel).innerText();
+		assert.match(await text("#panel"), /Showing 4\b[\s\S]*Starlink\s+1[\s\S]*Geostationary orbit\s+1/);
+		assert.match(await text(".sats .card"), /ISS \(ZARYA\)\s*Altitude 4\d\d km · speed 7\.6\d km\/s\s*In (sunlight|Earth's shadow)/);
+		// 静止衛星は、赤道の上で動かない
+		const drift = await page.evaluate(() => {
+			const i = 3,
+				p = dots.place(i);
+			return [Math.hypot(...p) / 1000, Math.hypot(...dots.data.subarray(i * 8 + 4, i * 8 + 7))];
+		});
+		assert.ok(Math.abs(drift[0] - 42164) < 60 && drift[1] < 30, `a geostationary satellite stands still: ${drift}`);
+		await page.locator(".sats input[type=search]").fill("himawari");
+		await page.locator(".sats .hits button").click();
+		await page.waitForTimeout(2500);
+		await page.evaluate(() => globe.jumpTo({ ...globe.view, lon: globe.view.lon + 30, zoom: 0.4 }));
+		const [x, y] = await page.evaluate(async () => {
+			await globe.snapshot({ labels: false, wait: 20000 });
+			return dots.where(3);
+		});
+		const px = await page.evaluate(
+			async ([x, y]) => {
+				const c = await globe.snapshot({ labels: false, wait: 20000 }),
+					e = document.createElement("canvas");
+				Object.assign(e, { width: c.width, height: c.height });
+				const g = e.getContext("2d"),
+					k = c.width / innerWidth;
+				g.drawImage(c, 0, 0);
+				return [...g.getImageData(x * k, y * k, 1, 1).data];
+			},
+			[x, y],
+		);
+		assert.ok(px[0] > 200 && px[1] < 130, `the chosen one is a red dot beside the Earth: ${px}`);
+		assert.match(await text(".sat:not([hidden]):last-of-type"), /HIMAWARI/);
+		const t = await page.evaluate(() => globe.time);
+		await page.getByRole("button", { name: "Faster" }).click();
+		await page.getByRole("button", { name: "Faster" }).click();
+		await page.waitForFunction((t) => globe.time - t > 600000, t, { timeout: 20000 });
+		await page.getByRole("button", { name: "Play / pause" }).click();
+		assert.equal(await page.evaluate(() => globe.rate), 0);
+	},
+	(page) =>
+		page.route("https://sats.test/**", (r) =>
+			r.fulfill({
+				headers: { "access-control-allow-origin": "*" },
+				body: `OBJECT_NAME,OBJECT_ID,EPOCH,MEAN_MOTION,ECCENTRICITY,INCLINATION,RA_OF_ASC_NODE,ARG_OF_PERICENTER,MEAN_ANOMALY,EPHEMERIS_TYPE,CLASSIFICATION_TYPE,NORAD_CAT_ID,ELEMENT_SET_NO,REV_AT_EPOCH,BSTAR,MEAN_MOTION_DOT,MEAN_MOTION_DDOT
+ISS (ZARYA),1998-067A,2026-10-05T12:00:00,15.49,.0005,51.63,100,200,160,0,U,25544,999,1,.0002,0,0
+"STARLINK-1, TEST",2020-001A,2026-10-05T12:00:00,15.06,.0001,53.05,10,90,270,0,U,44713,999,1,.0001,0,0
+NAVSTAR 43,1997-035A,2026-10-05T12:00:00,2.00564,.0106,56.06,94,59,301,0,U,24876,999,1,0,0,0
+HIMAWARI-9,2016-064A,2026-10-05T12:00:00,1.00273,.0001,.02,90,0,245,0,U,41836,999,1,0,0,0
+`,
+			}),
+		),
+	"&data=https://sats.test/a.csv",
+);
+// 温泉：台帳は小さい作り物で
+await step(
+	"onsen",
+	"#10/36.6/138.6",
+	async (page) => {
+		const text = (sel) => page.locator(sel).innerText(),
+			label = (name) => page.locator("#panel label", { hasText: name });
+		assert.match(await text("#panel"), /Chloride spring\s+1[\s\S]*Sulfur spring\s+1/);
+		const near = async (name, at) => (await colors(page, name, [at]))[0];
+		let [r, g, b] = await near("onsen", [138.6, 36.62]);
+		assert.ok(r > 190 && g > 150 && b < 90, `a sulfur spring is yellow: ${[r, g, b]}`);
+		await label("Sulfur spring").click();
+		[r, g, b] = await near("onsen-off", [138.6, 36.62]);
+		assert.ok(b > 90, `it goes away with its type: ${[r, g, b]}`);
+		await label("Sulfur spring").click();
+		assert.match(await hover(page, [138.6, 36.62]), /Kusatsu Onsen Gunma[\s\S]*Sulfur spring[\s\S]*52 °C/);
+		const [x, y] = await page.evaluate(() => globe.project([138.6, 36.62]));
+		await page.mouse.click(x, y);
+		await page.waitForFunction(() => /o=a/.test(location.search));
+		assert.match(await text(".detail"), /Kusatsu Onsen[\s\S]*Natural flow[\s\S]*about 2 km[\s\S]*An Inn/);
+		await page.getByRole("button", { name: "List", exact: true }).click();
+		await page.locator("#panel input[type=search]").fill("nowhere");
+		assert.deepEqual(await page.locator(".onsen ol li span").allInnerTexts(), ["Nowhere Onsen"], "search by name");
+		await page.getByRole("button", { name: "Modern" }).click();
+		await page.locator("#banzuke [data-id]").first().waitFor();
+		assert.equal(await page.locator("#banzuke [data-id]").count(), 1, "the sheet knows the springs of the ledger");
+		await page.keyboard.press("Escape");
+		assert.ok(await page.locator("#banzuke").isHidden(), "Esc closes the sheet first");
+	},
+	async (page) => {
+		const items = [
+			{
+				id: "a",
+				k: "o",
+				n: "草津温泉",
+				r: "くさつおんせん",
+				en: "Kusatsu Onsen",
+				p: 10,
+				c: [138.6, 36.62],
+				a: 0,
+				qc: [8],
+				t: 52,
+				x: [{ n: "草津", dp: -1, fl: 32300 }],
+				s: { c: [138.62, 36.63], d: 2000, k: "遠隔" },
+				h: [0],
+				f: 0,
+			},
+			{ id: "b", k: "o", n: "無名温泉", en: "Nowhere Onsen", p: 10, c: [138.5, 36.55], a: 3000, e: "addr", qc: [1] },
+			{
+				id: "c",
+				k: "g",
+				n: "作り物温泉郷",
+				en: "Made-up District",
+				p: 10,
+				c: [138.7, 36.5],
+				a: 0,
+				poly: [
+					[138.6, 36.4],
+					[138.8, 36.4],
+					[138.8, 36.6],
+					[138.6, 36.4],
+				],
+			},
+		];
+		await page.context().route(/ortho-data\/japan\/onsen\.json/, (r) =>
+			r.fulfill({
+				json: {
+					items,
+					inns: [{ n: "An Inn", c: [138.6, 36.63], o: "a", u: "https://inn.test/" }],
+					prefNames: { 10: { ja: "群馬県", en: "Gunma" } },
+				},
+				headers: { "access-control-allow-origin": "*" },
+			}),
+		);
+	},
+);
+// ループ橋：円盤の束は小さい作り物で、模型は本物で
+await step(
+	"kawazu",
+	"#17.5/34.79174/138.93883",
+	async (page) => {
+		const status = () => page.locator("#panel [role=status]").innerText(),
+			press = (name) => page.getByRole("button", { name, exact: true }).click(),
+			ready = (order) =>
+				page.waitForFunction((n) => relay.now?.settled && !relay.next && relay.now.tiles >= n, order, { timeout: 60000 }),
+			at = [138.93883, 34.79174];
+		await ready(1);
+		let [[r, g, b]] = await colors(page, "kawazu", [at]);
+		assert.ok(b > 150 && r < 90, `close up, the finer discs are drawn: ${[r, g, b]}`);
+		assert.match(await page.locator("#credit").innerText(), /Data|Made-up/);
+		const tree = await page.evaluate(() => relay.now.bytes);
+		await press("Trees");
+		await page.waitForFunction((n) => relay.now.bytes < n && !relay.next, tree);
+		await press("3D model");
+		await page.waitForFunction(() => globe.cut);
+		await page.waitForTimeout(2000);
+		assert.match(await status(), /measuring the point cloud/);
+		[[r, g, b]] = await colors(page, "kawazu-model", [at]);
+		assert.ok(Math.max(r, g, b) - Math.min(r, g, b) < 40 && r > 60, `the model stands in the hole: ${[r, g, b]}`);
+		await press("Points");
+		assert.equal(await page.evaluate(() => globe.cut), null, "the map is whole again");
+	},
+	async (page) => {
+		const { index, face } = await surfelBundle(138.93883, 34.79174, 14, 60);
+		await page.context().route(/equaltiles-surfels-kawazu/, (r) => {
+			if (/index\.json$/.test(r.request().url())) return r.fulfill({ json: index, headers: { "access-control-allow-origin": "*" } });
+			if (r.request().method() === "OPTIONS")
+				return r.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "range" } });
+			const [, a, z] = /bytes=(\d+)-(\d+)/.exec(r.request().headers().range).map(Number),
+				end = Math.min(z, face.length - 1);
+			return r.fulfill({
+				status: 206,
+				body: Buffer.from(face.subarray(a, end + 1)),
+				headers: { "access-control-allow-origin": "*", "content-range": `bytes ${a}-${end}/${face.length}` },
+			});
+		});
+	},
+);
+// 人口の六角形：柱が立ち、指すと数字が出る。落とした CSV の点は、升ごとに数える
+await step(
+	"hex",
+	"&data=/people/#4/36/138",
+	async (page) => {
+		assert.match(await page.locator("#panel").innerText(), /19,000 people · 19 hexagons/);
+		const spot = await page.evaluate(async () => {
+			await globe.snapshot({ wait: 30000 });
+			return globe.project([138, 36]);
+		});
+		await page.mouse.move(spot[0] + 3, spot[1]);
+		await page.waitForFunction(() => /7,000 people/.test(document.querySelector("#tip").innerText));
+		await page.locator("summary").click();
+		await page.locator("input[type=file]").setInputFiles({
+			name: "shops.csv",
+			mimeType: "text/csv",
+			buffer: Buffer.from("name,lat,lon,sales\na,36,138,5\nb,36.01,138.01,7\nc,-10,20,100\n"),
+		});
+		await page.waitForFunction(() => hex.mine.layer?.n === 2);
+		assert.match(await page.locator("#panel").innerText(), /3 points from shops.csv/);
+		assert.equal(await page.evaluate(() => hex.people.layer), null, "the people step aside");
+		await page.getByLabel("Weight").selectOption("sales");
+		await page.waitForFunction(() => [...hex.mine.layer.cells.values()].some((c) => c.sum === 12));
+		await page.getByLabel("Grid").selectOption("quadkey");
+		await page.waitForFunction(() => hex.mine.layer.kind === "quadkey");
+		await page.getByRole("button", { name: "Remove the points" }).click();
+		await page.waitForFunction(() => !hex.mine.layer && hex.people.layer);
+	},
+	async (page) => {
+		const cells = gridDisk(latLngToCell(36, 138, 4), 2).map((c) => [c, 1000]);
+		await page.route("**/people/r4.h3p.gz", (r) => r.fulfill({ body: Buffer.from(hexFile(cells)) }));
+		await page.route("**/people/r6/index.json", (r) => r.fulfill({ json: {} }));
+	},
+);
+// 花火：粒は、建物の屋根の下では見えず、上では見える
+await step("fireworks", "#17/35.681/139.767", async (page) => {
+	await page.waitForFunction(() => show.busy);
+	assert.match(await page.locator("#panel").innerText(), /Launched: 1/);
+	await page.getByRole("button", { name: "Willow" }).click();
+	await page.getByRole("button", { name: "Launch", exact: true }).click();
+	assert.match(await page.locator("#panel").innerText(), /Launched: 2/);
+	await page.getByRole("button", { name: "Clear" }).click();
+	assert.equal(await page.evaluate(() => show.busy), false);
+	const spot = await page.evaluate(async () => {
+		await globe.snapshot({ wait: 30000 });
+		for (let x = 200; x < 600; x += 25)
+			for (let y = 150; y < 550; y += 25) if (await globe.pick(x, y)) return globe.unproject(x, y).slice(0, 2);
+		return null;
+	});
+	assert.ok(spot, "a building is in view");
+	const put = (z) =>
+		page.evaluate(
+			([[lon, lat], z]) => {
+				const m = 111320,
+					x = (lon - 139.8065) * m * Math.cos((35.7 * Math.PI) / 180),
+					y = (lat - 35.7195) * m;
+				show.data.set([x, y, z, 40, 1, 0.1, 0.1, 1]);
+				show.count = 1;
+			},
+			[spot, z],
+		);
+	await put(0);
+	const [under] = await colors(page, "fireworks-under", [spot]);
+	await put(150);
+	const { lit } = await page.evaluate(async () => {
+		const c = await globe.snapshot({ labels: false }),
+			e = document.createElement("canvas"),
+			g = e.getContext("2d");
+		e.width = c.width;
+		e.height = c.height;
+		g.drawImage(c, 0, 0);
+		const d = g.getImageData(0, 0, c.width, c.height).data;
+		let lit = 0;
+		for (let i = 0; i < d.length; i += 4) if (d[i] > d[i + 1] + 80) lit++;
+		return { lit };
+	});
+	assert.ok(under[0] < under[1] + 40, `hidden under the roof: ${under}`);
+	assert.ok(lit > 20, `it shines above the roof: ${lit}`);
+});
 await browser.close();
 await dev.close();
 process.exit(failed ? 1 : 0);

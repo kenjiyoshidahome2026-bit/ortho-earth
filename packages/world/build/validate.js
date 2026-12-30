@@ -1,5 +1,6 @@
 // 保存前の機械検札。errors があれば保存しない・warns は報告だけ
 // 地形の分類（scripts/terrains-from-ne.py の ORDER と対）
+import { oddTerrain } from "./terrain-fix.js";
 const TERRAIN_CATEGORIES = new Set(["continent", "plate", "ocean", "current", "region", "shield", "sea", "bay", "strait", "reef", "island", "islands", "peninsula", "cape", "isthmus", "range", "peak", "volcano", "pass", "plateau", "plain", "basin", "valley", "desert", "saltflat", "delta", "wetland", "ice", "lake", "river", "waterfall", "canal", "trench", "ridge", "pole"]);
 export function validate({ NationDB, CityDB, TerrainDB = [], LanguageDB, CurrencyDB, Conflicts, rivers = null, ranges = null }) {
 	const errors = [], warns = [];
@@ -38,6 +39,7 @@ export function validate({ NationDB, CityDB, TerrainDB = [], LanguageDB, Currenc
 		TERRAIN_CATEGORIES.has(t.category) || E(`terrain category 不正: ${t.qid} ${t.category}`);
 		if (!t.name || !t.name.en) W(`terrain name.en なし: ${t.qid}`);
 		if (!t.coord) W(`terrain 座標なし: ${t.qid} ${t.name && t.name.en}`);
+		if (oddTerrain(t)) E(`terrain ${oddTerrain(t)}: ${t.qid} ${t.name && t.name.en}（seed/terrains-fix.json で直す）`);
 		if (t.category == "peak" && t.elevation == null) W(`peak 標高なし: ${t.qid} ${t.name && t.name.en}`);
 		if (t.category == "range" && ranges && !ranges.has(t.qid)) W(`range 軸線なし（NE ポリゴンも seed の axis も無い）: ${t.qid} ${t.name && t.name.en}`);
 		if (t.category == "river" && rivers && !rivers.has(t.qid)) W(`river 形状なし（Natural Earth に wikidataid が無い）: ${t.qid} ${t.name && t.name.en}`);
