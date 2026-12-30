@@ -1,4 +1,6 @@
 // symbol の層の置き方：絵（addImage）と字の枠を決め、先に置いた物と重なる物を外す。描くのは layers.ts。
+import type { Line } from "./rich.ts";
+
 export type Box = [number, number, number, number];
 type Read = (k: string, or: unknown) => any;
 
@@ -49,7 +51,14 @@ export class Taken {
 }
 export interface Placed {
 	icon: { image: Image; box: Box; turn: number } | null;
-	text: { lines: string[]; box: Box; size: number; align: "left" | "center" | "right"; turn: number } | null;
+	text: {
+		/** 大きさや色の混ざった字なら、行ごとの並び */ rich?: Line[];
+		lines: string[];
+		box: Box;
+		size: number;
+		align: "left" | "center" | "right";
+		turn: number;
+	} | null;
 }
 /** 回した四角を囲む枠 */
 function around(b: Box, x: number, y: number, turn: number): Box {
@@ -120,6 +129,7 @@ export function place(
 	layout: Read,
 	taken: Taken,
 	turn = 0,
+	rich?: Line[],
 ): Placed | null {
 	const always = (k: string): boolean => layout(`${k}-overlap`, null) === "always" || !!layout(`${k}-allow-overlap`, false);
 	let icon: Placed["icon"] = null,
@@ -141,8 +151,8 @@ export function place(
 	}
 	if (lines.length) {
 		const size = layout("text-size", 16),
-			wide = Math.max(...lines.map(measure)),
-			tall = lines.length * size * layout("text-line-height", 1.2),
+			wide = Math.max(...(rich ? rich.map((l) => l.wide) : lines.map(measure))),
+			tall = rich ? rich.reduce((n, l) => n + l.tall, 0) : lines.length * size * layout("text-line-height", 1.2),
 			many = layout("text-variable-anchor", null) as string[] | null,
 			radial = layout("text-radial-offset", 0) as number,
 			[ox, oy] = layout("text-offset", [0, 0]) as [number, number],
@@ -163,6 +173,7 @@ export function place(
 			if (!over && !taken.free(around(all, x, y, own))) continue;
 			const j = layout("text-justify", "center") as string;
 			text = {
+				...(rich && { rich }),
 				lines,
 				box,
 				size,

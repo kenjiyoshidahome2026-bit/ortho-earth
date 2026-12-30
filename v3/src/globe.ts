@@ -38,6 +38,7 @@ import {
 	wrapLon,
 } from "./math.ts";
 import type { LonLat, V3 } from "./math.ts";
+import type { Relief } from "./relief.ts";
 import { DEFAULT, WORLD, cloudCredit, credits } from "./sources.ts";
 import type { Credit, Sources } from "./sources.ts";
 import { NAMED, bodyNames } from "./names.ts";
@@ -504,6 +505,7 @@ export class Globe {
 	}
 	/** @internal */
 	async open(sources: Sources, body?: string, view?: Partial<View>): Promise<void> {
+		this.relief = sources.relief ?? null;
 		const abs = (u: string) => new URL(u, document.baseURI).href,
 			{ tiles } = this.site;
 		const s: Sources = {
@@ -957,6 +959,12 @@ export class Globe {
 	/** メルカトルのタイル（XYZ・PMTiles・MBTiles。1 つだけ・開いたファイルの下に敷く）。null＝外す */
 	get mercator(): Mercator | null {
 		return this.mercator_;
+	}
+	/** 開いた時の、別の標高データ */ private relief: Relief | null = null;
+	/** 別の標高データに替える（null＝開いた時の標高に戻す）。読めなければ投げ、前のまま */
+	async setRelief(r: Relief | null): Promise<void> {
+		await this.sites.get("earth")!.tiles!.setRelief(r ?? this.relief ?? null);
+		this.wake();
 	}
 	setMercator(m: Mercator | null): void {
 		this.unpick();

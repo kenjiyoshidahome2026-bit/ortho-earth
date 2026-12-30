@@ -13,6 +13,7 @@ import { hideBuildings, hideUnder, pickBuilding } from "./pick.ts";
 import type { Hit, Ray } from "./pick.ts";
 import { Overlays } from "./overlay.ts";
 import type { Mercator } from "./mercator.ts";
+import type { Relief } from "./relief.ts";
 import type { Dye, Feature, Local, Sight } from "./overlay.ts";
 import { buildPower, buildTrees } from "./props.ts";
 import type { Props } from "./props.ts";
@@ -68,6 +69,8 @@ export interface Jobs {
 	dye: [{ id: string; dye: Dye | null }, null];
 	/** メルカトルのタイルを敷く・外す */
 	mercator: [Mercator | null, null];
+	/** 別の標高データに替える・戻す */
+	relief: [Relief | null, null];
 	/** 開いたファイルの、押した所の地物。reach＝この長さ（m）まで近ければ当たり */
 	touch: [
 		{ /** NaN＝空 */ lon: number; lat: number; reach: number; /** 画面に出ている地面の、一番細かい段 */ order: number; sight?: Sight },
@@ -140,6 +143,9 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 			return [null, []];
 		case "mercator":
 			overlays.setMercator(m.q);
+			return [null, []];
+		case "relief":
+			await data.setRelief(m.q);
 			return [null, []];
 		case "touch":
 			return [await overlays.touch(m.q.lon, m.q.lat, m.q.reach, m.q.order, m.q.sight), []];

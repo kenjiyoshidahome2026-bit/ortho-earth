@@ -4,6 +4,7 @@ import { again, Heights, Lru } from "./data.ts";
 import { geoidOf } from "./geoid.ts";
 import type { Geoid } from "./geoid.ts";
 import { clamp, EARTH_A, tilePoint, tileSide } from "./math.ts";
+import { pull } from "./pull.ts";
 import { address, gunzip, mercX, mercY, openPMTiles } from "./mercator.ts";
 import { bakeMesh, decodeMesh, layerOf, stocked } from "./qmesh.ts";
 
@@ -13,6 +14,8 @@ export interface Relief {
 	url: string;
 	credit?: string;
 	encoding?: Encoding;
+	/** 1 枚の画素（既定 256。読む段を決める） */ size?: number;
+	/** 高さの強調（倍） */ stretch?: number;
 	minZoom?: number;
 	maxZoom?: number;
 	/** 書いてある高さが楕円体からの物なら、ジオイド高の格子（EGM96）の URL */ geoid?: string;
@@ -80,7 +83,7 @@ async function rgba(b: Uint8Array): Promise<{ n: number; px: Uint8Array | Uint8C
 	return { n, px: g.getImageData(0, 0, n, n).data };
 }
 const get = (url: string, headers?: Record<string, string>): Promise<Uint8Array | null> =>
-	again(() => fetch(url, { credentials: "omit", ...(headers && { headers }) })).then(async (r) => {
+	again(() => pull(url, { credentials: "omit", ...(headers && { headers }) })).then(async (r) => {
 		if (r.ok && r.status !== 204) return new Uint8Array(await r.arrayBuffer());
 		if (r.status < 500 && r.status !== 429) return null;
 		throw new Error(`HTTP ${r.status}`);
@@ -107,7 +110,7 @@ async function raster(r: Relief): Promise<Omit<Pyramid, "lift">> {
 		maxZoom: Math.max(minZoom, pm?.maxZoom ?? r.maxZoom ?? 14),
 		bounds: pm?.bounds ?? null,
 		wide: 1,
-		size: 256,
+		size: r.size ?? 256,
 		async tile(z, x, y) {
 			const b = await (pm ? pm.read(z, x, y) : get(address(r.url, z, x, y)));
 			if (!b?.length) return null;
@@ -148,9 +151,11 @@ const N = 128,
 	BACK = 3;
 export class ReliefReader {
 	private from: Promise<Pyramid>;
+	private stretch: number;
 	private tiles = new Lru<Pixels | null>(32);
 	private made = new Lru<Heights>(48);
 	constructor(r: Relief) {
+		this.stretch = r.stretch ?? 1;
 		this.from = open(r);
 		this.from.catch(() => {});
 	}
@@ -262,6 +267,7 @@ export class ReliefReader {
 			const o = await own();
 			for (let i = 0; i < out.length; i++) if (Number.isNaN(out[i])) out[i] = o.at((i % W) / N, Math.floor(i / W) / N);
 		}
+		if (this.stretch !== 1) for (let i = 0; i < out.length; i++) out[i] *= this.stretch;
 		return { h: new Sheet(out, clamp(Math.round(fine), 16, N)), lost };
 	}
 }

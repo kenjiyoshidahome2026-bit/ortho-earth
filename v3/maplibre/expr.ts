@@ -1,4 +1,7 @@
 // MapLibre の式（expression）と、旧式のフィルタ・stops を読む小さい評価器。知らない演算は、名前を言って止める。
+import { Rich } from "./rich.ts";
+import type { Part } from "./rich.ts";
+
 export interface Feature {
 	type: "Feature";
 	id?: string | number;
@@ -74,7 +77,8 @@ function between(kind: V[], stops: V[], x: number, get: (v: V) => V): V {
 	return mix(get(stops[i + 1]), get(stops[i + 3]), kind[0] === "cubic-bezier" ? bezier(kind.slice(1), r) : r);
 }
 const kindOf = (v: V): string => (v === null || v === undefined ? "null" : Array.isArray(v) ? "array" : typeof v);
-const text = (v: V): string => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
+const text = (v: V): string =>
+	v === null || v === undefined ? "" : typeof v === "object" && !(v instanceof Rich) ? JSON.stringify(v) : String(v);
 const geometryOf = (f: Feature): string => (f.geometry?.type ?? "").replace("Multi", "");
 type Op = (a: V[], x: (e: V) => V, c: Context, vars: Record<string, V>) => V;
 const compare =
@@ -194,11 +198,26 @@ const OPS: Record<string, Op> = {
 		return run(a[a.length - 1], c, next);
 	},
 	var: ([k], _, __, vars) => vars[k],
-	format: (a, x) =>
-		a
-			.filter((_, i) => i === 0 || typeof a[i] !== "object" || Array.isArray(a[i]))
-			.map((e) => text(x(e)))
-			.join(""),
+	format: (a, x) => {
+		const parts: Part[] = [];
+		for (let i = 0; i < a.length; i++) {
+			const e = a[i],
+				o = a[i + 1],
+				look = o && typeof o === "object" && !Array.isArray(o) ? o : null,
+				v = x(e),
+				color = look?.["text-color"] === undefined ? undefined : text(x(look["text-color"])),
+				font = look?.["text-font"] === undefined ? undefined : String(x(look["text-font"]));
+			parts.push({
+				text: Array.isArray(e) && e[0] === "image" ? "" : text(v),
+				scale: look?.["font-scale"] === undefined ? 1 : +x(look["font-scale"]),
+				...(color !== undefined && { color }),
+				...(font !== undefined && { font }),
+				...(Array.isArray(e) && e[0] === "image" && { image: text(v) }),
+			});
+			if (look) i++;
+		}
+		return new Rich(parts);
+	},
 	"number-format": ([v, o], x) =>
 		new Intl.NumberFormat(o?.locale, {
 			minimumFractionDigits: o?.["min-fraction-digits"],

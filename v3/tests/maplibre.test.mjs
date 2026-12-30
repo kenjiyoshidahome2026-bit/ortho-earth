@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { evaluate, matches, parseColor } from "../maplibre/expr.ts";
 import { LngLat, LngLatBounds, fit, fromGlobeZoom, toGlobeZoom } from "../maplibre/geo.ts";
 import { read } from "../maplibre/layers.ts";
+import { lay } from "../maplibre/rich.ts";
 
 const c = (properties, zoom = 5, more = {}) => ({
 	zoom,
@@ -95,4 +96,28 @@ test("GeoJSON is read, and long lines are cut", () => {
 	assert.ok(a.parts[1].point);
 	assert.deepEqual(a.box, [0, 0, 20, 5]);
 	assert.throws(() => read({}), /not GeoJSON/);
+});
+test("a label of mixed sizes is laid out line by line", () => {
+	const v = evaluate(
+			["format", ["upcase", ["get", "n"]], { "font-scale": 0.5 }, "\n", {}, "ab cd", { "text-color": "red" }, ["image", "dot"]],
+			c({ n: "x" }),
+		),
+		measure = (t, p) => t.length * 10 * p.scale;
+	assert.equal(String(v), "X\nab cd");
+	assert.equal(evaluate(["concat", ["format", "a", {}], "b"], c({})), "ab");
+	const dot = { source: null, wide: 7, tall: 30 },
+		lines = lay(v.parts, 0, 20, 1, measure, (n) => (n === "dot" ? dot : null));
+	assert.deepEqual(
+		lines.map((l) => [l.wide, l.tall]),
+		[
+			[5, 10],
+			[57, 30],
+		],
+	);
+	assert.equal(lines[1].runs[0].color, "red");
+	assert.equal(lines[1].runs[1].picture, dot);
+	assert.deepEqual(
+		lay(v.parts.slice(2, 3), 35, 20, 1, measure, () => null).map((l) => l.runs.map((r) => r.text.trim()).join("")),
+		["ab", "cd"],
+	);
 });

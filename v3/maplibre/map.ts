@@ -296,7 +296,16 @@ export class Map {
 			const credit = document.createElement("div");
 			credit.className = "maplibregl-ctrl maplibregl-ctrl-attrib";
 			credit.style.cssText =
-				"pointer-events:auto;font:11px/1.5 system-ui,sans-serif;background:rgba(255,255,255,.75);color:#222;padding:0 6px;border-radius:3px;max-width:60ch";
+				"pointer-events:auto;font:11px/1.5 system-ui,sans-serif;background:rgba(255,255,255,.75);color:#222;padding:0 6px;border-radius:3px;max-width:min(60ch,100%);box-sizing:border-box;cursor:pointer";
+			// 狭い地図では 1 行に畳む。押すと開く
+			const fold = (on: boolean): void => {
+				Object.assign(credit.style, { whiteSpace: on ? "nowrap" : "", overflow: "hidden", textOverflow: "ellipsis" });
+			};
+			let folded = this.box.clientWidth <= 640;
+			fold(folded);
+			credit.onclick = (e) => {
+				if (!(e.target instanceof HTMLAnchorElement)) fold((folded = !folded));
+			};
 			const show = () =>
 				credit.replaceChildren(
 					...globe.attribution.flatMap((c, i) => {
@@ -342,7 +351,10 @@ export class Map {
 			this.jumpTo({ center: doc.center, ...(near && { zoom: doc.zoom }), bearing: doc.bearing, pitch: doc.pitch });
 		if (typeof style === "string" || Object.values(sources).some(laid) || layers.some((l) => (l.type as string) === "background")) {
 			// 住所の style は、丸ごと敷く。物の style の GeoJSON は、後から書き換えられるように、上の層の側へ
-			const top = (id?: string): boolean => typeof style !== "string" && sources[id ?? ""]?.type === "geojson";
+			const top = (id?: string): boolean => {
+				const type = sources[id ?? ""]?.type ?? "";
+				return FRAMED.includes(type) || (typeof style !== "string" && type === "geojson");
+			};
 			this.base = new Base(
 				this.globe!,
 				(e) => this.fail(e),
@@ -355,6 +367,8 @@ export class Map {
 				this.desk,
 			);
 			this.base.global = this.ready.global;
+			this.stocked(this.base);
+			this.relief = this.base.terrain = (doc.terrain as typeof this.relief) ?? null;
 			for (const [id, s] of Object.entries(sources)) if (top(id)) this.addSource(id, s);
 			for (const l of layers) if (top(l.source)) this.addLayer(l);
 			await this.base.change();
@@ -872,10 +886,13 @@ export class Map {
 		return { type: this.flat ? "equalEarth" : this.wantsGlobe ? "globe" : "mercator" };
 	}
 	private relief: { source?: string; exaggeration?: number } | null = null;
-	/** 地形はいつも実の高さで立っている。高さの強調と、別の標高の源は、この口からは効かない */
+	/** raster-dem の源を、地面の高さに使う。地形はいつも立っているので、null でも平らにはならない（いつもの標高に戻る） */
 	setTerrain(t: { source?: string; exaggeration?: number } | null): this {
 		this.relief = t ?? null;
-		if (!t || (t.exaggeration ?? 1) !== 1) this.lacks("setTerrain (the terrain always stands at its true height)");
+		if (this.base) {
+			this.base.terrain = this.relief;
+			void this.base.stand();
+		} else if (t && (t.exaggeration ?? 1) !== 1) this.lacks("setTerrain without a raster-dem source");
 		this.fire("terrain");
 		return this;
 	}
@@ -1035,6 +1052,16 @@ export class Map {
 			this.base.global = this.ready.global;
 		}
 		return this.base;
+	}
+	/** style に入っている絵の印を、上に描く層でも使えるようにする */
+	private stocked(b: Base): void {
+		const l = this.ready;
+		l.stock = null;
+		b.onsprite = (look) => {
+			if (this.base !== b) return;
+			l.stock = look;
+			this.globe?.repaint();
+		};
 	}
 	private drop(id: string): void {
 		this.layers!.sources.delete(id);

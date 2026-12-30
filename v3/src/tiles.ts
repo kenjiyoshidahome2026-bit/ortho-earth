@@ -8,6 +8,7 @@ import { GRID, TEX, hasPhoto, tileCenter, tileZoom } from "./ground.ts";
 import { A, F, LOW, along, dot, ecef, len, sub, tilePoint, tileSide, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
 import type { Mercator } from "./mercator.ts";
+import type { Relief } from "./relief.ts";
 import type { Sheet, Words } from "./sheet.ts";
 import type { Dye, Local } from "./overlay.ts";
 import type { Street } from "./streets.ts";
@@ -570,6 +571,30 @@ export class Tiles {
 		this.sheet = m?.sheet ?? null;
 		for (const t of this.live) t.words = null;
 		this.renew("mercator", m);
+	}
+	/** 標高のデータを替える：全部のタイルを、新しい高さで作り直す（できるまでは、前の形のまま） */
+	async setRelief(r: Relief | null): Promise<void> {
+		await Promise.all(Array.from({ length: this.pool.size }, (_, i) => this.pool.ask(i, "relief", r)));
+		this.edition++;
+		for (const t of this.live) {
+			t.lost = t.mesh ? 1 : t.lost;
+			t.retry = 0;
+			for (const k of ["buildings", "trees", "power"] as const) {
+				const d = t[k];
+				if (d) {
+					this.bytes -= d.bytes;
+					d.destroy();
+				}
+				t[k] = undefined;
+			}
+			this.unstand(t);
+			this.bare.delete(t);
+			t.light = false;
+			t.words = null;
+			t.places = undefined;
+			t.streets = undefined;
+		}
+		this.o.changed();
 	}
 	private renew<K extends "local" | "mercator" | "sheet" | "dye">(job: K, q: Jobs[K][0], stay = false): void {
 		this.edition++;

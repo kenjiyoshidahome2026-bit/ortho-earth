@@ -130,7 +130,7 @@
 - 描く層：`background`・`fill`（模様も）・`line`（破線・`line-gap-width`・`line-offset` も）・`circle`・`raster`・`symbol`（点の字と絵・線に沿う字。色を塗り替える絵＝SDF も）・`hillshade`・`color-relief`・`heatmap`。`line-pattern` と `line-gradient` も引く。供給元：`vector`（TileJSON・`tiles`・`pmtiles://`。MVT と MLT）・`raster`・`geojson`。式と古い書き方は、MapLibre の本家の評価器（`@maplibre/maplibre-gl-style-spec`）で読む。
 - `fill-extrusion` の層を持つ style では、V3 の建物・木・鉄塔をそのまま立てる（style の立体は描かない）。持たない style では、V3 の建物も出さない。`background` の無い style は、V3 の地図の上に重ねる。
 - 面と線は worker が地面の 1 枚の絵に焼き（`src/sheet.ts`）、字は地名と同じ 2D の canvas に描く。書体は V3 の物を使う（`glyphs` は読まない。太さと斜体だけ `text-font` の名前から）。山の形・昼夜・文字の重なりの処理は、いつもの地図と同じ。引いた地球（zoom 3 より外）は、いつもの写真。
-- 陰影（`hillshade`）と標高の色（`color-relief`）は、V3 が地面に使っている標高から作る（`src/shading.ts`。式は v2 と同じ）＝style の標高タイルは取りに行かない。別の標高を使うなら `?dem=` を足す。`hillshade-illumination-anchor` は見ず、いつも北が上の向き。
+- 陰影（`hillshade`）と標高の色（`color-relief`）は、V3 が地面に使っている標高から作る（`src/shading.ts`。式は v2 と同じ）。`?style=` では style の標高タイルを取りに行かない（別の標高は `?dem=` を足す）。`maplibre/` では、その層の源の標高で地面を立て直す。`hillshade-illumination-anchor` は見ず、いつも北が上の向き。
 - 混み具合（`heatmap`）は地面の絵に焼く＝地形に沿い、半径は絵の段ごとの px。v2 と MapLibre は画面で足す。
 - 描けない層は数えて知らせ、わけを console に出す：`image`/`video` の供給元など。他に、線の上の絵の繰り返し・`global-state`・`mapbox://` も、まだ無い。
 
@@ -264,10 +264,10 @@ const globe = await openPage({ target: document.getElementById("globe"), view: {
 
 - `style` には、MapLibre の style（URL か物）を渡せる。その地図を V3 の地図の代わりに、どこまで引いても描く（`base.ts`。読む所と描く所は `?style=` と同じ＝`drop/style.ts`・`src/sheet.ts`）。昼と夜は掛けない。省くと、下は V3 の地図。`setStyle`（`transformStyle` も）・`getStyle` も在る。
 - 在る物：視点・範囲と寄りの限り・`hash`・出来事・`queryRenderedFeatures`・`querySourceFeatures`・`setFeatureState`・`setGlobalStateProperty`・操作の入り切り（`map.scrollZoom` など。`cooperativeGestures` も）・`Marker`・`Popup`・部品（`NavigationControl`・`ScaleControl`・`FullscreenControl`・`GeolocateControl`・`GlobeControl`・`TerrainControl`・`AttributionControl`）・式とフィルタ（旧式も）。
-- 源：`geojson`（`cluster`・`updateData` も）・`vector`・`raster`・`raster-dem`（陰影と標高の色。地形は V3 の標高のまま）・`image`・`canvas`・`video`。`addProtocol` と `transformRequest` も効く（worker が読むタイルは、`src/pull.ts` を通して頁に頼む）。
+- 源：`geojson`（`cluster`・`updateData` も）・`vector`・`raster`・`raster-dem`（`setTerrain` に渡した源の標高で、地面を立て直す。渡さなければ、陰影か標高の色の層が使う源。どちらも無ければ V3 の標高のまま。`null` でも平らにはならない）・`image`・`canvas`・`video`。`addProtocol` と `transformRequest` も効く（worker が読むタイルは、`src/pull.ts` を通して頁に頼む）。
 - `custom` の層（`custom.ts`）：地図の上に透明な WebGL2 の canvas を重ね、MapLibre と同じ形の行列を渡す。地図と奥行きを共有しない＝模型は建物や山に隠れない。
 - zoom は MapLibre の目盛り。画面の中心で同じ縮尺になるよう換算する（`geo.ts`）。
-- 効かない物（1 度だけ警告して、先へ進む）：高さの強調・`setSky`・`setLight`・余白で消失点をずらすこと（`setPadding`）・タイルの細かさの指定・メルカトルの平らな地図（いつも地球儀）。GeoJSON の層の `line-offset`・`line-blur`・`line-pattern` なども。飛ぶ長さと曲線は V3 が決める（`duration: 0` と `animate: false` は効く）。
+- 効かない物（1 度だけ警告して、先へ進む）：`setSky`・`setLight`・余白で消失点をずらすこと（`setPadding`）・タイルの細かさの指定・メルカトルの平らな地図（いつも地球儀）。GeoJSON の層の `line-offset`・`line-blur`・`line-pattern` なども。飛ぶ長さと曲線は V3 が決める（`duration: 0` と `animate: false` は効く）。
 - 敷いた style の層は `queryRenderedFeatures` に出ない。後から足した GeoJSON の層は、いつも敷いた style の上に出る（`heatmap` だけは地面に敷く）。
 - 公式例での確かめ：`node tests/examples.mjs`（外のサーバーを読むので CI では走らせない）。`REAL=1` を付けると、本物の MapLibre で同じ例を撮る。
 - `symbol`（`symbols.ts`）：絵は `map.addImage(名前, canvas や画像, { pixelRatio })` で登録して `icon-image` で使う。`symbol-sort-key` の小さい物から置き、重なる物は出さない。折り返し・`text-variable-anchor`・`text-radial-offset`・`text-optional` も効く。`symbol-placement` の `line`・`line-center` は、線の真ん中に 1 つ、線の向きに回して置く（字は曲げない）。

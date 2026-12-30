@@ -3,6 +3,8 @@ import type { Globe } from "../src/globe.ts";
 import { evaluate, matches } from "./expr.ts";
 import type { Context, Feature, Geometry } from "./expr.ts";
 import { wrap } from "../src/wrap.ts";
+import { lay, Rich } from "./rich.ts";
+import type { Part as Bit } from "./rich.ts";
 import { fromGlobeZoom } from "./geo.ts";
 import { Laid, laid } from "./ground.ts";
 import { Taken, drawIcon, place } from "./symbols.ts";
@@ -137,6 +139,15 @@ export class Layers {
 	private g = this.canvas.getContext("2d")!;
 	private drawn: Drawn[] = [];
 	readonly images = new Map<string, Image>();
+	/** 敷いた style に入っている絵。null＝まだ読んでいる */ stock: ((name: string) => Image | undefined) | null = () => undefined;
+	private picture(name: string): Image | null {
+		const im = this.images.get(name) ?? this.stock?.(name) ?? null;
+		if (!im && this.stock && !this.asked.has(name)) {
+			this.asked.add(name);
+			this.missing(name);
+		}
+		return im;
+	}
 	private bad = new Set<string>();
 	private down = new Map<string, Laid>();
 	private widths = new Map<string, number>();
@@ -389,17 +400,34 @@ export class Layers {
 			fill = (k: string) => String(layout(k, "") ?? "").replace(/\{([^}]+)\}/g, (_, n) => String(props[n] ?? "")),
 			field = fill("text-field"),
 			name = fill("icon-image"),
-			image = (name && this.images.get(name)) || null;
-		if (name && !image && !this.asked.has(name)) {
-			this.asked.add(name);
-			this.missing(name);
-		}
+			image = name ? this.picture(name) : null;
 		if (!field && !image) return;
 		const size = layout("text-size", 16),
 			caps = layout("text-transform", "none"),
 			said = caps === "uppercase" ? field.toUpperCase() : caps === "lowercase" ? field.toLowerCase() : field,
 			lines = said ? (turn ? said : wrap(said, layout("text-max-width", 10))).split("\n") : [],
-			font = `${/bold/i.test(String(layout("text-font", ""))) ? 700 : 500} ${size}px system-ui, sans-serif`;
+			fontOf = (p?: Bit): string =>
+				`${/bold/i.test(p?.font ?? String(layout("text-font", ""))) ? 700 : 500} ${size * (p?.scale ?? 1)}px system-ui, sans-serif`,
+			font = fontOf(),
+			raw = turn ? null : layout("text-field", ""),
+			rich =
+				raw instanceof Rich && raw.parts.some((p) => p.scale !== 1 || p.color || p.font || p.image !== undefined)
+					? lay(
+							raw.parts.map((p) => ({
+								...p,
+								text: caps === "uppercase" ? p.text.toUpperCase() : caps === "lowercase" ? p.text.toLowerCase() : p.text,
+							})),
+							layout("text-max-width", 10) * size,
+							size,
+							layout("text-line-height", 1.2),
+							(t, p) => {
+								g.font = fontOf(p);
+								return g.measureText(t).width;
+							},
+							(n) => this.picture(n),
+						)
+					: undefined;
+		if (rich?.length && !lines.length) lines.push(""); // 絵だけの札
 		g.font = font;
 		const measure = (l: string): number => {
 				const k = font + l;
@@ -410,7 +438,7 @@ export class Layers {
 				}
 				return n;
 			},
-			put = place(x, y, image, lines, measure, layout, taken, turn);
+			put = place(x, y, image, lines, measure, layout, taken, turn, rich);
 		if (!put) return;
 		const about = (a: number, f: () => void): void => {
 				if (!a) return f();
@@ -459,18 +487,45 @@ export class Layers {
 				[left, top, right, bottom] = text.box,
 				cx = text.align === "left" ? left : text.align === "right" ? right : (left + right) / 2,
 				step = (bottom - top) / text.lines.length;
-			about(text.turn, () =>
+			const letter = (l: string, x: number, y: number, color?: string): void => {
+				if (halo > 0) {
+					g.lineWidth = halo * 2;
+					g.strokeStyle = paint("text-halo-color", "rgba(0,0,0,0)");
+					g.strokeText(l, x, y);
+				}
+				g.fillStyle = color ?? paint("text-color", "#000000");
+				g.fillText(l, x, y);
+			};
+			about(text.turn, () => {
+				if (text.rich) {
+					g.textAlign = "left";
+					let at = top;
+					for (const l of text.rich) {
+						let from = text.align === "left" ? left : text.align === "right" ? right - l.wide : cx - l.wide / 2;
+						for (const r of l.runs) {
+							const cy = at + l.tall / 2;
+							if (r.picture)
+								drawIcon(g, r.picture, [
+									from,
+									cy - (r.picture.tall * r.scale) / 2,
+									from + r.wide,
+									cy + (r.picture.tall * r.scale) / 2,
+								]);
+							else {
+								g.font = fontOf(r);
+								letter(r.text, from, cy, r.color);
+							}
+							from += r.wide;
+						}
+						at += l.tall;
+					}
+					return;
+				}
 				text.lines.forEach((l, i) => {
 					const cy = top + (i + 0.5) * step;
-					if (halo > 0) {
-						g.lineWidth = halo * 2;
-						g.strokeStyle = paint("text-halo-color", "rgba(0,0,0,0)");
-						g.strokeText(l, cx, cy);
-					}
-					g.fillStyle = paint("text-color", "#000000");
-					g.fillText(l, cx, cy);
-				}),
-			);
+					letter(l, cx, cy);
+				});
+			});
 			touch(text.box, text.turn);
 		}
 		// 絵と字の枠が重なっても、穴にしない
