@@ -154,10 +154,10 @@ export function buildSettings(
 		themes = make("div", { className: "chips", role: "group", ariaLabel: t("Color themes") }, ...theme.map((k) => k.el));
 	const layer = (
 		[
+			["Contours", "contour"],
 			["Places", "place"],
 			["Roads", "road"],
 			["Rail", "rail"],
-			["Contours", "contour"],
 			["Route numbers", "shield"],
 		] as [string, keyof Shown][]
 	).map(([name, id]) => {
@@ -171,23 +171,23 @@ export function buildSettings(
 	cloudRow.firstElementChild!.append(taken);
 	overRow.classList.add("wide"); // 名前が長くなる
 	box.prepend(make("header", {}, make("h2", { textContent: t("Settings") }), shut)); // 星の並びは、この見出しのすぐ下（index.html）
-	// スイッチ（label）は 2 列に並び、他の物は横いっぱい（style.css の #options）
+	// スイッチ（label）は 2 列に並び、他の物は横いっぱい（style.css の #options）。順は、太陽光とその関連・空と地面・地図の字と線・見せ方・重ねた絵
 	list.replaceChildren(
 		row("Date and time", "", day, where, now),
 		when,
 		themes,
-		overRow,
-		notes,
-		...layer.map((k) => k.el),
 		sunRow,
 		ridgeRow,
 		windowRow,
-		figuresRow,
-		satelliteRow,
-		flatRow,
 		cloudRow,
+		satelliteRow,
+		...layer.map((k) => k.el),
+		figuresRow,
+		flatRow,
 		liteRow,
 		hudRow,
+		overRow,
+		notes,
 		faces,
 		tools,
 	);

@@ -225,6 +225,12 @@ await step("page", async (page) => {
 	await b(/^標準$/).click();
 	for (const n of ["道路", "鉄道", "等高線", "道路番号"]) await s(n).click();
 	assert.doesNotMatch(page.url(), /[?&][cl]=/);
+	// 並びは、太陽光とその関連から
+	await s("太陽光").click();
+	const names = await page
+		.getByRole("switch")
+		.evaluateAll((l) => l.map((e) => e.closest("label").firstElementChild.firstChild.nodeValue));
+	assert.deepEqual(names.slice(0, 3), ["太陽光", "山の影", "夜の窓明かり"]);
 });
 await browser.close();
 await server.close();
