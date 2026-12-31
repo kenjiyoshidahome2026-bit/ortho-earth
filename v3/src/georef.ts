@@ -19,8 +19,15 @@ const inside = (x: number, y: number, p: number[][]): boolean => {
 		if (p[i][1] > y !== p[j][1] > y && x < ((p[j][0] - p[i][0]) * (y - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) c = !c;
 	return c;
 };
+/** 開いた絵：読み口・写像・範囲と、絵の画素が揃うズーム */
+export interface OpenChart {
+	img: ReturnType<typeof iiifImage>;
+	m: ReturnType<typeof georefMapping>;
+	box: number[];
+	native: number;
+}
 /** 絵の読み口と写像 */
-export function openChart({ map, info, at }: Chart) {
+export function openChart({ map, info, at }: Chart): OpenChart {
 	const img = iiifImage(info, { base: at }),
 		m = georefMapping({ ...map, image: { ...map.image, width: map.image.width || img.width, height: map.image.height || img.height } });
 	if (!m.worldBox) throw new Error("no georeference");
@@ -32,7 +39,7 @@ export function openChart({ map, info, at }: Chart) {
 	};
 }
 export class Charts {
-	private list: ReturnType<typeof openChart>[];
+	private list: OpenChart[];
 	private tiles = new Lru<ImageData>(128);
 	constructor(charts: Chart[]) {
 		this.list = charts.map(openChart);

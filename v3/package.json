@@ -1,6 +1,6 @@
 {
 	"name": "ortho-earth-v3",
-	"version": "3.0.0-alpha.0",
+	"version": "3.0.0",
 	"private": true,
 	"description": "Ortho Earth V3: a small WebGPU globe that draws EqualTiles.",
 	"license": "GPL-3.0-or-later",
@@ -59,6 +59,8 @@
 		"test:relief": "node tests/make-demo.mjs && node tests/relief.mjs",
 		"test:style": "node tests/make-demo.mjs && node tests/style.mjs",
 		"test:browser": "node tests/all.mjs",
+		"pack:npm": "node tools/npm.mjs",
+		"test:npm": "node tests/make-demo.mjs && node tests/npm.mjs",
 		"test:part": "node tests/make-demo.mjs && node tests/part.mjs"
 	},
 	"dependencies": {

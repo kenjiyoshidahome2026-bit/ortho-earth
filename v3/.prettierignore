@@ -2,3 +2,4 @@ dist
 public
 package-lock.json
 tests/shots
+npm

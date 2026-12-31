@@ -2,10 +2,10 @@
 name: v3
 on:
   pull_request:
-    paths: ["v3/**", "packages/tile-formats/src/mlt-mesh.ts", "packages/geopbf/tests/fixtures/**", ".github/workflows/v3.yml"]
+    paths: ["v3/**", "packages/tile-formats/src/mlt-mesh.ts", "packages/geopbf/tests/fixtures/**", "apps/www/public/start-v3.md", ".github/workflows/v3.yml"]
   push:
     branches: [main]
-    paths: ["v3/**", "packages/tile-formats/src/mlt-mesh.ts", "packages/geopbf/tests/fixtures/**", ".github/workflows/v3.yml"]
+    paths: ["v3/**", "packages/tile-formats/src/mlt-mesh.ts", "packages/geopbf/tests/fixtures/**", "apps/www/public/start-v3.md", ".github/workflows/v3.yml"]
 permissions:
   contents: read
 jobs:
@@ -26,6 +26,21 @@ jobs:
       # 起動の時に読むプログラムが、予算（v3/budget.json）を超えていないか
       - run: node tools/size.mjs
       - run: npm run format:check
+  # npm の利用者と同じ道：空のプロジェクトに入れて、手順書（apps/www/public/start-v3.md）のとおりに動かす
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: v3
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:npm
   # 画面を使う検定：本物の頁を Chromium（WebGPU は SwiftShader）で描いて画素を見る。長い物は分けて並べる（drop は段を 2 組に）。japan は外のサーバーを読むので、ここでは走らせない
   browser:
     runs-on: ubuntu-latest
