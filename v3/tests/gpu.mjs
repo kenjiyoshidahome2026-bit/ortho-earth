@@ -485,6 +485,23 @@ try {
 					);
 				},
 			],
+			// 日の入りの空：太陽の側の地平線は赤く（赤 > 緑 > 青）、反対の側は赤くならない
+			redsky: [
+				{ lon: clon, lat: clat, zoom: 13.2, pitch: 84, bearing: 242 },
+				async () => {
+					const [west, east] = await page.evaluate(async () => {
+						globe.setTime(Date.parse("2026-12-28T16:32:00+09:00"));
+						const at = async (bearing) => {
+							globe.jumpTo({ ...globe.view, bearing });
+							await window.shot(null, { labels: false });
+							return window.pixel(480, 100);
+						};
+						return [await at(242), await at(62)];
+					});
+					assert.ok(west[0] - west[1] > 65 && west[1] - west[2] > 25, `the sky at sunset is red: ${west}`);
+					assert.ok(east[0] - east[2] < 30, `the other side is not: ${east}`);
+				},
+			],
 			plan: [{ lon: clon - 400 / 90400, lat: clat + 1150 / 111000, zoom: 17.6, pitch: 0, bearing: 0 }],
 			// 地図の夜（日本の 21 時）。読める明るさは残す
 			nightcity: [

@@ -4,6 +4,8 @@ import type { V3 } from "./math.ts";
 
 /** 空気の分子の散乱・オゾンの吸収（真上から通る時に失われる割合。赤・緑・青＝sRGB の 3 色の主波長 611・549・464 nm）・空気の厚み（km。この高さごとに 1/e）・オゾンの高さ（km） */
 export const SKY = { scatter: [0.065, 0.1, 0.2], ozone: [0.037, 0.027, 0.003], thick: 8, high: 25 } as const;
+/** 空気に浮く細かい粒（ちり・水滴。普通に澄んだ日＝緑で 0.1、波長の −1.3 乗）：青ほど多く散らし、残った赤い光を太陽の側へ送る＝朝焼け・夕焼けの赤み。空の色だけに使う */
+export const DUST: V3 = [0.087, 0.1, 0.125];
 /** 見え方：明るさがこれ（真上の太陽＝1）より下がると、はっきり暗くなる・目が暗さに慣れる分のならし（小さいほど、暗い所も見える）。式の曲がり（太陽の高さの正弦）・式の下の端（約 −14.5 度＝もう真っ暗）・昼の色の基準にする太陽の高さ・日陰と、太陽を向いた面の、目のならし */
 export const AIR = { knee: 0.12, eye: 0.2, bend: 0.12, low: -0.25, noon: 0.6, shade: 0.14, face: 0.55 } as const;
 /** 光の強さの対数を表す 5 次式の係数（0 次から、赤・緑・青） */
@@ -69,6 +71,7 @@ fn daylight(s: f32) -> vec3f {
 }
 fn air(s: f32) -> vec3f { let k = ${f(AIR.knee)} / daylight(s); return pow(1.0 + k * k, vec3f(-${AIR.eye})); }
 fn beamOf(s: f32) -> vec3f { let q = clamp(s, 0.0, 1.0); return exp(-${v3(SKY.scatter)} / (q + 0.50572 * pow(degrees(asin(q)) + 6.07995, -1.6364)) - ${v3(SKY.ozone)} * inverseSqrt(q * q + ${f(DIP)})); }
+fn emberOf(s: f32) -> vec3f { let q = clamp(s, 0.0, 1.0); return beamOf(s) * exp(-${v3(DUST)} / (q + 0.50572 * pow(degrees(asin(q)) + 6.07995, -1.6364))); }
 fn shadeTone(s: f32) -> vec3f { let q = max(s, 0.0); let k = ${v3(HAZY.map((h) => h[0]))} + ${v3(HAZY.map((h) => h[1]))} * q / (q + ${v3(HAZY.map((h) => h[2]))}); return pow(k / (k + q * beamOf(q)), vec3f(${AIR.shade})); }
 fn beamTone(s: f32) -> vec3f { return pow(beamOf(s) / (daylight(s) * ${v3(FACE)}), vec3f(${AIR.face})); }
 `;

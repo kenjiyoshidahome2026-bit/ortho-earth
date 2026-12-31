@@ -102,11 +102,12 @@ fn heaven(d: vec3f) -> vec3f {
 	let day = mix(1.0, smoothstep(mix(-0.2, -0.25, F.space.z), mix(0.05, 0.25, F.space.z), dot(normalize(F.eye.xyz * r + d * max(-b * r, 0.0)), F.light.xyz)), F.light.w) * F.space.y;
 	let blue = exp(-h / 0.016) * day; let white = exp(-h / 0.0032) * day;
 	let c = mix(mix(far, vec3f(0.45, 0.66, 0.90), blue), vec3f(0.90, 0.94, 0.97), white * 0.8);
-	// 朝焼け・夕焼け：太陽の側の低い空ほど濃い。色は、空気を長く通って残った直射光の色。地上から見る時だけ
-	let s = dot(F.eye.xyz, F.light.xyz); let left = pow(beamOf(s), vec3f(0.45)); let glow = left / left.r;
+	// 朝焼け・夕焼け：太陽の側の低い空ほど濃い。色は、空気とちりの中を長く通って残った直射光の色で、地平線と太陽に近いほど赤い。地上から見る時だけ
+	let s = dot(F.eye.xyz, F.light.xyz); let left = pow(emberOf(s), vec3f(0.45)); let glow = left / left.r;
 	let w = F.light.w * (1.0 - glow.b) * smoothstep(${NIGHT.dusk[0].toFixed(2)}, ${(NIGHT.dusk[1] - 0.02).toFixed(2)}, s) * F.space.y * (1.0 - F.space.z) * (1.0 - smoothstep(0.003, 0.03, F.eye.w / R)); if (w <= 0.0) { return c; }
 	let side = 0.5 + 0.5 * dot(normalize(d - F.eye.xyz * b + 1e-6), normalize(F.light.xyz - F.eye.xyz * s + 1e-6)); let toward = 0.25 + 0.75 * side * side;
-	return mix(mix(c, vec3f(0.96, 0.78, 0.72) * mix(vec3f(1.0), glow, 0.35), w * w * toward * 0.6 * exp(-h / 0.02)), vec3f(0.98) * mix(vec3f(1.0), glow, 0.8), w * toward * 0.85 * exp(-h / 0.005));
+	let red = pow(glow, vec3f(0.75 + 0.35 * side * side * side * exp(-h / 0.004)));
+	return mix(mix(c, vec3f(0.96, 0.78, 0.72) * mix(vec3f(1.0), red, 0.45), w * w * toward * 0.6 * exp(-h / 0.02)), vec3f(0.98) * mix(vec3f(1.0), red, 0.85), w * toward * 0.85 * exp(-h / 0.005));
 }
 // 太陽光の明るさ：夜の側の底から、太陽高度 24 度で全開まで
 fn sunlight(n: vec3f, s: vec3f) -> f32 { return mix(F.space.w, 1.0, clamp(dot(n, s) * ${LIGHT.gain}, 0.0, 1.0)); }

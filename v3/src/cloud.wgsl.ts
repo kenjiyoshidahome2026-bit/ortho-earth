@@ -19,6 +19,9 @@ fn noise(p: vec3f) -> f32 {
 }
 const A = ${(6378137 + CLOUDS.height).toFixed(1)}; const FLAT = ${((6378137 + CLOUDS.height) / (6356752.314 + CLOUDS.height)).toFixed(9)};   // 地球だけに出す
 fn coldAt(uv: vec2f, px: f32) -> f32 { return textureSampleLevel(clouds, smp, uv, max(log2(px / 7800.0), 0.0)).r; }
+// 朝夕の雲の色：空気とちりを長く通った、赤い光に染まる。雲は高いので、地面より少し長く日が当たる
+fn late(p: vec3f) -> f32 { return F.light.w * F.skin[2].w * (1.0 - air(height(p) + 0.05).g); }
+fn blush(p: vec3f) -> vec3f { let left = pow(emberOf(height(p) + 0.03), vec3f(0.45)); let glow = left / left.r; return mix(vec3f(1.0), glow, F.light.w * (1.0 - glow.b) * smoothstep(-0.07, 0.0, height(p))); }
 // 雲の頂の高さ（m）：地表の目安の温度から 6.5 ℃/km で下がるとして、その冷たさになる高さ（v2 と同じ）
 fn topOf(cold: f32) -> f32 { return clamp((cold * ${(255 / COLD).toFixed(1)} + 8.0) / 6.5, 0.5, 17.0) * 1000.0; }
 // 高低差のある雲：高さ 0〜17 km の層を、視線に沿って歩く。背の高い冷たい雲は底まで柱、薄い雲は 1 km の板。rgb は透けの分を掛けた色
@@ -27,7 +30,7 @@ fn tower(d: vec3f, o: vec3f, e: vec3f, a: f32, b: f32, l: f32, grain: f32, px: f
 	let hi = b * b - a * (l - GROUND - 17000.0) * (l + GROUND + 17000.0); if (hi <= 0.0) { return vec4f(0.0); }
 	let lo = b * b - a * (l - GROUND) * (l + GROUND); let t0 = (-b - sqrt(hi)) / a; let t1 = select(-b, -b - sqrt(max(lo, 0.0)), lo > 0.0) / a;
 	let dt = (t1 - t0) / f32(STEPS); var clear = 1.0; var sum = vec3f(0.0);
-	let q = d * ((t0 + t1) * 0.5); let night = dusk(q); let mu = max(dot(normalize(F.home.xyz + q), F.light.xyz), 0.15); let sunny = F.light.w;
+	let q = d * ((t0 + t1) * 0.5); let night = late(q); let warm = blush(q); let mu = max(dot(normalize(F.home.xyz + q), F.light.xyz), 0.15); let sunny = F.light.w;
 	for (var i = 0; i < STEPS; i++) {
 		let t = t0 + (f32(i) + seed) * dt; let h = length(o + e * t) - GROUND; let uv = world(d * t); let cold = coldAt(uv, px);
 		if (cold < 0.004) { continue; }
@@ -36,7 +39,7 @@ fn tower(d: vec3f, o: vec3f, e: vec3f, a: f32, b: f32, l: f32, grain: f32, px: f
 		if (thick < 0.004 || h > top || h < base) { continue; }
 		let dense = -log(1.0 - thick) / max(top - base, 300.0); let part = 1.0 - exp(-dense * dt); let up = (h - base) / max(top - base, 1.0);
 		let lit = mix(1.0, exp(-dense * 0.35 * (top - h) / mu), sunny);
-		let day = min(vec3f(0.62, 0.66, 0.74) * (0.75 + 0.25 * up) + vec3f(0.40, 0.38, 0.34) * lit, vec3f(1.0));
+		let day = min(vec3f(0.62, 0.66, 0.74) * (0.75 + 0.25 * up) + vec3f(0.40, 0.38, 0.34) * lit, vec3f(1.0)) * warm;
 		sum += clear * part * mix(day, ${color(CLOUDS.night)}, night); clear *= 1.0 - part;
 		if (clear < 0.02) { break; }
 	}
@@ -58,7 +61,7 @@ fn tower(d: vec3f, o: vec3f, e: vec3f, a: f32, b: f32, l: f32, grain: f32, px: f
 	let side = clamp((topOf(coldAt(world(p + F.light.xyz * 24000.0), px)) - topOf(cold)) * 0.00006, 0.0, 0.4) * F.light.w * select(0.0, 1.0, above);
 	let near = smoothstep(200.0, 6000.0, t);   // くぐる時に、画面が急に白くならない
 	let front = t * (1.0 - 0.01 * smoothstep(1.0e6, 3.0e6, t));   // 引くと重なる写真の球は、角ばっていて所々が殻より高い（space.ts の swell）。隠れて丸い模様にならないよう、奥行きだけ手前に置く
-	let flat = haze(mix(day * (1.0 - side * vec3f(1.0, 0.92, 0.78)), ${color(CLOUDS.night)}, dusk(p)), p); let cover = select(0.0, thick * select(${CLOUDS.alpha[0].toFixed(2)} * min(F.veil.x * 10.0, 1.0), F.veil.x, above) * far * near, disc > 0.0 && t > 0.0);
+	let flat = haze(mix(day * blush(p) * (1.0 - side * vec3f(1.0, 0.92, 0.78)), ${color(CLOUDS.night)}, late(p)), p); let cover = select(0.0, thick * select(${CLOUDS.alpha[0].toFixed(2)} * min(F.veil.x * 10.0, 1.0), F.veil.x, above) * far * near, disc > 0.0 && t > 0.0);
 	let depth = clamp(F.clip[3].z / max(front * dot(d, F.fwd.xyz), 1.0), 0.0, 1.0);
 	// 寄った時だけ、上から見る雲に高低差を付ける（くぐる前に、殻の雲へ戻す）
 	let deep = F.over.z * (1.0 - smoothstep(1500.0, 4000.0, px)) * smoothstep(20000.0, 35000.0, l - GROUND);
