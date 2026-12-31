@@ -683,8 +683,6 @@ const LOD2_WARDS = ["26101", "26102", "26103", "26104", "26105", "26106", "26107
 const LOD2_PREFETCH = ["京都下京区", "京都中京区", "京都東山区", "京都上京区", "京都市（橋梁）"];
 /** 通信なしの保存で端末に詰める建物＝11 区＋橋梁（エンジンの登録簿の名前） */
 const BLD_SETS = [...WARDS.filter((w) => LOD2_WARDS.includes(w.code)).map((w) => "京都" + w.name), "京都市（橋梁）"];
-/** 市の外の覆い（穴＝市の外周）の外枠 [w,s,e,n]。枠の縁が画面に入ったら覆いごと消す */
-const MASK_BOX: [number, number, number, number] = [134.8, 34.4, 136.8, 35.9];
 
 /** 鉄道の路線名（rail.json の「事業者 路線」）→ 英語（日本語以外で出す） */
 const RAIL_LINES_EN: Record<string, string> = {
@@ -731,7 +729,6 @@ export const CITY: CityConfig = {
 	addrPrefix: "京都市",
 	bbox: CITY_BBOX,
 	view: CITY_VIEW,
-	maskBox: MASK_BOX,
 	wards: WARDS,
 	spots: SPOTS,
 	tour: TOUR,

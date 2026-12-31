@@ -206,8 +206,6 @@ const HAZARDS: Hazard[] = HAZARDS_ALL.filter((h) => h.id === "flood" || h.id ===
 /** PLATEAU の建物は無い（2026-11-21 配信カタログで確認）＝建物は基図（地理院 optimal_bvmap）の押し出し */
 const LOD2_PREFETCH: string[] = [];
 const BLD_SETS: string[] = [];
-/** 外の覆い（穴＝外周）の外枠 [w,s,e,n] */
-const MASK_BOX: [number, number, number, number] = [138.6, 36.3, 139.7, 37.2];
 
 /** 鉄道の路線名（rail.json の「事業者 路線」）→ 英語 */
 const RAIL_LINES_EN: Record<string, string> = {
@@ -234,7 +232,6 @@ export const CITY: CityConfig = {
 	addrPrefix: "川場村",
 	bbox: CITY_BBOX,
 	view: CITY_VIEW,
-	maskBox: MASK_BOX,
 	wards: WARDS,
 	spots: SPOTS,
 	tour: TOUR,
