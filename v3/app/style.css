@@ -789,16 +789,22 @@ body:has(#settings[open]) #tools {
 	& > * {
 		pointer-events: auto;
 	}
-	/* 名前（app/brand.svg＝ロゴ D と、輪郭にした Orbitron の字）。地図の操作は通す。幕に名前が出ている間は隠す */
+	/* 名前（app/brand.svg＝ロゴ D と、輪郭にした Orbitron の字）。押すとホームページ。幕に名前が出ている間は隠す */
 	& > #brand {
 		flex: none;
-		height: 16px;
 		padding: 4px 9px;
-		pointer-events: none;
 		transition: opacity 0.4s;
+		&:hover {
+			border-color: var(--dim);
+		}
+		& > img {
+			display: block;
+			height: 16px;
+		}
 	}
 }
 #cover:not(.gone) ~ #left > #brand {
+	visibility: hidden;
 	opacity: 0;
 }
 #facts {

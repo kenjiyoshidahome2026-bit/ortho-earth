@@ -84,13 +84,18 @@ await step("name", async () => {
 			page.evaluate(() => {
 				const b = document.getElementById("brand"),
 					r = b.getBoundingClientRect(),
-					hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-				return { loaded: b.naturalWidth > 0, seen: getComputedStyle(b).opacity, right: r.right, map: !!hit?.closest("#globe") };
+					hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest("a");
+				return {
+					loaded: b.firstElementChild.naturalWidth > 0,
+					seen: getComputedStyle(b).opacity,
+					right: r.right,
+					link: hit && [hit.href, hit.target],
+				};
 			}),
 		r = await at();
 	assert.ok(r.loaded && r.seen === "1", "the name is on the map");
 	assert.ok(r.right < (await page.locator("#tools").boundingBox()).x, "it leaves room for the buttons on a narrow screen");
-	assert.ok(r.map, "a drag that starts on it moves the map");
+	assert.deepEqual(r.link, ["https://www.ortho-earth.com/", "_blank"], "it leads to the homepage, and the map stays open");
 	await page.close();
 });
 await step("lazy", async () => {
