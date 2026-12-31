@@ -2,6 +2,20 @@
 	"_note": "Stories タブ（Technologies の後）の記事一覧（日付・題のリンク・一文）。新しい記事は先頭に 1 件足す。ja / en の片方だけでも可（無い言語ではある方を出す）。href は同じオリジンのパス＝押すとナビの下の iframe で開く",
 	"stories": [
 		{
+			"id": "story-v3",
+			"date": "2026-12-31",
+			"ja": {
+				"title": "第3版までの道のり",
+				"desc": "互換を追いかけた第 2 版から、HEALPix との出会い、自分で作ったタイル EqualTiles、そして街から宇宙までが一続きになった第 3 版まで。",
+				"href": "/docs/story-v3-jp"
+			},
+			"en": {
+				"title": "The road to version 3",
+				"desc": "From version 2 and its chase for compatibility, through meeting HEALPix and making my own tiles, EqualTiles, to a version 3 that runs unbroken from the city to space.",
+				"href": "/docs/story-v3"
+			}
+		},
+		{
 			"id": "benchmark-mobile",
 			"date": "2026-11-11",
 			"ja": {

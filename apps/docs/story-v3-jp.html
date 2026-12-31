@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第3版までの道のり</title>
+<meta name="description" content="互換を追いかけた第 2 版から、HEALPix との出会い、自分で作ったタイル EqualTiles、そして街から宇宙までが一続きになった第 3 版まで。">
+<link rel="canonical" href="https://www.ortho-earth.com/docs/story-v3-jp">
+<link rel="alternate" hreflang="en" href="https://www.ortho-earth.com/docs/story-v3">
+<link rel="alternate" hreflang="ja" href="https://www.ortho-earth.com/docs/story-v3-jp">
+<link rel="alternate" hreflang="x-default" href="https://www.ortho-earth.com/docs/story-v3">
+<meta property="og:type" content="article">
+<meta property="article:published_time" content="2026-12-31">
+<meta property="og:title" content="第3版までの道のり">
+<meta property="og:description" content="互換を追いかけた第 2 版から、HEALPix との出会い、自分で作ったタイル EqualTiles、そして街から宇宙までが一続きになった第 3 版まで。">
+<meta property="og:url" content="https://www.ortho-earth.com/docs/story-v3-jp">
+<meta property="og:type" content="article">
+<meta property="og:image" content="https://www.ortho-earth.com/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"第3版までの道のり","description":"互換を追いかけた第 2 版から、HEALPix との出会い、自分で作ったタイル EqualTiles、そして街から宇宙までが一続きになった第 3 版まで。","url":"https://www.ortho-earth.com/docs/story-v3-jp","mainEntityOfPage":"https://www.ortho-earth.com/docs/story-v3-jp","inLanguage":"ja","image":"https://www.ortho-earth.com/og-image.jpg","datePublished":"2026-12-31","author":{"@type":"Person","name":"Kenji Yoshida","url":"https://www.ortho-earth.com/docs/introduction"},"publisher":{"@type":"Person","name":"Kenji Yoshida","url":"https://www.ortho-earth.com/docs/introduction"},"isPartOf":{"@type":"WebSite","name":"Ortho Earth","url":"https://www.ortho-earth.com/"}}</script>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="story.css">
+<style>.essay figure.ba { margin: 0.6em 0 1.8em; } .essay figure.ba img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); } .essay figure.ba figcaption { margin-top: 0.5em; font-size: 0.85em; line-height: 1.6; opacity: 0.8; }</style>
+</head>
+<body>
+<!-- Stories の記事（apps/www/stories.json のカードから開く）。日付は日本時間。出来事と数字は git の履歴と各 PR の記録から -->
+<nav class="story-nav"><a href="/v2/#stories" target="_top">Stories</a><a href="story-v3.html" lang="en">English</a></nav>
+<header class="masthead"><h1>第3版までの道のり</h1><p class="byline">2026-12-31 · Kenji Yoshida</p></header>
+<article class="reading essay">
+<p>第 2 版までの私は、がむしゃらに互換を求めていました。第 3 版は、その中から自分にとって重要なことを煮詰めて作った地球儀です。間にあったのは、HEALPix（ヒールピックス）との出会いと、地図のタイルを自分で作るという経験でした。</p>
+<h2>互換を追いかけた日々</h2>
+<p>2.1 では MapLibre を、2.2 では Cesium を追いかけました。どちらも公式の例を 1 本ずつ自分の地球儀で動かし、本物の絵と並べて採点するやり方です。Cesium の例は、最初の撮影では同じ絵が 23 本でした。11 月の 2.4 では、採点した 303 本のうち 234 本が同じ絵になり、動かない例は 0 本になりました。</p>
+<p>互換を追うと、先を行く人たちが何を大事にしてきたかを、1 本ずつ手でなぞることになります。その代わり、答えはいつも相手の側にあります。同じ絵になれば正解で、違えば間違いです。自分の地球儀が何を大事にするのかは、採点表には出てきません。</p>
+<h2>HEALPix との出会い</h2>
+<p>9 月に「Equal to all, fair to the Earth」という言葉を掲げました。けれども地球儀の下に敷いていた基図は、よその人が焼いたメルカトルのタイルでした。メルカトルのタイルは、同じ段の 1 枚でも、緯度 60 度では赤道の 4 分の 1 の広さしか受け持ちません。北緯と南緯の約 85 度で地図は終わり、その先の極は別に繕うことになります。丸い地球を描きながら、足元は四角い地図のままだったわけです。</p>
+<p>11 月 26 日より前、ortho-earth の記録に HEALPix という語は一度も出てきません。この日に設計案ができ、NASA の地球の写真を HEALPix のタイルに切った小さな地球儀が回りました。</p>
+<p>HEALPix は、天文学で全天の観測を扱うために作られた球の分け方です。球を同じ面積の 12 の面に分け、1 枚を 4 枚に、その 1 枚をまた 4 枚にと割っていきます。どこまで割っても、同じ段のタイルは全部同じ面積です。極も特別な場所ではありません。</p>
+<figure class="ba"><img src="story-v3-faces.webp" width="1600" height="695" loading="lazy" alt="12 の菱形の面に分けた世界地図。北に 4 面、赤道に 4 面、南に 4 面"><figcaption>世界を分ける 12 の面。北に 4 面、赤道に 4 面、南に 4 面。どの面も同じ面積です。</figcaption></figure>
+<p>もっとも、最初の設計案は慎重でした。利点が効くのは地球全体と極で、街の縮尺では小さい。結論は、今あるものを置き換えず、足すだけにする、というものでした。それが変わったのは、自分でタイルを焼き始めてからです。</p>
+<h2>自分でタイルを作る</h2>
+<p>設計案には、広く使われている PMTiles という 1 本のファイルには収められない、とも書いてありました。翌日、私は「12 個に分けて pm タイル化というのはどうですか？」と尋ねました。面ごとに 1 本、全部で 12 本。これで収まりました。その日のうちに東京の都心を焼き、続けて日本を焼きました。4,536 万の地物が、20 万枚あまりのタイルになりました。</p>
+<p>28 日には、焼いたタイルが本物の地球儀の上に継ぎ目なく並びました。29 日に全世界を焼き、このタイルに EqualTiles という名前が付きました。HEALPix の分け方を、地図のタイルとして使う形にしたものです。</p>
+<h2>今までと何が違うのか</h2>
+<p>第 2 版でも、標高や PLATEAU の建物など、自分で焼いたデータはありました。けれども基図は受け取るものでした。受け取ったタイルに困ったことがあれば、描く側で繕います。自分で焼くと、困ったことをタイルの側で直せます。いちばん大きな違いはここでした。</p>
+<div class="table-wrap"><table><thead><tr><th></th><th>受け取ったタイル</th><th>自分で作ったタイル</th></tr></thead><tbody><tr><td>1 枚の広さ</td><td>緯度で変わる</td><td>同じ段なら、どこでも同じ</td></tr><tr><td>極</td><td>約 85 度で終わり、別に繕う</td><td>ほかの場所と同じ 1 枚</td></tr><tr><td>地図と標高</td><td>別々のタイルを、描く時に合わせる</td><td>同じ番地の 1 枚ずつで、そのまま重なる</td></tr><tr><td>建物の足元</td><td>描く時に標高を引いて探す</td><td>焼く時に入れておく</td></tr><tr><td>トンネル</td><td>描く側で工夫する</td><td>入口と出口の高さを入れ、その間をまっすぐ結ぶ</td></tr><tr><td>おかしな所を見つけたら</td><td>描く側で繕う</td><td>焼き直す</td></tr></tbody></table></div>
+<p>それでも、前のやり方はしばらく残っていました。12 月の初め、標高はもう HEALPix で焼いてあったのに、描く時にはわざわざメルカトルの絵へ引き直していました。そのせいで、南極に筋と白い四角が出ていました。「なんで南極に対して作った HEALPix の DEM を使用しないのですか」と私は書いています。タイルのまま描くようにすると、極の継ぎはぎが要らなくなりました。</p>
+<figure class="ba"><img src="story-v3-poles.webp" width="1000" height="500" loading="lazy" alt="地球儀で見た北極と南極。隙間なく描かれている"><figcaption>EqualTiles で描いた北極と南極。極のための特別な蓋はありません。</figcaption></figure>
+<p>もちろん、ただではありません。自分で作るということは、焼く時間も、置き場所も、出典の表示も、間違いも、全部自分で引き受けるということです。12 月 8 日には、焼き上がっていたものを焼き直すと決めました。地球は完全な球ではなく、少しつぶれた楕円体です。球のつもりで緯度をそのまま使うと、赤道と極でタイルの面積が 1.35 % 違ってしまいます。私が書いたのは「真の等積にしよう。楕円体が宇宙との違い」という一言でした。</p>
+<p>Equal と名乗るなら、本当に等しくなければなりません。言葉が先にあって、タイルが後から追いつきました。</p>
+<h2>一つの宇宙観</h2>
+<p>12 月 21 日、同じやり方で月を焼きました。翌日には火星、水星、金星も焼きました。どの星も同じ 12 の面で、同じ割り方です。空を測るために生まれた分け方で地球を描き、その地球のタイルの作り方で、今度は月や惑星を描いています。</p>
+<p>第 3 版では、街角から引いていくと、国が見え、丸い地球が見え、そのまま月や惑星、星空まで出て行けます。平らな地図と立体の地図を切り替えるボタンはありません。地図と地球儀と宇宙は別々のものではなく、一続きのものです。互換を追いかけていた頃にはなかった、一つの宇宙観ができました。</p>
+<figure class="ba"><img src="story-v3-saturn.webp" width="1200" height="673" loading="lazy" alt="第 3 版で見た土星"><figcaption>第 3 版の土星。街を見ていた同じ画面から、ここまで続いています。</figcaption></figure>
+<h2>煮詰めて残ったもの</h2>
+<p>12 月 28 日の朝、「v3 は v2 から分離して、すっきりと開発したいです」と書きました。古いエンジンを削るのではなく、新しく小さく書くことにしました。土台は EqualTiles、描画は WebGPU だけです。最初の版はその朝のうちに動き、触った感想は「すごく軽くていい感じ」でした。</p>
+<p>何を残すかは、次のように決まっていきました。</p>
+<ul>
+<li><strong>等しいこと。</strong>地球のどこでも、同じ広さのタイルで描く。</li>
+<li><strong>続いていること。</strong>平面と立体、街と宇宙の間に切り替えを置かない。</li>
+<li><strong>軽いこと。</strong>起動の時に読むプログラムは、圧縮して 120 KB 以下に収める。</li>
+<li><strong>すっきりしていること。</strong>画面にボタンを増やさない。</li>
+</ul>
+<p>互換を捨てたわけではありません。Cesium と MapLibre の書き方で使う口は、第 3 版にもあります。ただ、真ん中ではなく、必要な人が開ける入口になりました。がむしゃらに追いかけた時間があったから、何を真ん中に置くかを自分で決められたのだと思います。</p>
+<h2>第 3 版までのマイルストーン</h2>
+<div class="table-wrap"><table><thead><tr><th>日付</th><th>出来事</th></tr></thead><tbody><tr><td>9月22日</td><td>「Equal to all, fair to the Earth」を掲げる</td></tr><tr><td>10月31日</td><td>2.2。Cesium の公式例で、同じ絵が 23 本から 190 本に</td></tr><tr><td>11月9日</td><td>2.4。同じ絵は 234 本に</td></tr><tr><td>11月26日</td><td>HEALPix の設計案と、最初の小さな地球儀</td></tr><tr><td>11月27日</td><td>12 の面に分けて PMTiles に収める。東京と日本を焼く</td></tr><tr><td>11月29日</td><td>全世界を焼く。EqualTiles という名前が付く</td></tr><tr><td>12月3日</td><td>標高を HEALPix のタイルのまま描く</td></tr><tr><td>12月8日</td><td>楕円体の上での「真の等積」に決め、焼き直しへ。EqualTiles の仕様を公開</td></tr><tr><td>12月21日</td><td>月を同じタイルで焼く。翌日に火星、水星、金星</td></tr><tr><td>12月28日</td><td>第 3 版を新しく書き始め、その朝に最初の版が動く</td></tr><tr><td>12月30日</td><td>第 2 版にある機能を第 3 版へ移し終える</td></tr><tr><td>12月31日</td><td>サイトのトップを第 3 版に替え、3.0.0 を npm に置く</td></tr></tbody></table></div>
+<h2>振り返って</h2>
+<p>9 月に掲げた「Equal to all, fair to the Earth」が、第 3 版で現実になった気がしています。</p>
+<p>第 3 版は、2027 年の元日に公開する予定です。第 2 版と、ここまでの記事は、そのまま残しておきます。</p>
+<div class="sig">Kenji Yoshida @ Yokohama</div>
+</article>
+</body>
+</html>
