@@ -280,6 +280,7 @@ const globe = await openPage({ target: document.getElementById("globe"), view: {
 - `openPage` は、地球儀に、出典・縮尺・押した地物の札・URL の `#` の視点だけを付ける。検索・設定の画面・ファイルを開く口は付けない。何も要らない頁は `createGlobe` を使う。
 - V3 が頁と一緒に配る物（空の絵・粗い世界・言葉の表＝約 5.6 MB）は、組み立てた頁の `<base>v3/` に写る。使う時にだけ読む。
 - V3 のプログラムは、使う頁ごとに束ねる。頁の間で 1 つを分け合う仕組み（v2 の共有エンジン）は、まだ無い。
+- **npm に出す物**は `npm run pack:npm` が `v3/npm/` に組み立てる（名前は `@ortho-earth/v3`・中身は .js と .d.ts・Cesium の口は入れない）。使う人の手順書は `apps/www/public/start-v3.md`。`npm run test:npm` が、空のプロジェクトに入れて手順のとおりに動かす。
 - 見本は `part/example/`。検定は `npm run test:part`（開発の時と、別のパスへ組み立てた時の両方で開く）。
 
 ## V3 の頁（`pages/`）

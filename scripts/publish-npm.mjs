@@ -28,6 +28,9 @@ for (const pat of JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "u
 		if (!p.private && p.name && p.version) ws.push({ dir: d, ...p });
 	}
 }
+// V3 は workspace でない（依存を分けている）＝ node v3/tools/npm.mjs が組み立てた v3/npm が在れば、それも出す
+const v3 = path.join(ROOT, "v3/npm/package.json");
+if (fs.existsSync(v3)) ws.push({ dir: "v3/npm", alone: true, ...JSON.parse(fs.readFileSync(v3, "utf8")) });
 const byName = new Map(ws.map(p => [p.name, p]));
 const bad = pick.filter(n => !byName.has(n));
 if (bad.length) { console.error(`✗ 公開できる workspace に無い名前：${bad.join(" ")}`); process.exit(1); }
@@ -62,9 +65,9 @@ const done = [];
 for (const p of order) {
 	const repo = typeof p.repository === "string" ? p.repository : p.repository?.url ?? "";
 	const prov = repo.includes(HOME_REPO) ? [] : ["--provenance=false"];
-	const cmd = ["publish", "--access", "public", "-w", p.name, ...prov, ...(dryRun ? ["--dry-run"] : [])];
+	const cmd = ["publish", "--access", "public", ...(p.alone ? [] : ["-w", p.name]), ...prov, ...(dryRun ? ["--dry-run"] : [])];
 	console.log(`\n--- npm ${cmd.join(" ")}`);
-	const r = spawnSync("npm", cmd, { cwd: ROOT, stdio: "inherit" });
+	const r = spawnSync("npm", cmd, { cwd: p.alone ? path.join(ROOT, p.dir) : ROOT, stdio: "inherit" });
 	if (r.status !== 0) {
 		console.error(`\n✗ ${p.name} で止めた（済み：${done.join("・") || "なし"}）。直して打ち直せば、済んだ物は飛ばして続く`);
 		out(done); process.exit(1);

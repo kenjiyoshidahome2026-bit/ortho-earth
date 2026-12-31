@@ -1,4 +1,4 @@
-// ほかの頁の vite.config に入れる：plugins: [v3Part()]。先に `npm ci --prefix v3` が要る（V3 の依存は v3/node_modules に在る）。
+// ほかの頁の vite.config に入れる：plugins: [v3Part()]。npm の "@ortho-earth/v3/vite" も、このファイル。repo の中から使う時は、先に `npm ci --prefix v3` が要る（V3 の依存は v3/node_modules に在る）。
 // すること：(1)"ortho-earth-v3" と "ortho-earth-v3/<名前>" を v3 の中のファイルへ（package.json の exports が一覧）
 // (2) V3 が頁と一緒に配る物（public/ の空の絵・粗い世界・言葉の表）を、開発の時は配り、組み立てる時は <base>v3/ へ写す (3) worker などの決まりを揃える
 import { createHash } from "node:crypto";
@@ -7,15 +7,11 @@ import { extname, join, resolve, sep } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, ".."),
 	PUBLIC = join(ROOT, "public"),
-	NAME = "ortho-earth-v3",
-	/** public/ の中の、頁と一緒に配る物（試しの束と、V3 自身の頁だけの物は除く） */ SHIPPED = [
-		"sky",
-		"world",
-		"japan",
-		"words",
-		"kit.json",
-	],
-	TYPE = { ".json": "application/json", ".webp": "image/webp", ".png": "image/png" };
+	PACKAGE = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")),
+	/** repo の中では "ortho-earth-v3"、npm では "@ortho-earth/v3" */ NAME = PACKAGE.name;
+/** public/ の中の、頁と一緒に配る物（試しの束と、V3 自身の頁だけの物は除く） */
+export const SHIPPED = ["sky", "world", "japan", "words", "kit.json"];
+const TYPE = { ".json": "application/json", ".webp": "image/webp", ".png": "image/png" };
 /** 天体の絵の中身の印：絵を差し替えたら、端末の控え（src/coarse.ts）が取り直す */
 export const pictures = () =>
 	Object.fromEntries(
@@ -34,20 +30,20 @@ export const settings = (home) => ({
 	define: { __PICTURES__: JSON.stringify(pictures()), __V3_HOME__: JSON.stringify(home) },
 	worker: { format: "es" },
 	/* worker を自分の隣のファイルから作る部品は、開発の時も束ねない */ optimizeDeps: {
-		exclude: ["geoedit", "geopbf", "@ortho-earth/cesium", "@ortho-earth/globe"],
+		exclude: [NAME, "geoedit", "geopbf", "@ortho-earth/cesium", "@ortho-earth/globe"],
 	},
 });
 /** Cesium の口を使う頁の optimizeDeps.include（CommonJS の部品が入っている） */
 export const CESIUM = ["core", "engine", "widgets"].map((n) => `@ortho-earth/cesium > @cesium/${n}`).concat("@ortho-earth/cesium > lerc");
 export function v3Part() {
-	const entries = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).exports;
 	let out = "",
 		prefix = "/v3/";
 	return {
-		name: "ortho-earth-v3",
+		name: NAME,
 		enforce: "pre",
 		config(c, { command }) {
-			if (!existsSync(join(ROOT, "node_modules/equaltiles"))) throw new Error("ortho-earth-v3: run `npm ci --prefix v3` first");
+			if (PACKAGE.private && !existsSync(join(ROOT, "node_modules/equaltiles")))
+				throw new Error("ortho-earth-v3: run `npm ci --prefix v3` first");
 			const base = c.base ?? "/";
 			return {
 				...settings((base === "" || base === "./" ? "" : base) + "v3/"),
@@ -61,8 +57,9 @@ export function v3Part() {
 		},
 		resolveId(id) {
 			if (id !== NAME && !id.startsWith(NAME + "/")) return null;
-			const to = entries["." + id.slice(NAME.length)];
-			if (!to) throw new Error(`${id} is not in the exports of v3/package.json`);
+			const e = PACKAGE.exports["." + id.slice(NAME.length)],
+				to = e?.default ?? e;
+			if (!to) throw new Error(`${id} is not in the exports of ${NAME}`);
 			return join(ROOT, to);
 		},
 		configureServer(server) {

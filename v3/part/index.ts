@@ -13,15 +13,20 @@ export * from "../src/globe.ts";
 export { asset } from "../src/home.ts";
 export { make };
 
-export interface PageOptions extends GlobeOptions {
+export interface PageOptions extends Omit<GlobeOptions, "target"> {
+	/** 地図を入れる要素か、その CSS セレクター */
+	target: HTMLElement | string;
 	/** 視点を URL の # に書き、# から読む（既定 true） */
 	hash?: boolean;
 	/** 押した地物の属性の札を出す（既定 true）。自分で札を作る頁は false */
 	card?: boolean;
 }
 /** 地球儀を開き、出典と縮尺を付ける。# に視点が在れば、view より先に使う */
-export async function openPage({ hash = true, card = true, ...o }: PageOptions): Promise<Globe> {
-	const at = hash ? parseHash(location.hash) : null,
+export async function openPage({ hash = true, card = true, target: where, ...rest }: PageOptions): Promise<Globe> {
+	const target = typeof where === "string" ? document.querySelector<HTMLElement>(where) : where;
+	if (!target) throw new Error(`openPage: no element matches ${where}`);
+	const o = { ...rest, target },
+		at = hash ? parseHash(location.hash) : null,
 		lang = (o.lang ?? navigator.language).split("-")[0],
 		[globe] = await Promise.all([createGlobe({ ...o, ...(at && { view: at, body: at.body, time: at.time }) }), loadWords(lang)]),
 		scale = make("div", { id: "scale" }),

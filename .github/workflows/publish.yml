@@ -47,6 +47,8 @@ jobs:
           cache: npm
           registry-url: https://registry.npmjs.org
       - run: npm ci --no-audit --no-fund
+      - name: V3（@ortho-earth/v3）を組み立てる
+        run: npm ci --prefix v3 --no-audit --no-fund && node v3/tools/npm.mjs
       - name: npm 11（Trusted Publishing は npm 11.5.1 以上）
         run: npm install -g npm@11 && npm -v
       - name: 出す
@@ -77,6 +79,11 @@ jobs:
         run: |
           sleep 30   # 登録簿の CDN に新しい版が届くまで
           FROM_NPM=1 npm run verify:npm -w @ortho-earth/globe
+      - name: V3 の公開物で検定（手順書 start-v3.md のとおりに入れて動かす）
+        if: contains(needs.publish.outputs.published, '@ortho-earth/v3')
+        run: |
+          npm ci --prefix v3 --no-audit --no-fund
+          cd v3 && npx playwright install chromium && node tests/make-demo.mjs && FROM_NPM=1 node tests/npm.mjs
 
   mirror:
     needs: [publish, verify-npm]   # 公開物の検定が通ってから写す（前は同じジョブの続きだった＝同じ順）
