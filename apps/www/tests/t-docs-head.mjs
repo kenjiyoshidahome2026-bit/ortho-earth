@@ -28,10 +28,13 @@ test("英日の対は互いに hreflang（en・ja・x-default）を持つ", () =
 test("片方だけの docs は hreflang を持たない", () => {
 	for (const f of names.filter(f => !names.includes(f.endsWith("-jp") ? f.slice(0, -3) : f + "-jp"))) assert.ok(!read(f + ".html").includes("hreflang"), f);
 });
-test("トップは自分を指す canonical を持ち、docs へのリンクに .html を付けない", () => {
-	const html = readFileSync(new URL("../index.html", import.meta.url), "utf8"), stories = readFileSync(new URL("../stories.json", import.meta.url), "utf8");
-	assert.ok(html.includes(`<link rel="canonical" href="${ORIGIN}/" />`));
-	assert.doesNotMatch(html, /href="\/docs\/[^"]*\.html/);
+test("トップと /v2/ は自分を指す canonical を持ち、docs へのリンクに .html を付けない", () => {
+	const stories = readFileSync(new URL("../stories.json", import.meta.url), "utf8");
+	for (const [f, at] of [["index.html", "/"], ["v2/index.html", "/v2/"]]) {
+		const html = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+		assert.ok(html.includes(`<link rel="canonical" href="${ORIGIN}${at}" />`), f);
+		assert.doesNotMatch(html, /href="\/docs\/[^"]*\.html/);
+	}
 	assert.doesNotMatch(stories, /"\/docs\/[^"]*\.html/);
 });
 // 共有カードと構造化データ（2026-10-23）：sitemap に載る docs は og:title・og:image・twitter:card と TechArticle の JSON-LD を持ち、title・description と揃う
@@ -62,12 +65,12 @@ test("withDocsHead は何度通しても同じ・og:title が無い頁には tit
 	assert.equal(ld.headline, "A & B");
 	assert.equal(ld.description, 'say "hi"');
 });
-test("トップは WebSite・Person・SoftwareApplication の JSON-LD を持つ", () => {
-	const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+test("トップと /v2/ は WebSite・Person・SoftwareApplication の JSON-LD を持つ", () => { for (const f of ["index.html", "v2/index.html"]) {
+	const html = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
 	const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
 	assert.deepEqual(ld["@graph"].map(n => n["@type"]), ["WebSite", "Person", "SoftwareApplication"]);
 	for (const n of ld["@graph"]) assert.ok(n["@id"].startsWith(ORIGIN + "/#"), n["@id"]);
-});
+} });
 test("一番上に 404.html がある（無いと Pages が無い URL にトップを 200 で返す＝ソフト 404）", () => {
 	const html = readFileSync(new URL("../public/404.html", import.meta.url), "utf8");
 	assert.match(html, /<meta name="robots" content="noindex">/);

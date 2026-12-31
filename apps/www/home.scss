@@ -1,0 +1,78 @@
+/* V3 のホームページ（/）。色・字・余白はブランドガイドに合わせる：地は黒、光る色（--limb）は「V3 を開く」とリンクだけ */
+@font-face { font-family: Orbitron; font-weight: 500; font-display: swap; src: url("/home/orbitron-500.woff2") format("woff2"); }
+@font-face { font-family: Jost; font-weight: 300; font-display: swap; src: url("/home/jost-300.woff2") format("woff2"); }
+:root {
+	color-scheme: dark;
+	--void: #020305; --panel: #121a30; --ink: #dfe6f3; --ink-strong: #fff; --muted: #8fa3c8; --line: #5a6d96; --limb: #5c9ef5;
+	--side: clamp(20px, 5vw, 72px);
+}
+* { box-sizing: border-box; }
+html { background: var(--void); }
+html.i18n-wait [data-t] { visibility: hidden; }
+body { margin: 0; color: var(--ink); font: 400 16px/1.75 "Zen Kaku Gothic New", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", system-ui, sans-serif; }
+/* 日本語でない頁は、その言語の字形で出す（漢字も中国語・韓国語の書体に任せる） */
+html:not(:lang(ja)) body { font-family: system-ui, sans-serif; }
+h1, h2, h3, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+img { display: block; }
+a { color: inherit; }
+a:focus-visible, select:focus-visible { outline: 2px solid var(--limb); outline-offset: 3px; }
+
+.hero { position: relative; display: flex; flex-direction: column; justify-content: space-between; min-height: 100vh; min-height: 100svh; overflow: hidden;
+	.earth { position: absolute; inset: 0; }
+	.earth img { width: 100%; height: 100%; object-fit: cover; object-position: 100% 50%; }
+	.top, .words { position: relative; }
+	.top { display: flex; justify-content: flex-end; align-items: center; gap: 20px; padding: 20px var(--side); font-size: 14px;
+		a { text-decoration: none; }
+		a:hover { text-decoration: underline; }
+	}
+	.lang { max-width: 9.5rem; padding: 6px 8px; font: inherit; color: var(--ink); background: rgb(2 3 5 / .7); border: 1px solid var(--line); border-radius: 6px; }
+	.words { padding: 0 var(--side) clamp(36px, 7vh, 80px); }
+	h1 img { width: min(66vw, 1000px); height: auto; }
+	.motto { margin: clamp(14px, 2vw, 26px) 0 0 min(10.6vw, 160px); font: 300 clamp(22px, 2.9vw, 42px)/1.3 Jost, system-ui, sans-serif; letter-spacing: .02em; }
+	.lead { margin-top: clamp(28px, 5vh, 52px); font-size: 18px; color: var(--ink-strong); }
+	.open { display: inline-block; margin-top: 16px; padding: 12px 30px; border-radius: 8px; background: var(--limb); color: var(--void); font-weight: 600; text-decoration: none; }
+	.open:hover { background: #7fb3f8; }
+	.note { margin-top: 12px; font-size: 14px; color: var(--muted); }
+}
+[dir="rtl"] .hero { .words { direction: ltr; } .lead, .note { direction: rtl; text-align: left; } }
+
+main { max-width: 1344px; margin: 0 auto; padding: clamp(64px, 10vw, 128px) var(--side) 0; }
+section + section { margin-top: clamp(72px, 11vw, 144px); }
+h2 { margin-bottom: 28px; font-size: clamp(24px, 3vw, 34px); font-weight: 500; line-height: 1.3; color: var(--ink-strong); text-wrap: balance; }
+h3 { margin-bottom: 6px; font-size: 17px; font-weight: 600; line-height: 1.45; color: var(--ink-strong); text-wrap: balance; }
+html:lang(en) h2 { font-family: Orbitron, system-ui, sans-serif; letter-spacing: .03em; }
+
+.view { display: block;
+	img { width: 100%; height: auto; aspect-ratio: 16 / 8; object-fit: cover; border-radius: 8px; }
+}
+.points { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 32px 32px; margin-top: 32px;
+	p { font-size: 15px; line-height: 1.7; }
+}
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 32px 24px;
+	a { display: block; text-decoration: none; color: var(--ink-strong); }
+	a:hover span { text-decoration: underline; }
+	img { width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; margin-bottom: 10px; border-radius: 8px; background: var(--panel); }
+}
+.more { display: flex; flex-wrap: wrap; gap: 4px 28px;
+	a { display: inline-block; padding: 6px 0; color: var(--limb); text-decoration: none; }
+	a:hover { text-decoration: underline; }
+}
+.cards + .more { margin-top: 32px; }
+.before { padding-top: 48px; border-top: 1px solid rgb(90 109 150 / .45);
+	h2 { margin-bottom: 8px; font-size: 22px; }
+	.more { margin-top: 10px; }
+}
+footer { max-width: 1344px; margin: 0 auto; padding: 56px var(--side) 48px; font-size: 13px; color: var(--muted);
+	.credits { margin-top: 6px; max-width: 80ch; }
+}
+@media (max-width: 700px) {
+	.hero { .top { gap: 16px; }
+		h1 img { width: min(100%, 420px); }
+		.motto { margin-left: 0; }
+	}
+	.view img { aspect-ratio: 16 / 10; }
+}
+@media (max-width: 1000px) and (min-width: 480px) { .points { grid-template-columns: 1fr 1fr; } }
+/* 縦長の画面＝字が昼の側に重なるので、下を暗くする */
+@media (max-aspect-ratio: 1/1) { .hero .earth::after { content: ""; position: absolute; inset: 35% 0 0; background: linear-gradient(transparent, rgb(2 3 5 / .82) 55%); } }

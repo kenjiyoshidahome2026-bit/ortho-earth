@@ -283,3 +283,7 @@ body #demoOverlay main .apps.stories .story-desc { margin: 0; font-size: .92rem;
 body #demoOverlay main .apps.stories .story-desc time { margin-inline-end: .8em; font-size: .8rem; color: var(--accent-2-bright); font-variant-numeric: tabular-nums; }
 html:lang(ja) body #demoOverlay main .apps.stories .story[data-l="en"],
 html:not(:lang(ja)) body #demoOverlay main .apps.stories .story[data-l="ja"] { display: none; }
+/* V3 のホームページへ（2026-12-31） */
+body #demoOverlay main .to-v3 { margin: -.6rem 0 1.4rem; }
+body #demoOverlay main .to-v3 a { color: var(--accent-color); font-weight: 600; text-decoration: none; }
+body #demoOverlay main .to-v3 a:hover { text-decoration: underline; }

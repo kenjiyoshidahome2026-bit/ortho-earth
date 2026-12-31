@@ -1,0 +1,51 @@
+{
+	"groups": [
+		{
+			"title": "The map itself",
+			"img": "tokyo", "size": [1800, 1010], "href": "/v3/#16.3/35.6586/139.7454/65t", "label": "Tokyo in 3D",
+			"items": [
+				["Fair in area", "Base map, buildings and terrain all use EqualTiles, tiles of equal area built on HEALPix. Every place on Earth is treated alike."],
+				["Small", "The best of V2, built anew on WebGPU alone. The code and styles read at start-up are under 120 KB (gzip)."],
+				["2.54 billion buildings", "The world's buildings in 3D. Move from the Solar System to a street corner without changing screens."],
+				["Flat maps, fair too", "An Equal Earth world map, which keeps areas true, is built in."]
+			]
+		},
+		{
+			"title": "Light and sky",
+			"img": "saturn", "size": [1530, 858], "href": "/v3/#saturn/-1/15/0", "label": "Saturn",
+			"items": [
+				["The Solar System by date", "Pick a date and time. The planets and moons take their places, and day, night and phases follow the Sun."],
+				["Mountains on other worlds", "The Moon, Mars, Venus and Mercury stand in relief, drawn from photographs and elevation data."],
+				["Sunlight through the air", "Dawn and dusk take their colors from the height of the Sun. Mountains and buildings cast shadows."],
+				["Cities at night", "City lights show from space. Turn on lit windows and the buildings glow too."],
+				["Today's clouds", "Clouds as weather satellites saw them about 30 to 60 minutes ago."]
+			]
+		},
+		{
+			"title": "Make it your map",
+			"img": "kawazu", "size": [836, 470], "href": "/v3/kawazu", "label": "Kawazu loop bridge, a point cloud",
+			"items": [
+				["Open GIS files", "Drop a file on the map. The main GIS formats open as they are."],
+				["Draw and edit", "Draw your own shapes and see them on the map at once."],
+				["Take it offline", "Save the area you need and open it without a connection."]
+			]
+		}
+	],
+	"pages": [
+		{ "href": "/v3/hex", "title": "World population in hexagons", "img": "hex", "size": [760, 475] },
+		{ "href": "/v3/sats", "title": "Satellites", "img": "sats", "size": [540, 338] },
+		{ "href": "/v3/quakes", "title": "World earthquakes", "img": "quakes", "size": [510, 319] },
+		{ "href": "/v3/clock", "title": "World clock", "img": "clock", "size": [760, 475] },
+		{ "href": "/v3/terrain?in=jp", "title": "Landforms of Japan", "img": "terrain", "size": [740, 463] },
+		{ "href": "/v3/onsen", "title": "Hot springs of Japan", "img": "onsen", "size": [760, 475] },
+		{ "href": "/v3/world", "title": "Nations of the World" },
+		{ "href": "/v3/city", "title": "Digital twins of eight Japanese cities" },
+		{ "href": "/v3/parks", "title": "National Parks of Japan" },
+		{ "href": "/v3/quiz", "title": "World quiz" },
+		{ "href": "/v3/fireworks", "title": "Fireworks over Sumida" },
+		{ "href": "/v3/geopbf", "title": "Convert GIS files in your browser" },
+		{ "href": "/v3/scene", "title": "Make a video" },
+		{ "href": "/v3/census", "title": "日本の国勢調査", "lang": "ja" },
+		{ "href": "/v3/gishub", "title": "日本の公開GISデータ", "lang": "ja" }
+	]
+}

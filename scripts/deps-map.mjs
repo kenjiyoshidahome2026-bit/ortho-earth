@@ -153,7 +153,7 @@ function htmlRoots(html, appDir) {
 }
 
 const ENTRY = {
-	"/": "apps/www/index.html", "/quiz/": "apps/quiz/index.html", "/world/": "apps/world/index.html", "/solar/": "apps/solar/index.html",
+	"/": "apps/www/index.html", "/v2/": "apps/www/v2/index.html", "/quiz/": "apps/quiz/index.html", "/world/": "apps/world/index.html", "/solar/": "apps/solar/index.html",
 	"/himekuri/": "apps/himekuri/index.html", "/geopbf/": "apps/geopbf-demo/index.html", "/maplibre/": fs.existsSync(path.join(ROOT, "apps/engine/src/maplibre.ts")) ? "apps/engine/src/maplibre.ts" : "apps/ortho-globe/engine/maplibre.js",
 	"/gishub-jp/": "apps/gishub-jp/index.html", "/japan/census2020/": "apps/census2020/index.html", "/nl/": "apps/ortho-nl/index.html", "/globe/quakes/": "apps/quakes/index.html", "/yokohama/": "apps/yokohama/index.html", "/kyoto/": "apps/kyoto/index.html", "/fukuoka/": "apps/fukuoka/index.html", "/sapporo/": "apps/sapporo/index.html", "/asahikawa/": "apps/asahikawa/index.html", "/asakura/": "apps/asakura/index.html", "/kawaba/": "apps/kawaba/index.html", "/kusatsu/": "apps/kusatsu/index.html",
 };
@@ -168,7 +168,7 @@ const entryOf = href => {
 	return `${dir}/${m[2] ? m[2] + ".html" : "index.html"}`;
 };
 
-const demos = [{ id: "www", title: "www (top page)", href: "/" }, ...JSON.parse(fs.readFileSync(path.join(ROOT, "apps/www/demos.json"), "utf8")).demos];
+const demos = [{ id: "www", title: "www (top page)", href: "/" }, { id: "www-v2", title: "www (V2 top page)", href: "/v2/" }, ...JSON.parse(fs.readFileSync(path.join(ROOT, "apps/www/demos.json"), "utf8")).demos];
 const engineCache = new Map();
 async function engineFiles(spec) {
 	if (!engineCache.has(spec)) engineCache.set(spec, await walk([SPEC.get(spec)], true, true));
