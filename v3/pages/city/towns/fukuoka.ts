@@ -530,8 +530,6 @@ const LOD2_WARDS = ["40131", "40132", "40133"];
 const LOD2_PREFETCH = ["福岡博多区", "福岡中央区"];
 /** 通信なしの保存で端末に詰める建物＝7 区（エンジンの登録簿の名前・福岡に橋梁の登録は無い） */
 const BLD_SETS = WARDS.filter((w) => LOD2_WARDS.includes(w.code)).map((w) => "福岡" + w.name);
-/** 市の外の覆い（穴＝市の外周）の外枠 [w,s,e,n]。枠の縁が画面に入ったら覆いごと消す */
-const MASK_BOX: [number, number, number, number] = [129.4, 32.9, 131.1, 34.4];
 
 /** 鉄道の路線名（rail.json の「事業者 路線」）→ 英語（日本語以外で出す）。地下鉄の N02 の路線名は bake の後に確かめて足す */
 const RAIL_LINES_EN: Record<string, string> = {
@@ -574,7 +572,6 @@ export const CITY: CityConfig = {
 	addrPrefix: "福岡市",
 	bbox: CITY_BBOX,
 	view: CITY_VIEW,
-	maskBox: MASK_BOX,
 	wards: WARDS,
 	spots: SPOTS,
 	tour: TOUR,

@@ -169,6 +169,18 @@ try {
 		assert.ok(await page.evaluate(() => seen.some((s) => /layer wrong: unknown expression/.test(s))));
 		assert.deepEqual(await pixel(400, 300), [0, 0, 255, 255], "one wrong layer does not stop the others");
 		await page.evaluate(() => map.removeLayer("wrong"));
+		// 傾けて寄る：面の角が目の後ろへ回っても、内と外が入れ替わらない
+		const before = await page.evaluate(() => ({ center: map.getCenter().toArray(), zoom: map.getZoom() }));
+		for (const [center, alpha] of [
+			[[142, 34], 0],
+			[[139, 34], 255],
+		]) {
+			await page.evaluate((center) => map.jumpTo({ center, zoom: 9, pitch: 60 }), center);
+			await frame();
+			assert.equal((await pixel(300, 500))[3], alpha, `tilted, near ${center}`);
+		}
+		await page.evaluate((v) => map.jumpTo({ ...v, pitch: 0 }), before);
+		await frame();
 	});
 	await step("symbols", async () => {
 		await page.evaluate(() => {

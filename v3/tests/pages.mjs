@@ -369,6 +369,26 @@ await step(
 			await page.locator(`[data-tab=${tab}]`).click();
 			await page.waitForFunction((t) => document.querySelector(".yk-panel").innerText.includes(t), says);
 		}
+		// 街の外の覆い：傾けても、街の中は塗らず、外だけを塗る
+		const veil = (ll) =>
+				page.evaluate((ll) => {
+					const [x, y] = globe.project(ll);
+					return Math.max(
+						...[...document.querySelectorAll("#globe canvas")].map((c) => {
+							const k = c.width / innerWidth;
+							return c.getContext("2d")?.getImageData(x * k, y * k, 1, 1).data[3] ?? 0;
+						}),
+					);
+				}, ll),
+			seen = await page.evaluate(() => globe.view);
+		for (const pitch of [0, 60, 80]) {
+			await page.evaluate((pitch) => globe.jumpTo({ lon: 139.77, lat: 35.678, zoom: 14, pitch }), pitch);
+			await page.waitForTimeout(700);
+			assert.equal(await veil([139.7655, 35.6775]), 0, `inside the town, tilted ${pitch}`);
+			assert.ok((await veil([139.757, 35.6785])) > 20, `outside the town, tilted ${pitch}`);
+		}
+		await page.evaluate((v) => globe.jumpTo(v), seen);
+		await page.waitForTimeout(500);
 		// 自宅のまわりを調べた地点を、名前を付けて残す
 		const kept = () => page.evaluate(() => JSON.parse(localStorage.getItem("yk-places") ?? "[]").map((p) => p.n));
 		await page.locator(".hm-tap").click();
@@ -392,6 +412,15 @@ await step(
 			files = {
 				"wards.json": {
 					type: "FeatureCollection",
+					city: [
+						[
+							[139.76, 35.67],
+							[139.78, 35.67],
+							[139.78, 35.69],
+							[139.76, 35.69],
+							[139.76, 35.67],
+						],
+					],
 					features: [
 						{
 							type: "Feature",

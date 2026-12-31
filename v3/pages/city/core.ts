@@ -245,9 +245,6 @@ export const HAZARDS: Hazard[] = [
 export const BUILDINGS_MIN_ZOOM = 16.5;
 /** 市営地下鉄（線・駅の記号）を出す最小の z＝これ未満（市より広い縮尺）では消す（本人 2026-10-21）。全市を真上から収めた時（z≈10.5〜11）は出る */
 export const SUBWAY_MIN_ZOOM = 10;
-/** 見えている範囲が覆いの外枠の内側か（null＝球の縁が見える＝内側でない） */
-export const insideBox = (view: ArrayLike<number> | null, box: ArrayLike<number>) =>
-	!!view && view[0] > box[0] && view[1] > box[1] && view[2] < box[2] && view[3] < box[3];
 
 /** 指定緊急避難場所の対応災害（census2020 の焼き bousai/hinan の flags のビット順） */
 export const HINAN_FLAGS = [
@@ -980,8 +977,6 @@ export interface CityConfig extends CityWards, CityState {
 	zonesTitle: string;
 	bbox: [number, number, number, number];
 	view: View;
-	/** 市の外の覆いの外枠 [w,s,e,n]（枠の縁が画面に入ったら覆いごと消す） */
-	maskBox: [number, number, number, number];
 	spots: Spot[];
 	tour: string[];
 	/** 名所ツアーの最初の札（市の大きさの一言） */
