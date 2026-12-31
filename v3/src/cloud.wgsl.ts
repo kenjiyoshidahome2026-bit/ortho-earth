@@ -32,6 +32,7 @@ const A = ${(6378137 + CLOUDS.height).toFixed(1)}; const FLAT = ${((6378137 + CL
 	// 太陽の側の隣がもっと厚ければ陰る：低い日ほど、雲の凹凸が浮く
 	let side = clamp((textureSampleLevel(clouds, smp, world(p + F.light.xyz * 24000.0), max(log2(px / 7800.0), 0.0)).r - raw) * 0.9, 0.0, 0.4) * F.light.w * select(0.0, 1.0, above);
 	let near = smoothstep(200.0, 6000.0, t);   // くぐる時に、画面が急に白くならない
-	return O(vec4f(haze(mix(day * (1.0 - side * vec3f(1.0, 0.92, 0.78)), ${color(CLOUDS.night)}, dusk(p)), p), select(0.0, thick * select(${CLOUDS.alpha[0].toFixed(2)} * min(F.veil.x * 10.0, 1.0), F.veil.x, above) * far * near, disc > 0.0 && t > 0.0)), clamp(F.clip[3].z / max(t * dot(d, F.fwd.xyz), 1.0), 0.0, 1.0));
+	let front = t * (1.0 - 0.01 * smoothstep(1.0e6, 3.0e6, t));   // 引くと重なる写真の球は、角ばっていて所々が殻より高い（space.ts の swell）。隠れて丸い模様にならないよう、奥行きだけ手前に置く
+	return O(vec4f(haze(mix(day * (1.0 - side * vec3f(1.0, 0.92, 0.78)), ${color(CLOUDS.night)}, dusk(p)), p), select(0.0, thick * select(${CLOUDS.alpha[0].toFixed(2)} * min(F.veil.x * 10.0, 1.0), F.veil.x, above) * far * near, disc > 0.0 && t > 0.0)), clamp(F.clip[3].z / max(front * dot(d, F.fwd.xyz), 1.0), 0.0, 1.0));
 }
 `;

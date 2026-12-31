@@ -236,6 +236,12 @@ try {
 			],
 			// 寄った地図の雲：引くと海の上に白く、夜は灰色。くぐると空の雲
 			clouds: [{ lon: 137, lat: 36, zoom: 4.2, pitch: 0, bearing: 0 }, () => veiled("clouds", [0, 1], 40), { clouds: true }],
+			// 写真の地球と重なる間：写真の球が雲を隠さない（隠すと、球の面ごとの丸い模様になる）
+			cloudsfar: [
+				{ lon: 137, lat: 20, zoom: 3.4, pitch: 0, bearing: 0 },
+				() => veiled("clouds over the photo", [0, 1], 25),
+				{ clouds: true },
+			],
 			cloudsnight: [{ lon: 137, lat: 36, zoom: 4.2, pitch: 0, bearing: 0 }, null, { clouds: true, hour: 12 }],
 			cloudsclose: [
 				{ lon: 152, lat: 38, zoom: 9.5, pitch: 50, bearing: 0 },
