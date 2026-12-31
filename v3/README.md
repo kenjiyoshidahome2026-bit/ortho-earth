@@ -39,7 +39,7 @@ npm run test:japan  # 日本のデータ（外の本物のサーバーを読む�
 npm run test:browser  # 画面を使う検定を全部（japan の他）。名前を付ければその分だけ：npm run test:browser -- gpu drop
 ```
 
-公開：https://www.ortho-earth.com/v3/ 。main へのマージで Cloudflare Pages が www と一緒に組む（ルートの `build:all` の中の `build:v3` が `apps/www/dist/v3` へ写す）。検索エンジンには載せない（`noindex`）。
+公開：https://www.ortho-earth.com/v3/ 。main へのマージで Cloudflare Pages が www と一緒に組む（ルートの `build:all` の中の `build:v3` が `apps/www/dist/v3` へ写す）。検索エンジンには `/v3/` だけを載せる（2026-12-31 から）。`pages/` の頁は `noindex` のまま。
 
 URL の書き方（場所・時刻・引数の全部）は [docs/url.md](docs/url.md)。例：`#16.4/35.681/139.767/58t/30r`・`#moon/5.9/0/0`・`?light=0`・`?flat=1`。
 
