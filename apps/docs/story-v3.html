@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The road to version 3</title>
+<meta name="description" content="From version 2 and its chase for compatibility, through meeting HEALPix and making my own tiles, EqualTiles, to a version 3 that runs unbroken from the city to space.">
+<link rel="canonical" href="https://www.ortho-earth.com/docs/story-v3">
+<link rel="alternate" hreflang="en" href="https://www.ortho-earth.com/docs/story-v3">
+<link rel="alternate" hreflang="ja" href="https://www.ortho-earth.com/docs/story-v3-jp">
+<link rel="alternate" hreflang="x-default" href="https://www.ortho-earth.com/docs/story-v3">
+<meta property="og:type" content="article">
+<meta property="article:published_time" content="2026-12-31">
+<meta property="og:title" content="The road to version 3">
+<meta property="og:description" content="From version 2 and its chase for compatibility, through meeting HEALPix and making my own tiles, EqualTiles, to a version 3 that runs unbroken from the city to space.">
+<meta property="og:url" content="https://www.ortho-earth.com/docs/story-v3">
+<meta property="og:type" content="article">
+<meta property="og:image" content="https://www.ortho-earth.com/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"The road to version 3","description":"From version 2 and its chase for compatibility, through meeting HEALPix and making my own tiles, EqualTiles, to a version 3 that runs unbroken from the city to space.","url":"https://www.ortho-earth.com/docs/story-v3","mainEntityOfPage":"https://www.ortho-earth.com/docs/story-v3","inLanguage":"en","image":"https://www.ortho-earth.com/og-image.jpg","datePublished":"2026-12-31","author":{"@type":"Person","name":"Kenji Yoshida","url":"https://www.ortho-earth.com/docs/introduction"},"publisher":{"@type":"Person","name":"Kenji Yoshida","url":"https://www.ortho-earth.com/docs/introduction"},"isPartOf":{"@type":"WebSite","name":"Ortho Earth","url":"https://www.ortho-earth.com/"}}</script>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="story.css">
+<style>.essay figure.ba { margin: 0.6em 0 1.8em; } .essay figure.ba img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); } .essay figure.ba figcaption { margin-top: 0.5em; font-size: 0.85em; line-height: 1.6; opacity: 0.8; }</style>
+</head>
+<body>
+<!-- A Stories article (English edition of story-v3-jp). Dates are Japan time; events and numbers come from the git history and the PRs -->
+<nav class="story-nav"><a href="/v2/#stories" target="_top">Stories</a><a href="story-v3-jp.html" lang="ja">日本語</a></nav>
+<header class="masthead"><h1>The road to version 3</h1><p class="byline">2026-12-31 · Kenji Yoshida</p></header>
+<article class="reading essay">
+<p>Up to version 2, I chased compatibility with everything I had. Version 3 is the globe I made by boiling all of that down to what matters to me. Between the two came my encounter with HEALPix, and the experience of making map tiles myself.</p>
+<h2>The days of chasing compatibility</h2>
+<p>In 2.1 I followed MapLibre, and in 2.2 I followed Cesium. For both, I ran the official examples one by one on my own globe, put each picture next to the real one, and scored it. In the first run of the Cesium examples, 23 pictures matched. By 2.4 in November, 234 of the 303 scored examples matched, and none failed to run.</p>
+<p>Chasing compatibility means tracing by hand, one example at a time, what the people ahead of you have cared about. But the answer is always on their side. If the picture matches, it is right; if not, it is wrong. What my own globe should care about never appears on that score sheet.</p>
+<h2>Meeting HEALPix</h2>
+<p>In September I put up the words “Equal to all, fair to the Earth”. Yet the base map under the globe was made of Mercator tiles that other people had baked. A Mercator tile at 60 degrees of latitude covers only a quarter of the ground that a tile of the same level covers at the equator. The map ends at about 85 degrees north and south, and the poles beyond have to be patched separately. I was drawing a round Earth, but standing on a square map.</p>
+<p>Making tiles equal-area, so that each covers the same ground wherever it is, had always been on my mind. HEALPix gave that thought a form. The word HEALPix first appears in the records of ortho-earth on 26 November. That day there was a design draft, and a small globe turning, with NASA’s picture of the Earth cut into HEALPix tiles.</p>
+<p>HEALPix is a way of dividing a sphere, made in astronomy for handling observations of the whole sky. It divides the sphere into 12 faces of equal area, then splits each tile into four, and each of those into four again. However far you go, all tiles of one level have the same area. The poles are not special places.</p>
+<figure class="ba"><img src="story-v3-faces.webp" width="1600" height="695" loading="lazy" alt="A world map cut into 12 diamond-shaped faces: four in the north, four along the equator, four in the south"><figcaption>The 12 faces that divide the world: four in the north, four along the equator, four in the south. All have the same area.</figcaption></figure>
+<p>The first design draft was cautious, though. It said the benefits show at the scale of the whole globe and at the poles, and are small at the scale of a city. Its conclusion was to replace nothing and only add. That changed once I began baking tiles myself.</p>
+<h2>Making my own tiles</h2>
+<p>The draft also said that these tiles could not be stored in PMTiles, the widely used single-file format. The next day I asked, “How about splitting it into 12 and making those PMTiles?” One file per face, 12 in all. It worked. Central Tokyo was baked that same day, and then Japan: 45.36 million features became a little over 200,000 tiles.</p>
+<p>On the 28th, the tiles lined up on the real globe without a seam. On the 29th the whole world was baked, and the tiles got their name, EqualTiles: the HEALPix division, put into a form that works as map tiles.</p>
+<h2>What is different from before</h2>
+<p>Version 2 already had some data that I baked myself, such as elevation and the PLATEAU buildings. But the base map was something I received. When a tile you received causes trouble, you patch it while drawing. When you bake it yourself, you can fix the trouble in the tile. That was the biggest difference.</p>
+<div class="table-wrap"><table><thead><tr><th></th><th>Tiles I received</th><th>Tiles I make</th></tr></thead><tbody><tr><td>Ground covered by one tile</td><td>Changes with latitude</td><td>The same everywhere at one level</td></tr><tr><td>The poles</td><td>The map ends at about 85°, patched separately</td><td>A tile like any other</td></tr><tr><td>Map and elevation</td><td>Separate tiles, matched while drawing</td><td>One of each at the same address, so they simply overlap</td></tr><tr><td>The foot of a building</td><td>Looked up in the elevation while drawing</td><td>Baked in</td></tr><tr><td>Tunnels</td><td>Worked around while drawing</td><td>Heights of both portals baked in, joined by a straight line</td></tr><tr><td>When something looks wrong</td><td>Patch the drawing</td><td>Bake it again</td></tr></tbody></table></div>
+<p>Even so, the old way stayed on for a while. In early December the elevation was already baked on HEALPix, yet it was still being redrawn into Mercator pictures on its way to the screen. That left streaks and white squares over Antarctica. “Why aren’t we using the HEALPix DEM we made for Antarctica?” I wrote. Once the tiles were drawn as they are, the patchwork at the poles was no longer needed.</p>
+<figure class="ba"><img src="story-v3-poles.webp" width="1000" height="500" loading="lazy" alt="The Arctic and the Antarctic on the globe, drawn without gaps"><figcaption>The Arctic and the Antarctic drawn with EqualTiles. There is no special cap for the poles.</figcaption></figure>
+<p>It is not free, of course. Making tiles yourself means taking on all of it: the baking time, the storage, the credits, and the mistakes. On 8 December I decided to bake again what was already baked. The Earth is not a perfect sphere but a slightly flattened ellipsoid. If you use latitude as it is, as though on a sphere, the area of a tile differs by 1.35% between the equator and the poles. What I wrote was one line: “Let’s make it truly equal-area. The ellipsoid is what differs from the sky.”</p>
+<p>If it is called Equal, it has to be equal. The words came first, and the tiles caught up with them.</p>
+<h2>One view of the universe</h2>
+<p>On 21 December the Moon was baked in the same way, and the next day Mars, Mercury and Venus. Every one of them has the same 12 faces and the same way of splitting. A division born for measuring the sky now draws the Earth, and the way those Earth tiles are made now draws the Moon and the planets.</p>
+<p>In version 3 you can pull back from a street corner until you see the country, then the round Earth, and keep going out to the Moon, the planets and the stars. There is no button to switch between a flat map and a 3D one. The map, the globe and space are not separate things; they are continuous. I now have one view of the universe, which I did not have while I was chasing compatibility.</p>
+<figure class="ba"><img src="story-v3-saturn.webp" width="1200" height="673" loading="lazy" alt="Saturn seen in version 3"><figcaption>Saturn in version 3. The same screen that showed a city reaches all the way here.</figcaption></figure>
+<h2>What remained after boiling it down</h2>
+<p>On the morning of 28 December I wrote, “I want to separate v3 from v2 and develop it cleanly.” Rather than trimming the old engine, I chose to have a new, small one written. It stands on EqualTiles and draws with WebGPU only. The first version ran that same morning, and my comment on trying it was “very light, feels good”.</p>
+<p>What to keep was settled like this.</p>
+<ul>
+<li><strong>Equal.</strong> Everywhere on Earth is drawn with tiles of the same area.</li>
+<li><strong>Continuous.</strong> No switch between flat and 3D, or between the city and space.</li>
+<li><strong>Light.</strong> The program read at start-up stays under 120 KB compressed.</li>
+<li><strong>Uncluttered.</strong> No piling up of buttons on the screen.</li>
+</ul>
+<p>I have not thrown compatibility away. Version 3 also has entrances for code written the Cesium way and the MapLibre way. They are just no longer the centre, but doors for those who need them. I think it was the time spent chasing with everything I had that let me decide for myself what belongs in the centre.</p>
+<h2>Milestones to version 3</h2>
+<div class="table-wrap"><table><thead><tr><th>Date</th><th>What happened</th></tr></thead><tbody><tr><td>22 September</td><td>“Equal to all, fair to the Earth” goes up</td></tr><tr><td>31 October</td><td>2.2. Matching pictures in the Cesium examples go from 23 to 190</td></tr><tr><td>9 November</td><td>2.4. Matching pictures reach 234</td></tr><tr><td>26 November</td><td>The HEALPix design draft and the first small globe</td></tr><tr><td>27 November</td><td>Split into 12 faces to fit PMTiles. Tokyo and Japan baked</td></tr><tr><td>29 November</td><td>The whole world baked. The name EqualTiles appears</td></tr><tr><td>3 December</td><td>Elevation drawn directly from its HEALPix tiles</td></tr><tr><td>8 December</td><td>Decision for truly equal area on the ellipsoid, so everything is baked again. EqualTiles specification published</td></tr><tr><td>21 December</td><td>The Moon baked on the same tiles; Mars, Mercury and Venus the next day</td></tr><tr><td>28 December</td><td>Version 3 started from scratch; the first version runs that morning</td></tr><tr><td>30 December</td><td>The features of version 2 finish moving to version 3</td></tr><tr><td>31 December</td><td>The site’s top page becomes version 3, and 3.0.0 goes on npm</td></tr></tbody></table></div>
+<h2>Looking back</h2>
+<p>“Equal to all, fair to the Earth”, the words I put up in September: with version 3, I feel they have become real.</p>
+<p>Version 3 is planned for release on New Year’s Day 2027. Version 2, and the stories up to here, will stay where they are.</p>
+<div class="sig">Kenji Yoshida @ Yokohama</div>
+</article>
+</body>
+</html>
