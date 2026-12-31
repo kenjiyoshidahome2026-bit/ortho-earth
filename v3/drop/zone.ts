@@ -1,6 +1,7 @@
 // ファイルを開く口：地図に落とすか、設定の画面のボタンで選ぶ。読むのは worker（初めて開いた時に読み込む）。開けるのは 1 つで、次を開くと入れ替わる（V2 と同じ）。
 import { make } from "../kit/make.ts";
 import { metersPerPixel } from "../src/camera.ts";
+import type { View } from "../src/camera.ts";
 import type { Local } from "../src/overlay.ts";
 import type { Model } from "../src/glb.ts";
 import type { V3 } from "../src/math.ts";
@@ -28,7 +29,7 @@ import type { Stage } from "./stage.ts";
 import { gridWishOf, lookOf } from "./grid.ts";
 import type { GridWish, Mode } from "./grid.ts";
 import { Voxels, clockOf } from "./voxels.ts";
-import type { Ask, Report } from "./worker.ts";
+import type { Ask, Beside, Report } from "./worker.ts";
 import { sayIn } from "../kit/say.ts";
 
 /** 範囲が画面に収まる視点（3 割の余白）。引きすぎると地図でなくなり、寄りすぎると周りが分からない */
@@ -101,8 +102,9 @@ export function buildDrop(
 		lift = make("button", { type: "button", hidden: true }),
 		nudge = make("button", { type: "button", hidden: true, textContent: t("Move or resize") }),
 		grids = make("span", { className: "grids", hidden: true }),
+		veil = make("label", { className: "veil", hidden: true }),
 		zone = make("div", { id: "dropzone", hidden: true, textContent: t("Drop GIS files here") });
-	row.replaceChildren(input, open, shut, lift, nudge, grids);
+	row.replaceChildren(input, open, shut, lift, nudge, grids, veil);
 	document.body.append(zone);
 	let worker: Worker | null = null,
 		wait: ReturnType<typeof setTimeout> | undefined;
@@ -194,6 +196,9 @@ export function buildDrop(
 			unfollow = null;
 		}
 		thrown++;
+		extra?.close();
+		extra = null;
+		veil.hidden = true;
 		crowd?.close();
 		crowd = null;
 		if (held && !held.stop) hold(null);
@@ -206,6 +211,20 @@ export function buildDrop(
 		globe.setSwarm(null);
 		globe.setLocal(local);
 		solids = up.map((u) => globe.addSolid(u.model, { center: u.center }, true));
+	};
+	/** KML の、空中の面・画面の絵と、「初めは出さない」物の入り切り */ let extra: { close(): void } | null = null;
+	const besides = async (b: Beside | undefined, again: (all: boolean) => void): Promise<void> => {
+		if (!b) return;
+		if (b.hidden || b.all) {
+			const box = make("input", { type: "checkbox", checked: b.all });
+			box.onchange = () => again(box.checked);
+			veil.replaceChildren(box, " " + t("Also show what the file hides"));
+			veil.hidden = false;
+		}
+		if (!b.slabs.length && !b.screens.length) return;
+		const mine = ++thrown,
+			k = await import("./kml-show.ts");
+		if (mine === thrown) extra = k.besides(globe, b);
 	};
 	const annotate = async (l: Local | undefined, list: Note[] | undefined): Promise<void> => {
 		if (!l || !list) return;
@@ -308,6 +327,11 @@ export function buildDrop(
 		const to = { ...v, pitch: 0, bearing: 0 };
 		void (globe.body === "earth" ? globe.flyTo(to) : globe.goTo("earth", to));
 	};
+	/** KML の文書が決めた視点へ（傾きと向きも） */
+	const gaze = (v: View): void => {
+		const to = { ...v, zoom: Math.min(19, Math.max(0, v.zoom + Math.log2(innerHeight))), pitch: Math.min(75, v.pitch) };
+		void (globe.body === "earth" ? globe.flyTo(to) : globe.goTo("earth", to));
+	};
 	/** 追っているサービスの名前 */ let followed = "";
 	const seen = (): Box | null => {
 		// 画面の縁と中の地点を囲む。球の外が見える＝決まらない
@@ -379,12 +403,14 @@ export function buildDrop(
 		/** 格子の、選び直した変数 */ variable?: string,
 		still = false,
 		dress?: Dress,
+		/** KML の「初めは出さない」物も出す */ hidden = false,
 	): Promise<void> =>
 		new Promise((done) => {
 			const called = dress?.name ?? file.name;
 			stop();
 			stage?.close();
 			stage = null;
+			const again = (all: boolean): void => void read(file, at, variable, true, dress, all);
 			const failed = (why: string) => {
 				stop();
 				tell(t("Could not open {0}: {1}", called, why));
@@ -474,9 +500,10 @@ export function buildDrop(
 					}
 					if (m.local || m.timed) {
 						put(m.local ?? null, m.lifted);
-						player.show(m.timed ?? null);
+						player.show(m.timed ?? null, m.moments);
 						void annotate(m.local, m.notes);
-					}
+					} else if (m.beside) put(null);
+					void besides(m.beside, again);
 					show();
 					tell(
 						/\.(pmtiles|mbtiles|gpkg)$/i.test(file.name)
@@ -485,7 +512,8 @@ export function buildDrop(
 					);
 					const v = fitTiles(m.tiles, innerWidth, innerHeight);
 					if (m.tour) return void act(m.tour, m.tour.title || file.name).then(done, (e) => failed(String(e)));
-					if (v && !stay) go(v);
+					if (m.beside?.view && !stay) gaze(m.beside.view);
+					else if (v && !stay) go(v);
 					return done();
 				}
 				if (m.type === "model") {
@@ -636,6 +664,7 @@ export function buildDrop(
 				put(m.local ?? null, m.lifted);
 				player.show(m.timed ?? null, m.moments);
 				void annotate(m.local, m.notes);
+				void besides(m.beside, again);
 				grids.replaceChildren();
 				if (m.local && (m.local.points ?? 0) > 1 && !m.timed && !m.moments && !m.notes) crowded(m.local);
 				show();
@@ -649,7 +678,9 @@ export function buildDrop(
 					),
 				);
 				if (m.tour) return void act(m.tour, m.tour.title || file.name).then(done, (e) => failed(String(e)));
-				if (!stay) go(fitAll(m.local, m.timed, innerWidth, innerHeight));
+				if (stay) return done();
+				if (m.beside?.view) gaze(m.beside.view);
+				else if (m.local || m.timed) go(fitAll(m.local, m.timed, innerWidth, innerHeight));
 				done();
 			};
 			const v = globe.view,
@@ -673,6 +704,7 @@ export function buildDrop(
 					wish,
 					cloud,
 					grid: gridWish,
+					all: hidden,
 				} satisfies Ask);
 			}
 			w.postMessage({
@@ -685,6 +717,7 @@ export function buildDrop(
 				small,
 				wish,
 				grid: gridWish,
+				all: hidden,
 			} satisfies Ask);
 		});
 	const all = async (files: File[], at?: [number, number]): Promise<void> => {

@@ -1,0 +1,627 @@
+// KML 2.3（OGC 12-007r2。2.2 と gx: の拡張も）と KMZ を読む（worker の中）。ここは「何が、どこに、どんな見た目で在るか」まで。描ける形に直すのは kml-draw.ts。
+// 名前空間の URI は 2.3 でも …/kml/2.2 のまま（版は kml 要素の version が示す）。
+import { decodeZIP } from "geopbf/decodeZIP";
+import { isoMs } from "geopbf/czml";
+import type { View } from "../src/camera.ts";
+import { remote } from "./remote.ts";
+import { hasTour, readTour, viewIn } from "./scenes.ts";
+import type { Script } from "./scenes.ts";
+import type { Interval } from "./track.ts";
+import { amount, kid, kids, readXML, textIn, word, yes } from "./xml.ts";
+import type { Tag } from "./xml.ts";
+
+type Props = Record<string, unknown>;
+/** 点の並び：[経度, 緯度, 高さ] */
+export type Line = [number, number, number][];
+/** ground＝高さを使わない（地面に貼る）・above＝地面から・sea＝海抜 */
+export type Mode = "ground" | "above" | "sea";
+export type Part =
+	| { type: "point"; at: Line; mode: Mode; wall: boolean }
+	| { type: "line"; at: Line; mode: Mode; wall: boolean }
+	| { type: "face"; rings: Line[]; mode: Mode; wall: boolean }
+	/** hold＝区切りの間は、前の終わりで止まる */
+	| { type: "track"; tracks: { at: Line; time: string[] }[]; mode: Mode; hold: boolean }
+	| {
+			type: "model";
+			at: Line[0];
+			mode: Mode;
+			file: Blob | null;
+			href: string;
+			turn: [number, number, number];
+			scale: [number, number, number];
+	  };
+export interface Paint {
+	color: string;
+	alpha: number;
+}
+export interface Look {
+	line: Paint | null;
+	width: number | null;
+	outline: boolean;
+	fill: Paint | null;
+	filled: boolean;
+	/** 絵の印。spot＝点に合わせる所（左と下から） */ icon: {
+		image: Blob | null;
+		paint: Paint | null;
+		scale: number;
+		heading: number;
+		spot: [Extent, Extent];
+	} | null;
+	label: Paint | null;
+	/** 名前の字の倍率（0＝出さない） */ letters: number;
+}
+/** 画面や絵の中の長さ */
+export interface Extent {
+	n: number;
+	unit: "fraction" | "pixels" | "insetPixels";
+}
+export interface Mark {
+	props: Props;
+	parts: Part[];
+	look: Look;
+	avail: Interval[] | null;
+}
+export interface Sheet {
+	props: Props;
+	image: Blob | null;
+	/** 左上・右上・右下・左下 */ corners: [number, number][];
+	alpha: number;
+	order: number;
+	avail: Interval[] | null;
+}
+/** 画面に貼る絵 */
+export interface Screen {
+	image: Blob;
+	name: string;
+	overlay: [Extent, Extent];
+	screen: [Extent, Extent];
+	size: [Extent, Extent];
+	/** 左回りの度 */ turn: number;
+	alpha: number;
+	order: number;
+}
+export interface Kml {
+	marks: Mark[];
+	sheets: Sheet[];
+	screens: Screen[];
+	tour?: Script;
+	view?: View;
+	/** 「初めは出さない」と書いてあるので、省いた数 */ hidden: number;
+}
+
+const FEATURES = new Set(["Placemark", "GroundOverlay", "ScreenOverlay", "PhotoOverlay", "NetworkLink"]),
+	/** 中の地物は、書いてあるだけで、出す物ではない */ OUTSIDE = new Set(["Tour", "NetworkLinkControl", "Update"]),
+	KML = /^https?:\/\/(www\.opengis\.net|earth\.google\.com|www\.google\.com)\/kml\//;
+/** 読む外のファイルの数と、リンクの深さの上限 */
+const FILES = 300,
+	DEEP = 6;
+
+/** ファイルの置き場：KMZ の中（dir＝その文書のフォルダ）か、URL */
+interface Place {
+	key: string;
+	zip?: Map<string, File>;
+	/** 書庫そのものの key */ ark?: string;
+	dir?: string;
+	url?: string;
+}
+interface Found {
+	body: Blob;
+	place: Place;
+}
+/** a/b/../c → a/c */
+const tidy = (p: string): string => {
+	const out: string[] = [];
+	for (const s of p.replace(/\\/g, "/").split("/"))
+		if (s === "..") out.pop();
+		else if (s && s !== ".") out.push(s);
+	return out.join("/");
+};
+const loose = (s: string): string => {
+	try {
+		return decodeURIComponent(s);
+	} catch {
+		return s;
+	}
+};
+class Files {
+	private got = new Map<string, Promise<Found | null>>();
+	/** href を、書いてある文書から辿る。読めなければ null */
+	find(href: string, from: Place): Promise<Found | null> {
+		const bare = href.replace(/#.*$/, "").trim();
+		if (!bare) return Promise.resolve(null);
+		if (!/^[a-z][a-z\d+.-]*:/i.test(bare) && from.zip) {
+			const p = tidy((from.dir ?? "") + "/" + loose(bare)),
+				f = from.zip.get(p.toLowerCase()) ?? from.zip.get(tidy(loose(bare)).toLowerCase()); // 書庫の根から書く道具もある
+			return Promise.resolve(
+				f
+					? {
+							body: f,
+							place: {
+								key: `${from.ark}!${tidy(f.name).toLowerCase()}`,
+								zip: from.zip,
+								ark: from.ark,
+								dir: tidy(f.name + "/.."),
+							},
+						}
+					: null,
+			);
+		}
+		let url: string;
+		try {
+			url = /^data:/i.test(bare)
+				? bare
+				: remote(bare.replace(/^http:\/\/(?!localhost|127\.)/i, "https://"), from.url ?? "about:blank").href;
+		} catch {
+			return Promise.resolve(null);
+		}
+		let r = this.got.get(url);
+		if (r) return r;
+		if (this.got.size >= FILES) return Promise.resolve(null);
+		r = fetch(url, { credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(30000) })
+			.then(async (a) => {
+				if (!a.ok) throw new Error(`HTTP ${a.status}`);
+				return { body: await a.blob(), place: { key: url, url } };
+			})
+			.catch((e) => {
+				console.warn("[kml]", url.slice(0, 200), String(e?.message ?? e));
+				return null;
+			});
+		this.got.set(url, r);
+		return r;
+	}
+}
+/** 1 つの文書。items＝地物の札・styles＝共有の見た目 */
+interface Doc {
+	place: Place;
+	root: Tag;
+	items: Tag[];
+	styles: Map<string, Tag>;
+	fields: Map<string, Map<string, string>>;
+	tour?: Script;
+}
+export function parse(src: string, place: Place = { key: "" }): Doc {
+	const items: Tag[] = [],
+		styles: Doc["styles"] = new Map(),
+		fields: Doc["fields"] = new Map();
+	let outside = false;
+	const inside = (t: Tag): boolean => {
+		for (let p = t.up; p; p = p.up) if (OUTSIDE.has(p.name)) return true;
+		return false;
+	};
+	const root = readXML(
+		src,
+		(uri, prefix) =>
+			uri === undefined
+				? prefix === "atom"
+					? "atom:"
+					: /^(|kml|gx)$/.test(prefix)
+						? ""
+						: null
+				: KML.test(uri) || !uri
+					? ""
+					: /\/2005\/Atom$/.test(uri)
+						? "atom:"
+						: null,
+		(t) => {
+			if (OUTSIDE.has(t.name)) {
+				outside = true;
+				return false;
+			}
+			if (FEATURES.has(t.name)) {
+				if (!inside(t)) items.push(t);
+				return false;
+			}
+			if ((t.name === "Style" || t.name === "StyleMap") && t.at.id) styles.set(t.at.id, t);
+			if (t.name === "Schema") {
+				const l = new Map(kids(t, "SimpleField", "SimpleArrayField").map((f) => [f.at.name, f.at.type ?? ""]));
+				for (const k of [t.at.id, t.at.name]) if (k) fields.set(k, l);
+			}
+			return true;
+		},
+	);
+	const tour = outside && hasTour(src) ? (readTour(src) ?? undefined) : undefined;
+	return { place, root, items, styles, fields, tour };
+}
+
+// ── 値 ──
+const line = (s: string | null | undefined): Line => {
+	const out: Line = [],
+		t = (s ?? "").trim();
+	// 組は空白、組の中はコンマで区切る（"lon, lat" のような、コンマの隣の空白も許す）
+	for (const p of (/\s,|,\s/.test(t) ? t.replace(/\s*,\s*/g, ",") : t).split(/\s+/)) {
+		if (!p) continue;
+		const [x, y, z] = p.split(",").map(Number);
+		if (Number.isFinite(x) && Number.isFinite(y) && Math.abs(y) <= 90) out.push([x, y, Number.isFinite(z) ? z : 0]);
+	}
+	return out;
+};
+const coords = (t: Tag | null): Line => {
+	const up = amount(t, "altitudeOffset") ?? 0;
+	return line(kid(t, "coordinates")?.text).map(([x, y, z]) => [x, y, z + up]);
+};
+export const modeOf = (t: Tag | null): Mode => {
+	const l = kids(t, "altitudeMode", "seaFloorAltitudeMode").map((k) => k.text.trim());
+	// 海底の形は持たないので、海の上では海面（＝地面）から測る
+	return l.includes("absolute") ? "sea" : l.some((m) => m === "relativeToGround" || m === "relativeToSeaFloor") ? "above" : "ground";
+};
+/** aabbggrr */
+export function paintOf(t: Tag | null, seed: number): Paint | null {
+	const h = word(t, "color")?.replace(/^#/, ""),
+		wild = word(t, "colorMode") === "random";
+	if ((!h || !/^([\da-f]{6}|[\da-f]{8})$/i.test(h)) && !wild) return null;
+	const v = h && /^[\da-f]+$/i.test(h) ? h.padStart(8, "f") : "ffffffff",
+		rnd = (k: number): number => {
+			const x = Math.sin((seed + 1) * 127.1 + k * 311.7) * 43758.5453;
+			return x - Math.floor(x);
+		},
+		part = (from: number, k: number): string =>
+			Math.round(parseInt(v.slice(from, from + 2), 16) * (wild ? rnd(k) : 1))
+				.toString(16)
+				.padStart(2, "0");
+	return { color: "#" + part(6, 0) + part(4, 1) + part(2, 2), alpha: Math.round((parseInt(v.slice(0, 2), 16) / 255) * 1000) / 1000 };
+}
+const extent = (t: Tag | null, k: "x" | "y", n: number, unit: Extent["unit"] = "fraction"): Extent => {
+	const v = Number(t?.at[k]),
+		u = t?.at[k + "units"];
+	return {
+		n: t?.at[k] !== undefined && Number.isFinite(v) ? v : n,
+		unit: u === "pixels" || u === "insetPixels" || u === "fraction" ? u : unit,
+	};
+};
+/** dateTime・date・gYearMonth・gYear → [始まり, 終わり]（ms） */
+export function period(s: string | null): Interval | null {
+	const m = /^(-?\d{4})(?:-(\d\d))?(?:-(\d\d))?(Z|[+-]\d\d:\d\d)?$/.exec(s ?? "");
+	if (!m) {
+		const v = s ? isoMs(s) : NaN;
+		return Number.isFinite(v) ? [v, v] : null;
+	}
+	const y = Number(m[1]),
+		mo = m[2] ? Number(m[2]) - 1 : 0,
+		d = m[3] ? Number(m[3]) : 1,
+		z = /^[+-]/.test(m[4] ?? "") ? (m[4][0] === "-" ? 1 : -1) * (Number(m[4].slice(1, 3)) * 60 + Number(m[4].slice(4))) * 60000 : 0,
+		at = (y: number, mo: number, d: number): number => new Date(0).setUTCFullYear(y, mo, d) + z;
+	return [at(y, mo, d), m[3] ? at(y, mo, d + 1) : m[2] ? at(y, mo + 1, 1) : at(y + 1, 0, 1)];
+}
+const FOREVER = 8e15;
+/** 出ている間。自分に無ければ、入れ物の物を受け継ぐ。TimeStamp は「いつの物か」だけなので、出入りさせない */
+function availOf(t: Tag): Interval[] | null {
+	for (let p: Tag | null = t; p; p = p.up) {
+		const s = kid(p, "TimeSpan");
+		if (s) {
+			const a = period(word(s, "begin")),
+				b = period(word(s, "end"));
+			return a || b ? [[a?.[0] ?? -FOREVER, b ? b[0] : FOREVER]] : null;
+		}
+		if (kid(p, "TimeStamp")) return null;
+	}
+	return null;
+}
+const shown = (t: Tag): boolean => {
+	for (let p: Tag | null = t; p; p = p.up) if (!yes(p, "visibility", true)) return false;
+	return true;
+};
+
+// ── 形 ──
+function trackIn(t: Tag): { at: Line; time: string[] } {
+	const when = kids(t, "when").map((k) => k.text.trim()),
+		at: Line = [],
+		time: string[] = [];
+	kids(t, "coord").forEach((k, i) => {
+		const [x, y, z] = k.text
+			.trim()
+			.split(/[\s,]+/)
+			.map(Number);
+		if (!k.text.trim() || !Number.isFinite(x) || !Number.isFinite(y)) return; // 位置の抜けた時刻は、前後から補間される
+		at.push([x, y, Number.isFinite(z) ? z : 0]);
+		time.push(when[i] ?? "");
+	});
+	return { at, time };
+}
+async function partsOf(t: Tag, doc: Doc, files: Files): Promise<Part[]> {
+	const out: Part[] = [];
+	for (const g of t.kids) {
+		const mode = modeOf(g),
+			wall = yes(g, "extrude", false) && mode !== "ground";
+		if (g.name === "MultiGeometry") out.push(...(await partsOf(g, doc, files)));
+		else if (g.name === "Point") {
+			const at = coords(g).slice(0, 1);
+			if (at.length) out.push({ type: "point", at, mode, wall });
+		} else if (g.name === "LineString" || g.name === "LinearRing") {
+			const at = coords(g);
+			if (at.length > 1) out.push({ type: "line", at, mode, wall });
+		} else if (g.name === "Polygon") {
+			const ring = (k: Tag): Line => coords(kid(k, "LinearRing")),
+				outer = kid(g, "outerBoundaryIs"),
+				first = outer ? ring(outer) : [],
+				holes = kids(g, "innerBoundaryIs")
+					.flatMap((k) => kids(k, "LinearRing").map(coords))
+					.filter((l) => l.length > 2);
+			if (first.length > 2) out.push({ type: "face", rings: [first, ...holes], mode, wall });
+		} else if (g.name === "Track" || g.name === "MultiTrack") {
+			const l = g.name === "Track" ? [g] : kids(g, "Track"),
+				tracks = l.map(trackIn).filter((k) => k.at.length);
+			if (tracks.length)
+				out.push({
+					type: "track",
+					tracks,
+					mode: mode === "ground" && l[0] ? modeOf(l[0]) : mode,
+					hold: !yes(g, "interpolate", false),
+				});
+		} else if (g.name === "Model") {
+			const at = kid(g, "Location"),
+				o = kid(g, "Orientation"),
+				s = kid(g, "Scale"),
+				x = amount(at, "longitude"),
+				y = amount(at, "latitude"),
+				href = word(kid(g, "Link", "Url"), "href") ?? "";
+			if (x === null || y === null) continue;
+			out.push({
+				type: "model",
+				at: [x, y, amount(at, "altitude") ?? 0],
+				mode,
+				href,
+				file: (await files.find(href, doc.place))?.body ?? null,
+				turn: [amount(o, "heading") ?? 0, amount(o, "tilt") ?? 0, amount(o, "roll") ?? 0],
+				scale: [amount(s, "x") ?? 1, amount(s, "y") ?? 1, amount(s, "z") ?? 1],
+			});
+		}
+	}
+	return out;
+}
+
+// ── 見た目 ──
+class Reader {
+	files = new Files();
+	docs = new Map<string, Promise<Doc | null>>();
+	/** 出した文書。輪になったリンクも、同じ文書への 2 本目も、もう出さない */ private seen = new Set<string>();
+	out: Kml = { marks: [], sheets: [], screens: [], hidden: 0 };
+	private seed = 0;
+	/** 初めは出さない物も出す */ private all: boolean;
+	constructor(all: boolean) {
+		this.all = all;
+	}
+	async doc(f: Found): Promise<Doc | null> {
+		const b = new Uint8Array(await f.body.arrayBuffer());
+		if (b[0] === 0x50 && b[1] === 0x4b) {
+			const l = await decodeZIP(f.body as Blob, { eventTarget: new EventTarget() } as never),
+				list = (Array.isArray(l) ? l : []) as File[],
+				zip = new Map(list.map((e) => [tidy(e.name).toLowerCase(), e])),
+				own = list.filter((e) => /\.kml$/i.test(e.name) && !/^__MACOSX\//.test(e.name)),
+				// 主な文書は、書庫の根に在る最初の .kml（附属書 C）
+				main = own.find((e) => !tidy(e.name).includes("/")) ?? own[0];
+			if (!main) return null;
+			return parse(textIn(new Uint8Array(await main.arrayBuffer())), {
+				key: `${f.place.key}!${tidy(main.name).toLowerCase()}`,
+				zip,
+				ark: f.place.key,
+				dir: tidy(main.name + "/.."),
+			});
+		}
+		if (b[0] === 0x1f && b[1] === 0x8b) {
+			const s = new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"));
+			return parse(textIn(new Uint8Array(await new Response(s).arrayBuffer())), f.place);
+		}
+		return parse(textIn(b), f.place);
+	}
+	private other(href: string, from: Place): Promise<Doc | null> {
+		const key = from.key + " " + href.replace(/#.*$/, "");
+		let d = this.docs.get(key);
+		if (!d) this.docs.set(key, (d = this.files.find(href, from).then((f) => (f ? this.doc(f) : null))));
+		return d;
+	}
+	/** 見た目の札（Style）の並び。後ろほど強い：styleUrl が指す物 → 中に書いた物。StyleMap は normal の側 */
+	private async styles(t: Tag, doc: Doc, deep = 0): Promise<{ s: Tag; doc: Doc }[]> {
+		if (deep > 4) return [];
+		const out: { s: Tag; doc: Doc }[] = [],
+			url = word(t, "styleUrl");
+		if (url) {
+			const i = url.indexOf("#"),
+				id = i < 0 ? url : url.slice(i + 1), // 「#」を忘れた書き方も
+				from = i > 0 ? await this.other(url, doc.place) : doc,
+				s = from?.styles.get(id) ?? from?.styles.get(loose(id));
+			if (s) out.push(...(await this.open(s, from!, deep)));
+		}
+		for (const s of kids(t, "Style", "StyleMap")) out.push(...(await this.open(s, doc, deep)));
+		return out;
+	}
+	private async open(s: Tag, doc: Doc, deep: number): Promise<{ s: Tag; doc: Doc }[]> {
+		if (s.name === "Style") return [{ s, doc }];
+		const p = kids(s, "Pair").find((p) => (word(p, "key") ?? "normal") === "normal");
+		return p ? this.styles(p, doc, deep + 1) : [];
+	}
+	private async look(l: { s: Tag; doc: Doc }[], seed: number): Promise<Look> {
+		const out: Look = { line: null, width: null, outline: true, fill: null, filled: true, icon: null, label: null, letters: 1 };
+		for (const { s, doc } of l) {
+			const a = kid(s, "LineStyle"),
+				f = kid(s, "PolyStyle"),
+				i = kid(s, "IconStyle"),
+				n = kid(s, "LabelStyle");
+			out.line = paintOf(a, seed) ?? out.line;
+			out.width = amount(a, "width") ?? out.width;
+			out.fill = paintOf(f, seed) ?? out.fill;
+			out.filled = yes(f, "fill", out.filled);
+			out.outline = yes(f, "outline", out.outline);
+			out.label = paintOf(n, seed) ?? out.label;
+			out.letters = Math.max(0, amount(n, "scale") ?? out.letters);
+			if (!i) continue;
+			const href = word(kid(i, "Icon"), "href"),
+				h = kid(i, "hotSpot"),
+				was = out.icon;
+			out.icon = {
+				image: href ? ((await this.files.find(href, doc.place))?.body ?? null) : (was?.image ?? null),
+				paint: paintOf(i, seed) ?? was?.paint ?? null,
+				scale: Math.max(0, amount(i, "scale") ?? was?.scale ?? 1),
+				heading: amount(i, "heading") ?? was?.heading ?? 0,
+				spot: h || !was ? [extent(h, "x", 0.5), extent(h, "y", 0.5)] : was.spot,
+			};
+		}
+		return out;
+	}
+	/** 札に出す属性と、吹き出しの字 */
+	private props(t: Tag, doc: Doc, styles: { s: Tag; doc: Doc }[]): Props {
+		const p: Props = {},
+			put = (k: string, v: unknown): void => {
+				if (v !== null && v !== undefined && v !== "" && p[k] === undefined) p[k] = v;
+			},
+			titles = new Map<string, string>(),
+			data = [kid(t, "ExtendedData"), ...["Track", "MultiTrack"].map((n) => kid(kid(t, n), "ExtendedData"))];
+		put("name", word(t, "name"));
+		put("description", word(t, "description"));
+		put("snippet", word(t, "Snippet", "snippet"));
+		for (const d of data)
+			for (const k of d?.kids ?? []) {
+				if (k.name === "Data" && k.at.name) {
+					put(k.at.name, word(k, "value"));
+					titles.set(k.at.name, word(k, "displayName") ?? k.at.name);
+				}
+				if (k.name !== "SchemaData") continue;
+				const types = doc.fields.get((k.at.schemaUrl ?? "").replace(/^.*#/, "")),
+					cast = (name: string, s: string): unknown => {
+						const type = types?.get(name) ?? "",
+							n = Number(s);
+						return s && /^(xsd:)?(int|uint|short|ushort|float|double)$/i.test(type) && Number.isFinite(n)
+							? n
+							: /^(xsd:)?bool/i.test(type)
+								? /^(1|true)$/i.test(s)
+								: s;
+					};
+				for (const f of kids(k, "SimpleData")) if (f.at.name) put(f.at.name, cast(f.at.name, f.text.trim()));
+				for (const f of kids(k, "SimpleArrayData"))
+					if (f.at.name)
+						put(
+							f.at.name,
+							kids(f, "value").map((v) => cast(f.at.name, v.text.trim())),
+						);
+			}
+		put("address", word(t, "address"));
+		put("phoneNumber", word(t, "phoneNumber"));
+		put("author", word(kid(t, "atom:author"), "atom:name"));
+		put("link", kid(t, "atom:link")?.at.href);
+		put("time", word(kid(t, "TimeStamp"), "when"));
+		put("begin", word(kid(t, "TimeSpan"), "begin"));
+		put("end", word(kid(t, "TimeSpan"), "end"));
+		const path: string[] = [];
+		for (let u = t.up; u; u = u.up) if (u.name === "Folder" || u.name === "NetworkLink") path.unshift(word(u, "name") ?? "");
+		put("folder", path.filter(Boolean).join("/"));
+		const b = styles
+				.map(({ s }) => kid(s, "BalloonStyle"))
+				.filter((b) => b)
+				.at(-1),
+			text = word(b, "text");
+		if (text)
+			p["@pop"] = text.replace(/\$\[([^\]]{1,200})\]/g, (_, k: string) => {
+				if (k === "id") return t.at.id ?? "";
+				if (k === "geDirections") return "";
+				const [a, sub] = [k.replace(/\/[^/]*$/, ""), k.replace(/^.*\//, "")];
+				if (k.includes("/")) return sub === "displayName" ? (titles.get(a) ?? "") : String(p[sub] ?? "");
+				return String(p[k] ?? word(t, k) ?? "");
+			});
+		return p;
+	}
+	async read(doc: Doc, deep = 0): Promise<void> {
+		const { out, files, all } = this;
+		this.seen.add(doc.place.key);
+		out.tour ??= doc.tour;
+		// 順に並べたまま、外のファイルは一緒に待つ
+		const done = await Promise.all(
+			doc.items.map(async (t): Promise<(() => void | Promise<void>) | null> => {
+				if (!shown(t) && !all) {
+					if (t.name !== "NetworkLink") out.hidden++;
+					return null;
+				}
+				if (t.name === "NetworkLink") {
+					const href = word(kid(t, "Link", "Url"), "href"),
+						d = href && deep < DEEP ? await this.other(href, doc.place) : null;
+					if (!d) return null;
+					return async () => {
+						if (this.seen.has(d.place.key)) return;
+						d.root.up = t;
+						await this.read(d, deep + 1);
+					};
+				}
+				const seed = this.seed++,
+					styles = await this.styles(t, doc),
+					props = this.props(t, doc, styles),
+					avail = availOf(t),
+					icon = word(kid(t, "Icon"), "href");
+				if (t.name === "Placemark") {
+					const [parts, look] = await Promise.all([partsOf(t, doc, files), this.look(styles, seed)]);
+					return parts.length ? () => void out.marks.push({ props, parts, look, avail }) : null;
+				}
+				const image = icon && !icon.includes("$[") ? ((await files.find(icon, doc.place))?.body ?? null) : null,
+					alpha = paintOf(t, seed)?.alpha ?? 1,
+					order = amount(t, "drawOrder") ?? 0;
+				if (icon) props.image = icon.slice(0, 300);
+				if (t.name === "PhotoOverlay") {
+					const [parts, look] = await Promise.all([partsOf(t, doc, files), this.look(styles, seed)]);
+					if (image) props["@photo"] = image;
+					return parts.length ? () => void out.marks.push({ props, parts, look, avail }) : null;
+				}
+				if (t.name === "ScreenOverlay") {
+					const o = kid(t, "overlayXY"),
+						s = kid(t, "screenXY"),
+						z = kid(t, "size"),
+						name = String(props.name ?? "");
+					return image
+						? () =>
+								void out.screens.push({
+									image,
+									name,
+									overlay: [extent(o, "x", 0), extent(o, "y", 0)],
+									screen: [extent(s, "x", 0), extent(s, "y", 0)],
+									size: [extent(z, "x", -1, "pixels"), extent(z, "y", -1, "pixels")],
+									turn: amount(t, "rotation") ?? 0,
+									alpha,
+									order,
+								})
+						: null;
+				}
+				const corners = cornersIn(t);
+				return corners ? () => void out.sheets.push({ props, image, corners, alpha, order, avail }) : null;
+			}),
+		);
+		for (const f of done) await f?.();
+	}
+}
+/** GroundOverlay の四隅。LatLonQuad は左下から左回り、LatLonBox は真ん中のまわりに左へ回す */
+export function cornersIn(t: Tag): Sheet["corners"] | null {
+	const q = line(kid(kid(t, "LatLonQuad"), "coordinates")?.text);
+	if (q.length >= 4) return [q[3], q[2], q[1], q[0]].map(([x, y]) => [x, y]);
+	const b = kid(t, "LatLonBox"),
+		[n, s, e0, w] = ["north", "south", "east", "west"].map((k) => amount(b, k));
+	if (n === null || s === null || e0 === null || w === null) return null;
+	const e = e0 < w ? e0 + 360 : e0, // 日付変更線をまたぐ
+		r = ((amount(b, "rotation") ?? 0) * Math.PI) / 180,
+		cx = (e + w) / 2,
+		cy = (n + s) / 2,
+		k = Math.max(0.01, Math.cos((cy * Math.PI) / 180)); // 形を保って回す
+	return (
+		[
+			[w, n],
+			[e, n],
+			[e, s],
+			[w, s],
+		] as [number, number][]
+	).map(([x, y]) =>
+		r
+			? [cx + ((x - cx) * k * Math.cos(r) - (y - cy) * Math.sin(r)) / k, cy + (x - cx) * k * Math.sin(r) + (y - cy) * Math.cos(r)]
+			: [x, y],
+	);
+}
+/** url＝ネットから開いた時の、元の URL。all＝「初めは出さない」物も出す */
+export async function readKml(file: File, url?: string, all = false): Promise<Kml> {
+	const r = new Reader(all),
+		doc = await r.doc({ body: file, place: { key: url ?? "", url } });
+	if (!doc) throw new Error("no KML in the KMZ");
+	await r.read(doc);
+	const { out } = r,
+		top = kid(kid(doc.root, "kml") ?? doc.root, "Document", "Folder") ?? doc.items[0],
+		look = kid(top, "LookAt", "Camera");
+	if (look)
+		out.view = viewIn(`<${look.name}>${look.kids.map((k) => `<${k.name}>${k.text}</${k.name}>`).join("")}</${look.name}>`) ?? undefined;
+	out.sheets.sort((a, b) => a.order - b.order);
+	out.screens.sort((a, b) => a.order - b.order);
+	// どれも「初めは出さない」なら、全部を出す（何も無い画面にしない）
+	if (out.hidden && !all && !out.marks.length && !out.sheets.length && !out.screens.length && !out.tour) return readKml(file, url, true);
+	return out;
+}

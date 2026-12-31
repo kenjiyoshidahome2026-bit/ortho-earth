@@ -245,20 +245,21 @@ export class Player {
 			const q = rawAt(k, ms)!;
 			if (!k.inertial) {
 				const [lon, lat, h] = toLonLat(q);
-				if (h < LOW) low.push([at.length, lon, lat, h]);
+				if (h < LOW || k.over) low.push([at.length, lon, lat, h]);
 			}
 			at.push(q);
 		}
 		return { t, at, low, when: -Infinity };
 	}
-	private ground(lon: number, lat: number, h: number): V3 {
-		return this.globe.place([lon, lat], Math.max(h, (this.globe.heightAt([lon, lat]) ?? 0) + 1));
+	private ground(lon: number, lat: number, h: number, over = false): V3 {
+		const g = this.globe.heightAt([lon, lat]) ?? 0;
+		return this.globe.place([lon, lat], over ? g + Math.max(h, 1) : Math.max(h, g + 1));
 	}
 	private at(k: Track, ms: number): V3 | null {
 		const q = positionAt(k, ms);
 		if (!q) return null;
 		const [lon, lat, h] = toLonLat(q);
-		return h < LOW ? this.ground(lon, lat, h) : q;
+		return h < LOW || k.over ? this.ground(lon, lat, h, k.over) : q;
 	}
 	private draw(g: CanvasRenderingContext2D, still: boolean): void {
 		const { globe } = this,
@@ -275,7 +276,7 @@ export class Player {
 			if (!h || !p || !span) return;
 			if (p.low.length && (still || now - p.when > 500)) {
 				p.when = now;
-				for (const [j, lon, lat, up] of p.low) p.at[j] = this.ground(lon, lat, up);
+				for (const [j, lon, lat, up] of p.low) p.at[j] = this.ground(lon, lat, up, k.over);
 			} // 細かい地面が届くと、高さが変わる
 			let a = 0,
 				b = p.t.length;
@@ -296,7 +297,10 @@ export class Player {
 				end = (x: number): V3 | null => (k.inertial ? rawAt(k, x) : this.at(k, x));
 			g.beginPath();
 			step(end(span[0]));
-			for (let j = a; j < p.t.length && p.t[j] < span[1]; j++) step(p.at[j]);
+			for (let j = a; j < p.t.length && p.t[j] < span[1]; j++) {
+				if (j && k.gaps?.some((t) => t >= p.t[j - 1] && t < p.t[j])) last = null;
+				step(p.at[j]);
+			}
 			const tail = end(span[1]),
 				s = tail && at(k.inertial ? turn(turned!, ...tail) : tail);
 			if (s && last && Math.abs(s[0] - last[0]) < tear) g.lineTo(s[0], s[1]);

@@ -7,12 +7,15 @@ import type { Drawing, Globe } from "../src/globe.ts";
 import type { V3 } from "../src/math.ts";
 import { DEF, size, word } from "./note.ts";
 import type { Note } from "./note.ts";
+import { inside } from "./track.ts";
 
 type G = CanvasRenderingContext2D;
 type Point = [number, number];
 const FONT = '"Noto Sans JP", "Hiragino Sans", system-ui, sans-serif';
 /** 指先の余り（px） */
 const REACH = 8;
+/** これより低い所は、地面の下に潜らないよう、地面まで上げる（m） */
+const LOW = 9000;
 const color = (n: Note, key: string, or: string): string => word(n.props[key]) || or;
 /** 印の名前 → 真ん中が 0, 0・半径 1 の形（絵文字の形は 24×24 の枠を、足元か真ん中に合わせる） */
 const shapes = new Map<string, Path2D>();
@@ -74,6 +77,7 @@ function letters(g: G, text: string, x: number, y: number, px: number, ink: stri
 
 export class Notes {
 	private at: V3[][][] = [];
+	/** 空中の物の、真下の地面 */ private feet = new Map<Note, V3[][]>();
 	private when = -Infinity;
 	private seen: { n: Note; box: [number, number, number, number]; i: number }[] = [];
 	private paths = new Map<Note, Path2D>();
@@ -131,7 +135,19 @@ export class Notes {
 		this.when = now;
 		const { globe } = this,
 			up = (lon: number, lat: number): V3 => globe.place([lon, lat], globe.heightAt([lon, lat]) ?? 0);
-		this.at = this.notes.map((n) => n.parts.map((p) => Array.from({ length: p.length / 2 }, (_, i) => up(p[2 * i], p[2 * i + 1]))));
+		const each = (n: Note, f: (lon: number, lat: number, k: number, i: number) => V3): V3[][] =>
+			n.parts.map((p, k) => Array.from({ length: p.length / 2 }, (_, i) => f(p[2 * i], p[2 * i + 1], k, i)));
+		this.at = this.notes.map((n) => {
+			const { air } = n;
+			if (!air) return each(n, up);
+			if (air.wall) this.feet.set(n, each(n, up));
+			return each(n, (lon, lat, k, i) => {
+				const h = air.h[k][i];
+				if (!air.over && h >= LOW) return globe.place([lon, lat], h);
+				const g = globe.heightAt([lon, lat]) ?? 0;
+				return globe.place([lon, lat], air.over ? g + h : Math.max(g, h));
+			});
+		});
 		this.key = "";
 	}
 	/** 線と面の、今の画面での形。描く時と、指先に在る物を探す時だけ作る */
@@ -156,7 +172,7 @@ export class Notes {
 			const p = n.props,
 				end = (): void => {
 					if (run.length > 1)
-						if (n.flat) run.forEach(([x, y], k) => (k ? path!.lineTo(x, y) : path!.moveTo(x, y)));
+						if (n.flat || n.air) run.forEach(([x, y], k) => (k ? path!.lineTo(x, y) : path!.moveTo(x, y)));
 						else
 							buildLinePath(
 								path!,
@@ -183,7 +199,8 @@ export class Notes {
 		if (!globe.overlays) return;
 		this.stand(still);
 		g.lineCap = g.lineJoin = "round";
-		const k = g.getTransform().a;
+		const k = g.getTransform().a,
+			out = (n: Note): boolean => !!n.avail && !inside(n.avail, globe.time);
 		notes.forEach((n, i) => {
 			// ぼかした面：影だけを画面に残す（ctx.filter の無い Safari でも効く）
 			if (n.type !== 2 || n.flat) return;
@@ -199,8 +216,17 @@ export class Notes {
 			g.restore();
 		});
 		notes.forEach((n, i) => {
-			if (n.type !== 1 || n.flat) return;
+			if (n.type !== 1 || n.flat || out(n)) return;
 			const p = this.path(i);
+			if (n.air) {
+				const l = this.feet.get(n);
+				if (l) this.curtain(g, this.at[i], l, color(n, "@fill", DEF.fill));
+				g.lineWidth = size(n.props["@width"], 1.5);
+				g.strokeStyle = DEF.line;
+				g.strokeStyle = color(n, "@stroke", DEF.line);
+				g.stroke(p);
+				return;
+			}
 			g.fillStyle = DEF.fill;
 			g.fillStyle = color(n, "@fill", DEF.fill);
 			g.fill(p);
@@ -212,15 +238,84 @@ export class Notes {
 		const { at } = globe.projector(),
 			w = innerWidth,
 			h = innerHeight;
+		this.names = [];
 		notes.forEach((n, i) => {
-			if (n.type === 0)
+			if (n.type === 0 && !out(n))
 				this.at[i][0].forEach((q, j) => {
 					const s = at(q);
 					if (s && s[0] > -60 && s[0] < w + 60 && s[1] > -60 && s[1] < h + 60) this.symbol(g, n, i, j, s, at);
 				});
 		});
 	}
+	private names: [number, number, number, number][] = [];
+	/** 線から地面までの幕 */
+	private curtain(g: G, top: V3[][], low: V3[][], ink: string): void {
+		const { at, tear } = this.globe.projector();
+		g.fillStyle = DEF.fill;
+		g.fillStyle = ink;
+		g.beginPath();
+		top.forEach((l, k) => {
+			for (let i = 1; i < l.length; i++) {
+				const q = [at(l[i - 1]), at(l[i]), at(low[k][i]), at(low[k][i - 1])];
+				if (q.some((s) => !s) || Math.abs(q[0]![0] - q[1]![0]) > tear) continue;
+				// 隣と向きが逆でも塗りが抜けないよう、左回りに揃える
+				const p = q as Point[],
+					area = p.reduce((s, [x, y], j) => s + x * p[(j + 1) % 4][1] - p[(j + 1) % 4][0] * y, 0);
+				(area < 0 ? p.reverse() : p).forEach(([x, y], j) => (j ? g.lineTo(x, y) : g.moveTo(x, y)));
+				g.closePath();
+			}
+		});
+		g.fill();
+	}
+	/** KML の印：絵を、決められた大きさ・向き・合わせる所で。名前は、先に描いた名前と重なれば出さない */
+	private pin(g: G, n: Note, x: number, y: number, foot: Point | null): void {
+		const p = n.pin!,
+			name = p.px ? word(n.props.name) : "";
+		if (foot) {
+			g.beginPath();
+			g.moveTo(...foot);
+			g.lineTo(x, y);
+			g.lineWidth = size(n.props["@width"], 1);
+			g.strokeStyle = color(n, "@stroke", "#fff");
+			g.stroke();
+		}
+		g.save();
+		g.translate(x, y);
+		g.rotate((p.turn * Math.PI) / 180);
+		if (n.icon) {
+			g.imageSmoothingQuality = "high";
+			g.drawImage(n.icon, -p.x, -p.y, p.w, p.h);
+		} else {
+			g.beginPath();
+			g.arc(0, 0, 4, 0, 7);
+			g.fillStyle = color(n, "@fill", DEF.dot);
+			g.fill();
+			g.lineWidth = 1;
+			g.strokeStyle = "#fff";
+			g.stroke();
+		}
+		g.restore();
+		this.seen.push({ n, box: [x - p.x, y - p.y, x - p.x + p.w, y - p.y + p.h], i: 0 });
+		if (!name) return;
+		g.font = `600 ${p.px}px ${FONT}`;
+		const left = x - p.x + p.w + 4,
+			mid = y - p.y + p.h / 2,
+			box: [number, number, number, number] = [left, mid - p.px * 0.6, left + g.measureText(name).width, mid + p.px * 0.6];
+		if (this.names.some((b) => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1])) return;
+		this.names.push(box);
+		g.textAlign = "left";
+		g.textBaseline = "middle";
+		g.lineWidth = 3;
+		g.strokeStyle = "rgba(0,0,0,.75)";
+		g.fillStyle = p.ink;
+		g.strokeText(name, left, mid);
+		g.fillText(name, left, mid);
+	}
 	private symbol(g: G, n: Note, i: number, j: number, [x, y]: Point, at: (p: V3) => Point | null): void {
+		if (n.pin) {
+			const f = this.feet.get(n)?.[0][j];
+			return this.pin(g, n, x, y, f ? at(f) : null);
+		}
 		const kind = word(n.props["@shape"]),
 			text = word(n.props["@text"]),
 			px = size(n.props["@size"], 24),
@@ -291,12 +386,12 @@ export class Notes {
 		for (const type of [1, 2])
 			for (let i = notes.length - 1; i >= 0; i--) {
 				const n = notes[i];
-				if (n.type !== type) continue;
+				if (n.type !== type || (n.avail && !inside(n.avail, this.globe.time))) continue;
 				const p = this.path(i);
 				pen.lineWidth = Math.max(n.flat ? size(n.props["@width"], 1.5) : 0, 2 * REACH);
 				if (
 					pen.isPointInStroke(p, x, y) ||
-					((type === 2 || !n.flat) && pen.isPointInPath(p, x, y, type === 2 ? "evenodd" : "nonzero"))
+					((type === 2 || !(n.flat || n.air)) && pen.isPointInPath(p, x, y, type === 2 ? "evenodd" : "nonzero"))
 				)
 					return n;
 			}

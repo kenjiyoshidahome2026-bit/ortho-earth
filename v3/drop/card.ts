@@ -58,7 +58,9 @@ export function buildCard(box: HTMLElement, globe: Globe, lang: string): void {
 			file = f.from ?? (f.layer !== undefined ? `${globe.mercator?.name ?? ""} · ${f.layer}` : (globe.local?.name ?? ""));
 		const pop = [f.props["@pop"], f.props["@tip"]].find((v) => typeof v === "string" && v.trim()),
 			named = r.title || show(f.props["@text"]);
-		words.hidden = !pop;
+		const photo = String(f.props["@photo"] ?? ""),
+			seen = photo.startsWith("data:image/") ? photo : "";
+		words.hidden = !pop && !seen;
 		words.replaceChildren();
 		if (pop) {
 			const t = make("template", { innerHTML: sanitizeHTML(pop) });
@@ -66,6 +68,7 @@ export function buildCard(box: HTMLElement, globe: Globe, lang: string): void {
 			words.append(t.content);
 			words.scrollTop = 0;
 		}
+		if (seen) words.prepend(make("img", { src: seen, alt: r.title }));
 		title.textContent = named || file;
 		from.textContent = named ? file : pop || r.rows.length ? "" : t("No attributes");
 		from.hidden = !from.textContent;

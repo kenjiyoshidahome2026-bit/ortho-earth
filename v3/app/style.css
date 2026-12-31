@@ -554,6 +554,21 @@ body:has(#settings[open]) #tools {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+.screens {
+	position: fixed;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+}
+.screens img {
+	position: absolute;
+}
+#files .veil:not([hidden]) {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 13px;
+}
 #files .grids {
 	display: flex;
 	gap: 8px;
