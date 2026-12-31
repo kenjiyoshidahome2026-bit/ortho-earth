@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "vite";
-import { skies } from "./make-weather.mjs";
+import { cloudServer, skies } from "./make-weather.mjs";
 import { CITY, FUJI } from "./make-demo-places.mjs";
 
 const MODEL = JSON.parse(readFileSync(new URL("../public/demo/models/index.json", import.meta.url), "utf8")).items[0];
@@ -236,7 +236,32 @@ try {
 			],
 			// 寄った地図の雲：引くと海の上に白く、夜は灰色。くぐると空の雲
 			clouds: [{ lon: 137, lat: 36, zoom: 4.2, pitch: 0, bearing: 0 }, () => veiled("clouds", [0, 1], 40), { clouds: true }],
+			// 写真の地球と重なる間：写真の球が雲を隠さない（隠すと、球の面ごとの丸い模様になる）
+			cloudsfar: [
+				{ lon: 137, lat: 20, zoom: 3.4, pitch: 0, bearing: 0 },
+				() => veiled("clouds over the photo", [0, 1], 25),
+				{ clouds: true },
+			],
 			cloudsnight: [{ lon: 137, lat: 36, zoom: 4.2, pitch: 0, bearing: 0 }, null, { clouds: true, hour: 12 }],
+			// 傾けて寄ると、雲に高低差が付く：低スペックモード（1 枚の殻）とは違う絵になる
+			cloudstall: [
+				{ lon: 152, lat: 38, zoom: 7.6, pitch: 60, bearing: 0 },
+				async () => {
+					const part = await page.evaluate(async () => {
+						const read = () => last.getContext("2d").getImageData(0, 0, last.width, last.height).data,
+							tall = read();
+						globe.setLite(true);
+						await window.shot(null);
+						const flat = read();
+						globe.setLite(false);
+						let n = 0;
+						for (let i = 0; i < tall.length; i += 4) if (Math.abs(tall[i] - flat[i]) > 12) n++;
+						return n / (tall.length / 4);
+					});
+					assert.ok(part > 0.05, `${(part * 100).toFixed(1)}% differs from the flat shell`);
+				},
+				{ clouds: true },
+			],
 			cloudsclose: [
 				{ lon: 152, lat: 38, zoom: 9.5, pitch: 50, bearing: 0 },
 				() => veiled("clouds up close", [0, 1], 12),
@@ -780,6 +805,48 @@ try {
 		} catch (e) {
 			failed++;
 			console.log("melt     FAILED", e.message);
+		}
+	// 雲のサーバー：引いた地球の雲も、実時間なら今の雲になり、出典が出る。時刻を動かせば、決まった絵に戻る。細かい 1 枚が読めなければ、寄った地図は衛星を直に読む
+	if (!only || only.includes("today"))
+		try {
+			const asked = await cloudServer(page.context()),
+				look = (time, zoom, clouds) =>
+					page.evaluate(
+						async ([time, zoom, clouds]) => {
+							const g = window.globe;
+							g.server = "https://clouds.test/";
+							g.setLight(false);
+							g.setClouds(clouds);
+							g.setTime(time);
+							g.jumpTo({ lon: 137, lat: 0, zoom, pitch: 0, bearing: 0 }, "earth");
+							await window.shot(null, { labels: false });
+							const p = g.project([133, 3]);
+							return [
+								Math.min(...window.pixel(Math.round(p[0]), Math.round(p[1])).slice(0, 3)),
+								g.attribution.some((c) => /Meteosat/.test(c.text)),
+								!!g.cloudTimes,
+							];
+						},
+						[time, zoom, clouds],
+					);
+			const now = await look(null, 1.8, false),
+				past = await look(Date.UTC(2026, 11, 28, 3), 1.8, false);
+			assert.ok(now[0] > 200 && now[1], `today's clouds on the far globe: ${now}`);
+			assert.ok(now[0] - past[0] > 30 && !past[1], `another time shows the fixed picture: ${past}`);
+			assert.deepEqual(asked, ["half.png"]);
+			const near = await look(null, 4.5, true);
+			assert.ok(near[2] && asked.includes("live.png"), `close up the satellites stand in: ${near} ${asked}`);
+			console.log("today    ok");
+		} catch (e) {
+			failed++;
+			console.log("today    FAILED", e.message);
+		} finally {
+			await page.evaluate(() => {
+				window.globe.server = null;
+				window.globe.setClouds(false);
+				window.globe.setLight(true);
+				window.globe.setTime(Date.UTC(2026, 11, 28, 3));
+			});
 		}
 	for (const [name, def] of Object.entries(cases)) {
 		if (only && !only.includes(name)) continue;

@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Camera } from "../src/camera.ts";
 import { TILE, tilesIn } from "../src/weather-grid.ts";
-import { SATS, blend, calm, halves, needed, paletteOf, thickness } from "../src/weather-worker.ts";
+import { SATS, blend, calm, coldness, halves, needed, paletteOf } from "../src/weather-heat.ts";
 import { TABLE, tableXml } from "./make-weather.mjs";
 
 const px = (list) => Uint8ClampedArray.from(list.flatMap(([r, g, b, a = 255]) => [r, g, b, a])),
@@ -56,19 +56,24 @@ test("衛星：正面から見ている物だけを使い、読めなければ�
 	assert.deepEqual(needed(1, 8, [2]), []);
 	for (let row = 0; row < 5; row++) for (let col = 0; col < 10; col++) assert.ok(needed(row, col, all).length <= 3, `${row}/${col}`);
 });
-test("濃さ：地表は 0・冷たいほど濃い。衛星の境で段が付かず、見えない極は空ける", () => {
-	assert.equal(thickness(25, 0), 0);
-	assert.equal(thickness(0, 60), 0);
-	assert.ok(thickness(-30, 35) > thickness(-10, 35));
-	near(thickness(-60, 35), 0.92, 1e-6, "the top");
+test("冷たさ：地表は 0・冷たいほど大きい。衛星の境で段が付かず、見えない極は空ける", () => {
+	assert.equal(coldness(25, 0), 0);
+	assert.equal(coldness(0, 60), 0);
+	assert.equal(coldness(-80, 0), 100, "the tops of deep clouds are told apart");
 	const flat = (i, t) => ({ sat: SATS[i], heat: new Float32Array(TILE * TILE).fill(t) }),
 		row = blend(2, 9, [flat(0, -20), flat(1, -40)]).subarray(TILE * 256, TILE * 257); // 東経 144〜180 度の赤道
 	let step = 0;
 	for (let x = 1; x < TILE; x++) step = Math.max(step, Math.abs(row[x] - row[x - 1]));
 	assert.ok(step < 4, `the largest step is ${step}`);
+	// 見える縁の角度が違う 2 機（ひまわり 78 度・インド洋 70 度）の境：東経 93 度の高緯度
+	const north = blend(0, 7, [flat(0, -40), flat(4, -40)]);
+	let jump = 0;
+	for (let y = 0; y < TILE; y++)
+		for (let x = 1; x < TILE; x++) jump = Math.max(jump, Math.abs(north[y * TILE + x] - north[y * TILE + x - 1]));
+	assert.ok(jump < 6, `the largest step in the north is ${jump}`);
 	const pole = blend(0, 8, [flat(0, -60)]);
 	assert.equal(pole[100], 0);
-	assert.ok(pole[TILE * 511 + 100] > 200);
+	assert.ok(pole[TILE * 511 + 100] > 100);
 	const levels = halves(pole);
 	assert.deepEqual(
 		levels.map((l) => l.length),

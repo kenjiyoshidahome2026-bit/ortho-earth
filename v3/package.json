@@ -43,7 +43,7 @@
 		"size": "vite build && node tools/size.mjs --list",
 		"format": "prettier --write \"**/*.{ts,mjs,css}\"",
 		"format:check": "prettier --check \"**/*.{ts,mjs,css}\"",
-		"typecheck": "tsc -p .",
+		"typecheck": "tsc -p . && tsc -p cloud-server",
 		"demo": "node tests/make-demo.mjs",
 		"test": "npm run typecheck && node --test tests/*.test.mjs",
 		"test:gpu": "node tests/make-demo.mjs && node tests/gpu.mjs",

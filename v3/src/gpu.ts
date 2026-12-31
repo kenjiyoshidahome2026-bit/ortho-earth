@@ -200,6 +200,7 @@ export interface Scene {
 	/** 地球の他の星か */ bare: boolean;
 	/** 衛星の絵の濃さ 0〜1 */ satellite: number;
 	/** 地面を写真に替えた割合 */ photo: number;
+	/** 引いた地球の雲が、決まった絵（0）から今の雲（1）へ替わった割合 */ air: number;
 }
 /** 引いた時の材料（初めて宇宙が見えた時に読む） */
 export interface SkyAssets {
@@ -895,7 +896,7 @@ export class Gpu {
 		this.makeClouds();
 		return !!this.cloudPipes;
 	}
-	/** 本物の雲の濃さの絵（全球の正距円筒・1 画素 1 バイト・約 17 MB）。put で升ごとに書く */
+	/** 本物の雲の冷たさの絵（全球の正距円筒・1 画素 1 バイト・約 17 MB）。put で升ごとに書く */
 	cloudSheet(): Sheet & { destroy(): void } {
 		const { device } = this,
 			last = Math.log2(TILE),
@@ -925,6 +926,8 @@ export class Gpu {
 				{ binding: 3, resource: tex.createView() },
 			],
 		});
+		this.cloudTex = tex;
+		this.today_ = null;
 		return {
 			put,
 			clear() {
@@ -937,12 +940,18 @@ export class Gpu {
 					);
 			},
 			destroy: () => {
-				this.cloudGroup = null;
+				this.cloudGroup = this.cloudTex = this.today_ = null;
 				tex.destroy();
 			},
 		};
 	}
 	private cloudGroup: GPUBindGroup | null = null;
+	private cloudTex: GPUTexture | null = null;
+	/** 昼・夜の絵と、今の雲の組 */
+	private get today(): GPUBindGroup | null {
+		return (this.today_ ??= this.photos && this.cloudTex && this.skinGroup([this.photos[0], this.photos[1], this.cloudTex]));
+	}
+	private today_: GPUBindGroup | null = null;
 	/** 頁と一緒に置いた絵を読み、縮めた写しも作る */
 	private async picture(url: string): Promise<GPUTexture> {
 		const im = await createImageBitmap(await keptPicture(asset(url))),
@@ -961,18 +970,21 @@ export class Gpu {
 		const old = this.photos;
 		if (this.refined || !old) return;
 		this.refined = true;
-		const t: GPUTexture[] = [];
+		const t: GPUTexture[] = [],
+			kept = this.cloudTex && old[2]; // 今の雲が在れば、決まった雲の絵は粗いままでよい
 		try {
-			for (const url of EARTH_FINE) t.push(await this.picture(url));
+			for (const url of EARTH_FINE.slice(0, kept ? 2 : 3)) t.push(await this.picture(url));
 		} catch (e) {
 			for (const x of t) x.destroy();
 			console.warn(e);
 			return;
 		}
+		if (kept) t.push(kept);
 		this.photos = t;
+		this.today_ = null;
 		this.skins.set(PHOTOS.join(), this.skinGroup(t));
 		this.lamps(t[1], t[0]);
-		for (const x of old) x.destroy();
+		for (const x of old) if (x !== kept) x.destroy();
 		this.changed();
 	}
 	/** 絵（1〜3 枚）の組。初めて使う時に読み始め、届くまでは色だけの球（null） */
@@ -1019,19 +1031,21 @@ export class Gpu {
 		});
 	}
 	/** 天体の球と環・恒星と光の点・軌道。空の前に球、空の後に残り */
-	private drawSpace(p: GPURenderPassEncoder, eye: Eye, sky: Sky, n: Samples): () => void {
+	private drawSpace(p: GPURenderPassEncoder, eye: Eye, sky: Sky, n: Samples, air: number): () => void {
 		const { pipes, stars, count } = this.space!,
 			set = pipes[n],
 			{ device } = this,
 			balls = sky.balls,
 			B = 24,
 			data = new Float32Array(balls.length * 2 * B + sky.orbits.length * 8 + Math.ceil((sky.dots.length * DOT_STRIDE) / 4));
-		const skins = balls.map((b) => this.skinOf(b));
+		// 雲は、薄れて消えてから、今の雲になって現れる
+		const today = air > 0.5 && this.today;
+		const skins = balls.map((b) => (today && b.body.id === "earth" && this.skinOf(b) ? today : this.skinOf(b)));
 		balls.forEach((b, i) => {
 			const c = sub(b.at, eye.pos),
 				[x, y, z] = b.axes,
-				kind = b.body.id === "sun" ? 1 : b.body.id === "earth" && skins[i] ? 2 : 0,
-				tone = skins[i] ? [1, 1, 1] : b.body.color;
+				kind = b.body.id === "sun" ? 1 : b.body.id === "earth" && skins[i] ? (today ? 3 : 2) : 0,
+				tone = skins[i] ? [kind > 1 ? Math.abs(1 - 2 * (today || air <= 0.5 ? air : 0)) : 1, 1, 1] : b.body.color;
 			data.set([...c, b.body.a * b.swell, ...x, b.body.f, ...y, +b.even, ...z, 0, ...b.sun, kind, ...tone, b.alpha], i * B);
 			if (b.body.ring)
 				data.set(
@@ -1355,7 +1369,7 @@ export class Gpu {
 				...this.ridgeRows(pos, s.ridge),
 				+(s.ahead && this.depthFormat !== "depth24plus-stencil8"),
 				s.windowsLit,
-				0,
+				+!(s.lite || s.small),
 				0,
 			]),
 		);
@@ -1788,7 +1802,7 @@ export class Gpu {
 				cover(i);
 			});
 		}
-		const beyond = s.sky && this.space ? this.drawSpace(p, eye, s.sky, n) : null;
+		const beyond = s.sky && this.space ? this.drawSpace(p, eye, s.sky, n, s.air) : null;
 		p.setPipeline(pipes.sky);
 		p.draw(3);
 		beyond?.();

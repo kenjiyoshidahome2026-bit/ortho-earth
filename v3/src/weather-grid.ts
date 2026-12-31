@@ -1,17 +1,20 @@
 // 本物の雲の升：頁の側（weather.ts）と worker（weather-worker.ts）が同じ物を使う。
 import { A, R2D, clamp, dot, ecef, toLonLat, unit } from "./math.ts";
 import { hitAt, toScreen } from "./camera.ts";
+import { COLS, ROWS, SPAN, TILE } from "./weather-tiles.ts";
 import type { Eye } from "./camera.ts";
 
-/** 升：GIBS の EPSG:4326 の段 3（36 度ごと・512 画素＝1 画素 約 8 km） */
-export const SPAN = 36,
-	TILE = 512,
-	COLS = 10,
-	ROWS = 5;
+export { COLS, ROWS, SPAN, TILE };
 export interface Ask {
 	/** 時刻の印。変わったら、前の時刻の読みは捨てる */ key: string;
 	/** 見たい時刻。null＝一番新しい観測 */ time: number | null;
 	tiles: [row: number, col: number][];
+	/** 雲のサーバーの 1 枚（全球）を読む */ whole?: { url: string; half: boolean };
+}
+/** 全球の 1 枚を読み終えた（lost＝読めないか、古すぎる） */
+export interface Whole {
+	key: string;
+	whole: "half" | "full" | "lost";
 }
 export interface Patch {
 	key: string;

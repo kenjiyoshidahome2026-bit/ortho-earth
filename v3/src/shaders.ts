@@ -1,4 +1,5 @@
 // WGSL。座標はどれも「目からの差」（m）＝地球の大きさの数を float32 に載せない。奥行きは逆向き（近い＝1・無限遠＝0）。
+import { COLD } from "./weather-tiles.ts";
 import {
 	BUILDINGS,
 	CHOSEN,
@@ -60,12 +61,14 @@ struct Frame {
 	ridgeY: vec4f,       // 同じく縦
 	ridgeU: vec4f,       // 同じく、真ん中の地面に接する面からの高さ（m）
 	ridge: vec4f,        // x＝効き（0＝無い）・y＝手前 → 遠くの格子の倍率・z＝手前の格子の半分の幅（m）・w＝縁をぼかす高さ（m）
-	over: vec4f,         // x＝1 なら、模型と点群を地形の前に出す（地球の裏側だけ隠す）・y＝夜の窓明かりのうち、まだ点いている割合（夜が更けるほど減る）
+	over: vec4f,         // x＝1 なら、模型と点群を地形の前に出す（地球の裏側だけ隠す）・y＝夜の窓明かりのうち、まだ点いている割合（夜が更けるほど減る）・z＝1 なら、寄った地図の雲に高低差を付ける
 };
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var lampSmp: sampler;
 @group(0) @binding(2) var lampMap: texture_2d<f32>;   // 夜の灯（正距円筒）。届くまでは黒
 @group(0) @binding(3) var dayMap: texture_2d<f32>;    // 昼の地球（同）。届くまでは 1 画素
+// 雲の冷たさ（weather-heat.ts・y＝全球の絵の縦の位置）→ 濃さ 0〜0.92：−50 ℃ で真っ白（v2 と同じ式）
+fn thickness(cold: f32, y: f32) -> f32 { return pow(clamp(cold * ${(255 / COLD).toFixed(1)} / (70.0 - 81.0 * abs(0.5 - y)), 0.0, 1.0), 0.9) * 0.92; }
 fn world(p: vec3f) -> vec2f { let g = normalize((p + F.home.xyz) * vec3f(1.0, 1.0, 1.0067)); return vec2f(atan2(g.y, g.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(g.z, -1.0, 1.0)) / 3.1415927); }   // 測地緯度の向き
 const R = 6371000.0; const RADIUS = ${A.toFixed(1)}; const MM = ${M.toFixed(8)}; const E1 = ${EE[0]}; const E2 = ${EE[1]}; const E3 = ${EE[2]}; const E4 = ${EE[3]};
 // 地形の奥行きを押し下げる倍率と、地平線の向こう（目から見て球に隠れる所）か：模型を地形の前に出す時だけ
@@ -593,7 +596,7 @@ export const BALL =
 @group(1) @binding(2) var night: texture_2d<f32>;
 @group(1) @binding(3) var clouds: texture_2d<f32>;
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) n: vec3f, @location(2) p: vec3f, @location(3) @interpolate(flat) sun: vec4f, @location(4) @interpolate(flat) color: vec4f, @location(5) @interpolate(flat) even: f32 };
-// sun.w＝1：自分で光る（太陽）・2：地球（夜の灯・雲・大気の縁）
+// sun.w＝1：自分で光る（太陽）・2：地球（夜の灯・雲・大気の縁）・3：地球で、雲は今の観測（冷たさの絵）。地球の color.r＝雲の濃さの倍率
 @vertex fn vs(@builtin(vertex_index) i: u32, @location(0) c: vec4f, @location(1) x: vec4f, @location(2) y: vec4f, @location(3) z: vec4f, @location(4) sun: vec4f, @location(5) color: vec4f) -> V {
 	let cell = i / 6u; let k = i % 6u; let q = vec2f(f32(cell % ${BALL_CELLS[0]}u) + select(0.0, 1.0, k == 1u || k == 3u || k == 4u), f32(cell / ${BALL_CELLS[0]}u) + select(0.0, 1.0, k == 2u || k == 4u || k == 5u)) / vec2f(${BALL_CELLS[0]}.0, ${BALL_CELLS[1]}.0);
 	let lon = (q.x - 0.5) * 6.2831853; let lat = (0.5 - q.y) * 3.1415927; let o = vec3f(cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat));
@@ -602,7 +605,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) n
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	let n = normalize(v.n); let s = select(dot(n, v.sun.xyz), 1.0, v.even > 0.5); let face = max(dot(n, -normalize(v.p)), 0.0);
-	let base = textureSample(day, smp, v.uv).rgb; let lamps = textureSample(night, smp, v.uv).rgb; let cloud = textureSample(clouds, smp, v.uv).r;
+	let base = textureSample(day, smp, v.uv).rgb; let lamps = textureSample(night, smp, v.uv).rgb; let raw = textureSample(clouds, smp, v.uv).r; let cloud = select(raw, thickness(raw, v.uv.y), v.sun.w > 2.5) * v.color.r;
 	if (v.sun.w > 1.5) {
 		let lit = air(s); let veil = smoothstep(0.1, 0.95, cloud);   // 地球には空気が在る＝境は、月・惑星より柔らかい
 		let shine = pow(max(dot(reflect(-v.sun.xyz, n), -normalize(v.p)), 0.0), 40.0) * smoothstep(0.02, 0.12, base.b - base.r) * (1.0 - veil);   // 海の照り返し
