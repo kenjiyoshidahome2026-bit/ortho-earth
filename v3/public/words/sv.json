@@ -120,5 +120,6 @@
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "Sidan kräver WebGPU. Använd en ny version av Chrome, Edge, Safari eller Firefox.",
 	"The map could not be opened: {0}": "Kartan kunde inte öppnas: {0}",
 	"City": "Stad",
-	"Open the previous version (V2), which works without WebGPU": "Öppna den tidigare versionen (V2), som fungerar utan WebGPU"
+	"Open the previous version (V2), which works without WebGPU": "Öppna den tidigare versionen (V2), som fungerar utan WebGPU",
+	"Change language": "Byt språk"
 }

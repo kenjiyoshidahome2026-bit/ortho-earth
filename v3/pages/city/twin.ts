@@ -1,8 +1,9 @@
 // 都市のデジタルツインの案内の盤と、5 つの面（暮らし・交通・観光・防災・解析）。V2 の packages/citytwin/src/twin.ts を、V3 の地図（map.ts）の上に写した物。
 // 街ごとの設定は towns/<街>.ts、計算は core.ts。境界・鉄道・バス停・公共施設・写真の台帳は ortho-data/japan/<街>/ を読む。
-// 状態は URL の ? に写す（?city=&tab=&hz=&ward=&spot=&tr=）。V2 に在って、ここに無い物：通信なしで使う束と、地名の検索窓。
+// 状態は URL の ? に写す（?city=&tab=&hz=&ward=&spot=&tr=）。V2 に在って、ここに無い物：通信なしで使う束。
 import { focusOn } from "../../data/focus.ts";
 import { save as saveFile } from "../../kit/shot.ts";
+import type { Hit } from "../../app/find.ts";
 import type { Words } from "../../kit/words.ts";
 import { make } from "../../part/index.ts";
 import { articleOf, buildReader, summaryOf } from "../wiki.ts";
@@ -38,6 +39,7 @@ import {
 	normJa,
 	parsePlaces,
 	parseState,
+	searchPlaces,
 	railLinesEn,
 	samePlace,
 	sampleLine,
@@ -65,6 +67,7 @@ import type {
 	FacilityRow,
 	HinanRow,
 	Photo,
+	PlaceRow,
 	SavedPlace,
 	Spot,
 	StationRow,
@@ -102,10 +105,14 @@ const clip = (s: string, n: number, t: (k: string, ...a: (string | number)[]) =>
 	return a.length > n ? t("$1 and $2 more", a.slice(0, n).join("・"), a.length - n) : a.join("・");
 };
 
+export interface Twin {
+	/** この街の名所・駅・施設・区を探す */ find(q: string): Promise<Hit[]>;
+	stopTour(): void;
+}
 /** 案内の盤と、その街の 5 つの面を組む。base＝台帳の置き場（末尾 /） */
 /** 地図の中に置く盤の印：これが付いた物の中を押しても、下の地図を押した事にしない（maplibre/map.ts） */
 const OWN = "maplibregl-ctrl";
-export async function mountTwin(map: CityMap, city: CityConfig, words: Words, lang: string, base: string): Promise<void> {
+export async function mountTwin(map: CityMap, city: CityConfig, words: Words, lang: string, base: string): Promise<Twin> {
 	// 街ごとに違う訳は「<街>:<英語>」で引く
 	const t = (k: string, ...a: (string | number)[]): string => {
 		const own = `${city.id}:${k}`,
@@ -2902,4 +2909,40 @@ export async function mountTwin(map: CityMap, city: CityConfig, words: Words, la
 	for (const id of st.tr) setTransit(id, true);
 	setFac(true); // 施設の台帳＝最初から（区役所の点・わが家のまわり・検索）
 	loadWards(); // 市の外の覆いと区の線は最初から
+
+	// ── 検索の窓（bar.ts）が引く、この街の台帳：区・名所・町と駅・後から足した層・施設。初めて探す時に読む ──
+	let placeRows: Promise<PlaceRow[]> | null = null;
+	const loadPlaceRows = () =>
+		(placeRows ??= (async () => {
+			// en＝英語のまま（どの言語でも英語で引ける）・loc＝今の言語の名
+			const out: PlaceRow[] = WARDS.map((w) => ({ ja: w.name, en: w.en, loc: t(w.en), note: "", c: [w.lon, w.lat] })),
+				wardOf = (code: string) => {
+					const w = WARDS.find((x) => x.code === code);
+					return w ? (lang === "ja" ? w.name : t(w.en)) : "";
+				};
+			for (const s of SPOTS) out.push({ ja: s.wiki, en: s.name, loc: t(s.name), note: wardOf(s.ward), c: [s.lon, s.lat] });
+			const [places, facilities] = await Promise.all([
+				ledger<{ rows: [number, number, string, string, number][] }>("places.json"),
+				ledger<{ rows: FacilityRow[] }>("facilities.json"),
+				enP,
+			]);
+			for (const r of places?.rows ?? []) out.push({ ja: r[2], en: r[3], note: "", c: [r[0], r[1]] });
+			for (const l of X.layers) for (const r of l.rows ?? []) out.push({ ja: r[2], en: r[5] || "", note: l.label, c: [r[0], r[1]] });
+			for (const r of facilities?.rows ?? []) {
+				const en = EN?.rows?.[`${r[2]}|${r[4]}`];
+				out.push({ ja: r[2], en: en?.[0] || "", note: lang === "ja" ? r[4] : en?.[1] || r[4], c: [r[0], r[1]] });
+			}
+			return out;
+		})());
+	return {
+		find: async (q) =>
+			searchPlaces(await loadPlaceRows(), q, 6).map((r) => ({
+				title: lang === "ja" ? r.ja : r.loc || r.en || r.ja,
+				note: r.note,
+				lon: r.c![0],
+				lat: r.c![1],
+				zoom: WARDS.some((w) => w.name === r.ja) ? 13 : 16.5,
+			})),
+		stopTour,
+	};
 }

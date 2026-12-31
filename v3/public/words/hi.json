@@ -120,5 +120,6 @@
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "इस पेज के लिए WebGPU चाहिए। कृपया Chrome, Edge, Safari या Firefox का नया संस्करण इस्तेमाल करें।",
 	"The map could not be opened: {0}": "मानचित्र नहीं खुल सका: {0}",
 	"City": "शहर",
-	"Open the previous version (V2), which works without WebGPU": "पिछला संस्करण (V2) खोलें, जो WebGPU के बिना चलता है"
+	"Open the previous version (V2), which works without WebGPU": "पिछला संस्करण (V2) खोलें, जो WebGPU के बिना चलता है",
+	"Change language": "भाषा बदलें"
 }

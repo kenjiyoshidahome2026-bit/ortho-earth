@@ -120,5 +120,6 @@
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "この頁には WebGPU が要ります。新しい Chrome・Edge・Safari・Firefox で開いてください。",
 	"The map could not be opened: {0}": "地図を開けませんでした：{0}",
 	"City": "都市",
-	"Open the previous version (V2), which works without WebGPU": "前の版（V2）を開く（WebGPU が無くても動きます）"
+	"Open the previous version (V2), which works without WebGPU": "前の版（V2）を開く（WebGPU が無くても動きます）",
+	"Change language": "言語を変える"
 }

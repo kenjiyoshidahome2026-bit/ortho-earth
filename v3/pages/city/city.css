@@ -1530,3 +1530,117 @@
 		width: 60px !important;
 	}
 }
+/* 見出しの並び：1 段目＝題と畳む印・2 段目＝街・検索・言語 */
+.yk-panel .oe-panel-head {
+	flex-wrap: wrap;
+	& h1 {
+		flex-basis: calc(100% - 40px);
+	}
+	& .oe-panel-fold {
+		order: 1;
+	}
+	& .town {
+		order: 2;
+		flex: 1;
+		max-width: none;
+	}
+	& .find,
+	& .lang {
+		order: 3;
+	}
+}
+.yk-panel .find,
+.yk-panel .lang {
+	flex: none;
+	position: relative;
+	width: 28px;
+	height: 28px;
+	box-sizing: border-box;
+	display: grid;
+	place-items: center;
+	padding: 0;
+	border: 1px solid var(--qm-border-soft);
+	border-radius: 7px;
+	background: transparent;
+	color: var(--qm-text-dim);
+	cursor: pointer;
+	& svg {
+		width: 16px;
+		height: 16px;
+	}
+	& select {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		min-height: 0;
+		opacity: 0;
+		cursor: pointer;
+	}
+	&:hover,
+	&:focus-within,
+	&[aria-expanded="true"] {
+		color: var(--qm-ink);
+		border-color: var(--qm-text-dim);
+	}
+	&:focus-within {
+		outline: 2px solid #4fc3f7;
+	}
+}
+.yk-panel #search {
+	position: static;
+	width: auto;
+	margin-top: 8px;
+	&[hidden],
+	& #hits[hidden] {
+		display: none;
+	}
+	& input {
+		box-sizing: border-box;
+		width: 100%;
+		height: 38px;
+		padding: 0 10px;
+		border: 1px solid var(--qm-border);
+		border-radius: 8px;
+		background: var(--oe-field);
+		color: var(--qm-ink);
+		font: 16px var(--qm-font, system-ui, sans-serif);
+	}
+}
+.yk-panel #hits {
+	position: static;
+	border: 0;
+	background: none;
+	list-style: none;
+	margin: 4px 0 0;
+	padding: 0;
+	max-height: 40dvh;
+	overflow: auto;
+	& li {
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+		padding: 8px;
+		border-radius: 7px;
+	}
+	& [role="option"] {
+		cursor: pointer;
+		&:hover,
+		&[aria-selected="true"] {
+			background: var(--oe-hover);
+		}
+	}
+	& small,
+	& .say {
+		color: var(--qm-text-dim);
+		font-size: 11.5px;
+	}
+	& button {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-decoration: underline;
+		cursor: pointer;
+	}
+}

@@ -3,10 +3,13 @@ import "./panel.css";
 import { make } from "./make.ts";
 import type { Globe } from "../src/globe.ts";
 import type { LonLat } from "../src/math.ts";
+import { metersPerPixel } from "../src/camera.ts";
 import { arc, comma, distText, distance } from "./geodesic.ts";
 import { save } from "./shot.ts";
 import { Trace } from "./trace.ts";
 import type { Words } from "./words.ts";
+import { block } from "./slab.ts";
+import { offset } from "./surface.ts";
 
 const LINE = "#c9691e",
 	FILL = "rgba(235,153,85,.5)",
@@ -14,6 +17,8 @@ const LINE = "#c9691e",
 	FAINT = "rgba(43,59,87,.14)",
 	HIGH = 194,
 	PAD = { l: 48, r: 14, t: 24, b: 22 };
+/** これより長い経路は、立体では切らない（m） */
+const FARTHEST = 5e5;
 /** 1 度に頼む点の数 */
 const LOT = 100;
 export interface Sample {
@@ -71,7 +76,9 @@ export function profile(globe: Globe, el: HTMLElement, t: Words, say: (s: string
 	const picture = make("button", { type: "button", textContent: t("Save graph") }),
 		route = make("button", { type: "button", textContent: t("Save route") }),
 		clear = make("button", { type: "button", textContent: t("Clear") });
-	const graph = make("div", { className: "graph" }, chart, make("div", { className: "acts" }, base, picture, route, clear)),
+	const slice = make("button", { type: "button", textContent: t("Cut in 3D") }),
+		flip = make("button", { type: "button", textContent: t("Flip side"), hidden: true });
+	const graph = make("div", { className: "graph" }, chart, make("div", { className: "acts" }, base, slice, flip, picture, route, clear)),
 		box = make("div", { className: "kit-bar profile" }, text, shut, graph);
 	chart.setAttribute("role", "img");
 	let samples: Sample[] = [],
@@ -80,8 +87,46 @@ export function profile(globe: Globe, el: HTMLElement, t: Words, say: (s: string
 		hover = -1,
 		run = 0,
 		dead = false;
+	/** 経路を切り口にした塊だけを残す。side＝残す側（1＝経路の進む向きの左・-1＝右・0＝切らない） */
+	let side = 0,
+		cuts = 0,
+		uncut: (() => void) | null = null;
+	/** 頁が前から切り抜いていれば、その形へ戻す */
+	const before = globe.cut,
+		undoing = (undo: (() => void) | null): void => {
+			undo?.();
+			if (undo && before && !globe.cut) globe.setCut(before);
+		};
+	const cut = async (to: number): Promise<void> => {
+		const me = ++cuts;
+		side = to;
+		undoing(uncut);
+		uncut = null;
+		flip.hidden = !side;
+		slice.textContent = t(side ? "Remove cut" : "Cut in 3D");
+		if (!side) return;
+		const { polygon, center, bearing, width, depth } = block(trace.verts, side as 1 | -1);
+		// 切り口が、断面図の盤の上の空いた所に来るように、注視点を手前へずらす
+		const zoom = globe.view.zoom + Math.log2((metersPerPixel(globe.view.zoom) * el.clientWidth * 0.62) / width),
+			pitch = 66,
+			down = el.clientHeight / 2 - 0.62 * (el.clientHeight - box.offsetHeight),
+			away = (Math.max(0, down) * metersPerPixel(zoom)) / Math.cos((pitch * Math.PI) / 180),
+			way = (bearing * Math.PI) / 180,
+			[lon, lat] = offset(center, -Math.sin(way) * away, -Math.cos(way) * away);
+		void globe.flyTo({ lon, lat, zoom, pitch, bearing });
+		try {
+			const undo = await (await import("../data/cut.ts")).cutOut(globe, { polygon, wall: [201, 105, 30], depth });
+			if (me === cuts && !dead) uncut = undo;
+			else undoing(undo);
+		} catch (e) {
+			if (me !== cuts || dead) return;
+			void cut(0);
+			say((e as Error).message);
+		}
+	};
 	const reset = (): void => {
 		run++;
+		if (side) void cut(0);
 		samples = [];
 		total = want = 0;
 		hover = -1;
@@ -94,6 +139,8 @@ export function profile(globe: Globe, el: HTMLElement, t: Words, say: (s: string
 			graph.hidden = !done;
 			box.classList.toggle("open", done);
 			if (done) {
+				const l = verts.reduce((n, p, i) => (i ? n + distance(verts[i - 1], p) : 0), 0);
+				slice.hidden = globe.body !== "earth" || globe.flat || l < 1 || l > FARTHEST;
 				if (!want) void read();
 				return;
 			}
@@ -260,6 +307,12 @@ export function profile(globe: Globe, el: HTMLElement, t: Words, say: (s: string
 			point(Math.max(0, hover + d * (e.shiftKey ? 10 : 1)));
 		}
 	};
+	slice.onclick = () => {
+		// 初めは、目から遠い側を残す＝切り口がこちらを向く
+		const turn = side ? 0 : ((globe.view.bearing - block(trace.verts, 1).bearing) * Math.PI) / 180;
+		void cut(side ? 0 : Math.cos(turn) >= 0 ? 1 : -1);
+	};
+	flip.onclick = () => void cut(-side);
 	base.onchange = plot;
 	shut.onclick = close;
 	clear.onclick = () => {
@@ -303,6 +356,7 @@ export function profile(globe: Globe, el: HTMLElement, t: Words, say: (s: string
 	return {
 		destroy() {
 			dead = true;
+			undoing(uncut);
 			watch.disconnect();
 			trace.destroy();
 			box.remove();

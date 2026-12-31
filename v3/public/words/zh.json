@@ -120,5 +120,6 @@
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "本页需要 WebGPU。请使用新版 Chrome、Edge、Safari 或 Firefox。",
 	"The map could not be opened: {0}": "无法打开地图：{0}",
 	"City": "城市",
-	"Open the previous version (V2), which works without WebGPU": "打开无需 WebGPU 的旧版（V2）"
+	"Open the previous version (V2), which works without WebGPU": "打开无需 WebGPU 的旧版（V2）",
+	"Change language": "更改语言"
 }

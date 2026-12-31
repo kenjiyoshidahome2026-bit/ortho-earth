@@ -41,6 +41,7 @@ test("外枠・ファイル・保存・上演の言葉：25 言語に、どの�
 			"save/panel.ts",
 			"kit/older.ts",
 			"pages/city/index.ts",
+			"pages/city/bar.ts",
 		]),
 		text = files.map(code).join("\n"),
 		keys = Object.keys(tables.ja),
