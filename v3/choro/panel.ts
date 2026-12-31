@@ -1,4 +1,5 @@
 // 国の塗り分けの札：題を選ぶと、平らな世界地図の国を台帳の数字で塗る。CSV を開けば、国の記号か名前で結び付けて塗る。題・年・濃さは URL に残る（v2 と同じ ?choro= ?year= ?choroA= ?csv=）。
+import "../kit/panel.css";
 import { remote, nameOf } from "../drop/remote.ts";
 import { make } from "../kit/make.ts";
 import type { Words } from "../kit/words.ts";

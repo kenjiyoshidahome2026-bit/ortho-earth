@@ -1,4 +1,5 @@
 // 編集中の図形の絵：地図の上に重ねた 1 枚の canvas。置いた所がすぐに見えるように、地面のタイルには貼らない（編集が終わると、開いたファイルとして貼る）。選んだ物・点・印は geoedit が、その上に描く。
+import "./edit.css";
 import { arc } from "../kit/geodesic.ts";
 import { metersPerPixel } from "../src/camera.ts";
 import type { Globe } from "../src/globe.ts";

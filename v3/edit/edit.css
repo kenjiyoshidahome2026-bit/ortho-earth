@@ -1,0 +1,183 @@
+/* 図形の編集（edit/）。道具の並びと札の見た目は geoedit が持つ。ここは地図の側の分だけ */
+.edit-shapes {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+}
+body.editing :is(#tools, #brand, #facts, #picked, #touched, #hud) {
+	display: none !important;
+}
+.edit-dock {
+	position: absolute;
+	left: 10px;
+	bottom: calc(64px + env(safe-area-inset-bottom));
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.edit-lead {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+	& path {
+		stroke: rgba(0, 0, 0, 0.7);
+		stroke-width: 1.5;
+	}
+}
+.edit-pop {
+	position: absolute;
+	max-width: min(320px, 80vw);
+	max-height: 60vh;
+	overflow: auto;
+	padding: 6px 26px 6px 10px;
+	border-radius: 5px;
+	background: rgba(0, 0, 0, 0.78);
+	color: #fff;
+	cursor: grab;
+	touch-action: none;
+	overflow-wrap: anywhere;
+	&[hidden] {
+		display: none;
+	}
+	& img {
+		max-width: 100%;
+	}
+	& a {
+		color: #9cf;
+	}
+	& .close {
+		all: unset;
+		position: absolute;
+		right: 4px;
+		top: 2px;
+		padding: 2px 6px;
+		cursor: pointer;
+	}
+}
+.edit-table {
+	height: 100%;
+	overflow: auto;
+	outline: none;
+	& .head {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		background: #141b2e;
+	}
+	& .body {
+		position: relative;
+		& div {
+			position: absolute;
+			left: 0;
+			width: 100%;
+			cursor: pointer;
+			&:hover {
+				background: rgba(255, 255, 255, 0.08);
+			}
+			&.on {
+				background: rgba(120, 170, 255, 0.28);
+			}
+		}
+	}
+	& :is(.head, .body div) {
+		white-space: nowrap;
+	}
+	& span {
+		display: inline-block;
+		box-sizing: border-box;
+		padding: 0 6px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		vertical-align: top;
+	}
+	& .head span {
+		line-height: 26px;
+		cursor: pointer;
+		opacity: 0.8;
+	}
+	& [aria-sort="ascending"]::after {
+		content: " ▲";
+	}
+	& [aria-sort="descending"]::after {
+		content: " ▼";
+	}
+}
+.oj-cloud {
+	& .head,
+	& .row {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: 4px 0;
+	}
+	& h3 {
+		flex: 1;
+		margin: 4px 0;
+		font-size: 12px;
+	}
+	& p {
+		margin: 4px 0;
+	}
+	& hr {
+		border: 0;
+		border-top: 1px solid rgba(255, 255, 255, 0.12);
+		margin: 8px 0;
+	}
+	& .row input {
+		flex: 1;
+		min-width: 0;
+	}
+	& .name {
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	& .meta {
+		opacity: 0.6;
+		white-space: nowrap;
+	}
+	& .login {
+		display: block;
+		margin: 6px 0;
+		padding: 6px 10px;
+		border-radius: 7px;
+		background: rgba(255, 255, 255, 0.08);
+		color: inherit;
+		text-decoration: none;
+	}
+}
+@media (hover: hover) {
+	#globe.qm [data-tip]::after {
+		content: attr(data-tip);
+		position: absolute;
+		padding: 3px 8px;
+		border-radius: 5px;
+		background: rgba(0, 0, 0, 0.82);
+		color: #fff;
+		font:
+			12px/1.5 system-ui,
+			sans-serif;
+		white-space: nowrap;
+		pointer-events: none;
+		opacity: 0;
+	}
+	#globe.qm [data-tip]:hover::after {
+		opacity: 1;
+		transition: opacity 0.15s 0.3s;
+	}
+}
+/* 右の札と重ならない */
+@media (min-width: 780px) {
+	#globe .ge-panel.ge-dialog {
+		left: 10px;
+		transform: none;
+	}
+}
+#globe .ge-toast {
+	pointer-events: none;
+}

@@ -1,4 +1,5 @@
 // 時刻で動く軌跡を描き、時計を操る棒を出す。棒が出るのは、時刻の付いたファイルを開いている間だけ。
+import "./play.css";
 import { make } from "../kit/make.ts";
 import { sayIn } from "../kit/say.ts";
 import type { Drawing, Globe, Pose, Solid } from "../src/globe.ts";

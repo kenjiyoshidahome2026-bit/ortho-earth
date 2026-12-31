@@ -1,4 +1,5 @@
 // KML の、地図の図形でない物を出す：空中の面（出ている間だけ）と、画面に貼る絵（ScreenOverlay）。
+import "./zone.css";
 import { make } from "../kit/make.ts";
 import type { Globe, Solid } from "../src/globe.ts";
 import type { Extent, Screen } from "./kml.ts";

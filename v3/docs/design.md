@@ -91,6 +91,7 @@ save/      保存とオフライン（オプション）：plan.ts 範囲とタ�
 起動の時に読むプログラム（`dist/index.html` が名指しする JS と CSS）には予算が在る：`budget.json`（gzip のバイト数）。`npm run size` が組み立てて測り、部品ごとの大きさも並べる。CI は予算を超えたら落とす（`tools/size.mjs`）。
 
 - 新しい機能は、まず「使う時に読む」（`import()`）形にする。本体 `src/` に足すのは、どの画面でも要る物だけ。
+- 見た目も同じ：`app/style.css` は起動で要る分だけ。使う時に読む部品の見た目は、部品の隣の `.css` に書き、部品が `import` する（`kit/panel.css`・`drop/play.css`・`edit/edit.css` など）。書き方は CSS の入れ子（`& .close {…}`）で、組み立てると平らな CSS になる。
 - 予算を上げる時は、理由を PR に書く。
 
 | 時 | JS | gzip |
