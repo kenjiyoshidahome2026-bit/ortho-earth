@@ -301,7 +301,7 @@ const plainXML = (src: string): string => {   // indexOf で一回なめるだ�
 const kmlPrefixes = (src: string): string[] => {
 	const out = new Set(["kml", "gx"]);
 	for (const m of src.matchAll(/\sxmlns:([\w.-]+)\s*=\s*["']https?:\/\/(?:www\.opengis\.net|earth\.google\.com|www\.google\.com)\/kml\//g)) out.add(m[1]);
-	return [...out].map(p => p.replace(/[.-]/g, "\\$&"));
+	return [...out].map(p => p.replace(/[\\^$.*+?()[\]{}|-]/g, "\\$&"));
 };
 /** 1 本の KML 文書 → 地物。Folder の入れ子を追いながら Placemark / GroundOverlay を順に読む */
 export const kmlToFeatures = (src: string, nameToRes: Record<string, Entry> = {}): Feature[] => {
