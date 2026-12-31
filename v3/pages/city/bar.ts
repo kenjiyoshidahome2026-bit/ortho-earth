@@ -54,10 +54,14 @@ export function buildBar(globe: Globe, lang: string, town: HTMLElement, twin: Tw
 	const finder = new Finder(lang, {});
 	Object.assign(finder, { planets: async () => () => [] }); // 月や惑星の地名は探さない
 	finder.saved = (q) => twin.find(q);
+	find.disabled = true; // 言葉の表が届くまで（届く前に押しても、何も起きないため）
 	void (lang === "en" ? Promise.resolve({}) : fetch(asset("sky/ui.json")).then((r) => r.json()))
 		.then(
 			(u: Record<string, Record<string, string>>) => u[lang] ?? {},
 			() => ({}),
 		)
-		.then((words) => buildSearch(find, box, globe, finder, earthly(new Recent()), words, () => find.focus({ preventScroll: true })));
+		.then((words) => {
+			buildSearch(find, box, globe, finder, earthly(new Recent()), words, () => find.focus({ preventScroll: true }));
+			find.disabled = false;
+		});
 }
