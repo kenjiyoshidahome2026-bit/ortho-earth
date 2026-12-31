@@ -22,6 +22,8 @@ export interface Sources {
 	relief?: Relief | null;
 	/** 地名の点 */
 	places: string | null;
+	/** 言語ごとの地名の表（<言語>.json・tools/make-place-words.mjs が作る）のフォルダ。無ければ束の名前だけ */
+	words?: string | null;
 	/** 建物（buildings・buildings3d）。2 つ目からは「直し」＝同じタイルが在れば丸ごと差し替える */
 	buildings: string[];
 	/** 遠い建物用の軽い束（立体を箱にした物・tools/make-far-buildings.mjs が作る）。無い時も、束に無いタイルも、buildings から読む */
@@ -85,6 +87,7 @@ export const DEFAULT: Sources = {
 	coast: R2 + "jtrial/world/coast/",
 	dem: R2 + "jtrial-parts/dem/",
 	places: R2 + "jtrial/world/places/",
+	words: R2 + "jtrial/world/places/words/",
 	buildings: [R2 + "jtrial-parts/buildings/", R2 + "jtrial-parts/buildings-patch/"],
 	far: R2 + "jtrial/world/buildings-far/",
 	models: R2 + "jtrial/world/buildings-lod3/",
