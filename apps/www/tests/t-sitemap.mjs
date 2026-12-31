@@ -19,7 +19,7 @@ test("? と # を含まない・本番のオリジンだけ・.html で終わら
 	}
 });
 test("トップ・/maplibre/・/equal/・アプリ・docs が載る", () => {
-	for (const p of ["/", "/v2/", "/maplibre/", "/equal/", "/globe/", "/japan/", "/docs/core"]) assert.ok(locs.includes(ORIGIN + p), p);
+	for (const p of ["/", "/v3/", "/v2/", "/maplibre/", "/equal/", "/globe/", "/japan/", "/docs/core"]) assert.ok(locs.includes(ORIGIN + p), p);
 });
 test("canonical が別の頁を指す docs は載せない", () => {
 	for (const p of ["/docs/index", "/docs/GC", "/docs/MO", "/docs/ST"]) assert.ok(!locs.includes(ORIGIN + p), p);

@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 export const ORIGIN = 'https://www.ortho-earth.com';
-const EXTRA = ['/', '/v2/', '/maplibre/', '/equal/'];
+const EXTRA = ['/', '/v3/', '/v2/', '/maplibre/', '/equal/'];
 
 // canonical が無い頁か、canonical が自分自身を指す頁だけ（段 2 の新しい頁は自分を指す canonical を持つ）
 // URL は .html を落とした形＝Cloudflare Pages が /docs/x.html を 308 で /docs/x へ送る（本番で実測・2026-10-14）
