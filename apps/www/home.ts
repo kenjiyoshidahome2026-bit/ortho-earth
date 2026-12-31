@@ -5,7 +5,13 @@ const all = <E extends Element>(q: string) => document.querySelectorAll<E>(q);
 let chosen = !!norm(new URLSearchParams(location.search).get("lang"));
 
 function show(): void {
-	for (const el of all<HTMLElement>("[data-t]")) el.textContent = t(el.dataset.t!);
+	for (const el of all<HTMLElement>("[data-t]")) {
+		const text = t(el.dataset.t!), a = el.querySelector("a");
+		// 中にリンクがある文は、その名前の前と後だけを替える
+		const at = a ? text.indexOf(a.textContent!) : -1;
+		if (a && at >= 0) el.replaceChildren(text.slice(0, at), a, text.slice(at + a.textContent!.length));
+		else el.textContent = text;
+	}
 	for (const el of all("[data-t-aria-label]")) el.setAttribute("aria-label", t(el.getAttribute("data-t-aria-label")!));
 	// 英語は自分で選んだ時だけ付ける（/v2/ と同じ決まり）
 	for (const a of all<HTMLAnchorElement>('a[href^="/"]')) {

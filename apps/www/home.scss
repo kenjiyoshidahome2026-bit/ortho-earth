@@ -48,6 +48,7 @@ html:lang(en) h2 { font-family: Orbitron, system-ui, sans-serif; letter-spacing:
 }
 .points { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 32px 32px; margin-top: 32px;
 	p { font-size: 15px; line-height: 1.7; }
+	a { color: var(--limb); }
 }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 32px 24px;
 	a { display: block; text-decoration: none; color: var(--ink-strong); }
