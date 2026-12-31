@@ -21,6 +21,15 @@ test("? と # を含まない・本番のオリジンだけ・.html で終わら
 test("トップ・/maplibre/・/equal/・アプリ・docs が載る", () => {
 	for (const p of ["/", "/v3/", "/get-started/", "/v2/", "/maplibre/", "/equal/", "/globe/", "/japan/", "/docs/core"]) assert.ok(locs.includes(ORIGIN + p), p);
 });
+test("V3 の頁が全部載る・canonical は sitemap と同じ綴り", async () => {
+	const { readFileSync, readdirSync } = await import("node:fs");
+	const V3 = new URL("../../../v3/", import.meta.url);
+	for (const f of readdirSync(V3).filter(f => f.endsWith(".html"))) {
+		const u = `${ORIGIN}/v3/${f === "index.html" ? "" : f.slice(0, -5)}`;
+		assert.ok(locs.includes(u), u);
+		assert.ok(readFileSync(new URL(f, V3), "utf8").includes(`<link rel="canonical" href="${u}">`), f);
+	}
+});
 test("canonical が別の頁を指す docs は載せない", () => {
 	for (const p of ["/docs/index", "/docs/GC", "/docs/MO", "/docs/ST"]) assert.ok(!locs.includes(ORIGIN + p), p);
 });
