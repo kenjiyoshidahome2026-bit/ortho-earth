@@ -4,9 +4,12 @@ const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(
 const T = (tag, text, cls = "") => `<${tag}${cls && ` class="${cls}"`} data-t="${esc(text)}">${esc(text)}</${tag}>`;
 const img = (d, alt) => `<img src="/home/${d.img}.webp" width="${d.size[0]}" height="${d.size[1]}" alt="${esc(alt)}" loading="lazy" decoding="async">`;
 
+// 文の中の EqualTiles は、そのサイトへのリンクにする（訳でも名前は同じ綴り＝home.ts が前後の文だけ貼り替える）
+const linked = html => html.replace(/>([^<]*?)EqualTiles/, '>$1<a href="https://equaltiles.org/">EqualTiles</a>');
+
 export const renderFeatures = ({ groups }) => groups.map(g =>
 	`<section class="group">${T("h2", g.title)}<a class="view" href="${esc(g.href)}">${img(g, g.label)}</a>` +
-	`<ul class="points">${g.items.map(([title, text]) => `<li>${T("h3", title)}${T("p", text)}</li>`).join("")}</ul></section>`).join("");
+	`<ul class="points">${g.items.map(([title, text]) => `<li>${T("h3", title)}${linked(T("p", text))}</li>`).join("")}</ul></section>`).join("");
 
 const title = d => d.lang ? `<span lang="${d.lang}" translate="no">${esc(d.title)}</span>` : T("span", d.title);
 export const renderPages = ({ pages }) =>
