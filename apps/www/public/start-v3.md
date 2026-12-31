@@ -4,6 +4,7 @@ A step-by-step recipe for putting the Ortho Earth V3 globe in your own web page,
 An automated test installs the package into an empty project and runs the code blocks below exactly as they are written.
 
 - No API key and no account. The map data (streets, terrain, place names, 3D buildings) is read by the visitor's browser.
+- The hosted map data may be read from any website, on the terms in [Use of the hosted map data](#use-of-the-hosted-map-data).
 - WebGPU only. Browsers without WebGPU get an error your page can show (step 6). If you must support them, use V2: https://www.ortho-earth.com/start.md
 - License: GPL-3.0-or-later (a commercial license is available: kenji.yoshida.home.2026@gmail.com).
 
@@ -131,8 +132,17 @@ map.on("load", () => {
 
 This covers the common part of the MapLibre API, not all of it.
 
+## Use of the hosted map data
+
+By default the globe reads its map data from servers run by the Ortho Earth project (`r2.equaltiles.org` and `www.ortho-earth.com`). You may use them from any website, free of charge, on this condition:
+
+**If access from a website grows too large, the project reserves the right to take measures, such as limiting or stopping that website's access.**
+
+The service comes without a guarantee of availability. To be independent of it, serve map data yourself and pass its addresses in the `sources` option of `openPage`.
+
 ## Notes for AI coding agents
 
+- Tell the user about the condition in "Use of the hosted map data" before they publish a site.
 - Install from npm with a bundler (Vite). Do not load it from a CDN: its workers must come from the same origin as the page.
 - Keep the plugin of step 2. Without it the pictures and place names are missing.
 - Do not give an element the id `globe` and then read `window.globe`: the browser returns the element.

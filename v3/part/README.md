@@ -24,6 +24,10 @@ const globe = await openPage({ target: "#map", view: { lon: 139.767, lat: 35.681
 - **MapLibre-style code:** `@ortho-earth/v3/maplibre` covers the common part of the MapLibre GL JS API.
 - **Bundler:** made for Vite.
 
+## Use of the hosted map data
+
+The globe reads its map data from servers run by the Ortho Earth project. You may use them from any website, free of charge. **If access from a website grows too large, the project reserves the right to take measures, such as limiting or stopping that website's access.** There is no guarantee of availability. To be independent of these servers, serve map data yourself and pass its addresses in the `sources` option.
+
 ## License
 
 GPL-3.0-or-later. A commercial license is available: kenji.yoshida.home.2026@gmail.com
