@@ -91,10 +91,12 @@ export const htmlToMarkdown = (html, base) => {
 	return out.join('\n\n');
 };
 
-/** CHANGELOG.md の先頭から n 版ぶん（「## 」の見出しで切る） */
+/** CHANGELOG.md の先頭から、エンジンの n 版ぶん（「## x.y.z」の見出しで数える。間の geopbf などの項も入れる） */
 export const changelogHead = (md, n) => {
-	const parts = md.split(/^(?=## )/m);
-	return parts.slice(1, 1 + n).join('').trim();
+	const parts = md.split(/^(?=## )/m).slice(1);
+	let end = 0;
+	for (let left = n; end < parts.length && left > 0; end++) if (/^## \d/.test(parts[end])) left--;
+	return parts.slice(0, end).join('').trim();
 };
 
 export const buildLlmsFull = (llmsTxt) => {
