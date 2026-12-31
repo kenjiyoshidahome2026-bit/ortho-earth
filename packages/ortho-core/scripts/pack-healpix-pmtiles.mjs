@@ -10,6 +10,7 @@
 //   node packages/ortho-core/scripts/pack-healpix-pmtiles.mjs                       # bake-out/hpx/osm → bake-out/hpx/osm-pm/face{f}.pmtiles
 //   … --in=bake-out/hpx/osm-japan --out=bake-out/hpx/osm-pm --name="OSM Japan" --verify=500   # 束ねた後、無作為 500 枚を読み戻して元と突き合わせる（既定 200・0 で省く）
 //   … --mlt[=<mlt>] [--keep-mvt]   # MLT の束にする（Rust の mlt convert --profile web --verify・面ごと）
+//   建物の層（buildings・buildings3d）を持つ MLT の束は、最後に形を変えずに小さく書き直す（lib/tidy-buildings.mjs・2026-12-31）。--no-tidy＝しない・--doubles＝同じ場所に二重に入っている立体の棟も外す（一覧は <out>/doubles-face{f}.json）
 // 出力：<out>/face{f}.pmtiles ＋ <out>/index.json { made, source, layers, minOrder, maxOrder, extent, faces: [{ face, file, tiles, bytes }], tiles, bytes }
 import fs from "node:fs";
 import path from "node:path";
@@ -19,6 +20,7 @@ import { execFileSync } from "node:child_process";
 import { readTileList } from "./lib/tile-list.mjs";
 import { zxyToTileId } from "../../geopbf/src/convert/pmtiles.ts";
 import { createFaceWriter, openPm } from "./lib/pm-face-writer.mjs";
+import { tidyFaceInPlace, tidyLine, wantsTidy } from "./lib/tidy-buildings.mjs";
 
 // 記憶の上限：面 1 つが 900 万枚を超えると、タイルの一覧と中身の索引だけで Node の既定の上限（約 4 GB）を超えた（全球の面 0・630 万枚で落ちた・2026-11-29）＝上限を上げて自分を起こし直す
 if (!process.execArgv.some(a => a.startsWith("--max-old-space-size"))) {
@@ -41,6 +43,8 @@ if (!TILES.length) { console.error(`タイルの一覧が無い：${path.join(IN
 const MLT = process.argv.some(a => a === "--mlt" || a.startsWith("--mlt=")) ? (opt("mlt") || "mlt") : null, KEEP_MVT = process.argv.includes("--keep-mvt");
 if (MLT && idx.format && idx.format !== "mvt") { console.error(`--mlt は MVT のタイルの山だけ（format=${idx.format}）`); process.exit(1); }
 if (MLT) { try { execFileSync(MLT, ["--version"], { stdio: "ignore" }); } catch { console.error(`mlt が無い（${MLT}）＝cargo install mlt --locked（rustc 1.98〜）`); process.exit(1); } }
+
+const DOUBLES = process.argv.includes("--doubles"), TIDY = !process.argv.includes("--no-tidy") && (MLT || idx.format === "mlt") && wantsTidy(idx.layers);
 
 // タイルを面ごとに分ける（パス → order・npix → 面・ix・iy）
 const faces = new Map();
@@ -86,7 +90,9 @@ for (const face of [...faces.keys()].sort((a, b) => a - b)) {
 		if (bad || ghosts) { console.error("読み戻しが合わない＝止める"); process.exit(1); }
 	}
 	if (MLT) size = toMlt(face, outFile, path.join(OUT, file), list);
-	made.push({ face, file, tiles: list.length, bytes: size });
+	let tiles = list.length;
+	if (TIDY) { const r = await tidyFaceInPlace(path.join(OUT, file), { doubles: DOUBLES }); size = r.after; tiles = r.tiles; if (DOUBLES) fs.writeFileSync(path.join(OUT, `doubles-face${face}.json`), JSON.stringify(r.gone)); console.log(`    ${tidyLine(r)}`); }
+	made.push({ face, file, tiles, bytes: size });
 }
 // MVT の束（読み戻し済み）→ MLT の束。返り＝MLT の束の大きさ
 function toMlt(face, mvtPath, mltPath, list) {

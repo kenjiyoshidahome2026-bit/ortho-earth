@@ -14,7 +14,8 @@ export const Z_UNIT_M = 0.01;
 /** メッシュ 1 つ（建物 1 棟）：xy＝タイルの中の座標（x, y, x, y…・枠の外へはみ出してよい）・z＝頂点ごとの高さ（Z_UNIT_M 単位）・tris＝三角形の頂点の添字 */
 export interface MltMesh { xy: Int32Array; z: Int32Array; tris: Uint32Array }
 
-class W {
+/** バイト列の書き手（mlt-tidy.ts と分け合う） */
+export class W {
 	b = new Uint8Array(1 << 16); n = 0;
 	private need(k: number): void { if (this.n + k > this.b.length) { const nb = new Uint8Array(Math.max(this.b.length * 2, this.n + k)); nb.set(this.b.subarray(0, this.n)); this.b = nb; } }
 	byte(v: number): void { this.need(1); this.b[this.n++] = v; }
@@ -22,10 +23,10 @@ class W {
 	bytes(a: Uint8Array): void { this.need(a.length); this.b.set(a, this.n); this.n += a.length; }
 	out(): Uint8Array { return this.b.slice(0, this.n); }
 }
-const zz = (v: number): number => ((v << 1) ^ (v >> 31)) >>> 0;
+export const zz = (v: number): number => ((v << 1) ^ (v >> 31)) >>> 0;
 // ストリームの頭＝[物理の型 << 4 | 論理の型][論理の技 1 << 5 | 技 2 << 2 | 物理の技][値の数][バイト数]（@maplibre/mlt の streamMetadataDecoder と同じ並び）
 const LENGTH = 3, DATA = 1, OFFSET = 2, L_PARTS = 2, L_RINGS = 3, L_TRIANGLES = 4, L_DICTIONARY = 6, O_INDEX = 1, O_STRING = 2, D_SINGLE = 1, D_VERTEX = 3, VARINT = 2, CW_DELTA = 2, DELTA = 1;
-function stream(out: W, phys: number, logical: number, llt1: number, count: number, body: W): void {
+export function stream(out: W, phys: number, logical: number, llt1: number, count: number, body: W): void {
 	out.byte((phys << 4) | logical); out.byte((llt1 << 5) | VARINT); out.varint(count); out.varint(body.n); out.bytes(body.b.subarray(0, body.n));
 }
 

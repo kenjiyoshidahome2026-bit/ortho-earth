@@ -8,6 +8,7 @@
 //     区画は差分に書いてある物を使う（分けて回した差分は、どれも同じ区画のはず）。--into が無いと区画の外の LoD2 が消えるので、止める
 //
 //   HPX_AUTHALIC=1 node packages/ortho-core/scripts/assemble-face.mjs --base=<face{f}.pmtiles> --face=<f> --parts=<差分の頭,…> --out=<束の置き場> [--into=<面の束>] [--name=] [--attribution=] [--verify=2000]
+//   差分で変わる升の建物は、形を変えずに小さく書く（lib/tidy-tile.mjs・2026-12-31・--no-tidy＝しない）。変わらない升は元のバイト列のまま＝patch-bundle が「変わった升」を取り違えない。束の全部を小さくする時は tidy-buildings.mjs
 //   出力：<out>/face{f}.pmtiles ＋ <out>/index.json（pack-healpix-pmtiles と同じ形）
 if (!process.execArgv.some(a => a.startsWith("--max-old-space-size"))) {   // 面 0 は 400 万枚＝索引と中身の鍵で既定の上限を超える（pack-healpix-pmtiles と同じ）
 	const { spawnSync } = await import("node:child_process");
@@ -20,11 +21,12 @@ import { openPMTiles } from "./lib/pm-read.mjs";
 import { createFaceWriter, openPm } from "./lib/pm-face-writer.mjs";
 import { openPart } from "./lib/face-part.mjs";
 import { areaSet } from "./lib/areas.mjs";
+import { tidyOne } from "./lib/tidy-tile.mjs";
 import { tileIdToZxy, zxyToTileId } from "../../geopbf/src/convert/pmtiles.ts";
 import { nestOf, cellOf, hpxLatMode, hpxEllipsoid } from "../src/healpix.ts";
 
 const opt = (k, d) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
-const BASE = opt("base"), FACE = +opt("face"), PARTS = (opt("parts") ?? "").split(",").filter(Boolean), OUT = opt("out"), INTO = opt("into"), VERIFY = +opt("verify", 2000);
+const BASE = opt("base"), FACE = +opt("face"), PARTS = (opt("parts") ?? "").split(",").filter(Boolean), OUT = opt("out"), INTO = opt("into"), VERIFY = +opt("verify", 2000), TIDY = !process.argv.includes("--no-tidy");
 if (!BASE || !Number.isFinite(FACE) || !OUT) { console.error("--base= --face= --out= が要ります（--parts= は差分の頭・無ければ元の束を写すだけ）"); process.exit(2); }
 const t0 = Date.now(), sec = () => ((Date.now() - t0) / 1000).toFixed(0);
 
@@ -69,7 +71,8 @@ const expect = async (id) => {   // できあがりのバイト列（消す＝nu
 	const [z, x, y] = tileIdToZxy(id), n = nestOf(z, FACE, x, y), p = owner.get(n);
 	const t = (!p || p.items.get(n)[1] === 1) ? await (areas && !areas.has(z, n) ? into : base).get(z, x, y) : null;
 	const raw = t ? t.data : null;
-	return p ? p.build(n, raw) : raw;
+	const b = p ? p.build(n, raw) : raw;
+	return p && b && TIDY ? Buffer.from(tidyOne(b).bytes) : b;
 };
 const all = [];   // できあがりの番号（読み戻しの抜き取り用）
 let i = 0, j = 0, nDel = 0;
