@@ -50,6 +50,25 @@ const grey = (t) => {
 	return [g, g, g];
 };
 /** ブラウザの頼みに、代わりに答える。asked に頼まれた URL が溜まる */
+/** 作り物の雲のサーバー：軽い方の 1 枚だけを答える（赤道の近くの東経 117〜157 度だけが、とても厚い雲）。細かい方は断る */
+export async function cloudServer(context, asked = []) {
+	const body = png(2560, 1280, (x, y) => {
+		const v = Math.abs(x - 2254) < 142 && Math.abs(y - 640) < 71 ? 180 : 0;
+		return [v, v, v];
+	});
+	await context.route("https://clouds.test/**", (r) => {
+		const name = r.request().url().split("/").at(-1),
+			headers = { "access-control-allow-origin": "*", "access-control-expose-headers": "clouds-times" };
+		asked.push(name);
+		if (name !== "half.png") return r.fulfill({ status: 503, headers });
+		return r.fulfill({
+			contentType: "image/png",
+			body,
+			headers: { ...headers, "clouds-times": `${Date.now() - 36e5},${Date.now() - 18e5}` },
+		});
+	});
+	return asked;
+}
 export async function skies(context, asked = [], down = () => false) {
 	const tile = (n, w, paint) => png(512, 512, (x, y) => paint(heatAt(w + ((x + 0.5) * 36) / 512, n - ((y + 0.5) * 36) / 512)));
 	const cors = { "access-control-allow-origin": "*" },

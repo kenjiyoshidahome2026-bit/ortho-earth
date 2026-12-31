@@ -2,7 +2,7 @@
 import { smoothstep } from "./math.ts";
 import { tilesIn } from "./weather-grid.ts";
 import type { Eye } from "./camera.ts";
-import type { Ask, Patch } from "./weather-grid.ts";
+import type { Ask, Patch, Whole } from "./weather-grid.ts";
 
 /** 実時間の間に読み直す間隔・時刻を動かす手が止まるのを待つ時間・これより離れた時刻の雲は残さない・読めなかった升をまた頼むまで */
 const FRESH = 30 * 60e3,
@@ -36,11 +36,17 @@ export class Weather {
 	settled = false;
 	/** 今の画面の雲の観測の時刻（古い方, 新しい方）。null＝まだ無いか、この時刻の観測が無い */
 	times: [number, number] | null = null;
-	/** changed＝描き直す（札の時刻も替わる） */
-	constructor(sheet: Sheet, changed: () => void) {
+	private server: string | null;
+	/** サーバーの 1 枚：頼んだ時刻の印・頼んだ細かさ・届いた細かさ */
+	private whole: { key: string; asked: "half" | "full"; got: "" | "half" | "full" | "lost" } | null = null;
+	/** 絵の全部が今の雲になっている時の、観測の時刻 */
+	private covers: [number, number] | null = null;
+	/** changed＝描き直す（札の時刻も替わる）。server＝雲のサーバーのフォルダ（null＝衛星を直に読むだけ） */
+	constructor(sheet: Sheet, server: string | null, changed: () => void) {
 		this.sheet = sheet;
+		this.server = server;
 		this.changed = changed;
-		this.worker.onmessage = ({ data }: MessageEvent<Patch>) => this.take(data);
+		this.worker.onmessage = ({ data }: MessageEvent<Patch | Whole>) => ("whole" in data ? this.done(data) : this.take(data));
 		this.worker.onerror = (e) => console.warn("clouds:", e.message);
 	}
 	private later(ms: number): void {
@@ -53,8 +59,17 @@ export class Weather {
 		this.state.set(p.row + "/" + p.col, { key: p.key, is: p.lost ? "lost" : "here", at: performance.now(), times: p.times });
 		this.changed();
 	}
-	/** 毎コマ呼ぶ：要る升を頼み、雲の見え方 0〜1 を返す。time＝見たい時刻（null＝実時間） */
-	view(eye: Eye, time: number | null, now = performance.now()): number {
+	private done({ key, whole: got }: Whole): void {
+		if (this.whole?.key !== key) return;
+		this.whole.got = got;
+		if (got !== "lost") this.covers = (this.state.get("0/0")?.times as [number, number]) ?? null;
+		this.changed();
+	}
+	private fade(now: number): number {
+		return this.from ? smoothstep(0, FADE, now - this.from + 16) : 0;
+	}
+	/** 毎コマ呼ぶ：要る絵を頼み、雲の見え方 0〜1 を返す。time＝見たい時刻（null＝実時間）・far＝引いた地球だけに使う（粗くてよい。全球の 1 枚が在る時だけ見える） */
+	view(eye: Eye, time: number | null, far = false, now = performance.now()): number {
 		const live = time === null,
 			want = time ?? Date.now(),
 			key = live ? "live-" + Math.floor(want / FRESH) : String(Math.floor(want / STEP));
@@ -75,6 +90,25 @@ export class Weather {
 				this.key = key;
 				this.about = want;
 			}
+		}
+		if (!live) this.whole = this.covers = null;
+		if (live && this.server) {
+			let w = this.whole;
+			const detail = far ? "half" : "full";
+			if (w?.key !== key || (w.got === "half" && !far && w.asked === "half")) {
+				this.whole = w = { key, asked: detail, got: w?.key === key ? w.got : "" };
+				this.worker.postMessage({ key, time: null, tiles: [], whole: { url: this.server, half: far } } satisfies Ask);
+			}
+			if (w.got !== "lost" || far) {
+				this.settled = w.got === "full" || w.got === "lost" || w.got === detail;
+				this.times = this.covers;
+				if (this.covers) this.from ||= now;
+				return this.covers ? this.fade(now) : 0;
+			}
+		} else if (far) {
+			this.settled = true;
+			this.times = null;
+			return 0;
 		}
 		const tiles = key === this.key ? tilesIn(eye) : [],
 			ask: [number, number][] = [],
@@ -100,7 +134,11 @@ export class Weather {
 		this.settled = !waiting && key === this.key;
 		this.times = times.length ? [Math.min(...times), Math.max(...times)] : null;
 		if (!this.from && this.times && (this.settled || now - this.asked >= PATIENCE)) this.from = now; // 初めは、揃ってからふわっと出す
-		return this.from ? smoothstep(0, FADE, now - this.from + 16) : 0;
+		return this.fade(now);
+	}
+	/** 絵の全部が、今の雲か（引いた地球に出せる） */
+	get global(): boolean {
+		return !!this.covers;
 	}
 	destroy(): void {
 		clearTimeout(this.timer);

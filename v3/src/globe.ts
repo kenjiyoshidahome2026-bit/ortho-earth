@@ -72,7 +72,7 @@ import {
 } from "./style.ts";
 import { Models } from "./models.ts";
 import { Tiles, lastZoom } from "./tiles.ts";
-import { Weather } from "./weather.ts";
+import type { Weather } from "./weather.ts";
 import type { Picked, Tile } from "./tiles.ts";
 
 export { DEFAULT, folder } from "./sources.ts";
@@ -292,7 +292,9 @@ export class Globe {
 					: [];
 		return [
 			...(more.length ? credits(own, more) : own),
-			...(this.clouds_ && this.body === "earth" ? cloudCredit(new Date(this.cloudTimes?.[1] ?? this.time).getUTCFullYear()) : []),
+			...((this.clouds_ || this.airy) && this.body === "earth"
+				? cloudCredit(new Date(this.weather?.read.times?.[1] ?? this.time).getUTCFullYear())
+				: []),
 			...SKY_CREDIT,
 		];
 	}
@@ -561,6 +563,7 @@ export class Globe {
 			satellite: sources.satellite && abs(sources.satellite),
 			overlays: sources.overlays?.map((o) => ({ ...o, url: abs(o.url.replace(/\/?$/, "/")) })),
 		};
+		this.server = sources.clouds ? abs(sources.clouds) : null;
 		for (const [id, t] of Object.entries(sources.bodies ?? {})) this.terrains[id] = { ...t, dem: abs(t.dem), color: abs(t.color) };
 		const opening = this.openTiles(tiles!, EARTH, s);
 		if (s.buildings.length && this.cam.view.zoom >= riseFrom(this.lite) - 1 && (body ?? "earth") === "earth")
@@ -1097,14 +1100,14 @@ export class Globe {
 		show();
 		this.told();
 	}
-	/** 寄った地図の本物の雲（気象衛星の観測。時刻に従う）の入り切り。引いた地球の雲は、これに関わらず、いつも同じ絵 */
+	/** 寄った地図の本物の雲（気象衛星の観測。時刻に従う）の入り切り。引いた地球の雲は、これに関わらず、いつも在る（実時間なら今の観測、時刻を動かした時は決まった絵） */
 	get clouds(): boolean {
 		return this.clouds_;
 	}
 	setClouds(on: boolean): void {
 		if (on === this.clouds_) return;
 		this.clouds_ = on;
-		if (!on) this.calm();
+		if (!on && !this.server) this.calm();
 		this.told();
 		if (this.home === EARTH) this.emit("body", this.body);
 	}
@@ -1126,14 +1129,21 @@ export class Globe {
 		this.seen = "";
 	}
 	/** 雲の見え方 0〜1。初めて見える時に、読み始める */
-	private cloudy(eye: Eye): number {
+	private cloudy(eye: Eye, far: boolean): number {
 		if (!this.weather) {
+			// 読む手は、初めて雲が要る時に読み込む
+			this.reader ??= import("./weather.ts").then((m) => {
+				this.reader = m.Weather;
+				this.wake();
+			}, console.warn);
+			if (typeof this.reader !== "function") return 0;
 			const sheet = this.gpu.cloudSheet();
-			this.weather = { sheet, read: new Weather(sheet, () => this.wake()) };
+			this.weather = { sheet, read: new this.reader(sheet, this.server, () => this.wake()) };
 		}
 		const { read } = this.weather,
-			share = read.view(eye, this.time_);
+			share = read.view(eye, this.time_, far);
 		this.gathering = share > 0 && share < 1;
+		this.airy = far && share > 0;
 		const now = read.times ? String(read.times) : read.settled ? "none" : "";
 		if (now !== this.seen) {
 			this.seen = now;
@@ -1144,6 +1154,10 @@ export class Globe {
 		return share;
 	}
 	private gathering = false;
+	private reader: typeof Weather | Promise<void> | null = null;
+	/** 雲のサーバーのフォルダ */ private server: string | null = null;
+	/** 今の画面に、雲の絵が要る */ private awaited = false;
+	/** 引いた地球に、今の雲が出ている */ private airy = false;
 	/** 今の画面に、寄った地図の雲が要る */ private overcast = false;
 	/** 平らな世界地図（Equal Earth）を見ているか */
 	get flat(): boolean {
@@ -2325,6 +2339,11 @@ export class Globe {
 			sat = earth && this.satellite && !this.dressed ? 1 - smoothstep(...SATELLITE.fade, z) : 0;
 		this.gathering = false;
 		this.overcast = earth && this.clouds_ && !spread && photo < 1;
+		// 写真の地球の雲も、サーバーの 1 枚が在れば今の雲（実時間の時だけ）
+		this.awaited = this.overcast || (photo > 0 && !!this.server);
+		if (!this.awaited) this.airy = false;
+		const share = this.awaited ? this.cloudy(eye, !this.overcast) : 0,
+			air = photo > 0 && this.weather?.read.global ? share : 0;
 		if (tiles && (photo < 1 || spread > 0 || z > this.ball[0] - 0.4 || this.dressed) && this.cam.radius > 1.5) {
 			if (this.dest) tiles.aim(this.dest.eye(), this.dest.view.zoom);
 			tiles.lite = this.lite;
@@ -2392,9 +2411,7 @@ export class Globe {
 				keep: this.sight.on,
 				clouds:
 					this.overcast && this.gpu.openClouds()
-						? this.cloudy(eye) *
-							(CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) *
-							(1 - photo)
+						? share * (CLOUDS.alpha[0] + (CLOUDS.alpha[1] - CLOUDS.alpha[0]) * smoothstep(...CLOUDS.thin, z)) * (1 - photo)
 						: 0,
 				specks,
 				veil: earth && !spread ? this.veils(photo >= 1) : undefined,
@@ -2417,6 +2434,7 @@ export class Globe {
 				bare: !earth,
 				satellite: sat,
 				photo,
+				air,
 				light: sun,
 				sunlit: this.light_ ? 1 : 0,
 				lamps: 1 - smoothstep(...(NIGHT.lamps as [number, number]), z),
@@ -2552,7 +2570,7 @@ export class Globe {
 					!this.models?.busy &&
 					!this.gpu.sewing &&
 					!this.gpu.molding &&
-					(!this.overcast || (this.cloudsSettled && !this.gathering))) ||
+					(!this.awaited || (!!this.weather?.read.settled && !this.gathering))) ||
 				performance.now() > end
 			)
 				break;

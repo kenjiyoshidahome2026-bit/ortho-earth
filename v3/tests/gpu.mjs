@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "vite";
-import { skies } from "./make-weather.mjs";
+import { cloudServer, skies } from "./make-weather.mjs";
 import { CITY, FUJI } from "./make-demo-places.mjs";
 
 const MODEL = JSON.parse(readFileSync(new URL("../public/demo/models/index.json", import.meta.url), "utf8")).items[0];
@@ -786,6 +786,48 @@ try {
 		} catch (e) {
 			failed++;
 			console.log("melt     FAILED", e.message);
+		}
+	// 雲のサーバー：引いた地球の雲も、実時間なら今の雲になり、出典が出る。時刻を動かせば、決まった絵に戻る。細かい 1 枚が読めなければ、寄った地図は衛星を直に読む
+	if (!only || only.includes("today"))
+		try {
+			const asked = await cloudServer(page.context()),
+				look = (time, zoom, clouds) =>
+					page.evaluate(
+						async ([time, zoom, clouds]) => {
+							const g = window.globe;
+							g.server = "https://clouds.test/";
+							g.setLight(false);
+							g.setClouds(clouds);
+							g.setTime(time);
+							g.jumpTo({ lon: 137, lat: 0, zoom, pitch: 0, bearing: 0 }, "earth");
+							await window.shot(null, { labels: false });
+							const p = g.project([133, 3]);
+							return [
+								Math.min(...window.pixel(Math.round(p[0]), Math.round(p[1])).slice(0, 3)),
+								g.attribution.some((c) => /Meteosat/.test(c.text)),
+								!!g.cloudTimes,
+							];
+						},
+						[time, zoom, clouds],
+					);
+			const now = await look(null, 1.8, false),
+				past = await look(Date.UTC(2026, 11, 28, 3), 1.8, false);
+			assert.ok(now[0] > 200 && now[1], `today's clouds on the far globe: ${now}`);
+			assert.ok(now[0] - past[0] > 30 && !past[1], `another time shows the fixed picture: ${past}`);
+			assert.deepEqual(asked, ["half.png"]);
+			const near = await look(null, 4.5, true);
+			assert.ok(near[2] && asked.includes("live.png"), `close up the satellites stand in: ${near} ${asked}`);
+			console.log("today    ok");
+		} catch (e) {
+			failed++;
+			console.log("today    FAILED", e.message);
+		} finally {
+			await page.evaluate(() => {
+				window.globe.server = null;
+				window.globe.setClouds(false);
+				window.globe.setLight(true);
+				window.globe.setTime(Date.UTC(2026, 11, 28, 3));
+			});
 		}
 	for (const [name, def] of Object.entries(cases)) {
 		if (only && !only.includes(name)) continue;

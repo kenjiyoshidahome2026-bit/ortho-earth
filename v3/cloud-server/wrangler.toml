@@ -1,0 +1,33 @@
+# 雲のサーバー（worker.ts 冒頭が仕様の正本）。配る：npx wrangler deploy
+# route は "/clouds/*"（スラッシュ付き）＝"clouds*" だと www の /clouds… で始まる別の物まで横取りする（apps/sats-mirror と同じ）。
+name = "clouds-mirror"
+main = "worker.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true   # *.workers.dev の予備 URL（検証用）。本番は下の route
+
+routes = [
+	{ pattern = "www.ortho-earth.com/clouds/*", zone_name = "ortho-earth.com" }
+]
+
+[triggers]
+crons = ["*/6 * * * *"]
+
+[observability]
+enabled = true
+
+[vars]
+GIBS = "https://gibs.earthdata.nasa.gov/"
+EUMET = "https://view.eumetsat.int/"
+
+# 置き場。初めての時は `npx wrangler r2 bucket create ortho-clouds`
+[[r2_buckets]]
+binding = "OUT"
+bucket_name = "ortho-clouds"
+
+# 無料プランでは、SQLite 型（new_sqlite_classes）の Durable Object だけが使える
+[[durable_objects.bindings]]
+name = "JOB"
+class_name = "CloudJob"
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CloudJob"]

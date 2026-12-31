@@ -34,6 +34,8 @@ export interface Sources {
 	world?: string | null;
 	/** 引いた時に地図の代わりに見せる衛星の絵（陸だけ）。無ければ地図のまま */
 	satellite?: string | null;
+	/** 雲のサーバー（cloud-server/）のフォルダ：全球 1 枚の今の雲。引いた地球の雲も、これになる。無い時と読めない時は、寄った地図の雲は衛星を直に読み、引いた地球は決まった絵のまま */
+	clouds?: string | null;
 	/** 地球の他の、地面まで寄れる星（月・火星・水星・金星）の標高と色。無い星は絵だけ */
 	bodies?: Record<string, Terrain>;
 	/** 地図の上に重ねるデータ：`geopbf equalsplit` が書いたフォルダ */
@@ -89,6 +91,7 @@ export const DEFAULT: Sources = {
 	power: R2 + "jtrial/world/japan-infra/",
 	world: WORLD,
 	satellite: SENTINEL2,
+	clouds: "https://www.ortho-earth.com/clouds/",
 	bodies: TERRAINS,
 	credit: [
 		OSM,
