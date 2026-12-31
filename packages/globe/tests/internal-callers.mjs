@@ -29,7 +29,7 @@ const ALLOW = {
 	"packages/moon/src/index.ts": 8,   // 月の部品（2026-12-21・Kenji「モジュールを作って、それを moon から呼ぶように」＝apps/moon/main.ts から移した）＝陰影の源と地名の geojson の addSource 2・hillshade と地名の symbol（ティコ・海・着陸地点・他＝moonNameLayers の 4 層を 1 か所の addLayer で回す）の addLayer 2・陰影の向き（実の太陽へ向け直す 2・照明を切った時の固定の向きへ戻す 2）の setPaintProperty 4＝MapLibre の意味で良い（互換の口だけで描く）
 	"apps/studio/map.ts": 9,   // OrthoEarth Studio の升を選ぶ地図（2026-12-27・maplibre-gl からこのエンジンへ）＝升・指した升・基本の 12 面の geojson の addSource 3・面と線の addLayer 5・枠を出し入れする setLayoutProperty 1＝MapLibre の意味で良い
 	"apps/unmap/main.ts": 5,   // ＋Show on map の矩形（2026-11-16）＝geojson の addSource 1・line 層の addLayer 1＝MapLibre の意味で良い。＋標高の陰影（2026-11-15）＝GEL の raster-dem を addSource 1・hillshade 層を addLayer 1＝MapLibre の意味で良い（hillshade は MapLibre の層そのもの）。UNMAP オフライン版（2026-11-14）＝地名の言語の切替＝style の symbol 層の text-field を setLayoutProperty 1＝MapLibre の意味で良い（外来 style の基図の層を MapLibre と同じ口で直す）
-	"apps/www/index.html": 2,             // Get started の見本（start.md と同文＝MapLibre の書き方の見本そのもの）
+	"apps/www/v2/index.html": 2,             // Get started の見本（start.md と同文＝MapLibre の書き方の見本そのもの）
 	"packages/globe/src/api/query.ts": 1,   // 層イベントの問い合わせ（hitsFor）＝globe.js から切り出した（globe.js の分割 ②・2026-10-15）
 	"packages/globe/src/globe.ts": 1,     // コメント 1（層イベントの hitsFor は api/query.ts へ）。段 1 で描き出し・worldcontent・"los" は内部の入口（*Native・addLayerAt）へ移した
 	"packages/globe/src/api/tools.ts": 2,   // 検査表示の下地（#174）＝利用者の層を伏せる／戻す setLayoutProperty の visibility 2（利用者の口と同じ意味で伏せる＝戻すと同じ姿）。globe.js から切り出した（分割 ⑪）

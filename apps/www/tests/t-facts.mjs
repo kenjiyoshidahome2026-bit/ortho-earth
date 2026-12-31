@@ -74,8 +74,8 @@ test("htmlToMarkdown：見出し・表・リンク・コード", () => {
 	assert.equal(md, "### A & B\n\nSee [core](https://www.ortho-earth.com/docs/core#x) and `a<b`.\n\n| k | v |\n| --- | --- |\n| 1 | 2 |\n\n```\nx = 1;\n```");
 });
 
-test("トップの JSON-LD に版と更新日の差し込み口がある", () => {
-	const html = read("../index.html");
+test("v2 の JSON-LD に版と更新日の差し込み口がある", () => {
+	const html = read("../v2/index.html");
 	assert.ok(html.includes('"softwareVersion":"__RELEASE_VERSION__","dateModified":"__RELEASE_DATE__"'));
 	assert.ok(html.includes('href="/llms.txt"') && html.includes('href="/facts.json"'));
 });

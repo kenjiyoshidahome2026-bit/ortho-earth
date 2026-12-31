@@ -2,6 +2,12 @@
 
 キャッチ＝**Equal to all, fair to the Earth / This is the project for all people on the earth. The earth is round.**（本人の文のまま・訳さない・英語以外では下に小さく訳を添える）
 
+## 頁は 2 つ（2026-12-31〜）
+
+- `/`＝V3 のホームページ：`index.html`・`home.ts`・`home.scss`。特徴と「V3 で作った頁」の一覧は `home.json`（`home-html.js` がビルド時に焼く）、絵とロゴと字は `public/home/`（ブランドガイドの物。絵はどれも V3 が描いた物）
+- `/v2/`＝前のホームページ：`v2/index.html`・`main.ts`・`main.scss`。下の「サンプル」と「Stories」はこちらの頁の話
+- `/?d=<デモ>`・`/#technologies`・`/#get-started`・`/#stories` は、`/` の先頭のスクリプトが `/v2/` へ送る＝古いリンクを切らない
+
 ## サンプル（デモ）を足す
 
 1. `demos.json` の `demos` に 1 件足す（`href`・`group`・`icon`・`title`・`desc`）。`group` は `groups` の id（earth / japan / space / tools）。新しい棚が要るなら `groups` にも足す
@@ -19,7 +25,7 @@
 
 ## 言語
 
-英語キー・26 言語（`packages/world/i18n/langs.json`）。頁の文言は `index.html` の `data-t` / `data-t-<attr>`、正本は `i18n/ui.json`→`i18n/lang/*.json`（言語ごとに遅延 import）。頁の UI の訳が欠けると `npm run build -w www` の門（`verify:i18n`）が落ちる。選んだ言語（`?lang=` か右上）はデモへのリンクへ `?lang=` で伝搬する。
+英語キー・26 言語（`packages/world/i18n/langs.json`）。頁の文言は `index.html`・`home.json`・`v2/index.html` の `data-t` / `data-t-<attr>`、正本は `i18n/ui.json`→`i18n/lang/*.json`（言語ごとに遅延 import）。頁の UI の訳が欠けると `npm run build -w www` の門（`verify:i18n`）が落ちる。選んだ言語（`?lang=` か右上）はデモへのリンクへ `?lang=` で伝搬する。
 
 ## 公開
 

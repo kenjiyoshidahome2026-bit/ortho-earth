@@ -91,7 +91,7 @@ if (!globe) dismissBoot(); else setTimeout(dismissBoot, 6000);
 const tpl = document.getElementById("demoFrame") as HTMLIFrameElement, backBtn = document.querySelector("nav .back") as HTMLElement, logo = document.querySelector("nav .logo") as HTMLElement, popout = document.querySelector("nav .popout") as HTMLAnchorElement;
 let frame: HTMLIFrameElement | null = null;
 // ?d= には lang を書かない（www 自身の ?lang= が言語の正本＝開く時に withLang で付ける）
-const demoPath = (p: string) => { try { const u = new URL(p, location.origin); u.searchParams.delete("lang"); return u.origin === location.origin && u.pathname !== "/" ? u.pathname + (u.searchParams.size ? "?" + qs(u.searchParams) : "") + u.hash : null; } catch { return null; } };
+const demoPath = (p: string) => { try { const u = new URL(p, location.origin); u.searchParams.delete("lang"); return u.origin === location.origin && !/^\/(v2\/?)?$/.test(u.pathname) ? u.pathname + (u.searchParams.size ? "?" + qs(u.searchParams) : "") + u.hash : null; } catch { return null; } };
 function showDemo(path: string, title?: string | null) {
 	if (!frame || frame.dataset.path !== path) {
 		frame?.remove();
