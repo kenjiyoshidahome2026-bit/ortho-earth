@@ -109,6 +109,7 @@ export const buildLlmsFull = (llmsTxt) => {
 	return [
 		llmsTxt.trim(),
 		'---\n\n# Full text\n\nThe pages linked above, copied as Markdown so that one fetch is enough. Each section names its source page.',
+		`## Build with Ortho Earth V3\n\nSource: ${ORIGIN}/start-v3.md\n\n${read('./public/start-v3.md').replace(/^# .*\n+/, '').replace(/^(#+) /gm, '#$1 ').trim()}`,
 		`## Build with Ortho Earth\n\nSource: ${ORIGIN}/start.md\n\n${read('./public/start.md').replace(/^# .*\n+/, '').replace(/^(#+) /gm, '#$1 ').trim()}`,
 		`## Changelog (latest releases)\n\nSource: https://github.com/kenjiyoshidahome2026-bit/ortho-earth/blob/main/CHANGELOG.md\n\n${changelogHead(read('../../CHANGELOG.md'), 2).replace(/^## /gm, '### ')}`,
 		...docs,

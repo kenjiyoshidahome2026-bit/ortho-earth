@@ -4,6 +4,14 @@
 
 One true-scale Earth, for people and their AI agents. Ortho Earth reads the open data of the Earth in your own browser — on a round globe, at true scale, with no server, no account and no install. A map engine built from scratch (WebGPU with a WebGL2 fallback) draws government vector tiles straight onto the sphere, lifts real terrain, and raises 3D cities as you zoom in. Big data is drawn from GeoParquet, the intelligence layer (identify, topology, choropleths) is Gint, and nothing is exaggerated (terrain at real scale).
 
+## V3 and V2
+
+Ortho Earth has two engines. For a new page, start with V3 unless it must run without WebGPU.
+
+- V3 (`@ortho-earth/v3` {{v3.package.version}}): new, small and WebGPU only. One globe from the planets down to the street, drawn from equal-area tiles (EqualTiles). [Open it](https://www.ortho-earth.com/v3/) · [Get started](https://www.ortho-earth.com/get-started/) · [the recipe](https://www.ortho-earth.com/start-v3.md), which an automated test follows in an empty project.
+- V2 (`@ortho-earth/globe`): WebGPU with a WebGL2 fallback, and the wider MapLibre GL JS and CesiumJS compatibility. The rest of this page, with its numbers, is about V2. [The recipe](https://www.ortho-earth.com/start.md).
+- Use of V3's map data: {{v3.mapData}}
+
 ## Current facts
 
 These numbers are generated from the source at each deploy, so they match the latest release. The same facts as JSON: [facts.json](https://www.ortho-earth.com/facts.json). All guides in one file: [llms-full.txt](https://www.ortho-earth.com/llms-full.txt).

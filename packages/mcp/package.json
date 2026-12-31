@@ -1,6 +1,6 @@
 {
 	"name": "@ortho-earth/mcp",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"license": "GPL-3.0-or-later",
 	"type": "module",
 	"description": "MCP server for Ortho Earth, the true-scale 3D globe map engine: current facts, tested setup recipe, MapLibre/CesiumJS compatibility per example, API types, doc search and place links. Read-only, no keys.",

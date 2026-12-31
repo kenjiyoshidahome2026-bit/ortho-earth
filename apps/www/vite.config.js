@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import { readFileSync } from 'node:fs';
 import { renderDemos, renderStories } from './cards.js';
 import { renderFeatures, renderPages } from './home-html.js';
+import { recipeBlock } from './recipe.js';
 import { buildSitemap } from './sitemap.js';
 import { buildFacts, fillFacts } from './facts.js';
 import { buildLlmsFull } from './llms-full.js';
@@ -22,6 +23,7 @@ const demosHtml = () => ({
 		const langs = JSON.parse(readFileSync(new URL('../../packages/world/i18n/langs.json', import.meta.url), 'utf8'));
 		return html.replace('<!--DEMOS-->', renderDemos(readDemos())).replace('<!--STORIES-->', renderStories(readStories()))
 			.replace('<!--FEATURES-->', renderFeatures(readHome())).replace('<!--PAGES-->', renderPages(readHome()))
+			.replace(/<!--CODE (\d) (\w+)-->/g, (_, n, lang) => recipeBlock(+n, lang))   // Get started のコード＝手順書 start-v3.md の片
 			.replace('__RELEASE_VERSION__', facts().release.version).replace('__RELEASE_DATE__', facts().release.date)
 			.replace('__LANG_CODES__', langs.map(l => l.code).join(' ')).replace('__RTL_CODES__', langs.filter(l => l.rtl).map(l => l.code).join(' '));
 	},
@@ -61,5 +63,5 @@ export default defineConfig({
 	// sourcemap: 'hidden' = .mapは出すがJS末尾に参照を書かない＝実質非公開（gishub-jpと同じ方針）
 	// CSS_TARGET＝vite 8 の既定の実体（target esnext で -webkit-backdrop-filter が消えるのを防ぐ・2026-09-25 実測・理由は vite-app.mjs）
 	build: { target: 'esnext', cssTarget: CSS_TARGET, sourcemap: 'hidden',
-		rollupOptions: { input: { index: 'index.html', v2: 'v2/index.html' } } }   // /＝V3 のホームページ・/v2/＝前のホームページ（2026-12-31）
+		rollupOptions: { input: { index: 'index.html', v2: 'v2/index.html', start: 'get-started/index.html' } } }   // /＝V3 のホームページ・/v2/＝前のホームページ（2026-12-31）
 });

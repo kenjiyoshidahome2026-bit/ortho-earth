@@ -1,4 +1,4 @@
 {
 	"extends": "../../tsconfig.app.json",
-	"include": ["main.ts", "home.ts"]
+	"include": ["main.ts", "home.ts", "get-started/start.ts"]
 }
