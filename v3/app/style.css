@@ -6,6 +6,7 @@
 	--dim: #a9b4c8;
 	--panel: rgba(12, 17, 32, 0.88);
 	--solid: rgba(12, 17, 32, 0.96);
+	--sheer: rgba(12, 17, 32, 0.74); /* 地図を透かす板：設定と計器の盤 */
 	--border: rgba(255, 255, 255, 0.22);
 	--field: rgba(255, 255, 255, 0.08);
 	--hover: rgba(255, 255, 255, 0.16);
@@ -328,7 +329,7 @@ body {
 	padding: 10px 16px 14px;
 	border: 1px solid var(--border);
 	border-radius: 12px;
-	background: rgba(12, 17, 32, 0.74);
+	background: var(--sheer);
 	-webkit-backdrop-filter: blur(5px) saturate(1.3);
 	backdrop-filter: blur(5px) saturate(1.3);
 	--dim: #c3ccdc;

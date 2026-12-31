@@ -1,4 +1,4 @@
-/* 計器の盤（status.ts・設定で入れた時だけ）。毎コマ動く地図の上なので、ぼかしは使わない */
+/* 計器の盤（status.ts・設定で入れた時だけ）。地の濃さとぼかしは、設定の板と同じ */
 #hud {
 	box-sizing: border-box;
 	width: 292px;
@@ -7,7 +7,10 @@
 	overflow: hidden auto;
 	border: 1px solid var(--border);
 	border-radius: 12px;
-	background: var(--solid);
+	background: var(--sheer);
+	-webkit-backdrop-filter: blur(5px) saturate(1.3);
+	backdrop-filter: blur(5px) saturate(1.3);
+	--dim: #c3ccdc;
 	font-variant-numeric: tabular-nums;
 	line-height: 1.4;
 }
