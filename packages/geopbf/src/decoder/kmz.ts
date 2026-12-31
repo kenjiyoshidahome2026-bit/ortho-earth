@@ -2,7 +2,7 @@ import { GeoPBFBase } from "../pbf-base.ts";
 import { decodeZIP } from "../modules/decodeZIP.ts";
 import type { Feature, Geometry } from "../../types/geopbf.js";
 import type { DecodeRequest, DecodeResponse } from "../worker-msg.ts";
-import { unescXML } from "../modules/xml.ts";
+import { escXML, unescXML } from "../modules/xml.ts";
 
 // KML / KMZ → GeoPBF。OGC KML 2.3（2.2 と Google の gx: 拡張を含む）を読む（2026-12・KML 2.3 対応）。
 //   幾何は 2D（GeoPBF の頂点に Z も時刻も無い）＝GPX の ele/time と同じ流儀で、点ごとの値は地物の属性に「幾何と同じ形の配列」で残す：
@@ -161,7 +161,7 @@ const readProps = (pm: string, geo: string): { props: Record<string, unknown>; i
 /** 高さ・高さの基準・押し出しを属性へ（幾何の中の最初の altitudeMode。既定の clampToGround は書かない） */
 const putAlt = (geo: string, props: Record<string, unknown>, alt: Alt) => {
 	if (hasZ(alt)) props.ele = alt;
-	const mode = text(geo, "altitudeMode");
+	const mode = text(geo, "altitudeMode") ?? text(geo, "seaFloorAltitudeMode");
 	if (mode && mode !== "clampToGround") props.altitudeMode = mode;
 	if (/<extrude>\s*(1|true)\s*<\/extrude>/.test(geo)) props.extrude = true;
 };
@@ -277,27 +277,39 @@ const groundOverlay = (go: string, ctx: Ctx): Feature | null => {
 	if (dor) props.drawOrder = dor;
 	const al = num(text(go, "altitude"));
 	if (al) props.ele = al;
-	const mode = text(go, "altitudeMode");
+	const mode = text(go, "altitudeMode") ?? text(go, "seaFloorAltitudeMode");
 	if (mode && mode !== "clampToGround") props.altitudeMode = mode;
 	return { type: "Feature", id, geometry: { type: "Polygon", coordinates: [[...ringXY, ringXY[0]]] } as Geometry, properties: props };
 };
 
-// XML のコメントを外す。閉じていない "<!--" は文書の終わりまでコメント（XML の規則）＝残りを捨てる（"<!--" を 1 つも残さない）
-const dropComments = (src: string): string => {   // indexOf で一回なめるだけ（正規表現の後戻りで "<!--" の繰り返しが二乗にならない）
+// XML のコメントを外し、CDATA を逃がし記号の字に直す（説明文の HTML に </description> や <Placemark> と書いてあっても、札と取り違えない）。
+// 閉じていない "<!--" は文書の終わりまでコメント（XML の規則）＝残りを捨てる（"<!--" を 1 つも残さない）
+const plainXML = (src: string): string => {   // indexOf で一回なめるだけ（正規表現の後戻りで "<!--" の繰り返しが二乗にならない）
 	let out = "", at = 0;
-	for (let i = src.indexOf("<!--"); i >= 0; i = src.indexOf("<!--", at)) {
+	for (let i = src.indexOf("<!"); i >= 0; i = src.indexOf("<!", i)) {
+		const note = src.startsWith("<!--", i), raw = !note && src.startsWith("<![CDATA[", i);
+		if (!note && !raw) { i += 2; continue; }
 		out += src.slice(at, i);
-		const e = src.indexOf("-->", i + 4);
+		const from = i + (note ? 4 : 9), e = src.indexOf(note ? "-->" : "]]>", from);
+		if (raw) out += escXML(src.slice(from, e < 0 ? undefined : e));
 		if (e < 0) return out;
-		at = e + 3;
+		i = at = e + 3;
 	}
 	return out + src.slice(at);
 };
+/** KML の名前空間（OGC・旧 Google Earth・gx）に結んだ接頭辞。慣わしの kml: と gx: は、宣言が無くても KML と読む */
+const kmlPrefixes = (src: string): string[] => {
+	const out = new Set(["kml", "gx"]);
+	for (const m of src.matchAll(/\sxmlns:([\w.-]+)\s*=\s*["']https?:\/\/(?:www\.opengis\.net|earth\.google\.com|www\.google\.com)\/kml\//g)) out.add(m[1]);
+	return [...out].map(p => p.replace(/[\\^$.*+?()[\]{}|-]/g, "\\$&"));
+};
 /** 1 本の KML 文書 → 地物。Folder の入れ子を追いながら Placemark / GroundOverlay を順に読む */
 export const kmlToFeatures = (src: string, nameToRes: Record<string, Entry> = {}): Feature[] => {
-	// コメントを外し、kml: / gx: の接頭辞を外す（2.3 の既定名前空間・接頭辞付きの書き方・2.2 の gx: 拡張を同じ名前で読む）
-	let kml = src.includes("<!--") ? dropComments(src) : src;
-	if (/<\/?(?:kml|gx):/.test(kml)) kml = kml.replace(/<(\/?)(?:kml|gx):/g, "<$1");
+	// コメントと CDATA を片付け、KML の接頭辞を外す（2.3 の既定名前空間・接頭辞付きの書き方・2.2 の gx: 拡張を同じ名前で読む）
+	let kml = src.includes("<!") ? plainXML(src) : src;
+	const pre = kmlPrefixes(kml).join("|");
+	if (new RegExp(`</?(?:${pre}):`).test(kml)) kml = kml.replace(new RegExp(`<(/?)(?:${pre}):`, "g"), "<$1");
+	kml = kml.replace(/<(coord|when)\s*\/>/g, "<$1></$1>");   // 位置の抜けた時刻（<coord/>）も、時刻と対のまま数える
 	kml = strip(kml, ["Tour", "NetworkLinkControl", "Update"]);
 	const ctx: Ctx = { nameToRes, styles: sharedStyles(kml) };
 	const features: Feature[] = [];

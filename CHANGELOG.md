@@ -3,6 +3,14 @@
 Release notes for the Ortho Earth npm packages. Each release also has a longer article on
 ortho-earth.com and an entry on [GitHub Releases](https://github.com/kenjiyoshidahome2026-bit/ortho-earth/releases).
 
+## geopbf 2.3.1 — 2026-12-31
+
+- **KML 2.3 output now follows the OGC schema.** KML 2.3 keeps the namespace of 2.2, so `kmzFile({ version: "2.3" })`
+  writes `xmlns="http://www.opengis.net/kml/2.2" version="2.3.0"` (it wrote a `kml/2.3` namespace that no schema
+  defines), puts sea-floor modes in `seaFloorAltitudeMode`, and orders the parts of `Style` as the schema asks.
+- **KML input** accepts any namespace prefix, tags inside CDATA and comments, `seaFloorAltitudeMode`, and empty
+  `<when/>` / `<coord/>`.
+
 ## geopbf 2.3.0 — 2026-12-30
 
 - **Rings across the date line keep every vertex** when they are written uncut (`cut: false`, as geoedit does for its

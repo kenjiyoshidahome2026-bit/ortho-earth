@@ -82,6 +82,16 @@ ok(ringSet(by.get("box")?.geometry.coordinates[0]) === ringSet([[0, 0], [2, 0], 
 const ml = by.get("multi\nline");
 ok(ml && ml.properties.description === "<b>A&amp;B</b>" && ml.properties.k === "v", "複数行の名前・CDATA・一重引用符の Data と displayName");
 
+// ---- 読み込み：接頭辞・CDATA・閉じ札の空白・抜けた位置 ----
+const odd = new Map((await decode(`<k:kml xmlns:k="http://www.opengis.net/kml/2.2" version="2.3.0"><k:Document>
+<k:Placemark><k:name>a</k:name><k:description><![CDATA[<Placemark></description> A&amp;B <!-- c -->]]></k:description><k:Point><k:seaFloorAltitudeMode>clampToSeaFloor</k:seaFloorAltitudeMode><k:coordinates>1,2</k:coordinates></k:Point></k:Placemark>
+<k:Placemark><k:name>t</k:name><k:Track><k:when>2020-01-01</k:when><k:when>2020-01-02</k:when><k:when>2020-01-03</k:when><k:coord>1 1</k:coord><k:coord/><k:coord>3 3</k:coord></k:Track></k:Placemark>
+</k:Document></k:kml>`)).map(f => [f.properties.name, f]));
+ok(odd.size === 2, `どんな接頭辞でも読む（${odd.size}/2）`);
+ok(odd.get("a")?.properties.description === "<Placemark></description> A&amp;B <!-- c -->", `CDATA の中は字のまま（${odd.get("a")?.properties.description}）`);
+ok(odd.get("a")?.properties.altitudeMode === "clampToSeaFloor", "seaFloorAltitudeMode");
+ok(J(odd.get("t")?.properties.time) === '["2020-01-01","2020-01-03"]', `<coord/> の時刻だけが抜ける（${J(odd.get("t")?.properties.time)}）`);
+
 // ---- 書き出し→読み戻し：高さ・時刻・altitudeMode・extrude が同じ属性に戻る ----
 const src = await new GeoPBF().set({ type: "FeatureCollection", features: [
 	{ type: "Feature", properties: { n: "trk", ele: [10, 12], time: ["2020-01-01T00:00:00Z", "2020-01-01T00:00:10Z"], altitudeMode: "absolute" }, geometry: { type: "LineString", coordinates: [[1, 1], [2, 2]] } },
@@ -158,9 +168,9 @@ ok((await decode(`<kml><Document><Placemark><name>x</name><Point><coordinates>1,
 // ---- 書き出し：version "2.3"＝OGC KML 2.3 の名前空間（gx: を使わない）・読み戻しは 2.2 と同じ ----
 const f23 = await runWorker(`${S}/encoder/kmz.ts`, { buf: src.arrayBuffer.slice(0), name: "t", opts: { kmz: false, version: "2.3" } });
 const t23 = await f23.text();
-ok(/<kml xmlns="http:\/\/www\.opengis\.net\/kml\/2\.3">/.test(t23) && !/gx:/.test(t23), "2.3：名前空間 kml/2.3・gx: なし");
+ok(/<kml xmlns="http:\/\/www\.opengis\.net\/kml\/2\.2" version="2\.3\.0">/.test(t23) && !/gx:/.test(t23), "2.3：名前空間は 2.2 と同じ・版は version・gx: なし");
 ok(/<Track><altitudeMode>absolute<\/altitudeMode><when>/.test(t23) && /<coord>1 1 10<\/coord>/.test(t23) && /<MultiTrack>/.test(t23), "2.3：Track / MultiTrack / coord");
-ok(/<altitudeMode>clampToSeaFloor<\/altitudeMode>/.test(t23), "2.3：海底系の altitudeMode も kml の名前空間");
+ok(/<seaFloorAltitudeMode>clampToSeaFloor<\/seaFloorAltitudeMode>/.test(t23), "2.3：海底系の高さは seaFloorAltitudeMode");
 const b23 = new Map((await decode(t23)).map(g => [g.properties.n, g]));
 ok(J(b23.get("trk")?.properties.time) === J(back.get("trk")?.properties.time) && J(b23.get("mt")?.properties.time) === J(back.get("mt")?.properties.time) && b23.get("pt")?.properties.altitudeMode === "clampToSeaFloor", "2.3：読み戻しは 2.2 と同じ属性");
 const f22 = await runWorker(`${S}/encoder/kmz.ts`, { buf: src.arrayBuffer.slice(0), name: "t", opts: { kmz: false } });

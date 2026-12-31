@@ -423,8 +423,8 @@ const value = (s: string, tag: string): number | null => {
 	const t = (inner(s, tag) ?? "").trim();
 	return t && Number.isFinite(+t) ? +t : null;
 };
-/** LookAt と Camera → 視点。Camera は、視線が平らな地面に当たる所を見ているとする（V2 と同じ） */
-function seen(s: string): View | null {
+/** LookAt と Camera → 視点。Camera は、視線が平らな地面に当たる所を見ているとする（V2 と同じ）。ズームは、画面の高さ 1 画素の時の値 */
+export function viewIn(s: string): View | null {
 	const look = inner(s, "LookAt"),
 		b = look ?? inner(s, "Camera");
 	if (b === null) return null;
@@ -455,7 +455,7 @@ function seen(s: string): View | null {
 export const hasTour = (kml: string): boolean => /<(?:\w+:)?Tour[\s>]/.test(kml);
 /** 最初の Tour を台本に。smooth の FlyTo が続く所は止まらない 1 本の道、bounce は飛行、Wait は止まる秒。視点が 1 つも無ければ null */
 export function readTour(kml: string): Script | null {
-	const tour = inner(plain(kml).replace(/<(\/?)(?:kml|gx):/g, "<$1"), "Tour");
+	const tour = inner(plain(kml).replace(/<(\/?)[\w.-]+:/g, "<$1"), "Tour");
 	if (tour === null) return null;
 	const list = inner(tour, "Playlist") ?? tour,
 		steps: Step[] = [];
@@ -480,7 +480,7 @@ export function readTour(kml: string): Script | null {
 			if (steps.length) steps.at(-1)!.hold! += secs;
 			continue;
 		}
-		const to = seen(body);
+		const to = viewIn(body);
 		if (!to) continue;
 		if (!steps.length) add(to, "cut");
 		else if (text(body, "flyToMode") === "smooth") via.push({ to, travel: secs || undefined });

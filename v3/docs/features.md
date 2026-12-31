@@ -5,11 +5,11 @@
 ## ファイルを開く（オプション）
 
 - 地図に落とすか、設定の画面の「ファイルの読み込み」で選ぶ。開けるのは 1 つで、次を開くと入れ替わり、データの範囲へ寄る（v2 と同じ）。口のプログラム（`drop/zone.ts` と、その先）は、設定を開いた時・ファイルを掴んで地図の上へ来た時・URL や道具が頼んだ時に、初めて読む（`app/main.ts`）。読む worker は、初めて開いた時に読み込む。
-- どの形式も、npm の `geopbf`（v2 と同じ読み手）で GeoPBF にしてから描く。GeoJSON・NDJSON・TopoJSON・Shapefile（zip）・KML/KMZ・GPX・CZML・GML・FlatGeobuf・GeoPackage・GeoParquet・CSV/TSV/Excel・DXF・SpatiaLite・FileGDB（zip）・GeoPBF。`.gz` も可。zstd で縮めた GeoParquet は、`fzstd` をその時だけ読んで解く。
+- KML のほかは、npm の `geopbf`（v2 と同じ読み手）で GeoPBF にしてから描く（KML は下の「KML」）。GeoJSON・NDJSON・TopoJSON・Shapefile（zip）・KML/KMZ・GPX・CZML・GML・FlatGeobuf・GeoPackage・GeoParquet・CSV/TSV/Excel・DXF・SpatiaLite・FileGDB（zip）・GeoPBF。`.gz` も可。zstd で縮めた GeoParquet は、`fzstd` をその時だけ読んで解く。
 - 本体が知るのは、GeoPBF を入れた `Local`（`src/overlay.ts`）だけ。`globe.setLocal(l)` で全部の worker に渡し、重ねるデータと同じ絵にする。
 - 1.5 MB までは丸ごと 1 つ。それより大きければ、段 6 までは点を間引いた全部、段 7 からは段 8 の升ごとに読む（`drop/pack.ts`）。
 - 面の境をまたぐ大きい地物は、タイルの周りに切ってから描く（`src/clip.ts`）。
-- 地物が自分で持つ色（GeoJSON の simplestyle＝`fill`・`fill-opacity`・`stroke`・`stroke-opacity`・`stroke-width`・`marker-color`。KML の Style も同じ名前で届く）で描く。無い地物は既定の色。引いた時の間引いた形にも、この 6 つの属性だけは残す。
+- 地物が自分で持つ色（GeoJSON の simplestyle＝`fill`・`fill-opacity`・`stroke`・`stroke-opacity`・`stroke-width`・`marker-color`。KML の Style も同じ名前にする）で描く。無い地物は既定の色。引いた時の間引いた形にも、この 6 つの属性だけは残す。
 - 押した地物は青い印で囲み、属性の札を出す（`globe.pick` → 知らせは `feature`）。点・線・面の順に選び、建物より先。ファイルを読み直して当てるのは押した時だけ＝押さない間の負荷は無い。`?over=` のタイルも同じ（引いて集計で描いている間は除く）。札に出す属性は `index.json` の `fields`＝`[属性, 見出し, {値: 見せる字}]` の並びで決め、初めの物が題になる（無ければ全部をそのまま）。
 - 注釈つきの GeoPBF（geoedit で描いた、`@shape`・`@icon`・`@text`・`@fill` など `@` で始まる属性を持つ地物。同じ属性の GeoJSON も）は、描いた時の見た目で出す（`drop/anno.ts`・`notes.ts`。形は geoedit と同じ `geopbf/edit/draw`）。面と線は地図に貼り（v2 は画面に描く＝建物の上に被さる）、印・絵・字・3D のピン・帯（`@poly`）・ぼかした面（`@blur`）は、地名と同じ字の画面に描く。`@tip` はマウスを乗せた時、`@pop` は押した時に出る（許した札だけの HTML）。`@pop` は 1 つずつ、属性の札と同じ所に出す（v2 は吹き出しを幾つでも）。指では、`@pop` が無ければ `@tip` を札に出す。
 
@@ -97,8 +97,19 @@
 - どれも落とした時に 1 度だけ小さいメルカトルのタイルに焼き（`drop/images.ts`）、上のタイルと同じ口で敷く。だから敷けるのは、タイルと合わせて 1 つ。描く worker は要る 1 枚だけを読むので、大きい写真でも全部を持たない。
 - GeoTIFF（`.tif`・`.tiff`、頁の URL の `?cog=https://…`）は v2 と同じ `geopbf/cog` で読む。長い辺が 4096 画素を超える物は、引いた時の分だけを焼き、寄った時は元のファイルから要る所だけを読む。位置の情報が無い物と、`geopbf/cog` が知らない座標系は開けない。
 - 写真（png・jpg・webp・gif・avif）は、落とした所を真ん中に、画面の半分の幅・北を上にして置く（v2 と同じ）。長い辺は 4096 画素まで。置いた後は、下の取っ手で動かせる。
-- KMZ の重ね絵（GroundOverlay）は、中に入っている絵だけを貼る。外の URL の絵は枠だけ。同じファイルの図形も一緒に描く。
+- KML の重ね絵（GroundOverlay）は、KMZ の中の絵も、外の URL の絵も貼る（相手が CORS を許さない絵は枠だけ）。`LatLonBox` の回転と `LatLonQuad` も。同じファイルの図形も一緒に描く。
 - GeoPackage は、絵のタイルの表が在ればそれを、無ければ図形を開く（v2 と同じ）。
+
+### KML（OGC KML 2.3）
+
+- KML・KMZ だけは `geopbf` を通さず、`drop/kml.ts` が読む（XML は `drop/xml.ts`、描く物への振り分けは `drop/kml-draw.ts`、画面の絵は `drop/kml-show.ts`）。2.0〜2.2 と Google の `gx:` も同じ読み方。名前空間の接頭辞は何でもよい。UTF-16 と、宣言の在る Shift_JIS なども読む。
+- KMZ の主な文書は、書庫の根に在る最初の `.kml`（仕様の附属書 C）。`NetworkLink`・外の `styleUrl`・絵は、書庫の中か https を辿る。リンクは 6 段まで、外のファイルは 300 まで、同じ文書は 1 度だけ。
+- `visibility` が 0 の物と、その中の物は初めは出さない。在れば「ファイルが隠している物も出す」の印が出る。全部が隠れているファイルは、全部を出す。
+- 高さ：`altitudeMode`（`seaFloorAltitudeMode` も。海底は地面と同じ扱い）と `extrude`。空中の線と幕は `drop/notes.ts`、空中の面と壁は網。`gx:altitudeOffset` も足す。
+- 見た目：`Style`・`StyleMap` の normal・`LineStyle`・`PolyStyle`（`fill`・`outline`）・`IconStyle`（絵・色・倍率・`hotSpot`・向き。3,000 個まで、超えたら点）・`LabelStyle`・`colorMode` の random・`BalloonStyle` の `text` と `$[名前]`。
+- 時刻：`TimeSpan` は、入れ物の分も受け継いで、その間だけ出す。`Track`・`MultiTrack`（`interpolate` が 0 なら、区切りの間は止まる）は軌跡。`TimeStamp` は属性に出すだけ。
+- `ScreenOverlay` は画面に貼る。`PhotoOverlay` は点で、押すと札に写真。文書の `LookAt`・`Camera` が在れば、初めの視点にする。`Model` は glb・glTF だけ。
+- まだ無い物：COLLADA の模型（場所の点だけ）・`Region` と `Lod`（いつも出す）・`NetworkLink` の読み直しと `NetworkLinkControl`・`Update`・`StyleMap` の highlight・`ImagePyramid`・重ね絵の時刻（いつも出す）・`Track` の `angles`・ツアーの `AnimatedUpdate`・`SoundCue`・`TourControl`。
 
 ### 時刻で動く軌跡（CZML・GPX・KML の Track）
 

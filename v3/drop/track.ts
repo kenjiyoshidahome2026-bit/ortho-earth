@@ -20,6 +20,8 @@ export interface Track {
 	avail: Interval[] | null;
 	look: Look;
 	model: Shape3 | null;
+	/** 高さを地面から測る（KML の relativeToGround） */ over?: boolean;
+	/** ここで途切れる標本の時刻（KML の MultiTrack の区切り）。次の標本までは、その場に止まる */ gaps?: number[];
 }
 /** CZML の模型。ground＝高さを地面から測る（CLAMP なら 0）・orientation＝向き */
 export interface Shape3 {
@@ -29,6 +31,7 @@ export interface Shape3 {
 	show: unknown;
 	orientation: Loose | null;
 	/** 模型の中の動きを再生する */ animate: boolean;
+	/** 北を向いた姿からの向き（KML）：方位・傾き・横揺れの度 */ turn?: [number, number, number];
 }
 /** 空中に浮く線（地面に沿わせない CZML の polyline） */
 export interface Arc {
@@ -83,6 +86,8 @@ interface FeatureLike {
 	properties?: Loose | null;
 }
 
+/** 出ている間（KML の TimeSpan）を、区間の並びのまま持つ属性 */
+export const SPAN = "@span";
 /** "始まり/終わり" かその並び → ms。null＝いつも */
 export function intervals(v: unknown): Interval[] | null {
 	if (v === null || v === undefined) return null;
@@ -186,6 +191,15 @@ export function turnOf(m: Shape3, p: V3, ms: number, near?: (ms: number) => V3 |
 		q = quaternionAt(m.orientation, ms),
 		ahead = around([0, 0, 1], 90);
 	let r = stand(lon, lat);
+	if (m.turn)
+		for (const [k, axis] of (
+			[
+				[0, 0, -1],
+				[-1, 0, 0],
+				[0, -1, 0],
+			] as V3[]
+		).entries())
+			r = times(r, around(axis, m.turn[k]));
 	if (q) r = times(q, ahead);
 	else if (m.orientation?.velocityReference && near) {
 		const a = near(ms - 500) ?? near(ms),
@@ -313,7 +327,10 @@ export function lookOf(props: Loose): Look {
 		const own = typeof props.stroke === "string" && /^#[0-9a-f]{6}$/i.test(props.stroke) ? props.stroke : "#ff7f0e";
 		return {
 			point: { size: 9, color: own, outline: "#fff", outlineWidth: 2, show: true },
-			image: null,
+			image:
+				typeof props["@icon"] === "string"
+					? { src: props["@icon"], scale: Number(props["@scale"]) || 1, offset: [0, 0], show: true }
+					: null,
 			label: props.name
 				? {
 						text: String(props.name),
@@ -325,7 +342,7 @@ export function lookOf(props: Loose): Look {
 						show: true,
 					}
 				: null,
-			path: { width: 3, color: own, show: true, lead: 0, trail: null, resolution: 60 },
+			path: { width: Number(props["stroke-width"]) || 3, color: own, show: true, lead: 0, trail: null, resolution: 60 },
 		};
 	}
 	const src = inner(b?.image, "uri"),
@@ -424,13 +441,15 @@ export function trackOf(f: FeatureLike): Track | null {
 		degree: /^(LAGRANGE|HERMITE)$/i.test(String(pos.interpolationAlgorithm))
 			? Math.max(1, Math.round(Number(pos.interpolationDegree) || 1))
 			: 1,
-		avail: intervals(props.availability),
+		avail: (props[SPAN] as Interval[] | undefined) ?? intervals(props.availability),
 		look: lookOf(props),
 		model: modelOf(props),
+		...(props["@over"] ? { over: true } : {}),
+		...(Array.isArray(props["@gaps"]) ? { gaps: props["@gaps"] as number[] } : {}),
 	};
 }
 /** その軌跡の座標系での位置。標本の範囲の外は null */
-export function rawAt({ t, p, degree }: Pick<Track, "t" | "p" | "degree">, ms: number): V3 | null {
+export function rawAt({ t, p, degree, gaps }: Pick<Track, "t" | "p" | "degree" | "gaps">, ms: number): V3 | null {
 	const n = t.length;
 	if (!n || !(ms >= t[0] && ms <= t[n - 1])) return null;
 	let lo = 0,
@@ -441,6 +460,7 @@ export function rawAt({ t, p, degree }: Pick<Track, "t" | "p" | "degree">, ms: n
 		else hi = m;
 	}
 	if (t[lo - 1] === ms) return [p[3 * lo - 3], p[3 * lo - 2], p[3 * lo - 1]];
+	if (gaps?.includes(t[lo - 1])) return [p[3 * lo - 3], p[3 * lo - 2], p[3 * lo - 1]];
 	const d = Math.min(degree, n - 1);
 	let a = Math.max(0, lo - (d >> 1) - 1);
 	const b = Math.min(n - 1, a + d);
@@ -508,9 +528,18 @@ export function clockOf(tracks: Track[], packets: unknown, /** 時刻の付い�
 		end = Math.max(...more, ...tracks.map((k) => (k.avail ? Math.max(...k.avail.map((a) => a[1])) : k.t[k.t.length - 1])));
 	return { start, end, current: start, rate: Math.min(5184000, Math.max(1, Math.round((end - start) / 120000))), loop: true };
 }
-export function timedOf(features: FeatureLike[], name: string, packets: unknown = null): { timed: Timed | null; rest: FeatureLike[] } {
+export function timedOf(
+	features: FeatureLike[],
+	name: string,
+	packets: unknown = null,
+	/** 他で描く物（KML の印と模型）の、出ている間と場所 */ more: {
+		stills: Still[];
+		spans: Interval[][];
+		bounds: Timed["bounds"] | null;
+	} | null = null,
+): { timed: Timed | null; rest: FeatureLike[] } {
 	const tracks: Track[] = [],
-		stills: Still[] = [],
+		stills: Still[] = [...(more?.stills ?? [])],
 		arcs: Arc[] = [],
 		rest: FeatureLike[] = [],
 		when: NonNullable<Timed["when"]> = [];
@@ -529,10 +558,14 @@ export function timedOf(features: FeatureLike[], name: string, packets: unknown 
 				rest.push(d.feature!);
 				when.push(d.when);
 			}
-		} else rest.push(f);
+		} else {
+			rest.push(f);
+			const avail = f.properties?.[SPAN] as Interval[] | undefined;
+			when.push(avail ? { avail, show: true } : null);
+		}
 	}
 	const some = when.some((w) => w);
-	if (!tracks.length && !stills.length && !arcs.length && !some) return { timed: null, rest };
+	if (!tracks.length && !stills.length && !arcs.length && !some && !more?.spans.length) return { timed: null, rest };
 	const lons: number[] = [],
 		b = [Infinity, Infinity, -Infinity, -Infinity];
 	let high = 0;
@@ -551,6 +584,12 @@ export function timedOf(features: FeatureLike[], name: string, packets: unknown 
 		b[1] = Math.min(b[1], lat);
 		b[3] = Math.max(b[3], lat);
 	}
+	if (more?.bounds) {
+		lons.push(more.bounds[0], more.bounds[2]);
+		b[1] = Math.min(b[1], more.bounds[1]);
+		b[3] = Math.max(b[3], more.bounds[3]);
+	}
+	if (!lons.length) lons.push(0); // 出入りする図形だけ＝範囲は図形の物
 	const ends = (l: number[]) => l.reduce(([a, b], v) => [Math.min(a, v), Math.max(b, v)], [Infinity, -Infinity]);
 	let [w, e] = ends(lons);
 	if (e - w > 180) {
@@ -569,11 +608,7 @@ export function timedOf(features: FeatureLike[], name: string, packets: unknown 
 			stills,
 			arcs,
 			when: some ? when : null,
-			clock: clockOf(
-				tracks,
-				packets,
-				[...arcs, ...stills, ...when].map((w) => w?.avail ?? null),
-			),
+			clock: clockOf(tracks, packets, [...[...arcs, ...stills, ...when].map((w) => w?.avail ?? null), ...(more?.spans ?? [])]),
 			bounds: [w, b[1], e, b[3]],
 			high,
 		},

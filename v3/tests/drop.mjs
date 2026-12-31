@@ -574,6 +574,114 @@ try {
 		assert.ok(orange(await spot(1800)));
 		await page.locator("#player .close").click();
 	});
+	// KML 2.3 の、地図の図形のほか：隠した物の入り切り・時刻で出入り・絵の印・画面の絵・写真・空中の面・リンク
+	await step("kml-besides", async () => {
+		const pt = (name, lon, more = "") =>
+				`<Placemark><name>${name}</name>${more}<Point><coordinates>${lon},35.68</coordinates></Point></Placemark>`,
+			wrap = (t) => `<kml xmlns="http://www.opengis.net/kml/2.2" version="2.3.0"><Document>${t}</Document></kml>`,
+			green = png(() => [0, 160, 0, 255]),
+			isGreen = (c) => c[1] > 120 && c[0] < 60 && c[2] < 60,
+			// 絵の印は字の層に在る
+			seen = (lon) =>
+				page.evaluate(async (lon) => {
+					globe.jumpTo({ lon, lat: 35.68, zoom: 15, pitch: 0, bearing: 0 });
+					window.last = await globe.snapshot({ labels: true });
+					const [x, y] = globe.project([lon, 35.68]);
+					return [...last.getContext("2d").getImageData(Math.round(x) - 8, Math.round(y), 1, 1).data];
+				}, lon),
+			icon = (n) => `<Style><IconStyle><scale>2</scale><Icon><href>${n}</href></Icon></IconStyle></Style>`,
+			face = (z) =>
+				`<outerBoundaryIs><LinearRing><coordinates>${[
+					[139.748, 35.678],
+					[139.752, 35.678],
+					[139.752, 35.682],
+					[139.748, 35.682],
+					[139.748, 35.678],
+				]
+					.map((p) => [...p, z].join())
+					.join(" ")}</coordinates></LinearRing></outerBoundaryIs>`,
+			kmz = async (t) => page.evaluate((b) => drop("a.kmz", b64(b)), await b64(zip({ "doc.kml": wrap(t), "i.png": green })));
+		// 隠した物：初めは出さず、印を入れると出る
+		await kmz(pt("on", 139.75, icon("i.png")) + pt("off", 139.76, "<visibility>0</visibility>" + icon("i.png")));
+		assert.ok(isGreen(await seen(139.75)), "the icon");
+		assert.ok(!isGreen(await seen(139.76)), "hidden at first");
+		await page.evaluate(() => document.querySelector("#files .veil input").click());
+		await page.waitForFunction(() => /2 features/.test(said.at(-1)));
+		assert.ok(isGreen(await seen(139.76)), "shown");
+		await page.evaluate(() => document.querySelector("#files .veil input").click());
+		await page.waitForFunction(() => /: 1 features/.test(said.at(-1)));
+		// TimeSpan
+		await kmz(
+			pt("a", 139.75, `<TimeSpan><begin>2000</begin><end>2001</end></TimeSpan>${icon("i.png")}`) +
+				pt("b", 139.76, "<TimeSpan><begin>2010</begin><end>2011</end></TimeSpan>") +
+				`<Placemark><name>c</name><TimeSpan><begin>2010</begin><end>2011</end></TimeSpan><Style><PolyStyle><color>ff00a000</color></PolyStyle></Style><Polygon>${face(0)}</Polygon></Placemark>`,
+		);
+		assert.ok(await page.locator("#player").isVisible());
+		assert.ok(await page.locator("#files .veil").isHidden());
+		const when = async (t, lon) => {
+			await page.evaluate((t) => (globe.setRate(0), globe.setTime(Date.parse(t))), t);
+			await color(lon, 35.68, 15);
+			await page.waitForTimeout(100);
+			return seen(lon);
+		};
+		assert.ok(isGreen(await when("2000-06-01", 139.75)), "a in 2000");
+		assert.ok(!isGreen(await when("2005-06-01", 139.75)), "nothing in 2005");
+		await when("2005-06-01", 139.76);
+		assert.ok(!(await red(139.76, 35.68, 15)), "no b in 2005");
+		await when("2010-06-01", 139.7515);
+		assert.ok(isGreen(await color(139.7515, 35.68, 15)), "the face in 2010");
+		await when("2010-06-01", 139.76);
+		assert.ok(await red(139.76, 35.68, 15), "b in 2010");
+		await page.locator("#player .close").click();
+		// 画面の絵と、写真
+		await kmz(
+			`<ScreenOverlay><name>legend</name><Icon><href>i.png</href></Icon><overlayXY x="0" y="1" xunits="fraction" yunits="fraction"/><screenXY x="0" y="1" xunits="fraction" yunits="fraction"/><size x="80" y="40" xunits="pixels" yunits="pixels"/></ScreenOverlay>
+			<PhotoOverlay><name>photo</name><Icon><href>i.png</href></Icon><Point><coordinates>139.75,35.68</coordinates></Point></PhotoOverlay>`,
+		);
+		await page.waitForFunction(() => document.querySelector(".screens img")?.style.width === "80px");
+		const box = await page.locator(".screens img").boundingBox();
+		assert.deepEqual([box.x, box.y, box.width, box.height], [0, 0, 80, 40]);
+		await color(139.75, 35.68, 15);
+		await page.mouse.click(480, 320);
+		await page.waitForFunction(() => document.querySelector("#touched img")?.naturalWidth > 0);
+		// 空中の面：海抜 300 m の面は、真下ではなく、上に見える
+		await page.evaluate(
+			(t) => drop("s.kml", t),
+			wrap(
+				`<Placemark><name>s</name><Style><PolyStyle><color>ff00ff00</color></PolyStyle></Style><Polygon><extrude>1</extrude><altitudeMode>absolute</altitudeMode>${face(300)}</Polygon></Placemark>`,
+			),
+		);
+		assert.equal(await page.locator(".screens").count(), 0, "the legend goes with its file");
+		const up = await page.evaluate(async () => {
+			for (let i = 0; i < 3; i++) {
+				globe.jumpTo({ lon: 139.75, lat: 35.68, zoom: 14.5, pitch: 60, bearing: 0 });
+				window.last = await globe.snapshot({ labels: false });
+			}
+			const p = (lon, lat, h) => {
+				const q = globe.projector().at(globe.place([lon, lat], h));
+				return [...last.getContext("2d").getImageData(Math.round(q[0]), Math.round(q[1]), 1, 1).data];
+			};
+			return [p(139.75, 35.68, 300), p(139.75, 35.678, 150), p(139.75, 35.69, 300)];
+		});
+		await shot("kml-air");
+		assert.ok(up[0][1] > 150 && up[0][0] < 90, `the top ${up[0]}`);
+		assert.ok(up[1][1] > 90 && up[1][0] < 90, `the wall ${up[1]}`);
+		assert.ok(!(up[2][1] > 150 && up[2][0] < 90), `beside ${up[2]}`);
+		// ネットのリンクだけのファイル
+		await page
+			.context()
+			.route("https://kml.test/**", (r) =>
+				r.fulfill({ headers: { "access-control-allow-origin": "*" }, contentType: "text/xml", body: wrap(pt("linked", 139.75)) }),
+			);
+		assert.match(
+			await page.evaluate(
+				(t) => drop("n.kml", t),
+				wrap(`<NetworkLink><Link><href>https://kml.test/b.kml</href></Link></NetworkLink>`),
+			),
+			/: 1 features/,
+		);
+		await off();
+	});
 	await step("time-czml", async () => {
 		const sat = [];
 		for (let i = 0; i <= 60; i++) sat.push(i * 60, 139.75 - 60 + i * 2, 20, 8e6);

@@ -4,7 +4,7 @@ import { createGeopbf } from "geopbf";
 import type { ImageFeatureLike } from "geopbf/edit/imagequad";
 import type { Local } from "../src/overlay.ts";
 import type { Mercator } from "../src/mercator.ts";
-import { hasTour, isScript, readScript, readTour } from "./scenes.ts";
+import { isScript, readScript } from "./scenes.ts";
 import type { Script } from "./scenes.ts";
 import { timedOf } from "./track.ts";
 import type { Timed } from "./track.ts";
@@ -13,6 +13,7 @@ import type { Raw } from "./anno.ts";
 import type { Note } from "./note.ts";
 import { compose, momentsOf, outAt } from "./moments.ts";
 import type { Moments } from "./moments.ts";
+import { buildGeoPBF, keysHead } from "../src/geopbf.ts";
 import { clipped, KINDS, lifted, pack } from "./pack.ts";
 import type { Dress, Wish } from "./pack.ts";
 import { transfer } from "./splats.ts";
@@ -24,6 +25,9 @@ import type { Cloud, CloudWish } from "./cloud.ts";
 import type { CloudAsk, CloudReport } from "./swarm.ts";
 import type { Splats } from "./splats.ts";
 import type { Grid, GridWish } from "./grid.ts";
+import type { Screen } from "./kml.ts";
+import type { Slab } from "./kml-draw.ts";
+import type { View } from "../src/camera.ts";
 import type { Source } from "./grid-files.ts";
 import type { TreeReport, TwigAsk } from "./tileset.ts";
 import type { Tree, TreeAsk } from "./tree.ts";
@@ -36,6 +40,14 @@ import { isServiceUrl, openFeatureService } from "geopbf/featureservice";
 import type { Corners } from "./quad.ts";
 import { fromGeoPackage, fromMBTiles, fromPMTiles, plain } from "./tiles.ts";
 
+/** KML の、地図の図形でない物 */
+export interface Beside {
+	/** 空中の面 */ slabs: Slab[];
+	/** 画面に貼る絵 */ screens: Screen[];
+	/** 文書が決めた視点（ズームは、画面の高さ 1 画素の時の値） */ view?: View;
+	/** 「初めは出さない」と書いてあるので省いた数。all＝それも出した */ hidden: number;
+	all: boolean;
+}
 export type Report =
 	| { type: "grid"; grid: Grid }
 	| { /** シーン台本 */ type: "scenes"; name: string; script: Script }
@@ -62,6 +74,7 @@ export type Report =
 			local?: Local;
 			/** 浮かせた広い面 */ lifted?: { center: V3; model: Model }[];
 			/** 時刻で動く物 */ timed?: Timed;
+			beside?: Beside;
 	  }
 	| {
 			type: "tiles";
@@ -72,6 +85,8 @@ export type Report =
 			/** 同じファイルに図形も在る（KML の重ね絵） */ local?: Local;
 			lifted?: { center: V3; model: Model }[];
 			timed?: Timed;
+			moments?: Moments;
+			beside?: Beside;
 	  }
 	| { type: "error"; message: string };
 /** at・width＝写真や模型を置く所と、写真の横の長さ（メートル）。dropped＝地図の上に落とした。url＝模型だけを読む（CZML） */
@@ -87,6 +102,7 @@ export type Ask =
 			wish: Wish;
 			cloud: CloudWish;
 			grid?: GridWish;
+			/** KML の「初めは出さない」物も出す */ all?: boolean;
 	  }
 	| ({ cog: string; name?: string } & CogLook)
 	| { /** 点群の URL */ copc: string; cloud: CloudWish }
@@ -103,6 +119,7 @@ export type Ask =
 			wish: Wish;
 			cloud: CloudWish;
 			grid?: GridWish;
+			all?: boolean;
 	  }
 	| { see: Box | null; zoom: number };
 const port = self as unknown as {
@@ -312,17 +329,28 @@ async function openUrl(data: Extract<Ask, { g: string }>): Promise<void> {
 			wish: data.wish,
 			cloud: data.cloud,
 			grid: data.grid,
+			all: data.all,
 		},
 		data,
+		g,
 	);
 }
 type Drawn = { local?: Local; moments?: Moments; notes?: Note[]; lifted: { center: V3; model: Model }[] };
-const draw = (given: Uint8Array<ArrayBuffer>, name: string, wish: Wish, dress?: Dress, drawn = false): Drawn => {
+/** 地物の無い GeoPBF（印や空中の物だけの KML） */
+const blank = (): Uint8Array<ArrayBuffer> => buildGeoPBF(keysHead([]), new Uint8Array(0)) as Uint8Array<ArrayBuffer>;
+const draw = (
+	given: Uint8Array<ArrayBuffer>,
+	name: string,
+	wish: Wish,
+	dress?: Dress,
+	drawn = false,
+	/** 図形が無くても、名前と範囲のために作る */ always = false,
+): Drawn => {
 	const { within, ...look }: Partial<Dress> = dress ?? {},
 		bytes = within ? clipped(given, within) : given,
 		all = { ...pack(bytes, name, undefined, wish, look.style?.by, drawn), ...look };
 	return {
-		local: all.count ? { ...all, ...(credit && { credit }) } : undefined,
+		local: all.count || always ? { ...all, ...(credit && { credit }) } : undefined,
 		lifted: all.raise?.mode === "plane" ? lifted(bytes, all.raise) : [],
 	};
 };
@@ -337,7 +365,10 @@ const toLocal = async (features: Feat[], name: string, wish: Wish): Promise<Draw
 				wish,
 			)
 		: { lifted: [] };
-const held = (d: Drawn): Transferable[] => [...d.lifted.flatMap((l) => parts(l.model)), ...(d.notes ?? []).flatMap((n) => n.icon ?? [])];
+/** 渡す物。同じ絵の印を分け合う注釈もあるので、1 つずつにする */
+const held = (d: Drawn): Transferable[] => [
+	...new Set([...d.lifted.flatMap((l) => parts(l.model)), ...(d.notes ?? []).flatMap((n) => n.icon ?? [])]),
+];
 const done = (d: Drawn, timed?: Timed): void => {
 	if (!d.local && !timed && !tour) throw new Error("no shapes");
 	port.postMessage({ type: "done", ...d, timed, tour }, held(d));
@@ -358,27 +389,70 @@ const textOf = async (f: Blob): Promise<string> => {
 	const h = new Uint8Array(await f.slice(0, 2).arrayBuffer());
 	return h[0] === 0x1f && h[1] === 0x8b ? new Response(f.stream().pipeThrough(new DecompressionStream("gzip"))).text() : f.text();
 };
-async function tourIn(file: File): Promise<Script | undefined> {
-	try {
-		const f = /\.kmz$/i.test(file.name)
-				? await (
-						await import("./unzip.ts")
-					).pointsIn(
-						{
-							size: file.size,
-							read: async (from: number, len: number) => new Uint8Array(await file.slice(from, from + len).arrayBuffer()),
-						} as Parameters<typeof import("./unzip.ts").pointsIn>[0],
-						() => {},
-						/\.kml$/i,
-					)
-				: file,
-			t = f ? await textOf(f) : "";
-		return hasTour(t) ? (readTour(t) ?? undefined) : undefined;
-	} catch (e) {
-		console.warn("[kml] tour", e);
+/** KML・KMZ（kml.ts）：地面の図形はいつもの道へ、印・空中の線と面・画面の絵は、それぞれの描き手へ */
+async function openKml(file: File, url: string | undefined, all: boolean, wish: Wish): Promise<void> {
+	const [{ readKml }, { drawn, plainOf }] = await Promise.all([import("./kml.ts"), import("./kml-draw.ts")]),
+		{ name } = file,
+		k = await readKml(file, url, all);
+	({ tour } = k);
+	const d = await drawn(k),
+		pictures: { image: Blob; corners: Corners; alpha: number }[] = [];
+	for (const s of k.sheets) {
+		const ok =
+			s.image &&
+			(await createImageBitmap(s.image)
+				.then((i) => (i.close(), true))
+				.catch(() => false));
+		if (ok) pictures.push({ image: s.image!, corners: s.corners as Corners, alpha: s.alpha });
+		else {
+			// 絵が読めなければ、枠だけ
+			d.features.push({
+				type: "Feature",
+				geometry: { type: "Polygon", coordinates: [[...s.corners, s.corners[0]]] },
+				properties: s.props,
+			});
+			d.count++;
+		}
 	}
+	const { timed, rest } = timedOf(d.features, name, null, {
+			stills: d.stills,
+			spans: [...d.notes, ...d.slabs].flatMap((n) => (n.avail ? [n.avail] : [])),
+			bounds: d.bounds,
+		}),
+		beside: Beside = { slabs: d.slabs, screens: k.screens, view: k.view, hidden: k.hidden, all };
+	if (!rest.length && !timed && !d.notes.length && !d.slabs.length && !pictures.length && !k.screens.length && !tour)
+		throw new Error("no shapes");
+	const out: Drawn & { local?: Local } = { lifted: [], ...(d.notes.length && { notes: d.notes }) },
+		when = timed?.when,
+		look: Wish = { bottom: "ground", ...wish };
+	if (rest.length) {
+		const p = await geopbf({ type: "FeatureCollection", features: rest } as never, { gint: false, nocache: true, name }),
+			bytes = new Uint8Array(p!.arrayBuffer as ArrayBuffer);
+		Object.assign(out, draw(bytes, name, look));
+		if (when && out.local) {
+			out.moments = { ...momentsOf(bytes, name, when, out.local.bounds, look), credit };
+			out.local = compose(out.moments, outAt(out.moments, timed!.clock.current));
+		}
+	} else if (d.notes.length || d.slabs.length) out.local = draw(blank(), name, { off: true }, undefined, false, true).local;
+	if (out.local) {
+		const moved = timed ? timed.tracks.length + timed.stills.length : 0;
+		out.local = { ...out.local, count: Math.max(0, d.count - moved), bounds: d.bounds ?? out.local.bounds, ...(credit && { credit }) };
+		if (out.moments) out.moments.bounds = out.local.bounds;
+		if (d.notes.length || d.slabs.length || timed || k.marks.length !== rest.length) {
+			const p = await geopbf({ type: "FeatureCollection", features: plainOf(k) } as never, { gint: false, nocache: true, name });
+			if (p) out.local.whole = new Blob([p.arrayBuffer as ArrayBuffer]);
+		}
+	}
+	const move = [...held(out), ...d.slabs.flatMap((s) => parts(s.model))];
+	if (!pictures.length) return port.postMessage({ type: "done", ...out, timed: timed ?? undefined, tour, beside }, move);
+	const placed = await (await import("./images.ts")).fromPictures(pictures, name, credit);
+	port.postMessage({ type: "tiles", tiles: placed, ...out, timed: timed ?? undefined, tour, beside }, move);
 }
-async function openFile(data: Extract<Ask, { file: File }>, pose?: { heading: number; scale: number }): Promise<void> {
+async function openFile(
+	data: Extract<Ask, { file: File }>,
+	pose?: { heading: number; scale: number },
+	/** ネットから開いた時の、元の URL */ url?: string,
+): Promise<void> {
 	const { file } = data,
 		{ name } = file; // メルカトルのタイルと絵は、GeoPBF にはせず、そのまま敷く
 	if (/\.(pm|mb)tiles$/i.test(name)) return tiles(await (/\.pmtiles$/i.test(name) ? fromPMTiles : fromMBTiles)(file, name));
@@ -429,19 +503,15 @@ async function openFile(data: Extract<Ask, { file: File }>, pose?: { heading: nu
 			k = await import("./iiif.ts");
 		if (k.isGeoreference(text)) return tiles(await k.fromGeoreference(JSON.parse(text), "https://invalid/", name));
 	}
-	if (/\.kml(\.gz)?$/i.test(name) || /\.kmz$/i.test(name)) tour = await tourIn(file);
-	let pbf = await geopbf(file, { gint: false, nocache: true, eventTarget: events }).catch((e) => {
-			if (tour) return null;
-			throw e;
-		}),
+	if (/\.(kml(\.gz)?|kmz)$/i.test(name)) return openKml(file, url, !!data.all, data.wish);
+	let pbf = await geopbf(file, { gint: false, nocache: true, eventTarget: events }),
 		placed: Mercator | undefined,
 		timed: Timed | undefined;
-	if (!pbf) return done({ lifted: [] });
 	const source = pbf,
-		moving = /\.(czml|gpx|kml|kmz)(\.gz)?$/i.test(name) && pbf.keys?.some((k) => k === "time" || k === "czml"),
+		moving = /\.(czml|gpx)(\.gz)?$/i.test(name) && pbf.keys?.some((k) => k === "time" || k === "czml"),
 		drawn = pbf.keys?.includes("@image");
 	if (moving || drawn) {
-		// 時刻の付いた線と、KML の重ね絵（四隅と絵）を抜き、残りの図形だけを GeoPBF に戻す
+		// 時刻の付いた線と、重ね絵（四隅と絵）を抜き、残りの図形だけを GeoPBF に戻す
 		const { features } = pbf.geojson as { features: ImageFeatureLike[] };
 		let rest = features;
 		if (moving) {
