@@ -1,6 +1,6 @@
 // Ortho Earth の MCP サーバーの道具（2026-11-11）。どれも読むだけ＝鍵も書き込みも無い。
 // 答えの材料は www.ortho-earth.com が配る機械可読の資料（apps/www が正本から組む＝版を出すたびに新しくなる）：
-//   /facts.json・/llms.txt・/llms-full.txt・/start.md・/compat.json・/ref/globe.d.ts・/ref/globe-map.ts・/ref/maplibre.d.ts
+//   /facts.json・/llms.txt・/llms-full.txt・/start.md・/start-v3.md・/ref/v3.ts・/compat.json・/ref/globe.d.ts・/ref/globe-map.ts・/ref/maplibre.d.ts
 // 取り方（load）は呼び手が渡す＝node の stdio 版も Cloudflare Worker 版も同じ道具を使う。
 
 /** @typedef {(path: string) => Promise<string>} Load */
@@ -112,21 +112,22 @@ export function checkCompat(compat, query, library = "all") {
 	if (library !== "cesium") { out.maplibre = { how: compat.maplibre.how, examples: pick("maplibre") }; out.styleSpec = compat.styleSpec.filter(p => has(`${p.layer} ${p.property}`)).slice(0, 20); if (out.styleSpec.length) out.styleStatus = compat.styleStatus; }
 	if (library !== "maplibre") out.cesium = { how: compat.cesium.how, examples: pick("cesium") };
 	const n = (out.maplibre?.examples.length ?? 0) + (out.cesium?.examples.length ?? 0) + (out.styleSpec?.length ?? 0);
-	out.summary = n ? `${n} matching entries. Each example is the library's own official example, run unchanged on Ortho Earth and graded against the original.`
+	out.summary = n ? `${n} matching entries. Each example is the library's own official example, run unchanged on Ortho Earth V2 (@ortho-earth/globe, @ortho-earth/cesium) and graded against the original. V3 is not graded: @ortho-earth/v3/maplibre covers the common part of the MapLibre API.`
 		: "No official example or style property matches. That does not mean it is unsupported: try search_docs or lookup_api, and at runtime ask map.supports(key) / map.capabilities().";
 	return out;
 }
 
 /** 視点の URL。zoom・lat・lon は createGlobe({ view: "#zoom/lat/lon" }) と同じ（start.md） */
-export function viewLink({ lat, lon, zoom = 3, pitch = 0, bearing = 0, app = "globe" }) {
+export function viewLink({ lat, lon, zoom = 3, pitch = 0, bearing = 0, app = "v3" }) {
 	const num = (v, lo, hi, k) => { const x = Number(v); if (!Number.isFinite(x) || x < lo || x > hi) throw new Error(`${k} must be a number from ${lo} to ${hi}`); return x; };
 	lat = num(lat, -90, 90, "lat"); lon = num(lon, -180, 180, "lon"); zoom = num(zoom, 0, 22, "zoom"); pitch = num(pitch, 0, 85, "pitch"); bearing = num(bearing, -360, 360, "bearing");
-	const APPS = { globe: `${SITE}/globe/`, japan: `${SITE}/japan/` };
+	const APPS = { v3: `${SITE}/v3/`, globe: `${SITE}/globe/`, japan: `${SITE}/japan/` };
 	if (!Object.hasOwn(APPS, app)) throw new Error(`app must be one of ${Object.keys(APPS).join(", ")}`);
 	const parts = [zoom.toFixed(2), lat.toFixed(5), lon.toFixed(5)];
 	if (pitch > 0.001) parts.push(Math.round(pitch) + "t");
 	if (Math.abs(bearing) > 0.001) parts.push(Math.round(bearing) + "r");
 	const view = "#" + parts.join("/");
+	if (app === "v3") return { url: APPS.v3 + view, view, code: `const globe = await openPage({ target: "#map", view: { lon: ${lon}, lat: ${lat}, zoom: ${zoom}, pitch: ${pitch}, bearing: ${bearing} } });` };
 	return { url: APPS[app] + view, view, code: `const map = await createGlobe({ target: "#map", view: "${view}" });` };
 }
 
@@ -137,7 +138,7 @@ export const TOOLS = [
 	{
 		name: "get_facts",
 		title: "Current facts about Ortho Earth",
-		description: "Latest version and release date, npm packages, licenses, and how many official MapLibre GL JS and CesiumJS examples run unchanged on Ortho Earth. Rebuilt on every deploy of www.ortho-earth.com. Call this before stating a version number or a compatibility figure.",
+		description: "V3 (@ortho-earth/v3) and V2: latest versions and release date, npm packages, licenses, the terms for using V3's hosted map data, and how many official MapLibre GL JS and CesiumJS examples run unchanged on V2. Rebuilt on every deploy of www.ortho-earth.com. Call this before stating a version number or a compatibility figure.",
 		inputSchema: { type: "object", properties: {}, additionalProperties: false },
 		run: async (_a, load) => await load("facts.json"),
 	},
@@ -155,33 +156,33 @@ export const TOOLS = [
 	{
 		name: "get_started",
 		title: "Tested recipe for a page with the globe",
-		description: "The step-by-step recipe for putting the Ortho Earth globe in a web page, with the exact file contents. Every step is run by an automated test against the published npm packages. route \"vite\" = npm + Vite project with @ortho-earth/globe (recommended); route \"html\" = a plain HTML page without a bundler.",
-		inputSchema: { type: "object", properties: { route: { type: "string", enum: ["vite", "html"], default: "vite" } }, additionalProperties: false },
-		run: async (a, load) => startRoute(await load("start.md"), a.route ?? "vite"),
+		description: "The step-by-step recipe for putting the Ortho Earth globe in a web page, with the exact file contents. An automated test follows every recipe. route \"v3\" = npm + Vite with @ortho-earth/v3 (recommended; WebGPU only); route \"vite\" = V2, npm + Vite with @ortho-earth/globe (WebGL2 fallback, wider MapLibre and CesiumJS compatibility); route \"html\" = V2, a plain HTML page without a bundler.",
+		inputSchema: { type: "object", properties: { route: { type: "string", enum: ["v3", "vite", "html"], default: "v3" } }, additionalProperties: false },
+		run: async (a, load) => (a.route ?? "v3") === "v3" ? await load("start-v3.md") : startRoute(await load("start.md"), a.route),
 	},
 	{
 		name: "check_compat",
 		title: "Does this MapLibre / CesiumJS feature work on Ortho Earth?",
-		description: "Looks up how the official MapLibre GL JS examples and CesiumJS Sandcastle examples matching the query run on Ortho Earth (same picture / same answers / runs partly / does not run), with notes and links to side-by-side comparisons, and how MapLibre style properties are read (e.g. \"fill-extrusion\", \"line-dasharray\").",
+		description: "Looks up how the official MapLibre GL JS examples and CesiumJS Sandcastle examples matching the query run on Ortho Earth V2 (@ortho-earth/globe and @ortho-earth/cesium; V3 is not graded) (same picture / same answers / runs partly / does not run), with notes and links to side-by-side comparisons, and how MapLibre style properties are read (e.g. \"fill-extrusion\", \"line-dasharray\").",
 		inputSchema: { type: "object", properties: { query: { type: "string", description: "Feature or example name, e.g. \"terrain\", \"popup\", \"3d tiles\", \"fill-pattern\"" }, library: { type: "string", enum: ["all", "maplibre", "cesium"], default: "all" } }, required: ["query"], additionalProperties: false },
 		run: async (a, load) => json(checkCompat(JSON.parse(await load("compat.json")), a.query, a.library ?? "all")),
 	},
 	{
 		name: "lookup_api",
 		title: "Look up an Ortho Earth API",
-		description: "Returns the TypeScript declaration (with its doc comment) of an Ortho Earth API from the published types: createGlobe and its options (globe.d.ts), the map object it returns (globe-map.ts), and the MapLibre-compatible facade (maplibre.d.ts). Doc comments are partly in Japanese.",
-		inputSchema: { type: "object", properties: { name: { type: "string", description: "An identifier, e.g. \"createGlobe\", \"flyTo\", \"Map.addLayer\", \"GlobeOptions\"" } }, required: ["name"], additionalProperties: false },
+		description: "Returns the TypeScript declaration (with its doc comment) of an Ortho Earth API. version \"v3\" (default) = @ortho-earth/v3: openPage, createGlobe, the Globe object and the data layers. version \"v2\" = @ortho-earth/globe: createGlobe and its options (globe.d.ts), the map object it returns (globe-map.ts), and the MapLibre-compatible facade (maplibre.d.ts). Doc comments are partly in Japanese.",
+		inputSchema: { type: "object", properties: { name: { type: "string", description: "An identifier, e.g. \"createGlobe\", \"flyTo\", \"Map.addLayer\", \"GlobeOptions\"" }, version: { type: "string", enum: ["v3", "v2"], default: "v3" } }, required: ["name"], additionalProperties: false },
 		run: async (a, load) => {
-			const files = { "globe.d.ts": await load("ref/globe.d.ts"), "globe-map.ts": await load("ref/globe-map.ts"), "maplibre.d.ts": await load("ref/maplibre.d.ts") };
+			const files = (a.version ?? "v3") === "v3" ? { "v3.ts": await load("ref/v3.ts") } : { "globe.d.ts": await load("ref/globe.d.ts"), "globe-map.ts": await load("ref/globe-map.ts"), "maplibre.d.ts": await load("ref/maplibre.d.ts") };
 			const r = lookupApi(files, a.name);
-			if (!r.found) return `No declaration named "${a.name}".` + (r.similar.length ? ` Similar names: ${r.similar.join(", ")}` : " Try search_docs.");
+			if (!r.found) return `No declaration named "${a.name}" in ${a.version ?? "v3"}.` + (r.similar.length ? ` Similar names: ${r.similar.join(", ")}` : " Try search_docs.");
 			return r.hits.map(h => `// ${h.file}:${h.line}\n${clip(h.code, 2500)}`).join("\n\n") + (r.more ? `\n\n(${r.more} more matches; ask for a more specific name)` : "");
 		},
 	},
 	{
 		name: "view_link",
 		title: "Link to a place on the globe",
-		description: "Makes a www.ortho-earth.com link that opens the 3D globe at a place, and the matching view string for createGlobe({ view }). zoom uses the same scale as the view string (about 0–2 for the whole Earth, 12 for a city). app \"japan\" adds Japan's detailed basemap and PLATEAU 3D buildings.",
+		description: "Makes a www.ortho-earth.com link that opens the 3D globe at a place, and the matching view string for createGlobe({ view }). zoom uses the same scale as the view string (about 0–2 for the whole Earth, 12 for a city). app \"v3\" is the default; \"globe\" and \"japan\" are V2; \"japan\" adds Japan's detailed basemap and PLATEAU 3D buildings.",
 		inputSchema: { type: "object", properties: { lat: { type: "number", minimum: -90, maximum: 90 }, lon: { type: "number", minimum: -180, maximum: 180 }, zoom: { type: "number", minimum: 0, maximum: 22, default: 3 }, pitch: { type: "number", minimum: 0, maximum: 85, default: 0, description: "Tilt in degrees" }, bearing: { type: "number", default: 0, description: "Rotation in degrees, clockwise from north" }, app: { type: "string", enum: ["globe", "japan"], default: "globe" } }, required: ["lat", "lon"], additionalProperties: false },
 		run: async (a) => json(viewLink(a)),
 	},

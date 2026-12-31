@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<title>Get started — Ortho Earth V3</title>
+	<meta name="description" content="Put the Ortho Earth V3 globe in your own web page: npm and Vite, your own data, MapLibre-style code, or an AI agent with the MCP server." />
+	<meta name="theme-color" content="#020305" />
+	<link rel="canonical" href="https://www.ortho-earth.com/get-started/" />
+	<meta property="og:type" content="website" />
+	<meta property="og:url" content="https://www.ortho-earth.com/get-started/" />
+	<meta property="og:title" content="Get started — Ortho Earth V3" />
+	<meta property="og:description" content="Put the Ortho Earth V3 globe in your own web page, with code or with an AI agent." />
+	<meta property="og:image" content="https://www.ortho-earth.com/home/share-card.jpg" />
+	<meta name="twitter:card" content="summary_large_image" />
+	<link rel="alternate" type="text/markdown" href="/start-v3.md" title="The recipe as Markdown">
+	<script>(()=>{try{const L="__LANG_CODES__".split(" "),R="__RTL_CODES__".split(" "),q=new URLSearchParams(location.search).get("lang"),
+	n=s=>{s=String(s||"").trim().toLowerCase();if(s==="jp")s="ja";const b=s.split(/[-_]/)[0];return L.includes(s)?s:L.includes(b)?b:null},
+	c=q?n(q):n(navigator.language);if(!c||c==="en")return;const d=document.documentElement;d.lang=c;if(R.includes(c))d.dir="rtl";
+	d.classList.add("i18n-wait");const l=document.createElement("link");l.rel="preload";l.as="fetch";l.crossOrigin="anonymous";l.href="/i18n/"+c+".json";
+	document.head.appendChild(l);setTimeout(()=>d.classList.remove("i18n-wait"),1500)}catch(e){}})()</script>
+	<link rel="icon" type="image/svg+xml" href="/home/favicon.svg" />
+	<link rel="apple-touch-icon" href="/home/apple-touch-icon.png" />
+	<link rel="stylesheet" href="/home.scss" />
+	<link rel="stylesheet" href="./start.scss" />
+</head>
+<!-- コードは手順書 public/start-v3.md の片を、組み立てる時に入れる（vite.config.js の CODE の印）＝手順書と、それを実際に動かす検定（v3/tests/npm.mjs）からずれない -->
+<body class="start">
+	<nav class="top">
+		<a class="name" href="/"><img src="/home/lockup-outline.svg" width="973" height="128" alt="Ortho Earth V3" /></a>
+		<select class="lang" translate="no" aria-label="Language" data-t-aria-label="Language"></select>
+	</nav>
+	<main>
+		<header>
+			<h1 translate="no">Get started</h1>
+			<p class="lead" data-t="Look first, then build, with code or with an AI agent.">Look first, then build, with code or with an AI agent.</p>
+		</header>
+		<section>
+			<h2 data-t="Look">Look</h2>
+			<p data-t="Open any demo — nothing to install. Drop your own GIS file onto the globe; it is read in your browser and never uploaded.">Open any demo — nothing to install. Drop your own GIS file onto the globe; it is read in your browser and never uploaded.</p>
+			<p><a class="open" href="/v3/" data-t="Open V3">Open V3</a></p>
+			<p class="note"><span data-t="V3 needs a browser with WebGPU. For other browsers, build with V2.">V3 needs a browser with WebGPU. For other browsers, build with V2.</span> <a href="/v2/#get-started" translate="no">V2</a></p>
+		</section>
+		<section>
+			<h2 data-t="Build with code">Build with code</h2>
+			<p data-t="Vite and npm. The whole world comes first, then your own data on top.">Vite and npm. The whole world comes first, then your own data on top.</p>
+			<p class="note" data-t="An automated test follows every step below in an empty project.">An automated test follows every step below in an empty project.</p>
+			<ol class="steps">
+				<li><h3 data-t="Create a project and add the globe">Create a project and add the globe</h3><pre translate="no" dir="ltr"><code><!--CODE 1 bash--></code></pre></li>
+				<li><h3 data-t="Add the globe's Vite plugin (vite.config.js)">Add the globe's Vite plugin (vite.config.js)</h3><pre translate="no" dir="ltr"><code><!--CODE 2 js--></code></pre></li>
+				<li><h3 data-t="Replace index.html and src/main.js">Replace index.html and src/main.js</h3><span class="file" translate="no" dir="ltr">index.html</span><pre translate="no" dir="ltr"><code><!--CODE 3 html--></code></pre><span class="file" translate="no" dir="ltr">src/main.js</span><pre translate="no" dir="ltr"><code><!--CODE 3 js--></code></pre></li>
+				<li><h3 data-t="Run it and open the address it prints">Run it and open the address it prints</h3><pre translate="no" dir="ltr"><code><!--CODE 4 bash--></code></pre></li>
+				<li><h3 data-t="Add your own data at the end of src/main.js">Add your own data at the end of src/main.js</h3><pre translate="no" dir="ltr"><code><!--CODE 5 js--></code></pre></li>
+				<li><h3 data-t="Already have MapLibre GL JS code? Change one import. The common part of its API works.">Already have MapLibre GL JS code? Change one import. The common part of its API works.</h3><pre translate="no" dir="ltr"><code><!--CODE 7 js--></code></pre></li>
+			</ol>
+			<ul class="more"><li><a href="/start-v3.md" data-t="Full recipe">Full recipe</a></li><li><a href="https://www.npmjs.com/package/@ortho-earth/v3" translate="no">npm</a></li></ul>
+		</section>
+		<section>
+			<h2 data-t="Build with an AI agent">Build with an AI agent</h2>
+			<p data-t="Claude Code, Cursor, Codex … Connect the Ortho Earth MCP server once, then just say what you want.">Claude Code, Cursor, Codex … Connect the Ortho Earth MCP server once, then just say what you want.</p>
+			<ol class="steps">
+				<li><h3 data-t="Connect the MCP server (first time only)">Connect the MCP server (first time only)</h3><pre translate="no" dir="ltr"><code>claude mcp add --transport http ortho-earth https://www.ortho-earth.com/mcp</code></pre><p class="note" data-t="In Cursor and other clients, add https://www.ortho-earth.com/mcp as a remote MCP server.">In Cursor and other clients, add https://www.ortho-earth.com/mcp as a remote MCP server.</p></li>
+				<li><h3 data-t="Open your AI coding agent in an empty folder">Open your AI coding agent in an empty folder</h3></li>
+				<li><h3 data-t="Paste a request like this">Paste a request like this</h3><pre class="prompt" dir="auto"><code data-t="Use the ortho-earth MCP server and check the recipe (get_started) first.
+Make me a web page with a 3D globe that shows the 10 most populous
+cities of the world as red dots. When I click a dot, show the city's
+name and population. Start the view looking at Asia.">Use the ortho-earth MCP server and check the recipe (get_started) first.
+Make me a web page with a 3D globe that shows the 10 most populous
+cities of the world as red dots. When I click a dot, show the city's
+name and population. Start the view looking at Asia.</code></pre></li>
+				<li><h3 data-t="It installs, writes the code and checks it in the browser. Then run npm run dev and look.">It installs, writes the code and checks it in the browser. Then run npm run dev and look.</h3></li>
+			</ol>
+			<p class="note" data-t="No MCP? Start the request with &quot;Read https://www.ortho-earth.com/llms.txt&quot; and it works the same way.">No MCP? Start the request with &quot;Read https://www.ortho-earth.com/llms.txt&quot; and it works the same way.</p>
+		</section>
+		<section>
+			<h2 data-t="Use of the map data">Use of the map data</h2>
+			<p data-t="You may read V3's map data from any website, free of charge. If access from a website grows too large, we reserve the right to take measures, such as limiting or stopping that website's access.">You may read V3's map data from any website, free of charge. If access from a website grows too large, we reserve the right to take measures, such as limiting or stopping that website's access.</p>
+		</section>
+	</main>
+	<footer><p><span data-t="Released under the MIT / GPL-3.0-or-later License.">Released under the MIT / GPL-3.0-or-later License.</span> <span translate="no">© 2026–2027 Kenji Yoshida</span></p></footer>
+	<script type="module" src="./start.ts"></script>
+</body>
+</html>

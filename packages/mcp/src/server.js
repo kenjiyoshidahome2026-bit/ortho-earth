@@ -6,7 +6,7 @@ import { VERSION } from "./version.js";
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];   // 新しい順
 export const SITE = "https://www.ortho-earth.com";
 
-const INSTRUCTIONS = "Ortho Earth is an open-source 3D globe map engine for the browser (WebGPU with a WebGL2 fallback, no API key). " +
+const INSTRUCTIONS = "Ortho Earth is an open-source 3D globe map engine for the browser (no API key). It has two engines: V3 (npm @ortho-earth/v3, WebGPU only, recommended for new pages) and V2 (npm @ortho-earth/globe, WebGL2 fallback). " +
 	"Use get_facts before quoting a version or a compatibility number, get_started for the tested setup recipe, check_compat to see whether a MapLibre GL JS or CesiumJS feature works, " +
 	"lookup_api for exact signatures, search_docs for anything else, and view_link to show a place on the globe.";
 

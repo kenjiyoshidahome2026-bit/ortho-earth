@@ -41,6 +41,7 @@ export const buildFacts = () => {
 	const rel = latestRelease(read('../../CHANGELOG.md'));
 	const core = pkg('../../packages/ortho-core/package.json');
 	const globe = pkg('../../packages/globe/package.json');
+	const v3 = pkg('../../v3/package.json');
 	const cesium = pkg('../../sdk/cesium/package.json');
 	const maplibre = gradeGallery(read('./public/maplibre/index.html'), { payloadId: 'payload', refRe: /MapLibre GL JS (\d+\.\d+\.\d+)/ });
 	const sandcastle = gradeGallery(read('./public/sandcastle/index.html'), { payloadId: 'payload', refRe: /CesiumJS (\d+\.\d+\.\d+)/ });
@@ -54,6 +55,13 @@ export const buildFacts = () => {
 			[globe.name]: { version: globe.version, license: globe.license, npm: `https://www.npmjs.com/package/${globe.name}` },
 			[core.name]: { version: core.version, license: core.license, npm: `https://www.npmjs.com/package/${core.name}` },
 			[cesium.name]: { version: cesium.version, license: cesium.license, npm: `https://www.npmjs.com/package/${cesium.name}` },
+		},
+		v3: {
+			what: 'Ortho Earth V3: a new, small, WebGPU-only globe drawn from EqualTiles, from the planets down to the street. Separate from the packages above, which are V2 (WebGPU with a WebGL2 fallback).',
+			package: { name: '@ortho-earth/v3', version: v3.version, license: v3.license, npm: 'https://www.npmjs.com/package/@ortho-earth/v3' },
+			app: 'https://www.ortho-earth.com/v3/',
+			recipe: 'https://www.ortho-earth.com/start-v3.md',
+			mapData: "V3's hosted map data may be read from any website, free of charge. If access from a website grows too large, the project reserves the right to take measures, such as limiting or stopping that website's access.",
 		},
 		compatibility: {
 			maplibre: {

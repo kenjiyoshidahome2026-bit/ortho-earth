@@ -33,4 +33,6 @@ test("型の写し：globe.d.ts に createGlobe・maplibre.d.ts に Map・globe-
 	assert.match(r["ref/globe.d.ts"], /createGlobe/);
 	assert.match(r["ref/maplibre.d.ts"], /\bMap\b/);
 	assert.match(r["ref/globe-map.ts"], /\bflyTo\(/);
+	for (const w of [/^export class Globe \{$/m, /^\tflyTo\(/m, /^export interface GlobeOptions/m, /^export interface PageOptions/m, /openPage\(/, /^export interface View/m, /^export interface DataOptions/m, /^export interface Picked/m]) assert.match(r["ref/v3.ts"], w);
+	assert.doesNotMatch(r["ref/v3.ts"], /^\tprivate |^\t\t(const|return|if) /m);   // 中身と private は出さない
 });
