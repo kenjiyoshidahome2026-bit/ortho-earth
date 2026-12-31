@@ -1369,7 +1369,7 @@ export class Gpu {
 				...this.ridgeRows(pos, s.ridge),
 				+(s.ahead && this.depthFormat !== "depth24plus-stencil8"),
 				s.windowsLit,
-				0,
+				+!(s.lite || s.small),
 				0,
 			]),
 		);

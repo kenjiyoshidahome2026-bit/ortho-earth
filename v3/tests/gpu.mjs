@@ -243,6 +243,25 @@ try {
 				{ clouds: true },
 			],
 			cloudsnight: [{ lon: 137, lat: 36, zoom: 4.2, pitch: 0, bearing: 0 }, null, { clouds: true, hour: 12 }],
+			// 傾けて寄ると、雲に高低差が付く：低スペックモード（1 枚の殻）とは違う絵になる
+			cloudstall: [
+				{ lon: 152, lat: 38, zoom: 7.6, pitch: 60, bearing: 0 },
+				async () => {
+					const part = await page.evaluate(async () => {
+						const read = () => last.getContext("2d").getImageData(0, 0, last.width, last.height).data,
+							tall = read();
+						globe.setLite(true);
+						await window.shot(null);
+						const flat = read();
+						globe.setLite(false);
+						let n = 0;
+						for (let i = 0; i < tall.length; i += 4) if (Math.abs(tall[i] - flat[i]) > 12) n++;
+						return n / (tall.length / 4);
+					});
+					assert.ok(part > 0.05, `${(part * 100).toFixed(1)}% differs from the flat shell`);
+				},
+				{ clouds: true },
+			],
 			cloudsclose: [
 				{ lon: 152, lat: 38, zoom: 9.5, pitch: 50, bearing: 0 },
 				() => veiled("clouds up close", [0, 1], 12),
