@@ -120,5 +120,6 @@
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "Для цієї сторінки потрібен WebGPU. Скористайтеся свіжою версією Chrome, Edge, Safari або Firefox.",
 	"The map could not be opened: {0}": "Не вдалося відкрити карту: {0}",
 	"City": "Місто",
-	"Open the previous version (V2), which works without WebGPU": "Відкрити попередню версію (V2), яка працює без WebGPU"
+	"Open the previous version (V2), which works without WebGPU": "Відкрити попередню версію (V2), яка працює без WebGPU",
+	"Change language": "Змінити мову"
 }

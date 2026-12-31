@@ -120,5 +120,6 @@
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "Halaman ini memerlukan WebGPU. Gunakan versi terbaru Chrome, Edge, Safari, atau Firefox.",
 	"The map could not be opened: {0}": "Peta tidak dapat dibuka: {0}",
 	"City": "Kota",
-	"Open the previous version (V2), which works without WebGPU": "Buka versi sebelumnya (V2), yang berjalan tanpa WebGPU"
+	"Open the previous version (V2), which works without WebGPU": "Buka versi sebelumnya (V2), yang berjalan tanpa WebGPU",
+	"Change language": "Ganti bahasa"
 }

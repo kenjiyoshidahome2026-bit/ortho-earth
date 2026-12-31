@@ -120,5 +120,6 @@
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "Esta página precisa de WebGPU. Use uma versão recente do Chrome, Edge, Safari ou Firefox.",
 	"The map could not be opened: {0}": "Não foi possível abrir o mapa: {0}",
 	"City": "Cidade",
-	"Open the previous version (V2), which works without WebGPU": "Abrir a versão anterior (V2), que funciona sem WebGPU"
+	"Open the previous version (V2), which works without WebGPU": "Abrir a versão anterior (V2), que funciona sem WebGPU",
+	"Change language": "Mudar o idioma"
 }

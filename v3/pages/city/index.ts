@@ -1,5 +1,6 @@
 // 都市のデジタルツイン（V2 では街ごとに別の頁だった /yokohama・/kyoto など 8 つ）：1 つの頁で、街を選んで見る。
 // URL：?city=<街>（無ければ横浜）・?data=<台帳のフォルダ>・ほかは twin.ts
+import { buildBar } from "./bar.ts";
 import { loadWords, sayIn } from "../../kit/say.ts";
 import { wordsOf } from "../../kit/words.ts";
 import { make } from "../../part/index.ts";
@@ -40,7 +41,7 @@ try {
 		map = await CityMap.open(document.getElementById("globe")!, CITY.view, lang, kit);
 	Object.assign(window, { globe: map.globe, city: map });
 	document.getElementById("globe")!.ariaLabel = sayIn(lang)("Globe");
-	await mountTwin(map, CITY, words, lang, q.get("data") ?? `${DATA}${id}/`);
+	const twin = await mountTwin(map, CITY, words, lang, q.get("data") ?? `${DATA}${id}/`);
 	// 街を替える＝台帳も名所も丸ごと替わるので、開き直す
 	const pick = make(
 		"select",
@@ -53,7 +54,7 @@ try {
 		history.replaceState(null, "", location.pathname + location.search);
 		location.reload();
 	};
-	document.querySelector(".oe-panel-fold")!.before(pick);
+	buildBar(map.globe, lang, pick, twin);
 	Object.assign(window, { cityReady: true });
 } catch (e) {
 	await sayWhy(e as Error);

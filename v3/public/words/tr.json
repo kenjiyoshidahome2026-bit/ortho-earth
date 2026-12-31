@@ -120,5 +120,6 @@
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "Bu sayfa WebGPU gerektirir. Lütfen Chrome, Edge, Safari veya Firefox'un güncel bir sürümünü kullanın.",
 	"The map could not be opened: {0}": "Harita açılamadı: {0}",
 	"City": "Şehir",
-	"Open the previous version (V2), which works without WebGPU": "WebGPU olmadan çalışan önceki sürümü (V2) açın"
+	"Open the previous version (V2), which works without WebGPU": "WebGPU olmadan çalışan önceki sürümü (V2) açın",
+	"Change language": "Dili değiştir"
 }

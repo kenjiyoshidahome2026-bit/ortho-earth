@@ -120,5 +120,6 @@
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "Trang này cần WebGPU. Hãy dùng phiên bản mới của Chrome, Edge, Safari hoặc Firefox.",
 	"The map could not be opened: {0}": "Không mở được bản đồ: {0}",
 	"City": "Thành phố",
-	"Open the previous version (V2), which works without WebGPU": "Mở phiên bản trước (V2), chạy được mà không cần WebGPU"
+	"Open the previous version (V2), which works without WebGPU": "Mở phiên bản trước (V2), chạy được mà không cần WebGPU",
+	"Change language": "Đổi ngôn ngữ"
 }

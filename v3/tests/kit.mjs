@@ -379,6 +379,20 @@ await step("profile", async () => {
 	await page.waitForTimeout(150);
 	await shot(page, "kit-profile");
 	assert.ok(top > 1000);
+	// 経路を切り口に、地形を立体で切る
+	const act = (name) => page.locator(".acts button", { hasText: name });
+	assert.ok(await act("反対側を残す").isHidden());
+	await act("3D で切る").click();
+	await page.waitForFunction(() => globe.solids.size === 1, null, { timeout: 60000 });
+	await page.waitForFunction(() => globe.view.pitch === 66 && globe.gpu.cutPipes, null, { timeout: 60000 });
+	await page.waitForTimeout(1500);
+	await shot(page, "kit-profile-cut");
+	const seen = await page.evaluate(() => globe.view.bearing);
+	await act("反対側を残す").click();
+	await page.waitForFunction((b) => Math.abs(Math.abs(globe.view.bearing - b) - 180) < 3, seen, { timeout: 60000 });
+	await page.waitForFunction(() => globe.solids.size === 1);
+	await act("切り口を消す").click();
+	assert.deepEqual(await page.evaluate(() => [globe.cut, globe.solids.size]), [null, 0]);
 	for (const [name, file, check] of [
 		["グラフを保存", "profile.png", (d) => assert.equal(d.subarray(1, 4).toString(), "PNG")],
 		[

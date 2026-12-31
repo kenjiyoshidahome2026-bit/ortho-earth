@@ -120,5 +120,6 @@
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "이 페이지에는 WebGPU가 필요합니다. 최신 버전의 Chrome, Edge, Safari 또는 Firefox를 사용하세요.",
 	"The map could not be opened: {0}": "지도를 열 수 없습니다: {0}",
 	"City": "도시",
-	"Open the previous version (V2), which works without WebGPU": "WebGPU 없이 작동하는 이전 버전(V2) 열기"
+	"Open the previous version (V2), which works without WebGPU": "WebGPU 없이 작동하는 이전 버전(V2) 열기",
+	"Change language": "언어 변경"
 }

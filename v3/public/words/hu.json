@@ -120,5 +120,6 @@
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "Ehhez az oldalhoz WebGPU szükséges. Használja a Chrome, az Edge, a Safari vagy a Firefox friss változatát.",
 	"The map could not be opened: {0}": "A térkép nem nyitható meg: {0}",
 	"City": "Város",
-	"Open the previous version (V2), which works without WebGPU": "Az előző, WebGPU nélkül is működő változat (V2) megnyitása"
+	"Open the previous version (V2), which works without WebGPU": "Az előző, WebGPU nélkül is működő változat (V2) megnyitása",
+	"Change language": "Nyelv váltása"
 }

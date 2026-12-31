@@ -447,6 +447,33 @@ await step(
 		await button(/Clear the viewshed/).waitFor({ timeout: 30000 });
 		await button(/^Clip/).click();
 		assert.ok(await page.evaluate(() => !!globe.cut), "a square of the town is cut out");
+		// 検索：この街の台帳から探して、そこへ飛ぶ。言語を替えると、その言語で開き直す
+		await page.evaluate(() =>
+			localStorage.setItem("v3.recent", JSON.stringify([{ title: "Tycho", note: "Moon", lon: 1, lat: 1, zoom: 5, body: "moon" }])),
+		);
+		await page.locator(".yk-panel .find").click();
+		assert.equal(await page.locator("#hits [role=option]").count(), 0, "a crater of the Moon is not offered in a town");
+		await page.locator("#search input").fill("Test Hall");
+		await page.locator("#hits [role=option]", { hasText: "Test Hall" }).first().waitFor();
+		await page.screenshot({ path: new URL("shots/page-city-search.png", import.meta.url).pathname });
+		await page.locator("#hits [role=option]").first().click();
+		await page.waitForFunction(() => globe.view.zoom === 16.5 && Math.abs(globe.view.lat - 35.681) < 0.001);
+		assert.ok(await page.locator("#search").isHidden());
+		assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("v3.recent")).map((h) => h.title)), [
+			"Test Hall",
+			"Tycho",
+		]);
+		assert.equal(await page.locator(".lang option").count(), 26);
+		await page.locator(".lang select").selectOption("ja");
+		await page.waitForFunction(() => window.cityReady && document.documentElement.lang === "ja" && /横浜/.test(document.title));
+		await page.screenshot({ path: new URL("shots/page-city-ja.png", import.meta.url).pathname });
+		await page.setViewportSize({ width: 390, height: 700 });
+		await page.locator(".oe-panel-fold").click();
+		await page.locator(".yk-panel .find").click();
+		assert.ok(await page.locator("#search input").isVisible(), "the search opens on a folded panel");
+		await page.screenshot({ path: new URL("shots/page-city-phone.png", import.meta.url).pathname });
+		await page.locator(".lang select").selectOption("en");
+		await page.waitForFunction(() => window.cityReady && document.documentElement.lang === "en");
 	},
 	async (page) => {
 		const box = [139.7, 35.65, 139.82, 35.72],

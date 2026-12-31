@@ -120,5 +120,6 @@
 	"This page needs WebGPU. Please use a recent version of Chrome, Edge, Safari or Firefox.": "این صفحه به WebGPU نیاز دارد. از نسخهٔ تازهٔ Chrome، Edge، Safari یا Firefox استفاده کنید.",
 	"The map could not be opened: {0}": "نقشه باز نشد: {0}",
 	"City": "شهر",
-	"Open the previous version (V2), which works without WebGPU": "باز کردن نسخهٔ پیشین (V2) که بدون WebGPU کار می‌کند"
+	"Open the previous version (V2), which works without WebGPU": "باز کردن نسخهٔ پیشین (V2) که بدون WebGPU کار می‌کند",
+	"Change language": "تغییر زبان"
 }
