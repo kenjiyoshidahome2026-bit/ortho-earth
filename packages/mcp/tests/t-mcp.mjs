@@ -17,6 +17,8 @@ const FILES = {
 	"facts.json": JSON.stringify({ name: "Ortho Earth", release: { version: "9.9.9", date: "2026-11-11" } }),
 	"llms.txt": "# Ortho Earth\n\n## Apps\n\n- [World quiz](https://www.ortho-earth.com/quiz/): A geography quiz.\n- [World clock](https://www.ortho-earth.com/globe/clock): Local time everywhere.\n\n## Source\n\n- x\n",
 	"llms-full.txt": "# Ortho Earth\n\n# Full text\n\n## Coming from CesiumJS\n\nSource: https://www.ortho-earth.com/docs/from-cesium\n\nIntro.\n\n### 3D data and terrain\n\nUse `map.add3DTiles(url)` for 3D Tiles.\n\n```bash\n# not a heading\n```\n\n## Equal Earth\n\nSource: https://www.ortho-earth.com/docs/equal-earth\n\nThe projection in the shader.\n",
+	"start-v3.md": "# Build with Ortho Earth V3\n\nnpm install @ortho-earth/v3\n",
+	"ref/v3.ts": "export class Globe {\n\t/** 飛んで行く */\n\tflyTo(v: Partial<View>): Promise<void>;\n}\nexport function openPage(options: PageOptions): Promise<Globe>;\n",
 	"start.md": "# Build with Ortho Earth\n\nIntro.\n\n---\n\n## Route A — with Vite\n\nnpm install @ortho-earth/globe\n\n---\n\n## Route B — without a bundler\n\nnpm install @ortho-earth/japan\n\n---\n\n## Notes for AI coding agents\n\n- Check the console.\n",
 	"compat.json": JSON.stringify({
 		levels: { samePicture: "same picture", sameAnswers: "same answers", runsPartly: "partly", doesNotRun: "no" },
@@ -100,7 +102,9 @@ test("view_link：URL と view の文字列・範囲の外は断る", () => {
 	const v = viewLink({ lat: 35.681, lon: 139.767, zoom: 15, pitch: 60, bearing: -20, app: "japan" });
 	assert.equal(v.view, "#15.00/35.68100/139.76700/60t/-20r");
 	assert.equal(v.url, "https://www.ortho-earth.com/japan/#15.00/35.68100/139.76700/60t/-20r");
-	assert.equal(viewLink({ lat: 0, lon: 0 }).url, "https://www.ortho-earth.com/globe/#3.00/0.00000/0.00000");
+	const d = viewLink({ lat: 0, lon: 10 });
+	assert.equal(d.url, "https://www.ortho-earth.com/v3/#3.00/0.00000/10.00000");
+	assert.match(d.code, /openPage\(\{ target: "#map", view: \{ lon: 10, lat: 0, zoom: 3/);
 	assert.throws(() => viewLink({ lat: 91, lon: 0 }), /lat/);
 	assert.throws(() => viewLink({ lat: 0, lon: 0, app: "toString" }), /app/);
 });
@@ -128,6 +132,15 @@ test("JSON-RPC：initialize・通知・tools/list・誤り", async () => {
 	assert.equal((await handle({ id: 6, method: "ping" })).error.code, -32600);
 });
 
+test("既定は V3：get_started と lookup_api。V2 は名指しで", async () => {
+	const run = (name, a) => TOOLS.find(t => t.name === name).run(a, load);
+	assert.match(await run("get_started", {}), /@ortho-earth\/v3/);
+	assert.match(await run("get_started", { route: "vite" }), /@ortho-earth\/globe/);
+	assert.match(await run("lookup_api", { name: "openPage" }), /v3\.ts:5/);
+	assert.match(await run("lookup_api", { name: "GlobeOptions", version: "v2" }), /globe\.d\.ts/);
+	assert.match(await run("lookup_api", { name: "createGlobe" }), /in v3/);
+});
+
 const stdio = (lines) => new Promise((resolve, reject) => {
 	const p = spawn(process.execPath, [here("../bin/ortho-earth-mcp.js")], { env: { ...process.env, ORTHO_EARTH_BASE: dir } });
 	let out = "", err = "";
@@ -139,7 +152,7 @@ const stdio = (lines) => new Promise((resolve, reject) => {
 });
 
 test("stdio：bin を起こして全部の道具を 1 回ずつ（資料は手元の写し）", async () => {
-	const args = { get_facts: {}, search_docs: { query: "3D Tiles" }, get_started: { route: "html" }, check_compat: { query: "popup" }, lookup_api: { name: "createGlobe" }, view_link: { lat: 35, lon: 139 }, list_apps: {} };
+	const args = { get_facts: {}, search_docs: { query: "3D Tiles" }, get_started: { route: "html" }, check_compat: { query: "popup" }, lookup_api: { name: "createGlobe", version: "v2" }, view_link: { lat: 35, lon: 139 }, list_apps: {} };
 	const msgs = [
 		{ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } },
 		{ jsonrpc: "2.0", method: "notifications/initialized" },

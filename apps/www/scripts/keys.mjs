@@ -7,7 +7,7 @@ import { homeKeys } from "../home-html.js";
 export const APP = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const unesc = s => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 export function uiKeys() {
-	const html = ["index.html", "v2/index.html"].map(f => fs.readFileSync(path.join(APP, f), "utf8")).join(""), k = new Set(homeKeys(JSON.parse(fs.readFileSync(path.join(APP, "home.json"), "utf8"))));
+	const html = ["index.html", "v2/index.html", "get-started/index.html"].map(f => fs.readFileSync(path.join(APP, f), "utf8")).join(""), k = new Set(homeKeys(JSON.parse(fs.readFileSync(path.join(APP, "home.json"), "utf8"))));
 	for (const m of html.matchAll(/\bdata-t(?:-[a-z-]+)?="([^"]*)"/g)) k.add(unesc(m[1]));
 	const js = fs.readFileSync(path.join(APP, "main.ts"), "utf8");
 	for (const m of js.matchAll(/\bt\("([^"\\]+)"\)/g)) k.add(m[1]);

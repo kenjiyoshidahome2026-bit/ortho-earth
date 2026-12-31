@@ -30,7 +30,7 @@ test("片方だけの docs は hreflang を持たない", () => {
 });
 test("トップと /v2/ は自分を指す canonical を持ち、docs へのリンクに .html を付けない", () => {
 	const stories = readFileSync(new URL("../stories.json", import.meta.url), "utf8");
-	for (const [f, at] of [["index.html", "/"], ["v2/index.html", "/v2/"]]) {
+	for (const [f, at] of [["index.html", "/"], ["v2/index.html", "/v2/"], ["get-started/index.html", "/get-started/"]]) {
 		const html = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
 		assert.ok(html.includes(`<link rel="canonical" href="${ORIGIN}${at}" />`), f);
 		assert.doesNotMatch(html, /href="\/docs\/[^"]*\.html/);

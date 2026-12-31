@@ -65,7 +65,7 @@ curl -s ${ENDPOINT} -H 'Content-Type: application/json' -H 'Accept: application/
 
 ## Where the answers come from
 
-The files that ${SITE.replace("https://", "")} rebuilds on every deploy: /facts.json, /llms.txt, /llms-full.txt, /start.md, /compat.json and /ref/*.ts. Nothing else is read or stored.
+The files that ${SITE.replace("https://", "")} rebuilds on every deploy: /facts.json, /llms.txt, /llms-full.txt, /start.md, /start-v3.md, /compat.json and /ref/*.ts. Nothing else is read or stored.
 
 ## Links
 

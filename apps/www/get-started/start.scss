@@ -1,0 +1,32 @@
+/* Get started（/get-started/）。色と字は home.scss の物。読む頁なので、1 列で幅を絞る */
+.start {
+	.top { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 20px var(--side); font-size: 14px; }
+	.name { min-width: 0; }
+	.name img { width: min(42vw, 260px); height: auto; }
+	.lang { max-width: 9.5rem; padding: 6px 8px; font: inherit; color: var(--ink); background: var(--void); border: 1px solid var(--line); border-radius: 6px; }
+	main { max-width: calc(820px + 2 * var(--side)); padding-top: clamp(32px, 6vw, 72px); }
+	footer { max-width: calc(820px + 2 * var(--side)); }
+	main > section { margin-top: clamp(56px, 8vw, 88px); }
+	h1 { font: 500 clamp(30px, 5vw, 48px)/1.2 Orbitron, system-ui, sans-serif; letter-spacing: .03em; color: var(--ink-strong); }
+	h2 { margin-bottom: 14px; }
+	h2, h3, p { overflow-wrap: anywhere; }
+	.lead { margin-top: 18px; font-size: 18px; color: var(--ink-strong); }
+	.note { margin-top: 10px; font-size: 14px; color: var(--muted); }
+	.note a { color: var(--limb); }
+	.open { display: inline-block; margin-top: 18px; padding: 12px 30px; border-radius: 8px; background: var(--limb); color: var(--void); font-weight: 600; text-decoration: none; }
+	.open:hover { background: #7fb3f8; }
+	.steps { margin: 28px 0 0; padding: 0; list-style: none; counter-reset: step; }
+	.steps > li { position: relative; padding-inline-start: 44px; counter-increment: step; }
+	.steps > li + li { margin-top: 32px; }
+	.steps > li::before { content: counter(step); position: absolute; inset-inline-start: 0; top: 0; font: 500 18px/1.4 Orbitron, system-ui, sans-serif; color: var(--muted); }
+	.code { position: relative; margin-top: 10px; }
+	.file { display: block; margin-top: 14px; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; color: var(--muted); text-align: start; }
+	.file + .code { margin-top: 6px; }
+	pre { margin: 0; padding: 16px 18px 48px; overflow-x: auto; border-radius: 8px; background: var(--panel); font: 14px/1.6 ui-monospace, Menlo, Consolas, monospace; color: var(--ink); }
+	pre.prompt { white-space: pre-wrap; font-family: inherit; }
+	.copy { position: absolute; right: 8px; bottom: 8px; padding: 4px 12px; font: 13px/1.6 system-ui, sans-serif; color: var(--ink); background: var(--void); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+	.copy.done { border-color: var(--limb); color: var(--limb); }
+	.copy:focus-visible { outline: 2px solid var(--limb); outline-offset: 2px; }
+	.more { margin-top: 24px; }
+}
+@media (max-width: 600px) { .start .steps > li { padding-inline-start: 0; } .start .steps > li::before { position: static; display: block; } .start pre { font-size: 13px; } }
