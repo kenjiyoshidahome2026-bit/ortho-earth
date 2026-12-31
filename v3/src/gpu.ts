@@ -267,6 +267,7 @@ export class Gpu {
 	private modelPipes: Record<Samples, GPURenderPipeline> | null = null;
 	/** 透ける模型・模型の色替えと縁取り（dress.ts。初めて使う時に読む） */ private gowns: Gowns | null = null;
 	/** 装いの描き方を組んでいる */ sewing = false;
+	/** 模型の描き方を組んでいる */ molding = false;
 	sew!: () => void;
 	/** 切り抜く時の描き方（初めて切り抜く時に組む） */ private cutPipes: Record<Samples, Pipes & { model: GPURenderPipeline }> | null =
 		null;
@@ -679,6 +680,7 @@ export class Gpu {
 		let making: Promise<void> | null = null;
 		this.makeModels = () =>
 			(making ??= (async () => {
+				this.molding = true;
 				const make = modelPipe(MODEL),
 					[one, four, shade] = await Promise.all([
 						make(1),
@@ -691,7 +693,7 @@ export class Gpu {
 				this.castModel = shade;
 				device.queue.writeTexture({ texture: this.white }, new Uint8Array([255, 255, 255, 255]), {}, [1, 1]);
 				this.modelPipes = { 1: one, 4: four };
-			})());
+			})().finally(() => (this.molding = false)));
 		this.repeat = device.createSampler({
 			addressModeU: "repeat",
 			addressModeV: "repeat",

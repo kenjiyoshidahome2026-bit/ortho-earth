@@ -87,6 +87,22 @@ export function describe(
 	};
 }
 
+let table: Promise<NameTable | null> | null = null;
+/** 名前の表（初めて要る時に読む）。読めなければ null で、次に呼ばれた時に読み直す */
+export const loadNames = (): Promise<NameTable | null> =>
+	(table ??= fetch(NAMES)
+		.then(async (r) => {
+			if (!r.ok) throw new Error(`HTTP ${r.status}`);
+			const b = await r.arrayBuffer(),
+				h = new Uint8Array(b); // 置き場は gzip のまま返すことがある
+			return JSON.parse(
+				h[0] === 0x1f && h[1] === 0x8b
+					? await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).text()
+					: new TextDecoder().decode(b),
+			) as NameTable;
+		})
+		.catch(() => (table = null)));
+
 /** online＝名前の表を見てよい（手元の束だけで動かす時は見ない） */
 export function buildPick(box: HTMLElement, globe: Globe, words: Record<string, string>, lang: string, online: boolean): void {
 	const t = (s: string) => words[s] ?? s,
@@ -109,21 +125,7 @@ export function buildPick(box: HTMLElement, globe: Globe, words: Record<string, 
 			globe.unpick();
 		}
 	});
-	let table: Promise<NameTable | null> | null = null,
-		now: Building | null = null;
-	const load = () =>
-		(table ??= fetch(NAMES)
-			.then(async (r) => {
-				if (!r.ok) throw new Error(`HTTP ${r.status}`);
-				const b = await r.arrayBuffer(),
-					h = new Uint8Array(b); // 置き場は gzip のまま返すことがある
-				return JSON.parse(
-					h[0] === 0x1f && h[1] === 0x8b
-						? await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).text()
-						: new TextDecoder().decode(b),
-				) as NameTable;
-			})
-			.catch(() => (table = null)));
+	let now: Building | null = null;
 	const show = (b: Building, named?: Named | null, names?: NameTable | null): void => {
 		const d = describe(b, globe.buildingSources, t, lang, named, names);
 		title.textContent = d.title;
@@ -141,7 +143,7 @@ export function buildPick(box: HTMLElement, globe: Globe, words: Record<string, 
 		}
 		show(b); // 名前の表を待たずに先に出す
 		if (!online || b.props.name || (b.height ?? 0) < NAMED_FROM) return;
-		const names = await load(),
+		const names = await loadNames(),
 			named = names && findName(b.shape, names);
 		if (named && now === b) show(b, named, names);
 	});
