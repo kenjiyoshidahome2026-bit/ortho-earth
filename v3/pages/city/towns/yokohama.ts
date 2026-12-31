@@ -542,8 +542,6 @@ const LOD2_WARDS = ["14101", "14102", "14103", "14104", "14114"];
 const LOD2_PREFETCH = ["横浜西区", "横浜中区", "横浜市（橋梁）", "横浜神奈川区", "横浜鶴見区", "横浜瀬谷区"];
 /** 通信なしの保存で端末に詰める建物＝18 区＋橋梁（エンジンの登録簿の名前）。R2 の焼き（量子化済み・Mac 実測 248 ファイル約 73 MB）をエンジンの IDB/OPFS へ（map.prefetchBuildings） */
 const BLD_SETS = [...WARDS.filter((w) => LOD2_WARDS.includes(w.code)).map((w) => "横浜" + w.name), "横浜市（橋梁）"];
-/** 市の外の覆い（穴＝市の外周）の外枠 [w,s,e,n]。枠の縁が画面に入ったら覆いごと消す（縁を見せない・本人 2026-10-21） */
-const MASK_BOX: [number, number, number, number] = [138.6, 34.8, 140.6, 36.2];
 
 /** 鉄道の路線名（rail.json の「事業者 路線」）→ 英語（日本語以外で出す・本人 2026-10-26） */
 const RAIL_LINES_EN: Record<string, string> = {
@@ -605,7 +603,6 @@ export const CITY: CityConfig = {
 	addrPrefix: "横浜市",
 	bbox: CITY_BBOX,
 	view: CITY_VIEW,
-	maskBox: MASK_BOX,
 	wards: WARDS,
 	spots: SPOTS,
 	tour: TOUR,

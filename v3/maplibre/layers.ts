@@ -247,7 +247,7 @@ export class Layers {
 		for (const im of this.images.values()) im.render?.();
 		this.settle(zoom);
 		if (!this.list.length || this.globe.body !== "earth") return;
-		const { at, tear } = this.globe.projector(),
+		const { at, ring, tear } = this.globe.projector(),
 			v = this.globe.view,
 			reach = 360 / 2 ** Math.max(0, v.zoom - 3),
 			near = (b: Shape["box"]) => b[0] - reach < v.lon && b[2] + reach > v.lon && b[1] - reach < v.lat && b[3] + reach > v.lat;
@@ -302,7 +302,7 @@ export class Layers {
 								run: () => this.word(layer, q.feature, p, paint, layout, taken, turn),
 							});
 						}
-					} else this.path(layer, q, at, tear, w, h, paint, layout);
+					} else this.path(layer, q, at, ring, tear, w, h, paint, layout);
 				}
 				words.sort((a, b) => a.key - b.key);
 				for (const q of words) q.run();
@@ -535,6 +535,7 @@ export class Layers {
 		layer: Layer,
 		q: Shape,
 		at: (p: P3) => [number, number] | null,
+		ring: (l: P3[]) => [number, number][],
 		tear: number,
 		w: number,
 		h: number,
@@ -548,12 +549,13 @@ export class Layers {
 		for (const part of q.parts) {
 			if (part.point || (area && !part.ring)) continue;
 			let last: [number, number] | null = null;
-			for (const p3 of part.at) {
-				const p = at(p3);
+			// 球の面は、目の後ろと地球の裏へ回った所を切り取って閉じる（角を飛ばすだけだと、傾けた時に形が崩れて、内と外が入れ替わる）
+			const round = area && tear === Infinity;
+			for (const p of round ? ring(part.at) : part.at.map(at)) {
 				if (!p) {
 					if (!area) last = null;
 					continue;
-				} // 面は、裏側の角を飛ばして閉じる（縁に沿った近い形になる）
+				}
 				if (last && Math.abs(p[0] - last[0]) < tear) path.lineTo(p[0], p[1]);
 				else path.moveTo(p[0], p[1]);
 				last = p;

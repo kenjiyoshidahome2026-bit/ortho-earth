@@ -364,8 +364,6 @@ const HAZARDS: Hazard[] = HAZARDS_ALL.filter((h) => h.id === "flood" || h.id ===
 /** PLATEAU の建物は無い（旭川）＝先読み・通信なしの保存で詰める建物の組は空。建物は基図（地理院 optimal_bvmap の BldA）の押し出し＝基図のタイルと一緒に束に入る */
 const LOD2_PREFETCH: string[] = [];
 const BLD_SETS: string[] = [];
-/** 市の外の覆い（穴＝市の外周）の外枠 [w,s,e,n]。枠の縁が画面に入ったら覆いごと消す */
-const MASK_BOX: [number, number, number, number] = [141.6, 43.2, 143.3, 44.3];
 
 /** 鉄道の路線名（rail.json の「事業者 路線」）→ 英語（日本語以外で出す） */
 const RAIL_LINES_EN: Record<string, string> = {
@@ -394,7 +392,6 @@ export const CITY: CityConfig = {
 	addrPrefix: "旭川市",
 	bbox: CITY_BBOX,
 	view: CITY_VIEW,
-	maskBox: MASK_BOX,
 	wards: WARDS,
 	spots: SPOTS,
 	tour: TOUR,

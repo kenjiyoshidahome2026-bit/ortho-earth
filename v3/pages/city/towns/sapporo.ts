@@ -579,8 +579,6 @@ const LOD2_WARDS = ["01101", "01102", "01103", "01107"];
 const LOD2_PREFETCH = ["札幌中央区", "札幌北区"];
 /** 通信なしの保存で端末に詰める建物＝10 区（エンジンの登録簿の名前・札幌の橋梁は登録簿に無い） */
 const BLD_SETS = WARDS.filter((w) => LOD2_WARDS.includes(w.code)).map((w) => "札幌" + w.name);
-/** 市の外の覆い（穴＝市の外周）の外枠 [w,s,e,n]。枠の縁が画面に入ったら覆いごと消す */
-const MASK_BOX: [number, number, number, number] = [140.2, 42.3, 142.3, 43.7];
 
 /** 鉄道の路線名（rail.json の「事業者 路線」）→ 英語（日本語以外で出す） */
 const RAIL_LINES_EN: Record<string, string> = {
@@ -616,7 +614,6 @@ export const CITY: CityConfig = {
 	addrPrefix: "札幌市",
 	bbox: CITY_BBOX,
 	view: CITY_VIEW,
-	maskBox: MASK_BOX,
 	wards: WARDS,
 	spots: SPOTS,
 	tour: TOUR,

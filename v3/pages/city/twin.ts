@@ -1,6 +1,7 @@
 // 都市のデジタルツインの案内の盤と、5 つの面（暮らし・交通・観光・防災・解析）。V2 の packages/citytwin/src/twin.ts を、V3 の地図（map.ts）の上に写した物。
 // 街ごとの設定は towns/<街>.ts、計算は core.ts。境界・鉄道・バス停・公共施設・写真の台帳は ortho-data/japan/<街>/ を読む。
 // 状態は URL の ? に写す（?city=&tab=&hz=&ward=&spot=&tr=）。V2 に在って、ここに無い物：通信なしで使う束と、地名の検索窓。
+import { focusOn } from "../../data/focus.ts";
 import { save as saveFile } from "../../kit/shot.ts";
 import type { Words } from "../../kit/words.ts";
 import { make } from "../../part/index.ts";
@@ -31,7 +32,6 @@ import {
 	flagsOf,
 	floorsOfDepth,
 	inGeometry,
-	insideBox,
 	legendIndex,
 	nearestRows,
 	nearestSites,
@@ -117,7 +117,6 @@ export async function mountTwin(map: CityMap, city: CityConfig, words: Words, la
 		hazards: HAZARDS,
 		view: CITY_VIEW,
 		bbox: CITY_BBOX,
-		maskBox: MASK_BOX,
 		subway: SUBWAY,
 		transit: TRANSIT,
 		railLinesEn: RAIL_LINES_EN,
@@ -398,53 +397,12 @@ export async function mountTwin(map: CityMap, city: CityConfig, words: Words, la
 		fit?: [number, number, number, number];
 	};
 	let wardsReady: Promise<WardFC | null> | null = null;
-	const maskOn = () => insideBox(map.getBounds(), MASK_BOX);
 	const loadWards = () =>
 		(wardsReady ??= ledger<WardFC>("wards.json").then(async (fc) => {
 			if (!fc?.features?.length) return null;
-			// 市の外を薄く覆う（本人 2026-10-21）＝周りの大きな矩形に市の外周の環を穴として開ける
+			// 市の外を薄く覆う（本人 2026-10-21）＝画面の全部を塗り、市の形だけをくり抜く（Kenji 2026-12-31）
 			if (fc.city?.length) {
-				map.addSource("yk-mask", {
-					type: "geojson",
-					data: {
-						type: "FeatureCollection",
-						features: [
-							{
-								type: "Feature",
-								properties: {},
-								geometry: {
-									type: "Polygon",
-									coordinates: [
-										[
-											[MASK_BOX[0], MASK_BOX[1]],
-											[MASK_BOX[2], MASK_BOX[1]],
-											[MASK_BOX[2], MASK_BOX[3]],
-											[MASK_BOX[0], MASK_BOX[3]],
-											[MASK_BOX[0], MASK_BOX[1]],
-										],
-										...fc.city,
-									],
-								},
-							},
-						],
-					},
-				});
-				map.addLayer({
-					id: "yk-mask",
-					type: "fill",
-					source: "yk-mask",
-					layout: { visibility: maskOn() ? "visible" : "none" },
-					paint: { "fill-color": "#26323f", "fill-opacity": 0.16 },
-				});
-				// 外枠の縁が画面に入ったら覆いごと消す（枠を見せない・本人 2026-10-21）
-				let maskShown = maskOn();
-				map.on("move", () => {
-					const on = maskOn();
-					if (on !== maskShown) {
-						maskShown = on;
-						map.show("yk-mask", on);
-					}
-				});
+				focusOn(map.globe).spotlight({ type: "Polygon", coordinates: fc.city }, { color: "#26323f", opacity: 0.16 });
 			}
 			map.addSource("yk-wards", { type: "geojson", data: fc, attribution: KSJ_ATTR("administrative boundaries") });
 			map.addLayer({
