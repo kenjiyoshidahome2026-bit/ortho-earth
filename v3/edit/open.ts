@@ -1,5 +1,6 @@
 // 図形の編集（オプション）：V2 と同じ npm の部品 geoedit を、V3 の地図に載せる。ここは geoedit が地図に求める口（EditorMap）と、開いているファイルの受け渡しだけ。
 // 開いているファイルが在ればそれを、無ければ前の続きを編集する。終えると、結果を開いたファイルとして地図に貼る。
+import "./edit.css";
 import { initEditor, setLang } from "geoedit";
 import { sanitizeHTML } from "geopbf/sanitize";
 import { make } from "../kit/make.ts";

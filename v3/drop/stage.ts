@@ -1,4 +1,5 @@
 // シーン台本を上演する（初めて開いた時に読み込む）：時間の棒、字幕、紙の札、黒い幕。視点は reel（scenes.ts）が秒から決め、毎コマ地球儀に渡す。
+import "./play.css";
 import { make } from "../kit/make.ts";
 import { sayIn } from "../kit/say.ts";
 import type { View } from "../src/camera.ts";

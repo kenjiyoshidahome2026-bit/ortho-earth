@@ -1,4 +1,5 @@
 // 地物の一覧の表（geoedit に渡す）：見えている行だけを置くので、数万行でも軽い。見出しを押すと並べ替える。
+import "./edit.css";
 import type { ListTableFactory } from "geoedit";
 import { make } from "../kit/make.ts";
 

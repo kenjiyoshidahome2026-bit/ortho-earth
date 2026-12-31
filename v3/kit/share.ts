@@ -1,4 +1,5 @@
 // 今の視点の URL を QR コードで出す。スマホで読むと、同じ視点で開く。真ん中の印は、誤り訂正で直る大きさまで。
+import "./panel.css";
 import { buildHash } from "../src/globe.ts";
 import { make } from "./make.ts";
 import type { Globe } from "../src/globe.ts";

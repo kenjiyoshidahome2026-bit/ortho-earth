@@ -1,6 +1,7 @@
 // 速さを測る（?bench=1）：決まった場面を順に開き、決まった動きを秒数だけ続けて、コマの数と間を数える。
 // 実機（M1・Android など）で、変更の前と後を同じ道で比べるための物。使う人だけが読む（app/main.ts）。
 // 結果は画面の表と、コンソールの JSON（window.benched にも残す）。?bench=<秒> で 1 場面の秒数を変える（既定 6）。
+import "./bench.css";
 import type { Globe, View } from "../src/globe.ts";
 
 interface Scene {

@@ -1,4 +1,5 @@
 // 置いた写真と模型を、つまんで直す取っ手：真ん中＝動かす・輪の丸＝回す・輪の四角＝大きさ・写真の四隅＝形を合わせる・✓＝終わる。形と動きは V2（packages/globe の gadgets/model-gizmo.ts）と同じ。
+import "./zone.css";
 import { cornersIn, drawImageQuad } from "./quad.ts";
 import type { Corners, QuadImage } from "./quad.ts";
 import type { Globe, Solid } from "../src/globe.ts";

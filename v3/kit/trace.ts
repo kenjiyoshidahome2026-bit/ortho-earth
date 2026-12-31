@@ -1,4 +1,5 @@
 // 地図を押して線を引く：計測と断面図の、手と絵の共通の所。押す＝点・続けて 2 度押す＝終わり・Esc＝終わり、もう一度で消す、もう一度で閉じる。
+import "./panel.css";
 import type { Globe } from "../src/globe.ts";
 import type { LonLat, V3 } from "../src/math.ts";
 import { arc } from "./geodesic.ts";

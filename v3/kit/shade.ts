@@ -1,4 +1,5 @@
 // 日影：建物と地形の影を、地面から決まった高さの面で測って地図に貼る。日影図＝冬至の 8〜16 時（真太陽時）に影になる時間の段・その時刻の影。段と色と測る高さは v2 と同じ。
+import "./panel.css";
 import { make } from "./make.ts";
 import { metersPerPixel } from "../src/camera.ts";
 import type { Globe } from "../src/globe.ts";

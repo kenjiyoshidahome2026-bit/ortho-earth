@@ -1,5 +1,6 @@
 // シーン台本を動画（MP4）に書き出す。画面の収録ではなく、1 コマずつ描いて符号化する：見える物が届くのを待つので、遅い端末でも同じ絵になり、画面より大きくも焼ける。
 // 重ねる物（字幕・題の札・紙の札・出典・黒幕・溶け替え）の見た目と、音の入れ方は V2（apps/scene/export-video.ts）と同じ。
+import "./play.css";
 import type { Globe } from "../src/globe.ts";
 import { clamp } from "../src/math.ts";
 import { captionOf, reel, say } from "./scenes.ts";

@@ -1,4 +1,5 @@
 // 計器の盤（HUD・設定か H で出す）：方位の帯、今見ている所と目の高さ、直近 60 秒の描画の様子。出している間だけ測り、地図は起こさない。
+import "./status.css";
 import type { Globe } from "../src/globe.ts";
 import { byId } from "../src/bodies.ts";
 import { wholeZoom } from "../src/math.ts";

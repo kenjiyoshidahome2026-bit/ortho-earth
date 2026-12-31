@@ -45,7 +45,7 @@
 		"format:check": "prettier --check \"**/*.{ts,mjs,css}\"",
 		"typecheck": "tsc -p . && tsc -p cloud-server",
 		"demo": "node tests/make-demo.mjs",
-		"test": "npm run typecheck && node --test tests/*.test.mjs",
+		"test": "npm run typecheck && node --import ./tests/css.mjs --test tests/*.test.mjs",
 		"test:gpu": "node tests/make-demo.mjs && node tests/gpu.mjs",
 		"test:drop": "node tests/make-demo.mjs && node tests/drop.mjs",
 		"test:look": "node tests/make-demo.mjs && node tests/themes.mjs",
