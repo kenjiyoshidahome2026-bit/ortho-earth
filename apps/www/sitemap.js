@@ -17,6 +17,10 @@ export const docsUrls = (dir) => readdirSync(dir).filter(f => f.endsWith('.html'
 	return !canon || new URL(canon, self).href === self;
 }).map(f => `/docs/${f.replace(/\.html$/, '')}`);
 
+// V3 の頁（v3/*.html）＝/v3/hex など。noindex の頁は載せない
+export const v3Urls = (dir) => readdirSync(dir).filter(f => f.endsWith('.html') && f !== 'index.html').sort()
+	.filter(f => !/name="robots" content="noindex/.test(readFileSync(new URL(f, dir), 'utf8'))).map(f => `/v3/${f.replace(/\.html$/, '')}`);
+
 export const sitemapUrls = (demos, docs) => [...new Set([...EXTRA, ...demos.map(d => d.href.replace(/[?#].*$/, '')), ...docs])].map(p => ORIGIN + p);
 
 // lastmod＝その頁の元ファイルを最後に変えたコミットの日（git）。分からない時は書かない（嘘の日付を渡さない＝検索エンジンが lastmod を信じなくなる）
@@ -52,6 +56,7 @@ const SOURCES = {
 export const sourcesOf = (u) => {
 	const p = u.slice(ORIGIN.length);
 	if (SOURCES[p]) return SOURCES[p];
+	if (p.startsWith('/v3/') && p !== '/v3/') return [new URL(`../../v3/${p.slice(4)}.html`, import.meta.url)];
 	if (p.startsWith('/docs/')) return [new URL(`../docs/${p.slice(6)}.html`, import.meta.url)];
 	return null;
 };
@@ -64,5 +69,5 @@ export const sitemapXml = (urls, lastmod = () => null) => '<?xml version="1.0" e
 export const buildSitemap = () => {
 	unshallowOnPages();
 	const demos = JSON.parse(readFileSync(new URL('./demos.json', import.meta.url), 'utf8')).demos;
-	return sitemapXml(sitemapUrls(demos, docsUrls(new URL('../docs/', import.meta.url))), u => { const f = sourcesOf(u); return f && gitLastmod(f); });
+	return sitemapXml(sitemapUrls(demos, [...v3Urls(new URL('../../v3/', import.meta.url)), ...docsUrls(new URL('../docs/', import.meta.url))]), u => { const f = sourcesOf(u); return f && gitLastmod(f); });
 };
