@@ -2551,6 +2551,7 @@ export class Globe {
 					!this.stats.loading &&
 					!this.models?.busy &&
 					!this.gpu.sewing &&
+					!this.gpu.molding &&
 					(!this.overcast || (this.cloudsSettled && !this.gathering))) ||
 				performance.now() > end
 			)

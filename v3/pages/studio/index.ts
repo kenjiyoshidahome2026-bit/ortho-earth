@@ -175,6 +175,7 @@ function studio({ globe, t, lang }: Page): void {
 		inCell.hidden = open === null;
 		lead.textContent = open === null ? t("Zoom in until the cells are small enough, then click one to see its buildings in 3D.") : "";
 		lead.hidden = open !== null;
+		place();
 		globe.repaint();
 	}
 	function unmark(): void {
