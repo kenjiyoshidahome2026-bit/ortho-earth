@@ -122,6 +122,48 @@ await step("clock", "#3/20/20/t=2026-07-15T12:00Z", async (page) => {
 	});
 	assert.ok(await page.evaluate(() => globe.live), "the slider at 0 follows the real time");
 });
+// 升を選ぶ → 建物だけの 3D → 隣の升 → 地図
+await step("studio", "#14.9/35.681/139.767", async (page) => {
+	const text = () => page.locator("#panel").innerText(),
+		/** 145 m の棟の真ん中 */ TOWER = [139.76756, 35.680543],
+		opened = (n) => page.waitForFunction((n) => window.studioCell === n, n, { timeout: 30000 }),
+		press = async (at) => {
+			const [x, y] = await page.evaluate((p) => globe.project(p), at);
+			await page.mouse.click(x, y);
+		};
+	await page.waitForFunction(() => studio.grid.cellAt(500, 350) !== null); // 地面が届くまで
+	await press([139.767, 35.681]);
+	await opened(20797703);
+	assert.match(await text(), /Cell 1\/2003-1569[^]*LoD0: footprint only\s+1,237[^]*LoD2: with a roof shape\s+52/);
+	assert.ok(!/LoD1/.test(await text()), "a kind that is not here has no row");
+	assert.match(page.url(), /cell=20797703/);
+	const see = (more) => page.evaluate((m) => globe.jumpTo({ lon: 139.767, lat: 35.681, zoom: 16.5, pitch: 0, bearing: 0, ...m }), more);
+	await see();
+	const shot = () => colors(page, "studio", [TOWER]);
+	await press(TOWER);
+	await page.locator(".picked b").waitFor({ timeout: 10000 });
+	assert.match(await page.locator(".picked").innerText(), /^Building.*145 m/);
+	const [r, , b] = (await shot())[0];
+	assert.ok(b > r + 60, "the chosen building is blue");
+	await page.locator(".kinds input").first().uncheck();
+	assert.ok(await page.locator(".picked").isHidden());
+	const [x, , z] = (await shot())[0];
+	assert.ok(x > z, "without LoD0 the ground shows");
+	await page.locator(".kinds input").first().check();
+	assert.equal(await page.locator(".arrow:visible").count(), 4);
+	const to = await page.evaluate(async () => (await import("/pages/studio/grid.ts")).neighbours(20797703).filter((n) => n.edge)[0].npix);
+	await page.locator(".arrow").first().dispatchEvent("click");
+	await opened(to);
+	await page.getByRole("button", { name: "Map", exact: true }).click();
+	assert.equal(await page.evaluate(() => globe.cut), null);
+	assert.equal(await page.locator(".arrow:visible").count(), 0);
+	await page.waitForFunction(() => globe.view.pitch === 0 && globe.view.zoom < 14.8);
+	await page.waitForTimeout(500);
+	await press(TOWER);
+	await opened(20797703);
+	await page.getByRole("button", { name: "Back to the globe" }).click();
+	assert.ok(!/cell=/.test(page.url()));
+});
 // 公園の台帳・区域・写真・記事は外に在るので、小さい作り物で答える
 await step(
 	"parks",

@@ -1,0 +1,48 @@
+#panel.studio h2 {
+	margin: 2px 0 6px;
+	font-size: 14px;
+}
+.studio .kinds label {
+	cursor: pointer;
+}
+.studio .picked {
+	margin-top: 10px;
+	padding: 8px 10px;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--field);
+}
+.studio .picked b {
+	font-size: 14px;
+}
+.studio .picked p {
+	margin: 3px 0 0;
+}
+/* 隣の升への矢印 */
+.arrow {
+	position: fixed;
+	z-index: 1;
+	top: 0;
+	left: 0;
+	display: grid;
+	place-content: center;
+	width: 44px;
+	height: 44px;
+	padding: 0;
+	border: 1px solid var(--border);
+	border-radius: 50%;
+	background: var(--panel);
+	cursor: pointer;
+}
+.arrow[hidden] {
+	display: none;
+}
+.arrow:hover {
+	background: var(--solid);
+}
+.arrow i {
+	width: 18px;
+	height: 22px;
+	background: #fff;
+	clip-path: polygon(50% 0, 100% 100%, 50% 76%, 0 100%);
+}
