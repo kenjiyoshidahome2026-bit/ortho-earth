@@ -1,5 +1,5 @@
 // 書き出し：写した絵（clean/）・読み上げ（voice/）・音楽・字を合わせて、言語ごとの 1 本にする。
-// 使い方：node video/build.mjs <作品> <言語,言語…> [--chrome <パス>] [--draft]（draft＝小さく速く）
+// 使い方：node video/build.mjs <作品> <言語,言語…> [--chrome <パス>] [--draft] [--hush]（draft＝小さく速く。hush＝息を吸う音を小さくして、<作品>-<言語>-hush に書き出す）
 // できる物（video/out/<作品>/）：<作品>-clean.mp4（字も音も無い）・<作品>-<言語>.mp4（字幕を焼いた物）・<作品>-<言語>.srt .vtt・<作品>-<言語>.m4a（音だけ＝YouTube の言語別の音声）
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -11,7 +11,7 @@ import { plan, srt, tempo, vtt } from "./lib/plan.mjs";
 const here = fileURLToPath(new URL(".", import.meta.url));
 const { values: o, positionals } = parseArgs({
 	allowPositionals: true,
-	options: { chrome: { type: "string" }, draft: { type: "boolean", default: false }, python: { type: "string", default: "python3" } },
+	options: { chrome: { type: "string" }, draft: { type: "boolean", default: false }, hush: { type: "boolean", default: false }, python: { type: "string", default: "python3" } },
 });
 const [film, langs = "ja"] = positionals,
 	script = (await import(`./${film}/shots.mjs`)).default,
@@ -52,7 +52,7 @@ for (const lang of langs.split(",")) {
 		p = plan(script, words);
 	if (p.missing.length) throw new Error(`${told}/words/${lang}.json has no ${p.missing.join(", ")}`);
 	mkdirSync(`${out}/text/${lang}`, { recursive: true });
-	const name = `${out}/${film}-${lang}`;
+	const name = `${out}/${film}-${lang}${o.hush ? "-hush" : ""}`;
 
 	// 絵をつなぐ。言語で違う場面（page）が在れば、つないだ物も言語ごと
 	const byLang = script.shots.some((s) => s.mode === "page"),
@@ -100,8 +100,10 @@ for (const lang of langs.split(",")) {
 	const voices = p.lines
 		.filter((l) => l.say)
 		.map((l) => {
-			const file = `${here}out/${told}/voice/${lang}/${l.id}.wav`,
-				secs = secsOf(file),
+			const said = `${here}out/${told}/voice/${lang}/${l.id}.wav`,
+				file = o.hush ? said.replace(/\.wav$/, ".hush.wav") : said;
+			if (o.hush) run(o.python, [`${here}hush.py`, said, file]);
+			const secs = secsOf(file),
 				k = tempo(secs, l.until - l.at + 0.3);
 			if (!k)
 				throw new Error(
