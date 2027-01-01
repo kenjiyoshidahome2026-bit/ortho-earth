@@ -21,8 +21,8 @@ export default {
 			now: NOON,
 			lines: [
 				{ id: "drag", at: 0.4, until: 7.6 },
-				{ id: "tilt", at: 8, until: 15.4 },
-				{ id: "north", at: 16, until: 20.8 },
+				{ id: "tilt", at: 8, until: 15.5 },
+				{ id: "north", at: 15.6, until: 20.8 },
 			],
 			steps: [
 				{
@@ -63,7 +63,7 @@ export default {
 			start: "#9/35.66/139.5",
 			now: NOON,
 			lines: [
-				{ id: "slash", at: 0.3, until: 5 },
+				{ id: "slash", at: 0.6, until: 5 },
 				{ id: "pick", at: 5.3, until: 11.7 },
 			],
 			steps: [
@@ -85,9 +85,9 @@ export default {
 			start: "#14.6/35.676/139.765/50t/20r",
 			now: NOON,
 			lines: [
-				{ id: "open", at: 0.3, until: 6.4 },
-				{ id: "all", at: 6.7, until: 12, side: "top" },
-				{ id: "shut", at: 12.3, until: 14.9 },
+				{ id: "open", at: 0.3, until: 6.2 },
+				{ id: "all", at: 6.4, until: 12.3, side: "top" },
+				{ id: "shut", at: 12.5, until: 14.9 },
 			],
 			steps: [
 				{ at: 1, key: "Escape", cap: "Esc" },
