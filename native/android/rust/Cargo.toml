@@ -1,0 +1,19 @@
+[package]
+name = "ortho-android"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Kotlin から芯（ortho-core）を呼ぶ橋"
+
+[lib]
+name = "ortho"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = { version = "0.15", default-features = false }
+jni = "0.21"
+log = "0.4"
+ndk = "0.9"
+ortho-core = { path = "../../core" }
+pollster = "0.4"
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "vulkan"] }

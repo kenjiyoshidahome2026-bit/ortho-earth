@@ -1,0 +1,20 @@
+package org.orthoearth.globe
+
+import android.view.Surface
+
+/** Rust の芯（android/rust）への口。どれも GlobeView の描く糸から呼ぶ */
+internal object Native {
+	init {
+		System.loadLibrary("ortho")
+	}
+	@JvmStatic external fun create(
+		surface: Surface, sources: String, lon: Double, lat: Double, zoom: Double, pitch: Double, bearing: Double, dpr: Double, samples: Int, budget: Long,
+	): Long
+	@JvmStatic external fun destroy(at: Long)
+	@JvmStatic external fun surface(at: Long, surface: Surface?)
+	@JvmStatic external fun frame(at: Long): Boolean
+	@JvmStatic external fun gesture(at: Long, x0: Double, y0: Double, x1: Double, y1: Double, scale: Double, turn: Double, tilt: Double)
+	@JvmStatic external fun held(at: Long, held: Boolean)
+	@JvmStatic external fun look(at: Long, lon: Double, lat: Double, zoom: Double, pitch: Double, bearing: Double)
+	@JvmStatic external fun stats(at: Long): String
+}

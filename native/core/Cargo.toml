@@ -12,7 +12,8 @@ mlt-core = { version = "=0.30.1", default-features = false, features = ["decodin
 geo-types = "0.7"
 serde_json = "1"
 tiny-skia = "0.12"
-ureq = { version = "3", default-features = false, features = ["rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "vulkan", "metal"] }
 log = "0.4"
 

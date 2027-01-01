@@ -1,0 +1,39 @@
+# native：Ortho Earth V3 のネイティブの芯（試作）
+
+Android と iPhone で共に使う描画の芯を、Rust と wgpu で作る所。タイルとシェーダーは Web 版（`v3/`）と同じ物を使う。
+
+| 場所 | 中身 |
+| --- | --- |
+| `core/` | 芯。束を読む → 地面の 1 枚を作る → 見えるタイルを選ぶ → 描く |
+| `core/shaders/` | Web 版から書き出したシェーダーと色（手で直さない） |
+| `android/rust/` | Kotlin から芯を呼ぶ橋 |
+| `android/globe/` | 他のアプリに組み込む部品（`GlobeView`） |
+| `android/app/` | 部品を試すアプリ |
+| `tools/export-shaders.mjs` | `v3/src` のシェーダーと色を書き出す。`--check` で古くなっていないかを見る |
+
+## 手元で
+
+```sh
+node native/tools/export-shaders.mjs        # v3/src のシェーダーか色を変えた時
+cd native
+cargo test
+cargo run --example shoot -- ../v3/public/demo shot.png 14/35.681/139.767/50/20 1200x900   # 見本の束は v3 で node tests/make-demo.mjs
+```
+
+## Android
+
+要る物：JDK 21・Android SDK（platform 36・build-tools 36.0.0・NDK 28.2.13676358）・Rust の `aarch64-linux-android`・`cargo-ndk`。
+
+```sh
+cd native/android
+export JAVA_HOME=… ANDROID_HOME=…
+./gradlew :app:assembleRelease -Ptrial      # 試しの鍵で署名する（Rust も一緒に組む）
+adb install -r app/build/outputs/apk/release/app-release.apk
+adb shell am start -n org.orthoearth.trial/org.orthoearth.app.MainActivity --es view 14/35.681/139.767/50/20
+adb shell am start -S -n org.orthoearth.trial/org.orthoearth.app.MainActivity --ez bench true
+adb logcat -s ortho ortho-bench
+```
+
+## まだ無い物
+
+地名・建物・衛星の絵・太陽と影・雲・トンネルの地中の線・タイルの溶ける切り替え・端末への保存。

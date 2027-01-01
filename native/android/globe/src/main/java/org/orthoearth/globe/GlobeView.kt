@@ -1,0 +1,164 @@
+package org.orthoearth.globe
+
+import android.content.Context
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
+import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import java.util.concurrent.CountDownLatch
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
+
+/** 視点。zoom は Web 版と同じ目盛り */
+data class View(val lon: Double, val lat: Double, val zoom: Double, val pitch: Double = 0.0, val bearing: Double = 0.0)
+
+/** 束の在りか（フォルダか URL） */
+data class Sources(val map: String, val patch: String? = null, val dem: String? = null, val world: String? = null, val coast: String? = null)
+
+/**
+ * 地球儀の画面。描くのは専用の糸＝アプリの画面の糸を待たせない。
+ * 1 本指＝動かす・2 本指＝拡大と回転・2 本指を揃えて上下＝傾ける。
+ */
+class GlobeView(context: Context, private val sources: Sources, private val start: View, private val samples: Int = 4, private val budget: Long = 300L shl 20) :
+	SurfaceView(context), SurfaceHolder.Callback, Choreographer.FrameCallback {
+	private val thread = HandlerThread("globe").apply { start() }
+	private val hand = Handler(thread.looper)
+	private val dpr = resources.displayMetrics.density.toDouble()
+
+	// ここから描く糸だけが触る
+	private var core = 0L
+	private var showing = false
+	private var closed = false
+	/** コマごとに呼ぶ（描く糸から）：時刻（ns）と、描いたか */
+	var onFrame: ((Long, Boolean) -> Unit)? = null
+	/** 開けなかった・止まった（描く糸から） */
+	var onError: ((Throwable) -> Unit)? = null
+
+	init {
+		holder.addCallback(this)
+	}
+
+	private fun run(what: () -> Unit) {
+		hand.post { safely(what) }
+	}
+	private fun safely(what: () -> Unit) {
+		if (closed) return
+		try {
+			what()
+		} catch (e: RuntimeException) {
+			Log.e("ortho", "the globe stopped", e)
+			showing = false
+			onError?.invoke(e)
+		}
+	}
+	fun look(v: View) = run { if (core != 0L) Native.look(core, v.lon, v.lat, v.zoom, v.pitch, v.bearing) }
+	/** 測った値を、描く糸から渡す */
+	fun stats(to: (String) -> Unit) = run { if (core != 0L) to(Native.stats(core)) }
+	/** 片付ける。この後は使えない */
+	fun close() {
+		hand.post {
+			closed = true
+			showing = false
+			if (core != 0L) Native.destroy(core)
+			core = 0L
+			thread.quitSafely()
+		}
+	}
+
+	override fun surfaceCreated(holder: SurfaceHolder) {}
+	override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = run {
+		if (!holder.surface.isValid) return@run
+		if (core == 0L) {
+			val s = listOf("map" to sources.map, "patch" to sources.patch, "dem" to sources.dem, "world" to sources.world, "coast" to sources.coast)
+				.filter { it.second != null }.joinToString("\n") { "${it.first}=${it.second}" }
+			core = Native.create(holder.surface, s, start.lon, start.lat, start.zoom, start.pitch, start.bearing, dpr, samples, budget)
+		} else Native.surface(core, holder.surface)
+		if (!showing) {
+			showing = true
+			Choreographer.getInstance().postFrameCallback(this)
+		}
+	}
+	/** 戻ると面が消える＝描く糸が手を離すまで待つ */
+	override fun surfaceDestroyed(holder: SurfaceHolder) {
+		val done = CountDownLatch(1)
+		val posted = hand.post {
+			safely {
+				showing = false
+				if (core != 0L) Native.surface(core, null)
+			}
+			done.countDown()
+		}
+		if (posted) done.await()
+	}
+	override fun doFrame(now: Long) = safely {
+		if (!showing) return@safely
+		Choreographer.getInstance().postFrameCallback(this)
+		val drew = Native.frame(core)
+		onFrame?.invoke(now, drew)
+	}
+
+	// ───────── 指（画面の糸） ─────────
+	private var fingers = 0
+	private var x = 0.0
+	private var y = 0.0
+	private var gap = 0.0
+	private var angle = 0.0
+	private var tilting: Boolean? = null
+	private var travel = 0.0
+
+	private fun measure(e: MotionEvent, skip: Int = -1): DoubleArray {
+		val at = (0 until e.pointerCount).filter { it != skip }.take(2)
+		val (a, b) = at.first() to at.last()
+		val dx = (e.getX(b) - e.getX(a)).toDouble()
+		val dy = (e.getY(b) - e.getY(a)).toDouble()
+		return doubleArrayOf((e.getX(a) + e.getX(b)) / 2.0, (e.getY(a) + e.getY(b)) / 2.0, hypot(dx, dy), Math.toDegrees(atan2(dy, dx)))
+	}
+	private fun begin(e: MotionEvent, skip: Int = -1) {
+		val m = measure(e, skip)
+		x = m[0]; y = m[1]; gap = m[2]; angle = m[3]
+		fingers = minOf(2, e.pointerCount - if (skip >= 0) 1 else 0)
+		tilting = null
+		travel = 0.0
+	}
+	override fun onTouchEvent(e: MotionEvent): Boolean {
+		when (e.actionMasked) {
+			MotionEvent.ACTION_DOWN -> {
+				begin(e)
+				hold(true)
+			}
+			MotionEvent.ACTION_POINTER_DOWN -> begin(e)
+			MotionEvent.ACTION_POINTER_UP -> begin(e, e.actionIndex)
+			MotionEvent.ACTION_MOVE -> move(e)
+			MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+				hold(false)
+				if (e.actionMasked == MotionEvent.ACTION_UP) performClick()
+			}
+		}
+		return true
+	}
+	override fun performClick(): Boolean = super.performClick()
+	private fun hold(on: Boolean) = run { if (core != 0L) Native.held(core, on) }
+	private fun move(e: MotionEvent) {
+		val m = measure(e)
+		val (x0, y0) = x to y
+		val (x1, y1) = m[0] to m[1]
+		val two = fingers == 2 && gap > 0 && m[2] > 0
+		if (two && tilting == null) {
+			// 2 本指の動き始め：間も角も変わらずに上下へ揃って動けば、傾ける
+			travel = abs(y1 - y0)
+			val spread = abs(m[2] - gap)
+			if (travel < 8 * dpr && spread < 8 * dpr) return
+			tilting = travel > spread * 2 && abs(y1 - y0) > abs(x1 - x0) * 2
+		}
+		val tilt = if (two && tilting == true) (y0 - y1) / dpr * 0.25 else 0.0
+		val scale = if (two && tilting == false) m[2] / gap else 1.0
+		var turn = if (two && tilting == false) m[3] - angle else 0.0
+		if (turn > 180) turn -= 360.0 else if (turn < -180) turn += 360.0
+		x = x1; y = y1; gap = m[2]; angle = m[3]
+		run { if (core != 0L) Native.gesture(core, x0, y0, x1, y1, scale, turn, tilt) }
+	}
+}

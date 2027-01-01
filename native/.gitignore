@@ -1,2 +1,6 @@
 target/
 shots/
+.gradle/
+build/
+local.properties
+jniLibs/

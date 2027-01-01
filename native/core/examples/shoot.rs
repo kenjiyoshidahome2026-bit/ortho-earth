@@ -35,7 +35,7 @@ fn main() {
         let d = format!("{root}/{name}");
         (d.starts_with("http") || std::path::Path::new(&d).exists()).then_some(d)
     };
-    let sources = Sources { map: here("map").expect("a map bundle"), dem: here("dem"), world: here("world"), coast: here("coast") };
+    let sources = Sources { map: here("map").expect("a map bundle"), patch: None, dem: here("dem"), world: here("world"), coast: here("coast") };
     let start = View { zoom: v[0], lat: v[1], lon: v[2], pitch: v[3], bearing: v[4] };
     let o = Options { dpr, workers: 4, budget: 512 << 20 };
     let mut globe = Globe::new(gpu::Gpu::new(device.clone(), queue.clone(), format, 4), &sources, start, o, Arc::new(|| {})).expect("the bundles");

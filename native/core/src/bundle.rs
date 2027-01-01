@@ -27,6 +27,9 @@ struct Source {
 impl Source {
     fn new(at: &str) -> Source {
         let place = if at.starts_with("http://") || at.starts_with("https://") {
+            // 暗号は ring＝C の大きな部品（aws-lc）を持ち込まない。2 つ目からの束では、もう決まっている
+            #[allow(deprecated)]
+            let _ = rustls::crypto::ring::default_provider().install_default();
             let config = ureq::Agent::config_builder()
                 .timeout_global(Some(Duration::from_secs(30)))
                 .max_idle_connections_per_host(16)

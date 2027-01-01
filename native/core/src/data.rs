@@ -179,6 +179,8 @@ pub struct DemTile {
 #[derive(Clone, Default)]
 pub struct Sources {
     pub map: String,
+    /// 地図の直し：同じタイルが在れば、その層を差し替える
+    pub patch: Option<String>,
     pub dem: Option<String>,
     /// 引いた時の国境・川・湖
     pub world: Option<String>,
@@ -187,6 +189,7 @@ pub struct Sources {
 }
 pub struct Data {
     map: Vectors,
+    patch: Option<Vectors>,
     dem: Option<Bundle>,
     dems: Lru<DemTile>,
     world: Option<Vectors>,
@@ -200,6 +203,7 @@ impl Data {
         let mut problems = vec![];
         let mut note = |e: String| problems.push(e);
         let map = Vectors::open(&s.map, 40)?;
+        let patch = s.patch.as_ref().and_then(|u| Vectors::open(u, 24).map_err(&mut note).ok());
         let dem = s.dem.as_ref().and_then(|u| Bundle::open(u, "raster-dem").map_err(&mut note).ok());
         let world = s.world.as_ref().and_then(|u| Vectors::open(u, 24).map_err(&mut note).ok());
         let coast = s.coast.as_ref().and_then(|u| Vectors::open(u, 40).map_err(&mut note).ok());
@@ -210,7 +214,7 @@ impl Data {
                 attribution.push(a);
             }
         }
-        Ok(Data { map, dem, dems: Lru::new(48), world, coast, attribution, problems })
+        Ok(Data { map, patch, dem, dems: Lru::new(48), world, coast, attribution, problems })
     }
     /// 地図の層。道は一番細かいタイルだけから、面は持っているタイルが見つかるまで粗い段へさかのぼる
     pub fn layers(&self, id: Id) -> Res<Layers> {
@@ -220,6 +224,14 @@ impl Data {
             let Some(t) = self.map.tile(id.up(id.order - k))? else { continue };
             for (name, data) in t.iter() {
                 if !out.contains_key(name) && (first || name != "roads") {
+                    out.insert(name.clone(), Found { order: k, data: data.clone() });
+                }
+            }
+            if first
+                && let Some(p) = self.patch.as_ref().filter(|p| p.bundle.orders.contains(&k))
+                && let Some(t) = p.tile(id.up(id.order - k))?
+            {
+                for (name, data) in t.iter() {
                     out.insert(name.clone(), Found { order: k, data: data.clone() });
                 }
             }
