@@ -1,0 +1,384 @@
+//! GPU に描く：地面 → 道 → 空（v3/src/gpu.ts から要る所だけ）。シェーダーは Web 版の物をそのまま使う。
+use crate::camera::{Eye, meters_per_pixel};
+use crate::ground::{Ground, TEX, Vertex, grid_indices};
+use crate::lines::Segment;
+use crate::math::*;
+use crate::style::style;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use wgpu::util::DeviceExt;
+use wgpu::*;
+
+const KIND: u64 = 256;
+/// 地面の 1 枚の、GPU に載せた物
+pub struct Mesh {
+    vertices: Buffer,
+    lines: Option<Buffer>,
+    ranges: Vec<[u32; 2]>,
+    group: BindGroup,
+    pub bytes: u64,
+}
+/// 描く 1 枚
+pub struct Item<'a> {
+    pub mesh: &'a Mesh,
+    pub center: V3,
+    /// 1〜255。大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先）を描かない
+    pub rank: u32,
+    /// 画面に出る zoom の幅（道の種類を選ぶ）
+    pub zooms: (f64, f64),
+}
+struct Targets {
+    size: (u32, u32),
+    color: Option<TextureView>,
+    depth: TextureView,
+}
+/// GPU の仕事の時間を測る
+struct Clock {
+    set: QuerySet,
+    resolve: Buffer,
+    read: Buffer,
+    busy: Arc<Mutex<bool>>,
+    ns: Arc<AtomicU64>,
+    period: f32,
+}
+pub struct Gpu {
+    pub device: Device,
+    pub queue: Queue,
+    samples: u32,
+    depth_format: TextureFormat,
+    frame: Buffer,
+    frame_group: BindGroup,
+    kinds: BindGroup,
+    offsets: Buffer,
+    grid: Buffer,
+    grid_count: u32,
+    sampler: Sampler,
+    pic_layout: BindGroupLayout,
+    blank: TextureView,
+    ground: RenderPipeline,
+    road: RenderPipeline,
+    sky: RenderPipeline,
+    targets: Option<Targets>,
+    clock: Option<Clock>,
+}
+/// この芯が使いたい機能のうち、端末に在る物
+pub fn features(a: &Adapter) -> Features {
+    a.features() & (Features::DEPTH32FLOAT_STENCIL8 | Features::TIMESTAMP_QUERY)
+}
+impl Gpu {
+    /// format＝描く先の形（sRGB への変換が付かない物）・samples＝縁をなめらかにする標本の数（1 か 4）
+    pub fn new(device: Device, queue: Queue, format: TextureFormat, samples: u32) -> Gpu {
+        let depth_format = if device.features().contains(Features::DEPTH32FLOAT_STENCIL8) {
+            TextureFormat::Depth32FloatStencil8
+        } else {
+            TextureFormat::Depth24PlusStencil8
+        };
+        let uniform = |dynamic: bool, size: u64| BindingType::Buffer {
+            ty: BufferBindingType::Uniform,
+            has_dynamic_offset: dynamic,
+            min_binding_size: BufferSize::new(size),
+        };
+        let picture = BindingType::Texture { sample_type: TextureSampleType::Float { filterable: true }, view_dimension: TextureViewDimension::D2, multisampled: false };
+        let smooth = BindingType::Sampler(SamplerBindingType::Filtering);
+        let layout = |entries: &[(ShaderStages, BindingType)]| {
+            let entries: Vec<_> = (0..).zip(entries).map(|(binding, &(visibility, ty))| BindGroupLayoutEntry { binding, visibility, ty, count: None }).collect();
+            device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: None, entries: &entries })
+        };
+        let (fs, both) = (ShaderStages::FRAGMENT, ShaderStages::VERTEX_FRAGMENT);
+        let frame_layout = layout(&[(both, uniform(false, 592)), (fs, smooth), (fs, picture), (fs, picture)]);
+        let pic_layout = layout(&[(fs, picture), (fs, smooth), (fs, picture), (fs, picture), (fs, picture)]);
+        let kind_layout = layout(&[(both, uniform(true, 32))]);
+
+        let attr = |shader_location, offset, format| VertexAttribute { shader_location, offset, format };
+        use VertexFormat::{Float32, Float32x3, Float32x4, Unorm16x2};
+        let corner = [attr(0, 0, Float32x3), attr(1, 12, Unorm16x2), attr(3, 16, Float32)];
+        let place = [attr(2, 0, Float32x4)];
+        let segment = [attr(0, 0, Float32x3), attr(1, 12, Float32x3), attr(2, 24, Float32x4)];
+        let shift = [attr(3, 0, Float32x4), attr(4, 16, Float32x3)];
+        let buffer = |array_stride, step_mode, attributes| Some(VertexBufferLayout { array_stride, step_mode, attributes });
+        let pipe = |code: &str, layouts: &[Option<&BindGroupLayout>], buffers: &[Option<VertexBufferLayout>], solid: bool, line: bool| {
+            let module = device.create_shader_module(ShaderModuleDescriptor { label: None, source: ShaderSource::Wgsl(code.into()) });
+            let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: layouts, immediate_size: 0 });
+            let face = match (solid, line) {
+                // 何かに隠れた画素にも印を付ける＝そこへ下敷きが出ない
+                (true, _) => StencilFaceState { compare: CompareFunction::GreaterEqual, pass_op: StencilOperation::Replace, depth_fail_op: StencilOperation::Replace, fail_op: StencilOperation::Keep },
+                (_, true) => StencilFaceState { compare: CompareFunction::Equal, ..StencilFaceState::IGNORE },
+                _ => StencilFaceState::IGNORE,
+            };
+            let over = BlendComponent { src_factor: BlendFactor::SrcAlpha, dst_factor: BlendFactor::OneMinusSrcAlpha, operation: BlendOperation::Add };
+            device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: None,
+                layout: Some(&layout),
+                vertex: VertexState { module: &module, entry_point: None, compilation_options: Default::default(), buffers },
+                primitive: PrimitiveState {
+                    topology: if line { PrimitiveTopology::TriangleStrip } else { PrimitiveTopology::TriangleList },
+                    cull_mode: solid.then_some(Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(DepthStencilState {
+                    format: depth_format,
+                    depth_write_enabled: Some(solid),
+                    depth_compare: Some(if solid { CompareFunction::Greater } else { CompareFunction::GreaterEqual }),
+                    stencil: StencilState { front: face, back: face, read_mask: 255, write_mask: 255 },
+                    bias: Default::default(),
+                }),
+                multisample: MultisampleState { count: samples, ..Default::default() },
+                fragment: Some(FragmentState {
+                    module: &module,
+                    entry_point: None,
+                    compilation_options: Default::default(),
+                    targets: &[Some(ColorTargetState {
+                        format,
+                        blend: line.then_some(BlendState { color: over, alpha: BlendComponent { src_factor: BlendFactor::One, ..over } }),
+                        write_mask: ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        use VertexStepMode::{Instance, Vertex as Each};
+        let ground = pipe(
+            include_str!("../shaders/ground.wgsl"),
+            &[Some(&frame_layout), Some(&pic_layout)],
+            &[buffer(size_of::<Vertex>() as u64, Each, &corner), buffer(32, Instance, &place)],
+            true,
+            false,
+        );
+        // 2 つ目の歩幅 0＝1 枚のタイルの線分は、どれも同じ差を読む
+        let road = pipe(
+            include_str!("../shaders/road.wgsl"),
+            &[Some(&frame_layout), Some(&kind_layout)],
+            &[buffer(size_of::<Segment>() as u64, Instance, &segment), buffer(0, Instance, &shift)],
+            false,
+            true,
+        );
+        let sky = pipe(include_str!("../shaders/sky.wgsl"), &[Some(&frame_layout)], &[], false, false);
+
+        let blank = device.create_texture_with_data(&queue, &flat(1, 1, TextureFormat::Rgba8Unorm), Default::default(), &[0; 4]).create_view(&Default::default());
+        let linear = device.create_sampler(&SamplerDescriptor {
+            address_mode_u: AddressMode::Repeat,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
+        let frame = device.create_buffer(&BufferDescriptor { label: None, size: 592, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let view = BindingResource::TextureView;
+        let frame_group = bind(&device, &frame_layout, &[frame.as_entire_binding(), BindingResource::Sampler(&linear), view(&blank), view(&blank)]);
+        let kinds: Vec<u8> = (0..style().roads.len() as u32 * 2)
+            .flat_map(|i| {
+                let mut b = [0u8; KIND as usize];
+                b[..8].copy_from_slice(bytemuck::cast_slice(&[i / 2, i % 2]));
+                b
+            })
+            .collect();
+        let kinds = device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents: &kinds, usage: BufferUsages::UNIFORM });
+        let kinds = bind(&device, &kind_layout, &[BindingResource::Buffer(BufferBinding { buffer: &kinds, offset: 0, size: BufferSize::new(32) })]);
+        let grid = grid_indices();
+        let grid_count = grid.len() as u32;
+        let grid = device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&grid), usage: BufferUsages::INDEX });
+        let offsets = offsets(&device, 256);
+        let clock = device.features().contains(Features::TIMESTAMP_QUERY).then(|| {
+            let buf = |usage| device.create_buffer(&BufferDescriptor { label: None, size: 16, usage, mapped_at_creation: false });
+            Clock {
+                set: device.create_query_set(&QuerySetDescriptor { label: None, ty: QueryType::Timestamp, count: 2 }),
+                resolve: buf(BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC),
+                read: buf(BufferUsages::MAP_READ | BufferUsages::COPY_DST),
+                busy: Default::default(),
+                ns: Default::default(),
+                period: queue.get_timestamp_period(),
+            }
+        });
+        Gpu { device, queue, samples, depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, sky, targets: None, clock }
+    }
+    /// 直近に測れた、GPU が 1 コマを描いた時間（ms）。測れない端末では 0
+    pub fn gpu_ms(&self) -> f64 {
+        self.clock.as_ref().map_or(0.0, |c| c.ns.load(Ordering::Relaxed) as f64 / 1e6)
+    }
+    pub fn upload(&self, g: &Ground) -> Mesh {
+        let (d, q) = (&self.device, &self.queue);
+        let buffer = |contents: &[u8]| d.create_buffer_init(&util::BufferInitDescriptor { label: None, contents, usage: BufferUsages::VERTEX });
+        let vertices = buffer(bytemuck::cast_slice(&g.vertices));
+        let lines = (!g.lines.segments.is_empty()).then(|| buffer(bytemuck::cast_slice(&g.lines.segments)));
+        let picture = d.create_texture_with_data(q, &flat(TEX as u32, g.picture.len() as u32, TextureFormat::Rgba8Unorm), util::TextureDataOrder::MipMajor, &g.picture.concat());
+        let slope = d.create_texture_with_data(q, &flat(g.slope.0 as u32, 1, TextureFormat::Rg16Float), Default::default(), bytemuck::cast_slice(&g.slope.1));
+        let view = |t: &Texture| t.create_view(&Default::default());
+        let (a, b) = (view(&picture), view(&slope));
+        let t = BindingResource::TextureView;
+        let group = bind(d, &self.pic_layout, &[t(&a), BindingResource::Sampler(&self.sampler), t(&b), t(&self.blank), t(&self.blank)]);
+        let bytes = (TEX * TEX * 4 * 4 / 3 + g.slope.1.len() * 2) as u64 + vertices.size() + lines.as_ref().map_or(0, Buffer::size);
+        Mesh { vertices, lines, ranges: g.lines.ranges.clone(), group, bytes }
+    }
+    /// 1 コマを描く。clearance＝地面から目までの高さ・green＝緑が現れ始める zoom
+    pub fn draw(&mut self, to: &TextureView, size: (u32, u32), eye: &Eye, items: &[Item], clearance: f64, green: f64) {
+        self.queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(&uniforms(eye, clearance, green)));
+        let off: Vec<[f32; 8]> = items
+            .iter()
+            .map(|t| {
+                let (p, u) = (sub(t.center, eye.pos).map(|v| v as f32), unit(t.center).map(|v| v as f32));
+                [p[0], p[1], p[2], 1.0, u[0], u[1], u[2], 1.0]
+            })
+            .collect();
+        if off.len() as u64 * 32 > self.offsets.size() {
+            self.offsets = offsets(&self.device, off.len().next_power_of_two());
+        }
+        self.queue.write_buffer(&self.offsets, 0, bytemuck::cast_slice(&off));
+        if self.targets.as_ref().is_none_or(|t| t.size != size) {
+            self.targets = None; // 先に手放す
+            // 描き終えたら要らない絵＝スマホの GPU では、メモリーに置かずに済む
+            let make = |format| {
+                let d = TextureDescriptor {
+                    label: None,
+                    size: Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: self.samples,
+                    dimension: TextureDimension::D2,
+                    format,
+                    usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TRANSIENT_ATTACHMENT,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                };
+                self.device.create_texture(&d).create_view(&Default::default())
+            };
+            self.targets = Some(Targets { size, color: (self.samples > 1).then(|| make(to.texture().format())), depth: make(self.depth_format) });
+        }
+        let t = self.targets.as_ref().unwrap();
+        let clock = self.clock.as_ref().filter(|c| !*c.busy.lock().unwrap());
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        {
+            let mut p = enc.begin_render_pass(&RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: t.color.as_ref().unwrap_or(to),
+                    depth_slice: None,
+                    resolve_target: t.color.is_some().then_some(to),
+                    ops: Operations { load: LoadOp::Clear(Color::BLACK), store: if t.color.is_some() { StoreOp::Discard } else { StoreOp::Store } },
+                })],
+                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                    view: &t.depth,
+                    depth_ops: Some(Operations { load: LoadOp::Clear(0.0), store: StoreOp::Discard }),
+                    stencil_ops: Some(Operations { load: LoadOp::Clear(0), store: StoreOp::Discard }),
+                }),
+                timestamp_writes: clock.map(|c| RenderPassTimestampWrites { query_set: &c.set, beginning_of_pass_write_index: Some(0), end_of_pass_write_index: Some(1) }),
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            p.set_bind_group(0, &self.frame_group, &[]);
+            p.set_pipeline(&self.ground);
+            p.set_index_buffer(self.grid.slice(..), IndexFormat::Uint16);
+            p.set_vertex_buffer(1, self.offsets.slice(..));
+            for (i, t) in (0..).zip(items) {
+                p.set_stencil_reference(t.rank);
+                p.set_bind_group(1, &t.mesh.group, &[]);
+                p.set_vertex_buffer(0, t.mesh.vertices.slice(..));
+                p.draw_indexed(0..self.grid_count, 0, i..i + 1);
+            }
+            // 道：縁を全部敷いてから、種類の低い順に中を塗る（タイルを跨いでも重なりの順が同じ）
+            p.set_pipeline(&self.road);
+            for edge in [1u32, 0] {
+                for (k, road) in (0u32..).zip(&style().roads) {
+                    let from = if edge == 1 { road.casing } else { Some(road.from - road.soft) };
+                    let Some(from) = from else { continue };
+                    let mut ready = false;
+                    for (i, t) in (0u64..).zip(items) {
+                        let Some(b) = &t.mesh.lines else { continue };
+                        let [first, count] = t.mesh.ranges[k as usize];
+                        if count == 0 || t.zooms.1 <= from || t.zooms.0 >= road.to + 1.0 {
+                            continue;
+                        }
+                        if !ready {
+                            p.set_bind_group(1, &self.kinds, &[(k * 2 + edge) * KIND as u32]);
+                            ready = true;
+                        }
+                        p.set_stencil_reference(t.rank);
+                        p.set_vertex_buffer(0, b.slice(..));
+                        p.set_vertex_buffer(1, self.offsets.slice(i * 32..i * 32 + 32));
+                        p.draw(0..4, first..first + count);
+                    }
+                }
+            }
+            p.set_pipeline(&self.sky);
+            p.draw(0..3, 0..1);
+        }
+        if let Some(c) = clock {
+            enc.resolve_query_set(&c.set, 0..2, &c.resolve, 0);
+            enc.copy_buffer_to_buffer(&c.resolve, 0, &c.read, 0, 16);
+            *c.busy.lock().unwrap() = true;
+        }
+        self.queue.submit([enc.finish()]);
+        if let Some(c) = clock {
+            let (busy, ns, read, period) = (c.busy.clone(), c.ns.clone(), c.read.clone(), c.period);
+            c.read.slice(..).map_async(MapMode::Read, move |r| {
+                if r.is_ok() {
+                    if let Ok(v) = read.slice(..).get_mapped_range() {
+                        let t: [u64; 2] = bytemuck::pod_read_unaligned(&v);
+                        ns.store((t[1].saturating_sub(t[0]) as f64 * period as f64) as u64, Ordering::Relaxed);
+                    }
+                    read.unmap();
+                }
+                *busy.lock().unwrap() = false;
+            });
+        }
+    }
+}
+fn bind(d: &Device, layout: &BindGroupLayout, r: &[BindingResource]) -> BindGroup {
+    let entries: Vec<_> = (0..).zip(r).map(|(binding, r)| BindGroupEntry { binding, resource: r.clone() }).collect();
+    d.create_bind_group(&BindGroupDescriptor { label: None, layout, entries: &entries })
+}
+fn offsets(d: &Device, n: usize) -> Buffer {
+    d.create_buffer(&BufferDescriptor { label: None, size: n as u64 * 32, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false })
+}
+fn flat(size: u32, mip_level_count: u32, format: TextureFormat) -> TextureDescriptor<'static> {
+    TextureDescriptor {
+        label: None,
+        size: Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+        mip_level_count,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    }
+}
+/// シェーダーの Frame（並びは v3/src/shaders.ts の struct Frame）。太陽光・影・雲・衛星の絵・配色テーマは切ってある
+fn uniforms(eye: &Eye, clearance: f64, green: f64) -> Vec<f32> {
+    let (r, u, f) = (eye.right, eye.up, eye.fwd);
+    let (sx, sy) = (2.0 * eye.focal / eye.w, 2.0 * eye.focal / eye.h);
+    let near = (clearance * 0.2).clamp(0.5, 1e5);
+    let (lon, lat, alt) = to_lon_lat(eye.pos);
+    let h = alt.max(2.0);
+    let g = to_lon_lat(along(eye.pos, f, eye.dist));
+    let k = frame_at(g.0, g.1);
+    let sun = unit(along(along(mul(k.u, 0.8), k.n, 0.45), k.e, -0.55));
+    let mut v: Vec<f64> = vec![];
+    v.extend([sx * r[0], sy * u[0], 0., f[0], sx * r[1], sy * u[1], 0., f[1], sx * r[2], sy * u[2], 0., f[2], 0., 0., near, 0.]);
+    v.extend([r[0], r[1], r[2], 1.0 / sx, u[0], u[1], u[2], 1.0 / sy]);
+    v.extend([f[0], f[1], f[2], (2.0 * 6371000.0 * h + h * h).sqrt()]);
+    let top = frame_at(lon, lat).u;
+    v.extend([top[0], top[1], top[2], h]); // eye
+    v.extend([sun[0], sun[1], sun[2], 0.0]);
+    v.extend([1.0, 1.0, 1.0, 0.85 * (1.0 - smoothstep(2e5, 2e6, alt))]); // tone
+    v.extend([(meters_per_pixel(0.0) * eye.focal).log2(), eye.focal, green, 0.0]); // more
+    v.extend([0.0; 4]); // grow
+    v.extend([sun[0], sun[1], sun[2], 0.0]); // light
+    v.extend([eye.pos[0], eye.pos[1], eye.pos[2], 0.0]); // home
+    v.extend([0.0, 1.0 - smoothstep(5e8, 5e9, alt), 0.0, 1.0]); // space
+    v.extend([0.0; 12]); // turn
+    v.extend([0.0, 1.0 / eye.focal, 0.0, 0.0]); // veil
+    v.extend([0.0, 0.0, eye.dist, 0.0]); // chart
+    v.extend([0.0; 20]); // sunX〜sunFar・shade
+    v.extend([0.0; 11]); // skin 0〜2
+    v.extend([1.0, 0.42, 0.302, 0.18, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0]);
+    v.extend([0.0; 16]); // ridge
+    v.extend([0.0; 4]); // over
+    debug_assert_eq!(v.len(), 148);
+    v.into_iter().map(|x| x as f32).collect()
+}
