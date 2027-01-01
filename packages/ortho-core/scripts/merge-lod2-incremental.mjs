@@ -76,6 +76,11 @@ console.log(`[merge-inc] 触る升 ${touched.size}${AREAS ? `（区画 ${AREAS.l
 
 // ── 競う：既にある棟（base の buildings3d）と新しい棟（buildings3d）、三角形の多い方の勝ち ──
 const drop = new Map(); let nWinNew = 0, nWinOld = 0, nOnOld = 0; const onOld = new Map();   // onOld：升 → 既にある立体に乗るので外した新しい棟（足元の足形も外さない＝その場所は前のまま）
+// 外した新しい棟と、その相手（既にある棟）。相手も別の新しい棟に負けて外れたら、どちらも消えてしまう＝新しい棟を戻す（2027-01-01：ウィーンの 174 m の塔が丸ごと消えた）
+const lostBy = []; const allNew = new Map(), towers = []; let nBack = 0, nTower = 0;   // allNew：升 → 新しい棟の範囲と高さ（面の通しの座標）・towers：負けた既にある棟のうち、細くて高い物
+const topOf = m => { let h = 0; for (const v of m.z) if (v > h) h = v; return h; };
+const boxOf = xy => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let k = 0; k < xy.length; k += 2) { x0 = Math.min(x0, xy[k]); x1 = Math.max(x1, xy[k]); y0 = Math.min(y0, xy[k + 1]); y1 = Math.max(y1, xy[k + 1]); } return [x0, y0, x1, y1]; };
+const TOWER_RATIO = 1.3, TOWER_MORE = 10 / 0.01, TOWER_AREA = 0.25;   // 新しい棟より 3 割以上かつ 10 m 以上高く、広さ（範囲の箱）が 1/4 以下
 const dropAdd = (n, k) => { let s = drop.get(n); if (!s) drop.set(n, s = new Set()); s.add(k); };
 for (const [n, arr] of lod) {
 	if (!nearArea(n)) continue;   // 区画の中の棟に効くのは、区画の中と隣の升の競い合いだけ
@@ -94,13 +99,25 @@ for (const [n, arr] of lod) {
 		for (const q of old) if (q.px >= lo && q.px <= hi && q.py >= lo && q.py <= hi && hit(q.px, q.py)) { mine.push(q); sum += q.nt; }
 		// 中心が新しい棟の外にある既存の立体（宮殿と一続きの時計塔など）は上の競い合いに出てこない。新しい棟の中心がその立体に乗るなら、既にある方を残す
 		//   （2026-12-19：細かいビッグ・ベンに、Overture の単純な角柱が重なった）。中心が中にある棟とは、これまでどおり三角形の数で競う
-		const [cx, cy] = center(c);
-		if (old.some(q => !mine.includes(q) && onMesh(q.m, cx - q.ox, cy - q.oy))) { const k = `${r.src}|${MLAYER}|${i}`; dropAdd(n, k); let s = onOld.get(n); if (!s) onOld.set(n, s = new Set()); s.add(k); nOnOld++; return; }
+		const [cx, cy] = center(c), onIt = old.filter(q => !mine.includes(q) && onMesh(q.m, cx - q.ox, cy - q.oy));
+		if (onIt.length) { const k = `${r.src}|${MLAYER}|${i}`; dropAdd(n, k); lostBy.push({ n, k, by: onIt }); let s = onOld.get(n); if (!s) onOld.set(n, s = new Set()); s.add(k); nOnOld++; return; }
 		if (!mine.length) return;
-		if (tr.length / 3 > sum) { for (const q of mine) dropAdd(q.n, q.key); nWinNew++; } else { dropAdd(n, `${r.src}|${MLAYER}|${i}`); nWinOld++; }
+		if (tr.length / 3 > sum) { const h = topOf(m), [a0, b0, a1, b1] = boxOf(c);
+			for (const q of mine) { dropAdd(q.n, q.key); const qh = topOf(q.m), [p0, q0, p1, q1] = boxOf(q.m.xy); if (qh > h * TOWER_RATIO && qh > h + TOWER_MORE && (p1 - p0) * (q1 - q0) <= (a1 - a0) * (b1 - b0) * TOWER_AREA) towers.push({ q, h: qh, gx: x * EP + q.px, gy: y * EP + q.py }); }
+			nWinNew++; } else { const k = `${r.src}|${MLAYER}|${i}`; dropAdd(n, k); lostBy.push({ n, k, by: mine }); nWinOld++; }
 	});
 }
-console.log(`[merge-inc] 競う：新しい棟が勝った ${nWinNew}・既にある棟が勝った ${nWinOld}・既にある立体に乗るので外した新しい棟 ${nOnOld}・${sec()} 秒`);
+// 細くて高い既にある棟（塔・煙突）が、低くて広い新しい棟に三角形の数だけで負けた所：新しい束にその高さの棟が無ければ、塔も残す
+if (towers.length) {
+	for (const [n, arr] of lod) { const { x, y } = arr[0], a = []; for (const r of await newTiles(n) ?? []) for (const m of meshesOf(r.tile[MLAYER])) { const b = boxOf(m.xy); a.push([x * EP + b[0], y * EP + b[1], x * EP + b[2], y * EP + b[3], topOf(m)]); } allNew.set(`${x},${y}`, a); }
+	for (const t of towers) {
+		const X = Math.floor(t.gx / EP), Y = Math.floor(t.gy / EP); let same = false;
+		for (let dx = -1; dx <= 1 && !same; dx++) for (let dy = -1; dy <= 1 && !same; dy++) same = (allNew.get(`${X + dx},${Y + dy}`) ?? []).some(b => t.gx >= b[0] && t.gx <= b[2] && t.gy >= b[1] && t.gy <= b[3] && b[4] * TOWER_RATIO >= t.h);
+		if (!same && drop.get(t.q.n)?.delete(t.q.key)) nTower++;
+	}
+}
+for (const l of lostBy) if (l.by.every(q => drop.get(q.n)?.has(q.key))) { drop.get(l.n).delete(l.k); onOld.get(l.n)?.delete(l.k); nBack++; }
+console.log(`[merge-inc] 競う：新しい棟が勝った ${nWinNew}・既にある棟が勝った ${nWinOld}・既にある立体に乗るので外した新しい棟 ${nOnOld}・相手も外れたので戻した新しい棟 ${nBack}・高いので残した既にある塔 ${nTower}・${sec()} 秒`);
 
 // 地面の高さ（標高の束は手元の置き場か https の置き場＝Range で要るタイルだけ読む）
 const gpm = [], DEM_URL = /^https?:\/\//.test(GROUND_DEM);
