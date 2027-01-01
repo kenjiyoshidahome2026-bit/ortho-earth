@@ -8,6 +8,7 @@ export default {
 	shots: [
 		{
 			id: "dawn",
+			swap: { en: { shot: "dawn-ny" } },
 			secs: 10,
 			query: light,
 			soft: 0.1,
@@ -20,6 +21,7 @@ export default {
 		},
 		{
 			id: "dive",
+			swap: { en: { shot: "dive-ny" } },
 			secs: 18,
 			soft: 0.12,
 			keys: [
@@ -34,6 +36,7 @@ export default {
 		},
 		{
 			id: "tower",
+			swap: { en: { shot: "tower-ny" } },
 			secs: 12,
 			soft: 0.08,
 			keys: [
@@ -45,6 +48,7 @@ export default {
 		},
 		{
 			id: "newyork",
+			swap: { en: { shot: "tower", from: 3 } },
 			secs: 4,
 			soft: 0,
 			keys: [
@@ -243,6 +247,38 @@ export default {
 			lockup: { at: 9, until: 16, url: "www.ortho-earth.com" },
 			lines: [{ id: "end.1", at: 8.6, until: 14.5 }],
 			credits: { at: 11, until: 16 },
+		},
+	],
+	// 国によって替える場面：shots の swap が、ここの場面を指す
+	more: [
+		{
+			id: "dawn-ny",
+			secs: 10,
+			query: light,
+			soft: 0.1,
+			keys: [
+				{ at: 0, view: "2.15/10/-42", time: "2027-01-01T09:55:00Z" },
+				{ at: 10, view: "2.7/18/-58", time: "2027-01-01T11:35:00Z" },
+			],
+		},
+		{
+			id: "dive-ny",
+			secs: 18,
+			soft: 0.12,
+			keys: [
+				{ at: 0, view: "2.7/22/-62", time: "2027-01-01T13:15:00Z" },
+				{ at: 14, view: "15.5/40.7080/-74.0118/30t/0r", time: "2027-01-01T14:00:00Z", soft: 0.12 },
+				{ at: 18, view: "16.3/40.7080/-74.0118/66t/8r", time: "2027-01-01T14:10:00Z", soft: 0.35 },
+			],
+		},
+		{
+			id: "tower-ny",
+			secs: 12,
+			soft: 0.08,
+			keys: [
+				{ at: 0, view: "16.61/40.7480/-73.9857/68t/-20r", time: "2026-10-10T18:00:00Z" },
+				{ at: 12, view: "16.67/40.7480/-73.9857/70t/45r", time: "2026-10-10T18:50:00Z" },
+			],
 		},
 	],
 };

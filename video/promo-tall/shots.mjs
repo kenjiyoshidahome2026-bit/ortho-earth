@@ -8,6 +8,7 @@ export default {
 	shots: [
 		{
 			id: "dive",
+			swap: { en: { shot: "dive-ny" } },
 			secs: 8.5,
 			soft: 0.12,
 			keys: [
@@ -19,6 +20,7 @@ export default {
 		},
 		{
 			id: "tower",
+			swap: { en: { shot: "tower-ny" } },
 			secs: 4.5,
 			soft: 0.08,
 			keys: [
@@ -72,6 +74,27 @@ export default {
 			lockup: { at: 0.3, until: 5.5, url: "www.ortho-earth.com" },
 			lines: [{ id: "end.1", at: 0.8, until: 5.2 }],
 			credits: { at: 1, until: 5.5 },
+		},
+	],
+	more: [
+		{
+			id: "dive-ny",
+			secs: 8.5,
+			soft: 0.12,
+			keys: [
+				{ at: 0, view: "2.9/24/-64", time: "2027-01-01T13:15:00Z" },
+				{ at: 6.6, view: "15.5/40.7080/-74.0118/30t/0r", time: "2027-01-01T14:00:00Z", soft: 0.12 },
+				{ at: 8.5, view: "16.3/40.7080/-74.0118/62t/8r", time: "2027-01-01T14:10:00Z", soft: 0.35 },
+			],
+		},
+		{
+			id: "tower-ny",
+			secs: 4.5,
+			soft: 0.08,
+			keys: [
+				{ at: 0, view: "16.61/40.7480/-73.9857/68t/-10r", time: "2026-10-10T18:00:00Z" },
+				{ at: 4.5, view: "16.67/40.7480/-73.9857/70t/25r", time: "2026-10-10T18:20:00Z" },
+			],
 		},
 	],
 };
