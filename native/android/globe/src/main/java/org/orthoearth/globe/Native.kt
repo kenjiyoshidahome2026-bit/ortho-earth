@@ -9,7 +9,7 @@ internal object Native {
 	}
 	@JvmStatic external fun create(
 		surface: Surface, sources: String, lon: Double, lat: Double, zoom: Double, pitch: Double, bearing: Double, dpr: Double,
-		samples: Int, aniso: Int, lean: Boolean, roads: Boolean, budget: Long,
+		samples: Int, aniso: Int, lean: Boolean, roads: Int, budget: Long,
 	): Long
 	@JvmStatic external fun destroy(at: Long)
 	@JvmStatic external fun surface(at: Long, surface: Surface?)

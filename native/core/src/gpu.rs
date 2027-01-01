@@ -13,7 +13,7 @@ const KIND: u64 = 256;
 /// 地面の 1 枚の、GPU に載せた物
 pub struct Mesh {
     vertices: Buffer,
-    lines: Option<Buffer>,
+    lines: Option<(Buffer, BindGroup)>,
     ranges: Vec<[u32; 2]>,
     group: BindGroup,
     pub bytes: u64,
@@ -45,7 +45,11 @@ pub struct Gpu {
     pub device: Device,
     pub queue: Queue,
     samples: u32,
-    roads: bool,
+    roads: Roads,
+    line_layout: BindGroupLayout,
+    quads: Buffer,
+    /// 直近のコマの、道の描く命令の数と線分の数
+    pub load: (u32, u32),
     depth_format: TextureFormat,
     frame: Buffer,
     frame_group: BindGroup,
@@ -62,6 +66,28 @@ pub struct Gpu {
     targets: Option<Targets>,
     clock: Option<Clock>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Roads {
+    Off,
+    /// Web 版と同じ：線分 1 本＝4 頂点の複製
+    Copies,
+    /// 線分を頂点の番号で引く。4 頂点の複製は、スマホの GPU（Mali など）ではまとめて処理できない
+    Pulled,
+}
+/// 1 度に描く線分の数の上限（添字が 16 bit に収まる）
+const RUN: u32 = 16384;
+/// 頂点の入り口だけを、番号で引く形に替える
+fn pulled(code: &str) -> String {
+    let code = code.replace(
+        "@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f,",
+        "@builtin(vertex_index) n: u32,",
+    );
+    let code = code.replace(
+        "	let K = KIND.id; let ca = chart(a0",
+        "	let i = n & 3u; let s = 10u * (n >> 2u); let a0 = vec3f(S[s], S[s + 1u], S[s + 2u]); let b0 = vec3f(S[s + 3u], S[s + 4u], S[s + 5u]); let run = vec4f(S[s + 6u], S[s + 7u], S[s + 8u], S[s + 9u]);\n	let K = KIND.id; let ca = chart(a0",
+    );
+    code + "\n@group(2) @binding(0) var<storage, read> S: array<f32>;\n"
+}
 /// 絵の質と速さの加減（測って決めるための物）
 #[derive(Clone, Copy, Debug)]
 pub struct Tune {
@@ -71,11 +97,11 @@ pub struct Tune {
     pub aniso: u16,
     /// 今は使わない見せ方をシェーダーから外す
     pub lean: bool,
-    pub roads: bool,
+    pub roads: Roads,
 }
 impl Default for Tune {
     fn default() -> Tune {
-        Tune { samples: 4, aniso: 8, lean: true, roads: true }
+        Tune { samples: 4, aniso: 8, lean: true, roads: Roads::Pulled }
     }
 }
 /// この芯ではまだ切ってある見せ方（太陽光・平らな地図・他の星・配色テーマ・等高線・衛星の絵・重ねるデータ・灯）の強さ。
@@ -129,6 +155,7 @@ impl Gpu {
         let frame_layout = layout(&[(both, uniform(false, 592)), (fs, smooth), (fs, picture), (fs, picture)]);
         let pic_layout = layout(&[(fs, picture), (fs, smooth), (fs, picture), (fs, picture), (fs, picture)]);
         let kind_layout = layout(&[(both, uniform(true, 32))]);
+        let line_layout = layout(&[(ShaderStages::VERTEX, BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: BufferSize::new(40) })]);
 
         let attr = |shader_location, offset, format| VertexAttribute { shader_location, offset, format };
         use VertexFormat::{Float32, Float32x3, Float32x4, Unorm16x2};
@@ -137,14 +164,14 @@ impl Gpu {
         let segment = [attr(0, 0, Float32x3), attr(1, 12, Float32x3), attr(2, 24, Float32x4)];
         let shift = [attr(3, 0, Float32x4), attr(4, 16, Float32x3)];
         let buffer = |array_stride, step_mode, attributes| Some(VertexBufferLayout { array_stride, step_mode, attributes });
-        let pipe = |code: &str, layouts: &[Option<&BindGroupLayout>], buffers: &[Option<VertexBufferLayout>], solid: bool, line: bool| {
+        let pipe = |code: &str, layouts: &[Option<&BindGroupLayout>], buffers: &[Option<VertexBufferLayout>], solid: bool, line: Option<PrimitiveTopology>| {
             let code = if tune.lean { lean(code) } else { code.to_string() };
             let module = device.create_shader_module(ShaderModuleDescriptor { label: None, source: ShaderSource::Wgsl(code.into()) });
             let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: layouts, immediate_size: 0 });
             let face = match (solid, line) {
                 // 何かに隠れた画素にも印を付ける＝そこへ下敷きが出ない
                 (true, _) => StencilFaceState { compare: CompareFunction::GreaterEqual, pass_op: StencilOperation::Replace, depth_fail_op: StencilOperation::Replace, fail_op: StencilOperation::Keep },
-                (_, true) => StencilFaceState { compare: CompareFunction::Equal, ..StencilFaceState::IGNORE },
+                (_, Some(_)) => StencilFaceState { compare: CompareFunction::Equal, ..StencilFaceState::IGNORE },
                 _ => StencilFaceState::IGNORE,
             };
             let over = BlendComponent { src_factor: BlendFactor::SrcAlpha, dst_factor: BlendFactor::OneMinusSrcAlpha, operation: BlendOperation::Add };
@@ -153,7 +180,7 @@ impl Gpu {
                 layout: Some(&layout),
                 vertex: VertexState { module: &module, entry_point: None, compilation_options: Default::default(), buffers },
                 primitive: PrimitiveState {
-                    topology: if line { PrimitiveTopology::TriangleStrip } else { PrimitiveTopology::TriangleList },
+                    topology: line.unwrap_or(PrimitiveTopology::TriangleList),
                     cull_mode: solid.then_some(Face::Back),
                     ..Default::default()
                 },
@@ -171,7 +198,7 @@ impl Gpu {
                     compilation_options: Default::default(),
                     targets: &[Some(ColorTargetState {
                         format,
-                        blend: line.then_some(BlendState { color: over, alpha: BlendComponent { src_factor: BlendFactor::One, ..over } }),
+                        blend: line.map(|_| BlendState { color: over, alpha: BlendComponent { src_factor: BlendFactor::One, ..over } }),
                         write_mask: ColorWrites::ALL,
                     })],
                 }),
@@ -185,17 +212,18 @@ impl Gpu {
             &[Some(&frame_layout), Some(&pic_layout)],
             &[buffer(size_of::<Vertex>() as u64, Each, &corner), buffer(32, Instance, &place)],
             true,
-            false,
+            None,
         );
-        // 2 つ目の歩幅 0＝1 枚のタイルの線分は、どれも同じ差を読む
-        let road = pipe(
-            include_str!("../shaders/road.wgsl"),
-            &[Some(&frame_layout), Some(&kind_layout)],
-            &[buffer(size_of::<Segment>() as u64, Instance, &segment), buffer(0, Instance, &shift)],
-            false,
-            true,
-        );
-        let sky = pipe(include_str!("../shaders/sky.wgsl"), &[Some(&frame_layout)], &[], false, false);
+        // offsets の歩幅 0＝1 枚のタイルの線分は、どれも同じ差を読む
+        let code = include_str!("../shaders/road.wgsl");
+        let road = if tune.roads == Roads::Pulled {
+            let layouts = [Some(&frame_layout), Some(&kind_layout), Some(&line_layout)];
+            pipe(&pulled(code), &layouts, &[None, buffer(0, Instance, &shift)], false, Some(PrimitiveTopology::TriangleList))
+        } else {
+            let buffers = [buffer(size_of::<Segment>() as u64, Instance, &segment), buffer(0, Instance, &shift)];
+            pipe(code, &[Some(&frame_layout), Some(&kind_layout)], &buffers, false, Some(PrimitiveTopology::TriangleStrip))
+        };
+        let sky = pipe(include_str!("../shaders/sky.wgsl"), &[Some(&frame_layout)], &[], false, None);
 
         let blank = device.create_texture_with_data(&queue, &flat(1, 1, TextureFormat::Rgba8Unorm), Default::default(), &[0; 4]).create_view(&Default::default());
         let linear = device.create_sampler(&SamplerDescriptor {
@@ -226,6 +254,9 @@ impl Gpu {
         let grid = grid_indices();
         let grid_count = grid.len() as u32;
         let grid = device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&grid), usage: BufferUsages::INDEX });
+        // 三角形の並びの順まで、帯（triangle-strip）と同じ＝1 つ目の頂点から取る値（flat）が変わらない
+        let quads: Vec<u16> = (0..RUN).flat_map(|q| [0, 1, 2, 1, 3, 2].map(|i| (q * 4 + i) as u16)).collect();
+        let quads = device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&quads), usage: BufferUsages::INDEX });
         let offsets = offsets(&device, 256);
         let clock = device.features().contains(Features::TIMESTAMP_QUERY).then(|| {
             let buf = |usage| device.create_buffer(&BufferDescriptor { label: None, size: 16, usage, mapped_at_creation: false });
@@ -238,7 +269,7 @@ impl Gpu {
                 period: queue.get_timestamp_period(),
             }
         });
-        Gpu { device, queue, samples, roads: tune.roads, depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, sky, targets: None, clock }
+        Gpu { device, queue, samples, roads: tune.roads, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, sky, targets: None, clock }
     }
     /// 直近に測れた、GPU が 1 コマを描いた時間（ms）。測れない端末では 0
     pub fn gpu_ms(&self) -> f64 {
@@ -246,16 +277,20 @@ impl Gpu {
     }
     pub fn upload(&self, g: &Ground) -> Mesh {
         let (d, q) = (&self.device, &self.queue);
-        let buffer = |contents: &[u8]| d.create_buffer_init(&util::BufferInitDescriptor { label: None, contents, usage: BufferUsages::VERTEX });
+        let buffer = |contents: &[u8]| d.create_buffer_init(&util::BufferInitDescriptor { label: None, contents, usage: BufferUsages::VERTEX | BufferUsages::STORAGE });
         let vertices = buffer(bytemuck::cast_slice(&g.vertices));
-        let lines = (!g.lines.segments.is_empty()).then(|| buffer(bytemuck::cast_slice(&g.lines.segments)));
+        let lines = (!g.lines.segments.is_empty()).then(|| {
+            let b = buffer(bytemuck::cast_slice(&g.lines.segments));
+            let group = bind(d, &self.line_layout, &[b.as_entire_binding()]);
+            (b, group)
+        });
         let picture = d.create_texture_with_data(q, &flat(TEX as u32, g.picture.len() as u32, TextureFormat::Rgba8Unorm), util::TextureDataOrder::MipMajor, &g.picture.concat());
         let slope = d.create_texture_with_data(q, &flat(g.slope.0 as u32, 1, TextureFormat::Rg16Float), Default::default(), bytemuck::cast_slice(&g.slope.1));
         let view = |t: &Texture| t.create_view(&Default::default());
         let (a, b) = (view(&picture), view(&slope));
         let t = BindingResource::TextureView;
         let group = bind(d, &self.pic_layout, &[t(&a), BindingResource::Sampler(&self.sampler), t(&b), t(&self.blank), t(&self.blank)]);
-        let bytes = (TEX * TEX * 4 * 4 / 3 + g.slope.1.len() * 2) as u64 + vertices.size() + lines.as_ref().map_or(0, Buffer::size);
+        let bytes = (TEX * TEX * 4 * 4 / 3 + g.slope.1.len() * 2) as u64 + vertices.size() + lines.as_ref().map_or(0, |l| l.0.size());
         Mesh { vertices, lines, ranges: g.lines.ranges.clone(), group, bytes }
     }
     /// 1 コマを描く。clearance＝地面から目までの高さ・green＝緑が現れ始める zoom
@@ -324,13 +359,18 @@ impl Gpu {
             }
             // 道：縁を全部敷いてから、種類の低い順に中を塗る（タイルを跨いでも重なりの順が同じ）
             p.set_pipeline(&self.road);
+            let pulled = self.roads == Roads::Pulled;
+            if pulled {
+                p.set_index_buffer(self.quads.slice(..), IndexFormat::Uint16);
+            }
+            self.load = (0, 0);
             for edge in [1u32, 0] {
-                for (k, road) in (0u32..).zip(&style().roads).filter(|_| self.roads) {
+                for (k, road) in (0u32..).zip(&style().roads).filter(|_| self.roads != Roads::Off) {
                     let from = if edge == 1 { road.casing } else { Some(road.from - road.soft) };
                     let Some(from) = from else { continue };
                     let mut ready = false;
                     for (i, t) in (0u64..).zip(items) {
-                        let Some(b) = &t.mesh.lines else { continue };
+                        let Some((b, group)) = &t.mesh.lines else { continue };
                         let [first, count] = t.mesh.ranges[k as usize];
                         if count == 0 || t.zooms.1 <= from || t.zooms.0 >= road.to + 1.0 {
                             continue;
@@ -340,8 +380,16 @@ impl Gpu {
                             ready = true;
                         }
                         p.set_stencil_reference(t.rank);
-                        p.set_vertex_buffer(0, b.slice(..));
                         p.set_vertex_buffer(1, self.offsets.slice(i * 32..i * 32 + 32));
+                        self.load = (self.load.0 + 1, self.load.1 + count);
+                        if pulled {
+                            p.set_bind_group(2, group, &[]);
+                            for at in (0..count).step_by(RUN as usize) {
+                                p.draw_indexed(0..(count - at).min(RUN) * 6, ((first + at) * 4) as i32, 0..1);
+                            }
+                            continue;
+                        }
+                        p.set_vertex_buffer(0, b.slice(..));
                         p.draw(0..4, first..first + count);
                     }
                 }
@@ -431,6 +479,8 @@ mod tests {
     /// Web 版のシェーダーが変わって、外す所が見つからなくなったら知らせる
     #[test]
     fn the_lean_shader_finds_everything_it_cuts() {
+        assert!(pulled(include_str!("../shaders/road.wgsl")).matches("S[s + 9u]").count() == 1);
+        assert!(!pulled(include_str!("../shaders/road.wgsl")).contains("@location(0) a0"));
         let ground = include_str!("../shaders/ground.wgsl");
         let cut = OFF.iter().fold(ground.to_string(), |c, o| {
             assert!(c.contains(o), "{o}");

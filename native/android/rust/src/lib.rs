@@ -132,7 +132,7 @@ fn window(env: &JNIEnv, surface: &JObject) -> Result<NativeWindow, String> {
 /// sources＝改行で区切った「名前=場所」
 #[unsafe(no_mangle)]
 extern "system" fn Java_org_orthoearth_globe_Native_create(
-    mut env: JNIEnv, _: JClass, surface: JObject, sources: JString, lon: jdouble, lat: jdouble, zoom: jdouble, pitch: jdouble, bearing: jdouble, dpr: jdouble, samples: jint, aniso: jint, lean: jboolean, roads: jboolean, budget: jlong,
+    mut env: JNIEnv, _: JClass, surface: JObject, sources: JString, lon: jdouble, lat: jdouble, zoom: jdouble, pitch: jdouble, bearing: jdouble, dpr: jdouble, samples: jint, aniso: jint, lean: jboolean, roads: jint, budget: jlong,
 ) -> jlong {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("ortho"));
     guard(&mut env, 0, |env| {
@@ -140,7 +140,11 @@ extern "system" fn Java_org_orthoearth_globe_Native_create(
         let find = |k: &str| list.lines().find_map(|l| l.split_once('=').filter(|p| p.0 == k)).map(|p| p.1.to_string());
         let s = Sources { map: find("map").ok_or("no map bundle")?, patch: find("patch"), dem: find("dem"), world: find("world"), coast: find("coast") };
         let w = window(env, &surface)?;
-        let a = App::new(w, s, View { lon, lat, zoom, pitch, bearing }, dpr, gpu::Tune { samples: samples as u32, aniso: aniso as u16, lean: lean != 0, roads: roads != 0 }, budget as u64)?;
+        let a = App::new(w, s, View { lon, lat, zoom, pitch, bearing }, dpr, gpu::Tune { samples: samples as u32, aniso: aniso as u16, lean: lean != 0, roads: match roads {
+            0 => gpu::Roads::Off,
+            1 => gpu::Roads::Copies,
+            _ => gpu::Roads::Pulled,
+        } }, budget as u64)?;
         Ok(Box::into_raw(Box::new(a)) as jlong)
     })
 }
@@ -216,8 +220,8 @@ extern "system" fn Java_org_orthoearth_globe_Native_stats(mut env: JNIEnv, _: JC
         let (v, s) = (a.globe.camera.view, a.globe.stats());
         let alt = math::to_lon_lat(a.globe.camera.eye().pos).2;
         let t = format!(
-            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={}",
-            v.lon, v.lat, v.zoom, v.pitch, v.bearing, a.cpu, a.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed
+            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={} draws={} segments={}",
+            v.lon, v.lat, v.zoom, v.pitch, v.bearing, a.cpu, a.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed, a.globe.gpu.load.0, a.globe.gpu.load.1
         );
         Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
     })
