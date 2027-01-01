@@ -69,7 +69,7 @@ for (const lang of langs.split(",")) {
 	);
 	const join = clips.map(
 		(c, i) =>
-			`[${i}:v]trim=start=${c.from ?? 0},setpts=(PTS-STARTPTS)/${c.speed ?? 1},fps=${fps},tpad=stop_mode=clone:stop_duration=2,trim=duration=${c.secs},setpts=PTS-STARTPTS,scale=${W}:${H},setsar=1,format=yuv420p${fades[i]}[v${i}]`,
+			`[${i}:v]trim=start=${c.from ?? 0},setpts=(PTS-STARTPTS)/${c.speed ?? 1},fps=${fps},tpad=stop_mode=clone:stop_duration=2,trim=duration=${c.secs},setpts=PTS-STARTPTS${c.crop ? `,crop=iw/${c.crop}:ih/${c.crop}:0:ih-oh` : ""},scale=${W}:${H},setsar=1,format=yuv420p${fades[i]}[v${i}]`,
 	);
 	run("ffmpeg", [
 		"-v",

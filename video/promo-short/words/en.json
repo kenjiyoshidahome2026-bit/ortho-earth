@@ -5,6 +5,6 @@
 		"tower.1": { "text": "2.54 billion buildings, worldwide.", "say": "Two and a half billion buildings, worldwide." },
 		"equal.1": { "text": "Every place on Earth is drawn\nwith tiles of equal area." },
 		"sky.1": { "text": "Sunlight and planets\nfollow the date and time you pick." },
-		"end.1": { "text": "Ortho Earth V3.\nOpen it in your browser.", "say": "Ortho Earth, V three. Open it in your browser." }
+		"end.1": { "text": "Ortho Earth V3.\nIn your browser.", "say": "Ortho Earth, V three. In your browser." }
 	}
 }
