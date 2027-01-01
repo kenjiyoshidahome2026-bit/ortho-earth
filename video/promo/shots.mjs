@@ -83,8 +83,8 @@ export default {
 			],
 			heads: [{ id: "equal", at: 0.8, until: 8 }],
 			lines: [
-				{ id: "equal.1", at: 1, until: 8.4 },
-				{ id: "equal.2", at: 9.2, until: 15.4 },
+				{ id: "equal.1", at: 1, until: 8.2 },
+				{ id: "equal.2", at: 8.5, until: 15.8 },
 			],
 		},
 		{
@@ -206,7 +206,6 @@ export default {
 			secs: 7,
 			page: "sats.html",
 			ready: () => window.satsReady,
-			labels: true,
 			soft: 0,
 			keys: [
 				{ at: 0, view: "2.1/25/120", time: "2027-01-01T00:00:00Z" },
