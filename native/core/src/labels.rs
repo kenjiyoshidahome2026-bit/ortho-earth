@@ -180,6 +180,10 @@ pub struct Stats {
     pub missing: usize,
     /// 選んで並べるのに掛かった時間（ms）
     pub ms: f64,
+    /// そのうち、線の名前の分
+    pub street_ms: f64,
+    /// 線の数・置けそうな所の数・実際に試した数
+    pub work: [usize; 3],
     pub failed: u64,
 }
 pub struct Labels {
@@ -200,6 +204,7 @@ pub struct Labels {
     /// 目が止まってからのコマの数と、その目
     quiet: u64,
     eye: V3,
+    fwd: V3,
     shared: Shared,
     read: Receiver<(Job, Res<Made>)>,
     inked: Receiver<(Key, u32, Option<Inked>)>,
@@ -341,6 +346,7 @@ impl Labels {
             streets: Streets::default(),
             quiet: 0,
             eye: [0.0; 3],
+            fwd: [0.0; 3],
             shared,
             read: read_,
             inked,
@@ -530,6 +536,7 @@ impl Labels {
                 self.shared.1.notify_all();
             }
             (self.stats.drawn, self.stats.streets, self.stats.waiting, self.stats.ms) = (0, 0, 0, 0.0);
+            (self.stats.street_ms, self.stats.work) = (0.0, [0; 3]);
             return (vec![], false);
         }
         let low = A * (1.0 - F) - 3e4;
@@ -601,6 +608,10 @@ impl Labels {
                 it.slot = s;
                 said.entry(it.text.clone()).or_default().push((x, y));
             }
+            if slot.is_none() && (it.alpha <= 0.0 || it.seen + 1 < f) {
+                (it.alpha, it.seen) = (0.0, f);
+                continue; // 出ていないし、出せない
+            }
             // 絵：この大きさの物が無ければ頼み、届くまでは近い大きさの物を伸び縮みさせる
             it.cells.retain(|(_, c)| gpu.fresh(c));
             let exact = it.cells.iter().any(|c| c.0 == steps);
@@ -642,7 +653,8 @@ impl Labels {
             gpu.touch(&cell);
         }
         // 線の名前は、地名が取った所を避ける
-        let scene = Scene { eye, zoom, pitch: view.pitch, dpr: self.dpr, frame: f, step, veil, behind: if tilted { Some(&behind) } else { None } };
+        let scene = Scene { eye, zoom, pitch: view.pitch, dpr: self.dpr, frame: f, step, veil, moving: self.eye != eye.pos || self.fwd != eye.fwd, behind: if tilted { Some(&behind) } else { None } };
+        let before = Instant::now();
         let (along, mut lines) = (&self.along, vec![]);
         for (id, l) in &mut self.lines {
             if along.contains(id) {
@@ -654,10 +666,13 @@ impl Labels {
         let (streets, more) = self.streets.place(gpu, &scene, &mut lines, &mut taken, &mut out, &mut asks);
         fading |= more;
         // 止まった後も、隠れ方を調べ直すまで描く
-        self.quiet = if self.eye == eye.pos { self.quiet + 1 } else { 0 };
-        self.eye = eye.pos;
+        self.quiet = if !scene.moving { self.quiet + 1 } else { 0 };
+        (self.eye, self.fwd) = (eye.pos, eye.fwd);
         fading |= tilted && self.quiet <= AGAIN * 6;
+        fading |= self.quiet == 0; // 止まったら、もう 1 コマで全部を試す
         self.stats.streets = streets;
+        self.stats.street_ms = before.elapsed().as_secs_f64() * 1e3;
+        self.stats.work = self.streets.work;
         self.stats.drawn = drawn;
         self.stats.waiting = asks.len();
         self.stats.ms = now.elapsed().as_secs_f64() * 1e3;

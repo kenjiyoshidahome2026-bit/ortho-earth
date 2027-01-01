@@ -94,14 +94,14 @@ fn main() {
     // SPIN=1：ゆっくり回して、地名を並べる時間（ms）の中央値と 95% を見る
     if std::env::var("SPIN").is_ok() {
         let mut ms = vec![];
-        for i in 0..150 {
+        for i in 0..std::env::var("SPIN").unwrap().parse().unwrap_or(150).max(150) {
             globe.look(View { bearing: v[4] + i as f64 * 0.3, ..start });
             globe.frame(&view, (w, h));
             device.poll(PollType::wait_indefinitely()).unwrap();
             ms.push(globe.label_stats().ms);
         }
         ms.sort_by(f64::total_cmp);
-        eprintln!("names_ms p50 {:.2} p95 {:.2}", ms[75], ms[142]);
+        eprintln!("names_ms p50 {:.2} p95 {:.2}", ms[ms.len() / 2], ms[ms.len() * 95 / 100]);
     }
     eprintln!("{:?} {:?} {:?} roads {:?} {:.2?}", globe.stats(), globe.town_stats(), globe.label_stats(), globe.gpu.load, t.elapsed());
 

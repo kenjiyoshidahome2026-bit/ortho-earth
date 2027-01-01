@@ -119,7 +119,7 @@ class MainActivity : Activity() {
 	private val cpu = ArrayList<Double>()
 	private val gpu = ArrayList<Double>()
 	private val light = ArrayList<Double>()
-	private val parts = listOf("land_ms", "pick_ms", "label_ms", "draw_ms").associateWith { ArrayList<Double>() }
+	private val parts = listOf("land_ms", "pick_ms", "label_ms", "street_ms", "draw_ms", "lines", "spots", "tries").associateWith { ArrayList<Double>() }
 	private fun report(name: String) {
 		if (times.isEmpty()) return
 		val t = times.sorted()

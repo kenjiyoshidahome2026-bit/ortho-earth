@@ -18,8 +18,8 @@ const EVEN: u32 = 3;
 const DEEPEST: u32 = 18;
 /// 段 0 の絵は、この zoom より引いた時だけ
 const WHOLE: f64 = 2.0;
-/// 届いた物を GPU へ上げるのに 1 コマで使ってよい時間＝着地で引っ掛からない
-const LAND: Duration = Duration::from_millis(4);
+/// 届いた物（地面と建物の合計）を GPU へ上げるのに 1 コマで使ってよい時間＝着地で引っ掛からない
+pub const LAND: Duration = Duration::from_millis(4);
 const LOW: f64 = 11000.0;
 const PEAK: f64 = 0.12;
 
@@ -134,9 +134,9 @@ impl Tiles {
         (along(s.center, unit(s.center), (a + b) / 2.0), s.base.hypot((b - a) / 2.0) + (b - a) * 0.1)
     }
     /// 届いた物を GPU へ上げる。まだ残っていれば true
-    pub fn land(&mut self, gpu: &Gpu) -> bool {
-        let start = Instant::now();
-        while start.elapsed() < LAND {
+    pub fn land(&mut self, gpu: &Gpu, until: Instant) -> bool {
+        let mut first = true;
+        while std::mem::take(&mut first) || Instant::now() < until {
             let Ok((id, made)) = self.done.try_recv() else { return false };
             self.shared.0.lock().unwrap().busy.remove(&id);
             match made {

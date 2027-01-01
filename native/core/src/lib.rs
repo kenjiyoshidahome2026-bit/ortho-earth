@@ -124,7 +124,8 @@ impl Globe {
     pub fn frame(&mut self, to: &wgpu::TextureView, size: (u32, u32)) -> bool {
         let mut clock = std::time::Instant::now();
         let mut lap = || std::mem::replace(&mut clock, std::time::Instant::now()).elapsed().as_secs_f64() * 1e3;
-        let more = self.tiles.land(&self.gpu) | self.towns.as_mut().is_some_and(|t| t.land(&self.gpu)) | self.labels.as_mut().is_some_and(|l| l.land(&mut self.gpu));
+        let until = std::time::Instant::now() + tiles::LAND;
+        let more = self.tiles.land(&self.gpu, until) | self.towns.as_mut().is_some_and(|t| t.land(&self.gpu, until)) | self.labels.as_mut().is_some_and(|l| l.land(&mut self.gpu));
         let landed = lap();
         (self.camera.w, self.camera.h) = (size.0 as f64 / self.dpr, size.1 as f64 / self.dpr);
         if !self.held {

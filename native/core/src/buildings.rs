@@ -319,9 +319,10 @@ impl Towns {
         if h >= rule.least(d as f32) { h as f64 } else { 0.0 }
     }
     /// 届いた物を GPU へ上げる。まだ残っていれば true
-    pub fn land(&mut self, gpu: &Gpu) -> bool {
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_millis(3) {
+    pub fn land(&mut self, gpu: &Gpu, until: Instant) -> bool {
+        let mut first = true;
+        // 遅れているコマでも 1 枚は進める
+        while std::mem::take(&mut first) || Instant::now() < until {
             let Ok((id, least, fine, made)) = self.done.try_recv() else { return false };
             self.shared.0.lock().unwrap().busy.remove(&id);
             match made {
