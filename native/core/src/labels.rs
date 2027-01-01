@@ -319,7 +319,7 @@ impl Labels {
                     a();
                 }
             };
-            std::thread::Builder::new().name(format!("names-{n}")).spawn(work).expect("a thread");
+            std::thread::Builder::new().name(format!("names-{n}")).spawn(move || crate::yielding(work)).expect("a thread");
         }
         let (send, inked) = channel();
         let s = shared.clone();
@@ -739,9 +739,14 @@ fn behind(eye: &Eye, p: V3, foot: f64, height: &impl Fn(f64, f64) -> f64, top: &
     let rise = dot(mul(to, 1.0 / d), unit(p)).clamp(0.02, 0.9999);
     let flat = (1.0 - rise * rise).sqrt();
     let mut at = foot;
-    while at < (300.0 * flat / rise).min(600.0) && at / flat < d * 0.9 {
+    // 短い道のり＝経緯度は両端の間をまっすぐ分け、高さは地球の丸みの分だけ足す（1 点ごとに解き直さない）
+    let end = (300.0 * flat / rise).min(600.0).min(d * 0.9 * flat);
+    let (a, b) = (to_lon_lat(p), to_lon_lat(along(p, to, end / flat / d)));
+    let turn = (b.0 - a.0 + 540.0).rem_euclid(360.0) - 180.0;
+    while at < end {
         let s = at / flat;
-        let (lon, lat, h) = to_lon_lat(along(p, to, s / d));
+        let k = at / end;
+        let (lon, lat, h) = (a.0 + turn * k, a.1 + (b.1 - a.1) * k, a.2 + s * rise + at * at / (2.0 * A));
         let t = top(lon, lat, d - s);
         if t > 0.0 && height(lon, lat) + t > h + 2.0 {
             return true;
@@ -765,6 +770,30 @@ fn behind(eye: &Eye, p: V3, foot: f64, height: &impl Fn(f64, f64) -> f64, top: &
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 棟を調べる点は、目へのまっすぐな線の上に在る（高さも）
+    #[test]
+    fn the_short_way_to_the_eye_is_straight() {
+        let mut c = crate::camera::Camera::new(View { zoom: 16.0, lat: 35.68, lon: 139.767, pitch: 55.0, bearing: 40.0 });
+        (c.w, c.h) = (800.0, 1200.0);
+        let eye = c.eye();
+        let p = ecef(139.768, 35.681, 20.0);
+        let (seen, at) = (std::cell::Cell::new(0), std::cell::Cell::new((0.0, 0.0, 0.0)));
+        let to = sub(eye.pos, p);
+        let height = |lon: f64, lat: f64| {
+            // 直前に聞かれた点の、本当の高さより 2 m 低い地面＋ 3.9 m の棟＝隠れない。高さが 0.1 m でも低ければ隠れる
+            let (x, y, h) = at.get();
+            if (x, y) == (lon, lat) { h - 2.0 } else { -1e4 }
+        };
+        let top = |lon: f64, lat: f64, d: f64| {
+            let (x, y, h) = to_lon_lat(along(p, to, 1.0 - d / len(to)));
+            assert!(len(sub(ecef(lon, lat, 0.0), ecef(x, y, 0.0))) < 0.1);
+            at.set((lon, lat, h));
+            seen.set(seen.get() + 1);
+            3.9
+        };
+        assert!(!behind(&eye, p, 8.0, &height, &top));
+        assert!(seen.get() > 10);
+    }
     #[test]
     fn a_name_between_buildings_does_not_blink() {
         let first = Look::default().heard(false, 1);

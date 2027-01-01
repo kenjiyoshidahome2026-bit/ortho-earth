@@ -976,6 +976,7 @@ dependencies = [
  "earcut",
  "flate2",
  "geo-types",
+ "libc",
  "log",
  "mlt-core",
  "png",

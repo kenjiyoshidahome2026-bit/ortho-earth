@@ -298,7 +298,7 @@ impl Towns {
                     arrived();
                 }
             };
-            std::thread::Builder::new().name(format!("towns-{n}")).spawn(work).expect("a thread");
+            std::thread::Builder::new().name(format!("towns-{n}")).spawn(move || crate::yielding(work)).expect("a thread");
         }
         Some(Towns { order, kept: Map::default(), shared, done, raise: 0.0, most, retry: Map::default(), frame: 0, stats: Stats::default() })
     }

@@ -30,6 +30,8 @@ class MainActivity : Activity() {
 	private lateinit var words: TextView
 	private val times = ArrayList<Double>()
 	private var last = 0L
+	/** 記録を書いた直後の、数えないコマの数（書く手間で遅れる） */
+	private var skip = 0
 
 	override fun onCreate(saved: Bundle?) {
 		super.onCreate(saved)
@@ -136,6 +138,7 @@ class MainActivity : Activity() {
 		for (i in rows.indices.sortedByDescending { rows[it].first }.take(3)) for (k in maxOf(0, i - 1)..i)
 			Log.i("ortho-bench", "$name slow${if (k == i) "" else "-before"} at=$k/${rows.size} gap=%.1f %s".format(rows[k].first, rows[k].second.split(' ').filter { it.substringBefore('=') in SLOW }.joinToString(" ")))
 		rows.clear()
+		skip = 4
 		times.clear(); cpu.clear(); gpu.clear(); light.clear()
 		parts.values.forEach { it.clear() }
 	}
@@ -164,9 +167,9 @@ class MainActivity : Activity() {
 				}
 			}
 			if (from != 0L && now - from > 500_000_000L) {
-				if (last != 0L) times.add((now - last) / 1e6)
+				if (skip > 0) skip-- else if (last != 0L) times.add((now - last) / 1e6)
 				last = now
-				if (drew) note()
+				if (drew && skip == 0) note()
 			}
 			if (from != 0L && now - from > 3_500_000_000L) {
 				report(STILLS[n].first)
@@ -202,9 +205,9 @@ class MainActivity : Activity() {
 				return@frame
 			}
 			val t = (now - from) / 1e9
-			if (last != 0L) times.add((now - last) / 1e6)
+			if (skip > 0) skip-- else if (last != 0L) times.add((now - last) / 1e6)
 			last = now
-			if (drew) note()
+			if (drew && skip == 0) note()
 			if (t >= SPAN) {
 				report(s.name)
 				n++
@@ -238,9 +241,9 @@ class MainActivity : Activity() {
 					return@frame
 				}
 			}
-			if (last != 0L) times.add((now - last) / 1e6)
+			if (skip > 0) skip-- else if (last != 0L) times.add((now - last) / 1e6)
 			last = now
-			if (drew) note()
+			if (drew && skip == 0) note()
 			val (a, b) = ROUTE[n] to ROUTE[n + 1]
 			val k = ((t - n * LEG) / LEG).let { it * it * (3 - 2 * it) }
 			fun mix(x: Double, y: Double) = x + (y - x) * k

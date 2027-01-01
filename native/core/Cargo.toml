@@ -20,6 +20,9 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "vulkan", "metal"] }
 log = "0.4"
 
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 pollster = "0.4"
 png = "0.18"

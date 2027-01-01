@@ -23,6 +23,15 @@ use labels::{Ink, Labels};
 use std::sync::Arc;
 use tiles::{Stats, Tiles, last_zoom};
 
+/// 読んで作る糸の仕事：描く糸に CPU を譲る
+fn yielding(work: impl FnOnce()) {
+    // SAFETY: 今の糸の優先度を下げるだけ（Linux と Android では、0＝呼んだ糸）
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 5);
+    }
+    work();
+}
 pub struct Options {
     /// 画面の目盛り 1 つが何画素か
     pub dpr: f64,

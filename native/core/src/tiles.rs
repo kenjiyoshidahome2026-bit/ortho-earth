@@ -124,7 +124,7 @@ impl Tiles {
                     arrived();
                 }
             };
-            std::thread::Builder::new().name(format!("tiles-{n}")).spawn(work).expect("a thread");
+            std::thread::Builder::new().name(format!("tiles-{n}")).spawn(move || crate::yielding(work)).expect("a thread");
         }
         Tiles { tiles: Map::default(), shapes: Map::default(), shared, done, retry: Map::default(), frame: 0, dpr, budget, far, stats: Stats::default() }
     }

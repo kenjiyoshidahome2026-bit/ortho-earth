@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.PowerManager
+import android.os.Process
 import android.util.Log
 import android.view.Choreographer
 import android.view.MotionEvent
@@ -32,7 +33,7 @@ data class Tune(val samples: Int = 4, val aniso: Int = 8, val lean: Boolean = tr
  */
 class GlobeView(context: Context, private val sources: Sources, private val start: View, private val tune: Tune = Tune()) :
 	SurfaceView(context), SurfaceHolder.Callback, Choreographer.FrameCallback {
-	private val thread = HandlerThread("globe").apply { start() }
+	private val thread = HandlerThread("globe", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
 	private val hand = Handler(thread.looper)
 	private val dpr = resources.displayMetrics.density.toDouble()
 

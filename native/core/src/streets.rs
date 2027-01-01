@@ -43,6 +43,8 @@ pub struct Street {
     center: V3,
     r: f64,
     spots: Map<u64, Spot>,
+    /// 動いている間、このコマまでは見ない
+    idle: u64,
 }
 #[derive(Clone, Copy, Default)]
 struct Spot {
@@ -202,7 +204,7 @@ pub fn build(data: &Data, id: Id, lang: &str, plates: bool) -> Res<Vec<Street>> 
             let chars: Vec<char> = if signs.is_empty() { text.chars().collect() } else { vec![] };
             // 標識は、線が画面で 60 より長ければ立てる
             let least = if signs.is_empty() { chars.iter().map(|&c| if (c as u32) < 0x1100 { 0.5 } else { 1.0 }).sum() } else { 60.0 / style().streets[kind].size };
-            out.push(Street { name: 0, glyphs: vec![], least, signs: signs.clone(), kind, upright: chars.iter().any(|&c| cjk(c)), chars, text: text.clone(), deep: !tunnel.is_empty(), line, run, center: mul(along(lo, hi, 1.0), 0.5), r: len(sub(hi, lo)) / 2.0, spots: Map::default() });
+            out.push(Street { name: 0, glyphs: vec![], least, signs: signs.clone(), kind, upright: chars.iter().any(|&c| cjk(c)), chars, text: text.clone(), deep: !tunnel.is_empty(), line, run, center: mul(along(lo, hi, 1.0), 0.5), r: len(sub(hi, lo)) / 2.0, spots: Map::default(), idle: 0 });
         }
     }
     Ok(out)
@@ -235,7 +237,8 @@ impl Street {
         let need = (if self.upright { tall.max(wide) } else { wide }) / 2.0 + size * 0.8;
         // 真ん中から片側へ、画面の長さが足りるまで頂点をたどる
         let walk = |at: &mut dyn Iterator<Item = usize>| -> Option<Vec<(f64, f64)>> {
-            let (mut out, mut sum) = (vec![mid], 0.0);
+            let (mut out, mut sum) = (Vec::with_capacity(32), 0.0);
+            out.push(mid);
             for i in at {
                 let (x, y, _) = eye.screen(self.line[i])?;
                 let p = *out.last().unwrap();
@@ -256,7 +259,8 @@ impl Street {
         p.reverse();
         let middle = p.len() - 1;
         p.extend_from_slice(&b[1..]);
-        let mut cum = vec![0.0];
+        let mut cum = Vec::with_capacity(p.len());
+        cum.push(0.0);
         for w in p.windows(2) {
             cum.push(cum.last().unwrap() + (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1));
         }
@@ -275,7 +279,7 @@ impl Street {
         let sign = if *back { -1.0 } else { 1.0 };
         let mut s = -(if down { tall } else { wide }) / 2.0;
         let mut prev: Option<f64> = None;
-        let mut out = vec![];
+        let mut out = Vec::with_capacity(self.chars.len());
         for i in 0..self.chars.len() {
             let w = if down { high(i) } else { widths[i] * size };
             let c = s + w / 2.0;
@@ -385,8 +389,11 @@ impl Streets {
             kind: usize,
         }
         let mut list: Vec<Try> = vec![];
-        for (tile, t) in tiles.iter().enumerate() {
-            for (at, s) in t.iter().enumerate() {
+        for (tile, t) in tiles.iter_mut().enumerate() {
+            for (at, s) in t.iter_mut().enumerate() {
+                if v.moving && s.idle > f {
+                    continue;
+                }
                 let look = &st[s.kind];
                 if v.zoom < look.from || (s.deep && sunk) {
                     continue;
@@ -400,20 +407,25 @@ impl Streets {
                     || dot(d, eye.right).abs() - s.r * 1.5 > (z + s.r) * tx
                     || dot(d, eye.up).abs() - s.r * 1.5 > (z + s.r) * ty
                 {
+                    s.idle = f + 5 + at as u64 % 4; // 短すぎるか画面の外＝少し休む
                     continue;
                 }
                 // 置く所は線の 2 等分・4 等分…の点。寄るほど間の点が増えるだけ＝前からの名前は動かない
                 let n = (total * eye.focal / eye.dist / GAP).log2().round().clamp(1.0, 12.0).exp2() as u32;
-                // 標識は、名前を置く点の間に立てる（Web 版は同じ点で競う＝名前の有る道では、ほとんど出ない）
-                let (from, shift) = if s.signs.is_empty() { (1, 0.0) } else { (0, 0.5) };
-                for i in from..n {
-                    let m = (i as f64 + shift) / n as f64;
+                // 標識は 4 倍細かい点で、空いた所を探す（Web 版は名前と同じ点で競う＝名前の有る道では、ほとんど出ない）
+                let n = if s.signs.is_empty() { n } else { n * 4 };
+                for i in 1..n {
+                    let m = i as f64 / n as f64;
+                    let old = s.spots.get(&m.to_bits());
+                    if v.moving && old.is_some_and(|q| q.failed > 0 && q.failed + REST > f && !(q.seen + 1 == f && q.alpha > 0.0)) {
+                        continue;
+                    }
                     let p = s.point(m * total);
                     let Some((x, y, z)) = eye.screen(p) else { continue };
                     if x < 0.0 || x > eye.w || y < 0.0 || y > eye.h || z > far {
                         continue;
                     }
-                    let alpha = s.spots.get(&m.to_bits()).filter(|q| q.seen + 1 == f).map_or(0.0, |q| q.alpha);
+                    let alpha = old.filter(|q| q.seen + 1 == f).map_or(0.0, |q| q.alpha);
                     list.push(Try { tile, at, m, p, z, here: (x, y), alpha, length: s.line.len(), kind: s.kind * 2 + !s.signs.is_empty() as usize });
                 }
             }
@@ -423,6 +435,7 @@ impl Streets {
         let mut placed: Map<u32, Vec<(f64, f64)>> = Map::default();
         let mut wanted: HashSet<(char, u32)> = HashSet::new();
         let (mut count, mut tries, mut fading) = (0, 0, false);
+        let (mut widths, mut cells) = (vec![], vec![]);
         for t in list {
             if count >= MOST || tries >= TRIES {
                 break;
@@ -502,7 +515,8 @@ impl Streets {
             // 字がそろうまで待つ
             let size = st[s.kind].size;
             let step = (size * 2.0).round() as u32;
-            let (mut widths, mut cells) = (vec![], vec![]);
+            widths.clear();
+            cells.clear();
             for &n in &s.glyphs {
                 let g = &self.glyphs[n as usize];
                 let c = g.c;
