@@ -21,6 +21,23 @@ out.mkdir(parents=True, exist_ok=True)
 language, speaker = LANGS[a.lang]
 k, n = map(int, a.part.split("/"))
 jobs = []
+
+
+def trim(w, sr):
+    """頭と尻の無音と、話し出す前の息（小さい音の後に 0.25 秒より長い無音）を落とす"""
+    import numpy as np
+
+    n = sr // 25
+    level = np.sqrt((w[: len(w) // n * n].reshape(-1, n) ** 2).mean(1))
+    level /= np.percentile(level, 90)
+    start = int(np.flatnonzero(level > 0.12)[0])
+    gap = next((i for i in range(start, 20) if (level[i : i + 6] < 0.1).all()), None)
+    if gap is not None and level[:gap].max() < 0.55:
+        start = gap + int(np.flatnonzero(level[gap:] > 0.12)[0])
+    end = int(np.flatnonzero(level > 0.06)[-1])
+    return w[max(0, start - 1) * n : (end + 4) * n]
+
+
 for i, (id, line) in enumerate(words["lines"].items()):
     say = re.sub(r"\s*\n\s*", "" if a.lang in ("ja", "zh") else " ", line.get("say", line["text"]))
     key = hashlib.sha256(json.dumps([say, language, speaker, MODEL, STYLE]).encode()).hexdigest()[:16]
@@ -49,8 +66,7 @@ if jobs:
             wav, sr = model.generate_custom_voice(text=say, language=language, speaker=speaker, instruct=STYLE,
                                                    max_new_tokens=int(13 * (2 + len(say) * (0.3 if a.lang in ("ja", "zh", "ko") else 0.12))))  # 終わりを見失って、いつまでも続けることがある
             w = np.asarray(wav[0], dtype=np.float32)
-            loud = np.flatnonzero(np.abs(w) > 0.025)  # 頭の息の音は落とす
-            w = w[max(0, loud[0] - sr // 50) : loud[-1] + sr // 8]
+            w = trim(w, sr)
             heard, score = "", 1.0
             if ear:
                 t = np.arange(0, len(w) / sr, 1 / 16000)

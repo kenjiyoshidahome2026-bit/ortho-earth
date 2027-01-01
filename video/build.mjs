@@ -24,6 +24,11 @@ const run = (cmd, args) => {
 	return r.stdout.trim();
 };
 const secsOf = (f) => +run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f]);
+/** 聞こえる大きさ（LUFS） */
+const loudness = (f) => {
+	const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", f, "-af", "ebur128", "-f", "null", "-"], { encoding: "utf8" });
+	return +/I:\s+(-?[\d.]+) LUFS\s+Threshold[\s\S]*$/.exec(r.stderr.slice(r.stderr.lastIndexOf("Summary")))[1];
+};
 const x264 = (crf) => [
 	"-c:v",
 	"libx264",
@@ -109,11 +114,11 @@ for (const lang of langs.split(",")) {
 	const sound = [
 		...voices.map(
 			(v, i) =>
-				`[${i + 1}:a]aresample=48000,aformat=channel_layouts=stereo${v.k > 1 ? `,atempo=${v.k.toFixed(4)}` : ""},loudnorm=I=-17:TP=-2:LRA=7,aresample=48000,adelay=${Math.round(v.at * 1000)}:all=1[a${i}]`,
+				`[${i + 1}:a]aresample=48000,aformat=channel_layouts=stereo${v.k > 1 ? `,atempo=${v.k.toFixed(4)}` : ""},volume=${(-17 - loudness(v.file)).toFixed(1)}dB,adelay=${Math.round(v.at * 1000)}:all=1[a${i}]`,
 		),
 		`${voices.map((_, i) => `[a${i}]`).join("")}amix=inputs=${voices.length}:normalize=0:dropout_transition=0,apad,atrim=duration=${p.secs},asplit[say][key]`,
-		`[0:a]volume=-5dB[m];[m][key]sidechaincompress=threshold=0.02:ratio=6:attack=120:release=900[low]`,
-		`[low][say]amix=inputs=2:normalize=0,alimiter=limit=0.85,loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000,atrim=duration=${p.secs}[a]`,
+		`[0:a]volume=${(-23 - loudness(music)).toFixed(1)}dB[m];[m][key]sidechaincompress=threshold=0.02:ratio=3:attack=150:release=900[low]`,
+		`[low][say]amix=inputs=2:normalize=0,volume=3.5dB,alimiter=limit=0.84:level=false,atrim=duration=${p.secs}[a]`,
 	].join(";");
 	run("ffmpeg", [
 		"-v",
