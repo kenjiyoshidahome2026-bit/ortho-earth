@@ -19,4 +19,5 @@ internal object Native {
 	@JvmStatic external fun hot(at: Long, hot: Boolean)
 	@JvmStatic external fun look(at: Long, lon: Double, lat: Double, zoom: Double, pitch: Double, bearing: Double)
 	@JvmStatic external fun stats(at: Long): String
+	@JvmStatic external fun memory(at: Long): String
 }

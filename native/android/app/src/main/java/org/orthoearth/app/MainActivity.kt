@@ -123,6 +123,7 @@ class MainActivity : Activity() {
 			name, t.size, t.average(), at(t, .5), at(t, .95), at(t, .99), t.last(), at(cpu.sorted(), .5), at(cpu.sorted(), .95), at(gpu.sorted(), .5), at(gpu.sorted(), .95), light.average() * 100, memory(),
 		)
 		Log.i("ortho-bench", line)
+		globe.detail { Log.i("ortho-bench", "$name $it") }
 		runOnUiThread { words.append("$line\n") }
 		times.clear(); cpu.clear(); gpu.clear(); light.clear()
 	}

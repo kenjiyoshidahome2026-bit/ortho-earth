@@ -50,7 +50,7 @@ impl App {
         let want = RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() };
         let adapter = pollster::block_on(instance.request_adapter(&want)).map_err(|e| e.to_string())?;
         log::info!("{:?}", adapter.get_info());
-        let want = DeviceDescriptor { required_features: gpu::features(&adapter), required_limits: Limits::downlevel_defaults().using_resolution(adapter.limits()), ..Default::default() };
+        let want = DeviceDescriptor { required_features: gpu::features(&adapter), required_limits: Limits::downlevel_defaults().using_resolution(adapter.limits()), memory_hints: gpu::BLOCKS, ..Default::default() };
         let (device, queue) = pollster::block_on(adapter.request_device(&want)).map_err(|e| e.to_string())?;
         let format = plain(&surface.get_capabilities(&adapter).formats).ok_or("no plain 8-bit surface format")?;
         let dirty = Arc::new(AtomicBool::new(true));
@@ -221,6 +221,15 @@ extern "system" fn Java_org_orthoearth_globe_Native_hot(mut env: JNIEnv, _: JCla
     guard(&mut env, (), |_| {
         app(at)?.globe.hot = hot != 0;
         Ok(())
+    })
+}
+/// GPU のメモリ：使っている分と、まとめて確保してある分（MB）
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_memory(mut env: JNIEnv, _: JClass, at: jlong) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let r = app(at)?.globe.gpu.device.generate_allocator_report();
+        let t = r.map_or(String::new(), |r| format!(" gpu_used={} gpu_held={} gpu_blocks={}", r.total_allocated_bytes >> 20, r.total_reserved_bytes >> 20, r.blocks.len()));
+        Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
     })
 }
 /// 今の視点と、測った値：空白区切りの「名前=値」

@@ -187,6 +187,8 @@ fn lean(code: &str) -> String {
     let code = OFF.iter().fold(code.to_string(), |c, o| c.replace(o, "0.0"));
     EARLY.iter().fold(code, |c, [a, b]| c.replace(a, b))
 }
+/// GPU のメモリを確保する 1 まとまりの大きさ。wgpu の既定（128〜256 MB）では、少し溢れただけで 128 MB 増える
+pub const BLOCKS: MemoryHints = MemoryHints::Manual { suballocated_device_memory_block_size: 16 << 20..64 << 20 };
 /// この芯が使いたい機能のうち、端末に在る物
 pub fn features(a: &Adapter) -> Features {
     a.features() & (Features::DEPTH32FLOAT_STENCIL8 | Features::TIMESTAMP_QUERY)

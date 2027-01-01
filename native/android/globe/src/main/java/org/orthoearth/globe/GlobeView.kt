@@ -67,6 +67,8 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 	fun look(v: View) = run { if (core != 0L) Native.look(core, v.lon, v.lat, v.zoom, v.pitch, v.bearing) }
 	/** 測った値を、描く糸から渡す */
 	fun stats(to: (String) -> Unit) = run { if (core != 0L) to(Native.stats(core)) }
+	/** 値に GPU のメモリを足した物。数えるのに手間が掛かる＝毎コマは呼ばない */
+	fun detail(to: (String) -> Unit) = run { if (core != 0L) to(Native.stats(core) + Native.memory(core)) }
 	/** 片付ける。この後は使えない */
 	fun close() {
 		hand.post {
