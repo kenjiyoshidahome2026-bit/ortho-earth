@@ -42,7 +42,7 @@ fn plain(formats: &[TextureFormat]) -> Option<TextureFormat> {
     [TextureFormat::Rgba8Unorm, TextureFormat::Bgra8Unorm].into_iter().find(|f| formats.contains(f))
 }
 impl App {
-    fn new(window: NativeWindow, sources: Sources, view: View, dpr: f64, samples: u32, budget: u64) -> Result<App, String> {
+    fn new(window: NativeWindow, sources: Sources, view: View, dpr: f64, tune: gpu::Tune, budget: u64) -> Result<App, String> {
         let mut d = InstanceDescriptor::new_without_display_handle();
         d.backends = Backends::VULKAN;
         let instance = Instance::new(d);
@@ -57,7 +57,7 @@ impl App {
         let d = dirty.clone();
         let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(3).clamp(2, 6);
         let o = Options { dpr, workers, budget };
-        let globe = Globe::new(gpu::Gpu::new(device, queue, format, samples), &sources, view, o, Arc::new(move || d.store(true, Ordering::Release)))?;
+        let globe = Globe::new(gpu::Gpu::new(device, queue, format, tune), &sources, view, o, Arc::new(move || d.store(true, Ordering::Release)))?;
         globe.problems.iter().for_each(|p| log::warn!("{p}"));
         let mut app = App { globe, screen: None, instance, adapter, dpr, dirty, cpu: 0.0 };
         app.attach(surface, window, format)?;
@@ -132,7 +132,7 @@ fn window(env: &JNIEnv, surface: &JObject) -> Result<NativeWindow, String> {
 /// sources＝改行で区切った「名前=場所」
 #[unsafe(no_mangle)]
 extern "system" fn Java_org_orthoearth_globe_Native_create(
-    mut env: JNIEnv, _: JClass, surface: JObject, sources: JString, lon: jdouble, lat: jdouble, zoom: jdouble, pitch: jdouble, bearing: jdouble, dpr: jdouble, samples: jint, budget: jlong,
+    mut env: JNIEnv, _: JClass, surface: JObject, sources: JString, lon: jdouble, lat: jdouble, zoom: jdouble, pitch: jdouble, bearing: jdouble, dpr: jdouble, samples: jint, aniso: jint, lean: jboolean, roads: jboolean, budget: jlong,
 ) -> jlong {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("ortho"));
     guard(&mut env, 0, |env| {
@@ -140,7 +140,7 @@ extern "system" fn Java_org_orthoearth_globe_Native_create(
         let find = |k: &str| list.lines().find_map(|l| l.split_once('=').filter(|p| p.0 == k)).map(|p| p.1.to_string());
         let s = Sources { map: find("map").ok_or("no map bundle")?, patch: find("patch"), dem: find("dem"), world: find("world"), coast: find("coast") };
         let w = window(env, &surface)?;
-        let a = App::new(w, s, View { lon, lat, zoom, pitch, bearing }, dpr, samples as u32, budget as u64)?;
+        let a = App::new(w, s, View { lon, lat, zoom, pitch, bearing }, dpr, gpu::Tune { samples: samples as u32, aniso: aniso as u16, lean: lean != 0, roads: roads != 0 }, budget as u64)?;
         Ok(Box::into_raw(Box::new(a)) as jlong)
     })
 }

@@ -13,11 +13,13 @@ import android.widget.TextView
 import java.io.File
 import org.orthoearth.globe.GlobeView
 import org.orthoearth.globe.Sources
+import org.orthoearth.globe.Tune
 import org.orthoearth.globe.View
 
 /**
  * 試作の画面：地球儀・測った値・出典。
- * adb から：--es view 14/35.68/139.77/50/20（zoom/緯度/経度/傾き/方位）・--ez bench true（決まった道を動かして測る）・--ei samples 1
+ * adb から：--es view 14/35.68/139.77/50/20（zoom/緯度/経度/傾き/方位）・--ez bench true（決まった道を動かして測る）
+ * --ez still true＝決まった眺めで止まって測る。--ei samples 1・--ei aniso 2・--ez lean false・--ez roads false・--ei budget 200（MB）で加減を変える
  */
 class MainActivity : Activity() {
 	private lateinit var globe: GlobeView
@@ -32,8 +34,13 @@ class MainActivity : Activity() {
 		val r2 = "https://r2.equaltiles.org/GIS/hpx/"
 		val sources = Sources(r2 + "jtrial-parts/base", r2 + "jtrial/world/roads-patch", r2 + "jtrial-parts/dem", world.path, r2 + "jtrial/world/coast")
 		val bench = intent.getBooleanExtra("bench", false)
-		val start = intent.getStringExtra("view")?.let(::parse) ?: if (bench) ROUTE[0] else View(138.5, 36.0, 3.2)
-		globe = GlobeView(this, sources, start, intent.getIntExtra("samples", 4))
+		val still = intent.getBooleanExtra("still", false)
+		val tune = Tune(
+			intent.getIntExtra("samples", 4), intent.getIntExtra("aniso", 8), intent.getBooleanExtra("lean", true), intent.getBooleanExtra("roads", true),
+			intent.getIntExtra("budget", 300).toLong() shl 20,
+		)
+		val start = intent.getStringExtra("view")?.let(::parse) ?: if (still) STILLS[0].second else if (bench) ROUTE[0] else View(138.5, 36.0, 3.2)
+		globe = GlobeView(this, sources, start, tune)
 		words = label(Gravity.TOP or Gravity.START)
 		val credit = label(Gravity.BOTTOM or Gravity.END).apply { text = "© OpenStreetMap contributors / EqualTiles" }
 		val box = FrameLayout(this)
@@ -47,7 +54,8 @@ class MainActivity : Activity() {
 		}
 		setContentView(box)
 		globe.onError = { e -> runOnUiThread { words.text = "止まりました：${e.message}" } }
-		if (bench) bench() else watch()
+		if (bench || still) Log.i("ortho-bench", "tune $tune")
+		if (still) still() else if (bench) bench() else watch()
 	}
 	override fun onDestroy() {
 		globe.close()
@@ -76,7 +84,12 @@ class MainActivity : Activity() {
 		}
 		return to
 	}
-	private fun memory(): Long = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss / 1024L
+	/** 使っているメモリー（MB）：合計・GPU・Rust */
+	private fun memory(): String {
+		val m = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }
+		val mb = { k: String -> (m.getMemoryStat(k) ?: "0").toLong() / 1024 }
+		return "pss=${m.totalPss / 1024}MB graphics=${mb("summary.graphics")} native=${mb("summary.native-heap")}"
+	}
 
 	/** ふだん：続けて描いたコマの間隔を、1 秒ごとに見せる */
 	private fun watch() {
@@ -93,23 +106,53 @@ class MainActivity : Activity() {
 		}
 	}
 
+	// 測っている間の値（描く糸だけが触る）
+	private val cpu = ArrayList<Double>()
+	private val gpu = ArrayList<Double>()
+	private fun report(name: String) {
+		if (times.isEmpty()) return
+		val t = times.sorted()
+		val at = { l: List<Double>, q: Double -> if (l.isEmpty()) 0.0 else l[((l.size - 1) * q).toInt()] }
+		val line = "leg=%s frames=%d mean=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f cpu50=%.2f cpu95=%.2f gpu50=%.2f gpu95=%.2f %s".format(
+			name, t.size, t.average(), at(t, .5), at(t, .95), at(t, .99), t.last(), at(cpu.sorted(), .5), at(cpu.sorted(), .95), at(gpu.sorted(), .5), at(gpu.sorted(), .95), memory(),
+		)
+		Log.i("ortho-bench", line)
+		runOnUiThread { words.append("$line\n") }
+		times.clear(); cpu.clear(); gpu.clear()
+	}
+	private fun note() = globe.stats { s ->
+		fun of(k: String) = s.substringAfter(" $k=", "0").substringBefore(' ').toDouble()
+		cpu.add(of("cpu")); gpu.add(of("gpu"))
+	}
+	/** 決まった眺めで、全部届いてから同じ絵を描き続けて測る */
+	private fun still() {
+		var n = 0
+		var from = 0L
+		var begun = 0L
+		globe.onFrame = { now, drew ->
+			if (begun == 0L) begun = now
+			globe.stats { s -> if (from == 0L && now - begun > 1_000_000_000L && (s.contains(" missing=0 loading=0 ") || now - begun > 15_000_000_000L)) from = now }
+			if (from != 0L && now - from > 500_000_000L) {
+				if (last != 0L) times.add((now - last) / 1e6)
+				last = now
+				if (drew) note()
+			}
+			if (from != 0L && now - from > 3_500_000_000L) {
+				report(STILLS[n].first)
+				n++
+				from = 0L; begun = 0L; last = 0L
+			}
+			if (n == STILLS.size) {
+				globe.onFrame = null
+				Log.i("ortho-bench", "done")
+			} else globe.look(STILLS[n].second)
+		}
+	}
+
 	/** 決まった道を同じ速さで動かし、コマの間隔・CPU と GPU の時間・メモリーを記録する（adb logcat -s ortho-bench） */
 	private fun bench() {
 		var from = 0L
 		var leg = -1
-		val cpu = ArrayList<Double>()
-		val gpu = ArrayList<Double>()
-		fun report(name: String) {
-			if (times.isEmpty()) return
-			val t = times.sorted()
-			val at = { l: List<Double>, q: Double -> if (l.isEmpty()) 0.0 else l[((l.size - 1) * q).toInt()] }
-			val line = "leg=%s frames=%d mean=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f cpu50=%.2f cpu95=%.2f gpu50=%.2f gpu95=%.2f pss=%dMB".format(
-				name, t.size, t.average(), at(t, .5), at(t, .95), at(t, .99), t.last(), at(cpu.sorted(), .5), at(cpu.sorted(), .95), at(gpu.sorted(), .5), at(gpu.sorted(), .95), memory(),
-			)
-			Log.i("ortho-bench", line)
-			runOnUiThread { words.append("$line\n") }
-			times.clear(); cpu.clear(); gpu.clear()
-		}
 		globe.onFrame = frame@{ now, drew ->
 			if (from == 0L) from = now
 			val t = (now - from) / 1e9
@@ -126,10 +169,7 @@ class MainActivity : Activity() {
 			}
 			if (last != 0L) times.add((now - last) / 1e6)
 			last = now
-			if (drew) globe.stats { s ->
-				fun of(k: String) = s.substringAfter(" $k=", "0").substringBefore(' ').toDouble()
-				cpu.add(of("cpu")); gpu.add(of("gpu"))
-			}
+			if (drew) note()
 			val (a, b) = ROUTE[n] to ROUTE[n + 1]
 			val k = ((t - n * LEG) / LEG).let { it * it * (3 - 2 * it) }
 			fun mix(x: Double, y: Double) = x + (y - x) * k
@@ -143,6 +183,7 @@ class MainActivity : Activity() {
 			View(138.5, 30.0, 2.6), View(178.5, 20.0, 2.8), View(138.73, 35.2, 9.0, 55.0), View(138.73, 35.36, 11.5, 65.0, 120.0),
 			View(139.70, 35.60, 13.0, 50.0, 30.0), View(139.767, 35.681, 15.5, 60.0, 60.0), View(139.80, 35.72, 15.5, 60.0, 120.0),
 		)
+		val STILLS = listOf("globe" to View(138.5, 30.0, 2.6), "fuji" to View(138.73, 35.36, 11.5, 65.0, 120.0), "tokyo" to View(139.767, 35.681, 15.5, 60.0, 60.0))
 		val NAMES = listOf("globe-spin", "dive-to-fuji", "orbit-fuji", "fuji-to-tokyo", "into-tokyo", "along-tokyo")
 	}
 }

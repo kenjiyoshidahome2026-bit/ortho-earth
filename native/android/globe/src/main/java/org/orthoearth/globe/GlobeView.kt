@@ -19,11 +19,14 @@ data class View(val lon: Double, val lat: Double, val zoom: Double, val pitch: D
 /** 束の在りか（フォルダか URL） */
 data class Sources(val map: String, val patch: String? = null, val dem: String? = null, val world: String? = null, val coast: String? = null)
 
+/** 絵の質と速さの加減。budget＝GPU に置いてよいタイルの大きさ（バイト） */
+data class Tune(val samples: Int = 4, val aniso: Int = 8, val lean: Boolean = true, val roads: Boolean = true, val budget: Long = 300L shl 20)
+
 /**
  * 地球儀の画面。描くのは専用の糸＝アプリの画面の糸を待たせない。
  * 1 本指＝動かす・2 本指＝拡大と回転・2 本指を揃えて上下＝傾ける。
  */
-class GlobeView(context: Context, private val sources: Sources, private val start: View, private val samples: Int = 4, private val budget: Long = 300L shl 20) :
+class GlobeView(context: Context, private val sources: Sources, private val start: View, private val tune: Tune = Tune()) :
 	SurfaceView(context), SurfaceHolder.Callback, Choreographer.FrameCallback {
 	private val thread = HandlerThread("globe").apply { start() }
 	private val hand = Handler(thread.looper)
@@ -75,7 +78,7 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 		if (core == 0L) {
 			val s = listOf("map" to sources.map, "patch" to sources.patch, "dem" to sources.dem, "world" to sources.world, "coast" to sources.coast)
 				.filter { it.second != null }.joinToString("\n") { "${it.first}=${it.second}" }
-			core = Native.create(holder.surface, s, start.lon, start.lat, start.zoom, start.pitch, start.bearing, dpr, samples, budget)
+			core = Native.create(holder.surface, s, start.lon, start.lat, start.zoom, start.pitch, start.bearing, dpr, tune.samples, tune.aniso, tune.lean, tune.roads, tune.budget)
 		} else Native.surface(core, holder.surface)
 		if (!showing) {
 			showing = true

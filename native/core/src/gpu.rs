@@ -45,6 +45,7 @@ pub struct Gpu {
     pub device: Device,
     pub queue: Queue,
     samples: u32,
+    roads: bool,
     depth_format: TextureFormat,
     frame: Buffer,
     frame_group: BindGroup,
@@ -61,13 +62,53 @@ pub struct Gpu {
     targets: Option<Targets>,
     clock: Option<Clock>,
 }
+/// 絵の質と速さの加減（測って決めるための物）
+#[derive(Clone, Copy, Debug)]
+pub struct Tune {
+    /// 縁をなめらかにする標本の数（1 か 4）
+    pub samples: u32,
+    /// 斜めに見た絵をくっきりさせる度合い（1〜16）
+    pub aniso: u16,
+    /// 今は使わない見せ方をシェーダーから外す
+    pub lean: bool,
+    pub roads: bool,
+}
+impl Default for Tune {
+    fn default() -> Tune {
+        Tune { samples: 4, aniso: 8, lean: true, roads: true }
+    }
+}
+/// この芯ではまだ切ってある見せ方（太陽光・平らな地図・他の星・配色テーマ・等高線・衛星の絵・重ねるデータ・灯）の強さ。
+/// 0 と決め打ちすると、GPU の翻訳器がその先の計算を全部落とせる
+const OFF: [&str; 10] = [
+    "F.light.w", "F.chart.w", "F.home.w", "F.skin[0].w", "F.skin[1].w", "F.over.x", "F.more.w", "F.grow.w", "F.veil.z", "F.space.x",
+];
+/// 答えが変わらない（か、8 bit の色に出ない）所では、重い計算の前に帰る。[元の文, 替える文]
+const EARLY: [[&str; 2]; 5] = [
+    // 近い地面に霞は無い＝空の色を求めない
+    [
+        "	return mix(c, sky(normalize(p)), F.tone.w * smoothstep(0.25, 1.0, dist / F.fwd.w));",
+        "	let k = F.tone.w * smoothstep(0.25, 1.0, dist / F.fwd.w); if (k <= 0.002) { return c; }\n	return mix(c, sky(normalize(p)), k);",
+    ],
+    // 平らな所に陰影は無い
+    ["let len = length(d);\n	let a =", "let len = length(d); if (len < 2e-3) { return c; }\n	let a ="],
+    // 深さの色は zoom 8 まで、標高の色は 13 まで
+    ["	let wet = mix(vec3f(1.0), sea(min(h, 0.0)), mix(1.000, 0.000, clamp((z - 5.0) / 3.0, 0.0, 1.0)));", "	var wet = vec3f(1.0); if (z < 8.0) { wet = mix(wet, sea(min(h, 0.0)), 1.0 - clamp((z - 5.0) / 3.0, 0.0, 1.0)); }"],
+    ["	let dry = mix(vec3f(1.0), mix(land(h), landNear(h), smoothstep(5.5, 7, z)), mix(0.550, 0.000, clamp((z - 11.0) / 2.0, 0.0, 1.0)));", "	var dry = vec3f(1.0); if (z < 13.0) { dry = landNear(h); if (z < 7.0) { dry = mix(land(h), dry, smoothstep(5.5, 7.0, z)); } dry = mix(vec3f(1.0), dry, mix(0.550, 0.000, clamp((z - 11.0) / 2.0, 0.0, 1.0))); }"],
+    ["textureSample(over, smp, v.uv) * 0.0", "vec4f(0.0)"],
+];
+fn lean(code: &str) -> String {
+    let code = OFF.iter().fold(code.to_string(), |c, o| c.replace(o, "0.0"));
+    EARLY.iter().fold(code, |c, [a, b]| c.replace(a, b))
+}
 /// この芯が使いたい機能のうち、端末に在る物
 pub fn features(a: &Adapter) -> Features {
     a.features() & (Features::DEPTH32FLOAT_STENCIL8 | Features::TIMESTAMP_QUERY)
 }
 impl Gpu {
-    /// format＝描く先の形（sRGB への変換が付かない物）・samples＝縁をなめらかにする標本の数（1 か 4）
-    pub fn new(device: Device, queue: Queue, format: TextureFormat, samples: u32) -> Gpu {
+    /// format＝描く先の形（sRGB への変換が付かない物）
+    pub fn new(device: Device, queue: Queue, format: TextureFormat, tune: Tune) -> Gpu {
+        let samples = tune.samples;
         let depth_format = if device.features().contains(Features::DEPTH32FLOAT_STENCIL8) {
             TextureFormat::Depth32FloatStencil8
         } else {
@@ -97,6 +138,7 @@ impl Gpu {
         let shift = [attr(3, 0, Float32x4), attr(4, 16, Float32x3)];
         let buffer = |array_stride, step_mode, attributes| Some(VertexBufferLayout { array_stride, step_mode, attributes });
         let pipe = |code: &str, layouts: &[Option<&BindGroupLayout>], buffers: &[Option<VertexBufferLayout>], solid: bool, line: bool| {
+            let code = if tune.lean { lean(code) } else { code.to_string() };
             let module = device.create_shader_module(ShaderModuleDescriptor { label: None, source: ShaderSource::Wgsl(code.into()) });
             let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: layouts, immediate_size: 0 });
             let face = match (solid, line) {
@@ -166,7 +208,7 @@ impl Gpu {
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
             mipmap_filter: MipmapFilterMode::Linear,
-            anisotropy_clamp: 8,
+            anisotropy_clamp: tune.aniso,
             ..Default::default()
         });
         let frame = device.create_buffer(&BufferDescriptor { label: None, size: 592, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
@@ -196,7 +238,7 @@ impl Gpu {
                 period: queue.get_timestamp_period(),
             }
         });
-        Gpu { device, queue, samples, depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, sky, targets: None, clock }
+        Gpu { device, queue, samples, roads: tune.roads, depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, sky, targets: None, clock }
     }
     /// 直近に測れた、GPU が 1 コマを描いた時間（ms）。測れない端末では 0
     pub fn gpu_ms(&self) -> f64 {
@@ -283,7 +325,7 @@ impl Gpu {
             // 道：縁を全部敷いてから、種類の低い順に中を塗る（タイルを跨いでも重なりの順が同じ）
             p.set_pipeline(&self.road);
             for edge in [1u32, 0] {
-                for (k, road) in (0u32..).zip(&style().roads) {
+                for (k, road) in (0u32..).zip(&style().roads).filter(|_| self.roads) {
                     let from = if edge == 1 { road.casing } else { Some(road.from - road.soft) };
                     let Some(from) = from else { continue };
                     let mut ready = false;
@@ -381,4 +423,21 @@ fn uniforms(eye: &Eye, clearance: f64, green: f64) -> Vec<f32> {
     v.extend([0.0; 4]); // over
     debug_assert_eq!(v.len(), 148);
     v.into_iter().map(|x| x as f32).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Web 版のシェーダーが変わって、外す所が見つからなくなったら知らせる
+    #[test]
+    fn the_lean_shader_finds_everything_it_cuts() {
+        let ground = include_str!("../shaders/ground.wgsl");
+        let cut = OFF.iter().fold(ground.to_string(), |c, o| {
+            assert!(c.contains(o), "{o}");
+            c.replace(o, "0.0")
+        });
+        for [a, _] in EARLY {
+            assert_eq!(cut.matches(a).count(), 1, "{a}");
+        }
+    }
 }

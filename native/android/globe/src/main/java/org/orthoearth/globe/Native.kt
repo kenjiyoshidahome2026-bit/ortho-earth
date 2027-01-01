@@ -8,7 +8,8 @@ internal object Native {
 		System.loadLibrary("ortho")
 	}
 	@JvmStatic external fun create(
-		surface: Surface, sources: String, lon: Double, lat: Double, zoom: Double, pitch: Double, bearing: Double, dpr: Double, samples: Int, budget: Long,
+		surface: Surface, sources: String, lon: Double, lat: Double, zoom: Double, pitch: Double, bearing: Double, dpr: Double,
+		samples: Int, aniso: Int, lean: Boolean, roads: Boolean, budget: Long,
 	): Long
 	@JvmStatic external fun destroy(at: Long)
 	@JvmStatic external fun surface(at: Long, surface: Surface?)
