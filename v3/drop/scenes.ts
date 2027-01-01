@@ -76,6 +76,12 @@ export const say = (v: Words | undefined, lang: string): string =>
 export const captionOf = ({ words: w }: Step, lang: string): string =>
 	w.caption ?? w[lang] ?? (lang === "ja" ? w.jp : undefined) ?? w.title ?? "";
 
+/** 字幕の中身。同じなら、次の場面へ移っても出したままにする */
+export const captionKey = (q: Step, lang: string): string => {
+	const text = captionOf(q, lang);
+	return text && JSON.stringify([text, say(q.sub, lang), q.look]);
+};
+
 export const isScript = (o: unknown): boolean => (o as { type?: unknown } | null)?.type === "scenes";
 /** 台本の JSON を読む。視点の書いていない行と、出発点か着点の無い通過点（via）は捨てる。1 行も無ければ null */
 export function readScript(o: Record<string, unknown>): Script | null {
@@ -452,16 +458,49 @@ export function viewIn(s: string): View | null {
 		bearing: wrapLon(bearing),
 	};
 }
+/** 吹き出しを開け閉めする AnimatedUpdate：最後に開いた地物の id。閉じたら ""、吹き出しの話でなければ null */
+const balloon = (s: string): string | null => {
+	let id: string | null = null;
+	for (const m of s.matchAll(/<(\w+)\s[^<>]*?\btargetId\s*=\s*["']([^"'<>]+)["'][^<>]*>/g)) {
+		const from = m.index + m[0].length,
+			end = s.indexOf(`</${m[1]}>`, from),
+			on = end < 0 ? null : value(s.slice(from, end), "balloonVisibility");
+		if (on !== null) id = on ? m[2] : id || "";
+	}
+	return id;
+};
+/** 吹き出しの地物の名前と添え書き（Snippet。無ければ、札の混じらない短い説明の 1 行目）→ 字幕 */
+function captions(kml: string, ids: Set<string>): Map<string, Pick<Step, "words" | "sub">> {
+	const out = new Map<string, Pick<Step, "words" | "sub">>();
+	if (!ids.size) return out;
+	for (const m of kml.matchAll(/<(\w+)\s[^<>]*?\bid\s*=\s*["']([^"'<>]+)["'][^<>]*>/g)) {
+		if (!ids.has(m[2]) || out.has(m[2])) continue;
+		const from = m.index + m[0].length,
+			end = kml.indexOf(`</${m[1]}>`, from),
+			body = end < 0 ? "" : kml.slice(from, end),
+			caption = text(body, "name"),
+			about = text(body, "description").trim(),
+			line = /<[a-z/!]/i.test(about) ? "" : about.split("\n")[0].trim();
+		if (caption) out.set(m[2], { words: { caption }, sub: text(body, "Snippet").trim() || (line.length <= 80 && line) || undefined });
+	}
+	return out;
+}
 export const hasTour = (kml: string): boolean => /<(?:\w+:)?Tour[\s>]/.test(kml);
-/** 最初の Tour を台本に。smooth の FlyTo が続く所は止まらない 1 本の道、bounce は飛行、Wait は止まる秒。視点が 1 つも無ければ null */
+/** 最初の Tour を台本に。smooth の FlyTo が続く所は止まらない 1 本の道、bounce は飛行、Wait は止まる秒、AnimatedUpdate で開いた吹き出しは字幕。視点が 1 つも無ければ null */
 export function readTour(kml: string): Script | null {
-	const tour = inner(plain(kml).replace(/<(\/?)[\w.-]+:/g, "<$1"), "Tour");
+	const all = plain(kml).replace(/<(\/?)[\w.-]+:/g, "<$1"),
+		tour = inner(all, "Tour");
 	if (tour === null) return null;
 	const list = inner(tour, "Playlist") ?? tour,
-		steps: Step[] = [];
-	let via: { to: View; travel?: number }[] = [];
+		steps: Step[] = [],
+		/** 場面 → 吹き出しの地物の id */ said = new Map<Step, string>();
+	let via: { to: View; travel?: number }[] = [],
+		open = "",
+		/** 続く smooth の途中で開いた物 */ met = "";
 	const add = (to: View, how: How, more: Partial<Step> = {}): void => {
 			steps.push({ to, how, hold: 0, words: {}, look: "top", orbit: 0, rise: 0, push: 0, ...more });
+			if (met || open) said.set(steps.at(-1)!, met || open);
+			met = "";
 		},
 		land = (): void => {
 			if (via.length) {
@@ -470,11 +509,19 @@ export function readTour(kml: string): Script | null {
 				via = [];
 			}
 		};
-	for (const m of list.matchAll(/<(FlyTo|Wait)(?:\s[^>]*)?>/g)) {
+	for (const m of list.matchAll(/<(FlyTo|Wait|AnimatedUpdate)(?:\s[^>]*)?>/g)) {
 		const from = m.index + m[0].length,
 			end = list.indexOf(`</${m[1]}>`, from),
 			body = end < 0 ? "" : list.slice(from, end),
 			secs = clamp(value(body, "duration") ?? 0, 0, 3600);
+		if (m[1] === "AnimatedUpdate") {
+			const id = balloon(body);
+			if (id === null) continue;
+			if (via.length) met = id || met || open;
+			else if (id && steps.length) said.set(steps.at(-1)!, id);
+			open = id;
+			continue;
+		}
 		if (m[1] === "Wait") {
 			land();
 			if (steps.length) steps.at(-1)!.hold! += secs;
@@ -490,6 +537,8 @@ export function readTour(kml: string): Script | null {
 		}
 	}
 	land();
+	const names = captions(all, new Set(said.values()));
+	for (const [q, id] of said) Object.assign(q, names.get(id));
 	const i = tour.indexOf("<Playlist");
 	return steps.length
 		? {
