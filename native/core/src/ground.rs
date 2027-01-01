@@ -231,17 +231,34 @@ fn paint(layers: &Layers, id: Id, dpr: f64, bake: bool) -> Vec<u8> {
             }
         }
     }
-    if bake {
-        paint_roads(&mut map, layers, id, dpr, pen);
+    // 透け具合の列は絵では使わない＝描き込んだ道の、遠くで消してよい度合いを入れておく（描く側は gpu.rs の FADE）
+    let mut soft = bake.then(|| Pixmap::new(TEX as u32, TEX as u32).unwrap());
+    if let Some(soft) = &mut soft {
+        soft.fill(tiny_skia::Color::BLACK);
+        paint_roads(&mut map, soft, layers, id, dpr, pen);
     }
-    map.take()
+    let mut out = map.take();
+    if let Some(soft) = soft {
+        out.chunks_exact_mut(4).zip(soft.data().chunks_exact(4)).for_each(|(o, s)| o[3] = s[0]);
+    }
+    out
+}
+/// 遠くで道を消す度合い。大きい道ほど残す。国境と川は消さない
+fn fading(r: &crate::style::Road) -> u8 {
+    match r.kinds.first().map(String::as_str) {
+        Some("highway") => 130,
+        Some("major_road") => 210,
+        Some("rail" | "aerialway") => 230,
+        Some("path" | "minor_road") => 255,
+        _ => 0,
+    }
 }
 /// 絵は画面で 0.6〜1.2 倍に縮んで見える＝その分だけ太く描いておく
 const BOLD: f64 = 1.15;
 /// 細い道（歩道・路地・生活道路）は、線で描く時よりこれだけ寄ってから現れる＝傾けた時に遠くを埋めない
 const LATE: f64 = 0.6;
 /// 道を絵に描き込む。縁を全部敷いてから、種類の低い順に中を塗る（描く順は gpu.rs の道と同じ）
-fn paint_roads(map: &mut Pixmap, layers: &Layers, id: Id, dpr: f64, pen: Transform) {
+fn paint_roads(map: &mut Pixmap, soft: &mut Pixmap, layers: &Layers, id: Id, dpr: f64, pen: Transform) {
     let Some(back) = pen.invert() else { return };
     let roads = &style().roads;
     let z = tile_zoom(id.order, dpr);
@@ -281,11 +298,14 @@ fn paint_roads(map: &mut Pixmap, layers: &Layers, id: Id, dpr: f64, pen: Transfo
             let stroke = Stroke { width: w, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
             if let Some(p) = open {
                 map.stroke_path(p, &ink(color, 1.0), &stroke, pen, None);
+                soft.stroke_path(p, &ink([fading(r); 3], 1.0), &stroke, pen, None);
             }
             // トンネル＝薄い点線
             if let Some(p) = tunnel.as_ref().filter(|_| !edge && z >= 13.0) {
-                let dash = tiny_skia::StrokeDash::new(vec![w * 1.3; 2], 0.0);
-                map.stroke_path(p, &ink(color, 0.6), &Stroke { line_cap: LineCap::Butt, dash, ..stroke }, pen, None);
+                let dash = tiny_skia::StrokeDash::new(vec![w * 3.0, w * 2.0], 0.0);
+                let stroke = Stroke { line_cap: LineCap::Butt, dash, ..stroke };
+                map.stroke_path(p, &ink(color, 0.45), &stroke, pen, None);
+                soft.stroke_path(p, &ink([fading(r); 3], 1.0), &stroke, pen, None);
             }
         }
     }

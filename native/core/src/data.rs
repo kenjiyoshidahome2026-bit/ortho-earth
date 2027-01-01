@@ -411,10 +411,11 @@ impl Data {
     pub fn block_order(&self) -> Option<u32> {
         self.blocks.iter().filter_map(|b| b.orders.last().copied()).max()
     }
-    /// 読めない束は飛ばして次を見る
-    pub fn blocks(&self, id: Id) -> Res<Option<Blocks>> {
+    /// 読めない束は飛ばして次を見る。fine＝軽い束（2 つ以上在る時の先頭）を後回しにする＝升で作った箱の、縁のぎざぎざを近くで見せない
+    pub fn blocks(&self, id: Id, fine: bool) -> Res<Option<Blocks>> {
         let mut bad = None;
-        for b in self.blocks.iter().filter(|b| b.orders.contains(&id.order)) {
+        let light = (fine && self.blocks.len() > 1) as usize;
+        for b in self.blocks[light..].iter().chain(&self.blocks[..light]).filter(|b| b.orders.contains(&id.order)) {
             match b.tile(id).and_then(|t| t.map(|t| decode_blocks(&t)).transpose()) {
                 Ok(None) => {}
                 Ok(t) => return Ok(t),

@@ -28,6 +28,8 @@ const BUDGET: u64 = 64 << 20;
 const SPARE: f32 = 0.5;
 /// 描く数を合わせる時に、下限を最大で何倍まで上げるか
 const RAISE: f32 = 12.0;
+/// 目からこれより近いタイルは、細かい形の束から作る（m）
+const FINE: f64 = 500.0;
 /// 注視点までの何倍まで、最大でも何 m まで
 const RANGE: f64 = 4.0;
 const FARTHEST: f64 = 24000.0;
@@ -57,8 +59,8 @@ pub struct Town {
     pub chunks: Vec<Chunk>,
 }
 /// least＝これより低い棟は作らない（m）
-pub fn build(data: &Data, id: Id, least: f32) -> Res<Option<Town>> {
-    let Some(blocks) = data.blocks(id)? else { return Ok(None) };
+pub fn build(data: &Data, id: Id, least: f32, fine: bool) -> Res<Option<Town>> {
+    let Some(blocks) = data.blocks(id, fine)? else { return Ok(None) };
     let dem = data.heights(id)?;
     let center = id.center();
     let Blocks { prisms, meshes } = &blocks;
@@ -188,12 +190,13 @@ struct Kept {
     /// 建物が無い番地も覚えておく
     mesh: Option<TownMesh>,
     least: f32,
+    fine: bool,
     used: u64,
     born: Instant,
 }
 #[derive(Default)]
 struct Queue {
-    wanted: Vec<(Id, f32)>,
+    wanted: Vec<(Id, f32, bool)>,
     busy: HashSet<Id>,
     stop: bool,
 }
@@ -212,7 +215,7 @@ pub struct Towns {
     order: u32,
     kept: HashMap<Id, Kept>,
     shared: Shared,
-    done: Receiver<(Id, f32, Res<Option<Town>>)>,
+    done: Receiver<(Id, f32, bool, Res<Option<Town>>)>,
     /// 描く三角形の数を合わせるための、下限の倍率
     raise: f32,
     most: u32,
@@ -237,21 +240,21 @@ impl Towns {
             let (shared, send, data, arrived) = (shared.clone(), send.clone(), data.clone(), arrived.clone());
             let work = move || {
                 loop {
-                    let (id, least) = {
+                    let (id, least, fine) = {
                         let mut q = shared.0.lock().unwrap();
                         loop {
                             if q.stop {
                                 return;
                             }
-                            if let Some((id, least)) = q.wanted.pop() {
+                            if let Some((id, least, fine)) = q.wanted.pop() {
                                 q.busy.insert(id);
-                                break (id, least);
+                                break (id, least, fine);
                             }
                             q = shared.1.wait(q).unwrap();
                         }
                     };
-                    let made = catch_unwind(AssertUnwindSafe(|| build(&data, id, least))).unwrap_or_else(|_| Err("the buildings could not be built".into()));
-                    if send.send((id, least, made)).is_err() {
+                    let made = catch_unwind(AssertUnwindSafe(|| build(&data, id, least, fine))).unwrap_or_else(|_| Err("the buildings could not be built".into()));
+                    if send.send((id, least, fine, made)).is_err() {
                         return;
                     }
                     arrived();
@@ -271,14 +274,14 @@ impl Towns {
     pub fn land(&mut self, gpu: &Gpu) -> bool {
         let start = Instant::now();
         while start.elapsed() < Duration::from_millis(3) {
-            let Ok((id, least, made)) = self.done.try_recv() else { return false };
+            let Ok((id, least, fine, made)) = self.done.try_recv() else { return false };
             self.shared.0.lock().unwrap().busy.remove(&id);
             match made {
                 Ok(t) => {
                     self.retry.remove(&id);
                     let mesh = t.map(|t| gpu.upload_town(t));
                     self.stats.bytes += mesh.as_ref().map_or(0, |m| m.bytes);
-                    let mut new = Kept { mesh, least, used: self.frame, born: Instant::now() };
+                    let mut new = Kept { mesh, least, fine, used: self.frame, born: Instant::now() };
                     if let Some(old) = self.kept.remove(&id) {
                         self.stats.bytes -= old.mesh.as_ref().map_or(0, |m| m.bytes);
                         new.born = old.born;
@@ -322,12 +325,12 @@ impl Towns {
         for &(id, d) in &found {
             let need = rule.per * d.max(0.0) as f32; // 傾きや端の決まりでは変えない＝何度も作り直さない
             let Some(k) = self.kept.get_mut(&id) else {
-                wants.push((id, need * SPARE));
+                wants.push((id, need * SPARE, d < FINE));
                 continue;
             };
             k.used = self.frame;
-            if k.least > need * 0.7 {
-                wants.push((id, need * SPARE));
+            if k.least > need * 0.7 || (d < FINE && !k.fine) {
+                wants.push((id, need * SPARE, d < FINE));
             }
             let Some(m) = &k.mesh else { continue };
             let o = sub(id.center(), eye.pos);
@@ -373,10 +376,10 @@ impl Towns {
             }
         }
         self.stats.drawn = lots.len();
-        wants.retain(|(id, _)| self.retry.get(id).is_none_or(|r| r.0 <= now));
+        wants.retain(|(id, ..)| self.retry.get(id).is_none_or(|r| r.0 <= now));
         wants.reverse();
         let mut q = self.shared.0.lock().unwrap();
-        wants.retain(|(id, _)| !q.busy.contains(id));
+        wants.retain(|(id, ..)| !q.busy.contains(id));
         q.wanted = wants;
         self.stats.missing = q.wanted.len() + q.busy.len();
         drop(q);
@@ -407,12 +410,12 @@ mod tests {
         let (face, x, y) = lon_lat_to_xyf(139.767, 35.681);
         let n = (1u32 << 12) as f64;
         let id = Id::of(12, face, (x * n) as u32, (y * n) as u32);
-        let b = data.blocks(id).unwrap().unwrap();
+        let b = data.blocks(id, false).unwrap().unwrap();
         println!("{} prisms, {} meshes", b.prisms.len(), b.meshes.len());
         assert!(b.prisms.len() > 50 && !b.meshes.is_empty());
         assert!(b.meshes.iter().all(|m| m.z.iter().all(|z| (-50.0..1000.0).contains(z)) && m.xy.iter().flatten().all(|v| (-0.5..1.5).contains(v))));
-        let t = build(&data, id, 0.0).unwrap().unwrap();
-        let tall = build(&data, id, 20.0).unwrap().unwrap();
+        let t = build(&data, id, 0.0, false).unwrap().unwrap();
+        let tall = build(&data, id, 20.0, true).unwrap().unwrap();
         assert!(tall.indices.len() < t.indices.len() && tall.corners.iter().all(|c| c.tall >= 20.0));
         assert!(t.indices.iter().all(|&i| (i as usize) < t.corners.len()));
         assert!(t.chunks.iter().all(|c| c.steps[..STEPS.len()].is_sorted_by(|a, b| a >= b) && c.steps[0] <= c.steps[STEPS.len()]));

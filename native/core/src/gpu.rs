@@ -135,6 +135,11 @@ const TAPER: [[&str; 2]; 6] = [
 ];
 /// 道の見た目を決める zoom を、注視点より遠い所で余分に下げる
 const THIN: [&str; 2] = ["let z = F.more.x - log2(far);", "let z = F.more.x - log2(far) - THIN * log2(max(far / (1.3 * F.chart.z), 1.0));"];
+/// 描き込んだ道を、傾けた画面の遠く（注視点までの 1.25 倍より先）で、まわりの色へ溶かす
+const FADE: [&str; 2] = [
+    "let raw = textureSample(picture, smp, v.uv).rgb; let z = F.more.x - log2(away(v.p));",
+    "let inked = textureSample(picture, smp, v.uv); let around = textureSampleBias(picture, smp, v.uv, 3.0).rgb; let gone = smoothstep(1.25, 1.9, length(v.p) / F.chart.z);\n	 let raw = mix(inked.rgb, around, min(inked.a * 1.6, 1.0) * gone); let z = F.more.x - log2(away(v.p));",
+];
 /// 絵の質と速さの加減（測って決めるための物）
 #[derive(Clone, Copy, Debug)]
 pub struct Tune {
@@ -261,7 +266,7 @@ impl Gpu {
         };
         use VertexStepMode::{Instance, Vertex as Each};
         let ground = pipe(
-            include_str!("../shaders/ground.wgsl"),
+            &if tune.roads == Roads::Baked { include_str!("../shaders/ground.wgsl").replace(FADE[0], FADE[1]) } else { include_str!("../shaders/ground.wgsl").into() },
             &[Some(&frame_layout), Some(&pic_layout)],
             &[buffer(size_of::<Vertex>() as u64, Each, &corner), buffer(32, Instance, &place)],
             true,
@@ -602,6 +607,7 @@ mod tests {
             assert_eq!(road.matches(a).count(), 1, "{a}");
         }
         let ground = include_str!("../shaders/ground.wgsl");
+        assert_eq!(ground.matches(FADE[0]).count(), 1);
         let cut = OFF.iter().fold(ground.to_string(), |c, o| {
             assert!(c.contains(o), "{o}");
             c.replace(o, "0.0")

@@ -39,7 +39,7 @@ class MainActivity : Activity() {
 		val tune = Tune(
 			intent.getIntExtra("samples", 4), intent.getIntExtra("aniso", 8), intent.getBooleanExtra("lean", true), intent.getIntExtra("roads", 5),
 			intent.getIntExtra("budget", 180).toLong() shl 20, intent.getFloatExtra("far", 0.7f).toDouble(),
-			intent.getBooleanExtra("trim", true), intent.getFloatExtra("thin", 2f).toDouble(), intent.getFloatExtra("small", 4f).toDouble(), intent.getIntExtra("most", 300_000),
+			intent.getBooleanExtra("trim", true), intent.getFloatExtra("thin", 2f).toDouble(), intent.getFloatExtra("small", 4f).toDouble(), intent.getIntExtra("most", 400_000),
 		)
 		val start = intent.getStringExtra("view")?.let(::parse) ?: if (still) STILLS[0].second else if (bench) ROUTE[0] else View(138.5, 36.0, 3.2)
 		globe = GlobeView(this, sources, start, tune)

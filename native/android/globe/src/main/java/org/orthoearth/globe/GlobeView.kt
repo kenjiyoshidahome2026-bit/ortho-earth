@@ -20,7 +20,7 @@ data class View(val lon: Double, val lat: Double, val zoom: Double, val pitch: D
 data class Sources(val map: String, val patch: String? = null, val dem: String? = null, val world: String? = null, val coast: String? = null, val buildings: List<String> = emptyList())
 
 /** 絵の質と速さの加減。roads＝道の描き方（0 無し・1 Web 版と同じ・2 頂点の番号で引く・測る時だけ 3 塗らない・4 一色で塗る・5 地面の絵に描き込む）。budget＝GPU に置いてよいタイルの大きさ（バイト）。far＝遠くを粗くする強さ（0＝しない・0.7＝Web 版の低スペックモード）。trim＝道の帯の余白を詰める・thin＝遠くの道を細くし、細い種類から消す強さ。small＝画面でこの高さ（dp）に満たない建物は描かない・0＝建物を出さない。most＝一度に描く建物の三角形のおよその上限 */
-data class Tune(val samples: Int = 4, val aniso: Int = 8, val lean: Boolean = true, val roads: Int = 5, val budget: Long = 180L shl 20, val far: Double = 0.7, val trim: Boolean = true, val thin: Double = 2.0, val small: Double = 4.0, val most: Int = 300_000)
+data class Tune(val samples: Int = 4, val aniso: Int = 8, val lean: Boolean = true, val roads: Int = 5, val budget: Long = 180L shl 20, val far: Double = 0.7, val trim: Boolean = true, val thin: Double = 2.0, val small: Double = 4.0, val most: Int = 400_000)
 
 /**
  * 地球儀の画面。描くのは専用の糸＝アプリの画面の糸を待たせない。
