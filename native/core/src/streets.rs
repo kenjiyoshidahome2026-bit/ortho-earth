@@ -1,0 +1,380 @@
+//! 線に沿う名前（道・鉄道・川）：別の糸で線をつないで名前を付け、画面の線に沿って字を 1 つずつ置く（v3/src/streets.ts から）。
+//! 道路番号の標識はまだ出さない。
+use crate::bundle::Res;
+use crate::camera::Eye;
+use crate::data::{Data, NamedLine};
+use crate::gpu::{Cell, Gpu, Stamp};
+use crate::labels::{Ask, Key, Taken};
+use crate::math::*;
+use crate::names::{Names, say};
+use crate::style::style;
+use std::collections::{HashMap, HashSet};
+use std::f64::consts::PI;
+
+/// 同じ線の名前の間隔（目盛り px）
+const GAP: f64 = 300.0;
+/// 一度に出す名前の数と、置けるかを試す数
+const MOST: usize = 120;
+const TRIES: usize = 600;
+/// 隣の字との折れがこれより大きければ置かない（ラジアン）
+const BEND: f64 = 0.6;
+
+/// 名前を持つ線 1 本
+pub struct Street {
+    kind: usize,
+    text: String,
+    chars: Vec<char>,
+    /// 縦にも組める名前（漢字・かなを含む）
+    upright: bool,
+    /// 地中のトンネル：傾けると名前を消す
+    deep: bool,
+    line: Vec<V3>,
+    /// 頭からの長さ（m）
+    run: Vec<f64>,
+    center: V3,
+    r: f64,
+    spots: HashMap<u64, Spot>,
+}
+#[derive(Clone, Copy, Default)]
+struct Spot {
+    alpha: f64,
+    seen: u64,
+    back: bool,
+    hidden: bool,
+    looked: u64,
+}
+/// 字 1 つ：幅（1 px の字での）と、大きさごとの絵
+#[derive(Default)]
+struct Glyph {
+    width: Option<f64>,
+    cells: Vec<(u32, Cell)>,
+}
+/// 同じ名前の線を、2 本だけが出会う端でつなぐ（束は橋やトンネルで線を分けている＝つながないと名前が収まらない）
+pub fn chain(lines: Vec<Vec<[f32; 2]>>) -> Vec<Vec<[f32; 2]>> {
+    let key = |p: &[f32; 2]| p.map(|v| (v * 16384.0).round() as i32);
+    let mut ends: HashMap<[i32; 2], Vec<usize>> = HashMap::new();
+    for (i, l) in lines.iter().enumerate() {
+        ends.entry(key(&l[0])).or_default().push(i);
+        ends.entry(key(l.last().unwrap())).or_default().push(i);
+    }
+    let mut meets: Vec<[i32; 2]> = ends.iter().filter(|(_, e)| e.len() == 2).map(|(k, _)| *k).collect();
+    meets.sort_unstable();
+    let mut all: Vec<Option<Vec<[f32; 2]>>> = lines.into_iter().map(Some).collect();
+    for k in meets {
+        let (i, j) = (ends[&k][0], ends[&k][1]);
+        if i == j {
+            continue;
+        }
+        let (Some(mut a), Some(mut b)) = (all[i].take(), all[j].take()) else { unreachable!("a line is always found by its ends") };
+        if key(a.last().unwrap()) != k {
+            a.reverse();
+        }
+        if key(&b[0]) != k {
+            b.reverse();
+        }
+        let far = key(b.last().unwrap());
+        a.extend_from_slice(&b[1..]);
+        for e in ends.get_mut(&far).unwrap() {
+            if *e == j {
+                *e = i;
+            }
+        }
+        all[i] = Some(a);
+    }
+    all.into_iter().flatten().collect()
+}
+fn cjk(c: char) -> bool {
+    matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x9fff | 0xf900..=0xfaff)
+}
+/// 縦に組む時も線に沿って寝かせる字（数字・英字・長音・括弧）
+fn lies(c: char) -> bool {
+    (c as u32) < 0x250 || "ー〜～（）「」・−".contains(c)
+}
+/// 1 枚のタイルの、名前を持つ線
+pub fn build(data: &Data, id: Id, lang: &str) -> Res<Vec<Street>> {
+    let found = data.named(id, lang)?;
+    if found.is_empty() {
+        return Ok(vec![]);
+    }
+    let dem = data.heights(id)?;
+    let mut groups: HashMap<(usize, String, String), (Names, Vec<Vec<[f32; 2]>>)> = HashMap::new();
+    for NamedLine { layer, kind, names, tunnel, parts } in found {
+        let Some(k) = style().streets.iter().position(|s| s.layer == layer && (s.kinds.is_empty() || s.kinds.contains(&kind))) else { continue };
+        // 地中のトンネルは、口の組ごとに別の線にする
+        groups.entry((k, names.local.clone(), tunnel)).or_insert_with(|| (names, vec![])).1.extend(parts.into_iter().filter(|p| p.len() > 1));
+    }
+    let mut out = vec![];
+    for ((kind, _, tunnel), (names, lines)) in groups {
+        let text = say(&names, lang, None).trim().to_string();
+        if text.is_empty() {
+            continue;
+        }
+        for l in chain(lines) {
+            let line: Vec<V3> = l.iter().map(|p| (p[0] as f64, p[1] as f64)).map(|(u, v)| id.point(u, v, dem.at(u, v).max(0.0))).collect();
+            let mut run = vec![0.0];
+            for w in line.windows(2) {
+                run.push(run.last().unwrap() + len(sub(w[1], w[0])));
+            }
+            let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+            for p in &line {
+                for k in 0..3 {
+                    (lo[k], hi[k]) = (lo[k].min(p[k]), hi[k].max(p[k]));
+                }
+            }
+            let chars: Vec<char> = text.chars().collect();
+            out.push(Street { kind, upright: chars.iter().any(|&c| cjk(c)), chars, text: text.clone(), deep: !tunnel.is_empty(), line, run, center: mul(along(lo, hi, 1.0), 0.5), r: len(sub(hi, lo)) / 2.0, spots: HashMap::new() });
+        }
+    }
+    Ok(out)
+}
+impl Street {
+    fn total(&self) -> f64 {
+        *self.run.last().unwrap()
+    }
+    /// 頭から m メートルの所の、前の頂点の番号
+    fn before(&self, m: f64) -> usize {
+        self.run.partition_point(|&r| r <= m).clamp(1, self.run.len() - 1) - 1
+    }
+    fn point(&self, m: f64) -> V3 {
+        let i = self.before(m);
+        let t = (m - self.run[i]) / (self.run[i + 1] - self.run[i]).max(1e-9);
+        along(self.line[i], sub(self.line[i + 1], self.line[i]), t)
+    }
+    /// 線の m の所を真ん中に、字を画面の線に沿って並べる：字ごとの x・y・角度。収まらない・折れ過ぎなら None
+    fn layout(&self, m: f64, mid: (f64, f64), eye: &Eye, size: f64, widths: &[f64], back: &mut bool, known: bool) -> Option<Vec<(f64, f64, f64)>> {
+        let i0 = self.before(m);
+        let high = |i: usize| (if lies(self.chars[i]) { widths[i] } else { 1.08 }) * size;
+        let tall: f64 = (0..self.chars.len()).map(high).sum();
+        let wide = widths.iter().sum::<f64>() * size;
+        let need = (if self.upright { tall.max(wide) } else { wide }) / 2.0 + size * 0.8;
+        // 真ん中から片側へ、画面の長さが足りるまで頂点をたどる
+        let walk = |at: &mut dyn Iterator<Item = usize>| -> Option<Vec<(f64, f64)>> {
+            let (mut out, mut sum) = (vec![mid], 0.0);
+            for i in at {
+                let (x, y, _) = eye.screen(self.line[i])?;
+                let p = *out.last().unwrap();
+                let l = (x - p.0).hypot(y - p.1);
+                if l < 0.01 {
+                    continue;
+                }
+                out.push((x, y));
+                sum += l;
+                if sum >= need {
+                    return Some(out);
+                }
+            }
+            None
+        };
+        let mut p = walk(&mut (0..=i0).rev())?;
+        let b = walk(&mut (i0 + 1..self.line.len()))?;
+        p.reverse();
+        let middle = p.len() - 1;
+        p.extend_from_slice(&b[1..]);
+        let mut cum = vec![0.0];
+        for w in p.windows(2) {
+            cum.push(cum.last().unwrap() + (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1));
+        }
+        let zero = cum[middle];
+        let on = |q: f64| {
+            let i = cum.partition_point(|&c| c < q).clamp(1, cum.len() - 1);
+            let t = (q - cum[i - 1]) / (cum[i] - cum[i - 1]).max(1e-6);
+            (p[i - 1].0 + (p[i].0 - p[i - 1].0) * t, p[i - 1].1 + (p[i].1 - p[i - 1].1) * t)
+        };
+        let (a, b) = (on(zero - wide / 2.0), on(zero + wide / 2.0));
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let down = self.upright && dy.abs() > dx.abs();
+        // 読む向き：縦書きは上から下・横は左から右。縦に近い線では、前のコマの向きを保つ（小さな揺れで裏返らない）
+        let (main, side) = if down { (dy, 0.0) } else { (dx, dy.abs() * 0.11) };
+        *back = if known { main < if *back { side } else { -side } } else { main < 0.0 };
+        let sign = if *back { -1.0 } else { 1.0 };
+        let mut s = -(if down { tall } else { wide }) / 2.0;
+        let mut prev: Option<f64> = None;
+        let mut out = vec![];
+        for i in 0..self.chars.len() {
+            let w = if down { high(i) } else { widths[i] * size };
+            let c = s + w / 2.0;
+            let o = w.max(size * 1.5) / 2.0;
+            let (at, u, v) = (on(zero + sign * c), on(zero + sign * (c - o)), on(zero + sign * (c + o)));
+            let a = (v.1 - u.1).atan2(v.0 - u.0);
+            if prev.is_some_and(|p| ((a - p + PI).rem_euclid(2.0 * PI) - PI).abs() > BEND) {
+                return None;
+            }
+            prev = Some(a);
+            s += w;
+            out.push((at.0, at.1, if down && !lies(self.chars[i]) { a - PI / 2.0 } else { a }));
+        }
+        Some(out)
+    }
+}
+/// このコマの様子
+pub struct Scene<'a> {
+    pub eye: &'a Eye,
+    pub zoom: f64,
+    pub pitch: f64,
+    pub dpr: f64,
+    pub frame: u64,
+    /// 1 コマで濃くなる分・全体の濃さ
+    pub step: f64,
+    pub veil: f64,
+    /// 隠れているか（位置, 足元の周りの数えない広さ m）。傾けていなければ None
+    pub behind: Option<&'a dyn Fn(V3, f64) -> bool>,
+}
+#[derive(Default)]
+pub struct Streets {
+    glyphs: HashMap<char, Glyph>,
+    bad: HashSet<(char, u32)>,
+}
+impl Streets {
+    /// 絵になった字を受け取る
+    pub fn take(&mut self, c: char, step: u32, made: Option<(Cell, f64)>) {
+        match made {
+            Some((cell, width)) => {
+                let g = self.glyphs.entry(c).or_default();
+                g.width = Some(width);
+                g.cells.retain(|(s, _)| *s != step);
+                g.cells.push((step, cell));
+            }
+            None => {
+                self.bad.insert((c, step));
+            }
+        }
+    }
+    /// 地名が取った所を避けて、線の名前を置く。戻り＝出した数と、まだ動いている途中か
+    pub fn place(&mut self, gpu: &mut Gpu, v: &Scene, tiles: &mut [&mut Vec<Street>], taken: &mut Taken, out: &mut Vec<Stamp>, asks: &mut Vec<Ask>) -> (usize, bool) {
+        let (eye, f, st) = (v.eye, v.frame, &style().streets);
+        let (tx, ty) = (eye.w / 2.0 / eye.focal, eye.h / 2.0 / eye.focal);
+        let far = eye.dist * (6.0 - 4.5 * smoothstep(30.0, 60.0, v.pitch));
+        // 地中のトンネルの線が薄くなったら、名前も消す
+        let (a, b) = style().bore;
+        let sunk = smoothstep(a, b, -dot(eye.fwd, unit(eye.pos))) < 0.5;
+        struct Try {
+            tile: usize,
+            at: usize,
+            m: f64,
+            p: V3,
+            here: (f64, f64),
+            alpha: f64,
+            length: usize,
+            kind: usize,
+        }
+        let mut list: Vec<Try> = vec![];
+        for (tile, t) in tiles.iter().enumerate() {
+            for (at, s) in t.iter().enumerate() {
+                let look = &st[s.kind];
+                if v.zoom < look.from || (s.deep && sunk) {
+                    continue;
+                }
+                let d = sub(s.center, eye.pos);
+                let z = dot(d, eye.fwd);
+                let (near, total) = (len(d) - s.r, s.total());
+                let least = s.chars.iter().map(|&c| if (c as u32) < 0x1100 { 0.5 } else { 1.0 }).sum::<f64>() * look.size;
+                if total * eye.focal / eye.dist.max(near) < least
+                    || z < -s.r
+                    || near > far
+                    || dot(d, eye.right).abs() - s.r * 1.5 > (z + s.r) * tx
+                    || dot(d, eye.up).abs() - s.r * 1.5 > (z + s.r) * ty
+                {
+                    continue;
+                }
+                // 置く所は線の 2 等分・4 等分…の点。寄るほど間の点が増えるだけ＝前からの名前は動かない
+                let n = (total * eye.focal / eye.dist / GAP).log2().round().clamp(1.0, 12.0).exp2() as u32;
+                for i in 1..n {
+                    let m = i as f64 / n as f64;
+                    let p = s.point(m * total);
+                    let Some((x, y, z)) = eye.screen(p) else { continue };
+                    if x < 0.0 || x > eye.w || y < 0.0 || y > eye.h || z > far {
+                        continue;
+                    }
+                    let alpha = s.spots.get(&m.to_bits()).filter(|q| q.seen + 1 == f).map_or(0.0, |q| q.alpha);
+                    list.push(Try { tile, at, m, p, here: (x, y), alpha, length: s.line.len(), kind: s.kind });
+                }
+            }
+        }
+        list.sort_unstable_by(|a, b| a.kind.cmp(&b.kind).then(b.alpha.total_cmp(&a.alpha)).then(b.length.cmp(&a.length)).then(a.m.total_cmp(&b.m)).then((a.tile, a.at).cmp(&(b.tile, b.at))));
+        let mut placed: HashMap<String, Vec<(f64, f64)>> = HashMap::new();
+        let mut wanted: HashSet<(char, u32)> = HashSet::new();
+        let (mut count, mut tries, mut fading) = (0, 0, false);
+        for t in list {
+            if count >= MOST || tries >= TRIES {
+                break;
+            }
+            let s = &mut tiles[t.tile][t.at];
+            if placed.get(&s.text).is_some_and(|l| l.iter().any(|p| (p.0 - t.here.0).hypot(p.1 - t.here.1) < GAP * 0.8)) {
+                continue;
+            }
+            let old = s.spots.get(&t.m.to_bits()).copied().unwrap_or_default();
+            let known = old.seen > 0 && old.seen + 1 == f && old.alpha > 0.0;
+            let (x, y) = t.here;
+            if !known && !taken.free([x - 1.0, y - 1.0, x + 1.0, y + 1.0]) {
+                continue;
+            }
+            tries += 1;
+            // 字がそろうまで待つ
+            let size = st[s.kind].size;
+            let step = (size * 2.0).round() as u32;
+            let (mut widths, mut cells) = (vec![], vec![]);
+            for &c in &s.chars {
+                let g = self.glyphs.entry(c).or_default();
+                g.cells.retain(|(_, c)| gpu.fresh(c));
+                match g.cells.iter().find(|g| g.0 == step) {
+                    Some(&(_, cell)) => {
+                        widths.push(g.width.unwrap_or(1.0));
+                        cells.push(cell);
+                    }
+                    None if !self.bad.contains(&(c, step)) && wanted.insert((c, step)) => asks.push(Ask { key: Key::Glyph(c), step, text: c.to_string(), bold: false }),
+                    None => {}
+                }
+            }
+            if cells.len() < s.chars.len() {
+                continue;
+            }
+            let mut spot = old;
+            let Some(line) = s.layout(t.m * s.total(), t.here, eye, size, &widths, &mut spot.back, known) else { continue };
+            let h = size * 0.55;
+            let mine = || line.iter().map(|c| [c.0 - h, c.1 - h, c.0 + h, c.1 + h]);
+            let mut fits = mine().all(|b| b[0] >= 0.0 && b[1] >= 0.0 && b[2] <= eye.w && b[3] <= eye.h && taken.free(b));
+            if fits && let Some(behind) = v.behind {
+                if spot.looked == 0 || spot.looked + crate::labels::AGAIN <= f {
+                    (spot.hidden, spot.looked) = (behind(t.p, 8.0), f);
+                }
+                fits = !spot.hidden;
+            }
+            if fits {
+                mine().for_each(|b| taken.put(b));
+                count += 1;
+                placed.entry(s.text.clone()).or_default().push(t.here);
+            }
+            spot.alpha = ((if known { old.alpha } else { 0.0 }) + if fits { v.step } else { -v.step }).clamp(0.0, 1.0);
+            spot.seen = f;
+            if s.spots.len() > 64 {
+                s.spots.retain(|_, q| q.seen + 30 > f);
+            }
+            s.spots.insert(t.m.to_bits(), spot);
+            if spot.alpha <= 0.0 {
+                continue;
+            }
+            fading |= spot.alpha < 1.0;
+            for (&(x, y, a), cell) in line.iter().zip(&cells) {
+                gpu.touch(cell);
+                out.push(Stamp::text(cell, [x * v.dpr, y * v.dpr, cell.w as f64, cell.h as f64], a, st[s.kind].color, style().halo, (spot.alpha * v.veil) as f32));
+            }
+        }
+        (count, fading)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lines_join_where_only_two_meet() {
+        let l = |p: &[[f32; 2]]| p.to_vec();
+        // 3 本が 1 列（真ん中は逆向き）→ 1 本
+        let one = chain(vec![l(&[[0.0, 0.0], [0.1, 0.0]]), l(&[[0.2, 0.0], [0.1, 0.0]]), l(&[[0.2, 0.0], [0.3, 0.0]])]);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].len(), 4);
+        // 3 本が出会う辻ではつながない・輪は壊れない
+        assert_eq!(chain(vec![l(&[[0.0, 0.0], [0.1, 0.1]]), l(&[[0.1, 0.1], [0.2, 0.0]]), l(&[[0.1, 0.1], [0.2, 0.2]])]).len(), 3);
+        assert_eq!(chain(vec![l(&[[0.0, 0.0], [0.1, 0.1]]), l(&[[0.1, 0.1], [0.0, 0.0]])]).len(), 1);
+    }
+}

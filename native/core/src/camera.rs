@@ -34,6 +34,14 @@ pub struct Eye {
     /// 楕円体からの目の高さ
     pub alt: f64,
 }
+impl Eye {
+    /// 画面の点（目盛り px）と、目からの奥行き。目より後ろなら None
+    pub fn screen(&self, p: V3) -> Option<(f64, f64, f64)> {
+        let v = sub(p, self.pos);
+        let z = dot(v, self.fwd);
+        (z > 1.0).then(|| (self.w / 2.0 + self.focal * dot(v, self.right) / z, self.h / 2.0 - self.focal * dot(v, self.up) / z, z))
+    }
+}
 pub struct Camera {
     pub view: View,
     pub w: f64,

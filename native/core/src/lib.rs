@@ -10,6 +10,7 @@ pub mod labels;
 pub mod lines;
 pub mod math;
 pub mod names;
+pub mod streets;
 pub mod style;
 pub mod tiles;
 
@@ -145,12 +146,13 @@ impl Globe {
         let clearance = (h - self.tiles.height_at(lon, lat)).max(1.0);
         let picked = self.tiles.pick(&eye, self.camera.view.zoom, clearance);
         let View { zoom, pitch, .. } = self.camera.view;
-        let ids: Vec<math::Id> = picked.items.iter().map(|i| i.0).collect();
-        let (view, t) = (self.camera.view, &self.tiles);
-        let (stamps, fading) = self.labels.as_mut().map_or_else(Default::default, |l| l.place(&mut self.gpu, &eye, view, &ids, |lon, lat| t.height_at(lon, lat)));
         let mut rule = Rule::new(&eye, zoom, pitch, self.small);
         let tiles = &mut self.tiles;
         let (lots, growing) = self.towns.as_mut().map_or_else(Default::default, |t| t.pick(&eye, zoom, &mut rule, |id| tiles.sphere(id)));
+        let ids: Vec<math::Id> = picked.items.iter().map(|i| i.0).collect();
+        let (view, t, towns) = (self.camera.view, &self.tiles, &self.towns);
+        let top = |lon, lat, d| towns.as_ref().map_or(0.0, |t| t.top_at(lon, lat, d, &rule));
+        let (stamps, fading) = self.labels.as_mut().map_or_else(Default::default, |l| l.place(&mut self.gpu, &eye, view, &ids, |lon, lat| t.height_at(lon, lat), top));
         let reach = (meters_per_pixel(0.0) * eye.focal).log2();
         let spheres: Vec<_> = picked.items.iter().map(|&(id, _)| self.tiles.sphere(id)).collect();
         let items: Vec<Item> = picked

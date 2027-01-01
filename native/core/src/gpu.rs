@@ -97,19 +97,21 @@ pub struct Stamp {
     ink: [u8; 4],
     halo: [u8; 4],
     size: [f32; 4],
+    /// 2 / 画面の画素（描く時に入れる）
+    scale: [f32; 2],
 }
 impl Stamp {
-    /// at＝左・上・幅・高さ（画素）
-    pub fn text(c: &Cell, at: [f64; 4], ink: Rgb, halo: (Rgb, f64), alpha: f32) -> Stamp {
+    /// at＝真ん中の x・y・幅・高さ（画素）・turn＝回す角度（ラジアン・時計回り）
+    pub fn text(c: &Cell, at: [f64; 4], turn: f64, ink: Rgb, halo: (Rgb, f64), alpha: f32) -> Stamp {
         let s = SHEET as f32;
         let [x, y, w, h] = at.map(|v| v as f32);
         let uv = [c.x as f32 / s, c.y as f32 / s, (c.x + c.w) as f32 / s, (c.y + c.h) as f32 / s];
-        Stamp { rect: [x, y, x + w, y + h], uv, ink: [ink[0], ink[1], ink[2], 255], halo: [halo.0[0], halo.0[1], halo.0[2], (halo.1 * 255.0) as u8], size: [w, h, 0.0, alpha] }
+        Stamp { rect: [x, y, turn.cos() as f32, turn.sin() as f32], uv, ink: [ink[0], ink[1], ink[2], 255], halo: [halo.0[0], halo.0[1], halo.0[2], (halo.1 * 255.0) as u8], size: [w, h, 0.0, alpha], scale: [0.0; 2] }
     }
     pub fn disc(x: f64, y: f64, r: f64, c: Rgb, alpha: f32) -> Stamp {
         let (x, y, r) = (x as f32, y as f32, r as f32);
-        let e = r + 1.0;
-        Stamp { rect: [x - e, y - e, x + e, y + e], uv: [0.0; 4], ink: [c[0], c[1], c[2], 255], halo: [0; 4], size: [e * 2.0, e * 2.0, r, alpha] }
+        let e = r * 2.0 + 2.0;
+        Stamp { rect: [x, y, 1.0, 0.0], uv: [0.0; 4], ink: [c[0], c[1], c[2], 255], halo: [0; 4], size: [e, e, r, alpha], scale: [0.0; 2] }
     }
 }
 /// 字の版の 1 辺と、帯の高さ（画素）。一杯になったら、使っていない帯から空ける
@@ -402,7 +404,7 @@ impl Gpu {
         let label = {
             let module = device.create_shader_module(ShaderModuleDescriptor { label: None, source: ShaderSource::Wgsl(include_str!("labels.wgsl").into()) });
             let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&sheet_layout)], immediate_size: 0 });
-            let stamp = vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Unorm8x4, 3 => Unorm8x4, 4 => Float32x4];
+            let stamp = vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Unorm8x4, 3 => Unorm8x4, 4 => Float32x4, 5 => Float32x2];
             let over = BlendComponent { src_factor: BlendFactor::SrcAlpha, dst_factor: BlendFactor::OneMinusSrcAlpha, operation: BlendOperation::Add };
             [samples, 1].map(|samples| {
                 device.create_render_pipeline(&RenderPipelineDescriptor {
@@ -533,8 +535,8 @@ impl Gpu {
     pub fn draw(&mut self, to: &TextureView, size: (u32, u32), eye: &Eye, items: &[Item], towns: &(Rule, Vec<(Lot, &TownMesh)>), labels: &[Stamp], clearance: f64, green: f64) {
         self.sheet.clock += 1;
         if !labels.is_empty() {
-            let (w, h) = (size.0 as f32 / 2.0, size.1 as f32 / 2.0);
-            let all: Vec<Stamp> = labels.iter().map(|s| Stamp { rect: [s.rect[0] / w - 1.0, 1.0 - s.rect[1] / h, s.rect[2] / w - 1.0, 1.0 - s.rect[3] / h], ..*s }).collect();
+            let scale = [2.0 / size.0 as f32, 2.0 / size.1 as f32];
+            let all: Vec<Stamp> = labels.iter().map(|s| Stamp { scale, ..*s }).collect();
             if all.len() * size_of::<Stamp>() > self.sheet.stamps.size() as usize {
                 self.sheet.stamps = stamps(&self.device, all.len().next_power_of_two());
             }

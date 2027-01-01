@@ -265,6 +265,64 @@
 		50
 	],
 	"feet": 16,
+	"streets": [
+		{
+			"layer": "roads",
+			"kinds": [
+				"highway"
+			],
+			"from": 13,
+			"size": 12,
+			"color": "#575049"
+		},
+		{
+			"layer": "roads",
+			"kinds": [
+				"major_road"
+			],
+			"from": 13,
+			"size": 12,
+			"color": "#575049"
+		},
+		{
+			"layer": "water",
+			"from": 13,
+			"size": 12,
+			"color": "#5f7f99"
+		},
+		{
+			"layer": "roads",
+			"kinds": [
+				"rail"
+			],
+			"from": 14,
+			"size": 11,
+			"color": "#665f58"
+		},
+		{
+			"layer": "roads",
+			"kinds": [
+				"minor_road"
+			],
+			"from": 15,
+			"size": 11,
+			"color": "#665f58"
+		}
+	],
+	"streetOrders": [
+		[
+			13,
+			10
+		],
+		[
+			15,
+			11
+		]
+	],
+	"bore": [
+		0.5,
+		0.82
+	],
 	"roads": [
 		{
 			"kinds": [

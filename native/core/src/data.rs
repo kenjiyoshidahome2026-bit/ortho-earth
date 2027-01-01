@@ -3,6 +3,7 @@ use crate::bundle::{Bundle, Res, err, inflate};
 use crate::hpxd;
 use crate::math::Id;
 use crate::names::{Names, WORDED, Words};
+use crate::style::style;
 use geo_types::{Geometry, LineString};
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
@@ -343,6 +344,54 @@ pub fn decode(bytes: &[u8]) -> Res<Tile> {
     }
     Ok(out)
 }
+/// 名前を持つ線（道・鉄道・川）
+pub struct NamedLine {
+    pub layer: String,
+    pub kind: String,
+    pub names: Names,
+    /// 地中のトンネルの口の組（地中でなければ空）
+    pub tunnel: String,
+    pub parts: Vec<Vec<[f32; 2]>>,
+}
+/// 地図のタイル（MLT）→ 名前を持つ線だけ
+pub fn decode_named(bytes: &[u8], lang: &str) -> Res<Vec<NamedLine>> {
+    use mlt_core::{Decoder, Layer as Mlt, LendingIterator, Parser};
+    let (mut parser, mut dec) = (Parser::default(), Decoder::default());
+    let mut out = vec![];
+    let mine = format!("name:{lang}");
+    for l in parser.parse_layers(bytes).map_err(err)? {
+        let Mlt::Tag01(l) = l.decode_all(&mut dec).map_err(err)? else { continue };
+        if !["roads", "water"].contains(&l.name()) {
+            continue;
+        }
+        let ext = l.extent().get() as f32;
+        let mut it = l.iter_features();
+        while let Some(f) = it.next() {
+            let f = f.map_err(err)?;
+            let line = |l: &LineString<i32>| -> Vec<[f32; 2]> { l.0.iter().map(|c| [c.x as f32 / ext, c.y as f32 / ext]).collect() };
+            let parts = match f.geometry() {
+                Geometry::LineString(l) => vec![line(l)],
+                Geometry::MultiLineString(m) => m.0.iter().map(line).collect(),
+                _ => continue,
+            };
+            let mut o = NamedLine { layer: l.name().into(), kind: String::new(), names: Names::default(), tunnel: String::new(), parts };
+            for p in f.iter_properties() {
+                match p.name().to_string().as_str() {
+                    "kind" => o.kind = text(&p.value()),
+                    "name" => o.names.local = text(&p.value()),
+                    k if k == mine => o.names.said = text(&p.value()),
+                    "name:en" => o.names.english = text(&p.value()),
+                    "tun" => o.tunnel = text(&p.value()),
+                    _ => {}
+                }
+            }
+            if !o.names.local.is_empty() {
+                out.push(o);
+            }
+        }
+    }
+    Ok(out)
+}
 /// 地名 1 件。at＝タイルの中の 0〜1
 pub struct Place {
     pub at: [f32; 2],
@@ -475,6 +524,15 @@ impl Data {
             }
         }
         Ok(out)
+    }
+    /// 線の名前を読む段（無ければ、それより粗い一番近い段）
+    pub fn named_order(&self, zoom: f64) -> Option<u32> {
+        let want = style().street_orders.iter().rev().find(|o| zoom >= o.0)?.1;
+        self.map.orders(want).next()
+    }
+    /// 名前を持つ線。直しではなく元の束から＝直しは形だけを替える
+    pub fn named(&self, id: Id, lang: &str) -> Res<Vec<NamedLine>> {
+        self.map.bundle.tile(id)?.map_or(Ok(vec![]), |t| decode_named(&t, lang))
     }
     /// 言語ごとの地名の表。無い言語は None
     pub fn words(&self, lang: &str) -> Res<Option<Words>> {

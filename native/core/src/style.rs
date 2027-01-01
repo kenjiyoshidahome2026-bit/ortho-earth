@@ -58,7 +58,21 @@ pub struct PlaceStyle {
     /// 引いた地球の縁では出さない
     pub world: bool,
 }
+/// 線に沿う名前 1 種。先に書いた物ほど優先
+pub struct StreetStyle {
+    pub layer: String,
+    /// 空なら絞らない
+    pub kinds: Vec<String>,
+    pub from: f64,
+    pub size: f64,
+    pub color: Rgb,
+}
 pub struct Style {
+    pub streets: Vec<StreetStyle>,
+    /// 線の名前を読む束の段 [この zoom から, 段]
+    pub street_orders: Vec<(f64, u32)>,
+    /// 地中のトンネルが消える傾き（視線がどれだけ真下を向くか）
+    pub bore: (f64, f64),
     pub places: HashMap<String, PlaceStyle>,
     /// 字の縁取りの色と濃さ
     pub halo: (Rgb, f64),
@@ -95,6 +109,12 @@ fn read(v: &Value) -> Style {
     let map = |v: &Value| v.as_object().cloned().unwrap_or_default();
     let halo = |i: usize| num(&v["halo"][i]);
     Style {
+        streets: list(&v["streets"])
+            .iter()
+            .map(|s| StreetStyle { layer: s["layer"].as_str().expect("a layer").into(), kinds: words(&s["kinds"]), from: num(&s["from"]), size: num(&s["size"]), color: rgb(&s["color"]) })
+            .collect(),
+        street_orders: stops(&v["streetOrders"]).iter().map(|s| (s.0, s.1 as u32)).collect(),
+        bore: (num(&v["bore"][0]), num(&v["bore"][1])),
         places: map(&v["places"])
             .iter()
             .map(|(k, p)| {

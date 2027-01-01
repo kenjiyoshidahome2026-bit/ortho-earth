@@ -57,6 +57,41 @@ pub struct Town {
     pub corners: Vec<Corner>,
     pub indices: Vec<u32>,
     pub chunks: Vec<Chunk>,
+    /// 升（TOPS×TOPS・約 12 m）ごとの、一番高い棟の高さ（1/8 m）＝後ろの地名を隠すのに使う
+    pub tops: Vec<u16>,
+}
+const TOPS: usize = 128;
+/// 輪の中に真ん中が入る升を、高さ tall で埋める
+fn cap(tops: &mut [u16], ring: &[[f32; 2]], tall: f32) {
+    let n = TOPS as f32;
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for p in ring {
+        for k in 0..2 {
+            (lo[k], hi[k]) = (lo[k].min(p[k] * n), hi[k].max(p[k] * n));
+        }
+    }
+    let span = |k: usize| ((lo[k] - 0.5).ceil().max(0.0) as usize, (hi[k] - 0.5).floor().min(n - 1.0));
+    let ((x0, x1), (y0, y1)) = (span(0), span(1));
+    if x1 < 0.0 || y1 < 0.0 {
+        return;
+    }
+    let v = (tall * 8.0) as u16;
+    for y in y0..=y1 as usize {
+        for x in x0..=x1 as usize {
+            let (cx, cy) = ((x as f32 + 0.5) / n, (y as f32 + 0.5) / n);
+            let mut inside = false;
+            for i in 0..ring.len() {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                if (a[1] > cy) != (b[1] > cy) && cx < a[0] + (b[0] - a[0]) * (cy - a[1]) / (b[1] - a[1]) {
+                    inside = !inside;
+                }
+            }
+            let t = &mut tops[y * TOPS + x];
+            if inside {
+                *t = (*t).max(v);
+            }
+        }
+    }
 }
 /// least＝これより低い棟は作らない（m）
 pub fn build(data: &Data, id: Id, least: f32, fine: bool) -> Res<Option<Town>> {
@@ -81,7 +116,7 @@ pub fn build(data: &Data, id: Id, least: f32, fine: bool) -> Res<Option<Town>> {
         }
         cells[cell(m.xy[0][0], m.xy[0][1])].push((tall, prisms.len() + i));
     }
-    let mut t = Town::default();
+    let mut t = Town { tops: vec![0; TOPS * TOPS], ..Default::default() };
     let mut cut = earcut::Earcut::new();
     let (mut flat, mut holes, mut roof): (Vec<[f32; 2]>, Vec<u32>, Vec<u32>) = (vec![], vec![], vec![]);
     for list in &mut cells {
@@ -107,6 +142,7 @@ pub fn build(data: &Data, id: Id, least: f32, fine: bool) -> Res<Option<Town>> {
                     flat.extend(r);
                 }
                 let n = flat.len() as u32;
+                cap(&mut t.tops, &p.rings[0], p.top);
                 let f = foot(p.ground, flat[0]);
                 flat.iter().for_each(|&q| put(q, f, if p.base > 0.0 { p.base as f64 } else { under(f, q) }));
                 flat.iter().for_each(|&q| put(q, f, p.top as f64));
@@ -124,6 +160,7 @@ pub fn build(data: &Data, id: Id, least: f32, fine: bool) -> Res<Option<Town>> {
                 t.indices.extend(roof.iter().map(|i| first + n + i));
             } else {
                 let m = &meshes[i - prisms.len()];
+                m.tris.chunks_exact(3).for_each(|k| cap(&mut t.tops, &[0, 1, 2].map(|i| m.xy[k[i] as usize]), k.iter().map(|&i| m.z[i as usize]).fold(0.0, f32::max)));
                 let f = foot(m.ground, m.xy[0]);
                 m.xy.iter().zip(&m.z).for_each(|(&q, &z)| put(q, f, if z <= 0.0 { z as f64 + under(f, q) } else { z as f64 }));
                 let first = (t.corners.len() - m.z.len()) as u32;
@@ -189,6 +226,7 @@ pub struct Lot {
 struct Kept {
     /// 建物が無い番地も覚えておく
     mesh: Option<TownMesh>,
+    tops: Vec<u16>,
     least: f32,
     fine: bool,
     used: u64,
@@ -270,6 +308,16 @@ impl Towns {
     pub fn mesh(&self, id: Id) -> &TownMesh {
         self.kept[&id].mesh.as_ref().unwrap()
     }
+    /// その場所に立っている棟の高さ（m）。d＝目からの距離（遠くて描いていない低い棟は数えない）
+    pub fn top_at(&self, lon: f64, lat: f64, d: f64, rule: &Rule) -> f64 {
+        let (face, x, y) = lon_lat_to_xyf(lon, lat);
+        let n = (1u64 << self.order) as f64;
+        let (x, y) = (x * n, y * n);
+        let Some(k) = self.kept.get(&Id::of(self.order, face, x as u32, y as u32)).filter(|k| !k.tops.is_empty()) else { return 0.0 };
+        let c = |v: f64| ((v.fract() * TOPS as f64) as usize).min(TOPS - 1);
+        let h = k.tops[c(y) * TOPS + c(x)] as f32 / 8.0;
+        if h >= rule.least(d as f32) { h as f64 } else { 0.0 }
+    }
     /// 届いた物を GPU へ上げる。まだ残っていれば true
     pub fn land(&mut self, gpu: &Gpu) -> bool {
         let start = Instant::now();
@@ -279,9 +327,9 @@ impl Towns {
             match made {
                 Ok(t) => {
                     self.retry.remove(&id);
-                    let mesh = t.map(|t| gpu.upload_town(t));
+                    let (mesh, tops) = t.map(|mut t| (std::mem::take(&mut t.tops), t)).map_or((None, vec![]), |(tops, t)| (Some(gpu.upload_town(t)), tops));
                     self.stats.bytes += mesh.as_ref().map_or(0, |m| m.bytes);
-                    let mut new = Kept { mesh, least, fine, used: self.frame, born: Instant::now() };
+                    let mut new = Kept { mesh, tops, least, fine, used: self.frame, born: Instant::now() };
                     if let Some(old) = self.kept.remove(&id) {
                         self.stats.bytes -= old.mesh.as_ref().map_or(0, |m| m.bytes);
                         new.born = old.born;
