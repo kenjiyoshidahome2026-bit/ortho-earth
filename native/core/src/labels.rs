@@ -391,7 +391,7 @@ impl Labels {
         if veil <= 0.01 {
             self.near = near;
             self.shared.1.notify_all();
-            (self.stats.drawn, self.stats.waiting) = (0, 0);
+            (self.stats.drawn, self.stats.waiting, self.stats.ms) = (0, 0, 0.0);
             return (vec![], false);
         }
         let low = A * (1.0 - F) - 3e4;
