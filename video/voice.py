@@ -49,7 +49,7 @@ if jobs:
             wav, sr = model.generate_custom_voice(text=say, language=language, speaker=speaker, instruct=STYLE,
                                                    max_new_tokens=int(13 * (2 + len(say) * (0.3 if a.lang in ("ja", "zh", "ko") else 0.12))))  # 終わりを見失って、いつまでも続けることがある
             w = np.asarray(wav[0], dtype=np.float32)
-            loud = np.flatnonzero(np.abs(w) > 0.01)
+            loud = np.flatnonzero(np.abs(w) > 0.025)  # 頭の息の音は落とす
             w = w[max(0, loud[0] - sr // 50) : loud[-1] + sr // 8]
             heard, score = "", 1.0
             if ear:
