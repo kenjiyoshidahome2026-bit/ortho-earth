@@ -569,8 +569,8 @@ export default {
 				{ at: 0.6, to: "=Instruments", for: 0.9 },
 				{ at: 2.4, click: "=Instruments" },
 				{
-					at: 2.7,
-					run: `document.querySelector("#hud details")?.removeAttribute("open")`,
+					at: 2.5,
+					until: `((d) => d && ((d.open = false), true))(document.querySelector("#hud details"))`,
 				}, // 速さの数字は、1 コマずつ撮る間は出ない
 				{ at: 3.4, to: [420, 190], for: 1 },
 				{ at: 9.8, to: "=Low-spec mode", for: 0.8 },
@@ -598,9 +598,10 @@ export default {
 		},
 		{
 			id: "end",
-			secs: 5,
+			secs: 11,
 			mode: "card",
 			lines: [{ id: "bye", at: 0.4, until: 4.6 }],
+			credits: { at: 5, until: 11 },
 		},
 	],
 };
