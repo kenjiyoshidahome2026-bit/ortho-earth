@@ -11,5 +11,9 @@ ok(r.back.map(key).join() === "100,300", "消えた足形だけを戻す（今�
 ok(r.onPoint === 1 && r.onFoot === 1, "戻さなかった訳を数える");
 ok(pickLost([half], [], hit, 0.2).back.length === 0, "--min-area を下げると、少し重なる物も戻さない");
 ok(pickLost([gone, gone], [], null).back.length === 1, "同じ足形が 2 つあっても 1 つだけ戻す");
-ok(footKey(gone) === footKey(box(100, 0, 10, 10)) && footKey(gone) !== footKey(box(100, 0, 10, 10, 6)), "足形の見分けは範囲・点の数・高さ");
+ok(footKey(gone) === footKey(box(100, 0, 10, 10)) && footKey(gone) !== footKey(box(100, 0, 10, 10, 6)), "足形の見分けは形と高さ");
+const P = (...c) => ({ type: "Polygon", props: { height: 5 }, geom: { coords: Int32Array.from(c), ends: [c.length] } });
+const lined = P(105, 0, 105, 0, 110, 0, 110, 4, 110, 10, 100, 10, 100, 0, 105, 0);
+ok(footKey(lined) === footKey(gone) && pickLost([lined], [gone], null).onFoot === 0, "一直線上の点・重なった点・始点が違っても、同じ足形と見る");
+ok(footKey(P(100, 0, 110, 0, 110, 10, 100, 10, 102, 5, 100, 0)) !== footKey(P(100, 0, 110, 0, 110, 10, 100, 10, 103, 5, 100, 0)), "範囲と点の数が同じでも、形が違えば別と見る");
 console.log(`restore-footprints: ${n} 件 OK`);

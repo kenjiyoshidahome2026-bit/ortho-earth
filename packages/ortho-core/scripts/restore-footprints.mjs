@@ -29,8 +29,21 @@ register("../../tile-formats/src/node-hook.mjs", import.meta.url);
 const { decodeMLT } = await import("../../tile-formats/src/mlt.ts");
 
 const LAYER = "buildings", MLAYER = "buildings3d";
-/** 足形の見分け：範囲・点の数・高さ（書き直しで始点が変わっても同じになる物だけ） */
-export const footKey = f => { const c = f.geom.coords; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i < c.length; i += 2) { x0 = Math.min(x0, c[i]); x1 = Math.max(x1, c[i]); y0 = Math.min(y0, c[i + 1]); y1 = Math.max(y1, c[i + 1]); } return `${x0},${y0},${x1},${y1},${c.length},${f.props.height ?? ""}`; };
+/** 環から、重なった点と一直線上の点（前後の点の間にある物）を除く */
+const slim = r => {
+	const p = r.slice();
+	for (let i = 0, same = 0; p.length > 2 && same < p.length;) {
+		const n = p.length, a = p[(i + n - 1) % n], b = p[i % n], c = p[(i + 1) % n], ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - b[0], vy = c[1] - b[1];
+		if ((!ux && !uy) || (!vx && !vy) || (ux * vy === uy * vx && ux * vx + uy * vy > 0)) { p.splice(i % n, 1); i = i % n ? i % n - 1 : 0; same = 0; } else { i = (i + 1) % n; same++; }
+	}
+	return p;
+};
+/** 足形の見分け：範囲・点の数・点の和・高さ。点は重なりと一直線上の物を除いて数える（2026-12-31 の軽量化で落ちた点があり、そのまま数えると残っている棟の約 5% を「消えた」と見る） */
+export const footKey = f => {
+	const c = f.geom.coords, ends = f.geom.ends?.length ? f.geom.ends : [c.length]; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, n = 0, sx = 0, sy = 0, s = 0;
+	for (const e of ends) { const r = []; for (; s < e; s += 2) r.push([c[s], c[s + 1]]); for (const [x, y] of slim(r)) { n++; sx += x; sy += y; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } }
+	return `${x0},${y0},${x1},${y1},${n},${sx},${sy},${f.props.height ?? ""},${f.props.min_height ?? ""}`;
+};
 /** before にあって now に無い足形のうち、hit（今の立体の足元・足形の層の座標）に乗らない物 → { back, onPoint, onArea, onFoot } */
 const boxOf = r => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const [x, y] of r) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } return [x0, y0, x1, y1]; };
 const inRing = (r, x, y) => { let s = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < (r[j][0] - r[i][0]) * (y - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) s = !s; return s; };
