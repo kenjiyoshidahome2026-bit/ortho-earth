@@ -35,7 +35,7 @@ const script = (await import(`./${film}/shots.mjs`)).default,
 	fps = +(o.fps ?? script.fps),
 	out = `${here}out/${film}/`,
 	stills = o.still?.split(",").map(Number),
-	shots = script.shots.filter((s) => s.mode !== "card" && (!only.length || only.includes(s.id)));
+	shots = [...script.shots, ...(script.more ?? [])].filter((s) => s.mode !== "card" && (!only.length || only.includes(s.id)));
 mkdirSync(`${out}clean`, { recursive: true });
 mkdirSync(`${out}stills`, { recursive: true });
 

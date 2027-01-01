@@ -13,7 +13,7 @@
 		"dive.1": { "text": "From space down to a street corner,\nin one move, without changing screens." },
 		"dive.2": { "text": "The map grows finer\nas you come closer." },
 		"tower.1": { "text": "It draws about 2.54 billion buildings\naround the world, in 3D.", "say": "It draws about two and a half billion buildings around the world, in three D." },
-		"cities.1": { "text": "New York, Amsterdam, Hong Kong:\nyou can come down to any of them the same way." },
+		"cities.1": { "text": "Tokyo, Amsterdam, Hong Kong:\nyou can come down to any of them the same way." },
 		"equal.1": { "text": "It stands on EqualTiles, which divides the whole Earth\ninto tiles of the same area.", "say": "It stands on Equal Tiles, which divides the whole Earth into tiles of the same area." },
 		"equal.2": { "text": "Countries on the equator and countries near the poles\nare treated alike." },
 		"flat.1": { "text": "Unfold it into a flat world map,\nand areas still compare truly." },

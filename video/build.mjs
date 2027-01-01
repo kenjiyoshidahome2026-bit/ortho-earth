@@ -55,11 +55,12 @@ for (const lang of langs.split(",")) {
 	const name = `${out}/${film}-${lang}${o.hush ? "-hush" : ""}`;
 
 	// 絵をつなぐ。言語で違う場面（page）が在れば、つないだ物も言語ごと
-	const byLang = script.shots.some((s) => s.mode === "page"),
+	// swap＝その言語だけ、別の場面に替える（英語版は、東京とニューヨークを入れ替える）
+	const byLang = script.shots.some((s) => s.mode === "page" || s.swap?.[lang]),
 		clean = `${out}/${film}-clean${byLang ? `-${lang}` : ""}${o.draft ? "-draft" : ""}.mp4`,
 		clips = p.shots.map((s) => {
 			if (s.mode === "card") return { card: true, secs: s.secs };
-			const c = s.clip ?? { film, shot: s.id };
+			const c = { film, shot: s.id, ...s.clip, ...s.swap?.[lang] };
 			return { ...c, secs: s.secs, file: `${here}out/${c.film}/clean/${s.mode === "page" ? `${lang}/` : ""}${c.shot}.mp4` };
 		}),
 		lost = clips.filter((c) => !c.card && !existsSync(c.file));

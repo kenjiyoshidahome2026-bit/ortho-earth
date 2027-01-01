@@ -4,8 +4,8 @@ export default {
 	fps: 60,
 	music: "ambient",
 	shots: [
-		{ id: "dive", secs: 8.5, clip: { film: "promo", shot: "dive", from: 1, speed: 2 }, lines: [{ id: "dive.1", at: 0.4, until: 7.4 }] },
-		{ id: "tower", secs: 4.5, clip: { film: "promo", shot: "tower", from: 1 }, lines: [{ id: "tower.1", at: 0.1, until: 4.4 }] },
+		{ id: "dive", secs: 8.5, clip: { film: "promo", shot: "dive", from: 1, speed: 2 }, swap: { en: { shot: "dive-ny" } }, lines: [{ id: "dive.1", at: 0.4, until: 7.4 }] },
+		{ id: "tower", secs: 4.5, clip: { film: "promo", shot: "tower", from: 1 }, swap: { en: { shot: "tower-ny" } }, lines: [{ id: "tower.1", at: 0.1, until: 4.4 }] },
 		{ id: "equal", secs: 5.5, clip: { film: "promo", shot: "equal", from: 3 }, lines: [{ id: "equal.1", at: 0.2, until: 5.4 }] },
 		{ id: "fuji", secs: 3, clip: { film: "promo", shot: "fuji", from: 2, speed: 1.5 }, lines: [{ id: "sky.1", at: 0.2, until: 5.8 }] },
 		{ id: "saturn", secs: 3, clip: { film: "promo", shot: "saturn", from: 1 } },
