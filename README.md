@@ -1,12 +1,102 @@
-<h1><img src="apps/www/public/favicon.svg" width="28" height="28" alt="Ortho Earth logo"> Ortho Earth</h1>
+<p align="center">
+  <a href="https://www.ortho-earth.com/"><img src="assets/v3/cover.jpg" width="900" alt="Ortho Earth V3: Equal to all, fair to the Earth. The Earth at dawn, half in night with city lights"></a>
+</p>
 
-**maplibre + cesium - mercator = ortho-earth.** The MapLibre GL JS API you already know, on a 3D globe with terrain and 3D Tiles, and no flat Mercator anywhere: the flat world map is Equal Earth.
+<h1 align="center">Ortho Earth V3</h1>
 
-A serverless WebGPU/GL2 orthographic map engine and GIS workstation, built from scratch — zero runtime dependencies, no tile servers. Runs entirely in the browser.
+<p align="center">
+  One globe, from the stars to a street corner.<br>
+  Drawn in your browser with WebGPU, on map tiles of equal area. No API key, no account.
+</p>
 
-<a href="https://www.ortho-earth.com"><img src="assets/hero.png" width="720" alt="The top page of www.ortho-earth.com: the globe behind &quot;Equal to all, fair to the Earth&quot; and the demo gallery"></a>
+<p align="center">
+  <a href="https://www.ortho-earth.com/v3/"><b>Open V3</b></a> ·
+  <a href="https://www.ortho-earth.com/get-started/"><b>Get started</b></a> ·
+  <a href="https://www.ortho-earth.com/">Homepage</a> ·
+  <a href="https://www.npmjs.com/package/@ortho-earth/v3">npm</a> ·
+  <a href="#ortho-earth-v2">V2</a>
+</p>
 
-**top page:** [www.ortho-earth.com](https://www.ortho-earth.com) · **ortho-japan (flagship 3D map):** [/japan/](https://www.ortho-earth.com/japan/) · **world globe:** [/globe/](https://www.ortho-earth.com/globe/) · **GIS-HUB (apps):** [/gishub/](https://www.ortho-earth.com/gishub/) · **MapLibre examples:** [/maplibre/](https://www.ortho-earth.com/maplibre/) · **technical documents:** [/#technologies](https://www.ortho-earth.com/#technologies)
+<table>
+<tr>
+<td><a href="https://www.ortho-earth.com/v3/#16.3/35.6586/139.7454/65t"><img src="assets/v3/tokyo.jpg" width="280" alt="Tokyo Tower and the buildings around it in 3D"></a><br>Tokyo in 3D</td>
+<td><a href="https://www.ortho-earth.com/v3/#saturn/-1/15/0"><img src="assets/v3/saturn.jpg" width="280" alt="Saturn and its rings, half in shadow"></a><br>Saturn</td>
+<td><a href="https://www.ortho-earth.com/v3/kawazu"><img src="assets/v3/kawazu.jpg" width="280" alt="The Kawazu loop bridge drawn as a point cloud"></a><br>A loop bridge as a point cloud</td>
+</tr>
+<tr>
+<td><a href="https://www.ortho-earth.com/v3/hex"><img src="assets/v3/hex.jpg" width="280" alt="World population as hexagonal columns on the globe"></a><br>World population in hexagons</td>
+<td><a href="https://www.ortho-earth.com/v3/sats"><img src="assets/v3/sats.jpg" width="280" alt="Satellites around the Earth"></a><br>Satellites</td>
+<td><a href="https://www.ortho-earth.com/v3/quakes"><img src="assets/v3/quakes.jpg" width="280" alt="World earthquakes on a dark globe"></a><br>World earthquakes</td>
+</tr>
+</table>
+
+## What V3 does
+
+**The map itself**
+
+- **Fair in area.** Base map, buildings and terrain all use [EqualTiles](https://equaltiles.org), tiles of equal area built on HEALPix. Every place on Earth is treated alike.
+- **Small.** The best of V2, built anew on WebGPU alone. The code and styles read at start-up are under 120 KB (gzip).
+- **2.54 billion buildings.** The world's buildings in 3D. Move from the Solar System to a street corner without changing screens.
+- **Flat maps, fair too.** An Equal Earth world map, which keeps areas true, is built in.
+
+**Light and sky**
+
+- **The Solar System by date.** Pick a date and time. The planets and moons take their places, and day, night and phases follow the Sun.
+- **Mountains on other worlds.** The Moon, Mars, Venus and Mercury stand in relief.
+- **Sunlight through the air.** Dawn and dusk take their colors from the height of the Sun. Mountains and buildings cast shadows.
+- **Cities at night, and today's clouds.** City lights show from space, and the clouds are as weather satellites saw them about 30 to 60 minutes ago.
+
+**Make it your map**
+
+- **Open GIS files.** Drop a file on the map: GeoJSON, Shapefile, KML/KMZ, GeoPackage, GeoParquet, FlatGeobuf, GeoTIFF, LAS/LAZ/COPC and [more](v3/docs/features.md) (in Japanese).
+- **Draw, edit, take it offline.** Draw your own shapes, and save an area to open it without a connection.
+
+More pages made with V3: [world clock](https://www.ortho-earth.com/v3/clock) · [nations](https://www.ortho-earth.com/v3/world) · [quiz](https://www.ortho-earth.com/v3/quiz) · [landforms of Japan](https://www.ortho-earth.com/v3/terrain?in=jp) · [hot springs](https://www.ortho-earth.com/v3/onsen) · [GIS file converter](https://www.ortho-earth.com/v3/geopbf) · [make a video](https://www.ortho-earth.com/v3/scene)
+
+## Get started
+
+```bash
+npm i @ortho-earth/v3
+```
+
+With [Vite](https://vite.dev), add the plugin in `vite.config.js`:
+
+```js
+import { v3Part } from "@ortho-earth/v3/vite";
+
+export default { plugins: [v3Part()] };
+```
+
+Then, on a page that has `<div id="map" style="height: 100vh"></div>`:
+
+```js
+import { openPage } from "@ortho-earth/v3";
+
+const globe = await openPage({ target: "#map", view: { lon: 139.767, lat: 35.681, zoom: 4 } });
+await globe.flyTo({ lon: 138.727, lat: 35.361, zoom: 11, pitch: 60 });
+```
+
+The [full recipe](https://www.ortho-earth.com/start-v3.md) goes on to your own data, the camera and the clock, and the common part of the MapLibre GL JS API (`@ortho-earth/v3/maplibre`). An automated test follows it step by step.
+
+**With an AI agent,** connect the [MCP server](packages/mcp/README.md) once, then say what you want:
+
+```bash
+claude mcp add --transport http ortho-earth https://www.ortho-earth.com/mcp
+```
+
+**Good to know**
+
+- V3 needs a browser with WebGPU. Checked so far on Chrome, on macOS and on an Android tablet ([table](v3/README.md#動くブラウザ), in Japanese). If you must support browsers without it, use [V2](#ortho-earth-v2), which falls back to WebGL2.
+- The hosted map data may be read from any website, free of charge. If access from a website grows too large, the project reserves the right to take measures, such as limiting or stopping that website's access ([terms](https://www.ortho-earth.com/start-v3.md)).
+
+**License in one paragraph.** Ortho Earth is free to use for any purpose, commercial included, under GPL-3.0. Bundling it into a web page counts as distribution, so that page's own JavaScript must also be released under the GPL. If you cannot do that, a commercial license is available: contact kenji.yoshida.home.2026@gmail.com. The data-format libraries (`geopbf`, `altpbf`, `geoedit`, `glbconv`) are MIT and have no such condition. Details: [License](#license).
+
+## Ortho Earth V2
+
+V2 is the previous generation: the MapLibre GL JS and CesiumJS APIs on a 3D globe, WebGPU first with a WebGL2 fallback. It stays on npm as `@ortho-earth/globe`, and its pages stay online: [homepage](https://www.ortho-earth.com/v2/) · [/japan/](https://www.ortho-earth.com/japan/) · [/globe/](https://www.ortho-earth.com/globe/) · [MapLibre examples](https://www.ortho-earth.com/maplibre/) · [CesiumJS examples](https://www.ortho-earth.com/sandcastle/) · [technologies](https://www.ortho-earth.com/v2/#technologies).
+
+<details>
+<summary><b>More about V2: demos, features, limits, quick start</b></summary>
 
 **Demos:**
 
@@ -23,7 +113,7 @@ A serverless WebGPU/GL2 orthographic map engine and GIS workstation, built from 
 
 **Guides:** [MapLibre GL JS code on a 3D globe](https://www.ortho-earth.com/docs/from-maplibre) · [Coming from CesiumJS](https://www.ortho-earth.com/docs/from-cesium) · [Equal Earth on the GPU](https://www.ortho-earth.com/docs/equal-earth)
 
-## Why Ortho Earth
+### Why V2
 
 - **Always a globe.** There is no flat Mercator mode to switch to or fall back on: orthographic and perspective are one continuum on a sphere (WGS84 ellipsoid optional), from the whole Earth down to street level. What you see at z2 and at z18 is the same model of the world. MapLibre's `projection` is read as "globe" whatever it says, and `renderWorldCopies` has nothing to copy.
 - **MapLibre code runs on it.** `@ortho-earth/globe/maplibre` is a `maplibregl` namespace: style.json, expressions, sources (MVT · MLT · PMTiles · GeoJSON · raster · raster-dem · image · video · canvas), `addLayer`/`setPaintProperty`/`queryRenderedFeatures`, paint transitions, light, sky and fog, camera API (`FreeCameraOptions`, padding, constrain), Markers, Popups, Controls, and typings (`maplibre.d.ts`). The gate is MapLibre's own example gallery: of the 137 scorable official examples, 91 give the same picture, 43 the same answer and 3 run (none fail to run; graded on `@ortho-earth/globe` 2.4.0). The ledger is [`packages/globe/maplibre-compat.md`](packages/globe/maplibre-compat.md); the gallery with every example's source, match score and a Run button is [www.ortho-earth.com/maplibre/](https://www.ortho-earth.com/maplibre/).
@@ -37,15 +127,15 @@ A serverless WebGPU/GL2 orthographic map engine and GIS workstation, built from 
 - **Analysis built in.** Sun shadows and shadow hours, viewshed, line of sight, profiles, clipping, measurement, `sampleTerrain`, sun and moon position. 26 UI languages.
 - **React, if you want it.** [`@ortho-earth/react`](sdk/react): `<Globe>`, `<Source>`, `<Layer>`, `<Data>`, `<Marker>`, `useGlobe`, `useGlobeEvent`.
 
-## Limits
+### Limits of V2
 
 - **Browsers.** A browser that has WebGPU starts on it: desktop Chrome and Edge, Safari on macOS, iOS and iPadOS, and Chrome on Android (macOS, Windows, iOS, iPadOS and one Android tablet, Mali-G615, checked on real devices). Android drivers vary: one entry-level phone once showed a silent black base map on WebGPU, which the engine cannot detect, so if the map goes black, add `?gl2=1`. Where WebGPU is missing, fails to start or shows no picture in a way the engine can see, the map restarts on WebGL2 by itself. `?gl2=1` forces WebGL2 and `?gpu=1` forces WebGPU. [www.ortho-earth.com/check/](https://www.ortho-earth.com/check/) shows which path your device takes, with its GPU and a draw test, as a report you can copy (nothing is sent).
 - **WebGPU only.** Shadows, ambient occlusion, clipping planes, atmospheric scattering and the `setPostChain` effects (`ssr`, `contactShadow`, `heightFog`, `godRays`, `rain`, `toon`). On WebGL2 they do nothing; the map itself is the same.
 - **Not built, on purpose.** No flat Mercator mode (the flat world map is Equal Earth), no native mobile SDK, no conversion or tile server.
 - **Not the same picture yet.** MapLibre: 46 of 137 graded examples ([/maplibre/](https://www.ortho-earth.com/maplibre/), ledger [`maplibre-compat.md`](packages/globe/maplibre-compat.md)). CesiumJS: 40 of 304 ([/sandcastle/](https://www.ortho-earth.com/sandcastle/)). Each one shows its score next to the original.
-- **License.** GPL-3.0 for the engine; see the paragraph under Quick start.
+- **License.** GPL-3.0 for the engine; see [License](#license).
 
-## Quick start
+### Quick start with V2
 
 ```
 npm i @ortho-earth/globe
@@ -70,11 +160,13 @@ For Japan, [`@ortho-earth/japan`](sdk/japan) is a self-contained bundle of the s
 
 **Upgrading from 1.x?** 2.0 removes the aliases and internal import paths that 1.x kept for compatibility. [`MIGRATION.md`](MIGRATION.md) lists every change, old → new, per package (in Japanese).
 
-**License in one paragraph.** Ortho Earth is free to use for any purpose, commercial included, under GPL-3.0. Bundling it into a web page counts as distribution, so that page's own JavaScript must also be released under the GPL. If you cannot do that, a commercial license is available: contact kenji.yoshida.home.2026@gmail.com. The data-format libraries (`geopbf`, `altpbf`, `geoedit`, `glbconv`) are MIT and have no such condition. Details: [License](#license).
+</details>
 
 ## Repository layout
 
-The monorepo is one npm workspace (`packages/*`, `sdk/*` and `apps/*`). Parts are arranged in four layers, hard at the top and soft at the bottom, with the SDKs beside them in `sdk/` ([`LAYERS.md`](LAYERS.md)):
+V3 lives on its own in [`v3/`](v3) ([README](v3/README.md), [design](v3/docs/design.md), [API](v3/docs/api.md), in Japanese), separate from V2. [`video/`](video) makes its films. Everything below is V2.
+
+The V2 monorepo is one npm workspace (`packages/*`, `sdk/*` and `apps/*`). Parts are arranged in four layers, hard at the top and soft at the bottom, with the SDKs beside them in `sdk/` ([`LAYERS.md`](LAYERS.md)):
 
 | Layer | Where | What |
 |---|---|---|
@@ -176,6 +268,7 @@ I also acknowledge the invaluable support of my AI collaborators:
 
 ## License
 
+- Ortho Earth V3 (`v3/`, `@ortho-earth/v3`): **GPL-3.0-or-later**
 - Engine, apps & SDKs (`@ortho-earth/core`, `@ortho-earth/globe`, `@ortho-earth/jp`, `@ortho-earth/nl`, `@ortho-earth/regions`, `@ortho-earth/equal`, `@ortho-earth/h3`, `@ortho-earth/tile-formats`, `@ortho-earth/ephem`, `quiet-mono`, `apps/*` except `apps/world`, `sdk/*` except `glbconv`): **GPL-3.0-or-later**
 - Data formats & utilities (`geopbf`, `geoedit`, `altpbf`, `glbconv`, `native-bucket`, `common`, `himekuri`, `apps/world`): **MIT**
 - Data package (`world-data`, including its `sky/` names): **CC BY-SA 4.0** (lunar place names from USGS are public domain)
@@ -183,3 +276,5 @@ I also acknowledge the invaluable support of my AI collaborators:
 The root [`LICENSE`](LICENSE) is the GPL-3.0 text that covers most of the repository; every package and app carries its own `LICENSE` file.
 
 For commercial use without GPL obligations, a separate commercial license is available — contact kenji.yoshida.home.2026@gmail.com.
+
+Pictures at the top of this page are drawn by V3. Earth and Saturn: Solar System Scope (CC BY 4.0). Maps: © OpenStreetMap contributors, Natural Earth. Loop bridge: Shizuoka Prefecture, VIRTUAL SHIZUOKA (CC BY 4.0). Population: Kontur (CC BY 4.0). Earthquakes: USGS. Satellites: CelesTrak.
