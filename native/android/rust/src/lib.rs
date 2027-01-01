@@ -4,6 +4,7 @@ use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JString};
 use jni::sys::{jboolean, jdouble, jint, jlong, jstring};
 use ndk::native_window::NativeWindow;
+use ortho_core::labels::{Ink, Inked};
 use ortho_core::{Globe, Options, camera::View, data::Sources, gpu, math};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -11,6 +12,38 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 use wgpu::*;
 
+/// 字を絵にする端末の機能（Kotlin の Ink.draw）
+struct Pen {
+    vm: jni::JavaVM,
+    class: jni::objects::GlobalRef,
+}
+impl Pen {
+    fn new(env: &mut JNIEnv) -> jni::errors::Result<Pen> {
+        // 組を探せるのは Kotlin から呼ばれた糸だけ＝ここで持っておく
+        let class = env.find_class("org/orthoearth/globe/Ink")?;
+        Ok(Pen { vm: env.get_java_vm()?, class: env.new_global_ref(class)? })
+    }
+    fn ask(&self, text: &str, px: f32, bold: bool, halo: f32) -> jni::errors::Result<Option<Vec<u8>>> {
+        let mut env = self.vm.attach_current_thread_as_daemon()?;
+        // 糸はずっと Kotlin へ戻らない＝作った物をその都度手放す
+        let got = env.with_local_frame(8, |env| {
+            let text = env.new_string(text)?;
+            let r = env.call_static_method(<&JClass>::from(self.class.as_obj()), "draw", "(Ljava/lang/String;FZF)[B", &[(&text).into(), px.into(), bold.into(), halo.into()])?.l()?;
+            if r.is_null() { Ok(None) } else { env.convert_byte_array(jni::objects::JByteArray::from(r)).map(Some) }
+        });
+        if got.is_err() && env.exception_check()? {
+            env.exception_clear()?;
+        }
+        got
+    }
+}
+impl Ink for Pen {
+    fn draw(&self, text: &str, px: f32, bold: bool, halo: f32) -> Option<Inked> {
+        let b = self.ask(text, px, bold, halo).inspect_err(|e| log::warn!("a name could not be drawn: {e}")).ok()??;
+        let n = |i: usize| b.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+        Some(Inked { w: n(0)?, h: n(4)?, width: f32::from_bits(n(8)?), data: b[12..].to_vec() })
+    }
+}
 struct App {
     globe: Globe,
     screen: Option<Screen>,
@@ -42,7 +75,7 @@ fn plain(formats: &[TextureFormat]) -> Option<TextureFormat> {
     [TextureFormat::Rgba8Unorm, TextureFormat::Bgra8Unorm].into_iter().find(|f| formats.contains(f))
 }
 impl App {
-    fn new(window: NativeWindow, sources: Sources, view: View, dpr: f64, tune: gpu::Tune, budget: u64, far: f64, small: f64, most: u32) -> Result<App, String> {
+    fn new(window: NativeWindow, sources: Sources, view: View, dpr: f64, tune: gpu::Tune, budget: u64, far: f64, small: f64, most: u32, names: Option<(String, Box<dyn Ink>)>) -> Result<App, String> {
         let mut d = InstanceDescriptor::new_without_display_handle();
         d.backends = Backends::VULKAN;
         let instance = Instance::new(d);
@@ -57,7 +90,7 @@ impl App {
         let d = dirty.clone();
         let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(3).clamp(2, 6);
         let o = Options { dpr, workers, budget, far, small, most, bake: tune.roads == gpu::Roads::Baked };
-        let globe = Globe::new(gpu::Gpu::new(device, queue, format, tune), &sources, view, o, Arc::new(move || d.store(true, Ordering::Release)))?;
+        let globe = Globe::new(gpu::Gpu::new(device, queue, format, tune), &sources, view, o, names, Arc::new(move || d.store(true, Ordering::Release)))?;
         globe.problems.iter().for_each(|p| log::warn!("{p}"));
         let mut app = App { globe, screen: None, instance, adapter, dpr, dirty, cpu: 0.0 };
         app.attach(surface, window, format)?;
@@ -132,13 +165,15 @@ fn window(env: &JNIEnv, surface: &JObject) -> Result<NativeWindow, String> {
 /// sources＝改行で区切った「名前=場所」
 #[unsafe(no_mangle)]
 extern "system" fn Java_org_orthoearth_globe_Native_create(
-    mut env: JNIEnv, _: JClass, surface: JObject, sources: JString, lon: jdouble, lat: jdouble, zoom: jdouble, pitch: jdouble, bearing: jdouble, dpr: jdouble, samples: jint, aniso: jint, lean: jboolean, roads: jint, budget: jlong, far: jdouble, trim: jboolean, thin: jdouble, small: jdouble, most: jint, ease: jboolean,
+    mut env: JNIEnv, _: JClass, surface: JObject, sources: JString, lon: jdouble, lat: jdouble, zoom: jdouble, pitch: jdouble, bearing: jdouble, dpr: jdouble, samples: jint, aniso: jint, lean: jboolean, roads: jint, budget: jlong, far: jdouble, trim: jboolean, thin: jdouble, small: jdouble, most: jint, ease: jboolean, lang: JString,
 ) -> jlong {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("ortho"));
     guard(&mut env, 0, |env| {
         let list: String = env.get_string(&sources).map_err(|e| e.to_string())?.into();
         let find = |k: &str| list.lines().find_map(|l| l.split_once('=').filter(|p| p.0 == k)).map(|p| p.1.to_string());
-        let s = Sources { map: find("map").ok_or("no map bundle")?, patch: find("patch"), dem: find("dem"), world: find("world"), coast: find("coast"), buildings: list.lines().filter_map(|l| l.strip_prefix("buildings=")).map(String::from).collect() };
+        let s = Sources { map: find("map").ok_or("no map bundle")?, patch: find("patch"), dem: find("dem"), world: find("world"), coast: find("coast"), buildings: list.lines().filter_map(|l| l.strip_prefix("buildings=")).map(String::from).collect(), places: find("places"), words: find("words") };
+        let lang: String = env.get_string(&lang).map_err(|e| e.to_string())?.into();
+        let names = if lang.is_empty() { None } else { Some((lang, Box::new(Pen::new(env).map_err(|e| e.to_string())?) as Box<dyn Ink>)) };
         let w = window(env, &surface)?;
         let mut a = App::new(w, s, View { lon, lat, zoom, pitch, bearing }, dpr, gpu::Tune { trim: trim != 0, thin: thin as f32, samples: samples as u32, aniso: aniso as u16, lean: lean != 0, roads: match roads {
             0 => gpu::Roads::Off,
@@ -147,7 +182,7 @@ extern "system" fn Java_org_orthoearth_globe_Native_create(
             3 => gpu::Roads::Unpainted,
             4 => gpu::Roads::Plain,
             _ => gpu::Roads::Pulled,
-        } }, budget as u64, far, small, most as u32)?;
+        } }, budget as u64, far, small, most as u32, names)?;
         a.globe.ease = ease != 0;
         Ok(Box::into_raw(Box::new(a)) as jlong)
     })
@@ -239,10 +274,10 @@ extern "system" fn Java_org_orthoearth_globe_Native_stats(mut env: JNIEnv, _: JC
         let a = app(at)?;
         let (v, s) = (a.globe.camera.view, a.globe.stats());
         let alt = math::to_lon_lat(a.globe.camera.eye().pos).2;
-        let t = a.globe.town_stats();
+        let (t, n) = (a.globe.town_stats(), a.globe.label_stats());
         let t = format!(
-            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={} draws={} segments={} towns={} wait={} tris={} town_mb={:.0} small={:.1} light={}",
-            v.lon, v.lat, v.zoom, v.pitch, v.bearing, a.cpu, a.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed, a.globe.gpu.load.0, a.globe.gpu.load.1, t.drawn, t.missing, t.triangles, t.bytes as f64 / 1048576.0, t.small, a.globe.gpu.light as u8
+            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={} draws={} segments={} towns={} wait={} tris={} town_mb={:.0} small={:.1} light={} names={} ink={} names_wait={} names_held={}",
+            v.lon, v.lat, v.zoom, v.pitch, v.bearing, a.cpu, a.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed, a.globe.gpu.load.0, a.globe.gpu.load.1, t.drawn, t.missing, t.triangles, t.bytes as f64 / 1048576.0, t.small, a.globe.gpu.light as u8, n.drawn, n.waiting, n.missing, n.held
         );
         Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
     })

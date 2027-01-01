@@ -93,6 +93,14 @@ fn get(agent: &ureq::Agent, url: &str, range: Option<(u64, u64)>) -> Res<Vec<u8>
         Ok(b) => Ok(b),
     }
 }
+/// 束ではない 1 つのファイルを丸ごと読む（gzip のまま返す置き場も在る）
+pub fn whole(at: &str, file: &str) -> Res<Vec<u8>> {
+    let b = match Source::new(at).place {
+        Place::Dir(d) => std::fs::read(d.join(file)).map_err(err)?,
+        Place::Web { base, agent } => get(&agent, &format!("{base}{file}"), None)?,
+    };
+    if b.starts_with(&[0x1f, 0x8b]) { gunzip(&b) } else { Ok(b) }
+}
 pub fn gunzip(b: &[u8]) -> Res<Vec<u8>> {
     let mut out = Vec::new();
     GzDecoder::new(b).read_to_end(&mut out).map_err(err)?;

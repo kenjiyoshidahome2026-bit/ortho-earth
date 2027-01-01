@@ -2,9 +2,10 @@
 use crate::buildings::{Chunk, Corner, Lot, Rule, Town, UNIT};
 use crate::camera::{Eye, meters_per_pixel};
 use crate::ground::{Ground, TEX, Vertex, grid_indices};
+use crate::labels::Inked;
 use crate::lines::Segment;
 use crate::math::*;
-use crate::style::style;
+use crate::style::{Rgb, style};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
@@ -72,8 +73,88 @@ pub struct Gpu {
     rule_group: BindGroup,
     lots: Buffer,
     sky: [RenderPipeline; 2],
+    label: [RenderPipeline; 2],
+    sheet: Sheet,
     targets: Option<Targets>,
     clock: Option<Clock>,
+}
+/// 字の版の 1 升。帯が使い回されると古くなる
+#[derive(Clone, Copy, Debug)]
+pub struct Cell {
+    band: usize,
+    age: u32,
+    x: u32,
+    y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+/// 画面に貼る 1 つ：字か、都市の点。初めは画素の座標で作り、描く時に画面の大きさで割る
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Stamp {
+    rect: [f32; 4],
+    uv: [f32; 4],
+    ink: [u8; 4],
+    halo: [u8; 4],
+    size: [f32; 4],
+}
+impl Stamp {
+    /// at＝左・上・幅・高さ（画素）
+    pub fn text(c: &Cell, at: [f64; 4], ink: Rgb, halo: (Rgb, f64), alpha: f32) -> Stamp {
+        let s = SHEET as f32;
+        let [x, y, w, h] = at.map(|v| v as f32);
+        let uv = [c.x as f32 / s, c.y as f32 / s, (c.x + c.w) as f32 / s, (c.y + c.h) as f32 / s];
+        Stamp { rect: [x, y, x + w, y + h], uv, ink: [ink[0], ink[1], ink[2], 255], halo: [halo.0[0], halo.0[1], halo.0[2], (halo.1 * 255.0) as u8], size: [w, h, 0.0, alpha] }
+    }
+    pub fn disc(x: f64, y: f64, r: f64, c: Rgb, alpha: f32) -> Stamp {
+        let (x, y, r) = (x as f32, y as f32, r as f32);
+        let e = r + 1.0;
+        Stamp { rect: [x - e, y - e, x + e, y + e], uv: [0.0; 4], ink: [c[0], c[1], c[2], 255], halo: [0; 4], size: [e * 2.0, e * 2.0, r, alpha] }
+    }
+}
+/// 字の版の 1 辺と、帯の高さ（画素）。一杯になったら、使っていない帯から空ける
+const SHEET: u32 = 2048;
+const BAND: u32 = 256;
+#[derive(Default, Clone, Copy)]
+struct Band {
+    age: u32,
+    used: u64,
+    x: u32,
+    y: u32,
+    row: u32,
+}
+struct Sheet {
+    texture: Texture,
+    group: BindGroup,
+    bands: [Band; (SHEET / BAND) as usize],
+    /// 今、詰めている帯
+    at: usize,
+    clock: u64,
+    stamps: Buffer,
+}
+impl Sheet {
+    /// w×h の空きを取る。収まらない大きさか、どの帯も今のコマで使っていれば None
+    fn room(&mut self, w: u32, h: u32) -> Option<Cell> {
+        if w > SHEET || h > BAND {
+            return None;
+        }
+        let b = &mut self.bands[self.at];
+        if b.x + w > SHEET {
+            (b.x, b.y, b.row) = (0, b.y + b.row, 0);
+        }
+        if b.y + h > BAND {
+            let (n, old) = self.bands.iter().enumerate().filter(|(i, _)| *i != self.at).min_by_key(|(_, b)| b.used)?;
+            let age = old.age + 1;
+            self.at = n;
+            self.bands[n] = Band { age, used: self.clock, ..Default::default() };
+        }
+        let b = &mut self.bands[self.at];
+        let c = Cell { band: self.at, age: b.age, x: b.x, y: self.at as u32 * BAND + b.y, w, h };
+        b.x += w;
+        b.row = b.row.max(h);
+        b.used = self.clock;
+        Some(c)
+    }
 }
 /// GPU に載った建物 1 枚
 pub struct TownMesh {
@@ -317,6 +398,32 @@ impl Gpu {
         let rule_group = bind(&device, &rule_layout, &[rule.as_entire_binding()]);
         let sky = pipe(include_str!("../shaders/sky.wgsl"), &[Some(&frame_layout)], &[], false, None);
 
+        let sheet_layout = layout(&[(fs, picture), (fs, smooth)]);
+        let label = {
+            let module = device.create_shader_module(ShaderModuleDescriptor { label: None, source: ShaderSource::Wgsl(include_str!("labels.wgsl").into()) });
+            let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&sheet_layout)], immediate_size: 0 });
+            let stamp = vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Unorm8x4, 3 => Unorm8x4, 4 => Float32x4];
+            let over = BlendComponent { src_factor: BlendFactor::SrcAlpha, dst_factor: BlendFactor::OneMinusSrcAlpha, operation: BlendOperation::Add };
+            [samples, 1].map(|samples| {
+                device.create_render_pipeline(&RenderPipelineDescriptor {
+                    label: None,
+                    layout: Some(&layout),
+                    vertex: VertexState { module: &module, entry_point: None, compilation_options: Default::default(), buffers: &[buffer(size_of::<Stamp>() as u64, Instance, &stamp)] },
+                    primitive: PrimitiveState { topology: PrimitiveTopology::TriangleStrip, ..Default::default() },
+                    depth_stencil: Some(DepthStencilState { format: depth_format, depth_write_enabled: Some(false), depth_compare: Some(CompareFunction::Always), stencil: Default::default(), bias: Default::default() }),
+                    multisample: MultisampleState { count: samples, ..Default::default() },
+                    fragment: Some(FragmentState {
+                        module: &module,
+                        entry_point: None,
+                        compilation_options: Default::default(),
+                        targets: &[Some(ColorTargetState { format, blend: Some(BlendState { color: over, alpha: BlendComponent { src_factor: BlendFactor::One, ..over } }), write_mask: ColorWrites::ALL })],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            })
+        };
+
         let blank = device.create_texture_with_data(&queue, &flat(1, 1, TextureFormat::Rgba8Unorm), Default::default(), &[0; 4]).create_view(&Default::default());
         let linear = device.create_sampler(&SamplerDescriptor {
             address_mode_u: AddressMode::Repeat,
@@ -331,6 +438,11 @@ impl Gpu {
             anisotropy_clamp: tune.aniso,
             ..Default::default()
         });
+        let sheet = {
+            let texture = device.create_texture(&flat(SHEET, 1, TextureFormat::Rg8Unorm));
+            let group = bind(&device, &sheet_layout, &[BindingResource::TextureView(&texture.create_view(&Default::default())), BindingResource::Sampler(&sampler)]);
+            Sheet { texture, group, bands: Default::default(), at: 0, clock: 0, stamps: stamps(&device, 256) }
+        };
         let frame = device.create_buffer(&BufferDescriptor { label: None, size: 592, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
         let view = BindingResource::TextureView;
         let frame_group = bind(&device, &frame_layout, &[frame.as_entire_binding(), BindingResource::Sampler(&linear), view(&blank), view(&blank)]);
@@ -361,7 +473,7 @@ impl Gpu {
                 period: queue.get_timestamp_period(),
             }
         });
-        Gpu { device, queue, samples, light: false, roads: tune.roads, thin: tune.thin as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, town, rule, rule_group, lots, sky, targets: None, clock }
+        Gpu { device, queue, samples, light: false, roads: tune.roads, thin: tune.thin as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, town, label, sheet, rule, rule_group, lots, sky, targets: None, clock }
     }
     /// 直近に測れた、GPU が 1 コマを描いた時間（ms）。測れない端末では 0
     pub fn gpu_ms(&self) -> f64 {
@@ -390,13 +502,44 @@ impl Gpu {
     pub fn road_zoom(&self, at: f64, aim: f64) -> f64 {
         at - self.thin * (aim - 1.3f64.log2() - at).max(0.0)
     }
+    /// 絵にした字を版に載せる。載らなければ None
+    pub fn stamp(&mut self, i: &Inked) -> Option<Cell> {
+        if i.w == 0 || i.h == 0 || i.data.len() != (i.w * i.h * 2) as usize {
+            return None;
+        }
+        let c = self.sheet.room(i.w, i.h)?;
+        self.queue.write_texture(
+            TexelCopyTextureInfo { texture: &self.sheet.texture, mip_level: 0, origin: Origin3d { x: c.x, y: c.y, z: 0 }, aspect: TextureAspect::All },
+            &i.data,
+            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(i.w * 2), rows_per_image: None },
+            Extent3d { width: i.w, height: i.h, depth_or_array_layers: 1 },
+        );
+        Some(c)
+    }
+    /// まだ版に在るか
+    pub fn fresh(&self, c: &Cell) -> bool {
+        self.sheet.bands[c.band].age == c.age
+    }
+    /// このコマで使う
+    pub fn touch(&mut self, c: &Cell) {
+        self.sheet.bands[c.band].used = self.sheet.clock;
+    }
     pub fn upload_town(&self, t: Town) -> TownMesh {
         let buffer = |contents: &[u8], usage| self.device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents, usage });
         let corners = buffer(bytemuck::cast_slice(&t.corners), BufferUsages::VERTEX);
         let indices = buffer(bytemuck::cast_slice(&t.indices), BufferUsages::INDEX);
         TownMesh { bytes: corners.size() + indices.size(), corners, indices, chunks: t.chunks }
     }
-    pub fn draw(&mut self, to: &TextureView, size: (u32, u32), eye: &Eye, items: &[Item], towns: &(Rule, Vec<(Lot, &TownMesh)>), clearance: f64, green: f64) {
+    pub fn draw(&mut self, to: &TextureView, size: (u32, u32), eye: &Eye, items: &[Item], towns: &(Rule, Vec<(Lot, &TownMesh)>), labels: &[Stamp], clearance: f64, green: f64) {
+        self.sheet.clock += 1;
+        if !labels.is_empty() {
+            let (w, h) = (size.0 as f32 / 2.0, size.1 as f32 / 2.0);
+            let all: Vec<Stamp> = labels.iter().map(|s| Stamp { rect: [s.rect[0] / w - 1.0, 1.0 - s.rect[1] / h, s.rect[2] / w - 1.0, 1.0 - s.rect[3] / h], ..*s }).collect();
+            if all.len() * size_of::<Stamp>() > self.sheet.stamps.size() as usize {
+                self.sheet.stamps = stamps(&self.device, all.len().next_power_of_two());
+            }
+            self.queue.write_buffer(&self.sheet.stamps, 0, bytemuck::cast_slice(&all));
+        }
         let (rule, towns) = towns;
         self.queue.write_buffer(&self.rule, 0, bytemuck::cast_slice(&[rule.per, rule.range, rule.plain, UNIT as f32]));
         let off: Vec<[f32; 8]> = towns
@@ -523,6 +666,12 @@ impl Gpu {
             }
             p.set_pipeline(&self.sky[self.light as usize]);
             p.draw(0..3, 0..1);
+            if !labels.is_empty() {
+                p.set_pipeline(&self.label[self.light as usize]);
+                p.set_bind_group(0, &self.sheet.group, &[]);
+                p.set_vertex_buffer(0, self.sheet.stamps.slice(..));
+                p.draw(0..4, 0..labels.len() as u32);
+            }
         }
         if let Some(c) = clock {
             enc.resolve_query_set(&c.set, 0..2, &c.resolve, 0);
@@ -551,6 +700,9 @@ fn bind(d: &Device, layout: &BindGroupLayout, r: &[BindingResource]) -> BindGrou
 }
 fn offsets(d: &Device, n: usize) -> Buffer {
     d.create_buffer(&BufferDescriptor { label: None, size: n as u64 * 32, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false })
+}
+fn stamps(d: &Device, n: usize) -> Buffer {
+    d.create_buffer(&BufferDescriptor { label: None, size: (n * size_of::<Stamp>()) as u64, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false })
 }
 fn flat(size: u32, mip_level_count: u32, format: TextureFormat) -> TextureDescriptor<'static> {
     TextureDescriptor {

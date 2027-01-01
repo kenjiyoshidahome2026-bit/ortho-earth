@@ -6,8 +6,10 @@ pub mod data;
 pub mod gpu;
 pub mod ground;
 pub mod hpxd;
+pub mod labels;
 pub mod lines;
 pub mod math;
+pub mod names;
 pub mod style;
 pub mod tiles;
 
@@ -15,6 +17,7 @@ use buildings::{Rule, Towns};
 use camera::{Camera, View, meters_per_pixel};
 use data::{Data, Sources};
 use gpu::{Gpu, Item};
+use labels::{Ink, Labels};
 use std::sync::Arc;
 use tiles::{Stats, Tiles, last_zoom};
 
@@ -41,6 +44,7 @@ pub struct Globe {
     pub gpu: Gpu,
     tiles: Tiles,
     towns: Option<Towns>,
+    labels: Option<Labels>,
     small: f64,
     dpr: f64,
     pub attribution: Vec<String>,
@@ -89,14 +93,15 @@ const LATE: f64 = 24.0;
 /// 止まってからこの時間で、きれいな描き方に戻す
 const REST: std::time::Duration = std::time::Duration::from_millis(150);
 impl Globe {
-    /// arrived＝タイルが届いた＝もう 1 コマ描いてほしい時に、別の糸から呼ぶ
-    pub fn new(gpu: Gpu, sources: &Sources, view: View, o: Options, arrived: Arc<dyn Fn() + Send + Sync>) -> bundle::Res<Globe> {
+    /// names＝地名を見せる言語と、字を絵にする端末の機能（無ければ字を出さない）・arrived＝タイルが届いた＝もう 1 コマ描いてほしい時に、別の糸から呼ぶ
+    pub fn new(gpu: Gpu, sources: &Sources, view: View, o: Options, names: Option<(String, Box<dyn Ink>)>, arrived: Arc<dyn Fn() + Send + Sync>) -> bundle::Res<Globe> {
         let data = Data::open(sources)?;
         let (attribution, problems) = (data.attribution.clone(), data.problems.clone());
         let data = Arc::new(data);
         let towns = if o.small > 0.0 { Towns::new(data.clone(), o.most, arrived.clone()) } else { None };
+        let labels = names.and_then(|(lang, ink)| Labels::new(data.clone(), lang, ink, o.dpr, arrived.clone()));
         let tiles = Tiles::new(data, o.dpr, o.workers, o.budget, o.far, o.bake, arrived);
-        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, small: o.small, dpr: o.dpr, attribution, problems, held: false, ease: false, hot: false, staying: true, last: None, pace: Pace::default() })
+        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, held: false, ease: false, hot: false, staying: true, last: None, pace: Pace::default() })
     }
     /// この眺めにする
     pub fn look(&mut self, view: View) {
@@ -114,7 +119,7 @@ impl Globe {
     }
     /// 1 コマを描く。続けてもう 1 コマ要るなら true（届いた物が残っている時）
     pub fn frame(&mut self, to: &wgpu::TextureView, size: (u32, u32)) -> bool {
-        let more = self.tiles.land(&self.gpu) | self.towns.as_mut().is_some_and(|t| t.land(&self.gpu));
+        let more = self.tiles.land(&self.gpu) | self.towns.as_mut().is_some_and(|t| t.land(&self.gpu)) | self.labels.as_mut().is_some_and(|l| l.land(&mut self.gpu));
         (self.camera.w, self.camera.h) = (size.0 as f64 / self.dpr, size.1 as f64 / self.dpr);
         if !self.held {
             let t = &self.tiles;
@@ -140,6 +145,9 @@ impl Globe {
         let clearance = (h - self.tiles.height_at(lon, lat)).max(1.0);
         let picked = self.tiles.pick(&eye, self.camera.view.zoom, clearance);
         let View { zoom, pitch, .. } = self.camera.view;
+        let ids: Vec<math::Id> = picked.items.iter().map(|i| i.0).collect();
+        let (view, t) = (self.camera.view, &self.tiles);
+        let (stamps, fading) = self.labels.as_mut().map_or_else(Default::default, |l| l.place(&mut self.gpu, &eye, view, &ids, |lon, lat| t.height_at(lon, lat)));
         let mut rule = Rule::new(&eye, zoom, pitch, self.small);
         let tiles = &mut self.tiles;
         let (lots, growing) = self.towns.as_mut().map_or_else(Default::default, |t| t.pick(&eye, zoom, &mut rule, |id| tiles.sphere(id)));
@@ -158,12 +166,19 @@ impl Globe {
             })
             .collect();
         let lots = lots.into_iter().map(|l| (self.towns.as_ref().unwrap().mesh(l.id), l)).map(|(m, l)| (l, m)).collect();
-        self.gpu.draw(to, size, &eye, &items, &(rule, lots), clearance, last_zoom(style::style().green_order - 1, self.dpr));
-        more || growing
+        self.gpu.draw(to, size, &eye, &items, &(rule, lots), &stamps, clearance, last_zoom(style::style().green_order - 1, self.dpr));
+        more || growing || fading
     }
     /// 建物の様子
     pub fn town_stats(&self) -> buildings::Stats {
         self.towns.as_ref().map(|t| buildings::Stats { small: t.raised() * self.small as f32, ..t.stats.clone() }).unwrap_or_default()
+    }
+    pub fn label_stats(&self) -> labels::Stats {
+        self.labels.as_ref().map(|l| l.stats.clone()).unwrap_or_default()
+    }
+    /// 地名が全部そろったか
+    pub fn named(&self) -> bool {
+        self.labels.as_ref().is_none_or(|l| l.ready())
     }
     pub fn stats(&self) -> &Stats {
         &self.tiles.stats

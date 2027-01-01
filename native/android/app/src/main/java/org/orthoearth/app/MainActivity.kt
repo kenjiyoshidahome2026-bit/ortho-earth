@@ -11,6 +11,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
 import java.io.File
+import java.util.Locale
 import org.orthoearth.globe.GlobeView
 import org.orthoearth.globe.Sources
 import org.orthoearth.globe.Tune
@@ -20,6 +21,7 @@ import org.orthoearth.globe.View
  * 試作の画面：地球儀・測った値・出典。
  * adb から：--es view 14/35.68/139.77/50/20（zoom/緯度/経度/傾き/方位）・--ez bench true（決まった道を動かして測る）
  * --ez web true＝Web 版の ?bench=1 と同じ場面・同じ動きで測る（影と夜の場面は無い）。
+ * --es lang ja＝地名の言語（local＝土地の名前・none＝出さない）。
  * --ez still true＝決まった眺めで止まって測る。--ei samples 1・--ei aniso 2・--ez lean false・--ei roads 1・--ei budget 200（MB）・--ef far 0・--ez trim false・--ef thin 0・--ef small 0・--ei most 500000・--ez ease false・--ei fps 0で加減を変える
  */
 class MainActivity : Activity() {
@@ -34,7 +36,8 @@ class MainActivity : Activity() {
 		val world = unpack("world")
 		val r2 = "https://r2.equaltiles.org/GIS/hpx/"
 		val sources = Sources(r2 + "jtrial-parts/base", r2 + "jtrial/world/roads-patch", r2 + "jtrial-parts/dem", world.path, r2 + "jtrial/world/coast",
-			listOf(r2 + "jtrial/world/buildings-far", r2 + "jtrial-parts/buildings-patch", r2 + "jtrial-parts/buildings"))
+			listOf(r2 + "jtrial/world/buildings-far", r2 + "jtrial-parts/buildings-patch", r2 + "jtrial-parts/buildings"),
+			r2 + "jtrial/world/places", r2 + "jtrial/world/places/words")
 		val bench = intent.getBooleanExtra("bench", false)
 		val still = intent.getBooleanExtra("still", false)
 		val web = intent.getBooleanExtra("web", false)
@@ -43,6 +46,7 @@ class MainActivity : Activity() {
 			intent.getIntExtra("budget", 180).toLong() shl 20, intent.getFloatExtra("far", 0.7f).toDouble(),
 			intent.getBooleanExtra("trim", true), intent.getFloatExtra("thin", 2f).toDouble(), intent.getFloatExtra("small", 4f).toDouble(), intent.getIntExtra("most", 400_000),
 			intent.getBooleanExtra("ease", true), intent.getIntExtra("fps", 60),
+			intent.getStringExtra("lang")?.let { if (it == "none") "" else it } ?: Locale.getDefault().language,
 		)
 		val start = intent.getStringExtra("view")?.let(::parse) ?: if (web) SCENES[0].at else if (still) STILLS[0].second else if (bench) ROUTE[0] else View(138.5, 36.0, 3.2)
 		globe = GlobeView(this, sources, start, tune)

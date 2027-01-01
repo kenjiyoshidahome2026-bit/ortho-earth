@@ -39,7 +39,33 @@ pub struct River {
     pub from: f64,
     pub width: Stops,
 }
+pub struct Dot {
+    pub color: Rgb,
+    /// 半径（目盛り px）
+    pub r: f64,
+    pub ring: Option<Rgb>,
+}
+/// 地名 1 種の見た目（v3/src/style.ts の PlaceStyle）
+pub struct PlaceStyle {
+    /// 小さいほど先に置く
+    pub rank: f64,
+    pub from: f64,
+    pub to: f64,
+    pub size: Stops,
+    pub color: Rgb,
+    pub bold: bool,
+    pub dot: Option<Dot>,
+    /// 引いた地球の縁では出さない
+    pub world: bool,
+}
 pub struct Style {
+    pub places: HashMap<String, PlaceStyle>,
+    /// 字の縁取りの色と濃さ
+    pub halo: (Rgb, f64),
+    /// 街でこの傾き（度）の間に字を消す
+    pub tilt_fade: (f64, f64),
+    /// 街とみなす zoom
+    pub feet: f64,
     pub land: Rgb,
     pub water: Rgb,
     /// 建物の色（0〜1）
@@ -67,7 +93,19 @@ fn read(v: &Value) -> Style {
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let words = |v: &Value| list(v).iter().map(|s| s.as_str().expect("a word").to_string()).collect();
     let map = |v: &Value| v.as_object().cloned().unwrap_or_default();
+    let halo = |i: usize| num(&v["halo"][i]);
     Style {
+        places: map(&v["places"])
+            .iter()
+            .map(|(k, p)| {
+                let flag = |k: &str| p[k].as_bool().unwrap_or(false);
+                let dot = p["dot"].as_object().map(|d| Dot { color: rgb(&d["color"]), r: num(&d["r"]), ring: d.get("ring").map(rgb) });
+                (k.clone(), PlaceStyle { rank: num(&p["rank"]), from: num(&p["from"]), to: num(&p["to"]), size: stops(&p["size"]), color: rgb(&p["color"]), bold: flag("bold"), dot, world: flag("world") })
+            })
+            .collect(),
+        halo: ([halo(0) as u8, halo(1) as u8, halo(2) as u8], halo(3)),
+        tilt_fade: (num(&v["tiltFade"][0]), num(&v["tiltFade"][1])),
+        feet: num(&v["feet"]),
         land: rgb(&v["land"]),
         water: rgb(&v["water"]),
         building: [0, 1, 2].map(|i| num(&v["building"][i])),

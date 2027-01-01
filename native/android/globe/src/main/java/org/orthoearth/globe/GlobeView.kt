@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -19,11 +20,11 @@ import kotlin.math.hypot
 /** 視点。zoom は Web 版と同じ目盛り */
 data class View(val lon: Double, val lat: Double, val zoom: Double, val pitch: Double = 0.0, val bearing: Double = 0.0)
 
-/** 束の在りか（フォルダか URL）。buildings＝先に書いた束から順に探す */
-data class Sources(val map: String, val patch: String? = null, val dem: String? = null, val world: String? = null, val coast: String? = null, val buildings: List<String> = emptyList())
+/** 束の在りか（フォルダか URL）。buildings＝先に書いた束から順に探す。places＝寄った時の地名（引いた時の地名は world が持つ）・words＝言語ごとの地名の表を並べた所 */
+data class Sources(val map: String, val patch: String? = null, val dem: String? = null, val world: String? = null, val coast: String? = null, val buildings: List<String> = emptyList(), val places: String? = null, val words: String? = null)
 
-/** 絵の質と速さの加減。roads＝道の描き方（0 無し・1 Web 版と同じ・2 頂点の番号で引く・測る時だけ 3 塗らない・4 一色で塗る・5 地面の絵に描き込む）。budget＝GPU に置いてよいタイルの大きさ（バイト）。far＝遠くを粗くする強さ（0＝しない・0.7＝Web 版の低スペックモード）。trim＝道の帯の余白を詰める・thin＝遠くの道を細くし、細い種類から消す強さ。small＝画面でこの高さ（dp）に満たない建物は描かない・0＝建物を出さない。most＝一度に描く建物の三角形のおよその上限。ease＝重い時、動いている間だけ縁のなめらかさを切る・fps＝1 秒のコマの数の上限（画面に頼む。0＝頼まない） */
-data class Tune(val samples: Int = 4, val aniso: Int = 8, val lean: Boolean = true, val roads: Int = 5, val budget: Long = 180L shl 20, val far: Double = 0.7, val trim: Boolean = true, val thin: Double = 2.0, val small: Double = 4.0, val most: Int = 400_000, val ease: Boolean = true, val fps: Int = 60)
+/** 絵の質と速さの加減。roads＝道の描き方（0 無し・1 Web 版と同じ・2 頂点の番号で引く・測る時だけ 3 塗らない・4 一色で塗る・5 地面の絵に描き込む）。budget＝GPU に置いてよいタイルの大きさ（バイト）。far＝遠くを粗くする強さ（0＝しない・0.7＝Web 版の低スペックモード）。trim＝道の帯の余白を詰める・thin＝遠くの道を細くし、細い種類から消す強さ。small＝画面でこの高さ（dp）に満たない建物は描かない・0＝建物を出さない。most＝一度に描く建物の三角形のおよその上限。ease＝重い時、動いている間だけ縁のなめらかさを切る・fps＝1 秒のコマの数の上限（画面に頼む。0＝頼まない）。lang＝地名を見せる言語（"ja" など・"local"＝土地の名前・空＝地名を出さない） */
+data class Tune(val samples: Int = 4, val aniso: Int = 8, val lean: Boolean = true, val roads: Int = 5, val budget: Long = 180L shl 20, val far: Double = 0.7, val trim: Boolean = true, val thin: Double = 2.0, val small: Double = 4.0, val most: Int = 400_000, val ease: Boolean = true, val fps: Int = 60, val lang: String = Locale.getDefault().language)
 
 /**
  * 地球儀の画面。描くのは専用の糸＝アプリの画面の糸を待たせない。
@@ -87,9 +88,9 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 	override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = run {
 		if (!holder.surface.isValid) return@run
 		if (core == 0L) {
-			val s = (listOf("map" to sources.map, "patch" to sources.patch, "dem" to sources.dem, "world" to sources.world, "coast" to sources.coast) + sources.buildings.map { "buildings" to it })
+			val s = (listOf("map" to sources.map, "patch" to sources.patch, "dem" to sources.dem, "world" to sources.world, "coast" to sources.coast, "places" to sources.places, "words" to sources.words) + sources.buildings.map { "buildings" to it })
 				.filter { it.second != null }.joinToString("\n") { "${it.first}=${it.second}" }
-			core = Native.create(holder.surface, s, start.lon, start.lat, start.zoom, start.pitch, start.bearing, dpr, tune.samples, tune.aniso, tune.lean, tune.roads, tune.budget, tune.far, tune.trim, tune.thin, tune.small, tune.most, tune.ease)
+			core = Native.create(holder.surface, s, start.lon, start.lat, start.zoom, start.pitch, start.bearing, dpr, tune.samples, tune.aniso, tune.lean, tune.roads, tune.budget, tune.far, tune.trim, tune.thin, tune.small, tune.most, tune.ease, tune.lang)
 			Native.hot(core, power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE)
 			power.addThermalStatusListener({ it.run() }, heat)
 		} else Native.surface(core, holder.surface)

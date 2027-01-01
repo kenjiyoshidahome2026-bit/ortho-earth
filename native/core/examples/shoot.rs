@@ -1,9 +1,48 @@
 //! 画面の無い所で 1 枚描いて PNG にする。
-//! cargo run --example shoot -- 束のフォルダ 出力.png z/lat/lon/pitch/bearing [幅x高さ] [dpr] [lean 0/1] [道 0〜5] [遠くを粗く 0〜] [余白を詰める 0/1] [遠くの道を細く 0〜] [描く建物の高さの下限 px・0＝無し] [三角形の上限]
+//! cargo run --example shoot -- 束のフォルダ 出力.png z/lat/lon/pitch/bearing [幅x高さ] [dpr] [lean 0/1] [道 0〜5] [遠くを粗く 0〜] [余白を詰める 0/1] [遠くの道を細く 0〜] [描く建物の高さの下限 px・0＝無し] [三角形の上限] [地名の言語・-＝出さない] [字のフォント.ttf]
+use ortho_core::labels::{Ink, Inked};
 use ortho_core::{Globe, Options, camera::View, data::Sources, gpu};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wgpu::*;
+
+/// 試すための字：フォントの輪郭を tiny-skia で塗る（端末では、端末の機能で書く）
+struct Font(Vec<u8>);
+impl Ink for Font {
+    fn draw(&self, text: &str, px: f32, _bold: bool, halo: f32) -> Option<Inked> {
+        use tiny_skia::{FillRule, Mask, PathBuilder, Stroke, Transform};
+        struct Pen(PathBuilder, f32, f32, f32);
+        impl ttf_parser::OutlineBuilder for Pen {
+            fn move_to(&mut self, x: f32, y: f32) { self.0.move_to(self.1 + x * self.3, self.2 - y * self.3) }
+            fn line_to(&mut self, x: f32, y: f32) { self.0.line_to(self.1 + x * self.3, self.2 - y * self.3) }
+            fn quad_to(&mut self, a: f32, b: f32, x: f32, y: f32) { let (o, t, k) = (self.1, self.2, self.3); self.0.quad_to(o + a * k, t - b * k, o + x * k, t - y * k) }
+            fn curve_to(&mut self, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) { let (o, t, k) = (self.1, self.2, self.3); self.0.cubic_to(o + a * k, t - b * k, o + c * k, t - d * k, o + x * k, t - y * k) }
+            fn close(&mut self) { self.0.close() }
+        }
+        let face = ttf_parser::Face::parse(&self.0, 0).ok()?;
+        let k = px / face.units_per_em() as f32;
+        let glyphs = |l: &str| l.chars().filter_map(|c| face.glyph_index(c)).map(|g| (g, face.glyph_hor_advance(g).unwrap_or(0) as f32 * k)).collect::<Vec<_>>();
+        let rows: Vec<_> = text.lines().map(glyphs).collect();
+        let wide = |r: &Vec<(ttf_parser::GlyphId, f32)>| r.iter().map(|g| g.1).sum::<f32>();
+        let width = rows.iter().map(wide).fold(0.0, f32::max);
+        let (w, h) = ((width + halo + 4.0).ceil() as u32, (px * (1.4 + 1.2 * (rows.len() - 1) as f32) + halo + 2.0).ceil() as u32);
+        let mut pen = Pen(PathBuilder::new(), 0.0, 0.0, k);
+        for (i, r) in rows.iter().enumerate() {
+            pen.1 = (w as f32 - wide(r)) / 2.0;
+            pen.2 = h as f32 / 2.0 + px * (0.36 + 1.2 * (i as f32 - (rows.len() - 1) as f32 / 2.0));
+            for (g, a) in r {
+                face.outline_glyph(*g, &mut pen);
+                pen.1 += a;
+            }
+        }
+        let path = pen.0.finish()?;
+        let (mut fill, mut edge) = (Mask::new(w, h)?, Mask::new(w, h)?);
+        fill.fill_path(&path, FillRule::Winding, true, Transform::identity());
+        let line = path.stroke(&Stroke { width: halo, line_join: tiny_skia::LineJoin::Round, ..Default::default() }, 1.0)?;
+        edge.fill_path(&line, FillRule::Winding, true, Transform::identity());
+        Some(Inked { w, h, width, data: fill.data().iter().zip(edge.data()).flat_map(|(a, b)| [*a, *b]).collect() })
+    }
+}
 
 fn main() {
     let arg: Vec<String> = std::env::args().skip(1).collect();
@@ -35,22 +74,24 @@ fn main() {
         let d = format!("{root}/{name}");
         (d.starts_with("http") || std::path::Path::new(&d).exists()).then_some(d)
     };
-    let sources = Sources { map: here("map").expect("a map bundle"), patch: None, dem: here("dem"), world: here("world"), coast: here("coast"), buildings: here("buildings").into_iter().collect() };
+    let sources = Sources { map: here("map").expect("a map bundle"), patch: None, dem: here("dem"), world: here("world"), coast: here("coast"), buildings: here("buildings").into_iter().collect(), places: here("places"), words: here("places/words") };
     let start = View { zoom: v[0], lat: v[1], lon: v[2], pitch: v[3], bearing: v[4] };
     let o = Options { dpr, workers: 4, budget: 512 << 20, far: nums(at(7, "0.7"), 'x')[0], small: nums(at(10, "4"), 'x')[0], most: nums(at(11, "400000"), 'x')[0] as u32, bake: at(6, "5") == "5" };
-    let mut globe = Globe::new(gpu::Gpu::new(device.clone(), queue.clone(), format, gpu::Tune { trim: at(8, "1") == "1", thin: at(9, "2").parse().unwrap(), lean: at(5, "1") == "1", roads: [gpu::Roads::Off, gpu::Roads::Copies, gpu::Roads::Pulled, gpu::Roads::Unpainted, gpu::Roads::Plain, gpu::Roads::Baked][at(6, "5").parse::<usize>().unwrap()], ..Default::default() }), &sources, start, o, Arc::new(|| {})).expect("the bundles");
+    let font = at(13, "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf");
+    let names = (at(12, "ja") != "-").then(|| (at(12, "ja"), Box::new(Font(std::fs::read(font).expect("a font"))) as Box<dyn Ink>));
+    let mut globe = Globe::new(gpu::Gpu::new(device.clone(), queue.clone(), format, gpu::Tune { trim: at(8, "1") == "1", thin: at(9, "2").parse().unwrap(), lean: at(5, "1") == "1", roads: [gpu::Roads::Off, gpu::Roads::Copies, gpu::Roads::Pulled, gpu::Roads::Unpainted, gpu::Roads::Plain, gpu::Roads::Baked][at(6, "5").parse::<usize>().unwrap()], ..Default::default() }), &sources, start, o, names, Arc::new(|| {})).expect("the bundles");
     globe.problems.iter().for_each(|p| eprintln!("{p}"));
     let t = Instant::now();
     loop {
         let more = globe.frame(&view, (w, h));
         device.poll(PollType::wait_indefinitely()).unwrap();
         let s = globe.stats();
-        if (!more && s.missing == 0 && s.loading == 0 && globe.town_stats().missing == 0) || t.elapsed() > Duration::from_secs(60) {
+        if (!more && s.missing == 0 && s.loading == 0 && globe.town_stats().missing == 0 && globe.named()) || t.elapsed() > Duration::from_secs(60) {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    eprintln!("{:?} {:?} roads {:?} {:.2?}", globe.stats(), globe.town_stats(), globe.gpu.load, t.elapsed());
+    eprintln!("{:?} {:?} {:?} roads {:?} {:.2?}", globe.stats(), globe.town_stats(), globe.label_stats(), globe.gpu.load, t.elapsed());
 
     let row = (w * 4).next_multiple_of(256);
     let buf = device.create_buffer(&BufferDescriptor { label: None, size: (row * h) as u64, usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ, mapped_at_creation: false });

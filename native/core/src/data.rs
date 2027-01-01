@@ -2,6 +2,7 @@
 use crate::bundle::{Bundle, Res, err, inflate};
 use crate::hpxd;
 use crate::math::Id;
+use crate::names::{Names, WORDED, Words};
 use geo_types::{Geometry, LineString};
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
@@ -342,6 +343,54 @@ pub fn decode(bytes: &[u8]) -> Res<Tile> {
     }
     Ok(out)
 }
+/// 地名 1 件。at＝タイルの中の 0〜1
+pub struct Place {
+    pub at: [f32; 2],
+    pub kind: String,
+    pub names: Names,
+    pub minzoom: f64,
+    pub size: f64,
+    pub order: f64,
+    pub population: f64,
+}
+/// 地名のタイル（MLT）→ 点の一覧
+pub fn decode_places(bytes: &[u8], lang: &str) -> Res<Vec<Place>> {
+    use mlt_core::{Decoder, Layer as Mlt, LendingIterator, Parser};
+    let (mut parser, mut dec) = (Parser::default(), Decoder::default());
+    let mut out = vec![];
+    let mine = format!("name:{lang}");
+    for l in parser.parse_layers(bytes).map_err(err)? {
+        let Mlt::Tag01(l) = l.decode_all(&mut dec).map_err(err)? else { continue };
+        if l.name() != "places" {
+            continue;
+        }
+        let ext = l.extent().get() as f32;
+        let mut it = l.iter_features();
+        while let Some(f) = it.next() {
+            let f = f.map_err(err)?;
+            let Geometry::Point(c) = f.geometry() else { continue };
+            let mut o = Place { at: [c.x() as f32 / ext, c.y() as f32 / ext], kind: String::new(), names: Names::default(), minzoom: 0.0, size: 0.0, order: 0.0, population: 0.0 };
+            for p in f.iter_properties() {
+                let t = text(&p.value());
+                let num = |t: &str| t.parse().unwrap_or(0.0);
+                match p.name().to_string().as_str() {
+                    "kind" => o.kind = t,
+                    "name" => o.names.local = t,
+                    k if k == mine => o.names.said = t,
+                    "name:en" => o.names.english = t,
+                    "wikidata" => o.names.wikidata = t,
+                    "minzoom" => o.minzoom = num(&t),
+                    "size" => o.size = num(&t),
+                    "order" => o.order = num(&t),
+                    "population" => o.population = num(&t),
+                    _ => {}
+                }
+            }
+            out.push(o);
+        }
+    }
+    Ok(out)
+}
 fn text(v: &mlt_core::PropValueRef) -> String {
     use mlt_core::PropValueRef as P;
     match v {
@@ -375,6 +424,10 @@ pub struct Sources {
     pub coast: Option<String>,
     /// 建物。先に書いた束から順に探し、在ったタイルだけを使う（軽い束・直し・元の順）
     pub buildings: Vec<String>,
+    /// 寄った時の地名（引いた時の地名は world が持つ）
+    pub places: Option<String>,
+    /// 言語ごとの地名の表を並べた所（<言語>.json）
+    pub words: Option<String>,
 }
 pub struct Data {
     map: Vectors,
@@ -384,6 +437,8 @@ pub struct Data {
     world: Option<Vectors>,
     coast: Option<Vectors>,
     blocks: Vec<Bundle>,
+    places: Option<Bundle>,
+    words: Option<String>,
     pub attribution: Vec<String>,
     /// 読めなかった束とそのわけ（地図の束だけは必須）
     pub problems: Vec<String>,
@@ -398,14 +453,33 @@ impl Data {
         let world = s.world.as_ref().and_then(|u| Vectors::open(u, 24).map_err(&mut note).ok());
         let coast = s.coast.as_ref().and_then(|u| Vectors::open(u, 40).map_err(&mut note).ok());
         let blocks: Vec<Bundle> = s.buildings.iter().filter_map(|u| Bundle::open(u, "vector").map_err(&mut note).ok()).collect();
+        let places = s.places.as_ref().and_then(|u| Bundle::open(u, "vector").map_err(&mut note).ok());
         let mut attribution: Vec<String> = vec![];
-        for b in [Some(&map.bundle), dem.as_ref(), world.as_ref().map(|v| &v.bundle), coast.as_ref().map(|v| &v.bundle)].into_iter().flatten().chain(&blocks) {
+        for b in [Some(&map.bundle), dem.as_ref(), world.as_ref().map(|v| &v.bundle), coast.as_ref().map(|v| &v.bundle)].into_iter().flatten().chain(&blocks).chain(&places) {
             let a = b.attribution().to_string();
             if !a.is_empty() && !attribution.contains(&a) {
                 attribution.push(a);
             }
         }
-        Ok(Data { map, patch, dem, dems: Lru::new(48), world, coast, blocks, attribution, problems })
+        Ok(Data { map, patch, dem, dems: Lru::new(48), world, coast, blocks, places, words: s.words.clone(), attribution, problems })
+    }
+    /// 地名の束が持つ段と、引いた時の地名（段 0）が在るか
+    pub fn place_orders(&self) -> (Vec<u32>, bool) {
+        (self.places.as_ref().map_or(vec![], |b| b.orders.clone()), self.world.as_ref().is_some_and(|w| w.bundle.orders.contains(&0)))
+    }
+    pub fn places(&self, id: Id, lang: &str) -> Res<Vec<Place>> {
+        let mut out = vec![];
+        for b in self.places.iter().chain(self.world.as_ref().map(|w| &w.bundle).filter(|_| id.order == 0)).filter(|b| b.orders.contains(&id.order)) {
+            if let Some(t) = b.tile(id)? {
+                out.extend(decode_places(&t, lang)?);
+            }
+        }
+        Ok(out)
+    }
+    /// 言語ごとの地名の表。無い言語は None
+    pub fn words(&self, lang: &str) -> Res<Option<Words>> {
+        let Some(at) = self.words.as_ref().filter(|_| WORDED.contains(&lang)) else { return Ok(None) };
+        Words::read(&crate::bundle::whole(at, &format!("{lang}.json"))?).map(Some)
     }
     /// 建物を持つ段
     pub fn block_order(&self) -> Option<u32> {
