@@ -4,7 +4,7 @@ use crate::bundle::Res;
 use crate::camera::Eye;
 use crate::data::{Data, NamedLine};
 use crate::gpu::{Cell, Gpu, Stamp};
-use crate::labels::{Ask, Key, Taken};
+use crate::labels::{Ask, Key, Look, Taken};
 use crate::math::*;
 use crate::names::{Names, say};
 use crate::style::style;
@@ -24,6 +24,10 @@ pub struct Street {
     kind: usize,
     text: String,
     chars: Vec<char>,
+    /// chars の字の、Streets.glyphs での番号（受け取った時に付ける）
+    glyphs: Vec<u32>,
+    /// 名前が要る長さの見積もり（1 px の字での）
+    least: f64,
     /// 縦にも組める名前（漢字・かなを含む）
     upright: bool,
     /// 地中のトンネル：傾けると名前を消す
@@ -40,12 +44,11 @@ struct Spot {
     alpha: f64,
     seen: u64,
     back: bool,
-    hidden: bool,
-    looked: u64,
+    look: Look,
 }
 /// 字 1 つ：幅（1 px の字での）と、大きさごとの絵
-#[derive(Default)]
 struct Glyph {
+    c: char,
     width: Option<f64>,
     cells: Vec<(u32, Cell)>,
 }
@@ -82,6 +85,63 @@ pub fn chain(lines: Vec<Vec<[f32; 2]>>) -> Vec<Vec<[f32; 2]>> {
         all[i] = Some(a);
     }
     all.into_iter().flatten().collect()
+}
+/// 細長い面（広い川）の真ん中を通る線。丸い面（池）からは作らない。
+/// 一番長い向きに沿って輪切りにし、切り口の真ん中をつなぐ。切り口が途切れるか、急に飛べば、線を分ける
+pub fn spine(ring: &[[f32; 2]]) -> Vec<Vec<[f32; 2]>> {
+    const CUTS: usize = 40;
+    let ring = if ring.len() > 1 && ring[0] == ring[ring.len() - 1] { &ring[1..] } else { ring };
+    if ring.len() < 3 {
+        return vec![];
+    }
+    // 向き：一番離れた 2 点（重心から一番遠い点と、そこから一番遠い点）
+    let n = ring.len() as f32;
+    let mid = ring.iter().fold([0.0; 2], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
+    let far = |q: [f32; 2]| *ring.iter().max_by(|a, b| (a[0] - q[0]).hypot(a[1] - q[1]).total_cmp(&(b[0] - q[0]).hypot(b[1] - q[1]))).unwrap();
+    let a = far(mid);
+    let b = far(a);
+    let long = (b[0] - a[0]).hypot(b[1] - a[1]);
+    if long < 1e-4 {
+        return vec![];
+    }
+    let e = [(b[0] - a[0]) / long, (b[1] - a[1]) / long];
+    let flat: Vec<[f32; 2]> = ring.iter().map(|p| [(p[0] - a[0]) * e[0] + (p[1] - a[1]) * e[1], (p[1] - a[1]) * e[0] - (p[0] - a[0]) * e[1]]).collect();
+    let area: f32 = (0..flat.len()).map(|i| (flat[i], flat[(i + 1) % flat.len()])).map(|(p, q)| p[0] * q[1] - q[0] * p[1]).sum::<f32>().abs() / 2.0;
+    if area * 5.0 > long * long {
+        return vec![];
+    }
+    let (mut out, mut now): (Vec<Vec<[f32; 2]>>, Vec<[f32; 2]>) = (vec![], vec![]);
+    let gap = long / CUTS as f32;
+    for i in 0..CUTS {
+        let x = (i as f32 + 0.5) * gap;
+        let mut cross: Vec<f32> = (0..flat.len()).map(|i| (flat[i], flat[(i + 1) % flat.len()])).filter(|(p, q)| (p[0] > x) != (q[0] > x)).map(|(p, q)| p[1] + (q[1] - p[1]) * (x - p[0]) / (q[0] - p[0])).collect();
+        cross.sort_by(f32::total_cmp);
+        let cuts = cross.chunks_exact(2).map(|c| ((c[0] + c[1]) / 2.0, c[1] - c[0]));
+        // 前の点に一番近い切り口。初めは一番広い所
+        let next = match now.last() {
+            Some(l) => cuts.min_by(|a, b| (a.0 - l[1]).abs().total_cmp(&(b.0 - l[1]).abs())).filter(|c| (c.0 - l[1]).abs() < gap * 2.5),
+            None => cuts.max_by(|a, b| a.1.total_cmp(&b.1)),
+        };
+        match next {
+            Some(c) => now.push([x, c.0]),
+            None => out.push(std::mem::take(&mut now)),
+        }
+    }
+    out.push(now);
+    out.retain(|l| l.len() > 3);
+    for l in &mut out {
+        // 両岸のでこぼこをならす
+        for _ in 0..2 {
+            let y: Vec<f32> = l.iter().map(|p| p[1]).collect();
+            for i in 1..y.len() - 1 {
+                l[i][1] = (y[i - 1] + 2.0 * y[i] + y[i + 1]) / 4.0;
+            }
+        }
+        for p in l {
+            *p = [a[0] + p[0] * e[0] - p[1] * e[1], a[1] + p[0] * e[1] + p[1] * e[0]];
+        }
+    }
+    out
 }
 fn cjk(c: char) -> bool {
     matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x9fff | 0xf900..=0xfaff)
@@ -122,7 +182,7 @@ pub fn build(data: &Data, id: Id, lang: &str) -> Res<Vec<Street>> {
                 }
             }
             let chars: Vec<char> = text.chars().collect();
-            out.push(Street { kind, upright: chars.iter().any(|&c| cjk(c)), chars, text: text.clone(), deep: !tunnel.is_empty(), line, run, center: mul(along(lo, hi, 1.0), 0.5), r: len(sub(hi, lo)) / 2.0, spots: HashMap::new() });
+            out.push(Street { glyphs: vec![], least: chars.iter().map(|&c| if (c as u32) < 0x1100 { 0.5 } else { 1.0 }).sum(), kind, upright: chars.iter().any(|&c| cjk(c)), chars, text: text.clone(), deep: !tunnel.is_empty(), line, run, center: mul(along(lo, hi, 1.0), 0.5), r: len(sub(hi, lo)) / 2.0, spots: HashMap::new() });
         }
     }
     Ok(out)
@@ -216,20 +276,34 @@ pub struct Scene<'a> {
     /// 1 コマで濃くなる分・全体の濃さ
     pub step: f64,
     pub veil: f64,
-    /// 隠れているか（位置, 足元の周りの数えない広さ m）。傾けていなければ None
-    pub behind: Option<&'a dyn Fn(V3, f64) -> bool>,
+    /// 隠れているか（どれか 1 点でも, 足元の周りの数えない広さ m, 前の答え）。傾けていなければ None
+    pub behind: Option<&'a dyn Fn(&[V3], f64, Look) -> Look>,
 }
 #[derive(Default)]
 pub struct Streets {
-    glyphs: HashMap<char, Glyph>,
+    glyphs: Vec<Glyph>,
+    index: HashMap<char, u32>,
     bad: HashSet<(char, u32)>,
 }
 impl Streets {
+    fn number(&mut self, c: char) -> u32 {
+        *self.index.entry(c).or_insert_with(|| {
+            self.glyphs.push(Glyph { c, width: None, cells: vec![] });
+            self.glyphs.len() as u32 - 1
+        })
+    }
+    /// 届いた線の字に番号を付ける
+    pub fn welcome(&mut self, l: &mut [Street]) {
+        for s in l {
+            s.glyphs = s.chars.iter().map(|&c| self.number(c)).collect();
+        }
+    }
     /// 絵になった字を受け取る
     pub fn take(&mut self, c: char, step: u32, made: Option<(Cell, f64)>) {
         match made {
             Some((cell, width)) => {
-                let g = self.glyphs.entry(c).or_default();
+                let n = self.number(c) as usize;
+                let g = &mut self.glyphs[n];
                 g.width = Some(width);
                 g.cells.retain(|(s, _)| *s != step);
                 g.cells.push((step, cell));
@@ -252,6 +326,7 @@ impl Streets {
             at: usize,
             m: f64,
             p: V3,
+            z: f64,
             here: (f64, f64),
             alpha: f64,
             length: usize,
@@ -267,8 +342,7 @@ impl Streets {
                 let d = sub(s.center, eye.pos);
                 let z = dot(d, eye.fwd);
                 let (near, total) = (len(d) - s.r, s.total());
-                let least = s.chars.iter().map(|&c| if (c as u32) < 0x1100 { 0.5 } else { 1.0 }).sum::<f64>() * look.size;
-                if total * eye.focal / eye.dist.max(near) < least
+                if total * eye.focal / eye.dist.max(near) < s.least * look.size
                     || z < -s.r
                     || near > far
                     || dot(d, eye.right).abs() - s.r * 1.5 > (z + s.r) * tx
@@ -286,7 +360,7 @@ impl Streets {
                         continue;
                     }
                     let alpha = s.spots.get(&m.to_bits()).filter(|q| q.seen + 1 == f).map_or(0.0, |q| q.alpha);
-                    list.push(Try { tile, at, m, p, here: (x, y), alpha, length: s.line.len(), kind: s.kind });
+                    list.push(Try { tile, at, m, p, z, here: (x, y), alpha, length: s.line.len(), kind: s.kind });
                 }
             }
         }
@@ -313,10 +387,10 @@ impl Streets {
             let size = st[s.kind].size;
             let step = (size * 2.0).round() as u32;
             let (mut widths, mut cells) = (vec![], vec![]);
-            for &c in &s.chars {
-                let g = self.glyphs.entry(c).or_default();
-                g.cells.retain(|(_, c)| gpu.fresh(c));
-                match g.cells.iter().find(|g| g.0 == step) {
+            for &n in &s.glyphs {
+                let g = &self.glyphs[n as usize];
+                let c = g.c;
+                match g.cells.iter().find(|g| g.0 == step && gpu.fresh(&g.1)) {
                     Some(&(_, cell)) => {
                         widths.push(g.width.unwrap_or(1.0));
                         cells.push(cell);
@@ -334,14 +408,19 @@ impl Streets {
             let mine = || line.iter().map(|c| [c.0 - h, c.1 - h, c.0 + h, c.1 + h]);
             let mut fits = mine().all(|b| b[0] >= 0.0 && b[1] >= 0.0 && b[2] <= eye.w && b[3] <= eye.h && taken.free(b));
             if fits && let Some(behind) = v.behind {
-                if spot.looked == 0 || spot.looked + crate::labels::AGAIN <= f {
-                    (spot.hidden, spot.looked) = (behind(t.p, 8.0), f);
-                }
-                fits = !spot.hidden;
+                // 真ん中と両端の 3 点で見る
+                let half = widths.iter().sum::<f64>() * size / 2.0 * t.z / eye.focal;
+                let m = t.m * s.total();
+                spot.look = behind(&[t.p, s.point((m - half).max(0.0)), s.point((m + half).min(s.total()))], 8.0, spot.look);
+                fits = spot.look.seen();
+                fading |= spot.look.pending();
             }
             if fits {
                 mine().for_each(|b| taken.put(b));
                 count += 1;
+            }
+            if fits || known {
+                // 消えていく途中の名前の隣へも、同じ名前を出さない（上りと下りの線の間で、一瞬二重に見える）
                 placed.entry(s.text.clone()).or_default().push(t.here);
             }
             spot.alpha = ((if known { old.alpha } else { 0.0 }) + if fits { v.step } else { -v.step }).clamp(0.0, 1.0);
@@ -366,6 +445,17 @@ impl Streets {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wide_rivers_get_a_line_down_the_middle() {
+        // 緩く曲がる、幅 0.04 の帯
+        let y = |x: f32| 0.5 + 0.1 * (x * 4.0).sin();
+        let xs: Vec<f32> = (0..=30).map(|i| i as f32 / 30.0).collect();
+        let ring: Vec<[f32; 2]> = xs.iter().map(|&x| [x, y(x) - 0.02]).chain(xs.iter().rev().map(|&x| [x, y(x) + 0.02])).collect();
+        let l = spine(&ring);
+        assert_eq!(l.len(), 1);
+        assert!(l[0].len() > 30 && l[0].iter().all(|p| (p[1] - y(p[0])).abs() < 0.015));
+        assert!(spine(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]).is_empty());
+    }
     #[test]
     fn lines_join_where_only_two_meet() {
         let l = |p: &[[f32; 2]]| p.to_vec();

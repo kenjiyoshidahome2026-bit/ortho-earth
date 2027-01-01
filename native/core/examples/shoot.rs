@@ -91,6 +91,18 @@ fn main() {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+    // SPIN=1：ゆっくり回して、地名を並べる時間（ms）の中央値と 95% を見る
+    if std::env::var("SPIN").is_ok() {
+        let mut ms = vec![];
+        for i in 0..150 {
+            globe.look(View { bearing: v[4] + i as f64 * 0.3, ..start });
+            globe.frame(&view, (w, h));
+            device.poll(PollType::wait_indefinitely()).unwrap();
+            ms.push(globe.label_stats().ms);
+        }
+        ms.sort_by(f64::total_cmp);
+        eprintln!("names_ms p50 {:.2} p95 {:.2}", ms[75], ms[142]);
+    }
     eprintln!("{:?} {:?} {:?} roads {:?} {:.2?}", globe.stats(), globe.town_stats(), globe.label_stats(), globe.gpu.load, t.elapsed());
 
     let row = (w * 4).next_multiple_of(256);

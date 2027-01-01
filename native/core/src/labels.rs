@@ -64,8 +64,7 @@ struct Item {
     alpha: f64,
     seen: u64,
     slot: f64,
-    hidden: bool,
-    looked: u64,
+    look: Look,
     /// 前に描いた所
     last: (f64, f64),
     /// 絵：字の大きさ（0.5 px 刻みの番号）ごと
@@ -94,6 +93,23 @@ enum Made {
     Places(Vec<Found>),
     Streets(Vec<Street>),
 }
+/// 隠れているかの、覚えている答え。調べるのは手間＝1 コマの数を限り、残りは次のコマへ
+#[derive(Clone, Copy, Default)]
+pub struct Look {
+    hidden: bool,
+    /// 調べたコマ（0＝まだ）
+    at: u64,
+}
+impl Look {
+    pub fn seen(&self) -> bool {
+        self.at > 0 && !self.hidden
+    }
+    pub fn pending(&self) -> bool {
+        self.at == 0
+    }
+}
+/// 1 コマに調べる数（点）
+const LOOKS: i32 = 30;
 /// 字が取った所。升に分けて持つ＝重なりを近くの物とだけ比べる
 pub struct Taken {
     cells: Vec<Vec<[f64; 4]>>,
@@ -342,7 +358,8 @@ impl Labels {
                     let items = found.into_iter().map(|f| self.take(f)).collect();
                     self.kept.insert(id, Kept { items, used: self.frame });
                 }
-                (Job::Streets(id), Ok(Made::Streets(l))) => {
+                (Job::Streets(id), Ok(Made::Streets(mut l))) => {
+                    self.streets.welcome(&mut l);
                     self.lines.insert(id, (l, self.frame));
                 }
                 (_, Ok(_)) => unreachable!("each job makes its own kind"),
@@ -354,7 +371,7 @@ impl Labels {
                 }
             }
         }
-        for _ in 0..32 {
+        for _ in 0..16 {
             let Ok((key, step, made)) = self.inked.try_recv() else { return false };
             let mut q = self.shared.0.lock().unwrap();
             if q.inking == Some((key, step)) {
@@ -395,7 +412,7 @@ impl Labels {
         let (rows, width) = (f.text.lines().count().max(1) as f64, guess(&f.text));
         self.by_key.insert(f.key, n);
         let Found { text, p, style, size, from, weight, .. } = f;
-        self.items.insert(n, Item { text, p, style, size, from, weight, rows, width, alpha: 0.0, seen: 0, slot: 0.0, hidden: false, looked: 0, last: (f64::NAN, f64::NAN), cells: vec![] });
+        self.items.insert(n, Item { text, p, style, size, from, weight, rows, width, alpha: 0.0, seen: 0, slot: 0.0, look: Look::default(), last: (f64::NAN, f64::NAN), cells: vec![] });
         n
     }
     /// 要る地名のタイル：描く地面の祖先のうち、束が持つ段の物
@@ -535,7 +552,14 @@ impl Labels {
         list.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)));
         let mut said: HashMap<String, Vec<(f64, f64)>> = HashMap::new();
         let tilted = view.pitch >= TILTED;
-        let behind = |p: V3, foot: f64| behind(eye, p, foot, &height, &top);
+        let left = std::cell::Cell::new(LOOKS);
+        let behind = |p: &[V3], foot: f64, old: Look| {
+            if (old.at > 0 && f < old.at + AGAIN) || left.get() <= 0 {
+                return old;
+            }
+            left.set(left.get() - p.len() as i32);
+            Look { hidden: p.iter().any(|&p| behind(eye, p, foot, &height, &top)), at: f }
+        };
         let mut taken = Taken::new(eye.w, eye.h);
         let mut count = 0;
         let mut out: Vec<Stamp> = vec![];
@@ -561,10 +585,9 @@ impl Labels {
                 Some(0.0).filter(|&s| free(space(s)))
             };
             if slot.is_some() && tilted {
-                if it.looked == 0 || it.looked + AGAIN <= f {
-                    (it.hidden, it.looked) = (behind(it.p, FOOT), f);
-                }
-                slot = slot.filter(|_| !it.hidden);
+                it.look = behind(&[it.p], FOOT, it.look);
+                fading |= it.look.pending();
+                slot = slot.filter(|_| it.look.seen());
             }
             if let Some(s) = slot {
                 taken.put(space(s));

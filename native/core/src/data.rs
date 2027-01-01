@@ -372,8 +372,14 @@ pub fn decode_named(bytes: &[u8], lang: &str) -> Res<Vec<NamedLine>> {
             let parts = match f.geometry() {
                 Geometry::LineString(l) => vec![line(l)],
                 Geometry::MultiLineString(m) => m.0.iter().map(line).collect(),
+                // 広い川は面にだけ名前が付く＝真ん中を通る線を作る
+                Geometry::Polygon(p) if l.name() == "water" => crate::streets::spine(&line(p.exterior())),
+                Geometry::MultiPolygon(m) if l.name() == "water" => m.0.iter().flat_map(|p| crate::streets::spine(&line(p.exterior()))).collect(),
                 _ => continue,
             };
+            if parts.is_empty() {
+                continue;
+            }
             let mut o = NamedLine { layer: l.name().into(), kind: String::new(), names: Names::default(), tunnel: String::new(), parts };
             for p in f.iter_properties() {
                 match p.name().to_string().as_str() {
@@ -385,7 +391,7 @@ pub fn decode_named(bytes: &[u8], lang: &str) -> Res<Vec<NamedLine>> {
                     _ => {}
                 }
             }
-            if !o.names.local.is_empty() {
+            if !o.names.local.is_empty() && o.kind != "ocean" {
                 out.push(o);
             }
         }
