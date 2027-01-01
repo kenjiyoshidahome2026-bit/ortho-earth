@@ -166,6 +166,7 @@ function dress() {
 			c.id = "under";
 			drawn?.remove();
 			document.getElementById("globe").prepend((drawn = c));
+			if (late) asked = null; // 揃っていない絵は、次のコマで描き直す
 			return late ? "late" : true;
 		},
 	});
