@@ -364,6 +364,6 @@ mod tests {
         assert!(b.meshes.iter().all(|m| m.z.iter().all(|z| (-50.0..1000.0).contains(z)) && m.xy.iter().flatten().all(|v| (-0.5..1.5).contains(v))));
         let t = build(&data, id).unwrap().unwrap();
         assert!(t.indices.iter().all(|&i| (i as usize) < t.corners.len()));
-        assert!(t.chunks.iter().all(|c| c.steps.is_sorted()));
+        assert!(t.chunks.iter().all(|c| c.steps[..STEPS.len()].is_sorted_by(|a, b| a >= b) && c.steps[0] <= c.steps[STEPS.len()]));
     }
 }
