@@ -11,6 +11,8 @@ import type { Sprite } from "./sheet.ts";
 import type { Sight } from "./sight.ts";
 import type { PlaceStyle } from "./style.ts";
 import type { Shown, Theme } from "./themes.ts";
+import { say } from "./tongue.ts";
+import type { Words } from "./words.ts";
 import type { Tile } from "./tiles.ts";
 import type { Place } from "./worker.ts";
 
@@ -77,8 +79,9 @@ export class Labels {
 		}
 		return [cv, 0, 0, cv.width, cv.height];
 	}
-	/** 名前の言語（"ja" など）。その言語の名前が無ければ土地の名前。"local"＝いつも土地の名前 */
+	/** 名前の言語（"ja" など）と、その言語の地名の表。決まりは tongue.ts。"local"＝いつも土地の名前 */
 	lang: string;
+	private words: Words | null = null;
 	private byTile = new WeakMap<Place[], Item[]>();
 	private byKey = new Map<string, WeakRef<Item>>();
 	private frame = 0;
@@ -86,8 +89,9 @@ export class Labels {
 	constructor(lang: string) {
 		this.lang = lang;
 	}
-	setLang(lang: string): void {
+	setLang(lang: string, words: Words | null = null): void {
 		this.lang = lang;
+		this.words = words;
 		this.byTile = new WeakMap();
 		this.byKey.clear();
 	}
@@ -102,10 +106,7 @@ export class Labels {
 			const style = look ?? PLACES[props.kind],
 				local = props.name as string | undefined;
 			if (!style) continue;
-			const text =
-				(this.lang === "local"
-					? local
-					: ((props["name:" + this.lang] as string | undefined) ?? local ?? (props["name:en"] as string | undefined))) ?? "";
+			const text = say(props, this.lang, this.words);
 			if (!text && !style.icon) continue;
 			// 同じ地名が粗い段と細かい段の両方のタイルに在る＝1 つにまとめる
 			const key = `${props.kind}|${local}|${lon.toFixed(look ? 3 : 2)}|${lat.toFixed(look ? 3 : 2)}`;

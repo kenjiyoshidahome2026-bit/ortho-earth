@@ -11,6 +11,7 @@ import { drawSign, inJapan, signSize, signsOf } from "./signs.ts";
 import type { Sign } from "./signs.ts";
 import { HALO, NIGHT, SIGHT, STREETS } from "./style.ts";
 import type { Shown, Theme } from "./themes.ts";
+import { say } from "./tongue.ts";
 import { boreFade, cover, portals } from "./tunnel.ts";
 
 /** 名前を持つ線 1 本。line＝地球の中心からの位置（m・xyz の並び） */
@@ -236,9 +237,7 @@ export class Streets {
 			return w;
 		};
 		out = list.map((s) => {
-			const text = s.signs
-					? "#" + s.signs.map((q) => q.text)
-					: ((this.lang === "local" ? undefined : s.names["name:" + this.lang]) ?? s.names.name),
+			const text = s.signs ? "#" + s.signs.map((q) => q.text) : say(s.names, this.lang),
 				chars = [...text],
 				widths = chars.map(width),
 				{ line } = s,

@@ -17,6 +17,7 @@ cd v3 && npm ci
 npm run dev        # http://localhost:5173/（unmap-equaltiles と同じ束を R2 から読む）
 npm run demo       # 回線の要らない小さな束を public/demo/ に作る → ?src=demo#16.4/35.681/139.767/58t/30r
 node tools/make-world.mjs   # 引いた時の地名と線の束 public/world/ を作り直す（材料は Natural Earth・できた物は repo に在る）
+osmium cat places-all.osm.pbf -f opl | node tools/make-place-words.mjs <フォルダ>   # 言語ごとの地名の表（材料は OSM の地名と駅の点・できた物は R2）
 node tools/make-air.mjs   # 朝夕の光の式（src/air.ts の係数）を、大気の散乱の積分から出し直す
 node tools/make-sky.mjs <stars.8.json>   # 恒星・天体の名前・月の地名・絵の組 public/sky/ を作り直す（できた物は repo に在る）
 node tools/make-figures.mjs <constellations.lines.json> <constellations.json> <messier.json>   # 星座線・名前・メシエ天体（make-sky の後に）

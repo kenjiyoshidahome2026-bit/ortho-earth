@@ -69,6 +69,7 @@ import {
 	WIRES,
 	riseFrom,
 	standing,
+	PLACES,
 } from "./style.ts";
 import { Models } from "./models.ts";
 import { Tiles, lastZoom } from "./tiles.ts";
@@ -564,6 +565,7 @@ export class Globe {
 			overlays: sources.overlays?.map((o) => ({ ...o, url: abs(o.url.replace(/\/?$/, "/")) })),
 		};
 		this.server = sources.clouds ? abs(sources.clouds) : null;
+		this.wordsAt = sources.words ? abs(sources.words.replace(/\/?$/, "/")) : null;
 		for (const [id, t] of Object.entries(sources.bodies ?? {})) this.terrains[id] = { ...t, dem: abs(t.dem), color: abs(t.color) };
 		const opening = this.openTiles(tiles!, EARTH, s);
 		if (s.buildings.length && this.cam.view.zoom >= riseFrom(this.lite) - 1 && (body ?? "earth") === "earth")
@@ -1521,8 +1523,31 @@ export class Globe {
 			t.done();
 		}
 	}
+	/** 言語ごとの地名の表：置き場・読んだ言語・読んでいる最中か */
+	private wordsAt: string | null = null;
+	private worded = "";
+	private wording = false;
+	/** 引いた時の地名（束が全部の言語を持つ）より寄ったら、その言語の表を 1 度だけ読む。来るまでと、読めない時は、束の名前だけで出す */
+	private readWords(): void {
+		const { lang, wordsAt } = this;
+		if (!wordsAt || this.worded === lang || this.home !== EARTH || this.cam.view.zoom < PLACES.city.from - 0.5) return;
+		this.worded = lang;
+		this.wording = true;
+		void import("./words.ts")
+			.then((m) => m.loadWords(wordsAt, lang))
+			.then(
+				(w) => w && this.lang === lang && this.labels.setLang(lang, w),
+				(e) => this.emit("error", `place names (${lang}): ${e.message}`),
+			)
+			.finally(() => {
+				if (this.lang === lang) this.wording = false;
+				this.wake();
+			});
+	}
 	setLang(lang: string): void {
 		this.labels.setLang((this.lang = lang));
+		this.worded = "";
+		this.wording = false;
 		this.streets.setLang(lang);
 		this.lists.clear();
 		this.loadNames();
@@ -2501,6 +2526,7 @@ export class Globe {
 		const earth = this.home === EARTH,
 			shown = earth ? this.shown_ : undefined,
 			theme = earth && this.theme_ ? THEMES[this.theme_] : null;
+		this.readWords();
 		this.sight.begin();
 		const cut = this.cutter;
 		const a = this.labels.draw(
@@ -2566,6 +2592,7 @@ export class Globe {
 					(!this.figuresOn || !!this.marks) &&
 					(!NAMED.has(this.body) || !!this.lists.get(this.body)?.places) &&
 					!this.picked.missing &&
+					!this.wording &&
 					!this.stats.loading &&
 					!this.models?.busy &&
 					!this.gpu.sewing &&

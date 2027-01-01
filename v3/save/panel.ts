@@ -3,6 +3,8 @@ import { INDEX, plain } from "../app/find.ts";
 import type { Finder, Hit } from "../app/find.ts";
 import { NAMES } from "../app/pick.ts";
 import type { Globe, Sources } from "../src/globe.ts";
+import { say as nameIn } from "../src/tongue.ts";
+import { WORDED } from "../src/words.ts";
 import { PLACES } from "../src/style.ts";
 import { dropApp, packApp } from "./pack.ts";
 import { boxOf, fits, human, sizeOf } from "./plan.ts";
@@ -25,8 +27,7 @@ export function lookup(list: SavedPlace[], q: string, lang: string, limit = 5): 
 				}),
 			);
 			if (s === 3) return [];
-			const local = /^(ja|zh|ko)$/.test(lang) || !p.en,
-				title = local ? p.name : p.en!;
+			const title = nameIn({ name: p.name, "name:en": p.en }, lang);
 			return [
 				{
 					s: s * 10 + (PLACES[p.kind]?.rank ?? 6),
@@ -84,6 +85,7 @@ export async function buildSaves(
 	const files = [
 		INDEX + "base.json",
 		...(lang === "en" ? [] : [`${INDEX}${lang}.json`]),
+		...(sources.words && WORDED.has(lang) ? [`${abs(sources.words)}${lang}.json`] : []),
 		...(src.map[0].startsWith("https://r2.") ? [NAMES] : []),
 	];
 	let worker: Worker | null = null,
@@ -280,5 +282,5 @@ function nearest(a: Area, lang: string): string {
 				best = p;
 			}
 		}
-	return best ? (/^(ja|zh|ko)$/.test(lang) ? best.name : (best.en ?? best.name)) : `${a.box.lat.toFixed(2)}, ${a.box.lon.toFixed(2)}`;
+	return best ? nameIn({ name: best.name, "name:en": best.en }, lang) : `${a.box.lat.toFixed(2)}, ${a.box.lon.toFixed(2)}`;
 }
