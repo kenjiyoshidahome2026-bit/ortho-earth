@@ -19,7 +19,7 @@ import org.orthoearth.globe.View
 /**
  * 試作の画面：地球儀・測った値・出典。
  * adb から：--es view 14/35.68/139.77/50/20（zoom/緯度/経度/傾き/方位）・--ez bench true（決まった道を動かして測る）
- * --ez still true＝決まった眺めで止まって測る。--ei samples 1・--ei aniso 2・--ez lean false・--ei roads 1・--ei budget 200（MB）・--ef far 0・--ez trim false・--ef thin 0・--ef small 0・--ei most 500000で加減を変える
+ * --ez still true＝決まった眺めで止まって測る。--ei samples 1・--ei aniso 2・--ez lean false・--ei roads 1・--ei budget 200（MB）・--ef far 0・--ez trim false・--ef thin 0・--ef small 0・--ei most 500000・--ez ease false・--ei fps 0で加減を変える
  */
 class MainActivity : Activity() {
 	private lateinit var globe: GlobeView
@@ -40,6 +40,7 @@ class MainActivity : Activity() {
 			intent.getIntExtra("samples", 4), intent.getIntExtra("aniso", 8), intent.getBooleanExtra("lean", true), intent.getIntExtra("roads", 5),
 			intent.getIntExtra("budget", 180).toLong() shl 20, intent.getFloatExtra("far", 0.7f).toDouble(),
 			intent.getBooleanExtra("trim", true), intent.getFloatExtra("thin", 2f).toDouble(), intent.getFloatExtra("small", 4f).toDouble(), intent.getIntExtra("most", 400_000),
+			intent.getBooleanExtra("ease", true), intent.getIntExtra("fps", 60),
 		)
 		val start = intent.getStringExtra("view")?.let(::parse) ?: if (still) STILLS[0].second else if (bench) ROUTE[0] else View(138.5, 36.0, 3.2)
 		globe = GlobeView(this, sources, start, tune)
@@ -111,20 +112,21 @@ class MainActivity : Activity() {
 	// 測っている間の値（描く糸だけが触る）
 	private val cpu = ArrayList<Double>()
 	private val gpu = ArrayList<Double>()
+	private val light = ArrayList<Double>()
 	private fun report(name: String) {
 		if (times.isEmpty()) return
 		val t = times.sorted()
 		val at = { l: List<Double>, q: Double -> if (l.isEmpty()) 0.0 else l[((l.size - 1) * q).toInt()] }
-		val line = "leg=%s frames=%d mean=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f cpu50=%.2f cpu95=%.2f gpu50=%.2f gpu95=%.2f %s".format(
-			name, t.size, t.average(), at(t, .5), at(t, .95), at(t, .99), t.last(), at(cpu.sorted(), .5), at(cpu.sorted(), .95), at(gpu.sorted(), .5), at(gpu.sorted(), .95), memory(),
+		val line = "leg=%s frames=%d mean=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f cpu50=%.2f cpu95=%.2f gpu50=%.2f gpu95=%.2f light=%.0f%% %s".format(
+			name, t.size, t.average(), at(t, .5), at(t, .95), at(t, .99), t.last(), at(cpu.sorted(), .5), at(cpu.sorted(), .95), at(gpu.sorted(), .5), at(gpu.sorted(), .95), light.average() * 100, memory(),
 		)
 		Log.i("ortho-bench", line)
 		runOnUiThread { words.append("$line\n") }
-		times.clear(); cpu.clear(); gpu.clear()
+		times.clear(); cpu.clear(); gpu.clear(); light.clear()
 	}
 	private fun note() = globe.stats { s ->
 		fun of(k: String) = s.substringAfter(" $k=", "0").substringBefore(' ').toDouble()
-		cpu.add(of("cpu")); gpu.add(of("gpu"))
+		cpu.add(of("cpu")); gpu.add(of("gpu")); light.add(of("light"))
 	}
 	/** 決まった眺めで、全部届いてから同じ絵を描き続けて測る */
 	private fun still() {

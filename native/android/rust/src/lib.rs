@@ -132,7 +132,7 @@ fn window(env: &JNIEnv, surface: &JObject) -> Result<NativeWindow, String> {
 /// sources＝改行で区切った「名前=場所」
 #[unsafe(no_mangle)]
 extern "system" fn Java_org_orthoearth_globe_Native_create(
-    mut env: JNIEnv, _: JClass, surface: JObject, sources: JString, lon: jdouble, lat: jdouble, zoom: jdouble, pitch: jdouble, bearing: jdouble, dpr: jdouble, samples: jint, aniso: jint, lean: jboolean, roads: jint, budget: jlong, far: jdouble, trim: jboolean, thin: jdouble, small: jdouble, most: jint,
+    mut env: JNIEnv, _: JClass, surface: JObject, sources: JString, lon: jdouble, lat: jdouble, zoom: jdouble, pitch: jdouble, bearing: jdouble, dpr: jdouble, samples: jint, aniso: jint, lean: jboolean, roads: jint, budget: jlong, far: jdouble, trim: jboolean, thin: jdouble, small: jdouble, most: jint, ease: jboolean,
 ) -> jlong {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("ortho"));
     guard(&mut env, 0, |env| {
@@ -140,7 +140,7 @@ extern "system" fn Java_org_orthoearth_globe_Native_create(
         let find = |k: &str| list.lines().find_map(|l| l.split_once('=').filter(|p| p.0 == k)).map(|p| p.1.to_string());
         let s = Sources { map: find("map").ok_or("no map bundle")?, patch: find("patch"), dem: find("dem"), world: find("world"), coast: find("coast"), buildings: list.lines().filter_map(|l| l.strip_prefix("buildings=")).map(String::from).collect() };
         let w = window(env, &surface)?;
-        let a = App::new(w, s, View { lon, lat, zoom, pitch, bearing }, dpr, gpu::Tune { trim: trim != 0, thin: thin as f32, samples: samples as u32, aniso: aniso as u16, lean: lean != 0, roads: match roads {
+        let mut a = App::new(w, s, View { lon, lat, zoom, pitch, bearing }, dpr, gpu::Tune { trim: trim != 0, thin: thin as f32, samples: samples as u32, aniso: aniso as u16, lean: lean != 0, roads: match roads {
             0 => gpu::Roads::Off,
             5 => gpu::Roads::Baked,
             1 => gpu::Roads::Copies,
@@ -148,6 +148,7 @@ extern "system" fn Java_org_orthoearth_globe_Native_create(
             4 => gpu::Roads::Plain,
             _ => gpu::Roads::Pulled,
         } }, budget as u64, far, small, most as u32)?;
+        a.globe.ease = ease != 0;
         Ok(Box::into_raw(Box::new(a)) as jlong)
     })
 }
@@ -224,8 +225,8 @@ extern "system" fn Java_org_orthoearth_globe_Native_stats(mut env: JNIEnv, _: JC
         let alt = math::to_lon_lat(a.globe.camera.eye().pos).2;
         let t = a.globe.town_stats();
         let t = format!(
-            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={} draws={} segments={} towns={} wait={} tris={} town_mb={:.0} small={:.1}",
-            v.lon, v.lat, v.zoom, v.pitch, v.bearing, a.cpu, a.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed, a.globe.gpu.load.0, a.globe.gpu.load.1, t.drawn, t.missing, t.triangles, t.bytes as f64 / 1048576.0, t.small
+            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={} draws={} segments={} towns={} wait={} tris={} town_mb={:.0} small={:.1} light={}",
+            v.lon, v.lat, v.zoom, v.pitch, v.bearing, a.cpu, a.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed, a.globe.gpu.load.0, a.globe.gpu.load.1, t.drawn, t.missing, t.triangles, t.bytes as f64 / 1048576.0, t.small, a.globe.gpu.light as u8
         );
         Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
     })

@@ -47,7 +47,15 @@ pub struct Globe {
     pub problems: Vec<String>,
     /// 指で動かしている間は、注視点の高さを変えない
     pub held: bool,
+    /// 重い時、動いている間だけ縁のなめらかさを切る
+    pub ease: bool,
+    /// 前のコマの目と、最後に動いた時刻・GPU の時間（ならし・ms）
+    last: Option<(math::V3, math::V3, std::time::Instant)>,
+    load: f64,
 }
+/// 動いている間の 1 コマの GPU がこれ（ms）を超えたら、軽い描き方にする。止まってからこの時間で戻す
+const HEAVY: f64 = 14.0;
+const REST: std::time::Duration = std::time::Duration::from_millis(150);
 impl Globe {
     /// arrived＝タイルが届いた＝もう 1 コマ描いてほしい時に、別の糸から呼ぶ
     pub fn new(gpu: Gpu, sources: &Sources, view: View, o: Options, arrived: Arc<dyn Fn() + Send + Sync>) -> bundle::Res<Globe> {
@@ -56,7 +64,7 @@ impl Globe {
         let data = Arc::new(data);
         let towns = if o.small > 0.0 { Towns::new(data.clone(), o.most, arrived.clone()) } else { None };
         let tiles = Tiles::new(data, o.dpr, o.workers, o.budget, o.far, o.bake, arrived);
-        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, small: o.small, dpr: o.dpr, attribution, problems, held: false })
+        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, small: o.small, dpr: o.dpr, attribution, problems, held: false, ease: false, last: None, load: 0.0 })
     }
     /// 1 コマを描く。続けてもう 1 コマ要るなら true（届いた物が残っている時）
     pub fn frame(&mut self, to: &wgpu::TextureView, size: (u32, u32)) -> bool {
@@ -67,6 +75,17 @@ impl Globe {
             self.camera.settle(|lon, lat| t.height_at(lon, lat));
         }
         let eye = self.camera.eye();
+        self.load += (self.gpu.gpu_ms() - self.load) * 0.1;
+        let now = std::time::Instant::now();
+        let since = match self.last {
+            Some((pos, fwd, t)) if math::len(math::sub(pos, eye.pos)) < 1e-6 * eye.dist && math::len(math::sub(fwd, eye.fwd)) < 1e-6 => t,
+            Some(_) => now,
+            None => now.checked_sub(REST).unwrap_or(now),
+        };
+        self.last = Some((eye.pos, eye.fwd, since));
+        let moving = now - since < REST;
+        self.gpu.light = self.ease && moving && (self.gpu.light || self.load > HEAVY);
+        let more = more || self.gpu.light; // 止まったら、きれいな絵で描き直す
         let (lon, lat, h) = math::to_lon_lat(eye.pos);
         let clearance = (h - self.tiles.height_at(lon, lat)).max(1.0);
         let picked = self.tiles.pick(&eye, self.camera.view.zoom, clearance);

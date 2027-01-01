@@ -29,6 +29,7 @@ pub struct Item<'a> {
     pub zooms: (f64, f64),
 }
 struct Targets {
+    samples: u32,
     size: (u32, u32),
     color: Option<TextureView>,
     depth: TextureView,
@@ -46,6 +47,8 @@ pub struct Gpu {
     pub device: Device,
     pub queue: Queue,
     samples: u32,
+    /// 縁のなめらかさを切って描く（動いている間だけ）
+    pub light: bool,
     roads: Roads,
     thin: f64,
     line_layout: BindGroupLayout,
@@ -62,13 +65,13 @@ pub struct Gpu {
     sampler: Sampler,
     pic_layout: BindGroupLayout,
     blank: TextureView,
-    ground: RenderPipeline,
-    road: RenderPipeline,
-    town: RenderPipeline,
+    ground: [RenderPipeline; 2],
+    road: [RenderPipeline; 2],
+    town: [RenderPipeline; 2],
     rule: Buffer,
     rule_group: BindGroup,
     lots: Buffer,
-    sky: RenderPipeline,
+    sky: [RenderPipeline; 2],
     targets: Option<Targets>,
     clock: Option<Clock>,
 }
@@ -233,7 +236,8 @@ impl Gpu {
                 _ => StencilFaceState::IGNORE,
             };
             let over = BlendComponent { src_factor: BlendFactor::SrcAlpha, dst_factor: BlendFactor::OneMinusSrcAlpha, operation: BlendOperation::Add };
-            device.create_render_pipeline(&RenderPipelineDescriptor {
+            // [ふだん, 動いている間の軽い方]
+            [samples, 1].map(|samples| device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: None,
                 layout: Some(&layout),
                 vertex: VertexState { module: &module, entry_point: None, compilation_options: Default::default(), buffers },
@@ -262,7 +266,7 @@ impl Gpu {
                 }),
                 multiview_mask: None,
                 cache: None,
-            })
+            }))
         };
         use VertexStepMode::{Instance, Vertex as Each};
         let ground = pipe(
@@ -355,7 +359,7 @@ impl Gpu {
                 period: queue.get_timestamp_period(),
             }
         });
-        Gpu { device, queue, samples, roads: tune.roads, thin: tune.thin as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, town, rule, rule_group, lots, sky, targets: None, clock }
+        Gpu { device, queue, samples, light: false, roads: tune.roads, thin: tune.thin as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, town, rule, rule_group, lots, sky, targets: None, clock }
     }
     /// 直近に測れた、GPU が 1 コマを描いた時間（ms）。測れない端末では 0
     pub fn gpu_ms(&self) -> f64 {
@@ -414,7 +418,8 @@ impl Gpu {
             self.offsets = offsets(&self.device, off.len().next_power_of_two());
         }
         self.queue.write_buffer(&self.offsets, 0, bytemuck::cast_slice(&off));
-        if self.targets.as_ref().is_none_or(|t| t.size != size) {
+        let samples = if self.light { 1 } else { self.samples };
+        if self.targets.as_ref().is_none_or(|t| t.size != size || t.samples != samples) {
             self.targets = None; // 先に手放す
             // 描き終えたら要らない絵＝スマホの GPU では、メモリーに置かずに済む
             let make = |format| {
@@ -422,7 +427,7 @@ impl Gpu {
                     label: None,
                     size: Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
                     mip_level_count: 1,
-                    sample_count: self.samples,
+                    sample_count: samples,
                     dimension: TextureDimension::D2,
                     format,
                     usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TRANSIENT_ATTACHMENT,
@@ -431,7 +436,7 @@ impl Gpu {
                 };
                 self.device.create_texture(&d).create_view(&Default::default())
             };
-            self.targets = Some(Targets { size, color: (self.samples > 1).then(|| make(to.texture().format())), depth: make(self.depth_format) });
+            self.targets = Some(Targets { samples, size, color: (samples > 1).then(|| make(to.texture().format())), depth: make(self.depth_format) });
         }
         let t = self.targets.as_ref().unwrap();
         let clock = self.clock.as_ref().filter(|c| !*c.busy.lock().unwrap());
@@ -457,7 +462,7 @@ impl Gpu {
             p.set_bind_group(0, &self.frame_group, &[]);
             // 建物を先に、近い順に＝隠れた地面と道の画素を塗らずに済む
             if !towns.is_empty() {
-                p.set_pipeline(&self.town);
+                p.set_pipeline(&self.town[self.light as usize]);
                 p.set_bind_group(1, &self.rule_group, &[]);
                 p.set_vertex_buffer(1, self.lots.slice(..));
                 for (i, (l, m)) in (0..).zip(towns) {
@@ -468,7 +473,7 @@ impl Gpu {
                     }
                 }
             }
-            p.set_pipeline(&self.ground);
+            p.set_pipeline(&self.ground[self.light as usize]);
             p.set_index_buffer(self.grid.slice(..), IndexFormat::Uint16);
             p.set_vertex_buffer(1, self.offsets.slice(..));
             for (i, t) in (0..).zip(items) {
@@ -478,7 +483,7 @@ impl Gpu {
                 p.draw_indexed(0..self.grid_count, 0, i..i + 1);
             }
             // 道：縁を全部敷いてから、種類の低い順に中を塗る（タイルを跨いでも重なりの順が同じ）
-            p.set_pipeline(&self.road);
+            p.set_pipeline(&self.road[self.light as usize]);
             let pulled = self.roads != Roads::Copies;
             if pulled {
                 p.set_index_buffer(self.quads.slice(..), IndexFormat::Uint16);
@@ -514,7 +519,7 @@ impl Gpu {
                     }
                 }
             }
-            p.set_pipeline(&self.sky);
+            p.set_pipeline(&self.sky[self.light as usize]);
             p.draw(0..3, 0..1);
         }
         if let Some(c) = clock {
