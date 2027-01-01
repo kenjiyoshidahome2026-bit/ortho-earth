@@ -134,7 +134,7 @@ for (const lang of langs.split(",")) {
 	]);
 
 	// 字
-	const credit = readFileSync(`${here}${film}/credits.txt`, "utf8").trim();
+	const credit = p.credits.length ? readFileSync(`${here}${film}/credits.txt`, "utf8").trim() : "";
 	const texts = [
 		...p.lines.map((l) => ({ ...l, name: `sub-${l.id}`, kind: "sub" })),
 		...p.heads.map((l) => ({ ...l, name: `head-${l.id}`, kind: "head" })),
@@ -143,7 +143,9 @@ for (const lang of langs.split(",")) {
 			.filter((s) => s.mode === "card")
 			.flatMap((s, i) => [
 				{ name: `card-${i}`, kind: "lockup", at: s.at + 0.2, until: s.at + s.secs },
-				...(i ? [] : [{ name: "title", kind: "title", text: words.title, at: s.at + 0.6, until: s.at + s.secs }]),
+				...(i || p.lines.some((l) => l.text === words.title)
+					? []
+					: [{ name: "title", kind: "title", text: words.title, at: s.at + 0.6, until: s.at + s.secs }]),
 			]),
 		...p.credits.map((l, i) => ({ ...l, name: `credits-${i}`, kind: "credits", text: credit })),
 		{
