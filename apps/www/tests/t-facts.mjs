@@ -50,7 +50,8 @@ test("llms.txt：{{…}} が全部埋まる・古い互換の数を手で書い�
 	const tpl = read("../llms.template.txt");
 	const out = fillFacts(tpl, f);
 	assert.ok(!/\{\{/.test(out));
-	assert.ok(out.includes(`Latest release: ${f.release.version} (${f.release.date})`));
+	assert.ok(out.includes(`Latest V2 release: ${f.release.version} (${f.release.date})`));
+	assert.ok(out.includes(`Latest V3 release: \`@ortho-earth/v3\` ${f.v3.package.version} `));
 	// Current facts と Build with it の互換の数は {{…}} だけ（手書きの数が残るとまた食い違う）
 	const live = tpl.slice(0, tpl.indexOf("## Apps"));
 	for (const stale of [/\b(of|all) (13\d|30\d) /, /\b(226|234) (draw|give)/]) assert.ok(!stale.test(live), `手書きの数：${stale}`);

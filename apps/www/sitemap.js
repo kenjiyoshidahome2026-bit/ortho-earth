@@ -21,7 +21,10 @@ export const docsUrls = (dir) => readdirSync(dir).filter(f => f.endsWith('.html'
 export const v3Urls = (dir) => readdirSync(dir).filter(f => f.endsWith('.html') && f !== 'index.html').sort()
 	.filter(f => !/name="robots" content="noindex/.test(readFileSync(new URL(f, dir), 'utf8'))).map(f => `/v3/${f.replace(/\.html$/, '')}`);
 
-export const sitemapUrls = (demos, docs) => [...new Set([...EXTRA, ...demos.map(d => d.href.replace(/[?#].*$/, '')), ...docs])].map(p => ORIGIN + p);
+// V3 に同じ頁が在る V2 の頁（v3-twins.json）は、canonical が V3 を指すので載せない
+export const TWINS = JSON.parse(readFileSync(new URL('./v3-twins.json', import.meta.url), 'utf8')).twins;
+export const sitemapUrls = (demos, docs) => [...new Set([...EXTRA, ...demos.map(d => d.href.replace(/[?#].*$/, '')), ...docs])]
+	.filter(p => !Object.hasOwn(TWINS, p)).map(p => ORIGIN + p);
 
 // lastmod＝その頁の元ファイルを最後に変えたコミットの日（git）。分からない時は書かない（嘘の日付を渡さない＝検索エンジンが lastmod を信じなくなる）
 //   ・git が無い・浅い clone の境目のコミット（.git/shallow に載る＝全ファイルを「足した」ことになっている）が最後なら書かない
