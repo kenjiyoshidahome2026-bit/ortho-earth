@@ -103,13 +103,14 @@
 ### KML（OGC KML 2.3）
 
 - KML・KMZ だけは `geopbf` を通さず、`drop/kml.ts` が読む（XML は `drop/xml.ts`、描く物への振り分けは `drop/kml-draw.ts`、画面の絵は `drop/kml-show.ts`）。2.0〜2.2 と Google の `gx:` も同じ読み方。名前空間の接頭辞は何でもよい。UTF-16 と、宣言の在る Shift_JIS なども読む。
-- KMZ の主な文書は、書庫の根に在る最初の `.kml`（仕様の附属書 C）。`NetworkLink`・外の `styleUrl`・絵は、書庫の中か https を辿る。リンクは 6 段まで、外のファイルは 300 まで、同じ文書は 1 度だけ。
+- KMZ の主な文書は、書庫の根に在る最初の `.kml`（仕様の附属書 C）。`NetworkLink`・外の `styleUrl`・絵は、書庫の中か https を辿る。外へのリンクは 6 段まで、外のファイルは 300 まで、同じ文書は 1 度だけ。KMZ の中は段も数も限らず、要る物だけを、一度に 32 個まで解く（`drop/archive.ts`）。
 - `visibility` が 0 の物と、その中の物は初めは出さない。在れば「ファイルが隠している物も出す」の印が出る。全部が隠れているファイルは、全部を出す。
 - 高さ：`altitudeMode`（`seaFloorAltitudeMode` も。海底は地面と同じ扱い）と `extrude`。空中の線と幕は `drop/notes.ts`、空中の面と壁は網。`gx:altitudeOffset` も足す。
 - 見た目：`Style`・`StyleMap` の normal・`LineStyle`・`PolyStyle`（`fill`・`outline`）・`IconStyle`（絵・色・倍率・`hotSpot`・向き。3,000 個まで、超えたら点）・`LabelStyle`・`colorMode` の random・`BalloonStyle` の `text` と `$[名前]`。
-- 時刻：`TimeSpan` は、入れ物の分も受け継いで、その間だけ出す。`Track`・`MultiTrack`（`interpolate` が 0 なら、区切りの間は止まる）は軌跡。`TimeStamp` は属性に出すだけ。
+- 何段もの重ね絵（SuperOverlay）：`Region` の `minLodPixels` から「どの細かさから出すか」を決め、引いた時の分だけを焼く。寄った時は、見えているタイルに掛かる絵だけを KMZ から開く（`src/quilt.ts`）。外の URL の絵は、初めに読む（300 まで）。
+- 時刻：`TimeSpan` は、入れ物の分も受け継いで、その間だけ出す（画面に貼る絵も）。`Track`・`MultiTrack`（`interpolate` が 0 なら、区切りの間は止まる）は軌跡。`TimeStamp` は属性に出すだけ。
 - `ScreenOverlay` は画面に貼る。`PhotoOverlay` は点で、押すと札に写真。文書の `LookAt`・`Camera` が在れば、初めの視点にする。`Model` は glb・glTF だけ。
-- まだ無い物：COLLADA の模型（場所の点だけ）・`Region` と `Lod`（いつも出す）・`NetworkLink` の読み直しと `NetworkLinkControl`・`Update`・`StyleMap` の highlight・`ImagePyramid`・重ね絵の時刻（いつも出す）・`Track` の `angles`・ツアーの `AnimatedUpdate`・`SoundCue`・`TourControl`。
+- まだ無い物：COLLADA の模型（場所の点だけ）・重ね絵のほかの `Region`（いつも出す）・`maxLodPixels`・`NetworkLink` の読み直しと `NetworkLinkControl`・`Update`・`StyleMap` の highlight・`ImagePyramid`・重ね絵の時刻（いつも出す）・`Track` の `angles`・ツアーの `AnimatedUpdate`・`SoundCue`・`TourControl`。
 
 ### 時刻で動く軌跡（CZML・GPX・KML の Track）
 
