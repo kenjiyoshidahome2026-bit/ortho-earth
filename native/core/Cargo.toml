@@ -8,6 +8,7 @@ description = "Ortho Earth V3 on phones: the drawing core (Rust and wgpu)."
 
 [dependencies]
 bytemuck = "1"
+earcut = "0.4"
 flate2 = "1"
 mlt-core = { version = "=0.30.1", default-features = false, features = ["decoding"] }
 geo-types = "0.7"

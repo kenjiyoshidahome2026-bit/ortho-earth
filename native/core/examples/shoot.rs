@@ -1,5 +1,5 @@
 //! 画面の無い所で 1 枚描いて PNG にする。
-//! cargo run --example shoot -- 束のフォルダ 出力.png z/lat/lon/pitch/bearing [幅x高さ] [dpr] [lean 0/1] [道 0〜4] [遠くを粗く 0〜] [余白を詰める 0/1] [遠くの道を細く 0〜]
+//! cargo run --example shoot -- 束のフォルダ 出力.png z/lat/lon/pitch/bearing [幅x高さ] [dpr] [lean 0/1] [道 0〜4] [遠くを粗く 0〜] [余白を詰める 0/1] [遠くの道を細く 0〜] [描く建物の高さの下限 px・0＝無し]
 use ortho_core::{Globe, Options, camera::View, data::Sources, gpu};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -35,9 +35,9 @@ fn main() {
         let d = format!("{root}/{name}");
         (d.starts_with("http") || std::path::Path::new(&d).exists()).then_some(d)
     };
-    let sources = Sources { map: here("map").expect("a map bundle"), patch: None, dem: here("dem"), world: here("world"), coast: here("coast") };
+    let sources = Sources { map: here("map").expect("a map bundle"), patch: None, dem: here("dem"), world: here("world"), coast: here("coast"), buildings: here("buildings").into_iter().collect() };
     let start = View { zoom: v[0], lat: v[1], lon: v[2], pitch: v[3], bearing: v[4] };
-    let o = Options { dpr, workers: 4, budget: 512 << 20, far: nums(at(7, "0.7"), 'x')[0] };
+    let o = Options { dpr, workers: 4, budget: 512 << 20, far: nums(at(7, "0.7"), 'x')[0], small: nums(at(10, "8"), 'x')[0] };
     let mut globe = Globe::new(gpu::Gpu::new(device.clone(), queue.clone(), format, gpu::Tune { trim: at(8, "1") == "1", thin: at(9, "2").parse().unwrap(), lean: at(5, "1") == "1", roads: [gpu::Roads::Off, gpu::Roads::Copies, gpu::Roads::Pulled, gpu::Roads::Unpainted, gpu::Roads::Plain][at(6, "2").parse::<usize>().unwrap()], ..Default::default() }), &sources, start, o, Arc::new(|| {})).expect("the bundles");
     globe.problems.iter().for_each(|p| eprintln!("{p}"));
     let t = Instant::now();
@@ -45,12 +45,12 @@ fn main() {
         let more = globe.frame(&view, (w, h));
         device.poll(PollType::wait_indefinitely()).unwrap();
         let s = globe.stats();
-        if (!more && s.missing == 0 && s.loading == 0) || t.elapsed() > Duration::from_secs(60) {
+        if (!more && s.missing == 0 && s.loading == 0 && globe.town_stats().missing == 0) || t.elapsed() > Duration::from_secs(60) {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    eprintln!("{:?} roads {:?} {:.2?}", globe.stats(), globe.gpu.load, t.elapsed());
+    eprintln!("{:?} {:?} roads {:?} {:.2?}", globe.stats(), globe.town_stats(), globe.gpu.load, t.elapsed());
 
     let row = (w * 4).next_multiple_of(256);
     let buf = device.create_buffer(&BufferDescriptor { label: None, size: (row * h) as u64, usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ, mapped_at_creation: false });

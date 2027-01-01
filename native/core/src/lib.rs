@@ -1,4 +1,5 @@
 //! Ortho Earth V3 の描画の芯（Android・iPhone 共通）。シェーダーとタイルは Web 版と同じ物を使う。
+pub mod buildings;
 pub mod bundle;
 pub mod camera;
 pub mod data;
@@ -10,6 +11,7 @@ pub mod math;
 pub mod style;
 pub mod tiles;
 
+use buildings::{Rule, Towns};
 use camera::{Camera, View, meters_per_pixel};
 use data::{Data, Sources};
 use gpu::{Gpu, Item};
@@ -24,6 +26,8 @@ pub struct Options {
     pub budget: u64,
     /// 注視点より遠い所を粗くする強さ（0＝しない）
     pub far: f64,
+    /// 画面でこの高さ（目盛り px）に満たない建物は描かない。0＝建物を出さない
+    pub small: f64,
 }
 /// Web 版の低スペックモードと同じ強さ
 pub const FAR: f64 = 0.7;
@@ -32,6 +36,8 @@ pub struct Globe {
     pub camera: Camera,
     pub gpu: Gpu,
     tiles: Tiles,
+    towns: Option<Towns>,
+    small: f64,
     dpr: f64,
     pub attribution: Vec<String>,
     pub problems: Vec<String>,
@@ -43,12 +49,14 @@ impl Globe {
     pub fn new(gpu: Gpu, sources: &Sources, view: View, o: Options, arrived: Arc<dyn Fn() + Send + Sync>) -> bundle::Res<Globe> {
         let data = Data::open(sources)?;
         let (attribution, problems) = (data.attribution.clone(), data.problems.clone());
-        let tiles = Tiles::new(Arc::new(data), o.dpr, o.workers, o.budget, o.far, arrived);
-        Ok(Globe { camera: Camera::new(view), gpu, tiles, dpr: o.dpr, attribution, problems, held: false })
+        let data = Arc::new(data);
+        let towns = if o.small > 0.0 { Towns::new(data.clone(), arrived.clone()) } else { None };
+        let tiles = Tiles::new(data, o.dpr, o.workers, o.budget, o.far, arrived);
+        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, small: o.small, dpr: o.dpr, attribution, problems, held: false })
     }
     /// 1 コマを描く。続けてもう 1 コマ要るなら true（届いた物が残っている時）
     pub fn frame(&mut self, to: &wgpu::TextureView, size: (u32, u32)) -> bool {
-        let more = self.tiles.land(&self.gpu);
+        let more = self.tiles.land(&self.gpu) | self.towns.as_mut().is_some_and(|t| t.land(&self.gpu));
         (self.camera.w, self.camera.h) = (size.0 as f64 / self.dpr, size.1 as f64 / self.dpr);
         if !self.held {
             let t = &self.tiles;
@@ -58,6 +66,10 @@ impl Globe {
         let (lon, lat, h) = math::to_lon_lat(eye.pos);
         let clearance = (h - self.tiles.height_at(lon, lat)).max(1.0);
         let picked = self.tiles.pick(&eye, self.camera.view.zoom, clearance);
+        let View { zoom, pitch, .. } = self.camera.view;
+        let rule = Rule::new(&eye, zoom, pitch, self.small);
+        let tiles = &mut self.tiles;
+        let (lots, growing) = self.towns.as_mut().map_or_else(Default::default, |t| t.pick(&eye, zoom, &rule, |id| tiles.sphere(id)));
         let reach = (meters_per_pixel(0.0) * eye.focal).log2();
         let spheres: Vec<_> = picked.items.iter().map(|&(id, _)| self.tiles.sphere(id)).collect();
         let items: Vec<Item> = picked
@@ -72,8 +84,13 @@ impl Globe {
                 Item { mesh: self.tiles.mesh(id), center: id.center(), rank, zooms }
             })
             .collect();
-        self.gpu.draw(to, size, &eye, &items, clearance, last_zoom(style::style().green_order - 1, self.dpr));
-        more
+        let lots = lots.into_iter().map(|l| (self.towns.as_ref().unwrap().mesh(l.id), l)).map(|(m, l)| (l, m)).collect();
+        self.gpu.draw(to, size, &eye, &items, &(rule, lots), clearance, last_zoom(style::style().green_order - 1, self.dpr));
+        more || growing
+    }
+    /// 建物の様子
+    pub fn town_stats(&self) -> buildings::Stats {
+        self.towns.as_ref().map(|t| t.stats.clone()).unwrap_or_default()
     }
     pub fn stats(&self) -> &Stats {
         &self.tiles.stats

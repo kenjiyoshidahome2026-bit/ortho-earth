@@ -332,7 +332,7 @@ impl Pick<'_> {
         all
     }
 }
-struct Cull {
+pub struct Cull {
     pos: V3,
     planes: [V3; 4],
     side: V3,
@@ -341,7 +341,7 @@ struct Cull {
     low: f64,
 }
 impl Cull {
-    fn new(eye: &Eye) -> Cull {
+    pub fn new(eye: &Eye) -> Cull {
         let (tx, ty) = (eye.w / 2.0 / eye.focal, eye.h / 2.0 / eye.focal);
         let (f, r, u) = (eye.fwd, eye.right, eye.up);
         let low = A * (1.0 - F) - LOW;
@@ -355,9 +355,13 @@ impl Cull {
             low,
         }
     }
-    fn hidden(&self, c: V3, r: f64) -> bool {
+    /// 画面の外か。p＝目からの差
+    pub fn outside(&self, p: V3, r: f64) -> bool {
+        self.planes.iter().any(|&n| dot(n, p) < -r)
+    }
+    pub fn hidden(&self, c: V3, r: f64) -> bool {
         let p = sub(c, self.pos);
-        if self.planes.iter().any(|&n| dot(n, p) < -r) {
+        if self.outside(p, r) {
             return true;
         }
         // 地球の中心から見た角で、地平線の向こうの大きいタイルを落とす

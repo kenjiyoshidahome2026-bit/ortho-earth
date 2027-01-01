@@ -101,7 +101,194 @@ impl Vectors {
         self.bundle.orders.iter().rev().copied().filter(move |&k| k <= order)
     }
 }
-/// タイル（MLT）→ 層。3D の建物の層は、この試作ではまだ読まない
+/// 足形を持ち上げる 1 棟（か、その一部）
+pub struct Prism {
+    pub rings: Vec<Vec<[f32; 2]>>,
+    pub base: f32,
+    pub top: f32,
+    /// 積んだ箱の、棟全体の高さ
+    pub tall: f32,
+    /// 足元の標高
+    pub ground: Option<f32>,
+}
+/// 三角形のままの 1 棟。z＝足元から（m）
+pub struct Solid {
+    pub xy: Vec<[f32; 2]>,
+    pub z: Vec<f32>,
+    pub tris: Vec<u32>,
+    pub ground: Option<f32>,
+}
+#[derive(Default)]
+pub struct Blocks {
+    pub prisms: Vec<Prism>,
+    pub meshes: Vec<Solid>,
+}
+/// 高さの無い棟（m）
+const USUAL: f32 = 10.0;
+/// 建物のタイル（MLT）→ 箱と立体。立体の層は独自の約束（packages/tile-formats/src/mlt-mesh.ts）なので自分で読む
+pub fn decode_blocks(bytes: &[u8]) -> Res<Blocks> {
+    use mlt_core::{Decoder, Layer as Mlt, LendingIterator, Parser};
+    let mut out = Blocks::default();
+    let mut all = Bytes { b: bytes, at: 0 };
+    while all.at < bytes.len() {
+        let from = all.at;
+        let n = all.varint()? as usize;
+        let mut body = Bytes { b: all.take(n)?, at: 0 };
+        let whole = &bytes[from..all.at];
+        if body.varint()? != 1 {
+            continue;
+        }
+        let n = body.varint()? as usize;
+        let name = body.take(n)?;
+        if name.ends_with(b"3d") {
+            body.solids(&mut out.meshes)?;
+            continue;
+        }
+        if name != b"buildings" {
+            continue;
+        }
+        let (mut parser, mut dec) = (Parser::default(), Decoder::default());
+        for l in parser.parse_layers(whole).map_err(err)? {
+            let Mlt::Tag01(l) = l.decode_all(&mut dec).map_err(err)? else { continue };
+            let ext = l.extent().get() as f32;
+            let mut it = l.iter_features();
+            while let Some(f) = it.next() {
+                let f = f.map_err(err)?;
+                let [mut height, mut least, mut tall, mut ground] = [None; 4];
+                for p in f.iter_properties() {
+                    let slot = match p.name().to_string().as_str() {
+                        "height" => &mut height,
+                        "min_height" => &mut least,
+                        "tall" => &mut tall,
+                        "ground" => &mut ground,
+                        _ => continue,
+                    };
+                    *slot = text(&p.value()).parse::<f32>().ok();
+                }
+                let some = |v: Option<f32>| v.filter(|&v| v > 0.0);
+                let base = some(least).unwrap_or(0.0);
+                let top = some(height).unwrap_or(USUAL).max(base + 0.5);
+                // 閉じる点の写しは落とす
+                let ring = |r: &LineString<i32>| {
+                    let mut p: Vec<[f32; 2]> = r.0.iter().map(|c| [c.x as f32 / ext, c.y as f32 / ext]).collect();
+                    while p.len() > 1 && p.first() == p.last() {
+                        p.pop();
+                    }
+                    p
+                };
+                let mut put = |p: &geo_types::Polygon<i32>| {
+                    let mut rings = vec![ring(p.exterior())];
+                    if rings[0].len() > 2 {
+                        rings.extend(p.interiors().iter().map(ring).filter(|r| r.len() > 2));
+                        out.prisms.push(Prism { rings, base, top, tall: some(tall).unwrap_or(top), ground });
+                    }
+                };
+                match f.geometry() {
+                    Geometry::Polygon(p) => put(p),
+                    Geometry::MultiPolygon(m) => m.0.iter().for_each(&mut put),
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+struct Bytes<'a> {
+    b: &'a [u8],
+    at: usize,
+}
+impl<'a> Bytes<'a> {
+    fn take(&mut self, n: usize) -> Res<&'a [u8]> {
+        let s = self.at.checked_add(n).and_then(|e| self.b.get(self.at..e)).ok_or("the building tile is cut short")?;
+        self.at += n;
+        Ok(s)
+    }
+    fn varint(&mut self) -> Res<u32> {
+        let mut v = 0u32;
+        for s in (0..35).step_by(7) {
+            let b = self.take(1)?[0];
+            v |= ((b & 127) as u32).wrapping_shl(s);
+            if b < 128 {
+                return Ok(v);
+            }
+        }
+        Err("a broken number in the building tile".into())
+    }
+    /// 整数の列と、差の取り方（0＝無し・1＝1 つ前・2＝成分ごと）
+    fn stream(&mut self) -> Res<(u8, Vec<u32>)> {
+        let (kind, how) = (self.take(1)?[0], self.take(1)?[0]);
+        if how & 31 != 2 {
+            return Err(format!("unknown packing {how} of stream {kind} in the 3D buildings"));
+        }
+        let (n, size) = (self.varint()? as usize, self.varint()? as usize);
+        let mut b = Bytes { b: self.take(size)?, at: 0 };
+        let mut v = Vec::with_capacity(n.min(size));
+        for _ in 0..n {
+            v.push(b.varint()?);
+        }
+        Ok((how >> 5, v))
+    }
+    fn solids(&mut self, out: &mut Vec<Solid>) -> Res<()> {
+        let ext = self.varint()? as f32;
+        let mut grounds = false;
+        for i in 0..self.varint()? {
+            let kind = self.varint()?;
+            if (i == 0) != (kind == 4) {
+                return Err("the 3D buildings do not start with their shape".into());
+            }
+            if i > 0 {
+                let n = self.varint()? as usize;
+                // 形のすぐ後ろに在る時だけ読める（書き手の並び）
+                grounds |= self.take(n)? == b"ground" && i == 1 && kind == 24;
+            }
+        }
+        if self.varint()? != 6 {
+            return Err("the 3D buildings are not meshes".into());
+        }
+        let (_, _) = (self.stream()?, self.stream()?);
+        let (rings, tris) = (self.stream()?.1, self.stream()?.1);
+        let (delta, mut index) = self.stream()?;
+        let (pairs, verts) = self.stream()?;
+        let back = |v: u32| (v >> 1) as i32 ^ -((v & 1) as i32);
+        let total = rings.iter().map(|&n| n as usize).sum::<usize>();
+        if rings.len() != tris.len() || pairs != 2 || delta > 1 || verts.len() != 2 * total + 2 * total.div_ceil(2) || index.len() != 3 * tris.iter().map(|&n| n as usize).sum::<usize>() {
+            return Err("the 3D buildings do not add up".into());
+        }
+        if delta == 1 {
+            let mut last = 0i32;
+            for v in &mut index {
+                last = last.wrapping_add(back(*v));
+                *v = last as u32;
+            }
+        }
+        let mut last = [0i32; 2];
+        let verts: Vec<i32> = verts.iter().enumerate().map(|(i, &v)| { last[i & 1] = last[i & 1].wrapping_add(back(v)); last[i & 1] }).collect();
+        let feet: Option<Vec<f32>> = if grounds {
+            self.take(2)?;
+            let _ = self.varint()?;
+            let n = self.varint()? as usize;
+            Some(self.take(n)?.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect())
+        } else {
+            None
+        };
+        let (mut a, mut t) = (0, 0);
+        for (i, (&n, &k)) in rings.iter().zip(&tris).enumerate() {
+            let (n, k) = (n as usize, 3 * k as usize);
+            let tris = index[t..t + k].to_vec();
+            if n > 0 && tris.iter().all(|&i| (i as usize) < n) {
+                out.push(Solid {
+                    xy: (a..a + n).map(|i| [verts[2 * i] as f32 / ext, verts[2 * i + 1] as f32 / ext]).collect(),
+                    z: verts[2 * total + a..2 * total + a + n].iter().map(|&z| z as f32 / 100.0).collect(),
+                    tris,
+                    ground: feet.as_ref().and_then(|f| f.get(i).copied()).filter(|g| g.is_finite()),
+                });
+            }
+            (a, t) = (a + n, t + k);
+        }
+        Ok(())
+    }
+}
+/// タイル（MLT）→ 層。建物は decode_blocks で
 pub fn decode(bytes: &[u8]) -> Res<Tile> {
     use mlt_core::{Decoder, Layer as Mlt, LendingIterator, Parser, PropValueRef};
     let (mut parser, mut dec) = (Parser::default(), Decoder::default());
@@ -186,6 +373,8 @@ pub struct Sources {
     pub world: Option<String>,
     /// 細かい海岸線
     pub coast: Option<String>,
+    /// 建物。先に書いた束から順に探し、在ったタイルだけを使う（軽い束・直し・元の順）
+    pub buildings: Vec<String>,
 }
 pub struct Data {
     map: Vectors,
@@ -194,6 +383,7 @@ pub struct Data {
     dems: Lru<DemTile>,
     world: Option<Vectors>,
     coast: Option<Vectors>,
+    blocks: Vec<Bundle>,
     pub attribution: Vec<String>,
     /// 読めなかった束とそのわけ（地図の束だけは必須）
     pub problems: Vec<String>,
@@ -207,14 +397,31 @@ impl Data {
         let dem = s.dem.as_ref().and_then(|u| Bundle::open(u, "raster-dem").map_err(&mut note).ok());
         let world = s.world.as_ref().and_then(|u| Vectors::open(u, 24).map_err(&mut note).ok());
         let coast = s.coast.as_ref().and_then(|u| Vectors::open(u, 40).map_err(&mut note).ok());
+        let blocks: Vec<Bundle> = s.buildings.iter().filter_map(|u| Bundle::open(u, "vector").map_err(&mut note).ok()).collect();
         let mut attribution: Vec<String> = vec![];
-        for b in [Some(&map.bundle), dem.as_ref(), world.as_ref().map(|v| &v.bundle), coast.as_ref().map(|v| &v.bundle)].into_iter().flatten() {
+        for b in [Some(&map.bundle), dem.as_ref(), world.as_ref().map(|v| &v.bundle), coast.as_ref().map(|v| &v.bundle)].into_iter().flatten().chain(&blocks) {
             let a = b.attribution().to_string();
             if !a.is_empty() && !attribution.contains(&a) {
                 attribution.push(a);
             }
         }
-        Ok(Data { map, patch, dem, dems: Lru::new(48), world, coast, attribution, problems })
+        Ok(Data { map, patch, dem, dems: Lru::new(48), world, coast, blocks, attribution, problems })
+    }
+    /// 建物を持つ段
+    pub fn block_order(&self) -> Option<u32> {
+        self.blocks.iter().filter_map(|b| b.orders.last().copied()).max()
+    }
+    /// 読めない束は飛ばして次を見る
+    pub fn blocks(&self, id: Id) -> Res<Option<Blocks>> {
+        let mut bad = None;
+        for b in self.blocks.iter().filter(|b| b.orders.contains(&id.order)) {
+            match b.tile(id).and_then(|t| t.map(|t| decode_blocks(&t)).transpose()) {
+                Ok(None) => {}
+                Ok(t) => return Ok(t),
+                Err(e) => bad = Some(e),
+            }
+        }
+        bad.map_or(Ok(None), Err)
     }
     /// 地図の層。道は一番細かいタイルだけから、面は持っているタイルが見つかるまで粗い段へさかのぼる
     pub fn layers(&self, id: Id) -> Res<Layers> {

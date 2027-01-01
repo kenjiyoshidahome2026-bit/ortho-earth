@@ -316,6 +316,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "earcut"
+version = "0.4.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eeedff622a1014acd2094dd0f58bedf1b9ca88ecac19f268bcfac61ee51eaecb"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "enum_dispatch"
 version = "0.3.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -964,6 +973,7 @@ name = "ortho-core"
 version = "0.0.1"
 dependencies = [
  "bytemuck",
+ "earcut",
  "flate2",
  "geo-types",
  "log",

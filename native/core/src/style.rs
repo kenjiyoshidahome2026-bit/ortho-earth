@@ -32,6 +32,8 @@ pub struct River {
 pub struct Style {
     pub land: Rgb,
     pub water: Rgb,
+    /// 建物の色（0〜1）
+    pub building: [f64; 3],
     pub river: Rgb,
     pub green: HashMap<String, Rgb>,
     pub green_order: u32,
@@ -57,6 +59,7 @@ fn read(v: &Value) -> Style {
     Style {
         land: rgb(&v["land"]),
         water: rgb(&v["water"]),
+        building: [0, 1, 2].map(|i| num(&v["building"][i])),
         river: rgb(&v["river"]),
         green: map(&v["green"]).iter().map(|(k, c)| (k.clone(), rgb(c))).collect(),
         green_order: num(&v["greens"]["order"]) as u32,

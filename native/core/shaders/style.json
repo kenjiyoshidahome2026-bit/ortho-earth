@@ -1,6 +1,11 @@
 {
 	"land": "#f2efe8",
 	"water": "#b2cad9",
+	"building": [
+		0.863,
+		0.839,
+		0.804
+	],
 	"river": "#9dbbd0",
 	"green": {
 		"park": "#d6e6c8",

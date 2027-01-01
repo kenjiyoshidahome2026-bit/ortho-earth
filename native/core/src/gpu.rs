@@ -1,4 +1,5 @@
 //! GPU に描く：地面 → 道 → 空（v3/src/gpu.ts から要る所だけ）。シェーダーは Web 版の物をそのまま使う。
+use crate::buildings::{Chunk, Corner, Lot, Rule, Town, UNIT};
 use crate::camera::{Eye, meters_per_pixel};
 use crate::ground::{Ground, TEX, Vertex, grid_indices};
 use crate::lines::Segment;
@@ -63,9 +64,20 @@ pub struct Gpu {
     blank: TextureView,
     ground: RenderPipeline,
     road: RenderPipeline,
+    town: RenderPipeline,
+    rule: Buffer,
+    rule_group: BindGroup,
+    lots: Buffer,
     sky: RenderPipeline,
     targets: Option<Targets>,
     clock: Option<Clock>,
+}
+/// GPU に載った建物 1 枚
+pub struct TownMesh {
+    corners: Buffer,
+    indices: Buffer,
+    pub chunks: Vec<Chunk>,
+    pub bytes: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Roads {
@@ -208,6 +220,7 @@ impl Gpu {
             let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: layouts, immediate_size: 0 });
             let face = match (solid, line) {
                 // 何かに隠れた画素にも印を付ける＝そこへ下敷きが出ない
+                (true, Some(_)) => StencilFaceState::IGNORE, // 建物
                 (true, _) => StencilFaceState { compare: CompareFunction::GreaterEqual, pass_op: StencilOperation::Replace, depth_fail_op: StencilOperation::Replace, fail_op: StencilOperation::Keep },
                 (_, Some(_)) => StencilFaceState { compare: CompareFunction::Equal, ..StencilFaceState::IGNORE },
                 _ => StencilFaceState::IGNORE,
@@ -219,7 +232,7 @@ impl Gpu {
                 vertex: VertexState { module: &module, entry_point: None, compilation_options: Default::default(), buffers },
                 primitive: PrimitiveState {
                     topology: line.unwrap_or(PrimitiveTopology::TriangleList),
-                    cull_mode: solid.then_some(Face::Back),
+                    cull_mode: (solid && line.is_none()).then_some(Face::Back),
                     ..Default::default()
                 },
                 depth_stencil: Some(DepthStencilState {
@@ -236,7 +249,7 @@ impl Gpu {
                     compilation_options: Default::default(),
                     targets: &[Some(ColorTargetState {
                         format,
-                        blend: line.map(|_| BlendState { color: over, alpha: BlendComponent { src_factor: BlendFactor::One, ..over } }),
+                        blend: line.filter(|_| !solid).map(|_| BlendState { color: over, alpha: BlendComponent { src_factor: BlendFactor::One, ..over } }),
                         write_mask: ColorWrites::ALL,
                     })],
                 }),
@@ -277,6 +290,18 @@ impl Gpu {
             let buffers = [buffer(size_of::<Segment>() as u64, Instance, &segment), buffer(0, Instance, &shift)];
             pipe(code, &[Some(&frame_layout), Some(&kind_layout)], &buffers, false, Some(PrimitiveTopology::TriangleStrip))
         };
+        let corner = vertex_attr_array![0 => Sint16x4, 1 => Float32];
+        let lot = vertex_attr_array![2 => Float32x4, 3 => Float32x4];
+        let rule_layout = layout(&[(ShaderStages::VERTEX, uniform(false, 16))]);
+        let town = pipe(
+            concat!(include_str!("../shaders/common.wgsl"), include_str!("buildings.wgsl")),
+            &[Some(&frame_layout), Some(&rule_layout)],
+            &[buffer(size_of::<Corner>() as u64, Each, &corner), buffer(32, Instance, &lot)],
+            true,
+            Some(PrimitiveTopology::TriangleList),
+        );
+        let rule = device.create_buffer(&BufferDescriptor { label: None, size: 16, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let rule_group = bind(&device, &rule_layout, &[rule.as_entire_binding()]);
         let sky = pipe(include_str!("../shaders/sky.wgsl"), &[Some(&frame_layout)], &[], false, None);
 
         let blank = device.create_texture_with_data(&queue, &flat(1, 1, TextureFormat::Rgba8Unorm), Default::default(), &[0; 4]).create_view(&Default::default());
@@ -311,7 +336,7 @@ impl Gpu {
         // 三角形の並びの順まで、帯（triangle-strip）と同じ＝1 つ目の頂点から取る値（flat）が変わらない
         let quads: Vec<u16> = (0..RUN).flat_map(|q| [0, 1, 2, 1, 3, 2].map(|i| (q * 4 + i) as u16)).collect();
         let quads = device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&quads), usage: BufferUsages::INDEX });
-        let offsets = offsets(&device, 256);
+        let (offsets, lots) = (offsets(&device, 256), offsets(&device, 64));
         let clock = device.features().contains(Features::TIMESTAMP_QUERY).then(|| {
             let buf = |usage| device.create_buffer(&BufferDescriptor { label: None, size: 16, usage, mapped_at_creation: false });
             Clock {
@@ -323,7 +348,7 @@ impl Gpu {
                 period: queue.get_timestamp_period(),
             }
         });
-        Gpu { device, queue, samples, roads: tune.roads, thin: tune.thin as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, sky, targets: None, clock }
+        Gpu { device, queue, samples, roads: tune.roads, thin: tune.thin as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, town, rule, rule_group, lots, sky, targets: None, clock }
     }
     /// 直近に測れた、GPU が 1 コマを描いた時間（ms）。測れない端末では 0
     pub fn gpu_ms(&self) -> f64 {
@@ -352,7 +377,24 @@ impl Gpu {
     pub fn road_zoom(&self, at: f64, aim: f64) -> f64 {
         at - self.thin * (aim - 1.3f64.log2() - at).max(0.0)
     }
-    pub fn draw(&mut self, to: &TextureView, size: (u32, u32), eye: &Eye, items: &[Item], clearance: f64, green: f64) {
+    pub fn upload_town(&self, t: Town) -> TownMesh {
+        let buffer = |contents: &[u8], usage| self.device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents, usage });
+        let corners = buffer(bytemuck::cast_slice(&t.corners), BufferUsages::VERTEX);
+        let indices = buffer(bytemuck::cast_slice(&t.indices), BufferUsages::INDEX);
+        TownMesh { bytes: corners.size() + indices.size(), corners, indices, chunks: t.chunks }
+    }
+    pub fn draw(&mut self, to: &TextureView, size: (u32, u32), eye: &Eye, items: &[Item], towns: &(Rule, Vec<(Lot, &TownMesh)>), clearance: f64, green: f64) {
+        let (rule, towns) = towns;
+        self.queue.write_buffer(&self.rule, 0, bytemuck::cast_slice(&[rule.per, rule.range, rule.plain, UNIT as f32]));
+        let off: Vec<[f32; 8]> = towns
+            .iter()
+            .map(|(l, _)| {
+                let c = l.id.center();
+                let (p, u) = (sub(c, eye.pos).map(|v| v as f32), unit(c).map(|v| v as f32));
+                [p[0], p[1], p[2], 1.0, u[0], u[1], u[2], l.grown]
+            })
+            .collect();
+        self.queue.write_buffer(&self.lots, 0, bytemuck::cast_slice(&off));
         self.queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(&uniforms(eye, clearance, green)));
         let off: Vec<[f32; 8]> = items
             .iter()
@@ -406,6 +448,19 @@ impl Gpu {
                 multiview_mask: None,
             });
             p.set_bind_group(0, &self.frame_group, &[]);
+            // 建物を先に、近い順に＝隠れた地面と道の画素を塗らずに済む
+            if !towns.is_empty() {
+                p.set_pipeline(&self.town);
+                p.set_bind_group(1, &self.rule_group, &[]);
+                p.set_vertex_buffer(1, self.lots.slice(..));
+                for (i, (l, m)) in (0..).zip(towns) {
+                    p.set_vertex_buffer(0, m.corners.slice(..));
+                    p.set_index_buffer(m.indices.slice(..), IndexFormat::Uint32);
+                    for &[first, n] in &l.runs {
+                        p.draw_indexed(first..first + n, 0, i..i + 1);
+                    }
+                }
+            }
             p.set_pipeline(&self.ground);
             p.set_index_buffer(self.grid.slice(..), IndexFormat::Uint16);
             p.set_vertex_buffer(1, self.offsets.slice(..));
@@ -513,7 +568,8 @@ fn uniforms(eye: &Eye, clearance: f64, green: f64) -> Vec<f32> {
     let top = frame_at(lon, lat).u;
     v.extend([top[0], top[1], top[2], h]); // eye
     v.extend([sun[0], sun[1], sun[2], 0.0]);
-    v.extend([1.0, 1.0, 1.0, 0.85 * (1.0 - smoothstep(2e5, 2e6, alt))]); // tone
+    let c = style().building;
+    v.extend([c[0], c[1], c[2], 0.85 * (1.0 - smoothstep(2e5, 2e6, alt))]); // tone
     v.extend([(meters_per_pixel(0.0) * eye.focal).log2(), eye.focal, green, 0.0]); // more
     v.extend([0.0; 4]); // grow
     v.extend([sun[0], sun[1], sun[2], 0.0]); // light
