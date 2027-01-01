@@ -28,7 +28,7 @@
 		"geopbf": "^2.0.0"
 	},
 	"devDependencies": {
-		"sass-embedded": "^1.108.2",
+		"sass-embedded": "^2.3.0",
 		"terser": "^5.51.4",
 		"vite": "^8.4.6",
 		"wrangler": "^4.177.0"
