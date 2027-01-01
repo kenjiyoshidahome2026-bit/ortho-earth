@@ -34,3 +34,13 @@ Why not plain `ogr2ogr -f GeoJSONSeq`: with GDAL 3.13.3 its memory grows with ev
 - `merge-lod2-incremental.mjs` was fixed the same day: a new building and the old one it lost to could both vanish when a third one beat the old one (Vienna's 174 m tower), and slim old towers lost to wide low new buildings. The log now counts both.
 - Fixed on the same day before publishing: a new building that had itself lost to an old solid still removed the footprints under it (the shaft of Prague's Old Town Hall tower vanished and its roof floated; 110 footprints in 50 cells of the five places). `--keep-taller=20` was used for Vienna.
 - Check a publish on the live pages with the real clock: a browser clock pinned to a fixed date repeats an old `?t=` value and reads an old catalog from the CDN.
+
+## Version number and credits (since 1.0, 2027-01-02)
+
+All buildings share one version number, written as `version` into four catalogs: the world bundle and the patch, each as whole faces and as split parts. A fix is 1.0.1, a new country or city is 1.1, and a change old readers cannot read is 2.0.
+
+```sh
+node scripts/buildings-version.mjs --version=1.0 --credits=scripts/lod2/credits.json in.json out.json
+```
+
+The script writes local files only. `credits.json` names the source and licence of each country and German state in the world bundle. "licence not confirmed" means the publisher's page could not be read on 2027-01-02.
