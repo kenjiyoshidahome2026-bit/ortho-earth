@@ -125,7 +125,7 @@ function dress() {
 			const g = window.globe,
 				key = JSON.stringify([
 					g.view,
-					g.time,
+					g.live ? Math.round(g.time / 6e4) : g.time,
 					g.body,
 					g.shown,
 					g.theme,
@@ -287,7 +287,8 @@ export async function shootPage(
 		live = new Set();
 	if (shot.hand) [state.x, state.y] = shot.hand;
 	let eye = full,
-		late = 0;
+		late = 0,
+		drew = 0;
 	const frames = Math.round(shot.secs * fps),
 		go = async (x, y) => {
 			state.x = x;
@@ -379,6 +380,7 @@ export async function shootPage(
 		await page.evaluate((ms) => window.__film.step(ms), 1000 / fps);
 		if (!stills || stills.some((s) => Math.round(s * fps) === n)) {
 			const r = await page.evaluate((p) => window.__film.map(p), patience);
+			if (r) drew++;
 			if (r === "late") late++;
 		}
 		if (t > state.keyEnd) state.key = "";
@@ -396,6 +398,7 @@ export async function shootPage(
 			writeFileSync(out.replace(/\.mp4$/, `-${t.toFixed(1)}.jpg`), image);
 		} else if (!coder.stdin.write(image)) await new Promise((r) => coder.stdin.once("drain", r));
 	}
+	console.log(`  ${shot.id}: ${frames} frames, the map drawn ${drew} times`);
 	if (late) console.warn(`  ${shot.id}: ${late} frames were taken before every tile had come`);
 	coder?.stdin.end();
 	await ended;
