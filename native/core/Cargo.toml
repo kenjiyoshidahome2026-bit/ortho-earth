@@ -2,6 +2,7 @@
 name = "ortho-core"
 version = "0.0.1"
 edition = "2024"
+rust-version = "1.98"
 license = "GPL-3.0-or-later"
 description = "Ortho Earth V3 on phones: the drawing core (Rust and wgpu)."
 

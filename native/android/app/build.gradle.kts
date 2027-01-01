@@ -11,6 +11,7 @@ val world = tasks.register<Sync>("world") {
 android {
 	namespace = "org.orthoearth.app"
 	compileSdk = 36
+	buildToolsVersion = "36.0.0"
 	defaultConfig {
 		applicationId = "org.orthoearth.trial"
 		minSdk = 29
