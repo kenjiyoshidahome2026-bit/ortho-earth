@@ -276,8 +276,8 @@ extern "system" fn Java_org_orthoearth_globe_Native_stats(mut env: JNIEnv, _: JC
         let alt = math::to_lon_lat(a.globe.camera.eye().pos).2;
         let (t, n) = (a.globe.town_stats(), a.globe.label_stats());
         let t = format!(
-            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={} draws={} segments={} towns={} wait={} tris={} town_mb={:.0} small={:.1} light={} names={} streets={} ink={} names_wait={} names_held={} names_ms={:.2}",
-            v.lon, v.lat, v.zoom, v.pitch, v.bearing, a.cpu, a.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed, a.globe.gpu.load.0, a.globe.gpu.load.1, t.drawn, t.missing, t.triangles, t.bytes as f64 / 1048576.0, t.small, a.globe.gpu.light as u8, n.drawn, n.streets, n.waiting, n.missing, n.held, n.ms
+            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={} draws={} segments={} towns={} wait={} tris={} town_mb={:.0} small={:.1} light={} names={} streets={} ink={} names_wait={} names_held={} names_ms={:.2} land_ms={:.2} pick_ms={:.2} label_ms={:.2} draw_ms={:.2}",
+            v.lon, v.lat, v.zoom, v.pitch, v.bearing, a.cpu, a.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed, a.globe.gpu.load.0, a.globe.gpu.load.1, t.drawn, t.missing, t.triangles, t.bytes as f64 / 1048576.0, t.small, a.globe.gpu.light as u8, n.drawn, n.streets, n.waiting, n.missing, n.held, n.ms, a.globe.spent[0], a.globe.spent[1], a.globe.spent[2], a.globe.spent[3]
         );
         Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
     })

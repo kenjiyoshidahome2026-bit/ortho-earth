@@ -61,6 +61,8 @@ pub struct Globe {
     /// 前のコマの目と、最後に動いた時刻
     last: Option<(math::V3, math::V3, std::time::Instant)>,
     pace: Pace,
+    /// 直近のコマの内訳（ms）：届いた物を受け取る・タイルと建物を選ぶ・地名・描く命令を作って送る
+    pub spent: [f64; 4],
 }
 /// 動いている間のコマの間隔。GPU の時間では決めない＝余裕のある時は GPU が自分で速さを落とし、いつも忙しく見える
 #[derive(Default)]
@@ -102,7 +104,7 @@ impl Globe {
         let towns = if o.small > 0.0 { Towns::new(data.clone(), o.most, arrived.clone()) } else { None };
         let labels = names.and_then(|(lang, ink)| Labels::new(data.clone(), lang, ink, o.dpr, arrived.clone()));
         let tiles = Tiles::new(data, o.dpr, o.workers, o.budget, o.far, o.bake, arrived);
-        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, held: false, ease: false, hot: false, staying: true, last: None, pace: Pace::default() })
+        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, held: false, ease: false, hot: false, staying: true, last: None, pace: Pace::default(), spent: [0.0; 4] })
     }
     /// この眺めにする
     pub fn look(&mut self, view: View) {
@@ -120,7 +122,10 @@ impl Globe {
     }
     /// 1 コマを描く。続けてもう 1 コマ要るなら true（届いた物が残っている時）
     pub fn frame(&mut self, to: &wgpu::TextureView, size: (u32, u32)) -> bool {
+        let mut clock = std::time::Instant::now();
+        let mut lap = || std::mem::replace(&mut clock, std::time::Instant::now()).elapsed().as_secs_f64() * 1e3;
         let more = self.tiles.land(&self.gpu) | self.towns.as_mut().is_some_and(|t| t.land(&self.gpu)) | self.labels.as_mut().is_some_and(|l| l.land(&mut self.gpu));
+        let landed = lap();
         (self.camera.w, self.camera.h) = (size.0 as f64 / self.dpr, size.1 as f64 / self.dpr);
         if !self.held {
             let t = &self.tiles;
@@ -150,9 +155,11 @@ impl Globe {
         let tiles = &mut self.tiles;
         let (lots, growing) = self.towns.as_mut().map_or_else(Default::default, |t| t.pick(&eye, zoom, &mut rule, |id| tiles.sphere(id)));
         let ids: Vec<math::Id> = picked.items.iter().map(|i| i.0).collect();
+        let chosen = lap();
         let (view, t, towns) = (self.camera.view, &self.tiles, &self.towns);
         let top = |lon, lat, d| towns.as_ref().map_or(0.0, |t| t.top_at(lon, lat, d, &rule));
         let (stamps, fading) = self.labels.as_mut().map_or_else(Default::default, |l| l.place(&mut self.gpu, &eye, view, &ids, |lon, lat| t.height_at(lon, lat), top));
+        let named = lap();
         let reach = (meters_per_pixel(0.0) * eye.focal).log2();
         let spheres: Vec<_> = picked.items.iter().map(|&(id, _)| self.tiles.sphere(id)).collect();
         let items: Vec<Item> = picked
@@ -169,6 +176,7 @@ impl Globe {
             .collect();
         let lots = lots.into_iter().map(|l| (self.towns.as_ref().unwrap().mesh(l.id), l)).map(|(m, l)| (l, m)).collect();
         self.gpu.draw(to, size, &eye, &items, &(rule, lots), &stamps, clearance, last_zoom(style::style().green_order - 1, self.dpr));
+        self.spent = [landed, chosen, named, lap()];
         more || growing || fading
     }
     /// 建物の様子

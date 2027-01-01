@@ -119,21 +119,24 @@ class MainActivity : Activity() {
 	private val cpu = ArrayList<Double>()
 	private val gpu = ArrayList<Double>()
 	private val light = ArrayList<Double>()
+	private val parts = listOf("land_ms", "pick_ms", "label_ms", "draw_ms").associateWith { ArrayList<Double>() }
 	private fun report(name: String) {
 		if (times.isEmpty()) return
 		val t = times.sorted()
 		val at = { l: List<Double>, q: Double -> if (l.isEmpty()) 0.0 else l[((l.size - 1) * q).toInt()] }
-		val line = "leg=%s frames=%d mean=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f cpu50=%.2f cpu95=%.2f gpu50=%.2f gpu95=%.2f light=%.0f%% %s".format(
-			name, t.size, t.average(), at(t, .5), at(t, .95), at(t, .99), t.last(), at(cpu.sorted(), .5), at(cpu.sorted(), .95), at(gpu.sorted(), .5), at(gpu.sorted(), .95), light.average() * 100, memory(),
+		val line = "leg=%s frames=%d mean=%.2f p50=%.2f p95=%.2f p99=%.2f max=%.2f cpu50=%.2f cpu95=%.2f gpu50=%.2f gpu95=%.2f light=%.0f%% %s %s".format(
+			name, t.size, t.average(), at(t, .5), at(t, .95), at(t, .99), t.last(), at(cpu.sorted(), .5), at(cpu.sorted(), .95), at(gpu.sorted(), .5), at(gpu.sorted(), .95), light.average() * 100, parts.map { (k, l) -> l.sort(); "$k=%.2f/%.2f".format(at(l, .5), at(l, .95)) }.joinToString(" "), memory(),
 		)
 		Log.i("ortho-bench", line)
 		globe.detail { Log.i("ortho-bench", "$name $it") }
 		runOnUiThread { words.append("$line\n") }
 		times.clear(); cpu.clear(); gpu.clear(); light.clear()
+		parts.values.forEach { it.clear() }
 	}
 	private fun note() = globe.stats { s ->
 		fun of(k: String) = s.substringAfter(" $k=", "0").substringBefore(' ').toDouble()
 		cpu.add(of("cpu")); gpu.add(of("gpu")); light.add(of("light"))
+		for ((k, l) in parts) l.add(of(k))
 	}
 	/** 決まった眺めで、全部届いてから同じ絵を描き続けて測る */
 	private fun still() {

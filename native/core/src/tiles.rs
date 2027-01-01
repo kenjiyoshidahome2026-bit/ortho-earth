@@ -198,8 +198,11 @@ impl Tiles {
         let mut q = self.shared.0.lock().unwrap();
         q.wanted = wants.iter().map(|w| w.0).filter(|id| !q.busy.contains(id)).collect();
         self.stats.loading = q.wanted.len() + q.busy.len();
+        let idle = q.wanted.is_empty();
         drop(q);
-        self.shared.1.notify_all();
+        if !idle {
+            self.shared.1.notify_all(); // 仕事が無いのに毎コマ起こさない
+        }
         self.stats.drawn = items.len();
         self.stats.missing = missing;
         self.evict();

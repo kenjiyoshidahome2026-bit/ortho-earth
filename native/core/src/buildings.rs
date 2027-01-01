@@ -430,8 +430,11 @@ impl Towns {
         wants.retain(|(id, ..)| !q.busy.contains(id));
         q.wanted = wants;
         self.stats.missing = q.wanted.len() + q.busy.len();
+        let idle = q.wanted.is_empty();
         drop(q);
-        self.shared.1.notify_all();
+        if !idle {
+            self.shared.1.notify_all();
+        }
         if self.stats.bytes > BUDGET {
             let mut old: Vec<(u64, Id)> = self.kept.iter().filter(|(_, k)| k.used < self.frame).map(|(id, k)| (k.used, *id)).collect();
             old.sort();

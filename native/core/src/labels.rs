@@ -99,6 +99,8 @@ pub struct Look {
     hidden: bool,
     /// 調べたコマ（0＝まだ）
     at: u64,
+    /// 今の答えと違う結果が続いた回数
+    odd: u32,
 }
 impl Look {
     pub fn seen(&self) -> bool {
@@ -106,6 +108,11 @@ impl Look {
     }
     pub fn pending(&self) -> bool {
         self.at == 0
+    }
+    /// 調べた結果を受け取る。答えは、違う結果が続いた時だけ変える＝棟の間を通る名前が点滅しない（隠すのは 3 回、また出すのは 6 回）
+    fn heard(self, hidden: bool, at: u64) -> Look {
+        let odd = if hidden == self.hidden { 0 } else { self.odd + 1 };
+        if self.at == 0 || odd >= if hidden { 3 } else { 6 } { Look { hidden, at, odd: 0 } } else { Look { at, odd, ..self } }
     }
 }
 /// 1 コマに調べる数（点）
@@ -519,7 +526,9 @@ impl Labels {
         self.stats.held = self.items.len();
         if veil <= 0.01 {
             self.near = near;
-            self.shared.1.notify_all();
+            if self.stats.missing > 0 {
+                self.shared.1.notify_all();
+            }
             (self.stats.drawn, self.stats.streets, self.stats.waiting, self.stats.ms) = (0, 0, 0, 0.0);
             return (vec![], false);
         }
@@ -555,7 +564,7 @@ impl Labels {
                 return old;
             }
             left.set(left.get() - p.len() as i32);
-            Look { hidden: p.iter().any(|&p| behind(eye, p, foot, &height, &top)), at: f }
+            old.heard(p.iter().any(|&p| behind(eye, p, foot, &height, &top)), f)
         };
         let mut taken = Taken::new(eye.w, eye.h);
         let mut count = 0;
@@ -647,7 +656,7 @@ impl Labels {
         // 止まった後も、隠れ方を調べ直すまで描く
         self.quiet = if self.eye == eye.pos { self.quiet + 1 } else { 0 };
         self.eye = eye.pos;
-        fading |= tilted && self.quiet <= AGAIN;
+        fading |= tilted && self.quiet <= AGAIN * 6;
         self.stats.streets = streets;
         self.stats.drawn = drawn;
         self.stats.waiting = asks.len();
@@ -656,8 +665,11 @@ impl Labels {
         let mut q = self.shared.0.lock().unwrap();
         asks.retain(|a| !q.inking.contains(&(a.key, a.step)));
         q.inks = asks;
+        let idle = q.inks.is_empty() && q.tiles.is_empty();
         drop(q);
-        self.shared.1.notify_all();
+        if !idle {
+            self.shared.1.notify_all();
+        }
         (out, fading)
     }
     /// 全部そろったか（絵を撮る時）
@@ -694,4 +706,21 @@ fn behind(eye: &Eye, p: V3, foot: f64, height: &impl Fn(f64, f64) -> f64, top: &
         k *= 1.3;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_name_between_buildings_does_not_blink() {
+        let first = Look::default().heard(false, 1);
+        assert!(Look::default().pending() && first.seen());
+        // 隠れる・見えるが入れ替わっても、出たまま
+        let l = (2..20).fold(first, |l, i| l.heard(i % 2 == 0, i));
+        assert!(l.seen());
+        let l = (20..23).fold(l, |l, i| l.heard(true, i));
+        assert!(!l.seen());
+        assert!(!(23..28).fold(l, |l, i| l.heard(false, i)).seen());
+        assert!((23..29).fold(l, |l, i| l.heard(false, i)).seen());
+    }
 }
