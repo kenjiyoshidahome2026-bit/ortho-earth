@@ -7,6 +7,7 @@ import type { TileProj } from "./tilegrid.ts";
 import { polygons } from "./decode.ts";   // フラットgeom({coords,ends})→[flat, holes]（build と共用）
 import type { TileXYZ } from "./tile.ts";
 import type { DecodedTile, DecodedGeom, DecodedFeature, TileData } from "./tileformat.ts";
+import { assumedHeight } from "./bldheight.ts";
 import { HAB_BIAS, type BuildingsGeom } from "./scene.ts";
 import { ROAD_MESH_LAYER } from "./hpx-road-cover.ts";
 import { TILE_CTL_K, quantTileLocal } from "./tilelocal.ts";
@@ -48,6 +49,8 @@ const wallSh = (u: number, v: number, a: number, b: number): number => WALL_EDGE
 export interface BuildingsSchema { layer: string; levelKey?: string | null; codeKey?: string | null; heightByCode?: Record<string, number> | null; defaultHeight?: number | null;
 	/** 1 棟ごとの高さ（m）の属性の名前（OSM の EqualTiles＝"height"）。在って正の数ならそれ・無ければ heightByCode → defaultHeight */
 	heightKey?: string | null;
+	/** 高さの記録も種別も無い棟のうち、足形が smallArea（m²）未満の物の高さ（m）。省けば広さに依らず defaultHeight（2027-01-02：物置まで 10 m の塔に見えた） */
+	smallArea?: number | null; smallHeight?: number | null;
 	/** 浮いている部分の下端（m）の属性の名前（OSM の min_height）。在れば壁はそこから上だけ・底にも面を張る */
 	minHeightKey?: string | null;
 	/** 焼いてある足元の地面の高さ（m）の属性の名前（2026-12-10・Kenji「建物 1 棟に地面の標高を N9 から焼き込む」）。在れば描く時に標高を引かない（BuildingsGeom.base） */
@@ -173,6 +176,16 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 			}
 		}
 	};
+	// 足形の広さ（m²・穴は引く）：高さの記録が無い棟だけ
+	const footArea = (g: DecodedGeom): number => {
+		const a00 = local ? J00 : 111320 * Math.cos(oy * Math.PI / 180), a01 = local ? J01 : 0, a10 = local ? J10 : 0, a11 = local ? J11 : 111320; let s = 0, st = 0;
+		for (const e of g.ends?.length ? g.ends : [g.coords.length]) {
+			let px = 0, py = 0, x0 = 0, y0 = 0;
+			for (let i = st; i < e; i += 2) { llAt(g.coords[i], g.coords[i + 1]); if (i === st) { x0 = tmp[0]; y0 = tmp[1]; } const qx = tmp[0] - x0, qy = tmp[1] - y0; s += px * qy - qx * py; px = qx; py = qy; }
+			st = e;
+		}
+		return Math.abs(s / 2 * (a00 * a11 - a01 * a10));
+	};
 	const treeFs: DecodedFeature[] = [];
 	for (const L of srcs) { src = L; if (L !== srcs[0]) pjF = proj ? proj.toLonLat(L.extent, 0, 0) : null;
 	for (const f of src.features) {
@@ -182,7 +195,7 @@ export function buildBuildings({ layers, z, x, y, proj = null, ctl = null }: Bui
 			meshFeature(f.geom as DecodedGeom & { mesh: NonNullable<DecodedGeom["mesh"]> }); continue; }   // 3 次元のメッシュ（PLATEAU LOD2）＝三角形をそのまま
 		if (B.levelKey && f.props[B.levelKey] !== 0) continue;        // 地上レベルのみ（階層の属性は申告側が指名）
 		const hk = B.heightKey ? +(f.props[B.heightKey] as number) : NaN, bk = B.minHeightKey ? +(f.props[B.minHeightKey] as number) : NaN;
-		const hM = hk > 0 ? hk : (B.heightByCode && B.heightByCode[f.props[B.codeKey as string] as string]) || B.defaultHeight || 10;
+		const hM = hk > 0 ? hk : (B.heightByCode && B.heightByCode[f.props[B.codeKey as string] as string]) || assumedHeight(B, () => footArea(f.geom!));
 		const h = hM * EXAG / EARTH_M(), h0 = bk > 0 && bk < hM ? bk * EXAG / EARTH_M() : 0;   // h0＝下端（0＝地面から）
 		const gk = B.groundKey ? f.props[B.groundKey] : undefined; gnd = typeof gk === "number" && Number.isFinite(gk) ? gk + HAB_BIAS : 0;
 		for (const [flat, holes] of polygons(f.geom!)) {

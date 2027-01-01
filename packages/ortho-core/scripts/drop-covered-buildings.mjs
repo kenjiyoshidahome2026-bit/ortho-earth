@@ -63,6 +63,8 @@ export function repPoint(r) {
 export function footIndex(tris /* Float64Array [ax,ay,bx,by,cx,cy,…] */, lo, hi, n = 128) {
 	const cell = (hi - lo) / n, grid = new Map();
 	for (let t = 0; t < tris.length; t += 6) {
+		// 真上から見て面の無い三角形（壁・点につぶれた物）は入れない：点につぶれた三角形は下の判定がいつも真になり、同じ格子（約 38 m）の足形を、上に何も無いのに消した（2027-01-02・プラハで 282 棟）
+		if ((tris[t + 2] - tris[t]) * (tris[t + 5] - tris[t + 1]) === (tris[t + 4] - tris[t]) * (tris[t + 3] - tris[t + 1])) continue;
 		const x0 = Math.min(tris[t], tris[t + 2], tris[t + 4]), x1 = Math.max(tris[t], tris[t + 2], tris[t + 4]), y0 = Math.min(tris[t + 1], tris[t + 3], tris[t + 5]), y1 = Math.max(tris[t + 1], tris[t + 3], tris[t + 5]);
 		for (let gx = Math.max(0, Math.floor((x0 - lo) / cell)); gx <= Math.min(n - 1, Math.floor((x1 - lo) / cell)); gx++) for (let gy = Math.max(0, Math.floor((y0 - lo) / cell)); gy <= Math.min(n - 1, Math.floor((y1 - lo) / cell)); gy++) { const k = gx * n + gy; let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(t); }
 	}
