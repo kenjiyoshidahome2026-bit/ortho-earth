@@ -1,0 +1,31 @@
+{
+	"title": "How to use Ortho Earth V3",
+	"typed": { "place": "Mount Fuji" },
+	"lines": {
+		"hello": { "text": "How to use Ortho Earth V3", "say": "Here is how to use Ortho Earth, version three." },
+		"drag": { "text": "Drag to move. Roll the wheel to zoom", "say": "Drag the map to move it, and roll the wheel to zoom in and out." },
+		"tilt": { "text": "Drag with the right button to tilt into 3D", "say": "Drag with the right button, and the map tilts into three dimensions. Move sideways to turn it." },
+		"north": { "text": "Press N for a flat map, north up", "say": "Press N to go back to a flat map, with north up." },
+		"slash": { "text": "Press slash ( / ) to search", "say": "To find a place, press the slash key." },
+		"pick": { "text": "Type a place or an address, and fly there", "say": "Type a place or an address, pick it from the list, and you fly there." },
+		"open": { "text": "Esc, or the button at the top right, opens the settings", "say": "Everything else is in the settings. Press Escape, or the button at the top right." },
+		"all": { "text": "Worlds, time, looks and tools, all on one panel", "say": "Worlds to visit, date and time, the look of the map, and the tools are all on this one panel." },
+		"shut": { "text": "Press Esc again to close it", "say": "Press Escape again to close it." },
+		"time": { "text": "Slide the time, and the shadows grow longer", "say": "Try sliding the time. The sun moves, and the shadows of the buildings grow longer and longer." },
+		"dusk": { "text": "After sunset, the city turns to night", "say": "After sunset, the city turns to night." },
+		"windows": { "text": "“Lit windows at night” lights up the buildings", "say": "Switch on lit windows at night, and the buildings light up." },
+		"now": { "text": "“Now” brings back the current time", "say": "The Now button brings you back to the current time." },
+		"themes": { "text": "Four color themes: Standard, Blank map, Dark, Sepia", "say": "There are four color themes: standard, blank map, dark, and sepia." },
+		"switches": { "text": "Show or hide places, roads, contours and more", "say": "Places, roads, contours and more each have a switch, so you can show only what you need." },
+		"clouds": { "text": "“Live clouds” adds the clouds seen by satellites", "say": "Live clouds puts the clouds seen by weather satellites on the map." },
+		"flat": { "text": "“Equal Earth” opens a flat world map with true areas", "say": "Equal Earth opens the globe into a flat world map that keeps every area true." },
+		"tools": { "text": "The tools are in the lower part", "say": "The lower part of the settings holds the tools." },
+		"line": { "text": "“Elevation profile”: draw a line to see the heights", "say": "Choose elevation profile, draw a line across a mountain, and you get a graph of the heights." },
+		"paint": { "text": "“Color countries by data” compares the world", "say": "Color countries by data compares the countries of the world by population and other numbers." },
+		"others": { "text": "Also: measure, shadows, save an image, share by QR", "say": "You can also measure distances, study shadows, save an image, or share the view by QR code." },
+		"drop": { "text": "Use “Open a file”, or drop your GIS files on the map", "say": "To see your own GIS files, choose open a file, or simply drop them on the map." },
+		"moon": { "text": "The top row takes you to the Moon and the planets", "say": "The top row chooses the world to visit. The Moon and Mars are one click away." },
+		"help": { "text": "Lost? Open “Controls” at the bottom of the settings", "say": "If you get lost, open Controls at the bottom of the settings." },
+		"bye": { "text": "www.ortho-earth.com/v3", "say": "Enjoy the Earth." }
+	}
+}
