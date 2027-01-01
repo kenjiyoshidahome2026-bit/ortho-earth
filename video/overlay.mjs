@@ -30,7 +30,8 @@ export async function paint(list, { lang, width, height, dir, chrome }) {
 			...(process.platform === "darwin" && { channel: "chrome" }),
 		}),
 		page = await browser.newPage({ viewport: { width, height } }),
-		u = height / 100;
+		tall = height > width, // 縦長：下と右は、ショート動画の画面の釦や題に隠れるので、字を上げる
+		u = tall ? width / 78 : height / 100;
 	const fonts = [
 		FACES[lang] && face(FACES[lang], "Words", 500),
 		FACES[lang] && face(FACES[lang], "Words", 700),
@@ -64,6 +65,7 @@ body>*{position:absolute}
 .title{left:0;right:0;top:${60 * u}px;text-align:center;font-size:${4.6 * u}px;line-height:1.5;font-weight:500}
 .credits{left:12%;right:12%;bottom:${1.4 * u}px;text-align:center;font-size:${1.25 * u}px;line-height:1.5;color:#c6cedd}
 .mark{right:${1.6 * u}px;bottom:${1.2 * u}px;padding:${0.2 * u}px ${0.9 * u}px;border-radius:${0.5 * u}px;background:rgba(6,10,20,.4);font-size:${1.6 * u}px;line-height:1.5;color:#e6ebf5}
+${tall ? `.sub{bottom:24%}.sub.top{top:12%}.lockup{left:8%;width:84%;top:38%}.lockup span{font-size:${3.6 * u}px}.url{top:${0.38 * height + 21 * u}px}.head{top:12%}.credits{left:6%;right:6%;bottom:8%;font-size:${1.7 * u}px}.mark{right:auto;left:${1.6 * u}px;top:${1.6 * u}px;bottom:auto;font-size:${1.9 * u}px}` : ""}
 </style><body></body></html>`);
 	const made = {};
 	for (const o of list) {

@@ -16,6 +16,7 @@ const { values: o, positionals } = parseArgs({
 const [film, langs = "ja"] = positionals,
 	script = (await import(`./${film}/shots.mjs`)).default,
 	out = `${here}out/${film}`,
+	/** 言葉と声を借りる作品（縦長版は、横長版と同じ言葉） */ told = script.words ?? film,
 	[W, H] = script.size,
 	fps = o.draft ? 30 : script.fps;
 const run = (cmd, args) => {
@@ -47,9 +48,9 @@ const x264 = (crf) => [
 ];
 
 for (const lang of langs.split(",")) {
-	const words = JSON.parse(readFileSync(`${here}${film}/words/${lang}.json`, "utf8")),
+	const words = JSON.parse(readFileSync(`${here}${told}/words/${lang}.json`, "utf8")),
 		p = plan(script, words);
-	if (p.missing.length) throw new Error(`${film}/words/${lang}.json has no ${p.missing.join(", ")}`);
+	if (p.missing.length) throw new Error(`${told}/words/${lang}.json has no ${p.missing.join(", ")}`);
 	mkdirSync(`${out}/text/${lang}`, { recursive: true });
 	const name = `${out}/${film}-${lang}`;
 
@@ -99,7 +100,7 @@ for (const lang of langs.split(",")) {
 	const voices = p.lines
 		.filter((l) => l.say)
 		.map((l) => {
-			const file = `${out}/voice/${lang}/${l.id}.wav`,
+			const file = `${here}out/${told}/voice/${lang}/${l.id}.wav`,
 				secs = secsOf(file),
 				k = tempo(secs, l.until - l.at + 0.3);
 			if (!k)
@@ -139,7 +140,7 @@ for (const lang of langs.split(",")) {
 	]);
 
 	// 字
-	const credit = p.credits.length ? readFileSync(`${here}${film}/credits.txt`, "utf8").trim() : "";
+	const credit = p.credits.length ? readFileSync(`${here}${told}/credits.txt`, "utf8").trim() : "";
 	const texts = [
 		...p.lines.map((l) => ({ ...l, name: `sub-${l.id}`, kind: "sub" })),
 		...p.heads.map((l) => ({ ...l, name: `head-${l.id}`, kind: "head" })),
