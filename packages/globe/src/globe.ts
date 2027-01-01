@@ -4478,7 +4478,7 @@ let vtdCtl: ReturnType<typeof createVTDraw> | null = null;
 				onError: (e, t) => console.warn("[hpxvt] failed", t.order, t.npix, (e as Error)?.message ?? e),
 			});
 			// 画面から地名や建物を選ぶ（map.queryRenderedFeatures の点・2026-12-08）＝今描いているタイルを取り直して当てる（core healpix-query.ts）。建物は出している倍率の時だけ
-			const hpxBldLayer = HPX_ONLY ? ((hpxStyle as { schema?: { buildings?: { layer?: string } } }).schema?.buildings?.layer ?? "buildings") : null, hpxBldKeys = (hpxStyle as { schema?: { buildings?: { heightKey?: string; minHeightKey?: string; defaultHeight?: number; groundKey?: string } } }).schema?.buildings, hpxQCache = new Map();
+			const hpxBldLayer = HPX_ONLY ? ((hpxStyle as { schema?: { buildings?: { layer?: string } } }).schema?.buildings?.layer ?? "buildings") : null, hpxBldKeys = (hpxStyle as { schema?: { buildings?: { heightKey?: string; minHeightKey?: string; defaultHeight?: number; smallArea?: number; smallHeight?: number; groundKey?: string } } }).schema?.buildings, hpxQCache = new Map();
 			// 建物は立体なので視線で当てる（at＝押した画面の点）：地面の点の真上だけを見ると、傾けた地図ではビルの奥の建物を引く（2026-12-28）
 			const HPX_TALL_M = 1000;   // 当てる高さの上限（一番高いビルより上）
 			const hpxRay = (ll: LonLat, at: readonly [number, number] | null | undefined) => {

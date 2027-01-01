@@ -32,4 +32,12 @@ ok(eq(zs(withKey), [0, 10, 30, 50]), `heightKey＝50 m・既定 10 m・30 m（�
 ok(withKey.pos.length / 3 === noKey.pos.length / 3 + 6, "下端のある棟だけ底の面（三角形 2 枚）が増える");
 // 下端のある棟（3 棟目）の頂点に高さ 0 が無い
 { const n3 = noKey.pos.length / 3 / 3, tail = withKey.pos.subarray(n3 * 2 * 3); let min = Infinity; for (let i = 2; i < tail.length; i += 3) min = Math.min(min, tail[i] * R); ok(Math.abs(min - 10) < 0.05, `下端のある棟は地面まで壁を下ろさない（最も低い頂点 ${min.toFixed(1)} m）`); }
+// 高さの記録が無い小さな棟（2027-01-02）：5.8 m 角（約 34 m²）は 3 m・11.6 m 角は 10 m のまま・高さの記録があれば広さに依らない
+{ const { SMALL_BUILDING, assumedHeight } = await import("../src/bldheight.ts");
+	const q = (x0, n) => [[x0, 500], [x0 + n, 500], [x0 + n, 500 + n], [x0, 500 + n]], small = v => decodeMVT(encodeHpxVt([{ name: "buildings", features: v.map(([n, props], i) => ({ type: "polygon", parts: [q(500 + i * 400, n)], props })) }]));
+	const S = { buildings: { layer: "buildings", defaultHeight: 10, ...SMALL_BUILDING, heightKey: "height" } }, run = (v, sch = S) => zs(buildHpxTilePayload(hpxToTileFrame(small(v)), { order: ORDER, npix }, { layers: [], schema: sch }, { bldMinZ: 14 }).buildings);
+	ok(eq(run([[15, {}]]), [0, 3]) && eq(run([[30, {}]]), [0, 10]), "高さの記録が無い棟：50 m² 未満は 3 m・広い棟は 10 m");
+	ok(eq(run([[15, { height: 8 }]]), [0, 8]), "小さくても高さの記録があればその高さ");
+	ok(eq(run([[15, {}]], { buildings: { layer: "buildings", defaultHeight: 10 } }), [0, 10]), "申告の無いソースは今まで通り");
+	ok(assumedHeight(SMALL_BUILDING, () => 50) === 10 && assumedHeight(SMALL_BUILDING, () => 49.9) === 3, "境は 50 m²"); }
 process.exit(fails ? 1 : 0);

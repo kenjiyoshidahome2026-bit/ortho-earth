@@ -8,6 +8,7 @@
 // 返す形は query.ts と同じ（Feature＋layer＋sourceLayer＋source＋tile）。層は上に描かれた物から・同じ層の中は近い順。同じ層・同じ id の地物は 1 つにまとめる（道がタイルで切れていても 1 回）。
 import { evalExpr, truthy, originOfLayer } from "./expr.ts";
 import { polygons } from "./decode.ts";
+import { assumedHeight } from "./bldheight.ts";
 import { cellOf, lonLatToXYF, hpxParent, hpxId, type HpxTile } from "./healpix.ts";
 import { hpxDiscCover, hpxEcef, HPX_SCALE_MIN_M } from "./healpix-near.ts";
 import { hpxTilePointLonLat } from "./healpixvt.ts";
@@ -34,7 +35,7 @@ export interface HpxQueryOptions {
 	/** 許し（px・既定 0＝MapLibre と同じ） */
 	tolPx?: number;
 	/** 建物（style の層ではなく押し出しで描く束）：source-layer の名前と、返す層の id。meshLayers＝立体の層の名前（足形の層と同じ id で返す）。省けば当てない */
-	buildings?: { layer: string; id?: string; meshLayers?: readonly string[]; heightKey?: string; minHeightKey?: string; defaultHeight?: number; groundKey?: string } | null;
+	buildings?: { layer: string; id?: string; meshLayers?: readonly string[]; heightKey?: string; minHeightKey?: string; defaultHeight?: number; smallArea?: number; smallHeight?: number; groundKey?: string } | null;
 	/** 押した所の視線。省けば建物も真上から見た形の中かで当てる */
 	ray?: HpxQueryRay | null;
 	/** 建物が隣のタイルへはみ出す長さの上限（m・既定 600） */
@@ -145,7 +146,7 @@ export async function queryHpxTiles(o: HpxQueryOptions): Promise<QueryFeature[]>
 				if (solid && (mesh || area)) {
 					const B = buildings!, gv = B.groundKey ? props[B.groundKey] : undefined;
 					let base = 0; if (solid.base) { hpxTilePointLonLat(order, npix, cs[0], cs[1], ext, g); base = solid.base(g[0], g[1], typeof gv === "number" && Number.isFinite(gv) ? gv : null); }
-					const hk = B.heightKey ? +(props[B.heightKey] as number) : NaN, bk = B.minHeightKey ? +(props[B.minHeightKey] as number) : NaN, hM = hk > 0 ? hk : B.defaultHeight ?? 10;
+					const hk = B.heightKey ? +(props[B.heightKey] as number) : NaN, bk = B.minHeightKey ? +(props[B.minHeightKey] as number) : NaN, hM = hk > 0 ? hk : mesh ? 0 : assumedHeight(B, () => areaM(xs, f.geom!.ends));
 					const rise = ql.sl === "bridges3d" ? null : solid.rise, up = (z: number): number => rise ? rise(z) : z;
 					const t = mesh ? rayMesh(xs, mesh, solid.d, base, up) : rayPrism(xs, f.geom.ends, solid.d, base + (bk > 0 && bk < hM ? up(bk) : 0), base + up(hM));
 					if (!(t >= RAY_BELOW && t <= solid.top)) continue;
@@ -164,6 +165,12 @@ export async function queryHpxTiles(o: HpxQueryOptions): Promise<QueryFeature[]>
 	return out;
 }
 
+// 面の広さ（m²・穴は引く＝巻きが逆）
+function areaM(c: Float64Array, ends: readonly number[]): number {
+	let a = 0, s = 0;
+	for (const e of ends) { for (let i = s, j = e - 2; i < e; j = i, i += 2) a += c[j] * c[i + 1] - c[i] * c[j + 1]; s = e; }
+	return Math.abs(a / 2);
+}
 // 原点（押した点）が面の中か（偶奇則・穴つき）
 function insideM(c: Float64Array, ends: readonly number[]): boolean {
 	let inside = false, s = 0;
