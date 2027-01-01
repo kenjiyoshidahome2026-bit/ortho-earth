@@ -30,8 +30,8 @@
 	"devDependencies": {
 		"sass-embedded": "^1.108.2",
 		"terser": "^5.51.4",
-		"vite": "^8.3.8",
-		"wrangler": "^4.173.1"
+		"vite": "^8.4.6",
+		"wrangler": "^4.177.0"
 	},
 	"scripts": {
 		"build": "vite build --config vite.demo.config.js && vite build",
