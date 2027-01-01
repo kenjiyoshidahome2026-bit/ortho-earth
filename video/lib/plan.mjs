@@ -15,7 +15,7 @@ export function plan(script, words) {
 		for (const l of s.lines ?? []) {
 			const w = words.lines?.[l.id];
 			if (!w) missing.push(`lines.${l.id}`);
-			else lines.push({ id: l.id, at: at + l.at, until: at + l.until, text: w.text, say: w.say ?? w.text });
+			else lines.push({ id: l.id, at: at + l.at, until: at + l.until, text: w.text, say: w.say ?? w.text, side: l.side });
 		}
 		for (const h of s.heads ?? []) {
 			const w = words.heads?.[h.id];

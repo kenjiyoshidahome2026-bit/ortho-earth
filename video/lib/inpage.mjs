@@ -34,7 +34,16 @@ async function codec(width, height, fps, bitrate) {
 	if (typeof VideoEncoder === "undefined") return null;
 	for (const hw of ["prefer-hardware", "no-preference"])
 		for (const c of ["avc1.64002a", "avc1.640033", "avc1.640034"]) {
-			const cfg = { codec: c, width, height, framerate: fps, bitrate, hardwareAcceleration: hw, avc: { format: "avc" }, latencyMode: "quality" };
+			const cfg = {
+				codec: c,
+				width,
+				height,
+				framerate: fps,
+				bitrate,
+				hardwareAcceleration: hw,
+				avc: { format: "avc" },
+				latencyMode: "quality",
+			};
 			try {
 				if ((await VideoEncoder.isConfigSupported(cfg)).supported) return cfg;
 			} catch {
@@ -50,7 +59,9 @@ export async function shoot(shot, { width, height, fps, stills }) {
 	if (shot.setup) await new Function("globe", "sleep", `return (${shot.setup})(globe, sleep)`)(globe, sleep);
 	const snap = Object.getPrototypeOf(globe).snapshot.bind(globe),
 		each = shot.each ? new Function(`return (${shot.each})`)() : null,
-		lines = shot.grid ? await grid(globe, shot.grid.order, (t) => shot.grid.alpha * Math.min(1, Math.max(0, (t - shot.grid.from) / 1.5))) : null;
+		lines = shot.grid
+			? await grid(globe, shot.grid.order, (t) => shot.grid.alpha * Math.min(1, Math.max(0, (t - shot.grid.from) / 1.5)))
+			: null;
 	let now = 0;
 	const off = lines && globe.stamp((g) => lines(g, now));
 	const body = shot.body ?? "earth",

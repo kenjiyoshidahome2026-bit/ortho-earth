@@ -9,7 +9,10 @@ import { paint } from "./overlay.mjs";
 import { plan, srt, tempo, vtt } from "./lib/plan.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-const { values: o, positionals } = parseArgs({ allowPositionals: true, options: { chrome: { type: "string" }, draft: { type: "boolean", default: false }, python: { type: "string", default: "python3" } } });
+const { values: o, positionals } = parseArgs({
+	allowPositionals: true,
+	options: { chrome: { type: "string" }, draft: { type: "boolean", default: false }, python: { type: "string", default: "python3" } },
+});
 const [film, langs = "ja"] = positionals,
 	script = (await import(`./${film}/shots.mjs`)).default,
 	out = `${here}out/${film}`,
@@ -21,7 +24,22 @@ const run = (cmd, args) => {
 	return r.stdout.trim();
 };
 const secsOf = (f) => +run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f]);
-const x264 = (crf) => ["-c:v", "libx264", "-preset", o.draft ? "ultrafast" : "medium", "-crf", String(o.draft ? 26 : crf), "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"];
+const x264 = (crf) => [
+	"-c:v",
+	"libx264",
+	"-preset",
+	o.draft ? "ultrafast" : "medium",
+	"-crf",
+	String(o.draft ? 26 : crf),
+	"-pix_fmt",
+	"yuv420p",
+	"-color_primaries",
+	"bt709",
+	"-color_trc",
+	"bt709",
+	"-colorspace",
+	"bt709",
+];
 
 for (const lang of langs.split(",")) {
 	const words = JSON.parse(readFileSync(`${here}${film}/words/${lang}.json`, "utf8")),
@@ -34,33 +52,86 @@ for (const lang of langs.split(",")) {
 	const byLang = script.shots.some((s) => s.mode === "page"),
 		clean = `${out}/${film}-clean${byLang ? `-${lang}` : ""}${o.draft ? "-draft" : ""}.mp4`,
 		clips = p.shots.map((s) => {
+			if (s.mode === "card") return { card: true, secs: s.secs };
 			const c = s.clip ?? { film, shot: s.id };
 			return { ...c, secs: s.secs, file: `${here}out/${c.film}/clean/${s.mode === "page" ? `${lang}/` : ""}${c.shot}.mp4` };
 		}),
-		lost = clips.filter((c) => !existsSync(c.file));
+		lost = clips.filter((c) => !c.card && !existsSync(c.file));
 	if (lost.length) throw new Error(`not shot yet: ${lost.map((c) => c.file).join(", ")}`);
-	const fades = p.shots.map((s, i) => `${i === 0 ? ",fade=t=in:d=0.8" : s.soften ? ",fade=t=in:d=0.35" : ""}${i === p.shots.length - 1 ? `,fade=t=out:st=${s.secs - 1}:d=1` : p.shots[i + 1].soften ? `,fade=t=out:st=${s.secs - 0.35}:d=0.35` : ""}`);
-	const join = clips.map((c, i) => `[${i}:v]trim=start=${c.from ?? 0},setpts=(PTS-STARTPTS)/${c.speed ?? 1},fps=${fps},tpad=stop_mode=clone:stop_duration=2,trim=duration=${c.secs},setpts=PTS-STARTPTS,scale=${W}:${H},setsar=1,format=yuv420p${fades[i]}[v${i}]`);
-	run("ffmpeg", ["-v", "error", "-y", ...clips.flatMap((c) => ["-i", c.file]), "-filter_complex", `${join.join(";")};${clips.map((_, i) => `[v${i}]`).join("")}concat=n=${clips.length}:v=1:a=0[v]`, "-map", "[v]", ...x264(15), clean]);
+	const fades = p.shots.map(
+		(s, i) =>
+			`${i === 0 ? ",fade=t=in:d=0.8" : s.soften ? ",fade=t=in:d=0.35" : ""}${i === p.shots.length - 1 ? `,fade=t=out:st=${s.secs - 1}:d=1` : p.shots[i + 1].soften ? `,fade=t=out:st=${s.secs - 0.35}:d=0.35` : ""}`,
+	);
+	const join = clips.map(
+		(c, i) =>
+			`[${i}:v]trim=start=${c.from ?? 0},setpts=(PTS-STARTPTS)/${c.speed ?? 1},fps=${fps},tpad=stop_mode=clone:stop_duration=2,trim=duration=${c.secs},setpts=PTS-STARTPTS,scale=${W}:${H},setsar=1,format=yuv420p${fades[i]}[v${i}]`,
+	);
+	run("ffmpeg", [
+		"-v",
+		"error",
+		"-y",
+		...clips.flatMap((c) =>
+			c.card
+				? [
+						"-f",
+						"lavfi",
+						"-t",
+						String(c.secs),
+						"-i",
+						`gradients=s=${W}x${H}:r=${fps}:c0=0x0b1326:c1=0x02040a:x0=${W / 2}:y0=${H / 2}:x1=${W}:y1=${H}:type=radial:speed=0.00001:d=${c.secs}`,
+					]
+				: ["-i", c.file],
+		),
+		"-filter_complex",
+		`${join.join(";")};${clips.map((_, i) => `[v${i}]`).join("")}concat=n=${clips.length}:v=1:a=0[v]`,
+		"-map",
+		"[v]",
+		...x264(15),
+		clean,
+	]);
 
 	// 音：読み上げを置き、その間だけ音楽を下げる
-	const voices = p.lines.filter((l) => l.say).map((l) => {
-		const file = `${out}/voice/${lang}/${l.id}.wav`,
-			secs = secsOf(file),
-			k = tempo(secs, l.until - l.at + 0.3);
-		if (!k) throw new Error(`${lang} ${l.id}: the voice is ${secs.toFixed(1)} s, but there is room for ${(l.until - l.at).toFixed(1)} s. Shorten the words.`);
-		if (k > 1) console.log(`  ${l.id}: ${k.toFixed(2)}x`);
-		return { file, at: l.at, k };
-	});
+	const voices = p.lines
+		.filter((l) => l.say)
+		.map((l) => {
+			const file = `${out}/voice/${lang}/${l.id}.wav`,
+				secs = secsOf(file),
+				k = tempo(secs, l.until - l.at + 0.3);
+			if (!k)
+				throw new Error(
+					`${lang} ${l.id}: the voice is ${secs.toFixed(1)} s, but there is room for ${(l.until - l.at).toFixed(1)} s. Shorten the words.`,
+				);
+			if (k > 1) console.log(`  ${l.id}: ${k.toFixed(2)}x`);
+			return { file, at: l.at, k };
+		});
 	const music = `${out}/music.wav`;
 	run(o.python, [`${here}music.py`, String(p.secs), music]);
 	const sound = [
-		...voices.map((v, i) => `[${i + 1}:a]aresample=48000,aformat=channel_layouts=stereo${v.k > 1 ? `,atempo=${v.k.toFixed(4)}` : ""},loudnorm=I=-17:TP=-2:LRA=7,aresample=48000,adelay=${Math.round(v.at * 1000)}:all=1[a${i}]`),
+		...voices.map(
+			(v, i) =>
+				`[${i + 1}:a]aresample=48000,aformat=channel_layouts=stereo${v.k > 1 ? `,atempo=${v.k.toFixed(4)}` : ""},loudnorm=I=-17:TP=-2:LRA=7,aresample=48000,adelay=${Math.round(v.at * 1000)}:all=1[a${i}]`,
+		),
 		`${voices.map((_, i) => `[a${i}]`).join("")}amix=inputs=${voices.length}:normalize=0:dropout_transition=0,apad,atrim=duration=${p.secs},asplit[say][key]`,
 		`[0:a]volume=-5dB[m];[m][key]sidechaincompress=threshold=0.02:ratio=6:attack=120:release=900[low]`,
 		`[low][say]amix=inputs=2:normalize=0,alimiter=limit=0.85,loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000,atrim=duration=${p.secs}[a]`,
 	].join(";");
-	run("ffmpeg", ["-v", "error", "-y", "-i", music, ...voices.flatMap((v) => ["-i", v.file]), "-filter_complex", sound, "-map", "[a]", "-c:a", "aac", "-b:a", "192k", `${name}.m4a`]);
+	run("ffmpeg", [
+		"-v",
+		"error",
+		"-y",
+		"-i",
+		music,
+		...voices.flatMap((v) => ["-i", v.file]),
+		"-filter_complex",
+		sound,
+		"-map",
+		"[a]",
+		"-c:a",
+		"aac",
+		"-b:a",
+		"192k",
+		`${name}.m4a`,
+	]);
 
 	// 字
 	const credit = readFileSync(`${here}${film}/credits.txt`, "utf8").trim();
@@ -68,8 +139,20 @@ for (const lang of langs.split(",")) {
 		...p.lines.map((l) => ({ ...l, name: `sub-${l.id}`, kind: "sub" })),
 		...p.heads.map((l) => ({ ...l, name: `head-${l.id}`, kind: "head" })),
 		...p.lockups.map((l, i) => ({ ...l, name: `lockup-${i}`, kind: "lockup" })),
+		...p.shots
+			.filter((s) => s.mode === "card")
+			.flatMap((s, i) => [
+				{ name: `card-${i}`, kind: "lockup", at: s.at + 0.2, until: s.at + s.secs },
+				...(i ? [] : [{ name: "title", kind: "title", text: words.title, at: s.at + 0.6, until: s.at + s.secs }]),
+			]),
 		...p.credits.map((l, i) => ({ ...l, name: `credits-${i}`, kind: "credits", text: credit })),
-		{ name: "mark", kind: "mark", text: "© OpenStreetMap contributors · EqualTiles", at: 0, until: p.credits[0]?.at ?? p.secs },
+		{
+			name: "mark",
+			kind: "mark",
+			text: "© OpenStreetMap contributors · EqualTiles",
+			at: 0,
+			until: p.credits[0]?.at ?? p.shots.at(-1).at,
+		},
 	];
 	const made = await paint(texts, { lang, width: W, height: H, dir: `${out}/text/${lang}`, chrome: o.chrome });
 	let last = "0:v";
@@ -80,11 +163,36 @@ for (const lang of langs.split(",")) {
 			f = t.kind === "lockup" ? 1 : 0.3,
 			{ file, x, y } = made[t.name];
 		inputs.push("-loop", "1", "-framerate", String(fps), "-t", d.toFixed(3), "-i", file);
-		over.push(`[${i + 1}:v]format=rgba,fade=t=in:d=${f}:alpha=1,fade=t=out:st=${(d - f).toFixed(3)}:d=${f}:alpha=1,setpts=PTS+${t.at.toFixed(3)}/TB[t${i}]`);
+		over.push(
+			`[${i + 1}:v]format=rgba,fade=t=in:d=${f}:alpha=1,fade=t=out:st=${(d - f).toFixed(3)}:d=${f}:alpha=1,setpts=PTS+${t.at.toFixed(3)}/TB[t${i}]`,
+		);
 		over.push(`[${last}][t${i}]overlay=${x}:${y}:eof_action=pass:enable='between(t,${t.at.toFixed(3)},${t.until.toFixed(3)})'[o${i}]`);
 		last = `o${i}`;
 	});
-	run("ffmpeg", ["-v", "error", "-y", "-i", clean, ...inputs, "-i", `${name}.m4a`, "-filter_complex", over.join(";"), "-map", `[${last}]`, "-map", `${texts.length + 1}:a`, ...x264(18), "-c:a", "copy", "-movflags", "+faststart", "-metadata", `title=${words.title}`, `${name}.mp4`]);
+	run("ffmpeg", [
+		"-v",
+		"error",
+		"-y",
+		"-i",
+		clean,
+		...inputs,
+		"-i",
+		`${name}.m4a`,
+		"-filter_complex",
+		over.join(";"),
+		"-map",
+		`[${last}]`,
+		"-map",
+		`${texts.length + 1}:a`,
+		...x264(18),
+		"-c:a",
+		"copy",
+		"-movflags",
+		"+faststart",
+		"-metadata",
+		`title=${words.title}`,
+		`${name}.mp4`,
+	]);
 	writeFileSync(`${name}.srt`, srt(p.lines));
 	writeFileSync(`${name}.vtt`, vtt(p.lines));
 	console.log(`ok ${name}.mp4 ${secsOf(`${name}.mp4`).toFixed(1)} s`);

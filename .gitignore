@@ -57,6 +57,3 @@ Claude outputs/
 
 __pycache__/
 *.pyc
-
-# 動画の書き出し（video/）
-video/out/

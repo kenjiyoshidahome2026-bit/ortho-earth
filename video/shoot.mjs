@@ -3,7 +3,7 @@
 // 地図の束（r2.equaltiles.org）は http://localhost:5173 の頁にだけ読ませてくれるので、port は 5173 に決めてある。先に cd v3 && npm ci。
 // GPU の無い機械でも写せるが、1 枚に数秒かかる（--still で構図を確かめる用）。
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -38,25 +38,37 @@ const script = (await import(`./${film}/shots.mjs`)).default,
 mkdirSync(`${out}clean`, { recursive: true });
 mkdirSync(`${out}stills`, { recursive: true });
 
-const server = await createServer({ root: v3, logLevel: "error", server: { port: 5173, strictPort: !o.src, fs: { allow: [fileURLToPath(new URL("..", import.meta.url))] } } });
+const server = await createServer({
+	root: v3,
+	logLevel: "error",
+	optimizeDeps: { entries: ["index.html", "{app,kit,drop,choro,edit,save}/*.ts"] },
+	server: { port: 5173, strictPort: !o.src, fs: { allow: [fileURLToPath(new URL("..", import.meta.url))] } },
+});
 await server.listen();
 const base = server.resolvedUrls.local[0],
 	mac = process.platform === "darwin";
-const browser = await chromium.launch({
-	...(o.chrome ? { executablePath: o.chrome } : mac ? { channel: "chrome" } : {}),
-	headless: !o.headed,
-	...(process.env.HTTPS_PROXY && { proxy: { server: process.env.HTTPS_PROXY, bypass: "localhost,127.0.0.1" } }),
-	args: [
-		"--enable-unsafe-webgpu",
-		"--disable-features=WebAssemblyTrapHandler",
-		...(mac ? ["--use-angle=metal", "--enable-gpu"] : ["--enable-features=Vulkan", "--use-webgpu-adapter=swiftshader"]),
-	],
-});
-let failed = 0;
+const launch = (lang) =>
+	chromium.launch({
+		env: { ...process.env, LANGUAGE: lang },
+		...(o.chrome ? { executablePath: o.chrome } : mac ? { channel: "chrome" } : {}),
+		headless: !o.headed,
+		...(process.env.HTTPS_PROXY && { proxy: { server: process.env.HTTPS_PROXY, bypass: "localhost,127.0.0.1" } }),
+		args: [
+			`--lang=${lang}`, // 日付の欄の書き方
+			"--enable-unsafe-webgpu",
+			"--disable-features=WebAssemblyTrapHandler",
+			...(mac ? ["--use-angle=metal", "--enable-gpu"] : ["--enable-features=Vulkan", "--use-webgpu-adapter=swiftshader"]),
+		],
+	});
+let browser = null,
+	failed = 0;
 const credits = new Set();
 
 async function shootGlobe(shot) {
-	const context = await browser.newContext({ viewport: { width: 1280, height: Math.round((1280 * height) / width) }, deviceScaleFactor: width / 1280 }),
+	const context = await browser.newContext({
+			viewport: { width: 1280, height: Math.round((1280 * height) / width) },
+			deviceScaleFactor: width / 1280,
+		}),
 		page = await context.newPage(),
 		file = `${out}clean/${shot.id}.mp4`,
 		part = `${file}.part`;
@@ -70,7 +82,30 @@ async function shootGlobe(shot) {
 	await page.exposeFunction("__frame", async (i, b64) => {
 		const b = Buffer.from(b64, "base64");
 		if (stills) return writeFileSync(`${out}stills/${shot.id}-${stills[i]}.jpg`, b);
-		ff ??= spawn("ffmpeg", ["-v", "error", "-y", "-f", "mjpeg", "-r", String(fps), "-i", "-", "-c:v", "libx264", "-crf", "14", "-pix_fmt", "yuv420p", "-f", "mp4", part], { stdio: ["pipe", "inherit", "inherit"] });
+		ff ??= spawn(
+			"ffmpeg",
+			[
+				"-v",
+				"error",
+				"-y",
+				"-f",
+				"mjpeg",
+				"-r",
+				String(fps),
+				"-i",
+				"-",
+				"-c:v",
+				"libx264",
+				"-crf",
+				"14",
+				"-pix_fmt",
+				"yuv420p",
+				"-f",
+				"mp4",
+				part,
+			],
+			{ stdio: ["pipe", "inherit", "inherit"] },
+		);
 		if (!ff.stdin.write(b)) await new Promise((r) => ff.stdin.once("drain", r));
 	});
 	// 画面へは出さない（見える窓が無くても写せるように）
@@ -111,9 +146,27 @@ for (const shot of shots) {
 			const { shootPage } = await import("./page.mjs");
 			for (const lang of o.lang.split(",")) {
 				mkdirSync(`${out}clean/${lang}`, { recursive: true });
-				await shootPage(browser, shot, { lang, size: script.size, fps, base, stills, out: `${out}clean/${lang}/${shot.id}.mp4` });
+				const own = await launch(lang);
+				try {
+					const { typed } = JSON.parse(readFileSync(`${here}${film}/words/${lang}.json`, "utf8"));
+					await shootPage(own, shot, {
+						lang,
+						size: script.size,
+						fps,
+						base,
+						stills,
+						typed,
+						root: new URL(`./${film}/`, import.meta.url),
+						out: `${out}clean/${lang}/${shot.id}.mp4`,
+					});
+				} finally {
+					await own.close();
+				}
 			}
-		} else await shootGlobe(shot);
+		} else {
+			browser ??= await launch("en");
+			await shootGlobe(shot);
+		}
 	} catch (e) {
 		failed++;
 		console.log("not ok", shot.id, e.message.slice(0, 600));
@@ -121,6 +174,6 @@ for (const shot of shots) {
 	console.log("  ", Math.round((Date.now() - t) / 1000), "s");
 }
 if (credits.size) writeFileSync(`${out}credits.json`, JSON.stringify([...credits], null, "\t"));
-await browser.close();
+await browser?.close();
 await server.close();
 process.exit(failed ? 1 : 0);

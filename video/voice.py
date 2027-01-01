@@ -29,7 +29,7 @@ for i, (id, line) in enumerate(words["lines"].items()):
         continue
     if not a.only and mark.exists() and json.loads(mark.read_text())["key"] == key:
         continue
-    jobs.append((id, say, key, mark))
+    jobs.append((id, say, line["text"], key, mark))
 if jobs:
     import numpy as np, soundfile as sf, torch
     from qwen_tts import Qwen3TTSModel
@@ -42,7 +42,7 @@ if jobs:
 
         ear = WhisperModel("small", compute_type="int8")
     plain = lambda s: "".join(c for c in unicodedata.normalize("NFKC", s).lower() if c.isalnum())
-    for id, say, key, mark in jobs:
+    for id, say, text, key, mark in jobs:
         best = None
         for seed in range(1, 4 if a.check else 2):
             torch.manual_seed(seed)
@@ -53,13 +53,12 @@ if jobs:
             w = w[max(0, loud[0] - sr // 50) : loud[-1] + sr // 8]
             heard, score = "", 1.0
             if ear:
-                sf.write(out / f"{id}.try.wav", w, sr)
-                heard = "".join(s.text for s in ear.transcribe(str(out / f"{id}.try.wav"), language=a.lang)[0])
-                score = difflib.SequenceMatcher(None, plain(say), plain(heard)).ratio()
-                (out / f"{id}.try.wav").unlink()
+                t = np.arange(0, len(w) / sr, 1 / 16000)
+                heard = "".join(x.text for x in ear.transcribe(np.interp(t, np.arange(len(w)) / sr, w).astype(np.float32), language=a.lang)[0])
+                score = max(difflib.SequenceMatcher(None, plain(x), plain(heard)).ratio() for x in (say, text))
             if best is None or score > best[0]:
                 best = (score, w, sr, heard, seed)
-            if score > 0.9:
+            if score > 0.85:
                 break
         score, w, sr, heard, seed = best
         sf.write(out / f"{id}.wav", w, sr)

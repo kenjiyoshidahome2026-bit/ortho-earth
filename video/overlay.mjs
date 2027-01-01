@@ -13,7 +13,10 @@ const face = (pkg, family, weight) => {
 	const css = here(`node_modules/@fontsource/${pkg}/${weight}.css`);
 	if (!existsSync(css)) return "";
 	return readFileSync(css, "utf8")
-		.replace(/url\(\.\/files\/([^)]+\.woff2)\)/g, (_, f) => `url(data:font/woff2;base64,${readFileSync(here(`node_modules/@fontsource/${pkg}/files/${f}`)).toString("base64")})`)
+		.replace(
+			/url\(\.\/files\/([^)]+\.woff2)\)/g,
+			(_, f) => `url(data:font/woff2;base64,${readFileSync(here(`node_modules/@fontsource/${pkg}/files/${f}`)).toString("base64")})`,
+		)
 		.replace(/, ?url\(\.\/files\/[^)]+\.woff\) format\(['"]woff['"]\)/g, "")
 		.replace(/font-family: ?['"][^'"]+['"]/g, `font-family: "${family}"`);
 };
@@ -22,15 +25,25 @@ const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;"),
 
 /** 絵の一覧 [{ name, kind, … }] → { name: { file, x, y } } */
 export async function paint(list, { lang, width, height, dir, chrome }) {
-	const browser = await chromium.launch({ ...(chrome && { executablePath: chrome }), ...(process.platform === "darwin" && { channel: "chrome" }) }),
+	const browser = await chromium.launch({
+			...(chrome && { executablePath: chrome }),
+			...(process.platform === "darwin" && { channel: "chrome" }),
+		}),
 		page = await browser.newPage({ viewport: { width, height } }),
 		u = height / 100;
-	const fonts = [FACES[lang] && face(FACES[lang], "Words", 500), FACES[lang] && face(FACES[lang], "Words", 700), face("orbitron", "Orbitron", 500), face("jost", "Jost", 300), face("jost", "Jost", 400)].join("\n");
+	const fonts = [
+		FACES[lang] && face(FACES[lang], "Words", 500),
+		FACES[lang] && face(FACES[lang], "Words", 700),
+		face("orbitron", "Orbitron", 500),
+		face("jost", "Jost", 300),
+		face("jost", "Jost", 400),
+	].join("\n");
 	const html = {
-		sub: (o) => `<div class="sub"><p>${rows(o.text)}</p></div>`,
+		sub: (o) => `<div class="sub${o.side === "top" ? " top" : ""}"><p>${rows(o.text)}</p></div>`,
 		head: (o) => `<div class="head"><b>${esc(o.text[0])}</b><span>${esc(o.text[1])}</span></div>`,
 		lockup: (o) =>
 			`<div class="lockup">${logo}<span>Equal to all, fair to the Earth</span></div>${o.url ? `<div class="url">${esc(o.url)}</div>` : ""}`,
+		title: (o) => `<div class="title">${rows(o.text)}</div>`,
 		credits: (o) => `<div class="credits">${esc(o.text)}</div>`,
 		mark: (o) => `<div class="mark">${esc(o.text)}</div>`,
 	};
@@ -39,6 +52,7 @@ export async function paint(list, { lang, width, height, dir, chrome }) {
 body{font-family:Words,"Noto Sans",system-ui,sans-serif;color:#fff}
 body>*{position:absolute}
 .sub{left:0;right:0;bottom:${6.5 * u}px;text-align:center}
+.sub.top{bottom:auto;top:${5 * u}px}
 .sub p{display:inline-block;padding:${1.1 * u}px ${2.6 * u}px ${1.3 * u}px;border-radius:${1 * u}px;background:rgba(6,10,20,.58);font-size:${3.5 * u}px;line-height:1.5;font-weight:500}
 .head{left:${7 * u}px;top:${8 * u}px;padding:${2.4 * u}px ${4 * u}px ${2.4 * u}px ${3 * u}px;border-left:${0.45 * u}px solid #ffd08a;background:linear-gradient(90deg,rgba(6,10,20,.62),rgba(6,10,20,.42) 70%,rgba(6,10,20,0))}
 .head b{display:block;font-size:${7.4 * u}px;line-height:1.2;font-weight:700}
@@ -47,6 +61,7 @@ body>*{position:absolute}
 .lockup svg{display:block;width:100%}
 .lockup span{display:block;margin:${1 * u}px 0 0 16.4%;font:300 ${4.2 * u}px/1.3 Jost;letter-spacing:.06em}
 .url{left:0;right:0;top:${62 * u}px;text-align:center;font:400 ${3.6 * u}px/1.4 Jost;letter-spacing:.08em;text-shadow:0 0 ${2 * u}px #000}
+.title{left:0;right:0;top:${60 * u}px;text-align:center;font-size:${4.6 * u}px;line-height:1.5;font-weight:500}
 .credits{left:12%;right:12%;bottom:${1.4 * u}px;text-align:center;font-size:${1.25 * u}px;line-height:1.5;color:#c6cedd}
 .mark{right:${1.6 * u}px;bottom:${1.2 * u}px;padding:${0.2 * u}px ${0.9 * u}px;border-radius:${0.5 * u}px;background:rgba(6,10,20,.4);font-size:${1.6 * u}px;line-height:1.5;color:#e6ebf5}
 </style><body></body></html>`);
@@ -57,8 +72,15 @@ body>*{position:absolute}
 			await document.fonts.ready;
 		}, html[o.kind](o));
 		const box = await page.evaluate(() => {
-			const r = [...document.body.querySelectorAll("p,.head,.lockup,.url,.credits,.mark")].map((e) => e.getBoundingClientRect());
-			return [Math.min(...r.map((b) => b.left)), Math.min(...r.map((b) => b.top)), Math.max(...r.map((b) => b.right)), Math.max(...r.map((b) => b.bottom))];
+			const r = [...document.body.querySelectorAll("p,.head,.lockup,.url,.title,.credits,.mark")].map((e) =>
+				e.getBoundingClientRect(),
+			);
+			return [
+				Math.min(...r.map((b) => b.left)),
+				Math.min(...r.map((b) => b.top)),
+				Math.max(...r.map((b) => b.right)),
+				Math.max(...r.map((b) => b.bottom)),
+			];
 		});
 		const pad = o.kind === "lockup" ? 4 * u : 2,
 			x = Math.max(0, 2 * Math.floor((box[0] - pad) / 2)),
