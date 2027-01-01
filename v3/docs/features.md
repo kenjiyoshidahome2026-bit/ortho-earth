@@ -48,10 +48,11 @@
 
 - `.scenes`（gzip も。`"type":"scenes"` と書いた `.json` も）を落とすか、頁の URL に `?scene=https://…` を付けると上演する。書式は v2 と同じ（`apps/japan-map/demo/scene-format.md`）。KML・KMZ に Tour が在れば、図形を開いてから上演する。
 - 読める物：`view`・`glide`・`fade`（`dissolve` も）・`via`・`pre`・`travel`・`hold`・`orbit`・`rise`・`push`・`time`・`slide`・`look`・`sub`・題と字幕（言語ごと）、台本の `opening`・`ending`・`credit`・`light`・`date`・`utcOffset`・`mobile`・`waitLoading`（20 秒まで待つ）。
+- KML のツアーの字幕：`AnimatedUpdate` の `gx:balloonVisibility` で開いた地物の `name` を、閉じるまで出す。下の行は `Snippet`、無ければ `description` の 1 行目（HTML の札が在るか 80 字を超える物は出さない）。Google Earth では同じ物が吹き出しになる。次の場所へ飛ぶ間は消す。
 - `drop/scenes.ts` が台本を「何秒の時に、どこから見るか」に直し、`drop/stage.ts` が毎コマ `jumpTo` で動かす（どちらも、開いた時に読み込む）。だから棒で好きな所へ動かせる。地図をつかむと止まり、▶ で続きの視点へ戻って再開する。別のファイルを開くと終わる。
 - 終わると、始める前の画面へ帰る。× で時刻と太陽光も戻る。動きを減らす設定の端末では、止まった状態で始まる。
 - 動く間は着く所を、着いて全部届いたら次の場面を、先に読む（`globe.expect`）。
-- v2 に在って、まだ無い物：`l=`・`c=`（層と札）・`raster`・`preload`。飛行の道と秒は v3 の `flyTo` の物。KML の AnimatedUpdate と音は、v2 と同じく読まない。
+- v2 に在って、まだ無い物：`l=`・`c=`（層と札）・`raster`・`preload`。飛行の道と秒は v3 の `flyTo` の物。KML の音は、v2 と同じく読まない。
 
 ### メルカトルのタイル
 
@@ -110,7 +111,7 @@
 - 何段もの重ね絵（SuperOverlay）：`Region` の `minLodPixels` から「どの細かさから出すか」を決め、引いた時の分だけを焼く。寄った時は、見えているタイルに掛かる絵だけを KMZ から開く（`src/quilt.ts`）。外の URL の絵は、初めに読む（300 まで）。
 - 時刻：`TimeSpan` は、入れ物の分も受け継いで、その間だけ出す（画面に貼る絵も）。`Track`・`MultiTrack`（`interpolate` が 0 なら、区切りの間は止まる）は軌跡。`TimeStamp` は属性に出すだけ。
 - `ScreenOverlay` は画面に貼る。`PhotoOverlay` は点で、押すと札に写真。文書の `LookAt`・`Camera` が在れば、初めの視点にする。`Model` は glb・glTF だけ。
-- まだ無い物：COLLADA の模型（場所の点だけ）・重ね絵のほかの `Region`（いつも出す）・`maxLodPixels`・`NetworkLink` の読み直しと `NetworkLinkControl`・`Update`・`StyleMap` の highlight・`ImagePyramid`・重ね絵の時刻（いつも出す）・`Track` の `angles`・ツアーの `AnimatedUpdate`・`SoundCue`・`TourControl`。
+- まだ無い物：COLLADA の模型（場所の点だけ）・重ね絵のほかの `Region`（いつも出す）・`maxLodPixels`・`NetworkLink` の読み直しと `NetworkLinkControl`・`Update`・`StyleMap` の highlight・`ImagePyramid`・重ね絵の時刻（いつも出す）・`Track` の `angles`・ツアーの `AnimatedUpdate`（吹き出しの開け閉めは字幕にする。他の書き換えは読まない）・`SoundCue`・`TourControl`。
 
 ### 時刻で動く軌跡（CZML・GPX・KML の Track）
 

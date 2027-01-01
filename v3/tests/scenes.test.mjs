@@ -118,6 +118,51 @@ test("a KML tour", () => {
 	assert.equal(readTour(kml.replace(/gx:/g, "")).steps.length, 4);
 });
 
+test("the balloons a KML tour opens are its captions", () => {
+	const fly = (lon, mode = "bounce") =>
+			`<gx:FlyTo><gx:duration>1</gx:duration><gx:flyToMode>${mode}</gx:flyToMode><LookAt><longitude>${lon}</longitude><latitude>35</latitude><range>800</range></LookAt></gx:FlyTo>`,
+		show = (id, on) =>
+			`<gx:AnimatedUpdate><Update><targetHref/><Change><Placemark targetId="${id}"><gx:balloonVisibility>${on}</gx:balloonVisibility></Placemark></Change></Update></gx:AnimatedUpdate>`,
+		pin = (id, more) => `<Placemark id="${id}">${more}<Point><coordinates>139,35</coordinates></Point></Placemark>`,
+		tour = (list) =>
+			readTour(
+				`<kml xmlns:gx="x"><Document><gx:Tour><gx:Playlist>${list}</gx:Playlist></gx:Tour>${pin("a", "<name>港 &amp; 街</name><Snippet>日本</Snippet><description>no</description>")}${pin("b", "<name>B</name><description>one\ntwo</description>")}${pin("c", "<name>C</name><description><![CDATA[<b>html</b>]]></description>")}</Document></kml>`,
+			).steps.map((q) => [q.how, captionOf(q, "ja"), q.sub ?? ""]);
+	// 着いてから開き、回る間も出し、閉じてから次へ飛ぶ
+	assert.deepEqual(
+		tour(
+			fly(139) +
+				show("a", 1) +
+				fly(139, "smooth") +
+				fly(139.1, "smooth") +
+				show("a", 0) +
+				fly(140) +
+				show("b", 1) +
+				show("b", 0) +
+				fly(141) +
+				show("c", 1),
+		),
+		[
+			["cut", "港 & 街", "日本"],
+			["path", "港 & 街", "日本"],
+			["fly", "B", "one"],
+			["fly", "C", ""],
+		],
+	);
+	// 閉じ忘れは次の所まで続く。先に開いた物、知らない id、吹き出しの他の書き換え
+	assert.deepEqual(
+		tour(show("a", 1) + fly(139) + fly(140) + show("x", 1) + fly(141) + show("x", 0) + fly(142)).map((q) => q[1]),
+		["港 & 街", "", "", ""],
+	);
+	assert.deepEqual(
+		tour(
+			fly(139) +
+				`<gx:AnimatedUpdate><Update><Change><Placemark targetId="a"><name>z</name></Placemark></Change></Update></gx:AnimatedUpdate>`,
+		),
+		[["cut", "", ""]],
+	);
+});
+
 test("a script with light turns the lit windows on, unless it says no", () => {
 	const s = (light) => readScript({ light, scenes: [{ view: "#15/35/139" }] }).windows;
 	assert.deepEqual([s(true), s({}), s({ cityLights: false }), s(false), s(undefined)], [true, true, false, false, false]);

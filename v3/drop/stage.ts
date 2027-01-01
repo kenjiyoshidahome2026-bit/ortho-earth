@@ -5,7 +5,7 @@ import { sayIn } from "../kit/say.ts";
 import type { View } from "../src/camera.ts";
 import type { Globe } from "../src/globe.ts";
 import { clamp } from "../src/math.ts";
-import { captionOf, reel, say } from "./scenes.ts";
+import { captionKey, captionOf, reel, say } from "./scenes.ts";
 import type { Reel, Script, Title } from "./scenes.ts";
 
 /** 1 コマで進める時間の上限（秒）。遅い端末では、飛ばさずに、ゆっくり進む（V2 と同じ考え） */
@@ -325,13 +325,14 @@ export class Stage {
 	private heading: View | null = null;
 	/** 見える物が全部届いた場面 */ private full = -1;
 	private off: () => void;
-	private saying = -1;
+	private saying = "";
 	private noted: string | null = null;
 	private said(i: number | null): void {
 		const q = i === null ? null : this.script.steps[i],
-			text = q ? captionOf(q, this.lang) : "";
-		if ((text ? i! : -1) === this.saying) return;
-		this.saying = text ? i! : -1;
+			text = q ? captionOf(q, this.lang) : "",
+			key = q ? captionKey(q, this.lang) : "";
+		if (key === this.saying) return; // 次の場面も同じ字幕なら、出したまま
+		this.saying = key;
 		for (const p of this.words.querySelectorAll("p")) {
 			p.style.opacity = "0";
 			setTimeout(() => p.remove(), 400);

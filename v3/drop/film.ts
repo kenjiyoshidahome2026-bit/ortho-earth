@@ -3,7 +3,7 @@
 import "./play.css";
 import type { Globe } from "../src/globe.ts";
 import { clamp } from "../src/math.ts";
-import { captionOf, reel, say } from "./scenes.ts";
+import { captionKey, captionOf, reel, say } from "./scenes.ts";
 import type { Script, Title } from "./scenes.ts";
 import { Mp4Muxer } from "./mp4.ts";
 
@@ -492,7 +492,11 @@ export async function film(globe: Globe, script: Script, o: FilmOptions): Promis
 							text = script.steps[slide.at].slide!;
 						paint.slide(isImage(text) ? null : text, im ?? null, slide.alpha);
 					}
-					words.step(q.words && captionOf(step, lang) ? q.step : -1, 1 / fps);
+					const said = q.words ? captionKey(step, lang) : "";
+					words.step(
+						!said ? -1 : words.at >= 0 && captionKey(script.steps[words.at], lang) === said ? words.at : q.step,
+						1 / fps,
+					);
 					if (words.alpha > 0) {
 						const l = script.steps[words.at];
 						paint.caption(l.look, captionOf(l, lang), say(l.sub, lang), words.alpha);
