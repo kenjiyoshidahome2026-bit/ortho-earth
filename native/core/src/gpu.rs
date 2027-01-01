@@ -46,6 +46,7 @@ pub struct Gpu {
     pub queue: Queue,
     samples: u32,
     roads: Roads,
+    thin: f64,
     line_layout: BindGroupLayout,
     quads: Buffer,
     /// 直近のコマの、道の描く命令の数と線分の数
@@ -100,6 +101,26 @@ fn probe(r: Roads) -> Option<[&'static str; 2]> {
         _ => None,
     }
 }
+/// 道の帯の余白：線を横切る向きと進む向きで、画面での縮み方は違う。Web 版はどちらも縮みの逆数（斜めで最大 12 倍）に取る＝奥へ走る道が、透明な画素を何倍も塗る
+const TRIM: [[&str; 2]; 2] = [
+    [
+        "let pad = hw + 1.0 * px / flatness;",
+        "let eyeward = normalize(end); let va = dot(eyeward, dir); let vs = dot(eyeward, side);\n	let pad = hw + px * max(sqrt(max(1.0 - va * va, 0.0)) / flatness, 1.0); let tip = hw + px * max(sqrt(max(1.0 - vs * vs, 0.0)) / flatness, 1.0);",
+    ],
+    ["sign * pad, turn >= 9.0", "sign * tip, turn >= 9.0"],
+];
+/// 太さが 0 になる端は、画面の外へ飛ばさず、線の上へ畳む＝片方の端だけ消える線分が、くさび形に伸びない。
+/// 太さは両端の間でなめらかに変える（点線の刻みだけは、線分ごとに 1 つ）
+const TAPER: [[&str; 2]; 6] = [
+    ["	let across = ", "	if (w <= 0.01) { pad = 0.0; tip = 0.0; hw = 0.0; }\n	let across = "],
+    ["	if (w <= 0.01) { pos = vec4f(2.0, 2.0, 2.0, 1.0); }\n", ""],
+    ["@location(2) @interpolate(flat) size: vec2f,", "@location(2) size: vec2f, @location(5) @interpolate(flat) thick: f32,"],
+    ["vec2f(hw, len), vec4f(", "vec2f(hw, len), hw, vec4f("],
+    ["let period = 2.60 * 2.0 * v.size.x;", "let period = max(2.60 * 2.0 * v.thick, 1e-3);"],
+    ["(t - 0.50 * 2.0 * v.size.x)", "(t - 0.50 * 2.0 * v.thick)"],
+];
+/// 道の見た目を決める zoom を、注視点より遠い所で余分に下げる
+const THIN: [&str; 2] = ["let z = F.more.x - log2(far);", "let z = F.more.x - log2(far) - THIN * log2(max(far / F.chart.z, 1.0));"];
 /// 絵の質と速さの加減（測って決めるための物）
 #[derive(Clone, Copy, Debug)]
 pub struct Tune {
@@ -110,10 +131,14 @@ pub struct Tune {
     /// 今は使わない見せ方をシェーダーから外す
     pub lean: bool,
     pub roads: Roads,
+    /// 道の帯の余白を、見える向きに合わせて要る分だけにする（絵は同じ）
+    pub trim: bool,
+    /// 注視点より遠い道を、どれだけ引いた地図の細さと種類で描くか（0＝Web 版と同じ・1＝距離 2 倍につき、もう 1 段引いた見た目）
+    pub thin: f32,
 }
 impl Default for Tune {
     fn default() -> Tune {
-        Tune { samples: 4, aniso: 8, lean: true, roads: Roads::Pulled }
+        Tune { samples: 4, aniso: 8, lean: true, roads: Roads::Pulled, trim: true, thin: 0.0 }
     }
 }
 /// この芯ではまだ切ってある見せ方（太陽光・平らな地図・他の星・配色テーマ・等高線・衛星の絵・重ねるデータ・灯）の強さ。
@@ -227,7 +252,18 @@ impl Gpu {
             None,
         );
         // offsets の歩幅 0＝1 枚のタイルの線分は、どれも同じ差を読む
-        let code = include_str!("../shaders/road.wgsl");
+        let mut code = include_str!("../shaders/road.wgsl").to_string();
+        if tune.trim {
+            code = TRIM.iter().fold(code, |c, [a, b]| c.replace(a, b));
+        } else {
+            code = code.replace(TRIM[0][0], "let pad = hw + 1.0 * px / flatness; let tip = pad;");
+        }
+        code = code.replace("let hw = ", "var hw = ").replace("let pad = ", "var pad = ").replace("let tip = ", "var tip = ");
+        code = TAPER.iter().fold(code, |c, [a, b]| c.replace(a, b));
+        if tune.thin > 0.0 {
+            code = code.replace(THIN[0], &THIN[1].replace("THIN", &format!("{:?}", tune.thin)));
+        }
+        let code = code.as_str();
         let road = if tune.roads != Roads::Copies {
             let mut code = pulled(code);
             if let Some([a, b]) = probe(tune.roads) {
@@ -286,7 +322,7 @@ impl Gpu {
                 period: queue.get_timestamp_period(),
             }
         });
-        Gpu { device, queue, samples, roads: tune.roads, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, sky, targets: None, clock }
+        Gpu { device, queue, samples, roads: tune.roads, thin: tune.thin as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, sky, targets: None, clock }
     }
     /// 直近に測れた、GPU が 1 コマを描いた時間（ms）。測れない端末では 0
     pub fn gpu_ms(&self) -> f64 {
@@ -311,6 +347,10 @@ impl Gpu {
         Mesh { vertices, lines, ranges: g.lines.ranges.clone(), group, bytes }
     }
     /// 1 コマを描く。clearance＝地面から目までの高さ・green＝緑が現れ始める zoom
+    /// 道の見た目を決める zoom（シェーダーの THIN と同じ）。at＝その場所の zoom・aim＝注視点の zoom
+    pub fn road_zoom(&self, at: f64, aim: f64) -> f64 {
+        at - self.thin * (aim - at).max(0.0)
+    }
     pub fn draw(&mut self, to: &TextureView, size: (u32, u32), eye: &Eye, items: &[Item], clearance: f64, green: f64) {
         self.queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(&uniforms(eye, clearance, green)));
         let off: Vec<[f32; 8]> = items
@@ -498,6 +538,10 @@ mod tests {
     fn the_lean_shader_finds_everything_it_cuts() {
         assert!(pulled(include_str!("../shaders/road.wgsl")).matches("S[s + 9u]").count() == 1);
         assert!(!pulled(include_str!("../shaders/road.wgsl")).contains("@location(0) a0"));
+        let road = include_str!("../shaders/road.wgsl");
+        for a in TRIM.iter().chain(&TAPER).map(|t| t[0]).chain([THIN[0]]) {
+            assert_eq!(road.matches(a).count(), 1, "{a}");
+        }
         let ground = include_str!("../shaders/ground.wgsl");
         let cut = OFF.iter().fold(ground.to_string(), |c, o| {
             assert!(c.contains(o), "{o}");

@@ -67,6 +67,8 @@ impl Globe {
             .map(|(&(id, rank), (c, r))| {
                 let d = math::len(math::sub(c, eye.pos));
                 let zooms = (reach - (d + r).log2(), if d > r { reach - (d - r).log2() } else { f64::INFINITY });
+                let aim = reach - eye.dist.log2();
+                let zooms = (self.gpu.road_zoom(zooms.0, aim), self.gpu.road_zoom(zooms.1, aim));
                 Item { mesh: self.tiles.mesh(id), center: id.center(), rank, zooms }
             })
             .collect();

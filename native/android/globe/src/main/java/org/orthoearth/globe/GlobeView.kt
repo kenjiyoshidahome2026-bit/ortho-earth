@@ -19,8 +19,8 @@ data class View(val lon: Double, val lat: Double, val zoom: Double, val pitch: D
 /** 束の在りか（フォルダか URL） */
 data class Sources(val map: String, val patch: String? = null, val dem: String? = null, val world: String? = null, val coast: String? = null)
 
-/** 絵の質と速さの加減。roads＝道の描き方（0 無し・1 Web 版と同じ・2 頂点の番号で引く・測る時だけ 3 塗らない・4 一色で塗る）。budget＝GPU に置いてよいタイルの大きさ（バイト）。far＝遠くを粗くする強さ（0＝しない・0.7＝Web 版の低スペックモード） */
-data class Tune(val samples: Int = 4, val aniso: Int = 8, val lean: Boolean = true, val roads: Int = 2, val budget: Long = 300L shl 20, val far: Double = 0.7)
+/** 絵の質と速さの加減。roads＝道の描き方（0 無し・1 Web 版と同じ・2 頂点の番号で引く・測る時だけ 3 塗らない・4 一色で塗る）。budget＝GPU に置いてよいタイルの大きさ（バイト）。far＝遠くを粗くする強さ（0＝しない・0.7＝Web 版の低スペックモード）。trim＝道の帯の余白を詰める・thin＝遠くの道を細くし、細い種類から消す強さ */
+data class Tune(val samples: Int = 4, val aniso: Int = 8, val lean: Boolean = true, val roads: Int = 2, val budget: Long = 300L shl 20, val far: Double = 0.7, val trim: Boolean = true, val thin: Double = 0.0)
 
 /**
  * 地球儀の画面。描くのは専用の糸＝アプリの画面の糸を待たせない。
@@ -78,7 +78,7 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 		if (core == 0L) {
 			val s = listOf("map" to sources.map, "patch" to sources.patch, "dem" to sources.dem, "world" to sources.world, "coast" to sources.coast)
 				.filter { it.second != null }.joinToString("\n") { "${it.first}=${it.second}" }
-			core = Native.create(holder.surface, s, start.lon, start.lat, start.zoom, start.pitch, start.bearing, dpr, tune.samples, tune.aniso, tune.lean, tune.roads, tune.budget, tune.far)
+			core = Native.create(holder.surface, s, start.lon, start.lat, start.zoom, start.pitch, start.bearing, dpr, tune.samples, tune.aniso, tune.lean, tune.roads, tune.budget, tune.far, tune.trim, tune.thin)
 		} else Native.surface(core, holder.surface)
 		if (!showing) {
 			showing = true
