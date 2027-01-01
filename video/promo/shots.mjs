@@ -1,0 +1,247 @@
+// V3 の紹介（3 分）。言葉は words/<言語>.json。秒は全言語で同じ。
+// keys＝カメラ（at 秒に view。書き方は V3 の URL の # の後ろ）。lines・heads＝字幕の行と見出しの、場面の頭からの秒。
+const light = { ridge: "1" };
+export default {
+	size: [1920, 1080],
+	fps: 60,
+	music: "ambient",
+	shots: [
+		{
+			id: "dawn",
+			secs: 10,
+			query: light,
+			soft: 0.1,
+			keys: [
+				{ at: 0, view: "1.25/12/178", time: "2026-12-31T19:40:00Z" },
+				{ at: 10, view: "1.75/18/160", time: "2026-12-31T21:20:00Z" },
+			],
+			lockup: { at: 1.6, until: 9.2 },
+			lines: [{ id: "dawn.1", at: 3.2, until: 9.4 }],
+		},
+		{
+			id: "dive",
+			secs: 18,
+			soft: 0.12,
+			keys: [
+				{ at: 0, view: "1.75/22/150", time: "2026-12-31T23:00:00Z" },
+				{ at: 14, view: "15.6/35.6586/139.7454/0t/0r", time: "2026-12-31T23:40:00Z", soft: 0.12 },
+				{ at: 18, view: "16.1/35.6586/139.7454/62t/25r", time: "2026-12-31T23:50:00Z", soft: 0.35 },
+			],
+			lines: [
+				{ id: "dive.1", at: 1, until: 7.6 },
+				{ id: "dive.2", at: 9, until: 15 },
+			],
+		},
+		{
+			id: "tower",
+			secs: 12,
+			soft: 0.08,
+			keys: [
+				{ at: 0, view: "16.3/35.6586/139.7454/66t/40r", time: "2027-01-01T00:30:00Z" },
+				{ at: 12, view: "16.6/35.6586/139.7454/70t/130r", time: "2027-01-01T01:10:00Z" },
+			],
+			heads: [{ id: "buildings", at: 0.6, until: 6.5 }],
+			lines: [{ id: "tower.1", at: 1, until: 8 }],
+		},
+		{
+			id: "newyork",
+			secs: 4,
+			soft: 0,
+			keys: [
+				{ at: 0, view: "15.3/40.7095/-74.0125/68t/10r", time: "2026-06-21T13:00:00Z" },
+				{ at: 4, view: "15.45/40.7130/-74.0100/68t/22r", time: "2026-06-21T13:20:00Z" },
+			],
+			lines: [{ id: "cities.1", at: 0.4, until: 9 }],
+		},
+		{
+			id: "amsterdam",
+			secs: 4,
+			soft: 0,
+			keys: [
+				{ at: 0, view: "16.5/52.3727/4.8910/64t/-20r", time: "2026-06-21T07:00:00Z" },
+				{ at: 4, view: "16.6/52.3735/4.8930/64t/-8r", time: "2026-06-21T07:20:00Z" },
+			],
+		},
+		{
+			id: "hongkong",
+			secs: 4,
+			soft: 0,
+			keys: [
+				{ at: 0, view: "15.3/22.2810/114.1600/68t/190r", time: "2026-06-21T00:30:00Z" },
+				{ at: 4, view: "15.45/22.2805/114.1610/68t/202r", time: "2026-06-21T00:50:00Z" },
+			],
+		},
+		{
+			id: "equal",
+			secs: 16,
+			query: { light: "0" },
+			soft: 0.1,
+			grid: { order: 2, from: 0.5, alpha: 0.75 },
+			keys: [
+				{ at: 0, view: "1.9/12/150" },
+				{ at: 16, view: "2.05/30/20", soft: 0.1 },
+			],
+			heads: [{ id: "equal", at: 0.8, until: 8 }],
+			lines: [
+				{ id: "equal.1", at: 1, until: 8.4 },
+				{ id: "equal.2", at: 9.2, until: 15.4 },
+			],
+		},
+		{
+			id: "flat",
+			secs: 8,
+			query: { light: "0", sat: "1" },
+			direct: true,
+			grid: { order: 2, from: -2, alpha: 0.75 },
+			soft: 0,
+			keys: [
+				{ at: 0, view: "1.6/0/20" },
+				{ at: 8, view: "1.6/0/10" },
+			],
+			// 地球が開いて、平らな世界地図になる（src/globe.ts の setFlat と同じ動き）
+			each: (globe, t) => {
+				const x = Math.min(1, Math.max(0, (t - 0.8) / 4.2)),
+					k = x * x * x * (x * (6 * x - 15) + 10);
+				globe.flat_ = true;
+				globe.cam.flat = Math.max(1e-6, k);
+			},
+			lines: [{ id: "flat.1", at: 1, until: 7.4 }],
+		},
+		{
+			id: "fuji",
+			secs: 14,
+			soft: 0.08,
+			query: light,
+			keys: [
+				{ at: 0, view: "11.6/35.3610/138.7270/70t/-35r", time: "2026-12-31T21:45:00Z" },
+				{ at: 14, view: "11.9/35.3610/138.7270/66t/25r", time: "2027-01-01T00:00:00Z" },
+			],
+			heads: [{ id: "light", at: 0.8, until: 7 }],
+			lines: [{ id: "fuji.1", at: 1.6, until: 13 }],
+		},
+		{
+			id: "dusk",
+			secs: 12,
+			soft: 0.08,
+			query: { windows: "1" },
+			keys: [
+				{ at: 0, view: "16.1/35.6900/139.6950/68t/60r", time: "2026-06-21T09:20:00Z" },
+				{ at: 12, view: "16.3/35.6900/139.6950/70t/110r", time: "2026-06-21T11:20:00Z" },
+			],
+			lines: [{ id: "dusk.1", at: 2.5, until: 9 }],
+		},
+		{
+			id: "clouds",
+			secs: 8,
+			soft: 0,
+			query: { clouds: "1" },
+			keys: [
+				{ at: 0, view: "3.9/22/142", time: "2027-01-01T02:30:00Z" },
+				{ at: 8, view: "4.3/28/138", time: "2027-01-01T02:30:00Z" },
+			],
+			lines: [{ id: "clouds.1", at: 0.6, until: 7.6 }],
+		},
+		{
+			id: "moon",
+			secs: 7,
+			body: "moon",
+			soft: 0,
+			keys: [
+				{ at: 0, view: "5.4/-30/-25/50t/0r", time: "2026-12-30T12:00:00Z" },
+				{ at: 7, view: "5.9/-41/-14/60t/20r", time: "2026-12-30T12:00:00Z" },
+			],
+			heads: [{ id: "space", at: 0.6, until: 6.4 }],
+			lines: [{ id: "moon.1", at: 0.8, until: 6.6 }],
+		},
+		{
+			id: "mars",
+			secs: 7,
+			body: "mars",
+			query: { light: "0" },
+			soft: 0,
+			keys: [
+				{ at: 0, view: "5.2/-12/-75/55t/60r" },
+				{ at: 7, view: "5.6/-13/-66/62t/80r" },
+			],
+			lines: [{ id: "mars.1", at: 0.8, until: 4 }],
+		},
+		{
+			id: "saturn",
+			secs: 7,
+			body: "saturn",
+			soft: 0.05,
+			keys: [
+				{ at: 0, view: "-1.4/12/-20", time: "2027-01-01T00:00:00Z" },
+				{ at: 7, view: "-1/18/10", time: "2027-01-01T03:00:00Z" },
+			],
+			lines: [{ id: "saturn.1", at: 0.4, until: 6.9 }],
+		},
+		{
+			id: "kawazu",
+			secs: 7,
+			page: "kawazu.html",
+			ready: () => window.kawazuReady,
+			soft: 0,
+			wait: 9000,
+			keys: [
+				{ at: 0, view: "17.3/34.7896/138.9415/60t/130r" },
+				{ at: 7, view: "17.6/34.7890/138.9380/60t/175r" },
+			],
+			heads: [{ id: "data", at: 0.6, until: 6.4 }],
+			lines: [{ id: "data.1", at: 0.6, until: 9.6 }],
+		},
+		{
+			id: "hex",
+			secs: 7,
+			page: "hex.html",
+			ready: () => window.hexReady,
+			soft: 0,
+			keys: [
+				{ at: 0, view: "4.0/24/88/50t/0r" },
+				{ at: 7, view: "4.3/26/84/55t/20r" },
+			],
+		},
+		{
+			id: "sats",
+			secs: 7,
+			page: "sats.html",
+			ready: () => window.satsReady,
+			labels: true,
+			soft: 0,
+			keys: [
+				{ at: 0, view: "0.9/25/120", time: "2027-01-01T00:00:00Z" },
+				{ at: 7, view: "1.1/28/135", time: "2027-01-01T00:20:00Z" },
+			],
+			lines: [{ id: "sats.1", at: 0.4, until: 6.9 }],
+		},
+		{
+			id: "alps",
+			secs: 12,
+			soft: 0.05,
+			query: light,
+			keys: [
+				{ at: 0, view: "11.4/45.9766/7.6585/68t/150r", time: "2026-09-10T05:30:00Z" },
+				{ at: 12, view: "12.2/45.9766/7.6585/70t/215r", time: "2026-09-10T07:00:00Z" },
+			],
+			heads: [{ id: "small", at: 0.8, until: 7.5 }],
+			lines: [
+				{ id: "alps.1", at: 0.8, until: 7.4 },
+				{ id: "alps.2", at: 7.8, until: 11.8 },
+			],
+		},
+		{
+			id: "end",
+			secs: 16,
+			soft: 0.15,
+			query: light,
+			keys: [
+				{ at: 0, view: "13/35.3610/138.7270/55t/10r", time: "2026-12-31T22:30:00Z" },
+				{ at: 9.5, view: "1.6/24/150/0t/0r", time: "2026-12-31T21:30:00Z", soft: 0.25 },
+				{ at: 16, view: "1.35/20/158", time: "2026-12-31T20:40:00Z", soft: 0.2 },
+			],
+			lockup: { at: 9, until: 16, url: "www.ortho-earth.com" },
+			lines: [{ id: "end.1", at: 8.6, until: 14.5 }],
+			credits: { at: 11, until: 16 },
+		},
+	],
+};

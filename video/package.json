@@ -1,0 +1,10 @@
+{
+	"name": "ortho-earth-video",
+	"private": true,
+	"type": "module",
+	"description": "Shoots the V3 videos frame by frame, and writes one version per language.",
+	"license": "GPL-3.0-or-later",
+	"scripts": {
+		"test": "node --test tests/*.test.mjs"
+	}
+}
