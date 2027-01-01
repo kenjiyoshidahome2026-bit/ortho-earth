@@ -52,7 +52,9 @@ if jobs:
     from qwen_tts import Qwen3TTSModel
 
     dev = "cuda" if torch.cuda.is_available() else "cpu"
-    model = Qwen3TTSModel.from_pretrained(MODEL, device_map=dev, dtype=torch.float32 if dev == "cpu" else torch.bfloat16)
+    from huggingface_hub import snapshot_download
+
+    model = Qwen3TTSModel.from_pretrained(snapshot_download(MODEL), device_map=dev, dtype=torch.float32 if dev == "cpu" else torch.bfloat16)
     ear = None
     if a.check:
         from faster_whisper import WhisperModel
