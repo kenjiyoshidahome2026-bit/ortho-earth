@@ -15,7 +15,7 @@ CHORDS = [(38, [57, 62, 64, 66, 69]), (35, [57, 62, 66, 69, 74]), (43, [59, 62, 
 
 
 def add(sig, at, pan=0.0, gain=1.0):
-    i = int(at * SR)
+    i = max(0, int(at * SR))  # 揺らぎで 0 秒より前に出る音がある
     if i >= mix.shape[1]:
         return
     s = sig[: mix.shape[1] - i].astype(np.float32) * gain

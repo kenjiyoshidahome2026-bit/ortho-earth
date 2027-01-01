@@ -182,6 +182,8 @@ export default {
 			page: "kawazu.html",
 			ready: () => window.kawazuReady,
 			soft: 0,
+			// 測った範囲の外（無地の山）が右に広がる前の 3.5 秒を、ゆっくり、左下に寄せて使う
+			clip: { film: "promo", shot: "kawazu", speed: 0.5, crop: 1.1 },
 			wait: 9000,
 			keys: [
 				{ at: 0, view: "17.9/34.79047/138.94067/60t/130r" },
