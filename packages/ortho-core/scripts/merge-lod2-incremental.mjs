@@ -80,6 +80,8 @@ const drop = new Map(); let nWinNew = 0, nWinOld = 0, nOnOld = 0; const onOld = 
 const lostBy = []; const allNew = new Map(), towers = []; let nBack = 0, nTower = 0;   // allNew：升 → 新しい棟の範囲と高さ（面の通しの座標）・towers：負けた既にある棟のうち、細くて高い物
 const topOf = m => { let h = 0; for (const v of m.z) if (v > h) h = v; return h; };
 const boxOf = xy => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let k = 0; k < xy.length; k += 2) { x0 = Math.min(x0, xy[k]); x1 = Math.max(x1, xy[k]); y0 = Math.min(y0, xy[k + 1]); y1 = Math.max(y1, xy[k + 1]); } return [x0, y0, x1, y1]; };
+// --keep-taller=<m>：新しい束の測量が古い時（ウィーン＝2013 年）。既にある立体が <m> 以上で、新しい棟より 3 割以上高いなら、後から建った高層とみなして既にある方を残す（細い塔は下の towers が両方残す）
+const KEEP_TALLER = +(opt("keep-taller") ?? 0) / 0.01; let nTaller = 0;
 const TOWER_RATIO = 1.3, TOWER_MORE = 10 / 0.01, TOWER_AREA = 0.25;   // 新しい棟より 3 割以上かつ 10 m 以上高く、広さ（範囲の箱）が 1/4 以下
 const dropAdd = (n, k) => { let s = drop.get(n); if (!s) drop.set(n, s = new Set()); s.add(k); };
 for (const [n, arr] of lod) {
@@ -102,7 +104,9 @@ for (const [n, arr] of lod) {
 		const [cx, cy] = center(c), onIt = old.filter(q => !mine.includes(q) && onMesh(q.m, cx - q.ox, cy - q.oy));
 		if (onIt.length) { const k = `${r.src}|${MLAYER}|${i}`; dropAdd(n, k); lostBy.push({ n, k, by: onIt }); let s = onOld.get(n); if (!s) onOld.set(n, s = new Set()); s.add(k); nOnOld++; return; }
 		if (!mine.length) return;
-		if (tr.length / 3 > sum) { const h = topOf(m), [a0, b0, a1, b1] = boxOf(c);
+		const taller = KEEP_TALLER > 0 && (() => { const h = topOf(m), [a0, b0, a1, b1] = boxOf(c); return mine.some(q => { const qh = topOf(q.m), [p0, q0, p1, q1] = boxOf(q.m.xy); return qh >= KEEP_TALLER && qh > h * TOWER_RATIO && (p1 - p0) * (q1 - q0) > (a1 - a0) * (b1 - b0) * TOWER_AREA; }); })();
+		if (taller) nTaller++;
+		if (!taller && tr.length / 3 > sum) { const h = topOf(m), [a0, b0, a1, b1] = boxOf(c);
 			for (const q of mine) { dropAdd(q.n, q.key); const qh = topOf(q.m), [p0, q0, p1, q1] = boxOf(q.m.xy); if (qh > h * TOWER_RATIO && qh > h + TOWER_MORE && (p1 - p0) * (q1 - q0) <= (a1 - a0) * (b1 - b0) * TOWER_AREA) towers.push({ q, h: qh, gx: x * EP + q.px, gy: y * EP + q.py }); }
 			nWinNew++; } else { const k = `${r.src}|${MLAYER}|${i}`; dropAdd(n, k); lostBy.push({ n, k, by: mine }); nWinOld++; }
 	});
@@ -117,7 +121,7 @@ if (towers.length) {
 	}
 }
 for (const l of lostBy) if (l.by.every(q => drop.get(q.n)?.has(q.key))) { drop.get(l.n).delete(l.k); onOld.get(l.n)?.delete(l.k); nBack++; }
-console.log(`[merge-inc] 競う：新しい棟が勝った ${nWinNew}・既にある棟が勝った ${nWinOld}・既にある立体に乗るので外した新しい棟 ${nOnOld}・相手も外れたので戻した新しい棟 ${nBack}・高いので残した既にある塔 ${nTower}・${sec()} 秒`);
+console.log(`[merge-inc] 競う：新しい棟が勝った ${nWinNew}・既にある棟が勝った ${nWinOld}・既にある立体に乗るので外した新しい棟 ${nOnOld}・相手も外れたので戻した新しい棟 ${nBack}・高いので残した既にある塔 ${nTower}${KEEP_TALLER ? `・ずっと高い既にある棟に譲った新しい棟 ${nTaller}` : ""}・${sec()} 秒`);
 
 // 地面の高さ（標高の束は手元の置き場か https の置き場＝Range で要るタイルだけ読む）
 const gpm = [], DEM_URL = /^https?:\/\//.test(GROUND_DEM);
