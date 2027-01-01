@@ -18,5 +18,8 @@ val rust = tasks.register<Exec>("rust") {
 	val sdk = android.sdkDirectory
 	environment("ANDROID_NDK_HOME", "$sdk/ndk/${android.ndkVersion}")
 	commandLine("cargo", "ndk", "-t", "arm64-v8a", "-P", "29", "-o", "android/globe/src/main/jniLibs", "build", "--release", "-p", "ortho-android")
+	// 出す先を Gradle に伝える＝伝えないと、前の .so のまま詰めることがある。古いかどうかは cargo が見る
+	outputs.dir("src/main/jniLibs")
+	outputs.upToDateWhen { false }
 }
 tasks.named("preBuild") { dependsOn(rust) }
