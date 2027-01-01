@@ -12,7 +12,9 @@ const at = (p) => new URL(p, import.meta.url).pathname,
 			return createRequire("/")("playwright");
 		}
 	})(),
-	{ createServer } = await import(req.resolve("vite").replace(/index\.cjs$/, "dist/node/index.js")),
+	{ createServer } = await import(
+		req.resolve("vite").replace(/index\.cjs$/, "dist/node/index.js")
+	),
 	[lang = "ja", ids = "", secs] = process.argv.slice(2),
 	words = JSON.parse(readFileSync(at(`words/${lang}.json`), "utf8")),
 	proxy = process.env.HTTPS_PROXY;
@@ -21,7 +23,9 @@ mkdirSync(at("../out/howto"), { recursive: true });
 const server = await createServer({
 	root: at("../../v3"),
 	logLevel: "error",
-	optimizeDeps: { entries: ["index.html", "{app,kit,drop,choro,edit,save}/*.ts"] },
+	optimizeDeps: {
+		entries: ["index.html", "{app,kit,drop,choro,edit,save}/*.ts"],
+	},
 	server: { port: 5173, host: "localhost" },
 });
 let base = "http://localhost:5173/";
@@ -31,20 +35,31 @@ try {
 } catch (e) {
 	console.warn(e.message);
 }
-if (!base.includes(":5173")) throw new Error("port 5173 is in use; the map data is served to that address only");
+if (!base.includes(":5173"))
+	throw new Error(
+		"port 5173 is in use; the map data is served to that address only",
+	);
 const browser = await chromium.launch({
+	...(process.platform === "darwin" && { channel: "chromium" }), // 無いと、Mac では GPU を使わない
 	...(proxy && { proxy: { server: proxy, bypass: "localhost" } }),
 	env: { ...process.env, LANGUAGE: lang },
 	args: [
 		`--lang=${lang}`,
 		"--enable-unsafe-webgpu",
 		"--ignore-gpu-blocklist",
-		...(process.platform === "linux" ? ["--enable-features=Vulkan", "--use-webgpu-adapter=swiftshader"] : []),
+		...(process.platform === "darwin"
+			? ["--use-angle=metal", "--enable-gpu"]
+			: []),
+		...(process.platform === "linux"
+			? ["--enable-features=Vulkan", "--use-webgpu-adapter=swiftshader"]
+			: []),
 	],
 });
 await Promise.all(
 	script.shots
-		.filter((s) => s.mode === "page" && (!ids || ids.split(",").includes(s.id)))
+		.filter(
+			(s) => s.mode === "page" && (!ids || ids.split(",").includes(s.id)),
+		)
 		.map(async (s) => {
 			const t = Date.now();
 			try {
