@@ -318,12 +318,13 @@ test("遠いタイルの建物は軽い束から頼み、近づいたら、箱�
 	}
 });
 
-test("建物の立つ区間：z15 で 150 m、z16 で 50 m、z17 で全部。低スペックモードは z16 から", () => {
+test("建物の立つ区間：z15 で 150 m、z16 で 50 m、z16.6 で全部。低スペックモードは z16 から", () => {
 	const round = (z, lite) => Math.round(standing(z, lite));
 	assert.deepEqual(
-		[15, 16, 17].map((z) => round(z, false)),
-		[-150, 50, 0],
+		[15, 16, 16.6, 17].map((z) => round(z, false)),
+		[-150, 50, 0, 0],
 	);
+	assert.ok(standing(16.55, false) < 5, "5 m の家は z16.55 で立っている"); // 実測の高さで入っている街が、引いた時に平らにならない
 	assert.deepEqual(
 		[16, 16.5, 17].map((z) => round(z, true)),
 		[150, 38, 0],

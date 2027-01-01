@@ -300,8 +300,11 @@ export const BUILDINGS = {
 	/** 立つ前の足形を、何 m 手前の物として地面と比べるか */ lift: 3,
 };
 
-/** 建物を立てる区間（zoom）：from で BUILDINGS.tall より高い棟だけが立ち、寄るほど下限が下がって all で全部立つ。下がり方は bend 乗（usual は真ん中の z16 で 50 m）。lite＝低スペックモード */
-export const RISE = { usual: { from: 15, all: 17, bend: Math.log2(3) }, lite: { from: 16, all: 17, bend: 2 } } as const;
+/** 建物を立てる区間（zoom）：from で BUILDINGS.tall より高い棟だけが立ち、寄るほど下限が下がって all で全部立つ。下がり方は bend 乗（usual は z16 で 50 m）。usual の all は、本当の高さ（5 m ほど）で入っている家が、高さの無い建物の箱（10 m）と同じ所で立つように決めた。lite＝低スペックモード */
+export const RISE = {
+	usual: { from: 15, all: 16.6, bend: Math.log(3) / Math.log(1.6 / 0.6) },
+	lite: { from: 16, all: 17, bend: 2 },
+} as const;
 export const riseFrom = (lite: boolean): number => (lite ? RISE.lite : RISE.usual).from;
 /** この zoom で立つ、一番低い棟の高さ（m）。この 0.8 倍から伸び始める */
 export const leastTall = (zoom: number, lite: boolean): number => {
