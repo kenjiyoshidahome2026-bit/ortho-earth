@@ -16,3 +16,21 @@ Why not plain `ogr2ogr -f GeoJSONSeq`: with GDAL 3.13.3 its memory grows with ev
 - `bake-ee.sh` — Estonia national LOD2 GDB, layer `hooned_lod2`, EPSG:3301 + EVRF2007, id `etak_id`, ground `z_min`.
 - `gdb_tin_geojsonl.py` now takes the country from the environment: `GDB_ID`, `GDB_GROUND`, `GDB_EPSG`, and `GDB_GROUND_NULL_ABOVE_BASE`.
 - Swiss ground: `GELAENDEPUNKT` is empty for 1,738,523 of 2,324,681 buildings. The first bake read empty as 0 and those buildings floated by their elevation. `bake-ch.sh` now sets `GDB_GROUND_NULL_ABOVE_BASE=3.0` (ground = base of the solid + 3 m; where the field is present the base is a median 3.5 m below it), and the baker itself must be the version that ignores missing ground values. Count empty ground fields before baking a new country.
+
+## Added 2027-01-01: Slovenia, Vienna, Prague, Riga, Turku
+
+`city2geojsonl.py` (needs `pip install pyproj numpy`) reads CityJSONSeq tars, CityGML and unclassified GML in any EPSG code and writes one line per building. Bake with `HPX_AUTHALIC=1`.
+
+| Place | Source | Options | Buildings |
+|---|---|---|---|
+| Slovenia | `cityjson.tar` of jakaskerjanc/slovenia-lidar-roofs-and-trees (ODbL) | `--format=cityjson --epsg=3794` and `--ground=ground` in the baker | 1,247,789 |
+| Vienna | wien.gv.at, one zip per 500 m sheet (CC BY 4.0) | `--format=citygml --epsg=31256` | 195,226 |
+| Prague | IPR Praha, 128 GML files tagged lod3 (CC BY) | `--format=citygml --epsg=5514` | 230,071 |
+| Riga | data.gov.lv, 58 GML files without roof/wall classes (CC BY 4.0) | `--format=generic --epsg=3059 --swap` | 111,766 |
+| Turku | city WFS `bldg:Building_LOD2` (CC BY 4.0), fetched with a BBOX filter per 4 km square | `--format=citygml --epsg=3877` | 36,232 of 57,730 (the rest are LoD1 boxes, skipped) |
+
+- Vienna sheet `CCCRRR`: lower left corner = ((CCC - 100) * 500, 300000 + RRR * 500) in EPSG:31256. Sheets outside the city answer 404.
+- Turku ignores `startIndex`; a building on a square's edge comes twice, so the converter drops repeated ids (run it as one shard).
+- `merge-lod2-incremental.mjs` was fixed the same day: a new building and the old one it lost to could both vanish when a third one beat the old one (Vienna's 174 m tower), and slim old towers lost to wide low new buildings. The log now counts both.
+- Fixed on the same day before publishing: a new building that had itself lost to an old solid still removed the footprints under it (the shaft of Prague's Old Town Hall tower vanished and its roof floated; 110 footprints in 50 cells of the five places). `--keep-taller=20` was used for Vienna.
+- Check a publish on the live pages with the real clock: a browser clock pinned to a fixed date repeats an old `?t=` value and reads an old catalog from the CDN.
