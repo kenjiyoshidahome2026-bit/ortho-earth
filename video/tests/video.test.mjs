@@ -43,14 +43,15 @@ test("a voice that is a little long is sped up, and one that is too long is refu
 });
 
 for (const film of films) {
-	const script = (await import(`../${film}/shots.mjs`)).default;
+	const script = (await import(`../${film}/shots.mjs`)).default,
+		told = script.words ?? film;
 	test(`${film}: every language has every line, and lines do not overlap`, () => {
 		const ids = script.shots.map((s) => s.id);
 		assert.equal(new Set(ids).size, ids.length);
 		for (const s of script.shots)
 			if (s.keys) for (const k of s.keys) assert.ok(Object.values(viewOf(k.view)).every(Number.isFinite), `${s.id} ${k.view}`);
-		for (const f of readdirSync(new URL(`${film}/words/`, root))) {
-			const p = plan(script, JSON.parse(readFileSync(new URL(`${film}/words/${f}`, root), "utf8")));
+		for (const f of readdirSync(new URL(`${told}/words/`, root))) {
+			const p = plan(script, JSON.parse(readFileSync(new URL(`${told}/words/${f}`, root), "utf8")));
 			assert.deepEqual(p.missing, [], f);
 			for (const list of [p.lines, p.heads])
 				list.forEach((l, i) => {
@@ -64,6 +65,7 @@ test("the promo videos are 3 minutes and 30 seconds long", async () => {
 	for (const [film, secs] of [
 		["promo", 180],
 		["promo-short", 30],
+		["promo-tall", 30],
 	])
 		assert.equal(
 			(await import(`../${film}/shots.mjs`)).default.shots.reduce((a, s) => a + s.secs, 0),

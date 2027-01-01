@@ -115,7 +115,10 @@ export async function shoot(shot, { width, height, fps, stills }) {
 				globe.jumpTo(v, body);
 				return globe.snapshot({ wait });
 			});
-		else await globe.studio({ w: 1280, h: (1280 * height) / width, ratio: width / 1280 }, all);
+		else {
+			const w = width < height ? 720 : 1280;
+			await globe.studio({ w, h: (w * height) / width, ratio: width / w }, all);
+		}
 	} finally {
 		delete globe.snapshot;
 		if (off) off();

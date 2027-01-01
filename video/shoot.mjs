@@ -31,6 +31,7 @@ if (!/^[\w-]+$/.test(film ?? "") || !existsSync(`${here}${film}/shots.mjs`)) {
 }
 const script = (await import(`./${film}/shots.mjs`)).default,
 	[width, height] = script.size,
+	wide = width < height ? 720 : 1280, // 画面の幅（縦長は電話くらい。lib/inpage.mjs と同じ）
 	fps = +(o.fps ?? script.fps),
 	out = `${here}out/${film}/`,
 	stills = o.still?.split(",").map(Number),
@@ -66,8 +67,8 @@ const credits = new Set();
 
 async function shootGlobe(shot) {
 	const context = await browser.newContext({
-			viewport: { width: 1280, height: Math.round((1280 * height) / width) },
-			deviceScaleFactor: width / 1280,
+			viewport: { width: wide, height: Math.round((wide * height) / width) },
+			deviceScaleFactor: width / wide,
 		}),
 		page = await context.newPage(),
 		file = `${out}clean/${shot.id}.mp4`,
