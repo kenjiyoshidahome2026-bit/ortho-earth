@@ -76,7 +76,7 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 	override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = run {
 		if (!holder.surface.isValid) return@run
 		if (core == 0L) {
-			val s = listOf("map" to sources.map, "patch" to sources.patch, "dem" to sources.dem, "world" to sources.world, "coast" to sources.coast) + sources.buildings.map { "buildings" to it }
+			val s = (listOf("map" to sources.map, "patch" to sources.patch, "dem" to sources.dem, "world" to sources.world, "coast" to sources.coast) + sources.buildings.map { "buildings" to it })
 				.filter { it.second != null }.joinToString("\n") { "${it.first}=${it.second}" }
 			core = Native.create(holder.surface, s, start.lon, start.lat, start.zoom, start.pitch, start.bearing, dpr, tune.samples, tune.aniso, tune.lean, tune.roads, tune.budget, tune.far, tune.trim, tune.thin, tune.small)
 		} else Native.surface(core, holder.surface)
