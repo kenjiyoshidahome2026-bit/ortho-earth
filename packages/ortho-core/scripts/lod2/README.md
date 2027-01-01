@@ -32,3 +32,5 @@ Why not plain `ogr2ogr -f GeoJSONSeq`: with GDAL 3.13.3 its memory grows with ev
 - Vienna sheet `CCCRRR`: lower left corner = ((CCC - 100) * 500, 300000 + RRR * 500) in EPSG:31256. Sheets outside the city answer 404.
 - Turku ignores `startIndex`; a building on a square's edge comes twice, so the converter drops repeated ids (run it as one shard).
 - `merge-lod2-incremental.mjs` was fixed the same day: a new building and the old one it lost to could both vanish when a third one beat the old one (Vienna's 174 m tower), and slim old towers lost to wide low new buildings. The log now counts both.
+- Fixed on the same day before publishing: a new building that had itself lost to an old solid still removed the footprints under it (the shaft of Prague's Old Town Hall tower vanished and its roof floated; 110 footprints in 50 cells of the five places). `--keep-taller=20` was used for Vienna.
+- Check a publish on the live pages with the real clock: a browser clock pinned to a fixed date repeats an old `?t=` value and reads an old catalog from the CDN.
