@@ -12,8 +12,8 @@ export default {
 			query: light,
 			soft: 0.1,
 			keys: [
-				{ at: 0, view: "1.25/12/178", time: "2026-12-31T19:40:00Z" },
-				{ at: 10, view: "1.75/18/160", time: "2026-12-31T21:20:00Z" },
+				{ at: 0, view: "2.15/10/172", time: "2026-12-31T19:40:00Z" },
+				{ at: 10, view: "2.7/18/156", time: "2026-12-31T21:20:00Z" },
 			],
 			lockup: { at: 1.6, until: 9.2 },
 			lines: [{ id: "dawn.1", at: 3.2, until: 9.4 }],
@@ -23,9 +23,9 @@ export default {
 			secs: 18,
 			soft: 0.12,
 			keys: [
-				{ at: 0, view: "1.75/22/150", time: "2026-12-31T23:00:00Z" },
-				{ at: 14, view: "15.6/35.6586/139.7454/0t/0r", time: "2026-12-31T23:40:00Z", soft: 0.12 },
-				{ at: 18, view: "16.1/35.6586/139.7454/62t/25r", time: "2026-12-31T23:50:00Z", soft: 0.35 },
+				{ at: 0, view: "2.7/22/152", time: "2026-12-31T23:00:00Z" },
+				{ at: 14, view: "15.5/35.6586/139.7454/30t/0r", time: "2026-12-31T23:40:00Z", soft: 0.12 },
+				{ at: 18, view: "16.3/35.6586/139.7454/66t/40r", time: "2026-12-31T23:50:00Z", soft: 0.35 },
 			],
 			lines: [
 				{ id: "dive.1", at: 1, until: 7.6 },
@@ -37,8 +37,8 @@ export default {
 			secs: 12,
 			soft: 0.08,
 			keys: [
-				{ at: 0, view: "16.3/35.6586/139.7454/66t/40r", time: "2027-01-01T00:30:00Z" },
-				{ at: 12, view: "16.6/35.6586/139.7454/70t/130r", time: "2027-01-01T01:10:00Z" },
+				{ at: 0, view: "17.0/35.6592/139.7454/68t/-20r", time: "2027-01-01T00:30:00Z" },
+				{ at: 12, view: "17.3/35.6592/139.7454/72t/60r", time: "2027-01-01T01:10:00Z" },
 			],
 			heads: [{ id: "buildings", at: 0.6, until: 6.5 }],
 			lines: [{ id: "tower.1", at: 1, until: 8 }],
@@ -67,8 +67,8 @@ export default {
 			secs: 4,
 			soft: 0,
 			keys: [
-				{ at: 0, view: "15.3/22.2810/114.1600/68t/190r", time: "2026-06-21T00:30:00Z" },
-				{ at: 4, view: "15.45/22.2805/114.1610/68t/202r", time: "2026-06-21T00:50:00Z" },
+				{ at: 0, view: "15.7/22.2835/114.1585/70t/190r", time: "2026-06-21T00:30:00Z" },
+				{ at: 4, view: "15.85/22.2825/114.1590/70t/202r", time: "2026-06-21T00:50:00Z" },
 			],
 		},
 		{
@@ -78,8 +78,8 @@ export default {
 			soft: 0.1,
 			grid: { order: 2, from: 0.5, alpha: 0.75 },
 			keys: [
-				{ at: 0, view: "1.9/12/150" },
-				{ at: 16, view: "2.05/30/20", soft: 0.1 },
+				{ at: 0, view: "2.75/12/150" },
+				{ at: 16, view: "2.85/30/20", soft: 0.1 },
 			],
 			heads: [{ id: "equal", at: 0.8, until: 8 }],
 			lines: [
@@ -92,11 +92,11 @@ export default {
 			secs: 8,
 			query: { light: "0", sat: "1" },
 			direct: true,
-			grid: { order: 2, from: -2, alpha: 0.75 },
+			grid: { order: 2, from: 3.2, alpha: 0.75 },
 			soft: 0,
 			keys: [
-				{ at: 0, view: "1.6/0/20" },
-				{ at: 8, view: "1.6/0/10" },
+				{ at: 0, view: "1.5/0/20" },
+				{ at: 8, view: "1.5/0/10" },
 			],
 			// 地球が開いて、平らな世界地図になる（src/globe.ts の setFlat と同じ動き）
 			each: (globe, t) => {
@@ -113,8 +113,8 @@ export default {
 			soft: 0.08,
 			query: light,
 			keys: [
-				{ at: 0, view: "11.6/35.3610/138.7270/70t/-35r", time: "2026-12-31T21:45:00Z" },
-				{ at: 14, view: "11.9/35.3610/138.7270/66t/25r", time: "2027-01-01T00:00:00Z" },
+				{ at: 0, view: "12.5/35.3610/138.7270/73t/-35r", time: "2026-12-31T22:00:00Z" },
+				{ at: 14, view: "12.7/35.3610/138.7270/73t/25r", time: "2026-12-31T23:50:00Z" },
 			],
 			heads: [{ id: "light", at: 0.8, until: 7 }],
 			lines: [{ id: "fuji.1", at: 1.6, until: 13 }],
@@ -125,8 +125,8 @@ export default {
 			soft: 0.08,
 			query: { windows: "1" },
 			keys: [
-				{ at: 0, view: "16.1/35.6900/139.6950/68t/60r", time: "2026-06-21T09:20:00Z" },
-				{ at: 12, view: "16.3/35.6900/139.6950/70t/110r", time: "2026-06-21T11:20:00Z" },
+				{ at: 0, view: "16.7/35.6895/139.6935/70t/50r", time: "2026-06-21T09:20:00Z" },
+				{ at: 12, view: "16.9/35.6895/139.6935/72t/100r", time: "2026-06-21T11:20:00Z" },
 			],
 			lines: [{ id: "dusk.1", at: 2.5, until: 9 }],
 		},
@@ -147,8 +147,8 @@ export default {
 			body: "moon",
 			soft: 0,
 			keys: [
-				{ at: 0, view: "5.4/-30/-25/50t/0r", time: "2026-12-30T12:00:00Z" },
-				{ at: 7, view: "5.9/-41/-14/60t/20r", time: "2026-12-30T12:00:00Z" },
+				{ at: 0, view: "6.0/-26/-22/55t/0r", time: "2026-12-30T12:00:00Z" },
+				{ at: 7, view: "6.7/-38/-13/66t/18r", time: "2026-12-30T12:00:00Z" },
 			],
 			heads: [{ id: "space", at: 0.6, until: 6.4 }],
 			lines: [{ id: "moon.1", at: 0.8, until: 6.6 }],
@@ -160,8 +160,8 @@ export default {
 			query: { light: "0" },
 			soft: 0,
 			keys: [
-				{ at: 0, view: "5.2/-12/-75/55t/60r" },
-				{ at: 7, view: "5.6/-13/-66/62t/80r" },
+				{ at: 0, view: "6.0/-10/-80/62t/70r" },
+				{ at: 7, view: "6.7/-12/-70/68t/88r" },
 			],
 			lines: [{ id: "mars.1", at: 0.8, until: 4 }],
 		},
@@ -171,8 +171,8 @@ export default {
 			body: "saturn",
 			soft: 0.05,
 			keys: [
-				{ at: 0, view: "-1.4/12/-20", time: "2027-01-01T00:00:00Z" },
-				{ at: 7, view: "-1/18/10", time: "2027-01-01T03:00:00Z" },
+				{ at: 0, view: "-0.55/10/-62", time: "2027-01-01T02:34:00Z" },
+				{ at: 7, view: "-0.25/17/-36", time: "2027-01-01T02:34:00Z" },
 			],
 			lines: [{ id: "saturn.1", at: 0.4, until: 6.9 }],
 		},
@@ -209,8 +209,8 @@ export default {
 			labels: true,
 			soft: 0,
 			keys: [
-				{ at: 0, view: "0.9/25/120", time: "2027-01-01T00:00:00Z" },
-				{ at: 7, view: "1.1/28/135", time: "2027-01-01T00:20:00Z" },
+				{ at: 0, view: "1.6/25/120", time: "2027-01-01T00:00:00Z" },
+				{ at: 7, view: "1.8/28/135", time: "2027-01-01T00:20:00Z" },
 			],
 			lines: [{ id: "sats.1", at: 0.4, until: 6.9 }],
 		},
@@ -236,8 +236,8 @@ export default {
 			query: light,
 			keys: [
 				{ at: 0, view: "13/35.3610/138.7270/55t/10r", time: "2026-12-31T22:30:00Z" },
-				{ at: 9.5, view: "1.6/24/150/0t/0r", time: "2026-12-31T21:30:00Z", soft: 0.25 },
-				{ at: 16, view: "1.35/20/158", time: "2026-12-31T20:40:00Z", soft: 0.2 },
+				{ at: 9.5, view: "2.4/24/150/0t/0r", time: "2026-12-31T21:30:00Z", soft: 0.25 },
+				{ at: 16, view: "2.1/18/160", time: "2026-12-31T20:40:00Z", soft: 0.2 },
 			],
 			lockup: { at: 9, until: 16, url: "www.ortho-earth.com" },
 			lines: [{ id: "end.1", at: 8.6, until: 14.5 }],

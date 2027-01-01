@@ -5,6 +5,11 @@
 	"description": "Shoots the V3 videos frame by frame, and writes one version per language.",
 	"license": "GPL-3.0-or-later",
 	"scripts": {
-		"test": "node --test tests/*.test.mjs"
+		"test": "node --test tests/video.test.mjs"
+	},
+	"dependencies": {
+		"@fontsource/jost": "^5",
+		"@fontsource/orbitron": "^6",
+		"@fontsource/zen-kaku-gothic-new": "^6"
 	}
 }
