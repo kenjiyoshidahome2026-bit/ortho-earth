@@ -461,17 +461,15 @@ export async function shootPage(
 								),
 							);
 						for (const k of ["dragenter", "dragover", "drop"])
-							document
-								.getElementById("globe")
-								.dispatchEvent(
-									new DragEvent(k, {
-										bubbles: true,
-										cancelable: true,
-										dataTransfer: d,
-										clientX: x,
-										clientY: y,
-									}),
-								);
+							document.getElementById("globe").dispatchEvent(
+								new DragEvent(k, {
+									bubbles: true,
+									cancelable: true,
+									dataTransfer: d,
+									clientX: x,
+									clientY: y,
+								}),
+							);
 					},
 					[
 						s.files.map((f) => [
