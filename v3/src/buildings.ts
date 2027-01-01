@@ -33,6 +33,13 @@ export interface Span {
 /** 地面の格子と建物の足元のずれを隠すため、壁を足元と地面の低い方からさらに下へ延ばす（m） */
 const SINK = 4;
 
+/** 高さの記録が無い建物の高さ（m）。足形が小さければ物置や車庫とみなして低くする（v2 の ortho-core の bldheight.ts と同じ決まり）。side＝タイルの 1 辺（m） */
+export function assumed(parts: ArrayLike<number>[], side: number): number {
+	let twice = 0; // 穴は外側と逆回りなので、足せば引かれる
+	for (const r of parts) for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) twice += r[j] * r[i + 1] - r[i] * r[j + 1];
+	return (Math.abs(twice) / 2) * side * side < BUILDINGS.small ? BUILDINGS.smallHeight : BUILDINGS.defaultHeight;
+}
+
 /** spans を渡すと、棟ごとの場所をそこへ書く（建物を選ぶ時だけ） */
 export async function buildBuildings(data: Data, order: number, npix: number, spans?: Span[], make = 0): Promise<Buildings | null> {
 	const light = make & FAR ? await data.farBuildings(order, npix) : null,
@@ -66,17 +73,16 @@ export async function buildBuildings(data: Data, order: number, npix: number, sp
 			cells[side(x) | (side(y) << 1)].push({ size, build });
 		};
 	for (const f of tile.get("buildings")?.features ?? [])
-		if (f.type === 2 && !(make & TALL && (+f.props.tall || +f.props.height || BUILDINGS.defaultHeight) <= TALL_ONLY))
+		if (f.type === 2) {
+			const high = +f.props.height || assumed(f.parts, wide);
+			if (make & TALL && (+f.props.tall || high) <= TALL_ONLY) continue;
 			later(
 				(f.box[0] + f.box[2]) / 2,
 				(f.box[1] + f.box[3]) / 2,
-				Math.max(
-					+f.props.tall || +f.props.height || BUILDINGS.defaultHeight,
-					(Math.max(f.box[2] - f.box[0], f.box[3] - f.box[1]) * wide) / 2,
-				),
+				Math.max(+f.props.tall || high, (Math.max(f.box[2] - f.box[0], f.box[3] - f.box[1]) * wide) / 2),
 				() => {
 					const base = Math.max(0, +f.props.min_height || 0),
-						top = Math.max(base + 0.5, +f.props.height || BUILDINGS.defaultHeight),
+						top = Math.max(base + 0.5, high),
 						tall = +f.props.tall || top; // tall＝積んだ箱の、棟全体の高さ（同じ棟の箱がそろって立つ）
 					const from = idx.length,
 						foot = footOf(f.props.ground, (f.box[0] + f.box[2]) / 2, (f.box[1] + f.box[3]) / 2);
@@ -112,6 +118,7 @@ export async function buildBuildings(data: Data, order: number, npix: number, sp
 					});
 				},
 			);
+		}
 	for (const [name, layer] of tile)
 		if (name !== "buildings")
 			for (const m of layer.meshes) {

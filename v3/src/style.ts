@@ -297,6 +297,8 @@ export const BUILDINGS = {
 	/** 目からこれより遠い（m）タイルは、軽い箱の束（Sources.far）から読む */ near: 2000,
 	/** 一番高い棟（m）＝選ぶ時に、どのタイルを調べるか */ highest: 900,
 	defaultHeight: 10,
+	/** 高さの無い建物のうち、足形がこれ（m²）より狭い物の高さ（m） */ small: 50,
+	smallHeight: 3,
 	/** 立つ前の足形を、何 m 手前の物として地面と比べるか */ lift: 3,
 };
 
