@@ -70,7 +70,7 @@
 		"@deck.gl/layers": "^9.4.3",
 		"@deck.gl/mapbox": "^9.4.3",
 		"quiet-mono": "^1.0.0",
-		"sass": "^1.105.2",
+		"sass": "^2.3.0",
 		"three": "^0.188.0"
 	},
 	"scripts": {
