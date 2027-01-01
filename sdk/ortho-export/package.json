@@ -29,6 +29,6 @@
 		"glbconv": "*"
 	},
 	"optionalDependencies": {
-		"sharp": "^0.35.2"
+		"sharp": "^0.35.6"
 	}
 }

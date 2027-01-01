@@ -19,7 +19,7 @@
 		"@ortho-earth/globe": "*",
 		"common": "*",
 		"native-bucket": "*",
-		"vite": "^8.3.8",
+		"vite": "^8.4.6",
 		"world-data": "*"
 	}
 }
