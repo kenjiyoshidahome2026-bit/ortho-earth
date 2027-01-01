@@ -4,7 +4,7 @@ import fs from "node:fs"; import os from "node:os"; import path from "node:path"
 import { fileURLToPath } from "node:url";
 import { register } from "node:module";
 register("../../tile-formats/src/node-hook.mjs", import.meta.url);
-const { dropFeatures, repPoint, coveredFraction } = await import("../scripts/drop-covered-buildings.mjs");
+const { dropFeatures, repPoint, coveredFraction, footIndex } = await import("../scripts/drop-covered-buildings.mjs");
 const { encodeHpxVt } = await import("../src/healpixvt.ts");
 const { lonLatToXYF, hpxPath, nestOf } = await import("../src/healpix.ts");
 const { meshToHpxTiles } = await import("../scripts/lib/mesh-tiles.mjs");
@@ -60,4 +60,7 @@ fs.rmSync(dir, { recursive: true, force: true });
   ok(coveredFraction(ring, all) === 1 && coveredFraction(ring, none) === 0, "面積の割合：全部と無し");
   const f = coveredFraction(ring, left); ok(f > 0.75 && f < 0.85, `面積の割合：左 8 割（${f.toFixed(2)}）`);
   const L = [[0, 0], [10, 0], [10, 2], [2, 2], [2, 10], [0, 10]], fl = coveredFraction(L, (x, y) => x < 2 || y < 2); ok(fl === 1, "L 字：輪の外の格子点は数えない"); }
+// 点につぶれた三角形（2027-01-02）：同じ格子の中の離れた所まで「足元」とみなさない。普通の三角形と壁は前のまま
+{ const hit = footIndex(Float64Array.from([10, 10, 10, 10, 10, 10, /* 壁 */ 20, 20, 30, 20, 25, 20, 50, 50, 60, 50, 50, 60]), 0, 128, 2);
+  ok(!hit(20, 30) && !hit(10, 10), "つぶれた三角形：上に何も無い所は足元でない"); ok(!hit(25, 25), "壁だけの三角形も足元でない"); ok(hit(52, 52) && !hit(59, 59), "面のある三角形は前のまま"); }
 console.log(`drop-covered: ${n} 件 OK`);
