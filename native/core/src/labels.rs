@@ -143,7 +143,8 @@ struct Queue {
     tiles: Vec<Job>,
     reading: HashSet<Job>,
     inks: Vec<Ask>,
-    inking: Option<(Key, u32)>,
+    /// 絵にしている途中か、出来て受け取りを待つ字＝もう頼まない（頼み直すと、同じ字で版があふれる）
+    inking: HashSet<(Key, u32)>,
     stop: bool,
 }
 type Shared = Arc<(Mutex<Queue>, Condvar)>;
@@ -302,7 +303,7 @@ impl Labels {
                             return;
                         }
                         if let Some(a) = q.inks.pop() {
-                            q.inking = Some((a.key, a.step));
+                            q.inking.insert((a.key, a.step));
                             break a;
                         }
                         q = s.1.wait(q).unwrap();
@@ -373,11 +374,7 @@ impl Labels {
         }
         for _ in 0..16 {
             let Ok((key, step, made)) = self.inked.try_recv() else { return false };
-            let mut q = self.shared.0.lock().unwrap();
-            if q.inking == Some((key, step)) {
-                q.inking = None;
-            }
-            drop(q);
+            self.shared.0.lock().unwrap().inking.remove(&(key, step));
             let item = match key {
                 Key::Name(n) if !self.items.contains_key(&n) => continue,
                 Key::Name(n) => Some(n),
@@ -657,7 +654,7 @@ impl Labels {
         self.stats.ms = now.elapsed().as_secs_f64() * 1e3;
         asks.reverse();
         let mut q = self.shared.0.lock().unwrap();
-        asks.retain(|a| q.inking != Some((a.key, a.step)));
+        asks.retain(|a| !q.inking.contains(&(a.key, a.step)));
         q.inks = asks;
         drop(q);
         self.shared.1.notify_all();
