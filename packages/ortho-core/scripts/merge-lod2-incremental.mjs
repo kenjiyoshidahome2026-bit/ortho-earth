@@ -180,7 +180,7 @@ for (const id of ids) {
 	const tris = [];
 	for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
 		const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= 2 ** z || ny >= 2 ** z) continue;
-		const nn = nestOf(z, FACE, nx, ny), rs = await newTiles(nn), off = onOld.get(nn); if (!rs) continue;
+		const nn = nestOf(z, FACE, nx, ny), rs = await newTiles(nn), off = drop.get(nn); if (!rs) continue;   // 外した新しい棟は全部（既にある棟に負けた物も）足元に数えない＝足形はそのまま（2027-01-01：プラハの旧市庁舎の塔の胴が、屋根だけ残して消えた）
 		for (const r of rs) for (const [j, m] of meshesOf(r.tile[MLAYER]).entries()) if (!off?.has(`${r.src}|${MLAYER}|${j}`)) for (let i = 0; i < m.tris.length; i++) tris.push(m.xy[m.tris[i] * 2] + dx * EP, m.xy[m.tris[i] * 2 + 1] + dy * EP);
 	}
 	const L = tile[LAYER]; EG = L?.extent ?? EG;
