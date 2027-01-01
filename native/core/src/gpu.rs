@@ -73,6 +73,10 @@ pub enum Roads {
     Copies,
     /// 線分を頂点の番号で引く。4 頂点の複製は、スマホの GPU（Mali など）ではまとめて処理できない
     Pulled,
+    /// 測る時だけ：頂点の計算はするが、画面の外へ出す＝塗らない
+    Unpainted,
+    /// 測る時だけ：塗る形は同じで、色は計算しない
+    Plain,
 }
 /// 1 度に描く線分の数の上限（添字が 16 bit に収まる）
 const RUN: u32 = 16384;
@@ -87,6 +91,14 @@ fn pulled(code: &str) -> String {
         "	let i = n & 3u; let s = 10u * (n >> 2u); let a0 = vec3f(S[s], S[s + 1u], S[s + 2u]); let b0 = vec3f(S[s + 3u], S[s + 4u], S[s + 5u]); let run = vec4f(S[s + 6u], S[s + 7u], S[s + 8u], S[s + 9u]);\n	let K = KIND.id; let ca = chart(a0",
     );
     code + "\n@group(2) @binding(0) var<storage, read> S: array<f32>;\n"
+}
+/// 何が重いかを分けて測るための替え方 [元の文, 替える文]
+fn probe(r: Roads) -> Option<[&'static str; 2]> {
+    match r {
+        Roads::Unpainted => Some(["	return V(pos,", "	pos.x += 1e9;\n	return V(pos,"]),
+        Roads::Plain => Some(["fn fs(v: V) -> @location(0) vec4f {", "fn fs(v: V) -> @location(0) vec4f {\n	if (v.uv.x > -1e30) { return vec4f(0.8, 0.7, 0.6, 0.5); }"]),
+        _ => None,
+    }
 }
 /// 絵の質と速さの加減（測って決めるための物）
 #[derive(Clone, Copy, Debug)]
@@ -216,9 +228,14 @@ impl Gpu {
         );
         // offsets の歩幅 0＝1 枚のタイルの線分は、どれも同じ差を読む
         let code = include_str!("../shaders/road.wgsl");
-        let road = if tune.roads == Roads::Pulled {
+        let road = if tune.roads != Roads::Copies {
+            let mut code = pulled(code);
+            if let Some([a, b]) = probe(tune.roads) {
+                assert!(code.contains(a));
+                code = code.replace(a, b);
+            }
             let layouts = [Some(&frame_layout), Some(&kind_layout), Some(&line_layout)];
-            pipe(&pulled(code), &layouts, &[None, buffer(0, Instance, &shift)], false, Some(PrimitiveTopology::TriangleList))
+            pipe(&code, &layouts, &[None, buffer(0, Instance, &shift)], false, Some(PrimitiveTopology::TriangleList))
         } else {
             let buffers = [buffer(size_of::<Segment>() as u64, Instance, &segment), buffer(0, Instance, &shift)];
             pipe(code, &[Some(&frame_layout), Some(&kind_layout)], &buffers, false, Some(PrimitiveTopology::TriangleStrip))
@@ -359,7 +376,7 @@ impl Gpu {
             }
             // 道：縁を全部敷いてから、種類の低い順に中を塗る（タイルを跨いでも重なりの順が同じ）
             p.set_pipeline(&self.road);
-            let pulled = self.roads == Roads::Pulled;
+            let pulled = self.roads != Roads::Copies;
             if pulled {
                 p.set_index_buffer(self.quads.slice(..), IndexFormat::Uint16);
             }

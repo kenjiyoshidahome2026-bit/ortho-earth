@@ -131,7 +131,15 @@ class MainActivity : Activity() {
 		var begun = 0L
 		globe.onFrame = { now, drew ->
 			if (begun == 0L) begun = now
-			globe.stats { s -> if (from == 0L && now - begun > 1_000_000_000L && (s.contains(" missing=0 loading=0 ") || now - begun > 15_000_000_000L)) from = now }
+			// 答えは後から届く＝前の眺めで頼んだ答えで始めないよう、頼んだ時の眺めと時刻で見る
+			val (view, since) = n to begun
+			if (from == 0L && now - since > 1_000_000_000L) globe.stats { s ->
+				val full = s.contains(" missing=0 loading=0 ")
+				if (view == n && from == 0L && (full || now - since > 20_000_000_000L)) {
+					from = now
+					Log.i("ortho-bench", "start=${STILLS[n].first} full=$full waited=${(now - since) / 1_000_000}ms")
+				}
+			}
 			if (from != 0L && now - from > 500_000_000L) {
 				if (last != 0L) times.add((now - last) / 1e6)
 				last = now
@@ -139,7 +147,7 @@ class MainActivity : Activity() {
 			}
 			if (from != 0L && now - from > 3_500_000_000L) {
 				report(STILLS[n].first)
-				globe.stats { Log.i("ortho-bench", it) }
+				globe.stats { s -> Log.i("ortho-bench", s) }
 				n++
 				from = 0L; begun = 0L; last = 0L
 			}

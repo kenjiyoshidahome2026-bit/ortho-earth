@@ -143,6 +143,8 @@ extern "system" fn Java_org_orthoearth_globe_Native_create(
         let a = App::new(w, s, View { lon, lat, zoom, pitch, bearing }, dpr, gpu::Tune { samples: samples as u32, aniso: aniso as u16, lean: lean != 0, roads: match roads {
             0 => gpu::Roads::Off,
             1 => gpu::Roads::Copies,
+            3 => gpu::Roads::Unpainted,
+            4 => gpu::Roads::Plain,
             _ => gpu::Roads::Pulled,
         } }, budget as u64)?;
         Ok(Box::into_raw(Box::new(a)) as jlong)

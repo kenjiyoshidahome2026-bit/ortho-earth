@@ -19,7 +19,7 @@ data class View(val lon: Double, val lat: Double, val zoom: Double, val pitch: D
 /** 束の在りか（フォルダか URL） */
 data class Sources(val map: String, val patch: String? = null, val dem: String? = null, val world: String? = null, val coast: String? = null)
 
-/** 絵の質と速さの加減。roads＝道の描き方（0 無し・1 Web 版と同じ・2 頂点の番号で引く）。budget＝GPU に置いてよいタイルの大きさ（バイト） */
+/** 絵の質と速さの加減。roads＝道の描き方（0 無し・1 Web 版と同じ・2 頂点の番号で引く・測る時だけ 3 塗らない・4 一色で塗る）。budget＝GPU に置いてよいタイルの大きさ（バイト） */
 data class Tune(val samples: Int = 4, val aniso: Int = 8, val lean: Boolean = true, val roads: Int = 2, val budget: Long = 300L shl 20)
 
 /**

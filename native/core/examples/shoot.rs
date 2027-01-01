@@ -1,5 +1,5 @@
 //! 画面の無い所で 1 枚描いて PNG にする。
-//! cargo run --example shoot -- 束のフォルダ 出力.png z/lat/lon/pitch/bearing [幅x高さ] [dpr] [lean 0/1] [道 0/1/2]
+//! cargo run --example shoot -- 束のフォルダ 出力.png z/lat/lon/pitch/bearing [幅x高さ] [dpr] [lean 0/1] [道 0〜4]
 use ortho_core::{Globe, Options, camera::View, data::Sources, gpu};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -38,7 +38,7 @@ fn main() {
     let sources = Sources { map: here("map").expect("a map bundle"), patch: None, dem: here("dem"), world: here("world"), coast: here("coast") };
     let start = View { zoom: v[0], lat: v[1], lon: v[2], pitch: v[3], bearing: v[4] };
     let o = Options { dpr, workers: 4, budget: 512 << 20 };
-    let mut globe = Globe::new(gpu::Gpu::new(device.clone(), queue.clone(), format, gpu::Tune { lean: at(5, "1") == "1", roads: [gpu::Roads::Off, gpu::Roads::Copies, gpu::Roads::Pulled][at(6, "2").parse::<usize>().unwrap()], ..Default::default() }), &sources, start, o, Arc::new(|| {})).expect("the bundles");
+    let mut globe = Globe::new(gpu::Gpu::new(device.clone(), queue.clone(), format, gpu::Tune { lean: at(5, "1") == "1", roads: [gpu::Roads::Off, gpu::Roads::Copies, gpu::Roads::Pulled, gpu::Roads::Unpainted, gpu::Roads::Plain][at(6, "2").parse::<usize>().unwrap()], ..Default::default() }), &sources, start, o, Arc::new(|| {})).expect("the bundles");
     globe.problems.iter().for_each(|p| eprintln!("{p}"));
     let t = Instant::now();
     loop {
