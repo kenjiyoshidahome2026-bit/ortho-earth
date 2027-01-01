@@ -49,8 +49,13 @@ export const buildFacts = () => {
 		name: 'Ortho Earth',
 		url: 'https://www.ortho-earth.com/',
 		tagline: 'One true-scale Earth, for people and their AI agents.',
-		summary: 'An open-source 3D globe map engine for the browser. WebGPU with a WebGL2 fallback, always a round globe (no Mercator mode), terrain at true scale, MapLibre GL JS and CesiumJS code run on it unchanged. No server, no account.',
-		release: { version: rel.version, date: rel.date, changelog: 'https://github.com/kenjiyoshidahome2026-bit/ortho-earth/blob/main/CHANGELOG.md' },
+		summary: 'An open-source 3D globe map engine for the browser, always a round globe (no Mercator mode), terrain at true scale. No server, no account. Two lines: V3 (@ortho-earth/v3, the newest, WebGPU only; the homepage runs it) and V2 (@ortho-earth/globe, WebGPU with a WebGL2 fallback; MapLibre GL JS and CesiumJS code run on it unchanged).',
+		latest: {
+			v3: { package: '@ortho-earth/v3', version: v3.version },
+			v2: { package: globe.name, version: rel.version, date: rel.date },
+			note: 'V3 is the newest line. "release" and "packages" below are V2; V3 is under "v3".',
+		},
+		release: { line: 'V2', version: rel.version, date: rel.date, changelog: 'https://github.com/kenjiyoshidahome2026-bit/ortho-earth/blob/main/CHANGELOG.md' },
 		packages: {
 			[globe.name]: { version: globe.version, license: globe.license, npm: `https://www.npmjs.com/package/${globe.name}` },
 			[core.name]: { version: core.version, license: core.license, npm: `https://www.npmjs.com/package/${core.name}` },

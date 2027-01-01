@@ -30,6 +30,16 @@ test("V3 の頁が全部載る・canonical は sitemap と同じ綴り", async (
 		assert.ok(readFileSync(new URL(f, V3), "utf8").includes(`<link rel="canonical" href="${u}">`), f);
 	}
 });
+test("V3 に同じ頁が在る V2 の頁：canonical は V3 を指し、sitemap に載らない（v3-twins.json）", async () => {
+	const { readFileSync } = await import("node:fs");
+	const { TWINS } = await import("../sitemap.js");
+	for (const [v2, { v3, file }] of Object.entries(TWINS)) {
+		assert.ok(!locs.includes(ORIGIN + v2), `${v2} is in sitemap.xml`);
+		assert.ok(locs.includes(ORIGIN + v3), `${v3} is not in sitemap.xml`);
+		const html = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+		assert.ok(html.includes(`<link rel="canonical" href="${ORIGIN}${v3}">`), `canonical of ${v2} (apps/${file})`);
+	}
+});
 test("canonical が別の頁を指す docs は載せない", () => {
 	for (const p of ["/docs/index", "/docs/GC", "/docs/MO", "/docs/ST"]) assert.ok(!locs.includes(ORIGIN + p), p);
 });

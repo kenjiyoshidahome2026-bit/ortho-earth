@@ -1,0 +1,73 @@
+{
+	"about": "V2 pages whose V3 page shows the same thing. Each V2 page keeps working (it is the way in without WebGPU), but its canonical points to the V3 page, so search engines list the V3 one. The V2 URL is left out of sitemap.xml. file = its page under apps/. Checked by tests/t-sitemap.mjs. The city twins (/yokohama/ etc.) stay on their own: V3 has one page for all cities.",
+	"twins": {
+		"/globe/clock": {
+			"v3": "/v3/clock",
+			"file": "clock/clock.html"
+		},
+		"/globe/quakes/": {
+			"v3": "/v3/quakes",
+			"file": "quakes/index.html"
+		},
+		"/globe/sats": {
+			"v3": "/v3/sats",
+			"file": "sats/sats.html"
+		},
+		"/globe/hex": {
+			"v3": "/v3/hex",
+			"file": "hex/hex.html"
+		},
+		"/globe/parks": {
+			"v3": "/v3/parks",
+			"file": "parks-us/parks.html"
+		},
+		"/globe/physical": {
+			"v3": "/v3/terrain",
+			"file": "physical/physical.html"
+		},
+		"/quiz/": {
+			"v3": "/v3/quiz",
+			"file": "quiz/index.html"
+		},
+		"/world/": {
+			"v3": "/v3/world",
+			"file": "world/index.html"
+		},
+		"/geopbf/": {
+			"v3": "/v3/geopbf",
+			"file": "geopbf-demo/index.html"
+		},
+		"/gishub-jp/": {
+			"v3": "/v3/gishub",
+			"file": "gishub-jp/index.html"
+		},
+		"/japan/census2020/": {
+			"v3": "/v3/census",
+			"file": "census2020/index.html"
+		},
+		"/japan/fireworks": {
+			"v3": "/v3/fireworks",
+			"file": "fireworks/fireworks.html"
+		},
+		"/japan/onsen": {
+			"v3": "/v3/onsen",
+			"file": "onsen/onsen.html"
+		},
+		"/japan/parks": {
+			"v3": "/v3/parks",
+			"file": "parks/parks.html"
+		},
+		"/japan/terrain": {
+			"v3": "/v3/terrain",
+			"file": "terrain/terrain.html"
+		},
+		"/japan/scene": {
+			"v3": "/v3/scene",
+			"file": "scene/scene.html"
+		},
+		"/choju/": {
+			"v3": "/v3/choju",
+			"file": "choju/index.html"
+		}
+	}
+}

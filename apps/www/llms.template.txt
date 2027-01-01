@@ -2,7 +2,7 @@
 
 > Equal to all, fair to the Earth. This is the project for all people on the earth. The earth is round.
 
-One true-scale Earth, for people and their AI agents. Ortho Earth reads the open data of the Earth in your own browser — on a round globe, at true scale, with no server, no account and no install. A map engine built from scratch (WebGPU with a WebGL2 fallback) draws government vector tiles straight onto the sphere, lifts real terrain, and raises 3D cities as you zoom in. Big data is drawn from GeoParquet, the intelligence layer (identify, topology, choropleths) is Gint, and nothing is exaggerated (terrain at real scale).
+One true-scale Earth, for people and their AI agents. Ortho Earth reads the open data of the Earth in your own browser — on a round globe, at true scale, with no server, no account and no install. A map engine built from scratch (V3: WebGPU; V2: WebGPU with a WebGL2 fallback) draws government vector tiles straight onto the sphere, lifts real terrain, and raises 3D cities as you zoom in. Big data is drawn from GeoParquet, the intelligence layer (identify, topology, choropleths) is Gint, and nothing is exaggerated (terrain at real scale).
 
 ## V3 and V2
 
@@ -16,7 +16,8 @@ Ortho Earth has two engines. For a new page, start with V3 unless it must run wi
 
 These numbers are generated from the source at each deploy, so they match the latest release. The same facts as JSON: [facts.json](https://www.ortho-earth.com/facts.json). All guides in one file: [llms-full.txt](https://www.ortho-earth.com/llms-full.txt).
 
-- Latest release: {{release.version}} ({{release.date}}) — `@ortho-earth/globe` {{packages.@ortho-earth/globe.version}}, `@ortho-earth/core` {{packages.@ortho-earth/core.version}}, `@ortho-earth/cesium` {{packages.@ortho-earth/cesium.version}}. What changed: [CHANGELOG](https://github.com/kenjiyoshidahome2026-bit/ortho-earth/blob/main/CHANGELOG.md).
+- Latest V3 release: `@ortho-earth/v3` {{v3.package.version}} ([npm](https://www.npmjs.com/package/@ortho-earth/v3)), the newest line.
+- Latest V2 release: {{release.version}} ({{release.date}}) — `@ortho-earth/globe` {{packages.@ortho-earth/globe.version}}, `@ortho-earth/core` {{packages.@ortho-earth/core.version}}, `@ortho-earth/cesium` {{packages.@ortho-earth/cesium.version}}. What changed: [CHANGELOG](https://github.com/kenjiyoshidahome2026-bit/ortho-earth/blob/main/CHANGELOG.md).
 - MapLibre GL JS code: of {{compatibility.maplibre.graded}} graded official examples (MapLibre GL JS {{compatibility.maplibre.referenceVersion}}), {{compatibility.maplibre.samePicture}} draw the same picture, {{compatibility.maplibre.sameAnswers}} give the same answers with a different picture, {{compatibility.maplibre.runsPartly}} run only in part, {{compatibility.maplibre.doesNotRun}} do not run. Every example with its score: [/maplibre/](https://www.ortho-earth.com/maplibre/).
 - CesiumJS code: of {{compatibility.cesium.graded}} compared Sandcastle examples (CesiumJS {{compatibility.cesium.referenceVersion}}), {{compatibility.cesium.samePicture}} draw the same picture, {{compatibility.cesium.sameAnswers}} give the same answers with a different picture, {{compatibility.cesium.runsPartly}} run only in part, {{compatibility.cesium.doesNotRun}} do not run. Every pair side by side: [/sandcastle/](https://www.ortho-earth.com/sandcastle/).
 - License: the engine is GPL-3.0-or-later (a commercial license is available); the data formats and converters (geopbf, altpbf, geoedit, glbconv, native-bucket) are MIT.
