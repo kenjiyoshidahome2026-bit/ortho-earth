@@ -49,12 +49,32 @@ pub struct Globe {
     pub held: bool,
     /// 重い時、動いている間だけ縁のなめらかさを切る
     pub ease: bool,
-    /// 前のコマの目と、最後に動いた時刻・GPU の時間（ならし・ms）
+    /// 前のコマの目と、最後に動いた時刻
     last: Option<(math::V3, math::V3, std::time::Instant)>,
-    load: f64,
+    pace: Pace,
 }
-/// 動いている間の 1 コマの GPU がこれ（ms）を超えたら、軽い描き方にする。止まってからこの時間で戻す
-const HEAVY: f64 = 14.0;
+/// 動いている間のコマの間隔。GPU の時間では決めない＝余裕のある時は GPU が自分で速さを落とし、いつも忙しく見える
+#[derive(Default)]
+struct Pace {
+    before: Option<std::time::Instant>,
+    /// 直近 32 コマの、間に合わなかった印
+    late: u32,
+}
+impl Pace {
+    /// 1 コマごとに呼ぶ。遅れが続いていれば true
+    fn tick(&mut self, now: std::time::Instant, moving: bool) -> bool {
+        let gap = self.before.replace(now).map_or(0.0, |t| (now - t).as_secs_f64() * 1e3);
+        if !moving {
+            self.late = 0;
+        } else if gap < 200.0 {
+            self.late = self.late << 1 | (gap > LATE) as u32;
+        }
+        self.late.count_ones() >= 4
+    }
+}
+/// 1 コマがこれ（ms）より長ければ、間に合わなかったと見る（60 fps で 1 コマ飛ばすと 33 ms）
+const LATE: f64 = 24.0;
+/// 止まってからこの時間で、きれいな描き方に戻す
 const REST: std::time::Duration = std::time::Duration::from_millis(150);
 impl Globe {
     /// arrived＝タイルが届いた＝もう 1 コマ描いてほしい時に、別の糸から呼ぶ
@@ -64,7 +84,7 @@ impl Globe {
         let data = Arc::new(data);
         let towns = if o.small > 0.0 { Towns::new(data.clone(), o.most, arrived.clone()) } else { None };
         let tiles = Tiles::new(data, o.dpr, o.workers, o.budget, o.far, o.bake, arrived);
-        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, small: o.small, dpr: o.dpr, attribution, problems, held: false, ease: false, last: None, load: 0.0 })
+        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, small: o.small, dpr: o.dpr, attribution, problems, held: false, ease: false, last: None, pace: Pace::default() })
     }
     /// 1 コマを描く。続けてもう 1 コマ要るなら true（届いた物が残っている時）
     pub fn frame(&mut self, to: &wgpu::TextureView, size: (u32, u32)) -> bool {
@@ -75,7 +95,6 @@ impl Globe {
             self.camera.settle(|lon, lat| t.height_at(lon, lat));
         }
         let eye = self.camera.eye();
-        self.load += (self.gpu.gpu_ms() - self.load) * 0.1;
         let now = std::time::Instant::now();
         let since = match self.last {
             Some((pos, fwd, t)) if math::len(math::sub(pos, eye.pos)) < 1e-6 * eye.dist && math::len(math::sub(fwd, eye.fwd)) < 1e-6 => t,
@@ -84,7 +103,8 @@ impl Globe {
         };
         self.last = Some((eye.pos, eye.fwd, since));
         let moving = now - since < REST;
-        self.gpu.light = self.ease && moving && (self.gpu.light || self.load > HEAVY);
+        let late = self.pace.tick(now, moving);
+        self.gpu.light = self.ease && moving && (self.gpu.light || late);
         let more = more || self.gpu.light; // 止まったら、きれいな絵で描き直す
         let (lon, lat, h) = math::to_lon_lat(eye.pos);
         let clearance = (h - self.tiles.height_at(lon, lat)).max(1.0);
@@ -117,5 +137,24 @@ impl Globe {
     }
     pub fn stats(&self) -> &Stats {
         &self.tiles.stats
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+    /// 1 度の引っ掛かりでは軽くせず、遅れが続いた時だけ軽くする
+    #[test]
+    fn only_repeated_delays_count() {
+        let (mut p, mut t) = (Pace::default(), Instant::now());
+        let mut step = |p: &mut Pace, ms: u64, moving| {
+            t += Duration::from_millis(ms);
+            p.tick(t, moving)
+        };
+        assert!((0..100).all(|i| !step(&mut p, if i % 20 == 0 { 66 } else { 17 }, true)));
+        assert!((0..8).any(|i| step(&mut p, if i % 2 == 0 { 33 } else { 17 }, true)));
+        assert!(!step(&mut p, 17, false));
+        assert!(!step(&mut p, 33, true));
     }
 }
