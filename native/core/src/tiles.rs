@@ -72,6 +72,8 @@ pub struct Tiles {
     frame: u64,
     dpr: f64,
     budget: u64,
+    /// 注視点より遠い所を粗くする強さ（0＝しない）。Web 版の低スペックモード（LITE.far）と同じ式
+    far: f64,
     pub stats: Stats,
 }
 impl Drop for Tiles {
@@ -82,7 +84,7 @@ impl Drop for Tiles {
 }
 impl Tiles {
     /// budget＝GPU に置いてよい大きさ（バイト）・arrived＝1 枚届くたびに、別の糸から呼ぶ
-    pub fn new(data: Arc<Data>, dpr: f64, workers: usize, budget: u64, arrived: Arc<dyn Fn() + Send + Sync>) -> Tiles {
+    pub fn new(data: Arc<Data>, dpr: f64, workers: usize, budget: u64, far: f64, arrived: Arc<dyn Fn() + Send + Sync>) -> Tiles {
         let shared = Shared::default();
         let (send, done) = channel();
         for n in 0..workers {
@@ -112,7 +114,7 @@ impl Tiles {
             };
             std::thread::Builder::new().name(format!("tiles-{n}")).spawn(work).expect("a thread");
         }
-        Tiles { tiles: HashMap::new(), shapes: HashMap::new(), shared, done, retry: HashMap::new(), frame: 0, dpr, budget, stats: Stats::default() }
+        Tiles { tiles: HashMap::new(), shapes: HashMap::new(), shared, done, retry: HashMap::new(), frame: 0, dpr, budget, far, stats: Stats::default() }
     }
     pub fn mesh(&self, id: Id) -> &Mesh {
         &self.tiles[&id].mesh
@@ -169,6 +171,7 @@ impl Tiles {
         let mut p = Pick {
             cull: Cull::new(eye),
             px,
+            dist: eye.dist,
             zoom,
             clearance,
             even: (even <= EVEN).then_some(even),
@@ -242,6 +245,8 @@ struct Pick<'a> {
     t: &'a mut Tiles,
     cull: Cull,
     px: f64,
+    /// 目から注視点まで
+    dist: f64,
     zoom: f64,
     clearance: f64,
     even: Option<u32>,
@@ -278,7 +283,7 @@ impl Pick<'_> {
             || ((id.order > 0 || self.zoom < WHOLE)
                 && match self.even {
                     Some(k) => id.order >= k,
-                    None => tile_side(id.order) * self.px / d * slant.powf(0.35) <= SPLIT,
+                    None => tile_side(id.order) * self.px / d * slant.powf(0.35) * (self.dist / d).min(1.0).powf(self.t.far) <= SPLIT,
                 });
         if !fine {
             let mut all = true;

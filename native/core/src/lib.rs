@@ -22,7 +22,11 @@ pub struct Options {
     pub workers: usize,
     /// GPU に置いてよいタイルの大きさ（バイト）
     pub budget: u64,
+    /// 注視点より遠い所を粗くする強さ（0＝しない）
+    pub far: f64,
 }
+/// Web 版の低スペックモードと同じ強さ
+pub const FAR: f64 = 0.7;
 /// 地球儀 1 つ。描く先（画面か絵）は呼ぶ側が持つ
 pub struct Globe {
     pub camera: Camera,
@@ -39,7 +43,7 @@ impl Globe {
     pub fn new(gpu: Gpu, sources: &Sources, view: View, o: Options, arrived: Arc<dyn Fn() + Send + Sync>) -> bundle::Res<Globe> {
         let data = Data::open(sources)?;
         let (attribution, problems) = (data.attribution.clone(), data.problems.clone());
-        let tiles = Tiles::new(Arc::new(data), o.dpr, o.workers, o.budget, arrived);
+        let tiles = Tiles::new(Arc::new(data), o.dpr, o.workers, o.budget, o.far, arrived);
         Ok(Globe { camera: Camera::new(view), gpu, tiles, dpr: o.dpr, attribution, problems, held: false })
     }
     /// 1 コマを描く。続けてもう 1 コマ要るなら true（届いた物が残っている時）
