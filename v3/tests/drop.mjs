@@ -575,6 +575,48 @@ try {
 		await page.locator("#player .close").click();
 	});
 	// KML 2.3 の、地図の図形のほか：隠した物の入り切り・時刻で出入り・絵の印・画面の絵・写真・空中の面・リンク
+	await step("kml-super", async () => {
+		// 2 段の SuperOverlay：引けば赤、寄れば緑（緑は、地図を動かしてから開く）。画面の絵は時刻で入れ替わる
+		const box = (n, s, e, w) => `<north>${n}</north><south>${s}</south><east>${e}</east><west>${w}</west>`,
+			over = (i, b) => `<GroundOverlay><Icon><href>${i}.png</href></Icon><LatLonBox>${b}</LatLonBox></GroundOverlay>`,
+			all = box(35.8, 35.6, 139.9, 139.7),
+			part = box(35.71, 35.69, 139.81, 139.79),
+			year = (y) =>
+				`<Folder><TimeSpan><begin>${y}</begin><end>${y + 1}</end></TimeSpan><ScreenOverlay><name>${y}</name><Icon><href>1.png</href></Icon></ScreenOverlay></Folder>`,
+			doc = (t) => `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>${t}</Document></kml>`,
+			flat = (c) => png(() => c);
+		await page.evaluate(
+			(b) => drop("s.kmz", b64(b)),
+			await b64(
+				zip({
+					"doc.kml": doc(
+						`<NetworkLink><Region><LatLonAltBox>${part}</LatLonAltBox><Lod><minLodPixels>128</minLodPixels></Lod></Region><Link><href>1.kml</href></Link></NetworkLink>${over(0, all)}${year(2000)}${year(2001)}`,
+					),
+					"1.kml": doc(over(1, part)),
+					"0.png": flat([220, 0, 0, 255]),
+					"1.png": flat([0, 160, 0, 255]),
+				}),
+			),
+		);
+		const isGreen = (c) => c[1] > 120 && c[0] < 60;
+		assert.ok(!isGreen(await color(139.8, 35.7, 9)), "red from afar");
+		assert.ok(isGreen(await color(139.8, 35.7, 15)), "green up close");
+		assert.ok(await red(139.75, 35.65, 15), "red beside it");
+		for (const y of [2000, 2001]) {
+			await page.evaluate((y) => (globe.setRate(0), globe.setTime(Date.UTC(y, 6))), y);
+			await color(139.8, 35.7, 15);
+			await page.waitForFunction(
+				(y) =>
+					[...document.querySelectorAll(".screens img")]
+						.filter((i) => i.style.display !== "none")
+						.map((i) => i.alt)
+						.join() === String(y),
+				y,
+				{ timeout: 5000 },
+			);
+		}
+		await page.evaluate(() => globe.setMercator(null)); // 敷いた絵は、次のファイルを開いても残る
+	});
 	await step("kml-besides", async () => {
 		const pt = (name, lon, more = "") =>
 				`<Placemark><name>${name}</name>${more}<Point><coordinates>${lon},35.68</coordinates></Point></Placemark>`,

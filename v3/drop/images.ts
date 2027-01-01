@@ -1,10 +1,12 @@
 // 位置の付いた絵を、メルカトルのタイルにして敷く口：GeoTIFF・置いた写真・KML の重ね絵（@image）。どれも 1 度だけ小さいタイルの束に焼く＝描く worker は要る 1 枚だけを読む。
 // 大きい GeoTIFF は、引いた時の分だけを焼き、寄った時は元のファイルから要る所だけを読む（src/mercator.ts の cog）。
 import { openCog } from "geopbf/cog";
-import { apply3, drawImageQuad, placeCorners, quadMapping } from "geopbf/edit/imagequad";
-import type { Corners, QuadImage } from "geopbf/edit/imagequad";
+import { placeCorners, quadMapping } from "geopbf/edit/imagequad";
+import type { Corners } from "geopbf/edit/imagequad";
 import { mercX, mercY, renewing } from "../src/mercator.ts";
 import type { Mercator } from "../src/mercator.ts";
+import { open, stamp } from "../src/quilt.ts";
+import type { Piece } from "../src/quilt.ts";
 import { boundsOf, gather, plain } from "./tiles.ts";
 
 /** 焼く絵の長い辺の上限（画素・v2 の画像の上限と同じ） */
@@ -81,54 +83,60 @@ async function bake(plates: Plate[], z: number, S: number): Promise<Pick<Mercato
 }
 
 export interface Placed {
-	image: Blob;
+	image: Piece["image"];
 	corners: Corners;
 	alpha?: number;
+	/** 世界の 1 辺がこの画素数より粗い時は出さない（既定 0） */ from?: number;
 }
-/** 四隅で置いた絵。何枚でも 1 つの束に焼く */
+/** 四隅で置いた絵。何枚でも 1 つの束に焼く。寄った時にだけ出る絵（from）が在れば、引いた時の分だけを焼き、残りは要る時に開く（src/quilt.ts） */
 export async function fromPictures(list: Placed[], name: string, credit?: string): Promise<Mercator> {
-	const plates: Plate[] = [],
-		open: ImageBitmap[] = [];
+	const maps = list.map((l) => quadMapping(l.corners)),
+		pieces = list.map(({ image, corners, alpha = 1, from = 0 }, i): Piece => ({ image, corners, alpha, from, box: maps[i].mercBox })),
+		boxes = pieces.map((p) => p.box),
+		opened = new Map<Piece, ImageBitmap>(),
+		sizes = new Set<number>();
 	let world = 0;
-	for (const { image, corners, alpha = 1 } of list) {
-		const im = await createImageBitmap(image),
-			m = quadMapping(corners),
-			{ width: w, height: h } = im,
-			d = (a: number, b: number) => Math.hypot(m.merc[a][0] - m.merc[b][0], m.merc[a][1] - m.merc[b][1]);
-		open.push(im);
-		world = Math.max(world, w / Math.max(d(0, 1), d(3, 2), 1e-9), h / Math.max(d(0, 3), d(1, 2), 1e-9));
-		plates.push({
-			box: m.mercBox,
-			paint(g, z, x, y, S) {
-				const k = S * 2 ** z,
-					at = (u: number, v: number): [number, number] => {
-						const p = apply3(m.H, u, v);
-						return [p[0] * k - x * S, p[1] * k - y * S];
-					};
-				if (Math.abs(m.H[6]) + Math.abs(m.H[7]) < 1e-6) {
-					const [a, b] = at(0, 0),
-						[c, d] = at(1, 0),
-						[e, f] = at(0, 1);
-					g.save();
-					g.globalAlpha = alpha;
-					g.setTransform((c - a) / w, (d - b) / w, (e - a) / h, (f - b) / h, a, b);
-					g.drawImage(im, 0, 0);
-					g.restore();
-				} // 平行四辺形＝1 度で貼れる
-				else drawImageQuad(g, im as QuadImage, corners, (lon, lat) => [mercX(lon) * k - x * S, mercY(lat) * k - y * S], { alpha });
-				return true;
-			},
-		});
+	for (const [i, p] of pieces.entries()) {
+		const { merc } = maps[i],
+			d = (a: number, b: number) => Math.hypot(merc[a][0] - merc[b][0], merc[a][1] - merc[b][1]),
+			across = Math.max(d(0, 1), d(3, 2), 1e-9);
+		if (p.from) {
+			// 同じ大きさの絵は、同じ細かさと見て、1 枚だけ開く
+			const size = Math.round(Math.log2(across) * 4);
+			if (sizes.has(size)) continue;
+			const im = await open(p.image).catch(() => null);
+			if (!im) continue;
+			sizes.add(size);
+			world = Math.max(world, im.width / across);
+			im.close();
+			continue;
+		}
+		const im = await open(p.image);
+		opened.set(p, im);
+		world = Math.max(world, im.width / across, im.height / Math.max(d(0, 3), d(1, 2), 1e-9));
 	}
-	const boxes = plates.map((p) => p.box),
-		{ z, S } = levelOf(world, boxes),
-		out = await bake(plates, z, S);
-	open.forEach((i) => i.close());
-	const deg = list.map((l) => quadMapping(l.corners).bbox);
+	const later = pieces.flatMap((p) => p.from || []),
+		/** 寄った時の絵が混ざらない細かさまでを焼く */ { z, S } = levelOf(Math.min(world, 0.999 * Math.min(...later, Infinity)), boxes),
+		last = later.length ? Math.min(24, Math.max(z, Math.ceil(Math.log2(world / S) - 0.1))) : z,
+		/** どれも寄った時だけの絵なら、一番先に出る物を焼く */ sight = Math.max(S * 2 ** z, Math.min(...pieces.map((p) => p.from))),
+		plates: Plate[] = [];
+	for (const p of pieces) {
+		if (p.from > sight) continue;
+		const im = opened.get(p) ?? (await open(p.image).catch(() => null));
+		if (!im) continue;
+		opened.set(p, im);
+		plates.push({ box: p.box, paint: (g, z, x, y, S) => (stamp(g, im, p.corners, p.alpha, z, x, y, S), true) });
+	}
+	if (!plates.length) throw new Error("no shapes");
+	const out = await bake(plates, z, S);
+	for (const im of opened.values()) im.close();
+	const deg = maps.map((m) => m.bbox);
 	return {
 		name,
 		...out,
 		credit,
+		maxZoom: last,
+		...(last > z && { quilt: { above: z, list: pieces } }),
 		bounds: boundsOf([
 			Math.min(...deg.map((b) => b[0])),
 			Math.min(...deg.map((b) => b[1])),

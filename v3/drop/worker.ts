@@ -1,5 +1,5 @@
 // 開いたファイルを読む worker：V2 と同じ geopbf で、どの形式も GeoPBF にしてから、描ける形に分ける。
-import type { CogLook } from "./images.ts";
+import type { CogLook, Placed as Placement } from "./images.ts";
 import { createGeopbf } from "geopbf";
 import type { ImageFeatureLike } from "geopbf/edit/imagequad";
 import type { Local } from "../src/overlay.ts";
@@ -396,14 +396,16 @@ async function openKml(file: File, url: string | undefined, all: boolean, wish: 
 		k = await readKml(file, url, all);
 	({ tour } = k);
 	const d = await drawn(k),
-		pictures: { image: Blob; corners: Corners; alpha: number }[] = [];
+		pictures: Placement[] = [];
 	for (const s of k.sheets) {
+		if (s.from && !s.image) continue;
 		const ok =
 			s.image &&
-			(await createImageBitmap(s.image)
-				.then((i) => (i.close(), true))
-				.catch(() => false));
-		if (ok) pictures.push({ image: s.image!, corners: s.corners as Corners, alpha: s.alpha });
+			("raw" in s.image ||
+				(await createImageBitmap(s.image)
+					.then((i) => (i.close(), true))
+					.catch(() => false)));
+		if (ok) pictures.push({ image: s.image!, corners: s.corners as Corners, alpha: s.alpha, from: s.from });
 		else {
 			// 絵が読めなければ、枠だけ
 			d.features.push({
@@ -416,7 +418,7 @@ async function openKml(file: File, url: string | undefined, all: boolean, wish: 
 	}
 	const { timed, rest } = timedOf(d.features, name, null, {
 			stills: d.stills,
-			spans: [...d.notes, ...d.slabs].flatMap((n) => (n.avail ? [n.avail] : [])),
+			spans: [...d.notes, ...d.slabs, ...k.screens].flatMap((n) => (n.avail ? [n.avail] : [])),
 			bounds: d.bounds,
 		}),
 		beside: Beside = { slabs: d.slabs, screens: k.screens, view: k.view, hidden: k.hidden, all };

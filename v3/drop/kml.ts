@@ -1,8 +1,11 @@
 // KML 2.3（OGC 12-007r2。2.2 と gx: の拡張も）と KMZ を読む（worker の中）。ここは「何が、どこに、どんな見た目で在るか」まで。描ける形に直すのは kml-draw.ts。
 // 名前空間の URI は 2.3 でも …/kml/2.2 のまま（版は kml 要素の version が示す）。
-import { decodeZIP } from "geopbf/decodeZIP";
+import { entriesOf } from "./archive.ts";
+import type { Entry } from "./archive.ts";
 import { isoMs } from "geopbf/czml";
 import type { View } from "../src/camera.ts";
+import { mercX, mercY } from "../src/mercator.ts";
+import type { Zipped } from "../src/quilt.ts";
 import { remote } from "./remote.ts";
 import { hasTour, readTour, viewIn } from "./scenes.ts";
 import type { Script } from "./scenes.ts";
@@ -63,7 +66,8 @@ export interface Mark {
 }
 export interface Sheet {
 	props: Props;
-	image: Blob | null;
+	/** Zipped＝寄った時にだけ要る絵（まだ開いていない） */ image: Blob | Zipped | null;
+	/** 世界の 1 辺がこの画素数より粗い時は出さない（Region の Lod。0＝いつも出す） */ from: number;
 	/** 左上・右上・右下・左下 */ corners: [number, number][];
 	alpha: number;
 	order: number;
@@ -79,6 +83,7 @@ export interface Screen {
 	/** 左回りの度 */ turn: number;
 	alpha: number;
 	order: number;
+	avail: Interval[] | null;
 }
 export interface Kml {
 	marks: Mark[];
@@ -92,18 +97,20 @@ export interface Kml {
 const FEATURES = new Set(["Placemark", "GroundOverlay", "ScreenOverlay", "PhotoOverlay", "NetworkLink"]),
 	/** 中の地物は、書いてあるだけで、出す物ではない */ OUTSIDE = new Set(["Tour", "NetworkLinkControl", "Update"]),
 	KML = /^https?:\/\/(www\.opengis\.net|earth\.google\.com|www\.google\.com)\/kml\//;
-/** 読む外のファイルの数と、リンクの深さの上限 */
+/** 読む外のファイルの数と、外へのリンクの深さの上限。KMZ の中は数えない（同じ文書は 1 度だけなので、終わる） */
 const FILES = 300,
 	DEEP = 6;
 
 /** ファイルの置き場：KMZ の中（dir＝その文書のフォルダ）か、URL */
 interface Place {
 	key: string;
-	zip?: Map<string, File>;
+	zip?: Map<string, Entry>;
 	/** 書庫そのものの key */ ark?: string;
 	dir?: string;
 	url?: string;
 }
+/** KMZ の中を指す href か */
+const within = (href: string, from: Place): boolean => !!from.zip && !/^[a-z][a-z\d+.-]*:/i.test(href.trim());
 interface Found {
 	body: Blob;
 	place: Place;
@@ -125,26 +132,36 @@ const loose = (s: string): string => {
 };
 class Files {
 	private got = new Map<string, Promise<Found | null>>();
+	/** 読んだ外のファイルの数 */ private far = 0;
+	/** KMZ の中の物を、開かずに探す */
+	entry(href: string, from: Place): Entry | null {
+		const p = href.replace(/#.*$/, "").trim();
+		if (!p || !within(p, from)) return null;
+		return (
+			from.zip!.get(tidy((from.dir ?? "") + "/" + loose(p)).toLowerCase()) ?? from.zip!.get(tidy(loose(p)).toLowerCase()) ?? null // 書庫の根から書く道具もある
+		);
+	}
 	/** href を、書いてある文書から辿る。読めなければ null */
 	find(href: string, from: Place): Promise<Found | null> {
 		const bare = href.replace(/#.*$/, "").trim();
 		if (!bare) return Promise.resolve(null);
-		if (!/^[a-z][a-z\d+.-]*:/i.test(bare) && from.zip) {
-			const p = tidy((from.dir ?? "") + "/" + loose(bare)),
-				f = from.zip.get(p.toLowerCase()) ?? from.zip.get(tidy(loose(bare)).toLowerCase()); // 書庫の根から書く道具もある
-			return Promise.resolve(
-				f
-					? {
-							body: f,
-							place: {
-								key: `${from.ark}!${tidy(f.name).toLowerCase()}`,
-								zip: from.zip,
-								ark: from.ark,
-								dir: tidy(f.name + "/.."),
-							},
-						}
-					: null,
-			);
+		if (within(bare, from)) {
+			const f = this.entry(bare, from);
+			if (!f) return Promise.resolve(null);
+			const key = `${from.ark}!${tidy(f.name).toLowerCase()}`;
+			let r = this.got.get(key);
+			if (!r)
+				this.got.set(
+					key,
+					(r = f.open().then(
+						(body) => ({ body, place: { key, zip: from.zip, ark: from.ark, dir: tidy(f.name + "/..") } }),
+						(e) => {
+							console.warn("[kml]", f.name, String(e?.message ?? e));
+							return null;
+						},
+					)),
+				);
+			return r;
 		}
 		let url: string;
 		try {
@@ -156,7 +173,7 @@ class Files {
 		}
 		let r = this.got.get(url);
 		if (r) return r;
-		if (this.got.size >= FILES) return Promise.resolve(null);
+		if (this.far++ >= FILES) return Promise.resolve(null);
 		r = fetch(url, { credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(30000) })
 			.then(async (a) => {
 				if (!a.ok) throw new Error(`HTTP ${a.status}`);
@@ -296,6 +313,20 @@ function availOf(t: Tag): Interval[] | null {
 	}
 	return null;
 }
+/** Region の Lod：その所が画面で minLodPixels より小さい間は出さない。世界の 1 辺の画素数に直す。入れ物の分も効く */
+function sinceOf(t: Tag): number {
+	let from = 0;
+	for (let p: Tag | null = t; p; p = p.up) {
+		const g = kid(p, "Region"),
+			b = kid(g, "LatLonAltBox", "LatLonBox"),
+			least = amount(kid(g, "Lod"), "minLodPixels") ?? 0,
+			[n, s, e, w] = ["north", "south", "east", "west"].map((k) => amount(b, k));
+		if (least <= 0 || n === null || s === null || e === null || w === null) continue;
+		const size = Math.sqrt((mercX(e < w ? e + 360 : e) - mercX(w)) * (mercY(s) - mercY(n)));
+		if (size > 0) from = Math.max(from, least / size);
+	}
+	return from;
+}
 const shown = (t: Tag): boolean => {
 	for (let p: Tag | null = t; p; p = p.up) if (!yes(p, "visibility", true)) return false;
 	return true;
@@ -383,14 +414,13 @@ class Reader {
 	async doc(f: Found): Promise<Doc | null> {
 		const b = new Uint8Array(await f.body.arrayBuffer());
 		if (b[0] === 0x50 && b[1] === 0x4b) {
-			const l = await decodeZIP(f.body as Blob, { eventTarget: new EventTarget() } as never),
-				list = (Array.isArray(l) ? l : []) as File[],
+			const list = await entriesOf(f.body),
 				zip = new Map(list.map((e) => [tidy(e.name).toLowerCase(), e])),
 				own = list.filter((e) => /\.kml$/i.test(e.name) && !/^__MACOSX\//.test(e.name)),
 				// 主な文書は、書庫の根に在る最初の .kml（附属書 C）
 				main = own.find((e) => !tidy(e.name).includes("/")) ?? own[0];
 			if (!main) return null;
-			return parse(textIn(new Uint8Array(await main.arrayBuffer())), {
+			return parse(textIn(new Uint8Array(await (await main.open()).arrayBuffer())), {
 				key: `${f.place.key}!${tidy(main.name).toLowerCase()}`,
 				zip,
 				ark: f.place.key,
@@ -406,7 +436,17 @@ class Reader {
 	private other(href: string, from: Place): Promise<Doc | null> {
 		const key = from.key + " " + href.replace(/#.*$/, "");
 		let d = this.docs.get(key);
-		if (!d) this.docs.set(key, (d = this.files.find(href, from).then((f) => (f ? this.doc(f) : null))));
+		if (!d)
+			this.docs.set(
+				key,
+				(d = this.files
+					.find(href, from)
+					.then((f) => (f ? this.doc(f) : null))
+					.catch((e) => {
+						console.warn("[kml]", href.slice(0, 200), String(e?.message ?? e));
+						return null;
+					})),
+			);
 		return d;
 	}
 	/** 見た目の札（Style）の並び。後ろほど強い：styleUrl が指す物 → 中に書いた物。StyleMap は normal の側 */
@@ -531,12 +571,13 @@ class Reader {
 				}
 				if (t.name === "NetworkLink") {
 					const href = word(kid(t, "Link", "Url"), "href"),
-						d = href && deep < DEEP ? await this.other(href, doc.place) : null;
+						far = !href || within(href, doc.place) ? 0 : 1,
+						d = href && deep + far <= DEEP ? await this.other(href, doc.place) : null;
 					if (!d) return null;
 					return async () => {
 						if (this.seen.has(d.place.key)) return;
 						d.root.up = t;
-						await this.read(d, deep + 1);
+						await this.read(d, deep + far);
 					};
 				}
 				const seed = this.seed++,
@@ -548,7 +589,9 @@ class Reader {
 					const [parts, look] = await Promise.all([partsOf(t, doc, files), this.look(styles, seed)]);
 					return parts.length ? () => void out.marks.push({ props, parts, look, avail }) : null;
 				}
-				const image = icon && !icon.includes("$[") ? ((await files.find(icon, doc.place))?.body ?? null) : null,
+				const from = t.name === "GroundOverlay" ? sinceOf(t) : 0,
+					later = from && icon ? files.entry(icon, doc.place) : null,
+					image = !later && icon && !icon.includes("$[") ? ((await files.find(icon, doc.place))?.body ?? null) : null,
 					alpha = paintOf(t, seed)?.alpha ?? 1,
 					order = amount(t, "drawOrder") ?? 0;
 				if (icon) props.image = icon.slice(0, 300);
@@ -573,16 +616,21 @@ class Reader {
 									turn: amount(t, "rotation") ?? 0,
 									alpha,
 									order,
+									avail,
 								})
 						: null;
 				}
 				const corners = cornersIn(t);
-				return corners ? () => void out.sheets.push({ props, image, corners, alpha, order, avail }) : null;
+				return corners
+					? () => void out.sheets.push({ props, image: later ? zipped(later) : image, from, corners, alpha, order, avail })
+					: null;
 			}),
 		);
 		for (const f of done) await f?.();
 	}
 }
+/** worker の間で渡せる形（関数を持たない） */
+const zipped = ({ raw, length, full, deflated }: Zipped): Zipped => ({ raw, length, full, deflated });
 /** GroundOverlay の四隅。LatLonQuad は左下から左回り、LatLonBox は真ん中のまわりに左へ回す */
 export function cornersIn(t: Tag): Sheet["corners"] | null {
 	const q = line(kid(kid(t, "LatLonQuad"), "coordinates")?.text);
@@ -619,7 +667,7 @@ export async function readKml(file: File, url?: string, all = false): Promise<Km
 		look = kid(top, "LookAt", "Camera");
 	if (look)
 		out.view = viewIn(`<${look.name}>${look.kids.map((k) => `<${k.name}>${k.text}</${k.name}>`).join("")}</${look.name}>`) ?? undefined;
-	out.sheets.sort((a, b) => a.order - b.order);
+	out.sheets.sort((a, b) => a.order - b.order || a.from - b.from); // 細かい絵ほど上
 	out.screens.sort((a, b) => a.order - b.order);
 	// どれも「初めは出さない」なら、全部を出す（何も無い画面にしない）
 	if (out.hidden && !all && !out.marks.length && !out.sheets.length && !out.screens.length && !out.tour) return readKml(file, url, true);

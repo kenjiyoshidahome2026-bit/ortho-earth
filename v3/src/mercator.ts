@@ -10,6 +10,7 @@ import { distance, items, paintItems, unfold } from "./overlay.ts";
 import type { Feature, Item, Look } from "./overlay.ts";
 import type { BrowserCog } from "geopbf/cog";
 import type { Chart, Charts } from "./georef.ts";
+import type { Pieces, Quilt } from "./quilt.ts";
 import type { Sheet } from "./sheet.ts";
 
 export interface Mercator {
@@ -40,6 +41,7 @@ export interface Mercator {
 		};
 		/** 署名の付いた URL が切れた時に、新しい物を作ってもらう口 */ renew?: string;
 	};
+	/** above より細かい段は、掛かる絵だけを開いて作る（KML の SuperOverlay） */ quilt?: Pieces;
 	/** 濃さ（絵だけ・既定 1） */ alpha?: number;
 	/** 無い所が多い束：無いタイルの代わりに、粗い段を読みに行かない */ sparse?: boolean;
 	/** この上に重ねる絵 */ upon?: Mercator[];
@@ -308,6 +310,7 @@ export class MercatorReader {
 		);
 	}
 	private charts: Promise<Charts> | null = null;
+	private quilt: Promise<Quilt> | null = null;
 	private tiff: Promise<BrowserCog> | null = null;
 	private source(): Promise<BrowserCog> {
 		const { from, stretch, look, renew } = this.m.cog!;
@@ -328,7 +331,7 @@ export class MercatorReader {
 	}
 	private image(z: number, x: number, y: number): Promise<ImageBitmap | null> {
 		return this.images.get(z + "/" + x + "/" + y, async () => {
-			const { cog, charts } = this.m;
+			const { cog, charts, quilt, size = 256 } = this.m;
 			if (charts)
 				return this.outside(z, x, y)
 					? null
@@ -337,6 +340,10 @@ export class MercatorReader {
 				return this.outside(z, x, y)
 					? null
 					: ((await this.source()).renderXYZ(z, x, y, { size: 256, format: "bitmap" }) as Promise<ImageBitmap | null>);
+			if (quilt && z > quilt.above)
+				return this.outside(z, x, y)
+					? null
+					: (await (this.quilt ??= import("./quilt.ts").then((k) => new k.Quilt(quilt.list)))).tile(z, x, y, size);
 			const b = this.outside(z, x, y) ? null : await (await this.read)(z, x, y);
 			return b?.length ? createImageBitmap(new Blob([b as BlobPart])) : null;
 		});

@@ -8,6 +8,9 @@ import { positionAt, SPAN, timedOf } from "../drop/track.ts";
 import { readXML, textIn } from "../drop/xml.ts";
 import { ecef, toLonLat } from "../src/math.ts";
 import { zip } from "./make-tiles.mjs";
+import { entriesOf } from "../drop/archive.ts";
+import { unzip, wanted } from "../src/quilt.ts";
+import { deflateRawSync } from "node:zlib";
 
 const wrap = (s) => `<kml xmlns="http://www.opengis.net/kml/2.2" version="2.3.0"><Document>${s}</Document></kml>`,
 	read = (s, all) => readKml(new File([typeof s === "string" ? wrap(s) : s], "a.kml"), undefined, all),
@@ -262,4 +265,74 @@ test("文書の視点", async () => {
 		`<LookAt><longitude>135</longitude><latitude>34</latitude><range>5000</range><tilt>50</tilt><heading>30</heading></LookAt>${pt("a")}`,
 	);
 	assert.deepEqual([k.view.lon, k.view.lat, k.view.pitch, k.view.bearing], [135, 34, 50, 30]);
+});
+
+/** 段 0〜depth の SuperOverlay。1 段ごとに、左上の 4 分の 1 へ寄る */
+const pyramid = (depth) => {
+	const files = {};
+	for (let i = 0; i <= depth; i++) {
+		const d = 8 / 2 ** i,
+			box = `<north>${40}</north><south>${40 - d}</south><east>${130 + d}</east><west>130</west>`,
+			half = `<north>40</north><south>${40 - d / 2}</south><east>${130 + d / 2}</east><west>130</west>`;
+		files[i ? `t/${i}.kml` : "doc.kml"] = wrap(
+			(i < depth
+				? `<NetworkLink><Region><LatLonAltBox>${half}</LatLonAltBox><Lod><minLodPixels>128</minLodPixels></Lod></Region><Link><href>${i ? "" : "t/"}${i + 1}.kml</href></Link></NetworkLink>`
+				: "") + `<GroundOverlay><Icon><href>${i ? "" : "t/"}${i}.png</href></Icon><LatLonBox>${box}</LatLonBox></GroundOverlay>`,
+		);
+		files[`t/${i}.png`] = `picture ${i}`;
+	}
+	return zip(files);
+};
+test("SuperOverlay：KMZ の中のリンクは深さを数えず、寄った時の絵は開かずに、出る細かさを持つ", async () => {
+	const { sheets } = await read(pyramid(12));
+	assert.equal(sheets.length, 13);
+	assert.ok(sheets[0].image instanceof Blob);
+	assert.equal(sheets[0].from, 0);
+	for (let i = 1; i < 13; i++) {
+		assert.ok(!(sheets[i].image instanceof Blob), "not opened yet");
+		assert.equal(await (await unzip(sheets[i].image)).text(), `picture ${i}`);
+		assert.ok(i < 2 || Math.abs(sheets[i].from / sheets[i - 1].from - 2) < 0.02, "twice as fine at each level");
+	}
+});
+test("SuperOverlay：タイルには、掛かっていて、その細かさで出る絵だけを使う", () => {
+	const at = (from, box) => ({ from, box }),
+		list = [at(0, [0, 0, 1, 1]), at(1000, [0.5, 0.5, 0.75, 0.75]), at(0, [0.9, 0, 1.1, 0.5])],
+		used = (...t) => wanted(list, ...t).map((w) => [list.indexOf(w.p), w.x]);
+	assert.deepEqual(used(1, 1, 1, 256), [[0, 1]]);
+	assert.deepEqual(used(2, 2, 2, 256), [
+		[0, 2],
+		[1, 2],
+	]);
+	assert.deepEqual(
+		used(2, 0, 0, 256),
+		[
+			[0, 0],
+			[2, 4],
+		],
+		"over the date line",
+	);
+});
+test("KMZ：何千も入っていても、解くのは一度に 32 個まで。書いてある長さより膨らむ物は止める", async () => {
+	const files = Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [`${i}.txt`, String(i)])),
+		list = await entriesOf(new Blob([zip(files)]));
+	assert.equal(list.length, 3000);
+	assert.deepEqual((await Promise.all((await Promise.all(list.map((e) => e.open()))).map((b) => b.text()))).slice(-2), ["2998", "2999"]);
+	const raw = deflateRawSync(Buffer.alloc(1e5)),
+		head = Buffer.from(zip({ "": "" })).subarray(0, 30),
+		z = (full) => ({ raw: new Blob([head, raw]), length: raw.length, full, deflated: true });
+	assert.equal((await unzip(z(1e5))).size, 1e5);
+	await assert.rejects(unzip(z(10)));
+});
+test("画面に貼る絵は、入れ物の TimeSpan を受け継ぐ", async () => {
+	const o = (n) => `<ScreenOverlay><name>${n}</name><Icon><href>i.png</href></Icon></ScreenOverlay>`,
+		k = await read(
+			zip({
+				"doc.kml": wrap(o("always") + `<Folder><TimeSpan><begin>1955</begin><end>1960</end></TimeSpan>${o("1955")}</Folder>`),
+				"i.png": "x",
+			}),
+		);
+	assert.deepEqual(
+		k.screens.map((s) => s.avail),
+		[null, [[Date.UTC(1955, 0), Date.UTC(1960, 0)]]],
+	);
 });

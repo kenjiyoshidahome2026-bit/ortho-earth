@@ -26,25 +26,24 @@ export function besides(globe: Globe, { slabs, screens }: Beside): { close(): vo
 		})),
 		off = new AbortController(),
 		box = make("div", { className: "screens" }),
+		shots: { s: Screen; im: HTMLImageElement }[] = [],
 		urls: string[] = [];
 	const step = (): void => {
 			for (const o of solids) {
 				const on = inside(o.slab.avail, globe.time);
 				if (on !== o.on) o.s.move((o.on = on) ? o.slab.pose : null);
 			}
+			for (const { s, im } of shots) im.style.display = inside(s.avail, globe.time) ? "" : "none";
 		},
-		stops = solids.some((o) => o.slab.avail) ? [globe.on("frame", step), globe.on("sky", step)] : [];
-	step();
+		stops = [...slabs, ...screens].some((o) => o.avail) ? [globe.on("frame", step), globe.on("sky", step)] : [];
 	const lay = (): void => {
-		[...box.children].forEach((e, i) => {
-			const im = e as HTMLImageElement,
-				s = screens[i],
-				all: [number, number] = [innerWidth, innerHeight];
-			if (!im.naturalWidth) return;
+		const all: [number, number] = [innerWidth, innerHeight];
+		for (const { s, im } of shots) {
+			if (!im.naturalWidth) continue;
 			const size = sizeOf(s.size, [im.naturalWidth, im.naturalHeight], all),
 				[x, y] = cornerOf(s, size, all);
 			Object.assign(im.style, { left: `${x}px`, bottom: `${y}px`, width: `${size[0]}px`, height: `${size[1]}px` });
-		});
+		}
 	};
 	for (const s of screens) {
 		const src = URL.createObjectURL(s.image),
@@ -55,7 +54,9 @@ export function besides(globe: Globe, { slabs, screens }: Beside): { close(): vo
 		im.onload = lay;
 		im.onerror = () => im.remove();
 		box.append(im);
+		shots.push({ s, im });
 	}
+	step();
 	if (screens.length) {
 		const map = document.getElementById("globe");
 		if (map) map.after(box);
