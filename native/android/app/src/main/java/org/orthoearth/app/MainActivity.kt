@@ -19,6 +19,7 @@ import org.orthoearth.globe.View
 /**
  * 試作の画面：地球儀・測った値・出典。
  * adb から：--es view 14/35.68/139.77/50/20（zoom/緯度/経度/傾き/方位）・--ez bench true（決まった道を動かして測る）
+ * --ez web true＝Web 版の ?bench=1 と同じ場面・同じ動きで測る（影と夜の場面は無い）。
  * --ez still true＝決まった眺めで止まって測る。--ei samples 1・--ei aniso 2・--ez lean false・--ei roads 1・--ei budget 200（MB）・--ef far 0・--ez trim false・--ef thin 0・--ef small 0・--ei most 500000・--ez ease false・--ei fps 0で加減を変える
  */
 class MainActivity : Activity() {
@@ -36,13 +37,14 @@ class MainActivity : Activity() {
 			listOf(r2 + "jtrial/world/buildings-far", r2 + "jtrial-parts/buildings-patch", r2 + "jtrial-parts/buildings"))
 		val bench = intent.getBooleanExtra("bench", false)
 		val still = intent.getBooleanExtra("still", false)
+		val web = intent.getBooleanExtra("web", false)
 		val tune = Tune(
 			intent.getIntExtra("samples", 4), intent.getIntExtra("aniso", 8), intent.getBooleanExtra("lean", true), intent.getIntExtra("roads", 5),
 			intent.getIntExtra("budget", 180).toLong() shl 20, intent.getFloatExtra("far", 0.7f).toDouble(),
 			intent.getBooleanExtra("trim", true), intent.getFloatExtra("thin", 2f).toDouble(), intent.getFloatExtra("small", 4f).toDouble(), intent.getIntExtra("most", 400_000),
 			intent.getBooleanExtra("ease", true), intent.getIntExtra("fps", 60),
 		)
-		val start = intent.getStringExtra("view")?.let(::parse) ?: if (still) STILLS[0].second else if (bench) ROUTE[0] else View(138.5, 36.0, 3.2)
+		val start = intent.getStringExtra("view")?.let(::parse) ?: if (web) SCENES[0].at else if (still) STILLS[0].second else if (bench) ROUTE[0] else View(138.5, 36.0, 3.2)
 		globe = GlobeView(this, sources, start, tune)
 		words = label(Gravity.TOP or Gravity.START)
 		val credit = label(Gravity.BOTTOM or Gravity.END).apply { text = "© OpenStreetMap contributors / EqualTiles" }
@@ -57,8 +59,8 @@ class MainActivity : Activity() {
 		}
 		setContentView(box)
 		globe.onError = { e -> runOnUiThread { words.text = "止まりました：${e.message}" } }
-		if (bench || still) Log.i("ortho-bench", "tune $tune")
-		if (still) still() else if (bench) bench() else watch()
+		if (bench || still || web) Log.i("ortho-bench", "tune $tune")
+		if (web) web() else if (still) still() else if (bench) bench() else watch()
 	}
 	override fun onDestroy() {
 		globe.close()
@@ -162,6 +164,45 @@ class MainActivity : Activity() {
 		}
 	}
 
+	/** 場面ごとに、揃うのを待ってから SPAN 秒だけ動かして測る（v3/app/bench.ts と同じ） */
+	private fun web() {
+		var n = 0
+		var from = 0L
+		var begun = 0L
+		globe.onFrame = frame@{ now, drew ->
+			if (begun == 0L) begun = now
+			val s = SCENES[n]
+			val (view, since) = n to begun
+			if (from == 0L) {
+				if (now - since > 2_500_000_000L) globe.stats { t ->
+					val full = t.contains(" missing=0 loading=0 ") && t.contains(" wait=0 ")
+					if (view == n && from == 0L && (full || now - since > 30_000_000_000L)) {
+						from = now
+						Log.i("ortho-bench", "start=${s.name} full=$full waited=${(now - since) / 1_000_000}ms")
+					}
+				}
+				globe.look(s.at)
+				return@frame
+			}
+			val t = (now - from) / 1e9
+			if (last != 0L) times.add((now - last) / 1e6)
+			last = now
+			if (drew) note()
+			if (t >= SPAN) {
+				report(s.name)
+				n++
+				from = 0L; begun = 0L; last = 0L
+				if (n == SCENES.size) {
+					globe.onFrame = null
+					Log.i("ortho-bench", "done")
+				} else globe.look(SCENES[n].at)
+				return@frame
+			}
+			val per = 360 / (2 * Math.PI * 6378137 * Math.cos(Math.toRadians(s.at.lat)))
+			globe.look(s.at.copy(lon = s.at.lon + s.east * per * t, bearing = (s.at.bearing + s.turn * t) % 360, zoom = s.at.zoom + s.closer * t))
+		}
+	}
+
 	/** 決まった道を同じ速さで動かし、コマの間隔・CPU と GPU の時間・メモリーを記録する（adb logcat -s ortho-bench） */
 	private fun bench() {
 		var from = 0L
@@ -189,7 +230,19 @@ class MainActivity : Activity() {
 			globe.look(View(mix(a.lon, b.lon), mix(a.lat, b.lat), mix(a.zoom, b.zoom), mix(a.pitch, b.pitch), mix(a.bearing, b.bearing)))
 		}
 	}
+	/** 1 秒あたりの動き：東へ（m）・回す（度）・寄る（zoom） */
+	private class Scene(val name: String, val at: View, val east: Double = 0.0, val turn: Double = 0.0, val closer: Double = 0.0)
 	private companion object {
+		const val SPAN = 6.0
+		val SCENES = listOf(
+			Scene("world-spin", View(139.0, 30.0, 2.2), east = 1.2e6),
+			Scene("japan-pan", View(137.5, 36.0, 6.5), east = 40000.0),
+			Scene("fuji-turn", View(138.727, 35.361, 11.5, 62.0), turn = 20.0),
+			Scene("tokyo-plan", View(139.7671, 35.6812, 15.5), east = 250.0),
+			Scene("tokyo-pan", View(139.7671, 35.6812, 17.0, 60.0), east = 120.0),
+			Scene("tokyo-turn", View(139.7671, 35.6812, 16.5, 70.0), turn = 25.0),
+			Scene("zoom-in", View(139.7671, 35.6812, 9.0), closer = 1.2),
+		)
 		/** 1 区間の秒 */
 		const val LEG = 8.0
 		val ROUTE = listOf(
