@@ -9,6 +9,8 @@ export interface Credit {
 	text: string;
 	href?: string;
 	licence?: string;
+	/** 目録の文にこの語があれば、この項は出さない（目録の方が詳しい） */
+	unless?: string;
 }
 export interface Sources {
 	/** 地図（earth・landuse・water・roads）。2 つ目からは「直し」＝同じタイルが在れば、持っている層を差し替える。空＝地図の無い海の色の球（上に絵を重ねて使う） */
@@ -48,7 +50,7 @@ export interface Sources {
 const R2 = "https://r2.equaltiles.org/GIS/hpx/";
 const OSM: Credit = { text: "© OpenStreetMap", href: "https://www.openstreetmap.org/copyright" },
 	SELF: Credit = { text: "EqualTiles" };
-/** R2 の建物の束に混ぜた各国の LoD2。束の目録に入っていないので、ここで足す（v2 の V3_BUILDINGS_LOD2_ATTRIBUTIONS と同じ） */
+/** R2 の建物の束に混ぜた各国の LoD2。建物の目録（版数 1.0 から）が国と州ごとに言う。目録を読む前と、遠くの箱の束だけの間はこの短い版を出す */
 const LOD2: Credit[] = [
 	{ text: "3DBAG by tudelft3d and 3DGI (CC BY 4.0)", href: "https://3dbag.nl/" },
 	{ text: "swissBUILDINGS3D © swisstopo", href: "https://www.swisstopo.admin.ch/" },
@@ -59,12 +61,12 @@ const LOD2: Credit[] = [
 		licence: "https://geoportaal.maaruum.ee/opendata-licence",
 	},
 	{
-		text: "LoD2 3D-Gebäudemodelle © GeoBasis-DE / Vermessungsverwaltungen der Länder (dl-de/by-2-0, dl-de/zero-2-0)",
+		text: "LoD2 3D-Gebäudemodelle © GeoBasis-DE / Vermessungsverwaltungen der Länder (dl-de/by-2-0, dl-de/zero-2-0, CC BY 4.0)",
 		licence: "https://www.govdata.de/dl-de/by-2-0",
 	},
 	{ text: "Modele 3D budynków LOD2 © GUGiK", href: "https://www.geoportal.gov.pl/" },
 	{ text: "3D Building Model © City of New York", href: "https://opendata.cityofnewyork.us/" },
-];
+].map((c) => ({ ...c, unless: "3DBAG" }));
 /** 本物の雲を入れた時だけ出す出典。年は、見ている観測の年 */
 export const cloudCredit = (year: number): Credit[] => [
 	{
@@ -112,7 +114,7 @@ export const folder = (base: string): Sources => {
 /** 画面に出す出典：足す分＋目録の文を項目ごとに分けた物。同じ物と、「© OpenStreetMap」だけの項の重なりは 1 つにする */
 export function credits(extra: Credit[], catalogs: string[]): Credit[] {
 	const osm = extra.includes(OSM),
-		out = new Map(extra.map((c) => [c.text, c]));
+		out = new Map(extra.filter((c) => !c.unless || !catalogs.some((t) => t.includes(c.unless!))).map((c) => [c.text, c]));
 	for (const text of catalogs.flatMap((t) => t.split(/\s*(?:·|\n)\s*/)).map((t) => t.trim()))
 		if (text && !out.has(text) && !(osm && /^©?\s*OpenStreetMap( contributors)?( \(ODbL\))?\.?$/i.test(text))) out.set(text, { text });
 	return [...out.values()];

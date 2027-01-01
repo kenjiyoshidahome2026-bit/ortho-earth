@@ -84,13 +84,15 @@ export const LOD2_ATTRIBUTIONS: readonly [RegExp, string][] = [
 export const lod2Attribution = (urls: readonly string[]): string[] => [...new Set(urls.flatMap(u => LOD2_ATTRIBUTIONS.filter(([re]) => re.test(u)).map(([, a]) => a)))];
 /** 建物の束・差し替えの束の目録の出典（地の文）を画面の出典へ。「·」「;」・改行で区切った項目ごとに重複を除き、OSM の項は基図の出典と重なるので出さない（2026-12-21 ヘッセン：dl-de/by-2-0 は出典を見せるのが条件） */
 export const buildingsAttribution = (texts: readonly (string | null | undefined)[]): string[] => [...new Set(texts.flatMap(t => (t ?? "").split(/\s*(?:·|;|\n)\s*/)).map(t => t.trim()).filter(t => t && !/^©?\s*OpenStreetMap\b/i.test(t)))].map(escHtml);
-/** 新版の建物の束（jtrial/world/buildings/）に焼く時に統合した各国の LoD2 の出典。今の束の目録の attribution に入っていないので、目録を直すまで頁が足す（2026-12-21） */
+/** 新版の建物の束（jtrial/world/buildings/）に焼く時に統合した各国の LoD2 の出典。建物の目録（版数 1.0＝2027-01-02 から）が国と州ごとに言うので、目録が読めないか前の版の時だけ頁が足す */
 export const V3_BUILDINGS_LOD2_ATTRIBUTIONS: readonly string[] = [
 	...LOD2_ATTRIBUTIONS.filter(([re]) => re !== KAWAZU_RE).map(([, a]) => a),   // 橋の束は建物の束に統合していない（束の出典の方で出る）
-	'LoD2 3D-Gebäudemodelle © GeoBasis-DE / Vermessungsverwaltungen der Länder (<a href="https://www.govdata.de/dl-de/by-2-0" target="_blank">dl-de/by-2-0</a>, dl-de/zero-2-0)',
+	'LoD2 3D-Gebäudemodelle © GeoBasis-DE / Vermessungsverwaltungen der Länder (<a href="https://www.govdata.de/dl-de/by-2-0" target="_blank">dl-de/by-2-0</a>, dl-de/zero-2-0, CC BY 4.0)',
 	'Modele 3D budynków LOD2 © <a href="https://www.geoportal.gov.pl/" target="_blank">GUGiK</a>',
 	'3D Building Model © <a href="https://opendata.cityofnewyork.us/" target="_blank">City of New York</a>',
 ];
+/** 建物の目録の出典が各国の LoD2 を言っていなければ、上の文を足す */
+export const v3BuildingsLod2 = (catalogs: readonly (string | null | undefined)[]): readonly string[] => catalogs.some(t => t?.includes("3DBAG")) ? [] : V3_BUILDINGS_LOD2_ATTRIBUTIONS;
 export const GSI_ATTRIBUTION = '<a href="https://github.com/gsi-cyberjapan/optimal_bvmap" target="_blank">国土地理院最適化ベクトルタイル</a>を加工して作成';
 /** 土地利用（landuse）を持つ最も細かい段（焼きの --landuse-max）。それより細かいタイルの下には、この段の祖先の緑を敷く */
 export const LANDUSE_MAX_ORDER = 10;

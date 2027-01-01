@@ -1,6 +1,7 @@
 // 頁の計器と出典。
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { scaleLength } from "../app/hud.ts";
 import { DEFAULT, credits } from "../src/sources.ts";
 
@@ -21,6 +22,12 @@ test("出典：足す分が先・同じ物は 1 つ・OSM だけの項は重ね�
 	assert.deepEqual(text.slice(-2), ["Overture Maps", "© OpenStreetMap contributors, Microsoft"]);
 	assert.ok(["3DBAG", "swisstopo", "Estonia", "GeoBasis-DE", "GUGiK", "New York"].every((n) => text.some((t) => t.includes(n))));
 	assert.deepEqual(credits([], ["© OpenStreetMap contributors"]), [{ text: "© OpenStreetMap contributors" }]);
+});
+test("出典：各国の LoD2 は、建物の目録（版数 1.0 から）が言えばそちらだけ・1 項目が 1 つの出典になる", async () => {
+	const list = JSON.parse(await readFile(new URL("../../packages/ortho-core/scripts/lod2/credits.json", import.meta.url), "utf8")),
+		text = credits(DEFAULT.credit, [list.join(" · ")]).map((c) => c.text);
+	assert.deepEqual(text.slice(-list.length), list);
+	for (const n of ["3DBAG", "swisstopo", "Estonia", "GUGiK", "New York"]) assert.equal(text.filter((t) => t.includes(n)).length, 1, n);
 });
 test("注意の文：https の URL だけがリンクになる", async () => {
 	globalThis.document = { createElement: (tag) => ({ tag, append() {} }) };
