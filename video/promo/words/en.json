@@ -1,0 +1,32 @@
+{
+	"title": "Introducing Ortho Earth V3 (3 min)",
+	"heads": {
+		"buildings": ["2.54 billion", "The world's buildings in 3D"],
+		"equal": ["Equal in area", "EqualTiles: every tile covers the same area"],
+		"light": ["Light and shadow", "Worked out from the height of the Sun"],
+		"space": ["Beyond the Earth", "The Moon, Mars, Venus and Mercury in relief"],
+		"data": ["Make it your map", "Point clouds, statistics, satellites, GIS files"],
+		"small": ["Under 120 KB", "Code and styles read at start-up (gzip)"]
+	},
+	"lines": {
+		"dawn.1": { "text": "On New Year's Day 2027,\nOrtho Earth reached its third version." , "say": "On New Year's Day, twenty twenty-seven, Ortho Earth reached its third version." },
+		"dive.1": { "text": "From space down to a street corner,\nin one move, without changing screens." },
+		"dive.2": { "text": "Maps, terrain and buildings all grow finer\nas you come closer." },
+		"tower.1": { "text": "It draws about 2.54 billion buildings\naround the world, in 3D.", "say": "It draws about two and a half billion buildings around the world, in three D." },
+		"cities.1": { "text": "New York, Amsterdam, Hong Kong:\nyou can come down to any of them the same way." },
+		"equal.1": { "text": "It stands on EqualTiles, which divides the whole Earth\ninto tiles of the same area.", "say": "It stands on Equal Tiles, which divides the whole Earth into tiles of the same area." },
+		"equal.2": { "text": "Countries on the equator and countries near the poles\nare treated alike." },
+		"flat.1": { "text": "Unfold it into a flat world map,\nand areas still compare truly." },
+		"fuji.1": { "text": "The colors of dawn and dusk come from the height of the Sun.\nMountains and buildings cast the shadows of that hour." },
+		"dusk.1": { "text": "After sunset,\nlights come on in the city's windows." },
+		"clouds.1": { "text": "The clouds are real, as weather satellites saw them.\nFor the sky right now, about 30 to 60 minutes ago.", "say": "The clouds are real, seen by weather satellites. For the sky right now, up to about an hour ago." },
+		"moon.1": { "text": "The map goes on beyond the Earth.\nThis is the Moon." },
+		"mars.1": { "text": "And these are the canyons of Mars." },
+		"saturn.1": { "text": "Pick a date and time, and the planets\nand moons take their places." },
+		"data.1": { "text": "Surveyed point clouds, population figures and satellites\nin motion can all be seen on the same Earth." },
+		"sats.1": { "text": "To open your own GIS files,\njust drop them on the map.", "say": "To open your own G I S files, just drop them on the map." },
+		"alps.1": { "text": "The code read at start-up is under 120 KB.\nThere is nothing to install.", "say": "The code read at start-up is under a hundred and twenty kilobytes. There is nothing to install." },
+		"alps.2": { "text": "It opens right away\nin any browser with WebGPU.", "say": "It opens right away in any browser with Web G P U." },
+		"end.1": { "text": "Ortho Earth V3.\nOpen it in your browser.", "say": "Ortho Earth, V three. Open it in your browser." }
+	}
+}

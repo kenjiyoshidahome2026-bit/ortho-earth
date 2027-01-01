@@ -1,0 +1,21 @@
+name: video
+on:
+  pull_request:
+    paths: ["video/**", "v3/src/camera.ts", ".github/workflows/video.yml"]
+  push:
+    branches: [main]
+    paths: ["video/**", ".github/workflows/video.yml"]
+permissions:
+  contents: read
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # 台本と原稿の検定だけ（撮影はしない）
+      - run: npm test
+        working-directory: video
