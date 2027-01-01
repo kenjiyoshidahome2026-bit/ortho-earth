@@ -16,6 +16,7 @@ internal object Native {
 	@JvmStatic external fun frame(at: Long): Boolean
 	@JvmStatic external fun gesture(at: Long, x0: Double, y0: Double, x1: Double, y1: Double, scale: Double, turn: Double, tilt: Double)
 	@JvmStatic external fun held(at: Long, held: Boolean)
+	@JvmStatic external fun hot(at: Long, hot: Boolean)
 	@JvmStatic external fun look(at: Long, lon: Double, lat: Double, zoom: Double, pitch: Double, bearing: Double)
 	@JvmStatic external fun stats(at: Long): String
 }

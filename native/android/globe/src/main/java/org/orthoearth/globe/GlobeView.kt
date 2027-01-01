@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
 import android.util.Log
 import android.view.Choreographer
 import android.view.MotionEvent
@@ -43,6 +44,9 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 	/** 開けなかった・止まった（描く糸から） */
 	var onError: ((Throwable) -> Unit)? = null
 
+	private val power = context.getSystemService(PowerManager::class.java)
+	/** 端末の熱の段階（2＝少し熱い）。上がる前から描く手間を減らし、遅くなるのを防ぐ */
+	private val heat = PowerManager.OnThermalStatusChangedListener { s -> run { if (core != 0L) Native.hot(core, s >= PowerManager.THERMAL_STATUS_MODERATE) } }
 	init {
 		holder.addCallback(this)
 	}
@@ -68,7 +72,10 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 		hand.post {
 			closed = true
 			showing = false
-			if (core != 0L) Native.destroy(core)
+			if (core != 0L) {
+				power.removeThermalStatusListener(heat)
+				Native.destroy(core)
+			}
 			core = 0L
 			thread.quitSafely()
 		}
@@ -81,6 +88,8 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 			val s = (listOf("map" to sources.map, "patch" to sources.patch, "dem" to sources.dem, "world" to sources.world, "coast" to sources.coast) + sources.buildings.map { "buildings" to it })
 				.filter { it.second != null }.joinToString("\n") { "${it.first}=${it.second}" }
 			core = Native.create(holder.surface, s, start.lon, start.lat, start.zoom, start.pitch, start.bearing, dpr, tune.samples, tune.aniso, tune.lean, tune.roads, tune.budget, tune.far, tune.trim, tune.thin, tune.small, tune.most, tune.ease)
+			Native.hot(core, power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE)
+			power.addThermalStatusListener({ it.run() }, heat)
 		} else Native.surface(core, holder.surface)
 		// 画面の書き換えを遅くしてもらう＝軽い眺めで GPU を休ませ、熱を溜めない（端末の設定は変わらない）
 		if (Build.VERSION.SDK_INT >= 30) holder.surface.setFrameRate(tune.fps.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)

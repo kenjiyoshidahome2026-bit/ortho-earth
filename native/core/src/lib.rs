@@ -49,6 +49,10 @@ pub struct Globe {
     pub held: bool,
     /// 重い時、動いている間だけ縁のなめらかさを切る
     pub ease: bool,
+    /// 端末が熱い。ease なら、動いている間は初めから軽く描く
+    pub hot: bool,
+    /// 頼まれた眺めのまま＝届いた地形の高さにだけ合わせ、経緯度と zoom は変えない。指で動かすまで
+    staying: bool,
     /// 前のコマの目と、最後に動いた時刻
     last: Option<(math::V3, math::V3, std::time::Instant)>,
     pace: Pace,
@@ -59,6 +63,8 @@ struct Pace {
     before: Option<std::time::Instant>,
     /// 直近 32 コマの、間に合わなかった印
     late: u32,
+    /// 間に合ったコマが続いた数
+    steady: u32,
 }
 impl Pace {
     /// 1 コマごとに呼ぶ。遅れが続いていれば true
@@ -66,10 +72,16 @@ impl Pace {
         let gap = self.before.replace(now).map_or(0.0, |t| (now - t).as_secs_f64() * 1e3);
         if !moving {
             self.late = 0;
+            self.steady = 0;
         } else if gap < 200.0 {
             self.late = self.late << 1 | (gap > LATE) as u32;
+            self.steady = if gap > LATE { 0 } else { self.steady + 1 };
         }
         self.late.count_ones() >= 4
+    }
+    /// もう間に合っている（60 fps で約 3 秒）
+    fn calm(&self) -> bool {
+        self.steady >= 180
     }
 }
 /// 1 コマがこれ（ms）より長ければ、間に合わなかったと見る（60 fps で 1 コマ飛ばすと 33 ms）
@@ -84,7 +96,21 @@ impl Globe {
         let data = Arc::new(data);
         let towns = if o.small > 0.0 { Towns::new(data.clone(), o.most, arrived.clone()) } else { None };
         let tiles = Tiles::new(data, o.dpr, o.workers, o.budget, o.far, o.bake, arrived);
-        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, small: o.small, dpr: o.dpr, attribution, problems, held: false, ease: false, last: None, pace: Pace::default() })
+        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, small: o.small, dpr: o.dpr, attribution, problems, held: false, ease: false, hot: false, staying: true, last: None, pace: Pace::default() })
+    }
+    /// この眺めにする
+    pub fn look(&mut self, view: View) {
+        self.camera.set(view);
+        self.staying = true;
+    }
+    /// 指の動き（画面の目盛り px）。camera の gesture と同じ
+    pub fn gesture(&mut self, from: (f64, f64), to: (f64, f64), scale: f64, turn: f64) {
+        self.staying = false;
+        self.camera.gesture(from.0, from.1, to.0, to.1, scale, turn);
+    }
+    pub fn tilt(&mut self, degrees: f64) {
+        self.staying = false;
+        self.camera.tilt(degrees);
     }
     /// 1 コマを描く。続けてもう 1 コマ要るなら true（届いた物が残っている時）
     pub fn frame(&mut self, to: &wgpu::TextureView, size: (u32, u32)) -> bool {
@@ -92,7 +118,11 @@ impl Globe {
         (self.camera.w, self.camera.h) = (size.0 as f64 / self.dpr, size.1 as f64 / self.dpr);
         if !self.held {
             let t = &self.tiles;
-            self.camera.settle(|lon, lat| t.height_at(lon, lat));
+            if self.staying {
+                self.camera.height = t.height_at(self.camera.view.lon, self.camera.view.lat);
+            } else {
+                self.camera.settle(|lon, lat| t.height_at(lon, lat));
+            }
         }
         let eye = self.camera.eye();
         let now = std::time::Instant::now();
@@ -104,7 +134,7 @@ impl Globe {
         self.last = Some((eye.pos, eye.fwd, since));
         let moving = now - since < REST;
         let late = self.pace.tick(now, moving);
-        self.gpu.light = self.ease && moving && (self.gpu.light || late);
+        self.gpu.light = self.ease && moving && (self.hot || late || self.gpu.light && !self.pace.calm());
         let more = more || self.gpu.light; // 止まったら、きれいな絵で描き直す
         let (lon, lat, h) = math::to_lon_lat(eye.pos);
         let clearance = (h - self.tiles.height_at(lon, lat)).max(1.0);
@@ -154,6 +184,8 @@ mod tests {
         };
         assert!((0..100).all(|i| !step(&mut p, if i % 20 == 0 { 66 } else { 17 }, true)));
         assert!((0..8).any(|i| step(&mut p, if i % 2 == 0 { 33 } else { 17 }, true)));
+        assert!(!p.calm());
+        assert!((0..180).any(|_| !step(&mut p, 17, true) && p.calm()));
         assert!(!step(&mut p, 17, false));
         assert!(!step(&mut p, 33, true));
     }

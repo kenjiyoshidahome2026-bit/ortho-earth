@@ -190,9 +190,9 @@ extern "system" fn Java_org_orthoearth_globe_Native_gesture(
         let a = app(at)?;
         let k = 1.0 / a.dpr;
         if tilt != 0.0 {
-            a.globe.camera.tilt(tilt);
+            a.globe.tilt(tilt);
         } else {
-            a.globe.camera.gesture(x0 * k, y0 * k, x1 * k, y1 * k, scale, turn);
+            a.globe.gesture((x0 * k, y0 * k), (x1 * k, y1 * k), scale, turn);
         }
         a.dirty.store(true, Ordering::Release);
         Ok(())
@@ -211,8 +211,15 @@ extern "system" fn Java_org_orthoearth_globe_Native_held(mut env: JNIEnv, _: JCl
 extern "system" fn Java_org_orthoearth_globe_Native_look(mut env: JNIEnv, _: JClass, at: jlong, lon: jdouble, lat: jdouble, zoom: jdouble, pitch: jdouble, bearing: jdouble) {
     guard(&mut env, (), |_| {
         let a = app(at)?;
-        a.globe.camera.set(View { lon, lat, zoom, pitch, bearing });
+        a.globe.look(View { lon, lat, zoom, pitch, bearing });
         a.dirty.store(true, Ordering::Release);
+        Ok(())
+    })
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_hot(mut env: JNIEnv, _: JClass, at: jlong, hot: jboolean) {
+    guard(&mut env, (), |_| {
+        app(at)?.globe.hot = hot != 0;
         Ok(())
     })
 }
