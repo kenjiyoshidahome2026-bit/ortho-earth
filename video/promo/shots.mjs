@@ -83,8 +83,8 @@ export default {
 			],
 			heads: [{ id: "equal", at: 0.8, until: 8 }],
 			lines: [
-				{ id: "equal.1", at: 1, until: 8.4 },
-				{ id: "equal.2", at: 9.2, until: 15.4 },
+				{ id: "equal.1", at: 1, until: 8.2 },
+				{ id: "equal.2", at: 8.5, until: 15.8 },
 			],
 		},
 		{
@@ -182,6 +182,8 @@ export default {
 			page: "kawazu.html",
 			ready: () => window.kawazuReady,
 			soft: 0,
+			// 測った範囲の外（無地の山）が右に広がる前の 3.5 秒を、ゆっくり、左下に寄せて使う
+			clip: { film: "promo", shot: "kawazu", speed: 0.5, crop: 1.1 },
 			wait: 9000,
 			keys: [
 				{ at: 0, view: "17.9/34.79047/138.94067/60t/130r" },
@@ -206,7 +208,6 @@ export default {
 			secs: 7,
 			page: "sats.html",
 			ready: () => window.satsReady,
-			labels: true,
 			soft: 0,
 			keys: [
 				{ at: 0, view: "2.1/25/120", time: "2027-01-01T00:00:00Z" },
