@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 	<application android:label="Ortho Earth 試作" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
+		<!-- 試作だけ：重い所を測る道具（simpleperf）に見せる -->
+		<profileable android:shell="true" />
 		<activity
 			android:name=".MainActivity"
 			android:exported="true"

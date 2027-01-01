@@ -10,6 +10,7 @@ pub mod labels;
 pub mod lines;
 pub mod math;
 pub mod names;
+pub mod signs;
 pub mod streets;
 pub mod style;
 pub mod tiles;
@@ -36,6 +37,8 @@ pub struct Options {
     pub most: u32,
     /// 道を、線としてではなく地面の絵に描き込む
     pub bake: bool,
+    /// 道路番号の標識を出す（Web 版と同じく、地名とは別に選ぶ）
+    pub signs: bool,
 }
 /// Web 版の低スペックモードと同じ強さ
 pub const FAR: f64 = 0.7;
@@ -101,9 +104,9 @@ impl Globe {
         let data = Data::open(sources)?;
         let (attribution, problems) = (data.attribution.clone(), data.problems.clone());
         let data = Arc::new(data);
-        let towns = if o.small > 0.0 { Towns::new(data.clone(), o.most, arrived.clone()) } else { None };
-        let labels = names.and_then(|(lang, ink)| Labels::new(data.clone(), lang, ink, o.dpr, arrived.clone()));
-        let tiles = Tiles::new(data, o.dpr, o.workers, o.budget, o.far, o.bake, arrived);
+        let towns = if o.small > 0.0 { Towns::new(data.clone(), gpu.loader(), o.most, arrived.clone()) } else { None };
+        let labels = names.and_then(|(lang, ink)| Labels::new(data.clone(), lang, ink, o.dpr, o.signs, arrived.clone()));
+        let tiles = Tiles::new(data, gpu.loader(), o.dpr, o.workers, o.budget, o.far, o.bake, arrived);
         Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, held: false, ease: false, hot: false, staying: true, last: None, pace: Pace::default(), spent: [0.0; 4] })
     }
     /// この眺めにする
@@ -125,7 +128,7 @@ impl Globe {
         let mut clock = std::time::Instant::now();
         let mut lap = || std::mem::replace(&mut clock, std::time::Instant::now()).elapsed().as_secs_f64() * 1e3;
         let until = std::time::Instant::now() + tiles::LAND;
-        let more = self.tiles.land(&self.gpu, until) | self.towns.as_mut().is_some_and(|t| t.land(&self.gpu, until)) | self.labels.as_mut().is_some_and(|l| l.land(&mut self.gpu));
+        let more = self.tiles.land(&mut self.gpu, until) | self.towns.as_mut().is_some_and(|t| t.land(until)) | self.labels.as_mut().is_some_and(|l| l.land(&mut self.gpu, until));
         let landed = lap();
         (self.camera.w, self.camera.h) = (size.0 as f64 / self.dpr, size.1 as f64 / self.dpr);
         if !self.held {

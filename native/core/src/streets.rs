@@ -1,12 +1,13 @@
 //! 線に沿う名前（道・鉄道・川）：別の糸で線をつないで名前を付け、画面の線に沿って字を 1 つずつ置く（v3/src/streets.ts から）。
-//! 道路番号の標識はまだ出さない。
+//! 道路番号の標識も、同じ線の上に立てる。
 use crate::bundle::Res;
 use crate::camera::Eye;
 use crate::data::{Data, NamedLine};
 use crate::gpu::{Cell, Gpu, Stamp};
-use crate::labels::{Ask, Key, Look, Taken};
+use crate::labels::{Ask, Key, Look, REST, Taken};
 use crate::math::*;
 use crate::names::{Names, say};
+use crate::signs::{Sign, in_japan, signs};
 use crate::style::style;
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
@@ -16,8 +17,6 @@ const GAP: f64 = 300.0;
 /// 一度に出す名前の数と、置けるかを試す数
 const MOST: usize = 120;
 const TRIES: usize = 600;
-/// 動いている間、置けなかった所をまた試すまでのコマの数（止まれば、すぐ全部を試す）
-const REST: u64 = 12;
 /// 隣の字との折れがこれより大きければ置かない（ラジアン）
 const BEND: f64 = 0.6;
 
@@ -28,6 +27,8 @@ pub struct Street {
     /// 同じ名前の印（受け取った時に付ける）
     name: u32,
     chars: Vec<char>,
+    /// 名前ではなく、標識を並べる線（glyphs は Streets.plates での番号）
+    signs: Vec<Sign>,
     /// chars の字の、Streets.glyphs での番号（受け取った時に付ける）
     glyphs: Vec<u32>,
     /// 名前が要る長さの見積もり（1 px の字での）
@@ -41,7 +42,7 @@ pub struct Street {
     run: Vec<f64>,
     center: V3,
     r: f64,
-    spots: HashMap<u64, Spot>,
+    spots: Map<u64, Spot>,
 }
 #[derive(Clone, Copy, Default)]
 struct Spot {
@@ -157,21 +158,32 @@ fn lies(c: char) -> bool {
     (c as u32) < 0x250 || "ー〜～（）「」・−".contains(c)
 }
 /// 1 枚のタイルの、名前を持つ線
-pub fn build(data: &Data, id: Id, lang: &str) -> Res<Vec<Street>> {
+pub fn build(data: &Data, id: Id, lang: &str, plates: bool) -> Res<Vec<Street>> {
     let found = data.named(id, lang)?;
     if found.is_empty() {
         return Ok(vec![]);
     }
     let dem = data.heights(id)?;
-    let mut groups: HashMap<(usize, String, String), (Names, Vec<Vec<[f32; 2]>>)> = HashMap::new();
-    for NamedLine { layer, kind, names, tunnel, parts } in found {
+    type Group = (Names, Vec<Sign>, Vec<Vec<[f32; 2]>>);
+    let mut groups: HashMap<(usize, String, String), Group> = HashMap::new();
+    let (lon, lat) = id.lon_lat(0.5, 0.5);
+    let japan = in_japan(lon, lat);
+    for NamedLine { layer, kind, names, tunnel, refs, detail, parts } in found {
         let Some(k) = style().streets.iter().position(|s| s.layer == layer && (s.kinds.is_empty() || s.kinds.contains(&kind))) else { continue };
         // 地中のトンネルは、口の組ごとに別の線にする
-        groups.entry((k, names.local.clone(), tunnel)).or_insert_with(|| (names, vec![])).1.extend(parts.into_iter().filter(|p| p.len() > 1));
+        let parts = parts.into_iter().filter(|p| p.len() > 1);
+        let signs = if plates && (kind == "highway" || kind == "major_road") { signs(&refs, &detail, japan) } else { vec![] };
+        if !signs.is_empty() {
+            let key = signs.iter().fold("#".to_string(), |s, q| s + &format!("{:?}{} ", q.kind, q.text));
+            groups.entry((k, key, tunnel.clone())).or_insert_with(|| (Names::default(), signs, vec![])).2.extend(parts.clone());
+        }
+        if !names.local.is_empty() {
+            groups.entry((k, names.local.clone(), tunnel)).or_insert_with(|| (names, vec![], vec![])).2.extend(parts);
+        }
     }
     let mut out = vec![];
-    for ((kind, _, tunnel), (names, lines)) in groups {
-        let text = say(&names, lang, None).trim().to_string();
+    for ((kind, key, tunnel), (names, signs, lines)) in groups {
+        let text = if signs.is_empty() { say(&names, lang, None).trim().to_string() } else { key };
         if text.is_empty() {
             continue;
         }
@@ -187,13 +199,21 @@ pub fn build(data: &Data, id: Id, lang: &str) -> Res<Vec<Street>> {
                     (lo[k], hi[k]) = (lo[k].min(p[k]), hi[k].max(p[k]));
                 }
             }
-            let chars: Vec<char> = text.chars().collect();
-            out.push(Street { name: 0, glyphs: vec![], least: chars.iter().map(|&c| if (c as u32) < 0x1100 { 0.5 } else { 1.0 }).sum(), kind, upright: chars.iter().any(|&c| cjk(c)), chars, text: text.clone(), deep: !tunnel.is_empty(), line, run, center: mul(along(lo, hi, 1.0), 0.5), r: len(sub(hi, lo)) / 2.0, spots: HashMap::new() });
+            let chars: Vec<char> = if signs.is_empty() { text.chars().collect() } else { vec![] };
+            // 標識は、線が画面で 60 より長ければ立てる
+            let least = if signs.is_empty() { chars.iter().map(|&c| if (c as u32) < 0x1100 { 0.5 } else { 1.0 }).sum() } else { 60.0 / style().streets[kind].size };
+            out.push(Street { name: 0, glyphs: vec![], least, signs: signs.clone(), kind, upright: chars.iter().any(|&c| cjk(c)), chars, text: text.clone(), deep: !tunnel.is_empty(), line, run, center: mul(along(lo, hi, 1.0), 0.5), r: len(sub(hi, lo)) / 2.0, spots: Map::default() });
         }
     }
     Ok(out)
 }
 impl Street {
+    fn keep(&mut self, m: f64, spot: Spot, f: u64) {
+        if self.spots.len() > 64 {
+            self.spots.retain(|_, q| q.seen.max(q.failed) + 30 > f);
+        }
+        self.spots.insert(m.to_bits(), spot);
+    }
     fn total(&self) -> f64 {
         *self.run.last().unwrap()
     }
@@ -292,7 +312,9 @@ pub struct Streets {
     /// 直近のコマ：要るタイルの線の数・置けそうな所の数・実際に試した数
     pub work: [usize; 3],
     glyphs: Vec<Glyph>,
-    index: HashMap<char, u32>,
+    /// 標識と、その絵・描けなかった印
+    plates: Vec<(Sign, Option<Cell>, bool)>,
+    index: Map<char, u32>,
     names: HashMap<String, u32>,
     bad: HashSet<(char, u32)>,
 }
@@ -311,8 +333,22 @@ impl Streets {
         for s in l {
             let n = self.names.len() as u32;
             s.name = *self.names.entry(s.text.clone()).or_insert(n);
+            if !s.signs.is_empty() {
+                let of = |q: &Sign| {
+                    self.plates.iter().position(|p| p.0 == *q).unwrap_or_else(|| {
+                        self.plates.push((q.clone(), None, false));
+                        self.plates.len() - 1
+                    }) as u32
+                };
+                s.glyphs = s.signs.iter().map(of).collect();
+                continue;
+            }
             s.glyphs = s.chars.iter().map(|&c| self.number(c)).collect();
         }
+    }
+    pub fn take_sign(&mut self, n: u32, made: Option<Cell>) {
+        let p = &mut self.plates[n as usize];
+        (p.1, p.2) = (made, made.is_none());
     }
     /// 絵になった字を受け取る
     pub fn take(&mut self, c: char, step: u32, made: Option<(Cell, f64)>) {
@@ -368,21 +404,23 @@ impl Streets {
                 }
                 // 置く所は線の 2 等分・4 等分…の点。寄るほど間の点が増えるだけ＝前からの名前は動かない
                 let n = (total * eye.focal / eye.dist / GAP).log2().round().clamp(1.0, 12.0).exp2() as u32;
-                for i in 1..n {
-                    let m = i as f64 / n as f64;
+                // 標識は、名前を置く点の間に立てる（Web 版は同じ点で競う＝名前の有る道では、ほとんど出ない）
+                let (from, shift) = if s.signs.is_empty() { (1, 0.0) } else { (0, 0.5) };
+                for i in from..n {
+                    let m = (i as f64 + shift) / n as f64;
                     let p = s.point(m * total);
                     let Some((x, y, z)) = eye.screen(p) else { continue };
                     if x < 0.0 || x > eye.w || y < 0.0 || y > eye.h || z > far {
                         continue;
                     }
                     let alpha = s.spots.get(&m.to_bits()).filter(|q| q.seen + 1 == f).map_or(0.0, |q| q.alpha);
-                    list.push(Try { tile, at, m, p, z, here: (x, y), alpha, length: s.line.len(), kind: s.kind });
+                    list.push(Try { tile, at, m, p, z, here: (x, y), alpha, length: s.line.len(), kind: s.kind * 2 + !s.signs.is_empty() as usize });
                 }
             }
         }
         let found = list.len();
         list.sort_unstable_by(|a, b| a.kind.cmp(&b.kind).then(b.alpha.total_cmp(&a.alpha)).then(b.length.cmp(&a.length)).then(a.m.total_cmp(&b.m)).then((a.tile, a.at).cmp(&(b.tile, b.at))));
-        let mut placed: HashMap<u32, Vec<(f64, f64)>> = HashMap::new();
+        let mut placed: Map<u32, Vec<(f64, f64)>> = Map::default();
         let mut wanted: HashSet<(char, u32)> = HashSet::new();
         let (mut count, mut tries, mut fading) = (0, 0, false);
         for t in list {
@@ -400,6 +438,67 @@ impl Streets {
                 continue;
             }
             tries += 1;
+            if !s.signs.is_empty() {
+                // 標識：線の上に、横に並べて立てる（道が傾いても寝かせない）
+                let (mut cells, mut wait) = (vec![], false);
+                for &n in &s.glyphs {
+                    let (sign, cell, bad) = &self.plates[n as usize];
+                    match cell.filter(|c| gpu.fresh(c)) {
+                        Some(c) => cells.push((n, c)),
+                        None if !bad => {
+                            wait = true;
+                            if !asks.iter().any(|a| a.key == Key::Sign(n)) {
+                                asks.push(Ask { key: Key::Sign(n), step: 0, text: String::new(), bold: true, sign: Some(sign.clone()) });
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                if wait || cells.is_empty() {
+                    continue;
+                }
+                let wide = cells.iter().map(|c| self.plates[c.0 as usize].0.size().0 + 2.0).sum::<f64>() - 2.0;
+                let b = [x - wide / 2.0 - 3.0, y - 13.0, x + wide / 2.0 + 3.0, y + 13.0];
+                let mut spot = old;
+                let mut fits = b[0] > 0.0 && b[1] > 0.0 && b[2] < eye.w && b[3] < eye.h && taken.free(b);
+                let mut unsure = false;
+                if fits && let Some(behind) = v.behind {
+                    spot.look = behind(&[t.p], 8.0, spot.look);
+                    fits = spot.look.seen();
+                    unsure = spot.look.pending();
+                    fading |= unsure;
+                }
+                if fits {
+                    taken.put(b);
+                    count += 1;
+                }
+                if fits || known {
+                    placed.entry(s.name).or_default().push(t.here);
+                }
+                spot.alpha = ((if known { old.alpha } else { 0.0 }) + if fits { v.step } else { -v.step }).clamp(0.0, 1.0);
+                spot.seen = f;
+                spot.failed = if fits || unsure { 0 } else { f - (s.name as u64) % 4 };
+                s.keep(t.m, spot, f);
+                if spot.alpha <= 0.0 {
+                    continue;
+                }
+                fading |= spot.alpha < 1.0;
+                let mut left = x - wide / 2.0;
+                for (n, cell) in &cells {
+                    let sign = &self.plates[*n as usize].0;
+                    let (w, (ink, base)) = (sign.size().0, sign.colors());
+                    gpu.touch(cell);
+                    let (cw, ch) = (cell.w as f64, cell.h as f64);
+                    let (mut px, mut py) = ((left + w / 2.0) * v.dpr, y * v.dpr);
+                    if !v.moving {
+                        // 止まっている時は画素に合わせる＝にじまない
+                        (px, py) = ((px - cw / 2.0).round() + cw / 2.0, (py - ch / 2.0).round() + ch / 2.0);
+                    }
+                    out.push(Stamp::text(cell, [px, py, cw, ch], 0.0, ink, (base, 1.0), (spot.alpha * v.veil) as f32));
+                    left += w + 2.0;
+                }
+                continue;
+            }
             // 字がそろうまで待つ
             let size = st[s.kind].size;
             let step = (size * 2.0).round() as u32;
@@ -412,7 +511,7 @@ impl Streets {
                         widths.push(g.width.unwrap_or(1.0));
                         cells.push(cell);
                     }
-                    None if !self.bad.contains(&(c, step)) && wanted.insert((c, step)) => asks.push(Ask { key: Key::Glyph(c), step, text: c.to_string(), bold: false }),
+                    None if !self.bad.contains(&(c, step)) && wanted.insert((c, step)) => asks.push(Ask { key: Key::Glyph(c), step, text: c.to_string(), bold: false, sign: None }),
                     None => {}
                 }
             }
@@ -446,11 +545,8 @@ impl Streets {
             }
             spot.alpha = ((if known { old.alpha } else { 0.0 }) + if fits { v.step } else { -v.step }).clamp(0.0, 1.0);
             spot.seen = f;
-            spot.failed = if fits { 0 } else { f - (s.name as u64) % 4 };
-            if s.spots.len() > 64 {
-                s.spots.retain(|_, q| q.seen.max(q.failed) + 30 > f);
-            }
-            s.spots.insert(t.m.to_bits(), spot);
+            spot.failed = if fits || spot.look.pending() && v.behind.is_some() { 0 } else { f - (s.name as u64) % 4 };
+            s.keep(t.m, spot, f);
             if spot.alpha <= 0.0 {
                 continue;
             }

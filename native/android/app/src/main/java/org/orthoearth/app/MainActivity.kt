@@ -22,6 +22,7 @@ import org.orthoearth.globe.View
  * adb から：--es view 14/35.68/139.77/50/20（zoom/緯度/経度/傾き/方位）・--ez bench true（決まった道を動かして測る）
  * --ez web true＝Web 版の ?bench=1 と同じ場面・同じ動きで測る（影と夜の場面は無い）。
  * --es lang ja＝地名の言語（local＝土地の名前・none＝出さない）。
+ * --ez signs false＝道路番号の標識を出さない。
  * --ez still true＝決まった眺めで止まって測る。--ei samples 1・--ei aniso 2・--ez lean false・--ei roads 1・--ei budget 200（MB）・--ef far 0・--ez trim false・--ef thin 0・--ef small 0・--ei most 500000・--ez ease false・--ei fps 0で加減を変える
  */
 class MainActivity : Activity() {
@@ -47,6 +48,7 @@ class MainActivity : Activity() {
 			intent.getBooleanExtra("trim", true), intent.getFloatExtra("thin", 2f).toDouble(), intent.getFloatExtra("small", 4f).toDouble(), intent.getIntExtra("most", 400_000),
 			intent.getBooleanExtra("ease", true), intent.getIntExtra("fps", 60),
 			intent.getStringExtra("lang")?.let { if (it == "none") "" else it } ?: Locale.getDefault().language,
+			intent.getBooleanExtra("signs", true),
 		)
 		val start = intent.getStringExtra("view")?.let(::parse) ?: if (web) SCENES[0].at else if (still) STILLS[0].second else if (bench) ROUTE[0] else View(138.5, 36.0, 3.2)
 		globe = GlobeView(this, sources, start, tune)
@@ -130,10 +132,17 @@ class MainActivity : Activity() {
 		Log.i("ortho-bench", line)
 		globe.detail { Log.i("ortho-bench", "$name $it") }
 		runOnUiThread { words.append("$line\n") }
+		// 一番長く待ったコマ：直前のコマの仕事が長いと、次のコマが遅れる＝2 つ並べて書く
+		for (i in rows.indices.sortedByDescending { rows[it].first }.take(3)) for (k in maxOf(0, i - 1)..i)
+			Log.i("ortho-bench", "$name slow${if (k == i) "" else "-before"} at=$k/${rows.size} gap=%.1f %s".format(rows[k].first, rows[k].second.split(' ').filter { it.substringBefore('=') in SLOW }.joinToString(" ")))
+		rows.clear()
 		times.clear(); cpu.clear(); gpu.clear(); light.clear()
 		parts.values.forEach { it.clear() }
 	}
-	private fun note() = globe.stats { s ->
+	/** コマごとの、前のコマからの間隔（ms）と値 */
+	private val rows = ArrayList<Pair<Double, String>>()
+	private fun note(gap: Double = times.lastOrNull() ?: 0.0) = globe.stats { s ->
+		rows.add(gap to s)
 		fun of(k: String) = s.substringAfter(" $k=", "0").substringBefore(' ').toDouble()
 		cpu.add(of("cpu")); gpu.add(of("gpu")); light.add(of("light"))
 		for ((k, l) in parts) l.add(of(k))
@@ -242,6 +251,7 @@ class MainActivity : Activity() {
 	private class Scene(val name: String, val at: View, val east: Double = 0.0, val turn: Double = 0.0, val closer: Double = 0.0)
 	private companion object {
 		const val SPAN = 6.0
+		val SLOW = setOf("zoom", "cpu", "gpu", "wait_ms", "show_ms", "land_ms", "pick_ms", "label_ms", "street_ms", "draw_ms", "missing", "wait", "ink", "names_wait", "light")
 		val SCENES = listOf(
 			Scene("world-spin", View(139.0, 30.0, 2.2), east = 1.2e6),
 			Scene("japan-pan", View(137.5, 36.0, 6.5), east = 40000.0),

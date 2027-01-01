@@ -38,8 +38,10 @@ impl Ink for Font {
         let path = pen.0.finish()?;
         let (mut fill, mut edge) = (Mask::new(w, h)?, Mask::new(w, h)?);
         fill.fill_path(&path, FillRule::Winding, true, Transform::identity());
-        let line = path.stroke(&Stroke { width: halo, line_join: tiny_skia::LineJoin::Round, ..Default::default() }, 1.0)?;
-        edge.fill_path(&line, FillRule::Winding, true, Transform::identity());
+        if halo > 0.0 {
+            let line = path.stroke(&Stroke { width: halo, line_join: tiny_skia::LineJoin::Round, ..Default::default() }, 1.0)?;
+            edge.fill_path(&line, FillRule::Winding, true, Transform::identity());
+        }
         Some(Inked { w, h, width, data: fill.data().iter().zip(edge.data()).flat_map(|(a, b)| [*a, *b]).collect() })
     }
 }
@@ -76,7 +78,7 @@ fn main() {
     };
     let sources = Sources { map: here("map").expect("a map bundle"), patch: None, dem: here("dem"), world: here("world"), coast: here("coast"), buildings: here("buildings").into_iter().collect(), places: here("places"), words: here("places/words") };
     let start = View { zoom: v[0], lat: v[1], lon: v[2], pitch: v[3], bearing: v[4] };
-    let o = Options { dpr, workers: 4, budget: 512 << 20, far: nums(at(7, "0.7"), 'x')[0], small: nums(at(10, "4"), 'x')[0], most: nums(at(11, "400000"), 'x')[0] as u32, bake: at(6, "5") == "5" };
+    let o = Options { dpr, workers: 4, budget: 512 << 20, far: nums(at(7, "0.7"), 'x')[0], small: nums(at(10, "4"), 'x')[0], most: nums(at(11, "400000"), 'x')[0] as u32, bake: at(6, "5") == "5", signs: std::env::var("SIGNS").is_ok() };
     let font = at(13, "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf");
     let names = (at(12, "ja") != "-").then(|| (at(12, "ja"), Box::new(Font(std::fs::read(font).expect("a font"))) as Box<dyn Ink>));
     let mut globe = Globe::new(gpu::Gpu::new(device.clone(), queue.clone(), format, gpu::Tune { trim: at(8, "1") == "1", thin: at(9, "2").parse().unwrap(), lean: at(5, "1") == "1", roads: [gpu::Roads::Off, gpu::Roads::Copies, gpu::Roads::Pulled, gpu::Roads::Unpainted, gpu::Roads::Plain, gpu::Roads::Baked][at(6, "5").parse::<usize>().unwrap()], ..Default::default() }), &sources, start, o, names, Arc::new(|| {})).expect("the bundles");

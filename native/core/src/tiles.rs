@@ -1,10 +1,10 @@
 //! タイルの木（基底 12 面の四分木）：見えるタイルを選び、別の糸に作らせ、GPU の上に置き、古い物から捨てる（v3/src/tiles.ts から）。
 use crate::camera::Eye;
 use crate::data::Data;
-use crate::gpu::{Gpu, Mesh};
-use crate::ground::{self, GRID, Ground, TEX, tile_zoom};
+use crate::gpu::{Copies, Gpu, Loader, Mesh};
+use crate::ground::{self, GRID, TEX, tile_zoom};
 use crate::math::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex};
@@ -18,7 +18,7 @@ const EVEN: u32 = 3;
 const DEEPEST: u32 = 18;
 /// 段 0 の絵は、この zoom より引いた時だけ
 const WHOLE: f64 = 2.0;
-/// 届いた物（地面と建物の合計）を GPU へ上げるのに 1 コマで使ってよい時間＝着地で引っ掛からない
+/// 届いた物（地面・建物・地名の合計）を受け取るのに 1 コマで使ってよい時間＝着地で引っ掛からない
 pub const LAND: Duration = Duration::from_millis(4);
 const LOW: f64 = 11000.0;
 const PEAK: f64 = 0.12;
@@ -32,6 +32,13 @@ struct Tile {
     mesh: Mesh,
     heights: Vec<f32>,
     used: u64,
+}
+/// 別の糸が作った 1 枚：もう GPU に在る
+struct Made {
+    mesh: Mesh,
+    copies: Copies,
+    heights: Vec<f32>,
+    range: (f64, f64),
 }
 /// 番地で決まる形。作るのに手間が掛かるので取っておく
 #[derive(Clone, Copy)]
@@ -63,12 +70,12 @@ pub struct Picked {
     pub missing: usize,
 }
 pub struct Tiles {
-    tiles: HashMap<Id, Tile>,
-    shapes: HashMap<Id, Shape>,
+    tiles: Map<Id, Tile>,
+    shapes: Map<Id, Shape>,
     shared: Shared,
-    done: Receiver<(Id, Result<Ground, String>)>,
+    done: Receiver<(Id, Result<Made, String>)>,
     /// 失敗した物を、次に頼んでよい時刻と回数
-    retry: HashMap<Id, (Instant, u32)>,
+    retry: Map<Id, (Instant, u32)>,
     frame: u64,
     dpr: f64,
     budget: u64,
@@ -84,11 +91,11 @@ impl Drop for Tiles {
 }
 impl Tiles {
     /// budget＝GPU に置いてよい大きさ（バイト）・arrived＝1 枚届くたびに、別の糸から呼ぶ
-    pub fn new(data: Arc<Data>, dpr: f64, workers: usize, budget: u64, far: f64, bake: bool, arrived: Arc<dyn Fn() + Send + Sync>) -> Tiles {
+    pub fn new(data: Arc<Data>, loader: Loader, dpr: f64, workers: usize, budget: u64, far: f64, bake: bool, arrived: Arc<dyn Fn() + Send + Sync>) -> Tiles {
         let shared = Shared::default();
         let (send, done) = channel();
         for n in 0..workers {
-            let (shared, send, data, arrived) = (shared.clone(), send.clone(), data.clone(), arrived.clone());
+            let (shared, send, data, loader, arrived) = (shared.clone(), send.clone(), data.clone(), loader.clone(), arrived.clone());
             let work = move || {
                 loop {
                     let id = {
@@ -105,7 +112,12 @@ impl Tiles {
                         }
                     };
                     // 壊れたタイル 1 枚で、アプリごと落とさない
-                    let made = catch_unwind(AssertUnwindSafe(|| ground::build(&data, id, dpr, bake))).unwrap_or_else(|_| Err("the tile could not be built".into()));
+                    let made = catch_unwind(AssertUnwindSafe(|| {
+                        ground::build(&data, id, dpr, bake).map(|g| {
+                            let (mesh, copies) = loader.ground(&g);
+                            Made { mesh, copies, heights: g.heights, range: g.range }
+                        })
+                    })).unwrap_or_else(|_| Err("the tile could not be built".into()));
                     if send.send((id, made)).is_err() {
                         return;
                     }
@@ -114,7 +126,7 @@ impl Tiles {
             };
             std::thread::Builder::new().name(format!("tiles-{n}")).spawn(work).expect("a thread");
         }
-        Tiles { tiles: HashMap::new(), shapes: HashMap::new(), shared, done, retry: HashMap::new(), frame: 0, dpr, budget, far, stats: Stats::default() }
+        Tiles { tiles: Map::default(), shapes: Map::default(), shared, done, retry: Map::default(), frame: 0, dpr, budget, far, stats: Stats::default() }
     }
     pub fn mesh(&self, id: Id) -> &Mesh {
         &self.tiles[&id].mesh
@@ -133,8 +145,8 @@ impl Tiles {
         let (a, b) = (0..=id.order).find_map(|d| self.shapes.get(&id.up(d)).and_then(|s| s.range)).unwrap_or((0.0, 500.0));
         (along(s.center, unit(s.center), (a + b) / 2.0), s.base.hypot((b - a) / 2.0) + (b - a) * 0.1)
     }
-    /// 届いた物を GPU へ上げる。まだ残っていれば true
-    pub fn land(&mut self, gpu: &Gpu, until: Instant) -> bool {
+    /// 届いた物を受け取る。まだ残っていれば true
+    pub fn land(&mut self, gpu: &mut Gpu, until: Instant) -> bool {
         let mut first = true;
         while std::mem::take(&mut first) || Instant::now() < until {
             let Ok((id, made)) = self.done.try_recv() else { return false };
@@ -144,7 +156,8 @@ impl Tiles {
                     self.shape(id);
                     self.shapes.get_mut(&id).unwrap().range = Some(g.range);
                     self.retry.remove(&id);
-                    let t = Tile { mesh: gpu.upload(&g), heights: g.heights, used: self.frame };
+                    gpu.queue_copies(g.copies);
+                    let t = Tile { mesh: g.mesh, heights: g.heights, used: self.frame };
                     self.stats.bytes += t.mesh.bytes;
                     if let Some(old) = self.tiles.insert(id, t) {
                         self.stats.bytes -= old.mesh.bytes;
@@ -178,7 +191,7 @@ impl Tiles {
             aim: along(eye.pos, eye.fwd, eye.dist),
             ground: vec![],
             backs: HashSet::new(),
-            wants: HashMap::new(),
+            wants: Map::default(),
             missing: 0,
             t: self,
         };
@@ -258,7 +271,7 @@ struct Pick<'a> {
     /// まだ無い所の下に敷く、粗い祖先
     backs: HashSet<Id>,
     /// 頼む物と順（小さいほど急ぐ）＝画面の中心に近い順
-    wants: HashMap<Id, f64>,
+    wants: Map<Id, f64>,
     missing: usize,
 }
 impl Pick<'_> {

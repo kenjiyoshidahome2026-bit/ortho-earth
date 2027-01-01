@@ -54,6 +54,9 @@ struct App {
     dirty: Arc<AtomicBool>,
     /// 直近のコマの、CPU の仕事の時間（ms）
     cpu: f64,
+    /// 前の絵が空くのを待った時間と、画面へ渡す時間（ms）
+    wait: f64,
+    show: f64,
 }
 /// 並びの順に片付ける＝窓は、その上の面より後まで残す
 struct Screen {
@@ -75,7 +78,7 @@ fn plain(formats: &[TextureFormat]) -> Option<TextureFormat> {
     [TextureFormat::Rgba8Unorm, TextureFormat::Bgra8Unorm].into_iter().find(|f| formats.contains(f))
 }
 impl App {
-    fn new(window: NativeWindow, sources: Sources, view: View, dpr: f64, tune: gpu::Tune, budget: u64, far: f64, small: f64, most: u32, names: Option<(String, Box<dyn Ink>)>) -> Result<App, String> {
+    fn new(window: NativeWindow, sources: Sources, view: View, dpr: f64, tune: gpu::Tune, budget: u64, far: f64, small: f64, most: u32, signs: bool, names: Option<(String, Box<dyn Ink>)>) -> Result<App, String> {
         let mut d = InstanceDescriptor::new_without_display_handle();
         d.backends = Backends::VULKAN;
         let instance = Instance::new(d);
@@ -89,10 +92,10 @@ impl App {
         let dirty = Arc::new(AtomicBool::new(true));
         let d = dirty.clone();
         let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(3).clamp(2, 6);
-        let o = Options { dpr, workers, budget, far, small, most, bake: tune.roads == gpu::Roads::Baked };
+        let o = Options { dpr, workers, budget, far, small, most, bake: tune.roads == gpu::Roads::Baked, signs };
         let globe = Globe::new(gpu::Gpu::new(device, queue, format, tune), &sources, view, o, names, Arc::new(move || d.store(true, Ordering::Release)))?;
         globe.problems.iter().for_each(|p| log::warn!("{p}"));
-        let mut app = App { globe, screen: None, instance, adapter, dpr, dirty, cpu: 0.0 };
+        let mut app = App { globe, screen: None, instance, adapter, dpr, dirty, cpu: 0.0, wait: 0.0, show: 0.0 };
         app.attach(surface, window, format)?;
         Ok(app)
     }
@@ -114,6 +117,7 @@ impl App {
         if !self.dirty.swap(false, Ordering::AcqRel) {
             return false;
         }
+        let before = Instant::now();
         let device = &self.globe.gpu.device;
         let _ = device.poll(PollType::Poll);
         use CurrentSurfaceTexture::*;
@@ -131,9 +135,12 @@ impl App {
             }
         };
         let start = Instant::now();
+        self.wait = (start - before).as_secs_f64() * 1e3;
         let more = self.globe.frame(&to.texture.create_view(&Default::default()), (s.config.width, s.config.height));
         self.cpu = start.elapsed().as_secs_f64() * 1e3;
+        let done = Instant::now();
         self.globe.gpu.queue.present(to);
+        self.show = done.elapsed().as_secs_f64() * 1e3;
         if stale {
             s.surface.configure(&self.globe.gpu.device, &s.config);
         }
@@ -165,7 +172,7 @@ fn window(env: &JNIEnv, surface: &JObject) -> Result<NativeWindow, String> {
 /// sources＝改行で区切った「名前=場所」
 #[unsafe(no_mangle)]
 extern "system" fn Java_org_orthoearth_globe_Native_create(
-    mut env: JNIEnv, _: JClass, surface: JObject, sources: JString, lon: jdouble, lat: jdouble, zoom: jdouble, pitch: jdouble, bearing: jdouble, dpr: jdouble, samples: jint, aniso: jint, lean: jboolean, roads: jint, budget: jlong, far: jdouble, trim: jboolean, thin: jdouble, small: jdouble, most: jint, ease: jboolean, lang: JString,
+    mut env: JNIEnv, _: JClass, surface: JObject, sources: JString, lon: jdouble, lat: jdouble, zoom: jdouble, pitch: jdouble, bearing: jdouble, dpr: jdouble, samples: jint, aniso: jint, lean: jboolean, roads: jint, budget: jlong, far: jdouble, trim: jboolean, thin: jdouble, small: jdouble, most: jint, ease: jboolean, lang: JString, signs: jboolean,
 ) -> jlong {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("ortho"));
     guard(&mut env, 0, |env| {
@@ -182,7 +189,7 @@ extern "system" fn Java_org_orthoearth_globe_Native_create(
             3 => gpu::Roads::Unpainted,
             4 => gpu::Roads::Plain,
             _ => gpu::Roads::Pulled,
-        } }, budget as u64, far, small, most as u32, names)?;
+        } }, budget as u64, far, small, most as u32, signs != 0, names)?;
         a.globe.ease = ease != 0;
         Ok(Box::into_raw(Box::new(a)) as jlong)
     })
@@ -276,8 +283,8 @@ extern "system" fn Java_org_orthoearth_globe_Native_stats(mut env: JNIEnv, _: JC
         let alt = math::to_lon_lat(a.globe.camera.eye().pos).2;
         let (t, n) = (a.globe.town_stats(), a.globe.label_stats());
         let t = format!(
-            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={} draws={} segments={} towns={} wait={} tris={} town_mb={:.0} small={:.1} light={} names={} streets={} ink={} names_wait={} names_held={} names_ms={:.2} land_ms={:.2} pick_ms={:.2} label_ms={:.2} draw_ms={:.2} street_ms={:.2} lines={} spots={} tries={}",
-            v.lon, v.lat, v.zoom, v.pitch, v.bearing, a.cpu, a.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed, a.globe.gpu.load.0, a.globe.gpu.load.1, t.drawn, t.missing, t.triangles, t.bytes as f64 / 1048576.0, t.small, a.globe.gpu.light as u8, n.drawn, n.streets, n.waiting, n.missing, n.held, n.ms, a.globe.spent[0], a.globe.spent[1], a.globe.spent[2], a.globe.spent[3], n.street_ms, n.work[0], n.work[1], n.work[2]
+            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={} draws={} segments={} towns={} wait={} tris={} town_mb={:.0} small={:.1} light={} names={} streets={} ink={} names_wait={} names_held={} names_ms={:.2} land_ms={:.2} pick_ms={:.2} label_ms={:.2} draw_ms={:.2} street_ms={:.2} lines={} spots={} tries={} wait_ms={:.2} show_ms={:.2}",
+            v.lon, v.lat, v.zoom, v.pitch, v.bearing, a.cpu, a.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed, a.globe.gpu.load.0, a.globe.gpu.load.1, t.drawn, t.missing, t.triangles, t.bytes as f64 / 1048576.0, t.small, a.globe.gpu.light as u8, n.drawn, n.streets, n.waiting, n.missing, n.held, n.ms, a.globe.spent[0], a.globe.spent[1], a.globe.spent[2], a.globe.spent[3], n.street_ms, n.work[0], n.work[1], n.work[2], a.wait, a.show
         );
         Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
     })

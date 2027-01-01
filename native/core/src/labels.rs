@@ -6,6 +6,7 @@ use crate::data::Data;
 use crate::gpu::{Cell, Gpu, Stamp};
 use crate::math::*;
 use crate::names::{Words, say};
+use crate::signs::Sign;
 use crate::streets::{self, Scene, Street, Streets};
 use crate::style::{PlaceStyle, Rgb, at, style};
 use std::collections::{HashMap, HashSet};
@@ -16,7 +17,7 @@ use std::time::{Duration, Instant};
 
 /// 字を絵にする、端末の機能。別の糸から呼ぶ
 pub trait Ink: Send {
-    /// text を 1 em＝px 画素で書く。halo＝縁取りの線の太さ（画素・字の輪郭の両側の合計）。行は改行で分ける
+    /// text を 1 em＝px 画素で書く。halo＝縁取りの線の太さ（画素・字の輪郭の両側の合計）。0 なら縁取りは要らない。行は改行で分ける
     fn draw(&self, text: &str, px: f32, bold: bool, halo: f32) -> Option<Inked>;
 }
 /// 絵にした 1 語。data＝1 画素 2 バイト（字の濃さ・縁取りの濃さ）。字は絵の真ん中
@@ -46,6 +47,8 @@ const TWIN: f64 = 160.0;
 /// 山に隠れているかを調べる傾き（度）と、調べ直すコマの間
 const TILTED: f64 = 12.0;
 pub const AGAIN: u64 = 10;
+/// 動いている間、置けなかった名前をまた試すまでのコマの数（止まれば、すぐ全部を試す）
+pub const REST: u64 = 12;
 /// 足元の周りの、隠す物に数えない広さ（m）：地名は棟の中に在る事が多い
 const FOOT: f64 = 50.0;
 /// 持っておく、線の名前のタイルの数
@@ -64,6 +67,8 @@ struct Item {
     alpha: f64,
     seen: u64,
     slot: f64,
+    /// 置けなかったコマ（0＝無い）
+    failed: u64,
     look: Look,
     /// 前に描いた所
     last: (f64, f64),
@@ -75,6 +80,8 @@ struct Item {
 pub enum Key {
     Name(u32),
     Glyph(char),
+    /// 道路番号の標識（Streets が付けた番号）
+    Sign(u32),
 }
 pub struct Ask {
     pub key: Key,
@@ -82,6 +89,8 @@ pub struct Ask {
     pub step: u32,
     pub text: String,
     pub bold: bool,
+    /// 字ではなく標識
+    pub sign: Option<Sign>,
 }
 /// 読む物：地名のタイルか、線の名前のタイル
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -150,6 +159,8 @@ struct Queue {
     tiles: Vec<Job>,
     reading: HashSet<Job>,
     inks: Vec<Ask>,
+    /// 捨てる線の名前。片付けるのも手間＝別の糸で
+    junk: Vec<Vec<Street>>,
     /// 絵にしている途中か、出来て受け取りを待つ字＝もう頼まない（頼み直すと、同じ字で版があふれる）
     inking: HashSet<(Key, u32)>,
     stop: bool,
@@ -190,14 +201,14 @@ pub struct Labels {
     orders: Vec<u32>,
     world: bool,
     dpr: f64,
-    items: HashMap<u32, Item>,
+    items: Map<u32, Item>,
     by_key: HashMap<String, u32>,
     next: u32,
-    kept: HashMap<Id, Kept>,
+    kept: Map<Id, Kept>,
     retry: HashMap<Job, (Instant, u32)>,
     data: Arc<Data>,
     /// 線の名前（タイルごと・最後に使ったコマ）と、今要るタイル
-    lines: HashMap<Id, (Vec<Street>, u64)>,
+    lines: Map<Id, (Vec<Street>, u64)>,
     along: Vec<Id>,
     order: Option<u32>,
     streets: Streets,
@@ -260,7 +271,7 @@ fn guess(text: &str) -> f64 {
 }
 impl Labels {
     /// 地名の束が無ければ None。lang＝見せる言語（"ja" など・"local"＝土地の名前）
-    pub fn new(data: Arc<Data>, lang: String, ink: Box<dyn Ink>, dpr: f64, arrived: Arc<dyn Fn() + Send + Sync>) -> Option<Labels> {
+    pub fn new(data: Arc<Data>, lang: String, ink: Box<dyn Ink>, dpr: f64, signs: bool, arrived: Arc<dyn Fn() + Send + Sync>) -> Option<Labels> {
         let (orders, world) = data.place_orders();
         if orders.is_empty() && !world {
             return None;
@@ -288,12 +299,18 @@ impl Labels {
                                 q.reading.insert(job);
                                 break job;
                             }
+                            if let Some(old) = q.junk.pop() {
+                                drop(q);
+                                drop(old);
+                                q = s.0.lock().unwrap();
+                                continue;
+                            }
                             q = s.1.wait(q).unwrap();
                         }
                     };
                     let make = || match job {
                         Job::Places(id) => read(&data, id, &lang, words.as_ref()).map(Made::Places),
-                        Job::Streets(id) => streets::build(&data, id, &lang).map(Made::Streets),
+                        Job::Streets(id) => streets::build(&data, id, &lang, signs).map(Made::Streets),
                     };
                     let made = catch_unwind(AssertUnwindSafe(make)).unwrap_or_else(|_| Err("the names could not be read".into()));
                     if send.send((job, made)).is_err() {
@@ -322,7 +339,10 @@ impl Labels {
                     }
                 };
                 let px = (ask.step as f64 / 2.0 * dpr) as f32;
-                let made = catch_unwind(AssertUnwindSafe(|| ink.draw(&ask.text, px, ask.bold, (HALO * dpr) as f32))).unwrap_or(None);
+                let made = catch_unwind(AssertUnwindSafe(|| match &ask.sign {
+                    Some(s) => s.draw(&*ink, dpr as f32),
+                    None => ink.draw(&ask.text, px, ask.bold, (HALO * dpr) as f32),
+                })).unwrap_or(None);
                 if send.send((ask.key, ask.step, made)).is_err() {
                     return;
                 }
@@ -334,13 +354,13 @@ impl Labels {
             orders,
             world,
             dpr,
-            items: HashMap::new(),
+            items: Map::default(),
             by_key: HashMap::new(),
             next: 0,
-            kept: HashMap::new(),
+            kept: Map::default(),
             retry: HashMap::new(),
             data,
-            lines: HashMap::new(),
+            lines: Map::default(),
             along: vec![],
             order: None,
             streets: Streets::default(),
@@ -360,8 +380,10 @@ impl Labels {
         })
     }
     /// 届いた地名と字の絵を受け取る。まだ残っていれば true
-    pub fn land(&mut self, gpu: &mut Gpu) -> bool {
-        while let Ok((job, made)) = self.read.try_recv() {
+    pub fn land(&mut self, gpu: &mut Gpu, until: Instant) -> bool {
+        let mut first = true;
+        while std::mem::take(&mut first) || Instant::now() < until {
+            let Ok((job, made)) = self.read.try_recv() else { break };
             self.shared.0.lock().unwrap().reading.remove(&job);
             self.stale = true;
             if made.is_ok() {
@@ -385,18 +407,22 @@ impl Labels {
                 }
             }
         }
-        for _ in 0..16 {
+        for n in 0..16 {
+            if n >= 4 && Instant::now() >= until {
+                break;
+            }
             let Ok((key, step, made)) = self.inked.try_recv() else { return false };
             self.shared.0.lock().unwrap().inking.remove(&(key, step));
             let item = match key {
                 Key::Name(n) if !self.items.contains_key(&n) => continue,
                 Key::Name(n) => Some(n),
-                Key::Glyph(_) => None,
+                Key::Glyph(_) | Key::Sign(_) => None,
             };
             let px = step as f64 / 2.0 * self.dpr;
             let made = made.and_then(|i| Some((gpu.stamp(&i)?, i.width as f64 / px)));
             match (key, item) {
                 (Key::Glyph(c), _) => self.streets.take(c, step, made),
+                (Key::Sign(n), _) => self.streets.take_sign(n, made.map(|m| m.0)),
                 (_, Some(n)) => match made {
                     Some((cell, width)) => {
                         let it = self.items.get_mut(&n).unwrap();
@@ -422,7 +448,7 @@ impl Labels {
         let (rows, width) = (f.text.lines().count().max(1) as f64, guess(&f.text));
         self.by_key.insert(f.key, n);
         let Found { text, p, style, size, from, weight, .. } = f;
-        self.items.insert(n, Item { text, p, style, size, from, weight, rows, width, alpha: 0.0, seen: 0, slot: 0.0, look: Look::default(), last: (f64::NAN, f64::NAN), cells: vec![] });
+        self.items.insert(n, Item { text, p, style, size, from, weight, rows, width, alpha: 0.0, seen: 0, slot: 0.0, failed: 0, look: Look::default(), last: (f64::NAN, f64::NAN), cells: vec![] });
         n
     }
     /// 要る地名のタイル：描く地面の祖先のうち、束が持つ段の物
@@ -487,8 +513,10 @@ impl Labels {
             let mut old: Vec<(u64, Id)> = self.lines.iter().filter(|(_, l)| l.1 < self.frame).map(|(id, l)| (l.1, *id)).collect();
             old.sort();
             for (_, id) in old.into_iter().take(self.lines.len() - LINES * 2 / 3) {
-                self.lines.remove(&id);
+                let gone = self.lines.remove(&id).map(|l| l.0);
+                self.shared.0.lock().unwrap().junk.extend(gone);
             }
+            self.shared.1.notify_all();
         }
         if self.kept.len() > TILES || self.items.len() > KEEP {
             let mut old: Vec<(u64, Id)> = self.kept.iter().filter(|(_, k)| k.used < self.frame).map(|(id, k)| (k.used, *id)).collect();
@@ -542,13 +570,20 @@ impl Labels {
         let low = A * (1.0 - F) - 3e4;
         let d = len(eye.pos);
         let horizon = (d * d - low * low).max(0.0).sqrt();
+        let moving = self.eye != eye.pos || self.fwd != eye.fwd;
         let mut list: Vec<(f64, f64, u32, f64, f64)> = vec![];
+        let mut was;
         for &n in &near {
             let it = self.items.get_mut(&n).unwrap();
             if zoom < it.from || zoom > it.style.to {
                 it.alpha = 0.0;
                 continue;
             }
+            if moving && it.alpha <= 0.0 && it.failed > 0 && it.failed + REST > f {
+                continue;
+            }
+            // 画面に無い物は、4 コマ休ませる（縁より 80 外で見始めるので、遅れて見えない）
+            (it.failed, was) = (f.saturating_sub(REST - 4), std::mem::replace(&mut it.alpha, 0.0));
             // 奥の遠い字は出さない
             let Some((x, y, _)) = eye.screen(it.p).filter(|s| s.2 <= eye.dist * 6.0) else { continue };
             let v = sub(it.p, eye.pos);
@@ -559,6 +594,7 @@ impl Labels {
             if len(v) > horizon + (top * top - low * low).max(0.0).sqrt() * 0.5 || (it.style.world && dot(unit(it.p), unit(mul(v, -1.0))) < 0.35) {
                 continue;
             }
+            (it.failed, it.alpha) = (0, was);
             list.push((it.weight, it.alpha, n, x, y));
         }
         self.near = near;
@@ -597,9 +633,11 @@ impl Labels {
             } else {
                 Some(0.0).filter(|&s| free(space(s)))
             };
+            let mut unsure = false;
             if slot.is_some() && tilted {
                 it.look = behind(&[it.p], FOOT, it.look);
-                fading |= it.look.pending();
+                unsure = it.look.pending();
+                fading |= unsure;
                 slot = slot.filter(|_| it.look.seen());
             }
             if let Some(s) = slot {
@@ -610,13 +648,14 @@ impl Labels {
             }
             if slot.is_none() && (it.alpha <= 0.0 || it.seen + 1 < f) {
                 (it.alpha, it.seen) = (0.0, f);
+                it.failed = if unsure { 0 } else { f.saturating_sub(n as u64 % 4) }; // また試すコマをずらす
                 continue; // 出ていないし、出せない
             }
             // 絵：この大きさの物が無ければ頼み、届くまでは近い大きさの物を伸び縮みさせる
             it.cells.retain(|(_, c)| gpu.fresh(c));
             let exact = it.cells.iter().any(|c| c.0 == steps);
             if slot.is_some() && !exact && !self.bad.contains(&(n, steps)) {
-                asks.push(Ask { key: Key::Name(n), step: steps, text: it.text.clone(), bold: it.style.bold });
+                asks.push(Ask { key: Key::Name(n), step: steps, text: it.text.clone(), bold: it.style.bold, sign: None });
             }
             let cell = it.cells.iter().min_by_key(|c| c.0.abs_diff(steps)).copied();
             let shown = slot.is_some() && cell.is_some();
@@ -653,7 +692,7 @@ impl Labels {
             gpu.touch(&cell);
         }
         // 線の名前は、地名が取った所を避ける
-        let scene = Scene { eye, zoom, pitch: view.pitch, dpr: self.dpr, frame: f, step, veil, moving: self.eye != eye.pos || self.fwd != eye.fwd, behind: if tilted { Some(&behind) } else { None } };
+        let scene = Scene { eye, zoom, pitch: view.pitch, dpr: self.dpr, frame: f, step, veil, moving, behind: if tilted { Some(&behind) } else { None } };
         let before = Instant::now();
         let (along, mut lines) = (&self.along, vec![]);
         for (id, l) in &mut self.lines {

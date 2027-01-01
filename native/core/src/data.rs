@@ -351,6 +351,9 @@ pub struct NamedLine {
     pub names: Names,
     /// 地中のトンネルの口の組（地中でなければ空）
     pub tunnel: String,
+    /// 道路番号（; か , で区切る）と、道の細かい種類
+    pub refs: String,
+    pub detail: String,
     pub parts: Vec<Vec<[f32; 2]>>,
 }
 /// 地図のタイル（MLT）→ 名前を持つ線だけ
@@ -380,18 +383,20 @@ pub fn decode_named(bytes: &[u8], lang: &str) -> Res<Vec<NamedLine>> {
             if parts.is_empty() {
                 continue;
             }
-            let mut o = NamedLine { layer: l.name().into(), kind: String::new(), names: Names::default(), tunnel: String::new(), parts };
+            let mut o = NamedLine { layer: l.name().into(), kind: String::new(), names: Names::default(), tunnel: String::new(), refs: String::new(), detail: String::new(), parts };
             for p in f.iter_properties() {
                 match p.name().to_string().as_str() {
                     "kind" => o.kind = text(&p.value()),
                     "name" => o.names.local = text(&p.value()),
                     k if k == mine => o.names.said = text(&p.value()),
                     "name:en" => o.names.english = text(&p.value()),
+                    "ref" => o.refs = text(&p.value()),
+                    "kind_detail" => o.detail = text(&p.value()),
                     "tun" => o.tunnel = text(&p.value()),
                     _ => {}
                 }
             }
-            if !o.names.local.is_empty() && o.kind != "ocean" {
+            if !(o.names.local.is_empty() && o.refs.is_empty()) && o.kind != "ocean" {
                 out.push(o);
             }
         }

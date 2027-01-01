@@ -159,6 +159,28 @@ pub fn lon_lat_to_xyf(lon: f64, lat: f64) -> (usize, f64, f64) {
     (face, x.clamp(0.0, top), y.clamp(0.0, top))
 }
 
+/// 番地や番号を引くための、軽い混ぜ方（外から来る文字を鍵にはしない）
+#[derive(Default, Clone, Copy)]
+pub struct Quick(u64);
+impl std::hash::Hasher for Quick {
+    fn write(&mut self, b: &[u8]) {
+        b.iter().for_each(|&b| self.write_u64(b as u64));
+    }
+    fn write_u32(&mut self, v: u32) {
+        self.write_u64(v as u64);
+    }
+    fn write_usize(&mut self, v: usize) {
+        self.write_u64(v as u64);
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    fn finish(&self) -> u64 {
+        self.0.rotate_left(26)
+    }
+}
+pub type Map<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<Quick>>;
+
 /// タイル：段と、その段の NESTED 番号
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct Id {

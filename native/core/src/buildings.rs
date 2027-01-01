@@ -3,10 +3,10 @@
 use crate::bundle::Res;
 use crate::camera::Eye;
 use crate::data::{Blocks, Data};
-use crate::gpu::{Gpu, TownMesh};
+use crate::gpu::{Loader, TownMesh};
 use crate::math::*;
 use crate::tiles::Cull;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex};
@@ -251,13 +251,13 @@ pub struct Stats {
 }
 pub struct Towns {
     order: u32,
-    kept: HashMap<Id, Kept>,
+    kept: Map<Id, Kept>,
     shared: Shared,
-    done: Receiver<(Id, f32, bool, Res<Option<Town>>)>,
+    done: Receiver<(Id, f32, bool, Res<Option<(TownMesh, Vec<u16>)>>)>,
     /// 描く三角形の数を合わせるための、下限の倍率
     raise: f32,
     most: u32,
-    retry: HashMap<Id, (Instant, u32)>,
+    retry: Map<Id, (Instant, u32)>,
     frame: u64,
     pub stats: Stats,
 }
@@ -270,12 +270,12 @@ impl Drop for Towns {
 impl Towns {
     /// 建物の束が無ければ None
     /// most＝一度に描く三角形のおよその上限
-    pub fn new(data: Arc<Data>, most: u32, arrived: Arc<dyn Fn() + Send + Sync>) -> Option<Towns> {
+    pub fn new(data: Arc<Data>, loader: Loader, most: u32, arrived: Arc<dyn Fn() + Send + Sync>) -> Option<Towns> {
         let order = data.block_order()?;
         let shared = Shared::default();
         let (send, done) = channel();
         for n in 0..2 {
-            let (shared, send, data, arrived) = (shared.clone(), send.clone(), data.clone(), arrived.clone());
+            let (shared, send, data, loader, arrived) = (shared.clone(), send.clone(), data.clone(), loader.clone(), arrived.clone());
             let work = move || {
                 loop {
                     let (id, least, fine) = {
@@ -291,7 +291,7 @@ impl Towns {
                             q = shared.1.wait(q).unwrap();
                         }
                     };
-                    let made = catch_unwind(AssertUnwindSafe(|| build(&data, id, least, fine))).unwrap_or_else(|_| Err("the buildings could not be built".into()));
+                    let made = catch_unwind(AssertUnwindSafe(|| build(&data, id, least, fine).map(|t| t.map(|mut t| (std::mem::take(&mut t.tops), t)).map(|(tops, t)| (loader.town(t), tops))))).unwrap_or_else(|_| Err("the buildings could not be built".into()));
                     if send.send((id, least, fine, made)).is_err() {
                         return;
                     }
@@ -300,7 +300,7 @@ impl Towns {
             };
             std::thread::Builder::new().name(format!("towns-{n}")).spawn(work).expect("a thread");
         }
-        Some(Towns { order, kept: HashMap::new(), shared, done, raise: 0.0, most, retry: HashMap::new(), frame: 0, stats: Stats::default() })
+        Some(Towns { order, kept: Map::default(), shared, done, raise: 0.0, most, retry: Map::default(), frame: 0, stats: Stats::default() })
     }
     pub fn raised(&self) -> f32 {
         self.raise
@@ -318,8 +318,8 @@ impl Towns {
         let h = k.tops[c(y) * TOPS + c(x)] as f32 / 8.0;
         if h >= rule.least(d as f32) { h as f64 } else { 0.0 }
     }
-    /// 届いた物を GPU へ上げる。まだ残っていれば true
-    pub fn land(&mut self, gpu: &Gpu, until: Instant) -> bool {
+    /// 届いた物を受け取る。まだ残っていれば true
+    pub fn land(&mut self, until: Instant) -> bool {
         let mut first = true;
         // 遅れているコマでも 1 枚は進める
         while std::mem::take(&mut first) || Instant::now() < until {
@@ -328,7 +328,7 @@ impl Towns {
             match made {
                 Ok(t) => {
                     self.retry.remove(&id);
-                    let (mesh, tops) = t.map(|mut t| (std::mem::take(&mut t.tops), t)).map_or((None, vec![]), |(tops, t)| (Some(gpu.upload_town(t)), tops));
+                    let (mesh, tops) = t.map_or((None, vec![]), |(m, tops)| (Some(m), tops));
                     self.stats.bytes += mesh.as_ref().map_or(0, |m| m.bytes);
                     let mut new = Kept { mesh, tops, least, fine, used: self.frame, born: Instant::now() };
                     if let Some(old) = self.kept.remove(&id) {

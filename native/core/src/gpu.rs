@@ -30,10 +30,76 @@ pub struct Item<'a> {
     pub zooms: (f64, f64),
 }
 struct Targets {
-    samples: u32,
     size: (u32, u32),
     color: Option<TextureView>,
     depth: TextureView,
+}
+/// 別の糸から、GPU の上にタイルと建物を作る口＝描く糸は受け取るだけで済む
+#[derive(Clone)]
+pub struct Loader {
+    device: Device,
+    line_layout: BindGroupLayout,
+    pic_layout: BindGroupLayout,
+    sampler: Sampler,
+    blank: TextureView,
+}
+/// 描く前に GPU へ送る、絵の写しの命令
+pub type Copies = CommandBuffer;
+impl Loader {
+    fn buffer(&self, contents: &[u8], usage: BufferUsages) -> Buffer {
+        self.device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents, usage })
+    }
+    /// 絵を作る。段ごとの (1 辺, 中身)。Queue::write_texture は、写し終えるまで描く糸も待たせるので使わない
+    fn picture(&self, enc: &mut CommandEncoder, format: TextureFormat, levels: &[(u32, &[u8])]) -> Texture {
+        let t = self.device.create_texture(&flat(levels[0].0, levels.len() as u32, format));
+        let row = |side: u32| (side * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
+        let size = levels.iter().map(|l| (row(l.0) * l.0) as u64).sum();
+        let from = self.device.create_buffer(&BufferDescriptor { label: None, size, usage: BufferUsages::COPY_SRC, mapped_at_creation: true });
+        let mut at = 0;
+        for (mip, &(side, data)) in (0..).zip(levels) {
+            let (row, n) = (row(side), (row(side) * side) as u64);
+            {
+                let mut to = from.slice(at..at + n).get_mapped_range_mut().expect("mapped at creation");
+                for (r, line) in data.chunks_exact(side as usize * 4).enumerate() {
+                    let a = r * row as usize;
+                    to.slice(a..a + line.len()).copy_from_slice(line);
+                }
+            }
+            enc.copy_buffer_to_texture(
+                TexelCopyBufferInfo { buffer: &from, layout: TexelCopyBufferLayout { offset: at, bytes_per_row: Some(row), rows_per_image: None } },
+                TexelCopyTextureInfo { texture: &t, mip_level: mip, origin: Origin3d::ZERO, aspect: TextureAspect::All },
+                Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+            );
+            at += n;
+        }
+        from.unmap();
+        t
+    }
+    pub fn ground(&self, g: &Ground) -> (Mesh, Copies) {
+        let d = &self.device;
+        let usage = BufferUsages::VERTEX | BufferUsages::STORAGE;
+        let vertices = self.buffer(bytemuck::cast_slice(&g.vertices), usage);
+        let lines = (!g.lines.segments.is_empty()).then(|| {
+            let b = self.buffer(bytemuck::cast_slice(&g.lines.segments), usage);
+            let group = bind(d, &self.line_layout, &[b.as_entire_binding()]);
+            (b, group)
+        });
+        let mut enc = d.create_command_encoder(&Default::default());
+        let levels: Vec<(u32, &[u8])> = (0..).zip(&g.picture).map(|(i, l)| (TEX as u32 >> i, l.as_slice())).collect();
+        let picture = self.picture(&mut enc, TextureFormat::Rgba8Unorm, &levels);
+        let slope = self.picture(&mut enc, TextureFormat::Rg16Float, &[(g.slope.0 as u32, bytemuck::cast_slice(&g.slope.1))]);
+        let view = |t: &Texture| t.create_view(&Default::default());
+        let (a, b) = (view(&picture), view(&slope));
+        let t = BindingResource::TextureView;
+        let group = bind(d, &self.pic_layout, &[t(&a), BindingResource::Sampler(&self.sampler), t(&b), t(&self.blank), t(&self.blank)]);
+        let bytes = (TEX * TEX * 4 * 4 / 3 + g.slope.1.len() * 2) as u64 + vertices.size() + lines.as_ref().map_or(0, |l| l.0.size());
+        (Mesh { vertices, lines, ranges: g.lines.ranges.clone(), group, bytes }, enc.finish())
+    }
+    pub fn town(&self, t: Town) -> TownMesh {
+        let corners = self.buffer(bytemuck::cast_slice(&t.corners), BufferUsages::VERTEX);
+        let indices = self.buffer(bytemuck::cast_slice(&t.indices), BufferUsages::INDEX);
+        TownMesh { bytes: corners.size() + indices.size(), corners, indices, chunks: t.chunks }
+    }
 }
 /// GPU の仕事の時間を測る
 struct Clock {
@@ -75,7 +141,8 @@ pub struct Gpu {
     sky: [RenderPipeline; 2],
     label: [RenderPipeline; 2],
     sheet: Sheet,
-    targets: Option<Targets>,
+    targets: [Option<Targets>; 2],
+    copies: Vec<Copies>,
     clock: Option<Clock>,
 }
 /// 字の版の 1 升。帯が使い回されると古くなる
@@ -475,29 +542,14 @@ impl Gpu {
                 period: queue.get_timestamp_period(),
             }
         });
-        Gpu { device, queue, samples, light: false, roads: tune.roads, thin: tune.thin as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, town, label, sheet, rule, rule_group, lots, sky, targets: None, clock }
+        Gpu { device, queue, samples, light: false, roads: tune.roads, thin: tune.thin as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, town, label, sheet, rule, rule_group, lots, sky, targets: [None, None], copies: vec![], clock }
     }
     /// 直近に測れた、GPU が 1 コマを描いた時間（ms）。測れない端末では 0
     pub fn gpu_ms(&self) -> f64 {
         self.clock.as_ref().map_or(0.0, |c| c.ns.load(Ordering::Relaxed) as f64 / 1e6)
     }
-    pub fn upload(&self, g: &Ground) -> Mesh {
-        let (d, q) = (&self.device, &self.queue);
-        let buffer = |contents: &[u8]| d.create_buffer_init(&util::BufferInitDescriptor { label: None, contents, usage: BufferUsages::VERTEX | BufferUsages::STORAGE });
-        let vertices = buffer(bytemuck::cast_slice(&g.vertices));
-        let lines = (!g.lines.segments.is_empty()).then(|| {
-            let b = buffer(bytemuck::cast_slice(&g.lines.segments));
-            let group = bind(d, &self.line_layout, &[b.as_entire_binding()]);
-            (b, group)
-        });
-        let picture = d.create_texture_with_data(q, &flat(TEX as u32, g.picture.len() as u32, TextureFormat::Rgba8Unorm), util::TextureDataOrder::MipMajor, &g.picture.concat());
-        let slope = d.create_texture_with_data(q, &flat(g.slope.0 as u32, 1, TextureFormat::Rg16Float), Default::default(), bytemuck::cast_slice(&g.slope.1));
-        let view = |t: &Texture| t.create_view(&Default::default());
-        let (a, b) = (view(&picture), view(&slope));
-        let t = BindingResource::TextureView;
-        let group = bind(d, &self.pic_layout, &[t(&a), BindingResource::Sampler(&self.sampler), t(&b), t(&self.blank), t(&self.blank)]);
-        let bytes = (TEX * TEX * 4 * 4 / 3 + g.slope.1.len() * 2) as u64 + vertices.size() + lines.as_ref().map_or(0, |l| l.0.size());
-        Mesh { vertices, lines, ranges: g.lines.ranges.clone(), group, bytes }
+    pub fn loader(&self) -> Loader {
+        Loader { device: self.device.clone(), line_layout: self.line_layout.clone(), pic_layout: self.pic_layout.clone(), sampler: self.sampler.clone(), blank: self.blank.clone() }
     }
     /// 1 コマを描く。clearance＝地面から目までの高さ・green＝緑が現れ始める zoom
     /// 道の見た目を決める zoom（シェーダーの THIN と同じ）。at＝その場所の zoom・aim＝注視点の zoom
@@ -526,11 +578,9 @@ impl Gpu {
     pub fn touch(&mut self, c: &Cell) {
         self.sheet.bands[c.band].used = self.sheet.clock;
     }
-    pub fn upload_town(&self, t: Town) -> TownMesh {
-        let buffer = |contents: &[u8], usage| self.device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents, usage });
-        let corners = buffer(bytemuck::cast_slice(&t.corners), BufferUsages::VERTEX);
-        let indices = buffer(bytemuck::cast_slice(&t.indices), BufferUsages::INDEX);
-        TownMesh { bytes: corners.size() + indices.size(), corners, indices, chunks: t.chunks }
+    /// 届いたタイルの絵の写しを、次に描く時に送る
+    pub fn queue_copies(&mut self, c: Copies) {
+        self.copies.push(c);
     }
     pub fn draw(&mut self, to: &TextureView, size: (u32, u32), eye: &Eye, items: &[Item], towns: &(Rule, Vec<(Lot, &TownMesh)>), labels: &[Stamp], clearance: f64, green: f64) {
         self.sheet.clock += 1;
@@ -566,8 +616,12 @@ impl Gpu {
         }
         self.queue.write_buffer(&self.offsets, 0, bytemuck::cast_slice(&off));
         let samples = if self.light { 1 } else { self.samples };
-        if self.targets.as_ref().is_none_or(|t| t.size != size || t.samples != samples) {
-            self.targets = None; // 先に手放す
+        if self.targets.iter().flatten().any(|t| t.size != size) {
+            self.targets = [None, None]; // 先に手放す
+        }
+        // 軽い描き方との行き来で作り直さないよう、両方とも持つ
+        let slot = self.light as usize;
+        if self.targets[slot].is_none() {
             // 描き終えたら要らない絵＝スマホの GPU では、メモリーに置かずに済む
             let make = |format| {
                 let d = TextureDescriptor {
@@ -583,9 +637,9 @@ impl Gpu {
                 };
                 self.device.create_texture(&d).create_view(&Default::default())
             };
-            self.targets = Some(Targets { samples, size, color: (samples > 1).then(|| make(to.texture().format())), depth: make(self.depth_format) });
+            self.targets[slot] = Some(Targets { size, color: (samples > 1).then(|| make(to.texture().format())), depth: make(self.depth_format) });
         }
-        let t = self.targets.as_ref().unwrap();
+        let t = self.targets[slot].as_ref().unwrap();
         let clock = self.clock.as_ref().filter(|c| !*c.busy.lock().unwrap());
         let mut enc = self.device.create_command_encoder(&Default::default());
         {
@@ -680,7 +734,7 @@ impl Gpu {
             enc.copy_buffer_to_buffer(&c.resolve, 0, &c.read, 0, 16);
             *c.busy.lock().unwrap() = true;
         }
-        self.queue.submit([enc.finish()]);
+        self.queue.submit(self.copies.drain(..).chain([enc.finish()]));
         if let Some(c) = clock {
             let (busy, ns, read, period) = (c.busy.clone(), c.ns.clone(), c.read.clone(), c.period);
             c.read.slice(..).map_async(MapMode::Read, move |r| {
