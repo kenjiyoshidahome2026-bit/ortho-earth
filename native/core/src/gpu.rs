@@ -120,7 +120,7 @@ const TAPER: [[&str; 2]; 6] = [
     ["(t - 0.50 * 2.0 * v.size.x)", "(t - 0.50 * 2.0 * v.thick)"],
 ];
 /// 道の見た目を決める zoom を、注視点より遠い所で余分に下げる
-const THIN: [&str; 2] = ["let z = F.more.x - log2(far);", "let z = F.more.x - log2(far) - THIN * log2(max(far / F.chart.z, 1.0));"];
+const THIN: [&str; 2] = ["let z = F.more.x - log2(far);", "let z = F.more.x - log2(far) - THIN * log2(max(far / (1.3 * F.chart.z), 1.0));"];
 /// 絵の質と速さの加減（測って決めるための物）
 #[derive(Clone, Copy, Debug)]
 pub struct Tune {
@@ -133,12 +133,13 @@ pub struct Tune {
     pub roads: Roads,
     /// 道の帯の余白を、見える向きに合わせて要る分だけにする（絵は同じ）
     pub trim: bool,
-    /// 注視点より遠い道を、どれだけ引いた地図の細さと種類で描くか（0＝Web 版と同じ・1＝距離 2 倍につき、もう 1 段引いた見た目）
+    /// 注視点より遠い道を、どれだけ引いた地図の細さと種類で描くか（0＝Web 版と同じ・1＝距離 2 倍につき、もう 1 段引いた見た目）。
+    /// 真上から見た地図の隅が変わらないよう、注視点までの 1.3 倍より遠い所だけ
     pub thin: f32,
 }
 impl Default for Tune {
     fn default() -> Tune {
-        Tune { samples: 4, aniso: 8, lean: true, roads: Roads::Pulled, trim: true, thin: 0.0 }
+        Tune { samples: 4, aniso: 8, lean: true, roads: Roads::Pulled, trim: true, thin: 2.0 }
     }
 }
 /// この芯ではまだ切ってある見せ方（太陽光・平らな地図・他の星・配色テーマ・等高線・衛星の絵・重ねるデータ・灯）の強さ。
@@ -349,7 +350,7 @@ impl Gpu {
     /// 1 コマを描く。clearance＝地面から目までの高さ・green＝緑が現れ始める zoom
     /// 道の見た目を決める zoom（シェーダーの THIN と同じ）。at＝その場所の zoom・aim＝注視点の zoom
     pub fn road_zoom(&self, at: f64, aim: f64) -> f64 {
-        at - self.thin * (aim - at).max(0.0)
+        at - self.thin * (aim - 1.3f64.log2() - at).max(0.0)
     }
     pub fn draw(&mut self, to: &TextureView, size: (u32, u32), eye: &Eye, items: &[Item], clearance: f64, green: f64) {
         self.queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(&uniforms(eye, clearance, green)));
