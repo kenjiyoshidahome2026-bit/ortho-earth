@@ -84,7 +84,7 @@ impl Drop for Tiles {
 }
 impl Tiles {
     /// budget＝GPU に置いてよい大きさ（バイト）・arrived＝1 枚届くたびに、別の糸から呼ぶ
-    pub fn new(data: Arc<Data>, dpr: f64, workers: usize, budget: u64, far: f64, arrived: Arc<dyn Fn() + Send + Sync>) -> Tiles {
+    pub fn new(data: Arc<Data>, dpr: f64, workers: usize, budget: u64, far: f64, bake: bool, arrived: Arc<dyn Fn() + Send + Sync>) -> Tiles {
         let shared = Shared::default();
         let (send, done) = channel();
         for n in 0..workers {
@@ -105,7 +105,7 @@ impl Tiles {
                         }
                     };
                     // 壊れたタイル 1 枚で、アプリごと落とさない
-                    let made = catch_unwind(AssertUnwindSafe(|| ground::build(&data, id, dpr))).unwrap_or_else(|_| Err("the tile could not be built".into()));
+                    let made = catch_unwind(AssertUnwindSafe(|| ground::build(&data, id, dpr, bake))).unwrap_or_else(|_| Err("the tile could not be built".into()));
                     if send.send((id, made)).is_err() {
                         return;
                     }

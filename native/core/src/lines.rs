@@ -68,8 +68,7 @@ pub fn build(layers: &[Option<&Found>], id: Id, dpr: f64, mesh: &[Vertex]) -> Li
     for l in layers.iter().flatten() {
         let w = Window::new(id, l.order, GRID as f64, 0.0);
         for f in l.data.iter().filter(|f| f.shape == Shape::Line && w.sees(f)) {
-            let kind = |r: &crate::style::Road| r.kinds.contains(&f.kind) && (r.detail.is_empty() || r.detail.contains(&f.detail));
-            if let Some(i) = roads.iter().position(kind)
+            if let Some(i) = roads.iter().position(|r| r.takes(f))
                 && z >= roads[i].from.max(f.minzoom) - 1.2
                 && z < roads[i].to + 2.5
             {

@@ -19,7 +19,7 @@ import org.orthoearth.globe.View
 /**
  * 試作の画面：地球儀・測った値・出典。
  * adb から：--es view 14/35.68/139.77/50/20（zoom/緯度/経度/傾き/方位）・--ez bench true（決まった道を動かして測る）
- * --ez still true＝決まった眺めで止まって測る。--ei samples 1・--ei aniso 2・--ez lean false・--ei roads 1・--ei budget 200（MB）・--ef far 0・--ez trim false・--ef thin 0・--ef small 0で加減を変える
+ * --ez still true＝決まった眺めで止まって測る。--ei samples 1・--ei aniso 2・--ez lean false・--ei roads 1・--ei budget 200（MB）・--ef far 0・--ez trim false・--ef thin 0・--ef small 0・--ei most 500000で加減を変える
  */
 class MainActivity : Activity() {
 	private lateinit var globe: GlobeView
@@ -37,9 +37,9 @@ class MainActivity : Activity() {
 		val bench = intent.getBooleanExtra("bench", false)
 		val still = intent.getBooleanExtra("still", false)
 		val tune = Tune(
-			intent.getIntExtra("samples", 4), intent.getIntExtra("aniso", 8), intent.getBooleanExtra("lean", true), intent.getIntExtra("roads", 2),
-			intent.getIntExtra("budget", 300).toLong() shl 20, intent.getFloatExtra("far", 0.7f).toDouble(),
-			intent.getBooleanExtra("trim", true), intent.getFloatExtra("thin", 2f).toDouble(), intent.getFloatExtra("small", 8f).toDouble(),
+			intent.getIntExtra("samples", 4), intent.getIntExtra("aniso", 8), intent.getBooleanExtra("lean", true), intent.getIntExtra("roads", 5),
+			intent.getIntExtra("budget", 180).toLong() shl 20, intent.getFloatExtra("far", 0.7f).toDouble(),
+			intent.getBooleanExtra("trim", true), intent.getFloatExtra("thin", 2f).toDouble(), intent.getFloatExtra("small", 4f).toDouble(), intent.getIntExtra("most", 300_000),
 		)
 		val start = intent.getStringExtra("view")?.let(::parse) ?: if (still) STILLS[0].second else if (bench) ROUTE[0] else View(138.5, 36.0, 3.2)
 		globe = GlobeView(this, sources, start, tune)

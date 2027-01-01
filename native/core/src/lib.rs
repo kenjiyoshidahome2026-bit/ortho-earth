@@ -28,6 +28,10 @@ pub struct Options {
     pub far: f64,
     /// 画面でこの高さ（目盛り px）に満たない建物は描かない。0＝建物を出さない
     pub small: f64,
+    /// 一度に描く建物の三角形のおよその上限。超える眺めでは、低い棟から省く
+    pub most: u32,
+    /// 道を、線としてではなく地面の絵に描き込む
+    pub bake: bool,
 }
 /// Web 版の低スペックモードと同じ強さ
 pub const FAR: f64 = 0.7;
@@ -50,8 +54,8 @@ impl Globe {
         let data = Data::open(sources)?;
         let (attribution, problems) = (data.attribution.clone(), data.problems.clone());
         let data = Arc::new(data);
-        let towns = if o.small > 0.0 { Towns::new(data.clone(), arrived.clone()) } else { None };
-        let tiles = Tiles::new(data, o.dpr, o.workers, o.budget, o.far, arrived);
+        let towns = if o.small > 0.0 { Towns::new(data.clone(), o.most, arrived.clone()) } else { None };
+        let tiles = Tiles::new(data, o.dpr, o.workers, o.budget, o.far, o.bake, arrived);
         Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, small: o.small, dpr: o.dpr, attribution, problems, held: false })
     }
     /// 1 コマを描く。続けてもう 1 コマ要るなら true（届いた物が残っている時）
@@ -67,9 +71,9 @@ impl Globe {
         let clearance = (h - self.tiles.height_at(lon, lat)).max(1.0);
         let picked = self.tiles.pick(&eye, self.camera.view.zoom, clearance);
         let View { zoom, pitch, .. } = self.camera.view;
-        let rule = Rule::new(&eye, zoom, pitch, self.small);
+        let mut rule = Rule::new(&eye, zoom, pitch, self.small);
         let tiles = &mut self.tiles;
-        let (lots, growing) = self.towns.as_mut().map_or_else(Default::default, |t| t.pick(&eye, zoom, &rule, |id| tiles.sphere(id)));
+        let (lots, growing) = self.towns.as_mut().map_or_else(Default::default, |t| t.pick(&eye, zoom, &mut rule, |id| tiles.sphere(id)));
         let reach = (meters_per_pixel(0.0) * eye.focal).log2();
         let spheres: Vec<_> = picked.items.iter().map(|&(id, _)| self.tiles.sphere(id)).collect();
         let items: Vec<Item> = picked
@@ -90,7 +94,7 @@ impl Globe {
     }
     /// 建物の様子
     pub fn town_stats(&self) -> buildings::Stats {
-        self.towns.as_ref().map(|t| t.stats.clone()).unwrap_or_default()
+        self.towns.as_ref().map(|t| buildings::Stats { small: t.raised() * self.small as f32, ..t.stats.clone() }).unwrap_or_default()
     }
     pub fn stats(&self) -> &Stats {
         &self.tiles.stats

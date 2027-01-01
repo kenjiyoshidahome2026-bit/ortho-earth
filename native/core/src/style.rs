@@ -24,6 +24,16 @@ pub struct Road {
     pub soft: f64,
     /// 縁が現れる zoom
     pub casing: Option<f64>,
+    pub color: Rgb,
+    pub width: Stops,
+    /// 縁の色と、縁の分だけ増える太さ
+    pub edge: Option<(Rgb, Stops)>,
+}
+impl Road {
+    /// この種類の線か
+    pub fn takes(&self, f: &crate::data::Feature) -> bool {
+        self.kinds.contains(&f.kind) && (self.detail.is_empty() || self.detail.contains(&f.detail))
+    }
 }
 pub struct River {
     pub from: f64,
@@ -53,6 +63,7 @@ fn read(v: &Value) -> Style {
         [(n >> 16) as u8, (n >> 8) as u8, n as u8]
     };
     let num = |v: &Value| v.as_f64().expect("a number");
+    let stops = |v: &Value| -> Stops { v.as_array().into_iter().flatten().map(|p| (num(&p[0]), num(&p[1]))).collect() };
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let words = |v: &Value| list(v).iter().map(|s| s.as_str().expect("a word").to_string()).collect();
     let map = |v: &Value| v.as_object().cloned().unwrap_or_default();
@@ -67,7 +78,7 @@ fn read(v: &Value) -> Style {
         small: list(&v["greens"]["small"]).iter().map(num).collect(),
         rivers: map(&v["rivers"])
             .iter()
-            .map(|(k, r)| (k.clone(), River { from: num(&r["from"]), width: list(&r["width"]).iter().map(|p| (num(&p[0]), num(&p[1]))).collect() }))
+            .map(|(k, r)| (k.clone(), River { from: num(&r["from"]), width: stops(&r["width"]) }))
             .collect(),
         lakes_to: num(&v["lakesTo"]),
         roads: list(&v["roads"])
@@ -79,6 +90,9 @@ fn read(v: &Value) -> Style {
                 to: r["to"].as_f64().unwrap_or(99.0),
                 soft: r["soft"].as_f64().unwrap_or(1.0),
                 casing: r["casing"]["from"].as_f64(),
+                color: rgb(&r["color"]),
+                width: stops(&r["width"]),
+                edge: r["casing"].as_object().map(|c| (rgb(&c["color"]), stops(&c["add"]))),
             })
             .collect(),
     }

@@ -82,6 +82,8 @@ pub struct TownMesh {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Roads {
     Off,
+    /// 地面の絵に描き込んである（Options.bake）
+    Baked,
     /// Web 版と同じ：線分 1 本＝4 頂点の複製
     Copies,
     /// 線分を頂点の番号で引く。4 頂点の複製は、スマホの GPU（Mali など）ではまとめて処理できない
@@ -478,7 +480,7 @@ impl Gpu {
             }
             self.load = (0, 0);
             for edge in [1u32, 0] {
-                for (k, road) in (0u32..).zip(&style().roads).filter(|_| self.roads != Roads::Off) {
+                for (k, road) in (0u32..).zip(&style().roads).filter(|_| !matches!(self.roads, Roads::Off | Roads::Baked)) {
                     let from = if edge == 1 { road.casing } else { Some(road.from - road.soft) };
                     let Some(from) = from else { continue };
                     let mut ready = false;

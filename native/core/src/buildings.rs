@@ -22,11 +22,15 @@ const CELLS: usize = 8;
 pub const STEPS: [f32; 12] = [3.0, 5.0, 7.0, 9.0, 12.0, 16.0, 22.0, 30.0, 42.0, 60.0, 90.0, 140.0];
 /// 出し始める zoom・一度に描くタイルの数・GPU に置いてよい大きさ（バイト）
 const FROM: f64 = 13.0;
-const MOST: usize = 48;
-const BUDGET: u64 = 96 << 20;
+const MOST: usize = 90;
+const BUDGET: u64 = 64 << 20;
+/// 遠いタイルは、今要る高さのこの割合までの棟だけを作る＝近づいて足りなくなったら作り直す
+const SPARE: f32 = 0.5;
+/// 描く数を合わせる時に、下限を最大で何倍まで上げるか
+const RAISE: f32 = 12.0;
 /// 注視点までの何倍まで、最大でも何 m まで
 const RANGE: f64 = 4.0;
-const FARTHEST: f64 = 16000.0;
+const FARTHEST: f64 = 24000.0;
 /// 届いてから立ち上がるまでの秒
 const GROW: f32 = 0.4;
 
@@ -52,7 +56,8 @@ pub struct Town {
     pub indices: Vec<u32>,
     pub chunks: Vec<Chunk>,
 }
-pub fn build(data: &Data, id: Id) -> Res<Option<Town>> {
+/// least＝これより低い棟は作らない（m）
+pub fn build(data: &Data, id: Id, least: f32) -> Res<Option<Town>> {
     let Some(blocks) = data.blocks(id)? else { return Ok(None) };
     let dem = data.heights(id)?;
     let center = id.center();
@@ -64,11 +69,14 @@ pub fn build(data: &Data, id: Id) -> Res<Option<Town>> {
         let spread = |i: usize| (i & 1) | ((i & 2) << 1) | ((i & 4) << 2);
         spread(i(x)) | (spread(i(y)) << 1)
     };
-    for (i, p) in prisms.iter().enumerate() {
+    for (i, p) in prisms.iter().enumerate().filter(|(_, p)| p.tall >= least) {
         cells[cell(p.rings[0][0][0], p.rings[0][0][1])].push((p.tall, i));
     }
     for (i, m) in meshes.iter().enumerate() {
         let tall = m.z.iter().fold(0.0f32, |a, &b| a.max(b));
+        if tall < least {
+            continue;
+        }
         cells[cell(m.xy[0][0], m.xy[0][1])].push((tall, prisms.len() + i));
     }
     let mut t = Town::default();
@@ -179,12 +187,13 @@ pub struct Lot {
 struct Kept {
     /// 建物が無い番地も覚えておく
     mesh: Option<TownMesh>,
+    least: f32,
     used: u64,
     born: Instant,
 }
 #[derive(Default)]
 struct Queue {
-    wanted: Vec<Id>,
+    wanted: Vec<(Id, f32)>,
     busy: HashSet<Id>,
     stop: bool,
 }
@@ -196,12 +205,17 @@ pub struct Stats {
     pub triangles: u32,
     pub bytes: u64,
     pub failed: u64,
+    /// 今の、描く棟の下限（画面の目盛り px）
+    pub small: f32,
 }
 pub struct Towns {
     order: u32,
     kept: HashMap<Id, Kept>,
     shared: Shared,
-    done: Receiver<(Id, Res<Option<Town>>)>,
+    done: Receiver<(Id, f32, Res<Option<Town>>)>,
+    /// 描く三角形の数を合わせるための、下限の倍率
+    raise: f32,
+    most: u32,
     retry: HashMap<Id, (Instant, u32)>,
     frame: u64,
     pub stats: Stats,
@@ -214,7 +228,8 @@ impl Drop for Towns {
 }
 impl Towns {
     /// 建物の束が無ければ None
-    pub fn new(data: Arc<Data>, arrived: Arc<dyn Fn() + Send + Sync>) -> Option<Towns> {
+    /// most＝一度に描く三角形のおよその上限
+    pub fn new(data: Arc<Data>, most: u32, arrived: Arc<dyn Fn() + Send + Sync>) -> Option<Towns> {
         let order = data.block_order()?;
         let shared = Shared::default();
         let (send, done) = channel();
@@ -222,21 +237,21 @@ impl Towns {
             let (shared, send, data, arrived) = (shared.clone(), send.clone(), data.clone(), arrived.clone());
             let work = move || {
                 loop {
-                    let id = {
+                    let (id, least) = {
                         let mut q = shared.0.lock().unwrap();
                         loop {
                             if q.stop {
                                 return;
                             }
-                            if let Some(id) = q.wanted.pop() {
+                            if let Some((id, least)) = q.wanted.pop() {
                                 q.busy.insert(id);
-                                break id;
+                                break (id, least);
                             }
                             q = shared.1.wait(q).unwrap();
                         }
                     };
-                    let made = catch_unwind(AssertUnwindSafe(|| build(&data, id))).unwrap_or_else(|_| Err("the buildings could not be built".into()));
-                    if send.send((id, made)).is_err() {
+                    let made = catch_unwind(AssertUnwindSafe(|| build(&data, id, least))).unwrap_or_else(|_| Err("the buildings could not be built".into()));
+                    if send.send((id, least, made)).is_err() {
                         return;
                     }
                     arrived();
@@ -244,7 +259,10 @@ impl Towns {
             };
             std::thread::Builder::new().name(format!("towns-{n}")).spawn(work).expect("a thread");
         }
-        Some(Towns { order, kept: HashMap::new(), shared, done, retry: HashMap::new(), frame: 0, stats: Stats::default() })
+        Some(Towns { order, kept: HashMap::new(), shared, done, raise: 0.0, most, retry: HashMap::new(), frame: 0, stats: Stats::default() })
+    }
+    pub fn raised(&self) -> f32 {
+        self.raise
     }
     pub fn mesh(&self, id: Id) -> &TownMesh {
         self.kept[&id].mesh.as_ref().unwrap()
@@ -253,14 +271,19 @@ impl Towns {
     pub fn land(&mut self, gpu: &Gpu) -> bool {
         let start = Instant::now();
         while start.elapsed() < Duration::from_millis(3) {
-            let Ok((id, made)) = self.done.try_recv() else { return false };
+            let Ok((id, least, made)) = self.done.try_recv() else { return false };
             self.shared.0.lock().unwrap().busy.remove(&id);
             match made {
                 Ok(t) => {
                     self.retry.remove(&id);
                     let mesh = t.map(|t| gpu.upload_town(t));
                     self.stats.bytes += mesh.as_ref().map_or(0, |m| m.bytes);
-                    self.kept.insert(id, Kept { mesh, used: self.frame, born: Instant::now() });
+                    let mut new = Kept { mesh, least, used: self.frame, born: Instant::now() };
+                    if let Some(old) = self.kept.remove(&id) {
+                        self.stats.bytes -= old.mesh.as_ref().map_or(0, |m| m.bytes);
+                        new.born = old.born;
+                    }
+                    self.kept.insert(id, new);
                 }
                 Err(e) => {
                     log::warn!("buildings {}/{}: {e}", id.order, id.npix);
@@ -272,8 +295,8 @@ impl Towns {
         }
         true
     }
-    /// 描く物を近い順に。2 つ目＝まだ立ち上がっている途中
-    pub fn pick(&mut self, eye: &Eye, zoom: f64, rule: &Rule, mut sphere: impl FnMut(Id) -> (V3, f64)) -> (Vec<Lot>, bool) {
+    /// 描く物を近い順に。rule の下限は、描く数に合わせて上げる。2 つ目＝まだ動いている途中
+    pub fn pick(&mut self, eye: &Eye, zoom: f64, rule: &mut Rule, mut sphere: impl FnMut(Id) -> (V3, f64)) -> (Vec<Lot>, bool) {
         self.frame += 1;
         let mut found: Vec<(Id, f64)> = vec![];
         let cull = Cull::new(eye);
@@ -294,22 +317,48 @@ impl Towns {
         let (mut lots, mut wants, mut growing) = (vec![], vec![], false);
         let now = Instant::now();
         self.stats.triangles = 0;
-        for &(id, _) in &found {
+        // 画面に入る升と、目からの近い方の距離
+        let mut seen: Vec<(Id, Vec<(Chunk, f32)>)> = vec![];
+        for &(id, d) in &found {
+            let need = rule.per * d.max(0.0) as f32; // 傾きや端の決まりでは変えない＝何度も作り直さない
             let Some(k) = self.kept.get_mut(&id) else {
-                wants.push(id);
+                wants.push((id, need * SPARE));
                 continue;
             };
             k.used = self.frame;
+            if k.least > need * 0.7 {
+                wants.push((id, need * SPARE));
+            }
             let Some(m) = &k.mesh else { continue };
             let o = sub(id.center(), eye.pos);
-            let mut runs: Vec<[u32; 2]> = vec![];
-            for c in &m.chunks {
+            let near = |c: &Chunk| {
                 let p = [0, 1, 2].map(|i| o[i] + c.center[i] as f64);
-                if cull.outside(p, c.r as f64) {
-                    continue;
-                }
-                let least = 0.7 * rule.least((len(p) as f32 - c.r).max(0.0));
-                let n = c.steps[STEPS.partition_point(|&s| s <= least).checked_sub(1).unwrap_or(STEPS.len())];
+                (!cull.outside(p, c.r as f64)).then(|| (*c, (len(p) as f32 - c.r).max(0.0)))
+            };
+            seen.push((id, m.chunks.iter().filter_map(near).collect()));
+        }
+        let count = |c: &Chunk, d: f32, rule: &Rule| c.steps[STEPS.partition_point(|&s| s <= 0.7 * rule.least(d)).checked_sub(1).unwrap_or(STEPS.len())];
+        let total = |k: f32| {
+            let r = Rule { per: rule.per * k, ..*rule };
+            seen.iter().flat_map(|s| &s.1).map(|(c, d)| count(c, *d, &r) as u64 / 3).sum::<u64>()
+        };
+        let (mut lo, mut hi) = (1.0f32, RAISE);
+        if total(lo) <= self.most as u64 {
+            hi = lo;
+        }
+        while hi / lo > 1.03 {
+            let k = (lo * hi).sqrt();
+            if total(k) > self.most as u64 { lo = k } else { hi = k }
+        }
+        // 急に現れたり消えたりしないよう、ゆっくり合わせる
+        self.raise = if self.raise == 0.0 { hi } else { self.raise + (hi - self.raise) * 0.12 };
+        growing |= (hi / self.raise - 1.0).abs() > 0.02;
+        rule.per *= self.raise;
+        for (id, chunks) in &seen {
+            let (id, k) = (*id, &self.kept[id]);
+            let mut runs: Vec<[u32; 2]> = vec![];
+            for (c, d) in chunks {
+                let n = count(c, *d, rule);
                 match runs.last_mut() {
                     _ if n == 0 => {}
                     Some(r) if r[0] + r[1] == c.first => r[1] += n,
@@ -324,10 +373,10 @@ impl Towns {
             }
         }
         self.stats.drawn = lots.len();
-        wants.retain(|id| self.retry.get(id).is_none_or(|r| r.0 <= now));
+        wants.retain(|(id, _)| self.retry.get(id).is_none_or(|r| r.0 <= now));
         wants.reverse();
         let mut q = self.shared.0.lock().unwrap();
-        wants.retain(|id| !q.busy.contains(id));
+        wants.retain(|(id, _)| !q.busy.contains(id));
         q.wanted = wants;
         self.stats.missing = q.wanted.len() + q.busy.len();
         drop(q);
@@ -362,7 +411,9 @@ mod tests {
         println!("{} prisms, {} meshes", b.prisms.len(), b.meshes.len());
         assert!(b.prisms.len() > 50 && !b.meshes.is_empty());
         assert!(b.meshes.iter().all(|m| m.z.iter().all(|z| (-50.0..1000.0).contains(z)) && m.xy.iter().flatten().all(|v| (-0.5..1.5).contains(v))));
-        let t = build(&data, id).unwrap().unwrap();
+        let t = build(&data, id, 0.0).unwrap().unwrap();
+        let tall = build(&data, id, 20.0).unwrap().unwrap();
+        assert!(tall.indices.len() < t.indices.len() && tall.corners.iter().all(|c| c.tall >= 20.0));
         assert!(t.indices.iter().all(|&i| (i as usize) < t.corners.len()));
         assert!(t.chunks.iter().all(|c| c.steps[..STEPS.len()].is_sorted_by(|a, b| a >= b) && c.steps[0] <= c.steps[STEPS.len()]));
     }

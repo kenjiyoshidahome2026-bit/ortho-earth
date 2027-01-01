@@ -29,7 +29,8 @@ pub struct Ground {
     pub heights: Vec<f32>,
     pub range: (f64, f64),
 }
-pub fn build(data: &Data, id: Id, dpr: f64) -> Res<Ground> {
+/// bake＝道を、線としてではなく地面の絵に描き込む
+pub fn build(data: &Data, id: Id, dpr: f64, bake: bool) -> Res<Ground> {
     let layers = data.layers(id)?;
     let dem = data.heights(id)?;
     let land = land_mask(layers.get("earth"), id);
@@ -39,8 +40,8 @@ pub fn build(data: &Data, id: Id, dpr: f64) -> Res<Ground> {
     let heights: Vec<f32> = raw.iter().zip(&land).map(|(&h, &l)| if h < 0.0 && !l { 0.0 } else { h as f32 }).collect();
     let range = heights.iter().fold((f64::MAX, f64::MIN), |(a, b), &h| (a.min(h as f64), b.max(h as f64)));
     let vertices = mesh(id, &heights, &raw);
-    let lines = lines::build(&[layers.get("roads"), layers.get("lines")], id, dpr, &vertices);
-    Ok(Ground { lines, picture: mips(paint(&layers, id, dpr)), slope: slope(&dem, id), vertices, heights, range })
+    let lines = if bake { Lines::default() } else { lines::build(&[layers.get("roads"), layers.get("lines")], id, dpr, &vertices) };
+    Ok(Ground { lines, picture: mips(paint(&layers, id, dpr, bake)), slope: slope(&dem, id), vertices, heights, range })
 }
 fn land_mask(earth: Option<&Found>, id: Id) -> Vec<bool> {
     let n = GRID + 1;
@@ -165,7 +166,7 @@ fn ink(c: Rgb, a: f64) -> Paint<'static> {
     p
 }
 /// 海 → 陸 → 緑 → 川 → 水（道は lines。標高の色と陰影は描く時に掛ける）
-fn paint(layers: &Layers, id: Id, dpr: f64) -> Vec<u8> {
+fn paint(layers: &Layers, id: Id, dpr: f64, bake: bool) -> Vec<u8> {
     let st = style();
     let z = tile_zoom(id.order, dpr);
     let mut map = Pixmap::new(TEX as u32, TEX as u32).unwrap();
@@ -230,7 +231,64 @@ fn paint(layers: &Layers, id: Id, dpr: f64) -> Vec<u8> {
             }
         }
     }
+    if bake {
+        paint_roads(&mut map, layers, id, dpr, pen);
+    }
     map.take()
+}
+/// 絵は画面で 0.6〜1.2 倍に縮んで見える＝その分だけ太く描いておく
+const BOLD: f64 = 1.15;
+/// 細い道（歩道・路地・生活道路）は、線で描く時よりこれだけ寄ってから現れる＝傾けた時に遠くを埋めない
+const LATE: f64 = 0.6;
+/// 道を絵に描き込む。縁を全部敷いてから、種類の低い順に中を塗る（描く順は gpu.rs の道と同じ）
+fn paint_roads(map: &mut Pixmap, layers: &Layers, id: Id, dpr: f64, pen: Transform) {
+    let Some(back) = pen.invert() else { return };
+    let roads = &style().roads;
+    let z = tile_zoom(id.order, dpr);
+    // [普通の線, トンネル] を種類ごとに 1 つの形にまとめる＝交わる所を 2 度塗らない
+    let mut paths: Vec<[PathBuilder; 2]> = roads.iter().map(|_| [PathBuilder::new(), PathBuilder::new()]).collect();
+    for l in ["roads", "lines"].iter().filter_map(|n| layers.get(*n)) {
+        let w = Window::new(id, l.order, TEX as f64, 0.0);
+        for f in l.data.iter().filter(|f| f.shape == Shape::Line && w.sees(f)) {
+            let Some(k) = roads.iter().position(|r| r.takes(f)) else { continue };
+            if z < f.minzoom - 1.2 {
+                continue;
+            }
+            let pb = &mut paths[k][f.tunnel as usize];
+            for p in &f.parts {
+                for (i, q) in p.iter().enumerate() {
+                    let (x, y) = ((q[0] as f64 * w.s + w.x) as f32, (q[1] as f64 * w.s + w.y) as f32);
+                    if i == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }
+                }
+            }
+        }
+    }
+    let paths: Vec<[Option<Path>; 2]> = paths.into_iter().map(|p| p.map(|b| b.finish().and_then(|p| p.transform(back)))).collect();
+    for edge in [true, false] {
+        for (r, [open, tunnel]) in roads.iter().zip(&paths) {
+            let z = if r.from >= 14.0 { z - LATE } else { z };
+            let mut w = at(&r.width, z) * smoothstep(r.from - r.soft, r.from, z) * (1.0 - smoothstep(r.to, r.to + 1.0, z));
+            let mut color = r.color;
+            if edge {
+                let (Some((c, add)), Some(from)) = (&r.edge, r.casing) else { continue };
+                w = (w + at(add, z)) * smoothstep(from, from + 0.5, z);
+                color = *c;
+            }
+            let w = (w * dpr * BOLD) as f32;
+            if w < 0.05 {
+                continue;
+            }
+            let stroke = Stroke { width: w, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
+            if let Some(p) = open {
+                map.stroke_path(p, &ink(color, 1.0), &stroke, pen, None);
+            }
+            // トンネル＝薄い点線
+            if let Some(p) = tunnel.as_ref().filter(|_| !edge && z >= 13.0) {
+                let dash = tiny_skia::StrokeDash::new(vec![w * 1.3; 2], 0.0);
+                map.stroke_path(p, &ink(color, 0.6), &Stroke { line_cap: LineCap::Butt, dash, ..stroke }, pen, None);
+            }
+        }
+    }
 }
 /// 半分ずつ縮めた絵の列（描く側の仕事を減らすため、ここで作る）
 fn mips(top: Vec<u8>) -> Vec<Vec<u8>> {
