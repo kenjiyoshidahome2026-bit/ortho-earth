@@ -254,6 +254,11 @@ fn bore(up: vec3f) -> f32 { return smoothstep(0.50, 0.82, -dot(F.fwd.xyz, up)); 
 	let q = vec2f(select(0.0, min(v.uv.x, 0.0), v.run.z >= 9.0) + select(0.0, max(v.uv.x - v.size.y, 0.0), v.run.w >= 9.0), v.uv.y); let d = length(q);
 	let g = select(vec2f(0.0, 1.0), q / d, d > 1e-6); let step = max(length(ux * g.x + vx * g.y), 1e-6);   // 縁の向きに 1 画素（端末）進むと何 m か
 	var cover = clamp(0.5 - (d - v.size.x) / step, 0.0, 1.0) * min(1.0, 2.0 * v.size.x / max(length(vx), 1e-6));
+	// 傾けた画面の遠く：横へ走る線だけが薄くなり、奥へ向かう部分が切れ端に見える＝奥行きで縮んだ太さで、向きに関係なく同じだけ薄くして消す
+	if (F.over.w > 0.0 && F.chart.w <= 0.0) {
+		let far = length(v.p); let thick = 2.0 * v.size.x * abs(dot(v.p / far, normalize(v.p + F.home.xyz))) * F.more.y / far;
+		cover *= mix(1.0, smoothstep(0.05, 0.45, thick), smoothstep(1.3, 2.0, far / F.chart.z));
+	}
 	let K = KIND.id; var c = mix(select(fill(K.x, 0.0), edge(K.x, 0.0), K.y == 1u), KIND.color.rgb, KIND.color.w);
 	if (v.run.y > 0.5) {   // トンネル＝薄い点線
 		let period = 2.60 * 2.0 * v.size.x; let t = abs(fract((v.run.x + clamp(v.uv.x, 0.0, v.size.y)) / period) - 0.5) * period;
