@@ -28,6 +28,13 @@ const offline = {
 		writeFileSync(join(dir, "offline.json"), JSON.stringify({ build: sum.digest("hex").slice(0, 12), files }));
 	},
 };
+// シェーダーの中の説明（//…）を、配る物から外す。文字列の中なので、圧縮では消えない（起動の gzip で約 6 kB）
+const quietShaders = {
+	name: "quiet-shaders",
+	enforce: "pre" as const,
+	transform: (code: string, id: string) =>
+		/\/src\/shaders\.ts(\?|$)/.test(id) ? { code: code.replace(/[ \t]*\/\/[^\n`]*/g, ""), map: null } : undefined,
+};
 // base "./"＝どのパスに置いても動く。worker は ES モジュール（equaltiles・MLT の復号を中で読む）
 // --mode pages＝pages/ の頁（<名前>.html → /v3/<名前>）。V3 自身と別に組み立てる：一緒にすると、分け合うために部品が細かく割れて、V3 の起動に読む量が増える。頁どうしは本体を分け合う
 export default defineConfig(({ mode, command }) => {
@@ -35,7 +42,7 @@ export default defineConfig(({ mode, command }) => {
 	return {
 		base: "./",
 		...settings(""),
-		plugins: pages ? [] : [offline],
+		plugins: pages ? [quietShaders] : [quietShaders, offline],
 		build: {
 			target: "es2022",
 			outDir: "dist",
