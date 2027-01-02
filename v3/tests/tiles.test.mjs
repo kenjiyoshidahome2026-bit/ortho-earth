@@ -196,10 +196,10 @@ test("外れて 1 分経ったタイルと名前を手放し、見えている�
 	const t = make(); // 予算では捨てない
 	t.placeOrders = [0, 4, 8];
 	/** 時計の見回りと同じに、10 秒ごとに見る */
-	const pass = (seconds) => {
+	const pass = async (seconds) => {
 		for (let i = 0; i < seconds; i += 10) {
 			now += 10000;
-			t.ease();
+			await t.ease();
 		}
 	};
 	const held = () => {
@@ -215,18 +215,18 @@ test("外れて 1 分経ったタイルと名前を手放し、見えている�
 	};
 	const a = cam(),
 		first = await settle(t, a);
-	pass(600); // 止まったまま 10 分：見えている物は捨てない
+	await pass(600); // 止まったまま 10 分：見えている物は捨てない
 	assert.ok(first.ground.every((g) => g.mesh));
 	const b = cam({ lon: 20 }),
 		p = await settle(t, b),
 		full = held();
 	t.o.budget = 1e6;
-	pass(30);
+	await pass(30);
 	assert.ok(
 		first.ground.every((g) => g.mesh),
 		"10 分止まっていた後でも、外れて 30 秒では捨てない",
 	);
-	pass(50);
+	await pass(50);
 	assert.ok(first.ground.every((g) => !g.mesh));
 	assert.ok(p.ground.every((g) => g.mesh));
 	assert.ok(held().n < full.n && held().names < full.names);
@@ -235,8 +235,8 @@ test("外れて 1 分経ったタイルと名前を手放し、見えている�
 	assert.ok(again.ground.every((g) => g.mesh) && again.places.every((g) => g.places));
 	// 地図を描かなくなれば、最後に見えていた物も
 	t.o.budget = 1e6;
-	t.away();
-	pass(70);
+	t.off = true;
+	await pass(70);
 	assert.ok(again.ground.every((g) => !g.mesh));
 });
 test("地面の高さを格子から読む", async () => {
