@@ -62,7 +62,16 @@ export interface Jobs {
 	];
 	/** 建物の束の目録を読む（寄った時に 1 度） */
 	houses: [null, Houses];
-	ground: [{ order: number; npix: number; /** 衛星の絵も読む */ photo?: boolean; /** 重ねるデータも描く */ over?: boolean }, Ground];
+	ground: [
+		{
+			order: number;
+			npix: number;
+			/** 衛星の絵も読む */ photo?: boolean;
+			/** 重ねるデータも描く */ over?: boolean;
+			/** 道を地面の絵に描き込む */ pave?: boolean;
+		},
+		Ground,
+	];
 	/** 頁で開いたファイルを、重ねるデータに加える・外す */
 	local: [Local | null, null];
 	/** 頁のプログラムが足した層を、置く・外す */
@@ -119,12 +128,12 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 			ready = o.catch(() => {});
 			return [await o, []];
 		case "ground": {
-			const g = await buildGround(data, m.q.order, m.q.npix, dpr, m.q.photo, m.q.over ? overlays : null);
+			const g = await buildGround(data, m.q.order, m.q.npix, dpr, m.q.photo, m.q.over ? overlays : null, m.q.pave);
 			return [
 				g,
 				[
 					g.vertices,
-					g.picture,
+					...g.picture,
 					...(g.photo ? [g.photo] : []),
 					...(g.over ? [g.over] : []),
 					g.slope.data.buffer as ArrayBuffer,

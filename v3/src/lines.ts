@@ -18,7 +18,7 @@ export interface Lines {
 	bores: [number, number][];
 }
 
-const kindOf = (f: Feature): number =>
+export const kindOf = (f: Feature): number =>
 	ROADS.findIndex((r) => r.kinds.includes(f.props.kind) && (!r.detail || r.detail.includes(f.props.kind_detail)));
 
 /** 線の点を間引いてよいずれ（絵の画素）。平らな所の網の目や細かすぎる折れを線分にしない＝頂点の仕事が大きく減る（東京の傾けた眺めで、GPU の 7 割がここだった） */
@@ -69,6 +69,7 @@ export function buildLines(
 	npix: number,
 	dpr: number,
 	vertices: ArrayBuffer,
+	/** 線にする物だけを選ぶ（他は地面の絵に描き込んだ） */ keep?: (f: Feature, w: Window) => boolean,
 ): Lines | null {
 	if (!layers.some((l) => l)) return null;
 	const z = tileZoom(order, dpr),
@@ -84,7 +85,8 @@ export function buildLines(
 	for (const { f, w } of all) {
 		if (f.type !== 1 || f.box[0] > w.box[2] || f.box[2] < w.box[0] || f.box[1] > w.box[3] || f.box[3] < w.box[1]) continue;
 		const i = kindOf(f);
-		if (i >= 0 && z >= Math.max(ROADS[i].from, +f.props.minzoom || 0) - 1.2 && z < (ROADS[i].to ?? 99) + 2.5) list[i].push({ f, w }); // 手前の画素は、タイルの目安より少し寄って見える
+		if (i >= 0 && z >= Math.max(ROADS[i].from, +f.props.minzoom || 0) - 1.2 && z < (ROADS[i].to ?? 99) + 2.5 && (!keep || keep(f, w)))
+			list[i].push({ f, w }); // 手前の画素は、タイルの目安より少し寄って見える
 	}
 	/** 網の上の点（x, y は 0〜GRID）。中の点 (mx, my) が入る三角形の面の上で読む */
 	const on = (x: number, y: number, mx: number, my: number): [number, number, number, number] => {

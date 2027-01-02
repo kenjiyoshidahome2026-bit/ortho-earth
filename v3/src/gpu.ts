@@ -12,7 +12,7 @@ import { GROUND_STRIDE, TEX, gridIndices } from "./ground.ts";
 import type { Ground } from "./ground.ts";
 import { BUILDING_STRIDE, CHUNK, STEPS } from "./buildings.ts";
 import { LINE_STRIDE } from "./lines.ts";
-import { A, D2R, along, clamp, dot, ecef, frameAt, smoothstep, sub, toLonLat, unit, wholeZoom } from "./math.ts";
+import { A, D2R, along, clamp, dot, ecef, frameAt, len, smoothstep, sub, toLonLat, unit, wholeZoom } from "./math.ts";
 import { chartY } from "./chart.ts";
 import type { V3 } from "./math.ts";
 import { MODELS, PLOT, PROP_STRIDE, TOWER, WIRE_STRIDE, models } from "./props.ts";
@@ -847,11 +847,11 @@ export class Gpu {
 			usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
 		});
 	}
-	/** 縮めた写しを下の段へ順に作る */
-	private shrink(enc: GPUCommandEncoder, tex: GPUTexture): void {
+	/** 縮めた写しを下の段へ順に作る。from＝もう中身の在る段の数 */
+	private shrink(enc: GPUCommandEncoder, tex: GPUTexture, from = 1, to = tex.mipLevelCount): void {
 		const pipe = this.mips[tex.format as keyof typeof this.mips],
 			layout = pipe.getBindGroupLayout(0);
-		for (let i = 1; i < tex.mipLevelCount; i++) {
+		for (let i = from; i < to; i++) {
 			const p = enc.beginRenderPass({
 				colorAttachments: [{ view: tex.createView({ baseMipLevel: i, mipLevelCount: 1 }), loadOp: "clear", storeOp: "store" }],
 			});
@@ -1136,8 +1136,12 @@ export class Gpu {
 		const enc = device.createCommandEncoder();
 		const tex = this.texture("rgba8unorm", TEX),
 			slope = this.texture("rg16float", g.slope.size);
-		device.queue.copyExternalImageToTexture({ source: g.picture }, { texture: tex }, [TEX, TEX]);
-		g.picture.close();
+		const paved = g.picture.length > 1;
+		g.picture.forEach((source, i) => {
+			const mipLevel = i < 2 ? i : LITE.pave.bare;
+			device.queue.copyExternalImageToTexture({ source }, { texture: tex, mipLevel }, [source.width, source.height]);
+			source.close();
+		});
 		const photo = g.photo ? this.texture("rgba8unorm", TEX) : null;
 		if (photo) {
 			device.queue.copyExternalImageToTexture({ source: g.photo! }, { texture: photo, premultipliedAlpha: true }, [TEX, TEX]);
@@ -1154,7 +1158,8 @@ export class Gpu {
 			g.slope.size,
 			g.slope.size,
 		]);
-		this.shrink(enc, tex);
+		if (paved) this.shrink(enc, tex, 2, LITE.pave.bare);
+		this.shrink(enc, tex, paved ? LITE.pave.bare + 1 : 1);
 		this.shrink(enc, slope);
 		device.queue.submit([enc.finish()]);
 		const lines = g.lines && {
@@ -1370,7 +1375,7 @@ export class Gpu {
 				+(s.ahead && this.depthFormat !== "depth24plus-stencil8"),
 				s.windowsLit,
 				+!(s.lite || s.small),
-				0,
+				s.lite ? LITE.slim : 0,
 			]),
 		);
 	}
@@ -1792,6 +1797,7 @@ export class Gpu {
 					ground.forEach((g, i) => {
 						const [first, count] = g.lines?.ranges[k] ?? [0, 0],
 							[far, near] = s.ground[i].zooms;
+						if (s.lite && !eye.flat && len(sub(g.center, eye.pos)) - s.ground[i].r > 2.3 * eye.dist) return; // 線が薄れて消えた所（shaders.ts の ROAD）
 						if (!count || near <= (edge ? road.casing!.from : road.from - (road.soft ?? 1)) || far >= (road.to ?? 99) + 1)
 							return; // 太さが 0 になる所（ROAD の vs と同じ条件）は、頂点の仕事ごと省く
 						lined(g, i, [first, count]);

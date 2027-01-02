@@ -2372,6 +2372,7 @@ export class Globe {
 		if (tiles && (photo < 1 || spread > 0 || z > this.ball[0] - 0.4 || this.dressed) && this.cam.radius > 1.5) {
 			if (this.dest) tiles.aim(this.dest.eye(), this.dest.view.zoom);
 			tiles.lite = this.lite;
+			tiles.setPave(earth && this.lite && !this.theme_ && this.shown_.road && this.shown_.rail); // 配色と、道・鉄道の入り切りは、線で描く時だけ効く
 			const picked = tiles.pick(eye, z, clearance, now);
 			tiles.pump();
 			this.picked = photo < 1 || spread > 0 ? picked : NONE;
@@ -2490,8 +2491,10 @@ export class Globe {
 		if (eye.flat) return [-Infinity, Infinity];
 		const { c, r } = t.sphere(),
 			d = len(sub(c, eye.pos)),
-			x = Math.log2(metersPerPixel(0) * eye.focal);
-		return [x - Math.log2(d + r), d > r ? x - Math.log2(d - r) : Infinity];
+			x = Math.log2(metersPerPixel(0) * eye.focal),
+			// 遠くの道を細くする分（shaders.ts の ROAD と同じ式）
+			thin = (z: number): number => (this.lite ? z - LITE.slim * Math.max(0, x - Math.log2(1.3 * eye.dist) - z) : z);
+		return [thin(x - Math.log2(d + r)), d > r ? thin(x - Math.log2(d - r)) : Infinity];
 	}
 	/** 平らな世界地図に宇宙は要らない：開き始めたら天体と軌道を外し、恒星と星座線は開くにつれて消す */
 	private alone(s: Sky, spread: number): Sky {
@@ -2564,6 +2567,7 @@ export class Globe {
 				shown,
 				theme,
 				cut && ((p) => cut.gone(p)),
+				this.tiles?.pave ? 1.6 : undefined,
 			);
 		if (this.home === EARTH)
 			for (const d of this.drawings) {
