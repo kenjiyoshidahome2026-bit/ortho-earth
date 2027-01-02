@@ -316,6 +316,8 @@ pub struct Streets {
     /// 直近のコマ：要るタイルの線の数・置けそうな所の数・実際に試した数
     pub work: [usize; 3],
     glyphs: Vec<Glyph>,
+    /// 前のコマに立っていた標識：名前の印・画面の場所・濃さ
+    stood: Vec<(u32, (f64, f64), f64)>,
     /// 標識と、その絵・描けなかった印
     plates: Vec<(Sign, Option<Cell>, bool)>,
     index: Map<char, u32>,
@@ -386,8 +388,12 @@ impl Streets {
             here: (f64, f64),
             alpha: f64,
             length: usize,
+            /// 小さいほど先に置く
             kind: usize,
+            /// 標識：前のコマに立っていた同じ標識からの近さ（遠ければ 60）と、その濃さ
+            near: f64,
         }
+        let stood = std::mem::take(&mut self.stood);
         let mut list: Vec<Try> = vec![];
         for (tile, t) in tiles.iter_mut().enumerate() {
             for (at, s) in t.iter_mut().enumerate() {
@@ -425,13 +431,26 @@ impl Streets {
                     if x < 0.0 || x > eye.w || y < 0.0 || y > eye.h || z > far {
                         continue;
                     }
-                    let alpha = old.filter(|q| q.seen + 1 == f).map_or(0.0, |q| q.alpha);
-                    list.push(Try { tile, at, m, p, z, here: (x, y), alpha, length: s.line.len(), kind: s.kind * 2 + !s.signs.is_empty() as usize });
+                    let mut alpha = old.filter(|q| q.seen + 1 == f).map_or(0.0, |q| q.alpha);
+                    // 標識：地図の段が替わって線が新しくなっても、立っていた所のすぐ側に、同じ濃さで残す
+                    let mut near = 60.0;
+                    if !s.signs.is_empty() {
+                        for o in stood.iter().filter(|o| o.0 == s.name) {
+                            let d = (o.1.0 - x).hypot(o.1.1 - y);
+                            if d < near {
+                                near = d;
+                                alpha = f64::max(alpha, o.2);
+                            }
+                        }
+                    }
+                    // 立っている標識は、同じ種類の道の新しい名前に場所を譲らない
+                    let kind = if s.signs.is_empty() { s.kind * 3 + 1 } else if alpha > 0.0 { s.kind * 3 } else { s.kind * 3 + 2 };
+                    list.push(Try { near, tile, at, m, p, z, here: (x, y), alpha, length: s.line.len(), kind });
                 }
             }
         }
         let found = list.len();
-        list.sort_unstable_by(|a, b| a.kind.cmp(&b.kind).then(b.alpha.total_cmp(&a.alpha)).then(b.length.cmp(&a.length)).then(a.m.total_cmp(&b.m)).then((a.tile, a.at).cmp(&(b.tile, b.at))));
+        list.sort_unstable_by(|a, b| a.kind.cmp(&b.kind).then(a.near.total_cmp(&b.near)).then(b.alpha.total_cmp(&a.alpha)).then(b.length.cmp(&a.length)).then(a.m.total_cmp(&b.m)).then((a.tile, a.at).cmp(&(b.tile, b.at))));
         let mut placed: Map<u32, Vec<(f64, f64)>> = Map::default();
         let mut wanted: HashSet<(char, u32)> = HashSet::new();
         let (mut count, mut tries, mut fading) = (0, 0, false);
@@ -488,7 +507,10 @@ impl Streets {
                 if fits || known {
                     placed.entry(s.name).or_default().push(t.here);
                 }
-                spot.alpha = ((if known { old.alpha } else { 0.0 }) + if fits { v.step } else { -v.step }).clamp(0.0, 1.0);
+                spot.alpha = ((if known { old.alpha } else if fits { t.alpha } else { 0.0 }) + if fits { v.step } else { -v.step }).clamp(0.0, 1.0);
+                if fits {
+                    self.stood.push((s.name, t.here, spot.alpha));
+                }
                 spot.seen = f;
                 spot.failed = if fits || unsure { 0 } else { f - (s.name as u64) % 4 };
                 s.keep(t.m, spot, f);
