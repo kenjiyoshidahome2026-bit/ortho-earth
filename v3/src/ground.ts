@@ -20,6 +20,7 @@ export const GROUND_STRIDE = 20;
 export interface Ground {
 	vertices: ArrayBuffer;
 	/** 大きい方から。2 つ目からは、縮めた写しの代わり */ picture: ImageBitmap[];
+	/** 道を絵に描き込んだ＝注視点の近くでは、広い道の線も要らない */ paved?: boolean;
 	/** 衛星の絵（引いた段だけ・海だけのタイルには無い） */ photo?: ImageBitmap;
 	/** 重ねるデータの絵（透明の上・何も無いタイルには無い） */ over?: ImageBitmap;
 	/** 読めなかった衛星の絵か、重ねるデータが在る＝後で作り直す */ lost?: boolean;
@@ -91,15 +92,18 @@ export async function buildGround(
 		roads = [layers.get("roads"), layers.get("lines"), layers.get("aerialways")],
 		paved = pave && !over?.image && tileZoom(order, dpr) >= LITE.pave.from; // 重ねるデータの絵は地面の絵の上＝道を隠さないよう、線のまま
 	// 線のまま残す物
-	const line = paved ? keepsLine((w, f) => depths(f, w, order, npix, (u, v) => dem.at(u, v))) : undefined;
+	const depth = (w: Window, f: Feature): number => depths(f, w, order, npix, (u, v) => dem.at(u, v)),
+		line = paved ? keepsLine(depth) : undefined,
+		deep = (f: Feature, w: Window): boolean => !!f.props.is_tunnel && keepsLine(depth)(f, w);
 	return {
 		words: over?.words?.((u, v) => dem.at(u, v)),
 		vertices,
 		lines: buildLines(roads, order, npix, dpr, vertices, line),
-		// 縮めた絵も初めの段は描き直す＝道がその段の zoom の太さになり、隣の粗いタイルとそろう（縮めるだけだと、段の境で太さが倍に変わる）
-		picture: Array.from({ length: paved ? LITE.pave.levels : 1 }, (_, l) =>
-			paint(layers, order, npix, dpr, data.plain, paved ? roads : [], line, l),
+		// 縮めた絵も初めの段は描き直す＝道がその段の zoom の太さになり、隣の粗いタイルとそろう（縮めるだけだと、段の境で太さが倍に変わる）。その次の段は道の無い絵＝遠くの道は、この色へ溶ける
+		picture: Array.from({ length: paved ? LITE.pave.levels + 1 : 1 }, (_, l) =>
+			paint(layers, order, npix, dpr, data.plain, paved && l < LITE.pave.levels ? roads : [], deep, l),
 		),
+		paved,
 		photo: photo?.image?.transferToImageBitmap(),
 		over: over?.image ?? undefined,
 		lost: photo?.lost || over?.lost,
@@ -247,7 +251,7 @@ export const tileZoom = (order: number, dpr: number): number => Math.log2(meters
 /** 衛星の絵を見せる zoom に出る段か（傾けた時の手前の分も見込む） */
 export const hasPhoto = (order: number, dpr: number): boolean => tileZoom(order - 1, dpr) < SATELLITE.fade[1] + 0.35;
 
-/** 道を絵に描き込むタイルで、線のまま残す物：広い道と鉄道（絵にすると、粗いタイルに替わる所で急に太くなり、建物の足形にも隠れる）と、深いトンネル（傾けると山の中で消える） */
+/** 道を絵に描き込むタイルで、線も作る物：広い道と鉄道（絵にも描き、注視点より遠くでだけ線に替わる＝粗いタイルの絵は引き伸ばされて太く見える）と、深いトンネル（絵には描かない。傾けると山の中で消える） */
 export const keepsLine =
 	(depth: (w: Window, f: Feature) => number) =>
 	(f: Feature, w: Window): boolean =>
@@ -274,7 +278,7 @@ function paint(
 	dpr: number,
 	plain = WATER,
 	roads: (Found<Layer> | undefined)[],
-	line?: (f: Feature, w: Window) => boolean,
+	skip?: (f: Feature, w: Window) => boolean,
 	/** 縮めた段（1 つごとに半分） */ level = 0,
 ): ImageBitmap {
 	const size = TEX >> level,
@@ -349,7 +353,7 @@ function paint(
 			g.fill("evenodd");
 		});
 
-	// 道（線のまま残す物の他＝keepsLine）：地中の点線を一番下に、縁を全部敷いてから、種類の低い順に中を塗る。種類ごとに 1 つの形にまとめる＝交わる所を 2 度塗らない
+	// 道（深いトンネルの他）：地中の点線を一番下に、縁を全部敷いてから、種類の低い順に中を塗る。種類ごとに 1 つの形にまとめる＝交わる所を 2 度塗らない
 	const over: [Feature, Window][][] = ROADS.map(() => []),
 		holes: typeof over = ROADS.map(() => []), // 地面の上の短いトンネル
 		under: typeof over = ROADS.map(() => []);
@@ -358,7 +362,7 @@ function paint(
 		const w = windowOf(order, npix, l.order, size),
 			grid = windowOf(order, npix, l.order, GRID);
 		for (const f of l.data.features) {
-			if (f.type !== 1 || !inside(f, w) || z < (+f.props.minzoom || 0) - 1.2 || line?.(f, grid)) continue;
+			if (f.type !== 1 || !inside(f, w) || z < (+f.props.minzoom || 0) - 1.2 || skip?.(f, grid)) continue;
 			(f.props.is_tunnel ? (portals(f.props.tun) ? under : holes) : over)[kindOf(f)]?.push([f, w]);
 		}
 	}
@@ -386,11 +390,9 @@ function paint(
 			g.globalAlpha = TUNNEL.strength;
 		}
 		stroke(edge ? r.casing!.color : r.color, width);
-		// 夜に街灯で照らす所の印：少しだけ透かす（色は変わらない。縁は中の下にも敷いてある＝印は中だけに付ける）
-		if (!edge) {
-			g.globalCompositeOperation = "destination-out";
-			stroke("rgba(0,0,0,.25)", width);
-		}
+		// 道の印：少しだけ透かす（色は変わらない）。遠くで溶かし、夜は街灯で照らす。縁は弱い印＝溶かすだけで、照らさない
+		g.globalCompositeOperation = "destination-out";
+		stroke(edge ? "rgba(0,0,0,.08)" : "rgba(0,0,0,.25)", width);
 		g.restore();
 	};
 	under.forEach((fs, k) => draw(fs, k, false, true));
