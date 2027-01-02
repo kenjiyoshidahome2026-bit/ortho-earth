@@ -234,7 +234,7 @@ fn paint(layers: &Layers, id: Id, dpr: f64, bake: bool, level: u32) -> Vec<u8> {
             }
         }
     }
-    // 透け具合の列は絵では使わない＝描き込んだ道の、遠くで消してよい度合いを入れておく（描く側は gpu.rs の FADE）
+    // 透け具合の列＝描き込んだ道の印（75 %）。傾けた画面の遠くで、そこだけまわりの色へ溶かす（ground.wgsl）
     let mut soft = bake.then(|| Pixmap::new(tex as u32, tex as u32).unwrap());
     if let Some(soft) = &mut soft {
         soft.fill(tiny_skia::Color::BLACK);
@@ -242,7 +242,7 @@ fn paint(layers: &Layers, id: Id, dpr: f64, bake: bool, level: u32) -> Vec<u8> {
     }
     let mut out = map.take();
     if let Some(soft) = soft {
-        out.chunks_exact_mut(4).zip(soft.data().chunks_exact(4)).for_each(|(o, s)| o[3] = s[0]);
+        out.chunks_exact_mut(4).zip(soft.data().chunks_exact(4)).for_each(|(o, s)| o[3] = 255 - s[0] / 4);
     }
     out
 }

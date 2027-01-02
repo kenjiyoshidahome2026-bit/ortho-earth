@@ -286,13 +286,6 @@ const TAPER: [[&str; 2]; 6] = [
     ["let period = 2.60 * 2.0 * v.size.x;", "let period = max(2.60 * 2.0 * v.thick, 1e-3);"],
     ["(t - 0.50 * 2.0 * v.size.x)", "(t - 0.50 * 2.0 * v.thick)"],
 ];
-/// 道の見た目を決める zoom を、注視点より遠い所で余分に下げる
-const THIN: [&str; 2] = ["let z = F.more.x - log2(far);", "let z = F.more.x - log2(far) - THIN * log2(max(far / (1.3 * F.chart.z), 1.0));"];
-/// 描き込んだ道を、傾けた画面の遠く（注視点までの 1.25 倍より先）で、まわりの色へ溶かす
-const FADE: [&str; 2] = [
-    "let ink = textureSample(picture, smp, v.uv); let raw = ink.rgb; let z = F.more.x - log2(away(v.p));",
-    "let inked = textureSample(picture, smp, v.uv); let around = textureSampleBias(picture, smp, v.uv, 5.0).rgb; let gone = smoothstep(1.25, 1.9, length(v.p) / F.chart.z);\n	 let raw = mix(inked.rgb, around, min(inked.a * 2.0, 1.0) * gone); let ink = vec4f(raw, 1.0 - inked.a); let z = F.more.x - log2(away(v.p));",
-];
 /// 絵の質と速さの加減（測って決めるための物）
 #[derive(Clone, Copy, Debug)]
 pub struct Tune {
@@ -422,7 +415,7 @@ impl Gpu {
         };
         use VertexStepMode::{Instance, Vertex as Each};
         let ground = pipe(
-            &if tune.roads == Roads::Baked { include_str!("../shaders/ground.wgsl").replace(FADE[0], FADE[1]) } else { include_str!("../shaders/ground.wgsl").into() },
+            include_str!("../shaders/ground.wgsl"),
             &[Some(&frame_layout), Some(&pic_layout)],
             &[buffer(size_of::<Vertex>() as u64, Each, &corner), buffer(32, Instance, &place)],
             true,
@@ -437,9 +430,6 @@ impl Gpu {
         }
         code = code.replace("let hw = ", "var hw = ").replace("let pad = ", "var pad = ").replace("let tip = ", "var tip = ");
         code = TAPER.iter().fold(code, |c, [a, b]| c.replace(a, b));
-        if tune.thin > 0.0 {
-            code = code.replace(THIN[0], &THIN[1].replace("THIN", &format!("{:?}", tune.thin)));
-        }
         let code = code.as_str();
         let road = if tune.roads != Roads::Copies {
             let mut code = pulled(code);
@@ -552,7 +542,7 @@ impl Gpu {
         Loader { device: self.device.clone(), line_layout: self.line_layout.clone(), pic_layout: self.pic_layout.clone(), sampler: self.sampler.clone(), blank: self.blank.clone() }
     }
     /// 1 コマを描く。clearance＝地面から目までの高さ・green＝緑が現れ始める zoom
-    /// 道の見た目を決める zoom（シェーダーの THIN と同じ）。at＝その場所の zoom・aim＝注視点の zoom
+    /// 道の見た目を決める zoom（シェーダーの F.over.w と同じ式）。at＝その場所の zoom・aim＝注視点の zoom
     pub fn road_zoom(&self, at: f64, aim: f64) -> f64 {
         at - self.thin * (aim - 1.3f64.log2() - at).max(0.0)
     }
@@ -603,7 +593,7 @@ impl Gpu {
             })
             .collect();
         self.queue.write_buffer(&self.lots, 0, bytemuck::cast_slice(&off));
-        self.queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(&uniforms(eye, clearance, green)));
+        self.queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(&uniforms(eye, clearance, green, self.thin)));
         let off: Vec<[f32; 8]> = items
             .iter()
             .map(|t| {
@@ -774,7 +764,7 @@ fn flat(size: u32, mip_level_count: u32, format: TextureFormat) -> TextureDescri
     }
 }
 /// シェーダーの Frame（並びは v3/src/shaders.ts の struct Frame）。太陽光・影・雲・衛星の絵・配色テーマは切ってある
-fn uniforms(eye: &Eye, clearance: f64, green: f64) -> Vec<f32> {
+fn uniforms(eye: &Eye, clearance: f64, green: f64, thin: f64) -> Vec<f32> {
     let (r, u, f) = (eye.right, eye.up, eye.fwd);
     let (sx, sy) = (2.0 * eye.focal / eye.w, 2.0 * eye.focal / eye.h);
     let near = (clearance * 0.2).clamp(0.5, 1e5);
@@ -804,7 +794,7 @@ fn uniforms(eye: &Eye, clearance: f64, green: f64) -> Vec<f32> {
     v.extend([0.0; 11]); // skin 0〜2
     v.extend([1.0, 0.42, 0.302, 0.18, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0]);
     v.extend([0.0; 16]); // ridge
-    v.extend([0.0; 4]); // over
+    v.extend([0.0, 0.0, 0.0, thin]); // over
     debug_assert_eq!(v.len(), 148);
     v.into_iter().map(|x| x as f32).collect()
 }
@@ -818,11 +808,10 @@ mod tests {
         assert!(pulled(include_str!("../shaders/road.wgsl")).matches("S[s + 9u]").count() == 1);
         assert!(!pulled(include_str!("../shaders/road.wgsl")).contains("@location(0) a0"));
         let road = include_str!("../shaders/road.wgsl");
-        for a in TRIM.iter().chain(&TAPER).map(|t| t[0]).chain([THIN[0]]) {
+        for a in TRIM.iter().chain(&TAPER).map(|t| t[0]) {
             assert_eq!(road.matches(a).count(), 1, "{a}");
         }
         let ground = include_str!("../shaders/ground.wgsl");
-        assert_eq!(ground.matches(FADE[0]).count(), 1);
         let cut = OFF.iter().fold(ground.to_string(), |c, o| {
             assert!(c.contains(o), "{o}");
             c.replace(o, "0.0")

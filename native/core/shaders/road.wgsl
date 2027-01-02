@@ -25,7 +25,7 @@ struct Frame {
 	ridgeY: vec4f,       // 同じく縦
 	ridgeU: vec4f,       // 同じく、真ん中の地面に接する面からの高さ（m）
 	ridge: vec4f,        // x＝効き（0＝無い）・y＝手前 → 遠くの格子の倍率・z＝手前の格子の半分の幅（m）・w＝縁をぼかす高さ（m）
-	over: vec4f,         // x＝1 なら、模型と点群を地形の前に出す（地球の裏側だけ隠す）・y＝夜の窓明かりのうち、まだ点いている割合（夜が更けるほど減る）・z＝1 なら、寄った地図の雲に高低差を付ける
+	over: vec4f,         // x＝1 なら、模型と点群を地形の前に出す（地球の裏側だけ隠す）・y＝夜の窓明かりのうち、まだ点いている割合（夜が更けるほど減る）・z＝1 なら、寄った地図の雲に高低差を付ける・w＝注視点より遠い道を細くし、細い種類から消す強さ（距離 2 倍につき、何段引いた見た目にするか。0＝しない）
 };
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var lampSmp: sampler;
@@ -235,7 +235,7 @@ fn bore(up: vec3f) -> f32 { return smoothstep(0.50, 0.82, -dot(F.fwd.xyz, up)); 
 @vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec4f, @location(4) up0: vec3f) -> V {
 	let K = KIND.id; let ca = chart(a0 + offset.xyz, offset.xyz, offset.w > 2.0); let cb = chart(b0 + offset.xyz, offset.xyz, offset.w > 2.0); let a = ca.xyz; let b = cb.xyz; let up = normalize(mix(up0, -F.fwd.xyz, F.chart.w)); let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
 	let q = vec2f(f32(i & 1u), f32(i >> 1u)); let end = select(a, b, q.x > 0.5);
-	let far = away(end); let z = F.more.x - log2(far); let px = far / F.more.y;   // px＝この場所の 1 画素（CSS）の m
+	let far = away(end); let z = F.more.x - log2(far) - F.over.w * log2(max(far / (1.3 * F.chart.z), 1.0)); let px = far / F.more.y;   // px＝この場所の 1 画素（CSS）の m
 	var w = width(K.x, z) * smoothstep(begin(K.x, z) - soft(K.x, z), begin(K.x, z), z) * (1.0 - smoothstep(ends(K.x, z), ends(K.x, z) + 1.0, z));
 	if (K.y == 1u) { w = select(0.0, (w + extra(K.x, z)) * smoothstep(edged(K.x, z), edged(K.x, z) + 0.5, z), run.y < 0.5); }
 	if (run.y > 0.5 && z < 13.0) { w = 0.0; }
