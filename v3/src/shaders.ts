@@ -249,8 +249,8 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	let stretch = 1.0 / (512.0 * max(length(fwidth(v.uv)), 1e-7));   // 絵の 1 画素が画面の何画素か
 	/*MELT*/
 	 let ink = textureSample(picture, smp, v.uv); var raw = ink.rgb; let z = F.more.x - log2(away(v.p));
-	// 絵に描き込んだ細い道（透け具合が印。ground.ts）は、傾けた画面の遠くで、まわりの色へ溶かす
-	if (F.over.w > 0.0) { raw = mix(raw, textureSampleBias(picture, smp, v.uv, 5.0).rgb, clamp((1.0 - ink.a) * 8.0, 0.0, 1.0) * smoothstep(1.4, 2.0, length(v.p) / F.chart.z)); }
+	// 絵に描き込んだ道（透け具合が印。ground.ts）は、傾けた画面の遠くで、まわりの色（縮めた絵の段 4＝道が無い）へ溶かす
+	if (F.over.w > 0.0) { raw = mix(raw, textureSampleLevel(picture, smp, v.uv, 4.0).rgb, clamp((1.0 - ink.a) * 30.0, 0.0, 1.0) * smoothstep(1.2, 1.55, length(v.p) / F.chart.z)); }
 	if (F.home.w > 0.5) {   // 地球の他：太陽光なら本当の太陽の明暗と、その向きの陰影。切れば北西からの一様な光
 		let up = normalize(v.p + F.home.xyz); let east = normalize(cross(vec3f(0.0, 0.0, 1.0), up)); let north = cross(up, east);
 		let on = F.light.w > 0.5; let s = F.light.xyz; let side = vec2f(dot(s, east), dot(s, north)); let high = clamp(asin(clamp(dot(s, up), -1.0, 1.0)), 0.0873, 1.0472);   // 陰影の太陽は高さ 5〜60 度に留める
@@ -272,7 +272,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 			let lamps = textureSampleLevel(lampMap, lampSmp, world(v.p), 0.0).rgb;
 			glow = pow(lamps, vec3f(1.5)) * mix(vec3f(1.7, 1.35, 0.85), vec3f(2.8, 2.3, 1.6), sat) * F.more.w;
 		}
-		glow += vec3f(0.32, 0.24, 0.13) * clamp((c.r - c.b) * 4.0, 0.0, 1.0) * clamp((1.0 - ink.a) * 4.0, 0.0, 1.0);   // 絵に描き込んだ道（透け具合が印。ground.ts）も、線の道と同じく街灯に照らす
+		glow += vec3f(0.32, 0.24, 0.13) * clamp((c.r - c.b) * 4.0, 0.0, 1.0) * clamp((1.0 - ink.a) * 6.0 - 0.5, 0.0, 1.0);   // 絵に描き込んだ道（透け具合が印。ground.ts）も、線の道と同じく街灯に照らす
 		c = mix(c, dim(c) + glow, k);
 	}
 	return vec4f(haze(c, v.p), 1.0);
@@ -300,7 +300,7 @@ struct Kind { id: vec4u, /** w＝1 なら、この色で（配色テーマ） */
 @group(1) @binding(0) var<uniform> KIND: Kind;   // id.x＝道の種類・y＝縁なら 1
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) @interpolate(flat) size: vec2f, @location(3) @interpolate(flat) run: vec4f, @location(4) lon: f32, @location(6) fade: f32 };
 fn bore(up: vec3f) -> f32 { return smoothstep(${TUNNEL.steep[0].toFixed(2)}, ${TUNNEL.steep[1].toFixed(2)}, -dot(F.fwd.xyz, up)); }   // 地中のトンネルの濃さ（tunnel.ts の boreFade）
-@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec4f, @location(4) up0: vec4f) -> V {   // up0.w＝0 なら、手前の道は地面の絵に描き込んである（ネイティブの芯）
+@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec4f, @location(4) up0: vec4f) -> V {   // up0.w＝0 なら、手前の道は地面の絵に描き込んである
 	let K = KIND.id; let ca = chart(a0 + offset.xyz, offset.xyz, offset.w > 2.0); let cb = chart(b0 + offset.xyz, offset.xyz, offset.w > 2.0); let a = ca.xyz; let b = cb.xyz; let up = normalize(mix(up0.xyz, -F.fwd.xyz, F.chart.w)); let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
 	let q = vec2f(f32(i & 1u), f32(i >> 1u)); let end = select(a, b, q.x > 0.5);
 	let far = away(end); let z = F.more.x - log2(far) - F.over.w * log2(max(far / (1.3 * F.chart.z), 1.0)); let px = far / F.more.y;   // px＝この場所の 1 画素（CSS）の m
@@ -309,7 +309,7 @@ fn bore(up: vec3f) -> f32 { return smoothstep(${TUNNEL.steep[0].toFixed(2)}, ${T
 	if (run.y > 0.5 && z < ${TUNNEL.from}.0) { w = 0.0; }
 	let sunk = run.y >= 2.0; let clear = select(1.0, bore(up), sunk); if (clear <= 0.0) { w = 0.0; }
 	let flatness = max(abs(dot(normalize(end), up)), 0.08); let off = far / F.chart.z;   // off＝注視点までの何倍の遠さか
-	var fade = mix(smoothstep(1.1, 1.45, off), 1.0, up0.w);
+	var fade = mix(smoothstep(1.05, 1.3, off), 1.0, max(up0.w, f32(sunk)));
 	// 傾けた画面の遠く：横へ走る線だけが薄くなり、奥へ向かう部分が切れ端に見える＝奥行きで縮んだ太さで、向きに関係なく同じだけ薄くして消す
 	if (F.over.w > 0.0 && F.chart.w <= 0.0) { fade *= mix(1.0, smoothstep(0.05, 0.45, w * flatness), smoothstep(1.3, 2.0, off)); }
 	if (fade <= 0.004) { w = 0.0; }

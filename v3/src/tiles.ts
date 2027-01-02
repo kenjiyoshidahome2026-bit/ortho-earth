@@ -5,7 +5,7 @@ import { chartCull } from "./chart.ts";
 import type { Eye } from "./camera.ts";
 import type { BuildingMesh, Drawable, Gpu, GroundMesh, ModelMesh, PropMesh } from "./gpu.ts";
 import { GRID, TEX, hasPhoto, tileCenter, tileZoom } from "./ground.ts";
-import { A, F, LOW, along, dot, ecef, len, sub, tilePoint, tileSide, unit } from "./math.ts";
+import { A, F, LOW, along, dot, ecef, len, smoothstep, sub, tilePoint, tileSide, unit } from "./math.ts";
 import type { V3 } from "./math.ts";
 import type { Mercator } from "./mercator.ts";
 import type { Relief } from "./relief.ts";
@@ -295,14 +295,13 @@ export class Tiles {
 			t.used = this.frame;
 			const d = near(s),
 				slant = eye.flat ? 1 : Math.min(1, Math.abs(dot(unit(sub(eye.pos, t.center)), unit(t.center))) + 0.02);
+			// 斜めの所と遠くは粗くてよい。道を絵に描き込む時は、注視点の近くでは粗くしない＝引き伸ばされた絵の道が太る
+			const rough = slant ** 0.35 * (this.lite && d > eye.dist ? (eye.dist / d) ** LITE.far : 1),
+				coarse = this.pave && !eye.flat ? 1 + (rough - 1) * smoothstep(1.2, 2.2, d / eye.dist) : rough;
 			// 段 0 の絵は引いた時だけ（地球は湖の無い素の絵・他の星は標高が無いことが在る）
 			const fine =
 				t.order >= this.o.maxOrder ||
-				((t.order > 0 || zoom < this.o.whole) &&
-					(even >= 0
-						? t.order >= even
-						: ((tileSide(t.order) * px) / d) * slant ** 0.35 * (this.lite && d > eye.dist ? (eye.dist / d) ** LITE.far : 1) <=
-							SPLIT));
+				((t.order > 0 || zoom < this.o.whole) && (even >= 0 ? t.order >= even : ((tileSide(t.order) * px) / d) * coarse <= SPLIT));
 			if (!fine) {
 				let all = true;
 				for (const k of t.children()) if (!visit(k)) all = false;
