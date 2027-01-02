@@ -2377,6 +2377,7 @@ export class Globe {
 			this.picked = photo < 1 || spread > 0 ? picked : NONE;
 		} else {
 			this.picked = NONE;
+			if (tiles) tiles.off = true;
 			if (tiles?.stats.loading) tiles.land();
 		} // 着地を済ませないと、止まった事にならない（URL が書かれない）
 		// 下敷きが在る間は、細かい段を先に描き、その画素に粗い段を重ねない（それより粗い地面も同じ列に入れる＝下敷きを突き抜けない）。奥行きは変えない＝建物の埋めた足元が地面の上に出ない
