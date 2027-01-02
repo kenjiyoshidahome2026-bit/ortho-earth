@@ -1,4 +1,5 @@
 // タイルの木（基底 12 面の四分木）：見えるタイルを選び、worker に作らせ、GPU の上に置き、古い物から捨てる。
+import type { Mark } from "./prune.ts";
 import { add } from "./missed.ts";
 import { cellOf, lonLatToXYF, nestOf } from "equaltiles";
 import { chartCull } from "./chart.ts";
@@ -211,13 +212,14 @@ export class Tiles {
 	powerOrder = -1;
 	/** 低スペックモード：注視点より遠い地面ほど、粗い段で描く */ lite = false;
 	/** 道を地面の絵に描き込む（setPave で替える） */ pave = false;
-	private o: TilesOptions;
-	private frame = 0;
+	readonly o: TilesOptions;
+	frame = 0;
+	/** 地図を描いていない（引いた地球の絵だけ・別の星）＝どのタイルも見えていない */ off = false;
 	private wants: Want[] = [];
 	private spare = new Set<Tile>();
 	private ahead: Want[] | null = null;
 	private landed: (() => void)[] = [];
-	private live = new Set<Tile>();
+	readonly live = new Set<Tile>();
 	private bytes = 0;
 	constructor(o: TilesOptions) {
 		this.o = o;
@@ -233,6 +235,7 @@ export class Tiles {
 	}
 	/** 目の場所から、描くタイルと頼むタイルを決める */
 	pick(eye: Eye, zoom: number, clearance: number, now = Infinity): Picked {
+		this.off = false;
 		this.frame++;
 		this.wants = [];
 		this.spare.clear();
@@ -467,7 +470,7 @@ export class Tiles {
 					this.named.delete(t);
 				}
 	}
-	private named = new Set<Tile>();
+	readonly named = new Set<Tile>();
 
 	/** 頼む・捨てる。動いているコマでも呼んでよい（1 回にする仕事は決まっている） */
 	pump(): void {
@@ -574,7 +577,7 @@ export class Tiles {
 	setDye(id: string, dye: Dye | null): void {
 		this.renew("dye", { id, dye }, true);
 	}
-	/** 立てた物の無いタイル（調べ終えた印だけを持つ） */ private bare = new Set<Tile>();
+	/** 立てた物の無いタイル（調べ終えた印だけを持つ） */ readonly bare = new Set<Tile>();
 	private unstand(t: Tile): void {
 		if (t.solids) {
 			this.bytes -= t.solids.bytes;
@@ -683,12 +686,16 @@ export class Tiles {
 	ridge(q: Jobs["ridge"][0]): Promise<Jobs["ridge"][1]> {
 		return this.pool.ask(this.pool.size - 1, "ridge", q);
 	}
-	/** 予算を超えたら、しばらく使っていない物から捨てる。基底の 12 枚は残す */
-	private trim(): void {
-		for (const t of [...this.live]
-			.filter((t) => t.order > 0 && Math.abs(t.used) < this.frame - 1)
-			.sort((a, b) => Math.abs(a.used) - Math.abs(b.used))) {
-			if (this.bytes <= this.o.budget * 0.8) break;
+	/** 見回り（prune.ts）：見えなくなって経った物を手放す。使う時に読む */
+	private clock = setInterval(() => void this.ease().catch(() => {}), 10000);
+	marks: Mark[] = [];
+	async ease(): Promise<void> {
+		(await import("./prune.ts")).ease(this);
+	}
+	/** room より多ければ、idle な物を、しばらく使っていない物から捨てる。基底の 12 枚は残す */
+	trim(room = this.o.budget * 0.8, idle = (t: Tile): boolean => Math.abs(t.used) < this.frame - 1): void {
+		for (const t of [...this.live].filter((t) => t.order > 0 && idle(t)).sort((a, b) => Math.abs(a.used) - Math.abs(b.used))) {
+			if (this.bytes <= room) break;
 			for (const d of [t.mesh, t.buildings, t.trees, t.power, t.solids])
 				if (d) {
 					this.bytes -= d.bytes;
@@ -739,6 +746,7 @@ export class Tiles {
 		this.wants = [];
 		this.spare.clear();
 		this.ahead = null;
+		this.off = true;
 		this.frame += 2;
 		const b = this.o.budget;
 		this.o.budget = b / 5;
@@ -750,6 +758,7 @@ export class Tiles {
 	}
 	destroy(): void {
 		this.pool.stop();
+		clearInterval(this.clock);
 		this.landed = [];
 		for (const t of this.live) {
 			t.mesh?.destroy();

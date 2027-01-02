@@ -336,7 +336,7 @@ body {
 	color: var(--ink);
 	font-size: 14px;
 }
-/* 開いている間は地図を触れない＝時刻を動かしても位置は変わらない。後ろは暗くしない（影の動きをそのまま見せる） */
+/* 開いている間は地図を触れない＝時刻を動かしても位置は変わらない。それが分かるよう、画面の縁だけを暗くし、縁に細い光を付ける（暗くしても見えない宇宙のため）。真ん中は暗くしない（影の動きをそのまま見せる） */
 /* 開いている間は使えないボタンを、板の後ろに透かさない */
 body:has(#settings[open]) #tools {
 	visibility: hidden;
@@ -348,7 +348,16 @@ body:has(#settings[open]) #tools {
 	}
 	&::backdrop {
 		background: none;
+		box-shadow:
+			inset 0 0 14px 1px rgba(150, 175, 225, 0.6),
+			inset 0 0 14vmin 3vmin rgba(4, 8, 20, 0.75);
 		cursor: default;
+		transition: opacity 0.25s;
+	}
+	@starting-style {
+		&::backdrop {
+			opacity: 0;
+		}
 	}
 	& [hidden] {
 		display: none !important;

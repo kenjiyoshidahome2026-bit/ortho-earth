@@ -29,6 +29,10 @@ updates:
       react:
         patterns: ["react", "react-dom"]
         update-types: ["major"]
+      # deck.gl は core・layers・mapbox の版が揃わないと食い違う（peer が ~10.0.0）＝major でも一つの PR で上げる（#1793・#1794 は別々に来た・2027-01-02）
+      deck.gl:
+        patterns: ["@deck.gl/*"]
+        update-types: ["major"]
     ignore:
       # TypeScript 7（Go 版）は型検査の差（TS7022）と JS API（t-dts が使う ts.parseJsonConfigFileContent）の移行が要る＝別作業（#620・2026-10-24）
       - dependency-name: "typescript"
@@ -38,4 +42,7 @@ updates:
         update-types: ["version-update:semver-major"]
       # loaders.gl 5 は core だけ先に正式版が出た。一緒に使う 3d-tiles・draco は 4.5.5 までで、core ~4.5.0 を求める＝core だけ上げると二重に入る（#1772・2027-01-02）。揃って 5 の正式版が出たら、この 2 行を外してまとめて上げる
       - dependency-name: "@loaders.gl/core"
+        update-types: ["version-update:semver-major"]
+      # sass-embedded 2 は vite 8.4 が受け付けない（peer は ^1.70.0）＝npm ci が ERESOLVE で落ちる（#1792・2027-01-02）。vite 8.5 の正式版（8.5.0-beta.0 で ^2.0.0 に対応）を入れたら外す
+      - dependency-name: "sass-embedded"
         update-types: ["version-update:semver-major"]
