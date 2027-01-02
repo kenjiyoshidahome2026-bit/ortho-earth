@@ -392,7 +392,7 @@ const OFF: [&str; 10] = [
     "F.light.w", "F.chart.w", "F.home.w", "F.skin[0].w", "F.skin[1].w", "F.over.x", "F.more.w", "F.grow.w", "F.veil.z", "F.space.x",
 ];
 /// 答えが変わらない（か、8 bit の色に出ない）所では、重い計算の前に帰る。[元の文, 替える文]
-const EARLY: [[&str; 2]; 7] = [
+const EARLY: [[&str; 2]; 9] = [
     // 近い地面に霞は無い＝空の色を求めない
     [
         "	return mix(c, sky(normalize(p)), F.tone.w * smoothstep(0.25, 1.0, dist / F.fwd.w));",
@@ -405,8 +405,10 @@ const EARLY: [[&str; 2]; 7] = [
     ["	let dry = mix(vec3f(1.0), mix(land(h), landNear(h), smoothstep(5.5, 7, z)), mix(0.550, 0.000, clamp((z - 11.0) / 2.0, 0.0, 1.0)));", "	var dry = vec3f(1.0); if (z < 13.0) { dry = landNear(h); if (z < 7.0) { dry = mix(land(h), dry, smoothstep(5.5, 7.0, z)); } dry = mix(vec3f(1.0), dry, mix(0.550, 0.000, clamp((z - 11.0) / 2.0, 0.0, 1.0))); }"],
     ["textureSample(over, smp, v.uv) * 0.0", "vec4f(0.0)"],
     // 衛星の絵だけの所では、地図の色を求めない。絵が写っている所では、まわりの色も、引いた地球の絵も読まない
+    ["fn satellite(raw: vec3f, s: vec4f, around: vec4f,", "fn satellite(raw: vec3f, s: vec4f, at: vec4f,"],
+    ["textureSampleLevel(photo, smp, v.uv, 4.0), v.h", "vec4f(v.uv, 0.0, 0.0), v.h"],
     ["else { c = tint(raw, v.h, z, slope); }", "else if (sat < 1.0) { c = tint(raw, v.h, z, slope); }"],
-    ["	let ice = smoothstep(", "	let seen = smoothstep(0.02, 0.5, s.a) * smoothstep(0.008, 0.02, max(s.r, max(s.g, s.b)));\n	if (seen >= 1.0 && water <= 0.0) { return shade(s.rgb / max(s.a, 1e-3), g); }\n	if (water >= 1.0 && h <= 0.0) { return deep; }\n	let ice = smoothstep("],
+    ["	let ice = smoothstep(", "	let seen = smoothstep(0.02, 0.5, s.a) * smoothstep(0.008, 0.02, max(s.r, max(s.g, s.b)));\n	if (seen >= 1.0 && water <= 0.0) { return shade(s.rgb / max(s.a, 1e-3), g); }\n	if (water >= 1.0 && h <= 0.0) { return deep; }\n	let around = textureSampleLevel(photo, smp, at.xy, 4.0);\n	let ice = smoothstep("],
 ];
 /// 街へ寄った画面の中では、太陽の高さはどこも同じ＝光の色は 1 度だけ求めて（sun.rs の Tones）、画素ごとには計算しない
 const CALM: [[&str; 2]; 3] = [
@@ -495,7 +497,8 @@ impl Maker {
             code = lean(&code);
         }
             if code.contains(LAID) {
-                code = code.replace("textureSample(over, smp, v.uv)", "textureSample(over, plain, v.uv)");
+                // 重ねたデータの在るタイルが 1 枚も無いコマでは、空の絵を読まない（grow.x は木の育ち＝この芯には無い）
+                code = code.replace("let data = textureSample(over, smp, v.uv) * 1.0;", "var data = vec4f(0.0); if (F.grow.x > 0.5) { data = textureSample(over, plain, v.uv); }").replace("textureSample(over, smp, v.uv)", "textureSample(over, plain, v.uv)");
             }
         let module = self.device.create_shader_module(ShaderModuleDescriptor { label: None, source: ShaderSource::Wgsl(code.as_str().into()) });
         let layout = self.device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: layouts, immediate_size: 0 });
@@ -935,7 +938,9 @@ impl Gpu {
             self.lots = offsets(&self.device, off.len().next_power_of_two());
         }
         self.queue.write_buffer(&self.lots, 0, bytemuck::cast_slice(&off));
-        self.queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(&uniforms(eye, clearance, green, self.thin, self.satellite, self.light_now, self.shade.as_ref().and_then(|s| s.range), !self.light)));
+        let mut frame = uniforms(eye, clearance, green, self.thin, self.satellite, self.light_now, self.shade.as_ref().and_then(|s| s.range), !self.light);
+        frame[GROW] = items.iter().any(|t| t.mesh.laid) as u8 as f32;
+        self.queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(&frame));
         let off: Vec<[f32; 8]> = items
             .iter()
             .map(|t| {
@@ -1156,6 +1161,8 @@ fn flat(size: u32, mip_level_count: u32, format: TextureFormat) -> TextureDescri
         texture_binding_view_dimension: None,
     }
 }
+/// Frame の中の、grow の始まり
+const GROW: usize = 44;
 /// シェーダーの Frame（並びは v3/src/shaders.ts の struct Frame）。太陽光・影・雲・衛星の絵・配色テーマは切ってある
 fn uniforms(eye: &Eye, clearance: f64, green: f64, thin: f64, satellite: f64, light: Option<Light>, range: Option<Reach>, smooth: bool) -> Vec<f32> {
     let (r, u, f) = (eye.right, eye.up, eye.fwd);
@@ -1182,6 +1189,7 @@ fn uniforms(eye: &Eye, clearance: f64, green: f64, thin: f64, satellite: f64, li
     let c = style().building;
     v.extend([c[0], c[1], c[2], 0.85 * (1.0 - smoothstep(2e5, 2e6, alt))]); // tone
     v.extend([(meters_per_pixel(0.0) * eye.focal).log2(), eye.focal, green, lamps]); // more
+    debug_assert_eq!(v.len(), GROW);
     v.extend([0.0, 0.0, 0.0, satellite]); // grow
     v.extend([real[0], real[1], real[2], on]); // light
     v.extend([eye.pos[0], eye.pos[1], eye.pos[2], 0.0]); // home

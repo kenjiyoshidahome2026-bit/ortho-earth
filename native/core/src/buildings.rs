@@ -29,8 +29,9 @@ const BUDGET: u64 = 64 << 20;
 const SPARE: f32 = 0.5;
 /// 描く数を合わせる時に、下限を最大で何倍まで上げるか
 const RAISE: f32 = 40.0;
-/// 目からこれより近いタイルは、細かい形の束から作る（m）
+/// 目からこれより近いタイルは、細かい形の束から作る（m）。多すぎて数が収まらない眺めでは、この FINE_LEAST 倍まで縮める
 const FINE: f64 = 500.0;
+const FINE_LEAST: f64 = 0.3;
 /// 注視点までの何倍まで、最大でも何 m まで
 const RANGE: f64 = 4.0;
 const FARTHEST: f64 = 24000.0;
@@ -325,6 +326,9 @@ pub struct Towns {
     done: Receiver<(Id, f32, bool, Res<Option<(TownMesh, Vec<u16>)>>)>,
     /// 描く三角形の数を合わせるための、下限の倍率
     raise: f32,
+    /// 今の FINE と、縮めた時の注視点までの距離（大きく変わったら戻す）
+    fine: f64,
+    fine_at: f64,
     most: u32,
     retry: Map<Id, (Instant, u32)>,
     frame: u64,
@@ -369,7 +373,7 @@ impl Towns {
             };
             std::thread::Builder::new().name(format!("towns-{n}")).spawn(move || crate::yielding(work)).expect("a thread");
         }
-        Some(Towns { order, kept: Map::default(), shared, done, raise: 0.0, most, retry: Map::default(), frame: 0, stats: Stats::default() })
+        Some(Towns { order, kept: Map::default(), shared, done, raise: 0.0, fine: FINE, fine_at: 0.0, most, retry: Map::default(), frame: 0, stats: Stats::default() })
     }
     pub fn raised(&self) -> f32 {
         self.raise
@@ -485,13 +489,13 @@ impl Towns {
         for &(id, d) in &found {
             let need = rule.per * d.max(0.0) as f32; // 傾きや端の決まりでは変えない＝何度も作り直さない
             let Some(k) = self.kept.get_mut(&id) else {
-                wants.push((id, need * SPARE, d < FINE));
+                wants.push((id, need * SPARE, d < self.fine));
                 continue;
             };
             k.used = self.frame;
             // 近づいた時に細かくしたタイルは、離れたら粗く戻す＝戻さないと、通って来た道で、同じ眺めの建物の数が変わる
-            if k.least > need * 0.7 || (d < FINE && !k.fine) || (d > FINE * 2.5 && k.fine) {
-                wants.push((id, need * SPARE, d < FINE));
+            if k.least > need * 0.7 || (d < self.fine && !k.fine) || (d > self.fine * 1.1 && k.fine) {
+                wants.push((id, need * SPARE, d < self.fine));
             }
             let Some(m) = &k.mesh else { continue };
             let o = sub(id.center(), eye.pos);
@@ -520,6 +524,15 @@ impl Towns {
         while hi / lo > 1.03 {
             let k = (lo * hi).sqrt();
             if total(k) > most { lo = k } else { hi = k }
+        }
+        // 近くの細かい形だけで溢れる：遠い方から 1 枚ずつ粗く戻す。余裕が出るか、寄り引きしたら、元の範囲から試し直す
+        if hi > RAISE * 0.95 {
+            if self.stats.missing == 0 && self.fine > FINE * FINE_LEAST {
+                (self.fine, self.fine_at) = (self.fine * 0.98, eye.dist);
+                growing = true;
+            }
+        } else if hi < 2.0 || (eye.dist / self.fine_at.max(1.0)).ln().abs() > 0.22 {
+            self.fine = FINE;
         }
         // 急に現れたり消えたりしないよう、ゆっくり合わせる
         self.raise = if self.raise == 0.0 { hi } else { self.raise + (hi - self.raise) * 0.12 };

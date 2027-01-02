@@ -5,7 +5,7 @@ import UIKit
 /// 画面に出ている間だけ動く：アプリが裏に回ると止まり、戻ると続ける。
 /// 電池のため、追いかけも記録もしていない間は、粗く測る。画面の糸から使う。
 @MainActor
-public final class HereFeed: NSObject, CLLocationManagerDelegate {
+public final class HereFeed: NSObject, @preconcurrency CLLocationManagerDelegate {
 	private let places = CLLocationManager()
 	private weak var globe: GlobeView?
 	private var on = false
