@@ -63,8 +63,8 @@ final class Bench {
 		func at(_ l: [Double], _ q: Double) -> Double { l.isEmpty ? 0 : l.sorted()[Int(Double(l.count - 1) * q)] }
 		func mean(_ l: [Double]) -> Double { l.isEmpty ? 0 : l.reduce(0, +) / Double(l.count) }
 		let line = String(
-			format: "leg=%@ frames=%d fps=%.1f p50=%.2f p95=%.2f p99=%.2f max=%.2f cpu50=%.2f cpu95=%.2f gpu50=%.2f gpu95=%.2f light=%.0f%% footprint=%.0fMB heat=%d",
-			name, gaps.count, 1000 / mean(gaps), at(gaps, 0.5), at(gaps, 0.95), at(gaps, 0.99), at(gaps, 1), at(cpu, 0.5), at(cpu, 0.95), at(gpu, 0.5), at(gpu, 0.95), mean(light) * 100, Bench.footprint(), ProcessInfo.processInfo.thermalState.rawValue)
+			format: "leg=%@ frames=%d drawn=%d fps=%.1f p50=%.2f p95=%.2f p99=%.2f max=%.2f cpu50=%.2f cpu95=%.2f gpu50=%.2f gpu95=%.2f light=%.0f%% footprint=%.0fMB heat=%d",
+			name, gaps.count, cpu.count, 1000 / mean(gaps), at(gaps, 0.5), at(gaps, 0.95), at(gaps, 0.99), at(gaps, 1), at(cpu, 0.5), at(cpu, 0.95), at(gpu, 0.5), at(gpu, 0.95), mean(light) * 100, Bench.footprint(), ProcessInfo.processInfo.thermalState.rawValue)
 		tell(line)
 		say(line)
 		globe.stats(memory: true) { [self] s in tell("\(name) \(s)") }
