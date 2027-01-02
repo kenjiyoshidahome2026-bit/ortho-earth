@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Debug
+import android.text.format.Formatter
 import android.util.Log
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -16,10 +17,14 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
+import org.orthoearth.globe.Area
 import org.orthoearth.globe.Follow
 import org.orthoearth.globe.GlobeView
 import org.orthoearth.globe.HereFeed
+import org.orthoearth.globe.Saving
 import org.orthoearth.globe.Sources
 import org.orthoearth.globe.Tune
 import org.orthoearth.globe.View
@@ -86,6 +91,7 @@ class MainActivity : Activity() {
 	private var feed: HereFeed? = null
 	private lateinit var spot: Button
 	private lateinit var pen: Button
+	private lateinit var box: Button
 	private var way = Follow.Off
 	private var recording = false
 	/** 許可の答えを待っている事 */
@@ -113,6 +119,8 @@ class MainActivity : Activity() {
 		val row = LinearLayout(this)
 		row.addView(spot)
 		row.addView(pen)
+		this.box = Button(this).apply { text = "保存"; setOnClickListener { areas() } }
+		row.addView(this.box)
 		row.layoutParams = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.START)
 		row.setOnApplyWindowInsetsListener { v, i -> v.translationY = -i.systemWindowInsetBottom.toFloat() - 48; i }
 		box.addView(row)
@@ -161,6 +169,46 @@ class MainActivity : Activity() {
 	override fun onStop() {
 		paused = feed?.stop() == true
 		super.onStop()
+	}
+	/** 保存した範囲の一覧。今の画面の保存・移る・保存し直す・消す */
+	private fun areas() = globe.saves.list { list ->
+		runOnUiThread {
+			val names = listOf("今の画面を保存") + list.map { "${it.name}（${if (it.done) size(it.bytes) else "途中"}）" }
+			AlertDialog.Builder(this).setTitle("保存した範囲").setItems(names.toTypedArray()) { _, n ->
+				if (n == 0) save(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date())) else area(list[n - 1])
+			}.show()
+		}
+	}
+	private fun area(a: Area) {
+		AlertDialog.Builder(this).setTitle(a.name).setItems(arrayOf("ここへ移る", if (a.done) "新しくする" else "続きを取る", "消す")) { _, n ->
+			when (n) { 0 -> globe.look(a.view); 1 -> save(a.name, a.id); else -> globe.saves.drop(a.id) { why -> if (why.isNotEmpty()) tell(why) } }
+		}.show()
+	}
+	private fun save(name: String, again: String = "") = globe.saves.plan(name, again) { why -> if (why.isEmpty()) track() else tell(why) }
+	/** 保存の進みを、終わるまでボタンに出す */
+	private fun track() {
+		globe.saves.state { s ->
+			runOnUiThread {
+				if (isDestroyed) return@runOnUiThread
+				box.text = when (s) {
+					is Saving.Planning -> "数えています"
+					is Saving.Running -> "${if (s.total > 0) s.done * 100 / s.total else 0}%"
+					else -> "保存"
+				}
+				when (s) {
+					is Saving.Planning, is Saving.Running -> box.postDelayed(::track, 500)
+					is Saving.Planned -> AlertDialog.Builder(this).setMessage("${size(s.bytes)} を取りに行きます").setCancelable(false)
+						.setPositiveButton("保存") { _, _ -> globe.saves.go(); track() }.setNegativeButton("やめる") { _, _ -> globe.saves.stop() }.show()
+					is Saving.Done -> tell("保存しました")
+					is Saving.Failed -> tell(s.why)
+					Saving.Idle -> {}
+				}
+			}
+		}
+	}
+	private fun size(n: Long) = Formatter.formatShortFileSize(this, n)
+	private fun tell(text: String) = runOnUiThread {
+		if (!isDestroyed) AlertDialog.Builder(this).setMessage(if (text == "too wide") "範囲が広すぎます。もっと寄ってください" else text).setPositiveButton("閉じる", null).show()
 	}
 	/** 他のアプリへ、文として渡す */
 	private fun share() = globe.gpx { t ->

@@ -28,6 +28,8 @@ struct Source {
     keep: Option<Arc<Keep>>,
     /// 配信元に届かず、控えの目録で開いた。今の目録と同じと分かるまで、通信で中身を取らない＝上げ直した束の別の所を読まない
     old: Mutex<Option<Old>>,
+    /// 保存した時の目録で読む束。置き場の物だけを使い、通信しない
+    frozen: bool,
 }
 struct Old {
     catalog: Vec<u8>,
@@ -54,7 +56,7 @@ impl Source {
         } else {
             Place::Dir(at.into())
         };
-        Source { place, made: String::new(), bytes: HashMap::new(), keep: keep.cloned(), old: Mutex::new(None) }
+        Source { place, made: String::new(), bytes: HashMap::new(), keep: keep.cloned(), old: Mutex::new(None), frozen: false }
     }
     fn catalog(&self) -> Res<Vec<u8>> {
         let b = match &self.place {
@@ -79,8 +81,10 @@ impl Source {
         {
             return Ok((b, true));
         }
+        // 控えには無くても、保存した範囲が目録を持っていれば開ける
+        let stored = || crate::save::catalogs(k, url).into_iter().next().map(|b| (b, true));
         if k.alone {
-            return Err(format!("{url}: {ALONE}"));
+            return stored().ok_or_else(|| format!("{url}: {ALONE}"));
         }
         let got = match &kept {
             Some(_) => once(agent, &format!("{url}{mark}"), None, Some(PATIENCE)).map_err(|e| (reached(&e), format!("{url}: {e}"))),
@@ -98,12 +102,16 @@ impl Source {
                 k.down.store(!reached, Ordering::Relaxed);
                 Ok((b, true))
             }
-            (Err((_, e)), None) => Err(e),
+            (Err((reached, e)), None) => {
+                let b = stored().ok_or(e)?;
+                k.down.store(!reached, Ordering::Relaxed);
+                Ok(b)
+            }
         }
     }
     /// 控えの目録で開いた束は、今の目録と同じかを確かめてから通信する
     fn sure(&self) -> Res<()> {
-        if self.keep.as_ref().is_some_and(|k| k.alone) {
+        if self.frozen || self.keep.as_ref().is_some_and(|k| k.alone) {
             return Err(ALONE.into());
         }
         let mut slot = self.old.lock().unwrap();
@@ -142,9 +150,7 @@ impl Source {
                 Ok(out)
             }
             Place::Web { base, agent } => {
-                let name = file.rsplit('/').next().unwrap_or(file);
-                let v = format!("{}-{}", self.made, self.bytes.get(name).unwrap_or(&0)).replace(':', "%3A").replace('+', "%2B");
-                let url = format!("{base}{file}?v={v}");
+                let url = self.url(base, file);
                 // 焼いた時刻の無い束は、中身が変わっても URL が同じ＝控えない
                 let keep = self.keep.as_ref().filter(|_| !self.made.is_empty()).map(|k| (k, format!("{url}|{from}-{len}")));
                 if let Some(b) = keep.as_ref().and_then(|(k, key)| k.get(key)) {
@@ -158,6 +164,11 @@ impl Source {
                 Ok(b)
             }
         }
+    }
+    fn url(&self, base: &str, file: &str) -> String {
+        let name = file.rsplit('/').next().unwrap_or(file);
+        let v = format!("{}-{}", self.made, self.bytes.get(name).unwrap_or(&0)).replace(':', "%3A").replace('+', "%2B");
+        format!("{base}{file}?v={v}")
     }
 }
 /// 目録の URL に付ける、5 分ごとに変わる印
@@ -244,6 +255,11 @@ struct Head {
     gz_tile: bool,
     zooms: (u8, u8),
 }
+impl Spot {
+    pub fn mark(&self) -> (String, u64) {
+        (self.file.clone(), self.from)
+    }
+}
 /// 1 つの書庫。頭と目次は、初めて要る時に読んで持っておく
 struct Archive {
     file: String,
@@ -289,6 +305,15 @@ impl Archive {
         Ok(d)
     }
     fn tile(&self, src: &Source, z: u32, x: u32, y: u32) -> Res<Option<Vec<u8>>> {
+        let Some((from, len, gz)) = self.find(src, z, x, y)? else { return Ok(None) };
+        let b = src.range(&self.file, from, len)?;
+        if b.len() as u64 != len {
+            return Err(format!("{}: cut short", self.file));
+        }
+        Ok(Some(if gz { gunzip(&b)? } else { b }))
+    }
+    /// タイルの中身が在る所：始まり・長さ・gzip か
+    fn find(&self, src: &Source, z: u32, x: u32, y: u32) -> Res<Option<(u64, u64, bool)>> {
         let h = self.head(src)?;
         if z < h.zooms.0 as u32 || z > h.zooms.1 as u32 {
             return Ok(None);
@@ -306,11 +331,7 @@ impl Archive {
             if id - e.id >= e.run {
                 return Ok(None);
             }
-            let b = src.range(&self.file, h.data + e.offset, e.length)?;
-            if b.len() as u64 != e.length {
-                return Err(format!("{}: cut short", self.file));
-            }
-            return Ok(Some(if h.gz_tile { gunzip(&b)? } else { b }));
+            return Ok(Some((h.data + e.offset, e.length, h.gz_tile)));
         }
         Err(format!("{}: directories too deep", self.file))
     }
@@ -402,11 +423,34 @@ pub struct Bundle {
     faces: HashMap<usize, Arc<Archive>>,
     parts: Option<Parts>,
     open: Mutex<HashMap<String, Arc<Archive>>>,
+    /// 保存した範囲が持つ、今とは違う版。今の版で読めない時だけ使う（新しい順）
+    pub older: Vec<Bundle>,
+}
+/// 保存する 1 枚：束の中のファイルと、読む所
+pub struct Spot {
+    file: String,
+    from: u64,
+    pub len: u64,
 }
 impl Bundle {
     pub fn open(at: &str, kind: &str, keep: Option<&Arc<Keep>>) -> Res<Bundle> {
-        let mut src = Source::new(at, keep);
-        let c: Value = serde_json::from_slice(&src.catalog()?).map_err(|e| format!("{at}: {e}"))?;
+        let src = Source::new(at, keep);
+        let b = src.catalog()?;
+        let mut older = vec![];
+        if let (Some(k), Place::Web { base, .. }) = (keep, &src.place) {
+            let mut seen = vec![b.clone()];
+            for c in crate::save::catalogs(k, &format!("{base}index.json")) {
+                let c = if c.starts_with(&[0x1f, 0x8b]) { gunzip(&c)? } else { c };
+                if !seen.contains(&c) {
+                    older.extend(Bundle::read(at, kind, Source { frozen: true, ..Source::new(at, keep) }, &c));
+                    seen.push(c);
+                }
+            }
+        }
+        Ok(Bundle { older, ..Bundle::read(at, kind, src, &b)? })
+    }
+    fn read(at: &str, kind: &str, mut src: Source, catalog: &[u8]) -> Res<Bundle> {
+        let c: Value = serde_json::from_slice(catalog).map_err(|e| format!("{at}: {e}"))?;
         let text = |k: &str| c[k].as_str();
         let num = |v: &Value, k: &str| v[k].as_u64().map(|n| n as u32);
         if text("lat") != Some("authalic") || !text("ellipsoid").unwrap_or("WGS84").eq_ignore_ascii_case("WGS84") {
@@ -453,26 +497,66 @@ impl Bundle {
             }
             Parts { order: num(p, "order").unwrap_or(0), from: num(p, "minOrder").unwrap_or(0), at }
         });
-        Ok(Bundle { src, catalog: c, orders, root, faces, parts, open: Mutex::new(HashMap::new()) })
+        Ok(Bundle { src, catalog: c, orders, root, faces, parts, open: Mutex::new(HashMap::new()), older: vec![] })
     }
     pub fn attribution(&self) -> &str {
         self.catalog["attribution"].as_str().or(self.catalog["source"].as_str()).unwrap_or("")
     }
     /// 番地のタイルの中身。束に無ければ None
     pub fn tile(&self, id: Id) -> Res<Option<Vec<u8>>> {
+        let (_, x, y) = id.cell();
+        let Some(a) = self.archive(id) else { return Ok(None) };
+        a.tile(&self.src, id.order, x, y).or_else(|e| self.older.iter().find_map(|b| b.tile(id).ok()).ok_or(e))
+    }
+    /// 今の版で通信して読めるか（保存の時）。焼いた時刻の無い束は、置いても後で見分けられない
+    pub fn savable(&self) -> Res<()> {
+        match &self.src.place {
+            Place::Dir(_) => Err("already on this device".into()),
+            _ if self.src.made.is_empty() => Err("no date in its catalog".into()),
+            _ if self.src.old.lock().unwrap().is_some() => Err("out of reach".into()),
+            _ => Ok(()),
+        }
+    }
+    /// 目録の URL と、読んだままの中身
+    pub fn index(&self) -> Option<(String, Vec<u8>)> {
+        let Place::Web { base, .. } = &self.src.place else { return None };
+        let url = format!("{base}index.json");
+        let b = self.src.keep.as_ref()?.get(&url)?;
+        Some((url, b))
+    }
+    /// タイルの在る所（目次は取りに行く・中身は取らない）
+    pub fn find(&self, id: Id) -> Res<Option<Spot>> {
+        let (_, x, y) = id.cell();
+        let Some(a) = self.archive(id) else { return Ok(None) };
+        Ok(a.find(&self.src, id.order, x, y)?.map(|(from, len, _)| Spot { file: a.file.clone(), from, len }))
+    }
+    /// 取りに行かずに済むか
+    pub fn held(&self, s: &Spot) -> bool {
+        self.ask(s, |k, key| k.has(key))
+    }
+    /// 保存する所に置けたか
+    pub fn placed(&self, s: &Spot) -> bool {
+        self.ask(s, |k, key| k.placed(key))
+    }
+    fn ask(&self, s: &Spot, f: impl Fn(&Keep, &str) -> bool) -> bool {
+        let Place::Web { base, .. } = &self.src.place else { return true };
+        self.src.keep.as_ref().is_some_and(|k| f(k, &format!("{}|{}-{}", self.src.url(base, &s.file), s.from, s.len)))
+    }
+    pub fn fetch(&self, s: &Spot) -> Res<()> {
+        let n = self.src.range(&s.file, s.from, s.len)?.len() as u64;
+        if n == s.len { Ok(()) } else { Err(format!("{}: cut short", s.file)) }
+    }
+    fn archive(&self, id: Id) -> Option<Arc<Archive>> {
         let (face, x, y) = id.cell();
         let a = match &self.parts {
             Some(p) if id.order >= p.from.max(p.order) => {
                 let d = id.order - p.order;
-                let Some(file) = p.at.get(&(face, x >> d, y >> d)) else { return Ok(None) };
+                let file = p.at.get(&(face, x >> d, y >> d))?;
                 self.open.lock().unwrap().entry(file.clone()).or_insert_with(|| Arc::new(Archive::new(file))).clone()
             }
-            _ => match self.faces.get(&face) {
-                Some(a) => a.clone(),
-                None => return Ok(None),
-            },
+            _ => self.faces.get(&face)?.clone(),
         };
-        a.tile(&self.src, id.order, x, y)
+        Some(a)
     }
 }
 impl Source {
@@ -483,7 +567,7 @@ impl Source {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::math::lon_lat_to_xyf;
     use std::io::Write;
@@ -491,13 +575,13 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize};
 
     /// 手元のフォルダを配る、試しのサーバー。数＝受けた頼み
-    struct Server {
-        at: String,
-        asked: Arc<AtomicUsize>,
-        up: Arc<AtomicBool>,
-        made: Arc<Mutex<Option<&'static str>>>,
+    pub struct Server {
+        pub at: String,
+        pub asked: Arc<AtomicUsize>,
+        pub up: Arc<AtomicBool>,
+        pub made: Arc<Mutex<Option<&'static str>>>,
     }
-    fn serve(dir: String) -> Server {
+    pub fn serve(dir: String) -> Server {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let s = Server { at: format!("http://{}", l.local_addr().unwrap()), asked: Default::default(), up: Arc::new(true.into()), made: Default::default() };
         let (asked, up, made) = (s.asked.clone(), s.up.clone(), s.made.clone());
@@ -542,7 +626,7 @@ mod tests {
         *s.made.lock().unwrap() = Some("2027-01-01T00:00:00Z");
         let dir = std::env::temp_dir().join(format!("ortho-bundle-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let with = |alone| Bundle::open(&s.at, "vector", Some(&Keep::open(dir.to_str().unwrap(), 1 << 30, alone)));
+        let with = |alone| Bundle::open(&s.at, "vector", Some(&Keep::open(dir.to_str().unwrap(), 1 << 30, alone, None)));
         let open = || with(false);
         let asked = || s.asked.load(Ordering::SeqCst);
         let (face, x, y) = lon_lat_to_xyf(139.767, 35.681);

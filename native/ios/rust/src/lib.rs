@@ -198,6 +198,31 @@ extern "C" fn ortho_track_file(at: *mut App, path: *const c_char) {
 extern "C" fn ortho_gpx(at: *mut App, to: *mut c_char, room: usize) -> usize {
     guard(0, || Ok(copy(&app(at)?.globe.here.track.gpx(), to, room)))
 }
+/// 範囲の保存。返すのは失敗のわけの長さ（0＝受け付けた）
+#[unsafe(no_mangle)]
+extern "C" fn ortho_save_plan(at: *mut App, name: *const c_char, id: *const c_char, to: *mut c_char, room: usize) -> usize {
+    guard(0, || Ok(copy(&app(at)?.save_plan(&text(name), &text(id)).err().unwrap_or_default(), to, room)))
+}
+#[unsafe(no_mangle)]
+extern "C" fn ortho_save_go(at: *mut App, to: *mut c_char, room: usize) -> usize {
+    guard(0, || Ok(copy(&app(at)?.save_go().err().unwrap_or_default(), to, room)))
+}
+#[unsafe(no_mangle)]
+extern "C" fn ortho_save_drop(at: *mut App, id: *const c_char, to: *mut c_char, room: usize) -> usize {
+    guard(0, || Ok(copy(&app(at)?.save_drop(&text(id)).err().unwrap_or_default(), to, room)))
+}
+#[unsafe(no_mangle)]
+extern "C" fn ortho_save_stop(at: *mut App) {
+    guard((), || Ok(app(at)?.save_stop()))
+}
+#[unsafe(no_mangle)]
+extern "C" fn ortho_save_state(at: *mut App, to: *mut c_char, room: usize) -> usize {
+    guard(0, || Ok(copy(&app(at)?.save_state(), to, room)))
+}
+#[unsafe(no_mangle)]
+extern "C" fn ortho_save_list(at: *mut App, to: *mut c_char, room: usize) -> usize {
+    guard(0, || Ok(copy(&app(at)?.save_list(), to, room)))
+}
 /// 今の視点と、測った値。memory＝GPU のメモリも足す（数えるのに手間が掛かる＝毎コマは呼ばない）
 #[unsafe(no_mangle)]
 extern "C" fn ortho_stats(at: *mut App, memory: bool, to: *mut c_char, room: usize) -> usize {

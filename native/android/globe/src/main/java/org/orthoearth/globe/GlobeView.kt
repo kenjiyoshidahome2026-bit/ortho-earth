@@ -56,8 +56,8 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 		holder.addCallback(this)
 	}
 
-	/** 控えは、端末が空きを作る時に消してよい所へ */
-	private fun kept() = if (sources.keep > 0) listOf("keep" to File(context.cacheDir, "ortho-globe").path, "keep-mb" to sources.keep.toString()) + (if (sources.alone) listOf("alone" to "1") else emptyList()) else emptyList()
+	/** 控えは、端末が空きを作る時に消してよい所へ。選んで保存した範囲は、勝手に消えない所へ（取り直せる＝端末の控えの写しには入れない） */
+	private fun kept() = if (sources.keep > 0) listOf("keep" to File(context.cacheDir, "ortho-globe").path, "keep-mb" to sources.keep.toString(), "saved" to File(context.noBackupFilesDir, "ortho-saved").path) + (if (sources.alone) listOf("alone" to "1") else emptyList()) else emptyList()
 	private fun run(what: () -> Unit) {
 		hand.post { safely(what) }
 	}
@@ -107,6 +107,8 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 		following = now
 		onFollow?.invoke(now)
 	}
+	/** 今見ている範囲を端末に入れる・一覧・削除 */
+	val saves = Saves { what -> soon { what(core) } }
 	/** 測った値を、描く糸から渡す */
 	fun stats(to: (String) -> Unit) = run { if (core != 0L) to(Native.stats(core)) }
 	/** 値に GPU のメモリを足した物。数えるのに手間が掛かる＝毎コマは呼ばない */

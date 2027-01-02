@@ -25,6 +25,12 @@ internal object Native {
 	@JvmStatic external fun track(at: Long, what: Int)
 	@JvmStatic external fun trackFile(at: Long, path: String)
 	@JvmStatic external fun gpx(at: Long): String
+	@JvmStatic external fun savePlan(at: Long, name: String, id: String): String
+	@JvmStatic external fun saveGo(at: Long): String
+	@JvmStatic external fun saveDrop(at: Long, id: String): String
+	@JvmStatic external fun saveStop(at: Long)
+	@JvmStatic external fun saveState(at: Long): String
+	@JvmStatic external fun saveList(at: Long): String
 	@JvmStatic external fun stats(at: Long): String
 	@JvmStatic external fun memory(at: Long): String
 }

@@ -27,6 +27,10 @@ pub struct Keep {
     clock: AtomicU64,
     /// 配信元に届かなかった＝次の束は待たずに控えから開く
     pub down: AtomicBool,
+    /// ここに無い時に見る、次の置き場（控え → 保存した範囲。保存の時は逆）
+    pub behind: Option<Arc<Keep>>,
+    /// 保存の時だけ：使った物の鍵と大きさ。次の置き場に在った物は、こちらへ写す
+    used: Option<Mutex<HashMap<u128, u64>>>,
 }
 /// 中身の前に置く印：途中で切れた・壊れたファイルを使わない
 const HEAD: usize = 4;
@@ -34,8 +38,27 @@ const HEAD: usize = 4;
 const TOUCH: Duration = Duration::from_secs(3600);
 
 impl Keep {
-    pub fn open(dir: &str, most: u64, alone: bool) -> Arc<Keep> {
-        let k = Arc::new(Keep { dir: dir.into(), most, alone, shelf: Mutex::default(), clock: AtomicU64::new(1 << 32), down: AtomicBool::new(false) });
+    fn new(dir: &str, most: u64, alone: bool, behind: Option<Arc<Keep>>) -> Keep {
+        Keep { dir: dir.into(), most, alone, shelf: Mutex::default(), clock: AtomicU64::new(1 << 32), down: AtomicBool::new(false), behind, used: None }
+    }
+    /// 範囲を保存した所。勝手には捨てない（save.rs が片付ける）
+    pub fn saved(dir: &str) -> Arc<Keep> {
+        Arc::new(Keep::new(dir, u64::MAX, false, None))
+    }
+    /// 保存の書き手。控え near に在る物は、取りに行かずに写す
+    pub fn saver(dir: &str, near: Arc<Keep>) -> Arc<Keep> {
+        let alone = near.alone;
+        Arc::new(Keep { used: Some(Mutex::default()), ..Keep::new(dir, u64::MAX, alone, Some(near)) })
+    }
+    /// 保存で使った物の鍵と大きさ
+    pub fn used(&self) -> HashMap<u128, u64> {
+        self.used.as_ref().map_or_else(HashMap::new, |u| u.lock().unwrap().clone())
+    }
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+    pub fn open(dir: &str, most: u64, alone: bool, behind: Option<Arc<Keep>>) -> Arc<Keep> {
+        let k = Arc::new(Keep::new(dir, most, alone, behind));
         let count = k.clone();
         // 何万個も在りうる＝数え終えるのを待たない。捨てるのは、数え終えてから
         let _ = std::thread::Builder::new().name("keep".into()).spawn(move || count.count());
@@ -66,12 +89,46 @@ impl Keep {
         s.counted = true;
         self.sweep(&mut s);
     }
+    /// 鍵の一覧に無いファイルを全部捨てる
+    pub fn only(&self, keys: &std::collections::HashSet<u128>) {
+        for d in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            for f in std::fs::read_dir(d.path()).into_iter().flatten().flatten() {
+                let key = f.file_name().to_str().filter(|n| n.len() == 32).and_then(|n| u128::from_str_radix(n, 16).ok());
+                if !key.is_some_and(|k| keys.contains(&k)) {
+                    let _ = std::fs::remove_file(f.path());
+                }
+            }
+        }
+    }
+    /// 取りに行かずに済むか（中身の傷みまでは見ない）
+    pub fn has(&self, key: &str) -> bool {
+        self.placed(key) || self.behind.as_ref().is_some_and(|b| b.has(key))
+    }
+    /// ここに確かに置けたか
+    pub fn placed(&self, key: &str) -> bool {
+        self.path(hash(key)).exists()
+    }
     fn path(&self, key: u128) -> PathBuf {
         let name = format!("{key:032x}");
         self.dir.join(&name[..2]).join(&name)
     }
     pub fn get(&self, key: &str) -> Option<Vec<u8>> {
-        let key = hash(key);
+        if let Some(b) = self.own(hash(key)) {
+            self.note(key, b.len());
+            return Some(b);
+        }
+        let b = self.behind.as_ref()?.get(key)?;
+        if self.used.is_some() {
+            self.put(key, &b);
+        }
+        Some(b)
+    }
+    fn note(&self, key: &str, size: usize) {
+        if let Some(u) = &self.used {
+            u.lock().unwrap().insert(hash(key), (size + HEAD) as u64);
+        }
+    }
+    fn own(&self, key: u128) -> Option<Vec<u8>> {
         let path = self.path(key);
         let mut f = std::fs::File::open(&path).ok()?;
         let mut b = vec![];
@@ -98,12 +155,16 @@ impl Keep {
     }
     /// 置く。置けなくても（空きが無いなど）地図は出せる
     pub fn put(&self, key: &str, body: &[u8]) {
+        if let Err(e) = self.place(key, body) {
+            log::warn!("keep: {e}");
+        }
+    }
+    /// 置く。置けなければ、そのわけ
+    pub fn place(&self, key: &str, body: &[u8]) -> Res<()> {
+        self.note(key, body.len());
         let key = hash(key);
         let now = self.clock.fetch_add(1, Ordering::Relaxed);
-        if let Err(e) = self.write(key, now, body) {
-            log::warn!("keep: {e}");
-            return;
-        }
+        self.write(key, now, body)?;
         let size = (body.len() + HEAD) as u64;
         let mut s = self.shelf.lock().unwrap();
         s.total += size;
@@ -111,6 +172,7 @@ impl Keep {
             s.total -= old.0;
         }
         self.sweep(&mut s);
+        Ok(())
     }
     /// 別の名前で書いてから替える＝途中で落ちても、半端な物が残らない
     fn write(&self, key: u128, now: u64, body: &[u8]) -> Res<()> {
@@ -169,11 +231,11 @@ mod tests {
     #[test]
     fn what_was_kept_comes_back_after_a_restart() {
         let d = fresh("back");
-        let k = Keep::open(&d, 1 << 20, false);
+        let k = Keep::open(&d, 1 << 20, false, None);
         assert!(k.get("a").is_none());
         k.put("a", b"tile");
         k.put("none", b"");
-        let k = Keep::open(&d, 1 << 20, false);
+        let k = Keep::open(&d, 1 << 20, false, None);
         counted(&k);
         assert_eq!((k.get("a").unwrap(), k.get("none").unwrap()), (b"tile".to_vec(), vec![]));
         assert_eq!(k.size(), 12);
@@ -186,7 +248,7 @@ mod tests {
     #[test]
     fn the_longest_unused_goes_first() {
         let d = fresh("old");
-        let k = Keep::open(&d, 1000, false);
+        let k = Keep::open(&d, 1000, false, None);
         counted(&k);
         for i in 0..9 {
             k.put(&i.to_string(), &[7; 96]);

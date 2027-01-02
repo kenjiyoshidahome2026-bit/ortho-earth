@@ -24,7 +24,7 @@ final class Main: UIViewController {
 	private var bench: Bench?
 	private var feed: HereFeed?
 	private var way = GlobeFollow.off, recording = false
-	private let spot = Main.button("現在地"), pen = Main.button("記録")
+	private let spot = Main.button("現在地"), pen = Main.button("記録"), box = Main.button("保存")
 
 	override var prefersStatusBarHidden: Bool { true }
 	override func loadView() {
@@ -106,7 +106,8 @@ final class Main: UIViewController {
 			UIAction(title: "GPX で渡す") { [weak self] _ in self?.share() },
 			UIAction(title: "跡を消す", attributes: .destructive) { [weak self] _ in self?.globe.clearTrack() },
 		])
-		let row = UIStackView(arrangedSubviews: [spot, pen])
+		box.addAction(UIAction { [weak self] _ in self?.areas() }, for: .touchUpInside)
+		let row = UIStackView(arrangedSubviews: [spot, pen, box])
 		row.spacing = 8
 		row.translatesAutoresizingMaskIntoConstraints = false
 		view.addSubview(row)
@@ -122,6 +123,69 @@ final class Main: UIViewController {
 		pen.configuration?.baseBackgroundColor = recording ? .systemRed : .systemBlue
 		feed?.fine = way != .off || recording
 	}
+	/// 保存した範囲の一覧。今の画面の保存・移る・保存し直す・消す
+	private func areas() {
+		globe.saves.list { [weak self] list in
+			DispatchQueue.main.async {
+				guard let self else { return }
+				let sheet = UIAlertController(title: "保存した範囲", message: nil, preferredStyle: .actionSheet)
+				sheet.addAction(UIAlertAction(title: "今の画面を保存", style: .default) { _ in self.save(Date().formatted(date: .numeric, time: .shortened)) })
+				for a in list {
+					sheet.addAction(UIAlertAction(title: "\(a.name)（\(a.done ? Main.size(a.bytes) : "途中")）", style: .default) { _ in self.area(a) })
+				}
+				self.ask(sheet)
+			}
+		}
+	}
+	private func area(_ a: GlobeArea) {
+		let sheet = UIAlertController(title: a.name, message: nil, preferredStyle: .actionSheet)
+		sheet.addAction(UIAlertAction(title: "ここへ移る", style: .default) { [globe] _ in globe?.look(a.spot) })
+		sheet.addAction(UIAlertAction(title: a.done ? "新しくする" : "続きを取る", style: .default) { [weak self] _ in self?.save(a.name, again: a.id) })
+		sheet.addAction(UIAlertAction(title: "消す", style: .destructive) { [globe] _ in globe?.saves.drop(a.id) })
+		ask(sheet)
+	}
+	private func ask(_ sheet: UIAlertController) {
+		sheet.addAction(UIAlertAction(title: "閉じる", style: .cancel))
+		sheet.popoverPresentationController?.sourceView = box
+		present(sheet, animated: true)
+	}
+	private func save(_ name: String, again: String = "") {
+		globe.saves.plan(name, again: again) { [weak self] why in
+			DispatchQueue.main.async { if why.isEmpty { self?.follow() } else { self?.tell(why) } }
+		}
+	}
+	/// 保存の進みを、終わるまでボタンに出す
+	private func follow() {
+		globe.saves.state { [weak self] s in
+			DispatchQueue.main.async {
+				guard let self else { return }
+				var title = "保存"
+				switch s {
+				case .planning: title = "数えています"
+				case .running(let done, let total): title = "\(total > 0 ? done * 100 / total : 0)%"
+				case .planned(let bytes):
+					let sheet = UIAlertController(title: "\(Main.size(bytes)) を取りに行きます", message: nil, preferredStyle: .alert)
+					sheet.addAction(UIAlertAction(title: "保存", style: .default) { _ in
+						self.globe.saves.go()
+						self.follow()
+					})
+					sheet.addAction(UIAlertAction(title: "やめる", style: .cancel) { _ in self.globe.saves.stop() })
+					self.present(sheet, animated: true)
+				case .done: self.tell("保存しました")
+				case .failed(let why): self.tell(why)
+				case .idle: break
+				}
+				self.box.configuration?.title = title
+				if title != "保存" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.follow() } }
+			}
+		}
+	}
+	private func tell(_ text: String) {
+		let sheet = UIAlertController(title: text == "too wide" ? "範囲が広すぎます。もっと寄ってください" : text, message: nil, preferredStyle: .alert)
+		sheet.addAction(UIAlertAction(title: "閉じる", style: .cancel))
+		present(sheet, animated: true)
+	}
+	private static func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 	private func share() {
 		globe.gpx { [weak self] text in
 			let to = FileManager.default.temporaryDirectory.appendingPathComponent("track.gpx")

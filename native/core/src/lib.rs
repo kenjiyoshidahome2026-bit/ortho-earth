@@ -14,6 +14,7 @@ pub mod labels;
 pub mod lines;
 pub mod math;
 pub mod names;
+pub mod save;
 pub mod signs;
 pub mod streets;
 pub mod style;

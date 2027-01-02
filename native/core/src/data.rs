@@ -499,12 +499,14 @@ pub struct Kept {
     pub most: u64,
     /// 通信をしない（控えに在る物だけで描く）
     pub alone: bool,
+    /// 選んで保存した範囲を置くフォルダ（端末が勝手に消さない所）
+    pub saved: Option<String>,
 }
 pub struct Data {
     map: Vectors,
     patch: Option<Vectors>,
-    dem: Option<Bundle>,
-    dems: Lru<DemTile>,
+    /// 今の版と、保存した範囲が持つ前の版。祖先からの差で書かれている＝1 つの版だけで読み切る
+    dem: Vec<(Bundle, Lru<DemTile>)>,
     world: Option<Vectors>,
     coast: Option<Vectors>,
     blocks: Vec<Bundle>,
@@ -517,25 +519,31 @@ pub struct Data {
 }
 impl Data {
     pub fn open(s: &Sources) -> Res<Data> {
-        let keep = s.keep.as_ref().map(|k| Keep::open(&k.dir, k.most, k.alone));
+        let keep = s.keep.as_ref().map(|k| Keep::open(&k.dir, k.most, k.alone, k.saved.as_ref().map(|d| Keep::saved(&crate::save::bytes(d)))));
         let keep = keep.as_ref();
         let mut problems = vec![];
         let mut note = |e: String| problems.push(e);
         let map = Vectors::open(&s.map, 40, keep)?;
         let patch = s.patch.as_ref().and_then(|u| Vectors::open(u, 24, keep).map_err(&mut note).ok());
         let dem = s.dem.as_ref().and_then(|u| Bundle::open(u, "raster-dem", keep).map_err(&mut note).ok());
+        let mut dem: Vec<Bundle> = dem.into_iter().collect();
+        if let Some(d) = dem.first_mut() {
+            let older = std::mem::take(&mut d.older);
+            dem.extend(older);
+        }
+        let dem: Vec<_> = dem.into_iter().map(|b| (b, Lru::new(48))).collect();
         let world = s.world.as_ref().and_then(|u| Vectors::open(u, 24, keep).map_err(&mut note).ok());
         let coast = s.coast.as_ref().and_then(|u| Vectors::open(u, 40, keep).map_err(&mut note).ok());
         let blocks: Vec<Bundle> = s.buildings.iter().filter_map(|u| Bundle::open(u, "vector", keep).map_err(&mut note).ok()).collect();
         let places = s.places.as_ref().and_then(|u| Bundle::open(u, "vector", keep).map_err(&mut note).ok());
         let mut attribution: Vec<String> = vec![];
-        for b in [Some(&map.bundle), dem.as_ref(), world.as_ref().map(|v| &v.bundle), coast.as_ref().map(|v| &v.bundle)].into_iter().flatten().chain(&blocks).chain(&places) {
+        for b in [Some(&map.bundle), dem.first().map(|d| &d.0), world.as_ref().map(|v| &v.bundle), coast.as_ref().map(|v| &v.bundle)].into_iter().flatten().chain(&blocks).chain(&places) {
             let a = b.attribution().to_string();
             if !a.is_empty() && !attribution.contains(&a) {
                 attribution.push(a);
             }
         }
-        Ok(Data { map, patch, dem, dems: Lru::new(48), world, coast, blocks, places, words: s.words.clone(), keep: keep.cloned(), attribution, problems })
+        Ok(Data { map, patch, dem, world, coast, blocks, places, words: s.words.clone(), keep: keep.cloned(), attribution, problems })
     }
     /// 地名の束が持つ段と、引いた時の地名（段 0）が在るか
     pub fn place_orders(&self) -> (Vec<u32>, bool) {
@@ -626,8 +634,9 @@ impl Data {
         Ok(out)
     }
     /// 標高のタイル（hpxd＝祖先からの差をほどく）
-    fn dem(&self, b: &Bundle, id: Id) -> Res<Option<Arc<DemTile>>> {
-        self.dems.get(id, || {
+    fn dem(&self, at: &(Bundle, Lru<DemTile>), id: Id) -> Res<Option<Arc<DemTile>>> {
+        let b = &at.0;
+        at.1.get(id, || {
             let Some(mut bytes) = b.tile(id)? else { return Ok(None) };
             if !bytes.starts_with(b"HD") {
                 bytes = inflate(&bytes)?;
@@ -636,15 +645,25 @@ impl Data {
             let pred = if id.order <= b.root || id.order < head.gap {
                 None
             } else {
-                let anc = self.dem(b, id.up(head.gap))?.filter(|a| a.w == head.w);
+                let anc = self.dem(at, id.up(head.gap))?.filter(|a| a.w == head.w);
                 anc.map(|a| hpxd::predict(&a.h, id.npix % (1 << (2 * head.gap)), &head))
             };
             Ok(Some(DemTile { w: head.w, h: hpxd::decode(&bytes, &head, pred.as_deref())? }))
         })
     }
     pub fn heights(&self, id: Id) -> Res<Heights> {
-        if let Some(b) = &self.dem {
-            for &k in b.orders.iter().rev().filter(|&&k| k <= id.order) {
+        let mut bad = None;
+        for b in &self.dem {
+            match self.heights_in(b, id) {
+                Ok(h) => return Ok(h),
+                Err(e) => bad = bad.or(Some(e)),
+            }
+        }
+        bad.map_or(Ok(Heights { t: None, s: 1.0, ox: 0.0, oy: 0.0, around: Default::default() }), Err)
+    }
+    fn heights_in(&self, b: &(Bundle, Lru<DemTile>), id: Id) -> Res<Heights> {
+        {
+            for &k in b.0.orders.iter().rev().filter(|&&k| k <= id.order) {
                 let d = id.order - k;
                 let Some(t) = self.dem(b, id.up(d))? else { continue };
                 let (_, x, y) = id.cell();

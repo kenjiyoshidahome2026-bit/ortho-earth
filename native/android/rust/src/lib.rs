@@ -179,6 +179,49 @@ extern "system" fn Java_org_orthoearth_globe_Native_gpx(mut env: JNIEnv, _: JCla
         Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
     })
 }
+/// 範囲の保存。失敗は、そのわけを返す（空＝受け付けた）
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_savePlan(mut env: JNIEnv, _: JClass, at: jlong, name: JString, id: JString) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let name: String = env.get_string(&name).map_err(|e| e.to_string())?.into();
+        let id: String = env.get_string(&id).map_err(|e| e.to_string())?.into();
+        let t = app(at)?.save_plan(&name, &id).err().unwrap_or_default();
+        Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
+    })
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_saveGo(mut env: JNIEnv, _: JClass, at: jlong) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let t = app(at)?.save_go().err().unwrap_or_default();
+        Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
+    })
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_saveDrop(mut env: JNIEnv, _: JClass, at: jlong, id: JString) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let id: String = env.get_string(&id).map_err(|e| e.to_string())?.into();
+        let t = app(at)?.save_drop(&id).err().unwrap_or_default();
+        Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
+    })
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_saveStop(mut env: JNIEnv, _: JClass, at: jlong) {
+    guard(&mut env, (), |_| Ok(app(at)?.save_stop()))
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_saveState(mut env: JNIEnv, _: JClass, at: jlong) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let t = app(at)?.save_state();
+        Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
+    })
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_saveList(mut env: JNIEnv, _: JClass, at: jlong) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let t = app(at)?.save_list();
+        Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
+    })
+}
 /// GPU のメモリ：使っている分と、まとめて確保してある分（MB）
 #[unsafe(no_mangle)]
 extern "system" fn Java_org_orthoearth_globe_Native_memory(mut env: JNIEnv, _: JClass, at: jlong) -> jstring {

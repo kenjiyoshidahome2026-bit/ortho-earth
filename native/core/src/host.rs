@@ -1,7 +1,7 @@
 //! 端末の画面に出す所：GPU を開き、画面の面を持ち、コマを出す。Android（android/rust）と iPhone（ios/rust）の橋で共通。
 //! 描くのも呼ぶのも、いつも同じ 1 本の糸。
 use crate::labels::Ink;
-use crate::{Globe, Options, camera::View, here::{Fix, Follow}, data::{Kept, Sources}, gpu, math};
+use crate::{Globe, Options, camera::View, here::{Fix, Follow}, save::{self, Saver}, data::{Kept, Sources}, gpu, math};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -32,6 +32,8 @@ pub struct Host<W> {
     /// 前の絵が空くのを待った時間と、画面へ渡す時間（ms）
     wait: f64,
     show: f64,
+    /// 範囲の保存。置く所が無ければ None
+    saver: Option<Saver>,
 }
 /// 並びの順に片付ける＝窓は、その上の面より後まで残す
 struct Screen<W> {
@@ -61,9 +63,11 @@ impl<W: Window> Host<W> {
         let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(3).clamp(2, 6);
         let dpr = o.dpr;
         let o = Options { workers, bake: tune.roads.bake(), ..o };
+        let lang = names.as_ref().map_or(String::new(), |n| n.0.clone());
         let globe = Globe::new(gpu::Gpu::new(device, queue, format, tune), &sources, view, o, names, Arc::new(move || d.store(true, Ordering::Release)))?;
         globe.problems.iter().for_each(|p| log::warn!("{p}"));
-        let mut host = Host { globe, screen: None, instance, adapter, dpr, dirty, cpu: 0.0, wait: 0.0, show: 0.0 };
+        let saver = globe.keep.clone().and_then(|k| Saver::new(sources, lang, k));
+        let mut host = Host { globe, screen: None, instance, adapter, dpr, dirty, cpu: 0.0, wait: 0.0, show: 0.0, saver };
         host.attach(surface, window, format)?;
         Ok(host)
     }
@@ -176,6 +180,34 @@ impl<W: Window> Host<W> {
         self.globe.here.track.open(path);
         self.dirty.store(true, Ordering::Release);
     }
+    /// 今の画面の範囲を、真上から見た大きさで。name＝一覧に出す名前・id＝保存し直す範囲（空＝新しく）。
+    /// 大きさを数え終えると、進みが "planned" になる。取り始めるのは save_go
+    pub fn save_plan(&mut self, name: &str, id: &str) -> Result<(), String> {
+        let (w, h) = self.screen.as_ref().map_or((0, 0), |s| (s.config.width, s.config.height));
+        let v = self.globe.camera.view;
+        let b = save::Area::of_view(v.lon, v.lat, v.zoom, w as f64 / self.dpr, h as f64 / self.dpr);
+        self.saver()?.plan(b, name, id)
+    }
+    pub fn save_go(&self) -> Result<(), String> {
+        self.saver()?.go()
+    }
+    pub fn save_stop(&self) {
+        self.saver().map_or((), |s| s.stop())
+    }
+    /// 進み（JSON）
+    pub fn save_state(&self) -> String {
+        self.saver().map_or_else(|_| r#"{"state":"none"}"#.into(), |s| s.state())
+    }
+    /// 保存した範囲の一覧（JSON）
+    pub fn save_list(&self) -> String {
+        self.saver().map_or_else(|_| "[]".into(), |s| s.list())
+    }
+    pub fn save_drop(&self, id: &str) -> Result<(), String> {
+        self.saver()?.drop_area(id)
+    }
+    fn saver(&self) -> Result<&Saver, String> {
+        self.saver.as_ref().ok_or_else(|| "no folder to save in".into())
+    }
     /// GPU のメモリ：使っている分と、まとめて確保してある分（MB）
     pub fn memory(&self) -> String {
         let r = self.globe.gpu.device.generate_allocator_report();
@@ -196,7 +228,7 @@ impl<W: Window> Host<W> {
 /// 改行で区切った「名前=場所」から、束の在りかを読む
 pub fn sources(list: &str) -> Result<Sources, String> {
     let find = |k: &str| list.lines().find_map(|l| l.split_once('=').filter(|p| p.0 == k)).map(|p| p.1.to_string());
-    let keep = find("keep").map(|dir| Kept { dir, most: find("keep-mb").and_then(|n| n.parse().ok()).unwrap_or(300u64) << 20, alone: find("alone").is_some() });
+    let keep = find("keep").map(|dir| Kept { dir, most: find("keep-mb").and_then(|n| n.parse().ok()).unwrap_or(300u64) << 20, alone: find("alone").is_some(), saved: find("saved") });
     Ok(Sources { map: find("map").ok_or("no map bundle")?, patch: find("patch"), dem: find("dem"), world: find("world"), coast: find("coast"), buildings: list.lines().filter_map(|l| l.strip_prefix("buildings=")).map(String::from).collect(), places: find("places"), words: find("words"), keep })
 }
 /// 道の描き方の番号（アプリから渡す物）

@@ -19,11 +19,20 @@ public struct GlobeSources {
 	/// 通信をせず、控えた物だけで描く
 	public var alone = false
 	public init(map: String) { self.map = map }
+	/// 選んで保存した範囲は、勝手に消えない所へ。取り直せる＝iCloud の写しには入れない
+	private static var saved: String? {
+		guard var dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("ortho-saved", isDirectory: true) else { return nil }
+		try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+		var mark = URLResourceValues()
+		mark.isExcludedFromBackup = true
+		try? dir.setResourceValues(mark)
+		return dir.path
+	}
 	var list: String {
 		let one: [(String, String?)] = [("map", map), ("patch", patch), ("dem", dem), ("world", world), ("coast", coast), ("places", places), ("words", words)]
 		// 控えは、端末が空きを作る時に消してよい所へ
 		let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("ortho-globe").path
-		let kept: [(String, String?)] = keep > 0 && dir != nil ? [("keep", dir), ("keep-mb", String(keep)), ("alone", alone ? "1" : nil)] : []
+		let kept: [(String, String?)] = keep > 0 && dir != nil ? [("keep", dir), ("keep-mb", String(keep)), ("saved", Self.saved), ("alone", alone ? "1" : nil)] : []
 		return (one + buildings.map { ("buildings", $0) } + kept).compactMap { k, v in v.map { "\(k)=\($0)" } }.joined(separator: "\n")
 	}
 }
@@ -122,6 +131,12 @@ public final class GlobeView: UIView {
 	public func clearTrack() { painter.soon { ortho_track($0, 2) } }
 	/// 跡を GPX（他の地図アプリで読める形）で、描く糸から渡す
 	public func gpx(_ to: @escaping (String) -> Void) { painter.soon { [painter] core in to(painter.whole { ortho_gpx(core, $0, $1) }) } }
+	/// 今見ている範囲を端末に入れる・一覧・削除
+	public var saves: GlobeSaves {
+		GlobeSaves(
+			ask: { [painter] what, to in painter.soon { core in to(painter.whole { what(core, $0, $1) }) } },
+			halt: { [painter] in painter.soon { ortho_save_stop($0) } })
+	}
 	/// 測った値を、描く糸から渡す。memory＝GPU のメモリも数える（手間が掛かる）
 	public func stats(memory: Bool = false, _ to: @escaping (String) -> Void) { painter.run { [painter] in if let s = painter.stats(memory) { to(s) } } }
 

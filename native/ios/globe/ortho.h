@@ -41,6 +41,13 @@ int32_t ortho_following(Ortho *_Nonnull at);
 void ortho_track(Ortho *_Nonnull at, int32_t what);
 void ortho_track_file(Ortho *_Nonnull at, const char *_Nonnull path);
 size_t ortho_gpx(Ortho *_Nonnull at, char *_Nonnull to, size_t room);
+/// 範囲の保存。plan・go・drop が返すのは、失敗のわけの長さ（0＝受け付けた）。state・list は JSON
+size_t ortho_save_plan(Ortho *_Nonnull at, const char *_Nonnull name, const char *_Nonnull id, char *_Nonnull to, size_t room);
+size_t ortho_save_go(Ortho *_Nonnull at, char *_Nonnull to, size_t room);
+size_t ortho_save_drop(Ortho *_Nonnull at, const char *_Nonnull id, char *_Nonnull to, size_t room);
+void ortho_save_stop(Ortho *_Nonnull at);
+size_t ortho_save_state(Ortho *_Nonnull at, char *_Nonnull to, size_t room);
+size_t ortho_save_list(Ortho *_Nonnull at, char *_Nonnull to, size_t room);
 size_t ortho_stats(Ortho *_Nonnull at, bool memory, char *_Nonnull to, size_t room);
 /// この糸で最後に起きた失敗の訳
 size_t ortho_error(char *_Nonnull to, size_t room);
