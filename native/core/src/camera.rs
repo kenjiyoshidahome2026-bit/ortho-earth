@@ -12,6 +12,18 @@ pub struct View {
     /// 度・北が 0・時計回り
     pub bearing: f64,
 }
+impl View {
+    /// 西・南・東・北が収まる、真上からの眺め。w・h＝画面の目盛り px
+    pub fn over([west, south, east, north]: [f64; 4], w: f64, h: f64) -> View {
+        let lat = (south + north) / 2.0;
+        let k = A.to_radians();
+        // 縁に 1 割の余り。点 1 つでも寄り過ぎない
+        let (x, y) = ((east - west).min(180.0) * k * lat.to_radians().cos(), (north - south) * k);
+        let scale = (x / (w * 0.8).max(1.0)).max(y / (h * 0.8).max(1.0));
+        let zoom = if scale > 0.0 { (meters_per_pixel(0.0) / scale).log2() } else { 16.0 };
+        View { lon: wrap_lon((west + east) / 2.0), lat, zoom: zoom.clamp(1.0, 16.0), pitch: 0.0, bearing: 0.0 }
+    }
+}
 pub const FOV: f64 = 50.0 * PI / 180.0;
 pub const MIN_ZOOM: f64 = 0.0;
 pub const MAX_ZOOM: f64 = 20.0;

@@ -1,9 +1,10 @@
 //! タイルの木（基底 12 面の四分木）：見えるタイルを選び、別の糸に作らせ、GPU の上に置き、古い物から捨てる（v3/src/tiles.ts から）。
 use crate::camera::Eye;
 use crate::data::Data;
-use crate::gpu::{Copies, Gpu, Loader, Mesh};
+use crate::gpu::{Copies, Gpu, Loader, Mesh, Skin};
 use crate::ground::{self, Bake, GRID, TEX, tile_zoom};
 use crate::math::*;
+use crate::overlay::Scene;
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, channel};
@@ -32,6 +33,8 @@ struct Tile {
     mesh: Mesh,
     heights: Vec<f32>,
     used: u64,
+    /// どの重ね方で描いた絵か（Scene の stamp）
+    stamp: u64,
 }
 /// 別の糸が作った 1 枚：もう GPU に在る
 struct Made {
@@ -39,6 +42,12 @@ struct Made {
     copies: Copies,
     heights: Vec<f32>,
     range: (f64, f64),
+    stamp: u64,
+}
+enum Done {
+    Ground(Made),
+    /// 重ねるデータの絵だけ
+    Skin(u64, Option<(Skin, Copies)>),
 }
 /// 番地で決まる形。作るのに手間が掛かるので取っておく
 #[derive(Clone, Copy)]
@@ -51,6 +60,8 @@ struct Shape {
 struct Queue {
     /// 急ぐ順の逆（後ろから取る）
     wanted: Vec<Id>,
+    /// 地面は在り、重ねるデータの絵だけが古い物（同じ並び）
+    stale: Vec<Id>,
     busy: HashSet<Id>,
     stop: bool,
 }
@@ -73,7 +84,9 @@ pub struct Tiles {
     tiles: Map<Id, Tile>,
     shapes: Map<Id, Shape>,
     shared: Shared,
-    done: Receiver<(Id, Result<Made, String>)>,
+    done: Receiver<(Id, Result<Done, String>)>,
+    scene: Arc<Mutex<Arc<Scene>>>,
+    loader: Loader,
     /// 失敗した物を、次に頼んでよい時刻と回数
     retry: Map<Id, (Instant, u32)>,
     frame: u64,
@@ -91,14 +104,14 @@ impl Drop for Tiles {
 }
 impl Tiles {
     /// budget＝GPU に置いてよい大きさ（バイト）・arrived＝1 枚届くたびに、別の糸から呼ぶ
-    pub fn new(data: Arc<Data>, loader: Loader, dpr: f64, workers: usize, budget: u64, far: f64, bake: Bake, arrived: Arc<dyn Fn() + Send + Sync>) -> Tiles {
+    pub fn new(data: Arc<Data>, loader: Loader, dpr: f64, workers: usize, budget: u64, far: f64, bake: Bake, scene: Arc<Mutex<Arc<Scene>>>, arrived: Arc<dyn Fn() + Send + Sync>) -> Tiles {
         let shared = Shared::default();
         let (send, done) = channel();
         for n in 0..workers {
-            let (shared, send, data, loader, arrived) = (shared.clone(), send.clone(), data.clone(), loader.clone(), arrived.clone());
+            let (shared, send, data, loader, arrived, scene) = (shared.clone(), send.clone(), data.clone(), loader.clone(), arrived.clone(), scene.clone());
             let work = move || {
                 loop {
-                    let id = {
+                    let (id, whole) = {
                         let mut q = shared.0.lock().unwrap();
                         loop {
                             if q.stop {
@@ -106,16 +119,29 @@ impl Tiles {
                             }
                             if let Some(id) = q.wanted.pop() {
                                 q.busy.insert(id);
-                                break id;
+                                break (id, true);
+                            }
+                            if let Some(id) = q.stale.pop() {
+                                q.busy.insert(id);
+                                break (id, false);
                             }
                             q = shared.1.wait(q).unwrap();
                         }
                     };
                     // 壊れたタイル 1 枚で、アプリごと落とさない
                     let made = catch_unwind(AssertUnwindSafe(|| {
+                        let scene = || {
+                            let s = scene.lock().unwrap().clone();
+                            (s.stamp, catch_unwind(AssertUnwindSafe(|| s.paint(id, dpr))).unwrap_or(None))
+                        };
+                        if !whole {
+                            let (stamp, skin) = scene();
+                            return Ok(Done::Skin(stamp, skin.map(|s| loader.skin(&s))));
+                        }
                         ground::build(&data, id, dpr, bake).map(|g| {
-                            let (mesh, copies) = loader.ground(&g);
-                            Made { mesh, copies, heights: g.heights, range: g.range }
+                            let (stamp, skin) = scene();
+                            let (mesh, copies) = loader.ground(&g, skin.as_deref());
+                            Done::Ground(Made { mesh, copies, heights: g.heights, range: g.range, stamp })
                         })
                     })).unwrap_or_else(|_| Err("the tile could not be built".into()));
                     if send.send((id, made)).is_err() {
@@ -126,7 +152,15 @@ impl Tiles {
             };
             std::thread::Builder::new().name(format!("tiles-{n}")).spawn(move || crate::yielding(work)).expect("a thread");
         }
-        Tiles { tiles: Map::default(), shapes: Map::default(), shared, done, retry: Map::default(), frame: 0, dpr, budget, far, stats: Stats::default() }
+        Tiles { tiles: Map::default(), shapes: Map::default(), shared, done, retry: Map::default(), scene, loader, frame: 0, dpr, budget, far, stats: Stats::default() }
+    }
+    /// 重ね方の from → to で絵の変わらないタイルは、描き直さない
+    pub fn spare(&mut self, from: u64, to: u64, touched: impl Fn(Id) -> bool) {
+        for (id, t) in self.tiles.iter_mut().filter(|t| t.1.stamp == from) {
+            if !touched(*id) {
+                t.stamp = to;
+            }
+        }
     }
     pub fn mesh(&self, id: Id) -> &Mesh {
         &self.tiles[&id].mesh
@@ -152,12 +186,24 @@ impl Tiles {
             let Ok((id, made)) = self.done.try_recv() else { return false };
             self.shared.0.lock().unwrap().busy.remove(&id);
             match made {
-                Ok(g) => {
+                Ok(Done::Skin(stamp, skin)) => {
+                    // 待つ間に捨てたタイルなら、要らない
+                    let Some(t) = self.tiles.get_mut(&id) else { continue };
+                    let skin = skin.map(|(s, c)| {
+                        gpu.queue_copies(c);
+                        s
+                    });
+                    self.stats.bytes -= t.mesh.bytes;
+                    self.loader.dress(&mut t.mesh, skin);
+                    self.stats.bytes += t.mesh.bytes;
+                    t.stamp = stamp;
+                }
+                Ok(Done::Ground(g)) => {
                     self.shape(id);
                     self.shapes.get_mut(&id).unwrap().range = Some(g.range);
                     self.retry.remove(&id);
                     gpu.queue_copies(g.copies);
-                    let t = Tile { mesh: g.mesh, heights: g.heights, used: self.frame };
+                    let t = Tile { mesh: g.mesh, heights: g.heights, used: self.frame, stamp: g.stamp };
                     self.stats.bytes += t.mesh.bytes;
                     if let Some(old) = self.tiles.insert(id, t) {
                         self.stats.bytes -= old.mesh.bytes;
@@ -208,10 +254,14 @@ impl Tiles {
         let now = Instant::now();
         let mut wants: Vec<(Id, f64)> = wants.into_iter().filter(|(id, _)| self.retry.get(id).is_none_or(|r| r.0 <= now)).collect();
         wants.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let stamp = self.scene.lock().unwrap().stamp;
+        // 近い物ほど急ぐ＝後ろ
+        let stale: Vec<Id> = items.iter().rev().map(|i| i.0).filter(|id| self.tiles[id].stamp != stamp).collect();
         let mut q = self.shared.0.lock().unwrap();
+        q.stale = stale.into_iter().filter(|id| !q.busy.contains(id)).collect();
         q.wanted = wants.iter().map(|w| w.0).filter(|id| !q.busy.contains(id)).collect();
-        self.stats.loading = q.wanted.len() + q.busy.len();
-        let idle = q.wanted.is_empty();
+        self.stats.loading = q.wanted.len() + q.stale.len() + q.busy.len();
+        let idle = q.wanted.is_empty() && q.stale.is_empty();
         drop(q);
         if !idle {
             self.shared.1.notify_all(); // 仕事が無いのに毎コマ起こさない

@@ -172,7 +172,14 @@ fn ink(c: Rgb, a: f64) -> Paint<'static> {
     p
 }
 /// 縮めた絵も、この段までは描き直す。縮めるだけだと線も細るが、描き直せば、その段の zoom の太さになる＝隣の粗いタイルと太さがそろう。次の段からは道の無い絵＝遠くの道は、この色へ溶ける
-const DRAWN: u32 = 4;
+pub(crate) const DRAWN: u32 = 4;
+/// ペン先：丸い点が、地面の上で丸くなる形（升の歪みの逆）
+pub(crate) fn pen(id: Id) -> Transform {
+    let side = tile_side(id.order);
+    let [a, b, c, d] = jacobian(id, 0.5, 0.5).map(|v| v / side);
+    let det = a * d - b * c;
+    Transform::from_row((d / det) as f32, (-b / det) as f32, (-c / det) as f32, (a / det) as f32, 0.0, 0.0)
+}
 /// 海 → 陸 → 緑 → 川 → 水（道は lines。標高の色と陰影は描く時に掛ける）
 fn paint(layers: &Layers, id: Id, dpr: f64, bake: Bake, level: u32) -> Vec<u8> {
     let st = style();
@@ -206,10 +213,7 @@ fn paint(layers: &Layers, id: Id, dpr: f64, bake: Bake, level: u32) -> Vec<u8> {
         }
     }
     // 川：太さを地面の上で同じにする＝形は絵の座標のまま、ペン先だけ升の歪みの逆に変える
-    let side = tile_side(id.order);
-    let [a, b, c, d] = jacobian(id, 0.5, 0.5).map(|v| v / side);
-    let det = a * d - b * c;
-    let pen = Transform::from_row((d / det) as f32, (-b / det) as f32, (-c / det) as f32, (a / det) as f32, 0.0, 0.0);
+    let pen = pen(id);
     if let Some(back) = pen.invert() {
         for (f, w) in each("water", Shape::Line) {
             let Some(r) = st.rivers.get(&f.kind).filter(|r| z >= r.from - 0.5) else { continue };
@@ -309,7 +313,7 @@ fn paint_roads(map: &mut Pixmap, soft: &mut Pixmap, layers: &Layers, bake: Bake,
     }
 }
 /// 半分ずつ縮めた絵の列（描く側の仕事を減らすため、ここで作る）。out＝描いてある段
-fn mips(mut out: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+pub(crate) fn mips(mut out: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
     let mut n = TEX >> (out.len() - 1);
     while n > 1 {
         let (src, m) = (out.last().unwrap(), n / 2);

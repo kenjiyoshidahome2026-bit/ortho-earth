@@ -29,8 +29,8 @@ data class View(val lon: Double, val lat: Double, val zoom: Double, val pitch: D
 data class Spot(val lon: Double, val lat: Double, val height: Double)
 /** 押した建物。height＝地面から屋根の上まで（m。束に無ければ null）・props＝束が持つ属性 */
 data class Building(val height: Double?, val props: Map<String, String>)
-/** 押した答え。spot＝そこの地面（空を押したら null） */
-data class Tap(val spot: Spot?, val building: Building?)
+/** 押した答え。spot＝そこの地面（空を押したら null）・feature＝重ねたデータの地物（点・線・面の順に選ぶ） */
+data class Tap(val spot: Spot?, val building: Building?, val feature: Feature? = null)
 /** 地図の追いかけ方：追いかけない・現在地を真ん中に・さらに向いている方を上に */
 enum class Follow { Off, Place, Heading }
 /** 束の在りか（フォルダか URL）。buildings＝先に書いた束から順に探す。places＝寄った時の地名（引いた時の地名は world が持つ）・words＝言語ごとの地名の表を並べた所・keep＝一度見た所を端末に控える上限（MB。0＝控えない）・alone＝通信をせず、控えた物だけで描く */
@@ -120,7 +120,12 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 				val p = b.getJSONObject("props")
 				Building(if (b.isNull("height")) null else b.getDouble("height"), p.keys().asSequence().associateWith(p::getString))
 			}
-			f(Tap(if (o.has("lon")) Spot(o.getDouble("lon"), o.getDouble("lat"), o.getDouble("height")) else null, b))
+			val laid = o.optJSONObject("feature")?.let { Feature(it.getString("layer"), it.getInt("index"), it.optJSONObject("props") ?: JSONObject()) }
+			f(Tap(if (o.has("lon")) Spot(o.getDouble("lon"), o.getDouble("lat"), o.getDouble("height")) else null, b, laid))
+		}
+		if (n and 8 != 0) {
+			relaid?.invoke()
+			onLayers?.invoke()
 		}
 		if (n and 4 != 0) {
 			val f = landed
@@ -165,6 +170,12 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 	}
 	/** 今見ている範囲を端末に入れる・一覧・削除 */
 	val saves = Saves { what -> soon { what(core) } }
+	/** 利用者のデータ（GeoJSON・GeoPBF）を重ねる */
+	val layers = Layers { what -> soon { what(core) } }
+	/** 重ねた物が変わった（描く糸から）：読み終えた・読めなかった・外した */
+	var onLayers: (() -> Unit)? = null
+	/** 出典の札が、重ねた物の出典も見せる */
+	internal var relaid: (() -> Unit)? = null
 	/** 測った値を、描く糸から渡す */
 	fun stats(to: (String) -> Unit) = run { if (core != 0L) to(Native.stats(core)) }
 	/** 値に GPU のメモリを足した物。数えるのに手間が掛かる＝毎コマは呼ばない */

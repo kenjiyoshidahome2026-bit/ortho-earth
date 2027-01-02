@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Debug
+import android.provider.OpenableColumns
 import android.text.format.Formatter
 import android.util.Log
 import android.view.Gravity
@@ -25,6 +26,7 @@ import org.orthoearth.globe.Credit
 import org.orthoearth.globe.Follow
 import org.orthoearth.globe.GlobeView
 import org.orthoearth.globe.HereFeed
+import org.orthoearth.globe.LayerStyle
 import org.orthoearth.globe.Saving
 import org.orthoearth.globe.Sources
 import org.orthoearth.globe.Tune
@@ -37,6 +39,7 @@ import org.orthoearth.globe.View
  * --es lang ja＝地名の言語（local＝土地の名前・none＝出さない）。
  * --ei keep 0＝見た所を端末に控えない（300＝上限の MB）・--ez alone true＝通信をせず、控えた物だけで描く。
  * --ez walk true＝歩いたふりをして、跡と追いかけを見る（位置の許可は要らない）。
+ * --es lay demo＝見本の図形を重ねる・--es lay <アプリが読めるファイル>＝それを重ねる（GeoJSON・GeoPBF）。
  * --ez signs false＝道路番号の標識を出さない。
  * --ez still true＝決まった眺めで止まって測る。--ei samples 1・--ei aniso 2・--ez lean false・--ei roads 1・--ei budget 200（MB）・--ef far 0・--ez trim false・--ef thin 0・--ef small 0・--ei most 500000・--ez ease false・--ei fps 0で加減を変える
  */
@@ -87,6 +90,7 @@ class MainActivity : Activity() {
 			watch()
 			walk(box)
 			if (intent.getBooleanExtra("walk", false)) pretend(start)
+			intent.getStringExtra("lay")?.let { if (it == "demo") globe.layers.put("見本", demo(start).toByteArray(), DEMO) else globe.layers.put(File(it).name, File(it)) }
 		}
 	}
 	private var feed: HereFeed? = null
@@ -103,9 +107,24 @@ class MainActivity : Activity() {
 		// 歩いたふりの跡は残さない
 		if (!intent.getBooleanExtra("walk", false)) globe.track(File(filesDir, "track.txt"))
 		globe.onTap = { t ->
-			t.building?.let { b ->
-				val rows = listOfNotNull(b.height?.let { "高さ %.0f m".format(it) }) + b.props.toSortedMap().map { (k, v) -> "$k: $v" }
+			val f = t.feature
+			if (f != null) {
+				val rows = f.props.keys().asSequence().take(30).map { "$it: ${f.props.opt(it)}" }
+				tell("${f.layer} の ${f.index + 1} 番\n" + rows.joinToString("\n")) { globe.untap() }
+			} else t.building?.let { b ->
+				val rows = listOfNotNull(b.height?.let { "高さ %.0f m".format(it) }) + b.props.toSortedMap().map { (k, v) -> "${TITLES[k] ?: k}: $v" }
 				tell(rows.joinToString("\n").ifEmpty { "建物" }) { globe.untap() }
+			}
+		}
+		globe.onLayers = {
+			globe.layers.list { l ->
+				Log.i("ortho", "layers $l")
+				l.lastOrNull { it.error != null }?.let { bad ->
+					globe.layers.remove(bad.name)
+					tell("${bad.name} を読めませんでした\n${bad.error}")
+				}
+				// 開いたばかりの物へ移る
+				opened?.let { n -> if (l.any { it.name == n && it.ready }) { opened = null; globe.layers.show(n) } }
 			}
 		}
 		globe.onFollow = { now -> runOnUiThread { way = now; show() } }
@@ -128,6 +147,7 @@ class MainActivity : Activity() {
 		row.addView(pen)
 		this.box = Button(this).apply { text = "保存"; setOnClickListener { areas() } }
 		row.addView(this.box)
+		row.addView(Button(this).apply { text = "データ"; setOnClickListener { layers() } })
 		row.layoutParams = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.START)
 		row.setOnApplyWindowInsetsListener { v, i -> v.translationY = -i.systemWindowInsetBottom.toFloat() - 48; i }
 		box.addView(row)
@@ -178,6 +198,46 @@ class MainActivity : Activity() {
 	override fun onStop() {
 		paused = feed?.stop() == true
 		super.onStop()
+	}
+	/** 今開いているファイルの名前（描く糸が読み、消す） */
+	@Volatile private var opened: String? = null
+	/** 重ねた物の一覧。ファイルを開く・移る・外す */
+	private fun layers() = globe.layers.list { list ->
+		runOnUiThread {
+			AlertDialog.Builder(this).setTitle("重ねるデータ").setItems((listOf("ファイルを開く（GeoJSON・GeoPBF）") + list.map { "${it.name}（${it.count} 件）" }).toTypedArray()) { _, n ->
+				if (n == 0) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 2) else {
+					val name = list[n - 1].name
+					AlertDialog.Builder(this).setTitle(name).setItems(arrayOf("全体を見る", "外す")) { _, k -> if (k == 0) globe.layers.show(name) else globe.layers.remove(name) }.show()
+				}
+			}.show()
+		}
+	}
+	@Deprecated("Deprecated in Java")
+	override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+		super.onActivityResult(code, result, data)
+		val from = data?.data
+		if (code != 2 || from == null) return
+		// 大きいファイルでも画面を止めないよう、別の糸で読む
+		Thread {
+			try {
+				val name = contentResolver.query(from, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "データ"
+				val bytes = contentResolver.openInputStream(from)!!.use { it.readBytes() }
+				opened = name
+				globe.layers.put(name, bytes)
+			} catch (e: Exception) {
+				tell("開けませんでした\n${e.message}")
+			}
+		}.start()
+	}
+	/** 見本：at のまわりの、区域・道順・点 */
+	private fun demo(at: View): String {
+		val wide = 1 / Math.cos(Math.toRadians(at.lat))
+		fun p(x: Double, y: Double) = "[${at.lon + x * wide},${at.lat + y}]"
+		fun one(kind: String, type: String, at: String) = "{\"type\":\"Feature\",\"properties\":{\"kind\":\"$kind\"},\"geometry\":{\"type\":\"$type\",\"coordinates\":$at}}"
+		val area = (0..24).joinToString(",") { p(.003 * Math.cos(it * Math.PI / 12), .003 * Math.sin(it * Math.PI / 12) + .002) }
+		val way = (0..60).joinToString(",") { p((it - 30) * .0003, .002 * Math.sin(it * .2)) }
+		val spots = (0 until 12).map { one("点", "Point", p(.005 * Math.cos(it * .9) * (1 + it % 3), .004 * Math.sin(it * .9))) }
+		return "{\"type\":\"FeatureCollection\",\"features\":[${(listOf(one("区域", "Polygon", "[[$area]]"), one("道順", "LineString", "[$way]")) + spots).joinToString(",")}]}"
 	}
 	/** 保存した範囲の一覧。今の画面の保存・移る・保存し直す・消す */
 	private fun areas() = globe.saves.list { list ->
@@ -406,6 +466,8 @@ class MainActivity : Activity() {
 	/** 1 秒あたりの動き：東へ（m）・回す（度）・寄る（zoom） */
 	private class Scene(val name: String, val at: View, val east: Double = 0.0, val turn: Double = 0.0, val closer: Double = 0.0)
 	private companion object {
+		val TITLES = mapOf("source" to "出どころ", "source_name" to "データの名前", "source_license" to "ライセンス")
+		val DEMO = LayerStyle(by = "kind", colors = mapOf("区域" to "#1e88e5", "道順" to "#8e24aa", "点" to "#00897b"), width = 3.0, radius = 6.0)
 		const val SPAN = 6.0
 		val SLOW = setOf("zoom", "cpu", "gpu", "wait_ms", "show_ms", "land_ms", "pick_ms", "label_ms", "street_ms", "draw_ms", "missing", "wait", "ink", "names_wait", "light")
 		val SCENES = listOf(

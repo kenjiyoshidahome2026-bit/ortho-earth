@@ -5,6 +5,7 @@ use crate::data::Data;
 use crate::gpu::Corner2;
 use crate::here::Pen;
 use crate::math::*;
+use crate::overlay::Hit;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
@@ -24,6 +25,8 @@ pub struct Tap {
     /// 経度・緯度・高さ。空を押したら None
     pub place: Option<(f64, f64, f64)>,
     pub building: Option<Building>,
+    /// 重ねたデータの地物
+    pub feature: Option<Hit>,
 }
 #[derive(Default)]
 struct Slot {
@@ -146,7 +149,7 @@ fn within(data: &Data, id: Id, eye: V3, dir: V3, far: f64, rule: &Rule) -> crate
 }
 impl Chosen {
     /// 探し始める。land＝地面に当たった距離と点・town＝建物の段と、絵に出す棟の決まり
-    pub fn seek(&mut self, data: Arc<Data>, eye: &Eye, dir: V3, land: Option<(f64, V3)>, town: Option<(u32, Rule)>, arrived: Arc<dyn Fn() + Send + Sync>) {
+    pub fn seek(&mut self, data: Arc<Data>, eye: &Eye, dir: V3, land: Option<(f64, V3)>, town: Option<(u32, Rule)>, laid: Option<impl FnOnce() -> Option<Hit> + Send + 'static>, arrived: Arc<dyn Fn() + Send + Sync>) {
         let place = land.map(|l| to_lon_lat(l.1));
         let slot = self.slot.clone();
         let mine = {
@@ -159,10 +162,11 @@ impl Chosen {
         let work = move || {
             let look = || town.and_then(|(order, rule)| find(&data, eye, dir, far, order, &rule));
             let building = std::panic::catch_unwind(std::panic::AssertUnwindSafe(look)).unwrap_or(None);
+            let feature = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| laid.and_then(|f| f()))).unwrap_or(None);
             let mut s = slot.lock().unwrap();
             // 待つ間に別の所を押していたら、捨てる
             if s.asked == mine {
-                s.answer = Some(Tap { place, building });
+                s.answer = Some(Tap { place, building, feature });
                 drop(s);
                 arrived();
             }

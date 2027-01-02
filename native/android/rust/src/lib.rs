@@ -1,11 +1,12 @@
 //! Kotlin（org.orthoearth.globe.Native）から芯を呼ぶ橋。描くのも呼ぶのも、いつも同じ 1 本の糸（GlobeView の描く糸）。
 #![cfg(target_os = "android")]
 use jni::JNIEnv;
-use jni::objects::{JDoubleArray, JClass, JObject, JString};
+use jni::objects::{JByteArray, JDoubleArray, JClass, JObject, JString};
 use jni::sys::{jboolean, jdouble, jint, jlong, jstring};
 use ndk::native_window::NativeWindow;
 use ortho_core::here::Fix;
 use ortho_core::host::{self, Window};
+use ortho_core::overlay::Input;
 use ortho_core::labels::{Ink, Inked};
 use ortho_core::{Options, camera::View, gpu};
 use wgpu::SurfaceTargetUnsafe;
@@ -266,6 +267,38 @@ extern "system" fn Java_org_orthoearth_globe_Native_saveState(mut env: JNIEnv, _
 extern "system" fn Java_org_orthoearth_globe_Native_saveList(mut env: JNIEnv, _: JClass, at: jlong) -> jstring {
     guard(&mut env, std::ptr::null_mut(), |env| {
         let t = app(at)?.save_list();
+        Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
+    })
+}
+/// データを重ねる。bytes が無ければ path のファイルを読む
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_lay(mut env: JNIEnv, _: JClass, at: jlong, name: JString, bytes: JByteArray, path: JString, style: JString) {
+    guard(&mut env, (), |env| {
+        let mut read = |s: &JString| env.get_string(s).map(String::from).map_err(|e| e.to_string());
+        let (name, path, style) = (read(&name)?, read(&path)?, read(&style)?);
+        let from = if bytes.is_null() { Input::File(path.into()) } else { Input::Bytes(env.convert_byte_array(&bytes).map_err(|e| e.to_string())?) };
+        Ok(app(at)?.lay(&name, from, &style))
+    })
+}
+/// what＝0 見せ方を替える・1 外す・2 全体が見える所へ飛ぶ。返すのは失敗のわけ（空＝できた）
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_layer(mut env: JNIEnv, _: JClass, at: jlong, what: jint, name: JString, style: JString) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let mut read = |s: &JString| env.get_string(s).map(String::from).map_err(|e| e.to_string());
+        let (name, style) = (read(&name)?, read(&style)?);
+        let app = app(at)?;
+        let t = match what {
+            0 => app.restyle(&name, &style),
+            1 => Ok(app.unlay(&name)),
+            _ => app.show(&name),
+        };
+        Ok(env.new_string(t.err().unwrap_or_default()).map_err(|e| e.to_string())?.into_raw())
+    })
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_layers(mut env: JNIEnv, _: JClass, at: jlong) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let t = app(at)?.layers();
         Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
     })
 }

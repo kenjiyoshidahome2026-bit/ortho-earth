@@ -27,7 +27,7 @@ const BUDGET: u64 = 64 << 20;
 /// 遠いタイルは、今要る高さのこの割合までの棟だけを作る＝近づいて足りなくなったら作り直す
 const SPARE: f32 = 0.5;
 /// 描く数を合わせる時に、下限を最大で何倍まで上げるか
-const RAISE: f32 = 12.0;
+const RAISE: f32 = 40.0;
 /// 目からこれより近いタイルは、細かい形の束から作る（m）
 const FINE: f64 = 500.0;
 /// 注視点までの何倍まで、最大でも何 m まで
@@ -204,6 +204,9 @@ pub struct Rule {
     pub range: f32,
     /// 真上から見た地図を隠さないための下限（m）。傾けると 0
     pub plain: f32,
+    /// 描く数が多すぎる時に per へ掛ける倍率と、全部掛かり始める距離（m）。手前ほど掛けない＝近くの棟（駅の屋根など）を残し、遠くから省く
+    pub raise: f32,
+    pub full: f32,
 }
 impl Rule {
     /// small＝この高さ（画面の目盛り px）に満たない棟は描かない
@@ -213,11 +216,14 @@ impl Rule {
             per: (small / eye.focal) as f32,
             range: (eye.dist * RANGE).min(FARTHEST) as f32,
             plain: (usual * (1.0 - smoothstep(20.0, 45.0, pitch))) as f32,
+            raise: 1.0,
+            full: (eye.dist * 2.2) as f32,
         }
     }
     pub fn least(&self, d: f32) -> f32 {
         let t = ((d / self.range - 0.7) / 0.3).clamp(0.0, 1.0);
-        (self.per * d).max(self.plain) / (1.0 - t * t * (3.0 - 2.0 * t)).max(1e-3)
+        let raise = (self.raise * (d / self.full).min(1.0).powi(2)).max(1.0);
+        (self.per * raise * d).max(self.plain) / (1.0 - t * t * (3.0 - 2.0 * t)).max(1e-3)
     }
 }
 /// 描く 1 枚
@@ -398,7 +404,7 @@ impl Towns {
         }
         let count = |c: &Chunk, d: f32, rule: &Rule| c.steps[STEPS.partition_point(|&s| s <= 0.7 * rule.least(d)).checked_sub(1).unwrap_or(STEPS.len())];
         let total = |k: f32| {
-            let r = Rule { per: rule.per * k, ..*rule };
+            let r = Rule { raise: k, ..*rule };
             seen.iter().flat_map(|s| &s.1).map(|(c, d)| count(c, *d, &r) as u64 / 3).sum::<u64>()
         };
         let (mut lo, mut hi) = (1.0f32, RAISE);
@@ -411,8 +417,8 @@ impl Towns {
         }
         // 急に現れたり消えたりしないよう、ゆっくり合わせる
         self.raise = if self.raise == 0.0 { hi } else { self.raise + (hi - self.raise) * 0.12 };
-        growing |= (hi / self.raise - 1.0).abs() > 0.02;
-        rule.per *= self.raise;
+        growing |= (hi / self.raise - 1.0).abs() > 0.04;
+        rule.raise = self.raise;
         for (id, chunks) in &seen {
             let (id, k) = (*id, &self.kept[id]);
             let mut runs: Vec<[u32; 2]> = vec![];

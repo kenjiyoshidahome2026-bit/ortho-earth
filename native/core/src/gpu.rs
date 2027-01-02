@@ -18,7 +18,17 @@ pub struct Mesh {
     lines: Option<(Buffer, BindGroup)>,
     ranges: Vec<[u32; 2]>,
     group: BindGroup,
+    /// 地面の絵と傾きの絵（重ねるデータを貼り替える時に、組み直す）
+    views: [TextureView; 2],
+    /// 重ねるデータの絵が在るか・その大きさ
+    laid: bool,
+    skin_bytes: u64,
     pub bytes: u64,
+}
+/// タイル 1 枚の、重ねるデータの絵
+pub struct Skin {
+    view: TextureView,
+    bytes: u64,
 }
 /// 描く 1 枚
 pub struct Item<'a> {
@@ -77,7 +87,18 @@ impl Loader {
         from.unmap();
         t
     }
-    pub fn ground(&self, g: &Ground) -> (Mesh, Copies) {
+    /// 重ねるデータの絵
+    pub fn skin(&self, levels: &[Vec<u8>]) -> (Skin, Copies) {
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let s = self.cover(&mut enc, levels);
+        (s, enc.finish())
+    }
+    fn cover(&self, enc: &mut CommandEncoder, levels: &[Vec<u8>]) -> Skin {
+        let all: Vec<(u32, &[u8])> = (0..).zip(levels).map(|(i, l)| (TEX as u32 >> i, l.as_slice())).collect();
+        Skin { view: self.picture(enc, TextureFormat::Rgba8Unorm, &all).create_view(&Default::default()), bytes: levels.iter().map(|l| l.len() as u64).sum() }
+    }
+    /// skin＝重ねるデータの絵
+    pub fn ground(&self, g: &Ground, skin: Option<&[Vec<u8>]>) -> (Mesh, Copies) {
         let d = &self.device;
         let usage = BufferUsages::VERTEX | BufferUsages::STORAGE;
         let vertices = self.buffer(bytemuck::cast_slice(&g.vertices), usage);
@@ -92,10 +113,24 @@ impl Loader {
         let slope = self.picture(&mut enc, TextureFormat::Rg16Float, &[(g.slope.0 as u32, bytemuck::cast_slice(&g.slope.1))]);
         let view = |t: &Texture| t.create_view(&Default::default());
         let (a, b) = (view(&picture), view(&slope));
-        let t = BindingResource::TextureView;
-        let group = bind(d, &self.pic_layout, &[t(&a), BindingResource::Sampler(&self.sampler), t(&b), t(&self.blank), t(&self.blank)]);
+        let skin = skin.map(|s| self.cover(&mut enc, s));
+        let group = self.group(&[a.clone(), b.clone()], skin.as_ref());
         let bytes = (TEX * TEX * 4 * 4 / 3 + g.slope.1.len() * 2) as u64 + vertices.size() + lines.as_ref().map_or(0, |l| l.0.size());
-        (Mesh { vertices, lines, ranges: g.lines.ranges.clone(), group, bytes }, enc.finish())
+        (Mesh { vertices, lines, ranges: g.lines.ranges.clone(), group, views: [a, b], laid: skin.is_some(), skin_bytes: skin.as_ref().map_or(0, |s| s.bytes), bytes: bytes + skin.map_or(0, |s| s.bytes) }, enc.finish())
+    }
+    fn group(&self, [picture, slope]: &[TextureView; 2], skin: Option<&Skin>) -> BindGroup {
+        let t = BindingResource::TextureView;
+        bind(&self.device, &self.pic_layout, &[t(picture), BindingResource::Sampler(&self.sampler), t(slope), t(&self.blank), t(skin.map_or(&self.blank, |s| &s.view))])
+    }
+    /// 重ねるデータの絵だけを貼り替える
+    pub fn dress(&self, m: &mut Mesh, skin: Option<Skin>) {
+        if skin.is_none() && !m.laid {
+            return;
+        }
+        m.group = self.group(&m.views, skin.as_ref());
+        m.laid = skin.is_some();
+        let n = skin.map_or(0, |s| s.bytes);
+        m.bytes = m.bytes - std::mem::replace(&mut m.skin_bytes, n) + n;
     }
     pub fn town(&self, t: Town) -> TownMesh {
         let corners = self.buffer(bytemuck::cast_slice(&t.corners), BufferUsages::VERTEX);
@@ -134,7 +169,8 @@ pub struct Gpu {
     sampler: Sampler,
     pic_layout: BindGroupLayout,
     blank: TextureView,
-    ground: [RenderPipeline; 2],
+    /// [ふだん, 重ねるデータの在るタイル]
+    ground: [[RenderPipeline; 2]; 2],
     road: [RenderPipeline; 2],
     town: [RenderPipeline; 2],
     rule: Buffer,
@@ -350,6 +386,8 @@ const EARLY: [[&str; 2]; 5] = [
     ["	let dry = mix(vec3f(1.0), mix(land(h), landNear(h), smoothstep(5.5, 7, z)), mix(0.550, 0.000, clamp((z - 11.0) / 2.0, 0.0, 1.0)));", "	var dry = vec3f(1.0); if (z < 13.0) { dry = landNear(h); if (z < 7.0) { dry = mix(land(h), dry, smoothstep(5.5, 7.0, z)); } dry = mix(vec3f(1.0), dry, mix(0.550, 0.000, clamp((z - 11.0) / 2.0, 0.0, 1.0))); }"],
     ["textureSample(over, smp, v.uv) * 0.0", "vec4f(0.0)"],
 ];
+/// 重ねるデータを見せるシェーダーの印
+const LAID: &str = "\n// laid\n";
 fn lean(code: &str) -> String {
     let code = OFF.iter().fold(code.to_string(), |c, o| c.replace(o, "0.0"));
     EARLY.iter().fold(code, |c, [a, b]| c.replace(a, b))
@@ -394,7 +432,11 @@ impl Gpu {
         let shift = [attr(3, 0, Float32x4), attr(4, 16, Float32x3)];
         let buffer = |array_stride, step_mode, attributes| Some(VertexBufferLayout { array_stride, step_mode, attributes });
         let pipe = |code: &str, layouts: &[Option<&BindGroupLayout>], buffers: &[Option<VertexBufferLayout>], solid: bool, line: Option<PrimitiveTopology>, mark: Option<CompareFunction>| {
-            let code = if tune.lean { lean(code) } else { code.to_string() };
+            let code = match tune.lean {
+                true if code.contains(LAID) => lean(&code.replace("F.veil.z", "1.0")),
+                true => lean(code),
+                false => code.to_string(),
+            };
             let module = device.create_shader_module(ShaderModuleDescriptor { label: None, source: ShaderSource::Wgsl(code.into()) });
             let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: layouts, immediate_size: 0 });
             let face = match (solid, line) {
@@ -440,14 +482,14 @@ impl Gpu {
         };
         use VertexStepMode::{Instance, Vertex as Each};
         let code = include_str!("../shaders/ground.wgsl").replace("F.over.w > 0.0 && ink.a", if tune.thin < 0.0 { "false && ink.a" } else { "F.over.w > 0.0 && ink.a" });
-        let ground = pipe(
+        let ground = [code.clone(), code + LAID].map(|code| pipe(
             &code,
             &[Some(&frame_layout), Some(&pic_layout)],
             &[buffer(size_of::<Vertex>() as u64, Each, &corner), buffer(32, Instance, &place)],
             true,
             None,
             None,
-        );
+        ));
         // offsets の歩幅 0＝1 枚のタイルの線分は、どれも同じ差を読む
         let mut code = include_str!("../shaders/road.wgsl").to_string();
         if tune.trim {
@@ -472,7 +514,7 @@ impl Gpu {
         };
         let corner = vertex_attr_array![0 => Sint16x4, 1 => Float32];
         let lot = vertex_attr_array![2 => Float32x4, 3 => Float32x4];
-        let rule_layout = layout(&[(ShaderStages::VERTEX, uniform(false, 16))]);
+        let rule_layout = layout(&[(ShaderStages::VERTEX, uniform(false, 32))]);
         let town = pipe(
             concat!(include_str!("../shaders/common.wgsl"), include_str!("buildings.wgsl")),
             &[Some(&frame_layout), Some(&rule_layout)],
@@ -481,7 +523,7 @@ impl Gpu {
             Some(PrimitiveTopology::TriangleList),
             None,
         );
-        let rule = device.create_buffer(&BufferDescriptor { label: None, size: 16, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let rule = device.create_buffer(&BufferDescriptor { label: None, size: 32, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
         let rule_group = bind(&device, &rule_layout, &[rule.as_entire_binding()]);
         let sky = pipe(include_str!("../shaders/sky.wgsl"), &[Some(&frame_layout)], &[], false, None, None);
 
@@ -629,7 +671,7 @@ impl Gpu {
             self.queue.write_buffer(&self.marks, 0, bytemuck::cast_slice(marks));
         }
         let (rule, towns) = towns;
-        self.queue.write_buffer(&self.rule, 0, bytemuck::cast_slice(&[rule.per, rule.range, rule.plain, UNIT as f32]));
+        self.queue.write_buffer(&self.rule, 0, bytemuck::cast_slice(&[rule.per, rule.range, rule.plain, UNIT as f32, rule.raise, rule.full, 0.0, 0.0]));
         let off: Vec<[f32; 8]> = towns
             .iter()
             .map(|(l, _)| {
@@ -710,10 +752,14 @@ impl Gpu {
                     }
                 }
             }
-            p.set_pipeline(&self.ground[self.light as usize]);
             p.set_index_buffer(self.grid.slice(..), IndexFormat::Uint16);
             p.set_vertex_buffer(1, self.offsets.slice(..));
+            let mut laid = None;
             for (i, t) in (0..).zip(items) {
+                if laid != Some(t.mesh.laid) {
+                    p.set_pipeline(&self.ground[t.mesh.laid as usize][self.light as usize]);
+                    laid = Some(t.mesh.laid);
+                }
                 p.set_stencil_reference(t.rank);
                 p.set_bind_group(1, &t.mesh.group, &[]);
                 p.set_vertex_buffer(0, t.mesh.vertices.slice(..));
@@ -844,7 +890,7 @@ fn uniforms(eye: &Eye, clearance: f64, green: f64, thin: f64) -> Vec<f32> {
     v.extend([eye.pos[0], eye.pos[1], eye.pos[2], 0.0]); // home
     v.extend([0.0, 1.0 - smoothstep(5e8, 5e9, alt), 0.0, 1.0]); // space
     v.extend([0.0; 12]); // turn
-    v.extend([0.0, 1.0 / eye.focal, 0.0, 0.0]); // veil
+    v.extend([0.0, 1.0 / eye.focal, 1.0, 0.0]); // veil
     v.extend([0.0, 0.0, eye.dist, 0.0]); // chart
     v.extend([0.0; 20]); // sunX〜sunFar・shade
     v.extend([0.0; 11]); // skin 0〜2

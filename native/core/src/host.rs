@@ -1,6 +1,7 @@
 //! 端末の画面に出す所：GPU を開き、画面の面を持ち、コマを出す。Android（android/rust）と iPhone（ios/rust）の橋で共通。
 //! 描くのも呼ぶのも、いつも同じ 1 本の糸。
 use crate::labels::Ink;
+use crate::overlay::Input;
 use crate::{Globe, Options, camera::View, here::{Fix, Follow, TURN}, pick::Tap, save::{self, Saver}, data::{Kept, Sources}, gpu, math};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,6 +48,7 @@ pub struct Host<W> {
 pub const MOVED: i32 = 1;
 pub const TAPPED: i32 = 2;
 pub const LANDED: i32 = 4;
+pub const LAID: i32 = 8;
 /// 並びの順に片付ける＝窓は、その上の面より後まで残す
 struct Screen<W> {
     surface: Surface<'static>,
@@ -179,16 +181,22 @@ impl<W: Window> Host<W> {
     /// 選んだ棟の印を消す
     pub fn untap(&mut self) {
         self.globe.chosen.building = None;
+        self.globe.choose(None);
         self.dirty.store(true, Ordering::Release);
     }
-    /// 前に聞いてから起きた事（MOVED・TAPPED・LANDED の和）。毎コマ聞ける軽さ
+    /// 前に聞いてから起きた事（MOVED・TAPPED・LANDED・LAID の和）。毎コマ聞ける軽さ
     pub fn news(&mut self) -> i32 {
         let mut n = 0;
         if self.told != Some(self.view()) {
             self.told = Some(self.view());
             n |= MOVED;
         }
+        if self.globe.overlays.land() {
+            self.dirty.store(true, Ordering::Release);
+            n |= LAID;
+        }
         if let Some(t) = self.globe.chosen.take() {
+            self.globe.choose(t.feature.as_ref().map(|f| (f.layer.clone(), f.index)));
             self.tap = Some(t);
             self.dirty.store(true, Ordering::Release);
             n |= TAPPED;
@@ -210,7 +218,34 @@ impl<W: Window> Host<W> {
             let props: serde_json::Map<_, _> = b.props.iter().map(|(k, v)| (k.clone(), v.clone().into())).collect();
             o.insert("building".into(), serde_json::json!({"height": b.height, "props": props}));
         }
+        if let Some(f) = &t.feature {
+            let props: serde_json::Value = serde_json::from_str(&f.props).unwrap_or_default();
+            o.insert("feature".into(), serde_json::json!({"layer": f.layer, "index": f.index, "props": props}));
+        }
         serde_json::Value::Object(o).to_string()
+    }
+    /// データを重ねる。読み終わりは news の LAID・中身は layers で
+    pub fn lay(&mut self, name: &str, from: Input, style: &str) {
+        self.globe.overlays.put(name, from, style);
+    }
+    /// 見せ方だけを替える
+    pub fn restyle(&mut self, name: &str, style: &str) -> Result<(), String> {
+        self.globe.overlays.style(name, style)
+    }
+    pub fn unlay(&mut self, name: &str) {
+        self.globe.overlays.remove(name);
+        self.dirty.store(true, Ordering::Release);
+    }
+    /// 重ねた物の一覧（JSON・下から上の順）
+    pub fn layers(&self) -> String {
+        self.globe.overlays.list()
+    }
+    /// 重ねた物の全体が見える所へ飛ぶ
+    pub fn show(&mut self, name: &str) -> Result<(), String> {
+        let b = self.globe.overlays.bounds(name).ok_or("the layer is not ready")?;
+        let (w, h) = (self.globe.camera.w, self.globe.camera.h);
+        self.fly(View::over(b, w, h));
+        Ok(())
     }
     /// 地点 → 画面（画素）。h が数でなければ、地面の高さ。見えない所は None
     pub fn project(&self, lon: f64, lat: f64, h: f64) -> Option<(f64, f64)> {
@@ -222,7 +257,9 @@ impl<W: Window> Host<W> {
     }
     /// 出典（改行で区切る）
     pub fn attribution(&self) -> String {
-        self.globe.attribution.join("\n")
+        let mut all = self.globe.attribution.clone();
+        all.extend(self.globe.overlays.credits().map(String::from));
+        all.join("\n")
     }
     /// 現在地が届いた。None＝分からなくなった
     pub fn here(&mut self, fix: Option<Fix>) {

@@ -96,13 +96,32 @@ fn main() {
         }
         globe.here.head(n.get(3).copied());
     }
+    // LAY=ファイル[|見せ方の JSON]（; で区切って重ねる）・TAP=x/y（画面の目盛り px）：選んだ印まで見る
+    for (i, l) in std::env::var("LAY").iter().flat_map(|l| l.split(';')).enumerate() {
+        let (file, style) = l.split_once('|').unwrap_or((l, ""));
+        let t = Instant::now();
+        globe.overlays.put(&i.to_string(), ortho_core::overlay::Input::File(file.into()), style);
+        while globe.overlays.list().contains("reading") {
+            globe.overlays.land();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        eprintln!("{} {:.2?}", globe.overlays.list(), t.elapsed());
+    }
+    let mut tap = std::env::var("TAP").ok().map(|t| nums(t, '/'));
     let t = Instant::now();
     loop {
         let more = globe.frame(&view, (w, h));
         device.poll(PollType::wait_indefinitely()).unwrap();
         let s = globe.stats();
         if (!more && s.missing == 0 && s.loading == 0 && globe.town_stats().missing == 0 && globe.named()) || t.elapsed() > Duration::from_secs(60) {
-            break;
+            let Some(at) = tap.take() else { break };
+            globe.tap(at[0], at[1]);
+            let hit = loop {
+                if let Some(t) = globe.chosen.take() { break t }
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            eprintln!("{:?}", hit.feature);
+            globe.choose(hit.feature.map(|f| (f.layer, f.index)));
         }
         std::thread::sleep(Duration::from_millis(5));
     }

@@ -46,6 +46,18 @@ public struct GlobeTap: Decodable {
 	}
 	let lon, lat, height: Double?
 	public let building: Building?
+	/// 重ねたデータの地物（点・線・面の順に選ぶ）
+	public internal(set) var feature: GlobeFeature?
+	private enum CodingKeys: CodingKey { case lon, lat, height, building }
+	/// 属性は何でも入る＝別に読む
+	static func read(_ text: String) -> GlobeTap? {
+		let data = Data(text.utf8)
+		guard var t = try? JSONDecoder().decode(GlobeTap.self, from: data) else { return nil }
+		if let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let f = o["feature"] as? [String: Any], let layer = f["layer"] as? String {
+			t.feature = GlobeFeature(layer: layer, index: f["index"] as? Int ?? 0, props: f["props"] as? [String: Any] ?? [:])
+		}
+		return t
+	}
 	public var spot: (lon: Double, lat: Double, height: Double)? {
 		guard let lon, let lat, let height else { return nil }
 		return (lon, lat, height)
@@ -68,6 +80,13 @@ public final class GlobeCredit: UITextView {
 		tall = heightAnchor.constraint(equalToConstant: UIScreen.main.bounds.height * 0.4)
 		wide = widthAnchor.constraint(equalToConstant: UIScreen.main.bounds.width * 0.85)
 		addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(flip)))
+		load(globe)
+		globe.relaid { [weak self, weak globe] in
+			DispatchQueue.main.async { if let globe { self?.load(globe) } }
+		}
+	}
+	@available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+	private func load(_ globe: GlobeView) {
 		globe.credits { [weak self] list in
 			DispatchQueue.main.async {
 				self?.list = list
@@ -75,7 +94,6 @@ public final class GlobeCredit: UITextView {
 			}
 		}
 	}
-	@available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 	@objc private func flip() {
 		wideOpen.toggle()
 		show()
@@ -85,6 +103,8 @@ public final class GlobeCredit: UITextView {
 		// 開いても、画面の 4 割まで。残りは送って読む
 		textContainer.maximumNumberOfLines = wideOpen ? 0 : 1
 		isScrollEnabled = wideOpen
+		// 開いている間は、地図の上のボタンより手前に
+		if wideOpen { superview?.bringSubviewToFront(self) }
 		tall.isActive = wideOpen
 		wide.isActive = wideOpen
 		text = wideOpen ? list.joined(separator: "\n") : first + (list.count > 1 ? " ＋\(list.count - 1)" : "")
@@ -231,6 +251,19 @@ public final class GlobeView: UIView {
 			ask: { [painter] what, to in painter.soon { core in to(painter.whole { what(core, $0, $1) }) } },
 			halt: { [painter] in painter.soon { ortho_save_stop($0) } })
 	}
+	/// 利用者のデータ（GeoJSON・GeoPBF）を重ねる
+	public var layers: GlobeLayers {
+		GlobeLayers(
+			run: { [painter] in painter.soon($0) },
+			ask: { [painter] what, to in painter.soon { core in to(painter.whole { what(core, $0, $1) }) } })
+	}
+	/// 重ねた物が変わった（描く糸から）：読み終えた・読めなかった・外した
+	public var onLayers: (() -> Void)? {
+		get { painter.onLayers }
+		set { painter.run { [painter] in painter.onLayers = newValue } }
+	}
+	/// 出典の札が、重ねた物の出典も見せる
+	func relaid(_ what: @escaping () -> Void) { painter.run { [painter] in painter.relaid = what } }
 	/// 測った値を、描く糸から渡す。memory＝GPU のメモリも数える（手間が掛かる）
 	public func stats(memory: Bool = false, _ to: @escaping (String) -> Void) { painter.run { [painter] in if let s = painter.stats(memory) { to(s) } } }
 
@@ -306,6 +339,8 @@ private final class Painter: Thread, @unchecked Sendable {
 	var onMove: ((GlobeSpot) -> Void)?
 	var onTap: ((GlobeTap) -> Void)?
 	var landed: (() -> Void)?
+	var onLayers: (() -> Void)?
+	var relaid: (() -> Void)?
 	// ここから描く糸だけが触る（loop は ready の後なら、どこから読んでもよい）
 	private var core: OpaquePointer?
 	private var link: CADisplayLink?
@@ -431,7 +466,11 @@ private final class Painter: Thread, @unchecked Sendable {
 	private func news(_ core: OpaquePointer) {
 		let n = ortho_news(core)
 		if n & 1 != 0, let onMove { onMove(sight(core)) }
-		if n & 2 != 0, let onTap, let t = try? JSONDecoder().decode(GlobeTap.self, from: Data(whole { ortho_tapped(core, $0, $1) }.utf8)) { onTap(t) }
+		if n & 2 != 0, let onTap, let t = GlobeTap.read(whole { ortho_tapped(core, $0, $1) }) { onTap(t) }
+		if n & 8 != 0 {
+			relaid?()
+			onLayers?()
+		}
 		if n & 4 != 0 {
 			let f = landed
 			landed = nil

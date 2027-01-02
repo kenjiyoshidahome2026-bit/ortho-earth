@@ -2,6 +2,7 @@
 #![cfg(target_os = "ios")]
 use ortho_core::here::Fix;
 use ortho_core::host::{self, Window};
+use ortho_core::overlay::Input;
 use ortho_core::labels::{Ink, Inked};
 use ortho_core::{Options, camera::View, gpu};
 use std::cell::RefCell;
@@ -264,6 +265,32 @@ extern "C" fn ortho_save_state(at: *mut App, to: *mut c_char, room: usize) -> us
 #[unsafe(no_mangle)]
 extern "C" fn ortho_save_list(at: *mut App, to: *mut c_char, room: usize) -> usize {
     guard(0, || Ok(copy(&app(at)?.save_list(), to, room)))
+}
+/// データを重ねる。data が空なら、path のファイルを読む。data は写し取る
+#[unsafe(no_mangle)]
+extern "C" fn ortho_lay(at: *mut App, name: *const c_char, data: *const u8, size: usize, path: *const c_char, style: *const c_char) {
+    guard((), || {
+        // SAFETY: Swift の Data（呼んでいる間は生きている）
+        let from = if data.is_null() { Input::File(text(path).into()) } else { Input::Bytes(unsafe { std::slice::from_raw_parts(data, size) }.to_vec()) };
+        Ok(app(at)?.lay(&text(name), from, &text(style)))
+    })
+}
+/// what＝0 見せ方を替える・1 外す・2 全体が見える所へ飛ぶ。返すのは失敗のわけの長さ（0＝できた）
+#[unsafe(no_mangle)]
+extern "C" fn ortho_layer(at: *mut App, what: i32, name: *const c_char, style: *const c_char, to: *mut c_char, room: usize) -> usize {
+    guard(0, || {
+        let (a, name) = (app(at)?, text(name));
+        let t = match what {
+            0 => a.restyle(&name, &text(style)),
+            1 => Ok(a.unlay(&name)),
+            _ => a.show(&name),
+        };
+        Ok(copy(&t.err().unwrap_or_default(), to, room))
+    })
+}
+#[unsafe(no_mangle)]
+extern "C" fn ortho_layers(at: *mut App, to: *mut c_char, room: usize) -> usize {
+    guard(0, || Ok(copy(&app(at)?.layers(), to, room)))
 }
 /// 今の視点と、測った値。memory＝GPU のメモリも足す（数えるのに手間が掛かる＝毎コマは呼ばない）
 #[unsafe(no_mangle)]

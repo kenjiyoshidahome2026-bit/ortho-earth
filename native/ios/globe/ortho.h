@@ -34,7 +34,7 @@ void ortho_fly(Ortho *_Nonnull at, OrthoView view);
 /// 画面の点（画素）を押した。答えは、ortho_news の 2 の印の後に ortho_tapped（JSON）で
 void ortho_tap(Ortho *_Nonnull at, double x, double y);
 void ortho_untap(Ortho *_Nonnull at);
-/// 前に聞いてから起きた事の和：1＝眺めが変わった・2＝押した答えが届いた・4＝飛び終えた
+/// 前に聞いてから起きた事の和：1＝眺めが変わった・2＝押した答えが届いた・4＝飛び終えた・8＝重ねた物が変わった
 int32_t ortho_news(Ortho *_Nonnull at);
 size_t ortho_tapped(Ortho *_Nonnull at, char *_Nonnull to, size_t room);
 /// 出典（改行で区切る）
@@ -59,6 +59,12 @@ size_t ortho_save_drop(Ortho *_Nonnull at, const char *_Nonnull id, char *_Nonnu
 void ortho_save_stop(Ortho *_Nonnull at);
 size_t ortho_save_state(Ortho *_Nonnull at, char *_Nonnull to, size_t room);
 size_t ortho_save_list(Ortho *_Nonnull at, char *_Nonnull to, size_t room);
+/// データ（GeoJSON・GeoPBF）を重ねる。data が無ければ path のファイルを読む。data は写し取るので、戻ったら捨ててよい
+void ortho_lay(Ortho *_Nonnull at, const char *_Nonnull name, const uint8_t *_Nullable data, size_t size, const char *_Nonnull path, const char *_Nonnull style);
+/// what＝0 見せ方を替える・1 外す・2 全体が見える所へ飛ぶ。返すのは失敗のわけの長さ（0＝できた）
+size_t ortho_layer(Ortho *_Nonnull at, int32_t what, const char *_Nonnull name, const char *_Nonnull style, char *_Nonnull to, size_t room);
+/// 重ねた物の一覧（JSON・下から上の順）
+size_t ortho_layers(Ortho *_Nonnull at, char *_Nonnull to, size_t room);
 size_t ortho_stats(Ortho *_Nonnull at, bool memory, char *_Nonnull to, size_t room);
 /// この糸で最後に起きた失敗の訳
 size_t ortho_error(char *_Nonnull to, size_t room);

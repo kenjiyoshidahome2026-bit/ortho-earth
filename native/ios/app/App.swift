@@ -1,4 +1,5 @@
 import UIKit
+import UniformTypeIdentifiers
 
 @main
 final class App: UIResponder, UIApplicationDelegate {}
@@ -17,14 +18,16 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
 
 /// 試作の画面：地球儀・測った値・出典。
 /// 起動の引数：-view 14/35.68/139.77/50/20（zoom/緯度/経度/傾き/方位）・-web YES（Web 版の ?bench=1 と同じ場面で測る）・-bench YES（決まった道を動かして測る）
-/// -lang ja（local＝土地の名前・none＝出さない）・-samples 1・-aniso 2・-lean NO・-roads 1・-budget 200（MB）・-far 0・-trim NO・-thin 0・-small 0・-most 500000・-ease NO・-fps 120・-signs NO・-keep 0（見た所を端末に控えない）・-alone YES（控えだけで描く）・-walk YES（歩いたふりをして、跡と追いかけを見る）で加減を変える
-final class Main: UIViewController {
+/// -lang ja（local＝土地の名前・none＝出さない）・-samples 1・-aniso 2・-lean NO・-roads 1・-budget 200（MB）・-far 0・-trim NO・-thin 0・-small 0・-most 500000・-ease NO・-fps 120・-signs NO・-keep 0（見た所を端末に控えない）・-alone YES（控えだけで描く）・-walk YES（歩いたふりをして、跡と追いかけを見る）・-lay demo（見本の図形を重ねる）で加減を変える
+final class Main: UIViewController, UIDocumentPickerDelegate {
 	private var globe: GlobeView!
 	private let words = Main.label()
 	private var bench: Bench?
 	private var feed: HereFeed?
 	private var way = GlobeFollow.off, recording = false
-	private let spot = Main.button("現在地"), pen = Main.button("記録"), box = Main.button("保存")
+	private let spot = Main.button("現在地"), pen = Main.button("記録"), box = Main.button("保存"), data = Main.button("データ")
+	/// 今開いているファイルの名前（画面の糸だけが触る）
+	private var opened: String?
 
 	override var prefersStatusBarHidden: Bool { true }
 	override func loadView() {
@@ -71,6 +74,11 @@ final class Main: UIViewController {
 			watch()
 			walk()
 			if args.bool(forKey: "walk") { pretend(start) }
+			if args.string(forKey: "lay") == "demo" {
+				var look = GlobeLayerStyle()
+				(look.by, look.colors, look.width, look.radius) = ("kind", ["区域": "#1e88e5", "道順": "#8e24aa", "点": "#00897b"], 3, 6)
+				globe.layers.put("見本", Main.demo(start), look)
+			}
 		}
 	}
 	/// 位置の許可なしで確かめる：start から北東へ、1 秒に 1.4 m ずつ歩いたふりをする
@@ -92,12 +100,19 @@ final class Main: UIViewController {
 		// 歩いたふりの跡は残さない
 		if !UserDefaults.standard.bool(forKey: "walk") { globe.track(FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("track.txt")) }
 		globe.onTap = { [weak self] t in
+			if let f = t.feature {
+				let rows = f.props.sorted { $0.key < $1.key }.prefix(30).map { "\($0.key): \($0.value)" }
+				let text = (["\(f.layer) の \(f.index + 1) 番"] + rows).joined(separator: "\n")
+				DispatchQueue.main.async { self?.tell(text) { self?.globe.untap() } }
+				return
+			}
 			guard let b = t.building else { return }
-			var rows: [String] = b.props.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
+			var rows: [String] = b.props.sorted { $0.key < $1.key }.map { "\(Main.titles[$0.key] ?? $0.key): \($0.value)" }
 			if let h = b.height { rows.insert(String(format: "高さ %.0f m", h), at: 0) }
 			let text = rows.joined(separator: "\n")
 			DispatchQueue.main.async { self?.tell(text.isEmpty ? "建物" : text) { self?.globe.untap() } }
 		}
+		globe.onLayers = { [weak self] in DispatchQueue.main.async { self?.landed() } }
 		globe.onFollow = { [weak self] now in DispatchQueue.main.async { self?.way = now; self?.show() } }
 		spot.addAction(UIAction { [weak self] _ in
 			guard let self else { return }
@@ -115,8 +130,9 @@ final class Main: UIViewController {
 			UIAction(title: "GPX で渡す") { [weak self] _ in self?.share() },
 			UIAction(title: "跡を消す", attributes: .destructive) { [weak self] _ in self?.globe.clearTrack() },
 		])
+		data.addAction(UIAction { [weak self] _ in self?.sheets() }, for: .touchUpInside)
 		box.addAction(UIAction { [weak self] _ in self?.areas() }, for: .touchUpInside)
-		let row = UIStackView(arrangedSubviews: [spot, pen, box])
+		let row = UIStackView(arrangedSubviews: [spot, pen, box, data])
 		row.spacing = 8
 		row.translatesAutoresizingMaskIntoConstraints = false
 		view.addSubview(row)
@@ -131,6 +147,70 @@ final class Main: UIViewController {
 		pen.configuration?.title = recording ? "記録中" : "記録"
 		pen.configuration?.baseBackgroundColor = recording ? .systemRed : .systemBlue
 		feed?.fine = way != .off || recording
+	}
+	private static let titles = ["source": "出どころ", "source_name": "データの名前", "source_license": "ライセンス"]
+	private func landed() {
+		globe.layers.list { [weak self] list in
+			DispatchQueue.main.async {
+				guard let self else { return }
+				if let bad = list.last(where: { $0.error != nil }) {
+					self.globe.layers.remove(bad.name)
+					self.tell("\(bad.name) を読めませんでした\n\(bad.error ?? "")")
+				}
+				// 開いたばかりの物へ移る
+				if let n = self.opened, list.contains(where: { $0.name == n && $0.ready }) {
+					self.opened = nil
+					self.globe.layers.show(n)
+				}
+			}
+		}
+	}
+	/// 重ねた物の一覧。ファイルを開く・移る・外す
+	private func sheets() {
+		globe.layers.list { [weak self] list in
+			DispatchQueue.main.async {
+				guard let self else { return }
+				let sheet = UIAlertController(title: "重ねるデータ", message: nil, preferredStyle: .actionSheet)
+				sheet.addAction(UIAlertAction(title: "ファイルを開く（GeoJSON・GeoPBF）", style: .default) { _ in
+					let p = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+					p.delegate = self
+					self.present(p, animated: true)
+				})
+				for l in list {
+					sheet.addAction(UIAlertAction(title: "\(l.name)（\(l.features) 件）", style: .default) { _ in
+						let one = UIAlertController(title: l.name, message: nil, preferredStyle: .actionSheet)
+						one.addAction(UIAlertAction(title: "全体を見る", style: .default) { _ in self.globe.layers.show(l.name) })
+						one.addAction(UIAlertAction(title: "外す", style: .destructive) { _ in self.globe.layers.remove(l.name) })
+						self.ask(one)
+					})
+				}
+				self.ask(sheet)
+			}
+		}
+	}
+	func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+		guard let from = urls.first else { return }
+		opened = from.lastPathComponent
+		globe.layers.put(from.lastPathComponent, file: from)
+	}
+	/// 見本：at のまわりの、区域・道順・点
+	private static func demo(_ at: GlobeSpot) -> Data {
+		let wide = 1 / cos(at.lat * .pi / 180)
+		func p(_ x: Double, _ y: Double) -> [Double] { [at.lon + x * wide, at.lat + y] }
+		func one(_ kind: String, _ type: String, _ at: Any) -> [String: Any] {
+			["type": "Feature", "properties": ["kind": kind], "geometry": ["type": type, "coordinates": at] as [String: Any]]
+		}
+		let area: [[Double]] = (0...24).map { i in
+			let a = Double(i) * .pi / 12
+			return p(0.003 * cos(a), 0.003 * sin(a) + 0.002)
+		}
+		let way: [[Double]] = (0...60).map { i in p(Double(i - 30) * 0.0003, 0.002 * sin(Double(i) * 0.2)) }
+		var all = [one("区域", "Polygon", [area]), one("道順", "LineString", way)]
+		for i in 0..<12 {
+			let a = Double(i) * 0.9
+			all.append(one("点", "Point", p(0.005 * cos(a) * Double(1 + i % 3), 0.004 * sin(a))))
+		}
+		return (try? JSONSerialization.data(withJSONObject: ["type": "FeatureCollection", "features": all] as [String: Any])) ?? Data()
 	}
 	/// 保存した範囲の一覧。今の画面の保存・移る・保存し直す・消す
 	private func areas() {

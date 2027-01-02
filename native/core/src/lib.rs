@@ -3,6 +3,7 @@ pub mod buildings;
 pub mod bundle;
 pub mod camera;
 pub mod data;
+pub mod geo;
 pub mod gpu;
 pub mod glide;
 pub mod ground;
@@ -14,6 +15,7 @@ pub mod labels;
 pub mod lines;
 pub mod math;
 pub mod names;
+pub mod overlay;
 pub mod pick;
 pub mod save;
 pub mod signs;
@@ -86,6 +88,8 @@ pub struct Globe {
     /// 押して選んだ棟と、探している印
     pub chosen: pick::Chosen,
     arrived: Arc<dyn Fn() + Send + Sync>,
+    /// 利用者のデータ（GeoJSON・GeoPBF）
+    pub overlays: overlay::Overlays,
     /// 現在地と、歩いた跡
     pub here: here::Here,
     /// 重い時、動いている間だけ縁のなめらかさを切る
@@ -141,8 +145,9 @@ impl Globe {
         let data = Arc::new(data);
         let towns = if o.small > 0.0 { Towns::new(data.clone(), gpu.loader(), o.most, arrived.clone()) } else { None };
         let labels = names.and_then(|(lang, ink)| Labels::new(data.clone(), lang, ink, o.dpr, o.signs, arrived.clone()));
-        let tiles = Tiles::new(data.clone(), gpu.loader(), o.dpr, o.workers, o.budget, o.far, o.bake, arrived.clone());
-        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, keep, held: false, held_bytes: (0, 0), heard: 0, glide: Default::default(), fly: None, data, chosen: Default::default(), arrived, here: Default::default(), ease: false, hot: false, staying: true, last: None, pace: Pace::default(), next: None, spent: [0.0; 4] })
+        let overlays = overlay::Overlays::new(arrived.clone());
+        let tiles = Tiles::new(data.clone(), gpu.loader(), o.dpr, o.workers, o.budget, o.far, o.bake, overlays.scene(), arrived.clone());
+        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, keep, held: false, held_bytes: (0, 0), heard: 0, glide: Default::default(), fly: None, data, chosen: Default::default(), arrived, overlays, here: Default::default(), ease: false, hot: false, staying: true, last: None, pace: Pace::default(), next: None, spent: [0.0; 4] })
     }
     /// この眺めにする
     pub fn look(&mut self, view: View) {
@@ -184,8 +189,19 @@ impl Globe {
         let dir = eye.ray(x, y);
         let land = pick::land(&eye, dir, |lon, lat| self.tiles.height_at(lon, lat));
         let view = self.camera.view;
-        let town = self.towns.as_ref().filter(|_| view.zoom >= buildings::FROM).map(|t| (t.order(), Rule::new(&eye, view.zoom, view.pitch, self.small * t.raised() as f64)));
-        self.chosen.seek(self.data.clone(), &eye, dir, land, town, self.arrived.clone());
+        let town = self.towns.as_ref().filter(|_| view.zoom >= buildings::FROM).map(|t| (t.order(), Rule { raise: t.raised().max(1.0), ..Rule::new(&eye, view.zoom, view.pitch, self.small) }));
+        // 指の太さの分、12 目盛りまで離れていても当たり
+        let laid = land.and_then(|(d, p)| {
+            let (lon, lat, _) = math::to_lon_lat(p);
+            self.overlays.seeker(lon, lat, 12.0 * d / eye.focal)
+        });
+        self.chosen.seek(self.data.clone(), &eye, dir, land, town, laid, self.arrived.clone());
+    }
+    /// 重ねたデータの地物に、選んだ印を付ける（None＝消す）
+    pub fn choose(&mut self, to: Option<overlay::Key>) {
+        if let Some((from, to, touched)) = self.overlays.choose(to) {
+            self.tiles.spare(from, to, touched);
+        }
     }
     /// 指の動き（画面の目盛り px）。camera の gesture と同じ
     pub fn gesture(&mut self, from: (f64, f64), to: (f64, f64), scale: f64, turn: f64) {
@@ -312,6 +328,11 @@ impl Globe {
         let lots = lots.into_iter().map(|l| (self.towns.as_ref().unwrap().mesh(l.id), l)).map(|(m, l)| (l, m)).collect();
         self.gpu.draw(to, size, &eye, &items, &(rule, lots), &marks, &stamps, clearance, last_zoom(style::style().green_order - 1, self.dpr));
         self.spent = [landed, chosen, named, lap()];
+        // 現在地を追うだけの間は、建物の立ち上がりなども 30 fps で足りる（電池のため）
+        if calm && !more && (growing || fading) {
+            self.next = Some(self.next.map_or(here::TURN, |n| n.min(here::TURN)));
+            return reading;
+        }
         more || growing || fading || reading
     }
     /// 建物の様子
