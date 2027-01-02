@@ -2566,6 +2566,7 @@ export class Globe {
 				shown,
 				theme,
 				cut && ((p) => cut.gone(p)),
+				this.tiles?.pave ? 1.6 : undefined,
 			);
 		if (this.home === EARTH)
 			for (const d of this.drawings) {
