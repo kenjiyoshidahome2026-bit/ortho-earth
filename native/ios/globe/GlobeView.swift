@@ -1,3 +1,6 @@
+#if SWIFT_PACKAGE
+import OrthoCore
+#endif
 import QuartzCore
 import UIKit
 
@@ -21,6 +24,15 @@ public struct GlobeSources {
 	/// 通信をせず、控えた物だけで描く
 	public var alone = false
 	public init(map: String) { self.map = map }
+	/// 部品に入っている、引いた時の国境・川・湖・地名の束の在りか。world に渡す
+	public static var bundledWorld: String? {
+		#if SWIFT_PACKAGE
+		let from = Bundle.module
+		#else
+		let from = Bundle.main
+		#endif
+		return from.resourceURL?.appendingPathComponent("world").path
+	}
 	/// 選んで保存した範囲は、勝手に消えない所へ。取り直せる＝iCloud の写しには入れない
 	private static var saved: String? {
 		guard var dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("ortho-saved", isDirectory: true) else { return nil }

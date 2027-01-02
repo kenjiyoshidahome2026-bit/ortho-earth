@@ -12,7 +12,12 @@ Android と iPhone で共に使う描画の芯を、Rust と wgpu で作る所�
 | `ios/rust/` | Swift から芯を呼ぶ橋 |
 | `ios/globe/` | 他のアプリに組み込む部品（`GlobeView`） |
 | `ios/app/` | 部品を試すアプリ |
+| `android/embed/` | 配る形だけを読んで、よそのアプリとして組めるかを見る見本 |
+| `ios/pack.sh` | iPhone の配る形（Swift のパッケージ）を作る |
+| `tools/notices.mjs` | 使っている部品の利用条件（`NOTICES.txt`）を書き直す。`Cargo.lock` を変えた時 |
 | `tools/export-shaders.mjs` | `v3/src` のシェーダーと色を書き出す。`--check` で古くなっていないかを見る |
+
+他のアプリへの組み込み方は [EMBED.md](EMBED.md)。
 
 ## 手元で
 

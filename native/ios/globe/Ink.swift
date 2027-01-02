@@ -1,3 +1,6 @@
+#if SWIFT_PACKAGE
+import OrthoCore
+#endif
 import CoreText
 import UIKit
 

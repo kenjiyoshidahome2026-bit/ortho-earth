@@ -1,3 +1,6 @@
+#if SWIFT_PACKAGE
+import OrthoCore
+#endif
 import Foundation
 
 /// 保存した範囲。done＝全部そろった・bytes＝保存で増えた大きさ（他の範囲と共に使う分は数えない）・at＝保存した時（1970 年からの ms）

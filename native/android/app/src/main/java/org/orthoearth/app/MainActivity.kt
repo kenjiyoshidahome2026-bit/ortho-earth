@@ -57,9 +57,8 @@ class MainActivity : Activity() {
 	override fun onCreate(saved: Bundle?) {
 		super.onCreate(saved)
 		window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-		val world = unpack("world")
 		val r2 = "https://r2.equaltiles.org/GIS/hpx/"
-		val sources = Sources(r2 + "jtrial-parts/base", r2 + "jtrial/world/roads-patch", r2 + "jtrial-parts/dem", world.path, r2 + "jtrial/world/coast",
+		val sources = Sources(r2 + "jtrial-parts/base", r2 + "jtrial/world/roads-patch", r2 + "jtrial-parts/dem", GlobeView.world(this), r2 + "jtrial/world/coast",
 			listOf(r2 + "jtrial/world/buildings-far", r2 + "jtrial-parts/buildings-patch", r2 + "jtrial-parts/buildings"),
 			r2 + "jtrial/world/places", r2 + "jtrial/world/places/words", if (intent.getBooleanExtra("sat", true)) r2 + "jtrial/world/sentinel2" else null, intent.getIntExtra("keep", 300), intent.getBooleanExtra("alone", false))
 		val bench = intent.getBooleanExtra("bench", false)
@@ -310,18 +309,6 @@ class MainActivity : Activity() {
 	private fun parse(s: String): View? {
 		val n = s.split('/').map { it.toDoubleOrNull() ?: return null }
 		return if (n.size < 3) null else View(n[2], n[1], n[0], n.getOrElse(3) { 0.0 }, n.getOrElse(4) { 0.0 })
-	}
-	/** アプリに入っている束を、読める所へ 1 度だけ写す */
-	private fun unpack(name: String): File {
-		val to = File(filesDir, name)
-		val mark = File(to, ".done-${packageManager.getPackageInfo(packageName, 0).lastUpdateTime}")
-		if (!mark.exists()) {
-			to.deleteRecursively()
-			to.mkdirs()
-			for (f in assets.list(name).orEmpty()) assets.open("$name/$f").use { i -> File(to, f).outputStream().use { i.copyTo(it) } }
-			mark.createNewFile()
-		}
-		return to
 	}
 	/** 使っているメモリー（MB）：合計・GPU・Rust */
 	private fun memory(): String {

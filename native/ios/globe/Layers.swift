@@ -1,3 +1,6 @@
+#if SWIFT_PACKAGE
+import OrthoCore
+#endif
 import Foundation
 
 /// 重ねたデータの見せ方。意味と初めの値は Android の LayerStyle と同じ。色は CSS の書き方（"#06c" など）

@@ -1,0 +1,18 @@
+// swift-tools-version:5.9
+// ほかの iPhone アプリへ組み込む部品。pack.sh が、Rust の芯（OrthoCore.xcframework）と Swift の画面部品を 1 つのフォルダにまとめる
+import PackageDescription
+
+let package = Package(
+	name: "OrthoGlobe",
+	platforms: [.iOS(.v17)],
+	products: [.library(name: "OrthoGlobe", targets: ["OrthoGlobe"])],
+	targets: [
+		.binaryTarget(name: "OrthoCore", path: "OrthoCore.xcframework"),
+		.target(
+			name: "OrthoGlobe",
+			dependencies: ["OrthoCore"],
+			resources: [.copy("world"), .copy("NOTICES.txt")],
+			linkerSettings: [.linkedFramework("Metal"), .linkedFramework("QuartzCore"), .linkedFramework("CoreText"), .linkedFramework("Security")]
+		),
+	]
+)

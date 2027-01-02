@@ -100,10 +100,51 @@ fn cap(tops: &mut [u16], ring: &[[f32; 2]], tall: f32) {
         }
     }
 }
+/// 輪の角を、外れが tol（タイルの 1 辺＝1）に満たない所だけ間引く（Douglas-Peucker）。3 つ未満になるなら、そのまま
+fn thinned(ring: &[[f32; 2]], tol: f32) -> Vec<[f32; 2]> {
+    let n = ring.len();
+    let far = |a: [f32; 2], b: [f32; 2], p: [f32; 2]| {
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let l = d[0].hypot(d[1]);
+        if l > 0.0 { ((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0]).abs() / l } else { (p[0] - a[0]).hypot(p[1] - a[1]) }
+    };
+    if n <= 4 || tol <= 0.0 {
+        return ring.to_vec();
+    }
+    let Some(half) = (1..n).max_by(|&i, &j| far(ring[0], ring[0], ring[i]).total_cmp(&far(ring[0], ring[0], ring[j]))) else { return ring.to_vec() };
+    let mut keep = vec![false; n];
+    (keep[0], keep[half]) = (true, true);
+    let mut todo = vec![(0, half), (half, n)];
+    while let Some((a, b)) = todo.pop() {
+        let Some(m) = (a + 1..b).max_by(|&i, &j| far(ring[a], ring[b % n], ring[i]).total_cmp(&far(ring[a], ring[b % n], ring[j]))) else { continue };
+        if far(ring[a], ring[b % n], ring[m]) >= tol {
+            keep[m] = true;
+            todo.extend([(a, m), (m, b)]);
+        }
+    }
+    let out: Vec<_> = ring.iter().zip(&keep).filter(|k| *k.1).map(|k| *k.0).collect();
+    if out.len() < 3 { ring.to_vec() } else { out }
+}
+/// 輪の広さ（タイル＝1）
+fn area(ring: &[[f32; 2]]) -> f32 {
+    (0..ring.len()).map(|i| (ring[i], ring[(i + 1) % ring.len()])).map(|(a, b)| a[0] * b[1] - a[1] * b[0]).sum::<f32>().abs() / 2.0
+}
+/// 遠いタイルの形を、どれだけ粗くしてよいか（least に対する割合）。作り直すまでに一番近づいた時で、画面の約 0.7 px
+const ROUGH: f32 = 0.25;
 /// least＝これより低い棟は作らない（m）
 pub fn build(data: &Data, id: Id, least: f32, fine: bool) -> Res<Option<Town>> {
     let Some(blocks) = data.blocks(id, fine, false)? else { return Ok(None) };
+    let blocks = if fine { blocks } else { simpler(blocks, ROUGH * least / tile_side(id.order) as f32) };
     Ok(raise(&blocks, &data.heights(id)?, id, least, &mut |_, _| {}))
+}
+/// 遠くの棟の角と、小さい中庭を省く＝同じ三角形の数で、より多くの棟が立つ
+fn simpler(mut blocks: Blocks, tol: f32) -> Blocks {
+    for p in &mut blocks.prisms {
+        let mut first = true;
+        p.rings.retain(|r| std::mem::take(&mut first) || area(r) > 16.0 * tol * tol);
+        p.rings.iter_mut().for_each(|r| *r = thinned(r, tol));
+    }
+    blocks
 }
 /// 棟を立てる。each＝1 棟ごとに、その番号（箱、立体の順）と三角形の始まり
 pub fn raise(blocks: &Blocks, dem: &crate::data::Heights, id: Id, least: f32, each: &mut dyn FnMut(usize, usize)) -> Option<Town> {
@@ -508,6 +549,14 @@ impl Towns {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn far_outlines_lose_only_small_corners() {
+        // 1 辺 0.1 の四角に、0.001 の出っ張りと、0.03 の切り欠き
+        let ring = [[0.0, 0.0], [0.05, 0.0], [0.05, -0.001], [0.06, -0.001], [0.06, 0.0], [0.1, 0.0], [0.1, 0.1], [0.03, 0.1], [0.03, 0.07], [0.0, 0.07]];
+        let t = thinned(&ring, 0.003);
+        assert_eq!(t, [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.03, 0.1], [0.03, 0.07], [0.0, 0.07]]);
+        assert_eq!(thinned(&ring, 0.0).len(), ring.len());
+    }
     /// 見本の町（v3/public/demo）：箱と立体の両方が読め、どの三角形も頂点の中を指す
     #[test]
     fn the_demo_town_stands() {

@@ -320,4 +320,21 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 			tell()
 		}
 	}
+	companion object {
+		/** 部品に入っている、引いた時の国境・川・湖・地名の束（2.4 MB）の在りか。Sources.world に渡す。初めて呼んだ時に、アプリのフォルダへ書き出す */
+		@JvmStatic
+		fun world(context: Context): String {
+			val to = File(context.noBackupFilesDir, "ortho-world")
+			val mark = File(to, ".done-${context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime}")
+			synchronized(this) {
+				if (!mark.exists()) {
+					to.deleteRecursively()
+					to.mkdirs()
+					for (f in context.assets.list("ortho-world").orEmpty()) context.assets.open("ortho-world/$f").use { i -> File(to, f).outputStream().use { i.copyTo(it) } }
+					mark.createNewFile()
+				}
+			}
+			return to.path
+		}
+	}
 }

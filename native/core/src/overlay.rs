@@ -15,6 +15,13 @@ use tiny_skia::{Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, 
 const COLOR: Rgb = [0xe0, 0x45, 0x2b];
 /// 選んだ地物の色
 const TINT: Rgb = [26, 115, 232];
+/// 選んだ物の色が TINT に近い時の、印の色
+const TINT2: Rgb = [255, 109, 0];
+/// 選んだ印の色
+fn tint(k: &Look) -> Rgb {
+    let near = |c: [u8; 4]| (0..3).map(|i| c[i].abs_diff(TINT[i]) as u32).sum::<u32>() < 200;
+    if near(k.line) || near(k.fill) { TINT2 } else { TINT }
+}
 /// 長い辺は、経緯度でこの角度（度）ごとに刻む（升の中では曲がるので）
 const STEP: f64 = 0.25;
 /// 絵の縁の余り（画素）＝隣のタイルの線の太さと点が、こちらへはみ出す分
@@ -482,10 +489,13 @@ impl Scene {
         let spot = Spot::new(id);
         let mut list: Vec<(&Item, Look, bool)> = self.layers.iter().flat_map(|l| l.order.iter().map(move |&(i, k)| (&l.body.items[i as usize], l.looks[k as usize], false))).filter(|i| spot.sees(i.0)).collect();
         if let Some((l, n)) = self.held() {
-            let ink = |a| [TINT[0], TINT[1], TINT[2], a];
             // 絵に出ている物だけ
             let more: Vec<_> = l.order.iter().map(|&(i, k)| (&l.body.items[i as usize], l.looks[k as usize])).filter(|(i, _)| i.feature == n && spot.sees(i)).collect();
-            list.extend(more.into_iter().map(|(i, k)| (i, Look { fill: ink(70), line: ink(255), width: k.width.max(1.0) + 1.5, dot: k.dot, radius: k.radius + 2.0 }, true)));
+            list.extend(more.into_iter().map(|(i, k)| {
+                let c = tint(&k);
+                let ink = |a| [c[0], c[1], c[2], a];
+                (i, Look { fill: ink(70), line: ink(255), width: k.width.max(1.0) + 1.5, dot: k.dot, radius: k.radius + 2.0 }, true)
+            }));
         }
         if list.is_empty() {
             return None;
@@ -599,13 +609,15 @@ fn sheet(spot: &Spot, list: &[(&Item, Look, bool)], tex: usize, dpr: f64, pen: T
                     }
                     any = true;
                     let at = pen.post_translate(x as f32, y as f32);
-                    let (rim, wide) = if chosen { ([TINT[0], TINT[1], TINT[2], 255], 2.5) } else { ([255; 4], 1.0) };
+                    let (rim, wide) = if chosen { (look.line, 2.5) } else { ([255; 4], 1.0) };
                     map.fill_path(&disc, &ink(look.dot), FillRule::Winding, at, None);
                     map.stroke_path(&disc, &ink(rim), &Stroke { width: (wide * dpr) as f32, ..Default::default() }, at, None);
                 }
             });
             continue;
         }
+        // 縁は、面の大きさの 2 割まで＝引くほど縁ばかりになって、段の境目で濃さが変わるのを防ぐ
+        let mut width = look.width as f64 * dpr;
         if let (Kind::Area, Place::Face(f, _), false) = (it.kind, &it.place, chosen)
             && *f == spot.face
         {
@@ -614,6 +626,8 @@ fn sheet(spot: &Spot, list: &[(&Item, Look, bool)], tex: usize, dpr: f64, pen: T
             let (w, h) = (b[2] - b[0], b[3] - b[1]);
             if w < SMALL && h < SMALL {
                 let (c, k) = if look.fill[3] > 0 { (look.fill, 1.7) } else { (look.line, 0.5) };
+                // 1 画素に満たない面は 1 画素で描き、広げた分だけ薄くする
+                let k = k * (w.min(1.0) * h.min(1.0)).max(0.15);
                 let c = [c[0], c[1], c[2], (c[3] as f64 * k).min(255.0) as u8];
                 if let Some(r) = Rect::from_xywh((b[0] - spot.ix * size) as f32, (b[1] - spot.iy * size) as f32, w.max(1.0) as f32, h.max(1.0) as f32) {
                     map.fill_rect(r, &ink(c), same, None);
@@ -621,6 +635,7 @@ fn sheet(spot: &Spot, list: &[(&Item, Look, bool)], tex: usize, dpr: f64, pen: T
                 }
                 continue;
             }
+            width = width.min(w.min(h).max(SMALL / 2.0) * 0.2);
         }
         let mut pb = PathBuilder::new();
         spot.each(it, |p| t.add(&mut pb, p, it.kind == Kind::Area, size));
@@ -630,11 +645,11 @@ fn sheet(spot: &Spot, list: &[(&Item, Look, bool)], tex: usize, dpr: f64, pen: T
             map.fill_path(&path, &ink(look.fill), FillRule::EvenOdd, same, None);
         }
         if look.width > 0.0 && look.line[3] > 0 && let Some(path) = path.transform(back) {
-            let stroke = |w: f32| Stroke { width: (w as f64 * dpr) as f32, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
+            let stroke = |w: f64| Stroke { width: w as f32, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
             if chosen {
-                map.stroke_path(&path, &ink([255; 4]), &stroke(look.width + 2.0), pen, None);
+                map.stroke_path(&path, &ink([255; 4]), &stroke(width + 2.0 * dpr), pen, None);
             }
-            map.stroke_path(&path, &ink(look.line), &stroke(look.width), pen, None);
+            map.stroke_path(&path, &ink(look.line), &stroke(width), pen, None);
         }
     }
     (map.take(), any)

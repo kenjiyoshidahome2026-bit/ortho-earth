@@ -37,7 +37,7 @@ final class Main: UIViewController, UIDocumentPickerDelegate {
 		var s = GlobeSources(map: r2 + "jtrial-parts/base")
 		s.patch = r2 + "jtrial/world/roads-patch"
 		s.dem = r2 + "jtrial-parts/dem"
-		s.world = Bundle.main.resourceURL?.appendingPathComponent("world").path
+		s.world = GlobeSources.bundledWorld
 		s.coast = r2 + "jtrial/world/coast"
 		s.buildings = ["jtrial/world/buildings-far", "jtrial-parts/buildings-patch", "jtrial-parts/buildings"].map { r2 + $0 }
 		s.places = r2 + "jtrial/world/places"

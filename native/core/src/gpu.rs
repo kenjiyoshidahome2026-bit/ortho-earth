@@ -55,6 +55,8 @@ pub struct Loader {
     line_layout: BindGroupLayout,
     pic_layout: BindGroupLayout,
     sampler: Sampler,
+    /// 重ねるデータの絵を読む（斜めの標本を減らす）
+    plain: Sampler,
     blank: TextureView,
 }
 /// 描く前に GPU へ送る、絵の写しの命令
@@ -124,7 +126,7 @@ impl Loader {
     }
     fn group(&self, [picture, slope, photo]: &[TextureView; 3], skin: Option<&Skin>) -> BindGroup {
         let t = BindingResource::TextureView;
-        bind(&self.device, &self.pic_layout, &[t(picture), BindingResource::Sampler(&self.sampler), t(slope), t(photo), t(skin.map_or(&self.blank, |s| &s.view))])
+        bind(&self.device, &self.pic_layout, &[t(picture), BindingResource::Sampler(&self.sampler), t(slope), t(photo), t(skin.map_or(&self.blank, |s| &s.view)), BindingResource::Sampler(&self.plain)])
     }
     /// 重ねるデータの絵だけを貼り替える
     pub fn dress(&self, m: &mut Mesh, skin: Option<Skin>) {
@@ -171,6 +173,7 @@ pub struct Gpu {
     grid: Buffer,
     grid_count: u32,
     sampler: Sampler,
+    plain: Sampler,
     pic_layout: BindGroupLayout,
     blank: TextureView,
     /// [ふだん, 重ねるデータの在るタイル, 衛星の絵の出る zoom]
@@ -403,7 +406,7 @@ const EARLY: [[&str; 2]; 5] = [
     ["textureSample(over, smp, v.uv) * 0.0", "vec4f(0.0)"],
 ];
 /// 重ねるデータを見せるシェーダーの印
-const LAID: &str = "\n// laid\n";
+const LAID: &str = "\n// laid\n@group(1) @binding(5) var plain: sampler;\n";
 /// 衛星の絵を見せるシェーダーの印
 const SEEN: &str = "\n// satellite\n";
 /// 太陽光のシェーダーの印・描いてある色に掛ける印
@@ -473,6 +476,9 @@ impl Maker {
             }
             code = lean(&code);
         }
+            if code.contains(LAID) {
+                code = code.replace("textureSample(over, smp, v.uv)", "textureSample(over, plain, v.uv)");
+            }
         let module = self.device.create_shader_module(ShaderModuleDescriptor { label: None, source: ShaderSource::Wgsl(code.as_str().into()) });
         let layout = self.device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: layouts, immediate_size: 0 });
         let face = match (solid, line) {
@@ -547,7 +553,7 @@ impl Gpu {
         let frame_layout = layout(&[(both, uniform(false, 592)), (fs, smooth), (fs, picture), (fs, picture)]);
         let depths = BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: TextureViewDimension::D2Array, multisampled: false };
         let sun_layout = layout(&[(both, uniform(false, 592)), (fs, smooth), (fs, picture), (fs, picture), (fs, depths), (fs, BindingType::Sampler(SamplerBindingType::Comparison))]);
-        let pic_layout = layout(&[(fs, picture), (fs, smooth), (fs, picture), (fs, picture), (fs, picture)]);
+        let pic_layout = layout(&[(fs, picture), (fs, smooth), (fs, picture), (fs, picture), (fs, picture), (fs, smooth)]);
         let kind_layout = layout(&[(both, uniform(true, 32))]);
         let line_layout = layout(&[(ShaderStages::VERTEX, BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: BufferSize::new(40) })]);
 
@@ -716,6 +722,7 @@ impl Gpu {
             anisotropy_clamp: tune.aniso,
             ..Default::default()
         });
+        let plain = device.create_sampler(&SamplerDescriptor { mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, mipmap_filter: MipmapFilterMode::Linear, anisotropy_clamp: tune.aniso.min(2), ..Default::default() });
         let sheet = {
             let texture = device.create_texture(&flat(SHEET, 1, TextureFormat::Rg8Unorm));
             let group = bind(&device, &sheet_layout, &[BindingResource::TextureView(&texture.create_view(&Default::default())), BindingResource::Sampler(&sampler)]);
@@ -751,7 +758,7 @@ impl Gpu {
                 period: queue.get_timestamp_period(),
             }
         });
-        Gpu { device, queue, samples, light: false, roads: tune.roads, thin: tune.thin.abs() as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, satellite: 0.0, town, label, here, marks, sheet, rule, rule_group, lots, sky, targets: [None, None], copies: vec![], clock, sun_layout, linear, compare, sunny: Default::default(), dawn: Some(dawn), shade: None, light_now: None }
+        Gpu { device, queue, samples, light: false, roads: tune.roads, thin: tune.thin.abs() as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, plain, pic_layout, blank, ground, road, satellite: 0.0, town, label, here, marks, sheet, rule, rule_group, lots, sky, targets: [None, None], copies: vec![], clock, sun_layout, linear, compare, sunny: Default::default(), dawn: Some(dawn), shade: None, light_now: None }
     }
     /// このコマの太陽光を決める。描き方がまだ出来ていなければ、作り始めて false（出来たら ready を呼ぶ）
     pub fn shine(&mut self, light: Option<Light>, ready: &Arc<dyn Fn() + Send + Sync>) -> bool {
@@ -841,7 +848,7 @@ impl Gpu {
         self.clock.as_ref().map_or(0.0, |c| c.ns.load(Ordering::Relaxed) as f64 / 1e6)
     }
     pub fn loader(&self) -> Loader {
-        Loader { device: self.device.clone(), line_layout: self.line_layout.clone(), pic_layout: self.pic_layout.clone(), sampler: self.sampler.clone(), blank: self.blank.clone() }
+        Loader { device: self.device.clone(), line_layout: self.line_layout.clone(), pic_layout: self.pic_layout.clone(), sampler: self.sampler.clone(), plain: self.plain.clone(), blank: self.blank.clone() }
     }
     /// 1 コマを描く。clearance＝地面から目までの高さ・green＝緑が現れ始める zoom
     /// 道の見た目を決める zoom（シェーダーの F.over.w と同じ式）。at＝その場所の zoom・aim＝注視点の zoom
