@@ -66,7 +66,6 @@ export interface GroundMesh extends Drawable {
 	vertices: GPUBuffer;
 	group: GPUBindGroup;
 	lines: { buffer: GPUBuffer; ranges: [number, number][]; bores: [number, number][] } | null;
-	/** 道を絵に描き込んだ */ paved: boolean;
 	/** 重ねるデータの絵を外す */ plain(): void;
 }
 /** 届いた時刻（performance.now()）から短い間に背が伸びる */
@@ -1182,7 +1181,6 @@ export class Gpu {
 			vertices,
 			group: bind(over ?? this.clear),
 			lines,
-			paved: !!g.paved,
 			plain() {
 				if (over) this.group = bind(clear);
 			},
@@ -1524,8 +1522,6 @@ export class Gpu {
 			dots = all.length - s.specks.length,
 			tail = dots - s.models.length,
 			off = new Float32Array(all.length * 8);
-		// 道を描き込んだ地面：線は、注視点より遠くでだけ現れる（shaders.ts の ROAD）
-		const paved = (d: Drawable): boolean => !eye.flat && "paved" in d && !!d.paved;
 		all.forEach((d, i) => {
 			if (i >= dots) {
 				const k = s.specks[i - dots];
@@ -1541,7 +1537,7 @@ export class Gpu {
 			}
 			off[i * 8 + 3] = s.ground[i] ? s.ground[i].fade + (s.ground[i].copy ? 4 : 0) : 1;
 			off.set(unit(d.center), i * 8 + 4);
-			off[i * 8 + 7] = "born" in d ? smoothstep(0, GROW_MS, s.now - (d as Standing).born) : +!paved(d);
+			off[i * 8 + 7] = "born" in d ? smoothstep(0, GROW_MS, s.now - (d as Standing).born) : 1;
 		});
 		if (this.offsets.size < off.byteLength) {
 			this.offsets.destroy();
@@ -1790,11 +1786,7 @@ export class Gpu {
 					ground.forEach((g, i) => {
 						const [first, count] = g.lines?.ranges[k] ?? [0, 0],
 							[far, near] = s.ground[i].zooms;
-						if (!eye.flat) {
-							const d = len(sub(g.center, eye.pos)) / eye.dist,
-								r = s.ground[i].r / eye.dist;
-							if ((g.paved && d + r < 1.05) || (s.lite && d - r > 2.3)) return; // 絵の道だけで足りる所と、線が薄れて消えた所（shaders.ts の ROAD）
-						}
+						if (s.lite && !eye.flat && len(sub(g.center, eye.pos)) - s.ground[i].r > 2.3 * eye.dist) return; // 線が薄れて消えた所（shaders.ts の ROAD）
 						if (!count || near <= (edge ? road.casing!.from : road.from - (road.soft ?? 1)) || far >= (road.to ?? 99) + 1)
 							return; // 太さが 0 になる所（ROAD の vs と同じ条件）は、頂点の仕事ごと省く
 						lined(g, i, [first, count]);
