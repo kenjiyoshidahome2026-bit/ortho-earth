@@ -133,7 +133,7 @@ async function run(m: Ask): Promise<[unknown, Transferable[]]> {
 				g,
 				[
 					g.vertices,
-					g.picture,
+					...g.picture,
 					...(g.photo ? [g.photo] : []),
 					...(g.over ? [g.over] : []),
 					g.slope.data.buffer as ArrayBuffer,
