@@ -10,7 +10,8 @@ export interface Known {
 /** 見る範囲（m）と、数える棟の数 */
 const REACH = 100,
 	LIKE = 5,
-	ANY = 10;
+	ANY = 10,
+	FEW = 3; // 手本がこれより少なければ決めない（小屋 1 棟に合わせて、広い棟がつぶれる）
 /** これより狭い棟（m²）は物置や車庫なので、手本にしない */
 const LEAST = 50;
 
@@ -36,7 +37,7 @@ export function roofOf(xy: ArrayLike<number>, z: ArrayLike<number>, tris: ArrayL
 
 const median = (a: number[]): number => a.sort((p, q) => p - q)[a.length >> 1];
 
-/** 高さの分かる棟の一覧 → 「この場所・この広さの棟の高さ（m）」を答える物。手本が無ければ 0 */
+/** 高さの分かる棟の一覧 → 「この場所・この広さの棟の高さ（m）」を答える物。手本が足りなければ 0 */
 export function neighbours(all: Known[]): (x: number, y: number, area: number) => number {
 	const grid = new Map<string, Known[]>(),
 		key = (x: number, y: number) => `${x},${y}`;
@@ -58,9 +59,9 @@ export function neighbours(all: Known[]): (x: number, y: number, area: number) =
 					if (far < REACH) near.push({ far, k });
 				}
 		near.sort((p, q) => p.far - q.far);
-		// 広さの近い棟（半分〜2 倍）を先に見る。無ければ、近い順に何棟でも
+		// 広さの近い棟（半分〜2 倍）を先に見る。足りなければ、近い順に広さを問わず
 		const like = near.filter(({ k }) => k.area > area / 2 && k.area < area * 2).slice(0, LIKE),
-			use = like.length ? like : near.slice(0, ANY);
-		return use.length ? median(use.map(({ k }) => k.high)) : 0;
+			use = like.length >= FEW ? like : near.slice(0, ANY);
+		return use.length >= FEW ? median(use.map(({ k }) => k.high)) : 0;
 	};
 }

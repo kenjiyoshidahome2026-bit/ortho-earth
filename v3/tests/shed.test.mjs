@@ -94,9 +94,13 @@ const around = async (features, meshes) => {
 test("50 m² 以上で高さの無い棟は、100 m 以内の似た広さの建物に合わせる", async () => {
 	const x = box(300, [ring(300, 0, 10, 10)], { name: "x" });
 	assert.equal(await around([x], [house(270, 5), house(330, 6), house(350, 7)]), 6); // 立体の屋根の中央の値
-	assert.equal(await around([x, box(280, [ring(280, 0, 10, 10)], { height: 4 })], []), 4); // 高さの在る足形も手本
-	assert.equal(await around([x], [house(270, 90), house(330, 90)]), BUILDINGS.defaultHeight); // 塔に囲まれても、いまより高くしない
-	assert.equal(await around([x], [house(600, 5)]), BUILDINGS.defaultHeight); // 遠い棟は見ない
-	assert.equal(await around([x, box(280, [ring(280, 0, 5, 5)], { height: 2.5 })], []), BUILDINGS.defaultHeight); // 物置は手本にしない
-	assert.equal(await around([x, box(280, [ring(280, 0, 40, 40)], { height: 30 })], [house(330, 6)]), 6); // 広さの近い棟が先
+	assert.equal(await around([x, ...[270, 280, 320].map((a) => box(a, [ring(a, 0, 10, 10)], { height: 4 }))], []), 4); // 高さの在る足形も手本
+	assert.equal(await around([x], [house(270, 90), house(330, 90), house(350, 90)]), BUILDINGS.defaultHeight); // 塔に囲まれても、いまより高くしない
+	assert.equal(await around([x], [house(270, 3), house(330, 3)]), BUILDINGS.defaultHeight); // 手本が 2 棟では決めない
+	assert.equal(await around([x], [house(600, 5), house(620, 5), house(640, 5)]), BUILDINGS.defaultHeight); // 遠い棟は見ない
+	assert.equal(
+		await around([x, box(280, [ring(280, 0, 5, 5)], { height: 2.5 })], [house(330, 5), house(350, 5)]),
+		BUILDINGS.defaultHeight,
+	); // 物置は手本にしない
+	assert.equal(await around([x, box(280, [ring(280, 0, 40, 40)], { height: 30 })], [house(330, 6), house(340, 6), house(350, 6)]), 6); // 広さの近い棟が先
 });
