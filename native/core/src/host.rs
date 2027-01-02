@@ -137,7 +137,7 @@ impl<W: Window> Host<W> {
         self.dirty.store(true, Ordering::Release);
     }
     pub fn held(&mut self, held: bool) {
-        self.globe.held = held;
+        self.globe.hold(held);
         self.dirty.store(true, Ordering::Release);
     }
     pub fn look(&mut self, v: View) {

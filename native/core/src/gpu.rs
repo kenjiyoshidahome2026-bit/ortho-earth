@@ -691,7 +691,7 @@ impl Gpu {
             }
             self.load = (0, 0);
             for edge in [1u32, 0] {
-                for (k, road) in (0u32..).zip(&style().roads).filter(|_| !matches!(self.roads, Roads::Off | Roads::Baked)) {
+                for (k, road) in (0u32..).zip(&style().roads).filter(|_| !matches!(self.roads, Roads::Off)) {
                     let from = if edge == 1 { road.casing } else { Some(road.from - road.soft) };
                     let Some(from) = from else { continue };
                     let mut ready = false;

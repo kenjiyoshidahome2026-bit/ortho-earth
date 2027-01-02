@@ -61,7 +61,8 @@ fn thin(pts: &[Point], slack: f64) -> Vec<usize> {
     }
     (0..pts.len()).filter(|&i| keep[i]).collect()
 }
-pub fn build(layers: &[Option<&Found>], id: Id, dpr: f64, mesh: &[Vertex]) -> Lines {
+/// bake＝細い道は地面の絵に描き込むので、線にしない
+pub fn build(layers: &[Option<&Found>], id: Id, dpr: f64, mesh: &[Vertex], bake: bool) -> Lines {
     let roads = &style().roads;
     let z = tile_zoom(id.order, dpr);
     let mut list: Vec<Vec<(&Feature, Window)>> = roads.iter().map(|_| vec![]).collect();
@@ -69,6 +70,7 @@ pub fn build(layers: &[Option<&Found>], id: Id, dpr: f64, mesh: &[Vertex]) -> Li
         let w = Window::new(id, l.order, GRID as f64, 0.0);
         for f in l.data.iter().filter(|f| f.shape == Shape::Line && w.sees(f)) {
             if let Some(i) = roads.iter().position(|r| r.takes(f))
+                && !(bake && roads[i].inked())
                 && z >= roads[i].from.max(f.minzoom) - 1.2
                 && z < roads[i].to + 2.5
             {

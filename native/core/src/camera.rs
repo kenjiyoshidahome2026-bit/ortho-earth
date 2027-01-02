@@ -153,6 +153,17 @@ impl Camera {
             }
         }
     }
+    /// 画面の真ん中をつまんで (dx, dy) だけ動かす（手を離した後の滑り）
+    pub fn slide(&mut self, dx: f64, dy: f64) {
+        let (x, y) = (self.w / 2.0, self.h / 2.0);
+        // 地平線の近くでは、少しの動きが何百 km にもなる＝1 回の動きを抑える
+        if let (Some(a), Some(b)) = (self.hit(x, y), self.hit(x + dx, y + dy))
+            && len(sub(a, b)) > self.eye().dist * 0.5
+        {
+            return;
+        }
+        self.gesture(x, y, x + dx, y + dy, 1.0, 0.0);
+    }
     pub fn tilt(&mut self, degrees: f64) {
         let v = self.view;
         self.set(View { pitch: v.pitch + degrees, ..v });

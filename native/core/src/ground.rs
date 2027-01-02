@@ -40,8 +40,8 @@ pub fn build(data: &Data, id: Id, dpr: f64, bake: bool) -> Res<Ground> {
     let heights: Vec<f32> = raw.iter().zip(&land).map(|(&h, &l)| if h < 0.0 && !l { 0.0 } else { h as f32 }).collect();
     let range = heights.iter().fold((f64::MAX, f64::MIN), |(a, b), &h| (a.min(h as f64), b.max(h as f64)));
     let vertices = mesh(id, &heights, &raw);
-    let lines = if bake { Lines::default() } else { lines::build(&[layers.get("roads"), layers.get("lines")], id, dpr, &vertices) };
-    Ok(Ground { lines, picture: mips(paint(&layers, id, dpr, bake)), slope: slope(&dem, id), vertices, heights, range })
+    let lines = lines::build(&[layers.get("roads"), layers.get("lines")], id, dpr, &vertices, bake);
+    Ok(Ground { lines, picture: mips((0..if bake { DRAWN } else { 1 }).map(|l| paint(&layers, id, dpr, bake, l)).collect()), slope: slope(&dem, id), vertices, heights, range })
 }
 fn land_mask(earth: Option<&Found>, id: Id) -> Vec<bool> {
     let n = GRID + 1;
@@ -165,32 +165,35 @@ fn ink(c: Rgb, a: f64) -> Paint<'static> {
     p.set_color_rgba8(c[0], c[1], c[2], (a * 255.0).round() as u8);
     p
 }
+/// 縮めた絵も、この段までは描き直す。縮めるだけだと線も細るが、描き直せば、その段の zoom の太さになる＝隣の粗いタイルと太さがそろう
+const DRAWN: u32 = 4;
 /// 海 → 陸 → 緑 → 川 → 水（道は lines。標高の色と陰影は描く時に掛ける）
-fn paint(layers: &Layers, id: Id, dpr: f64, bake: bool) -> Vec<u8> {
+fn paint(layers: &Layers, id: Id, dpr: f64, bake: bool, level: u32) -> Vec<u8> {
     let st = style();
-    let z = tile_zoom(id.order, dpr);
-    let mut map = Pixmap::new(TEX as u32, TEX as u32).unwrap();
+    let z = tile_zoom(id.order, dpr) - level as f64;
+    let tex = TEX >> level;
+    let mut map = Pixmap::new(tex as u32, tex as u32).unwrap();
     map.fill(tiny_skia::Color::from_rgba8(st.water[0], st.water[1], st.water[2], 255));
     let same = Transform::identity();
     let each = |name: &str, shape: Shape| {
         layers.get(name).into_iter().flat_map(move |l| {
-            let w = Window::new(id, l.order, TEX as f64, 0.0);
+            let w = Window::new(id, l.order, tex as f64, 0.0);
             l.data.iter().filter(move |f| f.shape == shape && w.sees(f)).map(move |f| (f, w))
         })
     };
     if let Some(l) = layers.get("earth") {
-        let w = Window::new(id, l.order, TEX as f64, 0.0);
+        let w = Window::new(id, l.order, tex as f64, 0.0);
         if let Some(p) = w.areas(l.data.iter().filter(|f| f.shape == Shape::Area && w.sees(f))) {
             map.fill_path(&p, &ink(st.land, 1.0), FillRule::EvenOdd, same, None);
             let mut clip = None;
             for (f, w) in each("landuse", Shape::Area) {
                 let Some(q) = w.areas(std::iter::once(f)) else { continue };
                 let clip = clip.get_or_insert_with(|| {
-                    let mut m = Mask::new(TEX as u32, TEX as u32).unwrap();
+                    let mut m = Mask::new(tex as u32, tex as u32).unwrap();
                     m.fill_path(&p, FillRule::EvenOdd, true, same);
                     m
                 });
-                let a = if f.kind == "forest" { 1.0 } else { st.small[(id.order.saturating_sub(st.small_order) as usize).min(2)] };
+                let a = if f.kind == "forest" { 1.0 } else { st.small[(id.order.saturating_sub(level + st.small_order) as usize).min(2)] };
                 let c = st.green.get(&f.kind).unwrap_or(&st.green["grass"]);
                 map.fill_path(&q, &ink(*c, a), FillRule::EvenOdd, same, Some(clip));
             }
@@ -232,10 +235,10 @@ fn paint(layers: &Layers, id: Id, dpr: f64, bake: bool) -> Vec<u8> {
         }
     }
     // 透け具合の列は絵では使わない＝描き込んだ道の、遠くで消してよい度合いを入れておく（描く側は gpu.rs の FADE）
-    let mut soft = bake.then(|| Pixmap::new(TEX as u32, TEX as u32).unwrap());
+    let mut soft = bake.then(|| Pixmap::new(tex as u32, tex as u32).unwrap());
     if let Some(soft) = &mut soft {
         soft.fill(tiny_skia::Color::BLACK);
-        paint_roads(&mut map, soft, layers, id, dpr, pen);
+        paint_roads(&mut map, soft, layers, id, z, tex, dpr, pen);
     }
     let mut out = map.take();
     if let Some(soft) = soft {
@@ -243,31 +246,20 @@ fn paint(layers: &Layers, id: Id, dpr: f64, bake: bool) -> Vec<u8> {
     }
     out
 }
-/// 遠くで道を消す度合い。大きい道ほど残す。国境と川は消さない
-fn fading(r: &crate::style::Road) -> u8 {
-    match r.kinds.first().map(String::as_str) {
-        Some("highway") => 130,
-        Some("major_road") => 210,
-        Some("rail" | "aerialway") => 230,
-        Some("path" | "minor_road") => 255,
-        _ => 0,
-    }
-}
 /// 絵は画面で 0.6〜1.2 倍に縮んで見える＝その分だけ太く描いておく
 const BOLD: f64 = 1.15;
 /// 細い道（歩道・路地・生活道路）は、線で描く時よりこれだけ寄ってから現れる＝傾けた時に遠くを埋めない
 const LATE: f64 = 0.6;
-/// 道を絵に描き込む。縁を全部敷いてから、種類の低い順に中を塗る（描く順は gpu.rs の道と同じ）
-fn paint_roads(map: &mut Pixmap, soft: &mut Pixmap, layers: &Layers, id: Id, dpr: f64, pen: Transform) {
+/// 細い道を絵に描き込む。縁を全部敷いてから、種類の低い順に中を塗る（描く順は gpu.rs の道と同じ）
+fn paint_roads(map: &mut Pixmap, soft: &mut Pixmap, layers: &Layers, id: Id, z: f64, tex: usize, dpr: f64, pen: Transform) {
     let Some(back) = pen.invert() else { return };
     let roads = &style().roads;
-    let z = tile_zoom(id.order, dpr);
     // [普通の線, トンネル] を種類ごとに 1 つの形にまとめる＝交わる所を 2 度塗らない
     let mut paths: Vec<[PathBuilder; 2]> = roads.iter().map(|_| [PathBuilder::new(), PathBuilder::new()]).collect();
     for l in ["roads", "lines"].iter().filter_map(|n| layers.get(*n)) {
-        let w = Window::new(id, l.order, TEX as f64, 0.0);
+        let w = Window::new(id, l.order, tex as f64, 0.0);
         for f in l.data.iter().filter(|f| f.shape == Shape::Line && w.sees(f)) {
-            let Some(k) = roads.iter().position(|r| r.takes(f)) else { continue };
+            let Some(k) = roads.iter().position(|r| r.takes(f)).filter(|&k| roads[k].inked()) else { continue };
             if z < f.minzoom - 1.2 {
                 continue;
             }
@@ -298,22 +290,21 @@ fn paint_roads(map: &mut Pixmap, soft: &mut Pixmap, layers: &Layers, id: Id, dpr
             let stroke = Stroke { width: w, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
             if let Some(p) = open {
                 map.stroke_path(p, &ink(color, 1.0), &stroke, pen, None);
-                soft.stroke_path(p, &ink([fading(r); 3], 1.0), &stroke, pen, None);
+                soft.stroke_path(p, &ink([255u8; 3], 1.0), &stroke, pen, None);
             }
             // トンネル＝薄い点線
             if let Some(p) = tunnel.as_ref().filter(|_| !edge && z >= 13.0) {
                 let dash = tiny_skia::StrokeDash::new(vec![w * 3.0, w * 2.0], 0.0);
                 let stroke = Stroke { line_cap: LineCap::Butt, dash, ..stroke };
                 map.stroke_path(p, &ink(color, 0.45), &stroke, pen, None);
-                soft.stroke_path(p, &ink([fading(r); 3], 1.0), &stroke, pen, None);
+                soft.stroke_path(p, &ink([255u8; 3], 1.0), &stroke, pen, None);
             }
         }
     }
 }
-/// 半分ずつ縮めた絵の列（描く側の仕事を減らすため、ここで作る）
-fn mips(top: Vec<u8>) -> Vec<Vec<u8>> {
-    let mut out = vec![top];
-    let mut n = TEX;
+/// 半分ずつ縮めた絵の列（描く側の仕事を減らすため、ここで作る）。out＝描いてある段
+fn mips(mut out: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    let mut n = TEX >> (out.len() - 1);
     while n > 1 {
         let (src, m) = (out.last().unwrap(), n / 2);
         let mut dst = vec![0u8; m * m * 4];

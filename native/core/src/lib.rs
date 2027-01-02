@@ -4,6 +4,7 @@ pub mod bundle;
 pub mod camera;
 pub mod data;
 pub mod gpu;
+pub mod glide;
 pub mod ground;
 pub mod host;
 pub mod hpxd;
@@ -69,7 +70,8 @@ pub struct Globe {
     pub attribution: Vec<String>,
     pub problems: Vec<String>,
     /// 指で動かしている間は、注視点の高さを変えない
-    pub held: bool,
+    held: bool,
+    glide: glide::Glide,
     /// 重い時、動いている間だけ縁のなめらかさを切る
     pub ease: bool,
     /// 端末が熱い。ease なら、動いている間は初めから軽く描く
@@ -122,21 +124,36 @@ impl Globe {
         let towns = if o.small > 0.0 { Towns::new(data.clone(), gpu.loader(), o.most, arrived.clone()) } else { None };
         let labels = names.and_then(|(lang, ink)| Labels::new(data.clone(), lang, ink, o.dpr, o.signs, arrived.clone()));
         let tiles = Tiles::new(data, gpu.loader(), o.dpr, o.workers, o.budget, o.far, o.bake, arrived);
-        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, held: false, ease: false, hot: false, staying: true, last: None, pace: Pace::default(), spent: [0.0; 4] })
+        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, held: false, glide: Default::default(), ease: false, hot: false, staying: true, last: None, pace: Pace::default(), spent: [0.0; 4] })
     }
     /// この眺めにする
     pub fn look(&mut self, view: View) {
         self.camera.set(view);
         self.staying = true;
+        self.glide.stop();
     }
     /// 指の動き（画面の目盛り px）。camera の gesture と同じ
     pub fn gesture(&mut self, from: (f64, f64), to: (f64, f64), scale: f64, turn: f64) {
         self.staying = false;
+        if scale == 1.0 && turn == 0.0 {
+            self.glide.track(std::time::Instant::now(), to.0 - from.0, to.1 - from.1);
+        } else {
+            self.glide.stop();
+        }
         self.camera.gesture(from.0, from.1, to.0, to.1, scale, turn);
     }
     pub fn tilt(&mut self, degrees: f64) {
         self.staying = false;
+        self.glide.stop();
         self.camera.tilt(degrees);
+    }
+    /// 指が触れている。離すと、動かしていた向きへ少し滑る
+    pub fn hold(&mut self, on: bool) {
+        match on {
+            true => self.glide.stop(),
+            false => self.glide.release(std::time::Instant::now()),
+        }
+        self.held = on;
     }
     /// 1 コマを描く。続けてもう 1 コマ要るなら true（届いた物が残っている時）
     pub fn frame(&mut self, to: &wgpu::TextureView, size: (u32, u32)) -> bool {
@@ -146,6 +163,9 @@ impl Globe {
         let more = self.tiles.land(&mut self.gpu, until) | self.towns.as_mut().is_some_and(|t| t.land(until)) | self.labels.as_mut().is_some_and(|l| l.land(&mut self.gpu, until));
         let landed = lap();
         (self.camera.w, self.camera.h) = (size.0 as f64 / self.dpr, size.1 as f64 / self.dpr);
+        if let Some((dx, dy)) = self.glide.step(std::time::Instant::now()) {
+            self.camera.slide(dx, dy);
+        }
         if !self.held {
             let t = &self.tiles;
             if self.staying {
@@ -165,7 +185,7 @@ impl Globe {
         let moving = now - since < REST;
         let late = self.pace.tick(now, moving);
         self.gpu.light = self.ease && moving && (self.hot || late || self.gpu.light && !self.pace.calm());
-        let more = more || self.gpu.light; // 止まったら、きれいな絵で描き直す
+        let more = more || self.glide.running() || self.gpu.light; // 止まったら、きれいな絵で描き直す
         let (lon, lat, h) = math::to_lon_lat(eye.pos);
         let clearance = (h - self.tiles.height_at(lon, lat)).max(1.0);
         let picked = self.tiles.pick(&eye, self.camera.view.zoom, clearance);

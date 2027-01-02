@@ -30,6 +30,10 @@ pub struct Road {
     pub edge: Option<(Rgb, Stops)>,
 }
 impl Road {
+    /// 地面の絵に描き込む種類か。数の多い細い道だけ＝広い道を描き込むと、粗いタイルに替わる所で急に太くなる
+    pub fn inked(&self) -> bool {
+        self.kinds.iter().any(|k| k == "minor_road" || k == "path")
+    }
     /// この種類の線か
     pub fn takes(&self, f: &crate::data::Feature) -> bool {
         self.kinds.contains(&f.kind) && (self.detail.is_empty() || self.detail.contains(&f.detail))
