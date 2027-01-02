@@ -38,9 +38,12 @@ export function buildCard(box: HTMLElement, globe: Globe, lang: string): void {
 		from = make("small", {}),
 		list = make("dl", { tabIndex: 0 }),
 		words = make("div", { className: "balloon", tabIndex: 0 }),
+		into = make("button", { type: "button", className: "into", textContent: t("Enter the photo") }),
 		close = make("button", { type: "button", className: "close", textContent: "×", ariaLabel: t("Close") });
-	box.replaceChildren(title, from, words, list, close);
+	box.replaceChildren(title, from, into, words, list, close);
 	close.onclick = () => globe.unpick();
+	/** 開いている札の写真（drop/photos.ts が受け取る） */ let shot = -1;
+	into.onclick = () => document.dispatchEvent(new CustomEvent("photo", { detail: shot }));
 	addEventListener(
 		"keydown",
 		(e) => {
@@ -60,6 +63,8 @@ export function buildCard(box: HTMLElement, globe: Globe, lang: string): void {
 			named = r.title || show(f.props["@text"]);
 		const photo = String(f.props["@photo"] ?? ""),
 			seen = photo.startsWith("data:image/") ? photo : "";
+		shot = Number(f.props["@shot"] ?? -1);
+		into.hidden = shot < 0;
 		words.hidden = !pop && !seen;
 		words.replaceChildren();
 		if (pop) {

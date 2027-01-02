@@ -724,6 +724,101 @@ try {
 		);
 		await off();
 	});
+	await step("kml-photo", async () => {
+		// 撮った所から東を向いた、緑の写真。上の半分だけ、左下から数えるタイルでも
+		const green = png(() => [0, 220, 0, 255], 64),
+			photo = (more, href) => `<PhotoOverlay><name>green</name><Icon><href>${href}</href></Icon>
+				<Camera><longitude>139.75</longitude><latitude>35.68</latitude><altitude>40</altitude><heading>90</heading><tilt>90</tilt><altitudeMode>relativeToGround</altitudeMode></Camera>
+				<ViewVolume><leftFov>-20</leftFov><rightFov>20</rightFov><bottomFov>-15</bottomFov><topFov>15</topFov><near>30</near></ViewVolume>${more}
+				<Point><altitudeMode>relativeToGround</altitudeMode><coordinates>139.75,35.68,40</coordinates></Point></PhotoOverlay>`,
+			put = async (name, files) => page.evaluate(([n, b]) => drop(n, b64(b)), [name, Buffer.from(zip(files)).toString("base64")]),
+			look = (x, y) =>
+				page.evaluate(
+					async ([x, y]) => {
+						window.last = await globe.snapshot({ labels: false });
+						return [...last.getContext("2d").getImageData(x, y, 1, 1).data];
+					},
+					[x, y],
+				),
+			into = async (ask) => {
+				for (let i = 0; ; i++) {
+					await ask().catch(() => {});
+					try {
+						return await page.waitForSelector(".player.photo", { timeout: 12000 });
+					} catch (e) {
+						if (i > 2) throw e;
+					}
+				}
+			},
+			isGreen = (c) => c[1] > 180 && c[0] < 60 && c[2] < 60,
+			until = async (x, y, want = true) => {
+				for (let i = 0; i < 40; i++) {
+					if (isGreen(await look(x, y)) === want) return true;
+					await page.waitForTimeout(100);
+				}
+				return false;
+			};
+		await put("p.kmz", {
+			"doc.kml": `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>${photo("", "i.png")}</Document></kml>`,
+			"i.png": green,
+		});
+		// 外から：西の上から見ると、東の 30 m 先に立っている
+		await page.evaluate(() => globe.jumpTo({ lon: 139.75033, lat: 35.68, zoom: 19, pitch: 70, bearing: 90 }));
+		const up = await page.evaluate(async () => {
+			await globe.snapshot({ labels: false });
+			const g = globe.heightAt([139.75, 35.68]) ?? 0,
+				q = globe.projector().at(globe.place([139.75 + 30 / (111320 * Math.cos((35.68 * Math.PI) / 180)), 35.68], g + 40));
+			return [Math.round(q[0]), Math.round(q[1])];
+		});
+		if (up[0] > 0 && up[0] < 960 && up[1] > 0 && up[1] < 640) assert.ok(await until(...up), "the photo stands in the scene");
+		// 札から中へ
+		const before = await page.evaluate(() => (globe.jumpTo({ lon: 139.75, lat: 35.68, zoom: 15, pitch: 0, bearing: 0 }), globe.view));
+		await page.evaluate(() => globe.snapshot({ labels: false }));
+		// 印と写真の読み手は、ファイルを開いた後に届く：札が出るまで押し直す
+		for (let i = 0; i < 20 && !(await page.locator("#touched .into").isVisible()); i++) {
+			await page.mouse.click(480, 320);
+			await page.waitForTimeout(500);
+		}
+		await into(() => page.locator("#touched .into").click({ timeout: 3000 }));
+		assert.ok(await until(480, 320), "inside: the photo in the middle");
+		assert.ok(!isGreen(await look(4, 4)), "inside: the corner is outside the photo");
+		await shot("kml-photo");
+		await page.locator(".photo input").evaluate((r) => ((r.value = "0"), r.oninput()));
+		assert.ok(await until(480, 320, false), "the photo is clear");
+		await page.locator(".photo input").evaluate((r) => ((r.value = "1"), r.oninput()));
+		const fov = await page.evaluate(() => globe.gaze.fov);
+		await page.mouse.move(480, 320);
+		await page.mouse.wheel(0, -300);
+		await page.waitForFunction((f) => globe.gaze.fov < f - 1, fov);
+		await page.keyboard.press("Escape");
+		await page.waitForFunction((v) => Math.abs(globe.view.zoom - v.zoom) < 1e-6 && Math.abs(globe.view.lon - v.lon) < 1e-9, before);
+		assert.ok(Math.abs((await page.evaluate(() => globe.gaze.fov)) - 50) < 1e-6, "the usual angle again");
+		assert.equal(await page.locator(".photo").count(), 0);
+		// タイルの写真（.kml を縮めただけの .zip）
+		await page.context().route("https://photo.test/**", (r) => {
+			const [, l, , y] = new URL(r.request().url()).pathname.split("/").map((s) => parseInt(s)),
+				c = l === 1 && y === 1 ? [0, 220, 0, 255] : [200, 0, 200, 255];
+			return r.fulfill({
+				headers: { "access-control-allow-origin": "*" },
+				contentType: "image/png",
+				body: Buffer.from(png(() => c)),
+			});
+		});
+		await put("p.kml.zip", {
+			"p.kml": `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>${photo(
+				"<ImagePyramid><tileSize>256</tileSize><maxWidth>512</maxWidth><maxHeight>512</maxHeight><gridOrigin>lowerLeft</gridOrigin></ImagePyramid><shape>cylinder</shape>",
+				"https://photo.test/$[level]/$[x]/$[y]",
+			)}</Document></kml>`,
+			"__MACOSX/._p.kml": Buffer.from("x"),
+		});
+		await into(() => page.evaluate(() => document.dispatchEvent(new CustomEvent("photo", { detail: 0 }))));
+		assert.ok(await until(480, 200), "the upper tiles");
+		assert.ok(!isGreen(await look(480, 440)), "the lower tiles");
+		await shot("kml-photo-tiles");
+		await off();
+		assert.equal(await page.locator(".photo").count(), 0, "the photo goes with its file");
+		assert.ok(Math.abs((await page.evaluate(() => globe.gaze.fov)) - 50) < 1e-6);
+	});
 	await step("time-czml", async () => {
 		const sat = [];
 		for (let i = 0; i <= 60; i++) sat.push(i * 60, 139.75 - 60 + i * 2, 20, 8e6);

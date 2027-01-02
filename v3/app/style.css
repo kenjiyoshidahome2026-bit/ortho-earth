@@ -717,6 +717,15 @@ body:has(#settings[open]) #tools {
 }
 #touched {
 	/* 開いたファイルの地物の札（属性の一覧） */
+	& .into {
+		display: block;
+		margin-top: 6px;
+		padding: 6px 12px;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		color: var(--ink);
+		font-size: 13px;
+	}
 	& small {
 		color: var(--dim);
 		font-size: 11px;

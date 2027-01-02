@@ -85,8 +85,39 @@ export interface Screen {
 	order: number;
 	avail: Interval[] | null;
 }
+/** 何段もの細かさに切ったタイルの絵（ImagePyramid）。細かい段の大きさ（画素）と、タイルの 1 辺 */
+export interface Pyramid {
+	tile: number;
+	width: number;
+	height: number;
+	/** 左下から数える */ lower: boolean;
+	/** __level__・__x__・__y__ を入れ替える URL */ url: string;
+	/** KMZ の中の絵（段/x/y） */ files?: Map<string, Zipped>;
+}
+/** 写真（PhotoOverlay）：撮った所と向き・見えている広さ・写真までの距離 */
+export interface Shot {
+	props: Props;
+	lon: number;
+	lat: number;
+	height: number;
+	mode: Mode;
+	/** 度。tilt は真下が 0・水平が 90 */ heading: number;
+	tilt: number;
+	roll: number;
+	/** 絵だけを左へ回す度 */ spin: number;
+	shape: "rectangle" | "cylinder" | "sphere";
+	/** 左・右・下・上（rad） */ fov: [number, number, number, number];
+	/** m */ near: number;
+	color: string;
+	alpha: number;
+	order: number;
+	image: Blob | null;
+	pyramid: Pyramid | null;
+	avail: Interval[] | null;
+}
 export interface Kml {
 	marks: Mark[];
+	shots: Shot[];
 	sheets: Sheet[];
 	screens: Screen[];
 	tour?: Script;
@@ -405,7 +436,7 @@ class Reader {
 	files = new Files();
 	docs = new Map<string, Promise<Doc | null>>();
 	/** 出した文書。輪になったリンクも、同じ文書への 2 本目も、もう出さない */ private seen = new Set<string>();
-	out: Kml = { marks: [], sheets: [], screens: [], hidden: 0 };
+	out: Kml = { marks: [], shots: [], sheets: [], screens: [], hidden: 0 };
 	private seed = 0;
 	/** 初めは出さない物も出す */ private all: boolean;
 	constructor(all: boolean) {
@@ -596,9 +627,32 @@ class Reader {
 					order = amount(t, "drawOrder") ?? 0;
 				if (icon) props.image = icon.slice(0, 300);
 				if (t.name === "PhotoOverlay") {
-					const [parts, look] = await Promise.all([partsOf(t, doc, files), this.look(styles, seed)]);
+					const [parts, look] = await Promise.all([partsOf(t, doc, files), this.look(styles, seed)]),
+						shot = shotIn(t),
+						pyramid = icon?.includes("$[") ? pyramidIn(kid(t, "ImagePyramid"), icon, doc.place, files) : null;
 					if (image) props["@photo"] = image;
-					return parts.length ? () => void out.marks.push({ props, parts, look, avail }) : null;
+					if (!parts.length && shot) {
+						const { lon, lat, height, mode } = shot;
+						parts.push({ type: "point", at: [[lon, lat, height]], mode, wall: false });
+					}
+					if (!parts.length) return null;
+					return () => {
+						if (shot && (image || pyramid)) {
+							const { "@photo": _, ...own } = props;
+							own["@shot"] = props["@shot"] = out.shots.length;
+							out.shots.push({
+								...shot,
+								props: own,
+								color: paintOf(t, seed)?.color ?? "#ffffff",
+								alpha,
+								order,
+								image: pyramid ? null : image,
+								pyramid,
+								avail,
+							});
+						}
+						out.marks.push({ props, parts, look, avail });
+					};
 				}
 				if (t.name === "ScreenOverlay") {
 					const o = kid(t, "overlayXY"),
@@ -628,6 +682,84 @@ class Reader {
 		);
 		for (const f of done) await f?.();
 	}
+}
+/** 撮った所と向き（Camera か LookAt）と、見えている広さ（ViewVolume）。どちらかが無ければ null */
+export function shotIn(
+	t: Tag,
+): Pick<Shot, "lon" | "lat" | "height" | "mode" | "heading" | "tilt" | "roll" | "spin" | "shape" | "fov" | "near"> | null {
+	const c = kid(t, "Camera", "LookAt"),
+		v = kid(t, "ViewVolume"),
+		lon = amount(c, "longitude"),
+		lat = amount(c, "latitude"),
+		s = word(t, "shape"),
+		shape = s === "sphere" || s === "cylinder" ? s : "rectangle",
+		[l, r, b, e] = ["leftFov", "rightFov", "bottomFov", "topFov"].map((k) => amount(v, k)),
+		near = amount(v, "near") ?? 0;
+	if (!c || lon === null || lat === null || Math.abs(lat) > 90 || l === null || r === null || b === null || e === null) return null;
+	const D = Math.PI / 180,
+		// 平らな面（矩形の全部と、円筒の上下）は、真横まで広げられない
+		keep = (d: number, most: number): number => Math.max(-most, Math.min(most, d)) * D,
+		side = shape === "rectangle" ? 89 : 180,
+		high = shape === "sphere" ? 90 : 89,
+		fov: Shot["fov"] = [keep(l, side), keep(r, side), keep(b, high), keep(e, high)],
+		heading = amount(c, "heading") ?? 0,
+		tilt = Math.max(0, Math.min(180, amount(c, "tilt") ?? 0)),
+		at = { lon, lat, height: amount(c, "altitude") ?? 0 };
+	if (fov[1] <= fov[0] || fov[3] <= fov[2]) return null;
+	if (c.name === "LookAt") {
+		// 見ている点から、range だけ後ろへ下がった所
+		const d = amount(c, "range") ?? 0,
+			back = d * Math.sin(tilt * D);
+		at.height += d * Math.cos(tilt * D);
+		at.lat -= (back * Math.cos(heading * D)) / 111320;
+		at.lon -= (back * Math.sin(heading * D)) / 111320 / Math.max(0.01, Math.cos(lat * D));
+	}
+	return {
+		...at,
+		mode: modeOf(c),
+		heading,
+		tilt,
+		roll: amount(c, "roll") ?? 0,
+		spin: amount(t, "rotation") ?? 0,
+		shape,
+		fov,
+		near: near > 0 ? near : 10,
+	};
+}
+/** KMZ の中で探すタイルの数の上限 */
+const TILES = 50000;
+function pyramidIn(t: Tag | null, href: string, from: Place, files: Files): Pyramid | null {
+	const width = amount(t, "maxWidth") ?? 0,
+		height = amount(t, "maxHeight") ?? 0,
+		tile = amount(t, "tileSize") ?? 256;
+	if (!(width > 0 && height > 0 && tile >= 1)) return null;
+	const out: Pyramid = { tile, width, height, lower: word(t, "gridOrigin") !== "upperLeft", url: "" },
+		put = (f: (k: string) => string): string => href.trim().replace(/\$\[(level|x|y)\]/g, (_, k: string) => f(k));
+	if (!within(href, from)) {
+		try {
+			out.url = remote(put((k) => `__${k}__`).replace(/^http:\/\/(?!localhost|127\.)/i, "https://"), from.url ?? "about:blank").href;
+		} catch {
+			return null;
+		}
+		return out;
+	}
+	const top = Math.max(0, Math.ceil(Math.log2(Math.max(width, height) / tile) - 1e-9));
+	out.files = new Map();
+	let n = 0;
+	for (let l = 0; l <= top; l++) {
+		const k = tile * 2 ** (top - l),
+			[w, h] = [Math.ceil(width / k - 1e-9), Math.ceil(height / k - 1e-9)];
+		if ((n += w * h) > TILES) break;
+		for (let y = 0; y < h; y++)
+			for (let x = 0; x < w; x++) {
+				const e = files.entry(
+					put((k) => String(k === "level" ? l : k === "x" ? x : y)),
+					from,
+				);
+				if (e) out.files.set(`${l}/${x}/${y}`, zipped(e));
+			}
+	}
+	return out.files.size ? out : null;
 }
 /** worker の間で渡せる形（関数を持たない） */
 const zipped = ({ raw, length, full, deflated }: Zipped): Zipped => ({ raw, length, full, deflated });

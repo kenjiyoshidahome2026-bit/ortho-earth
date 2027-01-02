@@ -222,10 +222,21 @@ export function buildDrop(
 			veil.replaceChildren(box, " " + t("Also show what the file hides"));
 			veil.hidden = false;
 		}
-		if (!b.slabs.length && !b.screens.length) return;
+		if (!b.slabs.length && !b.screens.length && !b.shots.length) return;
 		const mine = ++thrown,
 			k = await import("./kml-show.ts");
 		if (mine === thrown) extra = k.besides(globe, b);
+		if (!b.shots.length) return;
+		const { Photos } = await import("./photos.ts");
+		if (mine !== thrown) return;
+		const beside = extra,
+			photos = new Photos(globe, b.shots, lang);
+		extra = {
+			close() {
+				beside?.close();
+				photos.close();
+			},
+		};
 	};
 	const annotate = async (l: Local | undefined, list: Note[] | undefined): Promise<void> => {
 		if (!l || !list) return;
