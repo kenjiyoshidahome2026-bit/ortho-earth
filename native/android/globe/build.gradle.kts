@@ -32,7 +32,7 @@ val rust = tasks.register<Exec>("rust") {
 val bundles = tasks.register<Sync>("bundles") {
 	from("../../../v3/public/world") { into("ortho-world") }
 	from("../../NOTICES.txt") { into("ortho") }
-	from("../../../LICENSE") { into("ortho") }
+	from("../../LICENSE") { into("ortho") }
 	into(layout.buildDirectory.dir("bundles"))
 }
 tasks.named("preBuild") { dependsOn(rust, bundles) }
@@ -42,6 +42,7 @@ publishing {
 		groupId = "org.orthoearth"
 		artifactId = "globe"
 		version = "0.1.0"
+		pom { licenses { license { name = "GPL-3.0-or-later"; url = "https://www.gnu.org/licenses/gpl-3.0.html" } } }
 		afterEvaluate { from(components["release"]) }
 	}
 	repositories.maven {

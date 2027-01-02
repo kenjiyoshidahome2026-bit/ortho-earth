@@ -153,3 +153,11 @@ final class MapController: UIViewController {
 - **出典**：地図のデータの決まりで、`Credit`・`GlobeCredit` か、`credits` で受け取った文を、地図のそばに必ず見せてください。
 - **現在地**：位置の許可は、使うアプリが取ります。部品は位置をどこへも送りません。iPhone では Info.plist の `NSLocationWhenInUseUsageDescription` に使う理由を書きます。
 - **使っている部品の利用条件**：部品の中の `NOTICES.txt`（Android は assets の `ortho/`）を、アプリの「ライセンス」の画面などで読めるようにしてください。
+
+## ライセンス
+
+Web 版の V3 と同じく、**GPL-3.0-or-later と商用の 2 本立て**です。
+
+- **GPL で使う**：費用は無く、仕事でも使えます。ただし、部品を入れたアプリを配る時は、そのアプリのソースも GPL で公開します。
+- **商用で使う**：アプリのソースを公開しない場合は、商用のライセンスが要ります。連絡先は、リポジトリの [README](../README.md#license) に在ります。
+- **App Store で配る時**：ストアの利用規約と GPL は両立しないと言われています（[FSF の見解](https://www.fsf.org/blogs/licensing/more-about-the-app-store-gpl-enforcement)）。この部品を入れたほかの方のアプリを App Store で配るなら、商用のライセンスを勧めます。
