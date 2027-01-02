@@ -81,7 +81,6 @@ pub struct Tiles {
     budget: u64,
     /// 注視点より遠い所を粗くする強さ（0＝しない）。Web 版の低スペックモード（LITE.far）と同じ式
     far: f64,
-    bake: Bake,
     pub stats: Stats,
 }
 impl Drop for Tiles {
@@ -127,7 +126,7 @@ impl Tiles {
             };
             std::thread::Builder::new().name(format!("tiles-{n}")).spawn(move || crate::yielding(work)).expect("a thread");
         }
-        Tiles { tiles: Map::default(), shapes: Map::default(), shared, done, retry: Map::default(), frame: 0, dpr, budget, far, bake, stats: Stats::default() }
+        Tiles { tiles: Map::default(), shapes: Map::default(), shared, done, retry: Map::default(), frame: 0, dpr, budget, far, stats: Stats::default() }
     }
     pub fn mesh(&self, id: Id) -> &Mesh {
         &self.tiles[&id].mesh
@@ -300,12 +299,7 @@ impl Pick<'_> {
             || ((id.order > 0 || self.zoom < WHOLE)
                 && match self.even {
                     Some(k) => id.order >= k,
-                    None => {
-                        // 遠くと斜めの所は粗くてよい。ただし注視点の近くでは粗くしない＝絵に描き込んだ道が引き伸ばされて太る（測る時だけ：far が負なら、近くも粗くする）
-                        let coarse = slant.powf(0.35) * (self.dist / d).min(1.0).powf(self.t.far.abs());
-                        let coarse = if self.t.bake != Bake::Off && self.t.far >= 0.0 { 1.0 + (coarse - 1.0) * smoothstep(1.3, 2.2, d / self.dist) } else { coarse };
-                        tile_side(id.order) * self.px / d * coarse <= SPLIT
-                    }
+                    None => tile_side(id.order) * self.px / d * slant.powf(0.35) * (self.dist / d).min(1.0).powf(self.t.far) <= SPLIT,
                 });
         if !fine {
             let mut all = true;
