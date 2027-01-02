@@ -848,10 +848,10 @@ export class Gpu {
 		});
 	}
 	/** 縮めた写しを下の段へ順に作る。from＝もう中身の在る段の数 */
-	private shrink(enc: GPUCommandEncoder, tex: GPUTexture, from = 1): void {
+	private shrink(enc: GPUCommandEncoder, tex: GPUTexture, from = 1, to = tex.mipLevelCount): void {
 		const pipe = this.mips[tex.format as keyof typeof this.mips],
 			layout = pipe.getBindGroupLayout(0);
-		for (let i = from; i < tex.mipLevelCount; i++) {
+		for (let i = from; i < to; i++) {
 			const p = enc.beginRenderPass({
 				colorAttachments: [{ view: tex.createView({ baseMipLevel: i, mipLevelCount: 1 }), loadOp: "clear", storeOp: "store" }],
 			});
@@ -1136,7 +1136,9 @@ export class Gpu {
 		const enc = device.createCommandEncoder();
 		const tex = this.texture("rgba8unorm", TEX),
 			slope = this.texture("rg16float", g.slope.size);
-		g.picture.forEach((source, mipLevel) => {
+		const paved = g.picture.length > 1;
+		g.picture.forEach((source, i) => {
+			const mipLevel = i < 2 ? i : LITE.pave.bare;
 			device.queue.copyExternalImageToTexture({ source }, { texture: tex, mipLevel }, [source.width, source.height]);
 			source.close();
 		});
@@ -1156,7 +1158,8 @@ export class Gpu {
 			g.slope.size,
 			g.slope.size,
 		]);
-		this.shrink(enc, tex, g.picture.length);
+		if (paved) this.shrink(enc, tex, 2, LITE.pave.bare);
+		this.shrink(enc, tex, paved ? LITE.pave.bare + 1 : 1);
 		this.shrink(enc, slope);
 		device.queue.submit([enc.finish()]);
 		const lines = g.lines && {
