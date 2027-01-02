@@ -1,5 +1,5 @@
 // タイルの選び方と頼む順（worker と GPU は偽物）。
-import test from "node:test";
+import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { lonLatToNest, nestToLonLat } from "equaltiles";
 import { Camera, metersPerPixel, toScreen } from "../src/camera.ts";
@@ -19,6 +19,8 @@ class FakeWorker {
 	terminate() {}
 }
 globalThis.Worker = FakeWorker;
+const made = [];
+afterEach(() => made.splice(0).forEach((t) => t.destroy())); // 見回りの時計を止める
 const make = (o = {}) => {
 	FakeWorker.asked = [];
 	FakeWorker.hold = false;
@@ -42,6 +44,7 @@ const make = (o = {}) => {
 		},
 		...o,
 	});
+	made.push(t);
 	return Object.assign(t, { dead: () => dead });
 };
 const cam = (v) => {
@@ -186,6 +189,55 @@ test("予算を超えたら古い物から捨てる・見えている物と基�
 	assert.ok(t.dead() > 0);
 	assert.ok(t.stats.megabytes <= 80, `${t.stats.megabytes} MB`);
 	assert.ok(t.roots.filter((r) => r.mesh).length > 0);
+});
+test("外れて 1 分経ったタイルと名前を手放し、見えている物は残す・戻れば読み直す", async (c) => {
+	let now = 1e6;
+	c.mock.method(performance, "now", () => now);
+	const t = make(); // 予算では捨てない
+	t.placeOrders = [0, 4, 8];
+	/** 時計の見回りと同じに、10 秒ごとに見る */
+	const pass = async (seconds) => {
+		for (let i = 0; i < seconds; i += 10) {
+			now += 10000;
+			await t.ease();
+		}
+	};
+	const held = () => {
+		let n = 0,
+			names = 0;
+		const walk = (x) => {
+			n++;
+			if (x.places) names++;
+			x.kids?.forEach(walk);
+		};
+		t.roots.forEach(walk);
+		return { n, names };
+	};
+	const a = cam(),
+		first = await settle(t, a);
+	await pass(600); // 止まったまま 10 分：見えている物は捨てない
+	assert.ok(first.ground.every((g) => g.mesh));
+	const b = cam({ lon: 20 }),
+		p = await settle(t, b),
+		full = held();
+	t.o.budget = 1e6;
+	await pass(30);
+	assert.ok(
+		first.ground.every((g) => g.mesh),
+		"10 分止まっていた後でも、外れて 30 秒では捨てない",
+	);
+	await pass(50);
+	assert.ok(first.ground.every((g) => !g.mesh));
+	assert.ok(p.ground.every((g) => g.mesh));
+	assert.ok(held().n < full.n && held().names < full.names);
+	t.o.budget = 1e9;
+	const again = await settle(t, a);
+	assert.ok(again.ground.every((g) => g.mesh) && again.places.every((g) => g.places));
+	// 地図を描かなくなれば、最後に見えていた物も
+	t.o.budget = 1e6;
+	t.off = true;
+	await pass(70);
+	assert.ok(again.ground.every((g) => !g.mesh));
 });
 test("地面の高さを格子から読む", async () => {
 	const t = make();

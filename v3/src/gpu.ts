@@ -1629,7 +1629,15 @@ export class Gpu {
 			this.targets?.depth.destroy();
 			const t = (format: GPUTextureFormat, more = 0) =>
 				device.createTexture({ size: [w, h], format, sampleCount: n, usage: GPUTextureUsage.RENDER_ATTACHMENT | more });
-			this.targets = { w, h, n, color: n > 1 ? t(this.format) : null, depth: t(this.depthFormat, GPUTextureUsage.TEXTURE_BINDING) };
+			// 滑らかにする前の色は、描き終えたら捨てる＝タイル型の GPU（Apple・スマホ）では、メモリを取らずに済む（Chrome 146 から）
+			const passing = GPUTextureUsage.TRANSIENT_ATTACHMENT ?? 0;
+			this.targets = {
+				w,
+				h,
+				n,
+				color: n > 1 ? t(this.format, passing) : null,
+				depth: t(this.depthFormat, GPUTextureUsage.TEXTURE_BINDING),
+			};
 		}
 		this.load = 0;
 		this.aimSun(eye, s);
