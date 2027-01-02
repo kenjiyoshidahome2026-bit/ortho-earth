@@ -192,6 +192,10 @@ type Standing = "buildings" | "trees" | "power" | "solids";
 const LAND_MS = 4;
 /** 届いた地面が、前に見えていた絵と溶けて替わる時間（ms） */
 const FADE_MS = 250;
+/** 画面から外れて、これだけ経ったタイルは手放す（ms）。見回りの間 */
+const KEEP_MS = 60000,
+	LOOK_MS = 10000,
+	/** 外れていても、予算のこの割合までは残す（新しい物から） */ SPARE = 0.3;
 
 export class Tiles {
 	readonly roots = Array.from({ length: 12 }, (_, f) => new Tile(0, f, null));
@@ -231,7 +235,10 @@ export class Tiles {
 	}
 	/** 目の場所から、描くタイルと頼むタイルを決める */
 	pick(eye: Eye, zoom: number, clearance: number, now = Infinity): Picked {
+		if (performance.now() - (this.marks.at(-1)?.at ?? -Infinity) > LOOK_MS) this.mark(this.frame);
+		this.off = false;
 		this.frame++;
+		this.watch();
 		this.wants = [];
 		this.spare.clear();
 		const cull = eye.flat ? chartCull(eye) : new Cull(eye),
@@ -669,12 +676,66 @@ export class Tiles {
 	ridge(q: Jobs["ridge"][0]): Promise<Jobs["ridge"][1]> {
 		return this.pool.ask(this.pool.size - 1, "ridge", q);
 	}
-	/** 予算を超えたら、しばらく使っていない物から捨てる。基底の 12 枚は残す */
-	private trim(): void {
-		for (const t of [...this.live]
-			.filter((t) => t.order > 0 && Math.abs(t.used) < this.frame - 1)
-			.sort((a, b) => Math.abs(a.used) - Math.abs(b.used))) {
-			if (this.bytes <= this.o.budget * 0.8) break;
+	/** at の時に、frame 以前のタイルは画面から外れていた（at まで見えていた物も含む）、という控え */
+	private marks: { at: number; frame: number }[] = [];
+	/** 地図を描いていない（引いた地球の絵だけ・別の星） */ private off = false;
+	/** 最後に選んだ・離れた時刻と、見回りの時計 */
+	private acted = 0;
+	private clock: ReturnType<typeof setTimeout> | 0 = 0;
+	private mark(frame: number): void {
+		this.marks.push({ at: performance.now(), frame });
+	}
+	private watch(): void {
+		this.acted = performance.now();
+		this.clock ||= setTimeout(() => {
+			this.clock = 0;
+			const { acted } = this;
+			this.ease();
+			if (performance.now() - acted < KEEP_MS + 2 * LOOK_MS) {
+				this.watch();
+				this.acted = acted;
+			}
+		}, LOOK_MS);
+	}
+	/** 地図を描くのをやめた（次に選ぶまで、どのタイルも見えていない） */
+	away(): void {
+		if (this.off) return;
+		this.off = true;
+		this.mark(this.frame);
+		this.watch();
+	}
+	/** 見えなくなって KEEP_MS 経った物を手放す。絵と網は予算の SPARE まで、名前と番地の木は全部 */
+	ease(): void {
+		const now = performance.now(),
+			old = this.marks.filter((m) => now - m.at >= KEEP_MS).length - 1; // 古い順に並んでいる
+		this.mark(this.off ? this.frame : this.frame - 1);
+		if (old < 0) return;
+		const { frame } = this.marks[old];
+		this.marks.splice(0, old);
+		const idle = (t: Tile): boolean => Math.abs(t.used) <= frame;
+		this.trim(this.o.budget * SPARE, idle);
+		const clean = (t: Tile): boolean => {
+			if (t.kids) {
+				let empty = true;
+				for (const k of t.kids) if (!clean(k)) empty = false;
+				if (empty) {
+					for (const k of t.kids) this.bare.delete(k);
+					t.kids = null;
+				}
+			}
+			if (!idle(t) || t.busy.size) return false;
+			if (t.order > 0) {
+				t.places = t.streets = undefined;
+				this.named.delete(t);
+			}
+			return !t.kids && !this.live.has(t) && t.retry <= now;
+		};
+		this.roots.forEach(clean);
+	}
+	/** room より多ければ、idle な物を、しばらく使っていない物から捨てる。基底の 12 枚は残す */
+	private trim(room = this.o.budget * 0.8, idle = (t: Tile): boolean => Math.abs(t.used) < this.frame - 1): void {
+		for (const t of [...this.live].filter((t) => t.order > 0 && idle(t)).sort((a, b) => Math.abs(a.used) - Math.abs(b.used))) {
+			if (this.bytes <= room) break;
 			for (const d of [t.mesh, t.buildings, t.trees, t.power, t.solids])
 				if (d) {
 					this.bytes -= d.bytes;
@@ -725,6 +786,7 @@ export class Tiles {
 		this.wants = [];
 		this.spare.clear();
 		this.ahead = null;
+		this.away();
 		this.frame += 2;
 		const b = this.o.budget;
 		this.o.budget = b / 5;
@@ -736,6 +798,7 @@ export class Tiles {
 	}
 	destroy(): void {
 		this.pool.stop();
+		clearTimeout(this.clock || undefined);
 		this.landed = [];
 		for (const t of this.live) {
 			t.mesh?.destroy();
